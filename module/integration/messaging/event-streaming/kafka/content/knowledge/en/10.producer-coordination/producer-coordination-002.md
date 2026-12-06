@@ -1,62 +1,62 @@
-# `batch.size` và `linger.ms` trong đánh đổi độ trễ, thông lượng
+# `batch.size` and `linger.ms` in latency-throughput trade-offs
 
-Kafka producer không cần gửi từng record thành một request riêng. Producer gom các record thành batch theo partition rồi gửi chúng đến broker. Hai cấu hình ảnh hưởng trực tiếp đến cách gom batch là `batch.size` và `linger.ms`: `batch.size` xác định ngưỡng kích thước batch mà producer hướng tới, còn `linger.ms` quy định thời gian producer có thể chờ thêm record để batch đầy hơn trước khi gửi.
+A Kafka producer does not need to send each record as a separate request. The producer groups records into batches per partition and sends them to the broker. Two configurations that directly affect how batches are grouped are `batch.size` and `linger.ms`: `batch.size` defines the target batch size threshold the producer aims for, while `linger.ms` specifies how long the producer can wait for additional records to fill a batch further before sending.
 
-Tăng khả năng batching thường giúp giảm số request, tận dụng mạng và CPU hiệu quả hơn, đồng thời cải thiện hiệu quả nén. Đổi lại, producer có thể giữ record trong accumulator lâu hơn, làm tăng độ trễ gửi. Nếu chọn batch quá lớn hoặc chờ quá lâu, bộ nhớ producer bị chiếm dụng nhiều hơn và độ trễ p95/p99 có thể tăng. Vì vậy, không có một cặp giá trị tối ưu cho mọi workload; cần đo trên lưu lượng gần với production.
+Increasing batching capability typically reduces the number of requests, uses network and CPU more efficiently, and improves compression efficiency. In return, the producer may hold records in the accumulator longer, increasing send latency. If the chosen batch is too large or the wait is too long, more producer memory is occupied and p95/p99 latency can increase. Therefore, there is no single optimal pair of values for all workloads; you must measure on traffic close to production.
 
-## Mục tiêu bài học
+## Lesson objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích cơ chế accumulator và batching theo từng partition.
-- Phân biệt vai trò của `batch.size` và `linger.ms`.
-- Phân tích ảnh hưởng đến latency, throughput, compression và bộ nhớ producer.
-- Nhận diện tác động của số partition, key distribution và tốc độ phát record đến kích thước batch.
-- Cấu hình hai tham số bằng Java Kafka client và Spring Kafka.
-- Đọc các producer metrics để xác định khi nào cần tăng hoặc giảm batching.
-- Thiết kế phép đo có kiểm soát thay vì điều chỉnh cấu hình theo cảm tính.
+- Explain the accumulator and per-partition batching mechanism.
+- Distinguish the roles of `batch.size` and `linger.ms`.
+- Analyze the impact on latency, throughput, compression, and producer memory.
+- Identify the effects of partition count, key distribution, and record emission rate on batch size.
+- Configure both parameters using the Java Kafka client and Spring Kafka.
+- Read producer metrics to determine when to increase or decrease batching.
+- Design controlled measurements instead of adjusting configurations by guesswork.
 
-## 1. Vì sao producer cần batching?
+## 1. Why does the producer need batching?
 
-Giả sử một dịch vụ phát 50.000 sự kiện mỗi giây. Nếu mỗi sự kiện được gửi trong một request riêng, producer và broker phải xử lý rất nhiều request nhỏ. Mỗi request đều có chi phí giao thức, lập lịch, xử lý mạng và xử lý ở broker. Việc gom nhiều record vào một batch giúp chia sẻ các chi phí đó cho nhiều record.
+Suppose a service emits 50,000 events per second. If each event were sent in a separate request, the producer and broker would have to handle a huge number of small requests. Every request incurs protocol, scheduling, network, and broker processing overhead. Grouping multiple records into one batch amortizes those costs across many records.
 
-Batching mang lại một số lợi ích:
+Batching brings several benefits:
 
-- Giảm số request cần gửi cho cùng một lượng record.
-- Tăng lượng dữ liệu hữu ích trên mỗi lần truyền mạng.
-- Giảm overhead xử lý request ở producer và broker.
-- Tạo khối dữ liệu lớn hơn cho compression, thường cải thiện tỷ lệ nén.
-- Có thể tăng throughput khi hệ thống đang bị giới hạn bởi request overhead hoặc chi phí mạng.
+- Reduces the number of requests needed to send the same number of records.
+- Increases useful payload per network transmission.
+- Reduces request-processing overhead on both producer and broker.
+- Creates larger data blocks for compression, usually improving the compression ratio.
+- Can increase throughput when the system is constrained by request overhead or network costs.
 
-Batching cũng có chi phí. Producer cần giữ record trong bộ nhớ trước khi gửi, và đôi khi phải đợi thêm record đến. Với ứng dụng yêu cầu phản hồi rất nhanh cho từng sự kiện, thời gian chờ này có thể làm tăng latency. Mục tiêu tuning là tìm điểm cân bằng giữa hiệu quả truyền tải và thời gian chờ.
+Batching also has costs. The producer must hold records in memory before sending, and sometimes wait for more records to arrive. For applications requiring very fast responses per event, this wait time can increase latency. The goal of tuning is to find a balance between transmission efficiency and wait time.
 
-## 2. Producer gom record vào batch như thế nào?
+## 2. How does the producer group records into batches?
 
-Khi ứng dụng gọi `send(record)`, Kafka producer serialize key và value, xác định partition đích rồi thêm record vào accumulator của partition đó. Producer duy trì các batch đang hình thành cho những partition có dữ liệu cần gửi.
+When the application calls `send(record)`, the Kafka producer serializes the key and value, determines the target partition, and adds the record to that partition's accumulator. The producer maintains in-progress batches for partitions that have data to send.
 
 ```mermaid
 flowchart TD
-    A[Ứng dụng gọi send] --> B[Serialize key và value]
-    B --> C[Chọn partition]
-    C --> D[Thêm record vào accumulator của partition]
-    D --> E{Batch đã đầy?}
-    E -- Có --> G[Đưa batch vào luồng gửi]
-    E -- Chưa --> F{Đã hết linger.ms?}
-    F -- Chưa --> D
-    F -- Có --> G
-    G --> H[Gửi request đến broker]
-    H --> I[Nhận kết quả và hoàn tất callback/future]
+    A[Application calls send] --> B[Serialize key and value]
+    B --> C[Select partition]
+    C --> D[Add record to partition accumulator]
+    D --> E{Batch full?}
+    E -- Yes --> G[Enqueue batch for sending]
+    E -- No --> F{linger.ms expired?}
+    F -- No --> D
+    F -- Yes --> G
+    G --> H[Send request to broker]
+    H --> I[Receive result and complete callback/future]
 ```
 
-Đây là mô hình khái niệm. Producer còn có thể gửi batch vì các điều kiện khác như flush, đóng producer, áp lực bộ nhớ hoặc trạng thái request. Việc batch được gửi và việc broker xác nhận ghi thành công là hai giai đoạn khác nhau.
+This is a conceptual model. The producer can also send a batch due to other conditions such as flush, closing the producer, memory pressure, or request state. Sending a batch and the broker acknowledging a successful write are two separate stages.
 
-### 2.1. Batch được gom theo partition
+### 2.1. Batches are grouped by partition
 
-Batch của producer gắn với partition đích. Các record thuộc những partition khác nhau không được trộn vào cùng một record batch của partition. Producer có thể gửi dữ liệu của nhiều partition trong một request mạng, nhưng mỗi partition vẫn có batch riêng trong request đó.
+Producer batches are tied to the target partition. Records belonging to different partitions are not mixed into the same partition record batch. The producer can send data for multiple partitions in a single network request, but each partition still has its own batch inside that request.
 
-Điều này có ý nghĩa thực tế: số partition và cách phân bố key ảnh hưởng đến khả năng lấp đầy batch. Nếu một producer gửi dữ liệu vào rất nhiều partition với tốc độ thấp trên từng partition, mỗi batch có thể chỉ chứa vài record dù tổng throughput toàn producer khá cao.
+This has practical implications: partition count and key distribution affect how well batches fill up. If a producer sends data to very many partitions at a low rate per partition, each batch may contain only a few records even if overall producer throughput is fairly high.
 
-Ví dụ:
+Example:
 
 ```text
 Producer accumulator
@@ -65,120 +65,120 @@ Partition 0: [record A] [record B] [record C] ---> Batch 0
 Partition 1: [record D] [record E]             ---> Batch 1
 Partition 2: [record F]                         ---> Batch 2
 
-Các batch được gửi theo cơ chế request của producer.
+Batches are sent according to the producer's request mechanism.
 ```
 
-Nếu một key nóng khiến phần lớn record đi vào một partition, batch của partition đó có thể đầy nhanh nhưng partition trở thành nút thắt. Nếu key phân tán đều trên nhiều partition nhưng tốc độ từng partition thấp, producer có thể tạo nhiều batch nhỏ. Cần nhìn cả số liệu theo partition lẫn tổng số liệu của producer.
+If a hot key causes most records to go to one partition, that partition's batch can fill quickly, but the partition becomes a bottleneck. If keys are evenly spread across many partitions while the per-partition rate is low, the producer may create many small batches. You need to inspect both per-partition metrics and overall producer metrics.
 
-## 3. `batch.size`: ngưỡng kích thước batch
+## 3. `batch.size`: the batch size threshold
 
-`batch.size` được tính bằng byte và đặt kích thước mục tiêu cho batch record của mỗi partition. Producer cố gắng gom các record vào batch cho đến khi batch đạt ngưỡng này hoặc đến lúc batch cần được gửi theo một điều kiện khác.
+`batch.size` is measured in bytes and sets the target size for each partition's record batch. The producer tries to accumulate records into a batch until the batch reaches this threshold or until the batch needs to be sent due to another condition.
 
-Ví dụ cấu hình:
+Configuration example:
 
 ```properties
 batch.size=32768
 ```
 
-Giá trị trên tương đương 32 KiB. Nó chỉ là ví dụ cấu hình, không phải khuyến nghị mặc định cho mọi ứng dụng.
+The value above equals 32 KiB. It is only a configuration example, not a default recommendation for every application.
 
-### 3.1. Tăng `batch.size` có thể cải thiện điều gì?
+### 3.1. What can increasing `batch.size` improve?
 
-Khi batch có thể chứa nhiều record hơn:
+When a batch can hold more records:
 
-- Producer có cơ hội gửi ít batch hơn cho cùng số record.
-- Chi phí request và giao thức được chia sẻ cho nhiều record.
-- Compression thường có nhiều dữ liệu để tìm mẫu lặp, nên có thể đạt tỷ lệ nén tốt hơn.
-- Throughput có thể tăng nếu hệ thống đang bị giới hạn bởi overhead của các request nhỏ.
+- The producer has the opportunity to send fewer batches for the same number of records.
+- Request and protocol overhead is amortized across more records.
+- Compression typically has more data to find repeated patterns, potentially achieving a better compression ratio.
+- Throughput can increase if the system is limited by the overhead of small requests.
 
-Tuy nhiên, batch lớn hơn chỉ hữu ích nếu tốc độ record trên từng partition đủ để lấp đầy batch hoặc thời gian chờ cho phép producer gom thêm record. Nếu traffic rất thưa, tăng `batch.size` có thể không thay đổi số record trong batch vì `linger.ms` hết hạn trước.
+However, a larger batch is only useful if the per-partition record rate is high enough to fill the batch or the wait time allows the producer to accumulate more records. If traffic is very sparse, increasing `batch.size` may not change the number of records in a batch because `linger.ms` expires first.
 
-### 3.2. Đánh đổi của batch lớn
+### 3.2. Trade-offs of large batches
 
-Batch lớn có thể tăng lượng bộ nhớ producer cần dành cho các partition đang hoạt động. `batch.size` là tham số áp dụng cho batch theo partition, nên số partition có dữ liệu đồng thời là yếu tố cần tính đến khi ước lượng memory pressure. Bộ nhớ thực tế còn phụ thuộc số batch đang chờ, kích thước record, compression và `buffer.memory`.
+Large batches can increase the memory the producer needs to allocate for active partitions. `batch.size` applies per partition batch, so the number of partitions receiving data concurrently is a factor to account for when estimating memory pressure. Actual memory usage also depends on the number of pending batches, record sizes, compression, and `buffer.memory`.
 
-Batch lớn cũng có thể làm tăng thời gian chờ để gom đủ dữ liệu nếu traffic không liên tục. Ngoài ra, request lớn cần được kiểm tra tương thích với giới hạn ở producer, broker và topic như `max.request.size`, `message.max.bytes` hoặc `max.message.bytes` tùy cấu hình và phiên bản. Không nên tăng batch đến mức khiến request vượt giới hạn của hệ thống.
+Large batches can also increase wait time to accumulate enough data if traffic is intermittent. In addition, large requests must be checked for compatibility with limits on the producer, broker, and topic, such as `max.request.size`, `message.max.bytes`, or `max.message.bytes` depending on configuration and version. Do not increase batch size to the point where requests exceed system limits.
 
-Một record đơn lẻ lớn hơn `batch.size` không đồng nghĩa producer sẽ cắt record thành nhiều record nhỏ. `batch.size` là ngưỡng batching, không phải cơ chế chia nhỏ payload hay giới hạn kích thước record. Kích thước record và request vẫn chịu các giới hạn riêng.
+A single record larger than `batch.size` does not mean the producer will split the record into smaller records. `batch.size` is a batching threshold, not a payload-splitting mechanism or a record size limit. Record and request sizes are still governed by their own limits.
 
-## 4. `linger.ms`: thời gian chờ gom thêm record
+## 4. `linger.ms`: wait time to accumulate more records
 
-`linger.ms` cho producer biết có thể chờ thêm tối đa bao lâu để gom thêm record vào batch trước khi gửi batch chưa đầy. Giá trị được tính bằng mili giây.
+`linger.ms` tells the producer the maximum extra time it can wait to group more records into a batch before sending an unfilled batch. The value is measured in milliseconds.
 
-Ví dụ:
+Example:
 
 ```properties
 linger.ms=5
 ```
 
-Nếu batch chưa đầy, producer có thể đợi thêm record trong khoảng thời gian này. Nếu batch đầy trước khi hết thời gian chờ, producer có thể gửi ngay mà không cần đợi đủ `linger.ms`.
+If a batch is not yet full, the producer can wait for additional records during this period. If the batch fills up before the wait time expires, the producer can send immediately without waiting the full `linger.ms`.
 
-### 4.1. Tăng `linger.ms` thường giúp khi nào?
+### 4.1. When does increasing `linger.ms` usually help?
 
-Tăng thời gian chờ có thể hữu ích khi lưu lượng đến không liên tục hoặc mỗi partition nhận record với tốc độ vừa phải. Thay vì gửi ngay batch chỉ có một vài record, producer có thêm thời gian gom record tiếp theo.
+Increasing the wait time can be helpful when incoming traffic is bursty/intermittent or each partition receives records at a moderate rate. Instead of immediately sending a batch with only a few records, the producer gets extra time to accumulate subsequent records.
 
-Ví dụ, một partition nhận khoảng 100 record mỗi mili giây có thể lấp đầy batch nhanh. Trong trường hợp đó, `linger.ms` nhỏ vẫn có thể tạo batch lớn vì batch đầy trước khi timer hết hạn. Ngược lại, nếu partition chỉ nhận một vài record trong vài mili giây, tăng linger có thể tăng số record mỗi batch.
+For example, a partition receiving around 100 records per millisecond can fill a batch quickly. In that case, a small `linger.ms` can still produce large batches because the batch fills before the timer expires. Conversely, if a partition only receives a few records over several milliseconds, increasing linger can increase the number of records per batch.
 
-### 4.2. Đánh đổi của thời gian chờ
+### 4.2. Trade-offs of wait time
 
-Khi traffic thấp, record đầu tiên của batch có thể phải đợi gần hết khoảng linger để batch được gửi. Vì vậy, tăng `linger.ms` có thể làm tăng latency từ lúc ứng dụng gọi `send()` đến lúc producer phát request.
+When traffic is low, the first record in a batch may have to wait nearly the entire linger period before the batch is sent. Therefore, increasing `linger.ms` can increase the latency from when the application calls `send()` to when the producer issues the request.
 
-Khi traffic cao, batch thường đầy trước khi linger hết hạn, nên việc tăng linger có thể ít tác động đến latency thực tế. Tuy nhiên, không nên suy ra rằng linger luôn miễn phí: traffic thay đổi theo thời gian, phân bố theo partition và trạng thái buffer có thể khiến một số batch vẫn phải chờ.
+When traffic is high, batches often fill up before linger expires, so increasing linger may have little impact on actual latency. However, you should not assume linger is always free: traffic varies over time, per-partition distribution varies, and buffer state can still cause some batches to wait.
 
-`linger.ms` không phải timeout để broker xác nhận ghi. Nó điều khiển thời gian gom batch ở producer. Các tham số như `request.timeout.ms`, `delivery.timeout.ms` và `max.block.ms` giải quyết các khía cạnh timeout khác nhau.
+`linger.ms` is not a timeout for the broker to acknowledge a write. It controls batch accumulation time on the producer. Parameters such as `request.timeout.ms`, `delivery.timeout.ms`, and `max.block.ms` address different timeout aspects.
 
-## 5. Hai tham số phối hợp với nhau
+## 5. How the two parameters work together
 
-`batch.size` và `linger.ms` cùng điều khiển điều kiện gom dữ liệu:
+`batch.size` and `linger.ms` jointly control the data accumulation condition:
 
-| Tình huống | Vai trò nổi bật | Hành vi có thể thấy |
+| Scenario | Prominent role | Observable behavior |
 |---|---|---|
-| Traffic cao trên mỗi partition | `batch.size` | Batch đầy nhanh và được gửi trước khi linger hết hạn |
-| Traffic thấp trên mỗi partition | `linger.ms` | Producer chờ thêm record để batch có nhiều dữ liệu hơn |
-| Batch size nhỏ, traffic cao | `batch.size` | Batch được gửi thường xuyên, có thể tăng số request |
-| Linger lớn, traffic thưa | `linger.ms` | Batch có thể lớn hơn nhưng record đầu phải chờ lâu hơn |
-| Nhiều partition, ít record mỗi partition | Cả hai | Nhiều batch nhỏ; tăng linger có thể gom thêm nhưng tăng latency |
+| High traffic per partition | `batch.size` | Batches fill quickly and are sent before linger expires |
+| Low traffic per partition | `linger.ms` | Producer waits for more records so batches hold more data |
+| Small batch size, high traffic | `batch.size` | Batches are sent frequently, potentially increasing request count |
+| Large linger, sparse traffic | `linger.ms` | Batches can be larger, but the first record waits longer |
+| Many partitions, few records per partition | Both | Many small batches; increasing linger can group more but increases latency |
 
-Một cách hình dung:
+One way to visualize it:
 
 ```text
-Batch được gửi khi:
-  - batch đạt ngưỡng batch.size, hoặc
-  - thời gian chờ linger.ms đã hết,
-  - hoặc một điều kiện gửi khác của producer được kích hoạt.
+A batch is sent when:
+  - the batch reaches the batch.size threshold, or
+  - the linger.ms wait time has expired,
+  - or another producer send condition is triggered.
 ```
 
-Không nên xem hai tham số như hai nút độc lập. Tăng `batch.size` nhưng giữ linger rất thấp có thể không tạo được batch lớn trong traffic thưa. Tăng linger nhưng batch size quá nhỏ cũng không giúp gom nhiều record hơn ngưỡng đã đặt.
+Do not treat the two parameters as independent knobs. Increasing `batch.size` while keeping linger very low may fail to produce large batches under sparse traffic. Increasing linger when batch size is too small also will not group more records beyond the configured threshold.
 
-## 6. Ảnh hưởng đến latency, throughput và compression
+## 6. Impact on latency, throughput, and compression
 
 ### 6.1. Latency
 
-Latency gửi của producer có thể được nhìn thành nhiều phần: thời gian serialize và xếp hàng, thời gian chờ batch, thời gian request đi qua mạng và broker, thời gian chờ xác nhận theo `acks`, cùng các lần retry nếu có. `linger.ms` tác động trực tiếp đến thời gian chờ gom batch; `batch.size` tác động gián tiếp đến thời điểm batch đạt ngưỡng.
+Producer send latency can be broken into several parts: serialization and queueing time, batch wait time, network and broker request time, acknowledgement wait time according to `acks`, plus retries if any. `linger.ms` directly affects batch wait time; `batch.size` indirectly affects when a batch hits its threshold.
 
-Khi ứng dụng có SLA chặt cho từng event, hãy theo dõi p50, p95 và p99. Giá trị trung bình có thể che khuất những khoảng thời gian mà batch chưa đầy phải đợi linger hoặc producer chịu buffer pressure.
+When an application has strict per-event SLAs, track p50, p95, and p99. Averages can mask periods when unfilled batches wait for linger or the producer experiences buffer pressure.
 
 ### 6.2. Throughput
 
-Throughput là lượng record hoặc byte được xử lý trong một đơn vị thời gian. Batching có thể tăng throughput bằng cách giảm overhead trên mỗi record. Tuy nhiên, nếu broker, disk, network, partition leader hoặc consumer là nút thắt, tăng batch có thể không cải thiện throughput tổng thể.
+Throughput is the number of records or bytes processed per unit of time. Batching can increase throughput by reducing per-record overhead. However, if the broker, disk, network, partition leader, or consumer is the bottleneck, increasing batch size may not improve overall throughput.
 
-Đo cả records/sec và bytes/sec. Hai workload có cùng records/sec nhưng kích thước record khác nhau có thể có đặc tính batching và compression rất khác nhau.
+Measure both records/sec and bytes/sec. Two workloads with the same records/sec but different record sizes can exhibit very different batching and compression characteristics.
 
 ### 6.3. Compression
 
-Kafka nén dữ liệu theo record batch. Batch lớn hơn thường cung cấp nhiều dữ liệu hơn để thuật toán compression khai thác mẫu lặp, có thể giảm byte truyền qua mạng và byte lưu trữ. Tỷ lệ cải thiện phụ thuộc nội dung payload, codec, kích thước batch và chi phí CPU.
+Kafka compresses data per record batch. Larger batches usually give the compression algorithm more data to exploit repeated patterns, which can reduce network bytes and storage bytes. The improvement ratio depends on payload content, codec, batch size, and CPU cost.
 
-Nếu producer gửi nhiều batch rất nhỏ, compression có thể kém hiệu quả hơn. Tuy nhiên, không nên tăng linger quá mức chỉ để tối ưu compression nếu latency của ứng dụng không chấp nhận được. Hãy đo `compression-rate-avg`, byte rate và CPU cùng lúc.
+If the producer sends many very small batches, compression can be less effective. However, do not increase linger excessively just to optimize compression if application latency becomes unacceptable. Measure `compression-rate-avg`, byte rate, and CPU simultaneously.
 
-### 6.4. Bộ nhớ và áp lực buffer
+### 6.4. Memory and buffer pressure
 
-Producer giữ record trong buffer trước khi gửi. `buffer.memory` đặt tổng bộ nhớ mà producer dành cho các record đang chờ gửi. Nếu producer không thể gửi đủ nhanh, accumulator có thể đầy; các lệnh `send()` mới có thể phải chờ tối đa theo `max.block.ms` rồi phát sinh lỗi nếu vẫn không lấy được buffer.
+The producer holds records in buffers before sending. `buffer.memory` sets the total memory the producer allocates for records waiting to be sent. If the producer cannot send fast enough, the accumulator can fill up; new `send()` calls may have to wait up to `max.block.ms` and raise an error if a buffer still cannot be acquired.
 
-Tăng `batch.size` và `linger.ms` có thể làm record nằm trong accumulator lâu hơn và tăng nhu cầu bộ nhớ khi nhiều partition hoạt động. Nếu buffer pressure tăng, hãy kiểm tra broker throughput, request latency, retries, số partition và kích thước record trước khi tiếp tục tăng batch.
+Increasing `batch.size` and `linger.ms` can keep records in the accumulator longer and increase memory demand when many partitions are active. If buffer pressure rises, check broker throughput, request latency, retries, partition count, and record size before increasing batch size further.
 
-## 7. Cấu hình bằng Java Kafka client
+## 7. Configuring with the Java Kafka client
 
-Ví dụ sau cấu hình batching tường minh cho một producer:
+The following example configures batching explicitly for a producer:
 
 ```java
 import java.util.Properties;
@@ -205,13 +205,13 @@ public class ProducerFactoryExample {
 }
 ```
 
-Giá trị trong ví dụ là điểm bắt đầu cho một phép thử, không phải cấu hình chuẩn cho mọi môi trường. `compression.type=lz4` cũng là lựa chọn minh họa; codec cần được chọn theo phiên bản client/broker, CPU, yêu cầu tương thích và kết quả benchmark. Producer phải được đóng đúng cách để flush các record còn lại và giải phóng tài nguyên.
+The values in the example are a starting point for an experiment, not a standard configuration for every environment. `compression.type=lz4` is also an illustrative choice; the codec must be chosen based on client/broker version, CPU, compatibility requirements, and benchmark results. The producer must be closed properly to flush remaining records and release resources.
 
-### 7.1. Gửi bất đồng bộ để tạo cơ hội batching
+### 7.1. Sending asynchronously to enable batching
 
-Producer API vốn bất đồng bộ. Nếu ứng dụng gọi `send()` rồi lập tức gọi `get()` cho từng record, luồng gửi bị chặn chờ xác nhận và có thể làm giảm số record đang chờ để gom batch.
+The Producer API is inherently asynchronous. If an application calls `send()` and immediately calls `get()` for every record, the sending thread is blocked waiting for acknowledgement and can reduce the number of pending records available for batching.
 
-Ví dụ gửi nhiều record mà xử lý kết quả qua callback:
+Example of sending multiple records while handling results via callback:
 
 ```java
 for (OrderEvent event : events) {
@@ -223,26 +223,26 @@ for (OrderEvent event : events) {
 
     producer.send(record, (metadata, exception) -> {
         if (exception != null) {
-            // Ghi nhận lỗi và chuyển sang chính sách xử lý phù hợp.
+            // Record the error and route to the appropriate handling policy.
             return;
         }
 
-        // Có thể ghi nhận partition và offset để quan sát.
+        // Partition and offset can be recorded for observability.
     });
 }
 ```
 
-Ứng dụng vẫn cần kiểm soát số lượng record đang gửi, xử lý lỗi callback và bảo đảm thứ tự nghiệp vụ theo thiết kế. Gửi bất đồng bộ không có nghĩa được phép bỏ qua backpressure hoặc để hàng đợi trong ứng dụng tăng vô hạn.
+The application still needs to control the number of in-flight records, handle callback errors, and ensure business ordering by design. Asynchronous sending does not mean ignoring backpressure or letting application queues grow without bound.
 
-### 7.2. Đừng gọi `flush()` sau mỗi record
+### 7.2. Do not call `flush()` after every record
 
-`flush()` yêu cầu producer gửi các record đang được buffer và chờ các request đang gửi hoàn tất theo API. Gọi `flush()` sau từng record làm mất phần lớn cơ hội gom batch, tăng số request và có thể làm throughput giảm mạnh.
+`flush()` instructs the producer to send buffered records and wait for in-flight requests to complete per the API. Calling `flush()` after every record eliminates most batching opportunities, increases request count, and can severely degrade throughput.
 
-Thông thường chỉ flush tại ranh giới cần thiết như trước khi đóng producer, trong một thao tác điều phối đặc biệt hoặc khi ứng dụng thực sự cần bảo đảm các record đã được gửi trước khi tiếp tục. Không dùng flush như cơ chế xác nhận cho từng message trong luồng thông thường.
+Typically, only flush at necessary boundaries such as before closing the producer, during a special coordination step, or when the application genuinely needs to ensure previously sent records have been processed before continuing. Do not use flush as a per-message acknowledgement mechanism in the normal flow.
 
-## 8. Cấu hình bằng Spring Kafka
+## 8. Configuring with Spring Kafka
 
-Spring Boot cho phép đặt cấu hình Kafka producer trong `application.yml` hoặc `application.properties`. Ví dụ YAML:
+Spring Boot allows configuring Kafka producer properties in `application.yml` or `application.properties`. YAML example:
 
 ```yaml
 spring:
@@ -258,9 +258,9 @@ spring:
         compression.type: lz4
 ```
 
-`batch-size` là thuộc tính Spring Boot được ánh xạ đến `batch.size`. `linger.ms`, `buffer.memory` và `compression.type` là Kafka producer properties được chuyển qua `properties`. Cấu trúc cấu hình cụ thể có thể thay đổi theo phiên bản Spring Boot; hãy đối chiếu metadata/configuration reference của dependency đang sử dụng.
+`batch-size` is a Spring Boot property mapped to `batch.size`. `linger.ms`, `buffer.memory`, and `compression.type` are Kafka producer properties passed via `properties`. Exact configuration structure may vary across Spring Boot versions; verify against the configuration reference/metadata of your dependency version.
 
-Nếu tự tạo `ProducerFactory`, có thể đặt các thuộc tính tương ứng trong map cấu hình:
+If creating a `ProducerFactory` manually, you can put the corresponding properties in the configuration map:
 
 ```java
 Map<String, Object> props = new HashMap<>();
@@ -276,111 +276,111 @@ KafkaTemplate<String, String> kafkaTemplate =
     new KafkaTemplate<>(producerFactory);
 ```
 
-Spring Kafka không thay đổi cơ chế batching bên dưới. `KafkaTemplate` vẫn gửi qua Kafka producer client, nên các nguyên tắc về batch theo partition, linger, buffer và compression vẫn áp dụng.
+Spring Kafka does not change the underlying batching mechanism. `KafkaTemplate` still sends through the Kafka producer client, so the rules regarding per-partition batches, linger, buffers, and compression still apply.
 
-## 9. Đọc metrics để biết batch có hiệu quả không
+## 9. Reading metrics to tell if batching is effective
 
-Không thể kết luận batching tốt chỉ bằng việc tăng `batch.size` hoặc `linger.ms`. Hãy xem các producer metrics cùng với latency và throughput của ứng dụng.
+You cannot conclude batching is good simply by increasing `batch.size` or `linger.ms`. Examine producer metrics alongside application latency and throughput.
 
-| Metric | Ý nghĩa quan sát | Cách diễn giải |
+| Metric | What it observes | How to interpret |
 |---|---|---|
-| `batch-size-avg` | Kích thước batch trung bình | So sánh với `batch.size`; batch quá nhỏ có thể cho thấy traffic thưa hoặc nhiều partition |
-| `records-per-request-avg` | Số record trung bình trong một request | Cho biết hiệu quả gom record trên request |
-| `record-queue-time-avg` | Thời gian record nằm trong producer trước khi gửi | Tăng có thể phản ánh linger hoặc áp lực hàng đợi |
-| `request-latency-avg` | Độ trễ request broker | Giúp phân biệt thời gian chờ batch với thời gian broker/network |
-| `compression-rate-avg` | Tỷ lệ nén của dữ liệu batch | Đánh giá hiệu quả compression theo workload |
-| `bufferpool-wait-time` | Thời gian producer chờ lấy buffer | Tăng là dấu hiệu cần điều tra buffer pressure hoặc broker không theo kịp |
-| `record-send-rate` | Tốc độ gửi record | Dùng để đối chiếu throughput trước/sau tuning |
-| `record-error-rate` và `record-retry-rate` | Tỷ lệ lỗi và retry | Đảm bảo tuning không làm tăng lỗi hoặc che khuất vấn đề broker |
+| `batch-size-avg` | Average batch size | Compare against `batch.size`; very small batches can indicate sparse traffic or many partitions |
+| `records-per-request-avg` | Average records per request | Shows how effectively records are grouped per request |
+| `record-queue-time-avg` | Time records spend in the producer before sending | Increases can reflect linger or queue pressure |
+| `request-latency-avg` | Broker request latency | Helps separate batch wait time from broker/network time |
+| `compression-rate-avg` | Batch data compression ratio | Evaluates compression effectiveness for the workload |
+| `bufferpool-wait-time` | Time producer waits to acquire buffers | Increases signal the need to investigate buffer pressure or a broker falling behind |
+| `record-send-rate` | Record send rate | Used to compare throughput before and after tuning |
+| `record-error-rate` and `record-retry-rate` | Error and retry rates | Ensures tuning does not increase errors or mask broker issues |
 
-Tên metric, đơn vị và cách xuất có thể khác theo phiên bản client hoặc hệ thống metrics. Dùng JMX/metrics exporter đang triển khai để xác nhận metric thực tế. Đặc biệt, `batch-size-avg` thấp không tự động có nghĩa batch size cấu hình quá nhỏ; có thể mỗi partition nhận quá ít record trong khoảng linger.
+Metric names, units, and export formats can differ by client version or metrics system. Check the actual metrics exposed via your JMX/metrics exporter. In particular, a low `batch-size-avg` does not automatically mean the configured batch size is too small; each partition may simply be receiving too few records within the linger window.
 
-### 9.1. Đọc kết hợp các dấu hiệu
+### 9.1. Correlating signals
 
-- `batch-size-avg` thấp, `records-per-request-avg` thấp và queue time thấp: producer có thể đang gửi batch nhỏ do traffic thưa hoặc số partition lớn. Thử tăng linger có kiểm soát và quan sát latency.
-- Batch trung bình gần ngưỡng, request rate cao: có thể batch đang đầy nhanh. Tăng batch size có thể giảm số request nếu memory và latency cho phép.
-- Queue time tăng cùng buffer wait: producer có thể đang bị nghẽn gửi hoặc buffer. Kiểm tra broker/network/retry trước khi tăng batch size.
-- Compression tốt hơn nhưng p99 tăng vượt SLA: giảm linger hoặc batch size, hoặc xem lại codec và tải CPU.
-- Throughput không đổi dù batch tăng: nút thắt có thể nằm ở broker, disk, network, partition leader hoặc consumer chứ không phải batching.
+- Low `batch-size-avg`, low `records-per-request-avg`, and low queue time: the producer may be sending small batches due to sparse traffic or a high partition count. Try increasing linger in a controlled way and observe latency.
+- Average batch near the threshold, high request rate: batches may be filling quickly. Increasing batch size can reduce request count if memory and latency permit.
+- Queue time rising alongside buffer wait: the producer may be experiencing send or buffer congestion. Check broker/network/retries before increasing batch size.
+- Better compression but p99 exceeds SLA: reduce linger or batch size, or review the codec and CPU load.
+- Throughput unchanged even though batch size grew: the bottleneck may be at the broker, disk, network, partition leader, or consumer rather than batching.
 
-## 10. Quy trình tuning có kiểm soát
+## 10. Controlled tuning process
 
-Hãy dùng benchmark hoặc traffic replay với kích thước record, số partition, phân bố key và tốc độ gửi gần với production. Thay đổi một nhóm tham số có chủ đích và giữ nguyên các điều kiện khác để so sánh.
+Use benchmarks or traffic replay with record sizes, partition counts, key distributions, and send rates close to production. Change one parameter group purposefully and keep other conditions constant for comparison.
 
-Một quy trình thực tế:
+A practical process:
 
-1. **Ghi baseline:** lưu throughput records/sec và bytes/sec, p50/p95/p99 send latency, batch-size-avg, records-per-request-avg, queue time, buffer wait, retry và CPU.
-2. **Xác định SLA:** chốt giới hạn latency, yêu cầu độ bền, mức mất dữ liệu chấp nhận được và mục tiêu throughput.
-3. **Kiểm tra workload:** ghi nhận kích thước record, số partition hoạt động, key skew, số producer instance và traffic theo từng partition.
-4. **Thử linger:** giữ batch size cố định, tăng `linger.ms` từng bước nhỏ. Quan sát batch size, queue time và p99.
-5. **Thử batch size:** giữ linger tại giá trị phù hợp, thay đổi `batch.size` để xem request rate, throughput và memory.
-6. **Thử compression:** nếu phù hợp, benchmark codec cùng batch settings vì hiệu quả nén phụ thuộc cả payload và batch.
-7. **Chạy đủ lâu:** bao gồm giai đoạn warm-up, tải ổn định và giai đoạn burst; tránh kết luận từ một khoảng đo ngắn.
-8. **Kiểm tra lỗi và phục hồi:** xác nhận retries, buffer wait, delivery timeout và hành vi khi broker chậm vẫn trong giới hạn.
-9. **Chọn cấu hình:** chọn phương án đạt SLA với throughput và tài nguyên phù hợp; lưu lại cấu hình, workload và kết quả để có thể tái lập.
+1. **Capture baseline:** record throughput in records/sec and bytes/sec, p50/p95/p99 send latency, `batch-size-avg`, `records-per-request-avg`, queue time, buffer wait, retries, and CPU.
+2. **Define SLAs:** lock down latency limits, durability requirements, acceptable data loss level, and throughput targets.
+3. **Inspect workload:** record message size, active partition count, key skew, producer instance count, and per-partition traffic.
+4. **Test linger:** hold batch size constant and increase `linger.ms` in small steps. Observe batch size, queue time, and p99.
+5. **Test batch size:** hold linger at a suitable value and vary `batch.size` to observe request rate, throughput, and memory.
+6. **Test compression:** if appropriate, benchmark codecs together with batch settings because compression efficiency depends on both payload and batch.
+7. **Run long enough:** include warm-up, steady load, and burst phases; avoid drawing conclusions from a short measurement window.
+8. **Verify errors and recovery:** confirm retries, buffer wait, delivery timeout, and slow-broker behavior stay within limits.
+9. **Select configuration:** choose the option that meets SLAs with suitable throughput and resource usage; save the configuration, workload, and results for reproducibility.
 
-Ví dụ ma trận thử nghiệm:
+Example test matrix:
 
-| Lần thử | `batch.size` | `linger.ms` | Mục đích |
+| Run | `batch.size` | `linger.ms` | Purpose |
 |---|---:|---:|---|
-| A | 16 KiB | 0 ms | Baseline ít chờ |
-| B | 16 KiB | 5 ms | Đo ảnh hưởng của linger |
-| C | 32 KiB | 5 ms | Đo ảnh hưởng của batch size |
-| D | 64 KiB | 5 ms | Kiểm tra lợi ích khi batch lớn hơn |
-| E | 32 KiB | 10 ms | Kiểm tra thêm thời gian gom batch |
+| A | 16 KiB | 0 ms | Minimal-wait baseline |
+| B | 16 KiB | 5 ms | Measure impact of linger |
+| C | 32 KiB | 5 ms | Measure impact of batch size |
+| D | 64 KiB | 5 ms | Check benefit of larger batches |
+| E | 32 KiB | 10 ms | Test additional batch accumulation time |
 
-Các giá trị trên chỉ là ma trận ví dụ. Chọn bước thử theo SLA, lưu lượng và phiên bản Kafka. Đừng thay đồng thời `batch.size`, `linger.ms`, `acks`, compression, số partition và concurrency rồi quy toàn bộ thay đổi kết quả cho một tham số.
+The values above are only an example matrix. Choose test steps according to SLA, traffic, and Kafka version. Do not change `batch.size`, `linger.ms`, `acks`, compression, partition count, and concurrency simultaneously and then attribute the entire result change to one parameter.
 
-## 11. Các yếu tố khác ảnh hưởng đến batching
+## 11. Other factors affecting batching
 
-### 11.1. Số partition và phân bố key
+### 11.1. Partition count and key distribution
 
-Vì batch được gom theo partition, số partition càng nhiều thì lưu lượng tổng càng bị chia nhỏ nếu tốc độ gửi không tăng tương ứng. Một producer gửi 10.000 record/giây vào 10 partition có thể có cơ hội lấp batch khác với producer gửi cùng lượng đó vào 100 partition.
+Because batches are grouped per partition, more partitions split total traffic further if the send rate does not grow proportionally. A producer sending 10,000 records/sec into 10 partitions has a different opportunity to fill batches than one sending the same volume into 100 partitions.
 
-Key skew cũng làm phân bố batch không đồng đều. Một partition có thể liên tục tạo batch đầy trong khi nhiều partition khác chỉ có batch nhỏ. Tuning producer không thể sửa hoàn toàn vấn đề phân bố key; cần kiểm tra partitioner và thiết kế key.
+Key skew also creates uneven batch distribution. One partition may continuously form full batches while many others only have small batches. Producer tuning cannot completely fix key distribution issues; inspect the partitioner and key design.
 
-### 11.2. Kích thước record
+### 11.2. Record size
 
-Với record nhỏ, batching thường có nhiều lợi ích vì overhead trên mỗi record tương đối lớn. Với record lớn, batch có thể đạt ngưỡng chỉ sau vài record. Cần đo cả số record/batch và byte/batch để hiểu đúng hiệu quả.
+With small records, batching usually brings large benefits because per-record overhead is relatively high. With large records, a batch may reach its threshold after only a few records. Measure both records/batch and bytes/batch to understand true effectiveness.
 
-### 11.3. `buffer.memory` và `max.block.ms`
+### 11.3. `buffer.memory` and `max.block.ms`
 
-`buffer.memory` giới hạn bộ nhớ producer dành cho các record đang chờ gửi. `max.block.ms` giới hạn thời gian các lời gọi như `send()` có thể chờ khi cần metadata hoặc buffer. Nếu producer bị nghẽn, tăng `batch.size` mà không xem xét `buffer.memory` có thể làm áp lực bộ nhớ nặng hơn.
+`buffer.memory` limits the memory the producer allocates for pending records. `max.block.ms` limits how long calls such as `send()` can wait when metadata or buffer space is needed. If the producer is congested, increasing `batch.size` without considering `buffer.memory` can worsen memory pressure.
 
 ### 11.4. `compression.type`
 
-Compression hoạt động trên batch. Batch lớn hơn có thể cải thiện compression ratio, nhưng codec có chi phí CPU khác nhau. Nếu CPU producer đã bão hòa, codec nặng có thể làm throughput giảm dù byte truyền thấp hơn. Benchmark phải ghi nhận cả CPU và network.
+Compression operates on batches. Larger batches can improve the compression ratio, but codecs have different CPU costs. If producer CPU is already saturated, a heavy codec can reduce throughput even though fewer bytes are transmitted. Benchmarks must record both CPU and network.
 
-### 11.5. `acks`, retry và delivery timeout
+### 11.5. `acks`, retries, and delivery timeout
 
-`acks` quyết định mức xác nhận producer chờ từ broker; retries và idempotence ảnh hưởng cách producer xử lý lỗi tạm thời. `delivery.timeout.ms` đặt giới hạn tổng thời gian gửi thành công trước khi record được xem là thất bại. Các tham số này ảnh hưởng send latency nhưng không phải cơ chế batching. Khi request latency cao, hãy phân biệt phần thời gian chờ batch với thời gian chờ broker xác nhận.
+`acks` determines the level of acknowledgement the producer waits for from the broker; retries and idempotence affect how the producer handles transient errors. `delivery.timeout.ms` sets the total time limit for successful delivery before a record is considered failed. These parameters affect send latency, though they are not the batching mechanism itself. When request latency is high, distinguish batch wait time from broker acknowledgement wait time.
 
-## 12. Những sai lầm thường gặp
+## 12. Common mistakes
 
-| Sai lầm | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Tăng `batch.size` thật lớn mà không đo | Tăng bộ nhớ, có thể không cải thiện batch nếu traffic thưa | Tuning theo số liệu trên từng partition |
-| Đặt `linger.ms` cao để tối đa hóa batch | Tăng latency của record ở tải thấp | Ràng buộc theo SLA p95/p99 |
-| Nghĩ `linger.ms` là thời gian broker xử lý | Chẩn đoán sai nguyên nhân latency | Phân biệt queue time, request latency và delivery timeout |
-| Gọi `flush()` sau mỗi record | Phá cơ hội batching và tăng request overhead | Flush tại ranh giới cần thiết, không trong luồng từng record |
-| Gọi `send().get()` liên tục cho từng record | Chặn producer thread của ứng dụng, giảm concurrency | Dùng callback/future và giới hạn số record đang chờ |
-| Chỉ nhìn tổng throughput | Bỏ qua partition nóng và batch nhỏ ở partition khác | Theo dõi metrics và phân bố tải theo partition |
-| Chỉ đo latency trung bình | Bỏ qua tail latency | Theo dõi p50, p95 và p99 |
-| Tăng batch mà quên giới hạn request | Có thể gặp lỗi kích thước request/record | Kiểm tra producer, broker và topic size limits |
+| Increasing `batch.size` very high without measuring | Increases memory usage; may not improve batches if traffic is sparse | Tune using per-partition metrics |
+| Setting `linger.ms` high to maximize batches | Increases record latency at low load | Constrain by p95/p99 SLA |
+| Thinking `linger.ms` is broker processing time | Misdiagnoses the root cause of latency | Distinguish queue time, request latency, and delivery timeout |
+| Calling `flush()` after every record | Destroys batching opportunities and increases request overhead | Flush at required boundaries, not in per-record flow |
+| Calling `send().get()` consecutively for every record | Blocks application producer thread, reducing concurrency | Use callbacks/futures and bound in-flight records |
+| Looking only at total throughput | Misses hot partitions and small batches on other partitions | Monitor per-partition metrics and load distribution |
+| Measuring only average latency | Misses tail latency | Monitor p50, p95, and p99 |
+| Increasing batch size while forgetting request limits | May hit request/record size errors | Check producer, broker, and topic size limits |
 
-## 13. Bài tập tự kiểm tra
+## 13. Self-check exercise
 
-Một producer gửi sự kiện đơn hàng vào 48 partition. Mỗi partition chỉ nhận record rải rác, `batch-size-avg` thấp, `records-per-request-avg` gần 1 và p99 latency còn dư ngân sách 8 ms. Hãy trả lời:
+A producer sends order events to 48 partitions. Each partition receives records sporadically, `batch-size-avg` is low, `records-per-request-avg` is close to 1, and p99 latency still has an 8 ms budget remaining. Answer:
 
-1. Vì sao tổng throughput của producer có thể cao nhưng batch ở từng partition vẫn nhỏ?
-2. Thử tăng `linger.ms` có thể cải thiện điều gì và ảnh hưởng đến metric nào?
-3. Nếu tăng `batch.size` nhưng giữ `linger.ms` rất thấp, batch có nhất thiết lớn hơn không?
-4. Vì sao tăng `buffer.memory` không phải giải pháp đầu tiên khi `bufferpool-wait-time` tăng?
-5. Nếu batch lớn hơn cải thiện compression nhưng p99 vượt SLA, bạn sẽ điều chỉnh theo hướng nào?
-6. Vì sao không nên gọi `flush()` sau từng record để chắc chắn dữ liệu được gửi?
+1. Why can overall producer throughput be high while per-partition batches remain small?
+2. What can increasing `linger.ms` improve, and which metrics does it affect?
+3. If you increase `batch.size` while keeping `linger.ms` very low, will batches necessarily get larger?
+4. Why is increasing `buffer.memory` not the first solution when `bufferpool-wait-time` rises?
+5. If larger batches improve compression but p99 exceeds SLA, in which direction should you adjust?
+6. Why should you not call `flush()` after every record to be sure data is sent?
 
-Gợi ý: batching diễn ra theo partition; linger giúp gom thêm record khi batch chưa đầy; batch size là ngưỡng kích thước; buffer wait có thể là dấu hiệu producer không gửi kịp; và cần đo cả latency tail, throughput, CPU, network cùng compression.
+Hint: batching happens per partition; linger helps accumulate more records when batches are not full; batch size is a size threshold; buffer wait can be a sign the producer cannot send fast enough; and you need to measure tail latency, throughput, CPU, network, and compression together.
 
-## Kết luận
+## Conclusion
 
-`batch.size` xác định ngưỡng kích thước batch theo partition, còn `linger.ms` cho producer thời gian gom thêm record khi batch chưa đầy. Tăng hai tham số có thể giảm request overhead, tăng throughput và cải thiện compression, nhưng cũng có thể tăng latency và áp lực bộ nhớ. Hãy tuning dựa trên traffic mỗi partition, phân bố key, kích thước record, producer metrics và SLA p95/p99. Cấu hình tốt là cấu hình đạt mục tiêu của workload thực tế với tài nguyên và độ trễ có thể chấp nhận được.
+`batch.size` defines the per-partition batch size threshold, while `linger.ms` gives the producer time to accumulate more records when a batch is not yet full. Increasing these two parameters can reduce request overhead, increase throughput, and improve compression, but can also increase latency and memory pressure. Tune based on per-partition traffic, key distribution, record size, producer metrics, and p95/p99 SLAs. A good configuration is one that meets the real workload's goals with acceptable resources and latency.

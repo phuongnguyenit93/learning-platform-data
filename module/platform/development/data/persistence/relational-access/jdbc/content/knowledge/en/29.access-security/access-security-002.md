@@ -1,29 +1,29 @@
-# Kiểm soát tên bảng, tên cột và hướng sắp xếp bằng danh sách cho phép
+# Controlling Table Names, Column Names, and Sort Directions with an Allowlist
 
-Trong **JDBC**, `PreparedStatement` là công cụ quan trọng để truyền **giá trị dữ liệu** vào SQL một cách an toàn. Ví dụ `WHERE tenant_id = ?` hoặc `WHERE status = ?` cho phép ứng dụng dùng `setLong`, `setString` thay vì ghép dữ liệu đầu vào vào câu SQL. Nhưng có một giới hạn thường bị bỏ qua: **không thể dùng dấu `?` thay cho tên bảng, tên cột, từ khóa `ASC` hoặc `DESC`**.
+In **JDBC**, `PreparedStatement` is a vital tool for safely passing **data values** into SQL. For example, `WHERE tenant_id = ?` or `WHERE status = ?` lets the application use `setLong` and `setString` instead of concatenating input data into the SQL statement. However, there is an often-overlooked limitation: **you cannot use `?` in place of a table name, column name, `ASC`, or `DESC` keyword**.
 
-Đây là vấn đề quen thuộc khi thiết kế API báo cáo, tìm kiếm và phân trang. Client có thể yêu cầu xem dữ liệu `orders` hoặc `invoices`, sắp xếp theo `amount` hoặc `createdAt`, tăng hoặc giảm. Nếu server ghép trực tiếp các chuỗi này vào câu SQL, một input không hợp lệ có thể thay đổi cấu trúc truy vấn, dẫn đến **SQL injection**, truy vấn ngoài ý muốn hoặc lộ dữ liệu không được cấp quyền.
+This is a familiar challenge when designing reporting, search, and pagination APIs. A client may request to view `orders` or `invoices` data, sorted by `amount` or `createdAt`, ascending or descending. If the server concatenates these strings directly into the SQL statement, an invalid input can alter the query structure, leading to **SQL injection**, unintended queries, or exposure of unauthorized data.
 
-Giải pháp là dùng **danh sách cho phép (allowlist)**: ánh xạ từng lựa chọn nghiệp vụ hợp lệ sang **mảnh SQL cố định do lập trình viên định nghĩa**, từ chối mọi giá trị khác, và tiếp tục bind các **giá trị dữ liệu** bằng `PreparedStatement`. Phương pháp này khác hoàn toàn với việc “lọc vài ký tự nguy hiểm” hoặc bao tên trong dấu nháy rồi hy vọng đầu vào an toàn.
+The solution is to use an **allowlist**: map each valid business choice to a **fixed SQL fragment defined by the developer**, reject any other value, and continue binding **data values** with `PreparedStatement`. This approach is fundamentally different from "filtering a few dangerous characters" or quoting names and hoping the input is safe.
 
-Bài học thuộc chương **Bảo mật truy cập** của module **JDBC**, kết hợp SQL tham số hóa, `DataSource`, `Connection`, `PreparedStatement`, `ResultSet`, phân quyền theo tenant và giới hạn truy vấn quy mô lớn.
+This lesson belongs to the **Access Security** chapter of the **JDBC** module, combining parameterized SQL, `DataSource`, `Connection`, `PreparedStatement`, `ResultSet`, tenant-based authorization, and large-query limits.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **giá trị SQL** với **định danh SQL** (bảng, cột, alias) và **từ khóa cú pháp** (như `ASC`, `DESC`).
-- Giải thích tại sao `FROM ?`, `ORDER BY ?` và `ORDER BY column ?` không thay thế được việc kiểm soát cấu trúc SQL.
-- Thiết kế allowlist cho **tên bảng**, **cột được phép sắp xếp** và **hướng sắp xếp** bằng enum/map ánh xạ cố định.
-- Xây dựng repository JDBC có kiểm tra lựa chọn từ API, truy vấn tham số hóa và giới hạn kích thước kết quả.
-- Ngăn tình trạng cột hợp lệ ở bảng này nhưng bị dùng sai trong truy vấn bảng khác.
-- Phân biệt **cho phép sử dụng một identifier** với **quyền đọc/sửa dữ liệu** trong bảng đó.
-- Viết test cho input hợp lệ, input lạ, chuỗi có ý định injection, dữ liệu `NULL`, thứ tự ổn định và giới hạn phân trang.
-- Biết khi nào nên bỏ hoàn toàn SQL động để dùng các câu truy vấn cố định dễ kiểm toán hơn.
+- Distinguish **SQL values** from **SQL identifiers** (tables, columns, aliases) and **syntax keywords** (such as `ASC`, `DESC`).
+- Explain why `FROM ?`, `ORDER BY ?`, and `ORDER BY column ?` cannot replace controlling the SQL structure.
+- Design allowlists for **table names**, **sortable columns**, and **sort directions** using fixed mapping enums/maps.
+- Build a JDBC repository that validates API choices, uses parameterized queries, and bounds result sizes.
+- Prevent a column valid for one table from being misused in a query against another table.
+- Distinguish **allowing an identifier** from **permission to read/modify data** in that table.
+- Write tests for valid inputs, unknown inputs, injection-intent strings, `NULL` data, stable ordering, and pagination limits.
+- Know when to drop dynamic SQL entirely in favor of fixed queries that are easier to audit.
 
-## 2. Vì sao `PreparedStatement` không giải quyết mọi SQL động?
+## 2. Why Doesn't `PreparedStatement` Solve All Dynamic SQL?
 
-Câu truy vấn sau là cách dùng tham số đúng:
+The following query is the correct way to use parameters:
 
 ~~~java
 String sql = "SELECT order_id, amount "
@@ -33,44 +33,44 @@ try (PreparedStatement ps = connection.prepareStatement(sql)) {
     ps.setString(1, requestedStatus);
 
     try (ResultSet rs = ps.executeQuery()) {
-        // Duyệt dữ liệu đã lọc.
+        // Iterate over filtered data.
     }
 }
 ~~~
 
-Giá trị `requestedStatus` được truyền như **dữ liệu** chứ không phải một phần của cấu trúc SQL. Dù người dùng nhập ký tự nháy đơn hay chuỗi có vẻ giống câu lệnh SQL, nó vẫn phải được xử lý theo ngữ nghĩa của **giá trị tham số**.
+The value `requestedStatus` is passed as **data**, not as part of the SQL structure. Even if the user enters single quotes or strings that look like SQL statements, it must still be handled with **parameter value** semantics.
 
-Ngược lại, các dạng sau không diễn đạt đúng yêu cầu:
+Conversely, the following forms do not express the requirement properly:
 
 ~~~sql
--- Sai: dấu ? không phải tên bảng.
+-- Wrong: ? is not a table name.
 SELECT order_id FROM ? WHERE status = ?;
 
--- Sai về ý định: ? ở ORDER BY là một giá trị,
--- không trở thành tên cột động.
+-- Wrong in intent: ? in ORDER BY is a value,
+-- it does not become a dynamic column name.
 SELECT order_id, amount FROM orders ORDER BY ?;
 
--- Sai: dấu ? không đại diện cho từ khóa ASC/DESC.
+-- Wrong: ? does not represent an ASC/DESC keyword.
 SELECT order_id, amount FROM orders ORDER BY amount ?;
 ~~~
 
-Một driver/DBMS có thể từ chối các câu SQL này vì lỗi cú pháp. Với `ORDER BY ?`, có hệ quản trị hiểu nó như một **biểu thức giá trị cố định** hoặc báo lỗi, chứ không tự biến chuỗi `"amount"` thành định danh cột. Vì vậy, việc bind input không thể tự chọn tên bảng hoặc từ khóa SQL.
+A driver/DBMS may reject these SQL statements with a syntax error. With `ORDER BY ?`, some DBMSs interpret it as a **constant value expression** or raise an error, rather than turning the string `"amount"` into a column identifier. Therefore, binding input cannot select table names or SQL keywords.
 
-### Ba loại thành phần cần phân biệt
+### Three Categories of Elements to Distinguish
 
-| Thành phần | Ví dụ | Có thể bind bằng `?`? | Cách xử lý |
+| Element | Examples | Can it be bound with `?`? | How to handle |
 | --- | --- | --- | --- |
-| **Giá trị** | `tenant_id = 42`, `status = 'PAID'`, `LIMIT 50` nếu dialect hỗ trợ | **Có** | Dùng `setLong`, `setString`, `setInt`... |
-| **Định danh** | `orders`, `invoices`, `amount`, `created_at` | **Không** | Chọn từ allowlist ánh xạ sang SQL cố định |
-| **Từ khóa/hướng** | `ASC`, `DESC` | **Không** | Chọn từ enum/allowlist đã định nghĩa |
-| **Biểu thức SQL** | `LOWER(r.name)`, `r.amount * r.quantity` | Không như một identifier | Chọn nguyên biểu thức cố định do server sở hữu |
-| **Cấu trúc khác** | `JOIN`, tên schema, `NULLS FIRST/LAST` | Không | Dùng truy vấn cố định hoặc allowlist riêng có kiểm toán |
+| **Values** | `tenant_id = 42`, `status = 'PAID'`, `LIMIT 50` if dialect supports | **Yes** | Use `setLong`, `setString`, `setInt`, etc. |
+| **Identifiers** | `orders`, `invoices`, `amount`, `created_at` | **No** | Select from an allowlist mapped to fixed SQL |
+| **Keywords/directions** | `ASC`, `DESC` | **No** | Select from a predefined enum/allowlist |
+| **SQL expressions** | `LOWER(r.name)`, `r.amount * r.quantity` | Not as an identifier | Select the whole fixed expression owned by the server |
+| **Other structure** | `JOIN`, schema names, `NULLS FIRST/LAST` | No | Use fixed queries or a dedicated audited allowlist |
 
-Một URL API có thể dùng các tên nghiệp vụ như `createdAt`, nhưng câu SQL thực tế dùng `r.created_at`. **Không bắt buộc tên công khai phải trùng tên cột vật lý**, và việc tách chúng giúp giảm ràng buộc client vào schema.
+An API URL may use business names like `createdAt`, while the actual SQL uses `r.created_at`. **Public names do not have to match physical column names**, and decoupling them reduces client coupling to the schema.
 
-## 3. Cách SQL injection xuất hiện qua tên bảng/cột
+## 3. How SQL Injection Occurs Through Table/Column Names
 
-Hãy xét đoạn mã ghép chuỗi:
+Consider this string concatenation code:
 
 ~~~java
 String sql = "SELECT order_id, amount FROM "
@@ -81,75 +81,75 @@ String sql = "SELECT order_id, amount FROM "
            + requestedDirection;
 ~~~
 
-Đoạn này có ba vị trí do client điều khiển trong **cấu trúc SQL**. Ngay cả khi một bộ lọc giá trị được bind đúng, toàn bộ truy vấn vẫn nguy hiểm nếu tên bảng, cột hoặc hướng sắp xếp bị đưa vào SQL mà không có allowlist.
+This snippet has three client-controlled positions in the **SQL structure**. Even if a value filter is bound properly, the entire query remains dangerous if the table name, column, or sort direction is placed into SQL without an allowlist.
 
-Một số input cần bị từ chối hoàn toàn:
+Certain inputs must be rejected completely:
 
-| Trường từ request | Giá trị minh họa | Rủi ro |
+| Request field | Illustrative value | Risk |
 | --- | --- | --- |
-| `table` | `"users"` khi API chỉ công bố `orders/invoices` | Truy vấn ngoài tập dữ liệu được phép |
-| `table` | `"orders JOIN users ON ..."` | Thay đổi cấu trúc `FROM` |
-| `sort` | `"amount DESC, id"` | Tiêm thêm biểu thức hoặc thay đổi thứ tự |
-| `sort` | `"CASE WHEN ... THEN ... END"` | Buộc database thực hiện biểu thức do client kiểm soát |
-| `direction` | `"DESC NULLS LAST"` khi API chỉ hỗ trợ ASC/DESC | Mở rộng cú pháp ngoài hợp đồng |
-| `direction` | `"desc; ..."` | Có dấu hiệu cố thay đổi chuỗi lệnh SQL |
+| `table` | `"users"` when API only exposes `orders/invoices` | Querying outside the allowed dataset |
+| `table` | `"orders JOIN users ON ..."` | Altering the `FROM` structure |
+| `sort` | `"amount DESC, id"` | Injecting additional expressions or altering sort order |
+| `sort` | `"CASE WHEN ... THEN ... END"` | Forcing the database to execute client-controlled expressions |
+| `direction` | `"DESC NULLS LAST"` when API only supports ASC/DESC | Extending syntax outside the contract |
+| `direction` | `"desc; ..."` | Indication of attempting to alter SQL statement sequence |
 
-Tùy driver, DBMS và việc hỗ trợ nhiều statement, một payload cụ thể có thể bị từ chối hoặc có hậu quả khác. **Không dựa vào việc driver chặn nhiều statement** làm biện pháp bảo vệ chính. Injection không nhất thiết cần lệnh `DROP TABLE`; chỉ cần đổi biểu thức `WHERE`, `JOIN` hoặc `ORDER BY` cũng có thể thay đổi dữ liệu trả về, chi phí truy vấn hoặc suy lộ thông tin.
+Depending on the driver, DBMS, and multi-statement support, a given payload may be rejected or have different consequences. **Do not rely on the driver blocking multiple statements** as a primary defense. Injection does not require `DROP TABLE`; merely altering `WHERE`, `JOIN`, or `ORDER BY` expressions can change returned data, query cost, or infer sensitive information.
 
-### Sơ đồ ranh giới tin cậy
+### Trust Boundary Diagram
 
 ~~~mermaid
 flowchart TD
-    R["Request: table, sort, direction, filter"] --> V["Validate + ánh xạ allowlist"]
-    V -->|Không khớp| X["Từ chối yêu cầu / HTTP 400"]
-    V -->|Hợp lệ| A["Tên bảng/cột/hướng SQL cố định"]
-    A --> Q["Lắp truy vấn từ các fragment cố định"]
-    R --> B["Giá trị lọc, limit"]
+    R["Request: table, sort, direction, filter"] --> V["Validate + map allowlist"]
+    V -->|No match| X["Reject request / HTTP 400"]
+    V -->|Valid| A["Fixed SQL table/column/direction"]
+    A --> Q["Assemble query from fixed fragments"]
+    R --> B["Filter values, limit"]
     B --> P["PreparedStatement.setXxx"]
-    Q --> E["Thực thi JDBC"]
+    Q --> E["Execute JDBC"]
     P --> E
-    E --> C["Kiểm tra quyền + dữ liệu phù hợp"]
+    E --> C["Check permissions + appropriate data"]
 ~~~
 
-Sơ đồ biểu diễn hai đường khác nhau: **cấu trúc truy vấn** chỉ lấy từ server-side allowlist, còn **giá trị dữ liệu** đi qua binding. Phần kiểm tra quyền phải được áp dụng trước/trong quá trình truy vấn, không chỉ ở bước lấy kết quả.
+The diagram illustrates two distinct paths: **query structure** comes solely from the server-side allowlist, while **data values** go through binding. Permission checks must be applied before/during the query, not only when retrieving results.
 
-## 4. Allowlist đúng nghĩa là gì?
+## 4. What Is a True Allowlist?
 
-Một allowlist không đơn thuần là một biểu thức chính quy kiểu `[A-Za-z_]+`. Regex có thể loại ký tự đặc biệt nhưng vẫn cho phép tên bảng/cột **hợp lệ về cú pháp song không được phép truy cập**. Ví dụ `password_hash` là tên cột chỉ gồm chữ và dấu gạch dưới, nhưng rõ ràng không nên được client tự ý chọn.
+An allowlist is not simply a regular expression like `[A-Za-z_]+`. Regex may filter out special characters yet still permit table/column names that are **syntactically valid but unauthorized**. For instance, `password_hash` is a column name consisting solely of letters and underscores, yet clearly should not be freely selectable by clients.
 
-Allowlist nên đáp ứng:
+An allowlist should satisfy:
 
-1. **Tập lựa chọn hữu hạn**, được định nghĩa trong code hoặc cấu hình được bảo vệ và kiểm soát phiên bản.
-2. **Ánh xạ từ giá trị API sang fragment SQL tin cậy**. Không trả thẳng input request sau khi “làm sạch”.
-3. **Fail closed**: giá trị lạ, null hoặc chuỗi không được hỗ trợ bị từ chối hoặc dùng default **được quy định rõ**, không tự rơi về một tên cột bất kỳ.
-4. **Phân chia theo ngữ cảnh truy vấn**: tập cột cho phép phụ thuộc bảng, alias, quyền và mục đích sử dụng.
-5. **Không tiết lộ thông tin nhạy cảm** qua thông báo lỗi hay log.
-6. **Dễ kiểm thử**: có trường hợp hợp lệ, không hợp lệ và kết quả SQL được đối chiếu.
+1. **A finite set of choices**, defined in code or protected, version-controlled configuration.
+2. **Mapping from API values to trusted SQL fragments**. Never pass raw request input straight through after "sanitizing" it.
+3. **Fail closed**: unknown, null, or unsupported strings are rejected or fall back to an **explicitly defined** default, never silently passing through an arbitrary column name.
+4. **Scoped by query context**: the set of allowed columns depends on table, alias, permissions, and usage purpose.
+5. **No leakage of sensitive information** in error messages or logs.
+6. **Testable**: includes valid cases, invalid cases, and verification of the resulting SQL.
 
-### So sánh các chiến lược
+### Strategy Comparison
 
-| Cách làm | Đánh giá |
+| Approach | Assessment |
 | --- | --- |
-| Ghép trực tiếp `request.sort` vào `ORDER BY` | **Không an toàn** |
-| Xóa dấu nháy và dấu chấm phẩy khỏi input | Không đủ; còn nhiều dạng biểu thức hợp lệ |
-| Dùng regex kiểm tra chỉ gồm chữ/số | Có ích như một rào kiểm tra phụ, nhưng **không phải allowlist quyền** |
-| Quote tên do người dùng cung cấp | Chống một số lỗi cú pháp/escaping nhưng không xác nhận cột được phép |
-| Dùng enum chứa SQL fragment cố định | **Phù hợp**, dễ kiểm toán |
-| Dùng map `"createdAt" → "r.created_at"` do server khai báo | **Phù hợp**, đặc biệt khi tên API và tên SQL khác nhau |
-| Dùng các query template cố định cho mỗi trường hợp | **Phù hợp nhất khi ít tổ hợp**, ít SQL động |
-| Lấy tên cột qua `DatabaseMetaData` rồi cho client chọn bất kỳ cột nào | **Không đủ**: cột tồn tại không có nghĩa client được dùng nó |
+| Concatenate `request.sort` directly into `ORDER BY` | **Unsafe** |
+| Strip quotes and semicolons from input | Insufficient; many valid expressions remain possible |
+| Use regex checking alphanumeric characters only | Useful as a secondary check, but **not a permission allowlist** |
+| Quote user-supplied names | Prevents some syntax/escaping issues but does not verify allowed columns |
+| Use an enum containing fixed SQL fragments | **Suitable**, easy to audit |
+| Use a server-declared map `"createdAt" → "r.created_at"` | **Suitable**, especially when API and SQL names differ |
+| Use fixed query templates per case | **Best when combinations are few**, minimal dynamic SQL |
+| Fetch column names via `DatabaseMetaData` and allow any column | **Insufficient**: a column existing does not mean clients may use it |
 
-## 5. Thiết kế hợp đồng API trước khi viết SQL
+## 5. Designing the API Contract Before Writing SQL
 
-Giả sử endpoint báo cáo nội bộ cho phép:
+Suppose an internal reporting endpoint allows:
 
 ~~~text
 GET /reports?dataset=orders&sort=createdAt&direction=desc&pageSize=50
 ~~~
 
-Hợp đồng công khai:
+Public contract:
 
-| Tham số | Giá trị chấp nhận | SQL fragment tương ứng |
+| Parameter | Accepted values | Corresponding SQL fragment |
 | --- | --- | --- |
 | `dataset` | `orders` | `orders` |
 | `dataset` | `invoices` | `invoices` |
@@ -158,12 +158,12 @@ Hợp đồng công khai:
 | `sort` | `amount` | `r.amount` |
 | `direction` | `asc` | `ASC` |
 | `direction` | `desc` | `DESC` |
-| `pageSize` | Số nguyên 1–100 | `LIMIT ?` với `setInt` |
-| `tenantId` | Lấy từ ngữ cảnh xác thực, không tin client tự khai | `WHERE r.tenant_id = ?` với `setLong` |
+| `pageSize` | Integer 1–100 | `LIMIT ?` with `setInt` |
+| `tenantId` | Derived from auth context, never trusted from client | `WHERE r.tenant_id = ?` with `setLong` |
 
-Ví dụ này giả định **cả hai bảng có chung các cột** `id`, `tenant_id`, `created_at` và `amount`, nhằm trình bày rõ cách kiểm soát ba thành phần động. Trong ứng dụng thực, hai bảng có thể khác schema và cần **allowlist cột riêng cho từng bảng** (phần 8).
+This example assumes **both tables share the columns** `id`, `tenant_id`, `created_at`, and `amount`, to clearly demonstrate controlling the three dynamic parts. In real applications, two tables may have different schemas and require **separate column allowlists per table** (Section 8).
 
-Một schema minh họa:
+An illustrative schema:
 
 ~~~sql
 CREATE TABLE orders (
@@ -181,13 +181,13 @@ CREATE TABLE invoices (
 );
 ~~~
 
-`TIMESTAMP` trong ví dụ là ngày giờ không kèm thông tin timezone; ứng dụng phải xác định chính sách ngày giờ riêng nếu cần một thời điểm tuyệt đối. Quy tắc sắp xếp ở bài này không phụ thuộc vào việc chuyển `TIMESTAMP` sang `Instant`.
+`TIMESTAMP` in the example is a date-time without timezone information; the application must define its own date-time policy if an absolute instant is needed. The sorting rules in this lesson do not depend on converting `TIMESTAMP` to `Instant`.
 
-## 6. Ví dụ Java: enum ánh xạ sang SQL cố định
+## 6. Java Example: Enum Mapping to Fixed SQL
 
-Ví dụ sử dụng Java 8+, `DataSource` và SQL `LIMIT ?` theo dialect của **PostgreSQL/MySQL**. Với DBMS khác phải đổi phần phân trang cho đúng dialect, nhưng **nguyên tắc allowlist giữ nguyên**.
+The example uses Java 8+, `DataSource`, and `LIMIT ?` SQL following the **PostgreSQL/MySQL** dialect. For other DBMSs, change the pagination syntax to match the dialect, while **the allowlist principle remains unchanged**.
 
-### 6.1. DTO đọc từ database
+### 6.1. DTO Read from the Database
 
 ~~~java
 import java.math.BigDecimal;
@@ -220,9 +220,9 @@ public final class ReportRow {
 }
 ~~~
 
-DTO không chứa bất kỳ mảnh SQL nào. `LocalDateTime` biểu diễn giá trị ngày giờ của cột `TIMESTAMP` không có múi giờ theo hợp đồng schema này.
+The DTO contains no SQL fragments whatsoever. `LocalDateTime` represents the date-time value of the timezone-less `TIMESTAMP` column under this schema contract.
 
-### 6.2. Repository với ba allowlist tách biệt
+### 6.2. Repository with Three Separate Allowlists
 
 ~~~java
 import java.math.BigDecimal;
@@ -243,7 +243,7 @@ public final class SafeReportRepository {
         this.dataSource = Objects.requireNonNull(dataSource);
     }
 
-    // Mỗi hằng số chứa SQL identifier do code sở hữu.
+    // Each constant holds a code-owned SQL identifier.
     private enum Dataset {
         ORDERS("orders"),
         INVOICES("invoices");
@@ -262,7 +262,7 @@ public final class SafeReportRepository {
                 return INVOICES;
             }
             throw new IllegalArgumentException(
-                    "Dataset không được hỗ trợ");
+                    "Unsupported dataset");
         }
     }
 
@@ -288,7 +288,7 @@ public final class SafeReportRepository {
                 return AMOUNT;
             }
             throw new IllegalArgumentException(
-                    "Trường sắp xếp không được hỗ trợ");
+                    "Unsupported sort field");
         }
     }
 
@@ -310,7 +310,7 @@ public final class SafeReportRepository {
                 return DESC;
             }
             throw new IllegalArgumentException(
-                    "Hướng sắp xếp không được hỗ trợ");
+                    "Unsupported sort direction");
         }
     }
 
@@ -321,7 +321,7 @@ public final class SafeReportRepository {
             long authenticatedTenantId,
             int pageSize) throws SQLException {
 
-        // Validate trước khi tạo hoặc thực thi SQL.
+        // Validate before constructing or executing SQL.
         Dataset dataset = Dataset.fromRequest(datasetInput);
         SortKey key = SortKey.fromRequest(sortInput);
         SortDirection direction =
@@ -329,22 +329,22 @@ public final class SafeReportRepository {
 
         if (pageSize < 1 || pageSize > 100) {
             throw new IllegalArgumentException(
-                    "pageSize phải trong khoảng 1..100");
+                    "pageSize must be between 1 and 100");
         }
         if (authenticatedTenantId <= 0) {
             throw new IllegalArgumentException(
-                    "Ngữ cảnh tenant không hợp lệ");
+                    "Invalid tenant context");
         }
 
-        // Mọi fragment động đều xuất phát từ enum cố định.
-        // Nếu sort theo id, không cần tie-breaker lần hai.
+        // All dynamic fragments originate from fixed enums.
+        // If sorting by id, no secondary tie-breaker is needed.
         String ordering = key == SortKey.ID
                 ? key.columnSql + " " + direction.sql
                 : key.columnSql + " " + direction.sql
                         + ", r.id ASC";
 
-        // Chỉ tên bảng/cột/hướng SQL cố định được ghép.
-        // Tenant và giới hạn trang luôn được bind.
+        // Only fixed SQL table/column/direction names are concatenated.
+        // Tenant and page limit are always bound.
         String sql = "SELECT r.id, r.created_at, r.amount "
                    + "FROM " + dataset.tableSql + " r "
                    + "WHERE r.tenant_id = ? "
@@ -365,7 +365,7 @@ public final class SafeReportRepository {
                     long id = rs.getLong("id");
                     if (rs.wasNull()) {
                         throw new SQLException(
-                                "id bắt buộc không được NULL");
+                                "Required id cannot be NULL");
                     }
 
                     Timestamp timestamp =
@@ -375,7 +375,7 @@ public final class SafeReportRepository {
 
                     if (timestamp == null || amount == null) {
                         throw new SQLException(
-                                "Bản ghi thiếu trường bắt buộc");
+                                "Record missing required fields");
                     }
 
                     rows.add(new ReportRow(
@@ -391,19 +391,19 @@ public final class SafeReportRepository {
 }
 ~~~
 
-**Tại sao cách này kiểm soát được SQL động?**
+**Why does this approach control dynamic SQL?**
 
-- Client chỉ gửi chuỗi `datasetInput`, `sortInput` và `directionInput` để **chọn** hằng số. Không có dòng nào nối **nguyên văn** các chuỗi từ client vào SQL.
-- `Dataset.ORDERS.tableSql` và `Dataset.INVOICES.tableSql` được tạo từ literal do code khai báo. Không nhận tên bảng tự do như `"admin_users"`.
-- `SortKey` ánh xạ tên API `"createdAt"` sang `"r.created_at"`. Client không thể yêu cầu thêm một expression như `"r.created_at DESC, r.amount"`.
-- `SortDirection` chỉ có hai từ khóa `ASC` và `DESC`.
-- `authenticatedTenantId` là **giá trị**, nên bind bằng `ps.setLong(1, ...)`; `pageSize` cũng được validate rồi bind bằng `setInt`.
-- Query luôn chọn **ba cột được code định nghĩa** và trả tối đa 100 dòng trong một trang, tránh nạp tập kết quả lớn chỉ vì client đặt giới hạn quá cao.
-- Với các cột có giá trị trùng nhau, `r.id ASC` tạo thứ tự phụ ổn định. Với sort theo ID thì ID duy nhất đã đủ.
+- The client only sends `datasetInput`, `sortInput`, and `directionInput` strings to **select** a constant. No line concatenates **raw** strings from the client into SQL.
+- `Dataset.ORDERS.tableSql` and `Dataset.INVOICES.tableSql` are created from code-declared literals. Arbitrary table names like `"admin_users"` are not accepted.
+- `SortKey` maps the API name `"createdAt"` to `"r.created_at"`. The client cannot inject an expression like `"r.created_at DESC, r.amount"`.
+- `SortDirection` only has two keywords, `ASC` and `DESC`.
+- `authenticatedTenantId` is a **value**, so it is bound via `ps.setLong(1, ...)`; `pageSize` is also validated and then bound via `setInt`.
+- The query always selects **three code-defined columns** and returns at most 100 rows per page, preventing large result sets from being loaded just because a client sets an excessive limit.
+- For columns with duplicate values, `r.id ASC` provides a stable secondary order. When sorting by ID, the unique ID alone suffices.
 
-### 6.3. Ví dụ kết quả SQL đã được dựng
+### 6.3. Example of Constructed SQL Output
 
-Gọi:
+Call:
 
 ~~~java
 List<ReportRow> page = repository.loadPage(
@@ -414,7 +414,7 @@ List<ReportRow> page = repository.loadPage(
         50);
 ~~~
 
-Tại đây `authenticatedTenantId` phải do tầng xác thực/ủy quyền cung cấp, không lấy tùy tiện từ một query parameter có thể sửa. SQL được xây dựng:
+Here `authenticatedTenantId` must be provided by the authentication/authorization layer, not taken arbitrarily from a modifiable query parameter. The constructed SQL:
 
 ~~~sql
 SELECT r.id, r.created_at, r.amount
@@ -424,9 +424,9 @@ ORDER BY r.amount DESC, r.id ASC
 LIMIT ?;
 ~~~
 
-Hai giá trị ở `WHERE` và `LIMIT` **vẫn là dấu `?`** cho đến khi driver bind, không được nối thành chuỗi trước khi truyền vào `prepareStatement`.
+The two values in `WHERE` and `LIMIT` **remain `?` placeholders** until bound by the driver, never concatenated into strings before passing to `prepareStatement`.
 
-Nếu client gửi:
+If the client sends:
 
 ~~~text
 dataset=orders
@@ -434,48 +434,48 @@ sort=amount DESC, id
 direction=desc
 ~~~
 
-`SortKey.fromRequest(...)` sẽ ném `IllegalArgumentException` **trước khi tạo câu SQL**. Không có cơ chế “cố sửa input” rồi giữ lại một fragment chưa được thẩm định.
+`SortKey.fromRequest(...)` throws `IllegalArgumentException` **before the SQL statement is created**. There is no mechanism to "try to clean the input" and keep an unverified fragment.
 
-### 6.4. Những giới hạn cố ý của ví dụ
+### 6.4. Intentional Limitations of the Example
 
-Ví dụ trên được thiết kế đơn giản để tập trung vào bảo mật identifier:
+The example above is kept simple to focus on identifier security:
 
-- `LIMIT ?` là cú pháp PostgreSQL/MySQL; với SQL Server hoặc Oracle cần một query template phân trang phù hợp. Phần SQL cố định đó cũng phải được kiểm toán.
-- Hai bảng minh họa có cùng cấu trúc. Với schema thực tế khác nhau, không dùng chung một tập sort column nếu bảng không có các cột tương ứng.
-- `LocalDateTime` từ SQL `TIMESTAMP` không tự mang thông tin offset/zone; nghiệp vụ thời gian cần chính sách riêng.
-- Danh sách `List<ReportRow>` phù hợp vì **pageSize ≤ 100**. Với export hàng triệu bản ghi, cần JDBC cursor/stream hoặc phân trang tiếp thay vì tăng giới hạn.
-- Ví dụ không thực hiện kiểm tra role nào được đọc `orders` và `invoices`. **Đó là nhiệm vụ bắt buộc của tầng ủy quyền** trước khi gọi repository hoặc một lớp policy chuyên biệt ở repository.
+- `LIMIT ?` is PostgreSQL/MySQL syntax; SQL Server or Oracle requires an appropriate pagination query template. That fixed SQL must also be audited.
+- The two illustrative tables share the same structure. With differing real-world schemas, do not share one sort column set if tables lack the corresponding columns.
+- `LocalDateTime` from SQL `TIMESTAMP` does not carry offset/zone info; time-related business logic requires its own policy.
+- `List<ReportRow>` works because **pageSize ≤ 100**. For exporting millions of records, use a JDBC cursor/stream or continued pagination instead of raising the limit.
+- The example does not check which role may read `orders` and `invoices`. **That is a mandatory responsibility of the authorization layer** before calling the repository or a dedicated policy layer in the repository.
 
-## 7. Kiểm soát quyền truy cập khác với allowlist SQL
+## 7. Access Control Differs from the SQL Allowlist
 
-Một client có thể chọn `dataset=orders` là giá trị **hợp lệ về API**, nhưng người dùng hiện tại vẫn có thể **không có quyền đọc báo cáo đơn hàng**. Allowlist chỉ xác nhận một lựa chọn thuộc tập cho phép dùng trong câu SQL; nó không xác nhận quyền của người yêu cầu.
+A client may select `dataset=orders`, which is **API-valid**, yet the current user may still **lack permission to read order reports**. The allowlist only confirms that a choice belongs to the set permitted in the SQL statement; it does not confirm the requester's permissions.
 
-Hãy phân biệt ba câu hỏi:
+Distinguish three questions:
 
-1. **Identifier hợp lệ?** `"orders"` có nằm trong tập tên cho phép xây SQL không?
-2. **Người dùng được phép thực hiện thao tác này?** Role/permission hiện tại có được đọc báo cáo đơn hàng không?
-3. **Dòng nào thuộc quyền sở hữu của người dùng?** `tenant_id`, tổ chức hoặc phạm vi dữ liệu nào cần được lọc?
+1. **Is the identifier valid?** Is `"orders"` in the set of names allowed to build SQL?
+2. **Is the user allowed to perform this action?** Does the current role/permission allow reading order reports?
+3. **Which rows belong to the user?** Which `tenant_id`, organization, or data scope needs to be filtered?
 
-Một luồng đúng:
+A proper flow:
 
 ~~~mermaid
 flowchart TD
-    A["Request + identity từ hệ thống xác thực"] --> B["Parse allowlist dataset/sort/direction"]
-    B --> C{"Cú pháp hợp lệ?"}
-    C -->|Không| D["400 Bad Request"]
-    C -->|Có| E["Kiểm tra role/permission"]
-    E -->|Không có quyền| F["403 Forbidden"]
-    E -->|Có quyền| G["Lấy tenant/scopes từ auth context"]
-    G --> H["Bind scope bằng PreparedStatement"]
-    H --> I["Thực thi, trả dữ liệu được phép"]
+    A["Request + identity from authentication system"] --> B["Parse dataset/sort/direction allowlist"]
+    B --> C{"Valid syntax?"}
+    C -->|No| D["400 Bad Request"]
+    C -->|Yes| E["Check role/permission"]
+    E -->|Unauthorized| F["403 Forbidden"]
+    E -->|Authorized| G["Get tenant/scopes from auth context"]
+    G --> H["Bind scope with PreparedStatement"]
+    H --> I["Execute, return permitted data"]
 ~~~
 
-**Không để client tự chỉ định `tenantId` rồi coi đó là quyền truy cập.** Nếu request chứa `tenantId=123` nhưng người dùng thuộc tenant 456, việc bind `123` bằng `PreparedStatement` chỉ chống injection chứ không ngăn **truy cập dữ liệu của tenant khác** (IDOR/BOLA). Tenant hoặc scope cần được kiểm tra từ identity và chính sách ủy quyền của server.
+**Do not let the client specify `tenantId` and treat it as access permission.** If the request contains `tenantId=123` while the user belongs to tenant 456, binding `123` with `PreparedStatement` only prevents injection—it does not prevent **accessing another tenant's data** (IDOR/BOLA). The tenant or scope must be verified from server-side identity and authorization policy.
 
-### Ví dụ mã tổ chức quyền riêng
+### Example Code Separating Authorization
 
 ~~~java
-// Pseudocode tầng service, không phải framework cụ thể.
+// Service-layer pseudocode, not framework-specific.
 DatasetChoice choice = parseDataset(request.dataset);
 
 if (!permissions.canReadReport(principal, choice)) {
@@ -492,19 +492,19 @@ return repository.loadPage(
         request.pageSize);
 ~~~
 
-Các kiểu `DatasetChoice`, `permissions` và `principal` là thành phần ứng dụng giả định, không thuộc JDBC. Mục đích là cho thấy **ủy quyền phải được hoàn tất trước khi đọc dữ liệu**, không trộn quyền truy cập vào một hàm “sanitize SQL”.
+The types `DatasetChoice`, `permissions`, and `principal` are hypothetical application components, not part of JDBC. The intent is to show that **authorization must be completed before reading data**, rather than mixing access permissions into a "sanitize SQL" function.
 
-Ngoài kiểm soát ở ứng dụng, nên áp dụng **least privilege** ở database:
+In addition to application-level controls, apply **least privilege** in the database:
 
-- Tài khoản JDBC chỉ có quyền `SELECT`/`INSERT`/`UPDATE`/`DELETE` thực sự cần cho nghiệp vụ.
-- Không cấp quyền đọc bảng chứa mật khẩu, token hoặc dữ liệu nhân sự cho tài khoản báo cáo chỉ cần đơn hàng.
-- Nếu DBMS hỗ trợ **row-level security (RLS)**, có thể dùng như lớp bảo vệ bổ sung, nhưng phải kiểm tra thiết lập danh tính tenant an toàn với connection pool.
-- Tách account cho tác vụ quản trị/migration khỏi account dùng trong request thông thường.
-- Không cho phép client chọn schema hoặc database connection tùy ý.
+- The JDBC account only has the `SELECT`/`INSERT`/`UPDATE`/`DELETE` privileges actually needed for the business logic.
+- Do not grant read access to tables containing passwords, tokens, or HR data to a reporting account that only needs orders.
+- If the DBMS supports **row-level security (RLS)**, it can serve as an additional defense layer, but safely setting tenant identity with a connection pool must be verified.
+- Separate admin/migration accounts from accounts used in normal requests.
+- Do not let clients arbitrarily choose a schema or database connection.
 
-## 8. Danh sách cột nên phụ thuộc bảng và mục đích
+## 8. Column Lists Should Depend on the Table and Purpose
 
-Nếu `orders` và `invoices` có schema khác nhau, một enum `SortKey` dùng chung có thể không đúng. Ví dụ:
+If `orders` and `invoices` have different schemas, a shared `SortKey` enum may be wrong. For example:
 
 ~~~text
 orders:
@@ -519,9 +519,9 @@ invoices:
   customer_email
 ~~~
 
-Có thể muốn API cho phép:
+You might want the API to allow:
 
-| Dataset | Sort key công khai | SQL fragment cố định |
+| Dataset | Public sort key | Fixed SQL fragment |
 | --- | --- | --- |
 | `orders` | `id` | `r.order_id` |
 | `orders` | `createdAt` | `r.created_at` |
@@ -530,9 +530,9 @@ Có thể muốn API cho phép:
 | `invoices` | `issuedAt` | `r.issued_at` |
 | `invoices` | `amount` | `r.amount_due` |
 
-`customer_email` có thể tồn tại trong bảng nhưng **không xuất hiện trong allowlist sort** vì có lý do bảo mật, hiệu năng hoặc hợp đồng API. Một cột được DBMS công bố qua metadata không tự trở thành lựa chọn client được sử dụng.
+`customer_email` may exist in the table yet **not appear in the sort allowlist** for security, performance, or API contract reasons. A column exposed by DBMS metadata does not automatically become a client-usable choice.
 
-Một phương án dễ kiểm soát là chọn allowlist theo dataset:
+An easily auditable option is selecting the allowlist per dataset:
 
 ~~~java
 static String orderByColumn(String dataset, String sort) {
@@ -543,7 +543,7 @@ static String orderByColumn(String dataset, String sort) {
             case "total":     return "r.total_amount";
             default:
                 throw new IllegalArgumentException(
-                        "Sort key không được hỗ trợ cho orders");
+                        "Unsupported sort key for orders");
         }
     }
 
@@ -554,26 +554,26 @@ static String orderByColumn(String dataset, String sort) {
             case "amount":   return "r.amount_due";
             default:
                 throw new IllegalArgumentException(
-                        "Sort key không được hỗ trợ cho invoices");
+                        "Unsupported sort key for invoices");
         }
     }
 
     throw new IllegalArgumentException(
-            "Dataset không được hỗ trợ");
+            "Unsupported dataset");
 }
 ~~~
 
-Các câu `return` đều là **literal cố định**. Không có nhánh:
+All `return` statements are **fixed literals**. There is no branch like:
 
 ~~~java
-return "r." + sort; // Không được làm với input từ request.
+return "r." + sort; // Do not do this with request input.
 ~~~
 
-Với nhiều dataset, có thể tổ chức thông tin trong enum/map immutable chứa **các fragment đã khai báo sẵn**, nhưng vẫn cần kiểm tra **cặp (dataset, sort)** thay vì hợp thức hóa riêng lẻ rồi ghép những tổ hợp không tương thích.
+With many datasets, information can be organized in immutable enums/maps holding **pre-declared fragments**, but you still must validate the **(dataset, sort) pair** rather than validating them separately and combining incompatible pairs.
 
-### Cột alias, JOIN và biểu thức tính toán
+### Aliased Columns, JOINs, and Computed Expressions
 
-Trong truy vấn phức tạp:
+In complex queries:
 
 ~~~sql
 SELECT o.order_id, c.display_name,
@@ -584,7 +584,7 @@ WHERE o.tenant_id = ?
 ORDER BY o.order_id ASC;
 ~~~
 
-Một allowlist sort có thể ánh xạ:
+A sort allowlist might map:
 
 ~~~text
 "id"       -> "o.order_id"
@@ -592,13 +592,13 @@ Một allowlist sort có thể ánh xạ:
 "total"    -> "o.quantity * o.unit_price"
 ~~~
 
-Nếu muốn cho phép sắp xếp theo biểu thức `total`, biểu thức này phải được **định nghĩa nguyên vẹn trên server**; không nhận `"quantity * unit_price"` từ client rồi ghép vào SQL. Đồng thời cần kiểm soát chi phí tính toán và nguy cơ dữ liệu nhạy cảm bị suy ra từ thứ tự sắp xếp.
+If sorting by the `total` expression is desired, that expression must be **defined intact on the server**; never accept `"quantity * unit_price"` from the client and concatenate it into SQL. At the same time, control computation cost and the risk of sensitive data being inferred from sort order.
 
-Cần phân biệt **identifier** và **biểu thức** khi dùng quote: ghép dấu quote quanh một biểu thức như `LOWER(name)` không khiến nó thành một biểu thức hợp lệ. Sử dụng fragment cố định rõ ràng dễ kiểm soát hơn.
+Distinguish **identifiers** from **expressions** when quoting: wrapping an expression like `LOWER(name)` in quotes does not make it a valid expression. Using explicit fixed fragments is easier to control.
 
-## 9. Hướng sắp xếp, NULLS FIRST/LAST và collation
+## 9. Sort Direction, NULLS FIRST/LAST, and Collation
 
-Hai giá trị `ASC` và `DESC` là từ khóa SQL, không phải dữ liệu. Cách an toàn là ánh xạ đúng hai lựa chọn:
+`ASC` and `DESC` are SQL keywords, not data. The safe way is to map exactly those two options:
 
 ~~~java
 static String sortDirectionSql(String input) {
@@ -608,11 +608,11 @@ static String sortDirectionSql(String input) {
     if ("desc".equals(input)) {
         return "DESC";
     }
-    throw new IllegalArgumentException("Direction không hợp lệ");
+    throw new IllegalArgumentException("Invalid direction");
 }
 ~~~
 
-Tùy yêu cầu sản phẩm, có thể hỗ trợ default:
+Depending on product requirements, a default may be supported:
 
 ~~~java
 String direction = requestDirection == null
@@ -620,19 +620,19 @@ String direction = requestDirection == null
         : requestDirection;
 ~~~
 
-Nhưng đây phải là **quy tắc đã công bố**. Không nên lặng lẽ đổi mọi chuỗi sai thành `ASC`, khiến lỗi input hoặc hành vi bất thường không được phát hiện.
+However, this must be a **published rule**. Do not silently turn every invalid string into `ASC`, which hides input errors or anomalous behavior.
 
-### Sắp xếp theo nhiều cột
+### Multi-Column Sorting
 
-Một API có thể yêu cầu sort theo nhiều trường. Không chấp nhận một chuỗi tự do:
+An API may require sorting by multiple fields. Do not accept a free-form string:
 
 ~~~text
 sort=created_at DESC, amount ASC
 ~~~
 
-Thay vào đó, dùng danh sách **cấu trúc hóa** của các cặp `(field, direction)`, giới hạn số phần tử và kiểm tra allowlist cho **từng cặp**. Sau đó nối những fragment **đã kiểm soát** bằng dấu phẩy cố định.
+Instead, use a **structured** list of `(field, direction)` pairs, cap the number of items, and check the allowlist for **each pair**. Then join those **controlled** fragments with a fixed comma.
 
-Ví dụ pseudo-code:
+Pseudocode example:
 
 ~~~java
 List<String> clauses = new ArrayList<>();
@@ -647,71 +647,71 @@ for (SortSpec spec : requestedSorts) {
 
 if (clauses.size() > 3) {
     throw new IllegalArgumentException(
-            "Chỉ hỗ trợ tối đa 3 khóa sort");
+            "Supports at most 3 sort keys");
 }
 
 String orderBy = String.join(", ", clauses);
 ~~~
 
-Các lớp `SortSpec` và các enum là thành phần do ứng dụng định nghĩa. Khi áp dụng thật, **kiểm tra giới hạn trước vòng lặp** để tránh xử lý một danh sách input quá lớn; xác định chính sách nếu có khóa trùng, và thêm một khóa duy nhất để giữ thứ tự ổn định khi phân trang.
+`SortSpec` and the enums are application-defined components. In real use, **check the size limit before the loop** to avoid processing an oversized input list; define a policy for duplicate keys, and add a unique key to keep pagination ordering stable.
 
-### `NULLS FIRST`, `NULLS LAST` và `COLLATE`
+### `NULLS FIRST`, `NULLS LAST`, and `COLLATE`
 
-Các thành phần như `NULLS FIRST`, `NULLS LAST`, tên collation hoặc hướng sắp xếp của biểu thức cũng là **cú pháp SQL**. Nếu thực sự cần cho phép lựa chọn, hãy tạo allowlist **riêng**:
+Elements such as `NULLS FIRST`, `NULLS LAST`, collation names, or expression sort directions are also **SQL syntax**. If choices truly need to be exposed, create a **separate** allowlist:
 
 ~~~text
 nullOrder = first -> "NULLS FIRST"
 nullOrder = last  -> "NULLS LAST"
 ~~~
 
-Nhưng không phải mọi DBMS hỗ trợ cùng cú pháp hoặc cùng thứ tự mặc định của `NULL`. Nếu yêu cầu sản phẩm là kết quả giống nhau trên nhiều database, cần query template riêng hoặc biểu thức cố định cho từng dialect.
+However, not every DBMS supports the same syntax or default `NULL` ordering. If the product requires identical results across multiple databases, separate query templates or fixed expressions per dialect are needed.
 
-Không bao giờ nối tên collation do client tự do cung cấp vào `ORDER BY ... COLLATE ...`. Collation có thể ảnh hưởng hành vi sort/index và tính tương thích; chỉ cho phép một số collation đã được test, nếu cần.
+Never concatenate a client-supplied collation name into `ORDER BY ... COLLATE ...`. Collation can affect sort/index behavior and compatibility; only permit a small set of tested collations if needed.
 
-## 10. Sắp xếp ổn định và phân trang an toàn
+## 10. Stable Sorting and Safe Pagination
 
-Một truy vấn có `ORDER BY amount DESC` có thể có nhiều dòng cùng `amount`. Nếu dùng `LIMIT`/`OFFSET` mà không có khóa phá hòa, thứ tự các dòng bằng nhau không được đảm bảo ổn định, dẫn đến trùng hoặc bỏ sót khi client chuyển trang.
+A query with `ORDER BY amount DESC` can have multiple rows with the same `amount`. Using `LIMIT`/`OFFSET` without a tie-breaker key leaves the order of tied rows unstable, causing duplicates or skipped rows when the client pages through results.
 
-Trong ví dụ repository:
+In the repository example:
 
 ~~~sql
 ORDER BY r.amount DESC, r.id ASC
 LIMIT ?;
 ~~~
 
-`r.id` là khóa duy nhất, tạo thứ tự **toàn phần** cho tập dữ liệu trả về. Nếu sort theo `r.id`, không cần thêm tie-breaker.
+`r.id` is a unique key, creating a **total** ordering for the returned dataset. When sorting by `r.id`, no extra tie-breaker is needed.
 
-### Limit và offset là giá trị, không phải identifier
+### Limit and Offset Are Values, Not Identifiers
 
-Nếu dialect hỗ trợ:
+If the dialect supports:
 
 ~~~sql
 LIMIT ? OFFSET ?;
 ~~~
 
-thì có thể bind:
+they can be bound:
 
 ~~~java
 ps.setInt(1, pageSize);
 ps.setLong(2, offset);
 ~~~
 
-Nhưng phải kiểm tra input:
+But input must be validated:
 
-- `pageSize` có giới hạn min/max (ví dụ 1–100).
-- `offset` không âm, tránh tính toán `pageIndex * pageSize` bị overflow.
-- Có giới hạn số trang hoặc chiến lược xử lý offset lớn.
-- Không coi `LIMIT ?` là “bảo đảm giá rẻ”: một truy vấn sort không có index vẫn có thể thực hiện nhiều công việc trên server.
+- `pageSize` has min/max bounds (for example, 1–100).
+- `offset` is non-negative, avoiding integer overflow when computing `pageIndex * pageSize`.
+- Cap the page count or define a strategy for large offsets.
+- Do not treat `LIMIT ?` as a "cheap query guarantee": an unindexed sort query can still perform heavy work on the server.
 
-Đối với tập dữ liệu lớn, **keyset pagination** dựa theo khóa thường hiệu quả hơn offset. Tuy nhiên, nếu sort theo `amount DESC, id ASC` thì điều kiện seek phải phù hợp với **cả hai khóa và cả hai hướng**, không thể dùng đơn giản `WHERE id > ?` như khi sort duy nhất theo ID. Với các cột nullable hoặc nhiều chiều sort, logic seek càng phải được thiết kế/kiểm thử theo DBMS.
+For large datasets, key-based **keyset pagination** is often more efficient than offset. However, when sorting by `amount DESC, id ASC`, the seek condition must match **both keys and both directions**; you cannot simply use `WHERE id > ?` as when sorting solely by ID. With nullable columns or mixed sort directions, seek logic must be carefully designed and tested per DBMS.
 
-### Thứ tự giữa các trang không đồng nghĩa snapshot nhất quán
+### Cross-Page Ordering Does Not Imply a Consistent Snapshot
 
-Ngay cả với thứ tự toàn phần, dữ liệu có thể được thêm/xóa/sửa giữa lúc client lấy trang 1 và trang 2. Nếu yêu cầu là “báo cáo chốt tại một thời điểm”, cần xem xét transaction isolation/snapshot hoặc cơ chế lưu kết quả đã chốt. Allowlist bảo vệ **cấu trúc SQL**, không giải quyết vấn đề nhất quán theo thời gian.
+Even with total ordering, rows can be inserted, deleted, or updated between the client fetching page 1 and page 2. If the requirement is a "point-in-time frozen report," consider transaction isolation/snapshots or storing frozen results. An allowlist protects **SQL structure**; it does not solve consistency over time.
 
-## 11. Một số cách làm tưởng an toàn nhưng vẫn sai
+## 11. Approaches That Seem Safe But Are Still Wrong
 
-### 11.1. Regex chỉ kiểm tra ký tự
+### 11.1. Character-Only Regex Checks
 
 ~~~java
 if (sort.matches("[A-Za-z_][A-Za-z0-9_]*")) {
@@ -719,22 +719,22 @@ if (sort.matches("[A-Za-z_][A-Za-z0-9_]*")) {
 }
 ~~~
 
-Regex chặn nhiều dấu hiệu SQL injection nhưng vẫn cho phép bất kỳ tên cột hợp lệ nào, kể cả cột nội bộ. **Không có danh sách chính xác cột được phép**.
+Regex blocks many SQL injection patterns yet still permits any valid column name, including internal columns. **There is no exact list of permitted columns.**
 
-### 11.2. Escape identifier nhưng không kiểm tra quyền
+### 11.2. Escaping Identifiers Without Permission Checks
 
 ~~~java
-// Giả sử quoteIdentifier thực hiện escaping đúng dialect.
+// Assume quoteIdentifier performs dialect-correct escaping.
 sql += " ORDER BY " + quoteIdentifier(userColumn);
 ~~~
 
-Việc quote có thể ngăn chuỗi bị phân tích thành nhiều token SQL, nhưng không biết `userColumn` có phải cột được phép sort hay không. Tên như `salary`, `internal_score` hoặc `password_hash` vẫn là tên hợp lệ về cú pháp.
+Quoting can prevent the string from being parsed into multiple SQL tokens, but it does not check whether `userColumn` is allowed for sorting. Names like `salary`, `internal_score`, or `password_hash` are still syntactically valid.
 
-### 11.3. Dựa vào `DatabaseMetaData.getColumns`
+### 11.3. Relying on `DatabaseMetaData.getColumns`
 
-Có thể dùng `DatabaseMetaData` để **khám phá schema** trong công cụ quản trị nội bộ, nhưng không nên cho rằng tất cả tên cột do metadata trả về đều an toàn cho API công khai. Hệ thống database có thể có cột bảo mật, cột không cần thiết hoặc cột tốn tài nguyên khi sắp xếp.
+`DatabaseMetaData` can be used for **schema discovery** in internal admin tools, but do not assume every column name returned by metadata is safe for public APIs. Database schemas may contain sensitive columns, unnecessary columns, or columns expensive to sort on.
 
-### 11.4. Dùng `ORDER BY ?` rồi mong driver tự đổi thành tên cột
+### 11.4. Using `ORDER BY ?` Expecting the Driver to Turn It into a Column Name
 
 ~~~java
 PreparedStatement ps = con.prepareStatement(
@@ -742,17 +742,17 @@ PreparedStatement ps = con.prepareStatement(
 ps.setString(1, "amount");
 ~~~
 
-Dấu `?` là một **giá trị**, không phải fragment SQL `amount`. Câu SQL có thể bị từ chối hoặc sắp xếp theo hằng số, không thực hiện yêu cầu mong muốn.
+`?` is a **value**, not the SQL fragment `amount`. The SQL statement may be rejected or sort by a constant, failing to fulfill the intended behavior.
 
-### 11.5. Map tên API sang SQL bằng cách nối chuỗi
+### 11.5. Mapping API Names to SQL via String Concatenation
 
 ~~~java
 String sqlColumn = "r." + request.getSort();
 ~~~
 
-Có prefix `r.` không làm phần còn lại an toàn. Cần mapping từ **khóa API hợp lệ** sang **toàn bộ fragment cố định**, ví dụ `"createdAt" → "r.created_at"`.
+Having the `r.` prefix does not make the rest safe. You need a mapping from a **valid API key** to an **entire fixed fragment**, such as `"createdAt" → "r.created_at"`.
 
-### 11.6. Chỉ kiểm soát sort mà bỏ bảng hoặc schema
+### 11.6. Controlling Sort Only While Ignoring Table or Schema
 
 ~~~java
 String safeSort = allowedSort.get(inputSort);
@@ -760,62 +760,62 @@ String sql = "SELECT * FROM " + inputTable
            + " ORDER BY " + safeSort;
 ~~~
 
-Dù `safeSort` đã được kiểm soát, `inputTable` vẫn là điểm SQL động nguy hiểm. Phải xử lý **mọi vị trí do request điều khiển trong cấu trúc SQL**, không chỉ một vị trí.
+Even though `safeSort` is controlled, `inputTable` remains a dangerous dynamic SQL point. Handle **every request-controlled position in the SQL structure**, not just one.
 
-### 11.7. Nối một danh sách lớn từ request
+### 11.7. Joining an Unbounded List from the Request
 
 ~~~java
 String orderBy = String.join(",", request.getSortFields());
 ~~~
 
-Không có giới hạn số phần tử, không validate từng cặp field-direction và vẫn đưa giá trị gốc vào SQL. Nếu cần multi-sort, hãy có contract cho số khóa tối đa và chuyển **từng khóa** qua allowlist.
+There is no item count limit, no validation per field-direction pair, and raw values still enter SQL. If multi-sort is needed, define a contract for maximum keys and pass **each key** through the allowlist.
 
-## 12. Validation, xử lý lỗi và logging
+## 12. Validation, Error Handling, and Logging
 
-Trong ứng dụng web, lỗi chọn dataset/sort/direction không hợp lệ thường được chuyển thành **HTTP 400 Bad Request**. Người dùng thiếu quyền truy cập dataset có thể nhận **403 Forbidden** theo chính sách, không nên trộn hai loại lỗi.
+In web applications, invalid dataset/sort/direction choices are typically mapped to **HTTP 400 Bad Request**. Users lacking permission to access a dataset may receive **403 Forbidden** per policy; the two error types should not be conflated.
 
-| Loại lỗi | Ví dụ | Xử lý phù hợp |
+| Error type | Example | Appropriate handling |
 | --- | --- | --- |
-| `dataset` không nằm trong allowlist | `"internal_users"` | Từ chối trước khi tạo SQL |
-| `sort` không được hỗ trợ cho dataset | `"salary"` | Trả lỗi input hợp lệ, không suy ra tên cột gần giống |
-| `direction` ngoài `asc/desc` | `"desc nulls last"` | Từ chối hoặc dùng API tùy chọn riêng đã xác định |
-| Người dùng không có quyền xem `invoices` | Dataset hợp lệ nhưng role không đủ | Kiểm tra ủy quyền, không truy vấn |
-| Tenant không được xác thực | Client tự gửi `tenantId` | Không tin tenantId từ client; yêu cầu identity/scopes |
-| `SQLException` từ DB | Schema thay đổi, quyền SQL thiếu, kết nối lỗi | Báo lỗi server được kiểm soát, điều tra nội bộ |
-| Quá nhiều sort keys/pageSize | `pageSize=1000000` | Giới hạn đầu vào để tránh lạm dụng tài nguyên |
+| `dataset` not in allowlist | `"internal_users"` | Reject before constructing SQL |
+| `sort` unsupported for dataset | `"salary"` | Return input validation error; do not guess similar column names |
+| `direction` outside `asc/desc` | `"desc nulls last"` | Reject or use a separately defined API option |
+| User lacks permission to view `invoices` | Valid dataset but insufficient role | Enforce authorization, do not query |
+| Unauthenticated tenant | Client supplies `tenantId` | Do not trust client `tenantId`; require identity/scopes |
+| `SQLException` from DB | Schema change, missing SQL privilege, connection error | Return controlled server error, investigate internally |
+| Too many sort keys/pageSize | `pageSize=1000000` | Bound inputs to prevent resource abuse |
 
-Tránh trả về câu SQL đã dựng hoặc raw `SQLException.getMessage()` cho client. Thông báo lỗi cho client chỉ nên mô tả **tham số không được hỗ trợ** và có thể liệt kê **tập lựa chọn công khai** nếu điều đó phù hợp chính sách API.
+Avoid returning constructed SQL or raw `SQLException.getMessage()` to clients. Client-facing error messages should only describe **unsupported parameters** and may list **publicly allowed options** if aligned with API policy.
 
-Với logging:
+For logging:
 
-- Ghi mã query cố định, chẳng hạn `report.list.v1`.
-- Ghi lựa chọn enum đã được xác thực, không ghi nguyên payload chưa tin cậy nếu chứa ký tự điều khiển.
-- Ghi trace ID và loại lỗi; không ghi giá trị nhạy cảm của `WHERE` hoặc dữ liệu trả về.
-- Không ghi nguyên SQL đã mở rộng tham số nếu driver có thể chèn dữ liệu nhạy cảm vào `PreparedStatement.toString()`.
-- Không dùng input sort/dataset tùy ý làm nhãn metric, vì dễ tăng cardinality.
+- Log a fixed query identifier, such as `report.list.v1`.
+- Log the validated enum choice; do not log raw untrusted payloads that may contain control characters.
+- Log the trace ID and error category; do not log sensitive `WHERE` values or returned data.
+- Do not log SQL with expanded parameters if the driver might embed sensitive data in `PreparedStatement.toString()`.
+- Do not use arbitrary sort/dataset inputs as metric labels, as this easily increases cardinality.
 
-Trong code ví dụ, `IllegalArgumentException` từ allowlist có thể được chuyển thành HTTP 400 ở tầng controller. `SQLException` phải được xử lý ở tầng lỗi database, không biến thành thông báo “sort không hợp lệ” vì che giấu lỗi thực sự.
+In the example code, `IllegalArgumentException` from the allowlist can be translated to HTTP 400 at the controller layer. `SQLException` must be handled at the database error layer, not converted into an "invalid sort" message that hides the real error.
 
-## 13. Tối thiểu quyền ở database và kiểm soát truy vấn
+## 13. Database Least Privilege and Query Controls
 
-Allowlist là một lớp bảo vệ ở tầng ứng dụng, không phải thay thế việc cấp quyền đúng ở DBMS.
+An allowlist is an application-layer safeguard, not a replacement for proper DBMS permissions.
 
-Ví dụ, tài khoản JDBC dùng cho màn hình báo cáo nên:
+For instance, a JDBC account used by a reporting screen should:
 
-1. Chỉ có quyền `SELECT` ở bảng/view cần thiết.
-2. Không có quyền `CREATE`/`ALTER`/`DROP` hoặc đọc bảng hệ thống nhạy cảm nếu không cần.
-3. Có phạm vi quyền phù hợp schema/tenant và cách tách môi trường.
-4. Dùng các view chỉ bộc lộ cột được phép nếu DBMS và kiến trúc hỗ trợ.
-5. Không có quyền thực thi thủ tục nguy hiểm không liên quan đến báo cáo.
-6. Được cấp tài nguyên/timeout phù hợp để truy vấn sort lớn không ảnh hưởng toàn bộ hệ thống.
+1. Have only `SELECT` privileges on the required tables/views.
+2. Lack `CREATE`/`ALTER`/`DROP` privileges or read access to sensitive system tables unless required.
+3. Have permissions scoped appropriately to the schema/tenant and environment separation.
+4. Use views exposing only permitted columns when supported by the DBMS and architecture.
+5. Lack permission to execute dangerous routines unrelated to reporting.
+6. Have appropriate resource/timeout limits so large sort queries cannot affect the entire system.
 
-Một số hệ quản trị có thể cho cấp quyền ở mức cột hoặc dùng row-level security, nhưng hành vi và cấu hình khác nhau. Khi dùng connection pool cùng một tài khoản DB cho nhiều tenant, phải thiết kế rõ ràng **cách truyền danh tính/tenant đến DB một cách an toàn**, không dựa vào một session variable có nguy cơ bị tái sử dụng sai giữa request.
+Some DBMSs support column-level privileges or row-level security, though behavior and configuration differ. When sharing one DB account across multiple tenants via a connection pool, explicitly design **how tenant identity is safely passed to the DB**, rather than relying on a session variable prone to cross-request reuse bugs.
 
-### Hiệu năng cũng là một phần của bảo mật truy cập
+### Performance Is Also Part of Access Security
 
-Sắp xếp theo một cột có thể hợp lệ về nghiệp vụ nhưng rất tốn kém nếu không có index, nhất là khi bảng lớn. Do đó, allowlist sort nên cân nhắc **chi phí**, không chỉ tính nhạy cảm của dữ liệu.
+Sorting by a column may be business-valid yet very expensive without an index, especially on large tables. Therefore, sort allowlists should weigh **cost**, not just data sensitivity.
 
-Ví dụ:
+For example:
 
 ~~~sql
 SELECT r.id, r.created_at, r.amount
@@ -825,44 +825,44 @@ ORDER BY r.created_at DESC, r.id ASC
 LIMIT ?;
 ~~~
 
-Có thể cần index phù hợp với `tenant_id` và thứ tự sort, tùy DBMS. Đừng cho phép sắp xếp theo một expression nặng hoặc một cột văn bản dài chỉ vì nó có trong schema.
+Appropriate indexes covering `tenant_id` and the sort order may be required depending on the DBMS. Avoid allowing sorts on heavy expressions or long text columns just because they exist in the schema.
 
-Hãy kiểm tra `EXPLAIN`/execution plan của các tổ hợp sort thực sự được phép ở các tập dữ liệu lớn. `LIMIT` có thể giới hạn số dòng **trả về**, nhưng không nhất thiết giới hạn số dòng database phải đọc hoặc sắp xếp trước đó.
+Inspect `EXPLAIN`/execution plans for actually permitted sort combinations on large datasets. `LIMIT` bounds the number of rows **returned**, not necessarily the number of rows the database must read or sort beforehand.
 
-## 14. Kiểm thử danh sách cho phép
+## 14. Testing the Allowlist
 
-Kiểm thử ở hai tầng:
+Test at two layers:
 
-- **Unit test**: xác nhận mapping từ API string sang enum/fragment đúng; input lạ bị từ chối trước khi tạo statement.
-- **Integration test**: chạy truy vấn qua JDBC thật và xác nhận đúng bảng, đúng cột, đúng hướng, đúng giới hạn tenant, đúng số dòng và behavior theo DBMS.
+- **Unit tests**: verify mapping from API strings to enums/fragments; unknown inputs are rejected before statement creation.
+- **Integration tests**: run queries through real JDBC and verify the right table, columns, direction, tenant restriction, row count, and DBMS behavior.
 
-### Ma trận kiểm thử
+### Test Matrix
 
-| Trường hợp | Đầu vào | Kỳ vọng |
+| Case | Input | Expected outcome |
 | --- | --- | --- |
-| Dataset hợp lệ | `orders`, `invoices` | Tạo query đúng bảng cố định |
-| Dataset khác chữ hoa/thường | `Orders` | Từ chối nếu contract phân biệt chữ hoa/thường |
-| Dataset có khoảng trắng | `" orders "` | Từ chối hoặc normalize **trước allowlist** theo contract |
-| Dataset ngoài danh sách | `users` | Không chạy SQL |
-| Dataset có mảnh `JOIN` | `orders JOIN users ...` | Không chạy SQL |
-| Cột hợp lệ | `id`, `createdAt`, `amount` | Chọn đúng fragment |
-| Cột có dấu cách/biểu thức | `amount DESC, id` | Từ chối |
-| Cột không thuộc bảng | `issuedAt` cho `orders` | Từ chối trong mapping theo dataset |
-| Direction hợp lệ | `asc`, `desc` | SQL chỉ có `ASC` hoặc `DESC` |
-| Direction lạ | `descending` | Từ chối |
-| Direction có thêm cú pháp | `desc nulls last` | Từ chối nếu contract không hỗ trợ |
-| Giá trị `WHERE` có nháy đơn | Text có ký tự `'` | Vẫn truyền qua `setString`, không đổi SQL |
-| Page size bằng 0 / âm | `0`, `-1` | Từ chối |
-| Page size quá lớn | `1000000` | Từ chối |
-| Không có quyền xem dataset | Dataset hợp lệ, role không đủ | Không trả dữ liệu |
-| Tenant khác | User tenant A yêu cầu tenant B | Không truy cập được dòng B |
-| Nhiều dòng cùng giá trị sort | `amount` bằng nhau | Có tie-breaker theo ID |
-| Schema cột thay đổi | Rename/drop cột | Integration test phát hiện query lỗi, cập nhật mapping có kiểm soát |
+| Valid dataset | `orders`, `invoices` | Generates query with the exact fixed table |
+| Different letter casing in dataset | `Orders` | Reject if contract is case-sensitive |
+| Dataset with whitespace | `" orders "` | Reject or normalize **before allowlist** per contract |
+| Out-of-list dataset | `users` | Does not execute SQL |
+| Dataset with `JOIN` fragment | `orders JOIN users ...` | Does not execute SQL |
+| Valid column | `id`, `createdAt`, `amount` | Selects exact fragment |
+| Column with spaces/expression | `amount DESC, id` | Reject |
+| Column belonging to another table | `issuedAt` for `orders` | Reject in per-dataset mapping |
+| Valid direction | `asc`, `desc` | SQL contains only `ASC` or `DESC` |
+| Unknown direction | `descending` | Reject |
+| Direction with extra syntax | `desc nulls last` | Reject if contract does not support it |
+| `WHERE` value with single quote | Text containing `'` | Still passed via `setString`, does not alter SQL |
+| Zero / negative page size | `0`, `-1` | Reject |
+| Excessive page size | `1000000` | Reject |
+| Unauthorized to view dataset | Valid dataset, insufficient role | Returns no data |
+| Different tenant | Tenant A user requests tenant B | Cannot access tenant B rows |
+| Multiple rows with same sort value | Equal `amount` | Tie-broken by ID |
+| Schema column change | Rename/drop column | Integration test catches failing query, update mapping cleanly |
 
-### Mẫu test kiểm chứng cơ chế fail closed
+### Sample Test Verifying Fail-Closed Behavior
 
 ~~~java
-// Pseudocode assertion: thay bằng JUnit trong dự án.
+// Pseudocode assertions: replace with JUnit in the project.
 assertThrows(IllegalArgumentException.class,
         () -> repository.loadPage(
                 "users", "id", "asc", 42L, 20));
@@ -880,37 +880,37 @@ assertThrows(IllegalArgumentException.class,
                 "orders", "id", "asc", 42L, 5000));
 ~~~
 
-Ví dụ `assertThrows` là API kiểm thử minh họa; cần import từ JUnit hoặc framework test của dự án. **Kiểm thử injection không nên phụ thuộc vào việc database thực thi payload phá hoại.** Mục tiêu đúng là chứng minh input không nằm trong allowlist bị từ chối **trước khi SQL được tạo/thực thi**, và những input hợp lệ chỉ sinh các fragment cố định.
+The `assertThrows` examples are illustrative test API calls; import from JUnit or your project's test framework. **Injection testing should not depend on the database executing destructive payloads.** The right goal is proving that inputs outside the allowlist are rejected **before SQL is built/executed**, and valid inputs only emit fixed fragments.
 
-Để kiểm tra điều này tốt hơn, có thể tách hàm sinh query fragment và unit test mapping thuần, rồi tích hợp JDBC test để kiểm tra dữ liệu và quyền. Không cần log truy vấn chứa payload người dùng trong production.
+To test this cleanly, you can extract a query-fragment builder function and unit-test pure mappings, then run JDBC integration tests to verify data and permissions. Never log queries containing user payloads in production.
 
-## 15. Những quyết định thiết kế cần ghi rõ
+## 15. Design Decisions to Specify Explicitly
 
-### Có nên cho phép tên cột trực tiếp từ request?
+### Should Column Names Be Allowed Directly from Requests?
 
-Có thể, nếu **chính những tên đó** nằm trong allowlist được thiết kế cẩn thận. Tuy nhiên thường nên dùng tên API ổn định (`createdAt`, `total`) ánh xạ sang SQL thực, giúp schema thay đổi mà không buộc client đổi payload.
+Yes, if **those exact names** are in a carefully designed allowlist. However, it is usually better to use stable API names (`createdAt`, `total`) mapped to actual SQL, allowing schema changes without forcing clients to update payloads.
 
-### Có nên tự động biến chữ hoa thành chữ thường?
+### Should Uppercase Be Automatically Converted to Lowercase?
 
-Có thể nếu contract quy định, ví dụ `ASC` và `asc` cùng được chấp nhận. Nhưng chuẩn hóa phải diễn ra trước phép kiểm tra allowlist và **không được làm rộng tập giá trị vượt ngoài thiết kế**. Dùng chuẩn hóa locale độc lập (chẳng hạn `Locale.ROOT`) khi cần xử lý chữ hoa/chữ thường; hoặc đơn giản chỉ chấp nhận literal viết thường như ví dụ.
+Yes, if specified by the contract, e.g., both `ASC` and `asc` are accepted. Normalization must happen before allowlist lookup and **must not broaden the value set beyond design**. Use locale-independent normalization (such as `Locale.ROOT`) when handling case; or simply accept only lowercase literals as in the example.
 
-### Có nên cho client chọn tùy ý schema/table?
+### Should Clients Be Allowed to Arbitrarily Choose Schema/Table?
 
-Đối với API ứng dụng thông thường, **không nên**. Nếu đây là công cụ quản trị có kiểm soát, vẫn cần phân quyền, giới hạn schema, quote identifier theo dialect, ghi audit và bảo vệ tài khoản DB. Kiểm tra tên hợp lệ chỉ là một phần, không thay thế quyền.
+For typical application APIs, **no**. If building a controlled administrative tool, you still need authorization, schema restrictions, dialect-aware identifier quoting, audit logging, and DB account protection. Validating identifier names is only one part, not a replacement for permissions.
 
-### Có nên kiểm tra mọi identifier bằng metadata?
+### Should Every Identifier Be Validated Using Metadata?
 
-Metadata phù hợp để kiểm tra **schema đã triển khai có đúng với hợp đồng** hoặc dùng trong công cụ quản trị. Nó **không tự quyết định** bảng/cột nào hợp lệ cho người dùng. Allowlist vẫn nên dựa trên thiết kế quyền và API.
+Metadata is useful to verify **whether the deployed schema matches the contract** or for administrative tools. It **does not decide** which tables/columns are valid for users. Allowlists must still be driven by authorization and API design.
 
-### Nếu có nhiều loại báo cáo rất khác nhau?
+### What If There Are Many Very Different Report Types?
 
-Có thể tốt hơn khi tạo **nhiều câu SQL cố định**, mỗi loại báo cáo một repository/query template. Khi số tổ hợp hữu hạn và không lớn, SQL tĩnh thường dễ đọc, test và tối ưu hơn một bộ lắp ghép truy vấn tổng quát. Không nên cố xây “SQL builder động” chỉ để giảm vài dòng code.
+It may be better to write **multiple fixed SQL statements**, one repository/query template per report type. When combinations are finite and modest in number, static SQL is typically easier to read, test, and tune than a generic query assembler. Do not build a "dynamic SQL builder" just to save a few lines of code.
 
-## 16. Bài tập thực hành
+## 16. Practice Exercises
 
-### Bài 1 — Phát hiện SQL injection còn sót
+### Exercise 1 — Spot Remaining SQL Injection
 
-Đoạn code:
+Code snippet:
 
 ~~~java
 String sql = "SELECT id FROM " + request.table
@@ -921,56 +921,56 @@ ps.setLong(1, authorizedTenantId);
 ps.setString(2, request.sort);
 ~~~
 
-**Câu hỏi:** Có bao nhiêu vấn đề? Dấu `?` bảo vệ được thành phần nào và không bảo vệ được thành phần nào?
+**Question:** How many issues exist? Which parts does `?` protect and which parts does it not protect?
 
-**Gợi ý:** `request.table` được ghép trực tiếp nên nguy hiểm; `ORDER BY ?` không thay cho tên cột, thường là giá trị hoặc lỗi; `authorizedTenantId` mới là một giá trị phù hợp để bind. Cần allowlist bảng/cột.
+**Hint:** `request.table` is concatenated directly so it is dangerous; `ORDER BY ?` does not substitute a column name, usually acting as a value or error; `authorizedTenantId` is the one suitable value for binding. Table/column allowlists are needed.
 
-### Bài 2 — Viết allowlist cho hai bảng khác schema
+### Exercise 2 — Write an Allowlist for Two Tables with Different Schemas
 
-Cho `orders(order_id, created_at, total_amount)` và `invoices(invoice_id, issued_at, amount_due)`. API `sort=id` phải dùng cột nào với từng dataset? Nếu client gửi `sort=issuedAt` cho `orders`, hệ thống nên làm gì?
+Given `orders(order_id, created_at, total_amount)` and `invoices(invoice_id, issued_at, amount_due)`. Which column must API `sort=id` use for each dataset? If a client sends `sort=issuedAt` for `orders`, what should the system do?
 
-**Gợi ý:** Ánh xạ theo cặp dataset/sort; `orders` dùng `order_id`, `invoices` dùng `invoice_id`. `issuedAt` trên `orders` phải bị từ chối nếu không có hợp đồng chuyển đổi tương ứng.
+**Hint:** Map by `(dataset, sort)` pair; `orders` uses `order_id`, `invoices` uses `invoice_id`. `issuedAt` on `orders` must be rejected unless a corresponding conversion contract exists.
 
-### Bài 3 — Direction và cú pháp mở rộng
+### Exercise 3 — Direction and Extended Syntax
 
-Tại sao `setString(1, "DESC")` không thay cho từ khóa `DESC` trong `ORDER BY amount ?`? Nếu API muốn thêm `NULLS LAST`, bạn sẽ kiểm soát nó ra sao?
+Why doesn't `setString(1, "DESC")` replace the `DESC` keyword in `ORDER BY amount ?`? If the API wants to add `NULLS LAST`, how would you control it?
 
-**Gợi ý:** Dấu `?` biểu diễn giá trị, không phải keyword. Tạo enum/allowlist riêng cho chính sách `NULL`, kiểm tra cú pháp theo DBMS.
+**Hint:** `?` represents a value, not a keyword. Create a separate enum/allowlist for the `NULL` policy and check syntax per DBMS.
 
-### Bài 4 — Ủy quyền theo tenant
+### Exercise 4 — Tenant-Based Authorization
 
-Một API dùng `PreparedStatement` và cho phép `dataset=orders`, nhưng lấy `tenant_id` trực tiếp từ query parameter. Vì sao nó vẫn có thể lộ dữ liệu tenant khác? Cần lấy tenant từ đâu?
+An API uses `PreparedStatement` and allows `dataset=orders`, but takes `tenant_id` directly from a query parameter. Why can it still expose another tenant's data? Where must the tenant come from?
 
-**Gợi ý:** Parameter binding chỉ chống injection, không chứng minh quyền sở hữu dữ liệu. Tenant/scopes phải đến từ identity và policy phía server.
+**Hint:** Parameter binding only prevents injection, not proving data ownership. Tenant/scopes must come from server-side identity and policy.
 
-### Bài 5 — Giới hạn phân trang
+### Exercise 5 — Pagination Limits
 
-Client yêu cầu `pageSize=1000000` và `sort=amount`. Dù `amount` hợp lệ, hai rủi ro hiệu năng nào có thể xuất hiện? Bạn sẽ giới hạn kích thước trang và thiết kế index thế nào?
+A client requests `pageSize=1000000` and `sort=amount`. Even though `amount` is valid, what two performance risks can appear? How would you bound page size and design indexes?
 
-**Gợi ý:** Trả quá nhiều dòng làm tăng memory/băng thông; sort có thể tốn tài nguyên DB. Giới hạn pageSize, kiểm tra kế hoạch truy vấn và index phù hợp với tenant/sort.
+**Hint:** Returning too many rows increases memory/bandwidth usage; sorting can consume heavy DB resources. Bound `pageSize`, inspect query plans, and add indexes matching tenant/sort.
 
-### Bài 6 — Kiểm thử fail closed
+### Exercise 6 — Fail-Closed Testing
 
-Hãy thiết kế test để xác minh các chuỗi `"users"`, `"amount DESC, id"`, `"descending"` và `null` đều không thể được dùng trực tiếp làm SQL fragment. Test ở tầng mapping khác gì test ở database thật?
+Design tests verifying that the strings `"users"`, `"amount DESC, id"`, `"descending"`, and `null` can never be used directly as SQL fragments. How do mapping-layer tests differ from tests against a real database?
 
-**Gợi ý:** Unit test kiểm tra từ chối trước SQL; integration test kiểm tra query hợp lệ, schema, thứ tự, lọc tenant và quyền trên driver/DBMS thật.
+**Hint:** Unit tests verify rejection before SQL; integration tests verify valid queries, schema, ordering, tenant filtering, and permissions on a real driver/DBMS.
 
 ---
 
-## 17. Checklist trước khi đưa vào production
+## 17. Pre-Production Checklist
 
-- [ ] Tôi phân biệt **giá trị tham số** với **identifier/từ khóa SQL**.
-- [ ] Không dùng `?` để cố bind tên bảng, tên cột hoặc `ASC/DESC`.
-- [ ] Mọi fragment SQL do request tác động đều xuất phát từ **allowlist cố định**.
-- [ ] Không nối nguyên văn chuỗi bảng/cột/direction từ request vào SQL.
-- [ ] Allowlist cột được giới hạn theo dataset, alias, biểu thức và mục đích sử dụng.
-- [ ] Giá trị `WHERE`, tenant, limit/offset được bind qua `PreparedStatement` khi dialect hỗ trợ.
-- [ ] Dataset hợp lệ vẫn phải trải qua **ủy quyền role/tenant**.
-- [ ] Tài khoản DB chỉ có quyền tối thiểu; dữ liệu nhạy cảm không nằm trong tập truy vấn nếu không cần.
-- [ ] Có giới hạn `pageSize` và số sort keys, thứ tự có tie-breaker duy nhất.
-- [ ] Đã kiểm tra hiệu năng các tổ hợp sort và index trên dữ liệu lớn.
-- [ ] Input lạ bị từ chối theo fail closed; không tự “làm sạch” thành fragment mới.
-- [ ] Log và phản hồi lỗi không lộ SQL nội bộ hoặc giá trị nhạy cảm.
-- [ ] Đã kiểm thử allowlist, injection input, phân quyền và kết quả trên DBMS/driver thật.
+- [ ] I distinguish **parameter values** from **SQL identifiers/keywords**.
+- [ ] `?` is never used to attempt binding table names, column names, or `ASC/DESC`.
+- [ ] Every request-influenced SQL fragment comes from a **fixed allowlist**.
+- [ ] Raw table/column/direction strings from requests are never concatenated into SQL.
+- [ ] Column allowlists are restricted per dataset, alias, expression, and purpose.
+- [ ] `WHERE`, tenant, and limit/offset values are bound via `PreparedStatement` where the dialect supports it.
+- [ ] Valid datasets still undergo **role/tenant authorization**.
+- [ ] The DB account has least privilege; sensitive data is omitted from queried columns unless needed.
+- [ ] `pageSize` and sort key counts are bounded, with a unique tie-breaker in ordering.
+- [ ] Performance of sort combinations and indexes has been checked on large datasets.
+- [ ] Unknown inputs are rejected fail-closed; never "sanitized" into new fragments.
+- [ ] Logs and error responses do not expose internal SQL or sensitive values.
+- [ ] Allowlists, injection inputs, permissions, and results have been tested on the real DBMS/driver.
 
-**Nguyên tắc ghi nhớ:** `PreparedStatement` bảo vệ **giá trị dữ liệu**, còn **tên bảng, tên cột và từ khóa như `ASC/DESC`** phải được quyết định từ **danh sách cho phép do server kiểm soát**. Chỉ ghép những fragment SQL cố định, tiếp tục bind mọi giá trị bằng `?` và luôn kiểm tra quyền truy cập độc lập với allowlist. Bảo mật JDBC đúng không phải “làm sạch chuỗi rồi nối SQL”, mà là **không để dữ liệu chưa tin cậy quyết định cấu trúc câu truy vấn**.
+**Rule to remember:** `PreparedStatement` protects **data values**, whereas **table names, column names, and keywords like `ASC/DESC`** must be chosen from a **server-controlled allowlist**. Concatenate only fixed SQL fragments, keep binding all values with `?`, and always check access permissions independently of the allowlist. Proper JDBC security is not "sanitizing strings and concatenating SQL," but **preventing untrusted data from dictating query structure**.

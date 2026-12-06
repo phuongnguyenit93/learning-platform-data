@@ -1,215 +1,215 @@
-# Thực hiện Canary trong từng vòng hoặc từng vùng của chiến dịch lớn
+# Executing Canary Per Ring or Region in a Large Campaign
 
-> **Chương:** Phối hợp chiến lược  
-> **Học phần:** DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY — so sánh Recreate, Rolling Update, Blue-Green và Canary theo yêu cầu downtime, tài nguyên và mức rủi ro; người học thực hành chuyển lưu lượng, kiểm tra sức khỏe, quan sát bản phát hành, bảo đảm tương thích dữ liệu và rollback trên Kubernetes hoặc cloud.
+> **Chapter:** Strategy Coordination  
+> **Module:** DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY — comparing Recreate, Rolling Update, Blue-Green, and Canary by downtime requirements, resources, and risk levels; learners practice shifting traffic, checking health, observing releases, ensuring data compatibility, and rolling back on Kubernetes or cloud.
 
-Một chiến dịch phát hành lớn có thể trải rộng qua nhiều region, zone, cụm Kubernetes, nhóm VM, tenant hoặc nhóm dịch vụ. Nếu bật phiên bản mới trên toàn bộ phạm vi cùng lúc, một lỗi nhỏ có thể tác động tới nhiều khách hàng và nhiều failure domain. Canary giúp giảm blast radius bằng cách đưa một phần nhỏ traffic hoặc một cohort vào phiên bản mới, quan sát kết quả rồi mở rộng từng bước.
+A large release campaign can span multiple regions, zones, Kubernetes clusters, VM groups, tenants, or service groups. If a new version is enabled across the entire scope simultaneously, a small bug can impact many customers and multiple failure domains. Canary reduces the blast radius by directing a small portion of traffic or a cohort to the new version, observing outcomes, and expanding step by step.
 
-Trong chiến dịch lớn, Canary cần được tổ chức theo **vòng (ring/wave)** và **vùng (region/failure domain)**. Mỗi vùng có điều kiện capacity, traffic, dependency, latency và lịch cao điểm khác nhau. Một canary thành công ở region đầu tiên không chứng minh rằng tất cả region còn lại đều an toàn. Vì vậy cần có quyết định promotion riêng cho từng vòng/vùng, cùng một bộ tiêu chí toàn chiến dịch để bảo đảm tiến độ và khả năng rollback nhất quán.
+In large campaigns, Canary should be organized by **rings (waves)** and **regions (failure domains)**. Each region has different capacity, traffic, dependencies, latency, and peak schedules. A successful canary in the first region does not prove all remaining regions are safe. Therefore, separate promotion decisions are needed per ring/region alongside a campaign-wide set of criteria to ensure consistent progress and rollback capability.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Thiết kế chiến dịch Canary nhiều vòng và nhiều region.
-- Phân biệt ring, wave, region, cohort và traffic slice.
-- Chọn region/canary cohort đại diện nhưng có blast radius được giới hạn.
-- Phân bổ traffic theo request thực tế, tenant, zone hoặc nhóm người dùng.
-- Tính capacity khi candidate nhận traffic và khi phải failback.
-- Xây dựng promotion gate theo SLO, business metric, sample size và bake time.
-- Quan sát đồng thời metric theo region, release, cohort và dependency.
-- Phối hợp rollout với database/schema, message contract, cache và session.
-- Xử lý lỗi cục bộ một region mà không tự động lan sang các region khác.
-- Điều phối pause, abort, rollback và roll-forward trong một chiến dịch có nhiều vòng.
-- Ghi nhận bằng chứng, trạng thái và quyền quyết định cho từng bước phát hành.
+- Design a multi-ring and multi-region Canary campaign.
+- Distinguish ring, wave, region, cohort, and traffic slice.
+- Select a representative region/canary cohort with bounded blast radius.
+- Allocate traffic by actual requests, tenant, zone, or user group.
+- Calculate capacity when the candidate receives traffic and during failback.
+- Build promotion gates based on SLOs, business metrics, sample size, and bake time.
+- Observe metrics simultaneously by region, release, cohort, and dependency.
+- Coordinate rollout with database/schema, message contracts, caches, and sessions.
+- Handle localized single-region failures without automatically propagating them to other regions.
+- Orchestrate pause, abort, rollback, and roll-forward in a multi-ring campaign.
+- Record evidence, state, and decision authority for every release step.
 
-## 1. Canary trong chiến dịch lớn
+## 1. Canary in a large campaign
 
-Canary là cách thử phiên bản mới trên một phần traffic hoặc một nhóm target nhỏ trước khi mở rộng. Candidate (phiên bản mới) chạy song song với stable (phiên bản hiện tại). Traffic được định tuyến có kiểm soát tới candidate, sau đó hai nhóm được so sánh bằng cùng loại workload và cùng khoảng thời gian.
+Canary is a method of testing a new version on a subset of traffic or a small target group before expanding. The candidate (new version) runs alongside stable (current version). Traffic is routed in a controlled manner to the candidate, and the two groups are compared under the same workload type and time window.
 
-Trong chiến dịch lớn, cần phân biệt bốn chiều:
+In a large campaign, four dimensions must be distinguished:
 
-| Chiều | Ý nghĩa | Ví dụ |
+| Dimension | Meaning | Example |
 |---|---|---|
-| Region | Vùng triển khai độc lập về địa lý hoặc control plane | ap-southeast-1, eu-west-1 |
-| Ring/wave | Nhóm target được phát hành theo thứ tự | internal, pilot, broad, fleet |
-| Cohort | Nhóm traffic hoặc khách hàng được chọn | employee, tenant thử nghiệm, 1% request |
-| Release stage | Bước traffic/capacity của candidate | 1%, 5%, 20%, 50%, 100% |
+| Region | Geographically or control-plane independent deployment area | `ap-southeast-1`, `eu-west-1` |
+| Ring/wave | Target group released sequentially | `internal`, `pilot`, `broad`, `fleet` |
+| Cohort | Selected traffic or customer group | `employee`, `pilot tenant`, `1% requests` |
+| Release stage | Traffic/capacity step for the candidate | `1%`, `5%`, `20%`, `50%`, `100%` |
 
-Một region có thể có nhiều ring; mỗi ring có thể tăng traffic qua nhiều stage. Một chiến dịch có thể chạy canary ở một region pilot trước, rồi lặp lại canary nhỏ tại từng region tiếp theo. Cách làm này phát hiện được cả lỗi chung của artifact lẫn lỗi chỉ xuất hiện ở một vùng.
+A region can contain multiple rings; each ring can ramp traffic through multiple stages. A campaign can run canary in a pilot region first, then repeat a small canary in each subsequent region. This approach catches both artifact-wide defects and single-region issues.
 
-### 1.1. Ring không phải là traffic percentage
+### 1.1. A ring is not a traffic percentage
 
-Ring xác định **target nào được phép nhận release**. Traffic percentage xác định **bao nhiêu request được gửi tới candidate** trong target đó.
+A ring defines **which targets are allowed to receive the release**. A traffic percentage defines **how many requests are sent to the candidate** within those targets.
 
-Ví dụ, ring pilot có 10% số instance của một region. Nếu load balancer chia request đều theo connection, nhóm instance đó có thể nhận 10% traffic hoặc nhiều hơn/ít hơn tùy session, connection lifetime và routing policy. Không được suy ra traffic share chỉ từ tỷ lệ replica.
+For example, a pilot ring has 10% of the instances in a region. If the load balancer distributes requests by connection, that instance group may receive 10% of traffic or more/less depending on sessions, connection lifetime, and routing policy. Never infer traffic share solely from replica ratio.
 
-Tương tự, canary 5% traffic không có nghĩa candidate chỉ cần 5% capacity. Nếu request mix của 5% traffic nặng hơn phần còn lại hoặc có sticky session, tải trên candidate có thể vượt dự kiến.
+Similarly, a 5% traffic canary does not mean the candidate only needs 5% capacity. If the request mix of that 5% is heavier than the rest or uses sticky sessions, load on the candidate can exceed projections.
 
-### 1.2. Campaign, wave và stage
+### 1.2. Campaign, wave, and stage
 
-- **Campaign:** toàn bộ chiến dịch phát hành có một release ID, artifact/config revision và mục tiêu.
-- **Wave:** nhóm region hoặc target được xử lý theo thứ tự.
-- **Ring:** cohort target có mức độ tin cậy hoặc blast radius tương tự.
-- **Stage:** bước tăng traffic/capacity bên trong một ring.
-- **Bake window:** thời gian giữ một stage để thu đủ dữ liệu và quan sát lỗi trễ.
-- **Promotion:** quyết định cho phép chuyển sang stage/ring tiếp theo.
+- **Campaign:** the overall release effort with a single release ID, artifact/config revision, and objective.
+- **Wave:** a group of regions or targets processed sequentially.
+- **Ring:** a target cohort with similar trust levels or blast radius.
+- **Stage:** an incremental traffic/capacity step inside a ring.
+- **Bake window:** the duration a stage is held to gather sufficient data and observe delayed failures.
+- **Promotion:** the decision allowing progression to the next stage/ring.
 
-Một chiến dịch có thể được biểu diễn bằng ma trận region × ring × stage. Mỗi ô có trạng thái riêng: pending, running, baking, promoted, paused, aborted hoặc rolled back.
+A campaign can be represented as a region × ring × stage matrix. Each cell has its own state: `pending`, `running`, `baking`, `promoted`, `paused`, `aborted`, or `rolled back`.
 
-## 2. Chọn cách tổ chức Canary theo region
+## 2. Choosing how to organize Canary across regions
 
-Có ba mẫu thường gặp. Chọn mẫu dựa trên mức độc lập giữa region, cách định tuyến và khả năng failover.
+There are three common patterns. Choose based on inter-region independence, routing mechanisms, and failover capability.
 
-### 2.1. Pilot region trước, sau đó canary từng region
+### 2.1. Pilot region first, then per-region canary
 
-1. Chọn một region pilot có traffic đại diện và blast radius có thể giới hạn.
-2. Chạy canary nhỏ trong region pilot.
-3. Mở rộng candidate trong region pilot theo các stage đã định.
-4. Sau khi pilot đạt gate, chuyển sang region tiếp theo.
-5. Tại mỗi region mới, bắt đầu lại với cohort nhỏ và bake window riêng.
-6. Chỉ mở rộng toàn fleet sau khi các region bắt buộc đạt tiêu chí.
+1. Choose a pilot region with representative traffic and a bounded blast radius.
+2. Run a small canary inside the pilot region.
+3. Expand the candidate in the pilot region across defined stages.
+4. Once the pilot passes its gates, move to the next region.
+5. In each new region, start again with a small cohort and its own bake window.
+6. Expand fleet-wide only after required regions meet criteria.
 
-Ưu điểm là dễ cô lập lỗi vùng và giảm khả năng một vấn đề toàn cầu tác động cùng lúc. Nhược điểm là chiến dịch kéo dài và cần giữ version cũ/mới tương thích lâu hơn.
+The advantage is easy regional fault isolation and reduced likelihood of a global issue impacting everything at once. The drawback is a longer campaign and needing to keep old/new versions compatible for longer.
 
-### 2.2. Canary đồng thời ở nhiều region
+### 2.2. Simultaneous canary across multiple regions
 
-Có thể bắt đầu candidate với tỷ lệ nhỏ ở nhiều region nếu:
+You can start the candidate at a small percentage in multiple regions if:
 
-- Artifact và config giống nhau.
-- Mỗi region có đủ capacity độc lập.
-- Telemetry phân tách theo region và release.
-- Routing có thể pause/rollback từng region.
-- Dependency và data plane không tạo blast radius toàn cầu.
+- Artifacts and configs are identical.
+- Each region has sufficient independent capacity.
+- Telemetry separates by region and release.
+- Routing can pause/roll back per region.
+- Dependencies and the data plane do not create a global blast radius.
 
-Mẫu này cho kết quả nhanh hơn về sự khác biệt địa lý nhưng làm tăng tổng blast radius. Nếu lỗi nằm trong artifact chung, nhiều region cùng chịu ảnh hưởng trước khi có đủ dữ liệu để quyết định.
+This pattern yields faster insight into geographic differences, but increases total blast radius. If a bug resides in the shared artifact, multiple regions are affected before enough data exists to decide.
 
-### 2.3. Canary theo ring toàn cầu
+### 2.3. Global ring-based canary
 
-Một ring có thể bao gồm cohort tương tự ở nhiều region, ví dụ internal users hoặc tenant thử nghiệm. Ring tiếp theo mở rộng sang một nhóm khách hàng hoặc workload rộng hơn.
+A ring can encompass similar cohorts across multiple regions, such as internal users or pilot tenants. The next ring expands to a broader set of customers or workloads.
 
-Mẫu này hữu ích khi cohort được định danh toàn cầu và traffic có thể định tuyến theo identity. Tuy nhiên, phải bảo đảm cohort không bị dồn vào một region hoặc một shard, và có thể xử lý trường hợp user/session chuyển vùng.
+This pattern is useful when cohorts are globally identified and traffic can be routed by identity. However, ensure cohorts do not cluster into one region or shard, and handle cases where users/sessions move across regions.
 
-### 2.4. So sánh mẫu điều phối
+### 2.4. Comparing orchestration patterns
 
-| Mẫu | Blast radius | Tốc độ học | Độ phức tạp | Phù hợp khi |
+| Pattern | Blast radius | Learning speed | Complexity | Best suited when |
 |---|---|---|---|---|
-| Pilot region rồi tuần tự | Thấp hơn | Chậm hơn | Vừa | Region có failure domain độc lập |
-| Canary nhỏ đồng thời nhiều region | Rộng hơn | Nhanh | Cao | Cần kiểm tra khác biệt địa lý sớm |
-| Ring cohort toàn cầu | Theo identity/cohort | Nhanh nếu traffic đủ | Cao | Có global routing và cohort ổn định |
-| Một lần mở rộng toàn fleet | Rất rộng | Không có giai đoạn học an toàn | Thấp về điều phối, cao về rủi ro | Không phải Canary; chỉ dùng khi chấp nhận blast radius |
+| Pilot region then sequential | Lower | Slower | Moderate | Regions have independent failure domains |
+| Small simultaneous multi-region canary | Broader | Fast | High | Need early detection of geographic differences |
+| Global cohort ring | By identity/cohort | Fast if traffic suffices | High | Global routing and stable cohorts exist |
+| Single fleet-wide expansion | Very broad | No safe learning phase | Low orchestration, high risk | Not Canary; only when full blast radius is accepted |
 
-Không có mẫu duy nhất phù hợp mọi chiến dịch. Có thể kết hợp pilot region tuần tự với ring cohort bên trong từng region.
+No single pattern fits every campaign. You can combine sequential pilot regions with ring cohorts inside each region.
 
-## 3. Chọn region và cohort canary
+## 3. Selecting canary regions and cohorts
 
-### 3.1. Tiêu chí chọn region đầu tiên
+### 3.1. Criteria for selecting the first region
 
-Region pilot nên có:
+The pilot region should have:
 
-- Traffic đủ lớn và request mix đại diện để có sample có ý nghĩa.
-- Capacity dư để candidate nhận traffic mà không làm stable quá tải.
-- Dependency và topology tương tự các region còn lại.
-- Observability đầy đủ, có thể tách candidate/stable.
-- Routing và rollback có thể điều khiển riêng.
-- On-call coverage trong toàn bộ bake window.
-- Blast radius chấp nhận được nếu candidate gây lỗi.
+- Sufficient traffic volume and a representative request mix for meaningful samples.
+- Spare capacity for the candidate to receive traffic without overloading stable.
+- Dependencies and topology similar to remaining regions.
+- Full observability capable of separating candidate/stable.
+- Independent routing and rollback controls.
+- On-call coverage throughout the entire bake window.
+- Acceptable blast radius if the candidate fails.
 
-Không mặc định chọn region ít traffic nhất. Region quá nhỏ có thể không tạo đủ sample, còn region có traffic đặc biệt có thể không đại diện cho fleet. Có thể chọn region ít rủi ro nhưng cần kiểm tra nó có đủ tương đồng với các vùng sau hay không.
+Do not default to picking the lowest-traffic region. Too small a region may not generate enough samples, while a region with atypical traffic may not represent the fleet. You can pick a lower-risk region, provided you verify it is sufficiently similar to later regions.
 
-### 3.2. Phân tầng region
+### 3.2. Region tiering
 
-Trước chiến dịch, phân nhóm region theo đặc tính:
+Before the campaign, group regions by characteristics:
 
-| Nhóm | Đặc điểm cần xét | Cách đưa vào chiến dịch |
+| Group | Characteristics to consider | How to incorporate into campaign |
 |---|---|---|
-| Large traffic | RPS cao, nhiều tenant, peak lớn | Có thể làm pilot nếu headroom và kiểm soát tốt |
-| Low traffic | Sample thấp, burst thất thường | Dùng canary theo thời gian dài hơn |
-| High latency | Khoảng cách mạng hoặc dependency xa | Có gate latency riêng theo baseline |
-| Specialized dependency | DB/cache/broker hoặc quota riêng | Canary độc lập và kiểm tra dependency tương ứng |
-| Regulatory/data boundary | Data residency hoặc policy khác | Coi là wave riêng, xác minh policy trước |
-| Limited capacity | Khó scale hoặc quota thấp | Pre-scale, batch nhỏ và kiểm tra failback |
+| Large traffic | High RPS, many tenants, large peaks | Suitable as pilot if headroom and controls are strong |
+| Low traffic | Low sample rate, irregular bursts | Use longer canary durations |
+| High latency | Network distance or distant dependencies | Set dedicated latency gates against regional baseline |
+| Specialized dependency | Dedicated DB/cache/broker or quotas | Canary independently and verify corresponding dependencies |
+| Regulatory/data boundary | Different data residency or policies | Treat as a separate wave, verify policies upfront |
+| Limited capacity | Hard to scale or low quotas | Pre-scale, use smaller batches, and check failback |
 
-### 3.3. Chọn cohort
+### 3.3. Selecting cohorts
 
-Canary cohort có thể dựa trên:
+Canary cohorts can be based on:
 
-- Tỷ lệ request ngẫu nhiên.
-- Tenant hoặc account được cho phép thử.
+- Random request percentage.
+- Opt-in pilot tenants or accounts.
 - Employee/internal users.
-- Header, cookie hoặc user ID hash.
-- Một nhóm instance/pod/VM.
-- Một zone hoặc shard cụ thể.
-- Một nhóm operation hoặc API route.
+- Headers, cookies, or user ID hash.
+- A group of instances/Pods/VMs.
+- A specific zone or shard.
+- A set of operations or API routes.
 
-Cohort cần ổn định trong suốt thử nghiệm. Nếu cùng một user liên tục đổi giữa stable và candidate, session/cache/state có thể làm kết quả khó diễn giải. Với session affinity, kiểm tra cả thời gian sống session và cách chuyển phiên bản.
+Cohorts should remain stable throughout the test. If the same user constantly flips between stable and candidate, sessions/caches/state can make results hard to interpret. With session affinity, verify both session lifetime and version-switching behavior.
 
-### 3.4. Tránh cohort thiên lệch
+### 3.4. Avoiding biased cohorts
 
-Một cohort nội bộ thường có request mix khác khách hàng thực. Một cohort chỉ gồm read traffic không chứng minh write path an toàn. Một cohort chỉ gồm tenant nhỏ không đại diện tenant có dữ liệu lớn.
+An internal cohort often has a different request mix than real customers. A read-only traffic cohort does not prove write paths are safe. A cohort of only small tenants does not represent large-data tenants.
 
-Đảm bảo candidate nhận được các nhóm request quan trọng theo tỷ lệ đủ để đánh giá:
+Ensure the candidate receives key request classes in sufficient proportions for evaluation:
 
-- Read/write và query phức tạp.
-- Tenant nhỏ/lớn.
-- Request đồng bộ và background job.
-- Các zone/availability path.
-- Các API có dependency khác nhau.
-- Các luồng nghiệp vụ có side effect.
+- Reads/writes and complex queries.
+- Small and large tenants.
+- Synchronous requests and background jobs.
+- Zone/availability paths.
+- APIs with different dependencies.
+- Business flows with side effects.
 
-## 4. Định tuyến traffic tới candidate
+## 4. Routing traffic to the candidate
 
-Canary có thể định tuyến theo request, connection, session, user, tenant hoặc target. Cần biết chính xác router đang chia theo đơn vị nào.
+Canary can route by request, connection, session, user, tenant, or target. You must know the exact unit the router splits on.
 
-### 4.1. Traffic weight
+### 4.1. Traffic weights
 
-Ví dụ stage:
+Example stages:
 
-| Stage | Candidate traffic | Stable traffic | Mục tiêu |
+| Stage | Candidate traffic | Stable traffic | Objective |
 |---|---:|---:|---|
-| Smoke | 0,1% hoặc test-only | Phần còn lại | Xác minh routing và startup |
-| Canary 1 | 1% | 99% | Phát hiện lỗi nghiêm trọng sớm |
-| Canary 2 | 5% | 95% | Thu thêm sample và kiểm tra dependency |
-| Canary 3 | 20% | 80% | Xác minh capacity và request mix |
-| Canary 4 | 50% | 50% | So sánh tải gần tương đương |
-| Promote | 100% | 0% | Candidate trở thành stable mới |
+| Smoke | 0.1% or test-only | Remainder | Verify routing and startup |
+| Canary 1 | 1% | 99% | Early detection of severe errors |
+| Canary 2 | 5% | 95% | Gather more samples and check dependencies |
+| Canary 3 | 20% | 80% | Verify capacity and request mix |
+| Canary 4 | 50% | 50% | Near-equal load comparison |
+| Promote | 100% | 0% | Candidate becomes the new stable |
 
-Các tỷ lệ chỉ là ví dụ. Tỷ lệ phù hợp phụ thuộc volume, risk tolerance, sample size, khả năng rollback và capacity.
+Percentages are illustrative. Appropriate shares depend on volume, risk tolerance, sample size, rollback capability, and capacity.
 
-### 4.2. Request-based và connection-based routing
+### 4.2. Request-based vs. connection-based routing
 
-Request-based routing có thể chia tỷ lệ gần với số request. Connection-based routing chia theo kết nối; với HTTP/2, gRPC, WebSocket hoặc keep-alive, một connection có thể mang rất nhiều request. Khi đó weight 10% connection không đồng nghĩa 10% request.
+Request-based routing can split ratios closely to request counts. Connection-based routing splits by connection; with HTTP/2, gRPC, WebSocket, or keep-alive, a single connection can carry many requests. Thus, a 10% connection weight does not equal 10% of requests.
 
-Kiểm tra:
+Check:
 
-- Router áp dụng weight theo request hay connection.
-- Session affinity có giữ client ở stable không.
-- DNS caching hoặc client-side load balancing có làm chậm traffic shift không.
-- Connection draining và long-lived connection có làm candidate exposure tăng chậm không.
-- Có route nội bộ bypass gateway không.
+- Whether the router applies weights per request or per connection.
+- Whether session affinity pins clients to stable.
+- Whether DNS caching or client-side load balancing slows traffic shifts.
+- Whether connection draining and long-lived connections delay candidate exposure growth.
+- Whether internal routes bypass the gateway.
 
-### 4.3. Canary theo tenant/user
+### 4.3. Tenant/user-based canary
 
-Routing theo tenant/user giúp giữ trải nghiệm nhất quán nhưng tạo sample có thể thiên lệch. Dùng hash ổn định và có danh sách allow/deny rõ ràng. Đảm bảo user không vô tình được chuyển cohort giữa các request nếu workflow yêu cầu session consistency.
+Routing by tenant/user maintains a consistent experience, though it can create biased samples. Use deterministic hashing and explicit allow/deny lists. Ensure users do not inadvertently switch cohorts mid-workflow when session consistency is required.
 
-### 4.4. Canary theo region
+### 4.4. Region-based canary
 
-Regional routing có thể dựa trên DNS, global load balancer, anycast, service mesh hoặc gateway. Với DNS, TTL và resolver cache có thể khiến traffic không chuyển ngay. Với global load balancer, failover policy có thể tự động gửi traffic từ region lỗi sang region khác và làm sai lệch sample/capacity.
+Regional routing can rely on DNS, global load balancers, anycast, service mesh, or gateways. With DNS, TTLs and resolver caches can prevent traffic from shifting immediately. With global load balancers, failover policies might automatically shift traffic away from a failing region to another region, skewing samples/capacity.
 
-Trong thời gian canary, ghi actual request share theo region/candidate; không chỉ ghi configured weight.
+During canary, record the actual request share per region/candidate; do not record only the configured weight.
 
-## 5. Capacity và failback trong từng region
+## 5. Capacity and failback per region
 
-Mỗi region cần đủ capacity cho cả candidate và stable trong lúc chạy song song. Cần tính cả trạng thái failback, vì khi candidate bị loại, toàn bộ traffic candidate phải quay về stable.
+Each region needs enough capacity for both candidate and stable while running in parallel. Failback state must also be calculated, because when a candidate is rejected, all candidate traffic must return to stable.
 
-### 5.1. Capacity candidate
+### 5.1. Candidate capacity
 
-Đặt:
+Let:
 
-- \(L_r\): tổng offered load của region \(r\).
-- \(p\): tỷ lệ traffic thực tế gửi tới candidate.
-- \(C_{c,r}\): sustainable capacity candidate trong region.
-- \(C_{s,r}\): sustainable capacity stable trong region.
+- \(L_r\): total offered load of region \(r\).
+- \(p\): actual traffic fraction routed to the candidate.
+- \(C_{c,r}\): sustainable capacity of the candidate in the region.
+- \(C_{s,r}\): sustainable capacity of stable in the region.
 
-Tải dự kiến:
+Expected load:
 
 \[
 L_{c,r}=pL_r
@@ -219,245 +219,245 @@ L_{c,r}=pL_r
 L_{s,r}=(1-p)L_r
 \]
 
-Điều kiện cơ bản:
+Basic condition:
 
 \[
 L_{c,r}\leq C_{c,r},\quad L_{s,r}\leq C_{s,r}
 \]
 
-Phải dùng sustainable capacity tại SLO và thêm headroom cho burst/retry. Không lấy peak benchmark làm \(C\).
+Use sustainable capacity at SLO and add headroom for bursts/retries. Do not use peak benchmarks as \(C\).
 
 ### 5.2. Failback capacity
 
-Khi candidate bị loại, stable phải hấp thụ lại \(pL_r\). Nếu stable đang chạy sát capacity, rollback traffic có thể làm stable quá tải dù candidate đã bị cô lập.
+When the candidate is rejected, stable must re-absorb \(pL_r\). If stable is running near capacity, rolling back traffic can overload stable even though the candidate has been isolated.
 
-Kiểm tra:
+Check:
 
-- Stable có đủ capacity cho 100% region load không?
-- Candidate có thể bị drain mà không tạo retry storm không?
-- Có cần pre-scale stable trước khi tăng canary percentage không?
-- HPA/Autoscaler có đủ quota và thời gian scale-out không?
-- Database/cache/broker có chịu được traffic quay về stable không?
+- Does stable have enough capacity for 100% of regional load?
+- Can the candidate be drained without causing a retry storm?
+- Does stable need pre-scaling before increasing canary percentage?
+- Do the HPA/Autoscaler have enough quota and time to scale out?
+- Can databases/caches/brokers handle traffic returning to stable?
 
-### 5.3. Ví dụ capacity theo region
+### 5.3. Regional capacity example
 
-Một region nhận 10.000 req/s. Stable có sustainable capacity 12.000 req/s, candidate có capacity 2.000 req/s tại SLO. Ở stage 10%, candidate nhận 1.000 req/s và stable nhận 9.000 req/s. Cả hai đều đủ capacity theo phép tính đơn giản.
+A region receives 10,000 req/s. Stable has a sustainable capacity of 12,000 req/s, and the candidate has a capacity of 2,000 req/s at SLO. At the 10% stage, the candidate receives 1,000 req/s and stable receives 9,000 req/s. Both have enough capacity by simple arithmetic.
 
-Nếu candidate fail và toàn bộ traffic quay về stable, stable nhận lại 10.000 req/s, vẫn dưới 12.000 req/s nhưng chỉ còn 2.000 req/s headroom. Nếu retry tăng 15%, tải có thể lên 11.500 req/s và vẫn trong capacity giả định; tuy nhiên cần kiểm tra resource/dependency thực tế và tail latency.
+If the candidate fails and all traffic returns to stable, stable receives 10,000 req/s—still under 12,000 req/s, leaving 2,000 req/s headroom. If retries jump by 15%, load could reach 11,500 req/s, still within the assumed capacity; however, actual resource/dependency limits and tail latency must be checked.
 
-Nếu stable chỉ có capacity 9.500 req/s, canary 10% có thể chạy được nhưng failback 100% không an toàn. Trước khi thử canary, cần pre-scale stable hoặc giảm offered load/giới hạn concurrency để rollback có thể thực hiện.
+If stable only had a capacity of 9,500 req/s, a 10% canary could run, but a 100% failback would be unsafe. Before running canary, pre-scale stable or shed offered load/limit concurrency so rollback remains viable.
 
-### 5.4. Capacity toàn cầu không thay thế capacity vùng
+### 5.4. Global capacity does not replace regional capacity
 
-Một region còn dư capacity không tự động giúp region khác nếu routing, data locality, quota hoặc dependency không cho phép. Tính theo từng region trước, sau đó mới tổng hợp toàn cầu.
+Spare capacity in one region does not automatically help another region if routing, data locality, quotas, or dependencies prohibit it. Calculate per region first, then aggregate globally.
 
-Nếu failover cross-region được dùng, tính thêm:
+If cross-region failover is used, also account for:
 
-- Cross-region bandwidth và latency.
-- Database replication lag và write authority.
+- Cross-region bandwidth and latency.
+- Database replication lag and write authority.
 - Session/token affinity.
-- Data residency và compliance.
-- Quota và capacity của region nhận failover.
-- Retry/reconnect surge khi client chuyển endpoint.
+- Data residency and compliance.
+- Quota and capacity of the failover target region.
+- Retry/reconnect surges when clients switch endpoints.
 
-## 6. Promotion gate theo từng vòng/vùng
+## 6. Promotion gates per ring/region
 
-Không promote chỉ dựa vào một dashboard toàn cầu. Một region có traffic lớn có thể che giấu lỗi ở region nhỏ; một metric trung bình toàn fleet có thể trông tốt trong khi một cohort đang lỗi nặng.
+Do not promote based solely on a global dashboard. A high-traffic region can mask failures in a smaller region; a fleet-wide average metric can look fine while one cohort is failing heavily.
 
-### 6.1. Ba lớp gate
+### 6.1. Three gate layers
 
-**Gate candidate:** candidate có thực sự chạy đúng release/config và nhận đúng traffic không?
+**Candidate gate:** is the candidate actually running the right release/config and receiving the intended traffic?
 
-- Image/artifact digest đúng.
-- Config/secret revision đúng.
-- Runtime version được xác minh.
-- Candidate health/readiness đạt.
-- Actual request share phù hợp configured weight.
+- Correct image/artifact digest.
+- Correct config/secret revision.
+- Verified runtime version.
+- Candidate health/readiness passing.
+- Actual request share matches configured weight.
 
-**Gate regional:** region hiện tại có đáp ứng SLO và capacity không?
+**Regional gate:** does the current region meet SLOs and capacity?
 
-- p95/p99 latency và error rate.
+- p95/p99 latency and error rate.
 - Business success/transaction correctness.
-- Candidate/stable comparison theo request class.
-- CPU/memory/network/disk và connection pool.
-- Database/cache/broker/external dependency.
-- Queue age, retry, timeout và saturation.
-- Capacity failback còn đủ.
+- Candidate/stable comparison by request class.
+- CPU/memory/network/disk and connection pools.
+- Database/cache/broker/external dependencies.
+- Queue age, retries, timeouts, and saturation.
+- Sufficient failback capacity remaining.
 
-**Gate campaign:** toàn chiến dịch có thể tiến tới wave tiếp theo không?
+**Campaign gate:** can the overall campaign advance to the next wave?
 
-- Các region bắt buộc đã đạt gate regional.
-- Không có region đang paused/unknown mà bị bỏ qua.
-- Artifact/config giống nhau hoặc khác biệt đã được khai báo.
-- Dependency và schema tương thích trong thời gian mixed-version.
-- Error budget và change window còn phù hợp.
-- On-call/rollback coverage cho wave tiếp theo đã sẵn sàng.
+- Required regions have passed regional gates.
+- No paused/unknown region is being skipped.
+- Artifacts/configs match, or differences are explicitly declared.
+- Dependencies and schemas remain compatible during mixed-version windows.
+- Error budgets and change windows remain suitable.
+- On-call/rollback coverage for the next wave is ready.
 
-### 6.2. Mẫu ngưỡng
+### 6.2. Sample thresholds
 
-Threshold cần lấy từ SLO/baseline của service. Ví dụ minh họa:
+Thresholds must be derived from the service's SLO/baseline. Illustrative example:
 
-| Metric | Promotion condition mẫu | Hold/abort condition mẫu |
+| Metric | Sample promotion condition | Sample hold/abort condition |
 |---|---|---|
-| Error rate | Không tăng đáng kể so với stable và dưới SLO | Vượt hard error threshold |
-| p99 latency | Trong SLO và không regression đáng kể | Vượt SLO liên tục |
-| Business success | Không giảm so với control | Invariant hoặc success rate vi phạm |
-| Capacity | Per-instance utilization dưới target | Saturation hoặc thiếu failback headroom |
-| Dependency | DB/cache/broker còn headroom | Pool/quota/lag vượt hard limit |
-| Queue | Age/lag ổn định | Backlog tăng liên tục |
-| Health | Candidate Ready/Available | Candidate unhealthy hoặc runtime mismatch |
-| Telemetry | Sample và dimension đầy đủ | Thiếu dữ liệu hoặc cohort không rõ |
+| Error rate | No significant increase vs. stable and below SLO | Exceeds hard error threshold |
+| p99 latency | Within SLO and no significant regression | Continuously exceeds SLO |
+| Business success | No drop vs. control | Invariant or success rate violated |
+| Capacity | Per-instance utilization below target | Saturation or insufficient failback headroom |
+| Dependency | DB/cache/broker retain headroom | Pool/quota/lag exceeds hard limit |
+| Queue | Age/lag stable | Backlog continuously growing |
+| Health | Candidate Ready/Available | Candidate unhealthy or runtime mismatch |
+| Telemetry | Sufficient samples and dimensions | Missing data or unclear cohort |
 
-Không áp dụng một con số CPU, latency hoặc error rate cho mọi region. Một region có baseline latency cao hơn vì khoảng cách mạng cần SLO regional riêng, nhưng vẫn phải phát hiện regression so với chính baseline đó.
+Do not apply one fixed CPU, latency, or error rate number across all regions. A region with higher baseline latency due to network distance needs its own regional SLO, while still detecting regressions against that baseline.
 
-### 6.3. Sample size và tỷ lệ lỗi
+### 6.3. Sample size and error rate
 
-Canary 1% trong một region ít traffic có thể tạo quá ít request để phát hiện lỗi hiếm. Không thấy lỗi trong 100 request không chứng minh tỷ lệ lỗi bằng 0.
+A 1% canary in a low-traffic region may generate too few requests to catch rare errors. Seeing zero errors in 100 requests does not prove the error rate is zero.
 
-Với mô hình đơn giản, nếu quan sát \(n\) request độc lập và không thấy lỗi, quy tắc gần đúng “3/n” cho giới hạn trên 95% của tỷ lệ lỗi. Ví dụ không thấy lỗi trong 3.000 request thì giới hạn trên xấp xỉ 0,1%. Đây là ước lượng gần đúng, giả định request độc lập và điều kiện ổn định; traffic thực có thể tương quan theo user, tenant hoặc thời gian.
+In a simple model, if \(n\) independent requests are observed with zero errors, the "3/n" rule of thumb gives the 95% upper bound on the error rate. For example, zero errors in 3,000 requests gives an upper bound of roughly 0.1%. This is an approximation assuming independent requests and steady conditions; real traffic may be correlated by user, tenant, or time.
 
-Vì vậy gate cần xét:
+Therefore, gates should consider:
 
-- Số request/transaction tối thiểu.
-- Thời gian quan sát tối thiểu.
-- Số tenant/user/cohort được đại diện.
-- Request mix và business outcome.
-- Sự kiện lỗi hiếm hoặc side effect trễ.
+- Minimum request/transaction count.
+- Minimum observation duration.
+- Number of represented tenants/users/cohorts.
+- Request mix and business outcomes.
+- Rare error events or delayed side effects.
 
-Nếu sample chưa đủ, kéo dài bake window hoặc tăng exposure có kiểm soát. Không promote chỉ vì hết thời gian nếu dữ liệu không đủ.
+If samples are insufficient, extend the bake window or increase exposure under control. Never promote merely because time expired when data is insufficient.
 
 ### 6.4. Bake window
 
-Bake window nên bao phủ các dạng tải và độ trễ có liên quan:
+The bake window should cover relevant load patterns and delays:
 
-- Warmup/cache fill.
-- Một chu kỳ peak traffic.
-- Background job hoặc batch định kỳ.
-- Token/session expiry nếu release tác động tới auth/session.
-- Queue processing và retry delay.
+- Warm-up/cache fill.
+- A peak traffic cycle.
+- Periodic background or batch jobs.
+- Token/session expiry if the release touches auth/sessions.
+- Queue processing and retry delays.
 - Database replication/async processing.
-- Billing/reporting hoặc tác vụ hoàn tất muộn.
+- Billing/reporting or late-completing tasks.
 
-Không nhất thiết phải đợi cả ngày cho mọi service. Chọn khoảng thời gian dựa trên failure mode và chu kỳ nghiệp vụ.
+Waiting a full day is not required for every service. Choose durations based on failure modes and business cycles.
 
-## 7. Quan sát theo region, ring và release
+## 7. Observability by region, ring, and release
 
-### 7.1. Các dimension bắt buộc
+### 7.1. Required dimensions
 
-Mỗi metric quan trọng nên phân tách được theo:
+Every critical metric should be sliceable by:
 
-- Campaign ID và release ID.
-- Region, zone và cluster.
-- Ring, stage và cohort.
-- Stable/candidate và image digest.
+- Campaign ID and release ID.
+- Region, zone, and cluster.
+- Ring, stage, and cohort.
+- Stable/candidate and image digest.
 - Service/endpoint/request class.
-- Tenant hoặc customer segment ở mức cardinality được kiểm soát.
+- Tenant or customer segment at controlled cardinality.
 
-Nếu không thể tách candidate và stable, không thể so sánh canary đáng tin cậy.
+If candidate and stable cannot be separated, canary comparisons cannot be trusted.
 
 ### 7.2. Regional dashboard
 
-Dashboard mỗi region nên hiển thị:
+Each region's dashboard should display:
 
-1. Offered/achieved RPS và actual candidate traffic share.
-2. p50/p95/p99 latency theo stable/candidate.
-3. Error, timeout, retry và business success.
-4. Ready/Available replicas và unhealthy targets.
-5. CPU, memory, network, disk, thread/connection pool.
-6. Database QPS/connection/lock/replication lag.
-7. Cache hit/miss và broker lag/queue age.
-8. Failback headroom và autoscaler status.
-9. Release/config revision và thời gian stage.
+1. Offered/achieved RPS and actual candidate traffic share.
+2. p50/p95/p99 latency by stable/candidate.
+3. Errors, timeouts, retries, and business success.
+4. Ready/Available replicas and unhealthy targets.
+5. CPU, memory, network, disk, thread/connection pools.
+6. Database QPS/connections/locks/replication lag.
+7. Cache hit/miss and broker lag/queue age.
+8. Failback headroom and autoscaler status.
+9. Release/config revision and stage elapsed time.
 
 ### 7.3. Global campaign dashboard
 
-Dashboard toàn chiến dịch nên tổng hợp:
+The campaign-wide dashboard should aggregate:
 
-- Trạng thái từng region × ring × stage.
-- Số region promoted/paused/aborted/pending.
-- Candidate exposure theo request thực tế.
+- Status per region × ring × stage.
+- Count of promoted/paused/aborted/pending regions.
+- Actual candidate exposure by real requests.
 - Error budget consumption.
-- Region đang có alert hoặc telemetry gap.
+- Regions with active alerts or telemetry gaps.
 - Release/config digest consistency.
-- Tiến độ wave và thời gian bake còn lại.
-- Năng lực failback ở từng region.
+- Wave progress and remaining bake time.
+- Failback capacity in each region.
 
-Tổng hợp toàn cầu giúp nhìn tiến độ, nhưng quyết định promote vẫn cần regional evidence.
+Global aggregation shows progress, but promotion decisions still require regional evidence.
 
-### 7.4. Không để aggregate che khuất lỗi
+### 7.4. Never let aggregates obscure failures
 
-Ví dụ, region A có 90.000 request/phút và error 0,1%; region B có 1.000 request/phút và error 10%. Global error rate khoảng 0,21%, có thể vẫn dưới một hard threshold toàn cầu 0,5%, trong khi region B đang có sự cố nghiêm trọng.
+For example, region A has 90,000 requests/min and 0.1% errors; region B has 1,000 requests/min and 10% errors. The global error rate is around 0.21%, which might still sit under a global hard threshold of 0.5%, while region B is experiencing a severe incident.
 
-Do đó dùng cả global gate lẫn regional hard gate. Một region quan trọng không được phép bị che bởi volume của region khác.
+Therefore, use both global gates and regional hard gates. A critical region must never be masked by another region's volume.
 
-## 8. Phối hợp dữ liệu và dependency trong chiến dịch nhiều vùng
+## 8. Coordinating data and dependencies in a multi-region campaign
 
-Canary thường chạy nhiều version cùng lúc. Trong chiến dịch đa region, khoảng thời gian mixed-version có thể kéo dài hơn vì các wave không hoàn tất cùng lúc.
+Canary routinely runs multiple versions simultaneously. In multi-region campaigns, the mixed-version window can be longer because waves do not finish at the same time.
 
 ### 8.1. Database schema compatibility
 
-Áp dụng chiến lược expand-and-contract:
+Apply the expand-and-contract strategy:
 
-1. Expand schema theo cách version cũ và mới đều đọc/ghi được.
-2. Deploy code mới có thể tương thích schema cũ/mới.
-3. Canary ở region pilot và quan sát read/write behavior.
-4. Mở rộng từng region sau khi gate đạt.
-5. Chờ toàn bộ version cũ được loại bỏ và mọi region đã hội tụ.
-6. Contract schema ở release riêng sau khi xác minh không còn consumer cũ.
+1. Expand the schema so both old and new versions can read/write.
+2. Deploy new code compatible with both old and new schemas.
+3. Canary in the pilot region and observe read/write behavior.
+4. Expand region by region as gates pass.
+5. Wait until all old versions are removed and all regions have converged.
+6. Contract the schema in a separate release after confirming no old consumers remain.
 
-Không chạy migration phá vỡ tương thích trước khi các region cũ được cập nhật. Rollback code không thể phục hồi dữ liệu đã bị xóa hoặc biến đổi không đảo ngược.
+Do not run compatibility-breaking migrations before older regions are updated. Code rollback cannot restore deleted or irreversibly transformed data.
 
-### 8.2. Replication lag và write authority
+### 8.2. Replication lag and write authority
 
-Trong multi-region deployment, xác minh:
+In multi-region deployments, verify:
 
-- Region nào là writer cho dữ liệu.
-- Replication lag có ảnh hưởng read-after-write không.
-- Candidate và stable có cùng serialization/schema contract không.
-- Failover có thể chuyển writer trong khi canary không.
-- Rollback có làm version cũ đọc được record do version mới ghi không.
+- Which region is the writer for the data.
+- Whether replication lag affects read-after-write.
+- Whether candidate and stable share the same serialization/schema contract.
+- Whether failover could switch the writer during canary.
+- Whether rollback leaves the old version able to read records written by the new version.
 
-Không dùng canary traffic để thử thay đổi write authority nếu chưa có kế hoạch consistency/fencing.
+Do not use canary traffic to test changing write authority without a consistency/fencing plan.
 
-### 8.3. Message/event contract
+### 8.3. Message/event contracts
 
-Nếu candidate phát hoặc tiêu thụ message:
+If the candidate emits or consumes messages:
 
-- Version cũ phải đọc được message mới trong mixed-version window hoặc ngược lại.
-- Schema registry/contract phải hỗ trợ consumer compatibility.
-- Queue retry và dead-letter behavior được theo dõi.
-- Không chạy hai consumer group cạnh tranh trên cùng message nếu semantics không cho phép.
-- Idempotency key và side effect phải ổn định khi rollback.
+- Old versions must be able to read new messages during the mixed-version window, or vice versa.
+- Schema registry/contracts must support consumer compatibility.
+- Queue retries and dead-letter behavior are monitored.
+- Do not run two competing consumer groups over the same messages unless semantics allow it.
+- Idempotency keys and side effects must remain consistent across rollbacks.
 
-### 8.4. Cache và session
+### 8.4. Cache and session
 
-Cache key/serialization thay đổi có thể làm candidate và stable đọc dữ liệu khác nhau. Session/token format thay đổi có thể khiến người dùng chuyển giữa region hoặc version gặp lỗi. Dùng versioned key, dual-read/dual-write hoặc migration tương thích khi cần.
+Changes to cache keys/serialization can cause candidate and stable to read different data. Session/token format changes can cause errors when users move across regions or versions. Use versioned keys, dual-read/dual-write, or compatible migrations when needed.
 
 ### 8.5. Dependency rollout
 
-Nếu service A candidate phụ thuộc service B candidate ở region khác, phải ghi rõ dependency matrix. Tránh để canary của service A nhận traffic trước khi dependency contract sẵn sàng. Với release nhiều service, promotion gate có thể cần xác nhận toàn bộ dependency chain.
+If candidate service A depends on candidate service B in another region, document the dependency matrix. Avoid letting service A's canary receive traffic before dependency contracts are ready. For multi-service releases, promotion gates may need to validate the entire dependency chain.
 
-## 9. Điều phối campaign bằng state machine
+## 9. Orchestrating campaigns with a state machine
 
-Chiến dịch nhiều region không nên phụ thuộc vào ghi chú thủ công hoặc một người nhớ thứ tự. Dùng state machine có trạng thái rõ, transition được kiểm soát và audit log.
+Multi-region campaigns should not rely on manual notes or someone remembering the order. Use a state machine with explicit states, controlled transitions, and audit logs.
 
-### 9.1. Trạng thái gợi ý
+### 9.1. Suggested states
 
-| State | Ý nghĩa | Điều kiện chuyển |
+| State | Meaning | Transition condition |
 |---|---|---|
-| Planned | Campaign đã định nghĩa | Artifact/config/target đã pin |
-| Preflight | Kiểm tra capacity, compatibility, routing, telemetry | Tất cả preflight gate đạt |
-| Canary | Candidate nhận traffic nhỏ | Routing xác nhận actual exposure |
-| Baking | Giữ stage để thu dữ liệu | Đủ sample và thời gian |
-| Promotable | Regional/campaign gates đạt | Release owner phê duyệt promotion |
-| Promoted | Stage hoặc region được mở rộng | Ghi nhận release/traffic state |
-| Paused | Tạm dừng mở rộng | Có nguyên nhân, owner và next review |
-| Aborted | Dừng candidate trong campaign | Candidate bị loại hoặc campaign hủy |
-| RollingBack | Đang trả traffic/target về stable | Stable nhận tải và health đạt |
-| RolledBack | Candidate đã được loại khỏi traffic | Runtime/routing được xác minh |
-| Completed | Campaign hoàn tất | Tất cả scope yêu cầu đạt và evidence lưu |
+| `Planned` | Campaign defined | Artifacts/configs/targets pinned |
+| `Preflight` | Checking capacity, compatibility, routing, telemetry | All preflight gates pass |
+| `Canary` | Candidate receiving small traffic | Routing confirms actual exposure |
+| `Baking` | Holding stage to collect data | Sufficient samples and time |
+| `Promotable` | Regional/campaign gates pass | Release owner approves promotion |
+| `Promoted` | Stage or region expanded | Release/traffic state recorded |
+| `Paused` | Expansion paused | Reason, owner, and next review recorded |
+| `Aborted` | Candidate stopped in campaign | Candidate rejected or campaign canceled |
+| `RollingBack` | Returning traffic/targets to stable | Stable takes load and health passes |
+| `RolledBack` | Candidate removed from traffic | Runtime/routing verified |
+| `Completed` | Campaign finished | All required scopes pass and evidence saved |
 
-### 9.2. Campaign manifest minh họa
+### 9.2. Illustrative campaign manifest
 
 ~~~yaml
 campaign:
@@ -501,230 +501,230 @@ campaign:
     require_owner_for_resume: true
 ~~~
 
-Đây là cấu trúc minh họa, không phải schema chuẩn của một công cụ cụ thể. Giá trị request count, weight và bake time cần hiệu chỉnh theo traffic thật. Nếu region B không đạt gate, campaign phải dừng mở rộng các region sau theo policy đã thống nhất.
+This is an illustrative structure, not a standard schema for any specific tool. Request counts, weights, and bake times must be calibrated to actual traffic. If region B fails a gate, the campaign must pause expanding subsequent regions per agreed policy.
 
-### 9.3. Idempotency và concurrency control
+### 9.3. Idempotency and concurrency control
 
-Orchestrator cần:
+The orchestrator needs:
 
-- Campaign ID duy nhất.
-- Release/artifact/config revision bất biến.
-- Một owner/lock cho từng region hoặc scope.
-- Idempotent action để retry không nhân đôi thao tác.
-- Timeout và deadline cho từng stage.
-- Audit log cho mọi transition.
-- Fencing token hoặc generation để worker cũ không ghi đè quyết định mới.
-- Cơ chế reconcile trạng thái thực tế nếu controller restart.
+- Unique campaign ID.
+- Immutable release/artifact/config revisions.
+- One owner/lock per region or scope.
+- Idempotent actions so retries do not duplicate operations.
+- Timeouts and deadlines per stage.
+- Audit log for every transition.
+- Fencing tokens or generations so stale workers cannot overwrite newer decisions.
+- State reconciliation if the controller restarts.
 
-Không cho hai pipeline đồng thời thay routing weight hoặc scale cùng một region mà không có coordination. Nếu control plane mất kết nối, giữ trạng thái an toàn và không tự promotion.
+Do not let two pipelines concurrently modify routing weights or scale the same region without coordination. If the control plane loses connectivity, hold a safe state and never auto-promote.
 
-### 9.4. Pause toàn campaign hay chỉ một region?
+### 9.4. Pause the whole campaign or just one region?
 
-Chính sách phải được xác định trước:
+Policies must be defined upfront:
 
-- **Pause region:** lỗi chỉ có bằng chứng cục bộ, các region khác độc lập và campaign policy cho phép tiếp tục.
-- **Pause wave/global:** lỗi có thể liên quan artifact, schema, shared dependency hoặc global control plane.
-- **Abort campaign:** release có regression chung, data corruption hoặc vi phạm business invariant nghiêm trọng.
+- **Pause region:** evidence indicates a localized failure, other regions are independent, and campaign policy permits continuing.
+- **Pause wave/global:** failure may involve the artifact, schema, shared dependency, or global control plane.
+- **Abort campaign:** release has a common regression, data corruption, or severe business invariant violation.
 
-Nếu chưa biết phạm vi lỗi, mặc định giữ nguyên promotion ở các region chưa bắt đầu trong lúc phân loại. Không mở rộng blast radius để thu thêm dữ liệu khi lỗi có thể là lỗi chung của artifact.
+When failure scope is not yet known, default to holding promotion in unstarted regions during triage. Do not expand the blast radius to collect more data when the bug may be artifact-wide.
 
-## 10. Pause, rollback và failback theo region
+## 10. Per-region pause, rollback, and failback
 
-Rollback campaign có thể cần rollback từng region theo thứ tự khác nhau. Đầu tiên ngừng tăng exposure, sau đó đưa traffic candidate về stable và xác minh capacity/health.
+Campaign rollback may require rolling back regions in a specific order. First halt exposure growth, then return candidate traffic to stable and verify capacity/health.
 
-### 10.1. Thứ tự xử lý
+### 10.1. Handling sequence
 
-1. Freeze promotion và giữ nguyên release/config evidence.
-2. Xác định lỗi có cục bộ một region hay ảnh hưởng artifact/shared dependency.
-3. Giảm candidate traffic về 0 ở region lỗi hoặc route tới stable.
-4. Drain candidate connection/session theo timeout đã kiểm thử.
-5. Theo dõi stable nhận lại traffic và dependency load.
-6. Xác minh error, latency, business success và queue trở lại baseline.
-7. Nếu lỗi có khả năng chung, pause các region chưa triển khai hoặc chưa promote.
-8. Chỉ rollback code/config/data khi compatibility và recovery plan cho phép.
-9. Ghi trạng thái từng region và quyết định tiếp theo.
+1. Freeze promotion and preserve release/config evidence.
+2. Determine whether the failure is localized to one region or affects shared artifacts/dependencies.
+3. Reduce candidate traffic to 0 in the failing region or route to stable.
+4. Drain candidate connections/sessions per tested timeouts.
+5. Monitor stable absorbing traffic and dependency load.
+6. Verify errors, latency, business success, and queues return to baseline.
+7. If the bug is potentially global, pause un-deployed or un-promoted regions.
+8. Roll back code/config/data only when compatibility and recovery plans allow.
+9. Record each region's state and next decision.
 
-### 10.2. Rollback traffic khác rollback artifact
+### 10.2. Traffic rollback vs. artifact rollback
 
-Đưa candidate traffic về stable không nhất thiết xóa hoặc revert candidate artifact. Với Canary, có thể giữ candidate để điều tra trong khi không nhận traffic. Việc xóa Pod/VM có thể làm mất log, core dump hoặc forensic evidence; lưu evidence trước khi cleanup.
+Returning candidate traffic to stable does not require deleting or reverting the candidate artifact immediately. With Canary, you can keep the candidate unrouted for investigation. Deleting Pods/VMs can destroy logs, core dumps, or forensic evidence; preserve evidence before cleanup.
 
 ### 10.3. Regional rollback
 
-Nếu lỗi chỉ xảy ra ở region B:
+If the failure occurs only in region B:
 
-- Đặt candidate weight region B về 0.
-- Giữ region A ở stable/candidate theo quyết định campaign owner.
-- Không tự động rollback toàn cầu nếu data/schema và dependency độc lập.
-- Đánh giá xem region B có khác config, quota, traffic mix hoặc data shape không.
-- Chỉ resume các region khác sau khi loại trừ lỗi chung.
+- Set region B's candidate weight to 0.
+- Keep region A on stable/candidate per the campaign owner's decision.
+- Do not automatically roll back globally if data/schema and dependencies are independent.
+- Evaluate whether region B differs in config, quota, traffic mix, or data shape.
+- Resume other regions only after ruling out a shared defect.
 
 ### 10.4. Global rollback
 
-Nếu lỗi nằm trong artifact chung, protocol, schema hoặc shared dependency:
+If the bug is in a shared artifact, protocol, schema, or shared dependency:
 
-- Freeze tất cả wave chưa bắt đầu.
-- Chuyển traffic các region đang canary về stable nếu stable tương thích.
-- Kiểm tra capacity failback từng region.
-- Đồng bộ version/config và verify business invariants.
-- Xác minh các queue/async jobs phát sinh trong thời gian candidate chạy.
+- Freeze all unstarted waves.
+- Shift traffic in canarying regions back to stable if stable is compatible.
+- Verify failback capacity per region.
+- Synchronize versions/configs and verify business invariants.
+- Check queues/async jobs produced while the candidate was running.
 
-### 10.5. Rollback không an toàn
+### 10.5. Unsafe rollback
 
-Nếu candidate đã ghi dữ liệu không tương thích hoặc migration phá hủy schema, rollback binary có thể làm tình hình xấu hơn. Khi đó:
+If the candidate wrote incompatible data or ran a schema-breaking migration, rolling back the binary can make things worse. In that case:
 
-- Giữ traffic ở version có khả năng đọc dữ liệu hiện tại.
-- Dừng thao tác ghi gây thêm dữ liệu lỗi nếu business policy cho phép.
-- Dùng roll-forward hoặc repair/migration tương thích.
-- Khôi phục dữ liệu từ backup theo quy trình đã kiểm chứng nếu cần.
-- Không xóa dữ liệu hoặc rollback schema bằng lệnh ad hoc.
+- Keep traffic on the version capable of reading current data.
+- Stop writes producing further bad data if business policy permits.
+- Use a roll-forward or compatible repair/migration.
+- Restore data from backup per verified procedures if needed.
+- Never delete data or roll back schemas using ad hoc commands.
 
-## 11. Các failure mode đặc thù multi-region
+## 11. Multi-region-specific failure modes
 
-### 11.1. Region pilot không đại diện
+### 11.1. Unrepresentative pilot region
 
-Pilot có request mix đơn giản, ít tenant lớn hoặc không có peak traffic nên candidate pass. Region tiếp theo có data shape hoặc traffic pattern khác làm lỗi xuất hiện. Khắc phục bằng phân tầng region và chọn cohort đại diện cho các failure mode.
+The pilot has a simple request mix, few large tenants, or no peak traffic, so the candidate passes. Later regions have different data shapes or traffic patterns that trigger failures. Mitigate via region tiering and selecting cohorts representative of failure modes.
 
-### 11.2. Global metric che giấu regional regression
+### 11.2. Global metrics hiding regional regressions
 
-Volume lớn từ region khỏe làm global average trông tốt. Dùng regional hard gate, percentile và business metric theo region.
+High volume from healthy regions makes the global average look good. Use regional hard gates, percentiles, and per-region business metrics.
 
-### 11.3. Routing weight khác actual traffic
+### 11.3. Routing weight differing from actual traffic
 
-DNS cache, sticky sessions, long-lived connections hoặc client-side routing khiến candidate nhận tỷ lệ khác cấu hình. Theo dõi actual request share và session cohort.
+DNS caching, sticky sessions, long-lived connections, or client-side routing cause the candidate to receive a different percentage than configured. Track actual request share and session cohorts.
 
-### 11.4. Failback làm quá tải stable
+### 11.4. Failback overloading stable
 
-Candidate có thể gây lỗi nhưng stable không đủ capacity để nhận lại toàn bộ traffic. Tính failback trước khi bắt đầu canary; giữ surge capacity hoặc giới hạn load trong thời gian phục hồi.
+The candidate causes errors, but stable lacks capacity to absorb all traffic back. Calculate failback before starting canary; retain surge capacity or shed load during recovery.
 
-### 11.5. Cross-region failover làm sai sample
+### 11.5. Cross-region failover skewing samples
 
-Global load balancer có thể tự chuyển traffic khỏi region candidate lỗi. Dashboard region đó sẽ giảm request, còn region khác tăng tải. Theo dõi origin region, serving region và routing decision riêng biệt.
+A global load balancer automatically diverts traffic away from a failing candidate region. That region's dashboard shows lower requests while another region sees a load spike. Track origin region, serving region, and routing decisions separately.
 
-### 11.6. Dependency version không đồng bộ
+### 11.6. Out-of-sync dependency versions
 
-Service mới ở region A gọi dependency cũ ở region B. Nếu contract không tương thích, lỗi có thể chỉ xuất hiện trên cross-region path. Canary cần bao gồm các dependency route thực tế.
+A new service in region A calls an old dependency in region B. If contracts are incompatible, failures may appear only on cross-region paths. Canary must cover real dependency routes.
 
 ### 11.7. Data replication lag
 
-Candidate đọc từ replica có lag hoặc write sang region khác có thể tạo lỗi nhất quán chỉ xuất hiện sau một khoảng thời gian. Đo replication lag, read-after-write và conflict/retry.
+A candidate reading from a lagging replica or writing across regions can produce consistency errors that surface only after a delay. Measure replication lag, read-after-write, and conflicts/retries.
 
-### 11.8. Control plane hoặc orchestrator mất kết nối
+### 11.8. Control plane or orchestrator disconnect
 
-Nếu orchestrator không nhận được health report, không được coi đó là pass. Đặt trạng thái Unknown/Paused, giữ traffic weight an toàn và yêu cầu reconcile từ nguồn trạng thái thực.
+If the orchestrator stops receiving health reports, never treat that as a pass. Mark status `Unknown`/`Paused`, keep traffic weights safe, and require reconciliation from actual state.
 
-### 11.9. Clock skew và telemetry delay
+### 11.9. Clock skew and telemetry delay
 
-Metric/log/trace giữa các region có thể trễ hoặc lệch giờ. Đồng bộ clock, dùng event timestamp và ingestion timestamp, đồng thời không promotion khi dữ liệu chưa đến đủ.
+Metrics/logs/traces across regions may arrive late or have clock skew. Synchronize clocks, track event timestamps and ingestion timestamps, and never promote before data has fully arrived.
 
-### 11.10. Quota/capacity khác nhau
+### 11.10. Differing quotas/capacities
 
-Một region có thể không scale được do quota hoặc instance type capacity. Không copy nguyên batch size của pilot sang tất cả region. Tính lại capacity, surge và failback cho từng vùng.
+A region may fail to scale due to quotas or instance-type capacity. Do not copy pilot batch sizes verbatim across all regions. Recalculate capacity, surge, and failback per region.
 
-## 12. Runbook điều phối chiến dịch Canary lớn
+## 12. Runbook for orchestrating a large Canary campaign
 
-### 12.1. Preflight toàn chiến dịch
+### 12.1. Campaign-wide preflight
 
-1. Pin release ID, artifact digest, config revision và feature flag revision.
-2. Liệt kê region, zone, cluster, ring và target scope.
-3. Xác minh database/schema/message contract tương thích trong mixed-version window.
-4. Kiểm tra capacity stable, candidate và failback từng region.
-5. Kiểm tra quota, autoscaler, subnet/IP, storage và dependency.
-6. Xác minh routing có thể điều khiển theo region/cohort.
-7. Kiểm tra dashboard/alert có dimension region, release, stable/candidate.
-8. Đặt sample minimum, bake window, warning/pause/abort thresholds.
-9. Xác định campaign owner, regional owner và người có quyền rollback.
-10. Kiểm tra change window, on-call coverage và runbook.
+1. Pin release ID, artifact digest, config revision, and feature flag revision.
+2. List regions, zones, clusters, rings, and target scopes.
+3. Verify database/schema/message contract compatibility across the mixed-version window.
+4. Check stable, candidate, and failback capacity per region.
+5. Check quotas, autoscalers, subnets/IPs, storage, and dependencies.
+6. Verify routing can be controlled per region/cohort.
+7. Verify dashboards/alerts include region, release, and stable/candidate dimensions.
+8. Set minimum samples, bake windows, and warning/pause/abort thresholds.
+9. Identify campaign owner, regional owners, and rollback authority.
+10. Check change windows, on-call coverage, and runbooks.
 
-### 12.2. Thực hiện từng region
+### 12.2. Per-region execution
 
-1. Chọn ring/target của region hiện tại.
-2. Chạy smoke test với traffic thử nghiệm hoặc exposure rất nhỏ.
-3. Xác minh candidate runtime version và routing actual share.
-4. Tăng traffic theo stage đã định.
-5. Giữ bake window, thu đủ sample và so sánh candidate với stable.
-6. Kiểm tra regional SLO, business outcome, capacity và dependency.
-7. Ghi quyết định promote/hold/pause/abort cùng evidence.
-8. Nếu promote, chuyển stage tiếp theo hoặc đánh dấu region hoàn tất.
-9. Nếu lỗi, failback region và đánh giá phạm vi ảnh hưởng trước khi tiếp tục campaign.
+1. Select the ring/targets for the current region.
+2. Run smoke tests with test traffic or very small exposure.
+3. Verify candidate runtime version and actual routing share.
+4. Ramp traffic through defined stages.
+5. Hold the bake window, collect enough samples, and compare candidate to stable.
+6. Verify regional SLOs, business outcomes, capacity, and dependencies.
+7. Record promote/hold/pause/abort decision with evidence.
+8. If promoted, advance to the next stage or mark the region complete.
+9. If failed, fail back the region and assess impact scope before continuing the campaign.
 
-### 12.3. Kết thúc campaign
+### 12.3. Campaign closure
 
-1. Xác minh tất cả region bắt buộc đã hoàn tất.
-2. Kiểm tra actual candidate exposure đạt 100% ở các scope mục tiêu.
-3. Xác minh không còn target cũ nhận traffic ngoài kế hoạch.
-4. Giữ bake window sau khi promote toàn fleet.
-5. Theo dõi business metric, async queue và replication.
-6. Chốt version/config inventory theo region.
-7. Chỉ sau khi không còn consumer cũ mới lên lịch contract schema/cleanup.
-8. Lưu report, timeline, decision log và lessons learned.
+1. Verify all required regions are complete.
+2. Verify actual candidate exposure is 100% across target scopes.
+3. Confirm no old targets are still receiving unintended traffic.
+4. Maintain a post-promotion fleet-wide bake window.
+5. Monitor business metrics, async queues, and replication.
+6. Finalize version/config inventory per region.
+7. Schedule schema contraction/cleanup only after no old consumers remain.
+8. Archive report, timeline, decision log, and lessons learned.
 
-### 12.4. Mẫu decision log
+### 12.4. Decision log template
 
 | Timestamp | Campaign | Region | Ring/stage | Actual candidate share | SLO/sample | Decision | Owner/evidence |
 |---|---|---|---|---:|---|---|---|
 | … | … | … | … | … | … | PROMOTE/HOLD/PAUSE/ABORT | … |
 
-Mỗi quyết định cần ghi metric window, sample count, artifact/config revision và lý do. Không chỉ ghi “green” hoặc “pass”.
+Every decision must record the metric window, sample count, artifact/config revision, and rationale. Never simply write "green" or "pass".
 
-## 13. Bài thực hành: Canary qua ba region và hai ring
+## 13. Lab exercise: Canary across three regions and two rings
 
-Thực hiện trong staging hoặc môi trường mô phỏng. Không chuyển traffic production khi chưa có phê duyệt chiến dịch và runbook.
+Perform in staging or a simulated environment. Never shift production traffic without campaign and runbook approval.
 
-Giả định:
+Assumptions:
 
-- Ba region: A, B, C.
-- Hai ring: pilot và broad.
-- Candidate là cùng một artifact digest.
-- Region A có traffic lớn nhất; B có latency nền cao hơn; C có capacity hạn chế.
-- Mỗi region có stable và candidate pool riêng.
+- Three regions: A, B, C.
+- Two rings: `pilot` and `broad`.
+- Candidate is the same artifact digest.
+- Region A has the highest traffic; B has higher baseline latency; C has limited capacity.
+- Each region has separate stable and candidate pools.
 
-### 13.1. Lập kế hoạch
+### 13.1. Planning
 
-1. Ghi sustainable capacity, offered load, SLO và failback headroom của A/B/C.
-2. Chọn region A hoặc một region đại diện có blast radius chấp nhận được làm pilot.
-3. Chọn pilot cohort có đủ request mix, không chỉ internal read-only traffic.
-4. Định nghĩa stages 1%, 5%, 20%, 50%, 100% và sample/bake requirement riêng cho từng region.
-5. Xác định điều kiện pause global khi lỗi artifact chung và pause regional khi lỗi cục bộ.
-6. Pin release/config revision và kiểm tra schema compatibility.
+1. Document sustainable capacity, offered load, SLOs, and failback headroom for A/B/C.
+2. Select region A or a representative region with acceptable blast radius as pilot.
+3. Choose a pilot cohort with sufficient request mix, not just internal read-only traffic.
+4. Define stages 1%, 5%, 20%, 50%, 100% and region-specific sample/bake requirements.
+5. Define global pause conditions for shared artifact bugs and regional pause conditions for localized bugs.
+6. Pin release/config revisions and verify schema compatibility.
 
-### 13.2. Chạy pilot
+### 13.2. Running the pilot
 
-1. Chuyển 1% traffic ở region pilot tới candidate.
-2. Xác minh actual request share và runtime digest.
-3. Quan sát error, p99, business success, capacity và dependency.
-4. Khi đủ sample/bake và gate đạt, promote lên 5%.
-5. Tiếp tục 20% và 50% với cùng bộ gate.
-6. Nếu một metric vượt threshold, pause stage; nếu hard gate vi phạm, đưa traffic về stable.
+1. Route 1% traffic in the pilot region to the candidate.
+2. Verify actual request share and runtime digest.
+3. Observe errors, p99, business success, capacity, and dependencies.
+4. Once sample/bake and gates pass, promote to 5%.
+5. Continue to 20% and 50% using the same gates.
+6. If a metric exceeds threshold, pause the stage; if a hard gate is violated, return traffic to stable.
 
-### 13.3. Mở rộng region
+### 13.3. Expanding regions
 
-1. Sau khi pilot đạt, bắt đầu canary 1% ở region B.
-2. Dùng baseline latency riêng của B và kiểm tra cross-region dependency.
-3. Chỉ promote B khi regional gate đạt.
-4. Bắt đầu region C với batch/weight phù hợp capacity thấp hơn.
-5. Không copy cấu hình weight hoặc batch size từ A sang C nếu capacity khác nhau.
-6. Khi cả ba region hoàn tất pilot ring, bắt đầu broad ring theo campaign policy.
+1. After the pilot passes, start a 1% canary in region B.
+2. Use region B's own baseline latency and check cross-region dependencies.
+3. Promote B only when regional gates pass.
+4. Start region C with batch/weights scaled to its lower capacity.
+5. Never copy weights or batch sizes from A to C if capacities differ.
+6. Once all three regions complete the `pilot` ring, start the `broad` ring per campaign policy.
 
-### 13.4. Mô phỏng lỗi
+### 13.4. Failure simulation
 
-Chọn một tình huống trong lab:
+Choose one scenario in the lab:
 
-- Candidate có lỗi chỉ xuất hiện ở region B.
-- Global error rate thấp nhưng regional error rate B vượt hard gate.
-- Candidate nhận 5% configured weight nhưng 18% actual request do connection skew.
-- Candidate fail và stable không đủ failback headroom.
-- Region C không scale được do quota.
-- Telemetry region A đến trễ khiến sample chưa đủ.
+- Candidate fails only in region B.
+- Global error rate is low, but region B's error rate breaches a hard gate.
+- Candidate is configured for 5% weight, but gets 18% actual requests due to connection skew.
+- Candidate fails and stable lacks failback headroom.
+- Region C fails to scale due to quota.
+- Region A telemetry is delayed, leaving samples insufficient.
 
-Với từng tình huống:
+For each scenario:
 
-1. Phân loại lỗi local, shared artifact hay shared dependency.
-2. Quyết định pause region, pause wave hay abort campaign.
-3. Chọn routing action và xác minh actual traffic.
-4. Kiểm tra stable capacity/failback và business outcome.
-5. Ghi decision log và điều kiện cho phép resume.
+1. Classify the failure as local, shared artifact, or shared dependency.
+2. Decide whether to pause region, pause wave, or abort campaign.
+3. Execute routing action and verify actual traffic.
+4. Check stable capacity/failback and business outcomes.
+5. Record the decision log and resume criteria.
 
-### 13.5. Bảng kết quả
+### 13.5. Result table
 
 | Region | Ring | Stage | Configured weight | Actual share | Requests | p99 | Error/business | Capacity failback | Decision |
 |---|---|---|---:|---:|---:|---:|---|---|---|
@@ -734,37 +734,37 @@ Với từng tình huống:
 | C | Pilot | 1% | … | … | … | … | … | … | … |
 | A/B/C | Broad | … | … | … | … | … | … | … | … |
 
-### 13.6. Tiêu chí hoàn thành
+### 13.6. Completion criteria
 
-- Người học mô hình hóa được campaign theo region × ring × stage.
-- Chọn được cohort/region có căn cứ và giải thích giới hạn đại diện.
-- Tính được candidate/stable load và failback capacity theo từng region.
-- Phân biệt configured traffic weight với actual request share.
-- Xây dựng gate regional và global, có sample minimum và bake window.
-- Nhận diện được trường hợp global aggregate che giấu lỗi cục bộ.
-- Xử lý được ít nhất một regional rollback và một campaign-wide pause.
-- Chứng minh được schema/message/config tương thích trong mixed-version window.
-- Lưu decision log có release ID, region, stage, metric và owner.
+- Learner models the campaign by `region × ring × stage`.
+- Justifies cohort/region selection and explains representativeness limits.
+- Calculates candidate/stable load and failback capacity per region.
+- Distinguishes configured traffic weight from actual request share.
+- Builds regional and global gates with minimum samples and bake windows.
+- Identifies cases where global aggregates mask localized failures.
+- Handles at least one regional rollback and one campaign-wide pause.
+- Proves schema/message/config compatibility across the mixed-version window.
+- Records a decision log containing release ID, region, stage, metrics, and owner.
 
-## 14. Checklist trước khi promote wave tiếp theo
+## 14. Checklist before promoting the next wave
 
-- [ ] Campaign ID, release ID, artifact digest và config revision đã được pin.
-- [ ] Region/ring/cohort và thứ tự wave đã được xác định.
-- [ ] Region pilot đủ đại diện và blast radius được giới hạn.
-- [ ] Actual request share được đo, không suy ra từ replica count.
-- [ ] Candidate và stable đủ capacity trong từng region.
-- [ ] Stable đủ capacity để nhận 100% traffic khi failback.
-- [ ] Cross-region failover và quota đã được tính.
-- [ ] Database/schema/message/cache/session compatibility đã được xác minh.
-- [ ] Regional SLO và business invariant đạt.
-- [ ] Global gate đạt và không che giấu regional regression.
-- [ ] Sample count và bake window đủ cho failure mode.
-- [ ] Dependency, queue, replication lag và retry ổn định.
-- [ ] Telemetry phân tách region, ring, release và candidate/stable.
-- [ ] Routing/rollback đã được thử và actual state được xác minh.
-- [ ] Campaign state machine, lock và owner không có xung đột.
-- [ ] Regional/global pause và abort policy đã được thống nhất.
-- [ ] Decision log và evidence được lưu trước promotion.
-- [ ] On-call coverage có mặt trong wave tiếp theo.
+- [ ] Campaign ID, release ID, artifact digest, and config revision are pinned.
+- [ ] Region/ring/cohort and wave order are defined.
+- [ ] Pilot region is representative and blast radius is bounded.
+- [ ] Actual request share is measured, not inferred from replica count.
+- [ ] Candidate and stable have sufficient capacity in each region.
+- [ ] Stable has enough capacity to take 100% traffic on failback.
+- [ ] Cross-region failover and quotas have been accounted for.
+- [ ] Database/schema/message/cache/session compatibility is verified.
+- [ ] Regional SLOs and business invariants pass.
+- [ ] Global gates pass without masking regional regressions.
+- [ ] Sample count and bake window are sufficient for failure modes.
+- [ ] Dependencies, queues, replication lag, and retries are stable.
+- [ ] Telemetry separates region, ring, release, and candidate/stable.
+- [ ] Routing/rollback has been tested and actual state verified.
+- [ ] Campaign state machine, locks, and owners have no conflicts.
+- [ ] Regional/global pause and abort policies are agreed upon.
+- [ ] Decision log and evidence are saved prior to promotion.
+- [ ] On-call coverage is present for the next wave.
 
-**Nguyên tắc vận hành:** Canary trong chiến dịch lớn là chuỗi quyết định nhỏ có bằng chứng tại từng region và từng ring. Chỉ mở rộng khi candidate có đủ sample, đáp ứng SLO, còn capacity failback và tương thích với các version đang chạy. Một region xanh không tự động làm các region khác được promote; mỗi vùng phải chứng minh trạng thái an toàn của chính nó, còn campaign gate bảo đảm không có lỗi chung bị bỏ qua.
+**Operational principle:** Canary in a large campaign is a chain of small, evidence-based decisions in each region and ring. Expand only when the candidate has sufficient samples, meets SLOs, retains failback capacity, and stays compatible with running versions. One green region does not automatically promote other regions; every region must prove its own safety, while campaign gates ensure no shared failure goes unnoticed.

@@ -1,138 +1,138 @@
-# Đóng gói ansible-core, collections, thư viện Python và gói hệ thống
+# Packaging ansible-core, Collections, Python Libraries, and System Packages
 
-Một playbook Ansible có thể chạy tốt trên laptop nhưng thất bại khi chuyển sang CI/CD hoặc máy điều khiển khác: thiếu collection, khác phiên bản `ansible-core`, thiếu thư viện Python, hoặc không có chương trình hệ thống như SSH client. Ngay cả khi hai máy dùng cùng repository Git, **môi trường thực thi khác nhau có thể làm kết quả khác nhau**. Đó là lý do Ansible có **Execution Environment (EE)**: một image container đóng gói các thành phần cần để **chạy nội dung Ansible từ phía điều khiển**.
+An Ansible playbook can run cleanly on a laptop yet fail when moved to CI/CD or another control machine: a collection is missing, `ansible-core` is a different version, a Python library is absent, or a system binary such as an SSH client is missing. Even when two machines check out the exact same Git repository, **different execution environments can produce different outcomes**. That is why Ansible uses **Execution Environments (EEs)**: container images packaging everything needed to **run Ansible content from the control side**.
 
-Bài này thuộc chương **Môi trường thực thi** của lộ trình quản lý cấu hình hạ tầng bằng Ansible. Nó kết nối inventory, connection plugins, playbook, modules, biến Jinja2, roles, collections, Ansible Vault, quy trình kiểm tra thay đổi trước khi chạy và vận hành nhất quán trên nhiều máy. Trọng tâm là **đóng gói đúng bốn lớp phụ thuộc: ansible-core, collections, thư viện Python và gói hệ thống**, sau đó tạo, kiểm tra, sử dụng và quản lý phiên bản EE trong môi trường thực tế.
+This lesson belongs to the **Execution Environments** chapter of the Ansible infrastructure configuration management track. It connects inventory, connection plugins, playbooks, modules, Jinja2 variables, roles, collections, Ansible Vault, pre-change verification, and consistent multi-host operations. The focus is **correctly packaging four dependency layers: ansible-core, collections, Python libraries, and system packages**, then creating, verifying, using, and versioning EEs in practice.
 
-> **Nguyên tắc:** EE đóng gói môi trường **Ansible controller/runtime**; nó không tự biến mọi managed node thành cùng một hệ điều hành, không tự cài Python trên máy đích, không chứa sẵn credential an toàn và không tự bảo đảm playbook idempotent.
+> **Principle:** An EE packages the **Ansible controller/runtime environment**; it does not turn every managed node into the same OS, install Python onto target hosts, provide built-in safe credential storage, or guarantee playbook idempotency.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích EE là gì, tại sao nó giúp giảm tình trạng “chạy được trên máy tôi”.
-- Phân biệt **môi trường build image**, **môi trường chạy EE container** và **managed node** được Ansible quản lý.
-- Sử dụng `ansible-builder` với file `execution-environment.yml` theo **schema version 3**.
-- Khai báo `ansible_core`, `ansible_runner`, `galaxy`, `python` và `system` đúng chức năng.
-- Viết và giải thích `requirements.yml` của Galaxy, `requirements.txt` của pip và `bindep.txt` của hệ điều hành.
-- Xác minh dependency được collection khai báo, xử lý xung đột phiên bản và thiếu package.
-- Build image qua Podman hoặc Docker, kiểm tra các thành phần bên trong và chạy playbook qua `ansible-navigator`.
-- Đưa EE vào Git/CI/CD với các kiểm soát về tính tái lập, secrets, registry và vòng đời cập nhật bảo mật.
+- Explain what an EE is and why it reduces "works on my machine" issues.
+- Distinguish the **image build environment**, the **EE container runtime**, and the **managed node** configured by Ansible.
+- Use `ansible-builder` with `execution-environment.yml` under **schema version 3**.
+- Declare `ansible_core`, `ansible_runner`, `galaxy`, `python`, and `system` properly.
+- Write and explain Galaxy `requirements.yml`, pip `requirements.txt`, and OS `bindep.txt`.
+- Verify collection-declared dependencies and resolve version conflicts or missing packages.
+- Build images with Podman or Docker, inspect packaged components inside them, and run playbooks via `ansible-navigator`.
+- Integrate EEs into Git/CI/CD with controls for reproducibility, secrets, registries, and security update lifecycles.
 
-## 2. Execution Environment là gì?
+## 2. What is an Execution Environment?
 
-**Ansible Execution Environment** là một container image chứa môi trường cần thiết để chạy Ansible automation, thường gồm Python, `ansible-core`, `ansible-runner`, collections và dependencies liên quan.
+An **Ansible Execution Environment** is a container image containing the runtime needed to execute Ansible automation, typically including Python, `ansible-core`, `ansible-runner`, collections, and related dependencies.
 
-Trong mô hình dùng EE:
+In an EE-based workflow:
 
 ```mermaid
 flowchart LR
-    A["Git / CI / Người vận hành"] --> B["Runtime: Podman hoặc Docker"]
+    A["Git / CI / Operator"] --> B["Runtime: Podman or Docker"]
     B --> C["EE container<br/>Python + ansible-core<br/>ansible-runner + collections<br/>Python libs + system tools"]
-    C -->|"SSH / WinRM / API"| D["Managed node Linux"]
-    C -->|"WinRM / PSRP"| E["Managed node Windows"]
-    C -->|"API / network_cli / netconf"| F["Cloud hoặc thiết bị mạng"]
+    C -->|"SSH / WinRM / API"| D["Linux managed node"]
+    C -->|"WinRM / PSRP"| E["Windows managed node"]
+    C -->|"API / network_cli / netconf"| F["Cloud or network device"]
 ```
 
-EE container **đảm nhiệm vai trò control node logic** khi automation chạy. Công cụ như `ansible-navigator` hoặc một automation controller có thể khởi tạo container, truyền inventory/project/credentials theo cấu hình, gọi Ansible bên trong rồi thu thập kết quả.
+The EE container **takes on the control-node logic** when automation runs. Tools like `ansible-navigator` or an automation controller launch the container, pass inventory/project/credentials per configuration, invoke Ansible inside, and collect the results.
 
-Điều quan trọng: **image** là artifact bất biến theo digest; còn một **container** là instance chạy từ image. Có thể có nhiều EE container dùng cùng một image cho nhiều job khác nhau. Nếu các job thực sự sử dụng **cùng image digest**, chúng có nền tảng dependencies giống nhau hơn so với việc cài Ansible thủ công trên từng máy.
+Important distinction: an **image** is an immutable artifact identified by digest, while a **container** is a running instance of that image. Many EE containers can run from the same image across different jobs. When jobs genuinely run **the same image digest**, they share a far more uniform dependency baseline than manually configured hosts.
 
-### EE giải quyết vấn đề gì?
+### What problems does an EE solve?
 
-| Không dùng EE có kiểm soát | Khi dùng EE phù hợp |
+| Without a controlled EE | With a properly managed EE |
 | --- | --- |
-| Laptop A dùng `ansible-core` khác laptop B | Chọn cùng bản runtime trong image |
-| CI thiếu `community.general` hoặc collection của hãng | Khai báo collections trong image |
-| Một filter plugin cần `jmespath` nhưng runner chưa cài | Đóng gói Python dependency vào image |
-| Một connection plugin cần SSH client hoặc Kerberos tools | Đóng gói gói hệ điều hành tương ứng |
-| Nâng cấp dependencies không có dấu vết | Version image và định nghĩa build được review qua Git/PR |
-| Lỗi chỉ xuất hiện trên controller cụ thể | Có thể tái hiện bằng image/container runtime tương đương |
+| Laptop A runs a different `ansible-core` than Laptop B | Same runtime version packaged in the image |
+| CI lacks `community.general` or a vendor collection | Collections declared and baked into the image |
+| A filter plugin needs `jmespath` missing on the runner | Python dependency packaged in the image |
+| A connection plugin needs an SSH client or Kerberos tools | Required OS packages included in the image |
+| Untracked dependency upgrades | Image version and build definition reviewed via Git/PR |
+| Bugs occur only on a specific controller | Reproducible using the matching image/container runtime |
 
-EE **giảm khác biệt môi trường**, không loại bỏ mọi khác biệt về mạng, DNS, inventory, credential, quyền hệ điều hành, cấu hình máy đích hay phiên bản API bên ngoài.
+An EE **reduces environment differences**; it does not eliminate differences in networking, DNS, inventories, credentials, OS permissions, target machine configuration, or external API versions.
 
-## 3. Ba nơi dễ nhầm: build host, EE runtime, managed node
+## 3. Three places commonly confused: build host, EE runtime, managed node
 
 ### Build host
 
-Là máy hoặc CI runner chạy `ansible-builder`. Máy này cần Python phù hợp với phiên bản Builder, cùng **Podman hoặc Docker** để xây dựng image. Nó không nhất thiết là máy sẽ chạy playbook sau này.
+The machine or CI runner executing `ansible-builder`. It needs a Python version compatible with Builder plus **Podman or Docker** to construct the image. It does not have to be the machine that later executes playbooks.
 
 ### EE runtime host
 
-Là máy hoặc nền tảng điều phối có container engine để chạy **image EE đã build**. Khi dùng `ansible-navigator`, project/inventory thường được mount vào container và Ansible chạy bên trong. Nền tảng điều phối có thể là máy phát triển, CI runner hoặc automation controller.
+The machine or orchestration platform with a container engine running the **built EE image**. With `ansible-navigator`, project/inventory files are typically mounted into the container while Ansible runs inside. The runtime host can be a developer workstation, CI runner, or automation controller.
 
 ### Managed node
 
-Là máy hoặc dịch vụ **chịu tác động từ Ansible**: Linux host, Windows Server, router, switch, cloud API, Kubernetes cluster, v.v. Những đối tượng này không tự động được cài Python/collection chỉ vì EE có các package đó.
+The machine or service **receiving Ansible actions**: Linux host, Windows Server, router, switch, cloud API, Kubernetes cluster, etc. These targets do not automatically receive Python or collections just because the EE contains them.
 
-| Thành phần | Cần ở đâu? | Ghi chú |
+| Component | Needed where? | Notes |
 | --- | --- | --- |
-| `ansible-builder` | **Build host** | Sinh build context và dùng engine build image |
-| Podman/Docker để build | **Build host** | Không đồng nghĩa managed node phải chạy Docker |
-| `ansible-core` | **EE image/runtime** | Thực thi playbook và plugins khi job chạy |
-| `ansible-runner` | **EE image/runtime** | Thành phần chuẩn của nhiều workflow EE |
-| Collections | **EE image/runtime** | Modules/plugins để Ansible phân giải FQCN |
-| Python libraries dành cho controller | **EE image/runtime** | Ví dụ `jmespath`, `pywinrm`, `boto3` khi nội dung sử dụng |
-| System tools dành cho controller | **EE image/runtime** | Ví dụ `ssh`, `git`, thư viện Kerberos |
-| Python trên Linux managed host | **Managed node** nếu module yêu cầu | Không được tự cài khi build EE |
-| PowerShell/WinRM trên Windows | **Windows managed node** | EE chỉ chứa phần client/controller cần thiết |
-| Quyền truy cập Docker daemon của máy đích | **Managed node hoặc API endpoint** | EE không tự cấp quyền runtime ngoài |
+| `ansible-builder` | **Build host** | Generates build context and drives engine build |
+| Podman/Docker for building | **Build host** | Does not imply managed nodes must run Docker |
+| `ansible-core` | **EE image/runtime** | Executes playbooks and plugins during jobs |
+| `ansible-runner` | **EE image/runtime** | Standard component in many EE workflows |
+| Collections | **EE image/runtime** | Modules/plugins for Ansible FQCN resolution |
+| Controller-side Python libraries | **EE image/runtime** | E.g., `jmespath`, `pywinrm`, `boto3` when used by content |
+| Controller-side system tools | **EE image/runtime** | E.g., `ssh`, `git`, Kerberos libraries |
+| Python on managed Linux host | **Managed node** if module requires it | Not installed when building the EE |
+| PowerShell/WinRM on Windows | **Windows managed node** | EE holds only the client/controller libraries |
+| Target Docker daemon access | **Managed node or API endpoint** | EE does not grant external runtime privileges |
 
-Một trường hợp đặc biệt là task `delegate_to: localhost` hoặc module cloud/API chạy ở controller. Khi ấy **localhost có thể là bên trong EE container**, không phải máy tính vật lý đang điều khiển CLI. Đây là lý do thư viện API và Python packages dùng bởi những task đó phải có trong EE. Ngược lại, một module Python chạy qua SSH trên Linux managed host vẫn cần interpreter và những dependencies cần thiết **ở máy đích**.
+A special case is a `delegate_to: localhost` task or cloud/API module running on the controller. In that case, **localhost can mean inside the EE container**, not the physical machine invoking the CLI. That is why API libraries and Python packages used by such tasks must exist in the EE. Conversely, a Python module executing over SSH on a managed Linux host still needs a Python interpreter and dependencies **on that target machine**.
 
-## 4. Bốn lớp phụ thuộc và vai trò của ansible-runner
+## 4. Four dependency layers and the role of ansible-runner
 
-### Lớp 1 — `ansible-core`
+### Layer 1 — `ansible-core`
 
-Là engine của Ansible: xử lý inventory, tasks, playbooks, variables, Jinja2, connection/action plugins và các module builtin. Chọn version `ansible-core` phải dựa trên phiên bản Python của EE, collections đang sử dụng và các managed platform được hỗ trợ.
+The Ansible engine: processes inventories, tasks, playbooks, variables, Jinja2, connection/action plugins, and built-in modules. Choosing an `ansible-core` version depends on the EE's Python version, collections used, and supported managed platforms.
 
-### Lớp 2 — Collections
+### Layer 2 — Collections
 
-Ví dụ `ansible.posix`, `community.general`, `community.docker`, `ansible.windows` hoặc collection của hãng mạng. Một collection chứa các modules/plugins và metadata, **không phải một bản `ansible-core` riêng**.
+For example `ansible.posix`, `community.general`, `community.docker`, `ansible.windows`, or network vendor collections. A collection ships modules/plugins and metadata, **not a separate `ansible-core` distribution**.
 
-Khi playbook gọi `community.general.json_query`, Ansible cần tìm đúng collection; khi filter này thực thi, Python còn cần `jmespath`. **Có collection chưa chắc đã có đầy đủ dependencies ngoài collection.**
+When a playbook calls `community.general.json_query`, Ansible must locate the collection; when that filter evaluates, Python also needs `jmespath`. **Having the collection does not guarantee external dependencies are present.**
 
-### Lớp 3 — Thư viện Python
+### Layer 3 — Python libraries
 
-Gồm Python packages được module, filter, connection plugin hoặc client API sử dụng: `jmespath` cho `json_query`, `pywinrm` cho kết nối WinRM, `boto3`/`botocore` cho một số tác vụ AWS, `ncclient` cho NETCONF, v.v. Cài đúng Python **interpreter mà Ansible trong EE thực sự sử dụng**, không chỉ pip của build host.
+Python packages required by modules, filters, connection plugins, or API clients: `jmespath` for `json_query`, `pywinrm` for WinRM connections, `boto3`/`botocore` for AWS tasks, `ncclient` for NETCONF, etc. Install into the exact **Python interpreter Ansible actually uses inside the EE**, not merely pip on the build host.
 
-### Lớp 4 — Gói hệ thống
+### Layer 4 — System packages
 
-Gồm executable và thư viện do package manager của hệ điều hành cung cấp: `openssh-clients`, `git-core`, Kerberos libraries, compiler/header packages khi cần build Python wheels, v.v. Trong Ansible Builder, các phụ thuộc dạng này dùng **bindep**.
+Executables and libraries provided by the OS package manager: `openssh-clients`, `git-core`, Kerberos libraries, compiler/header packages when building Python wheels, etc. In Ansible Builder, these dependencies are declared via **bindep**.
 
-### Vai trò bổ sung của `ansible-runner`
+### Additional role of `ansible-runner`
 
-EE chuẩn thường chứa **`ansible-runner`** để tích hợp với hệ thống chạy automation. Nó không thay thế `ansible-core` và không phải một collection. Trong định nghĩa Builder v3, `ansible_core` và `ansible_runner` được khai báo qua những khóa riêng.
+Standard EEs typically include **`ansible-runner`** for integration with automation execution systems. It neither replaces `ansible-core` nor acts as a collection. In Builder v3 definitions, `ansible_core` and `ansible_runner` have dedicated keys.
 
-| Lớp | Công cụ quản lý | File/khóa ví dụ |
+| Layer | Management tool | Example file/key |
 | --- | --- | --- |
-| Ansible engine | pip do Builder điều phối | `dependencies.ansible_core.package_pip` |
-| Runner | pip do Builder điều phối | `dependencies.ansible_runner.package_pip` |
+| Ansible engine | pip orchestrated by Builder | `dependencies.ansible_core.package_pip` |
+| Runner | pip orchestrated by Builder | `dependencies.ansible_runner.package_pip` |
 | Collections | `ansible-galaxy` | `dependencies.galaxy: requirements.yml` |
 | Python packages | pip | `dependencies.python: requirements.txt` |
-| System packages | dnf/microdnf và bindep | `dependencies.system: bindep.txt` |
-| Nền OS/Python | Base image + Builder | `images.base_image`, `dependencies.python_interpreter` |
+| System packages | dnf/microdnf and bindep | `dependencies.system: bindep.txt` |
+| OS/Python base | Base image + Builder | `images.base_image`, `dependencies.python_interpreter` |
 
-## 5. Ansible Builder và schema `version: 3`
+## 5. Ansible Builder and schema `version: 3`
 
-**`ansible-builder`** nhận một file định nghĩa EE rồi tạo build context và `Containerfile`/`Dockerfile`. Lệnh `ansible-builder create` chỉ tạo context; lệnh `ansible-builder build` làm cả hai bước **tạo context và build image**.
+**`ansible-builder`** takes an EE definition file and generates a build context and `Containerfile`/`Dockerfile`. `ansible-builder create` generates only the context; `ansible-builder build` performs both **context generation and image build**.
 
-Với Ansible Builder **3.x**, file `execution-environment.yml` phải khai báo `version: 3` để dùng schema v3. Nếu bỏ `version: 3`, Builder có thể hiểu file theo schema cũ; đừng sao chép một ví dụ v1/v2 rồi giả định các khóa tương thích với v3.
+With Ansible Builder **3.x**, `execution-environment.yml` must specify `version: 3` to use schema v3. Omitting `version: 3` can make Builder interpret the file using an older schema; do not copy a v1/v2 snippet assuming the keys match v3.
 
-Schema v3 có các nhóm khóa cấp cao: `version`, `images`, `dependencies`, `options`, `additional_build_files`, `additional_build_steps` và `build_arg_defaults`. Không phải project nào cũng cần đủ cả bảy.
+Schema v3 defines top-level keys: `version`, `images`, `dependencies`, `options`, `additional_build_files`, `additional_build_steps`, and `build_arg_defaults`. Not every project needs all seven.
 
-**Lưu ý tương thích tại thời điểm viết:** tài liệu Builder bản mới yêu cầu dùng **base image hệ RPM có dnf/microdnf**, như UBI/Rocky/Fedora phù hợp. Debian, Ubuntu hoặc Alpine không phải lựa chọn base image được Builder hiện hành hỗ trợ trực tiếp. Điều này nói về **image EE để build**, không có nghĩa Ansible không được quản lý Ubuntu/Alpine làm managed node.
+**Compatibility note at time of writing:** current Builder documentation requires **RPM-based base images with dnf/microdnf**, such as compatible UBI/Rocky/Fedora images. Debian, Ubuntu, or Alpine are not directly supported as base images by current Builder. This applies to **building the EE image**, not which OSes Ansible inside the EE can manage as managed nodes.
 
-## 6. Ví dụ hoàn chỉnh: cấu trúc một project EE
+## 6. Complete example: structuring an EE project
 
-Ta tạo một EE thử nghiệm có:
+Let us build a lab EE containing:
 
-- `ansible-core` và `ansible-runner`.
-- Collections `community.general` và `ansible.posix`.
-- Python `jmespath` để thử filter `community.general.json_query`; có thêm `pywinrm` như ví dụ chuẩn bị kết nối Windows.
-- System packages `openssh-clients` và `git-core` trên base image thuộc họ RPM.
+- `ansible-core` and `ansible-runner`.
+- Collections `community.general` and `ansible.posix`.
+- Python `jmespath` to test the `community.general.json_query` filter, plus `pywinrm` as an example preparing for Windows connections.
+- System packages `openssh-clients` and `git-core` on an RPM-based image.
 
-Cấu trúc đề xuất:
+Suggested layout:
 
 ```text
 ansible-ee-lab/
@@ -144,11 +144,11 @@ ansible-ee-lab/
     └── smoke-ee.yml
 ```
 
-Các tên file là ví dụ minh họa. Khi thực hành, cần tạo đúng những file này trong **một thư mục làm việc dành cho lab**. Chỉ cài `ansible-builder` trên build host chưa tạo ra các file hoặc image; cần khai báo và thực thi bước build.
+Filenames are illustrative examples. During hands-on practice, create these exact files inside **a dedicated lab working directory**. Simply installing `ansible-builder` on the build host does not create files or an image; you must declare them and run the build.
 
-## 7. File chính: `execution-environment.yml`
+## 7. Primary file: `execution-environment.yml`
 
-Nội dung minh họa theo **schema v3**:
+Illustrative contents under **schema v3**:
 
 ```yaml
 ---
@@ -174,30 +174,30 @@ dependencies:
   system: bindep.txt
 ```
 
-### Giải thích các khóa
+### Key explanations
 
-| Khóa | Ý nghĩa |
+| Key | Meaning |
 | --- | --- |
-| `version: 3` | Chọn schema định nghĩa của Ansible Builder 3 |
-| `images.base_image.name` | Chọn base image RPM-based để build EE |
-| `python_interpreter.package_system` | Yêu cầu package Python từ hệ thống của base image |
-| `python_interpreter.python_path` | Đường dẫn interpreter dùng cho Python trong EE |
-| `ansible_core.package_pip` | Ràng buộc phiên bản Ansible engine |
-| `ansible_runner.package_pip` | Khai báo gói runner |
-| `galaxy` | File yêu cầu collections |
-| `python` | File yêu cầu thư viện Python |
-| `system` | File yêu cầu gói OS theo định dạng bindep |
+| `version: 3` | Selects Ansible Builder 3 definition schema |
+| `images.base_image.name` | Selects the RPM-based base image for building the EE |
+| `python_interpreter.package_system` | Requests the Python OS package from the base image |
+| `python_interpreter.python_path` | Interpreter path used for Python inside the EE |
+| `ansible_core.package_pip` | Version constraint for the Ansible engine |
+| `ansible_runner.package_pip` | Declares the runner package |
+| `galaxy` | Collection requirements file |
+| `python` | Python library requirements file |
+| `system` | OS package requirements file in bindep format |
 
-**Hai lưu ý quan trọng:**
+**Two important notes:**
 
-1. Ví dụ này **có ràng buộc dải version**, nhưng chưa pin `ansible-core`, `ansible-runner`, collection và base image tới một bản/digest duy nhất. Nó dành cho bài thực hành, **chưa phải bản đặc tả tái lập hoàn toàn cho production**.
-2. Package `python3.11` chỉ được cài nếu base image và repository tương ứng cung cấp. Nếu base image khác hoặc chính sách nội bộ yêu cầu Python khác, phải chọn lại **bộ Python + ansible-core + dependencies** tương thích. Builder gần đây có yêu cầu Python riêng trên **build host**; điều đó cũng cần kiểm tra theo phiên bản `ansible-builder` cụ thể.
+1. This example uses **version range constraints**, not single-version/digest pins for `ansible-core`, `ansible-runner`, collections, and base image. It is intended for lab practice, **not a fully reproducible production specification**.
+2. Package `python3.11` installs only if the base image and its repositories provide it. With a different base image or internal Python policy, select a compatible combination of **Python + ansible-core + dependencies**. Recent Builder releases also impose Python requirements on the **build host** itself; verify those against your installed `ansible-builder` version.
 
-Đừng đặt `ansible-core` và tên collection vào cùng `requirements.txt` rồi hy vọng Builder tự hiểu vai trò: schema đã có khóa riêng giúp quản lý từng lớp minh bạch hơn.
+Do not place `ansible-core` and collection names inside `requirements.txt` expecting Builder to infer their roles: schema v3 provides dedicated keys to manage each layer transparently.
 
-## 8. Đóng gói collections bằng `requirements.yml`
+## 8. Packaging collections with `requirements.yml`
 
-File `requirements.yml`:
+`requirements.yml`:
 
 ```yaml
 ---
@@ -206,13 +206,13 @@ collections:
   - name: ansible.posix
 ```
 
-Mỗi mục là một **collection**, được Ansible Galaxy cài vào EE. Trong ví dụ, `community.general` cung cấp filter `community.general.json_query`; `ansible.posix` là ví dụ thêm một collection độc lập, có thể được sử dụng bởi các role/playbook khác của project.
+Each entry is a **collection**, installed into the EE by Ansible Galaxy. Here `community.general` provides the `community.general.json_query` filter, while `ansible.posix` illustrates an independent collection used by other project roles/playbooks.
 
-Trước khi phát hành image cho CI/production, **chọn và khóa version đã kiểm chứng**:
+Before releasing an image to CI/production, **select and pin verified versions**:
 
 ```yaml
 ---
-# Bản mẫu minh họa cú pháp pin; thay số giả định bằng release thật.
+# Sample illustrating pinning syntax; replace placeholders with real releases.
 collections:
   - name: community.general
     version: "==X.Y.Z"
@@ -220,74 +220,74 @@ collections:
     version: "==A.B.C"
 ```
 
-`X.Y.Z` và `A.B.C` là ký hiệu placeholder, **không phải version hợp lệ để cài ngay**. Cần thay bằng version tồn tại, đáp ứng yêu cầu `ansible-core` và đã được thử với các module sử dụng. Khi một collection phụ thuộc vào collection khác, Builder/Galaxy có thể giải quyết dependencies, nhưng phải kiểm tra bộ phiên bản cuối cùng và khả năng xây dựng lại.
+`X.Y.Z` and `A.B.C` are placeholders, **not valid installable versions**. Replace them with real versions compatible with `ansible-core` and tested against the modules in use. When one collection depends on another, Builder/Galaxy can resolve dependencies, so always verify the final resolved version set and rebuildability.
 
-Không dùng `galaxy: requirements.yml` để cài thư viện Python như `jmespath`. Việc đó thuộc `requirements.txt` hoặc metadata Python dependency của collection.
+Do not use `galaxy: requirements.yml` to install Python libraries like `jmespath`. That belongs in `requirements.txt` or collection Python metadata.
 
-## 9. Đóng gói Python packages bằng `requirements.txt`
+## 9. Packaging Python packages with `requirements.txt`
 
-File `requirements.txt`:
+`requirements.txt`:
 
 ```text
 jmespath==1.0.1
 pywinrm==0.5.0
 ```
 
-Đây là **Python dependencies dành cho môi trường controller bên trong EE**:
+These are **Python dependencies for the controller environment inside the EE**:
 
-- `jmespath` phục vụ bộ lọc `community.general.json_query` trong smoke test.
-- `pywinrm` là thư viện client để kết nối WinRM khi Ansible quản lý Windows bằng connection plugin phù hợp. Smoke test localhost trong bài **không cần Windows host** và sẽ không dùng `pywinrm`; gói này minh họa một phụ thuộc runtime khác.
+- `jmespath` powers the `community.general.json_query` filter in the smoke test.
+- `pywinrm` is the WinRM client library for managing Windows hosts with the matching connection plugin. This lesson's localhost smoke test **requires no Windows host** and does not invoke `pywinrm`; it illustrates another runtime dependency.
 
-Nếu tự động hóa cloud AWS, có thể cần `boto3` và `botocore`; nếu dùng NETCONF có thể cần `ncclient`; nếu dùng một plugin Python khác, cần đọc **Requirements** của module/connection plugin chính xác. Đừng cài mọi SDK chỉ vì project từng nhắc đến cloud hoặc mạng.
+For AWS automation you may need `boto3` and `botocore`; for NETCONF, `ncclient`; for other Python plugins, consult the exact module/connection plugin **Requirements**. Do not install every SDK simply because a project touches cloud or networking.
 
-**Không nhầm Python package trong EE với Python trên managed node.** Thư viện dùng bởi controller-side filters/API plugins thường nằm trong EE; thư viện mà một module thực thi **trực tiếp trên remote Linux node** cần ở remote node nếu module yêu cầu. Khi một task dùng `delegate_to: localhost`, địa chỉ localhost khi chạy EE thường chính là **EE container**.
+**Do not confuse Python packages in the EE with Python on managed nodes.** Controller-side filters/API plugins generally need libraries in the EE; modules executing **directly on remote Linux nodes** require libraries on the remote node if specified by the module. When a task uses `delegate_to: localhost`, localhost during EE execution is usually the **EE container itself**.
 
-### Vì sao phải quan tâm Python interpreter?
+### Why care about the Python interpreter?
 
-Một image có thể chứa nhiều Python interpreter. Nếu cài `jmespath` vào Python 3.11 nhưng Ansible thực tế chạy bằng Python khác, filter vẫn có thể báo `No module named jmespath`.
+An image may contain multiple Python interpreters. If `jmespath` is installed into Python 3.11 while Ansible runs under a different Python, the filter still fails with `No module named jmespath`.
 
-Vì vậy khi kiểm tra image, nên xác minh:
+Therefore, when inspecting the image, check:
 
 ```bash
 ansible --version
 python3.11 -c "import jmespath; print(jmespath.__version__)"
 ```
 
-Hai lệnh trên cần chạy **bên trong EE**, không chỉ trên build host.
+Run both commands **inside the EE**, not only on the build host.
 
-## 10. Đóng gói gói hệ thống bằng `bindep.txt`
+## 10. Packaging system packages with `bindep.txt`
 
-File `bindep.txt`:
+`bindep.txt`:
 
 ```text
 openssh-clients [platform:rpm]
 git-core [platform:rpm]
 ```
 
-**Bindep** là định dạng mô tả system requirements, có thể thêm các điều kiện/phân nhóm cho nền tảng và giai đoạn build. Trong ví dụ:
+**Bindep** expresses system requirements with optional platform and build-stage selectors. In this example:
 
-- `openssh-clients` cung cấp những công cụ client như `ssh`, `scp` dùng cho các kết nối Ansible thích hợp.
-- `git-core` hỗ trợ những workflow thực sự cần `git` tại runtime/build.
-- `[platform:rpm]` mô tả nhóm nền tảng RPM của package.
+- `openssh-clients` provides client tools like `ssh` and `scp` for relevant Ansible connections.
+- `git-core` supports workflows that genuinely need `git` at runtime or build time.
+- `[platform:rpm]` matches the RPM platform family of packages.
 
-Tên package hệ thống **phụ thuộc base image và repository**. Không thể dùng cùng danh sách package của Ubuntu `apt` cho UBI9 `dnf` mà không kiểm tra. Nếu project không sử dụng `git` hoặc công cụ khác trong EE, có thể bỏ package dư thừa để giảm dung lượng và bề mặt bảo mật.
+System package names **depend on the base image and repositories**. You cannot reuse an Ubuntu `apt` package list on UBI9 `dnf` without verifying names. If a project does not need `git` or other utilities in the EE, omit unnecessary packages to minimize image size and attack surface.
 
-Một phụ thuộc cần **biên dịch Python extension** có thể cần package như compiler hoặc header ở giai đoạn build. Bindep hỗ trợ profile `[compile]` để phân biệt build-time requirements với runtime requirements. Ví dụ minh họa cú pháp, **chỉ thêm nếu thực sự cần và base image cung cấp**:
+A dependency requiring **compilation of Python extensions** may need compilers or headers at build time. Bindep supports the `[compile]` profile to separate build-time requirements from runtime requirements. Syntax example, **add only if actually needed and provided by the base image**:
 
 ```text
 gcc [compile platform:rpm]
 python3.11-devel [compile platform:rpm]
 ```
 
-Các gói dạng `compile` không phải ứng dụng bắt buộc phải có trong final EE. Builder có thể sử dụng chúng ở giai đoạn dựng Python dependencies, rồi giảm thành phần không cần thiết trong image cuối. Nếu Python package đã có wheel tương thích, không nhất thiết phải có compiler.
+`compile` packages are not necessarily needed in the final EE. Builder can use them while building Python dependencies and omit unneeded items from the final image. When compatible Python wheels already exist, a compiler may not be required at all.
 
-**Không hardcode mật khẩu registry, SSH private key hoặc token vào `bindep.txt`, `requirements.txt` hay `execution-environment.yml`.** Các file này sẽ nằm trong repository/build context, có khả năng được chia sẻ qua CI logs hoặc artifact.
+**Never hardcode registry passwords, SSH private keys, or tokens into `bindep.txt`, `requirements.txt`, or `execution-environment.yml`.** These files live in the repository and build context and can be exposed via CI logs or artifacts.
 
-## 11. Collection có thể tự khai báo dependencies
+## 11. Collections can self-declare dependencies
 
-Một collection có thể kèm metadata phụ thuộc cho execution environment, chẳng hạn `meta/execution-environment.yml` trỏ đến file requirements Python/system của **chính collection**. Ansible Builder có cơ chế **introspection** để thu thập các dependencies đó khi build.
+A collection can include EE dependency metadata, such as `meta/execution-environment.yml` pointing to **the collection's own** Python/system requirements files. Ansible Builder uses **introspection** to collect those dependencies during build.
 
-Ví dụ về metadata **bên trong một collection do bạn phát triển**:
+Example metadata **inside a collection you develop**:
 
 ```yaml
 ---
@@ -296,43 +296,43 @@ dependencies:
   system: meta/ee-bindep.txt
 ```
 
-Nếu collection không khai báo file metadata này, Builder có thể tìm `requirements.txt` và `bindep.txt` tại root collection theo quy ước. Điều kiện là các file metadata/phụ thuộc phải **được đóng gói trong artifact collection được cài**; một file chỉ tồn tại trong Git repository nhưng bị loại khi build collection sẽ không được Builder thấy.
+If a collection lacks that metadata file, Builder can look for `requirements.txt` and `bindep.txt` at the collection root by convention. Those metadata/dependency files must **be packaged inside the installed collection artifact**; files sitting in Git that are excluded when building the collection tarball will not be seen by Builder.
 
-Phân biệt:
+Distinguish clearly:
 
-- `requirements.yml` của **project EE**: collection nào cần cài.
-- `requirements.txt` của **project EE**: Python packages do người build yêu cầu.
-- `requirements.txt` hoặc metadata **bên trong collection**: dependencies do tác giả collection cung cấp.
-- `meta/runtime.yml` của collection (nếu có): có thể mô tả yêu cầu tương thích Ansible, **không thay cho danh sách pip/system packages**.
+- **EE project** `requirements.yml`: which collections to install.
+- **EE project** `requirements.txt`: Python packages explicitly requested by the builder.
+- `requirements.txt` or metadata **inside a collection**: dependencies declared by the collection author.
+- Collection `meta/runtime.yml` (if present): may declare Ansible compatibility requirements, **not pip/system package lists**.
 
-Builder có thể gộp dependencies trực tiếp và dependencies thu được từ collections, nhưng **không bảo đảm không có xung đột version**. Nếu một package bị yêu cầu với hai ràng buộc không tương thích, build phải được xử lý như một lỗi thiết kế dependency, không nên tự ép bằng `pip install --force-reinstall` sau build để che xung đột.
+Builder merges direct project dependencies with introspected collection dependencies, but **does not guarantee freedom from version conflicts**. If a package is requested with incompatible constraints, treat the build failure as a dependency design issue—do not mask conflicts afterward with `pip install --force-reinstall`.
 
-## 12. Builder tạo image qua những giai đoạn nào?
+## 12. What stages does Builder use to create an image?
 
-Về ý tưởng, `ansible-builder` làm việc theo các stage:
+Conceptually, `ansible-builder` runs through stages:
 
 ```mermaid
 flowchart LR
-    D["execution-environment.yml<br/>+ requirements files"] --> C["Builder tạo<br/>build context"]
+    D["execution-environment.yml<br/>+ requirements files"] --> C["Builder generates<br/>build context"]
     C --> B["Base<br/>Python, ansible-core, runner"]
-    C --> G["Galaxy<br/>tải collections"]
-    C --> P["Builder<br/>chuẩn bị Python/system deps"]
-    B --> F["Final<br/>ghép dependencies vào image"]
+    C --> G["Galaxy<br/>download collections"]
+    C --> P["Builder<br/>prepare Python/system deps"]
+    B --> F["Final<br/>assemble dependencies into image"]
     G --> F
     P --> F
-    F --> I["EE image<br/>được gắn tag/digest"]
+    F --> I["EE image<br/>tagged / digested"]
 ```
 
-| Stage | Mục đích chính |
+| Stage | Primary purpose |
 | --- | --- |
-| **Base** | Bắt đầu từ base image, thiết lập Python và các thành phần Ansible cơ bản |
-| **Galaxy** | Thu thập collections được khai báo |
-| **Builder** | Thu thập/cài các thành phần phụ thuộc Python/system cần thiết |
-| **Final** | Kết hợp các thành phần vào image có thể dùng để chạy automation |
+| **Base** | Starts from the base image, sets up Python and core Ansible components |
+| **Galaxy** | Collects declared collections |
+| **Builder** | Collects/builds required Python and system dependencies |
+| **Final** | Assembles components into the runnable automation image |
 
-Builder sinh `Containerfile` khi dùng Podman hoặc `Dockerfile` khi dùng Docker, cùng build context (thường trong thư mục `context/`). Việc chia stage giúp kiểm soát việc cài dependencies và cách tạo final image.
+Builder generates a `Containerfile` for Podman or a `Dockerfile` for Docker alongside the build context (usually under `context/`). Staging helps control how dependencies are installed and assembled into the final image.
 
-Khi cần thao tác build đặc biệt, schema v3 hỗ trợ `additional_build_steps` và `additional_build_files`. Ví dụ chỉ minh họa cú pháp:
+When special build actions are needed, schema v3 supports `additional_build_steps` and `additional_build_files`. Syntax-only example:
 
 ```yaml
 additional_build_steps:
@@ -340,13 +340,13 @@ additional_build_steps:
     - RUN echo "EE build complete"
 ```
 
-Không cần thêm mục này cho ví dụ chính. Đừng đưa trực tiếp `RUN echo $TOKEN` hoặc `COPY private-key` vào image: secret có thể bị lộ trong image layer, build cache, metadata hoặc log. Với proxy/private Galaxy/registry, sử dụng cơ chế truyền credential tạm được công cụ build hỗ trợ.
+This section is unnecessary for the main example. Never put `RUN echo $TOKEN` or `COPY private-key` into image steps: secrets can leak into image layers, build cache, metadata, or logs. For proxies or private Galaxy/registries, use ephemeral build-time credential mechanisms supported by your build tooling.
 
-## 13. Build image EE bằng Podman hoặc Docker
+## 13. Building the EE image with Podman or Docker
 
-### Chuẩn bị build host
+### Prepare the build host
 
-Cần một môi trường có container engine cùng Python/`ansible-builder` tương thích:
+You need an environment with a container engine plus compatible Python/`ansible-builder`:
 
 ```bash
 python3 --version
@@ -354,20 +354,20 @@ ansible-builder --version
 podman --version
 ```
 
-Trong trường hợp chưa cài `ansible-builder`, có thể cài qua `pip` trong môi trường Python thích hợp; phiên bản Builder mới có thể yêu cầu Python mới hơn các bản cũ. Ví dụ một phiên bản Builder hiện hành yêu cầu **Python 3.11 trở lên ở build host**. Phải đối chiếu hướng dẫn installation của **phiên bản đang cài**, không suy từ Python bên trong EE.
+If `ansible-builder` is not installed yet, install it via `pip` in an appropriate Python environment; newer Builder versions may require newer Python than older versions. For example, current Builder releases require **Python 3.11 or newer on the build host**. Check the installation guide for **your installed version**, rather than inferring from Python inside the EE.
 
-### Bước 1 — Chỉ tạo build context để xem
+### Step 1 — Generate the build context first to inspect
 
-Từ thư mục `ansible-ee-lab/`:
+From `ansible-ee-lab/`:
 
 ```bash
 ansible-builder create -f execution-environment.yml \
   --container-runtime podman
 ```
 
-Lệnh này tạo build context/`Containerfile`, **chưa tạo EE image**. Có thể đọc file sinh ra để kiểm tra có stage cài `ansible-core`, collections và Python/system dependencies tương ứng.
+This creates the build context/`Containerfile` **without building the EE image**. Inspect the generated file to verify the stages installing `ansible-core`, collections, and Python/system dependencies.
 
-### Bước 2 — Build image bằng Podman
+### Step 2 — Build the image with Podman
 
 ```bash
 ansible-builder build \
@@ -376,7 +376,7 @@ ansible-builder build \
   --container-runtime podman
 ```
 
-Nếu build host dùng Docker:
+If the build host uses Docker:
 
 ```bash
 ansible-builder build \
@@ -385,22 +385,22 @@ ansible-builder build \
   --container-runtime docker
 ```
 
-`ansible-builder build` vừa tạo context vừa gọi engine để build image. Build **chỉ thành công** khi base image, repositories, Python packages, collections và các công cụ cần thiết đều có thể truy cập và giải quyết dependencies. Những lệnh trên là hướng dẫn thực hành, **không có nghĩa bài viết này đã chạy một phiên build thực tế**.
+`ansible-builder build` both generates the context and invokes the engine to build the image. The build **succeeds only** when the base image, repositories, Python packages, collections, and tools are all reachable and dependency resolution succeeds. These commands are hands-on instructions, **not proof that an actual build was run in this text**.
 
-### Bước 3 — Kiểm tra danh sách image
+### Step 3 — Verify image listing
 
 ```bash
 podman images
 
-# Hoặc với Docker:
+# Or with Docker:
 docker images
 ```
 
-Không coi việc có tên image trong danh sách là bằng chứng image **có đúng phiên bản và module bạn cần**. Phải kiểm tra nội dung ở bước tiếp theo.
+Seeing an image name in the list is **not proof it contains the exact versions and modules you need**. Verify the contents in the next step.
 
-## 14. Xác minh bốn lớp phụ thuộc bên trong image
+## 14. Verifying the four dependency layers inside the image
 
-Chạy những lệnh chỉ đọc **trong EE image mới build**:
+Run read-only checks **inside the newly built EE image**:
 
 ```bash
 podman run --rm --entrypoint /bin/sh \
@@ -408,7 +408,7 @@ podman run --rm --entrypoint /bin/sh \
   -c 'ansible --version && ansible-galaxy collection list'
 ```
 
-Kiểm tra Python dependencies trong cùng image:
+Verify Python dependencies inside the same image:
 
 ```bash
 podman run --rm --entrypoint /bin/sh \
@@ -416,7 +416,7 @@ podman run --rm --entrypoint /bin/sh \
   -c 'python3.11 -c "import jmespath; print(jmespath.__version__)"'
 ```
 
-Kiểm tra OS tools:
+Verify OS tools:
 
 ```bash
 podman run --rm --entrypoint /bin/sh \
@@ -424,7 +424,7 @@ podman run --rm --entrypoint /bin/sh \
   -c 'command -v ssh && command -v git'
 ```
 
-Kiểm tra runner:
+Verify runner:
 
 ```bash
 podman run --rm --entrypoint /bin/sh \
@@ -432,13 +432,13 @@ podman run --rm --entrypoint /bin/sh \
   -c 'python3.11 -m pip show ansible-runner'
 ```
 
-Nếu câu lệnh `python3.11 -m pip` không khả dụng trong một base image cụ thể, thay bằng cách kiểm tra package bằng interpreter đã cấu hình hoặc `python3.11 -c "import ansible_runner"`. Mục tiêu là xác minh **package có trong interpreter mà runtime sử dụng**, không phụ thuộc một cách gọi `pip` cố định.
+If `python3.11 -m pip` is unavailable in a specific base image, inspect via the configured interpreter or `python3.11 -c "import ansible_runner"`. The goal is confirming the **package exists in the interpreter used at runtime**, rather than relying on one fixed `pip` invocation.
 
-**Một build chỉ được coi là đạt yêu cầu sau khi xác minh được:** `ansible-core` chạy, collections xuất hiện đúng phiên bản mong đợi, Python import hoạt động, system tool cần có tìm được, và các module/filters sử dụng trong playbook chạy được.
+**A build is only acceptable after confirming:** `ansible-core` runs, collections appear at expected versions, Python imports succeed, required system binaries are found, and playbook modules/filters execute properly.
 
-## 15. Smoke test chứng minh collection và Python package hoạt động
+## 15. Smoke test proving collections and Python packages work
 
-Để không cần kết nối máy thật, tạo `playbooks/smoke-ee.yml`:
+To test without connecting to real hosts, create `playbooks/smoke-ee.yml`:
 
 ```yaml
 ---
@@ -467,23 +467,23 @@ Nếu câu lệnh `python3.11 -m pip` không khả dụng trong một base image
 
     - name: Summarize the EE smoke test
       ansible.builtin.debug:
-        msg: "Execution Environment đã chạy filter và assertion thành công"
+        msg: "Execution Environment ran the filter and assertion successfully"
 ```
 
-Chức năng của smoke test:
+What the smoke test checks:
 
-- `community.general.json_query` xác nhận collection được load.
-- `jmespath` phải import được trong runtime cho bộ lọc hoạt động.
-- `ansible.builtin.assert` xác nhận kết quả của logic thay vì chỉ in thông điệp.
-- `localhost`/`connection: local` đảm bảo không cần inventory production, SSH credential hoặc máy đích.
+- `community.general.json_query` confirms the collection loads.
+- `jmespath` must import cleanly in the runtime for the filter to work.
+- `ansible.builtin.assert` verifies logical output rather than merely printing a message.
+- `localhost`/`connection: local` ensures no production inventory, SSH credentials, or target hosts are needed.
 
-Smoke test này **không kiểm tra** WinRM, Docker daemon, network devices, Vault, SSH tới remote host hay tương thích của role thực. Nó chỉ là **bài kiểm tra thành phần EE tối thiểu**.
+This smoke test **does not verify** WinRM, Docker daemons, network devices, Vault, SSH to remote hosts, or compatibility with real roles. It is strictly a **minimal EE component test**.
 
-## 16. Dùng EE với `ansible-navigator`
+## 16. Using the EE with `ansible-navigator`
 
-`ansible-navigator` có thể chạy playbook bên trong EE image. Cần cài navigator và một container runtime tương ứng trên **máy đang chạy navigator**.
+`ansible-navigator` runs playbooks inside an EE image. Navigator and a compatible container runtime must be installed on the **machine executing navigator**.
 
-Từ thư mục gốc project:
+From the project root:
 
 ```bash
 ansible-navigator run playbooks/smoke-ee.yml \
@@ -492,13 +492,13 @@ ansible-navigator run playbooks/smoke-ee.yml \
   --pull-policy never
 ```
 
-`--pull-policy never` giúp tránh việc navigator cố tải image từ registry ngoài khi image đã build cục bộ. Nếu dùng Docker thay Podman, chọn container engine tương ứng trong cấu hình navigator. Với một số nền tảng, image được gọi bằng tên đầy đủ hoặc `localhost/...` tùy engine và cách tag.
+`--pull-policy never` prevents navigator from attempting to pull the locally built image from an external registry. If using Docker instead of Podman, set the corresponding container engine in navigator settings. Depending on the engine and tagging, local images may be addressed by full name or `localhost/...`.
 
-**Khi thực thi với EE, `localhost` là môi trường Ansible đang chạy trong container.** Nếu playbook chạy `ansible.builtin.command: hostname` với `hosts: localhost`, bạn đang quan sát hostname trong EE container, không nhất thiết là hostname của máy build.
+**When running inside an EE, `localhost` is the Ansible environment inside the container.** If a playbook runs `ansible.builtin.command: hostname` against `hosts: localhost`, you observe the EE container's hostname, not necessarily the build host's hostname.
 
-### Chạy trên managed node thật
+### Running against real managed nodes
 
-Khi có inventory và credential hợp lệ:
+Once valid inventory and credentials exist:
 
 ```bash
 ansible-navigator run playbooks/site.yml \
@@ -508,30 +508,30 @@ ansible-navigator run playbooks/site.yml \
   --pull-policy never
 ```
 
-Lệnh minh họa ở trên chỉ chạy thành công nếu project đã có `playbooks/site.yml` và `inventories/staging/hosts.yml` hợp lệ, EE có connection dependencies và có đường kết nối/credentials đúng. **Đừng dùng inventory production** cho bài tập thử EE nếu chưa có quyền triển khai và phê duyệt.
+The illustrative command above succeeds only if `playbooks/site.yml` and `inventories/staging/hosts.yml` exist and are valid, the EE has connection dependencies, and network connectivity and credentials are properly configured. **Do not use a production inventory** for EE lab exercises without deployment authorization and approval.
 
-Các file project/inventory được mount vào container theo cấu hình navigator/runtime; khi dùng đường dẫn ngoài project, socket hoặc file credential đặc biệt, có thể cần cấu hình volume mounts. Không giả định EE tự thấy toàn bộ filesystem của host hoặc tự kế thừa SSH agent, proxy và môi trường secrets.
+Project/inventory files are mounted into the container per navigator/runtime configuration; when referencing paths outside the project, sockets, or special credential files, explicit volume mounts may be required. Never assume the EE sees the full host filesystem or inherits the SSH agent, proxy, or secret environment automatically.
 
-## 17. Đọc đúng lỗi: thiếu collection, Python hay gói hệ thống?
+## 17. Reading errors accurately: missing collection, Python, or system package?
 
-Khi playbook thất bại, nên xác định loại dependency trước:
+When a playbook fails, identify the dependency category first:
 
-| Dấu hiệu | Nguyên nhân thường gặp | Vị trí sửa |
+| Symptom | Common cause | Where to fix |
 | --- | --- | --- |
-| `couldn't resolve module/action 'community.general....'` | Chưa cài đúng collection, collection path sai, version không phù hợp | `requirements.yml` và build EE |
-| `No module named 'jmespath'` | Thiếu Python dependency hoặc cài sai interpreter | `requirements.txt`, `python_interpreter` |
-| `No module named 'winrm'` | Thiếu `pywinrm` trong môi trường client | `requirements.txt` và Python environment |
-| `ssh: command not found` | Thiếu executable SSH client ở EE | `bindep.txt`/system package |
-| `Package openssh-clients not found` | Base image/repository không có gói hoặc package name sai | Base image, repo, `bindep.txt` |
-| Builder báo không thể cài dependencies | Version ràng buộc xung đột, repo bị chặn hoặc thiếu tool build | Các requirements và cấu hình build |
-| Image build xong nhưng Ansible dùng version khác | Chạy nhầm image/tag, cache hoặc interpreter khác | Kiểm tra image digest, `ansible --version` trong EE |
-| Filter chạy được nhưng remote Linux module lỗi thiếu Python | Máy đích thiếu interpreter/library | Chuẩn bị **managed node**, không chỉ EE |
-| Job không kết nối SSH/WinRM/cloud | Network, credential, proxy, CA hoặc plugin | Runtime, secrets, inventory và managed endpoint |
-| Chạy local thành công, CI lỗi | Image không cùng digest, runtime permissions/volumes khác | Khóa image và cấu hình runner |
+| `couldn't resolve module/action 'community.general....'` | Missing collection, wrong collection path, incompatible version | `requirements.yml` and EE build |
+| `No module named 'jmespath'` | Missing Python dependency or installed into wrong interpreter | `requirements.txt`, `python_interpreter` |
+| `No module named 'winrm'` | Missing `pywinrm` in client environment | `requirements.txt` and Python environment |
+| `ssh: command not found` | Missing SSH client executable in EE | `bindep.txt`/system package |
+| `Package openssh-clients not found` | Package absent from base image/repo or wrong package name | Base image, repo, `bindep.txt` |
+| Builder fails to resolve dependencies | Conflicting version constraints, blocked repo, or missing build tools | Requirements files and build configuration |
+| Image built, yet Ansible runs wrong version | Wrong image/tag, cache, or different interpreter | Inspect image digest and `ansible --version` inside the EE |
+| Filter works, yet remote Linux module fails missing Python | Target machine lacks interpreter/libraries | Prepare the **managed node**, not just the EE |
+| Job cannot connect via SSH/WinRM/cloud | Network, credentials, proxy, CA, or plugin issue | Runtime, secrets, inventory, and managed endpoint |
+| Works locally, fails in CI | Different image digest, runtime permissions/volumes | Pin image and standardize runner configuration |
 
-### Ví dụ chẩn đoán đúng hướng
+### Example of diagnosing in the right direction
 
-Một task dùng:
+A task uses:
 
 ```yaml
 - name: Read an API with a controller-side Python library
@@ -539,170 +539,170 @@ Một task dùng:
     msg: "{{ data | community.general.json_query('[].name') }}"
 ```
 
-Nếu lỗi thiếu `jmespath` xảy ra khi task/filter thực thi trong EE, cần sửa Python dependencies của **EE**, build lại image rồi thử lại. Cài `jmespath` trên remote Linux host hoặc trên laptop ngoài container **không chữa được** lỗi interpreter trong EE.
+If a missing `jmespath` error occurs when this task/filter evaluates inside the EE, fix the **EE's** Python dependencies, rebuild the image, and retest. Installing `jmespath` on the remote Linux host or outside the container on a laptop **will not fix** the interpreter inside the EE.
 
-Ngược lại, task remote dùng module `ansible.builtin.apt` hoặc một module Python cần interpreter trên managed host thì không đủ nếu chỉ cài thêm Python vào EE. Phải chuẩn bị đúng target OS và interpreter phía managed node.
+Conversely, a remote task using `ansible.builtin.apt` or a Python module needing an interpreter on the managed host is not fixed by adding Python packages to the EE. You must prepare the target OS and interpreter on the managed node.
 
-## 18. Quản lý tính tái lập và phiên bản
+## 18. Managing reproducibility and versioning
 
-Để một EE có thể được dùng nhất quán trên laptop, CI và automation controller, cần có thêm kiểm soát ngoài việc lưu file `execution-environment.yml`.
+To use an EE consistently across laptops, CI, and automation controllers, controls beyond saving `execution-environment.yml` are needed:
 
-1. **Base image:** tránh dùng tag di động `latest` ở production; ưu tiên registry và image digest đã duyệt.
-2. **`ansible-core` và `ansible-runner`:** chốt version tương thích với Python, collections và nền tảng điều khiển.
-3. **Collections:** pin từng version và theo dõi phụ thuộc transitive; kiểm tra release notes khi nâng cấp.
-4. **Python packages:** pin version; với yêu cầu tái lập cao, dùng lockfiles, hashes và artifact registry được phê duyệt khi công cụ hỗ trợ.
-5. **System packages:** dùng base image/repository được kiểm soát; package tên giống nhau vẫn có thể đổi bản giữa các lần build nếu repo thay đổi.
-6. **Image artifact:** publish image theo tag phiên bản rõ ràng và ghi **digest** trong release/deployment record.
-7. **Chính sách tương thích:** thử playbook/role/collection với image mới trước khi thay image production.
+1. **Base image:** avoid moving `latest` tags in production; prefer approved registries and image digests.
+2. **`ansible-core` and `ansible-runner`:** pin versions compatible with Python, collections, and orchestration platforms.
+3. **Collections:** pin versions and track transitive dependencies; read release notes on upgrades.
+4. **Python packages:** pin versions; for strict reproducibility, use lockfiles, hashes, and approved artifact registries where tooling supports them.
+5. **System packages:** use controlled base images/repositories; identical package names can resolve to different versions across builds if upstream repos change.
+6. **Image artifacts:** publish images with clear version tags and record the **digest** in release/deployment records.
+7. **Compatibility policy:** test playbooks/roles/collections against new images before replacing production images.
 
-**Pin version không tự bảo đảm image bất biến tuyệt đối.** Nếu base tag, package repository, image registry hoặc transitive dependencies thay đổi, hai lần build từ cùng một định nghĩa có thể cho ra kết quả khác. Cần kiểm soát build inputs, nguồn phân phối và digest image phát hành.
+**Version pinning alone does not guarantee byte-for-byte identical images.** If base tags, package repositories, image registries, or transitive dependencies change, two builds from the same definition can differ. Control build inputs, distribution sources, and published image digests.
 
-Ví dụ hai nhãn với mục đích khác nhau:
+Example of two references with different purposes:
 
 ```text
 registry.example.test/automation/ansible-ee:1.4.0
-registry.example.test/automation/ansible-ee@sha256:<digest-thuc>
+registry.example.test/automation/ansible-ee@sha256:<actual-digest>
 ```
 
-`<digest-thuc>` ở đây là placeholder; khi triển khai, lấy digest thật từ registry sau khi push. Tag hữu ích cho người vận hành, còn digest hỗ trợ xác định chính xác image.
+`<actual-digest>` is a placeholder; in deployment, obtain the real digest from the registry after pushing. Tags help human readability, while digests identify the exact image.
 
-## 19. Security: EE không phải kho chứa bí mật
+## 19. Security: an EE is not a secret store
 
-Một EE có thể bị phân phối rộng đến developer, runner và registry. Do đó:
+An EE may be distributed broadly to developers, runners, and registries. Therefore:
 
-- **Không bake secrets vào image.** Tránh đưa Vault password, SSH private keys, API tokens, cloud credentials hoặc registry passwords vào `COPY`, `RUN`, `ENV` và bất kỳ layer nào.
-- **Không dùng secrets như build arguments thông thường** nếu chúng có thể xuất hiện trong lịch sử image/cache/log. Sử dụng secret mounts hoặc cơ chế của nền tảng build được phê duyệt.
-- **Không nhúng inventory production nhạy cảm** chỉ vì image cần modules; tách runtime data/project khỏi image dependency.
-- **Giảm surface area:** không cài compiler, debug tools và SDK không cần thiết trong final image; chọn base image bảo trì tốt.
-- **Quét lỗ hổng và kiểm tra nguồn:** định kỳ scan image, kiểm tra thư viện Python/system/collections và provenance/signature theo hệ thống đang dùng.
-- **Quản lý user và quyền runtime:** tránh chạy container privileged, mount toàn bộ host filesystem hoặc gắn Docker socket không cần thiết. Mức quyền của EE trên runtime có thể tác động đến máy điều khiển.
-- **Vault và credentials:** cấp lúc chạy job từ secret manager/Ansible Vault password client hoặc cơ chế credential của nền tảng. Kiểm soát `no_log: true` và artifact logs.
+- **Never bake secrets into the image.** Keep Vault passwords, SSH private keys, API tokens, cloud credentials, and registry passwords out of `COPY`, `RUN`, `ENV`, and all layers.
+- **Do not pass secrets as regular build arguments** if they can appear in image history, cache, or logs. Use approved build-platform secret mounts or injection mechanisms.
+- **Do not embed sensitive production inventories** simply because the image needs modules; separate runtime project data from dependency images.
+- **Minimize surface area:** omit compilers, debug tools, and unused SDKs from the final image; choose well-maintained base images.
+- **Scan vulnerabilities and verify provenance:** regularly scan images, audit Python/system/collection libraries, and check signatures/provenance per policy.
+- **Control runtime user and privileges:** avoid privileged containers, mounting the entire host filesystem, or binding the Docker socket unnecessarily. An EE's runtime privileges can affect the control host.
+- **Vault and credentials:** inject at job runtime from a secret manager, Ansible Vault password client, or platform credential system. Enforce `no_log: true` and restrict artifact logs.
 
-Image EE không tự làm các playbook “an toàn” hay “không thể gây thay đổi ngoài ý muốn”. Một playbook có `hosts: all`, tài khoản đặc quyền cao hoặc task dùng `delegate_to` vẫn cần review tác động, giới hạn inventory và quy trình phê duyệt riêng.
+An EE image does not make playbooks "safe" or "read-only". A playbook with `hosts: all`, high-privilege accounts, or `delegate_to` tasks still requires impact review, inventory scoping, and separate approval gates.
 
-## 20. Quy trình Git/PR và CI cho EE
+## 20. Git/PR and CI workflow for EEs
 
-Một thay đổi yêu cầu cài collection mới hoặc nâng `ansible-core` nên đi qua review như thay đổi mã nguồn:
+A change adding a collection or upgrading `ansible-core` should go through code review:
 
 ```mermaid
 flowchart LR
-    A["PR sửa định nghĩa EE<br/>và requirements"] --> B["Lint / kiểm tra cấu trúc"]
+    A["PR modifying EE definition<br/>and requirements"] --> B["Lint / structure checks"]
     B --> C["ansible-builder build"]
-    C --> D["Kiểm tra versions<br/>và smoke test"]
-    D --> E["Test role/playbook<br/>trong staging"]
-    E --> F["Scan / review / phê duyệt"]
-    F --> G["Push image<br/>ghi nhận digest"]
-    G --> H["Triển khai image EE<br/>có kiểm soát"]
+    C --> D["Verify versions<br/>and smoke test"]
+    D --> E["Test roles/playbooks<br/>in staging"]
+    E --> F["Scan / review / approve"]
+    F --> G["Push image<br/>record digest"]
+    G --> H["Controlled EE image<br/>rollout"]
 ```
 
-### Trong pull request cần xem gì?
+### What should pull-request reviewers check?
 
-| Nội dung thay đổi | Câu hỏi reviewer cần hỏi |
+| Changed item | Questions reviewers should ask |
 | --- | --- |
-| Base image hoặc Python | Có đổi hệ điều hành, Python runtime và requirements của Builder không? |
-| `ansible-core` | Collections hiện có còn tương thích không? Có deprecations quan trọng không? |
-| Collection mới/nâng version | Module/action/connection plugins trong playbooks còn hoạt động không? |
-| Python dependency | Gói này cần trên EE hay trên managed node? Có version conflicts hoặc lỗ hổng không? |
-| System package | Cần tại runtime hay chỉ lúc build? Base image có repository tương ứng không? |
-| Build steps | Có chứa secret, thêm repo không tin cậy, chạy lệnh mạng tùy ý không? |
-| Job runtime | Đang sử dụng image digest nào? SSH/Vault/registry credentials được mount/cấp ra sao? |
-| Test | Có build thành công, smoke test, test role và kiểm tra trên staging phù hợp không? |
-| Rollback | Có thể quay lại EE image trước và version playbook/collection tương ứng không? |
+| Base image or Python | Does it alter the OS, Python runtime, or Builder requirements? |
+| `ansible-core` | Are existing collections still compatible? Any breaking deprecations? |
+| New/upgraded collection | Do playbook modules/actions/connection plugins still work? |
+| Python dependency | Is this package needed in the EE or on managed nodes? Any version conflicts or vulnerabilities? |
+| System package | Needed at runtime or build-time only? Does the base image repository provide it? |
+| Build steps | Any secrets, untrusted repos, or arbitrary network commands? |
+| Job runtime | Which image digest is used? How are SSH/Vault/registry credentials mounted or injected? |
+| Testing | Did build, smoke test, role tests, and staging verification pass appropriately? |
+| Rollback | Can we revert to the prior EE image and matching playbook/collection versions? |
 
-Một pipeline lý tưởng gồm lint/check YAML, build trong runner có quyền phù hợp, xác minh dependencies trong final image, chạy smoke test, chạy thử role/playbook trên inventory sandbox, scan image, sau đó mới publish vào registry dùng cho production. **Không bật production credentials trong job xử lý PR không đáng tin**.
+An ideal pipeline runs YAML linting, builds on a properly scoped runner, verifies dependencies inside the final image, runs smoke tests, tests roles/playbooks against a sandbox inventory, scans the image, and only then publishes to a production registry. **Never enable production credentials in jobs processing untrusted PRs.**
 
-Ví dụ mã nguồn EE nằm trong Git, nhưng output `context/` và layer cache không nhất thiết phải commit. Git quản lý **công thức build**; registry quản lý **artifact image**. Lưu metadata commit SHA, tag, digest và kết quả kiểm tra để truy vết sự cố.
+EE source definitions belong in Git, whereas `context/` output and layer caches do not need to be committed. Git manages the **build recipe**; the registry manages the **image artifact**. Store commit SHAs, tags, digests, and test results for incident traceability.
 
-## 21. Bài thực hành có kiểm soát
+## 21. Guided hands-on exercise
 
-Giả sử bạn có một máy Linux được phép dùng Podman và môi trường Python phù hợp với Ansible Builder. Nhiệm vụ là tạo EE để chạy filter `community.general.json_query` mà không phải cài `jmespath` vào Python của host sau mỗi lượt chạy.
+Assume you have a Linux machine with Podman permissions and a Python environment compatible with Ansible Builder. Your task is to build an EE capable of running the `community.general.json_query` filter without installing `jmespath` into the host's Python.
 
-### Nhiệm vụ
+### Tasks
 
-1. Tạo `ansible-ee-lab/` với bốn file định nghĩa theo các mục 6–10 và smoke playbook ở mục 15.
-2. Kiểm tra Python/Builder/Podman version trên build host; xác định base image có package `python3.11` và công cụ RPM package manager phù hợp.
-3. Chạy `ansible-builder create` để sinh và đọc build context.
-4. Chạy `ansible-builder build` để tạo image với tag `localhost/ansible-ee-lab:0.1`.
-5. Vào image bằng `podman run --rm --entrypoint /bin/sh` và xác minh `ansible --version`, collection list, import `jmespath`, `command -v ssh`.
-6. Chạy smoke test qua `ansible-navigator`; xác nhận task `assert` thành công.
-7. Thử bỏ `jmespath` khỏi file requirements rồi **build một image tag khác**, xem smoke test còn pass không; sau đó phục hồi dependency.
-8. Viết PR giả định nâng collection, nêu rõ rủi ro phiên bản, thay đổi Python/system dependencies, bằng chứng kiểm tra và rollback image.
+1. Create `ansible-ee-lab/` with the four definition files from Sections 6–10 and the smoke playbook from Section 15.
+2. Check Python/Builder/Podman versions on the build host; confirm the base image provides `python3.11` and a compatible RPM package manager.
+3. Run `ansible-builder create` to generate and inspect the build context.
+4. Run `ansible-builder build` to create an image tagged `localhost/ansible-ee-lab:0.1`.
+5. Enter the image with `podman run --rm --entrypoint /bin/sh` and verify `ansible --version`, collection list, `jmespath` import, and `command -v ssh`.
+6. Run the smoke test via `ansible-navigator`; confirm the `assert` task passes.
+7. Try removing `jmespath` from the requirements file, **build with a different image tag**, check whether the smoke test still passes, then restore the dependency.
+8. Draft a mock PR upgrading a collection, detailing version risks, Python/system dependency changes, verification evidence, and image rollback.
 
-**Lưu ý với bước 7:** `community.general` có thể tự khai báo dependencies ở một số phiên bản, nên Builder introspection **có thể vẫn cài `jmespath` dù bạn xóa dòng trực tiếp**. Khi đó không nên coi thử nghiệm là thất bại: hãy kiểm tra dependency metadata và giải thích rằng package đến từ collection. Muốn chứng minh một lỗi dependency thiếu, cần môi trường kiểm thử đã kiểm soát đầy đủ nguồn dependency.
+**Note on Step 7:** `community.general` may declare its own dependencies in some versions, so Builder introspection **might still install `jmespath` even after you delete the direct line**. If that happens, do not treat the experiment as broken: inspect the collection's dependency metadata and explain that the package came from the collection. Proving a missing-dependency error requires a test environment where all dependency sources are controlled.
 
-### Tiêu chí đạt
+### Pass criteria
 
-Một bài thực hành đạt yêu cầu khi:
+A hands-on lab passes when:
 
-- Cấu trúc EE schema v3 đúng; có phân biệt các file Galaxy/Python/system.
-- Build hoàn tất bằng Podman/Docker trong môi trường có quyền phù hợp.
-- Các dependency được kiểm tra **bên trong final image**, không chỉ trên build host.
-- Smoke playbook thực thi thành công và xác minh được collection/filter hoạt động.
-- Người học phân biệt rõ dependency của EE với dependency của managed node.
-- Không đưa credential hoặc thông tin hạ tầng nhạy cảm vào image và build logs.
+- The schema v3 EE structure is valid, clearly separating Galaxy/Python/system files.
+- The build completes with Podman/Docker in an appropriately authorized environment.
+- Dependencies are verified **inside the final image**, not only on the build host.
+- The smoke playbook executes cleanly and verifies collection/filter functionality.
+- The learner clearly distinguishes EE dependencies from managed-node dependencies.
+- No credentials or sensitive infrastructure details appear in the image or build logs.
 
-## 22. Câu hỏi tự kiểm tra
+## 22. Self-check questions
 
-**Câu 1.** Cài `community.general` trong `requirements.yml` nhưng filter `json_query` báo thiếu `jmespath`. Nên kiểm tra gì đầu tiên?
+**Q1.** You added `community.general` to `requirements.yml`, but the `json_query` filter reports `jmespath` is missing. What should you check first?
 
-**Đáp án:** Python interpreter trong EE và dependency `jmespath` đã được cài vào đúng interpreter chưa; kiểm tra cả collection metadata có khai báo dependency hay không. Cài package trên laptop ngoài EE không trực tiếp giải quyết lỗi trong EE.
+**Answer:** Verify the Python interpreter inside the EE and whether `jmespath` is installed in that exact interpreter; also check whether the collection metadata declares the dependency. Installing the package on a laptop outside the EE does not directly fix errors inside the EE.
 
-**Câu 2.** Một task dùng `ansible.builtin.copy` qua SSH đến máy Linux, nhưng remote host không có Python phù hợp. Chỉ cần thêm Python vào `execution-environment.yml` có đủ không?
+**Q2.** A task uses `ansible.builtin.copy` over SSH to a Linux machine, but the remote host lacks a compatible Python. Is adding Python to `execution-environment.yml` enough?
 
-**Đáp án:** Không. Python trong EE và Python trên managed node là hai môi trường. Remote module có thể cần Python trên máy đích; phải kiểm tra và chuẩn bị managed node theo phiên bản Ansible và module.
+**Answer:** No. Python inside the EE and Python on the managed node are two separate environments. Remote modules may require Python on the target machine; inspect and prepare the managed node according to Ansible and module requirements.
 
-**Câu 3.** Lệnh `ansible-builder create` khác `ansible-builder build` thế nào?
+**Q3.** How does `ansible-builder create` differ from `ansible-builder build`?
 
-**Đáp án:** `create` sinh build context và `Containerfile`/`Dockerfile`; `build` cũng sử dụng Podman/Docker để xây dựng image.
+**Answer:** `create` generates the build context and `Containerfile`/`Dockerfile`; `build` also invokes Podman/Docker to build the image.
 
-**Câu 4.** Có nên ghi mật khẩu Ansible Vault vào `additional_build_steps` rồi xóa ở bước sau để bảo đảm image “sạch” không?
+**Q4.** Should you write an Ansible Vault password in `additional_build_steps` and delete it in a subsequent step to keep the image "clean"?
 
-**Đáp án:** Không. Secrets có thể còn trong image layer/cache/metadata/log dù file bị xóa ở một layer sau. Cần cung cấp bí mật lúc chạy từ nguồn an toàn và dùng cơ chế build secret phù hợp nếu thực sự phải xác thực lúc build.
+**Answer:** No. Secrets can persist in prior image layers, cache, metadata, or logs even if the file is deleted in a later layer. Supply secrets at runtime from a secure source and use proper build-secret mechanisms if build-time authentication is truly required.
 
-**Câu 5.** Vì sao pin version trong `requirements.txt` vẫn chưa bảo đảm hai bản build hoàn toàn giống nhau?
+**Q5.** Why does pinning versions in `requirements.txt` still not guarantee two builds are byte-for-byte identical?
 
-**Đáp án:** Vì base image, OS package repositories, transitive dependencies, collection artifacts và môi trường build có thể khác nhau. Cần quản lý và kiểm chứng cả image digest, nguồn artifacts và quá trình build.
+**Answer:** Because the base image, OS package repositories, transitive dependencies, collection artifacts, and build environment can differ. You must also control and verify image digests, artifact sources, and the build process.
 
-**Câu 6.** Khi dùng `ansible-navigator run` với EE, task `delegate_to: localhost` chạy ở đâu?
+**Q6.** When running `ansible-navigator run` with an EE, where does a `delegate_to: localhost` task execute?
 
-**Đáp án:** Trong ngữ cảnh Ansible đang chạy **bên trong EE container**. Vì vậy thư viện/controller tools cần thiết cho task phải sẵn có trong EE; không tự suy rằng localhost chính là build host.
+**Answer:** Inside the Ansible context running **within the EE container**. Therefore, libraries and controller tools needed by that task must exist inside the EE; do not assume localhost refers to the build host.
 
-## 23. Checklist trước khi phát hành một EE
+## 23. Checklist before releasing an EE
 
-- [ ] Đã xác định **mục tiêu automation** và controller-side dependencies thực sự cần.
-- [ ] `execution-environment.yml` dùng schema Builder đúng phiên bản.
-- [ ] Base image là loại được Builder hỗ trợ và đã được kiểm chứng.
-- [ ] Python runtime tương thích `ansible-core`, `ansible-runner` và các collections.
-- [ ] Galaxy `requirements.yml` có collections và versions được phê duyệt.
-- [ ] Pip `requirements.txt` có Python libraries cho các module/plugins cần dùng.
-- [ ] `bindep.txt` có tên system packages hợp lệ cho base image.
-- [ ] Đã kiểm tra dependencies được collections khai báo và xung đột transitive.
-- [ ] Build host có Builder/Python/Podman hoặc Docker tương thích.
-- [ ] Build thành công và kiểm tra trực tiếp các components trong **final image**.
-- [ ] Đã chạy smoke test/role test và xác minh idempotence hoặc hậu điều kiện khi phù hợp.
-- [ ] Managed nodes vẫn được chuẩn bị interpreter, kết nối và quyền riêng.
-- [ ] Không chứa mật khẩu, SSH key, token và thông tin bí mật trong image/layers/log.
-- [ ] Đã scan và kiểm soát provenance, tag, digest, registry và quyền pull image.
-- [ ] Đã review Git/PR, lưu kết quả build/test và có kế hoạch rollback.
+- [ ] Identified the **automation scope** and genuinely required controller-side dependencies.
+- [ ] `execution-environment.yml` uses the correct Builder schema version.
+- [ ] Base image is Builder-supported and verified.
+- [ ] Python runtime is compatible with `ansible-core`, `ansible-runner`, and collections.
+- [ ] Galaxy `requirements.yml` specifies approved collections and versions.
+- [ ] Pip `requirements.txt` contains Python libraries for required modules/plugins.
+- [ ] `bindep.txt` contains valid system package names for the base image.
+- [ ] Audited collection-declared dependencies and checked for transitive conflicts.
+- [ ] Build host has compatible Builder/Python/Podman or Docker.
+- [ ] Build succeeded and components were verified directly inside the **final image**.
+- [ ] Ran smoke tests / role tests and verified idempotency or postconditions as appropriate.
+- [ ] Managed nodes still have their own interpreters, connectivity, and permissions prepared.
+- [ ] No passwords, SSH keys, tokens, or secrets in the image, layers, or logs.
+- [ ] Scanned and verified provenance, tags, digests, registry, and image pull permissions.
+- [ ] Reviewed Git/PR, archived build/test evidence, and prepared a rollback plan.
 
-## Ghi nhớ
+## Key takeaways
 
-- **EE là container image làm môi trường Ansible controller/runtime**, không phải image hệ điều hành của các managed nodes.
-- **Bốn lớp quan trọng:** `ansible-core`, collections, Python libraries và system packages; `ansible-runner` thường là thành phần runtime bổ sung.
-- **Builder schema v3** dùng `execution-environment.yml` với `dependencies.ansible_core`, `galaxy`, `python`, `system` và `images.base_image`.
-- **Galaxy ≠ pip ≠ system package manager**: dùng đúng file và công cụ cho đúng loại dependency.
-- **Build → kiểm tra trong image → chạy smoke test → thử staging → publish có kiểm soát** là một chuỗi đáng tin cậy hơn chỉ chạy `ansible-builder build`.
-- **Pin version và quản lý digest** giúp tái lập, nhưng phải kiểm soát cả base image, dependencies transitive và nguồn artifacts.
-- **Không đưa secrets vào EE**; bảo vệ runtime credentials và phân biệt rõ controller với managed node.
+- **An EE is a container image serving as the Ansible controller/runtime**, not an OS image for managed nodes.
+- **Four core layers:** `ansible-core`, collections, Python libraries, and system packages; `ansible-runner` is a common runtime addition.
+- **Builder schema v3** uses `execution-environment.yml` with `dependencies.ansible_core`, `galaxy`, `python`, `system`, and `images.base_image`.
+- **Galaxy ≠ pip ≠ system package manager**: use the right file and tool for each dependency type.
+- **Build → inspect inside image → smoke test → staging test → controlled publish** is far more reliable than just running `ansible-builder build`.
+- **Version pinning and digest management** aid reproducibility, alongside controlling base images, transitive dependencies, and artifact sources.
+- **Keep secrets out of EEs**; protect runtime credentials and clearly separate the controller from managed nodes.
 
-### Tài liệu tham khảo
+### References
 
-- [Ansible Community — Getting started with Execution Environments](https://docs.ansible.com/projects/ansible/latest/getting_started_ee/): tổng quan EE và vai trò của image.
-- [Ansible Community — Building your first EE](https://docs.ansible.com/projects/ansible/latest/getting_started_ee/build_execution_environment.html): file định nghĩa, build và kiểm tra image.
-- [Ansible Community — Running your EE](https://docs.ansible.com/projects/ansible/latest/getting_started_ee/run_execution_environment.html): chạy playbook trong EE qua `ansible-navigator`.
-- [Ansible Builder — Execution environment definition](https://docs.ansible.com/projects/builder/en/latest/definition/): schema v3 và cách khai báo dependencies/images.
+- [Ansible Community — Getting started with Execution Environments](https://docs.ansible.com/projects/ansible/latest/getting_started_ee/): overview of EEs and the role of the image.
+- [Ansible Community — Building your first EE](https://docs.ansible.com/projects/ansible/latest/getting_started_ee/build_execution_environment.html): definition files, building, and inspecting images.
+- [Ansible Community — Running your EE](https://docs.ansible.com/projects/ansible/latest/getting_started_ee/run_execution_environment.html): running playbooks in an EE via `ansible-navigator`.
+- [Ansible Builder — Execution environment definition](https://docs.ansible.com/projects/builder/en/latest/definition/): schema v3 and declaring dependencies/images.
 - [Ansible Builder — CLI Usage](https://docs.ansible.com/projects/builder/en/latest/usage/): `create`, `build`, `--tag`, `--container-runtime`.
-- [Ansible Builder — Installation](https://docs.ansible.com/projects/builder/en/latest/installation/): yêu cầu build host và base image.
-- [Ansible Builder — Collection-level dependencies](https://docs.ansible.com/projects/builder/en/latest/collection_metadata/): introspection của Python/system dependencies từ collections.
-- [Ansible Navigator — Configuration](https://docs.ansible.com/projects/navigator/settings/): lựa chọn EE image, container runtime và volume mounts.
-- [Ansible — Using collections](https://docs.ansible.com/projects/ansible/latest/collections_guide/collections_using.html): collection FQCN, version và sử dụng modules/plugins.
+- [Ansible Builder — Installation](https://docs.ansible.com/projects/builder/en/latest/installation/): build host and base image requirements.
+- [Ansible Builder — Collection-level dependencies](https://docs.ansible.com/projects/builder/en/latest/collection_metadata/): introspection of Python/system dependencies from collections.
+- [Ansible Navigator — Configuration](https://docs.ansible.com/projects/navigator/settings/): selecting EE images, container runtimes, and volume mounts.
+- [Ansible — Using collections](https://docs.ansible.com/projects/ansible/latest/collections_guide/collections_using.html): collection FQCNs, versions, and module/plugin usage.

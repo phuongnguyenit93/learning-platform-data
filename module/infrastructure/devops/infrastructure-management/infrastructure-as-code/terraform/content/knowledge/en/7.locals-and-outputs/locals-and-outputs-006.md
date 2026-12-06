@@ -1,35 +1,35 @@
-# Truyền output của module này làm input cho module khác
+# Passing outputs from one module as inputs to another module
 
-## Mục tiêu
+## Objectives
 
-Trong một cấu hình Terraform có nhiều module, module này thường tạo ra tài nguyên hoặc tính toán giá trị mà module khác cần sử dụng. Ví dụ, module mạng tạo VPC và subnet; module ứng dụng cần ID của VPC và danh sách subnet để triển khai máy chủ. Terraform cho phép module gọi đọc output của module được gọi khác rồi truyền giá trị đó vào input variable của module tiếp theo.
+In a Terraform configuration with multiple modules, one module often creates resources or computes values that another module needs to use. For example, a network module creates a VPC and subnets; an application module needs the VPC ID and subnet list to deploy servers. Terraform allows a calling module to read the output of one called module and pass that value into an input variable of the next module.
 
-Bài học thuộc module `DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM`. Module hướng dẫn thực hành quản lý hạ tầng bằng Terraform và HCL, từ provider, resource, module đến quy trình `plan`/`apply` và đồ thị phụ thuộc; đồng thời giúp bạn bảo vệ state, sử dụng backend và khóa, phát hiện drift, kiểm thử thay đổi và tích hợp CI/CD để triển khai hạ tầng có kiểm soát. Bài này tập trung vào giao diện output/input giữa các module, cách Terraform suy ra phụ thuộc từ tham chiếu và cách kiểm tra dữ liệu được truyền qua ranh giới module.
+This lesson belongs to the `DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM` module. The module guides hands-on infrastructure management with Terraform and HCL, from providers, resources, and modules to the `plan`/`apply` workflow and dependency graph; it also helps you protect state, use backends and locking, detect drift, test changes, and integrate CI/CD for controlled infrastructure deployment. This lesson focuses on the output/input interface between modules, how Terraform infers dependencies from references, and how to verify data passed across module boundaries.
 
-Sau khi hoàn thành, bạn có thể:
+After completing this lesson, you can:
 
-- Giải thích vai trò của output trong module con và input variable trong module gọi.
-- Truyền output qua tham chiếu `module.<tên_module>.<tên_output>`.
-- Tổ chức các module theo luồng dữ liệu, ví dụ module mạng cung cấp thông tin cho module ứng dụng.
-- Hiểu cách tham chiếu output tạo dependency trong đồ thị Terraform.
-- Chọn output riêng lẻ hoặc output dạng object phù hợp với giao diện module.
-- Truyền giá trị nhạy cảm qua module và bảo vệ state, plan cùng output.
-- Kiểm tra kết quả bằng `terraform plan`, `apply` và `terraform output`.
+- Explain the role of outputs in a child module and input variables in a calling module.
+- Pass outputs using the `module.<module_name>.<output_name>` reference.
+- Organize modules by data flow, such as a network module providing information to an application module.
+- Understand how output references create dependencies in the Terraform graph.
+- Choose individual outputs or object outputs suitable for a module's interface.
+- Pass sensitive values across modules and protect state, plans, and outputs.
+- Verify results using `terraform plan`, `apply`, and `terraform output`.
 
-## Output và input kết nối các module như thế nào?
+## How do outputs and inputs connect modules?
 
-Một module Terraform là một tập hợp tệp `.tf` trong cùng một thư mục. Module đang chạy ở thư mục làm việc hiện tại được gọi là root module. Khi root module khai báo một khối `module`, nó gọi một child module từ source đã chỉ định.
+A Terraform module is a collection of `.tf` files in the same directory. The module running in the current working directory is called the root module. When the root module declares a `module` block, it calls a child module from the specified source.
 
-Hai phía của giao diện module có vai trò khác nhau:
+The two sides of a module interface serve different roles:
 
-| Thành phần | Nơi khai báo | Vai trò |
+| Component | Where declared | Role |
 |---|---|---|
-| Input variable | Module nhận dữ liệu | Xác định giá trị module cần được truyền vào và kiểu dữ liệu mong đợi |
-| Output value | Module cung cấp dữ liệu | Công bố giá trị mà module gọi có thể sử dụng |
-| Module call | Module gọi | Chọn source và gán giá trị cho input của module con |
-| Module reference | Biểu thức trong module gọi | Đọc output từ một module call khác |
+| Input variable | Receiving module | Defines values the module expects to be passed in and their expected types |
+| Output value | Providing module | Exposes values that the calling module can consume |
+| Module call | Calling module | Selects the source and assigns values to child module inputs |
+| Module reference | Expression in calling module | Reads an output from another module call |
 
-Giả sử module `network` tạo VPC và subnet. Module `application` cần các ID đó. Luồng dữ liệu có dạng:
+Suppose the `network` module creates a VPC and subnets, and the `application` module needs those IDs. The data flow looks like this:
 
 ~~~mermaid
 flowchart LR
@@ -40,17 +40,17 @@ flowchart LR
     APP --> O[Root output instance_ids]
 ~~~
 
-Trong cấu hình root, tham chiếu output của module có dạng:
+In the root configuration, referencing a module output has the form:
 
 ~~~text
 module.<module_call_name>.<output_name>
 ~~~
 
-Ví dụ, `module.network.vpc_id` đọc output có tên `vpc_id` từ module call tên `network`. Tên module call là tên đứng sau từ khóa `module` trong root configuration; nó không nhất thiết giống tên thư mục chứa module.
+For example, `module.network.vpc_id` reads the output named `vpc_id` from the module call named `network`. The module call name is the label following the `module` keyword in the root configuration; it does not have to match the directory name containing the module.
 
-## Cấu trúc thư mục ví dụ
+## Example directory structure
 
-Ví dụ thực hành sử dụng AWS provider với hai child module. Root module gọi `network` trước về mặt luồng dữ liệu, sau đó truyền VPC ID và subnet IDs cho `application`:
+The hands-on example uses the AWS provider with two child modules. The root module calls `network` first in terms of data flow, then passes the VPC ID and subnet IDs to `application`:
 
 ~~~text
 terraform-project/
@@ -68,25 +68,25 @@ terraform-project/
         └── outputs.tf
 ~~~
 
-Mỗi thư mục module có giao diện riêng. `modules/network` công bố các thông tin mạng mà module khác cần; `modules/application` khai báo input tương ứng và sử dụng chúng để tạo tài nguyên ứng dụng. Các file trong cùng một thư mục tạo thành một module, vì vậy việc chia nội dung thành `main.tf`, `variables.tf` và `outputs.tf` chỉ là quy ước tổ chức để dễ đọc.
+Each module directory has its own interface. `modules/network` exposes the network information needed by other modules; `modules/application` declares corresponding inputs and uses them to create application resources. Files in the same directory form a single module, so splitting content into `main.tf`, `variables.tf`, and `outputs.tf` is purely an organizational convention for readability.
 
-## Khai báo module mạng và output
+## Declaring the network module and its outputs
 
-Trong `modules/network/variables.tf`, khai báo các giá trị đầu vào:
+In `modules/network/variables.tf`, declare the input values:
 
 ~~~hcl
 variable "vpc_cidr" {
-  description = "Dải CIDR của VPC."
+  description = "CIDR range of the VPC."
   type        = string
 }
 
 variable "private_subnet_cidrs" {
-  description = "Danh sách CIDR cho các private subnet."
+  description = "List of CIDRs for private subnets."
   type        = list(string)
 }
 ~~~
 
-Trong `modules/network/main.tf`, tạo VPC và subnet:
+In `modules/network/main.tf`, create the VPC and subnets:
 
 ~~~hcl
 terraform {
@@ -124,56 +124,56 @@ data "aws_availability_zones" "available" {
 }
 ~~~
 
-Để ví dụ hoạt động trong tài khoản AWS thực tế, cần có provider AWS được cấu hình ở root module, quyền tạo VPC/subnet và đủ availability zone. Phần chọn CIDR, số subnet và vùng triển khai phải phù hợp với kiến trúc mạng của môi trường.
+For this example to work in a real AWS account, the root module needs an AWS provider configuration, permissions to create VPCs/subnets, and sufficient availability zones. CIDR selection, subnet count, and deployment zones must fit the environment's network architecture.
 
-Trong `modules/network/outputs.tf`, công bố các giá trị cần dùng ở module khác:
+In `modules/network/outputs.tf`, expose the values needed by other modules:
 
 ~~~hcl
 output "vpc_id" {
-  description = "ID của VPC được module mạng tạo."
+  description = "ID of the VPC created by the network module."
   value       = aws_vpc.this.id
 }
 
 output "private_subnet_ids" {
-  description = "ID của các private subnet."
+  description = "IDs of the private subnets."
   value       = aws_subnet.private[*].id
 }
 ~~~
 
-Output `vpc_id` trả về ID của một VPC. Output `private_subnet_ids` sử dụng splat expression để lấy ID từ tất cả instance subnet được tạo bằng `count`. Đây là ví dụ kết hợp giữa resource collection và output module.
+The `vpc_id` output returns the ID of a single VPC. The `private_subnet_ids` output uses a splat expression to collect IDs from all subnet instances created with `count`. This illustrates combining resource collections with module outputs.
 
-Output có thể công bố giá trị trực tiếp từ resource, local value, data source hoặc biểu thức Terraform. Chỉ nên công bố dữ liệu mà module gọi thực sự cần. Giao diện nhỏ và rõ ràng giúp module dễ tái sử dụng, giảm phụ thuộc vào cấu trúc nội bộ.
+Outputs can expose values directly from resources, local values, data sources, or Terraform expressions. Only expose data that calling modules genuinely need. A small, clear interface makes modules easier to reuse and reduces coupling to internal structure.
 
-## Khai báo input trong module ứng dụng
+## Declaring inputs in the application module
 
-Module ứng dụng cần nhận VPC ID và danh sách subnet ID. Trong `modules/application/variables.tf`:
+The application module needs to receive a VPC ID and a list of subnet IDs. In `modules/application/variables.tf`:
 
 ~~~hcl
 variable "vpc_id" {
-  description = "ID VPC nơi ứng dụng được triển khai."
+  description = "VPC ID where the application is deployed."
   type        = string
 }
 
 variable "private_subnet_ids" {
-  description = "Các subnet riêng dùng để triển khai instance."
+  description = "Private subnets used to deploy instances."
   type        = list(string)
 }
 
 variable "ami_id" {
-  description = "AMI ID dùng cho EC2 instance."
+  description = "AMI ID used for EC2 instances."
   type        = string
 }
 
 variable "instance_type" {
-  description = "Loại EC2 instance."
+  description = "EC2 instance type."
   type        = string
   default     = "t3.micro"
 }
 ~~~
 
-Input variable xác định hợp đồng dữ liệu mà module cần. `vpc_id` là một string; `private_subnet_ids` là danh sách string; `ami_id` và `instance_type` cũng là string. Khi module nhận dữ liệu không đúng kiểu hoặc thiếu input bắt buộc, Terraform báo lỗi trong quá trình kiểm tra hoặc lập kế hoạch.
+Input variables define the data contract the module requires. `vpc_id` is a string; `private_subnet_ids` is a list of strings; `ami_id` and `instance_type` are also strings. When a module receives data of the wrong type or is missing required inputs, Terraform reports an error during validation or planning.
 
-Trong `modules/application/main.tf`, sử dụng các input để tạo security group và EC2 instance:
+In `modules/application/main.tf`, use the inputs to create a security group and EC2 instances:
 
 ~~~hcl
 terraform {
@@ -211,52 +211,52 @@ resource "aws_instance" "app" {
 }
 ~~~
 
-Đây là cấu hình minh họa cho phần kết nối module, không phải một thiết kế security group hoàn chỉnh cho production. Hãy bổ sung ingress rule đúng nhu cầu, kiểm soát egress, kiểm tra AMI theo region và áp dụng chính sách bảo mật của tổ chức trước khi triển khai thật.
+This configuration illustrates module wiring, not a complete production security group design. Add appropriate ingress rules, restrict egress, verify the AMI for your region, and apply organizational security policies before deploying to production.
 
-Trong `modules/application/outputs.tf`, công bố ID instance và security group:
+In `modules/application/outputs.tf`, expose the instance IDs and security group ID:
 
 ~~~hcl
 output "instance_ids" {
-  description = "ID của các EC2 instance ứng dụng."
+  description = "IDs of the application EC2 instances."
   value       = aws_instance.app[*].id
 }
 
 output "security_group_id" {
-  description = "ID security group của ứng dụng."
+  description = "Security group ID of the application."
   value       = aws_security_group.app.id
 }
 ~~~
 
-## Kết nối hai module tại root module
+## Connecting both modules in the root module
 
-Root module là nơi ghép các module con thành một cấu hình hoàn chỉnh. Trong `variables.tf` của root module, khai báo các giá trị đầu vào cho môi trường:
+The root module is where child modules are composed into a complete configuration. In the root module's `variables.tf`, declare environment inputs:
 
 ~~~hcl
 variable "aws_region" {
-  description = "AWS region triển khai."
+  description = "Deployment AWS region."
   type        = string
   default     = "ap-southeast-1"
 }
 
 variable "vpc_cidr" {
-  description = "CIDR của VPC."
+  description = "CIDR of the VPC."
   type        = string
   default     = "10.20.0.0/16"
 }
 
 variable "private_subnet_cidrs" {
-  description = "CIDR của private subnet."
+  description = "CIDRs of the private subnets."
   type        = list(string)
   default     = ["10.20.1.0/24", "10.20.2.0/24"]
 }
 
 variable "ami_id" {
-  description = "AMI ID phù hợp với AWS region đã chọn."
+  description = "AMI ID matching the selected AWS region."
   type        = string
 }
 ~~~
 
-Trong `main.tf` của root module, khai báo provider và hai module call:
+In the root module's `main.tf`, declare the provider and both module calls:
 
 ~~~hcl
 terraform {
@@ -291,47 +291,47 @@ module "application" {
 }
 ~~~
 
-Hai dòng `module.network.vpc_id` và `module.network.private_subnet_ids` là phần kết nối quan trọng. Terraform lấy output của module call `network` rồi truyền vào input cùng tên của module call `application`. Không cần sao chép giá trị ID bằng tay hoặc tra cứu state để chuyển dữ liệu giữa các module.
+The two lines `module.network.vpc_id` and `module.network.private_subnet_ids` perform the key wiring. Terraform takes outputs from the `network` module call and passes them into the corresponding inputs of the `application` module call. There is no need to copy IDs manually or query state to transfer data between modules.
 
-Root module và child module sử dụng cùng provider mặc định nếu provider được kế thừa theo cấu hình. Với cấu hình nhiều region hoặc nhiều tài khoản, bạn có thể cần khai báo provider alias ở root rồi truyền provider configuration tường minh qua thuộc tính `providers` trong module call. Việc truyền output/input không thay thế cấu hình provider; provider vẫn chịu trách nhiệm kết nối tới API đích.
+The root module and child modules share the same default provider when provider configuration is inherited. For multi-region or multi-account setups, you may need to declare provider aliases in the root and pass provider configurations explicitly via the `providers` attribute in the module call. Passing outputs/inputs does not replace provider configuration; the provider still handles connecting to the target API.
 
-## Terraform tự tạo dependency từ module reference
+## Terraform automatically creates dependencies from module references
 
-Khi một input của module `application` tham chiếu `module.network.vpc_id`, Terraform biết module `application` cần kết quả từ module `network`. Tham chiếu này tạo implicit dependency trong đồ thị phụ thuộc.
+When an input of the `application` module references `module.network.vpc_id`, Terraform knows that the `application` module requires results from the `network` module. This reference creates an implicit dependency in the dependency graph.
 
 ~~~mermaid
 flowchart TD
-    V[Input root: CIDR, AMI, region] --> N[Module network]
+    V[Root inputs: CIDR, AMI, region] --> N[Module network]
     N -->|vpc_id, private_subnet_ids| A[Module application]
     A --> O[Root outputs]
 ~~~
 
-Terraform sẽ lập kế hoạch và thực hiện các thao tác cần thiết theo quan hệ phụ thuộc. Một số giá trị như VPC ID hoặc subnet ID chỉ biết sau khi resource được tạo, vì vậy trong plan, giá trị truyền sang module ứng dụng có thể hiển thị là `(known after apply)`. Điều này bình thường: Terraform vẫn biết module ứng dụng phụ thuộc vào kết quả của module mạng, dù giá trị cụ thể chưa được xác định tại thời điểm plan.
+Terraform plans and executes the required operations according to these dependency relationships. Some values such as VPC IDs or subnet IDs are only known after resources are created, so in the plan, values passed to the application module may appear as `(known after apply)`. This is normal: Terraform still knows the application module depends on the network module's results, even though concrete values are not yet resolved at plan time.
 
-Không cần thêm `depends_on` chỉ để lặp lại một phụ thuộc đã được thể hiện qua tham chiếu output. Chỉ dùng `depends_on` ở cấp module khi có một phụ thuộc thực sự nhưng không thể biểu diễn bằng tham chiếu dữ liệu, ví dụ module sau cần một thao tác của module trước hoàn tất dù không tiêu thụ output trực tiếp. Phụ thuộc tường minh quá rộng có thể làm kế hoạch kém song song và nhiều giá trị bị unknown hơn cần thiết.
+Do not add `depends_on` just to duplicate a dependency already expressed through output references. Only use module-level `depends_on` when there is a genuine dependency that cannot be expressed as a data reference—for example, when a downstream module needs an operation in an upstream module to finish even though it does not consume an output directly. Overly broad explicit dependencies can reduce plan parallelism and cause more values to become unknown than necessary.
 
-## Công bố output từ root module
+## Exposing outputs from the root module
 
-Output của child module không tự động trở thành output của root module. Nếu muốn người dùng root module xem hoặc tiêu thụ một giá trị, hãy khai báo output tương ứng trong `outputs.tf` của root:
+Child module outputs do not automatically become root module outputs. If root module users need to inspect or consume a value, declare a corresponding output in the root's `outputs.tf`:
 
 ~~~hcl
 output "vpc_id" {
-  description = "VPC ID của môi trường triển khai."
+  description = "VPC ID of the deployment environment."
   value       = module.network.vpc_id
 }
 
 output "application_instance_ids" {
-  description = "Danh sách ID của các instance ứng dụng."
+  description = "List of IDs of the application instances."
   value       = module.application.instance_ids
 }
 
 output "application_security_group_id" {
-  description = "Security group ID của ứng dụng."
+  description = "Security group ID of the application."
   value       = module.application.security_group_id
 }
 ~~~
 
-Sau khi apply, có thể đọc các root output bằng:
+After applying, root outputs can be read with:
 
 ~~~shell
 terraform output
@@ -339,13 +339,13 @@ terraform output vpc_id
 terraform output -json
 ~~~
 
-Lệnh `terraform output` đọc output của root module từ state. Nó không liệt kê trực tiếp output của mọi child module. Nếu cần một output của child module ở bên ngoài root, hãy re-export giá trị đó qua một output của root module như ví dụ trên.
+`terraform output` reads root module outputs from state. It does not directly list every child module's outputs. If a child module output is needed outside the root, re-export it through a root module output as shown above.
 
-Với output chứa cấu trúc dữ liệu, bạn có thể công bố object thay vì nhiều output rời rạc:
+For outputs containing structured data, you can expose an object instead of several separate outputs:
 
 ~~~hcl
 output "network_info" {
-  description = "Thông tin mạng cần cho module hoặc hệ thống gọi."
+  description = "Network information needed by calling modules or systems."
   value = {
     vpc_id             = module.network.vpc_id
     private_subnet_ids = module.network.private_subnet_ids
@@ -353,50 +353,50 @@ output "network_info" {
 }
 ~~~
 
-Root module công bố object này dưới tên `network_info`; người dùng root module có thể đọc nó bằng `terraform output network_info`, còn một module cha có thể tham chiếu `module.<root_call_name>.network_info` nếu root module này được gọi như child module. Bên trong root hiện tại, module ứng dụng vẫn đọc các output riêng như `module.network.vpc_id` và `module.network.private_subnet_ids`. Chọn một output object khi các giá trị có liên quan chặt chẽ và nên được quản lý như một hợp đồng; chọn output riêng khi người gọi thường chỉ cần một vài giá trị độc lập.
+The root module exposes this object under the name `network_info`; root module users can read it with `terraform output network_info`, and a parent module can reference `module.<root_call_name>.network_info` if this root module is called as a child module. Inside the current root, the application module still reads individual outputs such as `module.network.vpc_id` and `module.network.private_subnet_ids`. Choose an output object when values are closely related and should be managed as a single contract; choose individual outputs when callers typically only need a few independent values.
 
-## Giữ giao diện module ổn định
+## Keeping module interfaces stable
 
-Output và input là giao diện công khai giữa các module. Khi đổi tên output, xóa thuộc tính hoặc thay đổi kiểu dữ liệu, các module gọi có thể không còn tương thích. Hãy xem xét giao diện như API:
+Outputs and inputs form the public interface between modules. Renaming an output, removing an attribute, or changing a data type can break calling modules. Treat the interface like an API:
 
-- Đặt tên output theo ý nghĩa, chẳng hạn `vpc_id`, `private_subnet_ids`, `instance_ids`.
-- Viết `description` để người gọi hiểu giá trị và phạm vi của nó.
-- Khai báo type constraint cho input để xác định kiểu dữ liệu mong đợi.
-- Chỉ công bố dữ liệu cần thiết, tránh để module gọi phụ thuộc vào resource nội bộ.
-- Khi thay đổi output hoặc input, cập nhật mọi module gọi và kiểm tra plan trước khi apply.
-- Dùng version constraint cho module từ registry hoặc Git source; với local source, review thay đổi cùng repository.
+- Name outputs meaningfully, such as `vpc_id`, `private_subnet_ids`, `instance_ids`.
+- Write `description` fields so callers understand the value and its scope.
+- Declare type constraints on inputs to specify expected data types.
+- Expose only necessary data, avoiding caller dependencies on internal resources.
+- When changing outputs or inputs, update all calling modules and inspect the plan before applying.
+- Use version constraints for registry or Git-sourced modules; for local sources, review changes in the same repository.
 
-Đừng truyền toàn bộ object nội bộ của một resource chỉ để module khác lấy một trường nhỏ nếu một output chuyên biệt có thể đáp ứng nhu cầu. Giao diện càng bám vào chi tiết triển khai, việc refactor module càng dễ ảnh hưởng dây chuyền.
+Do not pass an entire internal resource object just so another module can read one small field when a dedicated output meets the need. The more tightly an interface is coupled to implementation details, the more likely module refactors will cause cascading impacts.
 
-## Truyền giá trị nhạy cảm qua module
+## Passing sensitive values across modules
 
-Nếu module xuất ra dữ liệu nhạy cảm, hãy đánh dấu output là `sensitive = true`:
+If a module outputs sensitive data, mark the output as `sensitive = true`:
 
 ~~~hcl
 output "database_password" {
-  description = "Mật khẩu database được tạo bởi module database."
+  description = "Database password created by the database module."
   value       = random_password.database.result
   sensitive   = true
 }
 ~~~
 
-Module nhận giá trị đó cần khai báo input variable tương ứng là sensitive:
+The receiving module must declare the corresponding input variable as sensitive:
 
 ~~~hcl
 variable "database_password" {
-  description = "Mật khẩu dùng để cấu hình ứng dụng kết nối database."
+  description = "Password used to configure the application to connect to the database."
   type        = string
   sensitive   = true
 }
 ~~~
 
-Khi root module truyền `module.database.database_password` vào input của module ứng dụng, tính nhạy cảm được duy trì trong quá trình đánh giá. Terraform sẽ yêu cầu biến nhận được khai báo phù hợp để tránh vô tình truyền giá trị nhạy cảm vào giao diện không đánh dấu sensitive.
+When the root module passes `module.database.database_password` into the application module's input, sensitivity is preserved during evaluation. Terraform requires the receiving variable to be declared appropriately to prevent accidentally passing sensitive values into an unmarked interface.
 
-`sensitive = true` chủ yếu kiểm soát cách Terraform hiển thị giá trị ở output và thông báo CLI được hỗ trợ. Nó không tự mã hóa hoặc xóa secret khỏi state và plan file. Hãy bảo vệ backend, state, plan artifact, log CI/CD và quyền truy cập của người vận hành. Nếu có thể, hãy dùng cơ chế xác thực workload hoặc secret manager để workload lấy secret khi chạy thay vì truyền secret qua nhiều module.
+`sensitive = true` primarily controls how Terraform displays values in outputs and supported CLI messages. It does not encrypt or remove secrets from state and plan files. Protect backends, state, plan artifacts, CI/CD logs, and operator access permissions. When possible, use workload identity or a secrets manager so workloads fetch secrets at runtime instead of passing secrets through multiple module layers.
 
-## Kiểm tra module wiring trước khi apply
+## Verifying module wiring before applying
 
-Sau khi tạo các thư mục và file cấu hình, chạy các bước kiểm tra từ root module:
+After creating the directories and configuration files, run verification steps from the root module:
 
 ~~~shell
 terraform init
@@ -405,43 +405,43 @@ terraform validate
 terraform plan
 ~~~
 
-`terraform init` tải provider và chuẩn bị module nguồn cục bộ. `terraform fmt -recursive` định dạng các file Terraform trong thư mục hiện tại và các thư mục con. `terraform validate` kiểm tra cấu trúc cấu hình. `terraform plan` giúp xác nhận các giá trị được truyền và hành động dự kiến.
+`terraform init` downloads providers and prepares local module sources. `terraform fmt -recursive` formats Terraform files in the current directory and subdirectories. `terraform validate` checks configuration structure. `terraform plan` helps confirm the passed values and planned actions.
 
-Khi review plan, hãy kiểm tra:
+When reviewing the plan, check:
 
-- Module call có đúng `source` không.
-- Input variable có nhận đúng output từ module cung cấp không.
-- Các giá trị `(known after apply)` có xuất hiện ở vị trí hợp lý do dependency không.
-- Số lượng subnet và instance có đúng với input mong đợi không.
-- Có resource nào bị thay thế hoặc xóa ngoài dự kiến không.
-- Provider, region, workspace và backend có trỏ đúng môi trường không.
+- Do module calls point to the right `source`?
+- Do input variables receive the expected outputs from providing modules?
+- Do `(known after apply)` values appear in expected places due to dependencies?
+- Do subnet and instance counts match expected inputs?
+- Are any resources unexpectedly replaced or destroyed?
+- Do provider, region, workspace, and backend point to the right environment?
 
-Khi kế hoạch đã được review và được phép triển khai, chạy `terraform apply`. Sau khi apply thành công, dùng `terraform output` để xác minh các root output. Trong môi trường thật, việc áp dụng thay đổi cần tuân thủ quy trình phê duyệt, kiểm soát quyền và kế hoạch rollback của tổ chức.
+Once the plan is reviewed and approved for deployment, run `terraform apply`. After apply succeeds, use `terraform output` to verify root outputs. In production environments, applying changes must follow organizational approval workflows, access controls, and rollback plans.
 
-## Lỗi thường gặp và cách xử lý
+## Common errors and troubleshooting
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common cause | Resolution |
 |---|---|---|
-| `Unsupported attribute` khi tham chiếu module output | Tên output viết sai hoặc module chưa khai báo output đó | Kiểm tra `outputs.tf` của module được gọi và chính tả trong `module.<name>.<output>` |
-| `Reference to undeclared module` | Dùng sai tên module call hoặc module chưa được khai báo trong root | Đối chiếu tên block `module` và tham chiếu trong biểu thức |
-| Thiếu input variable trong child module | Root module chưa gán giá trị cho input bắt buộc | Khai báo input tương ứng trong child module và truyền giá trị tại module call |
-| Sai kiểu dữ liệu khi truyền output | Kiểu output không tương thích với type constraint của input | Kiểm tra `type` ở input, hình dạng output và chuyển đổi kiểu có chủ đích nếu phù hợp |
-| Giá trị hiển thị `(known after apply)` | Output phụ thuộc resource chưa được tạo hoặc chưa có giá trị tại plan time | Kiểm tra dependency; đây có thể là trạng thái bình thường, không phải lỗi |
-| Module sau không đợi module trước | Thiếu tham chiếu dữ liệu tạo implicit dependency và không có dependency tường minh | Thể hiện phụ thuộc bằng input/output; chỉ dùng `depends_on` khi không thể biểu diễn bằng dữ liệu |
-| `terraform output` không hiển thị output của child module | Chưa re-export output ở root module | Khai báo output ở root với `value = module.child.output_name` |
-| Giá trị nhạy cảm bị từ chối khi truyền vào module | Input variable của module nhận chưa đánh dấu sensitive | Khai báo `sensitive = true` ở input phù hợp và kiểm tra cách dữ liệu được xử lý |
+| `Unsupported attribute` when referencing a module output | Output name misspelled or module does not declare that output | Check the called module's `outputs.tf` and spelling in `module.<name>.<output>` |
+| `Reference to undeclared module` | Wrong module call name or module not declared in root | Match the `module` block label and the reference in the expression |
+| Missing input variable in child module | Root module did not assign a required input | Declare the input in the child module and pass a value in the module call |
+| Type mismatch when passing output | Output type incompatible with input type constraint | Check the input `type`, output shape, and perform intentional type conversion if appropriate |
+| Value shows `(known after apply)` | Output depends on an uncreated resource or value unknown at plan time | Check dependencies; this is often normal state, not an error |
+| Downstream module does not wait for upstream module | Missing data reference for implicit dependency and no explicit dependency | Express dependency via input/output; use `depends_on` only when it cannot be expressed as data |
+| `terraform output` does not show child module output | Output not re-exported at root module | Declare a root output with `value = module.child.output_name` |
+| Sensitive value rejected when passed to module | Receiving module's input variable is not marked sensitive | Declare `sensitive = true` on the appropriate input and review how data is handled |
 
-Khi có lỗi, hãy lần theo luồng từ nơi tạo dữ liệu, output của module cung cấp, module call ở root, rồi đến input variable của module nhận. Kiểm tra từng tên và kiểu dữ liệu ở ranh giới module sẽ giúp khoanh vùng nhanh hơn việc đọc toàn bộ resource graph.
+When troubleshooting, trace the flow from where the data is created, to the providing module's output, the root module call, and the receiving module's input variable. Checking names and types at each module boundary isolates issues faster than reading the entire resource graph.
 
-## Bài tự kiểm tra
+## Self-check exercises
 
-1. Cú pháp nào dùng để đọc output từ module call tên `network`?
-2. Vì sao module ứng dụng nên nhận `vpc_id` và `private_subnet_ids` qua input variables thay vì tự tra cứu hoặc hard-code ID?
-3. Tham chiếu `module.network.vpc_id` trong module call khác tạo ra quan hệ nào trong dependency graph?
-4. Vì sao output của child module không tự động xuất hiện khi chạy `terraform output` ở root?
-5. Khi nào nên nhóm nhiều giá trị liên quan trong một output object?
-6. `sensitive = true` bảo vệ giá trị ở những nơi nào và không bảo vệ những nơi nào?
+1. What syntax reads an output from a module call named `network`?
+2. Why should an application module receive `vpc_id` and `private_subnet_ids` via input variables instead of looking them up itself or hardcoding IDs?
+3. What relationship in the dependency graph is created when another module call references `module.network.vpc_id`?
+4. Why don't child module outputs automatically appear when running `terraform output` in the root?
+5. When should multiple related values be grouped into a single output object?
+6. Where does `sensitive = true` protect values, and where does it not?
 
-Bạn hoàn thành bài khi có thể tạo một output ở module cung cấp, khai báo input tương ứng ở module nhận, kết nối chúng tại root module và giải thích được dependency được tạo ra từ tham chiếu. Bạn cũng cần biết cách re-export output ở root, kiểm tra hình dạng dữ liệu và xử lý giá trị nhạy cảm.
+You have completed this lesson when you can create an output in a providing module, declare the matching input in a receiving module, wire them in the root module, and explain the dependency created by the reference. You should also know how to re-export outputs at the root, check data shapes, and handle sensitive values.
 
-Trong module Terraform, các module thường được ghép theo luồng dữ liệu: network cung cấp thông tin mạng, security cung cấp policy hoặc ID, database cung cấp endpoint, và application nhận những giá trị cần thiết để triển khai workload. Khi thiết kế giao diện output/input rõ ràng, bạn có thể tái sử dụng từng module, review dependency graph và kiểm soát thay đổi bằng `plan` trước khi `apply`.
+In Terraform configurations, modules are commonly composed along a data flow: networking provides network details, security provides policies or IDs, databases provide endpoints, and applications receive the values needed to deploy workloads. Designing clear output/input interfaces allows you to reuse individual modules, review the dependency graph, and control changes with `plan` before `apply`.

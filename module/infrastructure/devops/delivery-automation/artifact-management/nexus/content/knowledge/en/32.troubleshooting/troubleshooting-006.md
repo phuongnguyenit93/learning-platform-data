@@ -1,48 +1,48 @@
-# Chẩn đoán Maven metadata hoặc checksum không khớp
+# Diagnosing Maven Metadata or Checksum Mismatches
 
-Khi Maven không tìm thấy phiên bản mới, chọn sai bản SNAPSHOT hoặc dừng build với thông báo checksum mismatch, nguyên nhân có thể nằm ở metadata, artifact, checksum đi kèm hoặc cache trên đường đi. Trong Sonatype Nexus Repository, cần phân biệt dữ liệu được lưu trong hosted repository, dữ liệu lấy từ upstream qua proxy, metadata được tổng hợp ở group và cache cục bộ của Maven.
+When Maven cannot find a new version, resolves the wrong SNAPSHOT build, or aborts a build with a checksum mismatch error, the cause may lie in metadata, the artifact itself, accompanying checksums, or caches along the path. In Sonatype Nexus Repository, you must distinguish data stored in a hosted repository, data fetched from upstream via a proxy, metadata merged at a group, and Maven's local cache.
 
-Bài học này hướng dẫn cách xác định chính xác tệp bị sai lệch, so sánh nội dung và checksum qua từng endpoint, làm mới cache đúng chỗ và chọn tác vụ sửa chữa phù hợp. Các ví dụ dùng Maven Repository Format của Nexus Repository 3.
+This lesson guides you through identifying the exact mismatched file, comparing content and checksums across each endpoint, refreshing the right cache, and choosing the appropriate repair task. Examples use the Maven Repository Format of Nexus Repository 3.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Giải thích vai trò của G-level, A-level và V-level metadata trong Maven.
-- Phân biệt checksum của metadata với checksum của artifact và nhận biết trường hợp thiếu checksum.
-- So sánh tệp được trả về từ Maven client, Nexus group, proxy và upstream.
-- Xử lý metadata cũ trong proxy cache, local repository và Maven hosted repository.
-- Chọn cách khôi phục phù hợp mà không che giấu lỗi toàn vẹn hoặc làm thay đổi artifact release đã phát hành.
+- Explain the roles of G-level, A-level, and V-level metadata in Maven.
+- Distinguish metadata checksums from artifact checksums and recognize missing-checksum cases.
+- Compare files returned by the Maven client, Nexus group, proxy, and upstream.
+- Handle stale metadata in proxy caches, local repositories, and Maven hosted repositories.
+- Choose an appropriate recovery approach without masking integrity errors or mutating already-published release artifacts.
 
-## 1. Metadata và checksum trong Maven
+## 1. Metadata and Checksums in Maven
 
-### 1.1. Maven metadata là gì?
+### 1.1. What Is Maven Metadata?
 
-Maven sử dụng các tệp XML tên là **maven-metadata.xml** để hỗ trợ khám phá phiên bản và phân giải artifact. Maven tự động tải và xử lý những tệp này; người dùng thường không khai báo chúng như dependency trực tiếp. Một metadata có thể chứa thông tin ở nhiều cấp tọa độ GAV:
+Maven uses XML files named **maven-metadata.xml** to support version discovery and artifact resolution. Maven fetches and processes these files automatically; users rarely declare them as direct dependencies. Metadata can exist at multiple GAV coordinate levels:
 
-| Cấp metadata | Vị trí điển hình | Vai trò |
+| Metadata Level | Typical Location | Role |
 |---|---|---|
-| G-level | Thư mục tương ứng với groupId | Ánh xạ plugin prefix sang artifactId, chủ yếu phục vụ Maven plugin. |
-| A-level | Thư mục artifactId | Liệt kê các phiên bản của artifact, cùng thông tin latest, release và lastUpdated. |
-| V-level | Thư mục của phiên bản SNAPSHOT cơ sở | Ánh xạ SNAPSHOT sang các tệp có timestamp và build number cụ thể. |
+| G-level | Directory corresponding to groupId | Maps plugin prefixes to artifactIds, primarily used for Maven plugins. |
+| A-level | artifactId directory | Lists available versions of an artifact, along with latest, release, and lastUpdated details. |
+| V-level | Base SNAPSHOT version directory | Maps a SNAPSHOT to specific timestamped and build-numbered files. |
 
-Ví dụ, với tọa độ **com.acme:payment-api:2.4.0**, A-level metadata thường nằm ở:
+For example, for coordinates **com.acme:payment-api:2.4.0**, A-level metadata typically resides at:
 
 ~~~text
 com/acme/payment-api/maven-metadata.xml
 ~~~
 
-Với phiên bản **2.5-SNAPSHOT**, V-level metadata thường nằm ở:
+For version **2.5-SNAPSHOT**, V-level metadata typically resides at:
 
 ~~~text
 com/acme/payment-api/2.5-SNAPSHOT/maven-metadata.xml
 ~~~
 
-Maven dùng V-level metadata để tìm tệp có tên dạng timestamp, chẳng hạn **payment-api-2.5-20261130.103015-4.jar**. Nếu metadata trỏ tới build number hoặc timestamp không còn tồn tại, Maven có thể báo thiếu artifact dù thư mục SNAPSHOT vẫn có các tệp khác.
+Maven uses V-level metadata to locate timestamped filenames, such as **payment-api-2.5-20261130.103015-4.jar**. If metadata points to a build number or timestamp that no longer exists, Maven can report a missing artifact even while other files remain in the SNAPSHOT directory.
 
-G-level metadata nằm ở đường dẫn groupId và thường liên quan đến việc tìm Maven plugin theo prefix. Khi gặp lỗi không tìm thấy plugin prefix, cần kiểm tra đúng metadata cấp G thay vì chỉ xem danh sách phiên bản ở cấp artifact.
+G-level metadata lives at the groupId path and is mainly involved in resolving Maven plugins by prefix. When encountering an error about a missing plugin prefix, inspect G-level metadata rather than only checking the artifact-level version list.
 
-### 1.2. Checksum dùng để làm gì?
+### 1.2. What Are Checksums Used For?
 
-Checksum là giá trị băm tính từ byte của một tệp. Maven Resolver có thể lấy checksum từ tệp sidecar nằm cạnh nội dung trong repository, ví dụ:
+A checksum is a hash computed from the bytes of a file. Maven Resolver can fetch checksums from sidecar files alongside content in a repository, for example:
 
 ~~~text
 maven-metadata.xml
@@ -54,34 +54,34 @@ payment-api-2.4.0.jar.sha1
 payment-api-2.4.0.jar.md5
 ~~~
 
-Maven tính lại checksum từ tệp tải về rồi so sánh với giá trị được cung cấp. Nếu hai giá trị khác nhau, nội dung và checksum không mô tả cùng một chuỗi byte. Nếu tệp checksum không tồn tại, Maven có thể cảnh báo hoặc từ chối tùy checksum policy.
+Maven recomputes the checksum from the downloaded file and compares it against the supplied value. If the two values differ, the content and checksum do not describe the same byte sequence. If the checksum file does not exist, Maven may warn or fail depending on its checksum policy.
 
-Cần phân biệt ba tình huống:
+Distinguish three situations:
 
-- **Checksum mismatch:** cả tệp và checksum đều có, nhưng giá trị tính lại không trùng.
-- **Checksum missing:** tệp tồn tại nhưng sidecar hoặc checksum được kỳ vọng không có.
-- **Metadata mismatch:** XML có thể hợp lệ và checksum của XML có thể đúng, nhưng danh sách phiên bản hoặc timestamp trong metadata không khớp với artifact thực tế.
+- **Checksum mismatch:** both the file and checksum exist, yet the recomputed hash does not match.
+- **Checksum missing:** the file exists, but the expected sidecar or checksum is absent.
+- **Metadata mismatch:** the XML may be valid and its checksum may match, yet the version list or timestamps inside the metadata do not match actual artifacts.
 
-Checksum giúp phát hiện lỗi truyền tải hoặc dữ liệu không đồng nhất. Một checksum được tải từ cùng repository với artifact không tự chứng minh nguồn phát hành đáng tin cậy: bên có thể thay artifact cũng có thể thay checksum. Khi cần xác thực nguồn gốc, kết hợp chữ ký số, provenance hoặc cơ chế trusted checksum phù hợp.
+Checksums help detect transfer corruption or inconsistent data. A checksum downloaded from the same repository as the artifact does not by itself prove the publisher is trustworthy: anyone able to alter the artifact could also alter the checksum. When origin authenticity is required, combine digital signatures, provenance, or an appropriate trusted checksum mechanism.
 
-## 2. Nhận diện triệu chứng trước khi sửa
+## 2. Identify Symptoms Before Fixing
 
-Không nên bắt đầu bằng cách xóa toàn bộ cache. Trước tiên, xác định Maven đang phàn nàn về tệp nào và ở bước nào.
+Do not start by wiping all caches. First, determine which file Maven is complaining about and at which step.
 
-| Triệu chứng | Dấu hiệu thường gặp | Hướng nghi ngờ ban đầu |
+| Symptom | Common Indicators | Initial Suspects |
 |---|---|---|
-| Không thấy phiên bản mới | Maven chỉ liệt kê các phiên bản cũ hoặc báo version không tồn tại | A-level metadata cũ, negative cache hoặc local metadata chưa được làm mới. |
-| SNAPSHOT resolve sai build | Maven tìm timestamped JAR/POM không tồn tại hoặc dùng build number cũ | V-level metadata cũ hoặc deployment SNAPSHOT chưa hoàn tất. |
-| Lỗi checksum của metadata | Log nhắc đến maven-metadata.xml.sha1, .md5 hoặc checksum của metadata | Sidecar metadata không đồng bộ với XML, proxy cache giữ hai phiên bản khác nhau hoặc metadata bị sửa dở. |
-| Lỗi checksum của JAR/POM | Log nhắc đến artifact cụ thể và expected/actual checksum | Binary không khớp sidecar, cache cục bộ hỏng, proxy giữ nội dung cũ hoặc upstream đã thay nội dung. |
-| Metadata XML không phân tích được | Lỗi parse XML, thiếu thẻ hoặc nội dung trả về không phải XML | Upload gián đoạn, nội dung HTML từ reverse proxy/upstream hoặc metadata bị hỏng. |
-| Build máy này lỗi, máy khác chạy | Cùng GAV nhưng kết quả khác nhau | Local repository khác nhau, mirror khác nhau, endpoint khác nhau hoặc thời điểm cache khác nhau. |
+| New version not visible | Maven lists only older versions or reports version not found | Stale A-level metadata, negative cache, or unrefreshed local metadata. |
+| SNAPSHOT resolves wrong build | Maven looks for a non-existent timestamped JAR/POM or uses an old build number | Stale V-level metadata or incomplete SNAPSHOT deployment. |
+| Metadata checksum error | Log mentions maven-metadata.xml.sha1, .md5, or metadata checksum | Sidecar out of sync with XML, proxy cache serving two different versions, or partially updated metadata. |
+| JAR/POM checksum error | Log mentions a specific artifact and expected/actual checksums | Binary disagrees with sidecar, corrupted local cache, proxy serving stale content, or upstream replaced content. |
+| Metadata XML unparseable | XML parse error, missing tags, or non-XML payload returned | Interrupted upload, HTML page from reverse proxy/upstream, or corrupted metadata. |
+| Build fails on one machine, passes on another | Same GAV yields different outcomes | Different local repositories, mirrors, endpoints, or cache timing. |
 
-Ghi lại tọa độ đầy đủ (**groupId**, **artifactId**, **version**, classifier và extension nếu có), URL repository, tên tệp, thuật toán checksum, thời điểm lỗi và đoạn log liên quan. Với SNAPSHOT, ghi cả base version và timestamp/build number Maven đang cố tải.
+Record full coordinates (**groupId**, **artifactId**, **version**, plus classifier and extension if present), repository URL, filename, checksum algorithm, error timestamp, and relevant log lines. For SNAPSHOTs, record both the base version and the timestamp/build number Maven attempted to download.
 
-## 3. Hiểu đường đi của dữ liệu qua Nexus
+## 3. Understand the Data Path Through Nexus
 
-Một request có thể đi qua nhiều lớp trước khi đến Maven:
+A request may traverse several layers before reaching Maven:
 
 ~~~mermaid
 flowchart LR
@@ -92,30 +92,30 @@ flowchart LR
     P --> U["Upstream Maven repository"]
 ~~~
 
-- **Hosted repository** lưu artifact do tổ chức publish. Maven deploy client có thể cập nhật metadata ở đây cùng với artifact.
-- **Proxy repository** cache metadata và artifact lấy từ upstream. Nội dung cache có tuổi và được làm mới theo các trường Maximum Metadata Age và Maximum Component Age.
-- **Group repository** cung cấp endpoint chung và tổng hợp nội dung từ các thành viên. Thứ tự thành viên ảnh hưởng đến kết quả phân giải và metadata hiệu lực.
-- **Local repository** trên máy build lưu artifact và metadata đã tải. Thay đổi ở Nexus không tự xóa bản sao cục bộ này.
+- **Hosted repository** stores artifacts published by the organization. Maven deploy clients update metadata alongside artifacts here.
+- **Proxy repository** caches metadata and artifacts fetched from upstream. Cached content ages and refreshes according to Maximum Metadata Age and Maximum Component Age.
+- **Group repository** provides a single endpoint aggregating content from members. Member order affects resolution outcomes and effective metadata.
+- **Local repository** on the build machine stores downloaded artifacts and metadata. Changes in Nexus do not automatically clear this local copy.
 
-Vì vậy, một request qua group trả metadata cũ chưa đủ để kết luận upstream sai. Cần kiểm tra lần lượt endpoint group, từng thành viên proxy/hosted có liên quan và upstream. Nếu gọi trực tiếp proxy cho kết quả mới nhưng group vẫn trả dữ liệu cũ, tập trung vào cache và cấu hình group. Nếu cả proxy lẫn group đều cũ trong khi upstream đã có phiên bản mới, kiểm tra cache metadata và negative cache của proxy.
+Therefore, a request through a group returning stale metadata is not enough to blame upstream. Inspect the group endpoint, each relevant proxy/hosted member, and upstream in turn. If calling the proxy directly returns fresh data while the group still returns stale data, focus on group caching and configuration. If both proxy and group are stale while upstream has the new version, check proxy metadata cache and negative cache.
 
-## 4. Quy trình kiểm tra metadata và checksum
+## 4. Workflow for Inspecting Metadata and Checksums
 
-### Bước 1: Lấy đúng URL và tệp đang gây lỗi
+### Step 1: Capture the Exact Failing URL and File
 
-Từ log Maven, xác định URL đầy đủ của **maven-metadata.xml**, JAR hoặc POM. Đừng ghép URL từ trí nhớ; đối chiếu mirror trong settings.xml, repository trong POM/profile và URL mà Maven thực sự truy cập.
+From Maven logs, obtain the full URL of **maven-metadata.xml**, JAR, or POM. Do not reconstruct the URL from memory; cross-check mirrors in settings.xml, repositories in POM/profiles, and the actual URL Maven accessed.
 
-Ví dụ URL A-level metadata:
+Example A-level metadata URL:
 
 ~~~text
 https://nexus.example.com/repository/maven-public/com/acme/payment-api/maven-metadata.xml
 ~~~
 
-Nếu build dùng group, giữ nguyên endpoint group trong lần kiểm tra đầu. Sau đó kiểm tra riêng URL proxy hoặc hosted thành viên để xác định lớp nào tạo ra sai lệch.
+If the build uses a group, keep the group endpoint for the initial check. Then inspect individual proxy or hosted member URLs to pinpoint which layer introduces the discrepancy.
 
-### Bước 2: Tải metadata và checksum từ cùng endpoint
+### Step 2: Download Metadata and Checksum from the Same Endpoint
 
-Dùng curl tải XML và sidecar từ cùng một repository URL:
+Use curl to download the XML and sidecar from the exact same repository URL:
 
 ~~~bash
 REPO_URL="https://nexus.example.com/repository/maven-public"
@@ -129,15 +129,15 @@ cat /tmp/maven-metadata.xml.sha1
 sha1sum /tmp/maven-metadata.xml
 ~~~
 
-Đối chiếu phần hash trong sidecar với hash do lệnh **sha1sum** tính. Nếu hệ thống không có sha1sum, có thể dùng **shasum -a 1** trên macOS/Linux hoặc **Get-FileHash -Algorithm SHA1** trong PowerShell.
+Compare the hash in the sidecar against the hash computed by **sha1sum**. If sha1sum is unavailable, use **shasum -a 1** on macOS/Linux or **Get-FileHash -Algorithm SHA1** in PowerShell.
 
-Nếu request sidecar trả về 404, ghi nhận đây là trường hợp thiếu checksum; không gọi đó là mismatch. Nếu request XML trả về HTML, trang đăng nhập hoặc trang lỗi reverse proxy, cần xử lý endpoint/xác thực trước khi phân tích metadata.
+If the sidecar request returns 404, record it as missing checksum rather than calling it a mismatch. If the XML request returns HTML, a login page, or a reverse proxy error page, fix the endpoint/authentication issue before analyzing metadata.
 
-Lặp lại phép kiểm tra với URL proxy trực tiếp, URL group và URL upstream nếu có quyền truy cập. So sánh cả byte của XML lẫn sidecar. Không lấy XML từ group nhưng lấy checksum từ proxy khác để so sánh, vì hai endpoint có thể trả các bản metadata khác nhau.
+Repeat the check against the direct proxy URL, group URL, and upstream URL if accessible. Compare both XML bytes and sidecars. Never fetch XML from a group and compare it against a checksum fetched from a separate proxy, as the two endpoints may serve different metadata versions.
 
-### Bước 3: Kiểm tra checksum của artifact
+### Step 3: Verify the Artifact Checksum
 
-Với một JAR cụ thể, tải binary và sidecar từ cùng endpoint:
+For a specific JAR, download both the binary and sidecar from the same endpoint:
 
 ~~~bash
 ARTIFACT_PATH="com/acme/payment-api/2.4.0/payment-api-2.4.0.jar"
@@ -149,141 +149,141 @@ cat /tmp/payment-api-2.4.0.jar.sha1
 sha1sum /tmp/payment-api-2.4.0.jar
 ~~~
 
-Nếu hash tính từ JAR không trùng sidecar, kiểm tra cùng tọa độ trên hosted/proxy/upstream. Nếu checksum trùng ở upstream nhưng khác ở proxy, nghi ngờ cache proxy hoặc dữ liệu được trả về không đồng nhất. Nếu checksum và binary cùng khác giữa các endpoint, xác định endpoint nào là nguồn phát hành có thẩm quyền trước khi sửa.
+If the hash computed from the JAR does not match the sidecar, check the same coordinates on hosted/proxy/upstream. If the checksum matches upstream yet differs on the proxy, suspect proxy cache or inconsistent returned data. If both checksum and binary differ across endpoints, identify the authoritative publishing source before repairing.
 
-Với file lớn, có thể tải và so sánh checksum mà không cần mở nội dung. Giữ lại URL, thời gian tải và hash để phục vụ đối soát. Không đưa token hoặc mật khẩu vào lệnh, log hoặc tài liệu chia sẻ.
+For large files, download and compare checksums without opening contents. Retain URLs, download timestamps, and hashes for verification. Do not put tokens or passwords into commands, logs, or shared docs.
 
-### Bước 4: Kiểm tra nội dung XML
+### Step 4: Inspect XML Contents
 
-Nếu checksum XML đúng nhưng Maven vẫn không thấy phiên bản, kiểm tra nội dung XML. Với A-level metadata, tập trung vào:
+If the XML checksum matches yet Maven still does not see the version, inspect the XML content. For A-level metadata, focus on:
 
-- groupId và artifactId có đúng tọa độ không.
-- Danh sách version có chứa phiên bản cần tìm không.
-- latest, release và lastUpdated có phản ánh trạng thái mong đợi không.
+- Whether groupId and artifactId match the coordinates.
+- Whether the version list includes the expected version.
+- Whether latest, release, and lastUpdated reflect the expected state.
 
-Với V-level metadata của SNAPSHOT, kiểm tra:
+For SNAPSHOT V-level metadata, check:
 
-- snapshot timestamp và buildNumber.
-- Các mục snapshotVersions có extension/classifier tương ứng.
-- Tên tệp timestamped trong metadata có thực sự tồn tại trên repository không.
+- snapshot timestamp and buildNumber.
+- snapshotVersions entries with matching extensions/classifiers.
+- Whether timestamped filenames referenced in metadata actually exist in the repository.
 
-Nếu XML không parse được, có ký tự bị cắt hoặc nội dung trả về là HTML/JSON, xác định nguồn tạo nội dung đó. Đừng sửa trực tiếp metadata bằng tay khi chưa biết quy trình publish và trạng thái cache.
+If the XML fails to parse, is truncated, or contains HTML/JSON, trace which source produced that payload. Do not manually edit metadata without knowing the publish workflow and cache state.
 
-### Bước 5: Đối chiếu group và thành viên
+### Step 5: Cross-Check Group and Members
 
-Mở Settings → Repositories trong Nexus và xác nhận group chứa đúng Maven hosted/proxy. Kiểm tra thứ tự thành viên, đặc biệt khi cùng một GAV xuất hiện ở nhiều repository. Gọi trực tiếp từng thành viên để xác định nguồn metadata nào đang cung cấp phiên bản hoặc checksum khác biệt.
+Open Settings → Repositories in Nexus and confirm the group contains the expected Maven hosted/proxy members. Check member order, especially when the same GAV appears in multiple repositories. Query each member directly to determine which metadata source provides the differing version or checksum.
 
-Đặt hosted repository nội bộ phù hợp ở vị trí ưu tiên theo thiết kế group. Nếu nhiều proxy cùng chứa một tọa độ nhưng trỏ đến các upstream khác nhau, làm rõ nguồn có thẩm quyền và điều chỉnh thành viên hoặc chính sách repository để tránh kết quả không nhất quán.
+Place the appropriate internal hosted repository at the priority dictated by your group design. If multiple proxies cover the same coordinates while pointing to different upstreams, clarify the authoritative source and adjust group members or repository policies to prevent inconsistent resolution.
 
-## 5. Xử lý metadata cũ trong proxy và local cache
+## 5. Handling Stale Metadata in Proxy and Local Caches
 
-### 5.1. Làm mới metadata ở Nexus proxy
+### 5.1. Refreshing Metadata on a Nexus Proxy
 
-Trong cấu hình proxy repository, hai trường quan trọng là:
+In proxy repository configuration, two key fields are:
 
-- **Maximum Metadata Age:** thời gian Nexus sử dụng metadata cache trước khi truy vấn upstream để lấy cập nhật.
-- **Maximum Component Age:** thời gian Nexus sử dụng component cache trước khi kiểm tra upstream xem nội dung có thay đổi hay không.
+- **Maximum Metadata Age:** how long Nexus uses cached metadata before querying upstream for updates.
+- **Maximum Component Age:** how long Nexus uses cached components before checking upstream for content changes.
 
-Nexus cũng có **Not Found Cache** (negative cache). Nếu artifact chưa tồn tại tại thời điểm request, proxy có thể cache kết quả 404 trong một khoảng thời gian. Khi phiên bản mới vừa được publish, negative cache có thể khiến client tiếp tục nhận 404 dù upstream đã có artifact.
+Nexus also has **Not Found Cache** (negative cache). If an artifact did not exist at request time, the proxy may cache the 404 result for a period. When a new version is published, negative cache can cause clients to keep receiving 404 even though upstream already has the artifact.
 
-Để làm mới dữ liệu metadata:
+To refresh metadata:
 
-1. Mở Settings → Repositories và chọn Maven proxy liên quan.
-2. Xác nhận Remote Storage URL trỏ đúng upstream.
-3. Kiểm tra Maximum Metadata Age và trạng thái Not Found Cache.
-4. Chọn **Invalidate Cache** trên proxy hoặc group phù hợp.
-5. Gửi lại request metadata để Nexus lấy dữ liệu mới theo cache policy.
-6. So sánh XML và checksum sau khi cache được làm mới.
+1. Open Settings → Repositories and select the relevant Maven proxy.
+2. Confirm Remote Storage URL points to the right upstream.
+3. Check Maximum Metadata Age and Not Found Cache status.
+4. Select **Invalidate Cache** on the appropriate proxy or group.
+5. Re-request metadata so Nexus fetches fresh data per cache policy.
+6. Compare XML and checksums after the cache refreshes.
 
-Invalidate Cache làm hết hạn cache age để metadata được yêu cầu lại ở lần truy cập tiếp theo và xóa kết quả not-found đã cache. Khi chạy trên group, thao tác này ảnh hưởng tới các repository thành viên và xóa dữ liệu group cache như Maven metadata.
+Invalidate Cache expires cache age so metadata is re-requested on next access and clears cached not-found results. When run on a group, it affects member repositories and clears group cache data such as Maven metadata.
 
-**Invalidate Cache không tải lại binary đã cache và không xóa component khỏi local storage.** Nếu lỗi nằm ở nội dung JAR đã cache, chỉ invalidate metadata sẽ không sửa được binary.
+**Invalidate Cache does not re-download cached binaries and does not delete components from local storage.** If the corruption is in a cached JAR binary, invalidating metadata alone will not repair the binary.
 
-### 5.2. Làm mới local repository của Maven
+### 5.2. Refreshing Maven's Local Repository
 
-Maven lưu artifact và metadata trong local repository, mặc định thường là thư mục .m2/repository trong home của người dùng. Nếu chỉ một máy build lỗi, so sánh endpoint và cache với một máy khác trước khi thay đổi Nexus.
+Maven stores downloaded artifacts and metadata in its local repository, typically `.m2/repository` under the user's home directory. If only one build machine fails, compare endpoints and caches against another machine before modifying Nexus.
 
-Có thể buộc Maven kiểm tra lại metadata của release bị thiếu và SNAPSHOT cập nhật bằng:
+You can force Maven to recheck missing releases and updated SNAPSHOTs with:
 
 ~~~bash
 mvn -U -X verify
 ~~~
 
-Tùy updatePolicy, Maven có thể chỉ kiểm tra theo lịch **always**, **daily**, **interval:X** hoặc **never**. Cờ **-U** buộc Maven kiểm tra các release bị thiếu và SNAPSHOT đã cập nhật trên remote repository; nó không tự xóa cache phía Nexus và không bảo đảm proxy bỏ qua Maximum Metadata Age.
+Depending on updatePolicy, Maven may check on schedules like **always**, **daily**, **interval:X**, or **never**. The **-U** flag forces Maven to check for missing releases and updated SNAPSHOTs on remote repositories; it does not clear Nexus-side caches and does not guarantee a proxy bypasses Maximum Metadata Age.
 
-Nếu nghi ngờ một thư mục local cụ thể bị hỏng, lưu log cần thiết rồi xóa đúng thư mục tọa độ/phiên bản trong local repository để Maven tải lại. Ví dụ:
+If a specific local directory is suspected of corruption, save relevant logs and delete only that coordinate/version directory in the local repository so Maven re-downloads it. For example:
 
 ~~~bash
 rm -rf ~/.m2/repository/com/acme/payment-api/2.4.0
 ~~~
 
-Không xóa toàn bộ .m2/repository như bước đầu tiên; thao tác đó làm mất cache của mọi dependency và có thể khiến nhiều build phải tải lại. Cũng không dùng việc xóa local cache để che giấu checksum mismatch vẫn tái hiện khi tải trực tiếp từ Nexus.
+Do not delete the entire `.m2/repository` as a first step; doing so wipes caches for all dependencies and forces every build to re-download them. Also never use deleting local caches to mask a checksum mismatch that still reproduces when downloading directly from Nexus.
 
-## 6. Sửa metadata bị hỏng trong Maven hosted repository
+## 6. Repairing Corrupted Metadata in a Maven Hosted Repository
 
-Metadata ở hosted repository thường được tạo hoặc cập nhật bởi client thực hiện deploy. Nếu A-level metadata hoặc checksum sidecar đã bị hỏng, trước tiên xác định component nào đã được publish, có upload dở dang hay có quy trình ghi đè release không đúng chính sách.
+Metadata in a hosted repository is normally generated or updated by the deploying client. If A-level metadata or checksum sidecars become corrupted, first verify which components were published, whether any upload was interrupted, or whether an out-of-policy release overwrite occurred.
 
-Nexus Repository có tác vụ **Repair - Rebuild Maven repository metadata (maven-metadata.xml)**. Tác vụ này:
+Nexus Repository includes the task **Repair - Rebuild Maven repository metadata (maven-metadata.xml)**. This task:
 
-- Tái tạo maven-metadata.xml trong Maven hosted repository.
-- Kiểm tra các checksum .md5/.sha1 trong quá trình sửa.
-- Có tham số lọc để giới hạn component được xử lý.
-- Chỉ nên chạy thủ công khi repository metadata bị hỏng.
+- Regenerates maven-metadata.xml in a Maven hosted repository.
+- Checks `.md5`/`.sha1` checksums during repair.
+- Accepts filter parameters to scope which components are processed.
+- Should only be run manually when repository metadata is corrupted.
 
-Đây là tác vụ Repair, không phải thao tác bảo trì định kỳ. Sonatype khuyến nghị chỉ chạy các tác vụ Repair theo hướng dẫn của nhân viên hỗ trợ Sonatype. Trước khi thực hiện, lưu trạng thái lỗi, xác định phạm vi ảnh hưởng, kiểm tra backup và lên kế hoạch chạy trong cửa sổ bảo trì phù hợp.
+This is a Repair task, not routine maintenance. Sonatype recommends running Repair tasks only as directed by Sonatype support personnel. Before running it, capture the error state, determine blast radius, verify backups, and schedule execution in an appropriate maintenance window.
 
-Quy trình tham khảo:
+Reference workflow:
 
-1. Xác nhận repository là Maven hosted, không phải proxy.
-2. Đối chiếu artifact thực tế với tọa độ và metadata đang được phục vụ.
-3. Kiểm tra log deploy và checksum sidecar để xác định component bị ảnh hưởng.
-4. Tạo backup theo quy trình vận hành và xin xác nhận trước khi chạy Repair task.
-5. Vào System → Tasks, chọn tác vụ Repair - Rebuild Maven repository metadata và cấu hình phạm vi component cần xử lý.
-6. Theo dõi trạng thái task và log; sau khi hoàn tất, tải lại metadata và sidecar để kiểm tra hash, XML và danh sách phiên bản.
+1. Confirm the repository is Maven hosted, not a proxy.
+2. Cross-check actual artifacts against the coordinates and metadata currently served.
+3. Review deploy logs and checksum sidecars to identify affected components.
+4. Take a backup per operational procedure and obtain approval before running the Repair task.
+5. Go to System → Tasks, choose Repair - Rebuild Maven repository metadata, and configure the component scope to process.
+6. Monitor task status and logs; once complete, re-download metadata and sidecars to verify hashes, XML, and version lists.
 
-Không nhầm tác vụ này với **Rebuild repository search index**. Search index phục vụ tìm kiếm/browse; nó không tái tạo maven-metadata.xml. Cũng không dùng tác vụ metadata hosted để sửa cache của proxy. Với proxy, bắt đầu bằng kiểm tra upstream, cache age và Invalidate Cache.
+Do not confuse this task with **Rebuild repository search index**. Search index powers search/browse; it does not rebuild maven-metadata.xml. Also do not use hosted metadata tasks to fix proxy caches. For proxies, start with upstream checks, cache age, and Invalidate Cache.
 
-Nếu binary của một release đã publish bị sai, rebuild metadata không sửa được byte của JAR. Không ghi đè release đã phát hành để làm cho checksum khớp. Hãy xác định nguồn phát hành chuẩn, tuân thủ deployment policy và ưu tiên phát hành phiên bản mới. Chỉ xóa component và deploy lại khi quy trình quản trị artifact của tổ chức cho phép, đã đánh giá tác động tới consumer và có kế hoạch khôi phục.
+If a published release's binary itself is wrong, rebuilding metadata will not fix the JAR's bytes. Never overwrite an already-published release to force checksums to match. Identify the canonical release source, respect deployment policy, and prefer publishing a new version. Only delete a component and redeploy when organizational artifact governance permits, consumer impact is assessed, and a rollback plan exists.
 
-## 7. Kiểm tra riêng với SNAPSHOT
+## 7. Specific Checks for SNAPSHOTs
 
-SNAPSHOT có thể được publish nhiều lần dưới cùng base version, ví dụ **2.5-SNAPSHOT**. Maven metadata cấp V ánh xạ base version này tới các tệp timestamped. Vì vậy, metadata có thể thay đổi trong khi base version không đổi.
+A SNAPSHOT may be published multiple times under the same base version, e.g., **2.5-SNAPSHOT**. V-level Maven metadata maps that base version to timestamped files. Consequently, metadata can change while the base version remains identical.
 
-Khi gặp SNAPSHOT không khớp:
+When encountering a SNAPSHOT mismatch:
 
-1. Kiểm tra pipeline deploy đã hoàn tất cả POM, JAR, classifier và checksum chưa.
-2. Đọc V-level maven-metadata.xml và ghi lại timestamp/buildNumber.
-3. Kiểm tra mọi tên tệp được metadata tham chiếu có tồn tại trong repository không.
-4. So sánh trực tiếp hosted/proxy/group và upstream.
-5. Kiểm tra updatePolicy của Maven và Maximum Metadata Age của Nexus proxy.
-6. Làm mới cache có kiểm soát, sau đó chạy Maven với -U để kiểm tra lại SNAPSHOT.
+1. Verify the deploy pipeline completed uploading POM, JAR, classifiers, and checksums.
+2. Read V-level maven-metadata.xml and note timestamp/buildNumber.
+3. Verify every filename referenced by metadata actually exists in the repository.
+4. Compare hosted/proxy/group and upstream directly.
+5. Check Maven updatePolicy and Nexus proxy Maximum Metadata Age.
+6. Refresh caches selectively, then run Maven with -U to re-verify the SNAPSHOT.
 
-Một pipeline bị ngắt giữa lúc publish có thể để lại tập tệp không đầy đủ. Cần kiểm tra log deploy và trạng thái upload thay vì chỉ xóa metadata. Tránh cho nhiều pipeline đồng thời deploy cùng một SNAPSHOT nếu chúng có thể ghi đè hoặc cập nhật metadata theo thứ tự không xác định.
+A pipeline interrupted mid-publish can leave an incomplete set of files. Inspect deploy logs and upload state rather than merely deleting metadata. Avoid having multiple concurrent pipelines deploy the exact same SNAPSHOT if they could overwrite or update metadata in non-deterministic order.
 
-Đối với release, áp dụng nguyên tắc bất biến: một tọa độ release đã phát hành không nên thay đổi nội dung. Nếu cần sửa lỗi, tạo version mới. SNAPSHOT là luồng phát triển có thể cập nhật; cần cấu hình cache và quy trình deploy phù hợp với tính chất đó.
+For releases, enforce immutability: once published, a release coordinate's contents should not change. If a bug fix is required, create a new version. SNAPSHOT is an updatable development stream; configure caching and deploy workflows appropriately for that lifecycle.
 
-## 8. Bảng nguyên nhân và cách xử lý
+## 8. Causes and Actions Summary Table
 
-| Dấu hiệu | Nguyên nhân có thể | Hành động phù hợp |
+| Symptom | Possible Cause | Appropriate Action |
 |---|---|---|
-| Group trả version cũ, proxy trực tiếp trả version mới | Group cache hoặc metadata tổng hợp chưa được làm mới | Kiểm tra group membership, thứ tự thành viên và Invalidate Cache trên group. |
-| Proxy trả version cũ, upstream đã có version mới | Maximum Metadata Age hoặc negative cache còn hiệu lực | Kiểm tra cache age, Not Found Cache và Invalidate Cache proxy. |
-| XML đúng nhưng .sha1 không khớp | Sidecar cũ, upload không đồng bộ hoặc cache trả hai phiên bản khác nhau | Tải lại XML và sidecar từ cùng endpoint; so sánh proxy, hosted và upstream. |
-| JAR không khớp .sha1 trên mọi endpoint | Artifact hoặc checksum ở nguồn phát hành đã sai | Xác minh nguồn chuẩn; kiểm tra pipeline publish; phát hành version mới nếu release bị sai. |
-| Chỉ một máy build báo checksum mismatch | Local repository có thể chứa file tải dở hoặc metadata cũ | So sánh endpoint, hash từ Nexus và xóa đúng thư mục tọa độ local sau khi lưu log. |
-| SNAPSHOT trỏ đến timestamped file không tồn tại | Metadata V-level cũ hoặc deploy chưa hoàn tất | Kiểm tra log publish, danh sách tệp, cache proxy và updatePolicy. |
-| Maven báo checksum missing | Upstream/hosted không có sidecar được kỳ vọng hoặc endpoint chặn request sidecar | Kiểm tra HTTP status của sidecar và chính sách checksum; xử lý nguồn phát hành. |
-| Repair metadata hoàn tất nhưng JAR vẫn mismatch | Sai lệch nằm ở binary, không phải maven-metadata.xml | Xác minh checksum của JAR và nguồn artifact; không chạy lặp lại rebuild metadata. |
+| Group returns old version, direct proxy returns new version | Group cache or aggregated metadata not refreshed | Check group membership, member order, and run Invalidate Cache on the group. |
+| Proxy returns old version, upstream already has new version | Maximum Metadata Age or negative cache still active | Check cache age, Not Found Cache, and Invalidate Cache on the proxy. |
+| XML matches, yet .sha1 mismatches | Stale sidecar, out-of-sync upload, or cache serving two different versions | Re-download XML and sidecar from the same endpoint; compare proxy, hosted, and upstream. |
+| JAR mismatches .sha1 across all endpoints | Artifact or checksum at the publishing source is wrong | Verify canonical source; inspect publish pipeline; release a new version if a release is bad. |
+| Only one build machine reports checksum mismatch | Local repository may hold a partial download or stale metadata | Compare endpoints and hashes from Nexus, then delete only that local coordinate folder after saving logs. |
+| SNAPSHOT points to non-existent timestamped file | Stale V-level metadata or incomplete deploy | Check publish logs, file list, proxy cache, and updatePolicy. |
+| Maven reports checksum missing | Upstream/hosted lacks expected sidecar or endpoint blocks sidecar requests | Check sidecar HTTP status and checksum policy; fix at publishing source. |
+| Metadata repair finishes yet JAR still mismatches | Discrepancy is in the binary, not maven-metadata.xml | Verify JAR checksum and artifact source; do not repeatedly rerun metadata rebuild. |
 
-## 9. Điều chỉnh checksum policy của Maven
+## 9. Adjusting Maven Checksum Policy
 
-Maven cho phép định nghĩa cách xử lý checksum trong repository policy:
+Maven lets you define checksum handling in repository policies:
 
-- **fail:** dừng phân giải nếu checksum thiếu hoặc không khớp.
-- **warn:** tiếp tục nhưng ghi cảnh báo.
-- **ignore:** bỏ qua việc kiểm tra checksum.
+- **fail:** aborts resolution if checksums are missing or mismatch.
+- **warn:** continues while logging a warning.
+- **ignore:** skips checksum verification.
 
-Ví dụ cấu hình repository trong profile Maven:
+Example repository configuration in a Maven profile:
 
 ~~~xml
 <repositories>
@@ -304,41 +304,40 @@ Ví dụ cấu hình repository trong profile Maven:
 </repositories>
 ~~~
 
-Trong CI/CD, **fail** giúp pipeline dừng khi checksum không hợp lệ, để đội vận hành điều tra trước khi artifact đi tiếp vào quy trình phát hành. **warn** có thể hữu ích khi đánh giá tác động chuyển đổi chính sách; **ignore** bỏ qua bằng chứng toàn vẹn và không nên dùng như cách khắc phục mismatch.
+In CI/CD, **fail** stops the pipeline when checksums are invalid so operations can investigate before flawed artifacts advance further in the release pipeline. **warn** can help assess impact during policy rollouts; **ignore** discards integrity checks and should never be used as a workaround for mismatches.
 
-Checksum policy là quyết định của Maven client đối với dữ liệu tải về. Nó không sửa metadata trong Nexus, không tạo lại checksum sidecar và không thay đổi cache của proxy.
+Checksum policy is a Maven client decision on downloaded data. It does not repair metadata in Nexus, regenerate checksum sidecars, or alter proxy caching.
 
-## 10. Phòng ngừa lỗi lặp lại
+## 10. Preventing Recurring Errors
 
-- Giữ release bất biến; không redeploy cùng tọa độ release với byte khác.
-- Để một pipeline có trách nhiệm publish đầy đủ POM, artifact, metadata và checksum; kiểm tra kết quả deploy trước khi thông báo phát hành thành công.
-- Tách hosted repository nội bộ và proxy upstream; kiểm tra group membership và thứ tự thành viên để tránh cùng tọa độ có nhiều nguồn không rõ ưu tiên.
-- Chọn Maximum Metadata Age và Maximum Component Age theo tần suất cập nhật thực tế; không đặt giá trị quá thấp nếu upstream có giới hạn request.
-- Cấu hình updatePolicy phù hợp với release và SNAPSHOT; dùng -U trong bước xác minh khi cần kiểm tra phiên bản mới.
-- Theo dõi log Maven, log Nexus và log pipeline deploy; lưu lại URL, tọa độ, hash và thời điểm khi có sự cố.
-- Duy trì quy trình backup và kiểm thử phục hồi cho hosted repository; chỉ chạy Repair task khi đã xác định đúng loại dữ liệu và phạm vi hỏng.
-- Khi cần xác thực nguồn gốc artifact, bổ sung chữ ký số hoặc provenance. Checksum sidecar đơn lẻ không phải bằng chứng về danh tính nhà phát hành.
+- Keep releases immutable; never redeploy the same release coordinates with different bytes.
+- Make a single pipeline responsible for publishing complete POM, artifact, metadata, and checksums; verify deploy results before announcing release success.
+- Separate internal hosted repositories from upstream proxies; verify group membership and member order so the same coordinates do not have ambiguous competing sources.
+- Set Maximum Metadata Age and Maximum Component Age according to actual update frequency; avoid setting values too low if upstream enforces request limits.
+- Configure updatePolicy appropriately for releases and SNAPSHOTs; use -U in verification steps when checking for fresh versions.
+- Monitor Maven logs, Nexus logs, and deploy pipeline logs; record URLs, coordinates, hashes, and timestamps during incidents.
+- Maintain backup and tested restore procedures for hosted repositories; only run Repair tasks after confirming the data type and corruption scope.
+- When origin authenticity is required, add digital signatures or provenance. Standalone checksum sidecars do not prove publisher identity.
 
-## 11. Checklist xử lý sự cố
+## 11. Troubleshooting Checklist
 
-- [ ] Xác định đúng tệp lỗi: maven-metadata.xml, checksum sidecar, POM hay binary.
-- [ ] Ghi lại GAV, classifier/extension, repository URL và log Maven đầy đủ.
-- [ ] Phân biệt checksum mismatch, checksum missing và metadata XML sai nội dung.
-- [ ] Tải tệp và sidecar từ cùng endpoint, tự tính hash và đối chiếu.
-- [ ] So sánh group, từng hosted/proxy member và upstream.
-- [ ] Kiểm tra Maven local repository, updatePolicy và tùy chọn -U.
-- [ ] Kiểm tra Maximum Metadata Age, Maximum Component Age và negative cache của proxy.
-- [ ] Chỉ Invalidate Cache khi cần làm mới metadata/cache; nhớ rằng thao tác này không tải lại binary đã cache.
-- [ ] Chỉ dùng Repair - Rebuild Maven repository metadata cho metadata hỏng ở Maven hosted repository và theo hướng dẫn vận hành phù hợp.
-- [ ] Xác minh lại metadata, checksum và artifact bằng request thực tế trước khi mở lại pipeline.
+- [ ] Identified the exact failing file: maven-metadata.xml, checksum sidecar, POM, or binary.
+- [ ] Recorded GAV, classifier/extension, repository URL, and full Maven logs.
+- [ ] Distinguished checksum mismatch, checksum missing, and malformed/wrong XML metadata content.
+- [ ] Downloaded the file and sidecar from the same endpoint, computed hash locally, and compared.
+- [ ] Compared group, individual hosted/proxy members, and upstream.
+- [ ] Checked Maven local repository, updatePolicy, and `-U` option.
+- [ ] Checked Maximum Metadata Age, Maximum Component Age, and proxy negative cache.
+- [ ] Used Invalidate Cache only when refreshing metadata/cache; remembered it does not re-download cached binaries.
+- [ ] Used Repair - Rebuild Maven repository metadata only for corrupted metadata in Maven hosted repositories under proper operational guidance.
+- [ ] Re-verified metadata, checksums, and artifact via live requests before reopening pipelines.
 
-## Tài liệu tham khảo
+## References
 
-- [Apache Maven: Maven Metadata](https://maven.apache.org/repositories/metadata.html) — G-level, A-level, V-level metadata và cách Maven dùng maven-metadata.xml.
-- [Apache Maven: Repository Layout](https://maven.apache.org/repository/layout.html) — đường dẫn artifact, metadata và checksum sidecar theo Maven layout.
-- [Apache Maven Resolver: Checksums](https://maven.apache.org/resolver/about-checksums.html) — cơ chế kiểm tra checksum của artifact và metadata, cùng giới hạn về độ tin cậy.
-- [Apache Maven: Settings Reference](https://maven.apache.org/settings.html) — checksumPolicy và updatePolicy cho releases/snapshots.
-- [Sonatype: Configurable Repository Fields](https://help.sonatype.com/en/configurable-repository-fields.html) — Maximum Metadata Age, Maximum Component Age và Not Found Cache của proxy.
-- [Sonatype: Repository Actions](https://help.sonatype.com/en/repository-actions.html) — Invalidate Cache và phạm vi tác động tới group members.
-- [Sonatype: Tasks](https://help.sonatype.com/en/tasks.html) — Repair - Rebuild Maven repository metadata và các tác vụ bảo trì liên quan.
-
+- [Apache Maven: Maven Metadata](https://maven.apache.org/repositories/metadata.html) — G-level, A-level, V-level metadata and how Maven uses maven-metadata.xml.
+- [Apache Maven: Repository Layout](https://maven.apache.org/repository/layout.html) — artifact paths, metadata, and checksum sidecars per Maven layout.
+- [Apache Maven Resolver: Checksums](https://maven.apache.org/resolver/about-checksums.html) — artifact and metadata checksum verification mechanics and trust limitations.
+- [Apache Maven: Settings Reference](https://maven.apache.org/settings.html) — checksumPolicy and updatePolicy for releases/snapshots.
+- [Sonatype: Configurable Repository Fields](https://help.sonatype.com/en/configurable-repository-fields.html) — proxy Maximum Metadata Age, Maximum Component Age, and Not Found Cache.
+- [Sonatype: Repository Actions](https://help.sonatype.com/en/repository-actions.html) — Invalidate Cache and impact scope on group members.
+- [Sonatype: Tasks](https://help.sonatype.com/en/tasks.html) — Repair - Rebuild Maven repository metadata and related maintenance tasks.

@@ -1,70 +1,70 @@
-# Viết ví dụ thành công, lỗi, dữ liệu biên và tương tác nhiều bước
+# Writing Success, Error, Boundary, and Multi-Step Interaction Examples
 
-Một trang tài liệu API chỉ có tên endpoint, danh sách trường và response **200 OK** chưa đủ để một nhóm khác tích hợp an toàn. Khi viết client thực tế, người triển khai cần biết **phải gửi gì**, **điều gì được coi là thành công**, **lỗi nào cần sửa dữ liệu**, **lỗi nào có thể thử lại**, **giá trị null và trường vắng mặt có nghĩa gì**, cũng như **trạng thái nào xuất hiện sau nhiều lời gọi liên tiếp**.
+An API doc page listing only endpoint names, field tables, and a **200 OK** response is insufficient for safe integration. When writing real clients, implementers need to know **what to send**, **what counts as success**, **which errors require fixing data**, **which errors can be retried**, **what null vs omitted fields mean**, and **what states emerge across multiple consecutive calls**.
 
-Ví dụ, tài liệu **POST /v1/orders** chỉ ghi “Tạo đơn hàng” và response **201** sẽ chưa trả lời: sản phẩm hết hàng nhận lỗi nào, một lệnh gửi hai lần có tạo hai đơn không, ETag dùng khi sửa đơn ra sao, đơn **pending** có được xem là đã thanh toán không, hoặc client xử lý thế nào khi server commit nhưng kết nối bị mất.
+For instance, **POST /v1/orders** docs showing only "Create order" and **201** fail to answer: which error fires when an item is out of stock, whether sending the command twice creates two orders, how ETag works on edits, whether a **pending** order counts as paid, or how the client recovers when the server commits yet the connection drops.
 
-Trong chương **Đặc tả và tài liệu phục vụ tích hợp** của module **INTEGRATION_API_FUNDAMENTALS**, API được xem như **hợp đồng giao tiếp giữa các hệ thống**. Bài này hướng dẫn viết bộ ví dụ vừa **đúng giao thức**, vừa **phản ánh ngữ nghĩa nghiệp vụ**, vừa đủ chi tiết để client, đội kiểm thử và nhóm vận hành dựa vào. Ta dùng một API quản lý đơn hàng giả định, sau đó mở rộng sang phân trang, cập nhật có điều kiện, tác vụ bất đồng bộ và webhook.
+In the **Specifications and Documentation for Integration** chapter of the **INTEGRATION_API_FUNDAMENTALS** module, an API is treated as a **communication contract between systems**. This lesson teaches how to write examples that are **protocol-accurate**, **semantically faithful**, and detailed enough for client developers, QA teams, and operations teams to rely on. We use a hypothetical order management API, extending it to pagination, conditional updates, asynchronous jobs, and webhooks.
 
-## 1. Ví dụ trong tài liệu là một phần của hợp đồng, không chỉ để minh họa giao diện
+## 1. Documentation Examples Are Part of the Contract, Not Just UI Garnish
 
-Một **API example** là tình huống cụ thể gồm đầu vào, phản hồi hoặc diễn tiến trạng thái dự kiến. Nó giúp trả lời những điều khó nhìn ra từ một schema đơn lẻ:
+An **API example** is a concrete scenario comprising inputs, responses, or expected state progressions. It answers things hard to see in a standalone schema:
 
-- **Cách gọi:** method, đường dẫn, query, header, media type, authentication và body.
-- **Đầu vào hợp lệ:** trường bắt buộc, lựa chọn giá trị, đơn vị dữ liệu, giới hạn và giá trị mặc định.
-- **Kết quả:** status HTTP, Location, ETag, metadata, lỗi có cấu trúc và tác dụng nghiệp vụ.
-- **Ngoại lệ:** request nào bị từ chối, điều kiện nào gây lỗi và caller phải hành động gì.
-- **Trình tự:** trong nhiều bước, khi nào lấy ID/ETag, khi nào chờ, khi nào được làm tiếp.
-- **Khả năng phục hồi:** retry, idempotency, kết quả chưa rõ sau timeout, kiểm tra trạng thái và xử lý event lặp.
+- **How to invoke:** method, path, query params, headers, media type, authentication, and body.
+- **Valid inputs:** required fields, allowed choices, data units, bounds, and defaults.
+- **Outcomes:** HTTP status, `Location`, `ETag`, metadata, structured errors, and business effects.
+- **Exceptions:** which requests are rejected, what triggers errors, and what callers should do.
+- **Sequencing:** across multiple steps, when to capture IDs/ETags, when to wait, and when to proceed.
+- **Recoverability:** retries, idempotency, uncertain outcomes after timeouts, status checks, and duplicate events.
 
-Một ví dụ tốt vừa **sao chép được về mặt kỹ thuật** sau khi thay placeholder, vừa **không khiến client suy ra cam kết không tồn tại**. Nếu tài liệu nói “HTTP 202 nghĩa báo cáo đã sẵn sàng”, trong khi thực tế worker còn chạy, vấn đề không chỉ là văn phong mà là **một sai lệch hợp đồng**.
+A strong example is both **technically runnable** once placeholders are replaced and **never misleads clients into assuming non-existent guarantees**. If docs say "HTTP 202 means the report is ready" while background workers are still running, that is not a phrasing flaw—it is a **contract violation**.
 
-### 1.1. Bốn nhóm ví dụ tối thiểu
+### 1.1. Four Minimum Example Categories
 
-| Nhóm ví dụ | Câu hỏi được trả lời | Minh họa |
+| Example category | Question answered | Illustration |
 | --- | --- | --- |
-| **Thành công (happy path)** | Request hợp lệ đi tới kết quả nào? | Tạo đơn trả 201, GET trả đơn đã tạo |
-| **Lỗi (error path)** | Điều kiện sai được phát hiện và caller xử lý thế nào? | Quantity âm trả 422; thiếu quyền trả 403 |
-| **Dữ liệu biên (edge cases)** | Ranh giới giữa các giá trị gần giống nhau ra sao? | Field vắng mặt khác null; trang rỗng khác lỗi |
-| **Tương tác nhiều bước (workflow)** | Các lời gọi liên quan với nhau như thế nào? | Tạo đơn → đọc ETag → xác nhận → theo dõi thanh toán |
+| **Happy path** | What outcome does a valid request reach? | Create order returns `201`, `GET` returns created order |
+| **Error path** | How are failures detected and handled by callers? | Negative quantity returns `422`; unauthorized returns `403` |
+| **Edge cases** | How do boundaries between similar values behave? | Missing field differs from `null`; empty page differs from error |
+| **Multi-step workflow** | How do calls chain together? | Create order → read ETag → confirm → track payment |
 
-Chỉ viết happy path có thể đủ để demo nhanh, nhưng không đủ để **lập trình xử lý lỗi và bảo toàn dữ liệu**. Ngược lại, liệt kê hàng chục mã lỗi mà không có một luồng thành công hoàn chỉnh cũng khiến người học không biết bắt đầu ở đâu.
+Writing only happy paths suffices for a quick demo, not for **error handling and data integrity**. Conversely, listing dozens of error codes without one complete working flow leaves newcomers lost.
 
-### 1.2. Phân biệt example với schema và test
+### 1.2. Distinguishing Examples, Schemas, and Tests
 
-| Thành phần | Vai trò |
+| Artifact | Role |
 | --- | --- |
-| **Schema** | Mô tả những hình dạng dữ liệu được chấp nhận, ràng buộc kiểu, required, enum, pattern và quan hệ có thể biểu diễn |
-| **Example** | Cho một trường hợp cụ thể theo ngữ cảnh, gồm giá trị và kỳ vọng |
-| **Specification/contract** | Tổng hợp đường đi, giao thức, schema, semantics, security, lỗi, limits và phiên bản |
-| **Contract test** | Kiểm tra implementation hoặc client tuân theo những kỳ vọng có thể kiểm chứng |
-| **Integration test** | Kiểm chứng các thành phần thực sự phối hợp, có thể bao gồm state, quyền, database và dependency |
+| **Schema** | Defines accepted data shapes, types, requiredness, enums, patterns, and expressible relations |
+| **Example** | Shows one contextual case with concrete values and expectations |
+| **Specification/contract** | Combines routes, protocol, schemas, semantics, security, errors, limits, and versioning |
+| **Contract test** | Verifies implementation or client complies with testable expectations |
+| **Integration test** | Verifies real components cooperate across state, permissions, databases, and dependencies |
 
-Một example đúng JSON **chưa chứng minh endpoint hoạt động đúng**. Một schema hợp lệ cũng **không tự chứng minh** side effect như không tạo thanh toán trùng. Ví dụ là công cụ nối giữa ngôn ngữ mô tả, thiết kế hợp đồng và test.
+A syntactically valid JSON example **does not prove the endpoint works**. A valid schema **does not prove** side effects like avoiding duplicate payments. Examples bridge prose descriptions, contract design, and automated tests.
 
-## 2. Chuẩn bị một ngữ cảnh xuyên suốt trước khi viết ví dụ
+## 2. Establish a Shared Context Before Writing Examples
 
-Giả sử **Order API** phục vụ nhiều tổ chức. Mọi ví dụ sau là **hợp đồng giả định để học**, không phải endpoint của một nhà cung cấp thực:
+Suppose **Order API** serves multiple organizations. Every example below is a **hypothetical contract for learning**, not a live provider endpoint:
 
-| Mục | Quy ước minh họa |
+| Item | Illustrative convention |
 | --- | --- |
 | Base URL | **https://api.example.test** |
-| Phiên bản giao diện | **v1** ở path |
-| Định danh caller | Bearer access token từ hệ thống xác thực |
-| Ranh giới tenant | Server xác định tenant theo danh tính/quyền đã xác minh, không tin một tenant ID tự khai |
-| Đơn vị tiền | **amount_minor_units** là số nguyên theo đơn vị nhỏ nhất của đồng tiền; ví dụ VND = số đồng |
-| Thời gian | Dùng RFC 3339 với timezone rõ, ví dụ **2026-11-27T08:00:00Z** |
-| Tạo đơn | **POST /v1/orders** có Idempotency-Key |
-| Đọc và sửa đơn | **GET/PATCH /v1/orders/{order_id}**; PATCH dùng If-Match |
-| Liệt kê | **GET /v1/orders?status=...&limit=...&cursor=...** |
-| Tạo export | **POST /v1/order-exports**, trả 202 và operation ID |
-| Nhận webhook | **POST /v1/webhooks/payments**, xác minh chữ ký theo provider |
+| Interface version | **v1** in path |
+| Caller identity | Bearer access token from authentication system |
+| Tenant boundary | Server resolves tenant from verified identity/permissions, never trusting a self-declared tenant ID |
+| Monetary unit | **amount_minor_units** as integer in currency's smallest unit (e.g., VND = đồng) |
+| Timestamps | RFC 3339 with explicit timezone, e.g., **2026-11-27T08:00:00Z** |
+| Create order | **POST /v1/orders** with `Idempotency-Key` |
+| Read & update order | **GET/PATCH /v1/orders/{order_id}**; PATCH uses `If-Match` |
+| List orders | **GET /v1/orders?status=...&limit=...&cursor=...** |
+| Create export | **POST /v1/order-exports**, returns `202` and operation ID |
+| Receive webhook | **POST /v1/webhooks/payments**, signature verified per provider |
 
-Mỗi ví dụ dùng ID giả như **ord_901**, **sku_101**, **op_501**, tenant **org_sun**; token, signature và URL không truy cập được. Các ID không mang nghĩa là bí mật hay bằng chứng quyền truy cập.
+Examples use synthetic IDs like **ord_901**, **sku_101**, **op_501**, and tenant **org_sun**; tokens, signatures, and URLs are unreachable placeholders. IDs never act as secrets or proof of authorization.
 
-### 2.1. Mô hình dữ liệu tối thiểu
+### 2.1. Minimal Data Model
 
-Một đơn hàng có thể được biểu diễn như sau:
+An order may be represented as:
 
 ~~~json
 {
@@ -84,32 +84,32 @@ Một đơn hàng có thể được biểu diễn như sau:
 }
 ~~~
 
-Các quyết định cần được nói rõ ở tài liệu thật:
+Decisions real docs must make explicit:
 
-- **status** là enum nào, có mở rộng trong tương lai không, các transition hợp lệ là gì?
-- **quantity** là số nguyên dương trong phạm vi nào?
-- **total_amount_minor_units** do server tính từ giá có thẩm quyền, không chỉ lấy từ body client.
-- **shipping_note: null** nghĩa là chưa có ghi chú; **không được suy ra null giống mọi giá trị khác**.
-- Một **order_id** duy nhất trong phạm vi nào, tồn tại bao lâu và có được tái sử dụng không?
-- Response trường **items** rỗng có hợp lệ trong trạng thái draft hay không?
+- What enum values does **status** have, can it expand later, and which transitions are valid?
+- What positive integer range bounds **quantity**?
+- **total_amount_minor_units** is calculated by the server from authoritative prices, not taken from the client body.
+- **shipping_note: null** means no note is present; **do not treat `null` as identical to every other value**.
+- Within what scope is **order_id** unique, how long does it live, and can it ever be reused?
+- Is an empty **items** array valid in `draft` status?
 
-### 2.2. Gắn nhãn “hợp lệ”, “không hợp lệ” và “trạng thái trước”
+### 2.2. Label "Valid," "Invalid," and "Preconditions" Explicitly
 
-Mỗi mẫu nên ghi đủ ba khía cạnh:
+Every sample should capture three elements:
 
-1. **Điều kiện trước (precondition):** ví dụ sản phẩm còn hàng, user có quyền tạo đơn, order đang draft.
-2. **Hành động:** request cụ thể; với workflow dài, có thể nhiều request.
-3. **Kỳ vọng:** status, body, header, trạng thái sau và side effect nào **không** được xảy ra.
+1. **Precondition:** e.g., item is in stock, user has create permission, order is `draft`.
+2. **Action:** concrete request (or sequence of requests for workflows).
+3. **Expectation:** status, body, headers, resulting state, and side effects that **must not** occur.
 
-Nếu một ví dụ lỗi không nói điều kiện trước, người học có thể không biết lỗi đến từ dữ liệu, quyền hay xung đột trạng thái. Nếu ví dụ chỉ ghi “400 Bad Request”, client không biết sửa field nào và có được retry không.
+If an error example omits preconditions, readers cannot tell whether the error stems from bad input, permissions, or a state conflict. If an example says only "400 Bad Request," clients do not know which field to fix or whether retrying helps.
 
-## 3. Viết happy path có thể thực hiện được
+## 3. Writing Actionable Happy Paths
 
-Một happy path tốt thường đi từ **request đầy đủ** tới **response đầy đủ**, sau đó giải thích **ý nghĩa trạng thái** và bước tiếp theo.
+A strong happy path runs from a **complete request** to a **complete response**, then explains **state meaning** and next steps.
 
-### 3.1. Ví dụ tạo đơn thành công: POST và 201 Created
+### 3.1. Order Creation Example: POST and `201 Created`
 
-**Giả định trước:** caller đã xác thực và có quyền tạo đơn trong tenant đang hoạt động; sản phẩm **sku_101** hợp lệ và còn đủ số lượng; API hỗ trợ idempotency theo key cho cùng ý định.
+**Preconditions:** caller is authenticated and permitted to create orders in the active tenant; product **sku_101** is valid with sufficient stock; the API enforces idempotency per key for the same intent.
 
 ~~~http
 POST /v1/orders HTTP/1.1
@@ -127,11 +127,11 @@ Accept: application/json
       "quantity": 2
     }
   ],
-  "shipping_note": "Giao tại quầy lễ tân"
+  "shipping_note": "Deliver at reception desk"
 }
 ~~~
 
-Server tính đơn giá từ nguồn dữ liệu được phép và tạo đơn. Response minh họa:
+The server looks up authoritative prices and creates the order. Illustrative response:
 
 ~~~http
 HTTP/1.1 201 Created
@@ -152,27 +152,27 @@ Cache-Control: no-store
       "unit_price_minor_units": 250000
     }
   ],
-  "shipping_note": "Giao tại quầy lễ tân",
+  "shipping_note": "Deliver at reception desk",
   "created_at": "2026-11-27T08:00:00Z"
 }
 ~~~
 
-**Kết luận đúng:** tài nguyên order **ord_901** đã được tạo theo ngữ nghĩa của POST này và có thể truy cập tại Location khi caller còn quyền. **Kết luận không đúng:** order đã được thanh toán hoặc giao hàng. Trạng thái **draft** cho biết những bước tiếp theo vẫn chưa hoàn tất.
+**Valid conclusion:** order resource **ord_901** has been created under this POST's semantics and can be read at `Location` while authorized. **Invalid conclusion:** the order is already paid or shipped. `status: draft` indicates downstream steps are not yet complete.
 
-Giải thích trong tài liệu:
+Documentation annotations:
 
-| Chi tiết | Ý nghĩa với caller |
+| Detail | Meaning for caller |
 | --- | --- |
-| **201 Created** | Resource được tạo theo hợp đồng endpoint |
-| **Location** | URI có thể sử dụng cho GET/đọc trạng thái |
-| **ETag** | Validator do server phát hành để hỗ trợ request có điều kiện |
-| **Idempotency-Key** | Client giữ nguyên khi retry cùng ý định; server không tạo đơn thứ hai theo chính sách đã công bố |
-| **status: draft** | Chưa xác nhận/hoàn tất workflow |
-| **total_amount_minor_units** | Số tiền được tính bởi hệ thống, theo đơn vị và currency đã nêu |
+| **201 Created** | Resource created per endpoint contract |
+| **Location** | URI usable for GET/status reads |
+| **ETag** | Server-issued validator supporting conditional requests |
+| **Idempotency-Key** | Client keeps unchanged when retrying same intent; server avoids duplicate orders per published policy |
+| **status: draft** | Workflow not yet confirmed/completed |
+| **total_amount_minor_units** | Server-computed total in stated currency and units |
 
-Tài liệu cần nêu **thời hạn idempotency record** và hành vi khi key trùng nhưng body khác. Không nên ngầm hứa “dùng mãi một key không bao giờ tạo trùng” nếu hệ thống chỉ giữ record trong một khoảng có hạn.
+Docs must specify **idempotency record retention** and behavior when a key matches with a different body. Never imply "reusing a key forever prevents duplicates" if records expire after a bounded window.
 
-### 3.2. Ví dụ đọc lại tài nguyên: GET và 200 OK
+### 3.2. Retrieving the Resource: GET and `200 OK`
 
 ~~~http
 GET /v1/orders/ord_901 HTTP/1.1
@@ -199,32 +199,32 @@ Cache-Control: no-store
       "unit_price_minor_units": 250000
     }
   ],
-  "shipping_note": "Giao tại quầy lễ tân",
+  "shipping_note": "Deliver at reception desk",
   "created_at": "2026-11-27T08:00:00Z"
 }
 ~~~
 
-Việc lặp lại một phần body trong hai response là **có chủ đích**: người học thấy rằng POST trả tài nguyên vừa tạo, còn GET cho phép tra cứu độc lập theo URI. Nếu hợp đồng của hệ thống chỉ trả **id** lúc tạo, phải viết ví dụ phù hợp với quyết định đó, không tự khẳng định 201 luôn phải có toàn bộ representation.
+Repeating the body across both responses is **intentional**: learners see that POST returns the created resource while GET retrieves it independently by URI. If your system returns only **id** on creation, adjust the example accordingly instead of assuming `201` must always return the full representation.
 
-### 3.3. Vì sao không nên chỉ đưa một đoạn JSON rời?
+### 3.3. Why Isolated JSON Snippets Are Insufficient
 
-Chỉ nhìn:
+Seeing only:
 
 ~~~json
 {"id":"ord_901","status":"draft"}
 ~~~
 
-client chưa biết đây là request hay response, đến từ endpoint nào, sau thao tác gì, token đặt ở đâu, status HTTP gì và có ETag hay Location không. Có thể dùng JSON ngắn khi minh họa **một trường riêng**, nhưng với **ví dụ tích hợp chính** nên có đủ HTTP request và response hoặc tương đương curl/SDK, kèm điều kiện tiên quyết và kết quả.
+leaves clients unsure whether it is a request or response, from which endpoint, after what action, where tokens go, what HTTP status applies, or whether `ETag` and `Location` exist. Short JSON snippets work when illustrating **a single field**, whereas **primary integration examples** should show full HTTP requests and responses (or equivalent cURL/SDK calls) with preconditions and outcomes.
 
-## 4. Viết error examples để caller biết nguyên nhân và hướng xử lý
+## 4. Writing Error Examples That Explain Cause and Remediation
 
-Một bộ ví dụ lỗi không nên chỉ gồm **400** và **500**. Trong tích hợp, các lỗi khác nhau đòi hỏi hành động khác nhau: sửa input, xác thực lại, xin quyền, đọc trạng thái mới, chờ quota, hoặc điều tra kết quả chưa xác định. Mục tiêu là giúp client **ra quyết định an toàn**, không đơn thuần hiển thị một thông báo.
+An error section should go far beyond **400** and **500**. Different errors demand different actions: fix input, re-authenticate, request permissions, reload state, wait for quota, or investigate uncertain outcomes. The goal is enabling clients to **make safe decisions**, not merely display an error banner.
 
-### 4.1. Dùng cấu trúc lỗi nhất quán
+### 4.1. Use a Consistent Error Structure
 
-API ví dụ sử dụng **Problem Details** theo ý tưởng của RFC 9457, với media type **application/problem+json**. Các thuộc tính chuẩn thường gặp gồm **type**, **title**, **status**, **detail**, **instance**; các thuộc tính như **code**, **invalid_params** hoặc **request_id** là phần mở rộng theo hợp đồng riêng.
+This example API uses **Problem Details** modeled on RFC 9457 with media type **application/problem+json**. Standard properties include **type**, **title**, **status**, **detail**, and **instance**; fields like **code**, **invalid_params**, and **request_id** are contract-specific extensions.
 
-Ví dụ lỗi validation:
+Validation error example:
 
 ~~~http
 HTTP/1.1 422 Unprocessable Content
@@ -235,7 +235,7 @@ Content-Type: application/problem+json
   "title": "Request validation failed",
   "status": 422,
   "code": "VALIDATION_FAILED",
-  "detail": "Một hoặc nhiều giá trị không thỏa điều kiện tạo đơn.",
+  "detail": "One or more values failed order creation constraints.",
   "invalid_params": [
     {
       "name": "items[0].quantity",
@@ -246,32 +246,32 @@ Content-Type: application/problem+json
 }
 ~~~
 
-**422** phù hợp khi nội dung request đã được hiểu nhưng không thể xử lý chỉ dẫn có trong đó theo ngữ nghĩa đã định nghĩa. Một API khác có thể dùng **400** cho dữ liệu validation tùy thiết kế; điều quan trọng là **quy ước nhất quán**, định nghĩa lỗi cụ thể và cung cấp ví dụ cho từng nhóm caller cần xử lý.
+**`422`** fits when request syntax is understood yet instructions cannot be processed under defined semantics. Another API may choose **`400`** for validation errors; what matters is **consistent conventions**, concrete error definitions, and examples for each failure class callers must handle.
 
-**Không lấy URI type của ví dụ làm tài liệu thật**: các URL trong bài là placeholder thuộc domain minh họa; trong sản phẩm, chúng cần dẫn tới mô tả lỗi có thể tìm được theo cơ chế công bố.
+**Do not treat example `type` URIs as live docs**: URLs here are placeholders on an illustrative domain; in production, they should resolve to published error descriptions per your documentation policy.
 
-### 4.2. Ma trận lỗi bắt buộc cho tình huống tạo và sửa đơn
+### 4.2. Essential Error Matrix for Creating and Updating Orders
 
-| Điều kiện | HTTP status thường cân nhắc | Mã ứng dụng minh họa | Caller nên làm gì? |
+| Condition | Typical HTTP status | Illustrative app code | What should the caller do? |
 | --- | --- | --- | --- |
-| JSON sai cú pháp | **400 Bad Request** | MALFORMED_JSON | Sửa serialization trước khi gửi lại |
-| Body đúng JSON nhưng quantity âm | **422 Unprocessable Content** | VALIDATION_FAILED | Sửa dữ liệu; không retry y nguyên |
-| Thiếu hoặc hết hạn token | **401 Unauthorized** | AUTHENTICATION_REQUIRED | Xác thực/refresh token theo cơ chế hợp lệ |
-| Token đúng nhưng thiếu quyền tạo đơn | **403 Forbidden** | PERMISSION_DENIED | Không retry với cùng quyền; xin quyền đúng |
-| Tài nguyên không tồn tại trong phạm vi được phép | **404 Not Found** | ORDER_NOT_FOUND | Kiểm tra ID và quyền; không đoán ID khác |
-| Đơn đang confirmed nhưng client muốn sửa theo luật cấm | **409 Conflict** | ORDER_STATE_CONFLICT | Đọc lại trạng thái và quyết định tiếp |
-| If-Match đã cũ | **412 Precondition Failed** | PRECONDITION_FAILED | GET lại ETag và quyết định lại patch |
-| Idempotency-Key cũ dùng cho payload khác | **409 Conflict** theo hợp đồng | IDEMPOTENCY_KEY_REUSED | Dùng key mới cho ý định mới, không ghi đè ý định cũ |
-| Vượt rate limit | **429 Too Many Requests** | RATE_LIMITED | Tôn trọng Retry-After/backoff |
-| Payload vượt giới hạn | **413 Content Too Large** | PAYLOAD_TOO_LARGE | Chia batch/giảm body, không retry nguyên dạng |
-| Hệ thống tạm không sẵn sàng | **503 Service Unavailable** | SERVICE_UNAVAILABLE | Retry có giới hạn; với write phải bảo vệ idempotency |
-| Gateway không nhận phản hồi upstream kịp | **504 Gateway Timeout** | Có thể không có mã JSON | Không suy ra chưa commit; tra cứu hoặc retry cùng key |
+| Invalid JSON syntax | **400 Bad Request** | `MALFORMED_JSON` | Fix serialization before resending |
+| Valid JSON, negative quantity | **422 Unprocessable Content** | `VALIDATION_FAILED` | Fix data; do not retry unchanged |
+| Missing or expired token | **401 Unauthorized** | `AUTHENTICATION_REQUIRED` | Authenticate/refresh token via valid flow |
+| Valid token, lacks permission | **403 Forbidden** | `PERMISSION_DENIED` | Do not retry with same privileges; request access |
+| Resource missing within allowed scope | **404 Not Found** | `ORDER_NOT_FOUND` | Check ID and permissions; do not probe other IDs |
+| Order confirmed, edit forbidden by rule | **409 Conflict** | `ORDER_STATE_CONFLICT` | Read current state and decide next step |
+| Stale `If-Match` | **412 Precondition Failed** | `PRECONDITION_FAILED` | GET latest ETag and reconsider patch |
+| Old `Idempotency-Key` with different payload | **409 Conflict** per contract | `IDEMPOTENCY_KEY_REUSED` | Mint new key for new intent; never overwrite old intent |
+| Rate limit exceeded | **429 Too Many Requests** | `RATE_LIMITED` | Honor `Retry-After`/backoff |
+| Payload exceeds limit | **413 Content Too Large** | `PAYLOAD_TOO_LARGE` | Split batch or shrink body; do not retry unchanged |
+| Service temporarily unavailable | **503 Service Unavailable** | `SERVICE_UNAVAILABLE` | Bounded retry; protect writes with idempotency |
+| Gateway timed out waiting on upstream | **504 Gateway Timeout** | May lack JSON code | Never assume uncommitted; look up or retry same key |
 
-Đây không phải bảng ánh xạ bắt buộc cho mọi API. Các mã lỗi có ý nghĩa HTTP cụ thể; cần chọn theo thao tác thực tế, không chỉ theo tên lỗi nghiệp vụ. Với lỗi do gateway/proxy, **body có thể rỗng hoặc không ở định dạng JSON**, nên client cần có fallback.
+This is not a rigid lookup table forced on every API. HTTP codes carry specific meanings; pick them based on the actual failure, not merely business error names. Remember gateway/proxy errors may return **empty or non-JSON bodies**, requiring safe client fallbacks.
 
-### 4.3. Ví dụ lỗi JSON sai và lỗi nghiệp vụ
+### 4.3. Malformed JSON vs Business Rule Error Examples
 
-**Sai cú pháp JSON** là lỗi ở tầng parse:
+**Malformed JSON** fails at parsing:
 
 ~~~http
 POST /v1/orders HTTP/1.1
@@ -280,7 +280,7 @@ Content-Type: application/json
 {"items":[{"product_id":"sku_101","quantity":2},]}
 ~~~
 
-Body trên **cố ý không hợp lệ** do dấu phẩy cuối mảng; không đưa nó vào nhóm “valid request examples” của OpenAPI. Phản hồi minh họa:
+This body is **intentionally invalid** due to the trailing comma; never put it in OpenAPI's "valid request examples." Illustrative response:
 
 ~~~http
 HTTP/1.1 400 Bad Request
@@ -294,7 +294,7 @@ Content-Type: application/problem+json
 }
 ~~~
 
-**Đúng JSON nhưng sai quy tắc nghiệp vụ:** quantity bằng 0:
+**Valid JSON violating a business rule:** `quantity` equals 0:
 
 ~~~json
 {
@@ -305,18 +305,18 @@ Content-Type: application/problem+json
 }
 ~~~
 
-Nếu contract yêu cầu quantity nguyên dương, server có thể trả **422** với **invalid_params**. Tài liệu nên giải thích **giới hạn giá trị và kiểu**, không chỉ biểu diễn một trường hợp sai.
+When the contract requires positive integers, the server returns **`422`** with **`invalid_params`**. Docs should explicitly state **value bounds and types**, not just show one invalid case.
 
-### 4.4. Ví dụ xác thực: 401 khác 403
+### 4.4. Authentication Examples: `401` vs `403`
 
-Giả sử request thiếu access token:
+Suppose a request omits the access token:
 
 ~~~http
 GET /v1/orders/ord_901 HTTP/1.1
 Accept: application/json
 ~~~
 
-Response theo cơ chế Bearer:
+Response under Bearer authentication:
 
 ~~~http
 HTTP/1.1 401 Unauthorized
@@ -331,9 +331,9 @@ Content-Type: application/problem+json
 }
 ~~~
 
-**401** yêu cầu challenge **WWW-Authenticate** theo semantics HTTP authentication. Nếu token hợp lệ nhưng caller thiếu quyền xem order, **403** có thể phù hợp. Trong API nhiều tenant, server có thể trả **404** cho tài nguyên ngoài phạm vi quyền nhằm tránh tiết lộ sự tồn tại theo chính sách; tài liệu không nên vô tình liệt kê rằng một order của tenant khác chắc chắn tồn tại.
+**`401`** includes a **`WWW-Authenticate`** challenge per HTTP authentication semantics. If the token is valid yet the caller lacks permission to view the order, **`403`** is appropriate. In multi-tenant APIs, servers may return **`404`** for out-of-scope resources to avoid disclosing existence per policy; docs must never accidentally confirm whether another tenant's order exists.
 
-Ví dụ thiếu quyền:
+Insufficient permissions example:
 
 ~~~http
 HTTP/1.1 403 Forbidden
@@ -344,15 +344,15 @@ Content-Type: application/problem+json
   "title": "Forbidden",
   "status": 403,
   "code": "PERMISSION_DENIED",
-  "detail": "Không có quyền thực hiện thao tác được yêu cầu."
+  "detail": "Not authorized to perform the requested action."
 }
 ~~~
 
-Các ví dụ lỗi bảo mật **không được chứa bearer token thật, tên tài khoản của tenant khác, nội dung rule nội bộ hoặc stack trace**.
+Security error examples **must never include real bearer tokens, other tenants' account names, internal rules, or stack traces**.
 
-### 4.5. Ví dụ conflict và precondition có thể khôi phục
+### 4.5. Recoverable Conflict and Precondition Examples
 
-Giả sử order đã chuyển sang **confirmed**, nhưng caller muốn sửa shipping_note theo hợp đồng chỉ cho phép khi draft:
+Suppose an order moved to **confirmed**, yet the caller tries editing `shipping_note`, which the contract allows only in `draft`:
 
 ~~~http
 HTTP/1.1 409 Conflict
@@ -363,12 +363,12 @@ Content-Type: application/problem+json
   "title": "Order state conflict",
   "status": 409,
   "code": "ORDER_STATE_CONFLICT",
-  "detail": "Chỉ được sửa ghi chú khi đơn đang ở trạng thái draft.",
+  "detail": "Shipping notes can only be edited while the order is in draft status.",
   "current_state": "confirmed"
 }
 ~~~
 
-Ngược lại, khi caller có **If-Match** của representation cũ nhưng một request khác đã cập nhật tài nguyên:
+By contrast, when the caller supplies an **`If-Match`** from an older representation after another request updated the resource:
 
 ~~~http
 HTTP/1.1 412 Precondition Failed
@@ -379,13 +379,13 @@ Content-Type: application/problem+json
   "title": "Precondition failed",
   "status": 412,
   "code": "STALE_ORDER_VERSION",
-  "detail": "Đơn hàng đã thay đổi kể từ lúc bạn đọc."
+  "detail": "The order has changed since you last retrieved it."
 }
 ~~~
 
-**409** ở ví dụ đầu là xung đột với **trạng thái nghiệp vụ**; **412** ở ví dụ sau là HTTP precondition thất bại. Đừng dùng hai mã một cách tùy ý nếu tài liệu đã quy định rõ cơ chế If-Match. **If-Match** phải được so với representation hiện tại của **URI đích**, theo nguyên tắc ETag strong comparison.
+**`409`** above signals a conflict with **business state**; **`412`** signals a failed HTTP precondition. Never swap the two arbitrarily when the contract specifies `If-Match`. **`If-Match`** must be compared against the current representation of the **target URI** using strong ETag comparison.
 
-### 4.6. Ví dụ 429 và 503: có thể chờ nhưng không chắc thành công
+### 4.6. `429` and `503` Examples: Wait, Without Guaranteeing Success
 
 ~~~http
 HTTP/1.1 429 Too Many Requests
@@ -400,47 +400,47 @@ Content-Type: application/problem+json
 }
 ~~~
 
-**Retry-After: 10** ở đây là **số giây** theo HTTP, không phải thời điểm hoàn tất chính xác. Một response **503** cũng có thể kèm Retry-After. Với mọi retry, client cần **deadline, số lần thử tối đa, backoff/jitter và bảo vệ lũy đẳng cho write**. Một request POST trả 503 có thể đã tác động tới hệ thống ngoài trước khi lỗi; không tự tạo đơn mới với Idempotency-Key mới.
+**`Retry-After: 10`** specifies **seconds** under HTTP, not an exact completion guarantee. A **`503`** response may also carry `Retry-After`. For all retries, clients need **deadlines, max attempts, backoff/jitter, and idempotency protection for writes**. A POST returning `503` may already have triggered external side effects before failing; never mint a new `Idempotency-Key` blindly.
 
-### 4.7. Mỗi ví dụ lỗi nên có phần “tác dụng phụ”
+### 4.7. Every Error Example Needs a "Side Effects" Note
 
-Nếu request thiếu quyền bị từ chối tại bước authorization, tài liệu có thể ghi **không có order nào được tạo**. Nhưng với **504 sau timeout của payment provider**, không nên ghi “không có khoản thu” nếu server không thể chứng minh. Có thể công bố **trạng thái chưa xác định và cách đối soát**.
+If an unauthorized request fails at the authorization gate, docs can state **no order was created**. For a **`504` after payment provider timeout**, never write "no charge occurred" unless the server can prove it—state **uncertain status and the reconciliation path** instead.
 
-Một cấu trúc tiện dùng:
+Helpful structure:
 
-| Thuộc tính mô tả | Ví dụ |
+| Documentation attribute | Example |
 | --- | --- |
-| Điều kiện gây lỗi | Order không còn draft khi PATCH |
-| HTTP status | 409 Conflict |
-| Error code | ORDER_STATE_CONFLICT |
-| Có side effect không? | Không sửa shipping_note trong request bị từ chối |
-| Retry nguyên request có ích không? | Không, trừ khi trạng thái/thông số thay đổi |
-| Hướng phục hồi | GET order hiện tại, quyết định lại thao tác |
+| Error trigger | Order no longer `draft` during PATCH |
+| HTTP status | `409 Conflict` |
+| Error code | `ORDER_STATE_CONFLICT` |
+| Any side effects? | Rejected request did not modify `shipping_note` |
+| Is retrying unchanged useful? | No, unless state/parameters change |
+| Recovery path | `GET` current order and re-evaluate action |
 
-Như vậy người đọc có thể triển khai error handling mà không phải đoán từ tiêu đề lỗi.
+This allows developers to write error handling without guessing from error titles.
 
-## 5. Viết edge-case examples: những giá trị giống nhau nhưng khác nghĩa
+## 5. Writing Edge-Case Examples: Similar Values, Different Meanings
 
-**Dữ liệu biên** không chỉ là số quá lớn hoặc chuỗi dài. Trong API, rất nhiều lỗi đến từ việc client hiểu sai **trường vắng mặt** so với **null**, **0** so với **không cung cấp**, **mảng rỗng** so với **lỗi**, hoặc **timestamp** không có timezone.
+**Edge cases** are not only huge integers or long strings. In APIs, most integration bugs stem from misinterpreting **missing fields** vs **`null`**, **`0`** vs **omitted**, **empty arrays** vs **errors**, or **timestamps** without time zones.
 
-### 5.1. Phân biệt missing, null, empty string và giá trị có nghĩa
+### 5.1. Distinguishing Missing, `null`, Empty String, and Meaningful Values
 
-Giả sử request tạo đơn có trường tùy chọn **shipping_note**. Hợp đồng ví dụ có thể định nghĩa:
+Suppose order creation has an optional **shipping_note** field. An example contract might define:
 
-| Dạng đầu vào | Ví dụ JSON | Ý nghĩa theo hợp đồng minh họa |
+| Input form | JSON example | Meaning under illustrative contract |
 | --- | --- | --- |
-| **Trường vắng mặt** | **{}** | Không cung cấp ghi chú; server áp dụng mặc định **null** |
-| **null** | **{"shipping_note":null}** | Không có ghi chú |
-| **Chuỗi rỗng** | **{"shipping_note":""}** | Không hợp lệ vì ghi chú nếu có phải chứa nội dung |
-| **Chuỗi khoảng trắng** | **{"shipping_note":"   "}** | Không hợp lệ nếu sau trim không còn nội dung |
-| **Chuỗi hợp lệ** | **{"shipping_note":"Giao ở lễ tân"}** | Lưu ghi chú sau kiểm tra độ dài |
-| **Sai kiểu** | **{"shipping_note":42}** | Lỗi validation, không ép ngầm sang string |
+| **Omitted field** | **{}** | No note supplied; server defaults to **`null`** |
+| **null** | **{"shipping_note":null}** | No note |
+| **Empty string** | **{"shipping_note":""}** | Invalid, because if present, a note must contain content |
+| **Whitespace-only string** | **{"shipping_note":"   "}** | Invalid if empty after trimming |
+| **Valid string** | **{"shipping_note":"Leave at reception"}** | Stored after length validation |
+| **Wrong type** | **{"shipping_note":42}** | Validation error; never implicitly coerced to string |
 
-**Không có quy tắc HTTP/JSON bắt buộc mọi API phải coi missing bằng null.** Bảng trên là **quy ước cần công bố**. Một API khác có thể cấm null khi tạo resource hoặc hiểu empty string là xóa nội dung; cách nào cũng phải nhất quán với schema và example.
+**No HTTP/JSON standard forces every API to equate missing with `null`.** This table is a **contract convention to publish**. Another API might forbid `null` on creation or treat `""` as clearing content; whichever rule you pick must align across schemas and examples.
 
-### 5.2. Missing và null đặc biệt quan trọng trong PATCH
+### 5.2. Missing vs `null` Is Especially Critical in PATCH
 
-Với **application/merge-patch+json** (JSON Merge Patch, RFC 7396), có các semantics đáng chú ý:
+With **application/merge-patch+json** (JSON Merge Patch, RFC 7396), specific semantics apply:
 
 ~~~http
 PATCH /v1/orders/ord_901 HTTP/1.1
@@ -448,11 +448,11 @@ Content-Type: application/merge-patch+json
 If-Match: "order-ord_901-r1"
 
 {
-  "shipping_note": "Giao ở cửa sau"
+  "shipping_note": "Leave at back entrance"
 }
 ~~~
 
-Trường **shipping_note** được đưa tới giá trị mới; những trường khác **không được chỉ định** vẫn giữ nguyên theo cơ chế Merge Patch.
+`shipping_note` updates to the new string; **unspecified fields remain unchanged** per Merge Patch rules.
 
 ~~~http
 PATCH /v1/orders/ord_901 HTTP/1.1
@@ -464,31 +464,31 @@ If-Match: "order-ord_901-r1"
 }
 ~~~
 
-Trong **JSON Merge Patch**, member có giá trị null mang ý nghĩa **loại bỏ member** khỏi target JSON document. Nếu domain model của API biểu diễn “không có ghi chú” bằng null, cần mô tả cách chuyển đổi giữa member bị loại bỏ và trạng thái lưu trữ. Điều này khác với một custom PATCH JSON body mà null có thể được định nghĩa theo ngữ nghĩa khác.
+In **JSON Merge Patch**, a member with value `null` means **delete that member** from the target JSON document. If your API domain model represents "no note" as `null`, document how member removal maps to stored state. This differs from custom PATCH JSON payloads where `null` may carry custom semantics.
 
-**Không tự coi PUT, JSON Merge Patch và JSON Patch giống nhau.** PUT có ngữ nghĩa thay thế trạng thái representation theo hợp đồng, JSON Merge Patch và JSON Patch (RFC 6902) có những cách biểu diễn thay đổi khác nhau. Phải viết ví dụ đúng với **Content-Type** thực sự được hỗ trợ.
+**Never assume PUT, JSON Merge Patch, and JSON Patch behave identically.** PUT replaces the representation per contract, while JSON Merge Patch and JSON Patch (RFC 6902) express mutations completely differently. Match examples strictly to supported **`Content-Type`**s.
 
-### 5.3. Số 0, số âm, phần thập phân và giới hạn
+### 5.3. Zero, Negatives, Decimals, and Bounds
 
-Giả sử **quantity** phải là số nguyên từ 1 đến 999:
+Suppose **quantity** must be an integer from 1 to 999:
 
-| Input | Hợp lệ? | Giải thích |
+| Input | Valid? | Explanation |
 | --- | --- | --- |
-| **1** | Có | Ranh giới thấp nhất |
-| **999** | Có | Ranh giới cao nhất |
-| **0** | Không | Ngoài miền dương |
-| **-1** | Không | Quantity âm |
-| **1.5** | Không | Không phải số nguyên |
-| **"2"** | Không theo hợp đồng strict | Chuỗi không phải JSON number |
-| **null** | Không | Trường bắt buộc, không chấp nhận null |
-| **1000** | Không | Vượt giới hạn |
-| Trường **quantity** vắng mặt | Không | Thiếu trường required |
+| **1** | Yes | Lowest valid boundary |
+| **999** | Yes | Highest valid boundary |
+| **0** | No | Outside positive domain |
+| **-1** | No | Negative quantity |
+| **1.5** | No | Not an integer |
+| **"2"** | No under strict contract | String, not a JSON number |
+| **null** | No | Required field; `null` rejected |
+| **1000** | No | Exceeds upper limit |
+| Missing **quantity** | No | Missing required field |
 
-Chọn ví dụ ở **ngay dưới/ngay trên ngưỡng** thay vì chỉ thử giá trị cực lớn: 0 và 1, 999 và 1000 chứng minh giới hạn chính xác. Với số tiền, nên dùng **integer minor units** hoặc representation decimal có quy ước rõ để tránh mất chính xác do floating point. **Không lấy JSON number theo mặc định làm bằng chứng tất cả ngôn ngữ biểu diễn số nguyên lớn một cách chính xác**.
+Include examples **just below and at the threshold** instead of testing only extreme numbers: `0` and `1`, `999` and `1000` prove exact bounds. For monetary values, use **integer minor units** or documented decimal strings to prevent floating-point drift. **Never assume all languages represent arbitrary large JSON numbers accurately.**
 
-### 5.4. Tiền tệ, giá trị decimal và đơn vị
+### 5.4. Currencies, Decimals, and Units
 
-Hai payload:
+Two payloads:
 
 ~~~json
 {
@@ -504,33 +504,33 @@ Hai payload:
 }
 ~~~
 
-chứa cùng số nhưng **khác nghĩa tiền tệ**. Cách hiểu minor units phụ thuộc currency và hợp đồng cụ thể. Nếu API sử dụng **amount_minor_units**, tài liệu phải nêu đơn vị và việc rounding, nguồn tỷ giá (nếu có), ràng buộc currency và hệ thống nào có quyền tính số tiền.
+hold the same integer yet represent **completely different monetary amounts**. Minor unit scaling depends on currency and contract rules. If an API uses **`amount_minor_units`**, document units, rounding, exchange-rate sources (if any), currency constraints, and which system holds authority to calculate totals.
 
-Nếu API nhận amount để thu tiền, cần kiểm tra quyền, hạn mức, state và giá cuối bằng nguồn có thẩm quyền. Một ví dụ chỉ sửa currency mà không đổi nghĩa đơn vị là **ví dụ sai**, dù JSON hợp lệ.
+If an API accepts a payment amount, validate permissions, caps, state, and final totals against an authoritative source. Swapping currency in an example without adjusting unit meaning creates a **wrong example**, even if the JSON validates.
 
-### 5.5. Chuỗi Unicode, whitespace và độ dài
+### 5.5. Unicode Strings, Whitespace, and Length
 
-Các đầu vào sau có thể cho kết quả khác:
+These inputs can yield different results:
 
 ~~~json
 {
-  "shipping_note": "Giao cho chị Hạnh – tầng 12"
+  "shipping_note": "Deliver to Ms. Hanh – Floor 12"
 }
 ~~~
 
 ~~~json
 {
-  "shipping_note": " Giao cho chị Hạnh – tầng 12 "
+  "shipping_note": " Deliver to Ms. Hanh – Floor 12 "
 }
 ~~~
 
-Tài liệu cần công bố: **có trim không**, giới hạn tính theo byte, Unicode scalar/code point hay grapheme, có chuẩn hóa Unicode không, giá trị có được giữ nguyên khi GET lại không. Nếu giới hạn 200 ký tự nhưng implementation kiểm tra **200 byte UTF-8**, một chuỗi tiếng Việt có thể bị từ chối sớm hơn kỳ vọng. Không viết “maxLength 200 ký tự” một cách mơ hồ khi hệ thống tính khác.
+Documentation must state: **whether whitespace is trimmed**, whether limits count UTF-8 bytes, Unicode scalar/code points, or grapheme clusters, whether Unicode normalization runs, and whether GET returns the value verbatim. If the docs say "200 characters" while the backend checks **200 UTF-8 bytes**, Vietnamese diacritics can be rejected earlier than expected. Never write an ambiguous "maxLength 200 characters" when the implementation measures bytes.
 
-Không nên loại bỏ hoặc làm hỏng dấu tiếng Việt, emoji và ký tự ngoài ASCII chỉ để giản lược ví dụ. Dùng dữ liệu Unicode trong bộ test giúp phát hiện lỗi encoding, serialization và độ dài.
+Avoid stripping Vietnamese accents, emojis, or non-ASCII characters just to simplify examples. Testing with Unicode catches encoding, serialization, and length bugs early.
 
-### 5.6. Timestamp và timezone
+### 5.6. Timestamps and Time Zones
 
-Một thời điểm rõ ràng:
+An unambiguous instant:
 
 ~~~json
 {
@@ -538,7 +538,7 @@ Một thời điểm rõ ràng:
 }
 ~~~
 
-Khác với:
+Differs from:
 
 ~~~json
 {
@@ -546,38 +546,38 @@ Khác với:
 }
 ~~~
 
-Chuỗi thứ hai không mang timezone/offset trong ví dụ này, nên có thể bị diễn giải khác giữa client. Nếu hợp đồng yêu cầu **RFC 3339 timestamp có offset**, cần công bố và đưa ví dụ với **Z** hoặc **+07:00** phù hợp. Nếu một field là **ngày địa phương** (ví dụ **2026-11-27** cho ngày giao hàng), không tự coi nó là một instant UTC.
+The second string omits timezone/offset here, inviting differing interpretations across clients. If the contract mandates **RFC 3339 timestamps with offsets**, document that and show **`Z`** or **`+07:00`** consistently. If a field is a **local calendar date** (e.g., **`2026-11-27`** for delivery date), never treat it as a UTC instant.
 
-Các trường hợp biên nên có:
+Boundary cases to include:
 
-- Timestamp có offset hợp lệ, ví dụ **2026-11-27T15:00:00+07:00**.
-- Giá trị nằm sát ranh giới khoảng truy vấn; xác định **inclusive/exclusive** cho from và to.
-- Request **from > to** phải lỗi hoặc được xử lý theo quy tắc minh bạch.
-- Ngày không tồn tại, thời gian không đúng định dạng và cách xử lý độ chính xác phần giây.
-- Tránh phụ thuộc timezone máy client hoặc server khi tính khoảng ngày nghiệp vụ.
+- Valid timestamp with explicit offset, e.g., **2026-11-27T15:00:00+07:00**.
+- Boundary values on query ranges; state **inclusive/exclusive** bounds for `from` and `to`.
+- **`from > to`** must return a defined error or documented handling.
+- Non-existent calendar dates, malformed times, and fractional-second precision handling.
+- Avoid relying on client or server local timezones for business date ranges.
 
-### 5.7. Trường unknown và enum chưa nhận diện
+### 5.7. Unknown Fields and Unrecognized Enums
 
-Ví dụ service thêm trạng thái order mới **awaiting_manual_review**. Nếu contract status là enum đóng:
+Suppose the service adds a new order status **awaiting_manual_review**. If the contract defines `status` as a closed enum:
 
 ~~~text
 draft | confirmed | cancelled
 ~~~
 
-client có thể bị lỗi khi thấy giá trị mới. Nếu contract cho phép mở rộng enum, cần ví dụ phía gọi:
+clients may crash on the new value. If the contract permits extensible enums, provide a caller-side pattern:
 
 ~~~text
 switch status:
-  draft: cho phép thao tác phù hợp
-  confirmed: hiển thị đã xác nhận
-  cancelled: hiển thị đã hủy
-  otherwise: hiển thị "Đang xác minh trạng thái"
-             và không tự kết luận đã thanh toán/giao hàng
+  draft: allow draft actions
+  confirmed: display confirmed
+  cancelled: display cancelled
+  otherwise: display "Verifying status"
+             and never assume paid or shipped
 ~~~
 
-Đây là **pseudocode**. Không nên map mọi trạng thái lạ thành **confirmed** hoặc **paid**. Với những trường hợp liên quan đến tiền/quyền, unknown state nên dẫn tới xử lý bảo thủ và quan sát được.
+This is **pseudocode**. Never map unknown statuses by default to **confirmed** or **paid**. Where money or permissions are involved, unknown states must trigger conservative, observable handling.
 
-Tương tự, một response có field bổ sung:
+Similarly, a response adding a field:
 
 ~~~json
 {
@@ -587,13 +587,13 @@ Tương tự, một response có field bổ sung:
 }
 ~~~
 
-có thể tương thích nếu contract cho phép extension và client được thiết kế bỏ qua field không biết. Nhưng nếu client được cung cấp schema đóng với **additionalProperties: false**, cần đánh giá thay đổi theo policy version; không suy “thêm field luôn an toàn”.
+remains compatible when contracts permit extensions and clients ignore unknown fields. Yet if clients use closed schemas with **`additionalProperties: false`**, evaluate additions under version policy rather than assuming "adding fields is always safe."
 
-## 6. Ví dụ phân trang và tập kết quả rỗng
+## 6. Pagination and Empty Result Set Examples
 
-Một endpoint liệt kê nên có ví dụ ít nhất cho **trang đầu**, **trang tiếp**, **trang cuối** và **không có bản ghi**. Một response rỗng **không nhất thiết là lỗi**.
+A list endpoint should provide examples for at least **first page**, **next page**, **final page**, and **zero matching records**. An empty response **is not automatically an error**.
 
-### 6.1. Trang đầu có next_cursor
+### 6.1. First Page with `next_cursor`
 
 ~~~http
 GET /v1/orders?status=confirmed&limit=2 HTTP/1.1
@@ -619,7 +619,7 @@ Cache-Control: no-store
 }
 ~~~
 
-### 6.2. Trang tiếp theo và trang cuối
+### 6.2. Next Page and Final Page
 
 ~~~http
 GET /v1/orders?status=confirmed&limit=2&cursor=cursor-for-next-page HTTP/1.1
@@ -643,9 +643,9 @@ Content-Type: application/json
 }
 ~~~
 
-**next_cursor** trong bài là placeholder opaque; client không tự giải mã, tăng, ghép hoặc đổi cursor. **has_more: false** chỉ nói về việc còn trang theo quy tắc truy vấn hiện hành, không phải lúc nào cũng nói database sẽ không bao giờ có thêm đơn mới.
+**`next_cursor`** here is an opaque placeholder; clients must never decode, increment, concatenate, or forge cursors. **`has_more: false`** reflects the current query under consistency rules, not a guarantee that the database will never receive new orders later.
 
-### 6.3. Không có kết quả không phải 404
+### 6.3. No Results Is Not `404`
 
 ~~~http
 GET /v1/orders?status=cancelled&limit=2 HTTP/1.1
@@ -667,28 +667,28 @@ Content-Type: application/json
 }
 ~~~
 
-Trả **200 với mảng rỗng** thường phù hợp khi **collection endpoint tồn tại** nhưng bộ lọc không tìm thấy item. Khác với **GET /v1/orders/ord_unknown** có thể nhận 404 vì **resource theo ID** không tồn tại trong phạm vi có quyền.
+Returning **`200` with an empty array** fits when **the collection endpoint exists** yet filters match no items. This differs from **`GET /v1/orders/ord_unknown`**, which returns `404` because that specific **resource by ID** is missing or unauthorized.
 
-### 6.4. Ranh giới phân trang và filter
+### 6.4. Pagination and Filtering Boundaries
 
-| Trường hợp | Điều nên có trong tài liệu |
+| Scenario | What docs must clarify |
 | --- | --- |
-| **limit** vắng mặt | Giá trị mặc định và max |
-| **limit=0** | Từ chối hay có ý nghĩa đặc biệt? |
-| **limit vượt max** | 400 hay server clamp về max? |
-| Cursor hết hạn | Lỗi nào, có được bắt đầu lại từ trang đầu không? |
-| Thay filter/sort khi dùng cursor cũ | Bị từ chối hay cursor gắn filter cũ? |
-| Bản ghi được thêm/xóa giữa hai trang | Quy tắc consistency, có thể lặp/bỏ sót không? |
-| Tổng số bản ghi | Count exact, approximate hay không cung cấp? |
-| Tenant/permission thay đổi | Cursor có còn dùng được không; có lọc lại quyền không? |
+| **`limit`** omitted | Default and maximum values |
+| **`limit=0`** | Rejected or special behavior? |
+| **`limit` above max** | `400` error or server clamps to max? |
+| Expired cursor | Which error code; can traversal restart from page 1? |
+| Changing filter/sort with old cursor | Rejected or cursor binds old filter? |
+| Items added/deleted between pages | Consistency guarantees; can duplicates/skips occur? |
+| Total record count | Exact, estimated, or omitted? |
+| Tenant/permissions changed | Does cursor stay valid; are permissions re-filtered? |
 
-Không giả định **data.length nhỏ hơn limit** luôn đồng nghĩa hết dữ liệu nếu API dùng cơ chế pagination có thể trả trang ngắn; hãy dùng **has_more/next_cursor** theo hợp đồng. Ví dụ cần thể hiện chính sách thực tế để tránh client dừng quá sớm.
+Never assume **`data.length < limit`** means pagination finished if the API can emit short pages; rely on **`has_more`/`next_cursor`** per contract. Examples should mirror real policy so clients do not stop prematurely.
 
-## 7. Ví dụ tương tác nhiều bước: tạo, đọc, sửa và xử lý xung đột
+## 7. Multi-Step Workflow Examples: Create, Read, Update, and Resolve Conflicts
 
-Một người dùng không chỉ gọi POST tạo order rồi dừng. Trong nhiều ứng dụng, họ cần đọc tài nguyên, cập nhật ghi chú, gửi lệnh xác nhận, có thể gặp người khác sửa cùng lúc và phải xử lý **ETag thay đổi**. Một workflow example giúp nối những endpoint này thành **một tiến trình có trạng thái và thứ tự hợp lệ**.
+Users rarely call POST once and stop. Typically they retrieve resources, update notes, submit confirmations, collide with concurrent editors, and handle **changing ETags**. Workflow examples connect isolated endpoints into **ordered, stateful progressions**.
 
-### 7.1. Sơ đồ chuỗi thao tác
+### 7.1. Sequence Diagram
 
 ~~~mermaid
 sequenceDiagram
@@ -708,11 +708,11 @@ sequenceDiagram
     A-->>C: 200 OK, status succeeded
 ~~~
 
-Sơ đồ là **một hợp đồng minh họa**: API có thể xác nhận đồng bộ hoặc bất đồng bộ tùy nghiệp vụ, và tên endpoint **/confirm** không phải cú pháp HTTP bắt buộc. Điều cần giữ là **mỗi mũi tên có phản hồi và ngữ nghĩa cụ thể**, không gộp “đã gửi lệnh xác nhận” với “đã xác nhận đơn”.
+This diagram shows **one illustrative contract**: confirmation can be synchronous or asynchronous by domain, and `/confirm` is not a mandatory HTTP convention. What matters is **each arrow has an explicit response and meaning**, never conflating "confirmation submitted" with "order confirmed."
 
-### 7.2. Bước 1: tạo đơn và lưu thông tin cần dùng ở bước sau
+### 7.2. Step 1: Create Order and Save State for Subsequent Calls
 
-Sau POST tạo đơn thành công, client giữ:
+After POST succeeds, the client keeps:
 
 ~~~json
 {
@@ -723,9 +723,9 @@ Sau POST tạo đơn thành công, client giữ:
 }
 ~~~
 
-Đây là **dữ liệu trạng thái client minh họa**, không nhất thiết là body API. ETag trong JSON được escape dấu nháy vì giá trị HTTP ETag bao gồm dấu nháy; client nên giữ nguyên chuỗi validator do server gửi, không tự tạo hoặc tăng revision từ r1 lên r2.
+This is **illustrative client state**, not necessarily an API payload. The ETag quotes are escaped in JSON because HTTP ETag strings include surrounding quotes; clients must store the exact validator string returned by the server rather than fabricating or incrementing revisions from `r1` to `r2`.
 
-### 7.3. Bước 2: sửa ghi chú bằng conditional request
+### 7.3. Step 2: Update Note with a Conditional Request
 
 ~~~http
 PATCH /v1/orders/ord_901 HTTP/1.1
@@ -735,7 +735,7 @@ If-Match: "order-ord_901-r1"
 Content-Type: application/merge-patch+json
 
 {
-  "shipping_note": "Giao cho bộ phận kế toán"
+  "shipping_note": "Deliver to accounting department"
 }
 ~~~
 
@@ -747,15 +747,15 @@ Content-Type: application/json
 {
   "id": "ord_901",
   "status": "draft",
-  "shipping_note": "Giao cho bộ phận kế toán"
+  "shipping_note": "Deliver to accounting department"
 }
 ~~~
 
-**Kết luận:** PATCH đã cập nhật representation theo điều kiện If-Match của URI đích. Từ giờ client nên dùng **ETag mới** cho các thay đổi có điều kiện khác. Không giả định chỉ một field đổi nên ETag có thể giữ nguyên nếu server thực sự đã thay đổi representation.
+**Conclusion:** PATCH updated the representation matching the target URI's `If-Match` precondition. From here on, the client uses the **new ETag** for future conditional mutations. Never assume changing one field leaves the ETag unchanged when the server updated the representation.
 
-### 7.4. Bước 3: một client khác cập nhật trước
+### 7.4. Step 3: Another Client Updates First
 
-Giả sử hai nhân viên đã đọc order cùng lúc ở revision r2. Nhân viên A sửa ghi chú trước, làm ETag trở thành r3. Nhân viên B vẫn dùng r2:
+Suppose two staff members read the order at revision `r2`. Staff A edits the note first, advancing ETag to `r3`. Staff B submits using `r2`:
 
 ~~~http
 PATCH /v1/orders/ord_901 HTTP/1.1
@@ -764,7 +764,7 @@ If-Match: "order-ord_901-r2"
 Content-Type: application/merge-patch+json
 
 {
-  "shipping_note": "Để ngoài cổng"
+  "shipping_note": "Leave at front gate"
 }
 ~~~
 
@@ -782,16 +782,16 @@ Content-Type: application/problem+json
 }
 ~~~
 
-**Client không nên lấy r3 rồi gửi lại bản sửa cũ một cách mù quáng**, vì như vậy có thể xóa thay đổi hợp lệ của nhân viên A. Quy trình khôi phục:
+**The client must not blindly fetch `r3` and replay its old edit**, as that overwrites Staff A's valid update. Recovery steps:
 
-1. GET lại tài nguyên trong phạm vi quyền.
-2. Hiển thị/so sánh giá trị mới và ý định sửa của người dùng.
-3. Nếu vẫn hợp lệ, gửi PATCH mới với **ETag hiện tại**.
-4. Nếu trạng thái nghiệp vụ đã chuyển sang confirmed thì tuân thủ quy tắc không được sửa.
+1. `GET` the resource again within authorized scope.
+2. Display/compare the latest value against the user's intended edit.
+3. If still appropriate, submit a new PATCH with the **current ETag**.
+4. If status has moved to `confirmed`, respect rules forbidding edits.
 
-Ví dụ này minh họa **optimistic concurrency**, không phải API contract v1/v2. ETag là validator của một representation và không đồng nghĩa phiên bản release hay phiên bản database schema.
+This illustrates **optimistic concurrency**, not API contract versioning (`v1`/`v2`). ETags validate representations and do not equate to release versions or database schema migrations.
 
-### 7.5. Bước 4: xác nhận đơn, nhưng hoàn tất sau
+### 7.5. Step 4: Confirm Order, Completing Asynchronously
 
 ~~~http
 POST /v1/orders/ord_901/confirm HTTP/1.1
@@ -816,9 +816,9 @@ Retry-After: 3
 }
 ~~~
 
-**202 nghĩa là thao tác xác nhận được chấp nhận để xử lý**, không tự chứng minh đơn đã confirmed. Nếu thao tác có thể phát sinh thanh toán hoặc giữ tồn kho, cần công bố idempotency và cách xử lý khi kết nối mất.
+**`202` means the confirm operation was accepted for processing**, not that the order is confirmed. If confirmation triggers payment or stock holds, publish idempotency and lost-connection recovery rules.
 
-Khi polling:
+When polling:
 
 ~~~http
 GET /v1/operations/op_201 HTTP/1.1
@@ -841,32 +841,32 @@ Content-Type: application/json
 }
 ~~~
 
-Ở đây **HTTP 200** chỉ nói request tra cứu operation thành công, còn **status: succeeded** nói công việc xác nhận đạt điều kiện cuối mà contract đã định nghĩa. Nếu business operation thất bại, GET operation vẫn có thể trả **HTTP 200** với **status: failed** và **error** có cấu trúc.
+Here **HTTP `200`** confirms only that reading the operation succeeded, while **`status: succeeded`** confirms the job reached its contract-defined terminal success state. If the business operation fails, `GET` operation may still return **HTTP `200`** with **`status: failed`** and a structured **`error`**.
 
-### 7.6. Tài liệu phải nêu thứ tự hợp lệ và tác vụ được phép lặp
+### 7.6. Docs Must Specify Valid Ordering and Repeatable Operations
 
-| Trạng thái hiện tại | Hành động | Kết quả kỳ vọng |
+| Current state | Action | Expected outcome |
 | --- | --- | --- |
-| **draft** | PATCH shipping_note với ETag đúng | Thành công; trả ETag mới |
-| **draft** | POST confirm lần đầu | Tạo hoặc nhận operation xác nhận |
-| **queued/running** | Gửi lại POST confirm cùng Idempotency-Key | Trả cùng operation/trạng thái theo policy; không chạy trùng |
-| **confirmed** | PATCH trường chỉ được sửa khi draft | 409 hoặc lỗi trạng thái được công bố |
-| **confirmed** | POST confirm lần nữa với key khác | Hành vi riêng: lỗi conflict hoặc trả kết quả lũy đẳng nếu contract định nghĩa |
-| **cancelled** | POST confirm | Từ chối nếu transition không được phép |
+| **draft** | PATCH `shipping_note` with current ETag | Succeeds; returns new ETag |
+| **draft** | First POST confirm | Creates/accepts confirmation operation |
+| **queued/running** | Repeat POST confirm with same `Idempotency-Key` | Returns same operation/status per policy; no duplicate run |
+| **confirmed** | PATCH field editable only in `draft` | `409` or documented state error |
+| **confirmed** | POST confirm again with different key | Specific behavior: conflict error or idempotent result per contract |
+| **cancelled** | POST confirm | Rejected if transition forbidden |
 
-Không được tự hứa “POST confirm luôn idempotent” chỉ vì thao tác là xác nhận. Cần biết server xử lý **cùng intent, cùng key và cùng trạng thái** ra sao, trong trường hợp có side effect ở các hệ thống phụ trợ.
+Never promise "POST confirm is always idempotent" merely because it confirms an action. Clarify how the server handles **same intent, same key, and current state** alongside downstream side effects.
 
-## 8. Ví dụ tác vụ bất đồng bộ: 202, operation status và kết quả cuối
+## 8. Asynchronous Task Examples: `202`, Operation Status, and Final Output
 
-Khi tạo một export mất nhiều phút, tài liệu chỉ có:
+When an export job takes several minutes, writing only:
 
 ~~~text
 POST /v1/order-exports -> 202
 ~~~
 
-là chưa đủ. Client cần biết **khi nào nhận được ID, tìm trạng thái ở đâu, làm gì khi failed và tải dữ liệu trong thời gian nào**.
+is inadequate. Clients need to know **when an ID arrives, where to check status, what to do on failure, and how long results remain downloadable**.
 
-### 8.1. Bước 1: tạo export
+### 8.1. Step 1: Create Export
 
 ~~~http
 POST /v1/order-exports HTTP/1.1
@@ -882,7 +882,7 @@ Content-Type: application/json
 }
 ~~~
 
-Ví dụ giả định **from** và **to** là ngày địa phương của tenant, **bao gồm cả hai ngày** theo quy tắc đã công bố. API thực tế cần quy định timezone, độ dài khoảng thời gian, quyền export và giới hạn số job đồng thời.
+This example assumes **`from`** and **`to`** are tenant-local calendar dates, **both inclusive** per published policy. Real APIs must define timezone, max range length, export permissions, and concurrent job limits.
 
 ~~~http
 HTTP/1.1 202 Accepted
@@ -898,9 +898,9 @@ Content-Type: application/json
 }
 ~~~
 
-**Điểm xác nhận cần công bố:** ví dụ này giả định operation đã được ghi nhận bền vững trước khi trả 202. HTTP 202 tự nó không quy định lưu vào database nào; provider phải định nghĩa mức độ bảo đảm xử lý của hệ thống riêng.
+**Confirmation point to publish:** this example assumes the operation is durably persisted before returning `202`. HTTP `202` by itself mandates no specific database; the provider must define its durability guarantees explicitly.
 
-### 8.2. Bước 2: operation đang xử lý
+### 8.2. Step 2: Operation In Progress
 
 ~~~http
 GET /v1/operations/op_501 HTTP/1.1
@@ -921,9 +921,9 @@ Content-Type: application/json
 }
 ~~~
 
-**Không cần bịa phần trăm tiến độ** nếu hệ thống không đo được chính xác. Một field **phase** có thể hữu ích hơn con số 87% vô căn cứ.
+**Do not fabricate progress percentages** if the system cannot measure them accurately. A **`phase`** field is far more useful than an arbitrary `87%`.
 
-### 8.3. Bước 3a: xuất thành công
+### 8.3. Step 3a: Export Succeeded
 
 ~~~http
 HTTP/1.1 200 OK
@@ -941,9 +941,9 @@ Content-Type: application/json
 }
 ~~~
 
-Một **result download URL** phải được kiểm tra quyền theo tenant và actor. Thời hạn **expires_at** là ví dụ cho khả năng tải file; nếu URL có chữ ký riêng với thời hạn ngắn hơn file retention, cần mô tả cách xin URL mới. Tài liệu cũng nên nêu định dạng CSV, encoding, schema cột, kích thước tối đa và cách xử lý file rỗng.
+A **`result` download URL** must enforce tenant and actor permissions. **`expires_at`** illustrates file download availability; if signed URLs expire sooner than file retention, explain how to request a fresh link. Also document CSV format, encoding, column schema, max size, and empty-file handling.
 
-### 8.4. Bước 3b: xuất thất bại sau khi đã 202
+### 8.4. Step 3b: Export Failed After `202`
 
 ~~~http
 HTTP/1.1 200 OK
@@ -955,49 +955,49 @@ Content-Type: application/json
   "completed_at": "2026-11-27T08:07:00Z",
   "error": {
     "code": "EXPORT_SOURCE_UNAVAILABLE",
-    "message": "Không thể lấy dữ liệu nguồn để xuất báo cáo."
+    "message": "Unable to retrieve source data for export."
   }
 }
 ~~~
 
-**Đây là ví dụ quan trọng:** HTTP 200 của **GET operation** có thể chứa **nghiệp vụ failed**. Không nên viết hướng dẫn client “nếu GET trả 200 thì thông báo báo cáo đã xong”. Phải kiểm tra **operation.status**.
+**Important example:** HTTP `200` on **`GET` operation** can carry **`failed` business status**. Never write client instructions saying "if GET returns 200, report the export is ready." Always inspect **`operation.status`**.
 
-### 8.5. Bước 3c: mất kết nối và không biết trạng thái
+### 8.5. Step 3c: Connection Lost and Outcome Uncertain
 
-Nếu POST đã commit operation nhưng response 202 bị mất trên mạng, client có thể **retry cùng Idempotency-Key và cùng input**, nếu đó là khả năng contract đã công bố. Không tạo job mới với key khác chỉ vì timeout.
+If POST committed the operation yet the `202` response was lost on the network, the client can **retry with the same `Idempotency-Key` and input** if supported by the published contract. Never create a new job with a new key solely due to timeout.
 
-Nếu GET operation timeout, client vẫn giữ **op_501** và chờ thử lại theo deadline/backoff. **Timeout của request GET không phải trạng thái failed của tác vụ export**. Phía gọi có thể báo “chưa xác định, tiếp tục kiểm tra sau” và lưu operation ID để phục hồi.
+If `GET` operation times out, the client keeps **`op_501`** and retries within its deadline/backoff budget. **A `GET` request timeout does not mean the export job failed.** The caller can report "pending verification, checking again" and retain the operation ID for recovery.
 
-### 8.6. Tài liệu cần nêu cả vòng đời operation
+### 8.6. Docs Must Cover the Full Operation Lifecycle
 
-| Câu hỏi | Điều tài liệu cần quyết định |
+| Question | What documentation must decide |
 | --- | --- |
-| 202 có nghĩa đã lưu bền ở đâu? | Điểm ACK/acceptance và khả năng phục hồi |
-| Các status hợp lệ? | queued, running, succeeded, failed, cancelled và các trạng thái khác nếu có |
-| Status nào là cuối? | Danh sách terminal state, quy tắc retry hoặc chuyển trạng thái |
-| Có thể cancel không? | Hủy yêu cầu khác hủy hoàn tất; race khi job đã commit |
-| Poll bao lâu một lần? | Khuyến nghị interval, giới hạn tần suất, Retry-After nếu được dùng theo contract |
-| Operation ID tồn tại bao lâu? | Retention và lỗi khi hết hạn |
-| Result file tồn tại bao lâu? | Download URL, quyền truy cập và thời hạn file riêng |
-| Có cho phép retry cùng key? | TTL, cách so sánh payload, kết quả với key đã tồn tại |
-| Job có thể thành công một phần? | Summary/result từng phần và trạng thái cuối phù hợp |
+| Where is `202` durably stored? | Acceptance point and crash recoverability |
+| Valid statuses? | `queued`, `running`, `succeeded`, `failed`, `cancelled`, and any others |
+| Which states are terminal? | Terminal state list, retry or transition rules |
+| Can it be cancelled? | Cancelling a request vs cancelling completed work; races at commit |
+| How often to poll? | Recommended interval, rate limits, `Retry-After` if used per contract |
+| How long do operation IDs live? | Retention window and error after expiration |
+| How long do result files live? | Download URL permissions and distinct file expiry |
+| Are same-key retries allowed? | TTL, payload comparison, response for existing key |
+| Can jobs partially succeed? | Partial summaries/results and matching terminal status |
 
-## 9. Ví dụ webhook: gửi sự kiện, xác nhận giao nhận và xử lý trùng
+## 9. Webhook Examples: Event Delivery, Acknowledgment, and Deduplication
 
-Webhook là một **chuỗi tương tác giữa hai hệ thống**, không chỉ là JSON event. Một bộ ví dụ cần thể hiện **bên nào gửi, bên nào nhận, chữ ký được xác minh thế nào, ACK có ý nghĩa gì và cùng sự kiện đến hai lần được xử lý ra sao**.
+A webhook is a **two-system interaction sequence**, not merely a JSON event payload. Examples must show **who sends, who receives, how signatures verify, what ACK means, and how duplicate deliveries are handled**.
 
-### 9.1. Vai trò và điều kiện trước
+### 9.1. Roles and Preconditions
 
-Trong ví dụ, **Payment Provider** phát event khi payment được xác nhận. **Merchant Receiver** là endpoint của bên bán nhận sự kiện.
+In this example, **Payment Provider** emits events when payments confirm. **Merchant Receiver** is the merchant's callback endpoint.
 
-Điều kiện trước:
+Preconditions:
 
-- Merchant đã đăng ký endpoint webhook qua một luồng được ủy quyền.
-- Hai bên đã thống nhất profile xác minh chữ ký; receiver giữ khóa/xác thực public key phù hợp trong kho an toàn.
-- Một payment ID được ràng buộc với order và tenant có thẩm quyền.
-- Receiver có nơi ghi **inbox/event ID bền vững** và worker xử lý nghiệp vụ.
+- Merchant registered the webhook endpoint via an authorized workflow.
+- Both sides agreed on a signature verification profile; the receiver stores keys/public keys securely.
+- Payment IDs bind authoritatively to orders and tenants.
+- Receiver maintains a **durable inbox/event ID store** and worker for business processing.
 
-### 9.2. Request event hợp lệ
+### 9.2. Valid Event Request
 
 ~~~http
 POST /v1/webhooks/payments HTTP/1.1
@@ -1019,9 +1019,9 @@ X-Webhook-Signature: <signature-placeholder>
 }
 ~~~
 
-**Các header và body này chỉ mô phỏng một profile webhook**, không phải định dạng chung của mọi provider. Việc xác minh HMAC/chữ ký có thể bao gồm raw body, timestamp, method, path hoặc một chuỗi chuẩn hóa theo tài liệu riêng. Receiver không thể kiểm chứng **signature-placeholder**, và không được dùng giá trị placeholder như credential thật.
+**These headers and body illustrate one webhook profile**, not a universal standard across all providers. HMAC/signature verification may cover raw body bytes, timestamp, method, path, or a canonical string per provider docs. Receivers cannot verify **`signature-placeholder`**, and placeholders must never be treated as real credentials.
 
-### 9.3. Receiver xác minh, lưu bền rồi trả ACK
+### 9.3. Receiver Verifies, Persists Durably, Then Returns ACK
 
 ~~~mermaid
 sequenceDiagram
@@ -1031,57 +1031,57 @@ sequenceDiagram
     participant W as Worker
     participant O as Order Database
     P->>R: POST evt_901 + signature
-    R->>R: Kiểm tra chữ ký/raw body/timestamp
-    R->>I: Claim event_id và lưu payload đã xác minh
-    I-->>R: Commit bền vững thành công
+    R->>R: Verify signature/raw body/timestamp
+    R->>I: Claim event_id and persist verified payload
+    I-->>R: Durable commit succeeded
     R-->>P: 204 No Content (ACK delivery)
-    W->>I: Đọc evt_901 chưa xử lý
-    W->>O: Kiểm tra payment, order, tenant và chuyển trạng thái
-    O-->>W: Commit thành công
-    W->>I: Đánh dấu processed và kết quả
+    W->>I: Read unprocessed evt_901
+    W->>O: Verify payment, order, tenant and transition state
+    O-->>W: Commit succeeded
+    W->>I: Mark processed and record outcome
 ~~~
 
-Response gửi provider:
+Response sent to provider:
 
 ~~~http
 HTTP/1.1 204 No Content
 ~~~
 
-Theo hợp đồng ví dụ, **204 ACK** nghĩa receiver đã **xác minh và tiếp nhận event bền vững**, không phải đã gửi hóa đơn hoặc cập nhật mọi hệ thống xong. Nếu bộ lưu trữ inbox không khả dụng, không nên trả 204 rồi để event mất; xử lý phản hồi lỗi phải theo chính sách retry thực tế của provider.
+Under this illustrative contract, **`204` ACK** means the receiver **verified and durably accepted the event**, not that invoices were sent or every downstream system updated. If the inbox store is unavailable, never return `204` and drop the event; return an error response matching the provider's retry policy.
 
-### 9.4. Event trùng nhưng hợp lệ
+### 9.4. Valid Duplicate Event
 
-Giả sử provider không nhận được 204 vì mạng lỗi nên gửi lại **evt_901**. Receiver xác minh signature của delivery mới và thấy event ID đã có trong inbox:
+Suppose the provider missed the `204` due to a network drop and resends **`evt_901`**. The receiver verifies the new delivery's signature and sees the event ID already recorded in the inbox:
 
 ~~~text
-Event ID đã lưu: evt_901
-Delivery mới:    evt_901
-Kết quả:         Không tạo side effect nghiệp vụ lần hai
-Phản hồi:        ACK theo hợp đồng provider, thường 2xx nếu event hợp lệ đã nhận
+Stored Event ID:  evt_901
+New Delivery:     evt_901
+Outcome:          Do not execute business side effects a second time
+Response:         ACK per provider contract, usually 2xx when valid event was already received
 ~~~
 
-Chính sách dedup cần gắn **provider identity + event ID** (và tenant/endpoint nếu cần). Không đánh dấu event ID vào inbox **trước khi xác minh nguồn**, vì bên tấn công có thể chiếm trước ID và làm mất event thật. Ngoài dedup event, cập nhật invoice/điểm thưởng phải có **bất biến và idempotency** để không tạo tác dụng phụ hai lần sau crash.
+Deduplication keys should bind **provider identity + event ID** (plus tenant/endpoint where appropriate). Never record an event ID into the inbox **before verifying authenticity**, as attackers could pre-claim IDs and block legitimate events. Beyond event dedup, invoice or loyalty updates need **invariants and idempotency** to avoid double side effects across crashes.
 
-### 9.5. Event hợp lệ nhưng nghiệp vụ thất bại
+### 9.5. Authentic Event Failing Business Rules
 
-Ví dụ event payment.succeeded có chữ ký đúng, nhưng order_id không tồn tại trong tenant mong đợi hoặc amount không khớp với giao dịch nội bộ. Receiver có thể **lưu sự kiện vào trạng thái cần điều tra**, không tự đánh dấu đơn là paid chỉ vì event có chữ ký đúng.
+Suppose a `payment.succeeded` event carries a valid signature, yet `order_id` does not exist in the expected tenant or the amount mismatches internal records. The receiver can **quarantine the event for investigation**, never blindly marking the order paid solely because the signature passed.
 
-Tài liệu cần phân biệt:
+Documentation must distinguish:
 
-| Kết quả | Ở tầng nào? | Hướng xử lý |
+| Outcome | At which layer? | Handling |
 | --- | --- | --- |
-| Chữ ký sai | Xác minh transport/proof | Từ chối delivery, không lưu như event đã xác thực |
-| Chữ ký đúng, inbox lưu thành công | Tiếp nhận delivery | ACK theo contract; xử lý sau |
-| Event trùng đã lưu | Dedup | Không lặp side effect; ACK theo contract provider |
-| Event xác thực nhưng thiếu tài nguyên | Business reconciliation | Ghi nhận lỗi, đối soát hoặc DLQ theo chính sách |
-| Event sai thứ tự với trạng thái mới | State transition | Không ghi đè trạng thái mới bằng trạng thái cũ |
-| Worker crash trước khi mark processed | Recoverability | Retry an toàn với idempotency/transaction phù hợp |
+| Invalid signature | Transport/proof verification | Reject delivery; do not persist as verified event |
+| Valid signature, inbox saved | Delivery acceptance | ACK per contract; process asynchronously |
+| Duplicate already stored | Deduplication | Skip duplicate side effects; ACK per provider contract |
+| Verified event missing resource | Business reconciliation | Log discrepancy, reconcile, or DLQ per policy |
+| Out-of-order event vs newer state | State transition | Never overwrite newer state with older state |
+| Worker crashes before marking processed | Recoverability | Safe retry via idempotency/transactions |
 
-**HTTP status trả về cho provider và business status của Shop A là hai loại kết quả khác nhau.** Tài liệu webhook tốt phải giúp cả hai phía hiểu sự khác biệt này.
+**The HTTP status returned to the provider and the merchant's internal order status are two distinct outcomes.** Good webhook docs make both sides understand that separation.
 
-## 10. Ví dụ timeout và retry: không suy ra chưa có tác dụng phụ
+## 10. Timeout and Retry Examples: Never Assume Zero Side Effects
 
-Một tình huống dễ bị bỏ sót khi chỉ thử happy path: server đã tạo tài nguyên nhưng **response mất trên mạng**.
+A scenario easily missed when testing only happy paths: the server created the resource, yet **the response was lost on the network**.
 
 ~~~mermaid
 sequenceDiagram
@@ -1089,28 +1089,28 @@ sequenceDiagram
     participant A as Order API
     participant D as Database
     C->>A: POST /orders, Idempotency-Key K
-    A->>D: Tạo ord_901 + record K trong transaction
-    D-->>A: COMMIT thành công
-    Note over A,C: Response 201 không tới được client
+    A->>D: Create ord_901 + record K in transaction
+    D-->>A: COMMIT succeeded
+    Note over A,C: 201 response never reaches client
     C--xA: Network timeout
-    C->>A: POST lại, cùng K và cùng payload
-    A->>D: Tra K, thấy ord_901 đã tạo
-    A-->>C: Kết quả/URI của cùng ý định theo policy
+    C->>A: Retry POST, same K and same payload
+    A->>D: Look up K, find ord_901 already created
+    A-->>C: Return result/URI of original intent per policy
 ~~~
 
-Nếu client nghĩ “timeout nghĩa là thất bại” và gửi lại bằng **Idempotency-Key mới**, server có thể tạo **đơn hàng thứ hai**. Tài liệu cần có ví dụ riêng:
+If the client assumes "timeout means failure" and retries with a **new `Idempotency-Key`**, the server can create a **second order**. Docs need dedicated examples:
 
-| Sự kiện | Client nên làm gì? |
+| Event | What should the client do? |
 | --- | --- |
-| POST mất response, không biết đã commit chưa | Retry cùng key và cùng payload nếu API hỗ trợ, hoặc tra cứu theo client reference |
-| Cùng key nhưng đổi quantity hoặc item | Không coi là retry cùng ý định; server từ chối theo policy |
-| POST trả 409 key mismatch | Không cố sửa body để khớp một ý định khác một cách đoán mò |
-| Operation đã running | Theo dõi operation ID; không tạo công việc mới |
-| Payment Provider timeout sau side effect khả dĩ | Dùng provider idempotency/đối soát, không tự thu tiền lần nữa |
+| POST response lost, commit unknown | Retry with same key and payload if supported, or look up by client reference |
+| Same key with changed quantity or item | Not a retry of the same intent; server rejects per policy |
+| POST returns `409` key mismatch | Never edit bodies to match another intent blindly |
+| Operation already `running` | Track operation ID; do not submit a new job |
+| Payment Provider timeout after possible charge | Use provider idempotency/reconciliation; never charge again blindly |
 
-### 10.1. Ví dụ key trùng với payload khác
+### 10.1. Same Key with Different Payload Example
 
-Lần đầu client đã tạo:
+Initially the client created:
 
 ~~~json
 {
@@ -1121,7 +1121,7 @@ Lần đầu client đã tạo:
 }
 ~~~
 
-Nếu cùng **Idempotency-Key** được gửi lại với quantity **3**, server có thể trả:
+If the same **`Idempotency-Key`** is resent with quantity **3**, the server can return:
 
 ~~~http
 HTTP/1.1 409 Conflict
@@ -1132,28 +1132,28 @@ Content-Type: application/problem+json
   "title": "Idempotency key reused",
   "status": 409,
   "code": "IDEMPOTENCY_KEY_REUSED",
-  "detail": "Khóa đã được dùng cho một ý định nghiệp vụ khác."
+  "detail": "The key has already been used for a different business intent."
 }
 ~~~
 
-**409 là quy ước API ví dụ**, không có một HTTP status bắt buộc duy nhất cho mọi trường hợp idempotency. Hợp đồng phải nói trường nào được dùng để so sánh cùng payload, phạm vi key theo client/tenant/operation và thời hạn lưu record.
+**`409` is an illustrative API convention**; there is no single mandatory HTTP status across all idempotency designs. The contract must state which fields form the payload fingerprint, key scoping (client/tenant/operation), and retention duration.
 
-### 10.2. Tài liệu phải nêu “thời điểm không chắc chắn”
+### 10.2. Document "Windows of Uncertainty"
 
-Không chỉ ghi “nếu timeout, retry”. Hãy mô tả:
+Do not simply write "on timeout, retry." Describe:
 
-1. **Lỗi trước khi server chấp nhận:** có thể chưa tạo gì, nhưng client không luôn chứng minh được điều này từ kết nối mạng.
-2. **Lỗi sau commit nhưng trước response:** nghiệp vụ đã xảy ra; cần idempotency/tra cứu.
-3. **Lỗi trong workflow nhiều service:** bước 1 có thể thành công, bước 2 chưa rõ; có thể cần trạng thái **payment_unknown**, **compensating** hoặc đối soát.
-4. **Lỗi khi callback:** bên gửi có thể retry; receiver phải chống xử lý trùng.
+1. **Failure before server accepts:** nothing may have been created, though clients cannot prove that from a network drop alone.
+2. **Failure after commit before response:** business effect occurred; needs idempotency/lookup.
+3. **Failure in multi-service workflows:** step 1 may have succeeded while step 2 is uncertain; may require **`payment_unknown`**, **`compensating`**, or reconciliation states.
+4. **Failure on callbacks:** sender may retry; receiver must prevent duplicate processing.
 
-Một tài liệu không mô tả những cửa sổ lỗi này dễ khiến client triển khai retry thành nguyên nhân gây mất tiền hoặc tạo dữ liệu trùng.
+Documentation omitting these windows leads clients to build retry loops that lose money or duplicate data.
 
-## 11. Viết ví dụ cho batch: all-or-nothing và partial success
+## 11. Batch Examples: All-or-Nothing vs Partial Success
 
-Một request chứa nhiều phần tử có thể được xử lý như **một đơn vị nguyên tử** hoặc **các phần tử độc lập**. Tài liệu phải thể hiện lựa chọn này, vì **200 OK** của request batch không nhất thiết có nghĩa mọi item thành công.
+A batch request can execute as **one atomic unit** or as **independent items**. Docs must clarify this choice, because **`200 OK`** on a batch does not automatically mean every item succeeded.
 
-### 11.1. Ví dụ batch all-or-nothing
+### 11.1. All-or-Nothing Batch Example
 
 ~~~http
 POST /v1/order-imports/validate-and-apply HTTP/1.1
@@ -1167,7 +1167,7 @@ Content-Type: application/json
 }
 ~~~
 
-Nếu contract là **all-or-nothing**, quantity âm của B khiến **không item nào được áp dụng**:
+Under an **all-or-nothing** contract, B's negative quantity prevents **any item from being applied**:
 
 ~~~http
 HTTP/1.1 422 Unprocessable Content
@@ -1184,11 +1184,11 @@ Content-Type: application/problem+json
 }
 ~~~
 
-**Kỳ vọng phụ:** không có bản ghi A hay B được commit. Validation trước khi ghi chưa đủ bảo đảm atomicity nếu trạng thái có thể thay đổi giữa kiểm tra và commit; implementation cần ranh giới transaction hoặc cơ chế tương ứng.
+**Additional expectation:** neither A nor B is committed. Pre-write validation alone does not guarantee atomicity if state can shift before commit; the implementation requires a transaction boundary or equivalent mechanism.
 
-### 11.2. Ví dụ batch thành công từng phần
+### 11.2. Partial Success Batch Example
 
-Nếu các item độc lập và hợp đồng cho phép partial success:
+When items are independent and the contract supports partial success:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -1214,27 +1214,27 @@ Content-Type: application/json
 }
 ~~~
 
-Ở đây **HTTP 200** nghĩa server đã xử lý request batch và trả báo cáo, còn client phải đọc **results** để biết từng item. Có thể thiết kế một status HTTP khác theo hợp đồng. **207 Multi-Status** xuất phát từ WebDAV và không phải yêu cầu bắt buộc cho mọi API batch.
+Here **HTTP `200`** means the server processed the batch and returned a per-item report; clients must inspect **`results`** for each element. Another HTTP status can be chosen per contract. **`207 Multi-Status`** comes from WebDAV and is not mandatory for batch APIs.
 
-### 11.3. Ví dụ retry sau partial success
+### 11.3. Retrying After Partial Success
 
-Nếu client nhận summary rồi retry lại toàn bộ batch:
+If a client reads the summary and resends the entire batch:
 
-- Item A đã tạo có thể bị tạo trùng nếu không có **client_ref/idempotency** ổn định và chính sách dedup.
-- Item B có thể được sửa quantity thành giá trị hợp lệ rồi gửi lại như **ý định mới**.
-- Tài liệu phải định nghĩa quan hệ giữa **batch ID**, **item ID**, **client_ref**, **idempotency key** và kết quả đã lưu.
+- Already-created item A can be duplicated without stable **`client_ref`/idempotency** and deduplication rules.
+- Item B can be fixed to a valid quantity and submitted as a **new intent**.
+- Docs must define how **batch ID**, **item ID**, **`client_ref`**, **idempotency keys**, and stored outcomes relate.
 
-Với batch có phần tử phụ thuộc nhau (ví dụ cập nhật tổng tiền và thuế của cùng invoice), partial success có thể vi phạm invariant dù từng item độc lập về mặt kỹ thuật. **Ví dụ phải phản ánh đơn vị nghiệp vụ được phép xử lý riêng**, không chỉ minh họa một status đẹp.
+For batches whose elements depend on each other (e.g., updating subtotal and tax on one invoice), partial success breaks invariants even when items look technically independent. **Examples must reflect legitimate independent business units**, not just showcase a tidy status.
 
-## 12. Đưa ví dụ vào OpenAPI một cách có cấu trúc
+## 12. Embedding Examples into OpenAPI in a Structured Way
 
-Một đặc tả OpenAPI hữu ích không nên chỉ mô tả schema và response code. Nó có thể đặt ví dụ **trực tiếp vào từng vị trí request body, parameter hoặc response media type**. Điều này giúp trình đọc tài liệu, SDK generator và contract checker tìm đúng mẫu cho từng operation.
+A helpful OpenAPI spec does more than list schemas and status codes. It places examples **directly on request bodies, parameters, and response media types** so doc renderers, SDK generators, and contract validators find exact samples per operation.
 
-### 12.1. Phân biệt schema, example và examples trong OpenAPI
+### 12.1. Distinguishing `schema`, `example`, and `examples` in OpenAPI
 
-Trong OpenAPI 3.1, một Media Type Object có thể chứa **example** hoặc **examples** (không dùng đồng thời hai cách tại cùng một vị trí). Trường **examples** là map tên ví dụ → Example Object hoặc Reference Object. Đối với content theo schema, giá trị ví dụ cần **phù hợp với schema và ngữ nghĩa contract**.
+In OpenAPI 3.1, a Media Type Object may contain **`example`** or **`examples`** (never both in the same location). **`examples`** maps example names to Example Objects or Reference Objects. For schema-backed content, example values must **conform to both the schema and contract semantics**.
 
-Ví dụ chỉ mô tả hai đầu vào hợp lệ:
+Example showing two valid inputs:
 
 ~~~yaml
 content:
@@ -1243,15 +1243,15 @@ content:
       $ref: "#/components/schemas/OrderCreate"
     examples:
       withNote:
-        summary: Đơn có ghi chú
+        summary: Order with note
         value:
           currency: VND
           items:
             - product_id: sku_101
               quantity: 2
-          shipping_note: Giao ở quầy lễ tân
+          shipping_note: Leave at reception desk
       withoutNote:
-        summary: Không cung cấp ghi chú
+        summary: No note supplied
         value:
           currency: VND
           items:
@@ -1259,35 +1259,35 @@ content:
               quantity: 1
 ~~~
 
-Ví dụ **withoutNote** không có trường shipping_note, cho thấy **field optional có thể vắng mặt**. Nếu schema cho phép null, có thể thêm ví dụ thứ ba **shipping_note: null**. Nhưng **quantity: -1** không được đưa vào tập **ví dụ request hợp lệ** của operation nếu schema chỉ cho phép minimum 1; trường hợp invalid cần được trình bày ở phần lỗi hoặc bài test negative riêng.
+**`withoutNote`** omits `shipping_note`, demonstrating that **an optional field can be absent**. If the schema permits `null`, add a third example with **`shipping_note: null`**. Never place **`quantity: -1`** inside an operation's **valid request examples** if the schema enforces `minimum: 1`; document invalid inputs in the error section or negative test fixtures.
 
-### 12.2. Ví dụ đặc tả OpenAPI 3.1 tối thiểu nhưng có thể theo dõi
+### 12.2. Minimal Yet Complete OpenAPI 3.1 Example
 
-Đoạn dưới sử dụng **OpenAPI 3.1.0** cho một POST tạo đơn, có security scheme, hai ví dụ request hợp lệ, response tạo thành công và response lỗi. Các URL và tài nguyên là minh họa:
+The snippet below uses **OpenAPI 3.1.0** for an order-creation POST, including a security scheme, two valid request examples, a success response, and error responses. URLs and resources are illustrative:
 
 ~~~yaml
 openapi: 3.1.0
 info:
   title: Example Order API
   version: 1.0.0
-  description: API ví dụ phục vụ học thiết kế hợp đồng.
+  description: Illustrative API for learning contract design.
 servers:
   - url: https://api.example.test
 paths:
   /v1/orders:
     post:
       operationId: createOrder
-      summary: Tạo đơn hàng ở trạng thái draft
+      summary: Create an order in draft status
       description: >
-        Client giữ nguyên Idempotency-Key khi thử lại cùng ý định.
-        201 chỉ xác nhận đã tạo order; không có nghĩa đã thanh toán.
+        Client preserves Idempotency-Key when retrying the same intent.
+        201 confirms only order creation; it does not mean payment completed.
       security:
         - bearerAuth: []
       parameters:
         - name: Idempotency-Key
           in: header
           required: true
-          description: Khóa duy nhất cho một ý định tạo đơn của caller.
+          description: Unique key for a caller's single order-creation intent.
           schema:
             type: string
             minLength: 1
@@ -1301,15 +1301,15 @@ paths:
               $ref: "#/components/schemas/OrderCreate"
             examples:
               standard:
-                summary: Tạo đơn có ghi chú
+                summary: Create order with note
                 value:
                   currency: VND
                   items:
                     - product_id: sku_101
                       quantity: 2
-                  shipping_note: Giao tại quầy lễ tân
+                  shipping_note: Deliver at reception desk
               noNote:
-                summary: Tạo đơn không có ghi chú
+                summary: Create order without note
                 value:
                   currency: VND
                   items:
@@ -1317,15 +1317,15 @@ paths:
                       quantity: 1
       responses:
         "201":
-          description: Đơn đã được tạo ở trạng thái draft.
+          description: Order created in draft status.
           headers:
             Location:
-              description: URI tài nguyên đã tạo.
+              description: URI of the created resource.
               schema:
                 type: string
               example: /v1/orders/ord_901
             ETag:
-              description: Validator của representation mới.
+              description: Validator for the new representation.
               schema:
                 type: string
               example: '"order-ord_901-r1"'
@@ -1344,17 +1344,17 @@ paths:
                       - product_id: sku_101
                         quantity: 2
                         unit_price_minor_units: 250000
-                    shipping_note: Giao tại quầy lễ tân
+                    shipping_note: Deliver at reception desk
                     created_at: "2026-11-27T08:00:00Z"
         "422":
-          description: Request hợp cú pháp nhưng dữ liệu không hợp lệ.
+          description: Syntactically valid request with invalid data.
           content:
             application/problem+json:
               schema:
                 $ref: "#/components/schemas/ApiProblem"
               examples:
                 invalidQuantity:
-                  summary: Số lượng không hợp lệ
+                  summary: Invalid quantity
                   value:
                     type: https://api.example.test/problems/validation
                     title: Request validation failed
@@ -1364,7 +1364,7 @@ paths:
                       - name: "items[0].quantity"
                         reason: MUST_BE_POSITIVE_INTEGER
         "409":
-          description: Idempotency-Key dùng lại cho ý định khác.
+          description: Idempotency-Key reused for a different intent.
           content:
             application/problem+json:
               schema:
@@ -1377,14 +1377,14 @@ paths:
                     status: 409
                     code: IDEMPOTENCY_KEY_REUSED
         "401":
-          description: Thiếu hoặc không có thông tin xác thực phù hợp.
+          description: Missing or invalid authentication credentials.
           headers:
             WWW-Authenticate:
               schema:
                 type: string
               example: Bearer realm="orders"
         "429":
-          description: Vượt giới hạn tần suất gửi yêu cầu.
+          description: Request rate limit exceeded.
           headers:
             Retry-After:
               schema:
@@ -1488,64 +1488,64 @@ components:
                 type: string
 ~~~
 
-**Điểm cần chú ý:** đặc tả trên mô tả một **phần** của API ví dụ. Các quy tắc nghiệp vụ như “không tạo trùng khi retry”, “tenant được ủy quyền” hoặc “giá do server tính” không thể được chứng minh đầy đủ chỉ bằng JSON Schema. Chúng cần **description, hành vi ứng dụng và contract/integration tests**. Trường **info.version: 1.0.0** là phiên bản tài liệu API theo quy ước quản trị, khác với phiên bản đặc tả **openapi: 3.1.0** và khác với bản build server.
+**Note:** this spec describes only **part** of the illustrative API. Business rules such as "no duplicates on retry," "authorized tenant," or "server-calculated pricing" cannot be proved by JSON Schema alone. They require **`description`, application behavior, and contract/integration tests**. **`info.version: 1.0.0`** is the governed API documentation version, distinct from the specification format **`openapi: 3.1.0`** and server build numbers.
 
-### 12.3. OpenAPI 3.1 và giá trị null
+### 12.3. OpenAPI 3.1 and `null` Values
 
-Trong schema OpenAPI 3.1 dựa trên JSON Schema, có thể dùng:
+In OpenAPI 3.1 schemas built on JSON Schema, write:
 
 ~~~yaml
 shipping_note:
   type: [string, "null"]
 ~~~
 
-để mô tả trường chấp nhận string hoặc null. **required** là một vấn đề khác: một field có thể **optional nhưng không được null**, hoặc **required và cho phép null**. Đừng dùng một câu “optional/nullable” rồi bỏ qua hai chiều này trong ví dụ.
+to accept either a string or `null`. **`required`** is orthogonal: a field can be **optional yet non-nullable**, or **required yet nullable**. Never use a vague label like "optional/nullable" while glossing over these two dimensions in examples.
 
-Một đặc tả OpenAPI 3.0 dùng kiểu nullable riêng theo cú pháp của phiên bản đó; **không sao chép ngẫu nhiên nullable: true giữa các phiên bản spec** mà không xác minh cách công cụ hỗ trợ.
+OpenAPI 3.0 uses its own syntax for nullable fields; **never blindly copy `nullable: true` across spec versions** without verifying tool support.
 
-### 12.4. Negative examples cần đi cùng schema nhưng không làm sai examples hợp lệ
+### 12.4. Keep Negative Examples Alongside Schemas Without Violating Valid Examples
 
-Một request lỗi với quantity **-1** hữu ích để dạy validation, nhưng nếu gắn nó làm **requestBody.examples** của một operation có schema minimum: 1, công cụ lint có thể báo **ví dụ không khớp schema**. Các cách trình bày phù hợp:
+An invalid request with `quantity` **`-1`** is great for teaching validation, yet attaching it under `requestBody.examples` of an operation requiring `minimum: 1` causes linters to flag a **schema-example mismatch**. Better approaches:
 
-- Đặt payload lỗi trong **phần mô tả ca kiểm thử âm** hoặc tài liệu hướng dẫn lỗi.
-- Gắn response lỗi **422** với Example Object có body hợp schema lỗi.
-- Dùng test fixture riêng cho **invalid inputs**, có nhãn expected_status.
-- Nếu một contract thật sự cho phép field có giá trị đó nhưng quy tắc nghiệp vụ từ chối theo điều kiện runtime, mô tả rõ giới hạn mà schema không đủ biểu diễn.
+- Place invalid payloads inside **negative test case descriptions** or error guides.
+- Attach **`422`** error responses with `Example Object` bodies conforming to the error schema.
+- Keep separate test fixtures for **invalid inputs**, labeled with `expected_status`.
+- If a contract genuinely permits a shape that runtime business rules reject dynamically, clearly explain that boundary beyond schema.
 
-Không nên **nới lỏng schema** chỉ để một negative example qua được validator. Schema cần thể hiện hợp đồng đúng, còn negative test phải có cơ chế xác nhận nó được từ chối.
+Never **weaken a schema** just so a negative example passes validation. Schemas must reflect the true valid contract, while negative tests assert rejection.
 
-### 12.5. Đừng chỉ dán toàn bộ cURL rồi bỏ qua cấu trúc đặc tả
+### 12.5. Do Not Paste Raw cURL Everywhere While Neglecting Structured Specs
 
-Một trang tài liệu có cURL dễ copy nhưng không mô tả schema, error code và security requirement vẫn không đủ cho tool/SDK generator. Ngược lại, OpenAPI rất đầy đủ nhưng không có workflow nhiều bước cũng khó cho con người. Hai hình thức bổ sung cho nhau:
+Copyable cURL snippets without schemas, error codes, or security requirements fail SDK generators and validators. Conversely, a complete OpenAPI file without multi-step workflows frustrates human readers. Both complement each other:
 
-| Hình thức | Phù hợp với |
+| Format | Best suited for |
 | --- | --- |
-| **OpenAPI mô tả operation/parameter/schema/examples** | Sinh tài liệu, lint, SDK, schema-based contract testing |
-| **Trang hướng dẫn dạng tutorial** | Giải thích vì sao và khi nào dùng, prerequisites, workflow |
-| **HTTP/cURL examples** | Sao chép, chạy thử từng bước và xem header |
-| **Sequence diagram** | Nắm thứ tự request, response và trạng thái |
-| **Error decision table** | Viết client error handling |
-| **Test fixtures và assertions** | Giữ tài liệu khớp implementation qua nhiều release |
+| **OpenAPI operation/parameter/schema/examples** | Rendering docs, linting, SDKs, schema-based contract testing |
+| **Tutorial-style guides** | Explaining why and when to call, prerequisites, workflows |
+| **HTTP/cURL examples** | Copying, testing step by step, inspecting headers |
+| **Sequence diagrams** | Grasping request order, responses, and state transitions |
+| **Error decision tables** | Implementing client error handling |
+| **Test fixtures and assertions** | Keeping docs aligned with implementation across releases |
 
-## 13. Biến ví dụ thành hướng dẫn chạy thử có kiểm soát
+## 13. Turning Examples into Controlled Interactive Walkthroughs
 
-Một nhóm tích hợp thường muốn thử từng request bằng terminal, Postman, Insomnia hoặc generated SDK. **Ví dụ thực thi** cần cung cấp thứ tự, biến môi trường và các bước kiểm tra, nhưng không được khuyến khích dán secret thật vào tài liệu hoặc tạo dữ liệu production chỉ để thử.
+Integrators often want to test requests in a terminal, Postman, Insomnia, or a generated SDK. **Executable examples** must supply sequence, environment variables, and verification steps—never encouraging pasting live secrets or mutating production data just to experiment.
 
-### 13.1. Chuẩn bị sandbox, credential và dữ liệu thử
+### 13.1. Preparing Sandbox, Credentials, and Test Data
 
-Trước ví dụ cURL, tài liệu nên nói:
+Before any cURL snippet, documentation should state:
 
-1. Dùng **sandbox/staging base URL** đã được xác nhận; không gửi request ghi tới production để học.
-2. Sử dụng **credential thử nghiệm** có phạm vi quyền tối thiểu.
-3. Có sẵn **sku_101** thuộc catalog thử nghiệm, giá 250.000 VND và tồn kho đủ.
-4. Client có quyền **orders:create** trong tenant thử nghiệm, nếu contract dùng scope như vậy.
-5. Có cách dọn dữ liệu thử hoặc reset sandbox để chạy lại bộ ví dụ.
-6. Các token, ID hoặc chữ ký trong tài liệu là **placeholder**, không phải secret dùng được.
+1. Use the verified **sandbox/staging base URL**; never send learning write requests to production.
+2. Use **test credentials** with least-privilege scope.
+3. Ensure **`sku_101`** exists in the test catalog, priced at 250,000 VND with sufficient stock.
+4. Ensure the client holds **`orders:create`** in the test tenant, if scopes apply.
+5. Provide a way to clean up test data or reset sandbox state between runs.
+6. Clarify that tokens, IDs, and signatures in docs are **placeholders**, not usable secrets.
 
-Ví dụ terminal theo cú pháp shell POSIX:
+POSIX shell terminal example:
 
 ~~~bash
-# Chỉ chạy với endpoint và token của môi trường thử nghiệm được cấp.
+# Run only against an authorized test environment endpoint and token.
 API_BASE="https://api.example.test"
 ACCESS_TOKEN="<sandbox-access-token>"
 IDEMPOTENCY_KEY="create-order-client42-001"
@@ -1564,99 +1564,99 @@ curl --request POST \
   }'
 ~~~
 
-**Lệnh trên mang tính minh họa và sẽ không thành công với URL/token placeholder.** Trong hệ thống thật, nên cấp token qua credential store hoặc biến môi trường bảo vệ, tránh lưu token thật trong shell history, file repository, CI logs hoặc ảnh chụp màn hình. Không tự in header Authorization vào log công khai khi debug.
+**These commands are illustrative and will fail with placeholder URLs and tokens.** In real systems, inject tokens via secret stores or protected environment variables, keeping real tokens out of shell histories, Git repositories, CI logs, and screenshots. Never print `Authorization` headers into public debug logs.
 
-### 13.2. Kiểm tra response đúng cách
+### 13.2. Verifying Responses Properly
 
-Một cách kiểm tra thủ công:
+Manual inspection command:
 
 ~~~bash
-# In cả header và body để thấy HTTP status, Location và ETag.
-# Không dùng -v với credential thật khi output bị ghi vào log chia sẻ.
+# Print both headers and body to observe HTTP status, Location, and ETag.
+# Never use -v with real credentials when output goes to shared logs.
 curl --include \
   --url "$API_BASE/v1/orders/ord_901" \
   --header "Authorization: Bearer $ACCESS_TOKEN" \
   --header "Accept: application/json"
 ~~~
 
-Ở đây caller phải kiểm tra **status** và **body**, không chỉ grep chuỗi **ord_901**. Với POST đã tạo, cần kiểm tra **Location**, **status: draft** và trường tiền đúng đơn vị. Với API nhiều tenant, cần thử tài khoản khác có quyền/không có quyền trong môi trường test.
+Callers should verify **status** and **body**, not merely grep for **`ord_901`**. After a POST create, check **`Location`**, **`status: draft`**, and monetary units. In multi-tenant APIs, test both authorized and unauthorized accounts in the test environment.
 
-### 13.3. Dùng environment variable cho ID sinh ra động
+### 13.3. Use Environment Variables for Dynamically Generated IDs
 
-Khi chạy nhiều bước, không nên hardcode **ord_901** nếu server tạo ID mới mỗi lần. Test runner nên:
+In multi-step runs, never hardcode **`ord_901`** if the server mints fresh IDs per request. Test runners should:
 
-1. Thực hiện POST tạo đơn.
-2. Đọc **Location** hoặc **id** thực tế từ response thành công.
-3. Lưu **ETag** từ header.
-4. Dùng ID đó để GET/PATCH ở những bước sau.
-5. Khi PATCH thành công, lưu ETag mới để không vô tình gửi version cũ.
-6. Dọn tài nguyên thử sau khi workflow kết thúc, nếu sandbox hỗ trợ.
+1. Execute POST to create the order.
+2. Extract the actual **`Location`** or **`id`** from the success response.
+3. Capture **`ETag`** from the response header.
+4. Use that ID for subsequent GET/PATCH calls.
+5. After PATCH succeeds, save the new ETag so subsequent calls do not send stale versions.
+6. Clean up test resources afterward if the sandbox supports it.
 
-Điều này làm workflow example **không phụ thuộc vào một order cố định**. Trong tài liệu đọc bằng mắt vẫn có thể dùng ID ổn định giả, miễn là ghi rõ đó là placeholder xuyên suốt các bước.
+This decouples workflow scripts from fixed order IDs. In human-readable prose, consistent fictional IDs remain fine as long as they are clearly labeled as illustrative placeholders across steps.
 
-### 13.4. Đừng cho copy lệnh “nguy hiểm” mặc định
+### 13.4. Never Provide "Dangerous" Commands by Default
 
-Một ví dụ xóa toàn bộ dữ liệu, phát tiền thật hoặc tắt xác thực để dễ chạy không phù hợp làm quickstart. Với endpoint có side effect mạnh:
+An example that wipes data, moves real money, or disables auth for quick execution is unsafe as a quickstart. For high-impact endpoints:
 
-- Dùng sandbox và số tiền/nguồn tiền thử nghiệm được provider hỗ trợ.
-- Nêu điều kiện quyền và cách hoàn tác nếu có.
-- Không đưa khóa API, private key, bearer token còn hiệu lực vào tài liệu.
-- Không khuyến khích bỏ kiểm chứng TLS, kiểm chứng chữ ký webhook hoặc ranh giới tenant.
-- Không tạo một retry loop vô hạn cho POST chỉ để “kiểm tra lỗi mạng”.
+- Use sandboxes and provider-supported test funds/cards.
+- State required permissions and reversal procedures if any.
+- Exclude live API keys, private keys, and active bearer tokens from docs.
+- Never encourage disabling TLS checks, skipping webhook signature checks, or ignoring tenant boundaries.
+- Never run an unbounded POST retry loop just to "test network failures."
 
-## 14. Kiểm thử example để tài liệu không lệch implementation
+## 14. Testing Examples So Docs Stay Aligned with Implementation
 
-Một bộ ví dụ có thể đúng khi viết nhưng sai sau nhiều lần thay đổi schema. Ví dụ response từng có **total_amount** rồi đổi sang **total_amount_minor_units**, nhưng tài liệu cURL cũ vẫn dùng field cũ. Đây là **documentation drift**.
+Examples valid when written easily break after schema updates. For instance, a response renamed **`total_amount`** to **`total_amount_minor_units`**, yet legacy cURL snippets still display the old name. That is **documentation drift**.
 
-### 14.1. Quy trình kiểm tra nhiều lớp
+### 14.1. Multi-Layer Verification Process
 
-| Lớp kiểm tra | Điều xác nhận |
+| Verification layer | What it confirms |
 | --- | --- |
-| **Syntax** | JSON/YAML/HTTP snippets đúng cú pháp tương ứng, trừ negative fixture cố ý sai |
-| **Schema** | Các example hợp lệ khớp JSON Schema/OpenAPI tương ứng |
-| **Semantics** | Đơn vị, enum, null/missing, status, lỗi và quyền khớp hợp đồng |
-| **Runtime contract** | Provider thực tế trả response phù hợp trong sandbox/test |
-| **Workflow integration** | Những bước tạo → đọc → sửa → theo dõi hoàn tất thực sự nối được |
-| **Security** | Không lộ dữ liệu tenant khác, không chứa secret thật, ví dụ 401/403 không rò quyền |
-| **Failure behavior** | Timeout, retry, conflict và lỗi job sau 202 đúng hành vi đã công bố |
-| **Compatibility** | Client cũ/v1 không bị phá bởi example hay schema của phiên bản mới |
+| **Syntax** | JSON/YAML/HTTP snippets parse cleanly, except intentionally invalid negative fixtures |
+| **Schema** | Valid examples conform to the matching JSON Schema / OpenAPI |
+| **Semantics** | Units, enums, null/missing, statuses, errors, and permissions match the contract |
+| **Runtime contract** | Live provider returns matching responses in sandbox/test |
+| **Workflow integration** | Create → read → update → completion polling actually chains end-to-end |
+| **Security** | No cross-tenant leaks, no real secrets, `401/403` examples leak no privileges |
+| **Failure behavior** | Timeouts, retries, conflicts, and post-202 job failures match published behavior |
+| **Compatibility** | Legacy/v1 clients are not broken by examples or new-version schemas |
 
-Một validator JSON đơn lẻ **không chứng minh runtime semantics**. Ví dụ **status: succeeded** trong response vẫn là JSON hợp lệ ngay cả khi operation chưa thực sự hoàn thành. Phải có test kiểm tra **điều kiện nghiệp vụ** và nguồn trạng thái có thẩm quyền.
+A JSON validator alone **does not prove runtime semantics**. For example, **`status: succeeded`** in a JSON sample validates even if the underlying operation never completed. Behavioral tests against authoritative state are mandatory.
 
-### 14.2. Bảng fixture có thể chuyển thành test
+### 14.2. Fixture Table Ready for Automated Testing
 
-| ID | Input/điều kiện | Kỳ vọng giao thức | Kỳ vọng trạng thái/tác dụng phụ |
+| ID | Input / condition | Protocol expectation | State / side-effect expectation |
 | --- | --- | --- | --- |
-| **ORD-01** | POST hợp lệ, key K1 mới | 201 + Location + ETag | Tạo đúng một đơn draft |
-| **ORD-02** | POST lặp K1 cùng payload | Kết quả tương ứng theo policy | Không tạo đơn thứ hai |
-| **ORD-03** | POST K1 với quantity khác | 409 theo policy | Không sửa đơn của K1 |
-| **ORD-04** | Quantity = 0 | 422 validation | Không tạo order |
-| **ORD-05** | Quantity = 1 | 201 nếu đủ điều kiện | Đúng số lượng thấp nhất |
-| **ORD-06** | Quantity = 999 | 201 nếu còn hàng và policy cho phép | Đúng số lượng cao nhất |
-| **ORD-07** | Quantity = 1000 | 422 validation | Không tạo order |
-| **ORD-08** | shipping_note vắng mặt | 201 nếu các trường còn lại hợp lệ | Mặc định null theo contract |
-| **ORD-09** | shipping_note null | 201 nếu contract cho phép | Ghi nhận không có ghi chú |
-| **ORD-10** | shipping_note = "" | 422 theo policy ví dụ | Không tạo order |
-| **ORD-11** | GET ID tồn tại, caller có quyền | 200 + ETag | Đúng representation |
-| **ORD-12** | GET ID không tồn tại | 404 | Không rò thông tin tenant khác |
-| **ORD-13** | PATCH với If-Match hiện tại | 200 + ETag mới | Chỉ field được phép thay đổi |
-| **ORD-14** | PATCH với If-Match cũ | 412 | Không ghi đè thay đổi mới |
-| **ORD-15** | POST confirm đang draft | 202 + operation ID | Không vội coi là confirmed |
-| **ORD-16** | GET operation đang running | 200 + status running | Không có điều kiện succeeded |
-| **ORD-17** | GET operation hoàn tất | 200 + succeeded | Các điều kiện confirmed đã được xác minh |
-| **ORD-18** | GET operation failed | 200 + failed/error | Không báo hoàn tất thành công |
-| **ORD-19** | Trang danh sách không có dữ liệu | 200 + data [] | Không coi empty collection là 404 |
-| **ORD-20** | Hai tenant gọi cùng URI | Kết quả có thể khác theo quyền | Không có rò dữ liệu |
-| **ORD-21** | Webhook có chữ ký đúng, event mới | ACK theo provider contract | Inbox lưu bền rồi worker xử lý |
-| **ORD-22** | Webhook trùng event ID | 2xx hoặc status theo contract | Không tạo side effect trùng |
-| **ORD-23** | Webhook sai chữ ký | Từ chối | Không dùng event giả để ghi nghiệp vụ |
-| **ORD-24** | Gateway timeout sau commit | Có thể không có response ở client | Retry cùng key không tạo order trùng |
+| **ORD-01** | Valid POST, fresh key `K1` | `201` + `Location` + `ETag` | Creates exactly one `draft` order |
+| **ORD-02** | Repeated POST `K1`, same payload | Matching response per policy | Does not create a second order |
+| **ORD-03** | POST `K1` with changed quantity | `409` per policy | Does not modify `K1`'s order |
+| **ORD-04** | Quantity = `0` | `422` validation error | Creates no order |
+| **ORD-05** | Quantity = `1` | `201` if eligible | Lowest valid quantity |
+| **ORD-06** | Quantity = `999` | `201` if stock and policy allow | Highest valid quantity |
+| **ORD-07** | Quantity = `1000` | `422` validation error | Creates no order |
+| **ORD-08** | `shipping_note` omitted | `201` if remaining fields valid | Defaults to `null` per contract |
+| **ORD-09** | `shipping_note` = `null` | `201` if contract allows | Records no note |
+| **ORD-10** | `shipping_note` = `""` | `422` per illustrative policy | Creates no order |
+| **ORD-11** | GET existing ID, authorized caller | `200` + `ETag` | Accurate representation |
+| **ORD-12** | GET missing ID | `404` | No cross-tenant info leaked |
+| **ORD-13** | PATCH with current `If-Match` | `200` + new `ETag` | Only permitted fields updated |
+| **ORD-14** | PATCH with stale `If-Match` | `412` | Does not overwrite newer edits |
+| **ORD-15** | POST confirm while `draft` | `202` + operation ID | Do not treat as confirmed yet |
+| **ORD-16** | GET operation while `running` | `200` + status `running` | No `succeeded` artifacts yet |
+| **ORD-17** | GET operation completed | `200` + `succeeded` | Confirmed postconditions verified |
+| **ORD-18** | GET operation failed | `200` + `failed`/error | Does not report success |
+| **ORD-19** | List page with no records | `200` + `data: []` | Empty collection is not `404` |
+| **ORD-20** | Two tenants request same URI | Differs per permissions | Zero cross-tenant leakage |
+| **ORD-21** | Webhook valid signature, new event | ACK per provider contract | Durable inbox store before worker processes |
+| **ORD-22** | Webhook duplicate event ID | `2xx` or status per contract | No duplicate side effects |
+| **ORD-23** | Webhook invalid signature | Rejected | Forged event never triggers writes |
+| **ORD-24** | Gateway timeout after commit | Client may receive no response | Retry with same key creates no duplicate order |
 
-Đây là các ca test **cho hợp đồng minh họa**. Một hệ thống khác có thể dùng mã khác có lý do đúng, nhưng phải giữ **cùng một quy tắc giữa tài liệu, code và test**.
+These test cases apply to the **illustrative contract**. Another system may choose different error codes with justification, yet must maintain **one consistent rule across docs, code, and tests**.
 
-### 14.3. Không trộn test negative với example hợp lệ
+### 14.3. Never Mix Negative Tests into Valid Examples
 
-Một cách tổ chức fixture (mang tính khái niệm):
+A conceptual fixture layout:
 
 ~~~text
 examples/
@@ -1675,40 +1675,40 @@ examples/
     duplicate-webhook
 ~~~
 
-**Đây chỉ là cách phân nhóm minh họa**, không phải yêu cầu tạo các file này trong bài học. Ví dụ **valid/** được kiểm chứng bằng schema; **tests/** có thể chứa input cố ý sai và assertion rằng server **từ chối**. Không nên khiến công cụ documentation generator vô tình hiển thị payload lỗi như payload nên gửi.
+**This layout is illustrative only**, not a requirement to create these directories for this lesson. **`valid/`** examples validate against schemas; **`tests/`** hold intentionally broken inputs asserting server **rejection**. Never allow documentation generators to display invalid payloads as recommended requests.
 
-### 14.4. Khẳng định cả negative side effect
+### 14.4. Assert Negative Side Effects Too
 
-Một test chỉ nhìn thấy HTTP 422 rồi kết luận “đạt” có thể bỏ sót implementation đã ghi một nửa đơn hàng trước khi validate hoàn tất. Với thao tác nhiều bản ghi, kiểm tra thêm:
+A test seeing `HTTP 422` and declaring "pass" might miss an implementation that wrote half an order before validation finished. For multi-record writes, also verify:
 
-- Có order, payment hoặc inventory reservation nào được tạo trái ý định không?
-- Có event/webhook hoặc email nào bị phát đi dù request thất bại không?
-- Một retry có tạo thêm bản ghi không?
-- Một conflict với If-Match cũ có thực sự không ghi đè giá trị mới không?
-- Request của tenant khác có thể nhìn thấy tài nguyên hoặc metadata không?
-- Với 202, operation có được lưu bền và tiếp tục sau worker restart không?
+- Were any unintended orders, payments, or inventory reservations created?
+- Were any events, webhooks, or emails emitted despite request failure?
+- Did retries insert extra records?
+- Did an `If-Match` conflict truly preserve the newer value?
+- Can another tenant's request inspect the resource or metadata?
+- After `202`, is the operation persisted so it resumes after worker restarts?
 
-**HTTP status đúng nhưng tác dụng phụ sai vẫn là vi phạm hợp đồng**. Ví dụ cần giúp người kiểm thử biết điều gì phải quan sát ngoài body.
+**Right HTTP status with wrong side effects still violates the contract.** Examples should tell testers what to inspect beyond the response body.
 
-## 15. An toàn thông tin và quyền riêng tư trong dữ liệu ví dụ
+## 15. Information Security and Privacy in Example Data
 
-Tài liệu API thường được sao chép sang wiki, repository, ticket, SDK mẫu hoặc trang công khai. Vì vậy dữ liệu dùng trong example phải an toàn ngay cả khi người đọc không biết nó là thật hay giả.
+API docs get copied across wikis, repos, tickets, sample SDKs, and public sites. Example data must therefore be safe even if readers cannot tell real from fake.
 
-### 15.1. Không đưa dữ liệu nhạy cảm hoặc thông tin xác thực thật
+### 15.1. Exclude Sensitive Data and Real Credentials
 
-Tránh:
+Avoid:
 
-- Access token, refresh token, session cookie, API key hoặc chữ ký webhook có thể sử dụng.
-- Tên, số điện thoại, email, địa chỉ và hồ sơ thanh toán của người thật.
-- URL nội bộ chưa được phép công bố hoặc request body chứa thông tin thương mại nhạy cảm.
-- ID tenant thực tế có thể dẫn tới lộ thông tin khi đặt cạnh error sample.
-- Stack trace, database connection string, khóa mã hóa hoặc infrastructure secrets.
+- Live access tokens, refresh tokens, session cookies, API keys, or usable webhook signatures.
+- Real names, phone numbers, emails, street addresses, or payment records.
+- Unpublished internal URLs or request bodies containing sensitive commercial info.
+- Real tenant IDs paired with error samples that expose customer details.
+- Stack traces, DB connection strings, encryption keys, or infrastructure secrets.
 
-Nên dùng ID giả nhất quán (**ord_901**, **org_sun**, **pay_901**), địa chỉ thử nghiệm, placeholder có nhãn và số tiền giả định. Trong mỗi ví dụ cần rõ **giá trị nào phải thay** khi chạy thử.
+Use consistent synthetic IDs (**ord_901**, **org_sun**, **pay_901**), test addresses, labeled placeholders, and fictional amounts. State clearly in each example **which values must be substituted** when running.
 
-### 15.2. Không dùng placeholder gây hiểu nhầm là JSON hợp lệ
+### 15.2. Avoid Placeholders That Break Schema Validation
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -1717,55 +1717,55 @@ Ví dụ:
 }
 ~~~
 
-Đây vẫn là JSON hợp lệ vì placeholder nằm trong chuỗi, nhưng **không nhất thiết là một order ID hợp lệ** theo schema. Nếu đưa vào tập example được validator kiểm tra với pattern ID thật, cần dùng **giá trị giả thỏa pattern** như **ord_901**. Các placeholder như **<access-token>** phù hợp trong HTTP header minh họa, nhưng không phải credential thực và không nên được kỳ vọng chạy thành công.
+This is valid JSON since the placeholder is a string, yet **may violate ID regex patterns** under strict schema validation. Inside schema-validated examples, use **synthetic values matching the pattern**, such as **`ord_901`**. Angle-bracket placeholders like **`<access-token>`** work cleanly inside illustrative HTTP headers, clearly signaling non-runnable credentials.
 
-Đối với chữ ký HMAC/webhook, không tạo cảm giác rằng **signature-placeholder** có thể xác thực. Nếu cần test vector mật mã, phải có **test key riêng, dữ liệu ký, canonicalization và expected signature được tính chính xác**, chỉ sử dụng trong môi trường thử nghiệm.
+For HMAC/webhook signatures, never imply **`signature-placeholder`** validates cryptographically. If providing cryptographic test vectors, supply **dedicated test keys, exact raw payload, canonicalization rules, and computed expected signatures** strictly for test environments.
 
-### 15.3. Negative examples về quyền không được tiết lộ tài nguyên
+### 15.3. Permission Error Examples Must Not Leak Resources
 
-Ví dụ caller thuộc **org_moon** yêu cầu order của **org_sun**. Không nên trả response lỗi mô tả:
+Suppose a caller in **`org_moon`** requests an order owned by **`org_sun`**. Never return an error body saying:
 
 ~~~text
-Order ord_901 của org_sun có tổng 500000 nhưng bạn không được đọc.
+Order ord_901 belonging to org_sun has total 500000 which you are not allowed to read.
 ~~~
 
-Thông báo đó vô tình tiết lộ ID và giá trị giao dịch. Tài liệu nên minh họa **403/404 theo chính sách**, không đưa dữ liệu bị bảo vệ vào detail. Error code và request ID phục vụ hỗ trợ là đủ cho nhiều trường hợp.
+That message leaks the order ID and transaction amount. Document **`403`/`404` per policy**, keeping protected resource data out of error `detail`. An error code and support `request_id` usually suffice.
 
-### 15.4. Dữ liệu thời gian và trạng thái trong ví dụ phải nhất quán
+### 15.4. Keep Timestamps and States Consistent Across Examples
 
-Nếu event **payment.succeeded** có thời gian **08:02**, một operation được tạo lúc **08:05** không nên được trình bày là nguyên nhân trực tiếp của event ấy nếu không có lời giải thích. Một workflow example cần cùng **order_id**, **payment_id**, **event_id**, **currency** và các mốc thời gian theo đúng thứ tự hoặc giải thích rõ chuyện event đến trễ/sai thứ tự.
+If a **`payment.succeeded`** event occurs at **`08:02`**, an operation created at **`08:05`** should not be presented as causing that event without explanation. A workflow example must share consistent **`order_id`**, **`payment_id`**, **`event_id`**, **`currency`**, and chronologically sound timestamps—or explicitly note late/out-of-order arrivals.
 
-Khi chỉnh sửa một ví dụ đơn lẻ, kiểm tra những ví dụ sau có tiếp tục tham chiếu đúng ID/ETag không. Một bộ ví dụ mâu thuẫn nhau có thể làm người tích hợp triển khai sai dù từng JSON riêng lẻ hợp lệ.
+Whenever you edit a single example, check whether later examples reference the updated ID or ETag. Contradictory examples mislead integrators even when every individual JSON snippet parses cleanly.
 
-## 16. Những phản ví dụ thường gặp khi viết tài liệu API
+## 16. Common Anti-Patterns in API Documentation Examples
 
-Có những ví dụ nhìn ngắn và đẹp nhưng lại khiến người đọc hiểu sai hợp đồng. Hãy kiểm tra các lỗi sau trước khi xuất bản:
+Some examples look brief and clean yet mislead readers about the contract. Audit for these errors before publishing:
 
-| Cách viết dễ gây lỗi | Vấn đề | Cách cải thiện |
+| Error-prone phrasing | Problem | How to improve |
 | --- | --- | --- |
-| **“Trả 200 khi thành công”** | Không biết endpoint nào, body và điều kiện thành công | Nêu request, response, header, trạng thái trước/sau |
-| **“Có lỗi sẽ trả 400”** | Trộn xác thực, validation, xung đột và quá tải | Có error taxonomy với status, code, recovery |
-| Đưa **quantity: -1** vào requestBody.examples có minimum 1 | Ví dụ hợp lệ và schema mâu thuẫn | Đưa vào negative tests, gắn 422 response riêng |
-| Dùng **null** và trường vắng mặt như từ đồng nghĩa | Có thể làm PATCH xóa dữ liệu sai | Mô tả từng trường hợp cho từng media type |
-| Gọi **202** là “job đã thành công” | Nhầm đã nhận và đã hoàn tất | Cho operation ID, state machine, status lookup |
-| Trả **204** nhưng minh họa kèm JSON body | 204 không có content body theo HTTP semantics | Bỏ body; mô tả trạng thái ở endpoint khác nếu cần |
-| Cho **304** có response body như 200 | Sai cách sử dụng conditional response | Dùng validator/metadata phù hợp, không cung cấp representation body |
-| Response 201 có **Location** nhưng GET URI đó không được tài liệu hóa | Client không biết bước tiếp theo | Liên kết tạo → đọc theo cùng ID và quyền |
-| PATCH có **If-Match r1** rồi một lúc sau vẫn dùng r1 khi đã update | Tạo 412 không giải thích | Ghi nhận ETag mới và mô tả conflict recovery |
-| Ví dụ tạo order giá 500000 nhưng items tính ra 600000 | Mâu thuẫn nghiệp vụ | Dùng dữ liệu nhất quán và kiểm tra tổng |
-| Enum v1 ghi chỉ draft/confirmed nhưng example có paid | Drift giữa schema và example | Cập nhật enum/contract hoặc sửa example |
-| Response lỗi có raw token/stack trace | Lộ bí mật và chi tiết nội bộ | Dùng request_id, code, thông điệp an toàn |
-| Ví dụ 401 thiếu **WWW-Authenticate** cho challenge HTTP phù hợp | Không mô tả trọn cơ chế xác thực | Bổ sung header theo authentication scheme |
-| Client retry POST bằng key mới sau timeout | Có thể tạo side effect trùng | Giữ cùng key cùng ý định và tra cứu trạng thái |
-| Webhook ACK trước khi persist event | Có thể mất event sau crash | Xác minh và lưu bền trước ACK theo policy |
-| Batch trả 200 nhưng không có kết quả từng item | Client nhầm tất cả thành công | Response từng item/summary hoặc cam kết all-or-nothing |
-| Cắt bỏ **Authorization** để ví dụ ngắn hơn | Không chỉ rõ bảo mật và quyền | Có mẫu request đầy đủ và scope/permission cần thiết |
-| Dùng **404** cho collection hợp lệ không có item | Client hiểu sai resource không tồn tại | Thường dùng 200 + data [] nếu contract định nghĩa |
-| Chỉ test từ client có quyền admin | Bỏ sót lỗi caller thường và tenant isolation | Test actor/role/tenant đa dạng |
+| **"Returns 200 on success"** | Missing endpoint, body, and success conditions | Show full request, response, headers, before/after state |
+| **"Returns 400 on errors"** | Conflates auth, validation, conflicts, and overload | Provide error taxonomy with status, code, and recovery |
+| Putting **`quantity: -1`** inside `requestBody.examples` with `minimum: 1` | Valid examples contradict schema | Move to negative tests; pair with `422` response example |
+| Treating **`null`** and missing fields as synonyms | Can cause PATCH to delete fields unintentionally | Document each case per media type |
+| Calling **`202`** "job succeeded" | Confuses acceptance with completion | Provide operation ID, state machine, and status lookup |
+| Returning **`204`** with a JSON body | Violates HTTP `204` semantics | Omit body; expose status at another endpoint if needed |
+| Giving **`304`** a body like `200` | Misuses conditional responses | Use validators/metadata without representation body |
+| `201` includes **`Location`** for an undocumented GET URI | Clients have no documented next step | Link create → read using consistent IDs and permissions |
+| PATCH uses **`If-Match r1`** and reuses `r1` after an update | Triggers unexplained `412` | Capture new ETag and document conflict recovery |
+| Order example has total 500,000 while lines sum to 600,000 | Business contradiction | Use consistent synthetic numbers and verify totals |
+| Enum v1 allows `draft/confirmed` while example uses `paid` | Schema and example drift | Update enum/contract or fix example |
+| Error response shows raw token or stack trace | Leaks secrets and internals | Use `request_id`, code, and safe messages |
+| `401` example omits **`WWW-Authenticate`** for HTTP challenge | Incomplete auth contract | Include challenge header matching auth scheme |
+| Client retries POST with new key after timeout | Risks duplicate side effects | Keep same key per intent and query status |
+| Webhook ACKs before persisting event | Risks losing events on crash | Verify and persist durably before ACK per policy |
+| Batch returns `200` without per-item outcomes | Clients assume all items succeeded | Return per-item results/summary or guarantee all-or-nothing |
+| Stripping **`Authorization`** to shorten examples | Hides security and permissions | Keep full sample request with required scopes/permissions |
+| Using **`404`** for an empty valid collection | Misleads clients into thinking endpoint is missing | Usually `200` + `data: []` if contract defines it |
+| Testing only with admin tokens | Misses standard-caller and tenant-isolation bugs | Test diverse actors, roles, and tenants |
 
-### 16.1. Đặc biệt tránh “ví dụ thành công giả”
+### 16.1. Especially Avoid "Fake Success Examples"
 
-Một response có **status: succeeded** nhưng còn ghi “đang xử lý thanh toán” trong một trường khác tạo ra mâu thuẫn. Nếu API trả:
+A response showing **`status: succeeded`** alongside "payment still processing" in another field creates confusion. Returning:
 
 ~~~json
 {
@@ -1775,95 +1775,95 @@ Một response có **status: succeeded** nhưng còn ghi “đang xử lý thanh
 }
 ~~~
 
-thì chỉ hợp lý nếu hợp đồng định nghĩa **operation succeeded** là hoàn thành một công việc **không bao gồm xác nhận thanh toán**, chẳng hạn đã tiếp nhận lệnh thanh toán. Nếu operation được định nghĩa là “thực hiện thanh toán xong”, ví dụ này sai. **Tên status phải có tiêu chí hoàn thành**, không phải nhãn chung do nhóm phát triển tự gắn.
+is valid only if the contract defines **`operation succeeded`** as finishing a sub-task **excluding payment confirmation** (such as queuing the payment instruction). If the operation purports to "complete payment," the example is wrong. **Status names must carry precise completion criteria**, not vague developer labels.
 
-### 16.2. Ví dụ lỗi không nên hứa kết quả vượt khả năng chứng minh
+### 16.2. Error Examples Must Not Promise More Than Can Be Proved
 
-Một gateway trả 504 sau khi upstream timeout không thể tự xác nhận:
+A gateway returning `504` after an upstream timeout cannot guarantee:
 
 ~~~text
 No order was created. You can safely create a new one.
 ~~~
 
-nếu upstream vẫn có thể đã commit. Hướng đúng là **không xác định kết quả chỉ từ HTTP timeout**, dùng idempotency/operation reference và đối soát. Đây là điểm quan trọng trong tài liệu cho đối tác tài chính và hệ thống xử lý đơn hàng.
+if the upstream may already have committed. The right guidance is **never infer outcome from an HTTP timeout alone**—use idempotency/operation references and reconcile. This is vital in documentation for financial partners and order-processing systems.
 
-## 17. Quy trình biên tập bộ ví dụ trước khi phát hành API
+## 17. Editorial Workflow for Curating Examples Before Release
 
-Thay vì mỗi người tự viết một đoạn JSON riêng, nhóm API nên duy trì một **thư viện ví dụ có danh mục, người chịu trách nhiệm và kết nối với đặc tả**.
+Rather than letting developers invent isolated JSON snippets, maintain an **example library with an inventory, owners, and direct ties to the specification**.
 
-### 17.1. Ma trận phủ ví dụ theo endpoint
+### 17.1. Endpoint Example Coverage Matrix
 
-| Endpoint | Happy path | Validation/auth error | Business conflict | Edge cases | Workflow/retry |
+| Endpoint | Happy path | Validation/auth errors | Business conflicts | Edge cases | Workflow/retry |
 | --- | --- | --- | --- | --- | --- |
-| **POST /v1/orders** | 201 tạo đơn | 400/401/403/422 | Idempotency conflict | Missing/null, min/max quantity, Unicode | Timeout rồi retry cùng key |
-| **GET /v1/orders/{id}** | 200 đọc đơn | 401/403/404 | Không áp dụng nếu chỉ đọc | Optional field, null, ETag | Đọc lại sau POST |
-| **PATCH /v1/orders/{id}** | 200 cập nhật | 400/401/403/422 | 409/412 | Missing/null trong merge patch | GET → PATCH → stale ETag → GET |
-| **GET /v1/orders** | 200 danh sách | 400/401/403 | Cursor invalid nếu có | Data [], trang đầu/cuối, limit boundary | Theo next_cursor đến hết |
-| **POST /v1/order-exports** | 202 queued | 400/401/403/429 | Key conflict, quota job | Khoảng ngày, file rỗng, kích thước | Create → poll → download hoặc failed |
-| **GET /v1/operations/{id}** | 200 trạng thái | 401/403/404/410 | Operation không thuộc caller | queued/running/succeeded/failed | Retry polling có deadline |
-| **POST webhook receiver** | 2xx ACK hợp lệ | Sai chữ ký/payload | Event ID trùng/sai thứ tự | Event chưa có order, amount sai | Verify → persist → ACK → process |
+| **POST /v1/orders** | `201` order created | `400/401/403/422` | Idempotency conflict | Missing/null, min/max quantity, Unicode | Timeout then retry same key |
+| **GET /v1/orders/{id}** | `200` order retrieved | `401/403/404` | N/A for pure reads | Optional fields, null, ETag | Read back after POST |
+| **PATCH /v1/orders/{id}** | `200` updated | `400/401/403/422` | `409/412` | Missing/null in Merge Patch | GET → PATCH → stale ETag → GET |
+| **GET /v1/orders** | `200` list | `400/401/403` | Invalid cursor if applicable | `data: []`, first/last pages, limit bounds | Follow `next_cursor` to end |
+| **POST /v1/order-exports** | `202` queued | `400/401/403/429` | Key conflict, job quota | Date ranges, empty file, size limits | Create → poll → download or failed |
+| **GET /v1/operations/{id}** | `200` status | `401/403/404/410` | Operation belongs to another caller | `queued/running/succeeded/failed` | Bounded retry polling |
+| **POST webhook receiver** | `2xx` valid ACK | Bad signature/payload | Duplicate/out-of-order event ID | Missing order, mismatched amount | Verify → persist → ACK → process |
 
-Không có nghĩa **mọi endpoint bắt buộc trả mọi status liệt kê**. Bảng là công cụ hỏi “những tình huống nào liên quan”, sau đó chọn và công bố **các response thật sự được hỗ trợ**. Ví dụ GET thuần đọc thường không cần ví dụ idempotency key, nhưng cần ví dụ về authorization, ETag và cache nếu endpoint sử dụng.
+This does not mean **every endpoint must implement every listed status**. Use the matrix to ask "which scenarios apply?", then publish **only the responses genuinely supported**. Pure read GETs need no idempotency examples, yet do need auth, ETag, and cache examples when used.
 
-### 17.2. Mỗi example nên có metadata biên tập
+### 17.2. Editorial Metadata per Example
 
-Một biểu mẫu nội bộ cho một ví dụ:
+Internal template for managing examples:
 
-| Trường | Ví dụ |
+| Field | Example |
 | --- | --- |
-| **Example ID** | ORD-POST-VALID-001 |
-| **Operation/contract version** | createOrder / API v1 |
-| **Scenario** | Client được ủy quyền tạo đơn một sản phẩm |
-| **Preconditions** | Tenant thử nghiệm, sku_101 còn hàng, key mới |
-| **Request** | HTTP POST có Authorization, Idempotency-Key, JSON body |
-| **Expected HTTP response** | 201, Location, ETag, body theo Order schema |
-| **Expected side effects** | Một order draft, không có payment |
-| **Retry behavior** | Cùng key + payload trả cùng ý định |
-| **Security scope** | orders:create trong tenant đã xác thực |
-| **Automation** | Fixture được validate và chạy trong sandbox |
+| **Example ID** | `ORD-POST-VALID-001` |
+| **Operation/contract version** | `createOrder` / API v1 |
+| **Scenario** | Authorized client creates single-item order |
+| **Preconditions** | Test tenant, `sku_101` in stock, fresh key |
+| **Request** | HTTP POST with `Authorization`, `Idempotency-Key`, JSON body |
+| **Expected HTTP response** | `201`, `Location`, `ETag`, body matching `Order` schema |
+| **Expected side effects** | One `draft` order, no payment |
+| **Retry behavior** | Same key + payload returns same intent |
+| **Security scope** | `orders:create` in authenticated tenant |
+| **Automation** | Fixture validated and executed in sandbox |
 
-Metadata giúp nhóm phát triển biết ví dụ nào cần sửa khi thay đổi field hoặc workflow. Không cần phơi hết metadata nội bộ trên tài liệu công khai; chỉ cần giữ những thông tin client phải dựa vào.
+Metadata helps teams find which examples need updates when fields or workflows change. Keep internal metadata out of public docs; expose only what clients rely on.
 
-### 17.3. Quy trình review theo hai vai
+### 17.3. Dual-Role Review Process
 
-**Reviewer phía cung cấp API** kiểm tra:
+**Provider-side reviewer checks:**
 
-- Response example có đúng với implementation và trạng thái nghiệp vụ không?
-- Có mô tả rõ giới hạn, quyền, sự cố và tiêu chí hoàn tất không?
-- Schema, enum, media type, status và header có khớp ví dụ không?
-- Có đường phục hồi trong timeout và retry không?
-- Có rủi ro rò dữ liệu hoặc secret không?
+- Do response examples match live implementation and business states?
+- Are limits, permissions, failure modes, and completion criteria clear?
+- Do schemas, enums, media types, statuses, and headers align with examples?
+- Are recovery paths documented for timeouts and retries?
+- Is there any risk of data or secret leakage?
 
-**Reviewer đóng vai phía gọi** kiểm tra:
+**Caller-side reviewer checks:**
 
-- Chỉ từ tài liệu này, có thể viết client không cần hỏi “sau 202 thì làm gì?” không?
-- Khi 422, 409, 412, 429 hoặc 503, có biết nên sửa input, đọc lại hay chờ không?
-- Có thể phân biệt **null, missing, empty** và ranh giới số không?
-- Có thể chạy một workflow mà không hardcode ID hoặc lộ token không?
-- Nếu client bỏ lỡ webhook hoặc gặp timeout, có đường tra cứu kết quả cuối không?
+- Using docs alone, could I write a client without asking "what do I do after `202`?"
+- On `422`, `409`, `412`, `429`, or `503`, is it clear whether to fix input, reload, or wait?
+- Can I tell **`null`, missing, empty**, and numeric bounds apart?
+- Can I run a full workflow without hardcoding IDs or leaking tokens?
+- If a webhook is missed or a call times out, is there an endpoint to reconcile final outcomes?
 
-Hai góc nhìn này phát hiện lỗi khác nhau: đội cung cấp dễ quên những điều họ tưởng “ai cũng biết”, còn đội caller dễ dựa vào những giả định chưa từng được công bố.
+The two perspectives catch different flaws: providers overlook things they assume "everyone knows," while callers rely on unstated assumptions.
 
-### 17.4. Đưa example vào quy trình phát hành
+### 17.4. Integrating Examples into the Release Pipeline
 
-Một pipeline quản lý đặc tả có thể thực hiện:
+A specification pipeline can execute:
 
 ~~~mermaid
 flowchart TD
-    A[Thay đổi contract hoặc implementation] --> B[So sánh schema và các ví dụ]
-    B --> C[Kiểm tra cú pháp, schema và media type]
-    C --> D[Chạy positive và negative contract tests]
-    D --> E[Chạy multi-step integration tests]
-    E --> F[Review security, side effect và compatibility]
-    F --> G[Publish docs đúng version với release]
-    G --> H[Theo dõi lỗi client và documentation drift]
+    A[Contract or implementation change] --> B[Compare schemas and examples]
+    B --> C[Check syntax, schema, and media type]
+    C --> D[Run positive and negative contract tests]
+    D --> E[Run multi-step integration tests]
+    E --> F[Review security, side effects, and compatibility]
+    F --> G[Publish docs versioned with release]
+    G --> H[Monitor client errors and documentation drift]
 ~~~
 
-Nếu chỉ generate tài liệu từ OpenAPI mà không chạy test với implementation, một endpoint vẫn có thể trả field sai hoặc lỗi không đúng mã. Nếu chỉ chạy test happy path với implementation mới mà không đối chiếu tài liệu cho client cũ, có thể phá tương thích. **Example library phải tiến hóa cùng contract và code, không tách thành ảnh chụp tĩnh đã lỗi thời**.
+Generating docs from OpenAPI without running tests against the implementation still leaves room for wrong fields or mismatched error codes. Running only happy paths against a new implementation without checking docs for legacy clients risks breaking compatibility. **An example library must evolve alongside contracts and code, not sit as a stale snapshot.**
 
-## 18. Bài tập thực hành: viết bộ ví dụ cho yêu cầu hoàn tiền
+## 18. Practice Exercise: Writing Examples for Refund Requests
 
-Giả sử Order API bổ sung:
+Suppose Order API adds:
 
 ~~~text
 POST /v1/refunds
@@ -1871,28 +1871,28 @@ GET  /v1/refunds/{refund_id}
 GET  /v1/operations/{operation_id}
 ~~~
 
-Yêu cầu nghiệp vụ giả định:
+Hypothetical business requirements:
 
-1. Caller phải có quyền **refunds:create** trong tenant của payment.
-2. Request gồm **payment_id**, **amount_minor_units**, **currency** và Idempotency-Key.
-3. Số tiền là số nguyên dương và không vượt số tiền còn được hoàn.
-4. Server tiếp nhận request, xử lý thanh toán qua provider bất đồng bộ, và trả **202** với operation ID.
-5. Sau khi provider xác nhận, refund chuyển sang **succeeded**; nếu bị từ chối, refund/operation chuyển sang **failed** theo contract.
-6. Provider có thể gửi webhook trùng hoặc trễ; consumer phải chống trùng và đối soát.
-7. Client có thể timeout sau khi server đã ghi operation.
+1. Callers must hold **`refunds:create`** within the payment's tenant.
+2. Request body includes **`payment_id`**, **`amount_minor_units`**, **`currency`**, and `Idempotency-Key`.
+3. Amount must be a positive integer not exceeding the remaining refundable balance.
+4. Server accepts the request, processes asynchronously via the payment provider, and returns **`202`** with an operation ID.
+5. Once the provider confirms, the refund becomes **`succeeded`**; if declined, it becomes **`failed`** per contract.
+6. Provider may send duplicate or delayed webhooks; consumers must deduplicate and reconcile.
+7. Clients may time out after the server persists the operation.
 
-### 18.1. Yêu cầu người học
+### 18.1. Your Tasks
 
-Hãy viết ít nhất:
+Write at least:
 
-- **Một ví dụ thành công ban đầu:** POST có tất cả header/body, trả 202, Location và operation ID.
-- **Một ví dụ thành công cuối:** GET operation hoặc GET refund trả succeeded, số tiền đúng.
-- **Ba ví dụ lỗi:** thiếu quyền, amount vượt số tiền có thể hoàn và key trùng khác payload.
-- **Bốn dữ liệu biên:** amount = 0, amount = 1, currency sai, trường payment_id vắng mặt.
-- **Một luồng nhiều bước:** POST → timeout → retry cùng key → GET operation → webhook → succeeded.
-- **Hai assertion về side effect:** retry không tạo refund trùng, event lặp không ghi refund hai lần.
+- **One initial success example:** POST with all headers/body, returning `202`, `Location`, and operation ID.
+- **One terminal success example:** GET operation or GET refund returning `succeeded` with exact amount.
+- **Three error examples:** missing permission, amount exceeding refundable balance, and reused key with different payload.
+- **Four edge cases:** `amount = 0`, `amount = 1`, invalid currency, and omitted `payment_id`.
+- **One multi-step flow:** POST → timeout → retry same key → GET operation → webhook → `succeeded`.
+- **Two side-effect assertions:** retry creates no duplicate refund; duplicate event does not double-record refund.
 
-### 18.2. Gợi ý một mẫu đầu vào
+### 18.2. Suggested Input Sample
 
 ~~~http
 POST /v1/refunds HTTP/1.1
@@ -1907,7 +1907,7 @@ Content-Type: application/json
 }
 ~~~
 
-Với mô hình bất đồng bộ, response:
+Under an asynchronous model, response:
 
 ~~~http
 HTTP/1.1 202 Accepted
@@ -1922,11 +1922,11 @@ Content-Type: application/json
 }
 ~~~
 
-Ở thời điểm này, **không được ghi “đã hoàn tiền thành công”**. Chỉ có thể nói yêu cầu hoàn tiền đã được tiếp nhận theo ranh giới của API. Kết quả cuối cần đến từ trạng thái operation/refund có thẩm quyền.
+At this point, **never write "refund succeeded."** State only that the refund request has been accepted at the API boundary. Final outcomes come from authoritative operation/refund state.
 
-### 18.3. Gợi ý trường hợp lỗi nghiệp vụ
+### 18.3. Suggested Business Error Example
 
-Giả sử payment chỉ còn **50.000 VND** có thể hoàn, nhưng caller yêu cầu **100.000 VND**:
+Suppose the payment has only **50,000 VND** remaining refundable, yet the caller requests **100,000 VND**:
 
 ~~~http
 HTTP/1.1 409 Conflict
@@ -1937,35 +1937,35 @@ Content-Type: application/problem+json
   "title": "Refund exceeds remaining amount",
   "status": 409,
   "code": "REFUND_AMOUNT_EXCEEDS_REMAINING",
-  "detail": "Số tiền yêu cầu vượt phần còn có thể hoàn."
+  "detail": "Requested amount exceeds the remaining refundable balance."
 }
 ~~~
 
-Trong hợp đồng ví dụ, **409** thể hiện xung đột với trạng thái payment hiện tại; nếu hệ thống phân loại đây là lỗi validation, có thể chọn status khác với lý do rõ. Cần phân biệt **amount = 0** là input ngoài miền giá trị (422 theo policy) với **amount hợp lệ về kiểu nhưng vượt số tiền còn có thể hoàn** là xung đột trạng thái nghiệp vụ.
+In this example contract, **`409`** expresses conflict with the current payment state; systems treating this as validation might choose another justified status. Distinguish **`amount = 0`** as out-of-range input (`422` per policy) from **a type-valid amount exceeding remaining balance** as a business state conflict.
 
-### 18.4. Hướng giải và tiêu chí chấm
+### 18.4. Evaluation Criteria
 
-Một bộ ví dụ đạt yêu cầu khi:
+A complete example suite meets these criteria:
 
-1. **Giữ đúng vai trò của 202:** request được nhận, nghiệp vụ chưa chắc đã hoàn tất.
-2. **Sử dụng cùng Idempotency-Key** khi retry cùng ý định sau timeout, không tạo refund thứ hai.
-3. **Phân biệt lỗi dữ liệu và trạng thái:** amount 0/thiếu field với amount vượt hạn mức.
-4. **Không coi webhook 2xx là refund đã hoàn tất ở mọi hệ thống**; receiver xác minh, lưu bền và đối soát trạng thái.
-5. **Không tạo side effect trùng** khi cùng event ID đến hai lần hoặc worker crash.
-6. **Không làm lộ quyền/tiền của tenant khác** qua status, body lỗi hoặc operation lookup.
-7. **Mọi JSON/HTTP example đúng cú pháp**, trừ input âm được đánh dấu là negative test.
-8. **Một chuỗi ID xuyên suốt**: pay_901, op_refund_901, event và refund ID được liên kết đúng.
+1. **Preserves `202`'s meaning:** request accepted, business outcome not yet final.
+2. **Uses the same `Idempotency-Key`** when retrying the same intent after timeout, preventing a second refund.
+3. **Separates input errors from state conflicts:** `amount = 0` or missing fields vs exceeding balance.
+4. **Never equates webhook `2xx` with refund completion everywhere**; receiver verifies, persists durably, and reconciles state.
+5. **Prevents duplicate side effects** on repeated event IDs or worker crashes.
+6. **Never leaks another tenant's permissions or funds** via statuses, error bodies, or operation lookups.
+7. **Every JSON/HTTP example is syntactically valid**, except negative test cases explicitly labeled as invalid inputs.
+8. **Consistent ID chain throughout:** `pay_901`, `op_refund_901`, event IDs, and refund IDs connect coherently.
 
-## 19. Tổng kết: ví dụ phải trả lời được cả “nếu thành công” và “nếu không”
+## 19. Summary: Examples Must Answer Both "If It Succeeds" and "If It Fails"
 
-Một bộ ví dụ API đủ hữu ích cần chứng minh:
+A genuinely helpful API example set demonstrates:
 
-- **Happy path:** request hợp lệ, response đầy đủ, trạng thái sau và URI/ID cần cho bước tiếp theo.
-- **Error path:** status và mã lỗi có cấu trúc, điều kiện gây lỗi, hướng khôi phục và side effect không được phép.
-- **Edge cases:** missing, null, empty, 0, min/max, enum mới, timestamp/Unicode, mảng rỗng, phân trang và tiền tệ.
-- **Multi-step workflow:** các request liên kết với nhau bằng resource ID, ETag, Idempotency-Key, operation ID và sự kiện; phân biệt đã tiếp nhận với đã hoàn tất.
-- **Tính tương thích:** schema và example phải khớp, API version được quản lý rõ, client cũ không bị phá âm thầm.
-- **Bảo mật:** dữ liệu giả, token placeholder, kiểm tra tenant/quyền và không lộ thông tin nhạy cảm trong ví dụ lỗi.
-- **Khả năng kiểm chứng:** bộ ví dụ được liên kết với contract tests và integration tests, bao gồm cả các trạng thái lỗi sau timeout, retry và crash.
+- **Happy path:** valid request, full response, resulting state, and URIs/IDs needed for follow-up calls.
+- **Error path:** structured statuses and error codes, trigger conditions, recovery steps, and forbidden side effects.
+- **Edge cases:** missing, `null`, empty, `0`, min/max, new enums, timestamps/Unicode, empty arrays, pagination, and currencies.
+- **Multi-step workflows:** chained requests linked by resource IDs, ETags, `Idempotency-Key`s, operation IDs, and events; separating accepted from completed.
+- **Compatibility:** aligned schemas and examples, explicit API versions, and legacy clients protected from silent breakage.
+- **Security:** synthetic data, token placeholders, tenant/permission enforcement, and sanitized error examples.
+- **Verifiability:** examples linked to contract tests and integration tests, including timeouts, retries, and crash recovery.
 
-**Nguyên tắc cốt lõi:** Một tài liệu API tốt không chỉ trả lời **“gửi gì để được 200/201?”** mà còn trả lời **“điều gì đã thực sự xảy ra, trường hợp biên được hiểu thế nào, khi có lỗi caller phải làm gì và bước tiếp theo dựa trên bằng chứng nào?”**. Viết rõ những ví dụ đó giúp các hệ thống tích hợp **đúng, an toàn và có khả năng phục hồi**, thay vì chỉ trao đổi được JSON ở điều kiện lý tưởng.
+**Core principle:** Good API documentation does not merely answer **"what do I send to get `200`/`201`?"**—it answers **"what actually happened, how are edge cases interpreted, what must the caller do on errors, and what evidence confirms the next step?"** Writing clear examples along these lines helps systems integrate **accurately, securely, and resiliently**, rather than only exchanging JSON under ideal conditions.

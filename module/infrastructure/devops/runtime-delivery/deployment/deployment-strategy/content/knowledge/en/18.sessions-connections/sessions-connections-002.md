@@ -1,329 +1,329 @@
-# Đánh giá sticky session và khả năng chuyển phiên giữa các phiên bản
+# Evaluating Sticky Sessions and Cross-Version Session Portability
 
-## 1. Vì sao sticky session quan trọng khi triển khai phiên bản mới?
+## 1. Why do sticky sessions matter when deploying a new version?
 
-Trong module **DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY**, người học so sánh Recreate, Rolling Update, Blue-Green và Canary theo downtime, tài nguyên và mức rủi ro. Khi các phiên bản cùng chạy trong giai đoạn chuyển tiếp, request của một người dùng có thể đi tới nhiều Pod hoặc nhiều cụm khác nhau. Nếu ứng dụng lưu trạng thái phiên trong bộ nhớ của từng instance, việc chuyển request có thể làm mất trạng thái hoặc tạo hành vi không nhất quán.
+In module **DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY**, learners compare Recreate, Rolling Update, Blue-Green, and Canary by downtime, resource usage, and risk level. When multiple versions run concurrently during a transition phase, a single user's requests can land on different Pods or clusters. If the application stores session state in each instance's memory, shifting requests can lose state or cause inconsistent behavior.
 
-**Sticky session** (session affinity) là cơ chế cố gắng đưa các request tiếp theo của cùng một người dùng hoặc phiên tới cùng một backend trong một khoảng thời gian. Cơ chế này thường được dùng khi ứng dụng giữ state cục bộ, nhưng cũng có thể được dùng để giữ một nhóm người dùng ổn định trong một phiên bản khi chạy Canary hoặc Blue-Green.
+A **sticky session** (session affinity) is a mechanism that attempts to direct subsequent requests from the same user or session to the same backend for a period of time. This mechanism is commonly used when an application holds local state, but it can also be used to keep a group of users consistently on one version when running Canary or Blue-Green.
 
-Sticky session không phải là một giải pháp lưu trữ session. Nó chỉ giúp định tuyến request tới một nơi nhất định. Nếu Pod bị xóa, node hỏng hoặc backend không còn sẵn sàng, dữ liệu session nằm trong bộ nhớ của backend đó vẫn có thể mất. Ngược lại, một ứng dụng dùng session store dùng chung hoặc thiết kế stateless có thể chuyển request giữa các Pod mà không cần affinity.
+Sticky sessions are not a session storage solution. They only help route requests to a specific destination. If a Pod is deleted, a node fails, or a backend becomes unavailable, session data residing in that backend's memory can still be lost. Conversely, an application using a shared session store or a stateless design can shift requests across Pods without needing affinity.
 
-Bài học này tập trung vào cách đánh giá sticky session và chuyển phiên giữa các phiên bản trong những tình huống:
+This lesson focuses on evaluating sticky sessions and migrating sessions across versions in the following scenarios:
 
-- Rolling Update có Pod cũ và mới chạy đồng thời.
-- Blue-Green chuyển traffic từ pool cũ sang pool mới.
-- Canary chỉ một cohort người dùng được dùng candidate.
-- Pod hoặc node cần drain, scale down hoặc thay thế.
-- Session format, cookie, token hoặc dữ liệu trong Redis thay đổi.
-- Người dùng giữ WebSocket hoặc kết nối dài trong lúc release.
+- Rolling Update with old and new Pods running concurrently.
+- Blue-Green shifting traffic from the old pool to the new pool.
+- Canary where only a cohort of users uses the candidate.
+- Pods or nodes needing to drain, scale down, or be replaced.
+- Changes to session format, cookies, tokens, or data in Redis.
+- Users holding WebSockets or long-lived connections during a release.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt session affinity với session state và connection stickiness.
-2. So sánh affinity theo cookie, source IP, header, hash và kết nối.
-3. Đánh giá lợi ích, giới hạn và rủi ro của sticky session.
-4. Thiết kế session store dùng chung hoặc token stateless để hỗ trợ chuyển backend.
-5. Xây dựng hợp đồng session tương thích giữa phiên bản cũ và mới.
-6. Lập kế hoạch migrate session khi Rolling Update, Blue-Green hoặc Canary.
-7. Drain kết nối, xử lý reconnect và bảo vệ session trong rollback.
-8. Kiểm thử tính liên tục của phiên trên Kubernetes hoặc cloud.
+1. Distinguish session affinity from session state and connection stickiness.
+2. Compare affinity by cookie, source IP, header, hash, and connection.
+3. Evaluate the benefits, limitations, and risks of sticky sessions.
+4. Design a shared session store or stateless token to support backend switching.
+5. Build compatible session contracts between old and new versions.
+6. Plan session migration during Rolling Update, Blue-Green, or Canary.
+7. Drain connections, handle reconnects, and protect sessions during rollback.
+8. Test session continuity on Kubernetes or cloud.
 
-## 2. Session là gì và state nằm ở đâu?
+## 2. What is a session and where does state live?
 
-Session đại diện cho trạng thái tương tác của một người dùng hoặc một client trong một khoảng thời gian. Ví dụ:
+A session represents the interaction state of a user or client over a period of time. Examples:
 
-- Người dùng đã đăng nhập và có principal/role.
-- Giỏ hàng hoặc tiến trình checkout.
-- Bộ lọc, tùy chọn giao diện hoặc wizard đang thực hiện.
-- CSRF token hoặc nonce liên quan tới phiên.
-- Trạng thái workflow nhiều bước.
-- Subscription và cursor của một kết nối realtime.
+- A logged-in user with a principal/role.
+- Shopping cart or checkout progress.
+- Filters, UI preferences, or an in-progress wizard.
+- CSRF tokens or nonces tied to the session.
+- Multi-step workflow state.
+- Subscriptions and cursors of a real-time connection.
 
-Cần phân biệt ba thành phần:
+Three components must be distinguished:
 
-- **Session identifier:** mã định danh mà client gửi trong cookie hoặc header để server tìm phiên.
-- **Session state:** dữ liệu thực tế gắn với phiên.
-- **Routing affinity:** quy tắc chọn backend cho request mang session identifier đó.
+- **Session identifier:** an ID sent by the client in a cookie or header so the server can look up the session.
+- **Session state:** the actual data associated with the session.
+- **Routing affinity:** the rule that selects a backend for requests carrying that session identifier.
 
-Một cookie có thể chứa session ID, nhưng không nhất thiết chứa toàn bộ session state. Cookie affinity của load balancer có thể ghi tên backend để định tuyến, trong khi ứng dụng vẫn lưu dữ liệu phiên ở Redis hoặc trong memory. Hai loại cookie này có mục đích khác nhau.
+A cookie may hold a session ID without necessarily containing the entire session state. A load balancer's affinity cookie may record a backend name for routing while the application still stores session data in Redis or in memory. These two cookies serve different purposes.
 
-### 2.1. Ba mô hình lưu session phổ biến
+### 2.1. Three common session storage models
 
-| Mô hình | Nơi lưu trạng thái | Cách request tìm trạng thái | Khả năng chuyển backend |
+| Model | Where state is stored | How requests locate state | Cross-backend portability |
 |---|---|---|---|
-| In-memory session | Bộ nhớ của Pod/instance | Affinity đưa request về đúng instance | Thấp; mất khi instance hỏng hoặc bị thay |
-| Centralized session store | Redis, database hoặc store dùng chung | Mọi Pod tra cứu bằng session ID | Cao nếu các phiên bản hiểu cùng schema |
-| Stateless token | Client giữ token đã ký/mã hóa | Mỗi Pod xác minh token độc lập | Cao nếu key và claims tương thích |
+| In-memory session | Pod/instance memory | Affinity routes requests back to the same instance | Low; lost if instance fails or is replaced |
+| Centralized session store | Redis, database, or shared store | Any Pod looks up state by session ID | High if versions understand the same schema |
+| Stateless token | Client holds signed/encrypted token | Each Pod verifies the token independently | High if keys and claims are compatible |
 
-Mô hình hybrid cũng phổ biến: token mang danh tính và quyền cơ bản, còn state thay đổi thường xuyên được lưu trong Redis. Cách này giảm tải tra cứu nhưng vẫn cho phép thu hồi hoặc cập nhật state ở phía server.
+A hybrid model is also common: a token carries identity and basic permissions, while frequently changing state is stored in Redis. This reduces lookup load while still allowing server-side revocation and state updates.
 
 ### 2.2. Session lifecycle
 
-Một session thường đi qua các trạng thái:
+A session typically moves through these states:
 
-1. Tạo sau khi xác thực hoặc bắt đầu workflow.
-2. Được gia hạn khi người dùng hoạt động.
-3. Được đọc và cập nhật qua nhiều request.
-4. Có thể được rotate sau login, thay đổi quyền hoặc sự kiện bảo mật.
-5. Hết hạn theo idle timeout hoặc absolute lifetime.
-6. Bị thu hồi khi logout, reset password hoặc phát hiện rủi ro.
+1. Created after authentication or starting a workflow.
+2. Renewed as the user remains active.
+3. Read and updated across multiple requests.
+4. Possibly rotated after login, permission changes, or security events.
+5. Expired via idle timeout or absolute lifetime.
+6. Revoked on logout, password reset, or detected risk.
 
-Khi migrate phiên bản, phải giữ các quy tắc này nhất quán. Ví dụ, nếu phiên bản mới thay đổi cách tính idle timeout nhưng phiên bản cũ vẫn chạy, cùng một session có thể bị coi là hết hạn ở Pod này nhưng còn hiệu lực ở Pod khác.
+When migrating versions, these rules must remain consistent. For example, if a new version changes how idle timeout is calculated while the old version is still running, the same session might be treated as expired on one Pod yet still valid on another.
 
-## 3. Sticky session giải quyết vấn đề gì?
+## 3. What problems do sticky sessions solve?
 
-### 3.1. Giữ state cục bộ trên cùng instance
+### 3.1. Keeping local state on the same instance
 
-Nếu Pod A giữ session của user U trong memory, request kế tiếp của U cần được route về Pod A để tìm thấy state. Nếu request được gửi tới Pod B, Pod B không có session đó và có thể yêu cầu đăng nhập lại hoặc tạo state mới.
+If Pod A holds user U's session in memory, U's next request needs to be routed to Pod A to find that state. If the request goes to Pod B, Pod B lacks that session and may prompt for re-login or create new state.
 
-Sticky session giúp tránh tình huống này bằng cách gắn user/session với một backend.
+Sticky sessions help avoid this situation by binding a user/session to a backend.
 
-### 3.2. Giữ cohort ổn định trong Canary
+### 3.2. Keeping cohorts stable in Canary
 
-Sticky routing có thể giúp một user luôn dùng stable hoặc candidate trong thời gian thử nghiệm. Điều này hữu ích khi trải nghiệm nhiều bước cần nhất quán, chẳng hạn:
+Sticky routing can keep a user consistently on stable or candidate during an experiment. This helps when multi-step experiences require consistency, such as:
 
-- User bắt đầu checkout ở candidate thì các bước tiếp theo cũng ở candidate.
-- Một tenant đã được gán vào ring mới tiếp tục dùng cùng release.
-- Feature flag được bật cho cohort trong toàn bộ phiên.
+- A user starting checkout on candidate completes subsequent steps on candidate as well.
+- A tenant assigned to a new ring continues using the same release.
+- Feature flags remain enabled for a cohort throughout the session.
 
-Tuy nhiên, để giữ cohort, nên dùng assignment ổn định theo user hoặc tenant và một routing policy đáng tin cậy. Cookie affinity chỉ tới Pod không nhất thiết bảo đảm user luôn ở cùng release khi Pod được thay hoặc khi pool thay đổi.
+However, to maintain cohorts, use stable assignment by user or tenant and a reliable routing policy. Pod-level cookie affinity does not necessarily guarantee a user stays on the same release when Pods are replaced or pools change.
 
-### 3.3. Giảm chi phí tra cứu state
+### 3.3. Reducing state lookup overhead
 
-Với một số ứng dụng cũ, state có thể được giữ trong memory hoặc cache cục bộ. Affinity giảm số lần phải chuyển state giữa instance. Đổi lại, ứng dụng phụ thuộc vào một backend cụ thể và khó scale hoặc failover hơn.
+For some legacy applications, state may be kept in memory or a local cache. Affinity reduces how often state must move between instances. In return, the application depends on a specific backend and becomes harder to scale or fail over.
 
-## 4. Các kiểu sticky session
+## 4. Types of sticky sessions
 
-### 4.1. Affinity bằng cookie của load balancer
+### 4.1. Load balancer cookie affinity
 
-Load balancer hoặc ingress cấp một cookie xác định backend. Request tiếp theo mang cookie này sẽ được đưa về backend đã chọn.
+The load balancer or ingress issues a cookie identifying the backend. Subsequent requests carrying this cookie are routed to the selected backend.
 
-Ưu điểm:
+Advantages:
 
-- Không phụ thuộc source IP.
-- Có thể phân phối user sau NAT tới nhiều backend.
-- Dễ giữ một user trên cùng Pod trong một khoảng thời gian.
-- Có thể hỗ trợ weighted backend hoặc target group tùy nền tảng.
+- Independent of source IP.
+- Can distribute users behind NAT across multiple backends.
+- Easy to keep a user on the same Pod for a period of time.
+- May support weighted backends or target groups depending on the platform.
 
-Giới hạn:
+Limitations:
 
-- Cookie có thể hết hạn hoặc bị xóa.
-- Client không hỗ trợ cookie có thể không giữ affinity.
-- Pod bị xóa thì backend được chỉ định không còn tồn tại; load balancer phải có hành vi fallback.
-- Cookie affinity không mang session state của ứng dụng.
-- Cookie có thể pin user vào phiên bản cũ lâu hơn dự kiến.
-- Cơ chế và hành vi khi target unhealthy phụ thuộc load balancer/controller.
+- Cookies can expire or be cleared.
+- Clients that do not support cookies may not retain affinity.
+- If a Pod is deleted, the designated backend no longer exists; the load balancer must have fallback behavior.
+- Affinity cookies do not carry application session state.
+- Cookies can pin users to an old version longer than intended.
+- Mechanisms and behavior when a target is unhealthy depend on the load balancer/controller.
 
-Cần kiểm tra cookie do gateway cấp có được ký hoặc bảo vệ chống giả mạo không, thời gian sống là bao lâu, và điều gì xảy ra khi backend không còn healthy.
+Verify whether gateway-issued cookies are signed or tamper-protected, what their lifetime is, and what happens when a backend becomes unhealthy.
 
-### 4.2. Affinity bằng source IP
+### 4.2. Source IP affinity
 
-Load balancer dùng IP nguồn để chọn backend. Request từ cùng một IP có xu hướng tới cùng Pod.
+The load balancer uses the source IP to pick a backend. Requests from the same IP tend to land on the same Pod.
 
-Ưu điểm:
+Advantages:
 
-- Không cần cookie.
-- Có thể dùng ở Layer 4 hoặc Service.
-- Hữu ích với client không duy trì cookie.
+- Does not require cookies.
+- Can operate at Layer 4 or Service level.
+- Useful for clients that do not persist cookies.
 
-Giới hạn:
+Limitations:
 
-- Nhiều người dùng trong cùng NAT/proxy có thể bị dồn vào một Pod.
-- Một người dùng đổi mạng hoặc IP có thể sang backend khác.
-- IPv6 privacy address, mobile network và proxy có thể làm IP thay đổi.
-- Không đại diện chính xác cho user hoặc session.
-- Dễ gây mất cân bằng tải.
+- Multiple users behind the same NAT/proxy may be funneled into a single Pod.
+- A single user changing networks or IPs may land on a different backend.
+- IPv6 privacy addresses, mobile networks, and proxies can cause IPs to change.
+- Does not accurately represent a user or session.
+- Easily causes load imbalance.
 
-Source IP affinity phù hợp với một số môi trường mạng ổn định, nhưng không nên coi IP là danh tính người dùng hoặc cơ chế authorization.
+Source IP affinity suits certain stable network environments, but IP addresses must never be treated as user identities or authorization mechanisms.
 
-### 4.3. Affinity bằng consistent hashing
+### 4.3. Consistent hashing affinity
 
-Router băm một key như user ID, tenant ID hoặc session ID để chọn backend. Consistent hashing giúp giảm số lượng key phải remap khi số backend thay đổi so với modulo hashing đơn giản.
+The router hashes a key such as user ID, tenant ID, or session ID to select a backend. Consistent hashing reduces the number of keys that must be remapped when the backend count changes compared to simple modulo hashing.
 
-Ưu điểm:
+Advantages:
 
-- Không cần cookie backend riêng nếu key đã có trong request.
-- Có thể giữ cohort hoặc tenant trên cùng shard/backend.
-- Có thể giảm remapping khi thêm hoặc bỏ backend.
-- Hữu ích cho cache locality và một số workload stateful.
+- No separate backend cookie needed if the key is already in the request.
+- Can keep cohorts or tenants on the same shard/backend.
+- Can reduce remapping when adding or removing backends.
+- Useful for cache locality and certain stateful workloads.
 
-Giới hạn:
+Limitations:
 
-- Key phải ổn định và đáng tin cậy.
-- Backend thêm/bớt vẫn có thể làm một phần key chuyển nơi.
-- Hash không bảo đảm backend còn state nếu Pod restart.
-- Một tenant có tải lớn có thể gây hot shard.
-- Nếu key do client tự gửi và không được xác thực, người dùng có thể cố tình điều khiển routing.
+- Keys must be stable and trustworthy.
+- Adding/removing backends can still move a fraction of keys.
+- Hashing does not ensure the backend retains state if a Pod restarts.
+- A high-traffic tenant can create a hot shard.
+- If the key is client-supplied and unauthenticated, users can deliberately manipulate routing.
 
-Với dữ liệu session quan trọng, consistent hashing nên đi cùng state store có khả năng phục hồi hoặc replication, không thay thế backup/replication.
+For critical session data, consistent hashing should be paired with a resilient or replicated state store; it does not replace backup/replication.
 
-### 4.4. Affinity bằng header hoặc token
+### 4.4. Header or token affinity
 
-Gateway có thể đọc user ID, tenant ID hoặc cohort claim đã xác thực trong token để chọn backend. Cách này hữu ích khi cần route theo tenant ring hoặc Canary cohort.
+The gateway can read an authenticated user ID, tenant ID, or cohort claim inside a token to choose a backend. This is useful when routing by tenant ring or Canary cohort.
 
-Chỉ dùng claim từ token đã xác minh hoặc context do gateway tạo. Không tin header như `X-User-ID`, `X-Tenant-ID` hoặc `X-Release-Track` do client gửi trực tiếp nếu chưa xác thực và ràng buộc với danh tính.
+Use only claims from verified tokens or gateway-generated context. Do not trust client-sent headers such as `X-User-ID`, `X-Tenant-ID`, or `X-Release-Track` directly unless authenticated and bound to identity.
 
 ### 4.5. Connection stickiness
 
-Một kết nối TCP hoặc HTTP/2 có thể được gắn với một upstream. Các request hoặc stream trên connection tiếp tục đi tới cùng backend.
+A TCP or HTTP/2 connection can be pinned to an upstream. Requests or streams on that connection continue going to the same backend.
 
-Điều này khác cookie affinity:
+This differs from cookie affinity:
 
-- Cookie affinity có thể giữ một user ở backend qua nhiều kết nối.
-- Connection stickiness giữ một connection ở backend, nhưng user có thể mở connection mới và được chọn backend khác.
-- WebSocket thường gắn với backend từ handshake cho tới khi connection đóng.
-- gRPC channel có thể giữ HTTP/2 connection lâu và gửi nhiều RPC trên connection đó.
+- Cookie affinity can keep a user on a backend across multiple connections.
+- Connection stickiness keeps one connection on a backend, but the user can open a new connection and be routed to a different backend.
+- WebSockets are typically pinned to a backend from handshake until the connection closes.
+- A gRPC channel can keep an HTTP/2 connection open for a long time and send many RPCs over it.
 
-Không được giả định connection stickiness tự giữ toàn bộ session của user trên cùng release nếu client mở nhiều connection hoặc gateway chọn backend khác nhau.
+Do not assume connection stickiness automatically keeps a user's entire session on the same release if the client opens multiple connections or the gateway picks different backends.
 
-## 5. Sticky session và session store dùng chung
+## 5. Sticky sessions and shared session stores
 
-### 5.1. Khi nào nên bỏ phụ thuộc vào affinity?
+### 5.1. When should affinity dependency be removed?
 
-Nếu mọi Pod có thể đọc/ghi cùng một session store, request có thể đi tới Pod khác mà vẫn tìm được state. Khi đó affinity không còn là yêu cầu để bảo toàn dữ liệu session, dù vẫn có thể dùng để giữ cohort hoặc locality.
+If every Pod can read/write the same session store, requests can move to another Pod and still find state. Affinity is then no longer required to preserve session data, though it may still be used to preserve cohorts or locality.
 
-Centralized session store thường phù hợp khi:
+A centralized session store is usually suitable when:
 
-- Cần scale horizontal.
-- Pod thường xuyên được thay thế.
-- Dùng Rolling Update hoặc autoscaling.
-- Muốn failover khi một instance hỏng.
-- Nhiều service hoặc phiên bản cần đọc cùng session.
-- Muốn triển khai Canary mà user có thể chuyển backend theo request.
+- Horizontal scaling is needed.
+- Pods are frequently replaced.
+- Using Rolling Updates or autoscaling.
+- Failover is needed when an instance fails.
+- Multiple services or versions need to read the same session.
+- Running Canary deployments where users can switch backends per request.
 
-### 5.2. Lựa chọn store
+### 5.2. Choosing a store
 
-| Store | Ưu điểm | Điểm cần quản lý |
+| Store | Advantages | Operational considerations |
 |---|---|---|
-| Redis | Độ trễ thấp, TTL, atomic operation, phù hợp session thường xuyên thay đổi | Persistence, replication, eviction, failover, memory và network |
-| Database | Durability và query linh hoạt | Tải đọc/ghi, lock, connection pool và cleanup session hết hạn |
-| Distributed cache | Có thể chia sẻ state giữa nhiều node | Consistency, eviction và khả năng phục hồi tùy sản phẩm |
-| Encrypted client token | Không cần lookup cho state nằm trong token | Revocation, key rotation, token size và dữ liệu stale |
+| Redis | Low latency, TTL, atomic operations, ideal for frequently changing sessions | Persistence, replication, eviction, failover, memory, and networking |
+| Database | Durability and flexible querying | Read/write load, locking, connection pools, and expired session cleanup |
+| Distributed cache | Can share state across multiple nodes | Consistency, eviction, and recoverability depend on the product |
+| Encrypted client token | No lookup needed for state inside token | Revocation, key rotation, token size, and stale data |
 
-Session store cần có chính sách TTL, giới hạn kích thước, mã hóa khi truyền/lưu theo yêu cầu, phân quyền truy cập và quy trình xóa session. Không nên lưu credential hoặc dữ liệu nhạy cảm không cần thiết.
+Session stores need TTL policies, size limits, encryption in transit/at rest as required, access control, and session deletion workflows. Avoid storing unnecessary credentials or sensitive data.
 
-### 5.3. Race condition khi nhiều Pod cập nhật cùng session
+### 5.3. Race conditions when multiple Pods update the same session
 
-Khi request của cùng user đồng thời tới Pod A và Pod B, cả hai có thể đọc cùng phiên bản session rồi ghi đè lẫn nhau.
+When concurrent requests from the same user hit Pod A and Pod B, both can read the same session version and overwrite each other.
 
-Ví dụ:
+Example:
 
-1. Pod A đọc cart version 4.
-2. Pod B cũng đọc cart version 4.
-3. Pod A thêm item X và ghi version 5.
-4. Pod B thêm item Y dựa trên version 4 rồi ghi đè version 5.
-5. Item X có thể bị mất.
+1. Pod A reads cart version 4.
+2. Pod B also reads cart version 4.
+3. Pod A adds item X and writes version 5.
+4. Pod B adds item Y based on version 4 and overwrites version 5.
+5. Item X may be lost.
 
-Cách xử lý tùy nghiệp vụ:
+Mitigations depend on business requirements:
 
-- Dùng atomic operation hoặc transaction.
-- Dùng optimistic locking với version number.
-- Dùng compare-and-set.
-- Serialize update theo session key.
-- Tách state thành các thao tác idempotent thay vì ghi đè cả object.
-- Xác định dữ liệu nào cần consistency mạnh và dữ liệu nào có thể eventual consistency.
+- Use atomic operations or transactions.
+- Use optimistic locking with version numbers.
+- Use compare-and-set.
+- Serialize updates by session key.
+- Break state into idempotent operations instead of overwriting the whole object.
+- Identify which data needs strong consistency and which can accept eventual consistency.
 
-Sticky session có thể giảm xác suất ghi đồng thời trên nhiều Pod, nhưng không giải quyết concurrency từ nhiều tab, thiết bị hoặc request song song.
+Sticky sessions can reduce the probability of concurrent writes across Pods, but they do not solve concurrency from multiple tabs, devices, or parallel requests.
 
-## 6. Stateless session bằng token
+## 6. Stateless sessions with tokens
 
-### 6.1. Cách hoạt động
+### 6.1. How it works
 
-Trong mô hình stateless, server phát token có chữ ký hoặc cơ chế bảo vệ tính toàn vẹn. Client gửi token trong mỗi request. Mọi Pod có thể xác minh token bằng key chung hoặc public key mà không cần tra session state trong memory.
+In a stateless model, the server issues a signed or integrity-protected token. The client sends the token on every request. Any Pod can verify the token with a shared key or public key without looking up session state in memory.
 
-JWT là một định dạng phổ biến, nhưng không phải mọi token đều là JWT và JWT không tự động được mã hóa. Payload JWT dạng JWS thường chỉ được ký, không được giữ bí mật; không đưa dữ liệu nhạy cảm vào claim nếu token có thể được đọc bởi client.
+JWT is a common format, though not every token is a JWT and JWTs are not automatically encrypted. JWS-format JWT payloads are usually only signed, not confidential; do not put sensitive data in claims if the token can be read by the client.
 
-### 6.2. Ưu điểm và giới hạn
+### 6.2. Advantages and limitations
 
-Ưu điểm:
+Advantages:
 
-- Không cần sticky session để tìm state trong memory.
-- Dễ scale nhiều Pod/region nếu key và clock được quản lý đúng.
-- Giảm lookup session store.
-- Có thể mang claims phục vụ authorization và routing.
+- No sticky session needed to find in-memory state.
+- Easy to scale across Pods/regions if keys and clocks are managed properly.
+- Reduces session store lookups.
+- Can carry claims for authorization and routing.
 
-Giới hạn:
+Limitations:
 
-- Thu hồi token trước hạn khó nếu không có denylist hoặc version check.
-- Claims có thể stale khi role/quyền thay đổi.
-- Token lớn làm tăng request header và có thể vượt giới hạn proxy.
-- Key rotation cần giai đoạn hỗ trợ key cũ và mới.
-- Clock skew có thể ảnh hưởng exp/nbf.
-- Không phù hợp để chứa state thay đổi thường xuyên như cart hoặc workflow progress.
-- Token bị đánh cắp có thể được sử dụng cho tới khi hết hạn hoặc bị thu hồi.
+- Hard to revoke tokens before expiry without a denylist or version check.
+- Claims can become stale when roles/permissions change.
+- Large tokens inflate request headers and can exceed proxy limits.
+- Key rotation requires an overlap window supporting both old and new keys.
+- Clock skew can affect `exp`/`nbf`.
+- Unsuitable for frequently mutating state like carts or workflow progress.
+- Stolen tokens can be used until expiration or revocation.
 
-### 6.3. Kết hợp token và session store
+### 6.3. Combining tokens and a session store
 
-Một thiết kế hybrid thường dùng:
+A common hybrid design:
 
-- Token ngắn hạn mang subject, tenant, audience và thời hạn.
-- Session store giữ trạng thái có thể thay đổi, revocation và refresh token family.
-- Token có session/version ID để server kiểm tra khi cần.
-- Quyền nhạy cảm được kiểm tra server-side theo policy hiện tại.
+- Short-lived tokens carry subject, tenant, audience, and expiration.
+- The session store holds mutable state, revocation lists, and refresh token families.
+- Tokens include a session/version ID for server verification when needed.
+- Sensitive permissions are checked server-side against current policy.
 
-Cách này giảm phụ thuộc vào affinity nhưng vẫn giữ khả năng logout, revoke và cập nhật quyền.
+This reduces reliance on affinity while retaining logout, revocation, and permission updates.
 
-## 7. Đánh giá sticky session trong các chiến lược triển khai
+## 7. Evaluating sticky sessions across deployment strategies
 
 ### 7.1. Rolling Update
 
-Trong Rolling Update, Pod mới được tạo trong khi Pod cũ vẫn phục vụ. Nếu user bị pin vào Pod cũ:
+In a Rolling Update, new Pods are created while old Pods still serve traffic. If a user is pinned to an old Pod:
 
-- User có thể tiếp tục dùng phiên bản cũ cho tới khi Pod bị drain.
-- Khi Pod bị xóa, cookie affinity có thể được remap sang Pod mới.
-- Nếu state chỉ nằm trong memory, session có thể mất khi Pod cũ kết thúc.
-- Nếu session store dùng chung, user có thể chuyển sang Pod mới mà không cần giữ affinity.
-- Nếu session schema mới không tương thích, request có thể lỗi sau khi được remap.
+- The user may continue using the old version until the Pod is drained.
+- When the Pod is deleted, affinity cookies may be remapped to a new Pod.
+- If state resides only in memory, sessions may be lost when the old Pod terminates.
+- With a shared session store, the user can move to a new Pod without keeping affinity.
+- If the new session schema is incompatible, requests may fail after remapping.
 
-Cần xác định thời điểm Pod được loại khỏi routing, thời gian drain, thời hạn cookie affinity và hành vi khi backend unhealthy.
+Define when Pods are removed from routing, drain duration, affinity cookie lifetimes, and behavior when a backend becomes unhealthy.
 
 ### 7.2. Blue-Green
 
-Blue-Green duy trì hai pool phiên bản và chuyển traffic từ pool cũ sang pool mới.
+Blue-Green maintains two version pools and shifts traffic from the old pool to the new pool.
 
-Sticky session có thể làm cutover không hoàn toàn tức thời:
+Sticky sessions can prevent cutover from being truly instantaneous:
 
-- Cookie affinity có thể giữ user ở pool Blue sau khi router đổi weight sang Green.
-- User có thể mở kết nối mới nhưng vẫn bị gateway pin vào target cũ.
-- Session trong memory của Blue không có ở Green.
-- WebSocket hoặc gRPC stream đang mở có thể tiếp tục tới Blue cho tới khi drain hoặc timeout.
+- Cookie affinity may keep users on the Blue pool after the router shifts weights to Green.
+- Users may open new connections yet still get pinned by the gateway to the old target.
+- In-memory sessions on Blue do not exist on Green.
+- Open WebSockets or gRPC streams may continue hitting Blue until drained or timed out.
 
-Nếu cần cutover nhanh, phải có kế hoạch hết hạn/rotate affinity cookie, drain kết nối và chuyển state. Không nên xóa Blue ngay khi phần trăm traffic mới đạt 100% nếu vẫn còn session hoặc connection đang hoạt động.
+If a fast cutover is needed, plan affinity cookie expiration/rotation, connection draining, and state migration. Do not delete Blue as soon as new traffic weight hits 100% if active sessions or connections remain.
 
 ### 7.3. Canary
 
-Canary cần một nhóm user hoặc tenant ổn định để so sánh candidate với stable.
+Canary needs a stable group of users or tenants to compare candidate against stable.
 
-Có thể dùng:
+You can use:
 
-- Feature flag assignment theo user/tenant.
-- Signed cohort claim.
-- Gateway route theo cookie cohort.
-- Consistent hashing trên identity đã xác thực.
+- Feature flag assignment by user/tenant.
+- Signed cohort claims.
+- Gateway routing by cohort cookie.
+- Consistent hashing on an authenticated identity.
 
-Cần giữ assignment ổn định trong cửa sổ thử nghiệm. Nếu cùng user lúc ở stable lúc ở canary, kết quả metric có thể bị nhiễm chéo và workflow nhiều bước có thể không nhất quán.
+Keep assignment stable during the experiment window. If the same user flips between stable and canary, metrics can be cross-contaminated and multi-step workflows can become inconsistent.
 
-Sticky session theo Pod không đủ để giữ cohort nếu Pod bị thay thế. Nên tách cohort assignment khỏi backend affinity: user thuộc treatment, nhưng request có thể được xử lý bởi bất kỳ Pod candidate healthy nào.
+Pod-based sticky sessions are insufficient to hold a cohort if Pods are replaced. Decouple cohort assignment from backend affinity: the user belongs to a treatment, while requests can be handled by any healthy candidate Pod.
 
 ### 7.4. Recreate
 
-Recreate dừng phiên bản cũ trước khi khởi chạy phiên bản mới, có thể gây downtime. Sticky session không giúp giữ state nếu toàn bộ instance cũ bị dừng và session chỉ ở memory.
+Recreate stops the old version before starting the new version, which can cause downtime. Sticky sessions do not preserve state if all old instances stop and sessions live only in memory.
 
-Trước khi Recreate, cần:
+Before Recreate, you must:
 
-- Lưu session ra store dùng chung hoặc hỗ trợ reconnect.
-- Cho user hoàn tất/đóng workflow.
-- Thông báo downtime nếu cần.
-- Xác minh phiên bản mới đọc được session hiện tại.
-- Có phương án khôi phục session hoặc yêu cầu xác thực lại có kiểm soát.
+- Persist sessions to a shared store or support reconnect.
+- Allow users to finish/close workflows.
+- Announce downtime if needed.
+- Verify the new version can read existing sessions.
+- Have a session recovery plan or controlled re-authentication prompt.
 
-## 8. Tương thích session giữa phiên bản cũ và mới
+## 8. Session compatibility between old and new versions
 
-### 8.1. Session cũng là một data contract
+### 8.1. Sessions are also a data contract
 
-Session có thể được serialize thành JSON, binary hoặc object trong cache. Khi phiên bản mới thay đổi cấu trúc, phiên bản cũ có thể không đọc được dữ liệu mới.
+Sessions may be serialized as JSON, binary, or cache objects. When a new version changes the structure, the old version may fail to read the new data.
 
-Ví dụ V1 lưu:
+For example, V1 stores:
 
 ~~~json
 {
@@ -333,7 +333,7 @@ Ví dụ V1 lưu:
 }
 ~~~
 
-V2 thay cartItems bằng cấu trúc có số lượng:
+V2 replaces `cartItems` with a structure containing quantities:
 
 ~~~json
 {
@@ -347,11 +347,11 @@ V2 thay cartItems bằng cấu trúc có số lượng:
 }
 ~~~
 
-Nếu V2 ghi session V2 vào Redis, rồi rollback về V1, code V1 có thể không tìm thấy cartItems và làm mất giỏ hàng trong logic ứng dụng. Binary rollback không phục hồi session object đã bị ghi theo schema mới.
+If V2 writes a V2 session into Redis and then rolls back to V1, V1 code may not find `cartItems` and lose the cart in application logic. A binary rollback does not revert session objects already written in the new schema.
 
-### 8.2. Version hóa session payload
+### 8.2. Versioning session payloads
 
-Có thể thêm trường schemaVersion hoặc namespace key theo phiên bản:
+You can add a `schemaVersion` field or namespace keys by version:
 
 ~~~json
 {
@@ -368,143 +368,143 @@ Có thể thêm trường schemaVersion hoặc namespace key theo phiên bản:
 }
 ~~~
 
-Khi đọc session:
+When reading a session:
 
-1. Xác định schemaVersion.
-2. Kiểm tra version được hỗ trợ.
-3. Deserialize theo schema tương ứng.
-4. Upcast về model nội bộ hiện tại nếu có converter.
-5. Kiểm tra dữ liệu và quyền.
-6. Chỉ ghi lại theo schema mới sau khi chuyển đổi thành công.
+1. Determine `schemaVersion`.
+2. Check that the version is supported.
+3. Deserialize according to the corresponding schema.
+4. Upcast to the current internal model if a converter exists.
+5. Validate data and permissions.
+6. Write back in the new schema only after successful conversion.
 
-Không được mặc định mọi session thiếu schemaVersion là version hiện tại. Có thể quy ước session cũ không có field là V1, nhưng phải ghi rõ và kiểm thử.
+Do not assume every session lacking `schemaVersion` is the current version. You may define missing-field legacy sessions as V1, but this must be documented and tested.
 
-### 8.3. Expand–migrate–contract cho session
+### 8.3. Expand–migrate–contract for sessions
 
-Một lộ trình an toàn:
+A safe progression:
 
-1. **Expand:** V2 thêm reader hỗ trợ session V1 và V2; chưa ghi format mới.
-2. **Bridge:** V2 có thể đọc V1, chuyển sang model nội bộ mới và ghi format tương thích.
-3. **Migrate:** chuyển session đang hoạt động theo lazy migration khi user truy cập hoặc batch migration có kiểm soát.
-4. **Observe:** đo số session còn ở V1, số conversion lỗi và số session không thể chuyển.
-5. **Contract:** chỉ ngừng đọc V1 khi hết session lifetime tối đa và không còn consumer/instance V1.
+1. **Expand:** V2 adds a reader supporting V1 and V2 sessions; does not write the new format yet.
+2. **Bridge:** V2 reads V1, converts to the new internal model, and writes a compatible format.
+3. **Migrate:** convert active sessions via lazy migration on user access or controlled batch migration.
+4. **Observe:** measure remaining V1 sessions, conversion errors, and unconvertible sessions.
+5. **Contract:** stop reading V1 only after the maximum session lifetime expires and no V1 consumers/instances remain.
 
-Nếu cần rollback trong giai đoạn bridge, V2 nên giữ khả năng ghi format mà V1 đọc được hoặc phải có converter ngược đã được kiểm thử. Nếu không thể, hãy giữ V1 reader/writer path cho tới khi rollback window đóng.
+If rollback may be needed during the bridge phase, V2 should continue writing a format V1 can read or provide a tested reverse converter. Otherwise, keep the V1 reader/writer path until the rollback window closes.
 
-### 8.4. Dual-read và dual-write
+### 8.4. Dual-read and dual-write
 
-Dual-read có thể giúp code mới đọc cả format cũ và mới. Đây thường là cách ít rủi ro hơn dual-write.
+Dual-read lets new code read both old and new formats. It is generally lower risk than dual-write.
 
-Dual-write ghi cùng state vào hai format có thể tạo lệch nếu một lần ghi thành công và lần còn lại thất bại. Nếu phải dual-write:
+Dual-write writes the same state in two formats, which can drift if one write succeeds and the other fails. If you must dual-write:
 
-- Dùng transaction hoặc cơ chế atomic phù hợp với store.
-- Ghi version/sequence để phát hiện bản nào mới hơn.
-- Có reconciliation để sửa lệch.
-- Xác định nguồn sự thật duy nhất.
-- Tránh để hai phiên bản ghi cùng session theo hai schema mà không có kiểm soát.
+- Use transactions or atomic mechanisms supported by the store.
+- Write a version/sequence to detect which copy is newer.
+- Have reconciliation to repair divergence.
+- Define a single source of truth.
+- Avoid having two versions write the same session in two schemas without coordination.
 
-Một chiến lược thường dùng là single-write theo schema tương thích rộng, rồi chuyển read path; sau khi hết rollback window mới chuyển sang schema mới độc quyền.
+A common strategy is single-write in a broadly compatible schema, then switching the read path; only after the rollback window closes do you switch exclusively to the new schema.
 
-## 9. Cookie, token và bảo mật session
+## 9. Cookies, tokens, and session security
 
-Sticky session và session migration có thể ảnh hưởng trực tiếp tới bảo mật. Cần bảo vệ cả định danh phiên và quyết định routing.
+Sticky sessions and session migration can directly impact security. Both session identifiers and routing decisions must be protected.
 
-### 9.1. Cookie ứng dụng
+### 9.1. Application cookies
 
-Với cookie chứa session ID, thường cần xem xét:
+For cookies containing a session ID, typically review:
 
-- `Secure`: chỉ gửi qua HTTPS.
-- `HttpOnly`: JavaScript phía client không đọc được cookie.
-- `SameSite`: giảm một số rủi ro gửi cookie cross-site; chọn Lax/Strict/None theo luồng xác thực.
-- `Path` và `Domain`: giới hạn phạm vi gửi cookie.
-- Thời hạn: phân biệt idle timeout với absolute lifetime.
-- Rotation: đổi session ID sau login hoặc thay đổi quyền quan trọng.
+- `Secure`: transmitted only over HTTPS.
+- `HttpOnly`: client-side JavaScript cannot read the cookie.
+- `SameSite`: mitigates certain cross-site cookie submission risks; choose `Lax`/`Strict`/`None` per auth flow.
+- `Path` and `Domain`: restrict cookie transmission scope.
+- Expiration: distinguish idle timeout from absolute lifetime.
+- Rotation: change session ID after login or significant privilege changes.
 
-Cookie session nên có entropy đủ cao, không chứa thông tin nhạy cảm trực tiếp và không được dùng làm bằng chứng authorization nếu server không xác minh session.
+Session cookies should have high entropy, contain no sensitive info directly, and never serve as proof of authorization without server-side session verification.
 
-### 9.2. Session fixation và hijacking
+### 9.2. Session fixation and hijacking
 
-Session fixation xảy ra khi kẻ tấn công khiến nạn nhân dùng một session ID mà kẻ tấn công đã biết. Cần rotate session ID sau authentication hoặc thay đổi đặc quyền.
+Session fixation occurs when an attacker tricks a victim into using a session ID known to the attacker. Rotate the session ID after authentication or privilege escalation.
 
-Session hijacking xảy ra khi session token/cookie bị đánh cắp. Các biện pháp gồm HTTPS, Secure/HttpOnly/SameSite phù hợp, thời hạn hợp lý, phát hiện bất thường và revoke khi cần.
+Session hijacking occurs when a session token/cookie is stolen. Mitigations include HTTPS, appropriate `Secure`/`HttpOnly`/`SameSite` flags, reasonable lifetimes, anomaly detection, and revocation when needed.
 
-Không gắn quyền truy cập chỉ dựa trên affinity cookie của load balancer. Cookie định tuyến chỉ cho biết backend; nó không chứng minh user có quyền.
+Never grant access rights based solely on a load balancer affinity cookie. Routing cookies only indicate a backend; they do not prove user authorization.
 
-### 9.3. Token và key rotation
+### 9.3. Token and key rotation
 
-Nếu token được ký bằng key, phiên bản mới và cũ cần hỗ trợ overlap key trong giai đoạn chuyển đổi:
+If tokens are signed with keys, old and new versions must support key overlap during transitions:
 
-1. Phát token mới bằng key mới.
-2. Các phiên bản xác minh chấp nhận key mới và key cũ trong thời gian overlap.
-3. Theo dõi token còn dùng key cũ.
-4. Chờ token cũ hết hạn hoặc revoke.
-5. Loại key cũ khỏi verifier sau khi hết cửa sổ hỗ trợ.
+1. Issue new tokens with the new key.
+2. Verifying versions accept both new and old keys during the overlap period.
+3. Monitor tokens still using the old key.
+4. Wait for old tokens to expire or be revoked.
+5. Remove the old key from verifiers after the support window ends.
 
-Nếu rollback về binary chỉ biết key cũ trong khi token mới đã phát bằng key mới, user có thể bị đăng xuất hoặc không xác thực được. Cần kiểm tra key compatibility trước khi bật token mới.
+If rolling back to a binary that only knows the old key while new tokens have already been issued with the new key, users may be logged out or fail authentication. Verify key compatibility before enabling new tokens.
 
-### 9.4. Không đưa dữ liệu nhạy cảm vào routing key
+### 9.4. Do not put sensitive data in routing keys
 
-Không dùng email, số điện thoại hoặc token thô làm routing key/metric label. Dùng identifier nội bộ hoặc giá trị đã giả danh phù hợp. Tránh log cookie, authorization header và session payload.
+Do not use email addresses, phone numbers, or raw tokens as routing keys or metric labels. Use internal identifiers or properly pseudonymized values. Avoid logging cookies, authorization headers, and session payloads.
 
-## 10. Session, feature flag và ring assignment
+## 10. Sessions, feature flags, and ring assignment
 
-Session affinity thường bị dùng thay cho feature flag assignment. Hai chức năng này cần tách bạch:
+Session affinity is often misused in place of feature flag assignment. Keep these concerns separate:
 
-- **Feature flag/cohort assignment:** quyết định user hoặc tenant được thấy tính năng/phiên bản nào.
-- **Backend affinity:** quyết định request được xử lý bởi instance nào.
-- **Session store:** lưu trạng thái tương tác.
-- **Authorization:** quyết định user được phép làm gì.
+- **Feature flag/cohort assignment:** decides which feature/version a user or tenant sees.
+- **Backend affinity:** decides which instance handles a request.
+- **Session store:** persists interaction state.
+- **Authorization:** decides what a user is allowed to do.
 
-Ví dụ, user U thuộc cohort Canary B. Mọi request của U cần nhận hành vi B, nhưng có thể được xử lý bởi bất kỳ Pod candidate healthy nào. Không cần pin U vào một Pod duy nhất nếu session được lưu dùng chung.
+For example, user U belongs to Canary cohort B. All of U's requests must receive behavior B, but they can be handled by any healthy candidate Pod. There is no need to pin U to a single Pod if sessions are stored in a shared store.
 
-Ngược lại, nếu user thuộc cohort A, gateway phải bảo đảm request tới stable path hoặc feature flag A ngay cả khi Pod cũ được thay bằng Pod mới cùng track.
+Conversely, if a user belongs to cohort A, the gateway must ensure requests reach the stable path or feature flag A even when old Pods are replaced by new Pods on the same track.
 
-Một assignment ổn định có thể dùng hash của experiment ID và user ID, lưu trong hệ thống flag hoặc ký trong claim. Không dùng random mỗi request vì user có thể chuyển variant giữa các bước.
+Stable assignment can hash the experiment ID and user ID, store assignments in a flag system, or sign them in claims. Do not randomize per request, as users could switch variants mid-flow.
 
-## 11. Kết nối dài, WebSocket và gRPC
+## 11. Long-lived connections, WebSockets, and gRPC
 
-Session affinity của HTTP request không tự chuyển được kết nối dài.
+HTTP request session affinity does not automatically migrate long-lived connections.
 
 ### 11.1. WebSocket
 
-WebSocket thường được gắn với backend tại handshake. Khi route đổi từ stable sang candidate, connection đã mở vẫn nằm trên backend cũ cho tới khi đóng hoặc bị ngắt.
+WebSockets are typically bound to a backend at handshake time. When routing shifts from stable to candidate, already-open connections remain on the old backend until closed or dropped.
 
-Để chuyển phiên bản:
+To transition versions:
 
-- Gửi thông báo reconnect trước khi drain.
-- Cho client lưu cursor hoặc sequence number để resume.
-- Đóng WebSocket có kiểm soát bằng close frame phù hợp.
-- Client reconnect với exponential backoff và jitter.
-- Xác thực lại session/token khi reconnect.
-- Khôi phục subscription và đồng bộ message bị bỏ lỡ.
+- Send a reconnect notice before draining.
+- Have clients store a cursor or sequence number to resume.
+- Close WebSockets gracefully with an appropriate close frame.
+- Clients reconnect with exponential backoff and jitter.
+- Re-authenticate the session/token on reconnect.
+- Restore subscriptions and sync missed messages.
 
-Không nên cố chuyển một WebSocket đang mở sang Pod khác bằng cách đổi Service selector.
+Do not attempt to move an open WebSocket to another Pod simply by changing a Service selector.
 
-### 11.2. gRPC và HTTP/2
+### 11.2. gRPC and HTTP/2
 
-Một gRPC channel có thể giữ connection HTTP/2 lâu và phát nhiều RPC. Nếu connection được pin vào Pod cũ, các RPC mới trên connection đó có thể tiếp tục tới Pod cũ dù traffic weight đã đổi.
+A gRPC channel can keep an HTTP/2 connection open for a long time and issue many RPCs. If the connection is pinned to an old Pod, new RPCs on that connection may keep hitting the old Pod even after traffic weights change.
 
-Cần dùng graceful shutdown/GOAWAY, deadline và retry policy phù hợp. Streaming RPC có thể không retry trong suốt sau khi đã trao đổi message; ứng dụng cần checkpoint/resume nếu nghiệp vụ yêu cầu.
+Use graceful shutdown/`GOAWAY`, deadlines, and appropriate retry policies. Streaming RPCs may not transparently retry after messages have been exchanged; applications need checkpoint/resume if business logic requires it.
 
-### 11.3. Drain theo session
+### 11.3. Session-aware draining
 
-Trước khi dừng Pod:
+Before stopping a Pod:
 
-1. Đánh dấu readiness false để ngừng nhận traffic mới.
-2. Cho routing layer có thời gian hội tụ.
-3. Ngừng tạo session hoặc state mới trên Pod sắp kết thúc.
-4. Flush state cần lưu về session store.
-5. Drain request và stream đang hoạt động.
-6. Gửi reconnect signal cho WebSocket hoặc client realtime.
-7. Thoát trước khi hết termination grace period.
+1. Mark readiness false to stop receiving new traffic.
+2. Give the routing layer time to converge.
+3. Stop creating new sessions or local state on the terminating Pod.
+4. Flush required state to the session store.
+5. Drain active requests and streams.
+6. Send reconnect signals to WebSockets or real-time clients.
+7. Exit before the termination grace period expires.
 
-Readiness không tự đóng kết nối hiện tại. Ứng dụng và proxy phải phối hợp drain.
+Readiness does not automatically close existing connections. The application and proxy must coordinate draining.
 
-## 12. Ví dụ Kubernetes và gateway
+## 12. Kubernetes and gateway examples
 
-### 12.1. Kubernetes Service với ClientIP affinity
+### 12.1. Kubernetes Service with ClientIP affinity
 
-Kubernetes Service hỗ trợ `sessionAffinity: ClientIP` cho một số trường hợp định tuyến theo source IP:
+Kubernetes Service supports `sessionAffinity: ClientIP` for certain source-IP routing scenarios:
 
 ~~~yaml
 apiVersion: v1
@@ -525,25 +525,25 @@ spec:
       targetPort: 8080
 ~~~
 
-Ví dụ đặt timeout 10.800 giây (3 giờ). Đây là affinity theo IP nguồn ở tầng Service; nó không đọc cookie session, không hiểu user identity và không lưu state. Nhiều người dùng sau cùng NAT có thể bị pin vào cùng endpoint. Hành vi thực tế còn phụ thuộc data plane và cấu hình cluster.
+This example sets a 10,800-second (3-hour) timeout. This is source-IP affinity at the Service layer; it does not read session cookies, understand user identity, or store state. Multiple users behind the same NAT may be pinned to the same endpoint. Actual behavior also depends on the data plane and cluster configuration.
 
-### 12.2. Service không route theo session cookie
+### 12.2. Services do not route by session cookie
 
-Kubernetes Service selector chọn Pod theo label. Nó không phân tích cookie, JWT claim hoặc tenant ID trong HTTP request. Muốn sticky theo cookie hoặc route theo cohort, cần ingress/gateway/service mesh có hỗ trợ hoặc logic ứng dụng.
+Kubernetes Service selectors pick Pods by label. They do not inspect cookies, JWT claims, or tenant IDs in HTTP requests. To stick by cookie or route by cohort, you need an ingress/gateway/service mesh with that capability or application logic.
 
-Cấu hình cookie affinity thường phụ thuộc controller. Annotation của một ingress controller không thể dùng thay thế cho controller khác. Khi triển khai, cần xác minh:
+Cookie affinity configuration is usually controller-specific. Annotations for one ingress controller are not interchangeable with another. When configuring, verify:
 
-- Tên cookie và domain/path.
-- TTL hoặc expiration.
-- Hành vi khi Pod unhealthy hoặc bị xóa.
-- Hỗ trợ weighted backend.
-- Hành vi khi đổi target pool Blue/Green.
-- Hỗ trợ WebSocket/gRPC và connection drain.
-- Cách log backend được chọn.
+- Cookie name and domain/path.
+- TTL or expiration.
+- Behavior when a Pod is unhealthy or deleted.
+- Weighted backend support.
+- Behavior when switching Blue/Green target pools.
+- WebSocket/gRPC and connection draining support.
+- How the selected backend is logged.
 
-### 12.3. Tách Service stable và candidate
+### 12.3. Separating stable and candidate Services
 
-Có thể tạo Service riêng để router chọn backend theo cohort:
+You can create separate Services so a router selects backends by cohort:
 
 ~~~yaml
 apiVersion: v1
@@ -573,219 +573,218 @@ spec:
       targetPort: 8080
 ~~~
 
-Gateway đọc assignment đã xác thực rồi chọn Service. Pod stable và candidate có thể cùng truy cập một session store tương thích. Nếu state nằm trong memory, việc chuyển cohort hoặc Pod có thể làm mất session; cần một kế hoạch migration riêng.
+The gateway reads the verified assignment and selects the Service. Stable and candidate Pods can access the same compatible session store. If state lives in memory, switching cohorts or Pods can lose sessions; a separate migration plan is required.
 
-## 13. Ma trận quyết định: có nên bật sticky session?
+## 13. Decision matrix: should sticky sessions be enabled?
 
-| Điều kiện | Gợi ý |
+| Condition | Recommendation |
 |---|---|
-| Session state chỉ nằm trong memory | Affinity có thể cần tạm thời; nên lập kế hoạch đưa state ra store dùng chung |
-| Session store dùng chung và có concurrency control | Thường không cần affinity để bảo toàn session |
-| Cần cohort ổn định cho A/B hoặc Canary | Dùng assignment ổn định theo user/tenant; không nhất thiết pin Pod |
-| Client sau NAT rất nhiều | Tránh source IP affinity nếu gây hot backend |
-| Backend thường xuyên scale/rollout | Ưu tiên session store dùng chung hoặc stateless |
-| WebSocket/gRPC stream dài | Cần drain/reconnect; affinity chỉ giữ connection hiện tại |
-| Có nhiều region và failover | Session store/token cần hỗ trợ cross-region hoặc có chiến lược locality rõ |
-| Yêu cầu logout/revoke ngay | Token thuần stateless có thể chưa đủ; cần revocation/version check |
-| Có session schema thay đổi | Dùng version hóa và reader tương thích trước khi chuyển writer |
+| Session state lives only in memory | Affinity may be needed temporarily; plan to move state to a shared store |
+| Shared session store with concurrency control | Affinity is usually unnecessary to preserve sessions |
+| Need stable cohorts for A/B or Canary | Use stable assignment by user/tenant; Pod pinning is not strictly required |
+| Many clients behind NAT | Avoid source IP affinity if it creates hot backends |
+| Backends scale/roll out frequently | Prefer a shared session store or stateless design |
+| Long-lived WebSocket/gRPC streams | Requires drain/reconnect; affinity only holds the current connection |
+| Multi-region with failover | Session store/token must support cross-region or have a clear locality strategy |
+| Immediate logout/revocation required | Pure stateless tokens may be insufficient; requires revocation/version checks |
+| Session schema is changing | Use versioning and compatible readers before switching writers |
 
-Sticky session là một trade-off. Nó có thể giảm độ phức tạp trong ứng dụng cũ nhưng làm tăng phụ thuộc vào instance, giảm khả năng phân phối đều và làm phức tạp quá trình thay phiên bản.
+Sticky sessions are a trade-off. They can reduce complexity in legacy applications, but they increase instance coupling, reduce load balancing uniformity, and complicate version transitions.
 
-## 14. Kế hoạch chuyển phiên giữa các phiên bản
+## 14. Cross-version session migration plan
 
-Một kế hoạch migration session nên có các giai đoạn:
+A session migration plan should include these phases:
 
-### Giai đoạn 1 — Inventory
+### Phase 1 — Inventory
 
-- Liệt kê session cookie, token và nơi lưu state.
-- Xác định schema/format và TTL.
-- Liệt kê service, worker và phiên bản đang đọc/ghi session.
-- Xác định session nào có thể chứa state quan trọng hoặc dữ liệu nhạy cảm.
-- Đo số session active và tuổi session.
-- Xác định sticky cookie hoặc source IP affinity đang được bật ở đâu.
+- List session cookies, tokens, and where state is stored.
+- Identify schemas/formats and TTLs.
+- List services, workers, and versions reading/writing sessions.
+- Identify which sessions contain critical state or sensitive data.
+- Measure active session counts and session ages.
+- Identify where sticky cookies or source IP affinity are enabled.
 
-### Giai đoạn 2 — Compatibility bridge
+### Phase 2 — Compatibility bridge
 
-- Phiên bản mới đọc được session cũ.
-- Giữ các field cũ hoặc cung cấp converter.
-- Chỉ thêm field mới ở dạng optional.
-- Giữ key/claim và cookie semantics tương thích.
-- Chạy test đọc/ghi chéo giữa V1 và V2.
-- Không phát session format mới trước khi mọi reader cần thiết hỗ trợ.
+- New version reads old sessions.
+- Keep old fields or provide a converter.
+- Add new fields only as optional.
+- Keep keys/claims and cookie semantics compatible.
+- Run cross-read/write tests between V1 and V2.
+- Do not emit the new session format until all required readers support it.
 
-### Giai đoạn 3 — Rollout candidate
+### Phase 3 — Candidate rollout
 
-- Mở candidate cho cohort nhỏ.
-- Giữ stable và candidate cùng truy cập session store tương thích.
-- Theo dõi deserialize error, session miss, login redirect và session reset.
-- Kiểm tra request của cùng user không đổi cohort ngoài ý muốn.
-- Drain và reconnect kết nối dài khi cần.
+- Open candidate to a small cohort.
+- Keep stable and candidate accessing a compatible session store.
+- Monitor deserialization errors, session misses, login redirects, and session resets.
+- Verify requests from the same user do not unexpectedly switch cohorts.
+- Drain and reconnect long-lived connections when needed.
 
-### Giai đoạn 4 — Lazy migration hoặc batch migration
+### Phase 4 — Lazy migration or batch migration
 
-- Khi user truy cập, đọc format cũ rồi chuyển thành model mới.
-- Ghi lại schemaVersion mới sau khi conversion thành công.
-- Dùng compare-and-set để tránh ghi đè update đồng thời.
-- Với batch migration, có checkpoint, throttle và khả năng resume.
-- Theo dõi số session cũ còn tồn tại.
+- When a user accesses the service, read the old format and convert to the new model.
+- Write back the new `schemaVersion` after successful conversion.
+- Use compare-and-set to avoid overwriting concurrent updates.
+- For batch migration, include checkpoints, throttling, and resumability.
+- Monitor remaining old-format sessions.
 
-### Giai đoạn 5 — Contract và đóng cửa sổ rollback
+### Phase 5 — Contract and closing the rollback window
 
-- Chờ hết absolute session lifetime tối đa hoặc chuyển hết session còn active.
-- Xác nhận không còn phiên bản cũ đọc format cũ.
-- Kiểm tra rollback window đã đóng và có phương án khôi phục.
-- Ngừng writer cũ.
-- Xóa reader cũ và field cũ trong release riêng.
-- Dọn affinity cookie hoặc policy không còn cần.
+- Wait for maximum absolute session lifetime to expire or migrate all active sessions.
+- Confirm no old version is still reading the old format.
+- Verify the rollback window has closed and a recovery plan exists.
+- Stop old writers.
+- Remove old readers and legacy fields in a separate release.
+- Clean up unneeded affinity cookies or policies.
 
-Không nên contract chỉ dựa trên thời gian kể từ deploy. Phải quan sát session còn tồn tại, consumer còn đọc và các kết nối còn mở.
+Do not contract based solely on elapsed time since deploy. Observe remaining sessions, active consumers, and open connections.
 
-## 15. Rollback khi session đã được ghi theo format mới
+## 15. Rollback when sessions are already written in the new format
 
-Rollback ứng dụng về V1 có thể thất bại nếu session store đã chứa payload V2 mà V1 không hiểu.
+Rolling back the application to V1 can fail if the session store already contains V2 payloads that V1 does not understand.
 
-Trước khi rollback, cần trả lời:
+Before rolling back, answer:
 
-- V1 có đọc được mọi session V2 đang active không?
-- V2 có ghi đồng thời field cũ hoặc format bridge không?
-- Có converter ngược đã được thử với dữ liệu thực tế không?
-- Token mới có được ký bằng key mà V1 biết không?
-- Feature flag/cohort assignment có được giữ ổn định khi đổi backend không?
-- WebSocket/gRPC connection có cần drain/reconnect không?
-- Có thể roll forward reader tương thích thay vì rollback về V1 không?
+- Can V1 read every active V2 session?
+- Does V2 also write old fields or a bridge format?
+- Has a reverse converter been tested against realistic data?
+- Were new tokens signed with a key V1 knows?
+- Are feature flag/cohort assignments kept stable when switching backends?
+- Do WebSocket/gRPC connections need drain/reconnect?
+- Can we roll forward a compatible reader instead of rolling back to V1?
 
-### 15.1. Các lựa chọn
+### 15.1. Options
 
-**Rollback code, giữ session schema mới:** phù hợp nếu V1 đã được thiết kế để đọc schema mới hoặc session store vẫn giữ format tương thích.
+**Roll back code, keep new session schema:** works if V1 was already designed to read the new schema or the session store retains a compatible format.
 
-**Converter ngược:** chỉ dùng khi có thể ánh xạ session V2 về V1 mà không mất thông tin quan trọng. Cần test round-trip và xác định field không thể biểu diễn.
+**Reverse converter:** use only when V2 sessions can map back to V1 without losing critical data. Test round-trip conversion and identify unrepresentable fields.
 
-**Roll forward:** triển khai một phiên bản sửa lỗi nhưng vẫn hiểu session V2. Đây thường là lựa chọn an toàn hơn nếu V2 đã ghi dữ liệu không thể chuyển ngược.
+**Roll forward:** deploy a patched version that still understands V2 sessions. This is often safer if V2 has already written data that cannot be downgraded.
 
-**Yêu cầu đăng nhập lại:** có thể chấp nhận với một số session không quan trọng, nhưng phải cân nhắc tác động tới người dùng, workflow chưa hoàn tất và chính sách bảo mật. Không dùng như cách che một migration state không được kiểm soát.
+**Require re-login:** acceptable for some non-critical sessions, but weigh user impact, incomplete workflows, and security policies. Do not use this to mask an uncontrolled state migration.
 
-Không xóa Redis key hoặc flush toàn bộ session store để rollback. Hành động đó có thể đăng xuất hàng loạt và làm mất workflow đang diễn ra.
+Never delete Redis keys or flush the entire session store to roll back. Doing so logs out users en masse and destroys active workflows.
 
-## 16. Quan sát và chẩn đoán
+## 16. Observability and diagnostics
 
-Cần theo dõi cả routing và tính liên tục của session:
+Monitor both routing and session continuity:
 
-| Nhóm | Metric/log | Dấu hiệu bất thường |
+| Category | Metrics/logs | Anomaly signs |
 |---|---|---|
-| Affinity | Backend chosen, affinity cookie hit/miss | Cookie pin vào Pod đã drain |
-| Session | Session lookup miss, deserialize error, expired session | User bị đăng xuất hoặc mất state |
-| Version | Request theo release, session schema version | V1 đọc payload V2 thất bại |
-| User experience | Login redirect, checkout restart, abandoned flow | Session bị reset sau cutover |
-| Store | Redis latency, eviction, memory, failover | Session miss tăng do eviction hoặc store lỗi |
-| Concurrency | Conflict, CAS retry, version mismatch | Hai Pod ghi đè state |
-| Security | Invalid signature, token expiry, session rotation | Key mismatch hoặc token bị giả mạo |
-| Connection | Active WebSocket/gRPC, drain duration, reconnect | Connection dài bị reset khi rollout |
+| Affinity | Backend chosen, affinity cookie hit/miss | Cookies pinning to draining Pods |
+| Session | Session lookup miss, deserialize error, expired session | Users logged out or losing state |
+| Version | Requests by release, session schema version | V1 failing to read V2 payloads |
+| User experience | Login redirects, checkout restarts, abandoned flows | Sessions reset after cutover |
+| Store | Redis latency, eviction, memory, failover | Rising session misses from eviction or store errors |
+| Concurrency | Conflicts, CAS retries, version mismatches | Two Pods overwriting state |
+| Security | Invalid signatures, token expiry, session rotation | Key mismatch or forged tokens |
+| Connection | Active WebSocket/gRPC, drain duration, reconnects | Long connections reset during rollout |
 
-Metric cần phân đoạn theo release, session schema version, route và ring. Không ghi session ID hoặc token thô làm label; dùng identifier đã giả danh trong log có kiểm soát nếu cần điều tra.
+Segment metrics by release, session schema version, route, and ring. Do not record raw session IDs or tokens as labels; use pseudonymized identifiers in controlled logs if needed for investigation.
 
-### 16.1. Triệu chứng thường gặp
+### 16.1. Common symptoms
 
-| Triệu chứng | Nguyên nhân có thể | Hướng điều tra |
+| Symptom | Possible cause | Investigation path |
 |---|---|---|
-| User bị đăng xuất sau rollout | Session chỉ nằm trong memory hoặc schema không tương thích | Kiểm tra store, version và deserialize log |
-| User bị pin vào Pod cũ | Cookie affinity còn hạn hoặc connection pool cũ | Xem backend mapping và drain |
-| Một Pod quá tải | Source IP affinity/NAT hoặc hot tenant | Phân tích request theo source/tenant và backend |
-| Giỏ hàng mất item | Concurrent session writes hoặc dual-write lệch | Kiểm tra version, CAS và transaction |
-| Canary cohort thay đổi giữa request | Assignment không ổn định hoặc dùng random per request | Kiểm tra flag key và routing policy |
-| Token mới không xác minh được sau rollback | V1 không biết signing key hoặc claim mới | Kiểm tra key overlap và token version |
-| WebSocket rớt khi cutover | Connection vẫn gắn backend cũ và bị đóng | Kiểm tra close reason, drain và resume |
-| Session còn trong Redis nhưng app báo miss | Key prefix/serialization/namespace thay đổi | Kiểm tra key format và reader compatibility |
+| Users logged out after rollout | In-memory sessions or incompatible schema | Check store, version, and deserialization logs |
+| Users pinned to old Pods | Affinity cookies still valid or old connection pools | Inspect backend mapping and drain behavior |
+| One Pod overloaded | Source IP affinity/NAT or hot tenant | Analyze requests by source/tenant and backend |
+| Cart loses items | Concurrent session writes or skewed dual-write | Check versioning, CAS, and transactions |
+| Canary cohort flips between requests | Unstable assignment or per-request randomization | Inspect flag key and routing policy |
+| New tokens fail verification after rollback | V1 does not know new signing key or claims | Check key overlap and token version |
+| WebSockets drop on cutover | Connections still bound to old backend and closed | Check close reason, drain, and resume |
+| Session exists in Redis but app reports miss | Key prefix/serialization/namespace changed | Check key format and reader compatibility |
 
-## 17. Bài thực hành: chuyển session từ V1 sang V2
+## 17. Lab exercise: migrating sessions from V1 to V2
 
-### Mục tiêu
+### Objective
 
-Dựng một ứng dụng web có session đăng nhập và giỏ hàng. V1 lưu session theo schema cũ; V2 thay đổi cấu trúc cart. Người học cần chạy stable/candidate đồng thời, đánh giá sticky session, migrate session và diễn tập rollback.
+Build a web application with login sessions and shopping carts. V1 stores sessions in the old schema; V2 changes the cart structure. Learners must run stable/candidate concurrently, evaluate sticky sessions, migrate sessions, and rehearse rollback.
 
-### Chuẩn bị
+### Preparation
 
-- Hai phiên bản ứng dụng V1 và V2 có release ID riêng.
-- Một Redis hoặc session store dùng chung.
-- Gateway có thể route stable/candidate và tùy chọn cookie affinity.
-- Hai hoặc nhiều Pod cho mỗi phiên bản.
-- Client test có cookie jar và script tạo request đồng thời.
-- Dashboard/log ghi session schema version, backend, session miss và latency.
-- Một WebSocket endpoint tùy chọn để thử drain/reconnect.
+- Two application versions V1 and V2 with distinct release IDs.
+- A shared Redis or session store.
+- A gateway capable of routing stable/candidate and optional cookie affinity.
+- Two or more Pods per version.
+- A test client with a cookie jar and a script generating concurrent requests.
+- Dashboards/logs recording session schema version, backend, session misses, and latency.
+- An optional WebSocket endpoint to test drain/reconnect.
 
-### Các bước
+### Steps
 
-1. Deploy V1 với session state; tạo user đăng nhập và thêm hai sản phẩm vào cart.
-2. Bật sticky session và gửi nhiều request; xác minh user được route tới backend ổn định.
-3. Tắt một Pod V1 có kiểm soát; quan sát affinity remap và session còn tồn tại hay mất.
-4. Chuyển session state sang Redis dùng chung; kiểm tra hai Pod V1 có thể đọc cùng session.
-5. Deploy V2 có reader hỗ trợ schema V1 và V2, nhưng chưa ghi format mới.
-6. Chạy request từ cùng cookie qua cả Pod V1 và V2; xác minh session state giống nhau.
-7. Bật Canary cho một cohort user ổn định; xác nhận user không đổi variant giữa các request.
-8. Cho V2 ghi schema V2 trong phạm vi cohort; theo dõi conversion và session miss.
-9. Rollback route về V1 trong khi Redis còn session V2; quan sát kết quả.
-10. Nếu V1 không đọc được V2, thử converter hoặc roll forward reader tương thích.
-11. Mở một WebSocket và bắt đầu drain Pod; kiểm tra thông báo reconnect và khôi phục session.
-12. Tổng hợp tỷ lệ session migration thành công, lỗi deserialize, thời gian drain và tác động người dùng.
+1. Deploy V1 with session state; log in a user and add two products to the cart.
+2. Enable sticky sessions and send multiple requests; verify the user routes to a consistent backend.
+3. Gracefully shut down one V1 Pod; observe affinity remapping and whether the session survives or is lost.
+4. Move session state to shared Redis; verify two V1 Pods can read the same session.
+5. Deploy V2 with a reader supporting both V1 and V2 schemas, without writing the new format yet.
+6. Send requests using the same cookie across both V1 and V2 Pods; verify identical session state.
+7. Enable Canary for a stable user cohort; confirm users do not switch variants between requests.
+8. Let V2 write the V2 schema within the cohort; monitor conversion and session misses.
+9. Roll back the route to V1 while Redis still holds V2 sessions; observe the outcome.
+10. If V1 cannot read V2, test a converter or roll forward a compatible reader.
+11. Open a WebSocket and begin draining a Pod; verify reconnect notifications and session restoration.
+12. Summarize session migration success rate, deserialization errors, drain duration, and user impact.
 
-### Bảng ghi kết quả
+### Results table
 
-| Kịch bản | Affinity | Session store | Session version | Kết quả | Bằng chứng |
+| Scenario | Affinity | Session store | Session version | Outcome | Evidence |
 |---|---|---|---|---|---|
-| V1 ổn định |  |  | V1 |  |  |
-| Pod V1 bị drain |  |  | V1 |  |  |
-| V1 và V2 cùng đọc |  |  | V1/V2 |  |  |
-| Canary ghi session V2 |  |  | V2 |  |  |
-| Route rollback về V1 |  |  | V2 |  |  |
+| V1 steady |  |  | V1 |  |  |
+| V1 Pod drained |  |  | V1 |  |  |
+| V1 and V2 co-reading |  |  | V1/V2 |  |  |
+| Canary writes V2 session |  |  | V2 |  |  |
+| Route rolled back to V1 |  |  | V2 |  |  |
 | WebSocket reconnect |  |  | V1/V2 |  |  |
 
-### Câu hỏi phân tích
+### Analysis questions
 
-- Sticky cookie và session cookie khác nhau ở mục đích nào?
-- Vì sao ClientIP affinity có thể làm nhiều user bị dồn vào một Pod?
-- Nếu Redis dùng chung, khi nào vẫn cần sticky session?
-- V2 có thể ghi session V2 trước khi mọi Pod V1 được loại bỏ không?
-- Khi hai Pod cập nhật cùng session, làm sao tránh lost update?
-- Nếu token được ký bằng key mới, rollback V1 cần điều kiện gì?
-- Vì sao WebSocket không thể tự chuyển backend khi routing policy thay đổi?
-- Khi nào nên chọn roll forward thay vì rollback về phiên bản cũ?
+- How do sticky cookies and session cookies differ in purpose?
+- Why can ClientIP affinity funnel multiple users onto one Pod?
+- With shared Redis, when are sticky sessions still needed?
+- Can V2 write V2 sessions before all V1 Pods are removed?
+- When two Pods update the same session, how do you prevent lost updates?
+- If tokens are signed with a new key, what conditions does a V1 rollback require?
+- Why can WebSockets not automatically switch backends when routing policy changes?
+- When should you choose rolling forward over rolling back to an older version?
 
-### Tiêu chí hoàn thành
+### Completion criteria
 
-- Phân biệt được session ID, session state và routing affinity.
-- So sánh được cookie, source IP, consistent hashing và connection stickiness.
-- Chứng minh session hoạt động khi request đi qua nhiều Pod.
-- Có kế hoạch tương thích session schema V1/V2.
-- Có telemetry cho session miss, deserialize error và backend/version.
-- Canary assignment ổn định theo user/tenant.
-- Diễn tập rollback khi session mới còn tồn tại.
-- Drain/reconnect kết nối dài mà không làm mất workflow quan trọng.
+- Can distinguish session ID, session state, and routing affinity.
+- Can compare cookie, source IP, consistent hashing, and connection stickiness.
+- Demonstrated sessions working across multiple Pods.
+- Have a V1/V2 session schema compatibility plan.
+- Have telemetry for session misses, deserialization errors, and backend/version.
+- Canary assignment is stable per user/tenant.
+- Rehearsed rollback while new sessions still exist.
+- Drained/reconnected long-lived connections without losing critical workflows.
 
-## 18. Checklist trước khi rollout
+## 18. Pre-rollout checklist
 
-- [ ] Xác định nơi lưu session state và vòng đời của session.
-- [ ] Phân biệt cookie ứng dụng với cookie affinity của load balancer.
-- [ ] Biết affinity đang dựa trên cookie, source IP, hash hay connection.
-- [ ] Đánh giá tải và nguy cơ hot backend do sticky routing.
-- [ ] Tenant/user identity được xác thực trước khi dùng làm routing key.
-- [ ] Session store có TTL, replication, access control và capacity phù hợp.
-- [ ] Có concurrency control cho session được nhiều request cập nhật.
-- [ ] Session payload có schemaVersion hoặc quy ước version rõ ràng.
-- [ ] Phiên bản mới đọc được session cũ.
-- [ ] Phiên bản cũ có thể đọc session mới trong rollback window hoặc có phương án roll forward.
-- [ ] Key/token rotation có thời gian overlap phù hợp.
-- [ ] Feature flag/cohort assignment ổn định độc lập với Pod affinity.
-- [ ] Cookie có Secure, HttpOnly, SameSite và thời hạn phù hợp.
-- [ ] Có metric session miss, deserialize error, login reset và backend version.
-- [ ] Có kế hoạch drain, reconnect và resume cho WebSocket/gRPC.
-- [ ] Đã kiểm thử rollback khi session mới còn trong store.
-- [ ] Không flush session store để xử lý một lỗi release thông thường.
-- [ ] Có tiêu chí kết thúc hỗ trợ schema session cũ.
+- [ ] Identified where session state lives and the session lifecycle.
+- [ ] Distinguished application cookies from load balancer affinity cookies.
+- [ ] Know whether affinity relies on cookies, source IP, hashing, or connections.
+- [ ] Evaluated load and hot-backend risks from sticky routing.
+- [ ] Tenant/user identities are authenticated before use as routing keys.
+- [ ] Session store has appropriate TTL, replication, access control, and capacity.
+- [ ] Concurrency control exists for sessions updated by multiple requests.
+- [ ] Session payloads have a `schemaVersion` or clear versioning convention.
+- [ ] New version reads old sessions.
+- [ ] Old version can read new sessions during the rollback window, or a roll-forward plan exists.
+- [ ] Key/token rotation has an appropriate overlap period.
+- [ ] Feature flag/cohort assignment is stable independently of Pod affinity.
+- [ ] Cookies have `Secure`, `HttpOnly`, `SameSite`, and proper lifetimes.
+- [ ] Metrics exist for session misses, deserialization errors, login resets, and backend versions.
+- [ ] Drain, reconnect, and resume plans exist for WebSocket/gRPC.
+- [ ] Tested rollback while new sessions remain in the store.
+- [ ] Never flush the session store to handle an ordinary release failure.
+- [ ] Defined criteria for ending support for the old session schema.
 
-## 19. Tự đánh giá
+## 19. Self-assessment
 
-Người học hoàn thành bài khi có thể đánh giá sticky session theo đúng vấn đề nó giải quyết, chỉ ra chi phí vận hành và xác định khi nào nên chuyển sang shared session store hoặc stateless token. Người học phải giải thích được vì sao affinity không bảo đảm dữ liệu phiên tồn tại khi Pod hỏng, vì sao session schema cần tương thích giữa các phiên bản và vì sao rollback code có thể không đọc được session mới.
+Learners complete the lesson when they can evaluate sticky sessions against the exact problem they solve, point out operational costs, and determine when to move to a shared session store or stateless tokens. Learners must be able to explain why affinity does not guarantee session data survives Pod failures, why session schemas need cross-version compatibility, and why a code rollback may fail to read new sessions.
 
-**Sai lầm cần tránh:** coi sticky session là session storage; dùng source IP làm danh tính user; bật affinity để che lỗi stateful design; thay đổi session format mà không hỗ trợ mixed-version; dùng dual-write không có consistency control; pin Canary vào Pod thay vì assignment ổn định theo user; và xóa backend cũ khi WebSocket/gRPC/session còn hoạt động.
+**Mistakes to avoid:** treating sticky sessions as session storage; using source IP as user identity; enabling affinity to mask stateful design flaws; changing session formats without mixed-version support; dual-writing without consistency control; pinning Canary to Pods instead of stable user assignment; and deleting old backends while WebSockets/gRPC/sessions remain active.
 
-Kết quả cuối cùng là một quyết định rõ ràng về việc có cần sticky session hay không, cơ chế affinity phù hợp, nơi lưu session state, hợp đồng schema giữa phiên bản, cách drain/reconnect và điều kiện rollback. Nhờ đó, người dùng có thể tiếp tục phiên làm việc khi hệ thống chuyển traffic giữa các phiên bản.
-
+The end result is a clear decision on whether sticky sessions are needed, the right affinity mechanism, where session state lives, the cross-version schema contract, drain/reconnect handling, and rollback conditions. As a result, users can continue their working sessions seamlessly as the system shifts traffic across versions.

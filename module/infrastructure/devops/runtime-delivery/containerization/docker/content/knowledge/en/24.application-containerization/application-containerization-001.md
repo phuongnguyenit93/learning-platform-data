@@ -1,37 +1,37 @@
-# Chọn tiến trình chính và tách dịch vụ theo vòng đời vận hành
+# Choosing the Main Process and Separating Services by Operational Lifecycle
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Chọn **tiến trình chính** mà Docker theo dõi cho một container và giải thích mối quan hệ giữa `PID 1`, trạng thái `running/exited`, exit code và cơ chế restart.
-- Sử dụng đúng `CMD`, `ENTRYPOINT`, dạng **exec** và **shell** trong Dockerfile; hiểu ảnh hưởng tới truyền tín hiệu, override command và vòng đời tiến trình.
-- Thiết kế cách dừng ứng dụng **graceful** khi Docker gửi `SIGTERM`, chọn thời gian chờ trước `SIGKILL` và xử lý request/job còn dang dở.
-- Nhận diện khi cần `--init`/`init: true` để thu hồi zombie process, và phân biệt init tối giản với một supervisor quản lý nhiều dịch vụ.
-- Giải thích vì sao “**mỗi container có một trách nhiệm vận hành chính**” hữu ích hơn quy tắc cứng “một container chỉ có một process”.
-- Tách web/API, background worker, scheduler, migration/bootstrap job thành các **service có vòng đời, khả năng scale, tài nguyên, quyền và chính sách restart khác nhau**.
-- Dùng **cùng một image** cho nhiều vai trò runtime qua `command` trong Docker Compose khi đó là lựa chọn hợp lý.
-- Xây dựng và kiểm tra một lab Python/Compose tự chứa gồm web server, worker, job bootstrap và scheduler tùy chọn; xác nhận signal handling và trạng thái exit.
-- Phân biệt healthcheck, startup dependency và restart policy với tính đúng đắn của xử lý công việc, tính bền vững của dữ liệu và khả năng phục hồi sau sự cố.
+- Select the **main process** that Docker tracks for a container and explain the relationship between `PID 1`, the `running/exited` state, exit codes, and restart mechanisms.
+- Properly use `CMD`, `ENTRYPOINT`, and **exec** vs. **shell** forms in a Dockerfile; understand their impact on signal forwarding, command overrides, and process lifecycle.
+- Design a **graceful** application shutdown when Docker sends `SIGTERM`, choose an appropriate wait period before `SIGKILL`, and handle in-flight requests or jobs.
+- Identify when `--init`/`init: true` is needed to reap zombie processes, and distinguish a minimal init from a supervisor managing multiple services.
+- Explain why "**one primary operational responsibility per container**" is more useful than a rigid "one process per container" rule.
+- Separate web/API, background workers, schedulers, and migration/bootstrap jobs into **services with distinct lifecycles, scaling profiles, resources, permissions, and restart policies**.
+- Use **the same image** for multiple runtime roles via `command` in Docker Compose when appropriate.
+- Build and test a self-contained Python/Compose lab comprising a web server, worker, bootstrap job, and optional scheduler; verify signal handling and exit statuses.
+- Distinguish healthchecks, startup dependencies, and restart policies from work-processing correctness, data durability, and failure recovery.
 
-## 1. Tại sao chọn đúng tiến trình chính lại quan trọng?
+## 1. Why Does Choosing the Right Main Process Matter?
 
-Container không phải một máy ảo thu nhỏ buộc phải chạy đầy đủ init system, SSH daemon, cron daemon, web server và database trong cùng không gian. Trong một Docker container Linux thông thường, Docker khởi chạy một tiến trình chính được xác định bởi **`ENTRYPOINT` và/hoặc `CMD`**, rồi quan sát vòng đời của tiến trình đó.
+A container is not a miniature virtual machine that must run a full init system, SSH daemon, cron daemon, web server, and database in the same space. In a typical Linux Docker container, Docker starts a single main process defined by **`ENTRYPOINT` and/or `CMD`** and observes the lifecycle of that process.
 
-Nếu process chính kết thúc, container sẽ chuyển sang trạng thái **`exited`**, dù trước đó còn child process hoặc socket thuộc cùng workload. Nếu process chính tồn tại nhưng ứng dụng quan trọng phía sau đã chết, Docker có thể vẫn báo **`running`**. Hai trường hợp đều cho thấy chọn sai process chính sẽ làm tín hiệu vận hành không phản ánh đúng dịch vụ.
+If the main process exits, the container transitions to the **`exited`** state, even if child processes or sockets belonging to the same workload existed earlier. If the main process remains alive while the critical application behind it has died, Docker may still report **`running`**. Both cases show that choosing the wrong main process causes operational signals to misrepresent the service.
 
 ~~~mermaid
 flowchart TD
-    A["Image: ENTRYPOINT/CMD"] --> B["Docker tạo container"]
-    B --> C["Tiến trình chính trong container"]
-    C --> D{"Process chính còn sống?"}
-    D -->|"Có"| E["Container running"]
-    D -->|"Không"| F["Container exited + exit code"]
-    E --> G["Healthcheck có thể healthy/unhealthy"]
-    F --> H["Restart policy/controller xét cách khôi phục"]
+    A["Image: ENTRYPOINT/CMD"] --> B["Docker creates container"]
+    B --> C["Main process in container"]
+    C --> D{"Is main process alive?"}
+    D -->|"Yes"| E["Container running"]
+    D -->|"No"| F["Container exited + exit code"]
+    E --> G["Healthcheck can report healthy/unhealthy"]
+    F --> H["Restart policy/controller decides recovery"]
 ~~~
 
-Ví dụ một script chạy web server bằng nền rồi thoát ngay:
+For example, consider a script that launches a web server in the background and exits immediately:
 
 ~~~sh
 #!/bin/sh
@@ -39,42 +39,42 @@ python /app/server.py &
 echo "Started web server"
 ~~~
 
-Shell script hoàn thành sau lệnh `echo`; tiến trình mà Docker xem là chính có thể kết thúc, làm container dừng theo vòng đời của nó. Dấu `&` không phải cách đúng để “daemon hóa” workload chạy trong container.
+The shell script finishes after the `echo` command; the process Docker treats as main can exit, causing the container to stop along with its lifecycle. The `&` operator is not the right way to "daemonize" a containerized workload.
 
-**Nguyên tắc:** Chọn process chính là process **đại diện cho công việc mà container phải tiếp tục thực hiện**. Với web container, đó thường là HTTP server; với worker, đó là job-consumer loop; với migration, đó là tác vụ thực hiện xong và kết thúc có exit code đáng tin cậy.
+**Rule:** Choose as the main process the process that **represents the work the container must keep performing**. For a web container, that is usually the HTTP server; for a worker, it is the job-consumer loop; for a migration, it is the task that runs to completion and exits with a reliable exit code.
 
-## 2. “Một dịch vụ trên mỗi container” không có nghĩa “đúng một process”
+## 2. "One Service per Container" Does Not Mean "Exactly One Process"
 
-Docker Docs khuyến nghị phân tách **areas of concern**: một container nên đảm trách một dịch vụ/vai trò vận hành rõ ràng. Điều này **không cấm** dịch vụ khởi tạo nhiều process phụ.
+Docker Docs recommend separating **areas of concern**: a container should handle one clear operational service or role. This **does not prohibit** the service from spawning multiple helper or child processes.
 
-Ví dụ hợp lý:
+Reasonable examples:
 
-- Nginx hoặc Apache có **master + worker processes** nhưng cùng phục vụ một chức năng HTTP.
-- Gunicorn chạy một master và nhiều Python workers để thực thi **cùng một API**.
-- Một ứng dụng chạy subprocess để xử lý tác vụ cục bộ có vòng đời phụ thuộc process chính.
-- Một process chính khởi chạy helper được quản lý chặt chẽ và dừng chúng cùng vòng đời.
+- Nginx or Apache with **master + worker processes** all serving a single HTTP function.
+- Gunicorn running a master and multiple Python workers to serve **the same API**.
+- An application spawning a subprocess to handle a local task whose lifecycle depends on the main process.
+- A main process launching tightly managed helpers and stopping them along with its own lifecycle.
 
-Ví dụ đáng xem xét tách:
+Examples worth separating:
 
-- Nginx phục vụ HTTP **và** một PostgreSQL database có dữ liệu lâu dài.
-- API **và** background queue consumer cần scale/rollback riêng.
-- Web server **và** cron daemon có thể khởi tạo job trùng khi scale replica.
-- Migration schema **và** web server chạy chung bằng shell script để “tiện deploy”.
+- Nginx serving HTTP **and** a PostgreSQL database storing persistent data.
+- An API **and** a background queue consumer that need independent scaling or rollback.
+- A web server **and** a cron daemon that could create duplicate jobs when scaling replicas.
+- Schema migration **and** a web server bundled via a shell script for "deployment convenience."
 
-| Cách phân chia | Có hợp lý? | Lý do |
+| Split Approach | Reasonable? | Reason |
 | --- | --- | --- |
-| 1 HTTP server + nhiều worker process của chính server | Thường có. | Cùng trách nhiệm và vòng đời phục vụ HTTP. |
-| 1 API + helper nhỏ được process chính quản lý | Có thể. | Khi helper cùng vòng đời và signal được chuyển đúng. |
-| 1 API + PostgreSQL | Thường không. | Persistence, backup, upgrade và resource khác nhau. |
-| 1 API + queue consumer | Thường nên tách. | Scale, retry, failure và độ ưu tiên tài nguyên khác nhau. |
-| 1 ứng dụng + migration chạy một lần | Nên tách job. | Migration phải kết thúc thành công, API phải sống lâu. |
-| 1 container chứa nhiều dịch vụ không thể tách vì ràng buộc legacy | Có ngoại lệ. | Cần supervisor, signal forwarding, child reaping và health policy rõ ràng. |
+| 1 HTTP server + multiple server worker processes | Usually yes. | Same responsibility and HTTP serving lifecycle. |
+| 1 API + small helper managed by the main process | Possibly. | When the helper shares the lifecycle and signals are forwarded properly. |
+| 1 API + PostgreSQL | Usually no. | Different persistence, backup, upgrade, and resource needs. |
+| 1 API + queue consumer | Usually should split. | Different scaling, retry, failure, and resource priority profiles. |
+| 1 application + one-off migration | Should split as a job. | Migration must complete and exit; API must stay long-running. |
+| 1 container with multiple services that cannot be split due to legacy constraints | Exception exists. | Requires a supervisor, signal forwarding, child reaping, and clear health policy. |
 
-**Đơn vị thiết kế phù hợp là trách nhiệm và vòng đời**, không phải số lượng PID.
+**The right unit of design is responsibility and lifecycle**, not PID count.
 
-## 3. PID 1 là gì trong container Linux?
+## 3. What Is PID 1 in a Linux Container?
 
-Trong PID namespace riêng, tiến trình đầu tiên thường được nhìn thấy với số **PID 1**. Với Dockerfile exec-form:
+Within its isolated PID namespace, the first process is typically seen as **PID 1**. With an exec-form Dockerfile:
 
 ~~~dockerfile
 FROM python:3.12-alpine
@@ -83,26 +83,26 @@ COPY server.py .
 CMD ["python", "-u", "server.py"]
 ~~~
 
-Nếu không có init wrapper, Python thường là PID 1 trong container. Docker Engine gửi tín hiệu stop tới **tiến trình chính**, và Docker dựa vào exit status của process đó để kết luận container đã kết thúc.
+Without an init wrapper, Python is typically PID 1 inside the container. Docker Engine sends stop signals to the **main process**, and Docker relies on that process's exit status to determine that the container has terminated.
 
-### Hai trách nhiệm quan trọng của PID 1
+### Two Important Responsibilities of PID 1
 
-1. **Xử lý tín hiệu:** PID 1 của Linux có một số quy tắc đặc biệt đối với tín hiệu có hành động mặc định. Ứng dụng nên chủ động xử lý `SIGTERM` để shutdown đúng; đừng giả định mọi runtime sẽ phản ứng giống process thường.
-2. **Thu hồi child process:** Trong một số trường hợp PID 1 sẽ nhận/reap process con mồ côi. Nếu parent không `wait()` đúng, có thể tích lũy zombie process.
+1. **Signal handling:** Linux PID 1 has special rules for signals with default actions. Applications should actively handle `SIGTERM` to shut down cleanly; do not assume every runtime behaves like a regular process.
+2. **Reaping child processes:** In certain cases, PID 1 adopts and reaps orphaned child processes. If the parent does not call `wait()` properly, zombie processes can accumulate.
 
-**Lưu ý:** Khi chạy container với `--init` hoặc Compose `init: true`, một tiny init có thể trở thành PID 1 và ứng dụng là child process. Mục tiêu vẫn là quản lý đúng vòng đời; không bắt buộc binary nghiệp vụ luôn trực tiếp mang số PID 1.
+**Note:** When running a container with `--init` or Compose `init: true`, a tiny init can become PID 1 while the application runs as a child process. The goal remains proper lifecycle management; the business binary does not strictly have to hold PID 1 directly.
 
-### PID namespace có thể thay đổi theo cấu hình
+### PID Namespaces Can Vary by Configuration
 
-Các ví dụ của bài giả định Docker Engine chạy **Linux containers với PID namespace mặc định**. Nếu dùng `--pid=host`, chia sẻ PID namespace hoặc chạy Windows containers, các kết luận cụ thể về số PID và xử lý tín hiệu cần kiểm tra lại theo runtime.
+The examples in this lesson assume Docker Engine running **Linux containers with the default PID namespace**. If using `--pid=host`, sharing a PID namespace, or running Windows containers, specific conclusions about PID numbers and signal handling must be verified against that runtime.
 
-## 4. Quy trình stop bình thường: SIGTERM, grace period, SIGKILL
+## 4. Normal Stop Flow: SIGTERM, Grace Period, SIGKILL
 
-Khi thực hiện `docker stop CONTAINER` trong Linux-container mode thông thường:
+When running `docker stop CONTAINER` in standard Linux-container mode:
 
-1. Docker gửi tín hiệu stop được cấu hình cho tiến trình chính; mặc định thường là **`SIGTERM`** nếu image không khai báo tín hiệu khác.
-2. Docker đợi một **grace period** để ứng dụng đóng listener, xử lý hoặc trả lại công việc và giải phóng tài nguyên.
-3. Nếu process chính không kết thúc trong thời gian chờ, Docker có thể buộc dừng bằng **`SIGKILL`**.
+1. Docker sends the configured stop signal to the main process; the default is typically **`SIGTERM`** unless the image declares another signal.
+2. Docker waits for a **grace period** so the application can close listeners, finish or return in-flight work, and release resources.
+3. If the main process does not exit within the timeout, Docker can force termination with **`SIGKILL`**.
 
 ~~~mermaid
 sequenceDiagram
@@ -110,24 +110,24 @@ sequenceDiagram
     participant Engine as Docker Engine
     participant Process as Main process
     Operator->>Engine: stop container
-    Engine->>Process: SIGTERM hoặc stop signal cấu hình
-    Process->>Process: Ngừng nhận việc mới; drain
-    alt Hoàn tất trước deadline
-      Process-->>Engine: Exit 0 / exit code phù hợp
-    else Quá thời gian chờ
+    Engine->>Process: SIGTERM or configured stop signal
+    Process->>Process: Stop accepting new work; drain
+    alt Completes before deadline
+      Process-->>Engine: Exit 0 / appropriate exit code
+    else Timeout exceeded
       Engine->>Process: SIGKILL
     end
     Engine-->>Operator: Container stopped
 ~~~
 
-Mặc định của thời gian chờ có thể phụ thuộc hệ điều hành/container runtime và phiên bản. Trong các ví dụ Linux Docker Engine, thời gian thường được biết tới là **10 giây**, nhưng **không nên hardcode** như một bảo đảm portable. Hãy đặt thời gian phù hợp workload.
+The default timeout can depend on the OS, container runtime, and version. In Linux Docker Engine examples, the wait time is commonly known as **10 seconds**, but **do not hardcode** it as a portable guarantee. Set a duration suitable for your workload.
 
 ~~~bash
-# Cho phép tối đa 20 giây trước khi buộc dừng.
+# Allow up to 20 seconds before forcing termination.
 docker stop --time 20 TEN_CONTAINER
 ~~~
 
-Trong Compose:
+In Compose:
 
 ~~~yaml
 services:
@@ -136,117 +136,117 @@ services:
     stop_grace_period: 20s
 ~~~
 
-**Không dùng `docker kill` như bước dừng mặc định.** `docker kill` thường gửi `SIGKILL` ngay, bỏ cơ hội drain, trừ khi chỉ định tín hiệu khác. Dừng cưỡng bức có thể khiến request bị cắt và job đang xử lý phải được phục hồi theo cơ chế ứng dụng.
+**Do not use `docker kill` as the default stop step.** `docker kill` usually sends `SIGKILL` immediately, skipping the drain window unless another signal is specified. Forced termination can sever requests and require application-level recovery for in-flight jobs.
 
-## 5. ENTRYPOINT và CMD: ai quyết định process chính?
+## 5. ENTRYPOINT and CMD: What Determines the Main Process?
 
-Dockerfile có hai nhóm chỉ thị:
+Dockerfiles have two related directives:
 
-- **`ENTRYPOINT`:** chương trình chính tương đối cố định mà image muốn chạy.
-- **`CMD`:** command mặc định hoặc **tham số mặc định** bổ sung cho ENTRYPOINT.
+- **`ENTRYPOINT`:** the relatively fixed main executable the image intends to run.
+- **`CMD`:** the default command or **default arguments** appended to `ENTRYPOINT`.
 
-Ví dụ image app có CLI:
+Example of an app image with a CLI:
 
 ~~~dockerfile
 ENTRYPOINT ["python", "-u", "/app/app.py"]
 CMD ["web"]
 ~~~
 
-Mặc định:
+Default run:
 
 ~~~bash
 docker run --rm IMAGE
-# Chạy python -u /app/app.py web
+# Runs python -u /app/app.py web
 ~~~
 
-Override tham số:
+Overriding arguments:
 
 ~~~bash
 docker run --rm IMAGE worker
-# Chạy python -u /app/app.py worker
+# Runs python -u /app/app.py worker
 ~~~
 
-Nếu cần thay hẳn executable, `--entrypoint` có thể override ENTRYPOINT:
+If you need to replace the executable itself, `--entrypoint` can override `ENTRYPOINT`:
 
 ~~~bash
 docker run --rm --entrypoint python IMAGE -V
 ~~~
 
-### Khi chỉ có CMD
+### When Only CMD Is Defined
 
 ~~~dockerfile
 CMD ["python", "-u", "/app/app.py", "web"]
 ~~~
 
-Lúc này tham số command cuối `docker run IMAGE ...` thường **thay thế toàn bộ CMD**. Với Compose, `command` override CMD của image; `entrypoint` override ENTRYPOINT và có thể thay đổi cách CMD được xử lý.
+Here, trailing arguments passed to `docker run IMAGE ...` typically **replace the entire CMD**. In Compose, `command` overrides the image's `CMD`; `entrypoint` overrides `ENTRYPOINT` and can alter how `CMD` is processed.
 
-| Cấu hình image | `docker run IMAGE` | `docker run IMAGE worker` |
+| Image Configuration | `docker run IMAGE` | `docker run IMAGE worker` |
 | --- | --- | --- |
 | `ENTRYPOINT ["app"]` + `CMD ["web"]` | `app web` | `app worker` |
-| Chỉ `CMD ["app", "web"]` | `app web` | Cố chạy `worker` làm executable, nếu không có ENTRYPOINT. |
+| Only `CMD ["app", "web"]` | `app web` | Attempts to run `worker` as the executable if no ENTRYPOINT is set. |
 
-**Vì vậy:** Nếu muốn cùng image chạy nhiều role qua một từ `web`/`worker`, một ENTRYPOINT dạng exec cố định có thể hữu ích. Nếu Compose quản lý **toàn bộ command**, dùng CMD mặc định và override bằng full argv cũng rõ ràng.
+**Therefore:** If you want the same image to run multiple roles via a single word like `web`/`worker`, a fixed exec-form `ENTRYPOINT` can be helpful. If Compose manages the **entire command**, using a default `CMD` and overriding with full argv is also clear.
 
-## 6. Exec form so với shell form: ảnh hưởng trực tiếp tới tín hiệu
+## 6. Exec Form vs. Shell Form: Direct Impact on Signals
 
-Hai Dockerfile sau không tương đương:
+These two Dockerfiles are not equivalent:
 
 ~~~dockerfile
-# Khuyến nghị phổ biến: exec form.
+# Commonly recommended: exec form.
 CMD ["python", "-u", "/app/app.py", "web"]
 ~~~
 
 ~~~dockerfile
-# Shell form: Docker thường khởi chạy /bin/sh -c ...
+# Shell form: Docker typically invokes /bin/sh -c ...
 CMD python -u /app/app.py web
 ~~~
 
-Trong shell form, shell có thể giữ vai trò process chính và chạy Python như child. Một số shell **không truyền SIGTERM** đúng tới child, khiến Python không có cơ hội graceful shutdown.
+In shell form, the shell can remain the main process and launch Python as a child. Some shells **do not forward SIGTERM** properly to child processes, preventing Python from performing a graceful shutdown.
 
 ~~~text
 Exec form:
   Docker stop -> python (main process)
 
-Shell form không exec:
+Shell form without exec:
   Docker stop -> /bin/sh (main process)
-                  └── python (child; có thể không nhận signal)
+                  └── python (child; may not receive signal)
 ~~~
 
-Để sử dụng biến môi trường/logic shell có chủ đích, có thể viết wrapper **kết thúc bằng `exec`**:
+To intentionally use environment variables or shell logic, write a wrapper that **ends with `exec`**:
 
 ~~~sh
 #!/bin/sh
 set -eu
 
-# Bước cấu hình nhẹ, không chạy server nền.
+# Lightweight configuration step; do not run the server in the background.
 echo "Starting role: ${APP_ROLE:-web}"
 exec python -u /app/app.py "${APP_ROLE:-web}"
 ~~~
 
-`exec` thay thế shell bằng process Python, giúp tín hiệu đi tới process chính. Không đặt logic cần chạy **sau** `exec` vì shell đã bị thay thế.
+`exec` replaces the shell with the Python process, allowing signals to reach the main process directly. Do not place logic that needs to run **after** `exec`, because the shell process has been replaced.
 
-**Không dùng `exec` mù quáng** nếu wrapper phải quản lý nhiều child process hoặc chạy cleanup sau khi process chính kết thúc. Khi đó cần xử lý tín hiệu, chờ child và exit code bằng supervisor/wrapper có thiết kế đầy đủ.
+**Do not use `exec` blindly** if the wrapper must manage multiple child processes or run cleanup after the main process finishes. In that case, handle signals, child waiting, and exit codes with a properly designed supervisor or wrapper.
 
-## 7. Vì sao “daemonize” ứng dụng trong container là anti-pattern phổ biến?
+## 7. Why Is "Daemonizing" an App in a Container a Common Anti-Pattern?
 
-Nhiều chương trình server có tùy chọn tự chuyển sang background:
+Many server programs have options to move themselves to the background:
 
 ~~~text
-nginx mặc định có thể chạy ở chế độ daemon
+nginx can run in daemon mode by default
 gunicorn ... --daemon
 node server.js &
-python app.py & 
+python app.py &
 ~~~
 
-Nếu process được Docker theo dõi là một launcher kết thúc ngay sau khi fork, container có thể thoát. Trong Docker, hãy ưu tiên **foreground mode**:
+If the process tracked by Docker is a launcher that exits immediately after forking, the container can exit. In Docker, prefer **foreground mode**:
 
 ~~~dockerfile
 FROM nginx:alpine
-# Official image Nginx đã có startup command phù hợp.
-# Nếu tự xây image Nginx, cần cấu hình daemon off để chạy foreground.
+# The official Nginx image already has an appropriate startup command.
+# If building an Nginx image yourself, configure daemon off to run in foreground.
 ~~~
 
-Ví dụ nguyên lý:
+Illustrative principles:
 
 ~~~text
 nginx -g "daemon off;"
@@ -254,38 +254,38 @@ gunicorn app:app --bind 0.0.0.0:8080
 python -u app.py
 ~~~
 
-Không sao chép nguyên các command này nếu image chưa cài ứng dụng và dependencies. Điểm chung là process đại diện cho service **tiếp tục chạy foreground** để Docker theo dõi đúng vòng đời.
+Do not copy these commands verbatim if the image does not have the application and dependencies installed. The common principle is that the process representing the service **keeps running in the foreground** so Docker tracks its lifecycle accurately.
 
-### “Giữ container sống” bằng sleep là sai thiết kế
+### "Keeping a Container Alive" with Sleep Is Poor Design
 
 ~~~dockerfile
-# Không nên dùng để giữ một service đã chết ở trạng thái Up.
+# Do not use this to keep a dead service in the Up state.
 CMD ["sh", "-c", "python /app/server.py & tail -f /dev/null"]
 ~~~
 
-Nếu Python chết, `tail` vẫn chạy và container có thể báo `Up` dù ứng dụng đã mất. Healthcheck có thể giúp phát hiện, nhưng không sửa được việc Docker đang theo dõi sai process chính.
+If Python dies, `tail` keeps running and the container may report `Up` even though the application is gone. A healthcheck can help detect this, but it cannot fix Docker tracking the wrong main process.
 
-## 8. Signal handling có trách nhiệm là như thế nào?
+## 8. What Does Responsible Signal Handling Look Like?
 
-Với một HTTP server, nhận `SIGTERM` có thể cần:
+For an HTTP server, receiving `SIGTERM` may require:
 
-1. Ngừng nhận request mới.
-2. Cho các request đang chạy hoàn thành trong deadline hợp lý.
-3. Đóng listener, connection pool, flush log/metrics.
-4. Thông báo trạng thái không ready cho router khi có kiến trúc hỗ trợ.
-5. Exit với mã phù hợp sau khi cleanup.
+1. Stopping acceptance of new requests.
+2. Letting in-flight requests finish within a reasonable deadline.
+3. Closing listeners and connection pools, and flushing logs/metrics.
+4. Signaling a not-ready state to the router when supported by the architecture.
+5. Exiting with an appropriate code after cleanup.
 
-Với một queue worker:
+For a queue worker:
 
-1. Ngừng lấy job mới.
-2. Kết thúc job hiện tại **hoặc** trả lại job cho queue đúng protocol.
-3. Chỉ ACK sau khi side effect của job đã được commit thành công.
-4. Đảm bảo idempotency khi job có thể bị giao lại.
-5. Exit trước deadline hoặc để cơ chế retry có thể phục hồi.
+1. Stopping fetches of new jobs.
+2. Finishing the current job **or** returning the job to the queue according to the protocol.
+3. Sending ACK only after the job's side effects have been successfully committed.
+4. Ensuring idempotency when a job might be redelivered.
+5. Exiting before the deadline or allowing retry mechanisms to recover.
 
-### Graceful shutdown không chỉ là “bắt SIGTERM rồi exit 0”
+### Graceful Shutdown Is Not Just "Catch SIGTERM and Exit 0"
 
-Ví dụ lỗi:
+Faulty example:
 
 ~~~python
 import signal
@@ -294,28 +294,28 @@ import sys
 signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
 ~~~
 
-Đoạn này khiến process exit ngay khi SIGTERM, **không tự chờ request/job đang làm**. Với workload có state hoặc thao tác ghi dữ liệu, cần thiết kế **drain/cleanup thực sự**, không chỉ thay đổi exit code.
+This snippet makes the process exit immediately on `SIGTERM`, **without waiting for in-flight requests or jobs**. For stateful workloads or data writes, design **real draining and cleanup**, not merely a changed exit code.
 
-### Exit code có ý nghĩa vận hành
+### Exit Codes Carry Operational Meaning
 
-| Exit status | Cách diễn giải |
+| Exit Status | Interpretation |
 | --- | --- |
-| `0` | Process kết thúc thành công theo hợp đồng của nó. Hợp lý với one-shot job hoàn tất. |
-| Nonzero | Process báo lỗi, có thể kích hoạt restart policy hoặc failure handling. |
-| `137` thường gặp | Process bị kết thúc bằng `SIGKILL` hoặc lý do khác dẫn đến mã 128+9; cần xem OOM/state/logs để xác nhận. |
-| `143` thường gặp | Process kết thúc do `SIGTERM` nếu không tự xử lý rồi trả mã khác; không tự kết luận đó là lỗi nghiệp vụ. |
+| `0` | Process exited successfully per its contract. Appropriate for completed one-shot jobs. |
+| Nonzero | Process reported an error; may trigger restart policies or failure handling. |
+| `137` (common) | Process was terminated by `SIGKILL` or another reason yielding 128+9; check OOM/state/logs to confirm. |
+| `143` (common) | Process terminated due to `SIGTERM` if unhandled or returning that code; do not automatically assume a business logic error. |
 
-Các giá trị **137/143 không phải nguồn chẩn đoán duy nhất**. Cần đối chiếu `State.OOMKilled`, Docker events, lịch sử deploy và application logs.
+Values **`137`/`143` are not the sole diagnostic source**. Cross-check `State.OOMKilled`, Docker events, deployment history, and application logs.
 
-## 9. STOPSIGNAL và stop_grace_period: đừng đánh đồng
+## 9. STOPSIGNAL and stop_grace_period: Do Not Conflate Them
 
-Trong Dockerfile:
+In a Dockerfile:
 
 ~~~dockerfile
 STOPSIGNAL SIGTERM
 ~~~
 
-Chỉ thị này chọn **tín hiệu Docker gửi khi stop** nếu không bị runtime override. Trong Compose:
+This directive selects **which signal Docker sends on stop** unless overridden at runtime. In Compose:
 
 ~~~yaml
 services:
@@ -325,33 +325,33 @@ services:
     stop_grace_period: 25s
 ~~~
 
-Hai điều khiển độc lập:
+These are two independent controls:
 
-- `stop_signal`/`STOPSIGNAL`: **gửi tín hiệu gì**.
-- `stop_grace_period`/`docker stop --time`: **chờ bao lâu** trước bước buộc dừng.
+- `stop_signal`/`STOPSIGNAL`: **what signal to send**.
+- `stop_grace_period`/`docker stop --time`: **how long to wait** before forced termination.
 
-Một số ứng dụng legacy có quy ước shutdown đặc biệt như `SIGQUIT`. Chỉ đổi signal sau khi đọc tài liệu framework/app; không đổi sang `SIGKILL` để “dừng nhanh” nếu cần tính nhất quán dữ liệu.
+Some legacy applications use special shutdown conventions such as `SIGQUIT`. Change the signal only after reading framework/app documentation; never switch to `SIGKILL` to "stop faster" if data consistency matters.
 
-**Khác biệt nền tảng:** Các ví dụ này tập trung vào Linux containers. Windows container process shutdown có semantics và thời gian chờ riêng; không bê nguyên mọi quy tắc POSIX signal sang Windows.
+**Platform differences:** These examples focus on Linux containers. Windows container process shutdown has its own semantics and timeouts; do not carry POSIX signal rules verbatim onto Windows.
 
-## 10. Child process, zombie và `--init`
+## 10. Child Processes, Zombies, and `--init`
 
-Một số ứng dụng tạo subprocess, ví dụ:
+Some applications spawn subprocesses, for example:
 
-- Worker gọi `ffmpeg` để mã hóa video.
-- API gọi công cụ tạo PDF.
-- Test runner tạo nhiều browser processes.
-- Server master tạo các worker con.
+- A worker invoking `ffmpeg` to encode video.
+- An API invoking a PDF generation tool.
+- A test runner spawning multiple browser processes.
+- A master server spawning worker children.
 
-Nếu parent không thu hồi exit status của child bằng `wait()`, có thể còn **zombie process**. Số zombie lớn dẫn đến cạn PID/process table hoặc gây khó vận hành.
+If the parent does not reap child exit statuses via `wait()`, **zombie processes** can remain. A large number of zombies can exhaust the PID/process table or complicate operations.
 
-Docker có lựa chọn init tối giản:
+Docker provides a minimal init option:
 
 ~~~bash
 docker run --rm --init IMAGE
 ~~~
 
-Trong Compose:
+In Compose:
 
 ~~~yaml
 services:
@@ -360,24 +360,24 @@ services:
     init: true
 ~~~
 
-Init nhỏ (thường là `docker-init`/Tini theo Docker Engine) làm PID 1, giúp forward tín hiệu và reap child processes. Nó **không**:
+A tiny init (typically `docker-init`/Tini depending on Docker Engine) runs as PID 1 to forward signals and reap child processes. It **does not**:
 
-- Thay thế code cần xử lý job an toàn.
-- Biến ba service độc lập thành một deployment model dễ scale.
-- Tự restart child process đã chết nếu ứng dụng không có supervisor.
-- Tự thêm healthcheck hoặc bảo đảm readiness.
+- Replace code needed for safe job handling.
+- Turn three independent services into an easily scalable deployment model.
+- Automatically restart dead child processes if the application lacks a supervisor.
+- Add healthchecks or guarantee readiness.
 
-**Lưu ý:** `init: true` không có nghĩa mọi app đều phải bật. Chọn khi workload có nhu cầu reaping/subprocess hoặc đã chứng minh PID1 behavior đang gây vấn đề; xác minh khả năng của Engine/Compose thực.
+**Note:** `init: true` does not mean every app must enable it. Choose it when the workload needs subprocess reaping or PID 1 behavior is proven to cause issues; verify actual Engine/Compose support.
 
-## 11. Khi nào phải có supervisor hoặc wrapper nhiều process?
+## 11. When Is a Supervisor or Multi-Process Wrapper Needed?
 
-Đôi khi sản phẩm legacy cần hai binary cùng sống trong một container và có dependency nội bộ mạnh. Nếu không thể tách ngay, có thể dùng:
+Occasionally a legacy product requires two binaries to live in one container with tight internal coupling. If they cannot be separated immediately, you can use:
 
-- **Wrapper script** chịu trách nhiệm spawn, forward tín hiệu, wait/reap và exit code.
-- **Process supervisor** được thiết kế cho các child, restart và log của từng process.
-- **Tiny init** kết hợp với một supervisor/wrapper khi phù hợp.
+- **A wrapper script** responsible for spawning, forwarding signals, waiting/reaping, and propagating exit codes.
+- **A process supervisor** designed for managing children, restarts, and per-process logs.
+- **A tiny init** combined with a supervisor or wrapper when appropriate.
 
-### Ví dụ wrapper minh họa, không phải supervisor production
+### Illustrative Wrapper Example (Not a Production Supervisor)
 
 ~~~sh
 #!/bin/sh
@@ -403,69 +403,69 @@ wait "$helper_pid" 2>/dev/null || true
 exit "$server_status"
 ~~~
 
-Đây chỉ là **phác thảo** cho bài toán hai process. Trong production còn phải xem:
+This is only a **sketch** for a two-process problem. In production you must also consider:
 
-- Nếu helper chết sớm, script này có phát hiện/đưa ra trạng thái phù hợp không?
-- `wait` khi bị signal ngắt có trả status như mong đợi không?
-- Có child/grandchild chưa được reap và cần process-group signaling không?
-- Nếu main server tự kết thúc nhưng helper vẫn đang xử lý, có đủ grace để dừng không?
-- Có thể dùng một supervisor phù hợp với hợp đồng lỗi/khởi động của hai process không?
+- If the helper dies early, does this script detect it and surface an appropriate status?
+- When `wait` is interrupted by a signal, does it return the expected status?
+- Are there unreaped children/grandchildren requiring process-group signaling?
+- If the main server exits on its own while the helper is still processing, is there enough grace time to stop cleanly?
+- Can a proper supervisor match the startup and failure contracts of both processes?
 
-Nếu hai tiến trình cần **scale/restart/credential/deploy khác nhau**, tách container thường tốt hơn là xây supervisor phức tạp trong một image.
+If two processes need **different scaling, restarts, credentials, or deployment cadences**, splitting containers is usually better than building a complex supervisor inside one image.
 
-## 12. Dùng vòng đời để xác định ranh giới service
+## 12. Use Lifecycle to Define Service Boundaries
 
-Trước khi thiết kế Dockerfile/Compose, lập bảng vai trò:
+Before designing a Dockerfile or Compose file, map out a role table:
 
-| Vai trò | Trạng thái bình thường | Cách scale | Khi dừng | Khác biệt quan trọng |
+| Role | Normal State | Scaling Pattern | On Stop | Key Distinctions |
 | --- | --- | --- | --- | --- |
-| **Web/API** | Chạy lâu, nghe HTTP/gRPC. | Nhiều replica theo traffic. | Drain request/connection. | Port, readiness, ingress/TLS. |
-| **Queue worker** | Chạy lâu, nhận job. | Theo backlog/throughput. | Ngừng lấy job; hoàn tất hoặc requeue. | Idempotency, retry, visibility timeout. |
-| **Scheduler** | Chạy lâu, phát sinh job theo lịch. | Thường cần leader election hoặc exactly-one scheduler theo thiết kế. | Ngừng phát job mới. | Tránh duplicate schedule. |
-| **Migration** | Chạy xong rồi exit. | Thường một job được điều phối/khóa. | Không cắt ngang transaction tùy ý. | Schema lock, backup, rollback. |
-| **Seed/bootstrap** | Chạy một lần có kết quả. | Không scale vô tội vạ. | Exit code phải đáng tin cậy. | Idempotent khi chạy lại. |
-| **Database** | Chạy lâu, quản lý dữ liệu. | Theo cơ chế replication/cluster riêng. | Flush/checkpoint theo engine. | Volume, backup, upgrade, credentials. |
-| **Metrics/log agent** | Chạy lâu, quan sát workload. | Theo host/pod/ứng dụng tùy kiến trúc. | Flush logs/metrics. | Quyền, dữ liệu nhạy cảm, mức cô lập. |
+| **Web/API** | Long-running, listening for HTTP/gRPC. | Multiple replicas by traffic. | Drain requests/connections. | Ports, readiness, ingress/TLS. |
+| **Queue worker** | Long-running, pulling jobs. | By backlog/throughput. | Stop pulling; finish or requeue. | Idempotency, retry, visibility timeout. |
+| **Scheduler** | Long-running, enqueuing scheduled jobs. | Usually needs leader election or single-scheduler design. | Stop emitting new jobs. | Avoid duplicate schedules. |
+| **Migration** | Runs to completion and exits. | Usually one coordinated/locked job. | Do not interrupt transactions arbitrarily. | Schema locks, backup, rollback. |
+| **Seed/bootstrap** | Runs once with deterministic result. | Do not scale arbitrarily. | Exit code must be reliable. | Idempotent on rerun. |
+| **Database** | Long-running, manages state. | Via dedicated replication/clustering. | Engine-specific flush/checkpoint. | Volumes, backup, upgrade, credentials. |
+| **Metrics/log agent** | Long-running, observes workloads. | Per host/pod/app per architecture. | Flush logs/metrics. | Permissions, sensitive data, isolation level. |
 
-**Hỏi bốn câu trước khi gộp hai vai trò:**
+**Ask four questions before merging two roles:**
 
-1. Chúng có cùng kiểu **start–run–stop** và cùng chính sách retry không?
-2. Chúng có cần **scale** độc lập không?
-3. Chúng có cần **quyền, mạng, dữ liệu, tài nguyên** khác nhau không?
-4. Khi một vai trò lỗi, có nên buộc vai trò kia chết/restart theo không?
+1. Do they share the same **start–run–stop** pattern and retry policy?
+2. Do they need to **scale** independently?
+3. Do they require different **permissions, networks, data, or resources**?
+4. When one role fails, should the other be forced to die or restart with it?
 
-Nếu đa số câu trả lời là “khác”, tách service/container thường giúp giảm coupling.
+If most answers are "different," separating services/containers usually reduces coupling.
 
-## 13. Vì sao web và worker thường nên là hai service?
+## 13. Why Should Web and Worker Usually Be Two Services?
 
-Giả sử API xử lý request HTTP nhẹ nhưng worker thực hiện encode video hoặc gửi email.
+Suppose an API handles lightweight HTTP requests while a worker encodes videos or sends emails.
 
-Nếu chạy chung:
+If run together:
 
-- Tăng số web replica có thể vô tình tăng số worker, dù queue không cần thêm năng lực.
-- Tăng số worker theo backlog cũng tạo thêm listener HTTP/port, memory và attack surface không cần thiết.
-- Worker CPU cao có thể làm latency API tăng.
-- Worker crash có thể làm cả web process bị ảnh hưởng hoặc ngược lại.
-- Restart/deploy phiên bản cho web có thể cắt job giữa chừng.
+- Increasing web replicas inadvertently increases workers even when the queue does not need extra capacity.
+- Scaling workers for backlog creates unnecessary HTTP listeners, memory footprint, and attack surface.
+- High-CPU worker tasks can increase API latency.
+- A worker crash can take down the web process or vice versa.
+- Restarting or deploying a new web version can cut off in-flight jobs.
 
-Nếu tách:
+If separated:
 
 ~~~mermaid
 flowchart LR
-    CL["HTTP clients"] --> WEB["web service<br/>replicas theo RPS"]
+    CL["HTTP clients"] --> WEB["web service<br/>replicas by RPS"]
     WEB --> Q["Queue / broker"]
-    Q --> WORK["worker service<br/>replicas theo backlog"]
+    Q --> WORK["worker service<br/>replicas by backlog"]
     SCHED["scheduler<br/>leader/lock"] --> Q
     MIG["migration job<br/>exit 0"] --> DB["Database + volume"]
     WEB --> DB
     WORK --> DB
 ~~~
 
-Web và worker có thể cùng source code và image build, nhưng dùng **command**, config, tài nguyên và policy khác nhau. **Tách runtime role không bắt buộc tạo một repository hoặc image riêng cho từng role.**
+Web and worker can share the same source code and built image while using different **commands**, configs, resources, and policies. **Separating runtime roles does not require creating a separate repository or image for every role.**
 
-## 14. Dùng cùng một image, đổi command theo vai trò
+## 14. Using the Same Image with Different Commands per Role
 
-Ví dụ ứng dụng có một CLI:
+Suppose an application exposes a single CLI:
 
 ~~~text
 python -u app.py web
@@ -474,7 +474,7 @@ python -u app.py scheduler
 python -u app.py migrate
 ~~~
 
-Dockerfile dùng:
+The Dockerfile uses:
 
 ~~~dockerfile
 FROM python:3.12-alpine
@@ -484,7 +484,7 @@ USER 10001:10001
 CMD ["python", "-u", "/app/app.py", "web"]
 ~~~
 
-Compose có thể override command:
+Compose can override the command:
 
 ~~~yaml
 services:
@@ -501,60 +501,60 @@ services:
     command: ["python", "-u", "/app/app.py", "scheduler"]
 ~~~
 
-Đây là **mẫu kiến trúc**; `example/app:1.0` không phải image build được từ bài này nếu chưa chuẩn bị source thực. Lab hoàn chỉnh ở mục sau sử dụng image tạo được.
+This is an **architectural pattern**; `example/app:1.0` is not a buildable image from this snippet without preparing actual source code. The complete lab in a later section uses a buildable image.
 
-### Vì sao cách này hữu ích?
+### Why Is This Approach Useful?
 
-- **Một artifact** được build, test, scan và gắn digest một lần.
-- Chạy nhiều role nhất quán về dependency version.
-- Cho phép tách quyền, environment, resource constraints và restart policy ở **service runtime**.
-- Rollback cả một release có thể dùng cùng image digest; role nào cần rollback có thể quyết định riêng trong triển khai.
+- **One artifact** is built, tested, scanned, and digest-pinned once.
+- Multiple roles run with consistent dependency versions.
+- Permissions, environment, resource constraints, and restart policies can be separated at **service runtime**.
+- Rolling back a release can reference the same image digest; which role needs rollback can be decided independently during deployment.
 
-Không bắt buộc mọi role dùng chung image: nếu worker có CUDA/FFmpeg khổng lồ còn API chỉ cần runtime nhỏ, tách image hoặc dùng multi-stage targets khác nhau có thể tốt hơn về attack surface và kích thước.
+Not every role must share an image: if a worker requires huge CUDA/FFmpeg libraries while the API only needs a slim runtime, splitting images or using different multi-stage targets can be better for attack surface and size.
 
-## 15. Lệnh COMMAND/ENTRYPOINT trong Compose và CLI
+## 15. COMMAND/ENTRYPOINT in Compose and CLI
 
-Khi chọn vai trò bằng Compose:
+When selecting roles via Compose:
 
-| Mục | Ý nghĩa | Điều cần lưu ý |
+| Item | Meaning | Notes |
 | --- | --- | --- |
-| `command: ["python", "-u", "app.py", "worker"]` | Override CMD mặc định của image. | Dùng full argv nếu image không có ENTRYPOINT. |
-| `entrypoint: [...]` | Override ENTRYPOINT image. | Có thể thay đổi cách CMD được xử lý; phải review kỹ. |
-| `init: true` | Yêu cầu init tối giản khi Engine hỗ trợ. | Main application có thể không phải PID 1. |
-| `stop_signal: SIGTERM` | Chọn signal dừng. | Phải khớp process/framework xử lý. |
-| `stop_grace_period: 30s` | Thời gian chờ graceful shutdown. | Phải phù hợp deadline công việc. |
-| `restart: on-failure` | Runtime restart khi process dừng lỗi, theo policy. | Không phải automatic retry toàn bộ nghiệp vụ. |
-| `healthcheck` | Tín hiệu health theo probe. | Không mặc định khiến Docker Engine restart container unhealthy. |
+| `command: ["python", "-u", "app.py", "worker"]` | Overrides the image's default `CMD`. | Provide full argv if the image has no `ENTRYPOINT`. |
+| `entrypoint: [...]` | Overrides the image's `ENTRYPOINT`. | Can change how `CMD` is interpreted; review carefully. |
+| `init: true` | Requests a minimal init when supported by Engine. | Main application may no longer be PID 1. |
+| `stop_signal: SIGTERM` | Chooses the stop signal. | Must match what the process/framework handles. |
+| `stop_grace_period: 30s` | Graceful shutdown wait duration. | Must fit work deadlines. |
+| `restart: on-failure` | Runtime restarts on nonzero exit per policy. | Not an automatic business-level retry mechanism. |
+| `healthcheck` | Probe-based health signal. | Does not make Docker Engine restart unhealthy containers by default. |
 
-Một anti-pattern là override `entrypoint` chỉ để chạy shell script rồi quên `exec`. Hãy xem:
+One anti-pattern is overriding `entrypoint` just to run a shell script and forgetting `exec`. Inspect both with:
 
 ~~~bash
 docker image inspect --format '{{json .Config.Entrypoint}} {{json .Config.Cmd}}' IMAGE:TAG
 docker container inspect --format '{{json .Config.Entrypoint}} {{json .Config.Cmd}}' TEN_CONTAINER
 ~~~
 
-Hai câu lệnh giúp so sánh cấu hình mặc định image với command cuối được áp dụng cho container.
+These two commands compare the image defaults with the final command applied to the container.
 
-## 16. Restart policy phải khớp bản chất long-running hay one-shot
+## 16. Restart Policy Must Match Long-Running vs. One-Shot Nature
 
-Các chế độ thường dùng:
+Common modes:
 
-| Policy | Ý nghĩa khái quát | Phù hợp |
+| Policy | General Meaning | Suitable For |
 | --- | --- | --- |
-| `no` (mặc định Docker khi không đặt) | Không tự restart sau khi process kết thúc. | Lab, job one-shot cần thấy exit status. |
-| `on-failure` | Restart khi process thoát nonzero, có thể giới hạn số lần. | Một số worker/server cần tự phục hồi lỗi process. |
-| `always` | Runtime cố gắng duy trì container chạy theo policy. | Long-running service khi đã có kiểm soát stop/recovery. |
-| `unless-stopped` | Tương tự always nhưng tôn trọng trạng thái dừng thủ công theo semantics runtime. | Long-running service được quản lý bởi Engine. |
+| `no` (Docker default when unset) | Do not auto-restart after the process exits. | Labs, one-shot jobs whose exit status must be observed. |
+| `on-failure` | Restart on nonzero exit, optionally bounded by max retries. | Certain workers/servers needing process-level crash recovery. |
+| `always` | Runtime attempts to keep the container running per policy. | Long-running services with controlled stop/recovery. |
+| `unless-stopped` | Similar to `always`, but respects manual stop state per runtime semantics. | Long-running services managed by the Engine. |
 
-**One-shot job** như migration phải kết thúc `exit 0` khi thành công. Đừng gắn `restart: always` lên migration: Docker có thể chạy đi chạy lại job sau khi nó đã hoàn tất, gây rủi ro thay đổi dữ liệu.
+**One-shot jobs** such as migrations must finish with `exit 0` on success. Never attach `restart: always` to a migration: Docker could keep rerunning the job after completion, risking unintended data changes.
 
-**Worker** có thể cần restart khi process crash, nhưng restart container **không bảo đảm job không được xử lý trùng**. Queue delivery/ACK/idempotency phải được xử lý bởi ứng dụng/broker.
+**Workers** may need restarts after a process crash, but container restarts **do not guarantee jobs are not processed twice**. Queue delivery, ACK, and idempotency must be handled by the application and broker.
 
-**HTTP server** nên có startup health/readiness, resource limits, stop grace; không chỉ dựa vào `restart: always` để che crash-loop do cấu hình sai.
+**HTTP servers** should have startup health/readiness, resource limits, and a stop grace period; do not rely solely on `restart: always` to mask crash-loops caused by misconfiguration.
 
-## 17. Healthcheck và trạng thái process là hai trục khác nhau
+## 17. Healthcheck and Process State Are Two Orthogonal Axes
 
-Docker có thể báo:
+Docker can report:
 
 ~~~text
 Up 2 minutes (healthy)
@@ -562,29 +562,29 @@ Up 2 minutes (unhealthy)
 Exited (1)
 ~~~
 
-Một container còn chạy có thể `unhealthy` nếu probe thất bại. Ngược lại, container không có HEALTHCHECK có thể `Up` nhưng API không trả request hợp lệ.
+A running container can be `unhealthy` if its probe fails. Conversely, a container without a `HEALTHCHECK` can be `Up` while the API fails to serve valid requests.
 
-**Quan trọng:** Docker Engine độc lập không mặc định restart container chỉ vì `unhealthy`; một orchestration/controller bên ngoài có thể có chính sách riêng.
+**Important:** Standalone Docker Engine does not restart a container by default solely because it is `unhealthy`; an external orchestrator or controller may enforce its own policy.
 
-Khi chọn healthcheck:
+When choosing a healthcheck:
 
-- **Web:** kiểm tra endpoint nhẹ, không thay đổi dữ liệu; có thể xét readiness với dependency thiết yếu.
-- **Worker:** có thể kiểm tra heartbeat/event loop hoặc tín hiệu tiến độ thực, không coi “queue hiện rỗng” là lỗi.
-- **Scheduler:** kiểm tra service loop và leadership/tình trạng hoạt động theo thiết kế.
-- **Migration/one-shot job:** dùng **exit code** thay vì bắt job phải healthy lâu dài.
+- **Web:** probe a lightweight, non-mutating endpoint; optionally factor in readiness of essential dependencies.
+- **Worker:** check a heartbeat, event loop, or real progress signal—do not treat "queue currently empty" as an error.
+- **Scheduler:** check the service loop and leadership/operating status per design.
+- **Migration/one-shot job:** rely on **exit codes** rather than forcing a job to stay healthy long-term.
 
-Một web healthcheck local không chứng minh public TLS/ingress hoạt động, và một worker heartbeat không chứng minh từng job đã commit đúng.
+A local web healthcheck does not prove public TLS/ingress works, and a worker heartbeat does not prove every job committed properly.
 
-## 18. Tác vụ một lần: migration và bootstrap khác server
+## 18. One-Time Tasks: Migration and Bootstrap Differ from Servers
 
-Migration có dạng:
+A migration looks like:
 
 ~~~text
 start -> connect database -> acquire lock -> apply schema -> exit 0
-                                               \-> exit !=0 nếu lỗi
+                                               \-> exit != 0 on error
 ~~~
 
-Không nên gộp:
+Avoid combining them:
 
 ~~~sh
 #!/bin/sh
@@ -592,9 +592,9 @@ python manage.py migrate
 python manage.py runserver 0.0.0.0:8080
 ~~~
 
-nếu hệ thống có nhiều web replica: mỗi replica có thể chạy migration khi start, tạo lock contention, race, quyền DB quá rộng và phức tạp hóa rollback.
+if the system runs multiple web replicas: every replica may attempt migration on startup, causing lock contention, races, overly broad DB privileges, and complicated rollbacks.
 
-Một pattern Compose phù hợp:
+A suitable Compose pattern:
 
 ~~~yaml
 services:
@@ -611,60 +611,60 @@ services:
         condition: service_completed_successfully
 ~~~
 
-Đoạn trên là **mẫu về vòng đời**, không phải stack production hoàn chỉnh: database, credentials, backup và image thật cần được khai báo. `service_completed_successfully` trong Compose phiên bản hỗ trợ đợi job hoàn thành exit 0 **ở giai đoạn điều phối khởi động**; nó không bảo đảm migration an toàn nếu nhiều pipeline đồng thời deploy hoặc job không idempotent.
+The snippet above is a **lifecycle pattern**, not a complete production stack: database, credentials, backups, and a real image must still be declared. `service_completed_successfully` in supported Compose versions waits for the job to exit 0 **during startup orchestration**; it does not make migrations safe if concurrent pipelines deploy simultaneously or if the job is not idempotent.
 
-**Khuyến nghị:** Job schema chạy một lần theo **quy trình triển khai**, quyền DB tối thiểu cần thiết, locking có kiểm soát và backup/rollback. Đừng đặt migration trong Docker HEALTHCHECK hoặc request handler.
+**Recommendation:** Run schema jobs once as part of the **deployment workflow**, with least-privilege DB permissions, controlled locking, and backup/rollback plans. Never place migrations inside a Docker `HEALTHCHECK` or request handler.
 
-## 19. Scheduler khác queue worker như thế nào?
+## 19. How Does a Scheduler Differ from a Queue Worker?
 
-Một **scheduler** tạo công việc theo lịch; một **worker** lấy công việc và thực thi.
+A **scheduler** creates work on a schedule; a **worker** pulls work and executes it.
 
-Nếu bạn chạy scheduler bên trong web startup:
+If you start a scheduler inside web startup:
 
 ~~~text
-web replica 1 -> 08:00 tạo báo cáo
-web replica 2 -> 08:00 tạo báo cáo lần hai
-web replica 3 -> 08:00 tạo báo cáo lần ba
+web replica 1 -> 08:00 create report
+web replica 2 -> 08:00 create report a second time
+web replica 3 -> 08:00 create report a third time
 ~~~
 
-Khi scale web lên ba replica, cùng một lịch có thể phát ba job. Việc “chỉ cần 1 cron” không tự được Docker đảm bảo.
+When scaling web to three replicas, the same schedule can emit three jobs. Docker does not automatically guarantee "run only 1 cron."
 
-### Các cách tổ chức an toàn hơn
+### Safer Ways to Organize Scheduling
 
-- Chạy scheduler như một **service riêng** với một replica trong môi trường đơn giản, nhưng hiểu rằng scale/restart nhiều instance có thể trùng job.
-- Dùng leader election/distributed lock hoặc **scheduler có cơ chế điều phối đáng tin cậy** khi cần HA.
-- Thêm idempotency key cho scheduled job để loại trùng do retry/failover.
-- Cân nhắc scheduler ngoài Compose (CI job, orchestrator CronJob, managed scheduler) nếu cần lịch cố định và giám sát riêng.
+- Run the scheduler as a **separate service** with one replica in simple environments, while understanding that scaling or overlapping restarts can still duplicate jobs.
+- Use leader election, distributed locks, or a **scheduler with reliable coordination** when HA is required.
+- Add an idempotency key to scheduled jobs to deduplicate retries or failover runs.
+- Consider an external scheduler outside Compose (CI job, orchestrator CronJob, managed scheduler) when fixed schedules and dedicated monitoring are needed.
 
-**Một replica không tự bảo đảm exactly-once.** Restart, network partition hoặc thao tác tay vẫn có thể khiến nhiệm vụ chạy lặp; phải thiết kế idempotency ở cấp nghiệp vụ.
+**A single replica does not guarantee exactly-once execution.** Restarts, network partitions, or manual runs can still trigger duplicate executions; idempotency must be designed at the business level.
 
-## 20. Quyền, mạng, dữ liệu và tài nguyên cũng giúp quyết định ranh giới
+## 20. Permissions, Networking, Data, and Resources Also Define Boundaries
 
-| Tiêu chí | Web | Worker | Scheduler | Migration |
+| Criterion | Web | Worker | Scheduler | Migration |
 | --- | --- | --- | --- | --- |
-| Inbound network | Có HTTP port/ingress. | Thường không publish. | Thường không publish. | Không cần publish. |
-| Outbound network | DB/cache/API. | Queue/DB/object storage. | Queue/DB tùy lịch. | Database schema. |
-| Credentials | Quyền nghiệp vụ tối thiểu. | Quyền job/queue phù hợp. | Quyền enqueue/job. | Quyền DDL được cấp riêng. |
-| Dữ liệu bền vững | Volume/DB/object store theo thiết kế. | Không lưu job chỉ trong writable layer. | Lịch/lock nằm ở store phù hợp. | Schema/DDL với backup/rollback. |
-| Giới hạn tài nguyên | CPU/RAM theo RPS/latency. | Theo batch/CPU/IO. | Nhẹ nhưng có burst theo lịch. | Theo transaction/schema size. |
-| Restart | Long-running recovery. | Long-running + job recovery. | Leader/idempotency. | Không restart vô hạn. |
+| Inbound network | Has HTTP port/ingress. | Usually not published. | Usually not published. | No publishing needed. |
+| Outbound network | DB/cache/API. | Queue/DB/object storage. | Queue/DB per schedule. | Database schema. |
+| Credentials | Least-privilege business permissions. | Appropriate job/queue permissions. | Enqueue/job permissions. | Separately granted DDL permissions. |
+| Persistent data | Volumes/DB/object store per design. | Do not store jobs only in writable layer. | Schedules/locks in an appropriate store. | Schema/DDL with backup/rollback. |
+| Resource limits | CPU/RAM by RPS/latency. | By batch/CPU/IO. | Light, with scheduled bursts. | By transaction/schema size. |
+| Restart | Long-running recovery. | Long-running + job recovery. | Leader/idempotency. | Do not restart endlessly. |
 
-**Không đưa docker.sock vào web/worker theo mặc định** để chúng tự tạo container; quyền truy cập Docker daemon có thể tương đương quyền cao trên host. Không chạy tất cả role bằng root hoặc chia sẻ một credential admin DB chỉ vì chúng cùng image.
+**Do not mount `docker.sock` into web/worker by default** so they can spawn containers; access to the Docker daemon can be equivalent to high privileges on the host. Do not run every role as root or share a single DB admin credential merely because they share an image.
 
-Log nên đi ra stdout/stderr để Docker thu thập; dữ liệu cần tồn tại sau recreate phải nằm ở storage bền vững, không phải filesystem tạm container. Các role khác nhau có thể có **network/volume/secrets** riêng ngay cả khi dùng chung image.
+Logs should go to stdout/stderr for Docker collection; data that must survive container recreation belongs in persistent storage, not the container's temporary filesystem. Different roles can have distinct **networks, volumes, and secrets** even when sharing an image.
 
-## 21. Lab tự chứa: mục tiêu và cấu trúc
+## 21. Self-Contained Lab: Goals and Structure
 
-Bài thực hành sử dụng **Python standard library** và Docker Compose để mô phỏng bốn vai trò:
+This lab uses the **Python standard library** and Docker Compose to simulate four roles:
 
-- **`web`:** HTTP server sống lâu, có endpoint `/health` và xử lý `SIGTERM` để dừng sạch.
-- **`worker`:** tiến trình background phát heartbeat định kỳ và ngừng nhận việc khi có signal.
-- **`bootstrap`:** one-shot job giả lập chuẩn bị ứng dụng, hoàn thành rồi `exit 0`.
-- **`scheduler`:** role tùy chọn, chỉ bật qua Compose profile để cho thấy không nên scale lịch theo web.
+- **`web`:** a long-running HTTP server with a `/health` endpoint and `SIGTERM` handling for clean shutdown.
+- **`worker`:** a background process emitting periodic heartbeats and stopping new work on signal.
+- **`bootstrap`:** a one-shot job simulating app preparation, finishing and exiting with `0`.
+- **`scheduler`:** an optional role enabled only via a Compose profile to demonstrate why schedules should not scale with web.
 
-**Một image, nhiều command**, nhưng **mỗi service có vòng đời riêng**. Lab không dùng database, queue hay secret thật; output chỉ là log console.
+**One image, multiple commands**, yet **each service has its own lifecycle**. The lab uses no real database, queue, or secrets; output is console logs only.
 
-**Điều kiện:** Docker Engine local/lab dùng Linux containers; Docker Compose plugin có hỗ trợ `depends_on.condition: service_completed_successfully` và `init: true`; có thể pull `python:3.12-alpine`; host port **18091/tcp** còn trống. Không chạy lệnh trên remote production context.
+**Prerequisites:** Local/lab Docker Engine running Linux containers; Docker Compose plugin supporting `depends_on.condition: service_completed_successfully` and `init: true`; ability to pull `python:3.12-alpine`; host port **18091/tcp** available. Do not run commands against a remote production context.
 
 ~~~text
 lifecycle001-lab/
@@ -675,9 +675,9 @@ lifecycle001-lab/
 └── .dockerignore
 ~~~
 
-Các file này là **đầu vào do người học tự tạo trong thư mục lab**; worker đang soạn Markdown bài học và không tạo thêm file trong workspace module.
+These files are **inputs created by the learner inside the lab directory**; no extra files are created in the module workspace while authoring this lesson.
 
-## 22. File `app.py`: các vai trò có vòng đời khác nhau
+## 22. File `app.py`: Roles with Distinct Lifecycles
 
 ~~~python
 import os
@@ -750,7 +750,7 @@ def bootstrap():
     print(f"bootstrap-start pid={os.getpid()}", flush=True)
     time.sleep(2)
     print("bootstrap-completed-successfully", flush=True)
-    # Không có server loop; hoàn tất là một trạng thái tốt.
+    # No server loop; finishing is a healthy completion state.
 
 
 role = sys.argv[1] if len(sys.argv) > 1 else "web"
@@ -767,17 +767,17 @@ else:
     sys.exit(2)
 ~~~
 
-### Đọc hành vi script
+### Reading the Script Behavior
 
-1. `web` chạy HTTP server trong foreground; thay vì `serve_forever()` kèm gọi `shutdown()` trực tiếp trong signal handler (có thể deadlock), lab dùng `handle_request()` với timeout 0,5 giây để vòng lặp định kỳ kiểm tra cờ dừng.
-2. `worker` dùng `Event.wait(3)` thay vì `time.sleep(3)` thuần túy, nên có thể kết thúc sớm khi nhận SIGTERM.
-3. `scheduler` chỉ in tick mô phỏng, **không phát job thật**; không coi đoạn này là thiết kế HA/exactly-once.
-4. `bootstrap` thực hiện xong rồi trả exit code 0; Compose có thể dùng kết quả để gate các role dài hạn.
-5. Cả bốn role cùng file/executable, nhưng **vòng đời không giống nhau**.
+1. `web` runs the HTTP server in the foreground; instead of calling `serve_forever()` paired with `shutdown()` directly inside the signal handler (which can deadlock), the lab uses `handle_request()` with a 0.5-second timeout so the loop periodically checks the stop flag.
+2. `worker` uses `Event.wait(3)` instead of a plain `time.sleep(3)`, allowing it to exit promptly when `SIGTERM` arrives.
+3. `scheduler` only prints simulated ticks and **does not enqueue real jobs**; do not treat this as an HA or exactly-once design.
+4. `bootstrap` completes and returns exit code 0; Compose can use that result to gate long-running roles.
+5. All four roles share one file/executable, yet their **lifecycles differ**.
 
-**Giới hạn của code lab:** `server.daemon_threads=True` giúp demo dừng gọn, nhưng không chứng minh mọi request dài được drain hoàn chỉnh. Production HTTP framework cần **graceful shutdown/drain có deadline**, chờ in-flight requests và xử lý các tác vụ đã bắt đầu một cách an toàn.
+**Lab code limitation:** `server.daemon_threads=True` keeps the demo shutdown clean, but it does not prove every long request drains completely. Production HTTP frameworks require **deadline-bound graceful shutdown/draining**, waiting for in-flight requests and handling started tasks safely.
 
-## 23. File `health.py`: healthcheck nhẹ cho web
+## 23. File `health.py`: Lightweight Healthcheck for Web
 
 ~~~python
 import sys
@@ -794,11 +794,11 @@ except (URLError, TimeoutError, OSError):
 sys.exit(0 if ok else 1)
 ~~~
 
-Probe chỉ gọi **web listener trong cùng container** và trả exit code, không tạo dữ liệu hay gọi dependency. Đây là một kiểm tra liveness/HTTP local đơn giản, **không chứng minh** mọi API nghiệp vụ sẵn sàng hoặc host port publish được truy cập từ ngoài.
+The probe only calls the **web listener inside the same container** and returns an exit code without creating data or calling dependencies. This is a simple local HTTP/liveness check and **does not prove** that all business APIs are ready or that the published host port is reachable externally.
 
-Với worker và bootstrap, không tái sử dụng một healthcheck HTTP vốn chỉ thích hợp với web. Worker cần tín hiệu tiến độ/heartbeat có freshness phù hợp; one-shot job dùng exit status.
+For `worker` and `bootstrap`, do not reuse an HTTP healthcheck suited only for web. Workers need a progress/heartbeat signal with appropriate freshness; one-shot jobs use exit statuses.
 
-## 24. Dockerfile: một image có command mặc định rõ ràng
+## 24. Dockerfile: One Image with a Clear Default Command
 
 ~~~dockerfile
 # syntax=docker/dockerfile:1
@@ -825,15 +825,15 @@ __pycache__/
 *.log
 ~~~
 
-Điểm cần nhận ra:
+Key observations:
 
-- `CMD` dùng exec form để process Python được Docker theo dõi trực tiếp nếu không có init.
-- `USER` không phải root; port 8080 không cần quyền bind cổng đặc quyền.
-- `EXPOSE` là metadata, không tự publish port.
-- `STOPSIGNAL` chỉ định SIGTERM cho demo Linux; khi image được dùng với init wrapper, init sẽ forward tín hiệu theo cơ chế của nó.
-- Image chứa cả ba file cần chạy các role; **không cài cron daemon, supervisor hoặc toolchain bổ sung**.
+- `CMD` uses exec form so Docker tracks the Python process directly when no init is enabled.
+- `USER` is non-root; port 8080 does not require privileged port binding rights.
+- `EXPOSE` is metadata and does not publish the port automatically.
+- `STOPSIGNAL` specifies `SIGTERM` for the Linux demo; when the image runs with an init wrapper, init forwards the signal per its mechanism.
+- The image contains only the files needed for the roles; **no cron daemon, supervisor, or extra toolchain is installed**.
 
-## 25. File `compose.yaml`: một image, bốn service
+## 25. File `compose.yaml`: One Image, Four Services
 
 ~~~yaml
 name: lifecycle001demo
@@ -884,22 +884,22 @@ services:
         condition: service_completed_successfully
 ~~~
 
-### Vì sao thiết kế này khớp mục tiêu?
+### Why Does This Design Match the Goals?
 
-| Service | Tiến trình chính được quản lý | Vòng đời và exit | Ghi chú |
+| Service | Managed Main Process | Lifecycle and Exit | Notes |
 | --- | --- | --- | --- |
-| `bootstrap` | Python chạy `app.py bootstrap`. | Ngủ hai giây, báo hoàn tất rồi exit 0. | Không có healthcheck và không restart. |
-| `web` | Python web (PID 1 nếu không bật init). | Long-running, đợi SIGTERM để dừng. | Publish local port, có healthcheck. |
-| `worker` | Tiny init PID 1, Python worker là child. | Long-running, stop được forward để drain. | Không publish port, không dùng HTTP healthcheck. |
-| `scheduler` | Python scheduler khi bật profile. | Long-running và chỉ tick demo. | Không khởi động mặc định, tránh nhân bản theo web. |
+| `bootstrap` | Python running `app.py bootstrap`. | Sleeps two seconds, logs completion, exits 0. | No healthcheck and no restart. |
+| `web` | Python web (PID 1 without init). | Long-running, waits for `SIGTERM` to stop. | Publishes local port, has healthcheck. |
+| `worker` | Tiny init PID 1, Python worker as child. | Long-running, stop signal forwarded to drain. | No published port, no HTTP healthcheck. |
+| `scheduler` | Python scheduler when profile is enabled. | Long-running, demo ticks only. | Disabled by default; avoids scaling with web. |
 
-`depends_on.service_completed_successfully` điều phối **lúc khởi động** để bootstrap job hoàn tất trước web/worker; nó không tự bảo đảm các dependency hoạt động mãi sau đó.
+`depends_on.service_completed_successfully` coordinates **startup** so the bootstrap job finishes before web/worker; it does not guarantee dependencies stay healthy afterward.
 
-**Không có một restart policy mặc định thích hợp cho tất cả:** Lab dùng `restart: "no"` để quan sát stop/exit rõ ràng và tránh workload tự sống lại khi daemon restart. Production cần chọn policy theo vai trò, SLO và hệ thống điều phối.
+**No single default restart policy fits all:** The lab uses `restart: "no"` to observe stops and exits clearly and avoid workloads reviving when the daemon restarts. Production must select policies per role, SLO, and orchestrator.
 
-## 26. Lab bước 1 — preflight trước khi tạo tài nguyên
+## 26. Lab Step 1 — Preflight Before Creating Resources
 
-Trong thư mục `lifecycle001-lab` vừa tạo:
+Inside the `lifecycle001-lab` directory you created:
 
 ~~~bash
 docker context show
@@ -909,16 +909,16 @@ docker ps -a --filter label=com.docker.compose.project=lifecycle001demo
 docker image ls lifecycle001-lab
 ~~~
 
-**Điều kiện an toàn:**
+**Safety conditions:**
 
-- Chỉ dùng daemon local/lab mà bạn được phép tạo/dừng container.
-- Nếu project name `lifecycle001demo` đã được ai khác dùng, đổi `name:` và sử dụng tên mới nhất quán trong mọi lệnh.
-- Cổng **18091 TCP** ở host phải trống; nếu bị chiếm, đổi host port ở `ports`.
-- Nếu context trỏ tới remote production, không chạy lab trước khi chuyển sang Engine an toàn.
+- Use only a local/lab daemon where you are permitted to create/stop containers.
+- If project name `lifecycle001demo` is already used by someone else, change `name:` and use the new name consistently across all commands.
+- Host port **18091 TCP** must be free; if occupied, change the host port in `ports`.
+- If the context points to remote production, do not run the lab before switching to a safe Engine.
 
-Đoạn lệnh với dấu `\` xuống dòng trong các phần sau dành cho Bash/Zsh; Windows PowerShell có thể viết mỗi lệnh Docker thành một dòng.
+Line continuations with `\` in the following snippets are for Bash/Zsh; on Windows PowerShell, write each Docker command on a single line.
 
-## 27. Lab bước 2 — build image và xác minh cấu hình
+## 27. Lab Step 2 — Build the Image and Verify Configuration
 
 ~~~bash
 docker compose config
@@ -928,17 +928,17 @@ docker image inspect \
   lifecycle001-lab:1.0
 ~~~
 
-Với image được build từ Dockerfile trên, `Entrypoint` thông thường là `null` và `Cmd` là:
+With an image built from the Dockerfile above, `Entrypoint` is typically `null` and `Cmd` is:
 
 ~~~json
 ["python","-u","app.py","web"]
 ~~~
 
-**Cần hiểu:** Một image có thể được tạo từ Dockerfile chứa default CMD cho web, nhưng khi Compose tạo worker, `command` ở service worker **override CMD**. Không cần build lại image cho từng role.
+**Key insight:** An image can be built with a default `CMD` for `web`, yet when Compose creates `worker`, the service's `command` **overrides `CMD`**. There is no need to rebuild the image for each role.
 
-Lệnh `docker compose config` kiểm tra và chuẩn hóa cấu hình; nó không chứng minh process có chạy đúng, Dockerfile đã build hay stop signal được xử lý an toàn.
+`docker compose config` validates and normalizes the configuration; it does not prove that the processes run properly, the Dockerfile builds, or stop signals are handled safely.
 
-## 28. Lab bước 3 — chạy và phân biệt job hoàn tất với service lâu dài
+## 28. Lab Step 3 — Run and Distinguish Completed Jobs from Long-Running Services
 
 ~~~bash
 docker compose up -d --build
@@ -946,14 +946,14 @@ docker compose ps -a
 docker compose logs --timestamps --tail=40 bootstrap web worker
 ~~~
 
-Kết quả dự kiến:
+Expected results:
 
-- `bootstrap` ở trạng thái `Exited (0)`, **đây là kết quả tốt** cho one-shot job.
-- `web` ở trạng thái `Up`; khi healthcheck hoàn tất có thể chuyển `healthy`.
-- `worker` vẫn `Up` và phát log `worker-idle-heartbeat` mỗi vài giây.
-- `scheduler` **không chạy** vì profile không được bật.
+- `bootstrap` in state `Exited (0)`—**this is a healthy outcome** for a one-shot job.
+- `web` in state `Up`; once the healthcheck succeeds it should transition to `healthy`.
+- `worker` remains `Up` and logs `worker-idle-heartbeat` every few seconds.
+- `scheduler` **does not run** because its profile is not enabled.
 
-Log có thể chứa:
+Logs may contain:
 
 ~~~text
 bootstrap-start pid=1
@@ -963,35 +963,35 @@ worker-ready pid=... ppid=...
 worker-idle-heartbeat
 ~~~
 
-**Các PID/PPID ở đây chỉ là ví dụ**, phụ thuộc init, namespace và runtime; không ép phải khớp số trong minh họa.
+**PID/PPID values here are illustrative**, depending on init, namespaces, and runtime; do not expect exact numeric matches.
 
-Nếu `docker compose up` báo lỗi về dependency/job và các service không start, kiểm tra `bootstrap` exit code/log trước. `service_completed_successfully` không giống `service_healthy` và không dùng healthcheck để “giữ job sống”.
+If `docker compose up` errors on a dependency/job and services do not start, inspect the `bootstrap` exit code and logs first. `service_completed_successfully` is not the same as `service_healthy`, and you should not use a healthcheck to "keep a job alive."
 
-## 29. Lab bước 4 — xác minh web thật và PID process
+## 29. Lab Step 4 — Verify the Live Web Service and Process PIDs
 
-Trên host Linux/macOS:
+On Linux/macOS hosts:
 
 ~~~bash
 curl -i http://127.0.0.1:18091/
 curl -i http://127.0.0.1:18091/health
 ~~~
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ~~~powershell
 curl.exe -i http://127.0.0.1:18091/
 ~~~
 
-Response dự kiến:
+Expected response:
 
 ~~~text
 HTTP/1.0 200 OK
 web-ok
 ~~~
 
-HTTP status line có thể khác chi tiết tùy Python/runtime, nhưng body `web-ok` và HTTP success mới quan trọng.
+HTTP status line details can vary slightly with Python/runtime, while the `web-ok` body and HTTP success status are what matter.
 
-### Kiểm tra process chính
+### Inspecting the Main Process
 
 ~~~bash
 docker compose ps -q web
@@ -1000,12 +1000,12 @@ docker compose exec web cat /proc/1/comm
 docker compose exec worker cat /proc/1/comm
 ~~~
 
-Diễn giải:
+Interpretation:
 
-- `web` không bật `init: true`, nên PID 1 thường là Python web.
-- `worker` bật `init: true`, PID 1 có thể là tiny init; Python worker có PID khác.
+- `web` has no `init: true`, so PID 1 is typically the Python web process.
+- `worker` has `init: true`, so PID 1 can be tiny init; the Python worker has a different PID.
 
-Đối chiếu với Docker inspect:
+Cross-check with Docker inspect:
 
 ~~~bash
 docker compose ps -q worker
@@ -1013,11 +1013,11 @@ docker container inspect --format '{{json .HostConfig.Init}}' CONTAINER_ID
 docker top CONTAINER_ID
 ~~~
 
-Thay `CONTAINER_ID` bằng ID worker lấy từ `docker compose ps -q worker`. Không dùng nguyên chữ placeholder. `docker top` hiển thị các process mà daemon quan sát, không cần image cài `ps`.
+Replace `CONTAINER_ID` with the worker ID from `docker compose ps -q worker` rather than using the literal placeholder. `docker top` lists processes observed by the daemon without requiring `ps` inside the image.
 
-**Không suy ra “ứng dụng sai” chỉ vì worker không phải PID 1.** Init wrapper được cấu hình có chủ đích để forward tín hiệu/reap child; cần đo **hành vi stop thực**.
+**Do not conclude "the app is wrong" simply because the worker is not PID 1.** The init wrapper is intentionally configured to forward signals and reap children; measure **actual stop behavior**.
 
-## 30. Lab bước 5 — dừng hai service và quan sát graceful shutdown
+## 30. Lab Step 5 — Stop Both Services and Observe Graceful Shutdown
 
 ~~~bash
 docker compose stop --timeout 12 web worker
@@ -1025,7 +1025,7 @@ docker compose ps -a
 docker compose logs --timestamps --tail=50 web worker
 ~~~
 
-Trong logs dự kiến có các dòng tương tự:
+Logs should show lines similar to:
 
 ~~~text
 signal=15 pid=... draining
@@ -1033,9 +1033,9 @@ web-stopped
 worker-stopped-gracefully
 ~~~
 
-Tín hiệu 15 trên Linux là `SIGTERM`. Với worker có tiny init, tín hiệu được forward tới process con theo khả năng của runtime. Vì lab không có job thực, nó có thể kết thúc nhanh trong khoảng grace.
+Signal 15 on Linux is `SIGTERM`. For the worker with tiny init, the signal is forwarded to the child process per runtime behavior. Because the lab has no real job running, it can finish quickly within the grace period.
 
-### Kiểm tra exit status
+### Checking Exit Status
 
 ~~~bash
 docker container inspect \
@@ -1043,13 +1043,13 @@ docker container inspect \
   CONTAINER_ID
 ~~~
 
-Docker Compose/daemon có thể giữ container ở trạng thái `exited` để inspect sau stop. Exit code có thể là 0 nếu process xử lý SIGTERM và thoát bình thường theo code; hãy lấy **kết quả thực** thay vì giả định mọi framework đều exit 0.
+Docker Compose/daemon can keep containers in the `exited` state for inspection after stopping. The exit code can be 0 if the process handles `SIGTERM` and exits cleanly per its code; observe the **actual result** rather than assuming every framework exits 0.
 
-**Quan trọng:** Lab minh họa signal handling, không thay thế bài kiểm tra drain request/job dài. Production cần đo thời gian xử lý chậm nhất, timeout của load balancer/orchestrator và cơ chế job ACK.
+**Important:** This lab demonstrates signal handling, not draining long-running requests or jobs. Production needs measurements of worst-case processing duration, load balancer/orchestrator timeouts, and job ACK behavior.
 
-## 31. Lab bước 6 — bật scheduler khi cần, không scale theo web
+## 31. Lab Step 6 — Enable Scheduler Only When Needed, Never Scale with Web
 
-Scheduler demo nằm trong profile:
+The demo scheduler lives behind a profile:
 
 ~~~bash
 docker compose --profile scheduler config --services
@@ -1057,115 +1057,115 @@ docker compose --profile scheduler up -d scheduler
 docker compose --profile scheduler logs --tail=20 scheduler
 ~~~
 
-Sau vài chu kỳ, log có thể hiện:
+After a few intervals, logs should show:
 
 ~~~text
 scheduler-start pid=1
 scheduler-tick-demo-only
 ~~~
 
-**Không chạy `docker compose up --scale scheduler=3` để “tăng hiệu năng” cho scheduler thật** nếu chưa có leader election/lock/idempotency. Nhiều instance có thể tạo duplicate job trên cùng một lịch.
+**Do not run `docker compose up --scale scheduler=3` to "increase throughput" for a real scheduler** without leader election, locking, and idempotency. Multiple instances can emit duplicate jobs for the same schedule.
 
-Tại sao scheduler chỉ bật khi muốn?
+Why enable the scheduler selectively?
 
-- Đôi khi lịch được quản lý bởi platform bên ngoài (CronJob/managed scheduler).
-- Có môi trường CI chỉ cần API/worker, không muốn phát job theo giờ.
-- Một service nhận HTTP traffic có thể scale nhưng scheduler cần quy tắc leader riêng.
+- Sometimes schedules are managed by an external platform (CronJob/managed scheduler).
+- CI environments may only need the API/worker without hourly job emission.
+- An HTTP-serving tier can scale while the scheduler follows separate leader rules.
 
-## 32. Lab bước 7 — thử one-shot job mà không tạo thêm service lâu dài
+## 32. Lab Step 7 — Run a One-Shot Job Without Creating a Long-Running Service
 
-Bạn có thể chạy role bootstrap như một **one-off container** dựa trên image cùng phiên bản:
+You can run the `bootstrap` role as a **one-off container** using the same image version:
 
 ~~~bash
 docker compose run --rm --no-deps \
   bootstrap python -u app.py bootstrap
 ~~~
 
-Kết quả dự kiến:
+Expected output:
 
 ~~~text
 bootstrap-start pid=1
 bootstrap-completed-successfully
 ~~~
 
-Lệnh `docker compose run` tạo một container tạm cho tác vụ, không biến `web` hay `worker` thành job one-shot. `--no-deps` phù hợp vì demo bootstrap không cần dependency.
+`docker compose run` creates a temporary container for the task without turning `web` or `worker` into one-shot jobs. `--no-deps` fits here because the demo bootstrap has no dependencies.
 
-### Vì sao chạy lại migration thật không đơn giản như lab?
+### Why Rerunning Real Migrations Is Not as Simple as This Lab
 
-Lab bootstrap chỉ in log và ngủ hai giây. Migration production có thể thay schema/data; chạy lại phải có:
+The lab bootstrap only logs and sleeps for two seconds. Production migrations modify schema or data; rerunning them requires:
 
-- Schema/version lock và tính idempotent.
-- Backup/rollback strategy.
-- Điều phối không tạo nhiều migration cạnh tranh.
-- Quyền DB DDL được cấp riêng.
-- Exit code và log đủ để CI xác định thành công/thất bại.
+- Schema/version locks and idempotency.
+- A backup/rollback strategy.
+- Coordination so multiple migrations do not contend.
+- Separately granted DDL DB permissions.
+- Exit codes and logs sufficient for CI to determine success or failure.
 
-Không tự động chạy `docker compose run migrate` nhiều lần trên production chỉ để thử vòng đời.
+Do not casually rerun `docker compose run migrate` repeatedly on production just to test lifecycle behavior.
 
-## 33. Lab bước 8 — dọn sạch đúng project
+## 33. Lab Step 8 — Clean Up Only This Project
 
-Trước khi xóa, kiểm tra:
+Before deleting, verify:
 
 ~~~bash
 docker compose --profile scheduler ps -a
 docker ps -a --filter label=com.docker.compose.project=lifecycle001demo
 ~~~
 
-Nếu project đúng do bạn tạo:
+Once confirmed the project is yours:
 
 ~~~bash
 docker compose --profile scheduler down
 ~~~
 
-Lệnh này dừng/xóa các container và network thuộc project theo cấu hình, **không tự xóa named volume** trừ khi yêu cầu `-v`. Lab không dùng volume dữ liệu.
+This stops and removes the project's containers and networks per configuration, **without automatically deleting named volumes** unless `-v` is passed. This lab uses no data volumes.
 
-Không dùng `docker system prune -a --volumes` hoặc `docker rm -f` trên các ID không xác minh. Image `lifecycle001-lab:1.0` có thể giữ để chạy lại; nếu thật sự muốn gỡ, kiểm tra trước xem container khác có dùng hay không rồi gỡ đúng tag.
+Do not run `docker system prune -a --volumes` or `docker rm -f` on unverified IDs. Image `lifecycle001-lab:1.0` can be kept for re-runs; if you truly want to remove it, check first that no other container uses it, then remove that specific tag.
 
-## 34. Scale đúng vai trò, tránh xung đột host port
+## 34. Scale the Right Roles and Avoid Host Port Conflicts
 
-Compose có thể tạo nhiều replica service trên Docker Engine local với các giới hạn nhất định:
+Compose can run multiple service replicas on a local Docker Engine within certain limits:
 
 ~~~bash
-# Chỉ là ví dụ cho worker demo idempotent, không có job thật.
+# Example only for an idempotent demo worker with no real jobs.
 docker compose up -d --scale worker=3
 docker compose ps -a
 ~~~
 
-Chạy ba worker tạo ba consumer loops độc lập. **Việc này hợp lý cho queue worker thật chỉ khi broker/queue hỗ trợ xử lý concurrent và ứng dụng có idempotency.**
+Running three workers starts three independent consumer loops. **This makes sense for a real queue worker only when the broker/queue supports concurrent processing and the application is idempotent.**
 
-Ngược lại, `web` của lab có mapping:
+By contrast, the lab `web` service defines:
 
 ~~~yaml
 ports:
   - "127.0.0.1:18091:8080"
 ~~~
 
-Scale `web=3` trên cùng host với **cùng fixed host port** sẽ xung đột: một địa chỉ host/port/protocol không thể được ba container tự bind độc lập như nhau. Với web nhiều replica, dùng reverse proxy/load balancer, dynamic host port hoặc backend/orchestrator có cơ chế service discovery/ingress phù hợp.
+Scaling `web=3` on the same host with **the same fixed host port** will conflict: three containers cannot independently bind the exact same host IP/port/protocol. For multi-replica web services, use a reverse proxy/load balancer, dynamic host ports, or an orchestrator/backend with appropriate service discovery and ingress.
 
-Sau ví dụ worker, có thể giảm về một:
+After testing worker scaling, scale back to one:
 
 ~~~bash
 docker compose up -d --scale worker=1
 ~~~
 
-**Không dùng `container_name` cố định** nếu định scale một service qua Compose: một tên container duy nhất cũng là ràng buộc cản scaling.
+**Do not set a fixed `container_name`** if you plan to scale a service with Compose: a unique container name prevents scaling.
 
-## 35. Failure model: khi một vai trò lỗi thì sao?
+## 35. Failure Model: What Happens When One Role Fails?
 
-| Sự cố | Nếu gộp chung container | Nếu tách service |
+| Incident | If Bundled in One Container | If Separated by Service |
 | --- | --- | --- |
-| Worker crash, web còn tốt | Supervisor phải phát hiện và quyết định cả container có lỗi không. | Worker có thể restart riêng, web tiếp tục xử lý request. |
-| Web phải rollout phiên bản mới | Có thể gián đoạn worker/job cùng container. | Rollout web độc lập với worker theo kế hoạch. |
-| Migration fail | Shell script có thể bỏ qua exit code và vẫn start web. | Job thất bại rõ ràng; gating theo exit 0 nếu triển khai đúng. |
-| Scheduler phát job trùng | Khó scale web mà không nhân scheduler. | Lãnh đạo/lock/rule scheduler tách riêng. |
-| Worker cần gấp đôi CPU | Tăng tài nguyên cho cả container/role. | Áp limits và scale worker độc lập. |
-| Process phụ chết nhưng PID1 vẫn sống | Container có thể báo Up sai tín hiệu. | Nếu vai trò chính chết, container của nó có thể exited; healthcheck riêng. |
+| Worker crashes while web is healthy | Supervisor must detect and decide whether the whole container fails. | Worker can restart independently while web keeps serving requests. |
+| Web needs a new version rollout | Can interrupt co-located workers or jobs. | Roll out web independently of workers per plan. |
+| Migration fails | Shell script might ignore exit code and start web anyway. | Job fails explicitly; rollout gated on exit 0 when properly orchestrated. |
+| Scheduler emits duplicate jobs | Hard to scale web without multiplying the scheduler. | Separate scheduler leadership/lock/rules. |
+| Worker needs double CPU | Must raise limits for the entire combined container. | Apply limits and scale worker independently. |
+| Auxiliary process dies while PID 1 lives | Container can falsely report `Up`. | Main role death exits its container; per-role healthchecks. |
 
-Tách container cải thiện **isolation theo vòng đời và trách nhiệm**, nhưng **không tự cung cấp HA**. Một database đơn instance vẫn là điểm lỗi; worker không có idempotency vẫn có thể duplicate job; scheduler chỉ một replica vẫn có downtime.
+Separating containers improves **lifecycle and responsibility isolation**, though it **does not provide HA by itself**. A single database instance remains a single point of failure; non-idempotent workers can still duplicate jobs; a single-replica scheduler still has downtime.
 
-## 36. Case study: API và consumer cùng container gây mất job
+## 36. Case Study: API and Consumer in One Container Causing Job Loss
 
-Một hệ thống có startup script:
+A system uses this startup script:
 
 ~~~sh
 #!/bin/sh
@@ -1174,30 +1174,30 @@ python consumer.py &
 wait
 ~~~
 
-Khi rolling restart API, container bị stop, consumer đang xử lý job dài bị dừng cùng lúc. Broker có thể giao lại job, nhưng code không có idempotency, dẫn đến gửi email/thanh toán hai lần.
+During an API rolling restart, the container is stopped, interrupting a long job inside the consumer at the same time. The broker redelivers the job, but without idempotency, emails or payments are sent twice.
 
-**Phân tích:**
+**Analysis:**
 
-1. Web và consumer có **lý do restart khác nhau**, nhưng bị gộp vòng đời.
-2. Wrapper không làm rõ khi một child crash thì container nên sống hay chết.
-3. `wait` không bảo đảm consumer ACK/cleanup đúng.
-4. Restart policy của container không thay thế được job delivery semantics.
+1. Web and consumer have **different restart reasons**, yet share one lifecycle.
+2. The wrapper does not clarify whether the container should live or die if one child crashes.
+3. `wait` does not guarantee proper consumer ACK or cleanup.
+4. Container restart policies cannot replace job delivery semantics.
 
-**Thiết kế lại:**
+**Redesign:**
 
-- Cùng image nhưng tách `web` và `worker` trong Compose.
-- Web dùng readiness/drain HTTP.
-- Worker xử lý SIGTERM: ngừng poll, commit job hoặc requeue.
-- Broker có visibility timeout/ack rules, job có idempotency key.
-- Đặt stop grace dựa trên duration job thực và có phương án cho job dài hơn deadline.
+- Share the image, but split `web` and `worker` in Compose.
+- Web uses HTTP readiness and draining.
+- Worker handles `SIGTERM`: stops polling, commits the job, or requeues it.
+- Broker enforces visibility timeout/ACK rules, and jobs carry idempotency keys.
+- Set stop grace based on real job duration and plan for jobs exceeding the deadline.
 
-**Bằng chứng thành công:** Restart web không buộc worker dừng; scale worker không mở thêm HTTP listener; job retry không tạo side effect trùng.
+**Proof of success:** Restarting web does not force the worker to stop; scaling workers does not open extra HTTP listeners; job retries do not produce duplicate side effects.
 
-## 37. Case study: cron nhúng vào web tạo ba báo cáo giống nhau
+## 37. Case Study: Cron Embedded in Web Creating Three Identical Reports
 
-Một backend khởi tạo `cron.start()` trong code web khi server bắt đầu. Khi traffic tăng, Compose scale web lên ba container.
+A backend calls `cron.start()` in web startup code. As traffic grows, Compose scales web to three containers.
 
-Đến 08:00:
+At 08:00:
 
 ~~~text
 web-1 -> enqueue monthly-report
@@ -1205,34 +1205,34 @@ web-2 -> enqueue monthly-report
 web-3 -> enqueue monthly-report
 ~~~
 
-**Không thể sửa bằng healthcheck** vì cả ba web replica đều healthy và thực hiện đúng code. Vấn đề là **phạm vi sở hữu scheduler**.
+**This cannot be fixed with a healthcheck** because all three web replicas are healthy and executing their code as written. The problem is **scheduler ownership scope**.
 
-**Giải pháp:**
+**Solution:**
 
-- Di chuyển scheduler ra service/job riêng.
-- Thiết kế leader/lock theo thời điểm và key công việc khi cần HA.
-- Trên queue, thêm unique/idempotency key `report:YYYY-MM`.
-- Đo số lịch đã phát và số job thực hiện; phát hiện duplicate qua metrics.
+- Move the scheduler into a dedicated service or job.
+- Design time-based leader election/locks and job keys when HA is needed.
+- On the queue, add a unique/idempotency key such as `report:YYYY-MM`.
+- Measure schedules fired vs. jobs executed; detect duplicates via metrics.
 
-Không dùng `sleep`/delay ngẫu nhiên để làm các replica “lệch lịch” như giải pháp chống trùng tin cậy.
+Do not use random `sleep`/delays to stagger replicas as a "deduplication" mechanism.
 
-## 38. Case study: wrapper chạy shell làm mất SIGTERM
+## 38. Case Study: Shell Wrapper Swallowing SIGTERM
 
-Một Dockerfile:
+A Dockerfile contains:
 
 ~~~dockerfile
 CMD node server.js
 ~~~
 
-Khi dừng bằng `docker stop`, Node.js không nhận đúng SIGTERM vì shell có thể trở thành tiến trình chính. Sau grace period Docker phải dừng cưỡng bức, khiến request đang xử lý bị cắt.
+When stopped via `docker stop`, Node.js does not receive `SIGTERM` reliably because the shell can act as the main process. After the grace period, Docker forcefully kills the container, cutting off active requests.
 
-**Cải thiện:**
+**Improvement:**
 
 ~~~dockerfile
 CMD ["node", "server.js"]
 ~~~
 
-Nếu cần wrapper:
+If a wrapper is required:
 
 ~~~sh
 #!/bin/sh
@@ -1240,13 +1240,13 @@ set -eu
 exec node /app/server.js
 ~~~
 
-Ứng dụng Node cũng cần listener cho SIGTERM và logic đóng HTTP server/connection pool phù hợp. **Exec form giúp signal delivery đúng hơn nhưng không tự tạo graceful shutdown logic.**
+The Node application also needs a `SIGTERM` listener and logic to close the HTTP server and connection pools properly. **Exec form improves signal delivery, but it does not write graceful shutdown logic for you.**
 
-Kiểm chứng bằng `docker top`, logs khi stop, exit status và request chậm thực tế, không chỉ nhìn Dockerfile.
+Verify with `docker top`, stop logs, exit status, and an actual slow request—do not just inspect the Dockerfile.
 
-## 39. Case study: migration trong startup của mọi web replica
+## 39. Case Study: Migration in Startup of Every Web Replica
 
-Một tổ chức thiết lập:
+An organization configures:
 
 ~~~text
 entrypoint.sh:
@@ -1254,188 +1254,188 @@ entrypoint.sh:
   start web server
 ~~~
 
-Khi deployment scale 6 web replicas, cả 6 có thể cùng thử migration. Một số migration bị lock hoặc tranh chấp, một số container bị restart, thời gian khởi động khó dự đoán.
+When deployment scales to 6 web replicas, all 6 can attempt migration simultaneously. Some hit locks or contention, some containers restart, and startup time becomes unpredictable.
 
-**Cần thay đổi:**
+**Required changes:**
 
-- Di chuyển migration thành job riêng trong pipeline.
-- Chọn cơ chế lock/schema version để ngăn chạy đồng thời.
-- Đợi exit 0 trước khi chuyển sang rollout web bằng điều phối phù hợp.
-- Tách DB credentials cho migration khỏi web thông thường.
-- Có kế hoạch rollback/forward-compatible schema khi triển khai nhiều version đồng thời.
+- Move migration into a separate pipeline job.
+- Choose locking and schema version tracking to prevent concurrent execution.
+- Wait for exit 0 before proceeding to web rollout with proper orchestration.
+- Separate migration DB credentials from ordinary web credentials.
+- Plan rollback/forward-compatible schemas when multiple versions coexist.
 
-`service_completed_successfully` có thể giúp điều phối trong Compose, nhưng **không giải quyết** race giữa hai pipeline hoặc hai project Compose khác nhau; ứng dụng migration vẫn cần kiểm soát concurrency ở cấp database/deploy.
+`service_completed_successfully` can coordinate startup within Compose, but it **does not prevent** races between two pipelines or two Compose projects; the migration tool still needs database/deployment concurrency controls.
 
-## 40. Xử lý sự cố theo triệu chứng
+## 40. Troubleshooting by Symptom
 
-| Triệu chứng | Nguyên nhân có thể | Bước kiểm tra/sửa |
+| Symptom | Possible Cause | Inspection / Fix |
 | --- | --- | --- |
-| Container `Exited (0)` ngay sau start, web không chạy | Script mở server bằng `&` rồi thoát hoặc dùng daemon mode. | Xem `Config.Cmd/Entrypoint`, logs; chạy foreground/`exec`. |
-| Container `Up` nhưng API process đã chết | PID1 đang là `tail`/supervisor không giám sát đúng. | `docker top`, healthcheck, thiết kế lại main process. |
-| `docker stop` mất đúng grace period rồi bị kill | Shell không truyền SIGTERM hoặc app không xử lý signal. | Dùng exec form/`exec`, signal handler, kiểm tra stop logs. |
-| Exit 137 | Có thể bị SIGKILL/OOM. | `docker inspect .State.OOMKilled`, events, memory, logs. |
-| Exit 143 | Có thể termination do SIGTERM. | Xác minh hành động stop/signal và application logs. |
-| Nhiều zombie process | Parent không `wait()` child, PID1 reaping không phù hợp. | Đo process tree, sửa child handling, cân nhắc `--init`. |
-| Worker không dừng sạch | Poll loop/blocking I/O không có timeout hoặc không xử lý SIGTERM. | Thêm deadline, stop flag, ACK/requeue và đủ grace. |
-| Migration chạy lặp mỗi lần web start | Đặt migration trong entrypoint web. | Tách one-shot job và kiểm soát idempotency. |
-| Scheduler phát job trùng khi scale web | Scheduler được nhúng trong mỗi web replica. | Tách scheduler, leader election/lock và idempotency. |
-| Web và worker cùng image nhưng gọi sai role | Compose `command` override không đúng hoặc image có ENTRYPOINT. | Inspect image/container CMD/ENTRYPOINT, chạy trực tiếp role CLI. |
-| Healthcheck web áp vào worker luôn unhealthy | Worker không chạy HTTP listener. | Probe theo vai trò, không sao chép healthcheck không phù hợp. |
-| Compose startup bị chặn bởi bootstrap | Job exit nonzero hoặc dependency chưa hoàn tất. | `docker compose logs bootstrap`, `ps -a`, exit code. |
-| `restart: always` làm migration chạy nhiều lần | Restart policy trái bản chất one-shot job. | Dùng `restart: "no"`, quản lý retry có kiểm soát ở deploy. |
-| Worker bị duplicate processing sau crash | Queue at-least-once và ACK/idempotency chưa đúng. | Dùng transaction/idempotency key, retry-safe handler. |
-| Scale web lỗi bind port | Nhiều replica cùng cố bind fixed host port. | Reverse proxy/ingress hoặc dynamic host ports. |
-| Worker chứa nhiều child process ngẫu nhiên không được thu hồi | Parent không quản lý child. | Reaping, init/supervisor, kiểm tra process tree. |
-| Không thấy logs | Ứng dụng ghi ra file nội bộ hoặc buffer stdout. | Log stdout/stderr, unbuffered mode, log driver. |
-| Container healthy nhưng người dùng không vào được | Health local không kiểm tra host publish/ingress. | Test từ đúng client, DNS/TLS/ports/network. |
-| Thay `stop_grace_period` nhưng vẫn thấy giá trị cũ | Container chưa được recreate. | `docker compose config`, `up -d`, inspect đúng container mới. |
-| Một role cần quyền DDL rộng ảnh hưởng web | Dùng chung credentials vì chung image. | Cấp secret/identity riêng theo service. |
+| Container `Exited (0)` right after start; web not running | Script launches server with `&` and exits, or uses daemon mode. | Check `Config.Cmd/Entrypoint`, logs; run foreground/`exec`. |
+| Container `Up` but API process is dead | PID 1 is `tail` or a supervisor not monitoring properly. | `docker top`, healthcheck, redesign main process. |
+| `docker stop` waits the full grace period then gets killed | Shell does not forward `SIGTERM` or app ignores the signal. | Use exec form/`exec`, signal handler, inspect stop logs. |
+| Exit 137 | Possible `SIGKILL` or OOM. | `docker inspect .State.OOMKilled`, events, memory, logs. |
+| Exit 143 | Possible termination via `SIGTERM`. | Verify stop action/signal and application logs. |
+| Many zombie processes | Parent does not `wait()` on children; inadequate PID 1 reaping. | Inspect process tree, fix child handling, consider `--init`. |
+| Worker does not stop cleanly | Poll loop/blocking I/O has no timeout or ignores `SIGTERM`. | Add deadline, stop flag, ACK/requeue, and enough grace time. |
+| Migration reruns on every web start | Migration placed in web entrypoint. | Split into one-shot job and enforce idempotency. |
+| Scheduler emits duplicate jobs when scaling web | Scheduler embedded in each web replica. | Separate scheduler, add leader election/lock and idempotency. |
+| Web and worker share image but launch wrong role | Wrong Compose `command` override or conflicting `ENTRYPOINT`. | Inspect image/container `CMD`/`ENTRYPOINT`, run role CLI directly. |
+| Web healthcheck applied to worker stays unhealthy | Worker has no HTTP listener. | Probe per role; do not copy inappropriate healthchecks. |
+| Compose startup blocked by bootstrap | Job exited nonzero or dependency incomplete. | `docker compose logs bootstrap`, `ps -a`, exit code. |
+| `restart: always` makes migration rerun repeatedly | Restart policy contradicts one-shot job nature. | Use `restart: "no"`, manage retries deliberately during deploy. |
+| Worker duplicates processing after crash | At-least-once queue without proper ACK/idempotency. | Use transactions/idempotency keys and retry-safe handlers. |
+| Scaling web fails port bind | Multiple replicas attempt to bind the same fixed host port. | Use reverse proxy/ingress or dynamic host ports. |
+| Worker accumulates unreaped child processes | Parent fails to manage children. | Reaping, init/supervisor, inspect process tree. |
+| No logs visible | App writes to an internal file or buffers stdout. | Log to stdout/stderr, enable unbuffered mode, check log driver. |
+| Container healthy but users cannot connect | Local healthcheck does not verify host publish or ingress. | Test from the actual client path, DNS/TLS/ports/network. |
+| Changed `stop_grace_period` still shows old value | Container was not recreated. | `docker compose config`, `up -d`, inspect the new container. |
+| Broad DDL role privilege affects web | Shared credentials solely because image is shared. | Provision per-service secrets and identities. |
 
-### Quy trình debug theo thứ tự
+### Ordered Debugging Procedure
 
-1. `docker context show` để tránh thao tác nhầm daemon.
-2. `docker compose ps -a`: dịch vụ nào running/exited; exit code là gì?
-3. `docker compose logs SERVICE`: chương trình có thật sự start đúng role không?
-4. Inspect `Config.Entrypoint`/`Config.Cmd` và `docker top`: process chính là ai?
-5. Kiểm tra `SIGTERM`, stop grace, init/supervisor và phản ứng shutdown.
-6. Kiểm tra health/status **theo từng vai trò**, không áp health HTTP cho job/scheduler.
-7. Xem restart policy, depends_on condition, resource limits và các trục vận hành độc lập.
-8. Khi sửa, recreate service phù hợp và kiểm chứng lại với request/job thật.
+1. Run `docker context show` to avoid acting on the wrong daemon.
+2. Run `docker compose ps -a`: which services are running/exited, and with what exit codes?
+3. Check `docker compose logs SERVICE`: did the program actually start the right role?
+4. Inspect `Config.Entrypoint`/`Config.Cmd` and `docker top`: what is the main process?
+5. Verify `SIGTERM`, stop grace, init/supervisor, and shutdown behavior.
+6. Check health/status **per role**; do not apply HTTP healthchecks to jobs/schedulers.
+7. Check restart policies, `depends_on` conditions, resource limits, and independent operational axes.
+8. After fixing, recreate the affected service and re-verify with real requests or jobs.
 
-## 41. Những anti-pattern cần tránh
+## 41. Anti-Patterns to Avoid
 
-- **Dùng `tail -f /dev/null` để che một process chính đã chết.**
-- **Chạy API, database và worker cùng container** chỉ vì tất cả dùng cùng ngôn ngữ.
-- **Chạy migration trong HEALTHCHECK** hoặc trong mỗi web replica startup.
-- **Để cron/scheduler chạy trên từng replica web** khi lịch chỉ cần phát một job.
-- **Áp `restart: always` cho tác vụ hoàn tất rồi exit 0** mà không xét lặp side effect.
-- **Coi `--init` là bộ quản lý/khởi động lại mọi child process**.
-- **Bật `--privileged` hoặc mount docker.sock để cứu process lỗi** thay vì xử lý lifecycle.
-- **Scale role theo host port cố định** mà không thiết kế load balancing.
-- **Giữ dữ liệu cần bền vững trong writable layer của container** và kỳ vọng sẽ còn sau recreate.
-- **Đồng nhất `running`/`healthy` với mọi dependency và nghiệp vụ đã chính xác**.
+- **Using `tail -f /dev/null` to mask a dead main process.**
+- **Bundling API, database, and worker into one container** just because they use the same language.
+- **Running migrations inside `HEALTHCHECK`** or on every web replica startup.
+- **Letting cron/scheduler run on every web replica** when a schedule should emit only one job.
+- **Setting `restart: always` on tasks that finish and exit 0** without considering repeated side effects.
+- **Treating `--init` as a full process supervisor/auto-restarter for all child processes.**
+- **Enabling `--privileged` or mounting `docker.sock` to rescue failing processes** instead of fixing lifecycle design.
+- **Scaling a role bound to a fixed host port** without load balancing.
+- **Storing persistent data in the container writable layer** and expecting it to survive recreation.
+- **Equating `running`/`healthy` with end-to-end dependency and business correctness.**
 
-### Khi nào không nên tách quá mức?
+### When Should You Avoid Over-Splitting?
 
-Tách process thành service riêng tạo chi phí network, deployment, versioning và observability. Một master/worker model của HTTP server hoặc helper có vòng đời phụ thuộc hoàn toàn có thể nằm trong một container nếu:
+Splitting processes into separate services adds networking, deployment, versioning, and observability overhead. An HTTP server's master/worker model or tightly coupled lifecycle helper can remain in one container if:
 
-1. Chúng có **cùng trách nhiệm và chu kỳ release**.
-2. Process chính quản lý child và tín hiệu đúng.
-3. Không cần scale/quyền/tài nguyên riêng.
-4. Khi child lỗi, cơ chế fail/restart rõ ràng và được test.
+1. They share the **same responsibility and release cycle**.
+2. The main process manages children and signals cleanly.
+3. They do not need independent scaling, permissions, or resources.
+4. When a child fails, the failure/restart behavior is clear and tested.
 
-Mục tiêu là **ranh giới vận hành đơn giản, dễ dự đoán**, không phải nhiều container nhất có thể.
+The goal is **simple, predictable operational boundaries**, not maximizing container count.
 
-## 42. Bài tập tự kiểm tra
+## 42. Self-Check Exercises
 
-**Câu 1.** Docker container có được phép có nhiều hơn một process không?
+**Q1.** Can a Docker container run more than one process?
 
-*Gợi ý:* Có. Một service như Nginx/Gunicorn có thể có master và workers. Nguyên tắc là một trách nhiệm vận hành chính.
+*Hint:* Yes. A service like Nginx or Gunicorn can have a master and workers. The principle is one primary operational responsibility.
 
-**Câu 2.** Script chạy `python server.py &` rồi kết thúc sẽ ảnh hưởng gì?
+**Q2.** What happens if a script runs `python server.py &` and then exits?
 
-*Gợi ý:* Process chính có thể thoát, làm container exited; không nên daemonize service chính trong Docker.
+*Hint:* The main process can exit, causing the container to become `exited`; do not daemonize the main service in Docker.
 
-**Câu 3.** Vì sao exec-form CMD thường giúp ứng dụng nhận SIGTERM tốt hơn shell-form?
+**Q3.** Why does exec-form `CMD` generally deliver `SIGTERM` better than shell-form?
 
-*Gợi ý:* Tránh lớp `/bin/sh -c` không tự chuyển tín hiệu tới child.
+*Hint:* It avoids an intermediate `/bin/sh -c` layer that may not forward signals to children.
 
-**Câu 4.** `--init`/`init: true` có tự restart worker bị crash không?
+**Q4.** Does `--init`/`init: true` automatically restart a crashed worker?
 
-*Gợi ý:* Không. Tiny init chủ yếu forward signal và reap child; restart là policy/controller hoặc supervisor riêng.
+*Hint:* No. Tiny init mainly forwards signals and reaps children; restarting belongs to a policy/controller or dedicated supervisor.
 
-**Câu 5.** Nếu PID 1 chạy `tail -f /dev/null` còn web process đã chết, Docker `ps` có thể báo gì?
+**Q5.** If PID 1 runs `tail -f /dev/null` while the web process has died, what might `docker ps` report?
 
-*Gợi ý:* Container vẫn `Up`, tín hiệu sai về health ứng dụng.
+*Hint:* The container stays `Up`, giving a false signal about application health.
 
-**Câu 6.** Điều gì khác nhau giữa web server và migration job thành công?
+**Q6.** What distinguishes a successful web server from a successful migration job?
 
-*Gợi ý:* Web phải chạy lâu; migration phải **kết thúc exit 0** khi hoàn tất.
+*Hint:* Web servers must run long-term; migrations must **exit with 0** upon completion.
 
-**Câu 7.** Muốn web chỉ start sau migration exit 0 trong Compose, điều kiện nào phù hợp?
+**Q7.** In Compose, which condition makes `web` start only after `migrate` exits 0?
 
-*Gợi ý:* `service_completed_successfully`, khi Compose hỗ trợ.
+*Hint:* `service_completed_successfully`, where supported by Compose.
 
-**Câu 8.** Có nên gắn `restart: always` cho one-shot migration job không?
+**Q8.** Should you set `restart: always` on a one-shot migration job?
 
-*Gợi ý:* Thường không; có thể chạy lại side effects không mong muốn.
+*Hint:* Usually no; it can re-execute unwanted side effects.
 
-**Câu 9.** Vì sao web và worker dù dùng chung image vẫn nên có hai service?
+**Q9.** Why should web and worker use two separate services even when sharing an image?
 
-*Gợi ý:* Vòng đời, scaling, restart, tài nguyên, quyền và failure domain khác nhau.
+*Hint:* Lifecycles, scaling, restarts, resources, permissions, and failure domains differ.
 
-**Câu 10.** Nếu web scale ba replica và mỗi replica có scheduler nội bộ, rủi ro gì?
+**Q10.** If web scales to three replicas and each embeds a scheduler, what is the risk?
 
-*Gợi ý:* Duplicate scheduled jobs; cần tách và có locking/idempotency.
+*Hint:* Duplicate scheduled jobs; separate the scheduler and add locking/idempotency.
 
-**Câu 11.** Worker bị SIGTERM khi đang xử lý một job. Chỉ exit 0 ngay có đủ an toàn không?
+**Q11.** A worker receives `SIGTERM` mid-job. Is exiting 0 immediately safe?
 
-*Gợi ý:* Không. Cần hoàn tất/rollback/requeue và ACK đúng thời điểm; job nên retry-safe.
+*Hint:* No. It must finish, roll back, or requeue and ACK at the right moment; jobs should be retry-safe.
 
-**Câu 12.** `docker stop --time 20` và `stop_signal: SIGTERM` điều khiển cùng một thứ?
+**Q12.** Do `docker stop --time 20` and `stop_signal: SIGTERM` control the same thing?
 
-*Gợi ý:* Không. Một cái là thời gian chờ, một cái là loại tín hiệu.
+*Hint:* No. One sets the wait duration, the other sets the signal type.
 
-**Câu 13.** Worker có `init: true` nhưng không phải PID 1. Có phải lỗi không?
+**Q13.** A worker uses `init: true` and is not PID 1. Is that an error?
 
-*Gợi ý:* Không. Init được chủ động đặt làm PID 1, worker là child được quản lý.
+*Hint:* No. Init is deliberately placed as PID 1, with the worker managed as its child.
 
-**Câu 14.** Container có healthcheck là `healthy` có chứng minh host networking và ingress hoạt động không?
+**Q14.** Does a `healthy` container status prove host networking and ingress work?
 
-*Gợi ý:* Không. Healthcheck local không thay thế end-to-end monitoring.
+*Hint:* No. A local healthcheck does not replace end-to-end monitoring.
 
-**Câu 15.** Vì sao scale web cùng host port `18091:8080` không đơn giản chạy được ba replica?
+**Q15.** Why can't scaling `web` to three replicas with fixed host port `18091:8080` work straightforwardly?
 
-*Gợi ý:* Các replica tranh chấp một host IP/port/protocol; cần cơ chế ingress phù hợp.
+*Hint:* Replicas contend for the same host IP/port/protocol; proper ingress or dynamic port mapping is needed.
 
-**Câu 16.** Mọi thành phần phụ có cần tách thành một container riêng không?
+**Q16.** Does every auxiliary component need its own container?
 
-*Gợi ý:* Không. Nếu cùng trách nhiệm/vòng đời và được process chính quản lý tốt, multi-process trong một container vẫn hợp lý.
+*Hint:* No. If it shares responsibility and lifecycle and is well-managed by the main process, multi-process in one container can be sound.
 
-## 43. Checklist khi container hóa ứng dụng
+## 43. Application Containerization Checklist
 
-- [ ] Đã mô tả rõ **vai trò chính** của mỗi container và trạng thái kết thúc bình thường.
-- [ ] Process chính là workload thực, không phải shell giữ chỗ, `tail` hay launcher thoát sớm.
-- [ ] `CMD`/`ENTRYPOINT` dùng exec form hoặc wrapper có `exec`/signal forwarding phù hợp.
-- [ ] Không chạy dịch vụ chính ở background rồi để launcher kết thúc.
-- [ ] SIGTERM được ứng dụng xử lý và stop grace có cơ sở dựa trên request/job deadline.
-- [ ] Nếu có child process, parent reaps đúng; cân nhắc init tối giản khi cần.
-- [ ] Hiểu `--init` không phải supervisor hay cơ chế auto-restart mọi child.
-- [ ] Web, worker, scheduler, migration được phân tách nếu vòng đời/scale/quyền khác nhau.
-- [ ] One-shot job báo **exit 0/khác 0** đúng và không bị restart vô hạn.
-- [ ] Scheduler có cơ chế tránh duplicate khi có HA/scale/restart.
-- [ ] Worker có retry/backoff/ACK/idempotency để xử lý crash và giao lại job.
-- [ ] Mỗi role có CPU/RAM/secret/network/storage/healthcheck phù hợp, không cấp quyền thừa.
-- [ ] Dữ liệu cần giữ qua recreate dùng volume, database hoặc object storage thích hợp.
-- [ ] Log đi stdout/stderr, không giấu lỗi process phụ trong một process giữ chỗ.
-- [ ] Hiểu sự khác nhau giữa `running`, `healthy`, `ready` và thành công nghiệp vụ.
-- [ ] Đã test `docker stop`, crash, startup race, container recreate và rollout role độc lập.
-- [ ] Nếu scale web, host port/service discovery/ingress hỗ trợ nhiều replicas.
-- [ ] Image và command được kiểm chứng bằng `inspect`, process tree và log/runtime test.
-- [ ] Docker context đã được kiểm tra trước mọi lệnh tạo/dừng/xóa.
-- [ ] Không sử dụng `--privileged`, docker.sock hoặc secret admin để lách vấn đề lifecycle.
+- [ ] Clearly defined the **primary role** of each container and its normal exit state.
+- [ ] The main process is the real workload, not a placeholder shell, `tail`, or early-exiting launcher.
+- [ ] `CMD`/`ENTRYPOINT` uses exec form or a wrapper with proper `exec`/signal forwarding.
+- [ ] The main service is not backgrounded while letting a launcher exit.
+- [ ] The application handles `SIGTERM`, and stop grace is grounded in request/job deadlines.
+- [ ] When spawning child processes, the parent reaps properly; minimal init is considered when needed.
+- [ ] Understood that `--init` is not a full supervisor or auto-restarter for every child.
+- [ ] Web, worker, scheduler, and migration are separated when lifecycles, scaling, or permissions differ.
+- [ ] One-shot jobs report **exit 0 / nonzero** reliably and do not restart endlessly.
+- [ ] Schedulers prevent duplicates across HA, scaling, and restarts.
+- [ ] Workers implement retry, backoff, ACK, and idempotency to survive crashes and redelivery.
+- [ ] Each role has tailored CPU, RAM, secrets, network, storage, and healthcheck without excessive privileges.
+- [ ] Data needing persistence across recreations uses appropriate volumes, databases, or object storage.
+- [ ] Logs stream to stdout/stderr rather than hiding auxiliary failures behind a placeholder process.
+- [ ] Understood the differences among `running`, `healthy`, `ready`, and business success.
+- [ ] Tested `docker stop`, crashes, startup races, container recreation, and independent role rollouts.
+- [ ] When scaling web, host ports, service discovery, and ingress support multiple replicas.
+- [ ] Images and commands are verified via `inspect`, process trees, and runtime log tests.
+- [ ] Docker context is verified before any create, stop, or remove commands.
+- [ ] Avoided `--privileged`, `docker.sock`, or admin secrets to work around lifecycle issues.
 
-## 44. Tổng kết
+## 44. Summary
 
-**Container hóa ứng dụng không chỉ là “đưa mã vào Dockerfile” mà còn là thiết kế vòng đời vận hành có thể quan sát và kiểm soát.** Docker theo dõi process chính được xác định bởi ENTRYPOINT/CMD, dùng exit status để xác định container đã kết thúc và gửi stop signal cho process chính khi cần dừng.
+**Containerizing an application is not just "putting code into a Dockerfile"—it is designing an observable, controllable operational lifecycle.** Docker tracks the main process defined by `ENTRYPOINT`/`CMD`, uses its exit status to judge container termination, and sends stop signals to that main process when stopping.
 
-Chọn đúng process foreground, dùng exec form hoặc wrapper truyền tín hiệu đúng, xử lý SIGTERM/graceful shutdown và thu hồi child processes sẽ giúp container hoạt động dễ dự đoán. **Một container có thể có nhiều process**, nhưng mỗi container nên có một **trách nhiệm vận hành chính**.
+Choosing the right foreground process, using exec form or a signal-forwarding wrapper, handling `SIGTERM`/graceful shutdown, and reaping child processes make containers predictable. **A container may run multiple processes**, yet each container should have a single **primary operational responsibility**.
 
-Web/API, worker, scheduler và migration thường cần **scale, quyền, tài nguyên, restart và stop semantics khác nhau**. Chúng có thể chia sẻ một image và codebase, nhưng nên được biểu diễn thành các service hoặc job riêng khi vòng đời khác nhau. Docker Compose giúp cấu hình các role, còn tính đúng đắn của dữ liệu, ACK/idempotency, HA và khả năng phục hồi sau dependency outage vẫn cần được thiết kế ở cấp ứng dụng/hạ tầng.
+Web/API, worker, scheduler, and migration workloads typically require **different scaling, permissions, resources, restart policies, and stop semantics**. They can share one image and codebase while being modeled as distinct services or jobs when their lifecycles differ. Docker Compose helps configure these roles, while data correctness, ACK/idempotency, HA, and resilience to dependency outages must still be engineered at the application and infrastructure layers.
 
-Quy trình đáng nhớ: **xác định vai trò → chọn main process → thiết kế startup/stop/exit → tách vòng đời độc lập → gán policies thích hợp → thử signal/crash/recreate → kiểm tra từ client và job thật**. Đây là nền tảng để vận hành Docker Engine, BuildKit và Compose một cách an toàn, rõ ràng và có thể mở rộng.
+A reliable workflow to remember: **define role → choose main process → design startup/stop/exit → separate independent lifecycles → assign matching policies → test signals/crashes/recreates → verify from real clients and jobs**. This forms the foundation for running Docker Engine, BuildKit, and Compose safely, clearly, and at scale.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-- [Docker Docs — Run multiple processes in a container](https://docs.docker.com/engine/containers/multi-service_container/): areas of concern, một service/container, wrapper và `--init`.
-- [Docker Docs — Dockerfile ENTRYPOINT và CMD](https://docs.docker.com/reference/dockerfile/): exec/shell form, signal handling, CMD/ENTRYPOINT override, `STOPSIGNAL`.
-- [Docker Docs — JSONArgsRecommended build check](https://docs.docker.com/reference/build-checks/json-args-recommended/): vì sao exec form giảm lỗi signal forwarding.
-- [Docker Docs — docker container stop](https://docs.docker.com/reference/cli/docker/container/stop/): tín hiệu dừng, grace period và buộc kết thúc.
-- [Docker Docs — docker container kill](https://docs.docker.com/reference/cli/docker/container/kill/): gửi SIGKILL hoặc tín hiệu tùy chọn.
-- [Docker Docs — Start containers automatically](https://docs.docker.com/engine/containers/start-containers-automatically/): restart policy và semantics vòng đời container.
+- [Docker Docs — Run multiple processes in a container](https://docs.docker.com/engine/containers/multi-service_container/): areas of concern, one service per container, wrappers, and `--init`.
+- [Docker Docs — Dockerfile ENTRYPOINT and CMD](https://docs.docker.com/reference/dockerfile/): exec/shell forms, signal handling, CMD/ENTRYPOINT overrides, `STOPSIGNAL`.
+- [Docker Docs — JSONArgsRecommended build check](https://docs.docker.com/reference/build-checks/json-args-recommended/): why exec form reduces signal forwarding issues.
+- [Docker Docs — docker container stop](https://docs.docker.com/reference/cli/docker/container/stop/): stop signals, grace periods, and forced termination.
+- [Docker Docs — docker container kill](https://docs.docker.com/reference/cli/docker/container/kill/): sending `SIGKILL` or custom signals.
+- [Docker Docs — Start containers automatically](https://docs.docker.com/engine/containers/start-containers-automatically/): restart policies and container lifecycle semantics.
 - [Docker Docs — Compose services reference](https://docs.docker.com/reference/compose-file/services/): `command`, `entrypoint`, `init`, `restart`, `stop_grace_period`, `profiles`.
-- [Docker Docs — Control startup order in Compose](https://docs.docker.com/compose/how-tos/startup-order/): `depends_on.service_completed_successfully` và `service_healthy`.
-- [Docker Docs — Networking in Compose](https://docs.docker.com/compose/how-tos/networking/): service DNS/network và phạm vi host port.
-- [Docker Docs — docker container inspect](https://docs.docker.com/reference/cli/docker/container/inspect/): exit code, state và cấu hình process.
-- [Docker Docs — docker container top](https://docs.docker.com/reference/cli/docker/container/top/): xem process đang chạy trong container.
-- [Docker Docs — Docker Compose profiles](https://docs.docker.com/compose/how-tos/profiles/): bật service tùy chọn theo profile.
+- [Docker Docs — Control startup order in Compose](https://docs.docker.com/compose/how-tos/startup-order/): `depends_on.service_completed_successfully` and `service_healthy`.
+- [Docker Docs — Networking in Compose](https://docs.docker.com/compose/how-tos/networking/): service DNS/networking and host port scope.
+- [Docker Docs — docker container inspect](https://docs.docker.com/reference/cli/docker/container/inspect/): exit codes, state, and process configuration.
+- [Docker Docs — docker container top](https://docs.docker.com/reference/cli/docker/container/top/): viewing running processes inside a container.
+- [Docker Docs — Docker Compose profiles](https://docs.docker.com/compose/how-tos/profiles/): enabling optional services via profiles.

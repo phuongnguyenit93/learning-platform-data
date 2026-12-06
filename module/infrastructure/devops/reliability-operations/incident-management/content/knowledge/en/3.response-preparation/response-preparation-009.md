@@ -1,609 +1,609 @@
-# Chuẩn bị runbook, mẫu thông báo và danh sách kiểm tra
+# Preparing Runbooks, Communication Templates, and Checklists
 
-> **Chương:** Chuẩn bị ứng phó  
-> **Học phần:** DEVOPS_INCIDENT_MANAGEMENT — Quản lý sự cố dịch vụ
+> **Chapter:** Response Preparation  
+> **Module:** DEVOPS_INCIDENT_MANAGEMENT — Service Incident Management
 
-Lúc 09:05, tỷ lệ thanh toán thành công giảm mạnh. Người trực tìm được một trang tài liệu chỉ ghi “kiểm tra lỗi và rollback nếu cần”, nhưng không cho biết dashboard nào đáng tin, ai có quyền đổi tuyến thanh toán, liệu rollback có tương thích dữ liệu hiện tại hay phải kiểm tra các giao dịch đã thu tiền nhưng chưa có đơn. Cùng lúc, bộ phận chăm sóc khách hàng hỏi khi nào dịch vụ phục hồi; mỗi nhóm đưa ra một thông điệp khác nhau. Incident Commander (IC) phải vừa điều phối kỹ thuật vừa tự nhớ từng bước xác nhận khôi phục.
+At 09:05, successful payment rates plummet. The on-call responder finds a doc page saying only "check errors and roll back if needed", without telling them which dashboard is trustworthy, who has rights to change payment routing, whether rollback is compatible with current data, or whether to check transactions that captured money without creating an order. Meanwhile, customer support asks when service will return; each team sends out a different message. The Incident Commander (IC) must coordinate engineering while manually recalling every recovery verification step.
 
-Ba loại tài sản được chuẩn bị trước giúp giảm những khoảng trống đó:
+Three pre-built asset types close those gaps:
 
-1. **Runbook** biến dấu hiệu quan sát được thành các bước chẩn đoán, giảm thiểu và xác minh **có điều kiện an toàn**.
-2. **Mẫu thông báo** giúp đội chia sẻ đúng mức độ chắc chắn và cập nhật nhất quán cho nội bộ, khách hàng, đối tác.
-3. **Danh sách kiểm tra (checklist)** giúp không bỏ sót các trách nhiệm, điểm quyết định và bằng chứng quan trọng trong từng giai đoạn incident.
+1. **Runbooks** turn observable symptoms into diagnostic, mitigation, and verification steps **with safety preconditions**.
+2. **Communication templates** help teams share accurate certainty levels and consistent updates internally, with customers, and with partners.
+3. **Checklists** prevent dropping critical responsibilities, decision points, and evidence across each incident phase.
 
-Ba loại này có mục đích khác nhau, nhưng cần dùng chung **service_id, incident_id, chính sách severity, nguồn dữ liệu và liên kết hiện hành**. Chuẩn bị tốt giúp đội chuyển nhanh từ **phát hiện → phân cấp → Incident Command → điều tra → giảm thiểu → khôi phục có chứng cứ → truyền thông → postmortem không đổ lỗi**.
+These three serve distinct purposes, yet must share **service_id, incident_id, severity policy, data sources, and live links**. Good preparation lets teams move rapidly from **detection → triage → Incident Command → investigation → mitigation → evidenced recovery → communication → blameless postmortem**.
 
-**Kết quả học tập:** Sau bài này, người học có thể:
+**Learning outcomes:** After this lesson, learners will be able to:
 
-- Phân biệt runbook, playbook, procedure, mẫu thông báo và checklist; xác định khi nào nên dùng mỗi loại.
-- Viết runbook theo **triệu chứng/hành trình**, với tiền điều kiện, phạm vi, quyền thao tác, tiêu chí dừng, giảm thiểu, rollback, kiểm chứng và chuyển cấp.
-- Tạo mẫu thông báo nội bộ/bên ngoài phù hợp với trạng thái incident, tránh suy đoán nguyên nhân hoặc hứa ETA chưa có cơ sở.
-- Thiết kế checklist theo vai trò và giai đoạn để IC, Technical Lead, Scribe và Communications sử dụng khi áp lực cao.
-- Kết nối các tài sản với alert, bản đồ phụ thuộc, dashboard, lịch trực và incident record.
-- Kiểm thử tài liệu bằng tabletop/game day, theo dõi độ mới và sửa dựa trên bằng chứng thực tế.
+- Distinguish runbooks, playbooks, procedures, communication templates, and checklists; identify when to use each.
+- Write **symptom/journey-oriented** runbooks with preconditions, scope, permissions, stop criteria, mitigation, rollback, verification, and escalation.
+- Build internal/external communication templates aligned to incident state, avoiding root-cause speculation or baseless ETAs.
+- Design role- and phase-based checklists for ICs, Technical Leads, Scribes, and Communications under high pressure.
+- Connect assets to alerts, dependency maps, dashboards, on-call schedules, and incident records.
+- Drill documentation via tabletops/game days, track freshness, and revise based on real evidence.
 
-## 1. Phân biệt các tài sản hướng dẫn ứng phó
+## 1. Distinguishing Response Guidance Assets
 
-| Tài sản | Câu hỏi chính | Dạng sử dụng | Ví dụ |
+| Asset | Core question | Format | Example |
 | --- | --- | --- | --- |
-| **Runbook** | Với dấu hiệu này, kiểm tra và thao tác an toàn theo thứ tự nào? | Hướng dẫn vận hành có điều kiện và điểm xác minh | Chẩn đoán checkout timeout, rollback cấu hình đã được duyệt |
-| **Playbook** | Với loại tình huống này, cần phối hợp các vai trò/quy trình nào? | Chiến lược ứng phó nhiều nhánh, liên đội | Major incident do mất vùng, liên hệ IC/DB/network/vendor |
-| **SOP / procedure** | Một thao tác lặp lại được thực hiện và kiểm soát ra sao? | Quy trình chuẩn, có thể được runbook tham chiếu | Thủ tục tạo quyền JIT, phê duyệt failover |
-| **Mẫu thông báo** | Nói điều gì với ai và khi nào, bằng mức chắc chắn nào? | Văn bản có trường thay thế, cần kiểm chứng trước khi gửi | Initial acknowledgement, update, recovery notice |
-| **Checklist** | Điều quan trọng nào bắt buộc đã được xem xét/xác nhận? | Danh sách thao tác hoặc quyết định ngắn có đánh dấu | Checklist tuyên bố incident, xác nhận khôi phục |
-| **Postmortem template** | Sau sự cố cần lưu dữ kiện và học hỏi như thế nào? | Cấu trúc phân tích nguyên nhân hệ thống và cải tiến | Timeline, contributing factors, action item |
+| **Runbook** | For this symptom, in what order do we check and act safely? | Operational guide with conditions and verification points | Diagnose checkout timeout, roll back approved config |
+| **Playbook** | For this scenario class, which roles/processes coordinate? | Multi-branch, cross-team response strategy | Regional major incident coordinating IC/DB/network/vendor |
+| **SOP / procedure** | How is a repeatable operation executed and controlled? | Standard procedure, referenceable by runbooks | JIT access request, failover approval procedure |
+| **Communication template** | What to say to whom, when, and with what certainty? | Text with placeholders, verified before sending | Initial acknowledgement, update, recovery notice |
+| **Checklist** | What critical items must be confirmed? | Short checkable list of actions or decisions | Incident declaration checklist, recovery verification |
+| **Postmortem template** | Post-incident, how do we capture facts and learn? | Structure for systemic cause analysis and improvements | Timeline, contributing factors, action items |
 
-**Không nên dùng một runbook dài thay cho mọi tài sản.** Runbook giúp Technical Lead thao tác, checklist giúp IC xác nhận điểm quyết định, mẫu thông báo giúp Communications duy trì thông tin nhất quán. Một playbook có thể liên kết nhiều runbook nhưng không được lặp lại toàn bộ lệnh/chi tiết dễ lỗi thời.
+**Never use one long runbook as a substitute for every asset.** Runbooks guide Technical Leads on execution, checklists help ICs confirm decision points, and communication templates keep Comms consistent. A playbook can link multiple runbooks without duplicating volatile commands or details.
 
-### 1.1. Bốn tiêu chí của tài liệu dùng được trong incident
+### 1.1. Four Criteria for Usable Incident Documentation
 
-1. **Tìm được:** Người trực có đường đi rõ từ alert, service catalog hoặc incident record.
-2. **Hiểu được:** Không đòi hỏi trí nhớ của tác giả; ký hiệu, điều kiện và chủ sở hữu minh bạch.
-3. **Làm được:** Quyền, công cụ, đường dự phòng và thao tác đã được kiểm thử với vai trò trực thực tế.
-4. **Kiểm chứng được:** Có bằng chứng cho tác động trước/sau, trạng thái dữ liệu và việc còn tồn.
+1. **Findable:** Responders have a clear path from alerts, the service catalog, or incident records.
+2. **Understandable:** Requires no author memory; symbols, conditions, and owners are explicit.
+3. **Actionable:** Permissions, tools, backup paths, and steps are tested with real on-call roles.
+4. **Verifiable:** Captures before/after impact evidence, data state, and remaining work.
 
-Một runbook “cập nhật năm nay” nhưng chỉ người viết mới hiểu là **chưa sẵn sàng**. Một checklist dài đến mức không ai dùng trong SEV-1 cũng có thể vô dụng. Tài liệu cần vừa **đủ sâu cho người thực thi** vừa **đủ ngắn ở tuyến quyết định**.
+A runbook "updated this year" that only its author understands is **not ready**. A checklist so long nobody touches it during a SEV-1 is useless. Docs must be **deep enough for executors** yet **concise at decision points**.
 
-## 2. Chọn runbook dựa trên dấu hiệu chứ không đoán root cause
+## 2. Picking Runbooks by Symptom, Not Guessing Root Cause
 
-Trong phút đầu, người trực thường chỉ biết **triệu chứng và ảnh hưởng**. Vì vậy nên đặt đường tìm kiếm runbook theo **hành trình/dịch vụ/symptom**, không chỉ theo nguyên nhân đã kết luận.
+In the first minutes, responders usually know only **symptoms and impact**. Index runbooks by **journey/service/symptom**, not only by assumed root cause.
 
-| Dấu hiệu người trực quan sát | Runbook nên tìm | Những giả thuyết chưa được khẳng định |
+| Symptom observed by on-call | Runbook to open | Unconfirmed hypotheses |
 | --- | --- | --- |
-| Tỷ lệ checkout hợp lệ thành công giảm | Checkout — tỷ lệ hoàn tất thấp | Gateway, inventory, payment, database, feature flag |
-| Login không tạo được phiên mới | Identity — lỗi đăng nhập đầu-cuối | SSO, token issue, DNS, policy, network |
-| Thanh toán đã chấp thuận nhưng đơn chưa ghi | Payment/order consistency — trạng thái giao dịch không rõ | Timeout, mất phản hồi, lỗi commit, webhook trễ |
-| Queue age tăng vượt hạn giao việc | Messaging — tác vụ không hoàn tất đúng hạn | Consumer dừng, broker lỗi, upstream không phát event |
-| Nhiều dịch vụ timeout cùng vùng | Shared dependency — lỗi kết nối hoặc nền tảng vùng | DNS, certificate, network, IAM, control plane |
-| Không mở được công cụ vận hành | Response-tool fallback — mất SSO/PAM/chat/observability | Phụ thuộc chung với hệ thống chính, lỗi phân quyền |
+| Valid checkout completion drops | Checkout — low completion rate | Gateway, inventory, payment, database, feature flag |
+| Login fails to create new sessions | Identity — end-to-end login failure | SSO, token issue, DNS, policy, network |
+| Payment approved yet order unrecorded | Payment/order consistency — unknown txn state | Timeout, lost response, commit error, delayed webhook |
+| Queue age exceeds dispatch SLA | Messaging — tasks missing deadlines | Stalled consumer, broker fault, missing upstream events |
+| Multiple services time out in one region | Shared dependency — regional connectivity/platform | DNS, certificate, network, IAM, control plane |
+| Operational tools will not open | Response-tool fallback — SSO/PAM/chat/observability loss | Common-mode dependency with product, permission failure |
 
-**Quy tắc:** Một alert có thể dẫn tới nhiều runbook. Trang đầu phải chỉ ra **cách lựa chọn dựa trên dữ kiện**, phạm vi áp dụng và các điều kiện phải chuyển sang nhánh khác.
+**Rule:** One alert may point to several runbooks. The landing page must show **how to choose based on facts**, applicable scope, and conditions to pivot to another branch.
 
-### 2.1. Runbook theo hành trình và theo thành phần
+### 2.1. Journey Runbooks vs. Component Runbooks
 
-- **Runbook hành trình:** Bắt đầu từ kết quả người dùng như tạo đơn, đăng nhập, nhận vé; liên kết các phụ thuộc cần kiểm tra. Hữu ích khi chưa biết dịch vụ nào là nguyên nhân.
-- **Runbook dịch vụ:** Kiểm tra metric, trạng thái và biến thể deploy của một service. Hữu ích cho owner đã được paging.
-- **Runbook nền tảng:** Chuyên về DNS, IAM, database, network, Kubernetes hoặc queue; chỉ nhóm có quyền tương ứng thực hiện.
-- **Runbook phục hồi an toàn dữ liệu:** Đối soát, xử lý bản ghi pending, phân biệt trạng thái chưa rõ; có kiểm soát rủi ro cao hơn thao tác ứng dụng thông thường.
+- **Journey runbook:** Starts from user outcomes like placing an order, logging in, receiving a ticket; links dependencies to check. Useful when the culprit service is unknown.
+- **Service runbook:** Inspects metrics, status, and deploy variants of one service. Useful for the paged service owner.
+- **Platform runbook:** Dedicated to DNS, IAM, database, network, Kubernetes, or queues; executed only by teams with matching rights.
+- **Data-safe recovery runbook:** Reconciliation, handling pending records, separating unclear states; carries tighter risk controls than routine app steps.
 
-Kết nối các runbook bằng **liên kết và mã dịch vụ ổn định**. Tránh sao chép nguyên một SOP failover vào nhiều nơi vì khi cập nhật dễ lệch phiên bản.
+Connect runbooks using **links and stable service IDs**. Avoid copying an entire failover SOP into multiple places where versions diverge.
 
-## 3. Kiến trúc của một runbook sẵn sàng ứng phó
+## 3. Architecture of a Response-Ready Runbook
 
-Runbook nên trả lời cả **điều cần làm** và **điều tuyệt đối không làm khi chưa có chứng cứ hoặc quyền**.
+A runbook should state both **what to do** and **what never to do without evidence or authority**.
 
-### 3.1. Metadata ở đầu tài liệu
+### 3.1. Document Header Metadata
 
-| Trường | Cần ghi |
+| Field | What to record |
 | --- | --- |
-| **ID / tiêu đề** | Tên theo symptom, service_id và phiên bản nếu có |
-| **Mục tiêu** | Hành trình hoặc trạng thái cần phục hồi; khác mục tiêu tìm root cause |
-| **Phạm vi** | Môi trường production/staging, region, phiên bản, loại khách hàng hoặc feature flag |
-| **Trigger** | Alert, SLI, phản ánh hoặc tình huống dẫn tới tài liệu |
-| **Owner / reviewer** | Đội chịu trách nhiệm và đội phụ thuộc cần duyệt |
-| **Quyền yêu cầu** | Đọc telemetry, JIT, thẩm quyền thay đổi production, kiểm soát dữ liệu |
-| **Prerequisites** | Dashboard, runbook liên quan, thông tin cấu hình, trạng thái backup/replication |
-| **Risks / stop conditions** | Dữ liệu, thanh toán, quyền riêng tư, thay đổi lan rộng, thiếu khả năng quan sát |
-| **Escalation** | Tuyến on-call, IC, security/data owner/vendor khi phù hợp |
-| **Recovery evidence** | SLI kết quả người dùng, kiểm tra dữ liệu, backlog và phân đoạn |
-| **Review information** | Last verified, tested version, bằng chứng diễn tập, các ngoại lệ đang mở |
+| **ID / title** | Name by symptom, service_id, and version if applicable |
+| **Goal** | Journey or state to restore; distinct from finding root cause |
+| **Scope** | Production/staging, region, version, customer tier, or feature flag |
+| **Trigger** | Alerts, SLIs, reports, or conditions leading to this doc |
+| **Owner / reviewer** | Accountable team and dependency teams required to review |
+| **Required permissions** | Telemetry read, JIT, production change authority, data controls |
+| **Prerequisites** | Dashboards, related runbooks, config details, backup/replication status |
+| **Risks / stop conditions** | Data, payments, privacy, blast-radius expansion, lost observability |
+| **Escalation** | On-call routes, IC, security/data owner/vendor where appropriate |
+| **Recovery evidence** | User-outcome SLIs, data checks, backlogs, and segments |
+| **Review information** | Last verified, tested version, drill evidence, open exceptions |
 
-Một runbook không cần nhúng số điện thoại cá nhân hay token. Dùng **link đến nguồn on-call hiện hành và hệ thống quản lý quyền**. Đối với thao tác nguy cơ cao, link tới SOP có thẩm quyền; không tạo lối tắt bỏ kiểm soát.
+A runbook does not need personal phone numbers or tokens. Use **links to live on-call sources and access-management tools**. For high-risk actions, link to an authoritative SOP; never create shortcuts bypassing controls.
 
-### 3.2. Sáu khối nội dung phải có
+### 3.2. Six Essential Content Blocks
 
-1. **Triage:** Xác nhận signal đáng tin, ảnh hưởng người dùng, thời điểm bắt đầu, môi trường/vùng.
-2. **Diagnose:** Kiểm tra các giả thuyết theo dấu hiệu có thể xác nhận/bác bỏ, không chỉ liệt kê hàng chục lệnh.
-3. **Decide:** Điều kiện để chọn phương án; ai có quyền quyết định; rủi ro và điều kiện dừng.
-4. **Mitigate:** Các bước cụ thể, thứ tự, phạm vi, cách ghi lại và điều kiện tránh thao tác trùng.
-5. **Verify and rollback:** Tín hiệu sau thay đổi, kết quả end-to-end và cách hoàn tác **khi an toàn**.
-6. **Escalate and hand off:** Khi nào gọi đội khác/IC, dữ liệu cần chuyển giao, phần còn tồn và cách lưu timeline.
+1. **Triage:** Verify signal reliability, user impact, start time, environment/region.
+2. **Diagnose:** Test hypotheses using signals that confirm/refute, not a dump of dozens of commands.
+3. **Decide:** Conditions to pick an option; who holds authority; risks and stop criteria.
+4. **Mitigate:** Concrete steps, order, scope, logging, and rules to prevent duplicate edits.
+5. **Verify and rollback:** Post-change signals, end-to-end results, and how to revert **when safe**.
+6. **Escalate and hand off:** When to page other teams/IC, context to hand over, remaining items, and timeline logging.
 
-Thiếu khối **Verify** dễ gây tuyên bố khôi phục nhầm khi chỉ một dashboard xanh. Thiếu **Decide/Stop** dễ gây thao tác nguy hiểm vì runbook bị hiểu là lệnh phải thực hiện vô điều kiện.
+Missing **Verify** causes false recovery claims when one dashboard turns green. Missing **Decide/Stop** invites dangerous moves by making runbooks look like unconditional commands.
 
-## 4. Viết bước hành động theo cấu trúc kiểm soát
+## 4. Writing Action Steps with Control Structures
 
-Mỗi thao tác quan trọng nên có mô tả ngắn dạng sau:
+Each major operation should follow a brief structure like this:
 
-| Thuộc tính | Câu hỏi mẫu |
+| Attribute | Sample prompt |
 | --- | --- |
-| **Why** | Thao tác này nhằm giảm tác động nào? |
-| **When** | Tín hiệu nào cho phép thực hiện; điều gì khiến chưa được thực hiện? |
-| **Who** | Vai trò nào có quyền thực hiện, ai phê duyệt, ai quan sát? |
-| **Where** | Service, namespace, account, cluster, environment, region và nhóm traffic nào? |
-| **What** | Cần làm thay đổi gì, bằng công cụ/runbook tham chiếu nào? |
-| **Before** | Snapshot/baseline, idempotency, backup, trạng thái dữ liệu và tác động của bước trước? |
-| **Expected** | Trong khoảng quan sát phù hợp, metric/hành trình nào phải cải thiện? |
-| **Abort/Rollback** | Dấu hiệu nào phải dừng, có thể hoàn tác bằng cách nào và khi nào không thể? |
-| **Record** | Ghi change ID, người thực hiện, người phê duyệt, thời điểm và kết quả ở đâu? |
+| **Why** | Which impact does this action reduce? |
+| **When** | Which signals permit running it; what blocks running it yet? |
+| **Who** | Which role executes, who approves, who observes? |
+| **Where** | Which service, namespace, account, cluster, environment, region, and traffic cohort? |
+| **What** | What change is made, using which referenced tool/runbook? |
+| **Before** | Snapshot/baseline, idempotency, backups, data state, and prior step effects? |
+| **Expected** | Within an appropriate window, which metric/journey must improve? |
+| **Abort / Rollback** | Which signs force halting, how to revert, and when reversal is impossible? |
+| **Record** | Where to log change ID, executor, approver, timestamp, and outcome? |
 
-**Ví dụ không đạt:** “Nếu Payment API timeout, thử chuyển provider.”  
-**Ví dụ tốt hơn:** “Chỉ xem xét chuyển một phần traffic trả trước sang provider B nếu tích hợp B đã được phê duyệt/kiểm thử, trạng thái giao dịch pending được đối soát, quyền thay đổi được cấp và có metric theo provider để kiểm chứng. Nếu không đáp ứng, dừng và gọi Payments + owner dữ liệu; không retry thanh toán trạng thái chưa rõ.”
+**Weak example:** "If Payment API times out, try switching providers."  
+**Better example:** "Consider shifting a subset of prepaid traffic to provider B only if B's integration is approved/tested, pending transaction states are reconciled, change authority is granted, and per-provider metrics exist to verify. Otherwise, stop and page Payments + data owner; never retry unclear payments."
 
-### 4.1. Thao tác có tính phá hủy và không thể hoàn tác
+### 4.1. Destructive and Irreversible Operations
 
-Đối với chuyển primary database, replay queue, xóa dữ liệu, sửa quyền truy cập hoặc thao tác khóa chứng thực, câu “rollback nếu lỗi” có thể **không khả thi**. Runbook phải chỉ rõ:
+For primary DB switches, queue replays, data deletions, permission edits, or credential actions, "roll back if it fails" may be **impossible**. Runbooks must clarify:
 
-- Có thể đảo ngược tác động nào, tác động nào không?
-- Backup, snapshot hoặc trạng thái replication có được **xác minh** chưa?
-- Có thể thực hiện trên một nhóm nhỏ/canary trước không?
-- Quyền data owner/security/technical approver nào bắt buộc?
-- Nếu dừng giữa chừng, trạng thái hệ thống và dữ liệu có thể ở đâu?
+- Which effects are reversible vs. irreversible?
+- Have backups, snapshots, or replication states been **verified**?
+- Can it run on a small cohort/canary first?
+- Which data owner / security / technical approver rights are mandatory?
+- If aborted mid-way, where might system and data states land?
 
-Không hứa rằng mọi thao tác đều có rollback. Khi không chứng minh được phương án hoàn tác an toàn, nên ưu tiên biện pháp **giảm ảnh hưởng có giới hạn** hoặc chuyển cấp để quyết định với đúng thẩm quyền.
+Never promise every action has a rollback. When safe reversal is unproven, prefer **bounded impact reduction** or escalate for authorized decisions.
 
-### 4.2. Cảnh báo về tự động hóa và lệnh
+### 4.2. Warnings About Automation and Commands
 
-Lệnh mẫu có thể hữu ích, nhưng trong tài liệu đào tạo nên ưu tiên **cấu trúc thao tác và precondition** hơn một câu lệnh production cụ thể thiếu ngữ cảnh. Khi triển khai lệnh thật:
+Sample commands can help, yet training docs should favor **action structure and preconditions** over raw production commands stripped of context. When deploying real commands:
 
-1. Ghi rõ môi trường, biến đầu vào, tài nguyên đích và phiên bản công cụ.
-2. Phân biệt thao tác **read-only/dry-run** với thao tác thay đổi.
-3. Không dùng wildcard rộng hoặc target mặc định dễ chọn nhầm production.
-4. Gắn bước phê duyệt, kiểm tra trạng thái trước/sau và giới hạn retry.
-5. Không để lệnh chứa mật khẩu, token, thông tin thanh toán hay dữ liệu cá nhân.
-6. Kiểm tra script trên môi trường an toàn và kiểm chứng hoạt động ở phiên bản hiện hành.
+1. Specify environment, input variables, target resources, and tool versions.
+2. Separate **read-only/dry-run** commands from mutating commands.
+3. Avoid broad wildcards or defaults that could accidentally hit production.
+4. Embed approvals, pre/post state checks, and retry caps.
+5. Never embed passwords, tokens, payment info, or personal data in commands.
+6. Test scripts in safe environments and verify against current versions.
 
-Một runbook có thể tham chiếu **script được quản lý phiên bản và có kiểm soát quyền**, thay vì chép lệnh nguy hiểm vào wiki.
+A runbook should reference **versioned, access-controlled scripts** rather than pasting hazardous commands into a wiki.
 
-## 5. Mẫu runbook Markdown dùng để biên soạn
+## 5. Markdown Runbook Template for Authoring
 
-Mẫu dưới đây chỉ là **khung soạn**, không tự động là một phương án production đã được phê duyệt.
+The template below is an **authoring skeleton**, not an automatically approved production plan.
 
 ~~~markdown
-# Runbook: <service_id> — <triệu chứng/hành trình>
+# Runbook: <service_id> — <symptom/journey>
 
 Runbook ID: RB-<service>-<symptom>
 Owner team: <owner>
-Reviewer: <đội liên quan>
+Reviewer: <related teams>
 Scope: <production/staging, region, version, cohort>
 Last verified: <timestamp + timezone>
-Test evidence: <link tabletop/game day>
+Test evidence: <tabletop/game day link>
 Status: <verified / partial / stale>
 
-## 1. Khi nào mở tài liệu này?
-- Trigger: <SLI/alert/triệu chứng>
-- Không áp dụng khi: <điều kiện loại trừ>
-- Dấu hiệu rủi ro phải tuyên bố incident ngay: <data/security/impact>
+## 1. When to open this doc?
+- Trigger: <SLI/alert/symptom>
+- Does NOT apply when: <exclusions>
+- Risk signs requiring immediate declaration: <data/security/impact>
 
-## 2. Triage trong những phút đầu
-- [ ] Xác minh service/environment và thời điểm đầu tiên
-- [ ] Xác minh tác động end-to-end theo nhóm người dùng
-- [ ] Kiểm tra mức độ mới và vùng bao phủ của telemetry
-- [ ] Quyết định tuyên bố/escalate theo incident policy
-- [ ] Mở incident record nếu cần, gắn IC và owner
+## 2. First-minutes triage
+- [ ] Verify service/environment and first-impact timestamp
+- [ ] Verify end-to-end impact by user cohort
+- [ ] Check telemetry freshness and coverage
+- [ ] Decide declaration/escalation per incident policy
+- [ ] Open incident record if needed; attach IC and owners
 
-## 3. Giả thuyết và phép kiểm chứng
-| Giả thuyết | Bằng chứng cần tìm | Điều bác bỏ | Owner |
+## 3. Hypotheses and verification checks
+| Hypothesis | Evidence to check | Refutation condition | Owner |
 | --- | --- | --- | --- |
-| <H1> | <metric/query> | <điều kiện> | <team> |
+| <H1> | <metric/query> | <condition> | <team> |
 
-## 4. Lựa chọn giảm thiểu
-- Mục tiêu: <kết quả người dùng cần khôi phục>
-- Tiền điều kiện: <trạng thái hệ thống, dữ liệu, công suất>
-- Quyền và phê duyệt: <vai trò, link SOP>
-- Stop conditions: <tín hiệu bắt buộc dừng>
-- Phương án: <thao tác được kiểm soát / script version>
-- Dấu hiệu thành công: <SLI và thời gian quan sát>
-- Cách hoàn tác hoặc chuyển cấp: <điều kiện an toàn>
+## 4. Mitigation options
+- Goal: <user outcome to restore>
+- Preconditions: <system state, data, capacity>
+- Rights and approval: <roles, SOP link>
+- Stop conditions: <mandatory abort signals>
+- Action: <controlled operation / script version>
+- Success signal: <SLIs and observation window>
+- Reversal or escalation: <safety conditions>
 
-## 5. Xác minh và xử lý tồn đọng
-- [ ] Hành trình đầu-cuối hoạt động trên phân đoạn bị ảnh hưởng
-- [ ] Không có dữ liệu/giao dịch trùng hoặc trạng thái chưa rõ bỏ sót
-- [ ] Queue, retry, DLQ và webhook đã có owner nếu chưa hoàn tất
-- [ ] Khách hàng và bên liên quan được cập nhật theo chính sách
+## 5. Verification and backlog handling
+- [ ] End-to-end journey works on affected segments
+- [ ] No duplicate data/transactions or untracked unclear states
+- [ ] Queues, retries, DLQs, and webhooks have owners if unfinished
+- [ ] Customers and stakeholders updated per policy
 
-## 6. Timeline, bàn giao và cải tiến
+## 6. Timeline, handoff, and improvements
 - Incident ID / change ID: <link>
-- Ai thực hiện, ai duyệt, timestamp và kết quả: <ghi vào incident record>
-- Những điều chưa biết: <giả thuyết còn mở>
-- Handoff: <người nhận, xác nhận, việc tồn>
-- Action item/runbook gap: <owner, hạn, phép kiểm tra lại>
+- Executor, approver, timestamp, and outcome: <log in incident record>
+- Unknowns: <open hypotheses>
+- Handoff: <receiver, confirmation, open items>
+- Action items / runbook gaps: <owner, due date, re-test>
 ~~~
 
-Không nên để các placeholder **chưa được thay** khi xuất bản một runbook được đánh dấu verified. Chủ sở hữu phải điền và kiểm thử các trường liên quan với hệ thống thực tế.
+Never leave **unfilled placeholders** when publishing a runbook marked verified. Owners must populate and test fields against live systems.
 
-## 6. Ví dụ runbook: tỷ lệ thanh toán trả trước suy giảm
+## 6. Example Runbook: Prepaid Payment Completion Drop
 
-### 6.1. Phạm vi và điều kiện áp dụng
+### 6.1. Scope and Applicability
 
-**Hệ thống giả định:** Checkout API gọi Payment Adapter, Order Database và một nhà cung cấp thanh toán. Có hai hành trình: **trả trước** và **thanh toán khi nhận hàng**. Email xác nhận là xử lý nền. Incident xảy ra khi tỷ lệ hoàn tất đơn trả trước giảm, hoặc khách báo đã thanh toán nhưng không có mã đơn.
+**Hypothetical system:** Checkout API calls Payment Adapter, Order Database, and a payment provider. Two journeys exist: **prepaid** and **pay-on-delivery**. Confirmation email runs in the background. An incident triggers when prepaid order completion drops, or customers report paying without getting an order ID.
 
-| Trường | Giá trị minh họa |
+| Field | Illustrative value |
 | --- | --- |
 | **ID** | RB-CHECKOUT-PAID-LOW-SUCCESS |
-| **Trigger** | Paid-checkout journey success giảm hoặc giao dịch thanh toán có trạng thái không rõ |
-| **Owner** | Commerce Reliability và Payments; Data Platform cho dữ liệu đơn |
-| **Impact** | Người mua không hoàn tất đơn, nguy cơ thu tiền trùng hoặc đơn không được ghi |
-| **Dữ liệu cần** | Journey SLI theo region/provider, trace correlation, payment status, DB commit, pending reconciliation |
-| **Điều kiện dừng** | Không thể xác minh trạng thái giao dịch, dữ liệu sai khác lan rộng, mất nguồn quan sát tin cậy |
-| **Đường điều phối** | On-call Checkout → Payments/Data Platform → IC theo mức ảnh hưởng |
+| **Trigger** | Paid-checkout journey success drops or payment transactions show unknown status |
+| **Owner** | Commerce Reliability and Payments; Data Platform for order data |
+| **Impact** | Buyers fail to finish orders; risk of double charges or missing orders |
+| **Needed data** | Journey SLIs by region/provider, trace correlation, payment status, DB commits, pending reconciliation |
+| **Stop conditions** | Unable to verify transaction states, spreading data mismatch, lost trustworthy observability |
+| **Coordination path** | Checkout on-call → Payments/Data Platform → IC per impact |
 
-Các ngưỡng, URL và route phải là giá trị được tổ chức xác nhận, **không có số SLA chung** cho mọi dịch vụ thanh toán.
+Thresholds, URLs, and routes must be organizationally confirmed; **there is no universal SLA number** for all payment services.
 
-### 6.2. Bước 1 — Triage và khai báo
+### 6.2. Step 1 — Triage and Declaration
 
-1. Xác minh **production, region, loại thanh toán, khoảng thời gian** và tính mới của dữ liệu.
-2. Đo **số giao dịch hợp lệ hoàn tất / tổng giao dịch hợp lệ**; kiểm tra traffic để tránh mẫu số quá nhỏ hoặc giao dịch từ chối hợp lệ bị coi là lỗi.
-3. Hỏi liệu giao dịch “được PSP chấp thuận nhưng không có đơn” đã được xác nhận bằng bằng chứng hay chỉ là phản ánh chưa đối chiếu.
-4. Đánh giá **rủi ro dữ liệu/tài chính**. Nếu đáng tin cậy và có khả năng gây hậu quả lớn, tuyên bố incident theo chính sách mà không đợi xác định nguyên nhân.
-5. Tạo record với incident ID, severity tạm thời, ảnh hưởng đã biết/chưa rõ, IC/owner và lần cập nhật tiếp.
+1. Verify **production, region, payment type, time window**, and data freshness.
+2. Measure **valid completed transactions / total valid transactions**; inspect traffic volume so small samples or valid declines are not misread as outages.
+3. Check whether "PSP-approved without order" is confirmed with evidence or just an unverified report.
+4. Assess **data/financial risk**. If credible with high potential impact, declare an incident per policy without waiting for root cause.
+5. Create a record with incident ID, provisional severity, known/unknown impact, IC/owner, and next update time.
 
-### 6.3. Bước 2 — Tách nhánh giả thuyết
+### 6.3. Step 2 — Hypothesis Branching
 
-| Giả thuyết | Bằng chứng cần xem | Khi nào chuyển nhóm? |
+| Hypothesis | Evidence to inspect | When to engage another team? |
 | --- | --- | --- |
-| Payment Adapter/PSP timeout | Client timeout, provider status, trace theo request và region | Khi dấu hiệu liên quan provider, gọi Payments/vendor liaison |
-| Order Database commit lỗi | DB commit error, transaction state, replication lag, lock contention | Khi dữ liệu sai/trễ hoặc nghi mất commit, gọi Data Platform |
-| Checkout rollout/config mới | Change timeline, canary cohort, feature flag, chênh giữa versions | Khi lỗi tương quan thay đổi có căn cứ, gọi deploy owner |
-| Network/DNS dùng chung | DNS failures, TLS errors, vùng lỗi và các dịch vụ khác | Khi nhiều service có cùng pattern, gọi Platform/Network |
-| Queue/webhook trễ | Event age, DLQ, consumer lag, đối soát status cuối | Khi kết quả cuối cùng phụ thuộc xử lý nền, gọi Messaging/Payments |
+| Payment Adapter / PSP timeout | Client timeouts, provider status, traces by request and region | If signals point to provider, page Payments / vendor liaison |
+| Order Database commit failure | DB commit errors, transaction states, replication lag, lock contention | If data is wrong/delayed or commits appear lost, page Data Platform |
+| Recent Checkout rollout/config | Change timeline, canary cohort, feature flags, version deltas | If errors credibly correlate with a change, page deploy owner |
+| Shared Network / DNS | DNS failures, TLS errors, failing region, other affected services | If multiple services share the pattern, page Platform/Network |
+| Queue / webhook delay | Event age, DLQ, consumer lag, final status reconciliation | If final outcome depends on background work, page Messaging/Payments |
 
-Các nhánh là **giả thuyết**. Cùng thời điểm phát sinh timeout và rollout không chứng minh rollout gây lỗi; phải kiểm chứng bằng dữ liệu và mức tác động sau thay đổi.
+Branches are **hypotheses**. Simultaneous timeouts and rollouts do not prove the rollout caused the failure; confirm with telemetry and pre/post-change impact.
 
-### 6.4. Bước 3 — Chọn giảm thiểu với hàng rào an toàn
+### 6.4. Step 3 — Choosing Mitigation with Safety Guardrails
 
 ~~~mermaid
 flowchart TD
-    A["Đã xác minh ảnh hưởng paid-checkout"] --> B{"Có rủi ro giao dịch trạng thái chưa rõ / thu trùng?"}
-    B -->|"Có"| C["Huy động Payments + Data owner; đối soát và chặn retry mù"]
-    B -->|"Chưa thấy"| D["Tiếp tục điều tra theo bằng chứng"]
-    C --> E{"Có phương án giảm thiểu đã thử và được phê duyệt?"}
+    A["Verified paid-checkout impact"] --> B{"Risk of unknown txn states / double charges?"}
+    B -->|"Yes"| C["Mobilize Payments + Data owner; reconcile and block blind retries"]
+    B -->|"Not observed"| D["Continue evidence-based investigation"]
+    C --> E{"Tested and approved mitigation available?"}
     D --> E
-    E -->|"Có"| F["Giới hạn phạm vi/canary; thực hiện theo quyền và runbook"]
-    E -->|"Không"| G["Giảm chức năng an toàn, điều phối ảnh hưởng và chuyển cấp"]
-    F --> H{"SLI và tính đúng đắn được xác minh?"}
-    H -->|"Chưa"| I["Dừng/mở rộng điều tra hoặc hoàn tác an toàn theo điều kiện"]
-    H -->|"Có"| J["Theo dõi ổn định, backlog và giao dịch pending"]
+    E -->|"Yes"| F["Limit scope/canary; execute per authority and runbook"]
+    E -->|"No"| G["Degrade safely, coordinate impact, and escalate"]
+    F --> H{"SLIs and correctness verified?"}
+    H -->|"Not yet"| I["Stop/expand investigation or safely revert per criteria"]
+    H -->|"Yes"| J["Monitor stability, backlogs, and pending transactions"]
 ~~~
 
-**Các phương án có thể cân nhắc** (không phải mệnh lệnh thực thi):
+**Options to weigh** (not blind execution orders):
 
-- **Rollback cấu hình/phiên bản ứng dụng:** Chỉ khi biết rollback tương thích schema, trạng thái dữ liệu và đường phục hồi đã được kiểm chứng.
-- **Chuyển một phần traffic sang provider dự phòng:** Chỉ khi provider B sẵn sàng, điều kiện tài chính/hợp đồng phù hợp, idempotency được kiểm soát, có cách theo dõi giao dịch pending và người có quyền phê duyệt.
-- **Tạm dừng trả trước nhưng giữ trả sau:** Chỉ nếu nghiệp vụ/pháp lý cho phép, hành trình thay thế đã được kiểm thử và khách hàng được thông báo rõ.
-- **Điều chỉnh retry/timeout có giới hạn:** Tránh tạo retry storm hoặc nhiều lần thu tiền; cần rõ idempotency key và trạng thái giao dịch.
+- **Roll back app config/version:** Only when verified compatible with DB schemas, data state, and recovery paths.
+- **Shift subset of traffic to backup provider:** Only when Provider B is ready, financial/contractual terms fit, idempotency is controlled, pending txns are tracked, and authorized approvers sign off.
+- **Pause prepaid while keeping pay-on-delivery:** Only if business/legal rules permit, the alternate journey is tested, and customers are clearly guided.
+- **Bounded retry/timeout tuning:** Avoid creating retry storms or duplicate charges; require explicit idempotency keys and txn state checks.
 
-Nếu không có phương án an toàn, **không tự phát minh lệnh khôi phục dưới áp lực**. IC điều phối chuyển cấp, truyền thông và bảo vệ người dùng; Technical Lead tiếp tục kiểm tra lựa chọn phù hợp.
+If no safe option exists, **never improvise recovery commands under pressure**. The IC coordinates escalation, communication, and user protection; Technical Lead keeps evaluating valid options.
 
-### 6.5. Bước 4 — Kiểm chứng và đóng vấn đề
+### 6.5. Step 4 — Verification and Closure
 
-Một mục trong checklist recovery phải phân biệt:
+A recovery checklist item must distinguish:
 
-- Hành trình **tạo đơn trả trước mới** đã thành công lại ở những vùng/provider bị ảnh hưởng.
-- Hành trình **trả sau** vẫn hoạt động, không bị biện pháp giảm thiểu làm lỗi.
-- Trạng thái **authorized/captured/settled/refunded** và đơn hàng được đối soát theo nguồn chuẩn, không tự retry giao dịch chưa rõ.
-- Các webhook, retry queue, DLQ và backlog có kế hoạch giải quyết; không có giao dịch mất dấu.
-- Những phân đoạn khách hàng hoặc phương thức thanh toán ít traffic cũng được kiểm tra thích hợp.
-- Communications đã gửi bản cập nhật đúng mức độ phục hồi và việc tồn, không tuyên bố “đã sửa hết” chỉ vì 5xx giảm.
+- **New prepaid orders** succeed again across affected regions/providers.
+- **Pay-on-delivery** continues working unbroken by mitigation actions.
+- **Authorized/captured/settled/refunded** states and orders reconcile against authoritative stores, with zero blind retries on unknown transactions.
+- Webhooks, retry queues, DLQs, and backlogs have resolution plans; no lost transactions.
+- Low-traffic customer cohorts or payment methods are also appropriately checked.
+- Communications sent updates matching real recovery stage and remaining backlog, avoiding "fully fixed" claims just because 5xx dropped.
 
-Việc đã **mitigated** không tự chứng minh đã **recovered**; và recovered có thể khác thời điểm **closed** khi còn đối soát tồn đọng có owner. Runbook phải kết nối quyết định đóng với chính sách incident và hồ sơ hiện tại.
+Being **mitigated** does not prove **recovered**; and recovered may precede **closed** while owned backlog reconciliation finishes. Runbooks must tie closure decisions to incident policy and live records.
 
-## 7. Ví dụ runbook cho một phụ thuộc vận hành bị lỗi
+## 7. Example Runbook for a Failing Operational Dependency
 
-Giả sử SSO nội bộ không cấp phiên mới khi Identity production đang suy giảm. Runbook ứng phó không nên hướng dẫn người trực chia sẻ password hoặc bỏ MFA. Nó nên nêu:
+Suppose internal SSO stops issuing new sessions while production Identity degrades. The response runbook must not instruct responders to share passwords or bypass MFA. It should cover:
 
-1. **Dấu hiệu kích hoạt:** Người trực không mở được dashboard/runbook/console bằng đường đăng nhập thông thường; phân biệt lỗi SSO với lỗi mạng/tài khoản cá nhân.
-2. **Ảnh hưởng:** Vẫn đo được những gì về người dùng? Có thể paging IC và owner qua kênh độc lập không?
-3. **Nguồn dự phòng:** Bản runbook đã kiểm chứng, kênh điều phối, danh bạ khẩn và nguồn telemetry còn truy cập được.
-4. **Quyền hợp lệ:** Liên hệ IAM/Security duty và vai trò có thẩm quyền để đánh giá JIT hoặc break-glass theo chính sách đã duyệt, không sử dụng tùy tiện.
-5. **An toàn:** Không lưu secret trong log/chat; các thao tác production quan trọng vẫn cần thẩm quyền và điều kiện dữ liệu.
-6. **Khôi phục:** Kiểm chứng người dùng tạo phiên mới thành công, những phân đoạn cũ được xử lý phù hợp và công cụ vận hành đã vào lại được.
-7. **Kết thúc:** Thu hồi quyền đặc biệt, kiểm tra audit, nhập bù timeline khi công cụ chính khôi phục.
+1. **Activation signs:** Responders cannot open dashboards/runbooks/consoles via normal login; distinguish SSO outage from local network/account errors.
+2. **Impact:** What user telemetry can still be measured? Can IC and owners be paged via independent channels?
+3. **Backup sources:** Verified backup runbooks, coordination channels, emergency directories, and accessible telemetry.
+4. **Valid access:** Contact IAM/Security duty and authorized approvers to evaluate JIT or break-glass per approved policy—never invoke casually.
+5. **Safety:** Keep secrets out of logs/chat; critical production edits still require authority and data checks.
+6. **Recovery:** Confirm users create new sessions cleanly, stale cohorts are handled properly, and ops tools log in again.
+7. **Wrap-up:** Revoke special rights, audit logs, and backfill timelines once primary tools return.
 
-**Ranh giới:** Đây là runbook **điều phối khi mất đường truy cập**, không thay thế SOP vận hành IAM hoặc bí quyết lấy chứng thực. Người thực thi phải đi qua cơ chế đã được phê duyệt và kiểm toán.
+**Boundary:** This is a **coordination runbook for lost access paths**, not a replacement for IAM operational SOPs or credential custody procedures. Operators must go through approved, audited mechanisms.
 
-## 8. Mẫu thông báo: mục tiêu và nguyên tắc biên soạn
+## 8. Communication Templates: Goals and Authoring Principles
 
-Trong khủng hoảng, nhóm kỹ thuật liên tục thay đổi giả thuyết. Mẫu thông báo giúp chia sẻ **sự thật đã xác minh** mà không biến một suy đoán thành tuyên bố chính thức.
+During a crisis, engineering hypotheses shift constantly. Templates help share **verified facts** without turning guesses into official statements.
 
-### 8.1. Bảy thông tin thường cần
+### 8.1. Seven Items Usually Required
 
-1. **Sự kiện/incident ID** ở kênh nội bộ, nếu phù hợp.
-2. **Chức năng bị ảnh hưởng** theo cách người nhận hiểu được.
-3. **Phạm vi và thời điểm** đã xác minh hoặc đang ước lượng.
-4. **Trạng thái hiện tại:** đang điều tra, giảm thiểu, theo dõi, đã phục hồi một phần/toàn bộ theo bằng chứng.
-5. **Điều chưa rõ:** Những nhận định vẫn là giả thuyết, không khẳng định nguyên nhân.
-6. **Hành động hoặc hướng dẫn an toàn** dành cho người nhận nếu có.
-7. **Thời điểm cập nhật tiếp**, kênh hoặc nơi tìm trạng thái chính thức.
+1. **Event / incident ID** in internal channels where appropriate.
+2. **Affected functionality** described in terms recipients understand.
+3. **Scope and timeframe**, verified or explicitly marked estimated.
+4. **Current status:** investigating, mitigating, monitoring, partially/fully recovered per evidence.
+5. **Unknowns:** Statements remaining hypotheses; avoid asserting cause.
+6. **Safe actions or guidance** for recipients, if any.
+7. **Next update time** and official status channel/location.
 
-Mẫu phải cho phép dùng khi **chưa có ETA**. Nếu chưa có dữ liệu đủ tin cậy để dự báo khôi phục, hãy nói rõ chưa thể cung cấp ETA và hẹn **thời điểm cập nhật tiếp**. Không dùng “sắp xong”, “đã chắc chắn do vendor” hoặc “không ảnh hưởng dữ liệu” nếu chưa được xác minh.
+Templates must work when **no ETA exists**. If you lack reliable data to forecast recovery, state clearly that an ETA cannot yet be provided and commit to the **next update time**. Never write "almost fixed", "confirmed vendor fault", or "zero data impact" without verification.
 
-### 8.2. Phân biệt người nhận
+### 8.2. Distinguishing Audiences
 
-| Người nhận | Điều cần biết | Điều nên tránh |
+| Recipient | What they need | What to avoid |
 | --- | --- | --- |
-| **Đội ứng phó** | Impact, severity, giả thuyết có nguồn, owner, quyết định cần duyệt, việc tiếp và mốc phản hồi | Kết luận root cause sớm, chỉ nói “đang xử lý” |
-| **Lãnh đạo/duty manager** | Hậu quả người dùng, phạm vi, rủi ro, nguồn lực/nhận định cần quyết định | Chi tiết log dài không phục vụ quyết định |
-| **Chăm sóc khách hàng** | Kịch bản phản hồi khách, hành vi an toàn, chức năng nào hoạt động, lần cập nhật tới | Gợi ý retry có thể gây giao dịch trùng |
-| **Khách hàng** | Điều gì có thể không hoạt động, từ khi nào nếu biết, nên làm gì và khi nào có thông tin mới | Lộ thông tin nội bộ, dữ liệu cá nhân, suy đoán kỹ thuật |
-| **Đối tác/vendor** | Thông số lỗi đủ để phân tích, thời điểm có timezone, phạm vi tích hợp, incident reference | Payload nhạy cảm không cần thiết hoặc yêu cầu thiếu dữ kiện |
-| **Security/privacy/legal** | Dấu hiệu rủi ro, nguồn chứng cứ và phạm vi dữ liệu theo phân quyền | Công bố thông tin điều tra ra kênh công khai |
+| **Response team** | Impact, severity, sourced hypotheses, owners, pending decisions, next steps, check-in times | Premature root cause, vague "looking into it" |
+| **Leadership / duty manager** | User consequences, scope, risks, resource/decision needs | Long raw log dumps unhelpful for decisions |
+| **Customer support** | Response scripts, safe customer actions, working features, next update | Advising retries that risk duplicate charges |
+| **Customers** | What may fail, since when if known, what to do, when next news arrives | Internal leaks, personal data, technical speculation |
+| **Partners / vendors** | Diagnostic error params, timezone-aware timestamps, integration scope, incident ref | Unnecessary sensitive payloads or fact-free demands |
+| **Security / privacy / legal** | Risk signs, evidence sources, data scope under access control | Publishing investigation details in public channels |
 
-### 8.3. Độ chắc chắn trong ngôn ngữ
+### 8.3. Certainty Levels in Language
 
-| Mức | Có thể viết | Không nên viết |
+| Level | Acceptable phrasing | Avoid writing |
 | --- | --- | --- |
-| **Đã xác minh** | “Tỷ lệ hoàn tất trả trước suy giảm ở region A từ khoảng 09:05” | “Mọi khách hàng đều bị lỗi” nếu chưa kiểm tra |
-| **Đang xác minh** | “Đang xem xét khả năng liên quan Payment Adapter” | “Payment Adapter gây sự cố” |
-| **Ước lượng** | “Bằng chứng hiện có cho thấy ảnh hưởng bắt đầu khoảng 09:05” | “Sự cố bắt đầu chính xác 09:05” khi không có dữ kiện |
-| **Chưa có ETA đáng tin** | “Chưa thể xác nhận thời điểm khôi phục; cập nhật tiếp lúc 09:30” | “Sẽ sửa xong trong 10 phút” |
-| **Khôi phục một phần** | “Giao dịch mới đã cải thiện, còn xử lý các giao dịch pending” | “Toàn bộ hệ thống đã bình thường” |
+| **Verified** | "Prepaid completion degraded in Region A starting ~09:05" | "All customers are failing" if unchecked |
+| **Investigating** | "Checking potential involvement of Payment Adapter" | "Payment Adapter caused the outage" |
+| **Estimated** | "Available evidence suggests impact began around 09:05" | "Incident started at exactly 09:05" without data |
+| **No reliable ETA** | "Cannot confirm recovery time yet; next update at 09:30" | "Will be fixed in 10 minutes" |
+| **Partial recovery** | "New transactions improved; still processing pending items" | "Entire system is back to normal" |
 
-**Tập trung tác động trước nguyên nhân.** Khi root cause chưa biết, cập nhật vẫn có ích nếu thông báo rõ vùng ảnh hưởng, trạng thái và hành vi khách hàng nên làm/không nên làm.
+**Lead with impact before cause.** Even when root cause is unknown, updates help by clarifying affected areas, status, and what customers should or should not do.
 
-## 9. Bộ mẫu thông báo theo vòng đời incident
+## 9. Lifecycle Template Suite
 
-Mỗi mẫu dưới đây là **văn bản có trường thay thế**, cần người có quyền kiểm chứng và phê duyệt trước khi gửi. Các mốc thời gian chỉ là ví dụ, không quy định nhịp cố định cho mọi tổ chức.
+Each template below is **text with placeholders** requiring verification and authorized approval before dispatch. Timings are examples only, not fixed cadences for all orgs.
 
-### 9.1. Mẫu tuyên bố nội bộ ban đầu
+### 9.1. Initial Internal Declaration Template
 
 ~~~text
-[INCIDENT INITIAL — NỘI BỘ]
+[INCIDENT INITIAL — INTERNAL]
 Incident: <incident_id>
 Declared at: <timestamp + timezone>
-Severity: <SEV tạm thời + căn cứ; mức độ tin cậy>
-Service/journey: <service_id, hành trình bị ảnh hưởng>
-Impact đã xác minh: <ai, chức năng gì, vùng nào, từ khi nào>
-Đang xác minh: <điều chưa chắc và nguồn bằng chứng cần kiểm tra>
-Incident Commander: <vai trò/người được giao>
-Technical Lead: <vai trò/người được giao>
-Comms/Scribe: <vai trò/người được giao>
-Kênh chính + bridge: <liên kết có quyền>
-Mục tiêu tức thời: <giảm tác động nào, rủi ro nào cần ngăn>
-Lần cập nhật tới: <timestamp + timezone>
-~~~
-
-Không tự lấy **severity từ mức ưu tiên của alert**; quyết định dựa trên chính sách và tác động. Nếu chưa có IC trong phút đầu, ghi **IC đang được huy động** và người tạm điều phối, không giả tên một người chưa nhận trách nhiệm.
-
-### 9.2. Mẫu cập nhật nội bộ định kỳ
-
-~~~text
-[INCIDENT UPDATE — NỘI BỘ]
-Incident: <incident_id> — <severity/status hiện tại>
-As of: <timestamp + timezone>
-Tác động hiện tại: <số liệu và nguồn; phân đoạn bị ảnh hưởng>
-Thay đổi so với lần trước: <tăng/giảm/không đổi có bằng chứng>
-Điều đã xác minh: <facts>
-Giả thuyết đang thử: <hypotheses và owner>
-Biện pháp đã thực hiện: <change ID, người duyệt, kết quả>
-Rủi ro và việc chưa rõ: <data, backlog, vùng chưa quan sát>
-Việc tiếp theo: <action, owner, mốc phản hồi>
-Quyết định cần hỗ trợ: <nếu có>
+Severity: <provisional SEV + basis; confidence level>
+Service/journey: <service_id, affected journeys>
+Verified impact: <who, which capability, which region, since when>
+Verifying: <uncertainties and evidence sources being checked>
+Incident Commander: <assigned role/person>
+Technical Lead: <assigned role/person>
+Comms/Scribe: <assigned role/person>
+Main channel + bridge: <permissioned links>
+Immediate goal: <which impact to reduce, which risk to block>
 Next update: <timestamp + timezone>
 ~~~
 
-**Không có tin mới vẫn cần nói thật:** “Phạm vi đã xác minh chưa thay đổi; nhóm đang chờ kết quả đối soát giao dịch, cập nhật tiếp…” tốt hơn im lặng khi đã cam kết lịch.
+Never auto-copy **severity from alert priority**; base it on policy and impact. If no IC is confirmed in minute one, write **IC being mobilized** plus interim coordinator rather than naming someone who hasn't accepted.
 
-### 9.3. Mẫu thông báo khách hàng khi đang điều tra
+### 9.2. Periodic Internal Update Template
 
 ~~~text
-[THÔNG BÁO DỊCH VỤ — ĐANG ĐIỀU TRA]
-Chúng tôi đang ghi nhận <chức năng/hành trình> có thể không hoạt động
-đúng như kỳ vọng đối với <nhóm/vùng bị ảnh hưởng đã xác minh>.
-Các dấu hiệu hiện có cho thấy sự cố bắt đầu khoảng <thời gian nếu biết>.
-Đội ngũ đang xác minh phạm vi và triển khai các bước giảm ảnh hưởng.
-<Hướng dẫn an toàn dành cho khách hàng nếu đã được duyệt>.
-Chúng tôi sẽ cập nhật tình trạng tiếp theo lúc <thời gian + múi giờ>
-tại <kênh chính thức>. Chúng tôi chưa xác nhận nguyên nhân/ETA
-nếu chưa có bằng chứng đáng tin cậy.
+[INCIDENT UPDATE — INTERNAL]
+Incident: <incident_id> — <current severity/status>
+As of: <timestamp + timezone>
+Current impact: <metrics and sources; affected segments>
+Change since last update: <up/down/unchanged with evidence>
+Confirmed facts: <facts>
+Active hypotheses: <hypotheses and owners>
+Actions taken: <change ID, approver, outcome>
+Risks and unknowns: <data, backlogs, blind spots>
+Next steps: <actions, owners, check-in times>
+Decisions needing support: <if any>
+Next update: <timestamp + timezone>
 ~~~
 
-Không công khai **incident ID nội bộ, người trực, link dashboard, phiên cấu hình hoặc dữ liệu nhạy cảm** nếu không có lý do và quyền phê duyệt. Nếu một nhóm người dùng không bị ảnh hưởng, không mở rộng câu chữ thành “toàn bộ khách hàng” chỉ để đơn giản hóa.
+**With no news, still tell the truth:** "Verified scope unchanged; team awaits transaction reconciliation results, next update..." beats silence after promising a cadence.
 
-### 9.4. Mẫu sau khi giảm thiểu nhưng còn việc tồn
+### 9.3. Customer Investigating Notice Template
+
+~~~text
+[SERVICE NOTICE — INVESTIGATING]
+We are observing that <feature/journey> may not perform as expected
+for <verified affected cohort/region>.
+Available signals indicate the issue began around <time if known>.
+Our team is verifying scope and applying impact-mitigation steps.
+<Approved customer safety guidance if any>.
+We will provide our next status update at <time + timezone>
+on <official channel>. We have not confirmed root cause or ETA
+without reliable evidence.
+~~~
+
+Never expose **internal incident IDs, responder names, dashboard links, config versions, or sensitive data** without cause and approval. If only a subset of users is hit, do not generalize to "all customers" merely for simplicity.
+
+### 9.4. Post-Mitigation with Backlog Template
 
 ~~~text
 [SERVICE UPDATE — MITIGATED / MONITORING]
-Chúng tôi đã triển khai một biện pháp giảm ảnh hưởng lúc <thời gian>.
-<Chức năng> hiện <đã cải thiện/phục hồi ở phạm vi nào>,
-dựa trên <bằng chứng phù hợp để công bố>.
-Chúng tôi tiếp tục theo dõi tính ổn định và xử lý <tác động còn lại:
-giao dịch pending, thông báo trễ, dữ liệu cần đối soát...>.
-<Hướng dẫn khách hàng nếu có>.
-Lần cập nhật kế tiếp: <timestamp + timezone>.
+We applied an impact-mitigation measure at <time>.
+<Capability> has now <improved/restored within scope>,
+based on <evidence appropriate for publication>.
+We continue monitoring stability and handling <residual impact:
+pending transactions, delayed notices, data reconciliation...>.
+<Customer guidance if any>.
+Next update: <timestamp + timezone>.
 ~~~
 
-**Mitigated không đồng nghĩa recovered.** Mẫu phải cho phép ghi rõ biện pháp tạm thời và giới hạn, ví dụ một phương thức thanh toán đã hoạt động lại nhưng dữ liệu cũ vẫn cần đối soát.
+**Mitigated does not equal recovered.** Templates must explicitly state temporary measures and limits—e.g., one payment method works again while older records await reconciliation.
 
-### 9.5. Mẫu xác nhận khôi phục/đóng
+### 9.5. Recovery / Resolution Confirmation Template
 
 ~~~text
 [SERVICE RECOVERY / RESOLUTION]
-Từ <thời gian có căn cứ>, <hành trình/chức năng> đã đáp ứng
-điều kiện khôi phục tại <phạm vi/region/nhóm khách hàng>.
-Chúng tôi đã xác minh bằng <phép kiểm tra hoặc kết quả phù hợp để công bố>.
-<Các vấn đề tồn đọng ảnh hưởng khách hàng, kênh hỗ trợ và cam kết xử lý>.
-Chúng tôi tiếp tục theo dõi và sẽ thông tin thêm nếu có thay đổi.
-<Câu cảm ơn/xin lỗi phù hợp chính sách tổ chức>.
+As of <evidenced time>, <journey/capability> has met recovery
+criteria for <scope/region/customer segment>.
+We verified via <appropriate checks or outcomes for publication>.
+<Remaining customer-facing issues, support channel, and handling commitment>.
+We continue monitoring and will update if status changes.
+<Thank-you/apology wording per organizational policy>.
 ~~~
 
-Chỉ dùng từ **resolved** khi được người có thẩm quyền xác nhận theo chính sách và đã xử lý cách thông báo phần hậu quả còn tồn. Không tuyên bố “không mất dữ liệu” nếu nhóm dữ liệu chưa có bằng chứng.
+Use **resolved** only when authorized per policy and after addressing how residual consequences are communicated. Never declare "zero data loss" until the data team has evidence.
 
-### 9.6. Mẫu yêu cầu vendor hỗ trợ khẩn
+### 9.6. Emergency Vendor Support Template
 
 ~~~text
 [VENDOR SUPPORT ESCALATION]
 Internal reference: <incident_id>
-Integration/product/region: <đối tượng>
+Integration/product/region: <target>
 First observed: <timestamp + timezone>
-Customer impact: <hành trình, tỷ lệ hoặc phạm vi đã xác minh>
-Symptoms: <error class, correlation/request IDs đã lọc nhạy cảm>
-Checks completed: <đã xác minh điều gì; giới hạn quan sát>
-Assistance requested: <câu hỏi kỹ thuật rõ, thông tin cần từ vendor>
-Current workaround: <nếu có, không chứa cấu hình nhạy cảm>
-Internal contact route: <kênh/owner được ủy quyền>
+Customer impact: <journey, rate, or verified scope>
+Symptoms: <error class, scrubbed correlation/request IDs>
+Checks completed: <what was verified; observability limits>
+Assistance requested: <clear technical questions, needed info from vendor>
+Current workaround: <if any, no sensitive config>
+Internal contact route: <authorized channel/owner>
 Next sync: <timestamp + timezone>
 ~~~
 
-Vendor status **không tự là bằng chứng khôi phục người dùng** của hệ thống mình. Đội nội bộ vẫn cần đo SLI, trạng thái giao dịch và dữ liệu.
+Vendor status **is never proof of your users' recovery**. Internal teams still measure SLIs, transaction states, and data.
 
-## 10. Quy trình phê duyệt và phát hành thông báo
+## 10. Communication Approval and Release Workflow
 
-### 10.1. Tách ba công việc
+### 10.1. Separating Three Tasks
 
-1. **Thu thập dữ kiện:** Technical Lead/owner cung cấp metric, phạm vi, kết quả thao tác và độ chắc chắn.
-2. **Biên tập thông điệp:** Communications chuyển dữ kiện thành ngôn ngữ phù hợp đối tượng, tránh lộ bí mật và hứa quá khả năng.
-3. **Phê duyệt/phát hành:** Vai trò có quyền theo chính sách xác nhận nội dung/kênh/thời điểm. Khi có rủi ro bảo mật, quyền riêng tư hoặc nghĩa vụ hợp đồng, phối hợp bộ phận chuyên trách.
+1. **Gather facts:** Technical Lead/owner supplies metrics, scope, action results, and certainty levels.
+2. **Draft message:** Communications translates facts into audience-appropriate language without leaking secrets or over-promising.
+3. **Approve / publish:** Policy-authorized role confirms content, channel, and timing. Coordinate with specialists when security, privacy, or contractual obligations apply.
 
-IC **điều phối và bảo đảm có thông điệp kịp thời**, nhưng không mặc nhiên sở hữu quyền đăng status page hoặc quyết định nghĩa vụ pháp lý. Với tổ chức nhỏ, một người có thể kiêm vai trò nhưng **phân biệt lúc soạn, lúc duyệt và lúc gửi**.
+The IC **coordinates and ensures timely messaging**, without automatically owning status-page publishing rights or legal decisions. In small orgs, one person may wear multiple hats yet must **separate drafting, approving, and sending**.
 
-### 10.2. Nhịp cập nhật không thay thế tính chính xác
+### 10.2. Cadence Never Replaces Accuracy
 
-| Tình huống | Ví dụ nhịp thiết kế | Điều cần làm |
+| Situation | Example design cadence | What to do |
 | --- | --- | --- |
-| SEV-1/major incident | Cập nhật nội bộ ngắn thường xuyên; ngoài theo lịch công bố, ví dụ 15–30 phút | Nêu impact, điều chưa rõ, hành động và lần cập nhật tới |
-| SEV-2 | Ví dụ 30–60 phút hoặc theo mốc quan trọng | Điều chỉnh khi phạm vi tăng, giảm hoặc phát sinh rủi ro |
-| SEV-3 | Theo ticket/kênh phù hợp | Không spam người dùng nhưng bảo đảm bên liên quan được biết |
+| SEV-1 / major incident | Frequent short internal updates; external on published schedule, e.g., 15–30 min | State impact, unknowns, actions, next update |
+| SEV-2 | E.g., 30–60 min or at key milestones | Adjust whenever scope grows, shrinks, or new risk arises |
+| SEV-3 | Per ticket / appropriate channel | Avoid spamming users while keeping stakeholders informed |
 
-Đây là **ví dụ tham khảo**, không phải chuẩn áp dụng mọi nơi. Nhịp thật phải dựa vào chính sách nội bộ, hợp đồng, quy định và năng lực vận hành. Khi có thay đổi lớn về tác động, cần cập nhật **ngoài lịch**, không đợi timer. Khi chưa có tiến triển, vẫn giữ cam kết cập nhật và nói điều đã xác minh.
+These are **reference examples**, not universal rules. Real cadences depend on internal policy, contracts, regulations, and ops capacity. On major impact shifts, update **off-cadence** rather than waiting for a timer. When progress stalls, keep the promised cadence and restate verified facts.
 
-### 10.3. Một nguồn dữ kiện cho nhiều kênh
+### 10.3. One Fact Source for Multiple Channels
 
 ~~~mermaid
 flowchart LR
     A["Metrics, user reports, workstreams"] --> B["Incident record: facts, impact, timeline"]
-    B --> C["IC / Technical Lead xác nhận dữ kiện"]
-    C --> D["Communications soạn theo audience"]
-    D --> E{"Đúng thẩm quyền duyệt?"}
-    E -->|"Chưa"| F["Chỉnh sửa / bổ sung xác minh"]
+    B --> C["IC / Technical Lead confirms facts"]
+    C --> D["Communications drafts per audience"]
+    D --> E{"Authorized approval?"}
+    E -->|"Not yet"| F["Revise / add verification"]
     F --> D
-    E -->|"Rồi"| G["Status page / CS / partner update"]
-    G --> H["Lưu phiên bản thông điệp, thời gian, người duyệt"]
+    E -->|"Yes"| G["Status page / CS / partner update"]
+    G --> H["Archive message version, timestamp, approver"]
     H --> B
 ~~~
 
-Không tự động đăng nguyên bản chat, log hoặc giả thuyết kỹ thuật ra ngoài. Bản thông báo đã gửi cần được lưu trong incident record, bao gồm thời điểm và phiên bản, để sau đó so khớp với timeline và giải thích nếu nhận định thay đổi.
+Never auto-publish raw chat, logs, or technical guesses externally. Archive sent messages inside the incident record with timestamp and version to align with the timeline and explain later shifts.
 
-## 11. Checklist: nhiệm vụ không được bỏ qua dưới áp lực
+## 11. Checklists: Tasks Never to Drop Under Pressure
 
-Checklist khác runbook ở **mức chi tiết**. Runbook giải thích *thực hiện và kiểm chứng như thế nào*. Checklist nhắc *điểm nào cần được xác nhận* trong một giai đoạn hoặc vai trò.
+Checklists differ from runbooks in **granularity**. Runbooks explain *how to execute and verify*. Checklists remind *what must be confirmed* in a phase or role.
 
-Một checklist hữu ích:
+A useful checklist is:
 
-- **Có thể hành động:** “Ghi owner của giao dịch pending” thay vì “xem xét giao dịch”.
-- **Có điểm kích hoạt:** Chỉ chạy checklist khôi phục khi đang xác nhận recovery, không phải mọi phút.
-- **Có người chịu trách nhiệm:** IC chịu trách nhiệm điều phối, owner kỹ thuật cung cấp bằng chứng, Communications lo công bố.
-- **Có điều kiện bỏ qua:** Một mục không áp dụng được đánh dấu **N/A và lý do**, không im lặng coi như đạt.
-- **Có bằng chứng/link:** Mục quan trọng ghi nơi kiểm tra, timestamp hoặc người xác nhận.
-- **Không dài vô hạn:** Checklist ở tuyến quyết định nên ngắn; chi tiết nằm ở runbook/SOP.
+- **Actionable:** "Assign owner for pending transactions" instead of "look at transactions".
+- **Triggered:** Run the recovery checklist when confirming recovery, not every minute.
+- **Owned:** IC owns coordination, technical owners supply evidence, Comms handles publication.
+- **Skippable with reason:** Non-applicable items mark **N/A with rationale**, never silently marked done.
+- **Evidenced / linked:** Key items note verification location, timestamp, or confirmer.
+- **Bounded in length:** Decision-point checklists stay short; deep details belong in runbooks/SOPs.
 
-### 11.1. Loại checklist theo thời điểm
+### 11.1. Checklist Types by Phase
 
-| Loại | Khi mở | Người phụ trách chính |
+| Type | When opened | Primary owner |
 | --- | --- | --- |
-| **Initial triage & declaration** | Sau alert/triệu chứng đáng tin hoặc phản ánh người dùng | Primary on-call, người tuyên bố incident |
-| **Incident Command activation** | Khi chính sách yêu cầu điều phối liên đội/major incident | IC/duty coordinator |
-| **Technical mitigation** | Trước khi thực hiện thay đổi có tác động production | Technical Lead/owner thao tác |
-| **Communications** | Trước mỗi bản cập nhật nội bộ/bên ngoài | Communications Lead |
-| **Recovery verification** | Khi tác động dường như đã giảm và cần xác nhận khôi phục | IC + các owner bị ảnh hưởng |
-| **Handoff** | Đổi ca, đổi IC/owner hoặc chuyển từ điều tra sang xử lý hậu quả | Người bàn giao và người nhận |
-| **Closure & learning** | Khi cân nhắc đóng incident và chuẩn bị hậu kiểm | IC/Scribe/owner |
+| **Initial triage & declaration** | After credible alert/symptom or user report | Primary on-call, declarer |
+| **Incident Command activation** | When policy requires cross-team/major coordination | IC / duty coordinator |
+| **Technical mitigation** | Before executing production-impacting changes | Technical Lead / action owner |
+| **Communications** | Before every internal/external update | Communications Lead |
+| **Recovery verification** | When impact appears reduced and recovery needs proof | IC + affected owners |
+| **Handoff** | Shift change, IC/owner swap, or moving from triage to cleanup | Outgoing and incoming |
+| **Closure & learning** | When considering incident closure and postmortem prep | IC / Scribe / owners |
 
-Checklist theo giai đoạn bổ sung cho nhau; **không đồng nghĩa một người tự thực hiện mọi dòng**.
+Phase checklists complement one another; **they do not imply one person checks every box alone**.
 
-## 12. Checklist dành cho người trực trong những phút đầu
+## 12. First-Minutes On-Call Checklist
 
-**Trigger:** Nhận alert có khả năng ảnh hưởng người dùng, phát hiện sai lệch dữ liệu hoặc nhận phản ánh đáng tin cậy.
+**Trigger:** Alert potentially impacting users, data discrepancy spotted, or credible report received.
 
-- [ ] Xác nhận **service_id, environment, region và hành trình**; không điều tra nhầm staging/canary.
-- [ ] Kiểm tra nguồn dữ liệu còn mới, traffic đủ đại diện và dấu hiệu ảnh hưởng **người dùng/nghiệp vụ**.
-- [ ] Ghi **first impact ước lượng, detected_at** và điều đang biết/chưa biết.
-- [ ] Xem có dấu hiệu **mất/sai dữ liệu, rò rỉ, giao dịch trùng, an toàn hoặc ảnh hưởng lan nhanh** cần kích hoạt ngay không.
-- [ ] Xem chính sách tuyên bố incident, phân cấp severity **theo tác động hiện tại**, không theo nhãn alert đơn lẻ.
-- [ ] Tuyên bố incident/tạm thời nếu đủ căn cứ; ghi **incident_id, declared_at, mức và lý do**.
-- [ ] Gọi owner chính/phụ thuộc; nếu không ACK, thực hiện tuyến chuyển cấp, không để incident vô chủ.
-- [ ] Mở incident record/kênh phối hợp; chỉ định người tạm điều phối và lần cập nhật kế tiếp.
-- [ ] Gắn runbook symptom, dashboard và bản đồ phụ thuộc; chưa thao tác thay đổi khi thiếu tiền điều kiện quan trọng.
-- [ ] Nếu runbook không đúng hoặc hệ thống quan sát bị lỗi, **ghi giới hạn và gọi đúng chuyên môn**.
+- [ ] Confirm **service_id, environment, region, and journey**; avoid debugging staging/canary by mistake.
+- [ ] Verify data freshness, representative traffic, and signs of **user/business impact**.
+- [ ] Record **estimated first impact, detected_at**, and what is known/unknown.
+- [ ] Check for signs of **data loss/corruption, leak, duplicate txns, safety risk, or rapid spread** requiring immediate activation.
+- [ ] Consult declaration policy; triage severity **by current impact**, not a lone alert label.
+- [ ] Declare incident/provisional incident if warranted; record **incident_id, declared_at, tier, and rationale**.
+- [ ] Page primary/dependency owners; if no ACK, follow escalation path—never leave unowned.
+- [ ] Open incident record/coordination channel; name interim coordinator and next update time.
+- [ ] Attach symptom runbook, dashboards, and dependency map; withhold edits missing key preconditions.
+- [ ] If runbook fails or observability is broken, **log limitations and page domain experts**.
 
-**Không cần hoàn thành mọi phép kiểm chứng trước khi tuyên bố** nếu rủi ro lớn đã có cơ sở đáng tin. Mục tiêu checklist là giúp người trực nhanh chóng nhận ra lúc cần huy động thay vì chờ tìm root cause.
+**Do not wait to complete every check before declaring** when high risk is credibly evidenced. This checklist helps responders recognize when to mobilize instead of stalling for root cause.
 
-## 13. Checklist kích hoạt Incident Command
+## 13. Incident Command Activation Checklist
 
-**Trigger:** Major incident, nhiều đội cùng bị ảnh hưởng hoặc incident policy yêu cầu có IC.
+**Trigger:** Major incident, multi-team impact, or policy requiring an IC.
 
-- [ ] Có **IC chính/backup** xác nhận đã nhận trách nhiệm, không chỉ được tag trong chat.
-- [ ] Có **Technical Lead**, Communications, Scribe và owner của những workstream chủ yếu; một người kiêm vai trò phải rõ.
-- [ ] Kênh điều phối chính/bridge hoạt động; link tới record được ghim, quyền truy cập được kiểm tra.
-- [ ] Mô tả **mục tiêu giảm tác động ngay** và tiêu chí người dùng cần khôi phục.
-- [ ] Ghi severity/tác động theo phân đoạn, nguồn dữ kiện và **mức độ chắc chắn**.
-- [ ] Phân công những giả thuyết chính, người chịu trách nhiệm, thời điểm báo lại; tránh hai đội cùng thay đổi không phối hợp.
-- [ ] Lập nhịp check-in và thông tin nội bộ/khách hàng theo chính sách.
-- [ ] Xác định quyền phê duyệt **rollback, failover, sửa dữ liệu và thông báo bên ngoài**.
-- [ ] Đánh dấu những rủi ro **dữ liệu, an ninh, retry storm, phụ thuộc chung** cần theo dõi.
-- [ ] Nếu chat/SSO/tracker lỗi, kích hoạt đường dự phòng được phê duyệt và giữ **một timeline chuẩn**.
+- [ ] **Primary/backup IC** confirmed acceptance, not just tagged in chat.
+- [ ] **Technical Lead**, Communications, Scribe, and main workstream owners assigned; dual roles explicit.
+- [ ] Main coordination channel/bridge active; record link pinned, access permissions verified.
+- [ ] State **immediate impact-reduction goal** and user criteria for recovery.
+- [ ] Record severity/impact by segment, evidence source, and **certainty level**.
+- [ ] Assign key hypotheses, owners, and report-back times; prevent uncoordinated parallel edits.
+- [ ] Set check-in cadence and internal/customer update schedule per policy.
+- [ ] Clarify approval authority for **rollback, failover, data edits, and external notices**.
+- [ ] Flag **data, security, retry storm, and shared-dependency** risks to watch.
+- [ ] If chat/SSO/tracker breaks, activate approved backup path and keep **one canonical timeline**.
 
-IC nên giao hành động cụ thể và ghi người nhận. Không tự thay vai trò người có thẩm quyền kỹ thuật chỉ vì đang điều phối cuộc họp.
+The IC assigns concrete actions with named owners. Never step into technical authority roles merely because you are moderating the call.
 
-## 14. Checklist trước, trong và sau thao tác giảm thiểu
+## 14. Pre-, During-, and Post-Mitigation Checklists
 
-### 14.1. Trước thao tác
+### 14.1. Pre-Action
 
-- [ ] Vấn đề và **mục tiêu tác động** được phát biểu rõ: muốn giảm lỗi của hành trình nào?
-- [ ] Có đủ bằng chứng cho giả thuyết/biện pháp; đã cân nhắc lựa chọn ít rủi ro hơn?
-- [ ] Đã xác minh **đúng service, environment, account, region, version và traffic cohort**.
-- [ ] Thao tác thuộc phạm vi runbook/script được quản lý và đúng **phiên bản** đã kiểm thử?
-- [ ] Có người thực hiện, người phê duyệt và điều kiện **JIT/break-glass** nếu cần?
-- [ ] Đã kiểm tra **data consistency, idempotency, replication, backup/snapshot**, khi có liên quan?
-- [ ] Có metric/SLI và tín hiệu quan sát đủ mới để biết tác động sau thay đổi?
-- [ ] Có **stop conditions, điều kiện hoàn tác an toàn và rủi ro không thể đảo ngược** được ghi?
-- [ ] IC và các đội có thể bị ảnh hưởng đã biết thời điểm/phạm vi thao tác?
-- [ ] Có nơi ghi **change ID, timestamp, actor, approver** và kết quả?
+- [ ] Problem and **impact goal** clearly stated: which journey's failure are we reducing?
+- [ ] Sufficient evidence supports hypothesis/measure; lower-risk options weighed?
+- [ ] Confirmed **exact service, environment, account, region, version, and traffic cohort**.
+- [ ] Action falls inside managed runbook/script at the right **tested version**?
+- [ ] Named executor, approver, and **JIT/break-glass** conditions met if needed?
+- [ ] Checked **data consistency, idempotency, replication, backups/snapshots** where relevant?
+- [ ] Fresh metrics/SLIs available to observe post-change impact?
+- [ ] Documented **stop conditions, safe rollback steps, and irreversible risks**?
+- [ ] IC and potentially impacted teams notified of timing and scope?
+- [ ] Place ready to log **change ID, timestamp, actor, approver**, and outcome?
 
-### 14.2. Trong thao tác
+### 14.2. During Action
 
-- [ ] Thực hiện **đúng phạm vi**, từng bước và ưu tiên canary khi phù hợp.
-- [ ] Không có thao tác xung đột đang chạy trên cùng thành phần/dữ liệu.
-- [ ] Theo dõi tác động người dùng và các chỉ số an toàn; dừng nếu chạm điều kiện đã định.
-- [ ] Thông báo thay đổi quan trọng và **trạng thái thực hiện** vào kênh chung.
+- [ ] Execute within **exact scope**, step by step, favoring canary where appropriate.
+- [ ] No conflicting changes running simultaneously on the same component/data.
+- [ ] Watch user impact and safety metrics; abort if stop conditions trigger.
+- [ ] Post key changes and **execution status** to main coordination channel.
 
-### 14.3. Sau thao tác
+### 14.3. Post-Action
 
-- [ ] Đo thay đổi trước/sau trên khoảng thời gian có ý nghĩa; không chỉ kiểm tra một request.
-- [ ] Kiểm tra hành trình của vùng, cohort, payment method hoặc tenant trước đó bị ảnh hưởng.
-- [ ] Kiểm tra **dữ liệu chưa rõ trạng thái, queue, retry, DLQ, webhook** khi liên quan.
-- [ ] Nếu thất bại, thực hiện phương án dừng/hoàn tác **chỉ khi an toàn và có quyền**; nếu không, chuyển cấp.
-- [ ] Ghi kết quả và quyết định tiếp tục/theo dõi, cập nhật IC và Communications.
-- [ ] Thu hồi quyền tạm, đóng phiên đặc quyền khi không còn cần và ghi chứng cứ.
+- [ ] Measure before/after deltas over a meaningful window; never rely on one request.
+- [ ] Verify journeys across previously affected regions, cohorts, payment methods, or tenants.
+- [ ] Check **unknown-state data, queues, retries, DLQs, webhooks** where relevant.
+- [ ] On failure, execute stop/revert **only if safe and authorized**; otherwise escalate.
+- [ ] Log outcome and continue/monitor decision; update IC and Communications.
+- [ ] Revoke temporary rights and close privileged sessions once unneeded, logging evidence.
 
-## 15. Checklist truyền thông và xác nhận khôi phục
+## 15. Communication and Recovery Verification Checklists
 
-### 15.1. Kiểm tra trước khi gửi thông báo
+### 15.1. Pre-Dispatch Communication Check
 
-- [ ] Người nhận và **kênh** đúng: nội bộ, CS, khách hàng, vendor, security/privacy.
-- [ ] Nội dung nêu **tác động người dùng** trước, có phạm vi và timestamp khi đã xác minh.
-- [ ] Facts, giả thuyết và điều chưa rõ được phân biệt; không đổ lỗi cho vendor/đội/người.
-- [ ] Không có dữ liệu cá nhân, log nhạy cảm, token, tài khoản hoặc chi tiết nội bộ không được phép.
-- [ ] Có hướng dẫn an toàn cho khách hàng **nếu đã được duyệt**; tránh yêu cầu retry thanh toán thiếu kiểm soát.
-- [ ] Không hứa ETA khi chưa có dự báo đủ tin cậy; có **lần cập nhật kế tiếp**.
-- [ ] Nội dung được Communications/role có thẩm quyền duyệt; security/privacy/legal tham gia khi phù hợp.
-- [ ] Bản đã gửi có phiên bản, thời điểm, người duyệt và đường dẫn được lưu vào incident record.
+- [ ] Right recipients and **channels**: internal, CS, customers, vendors, security/privacy.
+- [ ] Leads with **user impact**, verified scope, and timestamps.
+- [ ] Separates facts, hypotheses, and unknowns; never blames vendors/teams/people.
+- [ ] Zero personal data, sensitive logs, tokens, accounts, or unapproved internal details.
+- [ ] Includes **approved** customer safety guidance; avoids prompting unguarded payment retries.
+- [ ] No baseless ETA promises; states **next update time**.
+- [ ] Approved by Communications/authorized role; security/privacy/legal engaged where needed.
+- [ ] Dispatched version, timestamp, approver, and link archived in incident record.
 
-### 15.2. Kiểm tra trước khi tuyên bố recovered
+### 15.2. Pre-Recovery Declaration Check
 
-- [ ] **SLI đầu-cuối** của những hành trình ảnh hưởng đạt mức chấp nhận được theo chính sách.
-- [ ] Không chỉ endpoint 200/pod Running; synthetic hoặc giao dịch hợp lệ chứng minh kết quả người dùng.
-- [ ] Đã kiểm tra **đúng các region/tenant/cohort/phương thức** bị ảnh hưởng, không chỉ một mẫu nhỏ.
-- [ ] Dữ liệu/tiền/trạng thái giao dịch đã được đối soát hoặc còn việc tồn có kiểm soát theo policy.
-- [ ] Queue lag, DLQ, webhook, retry storm và tác vụ nền không còn gây tác động không được kiểm soát.
-- [ ] Không có rủi ro mới từ biện pháp giảm thiểu; trạng thái ổn định đủ để tránh tuyên bố sớm.
-- [ ] Owner kỹ thuật cung cấp bằng chứng, IC xác nhận theo chính sách và Communications cập nhật phần còn lại.
-- [ ] Nếu chỉ khôi phục một phần, thông báo **partial recovery** và giữ những công việc/tác động còn mở rõ ràng.
+- [ ] **End-to-end SLIs** of affected journeys meet policy acceptance levels.
+- [ ] Beyond HTTP 200 / Running pods: synthetic or valid transactions prove user outcomes.
+- [ ] Verified **every affected region/tenant/cohort/method**, not just one small sample.
+- [ ] Data/money/transaction states reconciled or remaining items controlled per policy.
+- [ ] Queue lag, DLQs, webhooks, retry storms, and background jobs cause zero uncontrolled impact.
+- [ ] No new risks from mitigation itself; stability held long enough to avoid premature claims.
+- [ ] Technical owners supply evidence, IC confirms per policy, Comms updates residual status.
+- [ ] If partial recovery only, announce **partial recovery** and keep open items/impacts explicit.
 
-### 15.3. Kiểm tra trước khi đóng incident
+### 15.3. Pre-Closure Check
 
-- [ ] Thời điểm **first impact, detected, declared, mitigated, recovered, closed** được ghi/ước lượng có nguồn.
-- [ ] Các hành động giảm thiểu và quyền đặc biệt còn hiệu lực đã được chuyển giao hoặc thu hồi phù hợp.
-- [ ] Công việc tồn đọng có **owner, hạn, mức ảnh hưởng còn lại và đường theo dõi**.
-- [ ] Các bên cần biết nhận được bản cập nhật kết thúc/phục hồi đúng phạm vi.
-- [ ] Timeline có đủ quyết định và bằng chứng để thực hiện postmortem không đổ lỗi.
-- [ ] Đã xác định ai chủ trì hậu kiểm, runbook gap và action items; không chờ sửa xong mọi thứ mới được đóng nếu policy cho phép.
+- [ ] **First impact, detected, declared, mitigated, recovered, closed** times recorded/estimated with sources.
+- [ ] Remaining active mitigations and special rights handed off or revoked appropriately.
+- [ ] Open follow-ups have **owners, due dates, residual impact level, and tracking paths**.
+- [ ] Relevant stakeholders received appropriately scoped closure/recovery updates.
+- [ ] Timeline holds enough decisions and evidence for a blameless postmortem.
+- [ ] Postmortem lead, runbook gaps, and action items identified; closure need not wait for all long-term fixes if policy permits.
 
-**Kết thúc incident khác kết thúc cải tiến.** Postmortem và kiểm thử runbook thường được thực hiện sau đóng với trách nhiệm rõ, còn các hậu quả khách hàng chưa xử lý phải tiếp tục được quản lý.
+**Closing an incident differs from closing improvement work.** Postmortems and runbook tests typically follow closure with clear ownership, while unresolved customer consequences must keep active management.
 
-## 16. Mẫu checklist dưới dạng dữ liệu có cấu trúc
+## 16. Structured Data Checklist Template
 
-Một số tổ chức cần sinh checklist tự động theo severity và vai trò. Ví dụ YAML dưới đây chỉ minh họa **schema thiết kế**, không phải cấu hình dùng trực tiếp trong một hệ thống incident:
+Some orgs auto-generate checklists by severity and role. The YAML example below illustrates **design schema** only, not live config for any specific incident system:
 
 ~~~yaml
 checklist_id: checkout-recovery-review
@@ -650,237 +650,237 @@ completion:
   store_evidence_in_canonical_incident_record: true
 ~~~
 
-Không tạo động lực để người trực **đánh dấu DONE cho đủ**. Những mục **BLOCKED/NOT_DONE** cần được hiển thị và dẫn tới quyết định rõ: tiếp tục incident, chấp nhận rủi ro có thẩm quyền, hoặc chuyển việc tồn theo chính sách.
+Never incentivize responders to **tick DONE just to clear checkboxes**. **BLOCKED/NOT_DONE** items must stay visible and drive explicit choices: keep incident open, obtain authorized risk acceptance, or track residual tasks per policy.
 
-## 17. Kết nối ba bộ tài sản vào luồng ứng phó
+## 17. Connecting All Three Asset Types into the Response Flow
 
-### 17.1. Từ alert tới một điểm bắt đầu rõ
+### 17.1. From Alert to a Clear Starting Point
 
 ~~~mermaid
 flowchart LR
     A["Alert / customer report"] --> B["Service catalog + incident policy"]
-    B --> C["Runbook theo symptom/journey"]
-    C --> D["Checklist triage / declare"]
-    D --> E["Incident Command và timeline"]
-    E --> F["Runbook mitigation + guardrails"]
-    E --> G["Mẫu thông báo + approval"]
-    F --> H["Checklist recovery"]
-    G --> I["Bản cập nhật đã phát hành"]
-    H --> J["Recovered / closed theo bằng chứng"]
-    J --> K["Postmortem + sửa runbook/templates/checklists"]
+    B --> C["Symptom/journey runbook"]
+    C --> D["Triage / declare checklist"]
+    D --> E["Incident Command and timeline"]
+    E --> F["Mitigation runbook + guardrails"]
+    E --> G["Comms templates + approval"]
+    F --> H["Recovery checklist"]
+    G --> I["Published updates"]
+    H --> J["Recovered / closed per evidence"]
+    J --> K["Postmortem + fix runbooks/templates/checklists"]
 ~~~
 
-Sơ đồ là **luồng sử dụng thông tin**, không yêu cầu tất cả bước diễn ra tuần tự. Trong major incident, điều tra, giảm thiểu, phối hợp và truyền thông thường diễn ra **song song**.
+This diagram shows **information flow**, not strict sequential execution. In major incidents, investigation, mitigation, coordination, and communication typically run **in parallel**.
 
-### 17.2. Dữ liệu dùng chung để tránh mâu thuẫn
+### 17.2. Shared Sources of Truth to Avoid Contradictions
 
-| Trường | Nguồn chuẩn nên dùng | Những tài sản tham chiếu |
+| Field | Authoritative source to use | Referencing assets |
 | --- | --- | --- |
-| **service_id và owner** | Service catalog | Runbook, checklist, alert |
-| **On-call hiện tại** | Công cụ paging/on-call | Runbook, playbook, checklist |
-| **Incident ID, severity, impact, trạng thái** | Incident tracker | Mẫu thông báo, checklist, kênh điều phối |
-| **Dashboard/trace** | Hệ thống observability | Runbook, checklist recovery |
-| **Quyền thao tác** | IAM/PAM và access policy | Runbook, checklist mitigation |
-| **Chính sách công bố** | Communications policy | Mẫu thông báo, checklist duyệt |
-| **Phiên bản thao tác** | Repository/script được duyệt | Runbook, hậu kiểm |
+| **service_id and owner** | Service catalog | Runbooks, checklists, alerts |
+| **Current on-call** | Paging / on-call tool | Runbooks, playbooks, checklists |
+| **Incident ID, severity, impact, status** | Incident tracker | Comms templates, checklists, coordination channel |
+| **Dashboards / traces** | Observability system | Runbooks, recovery checklists |
+| **Operational rights** | IAM / PAM and access policy | Runbooks, mitigation checklists |
+| **Publication policy** | Communications policy | Comms templates, approval checklists |
+| **Operational script versions** | Approved repository/scripts | Runbooks, post-incident review |
 
-Nếu phải sao chép một giá trị, ghi rõ **nguồn, thời điểm và khả năng lỗi thời**. Tên người đang trực không nên được hardcode trong runbook; đây là loại dữ liệu biến động theo ca.
+If a value must be copied, state **source, timestamp, and staleness risk**. Never hardcode current on-call names inside runbooks; shifts rotate constantly.
 
-### 17.3. Truy cập khi chính công cụ tài liệu gặp sự cố
+### 17.3. Access When Documentation Tools Fail
 
-Một runbook rất tốt nhưng chỉ tồn tại trong wiki sau SSO đang lỗi sẽ không giúp người trực. Cần:
+A great runbook trapped on a wiki behind a broken SSO helps nobody. Maintain:
 
-- Đường đọc tài liệu dự phòng được phê duyệt và kiểm soát quyền;
-- Snapshot tối thiểu cho những runbook/phone routes quan trọng, có **phiên bản và cơ chế cập nhật**;
-- Mẫu thông báo/nhật ký có thể sử dụng khi chat/tracker gián đoạn;
-- Quy trình truy cập quyền khẩn riêng, **không nhúng secrets vào snapshot**;
-- Diễn tập người trực mới không có phiên đăng nhập cũ.
+- An approved, permission-controlled backup reading path;
+- minimal snapshots for critical runbooks/phone routes with **versions and update workflows**;
+- usable comms/log templates when chat/trackers go down;
+- separate emergency access workflows, **never embedding secrets in snapshots**;
+- drills with new on-call responders lacking old login sessions.
 
-Đường dự phòng phải được kiểm chứng về **tính độc lập với SSO/DNS/region**, không chỉ là một URL khác dùng cùng backend.
+Verify backup paths for **true independence from SSO/DNS/region**, not merely a second URL hitting the same backend.
 
-## 18. Quản trị phiên bản, rà soát và chất lượng
+## 18. Version Governance, Review, and Quality
 
-### 18.1. Vòng đời runbook và mẫu
+### 18.1. Lifecycle of Runbooks and Templates
 
-| Trạng thái | Ý nghĩa | Điều kiện chuyển tiếp |
+| Status | Meaning | Transition condition |
 | --- | --- | --- |
-| **Draft** | Nội dung đang soạn, chưa được xác minh | Có reviewer và phạm vi thử nghiệm |
-| **Reviewed** | Owner và chuyên môn liên quan đã đọc, kiểm tra logic | Còn phải chứng minh thực thi được |
-| **Tested / Verified** | Đã thử theo kịch bản, vai trò, quyền và phiên bản nêu rõ | Có bằng chứng và giới hạn kiểm thử |
-| **Partially verified** | Một số nhánh hoặc môi trường được thử | Gắn nhãn rõ các bước NOT TESTED |
-| **Stale** | Có thay đổi ảnh hưởng hoặc quá kỳ review, cần xác minh lại | Không dùng như bảo đảm khôi phục an toàn |
-| **Retired** | Không còn thuộc kiến trúc hiện tại | Giữ lịch sử cho postmortem nếu cần |
+| **Draft** | Authoring in progress, unverified | Has reviewer and test scope |
+| **Reviewed** | Owner and domain experts checked logic | Still must prove executability |
+| **Tested / Verified** | Tested for stated scenario, roles, permissions, and version | Has evidence and test limits |
+| **Partially verified** | Some branches or environments tested | Unchecked steps clearly marked NOT TESTED |
+| **Stale** | Impacting change occurred or past review window; needs re-check | Never treat as safe recovery guarantee |
+| **Retired** | No longer part of live architecture | Retain history for postmortems if needed |
 
-**Ngày cập nhật gần nhất không đủ chứng minh đã kiểm thử.** Cần lưu dấu **ai đã thử**, với vai trò và quyền gì, hệ thống ở phiên bản nào, tác vụ nào hoàn thành và giới hạn nào còn mở.
+**A recent edit date does not prove testing.** Record **who tested**, in which role/permissions, at which system version, what completed, and what limits remain.
 
-### 18.2. Những thay đổi buộc xem lại
+### 18.2. Changes Requiring Mandatory Review
 
-- Thay đổi API, logic retry, idempotency, feature flag, luồng giao dịch.
-- Tách/gộp dịch vụ, chuyển region/cloud/cluster, thay nguồn data hoặc replication.
-- Thay công cụ quan sát, alert label, tuyến on-call, quyền IAM/PAM hoặc cấu hình SSO.
-- Thay vendor, phương thức thanh toán, bảo mật, hợp đồng/điều kiện truyền thông.
-- Incident thật cho thấy runbook thiếu bước, dữ liệu sai, checklist bị bỏ qua hoặc mẫu thông báo gây hiểu nhầm.
-- Game day thất bại, người trực mới không tìm được tài liệu hoặc thao tác không an toàn.
+- API, retry logic, idempotency, feature flag, or transaction-flow changes.
+- Service splits/merges, region/cloud/cluster moves, data-source or replication changes.
+- Observability tool, alert label, on-call route, IAM/PAM permission, or SSO config updates.
+- Vendor, payment method, security, contract, or communication-rule changes.
+- Real incidents revealing missing runbook steps, bad data, skipped checklists, or misleading templates.
+- Failed game days where newcomers could not locate docs or executed unsafe steps.
 
-**Quy trình review** nên gắn với thay đổi kiến trúc và triển khai, không chỉ dựa vào lịch nhắc mỗi quý. Một runbook lỗi thời cần cảnh báo và owner sửa trước khi được dùng cho thao tác rủi ro cao.
+Tie **review triggers** to architecture and deploy changes rather than relying solely on quarterly reminders. Stale runbooks need prominent warnings and owner fixes before guiding risky work.
 
-### 18.3. Trách nhiệm duy trì
+### 18.3. Maintenance Accountability
 
-| Tài sản | Người chịu trách nhiệm nội dung | Người nên review |
+| Asset | Content owner | Required reviewers |
 | --- | --- | --- |
-| Runbook dịch vụ | Service owner / on-call rotation | Platform, data/security nếu liên quan |
-| SOP thay đổi nhạy cảm | Owner chuyên môn của tài nguyên | IAM/security, data owner hoặc approver phù hợp |
-| Playbook major incident | Incident management/SRE | IC, kỹ thuật, communications, CS/Business |
-| Mẫu thông báo | Communications / Customer Operations | IC, pháp lý/privacy/security khi cần |
-| Checklist theo giai đoạn | Incident management phối hợp các đội | Người trực thực tế, IC dự phòng và Scribe |
-| Bộ kiểm thử tài liệu | Owner tài sản + người phụ trách diễn tập | Người mới trực hoặc nhóm không phải tác giả |
+| Service runbook | Service owner / on-call rotation | Platform, data/security if relevant |
+| Sensitive-change SOP | Domain resource owner | IAM/security, data owner, or right approver |
+| Major incident playbook | Incident management / SRE | IC, engineering, Comms, CS/Business |
+| Comms templates | Communications / Customer Operations | IC, legal/privacy/security as needed |
+| Phase checklists | Incident management + teams | Active on-call, backup IC, Scribe |
+| Doc test suite | Asset owner + drill lead | New on-call or non-author reviewers |
 
-Người duy trì nên có **đường nhận feedback ngay sau incident**. Chẳng hạn một checkbox thiếu hoặc một URL lỗi cần tạo task sửa nhanh, không chờ postmortem lớn.
+Maintainers need a **fast post-incident feedback loop**. Fix a missing checkbox or broken URL via quick tasks rather than waiting for a lengthy postmortem.
 
-## 19. Kiểm thử tài liệu bằng tabletop và game day
+## 19. Testing Documentation via Tabletops and Game Days
 
-### 19.1. Vì sao chỉ đọc duyệt là chưa đủ?
+### 19.1. Why Reading Reviews Are Not Enough
 
-Người review có thể hiểu hết tài liệu vì đã thiết kế hệ thống, trong khi người trực mới không biết tên cluster cũ, thiếu quyền dashboard hoặc không hiểu từ “rollback an toàn”. Cần dùng người tham gia **không phải tác giả** và cho họ tiếp cận tài liệu như ca thật.
+Reviewers understand docs because they built the system, whereas a new on-call engineer may not recognize legacy cluster names, lack dashboard access, or misunderstand "safe rollback". Bring in **non-author participants** accessing docs like a live shift.
 
-| Cấp kiểm thử | Mục tiêu | Bằng chứng |
+| Test tier | Goal | Evidence |
 | --- | --- | --- |
-| **Static review** | Các mục bắt buộc, link, metadata và quyền đều có | Checklist review, owner ký xác nhận |
-| **Walkthrough** | Người trực tìm đúng runbook và chọn nhánh theo symptom | Thời gian tìm, câu hỏi phát sinh, link lỗi |
-| **Tabletop** | IC/Technical Lead/Communications hiểu điểm quyết định và thông điệp | Quyết định, draft mẫu, checklist có bằng chứng |
-| **Safe technical test** | Phép quan sát, dry-run, quyền và script hoạt động trong phạm vi đã duyệt | Log test, thay đổi vô hại hoặc sandbox |
-| **Controlled game day** | Công cụ và vai trò phối hợp khi có lỗi giả lập | Timeline, stop conditions, kết quả end-to-end |
-| **Incident feedback** | Runbook/mẫu/checklist hữu ích dưới áp lực thật | Action item từ hậu kiểm không đổ lỗi |
+| **Static review** | Mandatory sections, links, metadata, permissions present | Review checklist, owner sign-off |
+| **Walkthrough** | On-call finds right runbook and picks branch by symptom | Lookup time, questions raised, broken links |
+| **Tabletop** | IC/Technical Lead/Comms grasp decision points and messaging | Decisions, drafted notices, evidenced checklists |
+| **Safe technical test** | Queries, dry-runs, permissions, scripts work in approved scope | Test logs, harmless or sandbox runs |
+| **Controlled game day** | Tools and roles coordinate under simulated faults | Timeline, stop conditions, end-to-end results |
+| **Incident feedback** | Runbooks/templates/checklists hold up under real pressure | Action items from blameless reviews |
 
-Không cần làm gián đoạn production để chứng minh mọi thứ. **Không cố ý xóa dữ liệu, tắt audit hoặc gây lỗi SSO/PSP production** chỉ vì bài test. Với nhánh rủi ro cao, tabletop + sandbox và review phê duyệt có thể là bước phù hợp; ghi **chưa kiểm thử production** thay vì đánh dấu verified tuyệt đối.
+You do not need production outages to prove everything. **Never intentionally delete data, disable audits, or break prod SSO/PSPs** just for a test. For high-risk branches, tabletop + sandbox + approval reviews may be right; mark **not tested in production** rather than claiming absolute verification.
 
-### 19.2. Phiếu đánh giá runbook
+### 19.2. Runbook Evaluation Rubric
 
-1. Người mới trực có tìm được tài liệu từ alert trong thời gian mục tiêu không?
-2. Title/triggers có khớp dấu hiệu hay dẫn nhầm người đọc tới root cause giả định?
-3. Dashboard/trace có đúng vùng, đúng phiên bản và đủ mới?
-4. Bước nào thiếu quyền, chứa thuật ngữ mơ hồ hoặc yêu cầu trí nhớ người viết?
-5. Có **điểm dừng rõ** khi dữ liệu sai, mất audit, thiếu quan sát hoặc không đủ thẩm quyền?
-6. Cách rollback có được kiểm chứng; có trường hợp **không thể hoàn tác** chưa được ghi?
-7. Có thể chứng minh biện pháp đã giảm tác động người dùng, dữ liệu đúng, backlog được xử lý?
-8. Người tham gia có ghi đầy đủ quyết định, change ID và việc tồn không?
+1. Can a new responder locate the doc from an alert within target time?
+2. Do title/triggers match symptoms rather than steering readers into an assumed root cause?
+3. Are dashboards/traces scoped to the right region, version, and fresh enough?
+4. Do any steps lack permissions, use vague terms, or require author memory?
+5. Are **stop points clear** when data corrupts, audit drops, observability fails, or authority lacks?
+6. Is rollback verified; are **irreversible cases** explicitly flagged?
+7. Can responders prove user impact dropped, data is accurate, and backlogs drained?
+8. Did participants log full decisions, change IDs, and open follow-ups?
 
-Nếu một dòng không thể thực hiện, **đánh dấu FAIL hoặc PARTIALLY VERIFIED** và ghi owner sửa. Không hợp thức hóa bằng việc tác giả đứng cạnh hướng dẫn bằng lời.
+If a line cannot be executed, **mark FAIL or PARTIALLY VERIFIED** and assign a fix owner. Never validate docs by having the author stand beside the tester coaching verbally.
 
-### 19.3. Phiếu đánh giá mẫu thông báo và checklist
+### 19.3. Template and Checklist Evaluation Rubric
 
-- Mẫu giúp Communications gửi một bản cập nhật **khi chưa biết root cause** không?
-- Người thực hiện có điền được **phạm vi, thời điểm, next update** mà không bịa ETA?
-- Mẫu có vô tình phơi lộ internal ID, số cá nhân, dữ liệu giao dịch hoặc token không?
-- Có quy định rõ **người duyệt và kênh công bố**?
-- Checklist có đúng người chịu trách nhiệm và điểm kích hoạt; mục không áp dụng có cách ghi N/A?
-- Người dùng có hiểu **mitigated khác recovered/closed**?
-- Có thể ghi bằng chứng DONE/BLOCKED và chuyển việc tồn có owner không?
+- Do templates let Comms send an update **before root cause is known**?
+- Can drafters fill **scope, timestamps, next update** without inventing an ETA?
+- Do templates accidentally leak internal IDs, personal numbers, txn data, or tokens?
+- Are **approvers and release channels** explicit?
+- Do checklists assign clear owners and triggers, with N/A handling for non-applicable items?
+- Do users distinguish **mitigated from recovered/closed**?
+- Can teams log DONE/BLOCKED evidence and hand off owned remaining work?
 
-## 20. Một kịch bản tích hợp: 09:05 đến hậu kiểm
+## 20. Integrated Scenario: 09:05 Through Postmortem
 
-### 20.1. Dữ kiện ban đầu
+### 20.1. Initial Facts
 
-Hệ thống giả định bán sản phẩm trực tuyến có Checkout API, Payment Adapter, Order Database và Notification Worker. Lúc **09:05**, tỷ lệ hoàn tất trả trước ở region A giảm từ 98% xuống 79% trong cửa sổ đo; phản ánh khách hàng cho thấy một số người đã thấy giao dịch được chấp thuận nhưng chưa nhận mã đơn. Lúc 09:04 có thay đổi cấu hình routing, tuy nhiên **chưa chứng minh thay đổi là nguyên nhân**. Tỷ lệ hoàn tất trả sau vẫn tương đối bình thường.
+A hypothetical online store has Checkout API, Payment Adapter, Order Database, and Notification Worker. At **09:05**, prepaid completion in Region A drops from 98% to 79% over the measurement window; customer reports show charges approved without receiving order IDs. At 09:04 a routing config changed, though **causality is unproven**. Pay-on-delivery remains roughly normal.
 
-**Mục tiêu ứng phó:** Giảm lỗi trả trước mà không gây thu tiền trùng, giữ trạng thái đơn hàng đúng và thông báo trung thực cho khách hàng.
+**Response goal:** Reduce prepaid failures without causing double charges, preserve order consistency, and inform customers honestly.
 
-### 20.2. Tài sản nào dùng ở từng bước?
+### 20.2. Which Asset Applies at Each Step?
 
-| Mốc giả định | Hành động | Tài sản ứng phó | Bằng chứng và đầu ra |
+| Hypothetical time | Action | Response asset | Evidence and output |
 | --- | --- | --- | --- |
-| **09:06** | On-call xác minh ảnh hưởng và quyết định tuyên bố incident | Triage checklist + runbook checkout symptom | SLI theo phương thức và region, incident ID |
-| **09:08** | IC huy động Payments/Data Platform, mở kênh | IC checklist + playbook điều phối | Vai trò và workstreams có owner |
-| **09:10** | Communications gửi bản tin ban đầu | Mẫu nội bộ và thông báo khách hàng | Phạm vi đã biết, điều chưa rõ, lịch cập nhật |
-| **09:12** | Payments phân biệt timeout PSP với lỗi commit | Nhánh diagnose của runbook | Trace, DB evidence, giả thuyết có trạng thái |
-| **09:15** | Đề xuất rollback routing | Mitigation checklist + SOP phê duyệt | Quyền, version, data integrity, stop conditions |
-| **09:18** | Biện pháp được phép có hiệu lực trong phạm vi giới hạn | Runbook thao tác, change record | Change ID, actor, p95/error/journey sau thao tác |
-| **09:25** | Giao dịch mới tốt lên, còn pending transactions | Mẫu mitigated + recovery checklist | Cập nhật trung thực: tác động giảm, chưa xong đối soát |
-| **09:40** | Đối soát giao dịch và queue, xác nhận hành trình | Recovery checklist và owner dữ liệu | Bằng chứng khôi phục đúng phân đoạn |
-| **Sau sự cố** | Tổng hợp timeline và cải tiến | Closure checklist, postmortem template | Action items có owner, hạn và phép thử lại |
+| **09:06** | On-call checks impact and decides to declare incident | Triage checklist + checkout symptom runbook | SLIs by method/region, incident ID |
+| **09:08** | IC mobilizes Payments/Data Platform, opens channel | IC checklist + coordination playbook | Assigned roles and owned workstreams |
+| **09:10** | Comms dispatches initial notices | Internal & customer templates | Known scope, unknowns, update schedule |
+| **09:12** | Payments separates PSP timeouts from commit errors | Runbook diagnose branch | Traces, DB evidence, statused hypotheses |
+| **09:15** | Proposes routing rollback | Mitigation checklist + approval SOP | Rights, versions, data integrity, stop criteria |
+| **09:18** | Authorized action executes in bounded scope | Action runbook, change record | Change ID, actor, post-change p95/error/journey |
+| **09:25** | New txns improve; pending txns remain | Mitigated template + recovery checklist | Honest update: impact reduced, reconciliation ongoing |
+| **09:40** | Reconciles txns and queues, checks journeys | Recovery checklist and data owner | Recovery evidence across affected segments |
+| **Post-incident** | Synthesizes timeline and improvements | Closure checklist, postmortem template | Action items with owners, due dates, re-tests |
 
-Các con số và mốc là **ví dụ đào tạo**, không quy định SLO, severity hoặc ETA. Quyền phê duyệt phải dựa trên chính sách tổ chức và tính an toàn của thao tác cụ thể.
+Times and figures are **training examples**, not SLAs, severities, or ETAs. Approvals follow organizational policy and action safety.
 
-### 20.3. Ba đoạn thông tin nhất quán
+### 20.3. Three Consistent Messages
 
-**Cập nhật cho IC (09:12):**
+**Update to IC (09:12):**
 
-> “Paid-checkout success ở region A giảm từ khoảng 98% xuống 79% theo dashboard hành trình. Đang xác minh giao dịch PSP đã chấp thuận nhưng Order Database chưa có bản ghi tương ứng. Thay đổi routing lúc 09:04 đang được kiểm tra, chưa xác nhận là nguyên nhân. Payments chịu trách nhiệm tra PSP, Data Platform tra commit. Báo lại 09:20.”
+> "Paid-checkout success in Region A dropped from ~98% to 79% per journey dashboard. Checking PSP-approved transactions lacking matching Order Database rows. The 09:04 routing change is under review, not yet confirmed as cause. Payments owns checking PSP; Data Platform owns checking commits. Next report at 09:20."
 
-**Cập nhật cho khách hàng (09:12):**
+**Update to Customers (09:12):**
 
-> “Một phần khách hàng thanh toán trả trước có thể gặp khó khăn khi hoàn tất đơn hàng. Nhóm kỹ thuật đang xử lý và kiểm tra các giao dịch có kết quả chưa rõ. Nếu đã thanh toán nhưng chưa thấy mã đơn, vui lòng kiểm tra trạng thái qua kênh hỗ trợ trước khi thử lại. Chúng tôi sẽ cập nhật tiếp vào thời điểm đã công bố.”
+> "Some customers using prepaid payments may experience issues completing orders. Our engineering team is investigating and checking transactions with uncertain outcomes. If you were charged without seeing an order ID, please check status via support before retrying. We will update at the published time."
 
-**Cập nhật sau giảm thiểu (09:25):**
+**Post-Mitigation Update (09:25):**
 
-> “Tỷ lệ hoàn tất giao dịch mới đã cải thiện ở khu vực bị ảnh hưởng. Chúng tôi tiếp tục theo dõi và đối soát những giao dịch phát sinh trước đó có trạng thái chưa rõ. Chưa có kết luận cuối cùng về toàn bộ hậu quả; cập nhật tiếp theo sau mốc kiểm tra đã hẹn.”
+> "New transaction completion rates have improved in the affected area. We continue monitoring and reconciling earlier transactions with unclear states. No final conclusion on full impact yet; next update after the scheduled checkpoint."
 
-Ba thông điệp khác nhau về chi tiết nhưng **không mâu thuẫn**: đều phân biệt điều đã đo, điều chưa rõ và hậu quả cần xử lý. Tránh hứa “không mất đơn/không thu trùng” khi kiểm tra chưa hoàn tất.
+These three differ in detail yet **never contradict**: all separate measured facts, unknowns, and consequences under treatment. Avoid promising "no lost orders / no double charges" before verification finishes.
 
-## 21. Những lỗi thường gặp
+## 21. Common Mistakes
 
-| Lỗi | Vì sao nguy hiểm | Cách sửa |
+| Mistake | Why dangerous | Fix |
 | --- | --- | --- |
-| **Runbook chỉ ghi “kiểm tra log”** | Không biết log nào, phạm vi hay tín hiệu xác nhận | Chỉ rõ nguồn, bộ lọc, kết quả kỳ vọng và nhánh kế |
-| **Runbook chỉ dựa vào nguyên nhân đã đoán** | Người trực đi sai đường lúc chưa biết root cause | Lập index theo symptom/journey, có nhánh kiểm chứng |
-| **Không có tiền điều kiện/điểm dừng** | Thao tác khi thiếu quyền, thiếu dữ liệu hoặc quan sát | Ghi guardrails, stop, escalation và phương án thay |
-| **Copy lệnh từ blog vào production** | Sai phiên bản, môi trường hoặc tạo tác động phá hủy | Review script theo repo, dry-run/sandbox, quyền và change ID |
-| **“Rollback” được coi là luôn an toàn** | Migration/replication có thể làm dữ liệu không tương thích | Kiểm tra trạng thái dữ liệu và điều kiện hoàn tác thực |
-| **Mẫu thông báo quy lỗi cho vendor** | Một giả thuyết trở thành tuyên bố công khai sai | Viết theo bằng chứng và độ chắc chắn |
-| **Mẫu nào cũng có ô ETA bắt buộc** | Buộc người trực dự đoán khi chưa đủ dữ kiện | Cho phép “chưa có ETA đáng tin”; hẹn next update |
-| **Gửi bản cập nhật chưa duyệt** | Lộ dữ liệu hoặc vi phạm quy trình | Phân tách thu thập, soạn, duyệt và phát hành |
-| **Checklist quá dài, không có trigger** | Người trực bỏ qua khi khẩn | Checklist ngắn theo giai đoạn/vai trò; chi tiết ở runbook |
-| **Đánh dấu DONE mà không có evidence** | Tạo cảm giác recovered giả | Ghi nguồn chứng cứ, N/A và BLOCKED có lý do |
-| **Chỉ xem API khỏe để đóng incident** | Bỏ sót giao dịch pending, DLQ, dữ liệu sai | Recovery dựa trên hành trình và tính đúng đắn |
-| **Runbook chứa số cá nhân/secret** | Dễ lỗi thời và rò rỉ | Link tới nguồn on-call và hệ thống IAM có kiểm soát |
-| **Không thử với người trực mới** | Tác giả hiểu ngầm nhưng ca thật không dùng được | Tabletop với người không tham gia viết |
-| **Tài liệu chỉ ở wiki sau SSO lỗi** | Không mở được khi cần nhất | Bản dự phòng có phiên bản, quyền và diễn tập |
-| **Không cập nhật sau incident** | Điểm thiếu lặp lại trong sự cố sau | Action item có owner/hạn và phép kiểm tra lại |
+| **Runbook says only "check logs"** | Unclear which logs, scope, or confirmation signal | Specify sources, filters, expected results, next branches |
+| **Runbook assumes a guessed root cause** | Misleads on-call before root cause is known | Index by symptom/journey with verification branches |
+| **No preconditions / stop points** | Act without permissions, data, or observability | Document guardrails, stops, escalation, alternatives |
+| **Copy-pasting commands from blogs into prod** | Wrong version, environment, or destructive effect | Repo-reviewed scripts, dry-run/sandbox, rights, change ID |
+| **Treating "rollback" as always safe** | Migrations/replication can break compatibility | Verify data state and real reversal conditions |
+| **Comms template blames vendors** | Turns hypotheses into false public claims | Anchor in evidence and certainty tiers |
+| **Every template forces an ETA field** | Pressures responders into baseless guesses | Allow "no reliable ETA yet"; commit to next update |
+| **Sending unapproved updates** | Leaks data or violates policy | Separate gathering, drafting, approving, publishing |
+| **Overlong checklists with no triggers** | Ignored under crisis pressure | Short phase/role checklists; deep details in runbooks |
+| **Ticking DONE without evidence** | Creates false recovery confidence | Require evidence links; justify N/A and BLOCKED |
+| **Closing solely on healthy API metrics** | Misses pending txns, DLQs, corrupted data | Base recovery on journeys and correctness |
+| **Embedding personal phones/secrets in runbooks** | Goes stale and leaks credentials | Link to live on-call tools and controlled IAM |
+| **Never testing with newcomers** | Author's tribal knowledge fails live shifts | Tabletop with non-authors |
+| **Docs trapped on wiki behind failing SSO** | Unreadable when needed most | Versioned, permissioned, drilled backups |
+| **Skipping post-incident updates** | Same gaps repeat next outage | Owned/dated action items with re-tests |
 
-## 22. Bài tập áp dụng
+## 22. Applied Exercise
 
-**Bối cảnh:** Nền tảng đặt lịch khám có Appointment API, Identity, Slot Database, Payment Adapter, Event Bus và Notification Worker. Một lịch đã thanh toán được coi là hoàn tất khi **giữ được khung giờ, ghi dữ liệu đặt lịch đúng và có xác nhận thanh toán hợp lệ**. Tin nhắn SMS gửi bất đồng bộ sau khi đặt lịch được xác nhận. Vào cuối tuần, người dùng phản ánh “đã thanh toán nhưng không có mã lịch”; đồng thời Notification Worker có backlog và Identity xảy ra lỗi với một nhóm người dùng.
+**Context:** A medical booking platform has Appointment API, Identity, Slot Database, Payment Adapter, Event Bus, and Notification Worker. A prepaid booking is complete when **the slot is validly reserved, booking record saved accurately, and valid payment confirmation exists**. SMS sends asynchronously after confirmation. Over the weekend, users report "paid but no booking code"; simultaneously, Notification Worker has a backlog and Identity fails for a subset of users.
 
-**Yêu cầu thực hành:**
+**Practice tasks:**
 
-1. Tạo **chỉ mục ba runbook** theo symptom: đăng nhập lỗi, thanh toán có trạng thái chưa rõ, thông báo trễ. Với mỗi runbook ghi owner, trigger, nguồn chứng cứ và điều kiện chuyển nhánh.
-2. Viết **một runbook** cho tình huống thanh toán đã xác nhận nhưng lịch chưa tạo, gồm metadata, triage, ít nhất ba giả thuyết, tiền điều kiện, stop conditions, quyền phê duyệt, biện pháp giảm thiểu, rollback/đánh giá không thể hoàn tác và tiêu chí verification.
-3. Giải thích vì sao **Notification Worker backlog** có thể không là nguyên nhân trực tiếp khiến API đặt lịch thất bại, nhưng vẫn cần ghi như hậu quả có ảnh hưởng khách hàng.
-4. Viết **mẫu tuyên bố nội bộ** có severity tạm thời, IC, owner, impact, điều chưa rõ, mục tiêu và mốc cập nhật.
-5. Viết **mẫu thông báo khách hàng** khi chưa biết root cause; nêu cách tránh tạo giao dịch trùng mà không khẳng định lỗi do PSP.
-6. Viết **mẫu thông báo sau giảm thiểu** khi lịch mới đã tạo được nhưng còn các giao dịch cũ pending.
-7. Tạo **checklist trước thao tác** chuyển payment provider hoặc rollback Appointment API, có điều kiện an toàn dữ liệu và thẩm quyền.
-8. Tạo **checklist recovery** bao gồm đặt lịch trả trước/trả tại cơ sở, tính đúng đắn slot/payment, webhook, queue backlog và cohort từng vùng.
-9. Mô phỏng tình huống wiki/runbook chính không truy cập được vì SSO lỗi: người trực lấy bản dự phòng ở đâu, bằng cách nào biết phiên bản, và ai được dùng quyền khẩn?
-10. Lên buổi tabletop với người trực mới, IC, Technical Lead, Communications và Scribe; nêu bốn inject, kết quả PASS/FAIL và ba action item có owner/hạn/chứng cứ hoàn thành.
+1. Build a **three-runbook symptom index**: login failures, unclear payment state, delayed notifications. Record owner, trigger, evidence sources, and branch-pivot conditions for each.
+2. Write **one runbook** for payment confirmed without booking created: metadata, triage, at least three hypotheses, preconditions, stop conditions, approvals, mitigations, rollback/irreversibility assessment, and verification criteria.
+3. Explain why **Notification Worker backlog** may not be the direct cause of booking API failures yet still must be tracked as customer impact.
+4. Draft an **internal declaration template** with provisional severity, IC, owners, impact, unknowns, goal, and update time.
+5. Draft a **customer notice template** before root cause is known; show how to prevent duplicate charges without blaming the PSP.
+6. Draft a **post-mitigation notice template** when new bookings work while older transactions remain pending.
+7. Build a **pre-action checklist** for switching payment providers or rolling back Appointment API, with data-safety conditions and authority.
+8. Build a **recovery checklist** covering prepaid/pay-at-clinic bookings, slot/payment correctness, webhooks, queue backlogs, and regional cohorts.
+9. Simulate main wiki/runbooks unreachable via SSO outage: where do responders get backups, how do they verify version, and who can use emergency access?
+10. Plan a tabletop with a new on-call responder, IC, Technical Lead, Comms, and Scribe; give four injects, PASS/FAIL outcomes, and three action items with owners/due dates/verification evidence.
 
-**Gợi ý tự đối chiếu:**
+**Self-check hints:**
 
-- Runbook cần dẫn từ **dấu hiệu** tới **giả thuyết được kiểm chứng**, không khóa sẵn ở “PSP lỗi”.
-- Khi tình trạng giao dịch chưa rõ, **không retry thanh toán mù quáng** hoặc sửa bản ghi production không có kiểm soát.
-- Tin nhắn SMS gửi trễ có thể là vấn đề riêng nếu kết quả đặt lịch không phụ thuộc vào SMS, nhưng khách hàng vẫn có thể bị ảnh hưởng.
-- Không ghi “đã recovered” chỉ vì API trả 200; cần kiểm chứng slot, tiền, mã lịch, dữ liệu và backlog.
-- Một mẫu thông báo tốt có thể sử dụng **khi chưa biết nguyên nhân và ETA**, với lịch cập nhật rõ.
-- Các bước checklist quan trọng cần **owner, bằng chứng, trạng thái DONE/BLOCKED/N/A**, không đánh dấu theo cảm giác.
+- Runbooks must guide from **symptoms** to **testable hypotheses**, never locking onto "PSP down".
+- When transaction states are unclear, **never blindly retry payments** or run uncontrolled production edits.
+- Delayed SMS may be separate if bookings do not depend on SMS, though customers still feel impact.
+- Never mark "recovered" just for API HTTP 200; verify slots, money, booking codes, data, and backlogs.
+- Strong comms templates work **before root cause and ETA exist**, using clear update schedules.
+- Key checklist steps need **owners, evidence, and DONE/BLOCKED/N/A states**, not gut feelings.
 
-## 23. Checklist nghiệm thu bộ tài sản ứng phó
+## 23. Acceptance Checklist for the Response Asset Suite
 
-- [ ] Có **index runbook theo triệu chứng/hành trình**, không chỉ theo root cause.
-- [ ] Mỗi runbook có **service_id, phạm vi, owner, phiên bản, lần kiểm chứng và nguồn liên kết**.
-- [ ] Trình tự **triage → diagnose → decide → mitigate → verify/rollback → escalate/handoff** có điều kiện rõ.
-- [ ] Bước thay đổi production ghi **mục tiêu, tiền điều kiện, thẩm quyền, stop conditions, cách kiểm tra và rủi ro dữ liệu**.
-- [ ] Không có password/token/khóa bí mật hoặc số liên hệ cá nhân thiếu kiểm soát trong tài liệu.
-- [ ] Runbook liên kết dashboard, trace, service catalog, dependency map, IAM/SOP và tuyến on-call hiện tại.
-- [ ] Có mẫu **initial, periodic update, mitigated/monitoring, recovered/resolved và vendor escalation**.
-- [ ] Mẫu thông báo phân biệt **facts/hypotheses/unknowns**, phạm vi ảnh hưởng, hướng dẫn an toàn và next update.
-- [ ] Quyền **soạn/duyệt/công bố** được phân định; có luồng đặc biệt khi bảo mật, dữ liệu hoặc pháp lý liên quan.
-- [ ] Có checklist **triage/declaration, IC activation, mitigation, communications, recovery, handoff, closure** theo vai trò.
-- [ ] Checklist có trigger rõ, nội dung hành động ngắn, cách đánh dấu **DONE/BLOCKED/N/A** và chứng cứ.
-- [ ] Recovery checklist kiểm tra **SLI đầu-cuối, dữ liệu, các phân đoạn ảnh hưởng và backlog**, không chỉ sức khỏe thành phần.
-- [ ] Khi SSO/wiki/công cụ ghi nhật ký gặp sự cố, đội vẫn có đường truy cập tài sản **được phê duyệt, có phiên bản và bảo vệ dữ liệu**.
-- [ ] Đã review và thử bằng **người trực không phải tác giả**, trên môi trường/phạm vi được chấp thuận.
-- [ ] Những nhánh không thử được ghi **PARTIAL/NOT TESTED**, không tự đánh dấu verified.
-- [ ] Có owner cập nhật sau thay đổi kiến trúc, quyền, vendor, alert và sau sự cố.
-- [ ] Bộ tài sản hỗ trợ **timeline, quyết định, giao việc tồn, postmortem không đổ lỗi** và hành động kiểm thử lại.
+- [ ] **Runbook index organized by symptom/journey**, not solely by root cause.
+- [ ] Each runbook carries **service_id, scope, owner, version, last verified, and linked sources**.
+- [ ] Sequence **triage → diagnose → decide → mitigate → verify/rollback → escalate/handoff** has crisp conditions.
+- [ ] Production change steps state **goal, preconditions, authority, stop conditions, checks, and data risks**.
+- [ ] Zero passwords/tokens/secret keys or uncontrolled personal contacts inside documentation.
+- [ ] Runbooks link to dashboards, traces, service catalog, dependency maps, IAM/SOPs, and live on-call routes.
+- [ ] Templates cover **initial, periodic update, mitigated/monitoring, recovered/resolved, and vendor escalation**.
+- [ ] Communication templates separate **facts/hypotheses/unknowns**, affected scope, safety guidance, and next update.
+- [ ] **Draft/approve/publish** roles are clear; special workflows exist for security, data, or legal cases.
+- [ ] Checklists cover **triage/declaration, IC activation, mitigation, comms, recovery, handoff, closure** by role.
+- [ ] Checklists have clear triggers, concise actions, **DONE/BLOCKED/N/A** tracking, and evidence.
+- [ ] Recovery checklist checks **end-to-end SLIs, data, affected segments, and backlogs**, not just component health.
+- [ ] When SSO/wiki/loggers fail, teams still have **approved, versioned, data-protected** asset access.
+- [ ] Reviewed and tested by **non-author responders** in approved environments/scopes.
+- [ ] Untested branches marked **PARTIAL/NOT TESTED**, never self-certified verified.
+- [ ] Assigned owners update assets after architecture, permission, vendor, alert changes, and incidents.
+- [ ] Assets support **timelines, decisions, follow-up delegation, blameless postmortems**, and re-test actions.
 
-**Ghi nhớ:** Runbook giúp biết **nên kiểm tra và thao tác an toàn thế nào**; mẫu thông báo giúp biết **nói gì, với ai, bằng mức chắc chắn nào**; checklist bảo đảm **không bỏ qua điểm quyết định và bằng chứng quan trọng**. Một bộ tài sản thật sự sẵn sàng phải **tìm được, làm theo được, dùng được khi công cụ chính suy giảm, xác minh được kết quả và được cập nhật sau thay đổi/incident**. Nó giúp Incident Command điều phối hiệu quả mà không buộc mọi người phải dựa vào trí nhớ trong tình huống áp lực.
+**Key takeaway:** Runbooks tell responders **how to check and act safely**; communication templates tell them **what to say, to whom, with what certainty**; checklists ensure **critical decisions and evidence are never skipped**. A truly ready asset suite must be **findable, followable, usable when primary tools degrade, verifiable by outcome, and updated after changes/incidents**. It empowers Incident Command to coordinate smoothly without forcing anyone to rely on memory under pressure.

@@ -1,166 +1,167 @@
-# Khi nào dùng nhiều loại kho và chi phí phối hợp dữ liệu
+# When to Use Multiple Store Types and the Cost of Data Coordination
 
-## 1. Bối cảnh: một ứng dụng, nhiều nhu cầu truy cập
+## 1. Context: One Application, Multiple Access Needs
 
-Trong một ứng dụng Java, lựa chọn kho dữ liệu không chỉ là so sánh Redis, MongoDB, Cassandra và Neo4j rồi chọn sản phẩm “nhanh nhất”. Một tính năng thường có nhiều đường đọc/ghi với đặc tính khác nhau: dữ liệu giao dịch cần chính xác, dữ liệu cache cần phản hồi nhanh, chuỗi sự kiện tăng liên tục và quan hệ giữa thực thể cần được duyệt nhiều bước.
+In a Java application, selecting a data store is not just comparing Redis, MongoDB, Cassandra, and Neo4j and picking the "fastest" product. A single feature often has multiple read/write paths with distinct traits: transactional data needs accuracy, cached data needs fast responses, event streams grow continuously, and entity relationships require multi-hop traversal.
 
-**Polyglot persistence** là cách chủ động sử dụng nhiều mô hình/kho lưu trữ, mỗi kho phục vụ một nhóm nhu cầu rõ ràng. Cách này có thể cải thiện hiệu năng hoặc đơn giản hóa một số truy vấn, nhưng đồng thời phát sinh chi phí sao chép, đồng bộ, theo dõi, sửa lỗi và bảo đảm tính đúng đắn của dữ liệu.
+**Polyglot persistence** is the deliberate use of multiple storage models/stores, each serving a well-defined set of needs. This can improve performance or simplify certain queries, while simultaneously introducing costs for replication, synchronization, observability, debugging, and preserving data correctness.
 
-Bài học tập trung vào một câu hỏi thực hành:
+This lesson centers on one practical question:
 
-> **Khi nào lợi ích của việc bổ sung một kho dữ liệu mới đủ lớn để chấp nhận chi phí phối hợp dữ liệu giữa các kho?**
+> **When are the benefits of adding a new data store large enough to justify the cost of coordinating data across stores?**
 
-Sau bài học, người học có thể:
-- Nhận diện tình huống nên giữ một kho và tình huống đáng cân nhắc nhiều kho.
-- Xác định **nguồn sự thật** (*source of truth*) và những bản sao dữ liệu chỉ phục vụ đọc.
-- Phân tích cơ chế **cache-aside**, **transactional outbox**, consumer **idempotent** và **eventual consistency**.
-- Tính được phần chi phí từ bản sao dữ liệu, lưu lượng sự kiện, độ trễ và vận hành.
-- Thiết kế cách ứng dụng Java ứng phó với ghi một phần, retry, dữ liệu cũ, sự kiện trùng và sự kiện đến sai thứ tự.
+After this lesson, learners will be able to:
 
-### Ví dụ xuyên suốt
+- Identify situations where keeping a single store makes sense versus situations worth considering multiple stores.
+- Designate the **source of truth** and read-only data copies.
+- Analyze **cache-aside**, **transactional outbox**, **idempotent** consumers, and **eventual consistency**.
+- Estimate costs stemming from data copies, event traffic, propagation lag, and operations.
+- Design Java applications to cope with partial writes, retries, stale data, duplicate events, and out-of-order events.
 
-Một sàn thương mại điện tử có các nhu cầu:
+### Running Example
 
-| Nhu cầu | Truy cập chính | Kho có thể phù hợp |
+An e-commerce marketplace has the following needs:
+
+| Need | Primary Access | Potentially Suitable Store |
 | --- | --- | --- |
-| Chỉnh sửa thông tin sản phẩm, cập nhật giá niêm yết | Đọc/ghi thực thể theo mã; lọc thuộc tính sản phẩm | **MongoDB** cho dữ liệu sản phẩm chính |
-| Trả thông tin sản phẩm phổ biến trong vài mili giây | Lấy bằng khóa, chịu được cache miss | **Redis** làm cache |
-| Lưu và truy xuất nhiều sự kiện xem sản phẩm theo thiết bị/ngày | Ghi liên tục; lấy theo khóa phân vùng và thời gian | **Cassandra** làm bản ghi sự kiện/truy vấn theo thời gian |
-| Tìm các sản phẩm thường được xem cùng hoặc có quan hệ với nhau | Duyệt nhiều bước qua các liên kết | **Neo4j** làm mô hình đồ thị phục vụ gợi ý |
+| Edit product details, update listed prices | Read/write entity by ID; filter product attributes | **MongoDB** for primary product data |
+| Return popular product info in a few milliseconds | Key lookup, tolerates cache misses | **Redis** as a cache |
+| Store and query high-volume product view events by device/day | Continuous writes; read by partition key and time | **Cassandra** for event records / time-based queries |
+| Find products commonly viewed together or related | Multi-hop traversal across links | **Neo4j** as a graph model for recommendations |
 
-Đây là **ứng viên kiến trúc**, chưa phải quyết định bắt buộc. Nếu quy mô nhỏ, một MongoDB có chỉ mục phù hợp và cache trong tiến trình có thể đã đủ. Mỗi kho thêm vào phải giải quyết được một giới hạn có đo lường.
+These are **architectural candidates**, not mandatory choices. At small scale, a single MongoDB instance with proper indexes plus an in-process cache may suffice. Every added store must solve a measurable bottleneck.
 
-## 2. Bắt đầu bằng một kho, chỉ tách khi có nhu cầu rõ
+## 2. Start with One Store, Split Only When Clearly Needed
 
-Sử dụng nhiều công nghệ lưu trữ nên là **quyết định có căn cứ**, không phải mục tiêu tự thân. Một kho dữ liệu đơn giản thường có ưu điểm: ít kết nối, ít cách xử lý lỗi, ít bản sao phải đồng bộ và dễ xác định giao dịch có thành công hay không.
+Using multiple storage technologies should be an **evidence-based decision**, not a goal in itself. A single, simpler store usually offers advantages: fewer connections, fewer failure modes, fewer copies to sync, and clear visibility into whether a transaction succeeded.
 
-### 2.1. Những dấu hiệu đáng thêm kho
+### 2.1. Signs Worth Considering an Additional Store
 
-1. **Mẫu truy vấn khác biệt lớn.** Kho hiện tại lưu thực thể tốt, nhưng truy vấn qua nhiều cạnh của đồ thị rất đắt; hoặc quét hàng tỷ sự kiện theo thời gian gây ảnh hưởng đến truy vấn nghiệp vụ.
-2. **Yêu cầu tải khác biệt.** Cache giảm số lần đọc vào kho chính, hoặc kho sự kiện tách tải ghi phân tích khỏi tải ghi giao dịch.
-3. **Mục tiêu giữ dữ liệu khác nhau.** Session cần TTL ngắn; đơn hàng cần lưu lâu; sự kiện phân tích giữ theo chính sách riêng.
-4. **Cách mở rộng khác nhau.** Dịch vụ sản phẩm tăng theo số thực thể; luồng sự kiện tăng theo số sự kiện mỗi giây; gợi ý tăng theo số cạnh cần duyệt.
-5. **Có yêu cầu độc lập về khả dụng và hiệu năng.** Hệ gợi ý chậm không được làm API thanh toán thất bại; hệ phân tích ngừng cập nhật không được chặn việc tra cứu sản phẩm chính.
+1. **Sharply different query patterns.** The current store handles entities well, yet multi-hop graph traversals are prohibitively expensive; or scanning billions of time-series events degrades transactional queries.
+2. **Distinct load profiles.** A cache shields the primary store from read spikes, or an event store isolates analytical write load from transactional writes.
+3. **Different retention goals.** Sessions need short TTLs; orders need long-term retention; analytical events follow separate retention policies.
+4. **Different scaling axes.** The product service scales with entity count; event ingestion scales with events per second; recommendations scale with traversed edges.
+5. **Independent availability and performance requirements.** A slow recommendation engine must not break checkout APIs; paused analytics updates must not block core product lookups.
 
-Các dấu hiệu trên chỉ là điều kiện để **đánh giá**. Cần đo truy vấn, chi phí và các phương án đơn giản hơn trước khi tách.
+These signs are criteria to **evaluate**. Measure queries, costs, and simpler alternatives before splitting.
 
-### 2.2. Khi nào chưa nên dùng nhiều kho?
+### 2.2. When Should You Not Use Multiple Stores Yet?
 
-| Tình huống | Cách thử trước |
+| Situation | What to Try First |
 | --- | --- |
-| Truy vấn chậm do thiếu chỉ mục | Thiết kế/chỉnh chỉ mục, xem kế hoạch truy vấn và phân trang |
-| Lượng dữ liệu còn nhỏ, tải nhẹ | Dùng một hệ dữ liệu, giữ mô hình nhất quán dễ hiểu |
-| Chỉ cần vài phép truy vấn phân tích định kỳ | Thử aggregation, batch export hoặc hệ phân tích dùng chung hiện có |
-| Quan hệ chỉ gồm một đến hai bảng liên kết đơn giản | Xem xét truy vấn và chỉ mục trong kho hiện tại |
-| Cần thao tác cập nhật nhiều thực thể **cùng thành công hoặc cùng thất bại** | Ưu tiên giữ trong một ranh giới giao dịch đã được kho chính hỗ trợ |
-| Chưa có cách giám sát, sao lưu và khôi phục kho thứ hai | Hoàn thiện năng lực vận hành trước khi mở rộng kiến trúc |
+| Slow queries due to missing indexes | Design/tune indexes, inspect query plans and pagination |
+| Data volume is still small, light load | Use one data system, keep a simple consistency model |
+| Only a few periodic analytical queries are needed | Try aggregations, batch exports, or an existing shared analytics system |
+| Relationships involve only one or two simple joins | Evaluate queries and indexes in the current store |
+| Multi-entity updates must **all succeed or all fail together** | Prefer keeping them within a transaction boundary supported by the primary store |
+| No monitoring, backup, or recovery capability exists for a second store | Build operational readiness before expanding architecture |
 
-**Nguyên tắc:** chỉ đưa kho mới vào sau khi đã xác định được truy vấn nó sẽ phục vụ, chỉ số đánh giá thành công và cơ chế sửa dữ liệu khi bản sao lệch nguồn.
+**Principle:** introduce a new store only after defining the exact queries it will serve, success metrics, and mechanisms to repair copies when they drift from the source.
 
-## 3. Quyền sở hữu dữ liệu: một sự thật, nhiều cách đọc
+## 3. Data Ownership: One Truth, Many Views
 
-Kiến trúc nhiều kho dễ sai nhất khi các kho **cùng được phép tự ý thay đổi một thuộc tính nghiệp vụ**. Giả sử giá sản phẩm nằm ở cả MongoDB, Redis và Neo4j. Nếu từng kho nhận yêu cầu sửa giá độc lập thì giá nào đúng khi chúng không khớp nhau?
+Multi-store architectures break most easily when multiple stores **are allowed to independently mutate the same business attribute**. Suppose product price lives in MongoDB, Redis, and Neo4j. If each store accepts independent price updates, which price is right when they disagree?
 
-Một hướng thiết kế rõ ràng là:
+A clear ownership layout is:
 
-- **MongoDB** sở hữu bản ghi sản phẩm chính và quyết định kết quả cập nhật tên, giá, trạng thái.
-- **Redis** giữ bản sao có TTL để tăng tốc đọc; có thể bị xóa và tạo lại.
-- **Neo4j** giữ các nút/quan hệ cần cho truy vấn gợi ý; thuộc tính sản phẩm trên nút chỉ là bản chiếu (*projection*) phục vụ đồ thị.
-- **Cassandra** lưu sự kiện truy cập và hỗ trợ các truy vấn theo thiết bị/ngày; đây có thể là dữ liệu nghiệp vụ riêng có **nguồn gốc sự kiện** riêng, không mặc nhiên là bản sao của tài liệu MongoDB.
+- **MongoDB** owns the primary product record and decides updates to name, price, and status.
+- **Redis** holds a copy with TTL to speed up reads; it can be evicted and rebuilt.
+- **Neo4j** holds nodes/relationships needed for recommendation queries; product attributes on nodes are merely a *projection* serving the graph.
+- **Cassandra** stores view events and serves device/day queries; this can be distinct business data with its own **event source**, not automatically a copy of MongoDB documents.
 
-### 3.1. Sơ đồ luồng dữ liệu tham khảo
+### 3.1. Reference Data Flow Diagram
 
 ```mermaid
 flowchart LR
-    API["Java API"] -->|Lệnh ghi sản phẩm| Mongo[("MongoDB\nsản phẩm gốc")]
-    API -->|Đọc theo khóa| Redis[("Redis\ncache sản phẩm")]
+    API["Java API"] -->|Product write command| Mongo[("MongoDB\nprimary products")]
+    API -->|Read by key| Redis[("Redis\nproduct cache")]
     API -->|Cache miss| Mongo
-    Mongo -->|Outbox sau commit| Publisher["Outbox publisher"]
+    Mongo -->|Post-commit outbox| Publisher["Outbox publisher"]
     Publisher --> Bus[("Event stream / broker")]
     Bus --> Graph["Neo4j consumer\nprojection"]
     Bus --> Cache["Cache invalidation consumer"]
     Cache --> Redis
-    API -->|Sự kiện xem sản phẩm| Ingest["Ingestion pipeline"]
+    API -->|Product view event| Ingest["Ingestion pipeline"]
     Ingest --> EventBus[("Event stream")]
-    EventBus --> History["Cassandra consumer\nsự kiện theo thiết bị/ngày"]
+    EventBus --> History["Cassandra consumer\nevents by device/day"]
     EventBus --> Graph
 ```
 
-Không nên hiểu sơ đồ rằng MongoDB, Redis, Cassandra và Neo4j đều bắt buộc phải có hoặc dữ liệu trong bốn kho phải giống nhau. Có hai kiểu liên kết khác biệt:
+Do not interpret this diagram as requiring all four stores or identical data across them. There are two distinct kinds of relationships:
 
-**Bản sao dữ liệu (projection):** cùng một sự thật nguồn được biểu diễn theo cấu trúc phục vụ truy vấn khác. Ví dụ tên sản phẩm trên Neo4j có thể được cập nhật từ sự kiện `ProductRenamed` của MongoDB.
+**Data projection:** the same source truth represented in a different structure to serve another query shape. For example, a product name in Neo4j can be updated from MongoDB's `ProductRenamed` event.
 
-**Dữ liệu nghiệp vụ khác nhau:** luồng `ProductViewed` phát sinh từ hành vi xem sản phẩm, do hệ thu nhận sự kiện sở hữu. Cassandra lưu lịch sử; Neo4j có thể dựng quan hệ `VIEWED`/`SIMILAR` từ luồng đó. Không cần MongoDB làm chủ từng lượt xem.
+**Distinct business data:** a `ProductViewed` stream originates from viewing behavior, owned by the event ingestion system. Cassandra stores history; Neo4j can build `VIEWED`/`SIMILAR` links from that stream. MongoDB does not need to own every individual view event.
 
-### 3.2. Lập bảng quyền sở hữu ngay từ đầu
+### 3.2. Build an Ownership Matrix Upfront
 
-| Loại dữ liệu | Chủ sở hữu / nguồn gốc | Bản sao, chỉ mục phụ | Ai được ghi trực tiếp? | Cách phục hồi |
+| Data Type | Owner / Source of Truth | Copies, Secondary Indexes | Who Writes Directly? | Recovery Method |
 | --- | --- | --- | --- | --- |
-| Tên/giá/trạng thái sản phẩm | MongoDB | Redis cache; metadata trong Neo4j | Dịch vụ Product | Xây lại cache/graph projection từ nguồn hoặc sự kiện |
-| Session đăng nhập | Redis hoặc dịch vụ session được chọn | Thường không cần bản sao sản phẩm | Dịch vụ Identity/Session | Chính sách đăng nhập lại hoặc lưu bền theo yêu cầu |
-| Lượt xem sản phẩm | Hệ thu nhận sự kiện | Cassandra; liên kết trong Neo4j | Event ingestor | Replay event log còn lưu hoặc từ kho sự kiện có bản gốc |
-| Quan hệ người dùng tự tạo | Cần quyết định rõ một nguồn sở hữu | Bản chiếu trên graph nếu dữ liệu gốc ở nơi khác | Dịch vụ quan hệ được chỉ định | Replay hoặc rebuild theo nguồn đã chọn |
+| Product name/price/status | MongoDB | Redis cache; metadata in Neo4j | Product service | Rebuild cache/graph projections from source or events |
+| Login sessions | Redis or chosen session service | Usually no product copy needed | Identity/Session service | Re-login policy or durable persistence as required |
+| Product views | Event ingestion system | Cassandra; links in Neo4j | Event ingestor | Replay retained event log or rebuild from authoritative event store |
+| User-created relationships | Must designate one clear owner | Graph projection if source lives elsewhere | Designated relationship service | Replay or rebuild from chosen source |
 
-Cần ghi rõ **đường ghi có thẩm quyền**, **khả năng tái tạo** và **thời gian giữ nguồn**. Nếu luồng sự kiện chỉ giữ 7 ngày nhưng phải xây lại toàn bộ đồ thị từ một năm trước, quy trình rebuild sẽ thiếu dữ liệu. Vì vậy, khả năng tái tạo phải được kiểm chứng bằng một nguồn đủ lâu hoặc snapshot đáng tin cậy.
+Explicitly document the **authoritative write path**, **rebuildability**, and **source retention period**. If the event stream retains only 7 days yet rebuilding the entire graph requires a full year of history, rebuilds will miss data. Rebuildability must be verified against a sufficiently retained source or reliable snapshots.
 
-## 4. Bài toán cốt lõi: một yêu cầu không tạo giao dịch chung giữa nhiều kho
+## 4. The Core Challenge: One Request Does Not Create a Cross-Store Transaction
 
-Giả sử người bán đổi tên sản phẩm từ “Áo xanh” thành “Áo navy”. Hệ thống muốn cập nhật:
+Suppose a seller renames a product from "Blue Shirt" to "Navy Shirt". The system wants to update:
 
-1. MongoDB: tài liệu sản phẩm.
-2. Redis: giá trị cache.
-3. Neo4j: nhãn/tên trên nút sản phẩm.
-4. Một hệ thống sự kiện dùng để thông báo thay đổi.
+1. MongoDB: the product document.
+2. Redis: the cached value.
+3. Neo4j: the label/name on the product node.
+4. An event system notifying downstream consumers of the change.
 
-Cách gọi bốn API ghi liên tiếp trong một request có thể gặp tình huống:
+Calling four write APIs sequentially in a single request can hit this failure state:
 
 ```text
-MongoDB:  ghi thành công
-Redis:    xóa cache thành công
-Neo4j:    mất kết nối -> thất bại
-Broker:   chưa gửi event
+MongoDB:  write succeeded
+Redis:    cache delete succeeded
+Neo4j:    connection lost -> failed
+Broker:   event not sent yet
 ```
 
-API đã làm gì? Nếu trả lỗi rồi client retry, MongoDB có thể bị cập nhật lại; nếu trả thành công, Neo4j đang cũ. Một lệnh `try/catch` trong Java **không thể rollback** các lệnh đã commit ở kho khác.
+What has the API done? If it returns an error and the client retries, MongoDB may be updated again; if it returns success, Neo4j is stale. A `try/catch` block in Java **cannot roll back** commits already applied in another store.
 
-### 4.1. Không tự suy ra ACID xuyên kho
+### 4.1. Do Not Infer Cross-Store ACID
 
-- MongoDB có giao dịch trong phạm vi MongoDB khi cấu hình triển khai đáp ứng điều kiện.
-- Redis có thao tác nguyên tử và cơ chế giao dịch riêng, nhưng không tham gia giao dịch MongoDB chỉ vì hai client được gọi trong cùng phương thức Java.
-- Cassandra có mô hình ghi, nhất quán và thao tác điều kiện riêng, không tự đồng bộ commit với MongoDB.
-- Neo4j có giao dịch trong hệ Neo4j, nhưng giao dịch đó cũng không tự trở thành một phần của MongoDB transaction.
+- MongoDB supports transactions within MongoDB when deployment config meets prerequisites.
+- Redis has atomic commands and its own transaction mechanism, yet it does not join a MongoDB transaction simply because two clients are called inside the same Java method.
+- Cassandra has its own write, consistency, and conditional-operation model and does not automatically synchronize commits with MongoDB.
+- Neo4j has transactions inside Neo4j, which likewise do not automatically join a MongoDB transaction.
 
-Hình thức **distributed transaction/2PC** chỉ khả thi khi các thành phần liên quan thực sự hỗ trợ giao thức và có thể chấp nhận độ phức tạp của nó. Trong hệ MongoDB–Redis–Cassandra–Neo4j thông thường, không nên giả định có một giao dịch nguyên tử xuyên cả bốn kho.
+**Distributed transactions / 2PC** are only viable when all participating components genuinely support the protocol and the team accepts its complexity. In a typical MongoDB–Redis–Cassandra–Neo4j stack, do not assume an atomic transaction across all four stores.
 
-### 4.2. Chọn mức nhất quán theo chức năng
+### 4.2. Choose Consistency Levels per Feature
 
-| Dữ liệu/tính năng | Người dùng mong đợi | Hướng xử lý |
+| Data / Feature | User Expectation | Handling Approach |
 | --- | --- | --- |
-| Giá thanh toán và số tiền phải thu | Chính xác tại bước xác nhận đơn | Lấy/kiểm tra từ nguồn nghiệp vụ có thẩm quyền trong ranh giới giao dịch thích hợp |
-| Danh sách sản phẩm đã sửa trên trang quản trị | Người sửa nhìn thấy ngay thay đổi | Đọc từ kho chính hoặc cơ chế nhất quán theo phiên |
-| Cache trang sản phẩm cho khách | Có thể chịu dữ liệu cũ rất ngắn trong giới hạn nghiệp vụ | TTL, invalidation và kiểm soát thời gian cũ |
-| Gợi ý “sản phẩm liên quan” | Có thể chậm vài giây tùy yêu cầu | Projection bất đồng bộ, dữ liệu cuối cùng nhất quán |
-| Dashboard tổng lượt xem | Có thể trễ theo nhịp xử lý sự kiện | Event stream và materialized view |
+| Checkout price and amount due | Exact at order confirmation | Fetch/verify from the authoritative business source inside an appropriate transaction boundary |
+| Edited product list in admin portal | Editor sees changes immediately | Read from primary store or use session consistency |
+| Product page cache for shoppers | Can tolerate brief staleness within business bounds | TTL, invalidation, and bounded staleness |
+| "Related products" recommendations | May lag by a few seconds per requirements | Asynchronous projection, eventual consistency |
+| Total views dashboard | May lag per event processing cadence | Event stream and materialized views |
 
-Không nên dùng **cache hoặc bản chiếu chậm cập nhật** để đưa ra một quyết định vốn phải chính xác tại thời điểm giao dịch, trừ khi có cơ chế kiểm tra lại với nguồn sự thật.
+Never rely on a **cache or lagging projection** to make decisions that must be exact at transaction time, unless re-verified against the source of truth.
 
-## 5. Ba cách phối hợp dữ liệu phổ biến
+## 5. Three Common Data Coordination Patterns
 
-### 5.1. Cache-aside với Redis: đọc nhanh nhưng phải giải quyết dữ liệu cũ
+### 5.1. Cache-Aside with Redis: Fast Reads, Must Handle Stale Data
 
-Luồng đọc:
+Read path:
 
-1. Java hỏi Redis theo khóa `product:{id}`.
-2. Nếu có giá trị hợp lệ, trả về.
-3. Nếu cache miss, đọc MongoDB, tạo bản sao trong Redis với TTL và trả kết quả.
+1. Java queries Redis by key `product:{id}`.
+2. If a valid value exists, return it.
+3. On a cache miss, read MongoDB, populate Redis with a TTL, and return the result.
 
-Luồng ghi thường gặp:
+Common write path:
 
-1. Commit thay đổi ở MongoDB.
-2. Phát yêu cầu xóa hoặc cập nhật khóa cache.
-3. Lần đọc tiếp theo bị miss và lấy lại dữ liệu từ nguồn.
+1. Commit the change in MongoDB.
+2. Issue a delete or update for the cache key.
+3. The next read misses and reloads from the source.
 
-Ví dụ Java giản lược (các client đã được khởi tạo và được quản lý vòng đời ở nơi khác):
+Simplified Java example (clients initialized and lifecycle-managed elsewhere):
 
 ```java
 public Product findProduct(String productId) {
@@ -179,15 +180,15 @@ public Product findProduct(String productId) {
 }
 ```
 
-**Rủi ro race condition:** yêu cầu A đọc bản cũ từ MongoDB rồi tạm dừng; yêu cầu B cập nhật MongoDB và xóa cache; sau đó A ghi bản cũ vào Redis. Cache có thể trả giá trị sai đến khi TTL hết. Vì vậy, “ghi nguồn rồi xóa cache” giúp giảm xác suất cũ dữ liệu nhưng **không bảo đảm không bao giờ có stale read**.
+**Race condition risk:** request A reads an old version from MongoDB and pauses; request B updates MongoDB and deletes the cache key; then A writes the old version into Redis. The cache can serve stale values until TTL expires. Thus, "write source then delete cache" lowers staleness probability but **does not guarantee stale reads never occur**.
 
-Có thể tăng an toàn bằng cách dùng khóa theo `version`, chỉ cập nhật cache khi phiên bản mới hơn, TTL ngắn, đọc lại nguồn cho thao tác nhạy cảm hoặc các cơ chế đồng bộ phù hợp với SLA. Việc dùng version phải nhất quán ở cả khóa và bước xác định version hiện hành; bản thân đặt version trong payload không tự ngăn việc ghi lùi.
+Safety can be improved by keying by `version`, updating cache only when the version is newer, keeping TTLs short, re-reading the source for sensitive operations, or using sync mechanisms aligned with the SLA. Versioning must be consistent across both the key and current-version resolution; placing a version inside the payload alone does not stop stale overwrites.
 
-### 5.2. Transactional outbox: ghi nguồn và ý định phát sự kiện cùng một giao dịch
+### 5.2. Transactional Outbox: Writing Source State and Event Intent in One Transaction
 
-Vấn đề của cách “commit MongoDB xong mới publish sự kiện” là ứng dụng có thể chết **giữa hai bước**: dữ liệu gốc đã đổi nhưng không có sự kiện để dựng lại Neo4j hoặc xóa cache.
+The flaw with "commit MongoDB then publish event" is that the app can crash **between the two steps**: source data changed, yet no event exists to rebuild Neo4j or evict caches.
 
-**Transactional outbox** lưu một bản ghi sự kiện ở *outbox collection* **trong cùng giao dịch** với cập nhật sản phẩm tại MongoDB. Sau commit, một publisher riêng đọc outbox và phát sự kiện ra broker. Khi broker xác nhận, publisher ghi nhận trạng thái đã gửi.
+**Transactional outbox** writes an event record into an *outbox collection* **in the same transaction** as the MongoDB product update. After commit, a separate publisher reads the outbox and publishes events to a broker. Once the broker acknowledges, the publisher marks the record as published.
 
 ```mermaid
 sequenceDiagram
@@ -198,19 +199,19 @@ sequenceDiagram
     participant C as Consumers
     API->>DB: Begin transaction
     API->>DB: Update product + Insert outbox event
-    DB-->>API: Commit thành công
-    API-->>API: Trả kết quả ghi nguồn
-    P->>DB: Đọc các event chưa phát
+    DB-->>API: Commit succeeds
+    API-->>API: Return source write result
+    P->>DB: Read unpublished events
     P->>Q: Publish event(id, aggregateId, version)
     Q-->>P: ACK
     P->>DB: Mark published
-    Q->>C: Deliver event (có thể lặp)
-    C->>C: Kiểm tra version/id và cập nhật projection
+    Q->>C: Deliver event (may duplicate)
+    C->>C: Check version/id and update projection
 ```
 
-Nếu publisher gặp lỗi, bản ghi outbox vẫn còn để thử lại. Nếu broker đã nhận nhưng publisher chết trước khi đánh dấu đã gửi, sự kiện **có thể được phát lại**. Outbox giải quyết việc **không đánh mất ý định phát sau commit**, chứ không tự tạo khả năng xử lý **exactly once** từ đầu đến cuối.
+If the publisher fails, the outbox record remains for retry. If the broker receives the event yet the publisher crashes before marking it sent, the event **may be published again**. Outbox ensures **publishing intent is not lost after commit**, rather than magically giving end-to-end **exactly-once** processing.
 
-Ví dụ Java với MongoDB Sync Driver; giả định `products` và `outbox` là `MongoCollection<Document>`, đối tượng sản phẩm có trường `version` kiểu `long` đã được khởi tạo, và triển khai MongoDB hỗ trợ transaction:
+Java example with the MongoDB Sync Driver; assumes `products` and `outbox` are `MongoCollection<Document>`, product documents have an initialized `long` `version` field, and the MongoDB deployment supports transactions:
 
 ```java
 public void renameProduct(String productId, String newName) {
@@ -248,22 +249,22 @@ public void renameProduct(String productId, String newName) {
 }
 ```
 
-Đoạn mã minh họa **ranh giới ghi nguyên tử ở MongoDB**. Ứng dụng thực tế phải cấu hình session/transaction đúng với topology, index cần thiết, timeout, quyền truy cập, xử lý xung đột giao dịch, cập nhật version và idempotency cho **yêu cầu nghiệp vụ**. Nếu client gửi cùng lệnh đổi tên lần thứ hai sau khi mất kết quả trả về, việc tăng version lại có thể là một lần ghi khác; outbox một mình không làm thao tác đầu vào trở thành idempotent. Có thể dùng `requestId`/idempotency key và ràng buộc duy nhất để nhận diện cùng yêu cầu.
+This snippet illustrates the **atomic write boundary in MongoDB**. Production applications must configure sessions/transactions for the topology, create required indexes, set timeouts, enforce permissions, handle write conflicts, update versions, and make the **business request** idempotent. If a client resends the same rename command after losing the response, incrementing `version` again could become a second write; outbox alone does not make the incoming operation idempotent. A `requestId`/idempotency key and unique constraint can identify duplicate requests.
 
-Publisher có thể poll outbox, dùng change streams khi triển khai hỗ trợ, hoặc dùng nền tảng CDC phù hợp. Dù chọn cách nào, cần quản lý điểm tiếp tục (*resume*), cơ chế tránh nhiều publisher xử lý cùng bản ghi ngoài ý muốn, retry, quyền truy cập và sự kiện tồn đọng.
+The publisher may poll the outbox, use change streams when supported, or use a suitable CDC platform. Regardless of mechanism, handle resume checkpoints, prevent unintended concurrent processing by multiple publishers, and manage retries, permissions, and backlog accumulation.
 
-### 5.3. Consumer idempotent: chịu được trùng, chậm và đảo thứ tự
+### 5.3. Idempotent Consumers: Tolerating Duplicates, Delays, and Out-of-Order Events
 
-Giả sử cùng một sản phẩm có các sự kiện:
+Suppose the same product emits these events:
 
 ```text
-event-31: ProductRenamed, productId=P7, version=12, name="Áo navy"
-event-32: ProductRenamed, productId=P7, version=13, name="Áo đen"
+event-31: ProductRenamed, productId=P7, version=12, name="Navy Shirt"
+event-32: ProductRenamed, productId=P7, version=13, name="Black Shirt"
 ```
 
-Nếu consumer nhận `version=13` rồi sau đó nhận `version=12`, việc ghi đè vô điều kiện sẽ khiến Neo4j trở về tên cũ. Vì vậy, projection cần **chỉ áp dụng phiên bản mới hơn**. Việc so sánh version và ghi dữ liệu phải được thực hiện nguyên tử hoặc được bảo vệ bằng một cơ chế xử lý tuần tự phù hợp.
+If a consumer receives `version=13` and later receives `version=12`, unconditional overwriting will revert Neo4j to the old name. Therefore, projections must **apply only newer versions**. Version comparison and data writes must happen atomically or be serialized by a suitable processing mechanism.
 
-Một giao diện Java có thể diễn đạt ý định rõ ràng:
+A Java interface can express that intent clearly:
 
 ```java
 public void onProductRenamed(ProductRenamed event) {
@@ -273,112 +274,112 @@ public void onProductRenamed(ProductRenamed event) {
         event.newName()
     );
 
-    // applied == false khi phiên bản đã áp dụng mới hơn hoặc bằng.
-    // Chỉ ACK sau khi đã xử lý bền vững, kể cả khi bỏ qua sự kiện cũ.
+    // applied == false when the already-applied version is newer or equal.
+    // ACK only after durable processing, even when skipping stale events.
 }
 ```
 
-`applyIfNewer` là phương thức nghiệp vụ **cần tự cài đặt**, không phải API có sẵn của Neo4j. Khi triển khai phải bảo đảm kiểm tra version và cập nhật projection cùng nằm trong một ranh giới an toàn. Với Cassandra, lưu bản chiếu theo khóa xác định và dùng cơ chế chống xử lý lặp/thứ tự phù hợp; các ghi có điều kiện như LWT có chi phí cần đo. Chỉ dựa vào thứ tự thời gian nhận sự kiện hoặc `createdAt` không đủ an toàn khi đồng hồ và mạng có sai lệch.
+`applyIfNewer` is a business method **you must implement**, not a built-in Neo4j API. Implementations must ensure the version check and projection update sit inside a safe atomic boundary. With Cassandra, store projections by deterministic keys and apply suitable deduplication/ordering mechanisms; conditional writes like LWT carry latency that must be measured. Relying solely on arrival time or `createdAt` is unsafe when clocks and networks skew.
 
-Tối thiểu mỗi sự kiện nên có: `eventId` ổn định, `aggregateId`, `aggregateVersion` (nếu áp dụng thứ tự theo thực thể), `eventType`, `schemaVersion`, thời điểm phát sinh và payload tối thiểu. Để kiểm soát thứ tự, broker nên phân vùng theo `aggregateId` khi hỗ trợ; tuy vậy consumer vẫn cần thiết kế phù hợp với retry và replay.
+At minimum, each event should carry: a stable `eventId`, `aggregateId`, `aggregateVersion` (if per-entity ordering applies), `eventType`, `schemaVersion`, creation timestamp, and minimal payload. To help preserve order, brokers should partition by `aggregateId` when supported; consumers must still handle retries and replays safely.
 
-**Chọn quy tắc cho dữ liệu thiếu:** nếu nhận version 15 khi chưa từng thấy version 14, projection lưu **trạng thái đầy đủ** có thể áp dụng bản mới nhất; projection thực hiện **thay đổi gia tăng** (ví dụ “tăng số đếm lên 1”) có thể phải giữ thứ tự, yêu cầu đầy đủ sự kiện hoặc dùng phép gộp có đặc tính toán học phù hợp. Không nên áp dụng chung một thuật toán cho cả hai loại.
+**Choose rules for missing events:** if `version 15` arrives before `version 14` was ever seen, a projection storing **full state** can apply the latest snapshot; a projection applying **incremental deltas** (such as "increment count by 1") may need strict ordering, complete event history, or mathematically commutative operations. Never apply the same algorithm blindly to both types.
 
-## 6. Chi phí phối hợp dữ liệu không dừng ở dung lượng lưu trữ
+## 6. Coordination Cost Does Not Stop at Storage Capacity
 
-### 6.1. Chi phí đầu tư và vận hành
+### 6.1. Capital and Operational Costs
 
-| Khoản chi phí | Phát sinh từ đâu | Cần đo/kiểm soát |
+| Cost Item | Where It Comes From | What to Measure / Control |
 | --- | --- | --- |
-| **Hạ tầng** | Thêm cụm, replica, dung lượng đĩa, bộ nhớ và kết nối | Tài nguyên tối thiểu, đỉnh tải, chính sách autoscaling |
-| **Sao chép dữ liệu** | Product tồn tại ở MongoDB, cache Redis và projection Neo4j | Dung lượng bản sao, mức tăng theo số đối tượng, chi phí backup |
-| **Vận chuyển dữ liệu** | Broker, outbox polling, CDC, network traffic | Sự kiện/s, kích thước sự kiện, egress, backlog |
-| **Độ trễ đồng bộ** | Hàng đợi, retry, batch, thiếu tài nguyên consumer | P95/P99 propagation lag, độ trễ hiển thị |
-| **Độ phức tạp mã** | Nhiều driver, mapping, version, retry, xử lý lỗi | Số điểm tích hợp, contract tests cần thiết |
-| **Vận hành và hỗ trợ sự cố** | Theo dõi, nâng cấp, sao lưu, phục hồi và trực hệ thống | Thời gian khắc phục, người vận hành, mức độ sẵn sàng |
-| **An toàn và tuân thủ** | Dữ liệu người dùng hiện diện ở nhiều nơi | Phân quyền, mã hóa, thời hạn giữ, xóa dữ liệu cá nhân |
-| **Thay đổi schema** | Mỗi thay đổi nguồn ảnh hưởng nhiều consumer | Tương thích schema, backfill, rollout và rollback |
+| **Infrastructure** | Additional clusters, replicas, disk, memory, and connections | Minimum resources, peak load, autoscaling policies |
+| **Data duplication** | Product exists in MongoDB, Redis cache, and Neo4j projection | Copy volume, growth per object, backup costs |
+| **Data transport** | Broker, outbox polling, CDC, network traffic | Events/s, event size, egress, backlog |
+| **Sync lag** | Queues, retries, batches, under-resourced consumers | P95/P99 propagation lag, display delay |
+| **Code complexity** | Multiple drivers, mapping, versioning, retries, error handling | Number of integration points, required contract tests |
+| **Operations and on-call** | Monitoring, upgrades, backups, restores, on-call rotation | Mean time to repair, staffing, availability levels |
+| **Security and compliance** | User data replicated across multiple places | Access controls, encryption, retention limits, PII deletion |
+| **Schema evolution** | Every source change affects multiple consumers | Schema compatibility, backfills, rollouts, and rollbacks |
 
-Chi phí quan trọng nhất đôi khi là **khó xác định một lỗi dữ liệu xuất phát ở đâu**. Nếu giá hiển thị cũ, người vận hành phải biết nguồn MongoDB đã cập nhật chưa, outbox đã ghi chưa, sự kiện đã vào broker chưa, consumer có bị trễ không và cache có còn bản cũ không.
+Sometimes the highest cost is **debugging where a data discrepancy originated**. If a displayed price is stale, operators must determine whether MongoDB updated, outbox wrote, the broker received the event, consumers lagged, or the cache still holds an old copy.
 
-### 6.2. Tính thử tải dữ liệu
+### 6.2. Sample Data Load Calculation
 
-Giả định hệ thống nhận **1.000 sự kiện/giây**, mỗi sự kiện có payload trung bình **1 KB** (quy ước 1 KB = 1.000 byte). Khối lượng dữ liệu thô:
+Assume the system receives **1,000 events/second**, averaging **1 KB** payload each (convention: 1 KB = 1,000 bytes). Raw volume:
 
 ```text
-1.000 event/s × 1.000 byte/event = 1.000.000 byte/s ≈ 1 MB/s
-1 MB/s × 86.400 s/ngày = 86,4 GB/ngày
-86,4 GB/ngày × 30 ngày = 2.592 GB ≈ 2,59 TB / 30 ngày
+1,000 events/s × 1,000 bytes/event = 1,000,000 bytes/s ≈ 1 MB/s
+1 MB/s × 86,400 s/day = 86.4 GB/day
+86.4 GB/day × 30 days = 2,592 GB ≈ 2.59 TB / 30 days
 ```
 
-Nếu đồng thời lưu vào broker, một bảng Cassandra và một bản chiếu khác, tổng lượng ghi/lưu trữ có thể tăng đáng kể. Đây chỉ là **ước lượng payload thô**; dung lượng thực tế còn phụ thuộc vào định dạng, index, compression, replication factor, bản sao giữa vùng, metadata, retention và backup. **Không** được suy ra chi phí tiền thực tế bằng cách nhân thẳng số TB với một đơn giá chung.
+If stored concurrently in a broker, a Cassandra table, and another projection, total writes and storage can multiply substantially. This is only a **raw payload estimate**; real storage depends on encoding, indexes, compression, replication factor, cross-region copies, metadata, retention, and backups. **Never** estimate real monetary cost by multiplying raw TB directly by a generic unit price.
 
-Với mỗi event đầu vào, nếu hai consumer đều ghi một projection, hệ thống có thể phát sinh thêm khoảng **2.000 thao tác ghi projection/giây** trước khi xét batch, gộp sự kiện hoặc ghi trùng do retry. Vì thế một thay đổi nhỏ trong lượng sự kiện có thể kéo theo tải ở nhiều thành phần.
+For every incoming event, if two consumers each write a projection, the system can generate an extra **2,000 projection writes/second** before accounting for batching, coalescing, or retry duplicates. Thus a small rise in event rate can amplify load across multiple components.
 
-### 6.3. Độ trễ “tổng” và ngân sách nhất quán
+### 6.3. "Total" Latency and Consistency Budget
 
-Với một projection bất đồng bộ, thời gian dữ liệu xuất hiện ở kho đích xấp xỉ:
+For an asynchronous projection, the time until data appears in the target store is roughly:
 
 ```text
 Propagation lag =
-  thời gian phát hiện outbox
-+ thời gian publish và chờ broker
-+ thời gian chờ consumer
-+ thời gian xử lý/ghi projection
-+ thời gian chờ invalidation/TTL (nếu có)
+  outbox detection delay
++ broker publish and queue time
++ consumer queue wait time
++ projection processing/write time
++ invalidation/TTL wait time (if applicable)
 ```
 
-Những thành phần này là độ trễ có thể đo, không phải một giá trị cố định. Ví dụ SLA **minh họa** là “99% cập nhật tên sản phẩm nhìn thấy trên trang gợi ý trong 5 giây”. Khi đó phải đo **độ trễ đầu cuối p99**, không chỉ thời gian consumer ghi Neo4j.
+These components are measurable latencies, not fixed constants. For instance, an **illustrative** SLA is "99% of product name updates appear on the recommendation page within 5 seconds". In that case, measure **end-to-end p99 lag**, not just Neo4j consumer write time.
 
-Trong khi đó, yêu cầu “giá thanh toán luôn xác nhận từ nguồn giao dịch mới nhất” có thể không chấp nhận một projection bất đồng bộ cho quyết định cuối cùng. Hai chức năng cần **hợp đồng nhất quán khác nhau**, dù cùng tham khảo một sản phẩm.
+Meanwhile, "checkout price always verifies against the latest transactional source" cannot accept an asynchronous projection for final decisions. Two features require **different consistency contracts** even though they reference the same product.
 
-## 7. Xử lý lỗi theo điểm hỏng thực tế
+## 7. Failure Handling Mapped to Real Failure Points
 
-Một sơ đồ đồng bộ chỉ đáng tin khi mô tả được hệ thống làm gì sau khi lỗi xảy ra.
+A synchronization diagram is only credible when it specifies what happens after failures occur.
 
-| Điểm hỏng | Tác động thường gặp | Cách xử lý |
+| Failure Point | Common Impact | Mitigation |
 | --- | --- | --- |
-| MongoDB transaction thất bại | Product và outbox không cùng commit | Báo lỗi/tiếp tục theo chính sách retry; không phát sự kiện giả |
-| MongoDB commit thành công nhưng API mất kết nối trước phản hồi | Client không biết lệnh đã thành công chưa | Dùng request ID/idempotency key, kiểm tra trạng thái thay vì lặp mù |
-| Outbox publisher tạm dừng | Kho chính mới, projections cũ | Theo dõi tuổi bản ghi outbox, retry và phát lại khi hoạt động |
-| Publisher phát xong rồi chết trước đánh dấu | Broker có thể nhận sự kiện trùng | Dùng event ID ổn định và consumer idempotent |
-| Consumer nhận sự kiện sai thứ tự | Projection có nguy cơ ghi lùi | Version per aggregate, phân vùng theo khóa và xử lý nguyên tử |
-| Neo4j tạm thời không khả dụng | Tính năng gợi ý có thể chậm cập nhật hoặc lỗi | Queue/retry có giới hạn, suy giảm chức năng có kiểm soát |
-| Redis chứa bản cũ | Người dùng thấy thông tin cũ | TTL/invalidation, chống race, đọc lại nguồn cho quyết định quan trọng |
-| Cassandra có phân vùng quá lớn | Truy vấn chậm, tác động tài nguyên | Giới hạn partition theo kỳ, đo cardinality và hotspot |
-| Consumer gặp event không hiểu schema | Ngừng xử lý một phần luồng | Schema versioning, dead-letter queue và quy trình sửa/replay |
-| Phải xóa dữ liệu cá nhân | Bản gốc xóa nhưng cache/projection vẫn còn | Quy trình xóa lan truyền có trạng thái, xác minh và đối soát |
+| MongoDB transaction fails | Product and outbox do not commit together | Return error / follow retry policy; never emit phantom events |
+| MongoDB commits, yet API loses connection before replying | Client does not know if command succeeded | Use request ID/idempotency key; query status rather than blindly retrying |
+| Outbox publisher pauses | Primary is fresh, projections are stale | Monitor outbox record age, retry, and replay upon recovery |
+| Publisher sends then crashes before marking sent | Broker may receive duplicate events | Use stable event IDs and idempotent consumers |
+| Consumer receives out-of-order events | Projection risks reverting to older state | Per-aggregate versioning, key partitioning, and atomic processing |
+| Neo4j temporarily unavailable | Recommendations lag or fail | Bounded queues/retries, graceful degradation |
+| Redis serves stale copy | Users see outdated info | TTL/invalidation, race guards, re-read source for critical decisions |
+| Cassandra has oversized partitions | Slow queries, resource strain | Bound partitions by time period, monitor cardinality and hot spots |
+| Consumer hits unknown event schema | Part of stream stalls | Schema versioning, dead-letter queue, and fix/replay runbook |
+| Personal data must be deleted | Source deleted, yet cache/projections still retain it | Tracked cascading deletion workflow, verification, and reconciliation |
 
-### 7.1. Retry không phải lúc nào cũng an toàn
+### 7.1. Retries Are Not Always Safe
 
-Nếu request bị timeout, phía client không biết server có thực hiện thao tác hay chưa. Với thao tác đặt hàng, chuyển tiền hoặc cộng số lượt dùng, gửi lại có thể gây **ghi trùng**.
+When a request times out, the client does not know whether the server executed it. For placing orders, transferring funds, or incrementing usage counts, resending can cause **duplicate writes**.
 
-Phân biệt:
-- **Idempotent**: thực hiện lại cùng yêu cầu cho cùng kết quả nghiệp vụ; ví dụ cập nhật trạng thái sản phẩm theo version hoặc xử lý một `eventId` đã ghi nhận.
-- **Non-idempotent**: mỗi lần thực hiện lại có thể đổi kết quả, ví dụ tăng `counter` không có khóa chống trùng.
-- **Retryable**: lỗi được phân loại là tạm thời và thao tác có cơ chế lặp an toàn; cần backoff theo cấp số nhân với jitter, giới hạn số lần và timeout.
+Distinguish:
+- **Idempotent**: re-running the same request yields the same business outcome; e.g., updating product state by version or processing an already-recorded `eventId`.
+- **Non-idempotent**: each re-execution can alter the outcome; e.g., incrementing a `counter` without a deduplication key.
+- **Retryable**: the error is classified as transient and the operation has a safe retry mechanism; apply exponential backoff with jitter, max attempts, and timeouts.
 
-Không dùng retry vô hạn vì có thể khuếch đại quá tải và làm hàng đợi tăng nhanh. Khi vượt ngưỡng, giữ event để xử lý lại, chuyển luồng lỗi có kiểm soát hoặc hiển thị trạng thái xử lý cho nghiệp vụ thích hợp.
+Avoid infinite retries, which amplify overload and swell queues. Once thresholds are exceeded, retain events for reprocessing, route to controlled error handling, or surface an appropriate pending status to the business.
 
-### 7.2. Reconciliation và rebuild là chức năng cần thiết
+### 7.2. Reconciliation and Rebuilds Are Essential Capabilities
 
-Ngay cả khi đã có outbox, hệ thống vẫn có thể lệch dữ liệu do bug consumer, phát hiện sự kiện thiếu, thay đổi schema hoặc triển khai sai. Cần:
+Even with an outbox, stores can drift due to consumer bugs, missed events, schema changes, or bad deployments. You need:
 
-1. **Reconciliation:** đối soát định kỳ giữa nguồn và projection, ví dụ kiểm số sản phẩm, checksum theo nhóm, phiên bản mới nhất, tần suất sai lệch.
-2. **Repair:** cập nhật lại những thực thể bị lệch một cách idempotent; lưu dấu lỗi để truy vết.
-3. **Backfill:** nạp lại lịch sử khi tạo projection mới hoặc thay đổi mô hình dữ liệu; cần nguồn đủ lâu và cách xử lý thay đổi xảy ra trong lúc nạp.
-4. **Replay:** xử lý lại event theo mốc đã biết; tránh tạo ra tác dụng phụ bên ngoài một lần nữa nếu bản thân consumer không idempotent.
+1. **Reconciliation:** periodic checks comparing source and projections—such as product counts, grouped checksums, latest versions, and drift rates.
+2. **Repair:** idempotently re-syncing drifted entities; recording failure trails for investigation.
+3. **Backfill:** loading historical data when launching new projections or changing models; requires adequate source retention and handling concurrent updates during load.
+4. **Replay:** reprocessing events from a known offset; avoid re-triggering external side effects if consumers are not idempotent.
 
-Ví dụ muốn dựng lại Neo4j từ MongoDB, có thể snapshot trạng thái sản phẩm tại một mốc, áp dụng các thay đổi phát sinh sau mốc rồi chuyển hệ đọc sang projection mới. Cách xác định mốc nhất quán phụ thuộc vào topology và khả năng CDC; không thể chỉ “quét một lần” rồi mặc định sẽ không bỏ sót dữ liệu đang cập nhật.
+For example, to rebuild Neo4j from MongoDB, you can snapshot product state at a checkpoint, apply changes occurring after that checkpoint, and switch reads to the rebuilt projection. How a consistent checkpoint is established depends on topology and CDC support; you cannot simply "scan once" and assume no in-flight updates were missed.
 
-## 8. Tổ chức mã Java để cô lập sự phối hợp
+## 8. Organizing Java Code to Isolate Coordination
 
-Một lớp service gọi trực tiếp bốn driver dễ trộn logic nghiệp vụ với truyền dữ liệu. Có thể chia các ranh giới rõ ràng:
+A single service class calling four drivers directly mixes business logic with data transport. Separate boundaries cleanly:
 
 ```text
 ProductCommandService
-  -> ProductRepository (MongoDB, nguồn ghi)
-  -> OutboxRepository  (MongoDB, cùng transaction)
+  -> ProductRepository (MongoDB, write source)
+  -> OutboxRepository  (MongoDB, same transaction)
 
 OutboxPublisher
   -> EventBroker
@@ -395,7 +396,7 @@ ProductViewConsumer
   -> Neo4jRecommendationProjection
 ```
 
-### 8.1. Giao diện nên nói về nghiệp vụ, không buộc toàn hệ thống hiểu driver
+### 8.1. Interfaces Should Speak Business Terms, Not Expose Drivers
 
 ```java
 interface ProductRepository {
@@ -410,106 +411,106 @@ interface ProductCache {
 }
 
 interface ProductGraphProjection {
-    // Phải bảo đảm cập nhật version an toàn trong kho đích.
+    // Must enforce safe version updates in the target store.
     boolean applyIfNewer(ProductChanged event);
 }
 ```
 
-Không nhất thiết tạo abstraction quá tổng quát như `UniversalNoSqlRepository` vì Redis, Cassandra và Neo4j có cấu trúc và năng lực khác nhau. Mục tiêu là ngăn nghiệp vụ phụ thuộc vào câu lệnh riêng của từng kho, trong khi repository vẫn tận dụng ưu điểm của hệ tương ứng.
+You do not need an overly generic abstraction like `UniversalNoSqlRepository`, because Redis, Cassandra, and Neo4j have different structures and capabilities. The goal is to prevent business code from depending on store-specific commands while letting each repository leverage its engine's strengths.
 
-### 8.2. Tránh “dual write” trong command handler
+### 8.2. Avoid "Dual Writes" Inside Command Handlers
 
-Cách dễ mắc lỗi:
+An error-prone approach:
 
 ```java
-// KHÔNG BẢO ĐẢM CÙNG THÀNH CÔNG:
+// DOES NOT GUARANTEE JOINT SUCCESS:
 mongoProducts.save(product);
 neo4jProducts.save(product);
 redisCache.delete(product.id());
 ```
 
-Nếu dòng thứ hai thất bại, kho đầu đã commit. Lúc đó request có thể rơi vào trạng thái không rõ và không có bản ghi bền vững để phát lại cập nhật Neo4j.
+If the second line fails, the first store has already committed. The request enters an ambiguous state with no durable record to replay the Neo4j update.
 
-Một thiết kế có thể bảo đảm **MongoDB commit + outbox event** trong một giao dịch, rồi dùng consumer cập nhật Neo4j và cache. API trả thành công sau khi nghiệp vụ nguồn đã được ghi; giao diện có thể hiển thị rằng dữ liệu gợi ý sẽ cập nhật bất đồng bộ. Nếu nghiệp vụ yêu cầu tất cả hệ đích hoàn tất trước khi báo thành công, phải thiết kế một workflow có trạng thái, bước bù trừ hoặc thay đổi ranh giới sở hữu dữ liệu; không thể dùng outbox để biến toàn luồng thành giao dịch nguyên tử.
+A design can ensure **MongoDB commit + outbox event** inside one transaction, then rely on consumers to update Neo4j and caches. The API returns success once the authoritative business write is durable; the UI can indicate that recommendation data updates asynchronously. If the business requires every target store to finish before reporting success, design a stateful workflow with compensation or adjust ownership boundaries; an outbox cannot turn the entire cross-store flow into one atomic transaction.
 
-### 8.3. Chọn cách điều phối khi phải thay đổi nhiều nghiệp vụ
+### 8.3. Choosing Coordination Strategies for Multi-Domain Changes
 
-**Eventual projection** thích hợp khi kho đích chỉ là hình chiếu có thể dựng lại.
+**Eventual projection** fits when target stores are rebuildable read views.
 
-**Saga/workflow với trạng thái và bước bù** phù hợp hơn khi cần phối hợp nhiều **hành động nghiệp vụ có chủ sở hữu khác nhau**, chẳng hạn đặt hàng, giữ tồn kho và thanh toán. Saga không tự tạo tính nguyên tử; bước bù có thể thất bại và phải được theo dõi, thử lại, đối soát.
+**Stateful sagas/workflows with compensation** fit better when coordinating multiple **business actions with distinct owners**, such as ordering, inventory reservation, and payment. Sagas do not create atomicity; compensation steps can fail and must be tracked, retried, and reconciled.
 
-**Đọc trực tiếp từ nguồn** phù hợp khi yêu cầu chính xác tức thì nhưng số lần đọc vừa phải. Nếu mọi API luôn phải chờ cả MongoDB và Neo4j thì hệ thống phụ thuộc vào cả hai điểm lỗi; cần xác định thành phần nào là bắt buộc cho chức năng cụ thể.
+**Direct source reads** fit when immediate accuracy is required and read volume is moderate. If every API always waits synchronously on both MongoDB and Neo4j, the system inherits both failure domains; define which components are mandatory for each feature.
 
-## 9. Quyết định trước khi thêm kho: bài kiểm tra hiệu quả
+## 9. Decision Gate Before Adding a Store: Effectiveness Test
 
-Lập một **decision record** ngắn cho mỗi đề xuất bổ sung kho:
+Write a brief **decision record** for each proposed store addition:
 
-| Câu hỏi | Ví dụ câu trả lời cần có |
+| Question | Example Required Answer |
 | --- | --- |
-| Truy vấn/tính năng nào chưa đạt? | “P95 đọc danh sách 50 sự kiện gần nhất mỗi thiết bị vượt mục tiêu khi tăng tải.” |
-| Đã tối ưu kho hiện tại ra sao? | “Đã thử index, phân vùng logic, giới hạn trả về và kiểm tra execution plan.” |
-| Kho mới cải thiện điều gì đo được? | “Cassandra tổ chức theo partition device/day để đọc trong giới hạn.” |
-| Dữ liệu gốc nằm ở đâu? | “Hệ ingestor sở hữu event; Cassandra là kho lịch sử truy vấn.” |
-| Ai đồng bộ và khi nào? | “Consumer đọc stream, ghi theo khóa sự kiện, độ trễ được đo.” |
-| Khi cập nhật bị trễ hoặc mất thì sao? | “Có backlog, retry, replay; dashboard báo trễ và API suy giảm phù hợp.” |
-| Dự tính chi phí bao nhiêu? | “Tổng tài nguyên, lưu lượng, sao lưu, triển khai, on-call và sửa sự cố.” |
-| Làm sao bỏ kho mới nếu không hiệu quả? | “Có kế hoạch ngừng ghi, chuyển truy vấn, xóa bản sao an toàn.” |
+| Which query/feature is failing targets? | "P95 reading 50 latest events per device exceeds target under load growth." |
+| How was the current store optimized? | "Tested indexes, logical partitioning, result limits, and execution plans." |
+| What measurable gain does the new store bring? | "Cassandra organizes by device/day partitions to read within latency bounds." |
+| Where does authoritative data live? | "Ingestor owns events; Cassandra is the queryable history store." |
+| Who syncs it and when? | "Consumer reads stream, writes by event key; lag is measured." |
+| What if updates lag or fail? | "Backlog, retries, replay; lag dashboard and graceful API degradation." |
+| What is the estimated cost? | "Total compute/storage, traffic, backups, deployment, on-call, and incident effort." |
+| How do we remove the new store if ineffective? | "Plan to stop writes, reroute queries, and safely drop copies." |
 
-Có thể bắt đầu bằng **một vertical slice** thay vì chuyển toàn bộ hệ thống: chọn một truy vấn, ghi dữ liệu mẫu, benchmark trên phân bố tải thật, cố ý ngắt broker/consumer và đo thời gian phục hồi. Nếu lợi ích không vượt chi phí vận hành mới, giữ kiến trúc đơn giản hơn.
+Start with a **vertical slice** rather than migrating the whole system: pick one query, load sample data, benchmark under realistic skew, deliberately stop the broker/consumer, and measure recovery time. If gains do not exceed new operational costs, keep the simpler architecture.
 
-### 9.1. Các chỉ số cần thu thập
+### 9.1. Metrics to Collect
 
-| Nhóm | Chỉ số hữu ích |
+| Group | Useful Metrics |
 | --- | --- |
-| Trải nghiệm API | P50/P95/P99 latency, throughput, error rate |
-| Nguồn ghi | Commit latency, lỗi transaction, xung đột phiên bản |
-| Outbox/broker | Số event chưa phát, tuổi event cũ nhất, publish failure, consumer lag |
-| Projection | P95/P99 propagation lag, số event trùng/bỏ qua, độ lệch version |
-| Cache | Hit/miss rate, stale rate theo kiểm tra mẫu, eviction rate |
-| Vận hành | Storage growth, backup/restore success, chi phí tài nguyên, giờ xử lý sự cố |
+| API experience | P50/P95/P99 latency, throughput, error rate |
+| Write source | Commit latency, transaction errors, version conflicts |
+| Outbox/broker | Unpublished event count, oldest event age, publish failures, consumer lag |
+| Projections | P95/P99 propagation lag, duplicate/skipped event count, version drift |
+| Cache | Hit/miss rate, sampled staleness rate, eviction rate |
+| Operations | Storage growth, backup/restore success, resource cost, incident handling hours |
 
-Các số liệu phải gắn với **SLO nghiệp vụ**. Ví dụ đặt mục tiêu minh họa “99% thay đổi hiện diện trên trang gợi ý trong 5 giây” và “không dùng dữ liệu projection để chốt giá thanh toán”. Hai quy tắc này giúp đội phát triển biết lỗi trễ bao lâu thì phải cảnh báo và đường đọc nào phải kiểm tra nguồn.
+Tie metrics to **business SLOs**. For example, set illustrative targets like "99% of changes appear on the recommendation page within 5 seconds" and "never use projection data to finalize checkout prices". These two rules tell engineers how long lag can go before alerting and which read paths must verify against the source.
 
-## 10. Bảo mật, quyền riêng tư và vòng đời dữ liệu
+## 10. Security, Privacy, and Data Lifecycle
 
-Một bản ghi cá nhân nằm ở nhiều kho làm tăng bề mặt truy cập và số thao tác cần thực hiện khi sửa/xóa dữ liệu. Cần thiết kế:
+Replicating personal records across multiple stores widens the attack surface and complicates updates/deletes. Design for:
 
-- **Giảm dữ liệu sao chép:** Neo4j chỉ cần mã thực thể và thuộc tính để duyệt quan hệ thì không nên chép toàn bộ thông tin nhạy cảm của người dùng.
-- **Phân quyền riêng:** API Java và consumer dùng tài khoản với quyền tối thiểu; không dùng cùng một bộ thông tin xác thực có quyền quản trị mọi kho.
-- **Mã hóa và bí mật:** TLS trong truyền dữ liệu, chính sách mã hóa khi lưu và quản lý credentials/keys theo hệ thống triển khai.
-- **Xóa và thay đổi dữ liệu:** quy trình xóa từ nguồn phải lan đến Redis, Cassandra, Neo4j, bản sao lưu và log theo chính sách áp dụng. Sự kiện cũ khi replay không được tự ý tái tạo dữ liệu đã bị yêu cầu xóa; có thể cần tombstone hoặc danh sách chặn tái tạo.
-- **Thời hạn lưu:** TTL ở cache không đồng nghĩa đã xóa dữ liệu khỏi broker, backup hay bản chiếu khác.
-- **Kiểm toán:** theo dõi actor, thời điểm, version và quyết định cập nhật của nguồn, nhưng không ghi payload nhạy cảm vào log tràn lan.
+- **Data minimization:** if Neo4j only needs entity IDs and relationship attributes, do not copy sensitive user details into it.
+- **Separate privileges:** Java APIs and consumers should use least-privilege accounts, never sharing one admin credential across all stores.
+- **Encryption and secrets:** TLS in transit, encryption at rest policies, and managed credentials/keys per deployment environment.
+- **Deletion and mutation propagation:** deletions at the source must cascade to Redis, Cassandra, Neo4j, backups, and logs per policy. Replaying old events must not resurrect deleted data; tombstones or suppression lists may be required.
+- **Retention periods:** cache TTL expiration does not delete data from brokers, backups, or other projections.
+- **Auditing:** track actor, timestamp, version, and source update decisions without dumping sensitive payloads into logs.
 
-Một pipeline đồng bộ “chạy được” chưa đủ; nó phải hỗ trợ sửa, xóa, phục hồi và truy vết trong vòng đời dữ liệu.
+A sync pipeline that merely "works on happy paths" is insufficient; it must support updates, deletes, recovery, and traceability throughout the data lifecycle.
 
-## 11. Bài tập tình huống: thêm Neo4j vào hệ thống hiện có?
+## 11. Case Study Exercise: Should We Add Neo4j to an Existing System?
 
-Hệ thống hiện chỉ dùng **MongoDB** để quản lý sản phẩm và **Redis** để cache. Nhóm sản phẩm muốn thêm tính năng “khách mua sản phẩm A thường quan tâm sản phẩm B”, đồng thời giữ nguyên yêu cầu giá thanh toán phải chính xác.
+The system currently uses **MongoDB** for products and **Redis** for caching. Product management wants to add "customers who bought product A often browse product B" while keeping checkout price accuracy intact.
 
-**Đề bài:**
+**Tasks:**
 
-1. Tính năng gợi ý có thật sự cần Neo4j ngay không? Hãy đề xuất một phép đo hoặc prototype để so sánh với truy vấn/aggregation hiện có.
-2. Nếu chọn Neo4j, trường nào từ tài liệu MongoDB cần sao chép? Trường nào không cần?
-3. Viết luồng khi tên sản phẩm đổi và giải thích chuyện gì xảy ra nếu Neo4j mất kết nối 10 phút.
-4. Hai sự kiện cùng sản phẩm đến sai thứ tự; consumer phải dùng dữ liệu nào để biết sự kiện mới?
-5. Người dùng xóa lịch sử xem sản phẩm. Cần kiểm tra các kho và luồng sự kiện nào để tránh tái xuất hiện dữ liệu?
-6. Nêu ba chỉ số cho phép quyết định kho mới có đáng giữ hay không.
+1. Does the recommendation feature immediately require Neo4j? Propose a benchmark or prototype comparing it against existing queries/aggregations.
+2. If Neo4j is selected, which fields from MongoDB documents should be replicated? Which should not?
+3. Trace the flow when a product name changes and explain what happens if Neo4j loses connectivity for 10 minutes.
+4. Two events for the same product arrive out of order; what data must the consumer use to identify the newer event?
+5. A user deletes their product view history. Which stores and event streams must be checked to prevent deleted data from reappearing?
+6. List three metrics to decide whether the new store is worth keeping.
 
-**Gợi ý phương án:**
+**Solution hints:**
 
-- Đầu tiên đo thời gian truy vấn gợi ý, lưu lượng, độ sâu quan hệ, chất lượng kết quả và chi phí của giải pháp hiện tại. Thử dữ liệu thực tế với Neo4j khi truy vấn nhiều bước là điểm nghẽn đã rõ.
-- Chỉ sao chép `productId`, trạng thái hiển thị và thuộc tính tối thiểu để dựng quan hệ; **giá thanh toán** vẫn được kiểm tra từ nguồn nghiệp vụ.
-- Khi đổi tên, ghi MongoDB + outbox trong cùng transaction. Publisher phát `ProductRenamed(eventId, productId, version, newName)`; projection consumer ghi Neo4j theo version. Khi Neo4j ngừng hoạt động, sự kiện được giữ để retry/replay và UI gợi ý có thể dùng dữ liệu cũ trong ngưỡng được công bố hoặc tạm ẩn tính năng.
-- Consumer dùng `aggregateVersion` và thao tác cập nhật có điều kiện để tránh ghi lùi; trùng `eventId` không được gây tác dụng phụ thêm.
-- Quy trình xóa phải bao gồm nguồn của lịch sử, bản chiếu Cassandra/Neo4j nếu có, cache, retention trong stream và khả năng replay; cần lưu dấu xóa phù hợp.
-- Đo độ trễ gợi ý p95/p99, propagation lag và chi phí vận hành/tài nguyên, kèm độ chính xác hoặc hiệu quả của gợi ý nếu nghiệp vụ yêu cầu.
+- First measure recommendation query latency, traffic, relationship depth, result quality, and cost on the current solution. Prototype on real data with Neo4j only once multi-hop traversal proves a clear bottleneck.
+- Replicate only `productId`, visibility status, and minimal attributes needed for relationships; **checkout prices** remain verified against the authoritative business source.
+- On rename, write MongoDB + outbox in one transaction. The publisher emits `ProductRenamed(eventId, productId, version, newName)`; the projection consumer updates Neo4j by version. When Neo4j is down, events remain queued for retry/replay and recommendation UI can serve stale data within stated thresholds or gracefully hide the widget.
+- The consumer uses `aggregateVersion` and conditional updates to prevent regressions; duplicate `eventId` deliveries must cause no extra side effects.
+- Deletion must cover the history source, Cassandra/Neo4j projections if present, caches, stream retention, and replay paths; maintain proper deletion markers.
+- Measure recommendation p95/p99 latency, propagation lag, and operational/resource cost, along with recommendation accuracy or conversion effectiveness if required by the business.
 
-## 12. Các điểm cần ghi nhớ
+## 12. Key Takeaways
 
-- **Thêm kho để phục vụ mẫu truy cập khác biệt có đo lường**, ví dụ cache theo khóa, sự kiện theo thời gian và truy vấn nhiều bước quan hệ.
-- **Chỉ định nguồn sự thật và ranh giới quyền ghi** cho từng loại dữ liệu; projection là bản sao có thể trễ và cần khả năng dựng lại.
-- **Nhiều lệnh ghi liên tiếp trong Java không phải giao dịch xuyên kho.** Dùng transaction của nguồn + outbox cho thông điệp thay đổi, consumer idempotent, version và replay khi phù hợp.
-- **Chi phí phối hợp** bao gồm dung lượng, băng thông, độ trễ nhất quán, công viết mã, theo dõi, phục hồi, bảo mật và thời gian trực xử lý sự cố.
-- **Thiết kế cả lúc hệ thống hỏng:** retry giới hạn, queue tồn đọng, dữ liệu đến sai thứ tự, cache cũ, backfill và xóa dữ liệu là các tình huống phải giải quyết trước khi đưa vào vận hành.
-- **Giữ giải pháp ít kho nhất vẫn đáp ứng SLO và tính đúng đắn.** Khi thêm kho, phải có bằng chứng lợi ích vượt chi phí phối hợp.
+- **Add stores only to serve distinct, measurable access patterns**, such as key caches, time-series events, and multi-hop relationship queries.
+- **Designate sources of truth and write boundaries** per data type; projections are derived copies that may lag and must be rebuildable.
+- **Sequential writes in Java do not form cross-store transactions.** Use source transactions + outbox for change messages, idempotent consumers, versions, and replays where appropriate.
+- **Coordination costs** encompass storage, bandwidth, consistency lag, code effort, monitoring, recovery, security, and on-call incident labor.
+- **Design for failure:** bounded retries, backlog queues, out-of-order events, stale caches, backfills, and deletions must be solved before production launch.
+- **Keep the fewest stores that meet SLOs and correctness.** Adding a store requires evidence that benefits outweigh coordination costs.

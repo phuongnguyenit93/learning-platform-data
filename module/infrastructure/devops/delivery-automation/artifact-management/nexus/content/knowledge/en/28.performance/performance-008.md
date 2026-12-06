@@ -1,249 +1,249 @@
-# Kiểm thử tải với giới hạn và dữ liệu gần thực tế
+# Load Testing with Realistic Bounds and Data
 
-> **Chương:** Hiệu năng. **Học phần:** DEVOPS_DELIVERY_AUTOMATION_ARTIFACT_MANAGEMENT_NEXUS — học vận hành Sonatype Nexus Repository để quản lý và phân phối artifact trong chuỗi build và phát hành, gồm hosted/proxy/group repository, Maven, npm, Docker registry, retention, quyền truy cập, CI/CD, backup và xử lý sự cố.
+> **Chapter:** Performance. **Module:** DEVOPS_DELIVERY_AUTOMATION_ARTIFACT_MANAGEMENT_NEXUS — learn to operate Sonatype Nexus Repository to manage and distribute artifacts across build and release pipelines, including hosted/proxy/group repositories, Maven, npm, Docker registry, retention, access control, CI/CD, backup, and troubleshooting.
 
-## 1. Bài toán: một con số RPS không mô tả được tải thật
+## 1. Problem Statement: A Single RPS Number Does Not Describe Real Load
 
-Một Nexus phục vụ hàng trăm pipeline. Khi nhóm platform chạy thử bằng cách GET lặp một file nhỏ, hệ thống đạt 2.000 request/giây. Nhưng trong giờ phát hành, Maven restore chậm, Docker pull timeout, npm metadata request tăng vọt và publisher upload artifact lớn bị nghẽn. Benchmark trước đó không dự đoán được hiện tượng này vì chỉ đo một endpoint, một kích thước file và cache đã nóng.
+A Nexus instance serves hundreds of pipelines. When the platform team tests by repeatedly sending GET requests for one small file, the system reaches 2,000 requests/second. Yet during release hours, Maven restores crawl, Docker pulls time out, npm metadata requests surge, and publishers uploading large artifacts stall. The earlier benchmark failed to predict this because it measured only one endpoint, one file size, and a warm cache.
 
-Hiệu năng repository manager phụ thuộc vào hỗn hợp thao tác:
+Repository manager performance depends on the mix of operations:
 
-- Client đọc metadata, kiểm tra version và tải asset.
-- CI tải dependency qua group/proxy, với cache hit và cache miss.
-- Developer và pipeline pull Docker layer; nhiều layer được dùng chung.
-- Publisher upload package, image layer hoặc archive có kích thước khác nhau.
-- Task nền chạy cleanup, rebuild index, compact hoặc backup.
-- Database, blob store, network và reverse proxy chịu tải đồng thời.
+- Clients reading metadata, checking versions, and downloading assets.
+- CI resolving dependencies through groups/proxies with both cache hits and cache misses.
+- Developers and pipelines pulling Docker layers, many of which are shared.
+- Publishers uploading packages, image layers, or archives of varying sizes.
+- Background tasks running cleanup, index rebuilds, compaction, or backups.
+- Database, blob store, network, and reverse proxy handling concurrent load.
 
-Một bài kiểm thử hữu ích phải tái hiện các đặc điểm này trong giới hạn an toàn, rồi đo latency, throughput, tỷ lệ lỗi và tài nguyên ở từng lớp.
+A useful test must reproduce these characteristics within safe bounds, then measure latency, throughput, error rates, and resource consumption at every layer.
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Xây dựng workload profile gần với cách developer và CI dùng Nexus.
-2. Chuẩn bị dataset có phân bố kích thước, số component và độ nóng cache phù hợp.
-3. Định nghĩa giới hạn tải, ramp-up, steady state, spike, soak và stop conditions.
-4. Đo p50/p95/p99 latency, successful throughput, error rate, bytes và tài nguyên.
-5. Phân biệt bottleneck ở Nexus JVM, database, blob store, disk, network, proxy hoặc client.
-6. So sánh cold-cache và warm-cache, read-heavy và mixed read/write.
-7. Viết báo cáo benchmark có điều kiện thử, giới hạn, kết quả và quyết định capacity.
+1. Build workload profiles close to how developers and CI use Nexus.
+2. Prepare datasets with realistic size distributions, component counts, and cache warmth.
+3. Define load bounds, ramp-up, steady state, spike, soak, and stop conditions.
+4. Measure p50/p95/p99 latency, successful throughput, error rate, bytes, and resources.
+5. Distinguish bottlenecks across Nexus JVM, database, blob store, disk, network, proxy, or client.
+6. Compare cold-cache vs warm-cache, and read-heavy vs mixed read/write.
+7. Write benchmark reports stating test conditions, limitations, results, and capacity decisions.
 
-Các ví dụ dùng Nexus self-hosted và repository thử nghiệm. Không chạy stress test hoặc upload lớn vào Nexus production nếu chưa có change approval, giới hạn tốc độ và phương án dừng.
+Examples use self-hosted Nexus and test repositories. Never run stress tests or large uploads against production Nexus without change approval, rate limits, and a stop plan.
 
-## 2. Mục tiêu và phạm vi của một bài load test
+## 2. Objectives and Scope of a Load Test
 
-Trước khi chọn công cụ, ghi rõ câu hỏi cần trả lời:
+Before picking a tool, write down the exact questions to answer:
 
-- Nexus đáp ứng được 300 CI worker tải dependency đồng thời không?
-- Docker pull p95 có giữ dưới 1,5 giây khi cache đã nóng không?
-- Cache miss tới upstream có làm tăng latency toàn hệ thống không?
-- Upload 500 MB có ảnh hưởng download của pipeline khác không?
-- Blob store S3 có chịu được số request/byte dự kiến ở giờ cao điểm không?
-- Sau khi thêm repository hoặc tăng component count, throughput thay đổi thế nào?
+- Can Nexus handle 300 CI workers resolving dependencies concurrently?
+- Does Docker pull p95 stay under 1.5 seconds when the cache is warm?
+- Do proxy cache misses to upstream raise system-wide latency?
+- Does a 500 MB upload degrade downloads for other pipelines?
+- Can the S3 blob store sustain expected peak request/byte rates?
+- After adding repositories or growing component counts, how does throughput change?
 
-### 2.1. Phân biệt load, stress, spike và soak
+### 2.1. Distinguishing Load, Stress, Spike, and Soak
 
-| Loại test | Mục tiêu | Cách chạy | Kết thúc khi |
+| Test Type | Goal | Execution | Ends When |
 | --- | --- | --- | --- |
-| Smoke | Kiểm tra script, auth và endpoint | Ít VU/RPS, vài phút | Luồng cơ bản thành công |
-| Load | Đo ở mức tải dự kiến | Ramp tới target rồi giữ ổn định | Hết thời lượng và SLO đạt |
-| Stress | Tìm giới hạn và mode suy giảm | Tăng tải theo bậc có giám sát | Chạm stop condition |
-| Spike | Quan sát burst | Tăng nhanh lên mức đột biến rồi hạ | Tài nguyên/latency ổn định lại |
-| Soak | Phát hiện suy giảm theo thời gian | Giữ tải vừa phải nhiều giờ | Hết cửa sổ hoặc có dấu hiệu nguy hiểm |
-| Capacity | Xác định headroom và điểm vận hành | Chạy nhiều mức tải, so SLO | Xác định ngưỡng an toàn có dự phòng |
+| Smoke | Validate scripts, auth, and endpoints | Few VUs/RPS, a few minutes | Basic flows succeed |
+| Load | Measure at expected load | Ramp to target and hold steady | Duration ends and SLOs pass |
+| Stress | Find limits and degradation modes | Step up load under close monitoring | Stop condition reached |
+| Spike | Observe bursts | Jump rapidly to peak then drop | Resources/latency stabilize again |
+| Soak | Detect degradation over time | Hold moderate load for hours | Window ends or warning signs appear |
+| Capacity | Determine headroom and operating point | Run multiple load levels vs SLO | Safe threshold with reserve identified |
 
-Load test trả lời hệ thống hoạt động ra sao trong điều kiện đã định. Stress test tìm giới hạn nhưng không đồng nghĩa phải làm Nexus crash. Dừng khi đã xác định điểm SLO không đạt, queue tăng không kiểm soát hoặc tài nguyên chạm ngưỡng bảo vệ.
+Load testing answers how the system behaves under defined conditions. Stress testing finds limits, which does not mean crashing Nexus. Stop once SLO violations are identified, queues grow uncontrollably, or resources hit protective thresholds.
 
-### 2.2. Xác định SLO trước khi chạy
+### 2.2. Defining SLOs Before Running
 
-Ví dụ SLO lab:
+Example lab SLOs:
 
-| Chỉ số | Mục tiêu ví dụ | Ghi chú |
+| Metric | Example Target | Notes |
 | --- | ---: | --- |
-| Download metadata p95 | ≤ 500 ms | Tách theo format/endpoint |
-| Download package p95 | ≤ 2 s | Nhóm file có size đã định |
-| Upload 100 MB p95 | ≤ 10 s | Phụ thuộc network và storage |
-| HTTP 5xx/timeout | < 0,1% | Không tính lỗi client test có chủ đích |
-| Read availability | ≥ 99,9% trong cửa sổ thử | Kết hợp Status API và synthetic check |
-| Host memory | Dưới giới hạn vận hành | Không chỉ nhìn heap |
-| Blob store latency | Trong baseline đã thống nhất | Đo backend tương ứng |
+| Metadata download p95 | ≤ 500 ms | Separated by format/endpoint |
+| Package download p95 | ≤ 2 s | Grouped by defined file size |
+| 100 MB upload p95 | ≤ 10 s | Depends on network and storage |
+| HTTP 5xx/timeouts | < 0.1% | Excluding intentional negative test errors |
+| Read availability | ≥ 99.9% in test window | Combining Status API and synthetic checks |
+| Host memory | Within operating limits | Do not watch heap alone |
+| Blob store latency | Within agreed baseline | Measure the corresponding backend |
 
-Các số là ví dụ để luyện tập, không phải SLO mặc định hoặc cam kết của Sonatype. SLO production phải lấy từ nhu cầu consumer, kích thước artifact, vùng mạng, architecture và khả năng storage.
+These numbers are practice examples, not Sonatype defaults or guarantees. Production SLOs must reflect consumer needs, artifact sizes, network topology, architecture, and storage capability.
 
-Không gộp latency download 1 KB và 2 GB vào một p95. Phân nhóm thao tác theo endpoint, format và size bucket để kết quả có ý nghĩa.
+Do not lump 1 KB and 2 GB download latencies into a single p95. Bucket operations by endpoint, format, and size range for meaningful results.
 
-## 3. Chuẩn bị môi trường và dataset gần thực tế
+## 3. Preparing a Realistic Environment and Dataset
 
-### 3.1. Test environment phải tương đương ở các yếu tố ảnh hưởng
+### 3.1. Test Environments Must Match Key Influencing Factors
 
-Ghi lại cấu hình cả Nexus và backend:
+Record both Nexus and backend configurations:
 
-| Thành phần | Thuộc tính cần ghi |
+| Component | Attributes to Record |
 | --- | --- |
 | Nexus | Version/build, edition, topology, node count, enabled features |
-| JVM | Java version, Xms/Xmx, direct memory, GC collector |
-| Database | H2/PostgreSQL, version, vCPU/RAM, connection/latency |
+| JVM | Java version, `Xms`/`Xmx`, direct memory, GC collector |
+| Database | H2/PostgreSQL, version, vCPU/RAM, connections/latency |
 | Blob store | File/S3/object store, region, volume type, IOPS, throughput |
 | Network | Client-to-Nexus RTT, bandwidth, TLS, proxy/LB path |
-| Reverse proxy | NGINX/Ingress/LB, body limit, timeout và buffering |
-| Repository | Format, hosted/proxy/group, member order, policy |
+| Reverse proxy | NGINX/Ingress/LB, body limits, timeouts, and buffering |
+| Repository | Format, hosted/proxy/group, member order, policies |
 | Dataset | Component count, asset count, blob count, total bytes |
 | Client | Maven/npm/Docker/NuGet version, runner image, concurrency |
 
-Nếu test dùng local disk trong khi production dùng S3, kết quả download/upload không thể dùng để dự đoán trực tiếp production. Nếu production có ba Nexus node nhưng lab có một node, cũng không thể giả định scaling tuyến tính.
+If tests run on local disk while production uses S3, upload/download results cannot directly predict production. If production has three Nexus nodes while the lab has one, linear scaling cannot be assumed either.
 
-Sonatype khuyến nghị PostgreSQL cho deployment phù hợp và yêu cầu kết nối Nexus tới database có latency thấp; profile sizing phân biệt số node, CPU/RAM và database theo profile. Không tự đổi topology hay database trong lúc benchmark so sánh. Xem [System Requirements](https://help.sonatype.com/en/sonatype-nexus-repository-system-requirements.html).
+Sonatype recommends PostgreSQL for appropriate deployments and requires low-latency Nexus-to-database connections; sizing profiles differentiate node counts, CPU/RAM, and databases per profile. Never alter topology or database mid-benchmark during A/B comparisons. See [System Requirements](https://help.sonatype.com/en/sonatype-nexus-repository-system-requirements.html).
 
-### 3.2. Dataset phải có phân bố, không chỉ có tổng dung lượng
+### 3.2. Datasets Need Distribution, Not Just Total Size
 
-Chuẩn bị dataset đại diện:
+Prepare a representative dataset:
 
-- Số repository theo format và type.
-- Số component/package version.
-- Số asset/blob trên component.
-- Tổng bytes và số lượng blob nhỏ.
-- Kích thước artifact P50/P90/P99, gồm file nhỏ, trung bình và lớn.
-- Tỷ lệ metadata request so với download bytes.
-- Tỷ lệ package hay dùng (hot) và ít dùng (cold).
-- Tỷ lệ package đã có trong proxy cache và package phải fetch upstream.
-- Số phiên bản, classifier, platform và Docker layer có thể tái sử dụng.
+- Repository count by format and type.
+- Component/package version counts.
+- Assets/blobs per component.
+- Total bytes and count of small blobs.
+- P50/P90/P99 artifact sizes including small, medium, and large files.
+- Ratio of metadata requests to downloaded bytes.
+- Ratio of frequently accessed (hot) vs rarely accessed (cold) packages.
+- Ratio of packages already in proxy cache vs requiring upstream fetch.
+- Number of versions, classifiers, platforms, and reusable Docker layers.
 
-Ví dụ phân bố giả lập cho workload CI:
+Simulated example distribution for a CI workload:
 
-| Nhóm dữ liệu | Tỷ trọng theo request | Phân bố size | Mục tiêu |
+| Data Group | Share by Request | Size Distribution | Purpose |
 | --- | ---: | --- | --- |
-| Metadata/index | 35% | Thường dưới 100 KB | Version/dependency resolution |
-| Package nhỏ | 35% | 100 KB–10 MB | Thư viện phổ biến |
-| Package trung bình | 20% | 10–250 MB | Binary và toolchain |
-| Artifact lớn | 8% | 250 MB–2 GB | Image/archive/layer |
-| Upload/publish | 2% | 1 MB–1 GB | Release pipeline |
+| Metadata/index | 35% | Typically under 100 KB | Version/dependency resolution |
+| Small packages | 35% | 100 KB–10 MB | Common libraries |
+| Medium packages | 20% | 10–250 MB | Binaries and toolchains |
+| Large artifacts | 8% | 250 MB–2 GB | Images/archives/layers |
+| Upload/publish | 2% | 1 MB–1 GB | Release pipelines |
 
-Đây chỉ là profile học tập. Thay tỷ trọng bằng dữ liệu đã ẩn danh từ request log, CI telemetry và Usage Center. Tỷ lệ theo request khác tỷ lệ theo bytes; một ít download lớn có thể chiếm phần lớn băng thông.
+This is only a learning profile. Replace weights with anonymized data from request logs, CI telemetry, and Usage Center. Share by request differs from share by bytes; a few large downloads can dominate bandwidth.
 
-### 3.3. Không tạo tải bằng cách lặp một file duy nhất
+### 3.3. Do Not Generate Load by Looping a Single File
 
-Lặp cùng một URL khiến cache nóng rất nhanh và không đại diện cho lần restore đầu tiên của nhiều build. Dùng catalog URL có nhiều component/version/size; lấy mẫu theo phân phối xác định để các lần chạy có thể so sánh.
+Looping one URL warms the cache immediately and fails to represent initial restores across multiple builds. Use a catalog of URLs covering diverse components/versions/sizes; sample using a deterministic distribution so runs are comparable.
 
-Tách hai kịch bản:
+Separate two scenarios:
 
-- **Warm cache:** dependency đã có trong proxy cache; đo khả năng phục vụ từ Nexus/blob store.
-- **Cold cache:** một tập package test chưa có trong cache; đo Nexus fetch upstream, TLS/network outbound và lưu cache.
+- **Warm cache:** dependencies already present in the proxy cache; measures serving capacity from Nexus/blob store.
+- **Cold cache:** a test package set not yet cached; measures Nexus upstream fetches, outbound TLS/network, and cache writes.
 
-Không xóa cache production để tạo cold-cache test. Dùng proxy repository và upstream mock/test feed riêng; nếu dùng upstream công cộng, giới hạn tốc độ và tuân thủ policy của upstream.
+Never purge production caches to run cold-cache tests. Use dedicated test proxy repositories and mock/test upstream feeds; if using public upstreams, enforce rate limits and respect upstream policies.
 
-### 3.4. Làm sạch và nạp dataset
+### 3.4. Sanitizing and Seeding Datasets
 
-1. Tạo repository test tách khỏi repository release.
-2. Nạp component/asset bằng native package client hoặc API phù hợp.
-3. Giữ danh sách URL/path và checksum cho mỗi artifact.
-4. Kiểm tra quyền đọc/ghi của test identity.
-5. Chạy một lượt warm-up riêng, ghi nhận cache state.
-6. Khôi phục dataset hoặc tạo snapshot nhất quán giữa các lần test nếu cần so sánh cold cache.
-7. Không dùng component production có license, secret hoặc dữ liệu nhạy cảm trong môi trường test không được bảo vệ.
+1. Create test repositories isolated from release repositories.
+2. Seed components/assets via native package clients or appropriate APIs.
+3. Keep a manifest of URLs/paths and checksums for every artifact.
+4. Verify read/write permissions for the test identity.
+5. Run a separate warm-up pass and record cache state.
+6. Reset datasets or take consistent snapshots between runs when comparing cold caches.
+7. Never use production components containing licenses, secrets, or sensitive data in unprotected test environments.
 
-## 4. Thiết kế workload theo ecosystem
+## 4. Designing Workloads by Ecosystem
 
-Các package manager không tạo cùng một request pattern. Chọn thao tác đại diện và ghi rõ client version.
+Package managers do not produce identical request patterns. Pick representative operations and record exact client versions.
 
-| Ecosystem | Consumer path cần mô phỏng | Workload |
+| Ecosystem | Consumer Paths to Simulate | Workload |
 | --- | --- | --- |
-| Maven | Metadata/version lookup, POM, JAR/POM download | Resolve dependency graph và tải nhiều artifact |
-| npm | Package metadata/packument và tarball | Install nhiều package, hot/cold scope |
-| NuGet | Service index, registration metadata, nupkg | Restore solution có dependency trực tiếp/bắc cầu |
-| PyPI | Simple index, project metadata, wheel/sdist | pip install với nhiều package/size |
-| Docker/OCI | Manifest/index, config, layer blob | Pull nhiều image, shared layer và cold layer |
-| Raw | Path-based file GET/PUT | Download release bundle, upload artifact lớn |
+| Maven | Metadata/version lookup, POM, JAR/POM download | Resolve dependency graphs and fetch many artifacts |
+| npm | Package metadata/packument and tarballs | Install multiple packages, hot/cold scopes |
+| NuGet | Service index, registration metadata, nupkg | Restore solutions with direct/transitive dependencies |
+| PyPI | Simple index, project metadata, wheel/sdist | `pip install` across varied packages/sizes |
+| Docker/OCI | Manifest/index, config, layer blobs | Pull multiple images, shared layers and cold layers |
+| Raw | Path-based file GET/PUT | Download release bundles, upload large artifacts |
 
-### 4.1. Read-heavy workload
+### 4.1. Read-Heavy Workload
 
-CI consumer thường tạo burst khi nhiều job bắt đầu cùng lúc. Mô phỏng:
+CI consumers often create bursts when many jobs start together. Simulate:
 
-1. Nhiều client resolve metadata trong khoảng thời gian ngắn.
-2. Tải dependency theo graph và kích thước khác nhau.
-3. Có package được nhiều job cùng tải (hot object).
-4. Có package chỉ được một job tải (cold object).
-5. Một số job retry vì timeout/network interruption theo hành vi có kiểm soát.
+1. Many clients resolving metadata over a short interval.
+2. Fetching dependencies across varied graphs and sizes.
+3. Packages fetched by many jobs concurrently (hot objects).
+4. Packages fetched by only one job (cold objects).
+5. Controlled retries simulating timeouts/network hiccups.
 
-Không đặt mọi VU cùng tải một URL nếu muốn đại diện package graph. Mỗi VU nên lấy một dependency manifest hoặc tập URL được seed sẵn.
+Do not point all VUs at one URL if modeling package graphs. Each VU should walk a pre-seeded dependency manifest or URL set.
 
-### 4.2. Proxy cache miss
+### 4.2. Proxy Cache Misses
 
-Cold-cache request bao gồm thời gian Nexus đi tới remote upstream. Nếu remote chậm, latency consumer tăng dù Nexus JVM và local blob store còn dư. Ghi lại:
+Cold-cache requests include the time Nexus spends reaching the remote upstream. If the remote is slow, consumer latency rises even when Nexus JVM and the local blob store have spare capacity. Record:
 
-- Cache hit/miss nếu có thể xác định từ log/telemetry.
+- Cache hits/misses where identifiable from logs/telemetry.
 - Remote upstream response time.
-- Bytes nhận từ upstream.
-- Số lần retry và HTTP status.
-- Thời gian lưu cache và thời gian Nexus phản hồi client.
+- Bytes received from upstream.
+- Retry counts and HTTP statuses.
+- Cache write time and Nexus client response time.
 
-Không gộp cache-hit và cache-miss vào cùng percentile mà không phân loại. Một upstream public registry bị rate limit có thể làm sai lệch benchmark.
+Do not mix cache hits and cache misses into one unsegmented percentile. A rate-limited public upstream registry can skew the entire benchmark.
 
-### 4.3. Docker/OCI layer reuse
+### 4.3. Docker/OCI Layer Reuse
 
-Docker pull không đơn giản là tải một file image. Client có thể yêu cầu manifest/index, config và nhiều layer; layer dùng chung giữa image giúp cache reuse. Một image có 10 layer không tương đương 10 request cố định ở mọi client/runtime.
+A Docker pull is not a single file download. Clients request manifests/indexes, configs, and multiple layers; shared layers across images enable cache reuse. A 10-layer image does not translate to a fixed 10 requests across every client/runtime.
 
-Dataset nên có image phần lớn layer mới, image chia sẻ base layer, manifest/index nhiều architecture, layer nhỏ/lớn và tag/digest lookup. Đo thời gian pull hoàn chỉnh và bytes thực nhận; request count đơn lẻ không phản ánh trải nghiệm.
+Datasets should include images with mostly new layers, images sharing base layers, multi-architecture manifest/indexes, small/large layers, and tag/digest lookups. Measure full pull completion time and actual bytes received; raw request count alone does not reflect user experience.
 
-### 4.4. Mixed read/write workload
+### 4.4. Mixed Read/Write Workload
 
-Thêm tỷ lệ publish nhỏ để mô phỏng release trùng giờ CI:
+Include a small publish ratio to simulate releases overlapping CI hours:
 
-- Upload Maven package vào hosted.
-- npm publish vào npm hosted.
-- Docker push các layer và manifest.
-- Raw upload file release lớn.
+- Upload Maven packages to hosted.
+- `npm publish` to npm hosted.
+- Docker push layers and manifests.
+- Raw upload of large release files.
 
-Đặt publisher credential và repository test riêng. Không dùng endpoint overwrite release stable. Xác minh checksum và trạng thái repository sau mỗi lượt upload.
+Use separate publisher credentials and test repositories. Do not hit endpoints that overwrite stable releases. Verify checksums and repository state after each upload batch.
 
-## 5. Chuyển workload thành giới hạn tải có thể kiểm soát
+## 5. Translating Workloads into Controlled Load Bounds
 
-### 5.1. Virtual users và arrival rate
+### 5.1. Virtual Users vs Arrival Rate
 
-Hai mô hình phổ biến:
+Two common models:
 
-- **Closed workload (VU):** mỗi virtual user gửi request, chờ response rồi mới làm tiếp. Khi Nexus chậm, số request/giây tự giảm.
-- **Open workload (arrival rate):** test tạo request theo tốc độ đặt trước, bất kể response chậm đến đâu. Mô hình này hữu ích để mô phỏng CI arrivals, nhưng cần kiểm soát dropped iterations và generator capacity.
+- **Closed workload (VU):** each virtual user sends a request, waits for the response, then proceeds. When Nexus slows down, requests/second drop automatically.
+- **Open workload (arrival rate):** the test injects requests at a fixed rate regardless of response time. Useful for modeling CI arrivals, though dropped iterations and generator capacity must be monitored.
 
-Nếu mục tiêu là biết Nexus xử lý được 100 requests/giây ở latency nào, arrival rate giúp giữ tốc độ phát sinh độc lập với server. Nếu mô phỏng 200 CI worker làm việc liên tục, closed VU có thể gần hành vi thực hơn.
+If the goal is to learn what latency Nexus exhibits at 100 requests/second, arrival rate decouples injection rate from server speed. If modeling 200 CI workers working continuously, closed VUs may mirror actual behavior more closely.
 
-Ghi rõ mô hình đã dùng; không so sánh RPS của hai mô hình như cùng một phép đo.
+Document which model was used; never compare RPS from the two models as equivalent measurements.
 
-### 5.2. Ramp-up, hold và ramp-down
+### 5.2. Ramp-Up, Hold, and Ramp-Down
 
-Ví dụ thử load tăng dần:
+Illustrative stepped load schedule:
 
-| Giai đoạn | Mức tải | Thời gian | Mục đích |
+| Phase | Load Level | Duration | Purpose |
 | --- | ---: | ---: | --- |
-| Warm-up | 5 VU | 5 phút | Kiểm tra connection/cache và script |
-| Step 1 | 25 VU | 5 phút | Baseline thấp |
-| Step 2 | 50 VU | 10 phút | Tải vừa |
-| Step 3 | 100 VU | 15 phút | Tải dự kiến |
-| Step 4 | 150 VU | 10 phút | Burst có kiểm soát |
-| Cool-down | 5 VU | 5 phút | Quan sát recovery |
+| Warm-up | 5 VUs | 5 minutes | Validate connections/cache and scripts |
+| Step 1 | 25 VUs | 5 minutes | Low baseline |
+| Step 2 | 50 VUs | 10 minutes | Moderate load |
+| Step 3 | 100 VUs | 15 minutes | Expected load |
+| Step 4 | 150 VUs | 10 minutes | Controlled burst |
+| Cool-down | 5 VUs | 5 minutes | Observe recovery |
 
-Đây là kịch bản minh họa, không phải giá trị sizing. Điều chỉnh số VU và thời lượng theo số pipeline consumer thực, thời gian build và capacity môi trường.
+This is an illustrative scenario, not sizing advice. Adjust VU counts and durations to match actual consumer pipelines, build durations, and environment capacity.
 
-### 5.3. Stop conditions
+### 5.3. Stop Conditions
 
-Đặt stop condition trước khi test:
+Define stop conditions before starting tests:
 
-- HTTP 5xx/timeout vượt ngưỡng trong nhiều cửa sổ đo.
-- p95/p99 vượt SLO liên tục.
-- Database connection pool cạn hoặc query latency vượt giới hạn.
-- Blob store/network throttling hoặc I/O wait tăng mạnh.
-- Host/container memory gần limit, OOM event hoặc JVM Full GC liên tục.
-- Queue tăng không kiểm soát hoặc Nexus status báo không writable.
-- Upstream test feed trả 429/5xx liên tục.
-- Test generator bị quá tải hoặc dropped iterations tăng.
+- HTTP 5xx/timeouts exceed thresholds across multiple measurement windows.
+- p95/p99 continuously violates SLOs.
+- Database connection pool exhausts or query latency exceeds limits.
+- Blob store/network throttling or sharp rise in I/O wait.
+- Host/container memory nears limit, OOM events, or continuous JVM Full GCs.
+- Unbounded queue growth or Nexus status reports non-writable.
+- Upstream test feed continuously returns 429/5xx.
+- Test generator overloads or dropped iterations rise.
 
-Khi chạm stop condition, giảm tải/dừng generator trước, sau đó xác nhận Nexus hồi phục. Không tiếp tục stress test chỉ để tạo thêm dữ liệu.
+When a stop condition triggers, throttle down/stop the generator first, then confirm Nexus recovers. Do not push a stress test further just to gather extra data.
 
-## 6. Chọn công cụ và script load test
+## 6. Choosing Tools and Load Test Scripts
 
-Có thể dùng k6, Gatling, JMeter hoặc công cụ nội bộ. Chọn công cụ mà team có thể giữ script, tái lập dữ liệu và xuất raw results.
+You can use k6, Gatling, JMeter, or internal tools. Pick a tool your team can maintain scripts in, reproduce datasets with, and export raw results from.
 
-### 6.1. Ví dụ k6 cho read workload
+### 6.1. Example k6 Script for a Read Workload
 
-Script dưới đây chỉ GET các path trong repository lab. Chuẩn bị file urls.txt chứa một URL mỗi dòng và bảo đảm asset không nhạy cảm. Dùng environment variable từ secret store của runner.
+The script below performs GET requests only against paths in a lab repository. Prepare `urls.txt` with one URL per line and ensure assets are non-sensitive. Inject environment variables from the runner's secret store.
 
 ```javascript
 import http from 'k6/http';
@@ -294,23 +294,23 @@ export default function () {
 }
 ```
 
-Trong lab, tạo biến NEXUS_BASIC_AUTH từ secret store theo format user:password đã base64-encode, hoặc thay bằng cơ chế auth được runner bảo vệ. Không in biến ra log. Không dùng script này cho repository public nếu URL list chứa artifact production.
+In the lab, populate `NEXUS_BASIC_AUTH` from the secret store as base64-encoded `user:password`, or replace with runner-protected auth. Never print the variable to logs. Never use this script against public repositories if the URL list contains production artifacts.
 
-Script dùng ramping VU, không tạo arrival rate cố định. Sleep và số VU ảnh hưởng request rate; ghi lại cấu hình này cùng kết quả. URL list cần được phân tầng theo metadata, file nhỏ, file trung bình và file lớn nếu muốn so sánh từng bucket.
+The script uses ramping VUs rather than a fixed arrival rate. Sleep duration and VU count influence request rate; document these settings alongside results. Segment the URL list into metadata, small files, medium files, and large files if comparing buckets.
 
-### 6.2. Tách test read và upload
+### 6.2. Separating Read and Upload Tests
 
-Không bắt đầu bằng một script duy nhất vừa GET vừa upload dung lượng lớn. Tách giai đoạn:
+Do not start with a single script doing both GETs and large uploads. Stage them separately:
 
 1. Read-only smoke test.
-2. Read load theo format.
+2. Read load by format.
 3. Proxy cold-cache test.
-4. Upload/write test trên hosted lab.
-5. Mixed test sau khi từng nhánh chạy ổn định.
+4. Upload/write test on hosted lab.
+5. Mixed test after each branch runs cleanly.
 
-Với upload, dùng file test có kích thước xác định và concurrency thấp ban đầu. Đo bytes, duration, status, checksum và disk I/O. Tăng đồng thời chỉ khi đã xác minh body limit, temp storage, blob store quota và phương án dừng.
+For uploads, use fixed-size test files and low initial concurrency. Measure bytes, duration, status, checksums, and disk I/O. Only increase concurrency after verifying body limits, temp storage, blob store quotas, and stop procedures.
 
-### 6.3. Tạo file test có kích thước xác định
+### 6.3. Creating Fixed-Size Test Files
 
 Linux:
 
@@ -333,41 +333,41 @@ finally {
 Get-FileHash $path -Algorithm SHA256
 ```
 
-File sparse có thể không tạo I/O vật lý như dữ liệu thật. Khi cần benchmark băng thông/blob storage, tạo file có nội dung thực hoặc dùng dataset release đã được làm sạch.
+Sparse files may not trigger physical I/O like real data. When benchmarking bandwidth/blob storage, generate files with real content or use sanitized release datasets.
 
-## 7. Chỉ số phải thu thập
+## 7. Metrics to Collect
 
-Không chỉ nhìn RPS. Thu thập ít nhất bốn nhóm: client, Nexus, host và backend.
+Do not watch RPS alone. Collect at least four groups: client, Nexus, host, and backend.
 
-### 7.1. Client-side
+### 7.1. Client-Side
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| Request duration p50/p95/p99/max | Phân bố thời gian phản hồi |
-| Successful RPS | Request thành công mỗi giây |
-| Error rate theo status | Tách 401/403/404/429/5xx/timeout |
-| Bytes sent/received | Throughput thực tế |
-| Connection/TLS time | Tách overhead kết nối |
-| Dropped iterations | Generator không phát sinh được tải dự kiến |
-| Retry count | Nhận diện client che lỗi bằng retry |
+| Request duration p50/p95/p99/max | Distribution of response times |
+| Successful RPS | Successful requests per second |
+| Error rate by status | Separate 401/403/404/429/5xx/timeouts |
+| Bytes sent/received | Actual throughput |
+| Connection/TLS time | Isolate connection overhead |
+| Dropped iterations | Generator unable to inject planned load |
+| Retry count | Detect clients masking errors via retries |
 
-### 7.2. Nexus và backend
+### 7.2. Nexus and Backend
 
-Request log của Nexus ghi thời điểm, client IP, user ID, user-agent, status code, bytes sent và total response time. Đây là nguồn để đối chiếu request-level latency với kết quả ở client. nexus.log chứa startup/shutdown, warning, error và hoạt động hệ thống; file log nằm dưới data directory/log và được rotate theo cấu hình Sonatype. Xem [Logging](https://help.sonatype.com/en/logging.html).
+Nexus `request.log` records timestamp, client IP, user ID, user-agent, status code, bytes sent, and total response time. It serves to correlate request-level latency with client measurements. `nexus.log` contains startup/shutdown, warnings, errors, and system activity; log files live under `data directory/log` and rotate per Sonatype configuration. See [Logging](https://help.sonatype.com/en/logging.html).
 
-Theo dõi thêm:
+Also monitor:
 
-- Nexus JVM heap, GC pause, thread count, CPU và RSS.
-- Database CPU, memory, active connections, query latency, I/O và lock wait.
-- Blob store request latency, throughput, throttling và error.
-- Disk throughput, IOPS, queue depth, await/latency và free space.
-- Network bandwidth, RTT, packet retransmit, TLS handshake và connection reset.
-- Reverse proxy/LB request duration, upstream duration, status và connection limit.
+- Nexus JVM heap, GC pauses, thread counts, CPU, and RSS.
+- Database CPU, memory, active connections, query latency, I/O, and lock waits.
+- Blob store request latency, throughput, throttling, and errors.
+- Disk throughput, IOPS, queue depth, await/latency, and free space.
+- Network bandwidth, RTT, packet retransmits, TLS handshakes, and connection resets.
+- Reverse proxy/LB request duration, upstream duration, statuses, and connection limits.
 - Nexus status/readiness/writability.
 
 ### 7.3. Status API
 
-Trong Nexus Repository 3, Status API có thể dùng để kiểm tra khả năng phục vụ:
+In Nexus Repository 3, the Status API checks serving readiness:
 
 ```bash
 curl --fail --silent --show-error \
@@ -377,68 +377,68 @@ curl --fail --silent --show-error \
   "https://nexus.example.internal/service/rest/v1/status/writable"
 ```
 
-Status endpoint kiểm tra trạng thái nội bộ Nexus; không kiểm tra đầy đủ hardware, external database hoặc disk. Kết hợp monitoring chuyên biệt cho DB, storage và host. Xem [Status API](https://help.sonatype.com/en/status-api.html).
+Status endpoints check Nexus internal state; they do not thoroughly test hardware, external databases, or disks. Pair them with dedicated DB, storage, and host monitoring. See [Status API](https://help.sonatype.com/en/status-api.html).
 
-### 7.4. RPS, throughput và request count
+### 7.4. RPS, Throughput, and Request Count
 
-Một component download có thể phát sinh nhiều HTTP request; Docker pull đặc biệt có nhiều manifest/config/layer requests. Không suy ra số download từ request count. Tách:
+A single component download can generate multiple HTTP requests; Docker pulls especially involve many manifest/config/layer requests. Never equate request counts with download counts. Separate:
 
-- Requests/second: tốc độ HTTP request.
-- Successful requests/second: tốc độ request thành công.
-- Bytes/second: throughput dữ liệu.
-- Completed installs/pulls per minute: trải nghiệm consumer.
-- Time to complete restore/pull: thời gian toàn transaction phía client.
+- Requests/second: HTTP request rate.
+- Successful requests/second: rate of succeeding requests.
+- Bytes/second: data throughput.
+- Completed installs/pulls per minute: consumer experience.
+- Time to complete restore/pull: full client-side transaction time.
 
-Usage Center cung cấp request/component metrics cho quản trị viên nhưng nhiều metric không cập nhật realtime: phần lớn cập nhật trong vòng một giờ, monthly requests cập nhật theo ngày. Dùng load-test tool và request log cho số liệu tức thời; dùng Usage Center để quan sát xu hướng quy mô/licensing. Xem [Usage Metrics](https://help.sonatype.com/en/usage-metrics.html) và [Usage Center](https://help.sonatype.com/en/usage-center.html).
+Usage Center provides request/component metrics for administrators, though many metrics are not real-time: most update within one hour, and monthly requests update daily. Use load-test tools and request logs for immediate figures; use Usage Center for scale/licensing trends. See [Usage Metrics](https://help.sonatype.com/en/usage-metrics.html) and [Usage Center](https://help.sonatype.com/en/usage-center.html).
 
-## 8. Phân tích bottleneck theo dấu hiệu
+## 8. Analyzing Bottlenecks by Symptom
 
-| Dấu hiệu | Bottleneck có thể | Bước kiểm tra |
+| Symptom | Possible Bottleneck | Next Check |
 | --- | --- | --- |
-| Client p99 tăng, Nexus CPU thấp | Disk/network/upstream hoặc client path | Request log, network RTT, blob store latency |
-| Warm cache nhanh, cold cache chậm | Remote registry, DNS/TLS hoặc egress | Upstream duration, retry, rate limit |
-| JVM CPU cao, GC pause thấp | Compression, metadata processing, hot code | CPU profile/GC/request mix |
-| GC pause/Full GC tăng cùng p99 | Heap pressure hoặc allocation burst | GC log, live set, task timeline |
-| Thread count cao và BLOCKED | Lock/pool contention | Thread dump nhiều thời điểm |
-| DB CPU/latency cao, Nexus thread chờ DB | Database bottleneck | Query/connection metrics, DB IOPS |
-| Blob store latency cao | Disk/S3/network storage | Backend request metrics, IOPS, throttling |
-| Upload chậm, download bình thường | Write path, body buffering, storage commit | Proxy logs, body size, blob write |
-| Nhiều 429 từ upstream | Upstream quota/rate limit | Proxy config và upstream policy |
-| RPS tăng nhưng successful RPS không tăng | Error/retry saturation | Status code, dropped iterations, queue |
+| Client p99 rises, Nexus CPU low | Disk/network/upstream or client path | Request logs, network RTT, blob store latency |
+| Warm cache fast, cold cache slow | Remote registry, DNS/TLS, or egress | Upstream duration, retries, rate limits |
+| High JVM CPU, low GC pauses | Compression, metadata processing, hot code | CPU profile/GC/request mix |
+| GC pauses/Full GC rise with p99 | Heap pressure or allocation bursts | GC logs, live set, task timeline |
+| High thread count and BLOCKED | Lock/pool contention | Thread dumps across timestamps |
+| High DB CPU/latency, Nexus threads waiting on DB | Database bottleneck | Query/connection metrics, DB IOPS |
+| High blob store latency | Disk/S3/network storage | Backend request metrics, IOPS, throttling |
+| Slow uploads, normal downloads | Write path, body buffering, storage commit | Proxy logs, body sizes, blob writes |
+| Many 429s from upstream | Upstream quota/rate limit | Proxy config and upstream policy |
+| RPS rises but successful RPS plateaus | Error/retry saturation | Status codes, dropped iterations, queues |
 
-### 8.1. I/O thường quan trọng hơn CPU
+### 8.1. I/O Often Matters More Than CPU
 
-Sonatype nêu performance của Nexus Repository chủ yếu bị giới hạn bởi disk và network I/O; CPU vẫn ảnh hưởng các operation dài và thread count. Do đó, nếu CPU chưa cao nhưng latency lớn, hãy kiểm tra storage/network trước khi tăng CPU hoặc thread pool. Xem [System Requirements](https://help.sonatype.com/en/sonatype-nexus-repository-system-requirements.html).
+Sonatype states Nexus Repository performance is primarily limited by disk and network I/O; CPU still affects long operations and thread counts. Therefore, if CPU is low yet latency is high, inspect storage/network before adding CPU or threads. See [System Requirements](https://help.sonatype.com/en/sonatype-nexus-repository-system-requirements.html).
 
-### 8.2. Đừng tăng thread pool như bước đầu tiên
+### 8.2. Do Not Raise Thread Pools as a First Step
 
-Tăng maximum threads có thể tăng concurrency bên trong Nexus và kéo theo nhiều request cùng truy cập database/blob store. Nếu downstream đang chậm, thread bổ sung có thể làm queue, connection pressure và memory tăng. Sonatype khuyên thận trọng với thay đổi thread pool vì mỗi thread có thể tăng workload concurrent. Điều chỉnh thread pool phải có hypothesis, test A/B và rollback. Xem [Configuring the Runtime Environment](https://help.sonatype.com/en/configuring-the-runtime-environment.html).
+Increasing maximum threads raises internal concurrency inside Nexus and drives more simultaneous requests into the database/blob store. If downstream is already slow, extra threads can deepen queues, connection pressure, and memory consumption. Sonatype advises caution with thread pool changes because each thread can increase concurrent workload. Thread pool tuning requires a hypothesis, A/B testing, and rollback. See [Configuring the Runtime Environment](https://help.sonatype.com/en/configuring-the-runtime-environment.html).
 
-### 8.3. Database và blob store phải được đo riêng
+### 8.3. Measure Database and Blob Store Separately
 
-Đừng chỉ quan sát Nexus JVM. Request latency cao có thể do PostgreSQL connection pool đầy/query chậm; PostgreSQL và Nexus ở khác region làm tăng RTT; blob store local volume hết IOPS; S3/object store bị throttling hoặc network egress chậm; proxy upstream chậm hơn Nexus.
+Do not watch the Nexus JVM alone. High request latency can stem from a full PostgreSQL connection pool or slow queries; PostgreSQL and Nexus sitting in different regions raising RTT; local blob store volumes running out of IOPS; S3/object stores throttling or slow network egress; or proxy upstreams running slower than Nexus.
 
-Thay từng biến một khi làm A/B. Nếu đồng thời đổi heap, database size, blob store và thread pool thì không biết yếu tố nào cải thiện.
+Change one variable at a time when A/B testing. Changing heap, database size, blob store, and thread pool simultaneously obscures which change produced the improvement.
 
-## 9. Sizing và cách dùng dữ liệu tham chiếu
+## 9. Sizing and Using Reference Data
 
-Tài liệu System Requirements của Sonatype hiện công bố profile tham chiếu cho kiến trúc cloud-native:
+Sonatype's System Requirements documentation currently publishes reference profiles for cloud-native architectures:
 
-| Profile | Request rate duy trì | Spike tham chiếu | Nexus node tối thiểu | vCPU/node | Memory/node |
+| Profile | Sustained Request Rate | Reference Spike | Minimum Nexus Nodes | vCPU/node | Memory/node |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | XS | 100 RPS | 150–200 RPS | 1 | 4 | 16 GiB |
-| S | 500 RPS | 900–1.200 RPS | 1 | 8 | 32 GiB |
-| M | 4.000 RPS | 6.000–8.000 RPS | 3 | 8 | 32 GiB |
-| L | 8.000 RPS | 12.000–16.000 RPS | 3 | 32 | 128 GiB |
-| XL | 15.000 RPS | 50.000 RPS | 4 | 48 | 192 GiB |
+| S | 500 RPS | 900–1,200 RPS | 1 | 8 | 32 GiB |
+| M | 4,000 RPS | 6,000–8,000 RPS | 3 | 8 | 32 GiB |
+| L | 8,000 RPS | 12,000–16,000 RPS | 3 | 32 | 128 GiB |
+| XL | 15,000 RPS | 50,000 RPS | 4 | 48 | 192 GiB |
 
-Đây là profile tham chiếu cho kiến trúc và workload được Sonatype kiểm thử, không phải bảo đảm rằng một instance bất kỳ đạt cùng RPS. So sánh chỉ có ý nghĩa khi topology, database, blob store, network, dataset và request mix tương đồng.
+These are reference profiles for architectures and workloads tested by Sonatype, not a guarantee that an arbitrary instance achieves identical RPS. Comparisons are only meaningful when topology, database, blob store, network, dataset, and request mix are comparable.
 
-Tài liệu cũng nêu CPU không phải giới hạn chính trong nhiều trường hợp; disk và network I/O thường quyết định hiệu năng. Các deployment HA phải đáp ứng yêu cầu tài nguyên cho từng node. PostgreSQL được khuyến nghị cho deployment phù hợp; H2 có giới hạn workload rõ ràng và không phù hợp để benchmark kiến trúc lớn hơn rồi suy rộng.
+The documentation also notes CPU is not the primary limit in many cases; disk and network I/O often govern performance. HA deployments must meet resource requirements per node. PostgreSQL is recommended for appropriate deployments; H2 has explicit workload limits and is unsuitable for benchmarking and extrapolating to larger architectures.
 
-### 9.1. Lập capacity model từ workload
+### 9.1. Building a Capacity Model from Workloads
 
-Ví dụ dự báo tải:
+Example load forecast:
 
 ```text
 Peak CI workers                = 120
@@ -451,131 +451,131 @@ Approximate request rate
   = 40 requests/second
 ```
 
-Phép tính này là trung bình lý thuyết trước khi cộng metadata retry, Docker layer, background task và burst alignment. Nhiều CI job bắt đầu cùng lúc có thể tạo peak cao hơn average. Đo transaction duration và request distribution thực tế trước khi chốt capacity.
+This calculation is a theoretical average before adding metadata retries, Docker layers, background tasks, and burst alignment. Many CI jobs starting simultaneously can create peaks well above the average. Measure actual transaction durations and request distributions before finalizing capacity.
 
 ### 9.2. Headroom
 
-Không vận hành sát ngưỡng benchmark. Đặt target production dưới điểm bắt đầu vi phạm SLO, dành headroom cho release burst, cache miss, background task, node failover trong HA, database maintenance, storage latency spike và network degradation.
+Do not operate near the benchmark ceiling. Set production targets below where SLO breaches begin, leaving headroom for release bursts, cache misses, background tasks, HA node failovers, database maintenance, storage latency spikes, and network degradation.
 
-Chỉ định headroom theo dữ liệu failover/load test của architecture; không áp một tỷ lệ tùy ý cho mọi hệ thống.
+Specify headroom from failover/load-test data for your architecture rather than applying an arbitrary percentage to every system.
 
-## 10. So sánh kết quả qua nhiều lần chạy
+## 10. Comparing Results Across Runs
 
-### 10.1. Giữ nguyên điều kiện đo
+### 10.1. Keep Measurement Conditions Constant
 
-Để so sánh cấu hình A/B, giữ nguyên Nexus version/build, dataset/content snapshot, client version/script revision, VU/arrival-rate, stage duration/random seed, cache state, network path/TLS/proxy/LB và monitoring interval.
+For valid A/B comparisons, keep identical: Nexus version/build, dataset/content snapshot, client version/script revision, VU/arrival-rate, stage durations/random seed, cache state, network path/TLS/proxy/LB, and monitoring intervals.
 
-Chỉ thay một biến chính như blob store type, database resources hoặc heap sizing. Ghi cả thay đổi phụ nếu bắt buộc.
+Change only one primary variable such as blob store type, database resources, or heap sizing. Document any unavoidable secondary changes.
 
-### 10.2. Báo cáo không chỉ ghi average
+### 10.2. Reports Must Not Record Averages Alone
 
-| Run | Workload | Successful RPS | p50 | p95 | p99 | Error rate | Bytes/s | Ghi chú |
+| Run | Workload | Successful RPS | p50 | p95 | p99 | Error Rate | Bytes/s | Notes |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
-| A | Warm metadata/read | 420 | 80 ms | 260 ms | 610 ms | 0,02% | 18 MB/s | Baseline |
-| B | Warm metadata/read | 455 | 78 ms | 240 ms | 530 ms | 0,01% | 20 MB/s | Blob volume mới |
-| C | Cold proxy miss | 120 | 500 ms | 3,2 s | 8,1 s | 0,4% | 9 MB/s | Upstream chậm |
+| A | Warm metadata/read | 420 | 80 ms | 260 ms | 610 ms | 0.02% | 18 MB/s | Baseline |
+| B | Warm metadata/read | 455 | 78 ms | 240 ms | 530 ms | 0.01% | 20 MB/s | New blob volume |
+| C | Cold proxy miss | 120 | 500 ms | 3.2 s | 8.1 s | 0.4% | 9 MB/s | Slow upstream |
 
-Số liệu minh họa. p50 thể hiện trải nghiệm điển hình; p95/p99 cho thấy tail latency mà pipeline có thể gặp. Khi tải tăng, successful RPS có thể đi ngang trong khi latency/error tăng; đây là dấu hiệu saturation.
+Illustrative numbers. p50 reflects typical experience; p95/p99 reveal tail latency pipelines encounter. As load climbs, successful RPS may flatten while latency/errors climb—this marks saturation.
 
-### 10.3. Lưu artifacts của benchmark
+### 10.3. Archiving Benchmark Artifacts
 
-Mỗi run nên lưu:
+Every run should archive:
 
-- Test plan, script và git commit.
-- Dataset manifest/checksum và cache state.
-- Nexus version, configuration snapshot và topology.
+- Test plan, scripts, and git commit.
+- Dataset manifest/checksums and cache state.
+- Nexus version, configuration snapshot, and topology.
 - Load generator version/CPU/RAM.
-- Raw result, summary, logs và dashboard snapshot.
-- Request log window, server metrics và backend telemetry.
-- Stop condition có bị kích hoạt không.
-- Kết luận, giới hạn và người duyệt.
+- Raw results, summaries, logs, and dashboard snapshots.
+- Request log window, server metrics, and backend telemetry.
+- Whether stop conditions triggered.
+- Conclusions, limitations, and reviewers.
 
-Không lưu credentials hoặc payload nhạy cảm trong benchmark artifact.
+Never store credentials or sensitive payloads in benchmark artifacts.
 
-## 11. Kiểm soát rủi ro khi chạy tải
+## 11. Controlling Risk During Load Runs
 
-### 11.1. Ranh giới an toàn
+### 11.1. Safety Boundaries
 
-- Chạy trong staging/lab có resource quota.
-- Dùng repository, account và namespace test riêng.
-- Dùng upstream mock hoặc nguồn được phép.
-- Giới hạn VU, arrival rate, bandwidth và upload size.
-- Chạy smoke test trước load test.
-- Có người theo dõi dashboard và quyền dừng generator.
-- Xác định stop condition và cửa sổ test trước khi bắt đầu.
-- Không dùng dữ liệu chứa secret/license không được phép.
+- Run in staging/lab with resource quotas.
+- Use dedicated test repositories, accounts, and namespaces.
+- Use mock upstreams or authorized sources.
+- Bound VUs, arrival rates, bandwidth, and upload sizes.
+- Run smoke tests before load tests.
+- Have an operator watching dashboards with authority to stop generators.
+- Define stop conditions and test windows before starting.
+- Never use data containing unauthorized secrets/licenses.
 
-### 11.2. Tác động có thể lan ra ngoài Nexus
+### 11.2. Impact Can Spill Outside Nexus
 
-Load test proxy cold-cache có thể tạo request lên public upstream. Docker pull tiêu thụ băng thông; upload test có thể làm đầy temporary disk, blob store hoặc quota. Stress test database có thể ảnh hưởng hệ thống dùng chung.
+Proxy cold-cache load tests can hit public upstreams. Docker pulls consume bandwidth; upload tests can fill temporary disks, blob stores, or quotas. Database stress tests can affect shared systems.
 
-Không chạy test từ laptop hoặc runner production với concurrency lớn mà không đo capacity của chính generator/network. Generator quá yếu sẽ trở thành bottleneck và làm kết quả sai.
+Never run high-concurrency tests from a laptop or production runner without measuring the generator's and network's own capacity. An underpowered generator becomes the bottleneck and invalidates results.
 
-### 11.3. Dừng và phục hồi
+### 11.3. Stopping and Recovery
 
-1. Dừng/ramp down generator trước.
-2. Chờ request đang dở kết thúc hoặc timeout có kiểm soát.
-3. Xác nhận Nexus status/readiness/writability.
-4. Kiểm tra queue, database connections, blob store errors và disk space.
-5. Xác nhận cache/test artifact không gây ảnh hưởng cho hệ thống dùng chung.
-6. Lưu evidence ngay khi còn đầy đủ.
-7. Chỉ dọn dataset test sau khi xác nhận task không còn ghi/đọc nó.
-8. Ghi incident nếu có ảnh hưởng ngoài dự kiến.
+1. Stop/ramp down the generator first.
+2. Allow in-flight requests to finish or time out cleanly.
+3. Confirm Nexus status/readiness/writability.
+4. Check queues, database connections, blob store errors, and disk space.
+5. Confirm caches/test artifacts do not impact shared systems.
+6. Preserve evidence immediately while complete.
+7. Clean up test datasets only after confirming tasks are no longer reading/writing them.
+8. File an incident if unexpected impact occurred.
 
-## 12. Bài thực hành: đo tải mixed workload ở Nexus lab
+## 12. Hands-On Lab: Measuring Mixed Workload Load in a Nexus Lab
 
-**Bối cảnh:** Một Nexus lab có Maven hosted/proxy/group, npm proxy, Docker hosted/proxy và Raw hosted. Nhóm platform muốn biết hệ thống xử lý được đợt CI restore 50 worker đồng thời, có package hot/cold, Docker layer reuse và một lượng publish nhỏ hay không.
+**Context:** A Nexus lab has Maven hosted/proxy/group, npm proxy, Docker hosted/proxy, and Raw hosted. The platform team wants to determine whether the system handles a CI restore burst of 50 concurrent workers, including hot/cold packages, Docker layer reuse, and a small amount of publishing.
 
-### Thực hiện
+### Execution
 
-1. **Chốt mục tiêu:** viết SLO cho metadata, package download, Docker pull, upload, error rate và recovery.
-2. **Inventory:** ghi version, node/topology, database, JVM, blob store, proxy/LB, network, repository và resource limits.
-3. **Dataset:** chuẩn bị nhiều package size, version, Docker image/layer và URL list; ghi count/bytes/checksum.
-4. **Warm/cold sets:** tách tập package trong proxy cache và tập chỉ có trong upstream test feed.
-5. **Client mix:** chuẩn bị Maven/npm/NuGet/Docker/Raw clients theo tỷ trọng đã đo hoặc profile giả lập có giải thích.
-6. **Generator check:** đo CPU/RAM/network của load generator; xác nhận có thể tạo target load mà không drop iterations.
-7. **Smoke:** chạy 2–5 VU trong 2 phút, kiểm tra auth, status, checksum và response code.
-8. **Baseline:** chạy read-only warm workload trong 10 phút; thu p50/p95/p99, RPS, bytes/s và Nexus/backend metrics.
-9. **Ramp load:** tăng 10 → 25 → 50 VU theo stage; giữ 10–15 phút ở mức mục tiêu.
-10. **Cold-cache:** chạy riêng với test upstream; ghi cache hit/miss, remote latency, upstream errors và retry.
-11. **Docker reuse:** pull nhóm image có base layer dùng chung và nhóm image có layer riêng; đo thời gian pull và bytes.
-12. **Mixed publish:** trên hosted lab, thêm số upload nhỏ theo giới hạn định trước; kiểm tra checksum sau upload.
-13. **Spike/soak:** chạy spike ngắn rồi soak ở mức dưới SLO; chỉ thực hiện nếu hệ thống ổn định và stop condition chưa xảy ra.
-14. **Analysis:** đối chiếu client result, request.log, nexus.log, JVM, database, blob store, disk và network trên cùng timeline.
-15. **Bottleneck:** chọn một giả thuyết, thay một biến và chạy A/B với dataset/script/cache state giống nhau.
-16. **Report:** nêu mức tải đã đạt, SLO, tail latency, error rate, headroom, giới hạn và khuyến nghị.
-17. **Cleanup:** dừng task test, dọn dataset theo quy trình lab, lưu result và xác nhận Nexus hồi phục.
+1. **Finalize goals:** write SLOs for metadata, package downloads, Docker pulls, uploads, error rate, and recovery.
+2. **Inventory:** record version, nodes/topology, database, JVM, blob store, proxy/LB, network, repositories, and resource limits.
+3. **Dataset:** prepare varied package sizes, versions, Docker images/layers, and URL lists; record counts/bytes/checksums.
+4. **Warm/cold sets:** separate packages already in proxy cache from those only in the test upstream feed.
+5. **Client mix:** prepare Maven/npm/NuGet/Docker/Raw clients per measured weights or a justified simulated profile.
+6. **Generator check:** measure load generator CPU/RAM/network; verify it can generate target load without dropped iterations.
+7. **Smoke:** run 2–5 VUs for 2 minutes; check auth, statuses, checksums, and response codes.
+8. **Baseline:** run a read-only warm workload for 10 minutes; collect p50/p95/p99, RPS, bytes/s, and Nexus/backend metrics.
+9. **Ramp load:** step 10 → 25 → 50 VUs across stages; hold 10–15 minutes at target level.
+10. **Cold-cache:** run separately against test upstream; record cache hits/misses, remote latency, upstream errors, and retries.
+11. **Docker reuse:** pull image groups sharing base layers and groups with unique layers; measure pull time and bytes.
+12. **Mixed publish:** on the hosted lab, add a bounded number of small uploads; verify checksums after upload.
+13. **Spike/soak:** run a brief spike then soak below SLO; execute only if the system is stable and no stop condition triggered.
+14. **Analysis:** align client results, `request.log`, `nexus.log`, JVM, database, blob store, disk, and network on one timeline.
+15. **Bottleneck:** pick one hypothesis, change one variable, and run an A/B comparison with identical dataset/scripts/cache state.
+16. **Report:** state achieved load, SLOs, tail latency, error rates, headroom, limitations, and recommendations.
+17. **Cleanup:** stop test tasks, clean up datasets per lab procedure, save results, and verify Nexus recovery.
 
-### Phiếu nghiệm thu
+### Acceptance Sheet
 
-| Mã | Điều kiện PASS | Bằng chứng |
+| Code | PASS Criterion | Evidence |
 | --- | --- | --- |
-| PERF-01 | Có SLO và stop condition được duyệt | Test plan |
-| PERF-02 | Dataset có size distribution và checksum | Dataset manifest |
-| PERF-03 | Warm-cache/cold-cache tách riêng | Cache setup/evidence |
-| PERF-04 | Test mix theo ecosystem được định nghĩa | Client/workload matrix |
-| PERF-05 | Generator đủ capacity và không drop load ngoài ý muốn | Generator metrics |
-| PERF-06 | Smoke test thành công trước load | Smoke report |
-| PERF-07 | Đo p50/p95/p99, successful RPS, error và bytes/s | Raw test results |
-| PERF-08 | Thu Nexus request logs và system metrics | Monitoring snapshot |
-| PERF-09 | Thu database/blob/network/host metrics | Backend telemetry |
-| PERF-10 | Stop condition được thực thi nếu chạm ngưỡng | Stop log hoặc test record |
-| PERF-11 | Có phân tích bottleneck với evidence | RCA/performance report |
-| PERF-12 | A/B chỉ thay biến chính và có thể tái lập | Script/config/dataset revision |
-| PERF-13 | Nexus hồi phục và dataset test được xử lý | Status checks/runbook |
+| PERF-01 | Approved SLOs and stop conditions exist | Test plan |
+| PERF-02 | Dataset has size distribution and checksums | Dataset manifest |
+| PERF-03 | Warm-cache/cold-cache separated | Cache setup/evidence |
+| PERF-04 | Mix by ecosystem defined | Client/workload matrix |
+| PERF-05 | Generator has capacity with no unintended dropped load | Generator metrics |
+| PERF-06 | Smoke test passed before load test | Smoke report |
+| PERF-07 | p50/p95/p99, successful RPS, errors, and bytes/s measured | Raw test results |
+| PERF-08 | Nexus request logs and system metrics collected | Monitoring snapshot |
+| PERF-09 | Database/blob/network/host metrics collected | Backend telemetry |
+| PERF-10 | Stop conditions enforced if thresholds reached | Stop log or test record |
+| PERF-11 | Evidence-backed bottleneck analysis present | RCA/performance report |
+| PERF-12 | A/B changed only primary variable and is reproducible | Script/config/dataset revision |
+| PERF-13 | Nexus recovered and test dataset handled | Status checks/runbook |
 
-**Câu hỏi tự kiểm tra:** Vì sao 2.000 RPS khi GET một file nhỏ không đại diện cho Maven restore? Cache hit và cache miss khác nhau ở thành phần nào? Closed VU khác arrival-rate model ra sao? Vì sao phải đo p95/p99 thay vì chỉ average? Request count có bằng số component download không? Làm sao nhận ra load generator là bottleneck? Vì sao cần đo blob store và database riêng? Khi nào phải dừng stress test? Vì sao profile sizing của Sonatype không phải bảo đảm RPS cho mọi deployment?
+**Self-check questions:** Why doesn't 2,000 RPS on GETting one small file represent Maven restores? Which components differ between cache hits and cache misses? How do closed VUs differ from arrival-rate models? Why measure p95/p99 instead of averages alone? Does request count equal component download count? How do you spot when the load generator is the bottleneck? Why measure blob store and database separately? When must a stress test be stopped? Why aren't Sonatype's sizing profiles a guaranteed RPS for every deployment?
 
-Người học đạt yêu cầu khi thiết kế và chạy được workload có dữ liệu gần thực tế trong giới hạn an toàn, thu thập số liệu ở client/Nexus/backend, xác định bottleneck có bằng chứng và đưa ra kết luận capacity kèm điều kiện áp dụng.
+Learners pass when they design and execute a realistic, safely bounded workload, collect client/Nexus/backend metrics, identify bottlenecks with evidence, and deliver capacity conclusions with explicit applicability conditions.
 
-## 13. Tài liệu tham khảo chính thức
+## 13. Official References
 
-- [Sonatype — Nexus Repository System Requirements](https://help.sonatype.com/en/sonatype-nexus-repository-system-requirements.html): profile XS–XL, request throughput tham chiếu, CPU/I/O, memory, database và storage.
-- [Sonatype — Performance Data](https://help.sonatype.com/en/nexus-repository-performance-data.html): báo cáo hiệu năng theo tính năng và task cụ thể.
-- [Sonatype — Logging](https://help.sonatype.com/en/logging.html): nexus.log, request.log, trường response status/bytes/time và quản lý log.
-- [Sonatype — Status API](https://help.sonatype.com/en/status-api.html): read readiness và writability; giới hạn của health status check.
-- [Sonatype — Usage Metrics](https://help.sonatype.com/en/usage-metrics.html): cách đếm request, component và độ trễ cập nhật metric.
-- [Sonatype — Usage Center](https://help.sonatype.com/en/usage-center.html): theo dõi mức sử dụng và quy mô deployment.
-- [Sonatype — Configuring the Runtime Environment](https://help.sonatype.com/en/configuring-the-runtime-environment.html): thread pool và tác động của tăng concurrency.
-- [Grafana k6 — Scenarios](https://grafana.com/docs/k6/latest/using-k6/scenarios/): mô hình VU, arrival rate và stages.
-- [Grafana k6 — Thresholds](https://grafana.com/docs/k6/latest/using-k6/thresholds/): tiêu chí pass/fail theo percentile và error rate.
+- [Sonatype — Nexus Repository System Requirements](https://help.sonatype.com/en/sonatype-nexus-repository-system-requirements.html): XS–XL profiles, reference request throughput, CPU/I/O, memory, database, and storage.
+- [Sonatype — Performance Data](https://help.sonatype.com/en/nexus-repository-performance-data.html): performance reports by specific features and tasks.
+- [Sonatype — Logging](https://help.sonatype.com/en/logging.html): `nexus.log`, `request.log`, response status/bytes/time fields, and log management.
+- [Sonatype — Status API](https://help.sonatype.com/en/status-api.html): read readiness and writability; limitations of health status checks.
+- [Sonatype — Usage Metrics](https://help.sonatype.com/en/usage-metrics.html): request/component counting and metric update latency.
+- [Sonatype — Usage Center](https://help.sonatype.com/en/usage-center.html): tracking usage and deployment scale.
+- [Sonatype — Configuring the Runtime Environment](https://help.sonatype.com/en/configuring-the-runtime-environment.html): thread pools and impacts of increasing concurrency.
+- [Grafana k6 — Scenarios](https://grafana.com/docs/k6/latest/using-k6/scenarios/): VU models, arrival rates, and stages.
+- [Grafana k6 — Thresholds](https://grafana.com/docs/k6/latest/using-k6/thresholds/): pass/fail criteria by percentiles and error rates.

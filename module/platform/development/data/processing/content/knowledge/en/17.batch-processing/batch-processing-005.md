@@ -1,110 +1,110 @@
-# Chọn kích thước khối và ranh giới giao dịch
+# Choosing Chunk Size and Transaction Boundaries
 
-> **Chương:** Xử lý theo lô  
+> **Chapter:** Batch Processing  
 > **Module:** DATA_PROCESSING  
-> **Mục tiêu:** Chọn kích thước khối xử lý (*chunk*) dựa trên chi phí, bộ nhớ, giới hạn cơ sở dữ liệu và yêu cầu phục hồi; xác định ranh giới giao dịch (*transaction boundary*) tương ứng với dữ liệu đầu ra và vị trí tiến độ; dùng Java Collections và Stream API để thực hiện chuẩn hóa, lọc, dedup, nhóm và tổng hợp theo lô mà không bỏ sót hoặc tính lặp dữ liệu.
+> **Objective:** Choose processing *chunk* sizes based on cost, memory, database limits, and recovery requirements; define *transaction boundaries* aligned with output data and progress positions; use Java Collections and the Stream API to perform batch normalization, filtering, dedup, grouping, and aggregation without dropping or double-counting data.
 
-Một pipeline nạp 120.000 giao dịch thanh toán có thể thực hiện **một giao dịch cho mỗi bản ghi**, **một giao dịch cho mỗi 500 bản ghi**, hoặc **một giao dịch cho toàn bộ tệp**. Kết quả nghiệp vụ kỳ vọng có thể giống nhau, nhưng tốc độ, dung lượng bộ nhớ, thời gian giữ khóa, chi phí rollback và lượng công việc phải chạy lại sau lỗi rất khác nhau.
+A pipeline ingesting 120,000 payment transactions can perform **one transaction per record**, **one transaction per 500 records**, or **one transaction for the entire file**. The expected business outcome may be the same, yet speed, memory footprint, lock duration, rollback cost, and rework after failure differ drastically.
 
-Hai lựa chọn cần được thiết kế cùng nhau nhưng **không phải một khái niệm**:
+Both choices must be designed together, yet **are not the same concept**:
 
-- **Kích thước khối:** Có bao nhiêu bản ghi/bao nhiêu byte/bao lâu được gom cho một đợt tính toán hoặc ghi dữ liệu?
-- **Ranh giới giao dịch:** Chính xác những thay đổi nào phải cùng thành công hoặc cùng thất bại, và khi nào nguồn có thể được xác nhận là đã xử lý an toàn?
+- **Chunk size:** How many records, how many bytes, or how long is batched together for one compute or write wave?
+- **Transaction boundary:** Exactly which changes must succeed or fail together, and when can the source be acknowledged as safely processed?
 
-Một chunk 500 bản ghi có thể được ghi bằng **một transaction**, **nhiều transaction**, hoặc ghi vào một sink không có transaction truyền thống. Vì vậy, không thể kết luận “chunkSize=500” có nghĩa toàn bộ 500 bản ghi đã được commit nguyên tử.
+A 500-record chunk can be written using **one transaction**, **multiple transactions**, or to a sink without traditional transactions. Therefore, you cannot conclude that "chunkSize=500" means all 500 records are committed atomically.
 
-## 1. Phân biệt chunk, batch, transaction, checkpoint và commit
+## 1. Distinguishing Chunk, Batch, Transaction, Checkpoint, and Commit
 
-| Thuật ngữ | Định nghĩa trong pipeline | Ví dụ |
+| Term | Definition in Pipeline | Example |
 | --- | --- | --- |
-| Batch/job | Tập đầu vào hữu hạn có phạm vi xác định | Tệp thanh toán của ngày 29/11 |
-| Chunk | Phần nhỏ được đưa vào xử lý theo một lần hoặc nhóm việc | 500 dòng, tối đa 8 MiB |
-| Transaction | Đơn vị thay đổi bền vững cùng commit hoặc rollback trong hệ có giao dịch | Ghi output + ghi cursor trong một DB transaction |
-| Checkpoint | Ảnh chụp nhất quán của state và tiến độ để phục hồi | State aggregation và next source offset |
-| Source cursor | Vị trí dữ liệu đã xử lý theo semantics nguồn | Tệp + nextRowIndex, hoặc topic + partition + nextOffset |
-| Publish boundary | Lúc một revision dữ liệu được coi là sẵn sàng cho người dùng | Chuyển con trỏ report từ R3 sang R4 |
-| Idempotency key | Khóa nhận diện một tác động logic để retry không gây thêm hiệu lực | (inputSnapshot, chunkId) hoặc (revision, eventId) |
+| Batch/job | Finite input dataset with defined scope | Payment file for November 29 |
+| Chunk | Small slice fed into processing per iteration or unit of work | 500 lines, up to 8 MiB |
+| Transaction | Unit of durable changes that commit or roll back together in a transactional system | Writing output + writing cursor in one DB transaction |
+| Checkpoint | Consistent snapshot of state and progress for recovery | Aggregation state and next source offset |
+| Source cursor | Position of processed data under source semantics | File + nextRowIndex, or topic + partition + nextOffset |
+| Publish boundary | When a data revision is considered ready for consumers | Switching report pointer from R3 to R4 |
+| Idempotency key | Key identifying one logical effect so retries add no extra effect | `(inputSnapshot, chunkId)` or `(revision, eventId)` |
 
-**Chunk** chủ yếu quyết định cách giới hạn công việc/tài nguyên; **transaction** quyết định tính nguyên tử của các thay đổi; **checkpoint/cursor** quyết định có thể tiếp tục từ đâu; **publish** quyết định khi nào kết quả được nhìn thấy bên ngoài.
+**Chunk** primarily governs how work and resources are bounded; **transaction** governs atomicity of changes; **checkpoint/cursor** governs where recovery can resume; **publish** governs when results become visible externally.
 
-Ví dụ job có 100 chunk, mỗi chunk ghi thành công vào staging riêng. Điều đó chưa có nghĩa **toàn bộ report đã publish**. Có thể cần kiểm chứng đủ cả 100 chunk rồi mới chuyển report sang revision mới.
+For instance, a job has 100 chunks, and each writes successfully into its own staging area. That does not mean **the whole report is published**. You may need to verify all 100 chunks before switching the report to the new revision.
 
-## 2. Vì sao không chọn chunk quá nhỏ hoặc quá lớn?
+## 2. Why Avoid Chunks That Are Too Small or Too Large?
 
-| Kích thước | Ưu điểm | Rủi ro |
+| Size | Pros | Risks |
 | --- | --- | --- |
-| Mỗi bản ghi một transaction | Ranh giới lỗi rất nhỏ; rollback ít công việc | Rất nhiều commit, round trip và chi phí điều phối |
-| Chunk nhỏ | Memory/lock time dễ giới hạn; lỗi ảnh hưởng ít dòng | Overhead commit, network, scheduler tăng |
-| Chunk trung bình | Cân bằng overhead và chi phí hồi phục | Cần đo theo phân phối kích thước và thời gian thực |
-| Chunk rất lớn | Có thể tận dụng bulk operation, giảm số commit | Tăng RAM, lock duration, transaction log, rollback/retry, timeout |
-| Toàn bộ batch trong một transaction | Có thể nguyên tử ở phạm vi một DB nếu được hỗ trợ | Khó mở rộng, nguy cơ khóa lâu và transaction vượt giới hạn |
+| One transaction per record | Tiny failure boundary; minimal rollback work | Huge number of commits, round trips, and coordination cost |
+| Small chunk | Easy to bound memory/lock time; failures affect few rows | Higher commit, network, and scheduler overhead |
+| Medium chunk | Balances overhead and recovery cost | Must tune using real size and duration distributions |
+| Very large chunk | Exploits bulk operations, fewer commits | High RAM, lock duration, transaction log, rollback/retry, timeouts |
+| Entire batch in one transaction | Can be atomic within one DB if supported | Hard to scale; risks long locks and exceeding transaction limits |
 
-Không có một kích thước tối ưu chung như “cứ 1.000 dòng” cho mọi hệ. Một dòng CSV 200 byte và một JSON chứa ảnh lớn 5 MiB không thể dùng cùng giới hạn số dòng mà bỏ qua bộ nhớ.
+There is no universal optimal size like "always 1,000 rows" for every system. A 200-byte CSV line and a JSON payload carrying a 5 MiB image cannot share a row-count cap without considering memory.
 
-**Kích thước khối thực tế nên xét đồng thời:** số bản ghi, tổng byte, thời gian xử lý, giới hạn câu lệnh SQL, khả năng chịu tải của sink, lượng state, số chunk xử lý song song và chi phí rollback.
+**Practical chunk sizing considers simultaneously:** record count, total bytes, processing duration, SQL statement limits, sink load capacity, state size, concurrent chunks, and rollback cost.
 
-## 3. Mô hình chi phí để chọn điểm khởi đầu
+## 3. A Cost Model for Choosing a Starting Point
 
-Giả sử một lô gồm \(N\) dòng, mỗi dòng cần \(t_r\) giây xử lý, mỗi lần commit tốn khoảng \(t_c\) giây chi phí cố định, và mỗi chunk có \(B\) dòng.
+Suppose a batch has \(N\) rows, each row takes \(t_r\) seconds to process, each commit incurs about \(t_c\) seconds of fixed overhead, and each chunk has \(B\) rows.
 
-Một mô hình tuần tự đơn giản:
+A simple sequential model:
 
 \[
 T(B) \approx N \times t_r + \left\lceil\frac{N}{B}\right\rceil t_c.
 \]
 
-Mô hình này **chỉ** là điểm khởi đầu. Nó chưa phản ánh throughput sink thay đổi theo kích thước batch, lock contention, garbage collection, retry, serialization, network, concurrent workers và thời gian commit tăng theo lượng ghi.
+This model is **only** a starting point. It does not capture sink throughput varying with batch size, lock contention, garbage collection, retries, serialization, network, concurrent workers, or commit time growing with write volume.
 
-### Ví dụ đo chi phí lý tưởng hóa
+### Idealized Cost Calculation Example
 
-Giả sử:
+Suppose:
 
-- \(N=120.000\) dòng.
-- \(t_r=0,4\ \text{ms/dòng}\).
+- \(N=120{,}000\) rows.
+- \(t_r=0.4\ \text{ms/row}\).
 - \(t_c=20\ \text{ms/commit}\).
-- Mỗi dòng sau parse có footprint tạm 16 KiB.
-- Công việc chạy tuần tự, không có lỗi và chưa xét chi phí bộ nhớ phụ trợ.
+- Each parsed row has a temporary footprint of 16 KiB.
+- Execution is sequential, error-free, and ignores auxiliary memory overhead.
 
-| Chunk B | Số commit | Thời gian tính | Overhead commit | Tổng lý tưởng | Dữ liệu tạm mỗi chunk |
+| Chunk B | Commits | Compute Time | Commit Overhead | Ideal Total | Temp Data per Chunk |
 | ---: | ---: | ---: | ---: | ---: | ---: |
-| 50 | 2.400 | 48,0 s | 48,0 s | 96,0 s | ~0,78 MiB |
-| 500 | 240 | 48,0 s | 4,8 s | 52,8 s | ~7,81 MiB |
-| 2.000 | 60 | 48,0 s | 1,2 s | 49,2 s | ~31,25 MiB |
-| 10.000 | 12 | 48,0 s | 0,24 s | 48,24 s | ~156,25 MiB |
+| 50 | 2,400 | 48.0 s | 48.0 s | 96.0 s | ~0.78 MiB |
+| 500 | 240 | 48.0 s | 4.8 s | 52.8 s | ~7.81 MiB |
+| 2,000 | 60 | 48.0 s | 1.2 s | 49.2 s | ~31.25 MiB |
+| 10,000 | 12 | 48.0 s | 0.24 s | 48.24 s | ~156.25 MiB |
 
-Các con số trên cho thấy khi chunk lớn hơn, overhead cố định giảm, nhưng **lợi ích biên giảm dần**: từ 500 lên 2.000 chỉ tiết kiệm 3,6 s trong mô hình, đổi lại vùng dữ liệu tạm tăng gấp bốn.
+These numbers show that as chunks grow, fixed overhead drops, yet **diminishing returns set in**: jumping from 500 to 2,000 saves only 3.6 s in the model while quadrupling temporary buffer size.
 
-Mô hình thực tế có thể **đảo ngược kết luận** nếu transaction quá lớn gây timeout, flush/GC, lock wait hoặc fail khiến phải xử lý lại hàng nghìn dòng.
+A real system can **reverse this conclusion** if oversized transactions trigger timeouts, GC flushes, lock waits, or failures forcing thousands of rows to rerun.
 
-### Chọn một giới hạn bộ nhớ có kiểm chứng
+### Selecting a Verifiable Memory Cap
 
-Nếu ngân sách dành riêng cho các chunk đang xử lý là **20 MiB**, mỗi dòng trung bình 16 KiB và có **hai chunk đồng thời**, thì giới hạn dựa trên dung lượng trung bình xấp xỉ:
+If the budget dedicated to active chunks is **20 MiB**, each row averages 16 KiB, and **two chunks run concurrently**, the average-based upper limit is roughly:
 
 \[
 B \leq \left\lfloor
 \frac{20\times1024}{2\times16}
-\right\rfloor=640\text{ dòng}.
+\right\rfloor=640\text{ rows}.
 \]
 
-Chunk 500 dòng dùng khoảng 15,63 MiB cho **hai buffer**, dưới ngân sách giả định; chunk 2.000 dòng vượt xa. Tuy nhiên đây chỉ là ước lượng theo **trung bình**, chưa tính Map/HashMap, JSON decoder, object overhead, JDBC driver, transaction log, skew và bản ghi ngoại cỡ. Thực tế cần thêm headroom và giới hạn theo byte, không chỉ theo row count.
+A 500-row chunk uses ~15.63 MiB for **two buffers**, within the assumed budget; a 2,000-row chunk far exceeds it. Yet this is only an **average** estimate, omitting Maps/HashMaps, JSON decoders, object overhead, JDBC drivers, transaction logs, skew, and oversized records. In practice add headroom and cap by bytes, not row count alone.
 
-**Kết luận thực dụng:** Dùng phép tính làm điểm khởi đầu, sau đó benchmark nhiều kích thước trên dữ liệu đại diện; chọn giá trị nằm trong vùng ổn định thay vì luôn chọn giá trị nhanh nhất trong một lần chạy.
+**Pragmatic conclusion:** Use calculations as a baseline, then benchmark multiple sizes on representative data; pick a size in the stable plateau rather than chasing the single fastest run.
 
-## 4. Ranh giới giao dịch được quyết định bởi bất biến dữ liệu
+## 4. Transaction Boundaries Are Dictated by Data Invariants
 
-Một transaction nên bao trùm những thay đổi **không được tồn tại riêng lẻ** theo hợp đồng nghiệp vụ.
+A transaction should encompass changes that **must not exist independently** under the business contract.
 
-Ví dụ hệ nhận chunk thanh toán cần:
+For example, a system receiving a payment chunk must:
 
-1. Ghi hoặc cập nhật bản ghi chuẩn hóa theo eventId.
-2. Ghi quyết định DUPLICATE/INVALID cho những dòng không được áp.
-3. Cập nhật aggregate hoặc staging liên quan, nếu thiết kế dùng cập nhật trực tiếp.
-4. Ghi rằng chunk/cursor nguồn đã được xử lý an toàn.
-5. Đảm bảo mọi phần cần thiết của cùng **ranh giới commit** được ghi thành công.
+1. Write or update normalized records by `eventId`.
+2. Record `DUPLICATE`/`INVALID` decisions for rows not applied.
+3. Update relevant aggregates or staging if the design updates directly.
+4. Record that the source chunk/cursor was safely processed.
+5. Ensure every required piece of the same **commit boundary** succeeds together.
 
-Nếu bước 4 commit trước bước 1, crash có thể khiến hệ thống **bỏ qua thanh toán chưa được lưu**. Nếu bước 1 commit nhưng bước 4 chưa, bản tin sẽ đến lại và có thể bị tính hai lần nếu không idempotent.
+If step 4 commits before step 1, a crash can cause the system to **skip unsaved payments**. If step 1 commits while step 4 does not, messages redeliver and may be double-counted unless idempotent.
 
-Một cấu hình mạnh khi source progress và kết quả cùng lưu trong **một relational database**:
+A strong pattern when source progress and results live in **one relational database**:
 
 ~~~text
 BEGIN TRANSACTION
@@ -115,25 +115,25 @@ BEGIN TRANSACTION
 COMMIT
 ~~~
 
-Đây là **sơ đồ logic**, không phải cú pháp SQL cụ thể cho mọi database. Nếu source là broker và sink là database khác, không thể mặc nhiên đưa cả offset broker vào transaction DB và coi chúng nguyên tử. Khi đó cần idempotent writes, outbox/inbox, transactional integration phù hợp hoặc quy trình checkpoint/commit do framework hỗ trợ.
+This is a **logical diagram**, not exact SQL syntax for every database. If the source is a broker and the sink is a separate database, you cannot automatically include the broker offset inside the DB transaction and treat them as atomic. There you need idempotent writes, outbox/inbox, appropriate transactional integration, or framework-supported checkpoint/commit protocols.
 
-### Ba câu hỏi kiểm tra ranh giới transaction
+### Three Questions to Test Transaction Boundaries
 
-- Nếu crash ngay **trước** COMMIT, có phải mọi tác động của chunk đều chưa xuất hiện không?
-- Nếu crash ngay **sau** COMMIT nhưng chưa nhận ACK, retry có tạo thêm tác động hay không?
-- Nếu sink bên ngoài thất bại sau khi DB COMMIT, có cách nào giao lại tác động mà không mất/nhân bản không?
+- If a crash hits right **before** COMMIT, are all effects of the chunk absent?
+- If a crash hits right **after** COMMIT before receiving ACK, will a retry add any extra effect?
+- If an external sink fails after DB COMMIT, is there a way to deliver the effect without losing or duplicating it?
 
-Một thiết kế không trả lời được cả ba câu hỏi chưa có giao thức phục hồi hoàn chỉnh.
+A design unable to answer all three lacks a complete recovery protocol.
 
-## 5. Transaction theo chunk không đồng nghĩa transaction cho cả batch
+## 5. Per-Chunk Transactions Do Not Mean Whole-Batch Transactions
 
-Với 100 chunk, có thể chọn:
+With 100 chunks, you can choose:
 
-**Phương án A — Commit từng chunk rồi publish từng phần.** Phù hợp output cho phép quan sát trạng thái tiến dần hoặc có version/provisional. Nhược điểm: consumer có thể thấy báo cáo chưa đủ nếu không phân biệt đã chốt hay chưa.
+**Option A — Commit per chunk and publish incrementally.** Suits outputs that allow progressive visibility or versioned/provisional states. Downside: consumers may see incomplete reports if they do not distinguish finalized vs. partial.
 
-**Phương án B — Commit từng chunk vào staging, sau đó publish một revision sau validation.** Phù hợp báo cáo phải nhất quán ở mức toàn bộ batch. Đầu ra staging được lưu bền vững từng phần để không cần chạy lại toàn bộ, nhưng người dùng vẫn thấy phiên bản cũ đến khi đủ điều kiện công bố.
+**Option B — Commit per chunk to staging, then publish one revision after validation.** Suits reports requiring whole-batch consistency. Staging outputs are durably persisted piecewise to avoid full reruns, yet users still see the prior version until publication criteria pass.
 
-**Phương án C — Một transaction duy nhất cho toàn bộ batch.** Chỉ phù hợp khi khối lượng, DB và contention cho phép. Nếu batch lớn, rollback/retry và log dài khiến lựa chọn này kém an toàn.
+**Option C — One single transaction for the whole batch.** Suitable only when volume, DB, and contention permit. For large batches, rollbacks/retries and massive logs make this unsafe.
 
 ~~~mermaid
 flowchart TD
@@ -141,42 +141,42 @@ flowchart TD
     B --> C["Process chunk"]
     C --> D["Transaction: output + progress"]
     D --> E["Staging revision"]
-    E --> F{"Đủ chunks và validation PASS?"}
-    F -- "Không" --> G["Retry / quarantine / stop"]
-    F -- "Có" --> H["Publish revision atomically"]
+    E --> F{"All chunks present & validation PASS?"}
+    F -- "No" --> G["Retry / quarantine / stop"]
+    F -- "Yes" --> H["Publish revision atomically"]
 ~~~
 
-**Tính nguyên tử có phạm vi:** Một transaction của chunk không tự bao trùm việc publish toàn bộ job. Ngược lại, atomic swap con trỏ report không bảo đảm các chunk staging bên dưới đã đầy đủ nếu không có quality gate.
+**Scoped atomicity:** A chunk transaction does not cover whole-job publication. Conversely, atomically swapping a report pointer does not prove underlying staging chunks are complete without a quality gate.
 
-## 6. Chọn chunk theo bản ghi, byte, thời gian hay khóa?
+## 6. Chunk by Record Count, Bytes, Time, or Key?
 
-| Chính sách chia chunk | Ví dụ | Phù hợp | Điều phải chú ý |
+| Chunking Policy | Example | Best Suited For | Caveats |
 | --- | --- | --- | --- |
-| Số bản ghi | Tối đa 500 rows | Bản ghi tương đối đồng đều | Bản ghi lớn bất thường |
-| Dung lượng | Tối đa 8 MiB canonical data | JSON có kích thước dao động | Chi phí object/driver có thể lớn hơn bytes |
-| Thời gian | Chốt sau tối đa 1 giây | Micro-batch latency-sensitive | Kích thước biến động theo tải |
-| Kết hợp các giới hạn | 500 rows **hoặc** 8 MiB **hoặc** 1 giây | Hệ vận hành thật | Cần chính sách flush khi nguồn rỗng |
-| Theo khóa nghiệp vụ | Giữ mọi dòng cùng orderId trong đơn vị xử lý | Cần tính toàn bộ một aggregate | Hot key/đơn lớn vượt giới hạn |
-| Theo partition và khoảng nguồn | (partition, startOffset, endOffset) | Checkpoint/replay theo vị trí | Chia/chuyển partition phải giữ thứ tự và ownership |
+| Record count | Max 500 rows | Relatively uniform records | Unusually huge records |
+| Byte size | Max 8 MiB canonical data | Variable-size JSON payloads | Object/driver overhead may exceed raw bytes |
+| Time | Close after at most 1 second | Latency-sensitive micro-batches | Size fluctuates with load |
+| Hybrid caps | 500 rows **or** 8 MiB **or** 1 second | Real production pipelines | Needs flush policy when source goes idle |
+| Business key | Keep all rows of one `orderId` in one unit | Needs full aggregate computation | Hot keys / giant orders exceeding limits |
+| Partition and range | `(partition, startOffset, endOffset)` | Position-based checkpoint/replay | Partition split/rebalance must keep order and ownership |
 
-**Mỗi chunk không nhất thiết phải có cùng số dòng.** Chunk cuối có thể chỉ có 1 dòng. Một dòng quá lớn có thể vượt giới hạn byte; cần chính sách riêng (stream decode, reject/quarantine, lưu tham chiếu), không bỏ qua âm thầm hoặc buộc máy giữ toàn payload.
+**Every chunk need not hold the same row count.** The final chunk may hold 1 row. A single huge row can exceed byte limits; handle it explicitly (stream decode, reject/quarantine, store reference) rather than silently dropping or blowing up RAM.
 
-### Chunk không được cắt ngang một đơn vị nguyên tử của nghiệp vụ
+### Chunks Must Not Split an Atomic Business Unit
 
-Nếu một order có header và 20 order lines, quy tắc “500 rows per chunk” có thể đặt header vào chunk 1 và một nửa lines vào chunk 2. Nếu mỗi chunk được publish độc lập như **order hoàn tất**, dữ liệu có thể xuất hiện thiếu dòng.
+If an order has a header and 20 order lines, a "500 rows per chunk" rule could put the header in chunk 1 and half the lines in chunk 2. Publishing each chunk independently as a **completed order** exposes orders with missing lines.
 
-Cách xử lý tùy mô hình:
+Handling depends on the model:
 
-- Gom và ghi theo **orderId** nếu toàn bộ order phải nguyên tử và không quá lớn.
-- Ghi từng line có idempotency vào staging, chỉ **đánh dấu order hoàn chỉnh** khi đủ lines theo manifest/count.
-- Dùng transaction hoặc commit marker ở mức aggregate khi ranh giới nghiệp vụ đòi hỏi.
-- Nếu một key quá lớn, chia thành các chunk phụ nhưng giữ một **finalization barrier** cho đơn vị nghiệp vụ.
+- Group and write by **`orderId`** if an entire order must be atomic and is small enough.
+- Write individual lines idempotently to staging, marking an **order complete** only when all lines arrive per manifest/count.
+- Use transactions or commit markers at the aggregate level when business boundaries demand it.
+- If a single key is huge, split into sub-chunks while maintaining a **finalization barrier** for the business unit.
 
-Không chọn đơn vị chunk chỉ từ hiệu năng nếu nó xung đột với yêu cầu nhất quán của output.
+Never choose chunking purely for throughput when it violates output consistency requirements.
 
-## 7. Phân biệt “đã đọc”, “đã xử lý”, “đã commit” và “đã công bố”
+## 7. Distinguishing "Read," "Processed," "Committed," and "Published"
 
-Với nguồn file 10 dòng, một job có thể đang ở những vị trí:
+With a 10-row file source, a job might stand at:
 
 ~~~text
 nextReadIndex = 10
@@ -186,13 +186,13 @@ publishedRevision = R2
 stagingRevision = R3
 ~~~
 
-Điều đó có nghĩa có thể đã đọc tới hết nguồn, nhưng chỉ có thể **khôi phục an toàn từ index 6** nếu snapshot/state và sink của các bước sau chưa commit. “Đã đọc hết” không được tự suy thành “batch đã hoàn thành”.
+This means the entire source may have been read, yet recovery can **safely resume only from index 6** if downstream snapshots/state and sinks are uncommitted. "Finished reading" must never be conflated with "batch complete."
 
-Với log phân vùng, cần lưu vị trí theo từng (topic, partition); **offset 100 của partition A không so sánh với offset 80 của partition B**. Một số API hiển thị last processed offset, một số dùng next offset; phải định nghĩa và dùng nhất quán.
+For partitioned logs, store positions per `(topic, partition)`; **offset 100 on partition A is incomparable to offset 80 on partition B**. Some APIs track last processed offset while others track next offset; define and apply one convention consistently.
 
-Với file, lưu kèm **input snapshot ID/checksum**. Nếu file bị ghi đè giữa hai lần chạy, cursor dòng 500 có thể không còn trỏ tới bản ghi cũ; resume theo số dòng mà không kiểm tra snapshot có thể bỏ sót hoặc lặp dữ liệu.
+For files, store the **input snapshot ID/checksum**. If a file is overwritten between runs, row cursor 500 no longer points to the same record; resuming by line number without verifying the snapshot risks skipping or duplicating data.
 
-Một bộ metadata chunk nên có:
+Chunk metadata should include:
 
 ~~~text
 inputSnapshotId
@@ -209,35 +209,35 @@ status: PLANNED / STAGED / COMMITTED / VALIDATED
 outputRevision
 ~~~
 
-**attemptId** thay đổi khi retry; **chunkId** và ranh giới nguồn giữ nguyên cho cùng công việc logic. Đừng dùng attemptId làm khóa output duy nhất nếu mục tiêu là tránh ghi hai lần khi retry.
+**`attemptId`** changes on retry; **`chunkId`** and source bounds stay constant for the same logical unit of work. Do not use `attemptId` as a unique output key if the goal is preventing double writes on retry.
 
-## 8. Thiết kế đơn vị xử lý có thể retry
+## 8. Designing Retryable Processing Units
 
-Một chunk nên được xác định bằng **phạm vi nguồn bất biến** và **phiên bản xử lý**, không phải bằng thời điểm worker bắt đầu:
+A chunk should be identified by **immutable source range** and **processing version**, not by when a worker started:
 
 \[
 \mathrm{ChunkKey}=(\mathrm{snapshotId},\mathrm{start},\mathrm{end},\mathrm{ruleVersion}).
 \]
 
-Trong đó khoảng nguồn là **[start, end)**, lấy start nhưng không lấy end. Ví dụ chunk đầu có index 0–2 là [0,3); chunk tiếp theo [3,6). Ranh giới này tránh để một dòng nằm trong cả hai chunk.
+Here the source interval is **[start, end)**, inclusive of start and exclusive of end. For instance, the first chunk covers indexes 0–2 as `[0,3)`; the next is `[3,6)`. These bounds prevent a row from landing in two chunks.
 
-### Các yêu cầu tối thiểu
+### Minimum Requirements
 
-1. **Stable identity:** Chunk có key nhất quán qua mọi lần retry.
-2. **Deterministic input:** Cùng key trỏ tới cùng snapshot/phạm vi nguồn.
-3. **Idempotent effect:** Một chunk được commit hai lần về mặt attempt vẫn chỉ có một tác động logic.
-4. **Durable decision:** Các dòng được chấp nhận, lọc hợp lệ, trùng và invalid đều có kết quả xử lý có thể truy vết.
-5. **Consistent progress:** Vị trí resume chỉ tiến khi các tác động bắt buộc đã bền vững.
-6. **Observable status:** Có số liệu để biết chunk mới lên kế hoạch, đang chạy, đã ghi staging, đã commit hay lỗi.
-7. **Recovery policy:** Khi lỗi giữa chunk, hoặc rollback toàn phần, hoặc có cơ chế xác định chính xác phần đã commit.
+1. **Stable identity:** Chunk keeps a consistent key across all retries.
+2. **Deterministic input:** Same key points to the same snapshot/source range.
+3. **Idempotent effect:** Committing a chunk twice across attempts produces only one logical effect.
+4. **Durable decisions:** Accepted, legitimately filtered, duplicate, and invalid rows all have traceable outcomes.
+5. **Consistent progress:** Resume cursor advances only after mandatory effects are durable.
+6. **Observable status:** Visibility into planned, running, staged, committed, or failed chunks.
+7. **Recovery policy:** On mid-chunk failure, either roll back completely or identify exactly what committed.
 
-Nếu mỗi chunk thực hiện nhiều transaction nhỏ, một cờ **chunkDone=true** chỉ được ghi sau khi chứng minh toàn bộ sub-transactions đã thành công. Khi retry, phải biết sub-unit nào đã commit, hoặc phải làm lại an toàn bằng upsert/idempotency.
+If a chunk executes multiple smaller transactions, a **`chunkDone=true`** flag is written only after proving every sub-transaction succeeded. On retry, know which sub-units committed or ensure safe redo via upsert/idempotency.
 
-## 9. Fixture để kiểm chứng ranh giới chunk
+## 9. Fixture for Verifying Chunk Boundaries
 
-Xét nguồn đã được đóng băng gồm **10 dòng**, xử lý theo thứ tự, với chunk size **3**. Trong bài, một eventId chỉ duy nhất ở phạm vi nguồn này; sản phẩm A/B; số tiền USD. Chỉ cộng tiền những sự kiện **PAID** hợp lệ và duy nhất.
+Consider a frozen source of **10 rows**, processed sequentially with chunk size **3**. Here each `eventId` is unique within this source scope; products A/B; currency USD. Only sum valid, unique **`PAID`** events.
 
-| Row | eventId | product | amountText | status | Phân loại |
+| Row | eventId | product | amountText | status | Classification |
 | ---: | --- | --- | --- | --- | --- |
 | 1 | E01 | A | 100.00 | PAID | ACCEPT |
 | 2 | E02 | B | 40.00 | PAID | ACCEPT |
@@ -250,45 +250,45 @@ Xét nguồn đã được đóng băng gồm **10 dòng**, xử lý theo thứ 
 | 9 | E08 | B | 60.00 | PAID | ACCEPT |
 | 10 | E09 | A | 10.00 | PAID | ACCEPT |
 
-Các chunk theo **index bắt đầu từ 0**:
+Chunks using **0-based indexing**:
 
-| chunkId | Khoảng nguồn [start,end) | Rows con người đọc | Kết quả |
+| chunkId | Source Range `[start,end)` | Human Row Numbers | Outcome |
 | --- | --- | --- | --- |
-| C0 | [0,3) | 1, 2, 3 | 2 ACCEPT, 1 FILTER |
-| C1 | [3,6) | 4, 5, 6 | 2 ACCEPT, 1 DUPLICATE |
-| C2 | [6,9) | 7, 8, 9 | 2 ACCEPT, 1 INVALID |
-| C3 | [9,10) | 10 | 1 ACCEPT |
+| C0 | `[0,3)` | 1, 2, 3 | 2 ACCEPT, 1 FILTER |
+| C1 | `[3,6)` | 4, 5, 6 | 2 ACCEPT, 1 DUPLICATE |
+| C2 | `[6,9)` | 7, 8, 9 | 2 ACCEPT, 1 INVALID |
+| C3 | `[9,10)` | 10 | 1 ACCEPT |
 
-**Đối soát:** 10 raw = 7 ACCEPT + 1 FILTER + 1 DUPLICATE + 1 INVALID.
+**Reconciliation:** 10 raw = 7 ACCEPT + 1 FILTER + 1 DUPLICATE + 1 INVALID.
 
-Tổng tiền từ dòng ACCEPT:
+Revenue totals from ACCEPT rows:
 
 \[
-\mathrm{total}(A)=100+50+20+10=180{,}00\ \mathrm{USD}.
+\mathrm{total}(A)=100+50+20+10=180.00\ \mathrm{USD}.
 \]
 
 \[
-\mathrm{total}(B)=40+30+60=130{,}00\ \mathrm{USD}.
+\mathrm{total}(B)=40+30+60=130.00\ \mathrm{USD}.
 \]
 
 \[
-\mathrm{grandTotal}=310{,}00\ \mathrm{USD}.
+\mathrm{grandTotal}=310.00\ \mathrm{USD}.
 \]
 
-Dòng E02 ở chunk C1 là replay của E02 ở C0. Nếu state dedup chỉ được khởi tạo lại ở **mỗi chunk**, bản E02 trong C1 sẽ bị tính hai lần, tăng B thành 170.00 và grand total thành 350.00. Do đó **ranh giới chunk không mặc nhiên là ranh giới tính duy nhất của event**.
+Row E02 in chunk C1 is a replay of E02 in C0. If dedup state were reset at **each chunk**, E02 in C1 would be counted twice, raising B to 170.00 and grand total to 350.00. Thus **chunk boundaries are not automatically event uniqueness boundaries**.
 
-Dòng invalid E06 phải được ghi nhận trong một nhánh quarantine có khóa nguồn, nhưng vẫn có thể được coi là **đã giải quyết theo policy** khi chunk C2 commit thành công. Nó không được cộng vào doanh thu.
+Invalid row E06 must be recorded in a source-keyed quarantine branch, yet can still count as **policy-resolved** when chunk C2 commits. It is never added to revenue.
 
-## 10. Java 17: Mô phỏng commit chunk và khôi phục sau crash
+## 10. Java 17: Simulating Chunk Commits and Crash Recovery
 
-Ví dụ dùng ba cấu trúc Java Collections:
+The example uses three Java Collections structures:
 
-- **seen**: Map eventId → nội dung canonical đã chấp nhận theo schema; chặn replay giữa các chunk.
-- **totals**: Map productId → tổng tiền PAID đang được materialize.
-- **quarantine**: Danh sách tham chiếu dòng invalid, để đối soát; production nên là bảng hoặc queue bền vững.
-- **nextIndex**: Ranh giới tiếp tục đọc snapshot theo [start,end).
+- **`seen`**: Map `eventId` → accepted canonical payload per schema; blocks cross-chunk replays.
+- **`totals`**: Map `productId` → materialized `PAID` monetary total.
+- **`quarantine`**: List referencing invalid rows for reconciliation; production should use a durable table or queue.
+- **`nextIndex`**: Read continuation boundary on snapshot per `[start,end)`.
 
-Chương trình tạo **một trạng thái mới** từ bản đã commit, sau đó chỉ thay tham chiếu trạng thái khi hoàn thành xử lý chunk. Đây là **mô phỏng nguyên tử trong RAM**, không phải giao dịch cơ sở dữ liệu hoặc checkpoint bền vững. Nó minh họa lý do cần gắn các thay đổi vào **cùng ranh giới commit**.
+The program builds a **new state** from the committed one, swapping the state reference only upon finishing the chunk. This is an **in-RAM atomicity simulation**, not a database transaction or durable checkpoint. It demonstrates why related changes must be bound to the **same commit boundary**.
 
 ~~~java
 import java.math.BigDecimal;
@@ -379,7 +379,7 @@ public class BatchChunkBoundaryDemo {
             }
             int end = Math.min(input.size(), start + chunkSize);
 
-            // Xây bản copy, chưa thay đổi trạng thái committed.
+            // Build copy without mutating committed state yet.
             Map<String, Payment> seen =
                 new LinkedHashMap<>(committed.seen());
             Map<String, BigDecimal> totals =
@@ -399,7 +399,7 @@ public class BatchChunkBoundaryDemo {
                     payment = normalize(raw);
                 } catch (IllegalArgumentException
                          | ArithmeticException ex) {
-                    // Ví dụ chỉ lưu tham chiếu row và reason hữu hạn.
+                    // Demo stores only row ref and bounded reason.
                     quarantine.add(
                         "row " + raw.rowNumber() + ":INVALID_INPUT"
                     );
@@ -438,15 +438,15 @@ public class BatchChunkBoundaryDemo {
                 accepted, filtered, invalid, replay
             );
 
-            // Giả lập crash sau khi tính nhưng trước khi commit.
+            // Simulate crash after compute but before commit.
             if (crashBeforeCommit) {
                 throw new IllegalStateException(
                     "SIMULATED_CRASH_BEFORE_COMMIT"
                 );
             }
 
-            // Chỉ lúc này mới coi toàn bộ chunk đã commit
-            // trong mô hình RAM: state + cursor cùng thay.
+            // Only now consider the whole chunk committed
+            // in the RAM model: state + cursor advance together.
             committed = candidate;
         }
     }
@@ -474,13 +474,13 @@ public class BatchChunkBoundaryDemo {
 
         int chunkSize = 3;
 
-        // Đường chạy liên tục làm kết quả tham chiếu.
+        // Continuous baseline run as reference result.
         Engine baseline = new Engine();
         while (baseline.current().nextIndex() < input.size()) {
             baseline.processChunk(input, chunkSize, false);
         }
 
-        // Đường có crash ngay trước commit chunk C1.
+        // Run crashing right before committing chunk C1.
         Engine recovering = new Engine();
         recovering.processChunk(input, chunkSize, false);
         State checkpoint = recovering.current();
@@ -503,7 +503,7 @@ public class BatchChunkBoundaryDemo {
             );
         }
 
-        // Retry cùng chunk C1 rồi hoàn tất các chunk sau.
+        // Retry same chunk C1 then finish remaining chunks.
         while (recovering.current().nextIndex() < input.size()) {
             recovering.processChunk(input, chunkSize, false);
         }
@@ -515,7 +515,7 @@ public class BatchChunkBoundaryDemo {
             );
         }
 
-        // Stream API tổng hợp từ snapshot đã commit.
+        // Stream API aggregating from committed snapshot.
         long classified = Stream.of(
             end.accepted(), end.filtered(),
             end.invalid(), end.replay()
@@ -557,7 +557,7 @@ public class BatchChunkBoundaryDemo {
 }
 ~~~
 
-Đầu ra chính được kỳ vọng:
+Expected primary output:
 
 ~~~text
 raw=10
@@ -569,20 +569,20 @@ quarantine=[row 7:INVALID_INPUT]
 recoveryMatches=true
 ~~~
 
-### Tại sao ví dụ dùng vòng lặp và bản sao trạng thái?
+### Why Does the Example Use a Loop and State Copies?
 
-- **Vòng lặp tuần tự:** Phải giữ thứ tự dòng/offset của nguồn và state dedup. Không dùng parallelStream với một HashMap chung không đồng bộ để cập nhật seen và nextIndex.
-- **Tạo candidate trước khi commit:** Tất cả kết quả chunk chỉ trở thành committed khi candidate đã đầy đủ. Crash trước đó không làm cursor nhảy hoặc tổng tăng.
-- **State dedup xuyên chunk:** Replay E02 ở C1 được phát hiện nhờ seen từ C0, không cộng thêm 40.00.
-- **Các dòng invalid/filtered vẫn được tính trong tiến độ:** Chúng có quyết định riêng theo policy; không bị bỏ không dấu vết.
-- **Stream API sau commit:** Phù hợp để kiểm tra bất biến và tính tổng từ một snapshot ổn định.
-- **So baseline và recovery:** Cùng snapshot đầu vào, retry chunk bị lỗi phải tạo cùng trạng thái cuối.
+- **Sequential loop:** Must preserve source row/offset order and dedup state. Do not use `parallelStream` with an unsynchronized shared `HashMap` to update `seen` and `nextIndex`.
+- **Build candidate before commit:** All chunk outputs become committed only once `candidate` is complete. Crashes beforehand neither advance the cursor nor inflate totals.
+- **Cross-chunk dedup state:** Replay E02 in C1 is caught via `seen` from C0, preventing an extra 40.00.
+- **Invalid/filtered rows still count toward progress:** They have explicit policy decisions rather than disappearing silently.
+- **Stream API post-commit:** Suits checking invariants and computing totals over a stable snapshot.
+- **Comparing baseline and recovery:** Given the same input snapshot, retrying a failed chunk must yield the exact same end state.
 
-**Hạn chế chủ động:** Sao chép toàn bộ Map ở mỗi chunk tốn CPU/RAM, chỉ để mô phỏng tính nguyên tử. Một hệ thật nên dùng transaction database hoặc state store/checkpoint có bảo đảm phù hợp; không nên sao chép toàn bộ state lịch sử mỗi lần. Tên trạng thái committed trong ví dụ chỉ biểu diễn **cam kết trong RAM**, không bao gồm fsync, broker acknowledgment hoặc một sink ngoài. Đồng thời, bắt lỗi dữ liệu dự kiến không đồng nghĩa bắt mọi lỗi hệ thống và tự đánh dấu INVALID.
+**Intentional limitations:** Copying the full Map on each chunk costs CPU/RAM purely to simulate atomicity. A real system should use database transactions or state stores/checkpoints with proper guarantees instead of copying full historical state every time. The `committed` state name in the example represents **in-RAM commitment only**, excluding fsync, broker acknowledgment, or external sinks. Likewise, catching expected data errors must never mean catching all system errors and marking them INVALID.
 
-## 11. Từ Java demo sang transaction của cơ sở dữ liệu
+## 11. From Java Demo to Database Transactions
 
-Với hệ relational DB, một thiết kế có thể có các bảng logic:
+In a relational DB, a logical design might include these tables:
 
 ~~~text
 input_decisions:
@@ -602,56 +602,56 @@ processed_chunks:
   start_index, end_index, status, committed_at
 ~~~
 
-Với một DB hỗ trợ transaction, có thể thực hiện những bước sau **trong một transaction của chunk**:
+With a transactional DB, you can execute these steps **inside one chunk transaction**:
 
 ~~~sql
 BEGIN;
 
--- Kiểm tra/khóa chunk key để tránh hai worker cùng commit.
--- Ghi quyết định từng source row bằng khóa duy nhất.
--- Ghi tác động nghiệp vụ theo event identity bằng upsert hợp lệ.
--- Điều chỉnh aggregate từ những sự kiện mới đã xác nhận.
--- Ghi processed_chunks với end_index đã commit.
+-- Check/lock chunk key to prevent two workers committing concurrently.
+-- Write per-source-row decisions under a unique key.
+-- Write business effects per event identity via valid upsert.
+-- Update aggregates from newly confirmed events.
+-- Write processed_chunks with committed end_index.
 
 COMMIT;
 ~~~
 
-Đây là pseudocode SQL; cú pháp idempotent upsert, row locks, isolation level và cách xử lý xung đột phụ thuộc engine. **Điều quan trọng là ràng buộc duy nhất và ranh giới transaction**, không phải tên bảng.
+This is SQL pseudocode; idempotent upsert syntax, row locks, isolation levels, and conflict handling depend on the engine. **What matters is unique constraints and transaction boundaries**, not the table names.
 
-### Race khi có hai worker
+### Race Between Two Workers
 
-Hai worker có thể cùng xử lý chunk C1 do lease hết hạn hoặc retry song song:
+Two workers might execute chunk C1 simultaneously due to lease expiration or parallel retry:
 
-1. Worker A đọc thấy C1 chưa commit.
-2. Worker B cũng đọc thấy C1 chưa commit.
-3. Cả hai đều định tăng aggregate.
+1. Worker A reads that C1 is uncommitted.
+2. Worker B also reads that C1 is uncommitted.
+3. Both attempt to increment aggregates.
 
-Nếu chỉ kiểm tra một cờ bằng SELECT rồi UPDATE không có khóa/giao dịch phù hợp, có thể **double count**. Cần dùng unique constraint/chunk ownership/fencing hoặc biến đổi tính phí thành upsert trên key logic; không dựa vào “chắc chắn scheduler chỉ chạy một worker”.
+Simply checking a flag with SELECT followed by an unguarded UPDATE can **double-count**. Use unique constraints/chunk ownership/fencing or turn increments into upserts on logical keys; never rely on "the scheduler surely runs only one worker."
 
-### Giới hạn của transaction isolation
+### Limits of Transaction Isolation
 
-Ngay cả khi từng chunk commit nguyên tử, nếu hai chunk của cùng một aggregate được cập nhật song song, có thể gặp lost update hoặc write skew tùy database và isolation level. Hãy dùng atomic update có khóa, version/optimistic locking, serialization theo key hoặc rebuild aggregate từ bảng fact đã commit.
+Even when each chunk commits atomically, if two chunks update the same aggregate concurrently, lost updates or write skew can occur depending on the database and isolation level. Use locked atomic updates, optimistic version locking, per-key serialization, or rebuild aggregates from committed fact tables.
 
-**Không tự coi READ COMMITTED đủ cho mọi phép đọc–sửa–ghi.** Cần kiểm chứng đặc điểm engine và các race thực tế.
+**Do not assume `READ COMMITTED` suffices for every read-modify-write.** Verify engine behavior and real concurrency races.
 
-## 12. Khi nguồn và nơi nhận không cùng transaction
+## 12. When Source and Sink Do Not Share a Transaction
 
-Một trường hợp phổ biến: nguồn là message broker, sink là database. Có thể xảy ra lỗi ở mọi vị trí:
+A common case: the source is a message broker and the sink is a database. Failure can happen at any point:
 
-| Trạng thái DB | Trạng thái ack source | Điều xảy ra khi crash |
+| DB State | Source Ack State | What Happens on Crash |
 | --- | --- | --- |
-| Chưa commit | Chưa ack | Retry, thường có thể xử lý lại |
-| Đã commit | Chưa ack | Nhận lại bản tin; cần idempotent sink |
-| Chưa commit | Đã ack | **Nguy cơ mất dữ liệu** |
-| Đã commit | Đã ack | Đúng nếu các tác động cần thiết đã được bảo đảm |
+| Uncommitted | Unacked | Retry, typically reprocessable |
+| Committed | Unacked | Message redelivered; needs idempotent sink |
+| Uncommitted | Acked | **Risk of data loss** |
+| Committed | Acked | Correct if all required effects are guaranteed |
 
-Vì vậy, một lựa chọn thực tế trong cơ chế **at-least-once delivery** là ghi DB idempotent trước, rồi ack source sau. Khi ack thất bại, bản tin được xử lý lại nhưng unique constraint, state version hoặc output idempotency key ngăn tác động lặp.
+Thus, a practical option under **at-least-once delivery** is writing idempotently to the DB first, then acking the source. If the ack fails, the message replays, while unique constraints, state versions, or output idempotency keys block duplicate effects.
 
-Đây không phải bảo đảm exactly-once end-to-end tự động: phần external API, gửi email, ghi file hoặc cập nhật nhiều database cần cơ chế bổ sung.
+This does not automatically guarantee end-to-end exactly-once: external APIs, emails, file writes, or multi-DB updates require additional mechanisms.
 
-### Outbox cho tác động ra hệ thống khác
+### Outbox for Side Effects to External Systems
 
-Nếu chunk ghi vào DB và cần gửi notification/event downstream, có thể dùng **transactional outbox**:
+If a chunk writes to a DB and must emit downstream notifications/events, use a **transactional outbox**:
 
 ~~~text
 BEGIN DB TRANSACTION
@@ -666,13 +666,13 @@ separate publisher:
   mark delivery status after confirmed delivery
 ~~~
 
-Outbox ngăn trường hợp nghiệp vụ đã commit nhưng thông điệp cần gửi biến mất vì crash ngay sau commit. Tuy nhiên publisher có thể gửi trùng nếu crash sau khi gửi thành công nhưng trước khi đánh dấu đã gửi; consumer downstream vẫn cần idempotency.
+The outbox prevents committed business state from losing its downstream message if a crash happens right after commit. Yet the publisher may emit duplicates if it crashes after sending and before marking delivered; downstream consumers still need idempotency.
 
-**Không đưa mọi HTTP call vào một transaction DB mở lâu** rồi hy vọng có tính nguyên tử xuyên nhiều hệ. Network timeout không xác định chắc phía ngoài đã thực hiện tác động hay chưa. Giao thức idempotency theo operationId và outbox giúp xử lý trạng thái mơ hồ này.
+**Do not put HTTP calls inside a long-held DB transaction** hoping for cross-system atomicity. A network timeout leaves it ambiguous whether the external party succeeded. An `operationId`-keyed idempotency protocol and outbox address this ambiguity.
 
-## 13. Chunk chạy song song: Không được nhảy cursor qua lỗ hổng
+## 13. Parallel Chunks: Never Advance the Cursor Over Gaps
 
-Một job batch có thể chia source snapshot thành các phạm vi không giao nhau:
+A batch job can slice a source snapshot into disjoint ranges:
 
 ~~~text
 C0 = [0,100)
@@ -681,171 +681,171 @@ C2 = [200,300)
 C3 = [300,400)
 ~~~
 
-Bốn worker có thể chạy đồng thời. Giả sử C0, C2 và C3 đã commit nhưng C1 vẫn lỗi. Nếu chỉ lấy **max committed end = 400** làm cursor tiếp theo, restart từ 400 sẽ **bỏ sót [100,200)**.
+Four workers run concurrently. Suppose C0, C2, and C3 commit while C1 is still failing. Taking **`max committed end = 400`** as the next cursor would restart at 400 and **skip `[100,200)`**.
 
-Thay vào đó, lưu trạng thái commit riêng của các chunk:
+Instead, persist commit status per chunk:
 
-| Chunk | Status | Vị trí |
+| Chunk | Status | Position |
 | --- | --- | --- |
-| C0 | COMMITTED | [0,100) |
-| C1 | FAILED/RETRY | [100,200) |
-| C2 | COMMITTED | [200,300) |
-| C3 | COMMITTED | [300,400) |
+| C0 | COMMITTED | `[0,100)` |
+| C1 | FAILED/RETRY | `[100,200)` |
+| C2 | COMMITTED | `[200,300)` |
+| C3 | COMMITTED | `[300,400)` |
 
-**Contiguous commit frontier** của snapshot này mới là **100**, vì chỉ [0,100) chắc chắn đã hoàn tất liên tiếp từ đầu. Các chunk C2/C3 đã commit có thể được ghi nhận trong bảng task để không phải chạy lại, nhưng không được kết luận cả dải [0,400) đã xong.
+The **contiguous commit frontier** of this snapshot is **100**, because only `[0,100)` is guaranteed complete contiguously from the start. Chunks C2/C3 can remain recorded in the task table so they are not recomputed, yet you must not conclude `[0,400)` is finished.
 
-### Hai lựa chọn kiểm soát tiến độ
+### Two Options for Progress Control
 
-**Giữ tập committed ranges:** Có bảng chunk status bền vững và khi resume chỉ chạy những phạm vi chưa hoàn tất. Frontier tiến qua những chunk liền kề đã commit.
+**Track the set of committed ranges:** Keep a durable chunk-status table and on resume execute only incomplete ranges. The frontier advances across contiguously committed chunks.
 
-**Phân vùng theo nguồn:** Mỗi partition giữ thứ tự đọc và next offset riêng, trong khi một hay nhiều worker có thể xử lý các partition khác nhau. Nếu cần processing/out-of-order nội bộ partition, checkpoint phải có đủ state để biểu diễn các khoảng chưa hoàn tất.
+**Partition by source:** Each partition maintains its own read order and next offset while workers handle different partitions. If out-of-order processing occurs inside a partition, checkpoints must represent incomplete gaps.
 
-Cả hai cách đều cần chính sách ownership/fencing để tránh worker đã mất lease ghi bản kết quả cũ.
+Both approaches require ownership/fencing policies so workers with expired leases cannot write stale results.
 
-### Nhất quán khi một chunk tạo nhiều hàng
+### Consistency When One Chunk Produces Multiple Rows
 
-Một chunk có thể chứa sự kiện thuộc A và B, và mỗi sự kiện có thể sinh nhiều dòng sau JOIN. Chunk được xem là COMMITTED chỉ khi tất cả **tác động bắt buộc** theo hợp đồng đã được xác nhận bền vững. Nếu chỉ ghi aggregate A thành công nhưng B thất bại mà vẫn đánh dấu chunk hoàn tất, không một giá trị chunkSize nào cứu được tính đúng.
+A chunk may hold events for A and B, and each event may emit multiple rows after a JOIN. A chunk is `COMMITTED` only once all **required effects** per contract are durably confirmed. If aggregate A writes while B fails and the chunk is marked complete anyway, no `chunkSize` value saves correctness.
 
-Khi không thể commit tất cả các sink trong một transaction, cần dùng **staging/commit marker, outbox hoặc revision** và xem trạng thái giao hàng của từng sink một cách riêng biệt.
+When multiple sinks cannot share one transaction, use **staging/commit markers, outboxes, or revisions** and track each sink's delivery state separately.
 
-## 14. Micro-batch và streaming: Ranh giới xử lý khác cửa sổ nghiệp vụ
+## 14. Micro-Batch and Streaming: Processing Boundaries Differ from Business Windows
 
-Một hệ streaming cũng có thể gom dữ liệu thành micro-batch 500 bản ghi hoặc 1 giây để giảm overhead. Tuy nhiên:
+A streaming system may also group records into micro-batches of 500 records or 1 second to reduce overhead. However:
 
-- **Processing chunk/micro-batch:** Tập message mà worker xử lý trong một đợt theo tốc độ và tài nguyên.
-- **Event-time window:** Tập sự kiện thuộc cùng khoảng thời gian nghiệp vụ, ví dụ [09:00,09:05).
-- **Checkpoint interval:** Tần suất lưu state và source positions.
-- **Output transaction:** Đơn vị thay đổi được commit ở sink.
+- **Processing chunk/micro-batch:** Batch of messages a worker processes in one wave based on rate and resources.
+- **Event-time window:** Set of events belonging to the same business interval, e.g., `[09:00,09:05)`.
+- **Checkpoint interval:** Frequency of saving state and source positions.
+- **Output transaction:** Unit of changes committed at the sink.
 
-Bốn ranh giới **không bắt buộc trùng nhau**.
+These four boundaries **do not have to coincide**.
 
-Ví dụ một micro-batch nhận các sự kiện có eventTime 09:04, 09:06 và 09:03 do dữ liệu đến sai thứ tự. Chúng có thể thuộc **hai cửa sổ event time khác nhau** dù cùng một micro-batch xử lý.
+For example, a micro-batch receives events with `eventTime` 09:04, 09:06, and 09:03 due to out-of-order arrival. They belong to **two different event-time windows** despite arriving in the same processing micro-batch.
 
-### Watermark và late data
+### Watermarks and Late Data
 
-**Watermark** giúp runtime ước lượng tiến độ event time để chốt hoặc cập nhật cửa sổ theo policy. Nó không phải source offset và không bảo đảm mọi sự kiện đã tới.
+**Watermarks** let the runtime estimate event-time progress to close or update windows per policy. They are not source offsets and do not guarantee all events have arrived.
 
-Nếu một payment eventTime 09:04 đến khi window [09:00,09:05) đã phát provisional, pipeline có thể:
+If a payment with `eventTime` 09:04 arrives after window `[09:00,09:05)` emitted a provisional result, the pipeline can:
 
-1. Chấp nhận late event trong allowed lateness, cập nhật aggregate và xuất revision.
-2. Phát retraction + addition để sink điều chỉnh đúng một lần.
-3. Chuyển sự kiện tới correction/backfill nếu window đã final theo policy.
+1. Accept the late event within allowed lateness, update the aggregate, and emit a new revision.
+2. Emit a retraction + addition so the sink adjusts accurately once.
+3. Route the event to correction/backfill if the window is final per policy.
 
-Thay chunkSize từ 500 sang 1.000 không được thay đổi **cửa sổ nghiệp vụ** của payment; nó chỉ đổi cách tổ chức việc xử lý. Nếu đầu ra bị thay do chunk boundary, cần kiểm tra thuật toán aggregate, trạng thái và policy của event time.
+Changing `chunkSize` from 500 to 1,000 must never change a payment's **business window**; it only alters processing grouping. If output changes due to chunk boundaries, inspect aggregation algorithms, state, and event-time policies.
 
-### Dedup xuyên micro-batch
+### Deduplication Across Micro-Batches
 
-Một bản replay sau 20 phút không được coi là event mới chỉ vì nó thuộc micro-batch khác. Dedup TTL phải dựa trên khả năng retry/replay, không chỉ độ dài chunk hoặc khoảng checkpoint. Nếu TTL không còn đủ, cần idempotency ở sink hoặc quy trình rebuild có kiểm soát.
+A replay after 20 minutes must not be treated as a new event merely because it lands in a different micro-batch. Dedup TTL must reflect retry/replay horizons, not chunk length or checkpoint intervals. When TTL is insufficient, use sink idempotency or controlled rebuild workflows.
 
-### Khi một micro-batch thất bại
+### When a Micro-Batch Fails
 
-Engine có thể chạy lại cả micro-batch, nhưng operator state, source progress và sink effect phải có ranh giới phục hồi nhất quán. Một sink append không idempotent có thể nhân đôi payment dù engine xử lý lại đúng. Bảo đảm của framework phải được đối chiếu với behavior cụ thể của sink và side outputs.
+The engine may rerun the entire micro-batch, yet operator state, source progress, and sink effects must share consistent recovery boundaries. A non-idempotent append sink can duplicate payments even when the engine reprocesses accurately. Framework guarantees must be checked against specific sink and side-output behaviors.
 
-## 15. Đo đạc để chọn kích thước khối bằng dữ liệu thực
+## 15. Measuring Real Data to Choose Chunk Size
 
-Các tiêu chí nên được đo trong một benchmark có thể lặp lại:
+Metrics to measure in a repeatable benchmark:
 
-| Chỉ số | Diễn giải | Khi xấu đi |
+| Metric | Interpretation | When Degraded |
 | --- | --- | --- |
-| Throughput end-to-end | Dòng hợp lệ/giây hoặc MiB/giây đã commit | Dữ liệu backlog tăng |
-| p50/p95/p99 chunk latency | Thời gian một chunk từ nhận tới commit | Tail latency cao, timeout |
-| Commit latency | Thời gian giao dịch bền vững | Round trip, log, lock contention |
-| Peak/live heap và GC pause | Chi phí bộ nhớ của nhiều chunk đồng thời | OOM, GC kéo dài |
-| Transaction log / WAL growth | Lượng log phải giữ/flush | Thiếu disk, replication lag |
-| Lock wait / deadlock rate | Tắc nghẽn DB do giao dịch | Suy giảm throughput khi tăng B |
-| Failed/retried chunks | Độ rủi ro và chi phí phục hồi | Phải chạy lại nhiều công việc |
-| DB/API batch limits | Số parameters, packet/statement max | Request bị từ chối |
-| Source lag và queue depth | Mức chậm và backpressure | SLA latency không đạt |
-| Time to recover | Khôi phục sau crash và replay | Downtime dài |
-| Data quality rate | Invalid/replay/conflict per chunk | Có thể làm một chunk thất bại toàn bộ |
+| End-to-end throughput | Committed valid rows/s or MiB/s | Backlog grows |
+| p50/p95/p99 chunk latency | Time from chunk receive to commit | High tail latency, timeouts |
+| Commit latency | Durable transaction duration | Round trips, WAL, lock contention |
+| Peak/live heap & GC pauses | Memory cost of concurrent chunks | OOM, long GC pauses |
+| Transaction log / WAL growth | Log volume retained/flushed | Disk exhaustion, replication lag |
+| Lock wait / deadlock rate | DB transactional contention | Throughput drops as B grows |
+| Failed/retried chunks | Risk and recovery cost | Heavy rework |
+| DB/API batch limits | Max parameters, packet/statement limits | Rejected requests |
+| Source lag & queue depth | Slowdown and backpressure | Missed latency SLA |
+| Time to recover | Crash recovery and replay time | Long downtime |
+| Data quality rate | Invalid/replay/conflict per chunk | Could fail whole chunks |
 
-**Không chỉ chọn theo throughput trên một lần chạy không lỗi.** Với batch có dữ liệu nhạy cảm hoặc báo cáo SLA, cần kiểm tra phục hồi và khả năng đối soát sau crash.
+**Do not choose based solely on throughput from one error-free run.** For batches with sensitive data or SLA reports, test recovery and post-crash reconciliation.
 
-### Quy trình benchmark gợi ý
+### Recommended Benchmarking Workflow
 
-1. Lấy **một input snapshot bất biến**, gồm cả bản ghi nhỏ/lớn, lỗi, replay và các khóa nóng.
-2. Đặt cố định số worker, cấu hình DB, network, schema/ruleVersion và cơ chế sink.
-3. Thử nhiều giới hạn, ví dụ **50, 200, 500, 1.000, 2.000** dòng, thêm **byte/time cap** như giới hạn vận hành thực tế.
-4. Chạy nhiều vòng, loại ảnh hưởng warm-up khi cần, báo median và tail latency.
-5. Đo end-to-end throughput **đã commit**, không chỉ số bản ghi được đọc/parse.
-6. Gây lỗi đúng ranh giới: trước COMMIT, sau COMMIT/trước ACK, trong khi publish và khi worker rebalance.
-7. Kiểm tra invariants sau mỗi vòng: raw = accepted + filtered + duplicate + invalid và tổng tiền đúng.
-8. Chọn giá trị đáp ứng memory, timeout, lock, throughput **và recovery SLO**, có headroom cho tải đột biến.
+1. Take **one immutable input snapshot**, containing small/large records, errors, replays, and hot keys.
+2. Fix worker count, DB settings, network, `schema/ruleVersion`, and sink mechanism.
+3. Test several caps, e.g., **50, 200, 500, 1,000, 2,000** rows, adding **byte/time caps** reflecting real operational bounds.
+4. Run multiple iterations, discard warm-up where appropriate, and report median and tail latencies.
+5. Measure **committed** end-to-end throughput, not just read/parse rate.
+6. Inject faults right at boundaries: before COMMIT, after COMMIT/before ACK, during publish, and during worker rebalance.
+7. Check invariants after every pass: `raw = accepted + filtered + duplicate + invalid` and exact monetary sums.
+8. Pick the value meeting memory, timeout, lock, throughput, **and recovery SLOs**, leaving headroom for load spikes.
 
-### Một ví dụ về tiêu chí chấp nhận
+### Example Acceptance Criteria
 
-Giả sử yêu cầu nội bộ của một job là: phần bộ nhớ dành cho chunk không vượt 20 MiB, p99 commit dưới 2 giây, retry một chunk không vượt 30 giây, và report phải đủ 100% source rows trước publish. Đây là **ngưỡng minh họa**, không phải mặc định của mọi hệ.
+Suppose a job's internal requirements are: chunk memory under 20 MiB, p99 commit under 2 seconds, single-chunk retry under 30 seconds, and 100% source row completeness before publish. These are **illustrative thresholds**, not defaults for every system.
 
-Dù chunk 2.000 dòng có throughput cao hơn vài phần trăm khi không lỗi, nó vẫn không phải lựa chọn hợp lệ nếu khiến bộ nhớ/chunk concurrency vượt ngưỡng hoặc khả năng rollback không đáp ứng SLA.
+Even if a 2,000-row chunk offers a few percent higher error-free throughput, it is invalid if it breaches memory/concurrency caps or violates rollback recovery SLAs.
 
-## 16. Có nên điều chỉnh chunkSize động?
+## 16. Should `chunkSize` Be Tuned Dynamically?
 
-Với workload biến động, có thể điều chỉnh kích thước theo **tín hiệu vận hành**:
+Under fluctuating workloads, size can adapt to **operational signals**:
 
-- Nếu commit latency, memory hoặc lock wait tăng cao: giảm chunkSize hoặc concurrency.
-- Nếu overhead commit cao mà tài nguyên dư: tăng chunkSize trong giới hạn an toàn.
-- Nếu có bản ghi rất lớn: flush sớm theo byte cap.
-- Nếu sink đang bị rate limit: giảm request rate/backoff, thay vì tăng batch vô hạn.
-- Nếu nguồn rỗng lâu: flush chunk chưa đủ số dòng theo timeout/close signal để không giữ mãi.
+- If commit latency, memory, or lock waits spike: lower `chunkSize` or concurrency.
+- If commit overhead is high and resources are abundant: raise `chunkSize` within safe bounds.
+- If a massive record arrives: flush early on byte cap.
+- If the sink is rate-limiting: lower request rate/backoff rather than growing batches unboundedly.
+- If the source goes idle long: flush partial chunks on timeout/close signal rather than holding indefinitely.
 
-**Một cách điều chỉnh an toàn:** Chỉ đổi chunkSize **trước khi tạo một chunk mới**, không thay ranh giới của một chunk đang có task key, output staging hoặc trạng thái commit.
+**Safe rule for dynamic adjustment:** Only change `chunkSize` **before creating a new chunk**; never shift boundaries of a chunk that already holds a task key, staging output, or commit state.
 
-Nếu task ID phụ thuộc vào (start,end), việc đổi chunkSize trong lúc retry có thể tạo phạm vi chồng lấn. Cần giữ **manifest các phạm vi đã lên kế hoạch** cho phiên chạy hiện tại, hoặc có idempotency ở mức source row/event đủ mạnh để xử lý các phạm vi có thể khác nhau.
+If task IDs depend on `(start,end)`, changing `chunkSize` mid-retry can create overlapping ranges. Retain the **manifest of planned ranges** for the current run, or enforce strong per-row/event idempotency capable of handling shifting ranges.
 
-### Adaptive batch không thay đổi ranh giới nguyên tử
+### Adaptive Batching Must Not Alter Atomic Boundaries
 
-Một thuật toán tự tăng B để cải thiện throughput không được tự động mở rộng transaction qua nhiều đơn vị nghiệp vụ vốn cần finalization riêng, cũng không được chia nhỏ một đơn vị bắt buộc all-or-nothing mà không bổ sung commit barrier. Hạn chế tài nguyên và **bất biến nghiệp vụ** đều là ràng buộc bắt buộc.
+An algorithm auto-increasing B for throughput must never merge transactions across separate business units requiring independent finalization, nor split an all-or-nothing unit without adding a commit barrier. Resource bounds and **business invariants** are both hard constraints.
 
-## 17. Các lỗi thiết kế thường gặp
+## 17. Common Design Mistakes
 
-| Lỗi | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Một transaction cho cả tập dữ liệu rất lớn | Lock/log/rollback/timeout cao | Chunk vừa phải + staging/publish barrier |
-| Commit mỗi dòng khi không cần | Chi phí round trip cao | Bulk write có transaction giới hạn |
-| Chỉ giới hạn số dòng, bỏ qua bytes | Một chunk có thể OOM | Kết hợp row cap, byte cap và time cap |
-| Lấy max end của các chunk song song làm cursor | Bỏ sót khoảng lỗi ở giữa | Theo dõi committed ranges và contiguous frontier |
-| Đánh dấu chunk done trước khi ghi sink | Có thể mất output sau crash | Commit output và progress theo giao thức an toàn |
-| Ghi sink rồi retry append | Nhân đôi tác động | Unique key, upsert, replace hoặc transaction |
-| Dedup state chỉ sống trong chunk | Replay ở chunk khác bị tính lại | Giữ identity xuyên chunk theo policy |
-| Coi status PENDING nghiệp vụ là lỗi dữ liệu | Ghi sai invalid rate | Phân biệt filtered và invalid |
-| Khi parse lỗi vẫn cộng cursor, không ghi reason | Dòng dữ liệu biến mất không dấu vết | Quarantine/decision bền vững |
-| Cắt ngang entity rồi publish entity hoàn chỉnh | Báo cáo thiếu dòng con | Finalization theo entity/aggregate |
-| Hai worker cùng commit chunk | Lost update/double count | Lease, fencing và DB uniqueness |
-| Chọn B bằng benchmark không lỗi | Không đáp ứng recovery SLO | Inject fault và đo retry |
-| Coi checkpoint nội bộ là transaction sink | Rủi ro duplicate ngoài hệ | Kiểm tra sink idempotency/transaction |
-| Đổi chunk range khi job đang retry | Chồng lấn hoặc hở nguồn | Freeze chunk manifest/snapshot |
-| Chia chunk theo processing time để group event time | Sai cửa sổ nghiệp vụ | Dùng eventTime/window state đúng |
-| Tăng số worker không giới hạn | DB/sink quá tải, lock contention | Giới hạn concurrency/backpressure |
+| One transaction for a huge dataset | Heavy locks/WAL/rollbacks/timeouts | Moderate chunks + staging/publish barrier |
+| Committing every row unnecessarily | Extreme round-trip overhead | Bulk writes with bounded transactions |
+| Capping row count only, ignoring bytes | Single chunk triggers OOM | Combine row cap, byte cap, and time cap |
+| Using max end of parallel chunks as cursor | Skips failed ranges in the middle | Track committed ranges and contiguous frontier |
+| Marking chunk done before writing sink | Risks losing output after crash | Commit output and progress under safe protocol |
+| Writing sink then retrying append | Doubles effects | Unique keys, upsert, replace, or transactions |
+| Dedup state scoped only inside chunk | Replays in later chunks get counted | Keep cross-chunk identity per policy |
+| Treating business PENDING status as data error | Inflates invalid rate | Distinguish filtered from invalid |
+| Advancing cursor on parse error without logging reason | Records vanish tracelessly | Durable quarantine/decision records |
+| Splitting an entity and publishing as complete | Reports show missing child rows | Finalization per entity/aggregate |
+| Two workers committing the same chunk | Lost updates/double counting | Leases, fencing, and DB uniqueness |
+| Sizing B from error-free benchmarks | Fails recovery SLO | Inject faults and measure retries |
+| Treating internal checkpoints as sink transactions | Risks external duplicates | Verify sink idempotency/transactions |
+| Changing chunk ranges while job retries | Overlapping or skipped source ranges | Freeze chunk manifest/snapshot |
+| Chunking by processing time to group event time | Wrong business windows | Use `eventTime`/window state properly |
+| Scaling workers without limits | DB/sink overload, lock contention | Bound concurrency/backpressure |
 
-## 18. Kiểm thử ranh giới transaction và phục hồi
+## 18. Testing Transaction Boundaries and Recovery
 
-Một bộ kiểm thử cần kiểm tra cả **kết quả tính toán** lẫn **kết quả bền vững sau lỗi**.
+A test suite must verify both **computed values** and **durability after faults**.
 
-| Test case | Đầu vào / cách gây lỗi | Kết quả kỳ vọng |
+| Test Case | Input / Fault Injection | Expected Outcome |
 | --- | --- | --- |
-| Chunk nhỏ hơn dữ liệu | 10 dòng, chunkSize=3 | 4 chunk với phạm vi [0,3), [3,6), [6,9), [9,10) |
-| Chunk lớn hơn dữ liệu | 10 dòng, chunkSize=100 | Một chunk, không vượt phạm vi nguồn |
-| Chunk cuối không đủ | 10 dòng, chunkSize=3 | Dòng 10 vẫn được xử lý và commit |
-| Input rỗng | 0 dòng | Không tạo ảnh hưởng nghiệp vụ, trạng thái hoàn tất theo policy |
-| Một dòng quá lớn | Vượt byte cap | Hành vi có policy, không OOM âm thầm |
-| Replay qua hai chunk | E02 ở C0 và C1 | Chỉ một khoản B=40.00 từ E02 |
-| Lỗi parse trong chunk | Row 7 amount=abc | Một quyết định INVALID/quarantine |
-| PENDING nghiệp vụ | E03 | FILTER, không tăng doanh thu |
-| Crash trước commit C1 | Candidate chưa công bố | Cursor vẫn là 3, dữ liệu C1 chưa có hiệu lực |
-| Retry C1 | Chạy lại cùng phạm vi | Kết quả như không crash |
-| Crash sau DB commit/trước source ACK | Source gửi lại | Sink không bị nhân đôi |
-| Hai worker xử lý cùng chunk | Cùng chunk key | Một tác động logic, conflict được kiểm soát |
-| Chunk C1 lỗi nhưng C2/C3 thành công | Ranges song song | Frontier không vượt qua C1 |
-| Source snapshot bị đổi | File checksum khác | Không resume như cùng job |
-| Conflict eventId | Cùng ID, payload khác | Không âm thầm coi là duplicate |
-| Transaction timeout | Commit quá lâu | Retry có kiểm soát và không báo thành công |
-| Sink chậm/backpressure | Tăng concurrent chunks | Queue hữu hạn, lag được giám sát |
-| JOIN nhân dòng | Một fact khớp nhiều dimension | Kiểm tra cardinality, không nhân tiền sai |
-| Chunk có nhiều currency | USD và VND | Không cộng trực tiếp khác đơn vị |
-| Window late event | Event time thuộc window cũ | Policy correction, không dựa chunk boundary |
-| Publish sau một phần chunks | Thiếu một task | Không đánh dấu report final |
+| Chunk smaller than dataset | 10 rows, chunkSize=3 | 4 chunks covering `[0,3), [3,6), [6,9), [9,10)` |
+| Chunk larger than dataset | 10 rows, chunkSize=100 | Single chunk, never reads past source |
+| Partial last chunk | 10 rows, chunkSize=3 | Row 10 still processed and committed |
+| Empty input | 0 rows | Zero business side effects, clean completion per policy |
+| Oversized single row | Exceeds byte cap | Handled per policy, no silent OOM |
+| Replay across two chunks | E02 in C0 and C1 | Only one B=40.00 contribution from E02 |
+| Parse error in chunk | Row 7 `amount=abc` | One INVALID/quarantine decision |
+| Business PENDING | E03 | FILTER, no revenue added |
+| Crash before C1 commit | Candidate unpublished | Cursor stays 3, C1 data has no effect |
+| Retry C1 | Rerun exact same range | Identical result to crash-free run |
+| Crash after DB commit/before source ACK | Source redelivers | Sink does not double-count |
+| Two workers on same chunk | Same chunk key | One logical effect, conflict controlled |
+| C1 fails while C2/C3 succeed | Parallel ranges | Frontier does not advance past C1 |
+| Source snapshot changed | File checksum differs | Refuse to resume as same job |
+| Conflicting `eventId` | Same ID, different payload | Do not silently treat as duplicate |
+| Transaction timeout | Slow commit | Controlled retry, never falsely report success |
+| Slow sink/backpressure | Raise concurrent chunks | Bounded queues, lag monitored |
+| Multiplying JOIN | One fact matches multiple dimensions | Check cardinality, avoid wrong revenue multiplication |
+| Multi-currency chunk | USD and VND | Never sum differing units directly |
+| Window late event | Event time in closed window | Correction policy, independent of chunk boundary |
+| Publish after partial chunks | Missing one task | Never mark report final |
 
-### Đối soát fixture
+### Fixture Reconciliation
 
 \[
 N_{\mathrm{raw}} =
@@ -861,94 +861,91 @@ N_{\mathrm{invalid}}+N_{\mathrm{replay}}
 =180+130=310\ \mathrm{USD}.
 \]
 
-Đối soát theo **cùng input snapshot, ruleVersion và reference version**. Một phép tính đúng trên một phần input khác không đủ để xác nhận công việc hoàn tất.
+Reconcile under the **same input snapshot, `ruleVersion`, and reference version**. Correct math over a partial/altered input does not verify job completion.
 
-### Thử nghiệm crash-matrix
+### Crash-Matrix Testing
 
-Thực hiện các tình huống:
+Execute these scenarios:
 
-1. Crash trước khi bắt đầu transaction.
-2. Crash sau khi tính trong RAM nhưng trước COMMIT.
-3. Crash đúng thời điểm COMMIT đang chờ xác nhận.
-4. Crash sau khi DB đã commit nhưng trước khi source ACK.
-5. Crash sau khi ghi staging nhưng trước khi update chunk status.
-6. Crash sau khi validate nhưng trước khi publish revision.
-7. Crash sau publish nhưng trước khi ghi nhận đã ACK kết quả publish.
+1. Crash before starting the transaction.
+2. Crash after computing in RAM but before COMMIT.
+3. Crash right while COMMIT awaits acknowledgment.
+4. Crash after DB commit but before source ACK.
+5. Crash after writing staging but before updating chunk status.
+6. Crash after validation but before publishing the revision.
+7. Crash after publish but before persisting publish ACK.
 
-Với từng trường hợp, phải mô tả **trạng thái có thể tồn tại**, **cách kiểm tra commit thật sự xảy ra hay chưa**, **retry hoặc rollback từ đâu**, và chứng minh **một logical effect duy nhất**.
+For each case, document **possible existing states**, **how to verify whether commit actually occurred**, **where to retry or roll back from**, and prove **exactly one logical effect**.
 
-Nếu transaction outcome mơ hồ do network timeout, không quyết định “chắc chắn thất bại” rồi append lại. Truy vấn bằng transaction/chunk key hoặc thực hiện idempotent retry.
+If transaction outcome is ambiguous after a network timeout, never assume "definitely failed" and blind-append. Query by transaction/chunk key or execute an idempotent retry.
 
-## 19. Bài thực hành từ đơn giản tới phân tán
+## 19. Practical Exercises from Simple to Distributed
 
-### Bài 1 — Tính chi phí kích thước khối
+### Exercise 1 — Calculating Chunk-Size Cost
 
-Với 120.000 dòng, t_r=0,4 ms, t_c=20 ms, tự tính số commit và tổng thời gian lý tưởng cho B=50, 500, 2.000. Sau đó đưa giới hạn 20 MiB và hai chunk đồng thời vào lựa chọn.
+With 120,000 rows, $t_r=0.4\text{ ms}$, $t_c=20\text{ ms}$, calculate commit counts and ideal total time for $B=50, 500, 2,000$. Then factor in a 20 MiB budget and two concurrent chunks.
 
-**Đạt khi:** Nêu được vì sao B=2.000 nhanh hơn một chút trong mô hình lý tưởng nhưng có thể không đáp ứng ngân sách memory.
+**Pass criteria:** Explain why $B=2,000$ is slightly faster in the idealized model yet can breach memory budgets.
 
-### Bài 2 — Thực hành Java Collections và Stream API
+### Exercise 2 — Java Collections and Stream API Practice
 
-Chạy ví dụ phần 10. Đổi chunkSize từ 3 sang 2 rồi 5; so kết quả trạng thái cuối với baseline. Thêm một bản replay ở chunk xa hơn và một dòng invalid mới.
+Run the Section 10 example. Change `chunkSize` from 3 to 2 and then 5; compare final state against baseline. Add another replay in a later chunk and a new invalid row.
 
-**Đạt khi:** Mọi cách chia chunk trên cùng snapshot có số ACCEPT/FILTER/INVALID/DUPLICATE và tổng tiền chính xác, với quy tắc đếm nhất quán.
+**Pass criteria:** All chunking sizes on the same snapshot yield exact ACCEPT/FILTER/INVALID/DUPLICATE counts and identical monetary totals under consistent counting rules.
 
-### Bài 3 — Transaction scope và progress
+### Exercise 3 — Transaction Scope and Progress
 
-Tạo bảng input_decisions, seen_events, processed_chunks trong một database thử nghiệm. Thiết kế một transaction ghi quyết định và committed end cùng nhau. Gây crash trước và sau COMMIT.
+Create `input_decisions`, `seen_events`, and `processed_chunks` tables in a test database. Design one transaction committing decisions and `committed end` together. Crash before and after COMMIT.
 
-**Đạt khi:** Không mất dòng, không nhân đôi output, và không nhảy cursor qua thay đổi chưa bền vững.
+**Pass criteria:** Zero dropped rows, zero duplicate outputs, and cursor never skips uncommitted changes.
 
-### Bài 4 — Chunk song song
+### Exercise 4 — Parallel Chunks
 
-Chia 400 dòng thành C0–C3, cố tình cho C1 lỗi trong khi C2/C3 commit. Viết thuật toán tìm contiguous frontier và danh sách chunk cần retry.
+Split 400 rows into C0–C3, forcing C1 to fail while C2/C3 commit. Write an algorithm to compute the contiguous frontier and the retry list.
 
-**Đạt khi:** Frontier dừng tại 100, C1 được retry, C2/C3 không cần tính lại nếu output đã được chứng minh commit đầy đủ.
+**Pass criteria:** Frontier stops at 100, C1 retries, and C2/C3 are not recomputed if their outputs are verified fully committed.
 
-### Bài 5 — Thay chunkSize khi retry
+### Exercise 5 — Changing `chunkSize` During Retry
 
-Lập manifest với chunkSize=500 rồi gây lỗi ở C2. Trong lúc retry, thử đổi B=200 mà không tạo manifest mới. Tìm những khoảng có thể bị chồng lấn; đề xuất cách giữ stable chunk keys hoặc idempotency per event.
+Create a manifest with `chunkSize=500` and fail on C2. During retry, try changing `B=200` without issuing a new manifest. Identify potentially overlapping ranges; propose how to keep stable chunk keys or per-event idempotency.
 
-**Đạt khi:** Có chiến lược không bỏ sót hoặc đếm lặp dù tối ưu chunk giữa các lần chạy.
+**Pass criteria:** Strategy prevents gaps or double-counting even when tuning chunk size between runs.
 
-### Bài 6 — Batch và micro-batch
+### Exercise 6 — Batch and Micro-Batch
 
-Tạo eventTime thuộc hai window khác nhau nhưng nằm cùng một chunk nhận. Thêm event đến muộn và replay sau 20 phút. Thiết kế watermark, dedup TTL, checkpoint và finality.
+Create events with `eventTime` from two different windows arriving in the same receive chunk. Add late events and replays after 20 minutes. Design watermarks, dedup TTL, checkpoints, and finality.
 
-**Đạt khi:** Kết quả window không phụ thuộc cách chia processing chunk, và tác động sink không nhân đôi.
+**Pass criteria:** Window results do not depend on processing-chunk splits, and sink effects never duplicate.
 
-### Bài 7 — Outbox và sink ngoài
+### Exercise 7 — Outbox and External Sinks
 
-Mô phỏng ghi một thanh toán vào DB cùng một outbox row, rồi crash trước lúc publish sự kiện downstream. Retry publisher và kiểm chứng consumer idempotent.
+Simulate writing a payment to DB alongside an outbox row, then crash before publishing the downstream event. Retry the publisher and verify consumer idempotency.
 
-**Đạt khi:** Không mất notification logic; biết vì sao delivery attempts có thể lớn hơn số tác động nghiệp vụ duy nhất.
+**Pass criteria:** No lost logical notifications; understand why delivery attempts can exceed unique business effects.
 
-## 20. Checklist khi chọn kích thước chunk và transaction
+## 20. Checklist for Choosing Chunk Size and Transaction Boundaries
 
-- [ ] Phân biệt batch/job, chunk, transaction, checkpoint và publish revision.
-- [ ] Chốt input snapshot/checksum cùng schema/rule/reference version.
-- [ ] Chọn chunk theo row/byte/time cap và mức độ biến động của bản ghi.
-- [ ] Đo throughput, p95/p99 latency, memory, WAL/lock, retry cost và recovery SLO.
-- [ ] Giới hạn tổng memory cho tất cả chunk đang inflight, không chỉ một chunk.
-- [ ] Không cắt ngang đơn vị nghiệp vụ phải all-or-nothing mà không có finalization barrier.
-- [ ] Xác định những thay đổi phải commit cùng nhau theo invariant dữ liệu.
-- [ ] Progress/cursor chỉ tiến sau khi tác động bắt buộc đã bền vững theo protocol.
-- [ ] Mỗi chunk có key và source range ổn định qua retry.
-- [ ] Có dedup theo event identity **xuyên chunk** khi contract yêu cầu.
-- [ ] Các dòng filtered/invalid/duplicate được ghi nhận quyết định, không bị bỏ âm thầm.
-- [ ] Sink có idempotent upsert/transaction/replace để replay không double count.
-- [ ] Nhiều sink có outbox/revision và trạng thái delivery riêng nếu không có transaction chung.
-- [ ] Chạy song song có committed ranges và contiguous frontier, không lấy max end bỏ qua lỗ hổng.
-- [ ] Có lease/fencing/unique constraint để ngăn hai worker commit cùng một chunk.
-- [ ] Chỉ publish toàn batch khi đủ mọi chunk và validation PASS nếu report yêu cầu nhất quán toàn cục.
-- [ ] Phân biệt micro-batch processing với event-time window và watermark.
-- [ ] TTL state, allowed lateness và checkpoint không bị đồng nhất với chunkSize.
-- [ ] Điều chỉnh chunkSize động không phá vỡ các phạm vi đã lên kế hoạch.
-- [ ] Thử crash trước/sau COMMIT, trước/sau ACK, trước/sau publish.
-- [ ] Đối soát số dòng và tổng nghiệp vụ trên cùng snapshot; không chỉ tin log “SUCCESS”.
-- [ ] Có monitoring queue/backpressure, retry và tài nguyên để phục hồi sau quá tải.
+- [ ] Distinguished batch/job, chunk, transaction, checkpoint, and publish revision.
+- [ ] Frozen input snapshot/checksum along with schema/rule/reference versions.
+- [ ] Sized chunks using row/byte/time caps and record size variability.
+- [ ] Measured throughput, p95/p99 latency, memory, WAL/locks, retry cost, and recovery SLOs.
+- [ ] Bounded total memory across all in-flight chunks, not just one chunk.
+- [ ] Avoided splitting all-or-nothing business units without a finalization barrier.
+- [ ] Identified changes that must commit together per data invariants.
+- [ ] Progress/cursor advances only after mandatory effects are durable per protocol.
+- [ ] Every chunk keeps a stable key and source range across retries.
+- [ ] Implemented **cross-chunk** event-identity dedup when required by contract.
+- [ ] Filtered/invalid/duplicate rows have recorded decisions rather than silent drops.
+- [ ] Sink supports idempotent upsert/transaction/replace so replays never double-count.
+- [ ] Multiple sinks use outboxes/revisions and independent delivery status if lacking shared transactions.
+- [ ] Parallel execution tracks committed ranges and a contiguous frontier rather than max end over gaps.
+- [ ] Leases/fencing/unique constraints prevent two workers from committing the same chunk.
+- [ ] Whole batch publishes only when all chunks exist and validation PASSES if global consistency is required.
+- [ ] Distinguished micro-batch processing from event-time windows and watermarks.
+- [ ] State TTL, allowed lateness, and checkpoints are not conflated with `chunkSize`.
+- [ ] Dynamic `chunkSize` adjustments never break already-planned ranges.
+- [ ] Tested crashes before/after COMMIT, before/after ACK, before/after publish.
+- [ ] Reconciled row counts and business totals on the exact same snapshot; never trust "SUCCESS" logs alone.
+- [ ] Monitored queues/backpressure, retries, and resources to recover from overload.
 
-**Điểm cốt lõi:** **Kích thước khối** là một quyết định về hiệu năng và giới hạn tài nguyên; **ranh giới giao dịch** là một quyết định về tính nhất quán và khả năng phục hồi. Một thiết kế batch đúng chọn chunk đủ lớn để giảm overhead nhưng đủ nhỏ để giới hạn memory/lock/retry, đồng thời chỉ đánh dấu tiến độ khi mọi tác động bắt buộc của phạm vi đó đã được commit an toàn. Với DATA_PROCESSING, Java Collections và Stream API giúp tổ chức normalize, filter, dedup và aggregate; còn ở batch thực tế, micro-batch streaming và xử lý phân tán, phải bổ sung stable source ranges, idempotent sink, checkpoint, backpressure, publish gate và kiểm thử lỗi để **không mất và không đếm lặp dữ liệu**.
-
-
-
+**Core takeaway:** **Chunk size** is a performance and resource-bounding decision; **transaction boundary** is a consistency and recoverability decision. A sound batch design chooses chunks large enough to amortize overhead yet small enough to cap memory/locks/retries, advancing progress only once all mandatory effects for that range are safely committed. In DATA_PROCESSING, Java Collections and the Stream API organize normalization, filtering, dedup, and aggregation; in real batches, micro-batch streaming, and distributed processing, add stable source ranges, idempotent sinks, checkpoints, backpressure, publish gates, and fault injection to ensure **no data is lost or double-counted**.

@@ -1,26 +1,26 @@
-# HTTPS, định danh máy chủ và bảo vệ dữ liệu trên đường truyền
+# HTTPS, Server Identity, and Data Protection in Transit
 
-## Mục tiêu và phạm vi
+## Objectives and Scope
 
-Trong chương **Nền tảng HTTP** của module **INTEGRATION_API_REST**, bài học này giải thích HTTPS bảo vệ một tương tác API như thế nào, client biết mình đang nói chuyện với máy chủ nào và vì sao mã hóa đường truyền không thay thế xác thực hay phân quyền nghiệp vụ.
+In the **HTTP Foundations** chapter of the **INTEGRATION_API_REST** module, this lesson explains how HTTPS protects an API interaction, how a client knows which server it is talking to, and why transport encryption does not replace authentication or business authorization.
 
-Module tập trung vào thiết kế REST API dựa trên resource, URI, phương thức và mã trạng thái HTTP, cùng hợp đồng dữ liệu rõ ràng. HTTPS là lớp bảo vệ cho các thông tin đó khi truyền giữa các đầu cuối TLS. Nó phối hợp với cache, idempotency, OpenAPI, xử lý lỗi và kiểm thử; không tự thực hiện các trách nhiệm này. Ví dụ triển khai được đặt trong bối cảnh Java/Spring hoặc công nghệ tương đương.
+The module focuses on REST API design based on resources, URIs, HTTP methods, and HTTP status codes, along with clear data contracts. HTTPS is the protection layer for that information when traveling between TLS endpoints. It works alongside caching, idempotency, OpenAPI, error handling, and testing; it does not perform those responsibilities on its own. Implementation examples are framed in Java/Spring or equivalent technologies.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt tính bí mật, tính toàn vẹn và xác thực máy chủ trong HTTPS.
-- Giải thích vai trò của certificate, private key, CA, chuỗi tin cậy và hostname verification.
-- Nhận ra dữ liệu nào được bảo vệ trên một chặng TLS và dữ liệu nào vẫn nằm ngoài bảo đảm đó.
-- Đọc đúng ranh giới khi TLS kết thúc tại gateway, proxy hoặc ứng dụng.
-- Phân biệt lỗi TLS với response lỗi HTTP và lựa chọn cách tích hợp Java giữ nguyên kiểm tra danh tính máy chủ.
+- Distinguish confidentiality, integrity, and server authentication in HTTPS.
+- Explain the roles of certificates, private keys, CAs, trust chains, and hostname verification.
+- Recognize which data is protected on a TLS hop and which data remains outside that guarantee.
+- Read boundaries accurately when TLS terminates at a gateway, proxy, or application.
+- Distinguish TLS errors from HTTP error responses and choose Java integration patterns that preserve server identity verification.
 
-## 1. HTTPS bảo vệ điều gì?
+## 1. What Does HTTPS Protect?
 
-### 1.1. HTTP và HTTPS giữ cùng ngữ nghĩa ứng dụng
+### 1.1. HTTP and HTTPS Keep the Same Application Semantics
 
-Một request HTTPS vẫn có phương thức, đích, header và nội dung. Response vẫn có mã trạng thái, header và nội dung theo hợp đồng API.
+An HTTPS request still has a method, target, headers, and content. Responses still have a status code, headers, and content according to the API contract.
 
-Ví dụ về mặt ngữ nghĩa:
+Semantic example:
 
 ```http
 POST /orders HTTP/1.1
@@ -31,243 +31,243 @@ Content-Type: application/json
 {"items":[{"productId":"prd-10","quantity":2}]}
 ```
 
-Thông điệp trên được rút gọn để thể hiện dữ liệu ứng dụng, không mô tả đầy đủ framing trên wire. Khi dùng HTTPS, các byte HTTP tương ứng được truyền qua cơ chế bảo vệ của TLS thay vì xuất hiện như HTTP thuần trên chặng mạng đó.
+This message is condensed to show application data and does not depict full wire framing. Under HTTPS, the corresponding HTTP bytes travel inside TLS protection rather than appearing as plaintext HTTP on that network hop.
 
-HTTP/1.1 và HTTP/2 thường dùng TLS trên TCP cho HTTPS. HTTP/3 sử dụng QUIC với TLS tích hợp trong cơ chế thiết lập bảo mật của nó. Vì vậy, không nên định nghĩa HTTPS chỉ bằng một sơ đồ bắt buộc “HTTP trên TLS trên TCP” cho mọi phiên bản.
+HTTP/1.1 and HTTP/2 typically use TLS over TCP for HTTPS. HTTP/3 uses QUIC with TLS integrated into its security establishment mechanism. Therefore, do not define HTTPS solely via a mandatory diagram of "HTTP over TLS over TCP" for every version.
 
-Scheme `https` không phải một phiên bản HTTP và cũng không tự nói dữ liệu có định dạng JSON hay không.
+The `https` scheme is not an HTTP version and does not itself tell you whether the payload is JSON.
 
-### 1.2. Ba bảo đảm cốt lõi
+### 1.2. Three Core Guarantees
 
-| Bảo đảm | Ý nghĩa khi được thiết lập và kiểm tra đúng |
+| Guarantee | Meaning When Properly Established and Verified |
 | --- | --- |
-| Tính bí mật | Bên quan sát mạng không có khóa thích hợp không đọc trực tiếp nội dung ứng dụng trên chặng được bảo vệ |
-| Tính toàn vẹn | Các thay đổi hoặc giả mạo dữ liệu trên chặng truyền được phát hiện theo cơ chế mật mã của TLS |
-| Xác thực máy chủ | Client kiểm tra đầu bên kia có danh tính phù hợp với đích dự kiến và chứng minh quyền sử dụng khóa tương ứng |
+| Confidentiality | Network observers lacking appropriate keys cannot directly read application content on the protected hop |
+| Integrity | Modification or tampering of data on the transport hop is detected by TLS cryptographic mechanisms |
+| Server authentication | The client verifies that the peer holds an identity matching the expected target and proves possession of the corresponding key |
 
-Ba bảo đảm phối hợp với nhau. Một kết nối “có mã hóa” nhưng chấp nhận mọi certificate và mọi hostname không còn bảo đảm client đang gửi dữ liệu cho đúng máy chủ dự kiến. Một bên trung gian có thể thiết lập một kết nối mã hóa riêng với client nếu client bỏ qua việc kiểm tra danh tính.
+All three guarantees work together. An "encrypted" connection that accepts any certificate and any hostname no longer guarantees the client is sending data to the intended server. An intermediary could establish its own encrypted connection with the client if the client skips identity verification.
 
-TLS cũng có thể xác thực phía client bằng certificate trong mô hình mutual TLS, nhưng điều đó không mặc nhiên xảy ra với mọi request HTTPS.
+TLS can also authenticate the client via certificates in mutual TLS (mTLS), though that does not happen automatically on every HTTPS request.
 
-### 1.3. TLS bảo vệ một ranh giới cụ thể
+### 1.3. TLS Protects a Specific Boundary
 
 ```text
-HTTP client  ===== chặng TLS được bảo vệ =====  TLS peer
+HTTP client  ===== protected TLS hop =====  TLS peer
 ```
 
-Hai đầu TLS vẫn đọc được dữ liệu sau khi giải mã. Nếu TLS peer là gateway, gateway là một nơi có thể thấy request, bao gồm header và body. HTTPS không che nội dung với chính thành phần kết thúc TLS.
+Both TLS endpoints still read the data after decryption. If the TLS peer is a gateway, the gateway can see the request, including headers and body. HTTPS does not hide content from the component terminating TLS.
 
-Cam kết bảo vệ phải được hiểu theo đường đi thực tế, không chỉ theo việc URL bắt đầu bằng `https://`.
+Protection guarantees must be understood along the actual network path, not solely from seeing a URL start with `https://`.
 
-## 2. Định danh máy chủ bắt đầu từ đích client muốn gọi
+## 2. Server Identity Starts with the Target the Client Intends to Call
 
-### 2.1. Host trong URL là danh tính cần kiểm tra
+### 2.1. The Host in the URL Is the Identity to Verify
 
-Giả sử client gọi:
+Suppose the client calls:
 
 ```text
 https://api.example.test:8443/orders/ord-123
 ```
 
-Client cần kiểm tra danh tính máy chủ phù hợp với host `api.example.test`. Port `8443` xác định nơi kết nối nhưng không trở thành một phần của tên DNS cần khớp trong certificate. Path và query cũng không phải tên máy chủ.
+The client must verify a server identity matching the host `api.example.test`. Port `8443` specifies where to connect, yet does not become part of the DNS name matched in the certificate. Path and query are not the server hostname either.
 
-| Thành phần | Vai trò liên quan tới HTTPS |
+| Component | Role Related to HTTPS |
 | --- | --- |
-| Scheme `https` | Yêu cầu cách truy cập được bảo vệ theo HTTPS |
-| Host `api.example.test` | Danh tính đích mà client cần đối chiếu |
-| Port `8443` | Cổng kết nối được chỉ định |
-| Path `/orders/ord-123` | Đích HTTP sau khi kết nối đã được thiết lập |
+| Scheme `https` | Requires protected access via HTTPS |
+| Host `api.example.test` | Target identity the client must match |
+| Port `8443` | Designated connection port |
+| Path `/orders/ord-123` | HTTP target after the connection is established |
 
-HTTPS có thể phục vụ ở cổng khác `443` khi hạ tầng được cấu hình phù hợp. Ngược lại, đặt port `443` vào một URL có scheme `http` không tự biến request thành HTTPS.
+HTTPS can be served on ports other than `443` when infrastructure is configured accordingly. Conversely, putting port `443` into an `http` URL does not turn the request into HTTPS.
 
-### 2.2. DNS không thay thế kiểm tra certificate
+### 2.2. DNS Does Not Replace Certificate Verification
 
-DNS giúp tìm địa chỉ kết nối cho một tên host. Địa chỉ IP có thể thay đổi, một host có thể dẫn tới nhiều instance, và nhiều host có thể dùng chung một IP.
+DNS helps locate connection addresses for a hostname. IP addresses can change, one host can lead to multiple instances, and many hosts can share a single IP.
 
-Việc kết nối được tới một IP chưa chứng minh đó là máy chủ hợp lệ cho `api.example.test`. Client vẫn phải xác minh certificate và bằng chứng mật mã của peer theo danh tính dự kiến.
+Successfully connecting to an IP does not prove it is a valid server for `api.example.test`. The client still must verify the peer's certificate and cryptographic proof against the expected identity.
 
-Tương tự, hai tên host cùng trỏ đến một IP không có nghĩa certificate của tên thứ nhất tự hợp lệ cho tên thứ hai. Danh tính cần kiểm tra là danh tính trong URL, không phải tên do ứng dụng tự suy ra từ reverse DNS.
+Similarly, two hostnames pointing to one IP do not mean a certificate for the first hostname is valid for the second. The identity to verify is the one in the URL, not a name inferred from reverse DNS.
 
-### 2.3. SNI, certificate và Host không phải cùng một thứ
+### 2.3. SNI, Certificates, and Host Are Not the Same Thing
 
-SNI, Server Name Indication, cho phép client chỉ ra tên máy chủ trong quá trình thiết lập TLS để hạ tầng chọn cấu hình hoặc certificate thích hợp. Điều này hữu ích khi nhiều tên miền dùng chung một điểm tiếp nhận kết nối.
+SNI (Server Name Indication) lets the client indicate the server name during TLS setup so infrastructure can select the right configuration or certificate. This is useful when multiple domains share one connection endpoint.
 
-Sau khi có kênh TLS, request HTTP mang authority đích qua `Host` trong HTTP/1.1 hoặc cơ chế tương ứng của phiên bản HTTP khác.
+Once the TLS channel is up, the HTTP request carries the target authority via `Host` in HTTP/1.1 or the corresponding mechanism in other HTTP versions.
 
-Ba phần có vai trò khác nhau:
+The three parts have distinct roles:
 
-- Tên đích trong URL là cơ sở cho danh tính client dự kiến.
-- SNI giúp chọn máy chủ ảo hoặc certificate trong quá trình thiết lập TLS.
-- `Host` hoặc authority của HTTP tham gia định tuyến request ở lớp HTTP.
+- The target name in the URL anchors the identity the client expects.
+- SNI helps select the virtual host or certificate during TLS setup.
+- HTTP `Host` or authority participates in routing the request at the HTTP layer.
 
-SNI không phải bằng chứng xác thực. Client vẫn phải kiểm tra certificate được trả về. Chỉ sửa header `Host` cũng không phải cách chữa lỗi hostname verification, vì việc kiểm tra TLS diễn ra trước khi request HTTP được xử lý như bình thường.
+SNI is not proof of identity. The client still must verify the returned certificate. Changing the `Host` header alone will also not fix a hostname verification failure, because TLS verification happens before normal HTTP request handling.
 
-## 3. Certificate, khóa và chuỗi tin cậy
+## 3. Certificates, Keys, and Trust Chains
 
-### 3.1. Certificate không phải private key
+### 3.1. Certificates Are Not Private Keys
 
-Certificate máy chủ chứa các thông tin như public key, danh tính được khai báo, thời hạn, bên phát hành và chữ ký của bên phát hành theo cấu trúc certificate.
+A server certificate contains information such as public key, declared identities, validity period, issuer, and the issuer's signature per certificate structure.
 
-**Private key** tương ứng phải được máy chủ bảo vệ. Trong quá trình thiết lập TLS có xác thực bằng certificate, peer phải chứng minh khả năng sử dụng khóa phù hợp; việc chỉ gửi một bản sao certificate công khai không đủ để đóng giả máy chủ.
+The corresponding **private key** must be protected by the server. During certificate-authenticated TLS setup, the peer must prove it can use the matching key; simply sending a copy of a public certificate is not enough to impersonate the server.
 
-| Thành phần | Có bí mật không? | Vai trò |
+| Component | Secret? | Role |
 | --- | --- | --- |
-| Certificate | Không phải bí mật theo cách private key là bí mật | Gắn public key với danh tính và các thuộc tính được bên phát hành ký |
-| Public key | Không | Tham gia kiểm tra bằng chứng mật mã theo cơ chế TLS |
-| Private key | Có | Cho phép đầu cuối chứng minh quyền sử dụng danh tính tương ứng |
-| Khóa bảo vệ phiên kết nối | Có | Bảo vệ dữ liệu truyền trong phiên theo thuật toán đã thiết lập |
+| Certificate | Not secret in the way a private key is secret | Binds a public key to identities and attributes signed by the issuer |
+| Public key | No | Participates in verifying cryptographic proof under TLS mechanisms |
+| Private key | Yes | Allows the endpoint to prove authority over the corresponding identity |
+| Session protection keys | Yes | Protect data transmitted during the session per negotiated algorithms |
 
-Không nên giải thích rằng HTTPS đơn giản là “lấy public key trong certificate để mã hóa toàn bộ JSON”. TLS thiết lập vật liệu khóa và các khóa bảo vệ dữ liệu theo phiên bản, cơ chế trao đổi khóa và thuật toán được sử dụng.
+Avoid explaining HTTPS simply as "using the certificate's public key to encrypt the entire JSON." TLS establishes key material and traffic protection keys according to protocol version, key exchange mechanism, and negotiated ciphers.
 
-### 3.2. CA và trust anchor
+### 3.2. CAs and Trust Anchors
 
-CA, Certificate Authority, ký certificate theo chính sách của nó. Client tin cậy một tập trust anchor đã được cấu hình, rồi kiểm tra chuỗi chữ ký và các điều kiện liên quan.
+A CA (Certificate Authority) signs certificates according to its policies. The client trusts a configured set of trust anchors, then verifies the signature chain and related constraints.
 
-Một chuỗi thường gặp:
+A common chain:
 
 ```text
-Certificate máy chủ
-        ↓ được phát hành bởi
+Server certificate
+        ↓ issued by
 Intermediate CA
-        ↓ được phát hành bởi
-Root CA mà client tin cậy
+        ↓ issued by
+Root CA trusted by client
 ```
 
-Server thường cần cung cấp certificate máy chủ và các intermediate cần thiết. Root được tin cậy phải xuất phát từ cấu hình tin cậy của client; không phải cứ server gửi kèm một root certificate thì client phải tin nó.
+The server normally must supply its server certificate and necessary intermediates. The trusted root must come from the client's trust configuration; a client should not trust a root certificate merely because the server sent it along.
 
-Một endpoint thiếu intermediate có thể hoạt động với một số client đã có dữ liệu hỗ trợ, nhưng thất bại với client khác. Do đó, cần kiểm tra chuỗi được phục vụ thực tế, không chỉ xem file certificate trên máy chủ.
+An endpoint missing an intermediate may work for some clients that already cached supporting data while failing for others. Therefore, check the chain actually served over the wire, not just certificate files sitting on the server.
 
-### 3.3. Tin một CA không có nghĩa tin mọi đích
+### 3.3. Trusting a CA Does Not Mean Trusting Every Target
 
-Ngay cả khi chuỗi kết thúc ở CA được tin cậy, certificate còn phải phù hợp với host mà client đang gọi và các ràng buộc áp dụng.
+Even if a chain leads to a trusted CA, the certificate must still match the host the client is calling and satisfy applicable constraints.
 
-Ví dụ, certificate hợp lệ cho `billing.example.test` không tự hợp lệ cho `api.example.test`. CA trust và hostname verification là hai điều kiện phối hợp, không phải hai lựa chọn thay thế nhau.
+For instance, a valid certificate for `billing.example.test` is not valid for `api.example.test`. CA trust and hostname verification are complementary conditions, not interchangeable alternatives.
 
-Một certificate được tin cậy cũng không chứng minh mọi nội dung trên website là đúng, mọi request được phép hoặc tổ chức đứng sau đã được đánh giá toàn diện. Ý nghĩa danh tính và mức xác minh phụ thuộc loại certificate và chính sách phát hành; client vẫn cần dùng đúng địa chỉ dịch vụ của mình.
+A trusted certificate also does not prove everything on a website is accurate, every request is authorized, or the organization behind it underwent comprehensive vetting. Identity semantics and verification level depend on certificate type and issuance policy; clients still must call their intended service address.
 
-## 4. Client cần kiểm tra những gì?
+## 4. What Must the Client Verify?
 
-### 4.1. Những điều kiện chính
+### 4.1. Key Conditions
 
-| Điều kiện | Câu hỏi cần trả lời |
+| Condition | Question to Answer |
 | --- | --- |
-| Chuỗi tin cậy | Chữ ký và chuỗi có dẫn tới trust anchor được client chấp nhận không? |
-| Danh tính | Certificate có phù hợp với hostname hoặc địa chỉ IP dự kiến không? |
-| Thời hạn | Certificate có nằm trong khoảng thời gian hiệu lực theo đồng hồ được sử dụng không? |
-| Mục đích và ràng buộc | Certificate, khóa và chuỗi có được phép dùng cho vai trò máy chủ theo chính sách không? |
-| Bằng chứng khóa | Peer có hoàn tất bằng chứng mật mã tương ứng với khóa và handshake không? |
-| Chính sách giao thức | Hai phía có thống nhất được cơ chế TLS mà cấu hình cho phép không? |
+| Trust chain | Do signatures and chain lead to a trust anchor accepted by the client? |
+| Identity | Does the certificate match the expected hostname or IP address? |
+| Validity period | Is the certificate within its validity window according to the clock in use? |
+| Purpose and constraints | Are the certificate, key, and chain permitted for the server role under policy? |
+| Key proof | Did the peer complete cryptographic proof matching the key and handshake? |
+| Protocol policy | Did both sides agree on a TLS mechanism permitted by configuration? |
 
-Việc kiểm tra trạng thái thu hồi và các chính sách bổ sung phụ thuộc khả năng, cấu hình và chính sách của HTTP/TLS stack. Không nên hứa rằng mọi client đều hỏi CA về mọi certificate ở mỗi request.
+Revocation checking and additional policies depend on the capabilities, configuration, and policies of the HTTP/TLS stack. Do not promise that every client queries the CA for every certificate on every request.
 
-Một kết nối chỉ được tiếp tục khi các điều kiện bắt buộc của stack và chính sách đã được thỏa mãn. Nếu kiểm tra thất bại, hành vi đúng là không tự gửi tiếp dữ liệu nghiệp vụ qua một kênh đã bỏ xác minh.
+A connection may proceed only when all mandatory stack and policy checks pass. When verification fails, proper behavior is to abort rather than sending business data over an unverified channel.
 
-### 4.2. Subject Alternative Name và hostname verification
+### 4.2. Subject Alternative Name and Hostname Verification
 
-Danh tính DNS hoặc IP dự kiến được đối chiếu với các danh tính phù hợp trong Subject Alternative Name, thường viết là SAN, theo quy tắc kiểm tra của giao thức và thư viện.
+The expected DNS name or IP is matched against appropriate entries in Subject Alternative Name (SAN) under protocol and library verification rules.
 
-Ví dụ:
+Examples:
 
-| Danh tính trong certificate | URL đích | Kết quả về tên cần kỳ vọng |
+| Identity in Certificate | Target URL | Expected Name-Match Outcome |
 | --- | --- | --- |
-| DNS `api.example.test` | `https://api.example.test/orders` | Tên có thể khớp; vẫn phải kiểm tra các điều kiện còn lại |
-| DNS `api.example.test` | `https://admin.example.test/orders` | Không khớp tên |
-| DNS `api.example.test` | `https://192.0.2.10/orders` | Không tự khớp chỉ vì IP đó phục vụ host này |
-| IP `192.0.2.10` | `https://192.0.2.10/orders` | Cần SAN loại IP phù hợp và các kiểm tra còn lại |
+| DNS `api.example.test` | `https://api.example.test/orders` | Name can match; remaining checks still required |
+| DNS `api.example.test` | `https://admin.example.test/orders` | Name mismatch |
+| DNS `api.example.test` | `https://192.0.2.10/orders` | Does not match automatically just because that IP serves this host |
+| IP `192.0.2.10` | `https://192.0.2.10/orders` | Requires matching IP-type SAN plus remaining checks |
 
-Đừng chỉ đọc Common Name hiển thị trong một giao diện rồi kết luận certificate phù hợp với mọi client. SAN và quy tắc xác minh danh tính mới là phần cần được cấu hình đúng cho đích dự kiến.
+Do not read only the Common Name shown in a UI and assume the certificate works for every client. SAN and identity verification rules are what must be configured properly for the target.
 
-Với wildcard DNS thông thường, `*.example.test` có thể khớp một nhãn như `api.example.test`; không mặc định nó khớp `example.test` hoặc `v1.api.example.test`. Không dùng wildcard như một cách bỏ qua thiết kế danh tính của dịch vụ.
+With standard DNS wildcards, `*.example.test` can match a single label like `api.example.test`; do not assume it matches `example.test` or `v1.api.example.test`. Do not use wildcards as a shortcut to avoid proper service identity design.
 
-### 4.3. Thời hạn và đồng hồ
+### 4.3. Validity Period and Clocks
 
-Certificate có thời điểm bắt đầu và kết thúc hiệu lực. Lỗi đồng hồ có thể khiến certificate bị nhìn như chưa có hiệu lực hoặc đã hết hạn. Gia hạn certificate cần đi kèm việc phục vụ certificate mới và chuỗi phù hợp, không chỉ tạo một file mới rồi để tiến trình vẫn dùng bản cũ.
+Certificates have start and expiration timestamps. Clock skew can make a certificate appear not yet valid or already expired. Renewing a certificate requires serving the new certificate and matching chain—not merely placing a new file on disk while processes keep using the old one.
 
-Các kết nối được tái sử dụng không đồng nghĩa mỗi request đều thực hiện một handshake mới. Khi kiểm tra thay đổi certificate, cần xem các kết nối hoặc phiên được dùng thực tế thay vì chỉ lặp request trên cùng một kết nối cũ rồi suy ra mọi client đã nhận cấu hình mới.
+Reused connections do not mean every request performs a fresh handshake. When verifying certificate rotation, test new connections or sessions actually used rather than repeating requests over one stale pooled connection and assuming every client picked up the new config.
 
-## 5. Luồng thiết lập một tương tác HTTPS
+## 5. Flow of Establishing an HTTPS Interaction
 
-Sơ đồ dưới mô tả luồng khái niệm của một kết nối có xác thực bằng certificate, không phải bản mô tả từng message của mọi phiên bản TLS hoặc mọi cơ chế nối lại phiên:
+The diagram below depicts the conceptual flow of a certificate-authenticated connection, not every message of every TLS version or session-resumption flow:
 
 ```mermaid
 sequenceDiagram
     participant C as HTTP client
     participant D as DNS
     participant S as TLS peer
-    C->>D: Tìm địa chỉ cho api.example.test
-    D-->>C: Địa chỉ kết nối
-    C->>S: Kết nối và thương lượng TLS
-    S-->>C: Tham số, certificate và bằng chứng xác thực
-    Note over C: Kiểm tra trust, tên, thời hạn và chính sách
-    C->>S: Hoàn tất thiết lập kênh bảo vệ
-    C->>S: Request HTTP được bảo vệ
-    S-->>C: Response HTTP được bảo vệ
+    C->>D: Look up address for api.example.test
+    D-->>C: Connection address
+    C->>S: Connect and negotiate TLS
+    S-->>C: Parameters, certificate, and authentication proof
+    Note over C: Verify trust, name, validity, and policy
+    C->>S: Complete protected channel setup
+    C->>S: Protected HTTP request
+    S-->>C: Protected HTTP response
 ```
 
-Các bước cần hiểu:
+Steps to understand:
 
-1. Client có một URI đích hợp lệ và danh tính máy chủ dự kiến.
-2. Hai phía thiết lập kết nối và thương lượng các tham số được hỗ trợ.
-3. Client kiểm tra danh tính và các điều kiện TLS bắt buộc.
-4. Hai phía có vật liệu khóa để bảo vệ trao đổi theo cơ chế của phiên.
-5. Request và response HTTP đi qua kênh đó.
+1. The client has a valid target URI and expected server identity.
+2. Both sides connect and negotiate supported parameters.
+3. The client verifies identity and mandatory TLS conditions.
+4. Both sides possess key material to protect exchanges for the session.
+5. HTTP requests and responses flow through that channel.
 
-Trong luồng cơ bản này, nếu việc xác minh thất bại, client dừng thay vì gửi tiếp credential hoặc body nghiệp vụ bằng cách bỏ kiểm tra. Retry cũng không được biến thành cơ chế hạ từ HTTPS xuống HTTP.
+In this core flow, if verification fails, the client stops instead of continuing to send credentials or business payloads by disabling verification. Retries must never silently downgrade from HTTPS to HTTP.
 
-Khi kết nối được tái sử dụng, nhiều request có thể đi qua cùng kênh. HTTPS không có nghĩa mỗi request đều xin một certificate mới, mở một kết nối mới hoặc dùng một private key máy chủ mới.
+When connections are reused, multiple requests can share the same channel. HTTPS does not mean every request fetches a new certificate, opens a new connection, or uses a new server private key.
 
-## 6. Dữ liệu nào được bảo vệ, dữ liệu nào vẫn quan sát được?
+## 6. What Data Is Protected vs. Still Observable?
 
-### 6.1. Nội dung HTTP nằm trong chặng được mã hóa
+### 6.1. HTTP Content Inside the Encrypted Hop
 
-| Thông tin | Bên quan sát mạng trên chặng TLS có đọc trực tiếp như HTTP thuần không? |
+| Information | Can a Network Observer on the TLS Hop Read It Directly Like Plaintext HTTP? |
 | --- | --- |
-| Phương thức như `POST` | Không, khi nằm trong trao đổi HTTP được TLS bảo vệ |
-| Path `/orders/ord-123` | Không, trên chặng TLS đó |
-| Query string | Không, trên chặng TLS đó |
-| Header `Authorization`, `Cookie`, `Host` hoặc metadata HTTP tương ứng | Không, trên chặng TLS đó |
-| Request body và response body | Không, trên chặng TLS đó |
-| Mã trạng thái và header response | Không, trên chặng TLS đó |
+| Methods like `POST` | No, while inside the TLS-protected HTTP exchange |
+| Path `/orders/ord-123` | No, on that TLS hop |
+| Query string | No, on that TLS hop |
+| `Authorization`, `Cookie`, `Host` headers or corresponding HTTP metadata | No, on that TLS hop |
+| Request body and response body | No, on that TLS hop |
+| Status code and response headers | No, on that TLS hop |
 
-Điều này không có nghĩa các đầu cuối không thấy dữ liệu. Client, TLS terminator và ứng dụng xử lý nội dung có thể thấy plaintext tại nơi tương ứng.
+This does not mean the endpoints cannot see the data. The client, TLS terminator, and processing application see plaintext at their respective boundaries.
 
-Fragment trong URL không được gửi trong request target HTTP thông thường. Nó không trở thành dữ liệu trên đường truyền chỉ vì URL dùng HTTPS; mã client vẫn có thể chủ động gửi dữ liệu lấy từ fragment bằng cách khác.
+Fragments in URLs are not sent in normal HTTP request targets. Using HTTPS does not put fragments onto the wire; client code may still explicitly transmit values taken from fragments by other means.
 
-### 6.2. Metadata mạng không tự biến mất
+### 6.2. Network Metadata Does Not Disappear
 
-Bên quan sát vẫn có thể thấy các thông tin như địa chỉ IP, cổng vận chuyển, thời điểm, số lượng kết nối và kích thước lưu lượng. Tên máy chủ hoặc thông tin phân giải tên cũng có thể bị quan sát tùy cách DNS và quá trình thiết lập kết nối được bảo vệ.
+Observers can still see IP addresses, transport ports, timestamps, connection counts, and traffic sizes. Hostnames or name-resolution details may also be observable depending on how DNS and connection setup are protected.
 
-Vì vậy, không nên hứa “HTTPS giấu toàn bộ việc client đang kết nối đến dịch vụ nào”. Bảo vệ nội dung HTTP và che mọi metadata mạng là hai mục tiêu khác nhau.
+Therefore, never promise "HTTPS hides everything about which service a client connects to." Protecting HTTP contents and hiding all network metadata are two separate goals.
 
-### 6.3. Query được mã hóa trên đường truyền nhưng có thể xuất hiện trong log
+### 6.3. Queries Are Encrypted in Transit but Can Appear in Logs
 
-Ví dụ:
+Example:
 
 ```text
 https://api.example.test/export?access_token=example-token
 ```
 
-Query được bảo vệ trên chặng HTTPS, nhưng URL đầy đủ có thể được ghi tại client, gateway, access log hoặc công cụ giám sát. Đưa token vào query không trở nên phù hợp chỉ vì có HTTPS.
+The query is protected over the HTTPS hop, yet the full URL may be logged by clients, gateways, access logs, or monitoring tools. Putting tokens in queries does not become acceptable simply because HTTPS is used.
 
-Credential cần được truyền theo cơ chế của hợp đồng, đồng thời được quản lý đúng tại các đầu cuối và trong log. Header xác thực cũng có thể bị ứng dụng ghi lại nếu logging không được kiểm soát; đổi vị trí dữ liệu không tự giải quyết mọi rủi ro.
+Credentials should travel via contract-appropriate mechanisms and be handled properly at endpoints and in logs. Auth headers can also be logged by applications if logging is unguarded; changing where data sits does not solve all risks on its own.
 
-### 6.4. Phân biệt bảo vệ đường truyền với các trách nhiệm khác
+### 6.4. Separating Transport Protection from Other Responsibilities
 
-| HTTPS cung cấp hoặc hỗ trợ | Trách nhiệm vẫn cần cơ chế khác |
+| What HTTPS Provides or Supports | Responsibilities Still Requiring Other Mechanisms |
 | --- | --- |
-| Bảo vệ byte trên một chặng TLS | Bảo vệ database, file và log khi lưu trữ |
-| Xác thực máy chủ theo danh tính dự kiến | Xác thực người dùng cuối |
-| Phát hiện giả mạo dữ liệu trên chặng truyền | Validation và xử lý đầu vào nghiệp vụ |
-| Có thể xác thực client bằng certificate khi cấu hình mTLS | Quyết định client được đọc hoặc sửa tài nguyên nào |
-| Bảo vệ request khi đi qua mạng | Quy định cache được lưu và dùng lại response ra sao |
+| Protecting bytes on a TLS hop | Protecting databases, files, and logs at rest |
+| Authenticating the server against expected identity | Authenticating end users |
+| Detecting data tampering on the transport hop | Business input validation and handling |
+| Optional client certificate auth when mTLS is configured | Deciding which resources a client may read or modify |
+| Protecting requests across the network | Governing how caches store and reuse responses |
 
-Một request có nội dung không hợp lệ vẫn có thể đi qua HTTPS nguyên vẹn. Một người dùng đã đăng nhập vẫn có thể yêu cầu đọc đơn của người khác; server phải kiểm tra quyền với đơn đó. HTTPS không sửa các lỗi nghiệp vụ này.
+An invalid request payload can pass intact over HTTPS. An authenticated user can still attempt to read someone else's order; the server must enforce authorization on that order. HTTPS does not fix those business-layer flaws.
 
-## 7. Xác thực người dùng, mTLS và phân quyền
+## 7. User Authentication, mTLS, and Authorization
 
-### 7.1. TLS máy chủ không nhận diện người dùng thay cho ứng dụng
+### 7.1. Server TLS Does Not Identify Users for the Application
 
-Trong HTTPS thông thường, client kiểm tra máy chủ. Server có thể vẫn cần một access token, session hoặc cơ chế xác thực khác để biết người dùng là ai.
+In ordinary HTTPS, the client verifies the server. The server may still need an access token, session, or other authentication mechanism to know who the user is.
 
 ```http
 GET /orders/ord-123 HTTP/1.1
@@ -275,86 +275,86 @@ Host: api.example.test
 Authorization: Bearer <access-token>
 ```
 
-TLS bảo vệ header trên chặng truyền. Server vẫn phải xác minh token theo cơ chế đã chọn, xác định principal và kiểm tra principal có quyền đọc `ord-123` hay không.
+TLS protects the header on the wire. The server must still validate the token per its chosen scheme, establish the principal, and verify whether that principal has permission to read `ord-123`.
 
-Có một kết nối HTTPS hợp lệ không đồng nghĩa request đã có danh tính ứng dụng hợp lệ. Điều đó giải thích vì sao một client có thể hoàn tất TLS rồi nhận `401` hoặc `403` ở lớp HTTP.
+Having a valid HTTPS connection does not mean the request carries a valid application identity. That explains why a client can complete TLS and still receive `401` or `403` at the HTTP layer.
 
-### 7.2. Mutual TLS xác thực hai phía theo certificate
+### 7.2. Mutual TLS Authenticates Both Sides via Certificates
 
-Trong mutual TLS, thường gọi là **mTLS**, server cũng yêu cầu và kiểm tra certificate phía client theo cấu hình. Hai phía đều có thể phải chứng minh quyền sử dụng khóa tương ứng.
+In mutual TLS, commonly called **mTLS**, the server also requests and verifies a client certificate per configuration. Both sides may have to prove possession of their respective keys.
 
-Một trường hợp sử dụng là nhận diện service hoặc workload gọi đến một API nội bộ. Tuy vậy:
+One use case is identifying services or workloads calling an internal API. Still:
 
-- Certificate client có thể đại diện cho một ứng dụng hoặc một máy, không phải người dùng cuối.
-- Một danh tính client hợp lệ vẫn cần được ánh xạ tới quyền nghiệp vụ.
-- Quy trình phát hành, thay thế và thu hồi certificate client cần được quản lý.
-- mTLS không tự mã hóa dữ liệu sau khi nó đã được giải mã và lưu vào database hoặc log.
+- A client certificate may represent an application or machine rather than an end user.
+- A valid client identity still needs mapping to business permissions.
+- Issuance, rotation, and revocation of client certificates must be managed.
+- mTLS does not encrypt data once decrypted and stored into databases or logs.
 
-Nếu gateway kết thúc mTLS của client rồi mở kết nối mới tới backend, backend trực tiếp thấy peer của kết nối mới. Việc chuyển tiếp danh tính client gốc cần một cơ chế được bảo vệ và tin cậy; không thể coi một header do client bất kỳ tự điền là bằng chứng mTLS.
+If a gateway terminates client mTLS and opens a fresh connection to the backend, the backend directly sees the peer of that new connection. Forwarding the original client identity requires a protected, trusted mechanism; a header filled in by any client cannot serve as proof of mTLS.
 
-### 7.3. TLS không làm thao tác trở thành idempotent
+### 7.3. TLS Does Not Make Operations Idempotent
 
-Sau khi client gửi một request tạo đơn, kết nối có thể mất trước khi nhận response. Dữ liệu đã được bảo vệ trên đường truyền nhưng kết quả nghiệp vụ vẫn chưa chắc chắn từ góc nhìn client.
+After a client sends an order-creation request, the connection may drop before the response arrives. Data was protected in transit, yet the business outcome remains uncertain from the client's viewpoint.
 
-Gửi lại `POST /orders` có thể tạo thêm đơn nếu hợp đồng không có cơ chế chống xử lý lặp phù hợp. TLS không thay thế idempotency key, kiểm soát trùng lặp hoặc cách tra cứu kết quả sau timeout.
+Resending `POST /orders` can create another order if the contract lacks proper deduplication. TLS does not replace idempotency keys, duplicate checks, or post-timeout status lookup.
 
-Đây là sự khác nhau giữa bảo vệ truyền thông và bảo đảm ngữ nghĩa thực thi của một thao tác.
+That is the difference between protecting communication and guaranteeing execution semantics of an operation.
 
-## 8. TLS termination và các chặng sau gateway
+## 8. TLS Termination and Hops Behind a Gateway
 
-### 8.1. Một URL HTTPS có thể đi qua nhiều chặng
+### 8.1. An HTTPS URL Can Traverse Multiple Hops
 
-Ví dụ:
+Example:
 
 ```text
 Client ===== TLS A =====> Gateway ----- HTTP -----> Spring application
 ```
 
-Ở đây:
+Here:
 
-- Chặng từ client đến gateway được TLS bảo vệ.
-- Gateway giải mã và có thể đọc request.
-- Chặng từ gateway đến ứng dụng dùng HTTP thuần, không được TLS bảo vệ bởi kết nối TLS A.
+- The client-to-gateway hop is protected by TLS.
+- The gateway decrypts and can read the request.
+- The gateway-to-application hop uses plaintext HTTP, not protected by TLS connection A.
 
-Việc chặng sau nằm trong mạng nội bộ không biến nó thành một phần của chặng TLS trước. Mô hình bảo vệ phải mô tả rõ từng ranh giới và yêu cầu của mạng triển khai.
+The downstream hop running inside an internal network does not make it part of the earlier TLS hop. Security models must state each boundary and deployment network requirement clearly.
 
-Một cách bố trí khác:
+Another arrangement:
 
 ```text
 Client ===== TLS A =====> Gateway ===== TLS B =====> Spring application
 ```
 
-TLS A và TLS B là hai kết nối độc lập. Gateway cần xác minh danh tính backend cho TLS B theo cấu hình phù hợp. Certificate backend có thể dành cho tên nội bộ của backend; nó không nhất thiết là certificate công khai mà client thấy ở TLS A.
+TLS A and TLS B are two independent connections. The gateway must verify the backend's identity for TLS B per configuration. The backend certificate may target an internal backend name; it need not be the public certificate the client sees on TLS A.
 
-Nếu TLS B dùng mTLS, ứng dụng có thể nhận diện gateway ở lớp TLS. Điều đó vẫn khác với nhận diện người dùng cuối đang gọi qua gateway.
+If TLS B uses mTLS, the application can authenticate the gateway at the TLS layer. That still differs from authenticating the end user calling through the gateway.
 
-### 8.2. Mã hóa lại không che dữ liệu khỏi terminator
+### 8.2. Re-Encryption Does Not Hide Data from the Terminator
 
-Gateway giải mã TLS A trước khi xử lý và truyền tiếp qua TLS B. Vì vậy, “cả hai chặng đều mã hóa” không có nghĩa gateway không đọc được nội dung.
+The gateway decrypts TLS A before processing and forwarding over TLS B. Hence, "both hops are encrypted" does not mean the gateway cannot read the payload.
 
-Nếu hợp đồng yêu cầu một bên trung gian không được thấy một phần payload, cần xem xét cơ chế ở tầng nội dung và cách quản lý khóa tương ứng. Đó là yêu cầu khác với TLS giữa các chặng, không nên giả định HTTPS đã tự đáp ứng.
+If the contract requires an intermediary not to see part of a payload, look into content-layer protection and corresponding key management. That is a different requirement from hop-by-hop TLS, and should not be assumed from HTTPS alone.
 
-### 8.3. Scheme công khai và scheme mà ứng dụng nhìn thấy
+### 8.3. Public Scheme vs. Scheme Seen by the Application
 
-Ứng dụng có thể nhận HTTP từ proxy trong khi người dùng truy cập bằng HTTPS. Điều này ảnh hưởng việc tạo `Location`, redirect, liên kết phân trang hoặc server URL trong tài liệu API.
+The application may receive HTTP from a proxy while users connect via HTTPS. This affects generating `Location`, redirects, pagination links, or server URLs in API docs.
 
-Hạ tầng có thể truyền thông tin gốc qua `Forwarded` hoặc các header theo quy ước như `X-Forwarded-Proto`. Ứng dụng cần xử lý chúng theo cấu hình proxy tin cậy, thay vì tin mọi header của request bất kỳ.
+Infrastructure can pass original info via `Forwarded` or conventional headers like `X-Forwarded-Proto`. Applications must process them under trusted-proxy configuration rather than trusting arbitrary incoming headers.
 
-Đặc biệt:
+In particular:
 
 ```http
 X-Forwarded-Proto: https
 ```
 
-không tự mã hóa kết nối đang nhận. Header chỉ mô tả thông tin được chuyển tiếp theo hợp đồng hạ tầng; mức bảo vệ thực tế phụ thuộc chặng kết nối và cấu hình TLS.
+does not encrypt the incoming connection. The header merely reports forwarded metadata under an infrastructure contract; actual transport protection depends on the connection hop and TLS setup.
 
-Trong Java/Spring, việc TLS kết thúc ở connector của ứng dụng hay ở gateway là một quyết định triển khai. Logic REST và phân quyền không được giả định sai ranh giới chỉ vì controller không trực tiếp cầm certificate.
+In Java/Spring, terminating TLS at the application's connector or at a gateway is a deployment decision. REST logic and authorization must never assume wrong boundaries simply because the controller does not hold the certificate directly.
 
-## 9. Gọi HTTPS bằng Java và quản lý niềm tin
+## 9. Calling HTTPS from Java and Managing Trust
 
-### 9.1. Dùng HTTP client giữ kiểm tra TLS mặc định
+### 9.1. Using an HTTP Client That Preserves Default TLS Verification
 
-Ví dụ dùng `java.net.http.HttpClient`, có từ JDK 11. Domain `.test` là địa chỉ minh họa; khi thực hành cần đích HTTPS và certificate phù hợp.
+This example uses `java.net.http.HttpClient`, available since JDK 11. The `.test` domain is illustrative; in practice, use a real HTTPS target and matching certificate.
 
 ```java
 import java.io.IOException;
@@ -390,142 +390,142 @@ public class HttpsApiClient {
 }
 ```
 
-Ví dụ không cung cấp trust manager chấp nhận mọi certificate và không tắt hostname verification. Client dùng cơ chế TLS, kiểm tra danh tính và cấu hình trust mặc định tương ứng của môi trường Java đang chạy.
+The example does not install a trust-all manager and does not disable hostname verification. The client uses the default TLS mechanisms, identity checks, and trust configuration of the running Java environment.
 
-Redirect được để ở chế độ không tự theo trong ví dụ, giúp ứng dụng xem status và quyết định về đích mới theo hợp đồng. Timeout giới hạn việc chờ theo API được dùng; nó không làm kết quả nghiệp vụ chắc chắn thất bại nếu hết thời gian chờ.
+Redirects are disabled in this example so the application can inspect the status and decide about the new target per contract. Timeouts bound waiting per the client API; hitting a timeout does not prove the business operation failed.
 
-Ứng dụng phải xử lý riêng response HTTP và exception trao đổi. Không bắt lỗi TLS rồi tự gọi lại cùng API bằng HTTP hoặc bằng một client bỏ kiểm tra certificate.
+Applications must handle HTTP responses and transport exceptions separately. Never catch a TLS error and retry the same API over HTTP or with a certificate-skipping client.
 
-### 9.2. Truststore và keystore là các vai trò khác nhau
+### 9.2. Truststores and Keystores Serve Different Roles
 
-| Vai trò | Nội dung điển hình | Dùng để làm gì? |
+| Role | Typical Contents | What Is It Used For? |
 | --- | --- | --- |
-| Truststore | Các certificate hoặc trust anchor được chấp nhận theo chính sách | Xác định bên phát hành hoặc danh tính nào được tin cậy khi xác minh peer |
-| Kho danh tính, thường gọi là keystore trong cấu hình Java | Private key và chuỗi certificate tương ứng | Cung cấp danh tính của server hoặc client mTLS |
+| Truststore | Certificates or trust anchors accepted by policy | Determines which issuers or identities are trusted when verifying a peer |
+| Identity store (often called keystore in Java configs) | Private key and matching certificate chain | Provides the identity of a server or an mTLS client |
 
-Một định dạng lưu như PKCS12 hay JKS không tự quyết định nó đang đóng vai trò truststore hay kho private key. Trong Java, khái niệm và API `KeyStore` còn có thể chứa các loại entry khác nhau; cần xem nội dung và cách cấu hình sử dụng.
+A storage format like PKCS12 or JKS does not by itself determine whether it acts as a truststore or a private-key store. In Java, `KeyStore` can hold different entry types; inspect contents and usage configuration.
 
-HTTP client Java có thể dùng cấu hình trust khác với trình duyệt hoặc một công cụ dòng lệnh trên cùng máy. Việc trình duyệt mở được URL không chứng minh một tiến trình Java trong container cũng có đúng CA và intermediate cần thiết.
+A Java HTTP client may use a different trust configuration from a browser or CLI tool on the same machine. A browser opening a URL does not prove a Java process inside a container has the required CA and intermediates.
 
-### 9.3. Khi dùng CA nội bộ
+### 9.3. Using an Internal CA
 
-Một dịch vụ nội bộ có thể dùng certificate do CA riêng của tổ chức phát hành. Cách tích hợp là:
+An internal service may use certificates issued by an organization's private CA. Proper integration involves:
 
-1. Xác định danh tính dịch vụ và CA được tổ chức chấp nhận.
-2. Cấu hình vật liệu tin cậy phù hợp cho đúng client hoặc môi trường.
-3. Bảo đảm server phục vụ chuỗi certificate cần thiết.
-4. Giữ nguyên kiểm tra hostname, thời hạn và các ràng buộc liên quan.
-5. Quản lý việc thay đổi và luân chuyển trust theo quy trình của hệ thống.
+1. Identifying the service identity and organization-approved CA.
+2. Configuring appropriate trust material for the right client or environment.
+3. Ensuring the server serves the necessary certificate chain.
+4. Keeping hostname, validity period, and related constraints enabled.
+5. Managing trust rotation and updates through system procedures.
 
-Không tải một certificate bất kỳ từ endpoint đang lỗi rồi mặc định coi đó là nguồn tin cậy. Nguồn trust cần được xác nhận qua kênh và quy trình phù hợp với môi trường triển khai.
+Never download an arbitrary certificate from a failing endpoint and blindly treat it as trusted. Trust material must be verified via channels and procedures appropriate to the deployment environment.
 
-Trong môi trường phát triển, một CA phát triển được quản lý có thể cấp certificate cho `localhost` hoặc tên dịch vụ thử nghiệm, rồi được tin cậy trong phạm vi cần thiết. Certificate vẫn phải có danh tính phù hợp với URL mà client sử dụng. Việc tự ký không có nghĩa client đương nhiên phải tin.
+In development, a managed dev CA can issue certificates for `localhost` or test service names and be trusted within the required scope. Certificates still must match the identity in the URL the client calls. Self-signed does not mean clients should automatically trust it.
 
-Tắt kiểm tra toàn cục có thể làm ví dụ chạy qua một lỗi cấu hình, nhưng làm mất chính điều bài học cần bảo đảm: client đang trao đổi với đúng máy chủ dự kiến.
+Disabling verification globally may let an example bypass a configuration error, yet destroys the very guarantee this lesson teaches: ensuring the client talks to the intended server.
 
-## 10. HTTP redirect và HSTS có thay thế HTTPS từ đầu không?
+## 10. Do HTTP Redirects and HSTS Replace HTTPS from the Start?
 
-### 10.1. Redirect không bảo vệ dữ liệu đã gửi qua HTTP
+### 10.1. Redirects Do Not Protect Data Already Sent Over HTTP
 
-Giả sử client bắt đầu bằng:
+Suppose a client starts with:
 
 ```text
 http://api.example.test/orders
 ```
 
-rồi nhận redirect sang HTTPS. Những dữ liệu đã gửi qua kết nối HTTP ban đầu không được TLS bảo vệ ngược trở lại. Vì vậy, API client nên sử dụng đích HTTPS ngay từ đầu cho các tương tác cần bảo vệ.
+and receives a redirect to HTTPS. Data already sent over the initial HTTP connection cannot be retroactively protected by TLS. API clients must use the HTTPS target from the very first request for protected interactions.
 
-Một redirect giữ nguyên method và body cũng không xóa việc request trước đó đã dùng một chặng không được bảo vệ. Hợp đồng cần công bố URI đúng, thay vì kỳ vọng mọi client sẽ tự thử HTTP rồi nâng cấp.
+Even a redirect that preserves method and body does not erase the fact that the previous request traveled over an unprotected hop. Contracts must publish the right URI rather than expecting clients to probe HTTP and upgrade.
 
-### 10.2. HSTS là chính sách cho user agent hỗ trợ
+### 10.2. HSTS Is a Policy for Supporting User Agents
 
-HSTS, HTTP Strict Transport Security, cho phép server công bố chính sách buộc dùng HTTPS cho host theo quy tắc của cơ chế này.
+HSTS (HTTP Strict Transport Security) lets a server advertise a policy enforcing HTTPS for a host per that mechanism's rules.
 
-Một header minh họa:
+Illustrative header:
 
 ```http
 Strict-Transport-Security: max-age=31536000
 ```
 
-`max-age` tính bằng giây. Khi nhận chính sách qua một kết nối HTTPS hợp lệ, user agent hỗ trợ có thể ghi nhớ và áp dụng nó cho các lần truy cập tiếp theo trong thời hạn tương ứng.
+`max-age` is in seconds. When received over a valid HTTPS connection, supporting user agents can remember and apply it to subsequent visits within that window.
 
-Cần phân biệt:
+Key distinctions:
 
-- Header HSTS nhận qua HTTP thuần không tạo ra chính sách tin cậy như khi nhận qua HTTPS hợp lệ.
-- HSTS không thay thế kiểm tra certificate hoặc hostname.
-- Một client chưa biết chính sách không được bảo vệ cho lần HTTP đầu chỉ nhờ việc server sẽ gửi header sau đó.
-- Không mặc định mọi Java client hay mọi thư viện HTTP đều áp dụng HSTS như trình duyệt.
-- Nếu dùng `includeSubDomains`, phạm vi ảnh hưởng gồm các subdomain theo chính sách; chỉ công bố khi việc triển khai đáp ứng phạm vi đó.
+- An HSTS header received over plaintext HTTP creates no trusted policy the way receiving it over valid HTTPS does.
+- HSTS does not replace certificate or hostname verification.
+- A client unaware of the policy is unprotected on an initial plaintext HTTP request merely because the server plans to return the header afterward.
+- Do not assume every Java client or HTTP library enforces HSTS like a browser.
+- When using `includeSubDomains`, scope covers subdomains under policy; advertise it only when deployment satisfies that scope.
 
-HSTS là một cơ chế phối hợp ở tầng sử dụng HTTP. Nó không biến một chặng backend HTTP thành TLS và không thay thế cấu hình certificate đúng tại terminator.
+HSTS is a coordinating mechanism at the HTTP usage layer. It does not turn a plaintext backend hop into TLS and does not replace proper certificate setup at the terminator.
 
-## 11. Phân biệt lỗi kết nối, lỗi TLS và lỗi HTTP
+## 11. Distinguishing Connection Errors, TLS Errors, and HTTP Errors
 
-| Quan sát | Tầng cần xem xét trước | Ví dụ nguyên nhân |
+| Observation | Layer to Inspect First | Example Causes |
 | --- | --- | --- |
-| Không kết nối được hoặc kết nối bị từ chối | Mạng, địa chỉ, port và dịch vụ tiếp nhận | Sai port, không có listener hoặc đường mạng không tới được |
-| Handshake không hoàn tất | TLS | Không thống nhất cơ chế được phép, lỗi certificate hoặc yêu cầu client certificate chưa được đáp ứng |
-| Lỗi xây dựng đường dẫn tin cậy | Xác minh certificate | Thiếu intermediate, trust anchor chưa được cấu hình hoặc chuỗi không hợp lệ |
-| Lỗi tên máy chủ | Xác minh danh tính | URL dùng host không có danh tính phù hợp trong certificate |
-| Lỗi thời hạn | Certificate và đồng hồ | Certificate hết hạn, chưa có hiệu lực hoặc đồng hồ sai |
-| Nhận `401` sau khi TLS thành công | Xác thực HTTP hoặc ứng dụng | Thiếu hoặc không chấp nhận credential theo hợp đồng |
-| Nhận `403` | Chính sách truy cập của thành phần trả response | Principal không có quyền hoặc bị chính sách từ chối |
-| Nhận `502` từ gateway | Gateway và chặng upstream | Có thể có lỗi kết nối hoặc lỗi TLS tới backend, không nhất thiết lỗi TLS giữa client và gateway |
+| Cannot connect or connection refused | Network, address, port, and listening service | Wrong port, no listener, or unreachable network path |
+| Handshake fails to complete | TLS | No mutually permitted cipher/version, certificate issue, or unmet client-certificate requirement |
+| Trust-path building failure | Certificate verification | Missing intermediate, unconfigured trust anchor, or invalid chain |
+| Hostname error | Identity verification | URL hostname does not match certificate SANs |
+| Validity period error | Certificate and clock | Expired or not-yet-valid certificate, or skewed system clock |
+| `401` after TLS succeeds | HTTP or application authentication | Missing or rejected credentials per contract |
+| `403` received | Access policy of responding component | Principal lacks permissions or blocked by policy |
+| `502` from gateway | Gateway and upstream hop | Possible connection or TLS error toward backend, not necessarily TLS failure between client and gateway |
 
-Thông điệp exception cụ thể phụ thuộc thư viện và cấu hình. Chẳng hạn một lỗi Java có nhắc tới việc xây dựng đường dẫn PKIX cần được điều tra từ chuỗi được phục vụ và trust của đúng tiến trình, không giải quyết bằng cách thêm mọi certificate vào danh sách tin cậy.
+Exact exception messages depend on libraries and configuration. For example, a Java error mentioning PKIX path building should be investigated from the served chain and the exact process's truststore—not "solved" by adding every certificate to trust.
 
-Một lỗi handshake khi client kết nối trực tiếp thường xảy ra trước khi có response HTTP ứng dụng. Không nên đòi một JSON lỗi chuẩn từ server trong mọi trường hợp đó. Nếu có gateway ở giữa, gateway có thể hoàn tất TLS với client rồi trả một response HTTP báo lỗi chặng sau.
+A handshake error on a direct connection normally occurs before any application HTTP response exists. Do not expect a standard JSON error body from the server in all such cases. With a gateway in front, the gateway can finish TLS with the client and return an HTTP response reporting a downstream error.
 
-Khi chẩn đoán, không ghi private key, mật khẩu kho khóa hoặc token vào log để “xem request có chạy không”. Những thông tin cần quan sát thường là đích kết nối, thời điểm, chuỗi certificate công khai, loại lỗi và cấu hình trust liên quan.
+When troubleshooting, never log private keys, keystore passwords, or tokens just to "see if the request ran." Useful diagnostics are connection target, timestamp, public certificate chain, failure type, and relevant trust configuration.
 
-## 12. Kiểm tra bảo đảm HTTPS trong hợp đồng API
+## 12. Verifying HTTPS Guarantees in API Contracts
 
-Các tình huống sau dùng để thiết kế kiểm thử và quan sát triển khai. Chúng không yêu cầu tắt bảo vệ ở client để biến lỗi thành thành công.
+The following scenarios help design tests and deployment checks. They never require disabling client protections to turn failures into passes.
 
-| Tình huống | Kỳ vọng cần xác minh |
+| Scenario | Expectation to Verify |
 | --- | --- |
-| Certificate tin cậy, còn hiệu lực, tên khớp | Client có thể thiết lập TLS và tiếp tục tới bước HTTP theo chính sách |
-| Chuỗi không dẫn tới trust anchor được chấp nhận | Client từ chối thay vì âm thầm tiếp tục |
-| Certificate không khớp hostname đích | Client từ chối dù server trả cùng dữ liệu nghiệp vụ |
-| Certificate hết hạn hoặc chưa có hiệu lực | Hành vi phù hợp việc kiểm tra thời gian và chính sách |
-| Server thiếu intermediate | Phát hiện vấn đề với những client không có dữ liệu hỗ trợ từ trước |
-| Client không có certificate khi server bắt buộc mTLS | Không được coi là đã có một kết nối client được xác thực hợp lệ |
-| TLS hợp lệ nhưng token không hợp lệ | Xử lý ở lớp HTTP hoặc ứng dụng theo hợp đồng, không gọi đó là lỗi certificate |
-| TLS kết thúc tại gateway | Xác định riêng mức bảo vệ và danh tính peer trên chặng backend |
-| Gia hạn certificate | Endpoint thực tế phục vụ vật liệu mới và client trong môi trường triển khai xác minh được |
-| Request tạo đơn bị timeout | Không tự suy ra chưa tạo đơn; áp dụng hợp đồng retry và chống trùng |
-| Client nhận redirect | Kiểm tra đích và chính sách theo redirect, không tự hạ bảo vệ |
+| Trusted, valid, name-matching certificate | Client establishes TLS and proceeds to HTTP per policy |
+| Chain does not reach an accepted trust anchor | Client rejects rather than silently continuing |
+| Certificate does not match target hostname | Client rejects even if server holds valid business data |
+| Expired or not-yet-valid certificate | Behavior aligns with time checks and policy |
+| Server omits intermediate certificate | Caught with clients lacking pre-cached chain info |
+| Client lacks certificate when server mandates mTLS | Must not be treated as an authenticated client connection |
+| Valid TLS with invalid token | Handled at HTTP/application layer per contract, not mislabeled as certificate error |
+| TLS terminates at gateway | Protection level and peer identity on backend hop evaluated separately |
+| Certificate renewal | Live endpoint serves new material and clients in deployment verify it |
+| Order creation request times out | Never assume order was not created; apply retry and deduplication contract |
+| Client receives redirect | Verify target and redirect policy without downgrading protection |
 
-Kiểm thử cần được thực hiện từ môi trường sử dụng thực tế, chẳng hạn đúng JDK, container, gateway và truststore. Kiểm tra certificate trên một trình duyệt ở máy cá nhân chưa bao quát toàn bộ đường đi của API.
+Testing should run from realistic environments—the actual JDK, container, gateway, and truststore. Checking a certificate in a laptop browser does not cover the API's full runtime path.
 
-Đối với Spring, hãy phân biệt hai nhóm trách nhiệm: cấu hình connector hoặc gateway thiết lập TLS, còn controller và lớp nghiệp vụ xử lý HTTP, xác thực và quyền với tài nguyên. Các nhóm này phải phối hợp nhưng không thay thế nhau.
+In Spring, separate two responsibility groups: connector or gateway configuration sets up TLS, while controllers and business layers handle HTTP, authentication, and resource permissions. These groups must coordinate without replacing one another.
 
-## 13. Các ngộ nhận cần tránh
+## 13. Misconceptions to Avoid
 
-| Ngộ nhận | Cách hiểu chính xác hơn |
+| Misconception | More Accurate Understanding |
 | --- | --- |
-| “Có mã hóa là đã kết nối đúng server.” | Cần kiểm tra trust, danh tính và bằng chứng khóa; mã hóa với một peer bất kỳ chưa đủ. |
-| “Certificate hợp lệ cho một domain là hợp lệ cho mọi subdomain.” | Phải xét SAN và quy tắc khớp tên cụ thể. |
-| “Đổi URL sang IP để tránh lỗi DNS vẫn xác minh như cũ.” | Khi đích là IP, danh tính cần được đối chiếu theo quy tắc IP phù hợp. |
-| “HTTPS giấu dữ liệu khỏi gateway.” | Gateway kết thúc TLS có thể đọc dữ liệu tại đầu cuối đó. |
-| “HTTPS bảo vệ cả database và log.” | Nó bảo vệ chặng truyền, không tự cấu hình bảo vệ dữ liệu khi lưu trữ. |
-| “mTLS đã thay mọi kiểm tra quyền.” | Danh tính bằng certificate vẫn cần ánh xạ tới quyền nghiệp vụ. |
-| “Header nói HTTPS thì chặng kết nối đã được mã hóa.” | Metadata chuyển tiếp không tự tạo TLS. |
-| “Redirect sang HTTPS bảo vệ request ban đầu.” | Dữ liệu đã gửi qua HTTP không được bảo vệ ngược lại. |
-| “Trình duyệt mở được thì Java chắc chắn gọi được.” | Các client có thể dùng trust, proxy và chính sách khác nhau. |
-| “TLS thành công thì đơn hàng chắc chắn chỉ được tạo một lần.” | Tính đúng của retry và idempotency thuộc hợp đồng thực thi. |
+| "Encrypted means connected to the right server." | Must verify trust, identity, and key proof; encryption with an arbitrary peer is insufficient. |
+| "A certificate valid for one domain works for all subdomains." | Check SAN entries and specific name-matching rules. |
+| "Switching a URL to an IP to bypass DNS keeps verification the same." | When targeting an IP, identity must match IP verification rules. |
+| "HTTPS hides data from the gateway." | A gateway terminating TLS can read plaintext at that endpoint. |
+| "HTTPS protects databases and logs too." | It protects the transport hop; it does not configure protection at rest. |
+| "mTLS replaces all authorization checks." | Certificate identity still must be mapped to business permissions. |
+| "A header saying HTTPS means the connection hop is encrypted." | Forwarded metadata does not create TLS. |
+| "Redirecting to HTTPS protects the initial request." | Data already sent over plaintext HTTP is not protected retroactively. |
+| "If a browser opens it, Java can definitely call it." | Different clients use different truststores, proxies, and policies. |
+| "TLS succeeded, so the order was created only once." | Retry correctness and idempotency belong to the execution contract. |
 
-## 14. Tự đọc một thiết kế HTTPS
+## 14. Reviewing an HTTPS Design
 
-Với một API mới, hãy xác định theo thứ tự:
+For a new API, verify these points in order:
 
-1. **Đích dự kiến là gì?** Scheme, hostname và port nào được công bố cho client?
-2. **Ai kết thúc TLS?** Ứng dụng, gateway hay một thành phần khác?
-3. **Client tin gì?** Trust anchor đến từ đâu và có phù hợp môi trường triển khai không?
-4. **Tên nào phải khớp?** Certificate có phù hợp hostname hoặc IP thật sự được dùng trong URL không?
-5. **Chặng sau được bảo vệ thế nào?** Có kết nối TLS riêng, danh tính peer riêng và chính sách tin cậy tương ứng không?
-6. **Ai là người gọi ở lớp ứng dụng?** Token, session hoặc certificate client được diễn giải và phân quyền ra sao?
-7. **Khi lỗi thì sao?** Có dừng đúng ở lỗi TLS, phân biệt lỗi HTTP và xử lý timeout theo hợp đồng không?
-8. **Dữ liệu còn ở đâu?** Endpoint, cache, log và nơi lưu trữ nào vẫn thấy hoặc giữ nội dung đã giải mã?
+1. **What is the intended target?** Which scheme, hostname, and port are published to clients?
+2. **Who terminates TLS?** The application, a gateway, or another component?
+3. **What does the client trust?** Where do trust anchors come from, and do they match the deployment environment?
+4. **Which name must match?** Does the certificate match the exact hostname or IP used in the URL?
+5. **How are downstream hops protected?** Is there a separate TLS connection, peer identity, and trust policy?
+6. **Who is the caller at the application layer?** How are tokens, sessions, or client certificates interpreted and authorized?
+7. **What happens on failure?** Does the client stop cleanly on TLS errors, distinguish HTTP errors, and handle timeouts per contract?
+8. **Where else does data live?** Which endpoints, caches, logs, and stores see or retain decrypted content?
 
-Với `https://api.example.test/orders/ord-123`, HTTPS được kiểm tra đúng giúp client trao đổi với peer có danh tính phù hợp và bảo vệ dữ liệu trên chặng TLS đó. Việc người gọi được đọc đơn nào, dữ liệu được cache bao lâu và yêu cầu gửi lại có gây trùng lặp hay không vẫn phải được quy định và thực thi trong hợp đồng REST API.
+For `https://api.example.test/orders/ord-123`, properly verified HTTPS ensures the client communicates with a peer holding the matching identity and protects data across that TLS hop. Who is permitted to read which order, how long data may be cached, and whether retries cause duplicates must still be defined and enforced in the REST API contract.

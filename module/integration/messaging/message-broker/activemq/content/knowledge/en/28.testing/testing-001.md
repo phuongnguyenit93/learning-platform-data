@@ -1,70 +1,70 @@
-# Phân biệt kiểm thử logic xử lý với kiểm thử ngữ nghĩa của broker
+# Distinguishing Processing Logic Testing from Broker Semantics Testing
 
-> **Chương:** Kiểm thử  
-> **Phạm vi:** Test cho producer/consumer Java dùng ActiveMQ Classic hoặc Artemis. Bài phân biệt **logic nghiệp vụ** (validation, mapping, idempotency, side effect) với **ngữ nghĩa broker** (delivery, ACK/transaction, redelivery, persistence, selector, ordering, TTL, DLQ, durable subscription, failover). Ví dụ dùng JUnit 5; Artemis minh họa Jakarta JMS, Classic có client/API riêng theo phiên bản.
+> **Chapter:** Testing  
+> **Scope:** Tests for Java producers/consumers using ActiveMQ Classic or Artemis. This article distinguishes **business logic** (validation, mapping, idempotency, side effects) from **broker semantics** (delivery, ACK/transaction, redelivery, persistence, selector, ordering, TTL, DLQ, durable subscription, failover). Examples use JUnit 5; Artemis illustrates Jakarta JMS, while Classic has its own client/API depending on the version.
 
-## 1. Hai câu hỏi khác nhau, hai loại bằng chứng
+## 1. Two Different Questions, Two Types of Evidence
 
-Giả sử ứng dụng nhận lệnh tạo hóa đơn từ queue `billing.commands`. Consumer phải kiểm tra payload, xác thực `orderId`, tính tổng tiền, ghi hóa đơn vào database và chỉ xác nhận message khi xử lý an toàn.
+Suppose an application receives invoice creation commands from the `billing.commands` queue. The consumer must inspect the payload, validate `orderId`, calculate the total amount, write the invoice to the database, and acknowledge the message only after safe processing.
 
-Có hai nhóm câu hỏi kiểm thử.
+There are two groups of testing questions.
 
-**A. Logic ứng dụng có đúng không?**
+**A. Is the application logic correct?**
 
-- Payload hợp lệ được chuyển thành command đúng?
-- Payload sai bị từ chối theo quy tắc nghiệp vụ?
-- Một `jobId` đã xử lý không tạo hóa đơn lần hai?
-- Lỗi validation không gọi repository?
-- Repository lỗi thì handler không giả vờ thành công?
+- Is a valid payload converted into the right command?
+- Is an invalid payload rejected according to business rules?
+- Does an already-processed `jobId` avoid creating a second invoice?
+- Does a validation error avoid calling the repository?
+- If the repository fails, does the handler avoid pretending it succeeded?
 
-**B. Broker có thực thi messaging contract đúng không?**
+**B. Does the broker enforce the messaging contract correctly?**
 
-- Message persistent còn sau broker restart theo failure model đã cấu hình?
-- JMS transaction rollback có khiến message được giao lại?
-- ACK/commit chỉ loại message khỏi queue sau đúng ranh giới?
-- Selector có lọc đúng message?
-- TTL/expiration có hoạt động?
-- Poison message có vào DLQ theo policy Classic/Artemis?
-- Durable topic subscription giữ message khi subscriber offline?
-- Cluster/failover có reconnect và xử lý delivery theo kỳ vọng?
+- Does a persistent message survive a broker restart under the configured failure model?
+- Does a JMS transaction rollback cause the message to be redelivered?
+- Does ACK/commit remove the message from the queue only after the right boundary?
+- Does the selector filter messages correctly?
+- Does TTL/expiration work?
+- Does a poison message go to the DLQ according to Classic/Artemis policy?
+- Does a durable topic subscription retain messages while the subscriber is offline?
+- Does cluster/failover reconnect and handle delivery as expected?
 
-Unit test dùng Mockito có thể chứng minh handler gọi repository đúng. Nó **không thể chứng minh** Artemis redeliver sau rollback, vì mock không thực thi journal, dispatch, transaction hay DLQ của broker.
+A unit test using Mockito can prove that the handler calls the repository correctly. It **cannot prove** that Artemis redelivers after rollback, because mocks do not execute the broker's journal, dispatch, transaction, or DLQ.
 
-**Nguyên tắc:** đặt assertion ở tầng có khả năng thực thi chính hành vi mà assertion đang tuyên bố.
+**Principle:** place assertions at the layer capable of actually executing the behavior the assertion claims.
 
-## 2. Bản đồ test: logic, adapter, broker và hệ thống
+## 2. Test Map: Logic, Adapter, Broker, and System
 
 ~~~mermaid
 flowchart TD
-    U["Unit tests\nLogic thuần, không broker"] --> A["Adapter tests\nJMS mapping, headers, converter"]
-    A --> B["Broker integration tests\nBroker thật + config thật"]
-    B --> S["System tests\nNhiều service, DB, HA, network"]
-    U -. "không chứng minh" .-> B
+    U["Unit tests\nPure logic, no broker"] --> A["Adapter tests\nJMS mapping, headers, converter"]
+    A --> B["Broker integration tests\nReal broker + real config"]
+    B --> S["System tests\nMultiple services, DB, HA, network"]
+    U -. "does not prove" .-> B
 ~~~
 
-| Tầng | Thành phần thật | Thành phần có thể giả lập | Câu hỏi chính |
+| Layer | Real components | Mockable/stubbable components | Main question |
 |---|---|---|---|
-| Unit test | Domain logic, handler, validator | Repository, clock, external API | Logic đúng với input/output và lỗi? |
-| Adapter test | JMS adapter/serializer hoặc Spring integration nhỏ | Broker có thể chưa cần | Mapping body/header/property và exception đúng? |
-| Broker integration test | **Broker thật**, JMS client thật, destination/policy thật | Downstream business service có thể stub | Broker thực thi ACK, rollback, selector, TTL, DLQ…? |
-| System test | Broker, DB, nhiều service/worker và network | Dependency ngoài phạm vi test | Toàn luồng đúng khi retry, restart, failover? |
+| Unit test | Domain logic, handler, validator | Repository, clock, external API | Is the logic right for inputs/outputs and errors? |
+| Adapter test | JMS adapter/serializer or small Spring integration | Broker may not be needed yet | Are body/header/property and exception mappings right? |
+| Broker integration test | **Real broker**, real JMS client, real destination/policy | Downstream business service can be stubbed | Does the broker execute ACK, rollback, selector, TTL, DLQ…? |
+| System test | Broker, DB, multiple services/workers, and network | Dependencies outside test scope | Does the whole flow work under retry, restart, and failover? |
 
-Embedded broker vẫn là broker thật ở một mức, nhưng chỉ kiểm chứng cấu hình embedded đã dựng. Nó **không tự chứng minh** production có cùng persistence, TLS, authorization, cluster topology hoặc store.
+An embedded broker is still a real broker at one level, but it only verifies the embedded configuration that was stood up. It **does not automatically prove** that production has the same persistence, TLS, authorization, cluster topology, or store.
 
-Tên test nên chỉ rõ tầng:
+Test names should indicate the layer clearly:
 
 - `shouldRejectInvalidInvoiceCommand_unit`
 - `shouldMapJmsPropertiesToCommand_adapter`
 - `shouldRedeliverAfterSessionRollback_artemisIT`
 - `shouldRecoverAfterBrokerRestart_systemIT`
 
-Tên test không làm nó đúng, nhưng giúp reviewer không nhầm unit behavior với provider semantics.
+A test name does not make it correct, but it helps reviewers avoid confusing unit behavior with provider semantics.
 
-## 3. Unit test logic xử lý: không cần khởi động broker
+## 3. Unit Testing Processing Logic: No Need to Start a Broker
 
-Đặt logic nghiệp vụ vào class độc lập với JMS. Listener chỉ chuyển đổi message thành command và gọi handler; handler không biết broker dùng Classic hay Artemis.
+Put business logic into classes independent of JMS. The listener only converts the message into a command and calls the handler; the handler does not know whether the broker is Classic or Artemis.
 
-### 3.1. Ví dụ cấu trúc ứng dụng
+### 3.1. Application Structure Example
 
 ~~~java
 package example.billing;
@@ -108,9 +108,9 @@ public final class InvoiceHandler {
 }
 ~~~
 
-`createIfAbsent` là contract repository: cùng `jobId` không tạo side effect trùng. Unit test kiểm tra handler truyền đúng dữ liệu; **tính unique của database** cần test với DB thật hoặc DB test tương thích nếu đó là cam kết SQL.
+`createIfAbsent` is a repository contract: the same `jobId` does not create duplicate side effects. Unit tests verify that the handler passes the right data; **database uniqueness** needs to be tested against a real DB or compatible test DB if that is an SQL guarantee.
 
-### 3.2. JUnit 5 + Mockito kiểm tra logic
+### 3.2. JUnit 5 + Mockito to Test Logic
 
 ~~~java
 package example.billing;
@@ -176,24 +176,24 @@ class InvoiceHandlerTest {
 }
 ~~~
 
-Những test này không mở socket, không tạo ConnectionFactory và không cần broker. Chúng nhanh, lặp lại tốt, phù hợp kiểm tra nhiều nhánh nghiệp vụ.
+These tests do not open sockets, do not create a ConnectionFactory, and do not need a broker. They are fast, repeatable, and well suited for testing many business branches.
 
-### 3.3. Điều unit test không thể kết luận
+### 3.3. What Unit Tests Cannot Conclude
 
-Từ việc `InvoiceHandlerTest` PASS, không được kết luận:
+From `InvoiceHandlerTest` passing, you must not conclude:
 
-- JMS message rollback khi handler ném exception.
-- Message redeliver sau khi consumer crash.
-- Persistent message sống qua broker restart.
-- Queue selector, priority hoặc DLQ hoạt động.
-- Consumer ở node khác nhận message.
-- `@JmsListener` tự động ACK sau DB commit.
+- The JMS message rolls back when the handler throws an exception.
+- The message is redelivered after a consumer crash.
+- Persistent messages survive a broker restart.
+- Queue selectors, priority, or DLQ work.
+- Consumers on other nodes receive messages.
+- `@JmsListener` automatically ACKs after a DB commit.
 
-Những kết luận đó cần **integration test chạy JMS client với broker** và cấu hình tương ứng.
+Those conclusions require **integration tests running a JMS client against a broker** with the corresponding configuration.
 
-## 4. Adapter test: kiểm tra ranh giới JMS với logic
+## 4. Adapter Tests: Checking the JMS-to-Logic Boundary
 
-Adapter là nơi ánh xạ `TextMessage`/`BytesMessage`, JMS properties và schema thành command. Có thể unit test adapter với mock `Message` để kiểm tra mapping, nhưng đây vẫn **không phải broker integration test**.
+The adapter is where `TextMessage`/`BytesMessage`, JMS properties, and schemas are mapped into commands. You can unit test the adapter with a mock `Message` to check mapping, but that is still **not a broker integration test**.
 
 ~~~java
 package example.billing;
@@ -218,29 +218,29 @@ public final class InvoiceMessageAdapter {
 }
 ~~~
 
-Test adapter có thể mock `TextMessage` để trả property/body cụ thể, rồi kiểm tra command. Tuy nhiên mock không chứng minh:
+Adapter tests can mock `TextMessage` to return specific properties/bodies and then verify the command. However, mocks do not prove:
 
-- Artemis/Classic truyền property đúng kiểu thực tế.
-- Converter Spring tạo đúng `TextMessage`/`BytesMessage`.
-- Selector expression trên broker lọc đúng.
-- Provider gán `JMSRedelivered`, `JMSMessageID`, `JMSExpiration` như mong đợi.
+- Artemis/Classic transmits properties with the actual expected types.
+- A Spring converter creates the right `TextMessage`/`BytesMessage`.
+- A selector expression filters accurately on the broker.
+- The provider populates `JMSRedelivered`, `JMSMessageID`, and `JMSExpiration` as expected.
 
-Vì vậy adapter test nên có một số **contract test với provider thật** cho mapping quan trọng: property types, body encoding, correlation ID và timestamp.
+Therefore, adapter tests should include a few **contract tests against a real provider** for critical mappings: property types, body encoding, correlation ID, and timestamps.
 
-## 5. Broker integration test cần broker thật
+## 5. Broker Integration Tests Need a Real Broker
 
-Một integration test ngữ nghĩa broker phải khởi tạo hoặc kết nối đúng loại broker:
+A broker-semantics integration test must start or connect to the right broker type:
 
-- ActiveMQ Classic nếu production dùng Classic.
-- Artemis nếu production dùng Artemis.
-- Cùng version/client/protocol và broker policy quan trọng với production càng tốt.
-- Queue/address, persistence, redelivery, expiry, security phải được cấu hình đúng phạm vi đang test.
+- ActiveMQ Classic if production uses Classic.
+- Artemis if production uses Artemis.
+- As close as possible to the same version/client/protocol and critical broker policies as production.
+- Queue/address, persistence, redelivery, expiry, and security must be configured properly for the scope under test.
 
-Có thể dùng Docker Compose hoặc Testcontainers để chạy broker ephemeral. **Image tag, biến môi trường, port, entrypoint và health check phải được khóa theo image thực tế**; không coi tên image chung là API ổn định.
+You can use Docker Compose or Testcontainers to run an ephemeral broker. **The image tag, environment variables, ports, entrypoint, and health check must be pinned to the actual image**; do not treat a generic image name as a stable API.
 
-### 5.1. Fixture Artemis
+### 5.1. Artemis Fixture
 
-Ví dụ fragment address/queue và policy trong `broker.xml`:
+Example address/queue and policy fragment in `broker.xml`:
 
 ~~~xml
 <addresses>
@@ -266,11 +266,11 @@ Ví dụ fragment address/queue và policy trong `broker.xml`:
 </address-settings>
 ~~~
 
-Đây là fragment minh họa; ghép vào `<core>` theo XSD version. Cần user test có quyền send/consume `test.jobs` và quyền cần thiết với DLQ. Nếu broker dùng auto-create/auto-delete, cố định fixture để test không phụ thuộc tài nguyên tồn tại ngẫu nhiên.
+This is an illustrative fragment; insert it into `<core>` according to the XSD version. The test user needs permissions to send/consume `test.jobs` and the required permissions on the DLQ. If the broker uses auto-create/auto-delete, lock down the fixture so tests do not depend on accidentally surviving resources.
 
-### 5.2. Fixture Classic là cấu hình khác
+### 5.2. Classic Fixture Is a Different Configuration
 
-Classic có destination policy/dead-letter strategy riêng. Fragment `activemq.xml`:
+Classic has its own destination policy/dead-letter strategy. Fragment of `activemq.xml`:
 
 ~~~xml
 <destinationPolicy>
@@ -288,23 +288,23 @@ Classic có destination policy/dead-letter strategy riêng. Fragment `activemq.x
 </destinationPolicy>
 ~~~
 
-Classic client cũng có thể cấu hình redelivery policy; Artemis broker dùng address settings. **Không dùng cùng XML để test cả hai provider.**
+Classic clients can also configure a redelivery policy; Artemis brokers use address settings. **Do not use the same XML to test both providers.**
 
-### 5.3. Broker fixture phải cô lập
+### 5.3. Broker Fixtures Must Be Isolated
 
-- Broker khởi động trước test và báo ready sau khi acceptor thật sự listen.
-- Broker URL được inject qua property/env, không hard-code vào business logic.
-- Queue test được provision rõ ràng và có quyền phù hợp.
-- Test dùng unique `testRunId` để không đọc nhầm message từ lượt trước.
-- Mỗi test đóng consumer/session/context/factory và dọn destination theo lifecycle.
-- Test broker restart phải giữ **persistent volume/data directory**; container mới với data rỗng không kiểm chứng persistence.
-- Không dùng một broker dùng chung giữa các test song song nếu chúng cùng purge/consume một queue.
+- The broker starts before tests and reports ready only after the acceptor is actually listening.
+- The broker URL is injected via property/env, not hard-coded into business logic.
+- Test queues are explicitly provisioned with appropriate permissions.
+- Tests use a unique `testRunId` so they do not accidentally read messages from a previous run.
+- Each test closes its consumer/session/context/factory and cleans up destinations according to the lifecycle.
+- Broker restart tests must preserve the **persistent volume/data directory**; a fresh container with empty data does not verify persistence.
+- Do not share a single broker across parallel tests if they purge/consume the same queue.
 
-## 6. Artemis Jakarta JMS integration test: rollback phải tạo redelivery
+## 6. Artemis Jakarta JMS Integration Test: Rollback Must Cause Redelivery
 
-Test sau kiểm tra ngữ nghĩa broker: message commit vào queue, consumer nhận trong transacted session, rollback, rồi consumer mới nhận lại message.
+The following test verifies broker semantics: a message is committed to the queue, a consumer receives it in a transacted session and rolls back, and then a new consumer receives the message again.
 
-Ví dụ dependency test với Artemis Jakarta client:
+Example test dependency with the Artemis Jakarta client:
 
 ~~~xml
 <dependency>
@@ -320,9 +320,9 @@ Ví dụ dependency test với Artemis Jakarta client:
 </dependency>
 ~~~
 
-Version chỉ là ví dụ; dự án thực tế nên quản lý bằng BOM/lockfile và chọn bản tương thích broker/JDK.
+The version is only an example; real projects should manage versions via a BOM/lockfile and select a release compatible with the broker/JDK.
 
-### 6.1. Test rollback/redelivery
+### 6.1. Rollback/Redelivery Test
 
 ~~~java
 import jakarta.jms.JMSConsumer;
@@ -398,55 +398,55 @@ class ArtemisRedeliveryIT {
 }
 ~~~
 
-Điều test chứng minh:
+What this test proves:
 
-- Producer transaction commit làm message sẵn sàng cho delivery.
-- Consumer rollback không ACK message.
-- Broker/client giao lại message cho consumer tiếp theo.
-- Header `JMSRedelivered` được kiểm tra trên provider đang chạy.
+- Producer transaction commit makes the message available for delivery.
+- Consumer rollback does not ACK the message.
+- The broker/client redelivers the message to the next consumer.
+- The `JMSRedelivered` header is verified on a running provider.
 
-Điều test **không** chứng minh: database side effect được rollback; consumer xử lý exactly-once; broker restart giữ message; hoặc Classic có cùng behavior. Đó là test khác.
+What this test **does not** prove: database side effects are rolled back; the consumer processes exactly-once; a broker restart retains the message; or Classic has the same behavior. Those are separate tests.
 
-**Fixture:** queue `test.jobs` phải tồn tại hoặc auto-create được cho phép; broker test user có quyền. Selector `testId` cô lập message của mỗi lượt. Dùng queue fixture riêng và dọn message/queue theo lifecycle suite.
-## 7. Kiểm tra ACK và transaction ở đúng ranh giới
+**Fixture:** the `test.jobs` queue must exist or auto-create must be allowed; the broker test user must have permissions. The `testId` selector isolates messages per run. Use a dedicated test queue fixture and clean up messages/queues according to the suite lifecycle.
+## 7. Testing ACK and Transactions at the Right Boundary
 
-| Kiểu xử lý | ACK/hoàn tất khi nào? | Điều cần test |
+| Processing mode | When does ACK/completion occur? | What to test |
 |---|---|---|
-| `AUTO_ACKNOWLEDGE` | Theo semantics provider/API sau receive/listener xử lý tương ứng | Thời điểm ACK và behavior khi listener ném exception |
-| `CLIENT_ACKNOWLEDGE` | Client gọi `message.acknowledge()`; phạm vi ACK của session phải hiểu đúng | Message nào được ACK khi acknowledge; rollback/reconnect |
-| `SESSION_TRANSACTED` | `session.commit()` xác nhận receive; `rollback()` không xác nhận và có thể redeliver | Commit/rollback thực sự ảnh hưởng queue và delivery count |
+| `AUTO_ACKNOWLEDGE` | Per provider/API semantics after the corresponding receive/listener handling | Timing of ACK and behavior when a listener throws an exception |
+| `CLIENT_ACKNOWLEDGE` | Client calls `message.acknowledge()`; session ACK scope must be understood accurately | Which messages get ACKed upon acknowledge; rollback/reconnect |
+| `SESSION_TRANSACTED` | `session.commit()` acknowledges receives; `rollback()` leaves unacknowledged and may redeliver | Commit/rollback actually affects the queue and delivery count |
 
-Trong JMS, Session quản lý transaction/acknowledgment; không chia sẻ một session cho nhiều thread. Với Spring listener container, `sessionTransacted`, transaction manager và acknowledge mode ảnh hưởng behavior; phải test **container thực** thay vì chỉ gọi handler method.
+In JMS, the Session manages transactions/acknowledgment; never share one session across multiple threads. With a Spring listener container, `sessionTransacted`, transaction managers, and acknowledge modes affect behavior; you must test the **real container** rather than just calling the handler method.
 
-### 7.1. Message chưa commit ở producer
+### 7.1. Uncommitted Message on the Producer
 
-Một integration test có thể:
+An integration test can:
 
-1. Producer gửi message trong transacted session nhưng **chưa commit**.
-2. Consumer ở connection/session độc lập thử nhận với timeout hữu hạn.
-3. Producer commit.
-4. Consumer nhận message.
+1. Have the producer send a message in a transacted session **without committing**.
+2. Have a consumer on an independent connection/session attempt to receive with a finite timeout.
+3. Have the producer commit.
+4. Have the consumer receive the message.
 
-Test này chứng minh message chưa commit chưa sẵn sàng cho delivery theo semantics provider. Tránh chờ vô hạn hoặc dùng chung một session giữa producer/consumer.
+This test proves that an uncommitted message is not yet available for delivery per provider semantics. Avoid waiting indefinitely or sharing a single session between producer and consumer.
 
-### 7.2. Consumer crash khác rollback có chủ ý
+### 7.2. Consumer Crash Differs from Intentional Rollback
 
-Để test crash:
+To test a crash:
 
-- Consumer nhận message nhưng không commit.
-- Dừng process/đóng socket cưỡng bức trong broker lab.
-- Đợi broker phát hiện connection mất và giải phóng delivery chưa ACK.
-- Mở consumer mới, xác minh cùng `testId` được giao lại.
+- Consumer receives the message but does not commit.
+- Kill the process / forcibly close the socket in the broker lab.
+- Wait for the broker to detect the lost connection and release unacknowledged deliveries.
+- Open a new consumer and verify the same `testId` is redelivered.
 
-Không assert redelivery ngay trong mili giây đầu sau kill; phát hiện transport failure và cleanup session có độ trễ. Dùng timeout tổng có giới hạn, log connection close và không lấy `Thread.sleep()` cố định làm bằng chứng.
+Do not assert redelivery in the first millisecond after killing; transport failure detection and session cleanup have latency. Use a bounded total timeout, log connection close, and do not rely on a fixed `Thread.sleep()` as proof.
 
-## 8. Test redelivery limit và DLQ theo provider
+## 8. Testing Redelivery Limits and DLQ by Provider
 
-DLQ là ngữ nghĩa broker/policy. Unit test chỉ có thể kiểm tra ứng dụng phân loại exception; nó không chứng minh broker chuyển poison message.
+DLQ is a broker/policy semantic. Unit tests can only check that the application classifies exceptions; they do not prove the broker routes poison messages.
 
 ### 8.1. Artemis: max-delivery-attempts
 
-Trong fixture Artemis:
+In the Artemis fixture:
 
 ~~~xml
 <address-setting match="test.jobs">
@@ -456,20 +456,20 @@ Trong fixture Artemis:
 </address-setting>
 ~~~
 
-Test thực tế:
+Actual test:
 
-1. Gửi message có `testId` riêng.
-2. Consumer nhận message trong transacted context và rollback có chủ ý.
-3. Lặp lại theo số delivery attempts mà broker version định nghĩa.
-4. Khi vượt giới hạn, xác minh message không còn ở queue nguồn và xuất hiện ở DLQ.
-5. Đọc message DLQ, kiểm tra `testId`, body, properties và delivery metadata theo provider.
-6. Xác minh message khác trong queue nguồn vẫn xử lý được.
+1. Send a message with a unique `testId`.
+2. Consumer receives the message in a transacted context and intentionally rolls back.
+3. Repeat for the number of delivery attempts defined by that broker version.
+4. Once the limit is exceeded, verify the message is no longer in the source queue and appears in the DLQ.
+5. Read the DLQ message and verify `testId`, body, properties, and delivery metadata per provider.
+6. Verify other messages in the source queue can still be processed.
 
-`max-delivery-attempts` là cấu hình Artemis broker. Không so trực tiếp con số này với `maximumRedeliveries` của Classic client mà không tính lần giao đầu và cách provider đếm attempts.
+`max-delivery-attempts` is an Artemis broker setting. Do not compare this number directly with Classic client's `maximumRedeliveries` without accounting for the initial delivery and how the provider counts attempts.
 
-### 8.2. Classic: redelivery policy và dead-letter strategy
+### 8.2. Classic: Redelivery Policy and Dead-Letter Strategy
 
-Classic client có thể cấu hình redelivery:
+Classic clients can configure redelivery:
 
 ~~~java
 factory.getRedeliveryPolicy().setInitialRedeliveryDelay(100);
@@ -479,7 +479,7 @@ factory.getRedeliveryPolicy().setBackOffMultiplier(2.0);
 factory.getRedeliveryPolicy().setMaximumRedeliveries(2);
 ~~~
 
-Broker Classic có dead-letter strategy riêng:
+Classic brokers have their own dead-letter strategy:
 
 ~~~xml
 <policyEntry queue="test.jobs">
@@ -491,24 +491,24 @@ Broker Classic có dead-letter strategy riêng:
 </policyEntry>
 ~~~
 
-Khi client hết số lần redelivery, poison acknowledgment/behavior provider có thể khiến broker chuyển message vào DLQ. Test phải chạy với **Classic client + Classic broker + policy thật**, không dùng Artemis để kết luận Classic.
+When the client exhausts redeliveries, a poison acknowledgment/provider behavior can cause the broker to move the message to the DLQ. Tests must run with **Classic client + Classic broker + real policy**, never using Artemis to draw conclusions about Classic.
 
-### 8.3. Tránh test DLQ dễ sai
+### 8.3. Avoiding Brittle DLQ Tests
 
-- Không chỉ kiểm tra `JMSRedelivered=true` một lần rồi kết luận DLQ hoạt động.
-- Không giả định `maximumRedeliveries=2` đồng nghĩa `max-delivery-attempts=2`.
-- Không dùng DLQ chung mà thiếu `testId`.
-- Không purge DLQ dùng chung trong suite chạy song song.
-- Không chỉ test chuyển DLQ; cần test operator đọc, phân tích và redrive an toàn.
-- Kiểm tra body/properties còn nguyên; expiry/delivery metadata có thể khác theo broker/version.
+- Do not just check `JMSRedelivered=true` once and conclude DLQ works.
+- Do not assume `maximumRedeliveries=2` means the same as `max-delivery-attempts=2`.
+- Do not use a shared DLQ without `testId`.
+- Do not purge a shared DLQ in suites running in parallel.
+- Do not only test moving to the DLQ; test operators reading, analyzing, and safely redriving messages.
+- Verify body/properties remain intact; expiry/delivery metadata can differ by broker/version.
 
-## 9. Test selector, ordering, TTL và durable subscription
+## 9. Testing Selector, Ordering, TTL, and Durable Subscriptions
 
-Đây đều là semantics do provider/broker tham gia thực thi, không thể chứng minh bằng mock `JMSConsumer`.
+All of these are semantics enforced with broker/provider participation and cannot be proved with a mock `JMSConsumer`.
 
-### 9.1. Message selector
+### 9.1. Message Selectors
 
-Ví dụ gửi hai message:
+Example sending two messages:
 
 ~~~java
 producer.setProperty("kind", "pdf").send(queue, "report-A");
@@ -522,123 +522,123 @@ JMSConsumer pdfConsumer =
         context.createConsumer(queue, "kind = 'pdf'");
 ~~~
 
-Test nên xác nhận:
+The test should verify:
 
-- Consumer selector `kind='pdf'` nhận đúng `report-A`.
-- `report-B` vẫn còn để consumer không selector nhận sau.
-- Property có kiểu đúng; JMS selector không tương đương truy vấn tùy ý trên body JSON.
-- Message không có property hoặc có type sai không match ngoài ý muốn.
+- The consumer with selector `kind='pdf'` receives `report-A`.
+- `report-B` remains for a consumer without a selector to receive later.
+- Properties have the right types; JMS selectors are not equivalent to arbitrary queries over a JSON body.
+- Messages missing the property or having the wrong type do not match unintentionally.
 
 ### 9.2. Ordering
 
-Để test queue order, kiểm soát topology:
+To test queue order, control the topology:
 
-- Một producer/session.
-- Một queue.
-- Một consumer.
-- Cùng priority và delivery mode.
-- Không selector, message grouping, scheduled delivery, retry/redelivery hoặc nhiều consumer.
-- Không có message cũ từ test trước.
+- One producer/session.
+- One queue.
+- One consumer.
+- Same priority and delivery mode.
+- No selector, message grouping, scheduled delivery, retry/redelivery, or multiple consumers.
+- No leftover messages from previous tests.
 
-Trong điều kiện đơn giản đó có thể kiểm tra sequence theo contract ứng dụng/provider. Nhưng **nhiều consumers không có thứ tự hoàn thành toàn cục**: J1 có thể được giao cho worker chậm, J2 cho worker nhanh và commit trước.
+Under those simple conditions, you can check sequence according to the application/provider contract. However, **multiple consumers have no global completion order**: J1 might go to a slow worker and J2 to a fast worker that commits first.
 
-Không viết assertion “hai consumer phải luân phiên A-B-A-B” vì đó không phải JMS contract portable.
+Do not write an assertion like "two consumers must alternate A-B-A-B," because that is not a portable JMS contract.
 
-### 9.3. TTL/expiration
+### 9.3. TTL/Expiration
 
-Test TTL cần kiểm tra `JMSExpiration` và không giao message sau thời điểm hết hạn, nhưng tránh dùng khoảng ngủ quá sát ngưỡng:
+TTL tests need to check `JMSExpiration` and verify messages are not delivered after expiration, while avoiding sleeping too close to the threshold:
 
-1. Gửi message TTL đủ ngắn nhưng vẫn có margin, ví dụ 1 giây.
-2. Đảm bảo không có consumer nhận ngay.
-3. Đợi qua expiration bằng cơ chế chờ có timeout; không dựa clock máy khác nhau.
-4. Tạo consumer mới, xác minh message hết hạn không được giao.
-5. Nếu cấu hình expiry address/queue, xác minh message tới đó theo broker policy.
+1. Send a message with a short TTL that still leaves margin, e.g., 1 second.
+2. Ensure no consumer receives it immediately.
+3. Wait past expiration using a bounded wait mechanism; do not rely on clocks across different machines.
+4. Create a new consumer and verify the expired message is not delivered.
+5. If an expiry address/queue is configured, verify the message arrives there according to broker policy.
 
-Test này phụ thuộc scheduler/expiry scan và cấu hình broker; CI quá tải có thể cần timeout hợp lý.
+This test depends on the expiry scheduler/scanner and broker configuration; overloaded CI may require reasonable timeouts.
 
-### 9.4. Durable topic subscription
+### 9.4. Durable Topic Subscriptions
 
-Test durable subscription phải xác minh **cùng client ID + subscription name** và subscriber offline trong lúc publish:
+Durable subscription tests must verify **the same client ID + subscription name** and that the subscriber is offline during publication:
 
-1. Tạo durable subscriber trên topic.
-2. Đóng subscriber nhưng giữ subscription.
-3. Producer publish persistent message.
-4. Mở lại durable subscriber với đúng identity/subscription.
-5. Xác minh nhận message offline-period.
-6. Hủy subscription theo API và kiểm tra resource được dọn.
+1. Create a durable subscriber on the topic.
+2. Close the subscriber while keeping the subscription.
+3. Have the producer publish a persistent message.
+4. Reopen the durable subscriber with the exact same identity/subscription.
+5. Verify receipt of the offline-period message.
+6. Unsubscribe via API and verify resources are cleaned up.
 
-Non-durable subscriber không có backlog khi offline. Queue competing consumers và durable topic subscription là hai contract khác nhau; không dùng test queue để tuyên bố topic durable hoạt động.
+Non-durable subscribers have no backlog while offline. Competing queue consumers and durable topic subscriptions are two different contracts; do not use a queue test to claim durable topics work.
 
-## 10. Test persistence qua broker restart khác test embedded/in-memory
+## 10. Persistence Testing Across Broker Restarts Differs from Embedded/In-Memory Tests
 
-Để chứng minh persistent message tồn tại qua **broker process restart**:
+To prove that persistent messages survive a **broker process restart**:
 
-- Broker bật persistence và dùng data directory bền.
-- Message gửi với delivery mode persistent (hoặc tương đương provider).
-- Queue durable.
-- Producer transaction commit.
-- Dừng broker theo failure scenario đã định nghĩa; giữ nguyên volume/data directory.
-- Khởi động lại cùng broker instance/config/store.
-- Mở consumer mới và kiểm tra message nhận được.
-- Xác minh message count/ACK và không mất/trùng theo business ID.
+- The broker enables persistence and uses a durable data directory.
+- Messages are sent with persistent delivery mode (or provider equivalent).
+- The queue is durable.
+- The producer transaction commits.
+- Stop the broker according to the defined failure scenario; preserve the volume/data directory.
+- Restart the same broker instance/config/store.
+- Open a new consumer and verify the messages are received.
+- Verify message count/ACK and no loss/duplication by business ID.
 
-**In-memory embedded broker** có thể test delivery/transaction trong process nhưng không chứng minh persistent store. **Container bị xóa cùng volume** rồi tạo container rỗng cũng không phải restart persistence test.
+An **in-memory embedded broker** can test in-process delivery/transactions, but does not prove a persistent store. **Removing a container along with its volume** and creating an empty container is also not a restart persistence test.
 
-### 10.1. Test crash/recovery phải nêu failure model
+### 10.1. Crash/Recovery Tests Must State the Failure Model
 
-| Failure được mô phỏng | Có thể kết luận | Không thể kết luận |
+| Simulated failure | What can be concluded | What cannot be concluded |
 |---|---|---|
-| Java consumer crash | Unacked delivery phục hồi theo broker/client semantics | Broker persistence qua restart |
-| Broker process restart, giữ data directory | Store phục hồi sau process restart trong môi trường đó | Disk failure/HA takeover |
-| Container restart, giữ persistent volume | Broker/container phục hồi cùng volume | Multi-node HA nếu chưa test topology |
-| Primary failover sang backup | Behavior của HA policy và backup node đã thử | DR ở region khác |
-| Xóa volume hoặc làm hỏng journal | Recovery từ backup/replica nếu đã cấu hình và test | Rediscovery tự tái tạo message bị mất |
+| Java consumer crash | Unacked delivery recovers per broker/client semantics | Broker persistence across restarts |
+| Broker process restart, keeping data directory | Store recovers after process restart in that environment | Disk failure/HA takeover |
+| Container restart, keeping persistent volume | Broker/container recovers with the same volume | Multi-node HA if topology was not tested |
+| Primary failover to backup | Behavior of the tested HA policy and backup node | DR in another region |
+| Volume deletion or journal corruption | Recovery from backup/replica if configured and tested | Rediscovery automatically recreating lost messages |
 
-Không dùng từ “durable” để gộp mọi failure model. Test report cần ghi broker version, persistence mode, volume, thao tác dừng và topology.
+Do not use the word "durable" to lump all failure models together. Test reports must record the broker version, persistence mode, volume, stop action, and topology.
 
-## 11. Test failover/cluster là system test
+## 11. Failover/Cluster Testing Is System Testing
 
-Nếu production dùng Classic Failover Transport, Artemis HA, cluster redistribution hoặc bridge, chạy test riêng:
+If production uses Classic Failover Transport, Artemis HA, cluster redistribution, or bridges, run dedicated tests:
 
-- **Classic Failover Transport:** client reconnect endpoint khác; kiểm tra send/commit unknown và consumer redelivery.
-- **Artemis HA:** primary/backup theo shared-store hoặc replication; kiểm tra backup takeover và state.
-- **Artemis redistribution:** backlog ở B chuyển sang A khi consumer thay đổi vị trí và policy cho phép; chứng minh message pending ở B trước khi A có demand.
-- **Cluster load balancing:** phân biệt routing message mới với redistribution backlog cũ.
-- **Network partition:** kiểm tra timeout, retry, fencing/quorum và duplicate; không chỉ tắt một socket rồi suy ra HA đúng.
+- **Classic Failover Transport:** client reconnects to another endpoint; verify unknown send/commit outcomes and consumer redelivery.
+- **Artemis HA:** primary/backup using shared-store or replication; verify backup takeover and state.
+- **Artemis redistribution:** backlog on B moves to A when consumers change location and policy allows; prove messages were pending on B before A had demand.
+- **Cluster load balancing:** distinguish routing of new messages from redistribution of old backlog.
+- **Network partition:** verify timeouts, retries, fencing/quorum, and duplicates; do not just shut down one socket and infer HA works.
 
-Một test chỉ tạo `ActiveMQConnectionFactory` với URL chứa hai endpoint **không chứng minh** broker HA topology hoạt động. Phải khởi chạy topology tương ứng và inject failure vào đúng node/network path.
+A test that merely creates an `ActiveMQConnectionFactory` with a URL containing two endpoints **does not prove** broker HA topology works. You must start the corresponding topology and inject failure on the right node/network path.
 
-## 12. Test Spring JMS listener: gọi method trực tiếp chưa đủ
+## 12. Testing Spring JMS Listeners: Calling the Method Directly Is Not Enough
 
-Ví dụ:
+For example:
 
 ~~~java
 listener.onMessage(payload);
 ~~~
 
-Đây là test logic handler, không kiểm tra:
+This tests handler logic; it does not test:
 
-- Spring tạo listener container chưa.
-- `@JmsListener` đăng ký đúng destination chưa.
-- Converter ánh xạ `TextMessage`/JSON đúng chưa.
-- Listener factory dùng transaction/ack mode nào.
-- Exception có rollback và broker redeliver không.
-- Concurrency có tạo đúng số session/consumer không.
+- Whether Spring created the listener container.
+- Whether `@JmsListener` registered on the right destination.
+- Whether the converter maps `TextMessage`/JSON properly.
+- Which transaction/ack mode the listener factory uses.
+- Whether exceptions roll back and the broker redelivers.
+- Whether concurrency creates the right number of sessions/consumers.
 
-Một **Spring JMS integration test** phải khởi tạo ApplicationContext với đúng provider `ConnectionFactory`, enable listener container, gửi message qua broker thật và chờ kết quả handler quan sát được (DB row, test latch hoặc event). Sau đó cố ý ném exception để kiểm tra rollback/redelivery với broker policy thực.
+A **Spring JMS integration test** must start the ApplicationContext with the right provider `ConnectionFactory`, enable the listener container, send a message through a real broker, and wait for an observable handler result (DB row, test latch, or event). Then intentionally throw an exception to verify rollback/redelivery with real broker policies.
 
-Nếu listener ghi DB, dùng database test thật hoặc DB container cho integration test; mock repository chỉ chứng minh adapter gọi repository, không chứng minh transaction DB/JMS atomic.
+If the listener writes to a DB, use a real test database or DB container for integration tests; mocking the repository only proves the adapter calls the repository, not that the DB/JMS interaction is safe/atomic.
 
-### 12.1. Không dùng Thread.sleep() để đồng bộ test
+### 12.1. Do Not Use Thread.sleep() to Synchronize Tests
 
-Thay vì:
+Instead of:
 
 ~~~java
 Thread.sleep(2000);
 assertEquals(1, repository.count());
 ~~~
 
-Dùng bounded wait/polling hoặc latch:
+Use a bounded wait/polling or latch:
 
 ~~~java
 boolean completed = latch.await(
@@ -646,63 +646,63 @@ boolean completed = latch.await(
 assertTrue(completed, "listener did not complete within 5 seconds");
 ~~~
 
-Trong integration test, latch chỉ báo handler đã chạy; **assert dữ liệu bền** từ repository/DB sau đó mới chứng minh side effect. Đặt timeout hữu hạn và log test ID để chẩn đoán khi CI chậm.
-## 13. Cô lập test: tránh message cũ, test song song và trạng thái rò rỉ
+In integration tests, the latch only indicates the handler ran; **assert durable data** from the repository/DB afterward to prove the side effect. Set finite timeouts and log the test ID to diagnose slow CI runs.
+## 13. Test Isolation: Avoiding Old Messages, Parallel Interference, and Leaked State
 
-Broker integration test thường flaky vì dùng chung destination hoặc không dọn state:
+Broker integration tests are often flaky due to shared destinations or uncleaned state:
 
-- Test A để lại message pending; test B vô tình nhận.
-- DLQ dùng chung chứa poison message từ lượt chạy trước.
-- Một listener Spring context còn sống nhận message của test khác.
-- Queue purge giữa test làm mất message suite khác đang cần.
-- Client prefetch khiến count ở management không phản ánh ngay queue pending.
-- Test chạy song song đụng cùng client ID/durable subscription name.
+- Test A leaves a pending message; Test B accidentally receives it.
+- A shared DLQ contains poison messages from a previous run.
+- A still-alive listener Spring context consumes messages from another test.
+- Purging a queue mid-test deletes messages needed by another suite.
+- Client prefetch causes management counts not to reflect pending queue state immediately.
+- Parallel tests collide on the same client ID/durable subscription name.
 
-Nguyên tắc thực hành:
+Practical rules:
 
-1. Mỗi test dùng UUID/`testRunId` riêng trong property, body và log.
-2. Dùng queue/namespace riêng theo suite nếu broker cho phép; nếu không, selector cô lập message và fixture đảm bảo cleanup.
-3. Không purge destination dùng chung khi suite chạy song song.
-4. Đóng `JMSContext`, consumer, connection factory, listener container và broker container theo lifecycle.
-5. Durable subscription có tên riêng; hủy đúng lúc.
-6. Timeout đủ cho broker/CI nhưng hữu hạn; tránh retry vô hạn.
-7. Khi assertion fail, in test ID, broker URL đã che secret, queue count, delivering count và correlation ID.
-8. Test cần message rỗng phải kiểm tra queue thực sự rỗng hoặc dùng selector cho test ID; không chỉ dựa `receiveNoWait()` trong lúc provider chưa ổn định.
+1. Each test uses a unique UUID/`testRunId` in properties, body, and logs.
+2. Use a dedicated queue/namespace per suite if the broker allows; otherwise, isolate messages with selectors and ensure fixture cleanup.
+3. Never purge shared destinations while suites run in parallel.
+4. Close `JMSContext`, consumers, connection factories, listener containers, and broker containers per lifecycle.
+5. Give durable subscriptions unique names; unsubscribe at the right time.
+6. Set timeouts long enough for the broker/CI yet finite; avoid infinite retries.
+7. When an assertion fails, print the test ID, masked broker URL, queue count, delivering count, and correlation ID.
+8. Tests asserting an empty queue should check that the queue is genuinely empty or use a selector for the test ID; do not rely solely on `receiveNoWait()` while the provider is still settling.
 
-### 13.1. Không chạy song song các test cùng state
+### 13.1. Do Not Run Tests Sharing State in Parallel
 
-Nếu hai test cùng consume `test.jobs`, một test có thể lấy message của test kia dù selector khác. Selector giúp lọc message, nhưng queue state, DLQ và management counter vẫn được chia sẻ.
+If two tests both consume `test.jobs`, one test can consume the other's message even with different selectors. Selectors filter delivery, but queue state, DLQ, and management counters are still shared.
 
-Có ba lựa chọn:
+There are three options:
 
-- Một broker riêng cho mỗi test class/suite.
-- Một queue được provision riêng theo test ID và xóa sau khi hoàn tất.
-- Một queue fixture dùng chung nhưng suite **không chạy song song**, mỗi message có selector và cleanup rõ.
+- A dedicated broker per test class/suite.
+- A dedicated queue provisioned per test ID and deleted upon completion.
+- A shared queue fixture with parallel execution **disabled**, each message tagged with a selector and clear cleanup.
 
-Không tạo queue theo mỗi test trong production chỉ để test dễ hơn; test fixture có thể provision resource động nếu broker permissions và cleanup được quản lý.
+Do not create per-test queues in production just to make testing easier; test fixtures can dynamically provision resources if broker permissions and cleanup are managed.
 
-## 14. Ma trận: hành vi nào test ở tầng nào?
+## 14. Matrix: Which Behavior Is Tested at Which Layer?
 
 | Behavior | Unit | Adapter | Broker integration | System |
 |---|---:|---:|---:|---:|
-| Validate payload/tính toán nghiệp vụ | **Chính** | | | |
-| Mapping JMS property/body | | **Chính** | Xác nhận provider mapping | |
-| Gọi send đúng destination | Mock boundary | Có thể | **Cần** nếu route thật quan trọng | |
-| Transaction send commit/rollback | | | **Chính** | Khi tích hợp nhiều resource |
-| Consumer ACK/rollback/redelivery | | | **Chính** | Crash/network thật |
-| Persistent message qua broker restart | | | **Chính** (giữ store) | HA/DR mở rộng |
-| Selector/priority/ordering | | | **Chính** | Nếu nhiều broker/consumer |
-| TTL/expiry queue | | | **Chính** | Tải cao/time drift |
-| DLQ/max attempts | | | **Chính** | Operator redrive workflow |
-| Durable topic subscription | | Adapter config | **Chính** | Subscriber deploy/scale |
-| TLS/auth/authorization | Không | Config mapping | Broker integration | Rotation/PKI/HA |
-| Cluster redistribution/failover | Không | URL/client config | Cluster integration | **Chính** khi topology production |
-| DB inbox/idempotency | Logic có thể unit | | DB + broker integration | **Chính** khi crash window |
-| Throughput/latency capacity | Không | Không | Benchmark component | **Chính** end-to-end |
+| Validate payload / business calculations | **Primary** | | | |
+| Map JMS properties/body | | **Primary** | Confirm provider mapping | |
+| Call send to right destination | Mock boundary | Possible | **Needed** if real route matters | |
+| Transacted send commit/rollback | | | **Primary** | When integrating multiple resources |
+| Consumer ACK/rollback/redelivery | | | **Primary** | Real crash/network |
+| Persistent message across broker restart | | | **Primary** (keep store) | Extended HA/DR |
+| Selector/priority/ordering | | | **Primary** | When multiple brokers/consumers |
+| TTL/expiry queue | | | **Primary** | High load/time drift |
+| DLQ/max attempts | | | **Primary** | Operator redrive workflow |
+| Durable topic subscription | | Adapter config | **Primary** | Subscriber deploy/scale |
+| TLS/auth/authorization | No | Config mapping | Broker integration | Rotation/PKI/HA |
+| Cluster redistribution/failover | No | URL/client config | Cluster integration | **Primary** when production topology |
+| DB inbox/idempotency | Logic can be unit | | DB + broker integration | **Primary** for crash window |
+| Throughput/latency capacity | No | No | Component benchmark | **Primary** end-to-end |
 
-Không cần viết mọi hành vi thành system test đắt đỏ. Nhưng **không thay broker integration test bằng mock** khi acceptance criterion nói về broker semantics.
+You do not need to turn every behavior into an expensive system test. However, **do not replace broker integration tests with mocks** when acceptance criteria specify broker semantics.
 
-## 15. Cấu trúc test suite có thể duy trì
+## 15. Maintainable Test Suite Structure
 
 ~~~text
 src/
@@ -713,14 +713,14 @@ src/
       BillingListener.java
   test/java/
     example/billing/
-      InvoiceHandlerTest.java             # JUnit + Mockito, không broker
+      InvoiceHandlerTest.java             # JUnit + Mockito, no broker
       InvoiceMessageAdapterTest.java      # Mapping test
   integrationTest/java/
     example/billing/
-      ArtemisRedeliveryIT.java             # Broker thật
+      ArtemisRedeliveryIT.java             # Real broker
       ArtemisDlqIT.java                    # Address settings + DLQ
-      ArtemisPersistenceIT.java            # Giữ data volume khi restart
-      ClassicRedeliveryIT.java             # Classic client + broker thật
+      ArtemisPersistenceIT.java            # Preserve data volume on restart
+      ClassicRedeliveryIT.java             # Classic client + real broker
   test-resources/
     artemis/
       broker.xml
@@ -728,61 +728,61 @@ src/
       activemq.xml
 ~~~
 
-Tên folder `integrationTest` tùy build tool; không có yêu cầu Gradle source set cụ thể. Quan trọng là phân tách **lệnh chạy**, dependency và tài nguyên môi trường. Unit tests nên chạy nhanh ở mọi commit; broker tests có thể chạy ở CI stage chuyên biệt nhưng phải chạy đủ thường xuyên.
+The `integrationTest` folder name depends on the build tool; there is no specific Gradle source set requirement. What matters is separating **run commands**, dependencies, and environment resources. Unit tests should run fast on every commit; broker tests can run in a dedicated CI stage but must run frequently enough.
 
-### 15.1. Tiêu chí hoàn tất của một broker integration test
+### 15.1. Completion Criteria for a Broker Integration Test
 
-Một test đáng tin cậy phải ghi:
+A reliable test must document:
 
-- Broker name/version và client artifact/version.
-- Protocol/URL, queue/address, routing type và policy được test.
-- Persistence mode và data directory nếu liên quan.
-- Producer delivery mode và transaction mode.
+- Broker name/version and client artifact/version.
+- Protocol/URL, queue/address, routing type, and policy under test.
+- Persistence mode and data directory if relevant.
+- Producer delivery mode and transaction mode.
 - Consumer acknowledge/transaction mode.
-- Số lần nhận/rollback/redelivery mong đợi.
-- Assertion dựa trên business test ID, không dựa duy nhất timestamp/log text.
-- Timeout và cleanup behavior.
-- Những failure model **chưa** được kiểm tra.
+- Expected number of receives/rollbacks/redeliveries.
+- Assertions based on business test IDs, not solely timestamps/log text.
+- Timeout and cleanup behavior.
+- Which failure models were **not** tested.
 
-## 16. Lỗi test thường gặp và cách sửa
+## 16. Common Testing Mistakes and Fixes
 
-| Test sai | Vì sao không chứng minh behavior | Cách sửa |
+| Wrong test | Why it fails to prove behavior | Fix |
 |---|---|---|
-| Mock `JmsTemplate.convertAndSend()` rồi tuyên bố broker nhận message | Không có network/broker | Broker integration test gửi message thật |
-| Gọi listener method trực tiếp rồi tuyên bố ACK đúng | Không chạy listener container/session | Khởi tạo container + broker thật |
-| Dùng in-memory broker để kết luận persistence | Không có store bền như production | Broker thật với persistent volume và restart |
-| Chỉ assert `JMSRedelivered` sau một rollback mock | Không có provider delivery | JMS transaction thật, rollback thật |
-| Test DLQ chỉ kiểm tra exception được ném | Broker chưa chuyển message | Broker policy + đọc queue DLQ |
-| Dùng hai consumer và assert FIFO completion | Consumer chạy song song | Một consumer nếu kiểm tra thứ tự nhận; ordering per key test riêng |
-| Test TTL với sleep sát expiry | Clock/scheduler/CI variance | TTL có margin, bounded receive, expiry policy |
-| Dùng queue chung trong test song song | Nhận nhầm message hoặc purge chéo | Queue/test ID cô lập |
-| Chỉ kiểm tra queue depth sau redistribution | Consumer có thể nhận và ACK ngay | Log jobId + delivery/ACK metrics |
-| Broker test chạy trên version khác production | Semantics/config có thể khác | Pin image/client/version và cấu hình |
-| Test chỉ chạy embedded broker | Không có TLS/HA/cluster/production persistence | Bổ sung broker integration/system suite |
-| Retry test không có idempotency assertion | Duplicate side effect bị bỏ qua | Unique jobId/inbox và crash-window test |
+| Mock `JmsTemplate.convertAndSend()` and claim the broker received the message | No network/broker involved | Broker integration test sending a real message |
+| Call the listener method directly and claim ACK works | Does not run the listener container/session | Start container + real broker |
+| Use an in-memory broker to conclude persistence | Lacks production-like durable store | Real broker with persistent volume and restart |
+| Assert only `JMSRedelivered` after a mocked rollback | No provider delivery | Real JMS transaction, real rollback |
+| Test DLQ by only checking an exception is thrown | Broker never moved the message | Broker policy + read the DLQ queue |
+| Use two consumers and assert FIFO completion | Consumers run concurrently | Single consumer if testing receive order; test per-key ordering separately |
+| Test TTL with sleep right at expiry | Clock/scheduler/CI variance | TTL with margin, bounded receive, expiry policy |
+| Share a queue across parallel tests | Wrong message consumed or cross-purged | Isolated queue/test ID |
+| Check only queue depth after redistribution | Consumer might receive and ACK immediately | Log jobId + delivery/ACK metrics |
+| Run broker tests on a version different from production | Semantics/config may differ | Pin image/client/version and config |
+| Run only embedded broker tests | Missing TLS/HA/cluster/production persistence | Add broker integration/system suite |
+| Retry test without idempotency assertions | Duplicate side effects go unnoticed | Unique jobId/inbox and crash-window tests |
 
-## 17. Checklist thiết kế kiểm thử
+## 17. Test Design Checklist
 
-- [ ] Logic nghiệp vụ có unit test độc lập với JMS/provider?
-- [ ] Adapter test kiểm tra mapping body, headers, properties và exception?
-- [ ] Test tuyên bố ACK/rollback/redelivery có chạy trên broker thật?
-- [ ] Broker integration dùng đúng provider (Classic hoặc Artemis), client namespace và version phù hợp?
-- [ ] Queue/address/routing type/permissions được provision tường minh?
-- [ ] Test producer transaction commit và rollback ở boundary cần thiết?
-- [ ] Test consumer transacted ACK/rollback và delivery lại sau crash?
-- [ ] DLQ test xác minh message thực sự được chuyển, body/property còn đọc được?
-- [ ] TTL, selector, ordering, priority và durable subscription có test riêng theo semantics?
-- [ ] Persistence test giữ nguyên broker data directory qua restart?
-- [ ] HA/cluster/redistribution test dựng topology thật và ghi failure model?
-- [ ] Test cô lập destination/testRunId, không purge queue dùng chung?
-- [ ] Async assertions dùng timeout/latch/polling, không dựa sleep cố định?
-- [ ] Consumer side effect có idempotency khi broker redeliver?
-- [ ] Test report ghi rõ điều gì **đã** và **chưa** được chứng minh?
+- [ ] Does business logic have unit tests independent of JMS/provider?
+- [ ] Do adapter tests check body, headers, properties, and exception mapping?
+- [ ] Do tests claiming ACK/rollback/redelivery run against a real broker?
+- [ ] Does broker integration use the right provider (Classic or Artemis), client namespace, and matching version?
+- [ ] Are queue/address/routing type/permissions explicitly provisioned?
+- [ ] Are producer transaction commit and rollback tested at the needed boundaries?
+- [ ] Are consumer transacted ACK/rollback and redelivery after crash tested?
+- [ ] Do DLQ tests verify the message was actually moved and body/properties remain readable?
+- [ ] Do TTL, selector, ordering, priority, and durable subscriptions have separate tests matching their semantics?
+- [ ] Do persistence tests preserve the broker data directory across restarts?
+- [ ] Do HA/cluster/redistribution tests build real topologies and document the failure model?
+- [ ] Do tests isolate destinations/`testRunId` without purging shared queues?
+- [ ] Do async assertions use timeouts/latches/polling rather than fixed sleeps?
+- [ ] Are consumer side effects idempotent when the broker redelivers?
+- [ ] Does the test report clearly state what **was** and **was not** proved?
 
-## 18. Kết luận
+## 18. Conclusion
 
-**Kiểm thử logic xử lý** trả lời ứng dụng tính toán, validation, mapping nghiệp vụ và side effect có đúng hay không. **Kiểm thử ngữ nghĩa của broker** trả lời broker thật có thực thi delivery, transaction, ACK, redelivery, persistence, selector, TTL, DLQ, durable subscription và failover đúng theo cấu hình hay không.
+**Processing logic testing** answers whether the application performs calculations, validation, business mapping, and side effects correctly. **Broker semantics testing** answers whether a real broker executes delivery, transactions, ACK, redelivery, persistence, selectors, TTL, DLQ, durable subscriptions, and failover properly as configured.
 
-Mockito và unit test rất hữu ích, nhưng chỉ chứng minh các tương tác mà mock được lập trình để trả về. Khi tuyên bố “rollback sẽ redeliver”, “message sống qua restart” hoặc “poison message vào DLQ”, cần một **broker integration test** chạy đúng provider/version/configuration. Khi tuyên bố HA/cluster hoạt động, cần **system test trên topology và failure model tương ứng**.
+Mockito and unit tests are valuable, but they only prove interactions the mocks were programmed to return. When claiming "rollback will redeliver," "messages survive restart," or "poison messages go to DLQ," you need a **broker integration test** running the right provider/version/configuration. When claiming HA/cluster works, you need **system tests on the corresponding topology and failure model**.
 
-Thiết kế test tốt không cố đưa mọi thứ vào một loại test. Nó đặt **mỗi assertion ở tầng có thể thực thi và chứng minh hành vi đó**, dùng test ID để cô lập, giữ timeout hữu hạn và kiểm tra idempotency tại ranh giới database/JMS. Nhờ vậy test suite vừa nhanh khi sửa logic, vừa đủ tin cậy khi thay broker, đổi policy hoặc nâng phiên bản ActiveMQ.
+Good test design does not cram everything into one kind of test. It puts **each assertion at the layer that can execute and prove that behavior**, uses test IDs for isolation, keeps timeouts bounded, and verifies idempotency at the database/JMS boundary. That keeps the test suite fast when changing logic and trustworthy when changing brokers, policies, or ActiveMQ versions.

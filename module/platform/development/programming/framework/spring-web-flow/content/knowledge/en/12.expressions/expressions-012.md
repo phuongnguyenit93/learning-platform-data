@@ -1,30 +1,30 @@
-# Xử lý giá trị thiếu, null và lỗi đánh giá biểu thức
+# Handling Missing Values, Nulls, and Expression Evaluation Errors
 
-Trong chương **Biểu thức**, bài này giải quyết những tình huống thường gặp khi Spring Web Flow đọc dữ liệu từ form, scope hoặc service: một thuộc tính chưa được tạo, một giá trị có mặt nhưng bằng `null`, một chuỗi rỗng, hoặc một biểu thức không thể đánh giá. Phân biệt đúng các trường hợp này giúp flow rẽ nhánh có chủ đích, hiển thị thông báo phù hợp và tránh để lỗi runtime làm gián đoạn cả hành trình.
+In the **Expressions** chapter, this article addresses common situations when Spring Web Flow reads data from forms, scopes, or services: a property not yet created, a present value that is `null`, an empty string, or an expression that fails to evaluate. Properly distinguishing these cases lets a flow branch intentionally, display fitting feedback, and avoid letting runtime errors disrupt the entire journey.
 
-Spring Web Flow dùng biểu thức để đọc và ghi dữ liệu scope, gọi bean nghiệp vụ, kiểm tra điều kiện và đưa kết quả vào state tiếp theo. Trong các cấu hình hiện đại, Spring Expression Language (SpEL) thường là ngôn ngữ biểu thức được sử dụng; parser có thể được cấu hình và cú pháp cụ thể cần tương thích với phiên bản Spring Web Flow/Spring Framework của ứng dụng.
+Spring Web Flow uses expressions to read and write scope data, invoke business beans, check conditions, and pass results into subsequent states. In modern configurations, Spring Expression Language (SpEL) is commonly used; the parser can be configured, and exact syntax must match your application's Spring Web Flow / Spring Framework version.
 
-## 1. Phân biệt missing, null, empty và invalid
+## 1. Distinguishing Missing, Null, Empty, and Invalid
 
-Các trạng thái sau không giống nhau và không nên được xử lý bằng một giá trị mặc định chung:
+The following states are not identical and should not be handled with a single catch-all default:
 
-| Trạng thái | Ý nghĩa | Ví dụ |
+| State | Meaning | Example |
 | --- | --- | --- |
-| Missing | Thuộc tính hoặc khóa chưa được cung cấp, chưa khởi tạo hoặc không tồn tại trong dữ liệu đầu vào. | Form không gửi `phone`; map không có khóa `email`. |
-| `null` | Có tham chiếu hoặc khóa nhưng giá trị hiện tại là `null`. | `flowScope.booking` đã được đặt thành `null`; `form` có khóa `email` với giá trị null. |
-| Empty | Có giá trị nhưng nội dung rỗng hoặc không có phần tử. | `""`, chuỗi chỉ có khoảng trắng, danh sách rỗng. |
-| Invalid | Có giá trị nhưng sai định dạng, kiểu hoặc quy tắc nghiệp vụ. | Ngày `31/02`, email sai định dạng, mã đặt lịch không tồn tại. |
-| Evaluation error | Bản thân biểu thức không thể phân tích hoặc thực thi. | Sai cú pháp, gọi phương thức không tồn tại, truy cập thuộc tính trên đối tượng null. |
+| Missing | Property or key was never supplied, initialized, or present in input data. | Form omitted `phone`; map lacks key `email`. |
+| `null` | Reference or key exists, yet its current value is `null`. | `flowScope.booking` was set to `null`; `form` has key `email` mapped to `null`. |
+| Empty | Value exists, yet its content is empty or has zero elements. | `""`, whitespace-only string, empty list. |
+| Invalid | Value exists, yet violates format, type, or business rules. | Date `31/02`, malformed email, nonexistent booking ID. |
+| Evaluation error | The expression itself cannot be parsed or executed. | Syntax error, calling a nonexistent method, accessing a property on a null object. |
 
-Ví dụ, `email == null` không có nghĩa giống `email == ''`. Một email rỗng có thể được chấp nhận nếu trường là tùy chọn, nhưng email sai định dạng cần báo lỗi. Tương tự, một `bookingId` không được gửi có thể yêu cầu bắt đầu lại flow; một ID được gửi nhưng không tìm thấy bản ghi có thể dẫn đến state thông báo “không tìm thấy”.
+For example, `email == null` does not mean the same thing as `email == ''`. An empty email might be acceptable if the field is optional, whereas a malformed email requires reporting an error. Similarly, an omitted `bookingId` may require restarting the flow; a submitted ID whose record is absent may route to a "not found" state.
 
-Trước khi viết biểu thức, hãy xác định ý nghĩa nghiệp vụ của từng trường: bắt buộc hay tùy chọn, có thể vắng mặt hay không, giá trị rỗng có hợp lệ không, và nếu không hợp lệ thì người dùng có thể sửa hoặc thử lại như thế nào.
+Before writing expressions, define the business meaning of each field: required or optional, allowed to be absent or not, whether empty values are valid, and how the user can edit or retry when invalid.
 
-## 2. Nhận diện giá trị thiếu trong dữ liệu dạng map
+## 2. Detecting Missing Values in Map-Based Data
 
-Scope của Spring Web Flow cung cấp dữ liệu theo tên thuộc tính. Với một đối tượng `Map` do ứng dụng lưu trong scope, cần phân biệt khóa chưa có và khóa có giá trị null bằng `containsKey`.
+Spring Web Flow scopes expose data by property name. For a `Map` stored in scope by the application, distinguish an absent key from a key mapped to `null` using `containsKey`.
 
-Giả sử `flowScope.form` là một `java.util.Map`:
+Suppose `flowScope.form` is a `java.util.Map`:
 
 ```xml
 <decision-state id="checkEmailInput">
@@ -34,26 +34,26 @@ Giả sử `flowScope.form` là một `java.util.Map`:
 </decision-state>
 ```
 
-Điều kiện đầu tiên bảo đảm map tồn tại. Điều kiện thứ hai chỉ kiểm tra khóa `email` có được gửi/lưu hay không. Nếu khóa có mặt nhưng giá trị của nó là null, biểu thức vẫn chọn `emailWasSubmitted`; state đó có thể kiểm tra giá trị riêng.
+The first condition ensures the map exists. The second checks only whether the `email` key was submitted/stored. If the key is present with a `null` value, the expression still chooses `emailWasSubmitted`; that state can inspect the value separately.
 
-Có thể đọc giá trị theo khóa:
+You can read the value by key:
 
 ```xml
 <evaluate expression="flowScope.form['email']"
           result="flowScope.emailInput" />
 ```
 
-Nếu chỉ kiểm tra `flowScope.form['email'] != null`, ta không phân biệt được khóa bị thiếu với khóa có giá trị null. Khi sự khác biệt đó có ý nghĩa, kiểm tra `containsKey` trước. Với object thông thường, truy cập một thuộc tính không tồn tại có thể gây lỗi đánh giá biểu thức; `containsKey` của map không phải cơ chế để che lỗi gõ sai tên thuộc tính trên một JavaBean.
+Checking only `flowScope.form['email'] != null` cannot separate a missing key from a key holding `null`. When that distinction matters, check `containsKey` first. For ordinary objects, accessing a nonexistent property can trigger an expression evaluation error; `Map.containsKey` is not a mechanism for masking misspelled property names on a JavaBean.
 
-## 3. Dùng guard để tránh dereference null
+## 3. Using Guards to Avoid Null Dereferences
 
-Một lỗi phổ biến là truy cập thuộc tính lồng nhau khi đối tượng cha chưa được tạo:
+A common mistake is accessing nested properties before parent objects are created:
 
 ```text
 flowScope.booking.customer.email
 ```
 
-Nếu `booking` hoặc `customer` bằng null, biểu thức có thể ném lỗi khi truy cập thuộc tính tiếp theo. Trước hết, hãy kiểm tra từng đối tượng cần thiết bằng điều kiện có short-circuit:
+If `booking` or `customer` is `null`, the expression can throw an error when accessing the next property. First check each required object using short-circuiting conditions:
 
 ```xml
 <decision-state id="checkBooking">
@@ -63,31 +63,31 @@ Nếu `booking` hoặc `customer` bằng null, biểu thức có thể ném lỗ
 </decision-state>
 ```
 
-Toán tử `and` chỉ cần đánh giá vế phải khi vế trái đúng. Vì vậy, khi `booking` là null, phần truy cập `booking.customer` không được thực hiện. Guard thể hiện rõ điều kiện để state tiếp theo sử dụng dữ liệu.
+The `and` operator evaluates the right-hand side only when the left-hand side is true. Thus, when `booking` is `null`, `booking.customer` is never evaluated. Guards explicitly state the preconditions for the next state to use the data.
 
-SpEL cũng hỗ trợ toán tử điều hướng an toàn `?.` trong các phiên bản tương thích:
+SpEL also supports the safe navigation operator `?.` in compatible versions:
 
 ```xml
 <evaluate expression="flowScope.booking?.customer?.email"
           result="flowScope.customerEmail" />
 ```
 
-Nếu `booking` hoặc `customer` là null, chuỗi truy cập an toàn trả về null thay vì dereference đối tượng null. Hãy dùng `?.` ở từng đoạn có thể null. Ví dụ `booking?.customer.email` vẫn có thể lỗi nếu `customer` là null, bởi phần `.email` sau đó không được bảo vệ. Safe navigation chỉ xử lý receiver null; nó không sửa lỗi chính tả tên thuộc tính, phương thức không tồn tại hoặc ngoại lệ phát sinh bên trong phương thức được gọi.
+If `booking` or `customer` is `null`, the safe chain returns `null` rather than dereferencing a null object. Place `?.` at every segment that can be `null`. For example, `booking?.customer.email` can still fail if `customer` is `null`, because `.email` afterward is unguarded. Safe navigation only handles null receivers; it does not fix misspelled property names, missing methods, or exceptions thrown inside called methods.
 
-Với điều kiện rẽ nhánh, guard thường dễ đọc hơn việc gộp một biểu thức dài. Khi có nhiều cấp dữ liệu tùy chọn, tách thành các decision state nhỏ hoặc gọi một bean kiểm tra chuyên biệt để giữ logic dễ kiểm thử.
+For branching conditions, explicit guards are often easier to read than cramming everything into one long expression. When there are many optional nesting levels, split into small decision states or call a dedicated validator bean to keep logic testable.
 
-## 4. Cung cấp giá trị mặc định có chủ đích
+## 4. Providing Intentional Default Values
 
-Khi một giá trị thực sự tùy chọn, có thể dùng Elvis operator `?:` của SpEL để cung cấp mặc định nếu biểu thức bên trái là null:
+When a value is genuinely optional, you can use SpEL's Elvis operator `?:` to provide a default if the left-hand expression is `null`:
 
 ```xml
-<evaluate expression="flowScope.booking?.customer?.email ?: 'Chưa cung cấp email'"
+<evaluate expression="flowScope.booking?.customer?.email ?: 'No email provided'"
           result="flowScope.emailLabel" />
 ```
 
-Trong ví dụ này, email được dùng nếu có giá trị; nếu chuỗi truy cập trả về null, nhãn mặc định được gán. Giá trị mặc định phù hợp cho nội dung hiển thị, bộ lọc tùy chọn hoặc tham số có quy tắc fallback rõ ràng.
+In this example, the email is used if present; if the access chain yields `null`, the default label is assigned. Defaults suit display labels, optional filters, or parameters with explicit fallback rules.
 
-Elvis không thay thế validation. Một chuỗi rỗng vẫn là một giá trị khác null; nếu muốn coi chuỗi rỗng hoặc chỉ có khoảng trắng là chưa nhập, cần kiểm tra riêng:
+Elvis does not replace validation. An empty string is still a non-null value; if empty or whitespace-only strings should count as missing, check separately:
 
 ```xml
 <decision-state id="checkEmailValue">
@@ -97,47 +97,47 @@ Elvis không thay thế validation. Một chuỗi rỗng vẫn là một giá tr
 </decision-state>
 ```
 
-Điều kiện này giả định `emailInput` là chuỗi. Nếu kiểu dữ liệu không chắc chắn, hãy chuyển đổi và kiểm tra kiểu ở tầng binding/service trước khi gọi `trim()`. Không dùng mặc định như `0`, `false` hoặc chuỗi rỗng để che một dữ liệu bắt buộc bị thiếu; việc đó có thể khiến flow tiếp tục với dữ liệu sai nhưng trông có vẻ hợp lệ.
+This condition assumes `emailInput` is a string. If the data type is uncertain, convert and type-check at the binding/service layer before calling `trim()`. Never use defaults like `0`, `false`, or an empty string to mask a missing required value; doing so can let the flow proceed with wrong yet seemingly valid data.
 
-Có thể dùng toán tử ba ngôi khi cần chọn một trong hai giá trị:
+You can use the ternary operator when picking between two values:
 
 ```xml
 <evaluate expression="flowScope.booking != null ? flowScope.booking.id : null"
           result="flowScope.bookingId" />
 ```
 
-Nếu điều kiện hoặc biểu thức phức tạp, tách ra thành một biến kết quả hoặc bean chuyên trách. Biểu thức trong flow nên mô tả quyết định điều hướng và việc chuyển dữ liệu, không chứa toàn bộ quy tắc nghiệp vụ.
+If a condition or expression grows complex, extract it into a result variable or dedicated bean. Flow expressions should describe routing decisions and data transfers, not encapsulate full business rules.
 
-## 5. Phân biệt lỗi binding, validation và lỗi biểu thức
+## 5. Distinguishing Binding, Validation, and Expression Errors
 
-Ba nhóm lỗi có nguồn gốc và cách xử lý khác nhau:
+Three error groups have different origins and handling:
 
-| Nhóm | Xảy ra khi | Cách xử lý |
+| Group | Occurs When | Resolution |
 | --- | --- | --- |
-| Binding/conversion error | Request có dữ liệu nhưng không chuyển được sang kiểu thuộc tính của model. | Hiển thị lỗi tại field, giữ view state để người dùng sửa. |
-| Validation error | Dữ liệu đã bind được nhưng không đáp ứng quy tắc nhập liệu hoặc nghiệp vụ. | Ghi thông báo vào message context, quay lại form hoặc chuyển đến state giải thích. |
-| Expression evaluation error | Biểu thức không phân tích được hoặc không thể thực thi tại runtime. | Sửa cấu hình/biểu thức; với lỗi runtime dự kiến, xử lý ở ranh giới phù hợp và có nhánh an toàn. |
+| Binding/conversion error | Request provides data that cannot convert to the model property's type. | Show field error, stay on the view state so user can fix it. |
+| Validation error | Data bound cleanly yet violates input or business rules. | Add message to `MessageContext`, return to form or transition to an explanatory state. |
+| Expression evaluation error | Expression fails to parse or execute at runtime. | Fix config/expression; for anticipated runtime failures, catch at an appropriate boundary with a safe branch. |
 
-Ví dụ, người dùng nhập `abc` vào trường ngày có kiểu `LocalDate` có thể gây lỗi chuyển đổi trước khi flow gọi validator. Ngày `2026-02-31` có thể không chuyển đổi được hoặc được parser xử lý thành lỗi binding tùy converter. Ngày hợp lệ về định dạng nhưng nằm ngoài thời hạn đặt là lỗi validation nghiệp vụ. Còn biểu thức gọi `flowScope.booking.customer.emial` với tên thuộc tính sai là lỗi đánh giá biểu thức, không phải lỗi người dùng nhập form.
+For example, a user entering `abc` into a `LocalDate` field can trigger a conversion error before the flow invokes the validator. A date `2026-02-31` may fail conversion or become a binding error depending on the converter. A syntactically valid date outside the booking window is a business validation error. Meanwhile, an expression accessing `flowScope.booking.customer.emial` with a typo is an expression evaluation error, not a user form input error.
 
-Không nên bắt mọi lỗi rồi hiển thị như “Dữ liệu không hợp lệ”. Người dùng chỉ có thể sửa lỗi nhập liệu; lỗi cấu hình hoặc lỗi lập trình cần được ghi nhận và xử lý như lỗi hệ thống.
+Never catch all errors and display them as "Invalid data." Users can only fix input errors; configuration or programming mistakes must be logged and handled as system errors.
 
-## 6. Nhận diện lỗi phân tích và lỗi thực thi
+## 6. Recognizing Parse Errors vs. Evaluation Errors
 
-Biểu thức có thể thất bại ở hai thời điểm:
+Expressions can fail at two stages:
 
-**Lỗi phân tích (parse error)** xuất hiện khi parser không hiểu cú pháp. Ví dụ thiếu dấu nháy, ngoặc không cân bằng hoặc dùng toán tử không được phiên bản parser hỗ trợ. Lỗi thường xuất hiện khi flow được nạp hoặc khi biểu thức được phân tích lần đầu. Hãy kiểm tra flow XML, dấu nháy trong thuộc tính XML và phiên bản Spring EL.
+**Parse errors** occur when the parser cannot understand the syntax—for instance, missing quotes, unbalanced parentheses, or operators unsupported by the parser version. Errors usually surface when loading the flow or parsing the expression for the first time. Inspect the flow XML, quotation marks inside XML attributes, and Spring EL version.
 
-**Lỗi thực thi (evaluation error)** xuất hiện khi cú pháp hợp lệ nhưng dữ liệu hoặc đối tượng lúc chạy không đáp ứng biểu thức. Các nguyên nhân thường gặp gồm:
+**Evaluation errors** occur when syntax is valid, yet runtime objects or data fail to satisfy the expression. Common causes include:
 
-- Receiver null ở một đoạn truy cập thuộc tính hoặc gọi phương thức.
-- Thuộc tính hoặc phương thức không tồn tại trên kiểu đối tượng thực tế.
-- Bean được tham chiếu chưa được đăng ký hoặc tên bean sai.
-- Phương thức được gọi ném exception.
-- Giá trị trả về không chuyển đổi được sang kiểu đích của `result` hoặc thuộc tính model.
-- Dữ liệu scope không còn ở thời điểm biểu thức được đánh giá.
+- Null receiver at a property access or method call segment.
+- Missing property or method on the actual runtime object type.
+- Referenced bean is unregistered or misspelled.
+- Invoked method throws an exception.
+- Return value cannot convert to the target type of `result` or a model property.
+- Scope data is no longer present when the expression evaluates.
 
-Ví dụ một action gọi service:
+Example action invoking a service:
 
 ```xml
 <action-state id="loadBooking">
@@ -147,13 +147,13 @@ Ví dụ một action gọi service:
 </action-state>
 ```
 
-Biểu thức có thể đúng cú pháp, nhưng vẫn lỗi nếu `bookingService` không có trong Spring context, `bookingId` sai kiểu hoặc phương thức ném exception. Nếu service trả về null khi không tìm thấy bản ghi, đó là một kết quả dữ liệu cần được phân nhánh; nó không tự động là lỗi đánh giá biểu thức.
+The expression can be syntactically valid yet still fail if `bookingService` is missing from the Spring context, `bookingId` has the wrong type, or the method throws an exception. If the service returns `null` when no record is found, that is a data outcome to branch on; it is not automatically an expression evaluation error.
 
-## 7. Chuyển kết quả nghiệp vụ thành nhánh rõ ràng
+## 7. Turning Business Outcomes into Clear Branches
 
-Các kết quả dự kiến như “không tìm thấy”, “đã hết hạn” hoặc “không đủ điều kiện” nên được biểu diễn thành trạng thái nghiệp vụ. Không nên dùng exception cho mọi kết quả không thành công.
+Anticipated outcomes such as "not found", "expired", or "ineligible" should be modeled as business states. Avoid throwing exceptions for every non-success outcome.
 
-Một service facade có thể trả về kết quả rõ ràng:
+A service facade can return explicit outcomes:
 
 ```java
 public class BookingLookupService {
@@ -170,7 +170,7 @@ public class BookingLookupService {
 }
 ```
 
-`BookingLookupResult` là kiểu kết quả do ứng dụng định nghĩa, có thể chứa `status` và bản ghi khi tìm thấy. Ví dụ flow lưu kết quả rồi rẽ nhánh:
+`BookingLookupResult` is an application-defined result type that can hold a `status` and the record when found. Flow XML saves the result and branches:
 
 ```xml
 <action-state id="lookupBooking">
@@ -186,35 +186,35 @@ public class BookingLookupService {
 </decision-state>
 ```
 
-Đoạn Java giả định `repository` đã được inject và `BookingLookupResult` cung cấp các factory method tương ứng. Nếu hệ thống có thêm trạng thái như `EXPIRED` hoặc `FORBIDDEN`, hãy biểu diễn thành nhánh riêng khi người dùng cần hành vi khác nhau. Với lỗi hạ tầng như database không truy cập được, service nên ném exception phù hợp hoặc trả kết quả lỗi kỹ thuật theo quy ước của ứng dụng; không biến lỗi hạ tầng thành `NOT_FOUND`.
+The Java snippet assumes `repository` is injected and `BookingLookupResult` exposes the factory methods. If the system has additional statuses like `EXPIRED` or `FORBIDDEN`, model separate branches whenever users need distinct behavior. For infrastructure errors like an unreachable database, the service should throw an appropriate exception or return a technical error result per application convention; never disguise infrastructure errors as `NOT_FOUND`.
 
-## 8. Xử lý exception tại đúng ranh giới
+## 8. Handling Exceptions at the Right Boundary
 
-Một nguyên tắc hữu ích là phân loại exception theo khả năng dự kiến:
+A helpful guideline is classifying exceptions by predictability:
 
-- Lỗi nghiệp vụ dự kiến nên trở thành kết quả hoặc event có tên rõ ràng để flow chuyển state.
-- Lỗi nhập liệu nên trở thành thông báo validation/binding gắn với form.
-- Lỗi kỹ thuật tạm thời có thể được xử lý tại service/action boundary để cho phép retry hoặc chuyển đến state thông báo.
-- Lỗi lập trình hoặc cấu hình không dự kiến cần được ghi log và đưa đến cơ chế xử lý lỗi chung.
+- Anticipated business outcomes should become named results or events so the flow transitions cleanly.
+- Input mistakes should become validation/binding messages attached to the form.
+- Transient technical errors can be handled at the service/action boundary to permit retries or route to an informational state.
+- Unexpected programming or configuration bugs must be logged and routed to a general error handler.
 
-Nếu một thao tác bên ngoài có thể thất bại tạm thời, tạo một facade chuyên trách để phân loại lỗi. Ví dụ facade có thể trả `SUCCESS`, `RETRYABLE_FAILURE` hoặc `REJECTED`; flow dùng `decision-state` để chuyển đến state hoàn tất, thử lại hoặc giải thích từ chối. Không để một biểu thức SpEL dài tự bắt và diễn giải nhiều loại exception.
+If an external call can fail transiently, create a dedicated facade to classify errors. For instance, the facade can return `SUCCESS`, `RETRYABLE_FAILURE`, or `REJECTED`; the flow uses a `decision-state` to move to completion, retry, or rejection explanation. Never let a long SpEL expression catch and interpret multiple exception types.
 
-Spring Web Flow có cơ chế xử lý exception ở tầng flow execution thông qua `FlowExecutionExceptionHandler` và cấu hình exception handler phù hợp với ứng dụng. Handler nên ghi nhận flow ID, state hiện tại, execution/correlation ID và nguyên nhân kỹ thuật; sau đó chọn cách kết thúc hoặc hiển thị lỗi an toàn. Tránh ghi dữ liệu cá nhân, token hoặc toàn bộ nội dung form vào log. Không bắt `Throwable` hoặc nuốt exception rồi giả vờ thao tác thành công.
+Spring Web Flow provides flow-execution exception handling via `FlowExecutionExceptionHandler` and application-appropriate exception handler configuration. Handlers should log flow ID, current state, execution/correlation ID, and technical cause, then safely terminate or display an error page. Avoid logging personal data, tokens, or full form payloads. Never catch `Throwable` or swallow exceptions and pretend the operation succeeded.
 
-Với lỗi runtime có thể phục hồi ngay tại action, có thể bắt đúng loại exception trong service facade và trả về kết quả miền nghiệp vụ. Cách này giúp flow xử lý các tình huống dự kiến bằng transition thông thường. Exception handler chung phù hợp với lỗi không xử lý được ở một state cụ thể hoặc cần chính sách toàn flow.
+For runtime errors recoverable directly inside an action, catch the specific exception type in the service facade and return a domain result. This lets the flow handle expected situations with normal transitions. Global exception handlers fit errors unrecoverable within a single state or requiring flow-wide policy.
 
-## 9. Giữ biểu thức ngắn và dễ chẩn đoán
+## 9. Keeping Expressions Short and Easy to Diagnose
 
-Biểu thức trong XML thường nằm trong thuộc tính, vì vậy cần chú ý cả cú pháp SpEL lẫn quy tắc escape của XML. Dùng `and`, `or` trong biểu thức để tránh phải viết `&&` hoặc `||` rồi escape thành `&amp;&amp;` hay `||` trong XML.
+Expressions in XML usually live inside attributes, so adhere to both SpEL syntax and XML escaping rules. Use `and` and `or` inside expressions to avoid writing `&&` or `||` and escaping them as `&amp;&amp;` or `||` in XML.
 
-Ví dụ biểu thức dài khó đọc:
+Example of a long, hard-to-read expression:
 
 ```xml
-<evaluate expression="flowScope.booking != null and flowScope.booking.customer != null and flowScope.booking.customer.email != null and !flowScope.booking.customer.email.trim().isEmpty() ? flowScope.booking.customer.email.trim() : 'Chưa cung cấp'"
+<evaluate expression="flowScope.booking != null and flowScope.booking.customer != null and flowScope.booking.customer.email != null and !flowScope.booking.customer.email.trim().isEmpty() ? flowScope.booking.customer.email.trim() : 'Not provided'"
           result="flowScope.emailLabel" />
 ```
 
-Có thể tách điều kiện và giá trị:
+You can split conditions and values:
 
 ```xml
 <decision-state id="checkCustomerEmail">
@@ -230,39 +230,39 @@ Có thể tách điều kiện và giá trị:
 </decision-state>
 ```
 
-Trong state `checkEmailValue`, flow đã xác nhận `booking` và `customer` tồn tại ở nhánh trước. Nếu cấu trúc dữ liệu có thể thay đổi giữa các state hoặc có nhiều điểm cập nhật, hãy kiểm tra lại điều kiện hoặc gom việc đọc dữ liệu vào bean chuyên trách. Tên state như `checkCustomerEmail`, `emailAvailable` và `emailUnavailable` giúp log và test dễ hiểu hơn.
+In `checkEmailValue`, the flow already confirmed `booking` and `customer` exist in the prior branch. If data structures can mutate between states or across multiple update points, re-verify conditions or consolidate reading into a dedicated bean. State names like `checkCustomerEmail`, `emailAvailable`, and `emailUnavailable` make logs and tests much easier to read.
 
-Đặt biểu thức quan trọng vào một bean Java khi nó cần nhiều bước xử lý, truy cập nhiều service, có logic phân loại lỗi hoặc cần unit test độc lập. Flow XML nên cho người đọc thấy luồng điều hướng; bean giữ quy tắc xử lý dữ liệu.
+Move non-trivial logic into a Java bean when it needs multiple steps, accesses several services, classifies errors, or warrants standalone unit tests. Flow XML should show navigation paths; Java beans hold data-processing rules.
 
-## 10. Kiểm thử các trường hợp thiếu, null và lỗi
+## 10. Testing Missing Values, Nulls, and Errors
 
-Hãy lập bộ dữ liệu kiểm thử theo từng trạng thái thay vì chỉ thử một trường hợp hợp lệ:
+Build test datasets per state rather than testing only a single happy path:
 
-| Dữ liệu | Kết quả mong đợi |
+| Data | Expected Outcome |
 | --- | --- |
-| Không có khóa `email` trong map | Flow nhận diện input bị bỏ qua và đi đến nhánh phù hợp với trường tùy chọn/bắt buộc. |
-| Có khóa `email` với giá trị null | Flow nhận diện khóa đã có nhưng giá trị null nếu nghiệp vụ cần phân biệt. |
-| `email = ""` hoặc chỉ có khoảng trắng | Flow xử lý như chưa nhập hoặc theo quy tắc chuẩn hóa đã định nghĩa. |
-| Email sai định dạng | Validator báo lỗi field; người dùng được quay lại form. |
-| `booking` null | Guard hoặc safe navigation ngăn dereference; flow đi đến nhánh khởi tạo/tìm lại dữ liệu. |
-| Tên thuộc tính sai | Test phát hiện lỗi cấu hình/biểu thức, không biến nó thành dữ liệu mặc định. |
-| Bean service ném exception | Exception được phân loại và xử lý theo chính sách lỗi. |
-| Service trả về không tìm thấy | Flow đi đến state nghiệp vụ `notFound`, không coi là lỗi parser. |
+| Key `email` absent from map | Flow recognizes omitted input and routes to the optional/required branch. |
+| Key `email` present with `null` value | Flow recognizes key exists with null value if business rules distinguish it. |
+| `email = ""` or whitespace-only | Flow treats as blank or follows defined normalization rules. |
+| Malformed email | Validator reports field error; user returns to form. |
+| `booking` is null | Guard or safe navigation prevents dereference; flow routes to initialization/recovery branch. |
+| Misspelled property name | Test catches configuration/expression error instead of hiding behind defaults. |
+| Service bean throws exception | Exception is classified and handled per error policy. |
+| Service returns not found | Flow routes to business state `notFound`, not treated as a parser error. |
 
-Trong flow execution test, khởi chạy flow bằng dữ liệu giả, gửi event qua `MockExternalContext`, rồi kiểm tra state hiện tại và dữ liệu scope sau transition. Test riêng các nhánh null, missing và empty để bảo đảm chúng không vô tình đi cùng một nhánh nếu nghiệp vụ phân biệt chúng.
+In flow execution tests, start the flow with mock data, send events via `MockExternalContext`, and verify the current state and scope data after transitions. Test null, missing, and empty branches individually to ensure they do not accidentally fall into the same branch when business logic distinguishes them.
 
-Với binding, gửi giá trị không chuyển đổi được sang kiểu model và xác nhận view vẫn hiển thị lỗi field. Với expression runtime, có thể dùng service mock để tạo kết quả null hoặc ném exception, sau đó kiểm tra flow handler hoặc state lỗi. Một test cho biểu thức sai tên thuộc tính giúp phát hiện lỗi cấu hình sớm; không nên chỉ kiểm tra nhánh thành công.
+For binding, submit an unconvertible value for a typed model field and confirm the view displays a field error. For runtime expressions, mock services to return `null` or throw exceptions, then verify the flow handler or error state. A test with a misspelled property name helps catch config errors early; never test only the success path.
 
-## 11. Checklist trước khi đưa biểu thức vào flow
+## 11. Checklist Before Adding Expressions to a Flow
 
-- Đã xác định thuộc tính có thể missing, null, empty hay không hợp lệ chưa?
-- Nếu dùng map, có cần phân biệt khóa không tồn tại và khóa có giá trị null bằng `containsKey` không?
-- Đã guard receiver có thể null trước khi truy cập thuộc tính lồng nhau chưa?
-- Cú pháp `?.` và `?:` có được parser/phiên bản Spring EL đang dùng hỗ trợ không?
-- Giá trị mặc định có phù hợp nghiệp vụ hay đang che một dữ liệu bắt buộc bị thiếu?
-- Lỗi binding, validation và expression evaluation có được phân loại riêng không?
-- Các kết quả nghiệp vụ dự kiến đã được chuyển thành trạng thái/event rõ ràng chưa?
-- Exception kỹ thuật có log đủ ngữ cảnh và được hiển thị an toàn không?
-- Test đã bao phủ missing, null, empty, invalid, service exception và sai biểu thức chưa?
+- Have you checked whether the property can be missing, `null`, empty, or invalid?
+- When using a `Map`, do you need `containsKey` to distinguish an absent key from a `null` value?
+- Have you guarded nullable receivers before accessing nested properties?
+- Are `?.` and `?:` supported by your active parser and Spring EL version?
+- Does the default value fit business rules rather than masking missing required data?
+- Are binding, validation, and expression evaluation errors handled separately?
+- Are anticipated business outcomes mapped to clear states/events?
+- Do technical exceptions log sufficient context while rendering safely to users?
+- Do tests cover missing, `null`, empty, invalid, service exceptions, and broken expressions?
 
-Khi hoàn thành các bước này, biểu thức của Spring Web Flow sẽ mô tả rõ cách dữ liệu được đọc và quyết định được đưa ra. Giá trị thiếu được xử lý theo quy tắc nghiệp vụ, null không gây truy cập ngoài ý muốn, còn lỗi thực thi được chẩn đoán và chuyển đến cơ chế phục hồi phù hợp.
+Following these steps ensures Spring Web Flow expressions clearly describe how data is read and decisions are made. Missing values follow business rules, nulls avoid unexpected dereferences, and runtime errors are diagnosed and routed to proper recovery mechanisms.

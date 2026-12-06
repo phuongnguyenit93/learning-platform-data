@@ -1,16 +1,16 @@
-# Dùng chung global transitions và xử lý ngoại lệ
+# Sharing Global Transitions and Exception Handling
 
-Trong chương **Kế thừa định nghĩa**, Spring Web Flow cho phép tách các quy tắc dùng chung ra khỏi từng flow cụ thể. Hai cơ chế quan trọng là `global-transitions` và `exception-handler`. Global transition cung cấp một đường chuyển tiếp có thể dùng từ nhiều state; exception handler xử lý lỗi phát sinh trong quá trình thực thi flow. Khi đặt các quy tắc chung trong flow cha, nhiều flow con có thể kế thừa hành vi nhất quán mà không phải lặp lại cùng một cấu hình ở mọi state.
+In the **Definition Inheritance** chapter, Spring Web Flow enables separating shared rules from individual flows. Two key mechanisms are `global-transitions` and `exception-handler`. Global transitions provide a navigation path usable from multiple states; exception handlers process errors raised during flow execution. Placing shared rules in a parent flow lets multiple child flows inherit consistent behavior without repeating the same configuration in every state.
 
-Module `SPRING_WEB_FLOW` hướng tới việc mô hình hóa hành trình web nhiều bước bằng state, event, transition và subflow; thực hành form binding, validation, quản lý scope và phiên; tích hợp Spring MVC; kiểm thử và phục hồi luồng khi gặp lỗi. Trong phạm vi đó, kế thừa định nghĩa giúp dùng chung các hành vi điều hướng và chính sách lỗi giữa những hành trình có cấu trúc tương tự. Cần phân biệt rõ event nghiệp vụ với exception kỹ thuật, xác định phạm vi áp dụng của quy tắc chung và bảo đảm mỗi flow con vẫn có đường phục hồi phù hợp.
+The `SPRING_WEB_FLOW` module focuses on modeling multi-step web journeys with states, events, transitions, and subflows; practicing form binding, validation, scope and session management; integrating Spring MVC; testing; and recovering flows when errors occur. Within that scope, definition inheritance helps share navigation behaviors and error policies across journeys with similar structure. You must clearly distinguish business events from technical exceptions, define the scope of shared rules, and ensure every child flow retains proper recovery paths.
 
-## 1. Vì sao cần global transition?
+## 1. Why Do We Need Global Transitions?
 
-Một flow nhiều bước thường có các state như nhập thông tin, chọn phương án, xem lại và xác nhận. Một số event có thể xuất hiện ở nhiều state, ví dụ `cancel`, `help` hoặc `restart`. Nếu khai báo cùng một transition trong từng state, flow definition dài hơn và dễ không nhất quán: một state có thể quên xử lý event, một state khác lại chuyển tới đích khác.
+A multi-step flow typically contains states such as entering details, choosing options, reviewing, and confirming. Certain events can occur in multiple states—for example `cancel`, `help`, or `restart`. Declaring the same transition in every state lengthens the flow definition and invites inconsistency: one state might forget to handle the event, while another routes to a different target.
 
-`global-transitions` cho phép khai báo transition ở cấp flow. Transition đó có thể được dùng từ các state trong flow khi state hiện tại không có transition cục bộ phù hợp với event. Nhờ vậy, hành vi chung được mô tả một lần.
+`global-transitions` lets you declare transitions at the flow level. That transition applies from states in the flow when the current state has no local transition matching the event. As a result, shared behavior is defined once.
 
-Ví dụ, mọi bước của một quy trình đăng ký đều có thể nhận event `cancel` để đi tới end state `cancelled`:
+For example, every step of a registration process can accept the `cancel` event to move to the `cancelled` end-state:
 
 ```xml
 <flow xmlns="http://www.springframework.org/schema/webflow">
@@ -31,15 +31,15 @@ Ví dụ, mọi bước của một quy trình đăng ký đều có thể nhậ
 </flow>
 ```
 
-Trong ví dụ, event `cancel` có một đích chung. Người dùng có thể hủy từ `enterDetails` hoặc `review` mà không cần lặp transition trong từng state. Các event `continue` và `confirm` vẫn được xử lý bởi transition riêng của state tương ứng.
+In this example, the `cancel` event has a shared target. Users can cancel from `enterDetails` or `review` without repeating the transition in each state. The `continue` and `confirm` events are still handled by each state's own transitions.
 
-Global transition là quy tắc điều hướng theo event. Nó không tự thực hiện việc hoàn tác dữ liệu, xóa bản nháp, thu hồi tài nguyên hay hủy một giao dịch đã commit. Nếu hủy cần nghiệp vụ bổ sung, hãy gọi service phù hợp trước khi kết thúc hoặc dùng một state xử lý hủy riêng.
+A global transition is an event-driven navigation rule. It does not automatically roll back data, delete drafts, reclaim resources, or cancel an already-committed transaction. If cancelling requires additional business work, invoke the appropriate service before ending or route to a dedicated cancellation-handling state.
 
-## 2. Thứ tự ưu tiên giữa transition cục bộ và global transition
+## 2. Precedence Between Local Transitions and Global Transitions
 
-Khi một event được gửi đến state hiện tại, flow trước hết xét các transition gắn trực tiếp với state đó. Nếu có transition cục bộ khớp event và điều kiện của nó được thỏa mãn, flow dùng transition cục bộ. Global transition đóng vai trò đường dùng chung khi state hiện tại không cung cấp transition cục bộ phù hợp.
+When an event is sent to the current state, the flow first evaluates transitions attached directly to that state. If a local transition matches the event and its condition is satisfied, the flow takes the local transition. A global transition acts as a shared fallback when the current state provides no matching local transition.
 
-Ví dụ, hầu hết state dùng event `cancel` để kết thúc quy trình, nhưng state `payment` cần hỏi xác nhận trước khi rời bước thanh toán:
+For example, most states use `cancel` to end the journey, while the `payment` state must ask for confirmation before leaving the payment step:
 
 ```xml
 <global-transitions>
@@ -57,15 +57,15 @@ Ví dụ, hầu hết state dùng event `cancel` để kết thúc quy trình, n
 </view-state>
 ```
 
-Từ state `payment`, transition cục bộ `cancel` đưa người dùng tới màn hình xác nhận. Từ state khác không có transition `cancel` riêng, global transition sẽ đưa flow tới `cancelled`.
+From the `payment` state, the local `cancel` transition takes the user to the confirmation screen. From other states lacking their own `cancel` transition, the global transition sends the flow to `cancelled`.
 
-Không nên khai báo một transition cục bộ cùng event chỉ để lặp lại đích của global transition. Chỉ ghi đè ở state cần hành vi khác. Nếu có điều kiện guard, hãy kiểm tra cả trường hợp guard không thỏa mãn để chắc chắn flow rơi về global transition đúng như mong đợi. Quy tắc phân giải transition và biểu thức điều kiện nên được xác minh với phiên bản Spring Web Flow đang dùng.
+Do not declare a local transition for the same event merely to repeat the global transition's target. Override only in states needing different behavior. If guard conditions exist, test the case where the guard fails to confirm the flow falls back to the global transition as expected. Transition resolution and conditional expression rules should be verified against your Spring Web Flow version.
 
-## 3. Đưa global transition vào flow cha
+## 3. Placing Global Transitions in a Parent Flow
 
-Khi nhiều flow có cùng hành vi chung, có thể khai báo global transition trong flow định nghĩa cơ sở và cho flow con kế thừa. Flow cha thường chứa những thành phần dùng chung như end state hủy, transition toàn cục hoặc cấu hình xử lý ngoại lệ.
+When multiple flows share common behavior, you can declare global transitions in a base flow definition and have child flows inherit them. A parent flow typically holds shared components such as a cancel end-state, global transitions, or exception-handling configuration.
 
-Ví dụ flow cha `base-checkout-flow.xml`:
+Example parent flow `base-checkout-flow.xml`:
 
 ```xml
 <flow xmlns="http://www.springframework.org/schema/webflow"
@@ -79,7 +79,7 @@ Ví dụ flow cha `base-checkout-flow.xml`:
 </flow>
 ```
 
-Flow con `standard-checkout-flow.xml` kế thừa định nghĩa cơ sở:
+Child flow `standard-checkout-flow.xml` inherits the base definition:
 
 ```xml
 <flow xmlns="http://www.springframework.org/schema/webflow"
@@ -101,15 +101,15 @@ Flow con `standard-checkout-flow.xml` kế thừa định nghĩa cơ sở:
 </flow>
 ```
 
-Flow con kế thừa global transition `cancel` và end state `cancelled` từ flow cha. Các state và transition riêng mô tả hành trình checkout cụ thể. Nhờ đó, các flow con khác có thể tái sử dụng cùng chính sách hủy.
+The child flow inherits the global `cancel` transition and the `cancelled` end-state from the parent flow. Its own states and transitions describe the specific checkout journey. Other child flows can thus reuse the same cancellation policy.
 
-Đây là cấu trúc minh họa cho flow inheritance. Tên flow, cách tìm flow cha trong registry, schema và chi tiết merge phải phù hợp phiên bản Spring Web Flow của dự án. Flow cha dùng làm định nghĩa cơ sở thường được đánh dấu `abstract="true"` để không khởi chạy trực tiếp. Bảo đảm ID state, ID flow và đường dẫn registry không xung đột.
+This is an illustrative structure for flow inheritance. Flow names, how the parent flow is resolved in the registry, schemas, and merge details must match your project's Spring Web Flow version. Parent flows serving as base definitions are commonly marked `abstract="true"` so they are not launched directly. Ensure state IDs, flow IDs, and registry paths do not collide.
 
-## 4. Global transition không thay thế hành động theo từng nhánh
+## 4. Global Transitions Do Not Replace Branch-Specific Actions
 
-Một transition toàn cục chỉ mô tả đường đi khi event xảy ra. Nếu mỗi flow cần thực hiện một hành động hủy khác nhau, hãy tách hành động đó thành một điểm mở rộng rõ ràng thay vì giả định global transition tự biết cách dọn dữ liệu.
+A global transition only describes the navigation path when an event occurs. If each flow must execute a different cancellation action, extract that action into an explicit extension point instead of assuming a global transition knows how to clean up data on its own.
 
-Ví dụ, flow checkout có thể cần hủy reservation tạm trước khi kết thúc. Có thể chuyển event `cancel` tới một action-state dùng chung nếu hành động thực sự giống nhau:
+For example, a checkout flow may need to release a temporary reservation before exiting. You can route `cancel` to a shared `action-state` if the action is genuinely identical:
 
 ```xml
 <global-transitions>
@@ -124,27 +124,27 @@ Ví dụ, flow checkout có thể cần hủy reservation tạm trước khi k�
 </action-state>
 ```
 
-Nếu flow con không có đối tượng `reservation` hoặc có quy tắc hủy riêng, không nên ép tất cả flow dùng chung action-state này. Có thể dùng cùng event `cancel` nhưng chuyển tới state xử lý riêng trong từng flow, hoặc cung cấp service/extension point có hợp đồng rõ ràng. Mục tiêu của kế thừa là chia sẻ đúng phần giống nhau, không làm mất khác biệt nghiệp vụ.
+If a child flow has no `reservation` object or follows its own cancellation rules, do not force all flows to share this `action-state`. You can keep the same `cancel` event while routing to a flow-specific handling state, or provide a service/extension point with a clear contract. The aim of inheritance is sharing what is truly common without erasing business differences.
 
-Các thao tác có tác dụng phụ như hủy đơn, hoàn tiền hoặc thu hồi tài nguyên cần được bảo vệ trong service/domain layer bằng transaction, kiểm tra trạng thái và idempotency phù hợp. Người dùng có thể gửi lại event, refresh trang hoặc gặp timeout sau khi thao tác đã hoàn tất; global transition không bảo đảm side effect chỉ chạy một lần.
+Operations with side effects—such as cancelling orders, refunding payments, or releasing resources—must be protected in the service/domain layer with transactions, state checks, and appropriate idempotency. Users may resubmit events, refresh the page, or encounter timeouts after an operation completes; a global transition does not guarantee side effects run only once.
 
-## 5. Event nghiệp vụ và exception là hai loại tín hiệu khác nhau
+## 5. Business Events and Exceptions Are Two Different Signals
 
-Global transition xử lý event mà flow nhận được, ví dụ `cancel`, `back`, `retry` hoặc `confirm`. Exception handler xử lý lỗi phát sinh khi flow đang thực thi, ví dụ action ném exception, lỗi repository hoặc một lỗi không mong đợi trong quá trình chuyển state.
+Global transitions handle events received by the flow, such as `cancel`, `back`, `retry`, or `confirm`. Exception handlers handle errors thrown while the flow executes, such as an action throwing an exception, a repository error, or an unexpected error during state transitions.
 
-| Tình huống | Cơ chế phù hợp | Ví dụ |
+| Situation | Appropriate Mechanism | Example |
 |---|---|---|
-| Người dùng chọn hủy | Transition cục bộ hoặc global transition | Event `cancel` |
-| Người dùng chọn thử lại | Transition theo event | Event `retry` |
-| Service trả kết quả nghiệp vụ có thể dự đoán | Action result event và transition | `unavailable`, `alreadyCompleted` |
-| Action ném exception | Exception handler hoặc cơ chế xử lý exception của ứng dụng | `FlowExecutionException` có cause là lỗi hạ tầng |
-| Flow execution không còn tồn tại hoặc không khôi phục được | Cơ chế xử lý lỗi ở tầng execution/repository và ứng dụng web | Execution key hết hạn hoặc không hợp lệ |
+| User chooses to cancel | Local or global transition | `cancel` event |
+| User chooses to retry | Event-based transition | `retry` event |
+| Service returns a predictable business outcome | Action result event and transition | `unavailable`, `alreadyCompleted` |
+| Action throws an exception | Exception handler or application exception handling | `FlowExecutionException` caused by infrastructure error |
+| Flow execution no longer exists or cannot be restored | Error handling at execution/repository and web app layer | Expired or invalid execution key |
 
-Không nên ném exception để biểu diễn một kết quả nghiệp vụ bình thường như người dùng hủy hoặc dữ liệu chưa đủ. Hãy trả event có ý nghĩa và để flow chọn transition. Exception dành cho tình huống thực thi thất bại hoặc lỗi cần được xử lý theo chính sách lỗi.
+Do not throw exceptions to represent normal business outcomes like user cancellation or incomplete data. Return meaningful events and let the flow choose a transition. Exceptions are reserved for execution failures or errors that must follow an error policy.
 
-## 6. Khai báo exception handler cho flow
+## 6. Declaring an Exception Handler for a Flow
 
-Spring Web Flow cho phép đăng ký một bean triển khai `FlowExecutionExceptionHandler` để xử lý exception xảy ra trong quá trình thực thi flow. Flow definition có thể tham chiếu bean handler:
+Spring Web Flow allows registering a bean implementing `FlowExecutionExceptionHandler` to handle exceptions raised during flow execution. A flow definition can reference the handler bean:
 
 ```xml
 <flow xmlns="http://www.springframework.org/schema/webflow">
@@ -163,37 +163,37 @@ Spring Web Flow cho phép đăng ký một bean triển khai `FlowExecutionExcep
 </flow>
 ```
 
-Bean `checkoutFlowExceptionHandler` chịu trách nhiệm phân loại exception và quyết định lỗi nào có thể được xử lý trong flow, lỗi nào phải được truyền tiếp cho cơ chế xử lý cấp cao hơn. Hợp đồng của handler là API `FlowExecutionExceptionHandler`; chữ ký phương thức và cách chuyển execution sang trạng thái lỗi cần đối chiếu phiên bản Spring Web Flow.
+The `checkoutFlowExceptionHandler` bean is responsible for classifying exceptions and deciding which errors can be handled within the flow and which must propagate to higher-level error handling. The handler's contract is the `FlowExecutionExceptionHandler` API; method signatures and how execution transitions into an error state must match your Spring Web Flow version.
 
-Một handler nên làm những việc sau:
+A handler should do the following:
 
-1. Xác định exception gốc và phân loại theo loại lỗi, không chỉ dựa vào thông điệp văn bản.
-2. Chỉ xử lý các loại lỗi đã được dự kiến và có đường phục hồi rõ ràng.
-3. Ghi log với flow ID, state ID và correlation ID cần thiết, không ghi dữ liệu nhạy cảm.
-4. Đưa thông tin lỗi an toàn vào ngữ cảnh để hiển thị thông báo phù hợp.
-5. Chuyển tới state lỗi hoặc phục hồi phù hợp khi execution còn ở trạng thái có thể tiếp tục.
-6. Trả quyền xử lý lại cho cơ chế mặc định nếu exception không thuộc phạm vi handler.
+1. Identify the root exception and classify by error type, not solely by text message.
+2. Handle only anticipated error types that have a clear recovery path.
+3. Log with the necessary flow ID, state ID, and correlation ID, without logging sensitive data.
+4. Put safe error details into context for displaying an appropriate message.
+5. Transition to an error or recovery state when execution remains in a continuable state.
+6. Defer handling back to the default mechanism if the exception falls outside the handler's scope.
 
-Không nên bắt mọi exception rồi chuyển flow tới trang thành công hoặc bỏ qua lỗi. Điều đó che giấu trạng thái không nhất quán và có thể khiến người dùng tưởng rằng nghiệp vụ đã hoàn tất.
+Never catch every exception and route the flow to a success page or ignore the error. Doing so hides inconsistent state and can mislead users into thinking business processing succeeded.
 
-## 7. Phân loại exception và chọn chiến lược phục hồi
+## 7. Classifying Exceptions and Choosing Recovery Strategies
 
-Không phải lỗi nào cũng nên được xử lý giống nhau. Một số lỗi là kết quả nghiệp vụ có thể dự đoán; một số lỗi là sự cố tạm thời; một số khác cho thấy flow không thể tiếp tục an toàn.
+Not every error should be handled the same way. Some errors are predictable business outcomes; some are transient failures; others indicate the flow cannot safely continue.
 
-| Nhóm lỗi | Ví dụ | Hướng xử lý |
+| Error Category | Example | Handling Approach |
 |---|---|---|
-| Lỗi nghiệp vụ dự kiến | Reservation đã bị hủy hoặc không còn hiệu lực | Ưu tiên trả event nghiệp vụ và chuyển tới state thông báo phù hợp |
-| Lỗi tạm thời | Dịch vụ giá hoặc hệ thống ngoài timeout | Retry có giới hạn nếu thao tác an toàn; nếu không, hiển thị trạng thái chờ hoặc lỗi có thể thử lại |
-| Lỗi dữ liệu | Không tìm thấy bản ghi hoặc dữ liệu không nhất quán | Tải lại dữ liệu đáng tin cậy, báo lỗi và yêu cầu người dùng bắt đầu lại khi cần |
-| Lỗi bảo mật | Người dùng không có quyền truy cập tài nguyên | Từ chối thao tác, ghi nhận sự kiện bảo mật và không tiết lộ dữ liệu |
-| Lỗi lập trình hoặc lỗi không dự kiến | Null pointer, cấu hình sai, invariant bị vi phạm | Ghi nhận đầy đủ ở log bảo vệ, truyền tới cơ chế lỗi cấp cao hơn và không giả thành công |
-| Execution/repository failure | Flow hết hạn hoặc không khôi phục được execution | Xử lý ở tầng flow executor/repository hoặc web exception mapping phù hợp |
+| Anticipated business error | Reservation already cancelled or expired | Prefer returning a business event and transitioning to an informative state |
+| Transient error | Pricing service or external system timeout | Bounded retry if the operation is safe; otherwise show a waiting or retryable error state |
+| Data error | Record not found or inconsistent data | Reload trusted data, report the error, and ask the user to restart if needed |
+| Security error | User lacks permission to access resource | Reject the operation, log a security event, and do not leak data |
+| Programming or unexpected error | Null pointer, misconfiguration, invariant violation | Log thoroughly in protected logs, propagate to higher-level error handling, and never fake success |
+| Execution/repository failure | Flow expired or execution cannot be restored | Handle at the flow executor/repository layer or appropriate web exception mapping |
 
-Với lỗi tạm thời, chỉ retry khi biết thao tác có thể chạy lặp an toàn. Nếu một request timeout sau khi gửi lệnh thanh toán, hệ thống ngoài có thể đã xử lý lệnh. Gửi lại ngay có thể tạo thanh toán trùng. Dùng idempotency key, truy vấn trạng thái hoặc cơ chế đối soát trước khi thử lại.
+For transient errors, retry only when you know the operation can safely repeat. If a request times out after sending a payment command, the external system may already have processed it. Resending immediately could double-charge. Use idempotency keys, status queries, or reconciliation before retrying.
 
-## 8. Tổ chức state lỗi và đường phục hồi
+## 8. Organizing Error States and Recovery Paths
 
-Một flow có thể khai báo state dành cho lỗi có thể khôi phục, ví dụ `serviceUnavailable`, `dataConflict` hoặc `restartRequired`. State này giúp thông báo cho người dùng và đưa ra hành động tiếp theo phù hợp.
+A flow can declare states dedicated to recoverable errors, such as `serviceUnavailable`, `dataConflict`, or `restartRequired`. These states inform the user and offer appropriate next actions.
 
 ```xml
 <view-state id="serviceUnavailable" view="common/service-unavailable">
@@ -209,15 +209,15 @@ Một flow có thể khai báo state dành cho lỗi có thể khôi phục, ví
 </action-state>
 ```
 
-Ví dụ trên minh họa đường phục hồi có event rõ ràng. `retryPendingOperation` phải kiểm tra trạng thái hiện tại và tính idempotent trước khi thực hiện lại. Nếu lỗi không thể phục hồi, flow nên đưa người dùng tới state giải thích cách tiếp tục hoặc kết thúc an toàn.
+This example illustrates a recovery path with explicit events. `retryPendingOperation` must check current state and idempotency before re-executing. If the error is unrecoverable, the flow should move the user to a state explaining how to proceed or terminate safely.
 
-Không phải mọi exception đều có thể chuyển về state lỗi của flow. Nếu execution đã hỏng, session hết hạn hoặc repository không thể khôi phục trạng thái, handler trong flow có thể không còn đủ ngữ cảnh để tiếp tục. Những trường hợp này cần được xử lý ở tầng tích hợp web/execution repository, ví dụ hiển thị thông báo flow hết hạn và hướng dẫn bắt đầu hành trình mới.
+Not every exception can route back to a flow error state. If the execution is corrupted, the session expired, or the repository cannot restore state, an in-flow handler may lack enough context to continue. Such cases must be handled at the web/execution-repository integration layer—for instance, displaying a flow-expired notice and guiding the user to start a fresh journey.
 
-## 9. Kết hợp global transitions và exception handler trong flow cha
+## 9. Combining Global Transitions and Exception Handlers in a Parent Flow
 
-Flow cha có thể cung cấp các quy tắc dùng chung cho các flow con: event hủy, end state chung, state thông báo lỗi hoặc exception handler áp dụng cho những lỗi phổ biến. Flow con bổ sung transition riêng cho nghiệp vụ của nó.
+A parent flow can supply rules shared across child flows: a cancel event, shared end-states, error notification states, or an exception handler for common failures. Child flows add transitions specific to their business logic.
 
-Một cấu trúc khái quát:
+An overarching structure:
 
 ```xml
 <flow xmlns="http://www.springframework.org/schema/webflow"
@@ -233,88 +233,88 @@ Một cấu trúc khái quát:
 </flow>
 ```
 
-Flow con có thể khai báo transition cục bộ cho event `cancel` nếu cần hỏi xác nhận, hoặc dùng global transition khi hành vi chung đã đủ. Handler dùng chung nên chỉ xử lý các exception có cùng ý nghĩa và cùng chính sách phục hồi. Lỗi đặc thù của một flow có thể cần handler hoặc service chuyên biệt.
+A child flow can declare a local transition for `cancel` if it needs confirmation, or rely on the global transition when shared behavior suffices. A shared handler should handle only exceptions with the same meaning and recovery policy. Flow-specific errors may require dedicated handlers or services.
 
-Khi dùng kế thừa, hãy xác minh cấu hình sau merge: global transition nào được kế thừa, state đích có tồn tại trong flow con sau khi hợp nhất hay không, handler nào thực sự được đăng ký và child flow có thay thế hoặc bổ sung cấu hình của parent theo quy tắc phiên bản hay không. Tránh dựa vào giả định về thứ tự merge khi có định nghĩa trùng ID.
+When using inheritance, verify the post-merge configuration: which global transitions are inherited, whether target states exist in the merged child flow, which handlers are actually registered, and whether the child flow replaces or augments parent settings according to your version's rules. Avoid relying on assumptions about merge order when definitions share duplicate IDs.
 
-## 10. Những lưu ý về phạm vi và thứ tự trong kế thừa
+## 10. Notes on Scope and Ordering in Inheritance
 
-Global transition ở flow cha có thể giúp các flow con dùng chung event, nhưng không nên biến flow cha thành nơi tập trung mọi quy tắc nghiệp vụ.
+Global transitions in a parent flow help child flows share events, but you should not turn the parent flow into a dumping ground for every business rule.
 
-- Đặt global transition cho event thực sự có ý nghĩa chung trong tất cả flow con.
-- Đảm bảo state đích của transition được kế thừa hoặc được định nghĩa trong flow đã hợp nhất.
-- Dùng transition cục bộ khi một state cần hành vi khác; kiểm tra rõ thứ tự ưu tiên.
-- Không dùng event chung như `error` để biểu diễn mọi exception nếu mỗi lỗi cần chính sách khác nhau.
-- Giữ handler chung tập trung vào phân loại và định tuyến lỗi; không nhồi toàn bộ xử lý nghiệp vụ vào handler.
-- Tránh để handler phụ thuộc vào một biến chỉ tồn tại trong một flow con.
-- Không để flow cha phụ thuộc vào view hoặc model đặc thù của một child flow.
-- Khi thay đổi ID event, state hoặc bean handler trong flow cha, kiểm tra toàn bộ flow con phụ thuộc qua integration test.
+- Define global transitions only for events that genuinely share the same meaning across all child flows.
+- Ensure the target state of a global transition is inherited or defined in the merged flow.
+- Use local transitions when a state needs different behavior; verify precedence carefully.
+- Do not use a generic event like `error` to represent every exception if each error requires a different policy.
+- Keep shared handlers focused on classifying and routing errors; do not cram full business processing into a handler.
+- Avoid making a shared handler depend on a variable that exists in only one child flow.
+- Do not let the parent flow depend on views or models specific to one child flow.
+- Whenever changing event IDs, state IDs, or handler beans in the parent flow, verify all dependent child flows via integration tests.
 
-Một global transition quá rộng có thể khiến event được nhận ở state mà người thiết kế không dự định. Vì vậy, hãy chọn tên event cụ thể, ghi rõ ý nghĩa của nó và kiểm thử từ từng nhóm state quan trọng.
+An overly broad global transition can allow an event to be accepted in a state the designer never intended. Therefore, choose specific event names, document their meaning clearly, and test from each major group of states.
 
-## 11. Kiểm thử global transition và exception handling
+## 11. Testing Global Transitions and Exception Handling
 
-Kiểm thử cần xác minh hành vi dùng chung thực sự hoạt động sau khi flow definition được kế thừa, đồng thời bảo đảm flow con vẫn có thể tùy biến ở nơi cần thiết.
+Tests must verify that shared behavior actually works after flow definitions are inherited, while ensuring child flows can still customize where needed.
 
-| Kịch bản | Điều cần xác minh |
+| Scenario | What to Verify |
 |---|---|
-| Gửi event có global transition từ state A | Flow chuyển tới state đích chung |
-| Gửi cùng event từ state B | Hành vi chung được áp dụng nếu state không có transition cục bộ |
-| State có transition cục bộ cùng event | Transition cục bộ được ưu tiên theo cấu hình |
-| Guard của transition cục bộ không thỏa mãn | Global fallback hoạt động đúng theo quy tắc phân giải đã cấu hình |
-| Flow con kế thừa flow cha | Global transition và end state chung có mặt trong flow đã hợp nhất |
-| Child flow có hành vi riêng | Transition hoặc handler đặc thù được dùng đúng phạm vi |
-| Action ném exception đã biết | Handler phân loại và đưa execution tới đường lỗi phù hợp |
-| Action ném exception không biết | Lỗi được truyền tới cơ chế cấp cao hơn; không giả thành công |
-| Exception xảy ra khi repository/session lỗi | Tầng tích hợp xử lý execution không thể khôi phục |
-| Retry sau timeout | Không tạo side effect trùng; trạng thái được đối soát |
+| Firing an event with a global transition from state A | Flow transitions to the shared target state |
+| Firing the same event from state B | Shared behavior applies when the state has no local transition |
+| State has a local transition for the same event | Local transition takes precedence per configuration |
+| Guard on local transition fails | Global fallback triggers per configured resolution rules |
+| Child flow inherits parent flow | Shared global transitions and end-states exist in the merged flow |
+| Child flow has custom behavior | Specific transitions or handlers apply in the intended scope |
+| Action throws a known exception | Handler classifies it and routes execution to the right error path |
+| Action throws an unknown exception | Error propagates to higher-level handling; never fakes success |
+| Exception occurs during repository/session failure | Integration layer handles unrecoverable execution |
+| Retry after timeout | No duplicate side effects; state is reconciled |
 
-Spring Web Flow có test support để khởi chạy flow, gửi event và kiểm tra state hiện tại. API cụ thể phụ thuộc phiên bản. Nên kiểm thử flow cha và từng flow con qua registry thực tế để xác minh inheritance/merge, không chỉ unit test một action riêng lẻ.
+Spring Web Flow includes test support to launch flows, fire events, and assert current state. Exact APIs depend on the version. Test the parent flow and each child flow through a real registry to verify inheritance/merging, rather than only unit-testing an isolated action.
 
-Với exception handler, dùng test để đưa exception đại diện vào action/service, xác minh handler nhận đúng loại lỗi và kiểm tra kết quả cuối. Bao gồm cả trường hợp handler không nhận diện exception để chắc chắn lỗi không bị nuốt. Các lời gọi kiểm thử có thể dùng mock service ném exception hoặc trả event lỗi có chủ đích.
+For exception handlers, write tests that have mocked actions/services throw representative exceptions, verify the handler catches the expected error type, and assert the final outcome. Include a case where the handler does not recognize the exception to ensure errors are not swallowed. Test calls can use mock services that throw exceptions or intentionally return error events.
 
-## 12. Lỗi thiết kế thường gặp
+## 12. Common Design Pitfalls
 
-### Dùng global transition cho hành vi không thật sự chung
+### Using a Global Transition for Behavior That Is Not Truly Shared
 
-Một event `cancel` được dùng ở mọi state nhưng một số bước đã phát sinh nghiệp vụ không thể hủy. Nếu global transition kết thúc flow ngay, người dùng có thể bỏ qua bước đối soát hoặc thu hồi tài nguyên. Hãy dùng transition cục bộ ở state cần xử lý riêng và chỉ dùng global fallback khi an toàn.
+A `cancel` event is available in all states, yet some steps have already performed non-cancellable business actions. If a global transition ends the flow immediately, users might skip reconciliation or resource release. Use local transitions in states needing special handling and rely on global fallback only when safe.
 
-### Cho rằng global transition tự rollback
+### Assuming a Global Transition Automatically Rolls Back
 
-Chuyển tới end state không hoàn tác database transaction hoặc side effect đã thực hiện. Cần gọi service hủy/compensate có kiểm soát, xác định trạng thái nghiệp vụ và hỗ trợ idempotency.
+Transitioning to an end-state does not undo database transactions or side effects already executed. You must invoke a controlled cancellation/compensation service, check business state, and support idempotency.
 
-### Dùng exception cho kết quả bình thường
+### Using Exceptions for Normal Outcomes
 
-Người dùng chọn Cancel hoặc một điều kiện nghiệp vụ không đạt không nhất thiết là exception. Hãy dùng event có tên rõ để flow điều hướng dễ hiểu và tránh log lỗi giả.
+A user clicking Cancel or an unmet business condition is not necessarily an exception. Use clearly named events so flow routing stays understandable and avoids spurious error logs.
 
-### Bắt mọi exception rồi tiếp tục
+### Catching Every Exception and Continuing
 
-Nuốt lỗi có thể khiến flow hiển thị thành công trong khi dữ liệu chưa được lưu. Chỉ xử lý exception đã biết và có đường phục hồi; lỗi còn lại phải được truyền tới cơ chế phù hợp.
+Swallowing errors can cause the flow to show a success screen even though data was never saved. Handle only known exceptions that have recovery paths; let remaining errors propagate to the appropriate layer.
 
-### Chuyển mọi lỗi tới cùng một state
+### Routing Every Error to the Same State
 
-Lỗi dữ liệu, lỗi bảo mật và lỗi hạ tầng cần cách phản hồi khác nhau. Phân loại theo exception type/cause và chính sách nghiệp vụ; không tiết lộ chi tiết kỹ thuật cho người dùng.
+Data errors, security errors, and infrastructure errors need different responses. Classify by exception type/cause and business policy; never expose internal technical details to users.
 
-### Giả định flow handler xử lý được execution đã mất
+### Assuming a Flow Handler Can Recover a Lost Execution
 
-Nếu repository không thể khôi phục execution hoặc session đã hết hạn, flow có thể không còn context để chạy handler. Cần xử lý các lỗi vòng đời execution ở tầng web/repository và hướng dẫn người dùng bắt đầu lại an toàn.
+If the repository cannot restore the execution or the session has expired, the flow may no longer have a context in which to run a handler. Handle execution lifecycle failures at the web/repository layer and guide users to restart safely.
 
-## 13. Checklist trước khi chia sẻ global transition hoặc exception handler
+## 13. Checklist Before Sharing Global Transitions or Exception Handlers
 
-Trước khi đưa quy tắc vào flow cha, hãy trả lời:
+Before placing a rule in a parent flow, answer:
 
-1. Event này có ý nghĩa và hành vi giống nhau trong mọi flow con không?
-2. State đích của global transition tồn tại trong flow sau khi kế thừa không?
-3. State nào cần transition cục bộ ghi đè, và hành vi đó có được kiểm thử không?
-4. Event có cần action hủy hoặc bù trừ nghiệp vụ trước khi kết thúc không?
-5. Exception nào được handler chung xử lý? Exception nào phải truyền tiếp?
-6. Handler có phụ thuộc vào biến, view hoặc service chỉ tồn tại trong một child flow không?
-7. Lỗi có thể phục hồi bằng retry không, và thao tác có idempotent không?
-8. Execution hết hạn hoặc repository lỗi được xử lý ở tầng nào?
-9. Integration test đã nạp flow cha và các flow con qua registry để kiểm tra cấu hình merge chưa?
+1. Does this event share the exact same meaning and behavior across all child flows?
+2. Does the global transition's target state exist in the flow after inheritance?
+3. Which states need a local transition override, and is that behavior tested?
+4. Does the event require a cancellation or business compensation action before ending?
+5. Which exceptions are handled by the shared handler, and which must propagate?
+6. Does the handler depend on variables, views, or services existing in only one child flow?
+7. Can errors be recovered by retrying, and is the operation idempotent?
+8. At which layer are expired executions or repository failures handled?
+9. Do integration tests load both parent and child flows via the registry to verify the merged configuration?
 
-## Kết luận
+## Conclusion
 
-`global-transitions` định nghĩa các đường chuyển tiếp dùng chung cho nhiều state trong một flow; flow con có thể kế thừa các quy tắc đó từ flow cha để tránh lặp cấu hình. Transition cục bộ vẫn là nơi diễn tả hành vi riêng của một state và được ưu tiên khi khớp event. `exception-handler` xử lý lỗi phát sinh trong quá trình thực thi flow, với nhiệm vụ phân loại exception và chọn đường phục hồi an toàn.
+`global-transitions` defines shared navigation paths across multiple states in a flow; child flows can inherit those rules from a parent flow to avoid repeating configuration. Local transitions remain the place for state-specific behavior and take precedence when matching an event. `exception-handler` processes errors thrown during flow execution, classifying exceptions and selecting safe recovery paths.
 
-Hãy dùng global transition cho event thực sự dùng chung, exception handler cho lỗi thực thi đã được phân loại và service/domain layer cho nghiệp vụ có tác dụng phụ. Kiểm thử từng state quan trọng, cấu hình flow sau khi kế thừa, cả exception đã biết lẫn chưa biết và tình huống execution hết hạn. Cách tổ chức này giúp nhiều hành trình Spring Web Flow có hành vi nhất quán mà vẫn giữ được khả năng xử lý riêng và phục hồi khi lỗi xảy ra.
+Use global transitions for genuinely shared events, exception handlers for classified execution failures, and the service/domain layer for operations with side effects. Test each major state, post-inheritance flow definitions, both known and unknown exceptions, and expired-execution scenarios. This structure gives multiple Spring Web Flow journeys consistent behavior while preserving customization and reliable error recovery.

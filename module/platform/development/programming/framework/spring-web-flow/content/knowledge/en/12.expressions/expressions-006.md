@@ -1,82 +1,82 @@
-# Gán biến mới vào scope và cập nhật đối tượng đã có
+# Assigning New Variables to Scopes and Updating Existing Objects
 
-## 1. Hai việc khác nhau khi ghi dữ liệu trong flow
+## 1. Two Different Operations When Writing Data in a Flow
 
-Trong **Spring Web Flow** (`SPRING_WEB_FLOW`), expression được dùng để đọc dữ liệu, gọi phương thức, đặt giá trị và điều phối state. Một flow đăng ký dịch vụ có thể cần tạo bản nháp lúc bắt đầu, lưu kết quả tra cứu ở một bước, rồi cập nhật một thuộc tính của bản nháp khi người dùng chọn phương án.
+In **Spring Web Flow** (`SPRING_WEB_FLOW`), expressions are used to read data, invoke methods, set values, and coordinate states. A service registration flow may need to create a draft at the start, save lookup results at one step, and then update a property of the draft when the user picks an option.
 
-Hai thao tác thường bị nhầm:
+Two operations are frequently confused:
 
-1. **Gán một biến mới vào scope:** tạo một tên biến trong `flowScope`, `viewScope` hoặc scope khác để các bước tiếp theo có thể đọc.
-2. **Cập nhật một đối tượng đã có:** thay đổi một thuộc tính hoặc phần tử bên trong object mà flow đang giữ, giữ nguyên tham chiếu object đó.
+1. **Assigning a new variable into scope:** creates a variable name in `flowScope`, `viewScope`, or another scope so subsequent steps can read it.
+2. **Updating an existing object:** modifies a property or element inside an object already held by the flow, keeping the same object reference.
 
-Ví dụ:
+Example:
 
 ```xml
-<!-- Tạo biến mới trong flow scope. -->
+<!-- Create a new variable in flow scope. -->
 <set name="flowScope.deliveryQuote"
      value="deliveryService.quote(order)" />
 
-<!-- Cập nhật thuộc tính trên object order đã tồn tại. -->
+<!-- Update a property on an existing order object. -->
 <set name="flowScope.order.status"
      value="'REVIEWED'" />
 ```
 
-Cả hai đều dùng expression, nhưng **đích gán khác nhau**. Ở ví dụ thứ nhất, đích là một biến mới `deliveryQuote` trong flow scope. Ở ví dụ thứ hai, đích là thuộc tính `status` của object `order` đã có.
+Both use expressions, yet **their assignment targets differ**. In the first example, the target is a new variable `deliveryQuote` in flow scope. In the second, the target is the `status` property of the existing `order` object.
 
-Spring Web Flow cung cấp hai cơ chế phổ biến:
+Spring Web Flow provides two common mechanisms:
 
-- `<set name="..." value="..."/>`: đánh giá biểu thức giá trị và gán vào biểu thức đích.
-- `<evaluate expression="..." result="..."/>`: thực thi một expression/action; nếu expression trả về giá trị và có `result`, lưu kết quả vào biểu thức đích.
+- `<set name="..." value="..."/>`: evaluates the value expression and assigns it to the target expression.
+- `<evaluate expression="..." result="..."/>`: executes an expression/action; if the expression returns a value and `result` is present, stores the return value into the target expression.
 
-> **Quy tắc thực hành:** Khi tạo biến mới, ghi rõ scope đích như `flowScope.summary`. Khi cập nhật object đã tồn tại, ghi rõ property path như `flowScope.order.status`. Việc gán lại cả biến object và thay đổi một property là hai thao tác khác nhau.
+> **Practical rule:** When creating a new variable, write the target scope explicitly, like `flowScope.summary`. When updating an existing object, write the property path explicitly, like `flowScope.order.status`. Reassigning an entire object variable and mutating one of its properties are two distinct operations.
 
-Bài thuộc chương **Biểu thức** của module `SPRING_WEB_FLOW`. Module học cách mô hình hóa hành trình nhiều bước bằng state, event, transition và subflow; thực hành form binding, validation, scope, phiên, Spring MVC và phục hồi lỗi. Vì vậy, bài này tập trung vào cách expression thay đổi dữ liệu trong execution mà không làm mờ vòng đời của object.
+This article belongs to the **Expressions** chapter of the `SPRING_WEB_FLOW` module. The module covers modeling multi-step journeys with states, events, transitions, and subflows; practicing form binding, validation, scopes, sessions, Spring MVC, and error recovery. Accordingly, this article focuses on how expressions modify execution data without blurring object lifecycles.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this article, you will be able to:
 
-1. Phân biệt expression đích và expression giá trị.
-2. Tạo biến mới bằng `<set>` hoặc `<evaluate result>`.
-3. Cập nhật property lồng nhau, phần tử collection và map của object hiện có.
-4. Phân biệt thay thế reference object với thay đổi object tại chỗ.
-5. Chọn đúng scope theo vòng đời dữ liệu.
-6. Kết hợp expression với binding/validation và service.
-7. Kiểm thử dữ liệu sau khi flow chuyển state, resume hoặc khôi phục snapshot.
+1. Distinguish target expressions from value expressions.
+2. Create new variables using `<set>` or `<evaluate result>`.
+3. Update nested properties, collection elements, and map entries of existing objects.
+4. Distinguish replacing an object reference from mutating an object in place.
+5. Choose the right scope based on data lifecycle.
+6. Combine expressions with binding/validation and services.
+7. Test data across state transitions, flow resumption, and snapshot restoration.
 
-## 2. Expression language và cách đọc một phép gán
+## 2. Expression Language and How to Read an Assignment
 
-Flow definition dùng expression language để tham chiếu bean, variable, scope và property. Trong các cấu hình Spring Web Flow phổ biến, Spring Expression Language (SpEL) được dùng; parser có thể được cấu hình qua `FlowBuilderServices`. Các ví dụ dưới đây sử dụng cú pháp SpEL.
+Flow definitions use an expression language to reference beans, variables, scopes, and properties. In common Spring Web Flow setups, Spring Expression Language (SpEL) is used; the parser can be configured via `FlowBuilderServices`. The examples below use SpEL syntax.
 
-Một phép gán có hai phía:
+An assignment has two sides:
 
 ```xml
 <set name="flowScope.discountRate"
      value="pricingService.discountRate(order)" />
 ```
 
-| Thành phần | Ý nghĩa | Cách đọc |
+| Part | Meaning | How to Read |
 | --- | --- | --- |
-| `name` | Biểu thức đích có thể ghi | Nơi nhận giá trị |
-| `value` | Biểu thức được đánh giá | Giá trị cần gán |
-| `flowScope` | Scope đích | Vòng đời của biến |
-| `discountRate` | Tên biến | Biến mới hoặc biến đã có |
-| `pricingService.discountRate(order)` | Biểu thức nguồn | Gọi Spring bean để lấy giá trị |
+| `name` | Writable target expression | Destination receiving the value |
+| `value` | Evaluated expression | Value to assign |
+| `flowScope` | Target scope | Variable lifecycle |
+| `discountRate` | Variable name | New or existing variable |
+| `pricingService.discountRate(order)` | Source expression | Calls a Spring bean to obtain the value |
 
-**`name` không phải tên biến dạng chuỗi thông thường trong mọi trường hợp.** Nó là một expression chỉ tới vị trí có thể gán. Tương tự, `value` cũng được đánh giá chứ không phải lúc nào cũng là literal.
+**`name` is not always a plain string variable name.** It is an expression pointing to a writable location. Likewise, `value` is evaluated, not always a literal.
 
-### 2.1. String literal trong SpEL
+### 2.1. String Literals in SpEL
 
-Giá trị chuỗi phải được đặt trong dấu nháy đơn bên trong expression:
+String values must be enclosed in single quotes inside expressions:
 
 ```xml
 <set name="flowScope.orderStatus"
      value="'DRAFT'" />
 ```
 
-Nếu viết `value="DRAFT"`, parser sẽ hiểu `DRAFT` là tên biến/property cần phân giải, không nhất thiết là chuỗi chữ. Đây là lỗi thường gặp khi gán trạng thái dạng String.
+If you write `value="DRAFT"`, the parser interprets `DRAFT` as a variable/property name to resolve, not as a string literal. This is a common mistake when assigning String statuses.
 
-### 2.2. Literal số và Boolean
+### 2.2. Numeric and Boolean Literals
 
 ```xml
 <set name="flowScope.retryCount" value="0" />
@@ -84,34 +84,34 @@ Nếu viết `value="DRAFT"`, parser sẽ hiểu `DRAFT` là tên biến/propert
 <set name="flowScope.maximumAttempts" value="3" />
 ```
 
-Các literal số và Boolean không cần dấu nháy. Khi giá trị phải bind vào kiểu cụ thể, conversion service có thể tham gia; nên dùng kiểu Java phù hợp trong model thay vì lưu mọi dữ liệu dưới dạng chuỗi.
+Numeric and Boolean literals do not need quotes. When a value must bind to a specific type, the conversion service may participate; use appropriate Java types in the model rather than storing everything as strings.
 
-### 2.3. Đọc biến và ghi biến
+### 2.3. Reading Variables and Writing Variables
 
-Có thể dùng scope tường minh để đọc:
+You can use explicit scopes when reading:
 
 ```xml
 <evaluate expression="auditService.describe(flowScope.order)" />
 ```
 
-Và ghi:
+And writing:
 
 ```xml
 <set name="flowScope.orderStatus" value="flowScope.order.status" />
 ```
 
-Trong expression phức tạp, ghi rõ scope làm code dễ đọc hơn và giảm nguy cơ biến trùng tên che khuất nhau. Tránh dựa vào thứ tự tìm kiếm biến ngầm định khi nhiều scope có thể chứa cùng một tên.
+In complex expressions, explicit scopes improve readability and reduce the risk of identically named variables shadowing each other. Avoid relying on implicit variable lookup order when multiple scopes could hold the same name.
 
-## 3. Tạo biến mới trong scope bằng set
+## 3. Creating New Variables in Scope with set
 
-Cú pháp tổng quát:
+General syntax:
 
 ```xml
 <set name="scopeName.variableName"
      value="expression" />
 ```
 
-Ví dụ tạo một bản tóm tắt đơn hàng sau khi người dùng chọn giỏ:
+Example creating an order summary after the user selects a cart:
 
 ```xml
 <action-state id="calculateSummary">
@@ -121,11 +121,11 @@ Ví dụ tạo một bản tóm tắt đơn hàng sau khi người dùng chọn 
 </action-state>
 ```
 
-`flowScope.summary` được tạo khi action chạy. Biến này có thể được đọc ở các state tiếp theo trong cùng flow execution.
+`flowScope.summary` is created when the action runs. This variable can be read in subsequent states within the same flow execution.
 
-### 3.1. Tạo biến trong flowScope
+### 3.1. Creating Variables in flowScope
 
-`flowScope` phù hợp khi dữ liệu cần tồn tại qua nhiều view-state:
+`flowScope` fits when data must survive across multiple view-states:
 
 ```xml
 <on-start>
@@ -136,11 +136,11 @@ Ví dụ tạo một bản tóm tắt đơn hàng sau khi người dùng chọn 
 </on-start>
 ```
 
-Ví dụ dùng SpEL static type reference `T(...)`. Nếu parser hoặc môi trường bảo mật không cho phép static type access, hãy tạo giá trị qua Spring bean/factory thay thế. Không cần lưu timestamp nếu nghiệp vụ không sử dụng nó.
+The example uses SpEL's static type reference `T(...)`. If your parser or security configuration restricts static type access, generate the value via a Spring bean/factory instead. Do not store timestamps if business logic does not use them.
 
-### 3.2. Tạo biến trong viewScope
+### 3.2. Creating Variables in viewScope
 
-`viewScope` dành cho dữ liệu gắn với view-state hiện tại:
+`viewScope` holds data tied to the current view-state:
 
 ```xml
 <view-state id="choosePlan" view="registration/plans">
@@ -152,11 +152,11 @@ Ví dụ dùng SpEL static type reference `T(...)`. Nếu parser hoặc môi tr�
 </view-state>
 ```
 
-`availablePlans` phục vụ view `choosePlan`. Khi rời view-state và vào view-state khác, view scope cũ không còn là nơi lưu dữ liệu dùng chung cho toàn flow. Nếu `review` cũng cần danh sách đó, hãy tính lại hoặc đặt kết quả ở `flowScope` nếu vòng đời dài hơn là cần thiết.
+`availablePlans` serves the `choosePlan` view. Once leaving this view-state for another, the old view scope no longer holds flow-wide data. If `review` also needs that list, recompute it or store it in `flowScope` if a longer lifecycle is genuinely required.
 
-### 3.3. Tạo biến trong requestScope
+### 3.3. Creating Variables in requestScope
 
-`requestScope` chỉ dành cho dữ liệu của request hiện tại:
+`requestScope` is only for data within the current request:
 
 ```xml
 <on-start>
@@ -165,55 +165,55 @@ Ví dụ dùng SpEL static type reference `T(...)`. Nếu parser hoặc môi tr�
 </on-start>
 ```
 
-Ví dụ này chỉ minh họa scope; `on-start` chạy khi flow bắt đầu, nên marker không phải biến được giữ qua các request sau. Nếu cần một correlation ID xuyên nhiều bước, đặt nó trong flow scope hoặc context logging thích hợp.
+This example only illustrates the scope; `on-start` runs when the flow starts, so the marker is not preserved across subsequent requests. If you need a multi-step correlation ID, put it in flow scope or an appropriate logging context.
 
-### 3.4. Gán thông báo vào flashScope
+### 3.4. Assigning Notifications to flashScope
 
 ```xml
 <transition on="saveDraft" to="review">
     <set name="flashScope.notice"
-         value="'Bản nháp đã được cập nhật'" />
+         value="'Draft has been updated'" />
 </transition>
 ```
 
-`flashScope` thích hợp với thông báo ngắn hạn cần hiển thị ở lần render tiếp theo. Nó không phù hợp cho dữ liệu nghiệp vụ cần giữ qua nhiều bước hoặc cần phục hồi sau thời gian dài.
+`flashScope` suits short-lived notices meant to display on the next render. It is unsuitable for business data that must persist across multiple steps or survive long pauses.
 
-### 3.5. Tạo biến trong conversationScope
+### 3.5. Creating Variables in conversationScope
 
 ```xml
 <set name="conversationScope.checkoutContext"
      value="checkoutService.createContext(order)" />
 ```
 
-`conversationScope` có thể chia sẻ dữ liệu giữa flow cha và subflow trong cùng conversation. Dùng khi có nhu cầu phối hợp thật sự; nếu chỉ một flow cần dữ liệu thì `flowScope` có phạm vi nhỏ và dễ hiểu hơn.
+`conversationScope` can share data between a parent flow and subflows within the same conversation. Use it when genuine coordination is needed; if only one flow needs the data, `flowScope` has a smaller, clearer boundary.
 
-## 4. Gán kết quả evaluate vào một biến mới
+## 4. Assigning evaluate Results to a New Variable
 
-`<evaluate>` thực thi một expression. Khi expression trả về giá trị, thuộc tính `result` chỉ định nơi lưu kết quả:
+`<evaluate>` executes an expression. When the expression returns a value, the `result` attribute specifies where to store it:
 
 ```xml
 <evaluate expression="pricingService.quote(order)"
           result="flowScope.quote" />
 ```
 
-Đọc theo trình tự:
+Step-by-step execution:
 
-1. Web Flow đánh giá `pricingService.quote(order)`.
-2. Phương thức service trả về một object quote.
-3. Web Flow gán object trả về vào `flowScope.quote`.
-4. Các state tiếp theo có thể đọc `flowScope.quote` khi execution còn tồn tại.
+1. Web Flow evaluates `pricingService.quote(order)`.
+2. The service method returns a quote object.
+3. Web Flow assigns the returned object to `flowScope.quote`.
+4. Subsequent states can read `flowScope.quote` while the execution remains active.
 
-### 4.1. So sánh set và evaluate result
+### 4.1. Comparing set and evaluate result
 
-| Cú pháp | Vai trò | Khi nên dùng |
+| Syntax | Role | When to Use |
 | --- | --- | --- |
-| `<set name="flowScope.x" value="expression"/>` | Đánh giá giá trị rồi gán | Gán property, literal hoặc kết quả biểu thức đơn giản |
-| `<evaluate expression="service.load()" result="flowScope.x"/>` | Chạy action/expression rồi lưu return value | Gọi service/action và lưu DTO trả về |
-| `<evaluate expression="order.recalculate()"/>` | Chạy action không cần lưu return value | Gọi method cập nhật object hoặc side effect có chủ đích |
+| `<set name="flowScope.x" value="expression"/>` | Evaluates value and assigns | Assigning properties, literals, or simple expression results |
+| `<evaluate expression="service.load()" result="flowScope.x"/>` | Runs action/expression and stores return value | Calling a service/action and storing the returned DTO |
+| `<evaluate expression="order.recalculate()"/>` | Runs action without storing return value | Invoking a mutating method or intentional side effect |
 
-Hai cú pháp đầu có thể làm cùng một việc trong nhiều trường hợp. Chọn `set` khi mục đích chính là **gán**; chọn `evaluate` khi mục đích chính là **thực thi action** và kết quả trả về cần được lưu.
+The first two forms can accomplish the same thing in many cases. Choose `set` when the primary intent is **assignment**; choose `evaluate` when the primary intent is **executing an action** whose return value needs saving.
 
-### 4.2. Lưu một DTO trả về từ service
+### 4.2. Storing a DTO Returned from a Service
 
 ```xml
 <action-state id="loadQuote">
@@ -223,48 +223,48 @@ Hai cú pháp đầu có thể làm cùng một việc trong nhiều trường h
 </action-state>
 ```
 
-Nếu service trả một DTO khác null, outcome thông thường của action là `success`. Event điều hướng `success` và dữ liệu DTO `quote` là hai thứ riêng: `result` ghi object, còn transition khớp event của action.
+If the service returns a non-null DTO, the typical action outcome is `success`. The navigation event `success` and the DTO data `quote` are two separate things: `result` stores the object, whereas the transition matches the action's event.
 
-### 4.3. Nếu expression không trả về giá trị
+### 4.3. When an Expression Returns No Value
 
-Không gán `result` cho một method không có giá trị trả về. Ví dụ:
+Do not specify `result` for a method that returns nothing. Example:
 
 ```xml
 <evaluate expression="auditService.recordViewed(order)" />
 ```
 
-Nếu method chỉ trả `void`, không có object kết quả để lưu. Nếu cần một kết quả cho flow quyết định, thiết kế service trả DTO hoặc enum có ý nghĩa, thay vì cố lấy return value từ method void.
+If the method returns `void`, there is no result object to store. If the flow needs a result to branch on, design the service to return a meaningful DTO or enum instead of trying to capture a return value from a `void` method.
 
-### 4.4. result cũng là biểu thức đích
+### 4.4. result Is Also a Target Expression
 
-`result` không phải tên field cố định. Nó có thể chỉ tới biến scope hoặc một property có thể ghi, tùy expression parser và khả năng writable của target:
+`result` is not restricted to a top-level field name. It can point to a scope variable or a writable property, depending on the expression parser and target writability:
 
 ```xml
 <evaluate expression="pricingService.calculateTotal(order)"
           result="flowScope.order.total" />
 ```
 
-Tuy nhiên, khi muốn **thay đổi một property đơn giản**, `<set>` thường rõ ý hơn. Dùng `result` cho một property path khi kết quả thực sự là return value của action và target property có setter hợp lệ.
+However, when simply **changing a single property**, `<set>` is usually clearer in intent. Use `result` with a property path when the value truly comes from an action's return value and the target property has a valid setter.
 
-## 5. Cập nhật property của một object đã tồn tại
+## 5. Updating a Property on an Existing Object
 
-Giả sử flow đã khai báo biến `order`:
+Suppose the flow declared variable `order`:
 
 ```xml
 <var name="order"
      class="com.example.checkout.OrderDraft" />
 ```
 
-Web Flow khởi tạo object theo định nghĩa flow. Khi muốn cập nhật trạng thái:
+Web Flow instantiates the object per the flow definition. To update its status:
 
 ```xml
 <set name="flowScope.order.status"
      value="'REVIEWED'" />
 ```
 
-Thao tác này thay đổi property `status` trên object `order`. Nó **không thay toàn bộ object order** bằng một object mới.
+This operation mutates the `status` property on the `order` object. It **does not replace the entire `order` object** with a new instance.
 
-### 5.1. Cập nhật nhiều thuộc tính
+### 5.1. Updating Multiple Properties
 
 ```xml
 <set name="flowScope.order.customerName"
@@ -275,18 +275,18 @@ Thao tác này thay đổi property `status` trên object `order`. Nó **không 
      value="'READY_FOR_REVIEW'" />
 ```
 
-Đây là ví dụ cú pháp; với dữ liệu form thực tế, nên dùng model binding và validator của view-state thay vì đọc raw request parameters rồi gán trực tiếp. Request parameter là dữ liệu không đáng tin cậy.
+This is a syntax example; for real form data, use view-state model binding and validators rather than reading raw request parameters and assigning them directly. Request parameters are untrusted data.
 
-### 5.2. Cập nhật object lồng nhau
+### 5.2. Updating Nested Objects
 
-Nếu `order.shippingAddress` đã được khởi tạo:
+If `order.shippingAddress` is already initialized:
 
 ```xml
 <set name="flowScope.order.shippingAddress.postalCode"
      value="requestParameters.postalCode" />
 ```
 
-Expression đi theo property path:
+The expression walks the property path:
 
 ```text
 flowScope
@@ -295,7 +295,7 @@ flowScope
           └── postalCode
 ```
 
-Nếu `shippingAddress` đang là `null`, parser không thể tự đi tiếp để gán `postalCode`. Hãy khởi tạo object lồng nhau trước:
+If `shippingAddress` is `null`, the parser cannot traverse further to set `postalCode`. Initialize the nested object first:
 
 ```xml
 <set name="flowScope.order.shippingAddress"
@@ -304,84 +304,84 @@ Nếu `shippingAddress` đang là `null`, parser không thể tự đi tiếp đ
      value="requestParameters.postalCode" />
 ```
 
-Factory/service là Spring bean do ứng dụng cung cấp. Trong domain model, constructor/factory nên tạo object ở trạng thái hợp lệ hoặc rõ ràng là bản nháp chưa hoàn chỉnh.
+The factory/service is an application-provided Spring bean. In the domain model, constructors/factories should create objects in a valid state or explicitly represent an incomplete draft.
 
-### 5.3. Cập nhật phần tử list
+### 5.3. Updating List Elements
 
-Với một collection có thể truy cập theo index:
+For an indexed collection:
 
 ```xml
 <set name="flowScope.order.items[0].quantity"
      value="2" />
 ```
 
-Ví dụ giả định `items` không rỗng, phần tử đầu tiên có property `quantity` có thể ghi. Nếu list chưa có phần tử hoặc index không hợp lệ, expression sẽ thất bại. Không dựa vào phép gán để tự tạo phần tử collection.
+This example assumes `items` is non-empty and the first element has a writable `quantity` property. If the list lacks elements or the index is invalid, the expression will fail. Do not rely on assignment to auto-create collection elements.
 
-### 5.4. Cập nhật giá trị trong map
+### 5.4. Updating Map Values
 
-Với map thuộc tính của object:
+For an object's property map:
 
 ```xml
 <set name="flowScope.order.attributes['campaign']"
      value="'SPRING'" />
 ```
 
-Ví dụ dùng cú pháp index của SpEL. Map `attributes` phải được khởi tạo và hỗ trợ key ghi được. Khi key có thể do người dùng cung cấp, hãy kiểm tra allowlist và tránh cho phép ghi tùy ý vào thuộc tính nhạy cảm.
+This example uses SpEL's indexer syntax. The `attributes` map must be initialized and support writable keys. When keys can come from users, enforce an allowlist and prevent arbitrary writes to sensitive attributes.
 
-## 6. Thay reference object khác với cập nhật object tại chỗ
+## 6. Replacing an Object Reference vs. Updating an Object in Place
 
-Đây là khác biệt quan trọng khi làm việc với flow scope.
+This is a critical distinction when working with flow scopes.
 
-Giả sử `flowScope.order` đang trỏ tới object A.
+Suppose `flowScope.order` currently points to object A.
 
-**Cập nhật một property:**
+**Updating a property:**
 
 ```xml
 <set name="flowScope.order.status"
      value="'REVIEWED'" />
 ```
 
-Object A vẫn là object được tham chiếu; chỉ property `status` thay đổi.
+Object A remains the referenced instance; only its `status` property changes.
 
-**Thay thế cả biến bằng object B:**
+**Replacing the entire variable with object B:**
 
 ```xml
 <set name="flowScope.order"
      value="orderFactory.createReplacement(order)" />
 ```
 
-Bây giờ `flowScope.order` trỏ tới object B. Nếu một biến khác cũng đang tham chiếu A, biến kia vẫn giữ object A. Phép gán không tự cập nhật mọi reference đang trỏ tới object cũ.
+Now `flowScope.order` points to object B. If another variable still references A, that other variable continues holding object A. Assignment does not automatically update every reference pointing to the old object.
 
-### 6.1. Minh họa reference
+### 6.1. Reference Diagram
 
 ```mermaid
 flowchart TD
-    subgraph Before["Trước khi thay thế"]
+    subgraph Before["Before replacement"]
       F1["flowScope.order"] --> A["Object A: OrderDraft"]
       R1["flowScope.previousOrder"] --> A
     end
-    subgraph After["Sau khi gán object mới"]
+    subgraph After["After assigning new object"]
       F2["flowScope.order"] --> B["Object B: OrderDraft"]
       R2["flowScope.previousOrder"] --> A2["Object A: OrderDraft"]
     end
 ```
 
-Nếu mục đích là sửa một trường, hãy gán vào property path. Nếu mục đích là tạo một bản thay thế hoặc bản sao, hãy gán vào biến scope. Đặt tên rõ để người đọc không nhầm hai ý định.
+If the goal is to modify a field, assign to the property path. If the goal is to create a replacement or copy, assign to the scope variable. Name variables clearly so readers do not confuse the two intents.
 
-### 6.2. Khi nào nên thay object?
+### 6.2. When Should You Replace the Object?
 
-Các tình huống hợp lý:
+Reasonable cases include:
 
-- Tạo lại một draft sạch khi người dùng bắt đầu lại.
-- Thay DTO cũ bằng kết quả mới từ service.
-- Tạo một immutable value object mới thay cho object cũ.
-- Thay một kết quả tìm kiếm bằng kết quả mới.
+- Creating a fresh clean draft when the user restarts.
+- Replacing an old DTO with a new result from a service.
+- Constructing a new immutable value object to replace the old one.
+- Replacing a previous search result with a fresh one.
 
-Không thay object chỉ để cập nhật một field đơn giản, trừ khi domain model được thiết kế bất biến và yêu cầu tạo object mới.
+Do not replace the entire object just to update one simple field, unless the domain model is designed as immutable and requires creating new instances.
 
-## 7. Dùng evaluate để gọi method cập nhật object
+## 7. Using evaluate to Call Object-Updating Methods
 
-Không phải mọi cập nhật đều là phép gán property. Một object domain có thể cung cấp method bảo vệ invariant:
+Not every update is a simple property assignment. A domain object may expose methods that enforce invariants:
 
 ```java
 public class OrderDraft implements Serializable {
@@ -404,36 +404,36 @@ public class OrderDraft implements Serializable {
 }
 ```
 
-Gọi method qua `evaluate`:
+Invoking methods via `evaluate`:
 
 ```xml
 <evaluate expression="flowScope.order.addItem(flowScope.selectedItem)" />
 <evaluate expression="flowScope.order.markReadyForReview()" />
 ```
 
-Điểm khác với `set`:
+How this differs from `set`:
 
-- `set` phù hợp để gán một giá trị vào một vị trí cụ thể.
-- `evaluate` phù hợp để gọi một method có hành vi, đặc biệt khi method tự kiểm tra invariant hoặc điều phối logic trên object.
-- Nếu method có side effect bên ngoài object (ghi DB, gửi mail, thu tiền), phải đặt trong service với transaction/idempotency rõ ràng.
+- `set` is suited for assigning a value to a specific target location.
+- `evaluate` is suited for calling a behavioral method, especially when the method checks invariants or coordinates internal object logic.
+- If the method has external side effects (writing to a DB, sending email, charging payment), place it in a service with explicit transactions and idempotency.
 
-Không gọi method mutating từ một expression chỉ có ý nghĩa kiểm tra điều kiện. Hãy để flow XML thể hiện đúng rằng đây là một action.
+Do not invoke mutating methods from expressions meant solely as conditional checks. Let the flow XML clearly show that it is an action.
 
-## 8. Cập nhật dữ liệu trong các hook và transition
+## 8. Updating Data Inside Hooks and Transitions
 
-`<set>` và `<evaluate>` có thể xuất hiện trong nhiều điểm của flow definition. Thời điểm thực thi ảnh hưởng dữ liệu nhận được và vòng đời biến.
+`<set>` and `<evaluate>` can appear at many points in a flow definition. Execution timing affects both available data and variable lifecycles.
 
-| Vị trí | Khi chạy | Ví dụ |
+| Location | When It Runs | Example |
 | --- | --- | --- |
-| `<on-start>` | Khi flow bắt đầu | Tạo draft hoặc operation ID |
-| `<on-entry>` | Mỗi lần vào state | Đặt mặc định cho state |
-| `<on-render>` | Trước khi render view | Nạp danh sách hiển thị |
-| Bên trong `<transition>` | Khi transition được chọn | Cập nhật model theo event |
-| Trong `<action-state>` | Khi engine thực thi action-state | Tạo quote, gọi service |
-| `<on-exit>` | Khi rời state | Ghi nhận hoặc dọn dữ liệu theo thiết kế |
-| `<on-end>` | Khi flow kết thúc | Cleanup/audit phù hợp |
+| `<on-start>` | When the flow begins | Creating a draft or operation ID |
+| `<on-entry>` | Each time a state is entered | Setting defaults for the state |
+| `<on-render>` | Before rendering the view | Loading display lists |
+| Inside `<transition>` | When the transition is selected | Updating model based on event |
+| Inside `<action-state>` | When the engine executes the action-state | Generating quotes, calling services |
+| `<on-exit>` | When leaving a state | Recording or cleaning up data by design |
+| `<on-end>` | When the flow terminates | Appropriate cleanup/auditing |
 
-Ví dụ:
+Example:
 
 ```xml
 <view-state id="editOrder" view="checkout/edit">
@@ -454,62 +454,62 @@ Ví dụ:
 </view-state>
 ```
 
-`on-entry` có thể chạy lại khi người dùng quay lại state. `on-render` có thể chạy nhiều lần trong cùng state do Refresh, render lại sau validation hoặc Ajax. Vì vậy, tránh đặt các phép ghi dữ liệu nghiệp vụ không idempotent trong `on-render`.
+`on-entry` may re-run when the user navigates back to the state. `on-render` may run multiple times within the same state due to refreshes, re-renders after validation errors, or Ajax requests. Hence, avoid placing non-idempotent business writes in `on-render`.
 
-## 9. Scope nào phù hợp cho biến mới?
+## 9. Which Scope Fits a New Variable?
 
-| Scope | Vòng đời | Khi nên dùng | Ví dụ |
+| Scope | Lifecycle | When to Use | Example |
 | --- | --- | --- | --- |
-| `requestScope` | Một request flow | Giá trị tạm không cần giữ sau request | `requestScope.requestLabel` |
-| `flashScope` | Ngắn hạn tới lần render theo cơ chế Web Flow | Thông báo một lần | `flashScope.notice` |
-| `viewScope` | View-state hiện tại | Dữ liệu chỉ dùng cho trang đó | `viewScope.availablePlans` |
-| `flowScope` | Suốt flow session | Bản nháp, lựa chọn và kết quả nhiều bước | `flowScope.order` |
-| `conversationScope` | Toàn conversation gồm parent/subflow | Context dùng chung nhiều flow liên quan | `conversationScope.customerContext` |
+| `requestScope` | Single flow request | Temporary value not needed after the request | `requestScope.requestLabel` |
+| `flashScope` | Short-lived until next render per Web Flow rules | One-time notifications | `flashScope.notice` |
+| `viewScope` | Current view-state | Data used only on that screen | `viewScope.availablePlans` |
+| `flowScope` | Entire flow session | Drafts, choices, and multi-step results | `flowScope.order` |
+| `conversationScope` | Entire conversation including parent/subflows | Context shared across related flows | `conversationScope.customerContext` |
 
-### 9.1. Chọn scope theo câu hỏi
+### 9.1. Choosing a Scope by Questions
 
-- Biến có cần tồn tại sau khi rời view-state không? Nếu không, `viewScope` có thể đủ.
-- Biến có cần qua nhiều bước trong cùng flow không? Dùng `flowScope`.
-- Biến có cần chia sẻ với subflow trong cùng conversation không? Cân nhắc `conversationScope`.
-- Biến chỉ cần trong lần request hiện tại? Dùng `requestScope`.
-- Biến chỉ là thông báo sau thao tác? Dùng `flashScope`.
+- Does the variable need to survive leaving the view-state? If not, `viewScope` may suffice.
+- Is it needed across multiple steps in the same flow? Use `flowScope`.
+- Must it be shared with a subflow in the same conversation? Consider `conversationScope`.
+- Is it needed only for the current request? Use `requestScope`.
+- Is it merely a post-action notification? Use `flashScope`.
 
-### 9.2. Flow variable và biến tạo động
+### 9.2. Flow Variables vs. Dynamically Created Variables
 
-Khai báo flow variable:
+Declaring a flow variable:
 
 ```xml
 <var name="order"
      class="com.example.checkout.OrderDraft" />
 ```
 
-`<var>` khai báo một flow variable có vòng đời trong flow session. Đây là lựa chọn rõ ràng cho object cốt lõi như `order` hoặc `registration`.
+`<var>` declares a flow variable whose lifecycle spans the flow session. This is a clear choice for core objects like `order` or `registration`.
 
-Tạo biến động bằng expression:
+Creating a variable dynamically with an expression:
 
 ```xml
 <set name="flowScope.quote"
      value="quoteService.createQuote(order)" />
 ```
 
-Cách thứ hai hữu ích cho dữ liệu được tạo trong quá trình chạy. Không cần khai báo mọi biến tạm trong XML, nhưng các biến cốt lõi có contract rõ thường nên dùng `<var>`.
+The second approach works well for data produced during execution. You do not need to declare every temporary variable with `<var>` in XML, though core variables with explicit contracts typically benefit from `<var>`.
 
-### 9.3. Tránh trùng tên ở nhiều scope
+### 9.3. Avoiding Name Collisions Across Multiple Scopes
 
-Giả sử đồng thời có `flowScope.status` và `viewScope.status`. Nếu expression chỉ ghi `status`, kết quả phụ thuộc cơ chế tìm kiếm biến của parser/context và scope hiện hành. Điều đó làm code khó đọc.
+Suppose both `flowScope.status` and `viewScope.status` exist simultaneously. If an expression writes only `status`, the result depends on the parser/context lookup order and active scope. That hurts readability.
 
-Dùng:
+Use:
 
 ```xml
 <set name="flowScope.status" value="'DRAFT'" />
 <set name="viewScope.status" value="'SHOWING_WARNING'" />
 ```
 
-Với biến cần ghi hoặc đọc trong logic quan trọng, prefix scope tường minh là lựa chọn an toàn.
+For variables read or written in important logic, explicit scope prefixes are the safe choice.
 
-## 10. Binding form và cập nhật object hiện có
+## 10. Form Binding and Updating Existing Objects
 
-Một `view-state` có thể bind trực tiếp các field vào object trong flow scope:
+A `view-state` can bind fields directly onto an object in flow scope:
 
 ```xml
 <var name="registration"
@@ -526,30 +526,30 @@ Một `view-state` có thể bind trực tiếp các field vào object trong flo
 </view-state>
 ```
 
-Ở đây Web Flow binding cập nhật **object registration đã có**. Không cần thêm `<set>` cho từng input nếu model/binder đã xử lý việc bind.
+Here Web Flow binding updates the **existing `registration` object**. There is no need to add `<set>` for each input when the model/binder already handles binding.
 
-Điều này khác với việc gán biến mới:
+This differs from assigning a new variable:
 
 ```xml
 <set name="flowScope.registration"
      value="registrationFactory.createFrom(requestParameters)" />
 ```
 
-Ví dụ thứ hai tạo một object mới từ request data. Nó có thể bỏ qua một số hành vi binder/validator mà view-state vốn cung cấp; không dùng như cách thay thế binding chuẩn nếu không có lý do rõ.
+The second example creates a brand-new object from request data. It can bypass binder/validator behaviors built into `view-state`; do not use it as a substitute for standard binding without a clear reason.
 
-### 10.1. Validation trước khi chuyển state
+### 10.1. Validation Before Transitioning States
 
-Binding và validation nên được cấu hình trong view-state để lỗi hiển thị gần field. Nếu validation thất bại, transition `next` thường không được thực hiện và object draft vẫn ở state hiện tại để người dùng sửa.
+Binding and validation should be configured in the `view-state` so errors display next to fields. If validation fails, the `next` transition is normally halted and the draft object stays in the current state for user correction.
 
-### 10.2. Cập nhật property bằng set có bypass validation không?
+### 10.2. Does Updating a Property with set Bypass Validation?
 
-`<set>` là phép gán expression, **không tự chạy toàn bộ form validation**. Nếu gán trực tiếp `flowScope.order.total`, Web Flow không tự hiểu rằng cần kiểm tra quy tắc tổng tiền hợp lệ của domain.
+`<set>` is an expression assignment; **it does not automatically run full form validation**. If you directly assign `flowScope.order.total`, Web Flow does not automatically infer that domain total-amount rules must be checked.
 
-Với giá trị do client cung cấp, cần validate ở service/domain trước khi chấp nhận. Không dùng `set` để tin cậy dữ liệu từ hidden field hoặc request parameter.
+For client-supplied values, validate at the service/domain layer before accepting them. Never use `set` to trust data from hidden fields or request parameters.
 
-### 10.3. Back và cancel
+### 10.3. Back and Cancel
 
-Một transition `back` có thể tắt validation nếu mục tiêu là cho người dùng quay lại:
+A `back` transition can disable validation if the goal is letting the user return:
 
 ```xml
 <transition on="back"
@@ -560,29 +560,29 @@ Một transition `back` có thể tắt validation nếu mục tiêu là cho ng�
             bind="false" />
 ```
 
-`validate="false"` không có nghĩa là bỏ binding hoàn toàn; `bind="false"` bỏ binding/validation cho transition đó theo semantics Web Flow. Chọn dựa trên việc có muốn giữ các thay đổi vừa nhập hay không.
+`validate="false"` does not mean skipping binding entirely; `bind="false"` skips both binding and validation for that transition per Web Flow semantics. Choose based on whether recently entered edits should be preserved.
 
-## 11. Cập nhật collection và object graph an toàn
+## 11. Safely Updating Collections and Object Graphs
 
-Khi flow giữ một object graph có nhiều collection, expression có thể cập nhật phần tử nhưng cần hiểu trạng thái hiện tại:
+When a flow holds an object graph with collections, expressions can update elements, provided you account for current state:
 
 ```xml
 <set name="flowScope.order.items[0].quantity"
      value="requestParameters.quantity" />
 ```
 
-Các điều kiện cần có:
+Preconditions required:
 
-- `order` không null.
-- `items` đã được khởi tạo.
-- Collection có phần tử index 0.
-- Phần tử có property `quantity` có thể ghi.
-- Conversion từ request value sang kiểu số thành công.
-- Giá trị nằm trong miền nghiệp vụ cho phép.
+- `order` is non-null.
+- `items` is initialized.
+- The collection has an element at index 0.
+- The element has a writable `quantity` property.
+- Conversion from the request value to a numeric type succeeds.
+- The value lies within allowed business bounds.
 
-Nếu một điều kiện không thỏa, expression có thể lỗi hoặc dữ liệu không hợp lệ được gán. Với form phức tạp, nên dùng model binding, validator hoặc method domain như `order.changeQuantity(itemId, quantity)`.
+If any condition fails, the expression can throw an error or assign invalid data. For complex forms, prefer model binding, validators, or domain methods such as `order.changeQuantity(itemId, quantity)`.
 
-Ví dụ method domain:
+Domain method example:
 
 ```xml
 <evaluate expression="flowScope.order.changeQuantity(
@@ -590,112 +590,112 @@ Ví dụ method domain:
     flowScope.requestedQuantity)" />
 ```
 
-Method có thể kiểm tra item có thuộc đơn hàng không, quantity dương và không vượt giới hạn. Đây là cách giữ invariant trong domain model.
+The method can verify that the item belongs to the order, that quantity is positive, and that it stays within limits. This keeps invariants inside the domain model.
 
-## 12. Gán dữ liệu từ service: giữ DTO hay cập nhật object?
+## 12. Assigning Data from Services: Keep a DTO or Update the Object?
 
-Hai mẫu:
+Two patterns:
 
-**Mẫu A — Lưu DTO mới:**
+**Pattern A — Store a new DTO:**
 
 ```xml
 <evaluate expression="pricingService.calculate(order)"
           result="flowScope.priceQuote" />
 ```
 
-`priceQuote` là kết quả tính toán riêng. Dùng khi muốn giữ snapshot giá/đề xuất để hiển thị hoặc so sánh.
+`priceQuote` is a separate calculation result. Use this when you want to retain a price/proposal snapshot for display or comparison.
 
-**Mẫu B — Service cập nhật object hiện có:**
+**Pattern B — Service updates the existing object:**
 
 ```xml
 <evaluate expression="orderPricingService.applyQuote(order)" />
 ```
 
-Service lấy dữ liệu mới và cập nhật object `order` theo contract của nó. Dùng khi hành vi domain chủ động thay đổi aggregate.
+The service fetches fresh data and mutates the `order` object per its contract. Use this when domain behavior actively modifies the aggregate.
 
-### So sánh
+### Comparison
 
-| Câu hỏi | Lưu DTO mới | Cập nhật object hiện có |
+| Question | Store New DTO | Update Existing Object |
 | --- | --- | --- |
-| Reference của order thay đổi? | Không, nếu DTO riêng | Không, nếu mutate tại chỗ |
-| Có object kết quả mới? | Có | Không nhất thiết |
-| Dễ giữ lịch sử báo giá? | Có thể giữ nhiều DTO/version | Cần cơ chế version/audit riêng |
-| Kiểm thử | Assert DTO và scope | Assert state sau mutation |
-| Rủi ro | DTO cũ có thể lỗi thời | Object mutable khó theo dõi nếu sửa ở nhiều nơi |
+| Does the order reference change? | No, if DTO is separate | No, if mutated in place |
+| Is a new result object created? | Yes | Not necessarily |
+| Easy to retain quote history? | Can store multiple DTOs/versions | Requires separate versioning/auditing |
+| Testing | Assert DTO and scope | Assert state after mutation |
+| Risk | Old DTO can become stale | Mutable object is harder to trace if edited in many places |
 
-Không mặc định giữ một DTO là giá trị có thẩm quyền cuối cùng. Khi xác nhận, service phải tính/kiểm tra lại các giá trị cần thiết theo chính sách nghiệp vụ.
+Never assume a retained DTO is the final authoritative truth. At confirmation time, the service must recompute/re-verify required values according to business policy.
 
-## 13. Lỗi thường gặp khi gán biến và cập nhật object
+## 13. Common Errors When Assigning Variables and Updating Objects
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common Cause | Resolution |
 | --- | --- | --- |
-| Biến mới không xuất hiện ở state sau | Gán vào request/view scope quá ngắn | Chọn `flowScope` hoặc scope cần thiết |
-| Giá trị chuỗi bị coi là tên biến | Quên dấu nháy đơn trong SpEL | Dùng `value="'DRAFT'"` |
-| Ghi vào object gây lỗi null | Object hoặc property lồng nhau chưa khởi tạo | Tạo object qua factory trước |
-| Index collection không tồn tại | List rỗng hoặc index sai | Kiểm tra collection, dùng domain method |
-| Thay object nhưng biến khác vẫn giữ dữ liệu cũ | Đã thay reference một biến, không thay các reference khác | Hiểu aliasing; cập nhật đúng object |
-| Property không được cập nhật | Getter/setter hoặc property access không phù hợp | Kiểm tra writable property và parser |
-| Dữ liệu request ghi đè giá trị tin cậy | Gán raw request parameter không validate | Dùng binder/validator/service |
-| Giá trị mất khi resume | Scope/repository/session không còn | Kiểm tra execution key và repository |
-| Snapshot không lưu được | Object trong scope không serialize được | Lưu DTO phù hợp hoặc ID thay vì resource |
-| Service bị gọi nhiều lần | Gọi trong on-render/on-entry hoặc event replay | Chuyển side effect sang action rõ ràng, thêm idempotency |
-| Biến cùng tên cho kết quả khó đoán | Có biến trùng ở nhiều scope | Prefix scope tường minh |
-| Result không được gán | Expression không trả giá trị hoặc target không writable | Kiểm tra return type và setter |
-| Model view khác object flow mong đợi | Tạo object mới thay vì bind model hiện tại | Kiểm tra `model` và cách gán reference |
+| New variable missing in subsequent state | Assigned to too-short request/view scope | Choose `flowScope` or the needed scope |
+| String value treated as variable name | Forgot single quotes in SpEL | Use `value="'DRAFT'"` |
+| Writing to object throws null error | Object or nested property uninitialized | Create objects via factory beforehand |
+| Collection index does not exist | Empty list or out-of-bounds index | Check collection size, use domain methods |
+| Replaced object, yet another variable retains old data | Replaced one variable's reference, not other references | Understand aliasing; update the right target |
+| Property is not updated | Missing getter/setter or incompatible property access | Verify writable property and parser |
+| Request data overwrites trusted values | Assigned raw request parameter without validation | Use binders/validators/services |
+| Values lost on resume | Scope/repository/session expired | Check execution key and repository |
+| Snapshot cannot be saved | Object in scope is not serializable | Store compact DTOs or IDs instead of resources |
+| Service called multiple times | Called in `on-render`/`on-entry` or event replay | Move side effects to explicit action, add idempotency |
+| Variable name collisions give unpredictable results | Same name in multiple scopes | Prefix scopes explicitly |
+| Result is not assigned | Expression returns nothing or target is not writable | Check return type and setter |
+| View model differs from expected flow object | Created new object instead of binding current model | Check `model` and reference assignments |
 
-### 13.1. Null và property path
+### 13.1. Nulls and Property Paths
 
-Một path như:
+A path like:
 
 ```text
 flowScope.order.shippingAddress.postalCode
 ```
 
-đòi hỏi mọi mắt xích trước property cuối đều tồn tại. SpEL không tự tạo `order` hoặc `shippingAddress` khi đi qua một path null. Khởi tạo object trước hoặc dùng một factory method tạo aggregate hợp lệ.
+requires every link before the final property to exist. SpEL does not auto-instantiate `order` or `shippingAddress` when traversing a null path. Initialize objects beforehand or use a factory method returning a valid aggregate.
 
-### 13.2. Type conversion
+### 13.2. Type Conversion
 
-Nếu `quantity` là `Integer` nhưng request parameter là chuỗi, cần conversion service phù hợp. Với các giá trị như tiền, ngày hoặc enum, cấu hình converter/formatter rõ ràng và validate miền giá trị sau conversion.
+If `quantity` is an `Integer` while the request parameter is a string, an appropriate conversion service is needed. For values like currency, dates, or enums, configure converters/formatters explicitly and validate domain bounds after conversion.
 
-### 13.3. Method invocation và side effect
+### 13.3. Method Invocation and Side Effects
 
-Expression có thể gọi method. Điều đó không có nghĩa mọi method đều nên được gọi từ bất kỳ vị trí XML nào. Predicate trong `decision-state` nên thuần; `on-render` nên ưu tiên đọc dữ liệu; thao tác ghi nên nằm trong action/service có transaction và idempotency.
+Expressions can call methods. That does not mean every method should be called from arbitrary XML positions. Predicates in `decision-state` should be pure; `on-render` should favor reading data; write operations belong in transactional, idempotent actions/services.
 
-## 14. Persistence, serialization và execution snapshot
+## 14. Persistence, Serialization, and Execution Snapshots
 
-Các scope của Web Flow có thể được lưu cùng execution tùy repository. Vì vậy, object trong scope phải phù hợp với vòng đời lưu trữ:
+Web Flow scopes can be persisted alongside the execution depending on the repository. Therefore, objects in scope must suit that storage lifecycle:
 
-- DTO/model nên serializable khi repository/session replication yêu cầu.
-- Không lưu trực tiếp `EntityManager`, JDBC connection, file stream hoặc request/response object.
-- Không lưu entity graph quá lớn chỉ để tránh truy vấn lại.
-- Tránh giữ thông tin nhạy cảm lâu hơn cần thiết.
-- Dữ liệu cần tồn tại qua session timeout phải được lưu trong persistence nghiệp vụ.
+- DTOs/models should be serializable when required by the repository or session replication.
+- Never store `EntityManager`, JDBC connections, file streams, or HTTP request/response objects directly.
+- Do not store huge entity graphs merely to avoid re-querying.
+- Avoid keeping sensitive information longer than necessary.
+- Data that must survive session timeouts must be saved in business persistence.
 
-### 14.1. Object mutable và snapshot cũ
+### 14.1. Mutable Objects and Stale Snapshots
 
-Nếu execution được lưu thành snapshot, một browser tab có thể giữ key tới snapshot trước. Khi resume, object graph được khôi phục theo snapshot đó. Thay đổi ở một execution snapshot không đồng nghĩa cập nhật mọi snapshot khác.
+If executions are stored as snapshots, a browser tab can still hold a key to an earlier snapshot. On resume, the object graph is restored to that snapshot. Mutating one execution snapshot does not automatically update every other snapshot.
 
-Vì vậy:
+Therefore:
 
-- Không coi object trong flow scope là dữ liệu dùng chung giữa các tab.
-- Không dựa vào snapshot để giải quyết concurrency nghiệp vụ.
-- Dùng optimistic locking/version hoặc transaction phù hợp nếu nhiều execution cùng cập nhật một bản ghi.
-- Kiểm tra quyền và trạng thái mới nhất ở service trước khi ghi.
+- Do not treat flow-scope objects as shared data across browser tabs.
+- Do not rely on snapshots to solve business concurrency.
+- Use optimistic locking/versioning or appropriate transactions if multiple executions can update the same record.
+- Check permissions and latest state in the service before writing.
 
-### 14.2. Scope không thay thế database
+### 14.2. Scopes Do Not Replace a Database
 
-`flowScope.order` là bản nháp phục vụ hành trình. Nếu đơn hàng cần tồn tại sau khi flow kết thúc, service phải lưu nó vào database. Flow có thể giữ `orderId` hoặc receipt để chuyển sang trang kết quả, nhưng database mới là nguồn dữ liệu bền vững.
+`flowScope.order` is a draft serving the journey. If the order must persist after the flow finishes, the service must save it to the database. The flow can keep `orderId` or a receipt to navigate to the result page, while the database remains the durable source of truth.
 
-## 15. Ví dụ hoàn chỉnh: tạo biến quote và cập nhật draft
+## 15. Complete Example: Creating a Quote Variable and Updating the Draft
 
-Yêu cầu:
+Requirements:
 
-1. Khởi tạo draft khi flow bắt đầu.
-2. Người dùng nhập số lượng.
-3. Tính quote và lưu vào flow scope.
-4. Đánh dấu draft đã được xem lại.
-5. Người dùng có thể quay lại sửa số lượng.
-6. Khi xác nhận, service kiểm tra lại và lưu đơn.
+1. Initialize the draft when the flow starts.
+2. User enters quantity.
+3. Calculate a quote and save it in flow scope.
+4. Mark the draft as reviewed.
+5. Allow the user to go back and edit quantity.
+6. Upon confirmation, the service re-validates and persists the order.
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -757,117 +757,117 @@ Yêu cầu:
 </flow>
 ```
 
-Các bean `orderFactory`, `pricingService` và `orderService` là thành phần ứng dụng cần triển khai. `OrderDraft` và `Quote` phải có kiểu dữ liệu phù hợp với view, scope và repository. Ví dụ chỉ minh họa cú pháp và trách nhiệm; service submit phải kiểm tra lại giá, số lượng, quyền và tính idempotent.
+The beans `orderFactory`, `pricingService`, and `orderService` are application components to implement. `OrderDraft` and `Quote` must have types compatible with views, scopes, and the repository. The example illustrates syntax and responsibilities; the submit service must still re-verify prices, quantities, permissions, and idempotency.
 
-### 15.1. Đọc kết quả tại view review
+### 15.1. Reading Results in the Review View
 
-View `checkout/review` có thể đọc `order` và `quote` qua scope lookup:
+The `checkout/review` view can read `order` and `quote` via scope lookup:
 
 ```html
 <section>
-    <p>Trạng thái: <span>REVIEWED</span></p>
-    <p>Số lượng: <span>...</span></p>
-    <p>Giá dự kiến: <span>...</span></p>
+    <p>Status: <span>REVIEWED</span></p>
+    <p>Quantity: <span>...</span></p>
+    <p>Estimated price: <span>...</span></p>
 </section>
 ```
 
-Template engine cần bind các property thực tế; đoạn HTML chỉ minh họa vị trí hiển thị. Không gửi toàn bộ giá trị tin cậy về browser rồi nhận lại để tạo đơn mà không tính/kiểm tra lại phía server.
+The template engine needs to bind actual properties; the HTML snippet only illustrates display placeholders. Never send trusted totals to the browser and trust them back to create an order without recalculating/verifying server-side.
 
-### 15.2. Người dùng quay lại và thay đổi dữ liệu
+### 15.2. When the User Goes Back and Modifies Data
 
-Khi event `back` quay về `editOrder`, object `order` vẫn là object flow đang giữ, nhưng quote trước đó có thể đã lỗi thời sau khi quantity thay đổi.
+When the `back` event returns to `editOrder`, the `order` object remains the one held by the flow, yet the previous `quote` can become stale once `quantity` changes.
 
-Có hai hướng:
+Two approaches exist:
 
-- Luôn tính lại quote khi đi qua `calculateQuote`, như flow trên.
-- Đặt cờ/version để xác định quote có còn khớp draft hay không.
+- Always recompute the quote when passing through `calculateQuote`, as in the flow above.
+- Maintain a flag/version to check whether the quote still matches the draft.
 
-Không chỉ đổi `order.quantity` rồi tiếp tục dùng `quote.total` cũ. Dữ liệu liên quan phải được tính lại hoặc xác minh lại trước khi submit.
+Never just update `order.quantity` and continue using an old `quote.total`. Dependent data must be recomputed or re-verified before submitting.
 
-## 16. Kiểm thử việc gán và cập nhật
+## 16. Testing Assignments and Updates
 
-Kiểm thử nên xác minh cả **giá trị** và **scope** nhận giá trị.
+Tests should verify both the **value** and the **scope** holding it.
 
-### 16.1. Test biến mới
+### 16.1. Testing a New Variable
 
-Kịch bản:
+Scenario:
 
-1. Khởi chạy flow.
-2. Đi tới action-state tạo quote.
-3. Kiểm tra `flowScope.quote` tồn tại.
-4. Kiểm tra kiểu object và các thuộc tính.
-5. Chuyển sang view-state tiếp theo và xác nhận view đọc được quote.
+1. Start the flow.
+2. Advance to the quote-creation `action-state`.
+3. Verify `flowScope.quote` exists.
+4. Verify object type and properties.
+5. Transition to the next `view-state` and confirm the view can read the quote.
 
-### 16.2. Test cập nhật object hiện có
+### 16.2. Testing Updating an Existing Object
 
-Kịch bản:
+Scenario:
 
-1. Tạo `flowScope.order`.
-2. Giữ lại reference trong test context.
-3. Chạy `set name="flowScope.order.status"`.
-4. Xác minh property status thay đổi.
-5. Xác minh reference của `order` vẫn là object ban đầu.
+1. Create `flowScope.order`.
+2. Keep a reference in the test context.
+3. Execute `set name="flowScope.order.status"`.
+4. Verify the `status` property changed.
+5. Verify the `order` reference still points to the original object.
 
-Ngược lại, khi gán một object mới vào `flowScope.order`, kiểm tra reference đã thay đổi và object tham chiếu cũ không bị sửa ngoài ý muốn.
+Conversely, when assigning a new object into `flowScope.order`, verify the reference changed and the previously referenced object was not mutated unintentionally.
 
-### 16.3. Test scope lifecycle
+### 16.3. Testing Scope Lifecycles
 
-| Test | Kỳ vọng |
+| Test | Expectation |
 | --- | --- |
-| Gán `flowScope.x` ở action-state | Đọc được ở view-state tiếp theo |
-| Gán `viewScope.x` ở view-state | Đọc được trong view-state đó |
-| Rời view-state | Không dùng view scope cũ làm dữ liệu dài hạn |
-| Gán `flashScope.notice` | Hiển thị trong khoảng flash hợp lệ |
-| Gán `requestScope.x` | Không kỳ vọng tồn tại ở request mới |
-| Resume execution | Flow scope khôi phục nếu execution/repository còn hợp lệ |
-| Kết thúc flow | Không dựa vào flow scope làm persistence lâu dài |
+| Assign `flowScope.x` in `action-state` | Readable in the next `view-state` |
+| Assign `viewScope.x` in `view-state` | Readable within that `view-state` |
+| Leave `view-state` | Do not rely on old view scope for long-lived data |
+| Assign `flashScope.notice` | Displayed during the valid flash window |
+| Assign `requestScope.x` | Not expected to exist in a new request |
+| Resume execution | Flow scope restores if execution/repository remains valid |
+| End flow | Do not rely on flow scope as durable persistence |
 
-### 16.4. Test lỗi expression
+### 16.4. Testing Expression Errors
 
-Các ca nên kiểm tra:
+Cases to test:
 
-- Tên biến scope sai.
-- Bean Spring không tồn tại.
-- Method không tồn tại hoặc sai kiểu tham số.
-- Property không có setter.
-- Object lồng nhau là null.
-- Collection index không hợp lệ.
-- Value không convert được sang kiểu đích.
-- Object trong scope không đáp ứng yêu cầu serialization của repository.
+- Misspelled scope variable name.
+- Nonexistent Spring bean.
+- Nonexistent method or mismatched parameter types.
+- Property without a setter.
+- Null nested object.
+- Invalid collection index.
+- Value unconvertible to target type.
+- Object in scope fails repository serialization requirements.
 
-Không cần chỉ test parser; hãy kiểm tra đường chạy thật của flow và state nơi expression được thực thi.
+Do not test only the parser; exercise the actual flow path and states where the expressions execute.
 
-## 17. Checklist thiết kế
+## 17. Design Checklist
 
-Trước khi thêm một phép gán vào flow XML:
+Before adding an assignment to flow XML:
 
-1. Xác định đang **tạo biến mới**, **thay reference** hay **cập nhật object hiện có**.
-2. Chọn scope theo vòng đời dữ liệu.
-3. Dùng tên scope tường minh trong biểu thức đích.
-4. Dùng `<set>` cho phép gán đơn giản; dùng `<evaluate result>` khi thực thi action trả về giá trị.
-5. Khởi tạo object lồng nhau và collection trước khi ghi property/index.
-6. Ưu tiên domain method khi cần bảo vệ invariant thay vì set thẳng property.
-7. Không gán raw request parameter vào property nhạy cảm mà bỏ qua validation.
-8. Tránh side effect trong `decision-state` predicate hoặc `on-render`.
-9. Đảm bảo object phù hợp với serialization/snapshot policy.
-10. Kiểm tra dữ liệu mới nhất và idempotency ở service khi thực hiện ghi nghiệp vụ.
+1. Determine whether you are **creating a new variable**, **replacing a reference**, or **updating an existing object**.
+2. Choose the scope matching the data lifecycle.
+3. Use an explicit scope name in the target expression.
+4. Use `<set>` for simple assignments; use `<evaluate result>` when executing a value-returning action.
+5. Initialize nested objects and collections before writing properties/indices.
+6. Prefer domain methods when invariants must be enforced instead of setting raw properties directly.
+7. Never assign raw request parameters to sensitive properties without validation.
+8. Avoid side effects in `decision-state` predicates or `on-render`.
+9. Ensure objects satisfy serialization/snapshot policies.
+10. Verify latest data and idempotency in services when performing business writes.
 
-### Câu hỏi tự luyện
+### Practice Questions
 
-1. `<set name="flowScope.quote" value="quoteService.create(order)"/>` tạo biến ở đâu và giữ được bao lâu?
-2. Khác biệt giữa `result="flowScope.quote"` và `name="flowScope.order.status"` là gì?
-3. Khi nào nên dùng `<evaluate>` thay cho `<set>`?
-4. Vì sao string literal `DRAFT` cần viết thành `'DRAFT'` trong SpEL?
-5. `flowScope.order.shippingAddress.postalCode` có thể lỗi trong trường hợp nào?
-6. Gán object mới vào `flowScope.order` có cập nhật reference mà biến khác đang giữ không?
-7. Tại sao `viewScope` không thích hợp cho quote cần đọc ở nhiều state?
-8. Binding form vào model khác gì tạo một object mới từ request parameters?
-9. Vì sao `<set>` không thay thế domain validation?
-10. Tại sao không nên gọi method thu tiền trong `on-render`?
-11. Một object trong flow scope cần đáp ứng yêu cầu nào khi repository snapshot?
-12. Nếu người dùng quay lại sửa số lượng, vì sao quote cũ phải được tính lại hoặc kiểm tra version?
+1. Where does `<set name="flowScope.quote" value="quoteService.create(order)"/>` create the variable, and how long does it survive?
+2. What is the difference between `result="flowScope.quote"` and `name="flowScope.order.status"`?
+3. When should `<evaluate>` be preferred over `<set>`?
+4. Why must the string literal `DRAFT` be written as `'DRAFT'` in SpEL?
+5. Under what circumstances can `flowScope.order.shippingAddress.postalCode` fail?
+6. Does assigning a new object to `flowScope.order` update references held by other variables?
+7. Why is `viewScope` unsuitable for a quote needed across multiple states?
+8. How does binding a form to a model differ from creating a new object from request parameters?
+9. Why does `<set>` not replace domain validation?
+10. Why should payment-charging methods never be invoked in `on-render`?
+11. What requirement must an object in flow scope satisfy when the repository takes snapshots?
+12. If a user navigates back to edit quantity, why must the old quote be recalculated or version-checked?
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Web Flow 3.0.2 Reference Guide — Actions](https://docs.spring.io/spring-webflow/docs/3.0.2/reference/#_actions)
 - [Spring Web Flow 3.0.2 Reference Guide — Using Expression Language (EL)](https://docs.spring.io/spring-webflow/docs/3.0.2/reference/#_using_expression_language_el)
@@ -876,4 +876,4 @@ Trước khi thêm một phép gán vào flow XML:
 - [Spring Web Flow 3.0.2 Reference Guide — Executing Actions](https://docs.spring.io/spring-webflow/docs/3.0.2/reference/#_executing_actions)
 - [Spring Framework Reference — Spring Expression Language](https://docs.spring.io/spring-framework/reference/core/expressions.html)
 
-Các ví dụ sử dụng expression syntax phổ biến của Spring Web Flow 3.x và SpEL. Khi áp dụng vào dự án, hãy kiểm tra expression parser thực tế, conversion service, scope configuration, model property access và yêu cầu serialization của execution repository.
+Examples use standard expression syntax from Spring Web Flow 3.x and SpEL. When applying them in a project, check your actual expression parser, conversion service, scope configuration, model property access, and execution repository serialization requirements.

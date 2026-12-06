@@ -1,71 +1,71 @@
-# Liệt kê và cấu hình mount của secrets engine bằng System API trong Spring Vault
+# Listing and Configuring Secrets Engine Mounts with the System API in Spring Vault
 
-## 1. Mount là gì và vì sao phải quản lý?
+## 1. What Is a Mount and Why Manage It?
 
-HashiCorp Vault cung cấp nhiều **secrets engine** như KV, Transit, PKI và Database. Để sử dụng một engine, quản trị viên **enable/mount** nó tại một đường dẫn trong Vault. Ví dụ, cùng loại KV có thể có hai mount `team-a/` và `team-b/`; các secret, chính sách và cấu hình liên quan được quản lý theo từng mount.
+HashiCorp Vault provides multiple **secrets engines** such as KV, Transit, PKI, and Database. To use an engine, an administrator **enables/mounts** it at a path in Vault. For example, the same KV engine type can have two mounts, `team-a/` and `team-b/`; secrets, policies, and associated settings are managed per mount.
 
-Với **SPRING_VAULT**, ứng dụng Java thường truy cập các mount đã được cấu hình thông qua `VaultTemplate` hoặc API chuyên biệt của Spring Vault. Khi cần xem danh sách mount, bật engine mới, thay đổi mô tả hoặc thời hạn mặc định, ta sử dụng **Vault System API**, chủ yếu là nhóm endpoint `sys/mounts`. Đây là công việc quản trị hạ tầng Vault, tách biệt với luồng ứng dụng đọc KV secret, mã hóa Transit, xin chứng thư PKI hay quản lý token/lease.
+With **SPRING_VAULT**, Java applications typically access already-configured mounts through `VaultTemplate` or dedicated Spring Vault APIs. When you need to list mounts, enable a new engine, or change a description or default TTL, you use the **Vault System API**, primarily the `sys/mounts` endpoint group. This is Vault infrastructure administration work, separate from application flows that read KV secrets, encrypt with Transit, request PKI certificates, or manage tokens/leases.
 
-Sau bài này, bạn sẽ biết:
+After this lesson, you will be able to:
 
-- Phân biệt **loại engine**, **mount path**, **đường dẫn secret** và **namespace**.
-- Liệt kê và đọc cấu hình mount bằng Vault CLI, System API hoặc `VaultTemplate`.
-- Tạo mount, chỉnh một số tham số bằng thao tác **tune** và xác minh hiệu lực của cấu hình.
-- Hiểu quyền `sudo`, cách giới hạn quyền quản trị, tác động của TTL và nguy cơ mất dữ liệu khi unmount.
-- Thiết kế thao tác quản lý mount có kiểm soát, quan sát được và kiểm thử được.
+- Distinguish **engine type**, **mount path**, **secret path**, and **namespace**.
+- List and read mount configuration using the Vault CLI, System API, or `VaultTemplate`.
+- Create a mount, adjust certain parameters via the **tune** operation, and verify the effective configuration.
+- Understand the `sudo` capability, how to scope administrative permissions, TTL effects, and the risk of data loss on unmount.
+- Design controlled, observable, and testable mount management operations.
 
-## 2. Phân biệt engine, mount và secret path
+## 2. Distinguishing Engine, Mount, and Secret Path
 
-| Khái niệm | Ví dụ | Ý nghĩa |
+| Concept | Example | Meaning |
 | --- | --- | --- |
-| **Loại engine** | `kv`, `database`, `transit`, `pki` | Kiểu tính năng được Vault triển khai |
-| **Mount path** | `team-kv/` | Vị trí một instance engine được gắn vào Vault |
-| **Đường dẫn API bên trong mount** | `team-kv/data/app/config` (KV v2) | Endpoint nghiệp vụ do engine định nghĩa |
-| **Đường dẫn quản lý mount** | `sys/mounts/team-kv` | Endpoint System API để quản trị mount |
-| **Namespace** | Namespace Vault Enterprise do tổ chức cấu hình | Phạm vi quản lý nơi mount và ACL được áp dụng |
+| **Engine type** | `kv`, `database`, `transit`, `pki` | Kind of capability implemented by Vault |
+| **Mount path** | `team-kv/` | Location where an engine instance is attached in Vault |
+| **API path inside the mount** | `team-kv/data/app/config` (KV v2) | Business endpoint defined by the engine |
+| **Mount management path** | `sys/mounts/team-kv` | System API endpoint to administer the mount |
+| **Namespace** | Organization-configured Vault Enterprise namespace | Management scope where mounts and ACLs apply |
 
-Ví dụ, `team-kv/` là **mount path**, còn `team-kv/data/app/config` là đường dẫn để đọc một phiên bản secret KV v2. Không dùng `sys/mounts/team-kv` để đọc nội dung secret; endpoint này trả thông tin **cấu hình mount**, không trả giá trị KV.
+For example, `team-kv/` is the **mount path**, whereas `team-kv/data/app/config` is the path to read a KV v2 secret version. Do not use `sys/mounts/team-kv` to read secret contents; that endpoint returns **mount configuration**, not KV values.
 
-Một engine có thể được mount nhiều lần, mỗi lần có đường dẫn và cấu hình riêng. Khi liệt kê, các khóa của response thường có dấu gạch chéo kết thúc, ví dụ `team-kv/`; khi gửi thao tác tạo/tune, có thể chỉ định `team-kv` hoặc `team-kv/` theo cú pháp tương ứng.
+An engine can be mounted multiple times, each with its own path and configuration. When listing mounts, response keys usually carry a trailing slash, such as `team-kv/`; when sending create/tune operations, you can specify `team-kv` or `team-kv/` per the respective syntax.
 
 ```mermaid
 flowchart TD
-    Vault[Vault trong namespace hiện tại]
+    Vault[Vault in current namespace]
     Sys[System API sys/mounts]
     MountA["Mount team-kv/  (KV v2)"]
     MountB["Mount payments-transit/ (Transit)"]
     MountC["Mount internal-pki/ (PKI)"]
     Vault --> Sys
-    Sys -. Liệt kê / cấu hình .-> MountA
-    Sys -. Liệt kê / cấu hình .-> MountB
-    Sys -. Liệt kê / cấu hình .-> MountC
+    Sys -. List / configure .-> MountA
+    Sys -. List / configure .-> MountB
+    Sys -. List / configure .-> MountC
     MountA --> KVA["team-kv/data/app/config"]
     MountB --> TR["payments-transit/encrypt/card-key"]
     MountC --> PKI["internal-pki/sign/server-role"]
 ```
 
-**Không nhầm System API với secrets engine:** `sys/` là đường dẫn hệ thống cung cấp các thao tác quản trị Vault; dữ liệu secret và nghiệp vụ mã hóa vẫn nằm ở API của engine tại mount đã bật.
+**Do not confuse the System API with secrets engines:** `sys/` is the system path providing Vault administrative operations; secret data and cryptographic operations remain under the engine's API at the enabled mount.
 
-## 3. Các endpoint của System API quản lý mount
+## 3. System API Endpoints for Managing Mounts
 
-Nhóm API sau là trọng tâm:
+The following API group is central:
 
-| HTTP | Endpoint | Mục đích | Tính chất |
+| HTTP | Endpoint | Purpose | Nature |
 | --- | --- | --- | --- |
-| GET | `/v1/sys/mounts` | Liệt kê các mount secrets engine trong phạm vi được phép | Đọc thông tin quản trị |
-| GET | `/v1/sys/mounts/:path` | Đọc chi tiết một mount | Đọc thông tin quản trị |
-| POST | `/v1/sys/mounts/:path` | Enable secrets engine mới ở path chỉ định | Thay đổi hạ tầng, yêu cầu quyền cao |
-| DELETE | `/v1/sys/mounts/:path` | Unmount/disable engine ở path chỉ định | **Có thể làm mất dữ liệu và thu hồi tài nguyên** |
-| GET | `/v1/sys/mounts/:path/tune` | Đọc các cấu hình được phép tune | Đọc thông tin |
-| POST | `/v1/sys/mounts/:path/tune` | Điều chỉnh cấu hình mount như description hoặc TTL | Thay đổi cấu hình engine |
+| GET | `/v1/sys/mounts` | List secrets engine mounts within authorized scope | Read admin info |
+| GET | `/v1/sys/mounts/:path` | Read details of a single mount | Read admin info |
+| POST | `/v1/sys/mounts/:path` | Enable a new secrets engine at the specified path | Modifies infrastructure; requires high privilege |
+| DELETE | `/v1/sys/mounts/:path` | Unmount/disable the engine at the specified path | **Can lose data and revoke resources** |
+| GET | `/v1/sys/mounts/:path/tune` | Read tunable mount settings | Read info |
+| POST | `/v1/sys/mounts/:path/tune` | Adjust mount settings such as description or TTL | Modifies engine configuration |
 
-Đường dẫn REST đầy đủ bắt đầu bằng `/v1/`; khi truyền cho `VaultTemplate`, sử dụng path tương đối như `sys/mounts` và `sys/mounts/team-kv/tune`, không tự ghép `/v1/`.
+Full REST paths begin with `/v1/`; when passing paths to `VaultTemplate`, use relative paths such as `sys/mounts` and `sys/mounts/team-kv/tune` without prepending `/v1/`.
 
-Một số thao tác `sys/mounts` là **protected endpoints** và yêu cầu capability `sudo` bên cạnh capability `read/create/update/delete` tương ứng. Dù System API có thể đọc qua `VaultTemplate`, việc enable/tune/disable phải do danh tính quản trị được cấp quyền tối thiểu thực hiện. Không dùng token ứng dụng đọc secret thông thường để quản trị mount.
+Some `sys/mounts` operations are **protected endpoints** and require the `sudo` capability in addition to the corresponding `read/create/update/delete` capability. Even though the System API can be invoked through `VaultTemplate`, enabling, tuning, or disabling mounts must be performed by a least-privilege administrative identity. Do not use a regular secret-reading application token to manage mounts.
 
-### 3.1. Ví dụ thông tin trong danh sách mount
+### 3.1. Example Entries in a Mount List
 
-Response từ GET `sys/mounts` có thể chứa một tập bản ghi như sau (giản lược trường và giá trị):
+The response from GET `sys/mounts` can contain a set of entries like the following (fields and values simplified):
 
 ```json
 {
@@ -90,46 +90,46 @@ Response từ GET `sys/mounts` có thể chứa một tập bản ghi như sau (
 }
 ```
 
-Đây là **response minh họa**, không phải kết quả thực của một Vault đang chạy. Tập trường thay đổi theo phiên bản Vault, loại engine, tính năng Enterprise và quyền truy cập. Giá trị TTL bằng `0` trong cấu hình mount thường có nghĩa **kế thừa giá trị mặc định hệ thống**, không mặc định là secret sẽ hết hạn ngay hoặc sống vĩnh viễn. Một số engine không dùng TTL này cho từng dữ liệu, chẳng hạn KV lưu secret tĩnh.
+This is an **illustrative response**, not output from a live Vault instance. Fields vary by Vault version, engine type, Enterprise features, and caller permissions. A TTL value of `0` in mount configuration usually means **inherit the system default**, not that secrets expire immediately or live forever. Some engines do not apply these TTLs per item, such as KV storing static secrets.
 
-Hệ thống có thể có những mount nội bộ như `sys/`, `identity/` và `cubbyhole/`. Không mặc định rằng mọi mục liệt kê được đều do người vận hành tạo hoặc có thể disable như engine nghiệp vụ.
+The system may also contain built-in mounts such as `sys/`, `identity/`, and `cubbyhole/`. Do not assume every listed entry was created by an operator or can be disabled like a business engine.
 
-## 4. Liệt kê mount với Vault CLI
+## 4. Listing Mounts with the Vault CLI
 
-Trong môi trường thực hành cô lập đã đăng nhập Vault với quyền phù hợp:
+In an isolated lab environment logged into Vault with appropriate permissions:
 
 ```bash
-# Hiển thị các secrets engine được mount.
+# Display mounted secrets engines.
 vault secrets list
 
-# Hiển thị thêm kiểu engine, version, description, TTL, options...
+# Also display engine type, version, description, TTL, options...
 vault secrets list -detailed
 
-# Đọc một mount cụ thể qua System API.
+# Read a specific mount via the System API.
 vault read sys/mounts/team-kv
 
-# Đọc các tham số cấu hình có thể tune.
+# Read tunable configuration parameters.
 vault read sys/mounts/team-kv/tune
 ```
 
-Chỉ chạy các lệnh đọc này khi mount tồn tại và token có quyền. Nếu `team-kv/` chưa được enable, các request đọc cụ thể sẽ thất bại.
+Run these read commands only when the mount exists and the token has permissions. If `team-kv/` has not been enabled, targeted read requests will fail.
 
-Từ kết quả, cần quan sát:
+From the output, observe:
 
-- `path`: mount được truy cập tại đâu, ví dụ `team-kv/`.
-- `type`: loại secrets engine; với KV v2 vẫn thường có `type=kv`.
-- `options.version`: với KV, chuỗi `"2"` chỉ định KV v2; không nên suy luận từ tên mount.
-- `description`: mô tả mục đích/sở hữu của mount.
-- `default_lease_ttl` và `max_lease_ttl`: cấu hình TTL áp dụng cho những lease mà engine có hỗ trợ, chịu giới hạn hệ thống và backend.
+- `path`: where the mount is accessed, e.g., `team-kv/`.
+- `type`: secrets engine type; KV v2 still typically reports `type=kv`.
+- `options.version`: for KV, the string `"2"` indicates KV v2; do not infer this from the mount name.
+- `description`: description of the mount's purpose/ownership.
+- `default_lease_ttl` and `max_lease_ttl`: TTL settings applied to leases supported by the engine, bounded by system and backend limits.
 
-**Chú ý:** `vault secrets list -detailed` trả thông tin cấu hình mount, không hiển thị các giá trị secret đang lưu trong KV. Khi đã biết mount, API đọc/ghi secret phải theo loại engine và phiên bản tương ứng.
+**Note:** `vault secrets list -detailed` returns mount configuration metadata, not the secret values stored in KV. Once you know the mount, secret read/write APIs must match the engine type and version.
 
-## 5. Enable một secrets engine mới
+## 5. Enabling a New Secrets Engine
 
-Giả sử nhóm vận hành muốn bật **KV v2** tại `team-kv/`. Lệnh CLI tham khảo:
+Suppose the operations team wants to enable **KV v2** at `team-kv/`. Reference CLI command:
 
 ```bash
-# Chỉ thực hiện trên Vault dành cho thực hành hoặc khi thay đổi đã được phê duyệt.
+# Run only on a practice Vault or when the change has been approved.
 vault secrets enable \
   -path=team-kv \
   -description="Secrets of team applications" \
@@ -137,7 +137,7 @@ vault secrets enable \
   kv
 ```
 
-Lệnh tương đương về nguyên lý với request:
+Conceptually, this command corresponds to the request:
 
 ```http
 POST /v1/sys/mounts/team-kv
@@ -153,38 +153,38 @@ Content-Type: application/json
 }
 ```
 
-**Đây là ví dụ định dạng request**, không phải yêu cầu đưa token vào tài liệu hay source code. Trình quản lý token của Spring Vault hoặc Vault CLI sẽ cung cấp thông tin xác thực qua kênh an toàn.
+**This is a request format example**, not a recommendation to put tokens in documentation or source code. Spring Vault's token manager or the Vault CLI supplies authentication securely.
 
-Trước khi enable, cần kiểm tra mount path chưa được sử dụng và không xung đột với các đường dẫn hệ thống hay mount khác. Bật lại cùng path đang tồn tại sẽ không đơn giản cập nhật cấu hình; có thể bị từ chối vì path đã được mount.
+Before enabling, verify the mount path is unused and does not conflict with system paths or other mounts. Re-enabling an already existing path does not simply update its configuration; it may be rejected because the path is already mounted.
 
-Sau khi enable, xác minh:
+After enabling, verify:
 
 ```bash
 vault secrets list -detailed
 vault read sys/mounts/team-kv/tune
 ```
 
-**Điểm khác biệt:** `type=kv` kết hợp `options.version=2` chọn KV v2 ngay từ đầu. KV v1 và KV v2 có hợp đồng API, versioning và metadata khác nhau; thay version của một mount đã có dữ liệu phải tuân thủ quy trình nâng cấp/migration được engine hỗ trợ, không tự sửa một trường `options.version` rồi giả định mọi bản ghi đã tương thích.
+**Key distinction:** `type=kv` combined with `options.version=2` selects KV v2 from the start. KV v1 and KV v2 have different API contracts, versioning, and metadata; changing the version of a mount that already holds data must follow the engine's supported upgrade/migration procedure rather than editing `options.version` and assuming existing records are compatible.
 
-## 6. Tune cấu hình một mount đang hoạt động
+## 6. Tuning an Active Mount's Configuration
 
-Sau khi mount đã tồn tại, một số thuộc tính có thể điều chỉnh qua `sys/mounts/:path/tune`. Ví dụ:
+Once a mount exists, some properties can be adjusted via `sys/mounts/:path/tune`. For example:
 
 ```bash
-# Thay mô tả của mount trong môi trường được phép.
+# Update a mount's description in an authorized environment.
 vault secrets tune \
   -description="KV v2 for team application configuration" \
   team-kv/
 
-# Ví dụ TTL cho một secrets engine có phát hành dynamic leases.
-# Giả định mount database/ đã tồn tại và có cơ chế quản lý lease.
+# TTL example for a secrets engine that issues dynamic leases.
+# Assumes database/ mount already exists and supports lease management.
 vault secrets tune \
   -default-lease-ttl=1h \
   -max-lease-ttl=24h \
   database/
 ```
 
-Một request tune bằng HTTP có thể giống:
+An equivalent HTTP tune request looks like:
 
 ```http
 POST /v1/sys/mounts/database/tune
@@ -197,23 +197,23 @@ Content-Type: application/json
 }
 ```
 
-Các giá trị ở đây là minh họa. Phải kiểm tra cấu hình TTL toàn cục, role/backend và nhu cầu workload trước khi chọn. Thay đổi TTL của mount **không bảo đảm tự động thay TTL của lease đang tồn tại**. Lease thực tế có thể bị giới hạn bởi `max_ttl` riêng của role hoặc các ràng buộc khác.
+Values shown here are illustrative. Check global TTL limits, role/backend settings, and workload requirements before choosing values. Changing a mount's TTL **is not guaranteed to automatically update existing leases**. Effective lease lifetimes may also be capped by a role's own `max_ttl` or other constraints.
 
-### 6.1. Tune không phải cấu hình nghiệp vụ của engine
+### 6.1. Tuning Is Not Engine Business Configuration
 
-| Nhóm cấu hình | Đường dẫn ví dụ | Tác dụng |
+| Configuration Group | Example Path | Effect |
 | --- | --- | --- |
-| **Cấu hình mount chung** | `sys/mounts/database/tune` | Mô tả, lease TTL mặc định/tối đa, một số thông số chung của mount |
-| **Cấu hình riêng của KV v2** | `team-kv/config` | `max_versions`, `cas_required`, `delete_version_after` theo contract KV v2 |
-| **Cấu hình role của Database** | `database/roles/reporting` | Quyền tạo credential, SQL tạo/xóa, TTL và chính sách role tùy backend |
-| **Cấu hình role của PKI** | `pki/roles/server` | Allowed domains, max TTL, key usage và các ràng buộc cấp chứng thư |
-| **Cấu hình khóa Transit** | `transit/keys/card-key` | Thuộc tính khóa, rotation và quyền mã hóa/giải mã |
+| **General mount settings** | `sys/mounts/database/tune` | Description, default/max lease TTL, general mount parameters |
+| **KV v2-specific settings** | `team-kv/config` | `max_versions`, `cas_required`, `delete_version_after` per KV v2 contract |
+| **Database role config** | `database/roles/reporting` | Credential creation privileges, creation/revocation SQL, TTL, backend-specific role policy |
+| **PKI role config** | `pki/roles/server` | Allowed domains, max TTL, key usage, certificate issuance constraints |
+| **Transit key config** | `transit/keys/card-key` | Key attributes, rotation, encryption/decryption permissions |
 
-Ví dụ, `max_versions` là chính sách giữ phiên bản dữ liệu **KV v2** và không phải `max_lease_ttl` của mount. Không cố tune các thuộc tính đặc thù bằng System API nếu engine định nghĩa endpoint quản lý riêng.
+For example, `max_versions` is a **KV v2** data version retention policy, not the mount's `max_lease_ttl`. Do not try to tune engine-specific attributes via the System API when the engine defines its own configuration endpoint.
 
-## 7. Đọc thông tin mount từ Java bằng VaultTemplate
+## 7. Reading Mount Info from Java with VaultTemplate
 
-Với ứng dụng Spring Vault, có thể dùng `VaultTemplate.read("sys/mounts")` để lấy dữ liệu quản trị. Ví dụ Java 17+ sau chỉ **đọc** và chuyển một số trường sang một đối tượng đơn giản. Nó giả định response Vault có `data` là map từ mount path đến metadata, đúng với hình dạng thông thường của endpoint:
+In a Spring Vault application, `VaultTemplate.read("sys/mounts")` can retrieve administrative mount data. The following Java 17+ example only **reads** and maps selected fields to a simple record. It assumes Vault returns `data` as a map from mount path to metadata, matching the typical endpoint shape:
 
 ```java
 import java.util.LinkedHashMap;
@@ -249,7 +249,7 @@ public class VaultMountCatalog {
         for (Map.Entry<String, Object> row : response.getData().entrySet()) {
             String mountPath = row.getKey();
             if (!(row.getValue() instanceof Map<?, ?> info)) {
-                continue; // Bỏ qua phần tử không phải metadata của mount.
+                continue; // Skip entries that are not mount metadata.
             }
             Object type = info.get("type");
             if (!(type instanceof String typeName)) {
@@ -275,13 +275,13 @@ public class VaultMountCatalog {
 }
 ```
 
-Khi đọc `sys/mounts`, cấp quyền cho **identity quản trị**. Tránh trả toàn bộ danh sách mount qua một endpoint HTTP công khai của ứng dụng; danh sách có thể bộc lộ cấu trúc secrets engine và tên hệ thống nội bộ.
+When reading `sys/mounts`, grant permission only to an **administrative identity**. Avoid exposing the full mount list over a public application HTTP endpoint; the list can disclose secrets engine layout and internal system names.
 
-Nếu một bản Spring Vault hoặc một phiên bản API Vault có cấu trúc response khác, cần đối chiếu dữ liệu thực tế và điều chỉnh mapping. Đừng sử dụng ép kiểu `Map<String, Map<String, String>>` vì metadata mount chứa các map lồng và kiểu `boolean`, số nguyên hoặc danh sách.
+If a particular Spring Vault release or Vault API version returns a different structure, compare against actual responses and adjust the mapping. Avoid casting to `Map<String, Map<String, String>>` because mount metadata contains nested maps as well as `boolean`, integer, or list values.
 
-### 7.1. Ví dụ khi ứng dụng chỉ cần kiểm tra một mount
+### 7.1. Example When an Application Only Needs to Verify One Mount
 
-Trong nhiều ứng dụng, kiểm tra mount tại lúc khởi động hữu ích hơn việc liệt kê toàn bộ:
+In many applications, checking a specific mount at startup is more useful than listing all mounts:
 
 ```java
 VaultResponse response = vaultTemplate.read("sys/mounts/team-kv");
@@ -295,13 +295,13 @@ if (!"kv".equals(type)) {
 }
 ```
 
-Nhưng quyền đọc System API không phải điều kiện bắt buộc để ứng dụng truy cập KV secret. Nếu workload chỉ cần KV, có thể kiểm thử bằng một request dữ liệu được phép thay vì cấp thêm quyền `sys/mounts`. Tách chức năng kiểm tra hạ tầng và chức năng nghiệp vụ giúp giảm quyền cấp cho ứng dụng.
+However, System API read access is not a prerequisite for an application to read KV secrets. If a workload only needs KV, test with an authorized data request instead of granting extra `sys/mounts` permissions. Separating infrastructure checks from business logic helps minimize application privileges.
 
-## 8. Tạo và tune mount bằng VaultTemplate.write()
+## 8. Creating and Tuning Mounts with VaultTemplate.write()
 
-`VaultTemplate.write(path, body)` gửi POST đến Vault với body Java được chuyển sang JSON. Nó có thể gọi System API khi được dùng trong **một công cụ quản trị có danh tính, ACL và quy trình thay đổi phù hợp**.
+`VaultTemplate.write(path, body)` sends a POST to Vault with the Java body serialized as JSON. It can invoke the System API when used inside **an administrative tool with an appropriate identity, ACL, and change workflow**.
 
-### 8.1. Enable KV v2
+### 8.1. Enabling KV v2
 
 ```java
 import java.util.Map;
@@ -323,7 +323,7 @@ public class VaultMountAdmin {
         );
 
         // POST /v1/sys/mounts/team-kv.
-        // Chỉ sử dụng khi path chưa tồn tại và có thay đổi được phê duyệt.
+        // Use only when the path does not yet exist and the change is approved.
         vaultTemplate.write("sys/mounts/team-kv", body);
     }
 
@@ -334,40 +334,40 @@ public class VaultMountAdmin {
         );
 
         // POST /v1/sys/mounts/database/tune.
-        // database/ phải tồn tại, và role/backend phải tương thích TTL.
+        // database/ must exist, and roles/backend must be TTL-compatible.
         vaultTemplate.write("sys/mounts/database/tune", body);
     }
 }
 ```
 
-**Không gọi lặp enable ở mỗi lần khởi động ứng dụng.** Tạo mount là hoạt động provisioning, phù hợp với cấu hình hạ tầng/automation quản trị có kiểm tra trạng thái mong đợi. Gọi `write` vào endpoint admin theo mỗi startup dễ gây lỗi 400/403 hoặc tạo các thay đổi khó theo dõi.
+**Do not repeatedly call enable on every application startup.** Creating a mount is a provisioning operation belonging to infrastructure configuration/administrative automation that checks desired state. Calling `write` against an admin endpoint at every startup easily causes 400/403 errors or hard-to-track mutations.
 
-Response của thao tác enable/tune có thể không chứa dữ liệu; `VaultTemplate.write(...)` có thể trả `null` khi Vault phản hồi không có body. Để xác minh, **đọc lại** `sys/mounts/:path` hoặc `sys/mounts/:path/tune` và đối chiếu những trường quan trọng. Không lấy `null` của response write làm bằng chứng chắc chắn rằng thao tác thất bại.
+Responses from enable/tune operations may return no payload; `VaultTemplate.write(...)` can return `null` when Vault responds with an empty body. To verify, **read back** `sys/mounts/:path` or `sys/mounts/:path/tune` and compare the key fields. Never interpret a `null` response from `write` as definitive proof that the operation failed.
 
-### 8.2. Nếu cần thao tác GET, POST, DELETE
+### 8.2. When You Need GET, POST, or DELETE Operations
 
-| API của `VaultTemplate` | HTTP method thường dùng | Ví dụ System API |
+| `VaultTemplate` API | Typical HTTP Method | System API Example |
 | --- | --- | --- |
 | `read(path)` | GET | `sys/mounts`, `sys/mounts/team-kv/tune` |
 | `write(path, body)` | POST | `sys/mounts/team-kv`, `sys/mounts/database/tune` |
 | `delete(path)` | DELETE | `sys/mounts/team-kv` |
 
-Không gọi `delete("sys/mounts/team-kv")` chỉ để kiểm tra khả năng kết nối. Thao tác unmount có thể làm **không còn truy cập được secret tại mount đó, xóa dữ liệu engine và hủy các tài nguyên/lease liên quan theo khả năng backend**. Nếu cần chuyển mount path, tìm hiểu API **remount** và các điều kiện áp dụng; không thay đổi path bằng chuỗi disable → enable trên dữ liệu production.
+Never call `delete("sys/mounts/team-kv")` just to test connectivity. Unmounting can **make secrets at that mount inaccessible, delete engine data, and revoke associated resources/leases according to backend behavior**. If you need to move a mount path, look up the **remount** API and its preconditions; never change a path on production data via a disable → enable sequence.
 
-## 9. Quyền quản trị System API
+## 9. System API Administrative Permissions
 
-Quyền đọc/ghi secret nghiệp vụ khác với quyền quản trị engine. Một workload ứng dụng đọc KV v2 thường chỉ cần quyền trên `team-kv/data/...`. Nó không có lý do sử dụng `sys/mounts/*`.
+Permissions to read/write business secrets are distinct from engine administration permissions. An application workload reading KV v2 normally only needs permissions on `team-kv/data/...`. It has no reason to use `sys/mounts/*`.
 
-Ví dụ chính sách HCL định hướng cho một **nhóm quản trị** được ủy quyền thao tác trên mount `team-kv` (phải kiểm tra capability chi tiết theo phiên bản Vault và thao tác thực tế):
+Illustrative HCL policy scoped for an **admin group** authorized to manage the `team-kv` mount (verify exact capabilities per Vault version and real operations):
 
 ```hcl
-# Liệt kê mount: quyền đọc thuộc vai trò quản trị.
+# List mounts: read permission assigned to an admin role.
 path "sys/mounts" {
   capabilities = ["read"]
 }
 
-# Quản trị đúng một mount theo path được phép.
-# Những thao tác hệ thống đặc quyền còn đòi hỏi "sudo".
+# Manage exactly one mount at the permitted path.
+# Privileged system operations also require "sudo".
 path "sys/mounts/team-kv" {
   capabilities = ["create", "read", "update", "sudo"]
 }
@@ -377,9 +377,9 @@ path "sys/mounts/team-kv/tune" {
 }
 ```
 
-Policy này mang tính **minh họa**: cấp quyền phù hợp với yêu cầu quản trị cụ thể, thử với token test, kiểm tra audit log và mã lỗi quyền. Không cấp `delete` ở đây vì quy trình vận hành ví dụ không cần unmount. Không cấp rộng `sys/mounts/*` hoặc token root cho tất cả microservice.
+This policy is **illustrative**: grant permissions matching specific administrative requirements, test with a test token, and inspect audit logs and permission error codes. `delete` is omitted here because the sample workflow does not need unmounting. Never grant broad `sys/mounts/*` or root tokens to all microservices.
 
-Ứng dụng nghiệp vụ đọc KV v2 có policy riêng:
+A business application reading KV v2 gets its own policy:
 
 ```hcl
 path "team-kv/data/app/*" {
@@ -387,109 +387,108 @@ path "team-kv/data/app/*" {
 }
 ```
 
-Với KV v2, đọc/list metadata có thể cần quyền trên `team-kv/metadata/...` tùy thao tác; quyền `read` cho `data` không tự cho phép LIST tại `metadata`. Spring Vault không bỏ qua ACL dù mã gọi `VaultTemplate`.
+With KV v2, reading/listing metadata may require permissions on `team-kv/metadata/...` depending on the operation; `read` on `data` does not implicitly allow LIST on `metadata`. Spring Vault does not bypass ACLs even when calling `VaultTemplate`.
 
-**Workload authentication** như Kubernetes auth/AppRole cấp token theo role/policy. Token ứng dụng hết TTL có thể được renew hoặc đăng nhập lại theo cấu hình, nhưng không nên nâng quyền của workload chỉ để cho phép tự động enable mount. Dùng tài khoản/danh tính quản trị riêng, có audit trail, cho hoạt động provisioning.
+**Workload authentication** such as Kubernetes auth or AppRole issues tokens per role/policy. An application token whose TTL expires can be renewed or re-authenticated per configuration, but you must never elevate a workload's privileges just to let it auto-enable mounts. Use a dedicated administrative account/identity with an audit trail for provisioning.
 
-### 9.1. Namespace trong Vault Enterprise
+### 9.1. Namespaces in Vault Enterprise
 
-Nếu triển khai nhiều namespace, `sys/mounts` sẽ hoạt động trong namespace mà request đang nhắm tới. Mount `team-kv/` trong hai namespace không nhất thiết là cùng một engine hay chung dữ liệu. Xác minh namespace từ cấu hình client/header `X-Vault-Namespace`, không giả định danh sách mount ở một namespace là danh sách toàn cụm.
+When deploying multiple namespaces, `sys/mounts` operates within the namespace targeted by the request. A `team-kv/` mount in two different namespaces is not necessarily the same engine or shared data. Verify the namespace from client configuration/`X-Vault-Namespace` header; do not assume the mount list in one namespace represents the whole cluster.
 
-## 10. TTL, lease và cấu hình mount
+## 10. TTL, Leases, and Mount Configuration
 
-Các thuộc tính `default_lease_ttl` và `max_lease_ttl` thường khiến người học nhầm lẫn với hạn sống của dữ liệu ở mọi engine.
+`default_lease_ttl` and `max_lease_ttl` are frequently mistaken for data lifetimes across all engines.
 
-- **Dynamic secrets**: database credential hoặc secret động có thể phát hành lease với `lease_id` và `lease_duration`. TTL thực nhận chịu ảnh hưởng cấu hình mount, role, backend, request và max TTL của hệ thống.
-- **Vault token**: có TTL, renewal và vòng đời riêng qua auth/token. Chỉnh TTL của mount database không kéo dài token của workload.
-- **Transit key**: bản thân khóa Transit không tự hết hạn chỉ vì cấu hình `default_lease_ttl` của mount. Rotation và phiên bản khóa là một vòng đời khác.
-- **PKI certificate**: chứng thư X.509 có `notBefore/notAfter` được CA ký; thay TTL cấu hình mount không sửa `notAfter` của chứng thư đã phát hành. Cần reissue chứng thư trước hạn.
-- **KV v2 secret**: là dữ liệu tĩnh có version/metadata. TTL lease của mount không biến dữ liệu KV thành dynamic credential có lease; các thiết lập như `delete_version_after` thuộc API riêng của KV v2.
+- **Dynamic secrets**: database credentials or dynamic secrets can issue leases with a `lease_id` and `lease_duration`. The actual granted TTL is influenced by mount config, role, backend, request, and system max TTL.
+- **Vault tokens**: have their own TTL, renewal, and lifecycle via auth/token. Adjusting the database mount's TTL does not extend a workload's token.
+- **Transit keys**: Transit keys themselves do not expire solely because of the mount's `default_lease_ttl`. Key rotation and key versions follow a separate lifecycle.
+- **PKI certificates**: X.509 certificates carry `notBefore/notAfter` signed by the CA; changing the mount's TTL does not alter `notAfter` on already-issued certificates. Certificates must be reissued before expiry.
+- **KV v2 secrets**: are static data with versions and metadata. Mount lease TTLs do not turn KV data into leased dynamic credentials; settings like `delete_version_after` belong to KV v2's own API.
 
-Ví dụ: thay `max_lease_ttl` của `database/` xuống 12 giờ có thể ảnh hưởng các lease **được cấp mới hoặc renew trong tương lai**, tùy giới hạn và cơ chế backend; cần kiểm tra với role thực tế. Không nên suy đoán rằng mọi lease đã cấp được cập nhật tức thì.
+For example, lowering `max_lease_ttl` on `database/` to 12 hours may affect leases **newly issued or renewed in the future**, depending on backend limits and rules; test with actual roles. Do not assume all existing leases are updated instantaneously.
 
-## 11. Quy trình thay đổi mount an toàn
+## 11. Safe Mount Modification Workflow
 
-Các thao tác quản trị có thể ảnh hưởng toàn bộ ứng dụng đang dùng mount. Một quy trình thực tế:
+Administrative operations can affect every application using a mount. A practical workflow:
 
-1. **Khảo sát:** liệt kê mount, kiểm tra loại engine, mount path, version KV, mô tả, TTL và namespace. Xác định workload/cấu hình nào đang sử dụng mount.
-2. **Xác định trạng thái mong muốn:** bật engine mới, thay mô tả/TTL, hay điều chỉnh một cấu hình riêng của engine. Chọn API chính xác.
-3. **Rà quyền:** dùng danh tính quản trị được cấp quyền trên path cần thiết; xác nhận audit logging phù hợp và token có thời hạn giới hạn.
-4. **Đánh giá tác động:** kiểm tra xung đột path, lease đang tồn tại, policy ACL, backup và cơ chế rollback. Thay TTL có thể ảnh hưởng cấp secret mới; unmount có nguy cơ xóa dữ liệu.
-5. **Thực hiện một thay đổi:** dùng Vault CLI hoặc `VaultTemplate.write(...)` theo quy trình được phê duyệt, ghi lại phiên bản/cấu hình mong muốn.
-6. **Readback:** đọc `sys/mounts/:path` và `sys/mounts/:path/tune` để xác minh. Với KV v2, kiểm tra thêm cấu hình/endpoint đặc thù nếu có thay đổi version hoặc dữ liệu.
-7. **Kiểm thử nghiệp vụ:** ứng dụng Java có thể đọc secret theo ACL, cấp lease, mã hóa Transit hoặc ký PKI đúng với mount mục tiêu; giám sát lỗi trong thời gian sau thay đổi.
+1. **Inspect:** list mounts, check engine type, mount path, KV version, description, TTL, and namespace. Identify which workloads/configs rely on the mount.
+2. **Define desired state:** enable a new engine, change description/TTL, or adjust an engine-specific setting. Choose the exact API.
+3. **Review permissions:** use an admin identity scoped to the required path; confirm proper audit logging and bounded token lifetime.
+4. **Assess impact:** check path conflicts, active leases, ACL policies, backups, and rollback mechanisms. Changing TTL can impact new secret issuance; unmounting risks data loss.
+5. **Apply one change:** use the Vault CLI or `VaultTemplate.write(...)` under an approved change workflow, recording the desired version/config.
+6. **Readback:** read `sys/mounts/:path` and `sys/mounts/:path/tune` to verify. For KV v2, also inspect engine-specific endpoints if version or data changed.
+7. **Business verification:** confirm Java applications can read secrets per ACL, obtain leases, encrypt with Transit, or sign PKI on the target mount; monitor errors after the change.
 
 ```mermaid
 flowchart TD
-    A[Liệt kê và đọc mount hiện tại] --> B{Mount đã tồn tại?}
-    B -->|Chưa| C[Thẩm định path và enable engine]
-    B -->|Có| D[Đối chiếu cấu hình hiện tại]
-    D --> E{Cần thay đổi?}
-    E -->|Không| F[Xác nhận unchanged]
-    E -->|Có| G[Tune tham số hoặc dùng API riêng của engine]
-    C --> H[Readback cấu hình]
+    A[List and read current mount] --> B{Mount exists?}
+    B -->|No| C[Validate path and enable engine]
+    B -->|Yes| D[Compare current configuration]
+    D --> E{Change needed?}
+    E -->|No| F[Confirm unchanged]
+    E -->|Yes| G[Tune parameters or use engine-specific API]
+    C --> H[Readback configuration]
     G --> H
-    H --> I[Kiểm thử truy cập nghiệp vụ và giám sát]
+    H --> I[Verify business access and monitor]
     F --> I
 ```
 
-**Đừng dùng thao tác unmount như một bước thử lỗi.** Nếu bắt buộc disable một engine, phải xác định dữ liệu và người sử dụng bị ảnh hưởng, chính sách backup/restore và kế hoạch khôi phục. Nếu chỉ cần đổi path, tìm hiểu remount thay vì tự xóa mount cũ rồi tạo lại.
+**Never use unmount as a troubleshooting step.** If disabling an engine is strictly required, identify affected data and consumers, backup/restore policies, and recovery plans. If you only need to rename a path, evaluate remount instead of deleting the old mount and recreating it.
 
-## 12. Lỗi thường gặp và cách xử lý
+## 12. Common Errors and Troubleshooting
 
-| Hiện tượng | Khả năng xảy ra | Hướng xử lý |
+| Symptom | Likely Cause | Resolution |
 | --- | --- | --- |
-| `403 permission denied` khi gọi `sys/mounts` | Token thiếu `read` hoặc `sudo` mà endpoint yêu cầu | Kiểm tra ACL trên đúng path và loại danh tính quản trị; không dùng root token làm workaround lâu dài |
-| `400/404` khi enable hoặc đọc mount | Path đã dùng, mount không tồn tại, path sai, loại engine không hỗ trợ | Kiểm tra danh sách mount, cú pháp endpoint và cấu hình plugin |
-| Mount đã tạo nhưng ứng dụng đọc secret thất bại | Sai path KV v2, thiếu quyền trên `data/metadata`, cấu hình role chưa có | Kiểm tra hợp đồng engine, ACL và ứng dụng đang dùng mount nào |
-| `write(...)` trả `null` | Endpoint quản trị trả thành công mà không có body | Đọc lại cấu hình mount thay vì suy luận thất bại |
-| TTL tune được nhưng lease không đổi | Lease cũ hoặc role/backend có giới hạn khác | Kiểm tra lease mới/renew và thứ tự ưu tiên của TTL |
-| Không thấy mount mong đợi | Đang ở namespace khác hoặc chưa được cấp quyền | Kiểm tra namespace, token và phạm vi quản trị |
-| Mất secret sau disable | Unmount đã xóa/vô hiệu hóa engine và dữ liệu | Dừng thao tác tiếp, kích hoạt quy trình phục hồi theo backup và audit log |
+| `403 permission denied` calling `sys/mounts` | Token lacks `read` or `sudo` required by the endpoint | Check ACL on the exact path and admin identity type; do not use root tokens as a long-term workaround |
+| `400/404` when enabling or reading a mount | Path already in use, mount missing, wrong path, unsupported engine type | Check mount list, endpoint syntax, and plugin config |
+| Mount created but app fails to read secret | Wrong KV v2 path, missing `data/metadata` permissions, role not configured | Check engine contract, ACL, and which mount the app uses |
+| `write(...)` returns `null` | Admin endpoint succeeded with an empty response body | Read back mount config instead of assuming failure |
+| TTL tuned yet leases unchanged | Existing lease or role/backend enforces a tighter limit | Check newly issued/renewed leases and TTL precedence |
+| Expected mount missing | Different namespace or missing permissions | Verify namespace, token, and administrative scope |
+| Secrets lost after disable | Unmount deleted/disabled the engine and its data | Stop further changes; initiate recovery from backup and audit logs |
 
-Chú ý tới **timeout, retry và tính idempotent**. Gửi lặp POST enable khi response bị thất lạc có thể tạo tình huống “mount đã tồn tại” ở lần thử sau. Cách xử lý là **đọc lại trạng thái thực tế** rồi đối chiếu cấu hình, thay vì gọi lại không giới hạn. Tương tự, không retry DELETE unmount khi chưa xác định kết quả.
+Pay attention to **timeouts, retries, and idempotency**. Repeating a POST enable when a response is lost can trigger "mount already exists" on the next attempt. The right approach is to **read back actual state** and reconcile configuration rather than retrying blindly. Likewise, never retry a DELETE unmount when the outcome is uncertain.
 
-Giám sát nên tách các metric:
+Monitoring should separate metrics:
 
-- Số lần thay đổi mount/tune và kết quả theo loại thao tác; sử dụng audit log của Vault.
-- Lỗi System API 4xx/5xx và độ trễ; phân biệt lỗi quyền với lỗi backend.
-- Lỗi ứng dụng đọc KV, tạo database credential, mã hóa Transit hay cấp chứng thư PKI sau thay đổi.
-- Tình trạng token của danh tính quản trị và token/lease của workload tiêu thụ secret.
+- Mount/tune change counts and outcomes by operation type; rely on Vault audit logs.
+- System API 4xx/5xx errors and latency; separate permission errors from backend failures.
+- Application failures reading KV, creating database credentials, encrypting with Transit, or issuing PKI certs after changes.
+- Token health for admin identities and token/lease health for secret-consuming workloads.
 
-Không ghi token, payload secret hoặc private key vào log request/response. Danh sách mount có thể chứa tên nội bộ cần được kiểm soát khi xuất metrics hoặc dashboard.
+Never log tokens, secret payloads, or private keys in request/response logs. Mount lists may contain internal names that should be controlled when exporting metrics or dashboards.
 
-## 13. Kiểm thử tích hợp
+## 13. Integration Testing
 
-Trên **Vault test** tách biệt (có thể dùng Testcontainers hoặc Vault dev), một bộ kiểm thử có ý nghĩa nên bao gồm:
+On an isolated **test Vault** (using Testcontainers or Vault dev), a meaningful test suite should cover:
 
-1. **List/read mount:** enable KV v2 tại `test-team-kv/`, xác minh `sys/mounts` hiển thị đúng `type=kv` và `options.version="2"`.
-2. **Tune/readback:** thay `description` qua `sys/mounts/test-team-kv/tune` và đọc lại để đối chiếu chính xác.
-3. **ACL âm tính:** token ứng dụng chỉ có quyền `test-team-kv/data/*` không thể gọi System API quản trị mount; danh tính quản trị chuyên biệt có quyền theo policy.
-4. **Không trùng path:** thử enable cùng một mount path thêm lần nữa, xác nhận ứng dụng xử lý lỗi và đọc lại trạng thái thay vì tạo mount khác.
-5. **API nghiệp vụ đúng version:** ghi/đọc KV v2 bằng API KV phù hợp; xác nhận mã dùng path KV v1 hoặc thiếu `data/` không bị âm thầm coi là thành công.
-6. **TTL dynamic engine:** nếu có backend database test, cấu hình TTL, cấp lease rồi kiểm tra `lease_duration` và giới hạn renew thực tế. Không dùng KV như một phép kiểm TTL lease.
-7. **Lỗi hệ thống:** mô phỏng token hết hạn, Vault không kết nối được, 403/404, response không có body; kiểm tra log, retry có giới hạn và readback.
+1. **List/read mount:** enable KV v2 at `test-team-kv/`, verify `sys/mounts` reports `type=kv` and `options.version="2"`.
+2. **Tune/readback:** update `description` via `sys/mounts/test-team-kv/tune` and read back to confirm exact match.
+3. **Negative ACL:** an app token with only `test-team-kv/data/*` permissions cannot invoke System API mount management; a dedicated admin identity succeeds per policy.
+4. **No duplicate path:** attempt to enable the same mount path again, verifying the app handles the error and reads back state instead of creating another mount.
+5. **Version-correct business API:** write/read KV v2 using the proper KV API; verify code using a KV v1 path or missing `data/` is not silently treated as successful.
+6. **Dynamic engine TTL:** if a test database backend is available, configure TTL, acquire a lease, and check actual `lease_duration` and renewal limits. Do not use KV as a lease TTL test.
+7. **System errors:** simulate expired tokens, unreachable Vault, 403/404, and empty response bodies; verify logging, bounded retries, and readback.
 
-Việc kiểm thử unmount nên chỉ diễn ra trên mount **dùng riêng cho test** với dữ liệu có thể hủy bỏ. Không dùng production mount làm đối tượng của test destructive.
+Unmount testing should run **only on dedicated test mounts** with disposable data. Never target production mounts with destructive tests.
 
-## 14. Ghi nhớ và câu hỏi tự kiểm tra
+## 14. Key Takeaways and Self-Check Questions
 
-- `sys/mounts` là **System API để liệt kê và quản trị secrets engine**, không phải endpoint đọc nội dung secret.
-- Mount path quyết định đường dẫn của engine; `type` và `options` xác định loại/cách engine hoạt động, chẳng hạn KV v2.
-- `read(...)` gọi GET để quan sát mount; `write(...)` gọi POST để enable hoặc tune khi đủ quyền. Sau một thay đổi phải **đọc lại cấu hình**.
-- `sys/mounts/:path/tune` quản lý các thuộc tính chung; cấu hình KV/Transit/PKI/Database đặc thù có endpoint riêng.
-- Cần quyền quản trị thích hợp, có thể bao gồm `sudo`. Token ứng dụng đọc secret không nên có quyền enable, tune hoặc disable mount.
-- **Unmount có thể phá hủy dữ liệu và ảnh hưởng lease**. Mọi thay đổi mount cần có kiểm tra trạng thái, quyền, tác động và giám sát.
+- `sys/mounts` is the **System API to list and administer secrets engines**, not an endpoint for reading secret contents.
+- The mount path determines where the engine is routed; `type` and `options` determine the engine type and behavior, such as KV v2.
+- `read(...)` issues GET to inspect mounts; `write(...)` issues POST to enable or tune when authorized. Always **read back configuration** after a change.
+- `sys/mounts/:path/tune` manages common mount attributes; engine-specific KV/Transit/PKI/Database settings have dedicated endpoints.
+- Appropriate admin permissions—potentially including `sudo`—are required. Secret-reading application tokens must not have permissions to enable, tune, or disable mounts.
+- **Unmounting can destroy data and affect leases.** Every mount change requires state verification, permission checks, impact analysis, and monitoring.
 
-**Tình huống 1:** `team-kv/` có `type=kv` và `options.version="2"`. Ứng dụng Java gọi `VaultTemplate.read("team-kv/app/config")` và nhận 404. Bạn kiểm tra gì?
+**Scenario 1:** `team-kv/` has `type=kv` and `options.version="2"`. A Java app calls `VaultTemplate.read("team-kv/app/config")` and gets 404. What do you check?
 
-**Gợi ý:** Đây là KV v2. Phải dùng endpoint dữ liệu có `data/` hoặc `opsForKeyValue(..., KV_2)`, đồng thời xác minh ACL và secret có tồn tại.
+**Hint:** This is KV v2. You must use the data endpoint with `data/` or `opsForKeyValue(..., KV_2)`, while verifying ACLs and that the secret exists.
 
-**Tình huống 2:** Một quản trị viên thay `default_lease_ttl` của `database/` từ 1 giờ lên 2 giờ. Có thể kết luận mọi database credential hiện có tự được gia hạn thêm 1 giờ không?
+**Scenario 2:** An administrator increases `default_lease_ttl` on `database/` from 1 hour to 2 hours. Can we conclude that all existing database credentials automatically get extended by 1 hour?
 
-**Đáp án:** Không. TTL thực tế phụ thuộc lease hiện tại, vai trò, backend, giới hạn tối đa và hành động renew/issue tiếp theo.
+**Answer:** No. Effective TTL depends on the current lease, role, backend, max bounds, and subsequent renew/issue actions.
 
-**Tình huống 3:** Ứng dụng có quyền `read` KV secret nhưng nhận 403 khi gọi `sys/mounts`. Điều đó có nhất thiết là lỗi triển khai không?
+**Scenario 3:** An application has `read` permission on a KV secret but receives 403 when calling `sys/mounts`. Is this necessarily a deployment bug?
 
-**Đáp án:** Không. Đó có thể là phân quyền đúng theo nguyên tắc tối thiểu: ứng dụng dùng secret không cần quyền liệt kê và cấu hình mount.
-
+**Answer:** No. That can be proper least-privilege access control: an application consuming secrets does not need permissions to list or configure mounts.

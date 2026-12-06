@@ -1,33 +1,33 @@
-# Tạo Maven proxy repository đến Maven Central hoặc kho Maven bên ngoài trong Sonatype Nexus
+# Creating a Maven Proxy Repository to Maven Central or External Maven Repositories in Sonatype Nexus
 
-## 1. Mục tiêu và tình huống thực tế
+## 1. Objectives and Real-World Scenario
 
-Sonatype Nexus Repository giúp nhóm DevOps quản lý, phân phối và kiểm soát artifact trong chuỗi build và phát hành. Với ứng dụng Java, Maven cần tải dependency, parent POM, BOM, Maven plugin và các tệp metadata từ những kho khác nhau. Nếu mỗi máy developer hoặc CI runner trực tiếp truy cập Internet, tổ chức khó theo dõi nguồn package, quyền truy cập, lưu lượng mạng và sự cố upstream.
+Sonatype Nexus Repository helps DevOps teams manage, distribute, and control artifacts across the build and release pipeline. For Java applications, Maven must download dependencies, parent POMs, BOMs, Maven plugins, and metadata files from various repositories. If every developer workstation or CI runner reaches the Internet directly, the organization loses visibility and control over package sources, access permissions, network traffic, and upstream outages.
 
-Một **Maven 2 proxy repository** trong Nexus là điểm trung gian: Maven client gửi request tới Nexus; Nexus lấy artifact từ một **upstream Maven repository** khi cần rồi lưu vào cache để phục vụ lần sau. Maven Central là ví dụ điển hình với URL chính thức `https://repo.maven.apache.org/maven2/`. Cùng mô hình có thể áp dụng cho một kho Maven của nhà cung cấp hoặc đối tác.
+A **Maven 2 proxy repository** in Nexus acts as an intermediary: the Maven client sends requests to Nexus; Nexus fetches artifacts from an **upstream Maven repository** when needed and caches them for subsequent requests. Maven Central is the classic example with its official URL `https://repo.maven.apache.org/maven2/`. The same model applies to vendor or partner Maven repositories.
 
-Bài trong chương **Kho Maven** tập trung vào quy trình:
+This lesson in the **Maven Repositories** chapter focuses on the workflow:
 
-1. Chuẩn bị URL upstream và phân biệt hosted, proxy, group.
-2. Tạo Maven 2 proxy `maven-central-proxy` với policy thích hợp.
-3. Cấu hình `maven-public` group và Maven `settings.xml`.
-4. Tải thử một dependency Maven; xác minh cache cục bộ và cache tại Nexus.
-5. Xử lý nguồn Maven ngoài có xác thực, HTTPS, mạng và cache metadata.
-6. Kiểm soát quyền, bảo mật chuỗi cung ứng và vận hành CI/CD.
+1. Preparing the upstream URL and distinguishing hosted, proxy, and group repositories.
+2. Creating the Maven 2 proxy `maven-central-proxy` with appropriate policies.
+3. Configuring the `maven-public` group and Maven `settings.xml`.
+4. Testing a Maven dependency download; verifying local cache and Nexus cache.
+5. Handling external Maven sources requiring authentication, HTTPS, networking, and metadata caching.
+6. Enforcing access control, supply-chain security, and CI/CD operations.
 
-Các tên repository, domain `nexus.example.org`, gói nội bộ và địa chỉ nhà cung cấp là **ví dụ**. Tên trường, nút và giá trị mặc định của Nexus có thể khác nhau theo version/edition; kiểm tra tài liệu và UI của phiên bản triển khai trước khi áp dụng.
+Repository names, the `nexus.example.org` domain, internal packages, and vendor addresses are **examples**. Field labels, buttons, and defaults in Nexus may vary by version/edition; check the documentation and UI of your deployed version before applying changes.
 
-## 2. Maven proxy hoạt động như thế nào?
+## 2. How Does a Maven Proxy Work?
 
-### 2.1. Luồng request và cache theo nhu cầu
+### 2.1. Request flow and on-demand caching
 
-Giả sử CI cần thư viện `org.apache.commons:commons-lang3:3.14.0`. Maven lấy POM theo cấu trúc path:
+Suppose CI needs the library `org.apache.commons:commons-lang3:3.14.0`. Maven fetches the POM at path:
 
 ```text
 org/apache/commons/commons-lang3/3.14.0/commons-lang3-3.14.0.pom
 ```
 
-Nếu Maven được trỏ vào Nexus proxy, request đến:
+If Maven points to the Nexus proxy, the request goes to:
 
 ```text
 https://nexus.example.org/repository/maven-central-proxy/org/apache/commons/commons-lang3/3.14.0/commons-lang3-3.14.0.pom
@@ -40,26 +40,26 @@ sequenceDiagram
     participant B as Proxy cache / Blob store
     participant U as Maven Central (upstream)
     M->>N: GET commons-lang3-3.14.0.pom
-    N->>B: Kiểm tra cache và metadata
-    alt Nội dung trong cache còn dùng được
-        B-->>N: Trả byte POM đã lưu
-    else Cần truy xuất hoặc kiểm tra upstream
-        N->>U: HTTP request theo cache policy
-        U-->>N: Artifact, metadata hoặc HTTP status
-        N->>B: Lưu nội dung/metadata được cache
+    N->>B: Check cache and metadata
+    alt Cached content is still valid
+        B-->>N: Return stored POM bytes
+    else Need to fetch or revalidate upstream
+        N->>U: HTTP request per cache policy
+        U-->>N: Artifact, metadata, or HTTP status
+        N->>B: Store cached content/metadata
     end
-    N-->>M: Phản hồi cho Maven
+    N-->>M: Response to Maven
 ```
 
-Proxy **không tải trước toàn bộ Maven Central**. Nexus lấy từng asset khi có request. Lần đầu build có thể tải nhiều hơn file JAR trực tiếp: parent POM, BOM, dependency bắc cầu, plugin và POM của plugin. Những file đã cache có thể dùng lại theo chính sách; một phần nội dung chưa từng được tải sẽ không tự có sẵn khi upstream bị ngắt.
+A proxy **does not pre-download the entirety of Maven Central**. Nexus fetches each asset on demand. A first build often downloads far more than the direct JAR: parent POMs, BOMs, transitive dependencies, plugins, and plugin POMs. Cached files can be reused per policy; anything never previously requested will not automatically be available if upstream becomes unreachable.
 
-### 2.2. Hosted, proxy và group khác nhau ở đâu?
+### 2.2. How do hosted, proxy, and group differ?
 
-| Kiểu repository | Nguồn nội dung | Mục đích | Ví dụ |
+| Repository type | Content source | Purpose | Examples |
 | --- | --- | --- | --- |
-| **Hosted** | CI hoặc người có quyền publish | Lưu artifact nội bộ, release và snapshot | `maven-releases`, `maven-snapshots` |
-| **Proxy** | Upstream Maven repository | Tải theo nhu cầu, cache, phục vụ client qua Nexus | `maven-central-proxy` |
-| **Group** | Tập các hosted/proxy member | Gom thành một endpoint Maven đọc chung | `maven-public` |
+| **Hosted** | CI or authorized publishers | Stores internal artifacts, releases, and snapshots | `maven-releases`, `maven-snapshots` |
+| **Proxy** | Upstream Maven repository | On-demand fetch, caching, serving clients through Nexus | `maven-central-proxy` |
+| **Group** | Set of hosted/proxy members | Combines into a single shared Maven read endpoint | `maven-public` |
 
 ```mermaid
 flowchart LR
@@ -73,100 +73,100 @@ flowchart LR
     P --> BS
 ```
 
-Một group **không tự lưu bản sao vật lý riêng** của mọi asset thành viên. Hình minh họa cho các member dùng chung blob store; trên thực tế từng repository có thể được gán blob store khác nhau. Client thường đọc qua group, còn `mvn deploy` publish tới **hosted**.
+A group **does not store its own separate physical copy** of every member asset. The diagram shows members sharing a blob store; in practice, each repository can be assigned a different blob store. Clients typically read through the group, while `mvn deploy` publishes to **hosted**.
 
-### 2.3. Hai lớp cache không được nhầm lẫn
+### 2.3. Two cache layers that must not be confused
 
-- **Maven local repository** thường ở `~/.m2/repository` trên máy developer hoặc CI runner. Maven có thể dùng lại dependency mà không gửi request mới đến Nexus.
-- **Nexus proxy cache** nằm tại máy chủ Nexus, dùng chung cho các client đọc qua proxy/group tương ứng. Nexus lưu metadata và nội dung đã tải theo cơ chế quản lý repository/blob store.
+- **Maven local repository** normally lives at `~/.m2/repository` on developer machines or CI runners. Maven can reuse dependencies without sending new requests to Nexus.
+- **Nexus proxy cache** resides on the Nexus server and is shared across clients reading through that proxy/group. Nexus stores downloaded metadata and payloads according to its repository/blob store management.
 
-Xóa Maven local cache ở một runner không làm sạch cache của Nexus. Invalidate cache tại Nexus cũng không xóa file sẵn có ở mọi máy developer. Khi kiểm tra cache hit/miss, phải xác định đúng tầng.
+Clearing the Maven local cache on one runner does not clear Nexus's cache. Invalidating cache in Nexus does not delete files already sitting on every developer workstation. When checking cache hits/misses, identify the exact layer involved.
 
-## 3. Chuẩn bị trước khi tạo proxy
+## 3. Preparation Before Creating a Proxy
 
-### 3.1. Chọn upstream và policy
+### 3.1. Choosing upstream and policies
 
-| Thuộc tính | Lựa chọn ví dụ | Lý do |
+| Property | Example choice | Reason |
 | --- | --- | --- |
-| Format/type | **maven2 (proxy)** | Truy xuất Maven repository bên ngoài |
-| Name | `maven-central-proxy` | Tên rõ ràng, không trùng kho khác |
+| Format/type | **maven2 (proxy)** | Accesses an external Maven repository |
+| Name | `maven-central-proxy` | Clear name, does not collide with other repos |
 | Remote storage URL | `https://repo.maven.apache.org/maven2/` | Maven Central repository endpoint |
-| Version policy | **Release** | Phù hợp kho Maven Central chứa các release |
-| Layout policy | **Strict** | Maven repository layout chuẩn |
-| Blob store | Store được tổ chức phê duyệt | Quản lý byte artifact và dung lượng proxy cache |
-| Online | Bật | Cho phép Nexus phục vụ qua proxy |
-| HTTP/TLS | HTTPS upstream được xác thực chứng chỉ | Bảo vệ nội dung và kết nối |
-| Group tiêu thụ | `maven-public` | Maven client đọc từ một URL được quản lý |
+| Version policy | **Release** | Matches Maven Central containing releases |
+| Layout policy | **Strict** | Standard Maven repository layout |
+| Blob store | Org-approved store | Manages artifact bytes and proxy cache capacity |
+| Online | Enabled | Allows Nexus to serve through the proxy |
+| HTTP/TLS | Certificate-verified HTTPS upstream | Protects content and transport |
+| Consuming group | `maven-public` | Maven clients read from one managed URL |
 
-**Không dùng** trang tìm kiếm `https://search.maven.org/` làm **Remote storage URL**; đó không phải lựa chọn cơ sở URL Maven repository được mô tả ở đây. URL phải trỏ tới endpoint phục vụ layout Maven 2.
+**Do not use** the search website `https://search.maven.org/` as the **Remote storage URL**; that is not the Maven repository base URL described here. The URL must point to an endpoint serving the Maven 2 layout.
 
-Với một repository vendor, chọn URL **Maven repository thực** của họ. Cần biết vendor phục vụ release, snapshot hay cả hai; yêu cầu xác thực; TLS CA; chính sách caching và giấy phép. Nếu kho không dùng layout chuẩn, đánh giá layout policy tương ứng theo tài liệu Nexus/upstream.
+For a vendor repository, use their **actual Maven repository URL**. Know whether the vendor serves releases, snapshots, or both; authentication requirements; TLS CA; caching policies; and licensing terms. If the repository does not follow standard layout, evaluate the layout policy against Nexus/upstream documentation.
 
-### 3.2. Kiểm tra nền tảng
+### 3.2. Infrastructure checks
 
-Trước khi lưu cấu hình:
+Before saving configuration:
 
-1. Nexus có thể truy cập DNS, TCP/443 và TLS tới upstream từ **máy/chạy container Nexus**, không chỉ từ laptop developer.
-2. Nếu công ty dùng outbound HTTP proxy, cấu hình đúng chức năng outbound proxy của Nexus và các ngoại lệ mạng.
-3. Blob store đủ dung lượng, có quyền ghi, backup và cleanup policy phù hợp.
-4. Người thao tác có quyền tạo/cấu hình repository; Maven/CI sau đó chỉ cần quyền đọc trong phạm vi đã cho phép.
-5. Kiểm tra repository/group hiện có để tránh tên trùng và xung đột dependency coordinates.
-6. Ghi lại phiên bản Nexus và đường tích hợp để đánh giá ảnh hưởng khi nâng cấp.
+1. Nexus can reach upstream DNS, TCP/443, and TLS from the **Nexus host/container**, not just from a developer laptop.
+2. If your company uses an outbound HTTP proxy, configure Nexus's outbound proxy settings and non-proxy host exclusions properly.
+3. The blob store has enough space, write permissions, backups, and an appropriate cleanup policy.
+4. The operator has repository create/configure privileges; Maven/CI afterward only need read permissions within approved scope.
+5. Check existing repositories/groups to avoid duplicate names and dependency coordinate collisions.
+6. Document the Nexus version and integration path to evaluate upgrade impacts later.
 
-## 4. Tạo Maven Central proxy trong giao diện Nexus
+## 4. Creating a Maven Central Proxy in the Nexus UI
 
-Đăng nhập bằng tài khoản quản trị được ủy quyền, mở **Administration → Repository → Repositories** (nhãn UI có thể khác), chọn **Create repository** và **maven2 (proxy)**.
+Sign in with an authorized admin account, open **Administration → Repository → Repositories** (UI labels may vary), click **Create repository**, and select **maven2 (proxy)**.
 
-### Bước 1. Đặt tên và Remote storage
+### Step 1. Set name and Remote storage
 
-Nhập:
+Enter:
 
 ```text
 Name:           maven-central-proxy
 Remote storage: https://repo.maven.apache.org/maven2/
 ```
 
-Sau khi lưu, URL mà **Maven client** gọi thường có dạng:
+After saving, the URL called by **Maven clients** typically looks like:
 
 ```text
 https://nexus.example.org/repository/maven-central-proxy/
 ```
 
-Đừng nhầm hai URL: **Remote storage** là hướng Nexus → upstream; **Nexus repository URL** là hướng Maven/CI → Nexus. Nếu developer có internet nhưng server Nexus bị firewall chặn, Maven qua Nexus vẫn không tải được package chưa cache.
+Do not confuse the two URLs: **Remote storage** is Nexus → upstream; **Nexus repository URL** is Maven/CI → Nexus. If developers have Internet access yet the Nexus server is blocked by a firewall, Maven routed through Nexus will still fail to download uncached packages.
 
-### Bước 2. Chọn policy
+### Step 2. Choose policies
 
-- **Version policy: Release.** Maven Central dùng cho release. Đối với nguồn snapshot chuyên biệt, tạo proxy riêng nếu được hỗ trợ và cấu hình policy phù hợp; không kỳ vọng Maven Central chứa snapshot nội bộ.
-- **Layout policy: Strict.** Ưu tiên tuân thủ Maven 2 repository layout. Chỉ dùng tùy chọn permissive nếu upstream thực tế không chuẩn và tổ chức đã đánh giá rủi ro.
-- **Content disposition** và các trường chuyên biệt khác: giữ cấu hình mặc định được hỗ trợ trừ khi có yêu cầu có thể kiểm chứng.
+- **Version policy: Release.** Maven Central is for releases. For specialized snapshot sources, create a separate proxy if supported and configure the matching policy; do not expect Maven Central to host internal snapshots.
+- **Layout policy: Strict.** Prefer enforcing Maven 2 repository layout compliance. Only use permissive mode if the real upstream is non-standard and the organization has assessed the risk.
+- **Content disposition** and other specialized fields: keep supported defaults unless there is a verifiable requirement.
 
-Không cần làm cho mọi repository đều dùng `Mixed`. Release và snapshot có ngữ nghĩa cập nhật khác nhau; tách kho giúp quản lý policy, caching và quyền rõ hơn.
+There is no reason to set every repository to `Mixed`. Releases and snapshots have different update semantics; separating repositories clarifies policy, caching, and permissions.
 
-### Bước 3. Chọn blob store, trạng thái Online và cache
+### Step 3. Choose blob store, Online status, and caching
 
-Chọn blob store của tổ chức và kiểm tra repo ở trạng thái **Online**. Nội dung proxy tải từ Central có thể làm tăng dung lượng; cần chính sách dọn cache hợp lý, khác với hosted release nội bộ cần giữ để rollback.
+Select the organization's blob store and verify the repository is **Online**. Proxy content pulled from Central can consume significant storage; set an appropriate cache cleanup policy, distinct from internal hosted releases that must be retained for rollbacks.
 
-Trong các phiên bản Nexus Repository 3, UI có thể có các trường:
+In Nexus Repository 3 versions, the UI may expose these fields:
 
-| Cấu hình | Ảnh hưởng |
+| Setting | Effect |
 | --- | --- |
-| Maximum component age | Khi nào các thành phần/nội dung cần được kiểm tra lại với upstream theo cơ chế proxy cache |
-| Maximum metadata age | Tần suất/tình huống refresh metadata của package |
-| Negative cache | Lưu tạm kết quả “not found” để giảm request lặp lại |
-| HTTP request / connection timeout | Giới hạn chờ hoặc hành vi khi upstream chậm |
-| Cleanup policy | Xác định điều kiện dọn nội dung cache không còn cần thiết |
+| Maximum component age | When components/contents must be revalidated against upstream per proxy cache mechanism |
+| Maximum metadata age | How often/under what conditions package metadata is refreshed |
+| Negative cache | Temporarily caches "not found" responses to reduce repeated upstream requests |
+| HTTP request / connection timeout | Wait limits or behavior when upstream is slow |
+| Cleanup policy | Criteria for purging cached content no longer needed |
 
-Giá trị mặc định và ngữ nghĩa số `0` có thể khác theo phiên bản/trường. Tránh sao chép một bộ TTL tùy ý. Bắt đầu từ mặc định phù hợp, đo thực tế và chỉ điều chỉnh nếu có mục tiêu rõ ràng.
+Defaults and the meaning of `0` can vary by version and field. Avoid copying arbitrary TTL values. Start from sensible defaults, measure real behavior, and tune only with a clear goal.
 
-### Bước 4. Lưu và xác nhận
+### Step 4. Save and verify
 
-Trước khi chọn **Create repository/Save**, kiểm tra định dạng đúng `maven2 proxy`, upstream đúng URL, version/layout policy đúng, blob store có thể ghi và mạng HTTPS sẵn sàng. Maven Central công khai thường không cần user/password upstream.
+Before clicking **Create repository/Save**, confirm the format is `maven2 proxy`, upstream URL is correct, version/layout policies match, blob store is writable, and HTTPS networking is ready. Public Maven Central normally requires no upstream username/password.
 
-Khi đã tạo, Nexus cung cấp endpoint cho repo theo tên. Repository proxy dùng để phục vụ yêu cầu đọc; **không phải endpoint cho `mvn deploy` artifact nội bộ**.
+Once created, Nexus exposes an endpoint under the repository name. Proxy repositories serve read requests; **they are not targets for `mvn deploy` of internal artifacts**.
 
-## 5. Kiểm tra proxy bằng một artifact thật
+## 5. Testing the Proxy with a Real Artifact
 
-Dùng một gói Maven public đã biết, ví dụ:
+Use a known public Maven package, for example:
 
 ```text
 groupId:    org.apache.commons
@@ -174,13 +174,13 @@ artifactId: commons-lang3
 version:    3.14.0
 ```
 
-Tệp POM tương ứng có path:
+Its corresponding POM path is:
 
 ```text
 org/apache/commons/commons-lang3/3.14.0/commons-lang3-3.14.0.pom
 ```
 
-### 5.1. Kiểm tra trực tiếp qua curl
+### 5.1. Testing directly via curl
 
 ```bash
 curl --fail --location --show-error \
@@ -189,44 +189,44 @@ curl --fail --location --show-error \
   'https://nexus.example.org/repository/maven-central-proxy/org/apache/commons/commons-lang3/3.14.0/commons-lang3-3.14.0.pom'
 ```
 
-Nếu URL được bảo vệ, dùng `curl --user USERNAME` để nhập mật khẩu tương tác (nếu cơ chế Basic Auth được hỗ trợ), không gắn mật khẩu vào URL/shell history. Với Windows PowerShell, có thể cần gọi `curl.exe` để tránh alias khác.
+If the URL is protected, use `curl --user USERNAME` to enter the password interactively (if Basic Auth is supported), avoiding passwords in URLs or shell history. On Windows PowerShell, call `curl.exe` to avoid the built-in alias.
 
-HTTP 200 và POM hợp lệ xác nhận Nexus có thể phục vụ asset. Nhưng một yêu cầu thành công **không chứng minh nó vừa lấy dữ liệu trực tiếp từ Central**; gói có thể đã nằm trong cache. Kiểm chứng checksum/signature theo mức độ quan trọng của package và nguồn tin cậy.
+HTTP 200 and a valid POM confirm Nexus can serve the asset. However, a single successful request **does not prove it was freshly fetched from Central**; the package may already be cached. Verify checksums/signatures according to package criticality and trust requirements.
 
-Khi thất bại, phân biệt status: 401/403 liên quan xác thực và quyền, 404 liên quan path/version/policy/negative cache, 5xx có thể do lỗi proxy hoặc upstream. Tránh suy luận từ một mã HTTP khi chưa xem log/URL thực tế.
+On failure, distinguish status codes: 401/403 indicates authentication and permissions, 404 points to path/version/policy/negative cache, and 5xx may be a proxy or upstream error. Avoid jumping to conclusions from a single HTTP code without checking logs and the actual URL.
 
-### 5.2. Kiểm tra cache trong Nexus
+### 5.2. Inspecting cache in Nexus
 
-Mở phần duyệt assets/components của `maven-central-proxy` và tìm gói vừa lấy. Proxy thường cache theo **nhu cầu**, không có sẵn danh sách đầy đủ mọi phiên bản trên upstream. Maven local cache có thể che giấu request khi thử từ máy phát triển; bài kiểm tra Maven riêng ở phần sau sử dụng local repo cô lập để tránh điều này.
+Open the assets/components browser for `maven-central-proxy` and search for the downloaded package. Proxies cache **on demand**, so they do not hold a complete catalog of every upstream version. Maven's local cache can hide requests when testing from a dev machine; the Maven test later in this lesson uses an isolated local repo to prevent this.
 
-## 6. Tạo Maven group để gom hosted và proxy
+## 6. Creating a Maven Group to Combine Hosted and Proxy
 
-Khi tổ chức có repository nội bộ và bên ngoài, client thường đọc qua một group:
+When an organization has both internal and external repositories, clients usually read through a single group:
 
 ```text
 maven-public (maven2 group)
   - maven-releases       (hosted)
-  - maven-snapshots      (hosted, nếu người dùng được phép đọc snapshot)
+  - maven-snapshots      (hosted, if users are permitted to read snapshots)
   - maven-central-proxy  (proxy)
 ```
 
-Trong Nexus, chọn **Create repository → maven2 (group)**, đặt tên `maven-public` và thêm member theo nhu cầu. Xem kỹ **thứ tự member và hành vi resolution** theo phiên bản: nếu cùng Maven coordinates tồn tại ở nhiều member, kết quả trả về có thể phụ thuộc thứ tự và trạng thái cache.
+In Nexus, select **Create repository → maven2 (group)**, name it `maven-public`, and add the required members. Carefully review **member order and resolution behavior** for your version: if the same Maven coordinates exist in multiple members, returned content can depend on order and cache state.
 
-Đừng đưa snapshot vào group công khai chỉ vì nó sẵn có. Một số tổ chức cần group riêng cho developer, CI build hoặc release production. Với namespace gói nội bộ, dùng `groupId` do tổ chức quản lý và tránh trùng tọa độ với upstream công khai để giảm rủi ro dependency confusion.
+Do not add snapshots to a public group just because it is available. Some organizations maintain separate groups for developers, CI builds, or production releases. For internal packages, use a `groupId` owned by the organization and avoid coordinate overlaps with public upstreams to reduce dependency confusion risks.
 
-Sau khi lưu, endpoint client:
+After saving, the client endpoint is:
 
 ```text
 https://nexus.example.org/repository/maven-public/
 ```
 
-**Group dùng cho resolve**, còn publish release cần đích `maven-releases` (hosted) và snapshot cần `maven-snapshots` (hosted). Quyền đọc group/member phụ thuộc cấu hình Nexus và chính sách, nên kiểm tra với service account client thật.
+**Groups are for resolution**, whereas release publishing must target `maven-releases` (hosted) and snapshot publishing must target `maven-snapshots` (hosted). Read permissions on groups/members depend on Nexus configuration and policies, so verify with real client service accounts.
 
-## 7. Cấu hình Maven settings.xml và thử build
+## 7. Configuring Maven settings.xml and Running a Test Build
 
-### 7.1. Mirror toàn bộ repository Maven phù hợp
+### 7.1. Mirroring applicable Maven repositories
 
-Ví dụ `settings.xml`:
+Example `settings.xml`:
 
 ```xml
 <settings xmlns="http://maven.apache.org/SETTINGS/1.2.0">
@@ -240,13 +240,13 @@ Ví dụ `settings.xml`:
 </settings>
 ```
 
-`mirrorOf="*"` hướng các repository Maven mà mirror áp dụng về endpoint group, bao gồm việc tải plugin theo cơ chế Maven. Nếu tổ chức dùng thêm file repository, localhost hoặc kho cần ngoại lệ, phải chỉnh quy tắc `mirrorOf` theo thiết kế, tránh mirror quá rộng.
+`mirrorOf="*"` redirects applicable Maven repositories—including plugin downloads per Maven's resolution rules—to the group endpoint. If your organization uses file repositories, localhost, or specific exclusions, adjust the `mirrorOf` rule by design instead of mirroring indiscriminately.
 
-Maven client cần trỏ tới **Nexus**. Việc Nexus đã tạo proxy không tự động thay đổi cấu hình Maven trên laptop và CI runner.
+Maven clients must be configured to point to **Nexus**. Creating a proxy in Nexus does not automatically reconfigure Maven on developer laptops and CI runners.
 
-### 7.2. Xác thực với Nexus
+### 7.2. Authenticating to Nexus
 
-Nếu group yêu cầu đăng nhập, Maven `settings.xml` cần phần `servers` có `id` khớp **mirror ID**:
+If the group requires login, Maven `settings.xml` needs a `servers` section whose `id` matches the **mirror ID**:
 
 ```xml
 <settings xmlns="http://maven.apache.org/SETTINGS/1.2.0">
@@ -267,11 +267,11 @@ Nếu group yêu cầu đăng nhập, Maven `settings.xml` cần phần `servers
 </settings>
 ```
 
-Đây là ví dụ dùng khả năng nội suy environment variables trong Maven settings; biến phải được cung cấp bằng secret manager/cấu hình CI an toàn. Không commit credential thật, không in file đã nội suy ra log, và không dùng tài khoản `admin` để resolve dependency. **Maven → Nexus** là một bộ credential, còn **Nexus → upstream vendor** (nếu cần) là bộ khác.
+This example uses Maven settings' environment variable interpolation; variables must be injected securely via a secret manager/CI config. Never commit real credentials, never print interpolated files to logs, and never use the `admin` account to resolve dependencies. **Maven → Nexus** is one credential pair, while **Nexus → upstream vendor** (if needed) is a separate pair.
 
-### 7.3. Tải thử với local Maven repository riêng
+### 7.3. Testing download with an isolated local Maven repository
 
-Trong môi trường lab/CI có Maven và `settings.xml` đã điều chỉnh:
+In a lab/CI environment with Maven and the configured `settings.xml`:
 
 ```bash
 mvn -B -ntp -s settings.xml \
@@ -280,228 +280,226 @@ mvn -B -ntp -s settings.xml \
   -Dartifact=org.apache.commons:commons-lang3:3.14.0
 ```
 
-Tham số `-Dmaven.repo.local=./.m2-nexus-proxy-test` dùng cache cục bộ riêng cho bài thử, giúp tránh ảnh hưởng từ cache có sẵn của developer. Lệnh có thể tải cả Maven Dependency Plugin và dependency transitives qua Nexus. Dùng `-ntp` để giảm output tiến độ tải, `-B` để chạy non-interactive.
+The parameter `-Dmaven.repo.local=./.m2-nexus-proxy-test` isolates the local cache for this test, avoiding interference from an existing developer cache. The command downloads both the Maven Dependency Plugin and transitive dependencies through Nexus. Use `-ntp` to reduce transfer progress noise and `-B` for non-interactive batch mode.
 
-Kiểm tra log Maven để xác nhận request đến `https://nexus.example.org/repository/maven-public/`, sau đó xem cache của proxy trong Nexus. Chạy lại cùng lệnh có thể nhanh hơn nhờ cả **Maven local cache** lẫn **Nexus proxy cache**. Muốn xác định cache hit/miss tại Nexus, hãy quan sát log/metrics server thay vì chỉ đo thời gian Maven.
+Inspect Maven logs to verify requests hit `https://nexus.example.org/repository/maven-public/`, then inspect the proxy cache in Nexus. Re-running the same command may be faster due to both **Maven local cache** and **Nexus proxy cache**. To verify Nexus cache hits/misses, examine server logs/metrics rather than relying solely on Maven elapsed time.
 
-Không cần xóa `~/.m2/repository` thực của người dùng hoặc xóa cache Nexus production. Thư mục local của ví dụ dùng riêng và có thể dọn khi chắc chắn không còn tiến trình khác sử dụng.
+Do not delete a user's real `~/.m2/repository` or clear the production Nexus cache. The local folder in this example is isolated and can be cleaned up once no other process uses it.
 
-## 8. Proxy đến kho Maven của nhà cung cấp hoặc đối tác
+## 8. Proxying a Vendor or Partner Maven Repository
 
-Không phải mọi dependency đều nằm ở Maven Central. Một dự án có thể dùng SDK thương mại, thư viện đối tác, repository mirror nội bộ hoặc kho Maven của nhà cung cấp. Khi đó có thể tạo một Maven 2 proxy khác thay vì để từng CI runner kết nối trực tiếp tới vendor.
+Not every dependency lives in Maven Central. Projects may rely on commercial SDKs, partner libraries, internal mirrors, or vendor Maven repositories. In such cases, create another Maven 2 proxy instead of letting individual CI runners connect directly to the vendor.
 
-Ví dụ cấu hình giả định:
+Hypothetical configuration example:
 
 ```text
 Proxy name:    vendor-maven-proxy
 Remote URL:    https://packages.vendor.example/maven/releases/
 Format/type:   maven2 (proxy)
 Version:       Release
-Layout:        Strict (nếu vendor tuân thủ Maven 2 layout)
-Group:         maven-public (chỉ khi được tổ chức phê duyệt)
+Layout:        Strict (if the vendor follows Maven 2 layout)
+Group:         maven-public (only if approved by the organization)
 ```
 
-URL ví dụ `packages.vendor.example` là placeholder, phải thay bằng **repository endpoint do vendor công bố**. Một số repository yêu cầu phiên bản, đường dẫn hoặc policy khác; đừng áp dụng mặc định của Maven Central nếu upstream không tương thích.
+The example URL `packages.vendor.example` is a placeholder and must be replaced with the **repository endpoint published by the vendor**. Some repositories require specific versions, paths, or policies; do not blindly apply Maven Central defaults if upstream is incompatible.
 
-### 8.1. Hai lớp xác thực khác nhau
+### 8.1. Two distinct authentication layers
 
-| Luồng kết nối | Credential cần ở đâu? | Ai phải có quyền? |
+| Connection flow | Where credentials live | Who should have access |
 | --- | --- | --- |
-| Maven/CI → Nexus | Maven `settings.xml` hoặc secret của client theo chính sách | User/service account được cấp quyền đọc Nexus |
-| Nexus proxy → Vendor upstream | Cấu hình HTTP Authentication của proxy repository trong Nexus | Tài khoản/token của upstream vendor |
-| CI publish → Nexus hosted | Credential deploy, khác tài khoản read nếu cần | Tài khoản CI được publish đúng hosted |
+| Maven/CI → Nexus | Maven `settings.xml` or client secrets per policy | Users/service accounts granted Nexus read access |
+| Nexus proxy → Vendor upstream | Proxy repository's HTTP Authentication config in Nexus | Upstream vendor account/token |
+| CI publish → Nexus hosted | Deploy credentials, separate from read accounts if needed | CI accounts authorized to publish to the hosted repo |
 
-Khi vendor yêu cầu Basic Authentication hoặc cơ chế được Nexus hỗ trợ, cấu hình tại **HTTP Authentication** của proxy theo giao diện và tài liệu phiên bản Nexus. Giữ credentials upstream trong cơ chế secrets an toàn của Nexus/hạ tầng, hạn chế người quản trị có thể xem/sửa và thiết kế rotation. Không phát tán username/password vendor tới mọi developer nếu mục tiêu là kiểm soát truy xuất qua Nexus.
+When a vendor requires Basic Authentication or another mechanism supported by Nexus, configure it under the proxy's **HTTP Authentication** per your Nexus version's UI and documentation. Store upstream credentials in Nexus/infrastructure secure storage, restrict who can view/edit them, and plan credential rotation. Do not distribute vendor usernames/passwords to every developer when the goal is centralizing access through Nexus.
 
-Nếu upstream sử dụng client certificate, token header đặc thù hoặc cơ chế đăng nhập không được Nexus hỗ trợ trực tiếp, phải xác minh capability và hợp đồng truy cập. Không nhúng thông tin nhạy cảm vào URL theo dạng `https://user:password@...`.
+If the upstream requires client certificates, custom token headers, or an auth scheme not directly supported by Nexus, verify product capabilities and access agreements. Never embed sensitive credentials in URLs like `https://user:password@...`.
 
-### 8.2. Proxy mạng doanh nghiệp, TLS và redirect
+### 8.2. Corporate outbound proxy, TLS, and redirects
 
-Máy Nexus (hoặc container/pod của Nexus) cần truy cập upstream. Nếu đi qua outbound HTTP/HTTPS proxy, cấu hình **HTTP proxy của Nexus** theo khả năng của sản phẩm; lưu ý exclude/non-proxy hosts. Nếu vendor dùng CA riêng, cần trust store/cơ chế tin cậy chứng chỉ đúng chuẩn. **Không tắt kiểm tra TLS** để bỏ qua lỗi chứng chỉ.
+The Nexus host (or Nexus container/pod) needs connectivity to upstream. If egress traverses an outbound HTTP/HTTPS proxy, configure **Nexus HTTP proxy** settings per product capabilities, remembering exclude/non-proxy hosts. If a vendor uses a private CA, configure the trust store/certificate trust properly. **Never disable TLS verification** to bypass certificate errors.
 
-Upstream có thể trả redirect sang domain khác; domain đích vẫn phải được mạng, TLS và chính sách bảo mật cho phép. Giám sát lỗi DNS, route, timeout, 401/403, 404 và 5xx tại Nexus để phân biệt lỗi vendor với lỗi của Maven client.
+Upstreams may issue redirects to another domain; target domains must also be permitted by networking, TLS, and security policies. Monitor DNS, routing, timeouts, 401/403, 404, and 5xx errors in Nexus to separate vendor failures from Maven client errors.
 
-### 8.3. Có nên thêm proxy vendor vào group chung?
+### 8.3. Should a vendor proxy be added to a shared group?
 
-Chỉ thêm nếu người dùng group thực sự được phép tải gói vendor và giấy phép phân phối/cache cho phép. Group chung có thể tạo rủi ro **xung đột Maven coordinates** hoặc vô tình cung cấp gói có giấy phép hạn chế cho quá nhiều user.
+Only add it if users of that group are actually permitted to download vendor packages and licensing/caching terms allow it. A shared group can introduce risks of **Maven coordinate collisions** or inadvertently exposing license-restricted packages to too many users.
 
-Một lựa chọn khác là group riêng cho nhóm dùng vendor, kèm role/read permission phù hợp. Quyết định phải dựa vào danh sách dependency, quyền, nguồn gói được phê duyệt và chính sách tổ chức.
+An alternative is a dedicated group for the team using the vendor, paired with scoped read permissions. Base the decision on dependency inventories, access rights, approved package sources, and organizational policy.
 
-## 9. Hiểu cache metadata, negative cache và cách làm mới
+## 9. Understanding Metadata Cache, Negative Cache, and Refreshing
 
-### 9.1. Positive cache và metadata cache
+### 9.1. Positive cache and metadata cache
 
-Nexus proxy có thể lưu POM, JAR và metadata để giảm request lặp lại. Tuy nhiên **cache age không phải một lời hứa mọi request đều gọi upstream sau đúng N phút**: hành vi còn phụ thuộc loại tài nguyên, chính sách của phiên bản Nexus, trạng thái upstream và request client.
+A Nexus proxy caches POMs, JARs, and metadata to cut down repeated requests. However, **cache age is not a guarantee that every request calls upstream after exactly N minutes**: actual behavior also depends on resource type, Nexus version policies, upstream state, and client requests.
 
-Một số tiêu chí cần đánh giá:
+Factors to evaluate:
 
-- **Component age:** thời gian/điều kiện nội dung cần được revalidate theo cơ chế proxy cache.
-- **Metadata age:** khi nào Nexus kiểm tra lại thông tin về version, snapshot, Maven metadata.
-- **Cleanup policy:** giúp giới hạn dung lượng proxy cache nhưng có thể yêu cầu Nexus tải lại nội dung khi client yêu cầu sau đó.
-- **Timeout/retry:** quyết định cách ứng dụng chờ và xử lý upstream chậm, không tự đảm bảo không gián đoạn.
+- **Component age:** duration/conditions before cached content must be revalidated per proxy cache rules.
+- **Metadata age:** when Nexus rechecks version, snapshot, and Maven metadata information.
+- **Cleanup policy:** caps proxy cache storage growth, though it may cause Nexus to re-fetch content when clients later request it.
+- **Timeouts/retries:** govern how Nexus waits on and handles slow upstreams, without guaranteeing zero disruption.
 
-Release và snapshot có hành vi cập nhật khác nhau. Với Maven Central proxy tập trung release, kiểm soát khả năng cập nhật metadata và việc giữ cache theo yêu cầu. Với upstream snapshot, metadata có thể thay đổi thường xuyên, cần policy riêng.
+Releases and snapshots have different update behaviors. For a Maven Central proxy focused on releases, control metadata refresh rates and cache retention as needed. For snapshot upstreams, metadata can change frequently and needs a dedicated policy.
 
-### 9.2. Negative cache: 404 sau khi upstream mới publish
+### 9.2. Negative cache: 404 right after upstream publishes
 
-Giả sử:
+Suppose:
 
-1. Maven yêu cầu `com.vendor:client:1.2.3` nhưng upstream chưa có version đó.
-2. Nexus proxy có thể cache kết quả **not found** (negative cache).
-3. Vendor publish version `1.2.3`.
-4. Maven thử lại quá sớm và Nexus vẫn trả lỗi cũ từ negative cache hoặc metadata chưa được làm mới.
+1. Maven requests `com.vendor:client:1.2.3`, which upstream does not have yet.
+2. The Nexus proxy caches the **not found** response (negative cache).
+3. The vendor publishes version `1.2.3`.
+4. Maven retries too soon, and Nexus still returns the cached error or stale metadata.
 
-Quy trình chẩn đoán đúng:
+Proper diagnostic workflow:
 
-1. Kiểm tra Maven coordinates/version/path và xác nhận asset thực sự có tại upstream bằng nguồn đáng tin cậy.
-2. Kiểm tra version/layout policy của proxy, trạng thái Online và quy tắc auth.
-3. Xem cấu hình negative cache, metadata age, log và thời hạn hết hạn.
-4. Kiểm tra Maven local cache và những file trạng thái download thất bại như `.lastUpdated`.
-5. Khi có lý do và quyền phù hợp, dùng **Invalidate cache**/refresh theo chức năng được Nexus hỗ trợ, rồi thử lại có kiểm soát.
+1. Verify Maven coordinates/version/path and confirm the asset genuinely exists upstream via a trusted check.
+2. Check the proxy's version/layout policies, Online state, and auth rules.
+3. Inspect negative cache configuration, metadata age, logs, and expiration timers.
+4. Check Maven's local cache and failed-download marker files like `.lastUpdated`.
+5. When justified and authorized, run **Invalidate cache**/refresh using supported Nexus operations, then retry in a controlled manner.
 
-Maven `-U` có thể yêu cầu kiểm tra cập nhật theo cơ chế Maven (đặc biệt snapshot/metadata), nhưng **không tự xóa negative cache của Nexus**. Ngược lại, invalidation ở Nexus cũng không tự xóa toàn bộ local Maven cache trên runner.
+Maven `-U` instructs Maven to check for updates per Maven rules (especially snapshots/metadata), yet **does not automatically clear Nexus's negative cache**. Conversely, invalidating cache on Nexus does not clear local Maven caches across runners.
 
-### 9.3. Không xóa cache diện rộng tùy tiện
+### 9.3. Do not wipe caches broadly without cause
 
-Nếu nhiều pipeline phụ thuộc vào một proxy, vô hiệu hóa/xóa cache diện rộng có thể tạo làn sóng tải lại package, làm chậm CI, tăng băng thông và gây áp lực cho vendor/Maven Central. Xóa logic có thể chưa giải phóng đĩa ngay, vì blob store còn có tác vụ bảo trì/compaction tùy phiên bản.
+If many pipelines share a proxy, broadly invalidating/clearing its cache can trigger a wave of re-downloads, slowing CI, spiking bandwidth, and stressing the vendor or Maven Central. Logical deletion also may not free disk immediately, as blob stores rely on maintenance/compaction tasks depending on the version.
 
-Ưu tiên xử lý đúng repository/path và quan sát số liệu trước. Với hosted release, yêu cầu lưu giữ phục vụ rollback có thể chặt hơn proxy cache; không áp chung cleanup policy cho hai loại kho.
+Target specific repositories/paths and inspect metrics first. Hosted releases typically have stricter retention requirements for rollbacks than proxy caches; never apply the same cleanup policy blindly to both repository types.
 
-## 10. Phân quyền và an toàn chuỗi cung ứng
+## 10. Access Control and Supply-Chain Safety
 
-### 10.1. Quyền tối thiểu cho Maven và CI
+### 10.1. Least privilege for Maven and CI
 
-| Đối tượng | Quyền cần ưu tiên |
+| Actor | Preferred permissions |
 | --- | --- |
-| Developer dùng Maven | Read trên `maven-public` hoặc endpoint được phép; browse nếu thực sự dùng giao diện |
-| CI chỉ build/test | Read dependency và Maven plugin từ Nexus |
-| CI phát hành release | Publish trên hosted phù hợp với format và quy trình release |
-| Người cấu hình proxy | Privilege quản trị repository/cache/upstream credential cần thiết |
-| Production lấy artifact đã duyệt | Read artifact đích; không cần quyền xóa hay chỉnh repository |
+| Developer using Maven | Read on `maven-public` or approved endpoints; browse only if UI access is actually used |
+| Build/test-only CI | Read dependencies and Maven plugins from Nexus |
+| Release-publishing CI | Publish on the hosted repo matching the format and release workflow |
+| Proxy administrator | Admin privileges required to manage repositories/caches/upstream credentials |
+| Production pulling approved artifacts | Read target artifacts; no delete or repository edit privileges |
 
-**Không cấp** tài khoản quản trị hoặc `add/edit/delete` cho người chỉ cần `mvn verify`. Quyền truy cập group và repository member cần được xác minh trong cấu hình Nexus thực tế. CI chạy trong môi trường cách ly phải dùng credential đọc phù hợp và được cấp qua secret manager.
+**Never grant** admin accounts or `add/edit/delete` to users who only run `mvn verify`. Group and member repository permissions should be verified against your actual Nexus configuration. CI running in isolated environments must use scoped read credentials injected from a secret manager.
 
-### 10.2. Ngăn trùng tọa độ và dependency confusion
+### 10.2. Preventing coordinate collisions and dependency confusion
 
-Một group chứa hosted nội bộ và proxy công khai có thể gặp artifact có **cùng `groupId:artifactId:version`** ở nhiều member. Nếu byte khác nhau, Maven có thể lấy nguồn ngoài dự định tùy thứ tự resolution và trạng thái metadata/cache.
+A group combining internal hosted repositories and a public proxy can encounter artifacts sharing the **same `groupId:artifactId:version`** across members. If bytes differ, Maven may pull an unintended source depending on resolution order and metadata/cache state.
 
-Biện pháp quản trị:
+Governance controls:
 
-1. Đặt namespace `groupId` nội bộ thuộc domain/tổ chức quản lý.
-2. Bảo vệ release khỏi redeploy/overwrite trái phép; ghi version và checksum/digest của artifact đã phát hành.
-3. Kiểm tra thứ tự member của group và xử lý trùng tọa độ theo chính sách.
-4. Ghim version của dependency và plugin; tránh dải version động khi yêu cầu build tái lập.
-5. Bổ sung kiểm tra checksum/signature, nguồn gói, license, CVE, SBOM hoặc kiểm soát an ninh khác khi cần.
+1. Choose an internal `groupId` namespace rooted in a domain owned/managed by the organization.
+2. Protect releases against unauthorized redeploy/overwrite; record versions and checksums/digests of published artifacts.
+3. Review group member ordering and handle duplicate coordinates per policy.
+4. Pin dependency and plugin versions; avoid dynamic version ranges when reproducible builds are required.
+5. Supplement with checksum/signature verification, package provenance, license, CVE, SBOM, or other security controls as needed.
 
-Nexus proxy giúp tập trung truy cập nhưng **không tự xác nhận mọi gói từ upstream an toàn hoặc hợp pháp**.
+A Nexus proxy centralizes access, yet **does not automatically guarantee every upstream package is safe or legitimate**.
 
-### 10.3. Vận hành có thể quan sát
+### 10.3. Observable operations
 
-Theo dõi dung lượng blob store/cache, lỗi 4xx/5xx, độ trễ request, timeout upstream, DNS/TLS và log Nexus. Số liệu cache hit/miss có thể phụ thuộc edition, plugin hoặc giải pháp quan sát. Thử lỗi upstream cần đánh giá package nào đã cache và nhóm pipeline nào còn cần tải dependency mới.
+Monitor blob store/cache capacity, 4xx/5xx error rates, request latency, upstream timeouts, DNS/TLS errors, and Nexus logs. Cache hit/miss metrics may depend on edition, plugins, or observability tooling. When upstream outages occur, evaluate which packages are already cached and which pipelines still need uncached dependencies.
 
-## 11. Tích hợp Maven proxy vào pipeline CI/CD
+## 11. Integrating a Maven Proxy into CI/CD Pipelines
 
-Một luồng điển hình:
+A typical flow:
 
 ```mermaid
 flowchart TD
-    G["Git commit + pom.xml"] --> CI["CI checkout đúng commit"]
-    CI --> M["mvn verify với Nexus settings.xml"]
-    M --> L["Maven local repository của runner"]
+    G["Git commit + pom.xml"] --> CI["CI checks out exact commit"]
+    CI --> M["mvn verify with Nexus settings.xml"]
+    M --> L["Runner's Maven local repository"]
     M --> GR["Nexus maven-public group"]
-    GR --> H["Hosted nội bộ"]
+    GR --> H["Internal hosted"]
     GR --> P["Maven Central proxy"]
     P --> U["Maven Central"]
-    M --> T{"Build/test đạt?"}
-    T -- Không --> F["Ghi nhận lỗi và dừng"]
-    T -- Có --> D["mvn deploy tới hosted"]
-    D --> A["Artifact version + metadata build"]
+    M --> T{"Build/tests pass?"}
+    T -- No --> F["Log failure and stop"]
+    T -- Yes --> D["mvn deploy to hosted"]
+    D --> A["Artifact version + build metadata"]
 ```
 
-Khi chuẩn hóa pipeline:
+When standardizing pipelines:
 
-- Dùng cùng mirror URL Nexus cho developer/CI khi phù hợp, để kiểm soát nguồn tải.
-- Lưu `settings.xml` và credential trong hệ thống quản lý cấu hình/secrets, tránh lộ mật khẩu trong log.
-- Đặt `<distributionManagement>` của Maven POM trỏ tới **hosted release/snapshot**, không trỏ vào group/proxy.
-- Có thể giữ Maven local cache giữa các job để tối ưu tốc độ, nhưng phải quản lý khóa cache và không giả định nó là nơi lưu artifact đã phát hành.
-- Đo kết quả với runner cache trống nếu muốn kiểm thử khả năng truy xuất từ Nexus; đừng lấy một bản build đã cache hết dependency làm bằng chứng upstream đang khỏe.
-- Ghi liên hệ commit SHA, build run, artifact version và checksum/digest để truy vết phát hành/rollback.
+- Use the same Nexus mirror URL across developers and CI where appropriate to control download sources.
+- Store `settings.xml` and credentials in configuration/secret management, keeping passwords out of logs.
+- Point `<distributionManagement>` in Maven POMs to **hosted release/snapshot**, never to a group or proxy.
+- You may persist Maven local caches across jobs for speed, provided cache keys are managed and local caches are never treated as published artifact storage.
+- Run builds against an empty runner cache when testing retrieval from Nexus; never treat a fully cached local build as proof that upstream is healthy.
+- Link commit SHA, build run, artifact version, and checksum/digest for release traceability and rollbacks.
 
-Lệnh build ví dụ:
+Example build command:
 
 ```bash
 mvn -B -ntp -s settings.xml clean verify
 ```
 
-Lệnh này build và test theo lifecycle đến phase verify; **không tự publish artifact**. Bước `mvn deploy` cần được kiểm soát và cấu hình quyền/đích riêng.
+This builds and tests through the `verify` lifecycle phase; **it does not publish artifacts**. `mvn deploy` must be separately gated with dedicated credentials and target repositories.
 
-## 12. Xử lý sự cố Maven proxy
+## 12. Troubleshooting Maven Proxies
 
-| Triệu chứng | Nguyên nhân có thể | Kiểm tra ưu tiên |
+| Symptom | Possible cause | Priority checks |
 | --- | --- | --- |
-| Maven nhận `401/403` từ Nexus | User/token sai, quyền read không đủ, `mirror` và `server id` không khớp | URL Maven gọi, credential source, role và log mà không in secret |
-| Nexus nhận `401/403` từ vendor | Auth upstream thiếu/sai hoặc token hết hạn | Cấu hình HTTP Authentication tại Nexus proxy, trạng thái tài khoản vendor |
-| Maven nhận 404 với package mới publish | Coordinates/path sai, version policy, negative cache, metadata/local cache | Xác nhận upstream có gói, kiểm tra TTL, log và invalidation khi cần |
-| Máy developer gọi Central được nhưng Nexus không | Firewall hoặc outbound proxy/DNS/TLS của Nexus server | Thử từ mạng Nexus, kiểm tra forward proxy và trust store |
-| Lỗi `PKIX path building failed` | CA hoặc chứng chỉ TLS không được tin cậy | Kiểm tra chain và cấu hình trust theo tài liệu, không bỏ qua TLS validation |
-| `502/503/504`, timeout hoặc tải rất chậm | Upstream mất kết nối/quá tải hoặc storage/Nexus chậm | Log hai phía, trạng thái mạng, health, timeout và cache |
-| Maven build nhanh nhưng proxy không có request mới | Dependency nằm trong local cache của Maven | Kiểm tra `~/.m2/repository` hoặc dùng repo local thử nghiệm |
-| Group không trả package nội bộ | Hosted không là member, version không tồn tại, xung đột thứ tự/quyền | Membership, đúng endpoint group, auth và asset path |
-| CI `mvn deploy` lên `maven-public` lỗi | Group không phải hosted để publish | Kiểm tra `distributionManagement` trỏ hosted và quyền ghi |
-| Snapshot không tìm thấy trong Central proxy | Maven Central proxy release không chứa snapshot mong đợi | Chọn hosted snapshot hoặc upstream snapshot được phê duyệt |
-| UI proxy không liệt kê mọi gói ở Central | Proxy chưa cache những gói chưa ai yêu cầu | Thử một artifact thật; không coi proxy là index đầy đủ |
-| Đã cleanup nhưng đĩa vẫn nhiều | Blob store deletion/compaction hoặc retention | Kiểm tra task bảo trì và backend, không xóa blob trực tiếp |
+| Maven gets `401/403` from Nexus | Wrong user/token, insufficient read permission, `mirror` and `server id` mismatch | URL Maven calls, credential source, roles, and logs (without printing secrets) |
+| Nexus gets `401/403` from vendor | Missing/wrong upstream auth or expired token | Proxy HTTP Authentication config in Nexus, vendor account status |
+| Maven gets 404 on a newly published package | Wrong coordinates/path, version policy, negative cache, stale metadata/local cache | Confirm package exists upstream, check TTL, logs, and invalidate if needed |
+| Dev laptop reaches Central, Nexus cannot | Nexus server firewall, outbound proxy, DNS, or TLS issue | Test from Nexus network, inspect forward proxy and trust store |
+| `PKIX path building failed` error | Untrusted CA or TLS certificate, or broken chain | Verify cert chain and trust configuration per docs; never disable TLS validation |
+| `502/503/504`, timeouts, or very slow downloads | Upstream unreachable/overloaded or slow storage/Nexus | Logs on both sides, network status, health, timeouts, and cache |
+| Maven build is fast, yet proxy shows no new requests | Dependency served from Maven local cache | Check `~/.m2/repository` or test with an isolated local repo |
+| Group fails to return internal package | Hosted not a member, version missing, ordering/permission conflict | Membership, exact group endpoint, auth, and asset path |
+| CI `mvn deploy` to `maven-public` fails | Group is not a hosted publish target | Verify `distributionManagement` points to hosted and write privileges |
+| Snapshot not found in Central proxy | Release-only Maven Central proxy does not hold expected snapshot | Use hosted snapshot or an approved snapshot upstream |
+| Proxy UI does not list all Central packages | Proxy only caches packages someone requested | Test fetching a real artifact; do not treat proxy as a full upstream mirror index |
+| Cleaned up cache, yet disk usage stays high | Blob store deletion/compaction or retention pending | Check maintenance tasks and backend; never delete blobs manually |
 
-Có thể điều tra theo thứ tự **Maven client → Nexus repository/group và quyền → cache → mạng/upstream → blob store/storage → CI runtime**. Hạn chế thao tác xóa/invalidate trước khi đã xác định tầng lỗi và ảnh hưởng đến các build đang hoạt động.
+Investigate in the order **Maven client → Nexus repository/group & permissions → caches → network/upstream → blob store/storage → CI runtime**. Avoid deleting or invalidating caches before pinpointing the failing layer and assessing impact on active builds.
 
-## 13. Tình huống thực hành
+## 13. Practical Scenarios
 
-**Tình huống A.** Admin tạo proxy với Remote storage là `https://search.maven.org/`. Maven không truy xuất POM theo Maven 2 layout.
+**Scenario A.** An admin creates a proxy with Remote storage `https://search.maven.org/`. Maven fails to fetch POMs under the Maven 2 layout.
 
-**Đáp án:** Đổi Remote storage sang endpoint Maven repository phù hợp, ví dụ `https://repo.maven.apache.org/maven2/`. Trang tìm kiếm không thay cho repository URL; đồng thời kiểm tra outbound/TLS trên Nexus.
+**Answer:** Change Remote storage to the proper Maven repository endpoint, such as `https://repo.maven.apache.org/maven2/`. The search web UI does not replace the repository URL; also check outbound networking/TLS on Nexus.
 
-**Tình huống B.** Developer vẫn tải trực tiếp từ Central dù Nexus đã tạo proxy.
+**Scenario B.** Developers still download directly from Central even after Nexus proxy creation.
 
-**Đáp án:** Cấu hình Maven `settings.xml`, mirror hoặc repository URL của project/CI hướng tới Nexus. Tạo proxy trên server chưa tự đổi hành vi client.
+**Answer:** Configure Maven `settings.xml`, mirrors, or project/CI repository URLs to point to Nexus. Creating a proxy on the server does not automatically alter client behavior.
 
-**Tình huống C.** Vendor publish phiên bản mới ngay sau khi Nexus đã nhận 404. Runner CI vẫn thất bại.
+**Scenario C.** A vendor publishes a new version right after Nexus recorded a 404. CI runners still fail.
 
-**Đáp án:** Kiểm tra version/path/upstream, negative cache và metadata age ở Nexus, local Maven cache trên runner; dùng invalidation/refresh có kiểm soát khi cần. `mvn -U` không tự xóa cache âm của Nexus.
+**Answer:** Check version/path/upstream, Nexus negative cache and metadata age, and Maven local cache on the runner; perform controlled cache invalidation/refresh if necessary. `mvn -U` does not clear Nexus's negative cache on its own.
 
-**Tình huống D.** CI muốn publish `com.company:payment:2.0.0` lên `maven-public`.
+**Scenario D.** CI tries to publish `com.company:payment:2.0.0` to `maven-public`.
 
-**Đáp án:** Group là endpoint đọc; publish phải trỏ tới hosted release thích hợp cùng service account có quyền cần thiết. Không cấp quyền ghi rộng cho người chỉ resolve dependency.
+**Answer:** A group is a read endpoint; publishing must target the appropriate hosted release repository with a scoped service account. Do not grant broad write permissions to read-only dependency consumers.
 
-**Tình huống E.** Maven Central và hosted nội bộ đều có `com.company:shared:1.0.0` nhưng SHA-256 khác nhau.
+**Scenario E.** Maven Central and internal hosted both contain `com.company:shared:1.0.0`, yet their SHA-256 hashes differ.
 
-**Đáp án:** Đây là xung đột nguồn, có nguy cơ dependency confusion. Điều tra thứ tự group member, tọa độ, checksum và chính sách release. Chuẩn hóa namespace và loại bỏ sự mơ hồ.
+**Answer:** This is a source collision posing a dependency confusion risk. Investigate group member order, coordinates, checksums, and release policies. Standardize namespaces and eliminate ambiguity.
 
-**Tình huống F.** Vendor yêu cầu username/password cho repository, Maven client cũng yêu cầu đăng nhập Nexus.
+**Scenario F.** A vendor requires a username/password for their repository, and Maven clients also must authenticate to Nexus.
 
-**Đáp án:** Có hai cặp credentials độc lập: Nexus → vendor upstream và Maven → Nexus. Mỗi nơi cấp quyền và bảo vệ secrets theo phạm vi, không chia sẻ credential vendor cho toàn bộ client.
+**Answer:** There are two independent credential pairs: Nexus → vendor upstream and Maven → Nexus. Scope permissions and protect secrets separately in each place; do not share vendor credentials across all clients.
 
-**Tình huống G.** Maven build thành công trên máy đã warm local cache khi Nexus không có kết nối Internet.
+**Scenario G.** A Maven build succeeds on a machine with a warm local cache while Nexus has no Internet connectivity.
 
-**Đáp án:** Chưa chứng minh proxy có thể phục vụ tất cả dependency offline. Maven có thể không gửi request; Nexus cũng chỉ cache dữ liệu đã được lấy và còn được phục vụ theo chính sách.
+**Answer:** This does not prove the proxy can serve all dependencies offline. Maven may not have sent any requests; Nexus also only caches previously fetched artifacts that remain valid under policy.
 
-## 14. Checklist hoàn thành
+## 14. Completion Checklist
 
-- [ ] Repository `maven-central-proxy` được tạo đúng định dạng **maven2 (proxy)**.
-- [ ] Remote storage là `https://repo.maven.apache.org/maven2/` hoặc URL Maven upstream được phê duyệt.
-- [ ] Version/layout policy phù hợp nguồn, proxy online, blob store có dung lượng và quyền ghi.
-- [ ] Nexus server truy cập upstream qua DNS/HTTPS, trust TLS và forward proxy nếu cần.
-- [ ] Đã xem xét component age, metadata age, negative cache, timeout và cleanup policy.
-- [ ] Group `maven-public` chứa đúng member, có thứ tự hợp lý và không trùng coordinates không kiểm soát.
-- [ ] Maven `settings.xml` trỏ mirror tới Nexus; credentials nếu có được quản lý an toàn.
-- [ ] Đã tải thử POM/JAR thật qua proxy hoặc group bằng local repo Maven riêng.
-- [ ] Đã phân biệt Maven local cache và Nexus proxy cache khi đọc log/metrics.
-- [ ] Service account đọc khác quyền deploy hosted và quyền quản trị.
-- [ ] Có quy trình xử lý 401/403, 404 cached, DNS/TLS, timeout và lỗi upstream.
+- [ ] Repository `maven-central-proxy` created with the **maven2 (proxy)** format.
+- [ ] Remote storage is `https://repo.maven.apache.org/maven2/` or an approved upstream Maven URL.
+- [ ] Version/layout policies fit the source, proxy is online, and the blob store has capacity and write permissions.
+- [ ] Nexus server reaches upstream over DNS/HTTPS with proper TLS trust and forward proxy if required.
+- [ ] Evaluated component age, metadata age, negative cache, timeouts, and cleanup policy.
+- [ ] Group `maven-public` includes the right members in a deliberate order with no uncontrolled coordinate overlaps.
+- [ ] Maven `settings.xml` mirrors to Nexus; any required credentials are securely managed.
+- [ ] Tested downloading a real POM/JAR through the proxy or group using an isolated Maven local repo.
+- [ ] Distinguished Maven local cache from Nexus proxy cache when reading logs/metrics.
+- [ ] Read service accounts are separate from hosted deploy and administrative privileges.
+- [ ] Procedures exist for handling 401/403, cached 404s, DNS/TLS issues, timeouts, and upstream outages.
 
-## 15. Tổng kết
+## 15. Summary
 
-**Maven proxy repository** trong Nexus giúp developer và CI/CD truy xuất Maven Central hoặc một kho Maven bên ngoài qua hạ tầng kiểm soát tập trung. **Hosted** lưu gói nội bộ, **proxy** cache nội dung từ upstream theo yêu cầu, còn **group** cung cấp endpoint đọc thống nhất. Thành công của cấu hình phụ thuộc đúng Remote storage, policy Maven, blob store, cache, quyền truy cập và Maven settings.
+A **Maven proxy repository** in Nexus enables developers and CI/CD pipelines to access Maven Central or external Maven repositories through centrally controlled infrastructure. **Hosted** stores internal packages, **proxy** caches upstream content on demand, and **group** provides a unified read endpoint. A successful setup depends on the right Remote storage URL, Maven policies, blob store, cache settings, permissions, and Maven client configuration.
 
-Khi vận hành, cần phân biệt cache client với cache server; lỗi xác thực đến Nexus với lỗi credential từ Nexus tới vendor; và khả năng phục vụ artifact đã cache với tính khả dụng của upstream. Những phân biệt này giúp pipeline build/phát hành ổn định, dễ kiểm toán, dễ khôi phục và giảm rủi ro từ nguồn dependency.
-
-
+During operations, keep clear boundaries between client caches and server caches; authentication errors to Nexus versus Nexus-to-vendor credentials; and the ability to serve cached artifacts versus upstream availability. These distinctions keep build and release pipelines reliable, auditable, recoverable, and protected from dependency source risks.

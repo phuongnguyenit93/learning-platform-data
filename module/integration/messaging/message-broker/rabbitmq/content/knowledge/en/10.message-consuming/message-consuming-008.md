@@ -1,63 +1,63 @@
-# Single Active Consumer và chuyển quyền khi consumer ngừng hoạt động
+# Single Active Consumer and Failover When an Active Consumer Stops
 
-Khi nhiều instance của một ứng dụng cùng tiêu thụ một hàng đợi RabbitMQ, broker thường phân phối delivery cho nhiều consumer để **chia tải**. Nhưng không phải nghiệp vụ nào cũng thích hợp với cách xử lý song song: một số tác vụ cần giảm tranh chấp trạng thái, giữ thứ tự xử lý dễ dự đoán hơn, hoặc chỉ muốn một consumer nhận message trong khi các consumer khác luôn sẵn sàng tiếp quản. RabbitMQ hỗ trợ **Single Active Consumer (SAC)** cho trường hợp này.
+When multiple instances of an application consume from a RabbitMQ queue, the broker normally distributes deliveries across multiple consumers to **share load**. However, not every workload suits parallel processing: some tasks need lower state contention, more predictable processing order, or strictly one consumer receiving messages while others remain ready to take over. RabbitMQ supports **Single Active Consumer (SAC)** for this scenario.
 
-Trong SAC, **một queue có thể có nhiều consumer đăng ký, nhưng tại một thời điểm broker chỉ chọn một consumer active để nhận các delivery mới từ queue đó**. Những consumer còn lại ở trạng thái chờ (*standby*). Khi active consumer không còn khả dụng theo các điều kiện broker nhận biết được, RabbitMQ có thể chọn một consumer khác làm active mà ứng dụng không phải tự lập cơ chế leader election cho việc nhận message.
+With SAC, **a queue can have multiple registered consumers, yet at any point in time the broker selects only one active consumer to receive new deliveries from that queue**. The remaining consumers sit in a waiting state (*standby*). When the active consumer becomes unavailable under conditions detected by the broker, RabbitMQ can promote another registered consumer to active without requiring the application to build its own leader election for message delivery.
 
-Bài thuộc chương **Nhận thông điệp** của module `INTEGRATION_MESSAGING_MESSAGE_BROKER_RABBITMQ`, phục vụ việc xây dựng hệ thống nhắn tin bất đồng bộ với exchange, queue, binding và Java/Spring AMQP. Chúng ta sẽ học cách khai báo SAC, theo dõi chuyển quyền, xử lý ACK/NACK, prefetch, redelivery, retry/dead-letter, quorum queue, bảo mật và cluster. Điều quan trọng là hiểu rõ **SAC bảo đảm điều gì, không bảo đảm điều gì**.
+This lesson belongs to the **Message Consuming** chapter of module `INTEGRATION_MESSAGING_MESSAGE_BROKER_RABBITMQ`, supporting asynchronous messaging with exchanges, queues, bindings, and Java/Spring AMQP. We cover declaring SAC, observing failover, handling ACK/NACK, prefetch, redelivery, retry/dead-lettering, quorum queues, security, and clustering. Crucially, you must understand **what SAC guarantees and what it does not**.
 
-## 1. SAC giải quyết bài toán gì?
+## 1. What Problem Does SAC Solve?
 
-Giả sử Order Service publish sự kiện `orders.created` vào exchange `orders.events`, với binding tới queue `billing.ordered`. Billing Service có ba instance và muốn giữ nhiều instance online nhưng **chỉ một instance nhận message tại một thời điểm**.
+Suppose Order Service publishes `orders.created` events to exchange `orders.events`, bound to queue `billing.ordered`. Billing Service runs three instances and wants to keep multiple instances online, yet have **only one instance receive messages at a time**.
 
-**Không dùng SAC — competing consumers thông thường:**
+**Without SAC — standard competing consumers:**
 
 ```mermaid
 flowchart LR
     P["Order Service"] --> E["orders.events / exchange"]
     E --> Q["billing.ordered / queue"]
-    Q --> C1["Billing-1 nhận M1, M4"]
-    Q --> C2["Billing-2 nhận M2, M5"]
-    Q --> C3["Billing-3 nhận M3, M6"]
+    Q --> C1["Billing-1 gets M1, M4"]
+    Q --> C2["Billing-2 gets M2, M5"]
+    Q --> C3["Billing-3 gets M3, M6"]
 ```
 
-Hình minh họa một lịch giao khả dĩ, không phải bảo đảm round-robin. Nhiều consumer có thể nhận và xử lý message đồng thời; M2 có thể xử lý xong trước M1 nếu worker thứ hai nhanh hơn.
+The diagram shows one possible dispatch schedule, not a guaranteed round-robin split. Multiple consumers can receive and process messages simultaneously; M2 can finish before M1 if the second worker is faster.
 
-**Có SAC — một consumer active, những consumer khác standby:**
+**With SAC — one active consumer, others on standby:**
 
 ```mermaid
 flowchart LR
     P["Order Service"] --> E["orders.events / exchange"]
     E --> Q["billing.ordered / queue (SAC)"]
-    Q -->|"Delivery mới"| A["Billing-1 / ACTIVE"]
-    Q -.->|"Standby: chưa nhận delivery"| B["Billing-2 / WAITING"]
-    Q -.->|"Standby: chưa nhận delivery"| C["Billing-3 / WAITING"]
+    Q -->|"New deliveries"| A["Billing-1 / ACTIVE"]
+    Q -.->|"Standby: receives no deliveries"| B["Billing-2 / WAITING"]
+    Q -.->|"Standby: receives no deliveries"| C["Billing-3 / WAITING"]
 ```
 
-Nếu `Billing-1` rời đi hoặc connection/channel của nó bị đóng, RabbitMQ có thể chọn `Billing-2` hoặc `Billing-3` làm active. Queue và các message chưa hoàn tất không biến thành queue khác chỉ vì consumer nhận quyền thay đổi.
+If `Billing-1` leaves or its connection/channel closes, RabbitMQ can promote `Billing-2` or `Billing-3` to active. The queue and unfinished messages do not become a different queue merely because the active consumer changed.
 
-### Bốn khái niệm dễ nhầm
+### Four Concepts Often Confused
 
-| Khái niệm | Ý nghĩa | SAC có làm việc đó không? |
+| Concept | Meaning | Does SAC provide this? |
 | --- | --- | --- |
-| **Single active delivery target** | Broker chỉ gửi delivery mới từ một queue SAC tới một consumer active tại một thời điểm | **Có** |
-| **High availability của consumer** | Consumer standby có thể tiếp quản khi active không khả dụng | **Có**, nếu còn standby khỏe và queue khả dụng |
-| **Mutual exclusion cho mọi side effect** | Không thể có hai tiến trình nào đồng thời thao tác cùng dữ liệu nghiệp vụ | **Không**; tiến trình cũ có thể còn chạy bên ngoài broker khi quyền đã chuyển |
-| **Exactly-once và thứ tự commit tuyệt đối** | Mỗi event được xử lý đúng một lần, mọi DB commit luôn theo FIFO | **Không**; cần ACK đúng thời điểm, idempotency và kiểm soát concurrency |
+| **Single active delivery target** | Broker sends new deliveries from one SAC queue to only one active consumer at a time | **Yes** |
+| **Consumer high availability** | A standby consumer can take over when active becomes unavailable | **Yes**, if a healthy standby and available queue exist |
+| **Mutual exclusion for all side effects** | Impossible for two processes to mutate the same business data concurrently | **No**; the old process may still be executing outside the broker after handover |
+| **Exactly-once and strict commit order** | Every event processed once, all DB commits strictly FIFO | **No**; still requires timely ACK, idempotency, and concurrency control |
 
-**Phạm vi của SAC là từng queue.** Hai queue SAC khác nhau vẫn có thể có hai active consumer, và cùng một exchange có thể route cùng một event vào cả hai queue. Nếu cần một nhiệm vụ được xử lý bởi đúng một nhóm worker, cần thiết kế **một queue** phù hợp với trách nhiệm đó.
+**SAC is scoped per queue.** Two distinct SAC queues still each have their own active consumer, and one exchange can route the same event into both queues. If a task must be processed by strictly one worker group, design **one queue** matching that responsibility.
 
-## 2. SAC được bật như thế nào?
+## 2. How Is SAC Enabled?
 
-Trong RabbitMQ AMQP 0-9-1, SAC được cấu hình bằng **optional queue argument**:
+In RabbitMQ AMQP 0-9-1, SAC is configured via an **optional queue argument**:
 
 ```text
 x-single-active-consumer = true
 ```
 
-Argument này được cung cấp **khi khai báo queue**. Trong những phiên bản RabbitMQ hỗ trợ SAC cho classic/quorum queue, broker chọn một consumer active và đưa các consumer khác vào trạng thái chờ.
+This argument is supplied **when declaring the queue**. In RabbitMQ versions supporting SAC on classic/quorum queues, the broker picks one active consumer and holds other consumers in waiting state.
 
-Ví dụ khai báo một durable classic queue bằng Java Client:
+Example declaring a durable classic queue with the Java Client:
 
 ```java
 Map<String, Object> arguments = Map.of(
@@ -73,132 +73,132 @@ channel.queueDeclare(
 );
 ```
 
-### Các điều kiện quan trọng
+### Important Conditions
 
-1. **Khai báo ngay từ đầu.** SAC là thuộc tính topology của queue, không phải tham số truyền vào `basic.consume`. Không mong broker bật/tắt SAC bằng cách đăng ký consumer theo một tên đặc biệt.
-2. **Không thể thay đổi tùy ý trên queue đang tồn tại.** Nếu `billing.ordered` được tạo không có SAC, khai báo lại cùng tên với `x-single-active-consumer=true` không phải một bước migration hợp lệ; broker có thể trả `406 PRECONDITION_FAILED` vì arguments không tương đương.
-3. **Không dùng policy để bật SAC.** RabbitMQ yêu cầu argument này được khai báo ở queue; không thiết kế rollout dựa vào ý tưởng thêm policy là có thể chuyển mọi queue đang tồn tại sang SAC.
-4. **Tạo đủ consumer dự phòng.** Nếu chỉ có một consumer đăng ký, SAC không tạo ra khả năng failover sang consumer khác. Có nhiều pod nhưng chỉ một consumer kết nối thành công cũng không tạo ra dự phòng.
-5. **Queue phải còn hoạt động.** SAC xử lý việc chọn consumer, **không thay thế replication, quorum, network recovery hoặc quyền truy cập broker**.
+1. **Declare upfront.** SAC is a queue topology attribute, not a parameter passed to `basic.consume`. Do not expect the broker to toggle SAC just because a consumer registers with a special name.
+2. **Cannot be arbitrarily altered on an existing queue.** If `billing.ordered` was created without SAC, re-declaring the same name with `x-single-active-consumer=true` is not a valid in-place migration; the broker can return `406 PRECONDITION_FAILED` for mismatched arguments.
+3. **Do not use a policy to enable SAC.** RabbitMQ requires this argument at queue declaration; do not plan a rollout expecting a policy to convert existing queues to SAC.
+4. **Provision enough standby consumers.** If only one consumer registers, SAC provides no consumer failover. Multiple pods where only one consumer successfully connects also yield no redundancy.
+5. **The queue itself must remain available.** SAC governs consumer selection; it **does not replace replication, quorum, network recovery, or broker permissions**.
 
-Với queue đã có dữ liệu production, thay đổi chế độ SAC thường đòi hỏi **queue mới và kế hoạch migration có đối soát**. Không xóa queue cũ có message chưa ACK chỉ để sửa lỗi declaration.
+For queues already holding production data, changing SAC mode typically requires **a new queue and a reconciled migration plan**. Never delete an old queue with unacked messages just to fix a declaration mismatch.
 
-## 3. Active, standby và vòng đời chuyển quyền
+## 3. Active, Standby, and Handover Lifecycle
 
-Một mô hình trạng thái đơn giản:
+A simplified state model:
 
 ```mermaid
 stateDiagram-v2
     [*] --> Registered: basic.consume
-    Registered --> Waiting: Không được chọn
-    Registered --> Active: Được chọn
-    Waiting --> Active: Broker chuyển quyền
+    Registered --> Waiting: Not selected
+    Registered --> Active: Selected
+    Waiting --> Active: Broker promotes
     Active --> Unavailable: Cancel / channel-close / connection loss
-    Unavailable --> [*]: Không còn consumer
-    Active --> Waiting: Chuyển quyền theo cơ chế hỗ trợ
-    Waiting --> [*]: Consumer hủy đăng ký hoặc mất kết nối
+    Unavailable --> [*]: No consumers remain
+    Active --> Waiting: Demoted per supported mechanism
+    Waiting --> [*]: Consumer unsubscribes or disconnects
 ```
 
-Sơ đồ mô tả trạng thái **đăng ký/nhận delivery ở phía broker**, không phải một state machine có API riêng bắt buộc mỗi client phải implement. Ở từng queue SAC, broker quản lý consumer nào đang active; ứng dụng không nên giả định consumer đầu tiên đăng ký chắc chắn được chọn.
+This diagram illustrates **broker-side subscription/delivery state**, not a state machine with mandatory client APIs you must implement. On each SAC queue, the broker manages which consumer is active; applications should never assume the first consumer to connect is guaranteed to be chosen.
 
-### Những sự kiện có thể dẫn đến chuyển quyền
+### Events That Can Trigger Handover
 
-| Sự kiện | Hành vi mong đợi | Điều cần lưu ý |
+| Event | Expected behavior | Things to watch |
 | --- | --- | --- |
-| Active consumer bị hủy đăng ký với `basic.cancel` | Broker có thể chọn standby còn đăng ký | Chọn một consumer khác theo queue type/version; xử lý delivery chưa ACK đúng cách |
-| Channel chứa active consumer bị đóng | Consumer không còn hoạt động; standby có thể tiếp quản | Delivery chưa ACK trên channel bị đóng có thể được requeue/redeliver |
-| TCP/AMQP connection của active consumer mất | Broker phát hiện consumer không còn khả dụng và chuyển quyền nếu có standby | Thời gian phát hiện phụ thuộc network/heartbeat; kết quả xử lý cuối có thể chưa rõ |
-| Active consumer process dừng hoặc container bị kill | Sau khi broker nhận biết mất connection, consumer khác có thể thành active | Process cũ có thể đã commit DB nhưng chưa ACK |
-| Broker node/quorum queue leader gặp sự cố | Queue cần hồi phục khả năng phục vụ trước khi giao tiếp | Không bảo đảm chuyển quyền tức thời nếu queue không khả dụng |
-| Active consumer **xử lý rất chậm nhưng vẫn kết nối** | Thường **không** tự chuyển quyền chỉ vì worker chậm | Broker không biết chắc business logic đã “treo” nếu consumer vẫn đang hợp lệ |
-| Active consumer đã hết prefetch credit vì nhiều unacked | Consumer không nhận thêm message cho đến khi có credit | Standby không mặc nhiên lấy việc từ active chỉ vì active đang đủ prefetch |
+| Active consumer unsubscribes via `basic.cancel` | Broker can select another registered standby | Selection follows queue type/version; handle unacked deliveries properly |
+| Channel holding active consumer closes | Consumer is no longer active; standby can take over | Unacked deliveries on the closed channel may be requeued/redelivered |
+| Active consumer's TCP/AMQP connection drops | Broker detects consumer loss and promotes standby if available | Detection time depends on network/heartbeats; final outcome may be uncertain |
+| Active consumer process stops or container is killed | Once broker detects connection loss, another consumer becomes active | Old process may have committed DB before ACKing |
+| Broker node / quorum queue leader fails | Queue must recover availability before continuing deliveries | Instant handover is not guaranteed while queue is unavailable |
+| Active consumer **processes very slowly yet stays connected** | Usually **does not** fail over solely for being slow | Broker cannot reliably tell business logic is "hung" if the connection is valid |
+| Active consumer hits prefetch credit due to unacked messages | Consumer gets no more messages until credit frees up | Standby does not automatically steal work from active just because prefetch is full |
 
-**SAC không phải watchdog đo tiến độ nghiệp vụ.** Nếu active consumer vẫn giữ connection/channel nhưng dừng ACK hoặc bị nghẽn database, hệ thống có thể tạm ngừng giao message mới dù có nhiều standby. Cần giám sát thời gian xử lý, unacked count, consumer health và cơ chế chủ động ngắt/cancel consumer bị lỗi, chứ không trông chờ SAC tự phát hiện mọi dạng treo.
+**SAC is not a business-progress watchdog.** If the active consumer keeps its connection/channel open while failing to ACK or hanging on the database, delivery pauses even with multiple standbys waiting. Monitor processing latency, unacked counts, and consumer health, and actively cancel/close stuck consumers rather than expecting SAC to detect hangs automatically.
 
-### RabbitMQ biết active đã chết khi nào?
+### When Does RabbitMQ Know the Active Consumer Died?
 
-Trong trường hợp dừng process đúng quy trình, client có thể cancel consumer hoặc đóng channel/connection; broker biết ngay khi xử lý thao tác đó. Với **mất mạng không sạch**, broker dựa trên TCP shutdown, socket errors, AMQP heartbeat và logic broker để phát hiện connection không còn hoạt động. Do đó **failover không có một thời gian cố định** và không được bảo đảm luôn “ngay lập tức”.
+During a clean process shutdown, the client cancels the consumer or closes the channel/connection, so the broker knows immediately upon processing that frame. On **unclean network drops**, the broker relies on TCP closure, socket errors, AMQP heartbeats, and internal checks to detect dead connections. Thus **failover has no fixed latency** and is never guaranteed to be "instantaneous".
 
-Khi thiết kế Kubernetes deployment, một pod bị kill cưỡng bức và một pod chủ động drain/cancel trước khi thoát có thể cho trải nghiệm failover khác nhau. Cần kiểm thử cả shutdown có chủ đích, network partition và node failover, không chỉ thao tác `kubectl delete pod`.
+In Kubernetes deployments, a forcibly killed pod vs. one that drains and cancels cleanly before exiting will behave differently during failover. Test controlled shutdowns, network partitions, and node failovers—not just `kubectl delete pod`.
 
-## 4. SAC khác exclusive consumer, consumer priority và single active consumer ở queue khác
+## 4. SAC vs. Exclusive Consumers, Consumer Priority, and Other Queues
 
-### 4.1. SAC so với exclusive consumer
+### 4.1. SAC Compared to Exclusive Consumer
 
-RabbitMQ AMQP 0-9-1 cho phép một consumer đăng ký với `exclusive=true`. Exclusive consumer **ngăn những consumer khác cùng đăng ký trên queue đó** trong khi độc quyền còn hiệu lực. Điều này khác SAC, nơi nhiều consumer có thể đăng ký để chờ chuyển quyền.
+AMQP 0-9-1 allows a consumer to subscribe with `exclusive=true`. An exclusive consumer **prevents other consumers from subscribing to that queue** while exclusivity holds. This differs from SAC, where multiple consumers register and wait for failover.
 
-| Đặc điểm | SAC (`x-single-active-consumer=true`) | Exclusive consumer (`basic.consume exclusive=true`) |
+| Feature | SAC (`x-single-active-consumer=true`) | Exclusive consumer (`basic.consume exclusive=true`) |
 | --- | --- | --- |
-| Phạm vi cấu hình | Thuộc tính queue khi khai báo | Tham số của consumer khi đăng ký |
-| Có cho nhiều consumer cùng đăng ký không? | **Có**, một active, còn lại standby | Thông thường **không**; đăng ký khác bị từ chối |
-| Broker tự chọn standby khi active mất không? | **Có**, nếu còn consumer đã đăng ký và queue khả dụng | Không có standby đã được đăng ký theo cùng cơ chế |
-| Trọng tâm | Một consumer nhận delivery mới, có consumer dự phòng | Độc quyền tiêu thụ cho một consumer |
-| Quorum queue | Có hỗ trợ SAC | Không dựa vào exclusive consumer như cơ chế dự phòng quorum |
+| Configuration level | Queue attribute at declaration time | Consumer parameter at registration time |
+| Allows multiple registered consumers? | **Yes**, one active, others standby | Typically **no**; additional subscriptions are rejected |
+| Broker promotes standby when active drops? | **Yes**, if registered consumers and healthy queue exist | No standby registered via the same mechanism |
+| Focus | One consumer receives new deliveries, with standbys ready | Exclusive consumption by one consumer |
+| Quorum queues | Supports SAC | Does not rely on classic exclusive consumer for quorum failover |
 
-SAC cũng khác **exclusive queue**: exclusive queue thuộc về một AMQP connection theo lifecycle của nó; dùng exclusive queue để giữ dữ liệu cần tồn tại khi connection dừng thường không phù hợp. Cùng một từ “exclusive” nhưng **exclusive queue** và **exclusive consumer** là hai khái niệm riêng.
+SAC also differs from an **exclusive queue**: an exclusive queue belongs to one AMQP connection for its lifecycle; using an exclusive queue for data that must outlive a connection is usually inappropriate. Despite sharing the word "exclusive", **exclusive queue** and **exclusive consumer** are separate concepts.
 
-### 4.2. Consumer priority có còn ý nghĩa?
+### 4.2. Does Consumer Priority Still Matter?
 
-RabbitMQ cho phép consumer dùng priority trong một số tình huống. Với SAC, cách chọn active có thể phụ thuộc **loại queue và phiên bản broker**:
+RabbitMQ supports consumer priorities in certain contexts. With SAC, active consumer selection can depend on **queue type and broker version**:
 
-- Với **classic queue**, không nên dựa vào priority như cam kết consumer có priority cao nhất chắc chắn là active; việc lựa chọn active có thể không theo mong đợi.
-- Với **quorum queue** trên các phiên bản có cơ chế ưu tiên consumer SAC, broker có thể ưu tiên consumer priority cao hơn, kể cả preempt active theo quy tắc tương ứng. Khi đổi active theo priority, cần tính đến delivery chưa ACK và redelivery.
-- Nếu mục tiêu chỉ là **failover** mà không cần primary cố định, không nên tạo giả định rằng “pod A luôn active vì chạy trước”. Hãy quan sát trạng thái active thực tế và thiết kế mọi consumer có khả năng tiếp nhận an toàn.
+- On **classic queues**, do not rely on priority as a guarantee that the highest-priority consumer will always be active; selection may not honor priority as expected.
+- On **quorum queues** in releases supporting SAC consumer priorities, the broker can prefer higher-priority consumers, even preempting the current active consumer per version rules. When switching active by priority, account for unacked deliveries and redelivery.
+- If the goal is simply **failover** without a fixed primary, do not assume "pod A is always active because it started first". Observe actual active status and design every consumer to take over safely.
 
-Vì hành vi priority có chi tiết phụ thuộc queue type/release, hãy kiểm thử trên **RabbitMQ release và loại queue production đang dùng** trước khi triển khai điều phối primary/backup có thứ tự cứng.
+Because priority behavior depends on queue type and release, test on the **exact RabbitMQ release and queue type used in production** before relying on strict primary/backup ordering.
 
-### 4.3. SAC không phải distributed lock
+### 4.3. SAC Is Not a Distributed Lock
 
-Giả sử Billing-1 nhận event M1, bắt đầu gọi API thanh toán và **mất kết nối RabbitMQ**. Broker chuyển active sang Billing-2, gửi lại M1 khi thấy delivery chưa ACK. Trong lúc đó, Billing-1 có thể **vẫn đang gọi API thanh toán** dù connection RabbitMQ đã mất.
+Suppose Billing-1 receives event M1, starts calling a payment API, and **loses its RabbitMQ connection**. The broker switches active to Billing-2 and redelivers M1 because it was unacked. Meanwhile, Billing-1 may **still be executing the payment API call** despite having lost its RabbitMQ connection.
 
-Hai process có thể **đồng thời thực hiện side effect**, dù broker chỉ duy trì một consumer active cho các **delivery mới**. Với tác vụ thật sự yêu cầu một writer ở cấp hệ thống, cần thêm một cơ chế phù hợp như **fencing token/lease của tài nguyên nghiệp vụ**, transaction DB với optimistic locking, idempotency key của downstream API hoặc cơ chế ownership ở tầng business. SAC không tự mang fencing token cho database/HTTP.
+Two processes can **concurrently execute side effects**, even though the broker maintains only one active consumer for **new deliveries**. When tasks strictly require a single writer system-wide, add a proper mechanism like **business resource fencing tokens/leases**, DB transactions with optimistic locking, downstream API idempotency keys, or business-layer ownership. SAC does not provide fencing tokens for databases or HTTP calls.
 
-## 5. Prefetch, ACK và thứ tự xử lý khi có SAC
+## 5. Prefetch, ACK, and Processing Order Under SAC
 
-### Prefetch vẫn có tác dụng
+### Prefetch Still Applies
 
-SAC không vô hiệu hóa `basic.qos`. Nếu active consumer có `prefetch=10`, broker có thể giao tối đa số delivery chưa ACK tương ứng theo semantics của RabbitMQ, trong khi consumer standby chưa nhận delivery mới. Nếu ứng dụng active **xử lý nhiều delivery song song**, có thể xảy ra M2 commit DB trước M1 dù chỉ có một consumer active.
+SAC does not disable `basic.qos`. If the active consumer has `prefetch=10`, the broker can deliver up to that unacked limit per RabbitMQ semantics while standby consumers receive no new deliveries. If the active app **processes multiple deliveries concurrently**, M2 can commit to the DB before M1 even with only one active consumer.
 
-| Cấu hình | Ý nghĩa thực hành | Đánh đổi |
+| Configuration | Practical meaning | Trade-off |
 | --- | --- | --- |
-| SAC + prefetch 1 + xử lý tuần tự | Giảm số message đang xử lý, dễ giữ thứ tự hoàn tất | Throughput thấp nếu tác vụ chậm, chi phí round-trip |
-| SAC + prefetch 10 + xử lý tuần tự | Có thể có nhiều delivery chờ trên client dù business logic làm lần lượt | Khi active mất, nhiều message chưa ACK phải redeliver |
-| SAC + prefetch 10 + xử lý nhiều thread | Một consumer active nhưng nhiều thao tác nghiệp vụ song song | Không bảo đảm thứ tự commit |
-| Không SAC + nhiều consumer | Tận dụng nhiều worker song song | Phân phối và thứ tự xử lý phức tạp hơn |
+| SAC + prefetch 1 + sequential processing | Limits in-flight messages, easier completion ordering | Lower throughput on slow tasks, round-trip cost |
+| SAC + prefetch 10 + sequential processing | Multiple deliveries buffered client-side while business logic runs sequentially | On active loss, more unacked messages must redeliver |
+| SAC + prefetch 10 + multi-threaded processing | One active consumer yet concurrent business operations | No commit-order guarantee |
+| No SAC + multiple consumers | Utilizes multiple parallel workers | Distribution and processing order more complex |
 
-**Single active** nghĩa là **một consumer nhận message**, không phải **một thread duy nhất đang xử lý mãi mãi**. Callback có thể chuyển công việc sang thread pool; Spring listener có thể điều phối thêm logic bất đồng bộ. Nếu cần một thứ tự commit nghiêm ngặt, phải kiểm soát cả prefetch, concurrency nội bộ, transaction và cách retry.
+**Single active** means **one consumer receiving messages**, not **a single thread executing forever**. Callbacks can offload work to thread pools; Spring listeners can trigger async workflows. If strict commit order is required, control prefetch, internal concurrency, transactions, and retries together.
 
-### Consumer acknowledgement
+### Consumer Acknowledgement
 
-Ở chế độ **manual acknowledgement**, consumer gọi:
+In **manual acknowledgement** mode, the consumer calls:
 
 ```java
-channel.basicAck(deliveryTag, false);   // Xác nhận một delivery
-channel.basicNack(deliveryTag, false, true);  // Từ chối và yêu cầu requeue
-channel.basicNack(deliveryTag, false, false); // Từ chối, không requeue
+channel.basicAck(deliveryTag, false);   // Acknowledge one delivery
+channel.basicNack(deliveryTag, false, true);  // Reject and request requeue
+channel.basicNack(deliveryTag, false, false); // Reject without requeue
 ```
 
-Ba dòng là **ba lựa chọn thay thế nhau**, **không được chạy liên tiếp trên cùng delivery tag**. Delivery tag có phạm vi **channel**; không ack từ một channel khác hoặc ack trùng. Dùng `basic.nack(requeue=false)` có thể đưa message đến dead-letter exchange nếu queue được cấu hình phù hợp; nếu không có đích dead-letter, message có thể bị loại bỏ.
+These three are **mutually exclusive choices**—**never run them sequentially on the same delivery tag**. Delivery tags are **channel-scoped**; do not ack from another channel or double-ack. Calling `basic.nack(requeue=false)` can route the message to a dead-letter exchange if configured; without a dead-letter target, the message may be dropped.
 
-Trong SAC, khi active bị đóng channel/connection mà vẫn còn delivery chưa ACK, RabbitMQ có thể **requeue/redeliver** chúng cho active consumer mới. Giá trị `redelivered` ở envelope hỗ trợ quan sát khả năng giao lại nhưng **không phải bằng chứng chính xác toàn bộ lịch sử xử lý nghiệp vụ**.
+Under SAC, when the active consumer's channel/connection closes with unacked deliveries, RabbitMQ can **requeue/redeliver** them to the new active consumer. The envelope's `redelivered` flag helps detect potential redelivery, yet **is not proof of full business processing history**.
 
-### Có đảm bảo FIFO tuyệt đối không?
+### Does SAC Guarantee Strict FIFO?
 
-SAC giúp hạn chế giao song song từ một queue sang nhiều consumer, nhưng **không là lời hứa exactly-once hoặc thứ tự commit tuyệt đối**. Các tình huống làm lệch thứ tự quan sát gồm:
+SAC limits parallel dispatch from one queue to multiple consumers, yet **is not an exactly-once or strict commit-order promise**. Scenarios that disrupt observed ordering include:
 
-- Consumer active nhận nhiều delivery khi prefetch lớn rồi xử lý bằng nhiều thread.
-- Active commit M1 nhưng chưa ACK, sau failover M1 được redeliver và có thể xử lý lặp.
-- Requeue, retry queue, dead-letter và replay đưa message vào một vòng xử lý mới.
-- Priority queue hoặc nhiều publisher tạo thứ tự publish/route không đơn giản như một chuỗi đơn.
-- Thay đổi active/quorum leader khiến client phải reconnect và phục hồi subscription.
+- The active consumer receives multiple deliveries under high prefetch and processes them on multiple threads.
+- Active commits M1 without ACKing, fails over, and M1 redelivers for potential reprocessing.
+- Requeues, retry queues, dead-lettering, and replays put messages into a new processing cycle.
+- Priority queues or multiple concurrent publishers create non-trivial publish/routing order.
+- Active-consumer switching or quorum leader changes force clients to reconnect and recover subscriptions.
 
-Với yêu cầu “mọi update của cùng account phải theo sequence”, nên dùng **sequence/version kiểm chứng tại DB**, idempotency và có thể phân vùng message theo `accountId` vào các queue thích hợp. SAC hoạt động **trên một queue**, không phối hợp thứ tự giữa nhiều queue.
+For requirements like "every update to the same account must apply in sequence", use **sequence/version checks in the DB**, idempotency, and optionally partition messages by `accountId` into dedicated queues. SAC operates **per single queue**, not coordinating order across multiple queues.
 
-## 6. Java Client: khai báo queue SAC và chạy các worker dự phòng
+## 6. Java Client: Declaring a SAC Queue and Running Standby Workers
 
-Ví dụ sau có thể chạy **nhiều process cùng chương trình**, mỗi process là một consumer với connection/channel riêng. Các process cùng đăng ký queue `billing.ordered.demo`. RabbitMQ chọn một active; những process khác chờ. Code này dùng manual ACK, `prefetch=1` để dễ quan sát.
+The following example can be run across **multiple processes of the same program**, each acting as a consumer with its own connection and channel. All processes subscribe to `billing.ordered.demo`. RabbitMQ picks one active; the others wait. The code uses manual ACK and `prefetch=1` for clear observation.
 
-### 6.1. Chuẩn bị topology
+### 6.1. Preparing Topology
 
 ```java
 import com.rabbitmq.client.BuiltinExchangeType;
@@ -211,7 +211,7 @@ import java.util.Map;
 public class SacTopology {
     public static void main(String[] args) throws Exception {
         ConnectionFactory factory = new ConnectionFactory();
-        factory.setHost("localhost"); // Cấu hình vhost/user/TLS theo môi trường.
+        factory.setHost("localhost"); // Configure vhost/user/TLS per environment.
 
         try (Connection connection = factory.newConnection();
              Channel channel = connection.createChannel()) {
@@ -230,9 +230,9 @@ public class SacTopology {
 }
 ```
 
-Queue nên được tạo **một lần theo trách nhiệm topology owner**. Nhiều client cùng khai báo lại với cùng thuộc tính có thể thành công, nhưng nếu một client dùng cấu hình khác, broker có thể đóng channel với `406 PRECONDITION_FAILED`. Trong production, hãy đối soát loại queue và arguments trước khi triển khai, không đổi tên/thuộc tính một cách tùy tiện.
+Queues should be created **once by the topology owner**. Multiple clients re-declaring with identical attributes succeed, yet if one client uses differing attributes, the broker can close the channel with `406 PRECONDITION_FAILED`. In production, verify queue types and arguments before rollout rather than altering names/attributes casually.
 
-### 6.2. Worker Java tiêu thụ queue SAC
+### 6.2. Java Worker Consuming the SAC Queue
 
 ```java
 import com.rabbitmq.client.Channel;
@@ -253,7 +253,7 @@ public class SacWorker {
         try (Connection connection = factory.newConnection(workerId);
              Channel channel = connection.createChannel()) {
 
-            // Một delivery chưa ACK trên mỗi consumer để demo dễ quan sát.
+            // One unacked delivery per consumer for clear demo observation.
             channel.basicQos(1);
 
             DeliverCallback onDelivery = (consumerTag, delivery) -> {
@@ -262,16 +262,16 @@ public class SacWorker {
                         delivery.getBody(), StandardCharsets.UTF_8);
 
                 try {
-                    // Demo: chỉ in payload synthetic và giả lập thời gian xử lý.
-                    // Production: validate schema, idempotency, commit trước ACK.
+                    // Demo: print synthetic payload and simulate processing delay.
+                    // Production: validate schema, idempotency, commit before ACK.
                     System.out.printf("[%s] received tag=%d body=%s%n",
                             workerId, tag, payload);
                     Thread.sleep(1000L);
                     channel.basicAck(tag, false);
                 } catch (InterruptedException ex) {
                     Thread.currentThread().interrupt();
-                    // Đừng ACK nếu chưa thực sự hoàn tất nghiệp vụ.
-                    // Đóng channel/connection để broker có thể redeliver.
+                    // Never ACK if business work did not finish.
+                    // Closing channel/connection lets broker redeliver.
                     try { channel.close(); } catch (Exception ignored) { }
                 }
             };
@@ -293,7 +293,7 @@ public class SacWorker {
 }
 ```
 
-Mỗi lần chạy chương trình là **một worker riêng**. Ví dụ:
+Each run of the program is **a separate worker**. For example:
 
 ```text
 Process 1: java SacWorker billing-1
@@ -301,15 +301,15 @@ Process 2: java SacWorker billing-2
 Process 3: java SacWorker billing-3
 ```
 
-Lưu ý khi chuyển từ demo sang production:
+Notes when moving from demo to production:
 
-- **Không log body thật** nếu chứa dữ liệu cá nhân hoặc bí mật; ví dụ chỉ sử dụng message synthetic.
-- Đoạn xử lý bằng `Thread.sleep` không phải giao dịch nghiệp vụ; thay bằng logic kiểm tra event ID và commit kết quả trước ACK.
-- Callback Java Client được gọi trên executor/thành phần client. Đừng chia sẻ một `Channel` cho nhiều thread phát publish/ACK tùy tiện; ACK phải dùng **channel chứa delivery tag tương ứng**.
-- Với lỗi nghiệp vụ tạm thời, cần quy trình retry có backoff/DLX thay vì liên tục requeue ngay; với lỗi cố định, có thể reject vào DLQ/quarantine theo policy.
-- `new CountDownLatch(1).await()` chỉ giữ chương trình demo chạy để quan sát; production cần shutdown hook, graceful drain và cơ chế recovery của client/framework.
+- **Never log real bodies** if they contain personal data or secrets; this example uses only synthetic messages.
+- `Thread.sleep` is not a business transaction; replace it with event-ID verification and committing results before ACK.
+- Java Client callbacks execute on client dispatch executors. Never share one `Channel` carelessly across threads for publishing/ACKing; ACK must use **the channel owning that delivery tag**.
+- For transient business errors, use a retry workflow with backoff/DLX rather than endless immediate requeues; for permanent errors, reject to DLQ/quarantine per policy.
+- `new CountDownLatch(1).await()` only keeps the demo alive for observation; production requires shutdown hooks, graceful draining, and client/framework recovery.
 
-### 6.3. Publisher gửi message thử nghiệm
+### 6.3. Publisher Sending Test Messages
 
 ```java
 import com.rabbitmq.client.AMQP;
@@ -346,25 +346,25 @@ public class SacDemoPublisher {
 }
 ```
 
-Đây là mẫu **lab tối giản**: code publisher dùng `mandatory=true` nhưng **chưa đăng ký return listener**, nên **publisher confirm thành công không tự chứng minh mọi message đã được route vào queue**. Trong ứng dụng thực, phải xử lý `basic.return`/mandatory returns, publisher confirms, trạng thái thiếu confirm và outbox/retry. Chuẩn bị exchange/binding đúng như phần 6.1 trước khi chạy, và chỉ dùng tên demo trong vhost test.
+This is a **minimal lab sample**: the publisher sets `mandatory=true` without **registering a return listener**, so **a successful publisher confirm does not by itself prove every message routed to a queue**. Real apps must handle `basic.return`/mandatory returns, publisher confirms, missing confirms, and outbox/retries. Set up the exchange and binding per Section 6.1 before running, and use demo names only in a test vhost.
 
-### 6.4. Kiểm thử chuyển quyền
+### 6.4. Testing Failover
 
-1. Chạy `SacTopology` để tạo queue SAC và binding.
-2. Chạy hai hoặc ba `SacWorker`, mỗi worker ở một terminal/process.
-3. Chạy `SacDemoPublisher` và quan sát **chỉ một worker** nhận delivery mới tại một thời điểm.
-4. Dừng **process đang active**, ưu tiên graceful shutdown/cancel trước; sau đó thử tình huống kill connection trong môi trường test.
-5. Publish thêm event có ID mới và quan sát worker còn sống tiếp quản.
-6. Khi cần kiểm thử redelivery, cho active giữ một delivery chưa ACK rồi đóng **channel/connection**. Quan sát message được giao lại khi queue sẵn sàng.
-7. Kiểm tra logic nghiệp vụ không xử lý trùng bằng event ID; không chỉ nhìn dòng console đã in.
+1. Run `SacTopology` to create the SAC queue and binding.
+2. Start two or three `SacWorker` instances, each in its own terminal/process.
+3. Run `SacDemoPublisher` and observe that **only one worker** receives new deliveries at a time.
+4. Stop the **active process**, preferring graceful shutdown/cancel first; afterward test killing the connection in a test environment.
+5. Publish more events with new IDs and observe a surviving worker take over.
+6. To test redelivery, let the active worker hold an unacked delivery and close its **channel/connection**. Observe the message redeliver once the queue is ready.
+7. Verify business logic deduplicates using event IDs rather than merely eyeing console output.
 
-Chỉ kiểm thử trên broker/vhost thử nghiệm. Không chủ động kill consumer production nếu quy trình vận hành chưa chấp thuận, và không dùng payload chứa dữ liệu nhạy cảm để minh họa log.
+Test only on a test broker/vhost. Never deliberately kill production consumers without operational approval, and never use payloads with sensitive data to illustrate logs.
 
-## 7. Spring AMQP: `QueueBuilder` và `@RabbitListener`
+## 7. Spring AMQP: `QueueBuilder` and `@RabbitListener`
 
-Trong Spring Boot/Spring AMQP, có thể khai báo queue với `x-single-active-consumer=true` rồi chạy nhiều instance listener trên cùng queue. RabbitMQ quyết định ai active; Spring không phải tự bầu leader cho loại delivery này.
+In Spring Boot/Spring AMQP, you can declare a queue with `x-single-active-consumer=true` and run multiple listener instances on the same queue. RabbitMQ decides which one is active; Spring does not need to elect a leader itself for this delivery style.
 
-### 7.1. Khai báo topology
+### 7.1. Topology Declaration
 
 ```java
 import org.springframework.amqp.core.Binding;
@@ -399,11 +399,11 @@ public class SacQueueConfiguration {
 }
 ```
 
-Với `RabbitAdmin` và tự khai báo được cấu hình phù hợp, các bean trên có thể provision topology. Nếu broker đã có queue cùng tên **không SAC**, redeclare với argument khác có thể gây `406 PRECONDITION_FAILED` và đóng channel. Đây là **xung đột cấu hình**, không phải sự cố có thể khắc phục triệt để bằng restart pod.
+With `RabbitAdmin` and auto-declaration configured properly, these beans provision the topology. If the broker already has a queue of the same name **without SAC**, re-declaring with different arguments causes `406 PRECONDITION_FAILED` and closes the channel. That is a **configuration conflict**, not an issue fixed by restarting pods.
 
-### 7.2. Listener nhận và ACK trên đúng channel
+### 7.2. Listener Receiving and ACKing on the Right Channel
 
-Ví dụ manual acknowledgement:
+Manual acknowledgement example:
 
 ```java
 import com.rabbitmq.client.Channel;
@@ -424,52 +424,52 @@ public class OrderedBillingListener {
     public void handle(Message message, Channel channel) throws IOException {
         long tag = message.getMessageProperties().getDeliveryTag();
 
-        // parse/validate payload + event ID; xử lý và commit idempotently.
+        // Parse/validate payload + event ID; process and commit idempotently.
         billingService.processIdempotently(message.getBody());
 
-        // ACK sau khi nghiệp vụ đã được commit thành công.
+        // ACK after business work commits successfully.
         channel.basicAck(tag, false);
     }
 }
 ```
 
-`BillingService` là thành phần nghiệp vụ tự định nghĩa. Ví dụ này giả định **lỗi xử lý sẽ được phân loại bởi error handling phù hợp**; trong chế độ MANUAL, ứng dụng không thể chỉ ném mọi exception rồi tin rằng container chắc chắn sẽ NACK/requeue theo đúng ý. Production cần xử lý lỗi cố định/tạm thời, `basicNack`/`basicReject` khi thích hợp, tránh giữ delivery unacked vô hạn; nếu channel/connection đã đóng thì **không ACK/NACK lại trên channel đó**.
+`BillingService` is an application-defined business component. This example assumes **processing errors are classified by appropriate error handling**; in MANUAL mode, an application cannot just throw arbitrary exceptions expecting the container to NACK/requeue as desired. Production must handle permanent vs. transient failures, call `basicNack`/`basicReject` appropriately, avoid leaving deliveries unacked forever, and **never attempt to ACK/NACK on a channel that already closed**.
 
-Nếu ứng dụng dùng `AcknowledgeMode.AUTO` của Spring, container thường ACK sau khi listener hoàn thành thành công. Chế độ này **không đồng nghĩa AMQP autoAck=true**. Cả hai cách đều phải tuân theo nguyên tắc **không xác nhận đã hoàn tất trước khi transaction nghiệp vụ cần thiết commit**.
+If the application uses Spring's `AcknowledgeMode.AUTO`, the container usually ACKs after the listener completes normally. This mode **does not mean AMQP `autoAck=true`**. Both approaches must obey the rule: **never acknowledge completion before the required business transaction commits**.
 
-### 7.3. Nhiều pod và `concurrency`
+### 7.3. Multiple Pods and `concurrency`
 
-Ví dụ ba pod cùng chạy listener `billing.ordered`. Mỗi pod có thể đăng ký một consumer; RabbitMQ chọn **một consumer active trên queue SAC**, còn những consumer kia chờ.
+Suppose three pods run the `billing.ordered` listener. Each pod registers a consumer; RabbitMQ selects **one active consumer on the SAC queue**, while the others wait.
 
-Nếu cấu hình listener `concurrency="3"` trên **mỗi** pod rồi chạy ba pod, có thể có **chín consumer được đăng ký**, nhưng SAC vẫn chỉ chọn **một active consumer của queue** để nhận các delivery mới. Tăng `concurrency` không làm SAC cho phép đồng thời chín consumer cùng queue nhận delivery như competing consumers thông thường.
+If you configure `concurrency="3"` on **each** pod across three pods, **nine consumers register**, yet SAC still selects **only one active consumer for the queue** to receive new deliveries. Raising `concurrency` does not make SAC deliver simultaneously to nine consumers like regular competing consumers.
 
-**Không dùng SAC chỉ để giảm throughput rồi lại tăng concurrency vô hạn.** Mục tiêu của SAC là giới hạn số consumer nhận delivery ở thời điểm đó. Nếu workload cần mở rộng xử lý nhiều job song song, cân nhắc competing consumers thông thường hoặc **chia tải theo nhiều queue/partition**, mỗi queue có SAC riêng nếu cần active/standby độc lập.
+**Do not enable SAC only to throttle throughput and then raise concurrency blindly.** SAC's purpose is limiting how many consumers receive deliveries at once. If a workload needs parallel scaling across jobs, use regular competing consumers or **partition load across multiple queues**, giving each partition queue its own SAC if independent active/standby pairs are needed.
 
-### 7.4. Spring connection recovery và failover
+### 7.4. Spring Connection Recovery and Failover
 
-Spring AMQP listener container có cơ chế quản lý lại consumer khi connection/channel mất, phụ thuộc container factory và phiên bản đang chạy. Khi pod restart, cần phân biệt:
+Spring AMQP listener containers manage recreating consumers when connections/channels drop, depending on container factory and version. When a pod restarts, distinguish:
 
-- **Broker-side SAC failover:** RabbitMQ chọn consumer còn đăng ký làm active khi active cũ không khả dụng.
-- **Client-side reconnection:** Pod bị mất connection phải tái kết nối, khai báo/đăng ký lại consumer theo Spring và quyền hạ tầng.
-- **Queue failover:** Nếu node giữ queue/quorum leader lỗi, queue cần phục hồi availability trước khi tiếp tục phát delivery.
+- **Broker-side SAC failover:** RabbitMQ promotes a registered standby when the old active becomes unavailable.
+- **Client-side reconnection:** a disconnected pod reconnects and re-registers consumers per Spring and infrastructure permissions.
+- **Queue failover:** if the node hosting a queue or quorum leader fails, the queue must regain availability before resuming deliveries.
 
-Đây là ba lớp khác nhau. Không cấu hình hai cơ chế automatic recovery (RabbitMQ Java Client và Spring) xung đột chỉ vì muốn SAC failover “nhanh hơn”. Chú ý timeout/heartbeat, recovery delay, liveness/readiness probes và graceful shutdown.
+These are three separate layers. Do not configure conflicting automatic recovery layers (RabbitMQ Java Client + Spring) trying to make SAC failover "faster". Mind timeouts/heartbeats, recovery delays, liveness/readiness probes, and graceful shutdown.
 
-## 8. Classic queue, quorum queue và trạng thái active khi node lỗi
+## 8. Classic Queues, Quorum Queues, and Active State During Node Failures
 
-SAC được hỗ trợ trên **classic** và **quorum** queue trong các RabbitMQ release phù hợp, nhưng không nên suy diễn mọi chi tiết selection/failover giống nhau.
+SAC is supported on both **classic** and **quorum** queues in appropriate RabbitMQ releases, yet you should not assume every selection/failover detail is identical.
 
-| Tiêu chí | SAC trên classic queue | SAC trên quorum queue |
+| Criterion | SAC on classic queue | SAC on quorum queue |
 | --- | --- | --- |
-| Một active consumer tại một thời điểm | Có | Có |
-| Standby consumer chờ quyền | Có | Có |
-| Cơ chế lưu trữ | Classic queue theo triển khai và cấu hình tương ứng | Replication/consensus dựa trên Raft |
-| Chịu lỗi khi node lưu queue hỏng | Phụ thuộc queue placement và khả năng khôi phục; không tự có replica ở mọi node | Cần đa số thành viên quorum khả dụng để tiến triển |
-| Chọn consumer active | Không mặc nhiên chọn consumer đăng ký đầu tiên hoặc có priority cao nhất | Có thể áp dụng priority SAC theo ngữ nghĩa của release/queue type |
-| Message chưa ACK khi active mất | Có thể redeliver | Có thể redeliver, chịu các chính sách delivery-limit nếu cấu hình/phiên bản áp dụng |
-| Tự bảo đảm exactly-once nghiệp vụ | Không | Không |
+| One active consumer at a time | Yes | Yes |
+| Standby consumers waiting | Yes | Yes |
+| Storage mechanism | Classic queue per deployment and configuration | Raft-based replication/consensus |
+| Resilience when queue node fails | Depends on queue placement and recovery; no automatic replica on every node | Requires majority of quorum members available to make progress |
+| Selecting active consumer | Does not automatically pick first registered or highest priority | Can apply SAC consumer priority per release/queue-type semantics |
+| Unacked messages when active drops | Can redeliver | Can redeliver, subject to delivery-limit policies if configured/supported |
+| Automatic business exactly-once | No | No |
 
-Ví dụ khai báo **quorum queue SAC mới** bằng Java Client:
+Example declaring a **new SAC quorum queue** with the Java Client:
 
 ```java
 Map<String, Object> arguments = Map.of(
@@ -480,17 +480,17 @@ channel.queueDeclare(
         "billing.ordered.quorum", true, false, false, arguments);
 ```
 
-Đối với quorum queue, tên queue mới và đủ thành viên/khả năng lưu trữ là yêu cầu triển khai. Không đổi classic queue đang có dữ liệu sang quorum queue chỉ bằng cách khai báo lại cùng tên khác `x-queue-type`. Những chính sách như delivery limit, poison-message handling và default queue type cần đối chiếu tài liệu **RabbitMQ release đang vận hành**.
+For quorum queues, a fresh queue name and sufficient cluster members/storage are deployment requirements. Never convert an existing classic queue holding data into a quorum queue by re-declaring the same name with a different `x-queue-type`. Consult documentation for your **exact running RabbitMQ release** regarding delivery limits, poison-message handling, and default queue types.
 
-### SAC không phải HA cho cả cluster
+### SAC Is Not Cluster-Wide High Availability
 
-Nếu RabbitMQ có ba node nhưng queue là classic queue đặt tại một node hỏng, consumer standby kết nối đến node khác **không tự tạo bản sao nội dung queue**. Trạng thái SAC active vẫn phải chờ queue trở lại khả dụng. Với quorum queue, leader có thể chuyển node khi còn đa số thành viên, nhưng trong thời gian bầu chọn/hồi phục vẫn có thể có gián đoạn delivery, reconnect hoặc confirm delay.
+If a three-node RabbitMQ cluster hosts a classic queue on a single node that fails, standby consumers connected to other nodes **do not magically replicate queue contents**. SAC active status still stalls until the queue becomes available again. On a quorum queue, leadership can move while a majority survives, though election/recovery windows can still bring brief delivery pauses, reconnects, or confirm delays.
 
-**SAC chọn consumer**, còn **quorum queue bảo vệ đường lưu trữ/khả dụng của queue theo cơ chế consensus**. Cần cả hai khi nghiệp vụ yêu cầu một active consumer và khả năng chịu lỗi dữ liệu.
+**SAC selects the consumer**, whereas **quorum queues protect queue storage/availability via consensus**. Use both when business logic needs a single active consumer plus data fault tolerance.
 
-## 9. Thứ tự, retry, dead-letter và idempotency
+## 9. Ordering, Retries, Dead-Lettering, and Idempotency
 
-Giả sử Billing-1 là active và nhận `orders.created (eventId=evt-1001)`. Nó ghi DB xong nhưng mất connection trước khi RabbitMQ ghi nhận `basic.ack`. RabbitMQ chuyển active sang Billing-2, rồi có thể giao lại cùng event.
+Suppose Billing-1 is active and receives `orders.created (eventId=evt-1001)`. It writes to the DB, then loses its connection before RabbitMQ records `basic.ack`. RabbitMQ switches active to Billing-2 and can redeliver the same event.
 
 ```mermaid
 sequenceDiagram
@@ -499,112 +499,112 @@ sequenceDiagram
     participant DB as Billing database
     participant B as Billing-2 standby
     Q->>A: basic.deliver(evt-1001)
-    A->>DB: Commit hóa đơn + dấu đã xử lý
+    A->>DB: Commit invoice + processed marker
     DB-->>A: COMMIT OK
-    Note over A,Q: Connection mất trước khi ACK được broker ghi nhận
-    Q--xA: Connection/channel không còn
-    Q->>B: Chọn B active
-    Q->>B: Redeliver evt-1001 (có thể)
-    B->>DB: Kiểm tra eventId đã xử lý
-    DB-->>B: Đã xử lý: không tạo hóa đơn lần hai
+    Note over A,Q: Connection drops before broker records ACK
+    Q--xA: Connection/channel lost
+    Q->>B: Promote B to active
+    Q->>B: Redeliver evt-1001 (possible)
+    B->>DB: Check if eventId already processed
+    DB-->>B: Already processed: do not create invoice twice
     B-->>Q: basic.ack
 ```
 
-Tình huống này cho thấy:
+This scenario demonstrates:
 
-- **Broker-side active consumer duy nhất không loại bỏ redelivery.**
-- **Thời điểm DB commit và thời điểm broker nhận ACK không phải một transaction phân tán duy nhất.**
-- **Chống trùng ở consumer** mới ngăn hiệu ứng nghiệp vụ bị thực hiện lại.
+- **A single broker-side active consumer does not eliminate redelivery.**
+- **DB commit timing and broker ACK receipt do not form a single distributed transaction.**
+- **Consumer-side deduplication is what prevents business effects from repeating.**
 
-Một cách thiết kế là lưu `processed_events(consumer_name, event_id)` có unique key trong **cùng transaction** với thao tác tạo hóa đơn. Khi event đã được ghi nhận, consumer mới có thể bỏ qua side effect và ACK delivery. Với API bên ngoài, cần idempotency key do downstream hỗ trợ hoặc giải pháp tương đương.
+One design stores `processed_events(consumer_name, event_id)` with a unique key inside the **same transaction** as creating the invoice. When the event is already recorded, the new consumer skips side effects and ACKs the delivery. For external APIs, use downstream-supported idempotency keys or equivalent coordination.
 
-### Retry/DLQ trên SAC
+### Retry/DLQ Under SAC
 
-SAC không tự biến queue thành retry queue và không tự phát hiện poison message.
+SAC does not automatically turn a queue into a retry queue or detect poison messages.
 
-| Loại lỗi | Hành động thường phù hợp | Rủi ro khi làm sai |
+| Failure type | Usually appropriate action | Risk if done wrong |
 | --- | --- | --- |
-| JSON/schema sai cố định | Reject không requeue; DLQ/quarantine đã cấu hình | Requeue nóng chặn toàn bộ xử lý |
-| Database/API tạm thời không khả dụng | Retry có backoff, giới hạn attempt, idempotency | Một active consumer bị kẹt, standby không được giao việc |
-| Channel/connection active đóng đột ngột | Để broker redeliver phần chưa ACK; consumer mới idempotent | Xử lý trùng hoặc ACK sai channel |
-| Quorum queue có poison delivery quá nhiều | Áp dụng delivery limit/chính sách hỗ trợ theo version | Message bị dead-letter/drop ngoài ý muốn nếu cấu hình sai |
-| Message hết hạn (TTL) | Xử lý expire/dead-letter theo queue policy | Nhầm TTL với cam kết giao đúng thời điểm hoặc chính sách hủy side effect |
+| Permanently invalid JSON/schema | Reject without requeue; configured DLQ/quarantine | Hot requeue blocks all processing |
+| Temporarily unavailable DB/API | Retry with backoff, max attempts, idempotency | Active consumer stalls; standbys receive nothing |
+| Active channel/connection closes abruptly | Let broker redeliver unacked work; new consumer idempotent | Duplicate processing or ACKing on wrong channel |
+| Quorum queue has excessive poison deliveries | Apply delivery limit / version-supported policy | Messages dead-lettered/dropped unexpectedly if misconfigured |
+| Message expires (TTL) | Handle expiration/dead-lettering per queue policy | Confusing TTL with delivery-time guarantees or side-effect cancellation |
 
-Với `basic.nack(requeue=true)` lập tức, message lỗi có thể quay trở lại và được **active consumer hiện tại** nhận lại nhiều lần, làm nghẽn luồng. Nếu muốn trì hoãn, nên thiết kế retry queue/DLX hoặc scheduler phù hợp, giới hạn số attempt và có khả năng quan sát.
+With immediate `basic.nack(requeue=true)`, a failing message returns to the queue and keeps hitting the **current active consumer**, blocking throughput. To delay retries, design retry queues/DLXs or schedulers, bound attempt counts, and add observability.
 
-## 10. Vận hành: nhìn thấy active/standby bằng cách nào?
+## 10. Operations: How Do You See Active vs. Standby?
 
-Trong thực tế, cần quan sát cả **consumer registration** lẫn **khả năng xử lý message**. Một queue có `consumers=3` không chứng minh ba consumer đang nhận việc đồng thời; với SAC, một active và hai standby là tình huống bình thường.
+In practice, monitor both **consumer registrations** and **message-processing progress**. A queue showing `consumers=3` does not prove all three receive work simultaneously; with SAC, one active and two standbys is normal.
 
-### Lệnh quan sát cơ bản
+### Basic Inspection Commands
 
 ```bash
-# Queue và arguments: xác nhận x-single-active-consumer=true.
+# Queue and arguments: confirm x-single-active-consumer=true.
 rabbitmqctl list_queues -p / name type durable arguments consumers messages_ready messages_unacknowledged
 
-# Danh sách consumer theo quyền và hỗ trợ của đúng RabbitMQ release.
+# Consumer list per permissions and support in your RabbitMQ release.
 rabbitmqctl list_consumers -p /
 
-# Số connection/channel để phát hiện consumer bị disconnect.
+# Connections/channels to spot disconnected consumers.
 rabbitmqctl list_connections name state channels
 
-# Tình trạng node/cluster khi failover bất thường.
+# Node/cluster health during abnormal failover.
 rabbitmq-diagnostics status
 rabbitmqctl cluster_status
 ```
 
-Các cột `type`, trạng thái consumer active hoặc tên tùy chọn CLI có thể khác giữa các release. Nếu command không hỗ trợ cột/tùy chọn nào, tra cứu trợ giúp của **đúng phiên bản đang chạy**. RabbitMQ Management UI/API (nếu bật) và hệ thống metrics có thể cung cấp thông tin consumer, active state, delivery/ack rate và queue depth. Không nên chỉ đọc số `consumers` rồi kết luận có nhiều active.
+Columns like `type`, active consumer status, or CLI flags can differ across releases. If a command lacks a column or flag, check help for your **exact running version**. The RabbitMQ Management UI/API (if enabled) and metrics expose consumer details, active state, delivery/ack rates, and queue depth. Never assume `consumers > 1` means multiple active consumers.
 
-### Các tín hiệu nên giám sát
+### Signals Worth Monitoring
 
-| Tín hiệu | Ý nghĩa khi có SAC |
+| Signal | Meaning under SAC |
 | --- | --- |
-| Consumer count và active consumer state | Có standby đủ để tiếp quản không; active đang là ai |
-| `messages_ready` | Queue có backlog chưa được giao |
-| `messages_unacknowledged` | Active có giữ nhiều delivery nhưng chưa ACK không |
-| Deliver/ack rate | Có tiến độ thực tế hay active đang treo |
-| Redelivered rate | Có failover, reconnect hoặc ACK thất bại dẫn tới giao lại không |
-| Lỗi listener và thời gian xử lý p95/p99 | Có nguy cơ active bị kẹt bởi nghiệp vụ chậm |
-| Channel/connection shutdown và heartbeats | Broker có phát hiện active mất connection không |
-| Memory/disk alarms, queue leader/quorum health | Queue và broker có đủ khả năng giao tiếp/lưu message không |
+| Consumer count and active consumer state | Are enough standbys registered; which consumer is currently active? |
+| `messages_ready` | Is the queue accumulating undelivered backlog? |
+| `messages_unacknowledged` | Is the active consumer holding many deliveries without ACKing? |
+| Deliver/ack rate | Is real progress occurring, or is the active consumer hung? |
+| Redelivered rate | Are failovers, reconnects, or failed ACKs causing redeliveries? |
+| Listener errors and p95/p99 latency | Risk of active consumer stalling on slow business work? |
+| Channel/connection shutdowns and heartbeats | Is the broker detecting lost active connections? |
+| Memory/disk alarms, queue leader/quorum health | Are queue and broker healthy enough to store/deliver messages? |
 
-### Runbook: standby không được chuyển lên active
+### Runbook: Standby Fails to Take Over as Active
 
-1. **Xác nhận queue thực sự bật SAC:** xem `arguments` hoặc definitions. Nếu queue vốn không có `x-single-active-consumer=true`, việc consumer chờ không chứng minh SAC đang hoạt động.
-2. **Xác nhận standby đã đăng ký:** xem consumer count và thông tin consumer; khác vhost hoặc queue name sẽ không cùng nhóm SAC.
-3. **Kiểm tra active hiện tại:** nó còn connection/channel hoạt động không? Có đang bị nghẽn với quá nhiều unacked hay không?
-4. **Kiểm tra sự kiện chuyển quyền:** active đã `basic.cancel` hoặc channel/connection thật sự đóng chưa? Một worker chỉ “dừng xử lý DB” nhưng vẫn giữ connection có thể vẫn được xem là active.
-5. **Kiểm tra broker/queue:** queue có available không; quorum queue còn đa số thành viên không; có alarm/flow control hoặc network partition không?
-6. **Kiểm tra consumer sau failover:** subscription có còn tồn tại, permission có hợp lệ, converter/schema có lỗi, ACK có đúng channel không?
-7. **Kiểm tra redelivery và idempotency:** message có được giao lại nhưng consumer tự bỏ qua vì đã xử lý không? Đừng coi queue ready bằng 0 là bằng chứng không có delivery.
-8. **Xác minh recovery:** dùng message synthetic với event ID mới để kiểm thử end-to-end; không reset/xóa queue có dữ liệu production.
+1. **Confirm the queue actually has SAC enabled:** check `arguments` or definitions. If the queue lacks `x-single-active-consumer=true`, idle consumers do not prove SAC is active.
+2. **Confirm standbys are registered:** inspect consumer count and consumer details; a different vhost or queue name will not share the same SAC group.
+3. **Inspect the current active consumer:** is its connection/channel still open? Is it stalled with unacked messages?
+4. **Check handover triggers:** did the active consumer call `basic.cancel` or actually close its channel/connection? A worker merely "hung on the DB" with an open connection may still count as active.
+5. **Inspect broker/queue health:** is the queue available? Does the quorum queue still have a majority? Are there alarms, flow control, or network partitions?
+6. **Inspect post-failover consumption:** is the subscription alive, are permissions valid, are converter/schema errors happening, and are ACKs hitting the right channel?
+7. **Check redelivery and idempotency:** was the message redelivered and skipped by the consumer because it was already processed? Do not mistake `ready=0` for zero deliveries.
+8. **Verify recovery:** test end-to-end with a synthetic message and new event ID; never reset/delete queues holding production data.
 
-### Runbook: active vẫn online nhưng không còn throughput
+### Runbook: Active Still Online Yet Zero Throughput
 
-Kiểm tra `unacknowledged`, prefetch, thời gian xử lý và trạng thái downstream. SAC **không tự chuyển active** chỉ vì một callback chậm. Nếu health-check xác định active bị kẹt, triển khai cơ chế có kiểm soát để cancel consumer/đóng connection sau khi xử lý an toàn phần in-flight; consumer standby mới được tiếp quản.
+Inspect `unacknowledged`, prefetch, processing durations, and downstream dependencies. SAC **does not automatically switch active** merely because a callback is slow. If health checks determine the active consumer is stuck, implement a controlled mechanism to cancel the consumer / close its connection after safely resolving in-flight work so a standby can take over.
 
-Đặc biệt trong Kubernetes, **readiness=false không mặc nhiên làm RabbitMQ cancel consumer đã đăng ký**. Readiness có thể khiến pod ngừng nhận HTTP traffic, nhưng connection AMQP vẫn có thể sống; cần logic riêng để ngừng listener hoặc đóng kết nối khi sức khỏe không đạt yêu cầu.
+Notably in Kubernetes, **`readiness=false` does not automatically make RabbitMQ cancel registered consumers**. Readiness removes the pod from HTTP load balancing, yet AMQP connections stay open; add explicit logic to stop listeners or close connections when unhealthy.
 
-## 11. Chọn SAC hay competing consumers thông thường?
+## 11. Choosing SAC vs. Regular Competing Consumers
 
-| Yêu cầu | Lựa chọn thường phù hợp | Lý do |
+| Requirement | Usually suitable choice | Reason |
 | --- | --- | --- |
-| Nhiều worker xử lý job độc lập càng nhanh càng tốt | **Competing consumers** không SAC | Phân phối song song cho nhiều worker |
-| Một consumer tại một thời điểm nhận các event cần hạn chế song song | **SAC** | Standby sẵn sàng tiếp quản mà không nhận delivery cùng lúc |
-| Bảo đảm thứ tự commit theo account trên toàn hệ thống | **SAC chưa đủ**; partition, version/fencing, transaction | Thứ tự hoàn tất vẫn có thể thay đổi do xử lý song song/failover |
-| Chỉ một tiến trình được phép ghi vào external resource | Cơ chế **lease/fencing hoặc lock đúng tầng nghiệp vụ** | SAC chỉ chọn consumer nhận message, không cấm tiến trình cũ tiếp tục side effect |
-| Scale từ 1 lên 10 worker để tăng throughput của cùng queue | Cân nhắc **bỏ SAC** hoặc partition thành nhiều queue | SAC giữ một active nên số consumer standby không làm tăng song song delivery |
-| Cần queue chịu lỗi node | **Quorum queue** phù hợp với yêu cầu | SAC không nhân bản dữ liệu queue |
-| Cần nhiều service khác nhau nhận cùng event | **Nhiều queue** bind cùng exchange | SAC trên một queue không biến event thành fan-out cho các service |
-| Consumer xử lý sai dữ liệu cố định | DLQ/quarantine và schema validation | SAC không tự sửa poison message |
+| Multiple workers processing independent jobs as fast as possible | **Competing consumers** without SAC | Parallel dispatch across workers |
+| One consumer at a time receiving events to limit parallelism | **SAC** | Standbys ready for failover without concurrent deliveries |
+| Guarantee system-wide commit order per account | **SAC alone is insufficient**; partitioning, version/fencing, transactions | Completion order can still shift under internal concurrency or failover |
+| Only one process allowed to write to an external resource | **Lease/fencing or proper business-layer locks** | SAC only chooses which consumer receives messages; it cannot stop an old process's ongoing side effects |
+| Scale from 1 to 10 workers to raise throughput on one queue | Consider **removing SAC** or partitioning into multiple queues | SAC keeps one active, so standby consumers add zero delivery parallelism |
+| Need a queue resilient to node failure | **Quorum queue** fits requirement | SAC does not replicate queue data |
+| Need multiple distinct services to receive the same event | **Multiple queues** bound to the same exchange | SAC on one queue does not fan out events across services |
+| Consumer fails on permanently bad data | DLQ/quarantine and schema validation | SAC does not fix poison messages |
 
-### Một mô hình kết hợp: nhiều queue SAC theo phân vùng
+### Hybrid Pattern: Multiple Partitioned SAC Queues
 
-Nếu yêu cầu mỗi `accountId` chỉ có một consumer active nhưng toàn hệ thống vẫn cần throughput, có thể dùng **nhiều queue partition**:
+If each `accountId` needs only one active consumer while the system overall needs higher throughput, use **multiple partitioned queues**:
 
 ```mermaid
 flowchart LR
-    P["Publisher: định tuyến theo accountId"] --> R["Exchange / router"]
+    P["Publisher: routes by accountId"] --> R["Exchange / router"]
     R --> Q0["billing.partition.0 / SAC"]
     R --> Q1["billing.partition.1 / SAC"]
     R --> Q2["billing.partition.2 / SAC"]
@@ -613,60 +613,60 @@ flowchart LR
     Q2 --> C2["Active 2 + standby"]
 ```
 
-Ứng dụng cần bảo đảm cùng khóa nghiệp vụ đi tới **cùng partition** theo thuật toán định tuyến ổn định. Khi đổi số partition, cần kế hoạch migration vì cùng account có thể bị route sang queue khác nếu không kiểm soát. Ba queue SAC cho phép **ba active consumer** (mỗi queue một active); vì vậy không phải “một active duy nhất trên toàn cluster”.
+The application must guarantee that the same business key routes to the **same partition** via a stable routing algorithm. Changing partition counts requires a migration plan, because an account's partition mapping can shift while older messages remain queued. Three SAC queues allow **three active consumers** (one per queue)—so it is not "one active across the entire cluster".
 
-## 12. Những nhầm lẫn phổ biến
+## 12. Common Misconceptions
 
-| Nhận định sai | Cách hiểu đúng |
+| Misconception | Correct understanding |
 | --- | --- |
-| “Có 3 pod và SAC thì RabbitMQ tự chia 3 phần message.” | SAC chỉ giao delivery mới cho **một active consumer của queue**, các pod khác chờ. |
-| “Active bị chậm nên standby sẽ tự lấy message sau 5 giây.” | Không có ngưỡng failover theo thời gian xử lý nghiệp vụ mặc định như vậy. |
-| “SAC bảo đảm mỗi event được xử lý exactly-once.” | Failover và ACK mất vẫn có thể gây redelivery; cần idempotency. |
-| “SAC là distributed lock nên tiến trình cũ không còn xử lý API bên ngoài.” | Broker không điều khiển side effect trong ứng dụng đã mất connection. |
-| “SAC luôn giữ FIFO dù prefetch=100 và xử lý 10 thread.” | Thứ tự commit có thể đổi do concurrency nội bộ. |
-| “Thêm x-single-active-consumer vào bean là bật được trên queue cũ.” | Thuộc tính queue phải nhất quán từ lúc khai báo; cần migration nếu khác. |
-| “SAC tương đương exclusive consumer.” | Exclusive consumer thường không cho standby cùng đăng ký, SAC thì có. |
-| “SAC thay thế quorum queue.” | Chọn active consumer khác với khả năng sao chép/chịu lỗi dữ liệu queue. |
-| “Publisher confirm thành công nghĩa là consumer active đã ACK.” | Confirm phía publisher không phải consumer ACK. |
-| “Readiness probe thất bại đồng nghĩa consumer đã cancel.” | Connection AMQP có thể vẫn sống nếu app không chủ động dừng listener. |
+| "With 3 pods and SAC, RabbitMQ splits messages three ways." | SAC sends new deliveries only to **one active consumer on the queue**; other pods wait. |
+| "If active is slow, standby takes over automatically after 5 seconds." | No such default failover threshold exists for business processing duration. |
+| "SAC guarantees every event executes exactly once." | Failovers and lost ACKs still cause redelivery; idempotency is required. |
+| "SAC is a distributed lock, so the old process stops calling external APIs." | The broker cannot control side effects inside a disconnected application. |
+| "SAC always keeps FIFO even with `prefetch=100` and 10 threads." | Commit order can still invert due to internal concurrency. |
+| "Adding `x-single-active-consumer` to a bean enables it on an existing queue." | Queue attributes must match from declaration; changing requires migration. |
+| "SAC is identical to an exclusive consumer." | Exclusive consumers normally forbid standbys from registering; SAC allows them. |
+| "SAC replaces quorum queues." | Choosing an active consumer is separate from queue replication and data fault tolerance. |
+| "Publisher confirm success means the active consumer ACKed." | Publisher confirm is not consumer ACK. |
+| "Readiness probe failure means the consumer was cancelled." | AMQP connections remain alive unless the app explicitly stops its listener. |
 
-## 13. Tình huống thực hành
+## 13. Practice Scenarios
 
-**Tình huống A — Active bị kill trước ACK:** Billing-1 nhận `evt-101`, ghi dữ liệu vào DB rồi crash trước khi broker nhận ACK. Billing-2 được chọn active và nhận lại `evt-101`. Thiết kế gì để Billing-2 không ghi trùng?
+**Scenario A — Active killed before ACK:** Billing-1 receives `evt-101`, writes to the DB, then crashes before the broker receives ACK. Billing-2 becomes active and receives `evt-101` again. What design prevents Billing-2 from writing twice?
 
-**Tình huống B — Đủ standby nhưng queue vẫn đứng:** Billing-1 giữ `prefetch=1`, nhận một message và treo trong call HTTP. Connection còn sống, không ACK. Billing-2/3 vẫn chờ. Vì sao SAC không tự chuyển quyền? Bạn sẽ giám sát và kết thúc consumer lỗi an toàn ra sao?
+**Scenario B — Standbys ready yet queue stalled:** Billing-1 holds `prefetch=1`, receives one message, and hangs in an HTTP call. Connection stays open, no ACK. Billing-2/3 keep waiting. Why does SAC not switch active? How would you monitor and safely terminate the stuck consumer?
 
-**Tình huống C — Ba pod, mỗi pod ba consumer:** Mỗi pod có listener `concurrency=3`. Khi triển khai ba pod trên một queue SAC, có bao nhiêu consumer đăng ký và bao nhiêu consumer **active** để nhận message từ queue tại cùng thời điểm?
+**Scenario C — Three pods, three consumers per pod:** Each pod has listener `concurrency=3`. Deploying three pods on one SAC queue gives how many registered consumers and how many **active** consumers receiving messages from the queue simultaneously?
 
-**Tình huống D — Chuyển queue đang dùng sang SAC:** Queue `billing.jobs` hiện tại không bật SAC và còn 80.000 message. Deploy Spring bean khai báo lại tên queue đó với `x-single-active-consumer=true` có phù hợp không? Hãy lập kế hoạch tạo queue mới, xử lý backlog và chuyển routing mà không làm mất dữ liệu.
+**Scenario D — Migrating an active queue to SAC:** Queue `billing.jobs` currently has SAC disabled and 80,000 messages. Is deploying a Spring bean re-declaring that queue with `x-single-active-consumer=true` appropriate? Outline a plan to create a new queue, drain the backlog, and switch routing without data loss.
 
-**Tình huống E — Classic queue trên một node hỏng:** Standby consumer kết nối tới node khác còn khỏe nhưng queue classic không có bản sao sẵn sàng. Vì sao việc có standby không giúp message tiếp tục được phục vụ ngay? Quorum queue thay đổi những rủi ro nào?
+**Scenario E — Classic queue on a failed node:** A standby consumer is connected to a healthy node, yet the classic queue has no ready replica. Why does having a standby not allow messages to keep serving immediately? Which risks do quorum queues change?
 
-**Tình huống F — Thứ tự theo tài khoản:** Hệ thống muốn xử lý M1 và M2 của cùng account theo thứ tự commit. SAC bật nhưng active dùng prefetch 20 và thread pool 8 thread. Điều gì có thể làm M2 commit trước M1? Bạn thay đổi concurrency/partition/DB version check thế nào?
+**Scenario F — Per-account ordering:** The system wants M1 and M2 for the same account committed in order. SAC is enabled, yet the active consumer uses prefetch 20 and an 8-thread pool. What can cause M2 to commit before M1? How would you adjust concurrency/partitioning/DB version checks?
 
-**Tình huống G — Consumer ưu tiên cao xuất hiện:** Nhóm muốn consumer chính (`primary`) trở thành active bất kể đã có standby active trước đó. Bạn cần kiểm tra những khác biệt gì giữa queue classic/quorum và RabbitMQ release trước khi dựa vào consumer priority?
+**Scenario G — High-priority consumer joins:** The team wants a `primary` consumer to become active whenever it starts, even if a standby was already active. What differences between classic/quorum queues and RabbitMQ releases must you check before relying on consumer priority?
 
-**Tình huống H — Cùng event tới hai queue:** Exchange route `orders.created` vào `billing.ordered` (SAC) và `audit.events` (SAC). Có bao nhiêu active consumer trong toàn hệ thống? Billing ACK có làm Audit ACK không?
+**Scenario H — Same event routed to two queues:** An exchange routes `orders.created` into `billing.ordered` (SAC) and `audit.events` (SAC). How many active consumers exist system-wide? Does Billing ACKing also ACK Audit?
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-Check Questions
 
-1. `x-single-active-consumer=true` được đặt trên queue hay trên từng `basic.consume`?
-2. SAC có cho phép nhiều consumer đăng ký cùng một queue không? Consumer standby làm gì?
-3. Trường hợp active consumer còn sống nhưng đầy prefetch và không ACK, có bảo đảm standby tự tiếp quản không?
-4. SAC khác consumer `exclusive=true` và exclusive queue ở những điểm nào?
-5. Khi active channel/connection đóng, message chưa ACK có thể trải qua những bước gì?
-6. Vì sao SAC không thay thế consumer idempotency và transaction DB?
-7. Chỉ có một active consumer nhưng callback xử lý song song nhiều thread, thứ tự commit có chắc FIFO không?
-8. SAC có giúp queue classic chịu lỗi node giống quorum queue không?
-9. Trong Spring AMQP, `ackMode=MANUAL` khác `AcknowledgeMode.AUTO` ra sao?
-10. Khi Spring pod gặp readiness failure nhưng AMQP connection vẫn mở, SAC có tự chuyển active không?
-11. Nếu muốn tăng throughput trong khi vẫn giữ thứ tự theo khóa nghiệp vụ, nhiều queue SAC theo partition cần ràng buộc gì?
-12. Vì sao không dùng policy hoặc redeclare tùy tiện để bật SAC trên queue cũ đã có dữ liệu?
-13. Publisher confirm, consumer ACK, DLX và quorum queue giúp giải quyết các giai đoạn khác nhau như thế nào?
-14. Khi failover xảy ra trên queue quorum, làm sao phân biệt consumer selection với leader election của queue?
+1. Is `x-single-active-consumer=true` configured on the queue or on each `basic.consume`?
+2. Does SAC allow multiple consumers to register on the same queue? What do standby consumers do?
+3. If an active consumer is alive, hits prefetch, and stops ACKing, is a standby guaranteed to take over automatically?
+4. How does SAC differ from an `exclusive=true` consumer and an exclusive queue?
+5. When an active channel/connection closes, what steps can unacked messages go through?
+6. Why does SAC not replace consumer idempotency and DB transactions?
+7. With one active consumer whose callback spawns multiple worker threads, is commit order guaranteed FIFO?
+8. Does SAC give classic queues node-failure resilience like quorum queues?
+9. In Spring AMQP, how does `ackMode=MANUAL` differ from `AcknowledgeMode.AUTO`?
+10. When a Spring pod fails readiness while keeping its AMQP connection open, does SAC automatically switch active?
+11. If scaling throughput with multiple partitioned SAC queues while preserving per-key ordering, what constraint must hold?
+12. Why avoid using policies or casual re-declarations to enable SAC on an existing queue holding data?
+13. How do publisher confirms, consumer ACKs, DLXs, and quorum queues address different stages?
+14. When failover happens on a quorum queue, how do you distinguish consumer selection from queue leader election?
 
-## 15. Ghi nhớ
+## 15. Takeaways
 
-**Single Active Consumer là thuộc tính của một queue RabbitMQ cho phép nhiều consumer đăng ký nhưng chỉ một consumer active nhận các delivery mới tại một thời điểm.** Những consumer còn lại làm dự phòng và có thể tiếp quản khi active không còn khả dụng; broker quản lý việc chọn active mà không cần ứng dụng tự bầu leader cho delivery. SAC phù hợp với workload cần hạn chế song song giữa các consumer cùng queue và muốn standby sẵn sàng, nhưng **không tự xử lý một worker treo, không bảo đảm exactly-once, không làm thứ tự commit bất biến và không là distributed lock**.
+**Single Active Consumer is a RabbitMQ queue property that allows multiple consumers to register while only one active consumer receives new deliveries at a time.** Remaining consumers stay on standby to take over when the active consumer becomes unavailable; the broker manages active selection without requiring applications to implement leader election for deliveries. SAC fits workloads needing limited consumer parallelism on one queue with standby failover, yet **does not recover hung workers automatically, does not guarantee exactly-once, does not make commit order immutable, and is not a distributed lock**.
 
-Hãy khai báo `x-single-active-consumer=true` ngay khi tạo queue, kiểm soát prefetch và ACK, phân biệt failover của consumer với failover của queue/cluster, và kiểm thử cả graceful shutdown lẫn mất connection đột ngột. Đối với dữ liệu quan trọng, kết hợp publisher confirms, consumer idempotency, retry/dead-letter có giới hạn, quyền truy cập, monitoring và loại queue thích hợp (như quorum khi yêu cầu replication) để đạt độ tin cậy end-to-end.
+Declare `x-single-active-consumer=true` at queue creation time, manage prefetch and ACK carefully, distinguish consumer failover from queue/cluster failover, and test both graceful shutdown and abrupt connection drops. For critical data, combine publisher confirms, consumer idempotency, bounded retries/dead-lettering, proper permissions, monitoring, and the right queue type (such as quorum queues when replication is required) to achieve end-to-end reliability.

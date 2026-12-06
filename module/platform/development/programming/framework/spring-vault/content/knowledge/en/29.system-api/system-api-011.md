@@ -1,28 +1,28 @@
-# Tách client vận hành khỏi danh tính của ứng dụng trong Spring Vault
+# Separating Operational Clients from Application Identities in Spring Vault
 
-## 1. Bài toán và mục tiêu
+## 1. Problem and Objectives
 
-Trong một hệ thống Java sử dụng **HashiCorp Vault**, dịch vụ nghiệp vụ thường chỉ cần đọc một số KV secrets, gọi Transit để mã hóa dữ liệu, xin dynamic credentials hoặc chứng thư PKI. Ngược lại, công cụ vận hành có thể cần xem danh sách mount, kiểm tra auth methods, quản lý ACL policy hoặc bật một secrets engine. Hai nhóm công việc dùng chung Vault server nhưng **không nên dùng chung danh tính có quyền quản trị**.
+In a Java system using **HashiCorp Vault**, a business service typically only needs to read certain KV secrets, call Transit to encrypt data, request dynamic credentials, or obtain PKI certificates. Conversely, an operational tool may need to list mounts, inspect auth methods, manage ACL policies, or enable a secrets engine. Both workloads share the same Vault server, yet **must not share an administrative identity**.
 
-**Spring Vault** cung cấp **VaultOperations** (thường được triển khai bởi **VaultTemplate**) và các API như **opsForKeyValue(...)**, **opsForTransit(...)**, **opsForPki(...)**, **opsForSys()**. Chúng chỉ cung cấp cách gọi HTTP API; **Vault ACL và danh tính gắn với token** mới quyết định request nào được phép thực hiện.
+**Spring Vault** provides **VaultOperations** (usually implemented by **VaultTemplate**) and APIs such as **opsForKeyValue(...)**, **opsForTransit(...)**, **opsForPki(...)**, and **opsForSys()**. They merely provide a way to invoke HTTP APIs; **Vault ACLs and the identity attached to the token** ultimately decide which requests are allowed.
 
-Nếu ứng dụng đặt một token quản trị vào **VaultTemplate** mặc định, mọi service có thể tiêm bean đó đều có khả năng dùng token với quyền rộng hơn nhu cầu nghiệp vụ. Một lỗi logic, endpoint bị khai thác hoặc lộ cấu hình có thể trở thành sự cố toàn Vault.
+If an application configures an administrative token on the default **VaultTemplate**, every service that injects that bean can wield a token with far broader permissions than business logic requires. A logic bug, an exploited endpoint, or a configuration leak can escalate into a Vault-wide incident.
 
-Mục tiêu của bài:
+Lesson objectives:
 
-- Phân biệt **runtime client** với **operations/provisioning client** theo nhiệm vụ và quyền.
-- Thiết kế **hai VaultTemplate sử dụng hai danh tính khác nhau**, quản lý xác thực/phiên riêng và chọn đúng bean khi tiêm dependency.
-- Hiểu vì sao hai bean Java chưa tạo thành ranh giới bảo mật nếu cả hai token vẫn nằm trong một tiến trình.
-- Cấu hình chính sách ACL theo nguyên tắc **least privilege**, bao gồm path **sys/** cho tác vụ vận hành.
-- Kiểm thử rằng ứng dụng làm được việc được cấp nhưng bị từ chối khi gọi System API.
-- Vận hành an toàn token/lease, kết nối TLS, audit và triển khai workload.
+- Distinguish **runtime clients** from **operations/provisioning clients** by responsibility and privilege.
+- Design **two VaultTemplate beans using two distinct identities**, managing authentication/sessions separately and injecting the right bean.
+- Understand why two Java beans alone do not form a security boundary if both tokens still live in the same process.
+- Configure **least-privilege** ACL policies, including **sys/** paths for operational tasks.
+- Verify via tests that the application can perform its authorized tasks while being denied when calling the System API.
+- Safely operate tokens/leases, TLS connections, auditing, and workload deployments.
 
-Ví dụ xuyên suốt:
+Running example:
 
-- **order-api**: ứng dụng Spring Boot cần đọc KV v2 **kv-app/data/orders/config** và mã hóa thông qua **transit/encrypt/orders**.
-- **vault-ops**: job vận hành độc lập cần đọc danh sách secrets engine **sys/mounts** và auth methods **sys/auth**. Khi có thay đổi được phê duyệt, một job provisioning riêng có thể được cấp quyền tạo mount thử nghiệm.
+- **order-api**: a Spring Boot application that needs to read KV v2 **kv-app/data/orders/config** and encrypt via **transit/encrypt/orders**.
+- **vault-ops**: an independent operational job that needs to read the secrets engine list **sys/mounts** and auth methods **sys/auth**. When an approved change occurs, a separate provisioning job may be granted permissions to create a test mount.
 
-## 2. Tách biệt thực chất là tách danh tính
+## 2. True Separation Means Identity Separation
 
 ~~~mermaid
 flowchart TB
@@ -36,32 +36,32 @@ flowchart TB
         J --> VT2["VaultTemplate ops"]
         VT2 --> AU2["Auth: role vault-ops"]
     end
-    AU1 --> P1["ACL: KV/Transit theo nhu cầu"]
-    AU2 --> P2["ACL: endpoint sys/ cần thiết"]
+    AU1 --> P1["ACL: KV/Transit as needed"]
+    AU2 --> P2["ACL: required sys/ endpoints"]
     P1 --> V["HashiCorp Vault"]
     P2 --> V
 ~~~
 
-Hai client có thể kết nối **cùng Vault cluster**, tin cậy **cùng CA TLS** và sử dụng cùng thư viện **spring-vault-core**. Điểm quyết định là chúng đăng nhập bằng **hai workload identities** được gắn **hai tập policy khác nhau**.
+Both clients can connect to the **same Vault cluster**, trust the **same TLS CA**, and use the same **spring-vault-core** library. The decisive point is that they log in using **two workload identities** bound to **two different policy sets**.
 
-| Thuộc tính | Client ứng dụng | Client vận hành |
+| Property | Application Client | Operational Client |
 | --- | --- | --- |
-| Mục tiêu | Đọc secret, mã hóa/giải mã, xin chứng thư/credential | Xem trạng thái hệ thống, quản lý mount/auth/policy khi được giao |
-| Định danh | Role và service account của **order-api** | Role và service account của **vault-ops** |
-| Token | Chỉ có quyền nghiệp vụ | Chỉ có quyền ops cần thiết |
-| Nơi chạy | Tiến trình phục vụ request | Job/service vận hành được cách ly |
-| Thời điểm chạy | Liên tục | Theo lịch, theo nhiệm vụ hoặc sự kiện |
-| Audit | Xác định service nghiệp vụ | Xác định job/người vận hành và hành động |
-| Kết quả khi gọi sys API | Thông thường **403** | Cho phép một số endpoint cụ thể |
-| Rủi ro nếu token lộ | Giới hạn trong quyền ứng dụng | Giới hạn trong phạm vi ops được cấp |
+| Purpose | Read secrets, encrypt/decrypt, request certs/credentials | Inspect system state, manage mounts/auth/policies when assigned |
+| Identity | Role and service account of **order-api** | Role and service account of **vault-ops** |
+| Token | Business permissions only | Required ops permissions only |
+| Runtime location | Request-serving process | Isolated operational job/service |
+| Execution schedule | Continuous | Scheduled, task-based, or event-driven |
+| Audit | Identifies the business service | Identifies the job/operator and action |
+| Outcome calling sys API | Normally **403** | Permitted on specific endpoints |
+| Risk if token leaks | Bounded to app permissions | Bounded to granted ops scope |
 
-**Hai VaultTemplate có tên khác nhau nhưng dùng cùng một token không hề tách quyền.** Ngay cả hai token khác nhau cũng chưa tạo được ranh giới vững chắc nếu **order-api** có thể đọc token ops từ environment, Secret volume, memory hoặc cấu hình chung. Nên đặt ops credential trong **workload riêng** mà order-api không có quyền tiếp cận.
+**Two differently named VaultTemplate beans using the same token do not separate permissions.** Even two distinct tokens do not establish a strong boundary if **order-api** can read the ops token from environment variables, Secret volumes, memory, or shared configuration. Place ops credentials in a **separate workload** inaccessible to order-api.
 
-## 3. Chính sách quyền tối thiểu tại Vault
+## 3. Least-Privilege Policies in Vault
 
-### 3.1 Runtime policy
+### 3.1 Runtime Policy
 
-Ví dụ file **order-api.hcl**:
+Example **order-api.hcl** file:
 
 ~~~hcl
 path "kv-app/data/orders/config" {
@@ -73,11 +73,11 @@ path "transit/encrypt/orders" {
 }
 ~~~
 
-KV v2 sử dụng endpoint **data/** để đọc giá trị. Endpoint **transit/encrypt/** dùng quyền **update**. Policy này không cho phép đọc các secret khác, không cho phép decrypt và không mở quyền **sys/**. Nếu ứng dụng cần thêm nghiệp vụ, mở đúng đường dẫn sau khi đánh giá use case; không thêm **path "*"**.
+KV v2 uses the **data/** endpoint to read values. **transit/encrypt/** uses the **update** capability. This policy does not allow reading other secrets, does not allow decryption, and grants no **sys/** access. If the application needs additional features, open only exact paths after reviewing the use case; never add **path "*"**.
 
-### 3.2 Ops policy dành cho quan sát
+### 3.2 Observation Ops Policy
 
-Ví dụ file **vault-ops-observe.hcl**:
+Example **vault-ops-observe.hcl** file:
 
 ~~~hcl
 path "sys/mounts" {
@@ -89,9 +89,9 @@ path "sys/auth" {
 }
 ~~~
 
-Job có policy này được phép gọi những endpoint quan sát đã định nghĩa, không có quyền tạo hoặc xóa mount. Với **VaultSysOperations**, các phương thức tương ứng là **getMounts()** và **getAuthMounts()**.
+A job with this policy can call the defined observation endpoints without permission to create or delete mounts. With **VaultSysOperations**, the corresponding methods are **getMounts()** and **getAuthMounts()**.
 
-Khi cần tạo một mount trong môi trường test, chỉ job provisioning được bổ sung quyền trên **một path cụ thể**, ví dụ:
+When creating a mount in a test environment, grant permissions on **one specific path** strictly to the provisioning job, for example:
 
 ~~~hcl
 path "sys/mounts/kv-sandbox" {
@@ -99,20 +99,20 @@ path "sys/mounts/kv-sandbox" {
 }
 ~~~
 
-Một số endpoint root-protected cần capability **sudo** bên cạnh capability tương ứng. **sudo** trong Vault ACL không phải Linux sudo. Quyền **delete** mount ảnh hưởng dữ liệu/leases; không nên cấp cho danh tính quan sát thường trực. Đối chiếu quyền chính xác với Vault version và API được gọi.
+Some root-protected endpoints require the **sudo** capability alongside the corresponding action capability. **sudo** in Vault ACLs is not Linux sudo. Mount **delete** permission affects data/leases and should never be given to an always-on observation identity. Verify exact permissions against your Vault version and called APIs.
 
-Quản trị viên được phép cấu hình hai policy:
+An authorized administrator can install both policies:
 
 ~~~bash
 vault policy write order-api order-api.hcl
 vault policy write vault-ops-observe vault-ops-observe.hcl
 ~~~
 
-**Viết policy chưa đủ:** phải gắn đúng policy vào **hai auth roles hoặc hai danh tính workload khác nhau**. Nếu cả hai role cùng được gắn tập policy rộng, việc tách tên Java không giúp giảm quyền thực tế.
+**Writing policies is not enough:** you must attach each policy to **two distinct auth roles or two distinct workload identities**. If both roles receive the same broad policy set, separating Java bean names does not reduce actual privileges.
 
-### 3.3 Kiểm chứng effective capabilities
+### 3.3 Verifying Effective Capabilities
 
-Từ phiên CLI đã xác thực riêng cho **order-api**:
+From a CLI session authenticated specifically as **order-api**:
 
 ~~~bash
 vault token capabilities kv-app/data/orders/config
@@ -121,9 +121,9 @@ vault token capabilities sys/mounts
 vault token capabilities sys/mounts/kv-sandbox
 ~~~
 
-Kỳ vọng tương ứng là **read**, **update**, **deny**, **deny** (khi token chỉ có quyền trong ví dụ).
+Expected results are **read**, **update**, **deny**, and **deny** respectively (when the token holds only the example policy).
 
-Với token của **vault-ops-observe**:
+With the **vault-ops-observe** token:
 
 ~~~bash
 vault token capabilities sys/mounts
@@ -132,44 +132,44 @@ vault token capabilities kv-app/data/orders/config
 vault token capabilities sys/mounts/kv-sandbox
 ~~~
 
-Kỳ vọng: **read**, **read**, **deny**, **deny**. Vault còn có thể áp dụng policy gắn qua identity entity/group, namespace hoặc các giới hạn khác; vì thế cần kiểm tra **token thực được sử dụng**, không chỉ nhìn file HCL.
+Expected: **read**, **read**, **deny**, **deny**. Vault can also attach policies via identity entities/groups, namespaces, or other constraints; therefore, always verify the **actual token in use** rather than reading HCL files alone.
 
-## 4. Kiến trúc triển khai phù hợp
+## 4. Recommended Deployment Architecture
 
-Ưu tiên **hai deployment độc lập**:
+Prefer **two independent deployments**:
 
-1. **order-api** chạy bằng Kubernetes ServiceAccount/JWT/AppRole dành cho ứng dụng và đăng nhập Vault bằng role **order-api**.
-2. **vault-ops** chạy bằng danh tính riêng, nhận policy **vault-ops-observe** hoặc policy provisioning chỉ cho nhiệm vụ xác định.
-3. Mỗi workload tạo **VaultTemplate**, **ClientAuthentication** và **SessionManager** riêng.
-4. Runtime code không được cung cấp ops credential; ops job không cần biết các secret nghiệp vụ.
-5. Log/audit và metric phải phân biệt nguồn request của hai danh tính.
+1. **order-api** runs under an application Kubernetes ServiceAccount/JWT/AppRole and authenticates to Vault via role **order-api**.
+2. **vault-ops** runs under its own identity, receiving **vault-ops-observe** or a task-scoped provisioning policy.
+3. Each workload creates its own **VaultTemplate**, **ClientAuthentication**, and **SessionManager**.
+4. Runtime code never receives ops credentials; the ops job never needs to know business secrets.
+5. Logs/audits and metrics distinguish request origins across the two identities.
 
 ~~~mermaid
 sequenceDiagram
     participant A as order-api
     participant O as vault-ops
     participant V as Vault
-    A->>V: Login với runtime role
+    A->>V: Login with runtime role
     V-->>A: Token A, policy order-api
-    O->>V: Login với ops role
+    O->>V: Login with ops role
     V-->>O: Token B, policy vault-ops-observe
-    A->>V: GET kv-app/data/orders/config với A
-    V-->>A: 200 (secret được phép)
-    A->>V: GET sys/mounts với A
+    A->>V: GET kv-app/data/orders/config with A
+    V-->>A: 200 (permitted secret)
+    A->>V: GET sys/mounts with A
     V-->>A: 403 permission denied
-    O->>V: GET sys/mounts với B
+    O->>V: GET sys/mounts with B
     V-->>O: 200 (mount inventory)
 ~~~
 
-**403 đối với runtime gọi sys/mounts là hành vi mong muốn**. Một lần test quyền bị từ chối có giá trị tương đương test nghiệp vụ thành công vì nó kiểm chứng ranh giới quyền.
+**A 403 when runtime calls sys/mounts is the desired behavior.** A test verifying denial is just as valuable as a happy-path business test because it verifies the privilege boundary.
 
-## 5. Ví dụ Spring Vault với hai cấu hình tách deployment
+## 5. Spring Vault Example with Deployment-Separated Configurations
 
-Ví dụ sau dùng **org.springframework.vault:spring-vault-core** và constructor hỗ trợ rộng rãi **VaultTemplate(VaultEndpoint, ClientAuthentication)**. Cấu hình **TokenAuthentication** giả định token được **cấp từ bên ngoài**, ví dụ một hệ thống bootstrap hoặc agent. Sản phẩm thực tế nên dùng xác thực theo workload (Kubernetes/JWT/AppRole) và quản lý rotation/renewal phù hợp; không nhúng token cố định vào mã nguồn.
+The following example uses **org.springframework.vault:spring-vault-core** and the widely supported **VaultTemplate(VaultEndpoint, ClientAuthentication)** constructor. **TokenAuthentication** assumes the token is **supplied externally**, such as by a bootstrap system or agent. Production workloads should use workload authentication (Kubernetes/JWT/AppRole) with proper rotation/renewal; never hardcode static tokens in source code.
 
-Các đoạn cấu hình nằm trong cùng repository để giảng dạy, nhưng phải được **triển khai thành hai workload**. Profile chỉ giúp chọn mã Java; quyền Vault và cách ly credential mới là cơ chế bảo vệ.
+Both configuration classes live in the same repository for instructional clarity, but they must be **deployed as two separate workloads**. Profiles only select Java beans; Vault permissions and credential isolation are the real security controls.
 
-### 5.1 Cấu hình VaultTemplate cho runtime
+### 5.1 Runtime VaultTemplate Configuration
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -198,9 +198,9 @@ public class RuntimeVaultConfiguration {
 }
 ~~~
 
-Chỉ deployment **order-api** được cấp thuộc tính bí mật **app.vault.runtime-token** qua cơ chế quản lý secret đáng tin cậy. Deployment này **không được nhận** thuộc tính **app.vault.ops-token**.
+Only the **order-api** deployment receives the secret property **app.vault.runtime-token** through a trusted secret-management mechanism. This deployment **must never receive** the **app.vault.ops-token** property.
 
-### 5.2 Cấu hình VaultTemplate cho operations
+### 5.2 Operations VaultTemplate Configuration
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -229,11 +229,11 @@ public class OperationsVaultConfiguration {
 }
 ~~~
 
-Deployment **vault-ops** kích hoạt **ops-job**, được cấp token ops riêng và không được cấp secret chỉ phục vụ ứng dụng. Tránh bật đồng thời hai profile trong một deployment thực tế.
+The **vault-ops** deployment activates **ops-job**, receives its dedicated ops token, and receives no app-only secrets. Avoid activating both profiles simultaneously in a real deployment.
 
-**Cấu hình kết nối:** URI nên dùng HTTPS, ví dụ **https://vault.internal.example:8200**. Trước khi đưa vào môi trường thật, cấu hình truststore cho CA Vault, timeout và connection pool thích hợp. Nếu dùng Spring Cloud Vault auto-configuration, cần rà soát bean mặc định và xác định rõ client nào được auto-wire, không để ops bean trở thành **@Primary** cho mọi component.
+**Connection settings:** URIs should use HTTPS, e.g., **https://vault.internal.example:8200**. Before deploying to real environments, configure the truststore for Vault's CA, timeouts, and connection pooling appropriately. If using Spring Cloud Vault auto-configuration, audit default beans and verify which client gets autowired, never marking the ops bean **@Primary** for every component.
 
-### 5.3 Runtime service chỉ dùng runtime bean
+### 5.3 Runtime Service Uses Only the Runtime Bean
 
 ~~~java
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -252,15 +252,15 @@ public class OrderConfigurationService {
     }
 
     public VaultResponse loadConfiguration() {
-        // KV v2 dùng endpoint <mount>/data/<path>.
+        // KV v2 uses endpoint <mount>/data/<path>.
         return vault.read("kv-app/data/orders/config");
     }
 }
 ~~~
 
-**@Qualifier** giúp xác nhận service nghiệp vụ dùng đúng bean. Không trả nguyên **VaultResponse** chứa secret qua REST API công khai hoặc ghi đối tượng vào log. Với KV v2, payload thực thường nằm trong phần **data.data** của JSON Vault response.
+**@Qualifier** ensures the business service receives the intended bean. Never return a raw secret-bearing **VaultResponse** over a public REST API or log the object. With KV v2, the actual payload normally lives inside **data.data** of Vault's JSON response.
 
-### 5.4 Operations service chỉ dùng ops bean
+### 5.4 Operations Service Uses Only the Ops Bean
 
 ~~~java
 import java.util.Map;
@@ -287,13 +287,13 @@ public class VaultMountInventoryService {
 }
 ~~~
 
-Lớp inventory trên nằm trong deployment ops, không trong HTTP request path của **order-api**. Không cung cấp endpoint kiểu **/admin/vault?path=...** nhận đường dẫn tùy ý rồi dùng ops token thực hiện yêu cầu của caller. Nếu cần giao tác vụ từ ứng dụng cho ops, chỉ công khai **một operation cụ thể**, có xác thực/ủy quyền, kiểm tra input, approval cho mutation và audit đầy đủ.
+This inventory class lives in the ops deployment, not in the HTTP request path of **order-api**. Never expose an endpoint like **/admin/vault?path=...** accepting arbitrary paths and executing caller requests with the ops token. If an application must trigger an ops task, expose only **one specific operation** with authentication/authorization, input validation, mutation approval, and complete auditing.
 
-**Ranh giới cần nhớ:** hai bean khác tên nhưng cùng JVM vẫn có thể bị truy cập chéo nếu JVM bị chiếm quyền. Tách process/container/service account và ngăn runtime đọc credential ops mới giải quyết căn nguyên.
+**Boundary to remember:** two differently named beans in the same JVM can still be accessed across boundaries if the JVM is compromised. Separating processes/containers/service accounts and blocking runtime from reading ops credentials solves the root problem.
 
-## 6. Phân tách ClientAuthentication và SessionManager
+## 6. Separating ClientAuthentication and SessionManager
 
-**ClientAuthentication** xử lý đăng nhập hoặc cung cấp Vault token. **SessionManager** quyết định cách token được lấy lại và quản lý trong phiên làm việc. Hai đối tượng này phải gắn với danh tính của **từng workload**, không dùng chung session manager hay Vault token giữa runtime và ops.
+**ClientAuthentication** handles logging in or supplying a Vault token. **SessionManager** governs how tokens are re-acquired and managed throughout a session. Both objects must bind to **each workload's own identity**; never share a session manager or Vault token between runtime and ops.
 
 ~~~mermaid
 flowchart LR
@@ -305,25 +305,25 @@ flowchart LR
     F --> G
 ~~~
 
-Trong Spring Vault:
+In Spring Vault:
 
-- **SimpleSessionManager** lấy token từ **ClientAuthentication** và tái sử dụng token, không chủ động lên lịch renew/revoke.
-- **LifecycleAwareSessionManager** có khả năng quản lý vòng đời, lên lịch renew với token có thể renew và thu hồi login token phù hợp khi đóng session, tùy loại token và cấu hình.
+- **SimpleSessionManager** obtains a token from **ClientAuthentication** and reuses it without proactively scheduling renewals or revocation.
+- **LifecycleAwareSessionManager** manages lifecycle, scheduling renewals for renewable tokens and revoking login tokens on session close when appropriate, depending on token type and configuration.
 
-Ví dụ trước dùng **TokenAuthentication** để minh họa ranh giới, **không bảo đảm việc đổi token tự động**. Nếu token tĩnh ngắn hạn hết hạn, cần cơ chế được thiết kế riêng để thay token hoặc dùng đăng nhập theo workload. Không giải quyết sự cố TTL bằng cách tái sử dụng token ops cho runtime.
+The earlier example uses **TokenAuthentication** to illustrate the boundary and **does not handle automatic token refresh**. If a short-lived static token expires, use a purpose-built replacement mechanism or workload login. Never solve TTL failures by handing an ops token to runtime.
 
-**TTL của token** khác với **TTL của dynamic secret lease**, **TTL wrapping token** và thời hạn chứng thư PKI. Khi tạo client mới, kiểm tra cả việc renew token, revoke token, đăng nhập lại, nguồn JWT/role credentials và cách ứng dụng xử lý Vault tạm thời không sẵn sàng.
+**Token TTL** differs from **dynamic secret lease TTL**, **wrapping token TTL**, and PKI certificate validity. When setting up a new client, verify token renewal, token revocation, re-login, JWT/role credential sources, and how the app behaves when Vault is temporarily unavailable.
 
-Một mô hình triển khai hiệu quả: ops job nhận token ngắn hạn theo phiên chạy, hoàn tất việc quan sát/provisioning được giao, ghi audit và kết thúc; **không cần giữ token quản trị trong memory của service runtime**.
+An effective deployment pattern: an ops job obtains a short-lived per-run token, completes its assigned observation/provisioning task, logs audit details, and exits; **there is no need to keep administrative tokens resident in a runtime service's memory**.
 
-## 7. Ví dụ phân quyền theo workload với Kubernetes
+## 7. Example Workload Authorization with Kubernetes
 
-Giả sử Kubernetes Auth ở Vault đã được bật và cấu hình tin cậy với cluster. Dùng hai ServiceAccounts:
+Assume Kubernetes Auth is enabled and configured to trust the cluster in Vault. Use two ServiceAccounts:
 
-- **order-api-sa** trong namespace **orders**, gắn Vault role **order-api**.
-- **vault-ops-sa** trong namespace **platform-ops**, gắn Vault role **vault-ops**.
+- **order-api-sa** in namespace **orders**, bound to Vault role **order-api**.
+- **vault-ops-sa** in namespace **platform-ops**, bound to Vault role **vault-ops**.
 
-Người quản trị có thể cấu hình roles:
+An administrator can configure the roles:
 
 ~~~bash
 vault write auth/kubernetes/role/order-api \
@@ -339,32 +339,32 @@ vault write auth/kubernetes/role/vault-ops \
   ttl="10m"
 ~~~
 
-Đây là ví dụ ràng buộc **role**, chưa bao gồm phần cấu hình Kubernetes auth, projected service account token hoặc **KubernetesAuthentication** trong Spring Vault. Khi dùng KubernetesAuthentication, mỗi deployment phải khai báo đúng role của mình và xác thực bằng JWT service account dành riêng cho workload.
+This illustrates **role** bindings and omits Kubernetes auth engine setup, projected service account tokens, or **KubernetesAuthentication** in Spring Vault. When using KubernetesAuthentication, each deployment must specify its own role and authenticate with a workload-specific service account JWT.
 
-Tương tự, với AppRole hoặc JWT/OIDC, mỗi job có role, bound claims/audience, thời hạn token và policy riêng. Trong CI/CD, không tái sử dụng token root tĩnh ở tất cả pipeline; cấp quyền ops cho đúng job, gắn với môi trường và điều kiện triển khai.
+Similarly, with AppRole or JWT/OIDC, each job gets its own role, bound claims/audience, token lifetime, and policies. In CI/CD, never reuse a static root token across all pipelines; grant ops privileges only to the appropriate job, tied to the target environment and deployment conditions.
 
-Nếu Vault có namespace, mỗi VaultTemplate phải dùng đúng namespace và policy tương ứng. Hai request giống path nhưng khác namespace có thể truy cập các đối tượng khác nhau; không suy diễn chỉ từ tên mount.
+If Vault uses namespaces, each VaultTemplate must target its corresponding namespace and policy. Two requests with identical paths in different namespaces can reach different resources; never infer equivalence from mount names alone.
 
-## 8. Các lỗi thiết kế thường gặp
+## 8. Common Design Mistakes
 
-| Cách làm | Vấn đề | Cách khắc phục |
+| Practice | Issue | Fix |
 | --- | --- | --- |
-| Một VaultTemplate duy nhất dùng token root | Service nghiệp vụ mang quyền quản trị toàn Vault | Chia danh tính runtime và ops với ACL tối thiểu |
-| Hai bean nhưng cùng token | Vault thấy cùng một danh tính, không tạo ranh giới quyền | Hai auth roles và hai token thực sự khác nhau |
-| Hai token khác nhau nhưng nằm trong container runtime | Runtime có thể đọc và sử dụng token ops | Deploy ops độc lập, cách ly Secret volumes/environment |
-| Dựa vào **@Profile** như một biện pháp bảo mật | Bật nhầm profile hoặc mount nhầm secret vẫn làm lộ quyền | Kiểm soát workload identity, RBAC, distribution và ACL |
-| Đặt opsVaultOperations thành **@Primary** | Các thành phần autowire có thể nhận nhầm client | Dùng tên bean và **@Qualifier**, tách deployment |
-| Cấp **sys/** wildcard cho microservice | Mở quyền thay đổi nhiều thành phần Vault | Cấp quyền theo endpoint, method và use case |
-| Dùng ops client làm proxy thực thi path tùy ý | Caller có thể lạm dụng token ops | Chỉ cho phép nghiệp vụ cụ thể có ủy quyền và audit |
-| Chỉ test luồng đọc secret thành công | Không phát hiện runtime có quyền quản trị thừa | Thêm test xác minh **403** với System API |
-| Không quản lý token TTL/rotation | Sau khi token hết hạn, các thao tác thất bại | Xác thực workload và quản lý phiên độc lập |
-| Ghi body hoặc X-Vault-Token vào log | Làm lộ secret/token trong hệ thống quan sát | Log metadata tối thiểu, lọc trường nhạy cảm |
+| A single VaultTemplate using a root token | Business service carries full Vault admin rights | Split runtime and ops identities with least-privilege ACLs |
+| Two beans sharing the same token | Vault sees one identity; no real privilege boundary | Use two distinct auth roles and two truly separate tokens |
+| Two distinct tokens inside the runtime container | Runtime can read and use the ops token | Deploy ops separately; isolate Secret volumes/environment |
+| Relying on **@Profile** as a security control | Enabling the wrong profile or mounting the wrong secret still leaks privileges | Enforce workload identity, RBAC, secret distribution, and ACLs |
+| Marking opsVaultOperations **@Primary** | Autowired components may silently receive the wrong client | Use explicit bean names and **@Qualifier**; separate deployments |
+| Granting **sys/** wildcard to microservices | Opens permissions to alter many Vault components | Scope permissions by exact endpoint, method, and use case |
+| Using the ops client as an arbitrary-path proxy | Callers can abuse the ops token | Expose only specific authorized actions with auditing |
+| Testing only successful secret reads | Fails to catch excessive admin rights on runtime | Add tests asserting **403** on System APIs |
+| Failing to manage token TTL/rotation | Operations fail once tokens expire | Use workload authentication and independent session management |
+| Logging request bodies or X-Vault-Token | Leaks secrets/tokens into observability systems | Log minimal metadata and scrub sensitive fields |
 
-## 9. Kiểm thử tích hợp quyền thực tế
+## 9. Integration Testing Actual Permissions
 
-Không thể kiểm tra tách danh tính chỉ bằng cách mock **VaultOperations**. Cần Vault test có hai identities thực, các policy tương ứng, KV v2 **kv-app** và secret giả **orders/config**.
+Identity separation cannot be tested merely by mocking **VaultOperations**. You need a test Vault with two real identities, matching policies, KV v2 **kv-app**, and a dummy secret **orders/config**.
 
-### 9.1 Runtime chỉ được đọc đúng secret
+### 9.1 Runtime Can Read Only Its Permitted Secret
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -400,9 +400,9 @@ class RuntimeVaultPermissionsIT {
 }
 ~~~
 
-**Điều kiện quan trọng:** test cần nhận được **403 permission denied** từ Vault. Mã trên kiểm tra thông báo lỗi của **VaultException** theo cách Spring Vault thường hiển thị; tùy phiên bản, có thể cần đọc status từ exception/response cụ thể. Timeout, lỗi TLS hay Vault bị sealed **không được tính là PASS** cho test phân quyền.
+**Critical condition:** the test must receive **403 permission denied** from Vault. The snippet checks **VaultException**'s message in the way Spring Vault commonly surfaces it; depending on version, you may inspect the exact status on the exception/response. Timeouts, TLS failures, or a sealed Vault **must not count as PASS** for an authorization test.
 
-### 9.2 Ops chỉ đọc metadata được cấp
+### 9.2 Ops Reads Only Granted Metadata
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -433,34 +433,34 @@ class OpsVaultPermissionsIT {
 }
 ~~~
 
-Test này chỉ đọc metadata và chỉ cần policy **vault-ops-observe**. Không gọi **mount(...)**, **unmount(...)**, **seal()**, **initialize(...)** hoặc **deletePolicy(...)** trong test dùng môi trường chung.
+This test only reads metadata and requires only the **vault-ops-observe** policy. Never call **mount(...)**, **unmount(...)**, **seal()**, **initialize(...)**, or **deletePolicy(...)** in tests running on a shared environment.
 
-### 9.3 Ma trận quyền mong đợi
+### 9.3 Expected Permission Matrix
 
-| Request | Token order-api | Token vault-ops-observe |
+| Request | order-api Token | vault-ops-observe Token |
 | --- | --- | --- |
-| GET **kv-app/data/orders/config** | Cho phép | Từ chối |
-| POST **transit/encrypt/orders** | Cho phép | Từ chối |
-| GET **sys/mounts** | Từ chối | Cho phép |
-| GET **sys/auth** | Từ chối | Cho phép |
-| POST **sys/mounts/kv-sandbox** | Từ chối | Từ chối |
-| DELETE **sys/mounts/kv-sandbox** | Từ chối | Từ chối |
+| GET **kv-app/data/orders/config** | Allowed | Denied |
+| POST **transit/encrypt/orders** | Allowed | Denied |
+| GET **sys/mounts** | Denied | Allowed |
+| GET **sys/auth** | Denied | Allowed |
+| POST **sys/mounts/kv-sandbox** | Denied | Denied |
+| DELETE **sys/mounts/kv-sandbox** | Denied | Denied |
 
-Ma trận giả định các token **không có policy bổ sung** mở rộng quyền. Nếu cần kiểm chứng job provisioning, phải dùng danh tính thứ ba chỉ trong Vault lab, có phạm vi mount được phép và quy trình dọn dữ liệu tách biệt.
+This matrix assumes tokens carry **no extra policies** widening access. If you must verify a provisioning job, use a third identity strictly inside a lab Vault with scoped mount paths and an isolated cleanup procedure.
 
-## 10. Giám sát, xử lý lỗi và thay đổi an toàn
+## 10. Monitoring, Error Handling, and Safe Changes
 
-**Khi runtime bị 403 trên sys API:** đây thường là ranh giới đúng. Không sửa bằng cách thêm policy ops vào role runtime.
+**When runtime gets 403 on a sys API:** this is usually the intended boundary. Never "fix" it by adding ops policies to the runtime role.
 
-**Khi ops bị 403 ở sys/mounts:** xác minh nó đã nhận đúng auth role, token còn hạn, namespace đúng và có capability **read** cho path thực tế. Một số endpoint sys khác có quy tắc **sudo** riêng, nên chỉ cấp quyền sau khi đã xác định endpoint cụ thể.
+**When ops gets 403 on sys/mounts:** confirm it received the right auth role, the token is valid, the namespace matches, and it holds **read** capability on the exact path. Some other sys endpoints have dedicated **sudo** rules, so grant permissions only after verifying the exact endpoint.
 
-**Khi cả hai client lỗi kết nối:** kiểm tra DNS, Vault address, CA/truststore, timeout, Vault sealed/standby và network policy. Đừng coi mọi exception là lỗi quyền.
+**When both clients hit connection failures:** inspect DNS, Vault address, CA/truststore, timeouts, Vault sealed/standby state, and network policies. Do not treat every exception as a permission error.
 
-**Khi một client mất quyền sau khi đổi policy:** đọc lại effective capabilities của token, xác minh binding của entity/group và phân biệt token đã cấp với phiên đăng nhập mới. Chính sách Vault có thể ảnh hưởng ngay các phiên đang hoạt động.
+**When a client loses access after a policy update:** re-check the token's effective capabilities, verify entity/group bindings, and distinguish already-issued tokens from fresh logins. Vault policies can affect active sessions immediately.
 
-**Khi ops mutation timeout:** kết quả thay đổi có thể đã được Vault áp dụng dù client chưa nhận phản hồi. Trước khi retry, đọc lại trạng thái tài nguyên, xem audit, xác định tính idempotent và chỉ thực hiện theo runbook.
+**When an ops mutation times out:** Vault may have applied the change even though the client never received the response. Before retrying, read back the resource state, check audit logs, verify idempotency, and follow the runbook.
 
-Gợi ý log có thể đối chiếu:
+Suggested log format for correlation:
 
 ~~~text
 service=order-api operation=kv-read status=200
@@ -468,24 +468,24 @@ service=order-api operation=sys-mounts-list status=403
 service=vault-ops operation=sys-mounts-list status=200
 ~~~
 
-Chỉ ghi operation, status, thời gian, correlation ID và danh tính logic; không ghi **Vault token**, JWT, Secret ID, private key, plaintext KV, response chứa secret hoặc nguyên đường dẫn nếu nó là dữ liệu nhạy cảm. Phân quyền truy cập Vault audit log và bảo vệ dữ liệu audit theo quy định của tổ chức.
+Log only operation, status, timestamp, correlation ID, and logical identity; never log **Vault tokens**, JWTs, Secret IDs, private keys, KV plaintext, secret-bearing responses, or full paths if paths are sensitive. Restrict access to Vault audit logs and protect audit data under organizational policy.
 
-Nếu Spring Cloud Vault đã tạo bean mặc định và bootstrap secrets lúc ứng dụng khởi chạy, phải rà soát auto-configuration để tránh hai Vault clients cạnh tranh vai trò **@Primary** hoặc dùng nhầm token quản trị. Với ứng dụng nhạy cảm, nên tách hoàn toàn mã ops khỏi runtime artifact khi có thể.
+If Spring Cloud Vault creates a default bean and bootstraps secrets at startup, audit auto-configuration so two Vault clients do not compete for **@Primary** or accidentally use an admin token. For sensitive applications, keep ops code out of runtime artifacts altogether whenever possible.
 
-## 11. Checklist thực hành
+## 11. Practice Checklist
 
-1. Liệt kê những endpoint runtime thật sự cần (KV, Transit, PKI, token/lease), không cấp quyền **sys/** mặc định.
-2. Cấp auth role riêng cho **runtime** và **ops**, có policy, TTL, namespace và nguồn credential riêng.
-3. Đặt **VaultTemplate runtime** trong workload ứng dụng; đặt **VaultTemplate ops** trong job/service vận hành độc lập.
-4. Dùng **@Qualifier** để chọn đúng bean và không đặt ops client thành bean mặc định cho nghiệp vụ.
-5. Chọn **ClientAuthentication/SessionManager** đáp ứng việc xin token, renew/revoke, TTL và tái xác thực của từng workload.
-6. Cách ly ServiceAccount/Secret volumes, RBAC, network, TLS trust và quyền quan sát audit.
-7. Kiểm thử **cho phép** với request đúng path và **từ chối 403** với request ngoài phạm vi; phân biệt 403 với lỗi hạ tầng.
-8. Cấp quyền mutation theo đúng job, có kiểm tra trước/sau thay đổi, audit và phương án khôi phục.
+1. List only the endpoints runtime genuinely needs (KV, Transit, PKI, token/lease); never grant **sys/** permissions by default.
+2. Assign separate auth roles for **runtime** and **ops**, with distinct policies, TTLs, namespaces, and credential sources.
+3. Place the **runtime VaultTemplate** inside the application workload; place the **ops VaultTemplate** inside an independent operational job/service.
+4. Use **@Qualifier** to select the right bean and never make the ops client the default bean for business services.
+5. Choose **ClientAuthentication/SessionManager** matching token issuance, renew/revoke, TTL, and re-authentication needs for each workload.
+6. Isolate ServiceAccounts/Secret volumes, RBAC, networking, TLS trust, and audit log access.
+7. Test **allow** for valid paths and **403 deny** for out-of-scope paths; distinguish 403 from infrastructure failures.
+8. Grant mutation rights only to specific jobs, with pre/post-change verification, auditing, and rollback plans.
 
-**Kết luận kỹ thuật:** tách client vận hành khỏi danh tính ứng dụng trong **SPRING_VAULT** gồm hai lớp. Ở Java, dùng **VaultOperations/VaultTemplate** và dependency injection rõ ràng. Ở Vault/hạ tầng, phải tách **workload identity, ACL policy, token/session và môi trường chứa credential**. Chỉ khi cả hai lớp được áp dụng, runtime mới có thể xử lý nghiệp vụ KV, Transit, PKI và vòng đời secret mà không sở hữu quyền quản trị Vault.
+**Technical conclusion:** separating operational clients from application identities in **SPRING_VAULT** spans two layers. In Java, use distinct **VaultOperations/VaultTemplate** beans and explicit dependency injection. In Vault and infrastructure, separate **workload identities, ACL policies, tokens/sessions, and credential-hosting environments**. Only when both layers are enforced can runtime handle KV, Transit, PKI, and secret lifecycles without holding Vault administrative power.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
 - [Spring Vault — Introduction to VaultTemplate](https://docs.spring.io/spring-vault/reference/vault/imperative-template.html).
 - [Spring Vault — VaultTemplate API](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/VaultTemplate.html).

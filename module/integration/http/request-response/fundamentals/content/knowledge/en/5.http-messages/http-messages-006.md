@@ -1,8 +1,8 @@
-# Tên trường, giá trị trường và các quy tắc đọc cơ bản trong HTTP
+# Field Names, Field Values, and Basic Reading Rules in HTTP
 
-Khi một client gọi API, thông điệp HTTP không chỉ có method, URL hay status code. Nó còn chứa các **trường HTTP (HTTP fields)**: những cặp **tên trường (field name)** và **giá trị trường (field value)** để client, server và proxy truyền metadata và chỉ dẫn xử lý. Trường HTTP hỗ trợ xác thực, lựa chọn biểu diễn, cache, chuyển hướng, phân định nội dung và nhiều hành vi khác.
+When a client calls an API, an HTTP message contains more than just a method, URL, or status code. It also contains **HTTP fields**: pairs of **field names** and **field values** used by clients, servers, and proxies to carry metadata and processing instructions. HTTP fields support authentication, representation selection, caching, redirects, content delimitation, and many other behaviors.
 
-Chẳng hạn, `Accept: application/json` là một HTTP field. `Accept` là **tên**, còn `application/json` là **giá trị**. Trong HTTP/1.1, cặp này được biểu diễn bằng một *field line* nằm trong header section:
+For example, `Accept: application/json` is an HTTP field. `Accept` is the **name**, and `application/json` is the **value**. In HTTP/1.1, this pair is represented as a *field line* inside the header section:
 
 ```http
 GET /catalog HTTP/1.1
@@ -12,34 +12,34 @@ If-None-Match: "catalog-v3"
 
 ```
 
-Đọc đúng tên và giá trị giúp phân tích cả vòng HTTP request–response: client muốn nhận loại dữ liệu gì, server thực sự trả gì, vì sao cache nhận `304 Not Modified`, tại sao xuất hiện redirect `Location` và vì sao request bị từ chối vì định dạng không hỗ trợ.
+Reading field names and values properly lets you trace the full HTTP request–response round trip: what data type the client wants, what the server actually returns, why a cache receives `304 Not Modified`, why a `Location` redirect happens, and why a request is rejected for an unsupported format.
 
-**Mục tiêu bài học:** Nhận diện chính xác cú pháp `Name: value` trong HTTP/1.1; hiểu tên trường và giá trị trường có các quy tắc khác nhau; đọc khoảng trắng, field lặp, field danh sách, field rỗng và các giá trị có dấu đặc biệt; áp dụng vào chẩn đoán lỗi trên HTTP/1.1, HTTP/2 và HTTP/3.
+**Lesson goals:** Accurately recognize `Name: value` syntax in HTTP/1.1; understand that field names and field values follow different rules; read whitespace, repeated fields, list-based fields, empty fields, and values containing special punctuation; and apply these rules to troubleshoot issues across HTTP/1.1, HTTP/2, and HTTP/3.
 
-## 1. Field nằm ở đâu trong một HTTP message?
+## 1. Where Do Fields Live in an HTTP Message?
 
-Trong HTTP/1.1, một thông điệp thường được đọc theo thứ tự:
+In HTTP/1.1, a message is normally read in this order:
 
 ```text
 START-LINE\r\n
 Field-Name: field value\r\n
 Another-Field: another value\r\n
 \r\n
-[MESSAGE BODY nếu có]
+[MESSAGE BODY if present]
 ```
 
-`\r\n` ở đây là ký hiệu cho **hai byte CR và LF**, không phải bốn ký tự được gửi nguyên văn. Phần trong dấu ngoặc vuông chỉ mang tính giải thích.
+`\r\n` here denotes **the two bytes CR and LF**, not four literal transmitted characters. Bracketed text is explanatory only.
 
-| Thành phần | Ví dụ | Vai trò |
+| Component | Example | Role |
 | --- | --- | --- |
-| **Start-line** | `POST /v1/items HTTP/1.1` | Thông tin điều khiển: method và đích của request, hoặc status của response |
-| **Field name** | `Content-Type` | Chỉ ra trường nào đang được cung cấp |
-| **Dấu phân cách** | `:` | Ngăn tên trường với giá trị trong HTTP/1.1 |
-| **Field value** | `application/json` | Metadata/chỉ dẫn với cú pháp theo từng trường |
-| **Dòng trống** | Một `CRLF` sau field line cuối | Kết thúc header section |
-| **Body** | JSON, HTML, ảnh, file | Các byte nội dung nếu thông điệp có body |
+| **Start-line** | `POST /v1/items HTTP/1.1` | Control data: request method and target, or response status |
+| **Field name** | `Content-Type` | Identifies which field is being provided |
+| **Delimiter** | `:` | Separates field name from field value in HTTP/1.1 |
+| **Field value** | `application/json` | Metadata/directive following that specific field's syntax |
+| **Empty line** | A single `CRLF` after the last field line | Terminates the header section |
+| **Body** | JSON, HTML, images, files | Content bytes if the message has a body |
 
-Ví dụ một request hoàn chỉnh:
+Example of a complete request:
 
 ```http
 POST /v1/items HTTP/1.1
@@ -51,32 +51,32 @@ Content-Length: 20
 {"sku":"A1","qty":2}
 ```
 
-Trong thông điệp này, `POST /v1/items HTTP/1.1` là **request line**, bốn dòng tiếp theo là **field lines**, dòng trống kết thúc header section và JSON cuối là **body** dài 20 byte ASCII. Việc gửi `Content-Type: application/json` không thay cho chính body JSON, cũng không thay cho method hoặc request target.
+In this message, `POST /v1/items HTTP/1.1` is the **request line**, the next four lines are **field lines**, the empty line ends the header section, and the trailing JSON is a **body** of 20 ASCII bytes. Sending `Content-Type: application/json` neither replaces the JSON body itself nor replaces the method or request target.
 
-HTTP còn hỗ trợ **trailer fields** (trong những trường hợp phù hợp), xuất hiện *sau* content thay vì trong header section. Về ngữ nghĩa chúng vẫn là HTTP fields, nhưng vị trí và khả năng được truyền qua các trung gian phải được xét riêng.
+HTTP also supports **trailer fields** (in applicable scenarios), which appear *after* content rather than inside the header section. Semantically they remain HTTP fields, though their position and whether intermediaries forward them must be considered separately.
 
-## 2. Quy tắc đặt tên trường (field name)
+## 2. Rules for Field Names
 
-### 2.1. Tên field phải là một token hợp lệ
+### 2.1. Field Names Must Be Valid Tokens
 
-Tên field theo HTTP sử dụng cú pháp **token**: ít nhất một ký tự từ nhóm chữ cái ASCII, chữ số hoặc một số dấu đặc biệt được cho phép. Các ký tự dấu hợp lệ bao gồm `!`, `#`, `$`, `%`, `&`, dấu nháy đơn, `*`, `+`, `-`, `.`, `^`, `_`, dấu backtick (ASCII 0x60), `|` và `~`.
+HTTP field names use **token** syntax: at least one character from ASCII letters, digits, or a specific set of allowed punctuation symbols. Permitted punctuation characters include `!`, `#`, `$`, `%`, `&`, single quote `'`, `*`, `+`, `-`, `.`, `^`, `_`, backtick (ASCII 0x60), `|`, and `~`.
 
-| Tên đề xuất | Hợp lệ về cú pháp tên? | Giải thích |
+| Proposed Name | Valid Name Syntax? | Explanation |
 | --- | --- | --- |
-| `Content-Type` | Có | Chữ ASCII và dấu gạch nối |
-| `X-Request-Id` | Có | Tên custom có cú pháp hợp lệ |
-| `Trace_Id` | Có | Dấu gạch dưới được phép ở cấp token; hạ tầng có thể có quy định riêng |
-| `Cache.Control` | Có | Dấu chấm hợp lệ nhưng không đồng nghĩa tên này đã được chuẩn hóa |
-| `Content Type` | Không | Tên field không được chứa dấu cách |
-| `Tên-Trường` | Không | Các chữ có dấu không thuộc token ASCII của tên trường |
-| `:method` | Không trong HTTP/1.1 | Tên bắt đầu bằng dấu `:` không hợp lệ; đây là pseudo-header HTTP/2/3 |
-| Tên rỗng | Không | Token phải có ít nhất một ký tự |
+| `Content-Type` | Yes | ASCII letters and hyphen |
+| `X-Request-Id` | Yes | Syntactically valid custom name |
+| `Trace_Id` | Yes | Underscore is allowed at the token level; infrastructure may have its own policies |
+| `Cache.Control` | Yes | Period is syntactically allowed, though that does not mean this name is standardized |
+| `Content Type` | No | Field names must not contain spaces |
+| `Tên-Trường` | No | Accented characters are outside ASCII token characters for field names |
+| `:method` | No in HTTP/1.1 | Names starting with `:` are invalid; this is an HTTP/2/3 pseudo-header |
+| Empty name | No | A token must have at least one character |
 
-**Hợp lệ về cú pháp không đồng nghĩa có cùng ngữ nghĩa.** `Cache.Control` và `Cache-Control` là **hai tên khác nhau**. Server không được tự xem một field không được định nghĩa là đồng nghĩa với một field chuẩn chỉ vì chúng trông tương tự.
+**Syntactic validity does not mean shared semantics.** `Cache.Control` and `Cache-Control` are **two different names**. Servers must never treat an undefined field as equivalent to a standard field just because they look similar.
 
-### 2.2. Tên field không phân biệt chữ hoa/thường
+### 2.2. Field Names Are Case-Insensitive
 
-Theo HTTP semantics, các cách viết sau chỉ **cùng một tên trường**:
+Under HTTP semantics, the following spellings refer to **the exact same field name**:
 
 ```text
 Content-Type
@@ -84,65 +84,65 @@ content-type
 CONTENT-TYPE
 ```
 
-Khi tra cứu field, HTTP library phải so khớp tên **không phân biệt hoa/thường**. Đây là quy tắc của **tên**; không được áp dụng tùy tiện cho **giá trị**.
+When looking up a field, an HTTP library must match names **case-insensitively**. This rule applies to **names**; never apply it arbitrarily to **values**.
 
-Chẳng hạn, `ETag: "Catalog-V3"` và `ETag: "catalog-v3"` là các entity tag có phần opaque khác nhau. Nếu client tự đổi case của ETag, việc kiểm tra cache có thể không còn đúng.
+For instance, `ETag: "Catalog-V3"` and `ETag: "catalog-v3"` are entity tags with different opaque strings. If a client alters an ETag's casing, cache validation may no longer work properly.
 
-Trong HTTP/2 và HTTP/3, tên field thông thường khi mã hóa trên wire **phải viết chữ thường**. Điều này tương thích với việc so sánh tên không phân biệt hoa/thường của HTTP semantics.
+In HTTP/2 and HTTP/3, ordinary field names encoded on the wire **must be lowercase**. This aligns with case-insensitive name comparison in HTTP semantics.
 
-### 2.3. Tên phải đứng sát dấu hai chấm trong HTTP/1.1
+### 2.3. Field Names Must Be Flush Against the Colon in HTTP/1.1
 
 ```text
-Content-Type: application/json   ← đúng
-Content-Type : application/json  ← sai vì có khoảng trắng trước dấu ":"
+Content-Type: application/json   ← valid
+Content-Type : application/json  ← invalid because of whitespace before ":"
 ```
 
-Không đặt dấu cách hay tab ngang giữa tên field và dấu `:`. Với HTTP/1.1, server phải từ chối request có whitespace tại vị trí đó bằng `400 Bad Request`. Dung sai tùy tiện của một thành phần trung gian có thể khiến các bên diễn giải khác nhau và làm phát sinh vấn đề phân tích thông điệp.
+Never place spaces or horizontal tabs between the field name and `:`. In HTTP/1.1, a server must reject requests containing whitespace in that position with `400 Bad Request`. Arbitrary leniency by an intermediary can cause components to parse messages differently and introduce parsing bugs.
 
-## 3. Quy tắc với giá trị trường (field value)
+## 3. Rules for Field Values
 
-**Mỗi tên trường có ngữ pháp giá trị riêng.** Cùng đứng sau dấu `:`, giá trị có thể là số, token, media type, URI reference, entity tag, ngày HTTP hoặc danh sách các lựa chọn. Không có một kiểu dữ liệu chung để parse tất cả HTTP field values.
+**Each field name has its own value grammar.** Even though all follow `:`, a value might be a number, token, media type, URI reference, entity tag, HTTP-date, or list of choices. There is no single universal data type for parsing all HTTP field values.
 
-| Field line | Loại thông tin trong giá trị | Điều cần chú ý |
+| Field Line | Information Type in Value | What to Watch For |
 | --- | --- | --- |
-| `Content-Length: 20` | Số độ dài theo byte | Có quy tắc nghiêm ngặt khi áp dụng vào framing |
-| `Content-Type: application/json` | Media type | Mô tả kiểu representation data của thông điệp |
-| `Accept: application/json, text/plain;q=0.5` | Danh sách media type với trọng số | Nêu thứ client có thể chấp nhận ở response |
-| `Content-Type: text/plain; charset=utf-8` | Media type và tham số | Dấu `;` tách tham số của media type |
-| `Cache-Control: max-age=60` | Cache directive | Ý nghĩa phụ thuộc field và ngữ cảnh cache |
-| `ETag: "catalog-v3"` | Entity tag | Dấu nháy thuộc cú pháp; phần tag không nên tự đổi |
-| `If-None-Match: "catalog-v3"` | Điều kiện theo entity tag | Dùng với request có điều kiện |
-| `Location: /login` | URI reference | Tùy status: redirect hoặc URI tài nguyên được tạo |
-| `Date: Sun, 06 Nov 1994 08:49:37 GMT` | HTTP-date | Dấu phẩy thuộc định dạng ngày, không phải dấu tách field |
+| `Content-Length: 20` | Byte length integer | Strict rules apply when used for framing |
+| `Content-Type: application/json` | Media type | Describes the type of the message's representation data |
+| `Accept: application/json, text/plain;q=0.5` | Weighted media type list | States what the client accepts in the response |
+| `Content-Type: text/plain; charset=utf-8` | Media type with parameter | `;` separates media type parameters |
+| `Cache-Control: max-age=60` | Cache directives | Meaning depends on field and caching context |
+| `ETag: "catalog-v3"` | Entity tag | Quotes are part of syntax; do not alter the tag string |
+| `If-None-Match: "catalog-v3"` | Entity tag precondition | Used with conditional requests |
+| `Location: /login` | URI reference | Depends on status: redirect target or newly created resource URI |
+| `Date: Sun, 06 Nov 1994 08:49:37 GMT` | HTTP-date | Comma is part of the date format, not a field separator |
 
-### 3.1. Khoảng trắng tùy chọn (OWS)
+### 3.1. Optional Whitespace (OWS)
 
-Trong cú pháp field line của HTTP/1.1:
+In HTTP/1.1 field-line syntax:
 
 ```abnf
 field-line = field-name ":" OWS field-value OWS
 OWS        = *( SP / HTAB )
 ```
 
-`SP` là dấu cách, `HTAB` là tab ngang, còn `OWS` là *optional whitespace* ở các vị trí được phép. Khi đọc field value, bên nhận bỏ khoảng trắng đầu/cuối theo quy tắc cú pháp, nhưng phải tôn trọng khoảng trắng **bên trong giá trị** theo định nghĩa của field.
+`SP` is space, `HTAB` is horizontal tab, and `OWS` is *optional whitespace* at allowed positions. When reading a field value, the recipient strips leading and trailing OWS per syntax rules, while preserving whitespace **inside the value** according to that field's definition.
 
 ```text
 Accept:   application/json   \r\n
         ^^^                ^^^
-       OWS đầu            OWS cuối
+    leading OWS        trailing OWS
 ```
 
-Sau xử lý OWS, giá trị là `application/json`. Không vì vậy mà xóa tất cả dấu cách trong giá trị như `User-Agent: ExampleClient/1.0 (demo client)`: khoảng trắng bên trong có thể là một phần cấu trúc giá trị.
+After trimming OWS, the value is `application/json`. However, do not strip spaces inside values such as `User-Agent: ExampleClient/1.0 (demo client)`: internal whitespace can be part of the value's structure.
 
-Một field có thể có giá trị rỗng về cú pháp dòng:
+A field can have a syntactically empty value:
 
 ```text
 X-Demo: \r\n
 ```
 
-`X-Demo` vẫn là tên field; giá trị sau OWS là rỗng. Việc một giá trị rỗng có được chấp nhận về **ngữ nghĩa** hay không phụ thuộc định nghĩa trường cụ thể. Dòng `X-Demo: ` khác với **dòng trống chỉ gồm CRLF** dùng để kết thúc header section.
+`X-Demo` is still a field name; the value after OWS is empty. Whether an empty value is **semantically** valid depends on that specific field's definition. A `X-Demo: ` line differs from the **empty line consisting solely of CRLF** used to terminate the header section.
 
-### 3.2. Dấu phẩy, chấm phẩy và nháy kép không có nghĩa chung
+### 3.2. Commas, Semicolons, and Double Quotes Have No Universal Meaning
 
 ```http
 Accept: application/json;q=1.0, text/plain;q=0.5
@@ -151,20 +151,20 @@ ETag: "Item-V7"
 Location: https://app.example.test/login?next=%2Fdashboard
 ```
 
-- Trong `Accept`, dấu phẩy phân tách lựa chọn theo ngữ pháp danh sách; tham số `q` đặt trọng số.
-- Trong `Content-Type`, dấu `;` phân tách tham số media type, chẳng hạn charset.
-- Trong `ETag`, nháy kép là thành phần của cú pháp entity tag.
-- Trong `Location`, `https:` là scheme của URI và `?` bắt đầu query, không phải cú pháp field mới.
+- In `Accept`, commas separate choices per list grammar; the `q` parameter sets quality weight.
+- In `Content-Type`, `;` separates media type parameters such as charset.
+- In `ETag`, double quotes are part of the entity-tag syntax.
+- In `Location`, `https:` is the URI scheme and `?` begins the query, not new HTTP field syntax.
 
-Vì vậy không nên tự viết một hàm “tách mọi field value bằng dấu phẩy” hoặc “bỏ mọi dấu nháy trong value”. Muốn hiểu đúng phải theo **ngữ pháp của trường đang đọc**.
+Therefore, never write a generic helper to "split every field value on commas" or "strip all quotes from values." You must parse according to the **grammar of the specific field you are reading**.
 
-### 3.3. Nội dung không phải ASCII trong giá trị
+### 3.3. Non-ASCII Content in Field Values
 
-Tên trường phải dùng token ASCII. Với giá trị, HTTP quy định byte và cú pháp theo từng trường; **không có quy tắc rằng mọi header value là chuỗi Unicode UTF-8 tùy ý**. Khi cần truyền văn bản có dấu trong một field cụ thể, hãy dùng cơ chế mã hóa/biểu diễn mà trường đó cho phép, như URI encoding ở vị trí phù hợp. Dữ liệu ứng dụng tự do thường thích hợp đặt trong **body** với `Content-Type` và cách mã hóa rõ ràng.
+Field names must use ASCII tokens. For values, HTTP defines allowed bytes and syntax per field; **there is no general rule that every header value is an arbitrary UTF-8 Unicode string**. When accented or non-ASCII text needs to appear in a specific field, use an encoding/representation permitted by that field, such as URI percent-encoding where appropriate. Free-form application data generally belongs in the **body** with an explicit `Content-Type` and character encoding.
 
-## 4. Đọc một field line HTTP/1.1 theo trình tự
+## 4. Reading an HTTP/1.1 Field Line Step by Step
 
-Xét response:
+Consider this response:
 
 ```http
 HTTP/1.1 200 OK
@@ -175,108 +175,108 @@ ETag: "catalog-v3"
 {"id":7,"name":"Book"}
 ```
 
-Dòng `HTTP/1.1 200 OK` là **status line** chứ không phải field. Các dòng `Content-Type`, `Cache-Control` và `ETag` là **header field lines**. Dòng trống tiếp theo kết thúc header, sau đó là JSON content.
+`HTTP/1.1 200 OK` is the **status line**, not a field. `Content-Type`, `Cache-Control`, and `ETag` are **header field lines**. The following empty line ends the headers, followed by JSON content.
 
-Đọc theo các bước:
+Reading steps:
 
-1. **Đọc start-line trước** để biết đó là request hay response và lấy method/đích hoặc status code.
-2. **Đọc từng field line đến CRLF**; nhận diện dấu `:` phân cách tên/giá trị.
-3. **Kiểm tra tên token hợp lệ**, không có khoảng trắng trước dấu hai chấm; so sánh tên không phân biệt hoa/thường.
-4. **Xử lý OWS ở đầu/cuối value** rồi diễn giải giá trị theo cú pháp của **tên trường đó**.
-5. **Kiểm tra trường lặp tên** theo quy tắc kết hợp riêng; không tự động nối mọi dòng.
-6. **Gặp dòng trống thì dừng đọc header**, sau đó mới xác định có body không và body kết thúc ở đâu theo method/status/framing.
+1. **Read the start-line first** to learn whether it is a request or response and extract method/target or status code.
+2. **Read each field line up to CRLF**; locate `:` separating name and value.
+3. **Verify a valid token name**, with no whitespace before the colon; compare names case-insensitively.
+4. **Trim leading/trailing OWS from the value**, then parse the value according to **that field name's syntax**.
+5. **Handle repeated field names** according to field-specific combining rules; do not blindly merge all lines.
+6. **Stop reading headers upon reaching the empty line**, then determine whether a body exists and where it ends using method/status/framing.
 
 ```mermaid
 flowchart TD
-    A["Bắt đầu đọc field line"] --> B{"Dòng rỗng?"}
-    B -->|Có| F["Header section kết thúc"]
-    B -->|Không| C["Tách tên và giá trị tại dấu ':'"]
-    C --> D{"Tên token hợp lệ? Không có whitespace trước ':'?"}
-    D -->|Không| X["Xử lý message không hợp lệ"]
-    D -->|Có| E["Loại OWS đầu/cuối và parse theo field"]
-    E --> G["Áp dụng quy tắc field lặp nếu có"]
+    A["Start reading field line"] --> B{"Empty line?"}
+    B -->|Yes| F["Header section complete"]
+    B -->|No| C["Split name and value at ':'"]
+    C --> D{"Valid token name? No whitespace before ':'?"}
+    D -->|No| X["Handle invalid message"]
+    D -->|Yes| E["Trim outer OWS and parse per field"]
+    E --> G["Apply repeated-field rules if applicable"]
     G --> A
 ```
 
-Sơ đồ chỉ phục vụ **đọc hiểu**; một parser HTTP thực tế còn cần các quy tắc lỗi, giới hạn kích thước, thứ tự framing và các trường hợp giao thức đặc biệt trong RFC 9110/9112.
+This diagram is for **comprehension**; a real HTTP parser also needs error-handling rules, size limits, framing precedence, and protocol edge cases from RFC 9110/9112.
 
-### 4.1. Tên hợp lệ không đồng nghĩa giá trị hợp lệ
+### 4.1. A Valid Name Does Not Guarantee a Valid Value
 
 ```text
 Content-Length: many
 ```
 
-`Content-Length` là tên field hợp lệ, nhưng `many` **không phải độ dài hợp lệ**. Khi kiểm tra thông điệp, có ba mức khác nhau:
+`Content-Length` is a valid field name, yet `many` is **not a valid length**. Message validation operates at three distinct levels:
 
-| Mức kiểm tra | Ví dụ sai | Tại sao sai? |
+| Validation Level | Invalid Example | Why Is It Wrong? |
 | --- | --- | --- |
-| **Cú pháp dòng** | `Content Type: text/plain` | Tên field chứa khoảng trắng |
-| **Cú pháp giá trị** | `Content-Length: many` | Không phải số độ dài theo cú pháp `Content-Length` |
-| **Ngữ nghĩa toàn thông điệp** | Request HTTP/1.1 có hai field `Host` | Không hợp lệ dù từng dòng `Host: ...` trông đúng cú pháp |
+| **Line syntax** | `Content Type: text/plain` | Field name contains a space |
+| **Value syntax** | `Content-Length: many` | Not a numeric length per `Content-Length` grammar |
+| **Whole-message semantics** | HTTP/1.1 request with two `Host` fields | Invalid even though each `Host: ...` line looks syntactically fine |
 
-Ngoài ra, body không tự động hợp lệ chỉ vì có `Content-Type: application/json`; ứng dụng vẫn phải parse và kiểm tra JSON thực tế sau khi đọc đủ byte.
+Moreover, a body does not automatically become valid simply because `Content-Type: application/json` is present; the application still has to parse and validate the actual JSON after reading all bytes.
 
-## 5. Trường lặp tên và quy tắc kết hợp giá trị
+## 5. Repeated Field Names and Value-Combining Rules
 
-Trong một message có thể thấy **cùng tên field trên nhiều dòng**. Có field được định nghĩa theo danh sách, có field không được kết hợp, và có field đặc biệt quan trọng đối với framing. Đây là lý do không nên xem headers như một dictionary chỉ chứa một chuỗi value cho mỗi tên mà không biết quy tắc của nó.
+Within a single message, **the same field name can appear on multiple lines**. Some fields use list syntax, some cannot be combined, and some are critical to framing. That is why headers cannot be modeled simply as a dictionary holding a single string per name without knowing each field's rules.
 
-### 5.1. Field có cú pháp danh sách
+### 5.1. Fields with List Syntax
 
-Ví dụ:
+Example:
 
 ```http
 Accept: application/json
 Accept: text/plain;q=0.5
 ```
 
-Vì `Accept` được định nghĩa có cú pháp danh sách, các giá trị có thể được kết hợp theo quy tắc tương ứng, **giữ nguyên thứ tự**, thành:
+Because `Accept` is defined with list syntax, its values can be combined according to the rules, **preserving order**, into:
 
 ```http
 Accept: application/json, text/plain;q=0.5
 ```
 
-Các field như `Cache-Control` và `Vary` cũng có cú pháp nhiều thành phần với quy tắc riêng. Không tách mọi giá trị ở từng dấu phẩy một cách mù quáng: dấu phẩy có thể thuộc chuỗi quoted hoặc định dạng trường đặc biệt.
+Fields such as `Cache-Control` and `Vary` also have multi-item syntax with their own rules. Do not blindly split every value on commas: commas can appear inside quoted strings or specialized field formats.
 
-### 5.2. Ngoại lệ `Set-Cookie`
+### 5.2. The `Set-Cookie` Exception
 
-Response có thể chứa hai field lines:
+A response can contain two field lines:
 
 ```http
 Set-Cookie: theme=dark; Path=/
 Set-Cookie: session=abc123; HttpOnly; Secure
 ```
 
-`Set-Cookie` không phải một field danh sách thông thường để gộp hai dòng bằng dấu phẩy. Giá trị cookie còn có thể chứa ngày như `Expires=Wed, 21 Oct 2015 07:28:00 GMT`, trong đó dấu phẩy **là thành phần giá trị ngày**, không phải dấu tách hai cookie.
+`Set-Cookie` is not an ordinary list-syntax field whose lines can be joined with commas. A cookie value or attribute can even contain dates such as `Expires=Wed, 21 Oct 2015 07:28:00 GMT`, where the comma **is part of the date value**, not a delimiter between two cookies.
 
-`Cookie` do client gửi và `Set-Cookie` do server gửi có vai trò khác nhau. Khi lưu và xử lý chúng, phải theo chuẩn cookie, không dùng chung một hàm gộp header cho mọi tên field.
+`Cookie` sent by the client and `Set-Cookie` sent by the server play distinct roles. When storing and processing them, follow cookie specifications rather than a single generic header-joining helper for all field names.
 
-### 5.3. Field đơn trị và các field liên quan ranh giới message
+### 5.3. Single-Value Fields and Message-Boundary Fields
 
-Trong request HTTP/1.1, `Host` phải đáp ứng quy tắc chặt chẽ; nhiều field `Host` làm request không hợp lệ. `Content-Length` có thể khiến các proxy/server hiểu khác nhau về **độ dài body** nếu lặp không nhất quán hoặc có cú pháp sai. RFC 9112 quy định cách xử lý từng trường hợp lặp độ dài; khi **tạo** message, cách đúng là xuất một `Content-Length` hợp lệ, không dựa vào việc các trung gian sẽ tự sửa.
+In an HTTP/1.1 request, `Host` must follow strict rules; multiple `Host` fields make the request invalid. `Content-Length` can cause proxies and servers to disagree on **body length** if repeated inconsistently or malformed. RFC 9112 specifies how to handle each duplicate-length case; when **generating** a message, the right approach is to emit a single valid `Content-Length` rather than relying on intermediaries to fix it.
 
-**Nguyên tắc:** Chỉ gộp những field mà định nghĩa cho phép kết hợp theo cú pháp danh sách, giữ thứ tự giá trị, và tôn trọng ngoại lệ. Không biến các field an toàn/đơn trị thành danh sách chỉ để thuận tiện cho mã nguồn.
+**Rule:** Only combine fields whose definitions permit list-syntax combining, preserve value order, and respect exceptions. Never collapse security-sensitive or single-valued fields into comma-separated lists purely for code convenience.
 
-## 6. Các field quan trọng trong request và response
+## 6. Key Fields in Requests and Responses
 
-| Field | Thường xuất hiện | Ý nghĩa cần nhớ |
+| Field | Usually Appears In | Key Meaning to Remember |
 | --- | --- | --- |
-| `Host` | Request HTTP/1.1 | Host/authority đích, không phải toàn bộ URL |
-| `Accept` | Request | Loại media client có thể nhận trong response |
-| `Accept-Language` | Request | Ưu tiên ngôn ngữ của biểu diễn |
-| `Accept-Encoding` | Request | Content coding client hỗ trợ, chẳng hạn `gzip` |
-| `Content-Type` | Request hoặc response | Media type của representation data liên quan |
-| `Content-Encoding` | Request hoặc response | Content coding đã áp dụng trên representation data |
-| `Content-Length` | Request hoặc response, tùy điều kiện | Độ dài theo **byte** khi được phép/áp dụng đúng |
-| `Authorization` | Request | Credentials theo scheme xác thực tương ứng |
-| `WWW-Authenticate` | Response | Challenge xác thực, thường trong `401` |
-| `Cache-Control` | Cả hai | Cache directives tùy chiều và bối cảnh |
-| `ETag` | Response | Entity tag dùng kiểm tra representation |
-| `If-None-Match` | Request | Điều kiện theo entity tag, thường dùng cache validation |
-| `Vary` | Response | Tên field request làm thay đổi việc chọn representation |
-| `Location` | Response | URI reference tùy status: redirect hoặc tài nguyên mới |
-| `Range` | Request | Yêu cầu một phần dữ liệu nếu tài nguyên hỗ trợ |
+| `Host` | HTTP/1.1 requests | Target host/authority, not the entire URL |
+| `Accept` | Requests | Media types the client can accept in the response |
+| `Accept-Language` | Requests | Language preference for the representation |
+| `Accept-Encoding` | Requests | Content codings the client supports, such as `gzip` |
+| `Content-Type` | Requests or responses | Media type of the associated representation data |
+| `Content-Encoding` | Requests or responses | Content coding applied to the representation data |
+| `Content-Length` | Requests or responses, conditionally | Length in **bytes** when permitted and properly applied |
+| `Authorization` | Requests | Credentials per the respective authentication scheme |
+| `WWW-Authenticate` | Responses | Authentication challenge, commonly in `401` |
+| `Cache-Control` | Both | Caching directives depending on direction and context |
+| `ETag` | Responses | Entity tag used to validate representations |
+| `If-None-Match` | Requests | Entity tag precondition, commonly for cache validation |
+| `Vary` | Responses | Request field names that affect representation selection |
+| `Location` | Responses | URI reference depending on status: redirect or newly created resource |
+| `Range` | Requests | Requests a partial range of data if the resource supports it |
 
-### 6.1. `Accept` khác `Content-Type`
+### 6.1. `Accept` Differs from `Content-Type`
 
 ```http
 POST /v1/items HTTP/1.1
@@ -288,7 +288,7 @@ Content-Length: 20
 {"sku":"A1","qty":2}
 ```
 
-`Accept` nói client **mong nhận response JSON**; `Content-Type` nói request **đang gửi JSON**. Đây là hai hướng thông tin khác nhau. Trong ví dụ, request body chứa 20 byte ASCII.
+`Accept` states the client **wants a JSON response**; `Content-Type` states the request **is sending JSON**. These are two opposite directions of information. In this example, the request body contains 20 ASCII bytes.
 
 Response:
 
@@ -301,9 +301,9 @@ Content-Length: 19
 {"id":42,"ok":true}
 ```
 
-Ở đây `201` là **status**, `Location` là **response field**, `Content-Type` mô tả content được trả, JSON có 19 byte ASCII. Nếu server không hỗ trợ media type gửi lên, nó có thể trả `415 Unsupported Media Type`; nếu không thể cung cấp một representation chấp nhận được theo lựa chọn của server, có thể trả `406 Not Acceptable`.
+Here `201` is the **status**, `Location` is a **response field**, `Content-Type` describes the returned content, and the JSON is 19 ASCII bytes. If the server does not support the submitted media type, it may return `415 Unsupported Media Type`; if it cannot supply an acceptable representation per server policy, it may return `406 Not Acceptable`.
 
-### 6.2. Field trong cache validation
+### 6.2. Fields in Cache Validation
 
 ```http
 GET /catalog HTTP/1.1
@@ -319,11 +319,11 @@ Cache-Control: max-age=120
 
 ```
 
-Hai khối lần lượt là request và response. `If-None-Match` nêu điều kiện; `304` cho biết có thể tái sử dụng representation đã lưu phù hợp theo quy tắc cache; `ETag` và `Cache-Control` cung cấp metadata. **`304` không mang response content**, vì thế không thể chờ JSON body sau dòng trống.
+The two blocks are a request and a response respectively. `If-None-Match` states a condition; `304` indicates a matching stored representation can be reused per caching rules; `ETag` and `Cache-Control` provide metadata. **`304` carries no response content**, so do not expect a JSON body after the empty line.
 
-`Cache-Control: no-cache` trong response không đồng nghĩa `no-store`: `no-cache` cho phép lưu nhưng yêu cầu xác thực lại trước khi dùng theo quy tắc cache; `no-store` hướng tới việc không lưu theo phạm vi chỉ dẫn.
+`Cache-Control: no-cache` in a response is not synonymous with `no-store`: `no-cache` permits storage but requires revalidation before reuse per caching rules; `no-store` directs caches not to store the message within the directive's scope.
 
-### 6.3. Field trong redirect
+### 6.3. Fields in Redirects
 
 ```http
 HTTP/1.1 302 Found
@@ -332,11 +332,11 @@ Content-Length: 0
 
 ```
 
-`302` thuộc **status line**, không phải field. `Location` cung cấp đích để client có thể gửi **request tiếp theo**; bản thân nó không phải request target của response. `Content-Length: 0` mô tả body dài 0 byte trong ví dụ này. Việc giữ hay thay method ở request sau tùy status redirect (ví dụ `303` so với `307`/`308`) và chính sách client.
+`302` belongs to the **status line**, not a field. `Location` provides a target for the client to possibly send the **next request**; by itself it is not a request target of the response. `Content-Length: 0` describes a 0-byte body in this example. Whether the follow-up request keeps or changes the method depends on the redirect status (e.g., `303` vs. `307`/`308`) and client policy.
 
-## 7. Header fields, trailer fields và HTTP/2–HTTP/3
+## 7. Header Fields, Trailer Fields, and HTTP/2–HTTP/3
 
-Trong HTTP/1.1, header fields nằm trước dòng trống mở đầu body. Với `Transfer-Encoding: chunked`, trailer fields (nếu có) nằm sau chunk kích thước 0, trước dòng trống cuối:
+In HTTP/1.1, header fields sit before the empty line opening the body. With `Transfer-Encoding: chunked`, trailer fields (if any) sit after the zero-size chunk and before the final empty line:
 
 ```text
 HTTP/1.1 200 OK\r\n
@@ -351,12 +351,12 @@ X-Checksum: demo\r\n
 \r\n
 ```
 
-`X-Checksum` chỉ là field minh họa, không phải cơ chế checksum được HTTP chuẩn hóa. Trailer không nên mang những thông tin phải biết trước khi xử lý/định tuyến/xác thực thông điệp, vì không phải mọi thành phần trung gian đều giữ hoặc đưa trailer cho ứng dụng.
+`X-Checksum` is purely an illustrative field, not a standardized HTTP checksum mechanism. Trailers should not carry information needed prior to processing, routing, or authenticating a message, as not all intermediaries preserve or expose trailers to applications.
 
-Trong HTTP/2 và HTTP/3, các field đi trong **header block**, không tạo thành những dòng `Name: value\r\n` trên mạng. HTTP/2 dùng HPACK; HTTP/3 dùng QPACK. Tên field thông thường phải được mã hóa chữ thường. Ví dụ **biểu diễn logic**, không phải byte on-wire:
+In HTTP/2 and HTTP/3, fields travel inside **header blocks** rather than `Name: value\r\n` text lines on the wire. HTTP/2 uses HPACK; HTTP/3 uses QPACK. Ordinary field names must be encoded in lowercase. Example **logical representation**, not on-wire bytes:
 
 ```text
-Request HTTP/2 hoặc HTTP/3:
+HTTP/2 or HTTP/3 request:
 :method: GET
 :scheme: https
 :authority: api.example.test
@@ -368,89 +368,89 @@ Response:
 content-type: application/json
 ```
 
-`:method`, `:path`, `:status` là **pseudo-header** dùng cho thông tin điều khiển HTTP/2/3. Chúng không phải tên field HTTP/1.1 hợp lệ. Các phiên bản này cũng cấm các trường chỉ có ý nghĩa theo chặng kết nối HTTP/1.1 như `Connection`, `Keep-Alive` và `Transfer-Encoding`; trường `TE` có ngoại lệ hẹp với giá trị `trailers`.
+`:method`, `:path`, and `:status` are **pseudo-headers** carrying HTTP/2/3 control data. They are not valid HTTP/1.1 field names. These versions also forbid HTTP/1.1 connection-specific hop-by-hop fields such as `Connection`, `Keep-Alive`, and `Transfer-Encoding`; `TE` has a narrow exception for the value `trailers`.
 
-## 8. Những lỗi đọc field cần tránh
+## 8. Common Field-Reading Mistakes to Avoid
 
-| Lỗi | Ví dụ | Cách xử lý |
+| Mistake | Example | How to Handle Properly |
 | --- | --- | --- |
-| So sánh tên phân biệt hoa/thường | Không nhận `content-type` vì chỉ tìm `Content-Type` | Chuẩn hóa **tên** theo so khớp không phân biệt hoa/thường |
-| Tự thay đổi case của giá trị | Đổi `"Catalog-V3"` thành `"catalog-v3"` | Giữ giá trị, áp dụng phép so sánh riêng của field |
-| Dấu cách trước dấu hai chấm | `Host : api.example.test` | Không tạo field line sai cú pháp |
-| Gộp mọi field bằng dấu phẩy | Gộp hai dòng `Set-Cookie` | Chỉ gộp nếu ngữ pháp field cho phép |
-| Cắt value theo mọi dấu phẩy | `Expires=Wed, 21 Oct ...` | Phân tích theo ngữ pháp chuyên biệt |
-| Giá trị sai định dạng | `Content-Length: many` | Kiểm tra cú pháp value, không chỉ tên |
-| Field framing mâu thuẫn | `Transfer-Encoding` và `Content-Length` cùng tồn tại | Tuân thủ RFC 9112, xử lý an toàn message không hợp lệ |
-| Chèn dòng từ input người dùng | Giá trị chứa `\r\n` không kiểm soát | Dùng API HTTP chuẩn, tránh ghép raw header |
-| Log credentials | In `Authorization`, `Cookie` | Che giá trị nhạy cảm khi log/chia sẻ |
-| Header quá lớn | Field value cực dài | Giới hạn kích thước, số trường và bộ nhớ phù hợp |
+| Case-sensitive name lookup | Missing `content-type` when searching only for `Content-Type` | Normalize **names** using case-insensitive matching |
+| Changing casing inside values | Turning `"Catalog-V3"` into `"catalog-v3"` | Preserve values and apply each field's own comparison rules |
+| Space before colon | `Host : api.example.test` | Never emit syntactically invalid field lines |
+| Joining every field with commas | Joining two `Set-Cookie` lines | Join only when the field's grammar permits it |
+| Splitting values on every comma | `Expires=Wed, 21 Oct ...` | Parse using the field's specific grammar |
+| Invalid value format | `Content-Length: many` | Validate value syntax, not just field name |
+| Conflicting framing fields | `Transfer-Encoding` and `Content-Length` both present | Follow RFC 9112 and handle invalid messages safely |
+| Injecting lines from user input | Value containing unvalidated `\r\n` | Use standard HTTP APIs; avoid raw header string concatenation |
+| Logging credentials | Printing `Authorization`, `Cookie` | Mask sensitive values when logging or sharing |
+| Oversized headers | Extremely long field value | Enforce appropriate size, field-count, and memory limits |
 
-**Không chèn CRLF thô trong field value.** HTTP/1.1 xác định kết thúc field line bằng CRLF. Kiểu xuống dòng tiếp tục một field bằng tab/khoảng trắng đầu dòng (*obs-fold*) đã lỗi thời và bên gửi không được tạo theo cách thông thường. Bên nhận phải xử lý theo quy tắc chuẩn của RFC 9112 thay vì tự đoán các dòng có bị nối hay không.
+**Never insert raw CRLF into a field value.** HTTP/1.1 terminates each field line with CRLF. Continuing a field onto the next line with leading spaces/tabs (*obs-fold*) is obsolete, and senders must not generate it. Recipients must follow RFC 9112 rules instead of guessing whether lines belong together.
 
-Điều này liên quan trực tiếp đến **CRLF injection** và **HTTP request smuggling**: nếu proxy và server phân định field/message khác nhau, các byte tưởng là giá trị field ở một bên có thể bị hiểu là trường mới hoặc request mới ở bên còn lại.
+This ties directly into **CRLF injection** and **HTTP request smuggling**: if a proxy and server parse fields or messages differently, bytes considered a field value by one side can be interpreted as a new field or a new request by the other.
 
-`Content-Length` là ví dụ về field có tác động tới **ranh giới thông điệp HTTP/1.1**. Khi phù hợp, parser đọc đúng số byte được khai báo, không đọc đến dòng trống tiếp theo. Ngược lại, response cho `HEAD` hoặc status `304` **không mang content**, dù có thể có metadata độ dài theo quy tắc. Luôn đọc field trong ngữ cảnh method, status, phiên bản HTTP và các field liên quan.
+`Content-Length` is an example of a field affecting **HTTP/1.1 message boundaries**. When applicable, the parser reads the exact declared byte count rather than reading until the next empty line. Conversely, responses to `HEAD` or status `304` **carry no content**, even when length metadata is present per protocol rules. Always read fields in the context of method, status, HTTP version, and related fields.
 
-## 9. Quy trình kiểm tra nhanh khi đọc log HTTP
+## 9. Quick Checklist When Reading HTTP Logs
 
-1. **Đọc start-line:** xác định method/đích của request hoặc status của response.
-2. **Đọc field lines:** tới dòng trống; xác định tên token hợp lệ, dấu `:` và OWS quanh value.
-3. **So sánh tên field không phân biệt hoa/thường**, nhưng không sửa giá trị theo quy tắc đó.
-4. **Parse giá trị theo từng định nghĩa:** media type, entity tag, cache directive, HTTP-date, URI, credentials hoặc độ dài byte.
-5. **Xem field lặp và field liên quan:** đặc biệt `Host`, `Content-Length`, `Transfer-Encoding` và `Set-Cookie`.
-6. **Liên hệ với request–response:** `Accept` khác `Content-Type`; `If-None-Match` liên quan `ETag`/`304`; `Location` có ngữ nghĩa theo status.
-7. **Sau dòng trống mới xác định body:** xử lý framing, content coding và media type; không suy ra body hợp lệ chỉ từ header.
-8. **Phân biệt phiên bản và công cụ:** DevTools có thể hiển thị HTTP/2/3 dạng text để người đọc dễ hiểu, nhưng đó không phải dòng HTTP/1.1 trên wire.
+1. **Read the start-line:** identify request method/target or response status.
+2. **Read field lines:** up to the empty line; verify valid token names, `:`, and OWS around values.
+3. **Compare field names case-insensitively**, without altering value casing under that rule.
+4. **Parse values per definition:** media type, entity tag, cache directives, HTTP-date, URI, credentials, or byte length.
+5. **Check repeated and framing-related fields:** especially `Host`, `Content-Length`, `Transfer-Encoding`, and `Set-Cookie`.
+6. **Connect to the request–response pair:** `Accept` differs from `Content-Type`; `If-None-Match` pairs with `ETag`/`304`; `Location` meaning depends on status.
+7. **Only determine the body after the empty line:** handle framing, content coding, and media type; never assume a valid body solely from headers.
+8. **Distinguish versions and tool formatting:** DevTools may display HTTP/2/3 in text form for readability, which does not represent HTTP/1.1 lines on the wire.
 
-Thực hành với `curl`:
+Hands-on practice with `curl`:
 
 ```bash
 curl --http1.1 -v -i -H "Accept: application/json" https://example.org/
 ```
 
-`--http1.1` yêu cầu dùng HTTP/1.1, `-H` thêm request field, `-v` hiển thị trao đổi và `-i` hiển thị response header cùng kết quả. Với HTTPS, thông tin hiện ra đã được công cụ giải mã/diễn giải từ TLS. Trước khi chia sẻ trace, phải lược bỏ token/cookie và dữ liệu nhạy cảm.
+`--http1.1` requests HTTP/1.1, `-H` adds a request field, `-v` prints the exchange, and `-i` shows response headers alongside the result. For HTTPS, the output shown has been decrypted/interpreted by the tool from TLS. Before sharing any trace, redact tokens, cookies, and sensitive data.
 
-## 10. Tự kiểm tra hiểu bài
+## 10. Knowledge Self-Check
 
-**Câu 1.** Trong `Content-Type: application/json`, đâu là tên và đâu là giá trị?
+**Question 1.** In `Content-Type: application/json`, which part is the name and which is the value?
 
-**Đáp án:** `Content-Type` là **field name**; `application/json` là **field value**. Dấu hai chấm là dấu phân cách trong HTTP/1.1.
+**Answer:** `Content-Type` is the **field name**; `application/json` is the **field value**. The colon is the delimiter in HTTP/1.1.
 
-**Câu 2.** `content-type` và `Content-Type` có phải hai field khác nhau?
+**Question 2.** Are `content-type` and `Content-Type` two different fields?
 
-**Đáp án:** Không. Tên HTTP field **không phân biệt chữ hoa/thường**. Quy tắc này không áp dụng mặc định cho mọi field value.
+**Answer:** No. HTTP field names are **case-insensitive**. This rule does not automatically apply to field values.
 
-**Câu 3.** `Content Type: application/json` có đúng tên field không?
+**Question 3.** Is `Content Type: application/json` a valid field name?
 
-**Đáp án:** Không. Field name không được chứa dấu cách. Tên field chuẩn là `Content-Type`.
+**Answer:** No. Field names cannot contain spaces. The standard field name is `Content-Type`.
 
-**Câu 4.** Có thể gộp hai dòng `Set-Cookie` bằng dấu phẩy không?
+**Question 4.** Can two `Set-Cookie` lines be combined with a comma?
 
-**Đáp án:** Không được gộp bừa. `Set-Cookie` có quy tắc đặc biệt; phải xử lý theo cú pháp cookie thay vì áp dụng phép gộp danh sách chung.
+**Answer:** Never combine them blindly. `Set-Cookie` has special rules and must be processed according to cookie syntax rather than generic list combining.
 
-**Câu 5.** Request có `Accept: application/json` thì request body chắc chắn là JSON?
+**Question 5.** If a request has `Accept: application/json`, is the request body guaranteed to be JSON?
 
-**Đáp án:** Không. `Accept` nêu **response mong muốn**; `Content-Type` của request mới mô tả kiểu request content tương ứng (nếu có).
+**Answer:** No. `Accept` states the **desired response**; the request's `Content-Type` describes the request content type (if any).
 
-**Câu 6.** Có thể chuyển ETag `"Catalog-V3"` thành `"catalog-v3"` khi gửi `If-None-Match` không?
+**Question 6.** Can an ETag `"Catalog-V3"` be lowercased to `"catalog-v3"` when sending `If-None-Match`?
 
-**Đáp án:** Không. Phần opaque của entity tag phải được giữ nguyên theo quy tắc so sánh; tự đổi case làm thay đổi giá trị.
+**Answer:** No. The opaque part of an entity tag must be preserved verbatim per comparison rules; changing its case alters the value.
 
-**Câu 7.** Response `304 Not Modified` có `ETag` và `Cache-Control` nhưng không có JSON body. Có thiếu dữ liệu không?
+**Question 7.** A `304 Not Modified` response has `ETag` and `Cache-Control` but no JSON body. Is data missing?
 
-**Đáp án:** Không. `304` **không có response content**. Cache sử dụng metadata và representation đã lưu phù hợp theo quy tắc cache.
+**Answer:** No. `304` **has no response content**. Caches use the metadata and matching stored representation per caching rules.
 
-**Câu 8.** `:method` có phải custom field hợp lệ trong HTTP/1.1 không?
+**Question 8.** Is `:method` a valid custom field in HTTP/1.1?
 
-**Đáp án:** Không. Đó là **pseudo-header** của HTTP/2/3. Dấu hai chấm không nằm trong cú pháp token của field name HTTP/1.1.
+**Answer:** No. It is an HTTP/2/3 **pseudo-header**. A colon is not part of HTTP/1.1 field-name token syntax.
 
-## Ghi nhớ
+## Key Takeaways
 
-HTTP field gồm **tên** và **giá trị**. **Tên field** phải có cú pháp token hợp lệ và được so sánh **không phân biệt hoa/thường**; **giá trị field** phải được diễn giải theo **định nghĩa riêng** của tên đó. Trong HTTP/1.1, dấu `:` phân cách tên/giá trị, `CRLF` kết thúc field line, và dòng trống kết thúc header section. Khi đọc cần chú ý OWS, danh sách, trường lặp, ngoại lệ `Set-Cookie` và field ảnh hưởng framing như `Content-Length`. Nắm đúng các quy tắc này giúp đọc cache, redirect, content negotiation và lỗi truyền tải theo đúng ngữ nghĩa.
+An HTTP field consists of a **name** and a **value**. **Field names** must have valid token syntax and are compared **case-insensitively**; **field values** must be interpreted per **that name's specific definition**. In HTTP/1.1, `:` separates name and value, `CRLF` ends each field line, and an empty line ends the header section. When reading, watch out for OWS, lists, repeated fields, the `Set-Cookie` exception, and framing-related fields like `Content-Length`. Mastering these rules lets you read caching, redirects, content negotiation, and transport errors accurately.
 
-### Tài liệu chuẩn
+### Standards References
 
-- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): HTTP fields, field names/values, cách kết hợp field, header/trailer và các field cụ thể.
-- [RFC 9112 — HTTP/1.1](https://www.rfc-editor.org/rfc/rfc9112): field-line, CRLF, OWS, cú pháp whitespace và message framing.
-- [RFC 9113 — HTTP/2](https://www.rfc-editor.org/rfc/rfc9113): header block, pseudo-header và quy tắc tên field chữ thường.
-- [RFC 9114 — HTTP/3](https://www.rfc-editor.org/rfc/rfc9114): biểu diễn HTTP fields trong HTTP/3 trên QUIC.
+- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): HTTP fields, field names/values, combining fields, headers/trailers, and specific field definitions.
+- [RFC 9112 — HTTP/1.1](https://www.rfc-editor.org/rfc/rfc9112): field-line, CRLF, OWS, whitespace syntax, and message framing.
+- [RFC 9113 — HTTP/2](https://www.rfc-editor.org/rfc/rfc9113): header blocks, pseudo-headers, and lowercase field-name rules.
+- [RFC 9114 — HTTP/3](https://www.rfc-editor.org/rfc/rfc9114): HTTP fields representation in HTTP/3 over QUIC.

@@ -1,14 +1,14 @@
-# Nhận diện rủi ro khi job build được truy cập Docker socket của host
+# Recognizing Risks When Build Jobs Access the Host Docker Socket
 
-Trong chương **Đưa image vào quy trình tích hợp và phân phối liên tục**, module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** giúp người học hiểu cách container đóng gói và cô lập ứng dụng thông qua image, layers, runtime, namespaces và cgroups; đồng thời thực hành xây dựng, phân phối và chạy image, quản lý mạng, lưu trữ, tài nguyên, bảo mật và vòng đời triển khai. Trong CI/CD, một job build thường cần tạo image, chạy test và đẩy artifact lên registry. Nếu job được mount Docker socket của host, quyền của job có thể vượt xa phạm vi container build và ảnh hưởng trực tiếp tới Docker daemon cũng như host đang chạy daemon.
+In the **Integrating Images into Continuous Integration and Delivery** chapter, the **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module helps learners understand how containers package and isolate applications through images, layers, runtimes, namespaces, and cgroups; while practicing building, distributing, and running images, managing networking, storage, resources, security, and the deployment lifecycle. In CI/CD, a build job typically needs to build images, run tests, and push artifacts to a registry. If the job has the host's Docker socket mounted, its privileges can extend far beyond the build container and directly affect both the Docker daemon and the host running it.
 
-Docker socket thường là Unix socket tại /var/run/docker.sock. Docker CLI sử dụng socket này để gửi request tới Docker Engine API. Khi một job có thể truy cập socket, job có thể yêu cầu daemon tạo, chạy, dừng, xóa container, quản lý image, volume, network và thực hiện nhiều thao tác khác tùy quyền daemon. Với Docker daemon chạy rootful theo cấu hình phổ biến, quyền điều khiển daemon thường tương đương quyền quản trị rất cao trên host.
+The Docker socket is commonly a Unix socket at `/var/run/docker.sock`. The Docker CLI uses this socket to send requests to the Docker Engine API. When a job can access the socket, it can instruct the daemon to create, run, stop, and delete containers, manage images, volumes, and networks, and perform other operations permitted by the daemon. With a rootful Docker daemon as commonly configured, controlling the daemon is effectively equivalent to very high administrative privileges on the host.
 
-Vì vậy, mount Docker socket vào build container tạo ra một trust boundary quan trọng: container job không còn chỉ bị giới hạn bởi filesystem và process namespace của chính nó. Nếu mã build không đáng tin cậy có thể điều khiển daemon, nó có thể yêu cầu daemon thực hiện thao tác bên ngoài container job.
+Mounting the Docker socket into a build container therefore creates a critical trust boundary: the job container is no longer confined to its own filesystem and process namespace. If untrusted build code can control the daemon, it can instruct the daemon to execute actions outside the job container.
 
-## 1. Docker socket là gì và job sử dụng nó như thế nào?
+## 1. What Is the Docker Socket and How Do Jobs Use It?
 
-Docker Engine thường cung cấp API qua Unix socket. Docker CLI là client gửi request tới API; daemon nhận request rồi thực hiện thao tác trên host.
+Docker Engine typically exposes its API over a Unix socket. The Docker CLI acts as a client sending API requests; the daemon receives those requests and performs operations on the host.
 
 ~~~text
 CI runner host
@@ -23,7 +23,7 @@ CI runner host
     └── /var/run/docker.sock  ---> Docker daemon API
 ~~~
 
-Một cấu hình CI thường gặp là bind mount socket của host vào job:
+A common CI configuration bind-mounts the host socket into the job:
 
 ~~~yaml
 jobs:
@@ -36,326 +36,326 @@ jobs:
       - run: docker build -t app:test .
 ~~~
 
-Đây là ví dụ minh họa cấu hình, không phải mẫu khuyến nghị cho job chạy mã không tin cậy. Docker CLI bên trong job không khởi chạy daemon riêng; nó gửi lệnh tới daemon trên host thông qua socket được mount.
+This illustrates a configuration pattern, not a recommendation for jobs executing untrusted code. The Docker CLI inside the job does not run its own daemon; it sends commands to the host daemon over the mounted socket.
 
-Một biến môi trường cũng có thể trỏ client tới socket:
+An environment variable can also point the client to the socket:
 
 ~~~bash
 DOCKER_HOST=unix:///var/run/docker.sock
 ~~~
 
-Không phải job nào dùng Docker CLI cũng cần mount socket. Build có thể chạy qua builder riêng, remote builder hoặc công cụ build không yêu cầu quyền điều khiển daemon của host runner.
+Not every job using the Docker CLI needs the socket mounted. Builds can execute via dedicated builders, remote builders, or build tools that do not require control over the runner host's daemon.
 
-## 2. Quyền truy cập socket tương đương quyền gì?
+## 2. What Privileges Does Socket Access Grant?
 
-Quyền truy cập Docker API được quyết định bởi daemon và cơ chế xác thực/ủy quyền mà daemon áp dụng. Với Docker Engine rootful, daemon thường chạy với quyền root trên host. Client có quyền gửi request tới daemon có thể yêu cầu daemon thực hiện các hành động có tác động lớn hơn quyền Linux của process client.
+Access to the Docker API is governed by the daemon and whatever authentication/authorization mechanisms it enforces. With a rootful Docker Engine, the daemon typically runs as `root` on the host. Any client permitted to send requests to the daemon can ask it to perform actions far exceeding the Linux privileges of the client process.
 
-Trên nhiều hệ thống Linux, socket được sở hữu bởi root và group docker. Thành viên group docker thường có khả năng điều khiển Docker daemon; đây là quyền rất mạnh và thường được xem là tương đương quyền root trên host. Không nên cấp group docker cho người dùng hoặc job chỉ vì họ cần build image.
+On many Linux systems, the socket is owned by `root` and the `docker` group. Members of the `docker` group can typically control the Docker daemon; this is an extremely powerful privilege widely considered equivalent to `root` access on the host. Do not add users or jobs to the `docker` group merely because they need to build images.
 
-Cần phân biệt:
+Distinguish clearly:
 
-- **Quyền đọc/ghi file socket:** cho phép kết nối tới endpoint API nếu permission và policy cho phép.
-- **Quyền của Docker daemon:** daemon thực hiện request với quyền và phạm vi tài nguyên của chính nó.
-- **Quyền của container build:** process trong container có thể thấp quyền Linux, nhưng vẫn có thể điều khiển daemon qua socket.
-- **Quyền rootless daemon:** daemon chạy trong phạm vi user không đặc quyền, nên tác động thường bị giới hạn theo quyền user đó; tuy vậy, client vẫn có thể kiểm soát toàn bộ tài nguyên mà daemon rootless quản lý.
+- **Socket file read/write permissions:** allow connecting to the API endpoint if permissions and policies permit.
+- **Docker daemon privileges:** the daemon executes requests using its own privileges and resource scope.
+- **Build container privileges:** processes inside the container may have low Linux privileges yet still drive the daemon over the socket.
+- **Rootless daemon privileges:** the daemon runs under an unprivileged user, confining impact largely to that user's scope; nevertheless, clients still control all resources managed by that rootless daemon.
 
-Điểm quan trọng là quyền Linux của process trong build container không tự giới hạn quyền API mà Docker daemon cấp cho client. Một process chạy UID không phải root vẫn có thể yêu cầu rootful daemon thực hiện thao tác với quyền cao trên host nếu socket cho phép.
+Crucially, the Linux privileges of a process inside the build container do not restrict the API privileges granted by the Docker daemon to clients. A non-root UID process inside a container can still ask a rootful daemon to perform privileged operations on the host if the socket permits access.
 
-## 3. Vì sao mount socket làm suy yếu ranh giới container?
+## 3. Why Does Mounting the Socket Weaken Container Boundaries?
 
-Container thường được cô lập bằng namespaces, cgroups, capabilities, filesystem mounts và các cơ chế bảo mật khác. Tuy nhiên, Docker socket là một kênh điều khiển ra ngoài ranh giới đó.
+Containers are normally isolated via namespaces, cgroups, capabilities, filesystem mounts, and other security mechanisms. However, the Docker socket provides a control channel outside those boundaries.
 
-Khi job gọi Docker API, daemon tạo container hoặc resource mới theo cấu hình mà client yêu cầu. Nếu daemon rootful chấp nhận request, nó có thể tạo workload với mount, namespace, device hoặc privilege được cấp từ host. Do đó, attacker có thể dùng quyền điều khiển daemon để mở rộng phạm vi tác động.
+When a job calls the Docker API, the daemon creates new containers or resources according to client-supplied specs. If a rootful daemon honors the request, it can launch workloads with host mounts, namespaces, devices, or privileges granted from the host. Attackers can thus leverage daemon control to expand their blast radius.
 
 ~~~mermaid
 flowchart TD
-    A[Mã build không tin cậy trong CI job] --> B[Job có quyền truy cập Docker socket]
-    B --> C[Request tới Docker Engine API]
-    C --> D[Docker daemon thực hiện request trên host]
-    D --> E[Container/resource mới với quyền hoặc mount rộng]
-    E --> F[Truy cập dữ liệu và tài nguyên host]
-    F --> G[Ảnh hưởng runner, credentials và các job khác]
+    A[Untrusted build code in CI job] --> B[Job has access to Docker socket]
+    B --> C[Request to Docker Engine API]
+    C --> D[Docker daemon executes request on host]
+    D --> E[New container/resource with broad privileges or mounts]
+    E --> F[Access host data and resources]
+    F --> G[Impact runner, credentials, and other jobs]
 ~~~
 
-Không nhất thiết phải khai thác lỗi kernel để vượt ranh giới container. Trong một cấu hình daemon rootful, chính API được cấp quyền quá rộng đã có thể cho phép client yêu cầu thao tác vượt khỏi sandbox của job.
+No kernel exploit is required to escape the container boundary. In a rootful daemon setup, an overly permissive API itself allows clients to request operations beyond the job sandbox.
 
-## 4. Các kịch bản tấn công thường gặp
+## 4. Common Attack Scenarios
 
-### Đọc hoặc sửa filesystem của host
+### Reading or Modifying the Host Filesystem
 
-Một client có quyền tạo container có thể yêu cầu daemon mount đường dẫn host vào container mới. Nếu đường dẫn nhạy cảm được mount ở chế độ ghi, workload do daemon tạo có thể đọc hoặc sửa dữ liệu mà build job bình thường không nhìn thấy.
+A client permitted to create containers can instruct the daemon to mount host paths into a new container. If sensitive paths are mounted writable, the daemon-created workload can read or modify data normally invisible to the build job.
 
-Tài sản có thể bị ảnh hưởng gồm:
+Assets at risk include:
 
-- File cấu hình hệ thống và cấu hình daemon.
-- Workspace của runner và source code của job khác.
-- SSH key, deploy key hoặc credential được lưu trên host.
-- File cấu hình cloud CLI và token của runner.
-- Registry credential hoặc credential helper.
-- Log, cache và artifact tạm.
-- Socket của dịch vụ nội bộ khác trên host.
+- System and daemon configuration files.
+- Runner workspaces and source code from other jobs.
+- SSH keys, deploy keys, or credentials stored on the host.
+- Cloud CLI configurations and runner tokens.
+- Registry credentials or credential helpers.
+- Logs, caches, and temporary artifacts.
+- Sockets of other internal services on the host.
 
-Một số tài liệu hướng dẫn build từng dùng cách mount thư mục host để truy cập cache hoặc artifact. Nếu mount rộng hoặc quyền ghi không cần thiết, tác động của một job bị chiếm có thể lan ra host.
+Some build guides suggest mounting host directories to share caches or artifacts. Broad mounts or unnecessary write permissions allow a compromised job to spill onto the host.
 
-### Truy cập secrets và credential của CI
+### Accessing CI Secrets and Credentials
 
-Runner có thể lưu credential trong filesystem, environment, process, agent socket hoặc metadata service mà runner truy cập được. Nếu job điều khiển daemon để tạo container có phạm vi truy cập rộng, attacker có thể tìm cách đọc dữ liệu của host hoặc workload khác.
+Runners may hold credentials in filesystems, environments, processes, agent sockets, or accessible metadata services. If a job uses the daemon to launch an over-privileged container, an attacker can attempt to read host data or other workloads' secrets.
 
-Rủi ro đặc biệt cao khi:
+Risk is especially high when:
 
-- Runner tái sử dụng giữa nhiều repository hoặc nhiều tổ chức.
-- Credential có thời hạn dài.
-- Build job có quyền push image production.
-- Runner có quyền truy cập cloud metadata hoặc mạng nội bộ.
-- Workspace của job trước chưa được dọn sạch.
-- Secret được truyền vào mọi bước build thay vì chỉ bước cần thiết.
+- Runners are reused across multiple repositories or organizations.
+- Credentials are long-lived.
+- Build jobs hold permissions to push production images.
+- Runners can reach cloud metadata services or internal networks.
+- Workspaces from prior jobs are not cleaned.
+- Secrets are exposed to every build step instead of only those needing them.
 
-### Can thiệp các container và workload khác
+### Interfering with Other Containers and Workloads
 
-Docker daemon quản lý nhiều container trên cùng host. Một job có quyền API rộng có thể liệt kê, dừng, xóa hoặc thay đổi workload khác theo quyền daemon. Điều này có thể gây gián đoạn CI, làm hỏng dịch vụ chạy cùng host hoặc thay đổi trạng thái runner.
+The Docker daemon manages multiple containers on the same host. A job with broad API access can list, stop, delete, or alter other workloads within the daemon's scope. This can disrupt CI, corrupt co-located services, or tamper with runner state.
 
-### Đầu độc cache và artifact
+### Poisoning Caches and Artifacts
 
-Job độc hại có thể tác động tới image, volume hoặc cache dùng chung. Nếu pipeline sau tin tưởng cache hoặc artifact mà không xác minh nguồn gốc, một lần chạy build bị xâm phạm có thể ảnh hưởng các lần build tiếp theo.
+A malicious job can tamper with shared images, volumes, or caches. If downstream pipelines trust caches or artifacts without verifying provenance, one compromised build can taint subsequent builds.
 
-Ví dụ:
+Examples:
 
-- Ghi file giả vào cache dùng chung.
-- Thay đổi tag image mà job khác sử dụng.
-- Tạo image có tên giống artifact chính thức.
-- Xóa hoặc thay đổi volume chứa dữ liệu build.
-- Để lại container nền hoặc process chạy lâu trên runner.
+- Writing forged files into shared caches.
+- Overwriting image tags used by other jobs.
+- Creating images named identically to official artifacts.
+- Deleting or modifying volumes holding build data.
+- Leaving background containers or persistent processes on the runner.
 
-### Di chuyển ngang giữa các job
+### Lateral Movement Across Jobs
 
-Nếu nhiều job không tin cậy chạy trên cùng Docker daemon, một job có thể tác động tới resource của job khác. Dù runner có tạo container riêng cho từng job, việc chia sẻ cùng daemon và quyền API rộng vẫn tạo vùng ảnh hưởng chung.
+If multiple untrusted jobs share the same Docker daemon, one job can affect another job's resources. Even if the runner spawns separate containers per job, sharing a single daemon and broad API access creates a shared blast radius.
 
-### Duy trì hiện diện trên runner
+### Maintaining Persistence on the Runner
 
-Nếu attacker có thể sửa file trên host, tạo service hoặc thay đổi cấu hình runner, ảnh hưởng có thể tồn tại sau khi job kết thúc. Chỉ xóa build container không bảo đảm host đã sạch.
+If an attacker modifies host files, installs services, or alters runner configuration, the compromise can persist after the job finishes. Deleting the build container alone does not guarantee a clean host.
 
-## 5. Vì sao job chạy trong container vẫn có thể ảnh hưởng host?
+## 5. Why Can a Job Inside a Container Still Impact the Host?
 
-Một nhầm lẫn thường gặp là nghĩ rằng container build đã được cô lập nên nội dung bên trong chỉ có thể ảnh hưởng container đó. Thực tế, khi socket host được mount vào container, job có một kênh điều khiển daemon bên ngoài sandbox.
+A common misconception is that because the build runs inside a container, its contents can only affect that container. In practice, mounting the host socket gives the job a control plane channel outside its sandbox.
 
-Ví dụ về hai mô hình:
+Comparison of models:
 
-| Mô hình | Job điều khiển ai? | Phạm vi quyền |
-| --- | --- | --- |
-| Docker CLI không có socket/daemon endpoint | Không điều khiển Docker daemon host | Không thể gửi Docker API request qua socket host |
-| Docker CLI dùng host socket | Docker daemon của host | Theo quyền API của daemon, có thể ảnh hưởng nhiều resource trên host |
-| Docker-in-Docker trong VM riêng | Daemon bên trong VM | Phạm vi chính thường nằm trong VM, nhưng vẫn phụ thuộc isolation và privilege |
-| Remote builder chuyên dụng | Builder service/worker riêng | Theo quyền, network và isolation của builder |
+| Model | What Does the Job Control? | Privilege Scope |
+|---|---|---|
+| Docker CLI without socket/daemon endpoint | Does not control host Docker daemon | Cannot send Docker API requests through host socket |
+| Docker CLI using host socket | Host Docker daemon | Governed by daemon API permissions; can impact many host resources |
+| Docker-in-Docker inside dedicated VM | Daemon inside VM | Impact primarily confined to VM, though still depends on isolation and privileges |
+| Dedicated remote builder | Separate builder service/worker | Governed by builder permissions, network, and isolation |
 
-Container chỉ là một lớp cô lập; quyền truy cập tới control plane của host có thể làm thay đổi mô hình đe dọa.
+Containers are only one layer of isolation; granting access to the host's control plane fundamentally alters the threat model.
 
-## 6. Mount socket ở chế độ read-only có an toàn không?
+## 6. Is Mounting the Socket Read-Only Safe?
 
-Không nên coi bind mount Docker socket với tùy chọn read-only là biện pháp giới hạn quyền Docker API.
+Do not treat bind-mounting the Docker socket with the read-only option as a way to restrict Docker API permissions.
 
-Read-only mount chủ yếu kiểm soát thao tác filesystem trên mount point. Nó không biến giao thức Unix socket thành API chỉ đọc. Client vẫn có thể gửi request qua socket nếu có quyền kết nối và daemon chấp nhận request. Vì vậy, cấu hình dạng sau không phải ranh giới bảo mật đủ tin cậy:
+A read-only mount primarily restricts filesystem operations on the mount point itself. It does not turn the Unix socket protocol into a read-only API. Clients can still send mutating API requests over the socket if they have permission to connect and the daemon accepts the requests. Thus, configurations like this are not a reliable security boundary:
 
 ~~~yaml
 volumes:
   - /var/run/docker.sock:/var/run/docker.sock:ro
 ~~~
 
-Muốn giới hạn API, cần cơ chế authorization thực sự ở tầng API, ví dụ authorization plugin hoặc proxy chỉ cho phép tập endpoint và method rất hẹp. Tuy nhiên, build thường cần nhiều thao tác như tạo container, mount, network, build và quản lý image; allowlist rộng có thể vẫn trao quyền rất lớn.
+Restricting the API requires genuine API-layer authorization, such as an authorization plugin or proxy allowing only a very narrow set of endpoints and methods. However, builds typically need multiple operations such as creating containers, mounts, networks, building, and managing images; a broad allowlist can still grant sweeping privileges.
 
-Socket proxy chỉ hữu ích nếu:
+A socket proxy is only useful if:
 
-- Chỉ expose endpoint thực sự cần.
-- Từ chối mặc định mọi endpoint khác.
-- Kiểm soát cả method và resource scope khi có thể.
-- Không expose endpoint có thể tạo container với host mounts hoặc privilege rộng.
-- Có kiểm thử policy và audit.
-- Proxy không thể bị bypass qua một socket/endpoint khác.
+- Only strictly required endpoints are exposed.
+- All other endpoints are denied by default.
+- Both HTTP methods and resource scopes are constrained where possible.
+- Endpoints capable of spawning containers with host mounts or broad privileges are not exposed.
+- Policies are tested and audited.
+- The proxy cannot be bypassed via another socket or endpoint.
 
-Một proxy chỉ bật/tắt nhóm API chung chung không tự động tạo được sandbox an toàn cho mã build không tin cậy.
+A coarse proxy toggling broad API categories does not automatically create a safe sandbox for untrusted build code.
 
-## 7. Docker-in-Docker có giải quyết vấn đề không?
+## 7. Does Docker-in-Docker Solve the Problem?
 
-Docker-in-Docker (DinD) chạy Docker daemon bên trong một container khác. Cách này có thể tách daemon khỏi daemon host ở một mức độ, nhưng mức cô lập phụ thuộc nơi daemon DinD chạy và quyền được cấp.
+Docker-in-Docker (DinD) runs a Docker daemon inside another container. This separates the build daemon from the host daemon to an extent, yet isolation still depends on where the DinD daemon runs and what privileges it receives.
 
-Có hai trường hợp cần phân biệt:
+Distinguish two cases:
 
-- DinD chạy trong VM/worker riêng được tạo mới cho job: daemon và tài nguyên build nằm trong VM đó; sau job, VM có thể bị hủy.
-- DinD chạy trong container được cấp privileged trên cùng host runner: container DinD vẫn dùng chung kernel host và có quyền rất rộng. Cấu hình privileged làm tăng mạnh bề mặt tấn công; không thể mặc định xem đây là ranh giới an toàn với mã độc.
+- DinD running inside a dedicated, freshly provisioned VM/worker per job: the daemon and build resources reside inside that VM, which can be destroyed after the job.
+- DinD running inside a `privileged` container on the shared runner host: the DinD container still shares the host kernel and holds sweeping privileges. `privileged` mode dramatically expands the attack surface; it cannot be assumed safe against malicious code.
 
-DinD không phải giải pháp tự động an toàn. Cần đánh giá host kernel, privileged mode, device, mounts, network, credential và khả năng tái sử dụng worker.
+DinD is not automatically secure. Evaluate the host kernel, privileged mode, devices, mounts, networking, credentials, and worker reuse.
 
-Nếu cần Docker daemon riêng, ưu tiên đặt daemon trong VM hoặc worker ephemeral có ranh giới hạ tầng rõ ràng. Dùng daemon riêng nhưng vẫn chia sẻ host và cấp privileged có thể chỉ chuyển vị trí của rủi ro.
+If a separate Docker daemon is needed, prefer placing it inside an ephemeral VM or worker with clear infrastructure boundaries. Running a separate daemon on a shared host with `--privileged` may merely shift where the risk sits.
 
-## 8. Build job không tin cậy là trường hợp rủi ro cao
+## 8. Untrusted Build Jobs Are High-Risk Cases
 
-Pull request từ fork, contributor bên ngoài hoặc branch chưa được review có thể thay đổi:
+Pull requests from forks, external contributors, or unreviewed branches can modify:
 
-- Dockerfile.
-- Script build/test.
-- Package install hook.
-- Build plugin.
-- Dependency manifest hoặc lockfile.
-- CI workflow definition.
-- Script được gọi trong bước build.
+- Dockerfiles.
+- Build/test scripts.
+- Package install hooks.
+- Build plugins.
+- Dependency manifests or lockfiles.
+- CI workflow definitions.
+- Scripts invoked during build steps.
 
-Nếu pipeline chạy các file này trong job có Docker socket và secret, mã do contributor kiểm soát có thể sử dụng quyền của job. Ngay cả khi người gửi pull request không có quyền truy cập secret trực tiếp, workflow cấu hình sai có thể vô tình cấp quyền đó.
+If a pipeline executes these files in a job holding the Docker socket and secrets, contributor-controlled code can exercise the job's privileges. Even when pull request authors lack direct secret access, a misconfigured workflow can inadvertently grant it.
 
-Không nên dựa vào việc Dockerfile chỉ build ứng dụng để tin tưởng nội dung. Lệnh RUN có thể thực thi script và package hook; build context có thể chứa mã do contributor cung cấp.
+Never trust a Dockerfile solely because it only "builds an app." `RUN` instructions can execute arbitrary scripts and package hooks; the build context can carry contributor-supplied code.
 
-### Phân loại nguồn build
+### Classifying Build Sources
 
-| Nguồn | Mức độ tin cậy ban đầu | Chính sách phù hợp |
-| --- | --- | --- |
-| Pull request từ fork bên ngoài | Không tin cậy | Không cấp host socket, production secret hoặc runner đặc quyền |
-| Branch feature nội bộ chưa review | Hạn chế | Runner cô lập, credential ngắn hạn và quyền tối thiểu |
-| Protected branch đã review | Tin cậy có điều kiện | Dùng builder chuyên dụng, xác minh nguồn và kiểm soát release |
-| Release tag được phê duyệt | Tin cậy theo policy | Build/publish theo quy trình phát hành, ký và lưu evidence |
-| Job deploy production | Quyền nhạy cảm | Identity riêng, approval và quyền chỉ đủ triển khai |
+| Source | Initial Trust Level | Appropriate Policy |
+|---|---|---|
+| Pull request from external fork | Untrusted | Never grant host socket, production secrets, or privileged runners |
+| Unreviewed internal feature branch | Limited | Isolated runners, short-lived credentials, and least privilege |
+| Reviewed protected branch | Conditionally trusted | Dedicated builder, verified source, and release controls |
+| Approved release tag | Trusted per policy | Build/publish via release process, sign, and retain evidence |
+| Production deploy job | Sensitive privileges | Dedicated identity, approvals, and deploy-only permissions |
 
-Không nên dùng cùng một runner có host socket cho cả pull request không tin cậy và job phát hành production.
+Never run both untrusted pull requests and production release jobs on the same runner with host socket access.
 
-## 9. Phương án an toàn hơn: builder riêng và ephemeral worker
+## 9. Safer Alternatives: Dedicated Builders and Ephemeral Workers
 
-Giải pháp mạnh nhất là không cấp Docker socket của host runner cho job build không tin cậy. Thay vào đó, đưa quá trình build vào một boundary riêng.
+The strongest approach is avoiding mounting the runner host's Docker socket into untrusted build jobs. Instead, place builds inside an isolated boundary.
 
-### Builder trong VM dùng một lần
+### Builders in Ephemeral VMs
 
-Mỗi job được cấp một VM hoặc worker riêng:
+Each job gets its own isolated VM or worker:
 
-1. Tạo VM từ image nền đã harden.
-2. Cấp source snapshot và credential tối thiểu.
-3. Build image trong VM.
-4. Xuất artifact hoặc push vào registry với quyền giới hạn.
-5. Thu thập log, digest và build evidence.
-6. Hủy VM và storage tạm sau job.
+1. Provision a VM from a hardened base image.
+2. Supply a source snapshot and minimal credentials.
+3. Build the image inside the VM.
+4. Export the artifact or push to a registry with scoped permissions.
+5. Collect logs, digest, and build evidence.
+6. Destroy the VM and temporary storage after the job.
 
-Nếu job bị chiếm, phạm vi ảnh hưởng chủ yếu bị giới hạn trong VM; sau đó worker bị hủy thay vì tái sử dụng cho job khác. Cần vẫn bảo vệ hypervisor, control plane và credential cấp cho VM.
+If compromised, the blast radius stays mostly confined to that VM, which is destroyed rather than reused for future jobs. You must still protect the hypervisor, control plane, and credentials issued to the VM.
 
-### BuildKit rootless hoặc builder không cần host socket
+### Rootless BuildKit or Socketless Builders
 
-Có thể cân nhắc các công cụ/build mode như:
+Consider tools/modes such as:
 
-- BuildKit chạy rootless trong worker được cô lập.
-- Buildah hoặc Podman rootless.
-- Builder service chuyên dụng với worker riêng.
-- Build service do nền tảng CI cung cấp, có isolation và policy phù hợp.
-- Native builder riêng cho từng kiến trúc.
+- Rootless BuildKit inside an isolated worker.
+- Rootless Buildah or Podman.
+- Dedicated builder service with isolated workers.
+- Managed CI build services with appropriate isolation and policies.
+- Dedicated native builders per architecture.
 
-Rootless giảm quyền daemon và phạm vi tác động so với daemon rootful, nhưng không loại bỏ mọi rủi ro. Process build vẫn có thể đọc source, secret và network mà job được cấp; kernel vulnerability, cấu hình sai và credential lộ vẫn có thể gây ảnh hưởng.
+Rootless execution reduces daemon privileges and impact compared to rootful daemons, though it does not eliminate all risks. Build processes can still read source, secrets, and networks granted to the job; kernel vulnerabilities, misconfigurations, and leaked credentials remain dangerous.
 
 ### Remote BuildKit
 
-Job có thể gửi build request tới BuildKit endpoint riêng thay vì mount Docker socket host. Cần bảo vệ endpoint bằng TLS/mTLS hoặc identity phù hợp, network policy, authorization, quota và worker isolation.
+Jobs can send build requests to a dedicated BuildKit endpoint rather than mounting the host Docker socket. Protect the endpoint with TLS/mTLS or proper identity, network policies, authorization, quotas, and worker isolation.
 
-Remote builder không tự động an toàn nếu:
+A remote builder is not automatically safe if:
 
-- Mọi job đều dùng chung worker với quyền truy cập rộng.
-- Build context có thể truy cập dữ liệu của job khác.
-- Credential registry dùng chung và có quyền push mọi repository.
-- Endpoint được mở công khai hoặc không xác thực.
-- Builder cho phép build script truy cập host filesystem hoặc socket nhạy cảm.
-- Worker không được reset sau job.
+- All jobs share one worker with broad access.
+- Build contexts can access another job's data.
+- Shared registry credentials can push to any repository.
+- The endpoint is publicly exposed or unauthenticated.
+- The builder lets build scripts reach the host filesystem or sensitive sockets.
+- Workers are not reset between jobs.
 
-Cần xác định rõ trust boundary và tài nguyên nào builder được phép truy cập.
+Explicitly define trust boundaries and which resources builders may access.
 
-## 10. So sánh các lựa chọn build
+## 10. Comparing Build Options
 
-| Phương án | Ưu điểm | Rủi ro/giới hạn | Phù hợp |
-| --- | --- | --- | --- |
-| Mount host Docker socket | Đơn giản, nhanh, tận dụng daemon có sẵn | Quyền daemon rất rộng; job có thể ảnh hưởng host và workload khác | Chỉ cân nhắc trên runner riêng, tin cậy, không chứa job không tin cậy |
-| DinD trong privileged container cùng host | Daemon riêng theo container | Privileged và shared kernel; boundary yếu hơn VM | Môi trường kiểm soát chặt, sau đánh giá threat model |
-| DinD trong VM ephemeral | Daemon riêng và boundary VM | Tốn tài nguyên, cần quản lý VM lifecycle | Build job không tin cậy hoặc cần isolation mạnh |
-| BuildKit rootless | Không cần daemon rootful host socket; giảm quyền | Vẫn cần cô lập worker và kiểm soát input/secret | CI build có yêu cầu quyền thấp hơn |
-| Remote builder chuyên dụng | Tách build plane khỏi runner | Cần bảo vệ API, identity, network và worker | Nhiều pipeline, cần quản trị tập trung |
-| Build service managed | Giảm vận hành hạ tầng builder | Phụ thuộc isolation, trust và policy của nhà cung cấp | Tổ chức muốn chuẩn hóa build infrastructure |
+| Option | Advantages | Risks / Limitations | Best Fit |
+|---|---|---|---|
+| Mount host Docker socket | Simple, fast, reuses existing daemon | Sweeping daemon privileges; job can impact host and other workloads | Only on dedicated, trusted runners handling no untrusted jobs |
+| DinD in privileged container on shared host | Separate daemon per container | Privileged mode and shared kernel; weaker boundary than VM | Tightly controlled environments after threat modeling |
+| DinD in ephemeral VM | Isolated daemon and VM boundary | Higher resource overhead; requires VM lifecycle management | Untrusted build jobs or high-isolation needs |
+| Rootless BuildKit | Avoids rootful host socket; reduced privileges | Still requires worker isolation and input/secret controls | CI builds needing lower privilege |
+| Dedicated remote builder | Separates build plane from runners | Requires securing API, identity, network, and workers | Multi-pipeline setups needing centralized governance |
+| Managed build service | Reduces builder infrastructure ops | Relies on provider isolation, trust, and policies | Organizations standardizing build infrastructure |
 
-Không có lựa chọn nào loại bỏ mọi rủi ro. Cần chọn theo mức độ tin cậy của source, độ nhạy của credential, quyền host và khả năng cô lập worker.
+No option eliminates every risk. Choose based on source trust levels, credential sensitivity, host privileges, and worker isolation capabilities.
 
-## 11. Thiết kế pipeline để không cần mount host socket
+## 11. Designing Pipelines Without Mounting Host Sockets
 
-Một pipeline có thể tách các bước:
+A pipeline can separate stages as follows:
 
 ~~~mermaid
 flowchart TD
-    A[Pull request / source revision] --> B[Runner cô lập]
-    B --> C[Build bằng builder riêng]
-    C --> D[Push artifact bằng credential giới hạn]
-    D --> E[Thu digest và provenance]
+    A[Pull request / source revision] --> B[Isolated runner]
+    B --> C[Build via dedicated builder]
+    C --> D[Push artifact with scoped credentials]
+    D --> E[Capture digest and provenance]
     E --> F[Scan image + SBOM]
-    F --> G{Policy đạt?}
-    G -->|Không| H[Block và báo finding]
-    G -->|Có| I[Kiểm thử bằng digest]
+    F --> G{Policy pass?}
+    G -->|No| H[Block and report findings]
+    G -->|Yes| I[Test by digest]
     I --> J[Approval]
-    J --> K[Promote digest đã kiểm chứng]
+    J --> K[Promote verified digest]
 ~~~
 
-Trong mô hình này:
+In this model:
 
-- Runner xử lý source không tin cậy không có host Docker socket.
-- Builder nhận build context có giới hạn.
-- Credential push chỉ ghi vào repository dành cho build candidate.
-- Scanner chỉ cần pull image và đọc metadata.
-- Release identity riêng được dùng cho bước promotion/deploy.
-- Test evidence gắn với image digest.
-- Artifact được promote sau approval thay vì build lại.
+- Runners handling untrusted source never hold a host Docker socket.
+- Builders receive a scoped build context.
+- Push credentials write only to a candidate repository.
+- Scanners only need pull and metadata read permissions.
+- A separate release identity handles promotion/deployment.
+- Test evidence binds to the image digest.
+- Artifacts are promoted after approval rather than rebuilt.
 
-Nếu cần build đa nền tảng, builder chuyên dụng có thể cung cấp worker native hoặc emulation theo policy; không cần trao host socket của runner điều phối.
+For multi-platform builds, dedicated builders can supply native workers or policy-approved emulation without handing over the orchestrating runner's host socket.
 
-## 12. Giảm thiểu khi chưa thể loại bỏ socket ngay
+## 12. Mitigations When the Socket Cannot Be Removed Immediately
 
-Có trường hợp hệ thống cũ phụ thuộc host socket. Khi chưa thể thay thế ngay, hãy giới hạn phạm vi và coi runner đó là tài sản có quyền cao.
+Legacy setups may temporarily depend on the host socket. Until replaced, tighten scope and treat such runners as high-privilege assets.
 
-Các biện pháp tạm thời:
+Interim mitigations:
 
-1. Dùng runner riêng cho một repository hoặc nhóm source có cùng mức tin cậy.
-2. Không chạy pull request từ fork trên runner có socket.
-3. Không đặt production secret trên runner build không tin cậy.
-4. Dùng runner ephemeral và tái tạo từ image nền sạch.
-5. Hạn chế network egress và quyền truy cập metadata/internal services.
-6. Tách credential push candidate khỏi credential production.
-7. Không mount thêm host directory hoặc agent socket không cần thiết.
-8. Không chạy daemon API TCP không xác thực.
-9. Audit Docker API access, container creation và host changes.
-10. Giới hạn thời gian sống của credential.
-11. Cập nhật Docker Engine, kernel và runner image.
-12. Có quy trình hủy/reimage runner khi nghi ngờ compromise.
+1. Dedicate separate runners per repository or source group of equal trust.
+2. Never run pull requests from forks on socket-enabled runners.
+3. Never store production secrets on untrusted build runners.
+4. Use ephemeral runners rebuilt from clean base images.
+5. Restrict network egress and access to metadata/internal services.
+6. Separate candidate push credentials from production credentials.
+7. Do not mount extra host directories or unnecessary agent sockets.
+8. Never run unauthenticated TCP daemon APIs.
+9. Audit Docker API access, container creation, and host modifications.
+10. Keep credential lifetimes short.
+11. Keep Docker Engine, kernel, and runner images patched.
+12. Maintain procedures to destroy/reimage runners upon suspected compromise.
 
-Các biện pháp này giảm rủi ro và phạm vi ảnh hưởng; chúng không biến host socket thành một API build an toàn cho mã tùy ý.
+These mitigations reduce risk and blast radius; they do not make the host socket a safe build API for arbitrary code.
 
-## 13. Không nhầm Docker socket với Docker API read-only
+## 13. Do Not Confuse the Docker Socket with a Read-Only Docker API
 
-Một số hệ thống dùng proxy hoặc mount read-only để “chỉ cho phép xem Docker”. Cần hiểu giới hạn:
+Some setups use proxies or read-only mounts to "only allow inspecting Docker." Understand the limits:
 
-- Mount flag ro không lọc HTTP method/API request qua Unix socket.
-- Quyền filesystem của socket quyết định client có thể kết nối, nhưng không tự phân loại request là đọc hay ghi.
-- Authorization plugin/proxy có thể lọc API nếu được cấu hình đúng.
-- API endpoint phục vụ build có thể có khả năng thực thi mã build và tạo resource.
-- Một allowlist endpoint quá rộng có thể vẫn cho phép hành động nguy hiểm.
+- The `ro` mount flag does not filter HTTP methods or API calls over a Unix socket.
+- Socket filesystem permissions control connection ability, not read vs. write classification.
+- Authorization plugins or proxies can filter APIs only when configured properly.
+- Build API endpoints can still execute build code and allocate resources.
+- Overly broad endpoint allowlists can still expose dangerous capabilities.
 
-Nếu chỉ cần lấy thông tin build environment, dùng API/command cung cấp dữ liệu cần thiết hoặc artifact metadata. Không cấp socket toàn quyền chỉ để chạy docker version, docker info hay liệt kê image.
+If you only need build environment metadata, use commands/APIs exposing those specific details or artifact metadata. Never grant full socket access just to run `docker version`, `docker info`, or list images.
 
-## 14. Bảo vệ credential và build secret
+## 14. Protecting Credentials and Build Secrets
 
-Docker socket chỉ là một trong các đường rủi ro. Job build thường còn có token registry, package registry, SSH key hoặc cloud credential.
+The Docker socket is only one risk vector. Build jobs also handle registry tokens, package registry credentials, SSH keys, or cloud credentials.
 
-Nguyên tắc:
+Principles:
 
-- Chỉ cấp secret cho step cần sử dụng.
-- Dùng token ngắn hạn và scope repository cụ thể.
-- Không đưa secret vào Dockerfile ARG/ENV hoặc image layer.
-- Dùng BuildKit secret mount cho bước build cần credential, nhưng chỉ cấp cho source/build step đã tin cậy.
-- Không đưa secret vào build context; loại trừ bằng .dockerignore.
-- Tách quyền push image candidate khỏi quyền promote production.
-- Mask log và tránh in environment.
-- Thu hồi credential sau job hoặc khi nghi ngờ lộ.
+- Provide secrets only to the step requiring them.
+- Use short-lived tokens scoped to specific repositories.
+- Never place secrets in Dockerfile `ARG`/`ENV` or image layers.
+- Use BuildKit secret mounts for build steps needing credentials, and only for trusted sources/steps.
+- Keep secrets out of the build context; exclude them with `.dockerignore`.
+- Separate candidate push permissions from production promotion permissions.
+- Mask logs and avoid printing environments.
+- Revoke credentials after jobs or upon suspected leaks.
 
-BuildKit secret mount tránh lưu secret trực tiếp trong layer theo cách thông thường, nhưng mã RUN được cấp secret vẫn có thể đọc và gửi secret ra ngoài. Vì vậy, không cấp secret nhạy cảm cho build script từ pull request không tin cậy.
+BuildKit secret mounts avoid persisting secrets in standard image layers, yet `RUN` commands granted a secret can still read and exfiltrate it. Never supply sensitive secrets to build scripts from untrusted pull requests.
 
-## 15. Kiểm tra repository và CI workflow để phát hiện socket mount
+## 15. Auditing Repositories and CI Workflows for Socket Mounts
 
-Có thể rà soát cấu hình CI và script để tìm tham chiếu tới Docker socket hoặc endpoint daemon.
+Audit CI configs and scripts for references to the Docker socket or daemon endpoints.
 
-Ví dụ tìm trong repository:
+Example repository search:
 
 ~~~bash
 rg -n --hidden \
@@ -364,9 +364,9 @@ rg -n --hidden \
   .
 ~~~
 
-Kết quả cần được đọc theo ngữ cảnh. Một tài liệu có thể nhắc tới socket để giải thích; điều cần xác định là workflow thực sự mount socket, cấp biến endpoint hoặc chạy job privileged.
+Evaluate matches in context. Documentation may mention sockets for explanation; verify whether workflows actually mount sockets, inject daemon endpoints, or run `privileged` jobs.
 
-Kiểm tra runner host:
+Inspecting a runner host:
 
 ~~~bash
 ls -l /var/run/docker.sock
@@ -374,97 +374,97 @@ id
 docker info
 ~~~
 
-Các lệnh này chỉ đọc trạng thái permission và daemon. Không thay đổi cấu hình. Nếu socket được expose qua path khác hoặc Docker context remote, kiểm tra runner configuration và environment của job.
+These commands only read permissions and daemon state without altering configuration. If sockets are exposed at alternative paths or via remote Docker contexts, inspect runner configuration and job environments.
 
-Các dấu hiệu cần rà soát:
+Indicators to review:
 
-| Dấu hiệu | Ý nghĩa |
-| --- | --- |
-| /var/run/docker.sock được mount vào job | Job có thể gửi request tới host daemon |
-| /run/docker.sock được mount | Có thể là cùng socket qua đường dẫn khác |
-| DOCKER_HOST trỏ tới Unix socket host | Client có endpoint điều khiển daemon |
-| DOCKER_HOST trỏ TCP endpoint | Cần kiểm tra TLS, authentication và authorization |
-| privileged: true | Container job có quyền Linux rộng; cần đánh giá riêng |
-| group_add: docker | Có thể cấp quyền truy cập socket nếu group/permission khớp |
-| Mount /var/run hoặc /var/lib/docker | Có thể lộ socket, runtime state hoặc dữ liệu daemon |
-| Runner persistent dùng chung nhiều project | Tăng nguy cơ di chuyển ngang và lưu sót dữ liệu |
+| Indicator | Meaning |
+|---|---|
+| `/var/run/docker.sock` mounted into job | Job can send requests to host daemon |
+| `/run/docker.sock` mounted | Likely the same socket via alternate path |
+| `DOCKER_HOST` pointing to host Unix socket | Client has a daemon control endpoint |
+| `DOCKER_HOST` pointing to TCP endpoint | Check TLS, authentication, and authorization |
+| `privileged: true` | Job container holds broad Linux privileges; assess separately |
+| `group_add: docker` | May grant socket access if group/permissions align |
+| Mounting `/var/run` or `/var/lib/docker` | May expose sockets, runtime state, or daemon data |
+| Persistent runners shared across projects | Increases lateral movement and residual data risk |
 
-Không kết luận chỉ từ một chuỗi tìm kiếm. Hãy kiểm tra workflow đã render, runner labels, volume mounts thực tế và Docker context được dùng lúc job chạy.
+Do not draw conclusions from a single string match. Inspect rendered workflows, runner labels, actual volume mounts, and active Docker contexts at runtime.
 
-## 16. Giám sát và ứng phó khi nghi ngờ job đã lạm dụng socket
+## 16. Monitoring and Responding When Socket Abuse Is Suspected
 
-Nếu phát hiện job không đáng tin cậy từng có host socket, coi runner là có khả năng bị xâm phạm cho tới khi được đánh giá.
+If an untrusted job is found to have had host socket access, treat the runner as potentially compromised until investigated.
 
-Các bước phản ứng:
+Response steps:
 
-1. Dừng job và ngăn runner nhận thêm workload.
-2. Ghi nhận runner ID, job ID, repository, commit và thời gian.
-3. Bảo toàn log CI, daemon log, audit log và metadata container.
-4. Xác định container/resource được tạo trong khoảng thời gian liên quan.
-5. Kiểm tra host filesystem, process, service, cron/task và credential access theo quy trình incident response.
-6. Thu hồi token, SSH key, registry credential và cloud credential có thể đã bị lộ.
-7. Xác định image/artifact được push hoặc tag bị thay đổi.
-8. Revoke hoặc quarantine artifact đáng ngờ; kiểm tra deployment đang dùng digest đó.
-9. Reimage hoặc hủy runner thay vì chỉ xóa container build.
-10. Tạo lại artifact từ source đã xác minh trên builder sạch.
-11. Kiểm tra log registry và các hệ thống mà runner có quyền truy cập.
-12. Ghi nhận root cause và loại bỏ đường truy cập socket không cần thiết.
+1. Stop the job and cordon the runner from receiving new workloads.
+2. Record runner ID, job ID, repository, commit, and timeframe.
+3. Preserve CI logs, daemon logs, audit logs, and container metadata.
+4. Identify containers/resources created during the relevant window.
+5. Inspect the host filesystem, processes, services, cron/tasks, and credential access per incident response procedures.
+6. Revoke potentially exposed tokens, SSH keys, registry credentials, and cloud credentials.
+7. Identify pushed images/artifacts or modified tags.
+8. Revoke or quarantine suspect artifacts; check deployments running those digests.
+9. Reimage or destroy the runner instead of merely deleting the build container.
+10. Rebuild artifacts from verified source on a clean builder.
+11. Audit registry logs and any downstream systems the runner could reach.
+12. Document the root cause and eliminate unnecessary socket access.
 
-Không xóa ngay bằng chứng trước khi thu thập theo quy trình. Nếu runner có quyền truy cập production, mở rộng điều tra sang credential, registry, deployment và hệ thống đích tương ứng.
+Do not destroy evidence before collecting it per procedure. If the runner had production access, expand the investigation to corresponding credentials, registries, deployments, and target systems.
 
-## 17. Chính sách runner theo mức độ tin cậy
+## 17. Runner Policies by Trust Level
 
-Có thể chia runner pool theo trust level:
+Runner pools can be segmented by trust level:
 
-| Runner pool | Source được phép | Docker socket host | Secrets | Vòng đời |
-| --- | --- | --- | --- | --- |
-| Untrusted PR | Fork và branch chưa review | Không | Không có production secret | Ephemeral |
-| Internal CI | Branch nội bộ theo policy | Không; dùng builder riêng | Token test ngắn hạn | Ephemeral hoặc reset sau job |
-| Trusted release build | Protected branch/tag đã review | Tránh cấp socket host; builder chuyên dụng | Push candidate có scope | Ephemeral/dedicated |
-| Deployment | Release đã phê duyệt | Không cần socket build; dùng deployment API phù hợp | Deploy identity giới hạn | Tách biệt build runner |
+| Runner Pool | Allowed Sources | Host Docker Socket | Secrets | Lifecycle |
+|---|---|---|---|---|
+| Untrusted PR | Forks and unreviewed branches | No | No production secrets | Ephemeral |
+| Internal CI | Internal branches per policy | No; dedicated builder | Short-lived test tokens | Ephemeral or reset post-job |
+| Trusted release build | Reviewed protected branches/tags | Avoid host socket; dedicated builder | Scoped candidate push | Ephemeral/dedicated |
+| Deployment | Approved releases | No build socket needed; deployment APIs | Scoped deploy identity | Separate from build runners |
 
-Tách runner pool giúp một pull request không tin cậy không chia sẻ host daemon, workspace hoặc credential với release pipeline.
+Segregating runner pools ensures untrusted pull requests never share host daemons, workspaces, or credentials with release pipelines.
 
-## 18. Checklist đánh giá Docker socket trong CI
+## 18. Checklist for Assessing Docker Sockets in CI
 
-| Hạng mục | Câu hỏi |
-| --- | --- |
-| Socket mount | Job có mount /var/run/docker.sock hoặc socket path khác không? |
-| API endpoint | DOCKER_HOST có trỏ tới daemon host/remote không? |
-| Daemon privilege | Daemon chạy rootful hay rootless? |
-| Runner trust | Runner có nhận pull request từ fork hoặc source chưa review không? |
-| Runner isolation | Mỗi job có worker/VM riêng hay dùng chung host? |
-| Privileged | Job/container có privileged hoặc capabilities rộng không? |
-| Host mounts | Job có mount filesystem, device hoặc socket khác của host không? |
-| Credentials | Token có scope hẹp và thời hạn ngắn không? |
-| Build secrets | Secret có được cấp cho mã build không tin cậy không? |
-| Registry | Build identity có quyền push/delete/overwrite repository nào? |
-| Network | Job có truy cập metadata service và mạng nội bộ không cần thiết không? |
-| Cache | Cache có chia sẻ giữa trust boundary khác nhau không? |
-| Audit | Có log để truy vết Docker API và thay đổi host không? |
-| Cleanup | Runner có được reset/hủy sau job không? |
-| Alternative | Có thể dùng BuildKit rootless, remote builder hoặc VM ephemeral không? |
+| Item | Question |
+|---|---|
+| Socket mount | Does the job mount `/var/run/docker.sock` or another socket path? |
+| API endpoint | Does `DOCKER_HOST` point to a host or remote daemon? |
+| Daemon privilege | Is the daemon rootful or rootless? |
+| Runner trust | Does the runner accept pull requests from forks or unreviewed sources? |
+| Runner isolation | Does each job get an isolated worker/VM or share a host? |
+| Privileged | Does the job/container use `privileged` or broad capabilities? |
+| Host mounts | Does the job mount host filesystems, devices, or other sockets? |
+| Credentials | Are tokens narrowly scoped and short-lived? |
+| Build secrets | Are secrets supplied to untrusted build code? |
+| Registry | Which repositories can the build identity push/delete/overwrite? |
+| Network | Does the job have unnecessary access to metadata services or internal networks? |
+| Cache | Is cache shared across differing trust boundaries? |
+| Audit | Are logs sufficient to trace Docker API calls and host changes? |
+| Cleanup | Are runners reset or destroyed after jobs? |
+| Alternative | Can rootless BuildKit, remote builders, or ephemeral VMs be used? |
 
-## Những ngộ nhận thường gặp
+## Common Misconceptions
 
-**“Job ở trong container nên không thể tác động host.”** Khi có Docker socket, job có thể yêu cầu daemon host thực hiện thao tác ngoài sandbox của job.
+**"The job is inside a container so it cannot affect the host."** With a Docker socket, the job can instruct the host daemon to perform actions outside the job's sandbox.
 
-**“Socket mount read-only là Docker API read-only.”** Cờ mount read-only không lọc request qua giao thức socket. Cần authorization ở tầng API nếu muốn giới hạn hành động.
+**"Mounting the socket read-only makes the Docker API read-only."** The `ro` mount flag does not filter requests over the socket protocol. API-level authorization is required to restrict actions.
 
-**“Chỉ người dùng root trong container mới điều khiển được Docker.”** Quyền truy cập socket và policy daemon mới là yếu tố quyết định. User không phải root trong container vẫn có thể gửi API request nếu socket cho phép.
+**"Only root users inside a container can control Docker."** Socket permissions and daemon policies govern access. Non-root container users can still send API requests if the socket allows it.
 
-**“Docker group chỉ để chạy lệnh tiện hơn.”** Trên daemon rootful, group docker thường có quyền điều khiển tương đương quyền quản trị rất cao trên host.
+**"The `docker` group is just for running commands conveniently."** On rootful daemons, the `docker` group generally grants control equivalent to high administrative privileges on the host.
 
-**“DinD luôn cô lập khỏi host.”** DinD privileged trên cùng host vẫn chia sẻ kernel và có quyền rộng. VM ephemeral tạo boundary mạnh hơn nếu được cấu hình đúng.
+**"DinD is always isolated from the host."** Privileged DinD on the same host still shares the kernel and holds broad privileges. Ephemeral VMs provide a stronger boundary when properly configured.
 
-**“Rootless nghĩa là không còn rủi ro.”** Rootless giảm phạm vi quyền daemon nhưng job vẫn có thể đọc source, secret và tài nguyên được cấp; kernel, network và credential vẫn cần bảo vệ.
+**"Rootless means zero risk."** Rootless reduces daemon privilege scope, yet jobs can still read granted sources, secrets, and resources; kernels, networks, and credentials still require protection.
 
-**“Socket proxy luôn an toàn.”** Proxy chỉ có giá trị khi allowlist API thật sự hẹp và được kiểm thử. Endpoint build/container creation có thể trao quyền thực thi mạnh.
+**"A socket proxy is always secure."** A proxy is only valuable when API allowlists are genuinely narrow and tested. Build or container creation endpoints can still confer powerful execution rights.
 
-**“Chỉ cần xóa container sau build.”** Nếu job đã sửa host, credential hoặc daemon resource, xóa build container không khôi phục host sạch.
+**"Simply deleting the container after the build is enough."** If the job altered the host, credentials, or daemon resources, removing the build container does not restore a clean host.
 
-## Kết luận
+## Conclusion
 
-Docker socket là kênh điều khiển Docker daemon, không đơn thuần là một file tiện ích được mount vào build container. Khi job có thể truy cập socket của daemon rootful trên host, job thường có quyền yêu cầu daemon thao tác với filesystem, container, volume, network và tài nguyên host ở phạm vi rất rộng. Điều này có thể biến mã build không tin cậy thành nguy cơ compromise runner, credential và các job khác.
+The Docker socket is a control channel to the Docker daemon, not merely a utility file mounted into a build container. When a job accesses a rootful host daemon's socket, it typically gains broad authority to manipulate filesystems, containers, volumes, networks, and host resources. This turns untrusted build code into a compromise risk for runners, credentials, and sibling jobs.
 
-Ưu tiên không mount host socket vào job xử lý source không tin cậy. Dùng builder chuyên dụng, BuildKit rootless hoặc worker/VM ephemeral; tách runner theo trust level; giới hạn credential, secret và network; lưu audit evidence và hủy worker sau job. Nếu hệ thống cũ buộc phải dùng socket, chỉ dùng trên runner riêng cho source đã tin cậy, giới hạn quyền và có kế hoạch thay thế. Khi đánh giá rủi ro, hãy xem cả quyền daemon, trust boundary CI, credential, cache và khả năng tái sử dụng host, không chỉ permission của file socket.
+Prefer never mounting the host socket into jobs handling untrusted sources. Use dedicated builders, rootless BuildKit, or ephemeral workers/VMs; segregate runners by trust level; restrict credentials, secrets, and networking; retain audit evidence; and destroy workers after jobs. If legacy pipelines force socket usage, restrict it to dedicated runners for trusted sources, limit privileges, and plan migration away from it. When assessing risk, evaluate daemon privileges, CI trust boundaries, credentials, caches, and host reuse—not just socket file permissions.

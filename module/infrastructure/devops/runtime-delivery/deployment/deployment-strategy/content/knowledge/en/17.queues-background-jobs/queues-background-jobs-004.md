@@ -1,44 +1,44 @@
-# Ngừng nhận tác vụ mới và xử lý xong công việc đang thực thi trước khi dừng
+# Stopping New Work Intake and Finishing In-Flight Tasks Before Shutdown
 
-Trong module `DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY`, queue worker thường chạy liên tục để nhận message, thực hiện tác vụ nền rồi xác nhận đã xử lý. Khi triển khai phiên bản mới, scale down hoặc thay node, worker cần dừng có kiểm soát: ngừng nhận tác vụ mới, hoàn tất những tác vụ đang chạy trong giới hạn thời gian, xác nhận kết quả đúng thời điểm và đóng kết nối an toàn.
+In module `DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY`, queue workers typically run continuously to pull messages, execute background tasks, and acknowledge completion. When deploying a new version, scaling down, or replacing nodes, workers must stop in a controlled manner: cease accepting new work, finish in-flight tasks within a time budget, acknowledge results at the right moment, and close connections safely.
 
-Nếu tiến trình bị dừng ngay khi đang xử lý, một tác vụ có thể bị mất, chạy hai lần hoặc để lại dữ liệu ở trạng thái nửa chừng. Nếu worker tiếp tục nhận message trong lúc đang shutdown, nó có thể nhận thêm công việc mà không còn đủ thời gian hoàn tất. Vì vậy, graceful shutdown phải phối hợp giữa ứng dụng, queue broker, cơ chế ack/lease, orchestrator và logic nghiệp vụ.
+If a process is terminated abruptly mid-execution, a task may be lost, run twice, or leave data in a half-finished state. If a worker keeps taking messages during shutdown, it may accept new work without enough time left to complete it. Therefore, graceful shutdown must coordinate the application, queue broker, ack/lease mechanisms, orchestrator, and business logic.
 
-Bài học này giải thích trình tự drain worker, cách xử lý tác vụ đang thực thi, khác biệt ack giữa các loại queue, timeout và retry, tín hiệu SIGTERM, cấu hình Kubernetes, autoscaling và quy trình kiểm thử trong lúc rollout.
+This lesson explains worker drain sequencing, handling in-flight tasks, ack differences across queue types, timeouts and retries, SIGTERM signals, Kubernetes configuration, autoscaling, and testing procedures during rollouts.
 
-## 1. Vì sao queue worker cần graceful shutdown?
+## 1. Why queue workers require graceful shutdown
 
-Web server thường có thể từ chối request mới rồi đợi request đang xử lý kết thúc. Queue worker có thêm trạng thái của message: broker đã giao message cho worker chưa, message đã được xác nhận chưa, lease/visibility timeout còn bao lâu và kết quả nghiệp vụ đã commit chưa.
+Web servers can typically reject new requests and wait for active requests to finish. Queue workers carry additional message state: whether the broker has delivered the message to the worker, whether it has been acknowledged, how much lease/visibility timeout remains, and whether business results have been committed.
 
-Một chu trình xử lý phổ biến:
+A typical processing cycle:
 
-1. Worker lấy message từ queue.
-2. Broker đánh dấu message đang được giao hoặc bắt đầu visibility/lease timeout.
-3. Worker thực hiện tác vụ, có thể gọi database hoặc dịch vụ bên ngoài.
-4. Worker lưu kết quả bền vững.
-5. Worker gửi ACK, xóa message hoặc commit offset để broker không giao lại.
+1. Worker fetches a message from the queue.
+2. Broker marks the message as delivered or starts the visibility/lease timeout.
+3. Worker runs the task, potentially calling databases or external services.
+4. Worker durably persists results.
+5. Worker sends ACK, deletes the message, or commits the offset so the broker does not redeliver.
 
-Nếu worker ACK trước khi lưu kết quả, tiến trình có thể chết sau ACK và công việc bị mất. Nếu lưu kết quả xong nhưng chết trước ACK, broker có thể giao lại message và tác vụ chạy lần hai. Do đó, graceful shutdown không thể tự tạo exactly-once processing; nó phải kết hợp thứ tự commit/ACK đúng, idempotency và cơ chế retry.
+If a worker ACKs before persisting results, the process can crash post-ACK and lose the work. If results are persisted but the process dies before ACKing, the broker may redeliver the message and execute the task twice. Thus, graceful shutdown alone cannot create exactly-once processing; it must combine proper commit/ACK ordering, idempotency, and retry controls.
 
-Các mục tiêu của shutdown có kiểm soát:
+Goals of a controlled shutdown:
 
-- Không nhận thêm công việc sau khi bắt đầu drain.
-- Cho tác vụ đang chạy hoàn tất nếu có thể trong thời gian cho phép.
-- Không ACK công việc chưa hoàn tất hoặc chưa lưu bền vững.
-- Nếu không thể hoàn tất, để broker giao lại theo cơ chế an toàn.
-- Không làm mất trạng thái, tạo side effect trùng hoặc vượt giới hạn thời gian dừng.
-- Giải phóng connection, consumer, lock và tài nguyên theo đúng thứ tự.
+- Accept zero new work once draining begins.
+- Let in-flight tasks finish if possible within allowed time.
+- Never ACK unfinished or unpersisted work.
+- If unable to finish, allow the broker to redeliver safely.
+- Avoid losing state, duplicating side effects, or exceeding shutdown deadlines.
+- Release connections, consumers, locks, and resources in the proper order.
 
-## 2. Vòng đời shutdown của worker
+## 2. Worker shutdown lifecycle
 
-Nên mô hình hóa worker thành các trạng thái rõ ràng:
+Workers should be modeled with explicit states:
 
-| Trạng thái | Hành vi |
+| State | Behavior |
 |---|---|
-| `RUNNING` | Nhận message mới và xử lý theo concurrency đã cấu hình |
-| `DRAINING` | Từ chối nhận message mới; tiếp tục theo dõi các tác vụ đang chạy |
-| `STOPPING` | Đã hết thời gian drain hoặc mọi tác vụ đã kết thúc; dừng consumer và đóng tài nguyên |
-| `EXITED` | Tiến trình kết thúc với trạng thái phù hợp |
+| `RUNNING` | Accepts new messages and processes up to configured concurrency |
+| `DRAINING` | Refuses new messages; continues tracking in-flight tasks |
+| `STOPPING` | Drain deadline reached or all tasks finished; stops consumer and closes resources |
+| `EXITED` | Process exits with an appropriate exit code |
 
 ```mermaid
 stateDiagram-v2
@@ -50,126 +50,126 @@ stateDiagram-v2
     EXITED --> [*]
 ```
 
-Trình tự khuyến nghị:
+Recommended sequence:
 
-1. Nhận tín hiệu dừng và chuyển trạng thái nội bộ sang `DRAINING`.
-2. Đánh dấu worker không sẵn sàng nhận thêm việc nếu có health/readiness endpoint.
-3. Hủy đăng ký consumer hoặc pause việc lấy message mới ở broker.
-4. Giữ các tác vụ đang chạy, theo dõi số lượng in-flight và thời gian còn lại.
-5. Khi tác vụ hoàn tất, commit kết quả rồi ACK/commit offset theo semantics của broker.
-6. Nếu hết deadline, checkpoint tác vụ có thể tiếp tục; nếu không thể checkpoint, không ACK để broker có thể giao lại.
-7. Đóng consumer/channel/client connection, giải phóng lease/lock và kết thúc tiến trình.
+1. Receive stop signal and transition internal state to `DRAINING`.
+2. Mark the worker not ready for new work if health/readiness endpoints exist.
+3. Cancel consumer registration or pause fetching new messages from the broker.
+4. Keep running tasks alive; track in-flight count and remaining time.
+5. When a task finishes, commit results then ACK/commit offsets per broker semantics.
+6. If the deadline expires, checkpoint resumable tasks; if not checkpointable, skip ACK so the broker can redeliver.
+7. Close consumer/channel/client connections, release leases/locks, and exit the process.
 
-Điểm quan trọng: readiness false chỉ giúp ngừng nhận traffic qua một số cơ chế routing. Nó không tự hủy subscription hoặc ngừng poll queue. Worker phải chủ động dừng consumer ở broker.
+Important point: readiness false only stops incoming traffic from certain routing mechanisms. It does not automatically cancel subscriptions or stop polling queues. The worker must actively stop its consumer at the broker.
 
-## 3. Ngừng nhận tác vụ mới trước khi drain
+## 3. Stopping new work intake before draining
 
-Khi bắt đầu shutdown, worker cần đóng cổng nhận việc mới trước. Tùy hệ thống queue, thao tác có thể là cancel subscription, pause partition consumption hoặc dừng gọi API receive.
+At shutdown start, close the intake gate first. Depending on the queue system, this means canceling subscriptions, pausing partition consumption, or stopping receive API calls.
 
-Các bước cần bảo đảm:
+Checks to enforce:
 
-- Không gọi `ReceiveMessage`, `poll`, `basic.consume` hoặc API lấy việc mới sau khi chuyển sang `DRAINING`.
-- Nếu broker đang có delivery chưa xử lý trong buffer cục bộ, quyết định rõ có tiếp tục xử lý hay trả lại broker.
-- Giới hạn prefetch/concurrency để số tác vụ đang chạy không vượt khả năng drain trong grace period.
-- Không đóng kết nối broker ngay khi có in-flight message nếu đóng kết nối sẽ làm mất trạng thái hoặc cắt tác vụ chưa hoàn tất.
-- Không dùng sleep cố định làm cơ chế drain duy nhất; phải theo dõi số tác vụ đang chạy và deadline thực tế.
+- Never invoke `ReceiveMessage`, `poll`, `basic.consume`, or work-fetching APIs after entering `DRAINING`.
+- If the broker already placed unstarted deliveries into a local buffer, decide explicitly whether to process or return them to the broker.
+- Limit prefetch/concurrency so the volume of active work fits inside the drain grace period.
+- Do not close broker connections immediately while messages are in flight if closing drops state or interrupts active tasks.
+- Never use a fixed sleep as the sole drain mechanism; track actual in-flight counts and real deadlines.
 
-Nếu worker nhận message theo batch, cần phân biệt message đã được broker giao với message thực sự bắt đầu xử lý. Những message đã được giao nhưng chưa bắt đầu có thể được requeue/release nếu thư viện và broker hỗ trợ; tránh để chúng nằm trong bộ nhớ tiến trình rồi bị mất khi shutdown.
+If workers pull messages in batches, distinguish messages already delivered by the broker from messages whose execution has actually started. Delivered-but-unstarted messages can be requeued/released if supported by the library and broker; avoid keeping them in process memory only to lose them on shutdown.
 
-## 4. Xử lý tác vụ đang thực thi
+## 4. Handling in-flight tasks
 
-### 4.1. Tác vụ ngắn
+### 4.1. Short tasks
 
-Với tác vụ ngắn, worker có thể đợi các handler hiện tại hoàn tất. Mỗi handler phải báo trạng thái kết thúc để bộ điều phối drain giảm bộ đếm in-flight.
+For short tasks, the worker can wait for active handlers to finish. Each handler must report completion so the drain coordinator decrements the in-flight counter.
 
-Ví dụ, worker có concurrency 8 và đang chạy 3 tác vụ khi nhận SIGTERM. Nó ngừng nhận message mới, đợi ba tác vụ hoàn tất, ACK từng message sau khi kết quả đã commit, rồi đóng kết nối và thoát.
+For example, a worker with concurrency 8 is running 3 tasks when SIGTERM arrives. It stops fetching new messages, waits for the three tasks to finish, ACKs each message after committing results, then closes connections and exits.
 
-### 4.2. Tác vụ dài
+### 4.2. Long-running tasks
 
-Tác vụ có thể kéo dài vài phút hoặc vài giờ không nên dựa vào việc đợi vô hạn. Thiết kế cần một hoặc nhiều cơ chế:
+Tasks lasting minutes or hours cannot rely on waiting indefinitely. Designs need one or more mechanisms:
 
-- **Checkpoint:** lưu tiến độ bền vững tại các ranh giới an toàn để worker khác tiếp tục.
-- **Lease/heartbeat:** gia hạn quyền xử lý khi tác vụ còn sống; không để lease hết hạn trong lúc worker vẫn tiếp tục ghi dữ liệu.
-- **Cooperative cancellation:** truyền cancellation token để handler dừng tại điểm an toàn.
-- **Resume token:** lưu vị trí xử lý hoặc cursor để lần chạy sau tiếp tục.
-- **Bounded execution:** giới hạn thời gian tối đa cho một tác vụ và chia công việc lớn thành các bước nhỏ.
+- **Checkpoint:** durably save progress at safe boundaries so another worker can resume.
+- **Lease/heartbeat:** renew processing ownership while the task is alive; never let a lease expire while the worker continues writing data.
+- **Cooperative cancellation:** pass a cancellation token so handlers halt at a safe point.
+- **Resume token:** save processing position or cursor for subsequent runs.
+- **Bounded execution:** cap maximum runtime per task and split huge jobs into smaller steps.
 
-Nếu không thể hoàn tất trước deadline, worker nên dừng tại checkpoint, lưu tiến độ và để message được retry theo giao thức. Không ACK một tác vụ mới chỉ hoàn thành một phần nếu nghiệp vụ yêu cầu toàn bộ tác vụ phải hoàn tất trước khi xác nhận.
+If unable to finish before the deadline, halt at a checkpoint, save progress, and let the message retry per protocol. Never ACK a partially finished task if business rules require full completion before acknowledgement.
 
-### 4.3. Tác vụ có side effect bên ngoài
+### 4.3. Tasks with external side effects
 
-Gửi email, thanh toán, tạo shipment hoặc gọi API đối tác có thể đã thành công dù worker không nhận được response. Khi shutdown hoặc timeout, không thể giả định request thất bại chỉ vì client bị ngắt.
+Sending emails, processing payments, creating shipments, or calling partner APIs may have succeeded even if the worker never received a response. On shutdown or timeout, you cannot assume the request failed simply because the client disconnected.
 
-Nên dùng idempotency key hoặc business operation ID để lần retry không tạo side effect trùng. Nếu đối tác hỗ trợ tra cứu trạng thái theo request ID, worker có thể xác minh kết quả trước khi gửi lại. Với chuỗi nhiều bước, dùng state machine hoặc saga để biết bước nào đã commit và bước nào cần bù trừ.
+Use idempotency keys or business operation IDs so retries do not duplicate side effects. If the partner supports status lookup by request ID, verify outcomes before resending. For multi-step flows, use a state machine or saga to track committed steps and required compensations.
 
-## 5. ACK, NACK, offset và visibility timeout
+## 5. ACK, NACK, offset, and visibility timeout
 
-Mỗi broker có semantics khác nhau. Worker phải ACK theo đúng thời điểm dữ liệu nghiệp vụ đã được lưu bền vững.
+Each broker has distinct semantics. Workers must ACK strictly at the moment business data has been durably persisted.
 
-| Queue/broker | Dừng nhận việc mới | Xác nhận tác vụ hoàn tất | Khi shutdown trước khi hoàn tất |
+| Queue/broker | Stop accepting new work | Confirm task completion | On shutdown before completion |
 |---|---|---|---|
-| RabbitMQ | Cancel consumer (`basic.cancel`) và ngừng xử lý delivery mới | ACK message sau khi commit kết quả | NACK/requeue nếu phù hợp hoặc đóng channel để unacked delivery được requeue; tránh ACK sớm |
-| Amazon SQS | Ngừng gọi `ReceiveMessage` | Gọi `DeleteMessage` sau khi xử lý thành công | Để visibility timeout hết hạn hoặc điều chỉnh visibility theo chính sách; retry phải idempotent |
-| Apache Kafka | Pause/stop poll, xử lý rebalance và dừng nhận record mới | Commit offset sau khi xử lý; chỉ commit đến offset liên tục đã hoàn tất trong từng partition | Không commit vượt qua record chưa xử lý; khi consumer rời group, record chưa commit có thể được giao lại |
-| Redis Streams | Ngừng `XREADGROUP`/nhận entry mới | `XACK` sau khi hoàn tất | Entry chưa ACK còn trong Pending Entries List; consumer khác có thể claim theo idle time và chính sách phục hồi |
-| Azure Service Bus | Ngừng nhận message mới hoặc đóng receiver sau khi drain | Complete message sau khi xử lý thành công | Abandon/defer hoặc để lock hết hạn; lock renewal phải dừng đúng lúc |
+| RabbitMQ | Cancel consumer (`basic.cancel`) and stop processing new deliveries | ACK message after committing results | NACK/requeue if appropriate or close channel so unacked deliveries requeue; avoid early ACK |
+| Amazon SQS | Stop calling `ReceiveMessage` | Call `DeleteMessage` after successful processing | Let visibility timeout expire or adjust visibility per policy; retries must be idempotent |
+| Apache Kafka | Pause/stop polling, handle rebalances, and stop reading new records | Commit offsets after processing; commit only up to contiguous completed offsets per partition | Never commit past unprocessed records; when leaving group, uncommitted records may be redelivered |
+| Redis Streams | Stop `XREADGROUP`/fetching new entries | `XACK` after completion | Unacked entries stay in the Pending Entries List; other consumers can claim per idle time and recovery policy |
+| Azure Service Bus | Stop receiving new messages or close receiver after drain | Complete message after successful processing | Abandon/defer or let lock expire; stop lock renewal on time |
 
 ### 5.1. RabbitMQ
 
-Khi nhận tín hiệu drain, gọi cancel consumer để broker không gửi thêm delivery mới. Các message đã giao và chưa ACK vẫn thuộc trạng thái unacked. Worker tiếp tục xử lý chúng; khi kết quả đã commit thì ACK. Nếu hết thời gian mà chưa thể hoàn tất, có thể NACK với requeue hoặc đóng channel để broker requeue unacked delivery theo cấu hình. Cần xem xét dead-letter policy và số lần redelivery để tránh vòng lặp vô hạn.
+Upon drain signal, cancel the consumer so the broker stops pushing deliveries. Previously delivered, unacked messages remain unacked. The worker finishes processing them and ACKs once results commit. If time expires before completion, NACK with requeue or close the channel so the broker requeues unacked deliveries per configuration. Account for dead-letter policies and redelivery counts to avoid infinite loops.
 
-Prefetch giới hạn số message broker có thể giao trước nhưng chưa được ACK. Đặt prefetch phù hợp giúp giới hạn lượng việc in-flight cần drain.
+Prefetch caps how many unacked messages a broker can push ahead of ACKs. Setting an appropriate prefetch bounds how much in-flight work must be drained.
 
 ### 5.2. Amazon SQS
 
-SQS dùng visibility timeout để tạm ẩn message sau khi worker nhận. Worker ngừng gọi `ReceiveMessage`, tiếp tục hoàn tất message đã nhận và gọi `DeleteMessage` sau khi commit kết quả. Với tác vụ dài, cần gia hạn visibility timeout trước khi hết hạn. Nếu shutdown không thể hoàn tất, không xóa message; để nó hiển thị lại sau visibility timeout hoặc điều chỉnh visibility theo kế hoạch để worker khác nhận sớm hơn.
+SQS uses visibility timeouts to hide messages once received by a worker. Workers stop calling `ReceiveMessage`, finish active messages, and call `DeleteMessage` after committing results. Long tasks must extend visibility timeouts before expiration. If shutting down incomplete, do not delete the message; let it reappear after visibility expires or adjust visibility intentionally so another worker picks it up sooner.
 
-Không để visibility timeout hết hạn trong khi worker cũ vẫn tiếp tục xử lý không kiểm soát; một worker khác có thể nhận cùng message. Dùng idempotency và heartbeat/lease để giảm nguy cơ chạy đồng thời.
+Never let visibility timeouts expire while the old worker continues executing uncontrolled; another worker could pick up the same message. Use idempotency and heartbeats/leases to mitigate concurrent execution.
 
 ### 5.3. Apache Kafka
 
-Kafka lưu vị trí consumer đã commit theo partition. Khi shutdown, consumer ngừng poll hoặc pause partition, hoàn tất các record đã nhận và commit offset chỉ sau khi xử lý thành công. Nếu xử lý song song trong một partition, không được commit offset vượt qua record chưa hoàn tất ở phía trước; nếu không, record đó có thể bị bỏ qua sau restart.
+Kafka tracks consumer progress by committed offsets per partition. During shutdown, consumers stop polling or pause partitions, finish received records, and commit offsets only after successful processing. If processing concurrently within one partition, never commit an offset ahead of an incomplete preceding record; otherwise that record may be skipped on restart.
 
-Khi consumer rời group, rebalance có thể chuyển partition sang consumer khác. Cần xử lý callback revoke/assign theo client library, dừng nhận record mới, hoàn tất hoặc hủy có kiểm soát các record đang chạy và commit offset an toàn. Không giữ partition quá lâu khiến rebalance hoặc group stability bị ảnh hưởng.
+When a consumer leaves the group, a rebalance can reassign partitions to other consumers. Handle revoke/assign callbacks per the client library, stop receiving new records, finish or cleanly cancel in-flight records, and commit offsets safely. Do not hold partitions too long and disrupt rebalances or group stability.
 
-### 5.4. Redis Streams và các broker có pending/lock
+### 5.4. Redis Streams and pending/lock brokers
 
-Với Redis Streams consumer group, message đã nhận nhưng chưa `XACK` nằm trong Pending Entries List. Khi worker dừng, consumer khác có thể claim message sau thời gian idle phù hợp. Cần đặt quy tắc claim, kiểm tra consumer cũ còn sống không và bảo đảm tác vụ idempotent.
+With Redis Streams consumer groups, received-but-unacked messages sit in the Pending Entries List. When a worker stops, another consumer can claim entries after an appropriate idle period. Define claim rules, verify whether the old consumer is still alive, and ensure tasks are idempotent.
 
-Với broker dùng lock/lease, dừng gia hạn khi tác vụ đã kết thúc hoặc khi worker nhường quyền. Nếu lease hết hạn trước khi handler dừng, hai worker có thể cùng thực hiện một tác vụ.
+With brokers using locks/leases, stop renewing once a task completes or ownership yields. If a lease expires before the handler stops, two workers can execute the same task simultaneously.
 
-## 6. Thời hạn drain và thứ tự timeout
+## 6. Drain deadlines and timeout ordering
 
-Graceful shutdown phải có deadline hữu hạn. Nếu chờ vô hạn, deployment có thể treo; nếu deadline quá ngắn, tác vụ đang chạy bị ngắt liên tục.
+Graceful shutdown must have a finite deadline. Waiting forever can hang deployments; deadlines that are too short repeatedly interrupt running tasks.
 
-Các mốc thời gian cần phối hợp:
+Timings to coordinate:
 
-- `T_stop_accept`: thời gian để ngừng nhận delivery mới.
-- `T_drain`: thời gian cho các tác vụ in-flight hoàn tất hoặc checkpoint.
-- `T_cleanup`: thời gian đóng consumer, database pool, telemetry và connection.
-- `T_grace`: thời gian orchestrator cho phép tiến trình kết thúc trước khi kill cưỡng bức.
+- `T_stop_accept`: time to stop accepting new deliveries.
+- `T_drain`: time for in-flight tasks to finish or checkpoint.
+- `T_cleanup`: time to close consumers, database pools, telemetry, and connections.
+- `T_grace`: time the orchestrator grants before forcibly killing the process.
 
-Mục tiêu là:
+The target inequality is:
 
 \[
 T_{stop\_accept}+T_{drain}+T_{cleanup}<T_{grace}
 \]
 
-Ví dụ, Kubernetes cho `terminationGracePeriodSeconds: 90`. Worker dành tối đa 5 giây để hủy consumer, 70 giây để drain, 10 giây để đóng kết nối và giữ 5 giây dự phòng. Nếu tác vụ thường kéo dài 15 phút, không thể giải quyết bằng cách chỉ tăng grace period lên một con số tùy ý; cần checkpoint, lease hoặc tách tác vụ thành bước nhỏ.
+For example, Kubernetes grants `terminationGracePeriodSeconds: 90`. The worker budgets up to 5 seconds to cancel the consumer, 70 seconds to drain, 10 seconds to close connections, and retains a 5-second buffer. If tasks routinely take 15 minutes, simply raising the grace period arbitrarily is not viable; use checkpoints, leases, or smaller steps.
 
-Khi deadline gần hết:
+When the deadline nears expiration:
 
-1. Ngừng bắt đầu công việc mới nếu chưa làm.
-2. Yêu cầu handler checkpoint hoặc cancellation tại ranh giới an toàn.
-3. ACK chỉ các tác vụ đã commit đầy đủ.
-4. Với tác vụ chưa hoàn tất, để broker retry/requeue theo semantics đã chọn.
-5. Ghi log/metric về tác vụ bị chuyển giao và kết thúc trước khi bị SIGKILL.
+1. Ensure no new work starts.
+2. Signal handlers to checkpoint or cancel at safe boundaries.
+3. ACK only fully committed tasks.
+4. For incomplete tasks, let the broker retry/requeue per chosen semantics.
+5. Log/emit metrics on handed-off tasks and exit before receiving SIGKILL.
 
-## 7. Triển khai trên Kubernetes
+## 7. Deploying on Kubernetes
 
-Kubernetes gửi tín hiệu dừng đến container khi Pod bị xóa hoặc thay thế. Ứng dụng cần bắt SIGTERM, thực hiện drain và thoát trước khi hết `terminationGracePeriodSeconds`. Nếu tiến trình không thoát đúng hạn, container runtime có thể kết thúc nó cưỡng bức.
+Kubernetes sends termination signals when Pods are deleted or replaced. Applications must trap SIGTERM, execute draining, and exit before `terminationGracePeriodSeconds` expires. If the process fails to exit in time, the container runtime forcibly terminates it.
 
-Ví dụ Deployment:
+Example Deployment:
 
 ```yaml
 apiVersion: apps/v1
@@ -205,31 +205,31 @@ spec:
                 port: 8081
 ```
 
-Ví dụ giả định ứng dụng có endpoint nội bộ `/internal/drain` để chuyển worker sang trạng thái DRAINING. Endpoint này phải được bảo vệ khỏi truy cập bên ngoài. Khi container nhận SIGTERM, handler tiếp tục đợi các tác vụ đang chạy trong giới hạn đã cấu hình. Thời gian chạy `preStop` được tính trong grace period; không cộng thời gian hook bên ngoài `terminationGracePeriodSeconds`.
+This example assumes the application exposes an internal `/internal/drain` endpoint to switch the worker into DRAINING state. This endpoint must be protected from external access. When the container receives SIGTERM, the handler waits for active tasks within the configured budget. `preStop` execution counts toward the grace period; hook time is not added outside `terminationGracePeriodSeconds`.
 
-Readiness probe có thể trả không sẵn sàng trong trạng thái DRAINING để phản ánh trạng thái worker, nhưng đối với queue consumer, hành động quan trọng vẫn là cancel/pause consumer tại broker. Readiness không thay thế thao tác đó.
+Readiness probes can return not-ready during DRAINING to reflect worker state, but for queue consumers the critical action remains canceling/pausing the broker consumer. Readiness does not replace that step.
 
-### 7.1. Rolling Update và worker
+### 7.1. Rolling Updates and workers
 
-Khi Deployment thay Pod theo Rolling Update, cần tính số worker có thể dừng đồng thời và năng lực còn lại của các worker khác. Cấu hình `maxUnavailable` quá lớn có thể làm giảm consumer capacity đột ngột; `maxSurge` tăng số worker mới nhưng có thể làm tăng concurrency và tải database.
+When a Deployment replaces Pods via Rolling Update, calculate how many workers can stop concurrently and how much capacity remains on surviving workers. Setting `maxUnavailable` too high drops consumer capacity abruptly; `maxSurge` adds new workers, which can spike concurrency and database load.
 
-Kiểm tra:
+Verify:
 
-- Có đủ worker còn lại để xử lý queue trong khi Pod cũ drain.
-- Worker mới không nhận cùng một partition/lease ngoài cơ chế broker cho phép.
-- Prefetch, concurrency và connection pool không làm database quá tải khi surge.
-- Pod mới chỉ nhận việc sau khi khởi tạo dependency và consumer thành công.
-- Pod cũ dừng nhận việc trước khi kết thúc grace period.
+- Enough surviving workers remain to process the queue while old Pods drain.
+- New workers do not claim the same partition/lease beyond broker rules.
+- Prefetch, concurrency, and connection pools do not overload databases during surges.
+- New Pods pull work only after dependencies and consumers initialize cleanly.
+- Old Pods stop taking work before the grace period ends.
 
-PodDisruptionBudget có thể giúp giới hạn một số voluntary disruption thông qua eviction API, nhưng không thay thế drain trong ứng dụng và không nên coi là bảo đảm mọi rollout sẽ đợi tác vụ hoàn tất. Cần kiểm soát RollingUpdate strategy cùng lifecycle của worker.
+`PodDisruptionBudget` can limit certain voluntary disruptions via the eviction API, but does not replace in-application draining and should not be treated as a guarantee that all rollouts wait for tasks to finish. Coordinate `RollingUpdate` strategy alongside worker lifecycle logic.
 
-### 7.2. Scale down và autoscaling
+### 7.2. Scale down and autoscaling
 
-Autoscaler có thể giảm số replica khi queue depth thấp. Nếu chọn Pod đang xử lý tác vụ dài để scale down, worker vẫn cần graceful shutdown như khi deploy. Có thể cân nhắc scale-down stabilization window, ưu tiên Pod idle hoặc dùng termination handling của workload controller. Không chỉ dựa vào queue depth: queue có thể rỗng trong khi worker vẫn đang xử lý nhiều message đã nhận.
+Autoscalers may shrink replica counts when queue depth drops. If a Pod running a long task is selected for scale-down, the worker still needs graceful shutdown just as during deploys. Consider scale-down stabilization windows, preferring idle Pods, or workload controller termination handling. Never rely solely on queue depth: a queue may appear empty while workers are actively processing fetched messages.
 
-## 8. Ví dụ triển khai logic drain trong ứng dụng
+## 8. Example application drain implementation
 
-Ví dụ TypeScript mang tính minh họa. Adapter queue cụ thể phải triển khai đúng semantics của broker đang dùng.
+Illustrative TypeScript example. Concrete queue adapters must implement exact semantics for your broker.
 
 ```typescript
 let draining = false;
@@ -243,7 +243,7 @@ async function handleDelivery(message: Message) {
 
   const task = processIdempotently(message)
     .then(async () => {
-      // ACK chỉ sau khi kết quả nghiệp vụ đã commit bền vững.
+      // ACK only after business results have been durably committed.
       await queue.ack(message);
     })
     .catch(async (error) => {
@@ -262,14 +262,14 @@ async function shutdown(deadlineMs: number) {
   if (draining) return;
   draining = true;
 
-  // Hủy consumer để broker không giao thêm message mới.
+  // Cancel consumer so the broker stops delivering new messages.
   await queue.cancelConsumer();
 
-  // Chờ các handler hiện tại trong giới hạn thời gian.
+  // Wait for active handlers within the time limit.
   await waitForInFlightUntil(inFlight, deadlineMs);
 
-  // Handler chưa xong phải checkpoint hoặc để broker redeliver;
-  // không ACK chỉ để tiến trình thoát nhanh.
+  // Unfinished handlers must checkpoint or let the broker redeliver;
+  // never ACK just to exit faster.
   await queue.close();
   await database.close();
 }
@@ -279,105 +279,105 @@ process.on("SIGTERM", () => {
 });
 ```
 
-Đây là pseudocode: `releaseForRedelivery`, `retryOrDeadLetter` và `waitForInFlightUntil` phải được cài theo broker, tránh ACK/NACK đồng thời với handler đang chạy và xử lý đúng trường hợp timeout không rõ kết quả. Trong code production, cần bảo đảm handler SIGTERM chỉ khởi chạy một lần, xử lý lỗi khi đóng tài nguyên và đặt deadline dựa trên grace period còn lại.
+This is pseudocode: `releaseForRedelivery`, `retryOrDeadLetter`, and `waitForInFlightUntil` must be implemented per broker, avoiding concurrent ACK/NACK against still-running handlers and handling ambiguous timeouts properly. In production code, ensure SIGTERM handlers run only once, handle errors when closing resources, and calculate deadlines from remaining grace periods.
 
-## 9. Quan sát trạng thái drain
+## 9. Observing drain state
 
-Không thể đánh giá graceful shutdown chỉ bằng việc Pod đã biến mất. Cần quan sát số tác vụ, trạng thái queue và kết quả xử lý.
+You cannot evaluate graceful shutdown merely by watching Pods disappear. Monitor task counts, queue state, and processing outcomes.
 
-| Metric/log | Ý nghĩa |
+| Metric/log | Meaning |
 |---|---|
-| `worker_state` | Số worker ở RUNNING, DRAINING, STOPPING |
-| `in_flight_tasks` | Số tác vụ đang chạy tại thời điểm drain |
-| `drain_duration_seconds` | Thời gian từ khi bắt đầu drain đến khi thoát |
-| `tasks_completed_during_drain` | Tác vụ hoàn tất trước khi dừng |
-| `tasks_requeued_on_shutdown` | Tác vụ được trả lại queue hoặc chờ redelivery |
-| `tasks_interrupted` | Tác vụ bị ngắt hoặc phải checkpoint |
-| `ack_after_commit_failures` | Lỗi khi ACK sau khi đã commit |
-| `visibility_extension_failures` | Không gia hạn được visibility/lease |
-| `queue_depth` và `oldest_message_age` | Backlog và tuổi message lâu nhất |
-| `redelivery_count` / `dead_letter_count` | Phát hiện retry loop hoặc poison message |
-| `shutdown_deadline_exceeded` | Worker không thoát trước grace period |
+| `worker_state` | Workers in RUNNING, DRAINING, STOPPING |
+| `in_flight_tasks` | Active tasks at drain onset |
+| `drain_duration_seconds` | Elapsed time from drain start to exit |
+| `tasks_completed_during_drain` | Tasks finished before stopping |
+| `tasks_requeued_on_shutdown` | Tasks returned to queue or left for redelivery |
+| `tasks_interrupted` | Tasks interrupted or forced to checkpoint |
+| `ack_after_commit_failures` | Failures ACKing after commit |
+| `visibility_extension_failures` | Failures extending visibility/lease |
+| `queue_depth` and `oldest_message_age` | Backlog and age of oldest waiting message |
+| `redelivery_count` / `dead_letter_count` | Detects retry loops or poison messages |
+| `shutdown_deadline_exceeded` | Worker failed to exit before grace period |
 
-Log nên có worker ID, message ID hoặc operation ID, trạng thái drain, thời gian còn lại và kết quả checkpoint. Không ghi payload nhạy cảm của message vào log.
+Logs should include worker ID, message ID or operation ID, drain state, remaining time, and checkpoint results. Do not log sensitive message payloads.
 
-Các dấu hiệu shutdown không an toàn:
+Warning signs of unsafe shutdowns:
 
-- Pod thường xuyên kết thúc bằng SIGKILL sau grace period.
-- Redelivery tăng đột biến trong mỗi lần rollout.
-- Một message tạo side effect nhiều lần.
-- Queue backlog hoặc oldest message age tăng mạnh khi scale down.
-- Consumer mất partition/lease trong lúc handler vẫn ghi dữ liệu.
-- Worker báo drain hoàn tất nhưng vẫn nhận message mới.
+- Pods routinely killed by SIGKILL after grace periods expire.
+- Redelivery spikes during every rollout.
+- Single messages triggering multiple side effects.
+- Queue backlogs or oldest message age jumping during scale-down.
+- Consumers losing partitions/leases while handlers keep writing data.
+- Workers reporting drain complete while still receiving new messages.
 
-## 10. Phối hợp với các chiến lược triển khai
+## 10. Coordinating with deployment strategies
 
-| Chiến lược | Tác động lên queue worker | Điều cần bảo đảm |
+| Strategy | Impact on queue workers | What must be guaranteed |
 |---|---|---|
-| Recreate | Dừng nhóm worker cũ rồi khởi động nhóm mới | Có đủ capacity dự phòng hoặc chấp nhận backlog; drain/lease/retry an toàn |
-| Rolling Update | Thay worker theo batch, cũ và mới cùng hoạt động | Mixed-version message compatibility, concurrency và consumer rebalance đúng |
-| Blue-Green | Hai nhóm worker có thể cùng tồn tại | Không để cả hai nhóm xử lý trùng cùng workload nếu không có partition/lease ownership rõ |
-| Canary | Chỉ một phần worker hoặc loại job chạy phiên bản mới | Phân luồng job rõ ràng, đo lỗi theo version và có thể chuyển queue/consumer về stable |
+| Recreate | Stop old worker pool then start new pool | Sufficient reserve capacity or acceptable backlog; safe drain/lease/retry |
+| Rolling Update | Replace workers in batches; old and new run concurrently | Mixed-version message compatibility, safe concurrency, and proper consumer rebalances |
+| Blue-Green | Two worker pools may coexist | Prevent both pools from processing duplicate workloads without clear partition/lease ownership |
+| Canary | Only a subset of workers or job types runs the new version | Clear job routing, per-version error tracking, and clean fallback of queues/consumers to stable |
 
-Với worker, traffic không nhất thiết được chia bằng HTTP weight. Broker có thể phân phối message theo competing consumers, consumer group hoặc partition assignment. Nếu cần Canary, có thể route một loại message hoặc cohort sang queue/consumer group riêng; phải tránh việc cả stable và canary cùng nhận một message ngoài ý muốn.
+For workers, traffic is not necessarily split via HTTP weights. Brokers distribute messages via competing consumers, consumer groups, or partition assignments. For Canaries, route specific message types or cohorts to dedicated queues/consumer groups; avoid letting stable and canary accidentally process the same messages.
 
-## 11. Ví dụ thực hành: dừng invoice worker khi Rolling Update
+## 11. Practical walkthrough: stopping an invoice worker during Rolling Update
 
-Giả sử dịch vụ `invoice-worker` có bốn Pod, mỗi Pod concurrency 5. Một Pod đang xử lý ba invoice và chuẩn bị được thay bằng phiên bản mới.
+Suppose `invoice-worker` runs four Pods, each with concurrency 5. One Pod is processing three invoices and is about to be replaced by a new version.
 
-**Bước 1 — Bắt đầu drain.** Pod nhận SIGTERM hoặc endpoint nội bộ được gọi. Worker chuyển sang DRAINING, readiness trả false và gọi cancel consumer để ngừng nhận message mới.
+**Step 1 — Initiate drain.** The Pod receives SIGTERM or its internal drain endpoint is called. The worker switches to DRAINING, readiness returns false, and it cancels the consumer to stop receiving new messages.
 
-**Bước 2 — Theo dõi tác vụ đang chạy.** Ba invoice hiện tại tiếp tục xử lý. Worker không lấy thêm message vào buffer. Mỗi invoice dùng operation ID ổn định để chống tạo hóa đơn trùng nếu phải retry.
+**Step 2 — Track in-flight tasks.** The three active invoices keep running. The worker pulls no additional messages into local buffers. Each invoice carries a stable operation ID to prevent duplicate invoicing upon retry.
 
-**Bước 3 — Hoàn tất và ACK.** Với từng invoice, worker commit kết quả vào database, ghi outbox event nếu cần gửi thông báo, sau đó ACK message. Chỉ ACK sau khi transaction nguồn đã thành công.
+**Step 3 — Complete and ACK.** For each invoice, the worker commits results to the database, writes an outbox event if notifications are needed, and then ACKs the message. ACK only after the source transaction succeeds.
 
-**Bước 4 — Xử lý tác vụ vượt deadline.** Nếu một invoice gọi hệ thống thuế ngoài quá lâu, worker kiểm tra trạng thái bằng operation ID. Nếu chưa thể xác nhận hoàn tất, lưu checkpoint hoặc để message được redeliver; không ACK mù quáng.
+**Step 4 — Handle tasks exceeding the deadline.** If one invoice stalls calling an external tax system, the worker queries status using the operation ID. If completion cannot be confirmed, save a checkpoint or let the message redeliver; never ACK blindly.
 
-**Bước 5 — Đóng tài nguyên.** Khi in-flight bằng 0 hoặc đã xử lý các tác vụ chưa hoàn tất theo chính sách, worker đóng consumer, database pool và telemetry client rồi thoát trước grace period.
+**Step 5 — Close resources.** Once in-flight hits 0 or unfinished tasks have been handled per policy, the worker closes the consumer, database pool, and telemetry client, exiting before the grace period ends.
 
-**Bước 6 — Xác minh sau rollout.** Kiểm tra queue depth, redelivery, duplicate invoice, oldest message age, số Pod mới Ready và lỗi theo version. Chỉ tiếp tục batch tiếp theo khi hệ thống ổn định.
+**Step 6 — Verify post-rollout.** Check queue depth, redeliveries, duplicate invoices, oldest message age, Ready count of new Pods, and errors per version. Proceed to the next batch only when the system stabilizes.
 
-## 12. Kiểm thử graceful shutdown
+## 12. Testing graceful shutdown
 
-Nên kiểm thử ở staging với các tình huống có kiểm soát:
+Test in staging using controlled scenarios:
 
-1. Gửi SIGTERM khi worker idle: consumer phải dừng nhận việc và tiến trình thoát nhanh.
-2. Gửi SIGTERM khi đang xử lý tác vụ ngắn: tác vụ hoàn tất, commit rồi ACK.
-3. Gửi SIGTERM khi tác vụ dài: worker checkpoint hoặc nhường việc an toàn trước deadline.
-4. Ngắt kết nối broker khi đang xử lý: xác minh message có thể redeliver và không tạo side effect trùng.
-5. Làm database timeout sau commit: retry không tạo bản ghi hoặc giao dịch thứ hai.
-6. Để visibility timeout/lease gần hết: xác minh heartbeat, extension và takeover không làm hai worker cùng xử lý không kiểm soát.
-7. Scale down nhiều Pod: queue vẫn có consumer capacity và backlog phục hồi trong thời gian dự kiến.
-8. Buộc tiến trình không thoát đúng hạn trong môi trường thử nghiệm: xác minh cảnh báo SIGKILL và quy trình phục hồi message.
-9. Rollout khi stable và canary cùng chạy: xác minh message schema tương thích và ownership không bị trùng.
+1. Send SIGTERM when a worker is idle: consumer must stop intake and process must exit quickly.
+2. Send SIGTERM during a short task: task completes, commits, then ACKs.
+3. Send SIGTERM during a long task: worker checkpoints or yields safely before the deadline.
+4. Drop broker connectivity mid-processing: verify messages redeliver without creating duplicate side effects.
+5. Simulate database timeout post-commit: retries do not create second records or transactions.
+6. Let visibility timeouts/leases nearly expire: verify heartbeats, extensions, and takeovers do not let two workers execute uncontrolled.
+7. Scale down multiple Pods: queue retains consumer capacity and backlogs recover on schedule.
+8. Force a process to overrun its exit deadline in a test environment: verify SIGKILL alerts and message recovery procedures.
+9. Roll out while stable and canary coexist: verify message schema compatibility and non-overlapping ownership.
 
-Không thử nghiệm kill cưỡng bức trên production nếu chưa có kế hoạch kiểm soát tác động và phục hồi dữ liệu.
+Never run destructive forced-kill tests in production without plans to contain impact and recover data.
 
-## 13. Checklist trước khi triển khai worker mới
+## 13. Pre-deployment checklist for new workers
 
-### Nhận và dừng nhận message
+### Receiving and stopping message intake
 
-- [ ] Worker có trạng thái RUNNING/DRAINING/STOPPING rõ ràng.
-- [ ] SIGTERM hoặc tín hiệu tương đương kích hoạt drain đúng một lần.
-- [ ] Consumer được cancel/pause trước khi chờ tác vụ đang chạy.
-- [ ] Không có message mới được nhận sau thời điểm drain bắt đầu.
-- [ ] Prefetch, batch size và concurrency phù hợp với thời gian drain.
+- [ ] Worker implements explicit RUNNING/DRAINING/STOPPING states.
+- [ ] SIGTERM or equivalent signal triggers drain exactly once.
+- [ ] Consumer is canceled/paused before waiting on active tasks.
+- [ ] Zero new messages are fetched after draining starts.
+- [ ] Prefetch, batch size, and concurrency fit within drain duration.
 
-### Tác vụ đang thực thi
+### In-flight tasks
 
-- [ ] ACK/Complete/Delete/offset commit chỉ sau khi kết quả đã commit bền vững.
-- [ ] Tác vụ dài có checkpoint, heartbeat/lease hoặc giới hạn thời gian.
-- [ ] Timeout không rõ commit được xử lý bằng idempotency/tra cứu trạng thái.
-- [ ] Side effect ngoài có operation ID hoặc cơ chế chống trùng.
-- [ ] Tác vụ chưa hoàn tất được requeue/retry an toàn, không bị ACK sớm.
+- [ ] ACK/Complete/Delete/offset commit executes only after durable commit.
+- [ ] Long tasks implement checkpoints, heartbeats/leases, or time bounds.
+- [ ] Ambiguous commit timeouts are handled via idempotency/status lookup.
+- [ ] External side effects carry operation IDs or deduplication controls.
+- [ ] Incomplete tasks requeue/retry safely without premature ACKs.
 
-### Orchestrator và vận hành
+### Orchestrator and operations
 
-- [ ] Grace period lớn hơn thời gian stop-accept, drain và cleanup với phần dự phòng.
-- [ ] `preStop`, SIGTERM handler và readiness được phối hợp đúng.
-- [ ] RollingUpdate/maxUnavailable/maxSurge không làm mất consumer capacity.
-- [ ] Autoscaler xét cả in-flight task, không chỉ queue depth.
-- [ ] Có metric drain duration, in-flight, redelivery, oldest message age và deadline exceeded.
-- [ ] Đã diễn tập shutdown khi idle, đang xử lý và khi broker/dependency gặp lỗi.
+- [ ] Grace period exceeds stop-accept, drain, and cleanup times plus margin.
+- [ ] `preStop`, SIGTERM handler, and readiness coordinate properly.
+- [ ] RollingUpdate/`maxUnavailable`/`maxSurge` do not starve consumer capacity.
+- [ ] Autoscalers consider in-flight tasks, not just queue depth.
+- [ ] Metrics exist for drain duration, in-flight tasks, redeliveries, oldest message age, and deadlines exceeded.
+- [ ] Shutdown is rehearsed when idle, active, and under broker/dependency failures.
 
-Graceful shutdown của queue worker là quá trình ngừng nhận việc mới, hoàn tất hoặc chuyển giao an toàn những tác vụ đang chạy, rồi mới đóng tiến trình. Khi ACK đúng thời điểm, dùng idempotency, quản lý lease/timeout và đặt deadline phù hợp với orchestrator, rollout và scale down có thể diễn ra mà không làm mất hoặc nhân đôi công việc.
+Graceful shutdown of a queue worker is the process of stopping new work intake, completing or safely handing off in-flight tasks, and only then closing the process. When ACKs are timed properly, idempotency is enforced, leases/timeouts are managed, and deadlines align with the orchestrator, rollouts and scale-downs happen without losing or duplicating work.

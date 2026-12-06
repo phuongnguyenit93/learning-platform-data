@@ -1,94 +1,94 @@
-# Ghim phiên bản Kustomize và kiểm soát build options
+# Pinning Kustomize Versions and Controlling Build Options
 
-Kết quả build Kustomize phụ thuộc vào cả mã nguồn lẫn công cụ thực thi. Một overlay không đổi trong Git vẫn có thể tạo manifest khác sau khi nâng cấp Argo CD, thay binary Kustomize hoặc đổi các cờ build dùng chung. Vì vậy, ghim Git revision chưa đủ để mô tả đầy đủ môi trường tạo trạng thái mong muốn.
+Kustomize build outputs depend on both source code and the execution tool. An unchanged overlay in Git can still produce different manifests after an Argo CD upgrade, a Kustomize binary change, or updates to shared build flags. Therefore, pinning the Git revision alone is not enough to fully describe the environment generating desired state.
 
-Bài học thuộc chương **Kustomize** của module **DEVOPS_ARGO_CD**, tập trung vào việc chọn phiên bản Kustomize cho `Application`, cung cấp binary tương ứng trong Argo CD và quản lý build options theo phạm vi ảnh hưởng. Mục tiêu là tái tạo được manifest, nâng cấp có bằng chứng và chẩn đoán đúng lỗi công cụ thay vì sửa overlay theo phỏng đoán.
+This lesson belongs to the **Kustomize** chapter of the `DEVOPS_ARGO_CD` module, focusing on selecting a Kustomize version for an `Application`, provisioning the corresponding binary in Argo CD, and managing build options by blast radius. The goal is reproducible manifests, evidence-backed upgrades, and diagnosing tool errors accurately rather than tweaking overlays by guesswork.
 
-## 1. Các loại phiên bản không được nhầm lẫn
+## 1. Version Types That Must Not Be Confused
 
-| Giá trị | Ví dụ | Nó quyết định điều gì? |
+| Value | Example | What It Determines |
 |---|---|---|
-| Phiên bản Argo CD | Phiên bản image Argo CD đang cài | Hành vi của hệ thống GitOps và các công cụ được đóng gói mặc định |
-| Phiên bản Kustomize | `v5.7.0` | Binary dùng để build overlay |
-| Git revision | Commit hoặc tag của repository ứng dụng | Nội dung manifest, base, overlay và patch được đọc |
-| `apiVersion` của Kustomization | `kustomize.config.k8s.io/v1beta1` | Dạng khai báo tài liệu Kustomization, không phải phiên bản binary |
-| Kustomize nhúng trong kubectl | Phụ thuộc bản kubectl | Công cụ dùng khi chạy `kubectl kustomize` local |
+| Argo CD version | Installed Argo CD image version | Behavior of the GitOps system and default bundled tools |
+| Kustomize version | `v5.7.0` | Binary used to build the overlay |
+| Git revision | Commit or tag of the application repository | Manifests, bases, overlays, and patches being read |
+| Kustomization `apiVersion` | `kustomize.config.k8s.io/v1beta1` | Schema declaration of the Kustomization document, not the binary version |
+| Kustomize embedded in `kubectl` | Depends on `kubectl` version | Tool used when running `kubectl kustomize` locally |
 
-Các số phiên bản Kustomize trong bài chỉ minh họa cơ chế triển khai song song; thay bằng những bản đã được đội nền tảng đánh giá cho môi trường của bạn.
+Kustomize version numbers in this lesson only illustrate side-by-side deployment mechanics; substitute versions evaluated by your platform team for your environment.
 
-Argo CD đóng gói các công cụ render trong image và repo-server chịu trách nhiệm tạo manifest. Kustomize cài trên laptop không quyết định bản Kustomize trong repo-server. [Custom Tooling của Argo CD](https://argo-cd.readthedocs.io/en/stable/operator-manual/custom_tools/).
+Argo CD bundles rendering tools inside its image, and `repo-server` is responsible for generating manifests. The Kustomize installed on your laptop does not determine the Kustomize version inside `repo-server`. [Argo CD Custom Tooling](https://argo-cd.readthedocs.io/en/stable/operator-manual/custom_tools/).
 
-Có thể mô tả bộ đầu vào cần ghi nhận như sau:
+The complete set of inputs to record can be expressed as:
 
 ```text
-Manifest mong muốn = build(
+Desired Manifests = build(
   Git revision,
-  overlay và dependency,
-  override của Application,
-  binary Kustomize,
+  overlay and dependencies,
+  Application overrides,
+  Kustomize binary,
   build options,
-  môi trường và công cụ phụ trợ liên quan
+  relevant environment and auxiliary tools
 )
 ```
 
-Nếu một thành phần trong bộ này thay đổi, cần kiểm tra lại kết quả thay vì chỉ nhìn lịch sử commit của overlay.
+If any element in this set changes, re-verify the output rather than looking only at the overlay's commit history.
 
-## 2. Chọn phiên bản mặc định hay phiên bản đăng ký riêng
+## 2. Choosing the Default Version vs. a Separately Registered Version
 
-Nếu `Application` không chọn version riêng, hệ thống sử dụng công cụ mặc định theo cấu hình và image Argo CD. Cách này đơn giản, nhưng các ứng dụng phụ thuộc vào vòng đời nâng cấp nền tảng.
+If an `Application` does not specify a version, the system uses the default tool per Argo CD configuration and image. This is simple, though applications become coupled to the platform upgrade lifecycle.
 
-Argo CD hỗ trợ đăng ký nhiều phiên bản Kustomize và cho ứng dụng chọn một phiên bản. Quy trình có ba bước tách biệt:
+Argo CD supports registering multiple Kustomize versions and letting applications select one. The workflow has three distinct steps:
 
-1. **Cung cấp binary:** file thực thi phải tồn tại trong môi trường repo-server.
-2. **Đăng ký:** cấu hình ánh xạ tên version tới đường dẫn binary trong `argocd-cm`.
-3. **Chọn:** `Application.spec.source.kustomize.version` tham chiếu đúng tên version đó.
+1. **Provide the binary:** the executable file must exist in the `repo-server` environment.
+2. **Register:** map the version name to the binary path in `argocd-cm`.
+3. **Select:** `Application.spec.source.kustomize.version` references that exact version name.
 
-Chỉ thêm `version` vào Application không làm Argo CD tự tải hoặc tự cài binary. [Custom Kustomize versions](https://argo-cd.readthedocs.io/en/stable/user-guide/kustomize/#custom-kustomize-versions).
+Merely adding `version` to an Application does not make Argo CD automatically download or install the binary. [Custom Kustomize versions](https://argo-cd.readthedocs.io/en/stable/user-guide/kustomize/#custom-kustomize-versions).
 
 ```mermaid
 flowchart LR
-    A[Application chọn version] --> B[argocd-cm đăng ký tên và đường dẫn]
-    B --> C[Binary đã có trong repo-server]
-    C --> D[Build với bộ options tương ứng]
-    D --> E[Manifest mong muốn]
-    E --> F[So sánh và sync với cluster]
+    A[Application selects version] --> B[argocd-cm registers name and path]
+    B --> C[Binary exists in repo-server]
+    C --> D[Build with corresponding options]
+    D --> E[Desired manifests]
+    E --> F[Compare and sync with cluster]
 ```
 
-Nếu ứng dụng chọn version chưa được đăng ký, cần xử lý cấu hình công cụ. Không coi đây là yêu cầu Argo CD âm thầm dùng một bản gần giống. Mã nguồn Argo CD xác định lỗi version chưa đăng ký khi không tìm thấy ánh xạ phù hợp. [Cơ chế chọn binary trong Argo CD](https://github.com/argoproj/argo-cd/blob/stable/util/settings/settings.go).
+If an application requests an unregistered version, fix the tool configuration. Do not expect Argo CD to silently fall back to a similar version. Argo CD source code raises an error for an unregistered version when no matching mapping is found. [Binary selection logic in Argo CD](https://github.com/argoproj/argo-cd/blob/stable/util/settings/settings.go).
 
-## 3. Cung cấp binary trong repo-server
+## 3. Provisioning Binaries in `repo-server`
 
-Có hai cách triển khai phổ biến:
+There are two common deployment models:
 
-| Cách cung cấp | Lợi ích | Điều cần quản lý |
+| Provisioning Approach | Benefits | What to Manage |
 |---|---|---|
-| Image repo-server tùy chỉnh | Toolchain được đóng gói cùng image, dễ tái tạo bằng artifact | Quy trình build image, bản Argo CD nền và phát hành image mới |
-| Init container và volume dùng chung | Có thể đưa binary vào đường dẫn riêng mà không thay toàn bộ image | Artifact nguồn, mount, quyền thực thi và sự sẵn sàng khi Pod khởi động |
+| Custom `repo-server` image | Toolchain packaged with the image; easy to reproduce by artifact | Image build pipeline, base Argo CD release, and publishing new images |
+| Init container and shared volume | Injects binaries into custom paths without replacing the whole image | Source artifacts, mounts, executable permissions, and Pod startup readiness |
 
-Đây là những mô hình được Argo CD mô tả cho việc bổ sung công cụ. Chọn mô hình phù hợp với cơ chế cài đặt và quản lý nền tảng của tổ chức. [Adding Tools Via Volume Mounts và BYOI](https://argo-cd.readthedocs.io/en/stable/operator-manual/custom_tools/).
+These are models documented by Argo CD for adding tools. Choose the model fitting your organization's installation and platform management practices. [Adding Tools Via Volume Mounts and BYOI](https://argo-cd.readthedocs.io/en/stable/operator-manual/custom_tools/).
 
-Ví dụ mục tiêu sau khi triển khai:
+Example target paths after deployment:
 
 ```text
 /custom-tools/kustomize_5_6_0
 /custom-tools/kustomize_5_7_0
 ```
 
-Các đường dẫn trên nằm **bên trong container repo-server**, không phải đường dẫn trên laptop hay node Kubernetes. Trước khi đăng ký, cần kiểm tra:
+These paths live **inside the `repo-server` container**, not on your laptop or Kubernetes nodes. Before registering, verify:
 
-- Binary đúng hệ điều hành và kiến trúc của container.
-- File có quyền thực thi đối với user chạy repo-server.
-- Phiên bản thực tế khớp artifact đã phê duyệt.
-- Nội dung binary có thể được xác minh bằng checksum hoặc cơ chế kiểm chứng artifact của tổ chức.
-- Mọi replica repo-server đều có cùng đường dẫn và cùng nội dung công cụ.
+- The binary matches the container's OS and architecture.
+- The file has execute permissions for the user running `repo-server`.
+- The actual version matches the approved artifact.
+- Binary contents can be verified via checksum or organizational artifact verification.
+- Every `repo-server` replica has the same paths and identical tool contents.
 
-Không ghi đè nội dung `kustomize_5_6_0` bằng một binary mới nhưng giữ nguyên tên. Khi đó Application trông như vẫn ghim version cũ, trong khi công cụ thực tế đã khác.
+Do not overwrite `kustomize_5_6_0` with a newer binary while keeping the same filename. Doing so makes Applications appear pinned to the old version while the actual tool has changed.
 
-Với init container, nên sử dụng artifact cố định và nguồn lưu trữ có thể truy xuất ổn định. Tải tên `latest` trong mỗi lần Pod khởi động làm việc khởi động lại nền tảng có thể thay đổi toolchain mà không có thay đổi Application.
+With an init container, use fixed artifacts and stably accessible storage sources. Downloading `latest` on each Pod startup means platform restarts can alter the toolchain with no change to Applications.
 
-## 4. Đăng ký version bằng argocd-cm
+## 4. Registering Versions via `argocd-cm`
 
-Phần cấu hình liên quan có dạng:
+The relevant configuration looks like:
 
 ```yaml
 apiVersion: v1
@@ -104,15 +104,15 @@ data:
   kustomize.path.v5.7.0: /custom-tools/kustomize_5_7_0
 ```
 
-Đây là đoạn minh họa các key cần quản lý, không phải toàn bộ cấu hình `argocd-cm` của một hệ thống đang hoạt động. Tích hợp các key vào nguồn cấu hình nền tảng hiện có để giữ các thiết lập khác và tránh bị một controller cài đặt ghi đè.
+This snippet illustrates the keys to manage, not the entire `argocd-cm` of a running system. Integrate these keys into your existing platform configuration source to preserve other settings and avoid being overwritten by an installation controller.
 
-Chuỗi version trong key đăng ký và Application phải khớp. Quy ước đặt tên nên nhất quán, chẳng hạn cùng dùng tiền tố `v`.
+The version string in the registration key and the Application must match. Keep naming conventions consistent, such as uniformly using a `v` prefix.
 
-`kustomize.path.<version>` là dạng cấu hình hiện hành cho đường dẫn. Một số tài liệu hoặc cấu hình cũ có `kustomize.version.<version>`; kiểm tra tài liệu phiên bản đang vận hành và tránh tạo hai đăng ký trùng cùng một version. [Ví dụ cấu hình argocd-cm](https://argo-cd.readthedocs.io/en/stable/operator-manual/argocd-cm-yaml/).
+`kustomize.path.<version>` is the current configuration form for paths. Some older docs or configs show `kustomize.version.<version>`; check documentation for your running version and avoid creating two duplicate registrations for the same version. [argocd-cm configuration example](https://argo-cd.readthedocs.io/en/stable/operator-manual/argocd-cm-yaml/).
 
-### Xác minh file thật, không chỉ ConfigMap
+### Verify the Real File, Not Just the ConfigMap
 
-Trong môi trường lab có quyền đọc và exec phù hợp:
+In a lab environment with appropriate read and `exec` permissions:
 
 ```bash
 kubectl get configmap argocd-cm -n argocd -o yaml
@@ -120,11 +120,11 @@ kubectl get pods -n argocd -l app.kubernetes.io/name=argocd-repo-server
 kubectl exec -n argocd POD_NAME -c argocd-repo-server -- /custom-tools/kustomize_5_7_0 version
 ```
 
-Thay `POD_NAME` bằng Pod thực tế và kiểm tra từng replica liên quan. Các lệnh này phân biệt ba bằng chứng: đăng ký đã có, Pod đã chạy và binary tại đường dẫn đó thực sự thực thi được.
+Replace `POD_NAME` with an actual Pod and check each relevant replica. These commands separate three pieces of evidence: the registration exists, the Pod is running, and the binary at that path actually executes.
 
-Nếu chỉ chạy `kustomize version` mà không dùng đường dẫn đã đăng ký, có thể bạn đang kiểm tra binary mặc định trên `PATH`, không phải bản Application sẽ chọn.
+If you run only `kustomize version` without using the registered path, you may be checking the default binary on `PATH` rather than the version the Application will select.
 
-## 5. Ghim version trong Application
+## 5. Pinning the Version in an Application
 
 ```yaml
 apiVersion: argoproj.io/v1alpha1
@@ -148,26 +148,26 @@ spec:
       - CreateNamespace=true
 ```
 
-URL, ứng dụng và Git tag là dữ liệu minh họa. Giả sử tag có thật, thư mục overlay có `kustomization.yaml` hợp lệ và version đã được cung cấp, đăng ký theo các phần trước.
+URL, application, and Git tag are illustrative data. Assume the tag exists, the overlay directory holds a valid `kustomization.yaml`, and the version has been provisioned and registered per previous sections.
 
-Hai tham chiếu trong ví dụ có mục đích khác nhau:
+The two references in the example serve distinct purposes:
 
-- `targetRevision` chọn nội dung cấu hình ứng dụng trong Git.
-- `kustomize.version` chọn công cụ build nội dung đó.
+- `targetRevision` selects the application configuration content in Git.
+- `kustomize.version` selects the tool that builds that content.
 
-Muốn đổi công cụ mà giữ nguyên đầu vào ứng dụng để so sánh, chỉ đổi `kustomize.version` trong bản thử nghiệm. Muốn đổi cấu hình ứng dụng, thay Git revision theo quy trình review. Tách hai biến thay đổi giúp nguyên nhân khác biệt dễ xác định hơn.
+To test changing the tool while keeping application inputs constant for comparison, change only `kustomize.version` in a test instance. To change application configuration, change the Git revision through the review workflow. Separating these two variables makes the cause of differences easier to isolate.
 
-CLI cũng có thể chỉnh version của một ứng dụng lab:
+The CLI can also set the version on a lab application:
 
 ```bash
 argocd app set payments-staging --kustomize-version v5.7.0
 ```
 
-Với Application được Git hoặc ApplicationSet quản lý, cập nhật manifest hoặc template sở hữu cấu hình để thay đổi tồn tại lâu dài. Lệnh CLI không thay thế lịch sử xét duyệt trong Git. [Chọn version cho Application](https://argo-cd.readthedocs.io/en/stable/user-guide/kustomize/#custom-kustomize-versions).
+For Applications managed by Git or ApplicationSet, update the owning manifest or template so the change persists. CLI commands do not replace review history in Git. [Selecting a version for an Application](https://argo-cd.readthedocs.io/en/stable/user-guide/kustomize/#custom-kustomize-versions).
 
-## 6. Build options là một lớp cấu hình riêng
+## 6. Build Options Are a Separate Configuration Layer
 
-Argo CD cung cấp hai nhóm key trong `argocd-cm`:
+Argo CD provides two key groups in `argocd-cm`:
 
 ```yaml
 data:
@@ -175,32 +175,32 @@ data:
   kustomize.buildOptions.v5.7.0: --load-restrictor LoadRestrictionsRootOnly
 ```
 
-`kustomize.buildOptions` cấu hình build cho công cụ mặc định; `kustomize.buildOptions.<version>` khai báo options theo version đã đăng ký. Đây là cấu hình nền tảng, không phải field tùy ý đặt trong `kustomization.yaml` hoặc `Application.spec.source.kustomize.buildOptions`. [Kustomize build Options/Parameters](https://argo-cd.readthedocs.io/en/stable/user-guide/kustomize/#kustomize-build-optionsparameters).
+`kustomize.buildOptions` configures builds for the default tool; `kustomize.buildOptions.<version>` declares options for a registered version. These are platform-level settings, not arbitrary fields placed in `kustomization.yaml` or `Application.spec.source.kustomize.buildOptions`. [Kustomize build Options/Parameters](https://argo-cd.readthedocs.io/en/stable/user-guide/kustomize/#kustomize-build-optionsparameters).
 
-Khi chuẩn hóa, quản lý chuỗi cờ cần thiết của mỗi version một cách đầy đủ. Không mặc định rằng chuỗi version-specific được nối với chuỗi mặc định. Kiểm tra hành vi của đúng bản Argo CD đang chạy và bằng chứng lệnh build thực tế.
+When standardizing, manage the full flag string required for each version. Do not assume a version-specific string is appended to the default string. Verify the behavior of your exact Argo CD version and inspect actual build command evidence.
 
-Ví dụ, nếu một ứng dụng cần Helm inflation, đừng chỉ thêm `--enable-helm` rồi suy ra những cờ giới hạn tải file khác chắc chắn còn được áp dụng. Ghi rõ bộ options mong muốn và kiểm tra kết quả.
+For example, if an application needs Helm inflation, do not just add `--enable-helm` and assume other file-loading restriction flags still apply. Specify the full desired options set and verify the output.
 
-### Chuỗi cờ không phải shell script
+### Flag Strings Are Not Shell Scripts
 
-Build options được Argo CD chuyển thành tham số cho công cụ; không nên dùng nó như một chuỗi lệnh shell có pipe, đổi thư mục hoặc redirect. Chọn đúng flag do binary hỗ trợ và tránh những giá trị phụ thuộc cách shell trên laptop xử lý dấu nháy. [Mã nguồn gọi Kustomize build](https://github.com/argoproj/argo-cd/blob/stable/util/kustomize/kustomize.go).
+Build options are passed by Argo CD as arguments to the tool; do not treat them like a shell command string with pipes, directory changes, or redirects. Choose exact flags supported by the binary and avoid values dependent on how a laptop shell parses quotes. [Source code invoking Kustomize build](https://github.com/argoproj/argo-cd/blob/stable/util/kustomize/kustomize.go).
 
-Không phải mọi cờ hợp lệ trên CLI đều phù hợp với repo-server. Chẳng hạn, một cờ xuất kết quả ra file có thể làm thay đổi luồng manifest mà Argo CD cần đọc. Cấu hình nền tảng phải phục vụ việc tạo đúng manifest cho Argo CD, không chỉ đạt mã thoát thành công khi thử tay.
+Not every valid CLI flag suits `repo-server`. For instance, a flag writing output to a file could disrupt the manifest stream Argo CD needs to read. Platform configuration must serve accurate manifest generation for Argo CD, not merely exit zero during manual tests.
 
-## 7. Hiểu đúng load restrictor
+## 7. Understanding `load-restrictor` Correctly
 
-Hai giá trị thường được nhắc tới:
+Two values are commonly referenced:
 
-| Giá trị | Ý nghĩa cần hiểu |
+| Value | Meaning to Understand |
 |---|---|
-| `LoadRestrictionsRootOnly` | Giữ giới hạn tải file theo root của Kustomization |
-| `LoadRestrictionsNone` | Cho phép Kustomization tải file ngoài root đó trong phạm vi môi trường cho phép |
+| `LoadRestrictionsRootOnly` | Restricts file loading to the root of the Kustomization |
+| `LoadRestrictionsNone` | Allows a Kustomization to load files outside that root within environment limits |
 
-Nới load restrictor tác động tới khả năng tái sử dụng và ranh giới đọc file của build. Nó không cấp quyền Kubernetes cho ứng dụng và không thay thế các kiểm soát đường dẫn riêng của Argo CD. [Kustomize load restrictor](https://github.com/kubernetes-sigs/kustomize/blob/master/kustomize/commands/build/flagloadrestrictor.go).
+Relaxing the load restrictor affects reusability and file-reading boundaries during builds. It does not grant Kubernetes permissions to the application and does not replace Argo CD's own path controls. [Kustomize load restrictor](https://github.com/kubernetes-sigs/kustomize/blob/master/kustomize/commands/build/flagloadrestrictor.go).
 
-Đặc biệt, root của một Kustomization không đồng nhất với gốc toàn bộ Git repository. Một file vẫn nằm trong Git có thể nằm ngoài root của Kustomization đang tham chiếu nó.
+Notably, the root of a Kustomization is not identical to the root of the entire Git repository. A file inside Git can still sit outside the root of the Kustomization referencing it.
 
-Ví dụ:
+Example:
 
 ```text
 apps/payments/
@@ -211,7 +211,7 @@ apps/payments/
         └── kustomization.yaml
 ```
 
-Overlay trực tiếp dùng file bên ngoài thư mục của nó:
+Overlay directly using a file outside its directory:
 
 ```yaml
 configMapGenerator:
@@ -220,7 +220,7 @@ configMapGenerator:
       - ../../shared/app.properties
 ```
 
-Nếu bị từ chối vì giới hạn tải file, trước tiên xem có thể tổ chức lại nguồn hay không. Một cách là tạo `apps/payments/shared/kustomization.yaml`:
+If rejected due to file-loading restrictions, first check whether the source can be reorganized. One way is creating `apps/payments/shared/kustomization.yaml`:
 
 ```yaml
 apiVersion: kustomize.config.k8s.io/v1beta1
@@ -231,22 +231,22 @@ configMapGenerator:
       - app.properties
 ```
 
-Sau đó để overlay tham chiếu Kustomization dùng chung:
+Then have the overlay reference the shared Kustomization:
 
 ```yaml
 resources:
   - ../../shared
 ```
 
-Cách này đặt việc đọc file cạnh chính file đó. Việc tham chiếu một base/Kustomization qua `resources` là cơ chế khác với việc generator tùy ý đọc file ngoài root. Không kết luận rằng dùng `../../base` trong một cấu trúc base/overlay thông thường luôn đòi `LoadRestrictionsNone`.
+This keeps file reading alongside the file itself. Referencing a base/Kustomization via `resources` is a different mechanism from a generator arbitrarily reading files outside its root. Do not conclude that using `../../base` in a standard base/overlay structure always requires `LoadRestrictionsNone`.
 
-Nếu vẫn cần nới giới hạn, ghi rõ lý do, các ứng dụng chịu ảnh hưởng và cách kiểm tra. Không đổi cờ dùng chung toàn hệ thống chỉ để xử lý một đường dẫn chưa được phân tích.
+If you still must relax the restriction, document the reason, affected applications, and verification steps. Do not change system-wide shared flags just to work around an unanalyzed path.
 
-## 8. Bật Helm hoặc plugin phải kèm kiểm soát toolchain
+## 8. Enabling Helm or Plugins Must Be Paired with Toolchain Control
 
-### Helm inflation
+### Helm Inflation
 
-Kustomize có thể render Helm chart khi được bật khả năng tương ứng. Một cấu hình minh họa theo version:
+Kustomize can render Helm charts when the corresponding capability is enabled. Illustrative per-version configuration:
 
 ```yaml
 data:
@@ -254,31 +254,31 @@ data:
   kustomize.buildOptions.v5.7.0: --load-restrictor LoadRestrictionsRootOnly --enable-helm
 ```
 
-Ngoài Kustomize, cần bảo đảm Helm binary và các dependency mà build sử dụng đã có, phiên bản phù hợp và truy cập được nguồn chart. Ghim Kustomize không tự ghim Helm, chart hoặc dữ liệu tải từ mạng. Argo CD cũng mô tả việc bật `--enable-helm` qua build options hoặc dùng plugin quản lý cấu hình. [Kustomizing Helm charts](https://argo-cd.readthedocs.io/en/stable/user-guide/kustomize/#kustomizing-helm-charts).
+Beyond Kustomize, ensure the Helm binary and dependencies used by builds are present, compatible in version, and able to reach chart sources. Pinning Kustomize does not pin Helm, charts, or network-fetched data. Argo CD also documents enabling `--enable-helm` via build options or using a config management plugin. [Kustomizing Helm charts](https://argo-cd.readthedocs.io/en/stable/user-guide/kustomize/#kustomizing-helm-charts).
 
-Đây là ví dụ cơ chế, không phải yêu cầu bật Helm cho mọi ứng dụng Kustomize. Cấu hình theo version vẫn có thể ảnh hưởng mọi ứng dụng chọn version đó; “theo version” chưa đồng nghĩa với “chỉ một Application”.
+This illustrates the mechanism, not a requirement to enable Helm for every Kustomize application. Per-version settings still affect every application selecting that version; "per-version" does not mean "single Application only."
 
-### Plugin và chương trình phụ trợ
+### Plugins and Auxiliary Executables
 
-Các cờ cho plugin hoặc thực thi công cụ ngoài có thể mở rộng hành vi của build. Trước khi bật, xác định mã nào được chạy, ai được thay đổi mã đó, công cụ phụ trợ ở đâu và repo-server cung cấp những tài nguyên gì cho quá trình đó.
+Flags for plugins or external executables can extend build behavior. Before enabling them, identify what code runs, who can change that code, where auxiliary tools live, and what resources `repo-server` allocates to the process.
 
-Quyền sync một Deployment và quyền thay đổi môi trường render là hai phạm vi khác nhau. Nên để đội nền tảng quản lý toolchain và các cờ dùng chung qua quy trình riêng, trong khi đội ứng dụng sử dụng tập khả năng đã được công bố.
+Permission to sync a Deployment and permission to alter the rendering environment are separate scopes. Keep the platform team managing toolchains and shared flags through a dedicated process, while application teams consume the published set of capabilities.
 
-## 9. Quy trình nâng cấp không đổi nhiều biến cùng lúc
+## 9. Upgrade Workflow Without Changing Multiple Variables at Once
 
-Một quy trình đề xuất khi chuyển từ bản đang dùng sang bản mới:
+A recommended workflow when moving from an active version to a new one:
 
-1. Ghi nhận Git revision, overlay, override, version cũ, options và các dependency.
-2. Cung cấp binary mới song song, giữ binary và đăng ký cũ để phục hồi.
-3. Đăng ký version mới và bộ options cần thiết mà chưa chuyển hàng loạt Application.
-4. Chạy cùng một bộ đầu vào bằng hai công cụ để so sánh.
-5. Dùng ứng dụng lab hoặc một đợt chuyển có phạm vi hẹp để kiểm tra qua Argo CD.
-6. Review thay đổi ngữ nghĩa, sau đó chuyển các ứng dụng theo từng nhóm.
-7. Chỉ dọn version cũ sau khi kiểm kê không còn bên sử dụng và hết thời hạn phục hồi đã thống nhất.
+1. Record the Git revision, overlay, overrides, old version, options, and dependencies.
+2. Provision the new binary side by side, keeping the old binary and registration for rollback.
+3. Register the new version and required options without migrating Applications in bulk.
+4. Run the same input set through both tools to compare outputs.
+5. Use a lab application or narrow rollout batch to verify through Argo CD.
+6. Review semantic changes, then migrate applications in batches.
+7. Clean up the old version only after verifying zero remaining users and passing the agreed rollback window.
 
-### So sánh đầu ra của hai binary
+### Compare Outputs of Two Binaries
 
-Giả sử bạn đã chuẩn bị đúng hai công cụ trong môi trường CI hoặc máy kiểm tra:
+Assuming you have prepared both tools in CI or a verification environment:
 
 ```bash
 ./tools/kustomize_5_6_0 build apps/payments/overlays/staging --load-restrictor LoadRestrictionsRootOnly > render-old.yaml
@@ -286,26 +286,26 @@ Giả sử bạn đã chuẩn bị đúng hai công cụ trong môi trường CI
 git diff --no-index -- render-old.yaml render-new.yaml
 ```
 
-Đây là lệnh minh họa, yêu cầu các file công cụ và overlay có thật. Dùng cùng checkout của một commit và cùng các đầu vào khác. Nếu chỉ thay binary để đo ảnh hưởng phiên bản, không đồng thời cập nhật image ứng dụng hoặc remote base.
+These commands are illustrative and require real tool binaries and overlays. Use the same checkout of a single commit and identical remaining inputs. When switching only the binary to measure version impact, do not simultaneously update application images or remote bases.
 
-Khác thứ tự trình bày YAML cần được phân biệt với khác ngữ nghĩa. Các thay đổi nên xem kỹ gồm:
+Differences in YAML presentation order must be separated from semantic differences. Changes to inspect closely include:
 
-- Định danh tài nguyên: group, kind, namespace, name.
-- Selector và label của Pod template.
-- Image, replicas, env và tham chiếu ConfigMap/Secret.
-- Tên tài nguyên generator có hash và các name reference liên quan.
-- Số lượng tài nguyên được tạo, tài nguyên biến mất hoặc phát sinh thêm.
-- Kết quả patch, transformer và các cảnh báo về field cũ.
+- Resource identities: group, kind, namespace, name.
+- Selectors and Pod template labels.
+- Images, replicas, env, and ConfigMap/Secret references.
+- Hash-suffixed generator resource names and related name references.
+- Number of generated resources, missing resources, or newly added ones.
+- Patch and transformer outputs, plus deprecation warnings for legacy fields.
 
-Build thành công không tự bảo đảm một Deployment có selector hợp lệ, image tồn tại hay API server chấp nhận mọi tài nguyên.
+A successful build still does not guarantee a Deployment has valid selectors, the image exists, or the API server accepts every resource.
 
-### Chốt bộ options cho bản mới
+### Finalize Options for the New Version
 
-Nếu cần đổi cả version lẫn options, tách thành hai bước so sánh khi có thể: trước tiên đo thay đổi do version với options tương đương, sau đó đo thay đổi do options. Khi một flag không còn được hỗ trợ, ghi rõ thay đổi tương thích và lý do lựa chọn thay thế.
+If both version and options must change, split comparisons into two steps where possible: first measure version impact using equivalent options, then measure option impact. When a flag is no longer supported, document the compatibility change and rationale for the replacement.
 
-## 10. Xác minh qua Argo CD và vòng đời cấu hình
+## 10. Verification via Argo CD and Configuration Lifecycle
 
-Sau khi cập nhật nguồn cấu hình nền tảng và Application lab:
+After updating platform config sources and the lab Application:
 
 ```bash
 argocd app get payments-staging --hard-refresh
@@ -313,54 +313,54 @@ argocd app manifests payments-staging
 argocd app diff payments-staging
 ```
 
-Hard refresh giúp làm mới việc lấy nguồn và tạo manifest, tránh chỉ đánh giá một kết quả cache cũ. Khi chẩn đoán lỗi, xem cả điều kiện của Application và thông tin manifest generation trong log repo-server phù hợp.
+Hard refresh forces re-fetching sources and regenerating manifests, avoiding evaluating stale cached output. When diagnosing errors, inspect both Application conditions and manifest generation details in the appropriate `repo-server` logs.
 
-Thay `argocd-cm` không đồng nghĩa mọi tiến trình đã đọc cấu hình mới hoặc các Pod đã có binary mới. Tài liệu Argo CD lưu ý có thể cần restart để thay đổi build options có hiệu lực. Nếu đổi image hoặc volume chứa công cụ, thực hiện rollout theo cơ chế cài đặt của hệ thống rồi kiểm tra từng replica trước khi kết luận. [Build options và áp dụng cấu hình](https://argo-cd.readthedocs.io/en/stable/user-guide/kustomize/#kustomize-build-optionsparameters).
+Editing `argocd-cm` does not mean every process has reloaded the new config or Pods already hold the new binary. Argo CD docs note that a restart may be required for build options changes to take effect. If updating an image or volume containing tools, roll out according to your installation mechanism and verify every replica before concluding. [Build options and applying configuration](https://argo-cd.readthedocs.io/en/stable/user-guide/kustomize/#kustomize-build-optionsparameters).
 
-Nếu cùng một ứng dụng lúc build được lúc lỗi không tìm file, kiểm tra tính đồng nhất giữa các repo-server replica. Việc một Pod có binary không chứng minh toàn bộ dịch vụ có binary đó.
+If the same application builds intermittently and fails with file-not-found errors at other times, check consistency across `repo-server` replicas. One Pod having the binary does not prove the entire service has it.
 
-Với các ứng dụng đang auto-sync, một thay đổi công cụ hoặc options có thể tạo manifest mới khi refresh dù Git ứng dụng không đổi. Kế hoạch nâng cấp nền tảng cần xác định thời điểm kiểm tra diff và cách phối hợp chính sách sync hiện hành.
+For applications with auto-sync enabled, a tool or options change can generate new manifests on refresh even when application Git commits have not changed. Platform upgrade plans must establish diff inspection windows and coordination with active sync policies.
 
-## 11. Chẩn đoán theo lớp lỗi
+## 11. Diagnose by Failure Layer
 
-| Triệu chứng | Lớp cần kiểm tra | Hành động cụ thể |
+| Symptom | Layer to Check | Concrete Action |
 |---|---|---|
-| Version chưa đăng ký | Tên version và `argocd-cm` | So khớp chính xác version trong Application với key đăng ký |
-| Binary không tồn tại | Image, init container và mount | Kiểm tra đường dẫn bên trong từng repo-server Pod |
-| `permission denied` hoặc lỗi thực thi | Quyền file, kiến trúc, môi trường runtime | Chạy `version` bằng đúng đường dẫn và user của container |
-| `unknown flag` | Cặp version và options | Đọc help của chính binary, cập nhật bộ cờ tương ứng |
-| Field Kustomization không được nhận | Phiên bản công cụ hoặc cú pháp đầu vào | Xác minh binary thực tế trước khi sửa file nguồn |
-| Lỗi tải file ngoài root | Đường dẫn và load restrictor | Đánh giá tổ chức base/generator trước khi nới cờ |
-| Helm inflation báo thiếu công cụ | Toolchain phụ trợ | Kiểm tra Helm binary, chart source và môi trường build |
-| Local khác Argo CD | Binary, options, overrides hoặc dependency | So toàn bộ đầu vào thay vì chỉ Git revision |
-| Đổi ConfigMap nhưng kết quả cũ | Vòng đời cấu hình hoặc cache | Xác nhận tiến trình nhận cấu hình, rollout khi cần và hard refresh |
-| Chỉ một số lần build lỗi | Các replica không đồng nhất | Kiểm tra image, mount và checksum trên toàn bộ replica |
-| Build được nhưng sync bị từ chối | Manifest hoặc chính sách Kubernetes | Đọc lỗi tài nguyên đích; không tiếp tục đổi version thiếu bằng chứng |
+| Unregistered version | Version name and `argocd-cm` | Match exact Application version string with registration key |
+| Binary does not exist | Image, init container, and mounts | Verify path inside every `repo-server` Pod |
+| `permission denied` or exec error | File permissions, architecture, runtime env | Run `version` using exact path and container user |
+| `unknown flag` | Version and options pair | Check `--help` of that exact binary, update flag set |
+| Kustomization field unrecognized | Tool version or input syntax | Verify active binary before editing source files |
+| Error loading file outside root | Paths and load restrictor | Review base/generator layout before relaxing flags |
+| Helm inflation reports missing tool | Auxiliary toolchain | Check Helm binary, chart sources, and build environment |
+| Local differs from Argo CD | Binary, options, overrides, or dependencies | Compare all inputs instead of Git revision alone |
+| ConfigMap edited but output stays stale | Config lifecycle or cache | Confirm process reloaded config, roll out if needed, hard refresh |
+| Only some builds fail | Inconsistent replicas | Inspect image, mounts, and checksums across all replicas |
+| Builds cleanly but sync rejected | Manifests or Kubernetes policy | Read target resource errors; avoid blindly changing versions |
 
-Khi đọc log, phân biệt lỗi lấy nguồn, lỗi công cụ không chạy được, lỗi build và lỗi apply. Chúng có thể xuất hiện trong cùng một trải nghiệm UI nhưng cần cách xử lý khác nhau.
+When reading logs, distinguish source-fetch errors, tool execution errors, build errors, and apply errors. They can surface in the same UI view while requiring entirely different fixes.
 
-## 12. Phục hồi và giữ khả năng tái tạo
+## 12. Recovery and Preserving Reproducibility
 
-Nếu version mới tạo lỗi, một kế hoạch phục hồi cần có đủ ba phần:
+If a new version causes failures, a recovery plan needs three parts:
 
-1. Binary cũ còn tồn tại và đăng ký vẫn hợp lệ.
-2. Application hoặc template được đưa về version cũ trong Git.
-3. Build options và các dependency liên quan được đưa về bộ đầu vào đã biết.
+1. The old binary remains present and its registration remains valid.
+2. The Application or template is reverted to the old version in Git.
+3. Build options and related dependencies are restored to the known-good input set.
 
-Sau đó refresh, xem manifest và diff trước khi sync theo runbook. Chỉ đổi version về cũ không tự đảo ngược mọi tác động đã xảy ra trong cluster; thay đổi tài nguyên hoặc dữ liệu từ lần triển khai trước cần được đánh giá riêng.
+Then refresh, inspect manifests and diffs, and sync per runbook. Reverting only the version does not automatically undo effects already applied in the cluster; resource or data changes from the prior deployment must be evaluated separately.
 
-Để một tên version có ý nghĩa lâu dài, lưu lại nguồn artifact, checksum, image repo-server chứa nó, bộ options, danh sách ứng dụng dùng và bằng chứng build quan trọng. Khi nâng cấp Argo CD, kiểm tra lại đăng ký custom tool, mount, cấu hình và khả năng tương thích thay vì giả định chúng tồn tại nguyên vẹn.
+For a version name to remain meaningful long term, record the artifact source, checksum, `repo-server` image containing it, options set, list of consuming applications, and key build evidence. During Argo CD upgrades, re-verify custom tool registrations, mounts, configurations, and compatibility rather than assuming they persist intact.
 
-## 13. Bài thực hành
+## 13. Lab Exercise
 
-Trong môi trường lab, thực hiện một đợt chuyển version có phạm vi hẹp:
+In a lab environment, execute a narrowly scoped version transition:
 
-1. Kiểm kê bản Kustomize mặc định và bản nhúng trong kubectl local; giải thích vì sao chúng có thể khác nhau.
-2. Chuẩn bị hai binary theo quy trình artifact của đội và đăng ký hai đường dẫn riêng.
-3. Tạo Application ghim một Git tag và chọn version thứ nhất.
-4. Build cùng overlay bằng hai binary với cùng bộ options; phân loại diff định danh, nội dung và trình bày.
-5. Chuyển Application lab sang version thứ hai, hard refresh và đối chiếu manifest do Argo CD tạo.
-6. Thử một tên version chưa đăng ký để quan sát lỗi, sau đó khôi phục bằng cấu hình hợp lệ.
-7. Ghi lại các bước đưa ứng dụng về bản cũ, gồm cả binary, version selector và build options.
+1. Inventory the default Kustomize version and the version embedded in local `kubectl`; explain why they can differ.
+2. Prepare two binaries following your team's artifact workflow and register two distinct paths.
+3. Create an Application pinned to a Git tag and selecting the first version.
+4. Build the same overlay with both binaries using identical options; classify diffs into identity, content, and formatting.
+5. Switch the lab Application to the second version, hard refresh, and compare manifests generated by Argo CD.
+6. Test an unregistered version name to observe the error, then restore a valid configuration.
+7. Document the steps to revert the application to the older version, including binary, version selector, and build options.
 
-Bạn hoàn thành bài thực hành khi có thể chứng minh Application đang dùng đúng binary và đúng bộ cờ, đồng thời giải thích mọi thay đổi manifest phát sinh từ việc nâng cấp. Ghim phiên bản có giá trị khi tên trong YAML được nối với một toolchain có thật, kiểm chứng được và được quản lý xuyên suốt vòng đời GitOps.
+You have completed this lab when you can prove the Application uses the exact expected binary and flag set, and explain every manifest change resulting from the upgrade. Version pinning is valuable when the name in YAML maps to a real, verifiable toolchain managed across the entire GitOps lifecycle.

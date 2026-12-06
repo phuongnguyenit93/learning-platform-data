@@ -1,43 +1,43 @@
-# Cấu hình `fetchSize` và phân biệt với giới hạn kết quả
+# Configuring `fetchSize` and Distinguishing It from Result Limits
 
-Khi ứng dụng Java đọc dữ liệu từ cơ sở dữ liệu quan hệ bằng **JDBC (Java Database Connectivity)**, một câu `SELECT` có thể trả về vài hàng hoặc hàng triệu hàng. Để tối ưu việc thực thi SQL và truyền dữ liệu qua driver, lập trình viên thường gặp ba công cụ: `setFetchSize(...)`, `setMaxRows(...)` và mệnh đề giới hạn số hàng của SQL như `LIMIT` hoặc `FETCH FIRST`. Chúng có tên gọi gần nhau nhưng **giải quyết những vấn đề khác nhau**.
+When a Java application reads data from a relational database using **JDBC (Java Database Connectivity)**, a `SELECT` statement can return a few rows or millions of rows. To optimize SQL execution and data transfer through the driver, developers commonly encounter three tools: `setFetchSize(...)`, `setMaxRows(...)`, and SQL row-limiting clauses like `LIMIT` or `FETCH FIRST`. They have similar-sounding names, yet **solve different problems**.
 
-- **`fetchSize`** là gợi ý cho JDBC driver về số hàng nên lấy từ DBMS trong một đợt khi đọc `ResultSet`. Mục tiêu thường là điều chỉnh số lượt trao đổi và lượng dữ liệu giữ trong bộ đệm.
-- **`maxRows`** là giới hạn số hàng mà một `Statement` được phép đưa vào kết quả của ứng dụng. Đây là ràng buộc ở tầng JDBC, không đồng nghĩa DBMS luôn tránh xử lý các hàng còn lại.
-- **`LIMIT`, `FETCH FIRST`, `TOP`** là cú pháp giới hạn kết quả trong câu SQL theo DBMS. Chúng ràng buộc số hàng của truy vấn tại phía cơ sở dữ liệu; cú pháp và cách tối ưu phụ thuộc hệ quản trị.
+- **`fetchSize`** is a hint to the JDBC driver regarding how many rows to fetch from the DBMS in one batch when reading a `ResultSet`. The goal is usually to tune round-trips and buffer size.
+- **`maxRows`** is a limit on how many rows a `Statement` is allowed to deliver into the application's result. This is a JDBC-layer constraint, and does not mean the DBMS always avoids processing remaining rows.
+- **`LIMIT`, `FETCH FIRST`, `TOP`** are DBMS-specific SQL syntax to limit query results. They constrain the query's row count on the database side; exact syntax and optimization depend on the DBMS.
 
-Nếu mục tiêu là chỉ hiển thị **50 bản ghi**, hãy giới hạn ngay trong truy vấn. Nếu cần xử lý **toàn bộ 500.000 bản ghi** mà không muốn driver nạp tất cả cùng lúc, hãy nghiên cứu `fetchSize` và khả năng streaming/cursor của driver. Hai tình huống không thể giải quyết bằng cách thay thế lẫn nhau.
+If the goal is to display only **50 records**, set the limit directly in the query. If you need to process **all 500,000 records** without letting the driver load everything into memory at once, investigate `fetchSize` and the driver's streaming/cursor support. The two situations cannot be solved by substituting one for the other.
 
-## 1. Kết quả truy vấn đi từ DBMS đến Java như thế nào?
+## 1. How Do Query Results Flow from the DBMS to Java?
 
-Một ứng dụng gọi `PreparedStatement#executeQuery()` và nhận về `ResultSet`. Sau đó, mỗi lần `ResultSet#next()` thành công, chương trình có thể đọc các cột của một hàng. Tuy nhiên, **một lần gọi `next()` không bắt buộc tương ứng một chuyến mạng đến DBMS**: driver có thể lấy nhiều hàng về trước và đặt trong bộ đệm, hoặc truy xuất bổ sung khi cần.
+An application calls `PreparedStatement#executeQuery()` and receives a `ResultSet`. Then, each time `ResultSet#next()` succeeds, the program can read the columns of one row. However, **one `next()` call does not necessarily correspond to one network trip to the DBMS**: the driver may fetch multiple rows in advance and buffer them, or fetch additional batches as needed.
 
 ```mermaid
 flowchart LR
-    A[(DBMS\nTập kết quả SQL)] -->|Các lượt fetch\nphụ thuộc driver| B[JDBC driver\nBộ đệm / cursor]
-    B -->|ResultSet.next| C[Ứng dụng Java\nXử lý từng hàng]
-    D[setFetchSize(n)] -. Gợi ý kích thước đợt .-> B
-    E[SQL LIMIT / FETCH FIRST] -. Giới hạn kết quả truy vấn .-> A
-    F[Statement.setMaxRows(n)] -. Giới hạn hàng được trả qua JDBC .-> B
+    A[(DBMS\nSQL result set)] -->|Fetch batches\ndriver-dependent| B[JDBC driver\nBuffer / cursor]
+    B -->|ResultSet.next| C[Java Application\nProcess row by row]
+    D[setFetchSize(n)] -. Batch size hint .-> B
+    E[SQL LIMIT / FETCH FIRST] -. Query result limit .-> A
+    F[Statement.setMaxRows(n)] -. Limit rows returned via JDBC .-> B
 ```
 
-Mô hình trên là cách hiểu khái niệm, **không cam kết driver nào cũng mở cursor hoặc chuyển dữ liệu thành các đợt mạng đúng `n` hàng**. Có driver chủ động tải toàn bộ kết quả, có driver sử dụng server-side cursor, và có driver chỉ streaming khi đáp ứng thêm điều kiện cấu hình.
+This diagram is a conceptual model, **not a guarantee that every driver opens a cursor or transfers data in exact network batches of `n` rows**. Some drivers proactively load the entire result set, some use server-side cursors, and some stream only when additional configuration conditions are met.
 
-### Ba thông số cần phân biệt
+### Three Settings to Distinguish
 
-| Thuộc tính | Cấu hình ở đâu? | Kiểm soát điều gì? | Có làm kết quả còn ít hàng hơn không? |
+| Property | Where Configured? | What Does It Control? | Does It Make the Result Have Fewer Rows? |
 |---|---|---|---|
-| `setFetchSize(100)` | `Statement`, `PreparedStatement` hoặc `ResultSet` | Gợi ý số hàng đọc trong một lượt fetch | **Không**; về nguyên tắc vẫn có thể duyệt toàn bộ kết quả |
-| `setMaxRows(100)` | `Statement`/`PreparedStatement` | Số hàng tối đa của `ResultSet` mà statement trả về | **Có**, tối đa 100 hàng được cung cấp cho ứng dụng |
-| `LIMIT 100` | Câu SQL, ví dụ PostgreSQL/MySQL | Số hàng tối đa mà truy vấn trả về từ DBMS | **Có**, truy vấn chỉ trả tối đa 100 hàng |
-| `FETCH FIRST 100 ROWS ONLY` | Câu SQL ở DBMS hỗ trợ | Tương tự giới hạn kết quả phía server | **Có** |
-| `setQueryTimeout(30)` | `Statement`/`PreparedStatement` | Thời gian tối đa cố gắng chờ thực thi, đơn vị giây | **Không**; đây là giới hạn thời gian, không phải số hàng |
+| `setFetchSize(100)` | `Statement`, `PreparedStatement`, or `ResultSet` | Hints how many rows to read per fetch batch | **No**; in principle the entire result can still be iterated |
+| `setMaxRows(100)` | `Statement`/`PreparedStatement` | Maximum number of rows in the `ResultSet` returned by the statement | **Yes**, at most 100 rows are provided to the application |
+| `LIMIT 100` | SQL statement, e.g., PostgreSQL/MySQL | Maximum number of rows returned by the query from the DBMS | **Yes**, the query returns at most 100 rows |
+| `FETCH FIRST 100 ROWS ONLY` | SQL statement on supporting DBMSs | Similar server-side result limit | **Yes** |
+| `setQueryTimeout(30)` | `Statement`/`PreparedStatement` | Maximum time to try waiting for execution, in seconds | **No**; this is a time limit, not a row count |
 
-Giả sử câu SQL có thể trả 10.000 hàng. Đặt `fetchSize=200` không biến kết quả thành 200 hàng: vòng lặp `while (rs.next())` vẫn có thể thấy **đủ 10.000 hàng**. Đặt `maxRows=200` có nghĩa ứng dụng chỉ được nhận **tối đa 200 hàng**. Còn đưa `LIMIT 200` vào SQL khiến DBMS cung cấp kết quả gồm **tối đa 200 hàng**, dù DBMS vẫn có thể phải xét nhiều hàng hơn để lọc và sắp xếp.
+Suppose an SQL query can return 10,000 rows. Setting `fetchSize=200` does not shrink the result to 200 rows: the `while (rs.next())` loop can still see **all 10,000 rows**. Setting `maxRows=200` means the application receives **at most 200 rows**. Adding `LIMIT 200` to the SQL causes the DBMS to deliver a result of **at most 200 rows**, though the DBMS may still inspect more rows to filter and sort.
 
-## 2. `Statement#setFetchSize(int)`: một gợi ý, không phải `LIMIT`
+## 2. `Statement#setFetchSize(int)`: A Hint, Not `LIMIT`
 
-Phương thức `setFetchSize(int rows)` thuộc `java.sql.Statement` và được kế thừa bởi `PreparedStatement`. Nó cung cấp **hint** để driver cân nhắc số hàng nên lấy từ cơ sở dữ liệu mỗi khi cần thêm dữ liệu cho `ResultSet`.
+The `setFetchSize(int rows)` method belongs to `java.sql.Statement` and is inherited by `PreparedStatement`. It provides a **hint** for the driver to consider how many rows to fetch from the database each time more data is needed for the `ResultSet`.
 
 ```java
 String sql = "SELECT id, total_amount FROM orders WHERE status = ? ORDER BY id";
@@ -46,7 +46,7 @@ try (Connection connection = dataSource.getConnection();
      PreparedStatement statement = connection.prepareStatement(sql)) {
 
     statement.setString(1, "PAID");
-    statement.setFetchSize(200); // Gợi ý lấy dữ liệu theo đợt 200 hàng
+    statement.setFetchSize(200); // Hint to fetch data in batches of 200 rows
 
     try (ResultSet rows = statement.executeQuery()) {
         while (rows.next()) {
@@ -58,21 +58,21 @@ try (Connection connection = dataSource.getConnection();
 }
 ```
 
-Đoạn code giả định `dataSource`, bảng `orders` và hàm `processOrder(...)` đã có. Chương trình xử lý từng hàng, nhưng hành vi **đọc qua mạng và dùng bộ đệm** phải dựa trên JDBC driver, phiên bản và thiết lập kết nối. Không thể suy ra từ `setFetchSize(200)` rằng driver chắc chắn thực hiện một chuyến mạng cho mỗi 200 hàng.
+This code assumes `dataSource`, the `orders` table, and `processOrder(...)` exist. The program processes row by row, while **network reading and buffering behavior** depend on the JDBC driver, version, and connection settings. You cannot infer from `setFetchSize(200)` that the driver definitely makes one network trip per 200 rows.
 
-### Những quy tắc JDBC quan trọng
+### Important JDBC Rules
 
-1. **Giá trị dương (`rows > 0`):** cung cấp kích thước fetch mong muốn; driver có thể áp dụng một cách khác hoặc bỏ qua hint.
-2. **Giá trị `0`:** thường có nghĩa quay lại hành vi mặc định do driver chọn. Mặc định không có nghĩa chắc chắn lấy toàn bộ hoặc không sử dụng cursor.
-3. **Giá trị âm:** không hợp lệ theo hợp đồng JDBC chuẩn và có thể ném `SQLException`; không dùng giá trị âm trừ khi tài liệu driver xác nhận rõ một extension đặc biệt.
-4. **Thời điểm đặt:** nên gọi `statement.setFetchSize(...)` **trước `executeQuery()`** để driver có cơ hội sử dụng hint ngay từ lúc tạo kết quả.
-5. **Quan hệ với `setMaxRows`:** không coi hai giá trị là độc lập hoàn toàn; một số driver có thể báo `SQLException` nếu fetch size lớn hơn giới hạn max rows hiện hành.
+1. **Positive value (`rows > 0`):** supplies the desired fetch size; the driver may apply a different strategy or ignore the hint.
+2. **Value `0`:** usually means reverting to the driver's default behavior. Default does not necessarily mean fetching everything or avoiding cursors.
+3. **Negative value:** invalid under the standard JDBC contract and may throw `SQLException`; do not use negative values unless driver documentation explicitly defines a special extension.
+4. **When to set:** call `statement.setFetchSize(...)` **before `executeQuery()`** so the driver has the chance to use the hint right when creating the result.
+5. **Relationship with `setMaxRows`:** do not treat the two values as completely independent; some drivers may throw `SQLException` if fetch size exceeds the current max rows limit.
 
-`Statement#getFetchSize()` cho biết giá trị hint đang được JDBC báo lại, **không phải số hàng thực tế được tải trong mỗi lượt mạng**. Muốn xác minh lượng dữ liệu truyền, cần dùng công cụ đo hiệu năng, trace driver hoặc công cụ quan sát DBMS phù hợp.
+`Statement#getFetchSize()` returns the hint value currently reported by JDBC, **not the actual number of rows loaded per network trip**. To verify transferred data volume, use profiling tools, driver tracing, or appropriate DBMS observability tools.
 
-### Cấu hình trực tiếp trên `ResultSet`
+### Configuring Directly on `ResultSet`
 
-`ResultSet` cũng có `setFetchSize(int rows)` và `getFetchSize()`:
+`ResultSet` also has `setFetchSize(int rows)` and `getFetchSize()`:
 
 ```java
 try (PreparedStatement statement = connection.prepareStatement(
@@ -86,11 +86,11 @@ try (PreparedStatement statement = connection.prepareStatement(
 }
 ```
 
-Hint đặt trên `ResultSet` có thể giúp tinh chỉnh việc đọc kết quả đã tạo, nhưng **mức độ hỗ trợ thay đổi giữa các driver**. Với các driver cần mở cursor ngay khi thực thi, đặt `fetchSize` trên `PreparedStatement` trước `executeQuery()` thường là cách dự đoán được hơn. Một số driver có thể không điều chỉnh cơ chế lấy dữ liệu giữa chừng chỉ vì `ResultSet#setFetchSize()` được gọi.
+A hint set on `ResultSet` can help tune reading an already-created result, but **support varies across drivers**. For drivers that need to open a cursor right at execution time, setting `fetchSize` on `PreparedStatement` before `executeQuery()` is usually more predictable. Some drivers may not alter their fetching mechanism mid-stream just because `ResultSet#setFetchSize()` is called.
 
-## 3. `setMaxRows(...)`: giới hạn hàng mà JDBC trả cho ứng dụng
+## 3. `setMaxRows(...)`: Limiting Rows JDBC Returns to the Application
 
-`Statement#setMaxRows(int max)` quy định **số hàng tối đa trong `ResultSet`** do statement tạo ra. Các hàng vượt giới hạn được JDBC loại khỏi kết quả hiển thị cho ứng dụng theo hợp đồng API.
+`Statement#setMaxRows(int max)` specifies the **maximum number of rows in a `ResultSet`** produced by the statement. Rows exceeding the limit are excluded from the result visible to the application per the API contract.
 
 ```java
 String sql = "SELECT id, name FROM products ORDER BY id";
@@ -98,7 +98,7 @@ String sql = "SELECT id, name FROM products ORDER BY id";
 try (Connection connection = dataSource.getConnection();
      PreparedStatement statement = connection.prepareStatement(sql)) {
 
-    statement.setMaxRows(50);  // Ứng dụng nhận nhiều nhất 50 hàng
+    statement.setMaxRows(50);  // Application receives at most 50 rows
 
     try (ResultSet rows = statement.executeQuery()) {
         int count = 0;
@@ -107,29 +107,29 @@ try (Connection connection = dataSource.getConnection();
                     rows.getString("name"));
             count++;
         }
-        System.out.println("Đã đọc: " + count); // Tối đa 50
+        System.out.println("Read: " + count); // At most 50
     }
 }
 ```
 
-Giá trị `0` là **không giới hạn số hàng ở tầng `setMaxRows`**. Giá trị âm không hợp lệ. Với API JDBC hỗ trợ, `Statement#setLargeMaxRows(long)` và `getLargeMaxRows()` cho phép mô tả giới hạn bằng `long` thay vì `int`; cần kiểm tra khả năng hỗ trợ của driver.
+A value of `0` means **no row limit at the `setMaxRows` layer**. Negative values are invalid. In supporting JDBC APIs, `Statement#setLargeMaxRows(long)` and `getLargeMaxRows()` allow specifying the limit as `long` instead of `int`; check driver support.
 
-**Điểm cần phân biệt:** `setMaxRows(50)` là hợp đồng mà ứng dụng quan sát ở JDBC. Driver có thể chuyển giới hạn thành câu lệnh SQL tương đương hoặc áp dụng khi tiếp nhận kết quả, tùy DBMS và implementation. Vì thế, **không nên giả định `setMaxRows` luôn làm giảm công việc CPU/I/O của DBMS**. Khi mục tiêu là giảm số hàng server trả về và chủ động tối ưu câu truy vấn, hãy sử dụng cú pháp giới hạn của SQL thích hợp.
+**Key distinction:** `setMaxRows(50)` is the contract observed by the application at JDBC. The driver may translate the limit into an equivalent SQL clause or enforce it when receiving results, depending on the DBMS and implementation. Therefore, **do not assume `setMaxRows` always reduces DBMS CPU/I/O work**. When the goal is reducing rows returned by the server and proactively optimizing the query, use the appropriate SQL limiting syntax.
 
-### Kết hợp `setMaxRows` và `setFetchSize` có ý nghĩa gì?
+### What Does Combining `setMaxRows` and `setFetchSize` Mean?
 
 ```java
 statement.setMaxRows(250);
 statement.setFetchSize(100);
 ```
 
-Về mặt ý nghĩa, ứng dụng chỉ đọc tối đa **250 hàng**; driver được gợi ý dùng các lượt fetch khoảng **100 hàng**. Không được suy ra chắc chắn sẽ có đúng ba lượt (100 + 100 + 50) vì driver có thể dùng cơ chế truyền, đệm, cursor hoặc giới hạn riêng. Đồng thời, **fetch size không thể tăng số hàng vượt `maxRows`**.
+Semantically, the application reads at most **250 rows**; the driver is hinted to use fetch batches of roughly **100 rows**. Do not conclude there will definitely be exactly three trips (100 + 100 + 50), because the driver may use its own transport, buffering, cursor, or limit rules. Also, **fetch size can never increase rows beyond `maxRows`**.
 
-Nếu truy vấn thực tế chỉ có 12 hàng, cả hai cấu hình trên đều không khiến có thêm hàng xuất hiện. Nếu cần biết còn bao nhiêu hàng để làm phân trang, phải sử dụng một truy vấn đếm hoặc chiến lược truy xuất bổ sung phù hợp, chứ không suy ra tổng số bản ghi từ `fetchSize`.
+If the actual query only has 12 rows, neither configuration causes extra rows to appear. If you need to know how many rows remain for pagination, use a counting query or an appropriate retrieval strategy rather than inferring total records from `fetchSize`.
 
-## 4. `LIMIT`/`FETCH FIRST`: giới hạn ở phía SQL và DBMS
+## 4. `LIMIT`/`FETCH FIRST`: Limiting on the SQL and DBMS Side
 
-Nếu một API chỉ hiển thị 20 đơn hàng gần nhất, một cách viết thích hợp là giới hạn ngay ở câu SQL. Ví dụ với PostgreSQL hoặc MySQL:
+If an API only displays the 20 most recent orders, an appropriate style is limiting directly in the SQL statement. For example, with PostgreSQL or MySQL:
 
 ```sql
 SELECT id, created_at, total_amount
@@ -139,7 +139,7 @@ ORDER BY created_at DESC, id DESC
 LIMIT ?;
 ```
 
-Trong Java, khi DBMS/driver hỗ trợ placeholder ở vị trí `LIMIT`:
+In Java, when the DBMS/driver supports a placeholder in the `LIMIT` position:
 
 ```java
 String sql = "SELECT id, created_at, total_amount "
@@ -151,60 +151,60 @@ try (Connection connection = dataSource.getConnection();
 
     statement.setLong(1, customerId);
     statement.setInt(2, 20);
-    statement.setFetchSize(20); // Hint tùy chọn, không tạo giới hạn
+    statement.setFetchSize(20); // Optional hint, does not create a limit
 
     try (ResultSet rows = statement.executeQuery()) {
         while (rows.next()) {
-            // Ánh xạ mỗi hàng thành DTO.
+            // Map each row into a DTO.
         }
     }
 }
 ```
 
-Ở ví dụ này, **`LIMIT 20` xác định tập kết quả tối đa 20 hàng**, còn `setFetchSize(20)` chỉ là điều chỉnh tùy chọn về cách driver lấy dữ liệu. Để kết quả ổn định, `ORDER BY` cần có khóa sắp xếp xác định; trong ví dụ, `id` là khóa phụ để phân biệt các đơn hàng có cùng `created_at`.
+In this example, **`LIMIT 20` determines a result set of at most 20 rows**, while `setFetchSize(20)` is only an optional adjustment for how the driver retrieves data. For stable results, `ORDER BY` needs a deterministic sort key; here, `id` is a tie-breaker to distinguish orders with the same `created_at`.
 
-### Cú pháp khác nhau theo DBMS
+### Syntax Differences by DBMS
 
-| DBMS | Ví dụ giới hạn 20 hàng | Ghi chú |
+| DBMS | Example Limiting to 20 Rows | Notes |
 |---|---|---|
-| PostgreSQL | `ORDER BY id LIMIT 20` | Hỗ trợ `LIMIT` và các biến thể phân trang. |
-| MySQL | `ORDER BY id LIMIT 20` | Hỗ trợ `LIMIT ... OFFSET ...`. |
-| SQL Server | `SELECT TOP (20) ... ORDER BY id` | Có cú pháp `OFFSET ... FETCH NEXT ... ROWS ONLY` trong trường hợp phù hợp. |
-| Oracle Database (bản hỗ trợ row-limiting clause) | `ORDER BY id FETCH FIRST 20 ROWS ONLY` | Phiên bản cũ có thể dùng cách giới hạn khác như `ROWNUM`. |
-| DBMS hỗ trợ SQL row limiting chuẩn | `ORDER BY id FETCH FIRST 20 ROWS ONLY` | Kiểm tra phiên bản và khả năng hỗ trợ tham số của DBMS cụ thể. |
+| PostgreSQL | `ORDER BY id LIMIT 20` | Supports `LIMIT` and pagination variants. |
+| MySQL | `ORDER BY id LIMIT 20` | Supports `LIMIT ... OFFSET ...`. |
+| SQL Server | `SELECT TOP (20) ... ORDER BY id` | Also has `OFFSET ... FETCH NEXT ... ROWS ONLY` where applicable. |
+| Oracle Database (versions supporting row-limiting clause) | `ORDER BY id FETCH FIRST 20 ROWS ONLY` | Older versions may use other limiting techniques like `ROWNUM`. |
+| DBMSs supporting standard SQL row limiting | `ORDER BY id FETCH FIRST 20 ROWS ONLY` | Check version and parameter support of the specific DBMS. |
 
-Ngay cả khi SQL đã có `LIMIT`, DBMS vẫn có thể phải **lọc, join hoặc sắp xếp nhiều hàng** trước khi chọn 20 hàng. Giới hạn số hàng đầu ra **không đồng nghĩa** giới hạn tuyệt đối số hàng được server đọc trong kế hoạch truy vấn. Hiệu năng còn phụ thuộc chỉ mục, bộ lọc, thứ tự sắp xếp và execution plan.
+Even when SQL includes `LIMIT`, the DBMS may still have to **filter, join, or sort many rows** before picking 20 rows. Limiting output rows **is not equivalent** to an absolute cap on rows scanned by the server in the query plan. Performance still depends on indexes, filters, sort order, and the execution plan.
 
-### `LIMIT` mà không `ORDER BY` có thể không ổn định
+### `LIMIT` Without `ORDER BY` Can Be Unstable
 
 ```sql
 SELECT id FROM orders LIMIT 20;
 ```
 
-Đây là yêu cầu lấy **bất kỳ 20 hàng** thỏa điều kiện theo kế hoạch thực thi. Thứ tự xuất hiện có thể thay đổi do chỉ mục, dữ liệu và kế hoạch truy vấn. Đối với giao diện hiển thị hoặc phân trang, luôn xác định `ORDER BY` phù hợp, tốt nhất bao gồm một khóa duy nhất để tránh thứ tự mơ hồ khi nhiều hàng có cùng giá trị sắp xếp.
+This requests **any 20 rows** satisfying the condition according to the execution plan. The order of appearance can change with indexes, data, and query plans. For display UIs or pagination, always specify an appropriate `ORDER BY`, ideally including a unique key to avoid ambiguous ordering when multiple rows share the same sort value.
 
-## 5. `fetchSize` ảnh hưởng hiệu năng và bộ nhớ như thế nào?
+## 5. How Does `fetchSize` Affect Performance and Memory?
 
-Để hình dung, giả sử một truy vấn trả **100.000 hàng**. Nếu driver thực sự nhận dữ liệu theo đợt, kích thước fetch tác động đến điểm cân bằng giữa số lượt lấy và lượng dữ liệu đệm của mỗi lượt.
+To visualize, suppose a query returns **100,000 rows**. If the driver actually receives data in batches, fetch size affects the trade-off between the number of fetch trips and the buffer size per trip.
 
-| `fetchSize` minh họa | Số lượt lấy lý tưởng nếu đúng `n` hàng/lượt | Lợi ích có thể có | Chi phí có thể có |
+| Illustrative `fetchSize` | Ideal Fetch Trips if Exactly `n` Rows/Trip | Potential Benefit | Potential Cost |
 |---:|---:|---|---|
-| 1 | 100.000 | Mỗi lượt đệm rất ít hàng | Quá nhiều lượt lấy, tăng latency/network overhead |
-| 100 | 1.000 | Cân bằng tương đối giữa số lượt và đệm | Cần hiệu chỉnh theo kích thước mỗi hàng |
-| 1.000 | 100 | Ít round-trip hơn | Một lượt có thể chứa nhiều dữ liệu trong RAM |
-| 10.000 | 10 | Rất ít lượt lấy trên lý thuyết | Bộ đệm lớn, nguy cơ dùng nhiều heap hơn |
+| 1 | 100,000 | Very few rows buffered per trip | Too many fetch trips, increasing latency/network overhead |
+| 100 | 1,000 | Relative balance between trip count and buffering | Needs tuning based on row size |
+| 1,000 | 100 | Fewer round-trips | One trip may hold considerable data in RAM |
+| 10,000 | 10 | Very few theoretical fetch trips | Large buffer, risk of higher heap usage |
 
-**Các con số trong bảng chỉ là phép chia minh họa**, không phải dự đoán số lần mạng thực tế: driver có thể lấy thêm trước (prefetch), chuyển dữ liệu theo byte, nén giao thức, hoặc tải toàn bộ kết quả bất kể hint. Một hàng gồm vài cột số nguyên có kích thước rất khác một hàng chứa JSON/CLOB lớn; `fetchSize=1000` **không có nghĩa** bộ đệm luôn tiêu tốn một lượng RAM cố định.
+**The numbers in the table are only illustrative arithmetic**, not predictions of actual network trips: the driver may prefetch more, transfer data by byte size, use protocol compression, or load the entire result regardless of hints. A row with a few integer columns differs vastly in size from a row with large JSON/CLOB data; `fetchSize=1000` **does not mean** the buffer always uses a fixed amount of RAM.
 
-### Chọn `fetchSize` quá nhỏ
+### Choosing `fetchSize` Too Small
 
-Nếu driver sử dụng server cursor và mỗi lượt fetch phải chờ mạng, kích thước quá nhỏ có thể làm tổng thời gian tăng vì phải đi lại nhiều lần. Tác động đặc biệt rõ khi đường truyền có latency cao. Các phép đo throughput và số lượt fetch mới cho biết vấn đề này có xảy ra trên driver cụ thể hay không.
+If the driver uses a server cursor and each fetch waits on the network, too small a size can increase total time due to excessive round-trips. The impact is especially clear on high-latency links. Measuring throughput and fetch trips reveals whether this happens on a specific driver.
 
-### Chọn `fetchSize` quá lớn
+### Choosing `fetchSize` Too Large
 
-Mỗi lượt lấy có thể cần đệm nhiều hàng, nhất là khi mỗi hàng chứa các cột văn bản, JSON hoặc dữ liệu nhị phân lớn. Điều đó có thể làm tăng peak memory hoặc thời gian chờ tới khi ứng dụng xử lý được hàng đầu tiên. **Tăng `fetchSize` không luôn tăng tốc**; cần xét tốc độ xử lý tại ứng dụng, băng thông mạng và hành vi của driver.
+Each fetch may need to buffer many rows, especially when rows contain large text, JSON, or binary columns. That can increase peak memory or time until the application can process the first row. **Increasing `fetchSize` does not always speed things up**; consider application processing speed, network bandwidth, and driver behavior.
 
-### `fetchSize` không cứu được một thuật toán nạp mọi hàng vào `List`
+### `fetchSize` Cannot Save an Algorithm That Loads Every Row into a `List`
 
 ```java
 List<Order> result = new ArrayList<>();
@@ -214,18 +214,18 @@ while (rows.next()) {
 return result;
 ```
 
-Cho dù JDBC driver thật sự fetch từng đợt 100 hàng, đoạn mã trên vẫn giữ **tất cả đối tượng `Order`** trong `result` cho đến khi trả về. Nếu mục tiêu là xử lý dữ liệu lớn với bộ nhớ ổn định, hãy cân nhắc xử lý từng hàng/batch trong scope mở `ResultSet`, ghi ra hệ thống đích theo đợt, hoặc phân trang bằng truy vấn SQL. Không trả `ResultSet`/`Stream` còn phụ thuộc connection ra ngoài mà không thiết kế hợp đồng đóng tài nguyên rõ ràng.
+Even if the JDBC driver genuinely fetches in batches of 100 rows, the snippet above still keeps **all `Order` objects** in `result` until returning. If the goal is processing large datasets with bounded memory, consider processing row-by-row or in batches inside the `ResultSet` scope, writing to a destination in chunks, or paginating with SQL queries. Never return a `ResultSet`/`Stream` still tied to a connection without designing a clear resource-closing contract.
 
-## 6. Phụ thuộc driver: `fetchSize` có thể bị bỏ qua
+## 6. Driver Dependencies: `fetchSize` Can Be Ignored
 
-Đây là phần dễ gây sai sót khi chương trình chạy trên một DBMS nhưng ứng dụng kết luận rằng cấu hình sẽ hoạt động y hệt ở hệ khác.
+This is a common source of error when a program runs on one DBMS and the team assumes the configuration works identically on another.
 
-### PostgreSQL JDBC: cursor và giao dịch
+### PostgreSQL JDBC: Cursors and Transactions
 
-Với PostgreSQL JDBC driver, để fetch kết quả theo các đợt dựa trên server-side cursor trong trường hợp thông dụng, ứng dụng thường cần **connection đang ở chế độ `autoCommit=false`**, `ResultSet` dạng **forward-only**, fetch size dương và các điều kiện hỗ trợ cursor của driver được đáp ứng. Nếu để `autoCommit=true` trong tình huống driver không thể duy trì cursor giữa các lượt, driver có thể tải kết quả theo cơ chế khác thay vì streaming theo đợt.
+With the PostgreSQL JDBC driver, to fetch results in batches based on a server-side cursor in common cases, the application typically needs the **connection in `autoCommit=false` mode**, a **forward-only `ResultSet`**, a positive fetch size, and the driver's cursor-support conditions satisfied. If `autoCommit=true` in a situation where the driver cannot maintain a cursor across batches, the driver may load results using another mechanism instead of batch streaming.
 
 ```java
-// Ví dụ định hướng riêng cho PostgreSQL JDBC driver và giao dịch cục bộ.
+// Example tailored specifically for PostgreSQL JDBC driver and local transaction.
 try (Connection connection = dataSource.getConnection()) {
     connection.setAutoCommit(false);
 
@@ -246,31 +246,31 @@ try (Connection connection = dataSource.getConnection()) {
 }
 ```
 
-Đoạn mã minh họa **điều kiện kích hoạt cursor**, chưa phải helper quản lý transaction production đầy đủ. Trong ứng dụng thực tế cần có nhánh rollback khi lỗi, xử lý kết quả commit không xác định, và khôi phục trạng thái connection nếu cần trước khi trả pool. Chỉ dùng mẫu tự quản lý transaction này khi ứng dụng thật sự sở hữu giao dịch cục bộ; nếu framework/JTA đã quản lý transaction, phải sử dụng cơ chế tích hợp của framework.
+This snippet illustrates **conditions to enable a cursor**, not a full production transaction helper. Real applications need a rollback branch on errors, handling of uncertain commit outcomes, and restoring connection state if needed before returning to the pool. Use this self-managed transaction pattern only when the application truly owns the local transaction; if a framework/JTA manages transactions, use the framework's integration mechanism.
 
-**Quan trọng:** Không commit giữa vòng lặp khi cursor phụ thuộc transaction đang mở; việc commit có thể đóng cursor, khiến `ResultSet` không thể tiếp tục đọc. Tránh kéo dài giao dịch khi xử lý mỗi hàng cần nhiều thao tác tốn thời gian hoặc gọi dịch vụ ngoài.
+**Important:** Do not commit mid-loop when the cursor depends on an open transaction; committing can close the cursor, making the `ResultSet` unreadable afterward. Avoid prolonging transactions when per-row processing takes long operations or external service calls.
 
-### MySQL Connector/J: chế độ cursor/streaming phụ thuộc cấu hình
+### MySQL Connector/J: Cursor/Streaming Modes Depend on Configuration
 
-MySQL Connector/J có các chế độ xử lý kết quả riêng. Trong những cấu hình thông dụng, muốn sử dụng **cursor-based fetching** với fetch size dương có thể cần bật `useCursorFetch` và các điều kiện liên quan đến prepared statements theo tài liệu driver của phiên bản đang sử dụng. Một số phiên bản/thiết lập khác hỗ trợ kiểu streaming riêng của Connector/J, có thể dùng một giá trị fetch size đặc biệt và **không phải hành vi JDBC chuẩn áp dụng cho mọi driver**.
+MySQL Connector/J has its own result-processing modes. In common configurations, using **cursor-based fetching** with a positive fetch size may require enabling `useCursorFetch` and prepared-statement conditions per the driver documentation for the version in use. Other versions/settings support Connector/J's own streaming mode, which may use a special fetch size value and **is not standard JDBC behavior applicable to all drivers**.
 
-Vì vậy, không nên sao chép một đoạn `setFetchSize(100)` từ PostgreSQL sang MySQL rồi mặc định rằng dữ liệu sẽ được tải thành các đợt 100 hàng. Cần kiểm tra **phiên bản Connector/J, tùy chọn JDBC URL/DataSource, loại statement, trạng thái transaction và chế độ result set**. Cùng một hint có thể dẫn đến cách đệm khác nhau.
+Therefore, do not copy a `setFetchSize(100)` snippet from PostgreSQL to MySQL and assume data will load in 100-row batches. Check **Connector/J version, JDBC URL/DataSource options, statement type, transaction state, and result set mode**. The same hint can produce different buffering strategies.
 
-### Oracle và SQL Server: có cơ chế đệm riêng
+### Oracle and SQL Server: Separate Buffering Mechanisms
 
-Oracle JDBC có các cơ chế row prefetch/fetch size; Microsoft JDBC Driver for SQL Server có hành vi adaptive buffering và các thiết lập liên quan đến cách phản hồi dữ liệu. Trong mỗi hệ, kích thước fetch cần được hiểu cùng tài liệu driver và đặc điểm truy vấn. **Đặt fetch size không bảo đảm toàn bộ hàng được streaming theo một chiến lược giống nhau trên mọi DBMS.**
+Oracle JDBC has row prefetch/fetch size mechanisms; Microsoft JDBC Driver for SQL Server has adaptive buffering behavior and settings controlling how responses are handled. In each system, fetch size must be understood alongside driver documentation and query characteristics. **Setting fetch size does not guarantee all rows stream under an identical strategy across every DBMS.**
 
-Khi chạy đa DBMS, nên giữ cách tiêu thụ kết quả và đóng tài nguyên theo chuẩn JDBC, đồng thời tách cấu hình tối ưu đặc thù driver thành phần cấu hình riêng có thể đo kiểm.
+When supporting multiple DBMSs, keep result consumption and resource closing aligned with standard JDBC, while isolating driver-specific tuning into separate, measurable configuration.
 
-## 7. `fetchSize`, `ResultSet` và vòng đời `Connection`
+## 7. `fetchSize`, `ResultSet`, and `Connection` Lifecycle
 
-Nếu driver duy trì cursor phía server và lấy dữ liệu từng đợt, `ResultSet` có thể phụ thuộc vào **kết nối và giao dịch vẫn còn mở**. Điều này dẫn đến một số quy tắc thiết kế:
+If the driver maintains a server-side cursor and fetches data in batches, `ResultSet` may depend on **the connection and transaction staying open**. This leads to several design rules:
 
-1. **Giữ `Connection`, `PreparedStatement`, `ResultSet` còn sống trong suốt lúc tiêu thụ kết quả**; đóng chúng theo thứ tự ngược sau khi đọc xong.
-2. **Không tự ý commit/rollback hoặc trả connection về pool giữa vòng lặp** nếu cursor đang đọc cần trạng thái transaction đó.
-3. **Không chia sẻ một `Connection`/`ResultSet` đang đọc đồng thời cho nhiều worker thread**, trừ khi driver và thiết kế có hợp đồng rõ ràng.
-4. **Không kéo dài giao dịch tùy tiện** vì cursor có thể giữ snapshot, lock hoặc tài nguyên server. Đánh đổi streaming với giao dịch lâu cần được đo và thiết kế theo nghiệp vụ.
-5. **Không trả `ResultSet` ra ngoài một `try-with-resources` đã đóng `Connection`**; dữ liệu cần được map trong scope hoặc trả qua API streaming có ownership và cơ chế `close()` minh bạch.
+1. **Keep `Connection`, `PreparedStatement`, and `ResultSet` alive throughout result consumption**; close them in reverse order after reading finishes.
+2. **Do not prematurely commit/rollback or return the connection to the pool mid-loop** if the active cursor depends on that transaction state.
+3. **Do not share an active `Connection`/`ResultSet` concurrently across multiple worker threads**, unless the driver and design explicitly support it.
+4. **Do not prolong transactions arbitrarily** because cursors can hold snapshots, locks, or server resources. The trade-off between streaming and long transactions should be measured and designed per business needs.
+5. **Do not return a `ResultSet` outside a `try-with-resources` block that closed the `Connection`**; map data in scope or return through a streaming API with transparent ownership and `close()` mechanism.
 
 ```mermaid
 sequenceDiagram
@@ -278,35 +278,35 @@ sequenceDiagram
     participant JDBC as JDBC driver
     participant DB as DBMS
     Java->>JDBC: executeQuery()
-    JDBC->>DB: Thực thi SELECT / mở cursor nếu hỗ trợ
-    DB-->>JDBC: Các hàng đầu tiên
-    loop Trong lúc ResultSet.next()
+    JDBC->>DB: Execute SELECT / open cursor if supported
+    DB-->>JDBC: First rows
+    loop While ResultSet.next()
         Java->>JDBC: next() + getXxx()
-        opt Driver cần thêm dữ liệu
-            JDBC->>DB: Fetch tiếp một đợt
-            DB-->>JDBC: Các hàng tiếp theo
+        opt Driver needs more data
+            JDBC->>DB: Fetch next batch
+            DB-->>JDBC: Next rows
         end
     end
     Java->>JDBC: ResultSet.close(), Statement.close()
-    Java->>JDBC: Kết thúc transaction nếu thuộc quyền ứng dụng
+    Java->>JDBC: End transaction if owned by application
     Java->>JDBC: Connection.close()
 ```
 
-Điểm mấu chốt là **`fetchSize` là cơ chế quản lý cách chuyển hàng**, không thay thế ranh giới tài nguyên/giao dịch. Nếu chỉ để tối ưu một API lấy 20 hàng mà vô tình giữ giao dịch mở hàng chục giây, chi phí có thể vượt xa lợi ích giảm bộ nhớ.
+The key point is that **`fetchSize` is a mechanism for managing row transfer**, not a substitute for resource/transaction boundaries. If tuning a 20-row API accidentally keeps a transaction open for tens of seconds, the cost can far outweigh any memory savings.
 
-## 8. Khi nào chọn `fetchSize`, `maxRows` hoặc giới hạn SQL?
+## 8. When to Choose `fetchSize`, `maxRows`, or SQL Limits?
 
-| Tình huống | Công cụ nên ưu tiên | Giải thích |
+| Scenario | Preferred Tool | Explanation |
 |---|---|---|
-| Endpoint trả về 20 sản phẩm đầu tiên | SQL `ORDER BY ... LIMIT 20`/`FETCH FIRST ...` | Giới hạn số hàng DBMS trả; có thứ tự rõ ràng. |
-| Xuất dữ liệu nhiều trăm nghìn hàng | Streaming/cursor được driver hỗ trợ + `fetchSize` phù hợp | Cần xử lý hết dữ liệu nhưng kiểm soát bộ đệm và số lượt lấy. |
-| Công cụ có quy định không cho hiện quá 1.000 hàng | `setMaxRows(1000)` như rào chắn ở JDBC; nên cân nhắc SQL LIMIT | Hạn chế hàng nhận bởi ứng dụng; SQL LIMIT có thể giảm dữ liệu trả từ server. |
-| Giao diện phân trang | SQL `LIMIT/OFFSET` hoặc keyset pagination | `fetchSize` không tạo trang và không biết tổng số trang. |
-| Query có độ trễ lớn do network fetch | Đo và tinh chỉnh `fetchSize`, sau khi xác minh streaming thực sự hoạt động | Giảm round-trip nếu driver áp dụng hint. |
-| Query nặng do thiếu index hoặc sort nhiều | Xem execution plan, lọc/index/SQL | Tăng `fetchSize` không cải thiện chi phí server thực thi truy vấn. |
-| Kết quả nhỏ vài hàng | Dùng fetch mặc định trước | Tinh chỉnh không cần thiết có thể khiến code phức tạp hơn. |
+| Endpoint returning the top 20 products | SQL `ORDER BY ... LIMIT 20`/`FETCH FIRST ...` | Limits rows returned by DBMS; explicit ordering. |
+| Exporting hundreds of thousands of rows | Driver-supported streaming/cursor + appropriate `fetchSize` | Needs to process all data while controlling buffering and fetch trips. |
+| Tool with a rule never to show over 1,000 rows | `setMaxRows(1000)` as a JDBC guardrail; consider SQL LIMIT | Caps rows received by the application; SQL LIMIT can reduce data sent from server. |
+| Pagination UI | SQL `LIMIT/OFFSET` or keyset pagination | `fetchSize` does not create pages and does not know total page count. |
+| High-latency query due to network fetches | Measure and tune `fetchSize`, after verifying streaming actually works | Reduces round-trips if driver applies hint. |
+| Heavy query due to missing index or large sort | Inspect execution plan, filters/indexes/SQL | Increasing `fetchSize` does not improve server query execution cost. |
+| Small result of a few rows | Use default fetch first | Unnecessary tuning can make code more complex. |
 
-### `OFFSET` lớn có thể gây tốn kém
+### Large `OFFSET` Can Be Costly
 
 ```sql
 SELECT id, created_at
@@ -315,21 +315,21 @@ ORDER BY created_at DESC, id DESC
 LIMIT 50 OFFSET 500000;
 ```
 
-Truy vấn trên chỉ trả tối đa 50 hàng, nhưng DBMS có thể phải xử lý/bỏ qua rất nhiều hàng đứng trước. Khi phân trang sâu, **keyset pagination** (truy vấn tiếp từ khóa của hàng cuối trang trước) thường đáng cân nhắc để giảm chi phí và ổn định hơn khi dữ liệu thay đổi. Đây là vấn đề chiến lược truy vấn; `setFetchSize(50)` không giải quyết được việc DBMS phải tìm vị trí trang.
+The query above returns at most 50 rows, yet the DBMS may have to process/skip a huge number of preceding rows. For deep pagination, **keyset pagination** (querying onward from the key of the last row on the previous page) is often worth considering to cut cost and stay stable as data changes. This is a query strategy issue; `setFetchSize(50)` cannot solve the DBMS having to locate the page offset.
 
-## 9. Quy trình đo và điều chỉnh `fetchSize`
+## 9. Process for Measuring and Tuning `fetchSize`
 
-Không có giá trị `fetchSize` cố định tối ưu cho mọi ứng dụng. Nên tiến hành có kiểm soát:
+There is no single optimal `fetchSize` for every application. Proceed systematically:
 
-1. **Xác định mục tiêu:** ít bộ nhớ hơn, thời gian hoàn thành ngắn hơn, giảm network round-trip hay tăng throughput. Đừng chỉ tăng một thông số vì thấy truy vấn trả nhiều hàng.
-2. **Tách vấn đề lượng hàng và cách chuyển hàng:** nếu nghiệp vụ cần 50 hàng, giới hạn SQL trước; nếu cần đọc toàn bộ, đo fetch/streaming.
-3. **Kiểm tra driver và cấu hình:** DBMS, phiên bản JDBC driver, kiểu `ResultSet`, `autoCommit`, cursor/streaming settings, connection pool và transaction manager.
-4. **Đo baseline:** thời gian từ `executeQuery()` đến hàng đầu tiên, tổng thời gian duyệt, lượng heap tối đa, số hàng/s, số lượt mạng/fetch và thời gian giữ connection nếu có thể đo.
-5. **Thử một vài giá trị có ý nghĩa:** chẳng hạn 50, 200, 1.000 tùy kích thước hàng và băng thông; giữ nguyên SQL, lượng dữ liệu và điều kiện khác để kết quả so sánh có giá trị.
-6. **Quan sát tác dụng phụ:** thời gian chờ pool, transaction mở lâu, lock, độ trễ xử lý từng hàng và áp lực GC. Với truy vấn lớn, tránh để ứng dụng xây `List` chứa toàn bộ dữ liệu trong lúc đo tác dụng của fetch size.
-7. **Chọn cấu hình dựa trên dữ liệu đo:** lưu thành cấu hình có thể điều chỉnh và kiểm thử lại khi nâng cấp driver, thay đổi schema hoặc chuyển DBMS.
+1. **Define the goal:** lower memory, shorter completion time, fewer network round-trips, or higher throughput. Do not tweak a setting just because a query returns many rows.
+2. **Separate row volume from transfer method:** if business logic needs 50 rows, limit in SQL first; if reading everything, measure fetch/streaming.
+3. **Inspect driver and settings:** DBMS, JDBC driver version, `ResultSet` type, `autoCommit`, cursor/streaming settings, connection pool, and transaction manager.
+4. **Measure a baseline:** time from `executeQuery()` to first row, total traversal time, peak heap, rows/sec, network/fetch trips, and connection hold time if measurable.
+5. **Test a few meaningful values:** such as 50, 200, 1,000 depending on row size and bandwidth; keep SQL, dataset, and other conditions constant for valid comparison.
+6. **Watch side effects:** pool wait times, long open transactions, locks, per-row processing latency, and GC pressure. For large queries, avoid building a `List` holding all data while measuring fetch size effects.
+7. **Pick configuration from measured data:** make it configurable and re-test when upgrading drivers, changing schemas, or switching DBMSs.
 
-### Mẫu thử nghiệm tối giản
+### Minimal Test Pattern
 
 ```java
 static long countRows(DataSource dataSource, int fetchSize)
@@ -343,7 +343,7 @@ static long countRows(DataSource dataSource, int fetchSize)
         statement.setFetchSize(fetchSize);
         try (ResultSet rows = statement.executeQuery()) {
             while (rows.next()) {
-                rows.getLong(1); // Đọc cột để duyệt toàn bộ kết quả
+                rows.getLong(1); // Read column to traverse entire result
                 count++;
             }
         }
@@ -352,40 +352,40 @@ static long countRows(DataSource dataSource, int fetchSize)
 }
 ```
 
-Mẫu này giúp kiểm tra **số hàng được đọc** khi thay hint; nó không xác nhận streaming thực sự diễn ra hoặc đo hiệu năng đầy đủ. Với driver như PostgreSQL, kết quả đo có thể không phản ánh fetch theo đợt nếu chưa cấu hình điều kiện cursor phù hợp; cần thiết kế benchmark theo đặc điểm driver và quản lý transaction đúng cách.
+This pattern checks the **number of rows read** when changing the hint; it does not confirm streaming actually occurred or fully measure performance. With drivers like PostgreSQL, measurements may not reflect batch fetching unless cursor conditions are configured; design benchmarks around driver characteristics and proper transaction management.
 
-## 10. Các lỗi hiểu sai thường gặp
+## 10. Common Misunderstandings
 
-**“`setFetchSize(100)` làm truy vấn chỉ trả 100 hàng.”** Sai. Đây là hint về kích thước đợt fetch; dùng `LIMIT` hoặc `setMaxRows` khi cần giới hạn số hàng.
+**"`setFetchSize(100)` makes the query return only 100 rows."** False. It is a hint for fetch batch size; use `LIMIT` or `setMaxRows` when you need to limit row count.
 
-**“`setMaxRows(100)` chắc chắn làm SQL chạy nhanh như `LIMIT 100`.”** Không thể khẳng định. `setMaxRows` có thể được driver áp dụng phía client hoặc server; phải xem execution plan, driver và phép đo.
+**"`setMaxRows(100)` definitely makes SQL run as fast as `LIMIT 100`."** Cannot be assumed. `setMaxRows` may be applied by the driver client-side or server-side; check execution plans, driver behavior, and measurements.
 
-**“Driver đã dùng `fetchSize` thì ứng dụng không thể tràn bộ nhớ.”** Sai. Driver có thể đệm khác mong đợi; chính ứng dụng cũng có thể tích lũy toàn bộ dữ liệu vào `List`.
+**"Because the driver uses `fetchSize`, the application cannot run out of memory."** False. The driver may buffer differently than expected, and the application itself might accumulate all data into a `List`.
 
-**“`getFetchSize()` cho biết mỗi lượt TCP nhận đúng bao nhiêu hàng.”** Sai. Nó trả giá trị hint mà JDBC báo lại; không phải chỉ số giám sát lưu lượng mạng.
+**"`getFetchSize()` tells how many rows each TCP trip actually receives."** False. It returns the hint value reported by JDBC; it is not a network traffic metric.
 
-**“Dùng `LIMIT` mà không `ORDER BY` vẫn trả cùng 20 bản ghi mỗi lần.”** Không được bảo đảm. Kết quả có thể đổi theo execution plan và dữ liệu.
+**"Using `LIMIT` without `ORDER BY` still returns the same 20 records every time."** Not guaranteed. Results can change depending on execution plans and data.
 
-**“Cứ đặt `fetchSize` lớn nhất sẽ tốt nhất.”** Sai. Bộ đệm lớn có thể gây tăng RAM và GC; giá trị phù hợp tùy kích thước hàng, network và cách driver lấy dữ liệu.
+**"Setting `fetchSize` to the largest possible value is always best."** False. Huge buffers can spike RAM and GC; the right value depends on row size, network, and how the driver fetches data.
 
-**“Có cursor streaming thì đóng connection sớm vẫn đọc `ResultSet` được.”** Sai. `ResultSet` phụ thuộc statement/connection và có thể phụ thuộc transaction đang mở.
+**"With a streaming cursor, closing the connection early still lets you read `ResultSet`."** False. `ResultSet` depends on the statement/connection and possibly an open transaction.
 
-**“Mọi driver đều hỗ trợ cùng một cách streaming.”** Sai. Phải kiểm tra tài liệu, phiên bản và tùy chọn JDBC driver cụ thể.
+**"All drivers support streaming the same way."** False. Check the documentation, version, and options of the specific JDBC driver.
 
-## 11. Câu hỏi vận dụng
+## 11. Applied Scenarios
 
-**Tình huống A:** Bảng có 1.000.000 hàng, API chỉ hiển thị 20 hàng mới nhất. Nên `setFetchSize(20)` hay dùng SQL giới hạn? → Dùng `ORDER BY` ổn định cùng `LIMIT 20`/cú pháp tương đương. `fetchSize` có thể để mặc định, vì mục tiêu chính là giảm số hàng kết quả.
+**Scenario A:** A table has 1,000,000 rows; the API displays only the 20 newest rows. Should you use `setFetchSize(20)` or an SQL limit? → Use a stable `ORDER BY` with `LIMIT 20`/equivalent syntax. `fetchSize` can stay at default, since the main goal is reducing result rows.
 
-**Tình huống B:** Job phải xử lý toàn bộ 1.000.000 hàng, nhưng heap giới hạn. Có thể dùng `setMaxRows(500)` để “đọc dần” không? → Không, vì nó làm mất các hàng sau hàng thứ 500. Hãy tìm cơ chế streaming/cursor hỗ trợ bởi driver với `fetchSize` thích hợp hoặc phân lô có checkpoint.
+**Scenario B:** A job must process all 1,000,000 rows, but heap is limited. Can `setMaxRows(500)` be used to "read incrementally"? → No, because it discards rows after the 500th row. Look for driver-supported streaming/cursor mechanisms with an appropriate `fetchSize`, or checkpointed batching.
 
-**Tình huống C:** PostgreSQL driver được đặt `setFetchSize(100)` nhưng memory vẫn tăng khi đọc rất nhiều hàng. Cần kiểm tra gì? → Kiểm tra `autoCommit`, kiểu `ResultSet`, điều kiện server-side cursor, phiên bản driver, và việc ứng dụng có đang tích lũy mọi DTO vào collection hay không.
+**Scenario C:** The PostgreSQL driver has `setFetchSize(100)` set, yet memory keeps growing when reading many rows. What should be checked? → Check `autoCommit`, `ResultSet` type, server-side cursor conditions, driver version, and whether the application is collecting all DTOs into a collection.
 
-**Tình huống D:** `setMaxRows(100)` cùng `setFetchSize(1000)` có luôn hợp lệ không? → Không nhất thiết. Một số driver có thể từ chối fetch size lớn hơn giới hạn max rows; nên chọn giá trị phù hợp và kiểm tra khả năng hỗ trợ.
+**Scenario D:** Is `setMaxRows(100)` together with `setFetchSize(1000)` always valid? → Not necessarily. Some drivers may reject a fetch size larger than the max rows limit; choose compatible values and check support.
 
-**Tình huống E:** `SELECT ... LIMIT 20 OFFSET 500000` quá chậm. Tăng `fetchSize` lên 5000 có xử lý nguyên nhân không? → Không. Cần xem execution plan, chỉ mục, bộ lọc và cân nhắc keyset pagination, vì chi phí xác định trang nằm phía DBMS.
+**Scenario E:** `SELECT ... LIMIT 20 OFFSET 500000` is too slow. Does increasing `fetchSize` to 5000 fix the root cause? → No. Inspect the execution plan, indexes, filters, and consider keyset pagination, because the cost of locating the page lies on the DBMS side.
 
-**Tình huống F:** Job streaming 500.000 hàng giữ transaction mở và gọi HTTP API 2 giây trên mỗi hàng. Điều gì đáng lo? → Transaction/connection bị giữ rất lâu, có thể gây cạn pool và tài nguyên DBMS. Cần thiết kế tách bước đọc, checkpoint/batch, xử lý ngoài DB và cơ chế phục hồi phù hợp.
+**Scenario F:** A streaming job over 500,000 rows keeps a transaction open and calls a 2-second HTTP API per row. What is concerning? → The transaction/connection is held for a very long time, risking pool exhaustion and DBMS resource contention. Redesign to separate reading, checkpointing/batching, external processing outside the DB, and proper recovery mechanisms.
 
-## Ghi nhớ
+## Takeaways
 
-Trong JDBC, **`fetchSize` điều chỉnh cách driver có thể lấy dữ liệu theo đợt**, **`setMaxRows` giới hạn số hàng ứng dụng được nhận từ statement**, còn **`LIMIT`/`FETCH FIRST` giới hạn kết quả tại SQL/DBMS**. Không dùng fetch size để phân trang, không kỳ vọng maxRows luôn tối ưu truy vấn server và không suy ra streaming chỉ từ một lời gọi API. Để đạt hiệu năng ổn định, hãy chọn cú pháp SQL theo lượng dữ liệu nghiệp vụ thật sự cần, kiểm tra khả năng cursor của driver, giữ tài nguyên/giao dịch sống đúng phạm vi và đo thời gian, bộ nhớ, network theo workload thực tế.
+In JDBC, **`fetchSize` tunes how the driver may fetch data in batches**, **`setMaxRows` caps how many rows the application receives from a statement**, and **`LIMIT`/`FETCH FIRST` limits results at the SQL/DBMS layer**. Do not use fetch size for pagination, do not expect maxRows to always optimize server queries, and do not infer streaming from a single API call. To achieve stable performance, choose SQL syntax matching the business data actually needed, verify driver cursor support, keep resources/transactions alive within proper scopes, and measure time, memory, and network usage under real workloads.

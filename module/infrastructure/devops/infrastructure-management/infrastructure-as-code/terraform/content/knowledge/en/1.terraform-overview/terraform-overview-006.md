@@ -1,26 +1,26 @@
-# Phân biệt Terraform với công cụ quản lý cấu hình và điều phối triển khai
+# Distinguishing Terraform from Configuration Management and Deployment Orchestration Tools
 
-## Bối cảnh: ba lớp công việc trong quản lý hạ tầng
+## Context: Three Layers of Work in Infrastructure Management
 
-Trong thực hành quản lý hạ tầng bằng Terraform và HCL, cần phân biệt ba loại công việc thường xuất hiện cùng nhau: tạo và quản lý tài nguyên hạ tầng, cấu hình hệ điều hành hoặc phần mềm trên máy, và điều phối việc triển khai cũng như vận hành ứng dụng. Các công cụ ở ba nhóm này có thể tích hợp với nhau, nhưng chúng giải quyết những câu hỏi khác nhau.
+In the practice of managing infrastructure with Terraform and HCL, it is necessary to distinguish three types of work that frequently appear together: provisioning and managing infrastructure resources, configuring operating systems or software on machines, and orchestrating application deployments and runtime operations. Tools across these three groups can integrate with each other, but they solve different problems.
 
-Terraform là công cụ **Infrastructure as Code (IaC)**. Ta mô tả trạng thái mong muốn của hạ tầng bằng HCL, khai báo provider và resource, rồi dùng quy trình `plan` và `apply` để xem xét và thực hiện thay đổi. Terraform duy trì state để liên kết các resource trong cấu hình với những đối tượng thực tế do nhà cung cấp quản lý. Nhờ đó, thay đổi hạ tầng có thể được xem xét, lặp lại và đưa vào quy trình kiểm soát phiên bản.
+Terraform is an **Infrastructure as Code (IaC)** tool. You describe the desired state of infrastructure using HCL, declare providers and resources, and use the `plan` and `apply` workflow to review and execute changes. Terraform maintains state to link resources in configuration with real-world objects managed by providers. As a result, infrastructure changes can be reviewed, repeated, and brought into version control workflows.
 
-Trong phạm vi module **DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM**, Terraform là trọng tâm để quản lý vòng đời hạ tầng: từ provider, resource và module đến đồ thị phụ thuộc, state, backend, khóa state, phát hiện drift, kiểm thử thay đổi và tích hợp CI/CD. Để dùng Terraform đúng chỗ, cần hiểu nó khác gì với công cụ quản lý cấu hình và công cụ điều phối triển khai.
+Within the scope of the **DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM** module, Terraform is the focal point for managing the infrastructure lifecycle: from providers, resources, and modules to the dependency graph, state, backends, state locking, drift detection, change testing, and CI/CD integration. To use Terraform in the right place, you must understand how it differs from configuration management tools and deployment orchestration tools.
 
-## Terraform: khai báo và quản lý vòng đời tài nguyên hạ tầng
+## Terraform: Declaring and Managing Infrastructure Resource Lifecycles
 
-Terraform tập trung trả lời câu hỏi: **Những tài nguyên hạ tầng nào cần tồn tại, với thuộc tính nào và có quan hệ phụ thuộc ra sao?** Tài nguyên có thể là mạng ảo, subnet, firewall rule, máy ảo, bucket lưu trữ, cơ sở dữ liệu được quản lý, cụm Kubernetes, bản ghi DNS hoặc quyền truy cập trên một nền tảng.
+Terraform focuses on answering the question: **Which infrastructure resources need to exist, with what attributes, and in what dependency relationships?** Resources can be virtual networks, subnets, firewall rules, virtual machines, storage buckets, managed databases, Kubernetes clusters, DNS records, or access permissions on a platform.
 
-Một cấu hình Terraform thường có các thành phần sau:
+A Terraform configuration typically includes the following components:
 
-- **Provider** kết nối Terraform với API của một nền tảng, chẳng hạn nhà cung cấp đám mây, dịch vụ DNS hoặc một hệ thống khác.
-- **Resource** mô tả một đối tượng mà provider có thể tạo, đọc, cập nhật hoặc xóa.
-- **Module** gom các resource và đầu vào liên quan thành một đơn vị có thể tái sử dụng, ví dụ module mạng hoặc module cơ sở dữ liệu.
-- **State** ghi nhận ánh xạ giữa địa chỉ resource trong cấu hình và đối tượng thực tế, cùng các thuộc tính Terraform cần để lập kế hoạch thay đổi.
-- **Đồ thị phụ thuộc** thể hiện thứ tự mà Terraform cần tuân theo khi thực hiện các thao tác. Terraform suy ra phần lớn quan hệ từ các tham chiếu giữa resource; `depends_on` chỉ nên dùng khi có phụ thuộc thực tế mà tham chiếu không thể biểu đạt.
+- **Provider** connects Terraform to a platform's API, such as a cloud provider, DNS service, or another system.
+- **Resource** describes an object that a provider can create, read, update, or delete.
+- **Module** groups related resources and inputs into a reusable unit, such as a network module or database module.
+- **State** records mappings between resource addresses in configuration and real objects, along with attributes Terraform needs to plan changes.
+- **Dependency graph** represents the ordering Terraform must follow when executing operations. Terraform infers most relationships from references between resources; `depends_on` should only be used when there is a real dependency that references cannot express.
 
-Ví dụ, một cấu hình nhỏ khai báo bucket lưu trữ trên AWS:
+For example, a small configuration declaring a storage bucket on AWS:
 
 ```hcl
 terraform {
@@ -53,100 +53,100 @@ resource "aws_s3_bucket" "logs" {
 }
 ```
 
-Địa chỉ `aws_s3_bucket.logs` là tên resource trong cấu hình. Provider AWS chuyển yêu cầu của Terraform thành thao tác qua API AWS. Khi một resource khác tham chiếu thuộc tính của bucket, Terraform có thể suy ra quan hệ phụ thuộc từ tham chiếu đó và sắp xếp thứ tự thực hiện phù hợp.
+The address `aws_s3_bucket.logs` is the resource name in configuration. The AWS provider translates Terraform's request into AWS API operations. When another resource references an attribute of the bucket, Terraform can infer the dependency relationship from that reference and arrange execution order accordingly.
 
-Quy trình làm việc phổ biến gồm:
+The common workflow consists of:
 
-1. `terraform init` khởi tạo thư mục làm việc, tải provider và chuẩn bị backend đã cấu hình.
-2. `terraform fmt` chuẩn hóa định dạng HCL; có thể dùng `terraform fmt -check` trong CI để kiểm tra.
-3. `terraform validate` kiểm tra cấu trúc và tính hợp lệ của cấu hình trong ngữ cảnh provider đã cài đặt.
-4. `terraform plan` đối chiếu cấu hình với state và thông tin đọc được từ nền tảng, sau đó trình bày các thay đổi dự kiến.
-5. `terraform apply` thực hiện kế hoạch thay đổi sau khi được phê duyệt theo quy trình của nhóm.
+1. `terraform init` initializes the working directory, downloads providers, and prepares the configured backend.
+2. `terraform fmt` standardizes HCL formatting; `terraform fmt -check` can be used in CI to verify formatting.
+3. `terraform validate` validates configuration structure and correctness within the context of installed providers.
+4. `terraform plan` compares configuration against state and information read from the platform, then presents proposed changes.
+5. `terraform apply` executes the change plan after approval following team procedures.
 
-Trong môi trường tự động hóa, có thể lưu kế hoạch bằng `terraform plan -out=tfplan` rồi áp dụng chính kế hoạch đã được xem xét bằng `terraform apply tfplan`. Cách làm này giúp giảm rủi ro kế hoạch bị thay đổi giữa bước review và bước thực thi. Nhóm vẫn cần kiểm soát quyền chạy pipeline, thông tin xác thực và thời điểm áp dụng.
+In automated environments, you can save a plan using `terraform plan -out=tfplan` and then apply the exact reviewed plan with `terraform apply tfplan`. This helps reduce the risk of the plan changing between review and execution. Teams still need to control pipeline execution permissions, credentials, and deployment timing.
 
-Terraform cũng hỗ trợ phát hiện **drift**: trạng thái thực tế của tài nguyên đã khác với cấu hình hoặc state do có thay đổi ngoài quy trình Terraform. Khi chạy plan, Terraform làm mới thông tin từ provider trong phạm vi thao tác của mình và chỉ ra thay đổi cần xử lý. Nhóm cần xác định thay đổi ngoài luồng là chủ ý hay sự cố, sau đó cập nhật cấu hình hoặc đưa tài nguyên về trạng thái mong muốn qua một kế hoạch được xem xét.
+Terraform also supports detecting **drift**: when actual resource state differs from configuration or state due to changes outside the Terraform workflow. When running a plan, Terraform refreshes information from providers within its operational scope and highlights changes to handle. The team must determine whether the out-of-band change was intentional or an incident, then update configuration or restore the resource to desired state via a reviewed plan.
 
-State là dữ liệu vận hành quan trọng. Nó có thể chứa giá trị nhạy cảm, vì vậy cần bảo vệ quyền truy cập, mã hóa khi lưu trữ và truyền tải, cũng như có cơ chế sao lưu hoặc phiên bản hóa phù hợp. Với nhóm nhiều người hoặc pipeline dùng chung, nên dùng remote backend có hỗ trợ khóa state để tránh nhiều tiến trình cùng ghi state. Khả năng khóa phụ thuộc backend được chọn; không nên giả định mọi backend đều có cùng cơ chế. Không đưa state hoặc thông tin bí mật vào kho mã nguồn công khai.
+State is critical operational data. It may contain sensitive values, so you must protect access permissions, encrypt at rest and in transit, and implement appropriate backup or versioning mechanisms. For teams or shared pipelines, use a remote backend supporting state locking to avoid multiple processes writing state concurrently. Locking capabilities depend on the chosen backend; do not assume every backend provides the same mechanism. Never place state or secrets in public repositories.
 
-## Công cụ quản lý cấu hình: chuẩn hóa trạng thái bên trong máy
+## Configuration Management Tools: Standardizing In-Machine State
 
-Công cụ quản lý cấu hình (configuration management) tập trung trả lời câu hỏi: **Một máy hoặc môi trường đã cài đúng phần mềm, thiết lập và chính sách cần thiết chưa?** Công việc thường bao gồm cài gói, tạo người dùng, quản lý file cấu hình, thiết lập dịch vụ, áp dụng bản vá và bảo đảm một nhóm máy có cấu hình nhất quán.
+Configuration management tools focus on answering the question: **Does a machine or environment have the right software, settings, and policies installed and configured?** Tasks often include installing packages, creating users, managing configuration files, configuring services, applying patches, and ensuring a group of machines stays consistently configured.
 
-Các công cụ thường gặp gồm Ansible, Puppet, Chef và Salt. Tùy công cụ, cách mô tả có thể thiên về tác vụ, trạng thái khai báo hoặc mô hình kết hợp. Điểm chung là chúng quản lý cấu hình bên trong máy hoặc trên các node được quản lý. Chúng thường được dùng sau khi máy ảo hoặc máy chủ đã được tạo, nhưng cũng có thể hỗ trợ một số thao tác cấp phát tài nguyên thông qua module hay plugin.
+Common tools include Ansible, Puppet, Chef, and Salt. Depending on the tool, descriptions can lean toward imperative tasks, declarative state, or a hybrid model. Their common ground is managing configuration inside machines or on managed nodes. They are often used after virtual machines or servers have been created, though they can also support some resource provisioning operations via modules or plugins.
 
-Ví dụ, sau khi Terraform tạo một máy ảo Linux, Ansible có thể:
+For example, after Terraform creates a Linux virtual machine, Ansible can:
 
-- cài Nginx và các gói hệ thống cần thiết;
-- tạo tài khoản dịch vụ và phân quyền thư mục;
-- triển khai file cấu hình Nginx từ template;
-- bật dịch vụ và xác minh dịch vụ đang chạy.
+- install Nginx and required system packages;
+- create service accounts and set directory permissions;
+- deploy Nginx configuration files from templates;
+- enable the service and verify it is running.
 
-Đây là phần việc khác với việc tạo máy ảo, subnet hay security group. Terraform quản lý vòng đời của các tài nguyên đó qua API của nền tảng; Ansible quản lý trạng thái phần mềm và hệ điều hành trên máy, thường thông qua SSH hoặc cơ chế kết nối tương ứng.
+This is distinct from creating the virtual machine, subnet, or security group. Terraform manages the lifecycle of those resources through the platform's API; Ansible manages software and OS state on the machine, typically over SSH or an equivalent connection mechanism.
 
-Ranh giới không tuyệt đối. Ansible có thể gọi API để tạo máy ảo hoặc điều phối nhiều bước tự động hóa; Terraform cũng có provider quản lý một số cấu hình ở tầng nền tảng. Tuy nhiên, dùng Terraform để chạy hàng loạt lệnh cài đặt bên trong máy thường làm cấu hình khó dự đoán và khó quản lý hơn. Provisioner của Terraform có phạm vi sử dụng hạn chế; với khởi tạo máy mới, nên cân nhắc image đã chuẩn bị, cloud-init hoặc một công cụ quản lý cấu hình chuyên dụng.
+The boundary is not absolute. Ansible can call APIs to create virtual machines or orchestrate multi-step automation; Terraform also has providers that manage some platform-level configurations. However, using Terraform to run sequences of in-machine installation commands typically makes configurations harder to predict and manage. Terraform provisioners have narrow applicability; for initializing new machines, consider pre-built images, cloud-init, or a dedicated configuration management tool.
 
-## Công cụ điều phối triển khai: phối hợp các bước và trạng thái chạy ứng dụng
+## Deployment Orchestration Tools: Coordinating Steps and Application Runtime State
 
-Công cụ điều phối triển khai (deployment orchestration) trả lời câu hỏi: **Các thành phần cần được triển khai theo trình tự nào, chạy ở đâu, mở rộng ra sao và làm thế nào để duy trì dịch vụ khi có thay đổi?** Tùy tầng hệ thống, công việc này có thể do pipeline CI/CD, nền tảng điều phối container hoặc công cụ GitOps đảm nhiệm.
+Deployment orchestration tools answer the question: **In what order should components be deployed, where should they run, how should they scale, and how is service continuity maintained during changes?** Depending on the system layer, this work can be handled by CI/CD pipelines, container orchestration platforms, or GitOps tools.
 
-Một số ví dụ tiêu biểu:
+Representative examples include:
 
-- **Pipeline CI/CD** như GitHub Actions hoặc GitLab CI phối hợp các bước kiểm thử, đóng gói, phê duyệt và triển khai. Pipeline có thể chạy Terraform để thay đổi hạ tầng, sau đó gọi quy trình phát hành ứng dụng.
-- **Kubernetes** điều phối workload container tại thời gian chạy: lập lịch Pod lên node, duy trì số bản sao mong muốn, khởi động lại workload theo chính sách và hỗ trợ cập nhật ứng dụng.
-- **Helm** đóng gói và cấu hình các manifest Kubernetes để triển khai ứng dụng theo phiên bản.
-- **Argo CD** hỗ trợ GitOps bằng cách theo dõi trạng thái khai báo trong Git và đồng bộ tài nguyên Kubernetes về trạng thái đó.
+- **CI/CD pipelines** such as GitHub Actions or GitLab CI coordinate testing, packaging, approval, and deployment steps. A pipeline might run Terraform to change infrastructure and then trigger the application release workflow.
+- **Kubernetes** orchestrates container workloads at runtime: scheduling Pods onto nodes, maintaining desired replica counts, restarting workloads per policy, and supporting application updates.
+- **Helm** packages and configures Kubernetes manifests for versioned application deployments.
+- **Argo CD** enables GitOps by watching declarative state in Git and synchronizing Kubernetes resources to that state.
 
-Terraform có thể tạo cụm Kubernetes, node pool, mạng, quyền truy cập và một số tài nguyên Kubernetes thông qua provider. Tuy vậy, việc giữ ứng dụng có đủ số Pod, thay thế Pod lỗi hay phân phối lưu lượng là trách nhiệm của Kubernetes ở thời gian chạy. Đồ thị phụ thuộc của Terraform chỉ điều phối thứ tự các thao tác trong một lần thực thi kế hoạch; nó không thay thế bộ điều khiển liên tục của Kubernetes hoặc quy trình phát hành ứng dụng.
+Terraform can create a Kubernetes cluster, node pools, networking, access permissions, and certain Kubernetes resources via providers. However, keeping enough application Pods running, replacing failed Pods, or distributing traffic is Kubernetes' responsibility at runtime. Terraform's dependency graph only coordinates operation order during a single plan execution; it does not replace Kubernetes' continuous reconciliation loop or application release workflows.
 
-## So sánh theo mục tiêu và phạm vi quản lý
+## Comparison by Goal and Management Scope
 
-| Tiêu chí | Terraform | Quản lý cấu hình | Điều phối triển khai |
+| Criterion | Terraform | Configuration Management | Deployment Orchestration |
 |---|---|---|---|
-| Câu hỏi chính | Tài nguyên hạ tầng nào cần tồn tại và có thuộc tính gì? | Máy cần cài đặt và cấu hình những gì? | Các thành phần được phát hành, chạy và phối hợp như thế nào? |
-| Đối tượng thường quản lý | Mạng, máy ảo, quyền, lưu trữ, cơ sở dữ liệu, cụm nền tảng | Gói phần mềm, file, tài khoản, dịch vụ, thiết lập hệ điều hành | Pipeline, workload, Pod, bản phát hành, rollout, trạng thái ứng dụng |
-| Cách tương tác phổ biến | Provider gọi API của nền tảng | Agent, SSH, WinRM hoặc API của node | API điều khiển, pipeline, bộ điều khiển liên tục hoặc GitOps |
-| Trạng thái được quan tâm | State Terraform và trạng thái tài nguyên từ provider | Cấu hình thực tế trên từng máy hoặc node | Trạng thái triển khai, trạng thái workload và tiến trình phát hành |
-| Ví dụ công cụ | Terraform | Ansible, Puppet, Chef, Salt | Kubernetes, Helm, Argo CD, GitHub Actions, GitLab CI |
-| Kết quả điển hình | Hạ tầng được tạo hoặc cập nhật theo kế hoạch | Máy có cấu hình phần mềm nhất quán | Ứng dụng được phát hành và duy trì theo chính sách vận hành |
+| Primary question | Which infrastructure resources must exist and with what attributes? | What needs to be installed and configured on machines? | How are components released, run, and coordinated? |
+| Typically managed objects | Networks, virtual machines, permissions, storage, databases, platform clusters | Software packages, files, accounts, services, OS settings | Pipelines, workloads, Pods, releases, rollouts, application state |
+| Common interaction method | Providers calling platform APIs | Agents, SSH, WinRM, or node APIs | Control-plane APIs, pipelines, continuous controllers, or GitOps |
+| State of interest | Terraform state and resource status from providers | Actual configuration on each machine or node | Deployment status, workload health, and release progress |
+| Example tools | Terraform | Ansible, Puppet, Chef, Salt | Kubernetes, Helm, Argo CD, GitHub Actions, GitLab CI |
+| Typical outcome | Infrastructure created or updated according to a plan | Machines have consistent software configurations | Applications released and maintained per operational policy |
 
-Bảng trên mô tả trọng tâm thường gặp, không phải giới hạn tuyệt đối của từng sản phẩm. Một công cụ có thể đảm nhiệm nhiều vai trò. Chẳng hạn, Ansible vừa quản lý cấu hình vừa có thể điều phối chuỗi tác vụ; pipeline CI/CD có thể gọi cả Terraform lẫn Ansible; Terraform có thể quản lý tài nguyên trên nhiều nền tảng thông qua provider. Khi chọn công cụ, hãy xét đối tượng cần quản lý, vòng đời của đối tượng và nơi nhóm muốn đặt nguồn trạng thái chuẩn.
+The table above describes common focal areas, not strict boundaries of each product. One tool may play multiple roles. For instance, Ansible can both manage configuration and orchestrate task sequences; a CI/CD pipeline can invoke both Terraform and Ansible; Terraform can manage resources across many platforms through providers. When choosing a tool, examine the object to be managed, the object's lifecycle, and where the team wants the source of truth to reside.
 
-## Ví dụ phối hợp trong một quy trình triển khai
+## Example of Collaboration in a Deployment Workflow
 
-Giả sử nhóm cần triển khai một dịch vụ web trên Kubernetes chạy trong đám mây. Có thể chia trách nhiệm như sau:
+Suppose a team needs to deploy a web service on Kubernetes running in the cloud. Responsibilities can be divided as follows:
 
-1. **Terraform tạo nền tảng:** khai báo mạng, subnet, quyền truy cập, cụm Kubernetes và node pool. Cấu hình được review qua `plan`, áp dụng có kiểm soát, state lưu trong remote backend phù hợp.
-2. **Công cụ quản lý cấu hình chuẩn bị máy khi cần:** nếu nhóm có máy ảo tự quản lý bên ngoài node pool, Ansible có thể cài gói, cấu hình hệ điều hành, thiết lập giám sát và bảo đảm dịch vụ nền tảng hoạt động. Với máy hoặc image mới, cloud-init hay quy trình tạo image cũng có thể đảm nhiệm phần khởi tạo.
-3. **Pipeline xây dựng và kiểm thử ứng dụng:** pipeline chạy unit test, kiểm tra bảo mật, tạo image container và đẩy image lên registry.
-4. **Công cụ triển khai cập nhật workload:** Helm hoặc Argo CD cập nhật manifest; Kubernetes lập lịch Pod, duy trì số bản sao và thực hiện rollout theo cấu hình.
-5. **Theo dõi và xử lý thay đổi:** nhóm quan sát tình trạng ứng dụng, kiểm tra drift của hạ tầng bằng Terraform plan và quản lý mỗi thay đổi qua đúng quy trình sở hữu của nó.
+1. **Terraform provisions the foundation:** declares networks, subnets, access permissions, the Kubernetes cluster, and node pools. Configuration is reviewed via `plan`, applied under control, and state is stored in a suitable remote backend.
+2. **Configuration management prepares machines when needed:** if the team has self-managed virtual machines outside node pools, Ansible can install packages, configure the OS, set up monitoring, and ensure base services operate. For new machines or images, cloud-init or image-building pipelines can also handle initialization.
+3. **Pipeline builds and tests the application:** the pipeline runs unit tests, security checks, builds container images, and pushes images to a registry.
+4. **Deployment tool updates workloads:** Helm or Argo CD updates manifests; Kubernetes schedules Pods, maintains replica counts, and executes rollouts as configured.
+5. **Monitoring and change handling:** the team observes application health, checks infrastructure drift using Terraform plans, and handles each change through its owning workflow.
 
-Trong quy trình này, Terraform tạo và thay đổi nền tảng để ứng dụng có nơi chạy. Công cụ quản lý cấu hình chuẩn hóa các máy thuộc phạm vi của nó. Pipeline và nền tảng điều phối triển khai đưa phiên bản ứng dụng đến môi trường chạy và duy trì workload. Các bước liên kết với nhau, nhưng mỗi bước có đối tượng và trạng thái cần kiểm soát riêng.
+In this workflow, Terraform creates and updates the foundation so the application has a place to run. Configuration management standardizes machines within its scope. Pipelines and deployment orchestrators deliver application versions to the runtime environment and sustain workloads. The steps connect together, yet each step has its own objects and state to control.
 
-## Chọn công cụ theo loại thay đổi
+## Choosing Tools by Type of Change
 
-Khi nhận một yêu cầu thay đổi, có thể bắt đầu bằng cách xác định đối tượng trực tiếp bị thay đổi:
+When receiving a change request, start by identifying the object directly being modified:
 
-- Nếu cần thêm subnet, điều chỉnh rule mạng, tạo bucket hoặc thay đổi cấu hình cụm nền tảng, hãy xem xét Terraform và provider tương ứng.
-- Nếu cần cài thêm gói, thay file cấu hình, tạo tài khoản hoặc sửa dịch vụ trên máy chủ, hãy xem xét công cụ quản lý cấu hình.
-- Nếu cần phát hành phiên bản ứng dụng, tăng số bản sao, cập nhật workload, kiểm soát rollout hoặc phối hợp kiểm thử và phê duyệt, hãy xem xét pipeline CI/CD và nền tảng điều phối triển khai phù hợp.
-- Nếu một yêu cầu đi qua nhiều lớp, hãy tách thành các thay đổi có chủ sở hữu và nguồn trạng thái rõ ràng, sau đó kết nối chúng bằng pipeline hoặc giao diện tự động hóa.
+- If you need to add subnets, adjust network rules, create buckets, or change platform cluster settings, consider Terraform and the appropriate provider.
+- If you need to install extra packages, swap configuration files, create accounts, or modify services on a server, consider a configuration management tool.
+- If you need to release an application version, increase replica counts, update workloads, control rollouts, or coordinate tests and approvals, consider a CI/CD pipeline and an appropriate deployment orchestrator.
+- If a request spans multiple layers, split it into changes with clear owners and sources of truth, then connect them using pipelines or automation interfaces.
 
-Ví dụ, yêu cầu “tăng khả năng chịu tải của dịch vụ” có thể bao gồm tăng kích thước node hoặc bổ sung node pool (thay đổi hạ tầng qua Terraform), điều chỉnh tham số hệ điều hành trên máy tự quản lý (quản lý cấu hình), và tăng số bản sao ứng dụng (điều phối workload qua Kubernetes). Cần xác định đúng lớp cho từng thay đổi để tránh hai công cụ cùng cố gắng quản lý một thuộc tính hoặc làm cho trạng thái thực tế khó giải thích.
+For example, a request to "increase service load capacity" might include increasing node size or adding a node pool (infrastructure change via Terraform), tuning OS parameters on self-managed machines (configuration management), and increasing application replicas (workload orchestration via Kubernetes). Identify the right layer for each change to avoid having two tools trying to manage the same attribute or making actual state difficult to explain.
 
-## Những nhầm lẫn thường gặp
+## Common Misconceptions
 
-**Coi Terraform là công cụ cài đặt và cấu hình mọi thứ.** Terraform có thể khởi chạy lệnh thông qua một số cơ chế, nhưng mục tiêu chính của nó là quản lý tài nguyên qua provider và state. Các tác vụ cấu hình bên trong máy thường phù hợp hơn với cloud-init, image dựng sẵn hoặc công cụ quản lý cấu hình.
+**Treating Terraform as a tool to install and configure everything.** Terraform can invoke commands through certain mechanisms, but its primary goal is managing resources through providers and state. In-machine configuration tasks are usually better suited for cloud-init, pre-built images, or configuration management tools.
 
-**Coi `depends_on` là bộ điều phối toàn bộ triển khai.** `depends_on` bổ sung quan hệ phụ thuộc giữa các resource trong đồ thị Terraform. Nó không quản lý sức khỏe ứng dụng, chờ rollout ổn định, tự phục hồi workload hay điều phối quy trình phát hành nhiều giai đoạn.
+**Treating `depends_on` as a full deployment orchestrator.** `depends_on` adds dependency edges between resources in Terraform's graph. It does not check application health, wait for rollout stability, self-heal workloads, or orchestrate multi-stage release workflows.
 
-**Dùng Terraform để quản lý từng thay đổi ngắn hạn của workload.** Những đối tượng có vòng đời động như Pod thường do Kubernetes quản lý. Terraform phù hợp hơn với nền tảng và tài nguyên có vòng đời hạ tầng; nếu dùng provider để quản lý tài nguyên Kubernetes, cần phân định rõ phần nào do Terraform sở hữu và phần nào do công cụ GitOps hoặc bộ điều khiển ứng dụng sở hữu.
+**Using Terraform to manage short-lived workload changes.** Objects with dynamic lifecycles like Pods are usually managed by Kubernetes. Terraform is better suited for foundational platforms and resources with infrastructure lifecycles; if using a provider to manage Kubernetes resources, clearly define which parts Terraform owns and which parts GitOps tools or application controllers own.
 
-**Cho rằng chạy `apply` là hoàn tất triển khai ứng dụng.** `apply` hoàn tất các thay đổi trong kế hoạch Terraform khi thao tác thành công. Điều đó không tự chứng minh ứng dụng đã khởi động đúng, đáp ứng kiểm tra sức khỏe hoặc phục vụ lưu lượng. Các kiểm tra sau triển khai cần thuộc quy trình CI/CD và hệ thống quan sát phù hợp.
+**Assuming running `apply` completes application deployment.** `apply` finishes the changes in a Terraform plan when operations succeed. That alone does not prove the application started properly, passed health checks, or is serving traffic. Post-deployment verification belongs in the CI/CD pipeline and appropriate observability systems.
 
-**Bỏ qua state và thay đổi ngoài luồng.** Khi nhiều người cùng thao tác hoặc có người chỉnh sửa tài nguyên trực tiếp trên giao diện nhà cung cấp, state và thực tế có thể lệch nhau. Remote backend, khóa state, quyền truy cập phù hợp và kiểm tra plan giúp giảm xung đột; drift cần được điều tra và xử lý có chủ đích.
+**Ignoring state and out-of-band changes.** When multiple people operate concurrently or someone edits resources directly in a provider console, state and reality can diverge. Remote backends, state locking, proper access controls, and plan checks help reduce conflicts; drift must be investigated and handled intentionally.
 
-## Kết luận
+## Conclusion
 
-Terraform quản lý vòng đời tài nguyên hạ tầng bằng cấu hình HCL, provider, resource, module và state. Công cụ quản lý cấu hình chuẩn hóa phần mềm và thiết lập bên trong máy. Công cụ điều phối triển khai phối hợp việc phát hành và duy trì ứng dụng ở thời gian chạy. Hiểu rõ đối tượng và trạng thái của từng lớp giúp nhóm thiết kế quy trình IaC và CI/CD có thể kiểm tra, kiểm soát thay đổi, phát hiện drift và vận hành nhất quán.
+Terraform manages the lifecycle of infrastructure resources using HCL configuration, providers, resources, modules, and state. Configuration management tools standardize software and settings inside machines. Deployment orchestration tools coordinate releasing and maintaining applications at runtime. Understanding the objects and state of each layer helps teams design IaC and CI/CD workflows that can validate changes, enforce controls, detect drift, and operate consistently.

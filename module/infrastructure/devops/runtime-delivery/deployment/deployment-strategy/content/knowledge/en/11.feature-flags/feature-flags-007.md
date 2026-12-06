@@ -1,98 +1,98 @@
-# Phối hợp nhiều cờ và kiểm soát số tổ hợp cần kiểm thử
+# Coordinating Multiple Flags and Controlling Combinatorial Test Explosion
 
-**Chương: Cờ tính năng**
+**Chapter: Feature Flags**
 
-Bài học thuộc dịch vụ `DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY`. Feature flag cho phép bật, tắt hoặc điều chỉnh một hành vi mà không nhất thiết phải triển khai lại ứng dụng. Khi một dịch vụ có nhiều cờ cùng tác động đến luồng xử lý, số trạng thái có thể tăng rất nhanh. Nếu kiểm thử mọi tổ hợp, chi phí có thể vượt khả năng của nhóm; nếu chỉ kiểm tra từng cờ riêng lẻ, lỗi tương tác giữa các cờ dễ bị bỏ sót.
+This lesson belongs to `DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY`. Feature flags allow enabling, disabling, or tuning a behavior without necessarily redeploying the application. When a service has multiple flags affecting its execution flow simultaneously, the number of possible states grows rapidly. Testing every combination can exceed team capacity; testing each flag only in isolation easily misses cross-flag interaction bugs.
 
-Mục tiêu là chọn tập tổ hợp có căn cứ: mô hình hóa phụ thuộc và ràng buộc giữa các cờ, dùng pairwise hoặc higher-order testing khi phù hợp, ưu tiên các tổ hợp có rủi ro cao, đồng thời quản lý vòng đời cờ để giảm số trạng thái cần duy trì.
+The goal is selecting a justified test set: modeling dependencies and constraints among flags, applying pairwise or higher-order testing where appropriate, prioritizing high-risk combinations, and managing flag lifecycles to shrink the state space you must maintain.
 
-## 1. Vì sao số tổ hợp tăng nhanh?
+## 1. Why Does the Number of Combinations Grow Rapidly?
 
-Một cờ Boolean có hai trạng thái: bật và tắt. Với n cờ độc lập, số tổ hợp là:
+A boolean flag has two states: on and off. With $n$ independent flags, the number of combinations is:
 
 ```text
-Số tổ hợp = 2^n
+Number of combinations = 2^n
 ```
 
-| Số cờ Boolean | Số tổ hợp |
-|---:|---:|
+| Boolean Flags | Combinations |
+| ---: | ---: |
 | 1 | 2 |
 | 4 | 16 |
 | 6 | 64 |
 | 8 | 256 |
-| 10 | 1.024 |
-| 12 | 4.096 |
-| 15 | 32.768 |
-| 20 | 1.048.576 |
+| 10 | 1,024 |
+| 12 | 4,096 |
+| 15 | 32,768 |
+| 20 | 1,048,576 |
 
-Nếu một số cờ có nhiều hơn hai giá trị, số tổ hợp còn tăng nhanh hơn. Ví dụ, 8 cờ, mỗi cờ có 3 mức, tạo ra:
+If some flags take more than two values, combinations grow even faster. For instance, 8 flags with 3 values each yield:
 
 ```text
-3^8 = 6.561 tổ hợp
+3^8 = 6,561 combinations
 ```
 
-Trong thực tế, cờ có thể biểu diễn nhiều kiểu:
+In practice, flags represent several types:
 
-- Boolean: bật/tắt.
-- Variant: chọn thuật toán A, B hoặc C.
-- Percentage: phân bổ 0%, 10%, 50% hoặc 100%.
-- Targeting rule: bật theo user, tenant, region hoặc nhóm nội bộ.
-- Configuration flag: thay đổi timeout, giới hạn hoặc ngưỡng xử lý.
+- Boolean: on/off.
+- Variant: choosing algorithm A, B, or C.
+- Percentage: 0%, 10%, 50%, or 100% allocation.
+- Targeting rule: enabled by user, tenant, region, or internal group.
+- Configuration flag: adjusting timeouts, limits, or processing thresholds.
 
-Không phải mọi tổ hợp đều hợp lệ hoặc có ý nghĩa. Một số cờ phụ thuộc cờ khác; một số loại trừ lẫn nhau; một số chỉ hoạt động trên một phiên bản schema hoặc một nhóm người dùng. Vì vậy, cần mô hình hóa không gian trạng thái trước khi tính số test.
+Not every combination is valid or meaningful. Some flags depend on others; some are mutually exclusive; some operate only on a specific schema version or user segment. Model the state space first before counting tests.
 
-## 2. Lập danh mục cờ và xác định phạm vi ảnh hưởng
+## 2. Building a Flag Inventory and Identifying Blast Radius
 
-Trước khi xây dựng ma trận kiểm thử, lập danh mục các cờ đang tác động đến dịch vụ.
+Before constructing a test matrix, catalog all flags affecting the service.
 
-| Thuộc tính | Nội dung cần ghi |
-|---|---|
-| Flag key | Tên ổn định, duy nhất của cờ |
-| Mục đích | Hành vi hoặc quyết định được kiểm soát |
-| Kiểu giá trị | Boolean, variant, percentage hoặc rule |
-| Giá trị mặc định | Hành vi khi không có cấu hình hoặc provider lỗi |
-| Owner | Nhóm chịu trách nhiệm |
-| Phạm vi | Service, route, tenant, user hoặc region |
-| Dependency | Các cờ hoặc điều kiện phải có trước |
-| Exclusion | Cờ hoặc chế độ không được bật đồng thời |
-| Data impact | Ảnh hưởng schema, cache, event hoặc dữ liệu |
-| Risk | Mức độ ảnh hưởng nếu tổ hợp gây lỗi |
-| Lifecycle | Release, experiment, operational, permission hoặc loại khác |
-| Expiry / review date | Ngày cần đánh giá hoặc gỡ cờ |
+| Attribute | Information to Record |
+| --- | --- |
+| Flag key | Stable, unique flag identifier |
+| Purpose | Behavior or decision controlled |
+| Value type | Boolean, variant, percentage, or rule |
+| Default value | Behavior when config is missing or provider fails |
+| Owner | Accountable team |
+| Scope | Service, route, tenant, user, or region |
+| Dependency | Flags or preconditions required beforehand |
+| Exclusion | Flags or modes that must not be enabled simultaneously |
+| Data impact | Schema, cache, event, or data effects |
+| Risk | Severity if a combination fails |
+| Lifecycle | Release, experiment, operational, permission, or other type |
+| Expiry / review date | Date to evaluate or remove the flag |
 
-Nên nhóm cờ theo hành vi và vùng ảnh hưởng. Ví dụ, các cờ cùng thay đổi checkout, pricing và payment thường có khả năng tương tác cao hơn một cờ chỉ đổi màu giao diện.
+Group flags by behavior and impact domain. For example, flags modifying checkout, pricing, and payment are far more likely to interact than a flag changing UI colors.
 
-Không dùng tên cờ làm tài liệu duy nhất. Cần mô tả ý nghĩa, giá trị hợp lệ, owner và các quan hệ phụ thuộc để người viết test hiểu được cấu hình thực tế.
+Never treat flag names as sufficient documentation. Document meaning, valid values, owners, and dependencies so test authors understand real configurations.
 
-## 3. Mô hình hóa dependency và constraint
+## 3. Modeling Dependencies and Constraints
 
-Hai loại quan hệ thường gặp:
+Two common relationships:
 
-- **Dependency:** cờ A chỉ có ý nghĩa hoặc được phép bật khi cờ B đã bật.
-- **Exclusion:** hai cờ hoặc hai variant không được bật cùng lúc.
+- **Dependency:** flag A is only meaningful or allowed when flag B is already enabled.
+- **Exclusion:** two flags or variants must not be enabled at the same time.
 
-Ví dụ một dịch vụ checkout có bốn cờ:
+Consider a checkout service with four flags:
 
-| Ký hiệu | Flag | Ý nghĩa |
-|---|---|---|
-| C | `checkout_v2` | Bật luồng checkout mới |
-| P | `pricing_v2` | Bật bộ tính giá mới |
-| R | `risk_engine_v2` | Bật bộ đánh giá rủi ro mới |
-| A | `async_invoice` | Phát hành hóa đơn bất đồng bộ |
+| Symbol | Flag | Meaning |
+| --- | --- | --- |
+| C | `checkout_v2` | Enables new checkout flow |
+| P | `pricing_v2` | Enables new pricing engine |
+| R | `risk_engine_v2` | Enables new risk scoring engine |
+| A | `async_invoice` | Issues invoices asynchronously |
 
-Ràng buộc:
+Constraints:
 
-- `checkout_v2 = on` yêu cầu `pricing_v2 = on`.
-- `risk_engine_v2` và `async_invoice` độc lập trong ví dụ này.
-- Nếu pricing v2 chưa hỗ trợ schema hiện tại, checkout v2 không được bật.
+- `checkout_v2 = on` requires `pricing_v2 = on`.
+- `risk_engine_v2` and `async_invoice` are independent in this example.
+- If `pricing_v2` does not yet support the current schema, `checkout_v2` must not be enabled.
 
-Có thể biểu diễn điều kiện hợp lệ:
+Valid conditions can be expressed as:
 
 ~~~text
 checkout_v2 == on  =>  pricing_v2 == on
 ~~~
 
-Một số dạng constraint khác:
+Other constraint examples:
 
 ~~~text
 new_payment == on  => payment_api_version == v3
@@ -101,34 +101,34 @@ region == "EU"     => privacy_policy == "strict"
 variant != "B"     => experiment_group != "B"
 ~~~
 
-Constraint cần được kiểm tra ở cả nơi cấu hình cờ và trong test. Nếu hệ thống cho phép cấu hình không hợp lệ, nên có validation hoặc guardrail để ngăn release tiếp tục.
+Enforce constraints both in flag configuration and in tests. If the system permits invalid combinations, add validation or guardrails to block releases from proceeding.
 
-Không được tự loại bỏ tổ hợp chỉ vì hiếm gặp. Một tổ hợp có thể ít xuất hiện nhưng lại đại diện cho luồng thanh toán, phân quyền hoặc migration dữ liệu quan trọng.
+Never discard a combination merely because it seems rare. An uncommon combination might still represent a critical payment, authorization, or data migration path.
 
-## 4. Exhaustive testing: khi nào kiểm thử toàn bộ?
+## 4. Exhaustive Testing: When to Test Every Combination
 
-Exhaustive testing chạy tất cả tổ hợp hợp lệ. Đây là lựa chọn tốt khi không gian trạng thái nhỏ và mỗi tổ hợp có thể kiểm tra với chi phí chấp nhận được.
+Exhaustive testing runs every valid combination. It is the best option when the state space is small and each combination can be tested at acceptable cost.
 
-Nên dùng exhaustive khi:
+Use exhaustive testing when:
 
-- Có ít cờ hoặc ít variant.
-- Logic có ảnh hưởng cao đến tiền, quyền truy cập hoặc tính toàn vẹn dữ liệu.
-- Các cờ phụ thuộc chặt chẽ và số tổ hợp hợp lệ đã giảm đáng kể.
-- Có thể chạy test tự động nhanh, ổn định.
-- Cần kiểm chứng đầy đủ một tập trạng thái quan trọng trước cutover.
+- Flag or variant counts are low.
+- Logic heavily impacts money, access control, or data integrity.
+- Flags have tight dependencies that shrink valid combinations significantly.
+- Automated tests execute fast and reliably.
+- A critical state set must be fully verified prior to cutover.
 
-Ví dụ 4 cờ Boolean độc lập có 16 tổ hợp, thường có thể kiểm thử toàn bộ ở mức unit hoặc integration. Nếu có 15 cờ độc lập, 32.768 tổ hợp có thể làm test suite chậm và khó phân tích; cần giảm không gian bằng constraint, pairwise và kiểm thử dựa trên rủi ro.
+For instance, 4 independent boolean flags have 16 combinations, easily covered at unit or integration level. With 15 independent flags, 32,768 combinations make test suites slow and hard to triage; narrow the space using constraints, pairwise coverage, and risk-based testing.
 
-Exhaustive trên trạng thái flag không có nghĩa mọi dữ liệu, user, route và concurrency đều đã được kiểm thử. Cần ghi rõ chiều nào đã được bao phủ.
+Exhaustive coverage across flag states does not mean all data inputs, users, routes, and concurrency conditions are covered. Document explicitly which dimensions are covered.
 
-## 5. Pairwise testing: kiểm tra mọi cặp giá trị
+## 5. Pairwise Testing: Covering Every Pair of Values
 
-Pairwise testing chọn một tập test sao cho mọi cặp giá trị hợp lệ của mọi cặp cờ đều xuất hiện ít nhất một lần. Phương pháp này dựa trên nhận định thực tế rằng nhiều lỗi tương tác xuất phát từ sự kết hợp của hai yếu tố.
+Pairwise testing selects a test suite such that every valid pair of values across every pair of flags appears at least once. It builds on the practical observation that most interaction bugs stem from two factors combining.
 
-Ví dụ với bốn cờ C, P, R, A và constraint C bật thì P phải bật, một tập test pairwise minh họa:
+For our four flags C, P, R, A with constraint $C \Rightarrow P$, an illustrative pairwise test set looks like:
 
 | Test | C: checkout v2 | P: pricing v2 | R: risk v2 | A: async invoice |
-|---:|---|---|---|---|
+| ---: | --- | --- | --- | --- |
 | 1 | Off | Off | Off | Off |
 | 2 | Off | Off | On | On |
 | 3 | Off | On | Off | On |
@@ -138,96 +138,96 @@ Ví dụ với bốn cờ C, P, R, A và constraint C bật thì P phải bật,
 | 7 | Off | Off | On | Off |
 | 8 | On | On | Off | On |
 
-Ma trận này chỉ minh họa một tập bao phủ các cặp giá trị có thể có trong mô hình trên. Tất cả hàng đều thỏa constraint C ⇒ P. Khi xây dựng test suite thực tế, nên dùng công cụ sinh covering array và xác minh lại coverage sau khi áp constraint.
+This matrix merely illustrates a set covering valid value pairs in the model above. Every row satisfies $C \Rightarrow P$. In real test suites, use a covering-array generator and re-verify pair coverage after applying constraints.
 
-Ưu điểm:
+Advantages:
 
-- Giảm số test so với exhaustive.
-- Bao phủ mọi cặp trạng thái hợp lệ.
-- Phù hợp với nhiều cờ Boolean hoặc variant.
-- Dễ chạy trong CI hơn khi số cờ lớn.
+- Shrinks test count compared to exhaustive testing.
+- Covers every valid two-flag state pair.
+- Fits many boolean or multi-variant flags well.
+- Easier to run in CI as flag counts grow.
 
-Giới hạn:
+Limitations:
 
-- Không bảo đảm phát hiện lỗi chỉ xuất hiện khi ba hoặc nhiều cờ tương tác.
-- Không tự bao phủ dữ liệu, role, region, browser hoặc concurrency nếu các chiều này không được đưa vào mô hình.
-- Kết quả phụ thuộc chất lượng constraint và mô hình giá trị đầu vào.
+- Does not guarantee catching bugs triggered only when three or more flags interact.
+- Does not automatically cover data inputs, roles, regions, browsers, or concurrency unless modeled as dimensions.
+- Output quality depends on constraint accuracy and input value modeling.
 
-Pairwise là mức bao phủ mặc định hữu ích, không phải bằng chứng rằng mọi tổ hợp nguy hiểm đều đã được kiểm tra.
+Pairwise coverage is a solid baseline, not proof that every hazardous combination has been checked.
 
-## 6. Higher-order testing: khi cần kiểm tra tương tác 3-way hoặc nhiều hơn
+## 6. Higher-Order Testing: When 3-Way or Higher Interactions Matter
 
-Một số lỗi chỉ xuất hiện khi ba hoặc nhiều điều kiện cùng đúng. Ví dụ:
+Some bugs surface only when three or more conditions hold simultaneously. Examples:
 
-- Checkout v2 + pricing v2 + risk engine v2 gây sai tổng tiền.
-- Cache mới + async invoice + retry tạo hóa đơn trùng.
-- Permission flag + tenant targeting + API v3 làm lộ dữ liệu.
-- Feature flag mới + schema migration + worker cũ làm mất event.
+- `checkout_v2` + `pricing_v2` + `risk_engine_v2` miscalculates totals.
+- New cache + `async_invoice` + retries creates duplicate invoices.
+- Permission flag + tenant targeting + API v3 leaks data.
+- New feature flag + schema migration + legacy worker drops events.
 
-Higher-order testing kiểm tra mọi tổ hợp của k cờ tại một thời điểm:
+Higher-order testing checks every valid combination of $k$ flags at once:
 
 - 2-way: pairwise.
-- 3-way: mọi bộ ba giá trị hợp lệ.
-- 4-way: mọi bộ bốn giá trị hợp lệ.
+- 3-way: every valid triple of values.
+- 4-way: every valid quadruple of values.
 
-Tăng k làm số test tăng đáng kể, nhưng có thể tập trung vào nhóm cờ có tương tác rủi ro cao thay vì áp dụng cho toàn bộ hệ thống.
+Increasing $k$ grows test counts sharply, so focus higher $k$ on high-risk flag clusters rather than the entire system.
 
-Ví dụ, dùng pairwise cho toàn bộ 12 cờ, nhưng dùng 3-way cho nhóm `checkout_v2`, `pricing_v2`, `risk_engine_v2`, `payment_api_v3` vì nhóm này cùng ảnh hưởng đến giao dịch.
+For example, apply pairwise across all 12 flags, while running 3-way across `{checkout_v2, pricing_v2, risk_engine_v2, payment_api_v3}` because those four jointly affect transactions.
 
-Chọn mức k theo:
+Select $k$ based on:
 
-- Mức độ nghiêm trọng nếu lỗi xảy ra.
-- Số cờ cùng tác động một luồng.
-- Lịch sử incident và bug tương tác.
-- Mức phụ thuộc dữ liệu hoặc schema.
-- Khả năng kiểm thử và chi phí chạy.
+- Impact severity if a bug hits.
+- Number of flags touching the same flow.
+- Past incidents and interaction bug history.
+- Degree of data or schema coupling.
+- Testability and execution cost.
 
-## 7. Risk-based testing: ưu tiên tổ hợp có thể gây ảnh hưởng lớn
+## 7. Risk-Based Testing: Prioritizing High-Impact Combinations
 
-Không phải mọi tổ hợp có xác suất xuất hiện như nhau hoặc có hậu quả như nhau. Nên kết hợp mức bao phủ tổ hợp với đánh giá rủi ro.
+Not all combinations carry equal likelihood or impact. Combine combinatorial coverage with risk scoring.
 
-Một mô hình chấm điểm đơn giản:
+A simple scoring model:
 
 ```text
 Risk score = Likelihood × Impact × Interaction factor
 ```
 
-Trong đó mỗi thành phần được chấm theo thang điểm nội bộ, ví dụ 1–5. Đây là công cụ sắp xếp ưu tiên, không phải xác suất thống kê chính xác.
+Score each factor on an internal scale such as 1–5. Treat this as a prioritization aid, not exact statistical probability.
 
-| Tình huống | Likelihood | Impact | Ưu tiên |
-|---|---|---|---|
-| Cờ giao diện đổi màu + cờ hiển thị tooltip | Thấp đến trung bình | Thấp | Pairwise hoặc smoke test |
-| Checkout v2 + pricing v2 | Cao | Cao | Integration và higher-order |
-| Payment v3 + retry mới + idempotency flag | Trung bình | Rất cao | Exhaustive trong nhóm liên quan, fault injection |
-| Permission flag + tenant targeting | Trung bình | Rất cao | Kiểm thử ma trận quyền và truy cập chéo |
-| Cache v2 + schema migration + worker cũ | Trung bình | Cao | Test tương thích, replay và rollback |
+| Scenario | Likelihood | Impact | Priority |
+| --- | --- | --- | --- |
+| UI color flag + tooltip flag | Low to medium | Low | Pairwise or smoke test |
+| Checkout v2 + pricing v2 | High | High | Integration and higher-order |
+| Payment v3 + new retry + idempotency flag | Medium | Very high | Exhaustive within cluster, fault injection |
+| Permission flag + tenant targeting | Medium | Very high | Permission matrix and cross-tenant access tests |
+| Cache v2 + schema migration + legacy worker | Medium | High | Compatibility, replay, and rollback tests |
 
-Các nhóm cần ưu tiên cao:
+High-priority domains:
 
-- Thanh toán, tính giá, thuế, hoàn tiền và đối soát.
-- Authentication, authorization, tenant isolation.
-- Database schema, event schema và message consumer.
-- Retry, idempotency, cache invalidation và concurrency.
-- Cờ thay đổi thuật toán phân bổ hoặc quyết định nghiệp vụ.
-- Cờ có thể bật đồng thời qua nhiều targeting rule.
+- Payments, pricing, tax, refunds, and reconciliation.
+- Authentication, authorization, and tenant isolation.
+- Database schemas, event schemas, and message consumers.
+- Retries, idempotency, cache invalidation, and concurrency.
+- Flags altering allocation algorithms or core business rules.
+- Flags controllable simultaneously by overlapping targeting rules.
 
-## 8. Kết hợp covering array với constraint
+## 8. Combining Covering Arrays with Constraints
 
-Covering array là một cách biểu diễn tập test bao phủ mọi tổ hợp con có kích thước k. Khi có constraint, chỉ những hàng hợp lệ mới được đưa vào tập sinh.
+A covering array represents a test suite covering every valid sub-combination of size $k$. With constraints, only valid rows enter the generated suite.
 
-Quy trình:
+Process:
 
-1. Liệt kê cờ và các giá trị có thể có.
-2. Xác định dependency, exclusion và điều kiện theo environment.
-3. Tạo mô hình constraint có thể kiểm tra tự động.
-4. Chọn strength: 2-way, 3-way hoặc cao hơn.
-5. Sinh covering array.
-6. Loại các hàng không hợp lệ theo constraint.
-7. Kiểm tra lại coverage của mọi cặp/bộ k giá trị hợp lệ.
-8. Bổ sung các kịch bản rủi ro cao và luồng nghiệp vụ quan trọng.
-9. Lưu test set cùng phiên bản mô hình cờ để có thể tái tạo.
+1. List flags and possible values.
+2. Define dependencies, exclusions, and environment conditions.
+3. Build an automatically checkable constraint model.
+4. Pick strength: 2-way, 3-way, or higher.
+5. Generate the covering array.
+6. Filter out rows violating constraints.
+7. Verify coverage across all valid pairs or $k$-tuples.
+8. Add high-risk scenarios and critical business flows.
+9. Version the test set alongside the flag model for reproducibility.
 
-Pseudocode minh họa:
+Illustrative pseudocode:
 
 ~~~text
 flags = load_flag_model()
@@ -251,221 +251,221 @@ suite += add_high_risk_scenarios(flags, constraints)
 run_tests(suite)
 ~~~
 
-Đây là quy trình khái niệm. Công cụ thực tế có thể sinh covering array trực tiếp từ model và constraints mà không cần liệt kê toàn bộ không gian trước. Với số tổ hợp rất lớn, tránh tạo danh sách exhaustive trong bộ nhớ chỉ để lọc sau.
+This is a conceptual workflow. Real generators build covering arrays directly from the model and constraints without materializing the full Cartesian space first. When combination counts are huge, avoid building exhaustive lists in memory just to filter them.
 
-Một test case nên lưu:
+Each test case should record:
 
 - Flag model version.
-- Bộ giá trị của các cờ.
-- Constraint đã áp dụng.
+- Set of flag values.
+- Applied constraints.
 - User/tenant/region context.
-- Dataset hoặc fixture.
+- Dataset or fixture.
 - Expected result.
-- Coverage strength và nhóm rủi ro.
-- Kết quả test, release ID và commit SHA.
+- Coverage strength and risk group.
+- Test outcome, release ID, and commit SHA.
 
-## 9. Kiểm thử targeting và người dùng thực tế
+## 9. Testing Targeting and Real-World User Contexts
 
-Feature flag không chỉ là một biến Boolean toàn cục. Cùng một flag có thể cho kết quả khác theo user, tenant, region, plan hoặc cohort.
+Feature flags are rarely simple global booleans. One flag can evaluate differently by user, tenant, region, plan, or cohort.
 
-Cần kiểm tra:
+Test across targeting dimensions:
 
-| Chiều targeting | Ca kiểm thử |
-|---|---|
-| User | User được allowlist, user không được allowlist |
-| Tenant | Tenant thử nghiệm, tenant thông thường, tenant có cấu hình riêng |
-| Region | Region được bật, region chưa hỗ trợ, fallback khi region không xác định |
-| Plan / entitlement | Gói có quyền và không có quyền |
-| Cohort / percentage | User ổn định trong cùng cohort, không nhảy nhóm ngoài dự kiến |
+| Targeting Dimension | Test Cases |
+| --- | --- |
+| User | Allowlisted user, non-allowlisted user |
+| Tenant | Pilot tenant, standard tenant, custom-configured tenant |
+| Region | Enabled region, unsupported region, unknown-region fallback |
+| Plan / entitlement | Entitled tier vs. unentitled tier |
+| Cohort / percentage | User stays consistently in one cohort without unexpected switching |
 | Role | Admin, operator, member, anonymous |
 | Environment | Development, staging, production |
 
-Nếu dùng percentage rollout, việc phân nhóm nên ổn định theo định danh phù hợp, ví dụ user ID hoặc tenant ID. Không nên dùng random mới ở mỗi request nếu mục tiêu là giữ một user ở cùng variant trong cả session.
+With percentage rollouts, grouping should remain deterministic by a suitable ID such as `userId` or `tenantId`. Avoid re-randomizing per request when users must keep one variant throughout a session.
 
-Cần kiểm tra thứ tự ưu tiên giữa các rule. Ví dụ allowlist có thể được ưu tiên hơn percentage rollout; rule theo tenant có thể ghi đè rule theo region. Nếu không xác định precedence, cùng một user có thể nhận kết quả khác nhau giữa các service.
+Verify rule precedence. For example, allowlists may outrank percentage rollouts; tenant rules may override region rules. Without defined precedence, the same user can receive conflicting evaluations across services.
 
-## 10. Kiểm thử tương tác với dữ liệu và phiên bản ứng dụng
+## 10. Testing Interactions with Data and Application Versions
 
-Cờ có thể thay đổi cách đọc/ghi database, cache, event hoặc API. Khi hai phiên bản ứng dụng cùng chạy trong Rolling Update hoặc Blue-Green, tổ hợp cờ phải tương thích với trạng thái dữ liệu đang tồn tại.
+Flags can alter database reads/writes, caches, events, or APIs. When two app versions coexist during Rolling Update or Blue-Green deployments, active flag combinations must stay compatible with existing data.
 
-Ví dụ một thay đổi schema:
+Example schema change flow:
 
-1. Thêm trường mới theo hướng tương thích.
-2. Triển khai code có thể đọc cả cấu trúc cũ và mới.
-3. Bật flag ghi trường mới cho cohort thử nghiệm.
-4. Quan sát dữ liệu và kiểm tra consumer.
-5. Mở rộng rollout khi dữ liệu hợp lệ.
-6. Chuyển logic đọc sang trường mới.
-7. Chỉ xóa trường cũ khi không còn code hoặc consumer phụ thuộc.
+1. Add new fields backward-compatibly.
+2. Deploy code capable of reading both old and new structures.
+3. Enable the flag to write the new field for a pilot cohort.
+4. Inspect data and verify consumers.
+5. Expand rollout once data validates cleanly.
+6. Switch read logic to the new field.
+7. Remove old fields only after no code or consumer depends on them.
 
-Không bật flag ghi schema mới nếu worker cũ hoặc service khác không hiểu cấu trúc mới. Cần test các cặp trạng thái như:
+Never enable a flag writing a new schema if older workers or services cannot parse it. Test state pairs such as:
 
-- App mới + schema cũ.
-- App mới + schema mới.
-- App cũ + schema mở rộng.
-- Flag bật + worker cũ.
-- Flag tắt + dữ liệu đã được ghi theo format mới.
+- New app + old schema.
+- New app + new schema.
+- Old app + expanded schema.
+- Flag ON + old worker.
+- Flag OFF + data already written in the new format.
 
-Rollback flag không tự đảo ngược dữ liệu đã ghi. Với thay đổi không tương thích, cần kế hoạch roll-forward hoặc migration ngược có kiểm soát.
+Rolling back a flag does not undo already-written data. For incompatible changes, plan a roll-forward fix or controlled reverse migration.
 
-## 11. Kiểm soát cờ trong progressive rollout
+## 11. Controlling Flags During Progressive Rollouts
 
-Feature flag và deployment strategy có thể kết hợp nhưng có trách nhiệm khác nhau:
+Feature flags and deployment strategies work together while owning distinct duties:
 
-- Deployment strategy quyết định phiên bản code nào nhận traffic.
-- Feature flag quyết định hành vi nào trong code được bật cho một nhóm người dùng.
-- Observability xác nhận cả phiên bản và trạng thái flag đã xử lý request.
+- Deployment strategies decide which code version receives traffic.
+- Feature flags decide which behavior inside that code activates for a user group.
+- Observability confirms both the code version and flag state that handled each request.
 
-Một ma trận cần theo dõi:
+A rollout matrix to track:
 
-| Release version | Flag state | Cohort | Ý nghĩa |
-|---|---|---|---|
-| Stable 3.1 | checkout v2 off | Toàn bộ user | Hành vi cũ |
-| Candidate 3.2 | checkout v2 off | Shadow/test | Kiểm tra code mới khi feature chưa bật |
-| Candidate 3.2 | checkout v2 on | Internal cohort | Kiểm tra tính năng mới với nhóm nhỏ |
-| Candidate 3.2 | checkout v2 on | 5% user | Mở rộng có kiểm soát |
-| Candidate 3.2 | checkout v2 on | 100% user | Hoàn tất rollout nếu guardrail đạt |
+| Release Version | Flag State | Cohort | Meaning |
+| --- | --- | --- | --- |
+| Stable 3.1 | `checkout_v2` off | All users | Legacy behavior |
+| Candidate 3.2 | `checkout_v2` off | Shadow/test | Verify new code with feature disabled |
+| Candidate 3.2 | `checkout_v2` on | Internal cohort | Verify new feature with small internal group |
+| Candidate 3.2 | `checkout_v2` on | 5% users | Controlled external expansion |
+| Candidate 3.2 | `checkout_v2` on | 100% users | Complete rollout if guardrails pass |
 
-Khi phân tích lỗi, log và trace nên ghi release ID và flag variant đã được đánh giá. Không ghi toàn bộ targeting payload hoặc dữ liệu cá nhân; chỉ ghi key và variant cần thiết để điều tra.
+When diagnosing bugs, logs and traces should capture release ID and evaluated flag variants. Never log full targeting payloads or PII; log only keys and variants needed for investigation.
 
-Một quy trình phát hành có thể là:
+A typical release workflow:
 
-1. Deploy code với flag mặc định off.
-2. Chạy smoke test ở trạng thái off.
-3. Bật cho internal cohort.
-4. Chạy pairwise/higher-order tests cho nhóm cờ liên quan.
-5. Mở một tỷ lệ user nhỏ.
-6. So sánh error rate, latency và metric nghiệp vụ theo version + flag variant.
-7. Tăng dần khi guardrail đạt.
-8. Tắt hoặc rollback flag nếu lỗi; rollback code nếu lỗi nằm ở bản phát hành.
-9. Sau khi ổn định, xóa cờ và code cũ theo kế hoạch.
+1. Deploy code with flags defaulting to off.
+2. Run smoke tests in the off state.
+3. Enable for internal cohort.
+4. Run pairwise/higher-order tests across related flags.
+5. Open to a small percentage of users.
+6. Compare error rate, latency, and business metrics by version + flag variant.
+7. Expand gradually while guardrails hold.
+8. Disable or roll back the flag on bugs; roll back code if the release itself is broken.
+9. Once stable, retire the flag and legacy code as planned.
 
-Không để cờ tồn tại vô thời hạn sau khi rollout hoàn tất. Cờ cũ làm tăng số trạng thái phải hỗ trợ và khiến các test matrix ngày càng lớn.
+Never leave flags lingering indefinitely after rollout finishes. Old flags bloat supported states and expand test matrices.
 
-## 12. Vòng đời và dọn dẹp feature flag
+## 12. Feature Flag Lifecycle and Cleanup
 
-Mỗi cờ nên có trạng thái vòng đời:
+Every flag should track lifecycle stages:
 
-| Giai đoạn | Mục tiêu | Hành động |
-|---|---|---|
-| Planned | Xác định mục đích và owner | Khai báo key, default, dependency và ngày review |
-| Implemented | Code đã hỗ trợ cờ | Test trạng thái on/off và fallback |
-| Internal | Bật cho nhóm nội bộ | Kiểm tra hành vi và telemetry |
-| Rolling out | Mở theo cohort/percentage | Theo dõi metric theo flag variant |
-| Fully enabled | Tính năng đã bật rộng | Chuẩn bị loại bỏ nhánh code cũ |
-| Cleanup | Gỡ cờ và logic không còn dùng | Xóa config, code nhánh cũ và test lỗi thời |
-| Archived | Không còn được đánh giá runtime | Lưu lịch sử và đóng owner task |
+| Stage | Goal | Action |
+| --- | --- | --- |
+| Planned | Define purpose and owner | Declare key, default, dependencies, and review date |
+| Implemented | Code supports the flag | Test on/off states and fallbacks |
+| Internal | Enabled for internal group | Verify behavior and telemetry |
+| Rolling out | Expanding by cohort/percentage | Track metrics per flag variant |
+| Fully enabled | Broadly enabled | Prepare removal of legacy code branch |
+| Cleanup | Remove obsolete flag and logic | Delete config, legacy branch, and obsolete tests |
+| Archived | No longer evaluated at runtime | Preserve history and close owner task |
 
-Cần phân biệt các loại cờ:
+Distinguish flag types:
 
-- **Release flag:** kiểm soát phát hành một tính năng; thường nên có thời hạn ngắn.
-- **Experiment flag:** phục vụ thử nghiệm và cần lưu cohort/variant.
-- **Operational flag:** bật/tắt hành vi vận hành hoặc giảm tải; có thể cần tồn tại lâu hơn và cần owner vận hành.
-- **Permission flag:** kiểm soát entitlement hoặc quyền; cần quản trị như logic bảo mật, không chỉ là công cụ rollout.
+- **Release flag:** governs feature launch; usually short-lived.
+- **Experiment flag:** supports experiments and retains cohort/variant tracking.
+- **Operational flag:** toggles runtime behavior or load shedding; can live longer with an operational owner.
+- **Permission flag:** controls entitlements or access; governed as access logic rather than rollout tooling.
 
-Không xóa cờ operational hoặc permission chỉ vì cờ đã tồn tại lâu. Cần đánh giá mục đích và phụ thuộc trước khi cleanup.
+Do not delete operational or permission flags merely because they are old. Evaluate purpose and dependencies before cleanup.
 
-## 13. Quan sát và chẩn đoán lỗi tương tác
+## 13. Observing and Diagnosing Interaction Failures
 
-Metrics tổng hợp có thể che khuất lỗi chỉ xuất hiện ở một tổ hợp cờ. Nên gắn các dimension có kiểm soát:
+Aggregate metrics hide bugs occurring only under one flag combination. Tag telemetry with bounded dimensions:
 
-- Release ID hoặc service version.
-- Flag key và variant quan trọng.
+- Release ID or service version.
+- Key flag names and variants.
 - Route template.
-- Region hoặc cohort.
-- Kết quả nghiệp vụ.
+- Region or cohort.
+- Business outcome.
 - Error category.
 
-Không đưa user ID, email, session ID hoặc giá trị targeting tùy ý vào label metrics có cardinality cao. Dùng log/trace có kiểm soát nếu cần truy vết từng request.
+Never place `userId`, `email`, `sessionId`, or arbitrary targeting values in high-cardinality metric labels. Use access-controlled logs/traces for per-request investigation.
 
-Khi phát hiện lỗi:
+When an interaction failure surfaces:
 
-1. Xác định version và flag variant của request.
-2. Tái tạo context user/tenant/region bằng fixture an toàn.
-3. Kiểm tra dependency và constraint giữa các cờ.
-4. Thu nhỏ tổ hợp gây lỗi bằng cách tắt từng cờ có kiểm soát.
-5. Chạy lại test với cùng dataset và state.
-6. Xác định lỗi do code version, flag rule, dữ liệu hay tương tác giữa các service.
-7. Ghi regression test cho tổ hợp đã gây lỗi.
+1. Identify the request's version and flag variants.
+2. Reproduce user/tenant/region context using safe fixtures.
+3. Inspect dependencies and constraints between flags.
+4. Narrow the failing combination by toggling flags off one by one in a controlled way.
+5. Re-run tests against identical datasets and state.
+6. Determine whether the bug stems from code version, flag rules, data, or cross-service interaction.
+7. Add a regression test for the failing combination.
 
-Có thể dùng binary isolation để thu hẹp số cờ khi tổ hợp lớn, nhưng phải giữ constraint hợp lệ. Tắt một cờ có thể làm thay đổi luồng nghiệp vụ và khiến lỗi gốc biến mất vì dependency bị thay đổi; do đó, kết quả thu nhỏ cần được xác minh bằng test có kiểm soát.
+Binary isolation can shrink large combinations, provided valid constraints are respected. Flipping one flag can alter the workflow and mask the root failure because dependencies shifted; verify minimized cases with controlled tests.
 
-## 14. Bài thực hành: xây dựng test matrix cho nhiều feature flags
+## 14. Lab: Building a Multi-Flag Test Matrix
 
-Thực hiện trong lab hoặc staging. Dùng service checkout giả lập với bốn cờ C, P, R, A như phần ví dụ và constraint C ⇒ P.
+Run in lab or staging using a simulated checkout service with four flags C, P, R, A from the earlier example and constraint $C \Rightarrow P$.
 
-**Bước 1 – Lập mô hình**
+**Step 1 – Model the flags**
 
-- Ghi tên, kiểu giá trị và default của từng cờ.
-- Khai báo dependency và exclusion.
-- Xác định route, tenant, role và dữ liệu chịu ảnh hưởng.
-- Đánh dấu cờ liên quan đến tiền, quyền hoặc dữ liệu.
+- Record each flag's name, value type, and default.
+- Declare dependencies and exclusions.
+- Identify affected routes, tenants, roles, and data.
+- Mark flags touching money, permissions, or data writes.
 
-**Bước 2 – Tính không gian trạng thái**
+**Step 2 – Compute the state space**
 
-- Tính số tổ hợp lý thuyết.
-- Áp constraint để xác định tổ hợp hợp lệ.
-- Ghi rõ các tổ hợp không hợp lệ và lý do.
-- Chọn nhóm cờ cần exhaustive, pairwise hoặc 3-way.
+- Calculate theoretical combinations.
+- Apply constraints to find valid combinations.
+- Document invalid combinations and reasons.
+- Assign clusters to exhaustive, pairwise, or 3-way testing.
 
-**Bước 3 – Sinh test suite**
+**Step 3 – Generate the test suite**
 
-- Tạo pairwise covering array cho nhóm cờ chung.
-- Kiểm tra coverage của các cặp hợp lệ.
-- Bổ sung higher-order cases cho checkout/pricing/risk/payment.
-- Bổ sung các trường hợp default, provider timeout và cấu hình flag không đọc được.
+- Generate a pairwise covering array for the general flag set.
+- Verify valid-pair coverage.
+- Add higher-order cases for checkout/pricing/risk/payment.
+- Add defaults, provider timeouts, and unreadable-config cases.
 
-**Bước 4 – Chạy kiểm thử**
+**Step 4 – Execute tests**
 
-- Chạy unit test cho từng flag.
-- Chạy integration test cho các tổ hợp.
-- Chạy targeting test theo user/tenant/region.
-- Chạy contract và migration test cho dữ liệu.
-- Ghi version, flag variant và test case ID trong kết quả.
+- Run unit tests per flag.
+- Run integration tests for combinations.
+- Run targeting tests by user/tenant/region.
+- Run data contract and migration tests.
+- Log version, flag variants, and test case IDs in results.
 
-**Bước 5 – Thử lỗi tương tác**
+**Step 5 – Inject an interaction failure**
 
-- Tạo một lỗi có kiểm soát khi ba cờ cùng bật.
-- Xác nhận pairwise suite có thể không phát hiện lỗi 3-way.
-- Bổ sung test 3-way và xác nhận lỗi được bắt.
-- Kiểm tra rollback flag và khả năng tương thích dữ liệu.
+- Inject a controlled bug triggered only when three flags are enabled together.
+- Verify the pairwise suite can miss the 3-way bug.
+- Add 3-way tests and confirm the bug is caught.
+- Verify flag rollback and data compatibility.
 
-**Bước 6 – Cleanup**
+**Step 6 – Cleanup**
 
-- Xác định cờ nào đã hoàn tất rollout.
-- Xóa release flag và nhánh code cũ sau khi được xác minh.
-- Cập nhật danh mục và owner.
-- Chạy lại test suite còn hiệu lực.
+- Identify flags finished rolling out.
+- Remove verified release flags and legacy code paths.
+- Update catalog and ownership records.
+- Re-run the remaining active test suite.
 
-### Phiếu ghi nhận
+### Record Sheet
 
-| Nội dung | Kết quả cần ghi |
-|---|---|
-| Flag inventory | Key, type, default, owner và lifecycle |
-| Dependency | Điều kiện phải bật trước |
-| Exclusion | Các trạng thái không được kết hợp |
-| State space | Tổng số tổ hợp và số tổ hợp hợp lệ |
+| Item | Result to Record |
+| --- | --- |
+| Flag inventory | Key, type, default, owner, and lifecycle |
+| Dependency | Preconditions that must be enabled first |
+| Exclusion | States that must not combine |
+| State space | Total combinations vs. valid combinations |
 | Coverage | Exhaustive / pairwise / 3-way / risk-based |
-| Test suite | Số test và coverage đã xác minh |
-| Context | User, tenant, region, role và dataset |
-| Data compatibility | Schema, event, cache và worker |
-| Observability | Release ID, flag variant, error và business metric |
-| Cleanup | Cờ đã xóa, owner và ngày review |
-| Kết luận | Pass / Fail / Inconclusive và rủi ro còn lại |
+| Test suite | Test count and verified coverage |
+| Context | User, tenant, region, role, and dataset |
+| Data compatibility | Schema, events, caches, and workers |
+| Observability | Release ID, flag variants, errors, and business metrics |
+| Cleanup | Removed flags, owners, and review dates |
+| Conclusion | Pass / Fail / Inconclusive and remaining risks |
 
-## 15. Tiêu chí hoàn thành
+## 15. Completion Criteria
 
-Một hệ thống có nhiều feature flags được kiểm soát khi nhóm vận hành chứng minh được:
+A multi-flag system is under control when operations and engineering teams prove:
 
-- Mọi cờ đang hoạt động có key, mục đích, owner, default và lifecycle rõ ràng.
-- Dependency, exclusion và constraint được mô hình hóa và kiểm tra tự động.
-- Số tổ hợp lý thuyết và số tổ hợp hợp lệ được xác định.
-- Exhaustive được dùng cho không gian nhỏ hoặc nhóm có rủi ro đặc biệt.
-- Pairwise hoặc higher-order được chọn theo mức tương tác và rủi ro.
-- Covering array được xác minh coverage sau khi áp constraint.
-- Targeting theo user, tenant, region, role và cohort được kiểm tra.
-- Schema, event, cache và worker tương thích trong giai đoạn rollout.
-- Logs/metrics/traces có thể nhận diện version và flag variant mà không tạo cardinality hoặc lộ dữ liệu nhạy cảm.
-- Release flag được cleanup sau khi hoàn tất; operational và permission flag có owner và quy trình riêng.
+- Every active flag has an explicit key, purpose, owner, default, and lifecycle.
+- Dependencies, exclusions, and constraints are modeled and checked automatically.
+- Theoretical vs. valid combination counts are known.
+- Exhaustive testing covers small spaces or critical high-risk clusters.
+- Pairwise or higher-order strength is chosen by interaction and risk level.
+- Covering arrays are re-verified for coverage after constraint filtering.
+- Targeting across user, tenant, region, role, and cohort is tested.
+- Schemas, events, caches, and workers stay compatible during rollout.
+- Logs/metrics/traces identify versions and flag variants without cardinality spikes or data leaks.
+- Release flags are cleaned up upon completion; operational and permission flags retain owners and dedicated workflows.
 
-Số lượng feature flags không tự quyết định chất lượng kiểm thử. Chất lượng đến từ mô hình trạng thái đúng, constraint rõ ràng, coverage phù hợp với rủi ro và việc loại bỏ những cờ không còn cần thiết. Pairwise giúp giảm số test cho tương tác phổ biến; higher-order và exhaustive bảo vệ các luồng có hậu quả lớn.
+Flag count alone does not determine test quality. Quality comes from accurate state modeling, explicit constraints, risk-aligned coverage, and retiring obsolete flags. Pairwise keeps routine interaction testing practical; higher-order and exhaustive testing guard the highest-consequence flows.

@@ -1,21 +1,21 @@
-# Không truyền Session hoặc thực thể đang quản lý sang luồng khác tùy tiện
+# Do Not Arbitrarily Pass Sessions or Managed Entities to Another Thread
 
-## 1. Vấn đề: một luồng khác không có nghĩa là một phiên Hibernate khác
+## 1. The Problem: Another Thread Does Not Mean Another Hibernate Session
 
-Trong ứng dụng dùng Hibernate, xử lý song song giúp tránh chặn luồng yêu cầu, thực hiện tác vụ nền hoặc tận dụng nhiều lõi CPU. Tuy nhiên, việc chuyển đối tượng liên quan đến ORM từ luồng này sang luồng khác có những giới hạn đặc biệt.
+In Hibernate-based applications, parallel processing helps avoid blocking request threads, run background tasks, or utilize multiple CPU cores. However, passing ORM-related objects from one thread to another carries strict limitations.
 
-Hai quy tắc cần ghi nhớ:
+Two rules to remember:
 
-1. **Không sử dụng đồng thời cùng một `Session` / `EntityManager` từ nhiều luồng.** Chúng là đối tượng có trạng thái thay đổi trong quá trình làm việc với persistence context, transaction và tài nguyên cơ sở dữ liệu; chúng không được thiết kế để chia sẻ đồng thời.
-2. **Không mặc nhiên truyền một entity đang được quản lý (*managed entity*) sang luồng khác để đọc, sửa hoặc tải lazy association.** Entity vẫn gắn với persistence context ban đầu. Việc đưa tham chiếu Java của nó vào một task không làm entity chuyển sang session của task đó.
+1. **Do not concurrently use the same `Session` / `EntityManager` from multiple threads.** They are stateful objects mutating during interactions with the persistence context, transactions, and database resources; they are not designed for concurrent sharing.
+2. **Do not blindly pass a *managed entity* to another thread to read, modify, or load lazy associations.** The entity stays bound to its original persistence context. Handing its Java reference to a task does not transfer the entity into that task's session.
 
-Điều này áp dụng cho API native Hibernate (`org.hibernate.Session`) lẫn Jakarta Persistence (`jakarta.persistence.EntityManager`). Khi Hibernate là provider, `Session` mở rộng `EntityManager`; cả hai đều đại diện cho một phiên làm việc ORM.
+This applies to both Hibernate's native API (`org.hibernate.Session`) and Jakarta Persistence (`jakarta.persistence.EntityManager`). When Hibernate is the provider, `Session` extends `EntityManager`; both represent an ORM working session.
 
-Phân biệt với **`SessionFactory` / `EntityManagerFactory`**: factory được thiết kế để chia sẻ giữa các luồng và tạo các phiên độc lập. Cần chia sẻ factory, không chia sẻ session đang làm việc.
+Contrast with **`SessionFactory` / `EntityManagerFactory`**: factories are designed to be shared across threads to create independent sessions. Share the factory, never the active working session.
 
 ```mermaid
 flowchart TD
-    F["SessionFactory / EntityManagerFactory dùng chung"]
+    F["Shared SessionFactory / EntityManagerFactory"]
     F --> A["Thread A: Session A"]
     F --> B["Thread B: Session B"]
     A --> PA["Persistence context A"]
@@ -23,22 +23,22 @@ flowchart TD
     PA --> EA["Order #42: instance A"]
     PB --> EB["Order #42: instance B"]
 
-    X["Truyền Session A hoặc managed instance A sang Thread B"] -.-> W["Rủi ro: race, transaction sai ngữ cảnh, lazy loading và dirty checking khó kiểm soát"]
+    X["Passing Session A or managed instance A to Thread B"] -.-> W["Risks: races, wrong transaction context, unpredictable lazy loading and dirty checking"]
 ```
 
-Cùng một hàng trong database có thể xuất hiện ở hai persistence context dưới hai instance Java khác nhau. Hai phiên có thể chạy trên hai thread khác nhau, nhưng mỗi phiên phải được sử dụng phù hợp với vòng đời và transaction của riêng nó.
+The same database row can appear in two persistence contexts as two distinct Java instances. Two sessions can run on two different threads, provided each session is used within its own lifecycle and transaction.
 
-## 2. Hiểu đúng vòng đời của Session và persistence context
+## 2. Understanding Session and Persistence Context Lifecycles Properly
 
-Một `Session` (hoặc `EntityManager`) đại diện cho một **persistence context**. Trong đó, Hibernate duy trì:
+A `Session` (or `EntityManager`) represents a **persistence context**. Inside it, Hibernate maintains:
 
-- Các entity đang được quản lý, thường theo cặp loại entity và định danh (*first-level cache* / *identity map*).
-- Trạng thái entity phục vụ **dirty checking**: phát hiện thay đổi thuộc tính cần cập nhật database.
-- Các thao tác insert, update, delete đang chờ đồng bộ (*flush*).
-- Thông tin và cơ chế phục vụ việc truy vấn, lazy loading và phối hợp transaction.
-- Truy cập tài nguyên JDBC khi cần theo chiến lược quản lý kết nối tương ứng.
+- Managed entities, typically keyed by entity type and identifier (*first-level cache* / *identity map*).
+- Entity state used for **dirty checking**: detecting attribute changes requiring database updates.
+- Pending insert, update, and delete actions awaiting synchronization (*flush*).
+- Metadata and mechanisms supporting queries, lazy loading, and transaction coordination.
+- JDBC resource access when needed according to the corresponding connection handling strategy.
 
-Ví dụ:
+Example:
 
 ```java
 EntityManager em = emf.createEntityManager();
@@ -47,13 +47,13 @@ try {
     Order a = em.find(Order.class, 42L);
     Order b = em.find(Order.class, 42L);
 
-    System.out.println(a == b); // Thông thường true trong cùng context.
+    System.out.println(a == b); // Normally true in the same context.
 } finally {
     em.close();
 }
 ```
 
-Trong cùng persistence context, Hibernate bảo đảm tính đồng nhất identity cho một entity có cùng loại và khóa chính. Khi tạo `EntityManager` khác, identity map cũng khác:
+Within the same persistence context, Hibernate guarantees identity equality for an entity of the same type and primary key. Creating another `EntityManager` creates a separate identity map:
 
 ```java
 EntityManager emA = emf.createEntityManager();
@@ -63,50 +63,50 @@ try {
     Order a = emA.find(Order.class, 42L);
     Order b = emB.find(Order.class, 42L);
 
-    // a và b có thể cùng biểu diễn hàng Order #42,
-    // nhưng không phải cùng một managed instance.
+    // a and b may represent the same Order #42 row,
+    // yet are not the same managed instance.
 } finally {
     emB.close();
     emA.close();
 }
 ```
 
-### 2.1. Các trạng thái cơ bản của entity
+### 2.1. Basic Entity States
 
-| Trạng thái | Ý nghĩa | Có phải đối tượng tự động an toàn để chia sẻ giữa thread? |
+| State | Meaning | Automatically safe to share across threads? |
 |---|---|---|
-| **New / transient** | Đối tượng Java mới tạo, chưa được persistence context quản lý. | Không tự động. Nếu là đối tượng mutable, cần quy tắc đồng bộ như mọi Java object khác. |
-| **Managed / persistent** | Đang được một `EntityManager`/`Session` quản lý; thay đổi có thể được phát hiện bằng dirty checking. | **Không.** Cần giữ trong phạm vi phiên và transaction phù hợp. |
-| **Detached** | Từng được quản lý nhưng không còn gắn với persistence context hiện tại. | Không tự động. Có thể còn proxy/lazy association và các field mutable. |
-| **Removed** | Entity managed được đánh dấu để xóa trong context. | Không. Nó vẫn chịu sự quản lý của phiên cho tới khi trạng thái được xử lý. |
+| **New / transient** | Newly created Java object, not yet managed by a persistence context. | Not automatically. If mutable, requires synchronization like any Java object. |
+| **Managed / persistent** | Managed by an `EntityManager`/`Session`; changes can be detected via dirty checking. | **No.** Keep within the scope of its session and transaction. |
+| **Detached** | Previously managed, no longer bound to an active persistence context. | Not automatically. May still hold lazy proxies/associations and mutable fields. |
+| **Removed** | Managed entity marked for deletion in the context. | No. Still under session management until state is processed. |
 
-**Quan trọng:** *managed* là quan hệ giữa entity instance và persistence context, không phải một annotation đặt vào Java object hay thuộc tính “gắn với thread”. Gửi object qua hàng đợi hoặc trả nó từ `CompletableFuture` **không detach, không clone và không chuyển quyền quản lý**.
+**Important:** *managed* is a relationship between an entity instance and a persistence context, not an annotation stamped onto a Java object or a "thread-bound" attribute. Sending the object through a queue or returning it from a `CompletableFuture` **does not detach it, clone it, or transfer management ownership**.
 
-### 2.2. Thread, transaction và persistence context liên quan thế nào?
+### 2.2. How Do Threads, Transactions, and Persistence Contexts Relate?
 
-Đó là ba khái niệm khác nhau:
+These are three distinct concepts:
 
-- **Thread:** nơi Java code được thực thi.
-- **Transaction:** ranh giới nhất quán của các thao tác dữ liệu, có `commit` hoặc `rollback`.
-- **Persistence context:** tập entity managed và trạng thái ORM bên trong `Session`/`EntityManager`.
+- **Thread:** where Java code executes.
+- **Transaction:** consistency boundary for data operations, with `commit` or `rollback`.
+- **Persistence context:** managed entities and ORM state inside `Session`/`EntityManager`.
 
-Trong nhiều framework, transaction và persistence context thường được **gắn với ngữ cảnh thực thi hiện tại**, điển hình là thread đang xử lý request. Khi tạo thread mới bằng `ExecutorService`, `new Thread(...)`, `CompletableFuture.supplyAsync(...)` hoặc `@Async`, không được giả định transaction và entity manager của thread gọi sẽ tự động xuất hiện ở thread mới.
+In many frameworks, transactions and persistence contexts are typically **bound to the current execution context**, commonly the thread handling a request. When spawning a new thread via `ExecutorService`, `new Thread(...)`, `CompletableFuture.supplyAsync(...)`, or `@Async`, never assume the calling thread's transaction and entity manager automatically appear on the new thread.
 
-Ngay cả khi cấu hình cho phép một session tồn tại qua nhiều transaction, việc đó **không làm session trở thành thread-safe**.
+Even when configured so a session outlives a single transaction, that **does not make the session thread-safe**.
 
-## 3. Vì sao chia sẻ Session giữa các thread là sai?
+## 3. Why Is Sharing a Session Across Threads Wrong?
 
-`Session` giữ trạng thái mutable phục vụ ORM. Nhiều lời gọi có thể cùng tác động đến identity map, hàng đợi thao tác, trạng thái dirty checking, truy vấn đang thực hiện và lifecycle của session. Một thread có thể đang gọi `flush()` hoặc `close()` trong lúc thread khác gọi `persist()` hay `find()`.
+`Session` holds mutable state for ORM operations. Multiple calls can simultaneously touch the identity map, action queue, dirty-checking state, active queries, and session lifecycle. One thread might invoke `flush()` or `close()` while another invokes `persist()` or `find()`.
 
-Những kết quả có thể xảy ra gồm:
+Possible consequences include:
 
-- Kết quả truy vấn hoặc trạng thái entity không nhất quán với giả định của code.
-- Entity bị cập nhật trong lúc phiên đang flush, khiến dữ liệu ghi xuống không phản ánh ý định của ứng dụng.
-- Lỗi khi một thread đóng session trong khi thread khác còn đang sử dụng.
-- Lazy loading hoặc JDBC access xảy ra ngoài transaction/phiên dự kiến.
-- Các exception nội bộ, race condition hoặc hành vi khó tái hiện; **không có một loại exception cố định** báo mọi trường hợp sai.
+- Query results or entity states inconsistent with code expectations.
+- Entities mutated while the session is flushing, causing written data to diverge from application intent.
+- Errors when one thread closes the session while another thread is still using it.
+- Lazy loading or JDBC access happening outside expected transactions/sessions.
+- Internal exceptions, race conditions, or hard-to-reproduce behavior; **there is no single fixed exception** catching every misuse.
 
-### 3.1. Ví dụ sai: truyền cùng Session vào thread pool
+### 3.1. Wrong Example: Passing the Same Session into a Thread Pool
 
 ```java
 import org.hibernate.Session;
@@ -117,7 +117,7 @@ void unsafe(Session session,
             Long orderId) {
 
     executor.submit(() -> {
-        // SAI: session có thể đang được sử dụng ở thread gọi.
+        // WRONG: session may currently be in use by the calling thread.
         Order order = session.find(Order.class, orderId);
         order.setStatus("PROCESSED");
         session.flush();
@@ -125,28 +125,28 @@ void unsafe(Session session,
 }
 ```
 
-Ở đây, tham chiếu `session` vốn thuộc một đơn vị công việc lại được task bất đồng bộ sử dụng. Việc thread gọi cũng đang sử dụng hoặc kết thúc transaction/đóng session làm vấn đề nghiêm trọng hơn.
+Here, a `session` reference belonging to one unit of work is used by an asynchronous task. The calling thread simultaneously using it, ending its transaction, or closing it makes matters worse.
 
-Không thể khắc phục đơn giản bằng `volatile Session` hay một biến `static`. `volatile` chỉ có tác dụng về visibility của tham chiếu Java, **không biến các thao tác Hibernate thành an toàn đồng thời**.
+This cannot be fixed simply with `volatile Session` or a `static` field. `volatile` only governs Java reference visibility; it **does not make Hibernate operations concurrency-safe**.
 
-### 3.2. Một đoạn code còn nguy hiểm dù chỉ một thread dùng Session tại một thời điểm
+### 3.2. Code That Is Dangerous Even If Only One Thread Uses Session at a Time
 
 ```java
 Session session = sessionFactory.openSession();
 executor.submit(() -> session.find(Order.class, 42L));
 
-// Thread hiện tại có thể đi tiếp và đóng session
-// trước khi task kịp sử dụng.
+// The current thread may move on and close the session
+// before the task even gets to use it.
 session.close();
 ```
 
-Ngay cả khi không có hai truy vấn chạy đúng cùng lúc, lịch chạy bất đồng bộ tạo ra **lỗi vòng đời**: task có thể sử dụng đối tượng đã đóng. Các điều kiện về transaction cũng không được bảo đảm.
+Even without two queries running at the exact same instant, asynchronous scheduling causes a **lifecycle bug**: the task may touch an already-closed object. Transaction conditions are also unguaranteed.
 
-Do đó, không nên xem việc khóa `synchronized(session)` như một kiến trúc chia sẻ session hợp lệ. Có khóa vẫn phải giải quyết ranh giới transaction, thứ tự đóng tài nguyên, lazy loading, lỗi và khả năng mở rộng. Cách đúng là tạo/nhận một session phù hợp trong mỗi đơn vị công việc.
+Therefore, do not treat `synchronized(session)` locking as a valid session-sharing architecture. Even with locks, you would still have to solve transaction boundaries, resource closure ordering, lazy loading, error handling, and scalability. The right approach is creating/acquiring an appropriate session inside each unit of work.
 
-## 4. Vì sao truyền managed entity sang thread khác cũng rủi ro?
+## 4. Why Is Passing a Managed Entity to Another Thread Also Risky?
 
-Một entity Hibernate thông thường có vẻ chỉ là POJO:
+An ordinary Hibernate entity looks like a plain POJO:
 
 ```java
 @Entity
@@ -162,27 +162,27 @@ public class Order {
 }
 ```
 
-Nhưng khi được tải bằng `em.find(Order.class, id)`, đối tượng này đang được quản lý bởi persistence context của `em`. Hibernate có thể theo dõi thay đổi của các field và điều phối các association tải muộn.
+However, once loaded via `em.find(Order.class, id)`, this object is actively managed by `em`'s persistence context. Hibernate tracks field mutations and coordinates lazy-loaded associations.
 
-### 4.1. Sai: hai thread sửa cùng managed instance
+### 4.1. Wrong: Two Threads Mutating the Same Managed Instance
 
 ```java
 Order order = em.find(Order.class, orderId);
 
 executor.submit(() -> order.setStatus("SHIPPED"));
 
-// Trong lúc thread khác sửa cùng instance:
+// While another thread mutates the same instance:
 order.setStatus("CONFIRMED");
 em.flush();
 ```
 
-Đây là **data race của Java** trên `status` và đồng thời là lỗi thiết kế ranh giới Hibernate. Không có bảo đảm thread nào ghi cuối, thay đổi nào được thấy trước khi `flush()`, hoặc giá trị nào phản ánh ý định nghiệp vụ.
+This is a **Java data race** on `status` as well as a Hibernate boundary design error. There is no guarantee which thread writes last, which change is visible before `flush()`, or which value reflects business intent.
 
-Kể cả entity có setter đơn giản, object đang managed không trở thành đối tượng chia sẻ an toàn. Dirty checking của Hibernate không có chức năng điều phối các thread cùng sửa object.
+Even if an entity has simple setters, a managed object is not a thread-safe shared object. Hibernate's dirty checking does not coordinate concurrent threads mutating the same object.
 
-### 4.2. Sai: lấy lazy association sau khi session đóng
+### 4.2. Wrong: Reading a Lazy Association After Session Closes
 
-Giả sử `Order` có collection `items` tải muộn:
+Suppose `Order` has a lazily loaded `items` collection:
 
 ```java
 @Entity
@@ -199,7 +199,7 @@ public class Order {
 }
 ```
 
-Đoạn code sau có thể lỗi:
+The following code can fail:
 
 ```java
 Order order = em.find(Order.class, orderId);
@@ -207,18 +207,18 @@ Order order = em.find(Order.class, orderId);
 em.close();
 
 executor.submit(() -> {
-    // Nếu items chưa khởi tạo, truy cập có thể ném
+    // If items is uninitialized, accessing it may throw
     // org.hibernate.LazyInitializationException.
     int count = order.getItems().size();
     System.out.println(count);
 });
 ```
 
-Sau `close()`, entity thường trở thành detached. Khi collection lazy chưa được khởi tạo, nó không còn một persistence context mở phù hợp để tự tải dữ liệu. Nếu giữ session mở và cho thread phụ dùng lazy association, lại rơi vào vấn đề chia sẻ session xuyên luồng.
+After `close()`, the entity normally becomes detached. When a lazy collection is uninitialized, it no longer has an open persistence context to load its data. Keeping the session open so a background thread can use lazy associations falls right back into cross-thread session sharing.
 
-**Không nên bật lazy loading ngoài transaction hoặc kéo dài session chỉ để cho thread phụ đọc dữ liệu**. Thay vào đó, chủ động xác định dữ liệu mà task cần và truy vấn hoặc chuyển đổi dữ liệu trong ranh giới thích hợp.
+**Do not enable lazy loading outside transactions or prolong sessions merely so background threads can read data.** Instead, explicitly identify what data the task needs and query or transform it within the appropriate boundary.
 
-### 4.3. Truyền entity qua thread không khiến nó trở thành detached
+### 4.3. Passing an Entity Across Threads Does Not Detach It
 
 ```java
 Order managed = em.find(Order.class, orderId);
@@ -226,17 +226,17 @@ Order managed = em.find(Order.class, orderId);
 executor.submit(() -> consume(managed));
 ```
 
-`managed` vẫn là cùng tham chiếu Java, và nếu `em` còn mở, nó vẫn thuộc persistence context ban đầu. `consume` không sở hữu entity manager mới chỉ vì được chạy ở thread khác. Nếu thread chính đóng `em`, entity trở thành detached theo vòng đời của context, chứ không phải vì đã được gửi vào executor.
+`managed` remains the exact same Java reference, and while `em` stays open, it still belongs to the original persistence context. `consume` does not gain a new entity manager simply by running on another thread. If the main thread closes `em`, the entity detaches due to context lifecycle, not because it was handed to an executor.
 
-### 4.4. Detached entity cũng chưa chắc thích hợp để chia sẻ
+### 4.4. Detached Entities Are Not Automatically Safe to Share Either
 
-Có thể chủ động gọi `em.detach(entity)` hoặc đóng `EntityManager` để entity không còn managed, nhưng detached entity vẫn thường là **đối tượng mutable**, có thể chứa tham chiếu tới entity khác, collection do ORM quản lý hoặc proxy lazy chưa khởi tạo.
+You can explicitly call `em.detach(entity)` or close `EntityManager` so the entity is no longer managed, yet a detached entity is still typically a **mutable object** that may hold references to other entities, ORM-managed collections, or uninitialized lazy proxies.
 
-Detached chỉ có nghĩa Hibernate không còn tự dirty-check instance đó trong context cũ; nó **không bảo đảm bất biến, thread-safety hoặc eager loading mọi quan hệ**. Nếu cần dữ liệu truyền giữa các thread, dạng snapshot/DTO rõ ràng thường dễ kiểm soát hơn.
+Detached only means Hibernate stops dirty-checking that instance in the old context; it **does not guarantee immutability, thread safety, or eager loading of all relationships**. When passing data between threads, an explicit snapshot/DTO format is usually much easier to control.
 
-## 5. Cách 1: Truyền ID, mở EntityManager riêng ở thread nhận
+## 5. Approach 1: Pass the ID, Open a Separate EntityManager on the Receiving Thread
 
-Đây là lựa chọn phù hợp khi task nền **cần đọc hoặc cập nhật database**. Chỉ truyền giá trị định danh, sau đó truy vấn entity trong context của task.
+This is the right choice when a background task **needs to read or update the database**. Pass only the identifier value, then query the entity inside the task's own context.
 
 ```mermaid
 sequenceDiagram
@@ -245,20 +245,20 @@ sequenceDiagram
     participant Queue as Executor / Task queue
     participant Worker as Worker thread
 
-    Request->>DB: Ghi Order #42 và COMMIT
+    Request->>DB: Write Order #42 and COMMIT
     Request->>Queue: Submit orderId = 42
-    Queue->>Worker: Giao task
-    Worker->>Worker: Tạo EntityManager B
+    Queue->>Worker: Dispatch task
+    Worker->>Worker: Create EntityManager B
     Worker->>DB: BEGIN / SELECT Order #42
-    DB-->>Worker: Dữ liệu Order
-    Worker->>Worker: Sửa entity managed trong B
+    DB-->>Worker: Order data
+    Worker->>Worker: Mutate managed entity in B
     Worker->>DB: UPDATE / COMMIT
-    Worker->>Worker: Đóng EntityManager B
+    Worker->>Worker: Close EntityManager B
 ```
 
-### 5.1. Ví dụ Java SE dùng `EntityManagerFactory`
+### 5.1. Java SE Example Using `EntityManagerFactory`
 
-Giả sử đã có entity `Order` với `setStatus(String)` và persistence unit cấu hình transaction `RESOURCE_LOCAL`:
+Suppose an `Order` entity exists with `setStatus(String)` and a persistence unit configured for `RESOURCE_LOCAL` transactions:
 
 ```java
 import jakarta.persistence.EntityManager;
@@ -271,7 +271,7 @@ import java.util.concurrent.Future;
 
 public final class OrderJobService implements AutoCloseable {
 
-    // Factory dùng chung an toàn giữa các thread.
+    // Shared factory safe across threads.
     private final EntityManagerFactory emf;
 
     private final ExecutorService executor =
@@ -282,7 +282,7 @@ public final class OrderJobService implements AutoCloseable {
     }
 
     public Future<Void> processAsync(Long orderId) {
-        // Chỉ chuyển ID (giá trị bất biến), không chuyển Session/Entity.
+        // Pass only the ID (immutable value), never Session/Entity.
         return executor.submit(() -> {
             EntityManager em = emf.createEntityManager();
 
@@ -295,13 +295,13 @@ public final class OrderJobService implements AutoCloseable {
                     Order order = em.find(Order.class, orderId);
                     if (order == null) {
                         throw new IllegalArgumentException(
-                                "Không tồn tại Order #" + orderId
+                                "Order does not exist #" + orderId
                         );
                     }
 
                     order.setStatus("PROCESSED");
 
-                    // Dirty checking và commit trong context của worker.
+                    // Dirty checking and commit within the worker's context.
                     tx.commit();
                     return null;
                 } catch (RuntimeException ex) {
@@ -319,73 +319,73 @@ public final class OrderJobService implements AutoCloseable {
     @Override
     public void close() {
         executor.shutdown();
-        // Ứng dụng có thể chờ các task còn lại trước khi đóng emf.
+        // Application may await remaining tasks before closing emf.
     }
 }
 ```
 
-Sử dụng:
+Usage:
 
 ```java
-// emf do ứng dụng khởi tạo và quản lý vòng đời.
+// emf is initialized and lifecycle-managed by the application.
 OrderJobService jobs = new OrderJobService(emf);
 
 try {
-    // orderId này phải tham chiếu một bản ghi đã commit.
+    // This orderId must reference an already-committed record.
     Future<Void> result = jobs.processAsync(orderId);
 
-    // Chờ kết quả nếu luồng gọi cần biết task đã thành công.
+    // Await result if caller needs confirmation task succeeded.
     result.get();
 } finally {
     jobs.close();
 }
 
-// Chỉ đóng emf khi toàn bộ công việc cần dùng nó đã kết thúc.
+// Close emf only once all work needing it has finished.
 ```
 
-Giải thích các ranh giới:
+Explanation of boundaries:
 
-1. `emf` có thể được chia sẻ. Mỗi task gọi `emf.createEntityManager()` để sở hữu persistence context riêng.
-2. `orderId` là dữ liệu đơn giản, độc lập với session và lazy association.
-3. Worker tự bắt đầu và kết thúc transaction `RESOURCE_LOCAL`.
-4. Entity `order` được tải và sửa **trong chính entity manager của worker**.
-5. `em.close()` luôn chạy trong `finally`, kể cả khi task lỗi.
+1. `emf` can be shared. Each task calls `emf.createEntityManager()` to own a dedicated persistence context.
+2. `orderId` is simple data, independent of sessions and lazy associations.
+3. The worker begins and terminates its own `RESOURCE_LOCAL` transaction.
+4. Entity `order` is loaded and modified **inside the worker's own entity manager**.
+5. `em.close()` always runs in `finally`, even if the task fails.
 
-Mã minh họa dùng `Future.get()` để nhận lỗi task. Một hệ thống thực tế cần quyết định retry, timeout, backpressure, giám sát và cách dừng executor sao cho các task hoàn tất trước khi đóng factory. `shutdown()` ngừng nhận task mới nhưng không tự chờ mọi task đã chạy xong; cần phối hợp vòng đời tương ứng.
+The illustrative code uses `Future.get()` to surface task errors. Production systems must also decide retries, timeouts, backpressure, monitoring, and executor shutdown coordination so tasks complete before closing the factory. `shutdown()` stops accepting new tasks without automatically waiting for running tasks to finish; coordinate lifecycle accordingly.
 
-### 5.2. Điều kiện rất quan trọng: commit trước khi worker đọc
+### 5.2. Critical Condition: Commit Before the Worker Reads
 
-Không nên:
+Do not do this:
 
 ```java
 tx.begin();
 em.persist(order);
 
-// Nếu worker đọc ngay, INSERT có thể chưa được commit.
+// If worker reads right away, INSERT may not yet be committed.
 jobs.processAsync(order.getId());
 
 tx.commit();
 ```
 
-Worker dùng transaction riêng và thông thường **không thể dựa vào dữ liệu chưa commit** của transaction phía caller. ID có thể đã được cấp nhưng bản ghi vẫn chưa visible với một transaction khác. Nếu transaction caller rollback, task nền thậm chí có thể xử lý một bản ghi không tồn tại.
+The worker runs a separate transaction and normally **cannot rely on uncommitted data** from the caller's transaction. An ID might already be assigned while the row remains invisible to another transaction. If the caller's transaction rolls back, the background task could even process a nonexistent record.
 
-Cách đơn giản là enqueue **sau khi commit thành công**:
+The simple rule is enqueueing **after successful commit**:
 
 ```java
 tx.begin();
 em.persist(order);
-tx.commit(); // Dữ liệu đã được commit.
+tx.commit(); // Data is now committed.
 
 jobs.processAsync(order.getId());
 ```
 
-Trong ứng dụng cần bảo đảm task không bị mất nếu tiến trình dừng giữa lúc commit và enqueue, hãy xem xét **transactional outbox** hoặc cơ chế transaction/event integration phù hợp. Một lời gọi `executor.submit` sau `commit` đủ cho ví dụ đơn giản nhưng không bảo đảm giao tác nguyên tử giữa database và hệ thống task.
+In applications that cannot afford losing a task if the process crashes between commit and enqueue, consider a **transactional outbox** or appropriate transaction/event integration. Calling `executor.submit` after `commit` suffices for simple examples, yet does not provide atomic guarantees between database and task queue.
 
-## 6. Cách 2: Tạo DTO snapshot nếu task chỉ cần dữ liệu
+## 6. Approach 2: Create a DTO Snapshot If the Task Only Needs Data
 
-Nếu task chỉ gửi email, dựng báo cáo, tính toán hoặc ghi log dựa trên dữ liệu đã biết, worker không nhất thiết phải mở ORM session. Hãy chuyển entity thành **DTO độc lập với persistence context** trước khi rời phạm vi làm việc.
+If a task only sends an email, builds a report, performs calculations, or writes logs from known data, the worker does not necessarily need an ORM session. Convert the entity into a **persistence-context-independent DTO** before leaving the working scope.
 
-Ví dụ Java 17:
+Java 17 example:
 
 ```java
 import java.math.BigDecimal;
@@ -399,7 +399,7 @@ public record OrderSnapshot(
 }
 ```
 
-Đọc và chuyển đổi trong thread sở hữu `EntityManager`:
+Read and transform on the thread owning the `EntityManager`:
 
 ```java
 Order order = em.find(Order.class, orderId);
@@ -408,7 +408,7 @@ if (order == null) {
     throw new IllegalArgumentException("Order not found");
 }
 
-// Nếu customer là LAZY, việc lấy email xảy ra khi em còn hợp lệ.
+// If customer is LAZY, reading email happens while em is still valid.
 OrderSnapshot snapshot = new OrderSnapshot(
         order.getId(),
         order.getCustomer().getEmail(),
@@ -419,21 +419,21 @@ OrderSnapshot snapshot = new OrderSnapshot(
 executor.submit(() -> emailSender.sendConfirmation(snapshot));
 ```
 
-Lợi ích:
+Benefits:
 
-- Worker không cần gọi `getCustomer()` qua lazy proxy khi session đã đóng.
-- DTO không gắn với persistence context, không chịu dirty checking.
-- `record` giúp biểu diễn dữ liệu rõ ràng và các field final; `String`, `Long` và `BigDecimal` là những loại phù hợp làm giá trị snapshot.
-- Task không thể vô tình thay đổi entity managed của request qua một setter.
+- The worker never calls `getCustomer()` through a lazy proxy after the session closes.
+- The DTO is detached from the persistence context and not subject to dirty checking.
+- `record` expresses data cleanly with final fields; `String`, `Long`, and `BigDecimal` are well-suited snapshot value types.
+- The task cannot accidentally mutate the request's managed entity through a setter.
 
-Cần tránh “DTO giả” như:
+Avoid "fake DTOs" such as:
 
 ```java
-// Không nên: DTO chứa lại managed entity gốc.
+// Avoid: DTO wrapping the original managed entity.
 record OrderMessage(Order order) {}
 ```
 
-Cũng không đưa một `List<OrderItem>` mutable/lazy proxy vào DTO rồi xem đó là snapshot. Hãy ánh xạ sang collection giá trị và sao chép có chủ đích:
+Also avoid placing a mutable/lazy-proxied `List<OrderItem>` inside a DTO and calling it a snapshot. Map to value collections and copy intentionally:
 
 ```java
 record ItemSnapshot(String sku, int quantity) {}
@@ -448,15 +448,15 @@ record OrderDetailSnapshot(
 }
 ```
 
-Khi tạo instance `OrderDetailSnapshot`, xây dựng `List<ItemSnapshot>` từ những dữ liệu đã tải trong context hợp lệ. `List.copyOf` giúp danh sách không bị thay đổi cấu trúc sau khi truyền; bản thân các phần tử cũng nên là value object bất biến.
+When creating an `OrderDetailSnapshot` instance, construct `List<ItemSnapshot>` from data already loaded inside a valid context. `List.copyOf` keeps the list structurally unmodifiable after passing; the elements themselves should also be immutable value objects.
 
-DTO snapshot phản ánh **dữ liệu tại thời điểm chụp**. Nó không tự cập nhật khi database thay đổi và không tự được persist khi worker sửa dữ liệu. Nếu task cần trạng thái mới nhất hay cần ghi database, truyền ID rồi mở context mới phù hợp hơn.
+A DTO snapshot reflects **data at the moment it was captured**. It does not auto-update when the database changes and is not automatically persisted if a worker alters fields. If a task needs the latest state or must write to the database, passing an ID and opening a new context is more suitable.
 
-## 7. Cách 3: Với Spring, dùng `@Async` và transaction riêng
+## 7. Approach 3: With Spring, Use `@Async` and a Separate Transaction
 
-Trong Spring, `@Transactional` thường phối hợp với transaction manager và persistence context gắn với ngữ cảnh thực thi hiện tại. Lời gọi `@Async` sẽ được xử lý bằng executor khác; **transaction của caller không tự động truyền sang method chạy bất đồng bộ**.
+In Spring, `@Transactional` typically coordinates with a transaction manager and persistence context bound to the current execution context. An `@Async` invocation executes on a different executor; **the caller's transaction does not automatically carry over to the async method**.
 
-### 7.1. Mẫu rủi ro: truyền managed entity vào `@Async`
+### 7.1. Risky Pattern: Passing a Managed Entity into `@Async`
 
 ```java
 @Service
@@ -469,7 +469,7 @@ public class OrderService {
         Order order = entityManager.find(Order.class, id);
         order.setStatus("CONFIRMED");
 
-        // Sai về ranh giới dữ liệu và transaction.
+        // Wrong data and transaction boundary.
         worker.process(order);
     }
 }
@@ -479,23 +479,23 @@ public class AsyncOrderWorker {
 
     @Async
     public void process(Order managedOrder) {
-        // managedOrder thuộc context của thread gọi.
+        // managedOrder belongs to the calling thread's context.
         System.out.println(managedOrder.getCustomer().getEmail());
     }
 }
 ```
 
-Nếu `customer` là lazy association, thread worker có thể truy cập context ngoài ranh giới hợp lệ hoặc nhận `LazyInitializationException`. Ngay cả khi dữ liệu đã được tải sẵn, việc cùng sửa object từ hai thread vẫn có nguy cơ race. Mặt khác, worker có thể chạy trước khi transaction trong `confirm` commit.
+If `customer` is a lazy association, the worker thread may hit a context outside valid boundaries or throw `LazyInitializationException`. Even when data is preloaded, mutating the same object from two threads introduces race risks. Moreover, the worker might run before `confirm`'s transaction commits.
 
-### 7.2. Mẫu an toàn hơn: event mang ID, xử lý sau commit
+### 7.2. Safer Pattern: Event Carrying ID, Processed After Commit
 
-Ứng dụng có thể xuất bản sự kiện chứa giá trị đơn giản và dùng `@TransactionalEventListener` để kích hoạt worker **sau khi transaction thành công**:
+Applications can publish an event carrying a simple value and use `@TransactionalEventListener` to trigger the worker **after the transaction succeeds**:
 
 ```java
 public record OrderConfirmedEvent(Long orderId) {}
 ```
 
-Service ghi dữ liệu:
+Write service:
 
 ```java
 import jakarta.persistence.EntityManager;
@@ -525,13 +525,13 @@ public class OrderService {
 
         order.setStatus("CONFIRMED");
 
-        // Event chỉ mang ID, không mang managed Order.
+        // Event carries only the ID, not the managed Order.
         events.publishEvent(new OrderConfirmedEvent(orderId));
     }
 }
 ```
 
-Listener gọi worker sau commit:
+Listener invoking the worker after commit:
 
 ```java
 import org.springframework.stereotype.Component;
@@ -554,7 +554,7 @@ public class OrderEventListener {
 }
 ```
 
-Worker riêng biệt mở transaction của mình:
+Separate worker opening its own transaction:
 
 ```java
 import jakarta.persistence.EntityManager;
@@ -572,33 +572,33 @@ public class AsyncOrderWorker {
     @Async
     @Transactional
     public void process(Long orderId) {
-        // Được thực thi bởi executor; transaction và context riêng.
+        // Executed by executor; separate transaction and context.
         Order order = em.find(Order.class, orderId);
         if (order == null) {
             return;
         }
 
-        // Ví dụ thao tác nghiệp vụ của worker.
+        // Illustrative worker business operation.
         order.setStatus("PROCESSED");
     }
 }
 ```
 
-Cần bật xử lý bất đồng bộ bằng `@EnableAsync` trong cấu hình Spring và thiết lập executor phù hợp. Vì `@Async` và `@Transactional` thường được triển khai qua proxy, lời gọi tự gọi một method `@Async` trong **cùng class** có thể bỏ qua interceptor; việc gọi sang bean `AsyncOrderWorker` riêng giúp method được thực thi qua proxy.
+Asynchronous execution must be enabled via `@EnableAsync` in Spring configuration with an appropriate executor configured. Because `@Async` and `@Transactional` are normally implemented via proxies, self-invoking an `@Async` method in **the same class** can bypass the interceptor; invoking a separate `AsyncOrderWorker` bean ensures execution goes through the proxy.
 
-Trong ví dụ trên, `@TransactionalEventListener(AFTER_COMMIT)` chỉ xử lý sự kiện khi tồn tại transaction Spring phù hợp đã commit. Đó là cơ chế **in-process**; nếu ứng dụng dừng giữa commit và xử lý worker, sự kiện có thể bị mất. Với yêu cầu giao hàng bảo đảm, dùng outbox/queue bền vững và chiến lược retry/idempotency.
+In the example above, `@TransactionalEventListener(AFTER_COMMIT)` only handles the event when a qualifying Spring transaction commits. This is an **in-process** mechanism; if the application crashes between commit and worker execution, the event can be lost. For guaranteed delivery requirements, use a durable outbox/queue alongside retry/idempotency strategies.
 
-**Lưu ý về trạng thái:** ví dụ worker đổi `CONFIRMED` thành `PROCESSED` chỉ để minh họa. Trong nghiệp vụ thực tế, quy tắc chuyển trạng thái và điều kiện chạy lại task phải được thiết kế rõ.
+**Note on status:** the worker switching `CONFIRMED` to `PROCESSED` is purely illustrative. In production business logic, state transition rules and task re-execution conditions must be explicitly designed.
 
-### 7.3. Đối với các task chỉ đọc dữ liệu
+### 7.3. For Read-Only Tasks
 
-Nếu `@Async` chỉ cần gửi thông báo với giá trị tại thời điểm xác nhận, có thể phát sự kiện mang DTO immutable thay vì ID, tránh truy vấn lại database. DTO phải được xây dựng khi association cần thiết còn được tải an toàn và không được bọc tham chiếu entity managed.
+If `@Async` merely sends a notification using values as of confirmation time, you can publish an event carrying an immutable DTO instead of an ID to avoid re-querying the database. The DTO must be constructed while needed associations are still safely loaded and must never wrap managed entity references.
 
-## 8. Cập nhật đồng thời cùng một bản ghi: thread riêng vẫn có xung đột
+## 8. Concurrent Updates to the Same Record: Separate Threads Still Conflict
 
-Mỗi thread sở hữu một `EntityManager` riêng giải quyết vấn đề chia sẻ **persistence context**, nhưng chưa giải quyết mọi vấn đề **cạnh tranh dữ liệu**.
+Giving each thread its own `EntityManager` solves **persistence context** sharing, yet does not solve all **data contention** issues.
 
-Ví dụ:
+Example:
 
 ```text
 Transaction A                     Transaction B
@@ -608,9 +608,9 @@ Transaction A                     Transaction B
     COMMIT                            COMMIT
 ```
 
-Nếu không có cơ chế kiểm soát xung đột, một thay đổi có thể ghi đè thay đổi kia tùy mức isolation và cách cập nhật.
+Without conflict control, one update can overwrite the other depending on isolation level and update logic.
 
-### 8.1. Sử dụng optimistic locking bằng `@Version`
+### 8.1. Using Optimistic Locking with `@Version`
 
 ```java
 import jakarta.persistence.Entity;
@@ -628,27 +628,27 @@ public class Order {
     @Version
     private Long version;
 
-    // Constructors, getters và setters phù hợp.
+    // Appropriate constructors, getters, and setters.
 }
 ```
 
-Khi một transaction cập nhật cùng entity với phiên bản đã bị transaction khác thay đổi, Hibernate có thể phát hiện xung đột ở `flush` hoặc `commit` và báo lỗi optimistic locking (chẳng hạn qua `OptimisticLockException`). Ứng dụng sau đó cần có chính sách: báo xung đột, đọc lại trạng thái, retry có giới hạn hoặc từ chối thao tác theo quy tắc nghiệp vụ.
+When a transaction updates an entity against a version already changed by another transaction, Hibernate can detect the conflict at `flush` or `commit` and raise an optimistic locking error (e.g., via `OptimisticLockException`). The application then needs a policy: report conflict, reload state, bounded retry, or reject per business rules.
 
-`@Version` **không** làm một `Session` đang bị chia sẻ giữa nhiều thread trở nên thread-safe. Nó bảo vệ tính nhất quán cập nhật giữa các transaction/context độc lập, tức là giải quyết một lớp vấn đề khác.
+`@Version` **does not** make a `Session` shared across multiple threads thread-safe. It protects update consistency across independent transactions/contexts, solving a distinct class of problems.
 
-### 8.2. Các nguyên tắc bổ sung
+### 8.2. Additional Principles
 
-- Chỉ retry khi thao tác thực sự có thể thực hiện lại an toàn; tránh gửi email, thanh toán hay tác động ngoài database lặp lần không mong muốn.
-- Với task nền, lưu định danh công việc hoặc idempotency key để tránh áp dụng thao tác nhiều lần.
-- Nếu workflow phụ thuộc trạng thái hiện tại, worker nên đọc lại trạng thái trong transaction của mình và kiểm tra điều kiện chuyển trạng thái.
-- Nếu cần khóa bi quan (`PESSIMISTIC_WRITE`), đánh giá ảnh hưởng của lock, thời gian chờ và deadlock; khóa cũng không thay thế quy tắc không chia sẻ session.
+- Only retry when the operation is genuinely safe to re-execute; avoid duplicate emails, payments, or external side effects.
+- For background tasks, record job identifiers or idempotency keys to avoid applying operations multiple times.
+- If workflow depends on current state, the worker should re-read state inside its own transaction and validate transition preconditions.
+- If pessimistic locking (`PESSIMISTIC_WRITE`) is needed, evaluate lock impact, wait timeouts, and deadlocks; locking also never substitutes for the rule against sharing sessions.
 
-## 9. Có thể dùng detached entity và `merge()` không?
+## 9. Can Detached Entities and `merge()` Be Used?
 
-Có, nhưng cần hiểu đúng ý nghĩa. `EntityManager.merge(detachedEntity)` sao chép trạng thái theo quy tắc của JPA sang một **managed instance trong context hiện tại** và trả về instance đó. Đối tượng detached truyền vào không tự trở thành managed.
+Yes, provided their exact meaning is understood. `EntityManager.merge(detachedEntity)` copies state according to JPA rules into a **managed instance inside the current context** and returns that instance. The passed-in detached object does not itself become managed.
 
 ```java
-// Detached entity được tạo/lấy trước đó.
+// Detached entity created/loaded earlier.
 Order detached = ...;
 
 EntityManager em = emf.createEntityManager();
@@ -659,8 +659,8 @@ try {
 
     try {
         Order managedHere = em.merge(detached);
-        // managedHere là instance cần dùng trong context này.
-        // detached vẫn là detached.
+        // managedHere is the instance to use in this context.
+        // detached remains detached.
 
         tx.commit();
     } catch (RuntimeException ex) {
@@ -674,140 +674,139 @@ try {
 }
 ```
 
-Điều này có thể hợp lý ở workflow biên tập entity detached hoặc ứng dụng nhiều tầng với contract rõ ràng. Tuy nhiên, truyền detached object nguyên trạng sang nhiều worker vẫn có rủi ro:
+This can make sense in detached-entity editing workflows or multi-tier applications with explicit contracts. However, passing raw detached objects to multiple workers still carries risks:
 
-- Object mutable có thể bị sửa đồng thời.
-- Association chưa tải có thể không có dữ liệu mà task cần.
-- Giá trị detached có thể đã cũ so với database; `merge` cần phối hợp optimistic locking và quy tắc xung đột.
-- Cascade merge qua đồ thị object phức tạp có thể gây cập nhật ngoài dự kiến nếu không kiểm soát.
+- Mutable objects may be mutated concurrently.
+- Unloaded associations may lack data the task needs.
+- Detached values may be stale relative to the database; `merge` needs coordination with optimistic locking and conflict rules.
+- Cascading merges across complex object graphs can trigger unintended updates if uncontrolled.
 
-Vì vậy, trong phần lớn xử lý bất đồng bộ, **truyền ID để tải lại hoặc truyền DTO snapshot** thường giúp ranh giới rõ hơn so với chuyển cả đồ thị entity.
+Therefore, in most asynchronous processing, **passing an ID to reload or passing a DTO snapshot** keeps boundaries clearer than forwarding entire entity graphs.
 
-## 10. Bảng quyết định: đối tượng nào có thể truyền sang thread khác?
+## 10. Decision Table: Which Objects Can Be Passed to Another Thread?
 
-| Đối tượng / dữ liệu | Khuyến nghị | Lý do |
+| Object / Data | Recommendation | Reason |
 |---|---|---|
-| `SessionFactory` hoặc `EntityManagerFactory` | **Có thể chia sẻ** qua các thread | Factory được thiết kế để dùng chung và tạo session/context riêng. |
-| `Session` hoặc `EntityManager` | **Không chia sẻ để dùng đồng thời** | Chứa trạng thái ORM mutable; ranh giới lifecycle và transaction riêng. |
-| `Transaction` / `EntityTransaction` | **Không chuyển sang worker khác** | Gắn với transaction và session/manager tương ứng. |
-| Managed entity, Hibernate proxy, collection lazy | **Tránh chuyển trực tiếp** | Context gốc, mutable state, lazy loading và dirty checking khó kiểm soát. |
-| Detached entity | Chỉ chuyển nếu có hợp đồng rõ; thường ưu tiên DTO | Detached không bảo đảm immutable, loaded đầy đủ hoặc không bị xung đột dữ liệu. |
-| Khóa chính `Long`, `UUID`, `String` | **Nên dùng** khi worker cần truy vấn | Nhỏ, độc lập với ORM; worker tải trong session mới. |
-| DTO immutable / snapshot | **Nên dùng** cho xử lý dữ liệu không cần ORM | Tách khỏi persistence context, không có lazy proxy nếu ánh xạ đúng. |
-| `DataSource` / connection pool | Có thể chia sẻ theo thiết kế của pool | Mỗi đơn vị công việc vẫn cần quản lý connection/transaction phù hợp. |
-| JDBC `Connection` đang được sử dụng | Không chia sẻ tự do | Connection và transaction có trạng thái, dễ bị dùng đồng thời hoặc đóng sai vòng đời. |
+| `SessionFactory` or `EntityManagerFactory` | **Safe to share** across threads | Factories are designed for shared use and creating separate sessions/contexts. |
+| `Session` or `EntityManager` | **Do not share for concurrent use** | Holds mutable ORM state; tied to specific lifecycle and transaction boundaries. |
+| `Transaction` / `EntityTransaction` | **Do not pass to another worker** | Tied to its corresponding transaction and session/manager. |
+| Managed entities, Hibernate proxies, lazy collections | **Avoid passing directly** | Original context, mutable state, lazy loading, and dirty checking are hard to control. |
+| Detached entities | Pass only with a strict contract; usually prefer DTOs | Detached does not guarantee immutability, complete loading, or conflict-free data. |
+| Primary keys `Long`, `UUID`, `String` | **Recommended** when worker needs to query | Small, ORM-independent; worker loads in a fresh session. |
+| Immutable DTOs / snapshots | **Recommended** for processing not needing ORM | Decoupled from persistence context; no lazy proxies when mapped properly. |
+| `DataSource` / connection pool | Shareable per pool design | Each unit of work must still manage connections/transactions properly. |
+| Active JDBC `Connection` | Do not share freely | Connections and transactions are stateful and prone to concurrent use or premature closing. |
 
-Một quy tắc thực dụng: **đưa dữ liệu qua ranh giới thread; quản lý tài nguyên ORM bên trong thread sở hữu công việc**.
+Pragmatic rule: **pass data across thread boundaries; manage ORM resources inside the thread owning the work**.
 
-## 11. Các tình huống cần đặc biệt chú ý
+## 11. Scenarios Requiring Special Attention
 
-### 11.1. `parallelStream()` và một persistence context
+### 11.1. `parallelStream()` and One Persistence Context
 
 ```java
 List<Long> ids = List.of(1L, 2L, 3L);
 
 ids.parallelStream().forEach(id -> {
-    // SAI nếu em là EntityManager dùng chung từ luồng gọi.
+    // WRONG if em is a shared EntityManager from the calling thread.
     Order order = em.find(Order.class, id);
     process(order);
 });
 ```
 
-`parallelStream()` có thể thực hiện các lambda trên nhiều worker của ForkJoinPool. Nó không tự tạo persistence context hoặc transaction riêng. Nếu tác vụ cần database, có thể phân chia ID và sử dụng service được thiết kế để quản lý session/transaction trong mỗi task; đồng thời cân nhắc giới hạn concurrency phù hợp với kích thước connection pool.
+`parallelStream()` can execute lambdas across multiple ForkJoinPool workers. It does not automatically create separate persistence contexts or transactions. If tasks need the database, partition the IDs and invoke a service designed to manage a session/transaction per task; also limit concurrency to match connection pool capacity.
 
 ### 11.2. `CompletableFuture`
 
 ```java
 CompletableFuture.runAsync(() -> {
-    // Không truy cập EntityManager/Session của request.
+    // Do not access the request's EntityManager/Session.
     processOrderById(orderId);
 }, executor);
 ```
 
-`processOrderById` phải có đường lấy entity manager/transaction của riêng task, hoặc dùng một service có transaction manager phù hợp. Chỉ thay `new Thread` bằng `CompletableFuture` không giải quyết vấn đề ORM.
+`processOrderById` must have a path to obtain its own entity manager/transaction, or invoke a service backed by a suitable transaction manager. Replacing `new Thread` with `CompletableFuture` alone does not solve ORM concurrency.
 
-### 11.3. Gửi event ra message broker
+### 11.3. Publishing Events to a Message Broker
 
-Consumer từ Kafka, RabbitMQ hoặc hệ thống hàng đợi thường chạy ở thread/process khác. Message nên chứa **ID hoặc DTO được serialize**; tuyệt đối không thiết kế dựa vào việc chuyển trực tiếp object Hibernate managed qua mạng. Consumer cần kiểm tra dữ liệu còn tồn tại, xử lý retry/idempotency và transaction riêng.
+Consumers from Kafka, RabbitMQ, or queue systems typically run in separate threads/processes. Messages should contain **serialized IDs or DTOs**; never design around sending Hibernate managed objects directly over the wire. Consumers must verify records still exist, handle retries/idempotency, and use separate transactions.
 
-### 11.4. Virtual threads
+### 11.4. Virtual Threads
 
-Virtual thread làm thay đổi chi phí tạo và lịch chạy thread, nhưng **không thay đổi hợp đồng thread-safety của `Session`/`EntityManager`**. Một persistence context vẫn cần được sử dụng theo ranh giới công việc hợp lệ; không chia sẻ nó để nhiều virtual thread cùng thao tác.
+Virtual threads change thread creation cost and scheduling, yet **do not change the thread-safety contract of `Session`/`EntityManager`**. A persistence context must still be used within a valid work boundary; never share it across multiple virtual threads operating concurrently.
 
-### 11.5. Chỉ đọc có an toàn để chia sẻ không?
+### 11.5. Is Read-Only Access Safe to Share?
 
-Không được suy luận rằng “chỉ gọi `find`, không sửa entity” thì một `Session` an toàn để chia sẻ. Ngay thao tác đọc cũng có thể nạp entity vào first-level cache, khởi tạo lazy association, ảnh hưởng trạng thái nội bộ hoặc sử dụng JDBC. Nếu cần nhiều task đọc song song, chúng vẫn cần context riêng hoặc một snapshot immutable đã lấy sẵn.
+Do not conclude that "only calling `find`, without mutating entities" makes a `Session` safe to share. Even read operations populate the first-level cache, initialize lazy associations, mutate internal state, or touch JDBC. If parallel read tasks are needed, they still require separate contexts or a pre-captured immutable snapshot.
 
-### 11.6. Mở session trong view (OSIV)
+### 11.6. Open Session in View (OSIV)
 
-OSIV giữ persistence context mở lâu hơn, thường đến khi render response. Điều đó **không** cho phép truyền session cho nhiều task nền hoặc dùng proxy lazy qua nhiều thread. Không nên dựa vào OSIV để che giấu việc chưa xác định ranh giới transaction và dữ liệu mà async task thực sự cần.
+OSIV keeps the persistence context open longer, typically until response rendering. That **does not** permit handing the session to background tasks or using lazy proxies across multiple threads. Do not rely on OSIV to mask unclear transaction boundaries and unclear async task data requirements.
 
-## 12. Tình huống tổng hợp: xác nhận đơn hàng rồi gửi email
+## 12. Combined Scenario: Confirming an Order and Sending an Email
 
-Yêu cầu:
+Requirements:
 
-1. Request xác nhận một đơn hàng.
-2. Trạng thái đơn hàng được commit.
-3. Một worker gửi email nền.
-4. Worker không được đọc entity hoặc session của request.
+1. Request confirms an order.
+2. Order status is committed.
+3. A worker sends an email in the background.
+4. Worker must not read the request's entity or session.
 
-Thiết kế phù hợp:
+Appropriate design:
 
 ```mermaid
 flowchart LR
     R["Request thread"]
-    T["Transaction ghi Order"]
-    C["Commit thành công"]
+    T["Transaction writes Order"]
+    C["Commit succeeds"]
     E["Event: OrderConfirmed(orderId)"]
     Q["After-commit listener / queue"]
     W["Email worker"]
-    S["Transaction/EntityManager mới nếu cần đọc DB"]
-    M["Email gửi ra"]
+    S["New Transaction/EntityManager if DB read needed"]
+    M["Send email"]
 
     R --> T --> C --> E --> Q --> W --> S --> M
 ```
 
-Nếu nội dung email chỉ cần vài giá trị đã được xác định và không cần phản ánh cập nhật tương lai, có thể dùng event mang `OrderSnapshot` immutable, không cần bước đọc lại từ database. Nếu worker cần trạng thái mới nhất hoặc nhiều dữ liệu có thể thay đổi, hãy truyền `orderId` và truy vấn trong transaction riêng.
+If email content only requires a few fixed values and need not reflect subsequent updates, the event can carry an immutable `OrderSnapshot`, avoiding another database read. If the worker needs the latest state or broader mutable data, pass `orderId` and query inside a separate transaction.
 
-Với tác vụ email quan trọng, cân nhắc transaction outbox: transaction đặt trạng thái đơn hàng và ghi một bản ghi outbox trong **cùng database transaction**; publisher/worker đọc outbox sau commit, gửi sự kiện và đánh dấu trạng thái xử lý. Cơ chế này giúp khắc phục khoảng hở giữa commit dữ liệu và submit task in-process, nhưng vẫn cần idempotency để tránh gửi trùng khi retry.
+For critical email tasks, consider a transactional outbox: the transaction updates the order status and writes an outbox record within **the same database transaction**; a publisher/worker reads the outbox after commit, dispatches the event, and marks processing state. This bridges the gap between database commit and in-process task submission, though idempotency is still needed to prevent duplicate sends on retry.
 
-## 13. Tự kiểm tra
+## 13. Self-Check
 
-**Câu 1.** Có thể truyền `EntityManagerFactory` cho nhiều thread không?
+**Question 1.** Can an `EntityManagerFactory` be passed to multiple threads?
 
-**Có**, factory được thiết kế dùng chung. Mỗi thread/task có thể tạo `EntityManager` riêng từ đó.
+**Yes**, the factory is designed to be shared. Each thread/task can create its own `EntityManager` from it.
 
-**Câu 2.** Có thể đưa `EntityManager` vào `CompletableFuture.runAsync(...)` để cùng thực thi transaction với request không?
+**Question 2.** Can an `EntityManager` be passed into `CompletableFuture.runAsync(...)` to share the request's transaction?
 
-**Không nên.** Entity manager không thread-safe; transaction/context của thread gọi không tự truyền sang task. Worker cần transaction và persistence context phù hợp với công việc của mình.
+**No.** Entity managers are not thread-safe; the calling thread's transaction/context does not automatically propagate to the task. The worker needs a transaction and persistence context suited to its own work.
 
-**Câu 3.** Gửi managed `Order` sang thread khác có làm `Order` tự động detach không?
+**Question 3.** Does passing a managed `Order` to another thread automatically detach `Order`?
 
-**Không.** Chuyển tham chiếu Java không làm thay đổi trạng thái ORM hay chuyển quyền quản lý của persistence context.
+**No.** Passing a Java reference neither changes ORM state nor transfers persistence context ownership.
 
-**Câu 4.** Gọi `em.detach(order)` rồi gửi entity có luôn an toàn không?
+**Question 4.** Is calling `em.detach(order)` and then passing the entity always safe?
 
-**Không.** Entity detached vẫn có thể mutable, có association chưa tải và trạng thái cũ. DTO bất biến hoặc ID thường là hợp đồng rõ ràng hơn.
+**No.** Detached entities can still be mutable, have unloaded associations, and hold stale state. Immutable DTOs or IDs generally form clearer contracts.
 
-**Câu 5.** Hai worker mỗi bên có entity manager riêng có tránh được mọi conflict không?
+**Question 5.** Do two workers each with their own entity manager avoid all conflicts?
 
-**Không.** Chúng tránh chia sẻ context, nhưng vẫn có thể cập nhật cạnh tranh cùng hàng dữ liệu. Cần transaction isolation và cơ chế như `@Version` tùy yêu cầu nghiệp vụ.
+**No.** They avoid sharing contexts, yet can still concurrently update the same data row. Transaction isolation and mechanisms like `@Version` are still needed per business rules.
 
-**Câu 6.** Vì sao nên kích hoạt task đọc database sau khi transaction tạo dữ liệu commit?
+**Question 6.** Why trigger database-reading tasks after the data-creating transaction commits?
 
-Vì worker chạy transaction khác và không thể giả định sẽ thấy dữ liệu chưa commit. Nếu transaction nguồn rollback, task sẽ dựa trên một sự kiện không tồn tại.
+Because the worker runs in a separate transaction and cannot assume visibility into uncommitted data. If the source transaction rolls back, the task would act on a nonexistent event.
 
-## 14. Kết luận
+## 14. Conclusion
 
-Trong Hibernate, `Session`/`EntityManager` là một **đơn vị quản lý trạng thái và tài nguyên**; không phải đối tượng dùng chung tự do giữa các thread. Entity đang managed cũng thuộc persistence context cụ thể, dù về mặt Java nó chỉ là một tham chiếu object. Chuyển tham chiếu đó sang thread khác không chuyển persistence context hoặc transaction theo.
+In Hibernate, `Session`/`EntityManager` is a **state and resource management unit**; it is not an object freely shareable across threads. Managed entities also belong to a specific persistence context, even though in Java terms they look like ordinary object references. Passing that reference to another thread does not carry the persistence context or transaction along.
 
-Khi cần xử lý song song, hãy **truyền ID rồi tải entity trong session/transaction riêng** nếu worker cần thao tác database; hoặc **truyền DTO snapshot bất biến** nếu worker chỉ cần dữ liệu. Với công việc phụ thuộc một giao dịch vừa ghi, phối hợp thời điểm submit sau commit, xử lý xung đột bằng versioning khi cần và có cơ chế giao task bền vững cho tác vụ quan trọng.
+When parallel execution is required, **pass the ID and load the entity in a separate session/transaction** if the worker needs database operations; or **pass an immutable DTO snapshot** if the worker only needs data. For work dependent on a recent write transaction, coordinate submission after commit, handle conflicts via versioning where appropriate, and use durable task handoff mechanisms for critical jobs.
 
-### Tài liệu đọc thêm
+### Further Reading
 
-- [Hibernate ORM User Guide — Persistence context và Session](https://docs.jboss.org/hibernate/orm/6.6/userguide/html_single/Hibernate_User_Guide.html)
+- [Hibernate ORM User Guide — Persistence context and Session](https://docs.jboss.org/hibernate/orm/6.6/userguide/html_single/Hibernate_User_Guide.html)
 - [Hibernate ORM JavaDoc — `Session`](https://docs.jboss.org/hibernate/orm/6.6/javadocs/org/hibernate/Session.html)
-- [Jakarta Persistence Specification — EntityManager và persistence context](https://jakarta.ee/specifications/persistence/3.1/jakarta-persistence-spec-3.1)
+- [Jakarta Persistence Specification — EntityManager and persistence context](https://jakarta.ee/specifications/persistence/3.1/jakarta-persistence-spec-3.1)
 - [Spring Framework Reference — Transaction management](https://docs.spring.io/spring-framework/reference/data-access/transaction.html)
 - [Spring Framework Reference — Task execution and scheduling](https://docs.spring.io/spring-framework/reference/integration/scheduling.html)
-

@@ -1,124 +1,124 @@
-# Phát hành image bất biến và sử dụng thống nhất giữa máy cá nhân, CI và Controller
+# Releasing Immutable Images and Standardizing Usage Across Workstations, CI, and Controller
 
-Một playbook Ansible có thể chạy đúng trên laptop nhưng lại thất bại trong CI hoặc Automation Controller vì mỗi nơi đang dùng một phiên bản `ansible-core`, collection, Python library hoặc công cụ hệ thống khác nhau. Dự án có thể đã ghim `requirements.yml` nhưng thiếu thư viện trên Controller; hoặc ba nơi cùng chạy `ansible-ee:latest`, trong khi tag đó trỏ tới các image khác nhau ở từng thời điểm.
+An Ansible playbook can succeed on a laptop yet fail in CI or Automation Controller because each environment runs a different version of `ansible-core`, collections, Python libraries, or system binaries. A project might pin `requirements.yml` yet miss a library on the Controller; or all three places run `ansible-ee:latest` while that tag resolves to different images over time.
 
-**Ansible Execution Environment (EE)** đóng gói runtime Ansible và phụ thuộc thành container image. Để có tính nhất quán thực sự, đội DevOps cần **build một lần, kiểm thử, phát hành image vào registry, ghi nhận digest rồi dùng cùng digest** trên máy cá nhân, CI và Controller. Việc dùng chung tên tag hoặc build lại riêng ở từng môi trường không tương đương với sử dụng cùng artifact.
+An **Ansible Execution Environment (EE)** packages the Ansible runtime and dependencies into a container image. For true consistency, DevOps teams should **build once, test, push to a registry, record the digest, and run that exact digest** across personal workstations, CI, and Controller. Sharing a mutable tag or rebuilding independently per environment is not the same as consuming the exact same artifact.
 
-Bài học thuộc chương **Môi trường thực thi** của module `DEVOPS_INFRASTRUCTURE_MANAGEMENT_CONFIGURATION_MANAGEMENT_ANSIBLE`. Nội dung nối tiếp kiến thức inventory, kết nối, playbook, modules, Jinja2, roles, collections, Ansible Vault và kiểm tra thay đổi trước khi chạy, để tự động hóa hạ tầng nhiều máy một cách nhất quán và có khả năng truy vết.
+This lesson belongs to the **Execution Environments** chapter of module `DEVOPS_INFRASTRUCTURE_MANAGEMENT_CONFIGURATION_MANAGEMENT_ANSIBLE`. It builds on inventory, connections, playbooks, modules, Jinja2, roles, collections, Ansible Vault, and pre-change validation for consistent, traceable multi-host infrastructure automation.
 
-> **Quy tắc cốt lõi:** Build một EE trong pipeline đáng tin cậy, xác minh nội dung, push lên registry và phân phối tham chiếu `registry/repository@sha256:digest` của **manifest đã phát hành**. Giữ image đó bất biến; khi cần cập nhật dependency hoặc vá CVE, tạo **release mới** thay vì sửa image cũ.
+> **Core rule:** Build an EE in a trusted pipeline, verify its contents, push to a registry, and distribute `registry/repository@sha256:digest` of the **published manifest**. Keep that image immutable; to update dependencies or patch CVEs, create a **new release** rather than mutating the old image.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Nêu rõ thành phần nào nằm trong EE và thành phần nào được cấp vào container lúc chạy.
-- Phân biệt `container image`, `image tag`, `digest`, `image ID`, `container` và `release manifest`.
-- Viết `execution-environment.yml` theo **Ansible Builder schema v3**, khai báo Ansible, collections, Python và system packages.
-- Build, kiểm tra, push EE rồi thu thập digest của image được registry lưu.
-- Dùng EE theo cùng digest với `ansible-navigator` trên laptop, lệnh container trong CI và Job Template của Controller/AWX.
-- Xử lý những ngoại lệ do kiến trúc CPU, project commit, inventory, runtime mounts, network và credentials khác nhau.
-- Chẩn đoán drift, version conflict và lỗi registry/pull policy.
-- Thiết kế release, promotion, kiểm soát chuỗi cung ứng, rollback và quản lý secret an toàn.
+- Distinguish what lives inside the EE from what is supplied to the container at runtime.
+- Differentiate `container image`, `image tag`, `digest`, `image ID`, `container`, and `release manifest`.
+- Author `execution-environment.yml` using **Ansible Builder schema v3**, declaring Ansible, collections, Python, and system packages.
+- Build, inspect, and push an EE, then capture the registry-stored image digest.
+- Run the exact digest via `ansible-navigator` on laptops, container commands in CI, and Job Templates in Controller/AWX.
+- Handle differences caused by CPU architecture, project commits, inventory, runtime mounts, networking, and credentials.
+- Diagnose drift, version conflicts, and registry/pull policy errors.
+- Design release, promotion, supply-chain security, rollback, and secret-safe operational workflows.
 
-## 2. EE chứa gì và không chứa gì?
+## 2. What an EE contains and does not contain
 
-Một EE là **container image dùng để chạy Ansible từ control node**. Thành phần điển hình:
+An EE is a **container image used to run Ansible from the control node**. Typical contents:
 
-| Thành phần | Ví dụ | Lý do đóng gói |
+| Component | Examples | Why packaged |
 |---|---|---|
-| Base OS và thư viện hệ thống | RPM-based base, OpenSSH client, Git | Cung cấp môi trường thực thi nhất quán |
-| `ansible-core` | Phiên bản được dự án kiểm thử | Xác định engine, module builtin, cách xử lý playbook |
-| `ansible-runner` | Runner tương thích | Hỗ trợ tích hợp các công cụ tự động hóa và Controller |
-| Ansible collections | `ansible.posix`, `community.general` | Module/plugin cần cho playbook |
-| Python packages | `jmespath`, `netaddr`, `pywinrm` nếu cần | Phụ thuộc Python của plugin/module phía controller |
-| Public CA certificates | CA nội bộ được phê duyệt | Xác minh endpoint TLS phù hợp |
+| Base OS and system libraries | RPM-based base, OpenSSH client, Git | Provides a consistent execution foundation |
+| `ansible-core` | Project-tested version | Determines engine, built-in modules, playbook parsing |
+| `ansible-runner` | Compatible runner | Supports integration with automation tools and Controller |
+| Ansible collections | `ansible.posix`, `community.general` | Modules/plugins needed by playbooks |
+| Python packages | `jmespath`, `netaddr`, `pywinrm` when needed | Controller-side Python dependencies for plugins/modules |
+| Public CA certificates | Approved internal CAs | Enables TLS verification for internal endpoints |
 
-**Không đóng gói vào image:** Vault password, SSH private key, production API token, tài khoản cloud, inventory bí mật, khóa ký riêng hoặc file cấu hình chứa credential. Những thứ này phải do Vault, secret manager, Controller Credential hoặc kênh cấp runtime bảo vệ và chỉ xuất hiện trong job được phép sử dụng.
+**Never package into the image:** Vault passwords, SSH private keys, production API tokens, cloud accounts, sensitive inventories, private signing keys, or config files holding credentials. These must be protected by Vault, secret managers, Controller Credentials, or runtime injection and exposed only to authorized jobs.
 
-### Phân biệt EE và các đầu vào khác của Ansible
+### Separating the EE from other Ansible inputs
 
 ~~~mermaid
 flowchart TB
     A["EE image<br/>Ansible, Runner, Collections<br/>Python, OS packages"] --> J["Ansible job"]
-    B["Project revision<br/>Playbook, roles, templates"] --> J
+    B["Project revision<br/>Playbooks, roles, templates"] --> J
     C["Inventory / extra vars / ansible.cfg"] --> J
-    D["Credential được cấp lúc chạy<br/>SSH, Vault, cloud API"] --> J
+    D["Runtime-supplied credentials<br/>SSH, Vault, cloud API"] --> J
     E["Container engine / network<br/>mounts / CPU architecture"] --> J
     J --> F["Managed nodes<br/>Linux, Windows, network devices"]
 ~~~
 
-EE chuẩn hóa **runtime** nhưng không thay thế Git commit, inventory, quyền truy cập, network, vault hoặc trạng thái của managed node. Hai job chạy cùng EE digest vẫn có thể khác kết quả nếu một job có project revision cũ, inventory khác hoặc thiếu quyền kết nối.
+An EE standardizes the **runtime** without replacing Git commits, inventories, permissions, networking, Vault, or managed node state. Two jobs running the exact same EE digest can still yield different outcomes if one uses an older project revision, a different inventory, or lacks connection privileges.
 
-## 3. Vì sao tag không đồng nghĩa image bất biến?
+## 3. Why a tag does not equal an immutable image
 
-Một image thường được tham chiếu bằng tag:
+Images are often referenced by tag:
 
 ~~~text
 registry.example.invalid/infra/ansible-ee:2026.12.01-1
 ~~~
 
-Tag là **tên tham chiếu** dễ đọc nhưng về nguyên tắc có thể bị ghi đè, trừ khi registry thực thi chính sách immutable tags. Với `:latest`, khả năng hai thời điểm kéo hai image khác nhau càng cao.
+A tag is a human-readable **pointer** that can in principle be overwritten unless the registry enforces tag immutability. With `:latest`, pulling at two different times is even more likely to fetch different images.
 
-Một tham chiếu dựa trên digest:
+A digest-based reference:
 
 ~~~text
-registry.example.invalid/infra/ansible-ee@sha256:<64-ký-tự-hex>
+registry.example.invalid/infra/ansible-ee@sha256:<64-hex-chars>
 ~~~
 
-`<64-ký-tự-hex>` chỉ là chỗ giữ chỗ mô tả cấu trúc, **không phải digest hợp lệ để kéo image**. Giá trị thật được lấy từ registry sau khi push. Digest xác định nội dung OCI image manifest; khi manifest đổi, hash đổi.
+`<64-hex-chars>` is a structural placeholder, **not a valid pullable digest**. Obtain the real value from the registry after pushing. The digest uniquely identifies the OCI image manifest content; whenever the manifest changes, the hash changes.
 
-| Loại tham chiếu | Công dụng | Mức ổn định |
+| Reference type | Purpose | Stability |
 |---|---|---|
-| `:latest` | Lab nhanh | Thấp; tag có thể thay đổi |
-| `:2026.12.01-1` | Định danh release cho con người | Tốt nếu registry chống ghi đè tag |
-| `@sha256:...` | Thực thi một artifact cụ thể | Mạnh nhất cho nhận diện image |
-| Local image ID | Phục vụ quản lý image trong container engine | Không nên dùng thay registry manifest digest |
+| `:latest` | Quick lab tests | Low; tag moves over time |
+| `:2026.12.01-1` | Human-readable release identifier | Good if registry blocks tag overwrites |
+| `@sha256:...` | Executing one exact artifact | Strongest image identification |
+| Local image ID | Managing images inside a container engine | Do not substitute for registry manifest digest |
 
-**Một digest không đảm bảo registry sẽ giữ artifact mãi mãi.** Nếu registry xóa image/layers, có thể không pull lại được. Khi yêu cầu rollback hoặc kiểm toán dài hạn, cần retention policy, mirror hoặc lưu trữ OCI artifact.
+**A digest does not guarantee a registry retains the artifact forever.** If a registry garbage-collects or deletes images/layers, pulls will fail. Long-term rollback and auditing require retention policies, mirrors, or OCI artifact archiving.
 
-### Trường hợp multi-architecture
+### Multi-architecture considerations
 
-Một OCI index/manifest list có thể chứa bản `linux/amd64` và `linux/arm64`. Cùng **index digest** có thể dẫn đến các manifest theo kiến trúc khác nhau. Vì vậy:
+An OCI index/manifest list can contain both `linux/amd64` and `linux/arm64` builds. The same **index digest** resolves to different per-architecture manifests. Therefore:
 
-- Ghi rõ kiến trúc của laptop, CI runner và execution nodes.
-- Kiểm thử từng kiến trúc được hỗ trợ.
-- Nếu cần môi trường sát nhau nhất, dùng cùng platform, ví dụ `linux/amd64`; trên macOS/Windows laptop, container chạy trong Linux VM hoặc WSL.
-- Khi điều tra drift, so digest của manifest được runtime sử dụng, không chỉ index digest.
+- Document the architecture of laptops, CI runners, and execution nodes.
+- Test each supported architecture.
+- For maximum parity, standardize on one platform such as `linux/amd64`; on macOS/Windows laptops, containers run inside Linux VMs or WSL.
+- When investigating drift, compare the per-architecture manifest digest actually executed by the runtime, not only the index digest.
 
-**Cùng image digest không đồng nghĩa mọi file, host kernel, mount và network đều giống nhau.**
+**Same image digest does not mean identical files, host kernel, mounts, and network.**
 
-## 4. Quy trình một image cho ba nơi
+## 4. One-image workflow across three environments
 
 ~~~mermaid
 flowchart TD
     A["EE definition + dependency pins<br/>Git commit"] --> B["Trusted EE build pipeline"]
-    B --> C["Build image ứng viên"]
+    B --> C["Build candidate image"]
     C --> D["Verify deps, smoke/integration tests<br/>scan + SBOM"]
-    D --> E{"Đạt gate?"}
-    E -- Không --> X["Dừng, không publish"]
-    E -- Có --> F["Push vào container registry"]
-    F --> G["Lấy registry digest"]
-    G --> H["Release manifest được bảo vệ"]
+    D --> E{"Gates pass?"}
+    E -- No --> X["Stop, do not publish"]
+    E -- Yes --> F["Push to container registry"]
+    F --> G["Capture registry digest"]
+    G --> H["Protected release manifest"]
     H --> L["Laptop / ansible-navigator"]
     H --> M["CI / syntax + integration tests"]
     H --> N["Controller / Job Template"]
 ~~~
 
-Pipeline chỉ xây image khi source EE hoặc dependency thay đổi. CI kiểm tra playbook, laptop và Controller **pull image đã phê duyệt**; chúng không tự chạy `pip install` hoặc `ansible-galaxy collection install` phiên bản mới mỗi lần bắt đầu job.
+The pipeline rebuilds the image only when the EE source or dependencies change. Playbook CI, laptops, and Controller **pull the approved image**; they do not run `pip install` or `ansible-galaxy collection install` for newer versions on every job run.
 
-Cần ghi nhận **hai định danh** cho mỗi lần triển khai:
+Record **two identifiers** for every deployment:
 
-1. `ee_image_ref` theo digest: môi trường thực thi.
-2. Git commit hoặc `project_revision`: playbook/roles/templates được chạy.
+1. `ee_image_ref` by digest: the execution runtime.
+2. Git commit or `project_revision`: the playbooks/roles/templates executed.
 
-Nếu thay project commit mà giữ EE digest, đó là một bản phát hành automation mới. Nếu thay EE mà giữ project commit, vẫn cần kiểm thử lại tổ hợp này vì runtime đã khác.
+Changing the project commit while keeping the EE digest is a new automation release. Changing the EE while keeping the project commit still requires retesting the pair because the runtime changed.
 
-## 5. Khai báo EE theo Ansible Builder v3
+## 5. Declaring an EE with Ansible Builder v3
 
-Ansible Builder đọc `execution-environment.yml`, tạo build context và Dockerfile/Containerfile, rồi nhờ Podman/Docker xây image. Schema Builder 3.x dùng `version: 3`. Builder hiện yêu cầu **base image RPM-based** có `dnf` hoặc `microdnf`; không tự đổi sang Ubuntu/Debian/Alpine mà mong hoạt động tương tự.
+Ansible Builder reads `execution-environment.yml`, generates a build context and Dockerfile/Containerfile, and invokes Podman/Docker to build the image. Builder 3.x uses `version: 3`. Builder currently requires an **RPM-based base image** with `dnf` or `microdnf`; do not substitute Ubuntu/Debian/Alpine and expect the same behavior.
 
-Cấu trúc ví dụ:
+Example layout:
 
 ~~~text
 ansible-project/
@@ -133,7 +133,7 @@ ansible-project/
 │   ├── lab/hosts.yml
 │   └── production/hosts.yml
 └── release/
-    └── ee-image-ref.txt      # Được pipeline phát hành ghi nhận
+    └── ee-image-ref.txt      # Recorded by the release pipeline
 ~~~
 
 ### 5.1. `execution-environment.yml`
@@ -144,8 +144,8 @@ version: 3
 
 images:
   base_image:
-    # Ví dụ base image để học, tag này có thể thay đổi theo thời gian.
-    # Production cần pin base đã duyệt bằng @sha256:digest thực tế.
+    # Learning base image example; this tag can shift over time.
+    # Production must pin an approved base using a real @sha256:digest.
     name: quay.io/centos/centos:stream9
 
 dependencies:
@@ -161,11 +161,11 @@ options:
   package_manager_path: /usr/bin/dnf
 ~~~
 
-Các phiên bản `ansible-core==2.18.8` và `ansible-runner==2.4.1` **chỉ là ví dụ về cú pháp ghim**, không phải khuyến nghị phiên bản hiện hành cho production. Khi tạo môi trường thực, chọn bộ phiên bản còn được hỗ trợ và tương thích với Collections, Builder, Python, Controller và hệ điều hành đích.
+`ansible-core==2.18.8` and `ansible-runner==2.4.1` **only illustrate pinning syntax**, not current production recommendations. In real environments, select supported versions compatible with your collections, Builder, Python, Controller, and target OSes.
 
-Bản thân `quay.io/centos/centos:stream9` là **tag mutable**. Để build lặp lại đáng tin hơn, thay base image bằng **digest đã kiểm tra** từ nguồn đáng tin, giới hạn bản package và kiểm soát repository dùng khi build.
+`quay.io/centos/centos:stream9` itself is a **mutable tag**. For stronger build repeatability, replace the base image with a **verified digest** from a trusted source, constrain package versions, and control build repositories.
 
-### 5.2. `requirements.yml` dành cho Ansible Collections
+### 5.2. `requirements.yml` for Ansible Collections
 
 ~~~yaml
 ---
@@ -176,57 +176,57 @@ collections:
     version: "==10.6.0"
 ~~~
 
-Hai phiên bản là ví dụ minh họa. Với production, lựa chọn phụ thuộc playbook và khả năng tương thích `requires_ansible`. Một collection có thể phụ thuộc collection, Python hoặc gói hệ thống khác; **pin phần tử trực tiếp chưa có nghĩa toàn bộ cây phụ thuộc được khóa tuyệt đối**.
+Both versions are illustrative. For production, choose versions matching your playbooks and `requires_ansible` compatibility. A collection may depend on other collections, Python libraries, or OS packages; **pinning direct entries does not strictly lock the entire dependency tree**.
 
-### 5.3. `requirements.txt` dành cho Python
+### 5.3. `requirements.txt` for Python
 
 ~~~text
 jmespath==1.0.1
 netaddr==1.3.0
 ~~~
 
-Tránh chỉ khai báo `requests>=2` hoặc cài theo `latest` trong image production. Khi cần tái lập cao, sử dụng lock/constraint và nguồn gói được kiểm soát, kiểm tra cả phụ thuộc gián tiếp.
+Avoid `requests>=2` or `latest` in production images. When strict reproducibility is required, use lockfiles/constraints and controlled package sources, inspecting indirect dependencies too.
 
-### 5.4. `bindep.txt` dành cho system packages
+### 5.4. `bindep.txt` for system packages
 
 ~~~text
 git [platform:rpm]
 openssh-clients [platform:rpm]
 ~~~
 
-Đây là định dạng `bindep` cho hệ thống RPM. Không nhầm file này với `apt requirements` hoặc `pip requirements`. Chỉ đưa gói thực sự cần vào image, vì mỗi thư viện/binary làm tăng kích thước và diện tích phải vá.
+This uses `bindep` syntax for RPM systems. Do not confuse it with `apt` or `pip` requirements files. Include only genuinely needed packages, because every binary/library expands image size and patching scope.
 
-| Thành phần cấu hình | Tác dụng |
+| Config element | Purpose |
 |---|---|
-| `images.base_image.name` | Nền hệ điều hành và thư viện ban đầu |
-| `dependencies.ansible_core` | Phiên bản Ansible engine |
-| `dependencies.ansible_runner` | Phiên bản runtime Runner |
-| `dependencies.galaxy` | Collections và roles theo requirements |
-| `dependencies.python` | Thư viện Python |
-| `dependencies.system` | Gói RPM qua bindep |
-| `options.package_manager_path` | `dnf` hoặc `microdnf` tương thích base |
+| `images.base_image.name` | Base OS and initial libraries |
+| `dependencies.ansible_core` | Ansible engine version |
+| `dependencies.ansible_runner` | Runner runtime version |
+| `dependencies.galaxy` | Collections and roles per requirements |
+| `dependencies.python` | Python libraries |
+| `dependencies.system` | RPM packages via bindep |
+| `options.package_manager_path` | `dnf` or `microdnf` matching the base image |
 
-**Không đưa Vault password, private key, API token hay registry secret vào các file build này.** Copy secret vào một layer rồi xóa ở layer sau **không xóa nội dung khỏi layer trước**.
+**Never put Vault passwords, private keys, API tokens, or registry secrets into these build files.** Copying a secret in one layer and deleting it in a subsequent layer **does not remove it from earlier layers**.
 
-## 6. Tạo build context và build image
+## 6. Creating the build context and building the image
 
-Máy build cần `ansible-builder`, container engine Podman hoặc Docker, cùng quyền truy cập các registry/repository cần thiết. Kiểm tra công cụ:
+The build host needs `ansible-builder`, Podman or Docker, and access to required registries/repositories. Check tooling:
 
 ~~~bash
 ansible-builder --version
 podman --version
 ~~~
 
-### Tạo Containerfile để review
+### Generate Containerfile for review
 
 ~~~bash
-# Đứng ở thư mục chứa execution-environment.yml
+# From the directory containing execution-environment.yml
 ansible-builder create
 ~~~
 
-`create` chỉ tạo context và build instruction, **chưa chạy build**. Đây là thời điểm xem các bước cài Python, collections, gói OS và file được copy. Đừng đưa credential vào context hoặc build logs.
+`create` generates the context and build instructions **without running a build**. Review Python, collection, OS package installation steps, and copied files here. Never let credentials enter the build context or build logs.
 
-### Build image
+### Build the image
 
 ~~~bash
 IMAGE_TAG="registry.example.invalid/infra/ansible-ee:2026.12.01-1"
@@ -236,11 +236,11 @@ ansible-builder build \
   --tag "$IMAGE_TAG"
 ~~~
 
-`registry.example.invalid` là tên miền dành riêng cho ví dụ, không hoạt động nếu chưa được thay bằng registry thật. Builder sẽ tạo các stage `Base`, `Galaxy`, `Builder` và `Final` để tập hợp dependency thành image.
+`registry.example.invalid` is a reserved example domain and will not work until replaced with a real registry. Builder executes `Base`, `Galaxy`, `Builder`, and `Final` stages to assemble dependencies into the image.
 
-**Không thể suy ra cùng image digest sau hai lần build chỉ từ việc dùng lại một file YAML.** Kết quả còn phụ thuộc base tag/digest, phiên bản Builder, thời điểm repository RPM/PyPI/Galaxy cung cấp package, kiến trúc, build arguments và thứ tự dependency.
+**You cannot assume two builds from the same YAML file will yield the same image digest.** Output also depends on base tag/digest, Builder version, RPM/PyPI/Galaxy repository state at build time, architecture, build arguments, and dependency ordering.
 
-### Kiểm tra nội dung image vừa build
+### Inspect built image contents
 
 ~~~bash
 podman run --rm \
@@ -254,48 +254,48 @@ podman run --rm \
   -c 'python3 -m pip show jmespath netaddr'
 ~~~
 
-Kết quả `ansible --version` và `collection list` **trong EE** là thông tin cần lưu vào build report; chạy lệnh bên ngoài container trên laptop không chứng minh EE đang có phiên bản đó.
+Capture `ansible --version` and `collection list` **inside the EE** for your build report; running commands outside the container on a laptop proves nothing about the EE contents.
 
-## 7. Kiểm thử trước khi phát hành
+## 7. Testing before release
 
-Build thành công không đủ điều kiện phát hành production. Bộ kiểm tra tối thiểu nên có:
+A successful build alone does not qualify an image for production. Minimum validation should cover:
 
-- **Package validation:** Ansible, Runner, Python và Collections đúng phiên bản dự kiến.
-- **Plugin validation:** `ansible-doc -t module` hoặc import thử plugin/module thực sự cần.
-- **Syntax validation:** `ansible-playbook --syntax-check` trên playbook của project với input lab hợp lệ.
-- **Smoke test:** chạy một playbook `localhost` trong EE.
-- **Integration test:** kết nối được tới Linux/Windows/network device lab bằng credential lab, không dùng secret production.
-- **Idempotence/health:** chạy thử trên môi trường staging, kiểm tra postconditions và `--check --diff` khi module có hỗ trợ.
-- **Security checks:** scan CVEs, SBOM, kiểm tra nguồn base/collections, registry permissions và policy.
-- **Runtime checks:** UID, mount đường dẫn project, quyền đọc file, CA và network của môi trường thực thi dự kiến.
+- **Package validation:** Ansible, Runner, Python, and Collections match expected versions.
+- **Plugin validation:** `ansible-doc -t module` or test imports for required plugins/modules.
+- **Syntax validation:** `ansible-playbook --syntax-check` on project playbooks with valid lab inputs.
+- **Smoke test:** run a `localhost` playbook inside the EE.
+- **Integration test:** connect to lab Linux/Windows/network devices using lab credentials, never production secrets.
+- **Idempotence/health:** test in staging, verify postconditions and `--check --diff` where supported.
+- **Security checks:** scan CVEs, generate SBOM, verify base/collection origins, registry permissions, and policy.
+- **Runtime checks:** UID, project path mounts, file permissions, CAs, and network in the target execution runtime.
 
-Ví dụ `playbooks/verify-ee.yml`:
+Example `playbooks/verify-ee.yml`:
 
 ~~~yaml
 ---
-- name: Smoke test runtime Ansible trong EE
+- name: Smoke test Ansible runtime inside EE
   hosts: localhost
   connection: local
   gather_facts: false
 
   tasks:
-    - name: Xác nhận Ansible có thông tin phiên bản
+    - name: Verify Ansible version facts exist
       ansible.builtin.assert:
         that:
           - ansible_version.full is defined
           - ansible_playbook_python is defined
-        success_msg: "Ansible runtime trong EE sẵn sàng."
+        success_msg: "Ansible runtime inside EE is ready."
 
-    - name: In metadata không nhạy cảm phục vụ audit
+    - name: Print non-sensitive metadata for audit
       ansible.builtin.debug:
         msg:
           - "Ansible: {{ ansible_version.full }}"
           - "Python: {{ ansible_playbook_python }}"
 ~~~
 
-Smoke test này chỉ xác minh runtime căn bản, **không** thử mọi collection hoặc kết nối production. Với `hosts: localhost` bên trong EE, “localhost” chính là **container** (theo cơ chế runtime), không phải máy laptop vật lý.
+This smoke test checks only basic runtime readiness, **not** every collection or production connectivity. With `hosts: localhost` inside the EE, "localhost" means **the container** per runtime design, not the physical laptop.
 
-Chạy bằng Navigator trên image local vừa build:
+Run with Navigator against the locally built image:
 
 ~~~bash
 ansible-navigator run playbooks/verify-ee.yml \
@@ -305,18 +305,18 @@ ansible-navigator run playbooks/verify-ee.yml \
   --pull-policy never
 ~~~
 
-`--pull-policy never` bảo đảm không tự pull thêm image; lệnh sẽ lỗi nếu image chưa có trong local store của container engine đang dùng. Đây là lựa chọn hợp lý khi kiểm tra đúng artifact vừa build.
+`--pull-policy never` ensures no implicit pull occurs; the command fails if the image is absent from the active container engine's local store. This is appropriate when verifying the exact local build artifact.
 
-## 8. Push image và lấy digest của manifest đã phát hành
+## 8. Pushing the image and capturing the published manifest digest
 
-Chỉ pipeline phát hành được phê duyệt mới có quyền push lên repository EE chính thức. Cấp registry credential qua pipeline secret store hoặc tương tác an toàn; không nhúng mật khẩu vào `Containerfile`, `requirements.yml` hay command line có history.
+Only an authorized release pipeline should have push access to the official EE repository. Supply registry credentials via pipeline secret stores or secure interactive login; never embed passwords in `Containerfile`, `requirements.yml`, or command history.
 
 ~~~bash
-# Đăng nhập minh họa. Phải thay registry.example.invalid bằng registry thật.
+# Illustrative login. Replace registry.example.invalid with a real registry.
 podman login registry.example.invalid
 ~~~
 
-Với Podman, tùy chọn `--digestfile` giúp ghi digest của manifest **sau khi push**:
+With Podman, `--digestfile` records the manifest digest **after pushing**:
 
 ~~~bash
 IMAGE_TAG="registry.example.invalid/infra/ansible-ee:2026.12.01-1"
@@ -324,7 +324,7 @@ DIGEST_FILE="./published-digest.txt"
 
 podman push --digestfile "$DIGEST_FILE" "$IMAGE_TAG"
 
-# Trong ví dụ, IMAGE_TAG có dạng repository:tag và không dùng port tùy ý.
+# In this example, IMAGE_TAG is repository:tag without a custom port.
 REPOSITORY="${IMAGE_TAG%:*}"
 DIGEST="$(cat "$DIGEST_FILE")"
 EE_REF="${REPOSITORY}@${DIGEST}"
@@ -332,54 +332,54 @@ EE_REF="${REPOSITORY}@${DIGEST}"
 printf '%s\n' "$EE_REF"
 ~~~
 
-Ở đây biểu thức shell `${IMAGE_TAG%:*}` minh họa tách tag khỏi tên repository. Nếu registry có hostname với port (ví dụ `host:5000`), phải dùng cách parse OCI reference đáng tin cậy thay vì cắt chuỗi tùy tiện. Đối với đa kiến trúc, phân biệt digest của image index với manifest của từng platform.
+The shell expansion `${IMAGE_TAG%:*}` illustrates stripping the tag from the repository name. If a registry hostname includes a port (e.g., `host:5000`), use proper OCI reference parsing rather than naive string trimming. For multi-architecture builds, distinguish the image index digest from per-platform manifest digests.
 
-**Tại sao lấy digest sau khi push?** Container engine có thể chuyển đổi định dạng hoặc compression khi đưa image lên registry. Image ID local không nhất thiết bằng digest của manifest mà người dùng sẽ pull. Mốc phát hành đúng là **repository@digest của artifact mà registry đã lưu**.
+**Why capture the digest after pushing?** Container engines can reformat media types or compression during upload. The local image ID does not necessarily match the registry manifest digest consumers will pull. The true release identifier is **`repository@digest` of the artifact stored by the registry**.
 
 ### Release manifest
 
-Ví dụ mô tả một bản ghi phát hành:
+Example release record structure:
 
 ~~~yaml
-# Cấu trúc mẫu; những giá trị trong <...> cần thay bằng dữ liệu thật
+# Template structure; replace <...> values with real build outputs
 release: "2026.12.01-1"
-image: "registry.example.invalid/infra/ansible-ee@sha256:<digest-thực-tế>"
-ee_definition_commit: "<git-commit-da-duyet>"
+image: "registry.example.invalid/infra/ansible-ee@sha256:<actual-digest>"
+ee_definition_commit: "<approved-git-commit>"
 ansible_core: "2.18.8"
 ansible_runner: "2.4.1"
 platform: "linux/amd64"
 security_gate: "approved"
 ~~~
 
-Tệp `release/ee-image-ref.txt` hoặc một release artifact tương đương được pipeline tạo từ **giá trị đã xác minh**, chứ không phải do người dùng tự điền một hash. Khi promote sang registry mirror khác, nếu manifest bị chuyển định dạng hoặc digest thay đổi, phải xác minh artifact tại registry đích và ghi lại tham chiếu mới theo chính sách.
+`release/ee-image-ref.txt` or an equivalent release artifact should be written by the pipeline from **verified values**, never hand-typed guesses. When mirroring to another registry or region, if manifest conversion changes the digest, verify the destination artifact and record the new reference per policy.
 
-### Tag, digest và tính bất biến
+### Tags, digests, and immutability
 
-| Định danh | Dễ đọc? | Bị thay đổi mà giữ cùng tên? | Khi nào dùng |
+| Identifier | Readable? | Can change target under same name? | When to use |
 |---|---|---|---|
-| `:latest` | Có | Có | Thử nghiệm không cần tái lập |
-| `:2026.12.01-1` | Có | Có nếu registry cho ghi đè | Release label và giao tiếp |
-| `@sha256:...` | Ít | Không thể chuyển sang manifest khác mà giữ digest | **CI, laptop, Controller, rollback** |
+| `:latest` | Yes | Yes | Ad-hoc tests not requiring reproducibility |
+| `:2026.12.01-1` | Yes | Yes, if registry permits overwrites | Release labels and human communication |
+| `@sha256:...` | Less | Cannot point to another manifest with same digest | **CI, laptops, Controller, rollback** |
 
-Nếu registry xóa artifact, digest vẫn định danh đúng nội dung nhưng không còn pull được. Vì vậy retention/mirror/backup là một phần của chiến lược phát hành bất biến.
+If a registry deletes the artifact, the digest still identifies the exact content yet cannot be pulled. Retention, mirroring, and backups are therefore essential parts of an immutable release strategy.
 
-## 9. Dùng đúng image trên máy cá nhân
+## 9. Using the exact image on a developer workstation
 
-Người phát triển dùng Linux/macOS/Windows với Linux container runtime phù hợp và `ansible-navigator`. Trước hết nhận tham chiếu digest từ release manifest đã được phê duyệt.
+Developers run Linux/macOS/Windows with a compatible Linux container runtime and `ansible-navigator`. First obtain the digest reference from the approved release manifest.
 
 ~~~bash
 EE_REF="$(cat release/ee-image-ref.txt)"
 
-# Pull image theo digest
+# Pull image by digest
 podman pull "$EE_REF"
 
-# Kiểm tra engine/runtime trong EE
+# Inspect engine/runtime inside the EE
 ansible-navigator exec \
   --execution-environment-image "$EE_REF" \
   --pull-policy never \
   -- ansible --version
 
-# Kiểm tra playbook bằng chính runtime image đó
+# Check playbook with that exact runtime image
 ansible-navigator run playbooks/site.yml \
   -i inventories/lab/hosts.yml \
   --execution-environment-image "$EE_REF" \
@@ -387,7 +387,7 @@ ansible-navigator run playbooks/site.yml \
   --pull-policy never \
   --syntax-check
 
-# Xem trước thay đổi ở môi trường lab
+# Preview changes in lab environment
 ansible-navigator run playbooks/site.yml \
   -i inventories/lab/hosts.yml \
   --execution-environment-image "$EE_REF" \
@@ -396,23 +396,23 @@ ansible-navigator run playbooks/site.yml \
   --check --diff
 ~~~
 
-`--pull-policy missing` cũng có thể dùng để tự pull đúng digest khi chưa có local; `never` chủ động yêu cầu pull trước. Tùy cấu hình, Navigator sử dụng Podman hoặc Docker. Container engine có kho image riêng, nên đã `podman pull` không có nghĩa Docker cũng nhìn thấy image; chọn cùng engine bằng cấu hình Navigator hoặc `--container-engine` khi cần.
+`--pull-policy missing` can also pull the exact digest automatically if absent locally; `never` enforces explicit pre-pulling. Depending on configuration, Navigator uses Podman or Docker. Because each container engine maintains its own image store, `podman pull` does not make the image visible to Docker; select the matching engine via Navigator settings or `--container-engine`.
 
-**Không xem `--check --diff` là chứng minh toàn bộ thay đổi an toàn.** Nhiều module mô phỏng không đầy đủ; `--diff` có thể làm lộ secret khi thay đổi file nhạy cảm. Chỉ dùng inventory lab và log được quản lý, bổ sung integration tests thật trước production.
+**Never treat `--check --diff` as complete proof of safety.** Many modules simulate incompletely, and `--diff` can expose secrets when modifying sensitive files. Use lab inventories and access-controlled logs, backed by real integration tests before production.
 
-### Các khác biệt laptop vẫn có thể gây lỗi
+### Laptop differences that can still cause failures
 
-- Workspace bind mount, file mode và thư mục làm việc khác.
-- SSH agent, `~/.ssh`, file Vault hoặc CA nội bộ không mặc nhiên nằm trong image.
-- Kết nối VPN, DNS, proxy trên laptop khác execution node của Controller.
-- Mac/Windows dùng VM/WSL có kernel, network và architecture riêng.
-- Nếu dùng thêm local `ANSIBLE_COLLECTIONS_PATH` hoặc mount plugin bên ngoài image, bạn đã thay đổi dependency thực thi, dù digest không đổi.
+- Different workspace bind mounts, file modes, and working directories.
+- SSH agents, `~/.ssh`, Vault files, or internal CAs are not automatically inside the image.
+- Laptop VPNs, DNS, and proxies differ from Controller execution nodes.
+- macOS/Windows run containers in a Linux VM or WSL with distinct kernels, networking, and architectures.
+- Setting extra local `ANSIBLE_COLLECTIONS_PATH` or mounting external plugins overrides runtime dependencies even when the digest matches.
 
-## 10. Dùng EE trong CI mà không build lại
+## 10. Using the EE in CI without rebuilding
 
-Một job CI phải **nhận image digest từ nguồn đã duyệt** rồi chạy playbook/test trong image ấy, thay vì tự kéo collection mới hoặc build EE tại từng lần chạy.
+A CI job should **receive the approved image digest** and execute playbooks/tests inside that image, rather than fetching fresh collections or rebuilding the EE on every run.
 
-Ví dụ GitHub Actions dành cho kiểm tra syntax, giả định `ee-image-ref.txt` được cấp từ nguồn được bảo vệ và Docker có sẵn:
+Example GitHub Actions workflow for syntax validation, assuming `APPROVED_EE_REF` is managed in a protected configuration and Docker is available:
 
 ~~~yaml
 name: Validate Ansible with approved EE
@@ -438,14 +438,14 @@ jobs:
       - name: Select trusted EE
         shell: bash
         env:
-          # Ví dụ: repository/org variable được quản trị ngoài PR.
+          # Example: repository/org variable managed outside PRs.
           EE_REF: ${{ vars.APPROVED_EE_REF }}
         run: |
           set -euo pipefail
           test -n "$EE_REF"
           case "$EE_REF" in
             registry.example.invalid/infra/ansible-ee@sha256:*) ;;
-            *) echo "Image ref không được chấp nhận" >&2; exit 1 ;;
+            *) echo "Unapproved image reference" >&2; exit 1 ;;
           esac
           printf 'EE_REF=%s\n' "$EE_REF" >> "$GITHUB_ENV"
 
@@ -464,242 +464,242 @@ jobs:
             playbooks/site.yml --syntax-check
 ~~~
 
-Đây là **mẫu kiến trúc**, chưa phải workflow có thể chạy nguyên xi: `registry.example.invalid`, các đường dẫn và `APPROVED_EE_REF` cần cấu hình thật. Với third-party actions production nên pin **full commit SHA được xác minh**, thay vì chỉ dùng `actions/checkout@v4` như ví dụ đơn giản.
+This is an **architectural template**, not a drop-in runnable workflow: `registry.example.invalid`, paths, and `APPROVED_EE_REF` require real configuration. For production third-party actions, pin a **verified full commit SHA** rather than only `@v4`.
 
-**Ranh giới an toàn:** CI của PR chưa được tin cậy có thể thực thi code/plugin do PR cung cấp. Vì vậy **không cấp production secrets, network đến production hoặc quyền push image** cho job PR; chạy trên runner cô lập. Tham chiếu `APPROVED_EE_REF` phải lấy từ cấu hình được bảo vệ **ngoài nội dung PR**, vì người gửi PR có thể sửa tệp trong repository. Một digest có cú pháp hợp lệ cũng không đảm bảo image đáng tin nếu attacker có thể tự chọn registry/image.
+**Security boundary:** CI for untrusted PRs can execute PR-supplied code or plugins. Therefore **never grant production secrets, production network reachability, or image push permissions** to PR jobs; run on isolated runners. `APPROVED_EE_REF` must come from protected configuration **outside PR control**, since a PR author can edit repository files. Even a syntactically valid digest does not guarantee trustworthiness if an attacker can pick an arbitrary registry or image.
 
-Job build EE và job kiểm tra PR là hai loại công việc khác nhau:
+Building EEs and validating PRs are distinct jobs:
 
-| Job | Nhiệm vụ | Credential được cấp |
+| Job | Responsibility | Granted credentials |
 |---|---|---|
-| EE candidate build | Dựng image mới khi dependency thay đổi | Quyền đọc nguồn dependency được phê duyệt |
-| EE verification | Scan, kiểm thử, tạo SBOM/provenance | Lab/test credentials, không production |
-| EE publish | Push image đã qua gate, ghi digest | **Registry push credential**, chỉ pipeline tin cậy |
-| Playbook PR CI | Lint/syntax/integration trong EE đã duyệt | Token chỉ đọc và lab data |
-| Production deployment | Dùng EE digest đã duyệt và project revision đã merge | Production credentials, runner và network được bảo vệ |
+| EE candidate build | Build a new image when dependencies change | Read access to approved dependency sources |
+| EE verification | Scan, test, generate SBOM/provenance | Lab/test credentials only, never production |
+| EE publish | Push gate-passed image, record digest | **Registry push credential**, trusted pipeline only |
+| Playbook PR CI | Lint/syntax/integration inside approved EE | Read-only token and lab data |
+| Production deployment | Run approved EE digest with merged project revision | Production credentials, protected runners and networks |
 
-## 11. Chọn cùng EE trong Automation Controller/AWX
+## 11. Selecting the same EE in Automation Controller/AWX
 
-**Automation Controller** điều phối Job Templates, Project, Inventory, Credentials và các execution nodes. EE là image runtime mà job template được cấu hình sử dụng.
+**Automation Controller** orchestrates Job Templates, Projects, Inventories, Credentials, and execution nodes. The EE is the runtime image assigned to a Job Template.
 
-Quy trình khái quát (tên menu khác nhau theo Controller/AAP/AWX version):
+General steps (menu labels vary by Controller/AAP/AWX version):
 
-1. Vào khu vực **Execution Environments** trong Controller.
-2. Tạo bản ghi EE, đặt tên dạng `infra-ee-2026.12.01-1`.
-3. Điền trường **Image** là `registry/repository@sha256:<digest-thật>` **nếu phiên bản Controller/runtime chấp nhận tham chiếu digest**.
-4. Nếu UI/phiên bản chỉ hỗ trợ tag, dùng **immutable tag do registry bảo vệ** rồi đối chiếu digest image thực tế trên execution node.
-5. Chọn **Registry Credential** cho private registry, tách biệt với Machine/SSH/WinRM/Vault Credential.
-6. Cấu hình pull policy phù hợp, giới hạn Organization/RBAC.
-7. Gắn EE này vào **Job Template** của project và kiểm tra inventory, project revision, secrets, extra vars được phép.
-8. Chạy job staging/canary, xác minh health và phiên bản runtime thực tế rồi mới mở rộng.
+1. Open **Execution Environments** in Controller.
+2. Create an EE entry named e.g. `infra-ee-2026.12.01-1`.
+3. Set **Image** to `registry/repository@sha256:<actual-digest>` **if your Controller/runtime version supports digest references**.
+4. If the UI/version supports only tags, use a **registry-protected immutable tag** and verify the actual image digest on execution nodes.
+5. Attach a **Registry Credential** for private registries, kept separate from Machine/SSH/WinRM/Vault credentials.
+6. Set an appropriate pull policy and scope Organization/RBAC permissions.
+7. Assign this EE to the project's **Job Template** and verify inventory, project revision, secrets, and allowed extra vars.
+8. Run a staging/canary job, confirm health and active runtime versions, then expand rollout.
 
-### Pull policy làm gì?
+### What do pull policies do?
 
-| Pull policy | Hành vi | Nguy cơ khi tag mutable |
+| Pull policy | Behavior | Risk with mutable tags |
 |---|---|---|
-| **Always pull** | Cố pull trước mỗi job | Tag có thể trỏ tới image mới mà không đổi Job Template |
-| **Only pull if not present** | Dùng local image khi đã có | Các execution nodes có thể lưu bản cũ khác nhau |
-| **Never pull** | Chỉ chạy image đã tồn tại | Node thiếu image gây lỗi; cần phân phối trước |
+| **Always pull** | Attempts to pull before every job | Tag can shift to a new image without editing the Job Template |
+| **Only pull if not present** | Reuses local image if cached | Different execution nodes can retain different stale versions |
+| **Never pull** | Runs only pre-cached local images | Missing image causes job failure; requires pre-staging |
 
-Với `repository@digest`, mọi pull hợp lệ đều phải khớp manifest được định danh; pull policy chỉ còn quyết định cách tải/cache và điều kiện offline. Với tag thường, **pull policy không thay thế digest pin**.
+With `repository@digest`, every valid pull resolves to the exact identified manifest; pull policy only governs caching and offline behavior. With ordinary tags, **pull policy is no substitute for digest pinning**.
 
-### Vì sao Controller có thể khác laptop dù image giống nhau?
+### Why Controller can still differ from a laptop despite identical images
 
-| Khía cạnh | Laptop | CI | Controller |
+| Dimension | Laptop | CI | Controller |
 |---|---|---|---|
 | EE digest | Release manifest | Trusted CI variable | EE object / Job Template |
-| Project source | Working tree có thể chưa commit | PR SHA/merge commit | Project sync revision |
+| Project source | Working tree may have uncommitted edits | PR SHA / merge commit | Project sync revision |
 | Inventory | Dev/lab | Lab/test | Controller Inventory |
-| Secrets | Lab/user credential | Tài khoản test | Controller Credential |
-| Runtime mount | Workspace cá nhân | CI workspace | Runner mounts |
-| Network | VPN/proxy cá nhân | Runner network | Execution node/mesh |
-| Platform | Có thể ARM64 | Thường x86_64 | Tùy execution node |
-| Logging | Terminal | CI artifact/logs | Job events, RBAC, retention |
+| Secrets | Lab/user credential | Test account | Controller Credential |
+| Runtime mounts | Personal workspace | CI workspace | Runner mounts |
+| Network | Personal VPN/proxy | Runner network | Execution node / mesh |
+| Platform | Possibly ARM64 | Usually x86_64 | Depends on execution node |
+| Logging | Terminal | CI artifacts/logs | Job events, RBAC, retention |
 
-**Cùng image digest là điều kiện cần cho toolchain nhất quán, không phải toàn bộ điều kiện đủ.** Ghi lại cả project commit, inventory, runtime, quyền/credential scope và kết quả postconditions khi audit.
+**An identical image digest is necessary for toolchain consistency, not sufficient by itself.** Always record project commit, inventory, runtime settings, credential scope, and postconditions in audit trails.
 
-## 12. Promotion dev → staging → production
+## 12. Promotion: dev → staging → production
 
-Đừng dựng ba image “tương tự” cho ba môi trường nếu mục tiêu là sử dụng đúng bản đã được kiểm thử. Thay vào đó:
+Do not build three "similar" images for three environments if your goal is running the exact tested runtime. Instead:
 
 ~~~text
 EE Candidate (digest A)
      |
-     +----> Kiểm thử toolchain / security scan
+     +----> Toolchain tests / security scan
      |
      +----> Staging: project commit X, digest A
      |
-     +----> Phê duyệt + lưu release manifest
+     +----> Approval + save release manifest
      |
      +----> Production: project commit X, digest A
 ~~~
 
-Nội dung **thay đổi hợp lệ** giữa staging và production gồm inventory, credentials được cấp khi chạy và các biến cấu hình có kiểm soát. **Không** cho phép job production tự cài thêm collection hoặc dùng một image được rebuild riêng sau khi staging đã đạt.
+**Valid differences** between staging and production are inventories, runtime-supplied credentials, and controlled configuration variables. **Never** allow production jobs to dynamically install extra collections or use an image rebuilt separately after staging passed.
 
-Nếu phải đẩy image qua registry mirror hoặc region khác, xác minh artifact sau copy; thay đổi compression/manifest index có thể làm digest tại registry đích khác. Không tự khẳng định hai manifest là cùng artifact khi chưa có bằng chứng.
+If copying images across registry mirrors or regions, verify the destination artifact; compression or manifest index changes can alter the digest at the target registry. Never claim two manifests are identical without verification.
 
-### Phát hành nên ghi gì?
+### What should a release record contain?
 
 ~~~yaml
-# Release manifest chỉ để minh họa
-ee_image_ref: "registry.example.invalid/infra/ansible-ee@sha256:<digest-thật>"
-ee_definition_commit: "<git-sha-nguồn>"
-automation_project_commit: "<git-sha-playbook>"
+# Illustrative release manifest
+ee_image_ref: "registry.example.invalid/infra/ansible-ee@sha256:<actual-digest>"
+ee_definition_commit: "<source-git-sha>"
+automation_project_commit: "<playbook-git-sha>"
 platform: "linux/amd64"
 inventory_release: "production-2026.12"
 approval: "change-record-1234"
 ~~~
 
-Những giá trị trong dấu `<...>` là placeholder. **Không** ghi Vault password, token, khóa SSH vào manifest, job logs hoặc image labels. Có thể thêm SBOM, chữ ký, scan result và provenance cho audit.
+`<...>` values are placeholders. **Never** write Vault passwords, tokens, or SSH keys into manifests, job logs, or image labels. Attach SBOMs, signatures, scan summaries, and provenance for audits.
 
-## 13. Rollback EE và giới hạn của rollback
+## 13. EE rollback and its boundaries
 
-Nếu EE mới nâng collection rồi gây lỗi, hãy sử dụng **digest của EE trước** cùng với **project commit đã được kiểm thử với EE đó**. Không sửa image cũ hoặc ghi đè tag `latest`.
+If a newer EE upgrades a collection and breaks automation, revert to the **previous EE digest** paired with the **project commit tested against that EE**. Never mutate old images or overwrite `latest`.
 
 ~~~text
 Release A: EE digest A + Project commit X -> PASS
 Release B: EE digest B + Project commit Y -> FAIL
 
-Rollback được kiểm soát:
+Controlled rollback:
   EE digest A + Project commit X
-  xác minh canary -> tiếp tục rollout nếu đạt
+  verify canary -> continue rollout if healthy
 ~~~
 
-**Rollback EE không tự hoàn tác trạng thái managed node.** Playbook có thể đã thay database, package, firewall, route hoặc file cấu hình. Cần rollback riêng ở lớp hạ tầng/dữ liệu, không chỉ chọn lại image trong Controller.
+**Rolling back an EE does not revert managed node state.** A playbook may already have modified databases, packages, firewalls, routes, or config files. Perform infrastructure/data rollback separately rather than merely reselecting an old image in Controller.
 
-Một bản rollback có giá trị khi:
+A rollback is viable only when:
 
-- Registry vẫn giữ artifact digest cũ.
-- Dependency/runtime cũ còn tương thích với project revision dự kiến.
-- Cấu hình inventory/secret được xác minh.
-- Có kênh truy cập managed nodes và test sau phục hồi.
-- Những thao tác không đảo được đã được xác định từ trước.
+- The registry still retains the older digest artifact.
+- The older runtime/dependencies remain compatible with the target project revision.
+- Inventory and secret configurations are verified.
+- Managed nodes remain reachable and post-recovery checks exist.
+- Irreversible operations were identified beforehand.
 
-## 14. Những dạng drift thường gặp
+## 14. Common types of drift
 
-| Drift | Triệu chứng | Cách xử lý |
+| Drift | Symptom | Remediation |
 |---|---|---|
-| Tag drift | `:latest` trỏ sang image khác sau một đợt build | Pin manifest digest và immutable tags |
-| Base drift | Build lại từ `stream9` mutable cho kết quả mới | Ghim base image digest |
-| Galaxy drift | Collection/role được tự động nâng | Ghim direct deps, kiểm tra transitive deps |
-| Python drift | Plugin báo import hoặc signature khác | Lock/constraint Python, test dependency tree |
-| System drift | RPM repository thay đổi | Mirror/snapshot gói, kiểm soát base |
-| Runner drift | UID, working directory, mount khác | Chuẩn hóa runtime configuration và test trên Controller |
-| Project drift | Laptop chạy code chưa commit | Ghi rõ Git revision, chạy test trên commit chính thức |
-| Image-store drift | Podman đã pull, Docker không có image | Dùng cùng container engine hoặc pull đúng engine |
-| Architecture drift | AMD64 pass nhưng ARM64 fail | Test platform, image index, native libraries |
-| Credential drift | Controller thiếu SSH hoặc vault ID | Cấp secret đúng lúc chạy, không bake vào image |
-| Network drift | Laptop qua VPN, Controller không có route | Test từ execution node thật |
-| Registry drift | Một node giữ cache cũ | Digest pin, audit pull policy và cache |
+| Tag drift | `:latest` points to a new image after a build | Pin manifest digests and enforce immutable tags |
+| Base drift | Rebuilding from mutable `stream9` produces new results | Pin the base image digest |
+| Galaxy drift | Collections/roles auto-upgrade | Pin direct deps, audit transitive deps |
+| Python drift | Plugins raise different import or signature errors | Lock/constrain Python packages, test dependency tree |
+| System drift | RPM repository changes upstream | Use package mirrors/snapshots, control base |
+| Runner drift | UID, working directory, or mounts differ | Standardize runtime config and test on Controller |
+| Project drift | Laptop executes uncommitted code | Record Git revisions and test on official commits |
+| Image-store drift | Pulled in Podman, missing in Docker | Use the same container engine or pull into the active engine |
+| Architecture drift | Passes on AMD64, fails on ARM64 | Test target platforms, image indexes, and native libraries |
+| Credential drift | Controller lacks SSH key or Vault ID | Supply secrets at runtime, never bake into image |
+| Network drift | Laptop on VPN works, Controller lacks route | Test from real execution nodes |
+| Registry drift | One node holds stale cache | Pin digests, audit pull policy and node caches |
 
-**Không chữa lỗi thiếu dependency bằng cách SSH vào execution node rồi `pip install` hoặc `ansible-galaxy install` thủ công.** Container mới có thể xóa thay đổi này, các node khác không đồng bộ. Sửa EE definition, build release mới, kiểm thử và promote digest mới.
+**Never fix missing dependencies by SSHing into an execution node to manually run `pip install` or `ansible-galaxy install`.** New containers discard such changes and other nodes stay out of sync. Fix the EE definition, build a new release, test it, and promote the new digest.
 
-## 15. An ninh cho chuỗi cung ứng EE
+## 15. Supply-chain security for EEs
 
-Một EE chạy plugins/collections Python có thể kết nối hạ tầng quan trọng. Nó là artifact có khả năng thực thi mã, không phải một file cấu hình vô hại.
+An EE runs Python plugins/collections capable of connecting to critical infrastructure. It is an executable code artifact, not a harmless configuration file.
 
-### Không nhúng secret vào layer
+### Never embed secrets in layers
 
 ~~~yaml
-# MẪU KHÔNG AN TOÀN - không sử dụng
+# INSECURE PATTERN - do not use
 additional_build_steps:
   append_final:
     - RUN echo 'VAULT_PASSWORD=secret' > /etc/ansible/vault-password
 ~~~
 
-Xóa file trong một lệnh build/layer sau không bảo đảm secret biến mất khỏi lịch sử/layer cũ. Thay vào đó, credential dùng để build từ private sources được cấp qua cơ chế an toàn của build pipeline; credential để chạy playbook được cấp **khi thực thi**.
+Deleting a file in a later build step/layer does not remove it from earlier layers or history. Instead, supply private-source build credentials through secure build-pipeline mechanisms, and supply playbook credentials **at execution time**.
 
-### Những kiểm soát nên có
+### Recommended controls
 
-- Trusted build pipeline riêng: PR không tin cậy không được push image production.
-- Base image và dependencies được pin, có nguồn gốc kiểm soát.
-- Registry có TLS đáng tin cậy, RBAC, immutable tags và retention.
-- Quét CVE/license, lập SBOM và provenance, ký/xác minh image nếu hệ thống hỗ trợ.
-- Giới hạn ai được sửa EE definition, scripts, requirements và pipeline phát hành.
-- Không mount Docker socket đặc quyền hoặc credential production vào runner kiểm thử PR.
-- Kiểm soát image digest trên execution nodes, log job và artifact.
-- Khi cần vá CVE, tạo **digest mới**, chạy gate và cập nhật theo quy trình; “immutable” không nghĩa là image cũ an toàn vĩnh viễn.
+- Dedicated trusted build pipeline: untrusted PRs cannot push production images.
+- Pinned base images and dependencies from controlled sources.
+- Registries with trusted TLS, RBAC, immutable tags, and retention.
+- CVE/license scanning, SBOM and provenance generation, and image signing/verification where supported.
+- Strict access controls on who can edit EE definitions, scripts, requirements, and release pipelines.
+- Never mount privileged Docker sockets or production credentials into PR test runners.
+- Audit image digests across execution nodes, job logs, and artifacts.
+- To patch CVEs, build a **new digest**, pass gates, and promote through change control; "immutable" does not mean an old image stays safe forever.
 
-## 16. Checklist trước khi triển khai production
+## 16. Pre-production checklist
 
-| Điều cần xác nhận | Bằng chứng cần có |
+| Item to verify | Required evidence |
 |---|---|
-| EE definition đúng schema Builder v3? | Version và build logs |
-| Base image đã được phê duyệt? | Tên registry và base digest |
-| Ansible/Runner/Collections đúng phiên bản? | Output chạy **trong EE** |
-| Python/system packages đủ và được kiểm soát? | Lock/requirements, scan và smoke test |
-| Image đã được kiểm thử thật? | Kết quả syntax/integration/idempotence trên lab |
-| Digest lấy từ manifest sau push? | OCI ref, push report |
-| Release manifest từ nguồn tin cậy? | Signed/approved manifest hoặc protected config |
-| Laptop, CI, Controller dùng cùng digest? | Navigator/CI variables/Controller EE object |
-| Platform và runtime tương thích? | OS/arch/mounts/connection validation |
-| PR có được tiếp cận credential production? | **Không**; kiểm tra quyền runner và workflow |
-| Controller có registry credential phù hợp? | Pull thành công từ execution node |
-| Project revision/inventory được ghi lại? | Job record, commit SHA, inventory |
-| Đã có phương án rollback? | EE digest cũ, project commit tương thích, backup |
-| Có postcondition/healthcheck? | Kết quả trên canary và môi trường staging |
+| EE definition matches Builder v3 schema? | Version and build logs |
+| Base image approved? | Registry name and base digest |
+| Ansible/Runner/Collections at expected versions? | Output executed **inside the EE** |
+| Python/system packages complete and controlled? | Locks/requirements, scans, and smoke test |
+| Image thoroughly tested? | Syntax/integration/idempotence results in lab |
+| Digest captured from manifest after push? | OCI ref, push report |
+| Release manifest from a trusted source? | Signed/approved manifest or protected config |
+| Laptop, CI, Controller use identical digest? | Navigator / CI variables / Controller EE object |
+| Platform and runtime compatible? | OS/arch/mounts/connectivity validation |
+| PRs blocked from production credentials? | **No access**; audit runner and workflow permissions |
+| Controller has right registry credentials? | Successful pull from execution nodes |
+| Project revision/inventory recorded? | Job record, commit SHA, inventory |
+| Rollback plan prepared? | Prior EE digest, compatible project commit, backups |
+| Postconditions/health checks defined? | Verified results in canary and staging |
 
-## 17. Bài thực hành
+## 17. Hands-on exercises
 
-### Bài 1 — Phân loại thành phần
+### Exercise 1 — Classify components
 
-Chọn những thành phần nên nằm trong EE: `ansible-core`, `ansible.posix`, `jmespath`, `ansible-runner`, `vault password`, `SSH private key`, `inventory production`, `Git commit của playbook`. Giải thích vì sao những thành phần còn lại phải được cấp từ project hoặc runtime.
+Select which items belong inside an EE: `ansible-core`, `ansible.posix`, `jmespath`, `ansible-runner`, `vault password`, `SSH private key`, `production inventory`, `playbook Git commit`. Explain why the remaining items must come from the project or runtime.
 
-### Bài 2 — Tạo và kiểm tra EE Builder v3
+### Exercise 2 — Build and inspect a Builder v3 EE
 
-Tạo các file mẫu ở mục 5 trong một repository lab. Dùng `ansible-builder create` để xem Containerfile, rồi build image với tag lab. Chạy `ansible --version` và `ansible-galaxy collection list` trong container. Vì sao hai lần build từ cùng `version: 3` chưa chắc có cùng digest?
+Create the sample files from Section 5 in a lab repository. Run `ansible-builder create` to inspect the Containerfile, then build the image with a lab tag. Run `ansible --version` and `ansible-galaxy collection list` inside the container. Why are two builds from the same `version: 3` definition not guaranteed to share the same digest?
 
-### Bài 3 — Phát hành theo digest
+### Exercise 3 — Release by digest
 
-Trong registry thử nghiệm, push một image EE bằng tag release và lấy digest bằng `podman push --digestfile`. Tạo release manifest chứa tham chiếu `repository@digest` và dùng giá trị đó chạy `ansible-navigator`. So sánh với hành vi của tag mutable.
+In a test registry, push an EE image under a release tag and capture its digest using `podman push --digestfile`. Create a release manifest containing `repository@digest` and pass that value to `ansible-navigator`. Contrast this with mutable tag behavior.
 
-### Bài 4 — Điều tra sự khác nhau giữa laptop và Controller
+### Exercise 4 — Investigating laptop vs. Controller differences
 
-Hai job dùng cùng EE digest nhưng một job báo thiếu file `~/.config/app.yml` và job kia thành công. Hãy so `project revision`, user, home directory, bind mounts, `ansible.cfg` và runtime working directory. Đề xuất cách dùng đường dẫn gắn với `playbook_dir` hoặc biến cấu hình rõ ràng.
+Two jobs run the exact same EE digest, yet one fails reporting a missing `~/.config/app.yml` file while the other passes. Compare `project revision`, user, home directory, bind mounts, `ansible.cfg`, and runtime working directory. Propose anchoring paths with `playbook_dir` or explicit variables.
 
-### Bài 5 — Nâng cấp collection có kiểm soát
+### Exercise 5 — Controlled collection upgrade
 
-EE A dùng collection cũ; EE B nâng collection rồi gây lỗi tại staging. Hãy xác định phải rollback **EE digest**, **project commit** và **trạng thái hạ tầng** nào. Vì sao chỉ chuyển tag `latest` về bản cũ không phải phương án truy vết tin cậy?
+EE A uses an older collection; EE B upgrades the collection and causes failures in staging. Identify which **EE digest**, **project commit**, and **infrastructure state** must be rolled back. Why is moving the `latest` tag back to the old version not a reliable traceable rollback?
 
-### Bài 6 — Thiết kế CI/CD an toàn
+### Exercise 6 — Designing a secure CI/CD workflow
 
-Hãy vẽ pipeline gồm build candidate EE, scan/test, publish digest, validate playbook PR và deploy production. Nêu job nào có quyền push registry, job nào có Vault/SSH production secrets và vì sao job PR không được dùng quyền đó dù chỉ chạy syntax check.
+Diagram a pipeline covering EE candidate build, scan/test, digest publish, PR playbook validation, and production deployment. Identify which jobs hold registry push rights, which hold production Vault/SSH secrets, and why PR jobs must never hold those privileges even for syntax checks.
 
-### Câu hỏi ôn tập
+### Review questions
 
-1. Vì sao tag có thể trỏ tới image khác khi giữ nguyên tên?
-2. Digest nhận diện image manifest hay chỉ một tên release?
-3. Vì sao cần lấy registry digest sau push, không dùng image ID local?
-4. `ansible-builder create` và `ansible-builder build` khác nhau thế nào?
-5. EE có chứa Vault password hoặc SSH private key không?
-6. Vì sao cùng EE digest vẫn có thể cho kết quả khác khi inventory hoặc project commit thay đổi?
-7. `--pull-policy never` có ý nghĩa gì?
-8. Vì sao phải thử từng CPU architecture khi dùng OCI multi-arch index?
-9. Controller Registry Credential có giống Machine Credential không?
-10. Vì sao không nên cài thêm Python package trực tiếp trên execution node?
-11. Một EE cũ có digest cố định có tự vá CVE không?
-12. Rollback image có khôi phục được database/route đã bị playbook thay đổi không?
+1. Why can a tag point to a different image while keeping the same name?
+2. Does a digest identify the image manifest or merely a release label?
+3. Why capture the registry digest after pushing instead of using the local image ID?
+4. How do `ansible-builder create` and `ansible-builder build` differ?
+5. Does an EE contain Vault passwords or SSH private keys?
+6. Why can the same EE digest still yield different results when inventory or project commit changes?
+7. What does `--pull-policy never` enforce?
+8. Why test every CPU architecture when using an OCI multi-arch index?
+9. Is a Controller Registry Credential the same as a Machine Credential?
+10. Why should Python packages never be installed directly onto execution nodes?
+11. Does an old digest-pinned EE patch CVEs automatically?
+12. Does rolling back an image restore databases or routes already altered by a playbook?
 
-**Gợi ý:** (1) tag mutable; (2) manifest content; (3) push có thể thay manifest/compression; (4) create sinh context, build tạo image; (5) không; (6) đó là các đầu vào độc lập; (7) chỉ dùng image local; (8) mỗi platform có thể là manifest khác nhau; (9) không; (10) tạo drift ngoài image; (11) không, phải build và promote image mới; (12) không.
+**Hints:** (1) mutable tags; (2) manifest content; (3) pushing can alter manifest/compression; (4) create generates context, build creates the image; (5) no; (6) those are independent inputs; (7) use local images only; (8) each platform has its own manifest; (9) no; (10) causes out-of-band drift; (11) no, build and promote a new image; (12) no.
 
-## 18. Tóm tắt
+## 18. Summary
 
-- **Execution Environment** đóng gói Ansible, Runner, Collections và Python/OS dependencies thành một runtime container.
-- Để phát hành bất biến, **build một lần**, test, push và ghi `repository@sha256:digest` thực tế từ registry.
-- Máy cá nhân, CI và Controller phải dùng **cùng digest đã phê duyệt**, không tự build lại hoặc kéo một tag có thể thay đổi.
-- Ansible Builder v3 giúp mô tả runtime nhưng tính tái lập còn phụ thuộc base digest, transitive dependencies, repository và build toolchain.
-- Cùng EE không đồng nghĩa mọi kết quả giống nhau: còn project revision, inventory, secrets, network, platform và volume mounts.
-- Không bake production credentials vào image. Cần registry RBAC, kiểm tra nguồn gốc, scan, release manifest và kiểm soát quyền pipeline.
-- Rollback EE giúp phục hồi runtime, **không tự rollback trạng thái máy đích**.
+- An **Execution Environment** packages Ansible, Runner, Collections, and Python/OS dependencies into a runtime container.
+- For immutable releases, **build once**, test, push, and record the real `repository@sha256:digest` from the registry.
+- Workstations, CI, and Controller must consume the **exact same approved digest**, never rebuilding independently or pulling mutable tags.
+- Ansible Builder v3 describes the runtime, while full reproducibility also depends on base digests, transitive dependencies, repositories, and build tooling.
+- Identical EEs do not guarantee identical outcomes: project revisions, inventories, secrets, networks, platforms, and volume mounts also matter.
+- Never bake production credentials into images. Enforce registry RBAC, provenance checks, scanning, release manifests, and pipeline privilege boundaries.
+- Rolling back an EE restores the runtime, **not target machine state**.
 
-## Tài liệu chính thức
+## Official documentation
 
-- [Ansible Builder — Execution environment definition v3](https://docs.ansible.com/projects/builder/en/latest/definition/): schema `version: 3` và các nhóm dependencies.
-- [Ansible Builder — CLI usage](https://docs.ansible.com/projects/builder/en/latest/usage/): `ansible-builder create`, `build`, `--tag` và Podman/Docker.
-- [Ansible Builder — Installation](https://docs.ansible.com/projects/builder/en/latest/installation/): yêu cầu base RPM và công cụ build.
-- [Ansible — Running your execution environment](https://docs.ansible.com/projects/ansible/latest/getting_started_ee/run_execution_environment.html): chạy playbook trong EE bằng Navigator.
-- [Ansible Navigator — Settings](https://docs.ansible.com/projects/navigator/settings/): image selection, pull policy, stdout và container runtime.
-- [Ansible Runner — Execution environments](https://docs.ansible.com/projects/runner/en/latest/execution_environments/): Runner, container isolation và registry protected.
-- [Ansible AWX — Execution Environments](https://docs.ansible.com/projects/awx/en/24.6.1/userguide/execution_environments.html): gắn image, registry credential và pull policy vào Job Template.
-- [Red Hat Automation Controller — Execution environments](https://docs.redhat.com/en/documentation/red_hat_ansible_automation_platform/2.5/html/using_automation_execution/assembly-controller-execution-environments): cấu hình EE trong Controller.
-- [Podman — Push](https://docs.podman.io/en/stable/markdown/podman-push.1.html): `--digestfile` ghi digest sau khi push.
+- [Ansible Builder — Execution environment definition v3](https://docs.ansible.com/projects/builder/en/latest/definition/): `version: 3` schema and dependency groups.
+- [Ansible Builder — CLI usage](https://docs.ansible.com/projects/builder/en/latest/usage/): `ansible-builder create`, `build`, `--tag`, and Podman/Docker.
+- [Ansible Builder — Installation](https://docs.ansible.com/projects/builder/en/latest/installation/): RPM base requirements and build tools.
+- [Ansible — Running your execution environment](https://docs.ansible.com/projects/ansible/latest/getting_started_ee/run_execution_environment.html): running playbooks in an EE with Navigator.
+- [Ansible Navigator — Settings](https://docs.ansible.com/projects/navigator/settings/): image selection, pull policy, stdout, and container runtimes.
+- [Ansible Runner — Execution environments](https://docs.ansible.com/projects/runner/en/latest/execution_environments/): Runner, container isolation, and protected registries.
+- [Ansible AWX — Execution Environments](https://docs.ansible.com/projects/awx/en/24.6.1/userguide/execution_environments.html): attaching images, registry credentials, and pull policies to Job Templates.
+- [Red Hat Automation Controller — Execution environments](https://docs.redhat.com/en/documentation/red_hat_ansible_automation_platform/2.5/html/using_automation_execution/assembly-controller-execution-environments): configuring EEs in Controller.
+- [Podman — Push](https://docs.podman.io/en/stable/markdown/podman-push.1.html): `--digestfile` for recording the digest after pushing.

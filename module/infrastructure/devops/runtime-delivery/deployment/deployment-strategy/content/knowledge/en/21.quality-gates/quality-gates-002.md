@@ -1,152 +1,152 @@
-# Thiết kế ngưỡng tuyệt đối và ngưỡng so sánh với đường cơ sở
+# Designing Absolute Thresholds and Baseline-Relative Thresholds
 
-> **Chương:** Cổng kiểm soát  
-> **Học phần:** `DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY` — so sánh Recreate, Rolling Update, Blue-Green và Canary theo downtime, tài nguyên và mức rủi ro; thực hành chuyển lưu lượng, kiểm tra sức khỏe, quan sát bản phát hành, bảo đảm tương thích dữ liệu và rollback trên Kubernetes hoặc cloud.
+> **Chapter:** Quality Gates  
+> **Module:** `DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY` — comparing Recreate, Rolling Update, Blue-Green, and Canary by downtime, resources, and risk level; practicing traffic shifting, health checks, release observation, data compatibility assurance, and rollback on Kubernetes or cloud.
 
-Quality gate quyết định một bản phát hành có được tiếp tục, tăng traffic, promotion sang vùng tiếp theo hay phải tạm dừng. Một ngưỡng cố định (absolute threshold) trả lời câu hỏi: “Metric đã vượt giới hạn an toàn được định nghĩa hay chưa?”. Một ngưỡng so sánh với đường cơ sở (baseline-relative threshold) trả lời câu hỏi: “Bản phát hành mới có làm hệ thống xấu đi đáng kể so với trạng thái bình thường hay nhóm stable đang chạy cùng thời điểm hay không?”.
+A quality gate decides whether a release can proceed, ramp traffic, promote to the next region, or must pause. An absolute threshold answers: "Has the metric exceeded a defined safety limit?". A baseline-relative threshold answers: "Does the new release degrade the system significantly compared to normal state or a concurrent stable cohort?".
 
-Hai cách đo này bổ sung cho nhau. Một dịch vụ có thể đang ở mức lỗi 0,8% trong khi giới hạn SLO là 1%; ngưỡng tuyệt đối chưa bị vi phạm, nhưng nếu stable chỉ lỗi 0,1% thì candidate có thể đã gây regression lớn. Ngược lại, nếu toàn bộ hệ thống vốn đang có latency cao do tải theo mùa, so sánh candidate với baseline lịch sử không cùng điều kiện có thể tạo false alarm. Gate tốt kết hợp giới hạn an toàn, so sánh công bằng, số mẫu tối thiểu, cửa sổ quan sát và cách xử lý khi dữ liệu không đủ.
+These two measurements complement each other. A service might be at a 0.8% error rate while the SLO limit is 1%; the absolute threshold is not yet breached, but if stable is only at 0.1% errors, the candidate may have introduced a major regression. Conversely, if the entire system already has high latency due to seasonal load, comparing the candidate against an unmatched historical baseline may trigger false alarms. A good gate combines safety limits, fair comparisons, minimum sample sizes, observation windows, and handling for insufficient data.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt absolute threshold, baseline-relative threshold và SLO/error-budget guardrail.
-- Chọn metric, đơn vị, cửa sổ và ngưỡng phù hợp với từng loại rủi ro.
-- Xây baseline lịch sử và nhóm đối chứng stable trong cùng thời điểm.
-- So sánh error rate, latency, throughput, saturation và business outcome đúng cách.
-- Xử lý baseline bằng 0, traffic thấp, mẫu nhỏ, seasonality và telemetry thiếu.
-- Kết hợp hard limit, mức tăng tương đối, mức tăng tuyệt đối và confidence.
-- Thiết kế trạng thái Pass, Hold, Fail và Inconclusive cho quality gate.
-- Áp dụng gate theo từng bước Canary/Rolling Update/Blue-Green và quyết định rollback.
+- Distinguish between absolute thresholds, baseline-relative thresholds, and SLO/error-budget guardrails.
+- Choose metrics, units, windows, and thresholds matched to each risk type.
+- Build historical baselines and concurrent stable control groups.
+- Properly compare error rate, latency, throughput, saturation, and business outcomes.
+- Handle zero baselines, low traffic, small samples, seasonality, and missing telemetry.
+- Combine hard limits, relative increases, absolute differences, and confidence.
+- Design Pass, Hold, Fail, and Inconclusive states for quality gates.
+- Apply gates at each Canary/Rolling Update/Blue-Green step and decide on rollback.
 
-## 1. Hai câu hỏi khác nhau của một quality gate
+## 1. Two Different Questions of a Quality Gate
 
-### 1.1. Ngưỡng tuyệt đối
+### 1.1. Absolute Thresholds
 
-Absolute threshold là giới hạn được xác định từ SLO, năng lực hệ thống, yêu cầu nghiệp vụ, bảo mật hoặc giới hạn tài nguyên. Ví dụ:
+An absolute threshold is a limit defined by SLOs, system capacity, business requirements, security, or resource bounds. Examples:
 
-- Error rate không được vượt 1% trong cửa sổ 5 phút.
-- p99 latency của API thanh toán không được vượt 800 ms.
-- CPU utilization không được duy trì trên 90% quá một khoảng thời gian xác định.
-- Tỷ lệ giao dịch thanh toán thành công không được thấp hơn mức sàn nghiệp vụ.
-- Không chấp nhận bất kỳ lỗi integrity nghiêm trọng hoặc migration corruption nào.
+- Error rate must not exceed 1% over a 5-minute window.
+- Checkout API p99 latency must not exceed 800 ms.
+- CPU utilization must not remain above 90% beyond a specified duration.
+- Payment transaction success rate must not fall below the business floor.
+- Zero tolerance for critical integrity violations or migration corruption.
 
-Giới hạn tuyệt đối bảo vệ mức chất lượng tối thiểu. Nó có thể được áp dụng cho candidate, stable hoặc toàn service tùy mục đích. Ngưỡng phải có đơn vị, phạm vi, thời gian duy trì và hành động rõ ràng.
+Absolute limits protect minimum quality levels. They can apply to candidate, stable, or the entire service depending on intent. Thresholds must specify units, scope, sustained duration, and clear actions.
 
-### 1.2. Ngưỡng so sánh với baseline
+### 1.2. Baseline-Relative Thresholds
 
-Baseline-relative threshold đo độ lệch so với một trạng thái tham chiếu. Ví dụ:
+A baseline-relative threshold measures deviation from a reference state. Examples:
 
-- Candidate p95 latency cao hơn stable 20%.
-- Candidate error rate tăng ít nhất 0,3 điểm phần trăm so với stable.
-- Cache miss rate tăng gấp đôi so với median cùng khung giờ của các ngày tương đương.
-- Số lần gọi database trên mỗi request tăng 30% so với baseline.
+- Candidate p95 latency is 20% higher than stable.
+- Candidate error rate increases by at least 0.3 percentage points over stable.
+- Cache miss rate doubles compared to the median of the same time slot on equivalent days.
+- Database calls per request increase by 30% compared to baseline.
 
-Relative threshold phát hiện regression ngay cả khi metric vẫn nằm dưới giới hạn tuyệt đối. Nó cũng giúp phát hiện mức thay đổi bất thường trong bối cảnh tải khác nhau.
+Relative thresholds catch regressions even when metrics remain below absolute limits. They also detect abnormal changes across varying load contexts.
 
-### 1.3. Bảng so sánh
+### 1.3. Comparison Table
 
-| Tiêu chí | Absolute threshold | Baseline-relative threshold |
+| Criterion | Absolute Threshold | Baseline-Relative Threshold |
 |---|---|---|
-| Câu hỏi | Có vượt giới hạn an toàn không? | Có xấu đi so với trạng thái tham chiếu không? |
-| Nguồn ngưỡng | SLO, policy, capacity, nghiệp vụ | Stable cohort hoặc lịch sử tương đương |
-| Ưu điểm | Dễ giải thích, bảo vệ hard limit | Nhạy với regression và thay đổi tương đối |
-| Hạn chế | Có thể bỏ sót regression trước khi chạm trần | Dễ sai nếu baseline không cùng điều kiện hoặc đã degraded |
-| Ví dụ | Error rate ≤ 1% | Candidate error rate không cao hơn stable quá 0,2 điểm % |
-| Hành động | Fail/stop khi vi phạm giới hạn nghiêm trọng | Hold/pause để điều tra, hoặc fail nếu regression đủ chắc chắn |
+| Question | Does it breach a safety limit? | Has it degraded compared to a reference state? |
+| Threshold source | SLO, policy, capacity, business | Stable cohort or equivalent history |
+| Advantage | Easy to explain, protects hard limits | Sensitive to regressions and relative shifts |
+| Limitation | May miss regressions before hitting the ceiling | Easily skewed if baseline is unmatched or already degraded |
+| Example | Error rate ≤ 1% | Candidate error rate no more than 0.2 percentage points above stable |
+| Action | Fail/stop when severe limit is breached | Hold/pause to investigate, or fail if regression is confident enough |
 
-Không nên chọn một trong hai rồi bỏ loại còn lại. Một gate đáng tin cậy thường có hard absolute guardrail để bảo vệ người dùng và baseline-relative guardrail để nhận biết tác động của release.
+Do not pick one and discard the other. A reliable gate typically includes hard absolute guardrails to protect users and baseline-relative guardrails to detect release impact.
 
-## 2. Các loại ngưỡng cần phân biệt
+## 2. Types of Thresholds to Distinguish
 
-Ngoài hai nhóm chính, trong release gate thường có một số loại giới hạn liên quan:
+Beyond the two main groups, release gates often involve related limits:
 
-| Loại | Ý nghĩa | Ví dụ |
+| Type | Meaning | Example |
 |---|---|---|
-| Hard limit | Không được vượt trong điều kiện đã định | Không có lỗi integrity; error rate dưới mức critical |
-| Warning threshold | Báo hiệu cần chú ý nhưng chưa chặn ngay | CPU cao trong một cửa sổ ngắn |
-| Relative regression | Candidate xấu hơn baseline/control | p95 candidate tăng 15% so với stable |
-| Minimum sample | Số quan sát tối thiểu trước khi kết luận | Ít nhất 1.000 request hoặc 200 giao dịch |
-| Confidence requirement | Mức chắc chắn của so sánh | Khoảng tin cậy của chênh lệch không bao gồm mức regression cho phép |
-| Recovery threshold | Điều kiện để bỏ trạng thái degraded/hold | Nhiều cửa sổ liên tiếp nằm dưới ngưỡng phục hồi |
-| Capacity ceiling | Giới hạn tài nguyên/throughput | Queue lag hoặc connection pool không vượt năng lực đã thử |
+| Hard limit | Must not be exceeded under defined conditions | Zero integrity errors; error rate below critical level |
+| Warning threshold | Signals attention needed without immediate block | High CPU over a short window |
+| Relative regression | Candidate performs worse than baseline/control | Candidate p95 rises 15% over stable |
+| Minimum sample | Minimum observations before concluding | At least 1,000 requests or 200 transactions |
+| Confidence requirement | Certainty level of the comparison | Confidence interval of the difference excludes acceptable regression |
+| Recovery threshold | Condition to exit degraded/hold state | Multiple consecutive windows below recovery threshold |
+| Capacity ceiling | Resource/throughput limit | Queue lag or connection pool within tested capacity |
 
-Warning và hard limit cần có hành động khác nhau. Nếu mọi cảnh báo đều tự động rollback, hệ thống sẽ dễ flapping; nếu hard limit chỉ gửi notification, gate không còn bảo vệ release.
+Warnings and hard limits require different actions. If every warning triggers an automatic rollback, the system flaps easily; if a hard limit only sends a notification, the gate no longer protects the release.
 
-## 3. Chọn metric có ý nghĩa
+## 3. Choosing Meaningful Metrics
 
-Không bắt đầu bằng cách đặt một con số đẹp. Trước hết, xác định điều gì có thể bị release làm xấu đi và metric nào đo được hậu quả đó.
+Do not start by picking a nice-looking number. First, determine what a release could break and which metric captures that consequence.
 
-### 3.1. Metric kỹ thuật
+### 3.1. Technical Metrics
 
-- **Error rate:** tỷ lệ request thất bại, timeout hoặc trả mã lỗi thuộc nhóm cần theo dõi.
-- **Latency:** p50/p95/p99 theo endpoint và loại request.
-- **Throughput:** request/second, transaction/second hoặc message processed/second.
-- **Saturation:** CPU, memory, thread pool, connection pool, disk I/O, network và queue capacity.
-- **Dependency:** latency/error của database, cache, broker và API bên ngoài.
-- **Stability:** restart, crash loop, OOM, readiness flap và failed probe.
-- **Async processing:** queue lag, retry, DLQ, consumer backlog và thời gian hoàn tất job.
+- **Error rate:** proportion of requests failing, timing out, or returning tracked error codes.
+- **Latency:** p50/p95/p99 by endpoint and request class.
+- **Throughput:** requests/second, transactions/second, or messages processed/second.
+- **Saturation:** CPU, memory, thread pools, connection pools, disk I/O, network, and queue capacity.
+- **Dependency:** latency/errors of databases, caches, brokers, and external APIs.
+- **Stability:** restarts, crash loops, OOMs, readiness flaps, and failed probes.
+- **Async processing:** queue lag, retries, DLQ, consumer backlog, and job completion duration.
 
-### 3.2. Metric nghiệp vụ
+### 3.2. Business Metrics
 
-Metric kỹ thuật có thể xanh trong khi nghiệp vụ sai. Cần thêm chỉ số như:
+Technical metrics can stay green while business behavior breaks. Include indicators such as:
 
-- Tỷ lệ checkout hoàn tất.
-- Tỷ lệ payment được provider xác nhận.
-- Tỷ lệ đơn hàng được tạo đúng một lần.
-- Tỷ lệ login thành công.
-- Tỷ lệ job hoàn tất trong SLA.
-- Số giao dịch duplicate, sai tổng tiền hoặc vi phạm invariant.
+- Checkout completion rate.
+- Provider-confirmed payment rate.
+- Rate of orders created exactly once.
+- Login success rate.
+- Job completion rate within SLA.
+- Count of duplicate transactions, wrong totals, or invariant violations.
 
-Metric nghiệp vụ thường là guardrail nghiêm trọng hơn CPU hoặc HTTP 200. Một response 200 không chứng minh giao dịch được xử lý đúng.
+Business metrics are often stricter guardrails than CPU or HTTP 200. A 200 response does not prove a transaction was processed correctly.
 
-### 3.3. Chuẩn hóa mẫu số
+### 3.3. Normalizing Denominators
 
-Không so sánh raw count khi lượng traffic khác nhau. Nếu candidate nhận 5% traffic và stable nhận 95%, số lỗi tuyệt đối của candidate tự nhiên có thể ít hơn dù error rate cao hơn.
+Do not compare raw counts when traffic volumes differ. If the candidate gets 5% of traffic and stable gets 95%, the candidate's absolute error count may naturally be lower even with a higher error rate.
 
-Ví dụ:
+Example:
 
-| Nhóm | Request | Error | Error rate |
+| Group | Requests | Errors | Error Rate |
 |---|---:|---:|---:|
-| Stable | 100.000 | 100 | 0,10% |
-| Candidate | 5.000 | 25 | 0,50% |
+| Stable | 100,000 | 100 | 0.10% |
+| Candidate | 5,000 | 25 | 0.50% |
 
-Candidate có ít lỗi tuyệt đối hơn nhưng error rate cao gấp 5 lần. Gate nên so sánh tỷ lệ hoặc metric đã chuẩn hóa theo cơ hội phát sinh.
+The candidate has fewer absolute errors, yet its error rate is 5 times higher. Gates should compare rates or metrics normalized by opportunity.
 
-Với metric như DB query count, dùng `queries/request` hoặc `queries/transaction` thay vì tổng query. Với throughput, cân nhắc tải được giao và số instance. Với queue lag, xem cả tốc độ publish/consume và backlog hiện có.
+For metrics like DB query count, use `queries/request` or `queries/transaction` instead of total queries. For throughput, account for offered load and instance count. For queue lag, examine both publish/consume rates and current backlog.
 
-## 4. Thiết kế absolute threshold
+## 4. Designing Absolute Thresholds
 
-### 4.1. Lấy ngưỡng từ SLO và yêu cầu nghiệp vụ
+### 4.1. Deriving Thresholds From SLOs and Business Requirements
 
-Ví dụ service có SLO availability 99,9% trong cửa sổ 30 ngày. Error budget tương ứng là 0,1% request lỗi trong định nghĩa SLI đã thống nhất. Release gate có thể dùng một guardrail ngắn hạn nghiêm hơn hoặc ít nghiêm hơn tùy mục tiêu phát hiện sớm, nhưng phải giải thích quan hệ với SLO.
+Suppose a service has a 99.9% availability SLO over a 30-day window. The corresponding error budget is 0.1% failed requests under the agreed SLI definition. A release gate can use a tighter or looser short-term guardrail depending on early detection goals, but its relationship to the SLO must be explainable.
 
-Không tự động lấy SLO 30 ngày làm ngưỡng cho từng cửa sổ 1 phút. Cần xác định thời gian, lượng mẫu và tốc độ tiêu thụ error budget mà tổ chức chấp nhận trong rollout.
+Do not blindly apply a 30-day SLO as the threshold for every 1-minute window. Define the duration, sample size, and error-budget burn rate the organization tolerates during rollout.
 
-### 4.2. Ngưỡng theo endpoint và request class
+### 4.2. Thresholds by Endpoint and Request Class
 
-Không nên dùng một ngưỡng latency chung cho tất cả endpoint. API đọc cache có thể có SLO khác API thanh toán hoặc export report. Chia metric theo:
+Do not use one latency threshold across all endpoints. A cache-read API has a different SLO from a payment or report-export API. Segment metrics by:
 
-- Endpoint hoặc operation.
+- Endpoint or operation.
 - Request class/priority.
 - Region/zone.
-- Tenant tier hoặc workload class nếu hợp lệ.
-- Kết quả nghiệp vụ.
+- Tenant tier or workload class where valid.
+- Business outcome.
 
-Giữ số nhóm có kiểm soát để tránh cardinality quá cao và giảm số phép so sánh khó diễn giải.
+Keep the number of groups controlled to avoid excessive cardinality and hard-to-interpret comparisons.
 
-### 4.3. Ngưỡng tuyệt đối có thể là nhiều điều kiện
+### 4.3. Absolute Thresholds Can Be Multi-Condition
 
-Một hard guardrail có thể gồm:
+A hard guardrail can include:
 
-- Error rate vượt mức trong hai cửa sổ liên tiếp.
-- p99 vượt trần trong ít nhất một cửa sổ có đủ mẫu.
-- Tỷ lệ payment failure vượt mức critical.
-- Bất kỳ lỗi data corruption nào được xác nhận.
-- Pod restart hoặc OOM vượt mức cho phép trong rollout.
+- Error rate exceeding the cap in two consecutive windows.
+- p99 exceeding the ceiling in at least one window with sufficient samples.
+- Payment failure rate exceeding critical limits.
+- Any confirmed data corruption error.
+- Pod restarts or OOMs exceeding rollout allowances.
 
-Một số lỗi như data corruption, authorization bypass hoặc giao dịch sai không nên đợi hai cửa sổ. Với sự kiện critical đã xác minh, hành động có thể là dừng ngay.
+Some failures—such as data corruption, authorization bypass, or wrong transactions—should not wait two windows. For verified critical events, the action can be an immediate stop.
 
-### 4.4. Ví dụ hard guardrail
+### 4.4. Hard Guardrail Example
 
 ```yaml
 absoluteGuardrails:
@@ -174,341 +174,341 @@ absoluteGuardrails:
     action: pause-rollout
 ```
 
-Đây là policy minh họa, không phải schema Kubernetes chuẩn. Ngưỡng 1% và số mẫu phải lấy từ SLO, traffic và risk tolerance thật. Metric đếm sự kiện như integrity violation cần xử lý theo event/incident thay vì áp dụng phép chia tỷ lệ không phù hợp.
+This is an illustrative policy, not a standard Kubernetes schema. The 1% threshold and sample counts must come from real SLOs, traffic, and risk tolerance. Event-count metrics like integrity violations should be handled per event/incident rather than applying an inappropriate ratio division.
 
-## 5. Thiết kế baseline-relative threshold
+## 5. Designing Baseline-Relative Thresholds
 
-### 5.1. Các nguồn baseline
+### 5.1. Baseline Sources
 
-Có ba loại tham chiếu thường dùng:
+Three common reference types exist:
 
-1. **Historical baseline:** dữ liệu của cùng service trong quá khứ, chọn khung giờ/ngày có đặc điểm tương tự.
-2. **Concurrent stable control:** phiên bản stable nhận traffic cùng thời điểm với candidate.
-3. **Expected baseline/model:** mức kỳ vọng từ workload, capacity hoặc mô hình dự báo đã được kiểm chứng.
+1. **Historical baseline:** past data from the same service, choosing time slots/days with similar characteristics.
+2. **Concurrent stable control:** the stable version receiving traffic simultaneously with the candidate.
+3. **Expected baseline/model:** expected levels from verified workload, capacity, or forecasting models.
 
-Concurrent stable control thường hữu ích cho Canary vì chịu cùng thời tiết tải, campaign marketing, sự cố dependency và yếu tố bên ngoài. Historical baseline giúp nhận biết trạng thái chung và xu hướng, nhưng có thể lệch nếu traffic hoặc cấu hình đã thay đổi.
+Concurrent stable control is especially useful for Canary because it experiences the same load weather, marketing campaigns, dependency incidents, and external factors. Historical baselines reveal overall state and trends, but can drift if traffic or configs have changed.
 
-### 5.2. Chọn baseline công bằng
+### 5.2. Choosing a Fair Baseline
 
-Baseline và candidate cần tương đồng về:
+Baseline and candidate must match in:
 
-- Region, zone, tenant/workload mix.
-- Endpoint, request class và kích thước payload.
-- Thời điểm, giờ cao điểm/thấp điểm và ngày trong tuần.
-- Feature flag, dependency version và cấu hình liên quan.
-- Tỷ lệ cache hit, retry, traffic source và concurrency.
-- Phạm vi metric và cách loại trừ request lỗi do client.
+- Region, zone, and tenant/workload mix.
+- Endpoint, request class, and payload size.
+- Time of day, peak/off-peak hours, and day of week.
+- Feature flags, dependency versions, and relevant configs.
+- Cache hit rate, retries, traffic sources, and concurrency.
+- Metric scope and client-error exclusions.
 
-Nếu candidate chỉ nhận tenant enterprise còn stable nhận phần lớn tenant nhỏ, so sánh aggregate có thể gây kết luận sai. Cần phân tầng cohort hoặc điều chỉnh theo workload.
+If the candidate serves only enterprise tenants while stable serves mostly small tenants, aggregate comparison can mislead. Stratify by cohort or adjust by workload.
 
-### 5.3. Historical baseline không phải một con số duy nhất
+### 5.3. Historical Baseline Is Not a Single Number
 
-Thay vì lấy một ngày trước làm chuẩn, có thể dùng:
+Instead of taking yesterday's single number as truth, use:
 
-- Median của nhiều khoảng thời gian tương đương.
-- p50/p95 của phân phối theo giờ.
-- Khoảng dao động bình thường (normal band).
-- Median Absolute Deviation (MAD) hoặc một phương pháp robust khác để giảm ảnh hưởng outlier.
-- Baseline theo mùa vụ/ngày trong tuần đã được xác minh.
+- Median across multiple equivalent time periods.
+- p50/p95 of hourly distributions.
+- Normal operating bands.
+- Median Absolute Deviation (MAD) or other robust methods to reduce outlier impact.
+- Verified seasonal/day-of-week baselines.
 
-Tránh dùng trung bình đơn giản nếu dữ liệu có spike hoặc phân phối lệch. Với latency, percentile thường phù hợp hơn average; với tỷ lệ lỗi, dùng count và denominator để đánh giá uncertainty.
+Avoid simple averages when data has spikes or skewed distributions. For latency, percentiles are usually better than averages; for error rates, use counts and denominators to assess uncertainty.
 
-### 5.4. Baseline phải có phiên bản và thời hạn
+### 5.4. Baselines Must Be Versioned and Time-Bounded
 
-Lưu metadata baseline:
+Store baseline metadata:
 
-- Metric definition và query/version.
-- Phạm vi service, region, endpoint và cohort.
-- Khoảng thời gian dữ liệu nguồn.
-- Số mẫu và dữ liệu bị loại.
-- Release/config version trong thời gian tạo baseline.
-- Ngày tạo, owner và thời điểm xem xét lại.
-- Trạng thái tin cậy: valid, stale, contaminated hoặc insufficient-data.
+- Metric definition and query/version.
+- Service, region, endpoint, and cohort scope.
+- Source data time range.
+- Sample count and excluded data.
+- Release/config version active during baseline creation.
+- Creation date, owner, and next review time.
+- Trust status: valid, stale, contaminated, or insufficient-data.
 
-Không cập nhật baseline tự động từ chính candidate đang được đánh giá. Điều đó có thể làm regression dần trở thành trạng thái “bình thường”. Sau thay đổi kiến trúc hoặc SLO, baseline cần được tái xác nhận có chủ đích.
+Never automatically update the baseline from the candidate currently under evaluation. Doing so can let regressions gradually become the "new normal." After architectural or SLO changes, intentionally revalidate the baseline.
 
-## 6. Cách tính mức lệch tương đối
+## 6. Computing Relative Deviation
 
-### 6.1. Relative change
+### 6.1. Relative Change
 
-Với metric mà giá trị lớn hơn là xấu hơn, phần trăm thay đổi so với baseline:
+For metrics where higher values are worse, percentage change relative to baseline is:
 
 \[
 \Delta_{rel}(\%) = \frac{candidate - baseline}{baseline} \times 100
 \]
 
-Ví dụ p95 tăng từ 400 ms lên 480 ms:
+For example, p95 increases from 400 ms to 480 ms:
 
 \[
 \Delta_{rel} = \frac{480-400}{400}\times100 = 20\%
 \]
 
-### 6.2. Absolute difference
+### 6.2. Absolute Difference
 
-Với tỷ lệ, chênh lệch theo điểm phần trăm thường dễ diễn giải:
+For rates, differences in percentage points are often easier to interpret:
 
 \[
 \Delta_{pp} = (candidate\_rate - baseline\_rate) \times 100
 \]
 
-Trong công thức, rate được lưu dưới dạng fraction (ví dụ 0,001 = 0,10%). Ví dụ error rate tăng từ 0,10% lên 0,35% là tăng 0,25 điểm phần trăm, đồng thời gấp 3,5 lần baseline. Cả hai con số đều có ý nghĩa.
+In this formula, rates are stored as fractions (e.g., 0.001 = 0.10%). For instance, an error rate rising from 0.10% to 0.35% is a 0.25 percentage point increase, and also 3.5× the baseline. Both numbers carry meaning.
 
-### 6.3. Baseline bằng 0 hoặc gần 0
+### 6.3. Zero or Near-Zero Baselines
 
-Không dùng phép chia tương đối khi baseline bằng 0; kết quả không xác định. Với baseline rất nhỏ, ratio có thể phóng đại thay đổi nhỏ.
+Do not divide by a zero baseline; the result is undefined. With tiny baselines, ratios amplify minor changes.
 
-Giải pháp:
+Solutions:
 
-- Dùng absolute difference hoặc giới hạn tuyệt đối.
-- Đặt baseline floor để chỉ dùng ratio khi mẫu số đủ lớn.
-- Dùng confidence interval cho tỷ lệ nếu số mẫu phù hợp.
-- Kết hợp minimum event count và tỷ lệ theo request.
-- Với lỗi critical hiếm, xử lý event cụ thể thay vì chờ ratio ổn định.
+- Use absolute differences or absolute limits.
+- Set a baseline floor so ratios are only evaluated when the denominator is large enough.
+- Use confidence intervals for rates when sample counts allow.
+- Combine minimum event counts with per-request rates.
+- For rare critical errors, handle specific events rather than waiting for ratios to stabilize.
 
-Ví dụ: stable có 0 lỗi trên 10.000 request, candidate có 2 lỗi trên 500 request. Không kết luận candidate “vô hạn lần tệ hơn”; báo candidate error rate 0,4%, số lỗi là 2 và khoảng bất định còn lớn. Áp dụng absolute guardrail và mở rộng sample/điều tra theo mức độ lỗi.
+Example: stable has 0 errors in 10,000 requests; candidate has 2 errors in 500 requests. Do not conclude the candidate is "infinitely worse"; report candidate error rate 0.4%, error count 2, and high uncertainty. Apply absolute guardrails and expand samples or investigate based on severity.
 
-### 6.4. Không áp dụng một công thức cho mọi metric
+### 6.4. Do Not Apply One Formula to Every Metric
 
-- Latency: so sánh percentile tương ứng hoặc phân phối; không suy ra percentile của tổng từ percentile từng nhóm.
-- Error rate: so sánh tỷ lệ có denominator, chênh lệch điểm phần trăm và uncertainty.
-- Throughput: chuẩn hóa theo offered load hoặc capacity; throughput tăng có thể tốt nếu latency/error không xấu.
-- CPU: xem utilization cùng request rate và saturation; CPU cao đôi khi là hiệu quả tốt hơn nếu hoàn thành nhiều công việc hơn.
-- Queue lag: phân tích xu hướng tăng/giảm, arrival rate và service rate.
-- Business success: tính trên tập giao dịch đủ điều kiện, loại bỏ cancellation hợp lệ theo định nghĩa đã thống nhất.
+- Latency: compare matching percentiles or distributions; do not derive overall percentiles from group percentiles.
+- Error rate: compare rates with denominators, percentage-point deltas, and uncertainty.
+- Throughput: normalize by offered load or capacity; higher throughput can be positive if latency/errors stay healthy.
+- CPU: inspect utilization alongside request rate and saturation; higher CPU can sometimes mean better efficiency if more work completes.
+- Queue lag: analyze upward/downward trends, arrival rate, and service rate.
+- Business success: compute over eligible transactions, excluding valid cancellations per agreed definitions.
 
-## 7. Kết hợp absolute và relative guardrail
+## 7. Combining Absolute and Relative Guardrails
 
-### 7.1. Quy tắc tổng hợp
+### 7.1. Composition Rules
 
-Một cách thiết kế thực dụng:
+A pragmatic design:
 
-1. **Critical absolute breach:** dừng ngay hoặc pause theo incident policy.
-2. **Relative regression có đủ mẫu:** pause candidate để xác minh; nếu regression vượt mức nghiêm trọng đã định, rollback.
-3. **Warning band:** tiếp tục quan sát, không promotion cho đến khi đủ dữ liệu hoặc ổn định.
-4. **Insufficient sample/telemetry:** trạng thái Inconclusive; không coi là Pass chỉ vì chưa thấy lỗi.
-5. **Recovery:** cần nhiều cửa sổ đạt ngưỡng phục hồi trước khi resume.
+1. **Critical absolute breach:** stop immediately or pause per incident policy.
+2. **Relative regression with sufficient samples:** pause candidate to verify; if regression exceeds defined severe thresholds, rollback.
+3. **Warning band:** continue observing, do not promote until data suffices or stabilizes.
+4. **Insufficient sample/telemetry:** Inconclusive state; never treat as Pass simply because no errors were seen yet.
+5. **Recovery:** require multiple windows meeting recovery thresholds before resuming.
 
-### 7.2. Logic AND và OR
+### 7.2. AND and OR Logic
 
-Không nên dùng một phép AND/OR duy nhất cho toàn bộ metric. Chia guardrail theo severity:
+Do not use a single AND/OR across all metrics. Group guardrails by severity:
 
-- Hard safety guardrail: bất kỳ điều kiện critical nào vi phạm có thể kích hoạt pause/abort (OR).
-- Promotion gate: tất cả metric bắt buộc phải đạt (AND), hoặc phải có disposition đã phê duyệt.
-- Relative regression: yêu cầu cả mức lệch đủ lớn **và** minimum sample/confidence để tránh phản ứng với nhiễu.
-- Warning: một hoặc nhiều tín hiệu có thể yêu cầu hold/bake lâu hơn.
+- Hard safety guardrails: any critical violation can trigger pause/abort (OR).
+- Promotion gate: all mandatory metrics must pass (AND), or an approved disposition must exist.
+- Relative regression: require both a sufficiently large delta **and** minimum samples/confidence to avoid reacting to noise.
+- Warning: one or more signals can require holding or baking longer.
 
-Ví dụ: pause nếu error rate vượt absolute cap **OR** có integrity violation; relative gate chỉ kích hoạt khi candidate tăng hơn 25% so với stable **AND** có ít nhất 1.000 request và đủ độ tin cậy.
+Example: pause if error rate breaches the absolute cap **OR** an integrity violation occurs; the relative gate triggers only when candidate increases >25% over stable **AND** has at least 1,000 requests with sufficient confidence.
 
-### 7.3. Trạng thái kết quả
+### 7.3. Result States
 
-| Trạng thái | Ý nghĩa | Hành động |
+| State | Meaning | Action |
 |---|---|---|
-| `PASS` | Tất cả guardrail bắt buộc đạt, dữ liệu đủ | Cho phép bước rollout tiếp theo |
-| `WARNING` | Có tín hiệu xấu nhưng chưa vi phạm điều kiện pause | Giữ bước hiện tại, tăng quan sát hoặc bake time |
-| `HOLD` | Cần dừng promotion để chờ ổn định/điều tra | Không tăng traffic; giữ candidate ở mức hiện tại hoặc giảm theo policy |
-| `FAIL` | Vi phạm hard guardrail hoặc regression nghiêm trọng đã xác nhận | Abort/rollback theo runbook |
-| `INCONCLUSIVE` | Thiếu mẫu, telemetry hoặc baseline hợp lệ | Không promotion; thu thập thêm dữ liệu hoặc xử lý observability |
+| `PASS` | All mandatory guardrails pass, sufficient data | Allow next rollout step |
+| `WARNING` | Negative signal present without breaching pause conditions | Hold current step, increase observation or bake time |
+| `HOLD` | Need to stop promotion to wait for stability/investigation | Do not increase traffic; keep candidate at current share or reduce per policy |
+| `FAIL` | Hard guardrail violated or severe regression confirmed | Abort/rollback per runbook |
+| `INCONCLUSIVE` | Insufficient samples, telemetry, or valid baseline | Do not promote; gather more data or fix observability |
 
-Không đồng nhất `HOLD` với `FAIL`. Hold giữ trạng thái an toàn trong lúc thu thập bằng chứng; Fail là kết luận release không đạt tiêu chí.
+Do not conflate `HOLD` with `FAIL`. Hold maintains a safe state while collecting evidence; Fail concludes the release does not meet criteria.
 
-## 8. Cửa sổ thời gian và số mẫu
+## 8. Time Windows and Sample Sizes
 
-### 8.1. Chọn window theo tốc độ xuất hiện lỗi
+### 8.1. Choosing Windows by Failure Emergence Speed
 
-Window quá ngắn dễ phản ứng với burst nhiễu; window quá dài làm phát hiện chậm và tăng blast radius. Chọn window theo:
+Windows that are too short overreact to noisy bursts; windows that are too long slow detection and expand blast radius. Choose windows by:
 
-- Tốc độ request/transaction.
-- Độ trễ của metric pipeline.
-- Thời gian cần để lỗi biểu hiện.
-- Thời gian rollback hoặc dừng promotion.
-- Độ nghiêm trọng và khả năng đảo ngược của thay đổi.
+- Request/transaction rate.
+- Metric pipeline latency.
+- Time needed for failures to manifest.
+- Time required to rollback or halt promotion.
+- Severity and reversibility of the change.
 
-Có thể dùng nhiều cửa sổ: ngắn để phát hiện spike nghiêm trọng, dài để xác nhận xu hướng. Không chờ cửa sổ dài nếu có lỗi dữ liệu/bảo mật critical.
+Multiple windows can be combined: short windows to catch severe spikes, long windows to confirm trends. Never wait out a long window if critical data/security errors occur.
 
-### 8.2. Minimum sample size
+### 8.2. Minimum Sample Size
 
-Một tỷ lệ tính trên 20 request không có độ tin cậy như tỷ lệ tính trên 20.000 request. Đặt minimum sample cho mỗi metric và cohort. Khi chưa đủ mẫu:
+A rate computed over 20 requests lacks the reliability of one over 20,000 requests. Set minimum samples per metric and cohort. When samples are insufficient:
 
-- Giữ traffic candidate ở mức thấp hoặc chờ thêm.
-- Dùng synthetic test hoặc test traffic được kiểm soát nếu phù hợp.
-- Không tự coi zero error trên vài request là bằng chứng chất lượng.
-- Không tăng traffic chỉ để nhanh đủ mẫu nếu rủi ro chưa được kiểm soát.
+- Keep candidate traffic low or wait longer.
+- Use synthetic tests or controlled test traffic where appropriate.
+- Never treat zero errors on a handful of requests as proof of quality.
+- Do not increase traffic solely to hit sample targets faster if risks are unverified.
 
-### 8.3. Confidence interval
+### 8.3. Confidence Intervals
 
-Với tỷ lệ thành công/thất bại, có thể dùng khoảng tin cậy nhị thức như Wilson interval thay vì chỉ nhìn point estimate. Với latency, dùng bootstrap hoặc phương pháp phù hợp với phân phối và cách lấy mẫu.
+For success/failure proportions, use binomial confidence intervals such as the Wilson interval instead of point estimates alone. For latency, use bootstrapping or methods suited to the distribution and sampling approach.
 
-Một gate có thể yêu cầu upper confidence bound của error rate candidate không vượt hard cap, hoặc lower bound của business success không thấp hơn mức sàn. Chọn confidence level và phương pháp dựa trên rủi ro, số phép kiểm tra và năng lực thống kê của đội ngũ.
+A gate can require the candidate error rate's upper confidence bound not to exceed the hard cap, or the lower bound of business success not to drop below the floor. Choose confidence levels and methods based on risk, number of checks, and team statistical capability.
 
-Không diễn giải “không có khác biệt có ý nghĩa thống kê” thành “hai phiên bản tương đương”. Khi mẫu nhỏ, kết quả có thể đơn giản là chưa đủ dữ liệu.
+Do not interpret "no statistically significant difference" as "the two versions are equivalent." With small samples, the result may simply reflect insufficient data.
 
-### 8.4. Nhiều metric và false alarm
+### 8.4. Multiple Metrics and False Alarms
 
-Nếu kiểm tra hàng trăm metric mỗi phút, xác suất có ít nhất một metric dao động bất thường sẽ tăng. Giảm false alarm bằng cách:
+Checking hundreds of metrics every minute increases the chance that at least one fluctuates abnormally. Reduce false alarms by:
 
-- Chọn ít guardrail gắn với rủi ro thực.
-- Phân tầng critical/warning/diagnostic.
-- Kết hợp tín hiệu liên quan thay vì yêu cầu mọi metric đều phải xanh.
-- Dùng consecutive windows hoặc hysteresis cho metric nhiễu.
-- Đánh giá metric theo quan hệ nhân quả và release exposure.
+- Choosing a small set of guardrails tied to real risks.
+- Tiering into critical/warning/diagnostic.
+- Combining related signals rather than demanding every single metric stay green.
+- Using consecutive windows or hysteresis for noisy metrics.
+- Evaluating metrics by causal relationship and release exposure.
 
-Không bỏ qua một metric quan trọng chỉ vì nó làm gate khó đạt. Nếu metric không đáng tin hoặc không có owner, sửa instrumentation trước khi dùng nó làm hard gate.
+Do not drop an important metric merely because it makes gates harder to pass. If a metric is unreliable or unowned, fix instrumentation before using it as a hard gate.
 
-## 9. Xây dựng và duy trì baseline
+## 9. Building and Maintaining Baselines
 
-### 9.1. Quy trình xây baseline lịch sử
+### 9.1. Historical Baseline Workflow
 
-1. Xác định metric definition, đơn vị và cohort.
-2. Chọn khoảng dữ liệu đại diện, bao phủ ngày thường/cuối tuần và mùa vụ cần thiết.
-3. Loại bỏ incident, maintenance và release đã biết làm nhiễm baseline; ghi lại quy tắc loại.
-4. Tính median/quantile hoặc normal band phù hợp.
-5. Ghi sample count, độ phân tán và độ tin cậy.
-6. So sánh baseline với SLO và capacity limit; baseline không được hợp thức hóa trạng thái vốn đã vi phạm SLO.
-7. Review với service owner và version hóa baseline.
+1. Define the metric definition, unit, and cohort.
+2. Select a representative data range covering weekdays/weekends and necessary seasonality.
+3. Exclude known incidents, maintenance, and contaminating releases; document exclusion rules.
+4. Compute appropriate medians/quantiles or normal bands.
+5. Record sample counts, dispersion, and confidence.
+6. Compare the baseline against SLOs and capacity limits; a baseline must not normalize a state already violating SLOs.
+7. Review with the service owner and version the baseline.
 
-### 9.2. Baseline bị nhiễm
+### 9.2. Contaminated Baselines
 
-Không dùng làm baseline nếu:
+Do not use as a baseline if:
 
-- Có incident chưa giải quyết.
-- Stable version đang degraded.
-- Metric definition thay đổi giữa các giai đoạn.
-- Traffic mix hoặc routing thay đổi mạnh.
-- Có campaign marketing, batch hoặc maintenance không tương đồng.
-- Telemetry mất hoặc sampling không nhất quán.
+- Unresolved incidents are active.
+- The stable version is currently degraded.
+- Metric definitions changed between periods.
+- Traffic mix or routing shifted sharply.
+- Unmatched marketing campaigns, batches, or maintenance occurred.
+- Telemetry was lost or sampling was inconsistent.
 
-Nếu baseline bị nhiễm, dùng một nguồn tham chiếu khác đã xác minh hoặc chuyển gate sang Inconclusive/Hold. Không tự động lấy candidate làm baseline mới.
+If a baseline is contaminated, switch to another verified reference source or set the gate to Inconclusive/Hold. Never automatically adopt the candidate as the new baseline.
 
-### 9.3. Concurrent stable control
+### 9.3. Concurrent Stable Control
 
-Trong Canary, stable cohort chạy cùng thời điểm thường là control tốt. Để so sánh công bằng:
+In Canary deployments, a concurrently running stable cohort is usually a good control. For fair comparisons:
 
-- Route traffic có phân tầng hoặc randomization hợp lý.
-- Đảm bảo candidate và stable nhận request mix tương tự.
-- So sánh cùng region/tenant class và cùng time window.
-- Theo dõi spillover do cache warm-up hoặc shared dependency.
-- Không để candidate dùng tài nguyên chung làm stable xấu đi rồi kết luận hai nhóm giống nhau.
+- Route traffic with proper stratification or randomization.
+- Ensure candidate and stable receive similar request mixes.
+- Compare within the same region/tenant class and time window.
+- Watch for spillover from cache warm-up or shared dependencies.
+- Do not let the candidate exhaust shared resources, degrade stable, and then conclude both groups look identical.
 
-Nếu candidate và stable chia sẻ database/cache, một regression có thể ảnh hưởng cả hai. Khi đó cần metric theo operation/version, control độc lập hoặc baseline bổ sung để nhận diện tác động lan tỏa.
+If candidate and stable share a database/cache, a regression can impact both. Use per-operation/per-version metrics, independent controls, or supplemental baselines to detect spillover.
 
-### 9.4. Baseline theo thời gian trong ngày
+### 9.4. Time-of-Day Baselines
 
-Với traffic có mùa vụ, so sánh 09:00 thứ Hai với 03:00 Chủ nhật không công bằng. Có thể dùng baseline theo hour-of-week hoặc cùng khung giờ các tuần trước, nhưng phải kiểm tra xu hướng dài hạn và thay đổi sản phẩm.
+For seasonal traffic, comparing Monday 09:00 with Sunday 03:00 is unfair. You can use hour-of-week baselines or the same time slot from prior weeks, but check long-term trends and product changes.
 
-Baseline theo thời gian là công cụ tham chiếu, không phải cam kết rằng tuần trước là trạng thái mong muốn. Luôn đối chiếu với SLO/capacity limit.
+Time-based baselines are reference tools, not a guarantee that last week's state is desirable. Always cross-check against SLOs and capacity limits.
 
-## 10. Áp dụng gate trong progressive delivery
+## 10. Applying Gates in Progressive Delivery
 
-### 10.1. Trước khi deploy
+### 10.1. Before Deployment
 
-Pre-deployment gate có thể kiểm tra:
+Pre-deployment gates can verify:
 
-- Artifact provenance, signature, scan và version.
-- Unit/integration/contract test.
+- Artifact provenance, signature, scan, and version.
+- Unit/integration/contract tests.
 - Schema/API compatibility.
-- Migration plan, backup và rollback compatibility.
-- Config/secret readiness và capacity.
-- Baseline availability và telemetry freshness.
+- Migration plan, backup, and rollback compatibility.
+- Config/secret readiness and capacity.
+- Baseline availability and telemetry freshness.
 
-Đây là gate tĩnh hoặc preflight; không thay thế runtime health gate.
+These are static or preflight gates; they do not replace runtime health gates.
 
-### 10.2. Trong từng bước Canary
+### 10.2. At Each Canary Step
 
-Ở mỗi mức traffic:
+At each traffic level:
 
-1. Đợi candidate nhận đủ request/transaction mẫu.
-2. Đợi metric pipeline hoàn tất ingestion và window đủ dữ liệu.
-3. Đánh giá absolute guardrail.
-4. So sánh candidate với stable cùng thời điểm và historical baseline phù hợp.
-5. Kiểm tra business metric, dependency saturation và side effect.
-6. Quyết định Pass/Warning/Hold/Fail/Inconclusive.
-7. Chỉ tăng traffic khi gate Pass.
+1. Wait for the candidate to receive enough sample requests/transactions.
+2. Wait for the metric pipeline to finish ingestion and cover the full window.
+3. Evaluate absolute guardrails.
+4. Compare candidate against concurrent stable and appropriate historical baselines.
+5. Check business metrics, dependency saturation, and side effects.
+6. Decide Pass/Warning/Hold/Fail/Inconclusive.
+7. Increase traffic only when the gate passes.
 
-Không promotion chỉ vì hết thời gian bake nếu minimum sample chưa đạt.
+Do not promote merely because bake time expired if minimum samples have not been reached.
 
 ### 10.3. Rolling Update
 
-Rolling Update có thể làm stable và candidate cùng chạy trong một Deployment. Cần gắn version label vào metric và phân biệt Pod cũ/mới. Nếu không tách version, aggregate có thể che lỗi chỉ xuất hiện ở Pod mới.
+Rolling Updates can run stable and candidate simultaneously inside one Deployment. Attach version labels to metrics and separate old/new Pods. Without version separation, aggregates can mask errors occurring only on new Pods.
 
-Absolute gate có thể theo toàn service để bảo vệ SLO; relative gate so sánh cohort Pod mới với cohort cũ nếu traffic và workload đủ tương đồng. Theo dõi capacity vì giảm Pod cũ quá nhanh có thể làm tải trên Pod mới tăng đột ngột.
+Absolute gates can cover the entire service to protect SLOs; relative gates compare the new Pod cohort against the old cohort if traffic and workloads are comparable. Monitor capacity, because terminating old Pods too quickly can spike load on new Pods.
 
 ### 10.4. Blue-Green
 
-Blue-Green có thể có control group rõ hơn nếu blue tiếp tục nhận traffic trong giai đoạn green kiểm chứng. Tuy nhiên, shared database hoặc dependency có thể tạo spillover. Gate cần phân biệt lỗi do green với lỗi chung ở dependency.
+Blue-Green can provide a clearer control group if Blue continues serving traffic while Green is validated. However, shared databases or dependencies can still cause spillover. Gates must separate Green-induced errors from shared dependency failures.
 
-Sau cutover, giữ rollback window và tiếp tục kiểm tra absolute SLO. Không coi việc cutover thành công là kết thúc quan sát.
+After cutover, maintain a rollback window and keep checking absolute SLOs. Do not treat a successful cutover as the end of observation.
 
 ### 10.5. Recreate
 
-Recreate ít có khoảng thời gian stable/candidate chạy song song nên baseline-relative comparison trực tiếp khó hơn. Dùng historical baseline, synthetic check và absolute threshold. Tăng cường pre-deployment test, backup/restore và smoke test ngay sau khi service trở lại.
+Recreate offers little overlap between stable and candidate, making direct baseline-relative comparison harder. Use historical baselines, synthetic checks, and absolute thresholds. Strengthen pre-deployment tests, backup/restore checks, and immediate smoke tests once the service returns.
 
-### 10.6. Bảng chiến lược và baseline
+### 10.6. Strategy and Baseline Summary Table
 
-| Chiến lược | Nguồn baseline phù hợp | Điểm cần chú ý |
+| Strategy | Suitable Baseline Source | Key Considerations |
 |---|---|---|
-| Recreate | Historical + SLO absolute | Không có control đồng thời; cần pre/post comparison và downtime guardrail |
-| Rolling Update | Cohort Pod cũ so với mới + SLO | Metric phải gắn version; cohort có thể thay đổi theo thời gian |
-| Blue-Green | Blue làm control trước cutover + historical | Shared dependency có thể ảnh hưởng cả hai màu |
-| Canary | Stable concurrent control + historical | Cần minimum sample, traffic mix và kiểm soát spillover |
+| Recreate | Historical + absolute SLO | No concurrent control; requires pre/post comparison and downtime guardrails |
+| Rolling Update | Old vs. new Pod cohort + SLO | Metrics must carry version labels; cohorts shift over time |
+| Blue-Green | Blue as pre-cutover control + historical | Shared dependencies can affect both colors |
+| Canary | Concurrent stable control + historical | Requires minimum samples, matching traffic mix, and spillover checks |
 
-## 11. SLO và error-budget burn rate
+## 11. SLOs and Error-Budget Burn Rate
 
-### 11.1. Tính burn rate
+### 11.1. Calculating Burn Rate
 
-Nếu SLO availability là (S), tỷ lệ lỗi cho phép là:
+If the availability SLO is \(S\), the allowed error rate is:
 
 \[
 E = 1 - S
 \]
 
-Burn rate là tỷ lệ lỗi quan sát được chia cho tỷ lệ lỗi cho phép:
+Burn rate is the observed error rate divided by the allowed error rate:
 
 \[
 BurnRate = \frac{ObservedErrorRate}{AllowedErrorRate}
 \]
 
-Ví dụ SLO 99,9% cho phép error rate 0,1%. Nếu cửa sổ quan sát có error rate 1%, burn rate là 10 lần tốc độ tiêu thụ budget bình thường.
+For example, a 99.9% SLO allows a 0.1% error rate. If an observation window sees a 1% error rate, the burn rate is 10× the normal budget consumption rate.
 
-Burn rate giúp so sánh mức tiêu thụ error budget giữa các cửa sổ, nhưng không tự cho biết nguyên nhân là release hay dependency bên ngoài. Kết hợp với candidate/stable comparison và release marker.
+Burn rate helps compare error-budget consumption across windows, but does not by itself tell whether the cause is the release or an external dependency. Combine it with candidate/stable comparisons and release markers.
 
-### 11.2. Dùng nhiều cửa sổ
+### 11.2. Using Multiple Windows
 
-Có thể kết hợp:
+You can combine:
 
-- Cửa sổ ngắn để phát hiện regression nghiêm trọng nhanh.
-- Cửa sổ dài để tránh phản ứng với spike ngắn và đánh giá tác động kéo dài.
-- Số request tối thiểu để tránh kết luận từ mẫu quá nhỏ.
+- Short windows to catch severe regressions fast.
+- Long windows to avoid reacting to brief spikes and to assess sustained impact.
+- Minimum request counts to avoid deciding on tiny samples.
 
-Không sao chép một bộ multi-window alert của service khác mà không điều chỉnh theo traffic, SLO và độ trễ phát hiện. Payment API và batch worker có đặc điểm khác nhau.
+Do not copy another service's multi-window alerts without adjusting for traffic, SLO, and detection delay. Payment APIs and batch workers have different profiles.
 
-### 11.3. Error budget không thay hard safety gate
+### 11.3. Error Budgets Do Not Replace Hard Safety Gates
 
-Một sự cố integrity hoặc security có thể chỉ ảnh hưởng một giao dịch và chưa tiêu thụ nhiều availability budget. Vẫn cần dừng release ngay nếu vi phạm chính sách dữ liệu hoặc bảo mật. Error budget đo một lớp chất lượng, không bao quát mọi rủi ro.
+An integrity or security incident might affect only a single transaction and consume very little availability budget. You must still stop the release immediately if data or security policies are breached. Error budgets measure one quality dimension, not all risks.
 
-## 12. Ví dụ tính gate cho một Canary
+## 12. Worked Canary Gate Calculation Example
 
-Giả sử `checkout-api` triển khai candidate ở 5% traffic trong 10 phút. Các số liệu dưới đây là minh họa:
+Suppose `checkout-api` deploys a candidate at 5% traffic for 10 minutes. The figures below are illustrative:
 
-| Metric | Stable | Candidate | Absolute limit | Relative policy |
+| Metric | Stable | Candidate | Absolute Limit | Relative Policy |
 |---|---:|---:|---:|---|
-| Request count | 80.000 | 4.500 | Tối thiểu 1.000 candidate request | Cần đủ mẫu trước promotion |
-| Error rate | 0,10% | 0,40% | ≤ 1,00% | Không tăng quá 0,20 điểm % và không vượt ratio policy |
-| p95 latency | 420 ms | 510 ms | ≤ 800 ms | Không tăng quá 20% |
-| Payment success | 99,7% | 99,1% | ≥ 99,0% | Không giảm quá 0,3 điểm % |
-| DB queries/request | 2,0 | 2,8 | Capacity ceiling theo DB | Không tăng quá 25% |
+| Request count | 80,000 | 4,500 | Minimum 1,000 candidate requests | Sufficient samples required before promotion |
+| Error rate | 0.10% | 0.40% | ≤ 1.00% | Increase ≤ 0.20 percentage points and within ratio policy |
+| p95 latency | 420 ms | 510 ms | ≤ 800 ms | Increase ≤ 20% |
+| Payment success | 99.7% | 99.1% | ≥ 99.0% | Drop ≤ 0.3 percentage points |
+| DB queries/request | 2.0 | 2.8 | DB capacity ceiling | Increase ≤ 25% |
 
-Đánh giá:
+Evaluation:
 
-- Error rate candidate 0,40% chưa vượt absolute limit 1,00%, nhưng tăng 0,30 điểm phần trăm so với stable và gấp 4 lần. Relative policy bị vi phạm.
-- p95 tăng khoảng 21,4%, vượt ngưỡng tương đối 20% nhưng vẫn dưới absolute limit 800 ms.
-- Payment success giảm 0,6 điểm phần trăm và chỉ còn cách absolute floor 0,1 điểm; cần xem confidence và số giao dịch trước khi kết luận.
-- DB queries/request tăng 40%, vượt ngưỡng tương đối 25%; đây có thể là nguyên nhân làm latency tăng.
+- Candidate error rate (0.40%) is still below the 1.00% absolute limit, yet it increased by 0.30 percentage points over stable (4×). Relative policy is violated.
+- p95 increased by ~21.4%, breaching the 20% relative threshold while staying under the 800 ms absolute limit.
+- Payment success dropped 0.6 percentage points and sits only 0.1 points above the absolute floor; check confidence and transaction count before concluding.
+- DB queries/request jumped 40%, exceeding the 25% relative limit; this likely explains the latency increase.
 
-Kết quả phù hợp là `HOLD` hoặc `FAIL` theo mức độ và confidence đã định nghĩa; không promotion chỉ vì tất cả absolute limit chưa bị vượt. Điều tra query amplification, giữ traffic ở 5% hoặc giảm về stable theo policy. Nếu relative regression được xác nhận và có tác động user, rollback candidate.
+The appropriate result is `HOLD` or `FAIL` depending on defined severity and confidence; do not promote merely because absolute limits have not been breached. Investigate query amplification, hold traffic at 5% or revert to stable per policy. If the relative regression is confirmed with user impact, roll back the candidate.
 
-## 13. Ví dụ policy kết hợp absolute và baseline
+## 13. Example Combined Absolute and Baseline Policy
 
-Ví dụ YAML khái niệm cho một release orchestrator:
+Conceptual YAML for a release orchestrator:
 
 ```yaml
 qualityGate:
@@ -539,9 +539,9 @@ qualityGate:
     recoveryWindows: 3
 ```
 
-Đây là cấu hình minh họa, không phải schema chuẩn. `errorRateMax` và `paymentSuccessMin` là tỷ lệ dạng fraction (0,01 = 1%); `errorRateMaxIncreasePercentagePoints` và `paymentSuccessMaxDecreasePercentagePoints` là điểm phần trăm (0,20 = 0,20 điểm %, tương đương 0,002 ở dạng fraction). `errorRateCombine: any` nghĩa là vượt ngưỡng chênh lệch điểm phần trăm **hoặc** vượt ngưỡng ratio đều tạo regression; ratio chỉ được xét khi stable rate đạt `ratioBaselineFloor`, dưới floor thì dùng chênh lệch điểm phần trăm, absolute cap và confidence. Cần định nghĩa rõ cách tính confidence, metric query và phạm vi cohort. Với lỗi integrity, policy thực tế có thể dừng ngay theo event thay vì chờ hai cửa sổ.
+This is an illustrative configuration, not a standard schema. `errorRateMax` and `paymentSuccessMin` are fractional ratios (0.01 = 1%); `errorRateMaxIncreasePercentagePoints` and `paymentSuccessMaxDecreasePercentagePoints` are percentage points (0.20 = 0.20 percentage points, equivalent to 0.002 as a fraction). `errorRateCombine: any` means exceeding either the percentage-point delta **or** the ratio threshold triggers a regression; ratio is evaluated only once stable reaches `ratioBaselineFloor`, below which percentage-point delta, absolute cap, and confidence apply. Confidence calculations, metric queries, and cohort scopes must be clearly defined. For integrity violations, production policies should stop immediately per event rather than waiting two windows.
 
-### 13.1. Ví dụ logic đánh giá
+### 13.1. Evaluation Logic Example
 
 ```text
 evaluate(candidate, stable, baseline, policy):
@@ -572,116 +572,116 @@ evaluate(candidate, stable, baseline, policy):
     return WARNING
 ```
 
-Pseudocode chỉ thể hiện thứ tự ưu tiên. Production implementation cần xử lý confidence interval, nhiều cửa sổ, metric direction, cohort matching, event deduplication và decision audit.
+This pseudocode only shows precedence. Production implementations must handle confidence intervals, multiple windows, metric direction, cohort matching, event deduplication, and decision audits.
 
-## 14. Các lỗi thường gặp khi thiết kế threshold
+## 14. Common Threshold Design Mistakes
 
-### 14.1. Chỉ dùng absolute limit
+### 14.1. Using Absolute Limits Only
 
-Candidate tăng error rate từ 0,05% lên 0,8%, nhưng hard cap là 1%. Gate pass dù release làm chất lượng giảm 16 lần. Bổ sung relative comparison để phát hiện regression sớm.
+Candidate error rate jumps from 0.05% to 0.8%, while the hard cap is 1%. The gate passes even though quality degraded 16×. Add relative comparisons to catch regressions early.
 
-### 14.2. Chỉ dùng phần trăm tương đối
+### 14.2. Using Relative Percentages Only
 
-Baseline error rate bằng 0 hoặc gần 0 khiến ratio không xác định hoặc phóng đại. Kết hợp absolute difference, event count, confidence và hard cap.
+A zero or near-zero baseline error rate makes ratios undefined or exaggerated. Combine absolute differences, event counts, confidence, and hard caps.
 
-### 14.3. Baseline đã degraded
+### 14.3. Degraded Baselines
 
-Candidate ngang stable không có nghĩa hệ thống khỏe. Absolute SLO/capacity gate vẫn phải bảo vệ người dùng và không cho release “đạt” chỉ vì stable cũng lỗi.
+Matching stable does not mean the system is healthy. Absolute SLO/capacity gates must still protect users and prevent a release from "passing" just because stable is also failing.
 
-### 14.4. So sánh cohort không tương đồng
+### 14.4. Comparing Mismatched Cohorts
 
-Candidate nhận traffic nhẹ, stable nhận request nặng; hoặc candidate chạy ở region khác. Phân tầng theo request class/region và kiểm tra traffic mix.
+Candidate receives light traffic while stable receives heavy requests, or the candidate runs in a different region. Stratify by request class/region and check traffic mix.
 
-### 14.5. Không đặt minimum sample
+### 14.5. Omitting Minimum Samples
 
-Một vài request thành công không đủ chứng minh an toàn. Đưa trạng thái Inconclusive và giữ rollout ở mức hiện tại.
+A handful of successful requests does not prove safety. Return Inconclusive and hold the rollout at its current level.
 
-### 14.6. Dùng average latency thay percentile
+### 14.6. Using Average Latency Instead of Percentiles
 
-Average có thể che tail latency. Theo dõi p95/p99 và phân phối, đồng thời bảo đảm histogram đủ độ phân giải và sample count.
+Averages hide tail latency. Track p95/p99 and distributions, and ensure histograms have adequate bucket resolution and sample counts.
 
-### 14.7. Không có recovery hysteresis
+### 14.7. Missing Recovery Hysteresis
 
-Gate chuyển Pass/Fail liên tục khi metric dao động quanh ngưỡng. Dùng separate recovery threshold, consecutive windows và cooldown.
+Gates flip rapidly between Pass and Fail when metrics oscillate near a threshold. Use separate recovery thresholds, consecutive windows, and cooldowns.
 
-### 14.8. Baseline tự học từ candidate
+### 14.8. Self-Updating Baselines From Candidates
 
-Nếu hệ thống cập nhật baseline trong lúc rollout, candidate có thể làm baseline xấu dần rồi tự đạt. Freeze baseline trong campaign và review thay đổi sau release.
+If the system updates the baseline during rollout, a candidate can gradually worsen the baseline and pass itself. Freeze baselines during campaigns and review updates post-release.
 
-### 14.9. Aggregate che mất cohort lỗi
+### 14.9. Aggregates Masking Failing Cohorts
 
-Một region hoặc tenant nhỏ có thể chịu regression nghiêm trọng nhưng aggregate toàn fleet vẫn tốt. Theo dõi critical cohort/region và hard guardrail ở phạm vi phù hợp.
+A small region or tenant may suffer a severe regression while the fleet-wide aggregate looks fine. Track critical cohorts/regions and enforce hard guardrails at the proper scope.
 
-## 15. Vận hành gate: pause, rollback và resume
+## 15. Operating Gates: Pause, Rollback, and Resume
 
 ### 15.1. Pause
 
-Pause khi:
+Pause when:
 
-- Relative regression vượt ngưỡng và đủ mẫu.
-- Baseline hoặc telemetry không còn đáng tin.
-- Metric warning kéo dài qua nhiều cửa sổ.
-- Candidate làm saturation tăng nhanh nhưng chưa vượt hard limit.
+- Relative regression exceeds thresholds with sufficient samples.
+- Baseline or telemetry is no longer trustworthy.
+- Warning metrics persist across multiple windows.
+- Candidate drives saturation up rapidly without yet breaching hard limits.
 
-Pause ngăn promotion và mở rộng blast radius trong lúc điều tra. Không nhất thiết phải dừng workload đang phục vụ.
+Pausing halts promotion and stops blast-radius expansion during investigation. It does not necessarily require terminating running workloads.
 
 ### 15.2. Rollback
 
-Rollback khi:
+Rollback when:
 
-- Hard absolute guardrail bị vi phạm.
-- Regression nghiêm trọng đã được xác nhận.
-- Có lỗi integrity/security hoặc business invariant.
-- Candidate gây tiêu thụ error budget vượt policy và không có cách giảm traffic an toàn.
+- Hard absolute guardrails are breached.
+- Severe regression is confirmed.
+- Integrity/security or business invariant violations occur.
+- Candidate consumes error budget beyond policy and traffic cannot be safely reduced.
 
-Trước rollback, kiểm tra schema/data compatibility, side effect và khả năng đọc message đã phát. Gate metric không thay thế rollback plan.
+Before rolling back, verify schema/data compatibility, side effects, and readability of emitted messages. Gate metrics do not replace a rollback plan.
 
 ### 15.3. Resume
 
-Resume khi:
+Resume when:
 
-- Nguyên nhân đã được xác định hoặc có bằng chứng rủi ro đã hết.
-- Baseline và telemetry hợp lệ.
-- Metric đạt recovery threshold qua số cửa sổ quy định.
-- Dependency/capacity/backlog đã ổn định.
-- Owner hoặc release authority phê duyệt nếu policy yêu cầu.
+- Root cause is identified or risk is proven resolved.
+- Baselines and telemetry are valid.
+- Metrics meet recovery thresholds across the required number of windows.
+- Dependencies/capacity/backlogs have stabilized.
+- Owner or release authority approves if required by policy.
 
-Không resume chỉ vì một điểm metric vừa trở lại bình thường. Tăng traffic từ bước nhỏ, bake lại và tiếp tục đánh giá.
+Do not resume merely because a single data point returned to normal. Ramp traffic from a small step, re-bake, and keep evaluating.
 
-### 15.4. Audit decision
+### 15.4. Decision Audits
 
-Mỗi quyết định cần lưu:
+Each decision must record:
 
-- Campaign/release ID, artifact digest và rollout step.
-- Metric/query version, window, sample count và cohort.
-- Absolute threshold, baseline value và relative delta.
-- Confidence/uncertainty hoặc lý do không đủ mẫu.
-- Decision, reason code, timestamp và người/automation quyết định.
-- Action đã thực hiện: promote, hold, pause, rollback hoặc resume.
+- Campaign/release ID, artifact digest, and rollout step.
+- Metric/query version, window, sample count, and cohort.
+- Absolute threshold, baseline value, and relative delta.
+- Confidence/uncertainty or reason for insufficient samples.
+- Decision, reason code, timestamp, and human/automated actor.
+- Action taken: promote, hold, pause, rollback, or resume.
 
-Audit giúp giải thích vì sao một release được tiếp tục hoặc bị chặn và hỗ trợ cải thiện threshold sau incident.
+Audits explain why a release proceeded or stopped and help tune thresholds after incidents.
 
-## 16. Bài thực hành: xây quality gate cho Canary
+## 16. Hands-On Lab: Building a Canary Quality Gate
 
-Thực hiện trong staging với service giả lập có stable và candidate. Không áp dụng threshold thử nghiệm lên production.
+Perform in staging using a simulated service with stable and candidate. Do not apply experimental thresholds to production.
 
-1. **Chọn SLI/SLO.** Chọn error rate, p95/p99, business success và một metric saturation; ghi rõ đơn vị, denominator và SLO.
-2. **Tạo historical baseline.** Lấy dữ liệu nhiều khung giờ tương đương, loại incident/maintenance đã biết và ghi sample count.
-3. **Tạo stable control.** Route phần lớn traffic vào stable và một tỷ lệ nhỏ vào candidate cùng thời điểm; phân tầng theo region/request class.
-4. **Đặt absolute guardrail.** Xác định hard cap/floor từ SLO, business risk và capacity.
-5. **Đặt relative guardrail.** Chọn mức tăng/giảm tối đa so với stable, kết hợp điểm phần trăm và ratio khi phù hợp.
-6. **Đặt minimum sample.** Chọn số request/transaction tối thiểu và cách xử lý khi không đủ dữ liệu.
-7. **Mô phỏng baseline bằng 0.** Cho stable không có lỗi và candidate có một số lỗi; xác minh gate không tính ratio vô hạn mà dùng absolute rate/count/confidence.
-8. **Mô phỏng regression dưới hard cap.** Làm candidate xấu hơn stable nhưng vẫn dưới absolute limit; xác minh relative gate tạo Hold.
-9. **Mô phỏng hard breach.** Vượt absolute cap hoặc tạo integrity event; xác minh gate Fail/Pause theo policy.
-10. **Mô phỏng telemetry thiếu.** Làm metric stale hoặc sample dưới minimum; xác minh trạng thái Inconclusive và không promotion.
-11. **Mô phỏng recovery.** Khôi phục metric và xác minh cần đủ recovery windows trước khi resume.
-12. **Diễn tập rollback.** Kiểm tra app/schema/data compatibility, action audit và metric sau rollback.
-13. **Báo cáo.** Ghi baseline version, threshold, sample count, decision, thời gian phát hiện và blast radius.
+1. **Select SLIs/SLOs.** Pick error rate, p95/p99, business success, and one saturation metric; specify units, denominators, and SLOs.
+2. **Create a historical baseline.** Pull data from multiple equivalent time slots, exclude known incidents/maintenance, and record sample counts.
+3. **Set up stable control.** Route most traffic to stable and a small share to candidate concurrently; stratify by region/request class.
+4. **Set absolute guardrails.** Define hard caps/floors from SLOs, business risk, and capacity.
+5. **Set relative guardrails.** Choose maximum gain/drop relative to stable, combining percentage points and ratios where suitable.
+6. **Set minimum samples.** Choose minimum requests/transactions and handling for insufficient data.
+7. **Simulate zero baseline.** Give stable zero errors and candidate a few errors; verify the gate avoids infinite ratios and uses absolute rate/count/confidence.
+8. **Simulate regression below hard cap.** Make candidate worse than stable yet under absolute limits; verify the relative gate produces Hold.
+9. **Simulate hard breach.** Exceed an absolute cap or emit an integrity event; verify the gate Fails/Pauses per policy.
+10. **Simulate missing telemetry.** Make metrics stale or drop samples below minimum; verify Inconclusive status and no promotion.
+11. **Simulate recovery.** Restore metrics and verify sufficient recovery windows are required before resuming.
+12. **Rehearse rollback.** Check app/schema/data compatibility, action audits, and post-rollback metrics.
+13. **Report.** Record baseline version, thresholds, sample counts, decisions, detection time, and blast radius.
 
-Bảng kết quả:
+Results table:
 
-| Chỉ số | Baseline/stable | Candidate | Threshold | Decision |
+| Metric | Baseline/Stable | Candidate | Threshold | Decision |
 |---|---:|---:|---:|---|
 | Error rate | … | … | Absolute + relative | … |
 | p95/p99 latency | … | … | Absolute + relative | … |
@@ -692,28 +692,28 @@ Bảng kết quả:
 | Confidence/uncertainty | … | … | Confidence policy | … |
 | Consecutive windows | … | … | Evaluation policy | … |
 | Gate state | … | … | Pass/Hold/Fail/Inconclusive | … |
-| Action và audit ID | … | … | Decision record | … |
+| Action and audit ID | … | … | Decision record | … |
 
-**Tiêu chí hoàn thành:** người học xây được gate có hard absolute limit và baseline-relative comparison; giải thích được cách xử lý baseline bằng 0, sample nhỏ và baseline degraded; phân biệt Hold với Fail; và chứng minh rollout chỉ promotion khi metric, cohort và telemetry đủ tin cậy.
+**Completion criteria:** learners build a gate with hard absolute limits and baseline-relative comparisons; explain how to handle zero baselines, small samples, and degraded baselines; distinguish Hold from Fail; and prove rollouts promote only when metrics, cohorts, and telemetry are trustworthy.
 
-## 17. Checklist thiết kế absolute và baseline-relative threshold
+## 17. Checklist for Designing Absolute and Baseline-Relative Thresholds
 
-- [ ] Mỗi metric có định nghĩa, đơn vị, denominator, direction và owner.
-- [ ] Hard absolute threshold xuất phát từ SLO, business risk hoặc capacity.
-- [ ] Relative threshold có baseline source và cohort tương đồng.
-- [ ] Baseline lịch sử bao phủ seasonality cần thiết và loại trừ incident đã biết.
-- [ ] Baseline có version, sample count, freshness và trạng thái validity.
-- [ ] Không cập nhật baseline từ candidate đang được đánh giá.
-- [ ] Error rate được chuẩn hóa theo request/transaction; không so raw count khác traffic.
-- [ ] Baseline bằng 0/gần 0 có fallback policy bằng absolute difference/count/confidence.
-- [ ] Latency dùng percentile/phân phối phù hợp, không chỉ average.
-- [ ] Có minimum sample và trạng thái Inconclusive.
-- [ ] Có cửa sổ đánh giá, consecutive windows và recovery hysteresis.
-- [ ] Critical hard breach có hành động rõ; warning không tự động đồng nghĩa rollback.
-- [ ] Promotion yêu cầu tất cả gate bắt buộc đạt.
-- [ ] Relative regression được đánh giá cùng confidence và traffic mix.
-- [ ] Gate theo dõi business metric, dependency và saturation ngoài HTTP health.
-- [ ] Có decision audit và release marker để điều tra.
-- [ ] Đã diễn tập Hold, Fail, Inconclusive, Rollback và Resume.
+- [ ] Every metric has a definition, unit, denominator, direction, and owner.
+- [ ] Hard absolute thresholds derive from SLOs, business risk, or capacity.
+- [ ] Relative thresholds specify baseline source and matched cohorts.
+- [ ] Historical baselines cover required seasonality and exclude known incidents.
+- [ ] Baselines carry version, sample count, freshness, and validity status.
+- [ ] Baselines are never updated from the candidate under evaluation.
+- [ ] Error rates are normalized by requests/transactions; raw counts are not compared across unequal traffic.
+- [ ] Zero/near-zero baselines have fallback policies using absolute difference/count/confidence.
+- [ ] Latency uses appropriate percentiles/distributions, not just averages.
+- [ ] Minimum samples and an Inconclusive state exist.
+- [ ] Evaluation windows, consecutive windows, and recovery hysteresis exist.
+- [ ] Critical hard breaches have clear actions; warnings do not automatically trigger rollbacks.
+- [ ] Promotion requires all mandatory gates to pass.
+- [ ] Relative regressions are evaluated alongside confidence and traffic mix.
+- [ ] Gates track business metrics, dependencies, and saturation beyond HTTP health.
+- [ ] Decision audits and release markers exist for investigation.
+- [ ] Hold, Fail, Inconclusive, Rollback, and Resume have been rehearsed.
 
-**Nguyên tắc vận hành:** absolute threshold bảo vệ giới hạn chất lượng tối thiểu; baseline-relative threshold phát hiện mức suy giảm do release. Dùng cả hai với cohort công bằng, sample đủ lớn và trạng thái Inconclusive rõ ràng. Chỉ promotion khi hard guardrail đạt, regression nằm trong giới hạn và dữ liệu quan sát đủ tin cậy.
+**Operational principle:** absolute thresholds protect minimum quality limits; baseline-relative thresholds detect release-induced degradation. Use both with fair cohorts, sufficient samples, and explicit Inconclusive states. Promote only when hard guardrails pass, regressions stay within limits, and observational data is trustworthy.

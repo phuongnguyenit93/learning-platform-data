@@ -1,35 +1,35 @@
-# Giả lập HTTP để kiểm tra đường dẫn, header và nội dung trong Spring Vault
+# HTTP Mocking to Verify Paths, Headers, and Payloads in Spring Vault
 
-## 1. Tại sao cần kiểm thử HTTP contract của Vault?
+## 1. Why Test Vault HTTP Contracts?
 
-Trong module **SPRING_VAULT**, ứng dụng Java dùng `VaultTemplate`/`VaultOperations` để truy cập HashiCorp Vault: xác thực theo workload, đọc KV secrets, quản lý token và lease, gọi Transit encryption, PKI cùng các secrets engine mở rộng. Một đoạn mã chạy đúng ở tầng Java vẫn có thể gọi sai HTTP endpoint do nhầm phiên bản KV, mount, namespace, header hoặc định dạng JSON.
+In the **SPRING_VAULT** module, Java applications use `VaultTemplate`/`VaultOperations` to access HashiCorp Vault: workload authentication, reading KV secrets, managing tokens and leases, calling Transit encryption, PKI, and extended secrets engines. Code that runs properly at the Java layer can still invoke the wrong HTTP endpoint due to mixing up KV versions, mounts, namespaces, headers, or JSON formats.
 
-Ví dụ, khi KV engine được mount ở `secret` và chạy **KV v2**, đọc khóa logic `orders/config` bằng REST API phải đi tới:
+For example, when the KV engine is mounted at `secret` running **KV v2**, reading logical key `orders/config` via the REST API must hit:
 
 ```http
 GET /v1/secret/data/orders/config
 X-Vault-Token: <token>
 ```
 
-Nếu code gửi `GET /v1/secret/orders/config`, request đang dùng cấu trúc của KV v1. Nếu POST tới `transit/encrypt/orders` nhưng gửi plaintext thô thay cho Base64, body cũng sai dù HTTP path đúng. Nếu ứng dụng chạy trong Vault Enterprise namespace, thiếu `X-Vault-Namespace` có thể dẫn đến đọc sai phạm vi hoặc bị từ chối quyền.
+If the code sends `GET /v1/secret/orders/config`, the request is using the KV v1 structure. If it POSTs to `transit/encrypt/orders` with raw plaintext instead of Base64, the body is also wrong even though the HTTP path is right. If the application runs in a Vault Enterprise namespace, omitting `X-Vault-Namespace` can lead to reading the wrong scope or permission denial.
 
-Kiểm thử **giả lập HTTP (HTTP mocking/stubbing)** giúp quan sát request thực sự mà Spring Vault phát ra, rồi khẳng định:
+**HTTP mocking/stubbing** tests let you observe the exact request Spring Vault emits and assert:
 
-- **Method**: GET, POST, DELETE tương ứng với API.
-- **Path/query**: có tiền tố `/v1/`, đúng mount, engine và segment (ví dụ `data` của KV v2).
-- **Header**: `X-Vault-Token`, `X-Vault-Namespace` khi dùng namespace, `Content-Type` cho JSON; không rò rỉ credential ngoài các header cần thiết.
-- **Body**: JSON có đúng field, cấu trúc lồng nhau, kiểu dữ liệu, Base64 và các tham số như `cas`, `context`.
-- **Response**: map đúng `data` và metadata, xử lý `204`, `403`, `404`, `5xx`, timeout và lỗi body.
+- **Method**: GET, POST, DELETE corresponding to the API.
+- **Path/query**: `/v1/` prefix, exact mount, engine, and segments (e.g., `data` for KV v2).
+- **Headers**: `X-Vault-Token`, `X-Vault-Namespace` when using namespaces, `Content-Type` for JSON; no credentials leaked outside required headers.
+- **Body**: JSON has the right fields, nested structure, data types, Base64, and parameters such as `cas` and `context`.
+- **Response**: maps `data` and metadata accurately, handles `204`, `403`, `404`, `5xx`, timeouts, and malformed bodies.
 
-Mục tiêu của bài này là **xác nhận hợp đồng HTTP** tại ranh giới giữa ứng dụng Spring Vault và Vault API. Một mock server có thể xác nhận request được tạo đúng, nhưng không chứng minh rằng Vault thật đã bật mount, ACL hợp lệ hoặc token/lease thực sự hoạt động; những khía cạnh đó cần kiểm thử tích hợp với Vault thật trong môi trường test.
+The goal of this lesson is to **verify the HTTP contract** at the boundary between the Spring Vault application and the Vault API. A mock server can confirm requests are constructed properly, but it does not prove a real Vault has enabled the mount, configured valid ACLs, or that tokens/leases actually work; those aspects require integration testing against a real Vault in a test environment.
 
-## 2. Sơ đồ và phạm vi kiểm thử
+## 2. Testing Diagram and Scope
 
 ```mermaid
 flowchart LR
-    T["JUnit 5 test"] --> S["Service sử dụng VaultOperations"]
+    T["JUnit 5 test"] --> S["Service using VaultOperations"]
     S --> V["VaultTemplate + TokenAuthentication"]
-    V --> H["HTTP client của Spring Vault"]
+    V --> H["Spring Vault HTTP client"]
     H --> W["WireMock HTTP server (localhost)"]
     W --> R["Stub response: 200, 204, 403, 404..."]
     W --> A["Verify method/path/header/body"]
@@ -37,56 +37,56 @@ flowchart LR
     R --> H
 ```
 
-Trong bài thực hành, **chính `VaultTemplate` thật** gửi request qua HTTP client của Spring Vault tới WireMock đang lắng nghe trên một cổng ngẫu nhiên ở `localhost`. Khi test chạy, không cần mở Vault server, không dùng token production và không cần cấp quyền cloud/database thật.
+In this hands-on exercise, **the real `VaultTemplate`** sends requests through Spring Vault's HTTP client to WireMock listening on a random `localhost` port. When tests run, there is no need to start a Vault server, use production tokens, or provision real cloud/database permissions.
 
-Đây là sự phân tách quan trọng:
+This is an important distinction:
 
-| Cách kiểm thử | Có thực sự tạo HTTP request? | Phát hiện được | Không phát hiện đầy đủ |
+| Testing Approach | Actually sends HTTP requests? | Detects | Does not fully detect |
 | --- | --- | --- | --- |
-| Mock `VaultOperations` bằng Mockito | Không | Service gọi đúng phương thức/path logic nào | Header, encoding, JSON, HTTP status mapping |
-| **WireMock / MockWebServer** | **Có** | Method, URL, header, body, cách Spring Vault giải mã response | Auth backend/ACL/lease semantics của Vault thật |
-| `MockRestServiceServer` | Có request qua `RestTemplate` được gắn mock | Contract HTTP nếu test dùng đúng `RestTemplate` của `VaultTemplate` | Transport thực, TLS và backend Vault |
-| Vault dev/Testcontainers | Có, gọi Vault thật | Mount, policy, token, KV, Transit, lease, API semantics | Tất cả hành vi của cluster HA/production hoặc cloud thật |
+| Mock `VaultOperations` with Mockito | No | Which Java methods/logical paths the service calls | Headers, encoding, JSON, HTTP status mapping |
+| **WireMock / MockWebServer** | **Yes** | Method, URL, headers, body, how Spring Vault deserializes responses | Real Vault auth backend/ACL/lease semantics |
+| `MockRestServiceServer` | Sends requests via a mocked `RestTemplate` | HTTP contract if the test uses the exact `RestTemplate` of `VaultTemplate` | Real transport, TLS, and Vault backend |
+| Vault dev/Testcontainers | Yes, calls real Vault | Mounts, policies, tokens, KV, Transit, leases, API semantics | All behaviors of HA/production clusters or real cloud |
 
-**Lựa chọn trong bài:** dùng WireMock 3 và JUnit 5 vì test kiểm tra toàn bộ đường HTTP mà không cần biết ứng dụng đang dùng `RestTemplate` hay một lớp wrapper service nào. Các thư viện giả lập khác có thể dùng tương đương nếu giữ nguyên mục tiêu kiểm tra request trên dây.
+**Choice in this lesson:** use WireMock 3 and JUnit 5 because tests verify the full HTTP wire path regardless of whether the application uses `RestTemplate` or a service wrapper layer. Other mocking libraries can be used equivalently as long as the goal of checking requests on the wire is preserved.
 
-## 3. Những điểm phải xác định trước khi viết stub
+## 3. What to Clarify Before Writing Stubs
 
-### 3.1. Đường dẫn logic và đường dẫn HTTP
+### 3.1. Logical paths and HTTP paths
 
-`VaultOperations.read(String path)` nhận **đường dẫn logic không có `/v1/`**. Spring Vault ghép tiền tố API version khi gửi tới Vault server.
+`VaultOperations.read(String path)` takes a **logical path without `/v1/`**. Spring Vault prepends the API version prefix when sending to the Vault server.
 
-| Nghiệp vụ | Path truyền cho Spring Vault | HTTP method và path cần verify |
+| Operation | Path passed to Spring Vault | HTTP method and path to verify |
 | --- | --- | --- |
-| Đọc KV v1 (mount `secret`) | `secret/orders/config` | `GET /v1/secret/orders/config` |
-| Đọc KV v2 bằng raw `read` | `secret/data/orders/config` | `GET /v1/secret/data/orders/config` |
-| Ghi KV v2 bằng raw `write` | `secret/data/orders/config` | `POST /v1/secret/data/orders/config` |
-| Mã hóa Transit | `transit/encrypt/orders` | `POST /v1/transit/encrypt/orders` |
+| Read KV v1 (mount `secret`) | `secret/orders/config` | `GET /v1/secret/orders/config` |
+| Read KV v2 with raw `read` | `secret/data/orders/config` | `GET /v1/secret/data/orders/config` |
+| Write KV v2 with raw `write` | `secret/data/orders/config` | `POST /v1/secret/data/orders/config` |
+| Transit encrypt | `transit/encrypt/orders` | `POST /v1/transit/encrypt/orders` |
 | Rewrap ciphertext | `transit/rewrap/orders` | `POST /v1/transit/rewrap/orders` |
-| Đăng nhập AppRole | `auth/approle/login` | `POST /v1/auth/approle/login` |
-| Gia hạn lease động | `sys/leases/renew` | `POST /v1/sys/leases/renew` |
-| Cấp chứng thư PKI | `pki/issue/orders` | `POST /v1/pki/issue/orders` |
+| AppRole login | `auth/approle/login` | `POST /v1/auth/approle/login` |
+| Renew dynamic lease | `sys/leases/renew` | `POST /v1/sys/leases/renew` |
+| Issue PKI certificate | `pki/issue/orders` | `POST /v1/pki/issue/orders` |
 
-Với API chuyên biệt `opsForKeyValue("secret", KV_2)`, thư viện tự xây đường dẫn KV v2. Với raw `read`/`write`, người gọi phải sử dụng đúng segment `data`/`metadata` tương ứng.
+With the specialized `opsForKeyValue("secret", KV_2)` API, the library constructs the KV v2 path automatically. With raw `read`/`write`, the caller must include the appropriate `data`/`metadata` segment.
 
-### 3.2. Những header quan trọng
+### 3.2. Important headers
 
-| Header | Khi nào cần | Cần kiểm tra gì |
+| Header | When needed | What to verify |
 | --- | --- | --- |
-| `X-Vault-Token` | Phần lớn thao tác cần xác thực | Token đang dùng được đặt ở header này; **không** đặt trong query/body |
-| `X-Vault-Namespace` | Vault Enterprise/HCP với namespace khác root | Giá trị namespace đúng và đã chuẩn hóa theo cấu hình |
-| `Content-Type: application/json` | Request gửi JSON | Media type đúng; có thể có thêm `;charset=UTF-8` |
-| `Accept` | Khi client cần định dạng phản hồi nhất định | Header phù hợp hợp đồng; không khẳng định luôn có nếu code không thiết lập |
-| `X-Vault-Wrap-TTL` | Khi dùng response wrapping | Chỉ xuất hiện khi caller thực sự yêu cầu wrapping |
-| `X-Vault-Request` | Một số health/API use case theo Vault | Kiểm tra nếu ứng dụng chủ động gửi; không tự coi là auth header |
+| `X-Vault-Token` | Most authenticated operations | The active token is placed in this header; **not** in query/body |
+| `X-Vault-Namespace` | Vault Enterprise/HCP with non-root namespace | Exact namespace value normalized per configuration |
+| `Content-Type: application/json` | Requests sending JSON | Proper media type; may include `;charset=UTF-8` |
+| `Accept` | When client requires a specific response format | Header matches contract; do not assert it is always present if code does not set it |
+| `X-Vault-Wrap-TTL` | When using response wrapping | Present only when caller explicitly requests wrapping |
+| `X-Vault-Request` | Certain health/API use cases in Vault | Check if the application actively sends it; do not treat as an auth header |
 
-**Ngoại lệ quan trọng:** khi gọi endpoint login như `auth/approle/login` hoặc `auth/kubernetes/login`, client đang xin token nên **không thể bắt buộc đã có `X-Vault-Token` hợp lệ**. Tách test auth HTTP khỏi test các thao tác sử dụng token đã cấp.
+**Important exception:** when calling login endpoints like `auth/approle/login` or `auth/kubernetes/login`, the client is requesting a token so it **cannot require an existing valid `X-Vault-Token`**. Separate HTTP auth tests from tests of operations using an issued token.
 
-Trong test, dùng token giả như `unit-test-token`. WireMock ghi lại request đã nhận để verify, vì thế đừng trỏ nó tới Vault production hoặc dùng token thật, kể cả “chỉ chạy trong CI”.
+In tests, use a dummy token such as `unit-test-token`. WireMock records received requests for verification, so never point it at production Vault or use real tokens, even "only in CI".
 
-### 3.3. Body KV v2 và Transit
+### 3.3. KV v2 and Transit bodies
 
-**KV v2 ghi secret**:
+**KV v2 secret write**:
 
 ```json
 {
@@ -100,7 +100,7 @@ Trong test, dùng token giả như `unit-test-token`. WireMock ghi lại request
 }
 ```
 
-`cas` là cơ chế Check-And-Set theo phiên bản của KV v2: server chỉ chấp nhận ghi khi điều kiện CAS hợp lệ. Test phải kiểm tra đây là **số** `4`, không phải chuỗi `"4"`.
+`cas` is KV v2's version-based Check-And-Set mechanism: the server accepts writes only when the CAS condition is valid. Tests must verify this is the **number** `4`, not the string `"4"`.
 
 **Transit encrypt**:
 
@@ -110,36 +110,36 @@ Trong test, dùng token giả như `unit-test-token`. WireMock ghi lại request
 }
 ```
 
-Giá trị trên là Base64 của bytes UTF-8 của chuỗi `sample`. Vault Transit nhận `plaintext` được Base64-encode; `ciphertext` trả về có dạng `vault:vN:...`. Với derived key có thể thêm `context` cũng là Base64 của **đúng bytes context**; đừng gửi context mới một cách tùy ý khi rewrap.
+The value above is the Base64 encoding of the UTF-8 bytes of `sample`. Vault Transit accepts Base64-encoded `plaintext`; returned `ciphertext` has the form `vault:vN:...`. For derived keys, `context` can be included, which is also Base64 of the **exact context bytes**; do not arbitrarily send a new context during rewrap.
 
-## 4. Chuẩn bị JUnit 5 và WireMock 3
+## 4. Setting Up JUnit 5 and WireMock 3
 
-Dự án Java cần test runner JUnit Jupiter và WireMock 3 (thư viện có JUnit 5 extension), ngoài các dependency Spring Vault mà ứng dụng đang dùng. Nếu dùng Spring Boot, `spring-boot-starter-test` thường đã có JUnit Jupiter; thêm artifact **`org.wiremock:wiremock`** trong test scope với phiên bản 3.x tương thích với BOM hiện tại.
+The Java project needs the JUnit Jupiter test runner and WireMock 3 (which provides a JUnit 5 extension), alongside the Spring Vault dependencies used by the application. With Spring Boot, `spring-boot-starter-test` typically includes JUnit Jupiter; add **`org.wiremock:wiremock`** in test scope with a 3.x version compatible with your current BOM.
 
-Ví dụ ý tưởng cấu hình Gradle:
+Illustrative Gradle configuration:
 
 ```kotlin
 dependencies {
     testImplementation("org.springframework.boot:spring-boot-starter-test")
-    // Chọn phiên bản WireMock 3.x được dự án phê duyệt.
+    // Choose a WireMock 3.x version approved by your project.
     testImplementation("org.wiremock:wiremock:3.10.0")
 }
 ```
 
-Đoạn Gradle trên là ví dụ để hiểu dependency, không thay thế việc kiểm tra phiên bản/compatibility đã khóa trong dự án. Với phiên bản WireMock 2, package và cách dùng extension có thể khác. Phần dưới sử dụng WireMock 3.
+The Gradle snippet above is an example to understand dependencies, not a replacement for checking locked versions/compatibility in your project. For WireMock 2, package names and extension usage may differ. The sections below use WireMock 3.
 
-Trong bài này dùng:
+In this lesson we use:
 
-- `@RegisterExtension` với `WireMockExtension` để mở HTTP server ngẫu nhiên cho test.
-- `VaultEndpoint` trỏ tới `localhost` và cổng WireMock.
-- `TokenAuthentication` với token giả cố định để tập trung kiểm thử HTTP contract.
-- `VaultTemplate` thật gửi request tới mock server.
+- `@RegisterExtension` with `WireMockExtension` to start a random-port HTTP server for tests.
+- `VaultEndpoint` pointing to `localhost` and the WireMock port.
+- `TokenAuthentication` with a fixed dummy token to focus on testing the HTTP contract.
+- Real `VaultTemplate` sending requests to the mock server.
 
-**Chỉ dùng HTTP không TLS trên `localhost` cho test cô lập**. Với môi trường staging/production, Vault phải sử dụng TLS và truststore/certificates phù hợp. HTTP test không thể khẳng định handshake, mTLS hoặc certificate validation hoạt động đúng.
+**Only use plain HTTP without TLS on `localhost` for isolated tests.** For staging/production environments, Vault must use TLS with appropriate truststores/certificates. HTTP tests cannot prove TLS handshakes, mTLS, or certificate validation work properly.
 
-## 5. Ví dụ test hoàn chỉnh: path, token header, KV body và Transit
+## 5. Complete Test Example: Path, Token Header, KV Body, and Transit
 
-Ví dụ sau chủ ý dùng **raw `VaultOperations`** để phơi bày rõ path/body ứng dụng gửi. Các trường JSON trong stub là fixture, không phải secret thật. Có thể đặt toàn bộ trong một file Java test.
+The following example intentionally uses **raw `VaultOperations`** to clearly expose the paths and bodies sent by the application. JSON fields in stubs are fixtures, not real secrets. The entire example fits in a single Java test file.
 
 ```java
 import static com.github.tomakehurst.wiremock.client.WireMock.*;
@@ -179,7 +179,7 @@ class VaultHttpContractTest {
         endpoint.setPort(mockVault.getPort());
         endpoint.setScheme("http");
 
-        // Đây là mock token: không đăng nhập qua mạng và không dùng token thật.
+        // Mock token: no network login and no real token used.
         vault = new VaultTemplate(endpoint, new TokenAuthentication(TOKEN));
     }
 
@@ -213,7 +213,7 @@ class VaultHttpContractTest {
                 "/v1/secret/data/orders/config"))
                 .withHeader("X-Vault-Token", equalTo(TOKEN)));
 
-        // Chứng minh code không dùng nhầm route KV v1.
+        // Prove code does not mistakenly hit the KV v1 route.
         mockVault.verify(0, getRequestedFor(urlEqualTo(
                 "/v1/secret/orders/config")));
     }
@@ -305,13 +305,13 @@ class VaultHttpContractTest {
 }
 ```
 
-Ví dụ này tập trung vào **HTTP contract**: nếu code đổi `secret/data/orders/config` thành `secret/orders/config`, test sẽ không còn nhận response từ stub đúng và assertion/verification sẽ phát hiện. Tương tự, bỏ `X-Vault-Token` hoặc đổi `cas` thành chuỗi sẽ làm verification thất bại.
+This example focuses on the **HTTP contract**: if the code changes `secret/data/orders/config` to `secret/orders/config`, the test no longer matches the stub and assertions/verifications catch it. Similarly, omitting `X-Vault-Token` or changing `cas` to a string causes verification to fail.
 
-**Một số chi tiết tương thích cần kiểm tra khi dùng trong dự án:** Cú pháp text block `"""..."""` cần Java 15+, ví dụ chọn Java 17. Constructor `VaultTemplate`, `VaultEndpoint` và kiểu exception cụ thể phụ thuộc phiên bản Spring Vault/BOM; nếu thư viện thay đổi, cần đối chiếu Javadoc đúng version. Các assertion về `404 → null` áp dụng cho hợp đồng raw `VaultOperations.read` thường dùng; với `readRequired` hoặc API chuyên biệt, kết quả có thể là exception.
+**Compatibility details to check when using in a project:** Text block syntax `"""..."""` requires Java 15+; the example assumes Java 17. The `VaultTemplate` constructor, `VaultEndpoint`, and specific exception types depend on your Spring Vault/BOM version; if library versions differ, consult the corresponding Javadoc. The assertions about `404 → null` apply to the standard raw `VaultOperations.read` contract; with `readRequired` or specialized APIs, the result may be an exception.
 
-### 5.1. Vì sao kiểm tra cả stub matcher và verify sau khi gọi?
+### 5.1. Why check both stub matchers and post-call `verify`?
 
-Một stub có điều kiện:
+A conditional stub:
 
 ```java
 mockVault.stubFor(get(urlEqualTo("/v1/secret/data/orders/config"))
@@ -319,38 +319,38 @@ mockVault.stubFor(get(urlEqualTo("/v1/secret/data/orders/config"))
         .willReturn(okJson("{\"data\":{}}")));
 ```
 
-chỉ nói “khi request khớp, trả response”. **Nó không tự bảo đảm request được gửi đúng một lần**. Nếu code không gọi endpoint, hoặc gọi hai lần do retry, stub vẫn hợp lệ. Do đó dùng thêm:
+only states "when a matching request arrives, return this response". **It does not by itself guarantee the request was sent exactly once.** If the code skips calling the endpoint, or calls it twice due to a retry, the stub still succeeds. Therefore, add:
 
 ```java
 mockVault.verify(1, getRequestedFor(urlEqualTo(
         "/v1/secret/data/orders/config")));
 ```
 
-Đếm số lần gọi rất hữu ích với endpoint **cấp token, PKI certificate, dynamic database credentials**: retry dư có thể tạo nhiều tài nguyên/lease ngoài dự kiến. Đối với request chứa bí mật, tránh in toàn bộ ServeEvents/unmatched requests trong log CI; WireMock mặc định có thể giữ request body và header trong bộ nhớ test.
+Counting invocations is very useful for endpoints that **issue tokens, PKI certificates, or dynamic database credentials**: extra retries can allocate unintended resources/leases. For requests carrying secrets, avoid printing full `ServeEvents`/unmatched requests in CI logs; WireMock retains request bodies and headers in test memory by default.
 
-### 5.2. Vì sao dùng `equalToJson`?
+### 5.2. Why use `equalToJson`?
 
-`equalToJson` kiểm tra JSON theo cấu trúc, không phụ thuộc thứ tự field trong `Map` Java. Ví dụ:
+`equalToJson` checks JSON structurally, independent of field ordering in a Java `Map`. For example:
 
 ```json
 {"data":{"mode":"sandbox","apiKey":"TEST_ONLY"}}
 ```
 
-và:
+and:
 
 ```json
 {"data":{"apiKey":"TEST_ONLY","mode":"sandbox"}}
 ```
 
-là cùng một object JSON về mặt ngữ nghĩa. Dùng `equalTo` trên chuỗi raw JSON sẽ tạo false negative khi thứ tự field/whitespace khác.
+are the same JSON object semantically. Using `equalTo` on raw JSON strings produces false negatives when field order or whitespace differs.
 
-**Lưu ý:** các tham số tùy chọn của `equalToJson` có thể cho phép bỏ qua field dư hoặc không kiểm tra thứ tự mảng. Với contract quan trọng, dùng **so sánh cấu trúc nghiêm ngặt** như trong ví dụ và thêm assertion cụ thể cho header/query. Đừng chỉ tìm chuỗi `"apiKey"` trong body: bạn có thể bỏ sót việc key nằm sai tầng JSON.
+**Note:** optional parameters of `equalToJson` can allow ignoring extra fields or array order. For critical contracts, use **strict structural comparison** as in the example and add explicit assertions for headers/query params. Do not simply search for `"apiKey"` in the body string: you could miss the key being at the wrong JSON nesting level.
 
-## 6. Kiểm tra header namespace, mount tùy chỉnh và URL encoding
+## 6. Checking Namespace Headers, Custom Mounts, and URL Encoding
 
 ### 6.1. Vault Enterprise namespace
 
-Với Vault Enterprise/HCP, một namespace có thể được truyền qua header `X-Vault-Namespace`. Ví dụ kiểm tra server **chỉ chấp nhận namespace mong đợi**:
+With Vault Enterprise/HCP, a namespace can be passed via the `X-Vault-Namespace` header. Example verifying the server **accepts only the expected namespace**:
 
 ```java
 mockVault.stubFor(get(urlEqualTo("/v1/secret/data/orders/config"))
@@ -359,23 +359,23 @@ mockVault.stubFor(get(urlEqualTo("/v1/secret/data/orders/config"))
         .willReturn(okJson("{\"data\":{\"data\":{\"mode\":\"sandbox\"}}}")));
 ```
 
-Muốn test này PASS, cần **cấu hình namespace thật cho client Spring Vault trong test**, tương ứng với đường cấu hình ứng dụng production (ví dụ Vault endpoint provider hoặc request interceptor hỗ trợ namespace ở version đang dùng). Đừng tự thêm header bằng code test nhưng quên cấu hình ứng dụng đang kiểm thử. Cũng không giả định mọi hệ thống đều cần namespace header: namespace root thường không yêu cầu nó.
+For this test to PASS, you must **configure the namespace on the Spring Vault client in the test**, matching how the production application is configured (e.g., a Vault endpoint provider or request interceptor supporting namespaces in your version). Do not add the header manually in test code while forgetting to configure the application under test. Also do not assume every system requires a namespace header: the root namespace usually does not require it.
 
-Trong ứng dụng có nhiều tenant, **namespace không phải tên tenant do người gọi tùy ý đưa vào**. Namespace phải được ràng buộc với danh tính workload/tenant đã được xác thực; kiểm thử cả tình huống cấu hình sai namespace không “fallback” sang một namespace khác.
+In multi-tenant applications, **a namespace is not an arbitrary tenant name supplied by the caller**. The namespace must be bound to an authenticated workload/tenant identity; test that misconfigured namespaces do not "fall back" to another namespace.
 
-### 6.2. Mount tùy chỉnh
+### 6.2. Custom mounts
 
-Nếu Transit được mount dưới `cryptography`, endpoint mong đợi là:
+If Transit is mounted under `cryptography`, the expected endpoint is:
 
 ```text
 POST /v1/cryptography/encrypt/orders
 ```
 
-Stub phải verify đúng mount như cấu hình; không tự suy ra lúc nào cũng là `transit`. Tương tự KV có thể mount ở `config` thay vì `secret`, và PKI có thể mount ở `pki-int`.
+Stubs must verify the exact configured mount; do not assume it is always `transit`. Likewise, KV may be mounted at `config` instead of `secret`, and PKI may be mounted at `pki-int`.
 
-### 6.3. Query và encoding
+### 6.3. Query parameters and encoding
 
-Với những API có query như `?version=3` của KV v2, tách kiểm tra path và query:
+For APIs with query parameters such as KV v2's `?version=3`, separate path and query checks:
 
 ```java
 mockVault.stubFor(get(urlPathEqualTo(
@@ -384,25 +384,25 @@ mockVault.stubFor(get(urlPathEqualTo(
         .willReturn(okJson("{\"data\":{\"data\":{\"mode\":\"sandbox\"}}}")));
 ```
 
-`urlPathEqualTo` không bao gồm query string; dùng `withQueryParam` để kiểm tra từng tham số. Với path chứa dấu cách, dấu `/` trong segment hoặc Unicode, phải phân biệt **đường dẫn dữ liệu logic** với URL encoding trên wire. Không nối dữ liệu từ người dùng vào URL mà không validate hoặc encode; test nên bao gồm ký tự đặc biệt do ứng dụng thực sự hỗ trợ.
+`urlPathEqualTo` excludes the query string; use `withQueryParam` to verify each parameter. For paths containing spaces, `/` within segments, or Unicode, distinguish the **logical data path** from URL encoding on the wire. Do not concatenate user-supplied input into URLs without validation or encoding; tests should include special characters actually supported by the application.
 
-## 7. Mô phỏng lỗi HTTP một cách có chủ đích
+## 7. Deliberately Simulating HTTP Errors
 
-Một HTTP stub tốt không chỉ trả `200`. Nó mô phỏng những đường trả lời mà service cần xử lý rõ ràng:
+A good HTTP stub does not only return `200`. It simulates the response paths the service must handle explicitly:
 
-| Trạng thái | Body mock | Kỳ vọng ở ứng dụng |
+| Status | Mock Body | Expected Application Behavior |
 | --- | --- | --- |
-| `200 OK` | JSON `data` hợp lệ | Parse đúng cấu trúc và không lộ secret ra log |
-| `204 No Content` | Body rỗng | Được chấp nhận nếu endpoint thành công không trả body |
-| `400 Bad Request` | `{"errors":["invalid request"]}` | Không retry cùng payload vô hạn |
-| `403 Forbidden` | `{"errors":["permission denied"]}` | Phân loại quyền/token, không coi là “secret thiếu” |
-| `404 Not Found` | `{"errors":[]}` | Diễn giải theo API; raw read có thể trả `null` |
-| `429 Too Many Requests` | JSON lỗi | Backoff/rate-limit; đừng gọi lặp không kiểm soát |
-| `500/503` | JSON hoặc body khác | Thử lại có giới hạn **chỉ khi thao tác an toàn** |
-| Timeout | Server trì hoãn hoặc cắt kết nối | Có thể không có HTTP status; xử lý lỗi transport |
-| JSON thiếu field | `data` bị sai schema | Báo lỗi contract/invalid response |
+| `200 OK` | Valid `data` JSON | Parse structure properly and do not leak secrets to logs |
+| `204 No Content` | Empty body | Accepted if successful endpoint returns no body |
+| `400 Bad Request` | `{"errors":["invalid request"]}` | Do not retry identical payload endlessly |
+| `403 Forbidden` | `{"errors":["permission denied"]}` | Classify as permission/token error, not "missing secret" |
+| `404 Not Found` | `{"errors":[]}` | Interpret per API; raw read may return `null` |
+| `429 Too Many Requests` | Error JSON | Backoff/rate-limit; do not retry uncontrollably |
+| `500/503` | JSON or other body | Bounded retry **only when operation is safe** |
+| Timeout | Server delays or drops connection | May have no HTTP status; handle transport error |
+| JSON missing fields | Malformed `data` schema | Report contract/invalid response error |
 
-Ví dụ stub cho `503`:
+Example stub for `503`:
 
 ```java
 mockVault.stubFor(get(urlEqualTo("/v1/secret/data/orders/config"))
@@ -412,28 +412,28 @@ mockVault.stubFor(get(urlEqualTo("/v1/secret/data/orders/config"))
                 .withBody("{\"errors\":[\"vault temporarily unavailable\"]}")));
 ```
 
-Sau đó test service của bạn **có ném lỗi phụ thuộc rõ ràng**, không rơi vào nhánh trả `Optional.empty()` hoặc đặt secret mặc định giả. Nếu có retry policy, xác minh số lần gọi bị giới hạn bằng `verify(n, ...)`, thời gian retry không vượt deadline và có alert khi thất bại kéo dài.
+Then test that your service **throws a clear dependency error**, rather than falling into a branch returning `Optional.empty()` or a dummy default secret. If a retry policy exists, verify the call count is bounded with `verify(n, ...)`, total retry time stays within deadlines, and sustained failures trigger alerts.
 
-Đối với timeout, WireMock hỗ trợ `withFixedDelay(...)` để trì hoãn phản hồi hoặc các failure simulator phù hợp. Cần cấu hình **timeout của HTTP client đang được VaultTemplate sử dụng** nhỏ hơn delay và assert loại lỗi/cause chain thực tế. Không test timeout bằng `Thread.sleep()` trong business service rồi gọi đó là lỗi HTTP.
+For timeouts, WireMock supports `withFixedDelay(...)` to delay responses or appropriate fault simulators. Configure the **timeout of the HTTP client used by VaultTemplate** to be shorter than the delay and assert the actual error type/cause chain. Do not test timeouts by calling `Thread.sleep()` in a business service and calling it an HTTP error.
 
-### 7.1. Kiểm thử idempotency khi retry
+### 7.1. Testing idempotency on retries
 
-**HTTP method không đủ để quyết định có thể retry.** Ví dụ `GET database/creds/{role}` có thể **tạo credential và lease mới**, dù là GET. `POST pki/issue/{role}` có thể cấp thêm chứng thư mới. Nếu response thất lạc sau khi Vault đã xử lý, retry mù tạo tài nguyên dư.
+**The HTTP method alone is not enough to decide whether retrying is safe.** For example, `GET database/creds/{role}` can **create new credentials and a new lease**, even though it is a GET. `POST pki/issue/{role}` can issue another certificate. If the response is lost after Vault processed it, blind retries allocate extra resources.
 
-Vì vậy nên đặt các assertion:
+Therefore, add assertions:
 
-- Với GET KV thuần đọc, retry `503` tối đa số lần cấu hình là hợp lý.
-- Với GET dynamic credentials, kiểm tra **không tự động lặp cấp phát** khi chưa có chiến lược đối chiếu/cleanup.
-- Với Transit encrypt, mỗi lần mã hóa có thể cho ciphertext khác do ngẫu nhiên; mock chỉ kiểm tra request contract, không giả định ciphertext lặp lại phải giống nhau.
-- Với KV v2 có CAS, test body `options.cas` đúng và ứng dụng xử lý xung đột version thay vì ghi đè tùy tiện.
+- For pure read KV GETs, bounded retries on `503` up to the configured limit are reasonable.
+- For dynamic credential GETs, verify **no automatic duplicate issuance** without a reconciliation/cleanup strategy.
+- For Transit encrypt, each encryption can yield a different ciphertext due to randomness; mocks only check the request contract and do not assume repeated calls yield identical ciphertext.
+- For KV v2 with CAS, verify the `options.cas` body is accurate and the application handles version conflicts instead of blindly overwriting.
 
-WireMock hỗ trợ **scenario state** để lần đầu trả lỗi rồi lần kế tiếp trả thành công. Cơ chế này hữu ích khi test retry, nhưng vẫn cần kiểm tra số lần gọi và kết quả nghiệp vụ, không chỉ khẳng định cuối cùng nhận được `200`.
+WireMock supports **scenario state** to return an error on the first attempt and succeed on the next. This mechanism is helpful for testing retries, though you still need to assert call counts and business outcomes, not just that `200` was eventually received.
 
-## 8. Kiểm thử header xác thực theo workload
+## 8. Testing Workload Authentication Headers
 
-Ở ví dụ phần 5, `TokenAuthentication` cho phép tập trung vào request dùng token, không mô phỏng quá trình đăng nhập. Trong hệ thống thật, ứng dụng có thể xác thực Vault qua Kubernetes auth, AppRole, JWT hoặc cloud auth.
+In the section 5 example, `TokenAuthentication` lets tests focus on token-authenticated requests without simulating login. In real systems, applications may authenticate to Vault via Kubernetes auth, AppRole, JWT, or cloud auth.
 
-**Muốn kiểm tra đường đăng nhập**, thay token giả cố định bằng loại `ClientAuthentication` đang dùng và stub đúng endpoint, ví dụ:
+**To test the login flow**, replace the static dummy token with the actual `ClientAuthentication` implementation in use and stub the corresponding endpoint, for example:
 
 ```http
 POST /v1/auth/approle/login
@@ -445,9 +445,9 @@ Content-Type: application/json
 }
 ```
 
-Stub cần trả response `auth` chứa `client_token`, `lease_duration`, `renewable` và thông tin policy cần thiết cho session manager. Sau đó kiểm tra **request nghiệp vụ tiếp theo** có `X-Vault-Token` bằng client token mock vừa phát, và phiên session không điền nhầm `role_id`/`secret_id` vào header.
+The stub must return an `auth` response containing `client_token`, `lease_duration`, `renewable`, and policy details required by the session manager. Then verify **subsequent business requests** carry `X-Vault-Token` matching the newly issued mock client token, and that the session does not mistakenly put `role_id`/`secret_id` in headers.
 
-Ví dụ cấu trúc phản hồi login minh họa:
+Illustrative login response structure:
 
 ```json
 {
@@ -462,82 +462,82 @@ Ví dụ cấu trúc phản hồi login minh họa:
 }
 ```
 
-Giá trị trong test phải là fixture. Với Kubernetes login, payload thường chứa `role` và `jwt`; cần đảm bảo JWT fixture không phải service account token thật của cluster CI. Không assert cứng số request login nếu session manager có cơ chế lookup/renew/re-login; hãy tách test khởi tạo và test lifecycle token theo mục tiêu cụ thể.
+Values in tests must be fixtures. For Kubernetes login, payloads typically contain `role` and `jwt`; ensure the JWT fixture is not a real CI cluster service account token. Do not hard-assert login request counts if the session manager performs lookup/renew/re-login; separate initialization tests from token lifecycle tests by goal.
 
-Đối với các endpoint trả token/secret, **không in nguyên HTTP request/response** nếu logger tích hợp WireMock, RestTemplate debug logging hoặc CI failure reporter có thể thu thập body chứa credential. Có thể verify field tồn tại bằng matcher và dùng dữ liệu giả, đồng thời lọc log trước khi upload artifact kiểm thử.
+For endpoints returning tokens/secrets, **do not print raw HTTP requests/responses** if WireMock's logger, RestTemplate debug logging, or CI failure reporters might capture bodies containing credentials. Verify fields exist with matchers using dummy data, and sanitize logs before uploading test artifacts.
 
-## 9. Các lỗi phổ biến khi viết test HTTP mock
+## 9. Common Mistakes When Writing HTTP Mock Tests
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | How to Fix |
 | --- | --- | --- |
-| Stub không match và WireMock trả 404 | Sai tiền tố `/v1`, mount, path, method hoặc query | Dùng `urlPathEqualTo` và kiểm tra đúng path mong đợi |
-| Test dùng `withHeader("Content-Type", equalTo("application/json"))` thất bại | Client gửi thêm `;charset=UTF-8` | Dùng matcher media type như `containing("application/json")` |
-| KV v2 đọc được response nhưng thiếu secret | JSON bị thiếu một tầng `data` | Stub đúng envelope: `data.data` là map KV |
-| Test body JSON thỉnh thoảng fail | So sánh raw string phụ thuộc thứ tự `Map` | Dùng `equalToJson` hoặc JSONPath |
-| Test dùng token thật để xác minh auth header | CI/log có thể ghi token | Dùng literal giả, xoá/redact request journal khi cần |
-| Timeout test treo lâu | Chưa đặt timeout trên client, stub delay quá lớn | Cấu hình connect/read timeout hữu hạn trong test |
-| Spring Boot test gọi Vault thật | URL mock chưa được inject trước khi tạo bean | Kiểm tra endpoint property và thời điểm khởi tạo context |
-| Test thành công dù request gọi hai lần | Chỉ định nghĩa stub, không verify số lượt | Thêm `verify(1, ...)` hoặc số lần mong đợi |
-| Test mock `VaultOperations` nên không phát hiện sai header | Không có HTTP transport thật | Dùng mock HTTP server với `VaultTemplate` thực |
-| Test chạy độc lập PASS, chạy cả suite FAIL | Stub/request journal/state tồn dư giữa test | Reset server giữa test, dùng port ngẫu nhiên và fixture riêng |
-| Test nhận HTTP 403 nhưng code coi là missing | Logic bắt exception quá rộng | Phân biệt lỗi quyền với `read() == null` |
-| Mock PASS nhưng staging Vault FAIL | Mock bỏ qua chính sách/engine semantics | Bổ sung integration test chạy Vault thật |
+| Stub does not match and WireMock returns 404 | Wrong `/v1` prefix, mount, path, method, or query | Use `urlPathEqualTo` and inspect the exact expected path |
+| Test with `withHeader("Content-Type", equalTo("application/json"))` fails | Client appends `;charset=UTF-8` | Use a media-type matcher like `containing("application/json")` |
+| KV v2 reads response but secret is missing | JSON is missing one `data` layer | Stub exact envelope: `data.data` is the KV map |
+| JSON body test fails intermittently | Raw string comparison depends on `Map` iteration order | Use `equalToJson` or JSONPath |
+| Test uses a real token to verify auth headers | CI/logs might capture the token | Use dummy literals, clear/redact request journal as needed |
+| Timeout test hangs for a long time | Client timeout not set, stub delay too large | Configure bounded connect/read timeouts in tests |
+| Spring Boot test calls real Vault | Mock URL not injected before bean creation | Check endpoint properties and context initialization timing |
+| Test passes even though request ran twice | Only defined stub without verifying count | Add `verify(1, ...)` or expected count |
+| Mocking `VaultOperations` misses wrong headers | No real HTTP transport involved | Use a mock HTTP server with real `VaultTemplate` |
+| Tests pass in isolation, fail as a suite | Leftover stubs/request journal/state between tests | Reset server between tests, use random ports and isolated fixtures |
+| Test receives HTTP 403 but code treats it as missing | Overly broad exception handling | Distinguish permission errors from `read() == null` |
+| Mock passes but staging Vault fails | Mocks ignore policies/engine semantics | Add integration tests running against a real Vault |
 
-### Mẹo tránh test sai phạm vi
+### Tip for avoiding wrong test scope
 
-**Đừng làm yếu matcher chỉ để test pass.** Ví dụ đổi từ `urlEqualTo("/v1/secret/data/orders/config")` sang `urlMatching(".*orders.*")` có thể che mất lỗi mount/KV version mà test đang được thiết kế để tìm ra. Nếu field thực sự tùy chọn, chỉ nới matcher cho field đó và nêu rõ lý do.
+**Do not weaken matchers just to make a test pass.** For example, changing `urlEqualTo("/v1/secret/data/orders/config")` to `urlMatching(".*orders.*")` can hide mount/KV version bugs the test was designed to catch. If a field is truly optional, relax the matcher only for that field and document why.
 
-Ngược lại, đừng viết test buộc client gửi một header **không nằm trong hợp đồng**, hoặc kiểm tra thứ tự JSON object tùy ý. Mục tiêu là ràng buộc nghiệp vụ và an toàn, không khóa cứng chi tiết triển khai không có ý nghĩa.
+Conversely, do not write tests forcing the client to send a header **not in the contract**, or asserting arbitrary JSON object key ordering. The goal is enforcing business and security invariants, not locking down meaningless implementation details.
 
-## 10. Tách lớp test và bảo vệ test fixture
+## 10. Separating Test Layers and Protecting Test Fixtures
 
-Một bộ test Spring Vault đáng tin cậy thường có ba lớp:
+A reliable Spring Vault test suite typically has three layers:
 
-1. **Unit test service:** mock `VaultOperations` khi cần kiểm tra logic lựa chọn path/domain, không kiểm tra wire format.
-2. **HTTP contract test:** WireMock/MockWebServer để kiểm tra method/path/header/body, response parsing và mapping lỗi mà không cần Vault thật.
-3. **Integration test:** Vault dev hoặc Testcontainers để kiểm tra auth methods, ACL, mount KV v1/v2, Transit keys, token/lease lifecycle và PKI end-to-end.
+1. **Service unit tests:** mock `VaultOperations` when testing path-selection/domain logic, without testing wire formats.
+2. **HTTP contract tests:** WireMock/MockWebServer to check methods/paths/headers/bodies, response parsing, and error mapping without a real Vault.
+3. **Integration tests:** Vault dev or Testcontainers to check auth methods, ACLs, KV v1/v2 mounts, Transit keys, token/lease lifecycles, and PKI end-to-end.
 
-Nên đặt dữ liệu test dưới dạng fixture giả: `unit-test-token`, `TEST_ONLY`, `vault:v1:FAKE_TEST`. Không dùng bản sao secret production hoặc certificate private key thật. Có thể thêm một kiểm thử “không rò rỉ” bằng cách xem log/test report không chứa `unit-test-token` hay private key fixture, nhưng phải kiểm tra cách test runner xuất WireMock journal khi assertion lỗi.
+Keep test data as dummy fixtures: `unit-test-token`, `TEST_ONLY`, `vault:v1:FAKE_TEST`. Do not use copies of production secrets or real certificate private keys. You can add a "no leak" check verifying logs/test reports do not contain `unit-test-token` or private key fixtures, while inspecting how the test runner prints WireMock journals on assertion failures.
 
-### Ma trận contract tối thiểu cần bao phủ
+### Minimum contract matrix to cover
 
-| Tình huống | Method + path | Header/body | Điều phải xác nhận |
+| Scenario | Method + Path | Headers/Body | What to Verify |
 | --- | --- | --- | --- |
-| Đọc KV v2 | `GET /v1/secret/data/orders/config` | `X-Vault-Token` | Trả map `data.data`, không gọi KV v1 |
-| Ghi KV v2 | `POST /v1/secret/data/orders/config` | `data`, `options.cas` là number | Không ghi sai envelope hoặc thiếu CAS |
-| Encrypt Transit | `POST /v1/transit/encrypt/orders` | `plaintext` Base64 | Nhận `data.ciphertext`, không gửi plaintext thô |
-| Rewrap Transit | `POST /v1/transit/rewrap/orders` | `ciphertext=vault:vN:...`, `context` khi cần | Không đổi prefix ciphertext bằng tay |
-| AppRole login | `POST /v1/auth/approle/login` | `role_id`, `secret_id` trong body fixture | Lấy token từ `auth.client_token` |
-| Token API revoke | `POST /v1/auth/token/revoke` | `token` đích, header caller | Gọi một lần, không log token |
-| Renew lease | `POST /v1/sys/leases/renew` | `lease_id`, `increment` khi có | Xử lý TTL/renewable theo response |
-| PKI issue | `POST /v1/pki/issue/orders` | `common_name`, `ttl` | Nhận certificate/private key fixture; không retry mù |
-| Permission denied | `403` từ endpoint nghiệp vụ | Body `errors` | Không diễn giải thành secret tùy chọn |
-| Không tồn tại | `404` | JSON lỗi giả | Diễn giải theo API được gọi |
-| Mạng lỗi/timeout | Delay hoặc kết nối ngắt | Không có HTTP status xác thực | Phân loại transport, retry theo tính chất thao tác |
+| Read KV v2 | `GET /v1/secret/data/orders/config` | `X-Vault-Token` | Returns `data.data` map, never calls KV v1 |
+| Write KV v2 | `POST /v1/secret/data/orders/config` | `data`, numeric `options.cas` | Does not write wrong envelope or omit CAS |
+| Transit Encrypt | `POST /v1/transit/encrypt/orders` | Base64 `plaintext` | Receives `data.ciphertext`, never sends raw plaintext |
+| Transit Rewrap | `POST /v1/transit/rewrap/orders` | `ciphertext=vault:vN:...`, `context` when required | Does not manually alter ciphertext prefix |
+| AppRole login | `POST /v1/auth/approle/login` | `role_id`, `secret_id` in fixture body | Extracts token from `auth.client_token` |
+| Token API revoke | `POST /v1/auth/token/revoke` | Target `token`, caller header | Called once, token not logged |
+| Renew lease | `POST /v1/sys/leases/renew` | `lease_id`, `increment` when present | Handles TTL/renewable per response |
+| PKI issue | `POST /v1/pki/issue/orders` | `common_name`, `ttl` | Receives certificate/private key fixtures; no blind retries |
+| Permission denied | `403` from business endpoint | `errors` body | Not interpreted as optional missing secret |
+| Not found | `404` | Fake error JSON | Interpreted per invoked API |
+| Network error/timeout | Delay or dropped connection | No valid HTTP status | Classified as transport error, retry per operation semantics |
 
-## 11. Các tiêu chí hoàn thành và bài tập thực hành
+## 11. Completion Criteria and Hands-On Exercise
 
-Để hoàn thành bài, hãy chọn một service sử dụng `VaultOperations`, viết ít nhất ba HTTP contract tests:
+To complete this lesson, choose a service using `VaultOperations` and write at least three HTTP contract tests:
 
-1. **Đường đọc KV v2:** server chỉ stub `GET /v1/secret/data/orders/config` có token header đúng; assert map nhận được đúng và không có lượt gọi KV v1.
-2. **Đường ghi KV v2:** verify `POST`, `Content-Type` có `application/json`, `options.cas` là số, `data.apiKey` nằm đúng tầng.
-3. **Đường lỗi:** stub `403` và `404` cho cùng một read path trong hai test độc lập; assert tầng ứng dụng phân biệt **ACCESS_DENIED** với **NOT_FOUND**, không trả kết quả thành công giả.
+1. **KV v2 read path:** stub only `GET /v1/secret/data/orders/config` with the right token header; assert the returned map is accurate and no KV v1 calls occurred.
+2. **KV v2 write path:** verify `POST`, `Content-Type` containing `application/json`, numeric `options.cas`, and `data.apiKey` at the right nesting level.
+3. **Error paths:** stub `403` and `404` for the same read path in two independent tests; assert the application layer distinguishes **ACCESS_DENIED** from **NOT_FOUND**, rather than returning a fake success result.
 
-Bài nâng cao: chuyển test `TokenAuthentication` sang AppRole mock login; kiểm tra request đầu gửi `role_id`/`secret_id`, request thứ hai dùng token trong response, rồi mô phỏng token hết hạn và bắt re-login theo cơ chế session manager đang dùng. Nếu cần test quyền thực sự, tiếp tục chạy integration test với Vault test và policy thật.
+Advanced exercise: switch the test from `TokenAuthentication` to mock AppRole login; verify the first request sends `role_id`/`secret_id`, the second request uses the token from the login response, then simulate token expiration and enforce re-login according to your session manager's mechanism. If you need to test real permissions, follow up with integration tests against a test Vault with real policies.
 
-Khi review một test, trả lời bốn câu: **server stub gì; client thực sự gửi gì; test verify điều gì; điều gì vẫn cần Vault thật để xác minh?** Nếu không trả lời được cả bốn, test có thể PASS nhưng chưa bảo vệ được contract cần thiết.
+When reviewing a test, answer four questions: **what does the server stub; what does the client actually send; what does the test verify; and what still requires a real Vault to confirm?** If you cannot answer all four, the test may pass without protecting the necessary contract.
 
-## 12. Tài liệu tham khảo
+## 12. References
 
-- [Spring Vault — VaultTemplate and VaultOperations](https://docs.spring.io/spring-vault/reference/vault/vault-template.html): các phương thức `read`/`write`, đường dẫn và xử lý phản hồi.
-- [Spring Vault — Vault Client Access](https://docs.spring.io/spring-vault/reference/vault/vault-client.html): cấu hình `VaultEndpoint`, HTTP transport, authentication và TLS.
-- [Spring Vault — Key Value Secrets](https://docs.spring.io/spring-vault/reference/vault/vault-secret-engines.html): thao tác KV v1/v2 và các API tương ứng.
-- [HashiCorp Vault — HTTP API](https://developer.hashicorp.com/vault/api-docs): tiền tố `/v1/`, response envelope và error semantics.
-- [HashiCorp Vault — KV v2 API](https://developer.hashicorp.com/vault/api-docs/secret/kv/kv-v2): path `data`, `metadata`, `options.cas`.
-- [HashiCorp Vault — Transit API](https://developer.hashicorp.com/vault/api-docs/secret/transit): body `plaintext`, `ciphertext`, `context`.
-- [WireMock — JUnit Jupiter](https://wiremock.org/docs/junit-jupiter/): `WireMockExtension`, port ngẫu nhiên và lifecycle test.
-- [WireMock — Request Matching](https://wiremock.org/docs/request-matching/): kiểm tra URL/path/query/header và `equalToJson`.
-- [WireMock — Verifying Requests](https://wiremock.org/docs/verifying/): `verify(n, ...)` và request journal.
-- [Testcontainers — Vault Module](https://java.testcontainers.org/modules/vault/): kiểm thử tích hợp với Vault thật khi cần xác minh policy và engine.
+- [Spring Vault — VaultTemplate and VaultOperations](https://docs.spring.io/spring-vault/reference/vault/vault-template.html): `read`/`write` methods, paths, and response handling.
+- [Spring Vault — Vault Client Access](https://docs.spring.io/spring-vault/reference/vault/vault-client.html): configuring `VaultEndpoint`, HTTP transport, authentication, and TLS.
+- [Spring Vault — Key Value Secrets](https://docs.spring.io/spring-vault/reference/vault/vault-secret-engines.html): KV v1/v2 operations and corresponding APIs.
+- [HashiCorp Vault — HTTP API](https://developer.hashicorp.com/vault/api-docs): `/v1/` prefix, response envelopes, and error semantics.
+- [HashiCorp Vault — KV v2 API](https://developer.hashicorp.com/vault/api-docs/secret/kv/kv-v2): `data`, `metadata`, `options.cas` paths.
+- [HashiCorp Vault — Transit API](https://developer.hashicorp.com/vault/api-docs/secret/transit): `plaintext`, `ciphertext`, `context` bodies.
+- [WireMock — JUnit Jupiter](https://wiremock.org/docs/junit-jupiter/): `WireMockExtension`, dynamic ports, and test lifecycle.
+- [WireMock — Request Matching](https://wiremock.org/docs/request-matching/): checking URLs/paths/queries/headers and `equalToJson`.
+- [WireMock — Verifying Requests](https://wiremock.org/docs/verifying/): `verify(n, ...)` and request journal.
+- [Testcontainers — Vault Module](https://java.testcontainers.org/modules/vault/): integration testing with a real Vault when verifying policies and engines.
 
-**Ghi nhớ:** Giả lập HTTP trong Spring Vault có giá trị nhất khi test **đúng method, đúng `/v1/` và mount, đúng header, đúng JSON/body encoding**, sau đó verify số lần request và các phản hồi lỗi. Hãy dùng WireMock để bắt lỗi ở ranh giới HTTP, rồi dùng Vault test thật để xác minh xác thực, policy, token/lease và semantics của secrets engine.
+**Takeaway:** HTTP mocking in Spring Vault is most valuable for testing **exact methods, `/v1/` prefixes and mounts, headers, and JSON/body encoding**, then verifying request counts and error responses. Use WireMock to catch bugs at the HTTP boundary, then use a real test Vault to verify authentication, policies, tokens/leases, and secrets engine semantics.

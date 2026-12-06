@@ -1,32 +1,32 @@
-# Biểu diễn API được cung cấp hoặc được sử dụng
+# Representing Provided or Consumed APIs
 
-## 1. API trong mô hình hệ thống của Backstage
+## 1. APIs in the Backstage System Model
 
-Trong module **DEVOPS_BACKSTAGE**, Software Catalog mô tả các phần mềm, nhóm sở hữu, hệ thống và quan hệ giữa chúng để lập trình viên có thể khám phá kiến trúc từ một developer portal. Một hệ thống có thể gồm nhiều service; các service giao tiếp qua REST, GraphQL, gRPC hoặc message/event. Nếu Catalog chỉ ghi nhận tên repository và owner, người đọc vẫn chưa biết service nào cung cấp contract nào và service nào phụ thuộc vào contract đó.
+In the **DEVOPS_BACKSTAGE** module, the Software Catalog describes software pieces, owning teams, systems, and relationships between them so developers can explore architecture from a developer portal. A system may comprise multiple services; services communicate over REST, GraphQL, gRPC, or messages/events. If the Catalog only records repository names and owners, readers still do not know which service provides which contract and which services depend on that contract.
 
-Backstage biểu diễn giao diện phần mềm bằng entity có **kind `API`**. Một API entity mô tả hợp đồng giao tiếp, định dạng và thông tin sở hữu/vòng đời của API. Component hoặc System có thể khai báo những API mà nó cung cấp và những API mà nó sử dụng. Catalog từ đó tạo các quan hệ để người dùng nhìn được đường đi giữa implementation và contract.
+Backstage represents software interfaces using entities of **kind `API`**. An API entity describes the communication contract, format, and ownership/lifecycle information of an API. A Component or System can declare which APIs it provides and which APIs it consumes. From there, the Catalog generates relations allowing users to trace paths between implementations and contracts.
 
-Ba khái niệm cần tách biệt:
+Three concepts to separate:
 
-- **API entity:** mô tả contract và metadata của giao diện, ví dụ OpenAPI, AsyncAPI, GraphQL hoặc gRPC.
-- **Component entity:** mô tả một đơn vị phần mềm như backend service, website hoặc library.
-- **Quan hệ provides/consumes:** chỉ ra component hoặc system nào cung cấp hay phụ thuộc vào API entity nào.
+- **API entity:** describes the contract and metadata of an interface, such as OpenAPI, AsyncAPI, GraphQL, or gRPC.
+- **Component entity:** describes a unit of software such as a backend service, website, or library.
+- **Provides/consumes relations:** indicate which component or system provides or depends on which API entity.
 
-API entity không phải một service runtime, API gateway hoặc endpoint proxy. Nó giúp Catalog lưu trữ và hiển thị hợp đồng cùng mối quan hệ; việc thực thi request vẫn do ứng dụng, gateway hoặc hạ tầng thực tế đảm nhiệm.
+An API entity is not a runtime service, API gateway, or endpoint proxy. It enables the Catalog to store and display contracts along with relationships; actual request execution remains handled by applications, gateways, or real infrastructure.
 
-## 2. API entity mô tả hợp đồng như thế nào?
+## 2. How Does an API Entity Describe a Contract?
 
-Một API entity sử dụng `apiVersion: backstage.io/v1alpha1` và `kind: API`. Các trường cốt lõi nằm trong `spec`:
+An API entity uses `apiVersion: backstage.io/v1alpha1` and `kind: API`. Core fields reside in `spec`:
 
-| Trường | Bắt buộc? | Ý nghĩa |
+| Field | Required? | Meaning |
 | --- | --- | --- |
-| `spec.type` | Có | Định dạng của API definition, ví dụ `openapi`, `asyncapi`, `graphql`, `grpc` |
-| `spec.lifecycle` | Có | Trạng thái vòng đời, ví dụ `experimental`, `production`, `deprecated` |
-| `spec.owner` | Có | EntityRef của nhóm/người chịu trách nhiệm về API |
-| `spec.system` | Không | System mà API thuộc về |
-| `spec.definition` | Có | Nội dung contract theo định dạng được chỉ ra bởi `spec.type` |
+| `spec.type` | Yes | Format of the API definition, e.g., `openapi`, `asyncapi`, `graphql`, `grpc` |
+| `spec.lifecycle` | Yes | Lifecycle state, e.g., `experimental`, `production`, `deprecated` |
+| `spec.owner` | Yes | EntityRef of the team/person responsible for the API |
+| `spec.system` | No | System to which the API belongs |
+| `spec.definition` | Yes | Contract content in the format indicated by `spec.type` |
 
-Ví dụ API OpenAPI:
+Example OpenAPI API:
 
 ~~~yaml
 apiVersion: backstage.io/v1alpha1
@@ -34,7 +34,7 @@ kind: API
 metadata:
   name: payment-api
   namespace: payments
-  description: Contract cho các thao tác thanh toán
+  description: Contract for payment operations
   tags:
     - payments
     - rest
@@ -48,21 +48,21 @@ spec:
     info:
       title: Payment API
       version: 1.0.0
-      description: API tạo và tra cứu giao dịch thanh toán
+      description: API for creating and querying payment transactions
     servers:
       - url: https://api.example.com/payments
     paths:
       /transactions:
         post:
-          summary: Tạo giao dịch thanh toán
+          summary: Create a payment transaction
           responses:
             '201':
-              description: Giao dịch đã được tạo
+              description: Transaction created
             '400':
-              description: Dữ liệu yêu cầu không hợp lệ
+              description: Invalid request data
       /transactions/{transactionId}:
         get:
-          summary: Tra cứu giao dịch
+          summary: Query a transaction
           parameters:
             - name: transactionId
               in: path
@@ -71,35 +71,35 @@ spec:
                 type: string
           responses:
             '200':
-              description: Thông tin giao dịch
+              description: Transaction details
             '404':
-              description: Không tìm thấy giao dịch
+              description: Transaction not found
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- `metadata.name` và `metadata.namespace` xác định API entity trong Catalog.
-- `spec.type: openapi` cho biết `definition` là hợp đồng OpenAPI.
-- `spec.lifecycle` cho biết API đã được đưa vào production.
-- `spec.owner` chỉ rõ nhóm chịu trách nhiệm; `spec.system` đặt API vào system thanh toán.
-- `spec.definition` chứa mô tả endpoint, method, request/response và server base URL.
+- `metadata.name` and `metadata.namespace` identify the API entity in the Catalog.
+- `spec.type: openapi` states that `definition` is an OpenAPI contract.
+- `spec.lifecycle` states that the API is in production.
+- `spec.owner` identifies the responsible team; `spec.system` places the API in the payment system.
+- `spec.definition` holds endpoint descriptions, methods, requests/responses, and the server base URL.
 
-Với OpenAPI 3.x, base URL thường được mô tả trong `servers`; với Swagger/OpenAPI 2.0, dùng `host`, `basePath` và `schemes`. Với AsyncAPI, khai báo server theo cấu trúc của AsyncAPI. Một contract thiếu địa chỉ server có thể khiến một số giao diện hoặc công cụ hiển thị fallback sang base URL của Backstage, do đó cần khai báo endpoint phù hợp với API thật.
+With OpenAPI 3.x, the base URL is typically described in `servers`; with Swagger/OpenAPI 2.0, use `host`, `basePath`, and `schemes`. With AsyncAPI, declare servers following AsyncAPI structure. A contract lacking a server address may cause some UIs or tools to fall back to the Backstage base URL, so declare endpoints matching the real API.
 
-### 2.1. Các kiểu API thường gặp
+### 2.1. Common API Types
 
-| `spec.type` | Contract mô tả | Ví dụ sử dụng |
+| `spec.type` | Described Contract | Usage Example |
 | --- | --- | --- |
-| `openapi` | HTTP API theo OpenAPI 2/3 | REST service |
-| `asyncapi` | Giao tiếp bất đồng bộ theo AsyncAPI | Kafka, AMQP, event-driven API |
+| `openapi` | HTTP API per OpenAPI 2/3 | REST service |
+| `asyncapi` | Asynchronous communication per AsyncAPI | Kafka, AMQP, event-driven API |
 | `graphql` | GraphQL schema | GraphQL server |
-| `grpc` | Protocol Buffers dùng với gRPC | Service-to-service RPC |
+| `grpc` | Protocol Buffers used with gRPC | Service-to-service RPC |
 
-Catalog chấp nhận giá trị type dạng chuỗi, nên tổ chức có thể thiết lập taxonomy riêng. Tuy nhiên, giao diện và plugin chỉ có thể cung cấp cách hiển thị/chức năng đặc thù khi chúng hiểu định dạng đó. Nên thống nhất các type chuẩn trong tổ chức để tránh cùng một loại contract bị ghi thành nhiều tên khác nhau.
+The Catalog accepts string values for type, so organizations can establish their own taxonomy. However, UIs and plugins can only provide specialized rendering/features when they understand that format. Standardize type values across the organization so the same kind of contract is not recorded under multiple different names.
 
-### 2.2. Đưa definition từ file riêng vào Catalog
+### 2.2. Importing Definitions from Separate Files into the Catalog
 
-Không nhất thiết phải nhúng toàn bộ OpenAPI hoặc AsyncAPI vào `catalog-info.yaml`. Descriptor hỗ trợ placeholder `$text`, `$json` và `$yaml`. Ví dụ:
+You do not need to embed an entire OpenAPI or AsyncAPI spec inside `catalog-info.yaml`. Descriptors support `$text`, `$json`, and `$yaml` placeholders. For example:
 
 ~~~yaml
 apiVersion: backstage.io/v1alpha1
@@ -115,7 +115,7 @@ spec:
     $text: ./spec/openapi.yaml
 ~~~
 
-Trong cấu trúc repository:
+In the repository structure:
 
 ~~~text
 payment-service/
@@ -124,13 +124,13 @@ payment-service/
     └── openapi.yaml
 ~~~
 
-Đường dẫn tương đối được giải quyết từ vị trí của `catalog-info.yaml` chứa placeholder. Cách này giúp contract được review, version hóa và quản lý cùng mã nguồn. Nếu lấy definition từ host bên ngoài các integration thông thường, backend có thể cần khai báo host/path trong `backend.reading.allow`; chỉ cho phép các nguồn thật sự tin cậy để hạn chế backend đọc nội dung tùy ý.
+Relative paths are resolved from the location of the `catalog-info.yaml` containing the placeholder. This allows contracts to be reviewed, versioned, and managed alongside source code. If fetching definitions from hosts outside standard integrations, the backend may need hosts/paths declared in `backend.reading.allow`; allow only genuinely trusted sources to restrict the backend from reading arbitrary content.
 
-## 3. Component khai báo API được cung cấp
+## 3. Component Declaring Provided APIs
 
-Trong descriptor của Component, trường `spec.providesApis` là một mảng EntityRef trỏ tới các API entity mà component cung cấp.
+In a Component descriptor, `spec.providesApis` is an array of EntityRefs pointing to API entities provided by the component.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 apiVersion: backstage.io/v1alpha1
@@ -138,7 +138,7 @@ kind: Component
 metadata:
   name: payment-service
   namespace: payments
-  description: Backend service xử lý giao dịch thanh toán
+  description: Backend service processing payment transactions
 spec:
   type: service
   lifecycle: production
@@ -149,20 +149,20 @@ spec:
     - api:shared/refund-api
 ~~~
 
-Ở đây:
+Here:
 
-- `payment-service` là implementation component.
-- `payment-api` là API entity cùng namespace `payments`; field `providesApis` mặc định kind là `API` và namespace là namespace của component.
-- `api:shared/refund-api` tham chiếu API entity có namespace `shared`.
+- `payment-service` is the implementation component.
+- `payment-api` is an API entity in the same `payments` namespace; `providesApis` defaults the kind to `API` and the namespace to the declaring component's namespace.
+- `api:shared/refund-api` references an API entity in namespace `shared`.
 
-Khai báo `providesApis` không chứa contract OpenAPI. Nó chỉ liên kết Component với API entity; nội dung contract nằm trong `spec.definition` của API entity.
+Declaring `providesApis` does not contain the OpenAPI contract itself. It only links the Component to the API entity; the contract content resides in `spec.definition` of the API entity.
 
-### 3.1. Quan hệ được tạo trong Catalog
+### 3.1. Relations Generated in the Catalog
 
-Khi Catalog xử lý entity, quan hệ phổ biến được tạo từ `spec.providesApis` là:
+When the Catalog processes the entity, common relations generated from `spec.providesApis` are:
 
-- `providesApi`: từ Component tới API.
-- `apiProvidedBy`: chiều ngược lại từ API tới Component.
+- `providesApi`: from Component to API.
+- `apiProvidedBy`: inverse direction from API to Component.
 
 ~~~mermaid
 flowchart LR
@@ -170,13 +170,13 @@ flowchart LR
     A -- "apiProvidedBy" --> C
 ~~~
 
-Các quan hệ này giúp người xem trang Component biết service đang expose contract nào; từ trang API, người dùng cũng có thể tìm ra implementation cung cấp API đó.
+These relations help viewers on a Component page see which contracts the service exposes; from an API page, users can also find the implementation providing that API.
 
-## 4. Component khai báo API được sử dụng
+## 4. Component Declaring Consumed APIs
 
-Trường `spec.consumesApis` là mảng EntityRef trỏ tới những API entity mà Component sử dụng. Đây là cách biểu diễn phụ thuộc qua contract thay vì chỉ ghi tên một service hoặc repository.
+`spec.consumesApis` is an array of EntityRefs pointing to API entities used by the Component. This is how contract-level dependencies are expressed instead of merely writing a service or repository name.
 
-Ví dụ Checkout service sử dụng Payment API và Customer API:
+Example Checkout service using Payment API and Customer API:
 
 ~~~yaml
 apiVersion: backstage.io/v1alpha1
@@ -184,7 +184,7 @@ kind: Component
 metadata:
   name: checkout-service
   namespace: storefront
-  description: Điều phối quy trình checkout
+  description: Orchestrates the checkout flow
 spec:
   type: service
   lifecycle: production
@@ -195,10 +195,10 @@ spec:
     - api:shared/customer-api
 ~~~
 
-Catalog tạo các quan hệ phổ biến:
+The Catalog generates common relations:
 
-- `consumesApi`: từ Component tiêu thụ tới API.
-- `apiConsumedBy`: chiều ngược lại từ API tới Component sử dụng.
+- `consumesApi`: from consuming Component to API.
+- `apiConsumedBy`: inverse direction from API to consuming Component.
 
 ~~~mermaid
 flowchart LR
@@ -206,18 +206,18 @@ flowchart LR
     A -- "apiConsumedBy" --> C
 ~~~
 
-Từ góc nhìn của API entity, quan hệ `apiConsumedBy` cho biết những component nào đang phụ thuộc vào contract. Điều này hữu ích khi chuẩn bị thay đổi breaking change hoặc ngừng một API: đội sở hữu có thể tìm ra các consumer để thông báo, phối hợp migration và lên kế hoạch deprecation.
+From the API entity's perspective, the `apiConsumedBy` relation shows which components depend on the contract. This is valuable when preparing a breaking change or retiring an API: the owning team can locate consumers to notify, coordinate migration, and plan deprecation.
 
-## 5. Kết hợp providesApis và consumesApis trong một hệ thống
+## 5. Combining `providesApis` and `consumesApis` in a System
 
-Giả sử nền tảng thương mại có:
+Suppose a commerce platform has:
 
-- `payment-service` cung cấp Payment API.
-- `checkout-service` sử dụng Payment API.
-- `refund-service` cũng sử dụng Payment API và cung cấp Refund API.
-- `customer-service` cung cấp Customer API.
+- `payment-service` providing Payment API.
+- `checkout-service` consuming Payment API.
+- `refund-service` also consuming Payment API and providing Refund API.
+- `customer-service` providing Customer API.
 
-Các descriptor có thể tạo thành mô hình:
+The descriptors can form the model:
 
 ~~~mermaid
 flowchart LR
@@ -229,27 +229,27 @@ flowchart LR
     CU["customer-service"] -- "providesApi" --> CA
 ~~~
 
-Mô hình này tách ba câu hỏi:
+This model separates three questions:
 
-1. **Contract nào tồn tại?** Xem API entity và `spec.definition`.
-2. **Ai cung cấp contract?** Xem Component/System khai báo `spec.providesApis`, hoặc quan hệ `apiProvidedBy` từ API.
-3. **Ai đang phụ thuộc vào contract?** Xem `spec.consumesApis`, hoặc quan hệ `apiConsumedBy` từ API.
+1. **What contract exists?** Inspect the API entity and `spec.definition`.
+2. **Who provides the contract?** Inspect the Component/System declaring `spec.providesApis`, or the `apiProvidedBy` relation from the API.
+3. **Who depends on the contract?** Inspect `spec.consumesApis`, or the `apiConsumedBy` relation from the API.
 
-Đồ thị quan hệ trong Catalog không chứng minh request thực tế đang thành công, cũng không thay thế service mesh, tracing hoặc runtime dependency monitoring. Nó phản ánh metadata mà các nhóm khai báo và Catalog đã xử lý.
+The relation graph in the Catalog does not prove that actual requests are succeeding, nor does it replace a service mesh, tracing, or runtime dependency monitoring. It reflects metadata declared by teams and processed by the Catalog.
 
-## 6. Phân biệt quan hệ API với dependsOn
+## 6. Distinguishing API Relations from `dependsOn`
 
-`spec.dependsOn` là quan hệ phụ thuộc tổng quát giữa các entity; `spec.providesApis` và `spec.consumesApis` mô tả cụ thể việc cung cấp/sử dụng một API contract.
+`spec.dependsOn` is a general dependency relation between entities; `spec.providesApis` and `spec.consumesApis` specifically describe providing/consuming an API contract.
 
-| Trường | Mục đích | Ví dụ |
+| Field | Purpose | Example |
 | --- | --- | --- |
-| `providesApis` | Component/System expose API entity | payment-service cung cấp payment-api |
-| `consumesApis` | Component/System sử dụng API entity | checkout-service gọi payment-api |
-| `dependsOn` | Phụ thuộc tổng quát vào Component, Resource hoặc entity khác | payment-service phụ thuộc payment-db |
+| `providesApis` | Component/System exposes an API entity | payment-service provides payment-api |
+| `consumesApis` | Component/System uses an API entity | checkout-service calls payment-api |
+| `dependsOn` | General dependency on a Component, Resource, or other entity | payment-service depends on payment-db |
 
-Nếu một service gọi API của service khác, `consumesApis` diễn tả chính xác mối quan hệ contract. Nếu service cần database, queue hoặc resource hạ tầng, `dependsOn` phù hợp hơn. Hai loại quan hệ có thể cùng xuất hiện trên một Component vì chúng mô tả những khía cạnh khác nhau.
+If a service calls another service's API, `consumesApis` expresses the contract relationship accurately. If a service needs a database, queue, or infrastructure resource, `dependsOn` is more appropriate. Both relation types can appear together on the same Component because they describe different aspects.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 apiVersion: backstage.io/v1alpha1
@@ -268,18 +268,18 @@ spec:
     - resource:storefront/order-queue
 ~~~
 
-## 7. Namespace mặc định và EntityRef trong các trường API
+## 7. Default Namespaces and EntityRefs in API Fields
 
-Các trường `providesApis` và `consumesApis` nhận EntityRef. Theo quy tắc của descriptor:
+`providesApis` and `consumesApis` accept EntityRefs. According to descriptor rules:
 
-| Field | Kind mặc định | Namespace mặc định |
+| Field | Default Kind | Default Namespace |
 | --- | --- | --- |
-| `spec.providesApis` | `API` | Namespace của Component/System khai báo |
-| `spec.consumesApis` | `API` | Namespace của Component/System khai báo |
-| `spec.owner` | `Group` hoặc `User` | `default` |
-| `spec.system` | `System` | Namespace của entity khai báo |
+| `spec.providesApis` | `API` | Namespace of the declaring Component/System |
+| `spec.consumesApis` | `API` | Namespace of the declaring Component/System |
+| `spec.owner` | `Group` or `User` | `default` |
+| `spec.system` | `System` | Namespace of the declaring entity |
 
-Ví dụ Component thuộc namespace `storefront`:
+Example of a Component in namespace `storefront`:
 
 ~~~yaml
 spec:
@@ -290,42 +290,42 @@ spec:
     - api:shared/customer-api
 ~~~
 
-Các reference trên được hiểu như sau:
+These references are interpreted as follows:
 
-| Chuỗi | EntityRef đầy đủ |
+| String | Full EntityRef |
 | --- | --- |
 | `checkout-api` | `api:storefront/checkout-api` |
 | `payments/payment-api` | `api:payments/payment-api` |
 | `api:shared/customer-api` | `api:shared/customer-api` |
 
-Trong descriptor của API entity, `spec.owner` có namespace mặc định là `default`, trong khi `spec.system` có namespace mặc định theo namespace của API. Khi viết tài liệu hoặc tích hợp nhiều namespace, nên dùng EntityRef đầy đủ để người đọc không phải suy ra ngữ cảnh.
+In an API entity's descriptor, `spec.owner` defaults to namespace `default`, while `spec.system` defaults to the API's namespace. When writing documentation or integrating across multiple namespaces, use full EntityRefs so readers do not have to infer context.
 
-## 8. API entity có vòng đời riêng
+## 8. API Entities Have Their Own Lifecycle
 
-API contract có vòng đời và owner riêng, tương tự Component. Ví dụ:
+API contracts have their own lifecycle and owner, similar to Components. For example:
 
-| Lifecycle | Ý nghĩa thực tế |
+| Lifecycle | Practical Meaning |
 | --- | --- |
-| `experimental` | API đang thử nghiệm, contract có thể thay đổi và chưa có cam kết ổn định |
-| `production` | API được duy trì và dùng trong môi trường production |
-| `deprecated` | API đang ở giai đoạn loại bỏ, consumer cần kế hoạch chuyển đổi |
+| `experimental` | API under experimentation; contract may change with no stability guarantee |
+| `production` | API is maintained and used in production |
+| `deprecated` | API is being phased out; consumers need a migration plan |
 
-Khi API chuyển sang `deprecated`, nhóm owner nên cập nhật tài liệu migration, chỉ ra API thay thế nếu có và rà soát các consumer đang được Catalog ghi nhận qua `apiConsumedBy`. Việc thay lifecycle trong Catalog không tự chặn traffic hoặc tự migrate client; các thay đổi runtime cần được triển khai trong service/gateway và thông báo tới consumer.
+When an API transitions to `deprecated`, the owning team should update migration documentation, point to a replacement API if available, and review consumers recorded by the Catalog via `apiConsumedBy`. Changing lifecycle in the Catalog does not automatically block traffic or migrate clients; runtime changes must be rolled out in services/gateways and communicated to consumers.
 
-Một API entity có thể được duy trì độc lập với Component triển khai. Điều này hữu ích khi contract được chia sẻ bởi nhiều implementation, khi API có vòng đời dài hơn một service cụ thể, hoặc khi muốn theo dõi contract qua quá trình thay thế backend.
+An API entity can be maintained independently of its implementing Component. This is useful when a contract is shared by multiple implementations, when an API outlives a specific service, or when tracking a contract across a backend replacement.
 
-## 9. Đưa API vào Catalog và xác minh quan hệ
+## 9. Ingesting APIs into the Catalog and Verifying Relations
 
-Một luồng triển khai thường gồm:
+A typical rollout workflow includes:
 
-1. Tạo descriptor cho API entity, có `spec.type`, `spec.lifecycle`, `spec.owner` và `spec.definition`.
-2. Đăng ký API descriptor hoặc để Catalog provider phát hiện từ nguồn Git đã cấu hình.
-3. Cập nhật descriptor của Component cung cấp API với `spec.providesApis`.
-4. Cập nhật descriptor của Component sử dụng API với `spec.consumesApis`.
-5. Chờ Catalog ingest, process và stitch các entity/relations.
-6. Mở trang API và Component trong portal để kiểm tra định nghĩa và quan hệ hai chiều.
+1. Create a descriptor for the API entity with `spec.type`, `spec.lifecycle`, `spec.owner`, and `spec.definition`.
+2. Register the API descriptor or let a Catalog provider discover it from a configured Git source.
+3. Update the providing Component's descriptor with `spec.providesApis`.
+4. Update consuming Components' descriptors with `spec.consumesApis`.
+5. Wait for the Catalog to ingest, process, and stitch entities/relations.
+6. Open the API and Component pages in the portal to verify definitions and bidirectional relations.
 
-Ví dụ cấu trúc repository:
+Example repository structure:
 
 ~~~text
 payment-service/
@@ -336,24 +336,24 @@ payment-service/
 └── src/
 ~~~
 
-Trong đó `catalog-info.yaml` của component khai báo `providesApis`; file trong `api/` mô tả API entity và tham chiếu `openapi.yaml`. Nếu dùng nhiều descriptor, hãy bảo đảm Catalog location hoặc provider phát hiện tất cả file cần thiết.
+Here the component's `catalog-info.yaml` declares `providesApis`; the file in `api/` describes the API entity and references `openapi.yaml`. When using multiple descriptors, ensure Catalog locations or providers discover all required files.
 
-### 9.1. Kiểm tra trong giao diện
+### 9.1. Verifying in the UI
 
-Trang API entity nên cho biết:
+The API entity page should show:
 
-- Tên và mô tả contract.
-- Định dạng API và lifecycle.
-- Owner và system.
-- Nội dung contract nếu UI có plugin/viewer phù hợp.
-- Component/System cung cấp API.
-- Component/System tiêu thụ API.
+- Contract name and description.
+- API format and lifecycle.
+- Owner and system.
+- Contract contents if the UI has an appropriate viewer/plugin.
+- Component/System providing the API.
+- Components/Systems consuming the API.
 
-Trang Component nên hiển thị các API được cung cấp và sử dụng cùng những quan hệ liên quan. Giao diện cụ thể phụ thuộc frontend plugin và phiên bản Backstage.
+The Component page should display provided and consumed APIs along with related entities. Exact UI depends on frontend plugins and the Backstage version.
 
-### 9.2. Kiểm tra bằng Catalog API
+### 9.2. Verifying via the Catalog API
 
-Catalog API trả về entity sau khi ingest, processing và stitching. Có thể truy vấn entity theo filter hoặc lấy một tập EntityRef đã biết bằng endpoint batch:
+The Catalog API returns entities after ingestion, processing, and stitching. You can query entities by filter or fetch a known set of EntityRefs using the batch endpoint:
 
 ~~~http
 POST /api/catalog/entities/by-refs
@@ -375,62 +375,62 @@ Content-Type: application/json
 }
 ~~~
 
-Trong response, kiểm tra:
+In the response, verify:
 
-- API entity có `spec.definition` và `spec.type` như mong muốn.
-- Component cung cấp có relation `providesApi` tới API.
-- Component tiêu thụ có relation `consumesApi` tới API.
-- API có các relation ngược `apiProvidedBy` và `apiConsumedBy`.
+- The API entity has the expected `spec.definition` and `spec.type`.
+- The providing Component has a `providesApi` relation pointing to the API.
+- The consuming Component has a `consumesApi` relation pointing to the API.
+- The API has the inverse `apiProvidedBy` and `apiConsumedBy` relations.
 
-Catalog API thường nằm tại `{backend.baseUrl}/api/catalog`, nhưng URL thực tế phụ thuộc cấu hình reverse proxy và backend. Một số endpoint yêu cầu Backstage bearer token; chỉ sử dụng token phù hợp và không ghi token vào log.
+The Catalog API typically resides at `{backend.baseUrl}/api/catalog`, though actual URLs depend on reverse proxy and backend configuration. Some endpoints require a Backstage bearer token; use appropriate tokens only and never log tokens.
 
-### 9.3. Kiểm tra descriptor và contract
+### 9.3. Validating Descriptors and Contracts
 
-Endpoint `POST /validate-entity` của Catalog có thể kiểm tra entity có phù hợp schema hay không. Kiểm tra schema không thay thế việc validate OpenAPI/AsyncAPI theo đặc tả tương ứng, cũng không xác minh endpoint runtime đang hoạt động. Nên có bước kiểm tra contract độc lập trong pipeline của repository.
+The Catalog's `POST /validate-entity` endpoint can check whether an entity conforms to schema. Schema validation does not replace validating OpenAPI/AsyncAPI against their respective specifications, nor does it verify that runtime endpoints are operational. Include an independent contract check step in the repository's pipeline.
 
-## 10. Lỗi thường gặp khi biểu diễn API
+## 10. Common Errors When Representing APIs
 
-| Triệu chứng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 | --- | --- | --- |
-| Component không hiện API được cung cấp | API EntityRef sai hoặc `providesApis` chưa được khai báo | Kiểm tra kind, namespace, name và Catalog location của API |
-| API không hiện consumer | Component thiếu `consumesApis` hoặc tham chiếu sai namespace | Kiểm tra descriptor của từng consumer và quan hệ sau khi Catalog stitch |
-| API entity không hợp lệ | Thiếu `spec.type`, `lifecycle`, `owner` hoặc `definition` | Bổ sung trường bắt buộc theo API kind |
-| Viewer không hiển thị OpenAPI | `spec.type` sai, definition không phải OpenAPI hợp lệ hoặc viewer không được cài | Kiểm tra schema, contract và plugin UI |
-| Link API mở sai host | OpenAPI thiếu `servers` hoặc Swagger 2 thiếu host/basePath/schemes | Khai báo base URL chính xác trong definition |
-| API definition không được nạp từ file | Đường dẫn tương đối sai hoặc backend không được phép đọc host ngoài | Kiểm tra vị trí descriptor và `backend.reading.allow` |
-| Có API trùng tên | Namespace hoặc kind không được chỉ rõ | Dùng EntityRef đầy đủ |
-| Consumer vẫn gọi API đã deprecated | Lifecycle chỉ là metadata Catalog | Phối hợp migration ở code, gateway và quy trình release |
-| Quan hệ Catalog không phản ánh runtime | Metadata khai báo đã cũ hoặc chỉ mô tả dependency logic | Đồng bộ owner/descriptor và dùng monitoring/tracing cho trạng thái runtime |
+| Component does not show provided API | Incorrect API EntityRef or `providesApis` not declared | Check kind, namespace, name, and Catalog location of the API |
+| API does not show consumers | Component missing `consumesApis` or referencing wrong namespace | Check each consumer's descriptor and relations after Catalog stitching |
+| API entity is invalid | Missing `spec.type`, `lifecycle`, `owner`, or `definition` | Add required fields for the API kind |
+| Viewer does not display OpenAPI | Wrong `spec.type`, invalid OpenAPI definition, or viewer plugin not installed | Check schema, contract, and UI plugin |
+| API link opens wrong host | OpenAPI missing `servers` or Swagger 2 missing host/basePath/schemes | Declare accurate base URLs in the definition |
+| API definition not loaded from file | Incorrect relative path or backend not allowed to read external host | Check descriptor path and `backend.reading.allow` |
+| Duplicate API names | Namespace or kind not explicitly specified | Use full EntityRefs |
+| Consumers still call deprecated API | Lifecycle is only Catalog metadata | Coordinate migration in code, gateway, and release process |
+| Catalog relations do not reflect runtime | Declared metadata is stale or only describes logical dependencies | Sync owners/descriptors and use monitoring/tracing for runtime state |
 
-## 11. Nguyên tắc mô hình hóa API cho DEVOPS_BACKSTAGE
+## 11. API Modeling Principles for DEVOPS_BACKSTAGE
 
-1. **Một contract có một API entity rõ ràng:** giữ tên, namespace và owner ổn định để consumer tham chiếu.
-2. **Tách contract khỏi implementation:** API entity mô tả giao diện; Component mô tả phần mềm triển khai giao diện.
-3. **Dùng providesApis ở phía cung cấp:** component hoặc system khai báo API mà nó expose.
-4. **Dùng consumesApis ở phía sử dụng:** consumer khai báo contract mà nó phụ thuộc.
-5. **Dùng EntityRef đầy đủ khi namespace khác nhau:** tránh phụ thuộc vào default namespace của field.
-6. **Quản lý definition như code:** version hóa OpenAPI/AsyncAPI/GraphQL/Protobuf và review thay đổi cùng repository.
-7. **Đặt owner và lifecycle có ý nghĩa:** consumer biết liên hệ ai và API đang ở giai đoạn nào.
-8. **Phân biệt metadata với runtime truth:** quan hệ Catalog giúp khám phá nhưng không chứng minh request thành công.
-9. **Theo dõi consumer trước breaking change:** dùng quan hệ `apiConsumedBy` để lập kế hoạch migration.
-10. **Không dùng owner thay authorization:** quyền gọi API vẫn được thực thi tại gateway/service và hệ thống xác thực.
+1. **One contract has one clear API entity:** keep name, namespace, and owner stable for consumers to reference.
+2. **Separate contract from implementation:** the API entity describes the interface; the Component describes the software implementing it.
+3. **Use `providesApis` on the provider side:** components or systems declare APIs they expose.
+4. **Use `consumesApis` on the consumer side:** consumers declare contracts they depend on.
+5. **Use full EntityRefs across namespaces:** avoid relying on field-level default namespaces.
+6. **Manage definitions as code:** version OpenAPI/AsyncAPI/GraphQL/Protobuf and review changes alongside the repository.
+7. **Set meaningful owners and lifecycles:** consumers know whom to contact and what stage the API is in.
+8. **Distinguish metadata from runtime truth:** Catalog relations aid discovery but do not prove requests succeed.
+9. **Track consumers before breaking changes:** use `apiConsumedBy` relations to plan migrations.
+10. **Do not use owner as authorization:** permission to call an API is still enforced at the gateway/service and auth systems.
 
-## 12. Bài thực hành định hướng
+## 12. Guided Practice Exercise
 
-Thiết kế mô hình API cho một hệ thống thương mại gồm `payment-service`, `checkout-service`, `refund-service` và `customer-service`:
+Design an API model for a commerce system consisting of `payment-service`, `checkout-service`, `refund-service`, and `customer-service`:
 
-1. Tạo API entity `payment-api` với OpenAPI definition có endpoint tạo và tra cứu giao dịch.
-2. Tạo API entity `customer-api` trong namespace `shared`.
-3. Khai báo `payment-service.spec.providesApis` tham chiếu tới `payment-api`.
-4. Khai báo `checkout-service.spec.consumesApis` tham chiếu tới `payment-api` và `customer-api`.
-5. Khai báo `refund-service` tiêu thụ Payment API và cung cấp Refund API.
-6. Dùng `dependsOn` cho database hoặc queue để phân biệt dependency hạ tầng với API contract.
-7. Nạp các descriptor vào Catalog và kiểm tra quan hệ hai chiều ở trang API/Component.
-8. Đặt Payment API thành `deprecated`, xác định consumer và viết kế hoạch chuyển sang API thay thế.
+1. Create API entity `payment-api` with an OpenAPI definition having endpoints to create and query transactions.
+2. Create API entity `customer-api` in namespace `shared`.
+3. Declare `payment-service.spec.providesApis` referencing `payment-api`.
+4. Declare `checkout-service.spec.consumesApis` referencing `payment-api` and `customer-api`.
+5. Declare `refund-service` consuming Payment API and providing Refund API.
+6. Use `dependsOn` for databases or queues to distinguish infrastructure dependencies from API contracts.
+7. Ingest the descriptors into the Catalog and verify bidirectional relations on API/Component pages.
+8. Mark Payment API as `deprecated`, identify consumers, and write a migration plan to a replacement API.
 
-**Kết quả mong đợi:** người học có thể thiết kế API entity, liên kết Component/System với API bằng `providesApis` và `consumesApis`, đọc đồ thị quan hệ của Catalog và phân biệt mô hình contract với trạng thái vận hành thực tế.
+**Expected outcome:** learners can design API entities, link Components/Systems with APIs using `providesApis` and `consumesApis`, read the Catalog relation graph, and distinguish contract models from actual operational state.
 
-## Tài liệu tham khảo
+## References
 
 - [Backstage – Descriptor Format of Catalog Entities](https://backstage.io/docs/features/software-catalog/descriptor-format/)
 - [Backstage – Well-known Relations between Catalog Entities](https://backstage.io/docs/features/software-catalog/well-known-relations/)

@@ -1,8 +1,8 @@
-# Phân trang hai bước theo định danh khi cần tải thêm tập hợp
+# Two-Step ID-First Pagination When Fetching Additional Collections
 
-## 1. Một trang 20 đơn hàng có thật sự chỉ đọc 20 hàng SQL?
+## 1. Does a Page of 20 Orders Really Read Only 20 SQL Rows?
 
-Một màn hình quản trị bán hàng cần hiển thị 20 đơn hàng mới nhất. Mỗi đơn có thể gồm nhiều dòng hàng và giao diện cần hiển thị tên sản phẩm, số lượng hoặc giá tiền ngay bên dưới đơn. Với Hibernate ORM, cách viết đầu tiên thường là:
+A sales admin screen needs to show the 20 newest orders. Each order can contain multiple line items, and the UI displays product names, quantities, or prices directly beneath each order. With Hibernate ORM, the first attempt often looks like:
 
 ~~~java
 List<PurchaseOrder> orders = entityManager.createQuery("""
@@ -18,34 +18,34 @@ List<PurchaseOrder> orders = entityManager.createQuery("""
     .getResultList();
 ~~~
 
-Nhìn vào mã Java, có vẻ query chỉ tải 20 đơn. Nhưng một đơn có 5 dòng hàng tạo ra 5 hàng SQL sau khi JOIN với bảng dòng hàng. Nếu 10.000 đơn đều có dòng hàng, việc giới hạn 20 **hàng SQL** không bảo đảm trả về 20 **đơn đầy đủ**. Hibernate có thể chọn tải tập dữ liệu join rất lớn rồi áp dụng phân trang trong bộ nhớ để tránh làm collection bị cắt cụt.
+Looking at the Java code, it appears to load only 20 orders. However, an order with 5 line items produces 5 SQL rows after joining the items table. If 10,000 orders all have items, limiting to 20 **SQL rows** would fail to return 20 **complete orders**. Instead, Hibernate may load the massive joined result set and paginate in memory to avoid truncating collections.
 
-Kỹ thuật **phân trang hai bước theo định danh** giải quyết sự nhầm lẫn này bằng cách tách hai trách nhiệm:
+**Two-step ID-first pagination** resolves this mismatch by separating two responsibilities:
 
-1. **Bước 1 — chọn đúng trang định danh (ID) của entity gốc:** database giới hạn số PurchaseOrder cần hiển thị.
-2. **Bước 2 — tải entity và collection của đúng những ID đó:** Hibernate nạp toàn bộ association cần thiết cho những parent đã chọn, nhưng không đặt LIMIT/OFFSET lên hàng join.
+1. **Step 1 — select the page of root entity identifiers (IDs):** the database limits the exact number of `PurchaseOrder`s to display.
+2. **Step 2 — fetch entities and collections for those exact IDs:** Hibernate hydrates all needed associations for the selected parents without placing `LIMIT`/`OFFSET` on joined rows.
 
-Kết quả là ứng dụng giữ được cả **độ chính xác của trang parent** lẫn **tính đầy đủ của collection**. Đây là một chiến lược quan trọng trong chương **Kết quả và phân trang** của Hibernate ORM.
+As a result, the application preserves both **parent page accuracy** and **collection completeness**. This is a core strategy in the **Results and Pagination** chapter of Hibernate ORM.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao collection fetch join và LIMIT/OFFSET không nên được kết hợp trực tiếp.
-- Hiểu row multiplication, cảnh báo Hibernate về pagination in memory và cơ chế fail fast.
-- Viết truy vấn ID-first, truy vấn fetch theo tập ID và khôi phục đúng thứ tự ban đầu.
-- Kết hợp COUNT, Page, Slice và keyset pagination với hai bước tải dữ liệu.
-- Xử lý bộ lọc theo child bằng EXISTS thay vì JOIN nhân bản parent.
-- Biết giới hạn khi tải nhiều collection, collection rất lớn, kết quả DTO và N+1.
-- Hiểu khoảng thời gian giữa hai SELECT, transaction isolation và dữ liệu thay đổi đồng thời.
-- Thiết kế kiểm thử SQL/ORM để bảo đảm page size, thứ tự và collection đầy đủ.
-- Đo chi phí thật bằng SQL logging, số hàng trả về và EXPLAIN ANALYZE.
+- Explain why collection fetch joins and `LIMIT`/`OFFSET` should not be combined directly.
+- Understand row multiplication, Hibernate's in-memory pagination warning, and fail-fast configuration.
+- Write ID-first queries, ID-set fetch queries, and restore original page ordering.
+- Combine `COUNT`, `Page`, `Slice`, and keyset pagination with two-step loading.
+- Handle child-based filters via `EXISTS` instead of parent-multiplying `JOIN`s.
+- Recognize limits when fetching multiple collections, very large collections, DTOs, and N+1 queries.
+- Understand the time gap between two `SELECT`s, transaction isolation, and concurrent data mutations.
+- Design SQL/ORM tests verifying page sizes, ordering, and complete collections.
+- Measure actual costs using SQL logging, returned row counts, and `EXPLAIN ANALYZE`.
 
-Ví dụ dùng Java 17+, Jakarta Persistence, Hibernate ORM 6.x, Spring Data JPA và PostgreSQL. Những ví dụ về hành vi cảnh báo, câu SQL và API provider-specific cần được xác nhận theo phiên bản Hibernate thực tế. Nguyên lý cardinality của JOIN và LIMIT vẫn đúng bất kể framework nào.
+Examples use Java 17+, Jakarta Persistence, Hibernate ORM 6.x, Spring Data JPA, and PostgreSQL. Details regarding warning behavior, generated SQL, and provider-specific APIs should be confirmed against your actual Hibernate version. The cardinality principles of `JOIN` and `LIMIT` hold regardless of framework.
 
-## 2. Parent, child và đơn vị phân trang
+## 2. Parent, Child, and the Unit of Pagination
 
-Giả sử PurchaseOrder là entity gốc, OrderItem là tập hợp con:
+Suppose `PurchaseOrder` is the root entity and `OrderItem` is its child collection:
 
 ~~~mermaid
 erDiagram
@@ -70,11 +70,11 @@ erDiagram
     }
 ~~~
 
-Với trang danh sách đơn hàng, **đơn vị được phân trang là PurchaseOrder**. Mỗi đơn có thể có 0, 1, 3, 100 hoặc hàng nghìn OrderItem.
+For an order listing page, **the unit of pagination is `PurchaseOrder`**. Each order may have 0, 1, 3, 100, or thousands of `OrderItem` rows.
 
-Ví dụ:
+Example:
 
-| Order ID | Số OrderItem | Số hàng khi LEFT JOIN |
+| Order ID | OrderItem count | Rows on LEFT JOIN |
 |---:|---:|---:|
 | 101 | 3 | 3 |
 | 102 | 0 | 1 |
@@ -82,15 +82,15 @@ Ví dụ:
 | 104 | 1 | 1 |
 | 105 | 20 | 20 |
 
-LEFT JOIN tạo ít nhất một hàng cho đơn không có item: các cột bên child là NULL. Nếu join một collection, tổng số hàng là xấp xỉ:
+`LEFT JOIN` emits at least one row for orders with zero items, with child columns set to `NULL`. When joining one collection, total rows are roughly:
 
 ~~~text
-joinedRows = sum(max(1, childCount(order))) trên các order
+joinedRows = sum(max(1, childCount(order))) across orders
 ~~~
 
-Với bảng trên, 5 PurchaseOrder tạo 30 hàng SQL. Một trang 5 parent không có nghĩa một query join chỉ trả 5 rows.
+In the table above, 5 `PurchaseOrder`s produce 30 SQL rows. A page of 5 parents does not mean a joined query returns 5 rows.
 
-### 2.1. SQL LIMIT cắt hàng sau JOIN
+### 2.1. SQL LIMIT Cuts Post-JOIN Rows
 
 ~~~sql
 SELECT
@@ -102,7 +102,7 @@ ORDER BY o.id
 LIMIT 4;
 ~~~
 
-Kết quả có thể là:
+The result might be:
 
 | order_id | item_id |
 |---:|---:|
@@ -111,23 +111,23 @@ Kết quả có thể là:
 | 101 | 1003 |
 | 102 | NULL |
 
-Database mới chỉ trả về **2 parent**, dù LIMIT 4. Tăng LIMIT tới 6 cũng không bảo đảm 6 parent: giới hạn vẫn nằm ở cấp hàng join. Nếu một Order có 100 items, một page SQL LIMIT 20 có thể chỉ chứa phần đầu collection của một Order.
+The database returned only **2 parents** despite `LIMIT 4`. Even raising `LIMIT` to 6 would not guarantee 6 parents: the cap still operates on joined rows. If one `Order` has 100 items, an SQL `LIMIT 20` page might contain only the first slice of a single `Order`'s collection.
 
-### 2.2. Vì sao cắt collection là sai về ngữ nghĩa?
+### 2.2. Why Is Slicing a Collection Semantically Wrong?
 
-Nếu Hibernate coi collection đã được khởi tạo sau fetch join, ứng dụng có thể hiểu:
+If Hibernate marks a collection as initialized after a fetch join, the application treats:
 
 ~~~java
 order.getItems().size()
 ~~~
 
-là tổng số item của đơn. Nếu kết quả SQL bị LIMIT cắt giữa collection, giá trị trên sẽ không phải toàn bộ item trong database. Vì vậy Hibernate thường không áp dụng pagination trực tiếp xuống SQL trong tình huống collection fetch join có limit/offset; thay vào đó có thể tải tất cả hàng join phù hợp, khử lặp root và cắt trang trong memory.
+as the order's true item count. If SQL `LIMIT` sliced the collection mid-way, that count would not match all items in the database. Consequently, Hibernate avoids pushing pagination directly to SQL for collection fetch joins with limit/offset; instead, it loads all matching joined rows, deduplicates roots, and slices the page in memory.
 
-Điều này ưu tiên tính đầy đủ của object graph nhưng có thể tạo vấn đề nghiêm trọng về memory, network và độ trễ.
+This preserves object-graph completeness at the cost of potentially severe memory, network, and latency issues.
 
-## 3. Dấu hiệu Hibernate đang phân trang trong bộ nhớ
+## 3. Signs Hibernate Is Paginating in Memory
 
-Một truy vấn có collection fetch join kết hợp setFirstResult/setMaxResults:
+A query combining a collection fetch join with `setFirstResult`/`setMaxResults`:
 
 ~~~java
 select distinct o
@@ -136,34 +136,34 @@ left join fetch o.items
 order by o.createdAt desc, o.id desc
 ~~~
 
-thường dẫn tới cảnh báo:
+typically emits a warning:
 
 ~~~text
 HHH90003004: firstResult/maxResults specified with collection fetch;
 applying in memory
 ~~~
 
-Trong Hibernate 6, cơ chế này giúp tránh cắt collection khi ORM không thể áp dụng LIMIT lên parent mà vẫn fetch đủ child theo cách thông thường.
+In Hibernate 6, this safeguard prevents slicing collections when the ORM cannot apply `LIMIT` to parents while still fetching complete children normally.
 
-### 3.1. Vì sao page có vẻ đúng vẫn có thể chậm?
+### 3.1. Why Can a Seemingly Correct Page Still Be Slow?
 
-Giả sử có:
+Suppose there are:
 
-- 50.000 đơn thỏa filter.
-- Trung bình 8 dòng hàng/đơn.
+- 50,000 orders matching the filter.
+- An average of 8 items per order.
 - Page size = 20.
 
-Một query join toàn bộ đơn có thể tạo khoảng **400.000 hàng SQL** trước khi Hibernate lấy 20 root entity cần hiển thị. DTO cuối cùng chỉ có 20 đơn nên kiểm thử chỉ kiểm tra size có thể không phát hiện vấn đề. Database, driver, network và JVM đã thực hiện lượng công việc lớn hơn rất nhiều.
+A single joined query across all orders produces roughly **400,000 SQL rows** before Hibernate slices the 20 root entities to display. Since the final DTO still has 20 orders, tests checking only page size miss the issue completely. Meanwhile, the database, driver, network, and JVM did orders of magnitude more work.
 
-Các biểu hiện:
+Symptoms:
 
-- Endpoint chậm dần khi tổng số đơn tăng, dù page size cố định.
-- Heap tăng mạnh hoặc GC nhiều.
-- Chỉ thấy một câu SQL nhưng câu đó trả quá nhiều rows.
-- Trong log không có LIMIT/OFFSET ở query join, mặc dù đã gọi Pageable.
-- Hibernate phát cảnh báo pagination over collection fetch.
+- Endpoint slows down as total orders grow, even with a fixed page size.
+- Heap spikes or heavy GC.
+- Logs show only one SQL statement returning massive row counts.
+- Logs show no `LIMIT`/`OFFSET` on the joined query despite `Pageable`.
+- Hibernate logs the pagination-over-collection-fetch warning.
 
-### 3.2. Bật cấu hình fail fast
+### 3.2. Enabling Fail-Fast Configuration
 
 Spring Boot:
 
@@ -176,17 +176,17 @@ spring:
           fail_on_pagination_over_collection_fetch: true
 ~~~
 
-Hoặc Hibernate property trực tiếp:
+Or direct Hibernate property:
 
 ~~~properties
 hibernate.query.fail_on_pagination_over_collection_fetch=true
 ~~~
 
-Khi bật và Hibernate phát hiện trường hợp tương ứng, nó ném exception thay vì lặng lẽ phân trang kết quả collection fetch trong bộ nhớ. Đây là một guardrail hữu ích cho development/test; với production, nên cân nhắc bật để tránh một truy vấn mới âm thầm gây quá tải.
+When enabled and Hibernate detects this pattern, it throws an exception rather than silently paginating collection fetch results in memory. This is a valuable guardrail in dev/test; consider enabling it in production too so a new query cannot quietly cause an outage.
 
-**Cấu hình chỉ phát hiện sai lầm, không tự tối ưu query.** Phải thiết kế lại truy vấn để database phân trang đúng tập root trước khi fetch collection.
+**This setting only detects the mistake; it does not optimize the query.** You must redesign the query so the database paginates roots before fetching collections.
 
-### 3.3. DISTINCT không giải quyết gốc rễ
+### 3.3. DISTINCT Does Not Fix the Root Cause
 
 ~~~hql
 select distinct o
@@ -194,26 +194,26 @@ from PurchaseOrder o
 left join fetch o.items
 ~~~
 
-DISTINCT có ý nghĩa khử duplicate entity result, nhưng các hàng SQL khác item_id vẫn khác nhau. Kể cả Hibernate 6 tự khử lặp root sau fetch join, số hàng SQL cần đọc và số OrderItem cần dựng không tự giảm chỉ vì thêm DISTINCT. Không dùng DISTINCT như cách sửa pagination in memory.
+`DISTINCT` expresses root entity deduplication, yet SQL rows with different `item_id` values remain distinct. Even though Hibernate 6 deduplicates roots in memory after fetch joins, the SQL rows transferred and `OrderItem` instances hydrated do not shrink just from adding `DISTINCT`. Do not use `DISTINCT` as a fix for in-memory pagination.
 
-## 4. Hai bước đúng: ID page trước, fetch graph sau
+## 4. The Right Two Steps: ID Page First, Fetch Graph Second
 
-Một hình dung đầy đủ:
+Full flow:
 
 ~~~mermaid
 flowchart TD
-    A[Request: page 0 size 20 + filter] --> B[Query 1: chọn ID của 20 Order]
-    B --> C[Database LIMIT/OFFSET ở parent ID]
-    C --> D{Có ID?}
-    D -->|Không| E[Trả trang rỗng và tổng count phù hợp]
-    D -->|Có| F[Query 2: SELECT Order LEFT JOIN FETCH items WHERE ID IN danh sách]
-    F --> G[Hibernate hydrate các entity và collection hoàn chỉnh]
-    G --> H[Tạo Map theo Order ID]
-    H --> I[Khôi phục thứ tự từ danh sách ID bước 1]
-    I --> J[Map DTO và trả trang]
+    A[Request: page 0 size 20 + filter] --> B[Query 1: select IDs of 20 Orders]
+    B --> C[Database LIMIT/OFFSET on parent IDs]
+    C --> D{Any IDs?}
+    D -->|No| E[Return empty page and matching count]
+    D -->|Yes| F[Query 2: SELECT Order LEFT JOIN FETCH items WHERE ID IN list]
+    F --> G[Hibernate hydrates complete entities and collections]
+    G --> H[Build Map by Order ID]
+    H --> I[Restore order from Step 1 ID list]
+    I --> J[Map DTOs and return page]
 ~~~
 
-### 4.1. Bước 1 — chỉ chọn ID của parent
+### 4.1. Step 1 — Select Only Parent IDs
 
 PostgreSQL:
 
@@ -227,7 +227,7 @@ ORDER BY o.created_at DESC, o.id DESC
 LIMIT 20 OFFSET 0;
 ~~~
 
-Mỗi hàng trong kết quả là một ID đơn hàng. Chưa có JOIN to-many nên LIMIT 20 tương ứng tối đa 20 PurchaseOrder.
+Each row is one order ID. With no to-many join, `LIMIT 20` corresponds to at most 20 `PurchaseOrder`s.
 
 HQL:
 
@@ -240,9 +240,9 @@ where o.tenantId = :tenantId
 order by o.createdAt desc, o.id desc
 ~~~
 
-Code phân trang dùng setFirstResult/setMaxResults trên query ID; database có thể áp dụng LIMIT/OFFSET theo dialect.
+Pagination code applies `setFirstResult`/`setMaxResults` on the ID query; the database executes `LIMIT`/`OFFSET` per dialect.
 
-### 4.2. Bước 2 — lấy đúng những parent đó cùng collection
+### 4.2. Step 2 — Fetch Those Exact Parents with Their Collections
 
 HQL:
 
@@ -255,9 +255,9 @@ where o.id in :ids
   and o.deletedAt is null
 ~~~
 
-Truy vấn thứ hai **không có Pageable, setFirstResult hay setMaxResults**. Vì chỉ có tối đa 20 ID, Hibernate lấy toàn bộ collection cho đúng tập parent của trang mà không phải quét mọi đơn trong hệ thống.
+The second query has **no `Pageable`, `setFirstResult`, or `setMaxResults`**. Because there are at most 20 IDs, Hibernate fetches complete collections for the exact parents on that page without scanning all orders in the system.
 
-SQL minh họa:
+Illustrative SQL:
 
 ~~~sql
 SELECT o.*, i.*
@@ -268,36 +268,36 @@ WHERE o.id IN (?, ?, ?, ...)
   AND o.deleted_at IS NULL;
 ~~~
 
-Một Order trong page có 30 items sẽ tạo 30 hàng SQL, nhưng tất cả 30 là dữ liệu thực sự được yêu cầu để tải đầy đủ collection. Độ lớn truy vấn thứ hai phụ thuộc tổng items của **những parent được chọn**, không còn phụ thuộc toàn bộ số đơn thỏa filter.
+An order on the page with 30 items emits 30 SQL rows, all of which are genuinely needed to hydrate its collection. The second query's size depends only on the items of the **selected parents**, no longer on all matching orders in the database.
 
-### 4.3. Tại sao dùng LEFT JOIN FETCH?
+### 4.3. Why Use LEFT JOIN FETCH?
 
-Nếu dùng INNER JOIN FETCH, các Order không có item bị loại khỏi kết quả bước 2, dù ID bước 1 đã chọn chúng. Khi cần giữ cả Order có collection rỗng, LEFT JOIN FETCH thích hợp hơn.
+Using `INNER JOIN FETCH` drops orders with zero items in Step 2 even though Step 1 selected their IDs. To retain orders with empty collections, `LEFT JOIN FETCH` is required.
 
-### 4.4. Không cần ORDER BY ở bước 2 để giữ page order
+### 4.4. ORDER BY in Step 2 Cannot Replace Preserving Page Order
 
-SQL IN không bảo đảm thứ tự kết quả bằng thứ tự danh sách ID đầu vào. Ví dụ:
+SQL `IN` does not guarantee result order matches the input ID list. For example:
 
 ~~~text
-IDs bước 1 = [105, 101, 104, 102]
-Fetch kết quả = [101, 102, 104, 105]
+Step 1 IDs   = [105, 101, 104, 102]
+Fetch result = [101, 102, 104, 105]
 ~~~
 
-Nếu trả trực tiếp thứ tự của query fetch, UI hiển thị sai thứ tự đã phân trang. Ta phải **sắp lại theo danh sách ID từ bước 1** trong Java.
+Returning the fetch query's order directly displays the page in the wrong order. You must **reorder according to Step 1's ID list** in Java.
 
-### 4.5. Bước 2 không được tự phân trang
+### 4.5. Step 2 Must Never Paginate
 
-Sai:
+Wrong:
 
 ~~~java
 fetchQuery.setMaxResults(pageSize);
 ~~~
 
-Khi query thứ hai có collection fetch join, limit ở đây lại đưa ứng dụng về bài toán cũ. Phân trang đã hoàn tất ở query ID; query fetch phải tải đủ items của các parent được chọn.
+When the second query has a collection fetch join, adding a limit brings the original bug right back. Pagination finished in the ID query; the fetch query must retrieve all items for the selected parents.
 
-## 5. Cấu trúc entity Java dùng trong ví dụ
+## 5. Java Entity Structure Used in Examples
 
-Ta có thể dùng hai entity sau (rút gọn nhưng thống nhất các thuộc tính được dùng trong truy vấn):
+Below are two entities (abbreviated yet consistent across all queries):
 
 ~~~java
 import jakarta.persistence.*;
@@ -380,15 +380,15 @@ public class OrderItem {
 }
 ~~~
 
-Mỗi public class/enum thực tế nằm trong file Java riêng; các đoạn trên minh họa mapping, không bao gồm đầy đủ constructor, setter nghiệp vụ và migration. Dùng skuSnapshot để màn hình có SKU đã được chốt khi tạo đơn mà không vô tình kích hoạt lazy-loading tới Product ở bước map DTO.
+Each public class/enum resides in its own Java file; these snippets show mapping structure without full constructors, business setters, or migrations. Using `skuSnapshot` gives the screen the SKU captured at order creation without accidentally triggering lazy loading to `Product` during DTO mapping.
 
-### 5.1. Thứ tự của collection và thứ tự của page là hai thứ khác
+### 5.1. Collection Ordering vs. Page Ordering
 
-Annotation @OrderBy trên items sắp các item trong **từng đơn** theo lineNumber/id. Nó không bảo đảm thứ tự danh sách PurchaseOrder trong một Page. Thứ tự parent được quyết định bởi query ID ở bước 1 và phải được bảo toàn độc lập.
+`@OrderBy` on `items` sorts items **within each order** by `lineNumber`/`id`. It does not order the list of `PurchaseOrder`s on a `Page`. Parent order is dictated by the Step 1 ID query and must be preserved independently.
 
-Ngoài ra @OrderBy không tương đương @OrderColumn: một annotation sắp dựa trên thuộc tính, annotation kia lưu vị trí collection trong database với semantics khác. Chọn theo domain model của ứng dụng.
+Also note `@OrderBy` is not equivalent to `@OrderColumn`: one sorts by an attribute, while the other persists collection index positions in the database with different semantics. Choose per your domain model.
 
-## 6. Repository Spring Data JPA: hai query chuyên trách
+## 6. Spring Data JPA Repository: Two Dedicated Queries
 
 Repository:
 
@@ -403,7 +403,7 @@ import java.util.List;
 public interface PurchaseOrderRepository
         extends JpaRepository<PurchaseOrder, Long> {
 
-    // Query 1: chỉ phân trang ID của parent.
+    // Query 1: paginate only parent IDs.
     @Query("""
         select o.id
         from PurchaseOrder o
@@ -418,7 +418,7 @@ public interface PurchaseOrderRepository
         Pageable pageable
     );
 
-    // Query 2: fetch đầy đủ items cho một tập ID đã chọn.
+    // Query 2: fetch full items for a selected set of IDs.
     @Query("""
         select distinct o
         from PurchaseOrder o
@@ -432,7 +432,7 @@ public interface PurchaseOrderRepository
         @Param("tenantId") Long tenantId
     );
 
-    // Query 3 (tùy nhu cầu): tổng số parent của bộ lọc.
+    // Query 3 (optional): total matching parents.
     @Query("""
         select count(o)
         from PurchaseOrder o
@@ -447,37 +447,37 @@ public interface PurchaseOrderRepository
 }
 ~~~
 
-Phân biệt:
+Distinctions:
 
-- **findPageIds**: trả List<Long>, có Pageable, không fetch collection.
-- **fetchWithItems**: trả entity graph, nhận tập IDs nhỏ, **không có Pageable**.
-- **countVisibleOrders**: đếm số PurchaseOrder, không đếm OrderItem.
+- **`findPageIds`**: returns `List<Long>`, accepts `Pageable`, fetches no collections.
+- **`fetchWithItems`**: returns the entity graph, accepts a small ID collection, **takes no `Pageable`**.
+- **`countVisibleOrders`**: counts `PurchaseOrder`s, not `OrderItem`s.
 
-Tổng cộng một request Page đầy đủ có thể thực thi **ba SQL SELECT**: lấy ID trang, fetch entity/items và đếm tổng. Tên gọi **phân trang hai bước** chỉ hai bước tải nội dung; count là tác vụ metadata của Page, không phải một lần tải tập hợp thứ ba.
+In total, a full `Page` request may issue **three SQL `SELECT` statements**: fetch page IDs, fetch entities/items, and count total. The name **two-step pagination** refers to the two content-loading steps; counting is `Page` metadata work, not a third collection fetch.
 
-### 6.1. Hạn chế Pageable.sort trong query ID
+### 6.1. Restrict Pageable.sort on the ID Query
 
-Query findPageIds đã định nghĩa thứ tự cố định createdAt DESC, id DESC. Nếu truyền vào Pageable có Sort do client điều khiển, Spring Data có thể bổ sung hoặc xử lý sorting theo API/version, làm thay đổi thứ tự mong muốn.
+`findPageIds` already defines a fixed `createdAt DESC, id DESC` order. Passing a `Pageable` carrying client-controlled `Sort` causes Spring Data to append or alter sorting per API/version, disrupting the intended order.
 
-Một phương án đơn giản là service nhận page/size và tạo:
+A clean approach is having the service accept `page`/`size` and construct:
 
 ~~~java
 Pageable idPage = PageRequest.of(pageNumber, pageSize);
 ~~~
 
-Đây là Pageable không mang Sort động. Nếu UI cần nhiều kiểu sắp xếp, thiết kế từng lựa chọn sort hợp lệ với tie-breaker cố định, đồng thời đảm bảo bước 1 và cursor/page contract tương ứng.
+This is a `Pageable` with no dynamic `Sort`. If the UI supports multiple sort modes, design explicit allowed sort options each with a fixed tie-breaker, keeping Step 1 and cursor/page contracts consistent.
 
-### 6.2. Vì sao không trả Page<PurchaseOrder> trực tiếp từ fetchWithItems?
+### 6.2. Why Not Return Page<PurchaseOrder> Directly from fetchWithItems?
 
-Nếu thêm Pageable vào fetchWithItems, Hibernate sẽ gặp lại collection fetch join + pagination. Count query không sửa được vấn đề này. Truy vấn bước 2 được giới hạn theo **ID**, không theo LIMIT/OFFSET.
+Adding `Pageable` to `fetchWithItems` brings back collection fetch join + pagination. Even a custom count query would not cure that. Step 2 is bounded by **IDs**, never by `LIMIT`/`OFFSET`.
 
-### 6.3. Đừng đưa tập IDs rỗng vào IN
+### 6.3. Never Pass an Empty ID Collection to IN
 
-SQL IN () có cú pháp/hành vi khác nhau theo provider/dialect. Nếu bước 1 trả List rỗng, service nên bỏ qua bước fetch hoàn toàn. Khi page vượt trang cuối, vẫn có thể cần count để báo totalElements chính xác.
+SQL `IN ()` syntax/behavior differs across providers and dialects. If Step 1 returns an empty `List`, the service must skip the fetch query completely. When past the last page, the count query may still be needed to report an accurate `totalElements`.
 
-## 7. Service hoàn chỉnh: chọn ID, fetch, khôi phục thứ tự, tạo DTO
+## 7. Complete Service: Select IDs, Fetch, Restore Order, Map DTOs
 
-Trả entity trực tiếp ra HTTP có thể kéo theo lazy-loading, JSON cyclic references và rò rỉ trường dữ liệu. Ta tạo DTO cho use case:
+Returning entities directly over HTTP risks lazy loading, JSON cyclic references, and leaking internal fields. Define DTOs for the use case:
 
 ~~~java
 import java.math.BigDecimal;
@@ -501,7 +501,7 @@ public record OrderPageRow(
 ) {}
 ~~~
 
-Trong project thực tế, đặt hai public record vào các source file riêng.
+In real projects, place these two public records in separate source files.
 
 Service:
 
@@ -528,22 +528,22 @@ public class OrderPageService {
             int pageSize) {
 
         if (trustedTenantId == null) {
-            throw new IllegalArgumentException("Tenant bắt buộc");
+            throw new IllegalArgumentException("Tenant is required");
         }
         if (pageNumber < 0 || pageSize < 1 || pageSize > 100
                 || (long) pageNumber * pageSize > Integer.MAX_VALUE) {
             throw new IllegalArgumentException(
-                "Thông số phân trang không hợp lệ");
+                "Invalid pagination parameters");
         }
 
         Pageable pageable = PageRequest.of(pageNumber, pageSize);
         OrderStatus status = OrderStatus.PAID;
 
-        // 1. Chỉ chọn ID ở database.
+        // 1. Select only IDs in the database.
         List<Long> ids = repository.findPageIds(
             trustedTenantId, status, pageable);
 
-        // 2. Metadata count, độc lập với phép fetch join.
+        // 2. Count metadata, independent of the fetch join.
         long total = repository.countVisibleOrders(
             trustedTenantId, status);
 
@@ -551,7 +551,7 @@ public class OrderPageService {
             return new PageImpl<>(List.of(), pageable, total);
         }
 
-        // 3. Fetch toàn bộ collection cho đúng tập ID.
+        // 3. Fetch full collections for the exact ID set.
         List<PurchaseOrder> fetched = repository.fetchWithItems(
             ids, trustedTenantId);
 
@@ -561,7 +561,7 @@ public class OrderPageService {
                 Function.identity()
             ));
 
-        // 4. IN không giữ thứ tự: tái dựng theo danh sách bước 1.
+        // 4. IN does not preserve order: rebuild following Step 1's list.
         List<OrderPageRow> content = ids.stream()
             .map(byId::get)
             .filter(Objects::nonNull)
@@ -593,21 +593,21 @@ public class OrderPageService {
 }
 ~~~
 
-Điểm quan trọng:
+Key highlights:
 
-1. **Pageable chỉ áp dụng cho query ID**.
-2. **fetchWithItems không nhận Pageable**.
-3. Query ID và count dùng cùng điều kiện tenant, status, deletedAt.
-4. Query fetch vẫn ràng buộc tenant/deletedAt vì đây là dữ liệu cần kiểm soát quyền truy cập.
-5. Map<Long, PurchaseOrder> cho phép phục hồi thứ tự root từ IDs.
-6. DTO được tạo trong transaction, khi collection đã được fetch.
-7. Không cần gán vị trí của item dựa theo vị trí parent.
+1. **`Pageable` applies only to the ID query**.
+2. **`fetchWithItems` accepts no `Pageable`**.
+3. The ID query and count query share the exact `tenant`, `status`, and `deletedAt` filters.
+4. The fetch query still enforces `tenant`/`deletedAt` since access boundaries must hold there too.
+5. `Map<Long, PurchaseOrder>` restores root order from `ids`.
+6. DTOs are constructed inside the transaction after collections are fetched.
+7. Item positions are never conflated with parent positions.
 
-### 7.1. Vì sao dùng Map thay cho sorted() trực tiếp?
+### 7.1. Why Use a Map Instead of Calling sorted() Directly?
 
-Có thể sắp kết quả fetch bằng comparator theo createdAt/id, nhưng thuật toán đó lặp lại logic ORDER BY tại Java, dễ lệch khi query ID có nhiều tiêu chí động, collation khác hoặc nullable sort values.
+You could sort fetched results with a comparator on `createdAt`/`id`, yet doing so duplicates `ORDER BY` logic in Java and easily drifts when the ID query supports dynamic criteria, database collations, or nullable sort keys.
 
-Map + đi theo danh sách ID đầu vào:
+Using a `Map` and iterating the input ID list:
 
 ~~~java
 Map<Long, PurchaseOrder> byId = fetched.stream()
@@ -622,41 +622,41 @@ List<PurchaseOrder> ordered = ids.stream()
     .toList();
 ~~~
 
-đảm bảo **đúng thứ tự của query ID** mà không cần tái triển khai so sánh.
+guarantees the **exact ordering of the ID query** without re-implementing comparisons.
 
-### 7.2. Vì sao filter null ở bước map?
+### 7.2. Why Filter Nulls During Mapping?
 
-Nếu một Order bị xóa hoặc trở nên không còn hợp lệ giữa hai SELECT, fetchWithItems có thể không trả ID đó. Đoạn code filter(Objects::nonNull) tránh NullPointerException, nhưng **không tự giải quyết mâu thuẫn snapshot**: nội dung page có thể ngắn hơn pageSize. Trong ứng dụng cần tính nhất quán mạnh, phải quyết định transaction isolation/snapshot hoặc chiến lược retry theo nghiệp vụ.
+If an `Order` is deleted or becomes ineligible between the two `SELECT`s, `fetchWithItems` may omit that ID. `filter(Objects::nonNull)` prevents `NullPointerException`, though it **does not resolve snapshot drift**: page content may be shorter than `pageSize`. When strong consistency is required, decide transaction isolation/snapshot semantics or a retry policy per business rules.
 
-Không âm thầm lấy thêm một ID “bù” mà không đánh giá lại sort/cursor và các điều kiện filter; điều đó có thể làm trang bị trùng hoặc bỏ sót entity.
+Never quietly fetch an extra "replacement" ID without re-evaluating sort/cursor and filter predicates; doing so can duplicate or skip entities across pages.
 
-### 7.3. Không lạm dụng read-only transaction
+### 7.3. Do Not Over-Rely on Read-Only Transactions
 
-@Transactional(readOnly=true) có thể giúp một số tối ưu trong Spring/Hibernate và giữ persistence context hoạt động lúc map DTO. Tuy nhiên nó **không bảo đảm** các câu SELECT nhìn thấy cùng một snapshot ở mọi isolation level, cũng không phải kiểm soát quyền đọc dữ liệu.
+`@Transactional(readOnly = true)` enables certain Spring/Hibernate optimizations and keeps the persistence context alive during DTO mapping. However, it **does not guarantee** both `SELECT`s see the same snapshot at every isolation level, nor does it enforce read access control.
 
-## 8. Các trường hợp không có item, item trùng và thứ tự collection
+## 8. Empty Collections, Duplicate Items, and Collection Order
 
-Hai bước phải giữ nguyên kết quả hợp lệ của các parent đặc biệt.
+The two-step strategy must preserve valid behavior for edge-case parents.
 
-### 8.1. Parent có collection rỗng
+### 8.1. Parents with Empty Collections
 
-Giả sử query ID trả [102, 103], trong đó Order 102 không có OrderItem. LEFT JOIN FETCH vẫn trả Order 102 với collection rỗng. INNER JOIN FETCH sẽ làm Order 102 biến mất trong bước 2, phá vỡ ngữ nghĩa trang.
+Suppose the ID query returns `[102, 103]`, where Order 102 has zero `OrderItem`s. `LEFT JOIN FETCH` returns Order 102 with an empty collection. `INNER JOIN FETCH` would drop Order 102 in Step 2, breaking page semantics.
 
-### 8.2. Hibernate 6 xử lý root duplicate
+### 8.2. Hibernate 6 Root Deduplication
 
-Khi JOIN FETCH một collection, cùng Order xuất hiện trên nhiều hàng SQL; Hibernate 6 có cơ chế loại root entity trùng trong result list cho fetch join. Dùng select distinct o trong JPQL/HQL vẫn có thể biểu thị ngữ nghĩa rõ ràng, nhưng **không loại bỏ chi phí nhận các hàng child**.
+When `JOIN FETCH`ing a collection, the same `Order` appears on multiple SQL rows; Hibernate 6 deduplicates root entities in the result list for fetch joins. Writing `select distinct o` in JPQL/HQL still communicates intent clearly, yet **does not eliminate the cost of transferring child rows**.
 
-Không dùng result list size của một join không được thiết kế rõ để suy ra số hàng SQL thực tế. Kiểm tra count, Statistics và execution plan riêng.
+Never infer actual SQL row count from the result list size of a fetch join. Check counts, `Statistics`, and execution plans separately.
 
-### 8.3. List/BAG, Set và duplicate child
+### 8.3. List/Bag, Set, and Duplicate Children
 
-@OneToMany kiểu List không có @OrderColumn thường được Hibernate xem là bag theo semantics. Một phép fetch join một collection có thể phù hợp, nhưng fetch nhiều bag cùng lúc có thể ném MultipleBagFetchException.
+A `@OneToMany` `List` without `@OrderColumn` is usually treated by Hibernate as bag semantics. Fetch-joining one collection is fine, whereas fetching multiple bags simultaneously can throw `MultipleBagFetchException`.
 
-Đổi List thành Set chỉ để né exception không chữa được Cartesian multiplication; nó còn thay đổi semantics của collection, equals/hashCode và khả năng giữ phần tử trùng/thứ tự.
+Switching `List` to `Set` purely to bypass that exception does not cure Cartesian multiplication; it also alters collection semantics, `equals`/`hashCode`, and duplicate/order behavior.
 
-### 8.4. Không lọc child ngay trong FETCH JOIN nếu muốn collection đầy đủ
+### 8.4. Never Filter Children Inside FETCH JOIN When Expecting Complete Collections
 
-Một query dễ gây hiểu nhầm:
+A misleading query:
 
 ~~~hql
 select distinct o
@@ -665,24 +665,24 @@ join fetch o.items i
 where i.quantity >= :minimumQty
 ~~~
 
-Ý định có thể là “chỉ chọn Order chứa item có quantity đủ lớn”, nhưng fetch join này có thể khởi tạo collection **chỉ với các item thỏa điều kiện**, không phải toàn bộ items của Order. Cách đúng khi cần chọn parent theo child và sau đó tải toàn bộ children:
+The intent might be "select Orders containing at least one item with enough quantity", yet this fetch join can initialize the collection **with only the matching items**, not all items of the `Order`. The right approach when filtering parents by children and loading full children is:
 
-1. Bước 1 dùng EXISTS để lọc Order ID.
-2. Bước 2 fetch o.items theo IDs, **không thêm điều kiện lọc i.quantity vào fetch join**.
+1. Step 1 uses `EXISTS` to filter `Order` IDs.
+2. Step 2 fetches `o.items` by IDs **without putting `i.quantity` filters in the fetch join**.
 
-Chỉ lọc child trong query riêng nếu mục tiêu thật sự là trả một danh sách child đã lọc, không phải thay đổi trạng thái một collection đầy đủ.
+Only filter children in a separate query if the true goal is a filtered child list, rather than altering a full entity collection's state.
 
-## 9. Bộ lọc tùy chọn và JOIN to-many trong bước ID
+## 9. Optional Filters and To-Many Joins in the ID Step
 
-Giả sử màn hình yêu cầu:
+Suppose the screen requires:
 
 ~~~text
-Các đơn PAID của tenant hiện tại
-được tạo sau thời điểm A
-và có ít nhất một OrderItem thuộc productId = 900.
+PAID orders for the current tenant
+created after time A
+containing at least one OrderItem for productId = 900.
 ~~~
 
-Cách dễ viết nhưng cần cẩn thận:
+An easy-to-write query that needs caution:
 
 ~~~hql
 select o.id
@@ -692,9 +692,9 @@ where i.product.id = :productId
 order by o.createdAt desc, o.id desc
 ~~~
 
-Nếu một đơn có 3 OrderItem cùng productId, query ID có thể trả cùng ID 3 lần. Khi LIMIT/OFFSET, các vị trí phân trang bị chiếm bởi duplicate ID, khiến số parent thực tế trong trang thấp hơn dự kiến.
+If an order has 3 `OrderItem`s with that `productId`, the ID query can return the same ID 3 times. With `LIMIT`/`OFFSET`, page slots get consumed by duplicate IDs, leaving fewer real parents on the page than expected.
 
-### 9.1. Dùng EXISTS để chọn parent
+### 9.1. Use EXISTS to Select Parents
 
 ~~~hql
 select o.id
@@ -711,9 +711,9 @@ where o.tenantId = :tenantId
 order by o.createdAt desc, o.id desc
 ~~~
 
-EXISTS chỉ xác định parent có ít nhất một child thỏa điều kiện, không tạo hàng lặp trong SELECT ID ngoài. Vì vậy LIMIT/OFFSET tiếp tục áp dụng đúng đơn vị Order.
+`EXISTS` tests whether a parent has at least one matching child without producing duplicate rows in the outer `SELECT ID`. Thus `LIMIT`/`OFFSET` continues counting `Order` units cleanly.
 
-### 9.2. Query COUNT phải cùng điều kiện EXISTS
+### 9.2. COUNT Query Must Share the Same EXISTS Condition
 
 ~~~hql
 select count(o)
@@ -729,30 +729,30 @@ where o.tenantId = :tenantId
   )
 ~~~
 
-Nếu content query có EXISTS nhưng count query thiếu EXISTS, totalElements sẽ sai. Với query động, nên tái sử dụng **logic dựng điều kiện** (Criteria/Specification) trên từng query độc lập, không sao chép Predicate có Root thuộc query khác.
+If the content query has `EXISTS` and the count query lacks it, `totalElements` will be wrong. For dynamic queries, reuse **predicate-building logic** (Criteria/Specification) per independent query rather than copying a `Predicate` bound to another query's `Root`.
 
-### 9.3. Hai điều kiện child khác nhau có cần cùng một item?
+### 9.3. Must Two Child Conditions Match the Same Item?
 
-Ví dụ:
+Example:
 
 ~~~text
-Order chứa một item có productId = 900
-AND Order chứa một item quantity >= 10.
+Order contains an item with productId = 900
+AND Order contains an item with quantity >= 10.
 ~~~
 
-Hai EXISTS độc lập cho phép **hai item khác nhau** thỏa hai điều kiện. Nếu business yêu cầu **cùng một OrderItem** phải có productId=900 và quantity>=10, đặt cả hai điều kiện trong **một EXISTS**. Việc tách hai bước pagination không thay thế phân tích đúng ngữ nghĩa predicate.
+Two independent `EXISTS` clauses allow **two different items** to satisfy the two conditions. If the business requires **the same `OrderItem`** to have `productId = 900` and `quantity >= 10`, place both conditions inside **one `EXISTS`**. Splitting pagination into two steps never substitutes for analyzing predicate semantics accurately.
 
-### 9.4. Khi nào dùng DISTINCT ở query ID?
+### 9.4. When to Use DISTINCT in the ID Query?
 
-Nếu buộc phải JOIN to-many để sắp xếp/aggregate, có thể dùng SELECT DISTINCT o.id hoặc GROUP BY root tùy query, nhưng phải bảo đảm ORDER BY hợp lệ theo database/dialect và số parent không bị nhân bản.
+If a to-many join is unavoidable for sorting or aggregation, you might use `SELECT DISTINCT o.id` or `GROUP BY` on the root depending on the query, while ensuring `ORDER BY` is valid per database/dialect and parent counts are not multiplied.
 
-Không dùng DISTINCT như phản xạ chung: với ORDER BY child column không nằm trong SELECT DISTINCT, một số database có thể từ chối query hoặc định nghĩa kết quả không rõ. Khi cần xếp hạng theo child, thường phải tính metric aggregate theo parent rồi phân trang các metric đó.
+Never apply `DISTINCT` reflexively: ordering by a child column missing from `SELECT DISTINCT` is rejected by many databases or leaves ordering ambiguous. When ranking by child metrics, compute per-parent aggregates first and paginate those metrics.
 
-## 10. Khi sort dựa vào dữ liệu child
+## 10. When Sorting Depends on Child Data
 
-Giả sử user muốn “đơn có số dòng hàng nhiều nhất” đứng đầu. Không thể chỉ JOIN OrderItem rồi ORDER BY i.id để lấy page parent — một parent có thể xuất hiện nhiều lần và thứ tự không phản ánh itemCount.
+Suppose a user wants "orders with the most line items" first. You cannot simply join `OrderItem` and sort by `i.id` to page parents—a parent appears multiple times and the order does not reflect `itemCount`.
 
-Đầu tiên tạo **một hàng cho mỗi parent**:
+First produce **one row per parent**:
 
 ~~~sql
 SELECT
@@ -767,11 +767,11 @@ ORDER BY item_count DESC, o.id DESC
 LIMIT 20 OFFSET 0;
 ~~~
 
-Query này trả ID và metric item_count ở cấp parent. Bước 2 vẫn dùng tập ID đó để fetch toàn bộ items. Khi reconstruct order, lấy thứ tự từ kết quả bước 1 (hoặc danh sách ID đã trích) chứ không để query fetch quyết định.
+This query returns IDs and the `item_count` metric at the parent level. Step 2 still uses those IDs to fetch all items. When reconstructing orders, preserve order from Step 1's results (or extracted ID list) rather than letting the fetch query dictate order.
 
-### 10.1. HQL projection cho ID và metric
+### 10.1. HQL Projection for ID and Metric
 
-Trong Hibernate/JPA, có thể dùng constructor projection:
+In Hibernate/JPA, use a constructor projection:
 
 ~~~java
 public record OrderRankKey(Long id, Long itemCount) {}
@@ -790,17 +790,17 @@ group by o.id
 order by count(i.id) desc, o.id desc
 ~~~
 
-Sau đó setFirstResult/setMaxResults trên query projection có một row per Order. Khóa tie-breaker o.id làm thứ tự ổn định.
+Then apply `setFirstResult`/`setMaxResults` on this projection yielding one row per `Order`. Tie-breaker `o.id` stabilizes ordering.
 
-### 10.2. Nếu filter theo child và sort theo child khác
+### 10.2. Filtering by Child While Sorting by Another Child Metric
 
-Định nghĩa rõ việc COUNT tính tất cả item hay chỉ item đã match filter. Trong SQL, đặt điều kiện ở WHERE, ON hoặc một correlated subquery có thể cho kết quả khác nhau. Bước ID phải thực thi **đúng semantics của trang**; bước fetch chỉ giải quyết việc tải dữ liệu liên quan.
+Define clearly whether `COUNT` includes all items or only items matching the filter. In SQL, placing conditions in `WHERE`, `ON`, or a correlated subquery produces different totals. The ID step must enforce **exact page semantics**; the fetch step handles only data loading.
 
-## 11. Count query: số entity gốc, không phải số hàng JOIN
+## 11. Count Query: Root Entity Count, Not Joined Row Count
 
-Một API kiểu Page cần tổng số phần tử và tổng số trang.
+A `Page`-style API needs total elements and total pages.
 
-Không nên đếm:
+Never count:
 
 ~~~sql
 SELECT COUNT(*)
@@ -808,9 +808,9 @@ FROM purchase_orders o
 JOIN order_items i ON i.order_id = o.id;
 ~~~
 
-nếu đơn vị trang là PurchaseOrder, vì Order có 5 items bị tính 5 lần.
+when the page unit is `PurchaseOrder`, because an order with 5 items is counted 5 times.
 
-Những cách đếm parent hợp lệ tùy bài toán:
+Valid parent counts depending on the query:
 
 ~~~sql
 SELECT COUNT(*)
@@ -818,7 +818,7 @@ FROM purchase_orders o
 WHERE o.status = 'PAID';
 ~~~
 
-Hoặc khi cần lọc theo child:
+Or when filtering by children:
 
 ~~~sql
 SELECT COUNT(*)
@@ -832,7 +832,7 @@ WHERE o.status = 'PAID'
   );
 ~~~
 
-Hoặc nếu join thật sự bắt buộc:
+Or if a join is genuinely required:
 
 ~~~sql
 SELECT COUNT(DISTINCT o.id)
@@ -841,29 +841,29 @@ JOIN order_items i ON i.order_id = o.id
 WHERE i.quantity >= 10;
 ~~~
 
-EXISTS thường diễn đạt rõ yêu cầu “parent có ít nhất một child” và tránh tạo tập kết quả ngoài bị nhân bản. Tuy nhiên hiệu năng phụ thuộc optimizer/index; không khẳng định EXISTS nhanh hơn mọi JOIN trong mọi trường hợp.
+`EXISTS` clearly expresses "parent has at least one child" without multiplying the outer set. Still, performance depends on optimizer and indexes; never assume `EXISTS` beats every `JOIN` in every situation.
 
-### 11.1. Page, Slice và List khác nhau
+### 11.1. Page, Slice, and List Differ
 
-| Kết quả API | Cần COUNT tổng? | Đặc điểm |
+| API result | Needs total COUNT? | Characteristics |
 |---|---|---|
-| Page<T> | Thường cần, có thể tối ưu ở trường hợp đặc biệt | Biết totalElements/totalPages |
-| Slice<T> | Không bắt buộc | Biết có trang kế tiếp bằng cách đọc thêm một phần tử |
-| List<T> | Không tự count | Chỉ trả dữ liệu của một lượt truy vấn |
+| `Page<T>` | Usually yes; can be optimized away in special cases | Provides `totalElements`/`totalPages` |
+| `Slice<T>` | Not required | Detects next page by reading one extra element |
+| `List<T>` | No automatic count | Returns only results from one query pass |
 
-Nếu UI không cần tổng số trang, Slice giúp tránh count query đắt. Nhưng ngay cả khi dùng Slice, **bước ID vẫn phải phân trang root**, không áp dụng LIMIT trực tiếp lên collection fetch join.
+If the UI does not need total page counts, `Slice` avoids costly count queries. Even with `Slice`, **the ID step must still paginate roots**, never applying `LIMIT` directly onto a collection fetch join.
 
-### 11.2. Bước 2 không dùng COUNT để chọn IDs
+### 11.2. Step 2 Never Uses COUNT to Select IDs
 
-COUNT là metadata. Nó không xác định những Order nào nằm trong page. Thứ tự và giới hạn của ID query mới xác định tập entity phải fetch. Đừng trộn count query với fetch join để cố giải quyết cùng lúc cả hai việc.
+`COUNT` is metadata. It does not choose which `Order`s belong on the page. The ID query's ordering and limit decide which entities to fetch. Never blend count queries with fetch joins to solve both at once.
 
-### 11.3. Trang ngoài phạm vi
+### 11.3. Out-of-Range Pages
 
-Nếu pageNumber vượt trang cuối, danh sách ID rỗng. Một Page có thể vẫn báo totalElements lớn hơn 0, vì database có dữ liệu nhưng không có dữ liệu ở offset yêu cầu. Không mặc định totalElements=0 chỉ vì IDs của trang đó rỗng.
+If `pageNumber` exceeds the last page, the ID list is empty. A `Page` can still report `totalElements > 0`, because matching data exists in the database even though none sits at the requested offset. Never assume `totalElements = 0` just because the page's IDs are empty.
 
-## 12. Tối ưu không cần count: Slice bằng cách lấy size + 1 ID
+## 12. Optimizing Without Count: Slice by Fetching size + 1 IDs
 
-Nếu UI chỉ có nút “Tải thêm”, ta có thể chọn **pageSize+1 ID** ở bước 1:
+If the UI only has a "Load more" button, select **`pageSize + 1` IDs** in Step 1:
 
 ~~~java
 int pageSize = 20;
@@ -887,19 +887,19 @@ List<Long> visibleIds = candidateIds.stream()
     .toList();
 ~~~
 
-Chỉ visibleIds được đưa vào query fetch thứ hai. ID thứ pageSize+1 được dùng để xác định hasNext, **không được fetch rồi vô tình trả thêm vào page**.
+Only `visibleIds` are passed into Step 2's fetch query. The `(pageSize + 1)`th ID only determines `hasNext`—**never fetch it or accidentally include it on the page**.
 
-### 12.1. Bẫy khi dùng PageRequest với size + 1
+### 12.1. Trap When Passing size + 1 to PageRequest
 
-Không đơn giản gọi:
+Do not naively call:
 
 ~~~java
 PageRequest.of(pageNumber, pageSize + 1)
 ~~~
 
-nếu muốn offset bằng pageNumber * pageSize. PageRequest tính offset dựa vào kích thước mới (pageSize+1), khiến trang thứ hai, thứ ba... bị lệch. Cần kiểm soát offset riêng hoặc dùng abstraction Slice của Spring Data có semantics đúng.
+when you intend an offset of `pageNumber * pageSize`. `PageRequest` computes offset using the larger size (`pageSize + 1`), shifting pages 2, 3, ... out of alignment. Control offset explicitly or use Spring Data's `Slice` abstraction with matching semantics.
 
-### 12.2. Trả Slice sau khi fetch
+### 12.2. Returning Slice After Fetching
 
 ~~~java
 return new SliceImpl<>(
@@ -909,15 +909,15 @@ return new SliceImpl<>(
 );
 ~~~
 
-Tương tự Page, content được tạo từ các IDs đã lấy, khôi phục thứ tự sau fetch. Vẫn phải xử lý khả năng parent biến mất giữa hai truy vấn.
+As with `Page`, `content` is assembled from fetched IDs and reordered afterward. Still account for parents disappearing between the two queries.
 
-### 12.3. Tại sao Slice không phải cách sửa collection fetch pagination?
+### 12.3. Why Doesn't Slice Fix Collection Fetch Pagination?
 
-Slice chỉ tránh count và cho biết còn dữ liệu không. Nếu truy vấn chính vẫn dùng fetch join collection kèm limit, Hibernate vẫn đối mặt row multiplication và nguy cơ in-memory pagination. Tách ID-first là kỹ thuật giải quyết nguyên nhân gốc.
+`Slice` only skips counting and checks whether more data follows. If the main query still uses a collection fetch join with a limit, Hibernate still hits row multiplication and in-memory pagination. ID-first separation solves the root cause.
 
-## 13. Offset pagination so với keyset pagination
+## 13. Offset Pagination vs. Keyset Pagination
 
-Với OFFSET:
+With `OFFSET`:
 
 ~~~sql
 SELECT id
@@ -927,11 +927,11 @@ ORDER BY created_at DESC, id DESC
 LIMIT 20 OFFSET 100000;
 ~~~
 
-Database có thể phải bỏ qua nhiều hàng trước khi trả trang sâu. OFFSET còn có thể gây lặp/mất bản ghi giữa hai request khi có insert/delete phía trước offset.
+The database may have to skip many rows before returning a deep page. `OFFSET` can also cause duplicates or skipped records across requests when inserts or deletes occur ahead of the offset.
 
-### 13.1. Keyset chọn các ID sau cursor
+### 13.1. Keyset Selects IDs After a Cursor
 
-Giả sử sort theo createdAt DESC, id DESC. Trang đầu:
+Suppose sorting by `createdAt DESC, id DESC`. First page:
 
 ~~~sql
 SELECT id, created_at
@@ -942,7 +942,7 @@ ORDER BY created_at DESC, id DESC
 LIMIT 20;
 ~~~
 
-Trang tiếp theo dùng sort key của hàng cuối trang trước:
+Next page uses the sort key of the previous page's last row:
 
 ~~~sql
 SELECT id, created_at
@@ -960,7 +960,7 @@ ORDER BY created_at DESC, id DESC
 LIMIT 20;
 ~~~
 
-PostgreSQL có thể biểu diễn điều kiện tương đương bằng row-value comparison:
+PostgreSQL can express the equivalent condition as a row-value comparison:
 
 ~~~sql
 AND (created_at, id) < (:lastCreatedAt, :lastId)
@@ -983,9 +983,9 @@ where o.tenantId = :tenantId
 order by o.createdAt desc, o.id desc
 ~~~
 
-### 13.2. Vẫn fetch bước 2 theo ID
+### 13.2. Step 2 Still Fetches by ID
 
-Keyset chỉ thay **cách chọn page IDs**. Bước 2 vẫn:
+Keyset only changes **how page IDs are selected**. Step 2 stays:
 
 ~~~hql
 select distinct o
@@ -994,65 +994,65 @@ left join fetch o.items
 where o.id in :ids
 ~~~
 
-Không thêm limit vào bước 2. Cursor được xây từ thứ tự/keys của **bước chọn ID**, không từ thứ tự bất kỳ của kết quả fetch.
+Never put a limit on Step 2. Build cursors from the order/keys of **the ID selection step**, not from any arbitrary order returned by the fetch step.
 
-### 13.3. Cursor phải có semantics nhất quán
+### 13.3. Cursors Must Have Consistent Semantics
 
-Nếu user thay status, tenant, keyword hoặc sort, cursor cũ có thể không còn hợp lệ. API nên encode hoặc ràng buộc cursor với filter/sort đã dùng. Với cột sort nullable, cần định nghĩa thứ tự NULL và điều kiện keyset phù hợp; biểu thức so sánh đơn giản ở trên giả định createdAt non-null.
+If the user changes status, tenant, keyword, or sort, the old cursor becomes invalid. APIs should encode or bind cursors to the filters and sort used. For nullable sort columns, define `NULL` ordering and matching keyset predicates; the simple comparison above assumes `createdAt` is non-null.
 
-### 13.4. Keyset không bảo đảm snapshot bất biến
+### 13.4. Keyset Does Not Guarantee an Immutable Snapshot
 
-Nếu order được update sort key từ cũ sang mới giữa hai request, keyset cũng có thể trả kết quả khác với một snapshot bất biến. Nếu nghiệp vụ cần xuất dữ liệu nhất quán qua nhiều trang, cân nhắc snapshot token, immutable sort key, transaction/replica snapshot hoặc export job phù hợp.
+If an order updates its sort key from old to new between requests, keyset can also return results differing from an immutable snapshot. If the business needs consistent multi-page exports, consider snapshot tokens, immutable sort keys, transaction/replica snapshots, or dedicated export jobs.
 
-## 14. Một transaction có bảo đảm hai truy vấn đọc cùng dữ liệu?
+## 14. Does One Transaction Guarantee Both Queries See the Same Data?
 
-Tách thành hai SELECT tạo ra một khoảng thời gian giữa:
+Splitting into two `SELECT`s creates a window between:
 
 ~~~text
-T1: chọn Order IDs [105, 104, 103]
-T2: transaction khác xóa Order 104 hoặc cập nhật status
-T3: fetch các Order theo IDs [105, 104, 103]
+T1: select Order IDs [105, 104, 103]
+T2: another transaction deletes Order 104 or updates status
+T3: fetch Orders for IDs [105, 104, 103]
 ~~~
 
-Ở PostgreSQL với isolation READ COMMITTED, mỗi statement có thể dùng snapshot tại thời điểm bắt đầu statement, kể cả hai statement chạy trong cùng một transaction Spring. Query fetch có thể thiếu 104; count chạy sau đó có thể cũng đã thay đổi.
+In PostgreSQL under `READ COMMITTED`, each statement takes a snapshot as of that statement's start, even inside the same Spring transaction. The fetch query might miss 104, and a subsequent count might also change.
 
-### 14.1. Mức nhất quán chấp nhận được
+### 14.1. Acceptable Consistency Levels
 
-| Use case | Lựa chọn có thể phù hợp |
+| Use case | Suitable option |
 |---|---|
-| Danh sách quản trị thông thường | READ COMMITTED, chấp nhận dữ liệu thay đổi nhẹ |
-| Báo cáo cần một snapshot trong transaction | Cân nhắc REPEATABLE READ, đặc biệt trên PostgreSQL |
-| Quy trình cần đảm bảo một Order không đổi trong lúc thao tác | Khóa/optimistic version theo nghiệp vụ, không chỉ readOnly |
-| Export nhiều trang trong thời gian dài | Snapshot/point-in-time read model hoặc cơ chế export nhất quán |
+| Standard admin lists | `READ COMMITTED`, accepting minor data drift |
+| Reports needing an intra-transaction snapshot | Consider `REPEATABLE READ`, especially on PostgreSQL |
+| Workflows ensuring an `Order` didn't change during updates | Locking/optimistic `@Version` per business rules, not `readOnly` alone |
+| Long multi-page exports | Snapshot/point-in-time read model or consistent export mechanism |
 
-REPEATABLE READ có chi phí và hành vi MVCC khác; không áp dụng mọi nơi chỉ vì query có hai bước. Một transaction dài có thể giữ snapshot lâu và tăng áp lực tài nguyên ở database.
+`REPEATABLE READ` has different MVCC costs and behaviors; do not turn it on everywhere merely because a query has two steps. Long transactions hold snapshots open and increase database resource pressure.
 
-### 14.2. Trạng thái managed entity
+### 14.2. Managed Entity State
 
-Nếu persistence context đã chứa một PurchaseOrder trước query fetch, Hibernate thường dùng cùng entity instance theo identity map. Khi đó trạng thái đang managed có thể ảnh hưởng việc bạn quan sát dữ liệu; native/bulk updates trong transaction khác hoặc cùng context có thể khiến entity state stale.
+If the persistence context already holds a `PurchaseOrder` before the fetch query runs, Hibernate typically reuses the existing entity instance via its identity map. Managed state can thus affect what you observe; native or bulk updates in another transaction or the same context can leave entity state stale.
 
-Để kiểm thử query thật, đừng dùng một persistence context đã chứa sẵn toàn bộ Order và items; dùng transaction/context mới hoặc clear sau fixture khi phù hợp.
+To test real queries, do not reuse a persistence context already populated with all orders and items; open a fresh transaction/context or clear after fixture setup when appropriate.
 
-### 14.3. Khi parent mất giữa hai bước
+### 14.3. When a Parent Disappears Between Steps
 
-Một số chính sách:
+Options:
 
-- Chấp nhận trang thiếu một Order vừa bị xóa và trả các Order còn lại.
-- Thử lại toàn bộ ID page + fetch một số lần giới hạn nếu màn hình cần page đủ.
-- Dùng transaction isolation nhất quán hơn nếu báo cáo cần snapshot chính xác.
+- Accept a page missing the newly deleted `Order` and return the remaining orders.
+- Retry the full ID page + fetch a bounded number of times if the screen requires full pages.
+- Use stricter transaction isolation if reports require exact snapshots.
 
-Không coi việc thiếu Order là bằng chứng tự động cho lỗi thuật toán; nó có thể là một thay đổi đồng thời hợp lệ. Tuy nhiên nếu thiếu thường xuyên ngay cả khi không có ghi concurrent, cần kiểm tra JOIN type, tenant filter, soft delete và mapping.
+Do not automatically blame a missing `Order` on an algorithm bug; it may be a valid concurrent mutation. However, if rows disappear frequently even without concurrent writes, inspect `JOIN` types, tenant filters, soft deletes, and mappings.
 
-## 15. Tenant, soft delete và filter bảo mật trong hai bước
+## 15. Tenant, Soft Delete, and Security Filters in Two Steps
 
-Nếu hệ thống multi-tenant, ID query phải có tenant filter:
+In multi-tenant systems, the ID query must enforce the tenant filter:
 
 ~~~hql
 where o.tenantId = :trustedTenantId
   and o.deletedAt is null
 ~~~
 
-Query fetch thứ hai cũng nên áp dụng những ràng buộc bảo mật còn phù hợp:
+The second fetch query should also apply relevant security constraints:
 
 ~~~hql
 where o.id in :ids
@@ -1060,42 +1060,42 @@ where o.id in :ids
   and o.deletedAt is null
 ~~~
 
-**ID trong một danh sách không tự chứng minh quyền truy cập.** Đừng tin tưởng một danh sách IDs do client tự gửi để gọi query fetch rồi trả về object graph thuộc tenant khác.
+**An ID inside a list does not prove authorization.** Never accept a client-supplied ID list directly into a fetch query and return another tenant's object graph.
 
-### 15.1. IDs phải lấy từ query đã được ủy quyền
+### 15.1. IDs Must Come from an Authorized Query
 
-Trong pattern chuẩn, bước 1 tạo IDs nội bộ theo tenant/role. Bước 2 nhận đúng IDs đó, không nhận arbitrary IDs từ request để tải dữ liệu nhạy cảm. Nếu API cần endpoint GET /orders/{id}, quyền truy cập của ID đó vẫn phải được kiểm tra riêng.
+In the standard pattern, Step 1 produces IDs internally scoped by tenant/role. Step 2 takes those exact IDs—never arbitrary IDs from a request to load sensitive data. If an API offers `GET /orders/{id}`, access rights for that ID must still be checked independently.
 
-### 15.2. Database row-level security
+### 15.2. Database Row-Level Security
 
-Nếu database có RLS, nó có thể bổ sung một lớp bảo vệ. Nhưng ứng dụng vẫn phải cấu hình connection/session role đúng và viết filter có ý nghĩa nghiệp vụ. Đừng coi RLS hoặc ORM filter tự động sửa mọi query native/custom query; kiểm tra riêng từng execution path.
+If the database uses RLS, it adds another layer of protection. Still, the application must configure connection/session roles properly and keep meaningful business filters. Never assume RLS or ORM filters automatically secure every native/custom query; verify each execution path.
 
-### 15.3. Soft delete thay đổi giữa hai câu SELECT
+### 15.3. Soft Deletes Between the Two SELECTs
 
-Order có thể được soft delete sau ID query nhưng trước fetch; query thứ hai với deletedAt is null sẽ loại nó, tạo trang thiếu phần tử. Điều này phản ánh thay đổi đồng thời. Bỏ điều kiện deletedAt ở bước 2 có thể khiến một Order vừa bị xóa mềm vẫn xuất hiện. Chọn theo contract và isolation, không bỏ qua ràng buộc chỉ để ép page size đủ.
+An order may be soft-deleted after the ID query and before the fetch; Step 2's `deletedAt is null` excludes it, producing a shorter page. That reflects a concurrent mutation. Dropping `deletedAt` in Step 2 could expose a newly soft-deleted order. Choose per contract and isolation rather than relaxing constraints just to pad page size.
 
-## 16. Khi collection quá lớn: hai bước vẫn chưa đủ
+## 16. When Collections Are Huge: Two Steps Are Still Not Enough
 
-Kỹ thuật ID-first giới hạn số **parent**, không giới hạn số **child** của mỗi parent.
+The ID-first technique bounds **parents**, not **children** per parent.
 
-Ví dụ:
+Example:
 
 - Page size = 20.
-- 19 Order có 2 items.
-- 1 Order có 100.000 items.
+- 19 orders have 2 items.
+- 1 order has 100,000 items.
 
-Query thứ hai vẫn có thể tải khoảng 100.038 OrderItem rows, tạo rất nhiều Java objects. Nó tốt hơn tải mọi Order trong database, nhưng không làm một collection khổng lồ trở nên nhẹ.
+The second query still loads ~100,038 `OrderItem` rows, allocating huge numbers of Java objects. That beats loading every `Order` in the database, yet it cannot make one gigantic collection lightweight.
 
-### 16.1. Phân trang collection riêng
+### 16.1. Paginate Collections Separately
 
-Có thể thiết kế API:
+Design separate APIs:
 
 ~~~text
 GET /orders?page=0&size=20
 GET /orders/105/items?page=0&size=50
 ~~~
 
-Query danh sách Order trả thông tin tóm tắt/số lượng item; query chi tiết OrderItem được phân trang độc lập:
+The order list returns summaries/item counts; `OrderItem` details are paginated independently:
 
 ~~~java
 public interface OrderItemRepository
@@ -1106,11 +1106,11 @@ public interface OrderItemRepository
 }
 ~~~
 
-Như vậy ứng dụng đặt giới hạn cho cả hai loại entity. Cần kiểm tra authorization với Order trước khi cho phép đọc items; một Order ID hợp lệ không có nghĩa mọi user được xem items.
+This bounds both entity types. Always verify authorization on the parent `Order` before returning items; a valid `Order` ID does not mean any user can read its items.
 
-### 16.2. Nếu chỉ cần số lượng item, đừng fetch tất cả
+### 16.2. If You Only Need Item Counts, Do Not Fetch All Items
 
-Một projection thay thế:
+Alternative projection:
 
 ~~~hql
 select o.id, count(i.id)
@@ -1120,23 +1120,23 @@ where o.id in :ids
 group by o.id
 ~~~
 
-Hoặc một SQL aggregate nhóm theo order_id. Nó trả tối đa một hàng tổng hợp cho mỗi parent, tránh hydrate toàn bộ OrderItem chỉ để lấy size.
+Or an SQL aggregate grouped by `order_id`. It returns at most one summary row per parent, avoiding hydrating all `OrderItem`s just to call `size()`.
 
-Với UI hiển thị tối đa ba item đầu của mỗi Order, đừng tự động fetch cả 100.000 rồi cắt List trong Java. Cần thiết kế query lấy top-N child theo parent (ví dụ window function SQL), hoặc API expand riêng khi người dùng mở Order.
+For UIs showing at most the first three items per `Order`, do not fetch all 100,000 and slice the `List` in Java. Write a top-N-per-parent query (e.g., SQL window functions) or provide an expand API when the user opens an `Order`.
 
-### 16.3. Chọn DTO theo nhu cầu hiển thị
+### 16.3. Choose DTOs Matching Display Needs
 
-Nếu màn hình chỉ cần ID, status, createdAt, totalAmount và itemCount, dùng projection/aggregate thường rẻ hơn two-phase fetch toàn collection. Hai bước là một lựa chọn khi **thực sự phải tải các collection đầy đủ** cho trang parent.
+If the screen only needs ID, status, `createdAt`, `totalAmount`, and `itemCount`, projections/aggregates are far cheaper than two-phase full-collection fetching. Two steps is the right tool when you **genuinely must load complete collections** for a page of parents.
 
-## 17. Hai bước tải nhiều collection: tránh Cartesian multiplication
+## 17. Two-Step Loading with Multiple Collections: Avoiding Cartesian Multiplication
 
-Giả sử PurchaseOrder có:
+Suppose `PurchaseOrder` has:
 
-- items: 5 phần tử.
-- payments: 2 phần tử.
-- shipments: 3 phần tử.
+- `items`: 5 elements.
+- `payments`: 2 elements.
+- `shipments`: 3 elements.
 
-Một query fetch cùng lúc:
+Fetching all at once:
 
 ~~~hql
 select distinct o
@@ -1147,27 +1147,27 @@ left join fetch o.shipments
 where o.id in :ids
 ~~~
 
-có thể tạo tới 5 × 2 × 3 = **30 hàng SQL cho một Order**, chưa tính các trường hợp child nhiều hơn. Đây là Cartesian multiplication ở cấp các collection. Một số mapping bag còn có thể gây MultipleBagFetchException.
+can emit 5 × 2 × 3 = **30 SQL rows for one `Order`**, and far more when child counts grow. This is Cartesian multiplication across collections. Bag mappings can also trigger `MultipleBagFetchException`.
 
-### 17.1. Chia bước fetch thành nhiều query
+### 17.1. Split the Fetch Step into Multiple Queries
 
-Một cách tổ chức:
+One way to structure it:
 
-1. Bước ID: chọn 20 Order IDs.
-2. Query A: fetch Order + items theo IDs.
-3. Query B: fetch payments cho các Order IDs đã chọn.
-4. Query C: fetch shipments nếu UI thật sự cần.
-5. Map DTO trong cùng transaction/context, giữ thứ tự parent theo IDs đầu tiên.
+1. ID step: select 20 `Order` IDs.
+2. Query A: fetch `Order` + `items` by IDs.
+3. Query B: fetch `payments` for the selected `Order` IDs.
+4. Query C: fetch `shipments` if the UI genuinely needs them.
+5. Assemble DTOs inside the same transaction/context, preserving parent order from the initial IDs.
 
-Khi query B trả Payment entity theo order association, có thể ánh xạ vào DTO độc lập hoặc cho Hibernate khởi tạo association phù hợp theo mapping; không giả định mọi câu SELECT Payment tự động đánh dấu PurchaseOrder.payments collection đã initialized. Tùy API, có thể query fetch riêng từng collection trên tập Order đã managed và kiểm tra SQL thực tế.
+When Query B fetches `Payment` entities by order association, map them into DTOs independently or let Hibernate initialize the appropriate collection per mapping; never assume any `SELECT Payment` automatically marks `PurchaseOrder.payments` initialized. Depending on API, fetch each collection separately onto the managed `Order`s and verify actual SQL.
 
-### 17.2. Nhiều SQL không nhất thiết chậm hơn một SQL
+### 17.2. Multiple SQL Queries Are Not Always Slower Than One SQL Query
 
-Một câu JOIN ba collections có thể truyền hàng trăm nghìn dòng lặp của parent, payment và shipment. Ba câu SELECT nhỏ không nhân chéo đôi khi tiết kiệm bandwidth, heap và thời gian tổng thể. Đo actual rows, bytes truyền và query time; không tối ưu theo số câu SQL đơn thuần.
+One query joining three collections can transmit hundreds of thousands of repeated parent, payment, and shipment rows. Three small `SELECT`s without Cartesian multiplication often save bandwidth, heap, and total time. Measure actual rows, bytes transferred, and query latency—do not optimize solely for SQL statement count.
 
-## 18. So sánh hai bước với batch fetching
+## 18. Comparing Two-Step Fetching with Batch Fetching
 
-Một lựa chọn khác là lấy trang Order bình thường rồi Hibernate batch-load collections khi cần:
+Another option is loading the page of `Order`s normally and letting Hibernate batch-load collections when accessed:
 
 ~~~java
 @OneToMany(mappedBy = "order", fetch = FetchType.LAZY)
@@ -1175,7 +1175,7 @@ Một lựa chọn khác là lấy trang Order bình thường rồi Hibernate b
 private List<OrderItem> items = new ArrayList<>();
 ~~~
 
-Hoặc cấu hình:
+Or configuring globally:
 
 ~~~yaml
 spring:
@@ -1185,7 +1185,7 @@ spring:
         default_batch_fetch_size: 25
 ~~~
 
-Truy vấn parent:
+Parent query:
 
 ~~~sql
 SELECT *
@@ -1195,7 +1195,7 @@ ORDER BY created_at DESC, id DESC
 LIMIT 20;
 ~~~
 
-Sau đó Hibernate có thể phát một hoặc một vài câu SELECT tải items của nhóm owner:
+Hibernate can then issue one or a few `SELECT`s to load items for batches of owners:
 
 ~~~sql
 SELECT *
@@ -1203,21 +1203,21 @@ FROM order_items
 WHERE order_id IN (?, ?, ?, ...);
 ~~~
 
-### 18.1. Khi nào hai bước ID + fetch phù hợp?
+### 18.1. When Does Two-Step ID + Fetch Fit Best?
 
-- Cần định nghĩa rõ trang parent theo filter/sort phức tạp.
-- Cần tải đầy đủ một collection bounded để map DTO.
-- Muốn kiểm soát chính xác truy vấn nào fetch association.
-- Có thể chịu thêm round-trip so với một query đơn giản nhưng tránh pagination in memory.
+- You need to define a parent page with complex filters/sorts.
+- You need to load a complete bounded collection for DTO mapping.
+- You want explicit control over which query fetches associations.
+- You can afford one extra round trip compared to a plain query while avoiding in-memory pagination.
 
-### 18.2. Khi nào batch fetching phù hợp?
+### 18.2. When Does Batch Fetching Fit Best?
 
-- Đã có query parent phân trang an toàn.
-- Nhiều use case truy cập collection LAZY theo pattern tương tự.
-- Không muốn viết query fetch thứ hai chuyên biệt cho từng màn hình.
-- Có nhiều association cùng được truy cập ở các thời điểm khác nhau.
+- You already have a safely paginated parent query.
+- Many use cases traverse `LAZY` collections with similar access patterns.
+- You do not want a dedicated second fetch query for every screen.
+- Multiple associations are accessed lazily at different points.
 
-### 18.3. Subselect fetching có thể phù hợp nhưng cần đo
+### 18.3. Subselect Fetching Can Work, Though Must Be Measured
 
 ~~~java
 @OneToMany(mappedBy = "order", fetch = FetchType.LAZY)
@@ -1225,24 +1225,24 @@ WHERE order_id IN (?, ?, ?, ...);
 private List<OrderItem> items = new ArrayList<>();
 ~~~
 
-Hibernate có thể dùng subselect dựa trên nhóm parent đã được tải để khởi tạo nhiều collection. Hình dạng SQL và tập owner chịu ảnh hưởng của query và context. Nó không thay thế việc phân trang root ở database và không tự giới hạn số items của parent. Với dữ liệu có cardinality lớn, cần quan sát query thực tế.
+Hibernate can issue a subselect derived from the loaded parent group to initialize multiple collections. Exact SQL shape and owner scope depend on query and context. It does not replace database-level root pagination and does not bound items per parent. With high-cardinality data, inspect the actual queries.
 
-### 18.4. Bảng quyết định
+### 18.4. Decision Table
 
-| Use case | Cách thường phù hợp |
+| Use case | Usually suitable approach |
 |---|---|
-| Danh sách Order, không hiển thị items | Page entity/DTO root, không fetch collection |
-| Danh sách cần itemCount | Aggregate/DTO projection |
-| Danh sách cần tất cả items của 20 Order, collection vừa | Page IDs rồi fetch collection theo IDs |
-| Danh sách root rồi lazy access nhiều collections | Batch fetch hoặc fetch query theo association |
-| Chi tiết một Order có ít items | Fetch join không pagination |
-| Một Order có rất nhiều items | Page child riêng |
-| Nhiều collections độc lập | Chia fetch hoặc aggregate thành nhiều query |
-| Duyệt trang sâu theo thời gian | Keyset IDs rồi fetch theo IDs |
+| `Order` list without items | Root entity/DTO page, no collection fetch |
+| List needing `itemCount` | Aggregate/DTO projection |
+| List needing all items of 20 orders, bounded collections | Page IDs then fetch collection by IDs |
+| Root list with lazy traversal across several collections | Batch fetching or per-association fetch queries |
+| Single `Order` detail with few items | Unpaginated fetch join |
+| Single `Order` with huge item count | Paginate children separately |
+| Multiple independent collections | Split fetches or aggregates across queries |
+| Deep chronological paging | Keyset IDs then fetch by IDs |
 
-## 19. Vì sao EntityGraph không mặc nhiên sửa được pagination?
+## 19. Why EntityGraph Does Not Automatically Fix Pagination
 
-Spring Data JPA có thể dùng:
+Spring Data JPA can declare:
 
 ~~~java
 @EntityGraph(attributePaths = "items")
@@ -1252,15 +1252,15 @@ Page<PurchaseOrder> findByStatus(
 );
 ~~~
 
-EntityGraph mô tả fetch plan, không thay đổi cardinality của quan hệ. Nếu Hibernate thực thi collection attribute qua JOIN FETCH, pagination có thể vẫn xảy ra trong memory hoặc bị chặn bởi cấu hình fail fast.
+`EntityGraph` specifies a fetch plan; it does not change relationship cardinality. If Hibernate executes the collection attribute via a `JOIN FETCH`, pagination may still run in memory or be rejected by fail-fast configuration.
 
-Ngược lại, fetch join quan hệ to-one như PurchaseOrder.customer thường không nhân số hàng root nếu mapping/constraint đúng. Page Order kèm customer to-one có thể được database phân trang an toàn trong nhiều trường hợp. Nhưng chỉ cần thêm một collection to-many join là bài toán cũ quay lại.
+Conversely, fetch-joining a to-one relation such as `PurchaseOrder.customer` usually does not multiply root rows when mappings and constraints are sound. A page of orders with to-one `customer` can often be paginated safely in the database. Yet adding just one to-many collection join brings the old problem right back.
 
-**Đừng xem EntityGraph hay EAGER mapping là một cách né giới hạn của collection pagination.**
+**Never treat `EntityGraph` or `EAGER` mappings as a workaround for collection pagination limits.**
 
-## 20. SQL index hỗ trợ query ID và fetch collection
+## 20. SQL Indexes Supporting ID Queries and Collection Fetches
 
-Với query IDs:
+For the ID query:
 
 ~~~sql
 SELECT o.id
@@ -1272,7 +1272,7 @@ ORDER BY o.created_at DESC, o.id DESC
 LIMIT 20;
 ~~~
 
-Một index có thể phù hợp trên PostgreSQL:
+A suitable PostgreSQL index:
 
 ~~~sql
 CREATE INDEX idx_orders_tenant_status_created_id
@@ -1284,7 +1284,7 @@ ON purchase_orders(
 );
 ~~~
 
-Với query fetch:
+For the fetch query:
 
 ~~~sql
 SELECT *
@@ -1292,20 +1292,20 @@ FROM order_items
 WHERE order_id IN (...);
 ~~~
 
-Một index hỗ trợ:
+Supporting index:
 
 ~~~sql
 CREATE INDEX idx_order_items_order_id
 ON order_items(order_id);
 ~~~
 
-### 20.1. Index không thay thế thiết kế page
+### 20.1. Indexes Do Not Replace Page Design
 
-Một index tốt có thể giúp lấy IDs nhanh, nhưng không thể biến JOIN LIMIT theo rows thành pagination parent đúng. Ngược lại, ID-first đúng nhưng thiếu index khiến database phải sort/filter tập lớn ở bước 1. Cần cả **semantics query đúng** lẫn **kế hoạch thực thi tốt**.
+A great index speeds up fetching IDs, yet cannot turn a row-level `JOIN LIMIT` into accurate parent pagination. Conversely, an accurate ID-first design without indexes forces the DB to sort/filter large sets in Step 1. You need both **correct query semantics** and **efficient execution plans**.
 
-### 20.2. Partial index cho soft delete
+### 20.2. Partial Indexes for Soft Deletes
 
-Nếu đa phần truy vấn chỉ xem Order chưa xóa, PostgreSQL có thể cân nhắc partial index:
+If most queries view non-deleted orders, PostgreSQL can use a partial index:
 
 ~~~sql
 CREATE INDEX idx_active_orders_tenant_status_created
@@ -1315,15 +1315,15 @@ ON purchase_orders(
 WHERE deleted_at IS NULL;
 ~~~
 
-Index này chỉ thích hợp nếu filter/schema và workload phù hợp; nó tăng chi phí ghi và dùng storage. Không tạo tất cả index minh họa một cách máy móc.
+Use this only if filters, schema, and workload align; it adds write cost and storage. Do not blindly create every illustrative index.
 
-### 20.3. Quá nhiều IDs trong IN
+### 20.3. Too Many IDs in IN
 
-Với page size 20 hoặc 100, IN thường có số tham số hợp lý. Nếu page size bị cho phép lên tới hàng chục nghìn, có thể chạm giới hạn bind parameter hoặc plan kém. Giới hạn pageSize theo UX/SLA, hoặc dùng temporary table/array/table-valued mechanism phù hợp database trong các job lớn. Query report/export nhiều bản ghi nên có kiến trúc riêng thay vì tăng pageSize vô hạn.
+With page size 20 or 100, `IN` takes a reasonable parameter count. If page sizes up to tens of thousands are allowed, you can hit bind-parameter limits or poor plans. Cap `pageSize` per UX/SLA, or use temporary tables, arrays, or table-valued mechanisms appropriate to your database for large jobs. High-volume reports/exports belong in dedicated architectures rather than raising `pageSize` endlessly.
 
-## 21. Đo đúng hiệu năng, không chỉ đếm số câu SQL
+## 21. Measure Performance Properly, Not Just Statement Counts
 
-Bật SQL logging trong development:
+Enable SQL logging in development:
 
 ~~~yaml
 spring:
@@ -1338,17 +1338,17 @@ logging:
     org.hibernate.orm.jdbc.bind: TRACE
 ~~~
 
-Logger bind parameter có thể chứa ID, email hoặc dữ liệu nhạy cảm. Không bật TRACE mặc định trong production.
+Bind-parameter loggers can expose IDs, emails, or sensitive fields. Do not leave `TRACE` enabled by default in production.
 
-### 21.1. Dấu hiệu hai bước hoạt động đúng
+### 21.1. Signs Two-Step Pagination Is Working Properly
 
-Trong log, mong đợi:
+In logs, expect:
 
-1. Query chọn ID có LIMIT/OFFSET hoặc pagination dialect ở database.
-2. Query fetch theo IN có đúng tập ID của page, **không có LIMIT/OFFSET**.
-3. Không có warning HHH90003004 cho query bước 2.
-4. Không có hàng loạt query lazy N+1 khi map DTO.
-5. Query COUNT (nếu Page) đếm parent với cùng bộ lọc.
+1. The ID query contains database-level `LIMIT`/`OFFSET` or dialect pagination.
+2. The `IN` fetch query targets the exact page IDs, **with no `LIMIT`/`OFFSET`**.
+3. No `HHH90003004` warning on Step 2's query.
+4. No N+1 burst of lazy queries while mapping DTOs.
+5. The `COUNT` query (if `Page`) counts parents under the same filters.
 
 ### 21.2. Hibernate Statistics
 
@@ -1360,7 +1360,7 @@ Statistics statistics = sessionFactory.getStatistics();
 long statementsBefore = statistics.getPrepareStatementCount();
 long loadedBefore = statistics.getEntityLoadCount();
 
-// Gọi service lấy một page đã được cô lập trong test.
+// Invoke the service to fetch one page in an isolated test.
 
 long statementDelta =
     statistics.getPrepareStatementCount() - statementsBefore;
@@ -1368,9 +1368,9 @@ long entityLoadDelta =
     statistics.getEntityLoadCount() - loadedBefore;
 ~~~
 
-Statistics là bộ đếm cấp SessionFactory, có thể thay đổi do các thread khác. Chỉ dùng delta để suy luận rõ trong test cô lập; nó không phải số rows SQL thực tế. Query 1 + Query 2 + count có thể chỉ 3 statements nhưng vẫn nạp nhiều OrderItem nếu một Order có collection khổng lồ.
+`Statistics` counters are `SessionFactory`-wide and can be mutated by other threads. Only use deltas in isolated tests, and note they do not report actual SQL row counts. Query 1 + Query 2 + count may be just 3 statements yet still load huge numbers of `OrderItem`s if one `Order` has a massive collection.
 
-### 21.3. EXPLAIN ANALYZE cho bước 1
+### 21.3. EXPLAIN ANALYZE for Step 1
 
 ~~~sql
 EXPLAIN (ANALYZE, BUFFERS)
@@ -1383,9 +1383,9 @@ ORDER BY o.created_at DESC, o.id DESC
 LIMIT 20;
 ~~~
 
-Theo dõi Index Scan/Seq Scan, Sort, actual rows, buffers và execution time. Database có thể sử dụng index để trả ID theo thứ tự mà không cần sort toàn bộ tập.
+Inspect `Index Scan` vs. `Seq Scan`, `Sort`, actual rows, buffers, and execution time. The database can use the index to return IDs in order without sorting the entire set.
 
-### 21.4. EXPLAIN ANALYZE cho bước 2
+### 21.4. EXPLAIN ANALYZE for Step 2
 
 ~~~sql
 EXPLAIN (ANALYZE, BUFFERS)
@@ -1397,72 +1397,72 @@ WHERE o.id IN (105, 104, 103)
   AND o.deleted_at IS NULL;
 ~~~
 
-Đánh giá:
+Evaluate:
 
-- Có bao nhiêu parent IDs?
-- Database trả bao nhiêu joined rows?
-- Mỗi parent có bao nhiêu child?
-- Có dùng index order_items(order_id) không?
-- Phần lớn thời gian nằm ở bước 1, bước 2 hay map DTO?
+- How many parent IDs?
+- How many joined rows did the database return?
+- How many children per parent?
+- Was the `order_items(order_id)` index used?
+- Is most time spent in Step 1, Step 2, or DTO mapping?
 
-Đừng so sánh “một SQL vs ba SQL” mà không tính actual rows, bytes truyền, hydrate count và heap. EXPLAIN ANALYZE thực sự chạy câu SELECT; chỉ thực hiện trong môi trường/dữ liệu được phép.
+Never compare "one SQL vs. three SQL" without accounting for actual rows, bytes transferred, entity hydrations, and heap. `EXPLAIN ANALYZE` executes the `SELECT`; run only in permitted environments and datasets.
 
-## 22. Kiểm thử đúng bản chất phân trang parent
+## 22. Testing True Parent Pagination Behavior
 
-Tạo fixture có số items rất không đều:
+Seed a fixture with highly uneven item counts:
 
 | Order | createdAt | Items | Status |
 |---:|---|---:|---|
-| 105 | Ngày mới nhất | 3 | PAID |
-| 104 | Mới hơn | 0 | PAID |
-| 103 | Trung bình | 50 | PAID |
-| 102 | Cũ hơn | 1 | PAID |
-| 101 | Cũ nhất | 5 | PAID |
+| 105 | Newest | 3 | PAID |
+| 104 | Newer | 0 | PAID |
+| 103 | Medium | 50 | PAID |
+| 102 | Older | 1 | PAID |
+| 101 | Oldest | 5 | PAID |
 
-Với pageSize=2, pageNumber=0:
+With `pageSize=2`, `pageNumber=0`:
 
 ~~~text
-IDs bước 1 = [105, 104]
+Step 1 IDs = [105, 104]
 Page content IDs = [105, 104]
-Order 105: đầy đủ 3 items
-Order 104: collection rỗng
+Order 105: all 3 items
+Order 104: empty collection
 totalElements = 5
 ~~~
 
-Trang tiếp theo:
+Next page:
 
 ~~~text
-IDs bước 1 = [103, 102]
+Step 1 IDs = [103, 102]
 Page content IDs = [103, 102]
-Order 103: đầy đủ 50 items
-Order 102: đầy đủ 1 item
+Order 103: all 50 items
+Order 102: 1 item
 totalElements = 5
 ~~~
 
-### 22.1. Đừng chỉ assert số lượng parent
+### 22.1. Do Not Assert Only Parent Count
 
-Một query phân trang trong memory vẫn có thể trả 2 parent đúng và 3/0 items đầy đủ. Test chỉ kiểm tra content.size()==2 không chứng minh database đã phân trang ở bước 1. Cần kết hợp assert nội dung với SQL logging/fail fast/counter hay công cụ capture SQL.
+An in-memory paginated query can still return 2 parents and complete 3/0 items. A test checking only `content.size() == 2` does not prove the database paginated Step 1. Pair content assertions with SQL logging, fail-fast settings, counters, or SQL capture utilities.
 
-### 22.2. Ma trận test
+### 22.2. Test Matrix
 
-| Case | Điều cần kiểm tra |
+| Case | What to verify |
 |---|---|
-| Page đầu, page giữa, page cuối | IDs đúng thứ tự, không trùng, đúng size nếu có đủ dữ liệu |
-| Page vượt quá cuối | Content rỗng nhưng totalElements vẫn phản ánh toàn tập |
-| Parent không có items | Vẫn xuất hiện, items rỗng |
-| Parent có rất nhiều items | Items đầy đủ, không bị cắt theo pageSize |
-| Nhiều parent cùng createdAt | Tie-breaker ID ổn định |
-| Query fetch trả thứ tự khác query IDs | Service khôi phục đúng thứ tự ban đầu |
-| IDs rỗng | Không gọi fetch IN rỗng |
-| Child filter có nhiều item match một Order | Parent chỉ chiếm một vị trí trong page |
-| Count filter theo child | COUNT đúng số parent, không phải số item |
-| Tenant khác | Không trả Order ngoài phạm vi |
-| Soft-deleted Order | Không xuất hiện theo contract |
-| Collection lớn | Đo heap và actual rows, không chỉ số SELECT |
-| Hibernate fail fast bật | Không có pagination over collection fetch ở query hợp lệ |
-| Dữ liệu đổi giữa hai SELECT | Behavior được xác định và test concurrency khi cần |
+| First, middle, last pages | IDs in order, no duplicates, expected size when data suffices |
+| Page past the end | Empty content while `totalElements` still reflects full set |
+| Parent with zero items | Still appears with an empty item list |
+| Parent with many items | All items loaded, never truncated by `pageSize` |
+| Multiple parents sharing `createdAt` | ID tie-breaker produces stable order |
+| Fetch query returns different order than ID query | Service restores initial ID ordering |
+| Empty IDs | Skips empty `IN` fetch query |
+| Child filter matching multiple items per `Order` | Parent occupies only one page slot |
+| Count with child filter | `COUNT` counts parents, not items |
+| Other tenant | Out-of-scope orders never returned |
+| Soft-deleted `Order` | Excluded per contract |
+| Large collections | Measure heap and actual rows, not just `SELECT` count |
+| Hibernate fail-fast enabled | No pagination-over-collection-fetch on valid queries |
+| Data changes between two `SELECT`s | Behavior defined and concurrency-tested if needed |
 
-### 22.3. Skeleton integration test
+### 22.3. Integration Test Skeleton
 
 ~~~java
 @SpringBootTest
@@ -1472,152 +1472,152 @@ class OrderTwoPhasePageTest {
     @Test
     void pageParentsThenLoadCompleteItemCollections() {
         // Arrange:
-        // Persist Order 105 với 3 items,
-        // Order 104 với 0 items,
-        // Order 103 với 50 items,
-        // cùng các Order khác.
-        // Flush/commit fixture và dùng persistence context mới.
+        // Persist Order 105 with 3 items,
+        // Order 104 with 0 items,
+        // Order 103 with 50 items,
+        // plus additional Orders.
+        // Flush/commit fixture and use a fresh persistence context.
 
         Page<OrderPageRow> page =
             orderPageService.findPaidOrders(
                 trustedTenantId, 0, 2);
 
         // Assert:
-        // page.content IDs là [105, 104].
-        // Order 105 có đủ 3 items.
-        // Order 104 vẫn xuất hiện với list rỗng.
-        // totalElements phản ánh đúng số Order PAID của tenant.
-        // SQL query IDs có pagination tại database.
+        // page.content IDs are [105, 104].
+        // Order 105 has all 3 items.
+        // Order 104 still appears with an empty list.
+        // totalElements reflects all PAID Orders for the tenant.
+        // The ID SQL query performs database-level pagination.
     }
 }
 ~~~
 
-Đây là skeleton mô tả fixture và assertion, không phải test hoàn chỉnh có data setup/import/trustedTenantId. Nên dùng PostgreSQL Testcontainers hoặc một database tương ứng production để kiểm tra chính xác dialect/pagination/logging; H2 có thể khác SQL syntax và execution plan.
+This is a skeleton illustrating fixtures and assertions, not a standalone test with setup, imports, or `trustedTenantId`. Use PostgreSQL Testcontainers or a production-equivalent database to verify dialect, pagination, and logging accurately; H2 can differ in SQL syntax and execution plans.
 
-### 22.4. Kiểm thử N+1 và mapping DTO
+### 22.4. Testing N+1 and DTO Mapping
 
-Sau query fetch, mapper chỉ truy cập các thuộc tính đã được tải của Order/OrderItem. Nếu thêm i.getProduct().getName() mà product là LAZY, mapper có thể phát query riêng cho từng Product và tạo N+1. Test cần ghi số statements khi map DTO; có thể bổ sung fetch to-one Product trong query thứ hai khi cardinality phù hợp hoặc dùng projection/batch fetching.
+After fetching, the mapper must read only already-loaded properties of `Order`/`OrderItem`. Adding `i.getProduct().getName()` when `product` is `LAZY` causes the mapper to fire separate queries per `Product` and reintroduce N+1. Tests should track statement counts during DTO mapping; add a to-one fetch for `Product` in the second query when cardinality allows, or use projections/batch fetching.
 
-## 23. Lỗi thực tế và cách khắc phục
+## 23. Practical Errors and Fixes
 
-| Triệu chứng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Fix |
 |---|---|---|
-| Page 20 nhưng database gửi hàng chục nghìn rows | Collection fetch join + Pageable trên toàn tập | Page IDs trước, fetch theo IN sau |
-| Cảnh báo HHH90003004 | Hibernate đang pagination in memory | Bật fail fast và sửa query |
-| DISTINCT vẫn chậm | SQL vẫn trả nhiều hàng child | Đổi fetch strategy, không dựa vào DISTINCT |
-| Page có ít Order dù LIMIT 20 | LIMIT áp dụng cho joined rows/duplicate IDs | Chỉ page parent ID không nhân bản |
-| Collection của Order cuối bị thiếu | SQL LIMIT cắt fetch child | Query fetch thứ hai không có LIMIT |
-| Order không có items biến mất | Dùng INNER JOIN FETCH | Dùng LEFT JOIN FETCH |
-| Trang sort sai sau khi fetch | IN không bảo toàn thứ tự ID | Map theo ID rồi duyệt IDs bước 1 |
-| COUNT lớn hơn số đơn | JOIN to-many nhân rows | COUNT parent/EXISTS/count distinct đúng semantics |
-| Product filter làm duplicate Order IDs | JOIN items ở query ID | Dùng EXISTS hoặc GROUP BY parent |
-| Không thể fetch hai bag | MultipleBagFetchException | Chia fetch collection thành nhiều query |
-| Query 2 quá lớn dù pageSize nhỏ | Một parent có collection cực lớn | Child page riêng/DTO aggregate |
-| Có query N+1 khi serialize JSON | Map DTO truy cập association LAZY chưa tải | Fetch cần thiết trong transaction hoặc projection |
-| Hai SELECT thấy dữ liệu khác nhau | Concurrent write + READ COMMITTED | Chấp nhận/retry/isolation phù hợp |
-| Trang thiếu Order sau fetch | Parent bị xóa/soft delete hoặc JOIN/filter sai | Xác định snapshot semantics, kiểm tra filter |
-| Cross-tenant IDs bị trả | Thiếu ràng buộc tenant | Dùng auth tenant ở cả hai bước |
-| PageRequest size+1 làm lệch offset | Offset tính theo size mới | Giữ offset theo pageSize thật hoặc dùng Slice đúng |
-| Trang sâu chậm | OFFSET lớn | Keyset ID pagination |
-| Thêm EntityGraph collection vẫn warning | Fetch plan có to-many join | Không dùng collection graph trên query có limit |
+| Page of 20 triggers DB returning tens of thousands of rows | Collection fetch join + `Pageable` across all data | Page IDs first, fetch via `IN` second |
+| Warning `HHH90003004` | Hibernate paginating in memory | Enable fail-fast and redesign query |
+| `DISTINCT` still slow | SQL still transfers many child rows | Change fetch strategy; do not rely on `DISTINCT` |
+| Page has fewer orders despite `LIMIT 20` | `LIMIT` applied to joined rows or duplicate IDs | Paginate un-multiplied parent IDs only |
+| Last `Order`'s collection truncated | SQL `LIMIT` cut child fetch | Fetch query must have no `LIMIT` |
+| Orders without items vanish | Used `INNER JOIN FETCH` | Use `LEFT JOIN FETCH` |
+| Wrong page sort after fetching | `IN` does not preserve ID order | Map by ID and iterate Step 1 IDs |
+| `COUNT` exceeds order count | To-many `JOIN` multiplied rows | Count parents/`EXISTS`/`count distinct` accurately |
+| Product filter duplicates `Order` IDs | Joined `items` in ID query | Use `EXISTS` or `GROUP BY` parent |
+| Cannot fetch two bags | `MultipleBagFetchException` | Split collection fetches across queries |
+| Query 2 huge despite small `pageSize` | One parent has a massive collection | Paginate children separately or aggregate DTOs |
+| N+1 queries during JSON serialization | DTO mapper hit unloaded `LAZY` associations | Fetch inside transaction or project directly |
+| Two `SELECT`s see different data | Concurrent writes + `READ COMMITTED` | Accept/retry or choose appropriate isolation |
+| Missing `Order` after fetch | Parent deleted/soft-deleted or bad join/filter | Define snapshot semantics and inspect filters |
+| Cross-tenant IDs returned | Missing tenant filter | Enforce auth tenant on both steps |
+| `PageRequest` `size + 1` shifts offset | Offset computed from larger size | Compute offset from real `pageSize` or use `Slice` properly |
+| Deep pages slow | Large `OFFSET` | Keyset ID pagination |
+| Adding collection `EntityGraph` still warns | Fetch plan triggers to-many join | Never use collection graph on limited query |
 
-## 24. Bài thực hành tổng hợp
+## 24. Comprehensive Practice Exercises
 
-### Bài A — Tái hiện pagination in memory
+### Exercise A — Reproducing In-Memory Pagination
 
-1. Tạo 100 Order với số items từ 0 đến 100.
-2. Viết query SELECT DISTINCT Order LEFT JOIN FETCH items có Pageable.
-3. Quan sát SQL và cảnh báo HHH90003004.
-4. Bật hibernate.query.fail_on_pagination_over_collection_fetch=true.
-5. Ghi nhận exception để xác nhận vấn đề có thể được phát hiện sớm.
+1. Create 100 orders with item counts from 0 to 100.
+2. Write `SELECT DISTINCT Order LEFT JOIN FETCH items` with `Pageable`.
+3. Observe SQL and `HHH90003004` warning.
+4. Enable `hibernate.query.fail_on_pagination_over_collection_fetch=true`.
+5. Confirm the exception catches the issue early.
 
-### Bài B — Chuyển sang hai bước
+### Exercise B — Switching to Two Steps
 
-1. Viết query lấy Order IDs theo createdAt DESC, id DESC.
-2. Gọi setFirstResult/setMaxResults hoặc Pageable **chỉ trên query ID**.
-3. Viết query fetch items theo danh sách IDs.
-4. Không đặt limit ở query fetch.
-5. Map Order theo ID rồi tái dựng thứ tự theo query đầu.
-6. Assert mỗi Order có đầy đủ items.
+1. Write a query selecting `Order` IDs ordered by `createdAt DESC, id DESC`.
+2. Apply `setFirstResult`/`setMaxResults` or `Pageable` **only on the ID query**.
+3. Write the query fetching items for the ID list.
+4. Omit limits on the fetch query.
+5. Map orders by ID and rebuild order from the first query.
+6. Assert every `Order` has complete items.
 
-### Bài C — Thêm bộ lọc collection
+### Exercise C — Adding a Collection Filter
 
-1. Thêm OrderItem.productId hoặc association Product.
-2. Tìm Order chứa ít nhất một item của Product 900.
-3. Cho một Order có nhiều item Product 900.
-4. So sánh ID query dùng JOIN và ID query dùng EXISTS.
-5. Đảm bảo mỗi Order chỉ chiếm một vị trí trong page.
-6. Viết count query dùng cùng predicate EXISTS.
+1. Add `OrderItem.productId` or a `Product` association.
+2. Find orders containing at least one item for Product 900.
+3. Give one order multiple items for Product 900.
+4. Compare an ID query using `JOIN` vs. an ID query using `EXISTS`.
+5. Ensure each `Order` occupies only one page slot.
+6. Write the count query using the same `EXISTS` predicate.
 
-### Bài D — Page và Slice
+### Exercise D — Page and Slice
 
-1. Tạo Page đầy đủ totalElements bằng count query.
-2. Thử page vượt trang cuối.
-3. Tạo Slice đọc pageSize+1 IDs để xác định hasNext.
-4. Chứng minh offset vẫn phải tính theo pageSize hiển thị.
-5. Đo thời gian count khi số Order lớn.
+1. Build a `Page` with `totalElements` from the count query.
+2. Test a page past the end.
+3. Build a `Slice` fetching `pageSize + 1` IDs to compute `hasNext`.
+4. Prove the offset must still use the displayed `pageSize`.
+5. Measure count duration as order volume grows.
 
-### Bài E — Keyset pagination
+### Exercise E — Keyset Pagination
 
-1. Tạo nhiều Order có createdAt trùng nhau.
-2. Viết cursor (lastCreatedAt, lastId).
-3. Query ID trang kế tiếp bằng điều kiện keyset.
-4. Fetch graph theo IDs như cũ.
-5. Khi filter/sort đổi, vô hiệu hóa cursor cũ.
-6. Quan sát tác động insert mới giữa hai request.
+1. Create multiple orders sharing identical `createdAt`.
+2. Build cursor `(lastCreatedAt, lastId)`.
+3. Query the next page's IDs using keyset predicates.
+4. Fetch the graph by IDs as before.
+5. Invalidate old cursors when filters/sorts change.
+6. Observe the effect of new inserts between requests.
 
-### Bài F — Đo hiệu năng
+### Exercise F — Measuring Performance
 
-1. Log SQL của query join+pagination cũ.
-2. Log SQL của query ID và fetch mới.
-3. Ghi số rows, entity loads, heap và thời gian.
-4. EXPLAIN ANALYZE query ID với/không có index.
-5. Tạo một Order có 50.000 items, xác định giới hạn còn lại của two-step.
-6. Thay fetch collection bằng child pagination hoặc aggregate trong trường hợp đó.
+1. Log SQL for the old join+pagination query.
+2. Log SQL for the new ID and fetch queries.
+3. Record rows, entity loads, heap, and latency.
+4. Run `EXPLAIN ANALYZE` on the ID query with and without an index.
+5. Create an order with 50,000 items and identify the remaining limit of two-step loading.
+6. Replace collection fetching with child pagination or aggregates for that case.
 
-### Bài G — Concurrency và bảo mật
+### Exercise G — Concurrency and Security
 
-1. Thử soft delete Order giữa query ID và query fetch.
-2. So sánh behavior trong READ COMMITTED và REPEATABLE READ khi phù hợp.
-3. Thử tenant khác và đảm bảo không đọc được Order.
-4. Đảm bảo query fetch luôn nhận IDs từ query đã kiểm soát quyền.
-5. Ghi rõ contract API khi một Order biến mất giữa hai bước.
+1. Soft-delete an `Order` between the ID query and fetch query.
+2. Compare `READ COMMITTED` vs. `REPEATABLE READ` behavior where applicable.
+3. Test another tenant and confirm its orders cannot be read.
+4. Ensure the fetch query only accepts IDs from an authorization-checked query.
+5. Document the API contract when an `Order` disappears between steps.
 
-## 25. Checklist trước khi triển khai
+## 25. Pre-Implementation Checklist
 
-1. **Đơn vị phân trang** là parent hay child? Có thật sự cần tải toàn bộ collection không?
-2. Query đầu chỉ trả **một hàng cho mỗi parent ID** không?
-3. Query ID có **ORDER BY ổn định với tie-breaker** không?
-4. Filter theo child có dùng EXISTS hoặc cách tránh duplicate root không?
-5. LIMIT/OFFSET có thật sự được database áp dụng ở **query ID** không?
-6. Query fetch theo IDs có **không dùng Pageable/limit** không?
-7. Query fetch dùng LEFT JOIN để giữ parent có collection rỗng không?
-8. Đã xử lý **danh sách ID rỗng** trước khi gọi IN chưa?
-9. Thứ tự kết quả có được phục hồi từ danh sách IDs không?
-10. Count query có đúng cùng bộ lọc và đếm **parent**, không đếm child không?
-11. Nếu dùng Slice, đã lấy thêm một ID mà không làm sai offset chưa?
-12. Nếu có nhiều collections, đã tránh join nhân chéo và MultipleBagFetchException chưa?
-13. Nếu một collection rất lớn, đã cân nhắc child page/aggregate/DTO chưa?
-14. Tenant/authorization/soft delete có được giữ ở cả các bước cần thiết không?
-15. Đồng thời ghi dữ liệu giữa hai SELECT có được xử lý theo contract không?
-16. Đã đo SQL rows, ORM entity loads, heap và latency chứ không chỉ đếm SELECT chưa?
-17. Đã bật fail fast trong môi trường phù hợp để ngăn regression không?
-18. Đã viết integration test với parent 0 items, nhiều items, IDs trùng filter và sort tie chưa?
+1. Is the **unit of pagination** parent or child? Do we truly need to load entire collections?
+2. Does the first query return **one row per parent ID**?
+3. Does the ID query have a **stable `ORDER BY` with a tie-breaker**?
+4. Do child filters use `EXISTS` or avoid duplicate roots?
+5. Are `LIMIT`/`OFFSET` actually executed by the database on the **ID query**?
+6. Does the ID-based fetch query **omit `Pageable`/limits**?
+7. Does the fetch query use `LEFT JOIN` to retain parents with empty collections?
+8. Is an **empty ID list** handled before calling `IN`?
+9. Is result order restored from the ID list?
+10. Does the count query share the exact filters and count **parents**, not children?
+11. If using `Slice`, did fetching one extra ID preserve the real offset?
+12. With multiple collections, did you avoid Cartesian joins and `MultipleBagFetchException`?
+13. If one collection can be huge, did you consider child paging, aggregates, or DTOs?
+14. Are tenant, authorization, and soft-delete filters enforced on all required steps?
+15. Are concurrent writes between the two `SELECT`s handled per contract?
+16. Have you measured SQL rows, ORM entity loads, heap, and latency rather than just `SELECT` counts?
+17. Is fail-fast enabled in appropriate environments to catch regressions?
+18. Are integration tests covering 0-item parents, many-item parents, duplicate filter hits, and tied sort keys?
 
-## 26. Nguyên tắc ghi nhớ
+## 26. Principles to Remember
 
-**Phân trang hai bước theo định danh** nghĩa là **phân trang entity gốc trước, tải tập hợp sau**.
+**Two-step ID-first pagination** means **paginate root entities first, load collections second**.
 
-- Collection fetch join làm một parent có thể tương ứng nhiều hàng SQL.
-- LIMIT/OFFSET trực tiếp trên hàng join không bảo đảm page parent đầy đủ và có thể cắt child.
-- Hibernate có thể phân trang trong bộ nhớ để tránh collection bị cắt, dẫn tới việc tải quá nhiều dữ liệu.
-- Bước 1 chỉ lấy page IDs theo filter/sort ổn định, để database giới hạn đúng parent.
-- Bước 2 fetch toàn bộ collection cho tập ID đó bằng IN, **không pagination**.
-- IN không bảo toàn thứ tự, nên phải dựng thứ tự page theo IDs của bước 1.
-- COUNT nếu cần là query riêng và phải đếm đúng parent với cùng bộ lọc.
-- EXISTS phù hợp khi lọc parent theo điều kiện tồn tại child vì tránh duplicate IDs.
-- Hai bước không giải quyết mọi vấn đề: một collection cực lớn hoặc nhiều collections join cùng lúc vẫn có thể tốn rất nhiều rows.
-- Transaction read-only không tự tạo cùng snapshot ở mọi isolation; cần chọn semantics nhất quán phù hợp.
-- SQL log, fail fast, execution plan và kiểm thử có cardinality lệch là các công cụ cần thiết để xác nhận.
+- Collection fetch joins allow one parent to span multiple SQL rows.
+- `LIMIT`/`OFFSET` directly on joined rows cannot guarantee complete parent pages and can slice collections.
+- Hibernate may paginate in memory to avoid slicing collections, causing excessive data loading.
+- Step 1 fetches only page IDs using stable filters/sorts so the database bounds the right parents.
+- Step 2 fetches full collections for that ID set via `IN`, **with no pagination**.
+- `IN` does not preserve order, so rebuild page order from Step 1's ID list.
+- `COUNT`, if needed, is a separate query counting parents under identical filters.
+- `EXISTS` fits filtering parents by child existence because it avoids duplicate IDs.
+- Two-step loading does not solve everything: one massive collection or multiple simultaneous collection joins still generate huge row counts.
+- Read-only transactions do not guarantee identical snapshots across all isolation levels; pick appropriate consistency semantics.
+- SQL logs, fail-fast checks, execution plans, and skewed-cardinality tests are essential to verify correctness.
 
-Một trang 20 Order chỉ thật sự là một trang nhỏ khi **database quyết định đúng 20 Order nào thuộc trang trước**, rồi Hibernate mới tải phần dữ liệu con của chính 20 Order đó. Tách hai công việc theo định danh giúp giữ collection đầy đủ, duy trì thứ tự phân trang và tránh chi phí tăng theo toàn bộ số parent của hệ thống.
+A 20-`Order` page is only truly small when **the database decides which 20 `Order`s belong on the page first**, and Hibernate then fetches child data solely for those 20 `Order`s. Separating the two tasks by identifier keeps collections intact, preserves page order, and prevents cost from scaling with the total number of parents in the system.

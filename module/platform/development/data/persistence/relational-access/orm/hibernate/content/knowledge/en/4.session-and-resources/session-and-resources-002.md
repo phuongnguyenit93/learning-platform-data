@@ -1,78 +1,78 @@
-# Hibernate `Session` không an toàn để dùng đồng thời và cách chọn phạm vi tồn tại
+# Hibernate `Session` Is Not Thread-Safe and How to Choose Its Lifetime Scope
 
-Trong Hibernate ORM, `Session` là điểm vào để đọc, tạo, thay đổi và xóa các entity. Nó còn quản lý **persistence context** (bộ nhớ theo dõi entity), các thay đổi chờ đồng bộ và hoạt động JDBC liên quan. Vì vậy, vòng đời của `Session` phải đi cùng một **đơn vị công việc (unit of work)** có ranh giới rõ ràng. Lỗi thiết kế thường gặp là lưu một `Session` vào singleton, chia sẻ nó cho nhiều request hoặc truyền nó vào các tác vụ chạy song song.
+In Hibernate ORM, `Session` is the entry point for reading, creating, modifying, and deleting entities. It also manages the **persistence context** (the memory tracking entities), pending changes awaiting synchronization, and related JDBC operations. Therefore, the lifecycle of a `Session` must align with a clearly bounded **unit of work**. A common design mistake is storing a `Session` in a singleton, sharing it across multiple requests, or passing it into tasks running in parallel.
 
-Quy tắc nền tảng của bài này: **`Session` không thread-safe; một `Session` phải được sử dụng tuần tự trong phạm vi một đơn vị công việc được quản lý rõ ràng.** `SessionFactory` thì được thiết kế để tái sử dụng giữa các luồng. Tài liệu sử dụng thuật ngữ của Hibernate ORM 6.x; các khái niệm tương ứng áp dụng cho `jakarta.persistence.EntityManager`, nhưng cách framework quản lý tài nguyên có thể khác tùy tích hợp.
+The foundational rule of this lesson: **a `Session` is not thread-safe; a single `Session` must be used sequentially within an explicitly managed unit of work.** `SessionFactory`, by contrast, is designed to be reused across threads. This document uses Hibernate ORM 6.x terminology; the corresponding concepts apply to `jakarta.persistence.EntityManager`, though how a framework manages resources may vary depending on integration.
 
-## 1. Phân biệt `SessionFactory`, `Session`, transaction và persistence context
+## 1. Distinguishing `SessionFactory`, `Session`, Transaction, and Persistence Context
 
-| Khái niệm | Vai trò | Vòng đời điển hình | Dùng đồng thời giữa các luồng? |
+| Concept | Role | Typical Lifecycle | Concurrent use across threads? |
 | --- | --- | --- | --- |
-| `SessionFactory` | Chứa cấu hình và mô hình ánh xạ đã biên dịch; tạo `Session`; quản lý dịch vụ dùng chung | Khởi tạo một lần cho một persistence unit/cấu hình, đóng khi ứng dụng dừng | **Có**; được thiết kế để chia sẻ |
-| `Session` | Cung cấp các thao tác ORM, quản lý một persistence context và phối hợp đồng bộ với DB | Một unit of work, thường tương ứng một transaction nghiệp vụ | **Không**; không được dùng đồng thời |
-| Persistence context | Giữ các entity đang managed, identity map, snapshot/trạng thái phục vụ dirty checking | Gắn với một `Session`/`EntityManager` cụ thể | **Không**; kế thừa ràng buộc của session |
-| Transaction | Định ra ranh giới commit/rollback để các thao tác dữ liệu nhất quán | Một thao tác nghiệp vụ hoặc một phần của nó | Không được giả định có thể tự do chuyển qua nhiều thread |
-| JDBC connection | Kết nối vật lý tới DB, thường do pool cung cấp; Hibernate lấy và trả theo chính sách sử dụng connection | Có thể ngắn hơn hoặc khác vòng đời `Session` | Không tự suy ra khả năng chia sẻ từ việc DB driver hỗ trợ kết nối |
+| `SessionFactory` | Holds configuration and compiled mapping model; creates `Session`; manages shared services | Initialized once per persistence unit/configuration, closed on application shutdown | **Yes**; designed to be shared |
+| `Session` | Provides ORM operations, manages a persistence context, and coordinates DB synchronization | One unit of work, usually corresponding to one business transaction | **No**; must not be used concurrently |
+| Persistence context | Holds managed entities, identity map, snapshots/state for dirty checking | Tied to a specific `Session`/`EntityManager` | **No**; inherits the session's constraint |
+| Transaction | Defines commit/rollback boundaries so data operations are consistent | One business operation or part of it | Must not be assumed freely transferable across threads |
+| JDBC connection | Physical connection to the DB, usually supplied by a pool; Hibernate acquires and releases per connection handling policy | May be shorter than or differ from `Session` lifecycle | Do not infer shareability just because the DB driver supports connections |
 
-Một `Session` có thể tồn tại qua nhiều transaction trong một vài mô hình chuyên biệt; ngược lại, mở `Session` **không tự động** bắt đầu transaction. Vì vậy không nên xem các khái niệm này là một. Trong ứng dụng web thông thường, **ràng buộc transaction nghiệp vụ làm ranh giới mặc định cho persistence context** là lựa chọn dễ hiểu và dễ bảo trì.
+A `Session` can span multiple transactions in certain specialized models; conversely, opening a `Session` **does not automatically** start a transaction. Hence these concepts must not be treated as identical. In typical web applications, **using a business transaction as the default boundary for a persistence context** is an easy-to-understand and maintainable choice.
 
 ```mermaid
 flowchart TD
-    SF[SessionFactory dùng chung] --> S1[Session của yêu cầu A]
-    SF --> S2[Session của yêu cầu B]
-    SF --> S3[Session của tác vụ nền C]
+    SF[Shared SessionFactory] --> S1[Session for request A]
+    SF --> S2[Session for request B]
+    SF --> S3[Session for background task C]
     S1 --> P1[Persistence context A]
     S2 --> P2[Persistence context B]
     S3 --> P3[Persistence context C]
-    P1 --> DB[(Database qua JDBC/pool)]
+    P1 --> DB[(Database via JDBC/pool)]
     P2 --> DB
     P3 --> DB
 ```
 
-Sơ đồ thể hiện **ba `Session` độc lập**, dù cùng đến từ một `SessionFactory`. Session A và B có thể đọc cùng một hàng dữ liệu nhưng giữ **hai đối tượng managed và hai tập trạng thái theo dõi khác nhau**. Đồng bộ tính nhất quán giữa chúng là vấn đề transaction, isolation, optimistic/pessimistic locking của database và ORM; nó không biến một session thành công cụ phối hợp giữa các luồng.
+The diagram shows **three independent `Session` instances**, even though they originate from one `SessionFactory`. Session A and B can read the same data row while holding **two different managed objects and two separate sets of tracked state**. Synchronizing consistency between them is a matter of database and ORM transactions, isolation, and optimistic/pessimistic locking; it does not turn a session into a cross-thread coordination tool.
 
-## 2. Tại sao `Session` không thread-safe?
+## 2. Why Is `Session` Not Thread-Safe?
 
-### 2.1. Session giữ trạng thái có thể thay đổi
+### 2.1. Session Holds Mutable State
 
-`Session` không chỉ là lớp bọc `Connection` hay một đối tượng DAO stateless. Hibernate quản lý nhiều cấu trúc thay đổi trong quá trình sử dụng:
+`Session` is not merely a wrapper around `Connection` or a stateless DAO object. Hibernate manages several mutable structures during its usage:
 
-- **First-level cache/identity map:** trong cùng persistence context, cùng một entity key thường tương ứng cùng một đối tượng Java managed.
-- **Entity entries và snapshots:** ghi nhận trạng thái cần thiết để thực hiện dirty checking, optimistic locking và cập nhật dữ liệu.
-- **Action queue:** tập hợp/thứ tự các thao tác insert, update, delete được thực thi khi flush.
-- **Collection state:** theo dõi collection được quản lý, lazy initialization và thay đổi của quan hệ.
-- **Cơ chế truy vấn và tài nguyên JDBC:** tham gia tải dữ liệu, bind tham số, flush và điều phối công việc trong transaction.
+- **First-level cache/identity map:** within the same persistence context, the same entity key normally maps to the same managed Java object.
+- **Entity entries and snapshots:** record the state needed to perform dirty checking, optimistic locking, and data updates.
+- **Action queue:** the set/order of insert, update, and delete actions executed during flush.
+- **Collection state:** tracks managed collections, lazy initialization, and association modifications.
+- **Query execution and JDBC resources:** participates in loading data, binding parameters, flushing, and coordinating work within a transaction.
 
-Các cấu trúc trên được tối ưu cho quy trình **một luồng truy cập tại một thời điểm theo mô hình sử dụng tuần tự**, không có cam kết đồng bộ để hai luồng cùng thao tác.
+These structures are optimized for a workflow where **one thread accesses them at a time under a sequential usage model**, with no synchronization guarantees for two threads operating together.
 
-Ví dụ, hai thread cùng lấy entity từ một `Session` và thay đổi các trường khác nhau không phải là hai transaction độc lập. Chúng đang tác động tới **cùng entity managed và cùng persistence context**. Hibernate có thể không nhìn thấy chuỗi thay đổi theo cách mà người viết chương trình mong đợi; việc flush hoặc tải lazy association có thể giao thoa với thay đổi của thread kia.
+For example, two threads fetching an entity from the same `Session` and modifying different fields are not two independent transactions. They are mutating **the same managed entity and the same persistence context**. Hibernate may not observe the sequence of changes in the way the programmer expects; flushing or loading a lazy association may interfere with the other thread's mutations.
 
-### 2.2. Những hậu quả dễ quan sát
+### 2.2. Observable Consequences
 
-Khi chia sẻ một `Session` giữa nhiều luồng, chương trình có thể gặp:
+When sharing a `Session` across multiple threads, a program may encounter:
 
-- Thao tác `flush()`/`clear()` ở một luồng ảnh hưởng entity đang được luồng khác xử lý.
-- Entity và collection bị thay đổi trong lúc Hibernate duyệt trạng thái để đồng bộ xuống database.
-- Cơ chế lazy loading hoặc JDBC statement xung đột về trạng thái tài nguyên.
-- Một luồng `commit()`, `rollback()` hay `close()` khiến luồng khác thất bại giữa chừng.
-- Kết quả nghiệp vụ khó dự đoán hoặc lỗi chỉ xảy ra dưới tải cao; không nhất thiết có exception báo rõ “Session used concurrently”.
+- `flush()`/`clear()` calls on one thread affecting entities currently being processed by another thread.
+- Entities and collections being modified while Hibernate iterates over state to synchronize with the database.
+- Lazy loading mechanisms or JDBC statements colliding over resource state.
+- One thread calling `commit()`, `rollback()`, or `close()` causing another thread to fail mid-operation.
+- Unpredictable business results or bugs that only surface under high load; an explicit "Session used concurrently" exception is not guaranteed.
 
-**Không thể giải quyết bản chất bằng cách thêm `synchronized` lên vài lời gọi repository.** Dù khóa có thể tuần tự hóa một số thao tác, vòng đời transaction, ownership của entity, lazy loading, close và tài nguyên đi kèm vẫn khó quản lý. Giải pháp thực tế là **tách `Session`/transaction cho từng công việc độc lập**, và chỉ trao đổi dữ liệu đã được xác định ranh giới.
+**The root issue cannot be fixed by adding `synchronized` onto a few repository calls.** Even if locking serializes certain operations, transaction lifecycles, entity ownership, lazy loading, closing, and accompanying resources remain difficult to manage. The practical solution is to **separate `Session`/transaction for each independent task**, and only exchange clearly bounded data.
 
-### 2.3. Chia sẻ entity cũng khác chia sẻ `Session`
+### 2.3. Sharing Entities Differs from Sharing `Session`
 
-Ngay cả khi mỗi thread dùng session riêng, việc nhiều thread cùng sửa **một đối tượng entity mutable** ngoài heap vẫn phải được kiểm soát như mọi object Java không thread-safe. Tốt nhất là mỗi công việc tải và quản lý entity trong persistence context riêng. Nếu cần truyền kết quả giữa luồng, hãy ưu tiên **ID, DTO bất biến, command/event** và để công việc nhận tự truy xuất dữ liệu trong transaction của nó.
+Even when each thread uses its own session, multiple threads mutating **the same mutable entity object** on the heap still must be controlled like any non-thread-safe Java object. It is best for each task to load and manage entities inside its own persistence context. If results must be passed between threads, prefer **IDs, immutable DTOs, or commands/events** and let the receiving task fetch data in its own transaction.
 
-## 3. Anti-pattern: giữ `Session` trong singleton
+## 3. Anti-Pattern: Holding `Session` in a Singleton
 
-Ví dụ sai:
+Incorrect example:
 
 ```java
 import org.hibernate.Session;
 import org.hibernate.SessionFactory;
 
 public class OrderService {
-    // SAI: một Session bị chia sẻ bởi tất cả request gọi service này.
+    // WRONG: one Session shared across all requests calling this service.
     private final Session session;
 
     public OrderService(SessionFactory sessionFactory) {
@@ -85,9 +85,9 @@ public class OrderService {
 }
 ```
 
-Trong ứng dụng có nhiều request, service thường được dùng chung. Từ đó nhiều thread có thể gọi `find()` đồng thời trên **cùng** session. Session còn có nguy cơ tồn tại quá lâu, tích lũy managed entities, giữ dữ liệu cũ và khó đóng tài nguyên đúng lúc.
+In an application handling many requests, services are normally shared. Consequently, multiple threads can call `find()` concurrently on the **same** session. The session also risks living too long, accumulating managed entities, retaining stale data, and making timely resource closure difficult.
 
-Cách làm đúng với Hibernate native API là giữ **`SessionFactory` dùng chung**, nhưng tạo session trong ranh giới công việc:
+The right approach with the native Hibernate API is to keep a **shared `SessionFactory`**, while creating a session within the task boundary:
 
 ```java
 import org.hibernate.Session;
@@ -119,13 +119,13 @@ public final class OrderService {
 }
 ```
 
-Ở đây mỗi lời gọi `find()` mở session và transaction riêng. Sau khi ra khỏi `try`, session đóng dù xử lý thành công hay thất bại. Phương thức trả về entity ở trạng thái **detached sau khi session đóng**; vì vậy caller không nên giả định có thể truy cập một association chưa được khởi tạo. Trong API thật, có thể trả DTO đã được dựng đầy đủ bên trong transaction để tránh rò rỉ trạng thái lazy loading ra ngoài service.
+Here, each `find()` call opens its own session and transaction. Upon exiting `try`, the session closes regardless of whether execution succeeded or failed. The method returns an entity in a **detached state after the session closes**; therefore, callers should not assume they can access an uninitialized association. In real APIs, a DTO fully constructed inside the transaction can be returned to avoid leaking lazy-loading state outside the service.
 
-> Khi Hibernate phát sinh exception trong quá trình JDBC/ORM, nên rollback transaction và bỏ session hiện tại; không cố tiếp tục sử dụng session như thể persistence context vẫn ở trạng thái hợp lệ.
+> When Hibernate throws an exception during JDBC/ORM operations, you should roll back the transaction and discard the current session; do not attempt to keep using the session as if the persistence context were still in a valid state.
 
-### 3.1. Transaction phải có chủ sở hữu rõ ràng
+### 3.1. A Transaction Must Have a Clear Owner
 
-Nếu một ca sử dụng gồm nhiều thay đổi cần commit cùng nhau, transaction phải bao trùm **cả ca sử dụng**:
+If a use case consists of multiple changes that must commit together, the transaction must span **the entire use case**:
 
 ```java
 public void confirmOrder(Long orderId) {
@@ -137,9 +137,9 @@ public void confirmOrder(Long orderId) {
                 throw new IllegalArgumentException("Order not found: " + orderId);
             }
 
-            order.confirm();            // Thay đổi trạng thái entity managed
+            order.confirm();            // Mutate managed entity state
             session.persist(new AuditEvent(orderId, "CONFIRMED"));
-            tx.commit();                 // Flush/commit các thay đổi trong một transaction
+            tx.commit();                 // Flush/commit changes in one transaction
         } catch (RuntimeException ex) {
             if (tx.isActive()) {
                 tx.rollback();
@@ -150,24 +150,24 @@ public void confirmOrder(Long orderId) {
 }
 ```
 
-`PurchaseOrder#confirm()` và `AuditEvent` ở đây là các thành phần domain **giả định** để minh họa transaction nghiệp vụ. Nếu thay bằng hai repository mà mỗi repository tự mở session rồi tự commit, ta dễ mất tính nguyên tử: bước đầu thành công, bước sau thất bại. Trong một ứng dụng có transaction manager, để lớp service quyết định ranh giới transaction; repository chỉ tham gia vào transaction đó.
+`PurchaseOrder#confirm()` and `AuditEvent` here are **hypothetical** domain components illustrating a business transaction. If replaced by two repositories where each opens its own session and commits independently, atomicity is easily lost: the first step succeeds while the next fails. In an application with a transaction manager, let the service layer define the transaction boundary; repositories merely participate in that transaction.
 
-## 4. Chọn phạm vi tồn tại của `Session` theo đơn vị công việc
+## 4. Choosing `Session` Lifetime Scope by Unit of Work
 
-### 4.1. Các lựa chọn phổ biến
+### 4.1. Common Options
 
-| Phạm vi | Cách sử dụng | Phù hợp khi | Rủi ro / lưu ý |
+| Scope | How It Is Used | Suitable When | Risks / Notes |
 | --- | --- | --- | --- |
-| **Một transaction nghiệp vụ (mặc định nên chọn)** | Mở hoặc lấy session gắn với transaction; commit/rollback và kết thúc phạm vi | Web/API service, xử lý message, business command | Cần chuẩn bị dữ liệu trả về trước khi session đóng; tránh truy cập lazy ngoài transaction. |
-| **Một request HTTP** | Session mở đầu request và đóng cuối request; có thể có transaction ngắn hơn | Một số mô hình ứng dụng web có lý do cụ thể | Dễ tạo phụ thuộc lazy loading vào tầng hiển thị; giữ persistence context lâu hơn transaction; khó nhìn thấy truy vấn ẩn. |
-| **Một công việc nền / message** | Mỗi task hoặc message có session và transaction riêng | Worker, scheduler, queue consumer | Không chia sẻ session giữa worker; cân nhắc idempotency và retry. |
-| **Một chunk của batch** | Xử lý N bản ghi trong session/transaction có giới hạn; flush/clear hoặc tách chunk | Import/export và cập nhật hàng loạt | Quản lý kích thước persistence context, lỗi từng chunk và tính nguyên tử toàn job. |
-| **Một cuộc hội thoại nhiều bước (extended context)** | Giữ persistence context qua nhiều transaction theo thiết kế đặc thù | Stateful workflow thực sự cần theo dõi cùng tập entity qua nhiều bước | Stale state, bộ nhớ, concurrency, version conflict và giải phóng tài nguyên phức tạp. |
-| **Một user session/websocket sống lâu** | Giữ một ORM session theo người dùng hoặc kết nối lâu dài | Thường **không phù hợp** | Request đồng thời, timeout, memory growth, dữ liệu cũ và resource leak. |
+| **One business transaction (recommended default)** | Open or acquire a session bound to the transaction; commit/rollback and end the scope | Web/API services, message processing, business commands | Must prepare return data before session closes; avoid lazy access outside transaction. |
+| **One HTTP request** | Session opens at request start and closes at request end; may have shorter transactions | Certain web application models with specific justification | Easily creates lazy-loading dependencies in the presentation layer; keeps persistence context longer than transaction; hides implicit queries. |
+| **One background job / message** | Each task or message has its own session and transaction | Workers, schedulers, queue consumers | Do not share sessions across workers; consider idempotency and retries. |
+| **One batch chunk** | Process N records in a bounded session/transaction; flush/clear or split chunks | Bulk imports/exports and batch updates | Manage persistence context size, per-chunk failures, and job-wide atomicity. |
+| **One multi-step conversation (extended context)** | Keep persistence context across multiple transactions under a specialized design | Stateful workflows genuinely needing to track the same entity set across steps | Stale state, memory, concurrency, version conflicts, and complex resource cleanup. |
+| **One long-lived user session/websocket** | Keep an ORM session per user or persistent connection | Normally **inappropriate** | Concurrent requests, timeouts, memory growth, stale data, and resource leaks. |
 
-Sự lựa chọn chủ yếu dựa trên **ranh giới nhất quán của nghiệp vụ**: những thao tác nào phải thành công/thất bại cùng nhau, khi nào caller cần kết quả, và ai chịu trách nhiệm đóng tài nguyên. Không nên mở session chỉ vì ứng dụng “còn cần dữ liệu đâu đó” mà chưa biết khi nào đóng.
+The choice primarily depends on **business consistency boundaries**: which operations must succeed or fail together, when the caller needs results, and who is responsible for closing resources. Never open a session simply because the application "might still need data somewhere" without knowing when it will close.
 
-### 4.2. Mô hình mặc định: session/transaction per unit of work
+### 4.2. Default Model: Session/Transaction per Unit of Work
 
 ```mermaid
 sequenceDiagram
@@ -175,42 +175,42 @@ sequenceDiagram
     participant S as Application Service
     participant H as Hibernate Session
     participant DB as Database
-    C->>S: Xử lý một yêu cầu nghiệp vụ
-    S->>H: Mở/lấy Session; begin transaction
-    S->>H: Load và thay đổi entity
-    H->>DB: SQL SELECT khi cần
+    C->>S: Handle a business request
+    S->>H: Open/obtain Session; begin transaction
+    S->>H: Load and mutate entities
+    H->>DB: SQL SELECT when needed
     S->>H: Commit
     H->>DB: Flush DML; commit transaction
-    S->>H: Đóng/kết thúc phạm vi Session
-    S-->>C: DTO/kết quả
+    S->>H: Close/end Session scope
+    S-->>C: DTO/result
 ```
 
-Trong mô hình này, một `Session` phục vụ một luồng thao tác có chủ sở hữu rõ ràng; **nhiều lời gọi repository có thể tham gia chung một session và transaction** nếu được điều phối đúng. “Session per transaction” là mô hình thường gặp, nhưng tên gọi không có nghĩa cứ gọi `openSession()` là một transaction đã được tạo.
+In this model, one `Session` serves one flow of operations with clear ownership; **multiple repository calls can participate in the same session and transaction** if properly coordinated. "Session per transaction" is a common pattern, though the name does not mean calling `openSession()` automatically creates a transaction.
 
-### 4.3. Vì sao session per request cần cân nhắc kỹ?
+### 4.3. Why Session per Request Requires Careful Consideration
 
-Mô hình **Open Session in View (OSIV)** duy trì khả năng truy cập session trong quá trình render response, có thể cho phép lazy loading ở tầng controller/view. Nhưng nó tạo những hệ quả khó quan sát:
+The **Open Session in View (OSIV)** pattern keeps the session accessible during response rendering, potentially allowing lazy loading in the controller/view layer. However, it produces hard-to-observe side effects:
 
-- Controller hoặc serializer có thể phát sinh thêm SQL khi duyệt quan hệ entity; nhiều lần tải lazy dễ dẫn tới **N+1 queries**.
-- Khi transaction nghiệp vụ đã kết thúc, việc tải dữ liệu trong phần còn lại của request có thể diễn ra trong các điều kiện transaction/connection khác với ý định nghiệp vụ ban đầu.
-- Persistence context sống lâu hơn, khiến việc trả response và tốc độ client ảnh hưởng thời gian lưu giữ trạng thái ORM; resource usage phụ thuộc cấu hình connection handling.
-- Entity được serialize trực tiếp có thể làm lộ quá nhiều thuộc tính, dẫn đến vòng lặp quan hệ và truy vấn bất ngờ.
+- Controllers or serializers can trigger extra SQL when traversing entity associations; repeated lazy loads easily lead to **N+1 queries**.
+- Once the business transaction has ended, loading data during the rest of the request may occur under different transaction/connection conditions than originally intended.
+- The persistence context lives longer, making response generation and client speed affect ORM state retention; resource usage depends on connection handling configuration.
+- Directly serializing entities can expose too many fields, causing circular association references and unexpected queries.
 
-Ưu tiên thiết kế **fetch plan rõ ràng** (`join fetch`, entity graph, projection phù hợp) và tạo DTO bên trong transaction. OSIV không mặc định sai trong mọi hệ thống, nhưng cần là một lựa chọn có chủ đích, có đo lường truy vấn và ranh giới dữ liệu rõ ràng.
+Prefer designing **explicit fetch plans** (`join fetch`, entity graphs, suitable projections) and building DTOs inside the transaction. OSIV is not inherently wrong in every system, but it must be a deliberate choice with query measurement and clear data boundaries.
 
-## 5. `openSession()`, `getCurrentSession()` và `EntityManager` trong framework
+## 5. `openSession()`, `getCurrentSession()`, and Framework `EntityManager`
 
-### 5.1. Tự quản lý qua native Hibernate
+### 5.1. Self-Management via Native Hibernate
 
-- `sessionFactory.openSession()` tạo một session mới và **caller chịu trách nhiệm đóng nó**.
-- `sessionFactory.getCurrentSession()` lấy session gắn với **`CurrentSessionContext`** đã cấu hình; vòng đời và transaction binding phụ thuộc cơ chế như JTA, thread context hoặc framework integration. Không thể giả định phương thức này luôn hoạt động nếu chưa cấu hình context.
-- Truy vấn HQL, Criteria và thao tác entity không tự thay thế việc xác lập transaction thích hợp.
+- `sessionFactory.openSession()` creates a new session and **the caller is responsible for closing it**.
+- `sessionFactory.getCurrentSession()` obtains the session bound to the configured **`CurrentSessionContext`**; its lifecycle and transaction binding depend on mechanisms such as JTA, thread context, or framework integration. You cannot assume this method always works if no context is configured.
+- HQL queries, Criteria, and entity operations do not substitute for establishing an appropriate transaction.
 
-Không nên kết hợp tùy tiện một session tự mở với một transaction manager đang quản lý một session khác. Điều đó có thể khiến các repository tưởng cùng một transaction nhưng thực tế không chia sẻ persistence context hoặc không được commit theo cùng cách.
+Do not arbitrarily mix a manually opened session with a transaction manager managing a different session. Doing so can cause repositories to think they share a transaction when in reality they do not share a persistence context or commit together.
 
-### 5.2. Spring + JPA: transaction-scoped `EntityManager`
+### 5.2. Spring + JPA: Transaction-Scoped `EntityManager`
 
-Trong ứng dụng Spring sử dụng JPA, cách phổ biến là để Spring quản lý transaction và cung cấp `EntityManager` gắn với phạm vi hiện tại:
+In Spring applications using JPA, the common pattern is to let Spring manage transactions and provide an `EntityManager` bound to the current scope:
 
 ```java
 import jakarta.persistence.EntityManager;
@@ -236,30 +236,30 @@ public class OrderApplicationService {
 public record OrderDto(Long id, String code) {}
 ```
 
-Ví dụ giả định `PurchaseOrder` có các getter tương ứng. Khi dùng tích hợp Spring thông thường, `@PersistenceContext` tiêm vào singleton service một **đối tượng proxy giải quyết `EntityManager` theo transaction hiện hành**, chứ không có nghĩa mọi request cùng dùng một persistence context thực. Điều này giúp service có thể được Spring quản lý dưới dạng singleton. **`EntityManager` thực phía sau proxy vẫn không thread-safe.**
+The example assumes `PurchaseOrder` has the corresponding getters. In standard Spring integration, `@PersistenceContext` injects into the singleton service **a proxy object that resolves the `EntityManager` for the current transaction**, rather than meaning every request shares a single real persistence context. This allows the service to be managed by Spring as a singleton. **The real `EntityManager` behind the proxy is still not thread-safe.**
 
-Lưu ý: `@Transactional` thường được thực thi qua Spring proxy, nên lời gọi nội bộ từ một phương thức tới một phương thức `@Transactional` khác trong chính cùng object có thể không đi qua interceptor. Cần thiết kế entry point đi qua bean được quản lý hoặc chọn cơ chế quản lý transaction rõ ràng.
+Note: `@Transactional` is typically enforced via a Spring proxy, so an internal call from one method to another `@Transactional` method on the exact same object may bypass the interceptor. Design entry points to go through a managed bean or choose an explicit transaction management mechanism.
 
-Nếu dùng Hibernate native thay vì JPA, nguyên tắc vẫn giống nhau: tiêm `SessionFactory`, không tiêm một `Session` mở sẵn vào singleton trừ khi đó là một proxy scoped được framework quản lý theo hợp đồng rõ ràng.
+When using native Hibernate instead of JPA, the principle remains the same: inject `SessionFactory`, do not inject an already-open `Session` into a singleton unless it is a scoped proxy managed by the framework under a clear contract.
 
-## 6. Đừng truyền `Session` vào luồng mới
+## 6. Do Not Pass `Session` to a New Thread
 
-### 6.1. Ví dụ sai với `CompletableFuture`
+### 6.1. Wrong Example with `CompletableFuture`
 
 ```java
 try (Session session = sessionFactory.openSession()) {
     CompletableFuture<PurchaseOrder> future =
             CompletableFuture.supplyAsync(
                     () -> session.get(PurchaseOrder.class, 42L)
-            ); // SAI: Session được tạo ở luồng này bị dùng ở luồng khác.
+            ); // WRONG: Session created on this thread is used on another thread.
 
-    // Caller có thể đóng session trước khi future kết thúc.
+    // Caller may close the session before the future finishes.
 }
 ```
 
-Ở đây có **hai lỗi độc lập**: session bị chia sẻ không có ranh giới ownership an toàn, và lifetime của future không được bảo đảm nằm trong lifetime của session. Ngay cả khi dùng `future.join()` trước `close()`, việc dùng cùng session ở nhiều thread và kỳ vọng transaction context tự lan truyền vẫn là thiết kế không phù hợp.
+There are **two independent errors** here: the session is shared without safe ownership boundaries, and the future's lifetime is not guaranteed to fall within the session's lifetime. Even if `future.join()` is called before `close()`, using the same session on multiple threads and expecting the transaction context to propagate automatically is an inappropriate design.
 
-### 6.2. Mỗi tác vụ sở hữu session/transaction của nó
+### 6.2. Each Task Owns Its Own Session/Transaction
 
 ```java
 CompletableFuture<OrderDto> future = CompletableFuture.supplyAsync(() -> {
@@ -281,24 +281,24 @@ CompletableFuture<OrderDto> future = CompletableFuture.supplyAsync(() -> {
             throw ex;
         }
     }
-}, executor); // executor là Executor được quản lý/cấp sẵn.
+}, executor); // executor is a managed/provided Executor.
 ```
 
-Mỗi task sử dụng session mới; kết quả trao qua luồng là DTO. Nếu task chạy dưới Spring, nên cho **một phương thức service được container gọi** mở transaction riêng qua `@Transactional`, thay vì mong transaction của luồng gửi tự động chuyển sang luồng xử lý. Context gắn với thread (transaction, security, request scope) chỉ lan truyền khi framework có hỗ trợ được cấu hình minh bạch; kể cả khi có context propagation, nó **không tự động làm Hibernate Session thread-safe**.
+Each task uses a new session; the result passed across threads is a DTO. If the task runs under Spring, have **a container-invoked service method** open its own transaction via `@Transactional`, rather than expecting the submitting thread's transaction to move automatically to the worker thread. Thread-bound contexts (transaction, security, request scope) only propagate when the framework has explicitly configured support; even with context propagation, it **does not automatically make a Hibernate Session thread-safe**.
 
-**Chạy song song N tác vụ không đồng nghĩa luôn cần N kết nối hoạt động cùng lúc**, do cơ chế lấy/trả connection của Hibernate; nhưng mức concurrency vẫn phải được giới hạn theo connection pool, tải database và đặc tính query. Một request có hàng chục tác vụ DB song song có thể làm cạn pool và tăng contention.
+**Running N tasks in parallel does not always mean needing N active connections simultaneously**, due to Hibernate's connection acquisition/release mechanisms; however, concurrency must still be bounded according to the connection pool, database load, and query characteristics. A single request spawning dozens of parallel DB tasks can exhaust the pool and increase contention.
 
-### 6.3. Parallel stream và entity managed
+### 6.3. Parallel Streams and Managed Entities
 
-Tránh đưa một collection entity managed vào `.parallelStream()` rồi gọi getter kích hoạt lazy loading hoặc sửa thuộc tính qua nhiều thread. Entity trong collection vẫn gắn với persistence context ban đầu; các lazy association/collection có thể cần `Session` để tải và state của chúng có thể bị sửa trong quá trình đồng bộ.
+Avoid passing a collection of managed entities into `.parallelStream()` and invoking getters that trigger lazy loading or mutating attributes across multiple threads. Entities in the collection remain bound to the original persistence context; lazy associations/collections may require the `Session` to load, and their state could be mutated during synchronization.
 
-Nếu phải xử lý CPU song song, trước hết chuyển dữ liệu cần thiết thành các DTO bất biến (đã hoàn tất truy vấn bên trong transaction), sau đó song song xử lý **phần thuần tính toán**. Với các thao tác ghi DB độc lập, chia thành các task sở hữu transaction riêng và thống nhất cách xử lý xung đột dữ liệu.
+If parallel CPU processing is needed, first convert the required data into immutable DTOs (having completed queries inside the transaction), then parallelize **the pure computation part**. For independent DB write operations, split them into tasks owning separate transactions and agree on how to handle data conflicts.
 
-## 7. Ngắn và dài: lifetime ảnh hưởng dữ liệu như thế nào?
+## 7. Short vs. Long: How Does Lifetime Affect Data?
 
-### 7.1. Persistence context không tự cập nhật khi DB đổi
+### 7.1. Persistence Context Does Not Auto-Refresh When DB Changes
 
-Trong một session, `find()` lần hai cùng entity ID có thể trả về cùng instance đang managed từ first-level cache mà không đọc lại toàn bộ hàng dữ liệu từ database. Nếu transaction khác đã cập nhật hàng đó, session sống lâu có thể tiếp tục mang dữ liệu cũ. Tùy nhu cầu, cần thiết kế lại phạm vi hoặc chủ động `refresh()`, `clear()`, optimistic locking hay cơ chế đồng bộ thích hợp.
+Within one session, a second `find()` for the same entity ID can return the same managed instance from the first-level cache without re-reading the entire row from the database. If another transaction has updated that row, a long-lived session may keep holding stale data. Depending on requirements, redesign the scope or actively use `refresh()`, `clear()`, optimistic locking, or an appropriate synchronization mechanism.
 
 ```java
 try (Session session = sessionFactory.openSession()) {
@@ -306,7 +306,7 @@ try (Session session = sessionFactory.openSession()) {
     try {
         Product p1 = session.get(Product.class, 7L);
         Product p2 = session.get(Product.class, 7L);
-        System.out.println(p1 == p2); // Thường true trong cùng persistence context.
+        System.out.println(p1 == p2); // Normally true within the same persistence context.
         tx.commit();
     } catch (RuntimeException ex) {
         if (tx.isActive()) tx.rollback();
@@ -315,16 +315,16 @@ try (Session session = sessionFactory.openSession()) {
 }
 ```
 
-Ví dụ dùng entity `Product` giả định. Đây là tính chất **entity identity** của persistence context, không phải bộ nhớ cache toàn hệ thống và cũng không có nghĩa Hibernate luôn kiểm tra database mỗi lần `get()`.
+This example uses a hypothetical `Product` entity. This is the **entity identity** property of the persistence context, not a system-wide cache, and it does not mean Hibernate always checks the database on every `get()`.
 
-### 7.2. Transaction dài không phải cách giữ màn hình “đang chỉnh sửa”
+### 7.2. Long Transactions Are Not the Way to Keep an "Editing" Screen Open
 
-Giả sử người dùng mở form, suy nghĩ trong 10 phút rồi bấm Lưu. Giữ một DB transaction mở suốt 10 phút có thể giữ locks/connections, làm giảm throughput và tăng rủi ro timeout. Cách thường dùng:
+Suppose a user opens a form, thinks for 10 minutes, and clicks Save. Keeping a DB transaction open for 10 minutes can hold locks/connections, reduce throughput, and increase timeout risk. The usual approach:
 
-1. Trong transaction ngắn, tải dữ liệu cần hiển thị thành DTO và trả cho client.
-2. Đóng persistence context/transaction; người dùng chỉnh dữ liệu bên ngoài DB transaction.
-3. Khi nhấn Lưu, mở transaction mới, đọc trạng thái hiện tại và áp dụng command theo ràng buộc nghiệp vụ.
-4. Dùng `@Version` hoặc chiến lược concurrency thích hợp để phát hiện thay đổi xung đột giữa hai lần tương tác.
+1. In a short transaction, load the data needed for display as a DTO and return it to the client.
+2. Close the persistence context/transaction; the user edits data outside any DB transaction.
+3. Upon clicking Save, open a new transaction, read the current state, and apply the command subject to business constraints.
+4. Use `@Version` or an appropriate concurrency strategy to detect conflicting edits between the two interactions.
 
 ```java
 @Entity
@@ -339,30 +339,30 @@ class Product {
 }
 ```
 
-Với optimistic locking, nếu hai transaction cập nhật cùng một entity dựa trên phiên bản cũ, transaction đến sau có thể gặp lỗi xung đột (thường biểu hiện qua `OptimisticLockException` hoặc exception Hibernate tương ứng). **`@Version` xử lý cạnh tranh cập nhật ở dữ liệu; nó không làm một `Session` trở nên an toàn cho đa luồng.** Muốn phát hiện việc ghi đè do client gửi dữ liệu form cũ, ứng dụng phải thiết kế cách mang và kiểm tra phiên bản client đã đọc, không chỉ mặc định rằng mọi request tự biết phiên bản trước đó.
+With optimistic locking, if two transactions update the same entity based on an old version, the later transaction may encounter a conflict error (typically manifested via `OptimisticLockException` or the corresponding Hibernate exception). **`@Version` handles update contention on data; it does not make a `Session` thread-safe.** To detect overwrites from clients submitting stale form data, the application must design a way to carry and verify the version the client read, rather than assuming every request inherently knows the prior version.
 
-### 7.3. Extended persistence context chỉ dành cho luồng công việc có kiểm soát
+### 7.3. Extended Persistence Context Is Only for Controlled Workflows
 
-JPA có mô hình **extended persistence context** gắn với những luồng tương tác stateful được quản lý đặc biệt, có thể sống qua nhiều transaction. Mô hình này khác việc giữ một session mở cùng JDBC transaction kéo dài. Tuy nhiên persistence context vẫn có thể tích lũy entity và gặp stale data; nhiều thao tác đồng thời vẫn cần được tuần tự hóa ở cấp thiết kế, chứ không dựa vào tính thread-safe của `EntityManager`.
+JPA has an **extended persistence context** model tied to specially managed stateful interaction flows that can live across multiple transactions. This model differs from keeping a session open alongside a long-running JDBC transaction. Still, the persistence context can accumulate entities and encounter stale data; concurrent operations still need serialization at the design level rather than relying on `EntityManager` thread-safety.
 
-Với ứng dụng HTTP stateless hoặc nhiều phiên người dùng đồng thời, **DTO/command ngắn + transaction mới khi lưu** thường đơn giản và bền vững hơn một extended session dùng lâu dài.
+For stateless HTTP applications or many concurrent user sessions, **short DTO/command + new transaction on save** is usually simpler and more resilient than a long-lived extended session.
 
-## 8. Flush, clear, detach, close: không thể dùng thay nhau
+## 8. Flush, Clear, Detach, Close: Not Interchangeable
 
-| Thao tác | Tác dụng | Điều **không** xảy ra mặc nhiên |
+| Operation | Effect | What Does **Not** Happen by Default |
 | --- | --- | --- |
-| `flush()` | Đồng bộ các thay đổi pending từ persistence context thành SQL trong transaction theo quy tắc flush | **Không** commit transaction; rollback vẫn có thể hủy thay đổi DB. |
-| `clear()` | Detach tất cả entity khỏi persistence context và làm rỗng trạng thái quản lý | **Không** đóng session; thay đổi chưa flush có thể bị mất khỏi hàng đợi đồng bộ. |
-| `detach(entity)` | Bỏ quản lý một entity cụ thể | **Không** xóa entity khỏi database. |
-| `refresh(entity)` | Nạp lại trạng thái entity từ database theo ngữ nghĩa API | **Không** biến session thành công cụ quan sát cập nhật realtime; có thể ghi đè thay đổi local chưa flush. |
-| `close()` | Kết thúc session, giải phóng tài nguyên thuộc quyền quản lý của nó và persistence context | **Không** đồng nghĩa commit; quản lý transaction vẫn phải chính xác. |
-| `commit()` / `rollback()` | Kết thúc một transaction theo hướng xác nhận/hủy | **Không** bảo đảm session tự đóng nếu caller tự mở session native. |
+| `flush()` | Synchronizes pending changes from the persistence context into SQL within the transaction per flush rules | **Does not** commit the transaction; a rollback can still undo DB changes. |
+| `clear()` | Detaches all entities from the persistence context and empties managed state | **Does not** close the session; unflushed changes may be lost from the sync queue. |
+| `detach(entity)` | Stops managing a specific entity | **Does not** delete the entity from the database. |
+| `refresh(entity)` | Reloads entity state from the database per API semantics | **Does not** turn the session into a realtime update observer; may overwrite unflushed local changes. |
+| `close()` | Ends the session, releasing resources under its management and the persistence context | **Does not** mean commit; transaction management must still be explicit and accurate. |
+| `commit()` / `rollback()` | Terminates a transaction by confirming/aborting | **Does not** guarantee the session closes automatically if the caller manually opened a native session. |
 
-Hai lỗi dễ gặp: gọi `clear()` để “làm session thread-safe” (không đúng), hoặc gọi `flush()` rồi tưởng thay đổi đã commit (cũng không đúng). Trong transaction thường, Hibernate có thể tự flush khi commit hoặc trước một số truy vấn tùy flush mode; không nên ép `flush()` sau mọi thay đổi chỉ để “chắc chắn đã lưu”.
+Two common mistakes: calling `clear()` to "make the session thread-safe" (incorrect), or calling `flush()` and thinking changes are already committed (also incorrect). In a normal transaction, Hibernate may flush automatically on commit or before certain queries depending on flush mode; avoid forcing `flush()` after every change just to "be sure it saved."
 
-### 8.1. Batch lớn: chia chunk và giới hạn persistence context
+### 8.1. Large Batches: Chunking and Bounding the Persistence Context
 
-Nếu import 100.000 dòng trong một session và `persist()` liên tục, persistence context/action queue có thể tích lũy rất nhiều đối tượng. Với mô hình cần một transaction dài có chủ đích, có thể flush/clear theo batch để quản lý bộ nhớ:
+If importing 100,000 rows in one session and calling `persist()` continuously, the persistence context/action queue can accumulate a huge number of objects. In a model that intentionally requires one long transaction, you can flush/clear in batches to manage memory:
 
 ```java
 try (Session session = sessionFactory.openSession()) {
@@ -373,8 +373,8 @@ try (Session session = sessionFactory.openSession()) {
             session.persist(mapToEntity(row));
 
             if (++count % 50 == 0) {
-                session.flush(); // Đẩy SQL pending vào transaction
-                session.clear(); // Bỏ entity đã được quản lý khỏi context
+                session.flush(); // Push pending SQL into the transaction
+                session.clear(); // Remove already-managed entities from context
             }
         }
         tx.commit();
@@ -385,13 +385,13 @@ try (Session session = sessionFactory.openSession()) {
 }
 ```
 
-`ImportRow`, `rows` và `mapToEntity` là các thành phần minh họa. Ví dụ này vẫn là **một transaction**; `flush()` định kỳ không tạo checkpoint commit. Với batch thực tế, thường nên chia công việc thành những chunk có transaction riêng nếu nghiệp vụ cho phép, để giới hạn rollback scope, lock duration và khả năng retry. Cũng cần chú ý chiến lược ID (ví dụ identity generation có thể ảnh hưởng JDBC batching), quan hệ phụ thuộc giữa entity và chính sách retry khi một chunk thất bại.
+`ImportRow`, `rows`, and `mapToEntity` are illustrative components. This example is still **a single transaction**; periodic `flush()` calls do not create commit checkpoints. In real batches, you should generally split work into chunks with separate transactions if business logic allows, to limit rollback scope, lock duration, and enable retries. Also pay attention to ID strategies (e.g., identity generation can affect JDBC batching), dependency relationships between entities, and retry policies when a chunk fails.
 
-`StatelessSession` là API riêng có thể hữu ích cho một số tác vụ hàng loạt vì không cung cấp persistence context và dirty checking như `Session` thông thường. Nó có ngữ nghĩa khác về cascade, lifecycle và thao tác entity; **không phải** cách biến một phiên truy cập dữ liệu thành thread-safe, và không nên thay `Session` mà không hiểu sự khác biệt.
+`StatelessSession` is a separate API that can be useful for certain bulk tasks because it does not provide a persistence context or dirty checking like a regular `Session`. It has different semantics regarding cascades, lifecycles, and entity operations; it is **not** a way to make a data access session thread-safe, and should not replace `Session` without understanding the differences.
 
-## 9. Khi session đóng: lazy loading và detached entity
+## 9. After the Session Closes: Lazy Loading and Detached Entities
 
-### 9.1. `LazyInitializationException` nói gì về phạm vi?
+### 9.1. What Does `LazyInitializationException` Tell Us About Scope?
 
 ```java
 PurchaseOrder order;
@@ -406,92 +406,92 @@ try (Session session = sessionFactory.openSession()) {
     }
 }
 
-// Nếu order.getItems() là collection LAZY chưa được tải,
-// thao tác dưới đây có thể gây LazyInitializationException:
+// If order.getItems() is an uninitialized LAZY collection,
+// the operation below may cause LazyInitializationException:
 int itemCount = order.getItems().size();
 ```
 
-Không nên sửa bằng cách kéo dài session ra mọi tầng hoặc bật eager fetching cho toàn bộ association. Thay vào đó, xác định chính xác dữ liệu caller cần và lấy chúng trong transaction, ví dụ qua JPQL `join fetch`, entity graph hoặc DTO projection. Nếu entity đã detached và cần cập nhật, thiết kế một transaction mới để tải entity managed hoặc áp dụng `merge()` thích hợp.
+Do not fix this by stretching the session across all layers or turning on eager fetching for every association. Instead, determine the exact data the caller needs and fetch it within the transaction, for example via JPQL `join fetch`, an entity graph, or a DTO projection. If an entity is already detached and needs updating, design a new transaction to load the managed entity or apply `merge()` appropriately.
 
-### 9.2. Detached và `merge()` không phải chuyển quyền sở hữu session
+### 9.2. Detached State and `merge()` Are Not Session Ownership Transfer
 
-Entity ra khỏi persistence context trở thành **detached**; nó có thể mang dữ liệu cũ. Khi gọi `entityManager.merge(detached)`, JPA trả về **một đối tượng managed** chứa trạng thái đã được merge theo quy tắc mapping, trong khi tham số truyền vào **vẫn detached**. Đây không phải thao tác chuyển nguyên đối tượng đang managed từ session A sang session B hay cho phép hai session cùng quản lý một instance đồng thời.
+An entity leaving the persistence context becomes **detached**; it may carry stale data. When calling `entityManager.merge(detached)`, JPA returns **a managed object** containing the merged state per mapping rules, while the passed-in argument **remains detached**. This is not an operation that moves a managed object intact from session A to session B or allows two sessions to manage the same instance simultaneously.
 
 ```java
 Product managed = entityManager.merge(detachedProduct);
-// Tiếp tục xử lý 'managed' trong transaction hiện tại.
-// 'detachedProduct' vẫn là đối tượng detached.
+// Continue working with 'managed' in the current transaction.
+// 'detachedProduct' remains a detached object.
 ```
 
-Merging dữ liệu từ client phải cân nhắc quyền cập nhật trường, quan hệ và xung đột phiên bản. Với API nhận dữ liệu từng phần, thường an toàn hơn khi **tải entity hiện tại trong transaction mới rồi áp dụng các trường được phép sửa** thay vì merge mù toàn bộ entity gửi từ client.
+Merging data from clients must consider field update permissions, associations, and version conflicts. For APIs receiving partial payloads, it is usually safer to **load the current entity in a new transaction and apply only allowed fields** rather than blindly merging an entire entity sent from the client.
 
-## 10. Đa luồng và đa transaction: hai loại nhất quán khác nhau
+## 10. Multi-Threading and Multi-Transaction: Two Different Kinds of Consistency
 
-Một hệ thống có hai request cùng sửa một hàng sẽ cần giải quyết concurrency ở tầng database, ngay cả khi mỗi request có Session riêng và hoàn toàn không gặp lỗi thread safety.
+A system with two requests modifying the same row simultaneously will need database-level concurrency control, even when each request has its own Session and encounters zero thread-safety bugs.
 
 ```mermaid
 sequenceDiagram
     participant A as Transaction A / Session A
     participant DB as Database
     participant B as Transaction B / Session B
-    A->>DB: Đọc Product id=5, version=3
-    B->>DB: Đọc Product id=5, version=3
+    A->>DB: Read Product id=5, version=3
+    B->>DB: Read Product id=5, version=3
     A->>DB: UPDATE ... SET version=4 WHERE version=3
-    DB-->>A: Thành công
+    DB-->>A: Success
     B->>DB: UPDATE ... SET version=4 WHERE version=3
-    DB-->>B: Không cập nhật được hàng phù hợp
-    B-->>B: Xử lý optimistic-lock conflict
+    DB-->>B: No matching row updated
+    B-->>B: Handle optimistic-lock conflict
 ```
 
-Phân biệt rõ:
+Distinguish clearly:
 
-| Vấn đề | Nguyên nhân | Cách xử lý |
+| Issue | Cause | Mitigation |
 | --- | --- | --- |
-| **Thread safety của `Session`** | Nhiều luồng chạm vào cùng persistence context mutable | Không chia sẻ session; mỗi đơn vị công việc có scope riêng. |
-| **Lost update / concurrent write** | Nhiều transaction độc lập ghi cùng dữ liệu | `@Version`, điều kiện ghi, isolation/locking, conflict handling. |
-| **Stale reads** | Dữ liệu đã thay đổi ở transaction khác nhưng context cũ còn managed state | Transaction scope ngắn, refresh khi phù hợp, cơ chế kiểm soát nhất quán. |
-| **Deadlock / lock contention** | Nhiều transaction tranh chấp tài nguyên DB theo thứ tự khác nhau | Transaction ngắn, thứ tự cập nhật nhất quán, index và retry có kiểm soát. |
-| **Resource exhaustion** | Quá nhiều session/transaction hoặc truy vấn song song sử dụng kết nối | Giới hạn concurrency, pool sizing, timeout và đo lường tải. |
+| **`Session` thread safety** | Multiple threads touching the same mutable persistence context | Do not share sessions; each unit of work has its own scope. |
+| **Lost update / concurrent write** | Multiple independent transactions writing the same data | `@Version`, conditional writes, isolation/locking, conflict handling. |
+| **Stale reads** | Data changed in another transaction while an old context still holds managed state | Short transaction scopes, refresh when appropriate, consistency controls. |
+| **Deadlock / lock contention** | Multiple transactions contending for DB resources in different orders | Short transactions, consistent update ordering, indexing, and controlled retries. |
+| **Resource exhaustion** | Too many sessions/transactions or parallel queries using connections | Bound concurrency, pool sizing, timeouts, and load testing. |
 
-Tách session giúp đúng ranh giới bộ nhớ ORM. Nó **không** tự giải quyết xung đột nghiệp vụ giữa hai transaction, và tạo mỗi session riêng cũng không thay thế chiến lược quản lý concurrency của database.
+Separating sessions establishes proper ORM memory boundaries. It does **not** automatically resolve business conflicts between two transactions, nor does creating separate sessions replace database concurrency control strategies.
 
-## 11. Hướng dẫn chọn scope cho các tình huống thực tế
+## 11. Scope Selection Guide for Real-World Scenarios
 
-### REST API đọc danh sách
+### REST API Reading a List
 
-Một phương thức service mở transaction chỉ đọc (nếu framework hỗ trợ), truy vấn projection/DTO, đóng context rồi trả danh sách. Nếu số lượng lớn, dùng pagination hoặc streaming theo cơ chế có quản lý tài nguyên; không trả entity có lazy association cần nạp ở bộ chuyển JSON. `@Transactional(readOnly = true)` trong Spring chủ yếu là một **gợi ý cho transaction manager/provider**; không nên xem nó là bảo đảm tuyệt đối database sẽ từ chối mọi lệnh ghi.
+A service method opens a read-only transaction (if supported by the framework), queries a projection/DTO, closes the context, and returns the list. If the volume is large, use pagination or resource-managed streaming; do not return entities with lazy associations that require loading during JSON serialization. `@Transactional(readOnly = true)` in Spring is primarily a **hint to the transaction manager/provider**; do not treat it as an absolute guarantee that the database will reject every write statement.
 
-### REST API cập nhật đơn hàng
+### REST API Updating an Order
 
-Mở một transaction cho toàn bộ business command; tải các entity cần thiết, kiểm tra invariant, cập nhật và commit. Controller không giữ session; service định nghĩa ranh giới transaction. Nếu có xử lý ngoại vi chậm (HTTP call, upload…), xem xét đặt nó ngoài transaction và dùng cơ chế outbox/saga theo yêu cầu nhất quán; tránh giữ DB transaction trong khi chờ mạng nếu không cần.
+Open one transaction for the entire business command; load the required entities, validate invariants, update, and commit. The controller does not hold a session; the service defines the transaction boundary. If there are slow external operations (HTTP calls, uploads, etc.), consider placing them outside the transaction and using an outbox/saga pattern per consistency requirements; avoid holding a DB transaction open while waiting on the network unless necessary.
 
-### Message consumer hoặc scheduler
+### Message Consumer or Scheduler
 
-Mỗi message/task là một đơn vị công việc có session và transaction riêng. Nếu xử lý song song, mỗi worker sở hữu state ORM riêng. Khi consumer retry, phải xác định message có thể chạy lại an toàn hay không, tránh ghi trùng bằng idempotency key/unique constraints hoặc cách xử lý phù hợp.
+Each message/task is a unit of work with its own session and transaction. If processing in parallel, each worker owns its own ORM state. When a consumer retries, determine whether the message can safely re-run, preventing duplicate writes via idempotency keys, unique constraints, or appropriate handling.
 
-### Giao diện nhiều bước chỉnh sửa hồ sơ
+### Multi-Step Profile Editing UI
 
-Đọc thành DTO trong transaction ngắn, giữ trạng thái form phía client hoặc state layer phù hợp, rồi tạo transaction mới để validate và ghi. Sử dụng version/ETag nếu cần phát hiện chỉnh sửa chồng lấp. Không buộc người dùng vào một session giữ từ lúc mở form tới lúc submit.
+Read into a DTO within a short transaction, hold form state on the client or an appropriate state layer, then start a new transaction to validate and write. Use version/ETag if overlapping edits need detection. Do not tie a user to a single session held from form open until submit.
 
-### Import lớn hoặc xử lý định kỳ
+### Large Imports or Periodic Processing
 
-Chia chunk theo yêu cầu nghiệp vụ, một worker/transaction/session cho mỗi chunk, tránh giữ hàng chục nghìn entity managed vô thời hạn. Chọn flush/clear/batching có kiểm soát, theo dõi memory và kích thước connection pool. Nếu job bắt buộc atomic toàn cục, phải đánh giá kỹ chi phí một transaction dài trước khi thiết kế.
+Split into chunks according to business requirements, one worker/transaction/session per chunk, avoiding holding tens of thousands of managed entities indefinitely. Use controlled flush/clear/batching, monitor memory and connection pool size. If the job strictly requires global atomicity, carefully evaluate the cost of a single long transaction before designing.
 
-## 12. Những nhầm lẫn nên tránh
+## 12. Misconceptions to Avoid
 
-1. **“`SessionFactory` thread-safe nên `Session` cũng thread-safe.”** Sai: chúng có vai trò và mức độ chia sẻ khác nhau. Tạo hoặc lấy session theo ranh giới công việc.
-2. **“Một HTTP request luôn bằng một DB transaction.”** Không bắt buộc. Request có thể gọi nhiều use case hoặc bước không liên quan tới DB. Hãy xác định transaction từ yêu cầu nhất quán của nghiệp vụ.
-3. **“Đóng `Session` tức là commit.”** Không đúng. Giao dịch phải được commit/rollback theo cơ chế quản lý của ứng dụng.
-4. **“Có `@Transactional` là mang transaction đi qua `CompletableFuture` được.”** Không thể giả định. Transaction scope mặc định thường gắn với luồng và framework invocation hiện hành.
-5. **“Thấy `LazyInitializationException` thì bật OSIV là xong.”** OSIV có trade-off về query, tài nguyên và data access boundary; chọn fetch plan/DTO trước.
-6. **“`clear()` sẽ giúp một session chạy song song an toàn.”** `clear()` chỉ thay đổi persistence context và có thể làm mất thay đổi pending chưa flush.
-7. **“Hai session thì không có xung đột dữ liệu.”** Hai transaction có thể ghi đè hoặc khóa nhau; cần chiến lược concurrency riêng.
-8. **“`EntityManager` được tiêm vào Spring singleton nghĩa là dùng chung `EntityManager` thật.”** Trong cách tích hợp `@PersistenceContext` phổ biến, framework tiêm proxy giải quyết context theo phạm vi; không tự lưu một `EntityManager` thật vào field dùng toàn ứng dụng.
-9. **“Dùng `StatelessSession` là cách chạy ORM đa luồng.”** `StatelessSession` đổi semantics persistence context; không tự cung cấp thread safety.
-10. **“Giữ session càng lâu càng tiết kiệm tài nguyên.”** Vòng đời dài làm tăng managed state, rủi ro stale data và khó kiểm soát resource cleanup; tái sử dụng factory mới là cách chia sẻ đúng.
+1. **"`SessionFactory` is thread-safe, so `Session` is also thread-safe."** False: they have different roles and shareability levels. Create or obtain a session per unit of work boundary.
+2. **"One HTTP request always equals one DB transaction."** Not mandatory. A request may invoke multiple use cases or steps unrelated to the DB. Determine transactions from business consistency requirements.
+3. **"Closing `Session` means committing."** Incorrect. Transactions must be committed/rolled back according to the application's management mechanism.
+4. **"Having `@Transactional` carries the transaction across `CompletableFuture`."** Do not assume so. Default transaction scope typically binds to the current thread and framework invocation.
+5. **"If you see `LazyInitializationException`, just enable OSIV."** OSIV carries trade-offs regarding queries, resources, and data access boundaries; choose fetch plans/DTOs first.
+6. **"`clear()` will make a session safe to run in parallel."** `clear()` only mutates the persistence context and can drop pending unflushed changes.
+7. **"Two sessions mean no data conflicts."** Two transactions can still overwrite or lock each other; a separate concurrency strategy is needed.
+8. **"An `EntityManager` injected into a Spring singleton means sharing one real `EntityManager`."** In typical `@PersistenceContext` integration, the framework injects a proxy resolving the context by scope; never store a real `EntityManager` in an application-wide field yourself.
+9. **"Using `StatelessSession` is how you run multi-threaded ORM."** `StatelessSession` changes persistence context semantics; it does not provide thread safety.
+10. **"Keeping a session alive longer saves resources."** Long lifetimes increase managed state, stale data risks, and complicate resource cleanup; reusing the factory is the proper way to share.
 
-## 13. Nguyên tắc thiết kế cần ghi nhớ
+## 13. Design Principles to Remember
 
-**Dùng chung `SessionFactory`; giới hạn `Session` theo unit of work; giữ transaction ngắn và nhất quán; trả dữ liệu đã xác định rõ phạm vi; không đưa session hoặc entity managed qua các luồng xử lý song song.** Khi một tác vụ mới cần database, nó cần scope session và transaction của chính mình. Khi một tương tác người dùng kéo dài hơn vài giây, hãy chia thành nhiều transaction ngắn và giải quyết xung đột dữ liệu bằng cơ chế nghiệp vụ/optimistic locking, thay vì giữ ORM session hoặc JDBC transaction kéo dài.
+**Share `SessionFactory`; scope `Session` to a unit of work; keep transactions short and consistent; return well-bounded data; never pass sessions or managed entities across concurrent processing threads.** Whenever a new task needs the database, it needs its own session and transaction scope. When a user interaction lasts longer than a few seconds, split it into multiple short transactions and resolve data conflicts with business rules/optimistic locking, rather than holding an ORM session or JDBC transaction open for long periods.
 
-Thiết kế đúng lifetime không chỉ ngăn lỗi cạnh tranh trạng thái trong `Session`. Nó còn giúp lý giải SQL phát sinh ở đâu, ai chịu trách nhiệm rollback/close, vì sao dữ liệu có thể stale, và nơi cần áp dụng transaction isolation, fetch plan, retry hoặc locking cho một hệ thống Hibernate vận hành ổn định.
+Designing lifetimes properly not only prevents state-contention bugs inside `Session`. It also makes it clear where SQL originates, who is responsible for rollback/close, why data might be stale, and where to apply transaction isolation, fetch plans, retries, or locking for a stably operating Hibernate system.

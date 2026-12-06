@@ -1,37 +1,37 @@
-# Gọi Spring bean bằng `<evaluate>` trong `action-state`
+# Calling Spring Beans with `<evaluate>` in `action-state`
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Trong **Spring Web Flow**, `view-state` hiển thị giao diện và chờ người dùng tương tác, còn `action-state` thực thi logic tự động rồi quyết định state tiếp theo dựa trên kết quả thực thi. Một cách phổ biến để đưa nghiệp vụ Java vào flow là dùng phần tử **`<evaluate>`** để gọi phương thức trên Spring bean.
+In **Spring Web Flow**, a `view-state` displays a UI and waits for user interaction, whereas an `action-state` executes automated logic and determines the next state based on the execution result. A common way to bring Java business logic into a flow is to use the **`<evaluate>`** element to invoke methods on a Spring bean.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích mối quan hệ giữa `action-state`, `<evaluate>`, Spring bean và transition.
-- Viết biểu thức gọi phương thức Java, truyền tham số từ flow, nhận dữ liệu trả về.
-- Phân biệt **`result` lưu dữ liệu** với **outcome event điều hướng**.
-- Dự đoán event tương ứng với các kiểu trả về `String`, `boolean`, `enum` và `void`.
-- Thiết kế action xử lý lỗi nghiệp vụ rõ ràng, tránh thực thi side effect trùng.
-- Kiểm tra một action-state bằng những trường hợp thành công và thất bại.
+- Explain the relationship between `action-state`, `<evaluate>`, Spring beans, and transitions.
+- Write expressions that invoke Java methods, pass parameters from the flow, and capture return values.
+- Distinguish between **`result` for storing data** and **outcome events for navigation**.
+- Predict the corresponding events for `String`, `boolean`, `enum`, and `void` return types.
+- Design actions that handle business errors cleanly and avoid executing duplicate side effects.
+- Verify an action-state using both success and failure test cases.
 
-## 1. Vì sao cần gọi Spring bean trong một flow?
+## 1. Why call a Spring bean inside a flow?
 
-Giả sử ứng dụng có hành trình đặt hàng:
+Suppose an application has an ordering journey:
 
 ```text
-Nhập thông tin giao hàng
-       ↓ Người dùng bấm "Tiếp tục"
-Kiểm tra khả năng giao hàng
-       ├── Hợp lệ → Xem lại đơn
-       └── Chưa hợp lệ → Quay lại form
-       ↓ Người dùng bấm "Xác nhận"
-Tạo đơn hàng
-       ├── Thành công → Màn hình hoàn tất
-       └── Hết hàng → Màn hình thông báo
+Enter shipping information
+       ↓ User clicks "Continue"
+Check shipping availability
+       ├── Valid → Review order
+       └── Invalid → Return to form
+       ↓ User clicks "Confirm"
+Create order
+       ├── Success → Completion screen
+       └── Out of stock → Notification screen
 ```
 
-Các bước **kiểm tra** và **tạo đơn** là logic phía server, thường thuộc service nghiệp vụ có sẵn trong Spring ApplicationContext. Chúng không cần màn hình riêng để chờ người dùng. `action-state` giúp mô tả những bước này ngay trong sơ đồ điều hướng; `<evaluate>` kết nối flow với bean nghiệp vụ.
+The **check** and **create order** steps are server-side logic, typically belonging to business services already present in the Spring ApplicationContext. They do not need their own screen to wait for the user. `action-state` lets you describe these steps directly in the navigation flow; `<evaluate>` connects the flow to the business bean.
 
-Ví dụ:
+Example:
 
 ```xml
 <action-state id="checkAvailability">
@@ -41,31 +41,31 @@ Ví dụ:
 </action-state>
 ```
 
-Khi flow **đi vào** `checkAvailability`, framework:
+When the flow **enters** `checkAvailability`, the framework:
 
-1. Đánh giá biểu thức `inventoryService.isAvailable(orderDraft)`.
-2. Gọi phương thức trên bean được quản lý trong Spring context.
-3. Chuyển giá trị trả về thành **outcome event**.
-4. So khớp event với các transition `on="yes"` và `on="no"`.
-5. Chuyển đến state tương ứng.
+1. Evaluates the expression `inventoryService.isAvailable(orderDraft)`.
+2. Invokes the method on the bean managed in the Spring context.
+3. Converts the return value into an **outcome event**.
+4. Matches the event against the `on="yes"` and `on="no"` transitions.
+5. Transitions to the corresponding state.
 
-Nếu method trả `true`, action sinh event `yes`; nếu trả `false`, sinh `no`. Framework không đứng ở `action-state` để chờ thêm một HTTP request như `view-state`.
+If the method returns `true`, the action produces the `yes` event; if it returns `false`, it produces `no`. The framework does not pause at an `action-state` to wait for another HTTP request as it does at a `view-state`.
 
 ```mermaid
 flowchart TD
-    A["Flow vào action-state"] --> B["evaluate: gọi Spring bean"]
-    B --> C["Nhận giá trị trả về"]
-    C --> D["Chuyển giá trị thành outcome event"]
-    D --> E{"Event khớp transition?"}
-    E -->|yes| F["Đi tới state đích"]
-    E -->|no| G["Xem xét action kế tiếp hoặc xử lý lỗi cấu hình"]
+    A["Flow enters action-state"] --> B["evaluate: invoke Spring bean"]
+    B --> C["Receive return value"]
+    C --> D["Convert value to outcome event"]
+    D --> E{"Does event match transition?"}
+    E -->|yes| F["Go to target state"]
+    E -->|no| G["Check next action or handle configuration error"]
 ```
 
-**Phân biệt:** `evaluate` có thể được đặt ở nhiều điểm trong flow; `action-state` là một nơi sử dụng nó để **tính toán outcome và điều hướng**. Việc có `<evaluate>` không có nghĩa lúc nào cũng phải khai báo `<action-state>`.
+**Distinction:** `evaluate` can be placed at many points in a flow; `action-state` is one place that uses it to **compute an outcome and navigate**. Having `<evaluate>` does not always mean you must declare an `<action-state>`.
 
-## 2. Cú pháp gọi phương thức Spring bean
+## 2. Syntax for invoking a Spring bean method
 
-### 2.1. Ví dụ tối thiểu
+### 2.1. Minimal example
 
 ```xml
 <action-state id="validateBasket">
@@ -75,19 +75,19 @@ flowchart TD
 </action-state>
 ```
 
-`expression="basketService.validate(basket)"` là một **biểu thức** do cơ chế Expression Language (EL) của Spring Web Flow đánh giá:
+`expression="basketService.validate(basket)"` is an **expression** evaluated by Spring Web Flow's Expression Language (EL) engine:
 
-| Thành phần | Ý nghĩa |
+| Component | Meaning |
 | --- | --- |
-| `basketService` | Tên bean có thể được giải quyết từ Spring ApplicationContext. |
-| `validate(...)` | Phương thức được gọi trên bean. |
-| `basket` | Biến/đối tượng đã được đưa vào ngữ cảnh flow, chẳng hạn trong `flowScope`. |
-| `<evaluate>` | Action đánh giá biểu thức và tạo kết quả. |
-| `<transition on="...">` | Quy tắc chọn state tiếp theo từ outcome event. |
+| `basketService` | Bean name resolvable from the Spring ApplicationContext. |
+| `validate(...)` | Method invoked on the bean. |
+| `basket` | Variable/object placed in the flow context, such as in `flowScope`. |
+| `<evaluate>` | Action that evaluates the expression and produces a result. |
+| `<transition on="...">` | Rule selecting the next state from the outcome event. |
 
-**Tên bean khác tên class.** Một class `BasketService` có thể được đăng ký với tên `basketService`, còn tên bean nào dùng được trong biểu thức phụ thuộc cách ứng dụng tạo và đăng ký bean.
+**Bean name differs from class name.** A `BasketService` class may be registered under the name `basketService`, and which bean names are usable in expressions depends on how the application creates and registers beans.
 
-Ví dụ trong Java:
+Java example:
 
 ```java
 import org.springframework.stereotype.Service;
@@ -105,9 +105,9 @@ public class BasketService {
 }
 ```
 
-Trong ví dụ này, `Basket` là model nghiệp vụ do ứng dụng định nghĩa; nó cần các phương thức được gọi trong đoạn mã. Component scanning (hoặc cấu hình bean tương đương) phải thực sự đăng ký `BasketService` trong ApplicationContext có thể truy cập từ Web Flow.
+In this example, `Basket` is an application-defined business model; it must provide the methods called in the snippet. Component scanning (or equivalent bean configuration) must actually register `BasketService` in an ApplicationContext accessible to Web Flow.
 
-Ở XML, tên `basket` có thể được giải quyết từ một biến flow; nếu chưa có biến này, biểu thức không tự sinh ra object hợp lệ. Chẳng hạn khởi tạo khi bắt đầu flow:
+In XML, the name `basket` can be resolved from a flow variable; if this variable does not yet exist, the expression will not automatically create a valid object. For example, initialize it when the flow starts:
 
 ```xml
 <on-start>
@@ -116,11 +116,11 @@ Trong ví dụ này, `Basket` là model nghiệp vụ do ứng dụng định ng
 </on-start>
 ```
 
-Ví dụ trên chỉ hợp lệ khi bean thực sự có method `newBasket()` trả về `Basket`.
+The snippet above is valid only when the bean actually has a `newBasket()` method returning a `Basket`.
 
-### 2.2. Có thể truyền nhiều tham số
+### 2.2. Passing multiple arguments
 
-Một bean không bị giới hạn ở method không tham số:
+A bean is not limited to zero-argument methods:
 
 ```xml
 <evaluate expression="shippingService.quote(
@@ -129,38 +129,38 @@ Một bean không bị giới hạn ở method không tham số:
         currentUser.name)" />
 ```
 
-Những tên `orderDraft`, `destinationCode` phải có giá trị trong ngữ cảnh flow (ví dụ input/flow scope). `currentUser` là biến ngữ cảnh đặc biệt chỉ dùng được nếu môi trường bảo mật và flow context hỗ trợ nó.
+Names like `orderDraft` and `destinationCode` must have values in the flow context (for example, input/flow scope). `currentUser` is a special context variable only usable if the security environment and flow context support it.
 
-Cách làm thường tốt hơn khi nghiệp vụ bắt đầu phức tạp là gom đầu vào liên quan vào một model rõ ràng, thay vì đưa quá nhiều tham số không đồng nhất vào XML.
+A usually better approach as business logic grows complex is to group related inputs into a clear model rather than passing too many disparate arguments in XML.
 
-### 2.3. Gọi Spring bean hay gọi object trong flow?
+### 2.3. Calling a Spring bean or calling an object in the flow?
 
-`<evaluate>` không chỉ gọi bean:
+`<evaluate>` does not only invoke beans:
 
 ```xml
 <evaluate expression="orderDraft.recalculateTotal()" />
 ```
 
-`orderDraft` ở đây là object trong flow, có thể được giữ trong `flowScope`. Phân biệt:
+Here, `orderDraft` is an object in the flow, potentially held in `flowScope`. Distinguish:
 
-- `shippingService` là **Spring bean**: dùng chung theo scope/lifecycle của Spring, có thể chứa service khác được inject.
-- `orderDraft` là **flow data**: dữ liệu thuộc một lần thực thi flow cụ thể.
+- `shippingService` is a **Spring bean**: shared according to Spring's scope/lifecycle, and can have other services injected into it.
+- `orderDraft` is **flow data**: data belonging to a specific flow execution.
 
-Với Spring bean singleton, không đặt dữ liệu riêng của từng người dùng vào field mutable của singleton:
+For singleton Spring beans, do not store per-user data in mutable fields of the singleton:
 
 ```java
-// Ví dụ thiết kế sai cho một Spring singleton:
+// Example of flawed design for a Spring singleton:
 @Service("shippingService")
 public class ShippingService {
-    private OrderDraft currentDraft; // Có nguy cơ dùng chung giữa người dùng
+    private OrderDraft currentDraft; // Risk of sharing across users
 }
 ```
 
-Hãy truyền `OrderDraft` qua tham số hoặc dùng flow scope phù hợp. Bean thực thi logic; flow giữ dữ liệu của từng cuộc hội thoại.
+Pass `OrderDraft` via method parameters or use an appropriate flow scope. Beans execute logic; the flow holds each conversation's data.
 
-## 3. `<evaluate>` được gọi khi nào?
+## 3. When is `<evaluate>` invoked?
 
-Một `action-state` chạy các action ngay khi được kích hoạt. Nếu action trả event khớp transition, framework thực hiện điều hướng tự động; người dùng không phải gửi thêm event để kích hoạt method.
+An `action-state` runs its actions as soon as it is entered. If an action returns an event matching a transition, the framework performs the navigation automatically; the user does not send another event to trigger the method.
 
 ```mermaid
 stateDiagram-v2
@@ -174,29 +174,29 @@ stateDiagram-v2
     completed --> [*]
 ```
 
-Trong sơ đồ:
+In the diagram:
 
-- `enterAddress` và `reviewOrder` là các `view-state`, chờ event từ giao diện.
-- `checkAddress` và `submitOrder` là các `action-state`, chủ động gọi method trên Spring bean.
-- Event `next` hoặc `confirm` từ người dùng **đưa flow đến action-state**.
-- Event `yes`, `no`, `success` hoặc `outOfStock` được sinh ra từ **kết quả action**, rồi chọn state kế tiếp.
+- `enterAddress` and `reviewOrder` are `view-state`s, waiting for events from the UI.
+- `checkAddress` and `submitOrder` are `action-state`s, actively invoking methods on Spring beans.
+- The `next` or `confirm` event from the user **moves the flow into the action-state**.
+- The `yes`, `no`, `success`, or `outOfStock` events are produced by the **action's outcome**, which then picks the next state.
 
-Điều này giúp giữ logic giao diện ở view, logic nghiệp vụ ở service và logic chuyển state trong flow XML.
+This keeps UI logic in views, business logic in services, and state-transition logic in the flow XML.
 
-## 4. Giá trị trả về được chuyển thành event như thế nào?
+## 4. How are return values converted into events?
 
-Sau khi `<evaluate>` gọi phương thức, `action-state` cần biết phải chọn transition nào. Spring Web Flow chuyển kết quả đánh giá thành `Event` theo quy tắc thông dụng sau:
+After `<evaluate>` invokes a method, the `action-state` needs to know which transition to take. Spring Web Flow converts the evaluation result into an `Event` according to these standard rules:
 
-| Kiểu giá trị Java trả về | Event ID dùng để chọn transition | Ví dụ |
+| Java return value type | Event ID used to select transition | Example |
 | --- | --- | --- |
-| `String` | Chính nội dung chuỗi | `"approved"` → `on="approved"` |
-| `Boolean`/`boolean` | `yes` nếu `true`, `no` nếu `false` | `false` → `on="no"` |
-| `Enum` | Tên enum | `APPROVED` → `on="APPROVED"` |
-| Các kiểu còn lại, gồm kết quả `void` theo cách ánh xạ thông thường | `success` | `void save(...)` → `on="success"` |
+| `String` | The string content itself | `"approved"` → `on="approved"` |
+| `Boolean`/`boolean` | `yes` if `true`, `no` if `false` | `false` → `on="no"` |
+| `Enum` | The enum constant name | `APPROVED` → `on="APPROVED"` |
+| All other types, including `void` results under standard mapping | `success` | `void save(...)` → `on="success"` |
 
-Đây là quy ước từ **Action Outcome Event Mappings** trong tài liệu Spring Web Flow. Nó giúp viết các action là POJO thông thường và chọn transition trực tiếp từ giá trị trả về.
+This convention comes from **Action Outcome Event Mappings** in the Spring Web Flow documentation. It allows writing actions as plain POJOs and selecting transitions directly from their return values.
 
-### 4.1. `String`: trả outcome có ý nghĩa nghiệp vụ
+### 4.1. `String`: returning business-meaningful outcomes
 
 ```java
 public String approve(OrderDraft order) {
@@ -215,9 +215,9 @@ public String approve(OrderDraft order) {
 </action-state>
 ```
 
-**Chú ý chính tả và chữ hoa/chữ thường**: `approved`, `approve`, `APPROVED` không phải cùng một event ID.
+**Watch spelling and case**: `approved`, `approve`, and `APPROVED` are not the same event ID.
 
-### 4.2. `boolean`: transition dùng `yes`/`no`
+### 4.2. `boolean`: transitions use `yes`/`no`
 
 ```java
 public boolean isAvailable(OrderDraft order) {
@@ -233,9 +233,9 @@ public boolean isAvailable(OrderDraft order) {
 </action-state>
 ```
 
-Lỗi phổ biến là viết `on="true"` và `on="false"` trong khi action trả `boolean`. Với quy tắc mặc định, kết quả `boolean` được chuyển thành `yes`/`no`.
+A common mistake is writing `on="true"` and `on="false"` when the action returns `boolean`. Under the default mapping rules, a `boolean` result is converted to `yes`/`no`.
 
-### 4.3. `enum`: nhất quán với tên enum
+### 4.3. `enum`: consistent with enum constant names
 
 ```java
 public enum StockStatus {
@@ -258,9 +258,9 @@ public StockStatus check(OrderDraft order) {
 </action-state>
 ```
 
-Trong dự án lớn, enum giúp giảm việc nhập sai kết quả nghiệp vụ ở Java. Tuy vậy, khi đổi tên enum constant phải đồng bộ các `transition on="..."` tương ứng trong XML.
+In large projects, enums reduce typos in business outcomes on the Java side. However, renaming an enum constant requires updating the corresponding `transition on="..."` attributes in XML.
 
-### 4.4. `void`: thường dùng cho action có một đường thành công
+### 4.4. `void`: commonly used for actions with a single success path
 
 ```java
 public void recordAudit(OrderDraft order) {
@@ -275,15 +275,15 @@ public void recordAudit(OrderDraft order) {
 </action-state>
 ```
 
-Lời gọi thực hiện bình thường sẽ được xử lý như kết quả `success`. **Nếu bean ném exception, không mặc nhiên có event `error`**. Việc tạo nhánh `error` cần một action trả kết quả lỗi có chủ đích hoặc cơ chế xử lý exception phù hợp.
+A normal method execution is treated as a `success` outcome. **If the bean throws an exception, an `error` event is not automatically produced.** Creating an `error` branch requires an action that intentionally returns an error outcome or an appropriate exception-handling mechanism.
 
-## 5. `result` khác với outcome event
+## 5. `result` differs from an outcome event
 
-Đây là điểm dễ nhầm nhất khi đọc `<evaluate>`.
+This is the most easily confused aspect when reading `<evaluate>`.
 
-### 5.1. `result="flowScope..."` để giữ dữ liệu
+### 5.1. `result="flowScope..."` stores data
 
-Ví dụ service trả danh sách phí giao hàng:
+For example, a service returning a list of shipping methods:
 
 ```xml
 <on-start>
@@ -292,9 +292,9 @@ Ví dụ service trả danh sách phí giao hàng:
 </on-start>
 ```
 
-Giá trị trả về của `listShippingMethods()` được gán vào `flowScope.shippingMethods` để các state sau có thể dùng. `result` là **biểu thức đích nhận dữ liệu**, không phải tên transition.
+The return value of `listShippingMethods()` is assigned to `flowScope.shippingMethods` so subsequent states can use it. `result` is the **target expression receiving the data**, not a transition name.
 
-Tương tự, trong một action-state:
+Similarly, inside an action-state:
 
 ```xml
 <action-state id="calculateQuote">
@@ -304,17 +304,17 @@ Tương tự, trong một action-state:
 </action-state>
 ```
 
-Giả sử `quote(...)` trả một đối tượng `ShippingQuote` thông thường:
+Suppose `quote(...)` returns a standard `ShippingQuote` object:
 
-1. `ShippingQuote` được ghi vào `flowScope.shippingQuote`.
-2. Kiểu trả về không phải `String`, `boolean` hoặc `enum`, nên outcome thông thường là `success`.
-3. Framework chọn transition `on="success"` đến `reviewQuote`.
+1. `ShippingQuote` is written to `flowScope.shippingQuote`.
+2. The return type is not `String`, `boolean`, or `enum`, so the standard outcome is `success`.
+3. The framework selects the `on="success"` transition to `reviewQuote`.
 
-`flowScope.shippingQuote` **không phải tên event**. Nếu phương thức trả về `"approved"` (String) và bạn cũng gán vào `result`, event vẫn dựa trên kết quả đánh giá theo cơ chế mapping của action, chứ không lấy tên trường scope làm event.
+`flowScope.shippingQuote` **is not an event name**. If the method returns `"approved"` (a String) and you also assign it to `result`, the event is still derived from the evaluation return value via the action's mapping mechanism, not from the scope field name.
 
-### 5.2. Khi nào dùng `result-type`?
+### 5.2. When to use `result-type`?
 
-Spring Web Flow hỗ trợ `result-type` nếu cần chuyển kiểu dữ liệu trước khi ghi kết quả:
+Spring Web Flow supports `result-type` if you need to convert the data type before storing the result:
 
 ```xml
 <on-render>
@@ -324,21 +324,21 @@ Spring Web Flow hỗ trợ `result-type` nếu cần chuyển kiểu dữ liệu
 </on-render>
 ```
 
-`result-type="dataModel"` là ví dụ trong hệ sinh thái Web Flow/JSF khi có converter phù hợp. Nó phục vụ **chuyển kiểu dữ liệu**; không thay thế quy tắc ánh xạ method return value → event ID. Trong ứng dụng Spring MVC thuần dùng JSP/Thymeleaf, không cần mặc định thêm `result-type="dataModel"` vào mọi action.
+`result-type="dataModel"` is an example from the Web Flow/JSF ecosystem when an appropriate converter exists. It handles **data type conversion**; it does not replace the method return value → event ID mapping rules. In plain Spring MVC applications using JSP/Thymeleaf, there is no need to add `result-type="dataModel"` to every action by default.
 
-### 5.3. `result` không tự động biến dữ liệu thành persistent entity
+### 5.3. `result` does not automatically make data a persistent entity
 
 ```xml
 <evaluate expression="orderService.createDraft()" result="flowScope.orderDraft" />
 ```
 
-Đặt object vào `flowScope` giúp tiếp tục qua nhiều state trong một flow execution. Nó **không tự ghi xuống database** và không bảo đảm dữ liệu sẽ tồn tại sau khi flow kết thúc hoặc session hết hạn. Khi muốn lưu đơn hàng chính thức, service phải làm việc đó tại bước phù hợp.
+Putting an object into `flowScope` preserves it across multiple states within a flow execution. It **does not write to the database** and does not guarantee data will survive after the flow ends or the session expires. When you want to officially save an order, the service must do so at the appropriate step.
 
-## 6. Ví dụ hoàn chỉnh: gọi bean để kiểm tra rồi lưu đơn
+## 6. Complete example: calling beans to validate and then save an order
 
-### 6.1. Spring bean giữ nghiệp vụ
+### 6.1. Spring bean holding business logic
 
-Giả sử dự án có `OrderDraft`, `OrderService` và hai loại lỗi nghiệp vụ. Một action bean được đăng ký dưới tên `checkoutAction`:
+Suppose the project has `OrderDraft`, `OrderService`, and two business error types. An action bean is registered under the name `checkoutAction`:
 
 ```java
 import org.springframework.stereotype.Component;
@@ -369,9 +369,9 @@ public class CheckoutAction {
 }
 ```
 
-Đây là code minh họa; `OrderService`, `OrderDraft`, `OutOfStockException` là các class do ứng dụng cung cấp. `orderService.place(...)` cần tự bảo vệ transaction, kiểm tra quyền và idempotency theo nghiệp vụ.
+This is illustrative code; `OrderService`, `OrderDraft`, and `OutOfStockException` are application-provided classes. `orderService.place(...)` must handle its own transaction protection, authorization checks, and idempotency according to business rules.
 
-### 6.2. XML flow nối các kết quả thành transition
+### 6.2. Flow XML wiring outcomes to transitions
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -419,60 +419,60 @@ public class CheckoutAction {
 </flow>
 ```
 
-Flow trên giả định:
+The flow above assumes:
 
-- `orderService` và `checkoutAction` đã được Spring quản lý và Web Flow có thể truy cập.
-- `orderService.newDraft()` trả model `OrderDraft`; cấu hình form binding/validation và MVC view resolver đã phù hợp.
-- `checkoutAction.prepare(...)` trả `ready` hoặc `invalidAddress`; `place(...)` trả `success` hoặc `outOfStock`.
-- Màn hình `stockWarning` hiển thị lỗi một cách thân thiện và cho người dùng chỉnh sửa hoặc gửi lại, nhưng service vẫn phải chống tạo đơn trùng.
+- `orderService` and `checkoutAction` are managed by Spring and accessible to Web Flow.
+- `orderService.newDraft()` returns an `OrderDraft` model; form binding/validation and the MVC view resolver are properly configured.
+- `checkoutAction.prepare(...)` returns `ready` or `invalidAddress`; `place(...)` returns `success` or `outOfStock`.
+- The `stockWarning` screen displays the error in a user-friendly way and lets the user edit or resubmit, while the service still guards against duplicate order creation.
 
-### 6.3. Phân tích khi người dùng nhấn Next
+### 6.3. Trace when the user clicks Next
 
 ```mermaid
 sequenceDiagram
-    participant U as Người dùng
+    participant U as User
     participant F as Spring Web Flow
     participant A as checkoutAction
     participant S as OrderService
-    U->>F: Nhấn next từ enterAddress
-    F->>F: Binding/validation của view-state
-    F->>F: Chuyển tới prepareOrder
+    U->>F: Clicks next from enterAddress
+    F->>F: view-state binding/validation
+    F->>F: Transitions to prepareOrder
     F->>A: prepare(orderDraft)
     A->>S: hasValidAddress(orderDraft)
-    S-->>A: true hoặc false
-    A-->>F: "ready" hoặc "invalidAddress"
+    S-->>A: true or false
+    A-->>F: "ready" or "invalidAddress"
     alt ready
-        F->>F: Transition đến reviewOrder
+        F->>F: Transition to reviewOrder
         F-->>U: Render checkout/review
     else invalidAddress
-        F->>F: Transition về enterAddress
-        F-->>U: Render form để chỉnh sửa
+        F->>F: Transition back to enterAddress
+        F-->>U: Render form for editing
     end
 ```
 
-Với hành vi này, form không cần gọi bean trực tiếp trong controller rồi tự quyết định redirect. Flow định nghĩa **thứ tự các bước** và service định nghĩa **quy tắc nghiệp vụ**.
+With this behavior, the form does not need to invoke beans directly in a controller and manually decide redirects. The flow defines the **step order** and the service defines the **business rules**.
 
-### 6.4. Lỗi nghiệp vụ và lỗi kỹ thuật có đường xử lý khác nhau
+### 6.4. Business errors and technical errors have different handling paths
 
-`OutOfStockException` trong ví dụ được `checkoutAction.place` **bắt có chủ đích** để biến thành event `outOfStock`. Nếu xảy ra `SQLException` hoặc một exception không được bắt, Web Flow **không tự chuyển exception đó thành String `"error"`**.
+`OutOfStockException` in the example is **intentionally caught** by `checkoutAction.place` to turn it into the `outOfStock` event. If an `SQLException` or an uncaught exception occurs, Web Flow **does not automatically turn that exception into the String `"error"`**.
 
-Với lỗi kỹ thuật, cần dùng chính sách exception phù hợp (ví dụ handler của flow hoặc tầng ứng dụng) và trả thông báo an toàn. Không nên bắt mọi `Exception` rồi trả `"success"`; như vậy có thể hiển thị thành công dù đơn hàng chưa được lưu.
+For technical errors, use an appropriate exception policy (such as a flow-level or application-level handler) and return a safe message. Never catch every `Exception` and return `"success"`; doing so could display success even though the order was never saved.
 
-## 7. Dùng `<evaluate>` tại những vị trí khác
+## 7. Using `<evaluate>` in other locations
 
-Không phải cứ gọi bean là phải tạo một `action-state`. Spring Web Flow cho phép action ở nhiều điểm của flow:
+Calling a bean does not always require creating an `action-state`. Spring Web Flow allows actions at multiple points in a flow:
 
-| Vị trí | Mục đích điển hình | Ví dụ |
+| Location | Typical purpose | Example |
 | --- | --- | --- |
-| `<on-start>` | Chuẩn bị dữ liệu khi bắt đầu flow | Tạo bản nháp |
-| `<on-entry>` | Chạy khi vào state | Nạp dữ liệu cần cho bước đó |
-| `<on-render>` | Chuẩn bị dữ liệu mỗi lần view được render | Nạp danh sách lựa chọn hiện tại |
-| Trong `<transition>` | Chạy khi một event kích hoạt transition | Ghi nhận lựa chọn hoặc kiểm tra thêm |
-| `<on-exit>` | Xử lý khi rời state | Dọn một số trạng thái tạm |
-| `<on-end>` | Xử lý khi flow kết thúc | Ghi audit/kết thúc tài nguyên |
-| Trong `<action-state>` | Gọi logic tự động và chọn nhánh bằng outcome | Kiểm tra tồn kho, xác nhận thanh toán |
+| `<on-start>` | Prepare data when the flow starts | Create a draft |
+| `<on-entry>` | Run when entering a state | Load data needed for that step |
+| `<on-render>` | Prepare data each time a view is rendered | Load current list of options |
+| Inside `<transition>` | Run when an event triggers a transition | Record selection or perform extra check |
+| `<on-exit>` | Handle cleanup when leaving a state | Clear some temporary state |
+| `<on-end>` | Handle cleanup when the flow ends | Write audit / release resources |
+| Inside `<action-state>` | Invoke automated logic and branch by outcome | Check inventory, confirm payment |
 
-Ví dụ nạp danh sách lựa chọn khi render:
+Example loading a list of options on render:
 
 ```xml
 <view-state id="chooseShipping" view="checkout/shipping">
@@ -484,9 +484,9 @@ Ví dụ nạp danh sách lựa chọn khi render:
 </view-state>
 ```
 
-`on-render` có thể được gọi lại sau khi view render lần tiếp theo. Vì vậy, đặt logic **chỉ đọc / có thể lặp** ở đây; tránh tạo đơn, trừ tiền hoặc gọi API có side effect không thể đảo ngược.
+`on-render` may be invoked again on subsequent re-renders of the view. Therefore, place **read-only / idempotent** logic here; avoid creating orders, charging payments, or calling APIs with irreversible side effects.
 
-Ví dụ xử lý event:
+Example handling an event:
 
 ```xml
 <view-state id="chooseShipping" view="checkout/shipping">
@@ -496,11 +496,11 @@ Ví dụ xử lý event:
 </view-state>
 ```
 
-Ở đây `select` là event do view gửi lên; action chạy **trong transition**. Trong `action-state`, chính **giá trị trả về của action** quyết định transition. Hai hình thức có mục đích khác nhau.
+Here `select` is an event submitted by the view; the action runs **during the transition**. In an `action-state`, the **action's return value** determines the transition. The two forms serve different purposes.
 
-## 8. Nhiều `<evaluate>` trong cùng `action-state`
+## 8. Multiple `<evaluate>` elements in the same `action-state`
 
-Spring Web Flow cho phép nhiều action trong một `action-state`. Theo cơ chế **Chain of Responsibility**, chúng được xét theo thứ tự khai báo: nếu một action trả event khớp transition của state, framework chuyển state và **bỏ qua những action còn lại**.
+Spring Web Flow allows multiple actions inside a single `action-state`. Following the **Chain of Responsibility** pattern, they are evaluated in declaration order: if an action returns an event matching a transition of the state, the framework transitions to that state and **skips the remaining actions**.
 
 ```xml
 <action-state id="checkAndPrepare">
@@ -512,11 +512,11 @@ Spring Web Flow cho phép nhiều action trong một `action-state`. Theo cơ ch
 </action-state>
 ```
 
-Đoạn XML trên dễ bị hiểu sai. Nếu `validate(...)` trả `"success"`, transition `on="success"` đã khớp và `recalculate(...)` **không được chạy**. Vì vậy, không nên mặc định hai phương thức sẽ chạy lần lượt như hai câu lệnh Java thông thường.
+The XML above is easily misunderstood. If `validate(...)` returns `"success"`, the `on="success"` transition already matches and `recalculate(...)` **will not run**. Therefore, do not assume two methods will execute sequentially like two ordinary Java statements.
 
-Có hai cách diễn đạt ý định rõ hơn:
+There are two clearer ways to express this intent:
 
-### 8.1. Tách thành nhiều `action-state`
+### 8.1. Split into multiple `action-state`s
 
 ```xml
 <action-state id="validateOrder">
@@ -531,9 +531,9 @@ Có hai cách diễn đạt ý định rõ hơn:
 </action-state>
 ```
 
-Ở đây `calculatePrice` chỉ chạy sau khi `validateOrder` thành công, có thể đọc luồng xử lý từ XML.
+Here `calculatePrice` runs only after `validateOrder` succeeds, making the execution flow readable directly from the XML.
 
-### 8.2. Gom hành động nghiệp vụ vào một bean orchestration
+### 8.2. Group business actions into an orchestration bean
 
 ```java
 public String prepareCheckout(OrderDraft draft) {
@@ -553,11 +553,11 @@ public String prepareCheckout(OrderDraft draft) {
 </action-state>
 ```
 
-Ưu điểm là logic cần chạy nối tiếp được kiểm soát trong Java, còn XML mô tả các outcome có ý nghĩa đối với luồng.
+The advantage is that logic needing sequential execution is controlled in Java, while XML describes outcomes meaningful to the flow.
 
-### 8.3. Named action khi cần phân biệt nguồn event
+### 8.3. Named actions when distinguishing event sources
 
-Spring Web Flow cho phép đặt tên action; tên này bổ nghĩa cho kết quả:
+Spring Web Flow allows naming actions; the name qualifies the result:
 
 ```xml
 <action-state id="runChecks">
@@ -572,68 +572,68 @@ Spring Web Flow cho phép đặt tên action; tên này bổ nghĩa cho kết qu
 </action-state>
 ```
 
-Ví dụ minh họa cú pháp event được gắn tiền tố action. Nó vẫn tuân theo quy tắc dừng ở action đầu tiên tạo event khớp. Nếu muốn cả hai luôn được thực thi, nên thiết kế luồng và điều kiện khớp transition thật rõ, hoặc dùng phương thức orchestration thay vì dựa vào thứ tự một cách ngầm định.
+This example illustrates the action-prefixed event syntax. It still follows the rule of stopping at the first action that produces a matching event. If you want both to always execute, design the flow and transition match conditions carefully, or use an orchestration method rather than relying implicitly on ordering.
 
-## 9. Phạm vi dữ liệu và cách truyền context
+## 9. Data scopes and passing context
 
-Spring Web Flow cung cấp các scope phục vụ những mục đích khác nhau:
+Spring Web Flow provides scopes for different purposes:
 
-| Scope | Dùng khi gọi bean | Thời gian sống điển hình |
+| Scope | Usage when calling beans | Typical lifespan |
 | --- | --- | --- |
-| `requestScope` | Dữ liệu tạm cho một request | Một request |
-| `viewScope` | Dữ liệu riêng của một `view-state` | Từ khi vào đến khi rời view-state |
-| `flowScope` | Bản nháp dùng qua nhiều bước | Một lần flow execution |
-| `conversationScope` | Dữ liệu trao đổi giữa flow cha và subflow | Conversation của flow |
-| `flashScope` | Thông điệp/dữ liệu ngắn hạn quanh các lần render/redirect | Phạm vi ngắn hạn |
+| `requestScope` | Temporary data for a single request | One request |
+| `viewScope` | Data specific to a `view-state` | From entering to leaving the view-state |
+| `flowScope` | Draft used across multiple steps | One flow execution |
+| `conversationScope` | Data shared between parent flow and subflows | Flow conversation |
+| `flashScope` | Short-lived messages/data across render/redirect cycles | Short-lived scope |
 
-Khi dùng `<evaluate>`, có thể viết tường minh nguồn/đích:
+When using `<evaluate>`, you can write the source/target explicitly:
 
 ```xml
 <evaluate expression="shippingService.quote(flowScope.orderDraft)"
           result="flowScope.shippingQuote" />
 ```
 
-Hoặc tham chiếu ngắn tới biến có thể được giải quyết trong flow:
+Or use a shorthand reference to a variable resolvable in the flow:
 
 ```xml
 <evaluate expression="shippingService.quote(orderDraft)"
           result="flowScope.shippingQuote" />
 ```
 
-Viết tường minh `flowScope.orderDraft` giúp người đọc biết rõ vòng đời của dữ liệu. Không đưa toàn bộ database connection, file stream hoặc service object vào flow scope chỉ để bean có thể truy cập; hãy giữ model gọn và truyền dữ liệu cần thiết.
+Explicitly writing `flowScope.orderDraft` makes the data's lifecycle clear to readers. Do not put database connections, file streams, or service objects into flow scope just so a bean can access them; keep the model lean and pass only the required data.
 
-Trong trường hợp action phải ghi message vào context, có thể truyền `flowRequestContext`:
+If an action must record messages onto the context, you can pass `flowRequestContext`:
 
 ```xml
 <evaluate expression="checkoutAction.place(orderDraft, flowRequestContext)" />
 ```
 
-Method Java có thể nhận `org.springframework.webflow.execution.RequestContext` rồi thêm message vào `MessageContext` khi lỗi nghiệp vụ. Cách này tạo sự phụ thuộc của action vào API Web Flow; nếu có thể, hãy giữ service nghiệp vụ thuần Java và để một adapter/action bean đảm nhận việc chuyển lỗi thành message/event.
+The Java method can accept `org.springframework.webflow.execution.RequestContext` and add messages to `MessageContext` upon business errors. This creates a dependency from the action on the Web Flow API; whenever possible, keep business services pure Java and let an adapter/action bean handle converting errors into messages/events.
 
-## 10. Những lỗi thường gặp và cách xử lý
+## 10. Common errors and how to resolve them
 
-### 10.1. Không tìm thấy bean hoặc method
+### 10.1. Bean or method not found
 
-**Triệu chứng:** flow bắt đầu nhưng lỗi khi vào `action-state`, không chạy được expression.
+**Symptom:** the flow starts, but fails when entering `action-state` because the expression cannot run.
 
-Kiểm tra:
+Check:
 
-1. Tên bean trong XML có đúng với bean đã đăng ký (`@Service("...")`, `@Component("...")` hoặc khai báo bean) không?
-2. Bean có thuộc ApplicationContext mà Web Flow sử dụng không?
-3. Tên method, số tham số và kiểu tham số có phù hợp không?
-4. Method có thể được truy cập từ cơ chế EL không?
-5. Nếu có overload, expression có đủ thông tin để resolve method mong muốn không?
+1. Does the bean name in XML match the registered bean (`@Service("...")`, `@Component("...")`, or bean declaration)?
+2. Is the bean in the ApplicationContext used by Web Flow?
+3. Do the method name, argument count, and argument types match?
+4. Is the method accessible to the EL engine?
+5. If overloaded, does the expression provide enough information to resolve the intended method?
 
-Ví dụ lỗi chính tả:
+Example typo:
 
 ```xml
-<!-- Bean thực tế tên "inventoryService", nhưng XML gọi nhầm -->
+<!-- Actual bean is named "inventoryService", but XML mistypes it -->
 <evaluate expression="inventorService.isAvailable(orderDraft)" />
 ```
 
-Sửa tên bean trong biểu thức; không cần thêm controller mới chỉ để gọi một service đã có.
+Fix the bean name in the expression; there is no need to add a new controller just to call an existing service.
 
-### 10.2. Transition không khớp kiểu trả về
+### 10.2. Transition does not match return type
 
 ```java
 public boolean canProceed(OrderDraft draft) {
@@ -642,29 +642,29 @@ public boolean canProceed(OrderDraft draft) {
 ```
 
 ```xml
-<!-- Không khớp với boolean theo mặc định -->
+<!-- Does not match boolean by default -->
 <transition on="true" to="reviewOrder" />
 ```
 
-Đúng theo ánh xạ mặc định:
+Correct according to default mapping:
 
 ```xml
 <transition on="yes" to="reviewOrder" />
 <transition on="no" to="enterAddress" />
 ```
 
-Tương tự, với `String` phải dùng chính nội dung chuỗi; với `enum` phải dùng chính tên hằng enum.
+Similarly, for `String`, use the exact string content; for `enum`, use the exact enum constant name.
 
-### 10.3. Dùng `result` làm tên outcome
+### 10.3. Using `result` as an outcome name
 
 ```xml
 <evaluate expression="shippingService.quote(orderDraft)"
           result="flowScope.quote" />
 ```
 
-Đoạn trên đặt dữ liệu vào `flowScope.quote`. Nó không tạo event tên `quote`. Nếu method trả đối tượng nghiệp vụ thông thường, transition có thể cần `on="success"` theo ánh xạ kết quả.
+The snippet above puts data into `flowScope.quote`. It does not create an event named `quote`. If the method returns a regular business object, the transition will likely need `on="success"` per outcome mapping.
 
-### 10.4. Giả định mọi exception đều được đổi thành `error`
+### 10.4. Assuming every exception turns into `error`
 
 ```xml
 <action-state id="placeOrder">
@@ -673,63 +673,63 @@ Tương tự, với `String` phải dùng chính nội dung chuỗi; với `enum
 </action-state>
 ```
 
-`on="error"` chỉ có tác dụng nếu action **thực sự tạo outcome `error`**. Exception không được xử lý không mặc nhiên tạo event này. Hãy bắt exception nghiệp vụ có thể phục hồi và trả String/Enum event phù hợp; với lỗi kỹ thuật, cấu hình xử lý exception và giao dịch riêng.
+`on="error"` only works if the action **actually produces the `error` outcome**. Unhandled exceptions do not automatically create this event. Catch recoverable business exceptions and return an appropriate String/Enum event; for technical errors, configure exception handling and transactions separately.
 
-### 10.5. Để `on-render` gây side effect
+### 10.5. Letting `on-render` cause side effects
 
 ```xml
-<!-- Không nên: render lại có thể gọi save nhiều lần -->
+<!-- Avoid: re-rendering may call save multiple times -->
 <on-render>
     <evaluate expression="orderService.place(orderDraft)" />
 </on-render>
 ```
 
-Đặt hành động tạo đơn ở `action-state` sau event xác nhận; service phải có cơ chế chống xử lý trùng trong trường hợp retry.
+Place order creation in an `action-state` after the confirmation event; the service must also include duplicate-processing protection for retries.
 
-### 10.6. Dùng singleton bean để giữ dữ liệu từng request
+### 10.6. Using a singleton bean to hold per-request data
 
-Nếu Spring bean được đăng ký singleton và có field `currentOrder`, hai flow execution có thể cùng sửa một object. Truyền model qua method hoặc đặt dữ liệu trong đúng flow scope, giữ Spring service không chứa trạng thái phiên.
+If a Spring bean is registered as a singleton and has a `currentOrder` field, two flow executions can modify the same object concurrently. Pass the model through method parameters or store data in the proper flow scope, keeping Spring services stateless with respect to session data.
 
-### 10.7. Chọn sai state cho nghiệp vụ
+### 10.7. Choosing the wrong state for the business logic
 
-| Yêu cầu | Lựa chọn thường phù hợp |
+| Requirement | Usually appropriate choice |
 | --- | --- |
-| Cần hỏi người dùng và chờ event | `view-state` |
-| Cần gọi service tự động, điều hướng theo kết quả | `action-state` với `<evaluate>` |
-| Chỉ cần kiểm tra điều kiện và rẽ nhánh đơn giản | `decision-state` |
-| Cần gọi một hành trình tái sử dụng | `subflow-state` |
-| Cần khởi tạo dữ liệu trước khi màn hình đầu tiên hiển thị | `<on-start>` hoặc `<on-entry>` |
-| Cần nạp dữ liệu hiển thị mỗi lần render | `<on-render>` (ưu tiên thao tác an toàn khi lặp) |
+| Need to ask the user and wait for an event | `view-state` |
+| Need to call a service automatically and route by outcome | `action-state` with `<evaluate>` |
+| Only need to check a condition and branch simply | `decision-state` |
+| Need to invoke a reusable journey | `subflow-state` |
+| Need to initialize data before the first screen renders | `<on-start>` or `<on-entry>` |
+| Need to load display data on every render | `<on-render>` (prefer repeat-safe operations) |
 
-Không có quy tắc rằng mọi lần gọi bean đều phải dùng `action-state`; chọn theo thời điểm cần chạy và ý nghĩa chuyển state.
+There is no rule that every bean invocation must use an `action-state`; choose based on when it needs to run and what the state transition means.
 
-## 11. Kiểm thử việc gọi bean từ action-state
+## 11. Testing bean calls from action-states
 
-Với flow checkout ở mục 6, kiểm thử cả việc gọi bean lẫn kết quả điều hướng:
+For the checkout flow in section 6, test both the bean call and the navigation result:
 
-| Tình huống | Stub/đầu vào | Kỳ vọng |
+| Scenario | Stub/input | Expectation |
 | --- | --- | --- |
-| Địa chỉ hợp lệ | `prepare(...)` trả `"ready"` | Vào `reviewOrder` |
-| Địa chỉ chưa hợp lệ | `prepare(...)` trả `"invalidAddress"` | Quay về `enterAddress` |
-| Đặt hàng thành công | `place(...)` trả `"success"` | Vào `completed` |
-| Hết hàng | `place(...)` trả `"outOfStock"` | Vào `stockWarning` |
-| Bean ném exception không xử lý | `place(...)` ném lỗi kỹ thuật | Exception được xử lý theo policy, không tự xem là event `"error"` |
-| Boolean thành công | `checkStock(...)` trả `true` | Transition `on="yes"` được chọn |
-| Boolean thất bại | `checkStock(...)` trả `false` | Transition `on="no"` được chọn |
-| Action trả object | `quote(...)` trả `ShippingQuote` | Object vào `flowScope.shippingQuote`, event thường là `success` |
-| Hai action trong cùng state | Action đầu tiên đã trả event khớp | Action sau không được gọi |
+| Valid address | `prepare(...)` returns `"ready"` | Enters `reviewOrder` |
+| Invalid address | `prepare(...)` returns `"invalidAddress"` | Returns to `enterAddress` |
+| Order placed successfully | `place(...)` returns `"success"` | Enters `completed` |
+| Out of stock | `place(...)` returns `"outOfStock"` | Enters `stockWarning` |
+| Bean throws unhandled exception | `place(...)` throws technical error | Exception handled per policy, not automatically treated as `"error"` event |
+| Boolean true | `checkStock(...)` returns `true` | `on="yes"` transition selected |
+| Boolean false | `checkStock(...)` returns `false` | `on="no"` transition selected |
+| Action returns object | `quote(...)` returns `ShippingQuote` | Object stored in `flowScope.shippingQuote`, event is typically `success` |
+| Two actions in same state | First action returns matching event | Second action is not invoked |
 
-Khi thực hiện test:
+When writing tests:
 
-- **Unit test bean:** kiểm tra điều kiện nghiệp vụ và giá trị trả về; không cần khởi chạy Spring Web Flow cho mọi nhánh của Java.
-- **Flow test:** dùng flow definition và stub bean để xác nhận event/transition dẫn đến state đúng.
-- **Integration test:** xác nhận ApplicationContext giải quyết đúng tên bean, scope, expression và transaction thật.
+- **Bean unit tests:** verify business conditions and return values; no need to boot Spring Web Flow for every Java branch.
+- **Flow tests:** use the flow definition and stub beans to verify events/transitions lead to the right states.
+- **Integration tests:** confirm the ApplicationContext resolves the right bean names, scopes, expressions, and real transactions.
 
-Nên quan sát tên action-state, expression được chạy, kiểu/giá trị outcome và state đích. Với service có side effect, kiểm tra số lần gọi và bảo đảm nghiệp vụ không bị thực thi trùng.
+Observe the action-state name, the executed expression, the outcome type/value, and the target state. For services with side effects, verify invocation counts and ensure business operations are not executed twice.
 
-## 12. Bài tập tự luyện
+## 12. Practice exercise
 
-Giả sử có một bean:
+Suppose you have a bean:
 
 ```java
 @Service("eligibilityService")
@@ -740,13 +740,13 @@ public class EligibilityService {
 }
 ```
 
-Flow đã có model `applicationForm` trong `flowScope`. Hãy hoàn thành `action-state` để:
+The flow already has the `applicationForm` model in `flowScope`. Complete the `action-state` to:
 
-1. Gọi `eligibilityService.isEligible(applicationForm)`.
-2. Khi đủ điều kiện, chuyển đến `reviewApplication`.
-3. Khi chưa đủ điều kiện, chuyển đến `notEligible`.
+1. Call `eligibilityService.isEligible(applicationForm)`.
+2. When eligible, transition to `reviewApplication`.
+3. When ineligible, transition to `notEligible`.
 
-Đáp án:
+Solution:
 
 ```xml
 <action-state id="checkEligibility">
@@ -756,17 +756,17 @@ Flow đã có model `applicationForm` trong `flowScope`. Hãy hoàn thành `acti
 </action-state>
 ```
 
-Giờ giả sử `isEligible(...)` đổi sang trả `EligibilityStatus` có các hằng `ELIGIBLE` và `INELIGIBLE`. Khi đó, các transition cần đổi sang `on="ELIGIBLE"` và `on="INELIGIBLE"` cho phù hợp tên enum.
+Now suppose `isEligible(...)` is changed to return `EligibilityStatus` with constants `ELIGIBLE` and `INELIGIBLE`. Then the transitions must be changed to `on="ELIGIBLE"` and `on="INELIGIBLE"` to match the enum names.
 
-**Câu hỏi mở rộng:** Nếu muốn trả cả danh sách các điều kiện thiếu, nên để phương thức trả `"no"` đơn giản hay trả một object kết quả đầy đủ vào `flowScope`? Hãy cân nhắc nhu cầu hiển thị lỗi, bảo toàn dữ liệu qua các state và lựa chọn outcome event rõ ràng.
+**Open question:** If you also want to return a list of missing requirements, should the method return a simple `"no"` or store a full result object in `flowScope`? Consider error display needs, preserving data across states, and keeping outcome events clear.
 
-## 13. Ghi nhớ
+## 13. Key takeaways
 
-`<evaluate expression="bean.method(...)" />` là cầu nối gọn giữa **state machine** của Spring Web Flow và **Spring bean** chứa logic nghiệp vụ. Trong `action-state`, kết quả thực thi được ánh xạ thành outcome event để chọn transition. `String` dùng giá trị chuỗi, `boolean` dùng `yes`/`no`, enum dùng tên hằng và các kết quả thông thường khác dẫn tới `success`.
+`<evaluate expression="bean.method(...)" />` is a clean bridge between Spring Web Flow's **state machine** and **Spring beans** containing business logic. Inside an `action-state`, execution results are mapped into outcome events to select transitions. `String` uses the string value, `boolean` uses `yes`/`no`, `enum` uses the constant name, and other regular return values lead to `success`.
 
-Thuộc tính `result` giúp **lưu dữ liệu trả về vào scope**, còn transition dựa trên **event**. Để hành trình nhiều bước dễ bảo trì, hãy để flow XML mô tả thứ tự và nhánh điều hướng, giữ nghiệp vụ trong bean/service, xử lý exception có chủ đích và kiểm thử sự tương ứng giữa **giá trị Java trả về** với **`transition on="..."`**.
+The `result` attribute **stores return data into a scope**, while transitions rely on **events**. To keep multi-step journeys maintainable, let the flow XML describe step ordering and navigation branches, keep business logic in beans/services, handle exceptions intentionally, and test the correspondence between **Java return values** and **`transition on="..."`**.
 
-### Tài liệu tham khảo
+### References
 
 - [Spring Web Flow 3.0.2 Reference Guide — Actions (`evaluate`, `result`, `result-type`)](https://docs.spring.io/spring-webflow/docs/3.0.2/reference/#actions).
 - [Spring Web Flow 3.0.2 Reference Guide — Executing Actions (`action-state`, outcome mappings, action exceptions)](https://docs.spring.io/spring-webflow/docs/3.0.2/reference/#executing-actions).

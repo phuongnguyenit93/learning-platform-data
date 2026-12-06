@@ -1,133 +1,133 @@
-# Tạo bản dựng cho nền tảng đích bằng --platform
+# Building for Target Platforms with --platform
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-- Đọc đúng chuỗi nền tảng `os/architecture[/variant]` như `linux/amd64`, `linux/arm64` và `linux/arm/v7`; phân biệt nền tảng của **builder**, **image** và **máy chạy container**.
-- Dùng `docker buildx build --platform` để tạo image cho **một** hoặc **nhiều** nền tảng; hiểu khi nào nên dùng `--load`, `--push` hay một exporter OCI.
-- Giải thích image index/manifest list giúp một tag có thể phân phối nhiều biến thể theo CPU architecture, thay vì một image binary duy nhất chạy trên mọi máy.
-- Phân biệt ba cách build đa nền tảng: **emulation**, **nhiều build node native** và **cross-compilation**; nhận ra điều kiện, chi phí và rủi ro mỗi cách.
-- Dùng chính xác các biến tự động của BuildKit như `BUILDPLATFORM`, `TARGETPLATFORM`, `TARGETOS` và `TARGETARCH` trong Dockerfile.
-- Thực hiện một bài lab Go tự chứa: build cho AMD64/ARM64 bằng `--platform`, nạp riêng từng image để kiểm tra và tùy chọn xuất OCI image đa nền tảng.
-- Xác minh output bằng `docker image inspect` hoặc `docker buildx imagetools inspect`, chẩn đoán lỗi platform, `exec format error` và các giới hạn của Docker Engine/Buildx.
+- Read platform strings `os/architecture[/variant]` such as `linux/amd64`, `linux/arm64`, and `linux/arm/v7` accurately; distinguish the platforms of the **builder**, the **image**, and the **container host**.
+- Use `docker buildx build --platform` to create images for **one** or **multiple** platforms; understand when to use `--load`, `--push`, or an OCI exporter.
+- Explain how an image index/manifest list enables a single tag to distribute multiple variants by CPU architecture, rather than a single binary image running on every machine.
+- Distinguish three multi-platform build approaches: **emulation**, **multiple native build nodes**, and **cross-compilation**; recognize the requirements, costs, and risks of each.
+- Accurately use BuildKit automatic variables such as `BUILDPLATFORM`, `TARGETPLATFORM`, `TARGETOS`, and `TARGETARCH` in a Dockerfile.
+- Complete a self-contained Go lab: build for AMD64/ARM64 using `--platform`, load each image individually for testing, and optionally export a multi-platform OCI image.
+- Verify output with `docker image inspect` or `docker buildx imagetools inspect`, and diagnose platform errors, `exec format error`, and Docker Engine/Buildx limitations.
 
-## 1. Vì sao phải build cho nền tảng đích?
+## 1. Why Must You Build for Target Platforms?
 
-Một ứng dụng container có thể được build trên máy lập trình viên dùng CPU ARM64 nhưng triển khai lên server AMD64, hoặc ngược lại. Docker image giúp đóng gói filesystem và cấu hình chạy, **không tự khiến binary native cho một kiến trúc CPU chạy trên kiến trúc khác**.
+A container application might be built on a developer's machine with an ARM64 CPU yet deployed to AMD64 servers, or vice versa. A Docker image packages a filesystem and runtime configuration; it **does not automatically make a native binary for one CPU architecture run on another**.
 
-Ví dụ:
+For example:
 
-- Máy phát triển: Mac Apple Silicon, Docker Desktop chạy Linux VM dựa trên ARM64.
-- Máy triển khai: Linux server có CPU x86-64 (AMD64).
+- Development machine: Apple Silicon Mac, Docker Desktop running an ARM64-based Linux VM.
+- Deployment host: Linux server with an x86-64 (AMD64) CPU.
 - CI builder: Linux AMD64.
-- Phát hành: một image tag phục vụ cả node AMD64 và ARM64.
+- Release: a single image tag serving both AMD64 and ARM64 nodes.
 
-Khi tạo bản dựng, cần xác định **đích chạy** trước, thay vì để builder tùy chọn mặc định theo chính nó.
+When creating a build, you must determine the **execution target** first, rather than letting the builder default to itself.
 
 ~~~mermaid
 flowchart LR
-    A["Dockerfile và source code"] --> B["Buildx / BuildKit builder"]
-    B -->|"--platform linux/amd64"| X["Image variant AMD64"]
-    B -->|"--platform linux/arm64"| Y["Image variant ARM64"]
-    X --> Z["Image index tại registry<br/>một tag, nhiều manifest"]
+    A["Dockerfile and source code"] --> B["Buildx / BuildKit builder"]
+    B -->|"--platform linux/amd64"| X["AMD64 image variant"]
+    B -->|"--platform linux/arm64"| Y["ARM64 image variant"]
+    X --> Z["Image index at registry<br/>one tag, multiple manifests"]
     Y --> Z
-    Z --> P["Linux server x86-64<br/>chọn AMD64"]
-    Z --> Q["Linux server ARM64<br/>chọn ARM64"]
+    Z --> P["x86-64 Linux server<br/>selects AMD64"]
+    Z --> Q["ARM64 Linux server<br/>selects ARM64"]
 ~~~
 
-**Mục tiêu:** một quy trình build có thể tạo đúng **artifact cho mỗi platform** và công bố chúng dưới định danh có thể xác minh. Điều này khác với việc ép một image sai kiến trúc chạy bằng giả lập.
+**Goal:** a build process capable of producing the right **artifact for each platform** and publishing them under verifiable identifiers. This differs from forcing a wrong-architecture image to run through emulation.
 
-## 2. Cách đọc platform: OS, architecture và variant
+## 2. How to Read a Platform: OS, Architecture, and Variant
 
-Docker/OCI biểu diễn nền tảng bằng các phần:
+Docker/OCI represents a platform with these parts:
 
 ~~~text
 os/architecture[/variant]
 ~~~
 
-| Platform | Diễn giải | Ghi chú |
+| Platform | Interpretation | Notes |
 | --- | --- | --- |
-| `linux/amd64` | Linux trên họ CPU x86-64. | Thường gặp trên server Intel/AMD; tên OCI/Docker là `amd64`. |
-| `linux/arm64` | Linux trên ARM 64-bit. | Thường gặp trên máy chủ ARM, SBC và Apple Silicon thông qua Linux VM. |
-| `linux/arm/v7` | Linux trên ARM 32-bit, variant v7. | Không đồng nghĩa `arm64`; toolchain có thể cần cấu hình variant. |
-| `linux/386` | Linux trên x86 32-bit. | Không phải mọi base image hay dependency còn cung cấp. |
-| `windows/amd64` | Windows containers trên AMD64. | Có yêu cầu Windows kernel/base image riêng; không áp dụng ví dụ Linux bên dưới. |
+| `linux/amd64` | Linux on the x86-64 CPU family. | Common on Intel/AMD servers; OCI/Docker name is `amd64`. |
+| `linux/arm64` | Linux on 64-bit ARM. | Common on ARM servers, SBCs, and Apple Silicon via Linux VM. |
+| `linux/arm/v7` | Linux on 32-bit ARM, variant v7. | Not synonymous with `arm64`; toolchain may need variant configuration. |
+| `linux/386` | Linux on 32-bit x86. | Not all base images or dependencies still provide it. |
+| `windows/amd64` | Windows containers on AMD64. | Has separate Windows kernel/base image requirements; Linux examples below do not apply. |
 
-Tên kiến trúc của công cụ host có thể khác tên OCI: `x86_64` thường tương ứng `amd64`, `aarch64` thường tương ứng `arm64`. Trên ARM, variant như `v7` có thể ảnh hưởng tập lệnh và cấu hình trình biên dịch.
+Host tool architecture names may differ from OCI names: `x86_64` typically corresponds to `amd64`, and `aarch64` typically corresponds to `arm64`. On ARM, variants such as `v7` can affect instruction sets and compiler configuration.
 
-**Platform không chỉ là CPU**. Một binary Windows AMD64 không chạy trực tiếp trong image Linux AMD64 vì OS/kernel interface khác. Ngay cả cùng `linux/amd64`, thiếu dynamic loader, libc hoặc thư viện runtime vẫn có thể khiến chương trình lỗi.
+**Platform is not just the CPU.** A Windows AMD64 binary does not run directly inside a Linux AMD64 image because the OS/kernel interface differs. Even within the same `linux/amd64`, a missing dynamic loader, libc, or runtime library can still cause the program to fail.
 
-### Ba loại “kiến trúc” phải phân biệt
+### Three types of "architecture" to distinguish
 
-| Phạm vi | Câu hỏi | Nơi kiểm tra |
+| Scope | Question | Where to Check |
 | --- | --- | --- |
-| **Build platform** | Lệnh `RUN` trong build stage thực sự chạy trên OS/CPU nào? | Builder node, `BUILDPLATFORM`. |
-| **Target platform** | Image kết quả phải dành cho OS/CPU nào? | `--platform`, `TARGETPLATFORM`, inspect metadata image. |
-| **Runtime platform** | Docker Engine/node triển khai chạy hệ điều hành/CPU nào? | `docker info` trên đúng daemon, node inventory. |
+| **Build platform** | On which OS/CPU do `RUN` instructions in the build stage actually run? | Builder node, `BUILDPLATFORM`. |
+| **Target platform** | For which OS/CPU must the resulting image be built? | `--platform`, `TARGETPLATFORM`, inspect image metadata. |
+| **Runtime platform** | Which OS/CPU does the deployment Docker Engine/node run? | `docker info` on the right daemon, node inventory. |
 
-Trong build native, build platform và target platform thường trùng nhau. Trong cross-compilation, chúng có thể khác nhau **có chủ đích**.
+In native builds, the build platform and target platform usually match. In cross-compilation, they can differ **intentionally**.
 
-## 3. Một tag đa nền tảng hoạt động như thế nào?
+## 3. How Does a Multi-Platform Tag Work?
 
-Một image tag đơn có thể tham chiếu **OCI image index** (còn được gọi là manifest list theo cách gọi Docker). Image index trỏ đến các **image manifest** tương ứng với platform; mỗi manifest liên hệ image configuration và filesystem layers.
+A single image tag can reference an **OCI image index** (also known as a manifest list in Docker terminology). The image index points to **image manifests** corresponding to each platform; each manifest links to an image configuration and filesystem layers.
 
 ~~~mermaid
 flowchart TD
     T["registry.example.org/team/api:1.0"] --> I["OCI image index<br/>digest: sha256:INDEX"]
     I --> M1["Manifest linux/amd64<br/>digest: sha256:AMD64"]
     I --> M2["Manifest linux/arm64<br/>digest: sha256:ARM64"]
-    M1 --> C1["Config + layers AMD64"]
-    M2 --> C2["Config + layers ARM64"]
+    M1 --> C1["AMD64 config + layers"]
+    M2 --> C2["ARM64 config + layers"]
 ~~~
 
-Các giá trị `sha256:INDEX`, `sha256:AMD64` và `sha256:ARM64` ở sơ đồ chỉ là **nhãn minh họa**, không phải digest dùng được.
+The values `sha256:INDEX`, `sha256:AMD64`, and `sha256:ARM64` in the diagram are **illustrative labels only**, not usable digests.
 
-Khi một Docker Engine pull một tag đa nền tảng, registry trả metadata để client/runtime chọn manifest phù hợp với platform được yêu cầu hoặc platform của daemon (tùy lệnh). Đó là lý do **cùng một tag** có thể được pull và chạy ở hai loại máy khác nhau mà không cần tên `api-amd64` và `api-arm64` riêng.
+When a Docker Engine pulls a multi-platform tag, the registry returns metadata so the client/runtime selects the manifest matching the requested platform or the daemon's platform (depending on the command). That is why **the same tag** can be pulled and run on two different machine types without needing separate `api-amd64` and `api-arm64` names.
 
-### Index digest, manifest digest và image ID khác nhau
+### Index digest, manifest digest, and image ID are different
 
-| Loại định danh | Đối tượng thường được định danh | Cần chú ý |
+| Identifier Type | Object Typically Identified | Key Notes |
 | --- | --- | --- |
-| **Index digest** | OCI index chứa nhiều manifest/platform. | Pin index thường giữ nguyên tập manifest mà nó tham chiếu. |
-| **Manifest digest** | Manifest của một image cụ thể. | Có thể chỉ đại diện cho một platform. |
-| **Image ID** | Theo mô hình Docker image, digest của image config JSON. | Không nên nhầm với manifest hoặc index digest. |
-| **Layer DiffID** | Nội dung filesystem layer chưa nén. | Khác digest blob đã nén được registry phân phối. |
+| **Index digest** | An OCI index containing multiple manifests/platforms. | Pinning an index usually keeps the set of manifests it references unchanged. |
+| **Manifest digest** | The manifest of one specific image. | May represent only a single platform. |
+| **Image ID** | In the Docker image model, the digest of the image config JSON. | Should not be confused with manifest or index digests. |
+| **Layer DiffID** | Uncompressed filesystem layer content. | Differs from the compressed blob digest distributed by the registry. |
 
-Đừng suy luận rằng việc thấy cùng `repository:tag` bảo đảm hai máy đã chạy **cùng binary**. Với tag đa nền tảng, chúng thường chạy **hai biến thể binary khác nhau được phát hành chung**. Khi cần truy xuất nguồn gốc, hãy ghi rõ index digest, platform và manifest/digest được chọn.
+Do not assume that seeing the same `repository:tag` guarantees two machines ran the **same binary**. With multi-platform tags, they commonly run **two different binary variants published together**. When traceability is needed, record the index digest, platform, and selected manifest/digest explicitly.
 
-## 4. `--platform` ở build khác với pull và run
+## 4. `--platform` at Build Time Differs from Pull and Run
 
-Tùy chọn `--platform` có ở nhiều lệnh Docker nhưng trả lời các câu hỏi khác nhau:
+The `--platform` option appears in multiple Docker commands but answers different questions:
 
-| Lệnh | Ví dụ | Ý nghĩa chính |
+| Command | Example | Primary Meaning |
 | --- | --- | --- |
-| **Build** | `docker buildx build --platform linux/arm64 ...` | Yêu cầu build **image kết quả** cho ARM64. |
-| **Pull** | `docker pull --platform linux/arm64 alpine:3.21` | Yêu cầu lấy biến thể ARM64 của image từ registry. |
-| **Run** | `docker run --platform linux/arm64 ...` | Yêu cầu runtime chọn/chạy biến thể ARM64 có sẵn hoặc có thể pull. |
+| **Build** | `docker buildx build --platform linux/arm64 ...` | Requests building the **resulting image** for ARM64. |
+| **Pull** | `docker pull --platform linux/arm64 alpine:3.21` | Requests fetching the ARM64 variant of the image from the registry. |
+| **Run** | `docker run --platform linux/arm64 ...` | Requests the runtime to select/run an available or pullable ARM64 variant. |
 
-**Không lẫn các thao tác:**
+**Do not confuse these operations:**
 
-- `docker run --platform linux/arm64` không biên dịch lại một ứng dụng AMD64 thành ARM64.
-- `docker pull --platform linux/arm64` không tự biến một image chỉ có manifest AMD64 thành multi-platform.
-- `docker buildx build --platform linux/arm64` đặt **mục tiêu build**, nhưng Dockerfile và toolchain phải có khả năng tạo artifact phù hợp.
+- `docker run --platform linux/arm64` does not recompile an AMD64 application into ARM64.
+- `docker pull --platform linux/arm64` does not automatically turn an AMD64-only manifest image into a multi-platform one.
+- `docker buildx build --platform linux/arm64` sets the **build target**, but the Dockerfile and toolchain must be capable of producing a matching artifact.
 
-### Cú pháp build đơn và đa nền tảng
+### Single- and multi-platform build syntax
 
 ~~~bash
-# Một nền tảng
+# Single platform
 docker buildx build --platform linux/amd64 -t myapp:amd64 .
 
-# Hai nền tảng
+# Two platforms
 docker buildx build --platform linux/amd64,linux/arm64 \
   -t registry.example.org/team/myapp:1.0 --push .
 ~~~
 
-Các tên image và registry trong khối này là minh họa. Đối với câu lệnh đa nền tảng, muốn `--push` thành công bạn phải có registry thật, quyền push, builder và Dockerfile hỗ trợ các platform đó.
+Image and registry names in this block are illustrative. For the multi-platform command, `--push` requires a real registry, push permissions, and a builder and Dockerfile supporting those platforms.
 
-## 5. Xác định platform của Engine và khả năng builder
+## 5. Identifying Engine Platform and Builder Capabilities
 
-Trước khi build, kiểm tra **đúng Docker context** và **builder**:
+Before building, check the **right Docker context** and **builder**:
 
 ~~~bash
 docker context show
@@ -136,105 +136,105 @@ docker buildx ls
 docker buildx inspect --bootstrap
 ~~~
 
-Nếu sử dụng builder được đặt tên:
+If using a named builder:
 
 ~~~bash
-docker buildx inspect TEN_BUILDER --bootstrap
+docker buildx inspect BUILDER_NAME --bootstrap
 ~~~
 
-Thay `TEN_BUILDER` bằng tên thật. Một số thông tin cần ghi nhận:
+Replace `BUILDER_NAME` with the real name. Details to note:
 
-- `docker context show`: CLI đang nói chuyện với Docker Engine nào?
-- `docker info`: OS/architecture của daemon, có thể ở trong Linux VM nếu dùng Docker Desktop.
-- `docker buildx ls`: các builder, driver và platform được thông báo hỗ trợ.
-- `docker buildx inspect --bootstrap`: thông tin node của builder, trong đó có `Platforms`.
+- `docker context show`: Which Docker Engine is the CLI talking to?
+- `docker info`: OS/architecture of the daemon, which may be inside a Linux VM if using Docker Desktop.
+- `docker buildx ls`: builders, drivers, and platforms advertised as supported.
+- `docker buildx inspect --bootstrap`: builder node details, including `Platforms`.
 
-**Cảnh báo quan trọng:** Danh sách `Platforms` được báo cáo là khả năng builder nhận biết, **không phải lời cam kết mọi Dockerfile sẽ build/run thành công**. Package manager, binary native, base image và kernel support vẫn có thể gây lỗi. Nếu builder có nhiều node, mỗi node có thể có platform khác nhau.
+**Important warning:** The reported `Platforms` list indicates capabilities the builder recognizes, **not a guarantee that every Dockerfile will build or run successfully**. Package managers, native binaries, base images, and kernel support can still cause failures. If a builder has multiple nodes, each node may have different platforms.
 
-### Chọn driver Buildx phù hợp
+### Choosing the right Buildx driver
 
-| Driver | Đặc điểm | Lưu ý output |
+| Driver | Characteristics | Output Notes |
 | --- | --- | --- |
-| `docker` | BuildKit tích hợp với Docker Engine. | Thường tự load image vào image store của daemon. |
-| `docker-container` | BuildKit chạy trong container builder riêng. | Không có output explicit có thể **chỉ giữ kết quả ở build cache**; dùng `--load`, `--push` hay exporter. |
-| `remote` / `kubernetes` | BuildKit hoạt động trên hạ tầng khác. | Kiểm tra node/platform và chọn output exporter rõ ràng. |
+| `docker` | BuildKit integrated with Docker Engine. | Usually auto-loads the image into the daemon's image store. |
+| `docker-container` | BuildKit runs in a separate builder container. | Without an explicit output, results may **stay in build cache only**; use `--load`, `--push`, or an exporter. |
+| `remote` / `kubernetes` | BuildKit runs on separate infrastructure. | Verify nodes/platforms and specify an explicit output exporter. |
 
-Với Docker Build Cloud, có thêm quy tắc tự động load trong một số trường hợp single-platform có tag; vì vậy không nên khẳng định **mọi** builder ngoài `docker` đều luôn có hành vi mặc định giống nhau. Trong bài thực hành ta sẽ dùng `--load` rõ ràng để tránh phụ thuộc mặc định.
+With Docker Build Cloud, auto-load rules apply in certain tagged single-platform cases; therefore, do not assume **every** builder other than `docker` always shares identical default behavior. In the lab, we will use `--load` explicitly to avoid relying on defaults.
 
-## 6. Ba cách thực hiện bản dựng khác nền tảng
+## 6. Three Ways to Execute Cross-Platform Builds
 
-Khi yêu cầu `--platform linux/arm64` trên một builder có CPU AMD64, BuildKit phải có cách thực hiện những bước cần chạy chương trình ARM64 hoặc có cách **không phải chạy binary ARM64** trong giai đoạn build.
+When requesting `--platform linux/arm64` on a builder with an AMD64 CPU, BuildKit must either have a way to execute steps requiring ARM64 programs or a way **not to run ARM64 binaries** during the build phase.
 
-### 6.1. Emulation bằng QEMU/binfmt
+### 6.1. Emulation via QEMU/binfmt
 
-Builder có thể dùng cơ chế binfmt và QEMU để chạy một số chương trình cho kiến trúc không native. Docker Desktop thường có sẵn tích hợp giả lập cho nhiều tình huống; Docker Engine Linux độc lập có thể cần host được quản trị cấu hình thêm.
+The builder can use binfmt and QEMU mechanisms to run certain non-native architecture programs. Docker Desktop usually includes built-in emulation support for many scenarios; standalone Linux Docker Engine may require additional host configuration by an administrator.
 
-Ưu điểm:
+Pros:
 
-- Phù hợp Dockerfile dùng các lệnh `RUN` thông thường và có base image cho platform cần build.
-- Có thể triển khai nhanh cho một số project không tự hỗ trợ cross-compilation.
+- Fits Dockerfiles using standard `RUN` commands when base images exist for the target platform.
+- Can be adopted quickly for projects that do not natively support cross-compilation.
 
-Giới hạn:
+Limitations:
 
-- Build thường chậm hơn native, nhất là tác vụ biên dịch/nén nhiều CPU.
-- Có thể gặp thiếu hỗ trợ syscall, QEMU/binfmt hoặc chương trình đặc thù.
-- Nếu `RUN` cần tool/library native và package repository không hỗ trợ kiến trúc đích thì giả lập không sửa được.
+- Builds are typically slower than native, especially CPU-heavy compilation or compression tasks.
+- May encounter missing syscall support, QEMU/binfmt limitations, or specialized software failures.
+- If `RUN` needs native tools/libraries and the package repository does not support the target architecture, emulation cannot fix that.
 
-Không tự cài binfmt bằng container có `--privileged` trên host production/dùng chung. Việc thay đổi hỗ trợ giả lập là thao tác quản trị host, phải theo quy trình hạ tầng được phép.
+Do not install binfmt yourself using a `--privileged` container on a production or shared host. Changing emulation support is a host administration operation that must follow approved infrastructure procedures.
 
-### 6.2. Nhiều node build native
+### 6.2. Multiple native build nodes
 
-Buildx có thể điều phối các node có kiến trúc khác nhau, ví dụ node AMD64 và node ARM64, để mỗi biến thể chạy các bước native trên node phù hợp.
+Buildx can orchestrate nodes of different architectures, such as an AMD64 node and an ARM64 node, so each variant runs its steps natively on the matching node.
 
-Ưu điểm:
+Pros:
 
-- Thường nhanh và tương thích tốt hơn emulation cho các bước build nặng.
-- Có thể dùng riêng cache và năng lực CPU của từng node.
+- Usually faster and more compatible than emulation for heavy build steps.
+- Can leverage separate caches and CPU capacity on each node.
 
-Giới hạn:
+Limitations:
 
-- Cần quản lý nhiều builder node, credentials và network/registry.
-- Cần cân nhắc quyền truy cập source, secret, cache và tính đồng nhất toolchain.
-- Build kết quả nhiều platform vẫn cần exporter phù hợp để tập hợp/phát hành image index.
+- Requires managing multiple builder nodes, credentials, and network/registry connectivity.
+- Must consider access permissions for source, secrets, cache, and toolchain consistency.
+- Multi-platform build outputs still require a suitable exporter to assemble/publish the image index.
 
 ### 6.3. Cross-compilation
 
-Chương trình biên dịch **chạy trên build platform**, nhưng tạo binary cho target platform. Đây là lựa chọn hấp dẫn với ngôn ngữ như Go hoặc Rust khi dependency/toolchain cho phép.
+The compiler **runs on the build platform**, yet produces a binary for the target platform. This is an attractive option for languages like Go or Rust when dependencies and toolchains allow it.
 
-Ví dụ builder AMD64 có thể chạy Go compiler AMD64 và xuất executable ARM64. Ta không cần chạy binary ARM64 ở bước biên dịch, nên có thể tránh QEMU cho phần đó.
+For example, an AMD64 builder can run the AMD64 Go compiler and emit an ARM64 executable. We do not need to run an ARM64 binary during the compilation step, avoiding QEMU for that part.
 
 ~~~mermaid
 flowchart LR
-    A["Builder linux/amd64"] -->|"Chạy compiler amd64"| B["Compile Go"]
+    A["Builder linux/amd64"] -->|"Runs amd64 compiler"| B["Compile Go"]
     C["TARGETOS=linux<br/>TARGETARCH=arm64"] --> B
     B --> D["Binary linux/arm64"]
     D --> E["Runtime image linux/arm64"]
 ~~~
 
-**Giới hạn:** Cross-compilation không tự giải quyết mọi dependency có CGO, thư viện native, assembly, plugin hoặc ứng dụng chỉ build được trên target OS. Phải kiểm tra toolchain, flags, platform, link/runtime dependency và chạy test trên thiết bị đích.
+**Limitations:** Cross-compilation does not automatically solve every dependency involving CGO, native libraries, assembly, plugins, or applications that can only be built on the target OS. You must verify toolchain, flags, platform, link/runtime dependencies, and run tests on the target device.
 
-| Chiến lược | Khi nên ưu tiên | Rủi ro chính |
+| Strategy | When to Prefer | Main Risk |
 | --- | --- | --- |
-| Emulation | Build thông thường có một vài bước khác kiến trúc, yêu cầu tốc độ vừa phải. | Chậm, không phải mọi chương trình hoạt động. |
-| Native multi-node | Build nhiều platform thường xuyên, khối lượng lớn. | Quản trị node, nguồn lực và bảo mật CI. |
-| Cross-compilation | Toolchain hỗ trợ, có thể xuất binary đích từ builder native. | Sai flags/ABI, native dependencies, thiếu test runtime. |
+| Emulation | Standard builds with a few cross-architecture steps and moderate speed needs. | Slow; not every program works. |
+| Native multi-node | Frequent multi-platform builds with high volume. | Node management, resources, and CI security. |
+| Cross-compilation | Toolchain supports it and target binaries can be emitted from a native builder. | Wrong flags/ABI, native dependencies, lack of runtime testing. |
 
-## 7. Các biến platform tự động của BuildKit
+## 7. BuildKit's Automatic Platform Variables
 
-BuildKit định nghĩa các build argument tự động tại **global scope** của Dockerfile:
+BuildKit defines automatic build arguments in the **global scope** of a Dockerfile:
 
-| Biến | Ý nghĩa | Ví dụ |
+| Variable | Meaning | Example |
 | --- | --- | --- |
-| `BUILDPLATFORM` | Platform của node thực hiện build. | `linux/amd64` |
-| `BUILDOS` | Thành phần OS của build platform. | `linux` |
-| `BUILDARCH` | Thành phần architecture của build platform. | `amd64` |
-| `BUILDVARIANT` | Variant của build platform, nếu có. | Có thể rỗng |
-| `TARGETPLATFORM` | Platform của image kết quả trong lần build. | `linux/arm64` |
-| `TARGETOS` | Thành phần OS của target. | `linux` |
-| `TARGETARCH` | Thành phần architecture của target. | `arm64` |
-| `TARGETVARIANT` | Variant mục tiêu, nếu có. | `v7` |
+| `BUILDPLATFORM` | Platform of the node executing the build. | `linux/amd64` |
+| `BUILDOS` | OS component of the build platform. | `linux` |
+| `BUILDARCH` | Architecture component of the build platform. | `amd64` |
+| `BUILDVARIANT` | Variant of the build platform, if any. | May be empty |
+| `TARGETPLATFORM` | Platform of the resulting image in this build. | `linux/arm64` |
+| `TARGETOS` | OS component of the target. | `linux` |
+| `TARGETARCH` | Architecture component of the target. | `arm64` |
+| `TARGETVARIANT` | Target variant, if any. | `v7` |
 
-Điểm quan trọng: Các argument này có sẵn ở **global scope**, dùng được trong biểu thức `FROM --platform=$BUILDPLATFORM`. Nhưng muốn **đọc chúng trong một stage bằng `RUN`**, bạn cần khai báo lại `ARG` trong stage đó, **không gán giá trị cứng**:
+Key point: These arguments are available in **global scope** and can be used in `FROM --platform=$BUILDPLATFORM`. However, to **read them inside a stage via `RUN`**, you must redeclare `ARG` inside that stage **without hardcoding a value**:
 
 ~~~dockerfile
 # syntax=docker/dockerfile:1
@@ -247,48 +247,48 @@ RUN echo "build=$BUILDPLATFORM target=$TARGETPLATFORM"
 RUN echo "target os=$TARGETOS arch=$TARGETARCH"
 ~~~
 
-Nếu chạy:
+If you run:
 
 ~~~bash
 docker buildx build --platform linux/arm64 --progress=plain .
 ~~~
 
-Trên builder native AMD64, đầu ra log của hai dòng `RUN echo` có thể cho thấy `build=linux/amd64` và `target=linux/arm64`. Kết quả thực tế phụ thuộc node mà Buildx chọn; không suy ra builder luôn là AMD64.
+On a native AMD64 builder, the log output from the two `RUN echo` lines may show `build=linux/amd64` and `target=linux/arm64`. Actual results depend on the node Buildx selects; do not assume the builder is always AMD64.
 
-### Vì sao `FROM --platform=$BUILDPLATFORM` chỉ nên đặt ở build stage?
+### Why should `FROM --platform=$BUILDPLATFORM` only be placed on a build stage?
 
-Chỉ thị này yêu cầu lấy **base image chạy trên platform của builder**, giúp compiler chạy native trong giai đoạn build. Với **stage runtime**, thường **không cố định `--platform`** và để nó thừa hưởng platform mục tiêu từ lệnh build.
+This directive requests pulling a **base image that runs on the builder's platform**, allowing the compiler to run natively during the build phase. For the **runtime stage**, normally **do not fix `--platform`** and let it inherit the target platform from the build command.
 
 ~~~dockerfile
 # syntax=docker/dockerfile:1
 FROM --platform=$BUILDPLATFORM golang:1.25-alpine AS build
 ARG TARGETOS
 ARG TARGETARCH
-# Chạy compiler native và biên dịch cho target...
+# Run native compiler and compile for target...
 
 FROM scratch AS runtime
-# Stage runtime mang platform của kết quả do --platform chỉ định.
+# Runtime stage carries the platform specified by --platform.
 COPY --from=build /out/app /app
 ENTRYPOINT ["/app"]
 ~~~
 
-Ngược lại, nếu viết `FROM --platform=linux/amd64 ...` như một **hằng số** trong stage runtime chung, Dockerfile dễ bị khóa cứng vào AMD64 và Docker build checks có thể cảnh báo. Hãy truyền mục tiêu bằng **`--platform` ở CLI**, trừ khi bạn cố ý làm stage chuyên biệt cho một kiến trúc cụ thể.
+Conversely, writing `FROM --platform=linux/amd64 ...` as a **constant** in a shared runtime stage locks the Dockerfile to AMD64 and may trigger Docker build check warnings. Pass the target via **`--platform` on the CLI**, unless you are intentionally crafting a specialized stage for one specific architecture.
 
-## 8. Thực hành tự chứa: build Go binary cho AMD64 và ARM64
+## 8. Self-Contained Lab: Building a Go Binary for AMD64 and ARM64
 
-Phòng thực hành này tập trung vào **ý nghĩa của `--platform`**; chương trình nhỏ chỉ in OS/architecture thực tế từ Go runtime rồi thoát. Ta không cần package ngoài Go standard library, không cần database, registry riêng hoặc mã nguồn từ repository khác.
+This lab focuses on **the meaning of `--platform`**; the small program simply prints the actual OS/architecture from the Go runtime and exits. We do not need packages outside the Go standard library, nor a database, private registry, or source code from another repository.
 
-**Điều kiện:**
+**Prerequisites:**
 
-- Docker Engine chạy Linux containers và có Docker CLI/Buildx.
-- Có mạng để lấy base image `golang:1.25-alpine` và chạy builder lần đầu.
-- Có quyền tạo builder `docker-container` trong Engine **lab**, không phải production.
-- Có đủ CPU/đĩa; lần đầu tải toolchain Go có thể lớn.
-- Các lệnh nhiều dòng là kiểu Bash/Zsh; trên PowerShell hãy viết cùng lệnh thành một dòng hoặc đổi ký hiệu nối dòng.
+- Docker Engine running Linux containers and Docker CLI/Buildx.
+- Network access to pull base image `golang:1.25-alpine` and bootstrap the builder on first use.
+- Permission to create a `docker-container` builder in a **lab** Engine, not production.
+- Sufficient CPU/disk; downloading the Go toolchain the first time can be large.
+- Multiline commands use Bash/Zsh syntax; on PowerShell, write the command on one line or switch the line continuation character.
 
-### 8.1. Chuẩn bị context
+### 8.1. Prepare the context
 
-Tạo một thư mục `platform-lab/` với các file:
+Create a `platform-lab/` directory with these files:
 
 ~~~text
 platform-lab/
@@ -300,7 +300,7 @@ platform-lab/
 └── .dockerignore
 ~~~
 
-Nội dung `go.mod`:
+Contents of `go.mod`:
 
 ~~~go
 module example.com/platform-demo
@@ -308,7 +308,7 @@ module example.com/platform-demo
 go 1.23
 ~~~
 
-Nội dung `cmd/platform-demo/main.go`:
+Contents of `cmd/platform-demo/main.go`:
 
 ~~~go
 package main
@@ -323,7 +323,7 @@ func main() {
 }
 ~~~
 
-Nội dung `.dockerignore`:
+Contents of `.dockerignore`:
 
 ~~~dockerignore
 .git
@@ -334,14 +334,14 @@ out/
 dist/
 ~~~
 
-Ứng dụng không dùng CGO hay thư viện ngoài, giúp lab phù hợp với cross-compilation. `go.mod` giữ tên module minh họa và phiên bản language thấp hơn toolchain trong build stage.
+The application uses no CGO or external libraries, making the lab well suited for cross-compilation. `go.mod` keeps an illustrative module name and a language version lower than the toolchain in the build stage.
 
-### 8.2. Viết Dockerfile
+### 8.2. Write the Dockerfile
 
 ~~~dockerfile
 # syntax=docker/dockerfile:1
 
-# Chạy toolchain Go trên platform native của builder.
+# Run the Go toolchain on the builder's native platform.
 FROM --platform=$BUILDPLATFORM golang:1.25-alpine AS build
 
 ARG BUILDPLATFORM
@@ -357,27 +357,27 @@ RUN echo "builder=$BUILDPLATFORM target=$TARGETPLATFORM"
 RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
     go build -trimpath -o /out/platform-demo ./cmd/platform-demo
 
-# Tạo một image runtime nhỏ, không dùng compiler hay shell.
+# Create a small runtime image without compiler or shell.
 FROM scratch AS runtime
 COPY --from=build /out/platform-demo /platform-demo
 USER 65532:65532
 ENTRYPOINT ["/platform-demo"]
 ~~~
 
-Phân tích:
+Analysis:
 
-1. `FROM --platform=$BUILDPLATFORM` lấy Go compiler phù hợp với **nơi build**, tránh yêu cầu chạy toolchain Go cho platform đích bằng QEMU trong ví dụ.
-2. Các `ARG TARGETOS` và `ARG TARGETARCH` được khai báo **trong stage** để lệnh `RUN` sử dụng đúng giá trị từ BuildKit.
-3. `GOOS` và `GOARCH` hướng dẫn Go tạo binary cho OS/CPU đích. `CGO_ENABLED=0` tránh phụ thuộc thư viện C ở bài lab đơn giản.
-4. `FROM scratch` tạo stage cuối không chứa OS userspace; `COPY --from` chỉ chuyển binary đã biên dịch.
-5. `USER 65532:65532` đặt danh tính runtime không phải root. Ở bài lab, ứng dụng chỉ in thông tin, không cần ghi filesystem.
-6. Binary không cần shell; vì vậy `docker exec ... sh` sẽ không hoạt động trên image runtime này, và đó **không phải lỗi build**.
+1. `FROM --platform=$BUILDPLATFORM` fetches a Go compiler matching **where the build runs**, avoiding running the target-platform Go toolchain under QEMU in this example.
+2. `ARG TARGETOS` and `ARG TARGETARCH` are declared **inside the stage** so `RUN` receives the right values from BuildKit.
+3. `GOOS` and `GOARCH` direct Go to emit a binary for the target OS/CPU. `CGO_ENABLED=0` avoids C library dependencies in this simple lab.
+4. `FROM scratch` creates a final stage with no OS userspace; `COPY --from` transfers only the compiled binary.
+5. `USER 65532:65532` sets a non-root runtime identity. In this lab, the app only prints output and does not write to the filesystem.
+6. The binary needs no shell; therefore `docker exec ... sh` will not work on this runtime image, and that is **not a build error**.
 
-**Giới hạn của ví dụ:** Một ứng dụng Go dùng CGO, DNS/user lookup đặc biệt, timezone, CA certificates hay thư viện động có thể cần file bổ sung và toolchain phức tạp hơn khi chạy từ `scratch`. Không sao chép Dockerfile này vào production mà bỏ qua các runtime dependency thật.
+**Example limitations:** A Go application using CGO, specialized DNS/user lookups, timezones, CA certificates, or dynamic libraries may require extra files and a more complex toolchain when running from `scratch`. Do not copy this Dockerfile straight into production while ignoring real runtime dependencies.
 
-### 8.3. Kiểm tra builder trước khi tạo mới
+### 8.3. Check builders before creating a new one
 
-Trên Docker Engine lab, khi ở trong thư mục `platform-lab/`:
+On the lab Docker Engine, from inside the `platform-lab/` directory:
 
 ~~~bash
 docker context show
@@ -385,9 +385,9 @@ docker buildx ls
 docker image ls platform-demo
 ~~~
 
-Nếu tên builder `platform-lesson-builder` hoặc image `platform-demo:amd64`/`platform-demo:arm64` đã được người khác dùng, hãy **chọn tên riêng** cho toàn bộ bài lab. Không xóa tài nguyên không thuộc bài tập.
+If the builder name `platform-lesson-builder` or images `platform-demo:amd64`/`platform-demo:arm64` are already used by someone else, **choose your own names** for the entire lab. Do not delete resources that do not belong to the exercise.
 
-Tạo builder mới:
+Create a new builder:
 
 ~~~bash
 docker buildx create \
@@ -398,9 +398,9 @@ docker buildx create \
 docker buildx inspect platform-lesson-builder --bootstrap
 ~~~
 
-Không dùng `--use` để tránh thay builder mặc định của người khác. Mỗi lần build sẽ chọn builder qua `--builder platform-lesson-builder`. Việc dùng `docker-container` giúp quan sát rõ việc cần `--load` nếu muốn image xuất hiện trong local Docker Engine.
+Do not use `--use` so you do not change someone else's default builder. Each build will select the builder via `--builder platform-lesson-builder`. Using `docker-container` lets you clearly observe the need for `--load` if you want the image to appear in the local Docker Engine.
 
-### 8.4. Build riêng image linux/amd64
+### 8.4. Build the linux/amd64 image separately
 
 ~~~bash
 docker buildx build \
@@ -412,31 +412,31 @@ docker buildx build \
   .
 ~~~
 
-Giá trị quan trọng là **`--platform linux/amd64`**: BuildKit truyền `TARGETOS=linux`, `TARGETARCH=amd64` vào stage biên dịch Go. `--load` yêu cầu nạp image single-platform vào Docker Engine để kiểm tra.
+The critical value is **`--platform linux/amd64`**: BuildKit passes `TARGETOS=linux`, `TARGETARCH=amd64` into the Go compilation stage. `--load` requests loading the single-platform image into Docker Engine for verification.
 
-Xác minh:
+Verify:
 
 ~~~bash
 docker image inspect --format 'OS={{.Os}} Arch={{.Architecture}} ID={{.Id}}' platform-demo:amd64
 docker image ls platform-demo
 ~~~
 
-Mong đợi metadata ghi `OS=linux` và `Arch=amd64`. **Chỉ chạy binary khi host/runtime có khả năng thực thi platform này**:
+Expect metadata showing `OS=linux` and `Arch=amd64`. **Only run the binary when the host/runtime can execute this platform**:
 
 ~~~bash
-# Chạy khi Docker Engine native amd64 hoặc đã có emulation phù hợp
+# Run when Docker Engine is native amd64 or has appropriate emulation
 docker run --rm --platform linux/amd64 platform-demo:amd64
 ~~~
 
-Nếu host AMD64, chương trình thường in:
+On an AMD64 host, the program typically prints:
 
 ~~~text
 hello from linux/amd64
 ~~~
 
-Trên host ARM64 **không có QEMU/binfmt**, có thể **build và inspect thành công** nhưng `docker run --platform linux/amd64` thất bại. Đây là khác biệt giữa **khả năng tạo binary** và **khả năng chạy binary**.
+On an ARM64 host **without QEMU/binfmt**, you can **build and inspect successfully**, yet `docker run --platform linux/amd64` will fail. This is the difference between **being able to produce a binary** and **being able to execute the binary**.
 
-### 8.5. Build riêng image linux/arm64
+### 8.5. Build the linux/arm64 image separately
 
 ~~~bash
 docker buildx build \
@@ -448,35 +448,35 @@ docker buildx build \
   .
 ~~~
 
-Xác minh:
+Verify:
 
 ~~~bash
 docker image inspect --format 'OS={{.Os}} Arch={{.Architecture}} ID={{.Id}}' platform-demo:arm64
 docker image ls platform-demo
 ~~~
 
-Mong đợi `Arch=arm64`. Chỉ chạy khi Engine host ARM64 hoặc có emulation hỗ trợ:
+Expect `Arch=arm64`. Only run when the Engine host is ARM64 or supports emulation:
 
 ~~~bash
-# Không chạy trên host amd64 không có emulation
+# Do not run on an amd64 host without emulation
 docker run --rm --platform linux/arm64 platform-demo:arm64
 ~~~
 
-Output thành công tương ứng sẽ là:
+Successful output will be:
 
 ~~~text
 hello from linux/arm64
 ~~~
 
-**Hai tag lab** giúp so sánh hai image single-platform bằng inspect. Chúng không tạo một **multi-platform image index** chỉ bằng cách gắn hai tên tag.
+The **two lab tags** let you compare two single-platform images via inspect. They do not create a **multi-platform image index** merely by applying two tag names.
 
-### 8.6. Tùy chọn: xuất OCI image index đa nền tảng ra file
+### 8.6. Optional: export a multi-platform OCI image index to a file
 
-Nếu chưa có registry để push, có thể dùng OCI exporter trong Buildx/BuildKit hỗ trợ:
+If you do not yet have a registry to push to, you can use the OCI exporter where Buildx/BuildKit supports it:
 
 ~~~bash
-# Chạy từ thư mục platform-lab; ghi archive ra thư mục cha,
-# tránh kéo archive vào build context ở lần build kế tiếp.
+# Run from inside platform-lab; write archive to parent directory
+# to avoid pulling the archive into the build context on the next build.
 docker buildx build \
   --builder platform-lesson-builder \
   --platform linux/amd64,linux/arm64 \
@@ -485,37 +485,37 @@ docker buildx build \
   .
 ~~~
 
-Đây là **OCI image layout archive**, không phải thư mục được chạy trực tiếp. Trên môi trường có lệnh `tar`, bạn có thể kiểm tra:
+This is an **OCI image layout archive**, not a directory that can be run directly. In an environment with `tar`, you can inspect it:
 
 ~~~bash
 tar -tf ../platform-demo-multi.oci.tar
 ~~~
 
-Archive thường chứa `oci-layout`, `index.json` và các `blobs/sha256/...`. Đây là những thành phần của định dạng OCI. Để phân tích index/manifests sâu hơn, cần công cụ OCI phù hợp hoặc một quy trình import/registry được hỗ trợ; `docker image ls` không tự có một image mới chỉ vì bạn đã xuất archive ra file.
+The archive typically contains `oci-layout`, `index.json`, and `blobs/sha256/...`. These are the components of the OCI format. To analyze the index/manifests further, use appropriate OCI tools or a supported import/registry process; `docker image ls` does not automatically gain a new image just because you exported an archive to a file.
 
-Nếu backend phiên bản hiện tại không hỗ trợ OCI exporter như cấu hình trên, hãy ghi nhận thông báo lỗi và kiểm tra driver/capabilities; không đổi tùy tiện sang `type=tar` vì **filesystem tar không tương đương OCI image archive**.
+If your current backend version does not support the OCI exporter as configured above, note the error message and inspect the driver/capabilities; do not blindly switch to `type=tar` because a **filesystem tar is not equivalent to an OCI image archive**.
 
-### 8.7. Dọn dẹp bài lab
+### 8.7. Clean up the lab
 
 ~~~bash
 docker image ls platform-demo
 
-# Chỉ gỡ hai tag do bài lab tạo sau khi không còn container dùng chúng.
+# Remove only the two tags created by the lab once no containers use them.
 docker image rm platform-demo:amd64 platform-demo:arm64
 
-# Chỉ xóa builder vừa tạo của bài lab.
+# Remove only the builder created for the lab.
 docker buildx ls
 docker buildx rm platform-lesson-builder
 ~~~
 
-File `../platform-demo-multi.oci.tar` và thư mục source còn trên máy học; chỉ xóa thủ công khi không còn cần. Nếu lệnh xóa thất bại vì có container đang sử dụng image hoặc builder thuộc công việc khác, **dừng lại kiểm tra**, không thêm `--force` theo phản xạ. Không chạy `docker system prune -a` trên hệ thống dùng chung.
+The file `../platform-demo-multi.oci.tar` and the source directory remain on the learning machine; delete them manually only when no longer needed. If removal fails because a container is using the image or the builder belongs to other work, **stop and investigate**—do not add `--force` reflexively. Never run `docker system prune -a` on a shared system.
 
-## 9. Phát hành một tag chứa cả AMD64 và ARM64 lên registry
+## 9. Publishing One Tag Containing Both AMD64 and ARM64 to a Registry
 
-Trong CI/CD có registry riêng, quy trình thường build nhiều platform rồi **push một tag chứa index**:
+In CI/CD with a private registry, the workflow typically builds multiple platforms and then **pushes a single tag containing an index**:
 
 ~~~bash
-# MẪU: thay registry/tên và xác minh quyền push trước khi chạy.
+# TEMPLATE: replace registry/name and verify push permissions before running.
 docker buildx build \
   --builder platform-lesson-builder \
   --platform linux/amd64,linux/arm64 \
@@ -524,17 +524,17 @@ docker buildx build \
   .
 ~~~
 
-Đường dẫn `registry.example.org` là placeholder, không phải registry mà bài lab đã cung cấp. Để chạy thật phải có builder tồn tại, registry/credentials hợp lệ và quyền push. Khi build thành công với hai platform, registry có thể cung cấp OCI image index/manifest list tương ứng.
+The path `registry.example.org` is a placeholder, not a registry provided by this lab. To run for real, you must have an existing builder, valid registry/credentials, and push access. When the build succeeds for two platforms, the registry can serve the corresponding OCI image index/manifest list.
 
-**Vì sao nên push thay vì `--load` cho multi-platform?**
+**Why push instead of `--load` for multi-platform?**
 
-- Docker Engine sử dụng **classic image store** có giới hạn nạp một multi-platform image/index vào local store; `--load` thường dùng cho **một platform**.
-- Docker Engine có **containerd image store** và các phiên bản phù hợp có khả năng xử lý image đa nền tảng tốt hơn; không nên coi giới hạn của classic store là quy tắc bất biến.
-- Registry là nơi thuận tiện để các node AMD64/ARM64 pull đúng biến thể từ **một tag phát hành**.
+- Docker Engine using the **classic image store** has limitations loading a multi-platform image/index into the local store; `--load` is typically used for **a single platform**.
+- Docker Engine with the **containerd image store** and compatible versions can handle multi-platform images better; do not treat classic store limitations as an immutable rule.
+- A registry is a convenient place for AMD64/ARM64 nodes to pull the matching variant from **one release tag**.
 
-### Chọn nền tảng đích cho mỗi lần build
+### Choosing target platforms per build
 
-Trong nhiều trường hợp, bạn chỉ muốn phát hành một biến thể để chạy trên một cụm chỉ có AMD64:
+In many cases, you only want to publish a single variant to run on an AMD64-only cluster:
 
 ~~~bash
 docker buildx build \
@@ -544,40 +544,40 @@ docker buildx build \
   .
 ~~~
 
-Ngược lại, với cụm có cả hai kiến trúc, dùng `--platform linux/amd64,linux/arm64` và kiểm tra index tại registry. **Không thêm platform mà runtime/toolchain không được hỗ trợ chỉ để danh sách platform trông đầy đủ.**
+Conversely, for clusters with both architectures, use `--platform linux/amd64,linux/arm64` and verify the index in the registry. **Do not add platforms unsupported by the runtime/toolchain just to make the platform list look complete.**
 
-## 10. Kiểm tra image index, manifest và đúng platform sau push
+## 10. Inspecting Image Index, Manifest, and Exact Platform After Push
 
-Sau khi push thật vào registry, dùng:
+After a real push to a registry, run:
 
 ~~~bash
 docker buildx imagetools inspect registry.example.org/team/platform-demo:1.0
 ~~~
 
-Kết quả thường bao gồm digest của image index và các manifest được mô tả theo platform. Nếu cần nội dung metadata raw:
+Output typically includes the digest of the image index and the manifests described per platform. When raw metadata content is needed:
 
 ~~~bash
 docker buildx imagetools inspect --raw \
   registry.example.org/team/platform-demo:1.0
 ~~~
 
-Trong một số image hiện đại, index còn chứa **manifest cho provenance/SBOM attestation** có platform dạng `unknown/unknown` hoặc annotation riêng. Đừng vội kết luận một image “sai kiến trúc” chỉ vì thấy thêm descriptor không phải image runnable; hãy phân biệt **platform runnable** với **metadata/attestation**.
+In some modern images, the index also includes **manifests for provenance/SBOM attestations** with a platform like `unknown/unknown` or separate annotations. Do not rush to conclude an image has the "wrong architecture" simply because you see extra non-runnable descriptors; distinguish **runnable platforms** from **metadata/attestations**.
 
-### Kiểm tra từng tầng
+### Verifying each layer
 
-| Cần chứng minh | Công cụ và đích kiểm tra | Không được kết luận quá mức |
+| What to Prove | Tool and Inspection Target | Do Not Overclaim |
 | --- | --- | --- |
-| Builder biết target platforms nào | `docker buildx inspect --bootstrap` | Không đảm bảo mọi instruction chạy được. |
-| Một image single-platform đã load vào Engine | `docker image inspect IMAGE` | Không chứng minh registry đã có image. |
-| Registry có index/manifests | `docker buildx imagetools inspect REPO:TAG` | Không chứng minh ứng dụng chạy khỏe. |
-| Binary thực tế đúng OS/arch | Runtime test trên node đích hoặc công cụ phân tích binary thích hợp | Image label `Architecture` không tự sửa binary sai. |
-| Container thật chạy đúng image | `docker container inspect`, logs và smoke test | Chỉ thấy trạng thái running chưa chứng minh endpoint healthy. |
+| Which target platforms the builder knows | `docker buildx inspect --bootstrap` | Does not guarantee every instruction can run. |
+| A single-platform image is loaded in Engine | `docker image inspect IMAGE` | Does not prove the registry has the image. |
+| Registry has index/manifests | `docker buildx imagetools inspect REPO:TAG` | Does not prove the application runs healthy. |
+| Actual binary matches OS/arch | Runtime test on target node or suitable binary analysis tool | Image label `Architecture` does not fix a wrong binary. |
+| Real container runs the right image | `docker container inspect`, logs, and smoke tests | Merely seeing status running does not prove endpoints are healthy. |
 
-**Cẩn thận với tag:** `:1.0` có thể thay đổi nếu publisher push lại. Để tái lập phiên bản chính xác, ghi nhận và pin digest đã xác minh; đánh giá vai trò của **index digest** so với **per-platform manifest digest** trong hệ thống triển khai.
+**Be careful with tags:** `:1.0` can change if the publisher pushes again. For exact release reproducibility, record and pin verified digests; evaluate the role of the **index digest** versus the **per-platform manifest digest** in your deployment system.
 
-## 11. Dockerfile đúng kiến trúc: các lỗi thiết kế thường gặp
+## 11. Architecture-Correct Dockerfiles: Common Design Mistakes
 
-### 11.1. Chỉ đặt `--platform` nhưng COPY binary có sẵn từ host
+### 11.1. Only setting `--platform` while `COPY`ing a prebuilt binary from the host
 
 ~~~dockerfile
 FROM alpine:3.21
@@ -585,26 +585,26 @@ COPY ./bin/server /usr/local/bin/server
 ENTRYPOINT ["/usr/local/bin/server"]
 ~~~
 
-Nếu `./bin/server` chỉ là binary AMD64, rồi chạy:
+If `./bin/server` is only an AMD64 binary, and you run:
 
 ~~~bash
 docker buildx build --platform linux/arm64 --tag server:arm64 --load .
 ~~~
 
-Builder có thể tạo image khai báo ARM64, nhưng file `server` **không được biên dịch lại chỉ bởi flag `--platform`**. Khi chạy thật có thể gặp `exec format error`.
+The builder can produce an image declaring ARM64, yet the `server` file **is not recompiled just because of the `--platform` flag**. When actually run, it may fail with `exec format error`.
 
-Hướng xử lý: biên dịch từ source trong stage thích hợp với `TARGETARCH`/`TARGETOS`, hoặc đảm bảo pipeline cung cấp artifact đúng platform; rồi kiểm tra binary và smoke test.
+Fix: compile from source in an appropriate stage using `TARGETARCH`/`TARGETOS`, or ensure the pipeline supplies the right platform artifact; then verify the binary and run smoke tests.
 
-### 11.2. Cố định `FROM --platform=linux/amd64` trong một Dockerfile dùng chung
+### 11.2. Hardcoding `FROM --platform=linux/amd64` in a shared Dockerfile
 
 ~~~dockerfile
-# Không khuyến khích cho stage runtime đa nền tảng
+# Discouraged for a multi-platform runtime stage
 FROM --platform=linux/amd64 alpine:3.21
 ~~~
 
-Việc hardcode này làm hẹp tính tái sử dụng và có thể kích hoạt build check cảnh báo. Nếu cần lựa chọn platform mặc định, hãy bỏ flag ở `FROM` và truyền `--platform` ở CLI. Ngoại lệ là stage được thiết kế **cố ý** cho một kiến trúc, tên stage/logic build phải phản ánh quyết định đó.
+This hardcoding narrows reusability and can trigger build check warnings. If you want a default platform selection, omit the flag on `FROM` and pass `--platform` via CLI. The exception is a stage **intentionally** designed for a single architecture, where the stage name and build logic should reflect that decision.
 
-### 11.3. Nhầm `BUILDARCH` với `TARGETARCH`
+### 11.3. Confusing `BUILDARCH` with `TARGETARCH`
 
 ~~~dockerfile
 FROM --platform=$BUILDPLATFORM golang:1.25-alpine AS build
@@ -613,30 +613,30 @@ ARG TARGETARCH
 RUN echo "compiler runs on $BUILDARCH; binary must target $TARGETARCH"
 ~~~
 
-Với builder AMD64 và target ARM64, nếu dùng `GOARCH=$BUILDARCH` thì binary sẽ là AMD64. Để cross-compile đúng, dùng **`TARGETARCH`**. `BUILDARCH` dùng để biết môi trường toolchain/builder, không phải nơi triển khai.
+With an AMD64 builder and ARM64 target, using `GOARCH=$BUILDARCH` yields an AMD64 binary. To cross-compile properly, use **`TARGETARCH`**. `BUILDARCH` identifies the toolchain/builder environment, not the deployment target.
 
-### 11.4. Giả định mọi base image đều có đủ biến thể
+### 11.4. Assuming every base image has all variants
 
-Một tag image có thể chỉ có `linux/amd64` hoặc chỉ một số architecture. Khi `FROM` chọn base image không tồn tại cho target, BuildKit có thể báo lỗi `no match for platform in manifest` hoặc tương tự.
+An image tag may exist only for `linux/amd64` or only certain architectures. When `FROM` selects a base image missing for the target, BuildKit may report `no match for platform in manifest` or similar.
 
-Khắc phục bằng việc kiểm tra index của base image/registry; nếu publisher không phát hành variant, bạn phải chọn base khác hoặc xây base phù hợp, không thể chỉ thêm `--platform` để tạo biến thể không tồn tại.
+Fix this by inspecting the base image index/registry; if the publisher does not release the variant, choose another base or build a suitable base—you cannot simply add `--platform` to conjure up a nonexistent variant.
 
-## 12. Cache và kích thước khi build đa nền tảng
+## 12. Cache and Size in Multi-Platform Builds
 
-BuildKit có thể tận dụng một số kết quả chung khi Dockerfile/context giống nhau, nhưng nhiều lớp và kết quả compile **phụ thuộc platform**, nhất là các layer chứa executable native, package của distro hoặc `RUN` chạy trên target architecture.
+BuildKit can reuse some shared results when the Dockerfile/context matches, yet many layers and compile outputs are **platform-dependent**, especially layers containing native executables, distro packages, or `RUN` commands running on the target architecture.
 
-Một số tác động:
+Impacts include:
 
-- Source code và file cấu hình thuần văn bản có thể được tái sử dụng như nội dung giống nhau.
-- Toolchain, package manager cache, binary và filesystem layer khác nhau theo platform.
-- Cache key có thể chứa platform, build args, snapshot và cấu hình builder.
-- Multi-platform image index thêm metadata tham chiếu nhiều manifest; size toàn bộ repository không bằng size của một image single-platform.
-- Cache trên CI runner mới có thể không được nhập nếu `--cache-from` không được cấu hình.
+- Source code and plain-text config files can be reused as identical content.
+- Toolchains, package manager caches, binaries, and filesystem layers differ by platform.
+- Cache keys can include platform, build args, snapshots, and builder configuration.
+- A multi-platform image index adds metadata referencing multiple manifests; total repository size does not equal the size of one single-platform image.
+- Cache on a new CI runner may not be imported unless `--cache-from` is configured.
 
-Ví dụ CI có external cache:
+CI example with external cache:
 
 ~~~bash
-# Mẫu cần registry và quyền phù hợp.
+# Sample requiring an appropriate registry and permissions.
 docker buildx build \
   --platform linux/amd64,linux/arm64 \
   --cache-from type=registry,ref=registry.example.org/team/app:buildcache \
@@ -646,46 +646,46 @@ docker buildx build \
   .
 ~~~
 
-**Tách cache khỏi image:** Ref `:buildcache` dùng cho BuildKit import/export, còn `:1.0` là image phát hành. Không coi cache là image triển khai. Cache giữa các nhánh/runner có ranh giới tin cậy và quyền ghi cần được bảo vệ.
+**Separate cache from images:** Ref `:buildcache` is for BuildKit import/export, whereas `:1.0` is the release image. Never treat cache as a deployable image. Caches shared across branches/runners have trust boundaries and write permissions that must be protected.
 
-### Một lưu ý về độ lớn
+### A note on size
 
-Đừng cộng số `SIZE` của các image/platform rồi kết luận dung lượng ổ đĩa hoặc registry bằng tổng đó. Các lớp có thể dùng chung, nén và lưu theo địa chỉ nội dung; cache riêng cũng có thể chiếm không gian bổ sung.
+Do not add up the `SIZE` numbers of each image/platform and conclude disk or registry usage equals that sum. Layers can be shared, compressed, and content-addressed; separate caches can also consume additional space.
 
-## 13. Kiểm soát tính tái lập và bảo mật chuỗi cung ứng
+## 13. Reproducibility and Supply Chain Security
 
-Build đúng kiến trúc là **điều kiện cần**, chưa đủ để phát hành an toàn.
+Building for the right architecture is a **necessary condition**, not sufficient for a safe release.
 
-| Rủi ro | Biện pháp đề xuất |
+| Risk | Recommended Measure |
 | --- | --- |
-| Tag base image thay đổi theo thời gian | Dùng version rõ ràng; pin digest khi cần tái lập và chủ động cập nhật bản vá. |
-| Cùng một tag nhưng hai biến thể có dependency không giống nhau | Kiểm tra SBOM, dependency và bảo mật **theo từng platform**. |
-| Binary bị gắn metadata ARM64 dù thực tế biên dịch AMD64 | Dùng `TARGETOS`/`TARGETARCH` đúng, phân tích artifact và test runtime trên host đích. |
-| ARM64 build phụ thuộc QEMU nhưng CI chạy quá chậm | Cân nhắc cross-compilation hoặc native ARM64 runner; đo CPU/mạng/cache. |
-| Build secret đi vào layer hoặc registry cache | Không `COPY` credential; dùng BuildKit secret/SSH mount và kiểm tra script không ghi secret ra artifact. |
-| Image index bị thay đổi dưới cùng tag | Ghi nhận digest, quản lý promotion/signing và các bước xác minh trong CI. |
-| Registry được push thành công nhưng node production vẫn không chạy | Smoke test trên architecture đích, kiểm tra runtime dependencies, health và configuration. |
+| Base image tags change over time | Use explicit versions; pin digests for reproducibility and proactively apply patches. |
+| Same tag, yet two variants have different dependencies | Inspect SBOMs, dependencies, and security **per platform**. |
+| Binary carries ARM64 metadata despite actually being compiled for AMD64 | Use `TARGETOS`/`TARGETARCH` properly, analyze artifacts, and run runtime tests on the target host. |
+| ARM64 build relies on QEMU and CI runs too slowly | Consider cross-compilation or native ARM64 runners; measure CPU/network/cache. |
+| Build secrets leak into layers or registry cache | Never `COPY` credentials; use BuildKit secret/SSH mounts and verify scripts do not write secrets to artifacts. |
+| Image index changes under the same tag | Record digests, manage promotion/signing, and enforce CI verification steps. |
+| Registry push succeeds yet production nodes still fail to run | Run smoke tests on target architecture, verify runtime dependencies, health, and configuration. |
 
-### Không dùng platform label như bằng chứng binary an toàn
+### Never use platform labels as proof of binary safety
 
-`docker image inspect` có thể hiển thị `Architecture=arm64` vì image config của output ghi như vậy. Điều đó không chứng minh mọi executable trong filesystem đều là ARM64 hoặc không chứa lỗ hổng. Một image có thể chứa script đa kiến trúc, binary sai kiến trúc, thư viện không tương thích hoặc một wrapper tải thêm dữ liệu runtime.
+`docker image inspect` may show `Architecture=arm64` because the output image config states so. That does not prove every executable in the filesystem is ARM64 or free of vulnerabilities. An image can contain multi-architecture scripts, wrong-architecture binaries, incompatible libraries, or a wrapper downloading extra data at runtime.
 
-Với ứng dụng thực, cần kiểm tra cả:
+For real applications, verify all of the following:
 
-1. Provenance/source/commit của bản dựng.
-2. Toolchain và flags cross-compile.
-3. Dependency của từng platform, SBOM và vulnerability scan.
-4. Manifest/index digest và chữ ký/attestation nếu chính sách yêu cầu.
-5. Smoke/integration tests trên hạ tầng đích.
+1. Provenance/source/commit of the build.
+2. Toolchain and cross-compile flags.
+3. Per-platform dependencies, SBOMs, and vulnerability scans.
+4. Manifest/index digests and signatures/attestations if required by policy.
+5. Smoke/integration tests on target infrastructure.
 
-## 14. Docker Compose: build platform và runtime platform
+## 14. Docker Compose: Build Platform and Runtime Platform
 
-Compose có hai phạm vi cần phân biệt:
+Compose has two scopes to distinguish:
 
-- `services.<name>.platform`: platform được yêu cầu khi **chạy service container**; cũng có thể ảnh hưởng lựa chọn image/build theo quy tắc Compose.
-- `services.<name>.build.platforms`: danh sách platform **muốn build image**. Khi build một danh sách nhiều platform, khả năng output còn phụ thuộc builder/image store/registry.
+- `services.<name>.platform`: platform requested when **running the service container**; may also affect image/build selection according to Compose rules.
+- `services.<name>.build.platforms`: list of platforms **to build the image for**. When building a multi-platform list, output capability also depends on the builder/image store/registry.
 
-Ví dụ **single-platform service** chạy AMD64:
+Example of a **single-platform service** running AMD64:
 
 ~~~yaml
 services:
@@ -699,9 +699,9 @@ services:
         - linux/amd64
 ~~~
 
-Khác với ví dụ multi-platform registry, cấu hình này yêu cầu một biến thể AMD64 cho service. Nếu chạy trên host ARM64 không có khả năng emulation, container có thể không khởi động dù build thành công.
+Unlike the multi-platform registry example, this configuration requests an AMD64 variant for the service. If run on an ARM64 host without emulation support, the container may fail to start even if the build succeeded.
 
-Ví dụ build để phát hành đa nền tảng có thể khai báo:
+A build configuration for multi-platform release can declare:
 
 ~~~yaml
 services:
@@ -714,134 +714,134 @@ services:
         - linux/arm64
 ~~~
 
-**Không tự suy ra** `docker compose up --build` sẽ push image index lên registry hoặc nạp multi-platform vào classic image store. Chọn quy trình build/push bằng Buildx hoặc cấu hình Compose hỗ trợ và kiểm tra đúng output. Các thuộc tính Compose còn phụ thuộc phiên bản plugin/backend; cần chạy `docker compose config` để xem cấu hình đã được xử lý.
+**Do not assume** `docker compose up --build` will push an image index to a registry or load a multi-platform index into the classic image store. Use a build/push workflow with Buildx or supported Compose settings and verify the actual output. Compose properties also depend on plugin/backend versions; run `docker compose config` to inspect the resolved configuration.
 
-Khi service chạy trên cluster nhiều platform, thường **không cố định một platform duy nhất ở runtime** nếu mục tiêu là mỗi node chọn variant native từ tag đa nền tảng. Cần kiểm tra quy tắc của orchestrator thực tế.
+When a service runs on a multi-platform cluster, normally **do not pin a single platform at runtime** if the goal is for each node to select its native variant from a multi-platform tag. Check the rules of your actual orchestrator.
 
-## 15. Chẩn đoán lỗi theo triệu chứng
+## 15. Symptom-Based Troubleshooting
 
-| Triệu chứng | Khả năng đầu tiên | Cách xác minh và xử lý |
+| Symptom | First Likelihood | Verification and Fix |
 | --- | --- | --- |
-| `no matching manifest for linux/arm64` | Base image/registry không có manifest ARM64. | `docker buildx imagetools inspect BASE:TAG`; chọn base có biến thể phù hợp. |
-| `exec format error` khi chạy image ARM64 trên AMD64 | Không có emulation hoặc binary trong image sai architecture. | So sánh Engine/target, kiểm tra binary, runner QEMU/binfmt; ưu tiên native runtime. |
-| Build AMD64 ổn nhưng ARM64 lỗi ở `RUN` | QEMU thiếu/hỏng, package native thiếu hoặc build step phụ thuộc architecture. | Xem BuildKit logs và node platform; cân nhắc cross-compile/native runner. |
-| Build rất chậm khi `--platform linux/arm64` trên host AMD64 | Emulation cho compiler/package manager. | Chọn `FROM --platform=$BUILDPLATFORM` + cross-compile khi toolchain hỗ trợ hoặc dùng native ARM64 node. |
-| `TARGETARCH` rỗng trong `RUN` | Chưa khai báo `ARG TARGETARCH` trong stage. | Khai báo lại biến `ARG` không giá trị trước `RUN`. |
-| Image được inspect là ARM64 nhưng binary không chạy trên ARM64 | Dockerfile COPY binary AMD64 hoặc flags compile sai. | Dùng `TARGETOS`/`TARGETARCH`, kiểm tra executable, test trên ARM64 thật. |
-| Buildx báo success, `docker image ls` không thấy image | Builder driver không tự load và thiếu output exporter. | Kiểm tra `docker buildx ls`; dùng `--load` cho single-platform hoặc `--push`. |
-| `--load` multi-platform báo lỗi | Classic image store/driver/exporter không hỗ trợ nhiều platform. | Dùng `--push` hoặc OCI archive; xem khả năng containerd image store. |
-| `docker run --platform linux/arm64` báo không hỗ trợ | Runtime host không native và thiếu emulation. | Kiểm tra daemon, binfmt/QEMU, chạy trên ARM64 thật; build lại không sửa khả năng runtime. |
-| Image push có index nhưng thiếu ARM64 manifest | Build không phát hành ARM64 như dự định hoặc registry output khác kỳ vọng. | `docker buildx imagetools inspect` và so sánh lệnh build/log. |
-| Có manifest `unknown/unknown` trong index | Descriptor attestation/SBOM không phải runnable platform. | Xem media type/annotation và các manifest Linux thật. |
-| Compose chạy sai variant | `platform` cố định sai, image local khác registry hoặc context sai. | `docker compose config`, inspect image/runtime và engine đích. |
-| CI bị lỗi cache giữa hai architecture | Platform/cache key, cache ref, builder hoặc quyền khác nhau. | Kiểm tra từng Buildx node, cache import/export và logs. |
-| Build ra image đa nền tảng nhưng runtime thiếu thư viện | Cross-compile thiếu dependency hoặc base runtime sai ABI. | Kiểm tra CGO, libc/loader, shared libraries và test từng platform. |
+| `no matching manifest for linux/arm64` | Base image/registry lacks an ARM64 manifest. | `docker buildx imagetools inspect BASE:TAG`; pick a base with the matching variant. |
+| `exec format error` when running ARM64 image on AMD64 | Missing emulation or binary inside image has wrong architecture. | Compare Engine/target, check binary, QEMU/binfmt runner; prefer native runtime. |
+| AMD64 build works, ARM64 fails in `RUN` | Missing/broken QEMU, missing native package, or architecture-dependent build step. | Check BuildKit logs and node platform; consider cross-compile/native runner. |
+| Build is very slow with `--platform linux/arm64` on AMD64 host | Emulation for compiler/package manager. | Choose `FROM --platform=$BUILDPLATFORM` + cross-compile if toolchain supports it, or use a native ARM64 node. |
+| `TARGETARCH` is empty in `RUN` | `ARG TARGETARCH` not declared inside the stage. | Redeclare `ARG` without a value before `RUN`. |
+| Image inspects as ARM64 yet binary fails on ARM64 | Dockerfile `COPY`ed an AMD64 binary or wrong compile flags. | Use `TARGETOS`/`TARGETARCH`, inspect executable, test on real ARM64. |
+| Buildx reports success, `docker image ls` shows no image | Builder driver does not auto-load and output exporter is missing. | Check `docker buildx ls`; use `--load` for single-platform or `--push`. |
+| Multi-platform `--load` errors out | Classic image store/driver/exporter does not support multiple platforms. | Use `--push` or OCI archive; check containerd image store support. |
+| `docker run --platform linux/arm64` reports unsupported | Runtime host is not native and lacks emulation. | Check daemon, binfmt/QEMU, run on real ARM64; rebuilding does not fix runtime capability. |
+| Pushed image has index but lacks ARM64 manifest | Build did not publish ARM64 as intended or registry output differed from expectation. | `docker buildx imagetools inspect` and compare build command/logs. |
+| `unknown/unknown` manifest appears in index | Attestation/SBOM descriptor, not a runnable platform. | Inspect media type/annotations and the real Linux manifests. |
+| Compose runs wrong variant | Wrong fixed `platform`, local image differs from registry, or wrong context. | `docker compose config`, inspect image/runtime and target engine. |
+| CI cache issues between architectures | Differing platform/cache keys, cache refs, builders, or permissions. | Check each Buildx node, cache import/export, and logs. |
+| Multi-platform image builds yet runtime lacks libraries | Cross-compile missed dependencies or runtime base has wrong ABI. | Check CGO, libc/loader, shared libraries, and test each platform. |
 
-### Quy trình điều tra ngắn
+### Short diagnostic workflow
 
-1. **Chọn đúng Docker Engine và builder**: `docker context show`, `docker buildx ls`.
-2. **Xác nhận target**: Có phải `linux/amd64`, `linux/arm64` hay một variant khác?
-3. **Xác nhận nguồn base image**: Registry có manifest của platform đó không?
-4. **Xác nhận cách thực thi build**: QEMU, native node hay compiler cross-compile?
-5. **Đọc log BuildKit**: `docker buildx build --progress=plain ...`; tìm bước lỗi cụ thể.
-6. **Kiểm tra nơi xuất image**: local Engine, registry image index hay OCI archive?
-7. **Kiểm tra artifact và chạy trên nền tảng thật**: Docker metadata + binary compatibility + smoke test.
+1. **Select the right Docker Engine and builder**: `docker context show`, `docker buildx ls`.
+2. **Confirm target**: Is it `linux/amd64`, `linux/arm64`, or another variant?
+3. **Confirm base image source**: Does the registry have a manifest for that platform?
+4. **Confirm build execution method**: QEMU, native node, or compiler cross-compile?
+5. **Read BuildKit logs**: `docker buildx build --progress=plain ...`; locate the specific failing step.
+6. **Check where the image is exported**: local Engine, registry image index, or OCI archive?
+7. **Verify the artifact and run on the real platform**: Docker metadata + binary compatibility + smoke test.
 
-Đừng thử sửa mọi lỗi bằng cách thêm `--privileged`, ép `FROM --platform=linux/amd64` hoặc xóa toàn bộ cache. Những thao tác đó có thể che dấu nguyên nhân thực hoặc làm giảm an toàn của host.
+Do not try to fix every error by adding `--privileged`, forcing `FROM --platform=linux/amd64`, or wiping the entire cache. Those actions can mask the real root cause or weaken host security.
 
-## 16. Case study: laptop ARM64, production AMD64
+## 16. Case Study: ARM64 Laptop, AMD64 Production
 
-Một nhóm phát triển API Go trên laptop ARM64 nhưng production gồm các server Linux AMD64. Pipeline cũ build một binary trên laptop rồi `COPY` vào image. Dockerfile có `FROM alpine` nên build vẫn có thể thành công trên ARM64, nhưng khi đẩy image sang server AMD64 ứng dụng không khởi động.
+A team develops a Go API on ARM64 laptops, while production consists of Linux AMD64 servers. The old pipeline built a binary on the laptop and `COPY`ed it into the image. Because the Dockerfile used `FROM alpine`, the build could succeed on ARM64, yet once pushed to AMD64 servers the application failed to start.
 
-**Phân tích:**
+**Analysis:**
 
-- Base image có thể được chọn đúng theo Dockerfile, nhưng binary được COPY từ laptop vẫn là ARM64.
-- Nếu chạy `docker buildx build --platform linux/amd64` mà **không thay đổi cách tạo binary**, flag không tự biên dịch lại artifact có sẵn.
-- Cần chuyển bước biên dịch vào một build stage hỗ trợ target: `FROM --platform=$BUILDPLATFORM golang...`, `ARG TARGETOS`, `ARG TARGETARCH` và `GOOS/GOARCH`.
-- Sau đó tạo runtime image đúng platform và kiểm thử trên Linux AMD64.
+- The base image may be selected properly by the Dockerfile, yet the binary `COPY`ed from the laptop is still ARM64.
+- Running `docker buildx build --platform linux/amd64` **without changing how the binary is created** does not recompile the prebuilt artifact.
+- You must move compilation into a target-aware build stage: `FROM --platform=$BUILDPLATFORM golang...`, `ARG TARGETOS`, `ARG TARGETARCH`, and `GOOS/GOARCH`.
+- Then build the right-platform runtime image and test on Linux AMD64.
 
-**Quy trình sửa:**
+**Remediation workflow:**
 
-1. Chuyển việc compile vào Dockerfile/CI với source đã kiểm soát.
-2. Dùng `--platform linux/amd64` khi build để tạo variant cho production.
-3. Kiểm tra `docker image inspect` sau `--load`, hoặc `imagetools inspect` sau `--push`.
-4. Chạy thử trên môi trường AMD64 thật, đọc log và quan sát endpoint.
-5. Nếu mở rộng production có node ARM64, thêm `linux/arm64` vào danh sách target và phát hành một image index đa nền tảng.
+1. Move compilation into the Dockerfile/CI using controlled source.
+2. Use `--platform linux/amd64` when building to produce the production variant.
+3. Verify with `docker image inspect` after `--load`, or `imagetools inspect` after `--push`.
+4. Test on a real AMD64 environment, inspect logs, and observe endpoints.
+5. If production expands with ARM64 nodes, add `linux/arm64` to the target list and publish a multi-platform image index.
 
-**Rút ra:** “Image đúng platform” gồm cả **metadata, base layers, binary và runtime dependencies**. Đổi tag hoặc manifest không thay thế được quy trình compile/test tương ứng.
+**Takeaway:** An "architecture-correct image" comprises **metadata, base layers, binaries, and runtime dependencies**. Changing tags or manifests does not replace proper compilation and testing workflows.
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-Check Questions
 
-**Câu 1.** Một image tag có manifest cho cả AMD64 và ARM64. Có phải registry chứa duy nhất một binary chạy trên cả hai kiến trúc không?
+**Question 1.** An image tag has manifests for both AMD64 and ARM64. Does the registry store a single binary that runs on both architectures?
 
-*Gợi ý:* Không. Image index có thể trỏ tới hai manifest/config/layers chứa hai binary khác nhau, mỗi binary phù hợp platform riêng.
+*Hint:* No. The image index can point to two manifests/configs/layers containing two different binaries, each suited to its own platform.
 
-**Câu 2.** Trên builder AMD64, đặt `--platform linux/arm64` có bắt buộc compiler phải chạy dưới QEMU không?
+**Question 2.** On an AMD64 builder, does setting `--platform linux/arm64` force the compiler to run under QEMU?
 
-*Gợi ý:* Không. Với cross-compilation và `FROM --platform=$BUILDPLATFORM`, compiler có thể chạy native AMD64 và xuất binary ARM64.
+*Hint:* No. With cross-compilation and `FROM --platform=$BUILDPLATFORM`, the compiler can run natively on AMD64 and emit an ARM64 binary.
 
-**Câu 3.** Biến `TARGETARCH` được dùng trong `RUN` nhưng luôn rỗng. Bạn kiểm tra gì?
+**Question 3.** `TARGETARCH` is used in `RUN` yet is always empty. What do you check?
 
-*Gợi ý:* Các biến platform tự động ở global scope phải được khai báo lại bằng `ARG TARGETARCH` trong build stage.
+*Hint:* Automatic platform variables in global scope must be redeclared via `ARG TARGETARCH` inside the build stage.
 
-**Câu 4.** Vì sao không nên hardcode `FROM --platform=linux/amd64` trong stage runtime dùng để build cho cả AMD64/ARM64?
+**Question 4.** Why should you avoid hardcoding `FROM --platform=linux/amd64` in a runtime stage meant to build for both AMD64 and ARM64?
 
-*Gợi ý:* Nó cố định stage theo AMD64, gây sai mục tiêu build đa nền tảng; nên để stage runtime dùng target từ lệnh `--platform`.
+*Hint:* It pins the stage to AMD64, defeating multi-platform builds; let the runtime stage use the target from the `--platform` flag.
 
-**Câu 5.** Bạn dùng `--platform linux/arm64` nhưng `COPY bin/app` là binary AMD64. Image có tự chạy trên ARM64 không?
+**Question 5.** You pass `--platform linux/arm64` yet `COPY bin/app` copies an AMD64 binary. Will the image automatically run on ARM64?
 
-*Gợi ý:* Không. `--platform` không biên dịch lại file có sẵn; phải tạo binary đúng kiến trúc và kiểm tra.
+*Hint:* No. `--platform` does not recompile pre-existing files; you must build the right-architecture binary and verify it.
 
-**Câu 6.** Buildx tạo hai platform thành công nhưng `docker image ls` không thấy tag local. Có chắc build lỗi không?
+**Question 6.** Buildx succeeds for two platforms, yet `docker image ls` shows no local tag. Is the build definitely broken?
 
-*Gợi ý:* Chưa. Builder `docker-container` có thể chỉ giữ cache nếu không chọn exporter. Multi-platform thường push registry hoặc xuất OCI archive.
+*Hint:* Not necessarily. A `docker-container` builder may keep results in cache if no exporter is chosen. Multi-platform builds typically push to a registry or export an OCI archive.
 
-**Câu 7.** Tại sao `docker buildx imagetools inspect` phù hợp hơn `docker image inspect` để xác minh image index đã push?
+**Question 7.** Why is `docker buildx imagetools inspect` better suited than `docker image inspect` for verifying a pushed image index?
 
-*Gợi ý:* `imagetools` truy vấn registry và cho biết manifest/platform của image index; `image inspect` chỉ xem dữ liệu image local của daemon.
+*Hint:* `imagetools` queries the registry and reveals the manifests/platforms of the image index; `image inspect` only reads local image data from the daemon.
 
-**Câu 8.** Có platform ARM64 trong image index có đủ để kết luận dịch vụ sẽ chạy trên production ARM64 không?
+**Question 8.** Is having an ARM64 platform in the image index enough to conclude the service will run in ARM64 production?
 
-*Gợi ý:* Không. Cần kiểm tra binary/ABI/dependencies và thực hiện smoke/integration test trên node đích.
+*Hint:* No. You must verify binaries/ABI/dependencies and execute smoke/integration tests on the target node.
 
-**Câu 9.** `linux/arm/v7` có đồng nghĩa `linux/arm64` không?
+**Question 9.** Is `linux/arm/v7` synonymous with `linux/arm64`?
 
-*Gợi ý:* Không. Một bên là ARM 32-bit variant v7, một bên là ARM 64-bit; toolchain, binary và base image có thể khác.
+*Hint:* No. One is 32-bit ARM variant v7 and the other is 64-bit ARM; toolchains, binaries, and base images can differ.
 
-**Câu 10.** Khi một image index có thêm descriptor `unknown/unknown`, đó có chắc chắn là variant không hỗ trợ không?
+**Question 10.** When an image index includes an extra `unknown/unknown` descriptor, is that definitely an unsupported variant?
 
-*Gợi ý:* Không. Đó có thể là artifact attestation/SBOM; cần xem media type/annotation và danh sách platform runnable thực tế.
+*Hint:* No. It may be an attestation/SBOM artifact; inspect media types/annotations and the actual list of runnable platforms.
 
-## 18. Checklist trước khi phát hành đa nền tảng
+## 18. Multi-Platform Pre-Release Checklist
 
-- [ ] Xác định OS/CPU/variant của các môi trường triển khai, không suy đoán từ laptop của developer.
-- [ ] Registry/base image có biến thể tương ứng cho tất cả target cần hỗ trợ.
-- [ ] Dockerfile không hardcode platform trong stage runtime dùng chung, trừ khi có lý do rõ ràng.
-- [ ] Các biến `BUILDPLATFORM` và `TARGETPLATFORM` được phân biệt; `ARG` được khai báo đúng scope.
-- [ ] Toolchain cross-compile dùng đúng `TARGETOS`/`TARGETARCH`; CGO/native dependencies đã được đánh giá.
-- [ ] Builder có native workers, emulation hoặc cross-compilation phù hợp với từng bước build.
-- [ ] Chọn `--load` cho kiểm tra single-platform local, `--push` cho registry multi-platform, hoặc exporter OCI khi cần archive.
-- [ ] Đã xác minh image index và từng runnable manifest ở registry sau push.
-- [ ] Đã kiểm tra tag/digest, SBOM, provenance/chữ ký và quét bảo mật theo từng platform nếu yêu cầu.
-- [ ] Đã chạy smoke test trên ít nhất một node đại diện của mỗi platform đích.
-- [ ] Cache CI, secret và quyền registry được quản lý độc lập với image phát hành.
-- [ ] Có kế hoạch cập nhật/rollback cho từng biến thể và không chỉ dựa trên một tag có thể di chuyển.
+- [ ] Determine OS/CPU/variant of deployment environments rather than guessing from developer laptops.
+- [ ] Registry/base images provide matching variants for every required target.
+- [ ] Dockerfile does not hardcode platforms in shared runtime stages unless clearly justified.
+- [ ] `BUILDPLATFORM` and `TARGETPLATFORM` are distinguished; `ARG` declarations are placed in the proper scope.
+- [ ] Cross-compile toolchain uses `TARGETOS`/`TARGETARCH` accurately; CGO/native dependencies have been evaluated.
+- [ ] Builder has native workers, emulation, or cross-compilation appropriate for each build step.
+- [ ] Choose `--load` for local single-platform checks, `--push` for multi-platform registries, or an OCI exporter when an archive is needed.
+- [ ] Verified the image index and each runnable manifest in the registry after pushing.
+- [ ] Verified tags/digests, SBOMs, provenance/signatures, and per-platform security scans if required.
+- [ ] Executed smoke tests on at least one representative node for each target platform.
+- [ ] CI cache, secrets, and registry permissions are managed independently from released images.
+- [ ] Update/rollback plan exists for each variant without relying solely on a mutable tag.
 
-## 19. Tổng kết
+## 19. Summary
 
-`docker buildx build --platform` xác định **nền tảng đích của image kết quả**, từ một biến thể như `linux/amd64` đến danh sách như `linux/amd64,linux/arm64`. Để làm đúng, cần có base image phù hợp, một cách chạy hoặc cross-compile các bước build, và exporter đưa kết quả đến đúng nơi.
+`docker buildx build --platform` specifies the **target platform of the resulting image**, from a single variant such as `linux/amd64` to a list like `linux/amd64,linux/arm64`. To do this properly, you need matching base images, a way to execute or cross-compile build steps, and an exporter delivering the output to the right place.
 
-Hãy ghi nhớ: **build platform không luôn là target platform**, **image index không phải một binary phổ quát**, và **platform metadata không tự chứng minh mọi file thực thi bên trong image đúng kiến trúc**. Luồng vận hành đáng tin cậy là **xác định target → kiểm tra builder/base image → build → xuất image → kiểm tra index/manifest → test runtime trên platform đích**. Đây là nền tảng để mở rộng Dockerfile, BuildKit và Compose sang hạ tầng đa kiến trúc mà vẫn giữ tính tái lập và bảo mật chuỗi cung ứng.
+Remember: **the build platform is not always the target platform**, **an image index is not a universal binary**, and **platform metadata does not automatically prove every executable inside the image matches the architecture**. The reliable operational flow is **identify target → check builder/base images → build → export image → inspect index/manifests → test runtime on target platforms**. This is the foundation for scaling Dockerfiles, BuildKit, and Compose to multi-architecture infrastructure while maintaining reproducibility and supply chain security.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-- [Docker Docs — Multi-platform builds](https://docs.docker.com/build/building/multi-platform/): ba chiến lược emulation, nhiều node và cross-compilation.
-- [Docker Docs — docker buildx build](https://docs.docker.com/reference/cli/docker/buildx/build/): `--platform`, `--load`, `--push` và output exporters.
-- [Docker Docs — Dockerfile reference](https://docs.docker.com/reference/dockerfile/): `FROM --platform`, biến platform tự động và scope của `ARG`.
-- [Docker Docs — Build variables](https://docs.docker.com/build/building/variables/): `BUILDPLATFORM`, `TARGETPLATFORM`, `TARGETOS` và `TARGETARCH`.
-- [Docker Docs — Build drivers](https://docs.docker.com/build/builders/drivers/): driver Docker/Buildx và cách load image.
-- [Docker Docs — Build exporters](https://docs.docker.com/build/exporters/): xuất image local, registry và OCI archive.
-- [Docker Docs — Buildx imagetools inspect](https://docs.docker.com/reference/cli/docker/buildx/imagetools/inspect/): xem manifest/index tại registry.
+- [Docker Docs — Multi-platform builds](https://docs.docker.com/build/building/multi-platform/): the three strategies—emulation, multiple nodes, and cross-compilation.
+- [Docker Docs — docker buildx build](https://docs.docker.com/reference/cli/docker/buildx/build/): `--platform`, `--load`, `--push`, and output exporters.
+- [Docker Docs — Dockerfile reference](https://docs.docker.com/reference/dockerfile/): `FROM --platform`, automatic platform variables, and `ARG` scope.
+- [Docker Docs — Build variables](https://docs.docker.com/build/building/variables/): `BUILDPLATFORM`, `TARGETPLATFORM`, `TARGETOS`, and `TARGETARCH`.
+- [Docker Docs — Build drivers](https://docs.docker.com/build/builders/drivers/): Docker/Buildx drivers and how images are loaded.
+- [Docker Docs — Build exporters](https://docs.docker.com/build/exporters/): exporting to local images, registries, and OCI archives.
+- [Docker Docs — Buildx imagetools inspect](https://docs.docker.com/reference/cli/docker/buildx/imagetools/inspect/): inspecting manifests/indexes in a registry.
 - [Docker Docs — Compose build specification](https://docs.docker.com/reference/compose-file/build/): `build.platforms`.
-- [Docker Docs — Compose services](https://docs.docker.com/reference/compose-file/services/): `platform` của service khi chạy.
-- [Docker Docs — FROM platform build check](https://docs.docker.com/reference/build-checks/from-platform-flag-const-disallowed/): lý do tránh cố định platform runtime bằng giá trị hằng.
+- [Docker Docs — Compose services](https://docs.docker.com/reference/compose-file/services/): service runtime `platform`.
+- [Docker Docs — FROM platform build check](https://docs.docker.com/reference/build-checks/from-platform-flag-const-disallowed/): why constant runtime platform pinning should be avoided.

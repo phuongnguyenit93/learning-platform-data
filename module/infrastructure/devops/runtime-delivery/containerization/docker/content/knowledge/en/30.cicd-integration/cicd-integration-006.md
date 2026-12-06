@@ -1,8 +1,8 @@
-# Phân biệt gắn socket máy chủ với chạy Docker-in-Docker
+# Distinguishing Host Socket Binding from Docker-in-Docker
 
-## 1. Vì sao pipeline CI/CD chạy trong container lại cần truy cập Docker?
+## 1. Why Does a Containerized CI/CD Pipeline Need Access to Docker?
 
-Một pipeline build ứng dụng có thể chạy trong **CI job container** để có môi trường ổn định. Bên trong job, người phát triển gọi:
+An application build pipeline often runs inside a **CI job container** for a consistent environment. Inside the job, developers run:
 
 ```bash
 docker build -t example/app:ci .
@@ -10,58 +10,58 @@ docker image inspect example/app:ci
 docker run --rm example/app:ci --version
 ```
 
-Nhưng container job có sẵn lệnh `docker` **chưa chắc có Docker daemon**. Docker CLI là **client** gửi yêu cầu tới Docker Engine API; daemon mới là thành phần thực sự quản lý images, containers, networks, volumes và build workers.
+However, a job container having the `docker` command **does not necessarily contain a Docker daemon**. The Docker CLI is a **client** sending requests to the Docker Engine API; the daemon is what actually manages images, containers, networks, volumes, and build workers.
 
-Hai cách phổ biến để CI job giao tiếp với daemon:
+Two common ways a CI job talks to a daemon:
 
-1. **Gắn Unix socket của host** (Docker socket binding, thường gọi *Docker-outside-of-Docker*, viết tắt DooD): container CI dùng Docker daemon **đang chạy trên máy host**.
-2. **Chạy Docker-in-Docker (DinD)**: một Docker daemon **riêng** chạy bên trong một container, CI client kết nối tới daemon đó qua socket hoặc TCP được bảo vệ.
+1. **Binding the host's Unix socket** (Docker socket binding, often called *Docker-outside-of-Docker*, abbreviated DooD): the CI container uses the Docker daemon **already running on the host machine**.
+2. **Running Docker-in-Docker (DinD)**: a **separate** Docker daemon runs inside a container, and the CI client connects to it over a socket or secured TCP.
 
-Hai cách có thể làm cho lệnh `docker build` trông gần như giống nhau, nhưng **quyền hệ thống, nơi lưu artifact/cache, đường dẫn mounts, networking, bảo mật và vòng đời dữ liệu hoàn toàn khác**.
+Both can make `docker build` look nearly identical, yet **system privileges, where artifacts/caches live, bind mount paths, networking, security, and data lifecycle differ completely**.
 
-Tình huống minh họa: một GitLab Runner dùng Docker executor có job `build-image`. Với host socket, lệnh `docker ps` trong job có thể nhìn thấy containers thuộc **toàn bộ Docker Engine của runner host** nếu được cấp quyền. Với DinD sidecar đúng cách, lệnh tương tự thấy containers do **DinD daemon** quản lý, không mặc định liệt kê containers của daemon host. Tuy nhiên, DinD rootful sử dụng `--privileged` cũng đem đến **rủi ro rất lớn đối với kernel/host**, không được coi là sandbox chống mã độc.
+Illustrative scenario: a GitLab Runner using the Docker executor runs a `build-image` job. With a host socket, `docker ps` inside the job can see containers across **the runner host's entire Docker Engine** if permitted. With a properly configured DinD sidecar, the same command sees only containers managed by the **DinD daemon**, not the host daemon's containers by default. Still, rootful DinD using `--privileged` introduces **major kernel/host risks** and must not be treated as a malware sandbox.
 
-Bài thuộc chương **Tích hợp CI/CD** của module **DEVOPS_RUNTIME_DELIVERY_CONTAINERIZATION_DOCKER**, gắn với kiến thức Docker Engine, image/container, volume/network, Dockerfile, BuildKit, Compose, tối ưu bản dựng và bảo mật chuỗi cung ứng trong phát hành ứng dụng.
+This lesson belongs to the **CI/CD Integration** chapter of module **DEVOPS_RUNTIME_DELIVERY_CONTAINERIZATION_DOCKER**, connecting Docker Engine, images/containers, volumes/networks, Dockerfiles, BuildKit, Compose, build optimization, and release supply-chain security.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Giải thích mô hình **Docker CLI → Engine API → daemon → images/containers** và vì sao cài Docker CLI không đủ.
-- Nhận biết job đang điều khiển **host daemon** hay **DinD daemon**, kể cả khi cả hai đều báo `DockerRootDir=/var/lib/docker`.
-- So sánh socket binding với DinD về **isolation, privileges, security boundary, cache, performance, state, networking và cleanup**.
-- Hiểu tại sao bind socket với `:ro` **không biến Docker API thành read-only**.
-- Hiểu ý nghĩa `DOCKER_HOST`, `DOCKER_TLS_CERTDIR`, `DOCKER_TLS_VERIFY`, `DOCKER_CERT_PATH` và các cổng TCP 2375/2376.
-- Chọn runner model phù hợp cho code tin cậy, pull request không tin cậy, build đa nền tảng hoặc môi trường bị hạn chế chạy privileged containers.
-- Thiết kế GitLab CI minh họa cho hai cơ chế, với cảnh báo rõ về runner configuration, secrets, registry auth và việc không trộn chúng.
-- Chạy hai lab **chỉ trong host lab tách biệt**: quan sát host socket và dựng một DinD daemon có TLS trên network riêng.
-- Xử lý các lỗi thường gặp như `Cannot connect to Docker daemon`, `permission denied`, TLS handshake, DinD không lên, sai mount path hoặc cache không tái sử dụng.
-- Đánh giá các lựa chọn khác như **remote builder, BuildKit rootless, managed builders** mà không mặc định chúng an toàn tuyệt đối.
+- Explain the **Docker CLI → Engine API → daemon → images/containers** architecture and why installing the Docker CLI alone is insufficient.
+- Identify whether a job controls a **host daemon** or a **DinD daemon**, even when both report `DockerRootDir=/var/lib/docker`.
+- Compare host socket binding and DinD across **isolation, privileges, security boundaries, caching, performance, state, networking, and cleanup**.
+- Understand why mounting a socket with `:ro` **does not make the Docker API read-only**.
+- Understand `DOCKER_HOST`, `DOCKER_TLS_CERTDIR`, `DOCKER_TLS_VERIFY`, `DOCKER_CERT_PATH`, and TCP ports 2375/2376.
+- Choose the appropriate runner model for trusted code, untrusted pull requests, multi-platform builds, or environments restricting privileged containers.
+- Design illustrative GitLab CI configs for both mechanisms with explicit warnings about runner configuration, secrets, registry auth, and never mixing them.
+- Run two labs **strictly on an isolated lab host**: observing a host socket and standing up a TLS-enabled DinD daemon on a private network.
+- Troubleshoot common errors such as `Cannot connect to Docker daemon`, `permission denied`, TLS handshake failures, DinD startup failures, wrong bind mount paths, and unshared cache.
+- Evaluate alternatives such as **remote builders, rootless BuildKit, and managed builders** without assuming any is inherently immune to risk.
 
-## 2. Mô hình nền: Docker CLI không đồng nghĩa Docker daemon
+## 2. Foundational Model: Docker CLI Does Not Equal Docker Daemon
 
-### 2.1 Docker Engine hoạt động theo client–server
+### 2.1 Docker Engine Operates as Client–Server
 
 ```mermaid
 flowchart LR
-    JOB["CI job / terminal chạy docker CLI"] --> API["Docker Engine API"]
+    JOB["CI job / terminal running docker CLI"] --> API["Docker Engine API"]
     API --> DAEMON["dockerd / Engine backend"]
     DAEMON --> BUILD["BuildKit / image build"]
     DAEMON --> IMAGES["Image store / containers"]
     DAEMON --> VOLUMES["Networks / volumes / logs"]
 ```
 
-Một số cách CLI chọn endpoint daemon:
+Ways the CLI selects a daemon endpoint:
 
-- Unix socket local: `unix:///var/run/docker.sock`, thường là mặc định trên Linux Docker Engine rootful.
-- TCP có TLS: `tcp://builder.example.invalid:2376` nếu endpoint được cấu hình bảo vệ tương ứng.
-- SSH-based context: `ssh://user@builder-host` theo cơ chế Docker CLI.
-- Docker context được chọn bằng `docker context use` hoặc `--context`.
-- Một số môi trường rootless dùng Unix socket dưới thư mục runtime của user, ví dụ `/run/user/<uid>/docker.sock`, không nhất thiết là `/var/run/docker.sock`.
+- Local Unix socket: `unix:///var/run/docker.sock`, typically default on rootful Linux Docker Engine.
+- TCP with TLS: `tcp://builder.example.invalid:2376` when configured and secured accordingly.
+- SSH-based context: `ssh://user@builder-host` via Docker CLI mechanisms.
+- Selected Docker context via `docker context use` or `--context`.
+- Rootless environments often use a Unix socket under the user's runtime directory, e.g., `/run/user/<uid>/docker.sock`, rather than `/var/run/docker.sock`.
 
-**Đường dẫn socket và địa chỉ TCP là địa chỉ daemon**, không phải nơi code Dockerfile đang chạy. Các cú pháp trên là ví dụ; không mở Docker API lên Internet chỉ vì CI cần build image.
+**The socket path or TCP address points to the daemon**, not necessarily where the Dockerfile source lives. These syntax examples are illustrative; never expose a Docker API directly to the public Internet merely so CI can build images.
 
-### 2.2 Câu hỏi cốt lõi: CLI điều khiển daemon nào?
+### 2.2 Core Question: Which Daemon Does the CLI Control?
 
-Trên đúng máy/container có Docker CLI:
+Inside the exact machine/container running Docker CLI:
 
 ```bash
 docker context show
@@ -69,53 +69,53 @@ docker version
 docker info --format '{{.Name}} | {{.DockerRootDir}} | {{.Driver}}'
 ```
 
-`docker version` có thể in thông tin Client ngay cả khi không kết nối được Server. Vì vậy:
+`docker version` can print Client details even when the Server is unreachable. Therefore:
 
-- **Client có version** không chứng minh daemon có tồn tại/được kết nối.
-- `docker info` yêu cầu truy cập Server API; output giúp xác định tên daemon, data-root và storage driver.
-- `docker context show` chưa mô tả toàn bộ tình huống nếu môi trường đặt các biến như `DOCKER_HOST` hoặc `DOCKER_CONTEXT`; phải xem precedence theo CLI đang dùng.
-- Một CI job có thể đặt `DOCKER_HOST` sai khiến CLI trỏ tới một daemon khác với dự kiến.
+- **Client version output** does not prove a daemon exists or is reachable.
+- `docker info` requires reaching the Server API; its output identifies daemon name, data-root, and storage driver.
+- `docker context show` does not capture the full picture if environment variables like `DOCKER_HOST` or `DOCKER_CONTEXT` are set; verify CLI precedence rules.
+- A CI job may accidentally set `DOCKER_HOST`, redirecting the CLI to an unintended daemon.
 
-Trước thao tác build, prune, deploy hoặc xóa resources, luôn xác định **host/daemon ID và trust boundary**. Sai daemon có thể đồng nghĩa build nhầm cache hoặc xóa container/volume của hệ thống khác.
+Before building, pruning, deploying, or deleting resources, always confirm the **host/daemon ID and trust boundary**. Targeting the wrong daemon can mean building into the wrong cache or deleting another system's containers/volumes.
 
-### 2.3 Hai lệnh cùng cú pháp, kết quả lưu ở hai nơi
+### 2.3 Identical Command Syntax, Different Storage Locations
 
-Ví dụ khi CI gọi:
+When CI invokes:
 
 ```bash
 docker build -t registry.example.invalid/team/app:ci .
 ```
 
-Với **host socket binding**, image/caches thuộc daemon của CI host. Với **DinD**, image/caches thuộc daemon bên trong DinD. Cùng một tag `app:ci` ở hai daemons **không có nghĩa hai stores đã chia sẻ image**.
+With **host socket binding**, images/caches live on the CI host's daemon. With **DinD**, images/caches live on the daemon inside DinD. The same tag `app:ci` across two daemons **does not mean the two stores share an image**.
 
-Việc một job tạo image mới không mặc định làm image đó xuất hiện trên daemon production; để triển khai qua nhiều machines thường phải **push image tới registry và deploy theo digest**.
+Building a new image in a job does not automatically make it appear on production daemons; distributing across machines usually requires **pushing the image to a registry and deploying by digest**.
 
-### 2.4 “Docker chạy trong container” có nhiều nghĩa
+### 2.4 "Running Docker in a Container" Means Different Things
 
-Cần phân biệt ba mô hình:
+Distinguish these models:
 
-| Cách gọi | Điều thực sự diễn ra |
+| Phrasing | What Actually Happens |
 | --- | --- |
-| Container có binary `docker` | Chỉ có CLI; **chưa có daemon** |
-| Container có mount `docker.sock` của host | CLI nói chuyện với **host daemon** (DooD) |
-| Container chạy `dockerd` riêng | **DinD daemon** có image store riêng |
-| Client kết nối remote Docker Engine qua SSH/TLS | Daemon ở máy khác, không phải DinD bắt buộc |
-| BuildKit daemonless/rootless hoặc managed builder | Có thể build image mà không cấp full host Docker API cho job |
+| Container has the `docker` binary | CLI only; **no daemon present** |
+| Container mounts host `docker.sock` | CLI talks to the **host daemon** (DooD) |
+| Container runs its own `dockerd` | **DinD daemon** with its own image store |
+| Client connects to remote Docker Engine via SSH/TLS | Daemon sits on another machine, not necessarily DinD |
+| Daemonless/rootless BuildKit or managed builder | Builds images without granting full host Docker API to the job |
 
-Không gọi mọi trường hợp “chạy docker command trong container” là DinD. Tên gọi chính xác giúp xác định ai chịu trách nhiệm quản trị daemon, cache và quyền.
+Do not call every case of "running `docker` commands inside a container" DinD. Accurate naming clarifies who manages the daemon, caches, and privileges.
 
-## 3. Mô hình A: gắn Docker socket của host vào CI container
+## 3. Model A: Binding the Host's Docker Socket into the CI Container
 
-### 3.1 Kiến trúc host-socket binding
+### 3.1 Host-Socket Binding Architecture
 
 ```mermaid
 flowchart TD
-    subgraph HOST["Máy CI Runner / Docker host"]
+    subgraph HOST["CI Runner Host / Docker Host"]
         D["Host dockerd / Docker Engine API"]
         SOCKET["/var/run/docker.sock"]
-        JOB["CI job container\ncó docker CLI"]
-        APP["Container app do job tạo"]
-        OTHER["Containers của các job/owner khác"]
+        JOB["CI job container\nwith docker CLI"]
+        APP["App container created by job"]
+        OTHER["Containers of other jobs/owners"]
         STORE["Host images / volumes / networks / build cache"]
         JOB -->|"Unix socket mount"| SOCKET
         SOCKET --> D
@@ -125,19 +125,19 @@ flowchart TD
     end
 ```
 
-CI job là **một container được host daemon tạo**, còn các containers do lệnh `docker run` từ job tạo là **containers cùng cấp do host daemon quản lý** (thường gọi *sibling containers*), không phải những Docker daemon con thật sự chạy bên trong job.
+The CI job is **a container created by the host daemon**, and any containers created by `docker run` inside that job are **peer containers managed by the host daemon** (often called *sibling containers*), not nested containers running inside a child daemon inside the job.
 
-Điều này giải thích tại sao:
+This explains why:
 
-- Job có thể nhìn thấy images/containers **không thuộc riêng job** nếu không được cơ chế khác hạn chế.
-- Một lệnh xóa/truncate/stop có thể ảnh hưởng các workload khác trên host.
-- Container mới tạo có thể dùng host networking/ports, named volumes và shared image store của chính daemon host.
-- Job kết thúc **không tự dọn tất cả containers/networks/volumes mà nó đã tạo**.
-- Image cache có thể dùng lại giữa nhiều jobs trên cùng Engine, nhưng cũng gây va chạm và tích lũy.
+- The job can see images/containers **not belonging exclusively to it** unless restricted by other mechanisms.
+- Deleting, truncating, or stopping resources can affect other workloads on the host.
+- Newly created containers can use host networking/ports, named volumes, and the host daemon's shared image store.
+- When the job exits, **it does not automatically delete containers, networks, or volumes it created**.
+- Image cache can be reused across jobs on the same Engine, yet also causes contention and growth.
 
-### 3.2 Ví dụ gắn socket ở môi trường lab
+### 3.2 Host-Socket Binding Example in a Lab Environment
 
-Trên một **Docker Engine Linux rootful dùng riêng cho lab**, với một image Docker CLI được tin cậy:
+On a **dedicated rootful Linux Docker Engine for lab use**, using a trusted Docker CLI image:
 
 ```bash
 docker run --rm \
@@ -146,92 +146,92 @@ docker run --rm \
   docker info --format '{{.Name}} | {{.DockerRootDir}}'
 ```
 
-Ở đây container có Docker CLI, nhưng **không khởi động `dockerd` riêng**. Nó kết nối Unix socket tới daemon host. Kết quả `.Name` thường trùng daemon name mà `docker info` trên host lab trả về.
+Here the container holds the Docker CLI and **starts no `dockerd` of its own**. It connects over the Unix socket to the host daemon. `.Name` normally matches the daemon name reported by `docker info` on the lab host.
 
-**Không chạy lệnh này trên Docker production hoặc shared runner** chỉ để thử: gắn Docker socket cho một container đồng nghĩa trao quyền API rất mạnh cho image/entrypoint của container. `docker:cli` là image minh họa, trong hệ thống thực tế phải chọn bản image/digest đã được phê duyệt và xem xét supply-chain risk.
+**Never run this on production Docker or shared runners** just to experiment: granting the Docker socket to a container gives high-privilege API access to that container's image/entrypoint. `docker:cli` is illustrative; production should use an approved image/digest after supply-chain review.
 
-### 3.3 Chỉ gắn socket, chưa có Docker CLI
+### 3.3 Socket Mounted Without Docker CLI
 
-Một container `alpine:3.x` có thể đọc file socket được mount nhưng **chưa chắc có lệnh `docker`**:
+An `alpine:3.x` container may see the mounted socket file yet **lack the `docker` command**:
 
 ```text
-/var/run/docker.sock có mặt ≠ docker CLI được cài
-docker CLI được cài ≠ Docker daemon có thể truy cập
-Docker daemon truy cập được ≠ quyền hạn đã an toàn
+/var/run/docker.sock present ≠ docker CLI installed
+docker CLI installed ≠ Docker daemon reachable
+Docker daemon reachable ≠ safe permissions
 ```
 
-Không cài trọn một Docker daemon bên trong job khi mục tiêu chỉ là dùng CLI kết nối một daemon khác; điều đó làm cấu hình và cache khó hiểu hơn. Nhưng việc cài chỉ CLI cũng **không giảm quyền** nếu CLI được cấp raw host socket.
+Do not install an entire Docker daemon inside the job when the goal is solely using the CLI against another daemon; that muddies configuration and caching. Yet installing only the CLI **does not reduce risk** if the CLI receives a raw host socket.
 
-### 3.4 `:ro` trên Docker socket có an toàn không?
+### 3.4 Is `:ro` on the Docker Socket Safe?
 
-Ví dụ người vận hành có thể viết:
+Operators sometimes write:
 
 ```bash
-# KHÔNG phải sandbox chỉ đọc Docker API.
+# NOT a read-only Docker API sandbox.
 docker run --rm \
   -v /var/run/docker.sock:/var/run/docker.sock:ro \
   docker:cli docker info
 ```
 
-Cờ bind mount `:ro` hạn chế thao tác filesystem thông thường lên inode/mount được gắn, **không biến giao thức Docker Engine API thành giao thức read-only**. Process có thể gửi các **HTTP API requests mang tính ghi** qua Unix socket nếu quyền kết nối cho phép.
+Bind-mount `:ro` restricts normal filesystem operations on the mounted inode/mountpoint; **it does not make the Docker Engine API protocol read-only**. A process can still send **mutating HTTP API requests** over the Unix socket if connection permissions permit.
 
-Vì vậy, `:ro` **không phải biện pháp bảo vệ** trước một job có thể yêu cầu daemon tạo privileged container, mount host filesystem, sửa/xóa container hoặc đọc dữ liệu bằng Engine API.
+Hence `:ro` **is not a defense** against a job asking the daemon to start privileged containers, mount host filesystems, modify/delete containers, or read data via Engine APIs.
 
-### 3.5 Quyền file socket cũng không tương đương RBAC API
+### 3.5 Socket File Permissions Do Not Equal API RBAC
 
-Trên nhiều host Linux, `/var/run/docker.sock` có owner/group liên quan root và `docker` group. Một job chạy non-root có thể báo `permission denied` nếu UID/GID không có quyền kết nối socket.
+On many Linux hosts, `/var/run/docker.sock` is owned by root and the `docker` group. A non-root job may fail with `permission denied` if its UID/GID cannot open the socket.
 
-Thêm user vào docker group hoặc chạy job container bằng root **có thể làm lệnh hoạt động**, nhưng đồng thời có thể trao khả năng điều khiển daemon với đặc quyền gần tương đương root trên host trong cấu hình Engine rootful.
+Adding the user to the `docker` group or running the job as root **makes the command work**, yet on a rootful Engine simultaneously grants control nearly equivalent to host root.
 
-**Đừng xem `usermod -aG docker ...` là một thay đổi permission vô hại trong runner đa tenant.** Nếu cần phân quyền, phải chọn kiến trúc builder/runner phù hợp, không chỉ thay quyền chmod socket thành `666`.
+**Never treat `usermod -aG docker ...` as a harmless permission tweak on multi-tenant runners.** Select an appropriate builder/runner architecture rather than `chmod 666`ing the socket.
 
-### 3.6 Bind-mount đường dẫn của client có thể trỏ sai trên daemon
+### 3.6 Client Bind-Mount Paths Can Resolve Wrong on the Daemon
 
-Một CI job có mount source workspace từ host vào container tại `/workspace`. Job chạy:
+Suppose a CI job mounts host source into `/workspace` inside the job container, then runs:
 
 ```bash
-# Ví dụ cơ chế; /workspace không phải tự có trên host daemon.
+# Illustrates the mechanism; /workspace need not exist on the host daemon.
 docker run --rm \
   --mount type=bind,source=/workspace,target=/app,readonly \
   alpine:3.21 ls /app
 ```
 
-**Docker daemon host** xử lý `source=/workspace`, chứ không phải filesystem ảo của **job container**. Nếu host không có `/workspace`, lệnh có thể lỗi vì bind source không tồn tại, dù job container có thư mục này.
+**The host Docker daemon** resolves `source=/workspace`, not the **job container's** virtual filesystem. If `/workspace` does not exist on the host, the command fails on missing bind source even though the job container has that directory.
 
-Khi dùng `-v /workspace:/app`, một số trường hợp daemon tự tạo host directory trống, làm lỗi khó phát hiện hơn. Đừng sửa bằng cách tạo thư mục ngẫu nhiên trên production host. Cách đúng là hiểu **host path thật**, volume mapping đã cấp cho runner và cách builder chuyển build context.
+With `-v /workspace:/app`, the daemon may silently create an empty host directory, making the bug harder to notice. Never work around it by creating random directories on a production host. Understand **actual host paths**, runner volume mappings, and how builders stream build contexts.
 
-Một câu đáng nhớ: **`docker build` có cơ chế gửi build context tới builder; `docker run -v` tham chiếu path ở phía Docker daemon. Đây là hai đường xử lý không thể đánh đồng.**
+Remember: **`docker build` streams a build context to the builder; `docker run -v` references paths on the Docker daemon's side. Never conflate the two.**
 
-## 4. Mô hình B: Docker-in-Docker với daemon tách biệt
+## 4. Model B: Docker-in-Docker with an Isolated Daemon
 
-### 4.1 DinD là gì?
+### 4.1 What Is DinD?
 
-**Docker-in-Docker (DinD)** chạy một `dockerd` mới trong một container do host Docker/container runtime tạo ra. Job CI có thể:
+**Docker-in-Docker (DinD)** runs a new `dockerd` inside a container spawned by the outer Docker/container runtime. A CI job can either:
 
-- Chạy client và daemon trong **cùng container DinD**; hoặc
-- Chạy **CI job container chỉ có Docker CLI**, kết nối tới một **DinD service/sidecar container** trên network được cấp.
+- Run client and daemon inside **the same DinD container**; or
+- Run a **Docker-CLI-only CI job container** connecting to a **DinD service/sidecar container** over a provisioned network.
 
-Trong CI, biến thể **client container + DinD service** thường dễ phân tách trách nhiệm và thấy rõ hơn.
+In CI, the **client container + DinD service** variant is usually easier to separate and reason about.
 
 ```mermaid
 flowchart TD
-    subgraph HOST["CI Runner host / outer Engine"]
+    subgraph HOST["CI Runner Host / Outer Engine"]
         OUTER["Host Docker Engine"]
         JOB["CI job container\ndocker CLI"]
-        DIND["DinD service container\ndockerd riêng"]
+        DIND["DinD service container\ndedicated dockerd"]
         OUTER --> JOB
         OUTER --> DIND
-        JOB -->|"TCP 2376 + TLS trên network riêng"| DIND
+        JOB -->|"TCP 2376 + TLS on private network"| DIND
         DIND --> INNERSTORE["DinD image store/cache/volumes"]
-        DIND --> INNER["Containers do DinD daemon tạo"]
+        DIND --> INNER["Containers created by DinD daemon"]
     end
 ```
 
-Đây là **mô hình phân tách namespaces quản lý Docker**, không phải chứng minh sự cô lập kernel tuyệt đối. Container DinD rootful cần quyền đặc biệt để chạy nested daemon và tạo containers/networks, làm tăng rủi ro với host.
+This **separates Docker management namespaces**, not absolute kernel isolation. Rootful DinD containers need elevated privileges to run a nested daemon and spawn containers/networks, increasing host exposure.
 
-### 4.2 Khác biệt quan sát rõ nhất: daemon và image store
+### 4.2 Most Visible Difference: Daemon and Image Store
 
-Khi job trỏ tới DinD:
+When the job points to DinD:
 
 ```bash
 docker info
@@ -240,13 +240,13 @@ docker ps -a
 docker volume ls
 ```
 
-Các lệnh phản ánh **DinD daemon** thay vì host daemon. Một image trên host không tự xuất hiện trong DinD. Một volume tạo bởi DinD không tự trở thành volume của host daemon với cùng tên.
+These commands reflect the **DinD daemon** instead of the host daemon. Host images do not automatically appear in DinD. Volumes created by DinD do not automatically become host-daemon volumes under the same name.
 
-Điều này giảm tình trạng **lẫn resource names** giữa các jobs khi mỗi job thực sự có daemon DinD riêng. Nhưng nó không bảo đảm Docker-in-Docker an toàn trước code độc hại, vì boundary còn phụ thuộc outer container privileges và kernel.
+This reduces **resource name collisions** across jobs when each job genuinely receives its own DinD daemon. Yet it does not make DinD safe against malicious code, because the boundary still depends on outer container privileges and the shared kernel.
 
-### 4.3 DinD rootful thường yêu cầu `--privileged`
+### 4.3 Rootful DinD Usually Requires `--privileged`
 
-Ví dụ **mô hình thực hành chỉ trên host lab cách ly**:
+**Practice pattern for an isolated lab host only:**
 
 ```bash
 docker run -d \
@@ -255,175 +255,175 @@ docker run -d \
   docker:dind
 ```
 
-Lệnh trên chưa cấu hình client network/certificates, **không phải lab hoàn chỉnh**. Nó dùng để chỉ ra quyền: `--privileged` mở rộng mạnh các capabilities, devices và giới hạn mặc định của container, làm suy yếu đáng kể hàng rào bảo vệ.
+This command lacks client networking/certificates and **is not a complete lab**. It highlights privileges: `--privileged` broadly expands container capabilities, device access, and default constraints, significantly weakening containment.
 
-**Không đưa rootful privileged DinD vào multi-tenant runner nhận pull request không đáng tin và tuyên bố “đã tách daemon nên an toàn”.** Một job có code độc hại, có quyền với DinD hoặc khai thác privileged container, vẫn có thể gây rủi ro cho host/kernel.
+**Never deploy rootful privileged DinD on a multi-tenant runner accepting untrusted pull requests and claim "it's safe because the daemon is separate".** Malicious job code controlling DinD or exploiting the privileged container can still threaten the host/kernel.
 
-### 4.4 Vì sao DinD còn cần overlay/cgroups/network đúng?
+### 4.4 Why DinD Also Needs Proper Overlay/Cgroups/Networking
 
-Inner daemon phải dùng các khả năng kernel/storage được host hỗ trợ:
+The inner daemon relies on kernel/storage features supported by the host:
 
-- Namespaces/cgroups cho containers.
-- Storage driver và filesystem tương thích, thường liên quan `overlay2`.
-- Network bridge/NAT/iptables hoặc cơ chế được cấu hình khác.
-- Disk/inode và mount permissions của nơi đặt inner data-root.
-- Quyền tạo nested containers và network interfaces.
+- Namespaces/cgroups for containers.
+- Compatible storage driver and filesystem, typically `overlay2`.
+- Network bridge/NAT/iptables or configured alternative.
+- Disk/inodes and mount permissions for the inner data-root.
+- Permissions to create nested containers and network interfaces.
 
-Một DinD service có thể báo `failed to mount overlay` hoặc lỗi iptables khi runner không cho phép các thao tác cần thiết. Không nên cứ thêm `--privileged` vào toàn bộ runner để né lỗi mà chưa đánh giá threat model và cấu hình bảo mật.
+A DinD service may fail with `failed to mount overlay` or iptables errors when the runner disallows needed operations. Never blindly add `--privileged` across all runners to bypass errors without evaluating the threat model and security posture.
 
-### 4.5 DinD rootless là lựa chọn có điều kiện
+### 4.5 Rootless DinD Is a Conditional Option
 
-Docker có các biến thể **rootless DinD** và cơ chế rootless daemon tùy phiên bản, host kernel/user namespaces và driver. Chúng có thể giảm rủi ro từ daemon chạy dưới UID không phải root trên host, nhưng:
+Docker offers **rootless DinD** variants and rootless daemon modes depending on version, host kernel/user namespaces, and drivers. They can reduce risks from running the daemon as host root, however:
 
-- Rootless DinD **không tự bảo đảm** không cần privileged container trong mọi thiết lập CI; một số Docker-in-Docker rootless patterns vẫn dùng privileged service vì seccomp/AppArmor/mount constraints.
-- Có giới hạn liên quan network, storage, cgroups, performance hoặc host platform.
-- Code độc hại được cấp quyền với daemon rootless vẫn có thể kiểm soát tài nguyên mà daemon đó truy cập.
-- Rootless không thay chính sách runner isolation, TLS/secret management và artifact scanning.
+- Rootless DinD **does not guarantee** privileged containers are avoided in every CI setup; some rootless DinD patterns still need privileged services due to seccomp/AppArmor/mount limits.
+- Constraints exist around networking, storage, cgroups, performance, or host platforms.
+- Malicious code authorized against a rootless daemon can still control everything that daemon can reach.
+- Rootless does not replace runner isolation policies, TLS/secret management, or artifact scanning.
 
-**So sánh phải dựa trên cách runner thật sự chạy**, không chỉ dựa vào chữ “rootless” trong tag image.
+**Compare based on how the runner actually executes**, not on the word "rootless" in an image tag.
 
-### 4.6 Vòng đời image và state của DinD
+### 4.6 Image and State Lifecycle in DinD
 
-DinD thường có data-root riêng, phổ biến là `/var/lib/docker` **bên trong namespace filesystem của DinD container**. Tùy Docker image/config, path này có thể nằm trên container writable layer, anonymous volume hoặc named volume/bind mount được gắn rõ ràng.
+DinD usually has its own data-root, commonly `/var/lib/docker` **inside the DinD container's filesystem namespace**. Depending on image/config, this may reside on a container writable layer, anonymous volume, or explicit named volume/bind mount.
 
-Nếu DinD sidecar được tạo mới cho mỗi pipeline:
+If a fresh DinD sidecar is spun up per pipeline:
 
-- Image store và build cache có thể **mất theo job**, làm build tiếp theo chậm.
-- Một số volumes tự động có thể **còn lại ngoài ý muốn** tùy runner cleanup policy.
-- Nếu mount persistent DinD data-root dùng chung nhiều jobs, lại phát sinh rủi ro concurrency, dữ liệu/secret rò rỉ hoặc metadata conflict.
-- Để tái sử dụng cache có kiểm soát, có thể dùng **remote BuildKit cache/registry cache**, không cần chia sẻ raw `/var/lib/docker` giữa các daemon độc lập.
+- Image store and build cache are **lost between jobs**, making subsequent builds slower.
+- Automatic volumes may **linger unintentionally** depending on runner cleanup policy.
+- Sharing a persistent writable DinD data-root across jobs reintroduces concurrency conflicts, secret/data leaks, and metadata corruption.
+- To reuse cache safely, use **remote/registry BuildKit caches** with proper ACLs rather than sharing raw `/var/lib/docker` across independent daemons.
 
-**Không mount cùng một Docker data-root writable cho nhiều DinD daemons chạy đồng thời.** Đó không phải cache sharing được hỗ trợ.
+**Never mount the same writable Docker data-root into multiple concurrent DinD daemons.** That is not a supported cache-sharing model.
 
-## 5. Bảng so sánh host socket và Docker-in-Docker
+## 5. Comparison: Host Socket vs. Docker-in-Docker
 
-| Tiêu chí | Host socket (DooD) | DinD daemon riêng |
+| Criterion | Host Socket (DooD) | Dedicated DinD Daemon |
 | --- | --- | --- |
-| Docker daemon job sử dụng | **Daemon host** | **Daemon bên trong container/sidecar DinD** |
-| Job có cần docker CLI? | Có | Có, nếu client là job khác DinD |
-| Job cần chạy dockerd riêng? | Không | Có, do DinD service đảm nhiệm |
-| API endpoint thường gặp | `unix:///var/run/docker.sock` | `tcp://docker:2376` có TLS hoặc Unix socket riêng |
-| Image store | Chia sẻ với host daemon | Riêng của DinD |
-| Container được tạo | Containers do host Engine quản lý | Containers do inner daemon quản lý |
-| Tính “nested” | Không có daemon lồng nhau | Có daemon lồng nhau |
-| Build cache giữa jobs | Có thể dùng chung trên host | Thường ephemeral khi DinD bị tạo lại |
-| Nguy cơ ảnh hưởng host | **Rất lớn** nếu có raw rootful host socket | **Vẫn lớn** với privileged DinD/rootful; khác cơ chế |
-| Privileged container có bắt buộc? | Không để dùng socket, nhưng API vẫn mạnh | Thường có với rootful DinD |
-| Quyền file/socket | Unix socket permission/GID | TLS certificates hoặc socket nội bộ |
-| Khi client trỏ sai daemon | Có thể đụng host khác | Có thể kết nối nhầm DinD/host khác |
-| Bind mount source | Path trên **host daemon** | Path trong filesystem/mounts của **DinD daemon** |
-| Named volumes | Do host daemon sở hữu | Do DinD daemon sở hữu |
-| Docker Compose `up` | Tạo host sibling containers | Tạo containers dưới DinD daemon |
-| Port publishing | Có thể chiếm host ports | Inner ports trong nested network; cần topology/NAT riêng |
-| Network/iptables | Chủ yếu host Docker network | Nested Docker networks/NAT, có thể thêm overhead |
-| Daemon lifecycle | Gắn với runner host | Có thể tạo/hủy theo job |
-| Cleanup | Job có thể để lại host resources | Cleanup DinD/service/storage theo runner lifecycle |
-| Debug cache/image | Xem daemon host | Xem đúng inner daemon |
-| Phù hợp máy dùng chung? | **Không** nếu chạy code không tin cậy | Cũng **không** với privileged DinD thiếu isolation |
-| Giải pháp chuẩn cho untrusted PR? | Không cấp raw socket | Không cấp privileged DinD không cô lập; cân nhắc sandbox/managed builder |
-| Registry push | Cần registry auth | Cũng cần registry auth |
-| Multi-platform build | Tùy Buildx/builder support | Tùy Buildx/builder support |
-| Bảo mật chuỗi cung ứng | Cần review Dockerfile/secrets/cache | Cũng cần review, thêm daemon/container privilege |
+| Docker daemon used by job | **Host daemon** | **Daemon inside DinD container/sidecar** |
+| Job needs `docker` CLI? | Yes | Yes, if client runs in separate job container |
+| Job runs its own `dockerd`? | No | Yes, handled by DinD service |
+| Common API endpoint | `unix:///var/run/docker.sock` | `tcp://docker:2376` with TLS or dedicated Unix socket |
+| Image store | Shared with host daemon | Isolated to DinD |
+| Created containers | Managed by host Engine | Managed by inner daemon |
+| "Nested" daemons? | No nested daemon | Yes, nested daemon |
+| Cross-job build cache | Potentially reused on host | Typically ephemeral when DinD resets |
+| Host impact risk | **Very high** with raw rootful host socket | **Still high** with privileged/rootful DinD; different mechanism |
+| Privileged container required? | Not to use socket, though API remains powerful | Usually yes for rootful DinD |
+| Socket/API auth | Unix socket permissions/GID | TLS certificates or internal socket |
+| Client misdirected to wrong daemon | Can hit wrong host resources | Can hit wrong DinD/host |
+| Bind mount source | Path on **host daemon** | Path inside **DinD daemon** filesystem/mounts |
+| Named volumes | Owned by host daemon | Owned by DinD daemon |
+| `docker compose up` | Creates host sibling containers | Creates containers under DinD daemon |
+| Port publishing | Can occupy host ports | Inner ports in nested network; requires topology/NAT design |
+| Networking/iptables | Mostly host Docker networks | Nested Docker networks/NAT, possible extra overhead |
+| Daemon lifecycle | Tied to runner host | Can be created/destroyed per job |
+| Cleanup | Job may leave host resources behind | DinD/service/storage cleaned per runner lifecycle |
+| Debugging caches/images | Inspect host daemon | Inspect inner daemon |
+| Safe on shared hosts? | **No** for untrusted code | Also **no** for unisolated privileged DinD |
+| Standard fit for untrusted PRs? | Never grant raw socket | Never unisolated privileged DinD; consider sandbox/managed builder |
+| Registry push | Needs registry auth | Also needs registry auth |
+| Multi-platform builds | Depends on Buildx/builder support | Depends on Buildx/builder support |
+| Supply-chain security | Review Dockerfiles/secrets/caches | Also review, plus daemon/container privileges |
 
-**Kết luận bảng:** Host socket **đơn giản hơn về kết nối và tận dụng cache**, nhưng cấp quyền lên Engine host. DinD **tách namespace quản lý images/containers**, nhưng thường tiêu tốn thêm tài nguyên và đòi quyền rộng cho daemon nested. **Không có cơ chế nào an toàn chỉ nhờ cái tên của nó.**
+**Table summary:** Host sockets are **simpler to wire and reuse cache**, yet expose the host Engine. DinD **isolates image/container namespaces**, yet consumes more resources and typically requires broad privileges for the nested daemon. **Neither mechanism is secure merely by its name.**
 
-## 6. Ranh giới bảo mật của host socket: vì sao gần tương đương quyền root?
+## 6. Security Boundary of the Host Socket: Why It Approaches Root
 
-### 6.1 Docker Engine API là API điều khiển hạ tầng
+### 6.1 Docker Engine API Is an Infrastructure Control API
 
-Với rootful host Engine và quyền API đầy đủ, một client có thể yêu cầu:
+With a rootful host Engine and full API access, a client can request:
 
-- Tạo containers với host bind mounts.
-- Cấp capabilities hoặc privileged mode cho container.
-- Sử dụng host network/PID namespaces khi policy cho phép.
-- Đọc/write files qua mounts, bao gồm thông tin nhạy cảm host.
-- Tạo/xóa volumes, networks, images và containers.
-- Xem environment/config của containers khác.
-- Dừng workloads hoặc thay đổi cách host sử dụng tài nguyên.
+- Containers with host bind mounts.
+- Elevated capabilities or privileged mode.
+- Host network/PID namespaces where policy permits.
+- Reading/writing files through mounts, including sensitive host data.
+- Creating/deleting volumes, networks, images, and containers.
+- Inspecting other containers' environment/configs.
+- Stopping workloads or altering host resource usage.
 
-Một job bị compromise có raw host socket có thể trở thành đường **lateral movement** tới workloads khác hoặc host files. Vì thế nhiều tài liệu vận hành coi quyền thành viên `docker` group trên Linux rootful gần tương đương quyền quản trị host.
+A compromised job holding a raw host socket enables **lateral movement** into other workloads or host files. That is why operational guidance treats `docker` group membership on rootful Linux as near-equivalent to host admin.
 
-**Không cần minh họa exploit.** Chỉ cần hiểu tập hành động Engine API cho phép là đủ đánh giá threat model.
+**No exploit demonstration is needed.** Simply understanding what the Engine API allows suffices to evaluate the threat model.
 
-### 6.2 Vì sao `docker.sock:ro` không phải phương án giảm quyền?
+### 6.2 Why `docker.sock:ro` Is Not Privilege Reduction
 
-Bind mount read-only tác động lên mountpoint trong filesystem, không lọc Docker API methods. Một client đã connect tới socket có thể gửi request tạo/xóa containers theo permission của socket.
+Read-only bind mounts restrict filesystem operations on the mountpoint, not Docker API verbs. Any client connected to the socket can send create/delete requests permitted by the socket.
 
-Nếu thực sự cần **chỉ đọc metadata**, một giải pháp có thể là API proxy/authorization plugin hoặc một service nội bộ trả về **chính xác trường được phép**. Tuy vậy, API proxy phải được kiểm thử, giới hạn endpoints/verbs và không lộ đường tạo container/mount/exec hoặc thông tin nhạy cảm; **không tự gọi một TCP proxy là read-only chỉ vì path URL có chữ “metrics”.**
+If you truly need **read-only metadata**, consider an API proxy/authorization plugin or internal service exposing **strictly permitted fields**. Even then, test the proxy carefully, restrict endpoints/verbs, and block container creation, mounts, exec, and secret inspection; **never label a TCP proxy "read-only" merely because a URL path mentions "metrics".**
 
-### 6.3 Untrusted pull request và fork CI
+### 6.3 Untrusted Pull Requests and Fork CI
 
-Một pull request có thể thay Dockerfile, shell scripts, package install hooks hoặc CI configuration để thực thi code tùy ý trong job. Nếu job ấy nhận raw host socket, nó có thể điều khiển host daemon chứ không chỉ build source của PR.
+A pull request can edit Dockerfiles, shell scripts, package install hooks, or CI configuration to execute arbitrary code inside the job. If that job receives a raw host socket, it controls the host daemon rather than merely building PR code.
 
-Quy tắc thiết kế:
+Design rules:
 
-- **Không đưa raw Docker host socket vào pipeline chạy code từ nguồn không tin cậy** trên shared runner.
-- Không cấp production registry tokens, cloud credentials hay signing keys cho untrusted jobs.
-- Dùng runner ephemeral có isolation phù hợp, chỉ chạy các tests/fixture không secret cho PR.
-- Chỉ cấp quyền publish/deploy sau approval, branch protection và bước xác minh policy.
-- Dùng registry OIDC/short-lived credentials hoặc secret manager phù hợp thay vì hardcode token.
-- Phân tách runners cho trusted release và untrusted validation.
+- **Never pass a raw Docker host socket into pipelines running untrusted source** on shared runners.
+- Never grant production registry tokens, cloud credentials, or signing keys to untrusted jobs.
+- Use properly isolated ephemeral runners executing only secret-free tests/fixtures for PRs.
+- Grant publish/deploy permissions only after approval, branch protection, and policy gates.
+- Prefer registry OIDC/short-lived credentials or a secret manager over hardcoded tokens.
+- Separate runner pools for trusted releases vs. untrusted validation.
 
-Một image Docker CLI đã được ký vẫn không cứu được pipeline nếu chính Dockerfile hoặc `RUN` của PR có thể yêu cầu Engine làm điều không được phép.
+Even a signed Docker CLI image cannot save a pipeline if a PR's Dockerfile or `RUN` step instructs the Engine to perform unauthorized actions.
 
-### 6.4 Các biện pháp giảm thiểu host-socket nếu bắt buộc phải dùng
+### 6.4 Mitigations If Host-Socket Binding Is Unavoidable
 
-- Chỉ dùng trên **runner riêng, tin cậy, có lifecycle ngắn**, không chia cho unrelated tenants.
-- Kiểm soát người có quyền thay workflow/Dockerfile, job permissions và approval gates.
-- Hạn chế network egress, cloud IAM, secrets và artifact access của runner.
-- Không mount thêm host filesystem không cần thiết.
-- Theo dõi Docker API activities, images/containers được tạo và runner cleanup.
-- Đặt budgets về disk, builds, resource quotas và timeout cho jobs.
-- Xóa/reimage runner host có kiểm soát sau những jobs rủi ro cao.
-- Bảo vệ Docker Engine endpoint và không để job có khả năng truy cập production Docker daemon.
-- Ưu tiên remote builder được quản trị hoặc builder không cấp full host API khi có thể.
+- Restrict to **dedicated, trusted, short-lived runners** never shared across unrelated tenants.
+- Control who can modify workflows/Dockerfiles, job permissions, and approval gates.
+- Restrict network egress, cloud IAM, secrets, and artifact access on the runner.
+- Never mount unnecessary host filesystem paths.
+- Monitor Docker API calls, spawned images/containers, and runner cleanup.
+- Enforce disk budgets, build limits, resource quotas, and job timeouts.
+- Destroy/re-image the runner host systematically after higher-risk jobs.
+- Protect Docker Engine endpoints and keep production Docker daemons unreachable from build jobs.
+- Prefer managed remote builders or builders that withhold full host API access whenever possible.
 
-Đây là **giảm thiểu**, không làm một raw rootful Docker socket trở thành capability hẹp.
+These are **mitigations**; they do not turn a raw rootful Docker socket into a narrow capability.
 
-## 7. Ranh giới bảo mật của DinD: tách daemon không phải sandbox tuyệt đối
+## 7. Security Boundary of DinD: Daemon Separation Is Not an Absolute Sandbox
 
-### 7.1 Tại sao `--privileged` là rủi ro lớn?
+### 7.1 Why Is `--privileged` High-Risk?
 
-Rootful DinD thường cần quyền bổ sung để chạy inner daemon và containers. Nếu chạy DinD container `--privileged` trên host, host Docker giảm/loại bỏ nhiều ràng buộc container mặc định và cấp quyền rộng với devices/capabilities.
+Rootful DinD typically requires extra privileges to run the inner daemon and containers. Running a `--privileged` DinD container relaxes/removes many default container confinements and grants broad device and capability access.
 
-Mô hình sau **không phải sandbox tin cậy cho attacker-controlled code**:
+This model **is not a trusted sandbox for attacker-controlled code**:
 
 ```text
 untrusted PR code
-   -> Docker CLI trong job
-      -> DinD daemon privileged
-         -> nested containers, host kernel chung
+   -> Docker CLI inside job
+      -> privileged DinD daemon
+         -> nested containers, shared host kernel
 ```
 
-Mặc dù job không trực tiếp mount host `/var/run/docker.sock`, privileged DinD vẫn chia sẻ kernel với host. **Khả năng thoát khỏi ranh giới/ảnh hưởng host phải được đánh giá nghiêm trọng**, thay vì kết luận “image store riêng nên an toàn”.
+Although the job does not mount host `/var/run/docker.sock`, privileged DinD still shares the host kernel. **Boundary-escape/host-impact risks must be taken seriously** rather than saying "it has its own image store so it's safe".
 
-### 7.2 Trách nhiệm cô lập runner
+### 7.2 Runner Isolation Responsibilities
 
-Nếu tổ chức cần build untrusted code:
+If an organization must build untrusted code:
 
-- Ưu tiên builder/runner trong **VM/microVM/isolation boundary có thể hủy sau job** khi phù hợp.
-- Nếu chạy DinD, hạn chế network, access secrets, registry scope và host interfaces.
-- Tách riêng runner pools, registry credentials, cache namespaces và artifacts theo trust.
-- Cân nhắc rootless BuildKit/Buildah/managed build service có policy phù hợp nhưng vẫn đánh giá remote code execution trong build steps.
-- Không tái sử dụng builder chứa secrets/cache nhạy cảm cho code không tin cậy.
-- Kiểm tra host kernel, user namespace support, cgroup limits, LSM và hardening theo hệ điều hành.
+- Prefer running builders/runners inside **per-job disposable VMs/microVMs/isolation boundaries** where feasible.
+- If using DinD, constrain networking, secret access, registry scope, and host interfaces.
+- Isolate runner pools, registry credentials, cache namespaces, and artifacts by trust tier.
+- Consider rootless BuildKit/Buildah/managed build services with sound policies while still treating build steps as remote code execution.
+- Never reuse a builder holding sensitive caches/secrets for untrusted code.
+- Audit host kernel, user namespace support, cgroup limits, LSMs, and OS hardening.
 
-Không có một cờ Docker nào thay thế được **mô hình tenant isolation**.
+No single Docker flag replaces **tenant isolation**.
 
-### 7.3 Docker daemon qua TCP: vì sao 2375 không được dùng vô tư?
+### 7.3 Docker Daemon over TCP: Why Port 2375 Must Not Be Used Carelessly
 
-Hai địa chỉ thường gặp trong ví dụ DinD:
+Two ports common in DinD examples:
 
-- `tcp://docker:2375`: Docker Engine API **không mã hóa TLS** trong nhiều cấu hình DinD dùng chế độ không TLS.
-- `tcp://docker:2376`: thường dùng Docker Engine API với TLS nếu daemon đã được cấu hình và client có certificates tương ứng.
+- `tcp://docker:2375`: **unencrypted non-TLS** Docker Engine API in many non-TLS DinD configs.
+- `tcp://docker:2376`: conventionally TLS-enabled Docker Engine API when configured on the daemon with matching client certs.
 
-**2375/2376 là convention chứ không tự cấp bảo mật.** Nếu chạy Docker daemon không authentication trên TCP reachable bởi container/host khác, bên đó có thể chiếm quyền điều khiển daemon.
+**2375/2376 are conventions, not automatic security.** Running an unauthenticated Docker daemon reachable over TCP by other containers/hosts lets anyone reaching it take control of the daemon.
 
-Không bao giờ publish `2375` ra Internet hoặc một mạng untrusted. Với DinD service, ưu tiên TLS client authentication và một network/namespace chỉ có job được phép truy cập, hoặc Unix socket nội bộ với file permissions chính xác.
+Never publish `2375` to the Internet or an untrusted network. For DinD services, use TLS client authentication on a network/namespace reachable only by the authorized job, or an internal Unix socket with strict file permissions.
 
-### 7.4 Các biến môi trường TLS quan trọng
+### 7.4 Key TLS Environment Variables
 
-Trong các Docker official DinD images/CI recipes hỗ trợ:
+In official Docker DinD images/CI recipes:
 
 ```bash
 DOCKER_HOST=tcp://docker:2376
@@ -432,47 +432,47 @@ DOCKER_TLS_VERIFY=1
 DOCKER_CERT_PATH=/certs/client
 ```
 
-Giải thích:
+Explanation:
 
-- `DOCKER_HOST` trỏ Docker CLI tới hostname service `docker` và cổng API 2376 trên network CI.
-- `DOCKER_TLS_CERTDIR` thường được entrypoint của **DinD image** dùng để tạo/quản trị certificates cho daemon TLS; phải kiểm tra hành vi theo image/version. Đây không phải magic biến làm TLS cho mọi daemon tùy ý.
-- `DOCKER_TLS_VERIFY=1` yêu cầu Docker CLI xác minh kết nối TLS theo cấu hình.
-- `DOCKER_CERT_PATH` trỏ tới client cert/key/CA files do runner chia sẻ qua volume được quản trị.
+- `DOCKER_HOST` points the Docker CLI to service hostname `docker` on API port 2376 inside the CI network.
+- `DOCKER_TLS_CERTDIR` is used by the **DinD image** entrypoint to generate/manage TLS daemon certificates; verify behavior per image/version. It is not a magic flag enabling TLS on arbitrary custom daemons.
+- `DOCKER_TLS_VERIFY=1` instructs Docker CLI to verify TLS connections against the configured CA/certs.
+- `DOCKER_CERT_PATH` points to client cert/key/CA files shared by the runner via a managed volume.
 
-Chỉ đặt bốn biến ở job mà daemon **không có certs đúng** sẽ không tạo ra kết nối thành công. Cần daemon lắng nghe đúng endpoint, hostname DNS đúng, certificates đã tạo, client được mount đúng và có quyền đọc.
+Setting these four variables in the job when the daemon **lacks matching certs** will fail to connect. Ensure the daemon listens on the right endpoint, DNS resolves the hostname, certs are generated, and the client mounts and can read them.
 
-### 7.5 Quản lý chứng chỉ là một phần của isolation
+### 7.5 Certificate Management Is Part of Isolation
 
-- Certificate private keys trong `/certs/client` là **secret**.
-- Dùng volume chia sẻ giữa DinD service và job theo thiết kế runner, không đưa chúng vào image hoặc CI artifacts.
-- Tránh chia sẻ certificate directory giữa unrelated jobs nếu không có isolation/versioning rõ.
-- Thời gian tạo certs của DinD có thể tạo race condition: job thử `docker info` trước khi daemon sẵn sàng.
-- Không tắt xác minh TLS để “fix” lỗi tạm thời khi endpoint đi qua network.
-- Không lạm dụng certificate dùng dài hạn trên shared runner; cleanup theo lifecycle và secret policy.
+- Client private keys in `/certs/client` are **secrets**.
+- Share via a runner-managed volume between the DinD service and job; never bake them into images or CI artifacts.
+- Avoid sharing certificate directories across unrelated jobs without strict isolation/rotation.
+- DinD cert generation takes time and can race: a job calling `docker info` too early may fail before the daemon is ready.
+- Never disable TLS verification as a temporary fix when traffic crosses a network.
+- Avoid long-lived shared certificates on shared runners; clean up per lifecycle and secret policy.
 
-### 7.6 Rootless DinD và TLS vẫn là hai chủ đề khác nhau
+### 7.6 Rootless DinD and TLS Are Orthogonal
 
-Rootless hạn chế đặc quyền của daemon/process ở một số khía cạnh, còn TLS bảo vệ **đường truyền và định danh client/server**. Một Daemon rootless vẫn có thể gặp API exposure nếu TCP port không bảo vệ; một daemon có TLS vẫn có thể cực kỳ nguy hiểm nếu chạy privileged và bị cấp quyền bởi mã độc.
+Rootless limits daemon/process privileges in specific ways, whereas TLS secures **transport and client/server identity**. A rootless daemon can still expose an API if an unauthenticated TCP port is left open; a TLS-protected daemon remains risky if running privileged with malicious code executing against it.
 
-**Luôn đánh giá cả ba:** container privilege → API authorization/network → dữ liệu/secret/cache được builder truy cập.
+**Evaluate all three:** container privileges → API authorization/networking → data/secrets/caches accessible to the builder.
 
-## 8. Build context, bind mounts, volumes và sự khác nhau về đường dẫn
+## 8. Build Context, Bind Mounts, Volumes, and Path Differences
 
-### 8.1 Build context đi qua Docker client/builder
+### 8.1 Build Context Travels via the Docker Client/Builder
 
-Khi job CI đứng ở `/work/repo` và chạy:
+When a CI job sits in `/work/repo` and runs:
 
 ```bash
 docker build -t example/app:test .
 ```
 
-Docker client/BuildKit sẽ xử lý **build context** từ thư mục được chỉ định theo cơ chế builder, bao gồm `.dockerignore` và tối ưu truyền các file cần thiết. Những file được `COPY` sử dụng phải thuộc context hoặc các sources được hỗ trợ.
+The Docker client/BuildKit packages and sends the **build context** from that directory per builder mechanics, honoring `.dockerignore` and transferring needed files. Files copied with `COPY` must belong to the context or supported sources.
 
-Do đó, job có thể build source mà không cần một bind mount `/work/repo` tương ứng tồn tại bên daemon host. **Nhưng không thể suy ra rằng mọi file/đường dẫn trong container job được daemon nhìn thấy khi chạy `docker run -v`.**
+Thus a job can build source without a matching `/work/repo` bind mount existing on the daemon host. **However, do not infer that files/paths inside the job container are visible to the daemon during `docker run -v`.**
 
-### 8.2 Bind mounts luôn được daemon giải thích
+### 8.2 Bind Mounts Are Always Resolved by the Daemon
 
-Ví dụ:
+Example:
 
 ```bash
 docker run --rm \
@@ -480,94 +480,94 @@ docker run --rm \
   alpine:3.21 ls /src
 ```
 
-- Với **host socket**: Docker daemon host kiểm tra `/work/repo` trên host filesystem.
-- Với **DinD**: Docker daemon DinD kiểm tra `/work/repo` trong filesystem/mount namespace của DinD container.
-- Nếu job client có `/work/repo` nhưng daemon không có, source path có thể không tồn tại.
-- Nếu hai bên có cùng path name nhưng nội dung khác, việc mount có thể **đọc nhầm dữ liệu**.
+- With **host socket**: the host Docker daemon looks up `/work/repo` on the host filesystem.
+- With **DinD**: the DinD Docker daemon looks up `/work/repo` inside the DinD container's filesystem/mount namespace.
+- If the client job has `/work/repo` while the daemon does not, the source path may be missing.
+- If both have a path with the same name yet different contents, the mount can **read the wrong data**.
 
-Trong GitLab CI, job container và DinD service là **hai containers khác nhau**. Bind mounts cho nested containers không tự tham chiếu filesystem của job container. Nếu cần chia sẻ source, phải sử dụng **đúng cơ chế volume/artifact/copy** giữa job và daemon hoặc tạo image từ build context, không tự đoán path.
+In GitLab CI, the job container and DinD service are **two separate containers**. Bind mounts for nested containers do not automatically see the job container's filesystem. To share source, use an explicit **volume/artifact/copy mechanism** between job and daemon, or bake files into an image via build context rather than guessing paths.
 
-### 8.3 Docker Compose trong job với host socket
+### 8.3 Docker Compose Inside a Host-Socket Job
 
-Một CI job chạy:
+A CI job running:
 
 ```bash
 docker compose -p ci-demo up -d
 ```
 
-khi trỏ host socket có thể tạo containers, networks, named volumes và publish ports **trên runner host**. Những tài nguyên này có thể còn tồn tại sau khi CI job container bị xóa. Nếu nhiều jobs chọn cùng Compose project name, chúng có thể **thay thế/xung đột** tài nguyên của nhau.
+against a host socket creates containers, networks, named volumes, and published ports **on the runner host**. Those resources can persist after the CI job container disappears. If multiple jobs share the same Compose project name, they can **overwrite or collide with** each other's resources.
 
-Cần:
+Ensure:
 
-- Tên project duy nhất theo job/runner (ví dụ từ CI job ID đã sanitize).
-- Đảm bảo cleanup trong `after_script`/finalizer theo điều kiện.
-- Không gọi `docker compose down -v` bừa bãi nếu volumes chứa dữ liệu cần giữ.
-- Rõ lệnh đang dùng daemon nào, host port nào và external networks nào.
-- Nếu job dùng DinD, Compose tạo resources trong daemon DinD và có vòng đời riêng; port mapping/network đến job container có thể cần cấu hình bổ sung.
+- Unique per-job/runner project names (e.g., from a sanitized CI job ID).
+- Conditional cleanup in `after_script`/finalizers.
+- Never run `docker compose down -v` carelessly if volumes hold data to preserve.
+- Clarity on which daemon, host ports, and external networks are targeted.
+- In DinD, Compose creates resources inside the DinD daemon with its own lifecycle; port mappings/networking back to the job container may require extra setup.
 
-### 8.4 Volumes của host không tương đương volumes của DinD
+### 8.4 Host Volumes Are Not DinD Volumes
 
-| Lệnh và đối tượng | Host socket | DinD |
+| Command and Target | Host Socket | DinD |
 | --- | --- | --- |
-| `docker volume create cache` | Tạo volume `cache` ở host Engine | Tạo volume `cache` ở DinD Engine |
-| `docker run -v cache:/cache` | Sử dụng host Engine volume | Sử dụng DinD Engine volume |
-| `docker volume ls` | Thấy host Engine volumes | Thấy DinD volumes |
-| `docker volume inspect cache` | Source/storage từ host daemon | Source/storage từ DinD daemon |
-| Khi job kết thúc | Host volume có thể còn | DinD volume tùy lifecycle/data-root/runner cleanup |
+| `docker volume create cache` | Creates `cache` volume on host Engine | Creates `cache` volume on DinD Engine |
+| `docker run -v cache:/cache` | Mounts host Engine volume | Mounts DinD Engine volume |
+| `docker volume ls` | Lists host Engine volumes | Lists DinD volumes |
+| `docker volume inspect cache` | Source/storage on host daemon | Source/storage on DinD daemon |
+| After job ends | Host volume can persist | DinD volume depends on lifecycle/data-root/runner cleanup |
 
-Đừng coi việc volume có cùng tên `cache` là bằng chứng dữ liệu được chia sẻ. Nếu dùng BuildKit registry cache, đó lại là một **không gian cache có lifecycle/ACL riêng**.
+Never assume volumes sharing the name `cache` share data across daemons. BuildKit registry cache is yet another **cache space with its own lifecycle and ACLs**.
 
-### 8.5 Những lỗi do relative paths và người dùng non-root
+### 8.5 Bugs from Relative Paths and Non-Root Users
 
-- `$PWD` trong CI job là path của **client container**, không nhất thiết có trên daemon.
-- `docker run -v "$PWD:/src"` với host socket có thể mount path host khác ý muốn.
-- Unix socket permission có thể từ chối job non-root.
-- DinD có thể dùng root inside daemon namespace, tạo files với UID/GID khác với CI job.
-- Rootless mode dùng user namespaces/storage paths riêng, gây khác biệt ownership.
-- SELinux/AppArmor/Windows file sharing/remote daemon có thể tạo thêm hạn chế.
+- `$PWD` inside a CI job is a path in the **client container**, not guaranteed on the daemon.
+- `docker run -v "$PWD:/src"` with a host socket can mount an unintended host path.
+- Unix socket permissions may reject non-root jobs.
+- DinD may run as root inside the daemon namespace, creating files with UIDs/GIDs differing from the CI job.
+- Rootless mode uses distinct user namespaces and storage paths, changing ownership behavior.
+- SELinux/AppArmor/Windows file sharing/remote daemons can add further constraints.
 
-Giải quyết bằng **mapping minh bạch** và workload design, không mở rộng quyền bằng `chmod -R 777` hoặc `--privileged` theo phản xạ.
+Solve with **explicit path mappings** and sound workload design rather than reflexively applying `chmod -R 777` or `--privileged`.
 
-## 9. Image cache, BuildKit builder và hiệu năng trong CI/CD
+## 9. Image Cache, BuildKit Builders, and CI/CD Performance
 
-### 9.1 Host socket: cache dùng chung nhưng dễ chồng chéo
+### 9.1 Host Socket: Shared Cache, Higher Collision Risk
 
-Ưu điểm:
+Advantages:
 
-- Image layers và build cache trên runner host có thể dùng lại giữa jobs.
-- Không cần tạo inner daemon cho mỗi job.
-- Ít lớp network/storage nested hơn đối với nhiều công việc.
-- Tiện khi chạy local integration tests cần Docker Engine.
+- Image layers and build cache on the runner host can be reused across jobs.
+- No startup overhead for an inner daemon per job.
+- Fewer nested network/storage layers for many tasks.
+- Convenient for local integration tests requiring Docker Engine.
 
-Nhưng:
+Trade-offs:
 
-- Cache nhiều dự án có thể làm đầy host disk.
-- Một job `docker system prune -a` có thể ảnh hưởng jobs khác.
-- Có nguy cơ cache poisoning hoặc dữ liệu nhạy cảm nằm trong exported layers nếu build không sạch.
-- Build concurrency có thể gây tranh chấp CPU, RAM, IO, ports và filenames.
-- Runner host trở thành điểm tập trung quyền/sự cố.
+- Multi-project cache growth can fill host disk.
+- One job running `docker system prune -a` disrupts other jobs.
+- Cache poisoning or sensitive data in exported layers if builds are unclean.
+- Concurrent builds contend for CPU, RAM, I/O, ports, and filenames.
+- The runner host becomes a concentrated blast radius for privileges/incidents.
 
-**Hiệu năng tốt hơn về cache không thể biện minh việc đưa raw host socket cho code không tin cậy.**
+**Better cache speed never justifies giving a raw host socket to untrusted code.**
 
-### 9.2 DinD: isolation của image namespace, chi phí cold builds
+### 9.2 DinD: Isolated Image Namespaces, Cold-Build Cost
 
-Một DinD daemon mới thường chưa có image layers/cache cũ. Job có thể phải:
+A fresh DinD daemon starts without prior image layers/cache. Jobs may have to:
 
-- Pull lại base images.
-- Download lại language dependencies.
-- Rebuild layers tốn CPU/IO.
-- Tạo nested network/iptables.
-- Chờ daemon sẵn sàng và có TLS certs.
+- Re-pull base images.
+- Re-download language dependencies.
+- Rebuild CPU/IO-intensive layers.
+- Set up nested networking/iptables.
+- Wait for daemon startup and TLS cert generation.
 
-Ưu điểm là dễ tạo môi trường **fresh** hơn cho từng job, nhưng chỉ ở cấp DinD daemon state. Để giảm cold-build cost, cân nhắc **registry-backed BuildKit cache** được phân quyền và namespaced theo repo/branch/trust level.
+The upside is a **cleaner** per-job environment at the DinD daemon state level. To cut cold-build cost, consider **registry-backed BuildKit caches** scoped and permissioned by repo/branch/trust tier.
 
-### 9.3 Buildx còn có builder riêng
+### 9.3 Buildx Also Has Separate Builders
 
-`docker buildx` hỗ trợ nhiều builder drivers như `docker`, `docker-container` và remote/Kubernetes drivers theo cài đặt. Một CLI có thể:
+`docker buildx` supports drivers including `docker`, `docker-container`, and remote/Kubernetes drivers depending on setup. A CLI can:
 
-- Trỏ tới host daemon nhưng tạo BuildKit builder container trên host.
-- Trỏ tới DinD daemon và tạo BuildKit builder container bên trong DinD.
-- Trỏ tới remote BuildKit builder được quản lý riêng.
+- Point at the host daemon while running a BuildKit builder container on the host.
+- Point at a DinD daemon while running a BuildKit builder container inside DinD.
+- Point at a separately managed remote BuildKit builder.
 
 ```bash
 docker buildx version
@@ -575,29 +575,29 @@ docker buildx ls
 docker buildx inspect
 ```
 
-**Dùng `buildx` không tự thay đổi trust boundary của Docker socket.** Nếu một job được cấp raw host socket để tạo builder, job vẫn có toàn quyền tương ứng đối với host daemon, dù builder dùng driver `docker-container`.
+**Using `buildx` does not change the trust boundary of the Docker socket.** If a job receives a raw host socket to create builders, it retains full corresponding host Engine rights even when using the `docker-container` driver.
 
-### 9.4 `--load` và `--push` khác nhau
+### 9.4 `--load` Differs from `--push`
 
 ```bash
-# Ví dụ minh họa syntax; cần Dockerfile/image hợp lệ và builder phù hợp.
+# Illustrates syntax; requires a valid Dockerfile/image and suitable builder.
 docker buildx build --load -t example/app:local .
 ```
 
-`--load` nạp output vào image store của **daemon liên kết với builder/CLI** theo khả năng driver và định dạng output. Nó không tự đẩy image tới registry hoặc làm image xuất hiện trên daemon khác.
+`--load` imports the output into the **daemon's image store linked to the builder/CLI** per driver and format capabilities. It does not push to a registry or populate other daemons.
 
 ```bash
-# Ví dụ registry placeholder, không chạy với registry thật khi chưa có quyền.
+# Placeholder registry example; do not run against real registries without permission.
 docker buildx build --push \
   -t registry.example.invalid/team/app:ci \
   .
 ```
 
-`--push` đẩy image lên registry khi credentials/quyền và builder hỗ trợ. Đây thường là đường phát hành giữa build runner và cluster production, nhưng phải ghi/verify **image digest**, signature/attestations và áp deploy riêng.
+`--push` sends the image to a registry when credentials/permissions and builder support allow. That is the standard release bridge between build runners and production clusters, recording/verifying the **image digest**, signatures/attestations, and deploying separately.
 
-### 9.5 Remote cache phải được quản lý như artifact
+### 9.5 Remote Cache Must Be Governed Like an Artifact
 
-Ví dụ với BuildKit registry cache:
+Example BuildKit registry cache:
 
 ```bash
 docker buildx build \
@@ -608,140 +608,140 @@ docker buildx build \
   .
 ```
 
-Mẫu mang tính khái niệm, yêu cầu registry auth, builder hỗ trợ exporter và chính sách cache phù hợp. `mode=max` có thể đưa nhiều intermediate build results vào cache. Nếu build step vô tình ghi tokens vào layers, **remote cache có thể phân phối bí mật**. Dùng BuildKit `RUN --mount=type=secret`, không dùng `ARG`/`ENV` mang credentials, và giới hạn quyền đọc/ghi cache.
+This conceptual snippet requires registry auth, exporter support in the builder, and a cache policy. `mode=max` can export many intermediate build results. If a build step accidentally embeds tokens into layers, **remote cache can distribute secrets**. Use BuildKit `RUN --mount=type=secret`, avoid `ARG`/`ENV` for credentials, and restrict cache read/write rights.
 
-Với untrusted PRs, không cho phép jobs sửa cùng một trusted release cache ref nếu điều đó có thể ảnh hưởng artifact được phát hành; dùng cache scopes riêng và policy xác minh.
+Never let untrusted PRs overwrite a trusted release cache ref where that could affect released artifacts; enforce separate cache scopes and verification policies.
 
-### 9.6 Kết quả build cần tách khỏi state của daemon
+### 9.6 Build Outputs Should Be Independent of Daemon State
 
-Một pipeline đáng tin nên:
+A trustworthy pipeline should:
 
-1. Xác định source commit và Dockerfile/lockfile.
-2. Build bằng builder được phê duyệt.
-3. Test image thực tế.
-4. Scan SBOM/dependencies và kiểm soát secrets.
-5. Push image tới registry và nhận **immutable digest**.
-6. Gắn provenance/signature nếu chính sách yêu cầu.
-7. Deploy **digest đã kiểm thử**, không phụ thuộc image cache local còn hay mất.
-8. Cleanup resources CI theo ownership, không prune toàn host.
+1. Identify the source commit and Dockerfile/lockfile.
+2. Build using an approved builder.
+3. Test the actual image.
+4. Scan SBOM/dependencies and check for secret leaks.
+5. Push the image to a registry and capture its **immutable digest**.
+6. Attach provenance/signatures per policy.
+7. Deploy the **tested digest**, independent of whether local daemon cache persists.
+8. Clean up CI resources by ownership rather than pruning the entire host.
 
-Làm được như vậy giúp pipeline có thể chuyển giữa host socket, DinD và remote builders mà **không mất khả năng truy xuất nguồn gốc artifact**.
+This lets the pipeline switch between host sockets, DinD, and remote builders **without losing artifact traceability**.
 
-## 10. Networking: CLI, daemon, nested containers và ports
+## 10. Networking: CLI, Daemons, Nested Containers, and Ports
 
-### 10.1 Host socket chỉ cần Unix socket, không cần mở 2375
+### 10.1 Host Sockets Need Only the Unix Socket—Never Open 2375
 
-Trên Linux host rootful, CLI trong job có thể dùng Unix socket được mount; **không cần bật Docker daemon TCP API** trên host. Việc mở `tcp://0.0.0.0:2375` để job “dễ kết nối” có thể biến Docker API thành endpoint nguy hiểm nếu không có authentication/TLS.
+On rootful Linux hosts, a job's CLI can use the mounted Unix socket; **there is no need to enable a TCP Docker daemon API** on the host. Opening `tcp://0.0.0.0:2375` for convenience turns the Docker API into an exposed endpoint if unauthenticated/unencrypted.
 
-Khi cần remote daemon, ưu tiên **SSH hoặc TLS với xác thực chặt chẽ**, network allowlist và quyền quản trị rõ. Tránh public Docker API endpoint.
+When a remote daemon is needed, prefer **SSH or strictly authenticated TLS**, network allowlists, and explicit governance. Avoid public Docker API endpoints.
 
-### 10.2 DinD service hostname phải resolve được
+### 10.2 DinD Service Hostnames Must Resolve
 
-Trong một CI executor kiểu container-service, client có thể đặt:
+In container-service CI executors, clients often set:
 
 ```bash
 DOCKER_HOST=tcp://docker:2376
 ```
 
-Hostname `docker` ở đây thường là **service alias** trong network của job. Nó không phải hostname chung của mọi Docker daemon. Nếu alias khác, hoặc job không cùng network, sẽ gặp:
+Here `docker` is typically a **service alias** on the job's network, not a universal hostname for every Docker daemon. If the alias differs or the job sits on another network, you get:
 
 ```text
 dial tcp: lookup docker: no such host
 ```
 
-Lỗi này ở lớp **DNS/network giữa job và DinD service**, không phải vấn đề Dockerfile, image tag hay registry.
+This is a **DNS/network issue between job and DinD service**, not a Dockerfile, image tag, or registry problem.
 
-### 10.3 Cổng 2376 khác published application port
+### 10.3 Port 2376 Differs from Published Application Ports
 
-DinD có thể chạy daemon API trên `2376` nội bộ service network. Những containers do DinD tạo có thể publish ports **trong namespace/network do DinD quản lý**. Không mặc định các ports ấy xuất hiện trên runner host, laptop hoặc external load balancer.
+DinD exposes its daemon API on `2376` over the internal service network. Containers spawned by DinD publish ports **inside DinD's network namespace**. Do not assume those ports appear on the runner host, laptop, or external load balancer.
 
-Ví dụ integration test:
+Example integration test:
 
 ```bash
 docker run -d --name test-web -p 18086:80 nginx:stable-alpine
 ```
 
-Với host socket, mapping `-p 18086:80` ảnh hưởng host daemon port (theo kiểu network hỗ trợ). Với DinD, mapping thường ảnh hưởng **DinD container/daemon network namespace và nested forwarding**, nên client job có thể không reach `localhost:18086` như mong đợi.
+With a host socket, `-p 18086:80` binds on the host daemon (per network setup). With DinD, the mapping applies to the **DinD container/daemon network namespace and nested forwarding**, so the client job may not reach `localhost:18086` as expected.
 
-Cách đúng là thiết kế networking rõ: shared CI service network, cổng/alias hợp lệ, hoặc test trực tiếp qua container/service names trên network thuộc inner daemon với một test container cùng daemon.
+Design networking explicitly: shared CI service networks, valid ports/aliases, or running test requests via container/service names from another container on the same inner daemon's network.
 
-### 10.4 Địa chỉ `localhost` luôn phụ thuộc namespace
+### 10.4 `localhost` Always Depends on the Network Namespace
 
-- `localhost` trong **CI job container** là network namespace của job.
-- `localhost` trong **DinD service container** là namespace của DinD.
-- `localhost` của **host runner** là host network namespace.
-- `localhost` bên trong **nested app container** là network namespace của app.
+- `localhost` inside the **CI job container** is the job's network namespace.
+- `localhost` inside the **DinD service container** is DinD's network namespace.
+- `localhost` on the **runner host** is the host network namespace.
+- `localhost` inside a **nested app container** is that app's network namespace.
 
-Vì vậy, `curl http://127.0.0.1:8080` ở CI job không mặc nhiên gọi app container được DinD tạo. Cần biết nơi publish/forward và DNS/service network chính xác.
+Therefore `curl http://127.0.0.1:8080` from the CI job does not automatically reach an app container started inside DinD. Track exact port forwarding and DNS/service networks.
 
-### 10.5 MTU và network layers của DinD
+### 10.5 MTU and Nested Network Layers in DinD
 
-DinD có thể tạo bridge/NAT riêng bên trong container, dẫn tới thêm network encapsulation hoặc netfilter paths. Khi CI runner chạy trong cloud/Kubernetes/VPN có MTU thấp, Docker pulls, apt/npm install hoặc integration tests có thể time out chỉ với payload lớn.
+DinD creates its own bridge/NAT inside the container, adding network encapsulation and netfilter paths. When CI runners sit inside cloud/Kubernetes/VPN overlays with lower MTUs, Docker pulls, `apt`/`npm` installs, or integration tests can time out solely on larger packets.
 
-Điều tra:
+Investigate:
 
-- Client ↔ DinD connectivity và TLS.
+- Client ↔ DinD connectivity and TLS.
 - DinD ↔ registry/network egress.
-- Daemon-side DNS và proxy settings.
-- Inner bridge MTU/cgroup/iptables và underlying host network.
-- HTTP timeout và packet captures trong môi trường được phép.
+- Daemon-side DNS and proxy settings.
+- Inner bridge MTU/cgroups/iptables and underlying host networking.
+- HTTP timeouts and packet captures in authorized environments.
 
-**Không tắt TLS hay hạ toàn bộ network security** để chữa một lỗi DNS/MTU không được xác minh.
+**Never disable TLS or drop network security controls** to mask an unverified DNS/MTU defect.
 
-## 11. Quyết định chọn mô hình nào theo trust và nhu cầu
+## 11. Deciding Which Model Fits Your Trust Tier and Requirements
 
-### 11.1 Không chọn theo cú pháp lệnh ngắn nhất
+### 11.1 Choose by Trust Boundary, Not Shortest Command
 
 ```mermaid
 flowchart TD
-    START["CI cần build/test image?"] --> TRUST{"Job chạy code/PR không tin cậy?"}
-    TRUST -->|"Có"| ISOLATE["Ưu tiên ephemeral VM/microVM / managed build / sandbox"]
-    TRUST -->|"Không"| PRIV{"Có được cấp privileged service?"}
-    PRIV -->|"Có"| CHOOSE{"Cần daemon riêng mỗi job?"}
-    PRIV -->|"Không"| ALT["Rootless/remote BuildKit hoặc trusted remote builder có policy"]
-    CHOOSE -->|"Có"| DIND["DinD với TLS, runner chuyên dụng, cache scopes"]
-    CHOOSE -->|"Không"| HOST{"Runner host chuyên dụng, trusted và chấp nhận quyền socket?"}
-    HOST -->|"Có"| SOCK["Host socket có kiểm soát"]
-    HOST -->|"Không"| ALT
-    ISOLATE --> POLICY["Review secrets, cache, egress, image digest và provenance"]
+    START["CI needs to build/test images?"] --> TRUST{"Does job run untrusted code/PRs?"}
+    TRUST -->|"Yes"| ISOLATE["Prefer ephemeral VM/microVM / managed build / sandbox"]
+    TRUST -->|"No"| PRIV{"Are privileged services permitted?"}
+    PRIV -->|"Yes"| CHOOSE{"Need isolated daemon per job?"}
+    PRIV -->|"No"| ALT["Rootless/remote BuildKit or trusted policy-governed remote builder"]
+    CHOOSE -->|"Yes"| DIND["DinD with TLS, dedicated runner, scoped caches"]
+    CHOOSE -->|"No"| HOST{"Dedicated trusted host runner accepting socket power?"}
+    HOST -->|"Yes"| SOCK["Controlled host socket"]
+    HOST -->|"No"| ALT
+    ISOLATE --> POLICY["Review secrets, cache, egress, image digest, and provenance"]
     ALT --> POLICY
     DIND --> POLICY
     SOCK --> POLICY
 ```
 
-### 11.2 Những tình huống điển hình
+### 11.2 Typical Scenarios
 
-| Yêu cầu | Cách tiếp cận nên đánh giá |
+| Requirement | Approach to Evaluate |
 | --- | --- |
-| Developer local trusted build, runner host riêng | Host socket có thể đơn giản nhưng vẫn cần policy |
-| CI build từ trusted protected branch, cần cache lâu dài | Dedicated host runner hoặc remote builder đã bảo vệ |
-| CI nhiều projects/tenants dùng chung host | Tránh raw host socket; dùng isolated builders/runners |
-| PR từ forks hoặc code chưa review | Không cấp host socket hay privileged DinD chung host; chọn sandbox/managed build |
-| Cần Docker API để chạy integration tests | Daemon/runner riêng; xem DinD, ephemeral host hoặc test containers có giới hạn |
-| Runner cấm privileged containers | Xem remote builder, rootless BuildKit phù hợp; rootful DinD có thể không chạy |
-| Cần multi-platform builds | Buildx builder có khả năng multiarch, platform tests và registry manifests |
-| Cần cache xuyên runner nodes | Registry/remote cache có ACL và policy thay vì raw shared data-root |
-| Cần deploy lên production | Build/push digest rồi deploy qua identity riêng, không gắn production Docker socket vào build job |
-| Cần mount host paths cho nested app | Thiết kế rõ daemon-side path; host socket và DinD khác semantics |
-| Cần bảo vệ registry signing keys | Build/publish theo trust tiers, secrets chỉ ở release step được phép |
-| Muốn giảm attack surface | Tránh full Docker API nếu chỉ cần build; sandbox/managed remote builder |
+| Trusted local dev build, dedicated runner host | Host socket can be simple yet still needs policy |
+| CI build on trusted protected branch needing persistent cache | Dedicated host runner or secured remote builder |
+| Shared multi-project/multi-tenant CI host | Avoid raw host sockets; use isolated builders/runners |
+| Fork PRs or unreviewed code | Never grant host sockets or shared-host privileged DinD; choose sandbox/managed builds |
+| Needs Docker API for integration tests | Dedicated daemon/runner; consider DinD, ephemeral hosts, or scoped test containers |
+| Runner forbids privileged containers | Consider remote builders or suitable rootless BuildKit; rootful DinD may fail |
+| Needs multi-platform builds | Multi-arch-capable Buildx builder, per-platform tests, registry manifests |
+| Needs cross-runner cache | ACL-protected registry/remote caches instead of raw shared data-root |
+| Needs production deployment | Build/push digest then deploy via separate identity; never mount prod Docker socket into build jobs |
+| Needs host-path mounts for nested apps | Design daemon-side paths explicitly; host socket and DinD differ |
+| Needs to protect registry signing keys | Tiered build/publish trust; secrets strictly in approved release steps |
+| Wants smaller attack surface | Avoid full Docker API if only image building is needed; sandbox/managed remote builder |
 
-### 11.3 Ba câu hỏi bắt buộc trước khi chấp thuận
+### 11.3 Three Mandatory Questions Before Approval
 
-1. **Job code đáng tin đến mức nào?** Có thể chạy fork PR, unreviewed Dockerfile, package install scripts hoặc arbitrary shell commands không?
-2. **Daemon được cấp quyền với host/dữ liệu nào?** Rootful host socket, privileged DinD, rootless remote worker hay isolated VM?
-3. **Sau khi job kết thúc, state nào còn lại và ai đọc được?** Images/cache/containers/volumes, TLS certs, secrets, logs, registry artifacts.
+1. **How trusted is the job code?** Can it execute fork PRs, unreviewed Dockerfiles, package install hooks, or arbitrary shell scripts?
+2. **What host/data access does the daemon hold?** Rootful host socket, privileged DinD, rootless remote worker, or isolated VM?
+3. **After the job ends, what state remains and who can read it?** Images/caches/containers/volumes, TLS certs, secrets, logs, registry artifacts.
 
-Nếu không trả lời được ba câu hỏi này, không nên phê duyệt runner setup chỉ vì pipeline đã chạy thành công.
+If you cannot answer these three questions, do not approve a runner setup merely because the pipeline ran green.
 
-## 12. Ví dụ GitLab CI: runner cấp host socket cho job tin cậy
+## 12. GitLab CI Example: Runner Providing Host Socket to a Trusted Job
 
-### 12.1 Cấu hình Runner và file pipeline nằm ở hai nơi khác nhau
+### 12.1 Runner Configuration and Pipeline File Live in Separate Places
 
-Trong GitLab CI sử dụng **Docker executor**, runner administrator có thể cấp Unix socket từ host vào CI job containers bằng volume mount trong `config.toml`. Một cấu hình **tham khảo ở cấp runner**:
+In GitLab CI using the **Docker executor**, runner administrators can bind the host Unix socket into CI job containers via `config.toml`. **Reference runner-level config**:
 
 ```toml
-# Trích đoạn mẫu, không phải toàn bộ config.toml hoàn chỉnh.
+# Sample excerpt, not a complete config.toml.
 [[runners]]
   name = "isolated-trusted-socket-runner"
   executor = "docker"
@@ -755,13 +755,13 @@ Trong GitLab CI sử dụng **Docker executor**, runner administrator có thể 
     ]
 ```
 
-**Cảnh báo:** phải áp dụng bằng quy trình quản lý runner của tổ chức, không chép nguyên block này vào một `config.toml` đã có. Nó còn thiếu thông tin đăng ký runner, auth và executor settings phụ thuộc cài đặt. Dòng `privileged = false` chỉ nói **job container không được chạy privileged trực tiếp**; nó **không làm raw host Docker API an toàn**.
+**Warning:** apply through your organization's runner management process; do not paste this block verbatim into a live `config.toml`. It omits runner registration, auth, and deployment-specific executor settings. `privileged = false` only means **the job container itself does not run privileged**; it **does not make raw host Docker API access safe**.
 
-Docker socket path trên rootless Runner/Desktop/remote Engine có thể khác. Một mount tới `/var/run/docker.sock` không tồn tại hoặc không đúng daemon sẽ báo lỗi. Không tạo Docker socket giả hoặc bật Docker API TCP không TLS để “khắc phục”.
+Docker socket paths on rootless Runners, Desktop, or remote Engines can differ. Mounting a non-existent or mismatched `/var/run/docker.sock` fails. Never create fake sockets or enable plaintext TCP Docker APIs as a "fix".
 
-### 12.2 Pipeline chỉ kiểm tra daemon và build image
+### 12.2 Pipeline Checking Daemon and Building an Image
 
-Ví dụ `.gitlab-ci.yml` minh họa:
+Illustrative `.gitlab-ci.yml`:
 
 ```yaml
 stages:
@@ -779,60 +779,60 @@ build-with-host-socket:
     - docker build --tag "example/app:$CI_COMMIT_SHORT_SHA" .
 ```
 
-Mẫu giả định repository có **Dockerfile hợp lệ**, runner đã đăng ký đúng tag và người quản trị phê duyệt job. Cú pháp image/tag `docker:cli` là convenient trong tài liệu; production nên **pin phiên bản/digest được kiểm thử** và quản lý cập nhật định kỳ, không chỉ tin một mutable tag.
+This assumes the repo contains a **valid Dockerfile**, a runner is registered with that tag, and administrators approved the job. `docker:cli` is convenient for illustration; production should **pin tested versions/digests** with scheduled updates rather than trusting a mutable tag.
 
-Lệnh `docker build` có thể để lại image/cache trên **host runner daemon**. Job không có bước cleanup tự động ở đây để tránh vô tình xóa resource đang dùng chung. Với runner dùng riêng, thiết kế retention/cleanup theo owner và lịch phù hợp.
+`docker build` leaves images/caches on the **host runner daemon**. No automatic cleanup runs here to avoid deleting shared resources accidentally. On dedicated runners, configure retention/cleanup by owner and schedule.
 
-### 12.3 Tại sao không dùng runner này cho mọi branch?
+### 12.3 Why Not Use This Runner for Every Branch?
 
-Nếu pipeline chạy từ untrusted PR hoặc branch ai cũng sửa được, người gửi có thể sửa `Dockerfile` hoặc shell script để dùng Docker API theo ý muốn. Gắn raw host socket nghĩa là họ có thể yêu cầu daemon thực hiện các hành động vượt xa build image.
+If a pipeline runs on untrusted PRs or open branches, submitters can modify `Dockerfile` or shell scripts to abuse the Docker API. Mounting the raw host socket lets them ask the daemon to act far beyond building images.
 
-Đối với GitLab, cần xem xét đồng thời:
+In GitLab, review simultaneously:
 
-- Runner có **protected** hay chỉ nhận jobs từ refs được bảo vệ?
-- Runner tag và job registration có tránh dự án/nhóm khác tùy ý sử dụng?
-- Ai có quyền chỉnh `.gitlab-ci.yml` và Dockerfile/build scripts?
-- Jobs có chạy trên ephemeral host hay host còn data của các pipelines khác?
-- Có môi trường hợp lệ để build image mà không cần rootful Docker API không?
-- Registry credentials, deployment credentials và image-signing keys có được tách khỏi build job không?
+- Is the runner **protected**, accepting jobs strictly from protected refs?
+- Do runner tags and project registration prevent unrelated groups/projects from grabbing it?
+- Who has permission to modify `.gitlab-ci.yml`, Dockerfiles, and build scripts?
+- Do jobs run on ephemeral hosts or hosts retaining other pipelines' data?
+- Is there an approved build mechanism needing no rootful Docker API?
+- Are registry credentials, deployment credentials, and signing keys kept out of build jobs?
 
-Nếu một pipeline có thể chạy code không tin cậy, **không dùng host socket** chỉ vì nó giúp build chạy nhanh và có cache tốt.
+If a pipeline can execute untrusted code, **never use a host socket** merely for speed and cache convenience.
 
-### 12.4 Cleanup là trách nhiệm riêng của runner
+### 12.4 Cleanup Is a Separate Runner Responsibility
 
-Một job host-socket tạo image `example/app:abc123` không tự xóa image ấy khi job container kết thúc. Tương tự, các containers do `docker compose up -d` tạo có thể tiếp tục chạy, chiếm port và volume.
+A host-socket job building `example/app:abc123` does not automatically delete that image when the job container exits. Similarly, containers started with `docker compose up -d` keep running, holding ports and volumes.
 
-**Không nên** thêm dòng `docker system prune -a --volumes` vào `after_script` chỉ để ép host sạch. Trước hết phân tách runner theo job, gán resources bằng labels/names duy nhất và dùng lifecycle policy với ID/owner rõ.
+**Never** drop `docker system prune -a --volumes` into `after_script` to force host cleanliness. First isolate runners per job, tag resources with unique labels/names, and enforce lifecycle policies with clear IDs and owners.
 
-Các helper commands có thể được thiết kế để xóa **đúng image/container do job tạo**, nhưng phải kiểm tra release/rollback windows và bảo vệ dữ liệu. Nếu CI host không được dành riêng, cleanup global là nguồn sự cố nghiêm trọng.
+Helper commands can be designed to delete **only images/containers created by that job**, while respecting release/rollback windows and protecting data. On shared CI hosts, global cleanup causes severe incidents.
 
-### 12.5 So sánh runner host-socket với shell executor
+### 12.5 Comparing Host-Socket Runners with the Shell Executor
 
-GitLab **shell executor** chạy job trên host dưới account của runner. Nếu account ấy có quyền Docker daemon, job có thể gọi Docker CLI host trực tiếp mà không cần socket mount vào job container. Về trust boundary, **quyền điều khiển Engine host vẫn mạnh**, và môi trường shell còn có quyền filesystem/process theo account.
+GitLab's **shell executor** runs jobs directly on the host under the runner's OS account. If that account has Docker daemon access, the job can invoke the host Docker CLI directly without any socket mount in YAML. In trust-boundary terms, **host Engine control remains powerful**, and shell jobs also hold direct filesystem/process access under that account.
 
-Đừng nhầm “không có socket mount trong YAML” là bằng chứng pipeline không điều khiển được host Docker. Phải xem cả executor loại gì, account quyền nào và `DOCKER_HOST` trỏ đâu.
+Never assume "no socket mount in YAML" proves a pipeline cannot control host Docker. Inspect the executor type, account privileges, and where `DOCKER_HOST` points.
 
-## 13. Ví dụ GitLab CI: Docker-in-Docker service với TLS
+## 13. GitLab CI Example: Docker-in-Docker Service with TLS
 
-### 13.1 Mô hình runner có Docker executor + DinD service
+### 13.1 Docker Executor + DinD Service Model
 
-Một mẫu DinD CI điển hình có:
+A typical DinD CI setup includes:
 
-- **CI job container** dùng image Docker CLI.
-- **Service container** dùng Docker DinD image để chạy `dockerd`.
-- DNS alias `docker` cho service.
-- Shared client-cert directory do runner cấp.
-- `DOCKER_HOST=tcp://docker:2376` với client TLS verification.
-- Runner được cấu hình cho phép service hoạt động với quyền cần thiết.
+- **CI job container** running a Docker CLI image.
+- **Service container** running a Docker DinD image hosting `dockerd`.
+- DNS alias `docker` for the service.
+- Shared client-cert directory provided by the runner.
+- `DOCKER_HOST=tcp://docker:2376` with client TLS verification.
+- Runner configured to allow the service to run with required privileges.
 
-Đây là pipeline **khác** với host-socket runner. **Không gắn host `/var/run/docker.sock` cho job khi muốn kiểm thử DinD thật sự**, nếu không có thể khiến Docker CLI trỏ nhầm daemon hoặc xung đột với cấu hình network/certs.
+This pipeline **differs** from a host-socket runner. **Never also bind host `/var/run/docker.sock` into the job when testing true DinD**, or the Docker CLI may target the wrong daemon or clash with network/cert settings.
 
-### 13.2 Runner configuration minh họa
+### 13.2 Illustrative Runner Configuration
 
-Trích đoạn cấu hình runner dành riêng cho DinD:
+Runner config excerpt dedicated to DinD:
 
 ```toml
-# Trích đoạn chỉ để hiểu cách chia sẻ certs; cần người quản trị cấu hình.
+# Excerpt solely to illustrate cert sharing; requires admin configuration.
 [[runners]]
   name = "isolated-dind-runner"
   executor = "docker"
@@ -846,18 +846,18 @@ Trích đoạn cấu hình runner dành riêng cho DinD:
     ]
 ```
 
-Những điểm cần hiểu:
+Key points:
 
-- DinD rootful thường đòi hỏi privileged service trong nhiều Docker executor installations.
-- Với `privileged=true`, phạm vi của executor/runner có thể khiến **nhiều containers được chạy với quyền rộng**, không chỉ DinD service; phải hiểu implementation và security policy.
-- Runner riêng, trusted branch và host isolation vẫn là những yêu cầu quan trọng.
-- `/certs/client` phải được chia sẻ đúng giữa DinD service và job để CLI có client certificates.
-- Không dùng chung anonymous/shared cert volumes giữa unrelated untrusted jobs.
-- Cấu hình trên **không đủ để đăng ký/khởi tạo runner thật**; chỉ diễn giải các trường liên quan.
+- Rootful DinD typically requires a privileged service in many Docker executor setups.
+- With `privileged=true`, executor/runner scope can allow **multiple containers to run with elevated privileges**, not only the DinD service; understand the implementation and security policy.
+- Dedicated runners, trusted branches, and host isolation remain essential.
+- `/certs/client` must be shared properly between the DinD service and job so the CLI has client certificates.
+- Never share anonymous/persistent cert volumes across unrelated untrusted jobs.
+- The snippet above **is insufficient to register/provision a live runner**; it explains only the relevant fields.
 
-Một số phiên bản GitLab Runner hỗ trợ tùy chọn giới hạn privileged services và danh sách images cho phép, giúp giảm phạm vi so với privileged mọi container. Cần đối chiếu khả năng hỗ trợ và chính sách của **runner version/administrator**, không copy thiết lập security từ một tutorial cũ.
+Some GitLab Runner versions support restricting privileged services and allowlisting service images, narrowing exposure compared to privileging all containers. Check your **runner version and administrator policy** rather than copying old tutorial settings.
 
-### 13.3 Pipeline có TLS
+### 13.3 TLS-Enabled Pipeline
 
 ```yaml
 stages:
@@ -887,52 +887,52 @@ build-with-dind:
     - docker build --tag "example/app:$CI_COMMIT_SHORT_SHA" .
 ```
 
-Giải thích:
+Explanation:
 
-- Image `docker:cli` chứa client; `docker:dind` chạy inner daemon.
-- `HEALTHCHECK_TCP_PORT` có thể hỗ trợ service health check theo hành vi image/runner nhưng **không thay việc chờ daemon TLS thực sự ready**.
-- Client certs phải được sinh và mount đúng trước khi `docker info` thành công.
-- `DOCKER_TLS_CERTDIR` không tự cung cấp certificate nếu DinD image/entrypoint không hỗ trợ hoặc volume permissions sai.
-- Image tags `docker:cli` và `docker:dind` trong mẫu là **mutable**. Khi dùng thực tế hãy pin **cặp CLI/DinD versions tương thích** và rà quét/pin digest theo chính sách; tránh thay đổi ngầm giữa các builds.
-- Build command trong ví dụ chỉ build **local image trong DinD**, chưa push hay triển khai.
-- Không đưa production credentials hoặc private signing keys vào job không tin cậy.
+- `docker:cli` provides the client; `docker:dind` runs the inner daemon.
+- `HEALTHCHECK_TCP_PORT` can assist service healthchecks depending on image/runner behavior, yet **does not replace waiting until the TLS daemon is genuinely ready**.
+- Client certs must be generated and mounted before `docker info` succeeds.
+- `DOCKER_TLS_CERTDIR` does not create certs if the DinD image/entrypoint lacks support or volume permissions fail.
+- `docker:cli` and `docker:dind` tags in the sample are **mutable**. In practice, pin **compatible CLI/DinD version pairs** and scan/pin digests per policy to prevent silent drift across builds.
+- The build step creates only a **local image inside DinD**, without pushing or deploying.
+- Never place production credentials or private signing keys inside untrusted jobs.
 
-### 13.4 Phương án 2375 không TLS dễ gặp nhưng rủi ro
+### 13.4 Non-TLS Port 2375: Common in Old Recipes, High Risk
 
-Có những ví dụ cũ dùng:
+Older examples often set:
 
 ```text
 DOCKER_HOST=tcp://docker:2375
 DOCKER_TLS_CERTDIR=""
 ```
 
-Trong một số setup điều này khiến DinD daemon được cấu hình **không dùng TLS**, và job kết nối tới port 2375. **Đừng dùng nó như lời khuyên mặc định**, đặc biệt khi network có containers khác hay service aliases bị chia sẻ. Ai reach được daemon API không xác thực có thể chiếm quyền rất lớn.
+In some setups this configures the DinD daemon **without TLS**, connecting on port 2375. **Never adopt this as default advice**, especially where other containers share networks or service aliases. Anyone reaching an unauthenticated daemon API gains sweeping control.
 
-Nếu một môi trường đã tồn tại bắt buộc dùng kết nối không TLS, đó phải là **quyết định security architecture có risk acceptance và isolation network nghiêm ngặt**, không phải mẹo “fix certificate error”. Bài học ưu tiên 2376 + mutual TLS hoặc socket có quản trị quyền.
+If a legacy environment requires non-TLS connections, that must be a **documented security architecture decision with risk acceptance and strict network isolation**, not a trick to "fix certificate errors". This lesson recommends 2376 + mutual TLS or an access-controlled socket.
 
-### 13.5 Chú ý sự khác nhau giữa executors
+### 13.5 Watch Differences Across Executors
 
-GitLab Runner có Docker executor, Kubernetes executor, shell executor, custom executor và các runner implementations khác. Cách service DNS, mount volumes, privilege escalation và TLS cert-sharing **không nhất thiết giống nhau**.
+GitLab Runner supports Docker, Kubernetes, shell, custom, and other executors. Service DNS, volume mounts, privilege escalation, and TLS cert sharing **do not work identically across them**.
 
-Một `.gitlab-ci.yml` chạy được với Docker executor không có nghĩa copy sang Kubernetes executor sẽ chạy như vậy. Khi chuyển executor, thiết kế lại:
+A `.gitlab-ci.yml` working on the Docker executor will not automatically run unchanged on the Kubernetes executor. When switching executors, redesign:
 
-- Service/sidecar network and DNS.
-- Privileged/rootless security context.
+- Service/sidecar networking and DNS.
+- Privileged/rootless security contexts.
 - Shared cert/cache/workspace volumes.
-- Nested storage driver and cgroups.
+- Nested storage drivers and cgroups.
 - Pull/registry authentication.
-- Health/readiness của DinD daemon.
-- Resource requests/limits và isolation policy.
+- DinD daemon health/readiness.
+- Resource requests/limits and isolation policies.
 
-**Kết luận:** runner configuration là một phần của kiến trúc CI, không phải thông tin có thể suy ra chỉ từ file YAML job.
+**Conclusion:** runner configuration is part of CI architecture, not something inferable solely from the job YAML file.
 
-## 14. Lab A — Nhận diện host Docker daemon qua socket
+## 14. Lab A — Identifying the Host Docker Daemon via Socket
 
-**Mục tiêu:** chứng minh Docker CLI nằm trong một container có thể kết nối **cùng host daemon**, không tạo inner daemon. Lab chỉ đọc thông tin daemon; nó **không cần tạo build/containers thông qua API từ bên trong job**.
+**Goal:** Prove a Docker CLI inside a container talks to **the same host daemon** without spawning an inner daemon. This lab only reads daemon metadata; it **does not build or launch containers through the API from inside the job**.
 
-**Điều kiện:** một **Docker Engine Linux rootful cách ly, dành riêng cho lab**, không chứa dữ liệu người dùng/production, có quyền chạy Docker CLI và quyền kéo image Docker CLI. Không chạy trên CI runner dùng chung hoặc cluster production. Không sử dụng Docker Desktop/Windows mà không kiểm tra socket/VM behavior riêng.
+**Prerequisites:** An **isolated rootful Linux Docker Engine dedicated to lab use**, holding no user/production data, with Docker CLI access and permission to pull the Docker CLI image. Never run on shared CI runners or production clusters. Do not run on Docker Desktop/Windows without checking VM/socket behavior separately.
 
-### 14.1 Preflight trên lab host
+### 14.1 Preflight on the Lab Host
 
 ```bash
 docker context show
@@ -940,9 +940,9 @@ docker version
 docker info --format '{{.Name}} | {{.DockerRootDir}} | {{.Driver}}'
 ```
 
-Ghi lại tên host daemon và DockerRootDir để so sánh. Chỉ dùng thông tin không nhạy cảm và không đăng nguyên output nếu nó có chi tiết nội bộ.
+Note the host daemon name and `DockerRootDir` for comparison. Keep details non-sensitive and avoid posting raw outputs publicly if they expose internal info.
 
-### 14.2 Client Docker trong container được gắn socket
+### 14.2 Docker Client Inside a Socket-Mounted Container
 
 ```bash
 docker run --rm \
@@ -951,11 +951,11 @@ docker run --rm \
   docker info --format '{{.Name}} | {{.DockerRootDir}} | {{.Driver}}'
 ```
 
-Nếu socket thực tồn tại và container có quyền kết nối, giá trị `.Name`/`.DockerRootDir`/`.Driver` thường phản ánh **cùng host daemon** đã quan sát ở bước trước.
+If the socket exists and the container can connect, `.Name`, `.DockerRootDir`, and `.Driver` normally match **the exact host daemon** observed earlier.
 
-**Điều không được suy ra:** mặc dù container chỉ chạy `docker info`, nó **đã được cấp khả năng truy cập socket**. Nếu command/image thay đổi, nó có thể gọi những API khác. Chỉ chạy khi host là lab đã cô lập và image được chọn đã được chấp thuận.
+**What not to conclude:** even though the container ran only `docker info`, it **was granted socket access**. If the image or command changes, it can call any Engine API. Run only on an isolated lab host with an approved image.
 
-### 14.3 Thử `:ro` chỉ để hiểu mount semantics (không phải hardening)
+### 14.3 Testing `:ro` Solely to Observe Mount Semantics (Not Hardening)
 
 ```bash
 docker run --rm \
@@ -964,29 +964,29 @@ docker run --rm \
   docker info --format '{{.Name}}'
 ```
 
-Lệnh quan sát này có thể vẫn kết nối tới daemon nếu quyền file/host cho phép. Kết luận đúng là **read-only bind mount không giới hạn Docker API thành read-only**. Không chạy bất cứ lệnh API ghi nào để “chứng minh” trên hệ thống chưa được cấp phép.
+This read-only observation still connects to the daemon when file/host permissions allow. The accurate conclusion is **read-only bind mounts do not restrict the Docker API to read-only**. Never run mutating API commands to "prove" this on unauthorized systems.
 
-### 14.4 Câu hỏi sau lab
+### 14.4 Post-Lab Questions
 
-- Có `dockerd` riêng được khởi động trong CI client container không? **Không**.
-- `docker image ls` từ client sẽ liệt kê image của daemon nào? **Host daemon**.
-- Nếu client gọi `docker rm` sai ID, phạm vi ảnh hưởng nằm ở đâu? **Host daemon**, có thể ảnh hưởng workloads khác.
-- Nếu CI job container kết thúc, host images/volumes được xóa hết không? **Không tự động**.
-- `:ro` trên bind socket có ngăn API create/delete không? **Không phải ranh giới bảo vệ như vậy**.
+- Was a separate `dockerd` started inside the CI client container? **No**.
+- Which daemon's images does `docker image ls` list from the client? **The host daemon's**.
+- If the client runs `docker rm` on the wrong ID, what is the blast radius? **The host daemon**, potentially disrupting other workloads.
+- When the CI job container exits, are host images/volumes automatically deleted? **Not automatically**.
+- Does `:ro` on the socket mount block create/delete API calls? **No—it is not that kind of security boundary**.
 
 ### 14.5 Cleanup
 
-`--rm` chỉ dọn container Docker CLI của lab. **Không cần prune** host image cache, containers hoặc volumes. Nếu image `docker:cli` được pull cho lab, nó có thể vẫn nằm trong local image store theo chính sách; không có lý do bắt buộc xóa.
+`--rm` cleans up the lab's Docker CLI container. **Do not prune** host image caches, containers, or volumes. If `docker:cli` was pulled for the lab, it can remain in the local image store per policy; deleting it is optional.
 
-## 15. Lab B — DinD riêng với TLS trong mạng thử nghiệm
+## 15. Lab B — Dedicated DinD with TLS on a Test Network
 
-**Mục tiêu:** chứng minh job Docker CLI có thể điều khiển **daemon DinD riêng** qua TCP + TLS, với image store khác host. Đây là **lab có rủi ro vì DinD container chạy privileged**, chỉ thực hiện trên **máy ảo/host disposable dành riêng, không chạy untrusted code**.
+**Goal:** Show a Docker CLI job controlling a **separate DinD daemon** over TCP + TLS with an image store distinct from the host's. This **lab carries risk because the DinD container runs privileged**; execute strictly on a **dedicated disposable VM/host running no untrusted code**.
 
-**Điều kiện:** Linux Docker Engine rootful trong VM/host lab, host hỗ trợ privileged containers/nested daemon/storage, Docker CLI và khả năng pull `docker:dind`/`docker:cli`/`alpine:3.21`, đủ vài GB disk trống cho image layers. Dùng POSIX shell; tên lab/resources phải chưa tồn tại. **Không chạy trên CI runner/host production hoặc môi trường multi-tenant**.
+**Prerequisites:** Rootful Linux Docker Engine in a lab VM/host supporting privileged containers, nested daemons/storage, Docker CLI, permission to pull `docker:dind`/`docker:cli`/`alpine:3.21`, and a few GB of free disk for image layers. Use a POSIX shell; verify lab resource names do not already exist. **Never run on production CI runners/hosts or multi-tenant environments.**
 
-### 15.1 Tài nguyên được tạo và giới hạn truy cập
+### 15.1 Resources Created and Access Boundaries
 
-Lab dùng:
+The lab creates:
 
 ```text
 Docker outer host
@@ -994,18 +994,18 @@ Docker outer host
 ├── Named volume: dind-state-lab-006
 ├── Named volume: dind-certs-lab-006
 └── Container: dind-engine-lab-006 (privileged)
-    ├── dockerd / TLS port 2376 trên network riêng
+    ├── dockerd / TLS port 2376 on private network
     ├── /var/lib/docker <- dind-state-lab-006
     └── /certs/client <- dind-certs-lab-006
 
-Một docker:cli container tạm
+Temporary docker:cli container
     -> DOCKER_HOST=tcp://docker:2376
-    -> client certs gắn read-only
+    -> client certs mounted read-only
 ```
 
-**Không publish port 2376 từ DinD ra host**. Job/client chỉ giao tiếp trong user-defined Docker bridge network của lab. Không đưa bất kỳ credential thật nào vào demo.
+**Never publish port 2376 from DinD to the host.** The client job communicates strictly over the lab's user-defined Docker bridge network. Never put any real credentials into this demo.
 
-### 15.2 Kiểm tra tên trước khi tạo
+### 15.2 Verify Names Before Creating
 
 ```bash
 docker context show
@@ -1015,9 +1015,9 @@ docker volume inspect dind-certs-lab-006
 docker container inspect dind-engine-lab-006
 ```
 
-Trên host lab mới, những lệnh inspect theo tên có thể trả “not found” — điều đó **được kỳ vọng để kiểm tra chưa trùng tên**, không phải lỗi cần chữa bằng cách xóa tài nguyên đang có. Nếu bất kỳ tên nào đã được dùng bởi người khác, chọn tên lab khác và cập nhật tất cả lệnh.
+On a clean lab host, these inspect calls should report "not found"—that is **expected to verify no name collision**, not an error to fix by deleting existing resources. If any name already belongs to someone else, pick new lab names and update all commands.
 
-### 15.3 Tạo network/volumes riêng
+### 15.3 Create Dedicated Network and Volumes
 
 ```bash
 docker network create dind-net-lab-006
@@ -1025,11 +1025,11 @@ docker volume create dind-state-lab-006
 docker volume create dind-certs-lab-006
 ```
 
-- `dind-state-lab-006` sẽ là nơi lưu inner daemon data-root cho lab; **không chia sẻ writable volume này với daemon DinD thứ hai**.
-- `dind-certs-lab-006` lưu client certificates để CLI kết nối TLS.
-- Volumes chỉ tồn tại trong **host Engine của lab**; chúng khác các volumes do inner daemon tạo.
+- `dind-state-lab-006` stores the inner daemon's data-root for the lab; **never share this writable volume with a second DinD daemon**.
+- `dind-certs-lab-006` stores client certificates for TLS CLI access.
+- These volumes live in the **lab's outer host Engine**; they are separate from volumes created by the inner daemon.
 
-### 15.4 Khởi động rootful DinD trong container có kiểm soát
+### 15.4 Start Rootful DinD in a Controlled Container
 
 ```bash
 docker run -d \
@@ -1043,21 +1043,21 @@ docker run -d \
   docker:dind
 ```
 
-Điều gì xảy ra:
+What happens:
 
-- **Outer Docker daemon** tạo một container privileged.
-- Entry point của `docker:dind` khởi động **inner dockerd** trong container theo hành vi image/version.
-- `DOCKER_TLS_CERTDIR=/certs` yêu cầu image tạo/configure certificates như cơ chế hỗ trợ.
-- `--network-alias docker` tạo DNS name `docker` trong **mạng lab riêng**, client tạm có thể gọi `tcp://docker:2376`.
-- `/certs/client` được share qua volume; key/cert files vẫn là credentials nhạy cảm dù chỉ dùng lab.
-- **Không dùng `-p 2376:2376`** vì không cần mở daemon API ra ngoài network.
-- `--privileged` chính là điểm rủi ro, không được bỏ qua trong threat model.
+- The **outer Docker daemon** starts a privileged container.
+- `docker:dind`'s entrypoint starts the **inner `dockerd`** per image/version behavior.
+- `DOCKER_TLS_CERTDIR=/certs` instructs the image to generate/configure TLS certificates where supported.
+- `--network-alias docker` provides DNS name `docker` on the **private lab network** so temporary clients reach `tcp://docker:2376`.
+- `/certs/client` is shared via volume; keys/certs remain sensitive credentials even in a lab.
+- **Omit `-p 2376:2376`** so the daemon API stays unreachable outside the network.
+- `--privileged` is the risk hotspot and must remain in your threat model.
 
-**Khả năng chạy được tùy host**: một số kernel/storage/cgroup/security settings không cho DinD chạy kể cả khi `--privileged` được yêu cầu. Không tự sửa toàn bộ host hardening để ép lab chạy.
+**Host compatibility varies**: some kernel/storage/cgroup/security policies prevent DinD from starting even with `--privileged`. Do not strip host-wide hardening just to force the lab to run.
 
-### 15.5 Kiểm tra daemon từ client có TLS
+### 15.5 Verify Daemon from a TLS Client
 
-DinD cần thời gian tạo certificates và khởi động daemon. Khi đã sẵn sàng, từ host lab dùng một **Docker CLI container tạm**:
+DinD takes a moment to generate certificates and start `dockerd`. Once ready, run a **temporary Docker CLI container** from the lab host:
 
 ```bash
 docker run --rm \
@@ -1070,25 +1070,25 @@ docker run --rm \
   docker info --format '{{.Name}} | {{.DockerRootDir}} | {{.Driver}}'
 ```
 
-Nếu báo không kết nối được ngay sau `docker run -d`, kiểm tra daemon logs và trạng thái, **không tắt TLS ngay**:
+If connection fails right after `docker run -d`, inspect daemon logs and status—**never jump straight to disabling TLS**:
 
 ```bash
 docker ps -a --filter name=dind-engine-lab-006
 docker logs --tail 80 dind-engine-lab-006
 ```
 
-Chờ daemon ready rồi gọi lại lệnh `docker info`. Nếu logs có certificate/path nội bộ, không chuyển nguyên log ra kênh công khai. **Không lưu certificate private keys thành CI artifact**.
+Wait until the daemon is ready, then retry `docker info`. If logs reveal internal paths/certificates, do not paste raw logs publicly. **Never save certificate private keys as CI artifacts.**
 
-### 15.6 So sánh hai daemons
+### 15.6 Compare Both Daemons
 
-Ở host outer:
+On the outer host:
 
 ```bash
 docker info --format '{{.Name}} | {{.DockerRootDir}}'
 docker image ls
 ```
 
-Ở DinD client (dùng đúng network/TLS/volume như bước 15.5):
+From the DinD client (using the same network/TLS/volume flags as Step 15.5):
 
 ```bash
 docker run --rm \
@@ -1100,11 +1100,11 @@ docker run --rm \
   docker:cli docker image ls
 ```
 
-Danh sách image **khác nhau theo daemon**. Nếu cả hai đều báo `DockerRootDir=/var/lib/docker`, điều này **không làm cho store là một**: đường dẫn cùng tên nằm trong các namespaces/mounts khác nhau.
+The image lists **differ by daemon**. Even if both report `DockerRootDir=/var/lib/docker`, that **does not mean they share one store**: identical path strings live inside separate namespaces and mounts.
 
-### 15.7 Tạo container thử nghiệm trong inner daemon
+### 15.7 Run a Test Container Inside the Inner Daemon
 
-Ví dụ chỉ chạy lệnh in thông điệp cố định và xóa nested container sau khi hoàn tất:
+Run a simple command printing a static message and removing the nested container on exit:
 
 ```bash
 docker run --rm \
@@ -1117,19 +1117,19 @@ docker run --rm \
   docker run --rm alpine:3.21 sh -c 'printf "%s\n" "hello-from-dind-daemon"'
 ```
 
-Lệnh `docker run` **bên ngoài** tạo container Docker CLI tạm; lệnh `docker run` **bên trong** nói với DinD daemon để tạo nested application container.
+The **outer** `docker run` spawns the temporary Docker CLI container; the **inner** `docker run` tells the DinD daemon to spawn a nested application container.
 
-Kết quả mong đợi:
+Expected result:
 
 ```text
 hello-from-dind-daemon
 ```
 
-Đây là output **dự kiến**, chưa được thực thi trong bài viết. Nó chứng minh client nói chuyện được với inner daemon; **không** chứng minh kernel isolation của DinD hoặc security của privileged container.
+This is **expected output**, not live-executed during writing. It verifies the client reaches the inner daemon; it **does not** prove kernel isolation or security of a privileged container.
 
-### 15.8 Dọn lab có kiểm soát
+### 15.8 Controlled Lab Cleanup
 
-Sau khi chắc chắn mọi resources chỉ thuộc lab của bạn, không có nested workload cần giữ:
+After confirming all resources belong strictly to your lab and no nested workloads need keeping:
 
 ```bash
 docker stop dind-engine-lab-006
@@ -1141,30 +1141,30 @@ docker volume rm dind-state-lab-006
 docker volume rm dind-certs-lab-006
 ```
 
-**Thứ tự quan trọng:** container DinD phải được dừng/xóa trước khi gỡ network/volumes đang mount. Các lệnh xóa volume là **destructive** đối với dữ liệu lab; chỉ chạy khi đã kiểm tra tên thực và không cần giữ. Không dùng `docker system prune`, không xóa volume của job khác, không dùng `docker swarm leave` để dọn DinD lab.
+**Order matters:** stop and remove the DinD container before removing its attached network and volumes. Volume removal is **destructive** to lab data; verify exact names and ensure nothing should be retained. Never run `docker system prune`, delete another job's volumes, or run `docker swarm leave` to clean up a DinD lab.
 
-### 15.9 Diễn giải kết quả
+### 15.9 Interpreting the Results
 
-| Điều quan sát | Host socket lab | DinD lab |
+| Observation | Host Socket Lab | DinD Lab |
 | --- | --- | --- |
-| CLI ở trong container? | Có | Có |
-| Client điều khiển daemon nào? | Host daemon | DinD daemon |
-| Có daemon mới được khởi động trong container không? | Không | Có |
-| Cần privileged cho mẫu rootful DinD? | Không trong job client | Có cho daemon container |
-| Image stores có trộn lẫn? | Job dùng host image store | DinD có image store riêng |
-| Có bảo mật tuyệt đối trước mã độc không? | Không | Cũng không |
-| Kết thúc job có bảo đảm xóa hết cache? | Không | Phụ thuộc lifecycle DinD/volume |
-| Published port ảnh hưởng ở đâu? | Host Docker networking | Inner daemon/network và topology nested |
+| CLI inside a container? | Yes | Yes |
+| Which daemon does client control? | Host daemon | DinD daemon |
+| New daemon started in a container? | No | Yes |
+| Privileged needed in rootful DinD pattern? | No in job client | Yes for daemon container |
+| Image stores mixed? | Job uses host image store | DinD has its own image store |
+| Fully safe against malware? | No | Also no |
+| Job exit guarantees cache deletion? | No | Depends on DinD/volume lifecycle |
+| Where do published ports take effect? | Host Docker networking | Inner daemon/network and nested topology |
 
-## 16. Lab C — Chứng minh build context khác bind mount source
+## 16. Lab C — Proving Build Context Differs from Bind-Mount Source
 
-**Mục tiêu:** quan sát Docker CLI chạy trong container **gửi source build context tới DinD daemon**, dù đường dẫn source chỉ được mount ở client. Đây là điểm thường gây nhầm khi người học chuyển từ host socket sang DinD.
+**Goal:** Observe the containerized Docker CLI **streaming a build context to the DinD daemon**, even though the source directory is mounted only inside the client container. This clears up a common confusion when moving from host sockets to DinD.
 
-**Phạm vi:** tiếp tục trên DinD lab ở mục 15 **trước khi cleanup**, không làm trên host/runner production. Nếu đã dọn DinD, chỉ thực hiện lại khi có quyền thiết lập lab riêng.
+**Scope:** Continue on the Section 15 DinD lab **before cleanup**, never on a production host/runner. If DinD was already cleaned up, recreate it only when authorized for a dedicated lab.
 
-### 16.1 Dockerfile không có secrets
+### 16.1 Secret-Free Dockerfile
 
-Trong một thư mục riêng của lab, tạo `Dockerfile`:
+In a dedicated lab directory, create `Dockerfile`:
 
 ```dockerfile
 # syntax=docker/dockerfile:1
@@ -1176,7 +1176,7 @@ RUN printf '%s\n' "$LAB_REVISION" > /revision.txt
 CMD ["cat", "/revision.txt"]
 ```
 
-Và `.dockerignore`:
+And `.dockerignore`:
 
 ```dockerignore
 .git
@@ -1188,11 +1188,11 @@ backups/
 *.key
 ```
 
-Dữ liệu lab không chứa credentials thật. `ARG LAB_REVISION` là giá trị giả không nhạy cảm; **không dùng ARG để truyền token/password vào BuildKit**.
+The lab data holds no real credentials. `ARG LAB_REVISION` is a non-sensitive dummy value; **never pass tokens/passwords into BuildKit via `ARG`**.
 
-### 16.2 Mount project vào Docker CLI container, build tới DinD
+### 16.2 Mount Project into Docker CLI Container, Build on DinD
 
-Từ thư mục chứa `Dockerfile`, trên host Linux lab:
+From the directory containing `Dockerfile`, on the Linux lab host:
 
 ```bash
 docker run --rm \
@@ -1207,11 +1207,11 @@ docker run --rm \
   docker build --tag dind-build-lab-006:fixture .
 ```
 
-Docker CLI container thấy source tại `/workspace`. **Docker build context được truyền tới DinD builder**, dù DinD container không có bind mount `/workspace`. Đây là điểm khác với lệnh `docker run --mount type=bind,source=/workspace,...`: daemon sẽ tìm path ở filesystem của chính nó.
+The Docker CLI container reads source at `/workspace`. **The Docker build context is transferred to the DinD builder**, even though the DinD container has no `/workspace` bind mount. This differs from `docker run --mount type=bind,source=/workspace,...`, where the daemon looks up the path on its own filesystem.
 
-### 16.3 Xác minh image ở đúng store
+### 16.3 Verify Image Exists in the Right Store
 
-Trong DinD:
+Inside DinD:
 
 ```bash
 docker run --rm \
@@ -1224,101 +1224,101 @@ docker run --rm \
   docker run --rm dind-build-lab-006:fixture
 ```
 
-Dự kiến output:
+Expected output:
 
 ```text
 fixture
 ```
 
-Trên host outer:
+On the outer host:
 
 ```bash
 docker image inspect dind-build-lab-006:fixture
 ```
 
-Lệnh outer có thể báo **No such image** nếu image tag đó chỉ được build trong DinD và chưa `push`/`load` vào host daemon. Đó là **bằng chứng hình thức quản lý store khác nhau**, không phải build thất bại.
+The outer host command is expected to report **No such image** because that tag was built inside DinD and never pushed/loaded into the host daemon. That is **proof of separate stores**, not a build failure.
 
-### 16.4 Điều người học cần phân biệt
+### 16.4 Key Distinctions for Learners
 
-- **`COPY file .` trong Dockerfile:** lấy file từ build context, không phụ thuộc đường dẫn bind mount nguồn của nested runtime container.
-- **`docker run --mount type=bind,source=...`:** đường dẫn nguồn phải tồn tại/được cho phép trên **daemon host** tương ứng.
-- **`docker compose up`:** dùng daemon mà CLI đã kết nối để tạo containers/volumes/networks; app ports phụ thuộc daemon network topology.
-- **`docker build --push`:** có thể phân phối artifact qua registry, cho các daemons khác pull theo digest, nhưng không tự chuyển volumes/test data.
+- **`COPY file .` in Dockerfile:** takes files from the build context, independent of nested runtime container bind-mount source paths.
+- **`docker run --mount type=bind,source=...`:** the source path must exist and be permitted on the **target daemon host**.
+- **`docker compose up`:** uses whichever daemon the CLI connects to when creating containers/volumes/networks; app ports depend on that daemon's network topology.
+- **`docker build --push`:** distributes artifacts through a registry so other daemons can pull by digest, without transferring volumes or test state.
 
-Nếu đổi từ DinD sang host socket, phải rà soát lại build contexts, volume paths, port binding, cleanup và runner trust boundary.
+Switching between DinD and a host socket requires reviewing build contexts, volume paths, port bindings, cleanup, and runner trust boundaries.
 
-## 17. Các lựa chọn khác ngoài raw host socket và rootful privileged DinD
+## 17. Alternatives Beyond Raw Host Sockets and Rootful Privileged DinD
 
-### 17.1 Tách nhu cầu build image khỏi nhu cầu điều khiển Docker Engine
+### 17.1 Separating Image Building from Docker Engine Control
 
-Nhiều pipelines chỉ cần:
+Many pipelines only need to:
 
-1. Đọc source.
-2. Xây OCI image.
-3. Chạy tests.
-4. Xuất image/manifest tới registry.
+1. Read source.
+2. Build an OCI image.
+3. Run tests.
+4. Push the image/manifest to a registry.
 
-Chúng **không cần quyền tạo bất kỳ privileged container nào trên shared CI host**. Trong trường hợp đó, full Docker Engine API là **một tập quyền rộng hơn nhu cầu**.
+They **do not need permission to spawn arbitrary privileged containers on a shared CI host**. In such cases, the full Docker Engine API grants **broader power than needed**.
 
-Các kiến trúc thay thế có thể gồm:
+Alternative architectures include:
 
-- **BuildKit daemon/rootless workers** với policy và namespace riêng.
-- **Remote builder** qua TLS/SSH hoặc build service được quản lý.
-- **Buildah/Podman** hoặc các công cụ OCI build khác trong runner được cấu hình phù hợp.
-- **Isolated VM/microVM** tạo mới cho từng build.
-- **Managed CI image build services** có identity/log/cache isolation rõ.
-- **Remote registry cache** để tránh phụ thuộc cache local của host/dind.
+- **BuildKit daemon/rootless workers** with dedicated policies and namespaces.
+- **Remote builders** over TLS/SSH or managed build services.
+- **Buildah/Podman** or other OCI build tools inside properly configured runners.
+- **Isolated VMs/microVMs** spun up fresh per build.
+- **Managed CI image build services** with clear identity/log/cache isolation.
+- **Remote registry caches** avoiding dependence on local host/DinD caches.
 
-Các công cụ này khác nhau về Dockerfile compatibility, cache, privileges và sandboxing. **Không mặc định một công cụ “không dùng Docker daemon” là chống mã độc hoàn toàn**; Dockerfile/build scripts vẫn có thể thực thi code và tiếp cận network/secrets.
+These differ in Dockerfile compatibility, caching, privileges, and sandboxing. **Never assume a "daemonless" tool is automatically malware-proof**; Dockerfiles and build scripts still execute code and access networks/secrets.
 
-### 17.2 Rootless BuildKit: giảm đặc quyền nhưng vẫn phải kiểm tra
+### 17.2 Rootless BuildKit: Lower Privileges, Still Requires Auditing
 
-Rootless BuildKit có thể dựng OCI images mà không cần rootful host Docker daemon trong một số môi trường, nếu kernel/user namespaces và filesystem hỗ trợ. Tùy setup có thể cần policy cho `unprivileged_userns_clone`, FUSE/overlay, seccomp, network helpers và cgroup constraints.
+Rootless BuildKit can build OCI images without a rootful host Docker daemon in environments with supporting kernels, user namespaces, and filesystems. Setups may require policies for `unprivileged_userns_clone`, FUSE/overlay, seccomp, network helpers, and cgroup limits.
 
-Điểm cần kiểm chứng:
+Items to verify:
 
-- Có dùng remote worker hay rootless local builder?
-- Process có quyền hệ điều hành nào?
-- Build steps được chạy với isolation ra sao?
-- Mount secrets/SSH agents được cấp như thế nào?
-- Registry cache có bị share giữa trust levels không?
-- Chạy multi-platform có cần emulation/binfmt hay workers riêng?
-- Builder có hỗ trợ `--push`, SBOM/provenance và ký theo policy?
+- Is it a remote worker or a local rootless builder?
+- Which OS privileges does the process hold?
+- How isolated are build steps?
+- How are secret mounts and SSH agents provisioned?
+- Are registry caches shared across trust tiers?
+- Do multi-platform builds rely on emulation/binfmt or native workers?
+- Does the builder support `--push`, SBOM/provenance, and signing per policy?
 
-Không coi “rootless” là lý do để bỏ kiểm tra source, network egress và credential scope.
+Never treat "rootless" as an excuse to skip auditing source, network egress, and credential scopes.
 
-### 17.3 Remote Docker Engine và remote BuildKit là hai trường hợp
+### 17.3 Remote Docker Engine vs. Remote BuildKit-Only Builder
 
-**Remote Docker Engine**: CLI điều khiển một daemon Docker từ xa. Nếu quyền API đầy đủ, rủi ro điều khiển tài nguyên của host từ xa **vẫn còn**, chỉ chuyển vị trí.
+**Remote Docker Engine**: CLI drives a distant Docker daemon. With full API rights, the risk of controlling remote host resources **remains**—merely relocated.
 
-**Remote BuildKit-only builder**: CI có thể chỉ được cấp build API/worker mà không có toàn bộ Docker Engine API, tùy triển khai. Đây có thể giảm attack surface, nhưng vẫn phải bảo vệ builder host/kernel, network, secrets và artifact pipeline.
+**Remote BuildKit-only builder**: CI may receive only a build API/worker rather than the full Docker Engine API, depending on deployment. This narrows the attack surface, yet still requires protecting the builder host/kernel, network, secrets, and artifact pipeline.
 
-Nếu dùng Docker context qua SSH, bảo mật SSH identity/host key và hạn quyền account. Nếu dùng TCP Docker API, yêu cầu TLS client auth, network ACL và audit. **Không mở remote Docker Engine port 2375 không TLS** như mẹo thay host socket.
+When using Docker contexts over SSH, secure SSH identities/host keys and restrict account rights. When using TCP Docker APIs, require TLS client auth, network ACLs, and audits. **Never expose an unencrypted TCP Docker Engine port 2375** as a host-socket workaround.
 
-### 17.4 Buildx `docker-container` driver chưa chắc là isolation
+### 17.4 Buildx `docker-container` Driver Does Not Guarantee Isolation
 
 ```bash
 docker buildx create --name example-builder --driver docker-container
 ```
 
-Lệnh này yêu cầu một Docker Engine tạo BuildKit builder container. Nếu CI client dùng **host raw socket**, việc tạo builder đó **không làm mất quyền truy cập toàn host Engine** của job. Đây là một chỗ dễ nhầm giữa **builder isolation/storage** và **Engine API permission boundary**.
+This asks a Docker Engine to create a BuildKit builder container. If the CI client talks over a **raw host socket**, creating that builder **does not revoke the job's full access to the host Engine**. This is a common confusion between **builder storage/isolation** and **Engine API permission boundaries**.
 
-### 17.5 Khi nào vẫn cần Docker API?
+### 17.5 When Is the Docker API Still Needed?
 
-Một số integration tests cần tạo networks, chạy database/test containers, kiểm tra Docker-specific semantics. Có thể cần daemon, nhưng tốt nhất là:
+Some integration tests must create networks, launch database/test containers, or verify Docker-specific semantics. A daemon may be needed, ideally with:
 
-- Daemon/VM tách biệt theo job hoặc tenant.
-- Không có production secrets/volumes trên runner.
-- Cơ chế giới hạn lifetime, resources và egress.
-- Có cleanup/teardown theo job IDs.
-- Có khả năng reset/reimage khi test code không tin cậy.
-- Image/digest và test logs được kiểm soát.
+- A daemon/VM isolated per job or tenant.
+- No production secrets/volumes on the runner.
+- Lifetime, resource, and egress limits.
+- Cleanup/teardown tied to job IDs.
+- Reset/re-imaging capability after running untrusted test code.
+- Controlled image digests and test logs.
 
-**Nhu cầu integration tests không tự cho phép cấp Docker production socket cho CI.**
+**Needing integration tests does not justify giving CI a production Docker socket.**
 
-## 18. Bảo mật chuỗi cung ứng: builder nào cũng phải được quản trị
+## 18. Supply-Chain Security: Every Builder Must Be Governed
 
-### 18.1 Dockerfile là chương trình có thể thực thi code
+### 18.1 A Dockerfile Is an Executable Program
 
 ```dockerfile
 FROM alpine:3.21
@@ -1326,19 +1326,19 @@ RUN apk add --no-cache curl
 RUN ./install-dependencies.sh
 ```
 
-Các bước `RUN` có thể gọi network, thực thi package scripts hoặc build plugins. Nếu code từ PR chưa tin cậy được cấp secret/host socket/privileged DinD, attacker có thể lợi dụng chính build step.
+`RUN` steps can reach networks, execute package hooks, or run build plugins. If untrusted PR code receives secrets, a host socket, or privileged DinD, an attacker can exploit the build step itself.
 
-**Đừng quyết định trust bằng câu “chỉ chạy docker build, không chạy docker run”.** Bản thân build chạy code của Dockerfile và build tools.
+**Never base trust on "it only runs `docker build`, not `docker run`".** The build itself executes Dockerfile commands and build tools.
 
-### 18.2 Không truyền secret qua ARG/ENV để tiện CI
+### 18.2 Never Pass Secrets via `ARG`/`ENV` for CI Convenience
 
-Ví dụ **không an toàn**:
+**Insecure** example:
 
 ```bash
 docker build --build-arg REGISTRY_TOKEN=actual-secret .
 ```
 
-Build args/history/provenance/logs có thể ghi nhận giá trị theo cách builder/version hoạt động. Dùng BuildKit secret mounts cho **build-time secrets**:
+Build args, history, provenance, and logs can expose values depending on builder/version behavior. Use BuildKit secret mounts for **build-time secrets**:
 
 ```dockerfile
 # syntax=docker/dockerfile:1
@@ -1348,7 +1348,7 @@ RUN --mount=type=secret,id=repo_token,required=true \
     && echo "build credential available"
 ```
 
-Lệnh build minh họa:
+Illustrative build command:
 
 ```bash
 docker buildx build \
@@ -1358,62 +1358,62 @@ docker buildx build \
   .
 ```
 
-`BUILD_REPO_TOKEN` phải được cấp từ secret provider đã bảo vệ trong **trusted release job**, không được echo vào log, không đưa vào image. **Secret mount giảm việc tự động commit secret vào layer, nhưng build script độc hại vẫn có thể đọc/exfiltrate giá trị khi mount đang tồn tại.**
+`BUILD_REPO_TOKEN` must come from a protected secret provider inside a **trusted release job**, never echoed to logs or written into the image. **Secret mounts avoid automatic layer commits, yet malicious build scripts can still read/exfiltrate the secret while mounted.**
 
-### 18.3 Registry credentials và deployment credentials tách rời
+### 18.3 Separate Registry Credentials and Deployment Credentials
 
-| Identity | Cần quyền gì? | Không nên có quyền gì? |
+| Identity | Needed Permissions | Should Never Hold |
 | --- | --- | --- |
-| Untrusted PR test | Fetch source công khai, test fixtures | Production registry push, cloud admin, signing keys |
-| Trusted builder | Read private deps scope hẹp | Production DB write, full host admin nếu không cần |
-| Registry pusher | Push image tới repo đích | Quyền push toàn registry hoặc xóa không cần thiết |
-| Image signer | Ký digest đã approved theo policy | Runtime DB credentials |
-| Deployment job | Deploy đúng digest tới environment | Đọc raw build caches/secrets của runner khác |
-| Runtime app | Gọi downstream API/DB cần thiết | Docker host socket và build registry admin token |
+| Untrusted PR test | Fetch public source, test fixtures | Production registry push, cloud admin, signing keys |
+| Trusted builder | Narrow read on private deps | Production DB writes, unnecessary host admin |
+| Registry pusher | Push images to target repo | Registry-wide push or unnecessary delete |
+| Image signer | Sign approved digests per policy | Runtime DB credentials |
+| Deployment job | Deploy approved digest to environment | Read other runners' raw build caches/secrets |
+| Runtime app | Call required downstream APIs/DBs | Host Docker socket or build registry admin tokens |
 
-Không nên dùng cùng một token trong mọi giai đoạn từ build tới production. Dùng short-lived credentials/OIDC khi nền tảng hỗ trợ và policy cho phép, đồng thời audit/revoke rõ.
+Avoid reusing one token from build through production. Use short-lived credentials/OIDC where supported and allowed, with clear auditing and revocation.
 
-### 18.4 Không dùng artifact từ daemon làm source of truth duy nhất
+### 18.4 Never Treat Daemon Local State as the Sole Release Source of Truth
 
-Cả host socket lẫn DinD đều có thể chứa image local. Nhưng release phải gắn với:
+Both host sockets and DinD can hold local images. Releases must bind to:
 
-- Git commit và Dockerfile/lockfile version.
-- Base image digest đã duyệt.
-- Builder identity và build parameters không chứa secrets.
-- Image digest trên registry.
-- SBOM và vulnerability scan tương ứng artifact.
-- Provenance/attestations và signature theo policy.
-- Integration test result và approvals.
-- Deployment record + runtime digest verification.
+- Git commit and Dockerfile/lockfile versions.
+- Approved base image digest.
+- Builder identity and non-secret build parameters.
+- Image digest on the registry.
+- SBOM and vulnerability scan matching that artifact.
+- Provenance/attestations and signatures per policy.
+- Integration test results and approvals.
+- Deployment records + runtime digest verification.
 
-Một CI job build xong nhưng chỉ còn image local trong DinD daemon **không phải release có khả năng phục hồi**. Khi DinD bị xóa, artifact có thể biến mất nếu không được push/export.
+A CI job finishing with an image stored only inside a DinD daemon **is not a recoverable release**. When DinD exits, unpushed artifacts can vanish.
 
-### 18.5 Quản lý cache và logs như dữ liệu có thể nhạy cảm
+### 18.5 Treat Caches and Logs as Potentially Sensitive
 
-Cache/logs có thể giữ:
+Caches/logs may hold:
 
-- Dockerfile `RUN` output chứa token vô tình in ra.
-- Package manager auth config bị copy sai.
-- Intermediate layers chứa file secrets rồi xóa ở bước sau.
-- Build provenance parameters có giá trị nhạy cảm.
-- Source code riêng, test reports, customer fixtures hoặc core dumps.
+- Dockerfile `RUN` output with accidentally printed tokens.
+- Miscopied package manager auth configs.
+- Intermediate layers containing secret files deleted in later steps.
+- Build provenance parameters carrying sensitive values.
+- Private source code, test reports, customer fixtures, or core dumps.
 
-Do đó:
+Therefore:
 
-- Không gắn PR jobs không tin cậy vào release cache writable.
-- Cấp ACL/retention cho registry cache.
-- Không in `docker inspect` đầy đủ hoặc `env` vào CI logs.
-- Review các scripts với `set -x`, `curl -v` và error dumps.
-- Có quy trình revoke/rotate khi secrets đã leak, không chỉ xóa cache/tag.
+- Never grant untrusted PR jobs write access to release caches.
+- Enforce ACLs and retention on registry caches.
+- Never print full `docker inspect` or `env` output into CI logs.
+- Review scripts for `set -x`, `curl -v`, and verbose error dumps.
+- Maintain a revoke/rotate procedure when secrets leak rather than merely deleting caches/tags.
 
-## 19. Pipeline chuẩn: build một lần, phát hành digest, deploy bằng quyền riêng
+## 19. Standard Pipeline: Build Once, Publish Digest, Deploy with Separate Privileges
 
-### 19.1 Một sơ đồ từ source đến runtime
+### 19.1 Source-to-Runtime Diagram
 
 ```mermaid
 flowchart TD
     SOURCE["Protected commit / reviewed Dockerfile"] --> CHECK["Lint + unit tests + secret scan"]
-    CHECK --> BUILDER{"Chọn builder theo trust model"}
+    CHECK --> BUILDER{"Choose builder by trust model"}
     BUILDER -->|"Dedicated daemon"| A["Trusted host socket runner"]
     BUILDER -->|"Isolated job daemon"| B["Dedicated DinD + TLS"]
     BUILDER -->|"Remote least-privilege"| C["Managed/rootless BuildKit"]
@@ -1421,236 +1421,234 @@ flowchart TD
     B --> TEST
     C --> TEST
     TEST --> GATE{"Policy PASS?"}
-    GATE -->|"Không"| FAIL["Fail job, giữ bằng chứng bảo vệ"]
-    GATE -->|"Có"| PUB["Push image theo digest + SBOM/provenance"]
+    GATE -->|"No"| FAIL["Fail job, preserve safe evidence"]
+    GATE -->|"Yes"| PUB["Push image by digest + SBOM/provenance"]
     PUB --> SIGN["Verify signature/approvals"]
-    SIGN --> DEPLOY["Deployment identity riêng"]
-    DEPLOY --> RUNTIME["Runtime pull digest đã duyệt"]
+    SIGN --> DEPLOY["Separate deployment identity"]
+    DEPLOY --> RUNTIME["Runtime pulls approved digest"]
     RUNTIME --> VERIFY["Health + digest verification + monitoring"]
 ```
 
-Điểm kiến trúc quan trọng: **mô hình daemon phục vụ build không nên là quyền trực tiếp vào production host**. Build artifact một lần, ghi digest, rồi deploy qua identity/runner/chính sách riêng.
+Key architectural point: **a build daemon must not have direct control over production hosts**. Build once, capture the digest, and deploy via a separate identity, runner, and policy.
 
-### 19.2 Các cổng kiểm soát tối thiểu
+### 19.2 Minimum Control Gates
 
-1. **Source trust:** chỉ source/branch được phép nhận secrets và quyền release.
-2. **Runner selection:** xác định socket/DinD/remote builder và quyền isolation.
-3. **Build context hygiene:** `.dockerignore` loại keys, backups, `.env` khỏi context.
-4. **Dockerfile review:** base digest, package versions, không chạy curl tùy tiện không verify.
-5. **Secret distribution:** BuildKit mounts hoặc secret manager, không ARG/ENV/log.
-6. **Cache trust:** cache namespace, TTL và người có quyền push/read.
-7. **Build/testing:** image thực được smoke/integration test.
-8. **Security gate:** SBOM, vulnerability policy, exception có owner/thời hạn.
-9. **Release provenance:** digest/signature/attestation theo policy và toolchain support.
-10. **Deploy:** identity ít quyền, image digest không đổi giữa staging/production nếu phù hợp.
-11. **Runtime verification:** xác nhận containers thực sự chạy image đã duyệt.
-12. **Cleanup:** dọn đúng CI resources, không prune host đa tenant.
+1. **Source trust:** only authorized sources/branches receive secrets and release privileges.
+2. **Runner selection:** choose socket/DinD/remote builder and isolation tier explicitly.
+3. **Build context hygiene:** `.dockerignore` excludes keys, backups, and `.env` from context.
+4. **Dockerfile review:** base digests, package versions, no unverified `curl` execution.
+5. **Secret distribution:** BuildKit mounts or secret managers—never `ARG`/`ENV`/logs.
+6. **Cache trust:** cache namespaces, TTLs, and read/write permissions.
+7. **Build/testing:** smoke/integration test the real image.
+8. **Security gate:** SBOM, vulnerability policy, owner/time-bounded exceptions.
+9. **Release provenance:** digests/signatures/attestations per policy and toolchain.
+10. **Deploy:** least-privileged identity, unchanged image digest across staging/production where applicable.
+11. **Runtime verification:** confirm running containers actually match the approved image.
+12. **Cleanup:** clean only job-scoped CI resources; never prune multi-tenant hosts.
 
-### 19.3 Hai kiểu pipeline cần quyền Docker khác nhau
+### 19.3 Two Pipeline Types Need Different Docker Privileges
 
-**Build/publish image:** có thể không cần quyền full Docker Engine host. Nếu builder chỉ hỗ trợ API build/push, ưu tiên quyền đó với sandbox phù hợp.
+**Image build/publish:** often needs no full host Docker Engine access. If a builder exposes only a build/push API, prefer that narrower capability in an isolated sandbox.
 
-**Deploy/test integration:** có thể cần tạo containers, networks hoặc volumes. Hãy để công việc này ở môi trường test tách biệt, và kiểm soát teardown/port collision/resource quotas. Deploy production càng cần identity và approval riêng.
+**Deploy/integration tests:** may need to spawn containers, networks, or volumes. Isolate that work in dedicated test environments and control teardown, port collisions, and resource quotas. Production deployment demands even stricter identity and approval separation.
 
-Đừng dùng cùng một runner host có full Docker API và production secrets cho cả PR validation, build, integration tests và deployment chỉ để giảm số runner.
+Never collapse PR validation, builds, integration tests, and production deployment onto one runner host holding full Docker API access and production secrets merely to reduce runner count.
 
-### 19.4 Đừng biến publish image thành thay đổi production
+### 19.4 Never Treat Image Publishing as a Production Change
 
 ```bash
 docker buildx build --push -t registry.example.invalid/team/app:release .
 ```
 
-Lệnh này có thể đẩy một image mới tới registry, nhưng **không tự khiến production container dùng image mới**. Release/rollback cần cơ chế triển khai riêng; tagging `latest` và gọi `restart` không bảo đảm artifact đã được cập nhật.
+This pushes a new image to the registry, yet **does not cause production containers to run it**. Releases/rollbacks require an explicit deployment step; tagging `latest` and calling `restart` does not guarantee updated artifacts.
 
-### 19.5 Khi pipeline phải chạy nhiều architectures
+### 19.5 Multi-Architecture Pipelines
 
-Buildx/BuildKit có thể xây OCI multi-platform index/manifest khi runner/builder có khả năng target platforms, cross compilation hoặc emulation phù hợp. Dù là host socket hay DinD:
+Buildx/BuildKit can produce multi-platform OCI indexes/manifests when runners/builders support target platforms, cross-compilation, or emulation. Whether using a host socket or DinD:
 
-- Kiểm tra `linux/amd64` và `linux/arm64` artifacts thật đã được xây.
-- Không nghĩ `--platform` tự cung cấp emulation/kernel handlers.
-- Scan SBOM và vulnerabilities cho từng platform cần thiết.
-- Giữ đúng registry index/manifest digest theo release policy.
-- Test runtime trên kiến trúc phù hợp nếu ứng dụng có native dependencies.
-- Không chia sẻ host binfmt/kernel configuration của runner không tin cậy mà chưa review.
+- Verify `linux/amd64` and `linux/arm64` artifacts were actually built.
+- Do not assume `--platform` provides emulation/kernel handlers automatically.
+- Scan SBOMs and vulnerabilities per target platform.
+- Record the exact registry index/manifest digest per release policy.
+- Test runtime on target architectures when using native dependencies.
+- Never share host binfmt/kernel configs with untrusted runners without review.
 
-**Builder choice** và **platform support** là hai quyết định có liên quan nhưng không đồng nhất.
+**Builder choice** and **platform support** are related yet distinct decisions.
 
-## 20. Troubleshooting: phân biệt lỗi kết nối daemon, permission và nested storage
+## 20. Troubleshooting: Distinguishing Daemon Connectivity, Permissions, and Nested Storage
 
-### 20.1 Bảng lỗi và cách suy luận
+### 20.1 Failure and Diagnosis Table
 
-| Triệu chứng | Nguyên nhân thường gặp | Kiểm tra đầu tiên | Khắc phục phù hợp |
+| Symptom | Common Cause | First Check | Proper Fix |
 | --- | --- | --- | --- |
-| `docker: command not found` | Job image thiếu Docker CLI | `command -v docker` | Dùng approved CLI image/installation |
-| `Cannot connect to Docker daemon at unix:///var/run/docker.sock` | Không mount socket, sai path, daemon host ngừng | `docker context show`, socket path, daemon health | Mount đúng socket trên runner **được phép**, không bật TCP bừa |
-| `permission denied while connecting to Docker socket` | UID/GID không có quyền socket | Socket owner/group và job user | Sửa runner permissions có review; không `chmod 666` |
-| CLI version có mà Server trống | Docker CLI không tới daemon | `docker version` phần Server, `docker info` | Chọn đúng DOCKER_HOST/context, mạng/TLS |
-| `lookup docker: no such host` | Không có DinD alias/network | Service alias, job network | Cấu hình Docker executor service đúng |
-| `connection refused docker:2376` | Daemon chưa start/TLS port sai | DinD logs/health, service state | Chờ daemon ready, khớp TLS settings |
-| `x509: certificate signed by unknown authority` | CA/certs sai hoặc thiếu | Certs share path, DOCKER_CERT_PATH | Cấp đúng client cert/CA, không tắt TLS |
-| `client sent an HTTP request to an HTTPS server` | Client HTTP, daemon TLS | DOCKER_HOST/TLS env | Đồng bộ TLS client và daemon |
-| `http: server gave HTTP response to HTTPS client` | Client TLS nhưng daemon không TLS | Docker TLS env/server mode | Sửa daemon/TLS config thay vì giảm bảo mật |
-| DinD không khởi động dockerd | Thiếu privileges, storage/cgroups/iptables | DinD logs, runner config, host kernel | Dùng runner được phép hoặc builder thay thế |
-| `failed to mount overlay` trong DinD | Storage/kernel/privileged hạn chế | DinD storage driver logs | Dùng driver/cấu hình được hỗ trợ; không xóa host overlay dirs |
-| `iptables: Permission denied` | DinD thiếu quyền network | Daemon logs, runner privileges | Đổi builder/runner có policy, không bật privileged bừa |
-| `docker images` không có image vừa build ở host | Image ở DinD store | `docker info` trên client và host | Push/pull registry hoặc chọn đúng daemon |
-| `docker compose up` tạo container ở host ngoài dự kiến | Job trỏ raw host socket | `docker info .Name`/DOCKER_HOST | Dừng deploy, cô lập runner/context |
-| `docker run -v /workspace:/src` mount rỗng | Path nằm ở client, không ở daemon | Inspect daemon-side path | Dùng đúng host path/volume design |
-| Job container `localhost:8080` không gọi được app DinD | Khác network namespaces | App publish/inner daemon networking | Thiết kế service network/test container cùng daemon |
-| Docker Desktop path khác Linux host | Engine ở VM/rootless layout khác | `docker info`, platform | Dùng platform-specific settings |
-| Build cache biến mất giữa jobs | DinD daemon ephemeral | DinD lifecycle, Buildx builder/cache ref | Remote cache namespace/TTL có policy |
-| Host disk tăng mãi dù jobs hết | Host socket tích lũy images/cache/containers | `docker system df -v`, owner inventory | Retention và cleanup theo ID, không prune mù |
-| Certs của job cũ vẫn được dùng | Shared cert volume không reset | Runner volume lifecycle | Isolate certs per job, revoke/recreate |
-| `docker buildx ls` hiển thị builder lạ | Shared host daemon/buildx state | Builder names/contexts | Tách runner/builder, không xóa builder của team khác |
-| Buildx `--load` không thấy image ở production | Load vào local daemon store | Client docker info, registry digest | Push artifact và deploy đúng digest |
-| `docker login` thành công nhưng push fail | Scope/repository/registry policy | Registry auth và push permissions | Cấp push scope hẹp, không admin token |
-| Job leak token trong build log | `ARG`/`ENV` hoặc shell tracing | Build logs/parameters | Revoke/rotate, dùng BuildKit secrets |
-| 2375 TCP truy cập từ container khác | Không có TLS/network isolation | DOCKER_HOST, listening endpoints | Cô lập network và bật TLS; điều tra compromise |
-| Nested port test bind nhưng curl từ job fail | Published port thuộc DinD namespace | Network mapping và host topology | Chạy test trong inner daemon/network hoặc expose an toàn |
-| Docker daemon trỏ remote host nhầm | DOCKER_HOST/context override | CLI environment và context | Xác nhận endpoint, tạm dừng lệnh phá hủy |
-| Xóa DinD container nhưng disk chưa giảm | Named/anonymous volumes và cache còn | Host volume/container inventory | Cleanup chính xác resource lab/owner |
-| Rootless builder gặp userns restriction | Kernel/security policy không hỗ trợ | Builder logs, userns/cgroups status | Đổi runner hoặc builder phù hợp, không bỏ hardening mặc định |
-| Multi-platform build chỉ có amd64 | Builder không có target support | `buildx inspect`, registry manifests | Thêm worker/emulation được phê duyệt và test |
-| Job cleanup làm mất DB của team khác | Prune host Engine không phạm vi | Incident timeline/volume inventory | Restore từ backup, thay policy isolation |
+| `docker: command not found` | Job image lacks Docker CLI | `command -v docker` | Use approved CLI image/install |
+| `Cannot connect to Docker daemon at unix:///var/run/docker.sock` | Missing socket mount, wrong path, host daemon down | `docker context show`, socket path, daemon health | Mount socket on **authorized** runner; do not open plaintext TCP |
+| `permission denied while connecting to Docker socket` | UID/GID lacks socket rights | Socket owner/group and job user | Fix runner permissions with review; never `chmod 666` |
+| Client version prints, Server empty | Docker CLI cannot reach daemon | `docker version` Server section, `docker info` | Fix `DOCKER_HOST`/context, networking/TLS |
+| `lookup docker: no such host` | Missing DinD alias/network | Service alias, job network | Configure Docker executor service properly |
+| `connection refused docker:2376` | Daemon still starting or wrong TLS port | DinD logs/health, service state | Wait for daemon readiness, align TLS settings |
+| `x509: certificate signed by unknown authority` | Wrong or missing CA/certs | Cert share path, `DOCKER_CERT_PATH` | Supply proper client cert/CA; never disable TLS |
+| `client sent an HTTP request to an HTTPS server` | HTTP client talking to TLS daemon | `DOCKER_HOST`/TLS env | Align client and daemon TLS |
+| `http: server gave HTTP response to HTTPS client` | TLS client talking to non-TLS daemon | Docker TLS env/server mode | Fix daemon/TLS config rather than downgrading security |
+| DinD fails to start `dockerd` | Missing privileges, storage/cgroups/iptables | DinD logs, runner config, host kernel | Use authorized runner or alternative builder |
+| `failed to mount overlay` in DinD | Storage/kernel/privilege limits | DinD storage driver logs | Use supported driver/config; never touch host overlay dirs |
+| `iptables: Permission denied` | DinD lacks network privileges | Daemon logs, runner privileges | Change builder/runner per policy; never enable privileged blindly |
+| `docker images` misses newly built image on host | Image lives in DinD store | `docker info` on client and host | Push/pull via registry or target the right daemon |
+| `docker compose up` creates containers on unexpected host | Job targets raw host socket | `docker info .Name`/`DOCKER_HOST` | Stop deployment, isolate runner/context |
+| `docker run -v /workspace:/src` mounts empty dir | Path exists on client, not daemon | Inspect daemon-side path | Use proper host path/volume design |
+| Job container `localhost:8080` cannot reach DinD app | Separate network namespaces | App publish/inner daemon networking | Run test container on inner daemon/service network |
+| Docker Desktop path differs from Linux host | Engine lives in VM/rootless layout | `docker info`, platform | Use platform-appropriate settings |
+| Build cache vanishes across jobs | Ephemeral DinD daemon | DinD lifecycle, Buildx builder/cache ref | Use policy-governed remote cache namespace/TTL |
+| Host disk grows steadily after jobs exit | Host socket accumulates images/cache/containers | `docker system df -v`, owner inventory | Apply retention and owner-scoped cleanup; avoid blind prune |
+| Previous job's certs reused | Shared cert volume not reset | Runner volume lifecycle | Isolate certs per job, revoke/recreate |
+| `docker buildx ls` lists unfamiliar builders | Shared host daemon/buildx state | Builder names/contexts | Separate runners/builders; never delete another team's builder |
+| Buildx `--load` not visible in production | Loaded into local daemon store | Client `docker info`, registry digest | Push artifact and deploy exact digest |
+| `docker login` succeeds yet push fails | Scope/repository/registry policy | Registry auth and push permissions | Grant narrow push scope, never admin token |
+| Job leaks token in build log | `ARG`/`ENV` or shell tracing | Build logs/parameters | Revoke/rotate, switch to BuildKit secrets |
+| Port 2375 reachable from other containers | No TLS/network isolation | `DOCKER_HOST`, listening endpoints | Isolate network and enable TLS; investigate compromise |
+| Nested port binds yet curl from job fails | Published port belongs to DinD namespace | Network mappings and host topology | Test inside inner daemon/network or expose safely |
+| Docker CLI hits wrong remote host | `DOCKER_HOST`/context override | CLI env and context | Verify endpoint, halt destructive actions |
+| Deleted DinD container yet disk stays full | Named/anonymous volumes and caches remain | Host volume/container inventory | Clean up exact lab/owner resources |
+| Rootless builder hits userns limit | Kernel/security policy unsupported | Builder logs, userns/cgroups status | Pick compatible runner/builder; keep default hardening |
+| Multi-platform build produces only amd64 | Builder lacks target support | `buildx inspect`, registry manifests | Add approved workers/emulation and test |
+| Job cleanup wipes another team's DB | Unscoped host Engine prune | Incident timeline/volume inventory | Restore from backup, enforce isolation policy |
 
-### 20.2 Tám bước debug có thứ tự
+### 20.2 Ordered Eight-Step Debug Sequence
 
-1. **Đúng client?** `docker --version`, image CLI được hỗ trợ.
-2. **Đúng daemon?** `docker context show`, `DOCKER_HOST` và `docker info`.
-3. **Kết nối theo cơ chế nào?** Unix socket host hay TCP tới DinD?
-4. **Endpoint tồn tại và có quyền?** Socket permissions hoặc DinD service alias, TLS certs.
-5. **Daemon thật sự ready?** Server version/`docker info`, logs DinD.
-6. **Đúng filesystem/network namespace?** Host daemon vs DinD path, volumes và localhost.
-7. **Builder/store/caches đúng scope?** `docker buildx ls`, `docker image ls`, registry artifacts.
-8. **Sau sửa đã an toàn?** Không cấp raw socket cho PR, không để daemon API không TLS, không lộ secret/cache, có cleanup và test.
+1. **Right client?** `docker --version`, supported CLI image.
+2. **Right daemon?** `docker context show`, `DOCKER_HOST`, and `docker info`.
+3. **Connection mechanism?** Host Unix socket or TCP to DinD?
+4. **Endpoint exists and authorized?** Socket permissions or DinD service alias and TLS certs.
+5. **Daemon genuinely ready?** Server version/`docker info`, DinD logs.
+6. **Right filesystem/network namespace?** Host daemon vs. DinD paths, volumes, and `localhost`.
+7. **Right builder/store/cache scope?** `docker buildx ls`, `docker image ls`, registry artifacts.
+8. **Still secure after fix?** No raw sockets for PRs, no non-TLS daemon APIs, no leaked secrets/caches, cleanup and tests intact.
 
-Không bắt đầu bằng việc chạy `docker system prune`, bật `--privileged` cho mọi job hoặc tắt TLS mà chưa có bằng chứng.
+Never start debugging by running `docker system prune`, enabling `--privileged` everywhere, or turning off TLS without evidence.
 
-### 20.3 Tình huống “Cannot connect” do biến môi trường mâu thuẫn
+### 20.3 "Cannot Connect" Due to Conflicting Environment Variables
 
-Ví dụ job mount socket nhưng đặt:
+Suppose a job mounts the socket yet sets:
 
 ```bash
 DOCKER_HOST=tcp://docker:2376
 ```
 
-Khi đó CLI có thể cố kết nối một hostname DinD service **không tồn tại**, dù Unix socket host đã được mount. Ngược lại, job DinD có thể vô tình dùng host socket nếu entrypoint/context hoặc environment ưu tiên host endpoint khác.
+The CLI may attempt to reach a **non-existent** DinD service hostname even though the host Unix socket is mounted. Conversely, a DinD job might fall back to a host socket if an entrypoint/context/environment prioritizes the other endpoint.
 
-**Biện pháp:** cấu hình một endpoint rõ ràng cho mỗi job; không vừa mount raw host socket vừa khai báo DinD mà không có lý do/kiểm soát cụ thể. Kiểm tra precedence của CLI hiện hành trước khi thao tác.
+**Fix:** configure a single explicit endpoint per job; avoid mounting a raw host socket alongside a DinD service without explicit control. Verify current CLI precedence rules before acting.
 
-### 20.4 Tình huống “DinD chạy được nhưng build quá chậm”
+### 20.4 "DinD Works Yet Builds Are Too Slow"
 
-Cần phân tích:
+Check:
 
-- Cold base image pulls ở mỗi ephemeral DinD.
-- Package downloads và network latency.
-- Storage driver nested filesystem và I/O saturation.
-- CPU/memory limits của runner/DinD.
-- BuildKit cache không được export/import.
-- Dockerfile `COPY . .` làm invalid cache liên tục.
-- Architecture emulation hoặc multi-platform build.
-- Concurrent jobs tranh disk/network.
-- Registry ratelimits và authentication.
+- Cold base image pulls on each ephemeral DinD.
+- Package downloads and network latency.
+- Nested filesystem storage driver and I/O saturation.
+- Runner/DinD CPU/memory limits.
+- BuildKit cache not exported/imported.
+- Dockerfile `COPY . .` repeatedly invalidating cache.
+- Architecture emulation or multi-platform builds.
+- Concurrent jobs contending for disk/network.
+- Registry rate limits and auth throttling.
 
-**Giải pháp không nhất thiết là gắn host socket.** Có thể tối ưu Dockerfile/lockfile, dùng registry cache, mở rộng builder resources hoặc chọn dedicated remote builder theo security policy.
+**The solution is not automatically mounting the host socket.** Optimize Dockerfiles/lockfiles, enable registry caching, scale builder resources, or use dedicated remote builders per security policy.
 
-## 21. Checklist chọn và vận hành Docker builder cho CI/CD
+## 21. Checklist for Choosing and Operating Docker Builders in CI/CD
 
-### Trước khi chọn host socket
+### Before Choosing Host Socket Binding
 
-- [ ] Đã xác định job code có trusted hay có thể nhận pull request từ fork.
-- [ ] Runner host không chứa production volumes/secrets và không bị unrelated tenants sử dụng.
-- [ ] Hiểu raw Docker host socket cấp quyền điều khiển daemon rất mạnh.
-- [ ] Không coi `:ro` trên socket là Docker API read-only.
-- [ ] Không coi `privileged=false` của job là đủ khi job có full host socket.
-- [ ] Docker CLI và Engine endpoints đã được xác minh, không có `DOCKER_HOST` override sai.
-- [ ] Bind mount paths được hiểu theo filesystem của daemon host.
-- [ ] Có policy riêng cho cleanup images, containers, networks, volumes và cache.
-- [ ] Không chạy `docker system prune -a --volumes` trên shared host để dọn một job.
-- [ ] Đã cân nhắc remote/isolated builder nếu chỉ cần build image.
+- [ ] Verified whether job code is trusted or can include fork PRs.
+- [ ] Runner host holds no production volumes/secrets and serves no unrelated tenants.
+- [ ] Recognized raw Docker host sockets grant sweeping daemon control.
+- [ ] Never treat `:ro` on the socket as read-only Docker API access.
+- [ ] Never assume `privileged=false` on the job container neutralizes a full host socket.
+- [ ] Docker CLI and Engine endpoints verified with no conflicting `DOCKER_HOST` override.
+- [ ] Bind mount paths interpreted against the daemon host's filesystem.
+- [ ] Explicit policy exists for cleaning up images, containers, networks, volumes, and caches.
+- [ ] Never run `docker system prune -a --volumes` on a shared host to clean one job.
+- [ ] Considered remote/isolated builders if only image building is required.
 
-### Trước khi chọn DinD
+### Before Choosing DinD
 
-- [ ] Đã đánh giá rủi ro `--privileged` và kernel/host isolation.
-- [ ] Runner/VM dành riêng, có lifecycle rõ và không cấp production secrets cho untrusted code.
-- [ ] DinD image/CLI image versions tương thích và được review/pin phù hợp.
-- [ ] `DOCKER_HOST` chỉ tới đúng DinD service alias/endpoint.
-- [ ] Cổng daemon API 2376 dùng TLS client authentication đúng cấu hình.
-- [ ] Không publish 2375/2376 ra mạng công cộng hoặc network không tin cậy.
-- [ ] `/certs/client` volume lifecycle, quyền đọc và rotation được quản lý.
-- [ ] Health/readiness của DinD daemon được chờ và kiểm tra trước build.
-- [ ] Storage driver/cgroups/memory/disk/MTU/iptables phù hợp host.
-- [ ] Data-root/caches của DinD không được chia sẻ writable giữa nhiều daemons độc lập.
-- [ ] Port publishing/nested networking có thiết kế cho integration tests.
-- [ ] Có cleanup cho DinD container/volume và không để lại TLS private keys.
+- [ ] Evaluated `--privileged` risks and kernel/host isolation.
+- [ ] Dedicated runner/VM with explicit lifecycle and no production secrets for untrusted code.
+- [ ] Compatible DinD/CLI image versions reviewed and pinned.
+- [ ] `DOCKER_HOST` targets the exact DinD service alias/endpoint.
+- [ ] Daemon API port 2376 enforces properly configured TLS client authentication.
+- [ ] Ports 2375/2376 never published to public or untrusted networks.
+- [ ] `/certs/client` volume lifecycle, read permissions, and rotation managed.
+- [ ] DinD daemon health/readiness waited on and verified prior to build.
+- [ ] Storage driver, cgroups, memory, disk, MTU, and iptables compatible with host.
+- [ ] DinD data-roots/caches never shared writable across independent daemons.
+- [ ] Port publishing and nested networking designed for integration tests.
+- [ ] Cleanup removes DinD containers/volumes and leaves no TLS private keys behind.
 
-### Với mọi mô hình
+### For Every Model
 
-- [ ] Mỗi pipeline ghi rõ nguồn source commit, Dockerfile, lockfile và builder.
-- [ ] Không đưa secret qua `--build-arg`, Dockerfile `ENV` hoặc CI logs.
-- [ ] BuildKit secret/SSH mounts chỉ cấp đúng trusted build steps.
-- [ ] Registry/remote cache phân tách namespaces theo mức trust, có ACL/retention.
-- [ ] Artifact được kiểm tra SBOM/vulnerabilities, signed/provenance theo policy.
-- [ ] Chỉ promote/push image digest đã được kiểm thử.
-- [ ] Build identity tách khỏi production deployment identity.
-- [ ] Không dựa vào local image store để làm nguồn phát hành duy nhất.
-- [ ] Integration tests dùng môi trường riêng, không dùng production Docker Engine.
-- [ ] Logs, Docker inspect và daemon info được chia sẻ ở mức tối thiểu cần thiết.
-- [ ] Có monitoring disk/inodes/cache, builder resource limits và alerts.
-- [ ] Có cách revoke/rotate khi credentials hoặc CI runner bị compromise.
-- [ ] Đã diễn tập hỏng DinD/host runner và khôi phục artifact bằng registry.
+- [ ] Every pipeline records source commit, Dockerfile, lockfile, and builder.
+- [ ] Never pass secrets via `--build-arg`, Dockerfile `ENV`, or CI logs.
+- [ ] BuildKit secret/SSH mounts granted strictly to trusted build steps.
+- [ ] Registry/remote caches isolate namespaces by trust tier with ACLs and retention.
+- [ ] Artifacts checked with SBOM/vulnerabilities and signed/provenance-verified per policy.
+- [ ] Only tested image digests promoted/pushed.
+- [ ] Build identity separated from production deployment identity.
+- [ ] Never rely on a local image store as the sole release source.
+- [ ] Integration tests run in dedicated environments, never on production Docker Engines.
+- [ ] Logs, `docker inspect`, and daemon info shared minimally.
+- [ ] Disk/inode/cache monitoring, builder resource limits, and alerts configured.
+- [ ] Revocation/rotation procedures exist if credentials or CI runners are compromised.
+- [ ] Tested failure/recovery of DinD/host runners using registry artifacts.
 
-## 22. Câu hỏi tự kiểm tra
+## 22. Self-Check Questions
 
-1. **Docker CLI có tự tạo container khi không có daemon không?** Không; cần Docker Engine/API backend.
-2. **Vì sao CI job container có lệnh `docker` vẫn báo Cannot connect?** Thiếu/sai daemon endpoint, socket permission, service readiness hoặc TLS.
-3. **Host socket binding là gì?** Gắn socket Docker daemon host vào CI job container để client điều khiển host Engine.
-4. **DooD khác DinD ở đâu?** DooD dùng daemon bên ngoài job trên host; DinD có daemon mới trong container.
-5. **Containers do job host-socket tạo là nested containers trong job không?** Không; chúng là containers do host Engine quản lý, thường là siblings.
-6. **Kết thúc CI job có tự xóa containers do host daemon tạo không?** Không tự động.
-7. **Mount socket `:ro` có giới hạn API thành read-only không?** Không.
-8. **Vì sao quyền docker group trên rootful host nhạy cảm?** Nó có thể cho phép hành động Engine API gần tương đương quyền quản trị host.
-9. **DinD có image store chung với host không?** Không mặc định; inner daemon có state riêng.
-10. **DinD có an toàn trước attacker-controlled PR vì tách image store không?** Không; rootful privileged DinD vẫn có rủi ro host/kernel lớn.
-11. **Rootful DinD thường cần quyền gì?** Privileged container hoặc khả năng kernel/cgroups/storage đặc biệt theo triển khai.
-12. **Có thể cài chỉ Docker CLI trong CI job host-socket không?** Có; daemon đang ở host.
-13. **`DOCKER_HOST` dùng để làm gì?** Chọn daemon endpoint mà Docker CLI kết nối.
-14. **`tcp://docker:2376` mặc định là server công khai không?** Không; hostname `docker` thường là service alias trong network CI.
-15. **Vì sao không dùng 2375 không TLS trên network untrusted?** Ai truy cập API không bảo vệ có thể điều khiển daemon.
-16. **`DOCKER_TLS_CERTDIR` có tự bật TLS cho mọi custom daemon không?** Không; phụ thuộc image/entrypoint và daemon config.
-17. **`DOCKER_TLS_VERIFY=1` hỗ trợ điều gì?** Bắt Docker CLI xác minh kết nối TLS với certificates tương ứng.
-18. **Client certificate trong DinD có cần bảo vệ không?** Có, đó là credential có thể cấp quyền tới inner daemon.
-19. **Dockerfile `COPY` lấy file từ đâu?** Build context theo builder/source đã khai báo.
-20. **Docker `run -v /workspace:/app` tìm `/workspace` ở đâu?** Trên filesystem của daemon đang được CLI điều khiển.
-21. **Trong host-socket job, đường dẫn `/workspace` của CI container có tự tồn tại trên host daemon không?** Không.
-22. **Trong DinD, volume tên `data` có phải volume `data` của host không?** Không; chúng thuộc hai daemons khác nhau.
-23. **Tại sao `localhost` trong job không luôn truy cập được app do DinD tạo?** Network namespaces và nested port forwarding khác nhau.
-24. **Nếu job DinD kết thúc thì build cache có còn không?** Tùy data-root/volume và runner cleanup policy; thường ephemeral nếu không thiết kế cache.
-25. **Giải pháp cache xuyên jobs nào không cần share raw Docker data-root?** BuildKit registry/remote cache có ACL và retention.
-26. **`docker buildx` có tự khiến raw host socket an toàn hơn không?** Không; job vẫn giữ quyền API tương ứng.
-27. **`--load` có đẩy image lên production registry không?** Không; nó nạp image vào image store theo builder/driver hỗ trợ.
-28. **`--push` có tự deploy production không?** Không; chỉ xuất artifact tới registry theo cấu hình.
-29. **Tại sao cần image digest trong release record?** Xác định artifact bất biến đã test/scan/approved.
-30. **Untrusted PR có nên dùng raw host socket runner đa tenant không?** Không.
-31. **Untrusted PR có nên dùng privileged DinD trên cùng host có production secrets không?** Không.
-32. **Nếu GitLab CI dùng Docker executor, các settings quan trọng nằm ở đâu ngoài `.gitlab-ci.yml`?** Runner `config.toml`, privilege, volume sharing, network và executor policy.
-33. **Có nên gắn host socket đồng thời với DinD service để “dự phòng” không?** Không mặc định; dễ trỏ nhầm daemon và mở rộng quyền.
-34. **`docker info .DockerRootDir` của host và DinD đều là `/var/lib/docker`, có nghĩa store là một không?** Không, path giống tên nhưng filesystem namespaces khác nhau.
-35. **Vì sao không share writable `/var/lib/docker` giữa các DinD daemons?** Rủi ro metadata/storage corruption, concurrency và leak giữa jobs.
-36. **BuildKit rootless có nghĩa build scripts không thể chạy mã độc không?** Không; vẫn phải đánh giá source, network, secrets và sandbox.
-37. **Remote Docker Engine khác remote BuildKit-only builder thế nào?** Một bên có thể cấp full Engine API, bên kia có thể giới hạn ở build API theo triển khai.
-38. **DinD TLS có bù đắp hoàn toàn rủi ro privileged không?** Không; TLS bảo vệ transport/authentication, không thay kernel isolation.
-39. **Khi Docker push lỗi permission, có nên cấp cloud admin token cho build job?** Không; sửa đúng registry repository scope và credentials.
-40. **Đo hiệu năng host socket vs DinD nên xét gì?** Cache, storage driver, network, resource contention, startup overhead và trust boundary.
-41. **Khi nào chọn ephemeral VM/microVM builder?** Khi cần isolation mạnh hơn giữa untrusted builds và host, theo hạ tầng/policy.
-42. **Vì sao không lưu production credentials vào image hoặc Docker build args?** Image/history/provenance/logs/cache có thể làm lộ secret.
-43. **Build Dockerfile từ PR chưa tin cậy có thể dùng BuildKit secret mount production không?** Không; script được cấp mount có thể đọc/exfiltrate.
-44. **Điều đầu tiên khi `docker compose up` tạo resources trên host lạ là gì?** Kiểm tra Docker endpoint/context và dừng hành động phá hủy.
-45. **Dọn một job CI có nên `docker system prune -a --volumes` không?** Không trên host dùng chung; dọn theo owner và phạm vi đã kiểm chứng.
-46. **Vì sao cần giới hạn 2376/TLS certs cho đúng job?** Tránh job/container không được phép điều khiển inner Docker daemon.
-47. **Một job cần image build và push có nhất thiết được cấp toàn Docker host API không?** Không; có thể dùng builder chuyên dụng chỉ cấp chức năng phù hợp.
-48. **Thông điệp chính của bài là gì?** **Mô hình socket sử dụng host daemon và cấp quyền rất mạnh; DinD dùng daemon riêng nhưng thường đặc quyền. Hãy chọn theo trust boundary và quy trình quản lý artifact, không chỉ lệnh build chạy được.**
+1. **Can the Docker CLI create containers without a daemon?** No; it requires a Docker Engine/API backend.
+2. **Why can a CI job container with the `docker` command fail with "Cannot connect"?** Missing/wrong daemon endpoint, socket permissions, service readiness, or TLS mismatch.
+3. **What is host socket binding?** Mounting the host Docker daemon's socket into a CI job container so the client controls the host Engine.
+4. **How does DooD differ from DinD?** DooD uses the external host daemon; DinD runs a new daemon inside a container.
+5. **Are containers spawned by a host-socket job nested inside the job container?** No; they are peer/sibling containers managed by the host Engine.
+6. **Does exiting a CI job automatically remove containers created on the host daemon?** Not automatically.
+7. **Does mounting a socket `:ro` restrict the Docker API to read-only?** No.
+8. **Why is `docker` group membership sensitive on a rootful host?** It allows Engine API calls nearly equivalent to host administration.
+9. **Does DinD share an image store with the host?** Not by default; the inner daemon keeps separate state.
+10. **Is DinD safe against attacker-controlled PRs merely because it has its own image store?** No; rootful privileged DinD still carries major host/kernel risks.
+11. **What privileges does rootful DinD typically need?** A privileged container or special kernel/cgroup/storage capabilities depending on setup.
+12. **Can a host-socket CI job install only the Docker CLI?** Yes; the daemon runs on the host.
+13. **What is `DOCKER_HOST` used for?** Selecting the daemon endpoint the Docker CLI connects to.
+14. **Is `tcp://docker:2376` a public server by default?** No; `docker` is typically a service alias inside a CI network.
+15. **Why avoid non-TLS 2375 on untrusted networks?** Anyone reaching an unprotected API can control the daemon.
+16. **Does `DOCKER_TLS_CERTDIR` automatically enable TLS on every custom daemon?** No; it depends on image/entrypoint and daemon config.
+17. **What does `DOCKER_TLS_VERIFY=1` enforce?** Requires the Docker CLI to verify TLS connections against matching certificates.
+18. **Must DinD client certificates be protected?** Yes; they are credentials granting control over the inner daemon.
+19. **Where does Dockerfile `COPY` read files from?** The build context sent to the builder/declared source.
+20. **Where does `docker run -v /workspace:/app` look for `/workspace`?** On the filesystem of the daemon controlled by the CLI.
+21. **In a host-socket job, does the CI container's `/workspace` automatically exist on the host daemon?** No.
+22. **In DinD, is a volume named `data` the same as the host's `data` volume?** No; they belong to two different daemons.
+23. **Why does `localhost` inside a job not always reach an app created by DinD?** Network namespaces and nested port forwarding differ.
+24. **When a DinD job ends, does its build cache persist?** Depends on data-root/volumes and runner cleanup; usually ephemeral unless external cache is used.
+25. **What cross-job cache solution avoids sharing raw Docker data-roots?** BuildKit registry/remote caches with ACLs and retention.
+26. **Does `docker buildx` make a raw host socket safer?** No; the job retains full corresponding API privileges.
+27. **Does `--load` push an image to a production registry?** No; it loads the image into the local store where supported by builder/driver.
+28. **Does `--push` automatically deploy to production?** No; it publishes the artifact to a registry per configuration.
+29. **Why record the image digest in release records?** It identifies the immutable artifact that was tested/scanned/approved.
+30. **Should untrusted PRs run on a multi-tenant raw host-socket runner?** No.
+31. **Should untrusted PRs run on privileged DinD sharing a host with production secrets?** No.
+32. **In GitLab CI with the Docker executor, where do key settings live outside `.gitlab-ci.yml`?** Runner `config.toml`, privilege settings, volume mounts, networking, and executor policy.
+33. **Should you mount both a host socket and a DinD service "just in case"?** Not by default; it causes daemon targeting confusion and widens privileges.
+34. **If host and DinD both report `DockerRootDir=/var/lib/docker`, do they share one store?** No; identical path strings exist in separate filesystem namespaces.
+35. **Why never share a writable `/var/lib/docker` across concurrent DinD daemons?** Risk of metadata/storage corruption, concurrency races, and cross-job leaks.
+36. **Does rootless BuildKit mean build scripts cannot run malicious code?** No; still audit source, networks, secrets, and sandboxing.
+37. **How does a remote Docker Engine differ from a remote BuildKit-only builder?** One exposes the full Engine API; the other can be scoped to the build API per deployment.
+38. **Does DinD TLS fully offset `--privileged` risks?** No; TLS secures transport/authentication, not kernel isolation.
+39. **When `docker push` hits a permission error, should you grant a cloud admin token to the build job?** No; fix exact registry repository scopes and credentials.
+40. **What should be weighed when comparing host-socket vs. DinD performance?** Caching, storage drivers, networking, resource contention, startup overhead, and trust boundaries.
+41. **When should you pick an ephemeral VM/microVM builder?** When stronger isolation is needed between untrusted builds and the host per infrastructure/policy.
+42. **Why keep production credentials out of images and Docker build args?** Images/history/provenance/logs/caches can leak secrets.
+43. **Can an untrusted PR Dockerfile safely receive production BuildKit secret mounts?** No; scripts receiving the mount can read/exfiltrate it.
+44. **What is the first step when `docker compose up` creates resources on an unexpected host?** Inspect the Docker endpoint/context and halt destructive commands.
+45. **Should cleaning one CI job run `docker system prune -a --volumes`?** Never on shared hosts; clean strictly by verified owner and scope.
+46. **Why restrict 2376/TLS certs to the exact job?** Prevent unauthorized jobs/containers from controlling the inner Docker daemon.
+47. **Must a job that builds and pushes images hold full host Docker API access?** No; dedicated builders scoped to build/push suffice.
+48. **What is the core message of this lesson?** **Host sockets use the host daemon and grant sweeping control; DinD creates a separate daemon yet often runs privileged. Choose based on trust boundaries and artifact governance, not merely whether the build command works.**
 
-**Ghi nhớ:** Cài Docker CLI trong CI container chưa đủ để build image: phải biết **nó đang kết nối với daemon nào**. **Gắn `/var/run/docker.sock`** là dùng **host Docker Engine**, tận dụng cache nhưng trao quyền API có thể ảnh hưởng toàn runner host; `:ro` không làm API an toàn. **Docker-in-Docker** tạo **daemon riêng**, thường được CI job truy cập bằng `DOCKER_HOST=tcp://docker:2376` và mutual TLS, có image store/cache riêng nhưng rootful DinD thường dùng **privileged container**, không phải sandbox tuyệt đối. Dù dùng cách nào, hãy **tách trusted/untrusted jobs, quản trị secrets/registry/cache, tránh đường dẫn bind mount sai daemon, đẩy artifact theo digest và deploy bằng quyền riêng**. Mục tiêu của CI/CD không chỉ là lệnh `docker build` chạy thành công, mà là **build có thể tái lập, phát hành an toàn và không trao quyền quá rộng cho code không tin cậy**.
-
-
+**Takeaway:** Installing the Docker CLI in a CI container is not enough to build images safely: you must know **which daemon it connects to**. **Binding `/var/run/docker.sock`** uses the **host Docker Engine**, reusing cache while granting API control capable of affecting the entire runner host; `:ro` does not make the API safe. **Docker-in-Docker** starts a **separate daemon**, typically reached via `DOCKER_HOST=tcp://docker:2376` with mutual TLS and its own image/cache store, yet rootful DinD usually relies on a **privileged container**, which is not an absolute sandbox. Whichever model you choose, **separate trusted and untrusted jobs, govern secrets/registries/caches, avoid daemon-side bind-mount path mismatches, publish by digest, and deploy using separate privileges**. CI/CD success is not just making `docker build` exit 0—it is achieving **reproducible builds, verified releases, and zero over-privileged access for untrusted code**.

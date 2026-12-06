@@ -1,52 +1,52 @@
-# Truyền đối tượng hay truyền định danh qua ranh giới flow
+# Passing objects vs. passing identifiers across flow boundaries
 
-Khi một flow gọi subflow, flow cha cần cung cấp dữ liệu để subflow thực hiện công việc. Có hai cách thường gặp: truyền trực tiếp một đối tượng đang có trong flow scope, hoặc chỉ truyền định danh rồi để subflow tự tải dữ liệu cần thiết. Chọn cách nào ảnh hưởng đến quyền sở hữu dữ liệu, khả năng cập nhật, tính nhất quán, bảo mật và cách kiểm thử.
+When a flow invokes a subflow, the parent flow must supply data so the subflow can do its job. Two common approaches exist: passing an existing object from flow scope directly, or passing only an identifier and letting the subflow load the required data itself. Which option you choose affects data ownership, mutability, consistency, security, and testing.
 
-Trong module **SPRING_WEB_FLOW**, ta dùng state, event, transition và subflow để mô hình hóa hành trình web nhiều bước, kết hợp form binding, validation, scope và Spring MVC. Bài học này tập trung vào hợp đồng dữ liệu tại ranh giới flow: khi nào truyền object, khi nào truyền ID, cách khai báo input/output, và cách tránh chia sẻ trạng thái ngoài ý muốn.
+In the **SPRING_WEB_FLOW** module, we use states, events, transitions, and subflows to model multi-step web journeys, combining form binding, validation, scopes, and Spring MVC. This lesson focuses on the data contract at the flow boundary: when to pass an object, when to pass an ID, how to declare inputs/outputs, and how to avoid unintended shared state.
 
-## 1. Ranh giới flow là ranh giới của hợp đồng dữ liệu
+## 1. A flow boundary is a data contract boundary
 
-Giả sử một quy trình đặt chỗ có flow cha điều phối các bước: chọn dịch vụ, nhập thông tin, xác minh và xác nhận. Bước nhập thông tin được tách thành subflow `bookingEditor`. Flow cha có thể đã có đối tượng `booking` trong flow scope và cần đưa dữ liệu đó vào subflow.
+Suppose a reservation workflow has a parent flow coordinating steps: choosing a service, entering details, verifying, and confirming. The entry step is extracted into a subflow `bookingEditor`. The parent flow may already hold a `booking` object in flow scope and need to pass that data into the subflow.
 
-Một subflow không nên phụ thuộc ngầm vào toàn bộ trạng thái nội bộ của flow cha. Thay vào đó, flow cha và subflow trao đổi qua một hợp đồng rõ ràng:
+A subflow should not implicitly depend on all of the parent flow's internal state. Instead, the parent flow and subflow communicate through an explicit contract:
 
-- **Input** cho biết subflow cần nhận dữ liệu nào để bắt đầu.
-- **Output** cho biết subflow trả lại dữ liệu nào khi kết thúc.
-- **Event kết thúc** cho biết subflow hoàn tất theo kết quả nào, chẳng hạn `bookingSaved` hoặc `bookingCancelled`.
+- **Input** defines what data the subflow needs to start.
+- **Output** defines what data the subflow returns upon completion.
+- **Ending event** indicates which outcome the subflow reached, such as `bookingSaved` or `bookingCancelled`.
 
-Hợp đồng này giúp flow cha và subflow có thể thay đổi nội bộ mà ít ảnh hưởng lẫn nhau. Nó cũng làm rõ dữ liệu nào được chia sẻ, ai chịu trách nhiệm tải dữ liệu và ai được phép thay đổi dữ liệu.
+This contract lets parent and child flows evolve internally with minimal mutual impact. It also clarifies what data is shared, who is responsible for loading it, and who is allowed to mutate it.
 
-## 2. Hai lựa chọn: truyền object và truyền ID
+## 2. Two options: passing an object vs. passing an ID
 
-| Tiêu chí | Truyền object | Truyền ID |
+| Criterion | Passing an object | Passing an ID |
 |---|---|---|
-| Dữ liệu qua ranh giới | Đối tượng hoặc DTO đã có | Khóa định danh của tài nguyên |
-| Nơi lấy dữ liệu | Flow cha chuẩn bị và chuyển sang | Subflow gọi service/repository để tải |
-| Tính mới của dữ liệu | Phụ thuộc thời điểm object được tạo hoặc tải | Có thể tải trạng thái mới nhất tại thời điểm subflow bắt đầu |
-| Chia sẻ thay đổi | Có thể cùng tham chiếu một object trong cùng execution | Subflow thường thao tác trên dữ liệu được tải riêng |
-| Khối lượng dữ liệu | Có thể lớn nếu object có nhiều quan hệ | Nhỏ, thường chỉ là một ID |
-| Phụ thuộc | Subflow phụ thuộc kiểu và cấu trúc object | Subflow phụ thuộc hợp đồng ID và service tải dữ liệu |
-| Trường hợp phù hợp | DTO nhỏ, dữ liệu đã được chuẩn bị và cần dùng ngay | Entity bền vững, dữ liệu cần tải mới hoặc cần kiểm tra quyền |
+| Data crossing the boundary | Existing object or DTO | Resource identifier key |
+| Where data is loaded | Parent flow prepares and hands it off | Subflow calls a service/repository to load |
+| Data freshness | Depends on when the object was created or loaded | Can load the latest state when the subflow starts |
+| Shared mutations | May share the same object reference within an execution | Subflow usually operates on separately loaded data |
+| Data volume | Can be large if the object has many associations | Small, typically just an ID |
+| Coupling | Subflow depends on the object's type and structure | Subflow depends on the ID contract and loading service |
+| Best fit | Small DTO, pre-built data needed immediately | Durable entity, data needing fresh load or permission checks |
 
-Không có lựa chọn đúng cho mọi flow. Hãy chọn theo mục đích của subflow và vòng đời dữ liệu.
+No single option fits every flow. Choose based on the subflow's purpose and data lifecycle.
 
-### Truyền object
+### Passing an object
 
-Truyền object phù hợp khi flow cha đã chuẩn bị một DTO nhỏ, dữ liệu đó chính là nội dung subflow cần xử lý và cả hai nằm trong cùng ứng dụng. Ví dụ, flow cha tạo `BookingDraft` từ dữ liệu người dùng nhập rồi chuyển draft cho subflow hiển thị và chỉnh sửa.
+Passing an object fits when the parent flow has already prepared a small DTO, that data is exactly what the subflow needs to work on, and both live in the same application. For example, the parent creates a `BookingDraft` from user inputs and passes the draft to a subflow for display and editing.
 
-Ưu điểm là tránh một lần truy vấn chỉ để lấy lại dữ liệu đã có. Subflow có thể dùng trực tiếp object để bind form và trả dữ liệu đã thay đổi.
+The benefit is avoiding an extra query just to reload data you already have. The subflow can bind forms directly to the object and return the updated data.
 
-Tuy nhiên, object có thể là một tham chiếu dùng chung. Nếu flow cha và subflow cùng giữ tham chiếu đó, thay đổi trên object trong subflow có thể được nhìn thấy từ flow cha. Không nên dựa vào hành vi chia sẻ ngầm này như một hợp đồng output. Hãy quy định rõ subflow được phép sửa dữ liệu nào và trả kết quả nào khi kết thúc.
+However, the object may be a shared reference. If both parent and subflow hold the same reference, mutations inside the subflow can become visible to the parent. Never rely on this implicit sharing as an output contract. Specify clearly which data the subflow may modify and what result it returns when finished.
 
-### Truyền ID
+### Passing an ID
 
-Truyền ID phù hợp khi dữ liệu thuộc về một bản ghi bền vững, có thể thay đổi bởi người dùng hoặc tiến trình khác, hoặc cần được kiểm tra quyền truy cập tại thời điểm subflow bắt đầu. Subflow nhận ID, gọi service để tải dữ liệu và làm việc với trạng thái hiện hành.
+Passing an ID fits when the data belongs to a durable record that could be changed by other users or processes, or when access permissions must be checked when the subflow starts. The subflow receives the ID, calls a service to load the record, and works with current state.
 
-Cách này giảm lượng dữ liệu qua ranh giới, tránh mang theo một object cũ và tạo điểm tập trung để kiểm tra người dùng có quyền thao tác trên tài nguyên hay không. Đổi lại, subflow cần phụ thuộc vào service tải dữ liệu và phải xử lý trường hợp bản ghi không tồn tại, đã bị xóa hoặc không còn quyền truy cập.
+This reduces data crossing the boundary, avoids carrying stale objects, and creates a central point to verify whether the user is authorized to act on the resource. In exchange, the subflow depends on the loading service and must handle cases where the record does not exist, was deleted, or is no longer accessible.
 
-## 3. Khai báo input khi truyền object vào subflow
+## 3. Declaring inputs when passing an object into a subflow
 
-Giả sử flow cha đã có `BookingDraft` trong `flowScope.bookingDraft`. Ta truyền đối tượng này vào subflow:
+Suppose the parent flow already has a `BookingDraft` in `flowScope.bookingDraft`. Pass it into the subflow:
 
 ~~~xml
 <subflow-state id="editBooking" subflow="bookingEditor">
@@ -61,7 +61,7 @@ Giả sử flow cha đã có `BookingDraft` trong `flowScope.bookingDraft`. Ta t
 </subflow-state>
 ~~~
 
-Trong flow definition của subflow, khai báo input cùng tên:
+In the subflow's definition, declare an input with the same name:
 
 ~~~xml
 <flow xmlns="http://www.springframework.org/schema/webflow"
@@ -88,21 +88,21 @@ Trong flow definition của subflow, khai báo input cùng tên:
 </flow>
 ~~~
 
-Ví dụ minh họa cách truyền object vào flow và trả object qua output. Trong ứng dụng thực tế, biểu thức trong action cần dùng đúng bean và dữ liệu được khai báo trong flow scope. Cần kiểm tra hợp đồng input/output và cú pháp theo phiên bản Spring Web Flow mà dự án sử dụng.
+This example illustrates passing an object into a flow and returning an object via output. In a real application, action expressions must reference actual beans and variables declared in flow scope. Check input/output contracts and syntax for your project's Spring Web Flow version.
 
-Luồng dữ liệu có thể đọc như sau:
+Read the data flow as follows:
 
-1. Flow cha lấy object từ `flowScope.bookingDraft`.
-2. Mapping `input` đưa giá trị đó vào input `bookingDraft` của subflow.
-3. Subflow sử dụng dữ liệu trong hành trình chỉnh sửa.
-4. Khi lưu thành công, end-state `bookingSaved` xuất output `bookingDraft`.
-5. Flow cha nhận output trong event kết thúc và cập nhật scope của mình bằng mapping tường minh.
+1. The parent flow reads the object from `flowScope.bookingDraft`.
+2. The `input` mapping delivers that value into the subflow's `bookingDraft` input.
+3. The subflow uses the data during the editing journey.
+4. On successful save, end-state `bookingSaved` exports output `bookingDraft`.
+5. The parent flow receives the output on the ending event and updates its scope via explicit mapping.
 
-Nếu subflow bị hủy, flow cha nhận event `bookingCancelled` và có thể bỏ qua output chỉnh sửa. Đây là lý do cần phân biệt kết quả lưu thành công với kết quả hủy.
+If the subflow is cancelled, the parent receives event `bookingCancelled` and can ignore edited outputs. That is why you should distinguish a successful save outcome from a cancellation outcome.
 
-## 4. Khai báo input khi chỉ truyền ID
+## 4. Declaring inputs when passing only an ID
 
-Nếu flow cha chỉ cần chuyển mã đặt chỗ, input của subflow sẽ là `bookingId`:
+If the parent only needs to pass a booking identifier, the subflow input is `bookingId`:
 
 ~~~xml
 <subflow-state id="editBooking" subflow="bookingEditor">
@@ -118,7 +118,7 @@ Nếu flow cha chỉ cần chuyển mã đặt chỗ, input của subflow sẽ l
 </subflow-state>
 ~~~
 
-Subflow khai báo input và tải dữ liệu bằng service:
+The subflow declares the input and loads the data via a service:
 
 ~~~xml
 <flow xmlns="http://www.springframework.org/schema/webflow"
@@ -160,15 +160,15 @@ Subflow khai báo input và tải dữ liệu bằng service:
 </flow>
 ~~~
 
-Trong ví dụ, `bookingLoader.load` và `bookingUpdater.update` là các action trả về Event với ID như `loaded`, `notFound`, `forbidden`, `saved`, `conflict` hoặc `invalid`. Action tải dữ liệu cần đặt object vào `flowScope.booking` sau khi tải thành công. Khi không tìm thấy bản ghi hoặc người dùng không có quyền, ví dụ đưa cả hai về cùng end-state `bookingNotFound` để tránh tiết lộ sự tồn tại của tài nguyên. Các state và bean này là minh họa; ứng dụng cần triển khai chúng theo service và chính sách bảo mật thực tế.
+In this example, `bookingLoader.load` and `bookingUpdater.update` are actions returning Events with IDs such as `loaded`, `notFound`, `forbidden`, `saved`, `conflict`, or `invalid`. The loading action must place the loaded object into `flowScope.booking` upon success. When the record is missing or the user lacks permission, the example routes both to the same `bookingNotFound` end-state to avoid leaking resource existence. These states and beans are illustrative; applications must implement them according to real services and security policies.
 
-Nếu service dùng exception thay vì event cho trường hợp không tìm thấy hoặc không có quyền, flow cần có cơ chế xử lý exception tương ứng. Điều quan trọng là phân biệt rõ bản ghi không tồn tại, người dùng không được phép thao tác và lỗi kỹ thuật.
+If the service throws exceptions rather than returning events for not-found or forbidden cases, the flow needs matching exception handling. The essential point is clearly separating missing records, unauthorized actions, and technical failures.
 
-## 5. Trả output một cách tường minh
+## 5. Returning outputs explicitly
 
-Output là phần dữ liệu subflow công bố khi kết thúc. Flow cha có thể dùng output để tiếp tục hành trình mà không cần biết subflow đã xử lý dữ liệu nội bộ như thế nào.
+Outputs are the data a subflow publishes when finishing. The parent flow can use those outputs to continue the journey without knowing how the subflow processed data internally.
 
-Ví dụ, subflow chỉ trả ID của bản ghi vừa lưu:
+For example, the subflow returns only the ID of the saved record:
 
 ~~~xml
 <end-state id="saved">
@@ -176,7 +176,7 @@ Ví dụ, subflow chỉ trả ID của bản ghi vừa lưu:
 </end-state>
 ~~~
 
-Flow cha ánh xạ giá trị output từ event kết thúc vào scope của mình:
+The parent flow maps the output value from the ending event into its own scope:
 
 ~~~xml
 <subflow-state id="editBooking" subflow="bookingEditor">
@@ -189,42 +189,42 @@ Flow cha ánh xạ giá trị output từ event kết thúc vào scope của mì
 </subflow-state>
 ~~~
 
-Trong ví dụ, event kết thúc và output là hai phần khác nhau:
+In this example, the ending event and the output are two distinct things:
 
-- Event `saved` mô tả kết quả nghiệp vụ của subflow.
-- Output `bookingId` mang dữ liệu cần thiết để flow cha tiếp tục.
+- Event `saved` describes the business outcome of the subflow.
+- Output `bookingId` carries the data the parent needs to proceed.
 
-Nếu flow cha cần hiển thị dữ liệu mới nhất, nó có thể dùng ID này để gọi service tải lại bản ghi. Cách làm này giữ hợp đồng output nhỏ và tránh chuyển cả entity graph qua ranh giới flow.
+If the parent needs to display the latest details, it can use that ID to call a service and reload the record. This keeps the output contract small and avoids passing an entire entity graph across the flow boundary.
 
-Với output là object, hãy xác định rõ flow cha có được phép giữ và sửa object đó tiếp hay không. Nếu output là một DTO kết quả chỉ đọc, ghi rõ tính chất đó trong hợp đồng để tránh việc một flow vô tình sửa dữ liệu mà flow khác đang sử dụng.
+When returning an object output, clarify whether the parent flow is allowed to retain and mutate it further. If an output is a read-only result DTO, document that constraint in the contract so one flow does not accidentally mutate data another flow uses.
 
-## 6. Object được truyền có phải bản sao độc lập?
+## 6. Is a passed object an independent copy?
 
-Khi truyền object trong cùng một flow execution, mapping thường chuyển giá trị object qua biểu thức, không tự động tạo một bản sao sâu (deep copy). Vì vậy, nếu hai scope cùng giữ tham chiếu đến một object mutable, thay đổi trên object có thể được nhìn thấy ở cả hai nơi.
+When passing an object within the same flow execution, mapping usually transfers the object value via expression without automatically creating a deep copy. Therefore, if two scopes hold references to the same mutable object, mutations to that object can be observed in both places.
 
-Ví dụ:
+Example:
 
 ~~~java
 BookingDraft draft = new BookingDraft();
 draft.setCustomerName("An");
 
-// Subflow nhận chính object draft này.
+// Subflow receives this exact draft object.
 BookingDraft receivedBySubflow = draft;
 
 receivedBySubflow.setCustomerName("Binh");
 
-// draft cũng quan sát thấy thay đổi vì cùng tham chiếu.
+// draft also observes the change because both share the reference.
 ~~~
 
-Đây là minh họa về ngữ nghĩa tham chiếu của Java. Trong Spring Web Flow, chi tiết lưu và khôi phục execution còn phụ thuộc repository và cách ứng dụng lưu trạng thái. Không nên giả định object luôn được giữ nguyên cùng identity sau một lần lưu snapshot, khôi phục hoặc chuyển qua môi trường phân tán.
+This illustrates Java reference semantics. In Spring Web Flow, execution persistence and restoration details also depend on the repository and how the application stores state. Never assume an object preserves the exact same identity after snapshot persistence, restoration, or running in a distributed environment.
 
-Nếu cần cô lập thay đổi, hãy tạo một bản sao có chủ đích trước khi truyền:
+If you need to isolate mutations, create an explicit copy before passing it:
 
 ~~~java
 BookingDraft editableCopy = bookingDraft.copy();
 ~~~
 
-Hoặc dùng constructor/copy mapper để tạo DTO riêng:
+Or use a constructor/copy mapper to build a separate DTO:
 
 ~~~java
 BookingEditForm form = new BookingEditForm(
@@ -234,34 +234,34 @@ BookingEditForm form = new BookingEditForm(
 );
 ~~~
 
-Subflow chỉnh sửa DTO. Khi người dùng lưu, service kiểm tra và áp dụng các trường được phép lên entity trong một giao dịch. Nếu người dùng hủy, bỏ DTO mà không cần khôi phục entity gốc.
+The subflow edits the DTO. When the user saves, the service validates and applies allowed fields onto the entity inside a transaction. If the user cancels, discard the DTO without needing to roll back the original entity.
 
-Không nên dùng serialization/deserialization tùy tiện để clone entity có quan hệ phức tạp. Cách đó có thể sao chép nhầm dữ liệu không cần thiết, tạo object graph lớn hoặc làm mất ngữ nghĩa của proxy và quan hệ persistence. Dùng DTO hoặc copy constructor với các trường được chọn rõ ràng.
+Avoid using arbitrary serialization/deserialization to clone entities with complex associations. That can accidentally copy unneeded data, produce bloated object graphs, or break proxy and persistence semantics. Use a DTO or copy constructor with explicitly selected fields.
 
-## 7. Chọn object, DTO hay ID theo tình huống
+## 7. Choosing object, DTO, or ID by scenario
 
-Có ba lựa chọn thực tế, không chỉ hai:
+There are three practical choices, not just two:
 
-1. **Domain object/entity**: dùng khi subflow cần làm việc với object nghiệp vụ trong cùng ứng dụng và có quy tắc sở hữu, cập nhật rõ ràng. Cần cẩn trọng với entity được quản lý bởi persistence context, lazy relationship và trạng thái stale.
-2. **DTO/command object**: dùng khi subflow cần dữ liệu để hiển thị hoặc chỉnh sửa nhưng không cần toàn bộ entity. DTO giúp giới hạn trường dữ liệu và tránh sửa trực tiếp entity đang được chia sẻ.
-3. **ID**: dùng khi subflow nên tự tải dữ liệu, cần trạng thái mới nhất, cần kiểm tra quyền hoặc chỉ cần tham chiếu đến tài nguyên bền vững.
+1. **Domain object/entity:** use when the subflow must work with a domain object inside the same application with clear ownership and update rules. Be careful with persistence-managed entities, lazy relationships, and stale state.
+2. **DTO/command object:** use when the subflow needs data to display or edit without needing the whole entity. DTOs limit exposed fields and prevent mutating shared entities directly.
+3. **ID:** use when the subflow should load data itself, needs the freshest state, must check permissions, or only needs a reference to a durable resource.
 
-| Tình huống | Lựa chọn nên cân nhắc | Lý do |
+| Scenario | Option to consider | Reason |
 |---|---|---|
-| Subflow chỉnh sửa vài trường của một bản nháp mới tạo | DTO hoặc bản sao object | Cô lập thay đổi trước khi xác nhận |
-| Subflow cần đọc dữ liệu hiện hành của một đơn hàng đã lưu | ID | Tải trạng thái mới nhất và kiểm tra quyền |
-| Flow cha và subflow cùng thao tác trên một đối tượng nhỏ, cùng một hành trình | Object nếu ownership rõ | Tránh tải lại không cần thiết |
-| Subflow dùng trong nhiều quy trình khác nhau | ID hoặc DTO ổn định | Giảm phụ thuộc vào cấu trúc nội bộ của flow cha |
-| Dữ liệu lớn với nhiều quan hệ lazy | ID | Tránh mang cả object graph qua flow |
-| Tích hợp với service từ xa hoặc xử lý bất đồng bộ | ID hoặc message DTO | Không thể dựa vào tham chiếu object trong bộ nhớ |
+| Subflow edits a few fields of a newly created draft | DTO or object copy | Isolates changes before confirmation |
+| Subflow needs current data of a saved order | ID | Loads freshest state and enforces permissions |
+| Parent and subflow operate on a small object within one journey | Object if ownership is clear | Avoids redundant reloads |
+| Subflow is reused across multiple workflows | ID or stable DTO | Reduces coupling to parent internal structures |
+| Large data with many lazy relationships | ID | Avoids carrying an entire object graph across flows |
+| Integrating with remote services or async processing | ID or message DTO | Cannot rely on in-memory object references |
 
-Nếu dữ liệu là một entity JPA/Hibernate, truyền entity qua nhiều state hoặc subflow có thể kéo theo vấn đề detached entity, lazy loading ngoài transaction và ghi đè dữ liệu mới bằng một object cũ. Thường nên truyền ID, tải entity trong service transaction, rồi chuyển dữ liệu cần thiết sang DTO để bind form.
+If the data is a JPA/Hibernate entity, passing it across states or subflows can trigger detached entity issues, lazy loading outside transactions, and overwriting newer data with stale state. Typically it is better to pass an ID, load the entity in a service transaction, and copy needed fields to a DTO for form binding.
 
-## 8. Kiểm tra tính nhất quán và xung đột cập nhật
+## 8. Checking consistency and update conflicts
 
-Truyền ID giúp subflow tải dữ liệu mới tại thời điểm bắt đầu, nhưng dữ liệu vẫn có thể bị người khác cập nhật trong lúc người dùng đang chỉnh sửa. Vì vậy, ID không tự giải quyết concurrency.
+Passing an ID lets the subflow load fresh data at startup, yet another user may still update the record while the current user is editing. Thus an ID alone does not solve concurrency.
 
-Một cách phổ biến là dùng optimistic locking với trường version:
+A common approach is optimistic locking using a version field:
 
 ~~~java
 @Entity
@@ -275,11 +275,11 @@ public class Booking {
 
     private String customerName;
 
-    // Getter và setter
+    // Getters and setters
 }
 ~~~
 
-Khi tải bản ghi, service giữ version hiện tại trong DTO:
+When loading the record, the service captures the current version in the DTO:
 
 ~~~java
 public BookingEditForm loadForEditing(Long bookingId) {
@@ -296,7 +296,7 @@ public BookingEditForm loadForEditing(Long bookingId) {
 }
 ~~~
 
-Khi lưu, service kiểm tra version và áp dụng thay đổi:
+When saving, the service verifies the version and applies changes:
 
 ~~~java
 public void update(BookingEditForm form) {
@@ -313,101 +313,101 @@ public void update(BookingEditForm form) {
 }
 ~~~
 
-Đây là ví dụ minh họa; trong ứng dụng thực tế, cần bảo đảm kiểm tra version và cập nhật diễn ra trong cùng transaction để tránh race condition. Nếu dùng JPA `@Version`, có thể dựa vào optimistic locking của persistence provider và xử lý `OptimisticLockException` hoặc exception đã được chuyển đổi tương ứng.
+This is an illustrative example; in a real application, ensure the version check and update happen inside the same transaction to prevent race conditions. When using JPA `@Version`, you can rely on the persistence provider's optimistic locking and handle `OptimisticLockException` or its translated equivalent.
 
-Khi có xung đột, subflow nên chuyển đến state giải thích rằng dữ liệu đã thay đổi và yêu cầu người dùng tải lại hoặc so sánh trước khi ghi đè. Không nên âm thầm dùng dữ liệu cũ để ghi đè cập nhật mới.
+On conflict, the subflow should transition to a state explaining that the data changed and prompting the user to reload or compare before overwriting. Never silently overwrite newer updates with stale data.
 
-## 9. Bảo mật khi truyền ID hoặc object
+## 9. Security when passing IDs or objects
 
-ID không phải bằng chứng người dùng có quyền truy cập tài nguyên. Người dùng có thể sửa tham số, gửi ID của bản ghi khác hoặc dùng một execution key cũ. Vì vậy, service tải dữ liệu cần kiểm tra quyền theo principal hiện tại.
+An ID is not proof that a user is allowed to access a resource. A user might tamper with parameters, submit another record's ID, or reuse an old execution key. Therefore, the service loading the data must enforce authorization against the current principal.
 
-Tương tự, object được truyền từ flow cha không tự động đáng tin cậy. Dữ liệu đó có thể được tạo từ form người dùng, đã cũ hoặc đã bị thay đổi trong flow trước đó. Trước khi thực hiện thao tác quan trọng, service vẫn phải kiểm tra các quy tắc nghiệp vụ và quyền tương ứng.
+Similarly, an object passed from a parent flow is not automatically trustworthy. It may have come from user forms, grown stale, or been altered earlier in the flow. Before executing sensitive operations, the service must still validate business rules and permissions.
 
-Một số nguyên tắc:
+Key principles:
 
-- Chỉ đưa qua ranh giới flow những trường dữ liệu subflow thực sự cần.
-- Không truyền password, access token hoặc thông tin xác thực trong object flow.
-- Khi nhận ID, tải bản ghi qua service có kiểm tra quyền sở hữu/quyền thao tác.
-- Không tin các trường nhạy cảm trong DTO như `ownerId`, `role`, `price` nếu người dùng có thể gửi chúng từ form.
-- Dùng allowlist các trường được phép chỉnh sửa; không bind trực tiếp toàn bộ entity.
-- Kiểm tra lại trạng thái nghiệp vụ ở thời điểm ghi, kể cả khi đã kiểm tra lúc bắt đầu subflow.
+- Pass only the fields the subflow genuinely needs across the flow boundary.
+- Never put passwords, access tokens, or credentials inside flow objects.
+- When receiving an ID, load the record through a service that verifies ownership/action permissions.
+- Never trust sensitive fields inside a DTO such as `ownerId`, `role`, or `price` if users can submit them from forms.
+- Use an allowlist of editable fields; never bind an entire entity directly.
+- Re-verify business state at write time, even if it was already checked when the subflow started.
 
-Flow input là cơ chế truyền dữ liệu trong ứng dụng, không phải ranh giới bảo mật. Ranh giới bảo mật vẫn nằm ở xác thực, phân quyền và kiểm tra nghiệp vụ tại service.
+Flow input is an application data-passing mechanism, not a security boundary. Security boundaries remain authentication, authorization, and business validation in the service layer.
 
-## 10. Tính bền vững của object trong flow execution
+## 10. Persistence of objects in a flow execution
 
-Spring Web Flow có thể lưu snapshot execution để khôi phục flow giữa các request. Nếu ứng dụng dùng repository hoặc môi trường triển khai yêu cầu serialization, object nằm trong flow scope phải tương thích với cơ chế lưu trữ đó.
+Spring Web Flow can save execution snapshots to restore flows across requests. If the application uses a repository or deployment environment requiring serialization, objects in flow scope must be compatible with that storage mechanism.
 
-Đặc biệt, tránh đưa vào scope:
+In particular, avoid placing into scope:
 
-- Connection, stream hoặc tài nguyên hệ thống đang mở.
-- Entity graph quá lớn hoặc proxy phụ thuộc persistence context.
-- Đối tượng giữ tham chiếu đến service, request hoặc servlet container.
-- Object không thể serialize trong cấu hình repository cần serialize.
-- Dữ liệu nhạy cảm không cần thiết cho các bước tiếp theo.
+- Open connections, streams, or system resources.
+- Oversized entity graphs or proxies tied to a persistence context.
+- Objects holding references to services, requests, or the servlet container.
+- Non-serializable objects under repositories that require serialization.
+- Sensitive data unnecessary for subsequent steps.
 
-Nếu phải giữ dữ liệu qua nhiều request, ưu tiên DTO nhỏ, có cấu trúc ổn định và chỉ chứa các giá trị cần thiết. Với tài nguyên bên ngoài, lưu ID hoặc handle có thể tải lại; mở và đóng tài nguyên trong một action ngắn thay vì giữ nó trong flow scope.
+If data must survive across multiple requests, prefer small DTOs with stable structure containing only essential values. For external resources, store an ID or reloadable handle; open and close resources within a short action rather than holding them in flow scope.
 
-Khi dùng repository lưu execution ở session, các object vẫn cần có vòng đời hợp lý và không được giữ tài nguyên mở. Khi dùng môi trường cluster hoặc repository có lưu trữ bền vững, cần kiểm tra yêu cầu serialization, class compatibility và khả năng khôi phục sau khi ứng dụng được triển khai phiên bản mới.
+Even with session-backed execution repositories, objects must still have clean lifecycles and hold no open resources. In clustered environments or persistent repositories, verify serialization requirements, class compatibility, and recovery across application deployments.
 
-## 11. Kiểm thử hợp đồng input/output
+## 11. Testing input/output contracts
 
-Kiểm thử ranh giới flow nên xác nhận cả dữ liệu đầu vào, kết quả đầu ra và quyền sở hữu dữ liệu.
+Tests across flow boundaries should verify inputs, outputs, and data ownership.
 
-| Kịch bản | Điều cần xác minh |
+| Scenario | What to verify |
 |---|---|
-| Truyền object hợp lệ | Subflow nhận đúng dữ liệu cần thiết |
-| Subflow chỉnh sửa bản sao DTO | Flow cha chỉ nhận thay đổi khi output được trả về và ánh xạ |
-| Subflow bị hủy | Flow cha không áp dụng các thay đổi chưa xác nhận |
-| Truyền ID không tồn tại | Subflow đi đến nhánh not-found phù hợp |
-| Người dùng không có quyền với ID | Service từ chối và không tiết lộ dữ liệu trái phép |
-| Dữ liệu thay đổi trong lúc chỉnh sửa | Xung đột version được phát hiện và xử lý |
-| Output bị thiếu | Flow cha có nhánh xử lý hoặc hợp đồng yêu cầu output bắt buộc được kiểm tra |
-| Execution được khôi phục | Object trong scope có thể được khôi phục theo repository đã cấu hình |
+| Pass valid object | Subflow receives the exact required data |
+| Subflow edits a DTO copy | Parent sees changes only when outputs are returned and mapped |
+| Subflow cancelled | Parent does not apply uncommitted changes |
+| Pass nonexistent ID | Subflow transitions to the appropriate not-found branch |
+| User lacks permission for ID | Service denies access without leaking unauthorized data |
+| Data changes during editing | Version conflict is detected and handled |
+| Missing output | Parent handles it or required-output contract is enforced |
+| Execution restored | Scoped objects restore cleanly under the configured repository |
 
-Ở mức unit test, kiểm thử service tải dữ liệu, kiểm tra quyền và cập nhật version. Ở mức flow test, khởi chạy flow cha, truyền input cho subflow, phát event kết thúc và kiểm tra output mà flow cha nhận được. Nếu dùng DTO copy, hãy xác minh thao tác hủy không làm thay đổi dữ liệu gốc.
+At the unit level, test services for loading data, checking permissions, and updating versions. At the flow level, launch the parent flow, pass input into the subflow, trigger ending events, and assert the outputs the parent receives. When using DTO copies, verify cancellation leaves original data untouched.
 
-Một bài kiểm thử quan trọng là thay đổi object trong subflow rồi kết thúc bằng event hủy. Flow cha phải giữ dữ liệu trước đó. Sau đó chạy lại với event lưu thành công và xác minh chỉ các trường được phép mới được áp dụng.
+An important test mutates the object inside the subflow and ends with a cancel event: the parent flow must retain its previous data. Then run again with a successful save event and verify only allowed fields are applied.
 
-## 12. Những lỗi thiết kế thường gặp
+## 12. Common design mistakes
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Truyền toàn bộ entity graph vào subflow | Scope nặng, phụ thuộc persistence và có thể gặp lazy loading | Truyền ID hoặc DTO tối thiểu |
-| Nghĩ input object tự động được clone | Thay đổi trong subflow có thể ảnh hưởng object cha | Dùng bản sao rõ ràng nếu cần cô lập |
-| Chỉ truyền ID nhưng không kiểm tra quyền | Người dùng có thể truy cập tài nguyên của người khác | Kiểm tra quyền trong service khi tải và cập nhật |
-| Trả toàn bộ entity qua output | Flow cha phụ thuộc cấu trúc nội bộ của subflow | Trả ID hoặc DTO kết quả nhỏ |
-| Subflow sửa object nhưng không có hợp đồng output | Kết quả phụ thuộc vào chia sẻ tham chiếu ngầm | Khai báo output và mapping rõ ràng |
-| Dùng entity cũ để ghi đè dữ liệu mới | Mất cập nhật của người dùng khác | Dùng version/optimistic locking |
-| Đưa service hoặc connection vào flow scope | Khó lưu và khôi phục execution | Chỉ lưu dữ liệu; lấy bean từ Spring và quản lý tài nguyên theo thao tác |
-| Bind trực tiếp mọi trường của entity | Người dùng có thể sửa trường nhạy cảm | Dùng DTO và allowlist trường cập nhật |
+| Passing an entire entity graph into a subflow | Heavy scope, persistence coupling, and lazy-loading failures | Pass an ID or minimal DTO |
+| Assuming input objects are cloned automatically | Subflow edits can mutate parent objects | Make an explicit copy when isolation is needed |
+| Passing an ID without permission checks | Users can access other users' resources | Enforce authorization in services on load and update |
+| Returning an entire entity via output | Parent couples to subflow's internal structure | Return an ID or small result DTO |
+| Subflow mutates object without an output contract | Outcome relies on implicit reference sharing | Declare explicit outputs and mappings |
+| Overwriting newer state with a stale entity | Lost updates from concurrent users | Use version / optimistic locking |
+| Putting services or connections in flow scope | Hard to serialize and restore executions | Store data only; obtain Spring beans and manage resources per action |
+| Binding all entity fields directly | Users can modify sensitive fields | Use DTOs and an editable field allowlist |
 
-## 13. Thực hành: tách subflow chỉnh sửa đặt chỗ
+## 13. Practice exercise: extracting a booking-edit subflow
 
-Hãy tạo một flow cha quản lý đặt chỗ và subflow `bookingEditor` để chỉnh sửa thông tin.
+Build a parent flow managing bookings and a `bookingEditor` subflow to edit details.
 
-1. Trong flow cha, có `bookingId` và gọi subflow `bookingEditor`.
-2. Trước tiên, triển khai phiên bản truyền ID: subflow nhận `bookingId`, tải dữ liệu qua service và kiểm tra quyền.
-3. Tạo DTO `BookingEditForm` chỉ gồm các trường người dùng được phép sửa và một trường version.
-4. Khi lưu, service kiểm tra version rồi cập nhật entity trong transaction.
-5. Subflow trả output `bookingId` và event `saved` khi lưu thành công.
-6. Khi người dùng hủy, subflow kết thúc bằng event `cancelled` mà không cập nhật entity.
-7. Viết kiểm thử chứng minh dữ liệu không thay đổi khi hủy.
-8. Tạo thêm phiên bản truyền object DTO từ flow cha để so sánh số lần tải dữ liệu và cách quản lý thay đổi.
-9. Mở hai flow chỉnh sửa cùng một bản ghi, lưu từ flow thứ nhất rồi thử lưu từ flow thứ hai để quan sát optimistic locking.
-10. Thử truyền một ID không thuộc người dùng hiện tại và xác minh service từ chối truy cập.
+1. In the parent flow, have `bookingId` and invoke subflow `bookingEditor`.
+2. First, implement the pass-by-ID version: the subflow receives `bookingId`, loads data via a service, and enforces permissions.
+3. Create a `BookingEditForm` DTO containing only user-editable fields and a version field.
+4. On save, the service verifies the version and updates the entity in a transaction.
+5. The subflow returns output `bookingId` and event `saved` upon success.
+6. When the user cancels, the subflow ends with event `cancelled` without updating the entity.
+7. Write tests proving data remains unchanged on cancellation.
+8. Also build a pass-by-DTO version from the parent flow to compare database load counts and mutation management.
+9. Open two edit flows for the same record, save from the first, then try saving from the second to observe optimistic locking.
+10. Try passing an ID not owned by the current user and verify the service denies access.
 
-Sau khi thực hành, hãy tự trả lời:
+After completing the exercise, answer for yourself:
 
-- Khi nào truyền object giúp đơn giản hóa subflow?
-- Vì sao mapping object không đồng nghĩa với deep copy?
-- Truyền ID giúp kiểm tra dữ liệu và quyền truy cập tại thời điểm nào?
-- DTO khác entity ở điểm nào khi dùng để bind form?
-- Vì sao cần version khi người dùng có thể chỉnh sửa cùng một bản ghi đồng thời?
-- Subflow nên trả toàn bộ object hay chỉ trả dữ liệu cần thiết cho flow cha?
+- When does passing an object simplify a subflow?
+- Why does object mapping not equate to a deep copy?
+- At what point does passing an ID help verify data and access permissions?
+- How does a DTO differ from an entity when used for form binding?
+- Why is a version needed when users can edit the same record concurrently?
+- Should a subflow return the entire object or only the data the parent needs?
 
-## 14. Ghi nhớ
+## 14. Key takeaways
 
-Ranh giới giữa flow cha và subflow cần một hợp đồng input/output rõ ràng. Truyền object phù hợp khi dữ liệu nhỏ, đã được chuẩn bị và quyền sở hữu thay đổi được xác định. Truyền ID phù hợp khi subflow cần tải trạng thái hiện hành, kiểm tra quyền hoặc chỉ cần tham chiếu đến tài nguyên bền vững. DTO là lựa chọn hữu ích khi subflow cần dữ liệu để hiển thị và chỉnh sửa mà không nên thao tác trực tiếp trên entity.
+The boundary between a parent flow and a subflow requires an explicit input/output contract. Passing an object works well when data is small, already prepared, and mutation ownership is clear. Passing an ID works well when the subflow must load current state, check permissions, or needs only a reference to a durable resource. DTOs are a great fit when a subflow needs data to display and edit without touching entities directly.
 
-Đừng dựa vào việc object được chia sẻ ngầm hoặc giả định input tự tạo bản sao. Hãy ánh xạ output rõ ràng, kiểm tra quyền trong service, xử lý xung đột cập nhật và chỉ giữ dữ liệu cần thiết trong flow scope. Những nguyên tắc này giúp các flow trong **SPRING_WEB_FLOW** có thể tái sử dụng, kiểm thử độc lập và phối hợp an toàn qua các ranh giới dữ liệu.
+Never rely on implicit object sharing or assume inputs are copied automatically. Map outputs explicitly, enforce permissions in services, handle update conflicts, and keep only essential data in flow scope. These practices make flows in **SPRING_WEB_FLOW** reusable, independently testable, and safe across data boundaries.

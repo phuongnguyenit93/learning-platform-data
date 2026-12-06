@@ -1,103 +1,103 @@
-# Tạo môi trường xem trước bằng Pull Request generator
+# Creating Preview Environments with the Pull Request Generator
 
-## Mục tiêu và tình huống mở đầu
+## Objective and Opening Scenario
 
-Khi một pull request thay đổi giao diện hoặc cấu hình triển khai, reviewer thường cần xem ứng dụng chạy trước khi merge. Dùng chung một môi trường test cho mọi nhánh dễ gây ghi đè: người thử PR này có thể đang nhìn phiên bản của PR khác.
+When a pull request changes UI or deployment configuration, reviewers often need to inspect the running application before merging. Sharing a single test environment across all branches easily causes overwrites: someone testing one PR might end up looking at another PR's version.
 
-Pull Request generator giúp ApplicationSet phát hiện các PR phù hợp và sinh một Application cho mỗi PR. Mỗi Application có thể trỏ tới commit của PR và triển khai vào một namespace riêng. Khi PR không còn thỏa điều kiện, tập Application được sinh sẽ thay đổi theo policy quản lý.
+The Pull Request generator enables ApplicationSet to detect eligible PRs and generate one Application per PR. Each Application can point to the PR's commit and deploy into its own namespace. When a PR no longer meets the criteria, the generated Application set changes according to management policy.
 
-Bài học thuộc phạm vi DEVOPS_ARGO_CD: dùng Git làm nguồn trạng thái mong muốn, Argo CD phân phối ứng dụng Kubernetes và đối soát với cluster. Mục tiêu là tạo preview có định danh rõ, kiểm tra đúng commit và dọn được tài nguyên khi vòng đời PR kết thúc.
+This lesson falls within the scope of DEVOPS_ARGO_CD: using Git as the source of desired state, Argo CD distributing Kubernetes applications and reconciling against clusters. The goal is creating clearly identified previews, verifying the exact commit, and cleaning up resources when the PR lifecycle ends.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Giải thích vai trò của PR generator, CI và application controller.
-- Chọn PR bằng label và filter theo đúng ngữ nghĩa.
-- Đặt tên Application/namespace ổn định theo số PR.
-- Dùng `head_sha` để xác định commit source được triển khai.
-- Tách credential SCM API, credential Git và credential cluster.
-- Thực hành tạo, cập nhật, xem và dọn một preview lab.
-- Nhận diện rủi ro từ fork, mã chưa tin cậy, dữ liệu thật và cleanup.
-- Chẩn đoán lỗi ở đúng tầng thay vì coi mọi môi trường chưa sẵn sàng là lỗi generator.
+- Explain the roles of the PR generator, CI, and the application controller.
+- Select PRs using labels and filters with exact semantics.
+- Name Applications/namespaces stably by PR number.
+- Use `head_sha` to pin the deployed source commit.
+- Separate SCM API credentials, Git credentials, and cluster credentials.
+- Practice creating, updating, inspecting, and cleaning up a lab preview.
+- Identify risks from forks, untrusted code, real data, and cleanup.
+- Diagnose failures at the right layer instead of blaming the generator for every unready environment.
 
-Các manifest, URL và kết quả kỳ vọng trong bài phục vụ môi trường lab. Bài không khẳng định đã tạo PR hoặc chạy các lệnh trên một hệ thống cụ thể.
+Manifests, URLs, and expected results in this lesson are for lab environments. This lesson does not claim PRs were created or commands were run on a specific system.
 
-## 1. PR generator làm gì trong chuỗi preview?
+## 1. What does the PR generator do in a preview pipeline?
 
-### 1.1. Phát hiện PR và tạo tham số
+### 1.1. Discover PRs and generate parameters
 
-PR generator gọi API của SCM provider để lấy các PR/MR phù hợp với cấu hình. Các tham số như số PR, branch và head SHA được đưa vào template ApplicationSet.
+The PR generator calls the SCM provider's API to fetch PRs/MRs matching its configuration. Parameters such as PR number, branch, and head SHA are fed into the ApplicationSet template.
 
 ~~~mermaid
 flowchart TB
-    A[Pull request và metadata SCM] --> B[PR generator]
-    B --> C[Tham số number, branch, head_sha]
-    C --> D[Template ApplicationSet]
-    D --> E[Application của PR]
-    E --> F[Argo CD đọc source]
-    F --> G[Sync vào vùng preview]
-    H[CI build và kiểm tra] --> I[Artifact hoặc image]
+    A[Pull request and SCM metadata] --> B[PR generator]
+    B --> C[Parameters number, branch, head_sha]
+    C --> D[ApplicationSet template]
+    D --> E[PR Application]
+    E --> F[Argo CD reads source]
+    F --> G[Sync into preview area]
+    H[CI build and checks] --> I[Artifact or image]
     I --> G
 ~~~
 
-Generator phát hiện PR. Nó không tự build image, chạy unit test, tạo database hay chứng minh ứng dụng đã sẵn sàng. [Pull Request generator](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Generators-Pull-Request/).
+The generator discovers PRs. It does not build images, run unit tests, create databases, or prove the application is ready. [Pull Request generator](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Generators-Pull-Request/).
 
-### 1.2. Tách ba kết quả
+### 1.2. Separate three outcomes
 
-| Kết quả | Bằng chứng cần xem |
+| Outcome | Evidence to inspect |
 |---|---|
-| PR được chọn | Danh sách PR/metadata và output generator |
-| Application được sinh đúng | Tên, project, source SHA và destination của child |
-| Preview hoạt động | Sync, health, workload, nội dung ứng dụng và đường truy cập |
+| PR selected | PR/metadata list and generator output |
+| Application generated right | Child name, project, source SHA, and destination |
+| Preview working | Sync, health, workloads, app content, and access path |
 
-Có Application chưa đồng nghĩa có preview chạy được. Có Deployment Ready cũng chưa chắc ứng dụng đang dùng artifact đúng commit nếu image được chọn độc lập với source manifest.
+Having an Application does not equate to having a working preview. Having a Ready Deployment also does not guarantee the app runs the right commit's artifact if image selection is independent of source manifests.
 
-### 1.3. Preview không phải deployment production thu nhỏ một cách tự động
+### 1.3. A preview is not an automatically scaled-down production deployment
 
-Môi trường preview cần phạm vi riêng về dữ liệu, danh tính và tài nguyên. Không sao chép toàn bộ secret production hoặc dùng chung database ghi được chỉ để preview giống thật hơn.
+Preview environments need their own scope for data, identities, and resources. Do not copy full production secrets or share a writable database just to make previews feel more realistic.
 
-Một namespace riêng giúp tách tên tài nguyên, nhưng không tự tạo ranh giới đủ cho mọi loại mã không tin cậy. Credential, admission, Pod policy, network và các dịch vụ ngoài cluster vẫn cần được thiết kế.
+A dedicated namespace isolates resource names, yet does not by itself create a sufficient boundary for all untrusted code. Credentials, admission, Pod policies, networking, and external services still must be designed.
 
-## 2. Hợp đồng vòng đời của preview
+## 2. Lifecycle contract of a preview
 
-Một mô hình cơ bản:
+A basic model:
 
 ~~~text
-PR mở và thỏa điều kiện
-  → Có bộ tham số
-  → Có Application mong muốn
-  → Sync theo policy
-  → Preview sẵn sàng nếu các bước triển khai thành công
+PR opens and meets criteria
+  → Parameter set exists
+  → Desired Application exists
+  → Syncs per policy
+  → Preview ready if deployment steps succeed
 
-PR có commit mới
-  → head_sha thay đổi
-  → Application giữ định danh, revision được cập nhật
-  → Preview chuyển commit theo policy sync
+PR receives a new commit
+  → head_sha changes
+  → Application keeps identity, revision updates
+  → Preview moves to new commit per sync policy
 
-PR đóng hoặc không còn thỏa điều kiện
-  → Không còn Application đó trong tập sinh
-  → Child được xử lý theo delete policy
-  → Workload được xử lý theo finalizer/vòng đời
-  → Namespace và dịch vụ ngoài được dọn theo owner riêng
+PR closes or stops meeting criteria
+  → Application no longer in generated set
+  → Child handled per delete policy
+  → Workloads handled per finalizers/lifecycle
+  → Namespace and external services cleaned up by separate owner
 ~~~
 
-Đây là hợp đồng cần kiểm chứng. Việc bỏ label có thể ảnh hưởng vòng đời tương tự PR không còn thuộc tập; nó không phải nút pause vô hại cho mọi cấu hình.
+This is the contract to verify. Removing a label can affect lifecycle just like leaving the set; it is not a harmless pause button across all configurations.
 
-Cần quyết định từ đầu:
+Decide up front:
 
-- Preview có tự sync không?
-- Ai cho phép một PR tham gia preview?
-- Commit mới có cần xét lại quyền tham gia không?
-- Child có được xóa khi PR đóng không?
-- Workload, namespace, PVC và tài nguyên ngoài cluster do ai dọn?
-- Preview được giữ tối đa bao lâu nếu SCM hoặc cleanup lỗi?
+- Will previews auto-sync?
+- Who authorizes a PR to join preview?
+- Must new commits re-evaluate participation approval?
+- Should children be deleted when PRs close?
+- Who cleans up workloads, namespaces, PVCs, and external resources?
+- What is the maximum lifetime of a preview if SCM or cleanup fails?
 
-## 3. Chọn PR bằng label và filter
+## 3. Selecting PRs by labels and filters
 
-### 3.1. Ví dụ GitHub
+### 3.1. GitHub example
 
-Bài dùng GitHub để minh họa. Các provider khác có field, state và credential riêng; không chép nguyên cấu hình GitHub sang GitLab rồi chỉ đổi tên khối.
+This lesson uses GitHub for illustration. Other providers have distinct fields, states, and credentials; do not copy a GitHub block to GitLab and merely rename the section.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 pullRequest:
@@ -109,13 +109,13 @@ pullRequest:
   requeueAfterSeconds: 180
 ~~~
 
-Với GitHub, label list chọn các PR có đủ nhãn được yêu cầu theo cơ chế tài liệu. Các phiên bản có thêm lựa chọn excluded labels cần được đối chiếu với CRD và controller trước khi dùng.
+For GitHub, the `labels` list selects PRs carrying all required labels per documented behavior. Versions supporting `excludedLabels` or similar options must be verified against your CRD and controller before use.
 
-Nếu không đặt label/filter, tập PR được xem xét có thể rộng hơn ý định. Hãy xác định rõ nguồn PR đáng tin thay vì triển khai mọi PR công khai.
+Without labels/filters, the evaluated PR set may be broader than intended. Explicitly identify trusted PR sources instead of deploying every public PR.
 
-### 3.2. Điều kiện trong một filter và giữa nhiều filter
+### 3.2. Conditions within one filter vs. across multiple filters
 
-Ví dụ yêu cầu branch nguồn bắt đầu bằng preview/ và branch đích là main:
+Example requiring source branch starting with `preview/` and target branch `main`:
 
 ~~~yaml
 filters:
@@ -123,32 +123,32 @@ filters:
     targetBranchMatch: '^main$'
 ~~~
 
-Hai điều kiện trong cùng filter cần cùng thỏa. Nếu tách thành hai phần tử filter, có thể thành lựa chọn OR giữa các filter theo cơ chế được tài liệu mô tả:
+Both conditions inside the same filter must match. Splitting them into two filter items can turn them into an OR choice across filters per documented behavior:
 
 ~~~yaml
-# Không tương đương với ví dụ phía trên
+# Not equivalent to the example above
 filters:
   - branchMatch: '^preview/.*$'
   - targetBranchMatch: '^main$'
 ~~~
 
-Không copy một ví dụ nhiều dòng rồi mặc định tất cả điều kiện được AND toàn bộ.
+Do not copy a multi-line example assuming all conditions are ANDed globally.
 
-Branch/title match là regex của cơ chế filter, không phải glob thư mục Git. Dùng anchor khi cần so khớp toàn bộ giá trị. Một title chứa từ được duyệt cũng không phải bằng chứng nội dung PR đã được phê duyệt.
+Branch/title matching uses filter regexes, not Git directory globs. Use anchors when matching the full value. A title containing an approved word is also not proof that PR contents were approved.
 
-### 3.3. Label là điều kiện tham gia, không tự là approval cho mọi commit
+### 3.3. A label is an opt-in condition, not blanket approval for future commits
 
-PR được gắn label preview rồi nhận commit mới có thể vẫn giữ label. Nếu môi trường tự sync theo head SHA, commit mới có thể được triển khai mà không có một lần chấp thuận nhãn mới.
+A PR granted the `preview` label can receive new commits while keeping that label. If the environment auto-syncs to `head_sha`, new commits can deploy without a fresh label approval.
 
-Do đó, nếu label được dùng làm cổng cho mã chưa tin cậy, cần cơ chế xét lại theo **SHA cụ thể** hoặc quy trình đáng tin cậy tương ứng. Chỉ hạn chế ai gắn label chưa giải quyết đầy đủ vòng đời commit sau đó.
+Therefore, if labels gate untrusted code, you need a review mechanism tied to **specific SHAs** or an equivalent trusted workflow. Restricting who can apply labels alone does not cover subsequent commit lifecycles.
 
-PR generator không mặc định chờ mọi CI check thành công chỉ vì repository có required checks để merge. Merge gate và preview deployment gate là hai việc khác nhau.
+The PR generator does not automatically wait for all CI checks to pass simply because the repository requires checks to merge. Merge gates and preview deployment gates are two separate things.
 
-## 4. Chọn định danh và revision
+## 4. Choosing identity and revision
 
-### 4.1. Dùng số PR để giữ tên ổn định
+### 4.1. Use PR number for stable names
 
-Ví dụ:
+Example:
 
 ~~~yaml
 metadata:
@@ -158,44 +158,44 @@ spec:
     namespace: 'demo-pr-{{.number}}'
 ~~~
 
-Khi PR 42 có commit mới, Application vẫn là demo-pr-42. Revision thay đổi thay vì tạo một Application mới cho mỗi commit.
+When PR 42 gets a new commit, the Application stays `demo-pr-42`. Its revision updates instead of creating a brand-new Application per commit.
 
-Không nên đưa head SHA vào tên nếu mục tiêu là một môi trường được cập nhật liên tục cho mỗi PR. Mỗi SHA làm tên đổi có thể tạo nhiều tài nguyên mới và cleanup phức tạp.
+Do not include `head_sha` in the name if the goal is one continuously updated environment per PR. Changing names on every SHA creates many new resources and complicates cleanup.
 
-Số PR chỉ duy nhất trong phạm vi repository/provider tương ứng. Nếu nhiều repository dùng chung hệ thống, thêm tiền tố ổn định đủ phân biệt.
+PR numbers are unique only within their repository/provider scope. If multiple repositories share a system, add a stable distinguishing prefix.
 
-### 4.2. Không dùng branch thô làm mọi loại tên
+### 4.2. Do not use raw branch names for every identifier
 
-Branch có thể chứa dấu chéo, ký tự hoặc độ dài không phù hợp tên Kubernetes/hostname. PR generator có tham số slug theo khả năng phiên bản, nhưng chuẩn hóa có thể tạo trùng hoặc làm mất ý nghĩa.
+Branch names can contain slashes, special characters, or lengths invalid for Kubernetes/hostname names. PR generator offers slug parameters depending on version capabilities, though normalization can create collisions or lose clarity.
 
-Số PR cộng tiền tố repository thường dễ quản lý hơn cho namespace. Branch/title có thể giữ trong annotation để hỗ trợ quan sát, sau khi đánh giá dữ liệu được đưa vào metadata.
+PR number plus repository prefix is usually easier to manage for namespaces. Branch/title can go into annotations for observability after evaluating what data enters metadata.
 
-### 4.3. Head SHA xác định commit source
+### 4.3. Head SHA pins the source commit
 
 ~~~yaml
 source:
   targetRevision: '{{.head_sha}}'
 ~~~
 
-Head SHA là commit đầu PR mà generator quan sát. Khi có push mới, nó thay đổi theo dữ liệu SCM.
+Head SHA is the PR's head commit observed by the generator. When new commits are pushed, it updates per SCM data.
 
-Điều này giúp gắn source manifest với một commit cụ thể. Nó không chứng minh commit đó có build thành công hay image tag đã trỏ đúng artifact.
+This ties source manifests to a specific commit. It does not prove that commit built cleanly or that image tags point to the matching artifact.
 
-Với fork, repoURL và khả năng fetch SHA cần được kiểm chứng theo provider, cách Argo CD đọc repository và credential. Không mặc định một head SHA từ fork luôn fetch được qua repoURL của base repository trong mọi môi trường.
+For forks, `repoURL` and ability to fetch the SHA must be verified per provider, Argo CD repo reading method, and credentials. Do not assume a fork's `head_sha` can always be fetched via the base repository's `repoURL` in every environment.
 
-Bài lab giới hạn PR từ branch trong repository do nhóm kiểm soát. Hỗ trợ fork cần một thiết kế nguồn/credential và ranh giới tin cậy riêng.
+This lab restricts PRs to branches inside a team-controlled repository. Supporting forks requires its own source/credential design and trust boundary.
 
-## 5. Ba loại credential không thay thế nhau
+## 5. Three non-interchangeable credential types
 
-| Credential | Mục đích |
+| Credential | Purpose |
 |---|---|
-| SCM API token hoặc GitHub App | Liệt kê PR và metadata qua API |
-| Repository credential của Argo CD | Fetch Git/chart/source của Application |
-| Cluster credential/danh tính triển khai | Tạo hoặc cập nhật tài nguyên Kubernetes |
+| SCM API token or GitHub App | List PRs and metadata via API |
+| Argo CD repository credential | Fetch Git/chart/Application source |
+| Cluster credential / deployment identity | Create or update Kubernetes resources |
 
-SCM API token đọc được PR không đồng nghĩa repo-server fetch source riêng tư được. Repository clone được cũng không đồng nghĩa generator có quyền liệt kê PR.
+An SCM API token that reads PRs does not mean repo-server can fetch private sources. Being able to clone a repository also does not mean the generator has permission to list PRs.
 
-Trong ví dụ:
+In the example:
 
 ~~~yaml
 tokenRef:
@@ -203,37 +203,37 @@ tokenRef:
   key: token
 ~~~
 
-Secret đó phải được nền tảng cấp bằng cơ chế quản lý bí mật đã chọn trong phạm vi namespace/controller tương ứng. Không commit token thật vào Git hoặc đưa token vào URL.
+That Secret must be provisioned by the platform via the chosen secret management mechanism within the corresponding controller namespace/scope. Never commit real tokens to Git or embed tokens in URLs.
 
-Chọn quyền API tối thiểu phù hợp với provider và loại token; kiểm tra việc token hết hạn, bị thu hồi hoặc không còn truy cập được repository. Nếu dùng GitHub App, dùng field và định dạng Secret được phiên bản hỗ trợ, không khai báo đồng thời nhiều cơ chế rồi đoán cơ chế nào thắng.
+Select minimal API permissions suited to the provider and token type; plan for token expiration, revocation, or lost repository access. If using a GitHub App, use the Secret fields and format supported by your version without declaring multiple mechanisms simultaneously and guessing which wins.
 
-Không có token có thể dẫn tới request anonymous, giới hạn tần suất thấp hơn và chỉ thấy nguồn công khai theo provider. Đây không phải cấu hình chung cho mọi preview riêng tư. [Repository credential của Argo CD](https://argo-cd.readthedocs.io/en/stable/user-guide/private-repositories/).
+Omitting a token can result in anonymous requests, tighter rate limits, and visibility restricted to public sources per provider. That is not a general setup for private previews. [Argo CD repository credentials](https://argo-cd.readthedocs.io/en/stable/user-guide/private-repositories/).
 
-## 6. Lab: preview HTTP cho một PR nội bộ
+## 6. Lab: HTTP preview for an internal PR
 
-### 6.1. Phạm vi và điều kiện
+### 6.1. Scope and preconditions
 
-Dùng cluster lab không có dữ liệu production, Argo CD có ApplicationSet và một repository GitHub do nhóm kiểm soát.
+Use a lab cluster with no production data, Argo CD with ApplicationSet, and a GitHub repository controlled by your team.
 
-Chuẩn bị:
+Prepare:
 
-- Repository thật thay example/preview-lab.
-- Nhánh main và một branch preview/hello.
-- ApplicationSet manifest nằm ở nguồn do nền tảng quản lý, không cho PR workload tự sửa nó.
-- SCM API credential đọc PR nếu cần.
-- Repository credential riêng nếu source là private.
-- Context Kubernetes platform-lab và Argo CD context lab đúng môi trường.
-- Cách tạo namespace preview bởi nền tảng.
-- Project và admission hạn chế workload preview.
-- Không có tài nguyên trùng tên của bài.
+- Real repository replacing `example/preview-lab`.
+- `main` branch and a `preview/hello` branch.
+- ApplicationSet manifest in a platform-managed source, preventing workload PRs from editing it.
+- SCM API credential to read PRs if needed.
+- Separate repository credential if source is private.
+- Kubernetes context `platform-lab` and Argo CD context `lab` pointing to the right environment.
+- Platform-driven preview namespace provisioning.
+- Project and admission restricting preview workloads.
+- No conflicting existing lab resources.
 
-Lab bắt đầu với manual sync để người học kiểm tra Application đầu ra trước khi chạy workload. Auto-sync sẽ được xem xét ở bước riêng.
+The lab starts with manual sync so learners inspect the output Application before running workloads. Auto-sync is examined in a separate step.
 
-### 6.2. Source workload trong PR
+### 6.2. Workload source inside the PR
 
-Trong repository, đặt `preview/manifests/demo.yaml` gồm ba tài nguyên sau.
+In the repository, place `preview/manifests/demo.yaml` containing the following three resources.
 
-ConfigMap chứa trang preview:
+ConfigMap holding the preview page:
 
 ~~~yaml
 apiVersion: v1
@@ -243,11 +243,11 @@ metadata:
 data:
   index.html: |
     <!doctype html>
-    <html lang="vi">
+    <html lang="en">
       <meta charset="utf-8">
       <title>PR preview lab</title>
-      <h1>Preview của pull request</h1>
-      <p>Nội dung này đến từ commit được Application chọn.</p>
+      <h1>Pull request preview</h1>
+      <p>This content comes from the commit selected by the Application.</p>
     </html>
 ---
 apiVersion: apps/v1
@@ -323,34 +323,34 @@ spec:
       targetPort: http
 ~~~
 
-Các tài nguyên không ghi namespace; mỗi Application dùng namespace riêng theo thiết kế.
+The resources omit `namespace`; each Application uses its own namespace per design.
 
-BusyBox httpd được dùng để phục vụ file tĩnh ở port không đặc quyền trong lab. Lựa chọn image/tag cần được môi trường chấp thuận và kiểm chứng; khi áp dụng thật, dùng artifact và cơ chế pin theo chính sách tổ chức. [Tham chiếu httpd của BusyBox](https://busybox.net/downloads/BusyBox.html).
+BusyBox `httpd` serves static files on an unprivileged port in the lab. Image/tag choices must be approved and verified by your environment; in real deployments, use artifacts and pinning per organizational policy. [BusyBox httpd reference](https://busybox.net/downloads/BusyBox.html).
 
-Lab không build mã ứng dụng. Thay đổi trang HTML giúp quan sát source PR mà không phụ thuộc pipeline build riêng.
+The lab does not build application code. Modifying the HTML page demonstrates PR source tracking without depending on a separate build pipeline.
 
-### 6.3. Mở PR và ghi lại số cùng SHA
+### 6.3. Open a PR and record number plus SHA
 
-Tạo PR từ preview/hello vào main trong repository lab. Đây là thao tác người học thực hiện trên hệ thống của mình, không phải yêu cầu agent gửi thông báo hay tạo PR trong bài.
+Create a PR from `preview/hello` into `main` in the lab repository. This is an action learners perform in their own system, not an instruction for an agent to post notifications or open PRs in the lesson.
 
-Ghi:
+Record:
 
 ~~~text
 Repository:
 PR number:
 Head SHA:
 Target branch:
-Label preview:
-Tác giả và loại nguồn: branch nội bộ đã kiểm soát
+preview label:
+Author and source type: controlled internal branch
 ~~~
 
-Giả sử PR number là 42 cho các lệnh minh họa tiếp theo. Thay bằng số thực tế; không tạo nhầm namespace dựa trên số ví dụ.
+Assume PR number is `42` for the illustrative commands below. Replace with the real number; do not mistakenly create a namespace based on the example number.
 
-Chưa cần bật auto-sync hoặc gắn dữ liệu thật. Nền tảng chuẩn bị namespace dựa trên PR đã xác minh.
+Do not enable auto-sync or attach real data yet. The platform provisions the namespace based on the verified PR.
 
-### 6.4. Nền tảng chuẩn bị namespace
+### 6.4. Platform prepares the namespace
 
-Ví dụ namespace cho PR 42:
+Example namespace for PR 42:
 
 ~~~yaml
 apiVersion: v1
@@ -366,15 +366,15 @@ metadata:
     pod-security.kubernetes.io/warn: restricted
 ~~~
 
-Nhãn PSA và phiên bản tiêu chuẩn cần theo chính sách nền tảng. Latest phù hợp minh họa lab; môi trường vận hành có thể pin phiên bản được kiểm thử.
+PSA labels and standard versions must follow platform policy. `latest` works for lab illustration; operational environments may pin a tested version.
 
-Namespace được tạo và quản lý bởi nền tảng, không nằm trong source PR. Với môi trường thực tế, bổ sung quota, network policy, service account và hạn chế truy cập phù hợp.
+The namespace is created and managed by the platform, not included in PR sources. In real environments, add quotas, network policies, service accounts, and appropriate access controls.
 
-Không đặt credential quản trị hoặc secret production vào namespace. Không coi Restricted là cơ chế giới hạn mọi service account/Secret được tham chiếu; cần policy bổ sung khi mô hình yêu cầu.
+Do not put admin credentials or production secrets into the namespace. Do not treat `restricted` as limiting every referenced service account or Secret; add policies where the model requires them.
 
-### 6.5. Project cố định cho lab
+### 6.5. Fixed project for the lab
 
-Để bài lab chỉ có một PR, project có thể giới hạn chính xác namespace đã chuẩn bị:
+For a single-PR lab, the project can scope exactly to the prepared namespace:
 
 ~~~yaml
 apiVersion: argoproj.io/v1alpha1
@@ -403,15 +403,15 @@ spec:
       kind: ReplicaSet
 ~~~
 
-Thay URL và số PR trước khi áp dụng. Những loại child như Pod/ReplicaSet được liệt kê để hỗ trợ quan sát cùng các ràng buộc của phiên bản.
+Replace URL and PR number before applying. Child kinds such as `Pod`/`ReplicaSet` are listed to support observation alongside your version's constraints.
 
-Khi mở rộng nhiều PR, có thể dùng cơ chế destination được quản lý phù hợp với dải namespace preview. Đừng mở namespace wildcard toàn cluster hoặc cho phép namespace argocd để tránh cập nhật project.
+When scaling to multiple PRs, use a managed destination pattern suited to the preview namespace range. Do not open cluster-wide namespace wildcards or permit the `argocd` namespace just to avoid updating the project.
 
-Project kiểm soát source, destination và loại tài nguyên; không tự chứng minh Pod template hoặc mã PR an toàn. [AppProject](https://argo-cd.readthedocs.io/en/stable/user-guide/projects/).
+The project controls sources, destinations, and resource kinds; it does not prove Pod templates or PR code are safe. [AppProject](https://argo-cd.readthedocs.io/en/stable/user-guide/projects/).
 
 ### 6.6. ApplicationSet
 
-Lưu `pr-preview.yaml`:
+Save `pr-preview.yaml`:
 
 ~~~yaml
 apiVersion: argoproj.io/v1alpha1
@@ -458,43 +458,43 @@ spec:
         namespace: 'demo-pr-{{.number}}'
 ~~~
 
-Những lựa chọn quan trọng:
+Key choices:
 
-- Owner/repo, source repo, path, project và cluster cố định do nền tảng quản lý.
-- Nhãn preview và filter chọn PR.
-- Tên Application/namespace dựa trên số PR.
-- Source revision dựa trên head SHA.
-- Chưa bật child automatic sync.
-- Preserve false phù hợp mục tiêu dọn workload dùng một lần khi child bị xóa; cần kiểm tra finalizer thực tế.
-- Namespace không nằm trong tập workload do child quản lý, nên có vòng đời riêng.
+- Owner/repo, source repo, path, project, and cluster are fixed and platform-managed.
+- The `preview` label and filters select PRs.
+- Application/namespace names derive from PR number.
+- Source revision derives from head SHA.
+- Child automatic sync is not enabled yet.
+- `preserveResourcesOnDeletion: false` fits cleaning up disposable workloads when a child is deleted; check actual finalizers.
+- The namespace is outside the child-managed workload set and therefore has its own lifecycle.
 
-Nếu repo công khai và lab dùng anonymous API, có thể bỏ tokenRef theo thiết kế đã chọn, chấp nhận phạm vi và rate limit tương ứng. Không để tokenRef trỏ tới Secret không tồn tại rồi coi lỗi là không có PR.
+If the repo is public and the lab uses anonymous API calls, you can omit `tokenRef` per design, accepting the corresponding scope and rate limits. Do not leave `tokenRef` pointing to a missing Secret and interpret the error as "no PRs."
 
-### 6.7. Gắn label và preview đầu ra
+### 6.7. Apply label and preview output
 
-Chỉ gắn label preview sau khi đã xác minh PR lab và nguồn nội bộ phù hợp. Nếu parent chưa được áp dụng, có thể dùng generate để kiểm tra tập trước:
+Attach the `preview` label only after verifying the lab PR and internal source are appropriate. If the parent is not applied yet, use `generate` to check the set first:
 
-~~~bash
+```bash
 argocd appset generate pr-preview.yaml --argocd-context lab -o yaml
-~~~
+```
 
-Kỳ vọng một Application demo-pr-42:
+Expect one Application `demo-pr-42`:
 
 ~~~text
 project: preview-lab
-repoURL: đúng repository lab
-targetRevision: đúng head SHA quan sát được
-destination server: cluster lab
+repoURL: exact lab repository
+targetRevision: exact observed head SHA
+destination server: lab cluster
 destination namespace: demo-pr-42
 ~~~
 
-Nếu nhiều PR khác cũng thỏa điều kiện, output có thể có nhiều Application. Không bỏ qua các thành viên đó; thu hẹp nguồn lab hoặc review toàn bộ tập.
+If other PRs also match, output may include multiple Applications. Do not ignore those members; narrow the lab source or review the full set.
 
-Generate không tự build image hoặc tạo namespace. Nó cũng chưa chứng minh source SHA fetch được và workload triển khai thành công. [CLI appset generate](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_appset_generate/).
+`generate` does not build images or create namespaces. It also does not prove the source SHA is fetchable or workloads deploy cleanly. [CLI appset generate](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_appset_generate/).
 
-### 6.8. Áp dụng và sync có kiểm soát
+### 6.8. Controlled apply and sync
 
-Sau khi đã thay placeholder, chuẩn bị namespace/project/credential và xác nhận tập:
+After replacing placeholders, preparing namespace/project/credentials, and confirming the set:
 
 ~~~bash
 kubectl --context platform-lab apply -f pr-preview.yaml
@@ -504,7 +504,7 @@ kubectl --context platform-lab -n argocd get applicationset demo-pr-preview -o y
 kubectl --context platform-lab -n argocd get application demo-pr-42 -o yaml
 ~~~
 
-Đọc owner reference, finalizer và revision. Sau đó:
+Inspect owner reference, finalizers, and revision. Then:
 
 ~~~bash
 argocd app get demo-pr-42 --argocd-context lab
@@ -514,7 +514,7 @@ argocd app diff demo-pr-42 --argocd-context lab
 argocd app sync demo-pr-42 --argocd-context lab
 ~~~
 
-Quan sát workload:
+Observe workloads:
 
 ~~~bash
 kubectl --context platform-lab -n demo-pr-42 get deployment,replicaset,pod,service,configmap
@@ -522,38 +522,38 @@ kubectl --context platform-lab -n demo-pr-42 get deployment,replicaset,pod,servi
 kubectl --context platform-lab -n demo-pr-42 rollout status deployment/preview-web
 ~~~
 
-Nếu cluster đích khác cluster điều khiển, dùng context đích đúng cho các lệnh workload. Không kết luận không có Pod vì đang đọc nhầm cluster.
+If the target cluster differs from the control cluster, use the right target context for workload commands. Do not conclude Pods are missing because you are reading the wrong cluster.
 
-### 6.9. Xem trang qua port-forward
+### 6.9. View the page via port-forward
 
 ~~~bash
 kubectl --context platform-lab -n demo-pr-42 port-forward service/preview-web 8080:80
 ~~~
 
-Mở địa chỉ localhost ở port 8080 trên máy người học. Dừng port-forward sau khi kiểm tra.
+Open `localhost` on port `8080` on the learner's machine. Stop `port-forward` after verifying.
 
-Lab không tạo ingress công khai. Khi triển khai preview URL thật, cần DNS, ingress, TLS, xác thực và giới hạn truy cập phù hợp; không coi hostname được template là đủ để bảo vệ một ứng dụng chưa được merge.
+The lab does not create a public Ingress. When exposing real preview URLs, design DNS, Ingress, TLS, authentication, and access controls; do not treat a templated hostname as sufficient protection for an unmerged application.
 
-## 7. Commit mới và tính đúng của phiên bản preview
+## 7. New commits and accuracy of the preview version
 
-Sửa nội dung HTML trên branch của PR rồi push commit mới. Ghi head SHA mới.
+Edit the HTML content on the PR branch and push a new commit. Record the new head SHA.
 
-Chuỗi quan sát:
+Observation sequence:
 
-1. SCM API thấy head SHA mới.
-2. Generator cập nhật bộ tham số.
-3. Application giữ tên demo-pr-42 nhưng targetRevision đổi.
-4. Argo CD so sánh source mới.
-5. Với lab manual sync, sync lại sau khi đọc diff.
-6. Kiểm tra ConfigMap live và trang hiển thị.
+1. SCM API sees the new head SHA.
+2. Generator updates the parameter set.
+3. Application keeps name `demo-pr-42` while `targetRevision` changes.
+4. Argo CD compares the new source.
+5. In this manual-sync lab, sync again after reading the diff.
+6. Check the live ConfigMap and displayed page.
 
-ConfigMap volume có thời gian cập nhật theo cơ chế Kubernetes; không mặc định trình duyệt sẽ hiển thị ngay trong cùng thời điểm patch. Đối chiếu nội dung ConfigMap, Pod và cache trình duyệt trước khi kết luận dùng sai SHA.
+ConfigMap volumes propagate updates per Kubernetes mechanics; do not assume the browser displays changes at the exact instant of patching. Check ConfigMap content, Pod state, and browser cache before concluding the wrong SHA is used.
 
-Nếu child bật auto-sync, bước triển khai có thể tự diễn ra. Tuy nhiên, label preview cũ có thể vẫn còn sau push. Quy trình tin cậy phải xét commit mới, không chỉ trạng thái label được gắn từ trước.
+If child auto-sync is enabled, deployment happens automatically. However, an old `preview` label can persist after pushes. Trust workflows must evaluate new commits, not only previously applied label state.
 
-## 8. Từ lab manual sync tới preview tự động
+## 8. From manual-sync lab to automated previews
 
-Có thể bổ sung child sync policy sau khi đã kiểm chứng ranh giới:
+You can add child sync policy after boundaries are verified:
 
 ~~~yaml
 spec:
@@ -566,209 +566,209 @@ spec:
           selfHeal: true
 ~~~
 
-Đây là đoạn bổ sung vào template, không phải manifest thay thế. Field enabled cần được hỗ trợ bởi phiên bản; điều chỉnh theo release đúng.
+This snippet extends the template; it is not a standalone manifest replacement. The `enabled` field must be supported by your version; adjust to match your release.
 
-Auto-sync làm thay đổi quan hệ phê duyệt: PR mới hoặc head SHA mới có thể dẫn tới thực thi workload mà không có thao tác sync thủ công. Chỉ bật khi nguồn, admission, credential, dữ liệu và cơ chế gate đáp ứng mô hình tin cậy.
+Auto-sync changes the approval relationship: new PRs or new head SHAs can trigger workload execution without manual sync actions. Enable only when sources, admission, credentials, data, and gating match your trust model.
 
-Tắt selfHeal không phải cách chắc chắn ngăn mọi cập nhật từ source. Nếu cần pause, xử lý đúng child auto-sync và ownership từ ApplicationSet. [Automated sync](https://argo-cd.readthedocs.io/en/stable/user-guide/auto_sync/).
+Disabling `selfHeal` is not a reliable way to block all source updates. When needing a pause, handle child auto-sync and ApplicationSet ownership properly. [Automated sync](https://argo-cd.readthedocs.io/en/stable/user-guide/auto_sync/).
 
-### 8.1. Image của ứng dụng thật
+### 8.1. Real application images
 
-Với ứng dụng có build:
+For applications requiring a build:
 
 ~~~text
 PR head SHA
-  → CI kiểm tra và build
-  → Artifact/image gắn với SHA hoặc digest
-  → Nguồn triển khai tham chiếu artifact đó
-  → Argo CD sync
-  → Health và kiểm thử preview
+  → CI checks and builds
+  → Artifact/image tagged with SHA or digest
+  → Deployment source references that artifact
+  → Argo CD syncs
+  → Preview health and tests
 ~~~
 
-PR generator không chờ image tồn tại chỉ vì template có tag cùng SHA. Nếu Application chạy trước build hoàn tất, có thể gặp ImagePullBackOff hoặc lỗi khác.
+The PR generator does not wait for an image to exist merely because the template references a tag matching the SHA. If the Application runs before the build finishes, `ImagePullBackOff` or other errors can occur.
 
-Cần một cơ chế gate đáng tin theo SHA/artifact hoặc cơ chế cập nhật nguồn triển khai sau build. Không coi một label tồn tại lâu dài là bằng chứng tất cả head SHA tiếp theo đã build và được kiểm tra.
+You need a reliable gate keyed by SHA/artifact or a mechanism updating deployment sources post-build. Do not treat a long-lived label as proof that all subsequent head SHAs built and passed checks.
 
-CI của PR không tin cậy cũng không nên nhận credential quản trị để tự patch Application. Với GitHub Actions, workflow đặc quyền thực thi nội dung PR chưa tin cậy cần được thiết kế theo hướng dẫn bảo mật. [Bảo mật workflow GitHub Actions](https://docs.github.com/en/actions/reference/security/secure-use).
+Untrusted PR CI should also not receive admin credentials to patch Applications directly. With GitHub Actions, privileged workflows processing untrusted PR content must follow security guidance. [GitHub Actions workflow security](https://docs.github.com/en/actions/reference/security/secure-use).
 
-## 9. Polling, webhook và độ trễ
+## 9. Polling, webhooks, and latency
 
 ### 9.1. Polling
 
-PR generator định kỳ đọc API theo requeueAfterSeconds. Tài liệu hiện tại mô tả mặc định 30 phút; ví dụ lab chọn 180 giây để quan sát dễ hơn.
+The PR generator periodically polls the API per `requeueAfterSeconds`. Current documentation describes a 30-minute default; the lab example picks 180 seconds for easier observation.
 
-Giảm thời gian không đồng nghĩa preview sẵn sàng sau đúng số giây đó. Còn có thời gian generator, render, sync, scheduler, image pull và readiness.
+Lowering the interval does not mean previews are ready in that exact number of seconds. There are still generation, rendering, sync, scheduling, image pull, and readiness times.
 
-Với nhiều ApplicationSet hoặc repository, polling quá dày làm tăng tải API và rate limit. Chọn khoảng phù hợp với quy mô.
+With many ApplicationSets or repositories, aggressive polling increases API load and rate-limit pressure. Pick an interval suited to scale.
 
-### 9.2. Webhook
+### 9.2. Webhooks
 
-ApplicationSet có webhook server riêng theo cơ chế triển khai của nó. Không mặc định webhook Argo CD API server đang dùng cho Git source sẽ tự phục vụ PR generator.
+ApplicationSet has its own webhook server per its deployment model. Do not assume the Argo CD API server webhook used for Git sources automatically serves the PR generator.
 
-Cần cấu hình endpoint, sự kiện phù hợp, HTTPS và xác minh secret theo tài liệu provider/Argo CD. Webhook là tín hiệu để xử lý lại dữ liệu, không phải approval cho nội dung PR. [Thực hành webhook của GitHub](https://docs.github.com/en/webhooks/using-webhooks/best-practices-for-using-webhooks).
+Configure the endpoint, relevant events, HTTPS, and secret verification per provider/Argo CD docs. A webhook is a signal to reprocess data, not approval of PR content. [GitHub webhook best practices](https://docs.github.com/en/webhooks/using-webhooks/best-practices-for-using-webhooks).
 
-Kiểm tra các sự kiện mở, đóng, mở lại, thay label và cập nhật commit được phiên bản hỗ trợ. Một delivery thành công chưa chứng minh workload đã rollout.
+Test open, close, reopen, label change, and commit update events supported by your version. A successful delivery does not prove workloads rolled out.
 
-Polling vẫn hữu ích để đối soát khi delivery bị lỡ hoặc hạ tầng webhook tạm lỗi; thiết kế độ trễ theo cơ chế thật của hệ thống.
+Polling remains valuable for reconciliation when deliveries are missed or webhook infrastructure briefly fails; plan latency around actual system mechanics.
 
-## 10. Cleanup khi PR không còn thuộc tập
+## 10. Cleanup when PR leaves the set
 
-### 10.1. PR đóng, merge hoặc mất label
+### 10.1. PR closes, merges, or loses label
 
-Khi PR không còn phù hợp tiêu chí, generator không còn trả thành viên tương ứng. Nếu policy ApplicationSet cho phép delete, child có thể bị xóa.
+When a PR no longer meets criteria, the generator stops returning that member. If ApplicationSet policy permits deletion, the child may be deleted.
 
-Trong lab, cần kiểm tra:
+In the lab, verify:
 
 ~~~text
-PR 42 đã không còn thỏa điều kiện.
-Application demo-pr-42 đã được xử lý theo delete policy.
-Resources finalizer của child đã dọn workload được quản lý nếu cấu hình yêu cầu.
-Deployment/Service/ConfigMap không còn.
-Namespace demo-pr-42 vẫn có owner vòng đời riêng.
+PR 42 no longer meets conditions.
+Application demo-pr-42 was handled per delete policy.
+Child resources finalizer cleaned up managed workloads if configured.
+Deployment/Service/ConfigMap are gone.
+Namespace demo-pr-42 retains its separate lifecycle owner.
 ~~~
 
-Nếu controller policy là create-only hoặc create-update, child có thể còn live dù PR không còn được sinh. Auto-sync của child còn tồn tại là vấn đề khác; không gọi nó là preview đã được tắt.
+If controller policy is `create-only` or `create-update`, the child can remain live even after the PR leaves generation. A lingering child with auto-sync is a separate issue; do not claim the preview is shut down.
 
-### 10.2. Prune và xóa Application là hai cơ chế khác
+### 10.2. Prune and Application deletion are two distinct mechanisms
 
-`automated.prune` xử lý tài nguyên không còn trong source trong quá trình sync Application. Xóa Application kéo theo cleanup workload qua finalizer là một đường vòng đời khác.
+`automated.prune` handles resources no longer in source during Application sync. Deleting an Application triggering workload cleanup via finalizer is a different lifecycle path.
 
-Tắt prune không tự giữ workload khi Application bị xóa có resources finalizer. Ngược lại, preserveResourcesOnDeletion không tự bảo vệ mọi xóa namespace/PVC. [Vòng đời ApplicationSet](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Application-Deletion/).
+Disabling prune does not preserve workloads when an Application with a resources finalizer is deleted. Conversely, `preserveResourcesOnDeletion` does not protect against every namespace/PVC deletion. [ApplicationSet lifecycle](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Application-Deletion/).
 
-Đọc finalizer live; không suy toàn bộ từ field trên parent, nhất là với child đã tồn tại từ cấu hình trước.
+Inspect live finalizers; do not infer everything from parent fields, especially for children surviving from earlier configurations.
 
-### 10.3. Namespace cần owner dọn riêng
+### 10.3. Namespaces need a separate cleanup owner
 
-Lab tạo namespace bằng nền tảng, child chỉ quản lý Deployment/Service/ConfigMap. Vì vậy, đóng PR không tự chứng minh namespace đã được xóa.
+The lab creates namespaces via the platform, while children manage only Deployment/Service/ConfigMap. Therefore, closing a PR does not prove the namespace is deleted.
 
-Sau khi xác nhận child không còn được sinh, workload đã được dọn và namespace chỉ chứa tài nguyên lab của PR đó, nền tảng có thể xóa đúng namespace dùng một lần:
+After confirming the child is no longer generated, workloads are cleaned up, and the namespace holds only that PR's lab resources, the platform can delete that specific disposable namespace:
 
 ~~~bash
 kubectl --context platform-lab delete namespace demo-pr-42
 ~~~
 
-Thay bằng số PR thật và xác minh mục tiêu trước khi chạy. Không xóa namespace dùng chung hoặc namespace còn dữ liệu cần giữ.
+Replace with the real PR number and verify target before running. Never delete shared namespaces or namespaces holding data to retain.
 
-Nếu có PVC, database, bucket, DNS hay tài nguyên cloud ngoài cluster, cần owner, chính sách giữ/xóa và kiểm tra thực tế riêng. Namespace rỗng không chứng minh không còn chi phí bên ngoài.
+If PVCs, databases, buckets, DNS, or external cloud resources exist, separate owners, retention/deletion policies, and verification are needed. An empty namespace does not prove zero external cost remains.
 
-### 10.4. Dọn theo TTL và phát hiện rác
+### 10.4. TTL cleanup and orphan detection
 
-Ngoài trigger PR, nên có báo cáo tài nguyên quá tuổi hoặc không còn PR tương ứng. TTL không thay trigger chính nhưng giúp phát hiện cleanup lỗi.
+Beyond PR triggers, maintain reports for aged resources or those lacking a matching PR. TTL does not replace primary triggers, yet helps catch failed cleanups.
 
-Một bộ kiểm tra có thể đối chiếu:
+A check can surface:
 
 ~~~text
-Application preview còn live nhưng PR đã đóng.
-Namespace preview không còn Application.
-PVC hoặc tài nguyên ngoài cluster vượt thời gian giữ.
-Finalizer đang pending.
-Preview gắn với SHA không còn hợp lệ theo policy.
+Live preview Application whose PR is already closed.
+Preview namespace with no remaining Application.
+PVCs or external resources past retention period.
+Pending finalizers.
+Previews tied to SHAs no longer valid per policy.
 ~~~
 
-Không tự xóa chỉ vì tên bắt đầu bằng demo-pr-. Dùng inventory ownership và chính sách được duyệt để xác định mục tiêu.
+Do not auto-delete merely because a name starts with `demo-pr-`. Use ownership inventory and approved policies to identify targets.
 
-## 11. Lỗi API khác với tập PR rỗng
+## 11. API errors differ from an empty PR set
 
-Một repository không có PR phù hợp khác với lỗi hết token, rate limit, timeout hoặc không được truy cập repository.
+A repository having zero matching PRs differs from expired tokens, rate limits, timeouts, or lost repository access.
 
-Không chuyển mọi lỗi API thành danh sách rỗng trong pipeline. Làm vậy có thể biến sự cố quyền truy cập thành tín hiệu loại bỏ môi trường.
+Do not convert all API errors into empty lists in pipelines. Doing so turns access outages into signals to wipe environments.
 
-Một số phiên bản có tùy chọn tiếp tục khi repository không được tìm thấy, trả tập rỗng thay vì lỗi. Nếu dùng tính năng đó, phải hiểu provider có thể trả 404 khi token mất quyền; tập rỗng có thể dẫn tới xóa child nếu policy cho phép.
+Some versions offer an option to continue when a repository is not found, returning an empty set instead of an error. When using that option, understand providers can return 404 when tokens lose access; an empty set can trigger child deletion if policy permits.
 
-Hành vi và field liên quan cần đối chiếu đúng release. Không bật tùy chọn bỏ qua lỗi chỉ để controller hết đỏ trước khi đánh giá cleanup và loại credential.
+Exact behavior and fields must be checked for your release. Do not enable error-ignoring options just to clear controller red status before assessing cleanup and credential outages.
 
-Kiểm thử thu hồi credential trên lab riêng và giữ bằng chứng trạng thái child. Không dùng token production để tạo lỗi có chủ đích.
+Test credential revocation in a dedicated lab and retain child state evidence. Never use production tokens to induce errors intentionally.
 
-## 12. Ranh giới tin cậy với PR và fork
+## 12. Trust boundaries with PRs and forks
 
-### 12.1. PR có thể thay manifest và mã chạy
+### 12.1. PRs can modify manifests and runnable code
 
-Nếu source path nằm ở head SHA của PR, tác giả có thể sửa Deployment, hook, image hoặc tài nguyên khác mà project cho phép. Một project chỉ hạn chế destination chưa đủ phân tích mọi nội dung workload.
+If the source path resides at the PR's head SHA, authors can edit Deployments, hooks, images, or other project-allowed resources. A project restricting only destination does not analyze all workload contents.
 
-Cần policy Pod, service account tối thiểu, giới hạn Secret/PVC tham chiếu, quota và mạng theo mô hình. Không cho workload preview sửa Argo CD, RBAC cluster hoặc namespace quản trị.
+Enforce Pod policies, least-privilege service accounts, Secret/PVC reference limits, quotas, and network controls per your model. Never let preview workloads modify Argo CD, cluster RBAC, or management namespaces.
 
-### 12.2. Giữ template quản trị ngoài quyền PR workload
+### 12.2. Keep governance templates out of PR workload control
 
-Project, cluster, source repo và cơ chế credential nên nằm trong cấu hình nền tảng được review. Không lấy các giá trị nhạy cảm trực tiếp từ title, branch hoặc file do PR không tin cậy điều khiển.
+Projects, clusters, source repos, and credential setups belong in reviewed platform configuration. Do not take sensitive values directly from titles, branches, or files controlled by untrusted PRs.
 
-Tài liệu ApplicationSet đặc biệt cảnh báo project được template và nguồn PR có thể chọn project quyền rộng. [ApplicationSet security](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Security/).
+ApplicationSet documentation specifically warns about templated projects paired with untrusted PR sources selecting overly broad projects. [ApplicationSet security](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Security/).
 
-### 12.3. Namespace riêng không thay mọi lớp cô lập
+### 12.3. Separate namespaces do not replace all isolation layers
 
-Một Pod ở namespace riêng vẫn có thể gọi dịch vụ mạng, sử dụng tài nguyên node hoặc khai thác quyền đã được cấp theo cấu hình. Với mã không tin cậy từ bên ngoài, có thể cần cluster/runtime/nút riêng và cơ chế build an toàn hơn.
+A Pod in its own namespace can still call network services, consume node resources, or abuse granted permissions. For untrusted external code, dedicated clusters/runtimes/nodes and hardened build isolation may be necessary.
 
-Lab này giới hạn nguồn nội bộ đã được kiểm soát. Không mở rộng thành “deploy mọi fork công khai” chỉ bằng cách bỏ label/filter.
+This lab limits sources to controlled internal branches. Do not expand to "deploy every public fork" merely by dropping labels/filters.
 
-### 12.4. Preview URL cũng cần kiểm soát
+### 12.4. Preview URLs also need controls
 
-Ứng dụng chưa merge có thể có lỗi bảo mật hoặc hiển thị dữ liệu không nên công khai. Với preview URL thật, cân nhắc xác thực, hạn chế mạng, TLS, DNS và cache.
+Unmerged applications can carry security bugs or expose data that should not be public. For real preview URLs, consider authentication, network restrictions, TLS, DNS, and caching.
 
-URL có số PR hoặc khó đoán không phải một cơ chế xác thực. Đóng PR cũng cần kiểm tra ingress/DNS/certificate và tài nguyên ngoài được dọn theo owner, không chỉ Deployment.
+A URL containing a PR number or hard-to-guess token is not authentication. Closing a PR must also clean up ingress/DNS/certificates and external resources via their owners, not only Deployments.
 
-## 13. Bộ ca kiểm tra hoàn chỉnh
+## 13. Complete test case suite
 
-| Ca | Kỳ vọng cần chứng minh |
+| Case | Expectation to prove |
 |---|---|
-| PR mở nhưng chưa có label | Không thuộc tập preview theo mẫu |
-| PR có label, đúng branch và target | Sinh đúng một Application cho PR |
-| PR sai target branch | Filter loại đúng |
-| Hai PR cùng repository | Hai định danh và namespace khác nhau |
-| Push commit mới | Giữ tên child, revision đổi đúng SHA |
-| Build chưa có image | Generator không tự chờ; gate triển khai phải giải quyết |
-| PR từ fork | Bị loại theo quy trình hoặc được xử lý qua cơ chế đã kiểm chứng riêng |
-| Bỏ label/đóng PR | Tập không còn child, cleanup theo policy |
-| Reopen và label còn phù hợp | Có thể sinh lại theo dữ liệu SCM; xem xét namespace/dữ liệu cũ |
-| Token hết hạn hoặc mất quyền | Phân loại lỗi, không tự coi là không còn PR |
-| Tài nguyên pending finalizer | Có báo cáo và quy trình xử lý |
-| Namespace còn sau cleanup | Owner nền tảng dọn đúng phạm vi |
-| PR thay manifest đặc quyền | Project/admission chặn theo thiết kế |
-| Webhook lỡ delivery | Polling/đối soát phát hiện trong khoảng được thiết kế |
+| PR open without label | Excluded from preview set per sample |
+| PR with label, right branch and target | Generates exactly one Application for PR |
+| PR with wrong target branch | Excluded cleanly by filter |
+| Two PRs in same repository | Two distinct identifiers and namespaces |
+| Push new commit | Child name preserved, revision updates to exact SHA |
+| Build lacks image yet | Generator does not wait automatically; deployment gate handles it |
+| PR from fork | Excluded by policy or handled through separately verified mechanism |
+| Remove label / close PR | Child leaves set, cleanup follows policy |
+| Reopen while label still fits | May regenerate per SCM data; inspect stale namespace/data |
+| Expired or revoked token | Classified as error, not treated as zero PRs |
+| Resource stuck on finalizer | Reported with remediation procedure |
+| Namespace remains after cleanup | Platform owner cleans up within exact scope |
+| PR modifies privileged manifest | Blocked by project/admission per design |
+| Missed webhook delivery | Caught by polling/reconciliation within designed interval |
 
-Mỗi ca cần ghi PR number, head SHA, thời điểm, parent revision, child revision và kết quả workload khi có. Không lưu token hoặc nội dung Secret.
+Each case should record PR number, head SHA, timestamp, parent revision, child revision, and workload result where applicable. Never store tokens or Secret contents.
 
-## 14. Chẩn đoán theo từng tầng
+## 14. Layer-by-layer diagnostics
 
-| Triệu chứng | Điều cần kiểm tra |
+| Symptom | What to check |
 |---|---|
-| Không có Application | PR state, label/filter, credential API, rate limit, generator conditions |
-| Chọn quá nhiều PR | AND/OR của filters, regex, labels, repo/owner |
-| Có child nhưng source không fetch được | Repo credential, SHA, fork/ref và URL |
-| Có child nhưng namespace lỗi | Namespace chưa được nền tảng cấp hoặc destination bị project chặn |
-| Revision child không đổi | Polling/webhook, dữ liệu SCM, policy update, ignore hoặc controller |
-| ImagePullBackOff | Build/artifact registry, tag/digest, pull credential; không chỉ generator |
-| Trang cũ | SHA nguồn, ConfigMap live, rollout/volume update, cache truy cập |
-| PR đóng nhưng child còn | Delete policy, lỗi API, polling, ownership |
-| Child mất nhưng workload còn | Finalizer/preserve hoặc cleanup lỗi |
-| Workload mất nhưng namespace còn | Namespace có owner riêng theo thiết kế |
-| Webhook nhận 2xx nhưng preview chưa sẵn sàng | Queue, reconcile, source, sync và rollout |
-| Mọi preview bị ảnh hưởng sau lỗi repo | Hành vi lỗi/tập rỗng và policy vòng đời theo phiên bản |
+| No Application | PR state, label/filter, API credentials, rate limit, generator conditions |
+| Too many PRs selected | Filter AND/OR, regex, labels, repo/owner |
+| Child exists but source fails to fetch | Repo credentials, SHA, fork/ref, and URL |
+| Child exists but namespace errors | Namespace not provisioned by platform or destination blocked by project |
+| Child revision unchanged | Polling/webhook, SCM data, update policy, ignore, or controller |
+| ImagePullBackOff | Build/artifact registry, tag/digest, pull credentials; not just generator |
+| Stale page | Source SHA, live ConfigMap, rollout/volume update, access cache |
+| PR closed yet child remains | Delete policy, API error, polling, ownership |
+| Child gone yet workload remains | Finalizer/preserve or failed cleanup |
+| Workload gone yet namespace remains | Namespace has its own owner by design |
+| Webhook returns 2xx yet preview unready | Queue, reconciliation, source, sync, and rollout |
+| All previews affected after repo error | Error/empty-set behavior and version lifecycle policy |
 
-Không thêm quyền quản trị hoặc tắt TLS validation để chữa mọi lỗi. Xác định lớp lỗi rồi sửa cấu hình phù hợp của lab.
+Do not grant broader admin permissions or disable TLS validation to fix errors. Identify the failing layer and fix the lab's corresponding configuration.
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-check questions
 
-1. PR generator có tự build image hoặc chờ CI pass không?
-2. Vì sao branch nguồn và branch đích cần đặt trong cùng filter khi muốn AND?
-3. Label preview có tự phê duyệt mọi commit mới trong PR không?
-4. Tên theo số PR có lợi gì so với tên chứa SHA?
-5. Head SHA của source có chứng minh image đúng commit không?
-6. Vì sao API token, Git credential và cluster credential cần được phân biệt?
-7. Với fork, cần kiểm chứng việc fetch source như thế nào?
-8. Đóng PR có luôn xóa namespace không?
-9. Tắt prune có tự giữ workload khi Application bị xóa không?
-10. Vì sao lỗi 404 hoặc mất quyền repository không nên tự chuyển thành tập rỗng?
-11. Namespace riêng có đủ cho mã công khai không tin cậy không?
-12. Bằng chứng nào cần có để kết luận preview đang chạy đúng SHA và đã được dọn hoàn toàn?
+1. Does the PR generator automatically build images or wait for CI to pass?
+2. Why must source branch and target branch sit inside the same filter item when wanting AND?
+3. Does the `preview` label automatically approve every new commit in the PR?
+4. What advantage does naming by PR number have over naming with SHA?
+5. Does the source's head SHA prove the image matches that commit?
+6. Why must API tokens, Git credentials, and cluster credentials be distinguished?
+7. For forks, what must be verified about fetching source?
+8. Does closing a PR always delete the namespace?
+9. Does disabling prune preserve workloads when an Application is deleted?
+10. Why should 404 errors or lost repository access not automatically turn into an empty set?
+11. Is a dedicated namespace sufficient isolation for untrusted public code?
+12. What evidence is required to conclude a preview is running the right SHA and has been completely cleaned up?
 
-Bài thực hành đạt mục tiêu khi người học tạo được preview của một PR được chọn rõ ràng, quan sát đúng commit, cập nhật qua commit mới và chứng minh vòng đời Application, workload cùng namespace theo đúng chủ thể sở hữu.
+The lab meets its goal when learners create a preview for a clearly selected PR, verify the exact commit, update across a new commit, and demonstrate Application, workload, and namespace lifecycles under their respective owners.
 
-## Tài liệu đối chiếu
+## Reference Documentation
 
-Các field provider, filter và hành vi lỗi thay đổi theo release. Đối chiếu đúng Argo CD/CRD và SCM provider đang dùng trước khi tự động hóa toàn bộ vòng đời.
+Provider fields, filters, and error behaviors evolve across releases. Check your exact Argo CD/CRD version and SCM provider before automating the full lifecycle.
 
 - [Pull Request generator](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Generators-Pull-Request/)
 - [ApplicationSet security](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Security/)
-- [ApplicationSet resource modification](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Controlling-Resource-Modification/) và [deletion](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Application-Deletion/)
-- [AppProject](https://argo-cd.readthedocs.io/en/stable/user-guide/projects/), [private repositories](https://argo-cd.readthedocs.io/en/stable/user-guide/private-repositories/) và [auto-sync](https://argo-cd.readthedocs.io/en/stable/user-guide/auto_sync/)
+- [ApplicationSet resource modification](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Controlling-Resource-Modification/) and [deletion](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Application-Deletion/)
+- [AppProject](https://argo-cd.readthedocs.io/en/stable/user-guide/projects/), [private repositories](https://argo-cd.readthedocs.io/en/stable/user-guide/private-repositories/), and [auto-sync](https://argo-cd.readthedocs.io/en/stable/user-guide/auto_sync/)
 - [CLI appset generate](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_appset_generate/)
-- [GitHub webhook best practices](https://docs.github.com/en/webhooks/using-webhooks/best-practices-for-using-webhooks) và [GitHub Actions security](https://docs.github.com/en/actions/reference/security/secure-use)
+- [GitHub webhook best practices](https://docs.github.com/en/webhooks/using-webhooks/best-practices-for-using-webhooks) and [GitHub Actions security](https://docs.github.com/en/actions/reference/security/secure-use)

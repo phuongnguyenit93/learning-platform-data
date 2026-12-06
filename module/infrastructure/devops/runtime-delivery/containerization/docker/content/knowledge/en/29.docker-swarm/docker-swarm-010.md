@@ -1,155 +1,155 @@
-# Dữ liệu bền vững khi task được chuyển sang máy khác
+# Persistent Data When a Task Moves to Another Machine
 
-## Mục tiêu và bối cảnh
+## Goal and context
 
-Trong chương **Docker Swarm** của module `DEVOPS_RUNTIME_DELIVERY_CONTAINERIZATION_DOCKER`, chúng ta đã biết cách Docker Engine quản lý image, container, network, volume và đóng gói ứng dụng bằng Dockerfile/BuildKit/Compose. Khi triển khai một **Swarm service** lên nhiều Docker Engine, người vận hành còn phải trả lời câu hỏi then chốt: **Điều gì xảy ra với dữ liệu khi task của service được thay thế và chạy trên một node khác?**
+In the **Docker Swarm** chapter of the `DEVOPS_RUNTIME_DELIVERY_CONTAINERIZATION_DOCKER` module, we have covered how Docker Engine manages images, containers, networks, volumes, and packaging with Dockerfile/BuildKit/Compose. When deploying a **Swarm service** across multiple Docker Engines, operators must answer a critical question: **What happens to data when a service task is replaced and runs on another node?**
 
-Swarm giúp duy trì **desired state** của dịch vụ: nếu một task dừng hoặc node không còn đáp ứng, orchestrator có thể tạo một task mới ở node đủ điều kiện. Tuy nhiên, **tạo lại container không đồng nghĩa di chuyển ổ đĩa hoặc dữ liệu từ node cũ**. Một service có thể trở lại trạng thái `Running`, còn người dùng nhìn thấy database rỗng, thiếu file upload hoặc một bản dữ liệu cũ. Nếu state nằm ở local volume của máy cũ, Swarm không tự sao chép nó qua máy mới.
+Swarm maintains a service's **desired state**: if a task stops or a node becomes unreachable, the orchestrator can launch a replacement task on an eligible node. However, **recreating a container does not move disks or data from the old node**. A service can return to `Running` while users see an empty database, missing uploads, or stale state. If state resided in a local volume on the old machine, Swarm does not copy it to the new machine automatically.
 
-Bài học tập trung vào cách thiết kế **độ bền dữ liệu (durability)** và **khả năng tiếp tục phục vụ sau chuyển node (availability/failover)**. Hai mục tiêu có liên quan nhưng không đồng nghĩa.
+This lesson focuses on designing **data durability** and **post-failover service continuity (availability/failover)**. Those two goals are related, yet distinct.
 
-### Kết quả học tập
+### Learning outcomes
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích `service`, `task`, `container`, `node`, `slot`, `desired state` và vì sao task mới có thể có container ID/node khác task cũ.
-2. Phân biệt việc Swarm **điều phối chạy lại task** với **replication/migration dữ liệu**.
-3. Nêu chính xác vòng đời **container writable layer**, **local named volume**, **bind mount**, **tmpfs**, **network/distributed volume** và **external database/object storage** khi task chuyển host.
-4. Hiểu vì sao Swarm manager dùng **Raft** để duy trì thông tin cluster nhưng không dùng Raft đó để sao chép rows của PostgreSQL, database files hay thư mục upload.
-5. Đọc `docker service ps`, `docker service inspect`, `docker node ls`, `docker volume inspect` và container `.Mounts` trên **đúng node** để xác định source dữ liệu đang được dùng.
-6. Sử dụng **placement constraints** để giới hạn task vào node có dữ liệu khi phù hợp, đồng thời nhận biết điều này **không tạo HA**.
-7. So sánh lựa chọn: external managed DB/object storage, application-level replication, shared/network filesystem, volume driver/plugin và Swarm cluster volumes khi backend hỗ trợ.
-8. Chỉ ra nguy cơ khi nhiều replicas ghi vào **cùng local volume trên một node** hoặc **cùng shared storage** không có concurrency/locking/leader election.
-9. Xây kế hoạch **backup/restore, RPO/RTO, failover, fencing và disaster recovery** thay vì chỉ tăng replicas.
-10. Thực hiện bài lab với dữ liệu giả: task được recreate trên cùng node còn thấy local volume, nhưng khi chuyển sang node khác có thể thấy **volume cùng tên với nội dung khác**.
+1. Explain `service`, `task`, `container`, `node`, `slot`, and `desired state`, and why a new task gets a new container ID and potentially a different node.
+2. Separate Swarm **task rescheduling** from **data replication/migration**.
+3. Accurately trace the fate of the **container writable layer**, **local named volumes**, **bind mounts**, **tmpfs**, **network/distributed volumes**, and **external databases/object storage** across node moves.
+4. Explain why Swarm managers use **Raft** for cluster metadata without using that Raft log to replicate PostgreSQL rows, database files, or upload directories.
+5. Inspect `docker service ps`, `docker service inspect`, `docker node ls`, `docker volume inspect`, and container `.Mounts` on the **right node** to identify actual backing storage.
+6. Apply **placement constraints** to pin tasks to data-holding nodes when appropriate while recognizing this **does not provide HA**.
+7. Compare options: external managed DBs/object stores, application-level replication, shared/network filesystems, volume drivers/plugins, and Swarm cluster volumes where supported.
+8. Identify corruption risks when multiple replicas write to **one local volume on one node** or **shared storage** lacking concurrency/locking/leader election.
+9. Plan **backup/restore, RPO/RTO, failover, fencing, and disaster recovery** rather than merely increasing replicas.
+10. Complete labs with synthetic data proving tasks recreated on the same node keep local volume data, whereas tasks moving to another node see **a same-named volume with different contents**.
 
-> **Nguyên tắc:** Swarm quản lý **nơi task chạy**; độ bền và tính nhất quán dữ liệu phụ thuộc **nơi dữ liệu được lưu, cách đồng bộ, quyền truy cập và cơ chế phục hồi**. Một tên volume giống nhau trên hai Docker hosts **không chứng minh** hai hosts đang dùng cùng storage.
+> **Principle:** Swarm manages **where tasks run**; data durability and consistency depend on **where bytes are stored, how they replicate, access controls, and recovery workflows**. An identical volume name on two Docker hosts **never proves** both hosts share the same storage.
 
-## 1. Swarm service, task và node: hiểu đơn vị được chuyển
+## 1. Swarm service, task, and node: understanding the relocated unit
 
-Một **Swarm service** mô tả image, command, mounts, networks, resources, placement, update/restart policy và số lượng replicas mong muốn. **Task** là một đơn vị công việc do orchestrator cấp phát; trên Docker Swarm, task được thực thi bằng container. Khi task thất bại, Swarm **không sửa một task cũ rồi chuyển container nguyên vẹn** sang node mới; nó tạo task thay thế với container mới để duy trì trạng thái mong muốn.
+A **Swarm service** declares image, command, mounts, networks, resources, placement, update/restart policies, and desired replica count. A **task** is an orchestrator-assigned unit of work implemented by a container. When a task fails, Swarm **does not repair the old task and transfer the live container** to another node; it creates a replacement task with a fresh container to satisfy desired state.
 
 ```mermaid
 flowchart LR
   M["Swarm manager<br/>service spec + desired replicas"] --> S["Scheduler / orchestrator"]
-  S --> A["Node A<br/>task ban đầu, container A"]
-  A -. "Task/node lỗi hoặc drain" .-> S
-  S --> B["Node B<br/>task thay thế, container B"]
-  V1[("Node A: local volume X<br/>dữ liệu phiên bản A")] --- A
-  V2[("Node B: local volume X<br/>khác dữ liệu hoặc rỗng")] --- B
+  S --> A["Node A<br/>initial task, container A"]
+  A -. "Task/node failure or drain" .-> S
+  S --> B["Node B<br/>replacement task, container B"]
+  V1[("Node A: local volume X<br/>version A data")] --- A
+  V2[("Node B: local volume X<br/>different data or empty")] --- B
 ```
 
-Trong sơ đồ, hai volume đều có tên `X` nhưng là **hai đối tượng storage thuộc hai Docker daemons khác nhau**. Sơ đồ không khẳng định Swarm luôn chọn B: task có thể được tạo lại trên A hoặc một node đủ điều kiện khác, tùy scheduler và tình trạng cluster.
+In this diagram, both volumes are named `X` yet are **two separate storage objects owned by two different Docker daemons**. The diagram does not claim Swarm always picks B: replacement tasks may reschedule onto A or any eligible node per cluster state.
 
-### 1.1. Những khái niệm dễ nhầm
+### 1.1. Easily confused concepts
 
-| Khái niệm | Đối tượng quản lý | Có tự di chuyển state của ứng dụng không? |
+| Concept | What it manages | Automatically moves app state? |
 | --- | --- | --- |
-| **Service** | Khai báo desired state và service endpoint | Không |
-| **Replica/slot** | Vị trí logic mà service cần duy trì | Không chứa bản sao data một cách mặc định |
-| **Task** | Lần thực thi công việc được scheduler cấp phát | Task thay thế không mang writable layer cũ |
-| **Container** | Instance chạy image và mounts trên node | Writable layer gắn với chính container |
-| **Node** | Docker Engine host/VM tham gia Swarm | Có filesystem/storage riêng |
-| **Overlay network** | Kết nối mạng giữa tasks/services | Không phải distributed filesystem |
-| **Service DNS/VIP/routing mesh** | Định tuyến traffic tới tasks | Không đồng bộ file hoặc DB |
-| **Raft manager state** | Thông tin quản lý Swarm cluster | Không lưu mặc định dữ liệu ứng dụng |
+| **Service** | Desired-state declaration and service endpoints | No |
+| **Replica/slot** | Logical slot maintained by the service | Holds no default data copy |
+| **Task** | Scheduled execution attempt | Replacement tasks lose old writable layers |
+| **Container** | Process running image and mounts on a node | Writable layer stays bound to that container |
+| **Node** | Docker Engine host/VM in Swarm | Owns independent local filesystem/storage |
+| **Overlay network** | Network connectivity across tasks/services | Not a distributed filesystem |
+| **Service DNS/VIP/routing mesh** | Routes traffic to tasks | Does not sync files or DBs |
+| **Raft manager state** | Swarm cluster control metadata | Never stores application data by default |
 
-### 1.2. Trình tự khi task được thay thế
+### 1.2. Sequence when a task is replaced
 
 ```text
 t0: Service notes-api, replicas=1
-    Task #1 → node-a, container abc, mount /data
+    Task #1 → node-a, container abc, mounts /data
 
-t1: node-a bị drain, mất kết nối hoặc task crash
+t1: node-a is drained, loses connectivity, or task crashes
 
-t2: Swarm manager cố duy trì replicas=1
-    Task #1 không còn là task Running mong muốn
-    Task #2 → node-b, container xyz (nếu node-b đủ điều kiện)
+t2: Swarm manager enforces replicas=1
+    Task #1 is no longer desired Running
+    Task #2 → node-b, container xyz (if node-b is eligible)
 
-t3: node-b mount storage theo service spec
-    Nếu source là volume local "notes-data":
-    Docker trên node-b sử dụng/tạo volume local "notes-data" của node-b
+t3: node-b mounts storage per service spec
+    If source is local volume "notes-data":
+    Docker on node-b creates/uses node-b's local volume "notes-data"
 
-t4: Container mới chạy; ứng dụng đọc /data
-    Nội dung /data phụ thuộc volume trên node-b,
-    không tự trở thành dữ liệu từng ghi trên node-a.
+t4: New container starts; app reads /data
+    /data contents come from node-b's volume,
+    not bytes previously written on node-a.
 ```
 
-Swarm có thể tạo task mới vì nhiều nguyên nhân: failure, node drain, update, scale, thay đổi placement constraints hoặc thay đổi service spec. **Không nên thiết kế data dựa vào giả định task sẽ mãi ở một node** trừ khi đã chủ động áp constraints và chấp nhận availability trade-off.
+Swarm creates replacement tasks for many reasons: failures, node drains, updates, scaling, constraint edits, or spec changes. **Never build data durability assuming a task stays on one node forever** unless you explicitly constrain placement and accept the availability trade-off.
 
-### 1.3. `Running` khác `ready` và khác `data intact`
+### 1.3. `Running` ≠ `ready` ≠ `data intact`
 
-`docker service ps` cho biết tình trạng task theo lịch sử scheduling. Container đang `Running` có thể:
+`docker service ps` reports scheduling state history. A `Running` container might be:
 
-- Đang chạy trên một **node khác** với database volume rỗng.
-- Bật process nhưng ứng dụng chưa kết nối tới database.
-- Sử dụng named volume được tạo mới, không có dữ liệu cũ.
-- Phục vụ stale content hoặc không có file upload.
-- Được route traffic qua routing mesh nhưng không đáp ứng yêu cầu nghiệp vụ.
+- Running on a **different node** against an empty database volume.
+- Running a process that cannot connect to its database.
+- Using a freshly initialized named volume lacking old records.
+- Serving stale content or missing user uploads.
+- Receiving traffic via the routing mesh while failing business requirements.
 
-**Bằng chứng dữ liệu bền vững** phải có **đọc/ghi dữ liệu thực** qua đúng service/storage source và có kế hoạch recovery, không chỉ kiểm tra container đang chạy.
+**Proof of durable data** requires **verified read/write checks** against the right storage backend plus tested recovery—not just seeing a running container.
 
-## 2. Các loại dữ liệu có số phận khác nhau khi chuyển node
+## 2. Different data locations face different fates on node moves
 
-Trước khi đặt câu hỏi “Swarm có làm mất dữ liệu không?”, hãy phân loại dữ liệu nằm ở đâu.
+Before asking “will Swarm lose my data?”, classify where bytes live.
 
-| Nơi lưu dữ liệu | Còn sau recreate trên **cùng node**? | Tự có trên **node khác**? | Phù hợp cho |
+| Storage location | Survives recreate on **same node**? | Automatically available on **other node**? | Suitable for |
 | --- | --- | --- | --- |
-| Container writable layer | **Không**, layer cũ thuộc container bị xóa | **Không** | Cache/trạng thái tạm không quan trọng |
-| tmpfs | **Không** sau lifecycle mount | **Không** | Scratch/secret-in-memory theo backend |
-| Image read-only layers | Có thể pull lại cùng image digest | Có thể pull image, **không có runtime writes** | Mã ứng dụng, assets bất biến |
-| Named volume với driver `local` | **Có**, nếu gắn lại đúng volume còn tồn tại | **Không tự có data node cũ** | Single-node state, cache node-local |
-| Bind mount tới host path | Có, nếu host source còn | **Không**, trừ khi path trên node khác được provision với cùng dữ liệu | Host-specific configuration/data |
-| Named volume qua shared/network storage driver | Tùy driver và lifecycle | **Có thể** nếu mọi node truy cập cùng backend và policy cho phép | Dữ liệu có yêu cầu truy cập nhiều nodes |
-| Swarm cluster volume với backend hỗ trợ | Tùy plugin/access semantics | **Có điều kiện**, không tự replication bởi Swarm | Storage được điều phối qua cluster volume plugin |
-| External managed database | Database giữ data ngoài task web/API | **Có**, nếu endpoint/network/auth hoạt động | Dữ liệu giao dịch/state có HA do database quản lý |
-| Object storage/remote API | Dữ liệu nằm ngoài node chạy task | **Có**, theo consistency/availability của dịch vụ ngoài | Uploads, artifacts, blob data |
-| Database replication ở tầng ứng dụng | Phụ thuộc cluster DB và quy trình failover | **Có điều kiện**, theo replication lag/quorum | Hệ thống stateful multi-node có topology rõ ràng |
+| Container writable layer | **No**; old container's layer is discarded | **No** | Disposable scratch/temp state |
+| `tmpfs` | **No** after mount lifecycle ends | **No** | Ephemeral scratch/in-memory secrets per backend |
+| Image read-only layers | Pullable again via same digest | Pullable, **contains zero runtime writes** | Immutable code and static assets |
+| Named volume (`local` driver) | **Yes**, if volume remains intact | **No automatic old-node data** | Single-node state, node-local cache |
+| Host path bind mount | Yes, if host source persists | **No**, unless path is provisioned identically on target node | Host-specific config/data |
+| Named volume via shared/network driver | Depends on driver and lifecycle | **Possible** if all nodes share the backend per policy | Multi-node shared data needs |
+| Swarm cluster volume (supported driver) | Depends on plugin/access semantics | **Conditionally**, not replicated by Swarm itself | Storage orchestrated via cluster volume plugins |
+| External managed database | DB lives outside web/API tasks | **Yes**, if endpoint/network/auth work | Transactional/HA state managed by DB tier |
+| Object storage / remote API | Data lives outside task nodes | **Yes**, per external consistency/availability | Uploads, artifacts, blobs |
+| Application/DB replication | Depends on DB cluster and failover | **Conditionally**, per replication lag/quorum | Multi-node stateful topologies |
 
-**Lưu ý:** “Có thể” trong bảng không phải lời hứa RPO=0, failover tự động hay sẵn sàng ghi từ nhiều replicas. Mỗi backend có hợp đồng về ownership, replication, latency, consistency, quorum, fencing, lock, backup và disaster recovery riêng.
+**Note:** “Possible” above does not promise RPO=0, automatic failover, or safe concurrent multi-writer access. Each backend defines its own contract for ownership, replication, latency, consistency, quorum, fencing, locking, backups, and disaster recovery.
 
-### 2.1. Container writable layer không phải storage bền vững
+### 2.1. Container writable layers are never durable storage
 
-Nếu service ghi file uploads vào `/app/uploads` nhưng **không mount gì** tại đó, file nằm trong writable layer của task container. Khi Swarm tạo task/container mới, layer cũ không được gắn lại. Với instance cũ bị xóa, file có thể mất khỏi đường truy cập hỗ trợ.
+If a service writes uploads to `/app/uploads` with **no mount** there, bytes land in the task container's writable layer. When Swarm creates a replacement task, the old layer never re-attaches; once removed, those uploads vanish from supported paths.
 
-Do đó **đừng** cố sao chép container filesystem bằng `docker commit` hoặc `docker export` để làm cơ chế HA cho uploads/database. Cần thiết kế path có storage phù hợp trước khi triển khai.
+Therefore **never** rely on `docker commit` or `docker export` to back up uploads or databases as an HA pattern. Mount proper storage beforehand.
 
-### 2.2. Đường dẫn bên trong container không chứng minh storage dùng chung
+### 2.2. Identical container paths do not prove shared storage
 
-Ví dụ ở hai node:
+Consider two nodes:
 
 ```text
-node-a: volume local "shop-data" -> container /data
-node-b: volume local "shop-data" -> container /data
+node-a: local volume "shop-data" -> container /data
+node-b: local volume "shop-data" -> container /data
 ```
 
-Container ở cả hai node đều nhìn thấy `/data`. Nhưng Docker daemon trên node-a và node-b có **volume store riêng**. Đường dẫn trong container trùng nhau, volume name trùng nhau, thậm chí hai mountpoints đều giống `/var/lib/docker/volumes/shop-data/_data` trên hai máy, **không biến chúng thành cùng filesystem**.
+Both containers see `/data`. Yet Docker daemons on `node-a` and `node-b` maintain **independent volume stores**. Matching container paths, matching volume names, and even identical host mountpoints like `/var/lib/docker/volumes/shop-data/_data` **do not make them the same filesystem**.
 
-Không dùng tên `/data`, volume key hoặc Docker volume `Mountpoint` làm dấu hiệu duy nhất chứng minh **same backing storage**.
+Never treat `/data`, volume names, or local `Mountpoint` paths alone as proof of **same backing storage**.
 
-### 2.3. Network và storage là hai control/data planes khác nhau
+### 2.3. Networking and storage are separate planes
 
-Swarm overlay networking làm tasks trên nhiều hosts giao tiếp được, có service discovery và routing. Điều đó không cung cấp NFS, block replication hay cluster filesystem. Một task trên node-b có thể gọi được task ở node-a qua TCP nhưng **không tự đọc được** file `/srv/data/order.db` trên filesystem của node-a.
+Swarm overlay networking connects tasks across hosts with DNS discovery and routing. It never supplies NFS, block replication, or cluster filesystems. A task on `node-b` can reach a task on `node-a` over TCP, yet **cannot directly read** `/srv/data/order.db` off `node-a`'s disk.
 
 ```mermaid
 flowchart TB
-  O["Overlay network<br/>service discovery + packets"] --> A["Task trên node-a"]
-  O --> B["Task trên node-b"]
+  O["Overlay network<br/>service discovery + packets"] --> A["Task on node-a"]
+  O --> B["Task on node-b"]
   A --> L1[("node-a local disk")]
   B --> L2[("node-b local disk")]
-  A -. "Storage replication không do overlay network tạo" .- L2
+  A -. "Overlay network never creates<br/>automatic storage replication" .- L2
 ```
 
-Hệ quả: **load balancing** nhiều API replicas hữu ích với stateless apps; **độ bền dữ liệu** phải được thiết kế thêm ở storage/DB/object-store tier.
+Consequence: **load balancing** API replicas helps stateless tiers; **data durability** must be engineered at the storage/DB/object-store tier.
 
-## 3. Local named volume: cùng tên, khác node, khác dữ liệu
+## 3. Local named volumes: same name, different node, different data
 
-Docker `local` volume driver là phương án mặc định thường gặp nếu bạn dùng `--mount type=volume` mà không chỉ định driver khác. Trong một Swarm service, khi task được đặt lên node nào, Docker Engine **trên node đó** xử lý yêu cầu mount. Nếu volume local cùng tên chưa tồn tại tại node đó, Docker có thể tạo một volume mới theo service specification.
+Docker's `local` volume driver is the common default when declaring `--mount type=volume` without specifying another driver. When a Swarm task schedules onto a node, Docker Engine **on that node** fulfills the mount. If no local volume of that name exists there yet, Docker creates a fresh empty one per spec.
 
-### 3.1. Ví dụ đơn giản
+### 3.1. Simple example
 
 ```bash
-# CHỈ LÀ VÍ DỤ CẤU HÌNH - không chạy trực tiếp trên production swarm.
+# CONFIG ILLUSTRATION ONLY - do not run directly on a production swarm.
 docker service create \
   --name demo-state \
   --replicas 1 \
@@ -157,7 +157,7 @@ docker service create \
   busybox:1.36 sh -c 'sleep 3600'
 ```
 
-Task đầu tiên có thể chạy trên `node-a`:
+First task runs on `node-a`:
 
 ```text
 node-a:
@@ -167,76 +167,76 @@ node-a:
 
 node-b:
   Docker daemon B
-  chưa có volume "demo-state-data"
+  no volume "demo-state-data" yet
 ```
 
-Nếu task được thay thế trên `node-b`, daemon B có thể tạo một **volume `demo-state-data` mới và rỗng**, không có `record.txt` từ A. Nếu node-b **đã có** volume cùng tên, task có thể thấy **nội dung B đã tồn tại**, có thể cũ, khác hoặc nhạy cảm nếu volume ownership bị quản lý sai.
+If replaced onto `node-b`, daemon B creates a **brand-new empty `demo-state-data` volume** lacking `record.txt`. If `node-b` **already held** a volume with that name, the task sees **node-b's pre-existing contents**, potentially stale, divergent, or sensitive if ownership was mismanaged.
 
-### 3.2. Tại sao Swarm không “copy volume” theo task?
+### 3.2. Why doesn't Swarm “copy volumes” with tasks?
 
-Scheduler có service specification, node inventory và desired replica count, nhưng **không có cơ chế mặc định** đọc toàn bộ data từ local volume A, chụp snapshot nhất quán, chuyển bytes sang B, xác thực transaction và attach lại trước khi task start. `local` driver hoạt động trong phạm vi host/daemon.
+The scheduler knows service specs, nodes, and desired replicas, yet **has no built-in mechanism** to quiesce writes on local volume A, take a consistent snapshot, stream bytes to B, validate transactions, and mount before starting the replacement task. The `local` driver is strictly host/daemon-scoped.
 
-Việc sao chép dữ liệu stateful là một bài toán riêng, phải giải quyết:
+Stateful data replication must address:
 
-- **Lúc chụp dữ liệu**: database đang ghi, có transaction/WAL không?
-- **Đồng bộ**: snapshot copy, block replication, app replication hay object store?
-- **RPO**: chấp nhận mất bao nhiêu dữ liệu?
-- **RTO**: thời gian phục hồi bao lâu?
-- **Split-brain/fencing**: hai nodes có thể cùng tin mình là writer chính không?
-- **Identity**: ai được đọc/ghi volume và keys dùng để giải mã?
-- **Placement**: node mới có truy cập backend storage không, plugins/network/ACL đã sẵn sàng chưa?
+- **Snapshot consistency:** are transactions or WALs actively flushing?
+- **Sync model:** snapshot copy, block replication, app replication, or object store?
+- **RPO:** how much data loss is tolerable?
+- **RTO:** how fast must recovery finish?
+- **Split-brain/fencing:** can two nodes both believe they are the primary writer?
+- **Identity:** who may read/write volumes and hold encryption keys?
+- **Placement:** can the target node reach backing storage with plugins, networks, and ACLs ready?
 
-Swarm không thể tự suy ra consistency model của PostgreSQL, MySQL, SQLite, Redis, Elasticsearch hay filesystem của ứng dụng.
+Swarm cannot infer the consistency rules of PostgreSQL, MySQL, SQLite, Redis, Elasticsearch, or custom app filesystems.
 
-### 3.3. Tình huống 1 replica so với nhiều replicas
+### 3.3. Single-replica vs. multi-replica scenarios
 
-| Service config | Những gì thực sự có thể xảy ra với local volume `data` |
+| Service config | What actually happens with local volume `data` |
 | --- | --- |
-| `replicas=1`, task ở node-a | Một task truy cập local volume `data` trên A |
-| Task bị recreate **ở node-a** | Có thể gắn lại volume `data` trên A và thấy dữ liệu cũ |
-| Task bị recreate **ở node-b** | Truy cập/tạo volume `data` thuộc B; **không nhận bytes A tự động** |
-| `replicas=3` trên 3 nodes | Có thể có **ba volumes local khác nhau**, cùng tên |
-| `replicas=3`, 2 tasks cùng node-a | Hai tasks có thể cùng mount **một local volume tên `data`** trên A |
-| Node-a trở lại sau outage | Volume A có thể vẫn tồn tại; **không tự hợp nhất** với dữ liệu B |
+| `replicas=1`, task on `node-a` | One task accesses `node-a`'s local volume `data` |
+| Task recreates **on `node-a`** | Re-attaches `node-a`'s `data` volume and sees previous writes |
+| Task recreates **on `node-b`** | Attaches/creates `node-b`'s `data` volume; **never receives `node-a`'s bytes** |
+| `replicas=3` across 3 nodes | Spawns **three separate local volumes** sharing one name |
+| `replicas=3`, 2 tasks on `node-a` | Both tasks mount **the same local volume `data`** on `node-a` |
+| `node-a` returns after outage | Volume A may still sit intact; **never auto-merges** with B's writes |
 
-Hai tasks ghi vào cùng local volume trên cùng host có nguy cơ **race/corruption** nếu ứng dụng không hỗ trợ concurrent writes. Ngược lại, tasks trên hai hosts ghi vào hai volumes khác nhau có nguy cơ **phân kỳ dữ liệu**. Cả hai không được giải quyết chỉ bằng cách tăng replicas.
+Two tasks writing concurrently into one local volume on the same host risk **race conditions and corruption** unless the app explicitly supports multi-writer locking. Conversely, tasks on separate hosts writing separate volumes cause **data divergence**. Raising replicas solves neither.
 
-### 3.4. Volume còn sau service remove, nhưng không bất tử
+### 3.4. Volumes outlive `service rm`, yet aren't immortal
 
-Docker volumes có lifecycle riêng với task/service. `docker service rm` xóa khai báo service và tasks, **không mặc nhiên xóa mọi named volumes cục bộ trên mọi nodes**. Tuy nhiên data vẫn có thể mất nếu:
+Docker volumes outlive tasks and services. `docker service rm` removes the service and its tasks, **leaving node-local named volumes intact**. Data can still be lost via:
 
-- Người vận hành chạy `docker volume rm`/`docker volume prune` trên node có dữ liệu.
-- Disk/host/VM bị mất hoặc hỏng.
-- Storage backend báo lỗi/hỏng metadata, backup không phục hồi được.
-- Ứng dụng tự xóa dữ liệu logic, bị ransomware hoặc lỗi migration.
-- Volume bị gắn nhầm cùng tên trên một node bởi workloads khác.
+- Operators running `docker volume rm` or `docker volume prune` on the data-holding node.
+- Disk, host, or VM failure.
+- Storage backend corruption without valid backups.
+- Application logic bugs, accidental deletes, ransomware, or bad migrations.
+- Colliding volume names mounted by unrelated workloads.
 
-Named volume **giải quyết vòng đời container**, không phải tự động giải quyết durability của cả cluster.
+Named volumes **decouple data from container lifecycles**, not from host or cluster failures.
 
-### 3.5. Phân biệt tên volume và storage owner
+### 3.5. Separating volume names from storage owners
 
-Với Docker Stack, tên volumes có thể được thêm stack/project prefix tùy định nghĩa và options như `external`/`name`, nhưng điều quyết định vẫn là **daemon và volume driver**. Đừng suy tên volume chỉ từ tên stack; xác minh `.Mounts.Name`/`Source` trên container của **node đang chạy task** và `docker volume inspect` ở đúng node.
+In Docker Stack, volume names may receive stack prefixes depending on `external`/`name` fields and Engine version, yet the **daemon and volume driver** still decide placement. Never guess volume names solely from stack names; inspect `.Mounts.Name`/`Source` on the container on the **executing node** alongside `docker volume inspect` there.
 
-Các câu hỏi kiểm tra:
+Questions to verify:
 
 ```text
-Task chạy trên node nào?
-Volume name thực tế là gì?
-Volume driver/scope là gì?
-Backend storage nằm ở host hay dịch vụ chung?
-Có instance nào khác cùng mount resource không?
-Task trước đó chạy ở đâu, volume cũ còn không?
-Volume mới có thực sự chứa cùng dataset/version/transaction không?
+Which node runs the task?
+What is the actual volume name?
+What is the volume driver and scope?
+Is backing storage local to the host or shared?
+Does any other instance mount the same resource?
+Where did the previous task run, and does its volume still exist?
+Does the new volume genuinely hold the right dataset/version/transactions?
 ```
 
-Không kết luận ứng dụng “đã mất dữ liệu vĩnh viễn” chỉ vì task mới trên B đọc volume rỗng. Volume cũ trên A **có thể vẫn còn**, nhưng chưa được truy cập hoặc chưa được restore đúng cách.
+Never declare data “permanently wiped” merely because a new task on B sees an empty volume. Volume A **may still exist intact on A**, simply unmounted or un-restored.
 
-## 4. Bind mount: host path phải tồn tại ở node được chọn
+## 4. Bind mounts: the host path must exist on the selected node
 
-Một **bind mount** đặt host path cụ thể vào container:
+A **bind mount** maps a specific host path into a container:
 
 ```bash
-# Ví dụ kiến trúc - không chạy trên node chưa chuẩn bị source.
+# Architectural illustration - do not run on nodes lacking prepared source paths.
 docker service create \
   --name demo-files \
   --mount type=bind,source=/srv/app/files,target=/data \
@@ -244,97 +244,97 @@ docker service create \
   busybox:1.36 sh -c 'sleep 3600'
 ```
 
-`source=/srv/app/files` là **đường dẫn trên host mà task được scheduler đặt**, không phải path trên máy người chạy `docker service create` nếu daemon là remote. Ở node mới, path đó phải tồn tại và có permissions/ownership phù hợp. Theo Docker Docs, Swarm service bind mount path thường phải được chuẩn bị trước trên mọi node có thể nhận task; nếu không, task có thể **fail to start** vì source không có hoặc không mount được.
+`source=/srv/app/files` resolves on the **host where the scheduler places the task**, not on the laptop running `docker service create` against a remote daemon. The target node must have that directory pre-created with proper ownership/permissions. Per Docker Docs, Swarm service bind-mount sources must exist on every eligible node; otherwise tasks **fail to start** due to missing or unmountable paths.
 
-### 4.1. Hai hosts có cùng absolute path nhưng khác dữ liệu
+### 4.1. Same absolute path across two hosts, different data
 
 ```text
 node-a: /srv/app/files -> disk A -> invoices/2026-11.csv
 node-b: /srv/app/files -> disk B -> invoices/2026-10.csv
 ```
 
-Path source trùng `/srv/app/files` **không chứng minh** có shared filesystem. Nếu cùng tên directory nhưng mỗi node có disk khác, task trên node-b có thể truy cập dữ liệu stale tháng trước.
+Identical `/srv/app/files` path strings **never prove** shared storage. If backed by separate local disks, rescheduling onto `node-b` serves stale files.
 
-Ngược lại, nếu `/srv/app/files` trên cả hai hosts là **cùng một NFS mount đã được xác minh**, nó có thể nhìn cùng bytes, nhưng điều đó là tính năng của **NFS/storage backend**, không phải tự động do Swarm. Cần xét consistency, network partitions, mount errors, performance, locking, ACL, backup và HA của NFS server.
+Conversely, if `/srv/app/files` on both hosts mounts the **same verified NFS export**, both see the same bytes—thanks to **NFS/storage infrastructure**, not Swarm. Evaluate consistency, partitions, mount errors, performance, locking, ACLs, backups, and NFS HA separately.
 
-### 4.2. Tại sao không tự tạo host source rỗng khi failover?
+### 4.2. Why never auto-create empty host directories on failover?
 
-Với một database, nếu node-b thiếu `/srv/db/data`, việc tự `mkdir -p` rồi start database trên directory trống có thể khiến database **khởi tạo cluster mới**. Ứng dụng có thể báo `Running` nhưng trả data thiếu.
+For a database, if `node-b` lacks `/srv/db/data`, silently running `mkdir -p` and starting PostgreSQL initializes a **brand-new empty database cluster**. The service shows `Running` while returning missing data.
 
-Tốt hơn, service phải có:
+Safer services implement:
 
-- **Storage readiness gate**: xác định mount/source đúng dataset/identity trước khi start.
-- **Node eligibility**: nodes được phép chạy phải có storage provisioning tương ứng.
-- **Liveness/readiness**: kiểm tra DB/application state, không chỉ có directory tồn tại.
-- **Recovery plan**: nếu data chưa có, service nên ở trạng thái chưa sẵn sàng hơn là âm thầm ghi data mới.
+- **Storage readiness gate:** confirm dataset identity/UUID before starting.
+- **Node eligibility:** permit scheduling only on nodes with verified storage provisioning.
+- **Liveness/readiness:** validate DB/application state rather than directory existence alone.
+- **Recovery plan:** fail closed (stay unready) when data is missing rather than silently accepting new writes.
 
-`test -d /srv/db/data` cũng **không chứng minh** database đã được restore đúng, vì directory có thể rỗng hoặc chứa dataset sai.
+`test -d /srv/db/data` **never proves** a database restored properly—the directory could be empty or stale.
 
 ### 4.3. Host mount security
 
-Bind source có permissions/ACL/SELinux labels, rootless/userns mapping, NFS root-squash và mount options riêng. Task chuyển node có thể dẫn đến `permission denied` dù image và `USER` không đổi. Cần xem source host/volume owner ở **node mới**, không chown toàn Docker data-root hoặc chạy `--privileged`.
+Bind sources depend on permissions, ACLs, SELinux labels, rootless/userns mappings, NFS root-squash, and mount options. Moving nodes can trigger `permission denied` even with identical images and `USER` settings. Check ownership on the **new node**, rather than chmodding Docker data-root or running `--privileged`.
 
-Khi nhiều nodes phải sử dụng bind path, nên có **provisioning IaC và conformance checks** cho mỗi eligible node, bao gồm filesystem identity, owner/mode, mount availability, encryption và backup policy. Không dùng bind mount host root `/` hay Docker socket để “chia sẻ data”.
+When multiple nodes share bind-mount conventions, enforce **IaC provisioning and conformance checks** across all eligible nodes—verifying filesystem identity, owner/mode, mount status, encryption, and backups. Never bind-mount `/` or the Docker socket to “share data.”
 
-## 5. Điều Swarm Raft thực sự lưu là cluster state, không phải data volume
+## 5. What Swarm Raft actually stores: cluster state, not data volumes
 
-Swarm managers dùng **Raft consensus** để duy trì thông tin quản lý cluster: membership, desired services/tasks và những cấu hình Swarm liên quan. Raft giúp manager khác tiếp tục điều phối khi leader mất, **nếu còn quorum**. Nó **không tạo ra distributed filesystem** hay replication của database volumes ở worker nodes.
+Swarm managers use **Raft consensus** to replicate cluster control metadata: node membership, desired services/tasks, and Swarm configuration objects. Raft lets surviving managers keep orchestrating when a leader fails **if quorum holds**. It **never creates a distributed filesystem** or replicates worker database volumes.
 
 ```mermaid
 flowchart TB
   M1["Manager 1"] <-->|"Raft cluster metadata"| M2["Manager 2"]
   M2 <-->|"Raft cluster metadata"| M3["Manager 3"]
   M1 <--> M3
-  M2 --> S["Scheduler: đảm bảo desired tasks"]
+  M2 --> S["Scheduler: enforces desired tasks"]
   S --> W1["Worker A<br/>app task + local data A"]
   S --> W2["Worker B<br/>app task + local data B"]
-  W1 -. "Không có app data replication<br/>tự động từ manager Raft" .- W2
+  W1 -. "No automatic app data replication<br/>from manager Raft" .- W2
 ```
 
-### 5.1. Manager quorum khác application data quorum
+### 5.1. Manager quorum vs. application data quorum
 
-Ví dụ ba managers có thể chịu mất một manager mà vẫn giữ **quorum điều phối**, nhưng database đang chạy duy nhất trên worker-a có local disk bị hỏng thì **Raft manager quorum không khôi phục các hàng dữ liệu** của database đó.
+Three managers can lose one manager and retain **orchestration quorum**, yet if a database sits solely on `worker-a` and its local disk dies, **Raft manager quorum cannot recover a single database row**.
 
-Ngược lại, một replicated database với 3 data nodes có thể có application quorum tốt nhưng nếu toàn bộ Swarm managers mất quorum, việc cập nhật service/scheduling mới có thể bị hạn chế dù các containers đang chạy có thể tiếp tục phục vụ.
+Conversely, a 3-node replicated database cluster keeps application data quorum even if Swarm managers lose quorum—though scheduling new updates pauses while existing containers continue serving.
 
-| Thuộc tính | Swarm managers/Raft | Database/storage cluster |
+| Aspect | Swarm managers / Raft | Database / storage cluster |
 | --- | --- | --- |
-| Đối tượng nhất quán | Cluster control-plane state | Application records/files/transactions |
-| Replica là gì? | Manager Raft log/state | Data replicas, WAL/block/file copies |
-| Quorum bảo vệ điều gì? | Raft leader/management decisions | Application writes/leader election tùy hệ thống |
-| Đảm bảo dữ liệu task trên node mới? | **Không** | Chỉ khi replication/failover được thiết kế và hoạt động đúng |
-| Backup cần gì? | Swarm manager state/cluster recovery theo Docs | App/DB-consistent data backups riêng |
+| Consistent state | Cluster control-plane metadata | App records, files, transactions |
+| What is replicated? | Manager Raft log/state | Data replicas, WALs, blocks, files |
+| What does quorum protect? | Raft leader & management decisions | Data writes / leader election per DB engine |
+| Guarantees task data on new node? | **No** | Only if replication/failover is designed and working |
+| Backup requirements | Swarm manager state recovery per Docker Docs | Dedicated app/DB-consistent backups |
 
-### 5.2. Secrets/configs không thay thế persistent application data
+### 5.2. Secrets and configs never replace persistent app data
 
-Swarm có cơ chế **secrets** và **configs** phân phối dữ liệu cấu hình cho service tasks theo quyền cấp. Không dùng chúng để lưu các file database, uploads, user-generated content hoặc WAL. Chúng có lifecycle/size/rotation/permission model riêng, không phải hệ thống database hoặc volume replication.
+Swarm **secrets** and **configs** deliver configuration files to authorized service tasks. Never store database files, uploads, user content, or WALs in them—they have size limits, immutability, rotation, and permission models built for config, not databases or volume replication.
 
-Đặc biệt, việc một task mới nhận lại secret không chứng minh nó cũng nhận lại **business state** trước đây. Tách rõ **control plane** và **data plane**.
+Seeing a replacement task receive its secret again never proves it retained previous **business state**. Keep **control plane** and **data plane** distinct.
 
-## 6. Storage dùng chung và các loại volume driver trong Swarm
+## 6. Shared storage and volume drivers in Swarm
 
-Muốn một task mới ở node-b truy cập đúng state từng được sử dụng ở node-a, các nodes phải có **một đường dữ liệu hợp lệ** đến cùng dataset hoặc đến một replica phù hợp. Docker Engine không tự cung cấp bảo đảm này chỉ vì dịch vụ khai báo `volume`.
+For a replacement task on `node-b` to access state previously written on `node-a`, nodes need a **valid storage path** to the same dataset or an up-to-date replica. Docker Engine never provides that automatically just because a service declares a `volume`.
 
-### 6.1. Local driver khác shared volume driver
+### 6.1. Local driver vs. shared volume drivers
 
-| Lựa chọn | Nơi quản lý data | Có thể truy cập từ node khác? | Rủi ro cần thiết kế |
+| Option | Where data lives | Accessible from another node? | Risks to engineer around |
 | --- | --- | --- | --- |
-| `local` driver mặc định trên mỗi host | Disk/filesystem của từng Docker daemon | Không tự | Dữ liệu phân mảnh theo node, failover thấy volume mới |
-| `local` driver cấu hình mount NFS/CIFS theo backend | Network filesystem do server quản lý | Có thể nếu **cùng remote export/share** | Network FS HA, ACL, locking, consistency, root-squash |
-| Docker volume plugin external | Storage plugin/backend cung cấp | Phụ thuộc driver và config từng node | Plugin availability, credentials, attach/mount semantics |
-| Swarm **cluster volume** qua driver hỗ trợ | Volume object được Swarm quản lý cùng plugin backend | Có điều kiện theo scope/sharing/driver | Provisioning, access semantics, attach/fencing và plugin maturity |
-| Replicated database | DB nodes tự quản lý log/data copies | Có nếu DB replication hoạt động | Leader election, WAL/sync, split-brain, latency |
-| Managed database/object storage | Dịch vụ ngoài Swarm | Theo network/identity/backend availability | Vendor/zone dependencies, RPO/RTO, API semantics |
+| Default `local` driver per host | Each Docker daemon's local disk | No (not automatically) | Per-node fragmentation; failover hits blank volume |
+| `local` driver configured with NFS/CIFS mount options | Network filesystem on file server | Yes, if pointing to **same export/share** | Network FS HA, ACLs, locking, consistency, root-squash |
+| External Docker volume plugin | Provided by storage plugin/backend | Depends on driver and per-node setup | Plugin availability, credentials, attach/mount semantics |
+| Swarm **cluster volume** via supported driver | Volume managed by Swarm + plugin backend | Conditionally per scope/sharing/driver | Provisioning, access modes, attach/fencing, plugin maturity |
+| Replicated database | DB nodes manage log/data copies | Yes, while DB replication works | Leader election, WAL/sync, split-brain, latency |
+| Managed DB / object storage | External service outside Swarm | Per network/identity/backend availability | Vendor/zone dependencies, RPO/RTO, API semantics |
 
-Lưu ý: **volume driver báo `Scope=global` hoặc có access từ nhiều hosts cũng không tự chứng minh backend có replication, transaction consistency hoặc multi-writer an toàn**. Driver/interface và storage backend phải đáp ứng application contract.
+Note: **even a volume driver reporting `Scope=global` or multi-host access never proves replication, transactional consistency, or safe concurrent writes.** Both the driver interface and backing storage must honor the application's contract.
 
 ### 6.2. Docker volume plugins
 
-Docker Swarm cho phép service chỉ định volume driver và options; khi task được đặt lên node, **node đó cần có plugin/driver và quyền kết nối backend**:
+Swarm services can specify a volume driver and options; whichever node schedules the task **must have that plugin/driver installed and authorized**:
 
 ```bash
-# CÚ PHÁP MINH HỌA, driver và options là placeholders.
-# Không chạy nếu chưa xác minh plugin/storage backend thực tế.
+# ILLUSTRATIVE SYNTAX; driver and options are placeholders.
+# Never run without verifying the real plugin and storage backend.
 docker service create \
   --name example-state \
   --replicas 1 \
@@ -342,66 +342,66 @@ docker service create \
   example/app:1.0
 ```
 
-Nếu node-b thiếu plugin hoặc credentials, task có thể không start vì mount/provisioning fail. Nếu plugin tạo một dataset **mới** theo mỗi node do config sai, tình trạng cũng tương tự local volume dù driver name trông như global.
+If `node-b` lacks the plugin or backend credentials, tasks fail at mount/provisioning. If misconfigured so the plugin provisions a **separate** dataset per node, you suffer the same split-data problem despite using a plugin.
 
-Checklist cho plugin:
+Plugin checklist:
 
-- Plugin đã được cài/cho phép trên **mọi eligible node** chưa?
-- Driver có hỗ trợ đúng OS/CPU/storage backend và Engine version không?
-- Volume name/ID có ánh xạ đến **một backend dataset duy nhất** hay phụ thuộc host?
-- ReadWriteOnce, ReadWriteMany, access sharing và fencing có được thực thi thật không?
-- Khi node chết không graceful, backend có detach/reattach an toàn trước khi writer B bắt đầu không?
-- Có plugin credentials/secret rotation, network access và audit logs không?
-- Backup, snapshots, consistency, encryption, disaster recovery và failure-domain mapping là gì?
-- Plugin update/outage ảnh hưởng bao nhiêu workloads, có rollback không?
+- Plugin installed and enabled on **every eligible node**?
+- Driver supports node OS, CPU arch, storage backend, and Engine version?
+- Does volume name/ID map to **one shared backend dataset** rather than per-host?
+- Are `ReadWriteOnce`, `ReadWriteMany`, sharing, and fencing enforced genuinely?
+- On abrupt node crash, does the backend detach/reattach safely before writer B starts?
+- Are plugin credentials, secret rotation, network access, and audit logs secured?
+- What are backup, snapshot, consistency, encryption, disaster recovery, and failure-domain boundaries?
+- How many workloads break during plugin upgrades/outages, and can you roll back?
 
-**Không đưa raw volume driver credentials vào image, Compose Git hoặc Docker logs**. Driver options có thể bị lộ trong service/volume metadata; quản lý secrets qua khả năng backend được hỗ trợ.
+**Never hardcode raw volume-driver credentials into images, Compose Git repos, or Docker logs.** Driver options often surface in service/volume inspect metadata; manage credentials via supported secure backends.
 
-### 6.3. Swarm cluster volumes là tính năng có điều kiện, không phải phép màu
+### 6.3. Swarm cluster volumes are conditional, not magic
 
-Docker Engine hỗ trợ **cluster volume options** như `scope`, `sharing`, `availability`, `group`, size requirements qua `docker volume create` ở những API/driver tương thích. Chẳng hạn CLI có các mức `--sharing` như `none`, `readonly`, `onewriter`, `all`, cùng scope `single`/`multi`.
+Supported Docker Engine versions expose **cluster volume options** (`scope`, `sharing`, `availability`, `group`, capacity requirements) via `docker volume create`, including `--sharing` modes `none`, `readonly`, `onewriter`, `all`, and `single`/`multi` scopes.
 
-**Nhưng:** không thể chỉ chạy `docker volume create --scope=multi --sharing=onewriter` trên driver `local` thông thường và giả định đã có replicated storage giữa hosts. Cần **cluster volume driver/plugin** hỗ trợ các semantics và setup tương ứng; option mô tả access contract, không tự tạo networked disk hoặc DB replication.
+**However:** running `docker volume create --scope=multi --sharing=onewriter` against the standard `local` driver will not create distributed storage across hosts. You need a **compatible cluster volume driver/plugin** implementing those semantics; the flags declare access contracts, never conjuring networked disks or DB replication.
 
-Một số thuật ngữ:
+Key terms:
 
-- `onewriter`: backend cần thực thi giới hạn writer như contract hỗ trợ; **không tự làm** database failover transaction-consistent.
-- `readonly`: nhiều readers tùy driver/semantics; không phù hợp với application thực sự cần ghi.
-- `all`: có thể cho phép multi-writer ở storage interface, nhưng ứng dụng vẫn cần **đồng bộ/concurrency control riêng**.
-- `single`/`multi` là scope theo cluster volume spec; không được suy ra data sync policy chỉ từ từ khóa này.
+- `onewriter`: backend enforces single-writer access per contract; **does not provide** transaction-consistent DB failover by itself.
+- `readonly`: multiple readers per driver/semantics; unsuitable for writable workloads.
+- `all`: permits multi-writer storage mounts, yet apps still require **explicit concurrency/locking coordination**.
+- `single`/`multi`: cluster volume scope specs; never infer data sync guarantees from the keyword alone.
 
-Khi dùng cluster volumes, kiểm thử **attachment trên A rồi B, node failure, fencing, stale attachment, consistency, recovery time, plugin restarts** trước production. Nếu plugin không bảo đảm hoặc không được hỗ trợ trên phiên bản Swarm/OS cụ thể, dùng phương án external database/replication thích hợp.
+Before production, test **attach on A then B, node crash, fencing, stale attachments, consistency, recovery time, and plugin restarts**. If plugins lack maturity or support on your Swarm/OS version, prefer external DBs or native DB replication.
 
-### 6.4. NFS/SMB có thể chia sẻ file, nhưng cần backend HA
+### 6.4. NFS/SMB shares files, yet needs an HA backend
 
-NFS/SMB/CIFS cung cấp file access qua mạng khi được cấu hình đúng. Hai nodes mount **cùng export/share** có thể thấy cùng files. Nhưng vẫn có nhiều câu hỏi:
+NFS/SMB/CIFS provide networked file access when configured cleanly across nodes mounting the **same export/share**. Still ask:
 
-- NFS server hoặc NAS có HA/replication không, hay trở thành **single point of failure**?
-- Quyền UID/GID, NFS root-squash, SMB credentials, ACL và SELinux được quản lý thế nào?
-- Mất mạng/tạm dừng I/O dẫn đến timeout, hung tasks hoặc stale file handles ra sao?
-- Filesystem locking, caching, close-to-open semantics và fsync/durability có đáp ứng app không?
-- Có multi-writer với concurrent modification? Ứng dụng có hỗ trợ không?
-- Snapshot/backup có **consistent với database** đang ghi không?
-- Dữ liệu có được mã hóa at rest/in transit và giới hạn network access không?
+- Is the NFS server or NAS itself HA/replicated, or a **single point of failure**?
+- How are UID/GID mapping, NFS root-squash, SMB credentials, ACLs, and SELinux handled?
+- Do network drops or stalled I/O cause hung tasks or stale file handles?
+- Do filesystem locking, client caching, close-to-open semantics, and `fsync` durability match app needs?
+- Do multiple writers edit concurrently, and does the app support that?
+- Are storage snapshots/backups **consistent with active DB writes**?
+- Is data encrypted in transit and at rest with strict network ACLs?
 
-**Đặc biệt:** Không chuyển PostgreSQL data directory/SQLite write-heavy DB lên NFS chỉ vì “hai nodes đọc được cùng `/data`” mà chưa xác minh đầy đủ contract của DB và NFS implementation. Multi-writer vào một data directory bởi hai DB servers độc lập có thể làm hỏng dữ liệu.
+**Specifically:** never host PostgreSQL data directories or write-heavy SQLite databases on NFS merely because “both nodes see `/data`” without verifying exact DB and NFS implementation guarantees. Concurrent independent DB servers writing to one data directory corrupt data.
 
-### 6.5. Block storage reattach khác replication
+### 6.5. Block storage reattach is not replication
 
-Một managed block volume có thể chỉ được attach vào **một node ở một thời điểm**, hỗ trợ detach/reattach khi node thay đổi. Điều đó hữu ích cho single-writer app có quyền truy cập storage, nhưng:
+Managed block volumes typically attach to **one node at a time**, detaching/reattaching when tasks relocate. That works for single-writer apps when supported, yet:
 
-- Việc reattach có thể mất thời gian và phụ thuộc storage API/network/zone.
-- Node cũ mất liên lạc chưa chắc đã thôi ghi; cần **fencing** trước khi writer mới khởi động.
-- Cross-zone attach có thể không được hỗ trợ; volume bền vững vẫn có availability giới hạn.
-- Replication/snapshot/backup là thuộc tính **backend**, không phải của Swarm task migration.
+- Detach/reattach takes time and depends on storage APIs, networking, and availability zones.
+- A partitioned old node may still hold buffered writes; **fencing** must finish before a new writer starts.
+- Cross-AZ attachment is often unsupported, capping availability within one zone.
+- Replication, snapshots, and backups belong to the **storage backend**, not Swarm task relocation.
 
-Với database, một block device mount lại không tự xử lý transaction recovery hoặc DB leader election. Storage mà task mới truy cập phải **đúng dataset và không có hai writers độc lập**.
+For databases, reattaching a block volume never replaces transaction crash recovery or leader election. Ensure **right dataset identity and zero dual-writers**.
 
-## 7. Những chiến lược kiến trúc thường phù hợp
+## 7. Proven architectural patterns
 
-Chọn storage bằng **yêu cầu dữ liệu và availability**, không chọn bằng mong muốn “tăng `replicas` bao nhiêu”.
+Design storage around **data durability and availability requirements**, never by guessing “how many `replicas` to set.”
 
-### 7.1. Pattern A — Stateless service và state ở ngoài Swarm
+### 7.1. Pattern A — Stateless services with state outside Swarm
 
 ```mermaid
 flowchart LR
@@ -416,94 +416,94 @@ flowchart LR
   API3 --> OBJ
 ```
 
-Đây thường là lựa chọn dễ vận hành nhất cho web/API:
+Usually the cleanest architecture for web/API tiers:
 
-- Tasks API giữ **không có business state bền vững trong writable layer**.
-- Uploads đưa vào object storage; database records nằm trong DB tier có cơ chế backup/HA riêng.
-- Cache hoặc temp files có thể nằm ở node-local volume/tmpfs **nếu chấp nhận mất**.
-- Service endpoint, IAM, TLS, network egress, retries/backoff và connection pooling được cấu hình cho mọi node.
-- Khi task được đặt ở node mới, nó **gọi lại cùng backend**, không cần “copy local volume”.
+- API tasks keep **zero durable business state in writable layers**.
+- Uploads go to object storage; records live in a DB tier with dedicated HA/backups.
+- Ephemeral caches or temp files stay in node-local volumes/`tmpfs` **only if disposable**.
+- Endpoints, IAM, TLS, egress, retries/backoff, and pooling work identically across nodes.
+- When a task moves to a new node, it **connects to the same backends** without copying local volumes.
 
-**Giới hạn:** External DB/object storage có thể gặp outage; cần RPO/RTO, consistency, backup và phân vùng mạng phù hợp. Stateless app giúp di chuyển task nhưng không tự tạo HA cho backend.
+**Limitation:** external DBs and object stores still face outages; design RPO/RTO, consistency, backups, and network segmentation. Stateless apps make task relocation easy without magically making backends HA.
 
-### 7.2. Pattern B — Single-node state và placement constraint
+### 7.2. Pattern B — Single-node state pinned by placement constraint
 
-Một service stateful nhỏ có thể được **ghim** vào node đang có local volume, chấp nhận rằng nếu node đó mất, service sẽ unavailable cho đến khi node/phần data được khôi phục.
+A small stateful service can be **pinned** to the node holding its local volume, accepting downtime until that node or data recovers if it fails.
 
 ```text
-Node-a: data volume gốc
+Node-a: original data volume
   ↑
 Swarm service replicas=1
-  placement constraint chỉ cho node-a (hoặc node có storage thực sự phù hợp)
+  placement constraint strictly for node-a (or verified storage node)
 ```
 
-Ưu điểm: đơn giản, tránh vô tình start một database mới trên node khác. Hạn chế: **không có automatic failover** nếu storage không sẵn sàng ở node khác. Nếu node-a bị drain, task có thể ở `Pending` vì không còn node phù hợp, thay vì chạy nhầm dữ liệu rỗng.
+Pros: simple and prevents booting a blank DB on another node. Cons: **zero automatic failover** if storage isn't reachable elsewhere. Draining `node-a` keeps the task `Pending` safely rather than serving empty state.
 
-**Chỉ là trade-off có kiểm soát**, không được gọi là multi-node HA. Cần backup và kế hoạch khôi phục sang node khác có dữ liệu.
+**This is a controlled trade-off**, never multi-node HA. Maintain off-host backups and a tested recovery procedure to restore onto another node.
 
-### 7.3. Pattern C — Shared storage với một writer
+### 7.3. Pattern C — Shared storage with a single writer
 
-Một workload có thể dùng một network/cluster volume được backend bảo đảm **single-writer attach, detach/re-attach và fencing**, để task mới tiếp tục trên node khác.
+A workload can use a network/cluster volume enforcing **single-writer attach, detach/reattach, and fencing**, allowing replacement tasks to resume on another node.
 
 ```text
 Node A task (writer) ── mount ──┐
-                               ├── One dataset do storage backend quản lý
+                                ├── Single dataset managed by storage backend
 Node B task (replacement) ─────┘
 
-Điều kiện: không cho A và B ghi đồng thời;
-storage/cluster phải xác nhận ownership và fencing.
+Condition: A and B never write concurrently;
+storage/cluster must enforce ownership and fencing.
 ```
 
-Nếu backend không bảo đảm writer exclusivity trong network partition, đây là rủi ro **split-brain**. Nếu một node thất bại, mount có thể yêu cầu recovery filesystem/app; không đồng nghĩa zero downtime.
+If the backend fails to block concurrent writes during partitions, **split-brain** occurs. Node crashes still trigger filesystem/app recovery rather than guaranteed zero downtime.
 
-### 7.4. Pattern D — Database/application replication
+### 7.4. Pattern D — Database/application-level replication
 
-Một database cluster có primary/replicas hoặc consensus-based replication riêng. Mỗi DB node có **data volume riêng**, replication diễn ra ở tầng DB với WAL/log/protocol, không phải hai PostgreSQL masters dùng chung một data directory:
+A database cluster runs primary/replicas or consensus replication natively. Each DB node keeps its **own separate data volume**, syncing via WAL/replication protocol—never two PostgreSQL masters sharing one directory:
 
 ```mermaid
 flowchart LR
-  APP["API tasks trên Swarm"] --> PROXY["DB proxy / stable endpoint"]
+  APP["API tasks on Swarm"] --> PROXY["DB proxy / stable endpoint"]
   PROXY --> P[("DB primary<br/>volume A")]
   P -->|"WAL / app replication"| R1[("DB replica B<br/>volume B")]
   P -->|"WAL / app replication"| R2[("DB replica C<br/>volume C")]
 ```
 
-Cần leader election, fencing, promotion, replication slot/WAL retention, health/role checks, RPO và read/write routing. Swarm có thể chạy các processes, nhưng **không tự biết đâu là DB primary hợp lệ** chỉ nhờ `replicas=3`. Với workloads quan trọng, managed DB hoặc hệ thống DB orchestration chuyên biệt có thể giảm nhiều rủi ro.
+Requires leader election, fencing, promotion, WAL/slot retention, role health checks, RPO planning, and read/write routing. Swarm can launch the containers, yet **cannot tell which container is DB primary** just from `replicas=3`. For critical workloads, managed DBs or specialized DB orchestration reduce risk substantially.
 
-### 7.5. Pattern E — Khôi phục từ backup thay vì failover tức thì
+### 7.5. Pattern E — Backup/restore recovery instead of instant failover
 
-Nếu RTO vài giờ và RPO một ngày được chấp nhận, có thể lưu local volume trên một node và có **backup application-consistent ngoài host**, rồi restore có kiểm chứng sang node mới khi cần. Đây là **disaster recovery**, không phải tự động HA.
+When hours of RTO and daily RPO are acceptable, run local storage on one node backed by **application-consistent off-host backups**, restoring cleanly onto a new node on failure. This is **disaster recovery**, not automatic HA.
 
-Một kế hoạch restore phải có dữ liệu + image/runtime version + secrets + network/IAM + app schema + validation. Volume backup nằm trên cùng ổ/host cũ không bảo vệ khỏi mất node.
+Restore plans must include data + image digest + secrets + network/IAM + schemas + validation. Backups saved on the same disk/host offer zero protection against host loss.
 
-### 7.6. Ma trận chọn chiến lược
+### 7.6. Strategy selection matrix
 
-| Trường hợp | Ưu tiên xem xét | Tránh |
+| Use case | Preferred approach | Avoid |
 | --- | --- | --- |
-| API stateless, có database | Managed/replicated DB + object storage | File upload trong API writable layer |
-| File upload/binary artifacts | Object storage hoặc shared FS có contract rõ | Volume `local` cùng tên trên nhiều nodes rồi mong auto sync |
-| Single-node dev/test DB | Local volume + constraint, backups nếu data cần giữ | Quảng bá là HA khi node down |
-| Production transactional DB | DB-native replication/managed HA + backup/PITR | Scale `postgres` replicas 3 trên cùng data directory |
-| Cache có thể mất | tmpfs/node-local cache với graceful warmup | Đánh đổi phức tạp replicated storage không cần thiết |
-| Single-writer app cần move host | Cluster/shared volume có fencing/reattach, test DR | Mount shared block RW từ hai hosts cùng lúc |
-| Highly available files | Shared filesystem/backend có HA, locking/consistency | NFS single server không có backup rồi gọi là HA |
-| Stateless batch workers | External queue/object store, idempotency/deduplication | Chứa job progress chỉ trong task layer |
+| Stateless API + DB | Managed/replicated DB + object storage | Storing uploads in API writable layers |
+| File uploads/binary artifacts | Object storage or contracted shared FS | Identical `local` volumes expecting auto-sync |
+| Single-node dev/test DB | Local volume + constraint, backups if needed | Claiming HA when the node fails |
+| Production transactional DB | DB-native replication/managed HA + backup/PITR | Scaling `postgres` to 3 replicas over one dir |
+| Rebuildable cache | `tmpfs`/node-local cache with graceful warmup | Over-engineering replicated storage unnecessarily |
+| Single-writer app moving hosts | Cluster/shared volume with fencing/reattach + DR drill | Mounting shared block RW on two hosts at once |
+| High-availability shared files | HA shared filesystem/backend with locking/consistency | Single unbacked-up NFS server claiming HA |
+| Stateless batch workers | External queue/object store, idempotency/dedup | Saving job progress only in task layer |
 
-## 8. Scheduling, node availability và giới hạn của placement
+## 8. Scheduling, node availability, and placement limits
 
-Swarm manager chọn nơi chạy tasks dựa vào node availability, resource reservations, placement constraints/preferences và trạng thái cluster. Nhưng **scheduler không chứng minh dataset ở node đó đã đúng**. Vì vậy cần kết hợp placement với **storage preflight và application-level readiness**.
+Swarm managers place tasks using availability, resource reservations, placement constraints/preferences, and cluster health. Still, **the scheduler never verifies the dataset on a node is valid**. Combine placement with **storage preflight and app readiness**.
 
-### 8.1. Placement constraints là điều kiện bắt buộc
+### 8.1. Placement constraints are mandatory rules
 
-Ví dụ node-a được operator xác nhận có một local volume riêng biệt cho lab, gắn node label:
+Suppose `node-a` has a dedicated local lab volume and gets labeled:
 
 ```bash
-# CHỈ LÀ VÍ DỤ - thay LAB_NODE_A bằng node thật đã được phê duyệt.
-# Lệnh node update thay đổi cluster metadata, không chạy trên production để học.
+# EXAMPLE ONLY - replace LAB_NODE_A with an approved real node.
+# node update edits cluster metadata; never run on production just to study.
 docker node update --label-add storage.demo=local LAB_NODE_A
 ```
 
-Service có thể giới hạn:
+Restrict the service:
 
 ```bash
 docker service create \
@@ -514,15 +514,15 @@ docker service create \
   busybox:1.36 sh -c 'sleep 3600'
 ```
 
-**Cảnh báo quan trọng:** Nếu **nhiều nodes cùng** có label `storage.demo=local`, constraint **không ghim** task vào đúng node-a. Label nên biểu diễn **điều kiện data availability thực sự**, không đơn thuần là “node này có disk”. Với local volume không shared, nếu chỉ một node sở hữu data, ràng buộc cụ thể hơn có thể dùng `node.hostname==NODE_A` hoặc một unique dataset-owner label do hệ thống kiểm soát.
+**Critical warning:** if **multiple nodes** share `storage.demo=local`, this constraint **does not pin** the task strictly to `node-a`. Labels must reflect **true dataset availability**, not merely “has local disk.” For unshared local volumes owned by one host, bind via `node.hostname==NODE_A` or a unique controlled dataset-owner label.
 
-**Ghim node chỉ giảm khả năng chạy nhầm volume**, không mang data theo node. Nếu node bị mất, service có thể chờ `Pending` cho đến khi node quay lại hoặc dữ liệu được phục hồi trên node khác và constraints được cập nhật.
+**Node pinning prevents mounting the wrong node's volume**, without moving data across nodes. If that node drops, the service waits `Pending` until the node returns or data is restored elsewhere and constraints update.
 
-### 8.2. Placement preferences chỉ là ưu tiên phân bổ
+### 8.2. Placement preferences are soft hints only
 
-Trong Swarm, `placement.preferences` kiểu `spread` phân bổ tasks theo một node label. Đây là **soft preference**, không phải cam kết mỗi task ở node có đúng dataset. Một node không có label trong spread preference vẫn có thể nhận tasks theo chính sách scheduler.
+`placement.preferences` like `spread` distribute tasks across label values. This is a **soft preference**, never guaranteeing each task lands where its dataset lives. Nodes even lacking the spread label can still receive tasks per scheduler logic.
 
-Ví dụ minh họa:
+Illustrative YAML:
 
 ```yaml
 deploy:
@@ -531,45 +531,45 @@ deploy:
       - spread: node.labels.zone
 ```
 
-Thiết kế này hữu ích cho stateless workloads cần trải rộng zones, nhưng **không đủ** cho DB single-writer với local volume. Kết hợp hard constraints và storage readiness khi có ràng buộc stateful.
+Great for spreading stateless apps across zones, **insufficient** for single-writer local-volume DBs. Pair hard constraints with storage readiness for stateful rules.
 
-### 8.3. `Active`, `Pause`, `Drain` tác động đến tasks, không di chuyển disks
+### 8.3. `Active`, `Pause`, `Drain` control tasks, never disks
 
-| Node availability | Hành vi scheduling tổng quan | Có di chuyển data local không? |
+| Node availability | General scheduling behavior | Moves local data? |
 | --- | --- | --- |
-| `Active` | Có thể nhận service tasks mới | Không |
-| `Pause` | Không nhận tasks mới; tasks đang chạy có thể tiếp tục | Không |
-| `Drain` | Ngừng chạy service tasks trên node và reschedule ở node đủ điều kiện | **Không** |
+| `Active` | Can accept new service tasks | No |
+| `Pause` | Rejects new tasks; existing tasks continue | No |
+| `Drain` | Stops Swarm service tasks on node and reschedules on eligible nodes | **No** |
 
-Trong bảo trì, `docker node update --availability drain NODE_A` có thể khiến task stateful dừng trên A rồi được tạo trên B nếu đủ constraints. Nếu data còn ở local volume A, việc drain **không** đồng bộ nó.
+During maintenance, `docker node update --availability drain NODE_A` stops stateful tasks on A and may recreate them on B if constraints allow—leaving local volume data behind on A.
 
-**Không dùng drain làm bước kiểm chứng dữ liệu trên production** nếu chưa có backup, application quiesce, storage migration hoặc xác nhận backend shared. Đó là thao tác cluster-affecting, có thể gây outage cho các services khác trên node.
+**Never run `drain` in production to test data resilience** without backups, app quiescing, storage migration, or verified shared backends. It impacts all Swarm tasks on that node.
 
-### 8.4. Khi node cũ trở lại, Swarm không nhất thiết rebalance
+### 8.4. When an old node returns, Swarm doesn't necessarily rebalance
 
-Docker Docs mô tả Swarm **không tự buộc mọi task quay lại nodes vừa được thêm/trở lại** chỉ để cân bằng lại phân bố. Điều đó có nghĩa:
+Docker Docs note Swarm **never forces running tasks back onto newly rejoined nodes** solely to balance counts:
 
 ```text
-node-a mất liên lạc → task mới lên node-b
-node-a hoạt động lại → task đang chạy trên node-b có thể tiếp tục ở node-b
+node-a disconnects → replacement task starts on node-b
+node-a recovers    → task on node-b keeps running on node-b
 ```
 
-Nếu A có data cũ và B bắt đầu ghi dataset khác, bây giờ **hai bản data đã phân kỳ**. Không nên tự động “chuyển task lại A” hoặc merge directory bằng `rsync` khi database vẫn có writes. Cần reconcile data bằng backup/replication/application-specific recovery, xác định **source of truth** trước.
+If A holds stale data while B accepted new writes, **two datasets have diverged**. Never blindly “move the task back to A” or `rsync` live directories. Reconcile using backups/replication/app recovery after establishing the **source of truth**.
 
-### 8.5. `docker service update --force` không phải data migration tool
+### 8.5. `docker service update --force` is not a data migration tool
 
-`docker service update --force SERVICE` tạo task mới dù cấu hình không đổi, thường dùng để buộc restart/rolling update. Nó **có thể gây gián đoạn** và vị trí task sau update phụ thuộc scheduler/constraints. Nó không chép data từ volume node cũ sang node mới.
+`docker service update --force SERVICE` forces task replacement even without spec changes, typically for forced restarts/rolling updates. It **can disrupt service** and places new tasks per scheduler/constraints without copying old volume data.
 
-Chỉ dùng cho **lab riêng có dữ liệu giả** hoặc một change có runbook và xác nhận storage source. Không dùng để “sửa DB rỗng” khi chưa biết task đang nằm đâu.
+Use only in **dedicated synthetic-data labs** or approved runbooks after confirming storage sources—never to “fix an empty DB” without knowing where tasks live.
 
-## 9. Cấu hình Swarm service và Docker Stack với data-aware placement
+## 9. Configuring Swarm services and Docker Stacks with data-aware placement
 
-### 9.1. `docker service create --mount`: tên volume không có phạm vi toàn cluster
+### 9.1. `docker service create --mount`: volume names are not cluster-wide
 
-Ví dụ dùng **local volume** cùng host:
+Host-scoped **local volume** example:
 
 ```bash
-# Chỉ dùng cho lab hoặc sau khi đã có kế hoạch storage.
+# Lab or post-storage-plan use only.
 docker service create \
   --name notes_state \
   --replicas 1 \
@@ -578,13 +578,13 @@ docker service create \
   busybox:1.36 sh -c 'sleep 3600'
 ```
 
-`node.hostname==LAB_NODE_A` là placeholder, **không chạy** nếu chưa thay bằng `docker node ls` và xác nhận daemon. Nếu `LAB_NODE_A` không tồn tại hoặc bị drain, task có thể ở `Pending`; điều đó **không phải lỗi volume mất data**.
+`node.hostname==LAB_NODE_A` is a placeholder; **do not run** before substituting a real name from `docker node ls` and confirming your daemon. If `LAB_NODE_A` doesn't exist or is drained, tasks stay `Pending`—that is **not a lost-volume bug**.
 
-Nếu đổi constraint sang B mà vẫn dùng `source=notes_state_data`, Swarm có thể tạo một volume cùng tên tại B. Dùng inspect trên **mỗi node** để chứng minh source, không suy từ service spec.
+Changing the constraint to B while keeping `source=notes_state_data` creates a separate volume of the same name on B. Inspect on **each node** rather than inferring from the service spec.
 
-### 9.2. Docker Stack/Compose: `deploy` mới mô tả scheduling
+### 9.2. Docker Stack/Compose: `deploy` governs scheduling
 
-Ví dụ file `stack.yml` **để phân tích**, dùng image placeholder/giá trị node label giả:
+`stack.yml` example **for analysis**, using placeholder image and synthetic node label:
 
 ```yaml
 version: "3.8"
@@ -607,34 +607,34 @@ volumes:
     driver: local
 ```
 
-Mục đích của label `dataset.worker==ready` là **chỉ scheduler một tập eligible nodes**, nhưng nếu nhiều nodes có label này với **local driver**, data **không** tự shared. `ready` phải phản ánh **đúng backend identity**, không phải lời hứa storage HA.
+`dataset.worker==ready` narrows eligible nodes for the scheduler, yet if multiple nodes share that label with the **`local` driver**, data **is not shared**. `ready` must reflect **true backend dataset identity**, never a vague HA wish.
 
-Khi dùng Docker CLI:
+CLI deploy:
 
 ```bash
-# CHỈ minh họa câu lệnh; không chạy trên production hoặc image placeholder.
+# ILLUSTRATIVE SYNTAX ONLY; never run on production or placeholder images.
 docker stack deploy -c stack.yml labstack
 ```
 
-`docker stack deploy` là lệnh quản lý cluster, cần thực thi trên manager (hoặc Docker context cho phép quản lý manager). Theo Docker Docs, **Stack deploy sử dụng subset/legacy Compose file version 3**, không tương thích đầy đủ với mọi tính năng của Compose Specification hiện đại. Một số keys có thể bị ignore hoặc unsupported; **đọc warnings/inspect runtime spec**, không giả định `docker compose up` và `docker stack deploy` triển khai giống nhau.
+`docker stack deploy` is a cluster management command executed on a manager (or manager context). Per Docker Docs, **Stack deploy uses a legacy Compose file v3 subset**, lacking full compatibility with modern Compose Specification features. Unsupported keys may be ignored—**check warnings and inspect live service specs** rather than assuming `docker compose up` parity.
 
-### 9.3. `docker compose up` không triển khai Swarm service
+### 9.3. `docker compose up` does not deploy Swarm services
 
-`docker compose up` tạo các containers trên Docker daemon/context mà Compose đang sử dụng. Nó **không tự schedule service tasks khắp Swarm** chỉ vì Engine đã bật Swarm mode.
+`docker compose up` manages containers on the targeted Docker daemon/context. It **does not schedule tasks across Swarm** just because Swarm mode is active.
 
-| Lệnh | Đối tượng chính | Ảnh hưởng với storage |
+| Command | Primary target | Storage implication |
 | --- | --- | --- |
-| `docker run` | Standalone container trên một Engine | Mount local theo daemon được chọn |
-| `docker compose up` | Compose project local trên Engine được chọn | Container/volume cùng daemon, không Swarm scheduling |
-| `docker service create` | Swarm service/task scheduling | Mount được tạo trên **node thực thi task** |
-| `docker stack deploy` | Một tập Swarm services từ stack file | Mount/resources chịu stack/runtime Swarm semantics |
+| `docker run` | Standalone container on one Engine | Local mounts on chosen daemon |
+| `docker compose up` | Local Compose project on chosen Engine | Containers/volumes on one daemon; no Swarm scheduling |
+| `docker service create` | Swarm service/task scheduling | Mounts resolve on the **task-executing node** |
+| `docker stack deploy` | Group of Swarm services from stack file | Mounts/resources follow Swarm stack semantics |
 
-Vì vậy trước khi chuyển từ Compose single-host sang Swarm multi-host, phải rà soát **path, volumes, secrets, networks, image registry/digest, health/updates và data lifecycle**. Một Compose file đang chạy ổn trên một Docker host **không đủ** làm thiết kế storage cluster.
+Audit **paths, volumes, secrets, networks, image registries/digests, health/updates, and data lifecycles** before moving single-host Compose apps to multi-host Swarm.
 
-### 9.4. `deploy.replicas` không làm database trở thành cluster
+### 9.4. `deploy.replicas` does not turn a database into a cluster
 
 ```yaml
-# ANTI-PATTERN: đây không phải cấu hình PostgreSQL HA hợp lệ.
+# ANTI-PATTERN: not a valid PostgreSQL HA configuration.
 services:
   db:
     image: postgres:17-alpine
@@ -646,17 +646,17 @@ volumes:
   dbdata: {}
 ```
 
-Ba replicas PostgreSQL có thể chạy:
+Three PostgreSQL replicas can end up:
 
-- Trên nhiều nodes, mỗi node có một `dbdata` local **khác nhau**, không có logical replication.
-- Trên cùng node, nhiều containers có thể cố ghi vào **cùng local data directory**, nguy cơ corruption.
-- Với shared volume driver, cả ba có thể cùng cố ghi một cluster data directory nếu không có ownership/fencing.
+- Across three nodes with **three independent local `dbdata` directories** lacking logical replication.
+- Co-located on one node writing into **one local data directory**, corrupting files.
+- Writing concurrently into a shared volume driver without ownership/fencing.
 
-**Không triển khai đoạn anti-pattern này.** DB HA phải do DB topology/controller/managed service quản lý, với **data replicas riêng**, điều phối primary/replica và split-brain prevention.
+**Never deploy this anti-pattern.** DB HA requires a DB-native topology/controller/managed service with **independent data directories**, primary/replica coordination, and split-brain protection.
 
-### 9.5. Volume naming của Stack không tương đương shared dataset
+### 9.5. Stack volume naming does not equal a shared dataset
 
-Tên volume được Stack tạo có thể có stack prefix tùy cú pháp/`external`/`name` và phiên bản, nhưng kể cả mọi nodes hiển thị một tên như `labstack_filedata`, driver `local` vẫn là **node-scoped**. Định nghĩa:
+Stack-created volumes often carry stack prefixes depending on `external`/`name` and Engine version, yet even when every node displays `labstack_filedata`, driver `local` remains **node-scoped**. Declaring:
 
 ```yaml
 volumes:
@@ -664,19 +664,19 @@ volumes:
     driver: local
 ```
 
-không có nghĩa “Swarm tạo một volume replicated cho stack”. Muốn shared storage, phải cấu hình **backend/driver thực sự hỗ trợ** và xác minh attach/consistency trên nhiều nodes.
+never means “Swarm creates one cluster-replicated volume.” Shared storage requires an explicit **multi-node driver/backend** verified across nodes.
 
-### 9.6. Image/registry và dữ liệu là hai vấn đề riêng
+### 9.6. Images/registries and data are separate concerns
 
-Khi task chuyển node, node mới phải có image đúng digest hoặc pull được từ registry. Nếu thiếu registry access, task có thể fail trước khi mount volume. Ngược lại, nếu image kéo được và container chạy thành công, **dữ liệu vẫn có thể rỗng**.
+When tasks relocate, the target node must pull the matching image digest. Missing registry access fails tasks before volume mounts happen. Conversely, successful image pulls and running containers can still attach **empty data**.
 
-Quy trình preflight cần kiểm tra đồng thời **image provenance/digest**, node platform, volume identity, secret/IAM, network và readiness. Tránh dùng `latest` cho stateful workloads vì update image/DB major version có thể làm phục hồi dữ liệu cũ không tương thích.
+Preflight **image provenance/digest**, node platform, volume identity, secrets/IAM, networking, and readiness together. Avoid floating `latest` tags on stateful DB workloads where accidental major-version bumps break existing data directories.
 
-## 10. Quan sát task placement và nguồn storage thật
+## 10. Inspecting task placement and actual storage sources
 
-Các lệnh sau dành cho **Swarm cluster do bạn được phép quan sát**. `docker service`/`docker node` thường cần context có quyền quản lý manager. Lệnh inspect toàn bộ có thể làm lộ endpoint, credentials trong environment và mount paths; chỉ lấy trường cần thiết.
+Run these commands only on **Swarm clusters you are permitted to inspect**. `docker service`/`docker node` normally require manager privileges. Full inspect outputs can leak endpoints, env credentials, and mount paths—filter strictly to needed fields.
 
-### 10.1. Bắt đầu từ manager
+### 10.1. Start from a manager
 
 ```bash
 docker context show
@@ -686,9 +686,9 @@ docker service ls
 docker service ps --no-trunc SERVICE_NAME
 ```
 
-Trong `docker service ps`, chú ý `NAME`/task slot, `NODE`, `DESIRED STATE`, `CURRENT STATE`, `ERROR` và history những tasks đã bị thay thế. Task có thể có hậu tố task ID mới sau update/recreate, dù service name/slot trông giống.
+In `docker service ps`, read `NAME`/slot, `NODE`, `DESIRED STATE`, `CURRENT STATE`, `ERROR`, and historical replaced tasks. Task IDs change on recreation even while slots keep logical names.
 
-### 10.2. Xem service spec trước khi giải thích dữ liệu
+### 10.2. Read the service spec before explaining data behavior
 
 ```bash
 docker service inspect SERVICE_NAME --pretty
@@ -700,14 +700,14 @@ docker service inspect SERVICE_NAME \
   --format '{{json .Spec.TaskTemplate.Placement}}'
 ```
 
-Các fields này cho biết **mong muốn** mount và placement, không chứng minh node đang có data thật. Tùy Docker version/driver, cấu trúc JSON có thể khác hoặc rỗng khi service không dùng mount.
+These show **desired** mounts and placement, not actual data on disk. JSON shape varies by version or stays empty if no mounts exist.
 
-### 10.3. Đến đúng node chạy task
+### 10.3. Connect to the node actually running the task
 
-Sau khi xác định `NODE` từ service ps, truy cập **Docker daemon của node đó bằng kênh được cấp quyền**. Không giả định `docker ps` trên manager liệt kê containers của workers khác.
+After identifying `NODE` from `service ps`, connect to **that node's Docker daemon via authorized channels**. Never assume `docker ps` on a manager lists containers across remote workers.
 
 ```bash
-# Trên Docker daemon của NODE đã xác định:
+# Run on the verified NODE daemon:
 docker ps --filter label=com.docker.swarm.service.name=SERVICE_NAME
 
 docker container inspect CONTAINER_ID \
@@ -717,44 +717,44 @@ docker volume ls
 docker volume inspect ACTUAL_VOLUME_NAME
 ```
 
-Trên container `.Mounts`, các trường `Type`, `Name`, `Driver`, `Source`, `Destination`, `RW` giúp chỉ rõ volume/bind đang được gắn. `Source` đối với `local` volume thường là đường dẫn **thuộc node đó**; đường dẫn tương tự trên node khác không đồng nghĩa shared backing store.
+In container `.Mounts`, `Type`, `Name`, `Driver`, `Source`, `Destination`, and `RW` identify exact mounts. For `local` volumes, `Source` points to a **node-local directory**; matching paths on two hosts never prove shared storage.
 
-### 10.4. Kiểm tra node-b riêng
+### 10.4. Inspect `node-b` separately
 
-Nếu task chuyển từ A sang B, thực hiện inventory **ở cả hai nodes** nếu vẫn được phép và có thể kết nối:
+If a task moved from A to B, inventory **both nodes** where accessible and authorized:
 
-| Kiểm tra | Node A (trước/cũ) | Node B (mới) |
+| Check | Node A (previous) | Node B (new) |
 | --- | --- | --- |
-| Có volume name tương ứng? | Có/không | Có/không |
-| Volume driver/scope | `local` hay plugin | `local` hay plugin |
-| Volume mountpoint/backend ID | A | B |
-| Data fingerprint/version | Kiểm qua app/DB tool | Kiểm qua app/DB tool |
-| Last write timestamp / transaction ID | Theo app/DB | Theo app/DB |
-| Có service khác đang dùng? | Inspect mounts | Inspect mounts |
-| Backup/restore record | Có/không | Có/không |
+| Matching volume name exists? | Yes/no | Yes/no |
+| Volume driver/scope | `local` or plugin | `local` or plugin |
+| Mountpoint/backend ID | A | B |
+| Data fingerprint/version | Check via app/DB tool | Check via app/DB tool |
+| Last write timestamp / tx ID | Per app/DB | Per app/DB |
+| Other services mounting it? | Inspect mounts | Inspect mounts |
+| Backup/restore record | Yes/no | Yes/no |
 
-Không ghi `ls -la /var/lib/docker/volumes/...` rồi tuyên bố có quyền xóa/sửa các Docker-managed directories. Hãy dùng Docker volume APIs và **application-level checks**. Với database, kiểm tra system identifier, cluster ID, schema/migration version và transaction consistency bằng công cụ DB phù hợp, không chỉ so file size.
+Never run `ls -la /var/lib/docker/volumes/...` assuming permission to edit/delete Docker-managed directories directly. Use Docker volume APIs and **application-level checks**—system identifiers, cluster IDs, schema versions, and transaction checkpoints rather than raw byte sizes.
 
-### 10.5. `docker service logs` có giới hạn
+### 10.5. Limitations of `docker service logs`
 
 ```bash
 docker service logs --tail 100 SERVICE_NAME
 ```
 
-Lệnh này hữu ích khi logging driver/service mode hỗ trợ. Nó **không thay thế** logs của storage plugin, Docker daemon trên node, NFS server, cloud disk API hoặc database WAL. Khi task gặp lỗi mount, `docker service ps --no-trunc` thường cung cấp error hint, nhưng cần thêm node/driver logs để xác định chính xác.
+Works when supported by the logging driver and mode. It **does not replace** storage plugin logs, node Docker daemon logs, NFS server logs, cloud disk API events, or database WALs. Mount failures hint via `docker service ps --no-trunc`, yet often need node/driver logs to pinpoint.
 
-## 11. Bài thực hành A — Task được recreate trên cùng node, local volume còn
+## 11. Lab A — Task recreated on the same node retains local volume data
 
-Bài lab đầu tiên **không yêu cầu hai nodes**. Nó chứng minh named volume `local` tồn tại ngoài vòng đời một task/container khi task mới được tạo **trên cùng Docker host**. Mọi file được tạo đều là **dữ liệu giả**; không dùng database, không tạo host bind mounts, không chạy privileged containers.
+This first lab **requires only one node**. It proves a `local` named volume outlives container/task recreation when the replacement task lands **on the same Docker host**. All files are **synthetic data**; no databases, host bind mounts, or privileged containers are used.
 
-### 11.1. Điều kiện trước khi làm
+### 11.1. Prerequisites
 
-- Bạn có một **Swarm lab** đã được thiết lập riêng (một manager có quyền quản trị là đủ). Không tự `docker swarm init`/`leave` trên production node để thực hành.
-- Docker Engine/Linux worker có thể pull `busybox:1.36`. Không dùng Docker Desktop production profile/remote context ngoài phạm vi được cho phép.
-- Node được chọn chưa có volume `swarm10_a_data` chứa dữ liệu khác; service name `swarm10_a` chưa tồn tại.
-- Các lệnh `docker service ...` cần chạy qua **manager context**; `docker ps`/`docker exec` thực hiện trên **node được đặt task**.
+- A dedicated **lab Swarm** (a single authorized manager suffices). Never run `docker swarm init`/`leave` on production nodes to practice.
+- Linux Docker Engine/worker able to pull `busybox:1.36`. Avoid unauthorized production Docker Desktop profiles or remote contexts.
+- Ensure volume `swarm10_a_data` and service `swarm10_a` do not already exist.
+- Run `docker service ...` via **manager context**; run `docker ps`/`docker exec` on the **task-executing node**.
 
-Preflight trên manager:
+Manager preflight:
 
 ```bash
 docker context show
@@ -763,18 +763,18 @@ docker node ls
 docker service ls
 ```
 
-Chọn một **eligible lab node** và ghi chính xác hostname của nó:
+Pick an **eligible lab node** and record its exact hostname:
 
 ```bash
-# Sửa giá trị bằng hostname thực từ docker node ls của lab.
+# Replace with an actual hostname from your lab's docker node ls.
 LAB_NODE_A=lab-worker-a
 ```
 
-Không để nguyên `lab-worker-a` nếu không có node đó. Trên node A, dùng `docker volume ls --filter name=swarm10_a_data` để chắc chắn volume name không thuộc workload khác; trên manager kiểm tra `docker service ls` chưa có `swarm10_a`.
+Do not leave `lab-worker-a` literal if that node doesn't exist. On node A, run `docker volume ls --filter name=swarm10_a_data` to confirm the volume name is unclaimed, and check `docker service ls` on the manager for `swarm10_a`.
 
-### 11.2. Tạo service chỉ eligible trên node A
+### 11.2. Create a service eligible solely on node A
 
-Trên manager:
+On manager:
 
 ```bash
 docker service create \
@@ -785,7 +785,7 @@ docker service create \
   busybox:1.36 sh -c 'sleep 3600'
 ```
 
-Xem task được chọn ở đâu:
+Verify placement:
 
 ```bash
 docker service ps --no-trunc swarm10_a
@@ -793,17 +793,17 @@ docker service inspect swarm10_a \
   --format '{{json .Spec.TaskTemplate.ContainerSpec.Mounts}}'
 ```
 
-**Chỉ tiếp tục** nếu một task `Running` ở đúng node A. Nếu task `Pending`, có lỗi image pull, node constraints hoặc capacity, hãy xem `service ps --no-trunc` thay vì sửa constraints để task chạy nhầm node.
+**Proceed only** once one task is `Running` on node A. If `Pending`, inspect `service ps --no-trunc` for pull, constraint, or capacity errors instead of loosening constraints blindly.
 
-### 11.3. Ghi marker vào volume trên A
+### 11.3. Write a marker to the volume on A
 
-Trên **daemon của node A**, chọn đúng container của service:
+On **node A's daemon**, find the service container:
 
 ```bash
 docker ps --filter label=com.docker.swarm.service.name=swarm10_a
 ```
 
-Đọc container ID thật từ kết quả, thay `CONTAINER_ID_A`:
+Substitute the real ID for `CONTAINER_ID_A`:
 
 ```bash
 docker exec CONTAINER_ID_A sh -c \
@@ -816,70 +816,70 @@ docker volume inspect swarm10_a_data \
   --format 'Name={{.Name}} Driver={{.Driver}} Scope={{.Scope}}'
 ```
 
-Kỳ vọng `.Mounts` ghi `Type=volume`, `Destination=/data`, `Name=swarm10_a_data` theo local driver; marker chỉ là một file text demo.
+Expect `.Mounts` to list `Type=volume`, `Destination=/data`, and `Name=swarm10_a_data` under the local driver; the marker is purely synthetic text.
 
-### 11.4. Buộc recreate riêng service lab
+### 11.4. Force recreation of the lab service
 
-Trên manager, **chỉ với service lab bạn vừa tạo**:
+On the manager, **targeting only this lab service**:
 
 ```bash
 docker service update --force swarm10_a
 docker service ps --no-trunc swarm10_a
 ```
 
-`--force` là một thao tác làm restart/recreate task, **không dùng để kiểm chứng volume production**. Chờ task mới `Running` trên node A và ghi nhận **task/container ID khác**. Trên node A, tìm container ID mới:
+`--force` forces task recreation; **never use it to validate production volumes**. Wait for the replacement task to reach `Running` on node A and note its **new task/container IDs**. On node A, grab the new container ID:
 
 ```bash
 docker ps --filter label=com.docker.swarm.service.name=swarm10_a
 ```
 
-Thay `NEW_CONTAINER_ID_A`:
+Substitute `NEW_CONTAINER_ID_A`:
 
 ```bash
 docker exec NEW_CONTAINER_ID_A cat /data/marker.txt
 ```
 
-**Kết quả kỳ vọng:** `persisted-on-node-a`. Dữ liệu tồn tại vì **local named volume `swarm10_a_data` vẫn trên cùng node**, không phải vì Swarm đã copy layer của container cũ.
+**Expected output:** `persisted-on-node-a`. Data survived because **local named volume `swarm10_a_data` stayed on the same node**, not because Swarm copied the old container's writable layer.
 
-### 11.5. Tại sao đây chưa phải HA?
+### 11.5. Why isn't this HA yet?
 
-Trong lab A, bạn đã dùng **hard constraint** để task không đi sang host khác. Điều này bảo vệ kiểm chứng local volume nhưng làm service phụ thuộc node A. Nếu node A không còn phù hợp, service có thể ở `Pending`; không có node dự phòng tự nhận **cùng data**.
+Lab A used a **hard constraint** pinning the task to node A. That kept the local volume attached across replacements while tying availability to node A's survival. If node A fails, the service stays `Pending` with zero spare node holding the **same data**.
 
-Bạn vừa chứng minh **persistence qua task replacement trên cùng node**, không chứng minh dữ liệu có thể chuyển qua node khác, host failure recovery hoặc zero data loss.
+You proved **persistence across task replacement on one node**, not cross-node data mobility, host-failure recovery, or zero data loss.
 
-### 11.6. Cleanup an toàn
+### 11.6. Safe cleanup
 
-Trên manager, sau khi xác minh đúng service owner:
+On manager, after confirming service ownership:
 
 ```bash
 docker service inspect swarm10_a --pretty
 
-# Chỉ xóa service lab đã được xác nhận là do bạn tạo.
+# Remove strictly the lab service you created.
 docker service rm swarm10_a
 ```
 
-Named volume `swarm10_a_data` **thường còn** trên node A. Dùng `docker volume inspect` trên A để xác minh, không xóa bằng `volume prune`. Nếu chắc chắn muốn hủy đúng volume dummy:
+Named volume `swarm10_a_data` **remains** on node A. Verify with `docker volume inspect` on A rather than running `volume prune`. If ready to delete the dummy volume:
 
 ```bash
-# Chỉ xem như thao tác cuối sau khi xác nhận owner/backup:
+# Final step only after verifying owner/backups:
 # docker volume rm swarm10_a_data
 ```
 
-Giữ volume cũng được nếu bạn muốn quan sát lại. Không dùng `docker system prune` để xóa một resource test không rõ scope.
+Leaving the volume for later inspection is fine too. Never run `docker system prune` to remove unscoped test resources.
 
-## 12. Bài thực hành B — Task chuyển A → B, local volume không đi theo
+## 12. Lab B — Task moves A → B, local volume does not follow
 
-Lab B cần **ít nhất hai Linux Swarm nodes** A và B thuộc một **Swarm thử nghiệm riêng**. Mục tiêu không phải cố tạo cluster HA, mà là thấy trên hai nodes có thể tồn tại **cùng volume name nhưng khác bytes**.
+Lab B requires **at least two Linux Swarm nodes** A and B inside an **isolated test Swarm**. The goal isn't building an HA cluster, but demonstrating two nodes can hold **same-named local volumes with different bytes**.
 
-### 12.1. Điều kiện an toàn nghiêm ngặt
+### 12.1. Strict safety prerequisites
 
-- Không dùng production/staging có state thật; không drain một node đang chạy workload khác.
-- Cả hai nodes đang `Ready` và `Active`, pull được `busybox:1.36`, có Docker access phù hợp.
-- Hai nodes **chưa có** local volume `swarm10_b_data` và manager **chưa có** service `swarm10_b`.
-- Không dùng shared mount/plugin; backend của hai volumes là **local driver**, không phải NFS được preconfigured.
-- Biết truy cập manager để thay service constraint, và truy cập **từng node** để dùng `docker exec`/inspect.
+- Never use production or staging clusters with real state; never drain nodes running other workloads.
+- Both nodes must be `Ready` and `Active`, able to pull `busybox:1.36`, with proper Docker CLI access.
+- Neither node already has local volume `swarm10_b_data`, and the manager has no `swarm10_b` service.
+- Use the default **local driver**—no preconfigured NFS mounts or shared plugins.
+- Have manager access to change constraints and **per-node access** for `docker exec`/inspect.
 
-Trên manager:
+On manager:
 
 ```bash
 docker context show
@@ -887,24 +887,24 @@ docker node ls
 docker service ls
 ```
 
-Trên **từng node A và B** (không phải chỉ manager):
+On **both nodes A and B independently** (not just the manager):
 
 ```bash
 docker volume ls --filter name=swarm10_b_data
 ```
 
-Nếu volume đã tồn tại, **không tiếp tục với tên đó** và không xóa nó; chọn một tên mới cho cả lab. Nếu B thiếu tài nguyên/điều kiện, chẩn đoán node availability trước khi thực hành.
+If that volume already exists, **never continue with that name** or delete it; pick a fresh prefix for the whole lab. If B lacks capacity/eligibility, diagnose node availability first.
 
-### 12.2. Tạo task lần đầu chỉ trên A
+### 12.2. Start the task on A first
 
-Trên manager, đặt tên node thật:
+On manager, set real node hostnames:
 
 ```bash
 LAB_NODE_A=lab-worker-a
 LAB_NODE_B=lab-worker-b
 ```
 
-Thay hai giá trị trên theo `docker node ls`. Sau đó:
+Verify against `docker node ls`, then run:
 
 ```bash
 docker service create \
@@ -917,13 +917,13 @@ docker service create \
 docker service ps --no-trunc swarm10_b
 ```
 
-Xác minh task `Running` trên **A**. Trên A, lấy container ID mới:
+Confirm `Running` on **A**. On A, fetch the new container ID:
 
 ```bash
 docker ps --filter label=com.docker.swarm.service.name=swarm10_b
 ```
 
-Thay `CONTAINER_ID_A` bằng giá trị thực:
+Replace `CONTAINER_ID_A` with the real ID:
 
 ```bash
 docker exec CONTAINER_ID_A sh -c \
@@ -933,14 +933,14 @@ docker exec CONTAINER_ID_A cat /data/node-origin.txt
 docker volume inspect swarm10_b_data
 ```
 
-Nếu marker chưa ghi được, dừng điều tra nguyên nhân trên A; **đừng** vội chuyển node và quy kết dữ liệu mất.
+If writing the marker fails, debug on A before moving nodes—**do not** move nodes prematurely and blame data loss.
 
-### 12.3. Chuyển placement sang node B (chỉ service lab)
+### 12.3. Switch placement constraint to node B (lab service only)
 
-Trên manager:
+On manager:
 
 ```bash
-# Thao tác này làm task được thay thế; tuyệt đối không dùng với DB production.
+# Triggers task replacement; NEVER run against a production DB.
 docker service update \
   --constraint-rm "node.hostname==$LAB_NODE_A" \
   --constraint-add "node.hostname==$LAB_NODE_B" \
@@ -949,11 +949,11 @@ docker service update \
 docker service ps --no-trunc swarm10_b
 ```
 
-Chờ task mới `Running` ở **node B**. Đây là thay đổi **placement constraint có chủ đích**, không phải Swarm “tự copy storage” sang B. Nếu task không chạy, đọc `ERROR`, kiểm tra image/permissions/capacity; **không** ép service chạy privileged hay bật mở host paths.
+Wait for the replacement task to hit `Running` on **node B**. This is an **explicit placement constraint update**, not Swarm “copying storage” to B. If unscheduled, read `ERROR` and check images, permissions, and capacity without adding `--privileged` or broad host mounts.
 
-### 12.4. Kiểm tra dataset trên B
+### 12.4. Inspect the dataset on B
 
-Trên daemon **node B**:
+On **node B's daemon**:
 
 ```bash
 docker ps --filter label=com.docker.swarm.service.name=swarm10_b
@@ -961,7 +961,7 @@ docker volume ls --filter name=swarm10_b_data
 docker volume inspect swarm10_b_data
 ```
 
-Thay `CONTAINER_ID_B` bằng container ID chạy trên B:
+Replace `CONTAINER_ID_B` with the running container ID on B:
 
 ```bash
 docker exec CONTAINER_ID_B sh -c '
@@ -974,77 +974,77 @@ docker exec CONTAINER_ID_B sh -c '
 '
 ```
 
-**Kỳ vọng trên local driver mới/rỗng ở B:** Không có marker từ A. B có **volume cùng tên nhưng khác instance**. Đây là kết quả chính của bài.
+**Expected on a fresh local volume on B:** zero marker from A. B holds an **independent volume instance with the same name**. That is the lab's core proof.
 
-Nếu marker có ở B, **không kết luận Swarm đã replication**: có thể bạn đang thực sự dùng shared storage, đã từng tạo dữ liệu từ trước, đang kiểm tra sai node/context hoặc vô tình mount cùng remote backend. Cần xác minh `.Mounts`, driver, node identity và source trước khi diễn giải.
+If the marker appears on B, **do not claim Swarm replicated it**: you may actually be using shared storage, pre-existing test files, the wrong node/context, or an accidental shared remote mount. Inspect `.Mounts`, drivers, node identity, and sources carefully.
 
-### 12.5. Xác minh volume A vẫn chứa marker
+### 12.5. Verify volume A still retains the original marker
 
-Task cũ trên A có thể đã bị loại khỏi service, nhưng named volume vẫn tồn tại. Trên **daemon node A**:
+Although the old task on A stopped, its named volume remains. On **node A's daemon**:
 
 ```bash
 docker volume inspect swarm10_b_data
 
-# Đọc volume lab trên A bằng một container tạm, mount READ-ONLY.
+# Read volume A safely with a temporary READ-ONLY container.
 docker run --rm \
   --mount type=volume,source=swarm10_b_data,target=/data,readonly \
   busybox:1.36 cat /data/node-origin.txt
 ```
 
-Kỳ vọng: `this-file-was-written-on-node-a`. Kết quả cho thấy dữ liệu A **không biến mất** chỉ vì task hiện đang chạy ở B; nó **không được gắn tự động ở B**. Đây là khác biệt giữa **data loss** và **data inaccessible from new placement**.
+Expected: `this-file-was-written-on-node-a`. Data on A **did not vanish** when the task moved to B; it simply **was never attached on B**. That separates **data loss** from **data unreachable from the new placement**.
 
-Một ứng dụng thật cần xác định dataset nào là nguồn sự thật trước khi restore/replicate; không đơn thuần copy files khi database vẫn ghi.
+Production systems must confirm which dataset is authoritative before restoring or replicating—never blindly copy live files while a DB writes.
 
-### 12.6. Nếu làm thêm một phép ghi ở B thì sao?
+### 12.6. What if you also write on B?
 
-Trên node B trong container lab hiện tại, chỉ với dummy data:
+On node B inside the running lab container, using dummy text only:
 
 ```bash
 docker exec CONTAINER_ID_B sh -c \
   'printf "this-file-was-written-on-node-b\n" > /data/node-origin.txt'
 ```
 
-Giờ hai local volumes có **cùng filename** nhưng **khác contents**. Đây là mô phỏng hiện tượng **split datasets** sau failover nếu mỗi node bắt đầu nhận writes độc lập. Với ứng dụng production, sự phân kỳ có thể không thể merge tự động, đặc biệt với databases.
+Now both local volumes share **identical filenames** with **divergent contents**. This models **split datasets** after failover when both nodes accept independent writes. In production databases, such divergence rarely auto-merges cleanly.
 
 ### 12.7. Cleanup
 
-Trên manager, sau khi xác nhận owner:
+On manager, after verifying owner:
 
 ```bash
 docker service inspect swarm10_b --pretty
 docker service rm swarm10_b
 ```
 
-Volume `swarm10_b_data` có thể còn **ở cả hai nodes**. Mỗi daemon có lifecycle riêng; `service rm` **không phải lệnh xóa volume trên cả cluster**. Nếu cần xóa dữ liệu dummy lab, xác minh độc lập trên A/B, không dùng `volume prune`:
+`swarm10_b_data` may now exist **on both nodes**. Each daemon manages its own volumes; `service rm` **never deletes cluster-wide volumes**. Clean dummy lab volumes independently on A and B once verified, never using `volume prune`:
 
 ```bash
-# Trên node A, sau khi xác nhận không còn dữ liệu cần giữ:
+# On node A, after confirming no needed data remains:
 # docker volume rm swarm10_b_data
 #
-# Trên node B, sau khi xác nhận không còn dữ liệu cần giữ:
+# On node B, after confirming no needed data remains:
 # docker volume rm swarm10_b_data
 ```
 
-Không dùng `docker swarm leave`, `node drain` hay thao tác dọn cluster khác để cleanup một bài lab. Hoạt động service/người dùng khác không nằm trong phạm vi bài học.
+Never run `docker swarm leave`, `node drain`, or broader cluster commands just to clean up a lab.
 
-### 12.8. So sánh hai bài lab
+### 12.8. Comparing both labs
 
-| Tiêu chí | Lab A: recreate trên cùng node | Lab B: chuyển A → B |
+| Criterion | Lab A: recreate on same node | Lab B: move A → B |
 | --- | --- | --- |
-| Nơi task mới chạy | Node A | Node B |
-| Docker local volume | Cùng instance trên A | Instance khác trên B |
-| Marker ghi tại A | **Còn đọc được** | **Không tự xuất hiện** tại B |
-| Volume cũ trên A | Giữ nguyên | Có thể vẫn còn dù task rời A |
-| Chứng minh HA data | Không | Không; minh họa hạn chế Swarm |
-| Giải pháp tiếp theo | Backup và dự phòng theo yêu cầu | Shared/replicated storage hoặc external state |
+| New task placement | Node A | Node B |
+| Docker local volume | Same instance on A | Separate instance on B |
+| Marker written on A | **Still readable** | **Absent** on B |
+| Old volume on A | Preserved | Preserved even after task left A |
+| Proves data HA? | No | No; highlights Swarm's boundary |
+| Next architectural step | Backups and redundancy per SLA | Shared/replicated storage or external DB |
 
-## 13. Bài thực hành C — Thiết kế failover cho một ứng dụng có state
+## 13. Lab C — Designing failover for a stateful application
 
-Đây là **bài thực hành phân tích**, không cần Swarm cluster thật, không thao tác database hay xóa node. Mục tiêu là buộc người học phân biệt **task availability** với **data availability**.
+This is an **analytical design exercise** requiring no live Swarm cluster, database mutations, or node removals. It trains separating **task availability** from **data availability**.
 
-### 13.1. Đề bài
+### 13.1. Scenario
 
-Hệ thống xử lý hóa đơn có:
+An invoicing system runs:
 
 ```text
 Swarm: manager-1, manager-2, manager-3
@@ -1053,224 +1053,224 @@ Service: invoice-api (replicas=2)
 Service: invoice-db (replicas=1)
 Database: PostgreSQL 17
 Mount: dbdata:/var/lib/postgresql/data
-Volume driver: local (mặc định)
+Volume driver: local (default)
 ```
 
-Hóa đơn `INV-100` được ghi khi DB task ở `worker-a`. Sau đó `worker-a` mất điện. Swarm có quorum managers nên tạo một DB task mới trên `worker-b`, volume local `dbdata` trên B không chứa `INV-100`.
+Invoice `INV-100` is committed while the DB task runs on `worker-a`. `worker-a` loses power. With manager quorum intact, Swarm spawns a new DB task on `worker-b`, whose local `dbdata` volume lacks `INV-100`.
 
-### 13.2. Câu hỏi thiết kế
+### 13.2. Design questions
 
-1. Tại sao manager quorum không giúp khôi phục `INV-100`?
-2. Nếu `invoice-db` báo `Running` trên B, API có thể gặp những kiểu lỗi dữ liệu nào?
-3. Nếu B tự bootstrap database trống với cùng database name/user/password, điều gì khiến lỗi khó phát hiện?
-4. Có nên giữ service ở `Pending` thay vì khởi động một cluster database mới không? Trong điều kiện nào?
-5. Nếu worker-a quay lại và DB A có bản `INV-100`, còn B nhận thêm `INV-101`, cách nào xác định **source of truth**?
-6. Đề xuất ba kiến trúc thay thế: managed DB; DB replication; backup/restore theo RPO/RTO.
-7. Nếu dùng shared block volume single-writer, cần fencing và storage recovery gì?
-8. Positive test/negative test nào chứng minh trạng thái database đúng sau failover?
+1. Why couldn't manager quorum recover `INV-100`?
+2. With `invoice-db` reporting `Running` on B, what data errors can the API hit?
+3. If B bootstraps an empty database using identical database name, user, and password, why is the failure extra insidious?
+4. Should the service stay `Pending` rather than booting a fresh empty DB cluster? Under what conditions?
+5. When `worker-a` recovers holding `INV-100` while B accepted `INV-101`, how do you establish **source of truth**?
+6. Propose three alternative architectures: managed DB; DB replication; backup/restore sized to RPO/RTO.
+7. If using a single-writer shared block volume, what fencing and recovery steps are mandatory?
+8. Which positive and negative tests prove database integrity after failover?
 
-### 13.3. Một phương án đề xuất
+### 13.3. A recommended design
 
-Với transactional invoices, nên tách `invoice-db` thành **managed PostgreSQL hoặc cluster PostgreSQL được vận hành với replication/failover riêng**. API trở thành stateless Swarm service; kết nối DB endpoint bằng TLS và role ít quyền. Database chịu trách nhiệm WAL/replication, backups/PITR và failover. Swarm chỉ đảm nhiệm scheduling của các API tasks.
+For transactional invoices, move `invoice-db` to **managed PostgreSQL or a dedicated PostgreSQL cluster with native replication/failover**. Keep `invoice-api` stateless on Swarm, connecting via TLS with least-privilege roles. The database tier owns WAL replication, PITR backups, and failover; Swarm schedules API tasks.
 
-Nếu tổ chức **buộc phải chạy DB trong Swarm**, cần một DB failover controller/proxy, quorum/fencing, data volumes riêng, backup/PITR, monitoring và kiểm chứng database identity. `docker service scale invoice-db=3` **không thể thay thế** kiến trúc đó.
+If forced to **run the DB inside Swarm**, build a proper DB failover controller/proxy, quorum/fencing, per-node data volumes, WAL/PITR backups, monitoring, and identity validation. `docker service scale invoice-db=3` **never replaces** that architecture.
 
-### 13.4. Thang kiểm tra câu trả lời
+### 13.4. Evaluation rubric
 
-| Mức độ đạt | Bằng chứng |
+| Level | Evidence |
 | --- | --- |
-| Chưa đạt | “Swarm tự lưu data ở mọi node vì có manager Raft” |
-| Cơ bản | Phân biệt local volume trên A và B, không coi task Running là data đúng |
-| Khá | Đề xuất constraints hoặc backend shared, có backup và RPO/RTO |
-| Tốt | Chọn DB replication/managed storage, fencing, failover validation |
-| Rất tốt | Có plan xử lý network partition, stale writes, promotion, recovery và negative tests |
+| Unsatisfactory | “Swarm saves data on every node via manager Raft” |
+| Basic | Separates local volumes on A and B; refuses to equate `Running` with valid data |
+| Proficient | Proposes pinning constraints or shared backends with backups and RPO/RTO |
+| Strong | Chooses DB replication or managed storage with fencing and failover verification |
+| Exemplary | Covers network partitions, stale writes, promotion, recovery, and negative tests |
 
-## 14. Consistency, writer ownership và split-brain
+## 14. Consistency, writer ownership, and split-brain
 
-Sự cố đáng sợ nhất của stateful service không hẳn là “node mới không có file”, mà là **hai nơi cùng chấp nhận writes độc lập** hoặc **hai processes cùng ghi một data directory**. Trong cả hai trường hợp, mỗi task có thể báo `healthy` nhưng dữ liệu cuối cùng không nhất quán.
+Worse than “the new node lacks files” is **two nodes accepting independent writes** or **two processes writing concurrently to one data directory**. Both tasks can report `healthy` while silently corrupting business state.
 
-### 14.1. Phân biệt ba vấn đề khác nhau
+### 14.1. Separating three distinct failures
 
-| Vấn đề | Ví dụ | Hậu quả |
+| Failure | Example | Consequence |
 | --- | --- | --- |
-| **Data unavailable** | Node-b không truy cập được volume A | Service fail/pending hoặc phải restore |
-| **Data divergence** | Node A và B có local volumes khác nhau, đều nhận writes | Datasets phân nhánh, khó reconcile |
-| **Concurrent corruption** | Hai DB servers cùng ghi shared PostgreSQL data dir | Dữ liệu/metadata có thể bị hỏng |
+| **Data unavailable** | Node B cannot reach volume A | Service fails/pends or needs restore |
+| **Data divergence** | Node A and B hold separate local volumes both accepting writes | Forked datasets difficult to reconcile |
+| **Concurrent corruption** | Two DB servers open one shared PostgreSQL data dir | File/metadata corruption |
 
-Một hệ thống có thể vừa **available** vừa **sai dữ liệu** nếu healthcheck chỉ kiểm tra TCP port hoặc process status.
+A system can appear **available** yet **serve corrupted or split data** if healthchecks test only TCP ports or process liveness.
 
-### 14.2. Network partition khiến failover phức tạp
+### 14.2. Network partitions complicate failover
 
-Giả sử node A bị mất kết nối với Swarm managers nhưng process DB trên A **chưa chắc đã dừng**. Scheduler có thể xem A là unavailable và khởi tạo task khác trên B nếu đáp ứng constraints. Nếu cả hai writers cùng truy cập **shared backend** hoặc traffic vẫn đến cả hai, có thể phát sinh **split-brain**.
+If node A loses contact with Swarm managers, the DB process on A **may still be running**. The scheduler treats A as down and spawns a replacement task on B. If both writers reach **shared storage** or still serve clients, **split-brain** happens.
 
-Do đó với stateful single-writer storage, thiết kế cần:
+Single-writer stateful storage therefore requires:
 
-- **Fencing/STONITH/lease** hoặc backend attach exclusivity có hiệu lực thực, không chỉ “mong A đã chết”.
-- **Leader election** ở tầng DB/app hoặc storage và xác minh quyền writer.
-- **Quorum và generation/epoch/term** để tránh stale leader tiếp tục nhận writes.
-- **Write barriers và crash recovery** theo DB/filesystem semantics.
-- **Idempotency/deduplication** cho client retries khi nhận timeout không biết transaction đã commit chưa.
-- **Stable endpoint** chỉ route tới writer hợp lệ, không route tùy tiện tới mọi replica.
+- **Fencing / STONITH / leases** or backend-enforced exclusive attach—never merely “hoping A died.”
+- **Leader election** at the DB/app/storage layer verifying write authority.
+- **Quorum and generation/epoch/term** tokens rejecting stale leaders' writes.
+- **Write barriers and crash recovery** per DB/filesystem semantics.
+- **Idempotency/deduplication** on client retries after uncertain timeouts.
+- **Stable endpoints** routing writes strictly to the active primary.
 
-Một Swarm manager có quorum không tự chứng minh DB primary đã được fenced. Hai cơ chế consensus có phạm vi **khác nhau**.
+Swarm manager quorum never proves the old DB primary was fenced. Those consensus domains are **completely separate**.
 
-### 14.3. Storage có thể hỗ trợ multi-writer nhưng app không
+### 14.3. Storage may permit multi-writer even when the app cannot
 
-NFS/cluster filesystem hoặc một plugin có `sharing=all` có thể cho nhiều containers mount read-write cùng dataset. Nhưng nếu ứng dụng viết file theo mô hình single-process, điều đó có thể phá atomicity/locking assumptions.
+NFS, cluster filesystems, or `sharing=all` plugins can mount read-write across multiple containers simultaneously. Yet single-process file logic will shatter atomicity and locking guarantees.
 
-Ví dụ:
+Examples:
 
-- Hai API processes ghi cùng một JSON file mà không có lock/transaction có thể ghi đè nhau.
-- Hai SQLite writers cần đánh giá filesystem locking semantics, WAL mode và backend network FS support.
-- Hai PostgreSQL primaries **không được** mở cùng data directory làm phương pháp replication.
-- Hai background workers consume cùng queue cần lease/ack/idempotency, không chỉ lưu job progress vào cùng file.
+- Two API tasks writing one JSON file without locking overwrite each other.
+- Concurrent SQLite writers require checking file locking, WAL mode, and network FS guarantees.
+- Two PostgreSQL primaries **must never** open one shared data directory as “replication.”
+- Concurrent queue workers need leases, ACKs, and idempotency—not a shared local progress file.
 
-**Khả năng mount RW đồng thời ≠ ứng dụng được thiết kế để ghi RW đồng thời.**
+**Concurrent RW mount capability ≠ application multi-writer safety.**
 
-### 14.4. RPO/RTO là mục tiêu đo được
+### 14.4. RPO/RTO are measurable targets
 
-- **RPO (Recovery Point Objective):** tối đa chấp nhận mất bao nhiêu dữ liệu khi khôi phục; ví dụ 5 phút.
-- **RTO (Recovery Time Objective):** tối đa chấp nhận dịch vụ không sẵn sàng bao lâu; ví dụ 30 phút.
-- **Consistency target:** một transaction đã được xác nhận `COMMIT` phải được nhìn thấy ở đâu sau failover? Có yêu cầu read-after-write không?
-- **Durability target:** cần chịu được mất một process, một node, một disk, một availability zone hay một region?
+- **RPO (Recovery Point Objective):** maximum tolerable data loss window (e.g., 5 minutes).
+- **RTO (Recovery Time Objective):** maximum tolerable recovery downtime (e.g., 30 minutes).
+- **Consistency target:** must every acknowledged `COMMIT` survive failover (strict read-after-write)?
+- **Durability target:** must the system survive losing a process, a node, a disk, an AZ, or a region?
 
-Replicas của Swarm không trả lời những câu hỏi này; thiết kế storage/DB và backup phải cung cấp bằng chứng đáp ứng.
+Swarm replicas answer none of these; storage, DB architecture, and tested backups provide the proof.
 
-### 14.5. Không dùng `node.hostname` làm consensus/leader election
+### 14.5. Never use `node.hostname` as leader election
 
-Ghim primary task vào node có data là biện pháp **placement safety** cho single-node app. Nhưng một constraint `node.hostname==node-a` không xác định:
+Pinning a primary task to a data-holding node provides **placement safety** for single-node setups. Yet `node.hostname==node-a` cannot answer:
 
-- Node-a có phải DB primary hợp lệ theo replication status không?
-- Data có mới nhất chưa?
-- Node-a có disk corruption hoặc split-brain không?
-- Có transaction committed nào chỉ nằm ở replica khác?
-- Replica đã catch up trước promotion chưa?
+- Is `node-a` still the valid DB primary per replication state?
+- Does it hold the latest committed transactions?
+- Does `node-a` suffer disk corruption or split-brain?
+- Were committed writes held exclusively on another replica?
+- Did the replica catch up before promotion?
 
-Muốn HA thật, cần protocol/controller có state model rõ ràng, không dùng node labels làm thay thế cho database term/epoch/replication quorum.
+Real HA requires state-aware DB consensus/controllers, never static node labels standing in for term/epoch/replication quorums.
 
-## 15. Backup, restore, RPO/RTO và disaster recovery trong Swarm
+## 15. Backups, restores, RPO/RTO, and disaster recovery in Swarm
 
-**Local volume còn sau task recreate** là durability ở **cấp container lifecycle**, không phải backup. Dữ liệu có thể nằm trên worker node bị mất; Swarm managers không mang theo bản copy. Vì thế backup/restore là một phần bắt buộc của kiến trúc stateful.
+**Local volumes surviving task recreation** only cover **container-lifecycle durability**, not backups. Worker disks still die, and Swarm managers carry zero volume copies. Backups and tested restores are mandatory for stateful apps.
 
-### 15.1. Một kế hoạch backup phải phân biệt layer
+### 15.1. Backup plans must separate layers
 
-| Thành phần | Cần lưu/khôi phục gì? | Không được nhầm |
+| Layer | What to save and restore | What never to confuse |
 | --- | --- | --- |
-| Swarm cluster manager state | Backup/khôi phục manager Raft và cấu hình cluster theo quy trình Docker | Không chứa DB rows trong worker local volumes |
-| Service specifications | Image digest, mounts, placement, secrets/config references, rollout params | Spec không tự mang storage bytes |
-| Image artifacts | Registry digest/provenance, multi-arch compatibility | Image không chứa runtime DB records |
-| Local named volume | Dữ liệu trên **đúng worker node**, theo app-consistent method | Cùng volume name trên B không phải backup A |
-| Bind mount | Host path + data + metadata trên mỗi eligible node | Copy cấu hình path không copy data |
-| Shared/cluster volume | Snapshot/backup theo vendor/driver, transaction consistency | Storage replication không chống logic deletes |
-| Database | Logical/physical backup, WAL/PITR, role/grants/extension, restore test | `docker volume inspect` không backup |
-| Object storage | Versioning, replication, retention, encryption/IAM và recovery | Durable service vẫn có thể bị xóa nhầm |
-| Secrets/credentials | Secret manager/rotation/reprovision, không leak backup | Không đưa private keys vào image/markdown |
+| Swarm cluster manager state | Manager Raft backups and cluster config per Docker procedures | Holds zero worker local DB rows |
+| Service specifications | Image digests, mounts, placement, secret/config refs, rollout settings | Specs carry zero storage bytes |
+| Image artifacts | Registry digests/provenance, multi-arch manifests | Images carry zero runtime DB records |
+| Local named volumes | App-consistent data on the **exact worker node** | Same volume name on B is not a backup of A |
+| Bind mounts | Host paths, data, and permissions on each eligible node | Copying path strings copies zero bytes |
+| Shared/cluster volumes | Consistent snapshots/backups per vendor/driver | Storage replication doesn't prevent logical deletes |
+| Databases | Logical/physical backups, WAL/PITR, roles/grants/extensions, restore tests | `docker volume inspect` is not a backup |
+| Object storage | Versioning, replication, retention, encryption/IAM, recovery | Durable stores still suffer accidental deletions |
+| Secrets/credentials | Secret manager/rotation/reprovisioning without leaking backups | Never put private keys in images/markdown |
 
-### 15.2. Vì sao snapshot raw database directory đang chạy nguy hiểm?
+### 15.2. Why copying raw live database directories is dangerous
 
-Một database có thể ghi vào nhiều files/WAL/metadata theo transaction order. `tar`/`cp -a` một live data directory qua host paths **không tự là transaction-consistent backup**. Tương tự, snapshot storage backend cần đáp ứng **application consistency** hoặc ít nhất crash-consistency/recovery contract mà database hỗ trợ.
+Databases update multiple files, WAL segments, and metadata pages transactionally. Running `tar` or `cp -a` across a live DB directory **does not produce a transaction-consistent backup**. Even storage snapshots require **application consistency** or DB-verified crash consistency.
 
-Với PostgreSQL, cân nhắc `pg_dump` cho logical backup, `pg_basebackup`/WAL archiving/PITR cho physical/time-based recovery; thực hiện theo **PostgreSQL version** và quyền role phù hợp. Đừng chạy hai PostgreSQL primaries mount cùng volume chỉ để tăng khả năng backup.
+For PostgreSQL, use `pg_dump` for logical backups or `pg_basebackup` + WAL archiving/PITR for physical time-based recovery per your **PostgreSQL version** and role permissions. Never attach two PostgreSQL primaries to one volume just to simplify backups.
 
-### 15.3. Backup phải đi ra ngoài failure domain
+### 15.3. Backups must leave the failure domain
 
-Nếu backup của local volume A nằm **trên chính disk A**, mất disk A có thể làm mất cả source lẫn backup. Nếu network volume được replicated giữa nodes nhưng storage backend cùng rack/zone bị mất, replication có thể vẫn không đáp ứng yêu cầu DR.
+If backups of node A's local volume sit **on node A's disk**, losing that disk destroys both source and backup. Even cross-node storage replication sharing one rack or AZ fails during a rack/AZ outage.
 
-Kế hoạch cần xác định:
+Plan explicitly for:
 
-- **Fault domain:** disk, host, rack, zone, region, credential compromise.
-- **Off-host/off-site copies:** storage khác failure domain, độ trễ/retention phù hợp.
-- **Encryption/IAM:** secrets và backup data được bảo vệ.
-- **Immutable/versioned backups:** giảm hậu quả xóa nhầm/ransomware.
-- **Restore rehearsal:** khôi phục vào môi trường cô lập, kiểm tra dữ liệu và đo thời gian.
-- **RPO/RTO monitoring:** backup age, WAL lag, replication lag, restore time.
+- **Fault domains:** disk, host, rack, zone, region, credential compromise.
+- **Off-host/off-site copies:** stored in an isolated failure domain with matching retention.
+- **Encryption/IAM:** protect backups and access keys.
+- **Immutable/versioned backups:** defend against accidental deletion and ransomware.
+- **Restore rehearsals:** restore into isolated environments, validate records, and time recovery.
+- **RPO/RTO monitoring:** alert on backup age, WAL lag, replication lag, and restore duration.
 
-### 15.4. Khôi phục từ A sang B là migration có kiểm soát
+### 15.4. Recovering from A onto B is a controlled migration
 
-Khi A chết, một kế hoạch khôi phục B có thể là:
+When A dies, a structured recovery onto B follows:
 
 ```text
-1. Triage: node A thật sự không còn ghi chưa? Có network partition không?
-2. Đánh giá storage backend, backup snapshot/WAL và RPO hợp lệ.
-3. Fencing/thu hồi quyền writer của A, đảm bảo không có dual-writer.
-4. Provision storage mới trên B bằng backend/permissions đúng.
-5. Restore/migrate data bằng công cụ ứng dụng/storage có consistency guarantee.
-6. Xác minh schema, database identity, checksums/record counts và transaction state.
-7. Cập nhật placement/secret/endpoint theo change plan.
-8. Start task trên B, kiểm tra readiness nghiệp vụ, read/write và failover routing.
-9. Giám sát errors/replication/WAL/disk/latency sau chuyển.
-10. Giữ artifacts/evidence cho audit/rollback tới khi được phép cleanup.
+1. Triage: did A truly stop writing? Is a network partition active?
+2. Assess storage backend, latest snapshot/WAL, and valid RPO.
+3. Fence/revoke A's write access to prevent dual writers.
+4. Provision clean storage on B with right backend and permissions.
+5. Restore/migrate data using consistency-preserving DB/storage tools.
+6. Verify schema, database identity, checksums/counts, and transaction state.
+7. Update placement constraints, secrets, and endpoints per change plan.
+8. Start the task on B; verify business readiness, reads/writes, and routing.
+9. Monitor errors, replication/WAL, disk, and latency post-cutover.
+10. Retain old artifacts/evidence for audit/rollback until safe cleanup.
 ```
 
-Không sao chép trực tiếp một volume đang được DB A ghi bằng lệnh copy file tùy tiện. Không xóa volume A trước khi xác định B đã phục hồi đầy đủ; khi A trở lại, **không tự merge** hai databases đã có writes riêng.
+Never copy files out of an actively written DB directory casually. Never delete volume A before proving B recovered completely; and when A returns, **never auto-merge** two independently written databases.
 
-### 15.5. Một backup đã tạo không đủ nếu chưa restore thử
+### 15.5. A backup is unproven until a restore drill passes
 
-Ví dụ checklist restore rehearsal:
+Sample restore rehearsal checklist:
 
 ```text
 Backup ID / timestamp / source node / data generation
 DB major version + image digest + schema migration version
-Encrypted backup reachable từ môi trường DR?
-Restore role/keys/CA and storage permissions đủ?
-Restore vào volume/host cô lập có thành công không?
-App read/write test và invariants có đạt không?
-RPO thực tế: mất bao nhiêu data so với sự cố mô phỏng?
-RTO thực tế: mất bao lâu tới khi phục vụ traffic?
-Cleanup/revoke temporary restore credentials ra sao?
+Can the DR environment decrypt and pull the backup?
+Are restore roles, keys, CA, and storage permissions sufficient?
+Did restoring onto an isolated host/volume succeed cleanly?
+Do app read/write tests and business invariants pass?
+Measured RPO: how much data was lost vs. simulated outage?
+Measured RTO: how long until serving live traffic?
+How are temporary restore credentials revoked afterward?
 ```
 
-Số bytes backup, tên `.tar` hay một dòng `backup successful` chưa đủ chứng minh recoverability.
+File sizes, `.tar` filenames, or a `backup successful` log line never prove recoverability by themselves.
 
-## 16. Chẩn đoán: task chạy trên node mới nhưng dữ liệu sai
+## 16. Diagnosing tasks running on a new node with wrong data
 
-Một sự cố `service Running` nhưng dữ liệu thiếu cần điều tra theo **task placement và storage identity**, thay vì sửa bằng cách scale/redeploy liên tiếp.
+A service showing `Running` while missing data requires inspecting **task placement and storage identity**, not repeating blind scales or re-deploys.
 
-### 16.1. Ma trận triệu chứng và nguyên nhân
+### 16.1. Symptom-to-cause matrix
 
-| Triệu chứng | Giả thuyết cần kiểm tra | Bằng chứng/khắc phục an toàn |
+| Symptom | Hypothesis to check | Safe evidence / fix |
 | --- | --- | --- |
-| App lên B nhưng `/data` rỗng | B dùng local volume mới | `service ps`, `.Mounts`, `volume inspect` trên B và A |
-| App lên B, thấy bản data cũ | B đã có local volume cùng tên với stale data | Fingerprint/dataset ID/last transaction; không merge tùy tiện |
-| Task `Rejected` vì `invalid mount config` | Bind source không tồn tại trên node mới | `service ps --no-trunc`, source path trên B |
-| Task `Pending` sau node drain | Constraint chỉ cho node A hoặc thiếu tài nguyên | Service placement constraints, node availability |
-| Task `Preparing`/`Rejected` vì volume driver | Plugin không cài, credentials/network backend sai | Node logs/plugin health, driver access |
-| App `permission denied` khi gắn volume | UID/GID/ACL/SELinux/rootless mapping trên B khác A | Inspect mount+runtime identity, storage metadata |
-| Service nhiều replicas ghi DB cùng data dir | Single-writer contract bị vi phạm | Dừng điều phối writers theo incident plan, DB recovery |
-| Node A quay lại, data khác B | Divergent local datasets/split-brain | Chọn source of truth theo DB/application recovery plan |
-| `docker service logs` không hiện lỗi mount | Logs thuộc daemon/plugin/storage backend | `service ps --no-trunc`, node-specific logs |
-| Manager quorum còn nhưng DB data mất | Raft không sao chép application volume | Restore DB/storage từ backup/replica hợp lệ |
-| Overlay network hoạt động nhưng file không có | Networking khác storage | Xác minh remote mount/dataset identity |
-| `docker stack deploy` không dùng option mong đợi | Key unsupported/ignored theo legacy stack parser | Đọc CLI warnings, inspect effective service spec |
-| Volume local trên A còn, app đã chuyển B | Data không tự di chuyển | Backup/recover/reattach theo backend, không prune A |
-| NFS mount `stale file handle`/I/O errors | Server/remount/network/backend consistency | Storage team logs, mount options, HA/ACL |
-| Disk A hỏng, backup cùng disk A | Backup không tách failure domain | Thiết kế off-host backup/restore |
-| App nhận duplicate jobs sau failover | At-least-once retries/ack gap | Idempotency keys, transaction/outbox/queue semantics |
-| Container trên B chạy đúng image nhưng schema lỗi | DB version/migrations/data source không tương thích | Database identity/schema history, pinned image digest |
-| Service update gây restart rồi mất session | State lưu trong container memory/local layer | External session store/stateless design |
-| DB task `healthy` nhưng dữ liệu không đúng | Healthcheck quá nông | Query nghiệp vụ và generation/checkpoint checks |
-| Tăng replicas không làm tăng HA | Replicas không có data replication | Thiết kế DB topology và persistent storage riêng |
+| App boots on B with empty `/data` | B created a fresh local volume | `service ps`, `.Mounts`, `volume inspect` on B and A |
+| App boots on B seeing stale data | B already held an older same-named local volume | Check dataset ID/fingerprint/last tx; never blind-merge |
+| Task `Rejected`: `invalid mount config` | Bind source path missing on target node | `service ps --no-trunc`, check source path on B |
+| Task `Pending` after node drain | Constraint pinned node A or resources scarce | Service constraints, node availability |
+| Task `Preparing`/`Rejected` on volume driver | Plugin missing or backend auth/network broken | Node logs/plugin health, driver reachability |
+| App hits `permission denied` on volume | UID/GID/ACL/SELinux/rootless differs on B | Inspect mount + runtime user, storage metadata |
+| Multiple replicas write one DB dir | Single-writer contract violated | Stop extra writers per incident plan; recover DB |
+| Node A returns with different data than B | Divergent local datasets / split-brain | Pick source of truth via DB/app recovery plan |
+| `docker service logs` hides mount errors | Errors belong to daemon/plugin/storage tier | `service ps --no-trunc`, node-local logs |
+| Quorum intact yet DB data lost | Raft never replicates application volumes | Restore DB/storage from valid backup/replica |
+| Overlay works yet files are missing | Networking ≠ storage | Verify remote mount/dataset identity |
+| `docker stack deploy` skipped expected option | Unsupported/ignored key in legacy stack parser | Read CLI warnings; inspect effective service spec |
+| Volume persists on A after app moved to B | Local data never relocated | Back up/recover/reattach per backend; don't prune A |
+| NFS hits `stale file handle`/I/O errors | Server/remount/network/consistency issue | Storage logs, mount options, HA/ACLs |
+| Disk A died taking backup with it | Backup lived in same failure domain | Implement off-host backup/restore |
+| Duplicate jobs after failover | At-least-once retries / ACK gap | Idempotency keys, outbox/inbox, queue semantics |
+| Container on B runs right image yet schema fails | Incompatible DB major/migrations/dataset | DB identity/schema history, pinned digests |
+| Service update restarts lose user sessions | State kept in container RAM/local layer | External session store / stateless API |
+| DB task `healthy` yet data wrong | Overly shallow healthcheck | Business query and generation/checkpoint checks |
+| Adding replicas didn't increase data HA | Replicas lack data replication | Separate DB replication and persistent storage design |
 
-### 16.2. Quy trình chẩn đoán theo tầng
+### 16.2. Layered diagnostic flow
 
 ```mermaid
 flowchart TD
-  A["Service trên node mới thiếu/sai data"] --> B{"Task đang ở node nào?"}
+  A["Service on new node lacks/corrupts data"] --> B{"Which node runs the task?"}
   B --> C["docker service ps --no-trunc<br/>Service placement + history"]
   C --> D{"Storage mount type?"}
-  D -- "local volume" --> E["Đối chiếu volume A và B<br/>không tự shared"]
-  D -- "bind" --> F["Source path trên đúng host<br/>file/owner/data identity"]
-  D -- "network/cluster volume" --> G["Driver, backend ID, attach,<br/>ACL, fencing, consistency"]
-  D -- "không có mount" --> H["Container writable layer<br/>state không persist khi recreate"]
-  E --> I["Xác định source of truth + RPO"]
+  D -- "local volume" --> E["Compare volumes on A and B<br/>not shared automatically"]
+  D -- "bind" --> F["Check host source path<br/>files/owner/data identity"]
+  D -- "network/cluster volume" --> G["Driver, backend ID, attach,<br/>ACLs, fencing, consistency"]
+  D -- "no mount" --> H["Container writable layer<br/>state lost on recreate"]
+  E --> I["Establish source of truth + RPO"]
   F --> I
   G --> I
   H --> I
-  I --> J["Không cho dual-writer; backup/restore<br/>qua cơ chế app/storage"]
-  J --> K["Kiểm tra dữ liệu thực, readiness<br/>và rollback/monitoring"]
+  I --> J["Prevent dual-writers; restore/recover<br/>via app/storage tools"]
+  J --> K["Verify live data, readiness,<br/>rollback, and monitoring"]
 ```
 
-### 16.3. Trình tự điều tra **chỉ đọc** trên manager
+### 16.3. **Read-only** investigation sequence on manager
 
 ```bash
 docker context show
@@ -1285,102 +1285,102 @@ docker service inspect SERVICE_NAME \
   --format '{{json .Spec.TaskTemplate.ContainerSpec.Mounts}}'
 ```
 
-Đây là **mẫu lệnh**: thay `SERVICE_NAME` bằng service trong phạm vi điều tra và không in nguyên output nhạy cảm ra public issue.
+Replace `SERVICE_NAME` with the investigated service and sanitize sensitive outputs before sharing publicly.
 
-### 16.4. Điều tra theo node
+### 16.4. Per-node investigation
 
-Khi đã xác minh node hiện tại từ manager:
+Once the active node is verified from the manager:
 
 ```bash
-# Chạy trên Docker daemon của chính worker node được xác nhận:
+# Run on the verified worker node's Docker daemon:
 docker ps --filter label=com.docker.swarm.service.name=SERVICE_NAME
 docker container inspect CONTAINER_ID \
   --format '{{json .Mounts}}'
 docker volume inspect ACTUAL_VOLUME_NAME
 ```
 
-Nếu node A offline, không cố mở volume A từ manager **như thể nó có sẵn ở manager filesystem**. Cần truy cập storage/backend hoặc recovery image theo runbook. Nếu worker B có volume same name nhưng khác backend dataset, **không tự ghi đè** lên một volume chứa business data chưa được xác minh.
+If node A is offline, never look for volume A on the manager **as if manager disks held worker volumes**. Access storage backends or recovery images per runbook. If worker B already holds a same-named volume tied to a different dataset, **never overwrite** unverified business data.
 
-### 16.5. Cần so sánh data identity, không chỉ path
+### 16.5. Compare data identity, not just paths
 
-Một database có thể:
+A database might share:
 
-- Cùng database name/user/schema nhưng là **cluster mới bootstrap**.
-- Cùng table names nhưng khác số record hoặc WAL/checkpoint.
-- Cùng volume name nhưng khác node/driver/backend.
-- Khác schema version do task image mới đã chạy migration trên một dataset khác.
+- Identical DB name/user/schema yet be a **newly bootstrapped cluster**.
+- Identical table names with mismatched row counts or WAL checkpoints.
+- Identical volume names across different nodes, drivers, or backends.
+- Different schema versions after a new task ran migrations on another dataset.
 
-Để phân biệt, dùng database/system identification hoặc application metadata được thiết kế trước (dataset UUID, schema migration version, generation ID, writer epoch, last verified backup/transaction checkpoint). **Không in credentials hoặc dump toàn bộ record nhạy cảm vào logs**.
+Verify identity via pre-designed system/app metadata (dataset UUID, schema migration version, generation ID, writer epoch, last verified backup/transaction checkpoint). **Never dump credentials or full sensitive records into logs.**
 
-### 16.6. Vấn đề hệ thống không nhất thiết do Swarm
+### 16.6. Mount errors aren't always Swarm bugs
 
-Không phải mọi lỗi mount khi chuyển node đều là “Swarm bug”. Có thể:
+Relocation mount failures frequently trace to:
 
-- Volume plugin không khả dụng trên B, storage endpoint bị firewall chặn.
-- File NFS ownership hoặc SELinux label khác.
-- Certificate/IAM của worker-b không được cấp quyền decrypt/attach.
-- Image phiên bản khác hoặc secret/config thiếu.
-- App đã ghi data vào writable layer từ đầu, không có persistent mount.
-- Disk B thiếu capacity hoặc filesystem lỗi, khiến task start nhưng ghi không thành công.
+- Missing volume plugin on B or firewall blocking storage endpoints.
+- Mismatched NFS ownership or SELinux labels.
+- Worker B lacking IAM/certs to decrypt or attach storage.
+- Different image versions or missing secrets/configs.
+- Apps writing into writable layers from the start without mounts.
+- Full disks or filesystem faults on B causing post-start write errors.
 
-Chẩn đoán theo **node, driver, mount và app** sẽ cho giải pháp cụ thể hơn việc thay toàn cluster scheduler.
+Isolating by **node, driver, mount, and application** solves issues faster than tweaking the cluster scheduler.
 
-## 17. Runbook bảo trì hoặc chuyển task stateful có kiểm soát
+## 17. Runbook for controlled maintenance or stateful task relocation
 
-Đây là **runbook khái niệm**, không phải script copy-paste trên production. Một Swarm service dùng local volume và một PostgreSQL service có replication/managed backend cần runbook khác nhau.
+This is a **conceptual runbook**, never a copy-paste production script. Local-volume services and replicated/managed PostgreSQL require different procedures.
 
 ### 17.1. Preflight
 
-1. **Duyệt phạm vi:** service owner, nodes A/B, production/staging và maintenance window.
-2. **Ghi state hiện tại:** service spec/digest, task placement, mounts, volume names, driver/backend, data identity và health.
-3. **Xác định single-writer/replication contract:** ai có quyền nhận writes, khi nào được promote?
-4. **Bảo vệ dữ liệu:** application-consistent backup/snapshot, off-host copy, restore rehearsal, RPO/RTO.
-5. **Chuẩn bị target B:** storage backend accessible, plugin/credentials, permissions, capacity, network, filesystem support.
-6. **Fencing/quiesce:** không để hai writers độc lập hoạt động khi detach/reattach hoặc restore.
-7. **Chọn đường chuyển:** external DB, shared one-writer storage, DB replication promotion, hay backup/restore.
-8. **Định nghĩa rollback:** quay lại A theo điều kiện nào, data có bị phân kỳ không, writer epoch nào hợp lệ?
+1. **Confirm scope:** service owner, nodes A/B, environment, and maintenance window.
+2. **Capture baseline:** service spec/digest, task placement, mounts, volume names, drivers/backends, data identity, and health.
+3. **Verify single-writer/replication contract:** who holds write authority and how promotion works?
+4. **Protect data:** off-host app-consistent backup/snapshot, tested restore, RPO/RTO.
+5. **Prepare target B:** accessible storage backend, plugins/credentials, permissions, capacity, networking, filesystem support.
+6. **Fence/quiesce:** ensure zero concurrent writers during detach/reattach or restore.
+7. **Pick transition method:** external DB, shared single-writer volume, DB replication promotion, or backup/restore.
+8. **Define rollback:** exact conditions to revert to A, checking for data divergence and valid writer epochs.
 
-### 17.2. Thực hiện thay đổi theo cơ chế đã chọn
+### 17.2. Execute transition per architecture
 
-| Kiến trúc | Bước chuyển trọng tâm |
+| Architecture | Core transition step |
 | --- | --- |
-| Stateless app + managed DB | Redeploy task; kiểm tra network/TLS/IAM và app readiness |
-| Pinned local volume | Khôi phục data lên B **trước** khi nới constraint; bảo đảm A dừng ghi |
-| Shared one-writer volume | Detach/fence A, attach B theo storage backend; kiểm tra recovery |
-| DB replication | Promote replica hợp lệ; fencing primary cũ, cập nhật DB routing |
-| Object storage | Giữ endpoint/credentials; kiểm tra consistency/permissions khi task chuyển |
-| Shared multi-writer FS | Kiểm tra application locking/concurrency contract và backend health |
+| Stateless app + managed DB | Redeploy task; verify network/TLS/IAM and app readiness |
+| Pinned local volume | Restore data onto B **before** relaxing constraints; stop writes on A first |
+| Shared one-writer volume | Detach/fence A, attach B per storage backend; verify crash recovery |
+| DB replication | Promote valid replica; fence old primary; update DB routing |
+| Object storage | Preserve endpoints/credentials; verify consistency/permissions on new node |
+| Shared multi-writer FS | Verify app locking/concurrency contracts and backend health |
 
-Không dùng `docker service update --force` làm “migration” nếu chưa chuyển data đúng. Không đồng thời chạy `scale=2` cho single-writer DB rồi đợi Swarm tự giải quyết.
+Never use `docker service update --force` as a “migration” before moving data cleanly. Never scale a single-writer DB to `scale=2` expecting Swarm to arbitrate.
 
-### 17.3. Validation sau chuyển
+### 17.3. Post-move validation
 
-- Swarm task mới `Running` trên **node dự kiến**; không có lỗi mount/plugin.
-- `.Mounts`/volume driver/backend identity đúng dataset và có quyền mong đợi.
-- Healthcheck ứng dụng thực hiện **đủ kiểm tra nghiệp vụ**, không chỉ process/TCP.
-- Dữ liệu quan trọng trước chuyển vẫn đọc được; test writes mới được commit/đọc lại.
-- Không có **writer cũ** còn nhận writes (fencing/epoch).
-- Error rate, latency, replication lag/WAL, disk, inode và storage I/O bình thường.
-- Backup/restore jobs, IAM/TLS, logging/audit vẫn hoạt động.
-- Reconnect/retry được kiểm soát, không có duplicate transactions từ clients.
+- Replacement task reaches `Running` on the **intended node** with zero mount/plugin errors.
+- `.Mounts`/volume driver/backend ID match the intended dataset with proper permissions.
+- Application healthchecks confirm **real business operations**, beyond TCP/process checks.
+- Pre-move records read cleanly; new test writes commit and read back accurately.
+- **Old writer** is confirmed fenced and receiving zero writes.
+- Error rates, latency, replication lag/WAL, disk, inodes, and storage I/O stay normal.
+- Backup jobs, IAM/TLS, and logging/auditing continue working.
+- Client reconnects/retries behave cleanly without duplicate transactions.
 
-### 17.4. Khi validation thất bại
+### 17.4. When validation fails
 
-Không tự động quay lại A chỉ vì B lỗi nếu hai nơi đã nhận writes; rollback có thể khiến **data loss**. Đầu tiên cần quyết định:
+Never automatically bounce back to A after B failed if both nodes accepted writes—blind rollback causes **data loss**. Determine first:
 
 ```text
-B đã nhận writes chưa?
-A còn chấp nhận writes không?
-Dataset nào có last valid commit/leader epoch?
-Có replica hoặc backup nào mới nhất và nhất quán?
-Rollback ứng dụng có tương thích schema/data đã thay đổi không?
+Did B accept writes?
+Can A still accept writes?
+Which dataset holds the last valid commit / leader epoch?
+Does a consistent replica or backup exist?
+Is the rollback app version compatible with mutated schema/data?
 ```
 
-Nếu có phân kỳ, mở incident data-consistency và dùng recovery process của DB/app. Không đơn giản `rsync` hai live DB directories với nhau.
+If divergence occurred, declare a data-consistency incident and follow DB/app reconciliation procedures—never `rsync` two live DB directories together.
 
-### 17.5. Không dùng cluster-affecting commands để thử bừa
+### 17.5. Never test casually with cluster-mutating commands
 
-Trong bài học chỉ cho biết lệnh có thể tác động:
+Commands with real side effects:
 
 ```text
 docker node update --availability drain ...
@@ -1391,175 +1391,175 @@ docker volume rm ...
 docker volume prune ...
 ```
 
-Đây là **các thao tác có side effects**, cần owner, change plan và backup; không phải lệnh quan sát vô hại. Khi cần học, chỉ dùng service/volume lab có prefix riêng, không thay node availability của cluster có người dùng khác.
+All carry **operational side effects** requiring owners, change plans, and backups—never treat them as harmless read commands. Use uniquely prefixed lab resources and avoid draining nodes on shared clusters.
 
-## 18. Bảo mật và quyền dữ liệu khi nhiều nodes truy cập storage
+## 18. Data security and access control across multi-node storage
 
-Một storage backend có thể hỗ trợ node B đọc được data của node A, nhưng nếu tất cả workers đều được cấp **quyền admin/mount bất kỳ dataset**, hậu quả khi một worker bị xâm nhập sẽ rất lớn.
+Even when a storage backend lets node B read node A's data, letting every worker **mount or administer every dataset** creates a massive blast radius if one worker is compromised.
 
-### 18.1. Quyền theo workload/node
+### 18.1. Node- and workload-level permissions
 
-- Giới hạn **node IAM/instance identity** nào được phép attach/decrypt volume.
-- Giới hạn **application identity** nào được phép đọc/ghi database, object store hoặc network share.
-- Phân biệt read-only analytics tasks với write-primary tasks; không cấp quyền write cho mọi replica không cần thiết.
-- Không đặt storage credentials trong Docker image/registry hoặc plaintext Compose files.
-- Sử dụng TLS và certificate verification cho DB/remote storage, mã hóa at rest theo policy.
-- Với local volumes/bind mounts, kiểm tra Unix UID/GID, ACL, SELinux, rootless/userns mapping trên **mỗi node**.
-- Quản lý key rotation/expiration, auditing và offboarding cho node bị loại khỏi Swarm.
+- Restrict which **node IAM/instance identities** can attach or decrypt volumes.
+- Restrict which **application identities** can read/write DBs, object stores, or shares.
+- Separate read-only analytics tasks from primary writers; deny write privileges where unnecessary.
+- Never embed storage credentials in Docker images, registries, or plaintext Compose files.
+- Enforce TLS, certificate verification, and encryption at rest for DBs and remote storage.
+- For local volumes/bind mounts, verify Unix UID/GID, ACLs, SELinux, and rootless/userns mappings on **every node**.
+- Enforce key rotation/expiration, auditing, and offboarding when removing nodes from Swarm.
 
-### 18.2. Đừng gắn Docker socket hoặc host root để “lấy lại dữ liệu”
+### 18.2. Never mount the Docker socket or host `/` to “recover data”
 
-Nếu app trên B thiếu local data A, việc mount `/var/run/docker.sock` rootful hoặc host `/` vào container **không biến A volume thành volume chung**. Nó chỉ trao đặc quyền control-plane/host filesystem rất cao, có thể khiến nhiều tenants/datasets khác bị lộ.
+If an app on B misses A's local data, mounting rootful `/var/run/docker.sock` or host `/` into the container **never turns A's local volume into shared storage**. It only hands away control-plane and host-filesystem root privileges, exposing other tenants and datasets.
 
-Khi cần backup/restore, dùng trusted storage/backup operator theo policies; ứng dụng internet-facing không cần quyền Docker admin để đọc database records.
+Run backups/restores through trusted storage/backup operators—never grant Docker admin access to Internet-facing apps.
 
-### 18.3. Shared storage mở rộng blast radius
+### 18.3. Shared storage widens blast radius
 
-Một NFS/shared volume đặt permissions quá rộng có thể khiến task ở bất kỳ node nào xóa/đọc dữ liệu của services khác. Cần:
+Overly permissive NFS/shared volumes let tasks on any node read or wipe other services' files. Enforce:
 
-- Dataset/namespace isolation theo team/project/service.
-- Least-privilege service accounts và volume grants.
-- Encryption/IAM/ACL policy và audit logging.
-- Storage quota, rate limits, snapshots/immutable backup.
-- Negative tests: unauthorized task/node bị chặn truy cập dataset.
-- Quản lý deletion lifecycle khi stack/service bị xóa.
+- Dataset/namespace isolation per team, project, and service.
+- Least-privilege service accounts and volume grants.
+- Encryption, IAM/ACL policies, and audit logging.
+- Storage quotas, rate limits, snapshots, and immutable backups.
+- Negative tests proving unauthorized tasks/nodes are denied access.
+- Deletion lifecycles when stacks/services are removed.
 
-**Volume shared** chỉ giúp data reachable, không tự tạo isolation hay safety cho multi-tenant Swarm.
+**Shared volumes** provide reachability, never automatic multi-tenant isolation.
 
-### 18.4. Backup và recovery credentials cũng cần bảo vệ
+### 18.4. Protect backup and recovery credentials too
 
-Một backup tool có quyền đọc toàn bộ cluster data có thể là **điểm tấn công tập trung**. Quản lý credential scopes, storage credentials, KMS keys và audit; không lưu private keys trong labels, service inspect metadata hoặc CI logs.
+A backup job holding cluster-wide read access is a **high-value target**. Scope backup credentials tightly, protect KMS keys, audit runs, and keep private keys out of labels, inspect metadata, and CI logs.
 
-Không coi việc Swarm mã hóa secrets trong manager Raft là bằng chứng mọi **dữ liệu trên mounted volumes** đã được mã hóa/backup. Đây là những lớp hạ tầng khác nhau.
+Never mistake Swarm's encrypted manager Raft secrets for encryption or backups of **mounted volume data**—they protect entirely different layers.
 
-## 19. Tình huống vận hành: xác định data ở đâu trước khi can thiệp
+## 19. Operational scenarios: locate data before intervening
 
-### 19.1. Case A — API uploads “mất” sau update
+### 19.1. Case A — API uploads “vanish” after an update
 
-**Hiện tượng:** Web API trước đây chạy tại node A, uploads được ghi vào `/app/uploads` nhưng không có mount. Sau `docker service update`, task mới chạy trên B và uploads không còn.
+**Symptom:** Web API ran on node A writing uploads to `/app/uploads` with no mount. After `docker service update`, the new task runs on B and uploads are gone.
 
-**Phân tích:** `/app/uploads` là writable layer của container cũ. Task mới có writable layer mới, không có file runtime cũ. Nếu image được pull lại đúng digest, nó chỉ mang code/assets từ image, không chứa uploads mới.
+**Analysis:** `/app/uploads` lived in the old container's writable layer. The replacement task starts with a clean writable layer and immutable image contents.
 
-**Khắc phục thiết kế:** Object storage hoặc shared storage được quản lý và backup. Không dùng `docker commit` làm cơ chế đồng bộ uploads. Nếu container A vẫn tồn tại trong điều kiện được phép, cần thu hồi dữ liệu bằng quy trình forensic/recovery thích hợp trước cleanup; đừng kỳ vọng có lệnh Swarm “khôi phục layer tự động”.
+**Design fix:** move uploads to object storage or managed shared storage with backups. Never use `docker commit` to sync uploads. If container A still exists on disk and policy allows, extract data via forensic/recovery procedures before cleanup—Swarm has no “auto-restore layer” command.
 
-### 19.2. Case B — PostgreSQL service chuyển node và tạo database trống
+### 19.2. Case B — PostgreSQL moves nodes and starts an empty database
 
-**Hiện tượng:** `postgres:17-alpine` chạy `replicas=1`, mount local named volume `dbdata`. Trước đó task trên A chứa rows; sau A bị outage, task mới trên B báo `healthy` nhưng query không có rows.
+**Symptom:** `postgres:17-alpine` (`replicas=1`) mounts local volume `dbdata`. After A fails, a replacement task starts on B reporting `healthy`, yet queries return zero rows.
 
-**Nguyên nhân khả dĩ:** Docker Engine B tạo/use volume `dbdata` local rỗng, PostgreSQL entrypoint bootstrap database mới. Database name/user có thể giống A nếu cùng cấu hình bootstrap, khiến hệ thống **nhìn có vẻ hợp lệ nhưng khác dataset**.
+**Cause:** Docker Engine B spun up an empty local `dbdata` volume, and PostgreSQL initialized a blank database using identical DB name/user credentials—looking **healthy on the surface while serving the wrong dataset**.
 
-**Điều tra:** `docker service ps`, `.Mounts`, `volume inspect` trên A/B, DB logs, cluster/system ID, migration history và backup records. **Không xóa volume A/B, không chạy nhiều PostgreSQL primaries trên shared directory.** Thiết kế managed DB hoặc DB-native replication/PITR.
+**Investigation:** check `docker service ps`, `.Mounts`, `volume inspect` on A and B, DB logs, system/cluster IDs, migration history, and backup records. **Never delete volumes on A or B, and never run multiple primaries over a shared directory.** Move to managed DBs or DB-native replication/PITR.
 
-### 19.3. Case C — Bind mount path đã có trên cả hai hosts, nhưng files khác
+### 19.3. Case C — Bind-mount path exists on both hosts with different files
 
-**Hiện tượng:** `/srv/app/data` tồn tại trên A/B; service chuyển B và có file khác. Operator nói “đã mount cùng một absolute path”.
+**Symptom:** `/srv/app/data` exists on both A and B; moving to B shows different files. Operator insists “both mount the exact same absolute path.”
 
-**Phân tích:** Cùng string path không đồng nghĩa cùng storage. Hai host disks có thể độc lập. Chứng minh bằng filesystem mount identity, storage backend, dataset UUID, checksum/file version và change records trên mỗi host. Nếu muốn chia sẻ, cần backend chung được thiết kế, không chỉ `mkdir -p /srv/app/data` trên B.
+**Analysis:** matching path strings do not make two host disks the same storage. Verify filesystem mount identity, storage backend, dataset UUIDs, checksums/versions, and change records on each host. Shared access requires a shared backend, not running `mkdir -p /srv/app/data` on B.
 
-### 19.4. Case D — Một shared filesystem có hai writers
+### 19.4. Case D — Shared filesystem with two concurrent writers
 
-**Hiện tượng:** Hai replicas của database cùng mount một NFS export read-write, cả hai có thể start. Sau một tuần phát sinh lỗi corruption.
+**Symptom:** two DB replicas mount the same NFS export read-write and both start cleanly. A week later, database corruption strikes.
 
-**Phân tích:** Shared filesystem cho phép truy cập bytes chung, nhưng database primary không có quyền multiple instances mở data directory như vậy. Không coi điều này là replication. Sử dụng **replication protocol** của database với data directories riêng, hoặc thiết kế storage single-writer/fencing nếu ứng dụng cần reattach.
+**Analysis:** shared filesystems let both containers touch the same bytes, yet single-primary DB engines prohibit two instances opening the same data directory simultaneously. That is not replication. Use the DB's **native replication protocol** over separate data directories, or single-writer storage with fencing.
 
-### 19.5. Case E — Node A trở lại với dữ liệu cũ; node B có dữ liệu mới
+### 19.5. Case E — Node A recovers holding old data while B took new writes
 
-**Hiện tượng:** Sau outage, B nhận writes mới. Vài giờ sau A hoạt động lại; trên A local volume vẫn còn transaction trước outage. Hai volumes khác nhau.
+**Symptom:** after an outage, B accepted new writes. Hours later A returns with pre-outage transactions still in its local volume. Two divergent datasets now exist.
 
-**Nguy cơ:** Tự chuyển task lại A có thể làm những writes trên B “biến mất” khỏi ứng dụng, trong khi A vẫn giữ dữ liệu riêng. Nếu merge file directory không theo giao thức DB, có thể hỏng database.
+**Risk:** moving the task back to A makes B's writes “disappear” while risking further divergence. Merging raw directories corrupts databases.
 
-**Khắc phục:** Xác định source of truth theo replication/recovery policy, last valid transaction/epoch, backup/WAL và business invariants; thực hiện controlled promotion/reconciliation. **Không tự đồng bộ bằng `rsync` hai data directories đang live**.
+**Fix:** pick the authoritative source of truth per recovery policy, last valid transaction/epoch, WAL/backups, and business invariants; run controlled reconciliation. **Never `rsync` two live DB directories.**
 
-### 19.6. Case F — Manager Raft khỏe nhưng worker volume hỏng
+### 19.6. Case F — Manager Raft is healthy yet a worker volume fails
 
-**Hiện tượng:** `docker node ls` có managers `Leader/Reachable`, nhưng database trên worker-A báo I/O errors và không phục hồi.
+**Symptom:** `docker node ls` shows `Leader/Reachable` managers, yet the DB on `worker-A` hits I/O errors and fails.
 
-**Phân tích:** Manager quorum giữ control plane, không sao chép application data. Swarm có thể tạo container thay thế trên B nhưng B không tự có DB files. Cần backend replication hoặc restore from backups. Đồng thời kiểm tra disk health, storage driver, node failure domain.
+**Analysis:** manager quorum governs the control plane, never copying app data. Swarm can launch a replacement container on B, which still lacks DB files. Recover via backend replication or backups, and inspect disk health, storage drivers, and node failure domains.
 
-### 19.7. Case G — Task `Pending` sau node drain
+### 19.7. Case G — Task stays `Pending` after draining a node
 
-**Hiện tượng:** Stateful service bị ghim `node.hostname==node-a`; operator drain A để bảo trì. Task mới luôn `Pending`.
+**Symptom:** stateful service pinned with `node.hostname==node-a`; operator drains A for maintenance, leaving the new task `Pending`.
 
-**Đây có thể là hành vi đúng:** Constraint bảo vệ không chạy nhầm empty local data trên B. Quyết định tiếp theo phụ thuộc availability SLO và phương án recovery, không chỉ bỏ constraint để thấy `Running`.
+**Often the right behavior:** the constraint prevented mounting an empty local volume on B. Next steps depend on availability SLOs and recovery plans—never drop the constraint just to see `Running`.
 
-**Khắc phục:** Chuẩn bị storage B và migration/fencing, sau đó thay constraint theo change plan. Nếu chưa có backup/consistent data trên B, giữ service unavailable có thể an toàn hơn phục vụ dữ liệu sai.
+**Fix:** provision/migrate/fence storage on B first, then update constraints per change plan. Without verified data on B, staying unavailable is safer than serving wrong data.
 
-### 19.8. Case H — Plugin shared volume bị lỗi sau khi task sang B
+### 19.8. Case H — Shared volume plugin fails after moving to B
 
-**Hiện tượng:** Service dùng volume plugin. Task ở A chạy ổn; chuyển B thì bị `Rejected` khi mount. Node B không có plugin version phù hợp hoặc không được storage backend cấp IAM.
+**Symptom:** service uses a volume plugin; runs cleanly on A, yet hits `Rejected` on mount after moving to B because B lacks a matching plugin version or storage IAM permissions.
 
-**Điều tra:** Service `ERROR`, node plugin/backend health, credential scope, network/storage endpoint, access mode, volume group/backend ID. **Không thay driver về `local`** để ép task chạy, vì như vậy thường sẽ tạo volume rỗng.
+**Investigation:** inspect service `ERROR`, node plugin/backend health, credential scope, network/storage endpoints, access modes, and volume/group IDs. **Never switch driver to `local`** just to get tasks running—that spins up an empty volume.
 
-### 19.9. Case I — `docker compose up` chạy ổn nhưng `docker stack deploy` không
+### 19.9. Case I — `docker compose up` works while `docker stack deploy` misses files
 
-**Hiện tượng:** Project dùng `./uploads:/app/uploads`, chạy bằng Compose trên laptop thấy file. Khi dùng `docker stack deploy`, task trên worker B không có source như trên laptop.
+**Symptom:** project uses `./uploads:/app/uploads`, works locally via Compose on a laptop, yet tasks on `worker-b` lack files after `docker stack deploy`.
 
-**Phân tích:** Docker Compose local và Swarm scheduling là hai đường triển khai khác nhau; bind source thuộc **daemon host nơi task chạy**, không được tự copy từ laptop. Stack parser còn có legacy Compose support differences.
+**Analysis:** local Compose and Swarm scheduling are separate workflows; bind sources resolve on **whichever daemon host executes the task**, not copied from the laptop. Stack parsers also follow legacy Compose support rules.
 
-**Khắc phục:** Dùng image/registry đúng, external state hoặc host provisioning trên every eligible node, kiểm tra stack warnings và service spec. Không sửa bằng cách bật Docker socket/privileged trên API.
+**Fix:** bake immutable code into registry images, offload uploads to external storage or provision every eligible node, and inspect stack warnings and service specs—never fix by adding Docker socket or `--privileged`.
 
-### 19.10. Case J — Tăng replicas làm duplicate processing
+### 19.10. Case J — Scaling replicas causes duplicate job processing
 
-**Hiện tượng:** Một worker đọc job từ local file queue, service được scale từ 1 lên 3. Mỗi replica có queue file khác hoặc nhiều replicas cùng ghi một local file, gây duplicate/lost jobs.
+**Symptom:** a worker reads jobs from a local file queue; scaling from 1 to 3 gives each replica separate queues or concurrent corruption on one file, causing duplicate or dropped jobs.
 
-**Khắc phục:** Dùng external durable queue (ack/retry/lease), idempotency keys, transaction outbox/inbox hoặc application-level coordination. `replicas=3` chỉ tạo số lượng workers, không cung cấp queue protocol và data consistency.
+**Fix:** use an external durable queue (ACK/retry/leases), idempotency keys, transactional outbox/inbox, or app-level coordination. `replicas=3` adds worker processes without providing queue protocols or data consistency.
 
-### 19.11. Case K — Storage mount read-only khi failover
+### 19.11. Case K — Storage mounts read-only during failover
 
-**Hiện tượng:** Cluster volume chỉ cho một writer. Khi task chuyển B, backend từ chối write vì A vẫn giữ attachment/lease sau network partition.
+**Symptom:** a cluster volume permits one writer. Moving the task to B gets writes rejected because A still holds the lease/attachment after a network partition.
 
-**Phân tích:** Đó có thể là **fencing bảo vệ dữ liệu**. Không sửa bằng cách tắt exclusivity hoặc mount multi-writer bừa bãi.
+**Analysis:** this is likely **protective fencing**. Never disable exclusivity or force multi-writer mounts blindly.
 
-**Khắc phục:** Xác nhận A đã bị fenced, backend detach/reattach policy, grace periods, storage I/O recovery và application crash recovery. Nếu không thể chứng minh A ngừng ghi, ưu tiên bảo vệ consistency.
+**Fix:** confirm A is fenced, check backend detach/reattach grace periods, storage I/O recovery, and app crash recovery. Until A's writes are confirmed halted, protect consistency first.
 
-### 19.12. Case L — Volume shared nhưng backend chỉ có một NFS server
+### 19.12. Case L — Shared volume backed by a single NFS server
 
-**Hiện tượng:** Task có thể di chuyển giữa A/B và cùng đọc files từ NFS, nhưng khi NFS server ngừng hoạt động, cả cluster dịch vụ mất data access.
+**Symptom:** tasks move cleanly between A and B reading NFS files, yet an NFS server outage takes down the entire cluster's data access.
 
-**Phân tích:** Đã giải quyết **portability giữa task nodes**, nhưng chưa giải quyết **storage backend HA**. Thiết kế NFS server replication/failover, backup/offsite restore hoặc chọn backend đáp ứng fault domains; theo dõi network latency, mount health, filesystem semantics và RPO/RTO.
+**Analysis:** you solved **task portability** without solving **storage backend HA**. Engineer NFS server replication/failover, offsite backups/restores, or fault-tolerant storage backends while monitoring latency, mount health, filesystem semantics, and RPO/RTO.
 
-### 19.13. Case M — Chuyển image DB major version cùng lúc chuyển node
+### 19.13. Case M — Upgrading DB major version alongside moving nodes
 
-**Hiện tượng:** Operator đổi `postgres:17` sang `postgres:18` và chuyển task sang B, nơi đã có restored data directory của major 17. DB không startup.
+**Symptom:** operator bumps `postgres:17` to `postgres:18` while moving to B holding a restored v17 directory; DB fails to start.
 
-**Phân tích:** Đổi task node và nâng DB major version là **hai bài toán khác nhau**. PostgreSQL data format và PGDATA/mount path có thể khác theo image major; cần DB-native upgrade/migration và kiểm tra image documentation. Không coi `docker service update --image` là database upgrade tool.
+**Analysis:** moving nodes and upgrading DB major versions are **two distinct operations**. Data formats and `PGDATA`/mount conventions can differ across major versions; follow DB-native upgrade guides and image docs rather than treating `docker service update --image` as an automated DB upgrader.
 
-### 19.14. Case N — Task healthy nhưng lượng data hiển thị khác giữa hai requests
+### 19.14. Case N — Healthy tasks return inconsistent data across requests
 
-**Hiện tượng:** Một read API bị load-balance giữa replicas A/B. Cùng một user gọi lại thấy danh sách uploads khác nhau.
+**Symptom:** a read API load-balances across A and B; the same user gets differing upload lists on back-to-back requests.
 
-**Nguyên nhân:** Mỗi replica đọc node-local files hoặc một cache bị thiết kế như source of truth. Routing mesh/VIP không ép mọi request vào cùng replica và không nhân bản dữ liệu.
+**Cause:** each replica reads node-local files or a local cache treated as source of truth. Routing mesh/VIP balances connections without pinning every call or replicating files.
 
-**Khắc phục:** Đưa business state vào shared/replicated backend; cache chỉ là derivative state với invalidation/warmup đúng. Sticky sessions không phải giải pháp durability hoặc DB consistency lâu dài.
+**Fix:** move business state to shared/replicated backends and treat caches strictly as derived state with invalidation/warmup. Sticky sessions never replace durability or DB consistency.
 
-## 20. Checklist trước khi chuyển task stateful sang node mới
+## 20. Checklist before moving a stateful task to a new node
 
-| Nhóm kiểm tra | Câu hỏi bắt buộc | Bằng chứng |
+| Category | Mandatory question | Evidence |
 | --- | --- | --- |
-| Cluster identity | `docker context show` có trỏ đúng manager và swarm không? | Manager/context info |
-| Service identity | Đúng service/stack, owner, image digest/major version? | `service inspect`, release manifest |
-| Task placement | Task cũ/mới chạy ở node nào và khi nào thay? | `service ps --no-trunc` |
-| Storage type | Writable layer, local volume, bind, remote/plugin hay external DB? | Service spec + container `.Mounts` |
-| Volume owner | Cùng volume name trên A/B có thật là cùng backend dataset? | Driver/scope/volume ID/backend metadata |
-| Dataset identity | UUID, schema, last transaction, checkpoint/backup generation có đúng? | App/DB verified metadata |
-| Replication | RPO, lag, consistency model, quorum được xác minh? | DB/storage metrics |
-| Writer exclusivity | Writer cũ đã ngừng/fenced, writer mới có lease/epoch? | Controller/backend proof |
-| Nodes eligible | B có resources, plugins, credentials, network/storage access? | Node/driver preflight |
-| Bind source | Path tồn tại trên daemon host B, đúng owner/SELinux? | Host filesystem metadata |
-| Access modes | Read-only/single-writer/multi-writer phù hợp app? | Driver + application contract |
-| Data backup | Application-consistent backup off-host và restore rehearsal? | Backup ID, report |
-| RPO/RTO | Có mục tiêu và kết quả đo? | Recovery test |
-| Startup gate | App không bootstrap nhầm dataset rỗng? | Readiness + dataset ID checks |
-| Security | Storage credentials/IAM/TLS/secret rotation có đúng? | Access policy & negative tests |
-| Rollout | Node drain/update/constraint changes có được duyệt? | Change plan & rollback |
-| DB compatibility | Schema/image/database major versions phù hợp? | Migration state/compat matrix |
-| Monitoring | Disk, WAL, replication lag, I/O, mount errors, API error rate? | Alerts/dashboards |
-| Recovery owner | Ai được phép promote/restore/fence old node? | DR runbook & approval |
-| Cleanup safety | Không xóa old volume trước khi xác nhận data? | Storage inventory & sign-off |
+| Cluster identity | Does `docker context show` target the right manager and swarm? | Manager/context info |
+| Service identity | Exact service/stack, owner, image digest, and major version? | `service inspect`, release manifest |
+| Task placement | Which nodes ran old/new tasks and when did they change? | `service ps --no-trunc` |
+| Storage type | Writable layer, local volume, bind, remote/plugin, or external DB? | Service spec + container `.Mounts` |
+| Volume ownership | Do same-named volumes on A and B really point to one backend? | Driver/scope/volume ID/backend metadata |
+| Dataset identity | UUID, schema, last transaction, and backup generation match? | App/DB verified metadata |
+| Replication | RPO, lag, consistency model, and quorum verified? | DB/storage metrics |
+| Writer exclusivity | Old writer stopped/fenced; new writer holds valid lease/epoch? | Controller/backend proof |
+| Node eligibility | Does B have resources, plugins, creds, network/storage access? | Node/driver preflight |
+| Bind source | Host path exists on B with right owner/SELinux? | Host filesystem metadata |
+| Access modes | Read-only/single-writer/multi-writer match app contract? | Driver + application contract |
+| Backups | Off-host app-consistent backup and restore drill passed? | Backup ID, report |
+| RPO/RTO | Measured against explicit targets? | Recovery test |
+| Startup gate | App refuses to bootstrap an empty dataset silently? | Readiness + dataset ID checks |
+| Security | Storage credentials/IAM/TLS/secret rotation intact? | Access policy & negative tests |
+| Rollout | Drain/update/constraint changes approved? | Change plan & rollback |
+| DB compatibility | Schema, image, and DB major versions compatible? | Migration state/compat matrix |
+| Monitoring | Disk, WAL, lag, I/O, mount errors, and API error rates tracked? | Alerts/dashboards |
+| Recovery owner | Who is authorized to promote/restore/fence old nodes? | DR runbook & approval |
+| Cleanup safety | Old volume preserved until data accuracy confirmed? | Storage inventory & sign-off |
 
-### 20.1. Các lệnh nên biết, nhưng không chạy bừa
+### 20.1. Commands to know, never run recklessly
 
-**Nhóm chỉ đọc** trên manager:
+**Read-only** on manager:
 
 ```bash
 docker context show
@@ -1571,7 +1571,7 @@ docker service inspect SERVICE_NAME \
   --format '{{json .Spec.TaskTemplate.ContainerSpec.Mounts}}'
 ```
 
-**Nhóm chỉ đọc** trên node thực sự chạy task:
+**Read-only** on the node actually executing the task:
 
 ```bash
 docker ps --filter label=com.docker.swarm.service.name=SERVICE_NAME
@@ -1579,64 +1579,64 @@ docker container inspect CONTAINER_ID --format '{{json .Mounts}}'
 docker volume inspect VOLUME_NAME
 ```
 
-**Nhóm thay đổi cluster/data lifecycle** (chỉ xem tên, **không dùng trên production để thử**): `docker node update`, `docker service update`, `docker service scale`, `docker service rm`, `docker volume rm`, `docker volume prune`. Một command chạy thành công không đồng nghĩa dữ liệu an toàn.
+**State/lifecycle-mutating commands** (know by name, **never run experimentally in production**): `docker node update`, `docker service update`, `docker service scale`, `docker service rm`, `docker volume rm`, `docker volume prune`. A command succeeding never proves data stayed safe.
 
-### 20.2. Định nghĩa kết quả chuyển node thành công
+### 20.2. Defining a successful node transition
 
-Không chỉ nhìn:
+Never stop at:
 
 ```text
 docker service ps -> Running
 ```
 
-Phải có:
+Require:
 
 ```text
-Task Running trên node hợp lệ
-    + đúng image/spec/secret/network
-    + gắn đúng storage dataset/version
-    + không có dual-writer
-    + read/write nghiệp vụ đúng
-    + RPO/RTO phù hợp SLO
-    + backup/rollback và audit có hiệu lực
+Task Running on an eligible node
+    + exact image/spec/secrets/networking
+    + attached to verified storage dataset/version
+    + zero dual-writers
+    + business reads/writes pass
+    + RPO/RTO within SLO
+    + valid backup/rollback and audit trail
 ```
 
-Nếu không xác minh được data identity, service có thể đang vận hành một **database mới rỗng hoặc stale** dù mọi container/port đều healthy.
+Without verifying data identity, a service can happily run a **fresh empty or stale database** while every container and port looks healthy.
 
-## 21. Bài tập vận dụng và tự đánh giá
+## 21. Applied exercises and self-assessment
 
-### Bài tập A — Task khác node, tên volume không đổi
+### Exercise A — Task changes node, volume name stays identical
 
-Một Swarm service `uploads` có `replicas=1`, mount `type=volume,source=appdata,target=/data`, driver `local`. Task ban đầu chạy node-a. Sau khi node-a lỗi, task được tạo lại trên node-b.
+Swarm service `uploads` (`replicas=1`) mounts `type=volume,source=appdata,target=/data` with driver `local`. Initially on `node-a`, after failure the task recreates on `node-b`.
 
-Hãy giải thích:
+Explain:
 
-1. `appdata` trên A và B có chung dữ liệu tự động không?
-2. Docker B có thể làm gì khi chưa có local volume tên `appdata`?
-3. Nếu volume A còn nhưng B trống, dữ liệu có thực sự bị xóa không?
-4. Lệnh nào xác minh node/volume/backend identity mà không xóa dữ liệu?
-5. Khi node A quay lại, Swarm có buộc task quay về A và merge data không?
+1. Does `appdata` automatically share data between A and B?
+2. What does Docker on B do if no local `appdata` volume exists yet?
+3. If volume A still exists while B is empty, was the data actually deleted?
+4. Which read-only commands check node/volume/backend identity without deleting data?
+5. When A returns, does Swarm force the task back to A and merge data?
 
-**Đáp án định hướng:** Không có replication tự động. Docker B có thể tạo một local volume cùng tên nhưng độc lập; volume A có thể vẫn tồn tại. Cần quan sát từng node, không merge hoặc prune bừa.
+**Guided answer:** No automatic replication occurs. Docker B creates an independent local volume of the same name; volume A remains intact on A. Inspect each node separately—never blind-merge or prune.
 
-### Bài tập B — Raft khác database replication
+### Exercise B — Raft vs. database replication
 
-Cluster có 3 managers và 2 workers. Một manager chết, quorum vẫn đủ. Nhưng database trên worker-a mất disk, local volume không còn.
+A cluster has 3 managers and 2 workers. One manager dies, keeping quorum intact. Yet the DB on `worker-a` loses its disk and local volume.
 
-Giải thích vì sao Swarm vẫn có thể điều phối service mà **không khôi phục được database rows**. Nêu rõ thứ Raft managers giữ nhất quán và thứ PostgreSQL/application backup cần xử lý. Vì sao Docker secret/config replication không thay thế được DB storage?
+Explain why Swarm can still orchestrate services while **failing to recover database rows**. Distinguish what manager Raft keeps consistent vs. what PostgreSQL/app backups must handle. Why don't Docker secret/config replications substitute for DB storage?
 
-### Bài tập C — `docker service scale db=3`
+### Exercise C — `docker service scale db=3`
 
-Team có một image PostgreSQL và một volume `dbdata`. Họ đề xuất `replicas=3` vì tin Swarm sẽ giữ ba copies nhất quán. Hãy phân tích hai tình huống:
+A team has a PostgreSQL image and volume `dbdata`, proposing `replicas=3` believing Swarm keeps three consistent copies. Analyze two cases:
 
-- Ba tasks trên ba nodes với local volumes.
-- Hai hoặc ba tasks trên cùng một node/shared volume.
+- Three tasks across three nodes using local volumes.
+- Two or three tasks on one node or shared volume.
 
-Rủi ro **independent clusters** và **concurrent corruption** khác nhau thế nào? Thiết kế thay thế dùng primary/replicas với data directories riêng, WAL replication, election và failover.
+Compare **independent clusters** vs. **concurrent corruption** risks. Design an alternative using primary/replicas with separate data directories, WAL replication, election, and failover.
 
-### Bài tập D — Placement constraint đảm bảo điều gì?
+### Exercise D — What do placement constraints guarantee?
 
-Service có:
+Service declares:
 
 ```yaml
 deploy:
@@ -1646,11 +1646,11 @@ deploy:
       - node.hostname==worker-a
 ```
 
-Khi `worker-a` bị drain, điều gì có thể xảy ra? Tại sao việc task `Pending` có thể an toàn hơn việc chạy nhầm volume trống trên B? Nếu cần chuyển B, những bằng chứng storage/backup/fencing nào phải có trước khi nới constraint?
+When `worker-a` is drained, what happens? Why can staying `Pending` be safer than launching onto an empty volume on B? If moving to B is required, what storage/backup/fencing evidence is needed before loosening the constraint?
 
-### Bài tập E — Preference spread không phải data placement
+### Exercise E — `spread` preference is not data placement
 
-Một team gắn:
+A team adds:
 
 ```yaml
 deploy:
@@ -1659,97 +1659,97 @@ deploy:
       - spread: node.labels.zone
 ```
 
-và nói điều này đảm bảo task sẽ chạy ở nơi có bản sao database đúng. Hãy phản biện; phân biệt **soft preference**, **hard constraint** và **application replication**. Cho biết một node không có label có thể được scheduler xem xét trong trường hợp nào.
+claiming it ensures tasks run where the right database copy sits. Refute this by distinguishing **soft preferences**, **hard constraints**, and **application replication**. When can a node lacking that label still be chosen?
 
-### Bài tập F — `docker compose up` so với `docker stack deploy`
+### Exercise F — `docker compose up` vs. `docker stack deploy`
 
-Một ứng dụng Compose local có bind mount `./uploads:/app/uploads`. Khi chuyển sang Docker Stack, service được tạo trên worker-b.
+A local Compose app mounts `./uploads:/app/uploads`. Deployed via Docker Stack, the task lands on `worker-b`.
 
-Giải thích:
+Explain:
 
-1. Vì sao `./uploads` trên laptop/manager không tự copy sang worker-b?
-2. Khác biệt giữa Compose local containers và Swarm services là gì?
-3. Tại sao `docker stack deploy` không hỗ trợ toàn bộ Compose Specification hiện đại?
-4. Nên xử lý uploads qua object store, shared FS hoặc node provisioning thế nào?
-5. Những warnings/service spec fields nào cần kiểm tra sau stack deploy?
+1. Why `./uploads` on the laptop/manager doesn't auto-copy to `worker-b`.
+2. Differences between local Compose containers and Swarm services.
+3. Why `docker stack deploy` doesn't support every modern Compose Specification feature.
+4. How to handle uploads via object stores, shared FSs, or node provisioning.
+5. Which warnings and service spec fields to verify post-deploy.
 
-### Bài tập G — NFS giống nhau về path, khác nhau về bảo đảm
+### Exercise G — NFS: same path, different guarantees
 
-Hai nodes mount cùng NFS export và container đọc `/data`. Bạn được yêu cầu đặt SQLite hoặc PostgreSQL data directory trên NFS để “có HA”.
+Two nodes mount the same NFS export at `/data`. You're asked to put SQLite or PostgreSQL data directories on NFS for “HA.”
 
-Hãy đánh giá NFS server single point of failure, locking, filesystem cache semantics, fsync, root-squash, network partitions, encryption, backup và DB compatibility. Vì sao một shared directory **không đồng nghĩa** có primary election hoặc database HA?
+Evaluate NFS server single points of failure, locking, filesystem cache semantics, `fsync`, root-squash, network partitions, encryption, backups, and DB compatibility. Why doesn't a shared directory **create primary election or database HA**?
 
-### Bài tập H — Storage access `onewriter` và fencing
+### Exercise H — `onewriter` storage access and fencing
 
-Một cluster volume plugin quảng cáo `onewriter`. Node A mất network với managers nhưng vẫn giữ attachment. Node B muốn attach volume.
+A cluster volume plugin advertises `onewriter`. Node A loses network contact with managers while retaining storage attachment. Node B tries attaching the volume.
 
-Nêu:
+Explain:
 
-- Vì sao backend từ chối B có thể là một **biện pháp bảo vệ**?
-- Cần xác minh A còn write access không?
-- Fencing/lease/epoch là gì?
-- Điều gì xảy ra nếu admin bỏ chặn, cho B mount read-write cùng lúc?
-- Sau reattach, DB crash recovery/transaction checks cần gì?
+- Why the backend rejecting B can be a **data-safety safeguard**.
+- Whether you must confirm A actually stopped writing.
+- What fencing/leases/epochs mean.
+- What breaks if an admin bypasses exclusivity to let B mount read-write concurrently.
+- What DB crash recovery and transaction checks are needed after reattach.
 
-### Bài tập I — RPO/RTO cho đơn hàng
+### Exercise I — RPO/RTO for orders
 
-Đội vận hành chấp nhận **RPO 5 phút, RTO 30 phút**. Hiện database chỉ nằm trong local volume trên worker-a; backup full mỗi 24 giờ lưu cùng disk.
+Operations commits to **5-minute RPO and 30-minute RTO**. Currently the DB lives on `worker-a`'s local volume with 24-hour full backups stored on the same disk.
 
-Giải thích vì sao giải pháp hiện tại **không đáp ứng** mục tiêu khi A bị mất. Đề xuất WAL archiving/PITR, database replication hoặc managed DB, off-host copies và restore rehearsal. Làm thế nào đo RPO/RTO thật trong một drill?
+Explain why this **fails both targets** if A is lost. Propose WAL archiving/PITR, DB replication or managed DBs, off-host copies, and restore drills. How do you measure real RPO/RTO in a drill?
 
-### Bài tập J — Hai dữ liệu đã phân kỳ
+### Exercise J — Divergent datasets
 
-Trong outage, node-b tạo local DB mới và nhận 100 đơn hàng. Khi node-a quay lại, volume A vẫn có 200 đơn hàng cũ; hai nơi có thể có ID trùng nhau nhưng nội dung khác.
+During an outage, `node-b` spins up a fresh local DB and takes 100 orders. When `node-a` returns, volume A still holds 200 prior orders; colliding IDs may hold different contents.
 
-Hãy xây một **incident/data reconciliation plan**, không dùng `rsync` hai live directories. Làm thế nào chọn source of truth, đối chiếu transactions, business events, idempotency và quyết định rollback/replay? Ai được quyền authorize một phương án có thể mất dữ liệu?
+Draft an **incident/data reconciliation plan** without `rsync`ing live directories. How do you pick source of truth, reconcile transactions, business events, and idempotency, and decide rollbacks/replays? Who holds authority to approve a plan risking data loss?
 
-### Bài tập K — Biết data source bằng lệnh nào?
+### Exercise K — Which commands locate actual data sources?
 
-Bạn chỉ có thông tin:
+Given only:
 
 ```text
 Service: reports
-Task: reports.1 đang Running trên worker-b
+Task: reports.1 Running on worker-b
 Volume source name: reports-data
 Container target: /var/lib/reports
 ```
 
-Hãy viết chuỗi **lệnh chỉ đọc**:
+Write the **read-only command sequence** to:
 
-1. Từ manager xác định task node, service mounts/placement.
-2. Trên worker-b tìm container ID của task `reports`.
-3. Inspect `.Mounts` và volume driver/identity.
-4. Trên worker-a kiểm tra có volume cùng tên hay không.
-5. Phân biệt two local datasets với một shared remote backend.
+1. Identify task node and service mounts/placement from the manager.
+2. Find the container ID of `reports` on `worker-b`.
+3. Inspect `.Mounts` and volume driver/identity.
+4. Check whether `worker-a` also holds a same-named volume.
+5. Separate two independent local datasets from one shared remote backend.
 
-Lý giải vì sao không thể chỉ dùng `docker volume inspect reports-data` ở manager rồi kết luận đó là volume của task trên B.
+Explain why running `docker volume inspect reports-data` on the manager does not prove what task `reports.1` mounts on B.
 
-### Bài tập L — State nào chấp nhận mất?
+### Exercise L — Which state can be lost?
 
-Phân loại:
+Classify:
 
-| Dữ liệu | Bạn chọn loại storage nào? |
+| Data | Recommended storage choice |
 | --- | --- |
-| File cache frontend có thể tái tạo | Node-local cache hoặc tmpfs |
-| PostgreSQL đơn hàng | DB-native HA/backup/managed tier |
-| Session login cần chia sẻ giữa API replicas | External session store/token design |
-| User uploads | Object storage hoặc managed shared FS |
-| Compiled application binary | Image registry/digest |
-| One-time temporary downloaded file | Scratch/tmpfs |
-| Payment transaction event | Durable event log/DB/outbox với idempotency |
-| Docker Swarm service specification | Cluster manager state/IaC |
+| Rebuildable frontend file cache | Node-local cache or `tmpfs` |
+| Order PostgreSQL database | DB-native HA/backup/managed tier |
+| Login sessions shared across API replicas | External session store / stateless token design |
+| User uploads | Object storage or managed shared FS |
+| Compiled application binary | Image registry / digest |
+| One-time temporary downloaded file | Scratch / `tmpfs` |
+| Payment transaction event | Durable event log / DB / outbox with idempotency |
+| Docker Swarm service specification | Cluster manager state / IaC |
 
-Hãy giải thích **lifecycle, availability, data loss tolerance và security** cho từng lựa chọn.
+Explain **lifecycle, availability, data-loss tolerance, and security** for each choice.
 
-### Bài tập M — `service update --force` có phải migration?
+### Exercise M — Is `service update --force` a migration?
 
-Một admin tin rằng chạy `docker service update --force` sẽ buộc Swarm chọn node ít tải hơn và kéo luôn data volume tới node đó.
+An admin believes running `docker service update --force` forces Swarm onto a lighter-loaded node while pulling the data volume along.
 
-Hãy giải thích tác động thực tế của task recreate, hạn chế của rescheduling và local volume. Khi nào chỉ nên dùng `--force` trong lab/maintenance, và vì sao service update có thể gây downtime hoặc mất quyền truy cập dataset?
+Explain what task recreation actually does, rescheduling limits, and local volume behavior. When is `--force` appropriate, and why can it cause downtime or lose dataset access?
 
-### Bài tập N — Docker Stack với external volume
+### Exercise N — Docker Stack with an `external` volume
 
-Stack có:
+Stack declares:
 
 ```yaml
 version: "3.8"
@@ -1765,131 +1765,131 @@ volumes:
     external: true
 ```
 
-Hãy đánh giá sự khác biệt giữa:
+Contrast:
 
-- Một local volume cùng tên **tồn tại riêng** ở mỗi eligible node.
-- Một external storage plugin có **cùng backing dataset** và multi-node access.
-- Một shared volume có **single-writer restrictions** trong khi service đặt 2 replicas.
+- A local volume of the same name **existing separately** on every eligible node.
+- An external storage plugin backed by **one shared dataset** with multi-node access.
+- A shared volume enforcing **single-writer restrictions** when `replicas: 2`.
 
-`external: true` có tự đồng bộ volumes hoặc bảo đảm shared storage không? Khi nào replicas=2 là hợp lý và khi nào gây lỗi?
+Does `external: true` auto-sync volumes or guarantee shared storage? When is `replicas=2` valid vs. broken?
 
-### Bài tập O — Storage backend thất bại khi task chuyển host
+### Exercise O — Storage backend fails after moving hosts
 
-Task ở B báo `Rejected`: volume plugin không có trên node, hoặc credential bị từ chối. Team đề xuất đổi `volume-driver=local` để service về `Running`.
+A task on B hits `Rejected`: volume plugin missing or credentials denied. The team suggests switching to `volume-driver=local` to get the service `Running`.
 
-Giải thích vì sao giải pháp này **có thể tạo data rỗng** và làm mất tính liên tục. Nêu runbook khôi phục plugin/network/IAM/storage accessibility, cách test data identity và khi nào service cần giữ `Pending` để tránh phục vụ state sai.
+Explain why that **creates blank data** and breaks continuity. Outline restoring plugins/network/IAM/storage reachability, validating data identity, and when keeping the service `Pending` protects correctness.
 
-### Bài tập P — Bảo trì node stateful
+### Exercise P — Stateful node maintenance
 
-Lập kế hoạch chuyển một service DB single-writer khỏi node-a để nâng cấp host. Cần xác định:
+Plan migrating a single-writer DB service off `node-a` to upgrade the host. Cover:
 
-1. Data source và volume backend.
-2. Node B compatibility/access và target storage.
-3. Backup/restore và thời điểm quiesce writes.
-4. Fencing/lease, tránh two writers.
-5. Quy trình cập nhật service placement hay DB failover.
-6. RPO/RTO và monitoring.
-7. Test dữ liệu và rollback logic.
-8. Khi nào mới được phép cleanup volume A.
+1. Data source and volume backend.
+2. Node B compatibility/access and target storage.
+3. Backup/restore and write-quiesce timing.
+4. Fencing/leases preventing dual writers.
+5. Sequence for updating service placement or failing over DB.
+6. RPO/RTO and monitoring.
+7. Data verification and rollback logic.
+8. When cleaning up volume A becomes safe.
 
-**Không** dùng `docker node update --availability drain` đầu tiên rồi mới phát hiện storage không shared.
+**Never** run `docker node update --availability drain` first only to discover storage wasn't shared.
 
-### Bài tập Q — Nhận định đúng/sai
+### Exercise Q — True/false assessment
 
-| Nhận định | Đánh giá |
+| Statement | Assessment |
 | --- | --- |
-| “Swarm có thể tạo task thay thế trên node khác.” | **Đúng** |
-| “Local volume có cùng tên trên hai Docker hosts luôn là một dataset.” | **Sai** |
-| “Manager Raft sao chép mọi PostgreSQL rows của worker tasks.” | **Sai** |
-| “Task `Running` chứng minh dữ liệu ứng dụng đúng.” | **Sai** |
-| “Placement constraint có thể giới hạn nodes, nhưng không tự replication.” | **Đúng** |
-| “Swarm overlay network cũng là distributed filesystem.” | **Sai** |
-| “Named volume thường tồn tại ngoài vòng đời container.” | **Đúng** |
-| “`docker compose up` tự điều phối task giữa mọi Swarm workers.” | **Sai** |
-| “`docker stack deploy` không hỗ trợ mọi tính năng của Compose Specification mới nhất.” | **Đúng** |
-| “Shared storage cho read-write mount nghĩa là mọi ứng dụng có multi-writer safety.” | **Sai** |
-| “`onewriter` còn cần kiểm chứng fencing và storage backend semantics.” | **Đúng** |
-| “`docker service update --force` là công cụ copy local volume giữa nodes.” | **Sai** |
-| “Node trở lại không tự hợp nhất dữ liệu phân kỳ giữa A và B.” | **Đúng** |
-| “Một local volume và backup trên cùng disk đảm bảo phục hồi khi disk mất.” | **Sai** |
-| “RPO, RTO và restore rehearsal thuộc thiết kế durability/DR.” | **Đúng** |
-| “DB HA cần replication/failover ở tầng DB hoặc backend phù hợp.” | **Đúng** |
-| “`docker volume prune` an toàn để tìm dữ liệu bị mất sau failover.” | **Sai** |
-| “Service secret phân phối tới task thay thế không đồng nghĩa đồng bộ database data.” | **Đúng** |
+| “Swarm can spawn replacement tasks on other nodes.” | **True** |
+| “Local volumes with identical names on two Docker hosts always form one dataset.” | **False** |
+| “Manager Raft replicates all PostgreSQL rows across worker tasks.” | **False** |
+| “A `Running` task proves application data is accurate.” | **False** |
+| “Placement constraints restrict nodes, yet never replicate data.” | **True** |
+| “Swarm overlay networks also function as a distributed filesystem.” | **False** |
+| “Named volumes typically outlive containers.” | **True** |
+| “`docker compose up` orchestrates tasks across Swarm workers.” | **False** |
+| “`docker stack deploy` omits certain features of the latest Compose Specification.” | **True** |
+| “Shared storage permitting RW mounts guarantees app multi-writer safety.” | **False** |
+| “`onewriter` still requires verifying fencing and storage backend semantics.” | **True** |
+| “`docker service update --force` copies local volumes between nodes.” | **False** |
+| “Returning nodes automatically merge divergent datasets between A and B.” | **False** |
+| “A local volume plus backups on the same disk survives disk loss.” | **False** |
+| “RPO, RTO, and restore drills belong in durability/DR design.” | **True** |
+| “DB HA requires DB-layer replication/failover or suitable backends.” | **True** |
+| “`docker volume prune` safely recovers lost failover data.” | **False** |
+| “Distributing Swarm secrets to replacement tasks syncs database data too.” | **False** |
 
-### Rubric tự đánh giá
+### Self-assessment rubric
 
-| Năng lực | Bằng chứng đạt |
+| Competency | Evidence of mastery |
 | --- | --- |
-| Swarm semantics | Phân biệt service/task/container/node/desired state |
-| Storage layers | Biết writable layer, named volume, bind mount, shared volume, DB |
-| Node-local data | Giải thích cùng volume name ≠ same data trên hai nodes |
-| Raft | Phân biệt cluster control plane với application data |
-| Placement | Dùng constraints đúng, không nhầm spread preference thành data safety |
-| Stack | Phân biệt Compose local vs Docker Stack Swarm deploy |
-| Multi-writer | Hiểu corruption, split-brain, fencing và DB replication |
-| Drivers | Biết cluster volume/plugin cần backend semantics được xác minh |
-| Recovery | Có backup, RPO/RTO, restore rehearsal và source-of-truth plan |
-| Evidence | Đọc `service ps`, inspect mounts và node-local volume metadata |
-| Labs | Chứng minh persistence cùng node và không tự move giữa A/B |
-| Security | Không cấp Docker socket/privileged/volume ACL quá rộng để chữa lỗi |
-| Operations | Có change plan, readiness, writer validation và rollback |
+| Swarm semantics | Distinguishes service, task, container, node, and desired state |
+| Storage layers | Separates writable layer, named volume, bind mount, shared volume, and DB |
+| Node-local data | Explains why identical volume names ≠ shared bytes across nodes |
+| Raft | Separates cluster control-plane metadata from app data |
+| Placement | Applies constraints cleanly without mistaking `spread` for data safety |
+| Stack | Distinguishes local Compose from Docker Stack Swarm deployments |
+| Multi-writer | Understands corruption, split-brain, fencing, and DB replication |
+| Drivers | Knows cluster volumes/plugins require verified backend semantics |
+| Recovery | Designs backups, RPO/RTO, restore drills, and source-of-truth plans |
+| Evidence | Reads `service ps`, container `.Mounts`, and node-local volume metadata |
+| Labs | Demonstrates single-node persistence and lack of auto-migration A → B |
+| Security | Refuses broad Docker socket/`--privileged`/ACL workarounds |
+| Operations | Uses change plans, readiness, writer checks, and rollbacks |
 
-## 22. Kết luận
+## 22. Conclusion
 
-**Swarm điều phối task, không tự di chuyển dữ liệu local của task.** Khi một service task không còn đáp ứng, Swarm có thể tạo task thay thế trên node khác để cố duy trì `desired state`. Container mới có writable layer mới; local named volume có cùng tên trên node khác thường là **một storage object độc lập**. Bind mount có cùng host path ở hai nodes cũng không tự là cùng directory vật lý. Overlay networking, service DNS/VIP và manager Raft giúp quản lý cluster hoặc chuyển network traffic, **không thay thế replication hoặc backup dữ liệu ứng dụng**.
+**Swarm orchestrates tasks; it never automatically relocates task-local data.** When a task stops responding, Swarm can spawn a replacement task on another node to preserve `desired state`. The new container starts with a new writable layer; a same-named local volume on another node is normally an **independent storage object**. Identical host bind-mount paths across two nodes do not make them the same physical directory either. Overlay networking, service DNS/VIP, and manager Raft coordinate clusters and network traffic—**never replicating or backing up application data**.
 
-Việc “service đang Running” chỉ xác nhận một phần runtime state. Để biết dữ liệu có được giữ đúng hay không, phải kiểm tra **task placement, mount driver/backend identity, data generation/transaction, writer ownership, readiness nghiệp vụ và RPO/RTO**. Một node mới có thể thấy dataset rỗng hoặc stale mà vẫn chạy tiến trình bình thường.
+Seeing a service `Running` verifies only runtime liveness. Confirming data integrity requires inspecting **task placement, mount drivers/backend identities, data generations/transactions, writer ownership, business readiness, and RPO/RTO**. A replacement node can boot an empty or stale dataset while reporting every process healthy.
 
-Với ứng dụng **stateless**, thường hiệu quả nhất khi chuyển uploads sang object storage, dữ liệu giao dịch sang managed/replicated database và để Swarm tự do phân bổ API tasks. Với một **stateful single-writer** cần local disk, có thể ghim task vào node có volume để tránh khởi động nhầm nguồn dữ liệu, nhưng cần chấp nhận downtime hoặc có quy trình backup/restore. Khi yêu cầu failover thực sự, sử dụng shared/cluster volume driver được chứng minh có **attachment/fencing/consistency** phù hợp, hoặc database replication/managed DB có leader election và data copies riêng.
+For **stateless** apps, offload uploads to object storage and transactions to managed/replicated databases so Swarm can schedule API tasks freely. For **single-writer stateful** workloads needing local disk, pin tasks to their data-holding node to prevent starting against blank volumes—accepting downtime or implementing backup/restore. True automatic failover requires shared/cluster storage drivers with verified **attach/fencing/consistency** or native DB replication/managed DBs with independent data copies and leader election.
 
-Đừng tự scale DB lên nhiều replicas rồi cho tất cả ghi cùng một directory. Đừng dùng `docker node drain` hoặc `service update --force` như công cụ copy data. Và đừng xóa volume cũ ở node A khi task mới trên B không đọc được file: **dữ liệu có thể vẫn nằm ở A**, nhưng chưa được di chuyển/khôi phục vào đúng backend. Bảo vệ nguồn sự thật, backup, audit và rollback trước mọi thay đổi.
+Never scale a DB to multiple replicas writing one shared directory. Never use `docker node drain` or `service update --force` as data-copy tools. And never delete node A's old volume when a replacement task on B misses files: **your data likely still sits safely on A**, awaiting proper migration or restoration. Protect sources of truth, backups, audits, and rollbacks before every change.
 
-Một quy trình đáng tin cho Swarm stateful workloads là:
+A dependable workflow for stateful Swarm workloads:
 
 ```text
-Xác định service/task/node đang chạy
+Identify running service, task, and node
     ↓
-Xác minh volume/bind/backend thực tế trên từng node
+Verify live volumes, binds, and backends on each node
     ↓
-Thiết kế durability + replication/backup + RPO/RTO
+Engineer durability + replication/backups + RPO/RTO
     ↓
-Kiểm soát writer ownership và fencing
+Enforce writer ownership and fencing
     ↓
-Chuyển task hoặc promote/restore data theo đúng backend
+Relocate tasks or promote/restore data per backend rules
     ↓
-Kiểm chứng transaction, data identity, readiness và security
+Validate transactions, data identity, readiness, and security
     ↓
-Giám sát, restore rehearsal và lưu bằng chứng rollback
+Monitor, rehearse restores, and preserve rollback evidence
 ```
 
-Đó là khác biệt giữa **“Swarm khởi chạy lại service”** và **“ứng dụng tiếp tục phục vụ đúng dữ liệu sau khi task chuyển sang một máy khác”**.
+That is the difference between **“Swarm restarted the service”** and **“the application continues serving accurate data after its task moved to another machine.”**
 
-## Tài liệu tham khảo
+## Official references
 
-Các tài liệu sau giúp kiểm tra tính năng theo **Docker Engine/Swarm/volume driver version** đang dùng. Với volume plugins, cluster volumes hoặc shared filesystems, phải đọc thêm tài liệu **vendor/storage backend cụ thể** và kiểm tra trong môi trường thử nghiệm; Docker Docs không bảo đảm mọi driver có cùng semantics.
+Use these resources to check exact behavior for your **Docker Engine/Swarm/volume driver version**. For volume plugins, cluster volumes, or shared filesystems, also consult **specific vendor/storage backend docs** and test in isolated labs—Docker Docs do not guarantee uniform semantics across third-party drivers.
 
-- [Docker Docs — How services work](https://docs.docker.com/engine/swarm/how-swarm-mode-works/services/): mô hình desired state, task/container lifecycle và replicated/global services.
-- [Docker Docs — Deploy services to a swarm](https://docs.docker.com/engine/swarm/services/): placement constraints/preferences, service `--mount`, local volume và bind mount caveats.
-- [Docker Docs — Raft consensus in swarm mode](https://docs.docker.com/engine/swarm/raft/): quorum và manager cluster state, không phải application volume data.
-- [Docker Docs — Administer and maintain a swarm](https://docs.docker.com/engine/swarm/admin_guide/): manager quorum, node health, drain, rebalancing và vận hành Swarm.
-- [Docker Docs — How nodes work](https://docs.docker.com/engine/swarm/how-swarm-mode-works/nodes/): manager/worker responsibilities và node lifecycle.
-- [Docker Docs — Drain a node on the swarm](https://docs.docker.com/engine/swarm/swarm-tutorial/drain-node/): việc drain buộc reschedule service tasks nhưng không di chuyển disks.
-- [Docker Docs — Manage nodes in a swarm](https://docs.docker.com/engine/swarm/manage-nodes/): node labels, plugin availability và operational constraints.
-- [Docker Docs — docker service create](https://docs.docker.com/reference/cli/docker/service/create/): service volume mounts, default local driver, node-local sharing và data-corruption warnings.
-- [Docker Docs — docker service update](https://docs.docker.com/reference/cli/docker/service/update/): đổi constraints, force update và rollout semantics.
-- [Docker Docs — docker service ps](https://docs.docker.com/reference/cli/docker/service/ps/): task history, node placement và error diagnostics.
-- [Docker Docs — docker node update](https://docs.docker.com/reference/cli/docker/node/update/): placement labels và node availability.
-- [Docker Docs — docker stack deploy](https://docs.docker.com/reference/cli/docker/stack/deploy/): triển khai stack từ Compose-format file lên Swarm.
-- [Docker Docs — Deploy a stack to a swarm](https://docs.docker.com/engine/swarm/stack-deploy/): phân biệt legacy Compose stack support với `docker compose up`.
-- [Docker Docs — Compose Deploy Specification](https://docs.docker.com/reference/compose-file/deploy/): `placement`, `replicas`, constraints và resource limits.
-- [Docker Docs — Compose Volumes Specification](https://docs.docker.com/reference/compose-file/volumes/): volume names, drivers, external resources.
-- [Docker Docs — Volumes](https://docs.docker.com/engine/storage/volumes/): lifetime ngoài container, volume drivers, Swarm service local-volume behavior.
-- [Docker Docs — docker volume create](https://docs.docker.com/reference/cli/docker/volume/create/): driver options và cluster volume flags `scope`, `sharing`, `availability`.
-- [Docker Docs — docker volume inspect](https://docs.docker.com/reference/cli/docker/volume/inspect/): volume identity, driver, mountpoint và scope.
-- [Docker Docs — Bind mounts](https://docs.docker.com/engine/storage/bind-mounts/): host source paths, remote daemon semantics, permissions.
-- [Docker Docs — Docker Swarm secrets](https://docs.docker.com/engine/swarm/secrets/): cấu hình bí mật và cơ chế phân phối tới service tasks.
-- [Docker Docs — Docker Swarm configs](https://docs.docker.com/engine/swarm/configs/): config objects và giới hạn so với persistent application data.
-- [Docker Docs — Docker Engine storage](https://docs.docker.com/engine/storage/): phân biệt image layers, writable layer, volumes và mounts.
-- [PostgreSQL Documentation — Backup and Restore](https://www.postgresql.org/docs/current/backup.html): logical/physical backups, application-consistent recovery.
-- [PostgreSQL Documentation — High Availability, Load Balancing, and Replication](https://www.postgresql.org/docs/current/high-availability.html): primary/replica và WAL-based replication semantics.
+- [Docker Docs — How services work](https://docs.docker.com/engine/swarm/how-swarm-mode-works/services/): desired state, task/container lifecycle, and replicated/global services.
+- [Docker Docs — Deploy services to a swarm](https://docs.docker.com/engine/swarm/services/): placement constraints/preferences, service `--mount`, local volume and bind mount caveats.
+- [Docker Docs — Raft consensus in swarm mode](https://docs.docker.com/engine/swarm/raft/): quorum and manager cluster state, not application volume data.
+- [Docker Docs — Administer and maintain a swarm](https://docs.docker.com/engine/swarm/admin_guide/): manager quorum, node health, drain, rebalancing, and Swarm operations.
+- [Docker Docs — How nodes work](https://docs.docker.com/engine/swarm/how-swarm-mode-works/nodes/): manager/worker responsibilities and node lifecycle.
+- [Docker Docs — Drain a node on the swarm](https://docs.docker.com/engine/swarm/swarm-tutorial/drain-node/): draining reschedules service tasks without moving disks.
+- [Docker Docs — Manage nodes in a swarm](https://docs.docker.com/engine/swarm/manage-nodes/): node labels, plugin availability, and operational constraints.
+- [Docker Docs — docker service create](https://docs.docker.com/reference/cli/docker/service/create/): service volume mounts, default local driver, node-local sharing, and data-corruption warnings.
+- [Docker Docs — docker service update](https://docs.docker.com/reference/cli/docker/service/update/): updating constraints, force updates, and rollout semantics.
+- [Docker Docs — docker service ps](https://docs.docker.com/reference/cli/docker/service/ps/): task history, node placement, and error diagnostics.
+- [Docker Docs — docker node update](https://docs.docker.com/reference/cli/docker/node/update/): placement labels and node availability.
+- [Docker Docs — docker stack deploy](https://docs.docker.com/reference/cli/docker/stack/deploy/): deploying stacks from Compose-format files to Swarm.
+- [Docker Docs — Deploy a stack to a swarm](https://docs.docker.com/engine/swarm/stack-deploy/): distinguishing legacy Compose stack support from `docker compose up`.
+- [Docker Docs — Compose Deploy Specification](https://docs.docker.com/reference/compose-file/deploy/): `placement`, `replicas`, constraints, and resource limits.
+- [Docker Docs — Compose Volumes Specification](https://docs.docker.com/reference/compose-file/volumes/): volume names, drivers, and external resources.
+- [Docker Docs — Volumes](https://docs.docker.com/engine/storage/volumes/): container-independent lifetimes, volume drivers, and Swarm service local-volume behavior.
+- [Docker Docs — docker volume create](https://docs.docker.com/reference/cli/docker/volume/create/): driver options and cluster volume flags (`scope`, `sharing`, `availability`).
+- [Docker Docs — docker volume inspect](https://docs.docker.com/reference/cli/docker/volume/inspect/): volume identity, driver, mountpoint, and scope.
+- [Docker Docs — Bind mounts](https://docs.docker.com/engine/storage/bind-mounts/): host source paths, remote daemon semantics, and permissions.
+- [Docker Docs — Docker Swarm secrets](https://docs.docker.com/engine/swarm/secrets/): sensitive config storage and delivery to service tasks.
+- [Docker Docs — Docker Swarm configs](https://docs.docker.com/engine/swarm/configs/): config objects and limits compared to persistent app data.
+- [Docker Docs — Docker Engine storage](https://docs.docker.com/engine/storage/): separating image layers, writable layers, volumes, and mounts.
+- [PostgreSQL Documentation — Backup and Restore](https://www.postgresql.org/docs/current/backup.html): logical/physical backups and application-consistent recovery.
+- [PostgreSQL Documentation — High Availability, Load Balancing, and Replication](https://www.postgresql.org/docs/current/high-availability.html): primary/replica and WAL-based replication semantics.

@@ -1,44 +1,44 @@
-# Nhận khóa sinh khi ghi theo lô
+# Receiving Generated Keys When Batch Writing
 
-Ghi một đơn hàng rồi lấy `id` thường chỉ cần `useGeneratedKeys` và `keyProperty`. Khi chuyển sang `ExecutorType.BATCH`, ứng dụng còn phải xác định lúc nào câu lệnh thực sự chạy, khóa được gán vào đối tượng nào và có thể dùng khóa đó cho bước tiếp theo hay chưa. Nếu đọc `id` ngay sau mỗi lần gọi Mapper, mã chạy đúng với executor thông thường có thể nhận `null` khi ghi theo lô.
+Inserting a single order and retrieving `id` usually only needs `useGeneratedKeys` and `keyProperty`. When switching to `ExecutorType.BATCH`, the application must also determine when the statement actually executes, which object receives the key, and whether that key is ready for the next step. Code reading `id` immediately after each Mapper call—which works under a standard executor—can receive `null` during batch writes.
 
-Bài này xây dựng luồng ghi nhiều đơn hàng, nhận khóa do cơ sở dữ liệu sinh, kiểm tra sự tương ứng giữa đầu vào và khóa, rồi xử lý quan hệ cha–con trong cùng giao dịch. Trọng tâm là phối hợp SQL, Mapper, SqlSession và JDBC driver để việc ánh xạ khóa có thể kiểm chứng được.
+This lesson builds a flow that inserts multiple orders, receives database-generated keys, verifies correspondence between inputs and keys, and handles parent–child relationships within the same transaction. The focus is coordinating SQL, Mapper, `SqlSession`, and the JDBC driver so key mapping is verifiable.
 
-## 1. Tách khóa sinh, số hàng và kết quả giao dịch
+## 1. Separate Generated Keys, Row Counts, and Transaction Outcomes
 
-Ba thông tin sau trả lời ba câu hỏi khác nhau:
+These three pieces of information answer three different questions:
 
-| Thông tin | Câu hỏi được trả lời | Ví dụ |
+| Information | Question answered | Example |
 |---|---|---|
-| Khóa sinh | Hàng vừa tạo được định danh bằng gì? | `order.id = 4812` |
-| Update count | Một command đã tác động bao nhiêu hàng, nếu driver báo chính xác? | `1`, hoặc `SUCCESS_NO_INFO` |
-| Kết quả commit | Các thay đổi của giao dịch đã được hoàn tất thành công chưa? | `commit()` trả về bình thường |
+| Generated key | How is the newly created row identified? | `order.id = 4812` |
+| Update count | How many rows did a command affect, if reported accurately by the driver? | `1`, or `SUCCESS_NO_INFO` |
+| Commit outcome | Were the transaction's changes finalized successfully? | `commit()` returns normally |
 
-Kiểu trả về `int` của phương thức `insert` không có nghĩa là khóa chính. Với BATCH, giá trị trả về ngay còn chưa phải số hàng cuối cùng. Vì thế không viết `long id = mapper.insert(row)` để lấy khóa. Hãy để Mapper nhận một đối tượng chứa thuộc tính khóa, sau đó đọc thuộc tính đó tại mốc flush đã kiểm soát.
+The `int` return type of an `insert` method does not represent the primary key. With BATCH, the immediate return value is not even the final row count. Therefore, do not write `long id = mapper.insert(row)` to obtain a key. Have the Mapper accept an object containing a key property, and then read that property at a controlled flush point.
 
-Luồng điển hình với JDBC generated keys là:
+A typical flow with JDBC generated keys is:
 
 ```text
-Tạo đối tượng riêng cho mỗi hàng, id chưa có
+Create a separate object per row, id initially unset
         ↓
-Gọi Mapper nhiều lần để thêm command vào batch
+Call Mapper repeatedly to add commands to batch
         ↓
-flushStatements(): executeBatch() rồi đọc generated keys
+flushStatements(): executeBatch() then read generated keys
         ↓
-MyBatis gán khóa vào các đối tượng tham số
+MyBatis populates keys onto the parameter objects
         ↓
-Kiểm tra khóa, ghi các hàng phụ thuộc nếu có
+Verify keys, insert dependent rows if any
         ↓
-commit giao dịch
+commit transaction
         ↓
-Trả kết quả thành công cho bên gọi
+Return success result to caller
 ```
 
-Trong `BatchExecutor`, việc xử lý `Jdbc3KeyGenerator` nằm sau `executeBatch()` trong bước flush. Do đó, mốc cần chờ là thực thi batch thành công, không phải chỉ hoàn thành vòng lặp gọi Mapper. Đây là hành vi có thể thấy trực tiếp trong [mã nguồn BatchExecutor](https://mybatis.org/mybatis-3/xref/org/apache/ibatis/executor/BatchExecutor.html).
+In `BatchExecutor`, `Jdbc3KeyGenerator` runs after `executeBatch()` inside the flush step. Thus, the milestone to wait for is successful batch execution, not merely finishing the Mapper call loop. This behavior is directly visible in the [BatchExecutor source code](https://mybatis.org/mybatis-3/xref/org/apache/ibatis/executor/BatchExecutor.html).
 
-## 2. Chuẩn bị bảng và đối tượng nhận khóa
+## 2. Preparing the Table and Key-Receiving Object
 
-Ví dụ dùng bảng PostgreSQL sau:
+The example uses the following PostgreSQL table:
 
 ```sql
 CREATE TABLE purchase_order (
@@ -48,9 +48,9 @@ CREATE TABLE purchase_order (
 );
 ```
 
-Cột `id` được sinh khi `INSERT` không truyền giá trị cho cột đó. `PRIMARY KEY` bảo vệ tính duy nhất; `request_key` là mã tương quan của từng yêu cầu, giúp kiểm chứng khóa được gán đúng hàng. Cú pháp identity và vai trò của ràng buộc duy nhất được trình bày trong [tài liệu PostgreSQL về identity columns](https://www.postgresql.org/docs/current/ddl-identity-columns.html). Khi dùng hệ quản trị khác, cần đổi DDL theo hệ đó.
+Column `id` is generated when `INSERT` omits a value for it. `PRIMARY KEY` enforces uniqueness; `request_key` is a per-request correlation key used to verify keys are assigned to the right rows. Identity syntax and unique constraints are documented in the [PostgreSQL documentation on identity columns](https://www.postgresql.org/docs/current/ddl-identity-columns.html). Adjust DDL when using a different DBMS.
 
-Đối tượng dùng để ghi có một thuộc tính khóa có thể cập nhật:
+The object used for writing has an updatable key property:
 
 ```java
 package com.acme.order;
@@ -83,11 +83,11 @@ public class OrderRow {
 }
 ```
 
-Dùng `Long` giúp biểu diễn trạng thái chưa nhận khóa bằng `null`. Nếu dùng `long`, giá trị mặc định `0` dễ bị nhầm với một định danh đã hợp lệ. Ví dụ này quy ước mọi `OrderRow` dùng cho thao tác tạo mới đều bắt đầu với `id == null`.
+Using `Long` represents an unassigned key as `null`. With primitive `long`, the default value `0` can easily be mistaken for a valid identifier. This example adopts the convention that every `OrderRow` used for creation starts with `id == null`.
 
-Không cần biến toàn bộ mô hình miền thành đối tượng mutable. Có thể dùng `OrderRow` làm đối tượng ghi nội bộ, rồi tạo một DTO hoặc record bất biến sau khi nhận khóa. Đối tượng nhận generated key phải có nơi ghi khóa phù hợp; Java record không cung cấp setter để cập nhật một component đã tạo.
+You do not need to make the entire domain model mutable. You can use `OrderRow` as an internal write object and construct an immutable DTO or record after receiving the key. The object receiving a generated key must provide a writable target; Java records lack setters to update an already-constructed component.
 
-## 3. Cấu hình Mapper cho một hàng mỗi lần gọi
+## 3. Configuring the Mapper for One Row per Call
 
 Mapper interface:
 
@@ -99,7 +99,7 @@ public interface OrderMapper {
 }
 ```
 
-XML tương ứng:
+Corresponding XML:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8" ?>
@@ -119,52 +119,52 @@ XML tương ứng:
 </mapper>
 ```
 
-Ý nghĩa ba thuộc tính:
+Meaning of the three attributes:
 
-- `useGeneratedKeys="true"` yêu cầu dùng cơ chế lấy khóa của JDBC.
-- `keyProperty="id"` chỉ thuộc tính Java cần được gán khóa.
-- `keyColumn="id"` chỉ cột khóa ở phía cơ sở dữ liệu.
+- `useGeneratedKeys="true"` requests JDBC key retrieval.
+- `keyProperty="id"` specifies the Java property to receive the key.
+- `keyColumn="id"` specifies the key column on the database side.
 
-`keyProperty` và `keyColumn` thuộc hai phía của ánh xạ, không phải hai tên có thể thay thế tùy ý. Ví dụ cột là `order_id` nhưng Java dùng `id` thì cấu hình là `keyColumn="order_id"`, `keyProperty="id"`. Một số tổ hợp database/driver cần chỉ rõ cột sinh khóa để lấy đúng cột mong muốn. Các thuộc tính này được định nghĩa trong [tài liệu MyBatis về insert](https://mybatis.org/mybatis-3/sqlmap-xml.html#insert_update_and_delete).
+`keyProperty` and `keyColumn` belong to two sides of the mapping, not interchangeable names. For instance, if the column is `order_id` while Java uses `id`, configure `keyColumn="order_id"` and `keyProperty="id"`. Some database/driver combinations require specifying the generated key column explicitly to retrieve the right column. These attributes are defined in the [MyBatis insert documentation](https://mybatis.org/mybatis-3/sqlmap-xml.html#insert_update_and_delete).
 
-Ở đây phương thức nhận một POJO trực tiếp, không có `@Param`. Vì thế cả `#{title}` lẫn `keyProperty="id"` đều đi từ đối tượng đó. Phần sau sẽ xét trường hợp có tên tham số.
+Here the method takes a POJO directly without `@Param`. Thus both `#{title}` and `keyProperty="id"` resolve against that object. A later section covers named parameters.
 
-## 4. Flush trước khi đọc khóa
+## 4. Flush Before Reading Keys
 
-Ví dụ ngắn nhất thể hiện sự khác biệt về thời điểm:
+Shortest example showing the timing difference:
 
 ```java
 try (SqlSession session =
          factory.openSession(ExecutorType.BATCH, false)) {
     OrderMapper mapper = session.getMapper(OrderMapper.class);
-    OrderRow first = new OrderRow("req-A", "Đơn hàng A");
-    OrderRow second = new OrderRow("req-B", "Đơn hàng B");
+    OrderRow first = new OrderRow("req-A", "Order A");
+    OrderRow second = new OrderRow("req-B", "Order B");
 
     mapper.insert(first);
     mapper.insert(second);
 
-    // Chưa dùng first.getId() hoặc second.getId() tại đây.
+    // Do not read first.getId() or second.getId() here yet.
     session.flushStatements();
 
-    // Chỉ tiếp tục khi driver đã trả khóa và MyBatis gán thành công.
+    // Proceed only once the driver returned keys and MyBatis populated them.
     if (first.getId() == null || second.getId() == null) {
         session.rollback();
-        throw new IllegalStateException("Chưa nhận đủ khóa sinh");
+        throw new IllegalStateException("Generated keys were not fully received");
     }
 
     session.commit();
 }
 ```
 
-Đoạn ngắn này minh họa mốc flush; luồng xử lý lỗi đầy đủ nằm ở ví dụ kế tiếp. Không cần gọi `getGeneratedKeys()` thủ công từ code ứng dụng: khi cấu hình đúng, MyBatis đọc kết quả JDBC và cập nhật các đối tượng đã truyền vào.
+This short snippet highlights the flush milestone; full error handling appears in the next example. Application code does not call `getGeneratedKeys()` manually: when configured properly, MyBatis reads JDBC results and updates the passed objects.
 
-Commit cũng có thể làm thực thi những command còn chờ, nhưng chờ đến commit mới phát hiện thiếu khóa sẽ khiến việc kiểm tra trước khi hoàn tất giao dịch khó hơn. Khi cần khóa cho hàng con hoặc cần từ chối cả giao dịch nếu ánh xạ khóa không đầy đủ, hãy flush rõ ràng trước commit.
+Commit can also trigger execution of pending commands, but waiting until commit to discover missing keys makes pre-commit verification harder. When keys are needed for child rows or when the transaction must be rejected on incomplete key mapping, flush explicitly before commit.
 
-Một câu SELECT thực sự được chạy qua batch executor cũng có thể kích hoạt flush. Đừng thêm truy vấn vào giữa vòng lặp chỉ để hy vọng khóa sẽ xuất hiện. Một mốc flush tường minh làm rõ quan hệ phụ thuộc và giúp đo kích thước batch. API mở session, flush và transaction được mô tả trong [MyBatis Java API](https://mybatis.org/mybatis-3/java-api.html).
+A SELECT actually executed through the batch executor can also trigger a flush. Never insert a query into the loop hoping keys will appear. An explicit flush clarifies dependencies and lets you measure batch size. Session opening, flushing, and transaction APIs are described in the [MyBatis Java API](https://mybatis.org/mybatis-3/java-api.html).
 
-## 5. Ví dụ ghi nhiều hàng và chỉ trả kết quả sau commit
+## 5. Example Writing Multiple Rows and Returning Results Only After Commit
 
-Đầu vào và đầu ra của service dùng record Java 17:
+Service input and output using Java 17 records:
 
 ```java
 public record NewOrder(String requestKey, String title) {}
@@ -172,7 +172,7 @@ public record NewOrder(String requestKey, String title) {}
 public record CreatedOrder(String requestKey, Long id) {}
 ```
 
-Service sau dùng một giao dịch cho toàn bộ danh sách. `chunkSize` chỉ điều khiển số command chờ trước mỗi lần flush.
+The following service uses one transaction for the entire list. `chunkSize` only controls how many commands wait before each flush.
 
 ```java
 import java.util.HashSet;
@@ -192,13 +192,13 @@ public class OrderImportService {
     public List<CreatedOrder> create(
             List<NewOrder> input, int chunkSize) {
         if (chunkSize <= 0) {
-            throw new IllegalArgumentException("chunkSize phải dương");
+            throw new IllegalArgumentException("chunkSize must be positive");
         }
         if (input.isEmpty()) {
             return List.of();
         }
 
-        // Mỗi phần tử có một đối tượng nhận khóa riêng.
+        // Each element gets its own key-receiving object.
         List<OrderRow> rows = input.stream()
             .map(it -> new OrderRow(it.requestKey(), it.title()))
             .toList();
@@ -250,38 +250,38 @@ public class OrderImportService {
             Long id = row.getId();
             if (id == null) {
                 throw new IllegalStateException(
-                    "Thiếu khóa cho request " + row.getRequestKey());
+                    "Missing key for request " + row.getRequestKey());
             }
             if (!seen.add(id)) {
                 throw new IllegalStateException(
-                    "Khóa bị lặp trong nhóm: " + id);
+                    "Duplicate key in group: " + id);
             }
         }
     }
 }
 ```
 
-Các điểm cần đọc đúng trong ví dụ:
+Key points to read accurately in the example:
 
-1. `openSession(ExecutorType.BATCH, false)` chọn batch executor và tắt auto-commit cho luồng MyBatis thuần này.
-2. Mỗi lần flush hoàn tất một nhóm đang chờ, rồi service kiểm tra các đối tượng thuộc nhóm đó.
-3. Nhiều lần flush vẫn nằm trong cùng giao dịch. Lỗi ở nhóm sau cần rollback cả đơn vị công việc đã chọn.
-4. Kết quả chỉ được trả về khi `commit()` trả về bình thường.
-5. Những `OrderRow` có thể đã bị gán khóa khi phát sinh lỗi vẫn là trạng thái nội bộ của lần thử; service không trả chúng như kết quả thành công.
+1. `openSession(ExecutorType.BATCH, false)` selects the batch executor and disables auto-commit for this plain MyBatis flow.
+2. Each flush completes one pending group, and then the service verifies the objects belonging to that group.
+3. Multiple flushes remain within the same transaction. An error in a later group must roll back the entire unit of work.
+4. Results are returned only after `commit()` returns normally.
+5. `OrderRow` objects that may have already received keys when an error occurs remain internal state of that attempt; the service does not return them as successful results.
 
-`requireGeneratedIds` phát hiện thiếu khóa hoặc khóa trùng trong một nhóm. Nó chưa chứng minh khóa được ghép đúng nội dung hàng; việc đó cần kiểm thử đối chiếu bằng `request_key`. Nó cũng không thay thế việc đọc `BatchResult` nếu nghiệp vụ đòi xác minh số hàng chính xác.
+`requireGeneratedIds` detects missing keys or duplicate keys within a group. It does not prove keys matched the right row contents; that requires correlation testing via `request_key`. Nor does it replace inspecting `BatchResult` if business rules require exact row-count verification.
 
-Ví dụ giữ toàn bộ `rows` trong bộ nhớ để trả về danh sách tương ứng. Flush theo chunk giảm lượng command và tham số còn chờ ở executor/driver, nhưng không làm danh sách ứng dụng tự biến mất. Với import rất lớn, cần thiết kế luồng xử lý và nơi lưu kết quả tương quan phù hợp với giới hạn bộ nhớ.
+The example keeps all `rows` in memory to return the corresponding list. Chunked flushing reduces pending commands and parameters at the executor/driver, not the application list itself. For very large imports, design streaming processing and correlation storage to fit memory limits.
 
-## 6. Đường dẫn keyProperty phải trỏ đúng tham số
+## 6. The keyProperty Path Must Point to the Right Parameter
 
-Nếu đổi Mapper thành tham số có tên:
+If the Mapper changes to a named parameter:
 
 ```java
 void insert(@Param("row") OrderRow row);
 ```
 
-thì XML nên thể hiện đầy đủ đường dẫn:
+then XML should specify the full path:
 
 ```xml
 <insert id="insert"
@@ -293,16 +293,16 @@ thì XML nên thể hiện đầy đủ đường dẫn:
 </insert>
 ```
 
-Tên `row` là tên trong `@Param`, không phải tên lớp Java. Với nhiều tham số như `insert(@Param("row") OrderRow row, @Param("tenantId") long tenantId)`, `row.id` còn giúp xác định rõ đối tượng đích.
+`row` is the name in `@Param`, not the Java class name. With multiple parameters such as `insert(@Param("row") OrderRow row, @Param("tenantId") long tenantId)`, `row.id` also disambiguates the target object.
 
-| Chữ ký hoặc đối tượng đầu vào | Đích gán khóa trong ví dụ |
+| Signature or input object | Key assignment target in example |
 |---|---|
-| Một `OrderRow`, không `@Param` | `id` |
+| Single `OrderRow`, no `@Param` | `id` |
 | `@Param("row") OrderRow row` | `row.id` |
-| Nhiều tham số, đối tượng ghi tên `order` | `order.id` |
-| Provider chứa một thuộc tính lồng tên khác | Đường dẫn thật tới đối tượng chứa khóa |
+| Multiple parameters, write object named `order` | `order.id` |
+| Provider containing a differently named nested field | Actual path to the key-holding object |
 
-Nếu dùng annotation SQL trực tiếp, ý tưởng tương đương là:
+If using SQL annotations directly, the equivalent idea is:
 
 ```java
 @Insert("INSERT INTO purchase_order (request_key, title) "
@@ -312,18 +312,18 @@ Nếu dùng annotation SQL trực tiếp, ý tưởng tương đương là:
 void insert(@Param("row") OrderRow row);
 ```
 
-Đây là phương án thay cho statement XML cùng định danh. Chọn một nơi khai báo SQL cho phương thức đang dùng.
+This is an alternative to an XML statement with the same identifier. Choose one place to declare the SQL for that method.
 
-Với MyBatis Dynamic SQL, đối tượng được truyền có thể là `InsertStatementProvider` chứa `row`, nên ví dụ của thư viện dùng đường dẫn như `row.id`. Không áp dụng đường dẫn của provider một cách máy móc cho mọi Mapper nhận POJO. Xem đúng dạng statement trong [tài liệu insert của MyBatis Dynamic SQL](https://mybatis.org/mybatis-dynamic-sql/docs/insert.html).
+With MyBatis Dynamic SQL, the passed object may be an `InsertStatementProvider` holding `row`, so library examples use paths like `row.id`. Do not copy provider paths mechanically to every POJO-accepting Mapper. Check the exact statement shape in the [MyBatis Dynamic SQL insert documentation](https://mybatis.org/mybatis-dynamic-sql/docs/insert.html).
 
-## 7. Giữ sự tương ứng giữa từng hàng và từng khóa
+## 7. Preserving Correspondence Between Rows and Keys
 
-MyBatis lấy các hàng trong result set generated keys rồi gán cho các đối tượng tham số theo thứ tự của tập đích tương ứng. Nó không dùng `request_key` để tự tìm lại hàng trong bảng. Vì thế tính đúng đắn còn phụ thuộc vào số lượng, thứ tự và nội dung khóa mà driver trả về. Cách duyệt và gán được thể hiện trong [mã nguồn Jdbc3KeyGenerator](https://mybatis.org/mybatis-3/xref/org/apache/ibatis/executor/keygen/Jdbc3KeyGenerator.html).
+MyBatis takes rows from the generated-keys result set and assigns them to parameter objects in the order of the corresponding target list. It does not use `request_key` to look up rows in the table. Consequently, correctness depends on the count, order, and content of keys returned by the driver. Iteration and assignment are shown in the [Jdbc3KeyGenerator source code](https://mybatis.org/mybatis-3/xref/org/apache/ibatis/executor/keygen/Jdbc3KeyGenerator.html).
 
-Thiết kế đối tượng đầu vào cần hỗ trợ sự tương ứng đó. Tránh tái sử dụng một instance cho nhiều hàng:
+Input object design should support that correspondence. Avoid reusing a single instance across multiple rows:
 
 ```java
-// Không dùng cùng một đối tượng nhận khóa cho cả lô.
+// Do not reuse the same key-receiving object across the batch.
 MutableOrderRow reused = new MutableOrderRow();
 for (NewOrder item : input) {
     reused.setRequestKey(item.requestKey());
@@ -332,22 +332,22 @@ for (NewOrder item : input) {
 }
 ```
 
-Dù driver có thể đã nhận giá trị bind ở từng lần thêm batch, danh sách đối tượng được giữ để gán khóa vẫn có thể chứa cùng một tham chiếu nhiều lần. Các khóa sẽ bị ghi đè lên cùng đối tượng, và ứng dụng mất khả năng biết khóa nào thuộc đầu vào nào.
+Although the driver may have captured bound values at each batch add, the parameter object list retained for key assignment may hold the same reference repeatedly. Keys overwrite the same object, and the application loses track of which key belongs to which input.
 
-Mẫu phù hợp là tạo một đối tượng riêng cho từng hàng, giữ lại nó đến sau flush và chụp kết quả sang giá trị bất biến khi cần. Trong thời gian chờ flush, không đổi thuộc tính nhận khóa hoặc sắp xếp lại các cấu trúc liên quan rồi tự suy diễn lại thứ tự.
+The right pattern is creating a separate object per row, keeping it until after flush, and snapshotting results into immutable values when needed. While awaiting flush, do not mutate key-receiving properties or reorder related structures and try to re-derive order.
 
-Ngoài ra, không tính khóa của hàng thứ hai bằng `firstId + 1`. Khóa có thể có khoảng trống, xen kẽ với giao dịch khác hoặc chịu cách cấp phát riêng của hệ quản trị. Cũng không dùng `SELECT MAX(id)` để tìm khóa vừa ghi: giá trị lớn nhất của bảng không xác định hàng thuộc yêu cầu đang xử lý.
+Furthermore, do not compute the second row's key as `firstId + 1`. Keys can have gaps, interleave with other transactions, or reflect DBMS allocation rules. Never use `SELECT MAX(id)` to locate newly inserted keys either: the table's maximum value does not identify rows belonging to the active request.
 
-Một kiểm thử mạnh cần chứng minh cả hai điều: mọi đối tượng nhận được khóa, và truy vấn bằng khóa đó trả đúng `request_key` của chính đối tượng ấy.
+A strong test must prove both facts: every object received a key, and querying by that key returns the exact `request_key` of that object.
 
-## 8. Ghi cha–con: chia thành các pha có phụ thuộc rõ ràng
+## 8. Parent–Child Writes: Split into Phases with Clear Dependencies
 
-Giả sử `order_line.order_id` tham chiếu tới `purchase_order.id`. Với generated key của cha, không tạo hàng con có khóa ngoại khi cha còn đang chờ trong batch.
+Suppose `order_line.order_id` references `purchase_order.id`. With parent generated keys, do not build child rows holding foreign keys while parents are still pending in the batch.
 
-Luồng xử lý có thể tổ chức như sau:
+The flow can be organized as follows:
 
 ```java
-// Đoạn minh họa nằm trong một giao dịch đã mở bằng BATCH.
+// Illustrative snippet inside an already-opened BATCH transaction.
 for (OrderRow parent : parents) {
     orderMapper.insert(parent);
 }
@@ -363,36 +363,36 @@ for (int i = 0; i < parents.size(); i++) {
 }
 session.flushStatements();
 
-// Chỉ hoàn tất khi tất cả pha của đơn vị công việc đã thành công.
+// Complete only once all phases of the unit of work succeed.
 session.commit();
 ```
 
-`NewOrderLine`, `OrderLineRow` và `lineMapper` là các thành phần minh họa cho pha ghi chi tiết. Trong code thực tế, giữ tương quan bằng cấu trúc dữ liệu hoặc mã nguồn nhập rõ ràng, thay vì trông cậy vào hai danh sách đã có thể bị lọc hoặc đổi thứ tự độc lập.
+`NewOrderLine`, `OrderLineRow`, and `lineMapper` represent components for the detail-writing phase. In production code, preserve correlation through explicit data structures or input keys rather than relying on two lists that could be filtered or reordered independently.
 
-Chia pha giúp tất cả cha được ghi trước khi dựng hàng con. Nếu lần lượt ghi một cha, flush, ghi một con rồi lặp lại, ứng dụng có thể tạo rất nhiều batch nhỏ. Khi dữ liệu lớn, có thể chia theo nhóm cha: ghi nhóm cha, flush nhận khóa, ghi nhóm con tương ứng, rồi tiếp tục. Ranh giới commit vẫn do yêu cầu nguyên tử của nghiệp vụ quyết định.
+Splitting phases lets all parents be written before building children. Writing one parent, flushing, writing one child, and repeating creates many tiny batches. For large datasets, split by parent chunks: write a parent chunk, flush to receive keys, write corresponding child rows, and repeat. Commit boundaries are still governed by business atomicity requirements.
 
-Một lựa chọn khác là cấp định danh ở ứng dụng trước khi ghi. Khi đó hàng con biết khóa cha từ đầu, nhưng ứng dụng phải quản lý cơ chế sinh khóa và ràng buộc duy nhất phù hợp. Đây là một quyết định mô hình dữ liệu, không chỉ là thay một thuộc tính Mapper.
+Another option is generating identifiers in the application prior to writing. Children then know parent keys upfront, though the application must manage ID generation and uniqueness constraints appropriately. That is a data modeling decision, not merely changing a Mapper attribute.
 
-## 9. Khả năng trả khóa thuộc cả database lẫn JDBC driver
+## 9. Key-Return Capability Belongs to Both the Database and the JDBC Driver
 
-`useGeneratedKeys` yêu cầu driver cung cấp generated keys; nó không tạo thêm khả năng mà driver không có. JDBC định nghĩa `getGeneratedKeys()` trả một result set, có thể rỗng nếu không có khóa, và có thể báo không hỗ trợ. Nếu không chỉ rõ cột, việc chọn cột đại diện cho khóa do driver quyết định. Xem [hợp đồng Statement.getGeneratedKeys](https://docs.oracle.com/en/java/javase/17/docs/api/java.sql/java/sql/Statement.html#getGeneratedKeys()).
+`useGeneratedKeys` asks the driver to provide generated keys; it cannot create capabilities the driver lacks. JDBC defines `getGeneratedKeys()` as returning a result set, which may be empty if no keys exist, and drivers may report unsupported. If no column is specified, which column represents the key is up to the driver. See the [Statement.getGeneratedKeys contract](https://docs.oracle.com/en/java/javase/17/docs/api/java.sql/java/sql/Statement.html#getGeneratedKeys()).
 
-Vì vậy, một phép thử insert đơn thành công chưa đủ chứng minh insert theo batch sẽ trả đủ khóa. Cần thử đúng cấu hình sẽ triển khai:
+Thus, a successful single-row insert test does not prove batch inserts will return all keys. Test the exact deployment configuration:
 
-- Database và phiên bản database.
-- JDBC driver và phiên bản driver.
-- Dạng SQL thực tế, bao gồm trigger hoặc cơ chế bỏ qua xung đột nếu có.
-- Các tùy chọn kết nối tác động tới cách driver thực thi batch.
-- Cột khóa và kiểu dữ liệu Java nhận khóa.
-- Kích thước batch đi qua nhiều command, nhiều nhóm SQL và nhiều lần flush.
+- Database and database version.
+- JDBC driver and driver version.
+- Actual SQL form, including triggers or conflict-skip clauses if any.
+- Connection options affecting how the driver executes batches.
+- Key column and Java target data type.
+- Batch sizes spanning multiple commands, multiple SQL groups, and multiple flushes.
 
-Không suy ra tính đúng đắn từ một log cho thấy chỉ có một `INSERT` mẫu. Cùng SQL có thể đi qua những đường thực thi khác khi driver thay đổi cách gửi lô. Khi nâng driver hoặc đổi tùy chọn tối ưu, kiểm thử tương quan khóa là một điều kiện bảo vệ dữ liệu.
+Do not infer correctness from logs showing a single sample `INSERT`. The same SQL can follow different execution paths when the driver changes how it sends batches. When upgrading drivers or changing optimization flags, testing key correlation protects data integrity.
 
-Nếu `id` vẫn null, kiểm tra lần lượt: batch đã được flush chưa; statement có bật generated keys không; đích `keyProperty` có đúng không; thuộc tính có thể được gán không; driver có trả đúng cột và đủ hàng khóa không. Đừng sửa bằng cách gọi SELECT ngẫu nhiên vào giữa vòng lặp.
+If `id` remains null, check in order: was the batch flushed; did the statement enable generated keys; is the `keyProperty` target path right; is the property writable; did the driver return the right column and enough key rows? Do not work around it by tossing random SELECTs into the loop.
 
-## 10. JDBC batch và một INSERT nhiều hàng có hình dạng khác nhau
+## 10. JDBC Batch and Single Multi-Row INSERT Have Different Shapes
 
-Hai đoạn sau đều có thể ghi nhiều hàng, nhưng cơ chế tham số và nhận khóa khác nhau:
+Both snippets can insert multiple rows, yet their parameter and key-retrieval mechanisms differ:
 
 ```text
 JDBC batch:
@@ -401,46 +401,46 @@ JDBC batch:
   insert(rowC)
   flush()
 
-Một statement nhiều hàng:
+Single multi-row statement:
   INSERT INTO ... VALUES (...), (...), (...)
 ```
 
-Với cách thứ nhất, ví dụ chính của bài có một đối tượng nhận khóa cho mỗi lần gọi Mapper. Với cách thứ hai, một tham số có thể là collection hoặc provider bọc collection. Cần xác định cách MyBatis duyệt đối tượng đích, cũng như số hàng khóa mà driver trả cho statement đó.
+In the first approach, this lesson's main example has one key-receiving object per Mapper call. In the second, one parameter may be a collection or a provider wrapping a collection. You must verify how MyBatis iterates over the target object as well as how many key rows the driver returns for that statement.
 
-Không chuyển vòng lặp sang `<foreach>` rồi giữ mọi giả định về generated keys của luồng cũ. Đặc biệt, việc bỏ qua xung đột hoặc upsert có thể khiến quan hệ “một phần tử đầu vào tạo một hàng và một khóa mới” không còn đúng. Nếu cần biết kết quả của từng đầu vào, hãy thiết kế rõ trường hợp tạo mới, cập nhật và bỏ qua.
+Do not switch a loop to `<foreach>` while keeping all generated-key assumptions from the old flow. In particular, conflict-skipping or upserts can break the "one input element creates one row and one new key" relationship. If per-input outcomes are needed, design creation, update, and skip cases explicitly.
 
-MyBatis Dynamic SQL cũng phân biệt batch insert với multi-row insert và mô tả giới hạn của việc nhận khóa ở dạng nhiều hàng. Khi dùng thư viện này, chọn API insert phù hợp trước khi chốt `keyProperty`, thay vì chỉ so sánh độ ngắn của SQL.
+MyBatis Dynamic SQL also distinguishes batch inserts from multi-row inserts and notes key-retrieval limitations in the multi-row form. When using that library, pick the right insert API before finalizing `keyProperty`, rather than comparing SQL brevity alone.
 
-## 11. Rollback không hoàn tác đối tượng Java đã nhận khóa
+## 11. Rollback Does Not Revert Java Objects That Already Received Keys
 
-Sau flush, `row.id` có thể đã được gán nhưng transaction vẫn chưa commit. Nếu ghi hàng con thất bại, rollback hoàn tác thay đổi trong database theo khả năng giao dịch của hệ thống; nó không tự đặt lại `row.id` thành null.
+After flush, `row.id` may already be populated even though the transaction has not committed. If child writes fail, rollback undoes database changes per the system's transactional capability; it does not reset `row.id` back to null.
 
-Điều này dẫn tới các quy tắc sử dụng:
+This leads to clear usage rules:
 
-- Không coi `id != null` là cờ chứng minh nghiệp vụ đã hoàn tất.
-- Không công bố kết quả hoặc gửi tác vụ bên ngoài chỉ vì các đối tượng đã có khóa.
-- Khi thử lại cả giao dịch, tạo các đối tượng ghi mới từ đầu vào ổn định hoặc đặt lại trạng thái bằng một chính sách rõ ràng.
-- Không dùng lại đối tượng có khóa cũ trong nhánh “nếu có id thì update” sau một lần tạo mới đã rollback.
+- Do not treat `id != null` as a flag proving business completion.
+- Do not publish results or trigger external side effects simply because objects hold keys.
+- When retrying the transaction, create fresh write objects from stable inputs or reset state under an explicit policy.
+- Do not reuse objects carrying stale keys in an "if id present then update" branch after a rolled-back creation attempt.
 
-Lỗi giữa các nhóm còn có thể để lại trạng thái một phần trong bộ nhớ: nhóm đầu đã nhận khóa, nhóm sau chưa có khóa. Giữ các đối tượng này trong phạm vi một lần thực hiện giúp ngăn việc vô tình dùng chúng như kết quả hoàn chỉnh.
+An error between groups can also leave partial in-memory state: the first group holds keys while later groups lack them. Keeping these objects scoped to one execution attempt prevents accidentally treating them as complete results.
 
-Nếu kết nối lỗi ngay tại commit, chỉ quan sát exception không phải lúc nào cũng đủ biết database đã hoàn tất hay chưa. Mã tương quan duy nhất như `request_key` có thể hỗ trợ đối soát, nhưng việc retry an toàn cần chính sách idempotency của cả nghiệp vụ. Không chèn lại toàn bộ đầu vào chỉ dựa vào việc phía Java chưa nhận được thông báo thành công.
+If the connection fails right at commit, inspecting the exception alone does not always tell whether the database completed commit. A unique correlation key like `request_key` aids reconciliation, while safe retries require business-wide idempotency policies. Do not re-insert all inputs simply because Java never received a success acknowledgment.
 
-## 12. selectKey và RETURNING cần được đánh giá riêng
+## 12. selectKey and RETURNING Need Separate Evaluation
 
-`selectKey order="BEFORE"` có thể lấy khóa trước khi command insert được thêm vào batch, chẳng hạn từ một sequence. Khi đó ứng dụng biết khóa sớm, nhưng có thể phát sinh thêm truy vấn lấy khóa cho từng hàng. Cần đo chi phí này thay vì mặc định rằng bật BATCH làm mất mọi lượt trao đổi với database.
+`selectKey order="BEFORE"` can fetch keys before the insert command enters the batch, such as from a sequence. The application learns keys early, yet may incur an extra key-fetch query per row. Measure that cost instead of assuming enabling BATCH eliminates all database round trips.
 
-`selectKey order="AFTER"` lại chạy ở giai đoạn sau thực thi. Một câu truy vấn chỉ trả “khóa cuối cùng của connection” không tự biến thành danh sách đầy đủ khóa của từng command trong batch. Không thay JDBC generated keys bằng cách lặp truy vấn khóa cuối cùng mà chưa chứng minh được quan hệ một-một.
+`selectKey order="AFTER"` runs post-execution instead. A query returning only the "connection's last key" does not automatically become a complete list of keys for every command in a batch. Do not replace JDBC generated keys with repeated last-key queries without proving a one-to-one correspondence.
 
-Một số hệ quản trị hỗ trợ `INSERT ... RETURNING` hoặc cú pháp tương tự để trả dữ liệu. MyBatis hướng dẫn ánh xạ dạng DML trả result set bằng `<select>` với cấu hình kiểm soát dữ liệu phù hợp, trong đó có `affectData="true"` ở phiên bản hỗ trợ. Dạng này cần một luồng ánh xạ kết quả riêng; việc dùng BATCH không khiến nhiều lời gọi query tự trở thành JDBC update batch.
+Some DBMSs support `INSERT ... RETURNING` or similar syntax to return data. MyBatis documents mapping result-set-returning DML using `<select>` with proper data-mutation settings, including `affectData="true"` in supported versions. That form uses a separate result-mapping flow; using BATCH does not turn multiple query calls into a JDBC update batch.
 
-Chọn một cơ chế theo hợp đồng thực tế cần dùng: JDBC generated keys, cấp khóa trước, hoặc DML trả result set. Việc mỗi cơ chế hoạt động ở insert đơn không chứng minh chúng hoán đổi được cho batch.
+Pick one mechanism based on the actual required contract: JDBC generated keys, pre-assigned keys, or result-returning DML. Each working for single inserts does not make them interchangeable in batches.
 
-## 13. Trong Spring, giữ quyền quản lý giao dịch ở Spring
+## 13. In Spring, Keep Transaction Ownership in Spring
 
-Với MyBatis-Spring, cấu hình Mapper dùng `SqlSessionTemplate` có executor BATCH và gọi trong một transaction Spring. Template quản lý session gắn với transaction; cần tránh dùng lẫn executor khác trên cùng session giao dịch. Cấu hình và giới hạn này được nêu trong [tài liệu SqlSessionTemplate](https://mybatis.org/spring/sqlsession.html).
+With MyBatis-Spring, configure the Mapper to use a `SqlSessionTemplate` with the BATCH executor and invoke it inside a Spring transaction. The template manages sessions bound to the transaction; avoid mixing different executors on the same transactional session. This configuration and restriction are covered in the [SqlSessionTemplate documentation](https://mybatis.org/spring/sqlsession.html).
 
-Khi muốn có một mốc flush tường minh qua Mapper, có thể khai báo:
+When an explicit flush point is needed through the Mapper, you can declare:
 
 ```java
 import java.util.List;
@@ -455,38 +455,38 @@ public interface OrderMapper {
 }
 ```
 
-Service `@Transactional` gọi `insert` nhiều lần, gọi `flush`, kiểm tra khóa rồi tiếp tục ghi dữ liệu phụ thuộc. Trong service đó, không mở thêm raw SqlSession để cố lấy khóa của những command thuộc session do Spring quản lý.
+A `@Transactional` service calls `insert` repeatedly, calls `flush`, verifies keys, and then writes dependent data. Inside that service, do not open an extra raw `SqlSession` trying to fetch keys for commands belonging to the Spring-managed session.
 
-Cũng không gọi `commit`, `rollback` hoặc `close` trực tiếp trên session Spring quản lý. Spring hoàn tất transaction theo cấu hình của ứng dụng; [tài liệu giao dịch MyBatis-Spring](https://mybatis.org/spring/transactions.html) mô tả rõ quyền sở hữu này. Nếu service tham gia một transaction bên ngoài, việc service trả về không có nghĩa transaction ngoài đã commit; các khóa bên trong vẫn cần được xem trong phạm vi transaction đó.
+Also do not call `commit`, `rollback`, or `close` directly on a Spring-managed session. Spring completes the transaction per application configuration; the [MyBatis-Spring transactions documentation](https://mybatis.org/spring/transactions.html) details this ownership. If the service joins an outer transaction, the service method returning does not mean the outer transaction has committed; keys inside still belong within that transaction's scope.
 
-## 14. Kiểm thử sự tương ứng, không chỉ kiểm tra khác null
+## 14. Test Correspondence, Not Just Non-Null Checks
 
-Một bộ kiểm thử tích hợp cho luồng này nên dùng chính loại database và JDBC driver sẽ triển khai. Các ca có giá trị gồm:
+An integration test suite for this flow should use the same database type and JDBC driver as deployment. Valuable test cases include:
 
-| Tình huống | Điều cần chứng minh |
+| Scenario | What to prove |
 |---|---|
-| Ba hàng có `request_key` khác nhau | Mỗi đối tượng nhận đúng khóa của hàng mang mã tương ứng |
-| Số hàng lớn hơn `chunkSize` | Nhóm cuối chưa đủ kích thước vẫn được flush và nhận đủ khóa |
-| Số hàng chia hết cho `chunkSize` | Không bỏ sót nhóm cuối hoặc gán khóa lại ngoài dự kiến |
-| Một hàng vi phạm unique constraint | Không trả kết quả thành công; rollback theo đơn vị công việc |
-| Ghi cha thành công, ghi con lỗi | Không còn dữ liệu nghiệp vụ đã rollback; đối tượng Java có thể vẫn giữ id |
-| Mapper có `@Param` hoặc provider | Đường dẫn nhận khóa trỏ đúng đối tượng lồng |
-| Driver hoặc tùy chọn batch thay đổi | Số lượng và tương quan generated keys vẫn đúng |
-| Đầu vào rỗng | Không mở luồng ghi không cần thiết |
+| Three rows with distinct `request_key`s | Each object receives the exact key of its corresponding row |
+| Row count exceeding `chunkSize` | Final partial group still flushes and receives all keys |
+| Row count divisible by `chunkSize` | No missed final group or unexpected key reassignment |
+| One row violating unique constraint | Does not return success; rolls back per unit of work |
+| Parent write succeeds, child write fails | No rolled-back business data remains; Java objects may still hold IDs |
+| Mapper with `@Param` or provider | Key-receiving path targets the right nested object |
+| Driver or batch options changed | Generated key counts and correlation remain intact |
+| Empty input | Does not open unnecessary write flows |
 
-Sau commit thành công, đối chiếu theo hai chiều:
+After a successful commit, cross-check bidirectionally:
 
 ```text
-Với từng CreatedOrder(requestKey, id):
+For each CreatedOrder(requestKey, id):
   SELECT request_key FROM purchase_order WHERE id = :id
-  phải trả đúng requestKey.
+  must return the exact requestKey.
 
-Với từng requestKey đầu vào:
-  chỉ có một hàng phù hợp trong tập kết quả mong đợi.
+For each input requestKey:
+  exactly one matching row exists in the expected result set.
 ```
 
-Truy vấn kiểm chứng này nằm trong kiểm thử hoặc bước đối soát được thiết kế rõ ràng; không phải một truy vấn cần thêm cho mỗi hàng trong luồng import thông thường.
+This verification query belongs in tests or an explicit reconciliation step, not added per row in normal import paths.
 
-Khi batch lỗi, log mã lần import, chỉ số nhóm và định danh statement để khoanh vùng; chỉ ghi dữ liệu đầu vào cần thiết cho chẩn đoán. Theo dõi riêng thời gian thêm command, thời gian flush và thời gian commit. Nhờ đó có thể phân biệt việc batch nhanh hơn với việc nhận khóa thiếu hoặc giao dịch bị kéo dài.
+When a batch fails, log the import ID, group index, and statement ID to narrow down scope; log only necessary input data for diagnostics. Track command-enqueue time, flush time, and commit time separately. That distinguishes faster batching from missing keys or prolonged transactions.
 
-Nhận khóa sinh đúng khi ghi theo lô đòi hỏi một mốc flush rõ ràng, một đối tượng đích riêng cho từng hàng và một hợp đồng generated keys đã được kiểm chứng với driver thực tế. Khóa nhận được giúp liên kết dữ liệu trong giao dịch; kết quả thành công chỉ được công nhận khi ranh giới giao dịch tương ứng đã hoàn tất.
+Receiving generated keys accurately during batch writes requires an explicit flush point, a dedicated target object per row, and a generated-keys contract verified against the real driver. Received keys link data within the transaction; success is confirmed only once the corresponding transaction boundary completes.

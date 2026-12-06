@@ -1,67 +1,67 @@
-# Giảm kích thước model và chi phí tuần tự hóa
+# Reducing Model Size and Serialization Cost
 
-## 1. Bài toán hiệu năng đặc thù của Spring Web Flow
+## 1. The Specific Performance Challenge of Spring Web Flow
 
-Trong **Spring Web Flow (SWF)**, một flow mô hình hóa hành trình nhiều bước bằng các `state`, `event` và `transition`. Người dùng có thể đi từ giỏ hàng sang xác nhận, thanh toán, quay lại sửa thông tin, rồi tiếp tục ở HTTP request khác. Muốn làm được điều này, engine phải giữ ngữ cảnh của **flow execution** giữa các lần tương tác.
+In **Spring Web Flow (SWF)**, a flow models a multi-step journey using `state`, `event`, and `transition` elements. Users can move from the cart to confirmation, payment, go back to edit information, and then continue on another HTTP request. To make this possible, the engine must preserve the **flow execution** context across interactions.
 
-Lợi thế đó kéo theo chi phí vận hành: trạng thái đang giữ có thể chứa form model, đối tượng trong `flowScope`, `viewScope`, `conversationScope`, dữ liệu phục vụ subflow và các snapshot cho cơ chế quay lại/khôi phục. Tùy **repository, cấu hình lưu trữ và hạ tầng HTTP session**, việc bảo toàn trạng thái có thể liên quan đến sao chép object graph, Java serialization, lưu session phân tán hoặc tải/ghi dữ liệu từ một kho bên ngoài.
+This capability brings operational costs: retained state can contain form models, objects in `flowScope`, `viewScope`, `conversationScope`, data for subflows, and snapshots for back/restore mechanisms. Depending on the **repository, storage configuration, and HTTP session infrastructure**, preserving state may involve copying object graphs, Java serialization, distributed session storage, or loading/writing data from an external store.
 
-Ví dụ: flow `checkout` đặt cả `Order` JPA cùng toàn bộ `lineItems`, `productImages`, `paymentHistory`, `auditEvents` vào `flowScope.order`. Mỗi lần người dùng chuyển bước có thể khiến engine phải giữ một đồ thị đối tượng lớn hơn rất nhiều so với thông tin cần để biết đang ở state nào, đã chọn cách giao hàng nào và cần xác nhận đơn hàng nào.
+Example: a `checkout` flow puts an entire JPA `Order` along with all `lineItems`, `productImages`, `paymentHistory`, and `auditEvents` into `flowScope.order`. Every time the user moves between steps, the engine may have to retain an object graph vastly larger than what is needed to know which state the flow is in, which shipping option was chosen, and which order needs confirmation.
 
-**Mục tiêu** là giữ đủ dữ liệu để tiếp tục hành trình và kiểm soát tính đúng đắn, đồng thời giảm đối tượng được giữ lại qua các request. Không nên tối ưu bằng cách xóa tùy tiện dữ liệu mà các transition, validation hoặc subflow còn cần.
+The **goal** is to keep enough data to resume the journey and ensure correctness, while reducing objects retained across requests. You should not optimize by arbitrarily deleting data that transitions, validation, or subflows still need.
 
-## 2. Nhận diện phần nào thực sự làm phình trạng thái
+## 2. Identifying What Actually Bloats State
 
-Các dữ liệu sau thường tích lũy ngoài ý muốn:
+The following data commonly accumulates unintentionally:
 
-- **Entity/aggregate lớn:** một object `Order` kéo theo quan hệ JPA, các collection và proxy lazy loading.
-- **Danh sách hiển thị:** hàng trăm sản phẩm, kết quả tìm kiếm hoặc toàn bộ lịch sử thao tác được đưa vào `flowScope` dù chỉ cần để render một màn hình.
-- **Bản sao trùng nhau:** cùng dữ liệu tồn tại ở form model, `flowScope`, `viewScope` và một DTO khác; cơ chế serialize có thể không chia sẻ dữ liệu theo cách ta mong đợi.
-- **Tệp và dữ liệu nhị phân:** `byte[]`, ảnh, PDF, upload multipart hoặc nội dung export tạm được gắn vào object trong flow.
-- **Đối tượng không thích hợp để lưu:** `EntityManager`, `Connection`, `InputStream`, service có dependency lớn, request/response, `MultipartFile`, thread-local state.
-- **Dữ liệu cũ của bước trước:** kết quả tra cứu, danh sách tùy chọn và thông báo không còn cần sau khi rời view-state.
+- **Large entities/aggregates:** an `Order` object dragging along JPA relationships, collections, and lazy-loading proxies.
+- **Display lists:** hundreds of products, search results, or full operation histories put into `flowScope` even though they are only needed to render one screen.
+- **Duplicate copies:** the same data existing in the form model, `flowScope`, `viewScope`, and another DTO; serialization may not deduplicate references the way you expect.
+- **Files and binary data:** `byte[]`, images, PDFs, multipart uploads, or temporary export contents attached to objects in the flow.
+- **Objects unsuitable for storage:** `EntityManager`, `Connection`, `InputStream`, services with heavy dependencies, request/response objects, `MultipartFile`, thread-local state.
+- **Stale data from previous steps:** lookup results, option lists, and messages no longer needed after leaving a view-state.
 
-Một `String` mã đơn hàng thường nhỏ. Nhưng `Order` có liên kết tới khách hàng, ảnh, ghi chú và toàn bộ dòng sản phẩm sẽ làm việc lưu trữ và khôi phục execution tốn nhiều bộ nhớ hơn; trong trường hợp cần Java serialization, đồ thị đó còn có thể chứa đối tượng **không `Serializable`**.
+An order ID `String` is usually tiny. But an `Order` linked to customer details, images, notes, and all order lines makes storing and restoring executions consume much more memory; when Java serialization is required, that graph may also contain **non-`Serializable`** objects.
 
-### 2.1. Sơ đồ nơi trạng thái phát sinh
+### 2.1. Diagram of Where State Originates
 
 ```mermaid
 flowchart TD
     B["Browser: request / event"] --> E["FlowExecutor"]
-    E --> F["FlowExecution: state hiện tại + session stack"]
-    F --> S["Các scope có vòng đời qua request"]
-    S --> M["Form model / DTO / danh sách / object graph"]
+    E --> F["FlowExecution: current state + session stack"]
+    F --> S["Scopes with cross-request lifecycles"]
+    S --> M["Form model / DTO / lists / object graphs"]
     F --> R["FlowExecutionRepository"]
-    R --> Q{"Cơ chế lưu trạng thái?"}
-    Q --> I["Bộ nhớ / snapshot"]
+    R --> Q{"State storage mechanism?"}
+    Q --> I["In-memory / snapshot"]
     Q --> H["HTTP session"]
-    H --> D["Replication / passivation / distributed store khi cấu hình"]
-    R --> X["Khôi phục execution cho request kế tiếp"]
+    H --> D["Replication / passivation / distributed store when configured"]
+    R --> X["Restore execution for next request"]
     X --> E
 ```
 
-Sơ đồ là **mô hình khái niệm**. Không phải mọi hệ thống SWF đều serialize toàn bộ execution bằng Java serialization ở mỗi request. Mức độ sao chép, định dạng snapshot và cách lưu trạng thái phụ thuộc phiên bản, lựa chọn repository và cấu hình session.
+This diagram is a **conceptual model**. Not every SWF system serializes the entire execution via Java serialization on every request. The extent of copying, snapshot format, and storage behavior depend on the version, repository choice, and session configuration.
 
-## 3. Chọn scope theo thời gian thực sự cần dữ liệu
+## 3. Choosing Scopes According to Actual Data Lifetime
 
-Chiến lược đầu tiên là **không giữ dữ liệu lâu hơn vòng đời sử dụng**.
+The first strategy is **not retaining data longer than its useful lifecycle**.
 
-| Vùng lưu trữ | Thời gian tồn tại theo ngữ nghĩa Web Flow | Dữ liệu phù hợp | Nguy cơ khi chứa object lớn |
+| Storage Area | Lifetime by Web Flow Semantics | Appropriate Data | Risk When Holding Large Objects |
 |---|---|---|---|
-| `requestScope` | Lượt request hiện tại | Danh sách lấy để render một lần, kết quả tính toán tạm | Chủ yếu tốn bộ nhớ trong request; không cần duy trì qua các bước |
-| `flashScope` | Ngắn hạn, thường được dọn tại chu kỳ render view | Thông báo thành công/lỗi tạm | Dễ gây khó hiểu nếu dùng làm kho dữ liệu dài hạn |
-| `viewScope` | Khi execution còn ở một `view-state` cụ thể | Form model, lựa chọn của màn hình hiện tại | Snapshot/view đang tạm dừng vẫn có thể mang dữ liệu này |
-| `flowScope` | Trong `FlowSession` của flow hiện hành | ID đối tượng, lựa chọn nhiều bước, DTO nhỏ | Tồn tại qua nhiều state/request; rất dễ tích lũy |
-| `conversationScope` | Trong conversation của flow execution, có thể được chia sẻ khi đi qua subflow | Ít metadata thực sự cần dùng xuyên flow cha/con | Dữ liệu lớn tồn tại lâu và có phạm vi rộng |
-| HTTP session | Do Servlet container/session infrastructure quản lý | Xác thực và ngữ cảnh HTTP thật sự cần thiết | Có thể sống lâu hơn flow, tốn chi phí phân tán/replication |
+| `requestScope` | Current request turn | Lists fetched for single render, temporary computation results | Mainly uses memory within the request; no need to persist across steps |
+| `flashScope` | Short-lived, typically cleared during the view render cycle | Temporary success/error messages | Confusing if misused as a long-term store |
+| `viewScope` | While the execution remains in a specific `view-state` | Form model, selections for the current screen | Paused snapshots/views can still carry this data |
+| `flowScope` | Within the `FlowSession` of the current flow | Object IDs, multi-step choices, small DTOs | Persists across many states/requests; very easy to accumulate |
+| `conversationScope` | Within the flow execution's conversation, shareable across subflows | Minimal metadata truly needed across parent/child flows | Large data lives long and has broad visibility |
+| HTTP session | Managed by the Servlet container/session infrastructure | Authentication and truly essential HTTP context | Can outlive the flow, incurring distributed/replication cost |
 
-**Quy tắc chọn scope:** dữ liệu chỉ để hiển thị thì ưu tiên nạp vào scope ngắn hạn hoặc dựng lại lúc render; dữ liệu làm cơ sở cho quyết định giữa nhiều bước thì giữ **dạng tóm tắt nhỏ** trong `flowScope`; dữ liệu chỉ cần trong một màn hình thì dùng `viewScope` khi phù hợp.
+**Scope selection rule:** data purely for display should go into short-lived scopes or be rebuilt during rendering; data driving decisions across multiple steps should be kept in **compact summary form** in `flowScope`; data needed only on one screen should use `viewScope` when appropriate.
 
-Không nên đưa toàn bộ danh sách hiển thị vào `conversationScope` chỉ vì cần truy cập bằng biểu thức từ nhiều nơi. Scope rộng hơn đồng nghĩa với nhiều khả năng giữ object lâu hơn dự kiến.
+Avoid placing an entire display list into `conversationScope` just for convenient expression access from multiple places. Wider scopes mean a higher chance of holding objects longer than expected.
 
-### 3.1. Trước và sau khi chọn scope hợp lý
+### 3.1. Before and After Choosing an Appropriate Scope
 
-Cách dễ gây phình trạng thái:
+An approach prone to state bloat:
 
 ```xml
 <on-start>
@@ -72,9 +72,9 @@ Cách dễ gây phình trạng thái:
 </on-start>
 ```
 
-Trong ví dụ này, danh sách sản phẩm và aggregate đơn hàng được giữ trong scope của flow dù chỉ hiển thị tại một hoặc hai bước.
+In this example, the product list and order aggregate are kept in flow scope even though they are only displayed on one or two steps.
 
-Cách tinh gọn hơn:
+A leaner approach:
 
 ```xml
 <input name="orderId" type="long" required="true" />
@@ -93,16 +93,16 @@ Cách tinh gọn hơn:
 </view-state>
 ```
 
-`checkoutDraft` chỉ lưu những dữ liệu người dùng có thể sửa hoặc lựa chọn cần được giữ qua nhiều bước; `orderSummary` chỉ phục vụ render. Khi browser quay lại màn hình, service đọc lại summary từ nguồn chuẩn.
+`checkoutDraft` only stores user-editable data or selections that must persist across steps; `orderSummary` is solely for rendering. When the browser returns to the screen, the service re-reads the summary from the authoritative source.
 
-Đổi lại, mỗi lần render có thể cần thêm truy vấn. Có thể giảm chi phí này bằng query tối ưu, caching với TTL thích hợp, hoặc chọn một DTO hiển thị nhỏ lưu trong `viewScope` nếu thật sự cần duy trì trong vòng đời view. Chỉ benchmark mới xác định phương án tốt hơn ở ứng dụng cụ thể.
+In return, each render may require an extra query. You can mitigate this cost with optimized queries, caching with an appropriate TTL, or a small display DTO kept in `viewScope` if it genuinely needs to persist over the view lifecycle. Only benchmarking reveals the better option for a given application.
 
-## 4. Thiết kế form model nhỏ thay vì giữ entity JPA
+## 4. Designing Small Form Models Instead of Retaining JPA Entities
 
-### 4.1. Mẫu không nên duy trì xuyên toàn flow
+### 4.1. Pattern to Avoid Carrying Across the Whole Flow
 
 ```java
-// Ví dụ minh họa mô hình dữ liệu nặng.
+// Illustrative example of a heavy data model.
 @Entity
 public class Order {
     @OneToMany(mappedBy = "order")
@@ -114,13 +114,13 @@ public class Order {
     @ManyToOne
     private Customer customer;
 
-    // Có thể còn nhiều liên kết khác.
+    // There may be many more associations.
 }
 ```
 
-Nếu đưa trực tiếp entity này vào `flowScope`, `viewScope` hoặc model của view-state, object graph có thể lớn, chứa Hibernate proxy, phụ thuộc persistence context hoặc vô tình làm lộ thông tin khi bind/render. Một getter bị gọi khi render cũng có thể kích hoạt lazy loading không dự kiến.
+If this entity is placed directly into `flowScope`, `viewScope`, or a view-state model, the object graph can become huge, contain Hibernate proxies, depend on a persistence context, or accidentally expose data during binding/rendering. A getter invoked during rendering can also trigger unexpected lazy loading.
 
-### 4.2. DTO chỉ giữ thứ cần cho state/transition
+### 4.2. DTO Retaining Only What States/Transitions Need
 
 ```java
 package com.example.checkout.flow;
@@ -173,9 +173,9 @@ public final class CheckoutDraft implements Serializable {
 }
 ```
 
-Đây là **một model nhỏ có khả năng Java serialization** cho các trường phổ biến trong checkout. Nó không giữ `Order`, ảnh, danh sách sản phẩm, `EntityManager` hoặc service. Các chuỗi người dùng nhập vẫn cần giới hạn độ dài và validation; `Serializable` không bảo đảm dữ liệu hợp lệ.
+This is **a small Java-serializable model** for common checkout fields. It holds no `Order`, images, product lists, `EntityManager`, or services. User-entered strings still require length limits and validation; `Serializable` does not guarantee valid data.
 
-Một service có thể lấy entity mới theo `orderId` mỗi khi cần hành động nghiệp vụ:
+A service can load a fresh entity by `orderId` whenever a business action is needed:
 
 ```java
 @Transactional
@@ -196,99 +196,99 @@ public CheckoutResult confirm(CheckoutDraft draft, UserPrincipal principal) {
 }
 ```
 
-Các kiểu `CheckoutResult`, `UserPrincipal`, repository và exception trong ví dụ là abstraction của ứng dụng, không phải API sẵn có của SWF. Phần code minh họa chỗ nên đặt kiểm tra **quyền, tính mới của dữ liệu và tính idempotent**. Điều này quan trọng vì việc giảm model buộc flow tải lại entity ở thời điểm thực hiện hành động.
+The `CheckoutResult`, `UserPrincipal`, repository, and exception types in the example are application abstractions, not built-in SWF APIs. The code shows where to place **authorization, data freshness, and idempotency** checks. This matters because slimming down the model forces the flow to reload the entity at action execution time.
 
-### 4.3. Giữ DTO có cấu trúc ổn định
+### 4.3. Keeping DTO Structure Stable
 
-- Sử dụng ID, enum/code, boolean, số lượng và những trường form thật sự cần phục hồi.
-- Tránh giữ cả bản ghi cơ sở dữ liệu khi có thể tải lại bằng ID.
-- Hạn chế collection; khi cần collection, cân nhắc chỉ giữ ID đã chọn và giới hạn số phần tử.
-- Không tự ý thêm một field lớn vào DTO đang tồn tại qua nhiều request.
-- Không đặt Spring service, lazy proxy, kết nối, stream hoặc buffer lớn vào model.
-- Nếu có upload, lưu **mã tham chiếu tệp tạm** hoặc ID tài nguyên đã được quản lý, không lưu toàn bộ `byte[]` trong flow. Tệp tạm cần TTL, xác thực quyền và cleanup.
+- Use IDs, enums/codes, booleans, quantities, and form fields that truly need restoration.
+- Avoid keeping entire database records when they can be reloaded by ID.
+- Limit collections; when a collection is required, consider storing only selected IDs and capping the element count.
+- Do not casually add a large field to a DTO that lives across multiple requests.
+- Do not put Spring services, lazy proxies, connections, streams, or large buffers into the model.
+- For uploads, store a **temporary file reference** or managed resource ID instead of keeping the whole `byte[]` in the flow. Temporary files need TTL, authorization checks, and cleanup.
 
-**Không biến client thành kho trạng thái tin cậy:** chỉ giữ một ID trong flow rồi đọc lại DB là tối ưu hợp lý; đưa toàn bộ draft vào hidden fields của HTML để “tiết kiệm session” sẽ khiến client có thể sửa dữ liệu nếu thiếu bảo vệ. Các hành động quan trọng vẫn phải xác thực dữ liệu server-side.
+**Do not turn the client into a trusted state store:** keeping just an ID in the flow and re-reading the DB is a sound optimization; stuffing the entire draft into HTML hidden fields to "save session memory" allows clients to tamper with data if unprotected. Critical actions must still validate data server-side.
 
-## 5. Vì sao serialization có thể gây trễ hoặc lỗi?
+## 5. Why Can Serialization Cause Latency or Errors?
 
-**Serialization** chuyển object graph thành dạng có thể sao chép/lưu. **Deserialization** xây lại object graph từ dạng lưu. Khi một repository/session infrastructure cần serialize execution, phần model lớn làm tăng:
+**Serialization** converts an object graph into a form that can be copied/stored. **Deserialization** reconstructs the object graph from storage. When a repository/session infrastructure needs to serialize an execution, a large model increases:
 
-1. **CPU** duyệt object graph, đọc/ghi trường và tạo byte stream.
-2. **Bộ nhớ tạm** cho buffer, byte array và object trung gian; có thể tăng GC.
-3. **Dung lượng lưu** của snapshot/session hoặc dữ liệu chuyển qua mạng nếu dùng shared store.
-4. **Độ trễ** khi lưu execution sau một request và khôi phục trước request tiếp theo.
-5. **Nguy cơ lỗi** khi một object trong graph không serializable hoặc dữ liệu đã thay đổi cấu trúc.
+1. **CPU** spent traversing the object graph, reading/writing fields, and producing byte streams.
+2. **Temporary memory** for buffers, byte arrays, and intermediate objects; this can increase GC.
+3. **Storage size** of snapshots/sessions or network transfer volume when using a shared store.
+4. **Latency** when saving an execution after a request and restoring it before the next request.
+5. **Error risk** when an object in the graph is not serializable or the class structure has changed.
 
-Các lỗi thường gặp gồm `java.io.NotSerializableException` khi dùng Java serialization, lỗi Hibernate lazy loading, `ClassCastException` hoặc `InvalidClassException` sau khi ứng dụng thay đổi class trong khi execution cũ vẫn tồn tại. Không phải mọi lỗi trong số này đều xảy ra ở mọi cấu hình; chúng xuất hiện khi code và storage path thực sự đi qua phần liên quan.
+Common errors include `java.io.NotSerializableException` with Java serialization, Hibernate lazy-loading errors, `ClassCastException`, or `InvalidClassException` after application classes change while old executions still exist. Not all of these occur in every configuration; they appear when code and the storage path actually traverse the affected parts.
 
-**Phân biệt ba khái niệm:**
+**Distinguish three concepts:**
 
-| Khái niệm | Ý nghĩa | Lưu ý |
+| Concept | Meaning | Notes |
 |---|---|---|
-| Java `Serializable` | Class cho phép Java object serialization, với điều kiện toàn graph tương thích | Một field con không serializable vẫn có thể làm thất bại |
-| Execution snapshot | Dữ liệu giúp repository bảo toàn/khôi phục trạng thái ở một mốc | Có thể dùng cách lưu và bản sao khác nhau tùy cấu hình SWF |
-| HTTP session replication/passivation | Hạ tầng web lưu hoặc chuyển session | Không đồng nghĩa mọi SWF request đều serialize cùng số byte |
+| Java `Serializable` | Class allows Java object serialization, provided the whole graph is compatible | A single non-serializable nested field can still cause failure |
+| Execution snapshot | Data enabling the repository to preserve/restore state at a point | May use different storage formats and copies depending on SWF configuration |
+| HTTP session replication/passivation | Web infrastructure saving or transferring sessions | Does not imply every SWF request serializes the same byte count |
 
-Vì vậy, "DTO đã implements `Serializable`" là bước phòng vệ, chưa đủ để tuyên bố execution đã an toàn với snapshot/repository của production. Cần **kiểm thử đường lưu/khôi phục thực tế**.
+Thus, "the DTO implements `Serializable`" is a defensive step, not enough to claim an execution is safe for production snapshots/repositories. You must **test the actual save/restore path**.
 
-## 6. Ước lượng tác động bộ nhớ và snapshot
+## 6. Estimating Memory and Snapshot Impact
 
-Để có trực giác, ký hiệu:
+To build intuition, denote:
 
-- `E` = số flow execution đang hoạt động đồng thời.
-- `S` = kích thước trung bình **một bản trạng thái có thể lưu** (chỉ là ước lượng).
-- `N` = số bản sao/snapshot được giữ đồng thời cho mỗi execution ở tình huống đang xét.
+- `E` = number of concurrently active flow executions.
+- `S` = average size of **one storable state copy** (estimate only).
+- `N` = number of copies/snapshots concurrently retained per execution in the scenario under study.
 
-Nếu các bản sao độc lập và mỗi bản có kích thước xấp xỉ `S`, tổng dung lượng payload ước tính:
+If copies are independent and each is roughly size `S`, the estimated total payload size is:
 
 \[
 M_{\text{payload}} \approx E \times S \times N
 \]
 
-Ví dụ giả định **1.000 execution**, mỗi bản trạng thái **300 KiB**, trung bình **3 bản lưu**, sẽ cần xấp xỉ **879 MiB** cho phần payload theo mô hình đơn giản này. Khi giảm trạng thái còn **30 KiB** mà giữ các giả định khác, con số tương ứng còn khoảng **88 MiB**.
+An assumed example of **1,000 executions**, each state copy **300 KiB**, averaging **3 stored copies**, requires roughly **879 MiB** for payloads under this simple model. Reducing state to **30 KiB** while keeping other assumptions drops the figure to around **88 MiB**.
 
-Đây là **ước lượng minh họa**, không phải dự báo dung lượng heap hoặc Redis của một hệ thống cụ thể. Vùng nhớ heap chứa object references, overhead, metadata, GC và buffer tạm; snapshot có thể dùng chung reference, nén dữ liệu hoặc không tồn tại theo đúng hệ số `N`. Một số triển khai lưu trạng thái trực tiếp trong bộ nhớ; hệ thống khác tải/ghi session vào kho phân tán. Cần đo chính cấu hình đang sử dụng.
+This is an **illustrative estimate**, not a prediction of heap or Redis capacity for a specific system. Heap contains object references, overhead, metadata, GC, and temporary buffers; snapshots may share references, compress data, or not exist at the exact factor `N`. Some deployments store state directly in memory; others load/write sessions to a distributed store. Measure your actual configuration.
 
-Không tối ưu chỉ dựa trên độ dài JSON của DTO: JSON payload, kích thước heap Java và byte stream của repository là **ba phép đo khác nhau**.
+Do not optimize solely based on a DTO's JSON length: JSON payload, Java heap size, and repository byte stream are **three different measurements**.
 
-## 7. Các kỹ thuật giảm payload ở từng bước
+## 7. Techniques to Reduce Payload Step by Step
 
-### 7.1. Giữ dữ liệu nguồn trong kho nghiệp vụ
+### 7.1. Keep Source Data in the Business Store
 
-Thay vì:
+Instead of:
 
 ```xml
 <evaluate expression="orderService.loadOrderWithEverything(orderId)"
           result="flowScope.order" />
 ```
 
-Ưu tiên:
+Prefer:
 
 ```xml
 <evaluate expression="checkoutService.createDraft(orderId)"
           result="flowScope.checkoutDraft" />
 ```
 
-Khi hiển thị, truy vấn riêng thông tin cần cho màn hình. Khi xác nhận, dùng ID và version trong draft để tải lại object rồi thực hiện thao tác transaction. Điều này giảm serialized graph và làm rõ dữ liệu nào thuộc scope flow, dữ liệu nào thuộc cơ sở dữ liệu.
+When rendering, query only the information needed for the screen. When confirming, use the ID and version in the draft to reload the object and perform the transactional operation. This shrinks the serialized graph and clarifies which data belongs to flow scope versus the database.
 
-### 7.2. Không giữ toàn bộ danh sách để lọc/chọn ở client
+### 7.2. Do Not Keep Entire Lists for Client Filtering/Selection
 
-Một flow chọn địa điểm nhận hàng có thể hiển thị 5.000 điểm giao dịch. Không nên lưu cả danh sách này trong `flowScope` rồi copy sang view-state. Dùng phân trang hoặc tìm kiếm server-side:
+A pickup-location selection flow might present 5,000 service points. Do not store the entire list in `flowScope` and copy it to the view-state. Use server-side pagination or search:
 
 ```text
-flowScope.deliveryChoice = "STORE_135"   # một mã đã chọn
+flowScope.deliveryChoice = "STORE_135"   # single selected code
 
 GET /delivery-locations?q=...&page=2
-→ trả về một trang kết quả nhỏ, có phân quyền và giới hạn page size
+→ returns a small page of results, with authorization and page size limits
 ```
 
-Lưu giá trị đã chọn và các điều kiện cần khôi phục, chẳng hạn từ khóa hoặc trang hiện tại nếu UX cần. Tra cứu danh sách là read operation độc lập; nó không cần được gắn toàn bộ vào flow execution.
+Save the selected value and criteria needed for restoration, such as the current keyword or page if UX requires it. Looking up the list is an independent read operation; it does not need to be attached in full to the flow execution.
 
-### 7.3. Quản lý vòng đời biến đã hết tác dụng
+### 7.3. Manage Lifecycle of Obsolete Variables
 
-Nếu người dùng đã rời bước "chọn phương thức giao hàng", một kết quả báo giá tạm hoặc danh sách hãng vận chuyển cũ có thể không còn hữu ích. Đưa nó vào `requestScope`/`viewScope` khi phù hợp, hoặc xóa biến khỏi scope ở transition có chủ đích.
+Once the user leaves the "choose shipping method" step, a temporary quote result or old carrier list may no longer be useful. Place it in `requestScope`/`viewScope` when appropriate, or remove the variable from scope on an intentional transition.
 
-Ví dụ khi thực sự muốn loại một giá trị không còn cần ở các bước sau:
+For example, when you truly want to discard a value no longer needed in later steps:
 
 ```xml
 <transition on="continue" to="review">
@@ -296,11 +296,11 @@ Ví dụ khi thực sự muốn loại một giá trị không còn cần ở c�
 </transition>
 ```
 
-Chỉ xóa sau khi chắc chắn transition và view tiếp theo không cần biến nữa. Với các form quay lại sửa dữ liệu, có thể cần giữ một draft nhỏ hoặc tái truy vấn thay vì xóa dữ liệu người dùng đã nhập.
+Remove it only after confirming subsequent transitions and views no longer need the variable. For forms where users go back to edit entries, you may need to keep a small draft or re-query rather than deleting user-entered data.
 
-### 7.4. Tối ưu dữ liệu đi qua subflow
+### 7.4. Optimize Data Crossing Subflows
 
-Một flow cha `checkout` không cần chuyển toàn bộ `Order` sang `payment`. Hãy truyền các trường tối thiểu:
+A parent `checkout` flow does not need to pass the entire `Order` to `payment`. Pass minimal fields:
 
 ```xml
 <subflow-state id="paymentStep" subflow="payment">
@@ -312,11 +312,11 @@ Một flow cha `checkout` không cần chuyển toàn bộ `Order` sang `payment
 </subflow-state>
 ```
 
-Flow con khai báo `<input name="orderId" type="long" required="true" />` và `<input name="expectedVersion" type="long" required="true" />`, sau đó tải lại thông tin cần thiết. Khi kết thúc, output chỉ nên chứa ID kết quả hoặc trạng thái đã xác minh. **Subflow có `FlowSession` riêng**, nên giữ cùng object graph nặng ở cả cha và con làm khó kiểm soát dữ liệu đang sống.
+The subflow declares `<input name="orderId" type="long" required="true" />` and `<input name="expectedVersion" type="long" required="true" />`, then reloads what it needs. Upon completion, outputs should contain only the result ID or verified status. **A subflow has its own `FlowSession`**, so keeping the same heavy object graph in both parent and child makes live data harder to control.
 
-### 7.5. Tránh nhân bản cùng object qua các scope
+### 7.5. Avoid Duplicating the Same Object Across Scopes
 
-Ví dụ dễ gây nhầm:
+A misleading pattern:
 
 ```xml
 <evaluate expression="checkoutService.loadSummary(orderId)"
@@ -325,21 +325,21 @@ Ví dụ dễ gây nhầm:
           result="viewScope.summary" />
 ```
 
-Đây có thể là hai tham chiếu đến cùng object trong một runtime, nhưng khi snapshot/session serialization xảy ra, chi phí tùy vào cách serialize graph và vòng đời object. Vấn đề còn ở chỗ `flowScope.summary` vẫn tồn tại sau khi chuyển state.
+These may be two references to the same object within a single runtime, but when snapshot/session serialization occurs, cost depends on how the graph is serialized and object lifecycles. Another issue is that `flowScope.summary` persists after leaving the state.
 
-Nếu summary chỉ phục vụ render, hãy đặt ở request scope, hoặc chỉ giữ một bản nhỏ trong view scope. Tránh tạo DTO lớn lặp lại chỉ để "tiện truy cập".
+If the summary is only for rendering, put it in request scope, or keep a single small copy in view scope. Avoid creating duplicate large DTOs merely for "convenient access".
 
-### 7.6. Giới hạn chuỗi, tập hợp và file upload
+### 7.6. Bound Strings, Collections, and File Uploads
 
-Đặt giới hạn kích thước cho form note, số item được chọn, trường text tự do và số file upload. Với upload, sau khi nhận dữ liệu, tạo một storage handle đã kiểm soát, ví dụ `attachmentId` hoặc `temporaryObjectKey`, rồi chỉ giữ handle trong draft. Quy trình cần giải phóng tệp tạm khi hết hạn, bị hủy hoặc hoàn tất.
+Enforce size limits on form notes, selected item counts, free-text fields, and uploaded file counts. For uploads, after receiving the data, create a controlled storage handle such as `attachmentId` or `temporaryObjectKey`, and keep only the handle in the draft. The workflow must clean up temporary files when expired, cancelled, or completed.
 
-## 8. Đo kích thước thực tế thay vì đoán
+## 8. Measure Actual Size Instead of Guessing
 
-Một quy trình đo hữu ích có ba lớp: **model đơn lẻ**, **execution/snapshot** và **mức vận hành**.
+A useful measurement process has three layers: **single model**, **execution/snapshot**, and **operational level**.
 
-### 8.1. Đo byte Java serialization của DTO ở môi trường kiểm thử
+### 8.1. Measuring Java Serialization Bytes of a DTO in Tests
 
-Hàm sau chỉ dùng Java standard library:
+The following utility uses only the Java standard library:
 
 ```java
 package com.example.checkout.testutil;
@@ -364,7 +364,7 @@ public final class SerializationSize {
 }
 ```
 
-Có thể dùng với một fixture mô phỏng `CheckoutDraft` thực tế:
+It can be used with a realistic `CheckoutDraft` fixture:
 
 ```java
 CheckoutDraft draft = new CheckoutDraft();
@@ -377,102 +377,102 @@ System.out.println("Draft serialized bytes = "
         + SerializationSize.bytes(draft));
 ```
 
-Kết quả là **kích thước object stream của đúng DTO đó**, không phải kích thước toàn bộ `FlowExecution`, kích thước Java heap, hay số byte mà repository production sẽ ghi. Bài kiểm tra giúp so sánh trước/sau khi loại field và phát hiện sớm lỗi `NotSerializableException` do object con. Không tạo "fake DTO" quá đơn giản rồi coi đó là số liệu production.
+The output is the **object stream size of that exact DTO**, not the size of the entire `FlowExecution`, Java heap size, or the bytes a production repository will write. This test helps compare before/after removing fields and catches `NotSerializableException` from nested objects early. Do not construct an overly simplistic "fake DTO" and treat it as production data.
 
-### 8.2. Đo tại flow execution thật
+### 8.2. Measuring on a Real Flow Execution
 
-Tạo kịch bản đi qua các state quan trọng (khởi chạy, nhập form, back/forward, vào subflow, kết thúc), rồi theo dõi theo mốc:
+Create a scenario stepping through key states (start, form input, back/forward, entering a subflow, finish), then monitor at checkpoints:
 
-| Chỉ số | Vì sao hữu ích | Cách đọc |
+| Metric | Why It Is Useful | How to Read |
 |---|---|---|
-| Dung lượng execution/snapshot/session khi lưu | Xác định payload thực | Dựa trên repository/session backend sử dụng |
-| Thời gian lưu và khôi phục execution | Phản ánh chi phí tạo/phục hồi trạng thái | Xem p50, p95, p99 và lỗi, không chỉ trung bình |
-| Heap usage, allocation rate và GC pause | Phát hiện pressure do graph và byte buffer | Kết hợp JFR, profiler hoặc metrics của JVM |
-| Số execution/session đang hoạt động | Biến số khuếch đại tổng bộ nhớ | Phải quan sát peak và thời gian sống |
-| Số snapshots/execution và tỷ lệ hết hạn | Cho biết chi phí lịch sử/quay lại | Dựa trên cấu hình repository |
-| Thời gian query hydrate lại DTO | Đánh giá chi phí đổi storage lấy I/O | Theo dõi DB latency, cache hit, query count |
-| Tỷ lệ lỗi continuation/stale execution | Đảm bảo tối ưu không phá UX | Kiểm thử quay lại, hai tab, hết hạn, retry |
+| Execution/snapshot/session size on save | Determines actual payload | Based on the repository/session backend in use |
+| Execution save and restore time | Reflects cost of creating/restoring state | Check p50, p95, p99, and errors, not just averages |
+| Heap usage, allocation rate, and GC pauses | Detects pressure from graphs and byte buffers | Combine JFR, profiler, or JVM metrics |
+| Active executions/session | Multiplier variable for total memory | Must observe peak and lifetime |
+| Snapshots/execution and expiration rate | Shows cost of history/back support | Based on repository configuration |
+| Query time to rehydrate DTO | Evaluates storage-for-I/O trade-off | Monitor DB latency, cache hits, query count |
+| Continuation/stale execution error rate | Ensures optimization does not break UX | Test back, two tabs, expiration, retry |
 
-Khi thu thập chỉ số, chỉ ghi metadata cần thiết như flow ID, state ID, loại lỗi và thời gian. Không log toàn bộ form hoặc object graph để đo kích thước: cách làm đó có thể tạo thêm chi phí và rò rỉ dữ liệu cá nhân.
+When collecting metrics, record only necessary metadata such as flow ID, state ID, error type, and duration. Do not log entire forms or object graphs to measure size: doing so adds overhead and can leak personal data.
 
-### 8.3. Đo trong tình huống tải thật
+### 8.3. Measuring Under Realistic Load
 
-Một bài kiểm thử nên có ít nhất hai nhóm:
+A benchmark should have at least two groups:
 
-- **Nhóm trước tối ưu:** form model/entity hiện tại, hành trình người dùng phổ biến, tải đồng thời tăng dần.
-- **Nhóm sau tối ưu:** draft nhỏ, query theo view/action, cùng tỷ lệ thao tác, cùng cấu hình repository và cùng DB.
+- **Pre-optimization group:** current form models/entities, common user journeys, increasing concurrency.
+- **Post-optimization group:** small draft, queries per view/action, same interaction mix, same repository config, and same DB.
 
-Đặt tải theo hành vi: một số execution tạm dừng lâu trong khi những execution khác liên tục chuyển state. Nếu chỉ bắn request liên tục mà không có người dùng "nghĩ" giữa các bước, phép đo dễ bỏ qua số execution cùng tồn tại trong bộ nhớ. So sánh tổng latency, CPU/GC, storage byte và số DB query để nhận ra chi phí đã chuyển từ đâu sang đâu.
+Shape load around user behavior: some executions pause for a long time while others rapidly transition states. Firing continuous requests with no user "think time" between steps easily misses how many executions coexist in memory. Compare total latency, CPU/GC, storage bytes, and DB query counts to see where cost shifted.
 
-## 9. Tinh chỉnh repository và lưu trữ execution
+## 9. Tuning Repository and Execution Storage
 
-Giảm model thường tạo hiệu quả lớn hơn việc thay repository, nhưng những thiết lập lưu trữ vẫn cần xem xét.
+Shrinking the model usually yields greater impact than changing repositories, though storage settings still warrant review.
 
-### 9.1. Lịch sử snapshot và khả năng dùng nút Back
+### 9.1. Snapshot History and Back Button Support
 
-Một số cách triển khai FlowExecutionRepository lưu nhiều snapshot để người dùng có thể đi lại trong hành trình hoặc xử lý postback. Giữ nhiều snapshot thường tốn tài nguyên hơn, nhưng giảm quá mạnh có thể khiến một URL có execution key cũ không còn hoạt động như mong đợi.
+Some `FlowExecutionRepository` implementations store multiple snapshots so users can navigate back in a journey or handle postbacks. Keeping more snapshots usually costs more resources, whereas cutting too aggressively can prevent URLs with older execution keys from working as expected.
 
-Trong các cấu hình Spring Web Flow 2.x, có các tùy chọn liên quan số **execution** và **execution snapshot** cho repository (ví dụ `max-executions`, `max-execution-snapshots` tại cấu hình phù hợp). Tên option và nơi khai báo cụ thể cần đối chiếu XSD/tài liệu của phiên bản chạy thực tế.
+In Spring Web Flow 2.x configurations, options exist for **executions** and **execution snapshots** on the repository (e.g., `max-executions`, `max-execution-snapshots` in the appropriate config). Specific option names and declaration syntax must be verified against the XSD/documentation of the exact running version.
 
-**Không tự kết luận giảm snapshots là tối ưu miễn phí.** Hãy kiểm tra: browser Back, refresh, double submit, hai tab cùng flow, form quá hạn, xử lý concurrent requests và hành vi recovery đã thiết kế.
+**Do not assume reducing snapshots is a free optimization.** Test: browser Back, refresh, double submit, two tabs in the same flow, expired forms, concurrent request handling, and designed recovery flows.
 
-### 9.2. Khi chạy trên nhiều node
+### 9.2. Running Across Multiple Nodes
 
-Nếu session/execution được lưu ở một node mà request tiếp theo tới node khác, hành trình có thể không còn state nếu thiếu cơ chế session affinity hoặc shared store phù hợp. Khi dùng session replication hoặc Redis/shared session, model lớn có thể làm tăng lưu lượng mạng và thời gian encode/decode.
+If sessions/executions are stored on one node and the next request hits another node, the journey can lose state without proper session affinity or a shared store. When using session replication or Redis/shared sessions, large models increase network traffic and encode/decode time.
 
-Việc dùng shared store không tự sửa lỗi `Serializable` hoặc incompatibility giữa nhiều phiên bản class khi rolling deploy. Khi model thay đổi cấu trúc giữa lúc execution cũ còn tồn tại, cần test chính sách tương thích, hết hạn và khôi phục.
+Using a shared store does not automatically fix `Serializable` errors or incompatibilities across class versions during rolling deployments. When model structures change while old executions still exist, test compatibility, expiration, and recovery policies.
 
-### 9.3. Khi thay đổi số execution đồng thời được giữ
+### 9.3. Changing the Number of Concurrent Executions Retained
 
-TTL hoặc giới hạn số execution có thể giải phóng tài nguyên nhanh hơn, nhưng cần gắn với UX. Một hồ sơ nhiều bước kéo dài 40 phút có yêu cầu khác với một popup xác nhận trong vài giây. Cần giải thích thời hạn rõ ràng, cung cấp cách bắt đầu lại/phục hồi draft có chủ đích và tránh mất dữ liệu người dùng không cần thiết.
+TTLs or execution limits can free resources faster, but must align with UX. A 40-minute multi-step application form has different needs than a few-second confirmation popup. Clearly communicate timeouts, provide intentional restart/draft recovery, and avoid unnecessary loss of user data.
 
-## 10. Những đánh đổi cần xử lý khi giảm model
+## 10. Trade-Offs to Handle When Shrinking Models
 
-| Kỹ thuật | Lợi ích chính | Đánh đổi cần kiểm soát |
+| Technique | Primary Benefit | Trade-Off to Manage |
 |---|---|---|
-| Giữ ID, trạng thái chọn và version | Đồ thị object nhỏ, ít phụ thuộc JPA | Truy vấn lại khi render/commit |
-| DTO form gọn, `Serializable` | Giảm payload, dễ kiểm thử state | Cần mapping và validation rõ |
-| `requestScope` cho dữ liệu hiển thị | Không duy trì qua nhiều bước | Có thể phải tính/tải lại |
-| Pagination/search server-side | Tránh giữ hàng nghìn mục | Tốn request/query khi tìm kiếm |
-| Giới hạn snapshots theo nhu cầu | Có thể giảm tổng chi phí lưu trạng thái | Tác động Back/refresh/history |
-| Dùng cache cho dữ liệu read-only | Giảm query khi hydrate lại | TTL, invalidation, consistency |
-| Lưu upload ngoài flow, giữ token | Tránh binary lớn trong session | Cần quản lý tuổi thọ và quyền truy cập |
-| Xóa biến khi không còn dùng | Giảm object graph sống lâu | Có nguy cơ mất dữ liệu nếu người dùng quay lại |
+| Keep IDs, selection state, and version | Small object graph, fewer JPA dependencies | Re-querying on render/commit |
+| Compact, `Serializable` form DTO | Smaller payload, easier state testing | Needs clear mapping and validation |
+| `requestScope` for display data | Not carried across multiple steps | May require recomputation/reloading |
+| Server-side pagination/search | Avoids holding thousands of items | Costs requests/queries during search |
+| Cap snapshots as needed | Can reduce total state storage cost | Affects Back/refresh/history |
+| Cache read-only data | Reduces queries during rehydration | TTL, invalidation, consistency |
+| Store uploads outside flow, keep token | Avoids large binaries in session | Must manage lifetime and access control |
+| Remove variables when no longer needed | Shrinks long-lived object graphs | Risk of data loss if user navigates back |
 
-Đừng áp dụng mọi kỹ thuật đồng loạt. Với flow nhỏ chỉ giữ vài chuỗi và ID, tối ưu hóa phức tạp có thể tạo thêm code và query mà hiệu quả không đáng kể. Ngược lại, flow giữ entity lớn, file binary hoặc hàng nghìn record là dấu hiệu nên đo và chỉnh trước.
+Do not apply every technique at once. For a small flow holding just a few strings and IDs, complex optimizations add code and queries for negligible benefit. Conversely, flows holding large entities, binary files, or thousands of records are strong candidates to measure and slim down first.
 
-### 10.1. Dữ liệu mới nhất hay dữ liệu người dùng đã xem?
+### 10.1. Latest Data or Data the User Viewed?
 
-Khi tải lại entity từ DB ở bước cuối, dữ liệu có thể đã thay đổi bởi người khác. Tối ưu state có thể làm vấn đề đồng thời bộc lộ rõ hơn:
+When reloading an entity from the DB at the final step, data may have been modified by someone else. Optimizing state can make concurrency issues more visible:
 
-1. Người dùng A mở flow tại phiên bản đơn hàng `v3`.
-2. Người dùng B cập nhật đơn hàng thành `v4`.
-3. Người dùng A xác nhận với draft mang `expectedVersion=3`.
-4. Service phát hiện stale version và đưa ra nhánh refresh/review thay vì ghi đè.
+1. User A opens the flow at order version `v3`.
+2. User B updates the order to `v4`.
+3. User A confirms with a draft carrying `expectedVersion=3`.
+4. The service detects the stale version and routes to a refresh/review branch instead of overwriting.
 
-Đây là lý do DTO nhỏ nên giữ version hoặc token chống stale phù hợp với chính sách nghiệp vụ, không chỉ giữ `orderId` rồi chấp nhận mọi thay đổi ngầm. Nếu flow yêu cầu snapshot nghiệp vụ bất biến theo thời điểm xác nhận, hãy lưu bản snapshot đó ở kho nghiệp vụ chuyên dụng thay vì vô tình nhúng toàn bộ aggregate trong flowScope.
+This is why small DTOs should retain a version or anti-stale token aligned with business policy, rather than keeping only `orderId` and silently accepting any change. If the flow requires an immutable business snapshot at confirmation time, store that snapshot in a dedicated business store rather than accidentally embedding the entire aggregate in `flowScope`.
 
-### 10.2. Idempotency khi người dùng gửi lại request
+### 10.2. Idempotency When Users Resubmit Requests
 
-Đôi khi refresh hoặc retry khiến một action có thể chạy lại. Khi bỏ state nặng, đừng mất `idempotencyKey`, mã request hoặc cờ nghiệp vụ cần để tránh thanh toán/ghi đơn lặp. Chỉ giữ mã khóa nhỏ trong flow, còn trạng thái commit và bảo đảm idempotent nên thuộc DB/service.
+Sometimes a refresh or retry causes an action to run again. When stripping heavy state, do not lose the `idempotencyKey`, request ID, or business flag needed to prevent duplicate payments/orders. Keep only a small key in the flow, while commit state and idempotency guarantees belong in the DB/service.
 
-## 11. Lỗi thường gặp và cách chẩn đoán
+## 11. Common Pitfalls and How to Diagnose Them
 
-**Trường hợp A — SerializationException sau khi thêm một field vào form model.** Kiểm tra field mới có chứa `InputStream`, Hibernate proxy, service hoặc object thiếu `Serializable` không. Một field `transient` có thể loại khỏi Java serialization, nhưng chỉ dùng khi dữ liệu đó có thể tạo lại an toàn; không làm `transient` bừa bãi để che lỗi.
+**Case A — SerializationException after adding a field to a form model.** Check whether the new field contains an `InputStream`, Hibernate proxy, service, or object missing `Serializable`. A `transient` field can exclude it from Java serialization, but use this only when the data can be safely recreated; do not mark fields `transient` indiscriminately to hide bugs.
 
-**Trường hợp B — Heap tăng theo số người dùng tạm dừng ở view.** Kiểm tra `flowScope` và `viewScope` có đang giữ danh sách render, bộ nhớ đệm request, ảnh hoặc file. Đo số execution và tuổi đời snapshot, sau đó thay dữ liệu bằng DTO nhỏ hoặc query theo trang.
+**Case B — Heap grows with users paused on a view.** Check whether `flowScope` and `viewScope` are holding render lists, request caches, images, or files. Measure execution counts and snapshot age, then replace the data with small DTOs or paged queries.
 
-**Trường hợp C — Sau tối ưu, DB query tăng mạnh.** Có thể hệ thống nạp lại cùng summary mỗi lần render. Xem execution trace để biết render bị gọi nhiều lần do validation failure hay lỗi UI; cân nhắc cache read-only, batch query hoặc một DTO nhỏ sống trong `viewScope` vừa đủ.
+**Case C — After optimization, DB queries spike.** The system may be reloading the same summary on every render. Inspect execution traces to see if render is called repeatedly due to validation failures or UI bugs; consider read-only caching, batch queries, or a small DTO living just long enough in `viewScope`.
 
-**Trường hợp D — Flow vỡ khi người dùng dùng nút Back.** Kiểm tra repository snapshot, thời hạn execution, state còn hiệu lực và dữ liệu bị dọn khi transition. Giảm snapshot hoặc xóa biến quá sớm đều có thể làm quay lại thất bại.
+**Case D — Flow breaks when the user hits the Back button.** Check repository snapshots, execution expiration, valid states, and variables cleared on transitions. Cutting snapshots or removing variables too early can break backward navigation.
 
-**Trường hợp E — Lỗi chỉ xảy ra trên môi trường nhiều server.** So sánh cấu hình session store, serializer, version class, dependency và cơ chế route giữa các node. Máy local có thể giữ object trong RAM nên chưa kích hoạt đường serialize/replicate giống production.
+**Case E — Errors occur only in a multi-server environment.** Compare session store settings, serializers, class versions, dependencies, and node routing. Local machines may keep objects in RAM and never exercise the production serialize/replicate path.
 
-**Trường hợp F — Subflow càng chạy càng nặng.** Kiểm tra liệu flow cha truyền một graph lớn cho mỗi flow con hoặc có nhiều bản sao ở `conversationScope` hay không. Chỉ truyền ID hoặc DTO nhỏ và giới hạn output khi quay lại cha.
+**Case F — Subflows get heavier as they run.** Check whether the parent flow passes a large graph to every child flow or keeps duplicate copies in `conversationScope`. Pass only IDs or small DTOs and restrict outputs when returning to the parent.
 
-## 12. Bài thực hành: tối ưu flow checkout
+## 12. Hands-On Exercise: Optimizing a Checkout Flow
 
-Giả sử flow hiện tại có:
+Suppose the current flow has:
 
 ```text
 flowScope.order
@@ -482,43 +482,43 @@ flowScope.order
   └── history[500]
 
 flowScope.shippingQuotes[500]
-viewScope.orderCopy (bản sao để render)
+viewScope.orderCopy (copy for rendering)
 ```
 
-Hãy thực hiện theo trình tự:
+Proceed in order:
 
-1. **Đo baseline.** Chạy flow qua `cart → shipping → review → payment` với dữ liệu đại diện. Ghi payload lưu trữ (nếu đo được từ repository), heap/GC, latency và DB queries.
-2. **Xác định trường thiết yếu.** Flow phải nhớ `orderId`, `shippingMethodCode`, `voucherCode`, `expectedVersion` và dữ liệu form nào người dùng thực sự sửa.
-3. **Tạo `CheckoutDraft` gọn.** Dùng `Serializable`, không giữ entity hay `List<OrderLine>`.
-4. **Dời dữ liệu chỉ-hiển-thị.** Đọc lại bản tóm tắt ở `on-render` vào `requestScope`, phân trang danh sách địa điểm hoặc lịch sử nếu cần.
-5. **Thay input subflow.** `payment` nhận ID + version, tự kiểm tra quyền và trạng thái ở service.
-6. **Thử các đường quay lại.** Back, refresh, cancel, validation fail, concurrent update, hai tab, expired execution và retry.
-7. **Đo lại cùng tải.** So sánh byte/state, thời gian save/restore, heap, GC, p95/p99 và số query. Giữ phương án tối ưu khi cả hiệu năng lẫn hành vi nghiệp vụ đạt yêu cầu.
+1. **Measure baseline.** Run the flow through `cart → shipping → review → payment` with representative data. Record stored payload (if measurable from the repository), heap/GC, latency, and DB queries.
+2. **Identify essential fields.** The flow must remember `orderId`, `shippingMethodCode`, `voucherCode`, `expectedVersion`, and whichever form inputs the user actually edits.
+3. **Create a compact `CheckoutDraft`.** Make it `Serializable`, holding no entities or `List<OrderLine>`.
+4. **Move display-only data.** Re-read the summary in `on-render` into `requestScope`, and paginate location or history lists if needed.
+5. **Update subflow inputs.** `payment` receives ID + version and verifies authorization and status in the service.
+6. **Test return paths.** Back, refresh, cancel, validation failure, concurrent update, two tabs, expired execution, and retry.
+7. **Re-measure under the same load.** Compare bytes/state, save/restore time, heap, GC, p95/p99, and query count. Keep the optimization only when both performance and business behavior meet requirements.
 
-Một kết quả đạt yêu cầu có thể là: thời gian lưu/khôi phục execution giảm, số byte/session giảm, nhưng các transition và kết quả xác nhận vẫn giống trước; service phát hiện stale data và không phát sinh double submit. Không yêu cầu mọi metric đều giảm cùng lúc, vì một phần chi phí có thể chuyển sang DB.
+An acceptable outcome might be: execution save/restore time drops and bytes/session drop, while transitions and confirmation results remain unchanged; the service detects stale data and prevents double submits. Not every metric has to decrease simultaneously, since part of the cost may shift to the DB.
 
-## 13. Checklist trước khi vận hành
+## 13. Pre-Production Checklist
 
-- [ ] Flow chỉ giữ ID, lựa chọn và model thật sự cần qua nhiều request; danh sách lớn có cơ chế query riêng.
-- [ ] `flowScope` và `conversationScope` không chứa entity graph, file, stream, service hoặc kết nối.
-- [ ] Những object có thể bị serialize đã được kiểm thử bằng đường repository/session thực tế.
-- [ ] `requestScope`, `viewScope`, `flashScope` được dùng đúng vòng đời; biến cũ được giải phóng hợp lý.
-- [ ] Subflow chỉ nhận input tối thiểu và trả output cần thiết.
-- [ ] Dữ liệu tải lại từ DB vẫn qua kiểm tra quyền, version, validation và idempotency.
-- [ ] Đã đo payload thực tế, thời gian serialize/restore, GC, p95/p99 và số execution đồng thời.
-- [ ] Đã kiểm tra browser Back, refresh, hai tab, lỗi validation, expired execution và recovery.
-- [ ] Giới hạn snapshot/session store phù hợp hành trình và có hướng dẫn xử lý khi flow hết hạn.
-- [ ] Không để ID cá nhân, token, dữ liệu form nhạy cảm trong metric labels hoặc log serialized graph.
+- [ ] Flows retain only IDs, selections, and models genuinely needed across requests; large lists have dedicated query mechanisms.
+- [ ] `flowScope` and `conversationScope` contain no entity graphs, files, streams, services, or connections.
+- [ ] Objects subject to serialization have been tested through the real repository/session path.
+- [ ] `requestScope`, `viewScope`, and `flashScope` match their lifecycles; obsolete variables are cleaned up appropriately.
+- [ ] Subflows accept only minimal inputs and return necessary outputs.
+- [ ] Data reloaded from the DB still passes authorization, version, validation, and idempotency checks.
+- [ ] Actual payload size, serialize/restore duration, GC, p95/p99, and concurrent executions have been measured.
+- [ ] Browser Back, refresh, two tabs, validation errors, expired executions, and recovery have been verified.
+- [ ] Snapshot/session store limits fit the journey and provide clear handling when a flow expires.
+- [ ] Personal IDs, tokens, or sensitive form data are excluded from metric labels and serialized graph logs.
 
-## 14. Ghi nhớ
+## 14. Takeaways
 
-Giảm kích thước model trong Spring Web Flow bắt đầu bằng **thiết kế ranh giới dữ liệu**: thông tin nào là trạng thái điều hướng cần duy trì, thông tin nào là dữ liệu nghiệp vụ có thể truy vấn lại, và thông tin nào chỉ để render một lượt. DTO nhỏ, lựa chọn scope phù hợp và truyền ID qua subflow giúp kiểm soát object graph được giữ trong execution. Các quyết định về repository, snapshot và session phân tán chỉ nên tinh chỉnh dựa trên phép đo và yêu cầu Back/refresh của hành trình thật.
+Reducing model size in Spring Web Flow starts with **designing data boundaries**: what is navigation state that must persist, what is business data that can be re-queried, and what is strictly for single-turn rendering. Small DTOs, appropriate scope selection, and passing IDs across subflows keep the object graph inside executions under control. Decisions on repositories, snapshots, and distributed sessions should be tuned strictly based on measurements and the Back/refresh requirements of real journeys.
 
-Quan trọng nhất: **giảm payload không đồng nghĩa làm mất tính đúng đắn**. Mọi giải pháp cần duy trì validation, authorization, kiểm tra stale version, khả năng phục hồi và tính idempotent khi người dùng đi qua nhiều state/event/transition.
+Most importantly: **smaller payloads must never compromise correctness**. Every solution must preserve validation, authorization, stale-version checks, recoverability, and idempotency as users move through states, events, and transitions.
 
-### Tài liệu tham khảo
+### References
 
-- [Spring Web Flow Reference Manual – Flow Execution / Repository](https://docs.spring.io/spring-webflow/docs/2.5.x/reference/html/) – khái niệm execution, conversation, snapshot, scope và cấu hình hệ thống.
-- [Spring Web Flow API – FlowExecutionRepository](https://docs.spring.io/spring-webflow/docs/2.5.x/api/org/springframework/webflow/execution/repository/FlowExecutionRepository.html) – hợp đồng lưu/khôi phục flow execution.
-- [Java Object Serialization Specification](https://docs.oracle.com/en/java/javase/17/docs/specs/serialization/) – object graph, `Serializable` và các điều kiện serialization.
-- [Java Flight Recorder Documentation](https://docs.oracle.com/en/java/javase/17/jfapi/) – công cụ thu thập thông tin runtime hỗ trợ điều tra allocation và GC.
+- [Spring Web Flow Reference Manual – Flow Execution / Repository](https://docs.spring.io/spring-webflow/docs/2.5.x/reference/html/) – execution, conversation, snapshot, scope concepts, and system configuration.
+- [Spring Web Flow API – FlowExecutionRepository](https://docs.spring.io/spring-webflow/docs/2.5.x/api/org/springframework/webflow/execution/repository/FlowExecutionRepository.html) – contract for saving/restoring flow executions.
+- [Java Object Serialization Specification](https://docs.oracle.com/en/java/javase/17/docs/specs/serialization/) – object graphs, `Serializable`, and serialization requirements.
+- [Java Flight Recorder Documentation](https://docs.oracle.com/en/java/javase/17/jfapi/) – runtime profiling tool for investigating allocations and GC.

@@ -1,19 +1,19 @@
-# Bảo toàn độ chính xác thập phân với BigDecimal
+# Preserving Decimal Precision with BigDecimal
 
-Khi JSON chứa giá tiền, thuế, tỷ lệ hoặc số đo cần độ chính xác thập phân, kiểu Java `BigDecimal` thường phù hợp hơn `double` và `float`. `BigDecimal` biểu diễn một số thập phân bằng giá trị nguyên không dấu phẩy động cùng scale, nhờ đó tránh được sai số nhị phân thường gặp khi dùng kiểu dấu phẩy động.
+When JSON contains prices, taxes, rates, or measurements requiring decimal precision, the Java `BigDecimal` type is generally more suitable than `double` and `float`. `BigDecimal` represents a decimal number using an unscaled integer value together with a scale, thereby avoiding the binary precision errors common when using floating-point types.
 
-Jackson hỗ trợ đọc và ghi `BigDecimal` trực tiếp. Nếu kiểu đích của property là `BigDecimal`, Jackson có thể đọc token JSON dạng number thành giá trị thập phân mà không phải chuyển qua `double`. Khi ghi, `BigDecimal` được xuất thành JSON number. Để giữ độ chính xác xuyên suốt, cần chú ý cả kiểu Java, cách tạo `BigDecimal`, cấu hình khi đọc kiểu không xác định và các phép tính/định dạng sau khi ánh xạ.
+Jackson supports reading and writing `BigDecimal` directly. If a property's target type is `BigDecimal`, Jackson can read a JSON number token into a decimal value without passing through `double`. When writing, `BigDecimal` is emitted as a JSON number. To maintain precision end-to-end, you must pay attention to the Java type, how `BigDecimal` is constructed, configuration when reading untyped values, and calculations/formatting after mapping.
 
-## 1. Vì sao `double` có thể làm sai số thập phân?
+## 1. Why can `double` introduce decimal precision errors?
 
-`double` sử dụng biểu diễn dấu phẩy động nhị phân theo chuẩn IEEE 754. Nhiều số thập phân hữu hạn không thể biểu diễn chính xác bằng một phân số nhị phân hữu hạn. Vì vậy, một giá trị quen thuộc như `0.1` có thể được lưu thành một giá trị gần đúng.
+`double` uses IEEE 754 binary floating-point representation. Many finite decimal numbers cannot be represented accurately as finite binary fractions. Therefore, a familiar value like `0.1` may be stored as an approximation.
 
 ```java
 double amount = 0.1 + 0.2;
-System.out.println(amount); // thường hiển thị 0.30000000000000004
+System.out.println(amount); // often displays 0.30000000000000004
 ```
 
-Đây không phải lỗi riêng của Jackson. Nó là đặc tính của kiểu `double`. Nếu một giá trị tiền được chuyển từ JSON sang `double`, rồi chuyển tiếp sang `BigDecimal`, phần sai số nhị phân có thể đã xuất hiện trước khi Jackson ghi JSON.
+This is not a bug specific to Jackson. It is a characteristic of the `double` type. If a monetary value is converted from JSON to `double` and then converted to `BigDecimal`, the binary precision error may already be present before Jackson writes JSON.
 
 ```java
 BigDecimal wrong = new BigDecimal(0.1);
@@ -24,20 +24,20 @@ BigDecimal exact = new BigDecimal("0.1");
 System.out.println(exact); // 0.1
 ```
 
-`new BigDecimal(double)` chuyển chính giá trị nhị phân đang lưu trong `double` sang thập phân chính xác, nên kết quả có thể dài và khác giá trị thập phân mà người dùng dự định nhập. Với dữ liệu đến từ JSON, chuỗi nhập liệu hoặc cấu hình, nên tạo `BigDecimal` từ chuỗi thập phân gốc.
+`new BigDecimal(double)` converts the exact binary value currently stored in `double` into an exact decimal, so the result can be long and differ from the decimal value the user intended to enter. For data coming from JSON, input strings, or configuration, you should construct `BigDecimal` from the original decimal string.
 
-Nếu đã có một `double` và muốn tạo `BigDecimal` theo biểu diễn chuỗi chuẩn của nó, `BigDecimal.valueOf(double)` thường tránh được phần khai triển nhị phân dài:
+If you already have a `double` and want to create a `BigDecimal` using its canonical string representation, `BigDecimal.valueOf(double)` usually avoids the long binary expansion:
 
 ```java
 BigDecimal value = BigDecimal.valueOf(0.1);
 System.out.println(value); // 0.1
 ```
 
-Tuy nhiên, khi nguồn dữ liệu vốn là số thập phân chính xác, cách tốt nhất vẫn là không chuyển qua `double` ngay từ đầu.
+However, when the data source is originally an exact decimal number, the best practice is still not to pass through `double` from the start.
 
-## 2. Khai báo `BigDecimal` trong model Java
+## 2. Declaring `BigDecimal` in Java models
 
-Một DTO có thể khai báo property tiền dưới dạng `BigDecimal`:
+A DTO can declare a monetary property as `BigDecimal`:
 
 ```java
 import java.math.BigDecimal;
@@ -67,7 +67,7 @@ public class InvoiceRequest {
 }
 ```
 
-JSON gửi số tiền dưới dạng number:
+JSON sends the monetary amount as a number:
 
 ```json
 {
@@ -76,7 +76,7 @@ JSON gửi số tiền dưới dạng number:
 }
 ```
 
-Đọc bằng `ObjectMapper`:
+Read using `ObjectMapper`:
 
 ```java
 ObjectMapper mapper = new ObjectMapper();
@@ -87,11 +87,11 @@ BigDecimal amount = request.getTotalAmount();
 System.out.println(amount); // 1234567890.123456789
 ```
 
-Vì kiểu đích đã là `BigDecimal`, Jackson sử dụng deserializer cho `BigDecimal`. Giá trị không cần đi qua `double` trước khi được gán cho property. Hãy giữ kiểu `BigDecimal` trong các tầng tiếp theo nếu nghiệp vụ vẫn yêu cầu độ chính xác đó.
+Because the target type is already `BigDecimal`, Jackson uses the deserializer for `BigDecimal`. The value does not need to pass through `double` before being assigned to the property. Keep the `BigDecimal` type in subsequent layers if the business logic still requires that precision.
 
-## 3. Jackson ghi `BigDecimal` thành JSON number
+## 3. Jackson writes `BigDecimal` as a JSON number
 
-Jackson có serializer tích hợp cho `BigDecimal`. Ví dụ:
+Jackson has a built-in serializer for `BigDecimal`. For example:
 
 ```java
 BigDecimal amount = new BigDecimal("1234567890.123456789");
@@ -100,13 +100,13 @@ String json = mapper.writeValueAsString(amount);
 System.out.println(json);
 ```
 
-Kết quả là một JSON number:
+The result is a JSON number:
 
 ```json
 1234567890.123456789
 ```
 
-Khi `BigDecimal` là property của object, nó cũng được ghi thành number:
+When `BigDecimal` is an object property, it is also written as a number:
 
 ```java
 InvoiceRequest request = new InvoiceRequest();
@@ -116,7 +116,7 @@ request.setTotalAmount(new BigDecimal("1234567890.123456789"));
 String json = mapper.writeValueAsString(request);
 ```
 
-Kết quả có dạng:
+The output looks like:
 
 ```json
 {
@@ -125,7 +125,7 @@ Kết quả có dạng:
 }
 ```
 
-Giá trị không được đặt trong dấu ngoặc kép, vì vậy kiểu JSON vẫn là number. Đây là điểm khác biệt với cách ghi số tiền thành chuỗi:
+The value is not enclosed in quotes, so the JSON type remains number. This differs from writing the monetary amount as a string:
 
 ```json
 {
@@ -133,11 +133,11 @@ Giá trị không được đặt trong dấu ngoặc kép, vì vậy kiểu JSO
 }
 ```
 
-Number và string là hai kiểu JSON khác nhau. Chỉ chuyển `BigDecimal` thành chuỗi nếu hợp đồng API quy định rõ field là string, chẳng hạn để tương thích với client không thể giữ độ chính xác số lớn. Không tự ý đổi kiểu field giữa các phiên bản API.
+Number and string are two different JSON types. Only convert `BigDecimal` to a string if the API contract explicitly specifies the field as a string, such as for compatibility with clients unable to preserve large numeric precision. Do not arbitrarily change field types across API versions.
 
-### 3.1. Dùng plain notation khi không muốn ký pháp số mũ
+### 3.1. Using plain notation when exponent notation is not desired
 
-`BigDecimal` có thể biểu diễn cùng một giá trị bằng ký pháp số mũ. Ví dụ:
+`BigDecimal` can represent the same value using exponent notation. For example:
 
 ```java
 BigDecimal amount = new BigDecimal("1E+3");
@@ -145,7 +145,7 @@ System.out.println(amount.toString()); // 1E+3
 System.out.println(amount.toPlainString()); // 1000
 ```
 
-JSON cho phép biểu diễn số bằng ký pháp số mũ, nhưng một số hệ thống tích hợp muốn đầu ra luôn ở dạng thập phân thông thường. Jackson cung cấp feature `WRITE_BIGDECIMAL_AS_PLAIN` để ghi `BigDecimal` theo plain notation:
+JSON allows numbers to be represented using exponent notation, but some integrated systems want output always in standard decimal form. Jackson provides the `WRITE_BIGDECIMAL_AS_PLAIN` feature to write `BigDecimal` in plain notation:
 
 ```java
 ObjectMapper mapper = new ObjectMapper();
@@ -155,19 +155,19 @@ String json = mapper.writeValueAsString(new BigDecimal("1E+3"));
 System.out.println(json); // 1000
 ```
 
-Feature này thay đổi cách trình bày số, không đổi kiểu JSON thành string và không làm tròn giá trị. Tên API và vị trí cấu hình có thể thay đổi/deprecate giữa các phiên bản Jackson 2; hãy kiểm tra phiên bản đang dùng. Nếu không có yêu cầu về plain notation, serializer mặc định thường đã phù hợp.
+This feature changes how the number is presented; it does not change the JSON type to string and does not round the value. API names and configuration locations may change or be deprecated across Jackson 2 versions; check the version you are using. If there is no requirement for plain notation, the default serializer is usually sufficient.
 
-## 4. Đọc số thập phân vào kiểu không xác định
+## 4. Reading decimal numbers into untyped targets
 
-Khi đọc trực tiếp vào property `BigDecimal`, Jackson biết kiểu đích và có thể tạo `BigDecimal`. Nhưng nếu đọc JSON vào `Object`, `Map<String, Object>` hoặc một cấu trúc không có kiểu cụ thể cho giá trị số, Jackson cần chọn một kiểu mặc định cho floating-point number.
+When reading directly into a `BigDecimal` property, Jackson knows the target type and can create a `BigDecimal`. However, if reading JSON into `Object`, `Map<String, Object>`, or a structure without a specific type for numeric values, Jackson needs to pick a default type for floating-point numbers.
 
-Theo cấu hình mặc định thường dùng, số thực trong dữ liệu không định kiểu được biểu diễn bằng `Double`. Khi cần giữ số thập phân chính xác trong `Object` hoặc `Map`, bật:
+Under commonly used default configurations, real numbers in untyped data are represented as `Double`. When you need to preserve exact decimal numbers in `Object` or `Map`, enable:
 
 ```java
 DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS
 ```
 
-Ví dụ:
+For example:
 
 ```java
 import com.fasterxml.jackson.core.type.TypeReference;
@@ -186,13 +186,13 @@ BigDecimal amount = (BigDecimal) values.get("amount");
 BigDecimal tax = (BigDecimal) values.get("tax");
 ```
 
-Feature này dành cho floating-point number được đọc theo kiểu không định kiểu. Nó không cần thiết khi DTO đã khai báo rõ property là `BigDecimal`. Hãy bật nó khi API thực sự cần đọc các cấu trúc động như `Map<String, Object>` mà vẫn muốn số thập phân được giữ ở dạng `BigDecimal`.
+This feature is intended for floating-point numbers read in an untyped manner. It is unnecessary when a DTO already explicitly declares the property as `BigDecimal`. Enable it when an API genuinely needs to read dynamic structures such as `Map<String, Object>` while keeping decimal numbers as `BigDecimal`.
 
-## 5. Đọc và ghi `BigDecimal` bằng streaming API
+## 5. Reading and writing `BigDecimal` with the streaming API
 
-Khi làm việc trực tiếp với `JsonParser` và `JsonGenerator`, Jackson cung cấp các phương thức chuyên biệt cho số thập phân.
+When working directly with `JsonParser` and `JsonGenerator`, Jackson provides dedicated methods for decimal numbers.
 
-Đọc numeric token thành `BigDecimal`:
+Reading a numeric token into `BigDecimal`:
 
 ```java
 try (JsonParser parser = mapper.getFactory().createParser(
@@ -207,7 +207,7 @@ try (JsonParser parser = mapper.getFactory().createParser(
 }
 ```
 
-Ghi `BigDecimal` thành numeric token:
+Writing `BigDecimal` as a numeric token:
 
 ```java
 try (JsonGenerator generator = mapper.getFactory().createGenerator(outputStream)) {
@@ -217,11 +217,11 @@ try (JsonGenerator generator = mapper.getFactory().createGenerator(outputStream)
 }
 ```
 
-`writeNumberField()` ghi giá trị số, không phải chuỗi. Nếu tự xây dựng serializer, hãy dùng `JsonGenerator.writeNumber(BigDecimal)` hoặc `writeNumberField()` thay vì gọi `toString()` rồi ghi bằng `writeStringField()`.
+`writeNumberField()` writes a numeric value, not a string. If building a custom serializer, use `JsonGenerator.writeNumber(BigDecimal)` or `writeNumberField()` instead of calling `toString()` and writing with `writeStringField()`.
 
-## 6. Bảo toàn scale và quy tắc làm tròn
+## 6. Preserving scale and rounding rules
 
-`BigDecimal` lưu cả giá trị và scale. Hai số `12.5` và `12.50` có cùng giá trị số nhưng scale khác nhau:
+`BigDecimal` stores both value and scale. Two numbers `12.5` and `12.50` have the same numeric value but different scales:
 
 ```java
 BigDecimal a = new BigDecimal("12.5");
@@ -233,11 +233,11 @@ System.out.println(a.scale());           // 1
 System.out.println(b.scale());           // 2
 ```
 
-`compareTo()` so sánh giá trị số, còn `equals()` xét cả giá trị và scale. Khi kiểm tra hai số tiền tương đương về giá trị, thường dùng `compareTo() == 0`; nếu scale là một phần của hợp đồng dữ liệu, hãy kiểm tra scale riêng.
+`compareTo()` compares numeric values, whereas `equals()` considers both value and scale. When checking whether two monetary amounts are numerically equivalent, `compareTo() == 0` is commonly used; if scale is part of the data contract, check scale separately.
 
-### 6.1. Quy định scale cho tiền tệ
+### 6.1. Enforcing scale for currencies
 
-Nếu một loại tiền tệ yêu cầu hai chữ số thập phân, có thể chuẩn hóa bằng `setScale()`:
+If a currency requires two decimal places, you can normalize using `setScale()`:
 
 ```java
 BigDecimal price = new BigDecimal("19.999");
@@ -246,11 +246,11 @@ BigDecimal rounded = price.setScale(2, RoundingMode.HALF_UP);
 System.out.println(rounded); // 20.00
 ```
 
-Không gọi `setScale(2)` mà không truyền rounding mode khi scale hiện tại cần giảm và giá trị không thể biểu diễn chính xác ở scale mới; thao tác đó có thể ném `ArithmeticException`. Hãy chọn quy tắc làm tròn theo chính sách tài chính hoặc nghiệp vụ, chẳng hạn `HALF_UP`, `HALF_EVEN`, `DOWN` hoặc `CEILING`.
+Do not call `setScale(2)` without passing a rounding mode when the current scale needs to be reduced and the value cannot be represented accurately at the new scale; that operation can throw `ArithmeticException`. Choose the rounding rule according to financial or business policy, such as `HALF_UP`, `HALF_EVEN`, `DOWN`, or `CEILING`.
 
-### 6.2. Phép chia cần quy định scale hoặc precision
+### 6.2. Division requires specifying scale or precision
 
-Phép chia có thể tạo số thập phân vô hạn tuần hoàn. Ví dụ `1 / 3` không có biểu diễn thập phân hữu hạn. Vì vậy:
+Division can produce repeating infinite decimals. For example, `1 / 3` has no finite decimal representation. Therefore:
 
 ```java
 BigDecimal one = BigDecimal.ONE;
@@ -265,18 +265,18 @@ BigDecimal result = one.divide(
 System.out.println(result); // 0.3333
 ```
 
-Hoặc dùng `MathContext` để giới hạn precision:
+Or use `MathContext` to limit precision:
 
 ```java
 MathContext context = new MathContext(8, RoundingMode.HALF_EVEN);
 BigDecimal result = one.divide(three, context);
 ```
 
-Nếu gọi `divide()` không có scale hoặc `MathContext` cho kết quả thập phân vô hạn, `BigDecimal` có thể ném `ArithmeticException`. Quy tắc làm tròn nên nằm ở tầng nghiệp vụ hoặc domain service, không nên để serializer tự làm tròn số tiền khi xuất JSON.
+If you call `divide()` without scale or `MathContext` for a non-terminating decimal result, `BigDecimal` may throw `ArithmeticException`. Rounding rules should reside in the business layer or domain service; the serializer should not round monetary amounts on its own when outputting JSON.
 
-## 7. Không chuyển qua `double` ở giữa luồng dữ liệu
+## 7. Do not pass through `double` mid-pipeline
 
-Một lỗi phổ biến là đọc số thành `double`, thực hiện phép tính, rồi chuyển lại `BigDecimal` trước khi ghi:
+A common mistake is reading a number as `double`, performing calculations, and then converting back to `BigDecimal` before writing:
 
 ```java
 double amount = mapper.readValue("0.1", Double.class);
@@ -284,22 +284,22 @@ BigDecimal decimal = new BigDecimal(amount);
 String json = mapper.writeValueAsString(decimal);
 ```
 
-Ở đây, giá trị thập phân ban đầu đã được chuyển sang dấu phẩy động nhị phân. Khi tạo `BigDecimal` từ `double`, sai số được giữ lại chứ không tự biến mất.
+Here, the original decimal value has already been converted into binary floating point. When constructing `BigDecimal` from `double`, the error is retained rather than disappearing on its own.
 
-Hãy đọc trực tiếp vào `BigDecimal`:
+Read directly into `BigDecimal`:
 
 ```java
 BigDecimal amount = mapper.readValue("0.1", BigDecimal.class);
 String json = mapper.writeValueAsString(amount);
 ```
 
-Nếu phải làm việc với dữ liệu động, bật `USE_BIG_DECIMAL_FOR_FLOATS` trước khi đọc. Khi tính toán, tiếp tục sử dụng các phép toán của `BigDecimal` (`add`, `subtract`, `multiply`, `divide`) thay cho toán tử dấu phẩy động.
+If you must work with dynamic data, enable `USE_BIG_DECIMAL_FOR_FLOATS` before reading. When computing, continue using `BigDecimal` operations (`add`, `subtract`, `multiply`, `divide`) instead of floating-point operators.
 
-## 8. `BigDecimal` trong collection, map và wrapper
+## 8. `BigDecimal` in collections, maps, and wrappers
 
-Jackson xử lý `BigDecimal` giống các kiểu số khác khi nó nằm trong cấu trúc tổng quát, miễn là kiểu đích được cung cấp đầy đủ.
+Jackson handles `BigDecimal` like other numeric types when it appears inside generic structures, provided the full target type is supplied.
 
-Ví dụ đọc danh sách số thập phân:
+For example, reading a list of decimal numbers:
 
 ```java
 List<BigDecimal> prices = mapper.readValue(
@@ -308,7 +308,7 @@ List<BigDecimal> prices = mapper.readValue(
 );
 ```
 
-Đọc map có value là `BigDecimal`:
+Reading a map with `BigDecimal` values:
 
 ```java
 Map<String, BigDecimal> rates = mapper.readValue(
@@ -317,7 +317,7 @@ Map<String, BigDecimal> rates = mapper.readValue(
 );
 ```
 
-Với wrapper:
+With a wrapper:
 
 ```java
 public record MoneyResponse(String currency, BigDecimal amount) {
@@ -329,17 +329,17 @@ MoneyResponse response = mapper.readValue(
 );
 ```
 
-Nếu đọc cùng dữ liệu vào `Map<String, Object>` thay vì `MoneyResponse`, hãy cân nhắc `USE_BIG_DECIMAL_FOR_FLOATS` để số thập phân không bị chuyển thành `Double`.
+If reading the same data into `Map<String, Object>` instead of `MoneyResponse`, consider `USE_BIG_DECIMAL_FOR_FLOATS` so decimal numbers are not converted into `Double`.
 
-## 9. JSON number và giới hạn của hệ thống tiêu thụ
+## 9. JSON number and limitations of consuming systems
 
-JSON định nghĩa một dạng number, không có kiểu riêng tên `BigDecimal`. `BigDecimal` là kiểu Java dùng để giữ số thập phân chính xác khi ánh xạ. Các hệ thống khác có thể dùng kiểu số với giới hạn độ chính xác khác nhau.
+JSON defines a single number form; there is no separate type named `BigDecimal`. `BigDecimal` is a Java type used to hold exact decimals during mapping. Other systems may use numeric types with different precision limits.
 
-Đặc biệt, JavaScript thường dùng `Number` theo chuẩn IEEE 754 double precision cho giá trị số thông thường. Vì vậy, một client JavaScript có thể làm mất độ chính xác khi xử lý số nguyên rất lớn hoặc số thập phân có nhiều chữ số, dù server Java đã đọc và ghi `BigDecimal` chính xác.
+In particular, JavaScript commonly uses `Number` following IEEE 754 double precision for regular numeric values. Therefore, a JavaScript client may lose precision when handling very large integers or decimals with many digits, even though the Java server read and wrote `BigDecimal` accurately.
 
-Nếu hợp đồng cần truyền một giá trị vượt quá khả năng biểu diễn an toàn của client, hai bên cần thống nhất biểu diễn. Có thể dùng JSON string chứa số thập phân hoặc số nguyên dạng chuỗi, nhưng đó là thay đổi kiểu dữ liệu API và client phải parse theo thư viện decimal phù hợp. Không nên tự chuyển number thành string ở một endpoint mà không cập nhật hợp đồng và client.
+If the contract needs to transmit a value beyond the client's safe representation capability, both sides must agree on a representation. A JSON string containing the decimal or integer in string form can be used, but that is an API data type change and the client must parse it with a suitable decimal library. Do not arbitrarily change number to string on an endpoint without updating the contract and clients.
 
-Ví dụ hai hợp đồng khác nhau:
+Example of two different contracts:
 
 ```json
 {
@@ -353,30 +353,30 @@ Ví dụ hai hợp đồng khác nhau:
 }
 ```
 
-Ở ví dụ đầu, `amount` là JSON number; ở ví dụ sau, `amount` là JSON string. Hãy chọn theo khả năng của các hệ thống tham gia và mô tả rõ trong OpenAPI/schema.
+In the first example, `amount` is a JSON number; in the second, `amount` is a JSON string. Choose according to the capabilities of participating systems and document it clearly in the OpenAPI/schema.
 
-## 10. Những điều cần tránh
+## 10. Things to avoid
 
-- Không dùng `double` hoặc `float` cho giá trị cần chính xác thập phân xuyên suốt.
-- Không tạo `BigDecimal` từ `double` nếu ý định ban đầu là một số thập phân chính xác; ưu tiên constructor nhận chuỗi.
-- Không đọc vào `Object`/`Map<String, Object>` rồi mặc định rằng số thực đã là `BigDecimal`; cấu hình `USE_BIG_DECIMAL_FOR_FLOATS` nếu cần.
-- Không gọi `doubleValue()` trước khi tính toán hoặc ghi JSON nếu cần giữ chính xác.
-- Không nhầm JSON number với JSON string; `writeNumber()` và `writeString()` tạo hai kiểu JSON khác nhau.
-- Không tự làm tròn trong serializer; làm tròn theo quy tắc nghiệp vụ ở tầng tính toán.
-- Không dùng `equals()` khi mục tiêu chỉ là so sánh giá trị số mà scale có thể khác; cân nhắc `compareTo()`.
-- Không giả định client JavaScript hoặc hệ thống ngoài có độ chính xác giống `BigDecimal`; kiểm tra hợp đồng và giới hạn của bên nhận.
+- Do not use `double` or `float` for values requiring end-to-end decimal precision.
+- Do not construct `BigDecimal` from `double` if the original intent is an exact decimal number; prefer the constructor accepting a string.
+- Do not read into `Object`/`Map<String, Object>` and assume real numbers are already `BigDecimal`; configure `USE_BIG_DECIMAL_FOR_FLOATS` if needed.
+- Do not call `doubleValue()` before calculating or writing JSON if precision must be preserved.
+- Do not confuse JSON number with JSON string; `writeNumber()` and `writeString()` produce two different JSON types.
+- Do not round inside a serializer; round according to business rules in the calculation layer.
+- Do not use `equals()` when the goal is only to compare numeric values and scale may differ; consider `compareTo()`.
+- Do not assume JavaScript clients or external systems have the same precision as `BigDecimal`; check the contract and the receiving party's limits.
 
-## 11. Chọn cách cấu hình và sử dụng
+## 11. Choosing configuration and usage
 
-| Tình huống | Cách làm phù hợp |
+| Scenario | Appropriate approach |
 |---|---|
-| Property Java có kiểu `BigDecimal` | Đọc trực tiếp bằng `ObjectMapper.readValue()`; không cần ép qua `Double`. |
-| Ghi `BigDecimal` ra JSON | Dùng serializer mặc định hoặc `JsonGenerator.writeNumber()` để tạo JSON number. |
-| Muốn tránh ký pháp số mũ | Cân nhắc `SerializationFeature.WRITE_BIGDECIMAL_AS_PLAIN` theo phiên bản Jackson. |
-| Đọc số thập phân trong `Object` hoặc `Map<String, Object>` | Bật `USE_BIG_DECIMAL_FOR_FLOATS`. |
-| Đọc danh sách/map/wrapper chứa số thập phân | Cung cấp `TypeReference`/`JavaType` và khai báo value là `BigDecimal`. |
-| Chuẩn hóa số tiền | Dùng `setScale(scale, roundingMode)` theo chính sách tiền tệ. |
-| Chia số có kết quả tuần hoàn | Dùng overload `divide()` có scale/rounding hoặc `MathContext`. |
-| Client không giữ được độ chính xác JSON number | Thống nhất hợp đồng string và cách parse decimal ở client. |
+| Java property has type `BigDecimal` | Read directly using `ObjectMapper.readValue()`; no need to pass through `Double`. |
+| Writing `BigDecimal` to JSON | Use the default serializer or `JsonGenerator.writeNumber()` to produce a JSON number. |
+| Want to avoid exponent notation | Consider `SerializationFeature.WRITE_BIGDECIMAL_AS_PLAIN` depending on Jackson version. |
+| Reading decimals in `Object` or `Map<String, Object>` | Enable `USE_BIG_DECIMAL_FOR_FLOATS`. |
+| Reading lists/maps/wrappers containing decimals | Provide `TypeReference`/`JavaType` and declare the value as `BigDecimal`. |
+| Normalizing monetary amounts | Use `setScale(scale, roundingMode)` according to currency policy. |
+| Dividing numbers with repeating results | Use `divide()` overloads with scale/rounding or `MathContext`. |
+| Client cannot preserve JSON number precision | Agree on a string contract and decimal parsing on the client. |
 
-`BigDecimal` chỉ giúp bảo toàn độ chính xác khi toàn bộ luồng dữ liệu tiếp tục dùng biểu diễn thập phân chính xác. Hãy khai báo đúng kiểu trong DTO, để Jackson đọc trực tiếp vào `BigDecimal`, tránh chuyển qua `double`, quy định rõ scale và rounding ở tầng nghiệp vụ, rồi ghi ra JSON number theo hợp đồng API. Với dữ liệu không định kiểu hoặc client có giới hạn số học khác Java, cần cấu hình và thỏa thuận biểu diễn rõ ràng để không mất độ chính xác ở một bước trung gian.
+`BigDecimal` only helps preserve precision when the entire data pipeline continues using exact decimal representation. Declare the proper type in DTOs, let Jackson read directly into `BigDecimal`, avoid passing through `double`, explicitly define scale and rounding in the business layer, and then write out a JSON number according to the API contract. For untyped data or clients with different numeric limits from Java, configure and agree on the representation clearly so precision is not lost at an intermediate step.

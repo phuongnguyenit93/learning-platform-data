@@ -1,101 +1,101 @@
-# Tính dung lượng đĩa theo kích thước thông điệp, retention và số bản sao
+# Sizing Disk Capacity by Message Size, Retention, and Replica Count
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Ước tính lượng dữ liệu RabbitMQ phải lưu từ **kích thước message thực tế**, lưu lượng ingress, backlog cao nhất, retention và số tài nguyên nhận cùng một event.
-2. Phân biệt mức sử dụng đĩa của **classic queue không sao chép**, **quorum queue có replica và Raft WAL**, **stream append-only log có retention theo segment**.
-3. Chuyển từ **dung lượng logic** sang **dung lượng vật lý từng node**, tính đúng replication factor thay vì mặc định “cluster có N node thì mọi queue có N bản sao”.
-4. Tính kịch bản **consumer ngừng, broker/đích lỗi, retry/DLX, burst traffic, replica catch-up, compaction và retention tăng**.
-5. Đặt **operational overhead, disk reserve, disk free alarms và ngưỡng lấp đầy an toàn** mà không nhầm chúng với dung lượng payload thuần.
-6. Lập một capacity worksheet, tính bằng Java, đối chiếu bằng RabbitMQ CLI/Prometheus và hiệu chỉnh từ dữ liệu vận hành thật.
-7. Lựa chọn chiến lược tối ưu: giới hạn backlog, giảm payload, đưa file lớn vào object storage, chọn queue type phù hợp và kiểm tra tính toàn vẹn với publisher confirms/consumer ACK.
+1. Estimate how much data RabbitMQ must store from **actual message sizes**, ingress rates, peak backlogs, retention, and the number of resources receiving the same event.
+2. Distinguish disk usage across **non-replicated classic queues**, **quorum queues with replicas and Raft WAL**, and **append-only streams with segment-based retention**.
+3. Convert **logical capacity** into **per-node physical capacity**, applying accurate replication factors instead of assuming "an N-node cluster means N copies per queue".
+4. Model scenarios including **stopped consumers, broker/destination failures, retry/DLX, burst traffic, replica catch-up, compaction, and increased retention**.
+5. Set **operational overhead, disk reserves, disk free alarms, and safe fill thresholds** without confusing them with raw payload size.
+6. Build a capacity worksheet, compute it in Java, cross-check via RabbitMQ CLI/Prometheus, and calibrate with production operational data.
+7. Choose optimization strategies: capping backlogs, shrinking payloads, offloading large files to object storage, picking the right queue type, and verifying integrity with publisher confirms/consumer ACKs.
 
-Bài thuộc chương **Hiệu năng và dung lượng** của module `INTEGRATION_MESSAGING_MESSAGE_BROKER_RABBITMQ`. Module tập trung hệ thống nhắn tin bất đồng bộ bằng RabbitMQ, exchange, queue, binding, routing, Java/Spring AMQP; thực hành publisher confirm, consumer acknowledgement, retry, DLX, quorum queue, giới hạn tải, bảo mật và vận hành cụm. **Bài toán dung lượng đĩa là một bài toán dữ liệu và khả năng phục hồi:** sai kích thước ở đầu vào có thể làm broker chặn publisher ngay giữa một đợt traffic cao, dù CPU và RAM vẫn còn.
+This lesson belongs to the **Performance and Capacity** chapter of module `INTEGRATION_MESSAGING_MESSAGE_BROKER_RABBITMQ`. The module focuses on asynchronous messaging with RabbitMQ, exchanges, queues, bindings, routing, and Java/Spring AMQP; practicing publisher confirms, consumer acknowledgements, retries, DLX, quorum queues, load limits, security, and cluster operations. **Disk capacity sizing is a data and recovery problem:** underestimating inputs can cause the broker to block publishers right in the middle of a traffic spike, even when CPU and RAM still have room.
 
-> **Ngữ cảnh:** RabbitMQ 4.x (tháng 11/2026). Classic queue trong 4.x **không nhân bản message**. Quorum queue có các thành viên Raft; stream có replicated log và retention. Công thức ở đây là **mô hình dự toán**, không thay thế kết quả đo storage trên phiên bản broker, queue type, message shape và hạ tầng thật.
+> **Context:** RabbitMQ 4.x (November 2026). Classic queues in 4.x **do not replicate messages**. Quorum queues have Raft members; streams have replicated logs and retention. The formulas here are **estimation models**, not substitutes for storage measurements on your actual broker version, queue type, message shape, and infrastructure.
 
-## 1. Đặt bài toán bằng những câu hỏi đo được
+## 1. Framing the Problem with Measurable Questions
 
-Một đề bài “mỗi ngày có 10 triệu sự kiện, cần bao nhiêu GB?” **chưa đủ** để tính đĩa RabbitMQ. Ít nhất cần biết:
+A prompt like "10 million events per day, how many GB?" is **not enough** to size RabbitMQ disks. At minimum you need:
 
-| Nhóm dữ liệu đầu vào | Ký hiệu | Câu hỏi bắt buộc |
+| Input Group | Symbol | Required Question |
 | --- | --- | --- |
-| Traffic bình thường/đỉnh | `λ_avg`, `λ_peak` (message/s) | Bao nhiêu message đi vào **mỗi queue/stream** sau routing? |
-| Kích thước message | `S_payload`, `S_props`, `S_effective` (byte) | Payload bao nhiêu, header/properties bao nhiêu, p95/p99 message size ra sao? |
-| Thời gian giữ dữ liệu | `T_backlog`, `T_retention` (s) | Consumer có thể dừng bao lâu? Stream giữ log bao nhiêu ngày? |
-| Tốc độ thoát queue | `μ` (message/s) | Consumer ACK hoàn tất được bao nhiêu message/s khi hệ thống bình thường và lỗi? |
-| Số bản sao | `R_q` | Queue/stream có **bao nhiêu replica thực**, ở những node nào? |
-| Routing fan-out | `F` | Một event được đưa vào một queue hay nhiều queue/stream? |
-| Hệ số đĩa thực tế | `K_storage` | WAL, index, segment, snapshots, compaction, file overhead tạo thêm bao nhiêu? |
-| Dung lượng dự phòng | `U_target`, `B_reserve` | Dự kiến sử dụng tối đa 65–70% đĩa? Cần bao nhiêu dung lượng còn trống để recovery? |
-| Sự cố cần chịu | `T_outage` | Mất consumer, network partition, node, đĩa, vùng triển khai trong bao lâu? |
+| Normal/peak traffic | `λ_avg`, `λ_peak` (messages/s) | How many messages enter **each queue/stream** post-routing? |
+| Message size | `S_payload`, `S_props`, `S_effective` (bytes) | What are payload size, headers/properties size, and p95/p99 message sizes? |
+| Data retention duration | `T_backlog`, `T_retention` (s) | How long can consumers be down? How many days does a stream retain logs? |
+| Queue drain rate | `μ` (messages/s) | How many messages/s can consumers ACK during normal operation and incidents? |
+| Replica count | `R_q` | How many **actual replicas** does the queue/stream have, and on which nodes? |
+| Routing fan-out | `F` | Is an event routed to one queue or multiple queues/streams? |
+| Real disk factor | `K_storage` | How much overhead do WAL, index, segments, snapshots, compaction, and files add? |
+| Reserve capacity | `U_target`, `B_reserve` | Target max disk fill of 65–70%? How much free space is needed for recovery? |
+| Outages to survive | `T_outage` | Duration of consumer outage, network partition, node/disk loss, or zone loss? |
 
-**Cần tính mỗi vhost/queue/stream riêng rồi cộng theo node**, không dùng tổng số message/s của ứng dụng rồi nhân đại với số node. Một event gửi vào exchange có thể đi đến *nhiều queues*; một stream có thể giữ cùng event nhiều ngày trong khi một quorum work queue chỉ giữ đến lúc consumer ACK.
+**Calculate per vhost/queue/stream and sum per node**, rather than taking total app messages/s and multiplying blindly by node count. One event sent to an exchange can go to *multiple queues*; a stream can retain that event for days while a quorum work queue keeps it only until consumer ACK.
 
-### 1.1. Ba đại lượng không được trộn lẫn
+### 1.1. Three Quantities That Must Not Be Conflated
 
 ~~~mermaid
 flowchart TD
     A["Business events/s × bytes/event"] --> B["Logical data ingress"]
-    B --> C["Thời gian tồn tại ở từng queue/stream"]
+    B --> C["Lifetime in each queue/stream"]
     C --> D["Logical live data bytes"]
-    D --> E["Số replicas thực + resource placement"]
-    E --> F["Physical copies trên các nodes"]
+    D --> E["Actual replica count + resource placement"]
+    E --> F["Physical copies across nodes"]
     F --> G["Index/WAL/segments/compaction + reserve"]
-    G --> H["Dung lượng volume cần cấp từng node"]
+    G --> H["Volume capacity to provision per node"]
 ~~~
 
-- **Logical data:** số byte của những message/record cần giữ theo hợp đồng nghiệp vụ.
-- **Physical data footprint:** số byte thật trên các volumes do replica, log, metadata, snapshot, compaction và nhiều copies của cùng event.
-- **Provisioned disk capacity:** dung lượng volume cần cấp, lớn hơn physical footprint vì disk free watermark, recovery reserve, tăng trưởng và những workload khác.
+- **Logical data:** bytes of messages/records retained per the business contract.
+- **Physical data footprint:** actual bytes on volumes due to replicas, logs, metadata, snapshots, compaction, and multiple copies of the same event.
+- **Provisioned disk capacity:** volume size to allocate, larger than physical footprint due to disk free watermarks, recovery reserves, growth, and co-located workloads.
 
-Không coi `logical data × replicas` là kích thước đĩa chính xác: với classic queue có index/message store; quorum có Raft WAL/segment/snapshot; stream xóa theo **segment** và giữ lại ít nhất một segment có message. Hệ số `K_storage` là **giả định để lập dự toán**, phải hiệu chỉnh bằng benchmark, không phải hằng số của RabbitMQ.
+Never treat `logical data × replicas` as exact disk usage: classic queues have index/message stores; quorum queues have Raft WAL/segments/snapshots; streams delete by **segment** and keep at least one segment with messages. `K_storage` is a **planning assumption** to calibrate via benchmarks, not a RabbitMQ constant.
 
-## 2. Đơn vị byte: 1 GB khác 1 GiB
+## 2. Byte Units: 1 GB Differs from 1 GiB
 
-Các hệ thống cloud, filesystem và dashboard có thể hiển thị đơn vị khác nhau:
+Cloud platforms, filesystems, and dashboards may display different units:
 
-| Đơn vị | Giá trị byte | Ghi nhớ |
+| Unit | Value in Bytes | Remember |
 | --- | ---: | --- |
-| 1 KiB | 1.024 | `2^10` bytes |
-| 1 MiB | 1.048.576 | `2^20` bytes |
-| 1 GiB | 1.073.741.824 | `2^30` bytes |
-| 1 GB | 1.000.000.000 | Hệ thập phân |
-| 1 TB | 1.000.000.000.000 | Hệ thập phân |
+| 1 KiB | 1,024 | `2^10` bytes |
+| 1 MiB | 1,048,576 | `2^20` bytes |
+| 1 GiB | 1,073,741,824 | `2^30` bytes |
+| 1 GB | 1,000,000,000 | Base-10 |
+| 1 TB | 1,000,000,000,000 | Base-10 |
 
-Ví dụ `2 KiB` là **2.048 bytes**, không phải 2.000 bytes. Nếu một dashboard ghi 100 GiB và báo cáo cloud capacity dùng 100 GB, chênh lệch đáng kể khi quy mô nhiều TB.
+For example, `2 KiB` is **2,048 bytes**, not 2,000 bytes. If a dashboard shows 100 GiB while cloud capacity reports 100 GB, the gap becomes significant at multi-TB scale.
 
-### 2.1. Kích thước hiệu dụng của message
+### 2.1. Effective Message Size
 
-Một message AMQP thường chứa:
+An AMQP message typically contains:
 
 ~~~text
 AMQP message
 ├── Body (JSON, Avro, Protobuf, ...)
 ├── Properties (messageId, timestamp, contentType, deliveryMode, ...)
 ├── Headers (traceparent, correlationId, eventType, ...)
-└── Các cấu trúc lưu trữ của RabbitMQ (index/WAL/segment...)
+└── RabbitMQ storage structures (index/WAL/segment...)
 ~~~
 
-Định nghĩa ban đầu:
+Initial definition:
 
 \[
 S_{\text{effective}} = S_{\text{payload}} + S_{\text{headers+properties}}
 \]
 
-Trong bài, `S_effective` **chưa** cộng toàn bộ per-record disk overhead nội bộ; những phần đó được ước lượng bằng `K_storage` và khoản segment/WAL reserve riêng. Khi đo thực tế, có thể thay mô hình bằng `disk_delta / number_of_live_messages` cho đúng workload.
+In this lesson, `S_effective` does **not yet** include all internal per-record disk overhead; those are estimated using `K_storage` and separate segment/WAL reserves. When measuring directly, you can replace the model with `disk_delta / number_of_live_messages` for your specific workload.
 
-**Lấy kích thước mẫu thế nào?**
+**How to gather size samples?**
 
-1. Thu thập phân phối `body.length` và kích thước headers/properties **sau serialization** từ môi trường test/traffic mẫu, không dựa vào độ dài Java object trong heap.
-2. Đo **trung bình có trọng số** để tính bytes/s, đồng thời xem P95/P99/max message size để đánh giá memory, network và worst-case.
-3. Nếu cùng một exchange fan-out ra 4 queues, tính bốn **logical destinations**; tuy nhiên classic shared message store có thể chia sẻ một số bản ghi trên cùng vhost/node — không giả định vật lý luôn đúng `4 × payload`.
-4. Tách event metadata nhỏ với message chứa file đính kèm; một vài message 1 MiB có thể chiếm phần lớn disk dù P50 chỉ 1 KiB.
-5. Đối với stream, tính **bytes/record lưu trong log**, gồm các phần metadata/chunk/bloom filter/offset tracking theo đo thực tế.
+1. Collect the distribution of `body.length` and encoded header/property sizes **after serialization** from test environments or sample traffic, not from Java object heap size.
+2. Measure the **weighted average** for bytes/s, and inspect P95/P99/max message sizes for memory, network, and worst-case sizing.
+3. If one exchange fans out to 4 queues, count four **logical destinations**; however, the classic shared message store may share certain records on the same vhost/node — do not assume physical usage is always exactly `4 × payload`.
+4. Separate small event metadata from messages carrying attachments; a few 1 MiB messages can dominate disk usage even when P50 is 1 KiB.
+5. For streams, measure **bytes/record stored in the log**, including metadata/chunks/bloom filters/offset tracking from real measurements.
 
-Ví dụ sự kiện Orders:
+Example Orders event:
 
 ~~~json
 {
@@ -110,198 +110,198 @@ Ví dụ sự kiện Orders:
 }
 ~~~
 
-Body trên chỉ minh họa; **không được tính kích thước bằng mắt**. Một hệ thống thật có thể thêm headers trace 300–1.000 bytes hoặc dùng nén/serialization khác. Để dự toán minh bạch, các ví dụ sau dùng giả định:
+This body is illustrative only; **never eyeball message sizes**. A real system may add 300–1,000 bytes of trace headers or use different compression/serialization. For transparent estimation, the examples below assume:
 
 ~~~text
-S_payload            = 2 KiB = 2.048 byte
-S_headers+properties =          256 byte
-S_effective          =        2.304 byte/message
+S_payload            = 2 KiB = 2,048 bytes
+S_headers+properties =           256 bytes
+S_effective          =         2,304 bytes/message
 ~~~
 
-## 3. Công thức nền: tốc độ ghi, backlog và retention
+## 3. Core Formulas: Write Rate, Backlog, and Retention
 
-Đối với một resource nhận `λ` message/s, mỗi message `S_effective` bytes:
+For a resource receiving `λ` messages/s, each `S_effective` bytes:
 
 \[
-W_{\text{logical}} = \lambda \times S_{\text{effective}}\quad(\text{byte/s})
+W_{\text{logical}} = \lambda \times S_{\text{effective}}\quad(\text{bytes/s})
 \]
 
-Nếu message tồn tại trung bình `T` giây và lưu lượng gần ổn định, số message sống xấp xỉ:
+If a message lives an average of `T` seconds under nearly steady traffic, live messages are approximately:
 
 \[
 N_{\text{live}} \approx \lambda \times T
 \]
 
-Và số byte logic xấp xỉ:
+And logical bytes are approximately:
 
 \[
 B_{\text{logical}} \approx \lambda \times T \times S_{\text{effective}}
 \]
 
-**Phải hiểu `T` theo loại tài nguyên:**
+**Interpret `T` by resource type:**
 
-- Classic/quorum **work queue**: `T` là thời gian message còn **chưa hoàn tất** trong queue (ready, unacked, delayed/pending dead lettering tùy type), **không phải retention cố định**.
-- Stream: `T` gần với **retention theo tuổi** hoặc số byte tối đa theo policy; record vẫn được giữ sau khi consumer đọc/ACK.
-- Retry/DLX: một event có thể tồn tại thêm trong **các queues khác**, cần cộng byte footprint theo từng nơi đang giữ, không chỉ queue chính.
+- Classic/quorum **work queue**: `T` is how long messages remain **uncompleted** in the queue (ready, unacked, delayed/pending dead-lettering depending on type), **not a fixed retention**.
+- Stream: `T` corresponds to **age-based retention** or byte cap per policy; records remain after consumers read/ACK.
+- Retry/DLX: an event can also reside in **other queues**, so add the byte footprint across every location holding it, not just the main queue.
 
-### 3.1. Work queue: backlog tăng khi consumer chậm
+### 3.1. Work Queue: Backlog Grows When Consumers Are Slow
 
-Với `λ_in` message/s được enqueue và `μ_ack` message/s hoàn tất (ACK):
+With `λ_in` messages/s enqueued and `μ_ack` messages/s completed (ACKed):
 
 \[
 \Delta N_{\text{backlog}} \approx \max(0,\lambda_{\text{in}}-\mu_{\text{ack}})\times T_{\text{degraded}}
 \]
 
-Tổng backlog xấu nhất cần xét:
+Worst-case total backlog to consider:
 
 \[
 N_{\text{peak}} \approx N_{\text{baseline}} + \Delta N_{\text{backlog}} + N_{\text{retry/inflight}}
 \]
 
-**Ví dụ:** Orders gửi 200 events/s, Inventory gặp lỗi DB 90 phút và không ACK được event nào:
+**Example:** Orders emits 200 events/s, Inventory hits a 90-minute DB outage and ACKs zero events:
 
 ~~~text
-T_outage             = 90 phút = 5.400 giây
-λ_in                 = 200 message/s
-μ_ack                = 0 message/s
-Backlog tăng         = (200 - 0) × 5.400
-                     = 1.080.000 message
-Logical bytes        = 1.080.000 × 2.304
-                     = 2.488.320.000 byte
-                     ≈ 2,49 GB ≈ 2,32 GiB
+T_outage             = 90 minutes = 5,400 seconds
+λ_in                 = 200 messages/s
+μ_ack                = 0 messages/s
+Backlog growth       = (200 - 0) × 5,400
+                     = 1,080,000 messages
+Logical bytes        = 1,080,000 × 2,304
+                     = 2,488,320,000 bytes
+                     ≈ 2.49 GB ≈ 2.32 GiB
 ~~~
 
-Nếu consumer vẫn xử lý được `μ_ack=120/s` trong sự cố:
+If consumers still process `μ_ack=120/s` during the incident:
 
 ~~~text
-Backlog tăng = (200 - 120) × 5.400 = 432.000 message
-Logical bytes = 432.000 × 2.304
-              = 995.328.000 byte ≈ 0,995 GB
+Backlog growth = (200 - 120) × 5,400 = 432,000 messages
+Logical bytes  = 432,000 × 2,304
+               = 995,328,000 bytes ≈ 0.995 GB
 ~~~
 
-**Đừng bỏ qua catch-up:** sau khi DB phục hồi, nếu ingress vẫn 200/s và consumer xử lý 500/s, tốc độ giảm backlog chỉ là `500 − 200 = 300 message/s`. Với 1.080.000 messages tồn đọng, thời gian drain lý tưởng là `1.080.000 / 300 = 3.600 s` = **60 phút**, chưa tính các giới hạn broker/DB và retry. Nếu `μ_ack ≤ λ_in`, backlog sẽ **không giảm**.
+**Do not ignore catch-up:** once the DB recovers, if ingress stays 200/s and consumers process 500/s, net backlog reduction is only `500 − 200 = 300 messages/s`. For 1,080,000 backlogged messages, ideal drain time is `1,080,000 / 300 = 3,600 s` = **60 minutes**, excluding broker/DB limits and retries. If `μ_ack ≤ λ_in`, the backlog will **not shrink**.
 
-### 3.2. Stream: retention theo thời gian
+### 3.2. Stream: Time-Based Retention
 
-Với stream lưu message trong `T_retention` giây:
+For a stream retaining messages for `T_retention` seconds:
 
 \[
 B_{\text{stream,logical}} \approx \lambda\times T_{\text{retention}}\times S_{\text{effective}}
 \]
 
-Ví dụ cùng 200 events/s, retention **24 giờ**:
+Example at the same 200 events/s with **24-hour** retention:
 
 ~~~text
-T_retention         = 24 × 3.600 = 86.400 giây
-Records             = 200 × 86.400 = 17.280.000
-Logical log bytes   = 17.280.000 × 2.304
-                    = 39.813.120.000 byte
-                    ≈ 39,81 GB ≈ 37,08 GiB
+T_retention         = 24 × 3,600 = 86,400 seconds
+Records             = 200 × 86,400 = 17,280,000
+Logical log bytes   = 17,280,000 × 2,304
+                    = 39,813,120,000 bytes
+                    ≈ 39.81 GB ≈ 37.08 GiB
 ~~~
 
-Giả định stream luôn nhận đủ 200 events/s trong cửa sổ 24 giờ; nếu traffic có burst, phải tích phân bytes theo từng khoảng chứ không lấy một trung bình làm giới hạn trên.
+This assumes the stream receives 200 events/s continuously across the 24-hour window; if traffic bursts, integrate bytes over each interval rather than using a single average as an upper bound.
 
-### 3.3. Stream retention theo byte
+### 3.3. Stream: Byte-Based Retention
 
-RabbitMQ streams hỗ trợ `x-max-age` và `x-max-length-bytes` (hoặc policy tương ứng). Khi cấu hình cả hai, log được dọn khi vượt điều kiện retention, **theo các segments**.
+RabbitMQ streams support `x-max-age` and `x-max-length-bytes` (or equivalent policies). When both are set, logs are trimmed when either retention condition is exceeded, **by whole segments**.
 
-Mô hình gần đúng ở trạng thái ổn định:
+Steady-state approximation:
 
 \[
 B_{\text{stream,logical}} \approx
 \min(W_{\text{logical}}\times T_{\text{age}},B_{\text{max-length}})
 \]
 
-**Không hiểu `min(...)` là hard disk quota chính xác:** RabbitMQ xóa **cả segments**, không xóa từng record; phải giữ ít nhất một segment có message. Segment hiện hành, chunk, indexes, offset tracking và thời gian background cleanup làm kích thước vật lý vượt mô hình. `max-length-bytes` áp dụng cho **một stream logic**, không phải tổng byte của cả ba replicas.
+**Do not interpret `min(...)` as an exact hard disk quota:** RabbitMQ deletes **entire segments**, not individual records, and must keep at least one segment containing messages. The active segment, chunks, indexes, offset tracking, and background cleanup timing cause physical size to exceed the formula. `max-length-bytes` applies to **one logical stream**, not the combined bytes across all three replicas.
 
-Ví dụ một stream đặt:
+Example stream settings:
 
 ~~~text
 x-max-age             = 7D
-x-max-length-bytes    = 50.000.000.000
-x-stream-max-segment-size-bytes = 500.000.000 (mẫu)
+x-max-length-bytes    = 50,000,000,000
+x-stream-max-segment-size-bytes = 500,000,000 (sample)
 ~~~
 
-Nếu tốc độ tạo log tương đương 15 GB/ngày, retention theo tuổi cho phép 105 GB, nhưng ngưỡng dung lượng 50 GB sẽ chi phối. Tuy nhiên vẫn phải có thêm **segment slack, storage overhead và replica copies**. Nếu không đặt cả hai retention settings, stream có thể tiếp tục tăng đến khi đĩa cạn; việc consumer ACK không tự xóa record.
+If log generation is equivalent to 15 GB/day, age retention allows 105 GB, so the 50 GB size cap governs. Still, you must reserve space for **segment slack, storage overhead, and replica copies**. Without retention settings, a stream can grow until disk exhaustion; consumer ACKs do not delete records.
 
-## 4. Mỗi loại RabbitMQ resource lưu dữ liệu khác nhau
+## 4. Each RabbitMQ Resource Stores Data Differently
 
-| Đặc điểm | Classic queue 4.x | Quorum queue | Stream |
+| Characteristic | Classic Queue 4.x | Quorum Queue | Stream |
 | --- | --- | --- | --- |
-| Mô hình | Work queue không sao chép | Work queue với replicated Raft log | Replicated append-only log |
-| Khi consumer ACK | Message hết vòng đời logic | Message hết vòng đời logic; WAL/segments được compact sau | Record **vẫn tồn tại** đến khi retention xóa |
-| Replicas mặc định | 1 (không replicate) | Tùy queue members; thường hướng đến 3 | Tùy `x-initial-cluster-size`/replica set |
+| Model | Non-replicated work queue | Work queue with replicated Raft log | Replicated append-only log |
+| On consumer ACK | Message ends logical lifecycle | Message ends logical lifecycle; WAL/segments compact later | Record **still remains** until retention deletes it |
+| Default replicas | 1 (non-replicated) | Per queue members; commonly 3 | Per `x-initial-cluster-size`/replica set |
 | Storage | Queue index, per-queue/shared message store | WAL, segment files, snapshots, compaction | Log chunks/segments, indexes/filter/offset metadata |
-| Phụ thuộc tốc độ consumer | Quyết định backlog ready/unacked | Quyết định backlog và tốc độ reclaim log | Không trực tiếp quyết định retained log bytes |
-| Cấu hình tuổi | Message TTL/queue TTL, không tương đương stream retention | TTL, delivery limit, delayed/retry, DLX | `x-max-age` và `x-max-length-bytes` |
-| Cần dự toán | Peak unacked/ready backlog | Peak backlog × members + compaction/WAL spare | Retention window × replicas + segment spare |
+| Consumer-rate dependency | Determines ready/unacked backlog | Determines backlog and log reclaim speed | Does not directly govern retained log bytes |
+| Age controls | Message TTL/queue TTL, not equivalent to stream retention | TTL, delivery limit, delayed/retry, DLX | `x-max-age` and `x-max-length-bytes` |
+| Must provision for | Peak unacked/ready backlog | Peak backlog × members + compaction/WAL spare | Retention window × replicas + segment spare |
 
-### Classic queue: non-replicated, nhưng vẫn có disk overhead
+### Classic Queue: Non-Replicated, Still Has Disk Overhead
 
-Classic queues 4.x dùng storage implementation v2 với on-disk index, per-queue message store cho message nhỏ và shared message store cho message lớn. **Classic durable queue chỉ có dữ liệu trên node sở hữu**, dù nó nằm trong cluster ba node. Shared store có thể tối ưu khi nhiều queues trên cùng vhost/node tham chiếu cùng message, nhưng không được áp dụng như hệ số giảm chung cho mọi topology.
+Classic queues in 4.x use storage v2 with an on-disk index, a per-queue message store for small messages, and a shared message store for large messages. **A classic durable queue stores data only on its owning node**, even inside a three-node cluster. The shared store can optimize space when multiple queues on the same vhost/node reference the same message, but it must not be applied as a universal reduction factor across all topologies.
 
-**Durable + persistent message** và publisher confirms là điều kiện quan trọng về data safety, nhưng không có bản sao cluster để tự khôi phục nếu **ổ đĩa node sở hữu bị mất**.
+**Durable + persistent messages** and publisher confirms are critical for data safety, yet there is no cluster replica to recover automatically if **the owning node's disk is lost**.
 
-### Quorum queue: Raft WAL và compaction
+### Quorum Queue: Raft WAL and Compaction
 
-Quorum queue giữ log cho các operations như enqueue, ACK; trên node có shared WAL cùng các segment files cho mỗi queue member. Dữ liệu của message chưa ACK và những entries log chưa compact có thể chiếm disk **lớn hơn** `live payload × replicas`.
+Quorum queues record operations such as enqueue and ACK in logs; each node has a shared WAL plus segment files per queue member. Unacked message data and uncompacted log entries can occupy **more disk** than `live payload × replicas`.
 
-RabbitMQ 4.3 cải tiến Raft log compaction: có thể thu hồi các segment không còn live entries và hợp nhất những segment thưa qua background major compaction, kể cả khi ACK không theo thứ tự. **Disk footprint vẫn không giảm ngay tức thì** sau khi consumer ACK; phải để headroom cho WAL rotation, snapshots, compaction, copy-on-write, replica catch-up và cả message còn pending at-least-once dead-lettering.
+RabbitMQ 4.3 improved Raft log compaction: it can reclaim segments with no live entries and merge sparse segments via background major compaction, even with out-of-order ACKs. **Disk footprint still does not drop instantaneously** after consumer ACKs; allow headroom for WAL rotation, snapshots, compaction, copy-on-write, replica catch-up, and messages pending at-least-once dead-lettering.
 
-**Với payload lớn (cỡ MiB)**, overhead và write amplification có thể cao. RabbitMQ khuyến nghị dư đĩa đáng kể và cân nhắc gửi metadata/URL đến object storage thay vì nhét file lớn nguyên vẹn vào quorum messages.
+**With large payloads (MiB scale)**, overhead and write amplification can be high. RabbitMQ recommends generous disk headroom and considering sending metadata/URLs to object storage instead of stuffing whole large files into quorum messages.
 
-### Stream: retention là giới hạn log, không phải “queue tự rỗng”
+### Stream: Retention Is a Log Limit, Not "Self-Emptying Queue"
 
-Streams luôn durable, giữ log theo `max-age`/`max-length-bytes` và dọn **segment cũ**. Default stream segment size trong tài liệu hiện hành là **500.000.000 bytes** trừ khi cấu hình khác; mỗi replica giữ files của stream trên node thành viên. Offset tracking được broker lưu cũng chiếm không gian.
+Streams are always durable, retain logs by `max-age`/`max-length-bytes`, and clean up **old segments**. Default stream segment size in current documentation is **500,000,000 bytes** unless configured otherwise; each replica keeps stream files on its member node. Broker-stored offset tracking also consumes space.
 
-Đừng lấy `messages_ready` của work queue để tính “số record chưa cần lưu” cho stream. Một consumer có thể đọc toàn bộ stream, nhưng đĩa vẫn chứa log tới khi retention được thực thi.
+Never use `messages_ready` of a work queue to estimate "remaining unstored records" for a stream. A consumer can read the entire stream, yet disk still holds the log until retention triggers.
 
-## 5. Từ logic sang vật lý: nhân số bản sao đúng chỗ
+## 5. From Logical to Physical: Multiply Replicas in the Right Places
 
-Với mỗi tài nguyên `i`:
+For each resource `i`:
 
 \[
 B_{\text{replicated},i} \approx B_{\text{logical},i}\times R_i
 \]
 
-Tổng byte thô cả cluster:
+Raw cluster-wide bytes:
 
 \[
 B_{\text{raw,cluster}}\approx
 \sum_{i=1}^{n} B_{\text{logical},i}\times R_i
 \]
 
-Đây là **số byte live data quy đổi sang replicas**, chưa có overhead và spare capacity. Nếu một event được route tới một quorum work queue và một stream, có **hai tài nguyên độc lập**, phải tính **cả hai**, rồi mới nhân replication factor của từng tài nguyên.
+This is **live data bytes scaled by replicas**, before overhead and spare capacity. If an event routes to one quorum work queue and one stream, those are **two independent resources**: compute **both**, then multiply each by its own replication factor.
 
-### 5.1. Không lấy số RabbitMQ nodes làm số replicas
+### 5.1. Do Not Equate RabbitMQ Node Count with Replica Count
 
-| Cluster | Resource | Membership thật | Replication factor để tính |
+| Cluster | Resource | Actual Membership | Replication Factor to Use |
 | --- | --- | --- | ---: |
-| 3 nodes A/B/C | Classic queue ở B | B | 1 |
-| 3 nodes A/B/C | Quorum queue trên A/B/C | A, B, C | 3 |
-| 5 nodes A/B/C/D/E | Quorum queue trên A/B/C | A, B, C | 3, **không phải 5** |
-| 5 nodes A/B/C/D/E | Stream chỉ có A/C/E | A, C, E | 3 |
-| 3 nodes A/B/C | Stream trên A/B/C | A, B, C | 3 |
+| 3 nodes A/B/C | Classic queue on B | B | 1 |
+| 3 nodes A/B/C | Quorum queue on A/B/C | A, B, C | 3 |
+| 5 nodes A/B/C/D/E | Quorum queue on A/B/C | A, B, C | 3, **not 5** |
+| 5 nodes A/B/C/D/E | Stream only on A/C/E | A, C, E | 3 |
+| 3 nodes A/B/C | Stream on A/B/C | A, B, C | 3 |
 
-**Quan trọng:** cấu hình `x-quorum-initial-group-size=3` hoặc `x-initial-cluster-size=3` là yêu cầu ở thời điểm declare, không tự chứng minh tất cả members đã tồn tại, healthy và đang đồng bộ. Dùng trạng thái RabbitMQ thực tế để xác minh.
+**Important:** `x-quorum-initial-group-size=3` or `x-initial-cluster-size=3` is a declaration-time request, not proof that all members exist, are healthy, and are in sync. Use actual RabbitMQ state to verify.
 
 ~~~bash
-# Đọc trạng thái queue/stream trong vhost lab:
+# Inspect queue/stream state in the lab vhost:
 rabbitmqctl list_queues -p capacity-lab \
   name type messages_ready messages_unacknowledged consumers
 
 rabbitmq-queues quorum_status -p capacity-lab orders.capacity.quorum.q
 rabbitmq-streams stream_status -p capacity-lab orders.capacity.stream
 
-# Xác minh cluster có đúng những node cần thiết:
+# Verify the cluster has the expected nodes:
 rabbitmq-diagnostics cluster_status
 ~~~
 
-Nếu chỉ có **một** quorum member trên một cluster một node, dữ liệu vẫn thuộc một queue kiểu quorum nhưng **không chịu được sự cố mất node**. Không được nhân ba khi lập dự toán vì tên queue chứa từ `quorum`.
+If a quorum queue has only **one** member on a single-node cluster, the data belongs to a quorum-typed queue yet **cannot survive a node failure**. Do not multiply by three in a budget simply because the queue name contains `quorum`.
 
-### 5.2. Phải tính theo từng node, không chỉ chia tổng cluster
+### 5.2. Calculate Per Node, Not Just Cluster Total Divided by N
 
-Giả sử có ba RabbitMQ nodes A/B/C:
+Suppose there are three RabbitMQ nodes A/B/C:
 
 ~~~mermaid
 flowchart TB
@@ -316,7 +316,7 @@ flowchart TB
     ST --> C
 ~~~
 
-Nếu mỗi resource có **một replica trên mỗi node**, dung lượng data thô sẽ gần giống nhau. Nhưng trong một cluster có **nhiều** quorum queues/streams, placement có thể lệch: A giữ 20 members, B giữ 11, C giữ 9. Khi đó:
+If every resource has **one replica on every node**, raw data per node is similar. In a cluster with **many** quorum queues/streams, placement can skew: A holds 20 members, B holds 11, C holds 9. Then:
 
 \[
 B_{\text{raw,node }j}\approx
@@ -324,30 +324,30 @@ B_{\text{raw,node }j}\approx
 B_{\text{logical},i}
 \]
 
-Không có phép chia `B_cluster / số node` nào đúng nếu replicas của các resources không phân bố đều. Trong sizing production hãy lưu một **bảng member-placement** có resource, replica count, node names, phân bổ bytes và tốc độ disk I/O.
+Dividing `B_cluster / node_count` is wrong whenever resource replicas are unevenly placed. In production sizing, maintain a **member-placement table** listing resource, replica count, node names, byte allocation, and disk I/O rate.
 
-| Resource | Data logic | Members | Ước lượng node A | Node B | Node C |
+| Resource | Logical Data | Members | Node A Est. | Node B | Node C |
 | --- | ---: | --- | ---: | ---: | ---: |
-| `orders.work.quorum` | 2,49 GB | A/B/C | 2,49 GB | 2,49 GB | 2,49 GB |
-| `orders.events.stream` | 39,81 GB | A/B/C | 39,81 GB | 39,81 GB | 39,81 GB |
-| `notifications.classic` | 8 GB | A | 8,00 GB | 0 | 0 |
-| **Tổng raw** | — | — | **50,30 GB** | **42,30 GB** | **42,30 GB** |
+| `orders.work.quorum` | 2.49 GB | A/B/C | 2.49 GB | 2.49 GB | 2.49 GB |
+| `orders.events.stream` | 39.81 GB | A/B/C | 39.81 GB | 39.81 GB | 39.81 GB |
+| `notifications.classic` | 8 GB | A | 8.00 GB | 0 | 0 |
+| **Total raw** | — | — | **50.30 GB** | **42.30 GB** | **42.30 GB** |
 
-Node A là rủi ro trước dù tổng cluster còn dư. Nếu có node A chứa classic queue, mất node ấy không được các node khác tự phục hồi dữ liệu queue chỉ bằng shared metadata.
+Node A hits risk first even though cluster total has spare room. If Node A holds a classic queue, losing Node A will not automatically recover that queue's data from peer nodes via shared metadata alone.
 
-### 5.3. Tại sao nhân replica không bằng số message gửi trên network?
+### 5.3. Why Replica Copies Do Not Equal Network Messages
 
-Mỗi lần publish vào exchange có thể nhân bản vào nhiều queues (routing fan-out), và mỗi queue/stream lại nhân bản bằng cơ chế storage riêng. Cần phân biệt:
+Each publish to an exchange can fan out to multiple queues (routing fan-out), and each queue/stream replicates via its own storage mechanism. Distinguish:
 
 \[
 \text{Event fanout copies} \ne \text{Quorum/stream replica copies}
 \]
 
-Ví dụ một event được route tới **2 quorum queues** (mỗi queue 3 members) và **1 stream** (3 replicas). Mô hình raw upper bound có thể chứa **9 copies logic** của payload, không phải 3. Nhưng actual disk có thể khác do shared stores, metadata, WAL và compression/chunking. Đừng lập công thức `cluster_nodes × fanout × retention` cho mọi topology khi thời gian giữ của từng queue khác nhau.
+For example, an event routed to **2 quorum queues** (3 members each) and **1 stream** (3 replicas) has a raw upper-bound model of **9 logical copies** of the payload, not 3. Actual disk usage may differ due to shared stores, metadata, WAL, and compression/chunking. Never build a blanket formula like `cluster_nodes × fanout × retention` when each queue has a different retention lifetime.
 
-## 6. Hệ số lưu trữ, reserve và mục tiêu sử dụng đĩa
+## 6. Storage Factor, Reserves, and Target Disk Utilization
 
-Công thức cấp dung lượng per-node là:
+Per-node disk provisioning formula:
 
 \[
 C_{\text{node}}\gtrsim
@@ -357,32 +357,32 @@ C_{\text{node}}\gtrsim
 \right)
 \]
 
-Trong đó:
+Where:
 
-- `B_raw,node`: byte live data theo replica membership thực tế.
-- `K_storage`: hệ số đo từ disk footprint thực tế, bao gồm index/WAL/snapshots/compaction/segment slack; ví dụ **1,30** chỉ là giả định bài lab.
-- `U_target`: tỷ lệ lấp đầy tối đa muốn chạm khi **đang ở peak**; ví dụ **0,70** tức không vượt 70%.
-- `B_reserve,absolute`: mức **dung lượng trống tối thiểu** cần duy trì cho recovery, compaction, OS hoặc mục tiêu vận hành.
+- `B_raw,node`: live data bytes based on actual replica membership.
+- `K_storage`: factor measured from real disk footprint, covering index/WAL/snapshots/compaction/segment slack; **1.30** is merely a lab assumption.
+- `U_target`: maximum utilization ratio at **peak**; e.g., **0.70** means not exceeding 70%.
+- `B_reserve,absolute`: **minimum free space** required for recovery, compaction, OS, or operational goals.
 
-**Không cộng dự phòng hai lần.** Nếu chọn target 70%, công thức `B / 0,7` đã để lại 30% không gian **chưa sử dụng**. Thành phần `max(...)` giúp kiểm tra đồng thời mức dự phòng theo tỷ lệ và một mức tuyệt đối, không cộng thẳng thêm 30% vào kết quả rồi lại chia 0,7.
+**Do not double-count reserves.** Choosing a 70% target via `B / 0.7` already leaves 30% **unused** space. The `max(...)` checks both the proportional reserve and an absolute floor—do not add another 30% on top and then divide by 0.7.
 
-### 6.1. Overhead factor chỉ là giả định khi chưa đo
+### 6.1. Overhead Factors Are Assumptions Until Measured
 
-| Thành phần | Có thể làm tăng footprint vì sao? |
+| Component | Why Footprint Can Increase |
 | --- | --- |
-| Classic queue index/message store | Entry metadata, index segment, shared-store files chưa reclaim |
-| Quorum WAL/segments | Enqueue/ACK operations, log compaction chưa xong |
-| Quorum snapshots/checkpoints | Tạo, ghi và thay thế snapshot |
-| Stream segments/chunks | Dọn theo segment, current segment chưa đủ tuổi/size |
+| Classic queue index/message store | Entry metadata, index segments, unreclaimed shared-store files |
+| Quorum WAL/segments | Enqueue/ACK operations, pending log compaction |
+| Quorum snapshots/checkpoints | Creating, writing, and replacing snapshots |
+| Stream segments/chunks | Segment-level cleanup; active segment not yet eligible by age/size |
 | Stream offset/filter metadata | Offset tracking, index, filter files |
-| Retry/DLQ | Event còn tồn tại trong nhiều resources hoặc pending dead-letter |
-| Replication catch-up | Node/replica mới cần sao chép lại dữ liệu |
-| Backup/snapshot tại volume | Có thể cần dung lượng **ngoài** active broker data |
-| File system/data partition | Metadata, log files và tác vụ bảo trì |
+| Retry/DLQ | Events living across multiple resources or pending dead-lettering |
+| Replication catch-up | New/recovering node/replica copying data |
+| Volume backups/snapshots | May require capacity **outside** active broker data |
+| Filesystem/data partition | Metadata, log files, and maintenance overhead |
 
-Không có hệ số chung RabbitMQ công bố đúng cho mọi trường hợp, ví dụ “quorum luôn tốn 1,25 lần payload”. Với message nhỏ, metadata tỷ lệ cao; với message rất lớn, throughput và compaction biến động khác; stream có segment slack riêng.
+There is no universal factor published by RabbitMQ that holds for every case, such as "quorum always costs 1.25× payload". For small messages, metadata ratio is high; for very large messages, throughput and compaction behave differently; streams have distinct segment slack.
 
-**Quy trình thực tế:** lấy mức disk used trước benchmark, bơm một tập workload đại diện, giữ đúng retention/backlog và đợi ổn định/compaction, sau đó tính:
+**Practical procedure:** record disk used before a benchmark, inject a representative workload, maintain target retention/backlog and wait for steady state/compaction, then calculate:
 
 \[
 K_{\text{measured}}=
@@ -390,169 +390,169 @@ K_{\text{measured}}=
 {\Delta\text{logical live payload bytes on this node}}
 \]
 
-Nếu numerator và denominator bao gồm nhiều resources, phải chú thích rõ. Chạy cùng RabbitMQ release, queue type, storage volume và traffic distribution để số đo có ý nghĩa. Đừng dùng kết quả của stream áp vào quorum queue.
+If numerator and denominator span multiple resources, annotate clearly. Run on the same RabbitMQ release, queue type, storage volume, and traffic distribution for valid numbers. Do not apply a stream's factor to a quorum queue.
 
-### 6.2. Dự trữ cho disk alarm
+### 6.2. Reserving Space for Disk Alarms
 
-RabbitMQ có **disk free alarm**: khi dung lượng trống dưới `disk_free_limit`, broker **chặn các kết nối publisher** để giảm nguy cơ hết disk. Giá trị mặc định có thể quá thấp so với production; nên đặt ngưỡng có ý nghĩa so với throughput, disk speed, memory và thời gian vận hành cần để phản ứng.
+RabbitMQ enforces a **disk free alarm**: when free space falls below `disk_free_limit`, the broker **blocks publisher connections** to reduce the risk of running out of disk. The default value can be far too low for production; set a meaningful threshold relative to throughput, disk speed, memory, and operational response time.
 
-Ví dụ một cấu hình:
+Example configuration:
 
 ~~~ini
-# rabbitmq.conf trên RabbitMQ lab; lựa chọn 10 GiB là ví dụ.
+# rabbitmq.conf on lab RabbitMQ; 10 GiB choice is illustrative.
 disk_free_limit.absolute = 10GB
 ~~~
 
-Trên phiên bản RabbitMQ cần cú pháp size đúng theo tài liệu/config parser thực tế (các ví dụ chính thức dùng `1GB` hoặc giá trị bytes). Khi disk alarm kích hoạt, publishers có thể bị block dù consumer/monitoring vẫn hoạt động, không phải broker “đang crash và mất message” ngay lập tức.
+Check the exact size syntax for your RabbitMQ version's config parser (official examples use `1GB` or byte values). When a disk alarm triggers, publishers may be blocked while consumers/monitoring keep running—the broker does not immediately "crash and lose messages".
 
-**Headroom phải lớn hơn watermark.** Nếu một volume data 100 GB đang dùng 98 GB, một `disk_free_limit` 10 GB đã kích hoạt alarm; hệ thống không được thiết kế để “tiêu thụ sạch 100 GB”. Đồng thời disk alarm **không thay thế** quota/filesystem: dưới write spike rất lớn, disk có thể hết trước vòng kiểm tra tiếp theo.
+**Headroom must exceed the watermark.** If a 100 GB data volume already uses 98 GB, a 10 GB `disk_free_limit` immediately triggers an alarm; systems are not designed to "consume all 100 GB". Nor does the disk alarm replace filesystem quotas: under extreme write spikes, disk can fill before the next check cycle.
 
-Để chọn reserve thực:
+To choose a realistic reserve:
 
-1. Xác định peak write bytes/s cho **từng node**, gồm replication, file compaction và những workload khác.
-2. Chọn khoảng thời gian phản ứng đủ để on-call tăng volume/giảm ingress/khôi phục consumer.
-3. Tính lượng disk có thể tăng trong khoảng ấy, cộng WAL/segment/snapshot/catch-up overhead.
-4. Đặt `disk_free_limit` ở mức giúp publisher block trước khi không còn không gian an toàn.
-5. Đặt **alert sớm hơn** ngưỡng RabbitMQ: ví dụ free dưới 25%, hoặc dự báo free disk sẽ chạm watermark trong 60 phút.
+1. Determine peak write bytes/s **per node**, including replication, compaction, and co-located workloads.
+2. Choose a response window long enough for on-call to expand volumes, throttle ingress, or restore consumers.
+3. Calculate potential disk growth over that window plus WAL/segment/snapshot/catch-up overhead.
+4. Set `disk_free_limit` so publishers block before safe space is exhausted.
+5. Configure **earlier alerts** ahead of RabbitMQ's threshold: e.g., free < 25%, or predicted free disk hitting the watermark within 60 minutes.
 
-### 6.3. Tính cả IO throughput, không chỉ capacity
+### 6.3. Size I/O Throughput Too, Not Just Capacity
 
-Với logical ingress `λ×S`, replication factor `R`:
+With logical ingress `λ×S` and replication factor `R`:
 
 \[
 \text{Replicated input bytes/s}\approx
 \lambda\times S_{\text{effective}}\times R
 \]
 
-Đây là **ước lượng lưu lượng payload phải ghi qua replicas**, không phải số byte I/O chính xác: WAL, index, compaction, replication protocol, fsync, OS page cache, batching và readers còn tạo read/write amplification.
+This is an **estimate of payload bytes written across replicas**, not exact disk I/O bytes: WAL, indexes, compaction, replication protocol, fsync, OS page cache, batching, and readers add read/write amplification.
 
-Trong ví dụ 200 message/s, 2.304 bytes/message, 3 replicas:
+For 200 messages/s, 2,304 bytes/message, 3 replicas:
 
 ~~~text
-Một resource:
-200 × 2.304 × 3 = 1.382.400 B/s ≈ 1,38 MB/s (raw replicated payload)
+One resource:
+200 × 2,304 × 3 = 1,382,400 B/s ≈ 1.38 MB/s (raw replicated payload)
 
-Hai resources, quorum + stream độc lập:
-2 × 1.382.400 = 2.764.800 B/s ≈ 2,76 MB/s trên toàn cluster
+Two independent resources, quorum + stream:
+2 × 1,382,400 = 2,764,800 B/s ≈ 2.76 MB/s cluster-wide
 ~~~
 
-Storage cần đủ **IOPS, throughput, latency và capacity**. SSD/NVMe thường phù hợp hơn với quorum/streams có nhiều writes, nhưng benchmark với confirms, number of queues, message sizes và replication thật trước khi lựa chọn volume.
+Storage must have adequate **IOPS, throughput, latency, and capacity**. SSD/NVMe generally fits write-heavy quorum/stream workloads better, yet always benchmark with real confirms, queue counts, message sizes, and replication before finalizing volume specs.
 
-## 7. Case study hoàn chỉnh: quorum backlog 90 phút + stream retention 24 giờ
+## 7. Complete Case Study: 90-Minute Quorum Backlog + 24-Hour Stream Retention
 
-Một hệ thống thương mại điện tử gửi mỗi `order.created` vào **hai destinations riêng**:
+An e-commerce system routes each `order.created` event to **two separate destinations**:
 
-- `orders.work.quorum.q`: Inventory xử lý work queue quan trọng; thiết kế chịu lỗi DB/ngừng consumer **90 phút**, số replica **3**.
-- `orders.events.stream`: Analytics đọc lại event trong **24 giờ**, số replica **3**; consumer đọc không xóa record khỏi log.
+- `orders.work.quorum.q`: critical Inventory work queue; designed to survive **90 minutes** of DB/consumer outage, replica count **3**.
+- `orders.events.stream`: Analytics replays events for **24 hours**, replica count **3**; consumer reads do not delete records from the log.
 
-Giả sử cả hai có **đúng ba members trên ba RabbitMQ nodes A/B/C** và mỗi node chứa một member của mỗi resource.
+Assume both have **exactly three members across three RabbitMQ nodes A/B/C**, and each node holds one member of each resource.
 
-### 7.1. Tập giả định để học viên có thể tái tính
+### 7.1. Assumption Set for Reproducibility
 
-| Biến | Giá trị | Nguồn/ý nghĩa |
+| Variable | Value | Source / Meaning |
 | --- | ---: | --- |
-| Ingress vào **mỗi** resource | 200 message/s | Cùng event được exchange fan-out đến cả quorum + stream |
-| Body trung bình | 2.048 B | 2 KiB sau serialization |
-| Headers/properties trung bình | 256 B | Đã đo hoặc lấy làm giả định lab |
-| Effective average | **2.304 B** | Payload + metadata app |
-| Quorum backlog cao nhất | **5.400 s** | DB/consumer down 90 phút |
+| Ingress to **each** resource | 200 messages/s | Same event fanned out by exchange to quorum + stream |
+| Average body | 2,048 B | 2 KiB after serialization |
+| Average headers/properties | 256 B | Measured or lab assumption |
+| Effective average | **2,304 B** | Payload + app metadata |
+| Max quorum backlog | **5,400 s** | 90-minute DB/consumer outage |
 | Quorum members | **3** | A/B/C |
-| Stream retention | **86.400 s** | 24 giờ |
+| Stream retention | **86,400 s** | 24 hours |
 | Stream replicas | **3** | A/B/C |
-| `K_storage` giả định | **1,30** | WAL/index/segments/compaction/spare nội bộ (cần đo lại) |
-| `U_target` | **70%** | Đỉnh sử dụng disk volume |
-| Phân bổ | Đều | Mỗi resource có một member trên mỗi node |
+| Assumed `K_storage` | **1.30** | Internal WAL/index/segments/compaction/spare (must be re-measured) |
+| `U_target` | **70%** | Peak disk volume utilization |
+| Placement | Balanced | Each resource has one member on each node |
 
 ~~~mermaid
 flowchart LR
     P["Orders Publisher<br/>200 events/s"] --> X{"orders.events.x"}
-    X --> QQ[("orders.work.quorum.q<br/>backlog 90 phút")]
-    X --> ST[("orders.events.stream<br/>retention 24 giờ")]
+    X --> QQ[("orders.work.quorum.q<br/>90-minute backlog")]
+    X --> ST[("orders.events.stream<br/>24-hour retention")]
     QQ --> Q3["3 × replicated members<br/>A/B/C"]
     ST --> S3["3 × replicated log<br/>A/B/C"]
 ~~~
 
-### 7.2. Bước 1 — Tính số message/record và bytes logic
+### 7.2. Step 1 — Compute Message/Record Counts and Logical Bytes
 
-**Quorum queue trong sự cố:** 
-
-~~~text
-N_quorum_peak = 200 × 5.400 = 1.080.000 message
-B_quorum_logic = 1.080.000 × 2.304 = 2.488.320.000 B
-               = 2,48832 GB ≈ 2,3175 GiB
-~~~
-
-**Stream với retention 24 giờ:**
+**Quorum queue during incident:**
 
 ~~~text
-N_stream = 200 × 86.400 = 17.280.000 record
-B_stream_logic = 17.280.000 × 2.304 = 39.813.120.000 B
-               = 39,81312 GB ≈ 37,08 GiB
+N_quorum_peak = 200 × 5,400 = 1,080,000 messages
+B_quorum_logic = 1,080,000 × 2,304 = 2,488,320,000 B
+               = 2.48832 GB ≈ 2.3175 GiB
 ~~~
 
-**Tổng logic live data của cả hai tài nguyên:**
+**Stream with 24-hour retention:**
 
 ~~~text
-B_logic_total = 2.488.320.000 + 39.813.120.000
-              = 42.301.440.000 B = 42,30144 GB
+N_stream = 200 × 86,400 = 17,280,000 records
+B_stream_logic = 17,280,000 × 2,304 = 39,813,120,000 B
+               = 39.81312 GB ≈ 37.08 GiB
 ~~~
 
-### 7.3. Bước 2 — Nhân số bản sao của từng tài nguyên
+**Combined logical live data across both resources:**
 
 ~~~text
-Quorum physical raw  = 2.488.320.000 × 3
-                     = 7.464.960.000 B ≈ 7,46 GB
-Stream physical raw  = 39.813.120.000 × 3
-                     = 119.439.360.000 B ≈ 119,44 GB
-
-Cluster physical raw = 126.904.320.000 B ≈ 126,90 GB
-Raw per node         = 42.301.440.000 B ≈ 42,30 GB
+B_logic_total = 2,488,320,000 + 39,813,120,000
+              = 42,301,440,000 B = 42.30144 GB
 ~~~
 
-Nếu vì cấu hình stream chỉ có **hai replicas**, phải thay `R_stream=2`, không nhân theo ba nodes của cluster. Tuy nhiên hai members không chịu được mất một member mà vẫn duy trì majority theo mô hình quorum, nên đây không phải cách cắt capacity hợp lý nếu SLO HA yêu cầu chịu lỗi node.
-
-### 7.4. Bước 3 — Thêm overhead và quy hoạch dung lượng
+### 7.3. Step 2 — Multiply by Each Resource's Replica Count
 
 ~~~text
-Raw per node               = 42,30144 GB
-Operational footprint      = 42,30144 × 1,30
-                           = 54,991872 GB/node
+Quorum physical raw  = 2,488,320,000 × 3
+                     = 7,464,960,000 B ≈ 7.46 GB
+Stream physical raw  = 39,813,120,000 × 3
+                     = 119,439,360,000 B ≈ 119.44 GB
 
-Required provisioned disk  = 54,991872 / 0,70
-                           ≈ 78,56 GB/node
+Cluster physical raw = 126,904,320,000 B ≈ 126.90 GB
+Raw per node         = 42,301,440,000 B ≈ 42.30 GB
 ~~~
 
-**Dự toán khởi điểm:** chọn tối thiểu khoảng **80 GB usable data volume mỗi node** trong điều kiện giả định; thực tế nên cân nhắc **100 GB/node hoặc hơn** để có chỗ cho hệ điều hành/logs, tăng trưởng, compaction/catch-up, volume snapshots và SLA khôi phục của môi trường. `80 GB` là phép tính từ mô hình; **không phải đề xuất universal cho production**.
+If the stream were configured with only **two replicas**, you would use `R_stream=2` rather than multiplying by three cluster nodes. However, two members cannot lose one member and retain majority under quorum rules, so that is not a sensible way to trim capacity if HA SLOs require surviving a node loss.
 
-| Hạng mục | Per node | 3 nodes |
+### 7.4. Step 3 — Add Overhead and Provisioning Target
+
+~~~text
+Raw per node               = 42.30144 GB
+Operational footprint      = 42.30144 × 1.30
+                           = 54.991872 GB/node
+
+Required provisioned disk  = 54.991872 / 0.70
+                           ≈ 78.56 GB/node
+~~~
+
+**Initial estimate:** allocate at least roughly **80 GB usable data volume per node** under these assumptions; in practice consider **100 GB/node or more** to allow room for OS/logs, growth, compaction/catch-up, volume snapshots, and recovery SLAs. `80 GB` is a model output, **not a universal production recommendation**.
+
+| Item | Per Node | 3 Nodes |
 | --- | ---: | ---: |
-| Quorum raw live data | 2,49 GB | 7,46 GB |
-| Stream raw live data | 39,81 GB | 119,44 GB |
-| Raw tổng | **42,30 GB** | **126,90 GB** |
-| Sau `K_storage=1,30` | **54,99 GB** | **164,98 GB** |
-| Capacity theo 70% target | **78,56 GB** | **235,68 GB** |
-| Volume lab đề xuất thử | **100 GB/node** | **300 GB tổng provisioned** |
+| Quorum raw live data | 2.49 GB | 7.46 GB |
+| Stream raw live data | 39.81 GB | 119.44 GB |
+| Total raw | **42.30 GB** | **126.90 GB** |
+| After `K_storage=1.30` | **54.99 GB** | **164.98 GB** |
+| Capacity at 70% target | **78.56 GB** | **235.68 GB** |
+| Suggested lab trial volume | **100 GB/node** | **300 GB total provisioned** |
 
-Ở volume data **100 GB/node**, footprint 54,99 GB chiếm khoảng **55%** disk, trước những workload khác không nằm trong mô hình. Dư khoảng 45 GB là khoảng trống cho vận hành và tăng trưởng; **không** được xem tất cả là free space có thể tiêu thụ đến 0.
+With a **100 GB/node** data volume, a 54.99 GB footprint consumes about **55%** of disk before any unmodeled workloads. The remaining ~45 GB is operational and growth headroom; **do not** treat all of it as free space to burn down to 0.
 
-### 7.5. Khi nào kết quả này sai?
+### 7.5. When Does This Result Break Down?
 
-Mô hình cần tính lại nếu:
+Recompute the model if:
 
-- Ingress `λ` 200/s chỉ là trung bình, còn đỉnh kéo dài 2.000/s trong giờ sale.
-- Thông điệp thực tế có P99 payload 1 MiB hoặc headers rất lớn.
-- Analytics stream giữ 7 ngày thay vì 24 giờ, hoặc tạm tắt retention.
-- Fan-out thêm ba retries/DLQ/business queues mang cùng event.
-- Quorum queue chưa thực sự có ba members, hoặc node placement mất cân bằng.
-- Compaction lag ở một phiên bản broker/workload làm `K_storage=1,30` không đủ.
-- Một node đang phục hồi replica sau sự cố, cần đọc/ghi thêm cho catch-up.
-- Có topology mirror/shovel đưa thêm một bản event sang cluster khác, phải tính disk ở cả hai clusters.
+- Ingress `λ` of 200/s is only an average while sales peaks sustain 2,000/s.
+- Real messages have a P99 payload of 1 MiB or huge headers.
+- The analytics stream retains 7 days instead of 24 hours, or retention is temporarily disabled.
+- Fan-out adds three retries/DLQ/business queues carrying the same event.
+- The quorum queue does not actually have three members, or node placement is skewed.
+- Compaction lag on a broker version/workload makes `K_storage=1.30` insufficient.
+- A node is recovering replicas after an incident and needs extra read/write capacity for catch-up.
+- A mirror/shovel topology copies events to another cluster, requiring disk budgeting on both clusters.
 
-**Quy tắc sizing:** mô hình tính được là **baseline có thể giải thích**, không phải cam kết rằng disk usage thật sẽ dừng đúng con số đó.
+**Sizing rule:** the modeled figure is an **explainable baseline**, not a guarantee that real disk usage stops at that exact number.
 
-## 8. Bộ tính dung lượng bằng Java 17: per-resource và per-node
+## 8. Java 17 Capacity Calculator: Per-Resource and Per-Node
 
-Khi có nhiều queue/stream, cách an toàn hơn một công thức tổng là tính **mỗi resource** và đưa bản sao vào **đúng node member**. Lớp Java sau chạy độc lập, không cần RabbitMQ broker hoặc thư viện bên ngoài; nó nhận một danh sách workload mô phỏng và in dung lượng cluster/node.
+With many queues/streams, a safer approach than a single aggregate formula is calculating **per resource** and placing copies onto **exact member nodes**. The standalone Java class below requires no RabbitMQ broker or external libraries; it takes simulated workloads and prints cluster/node capacities.
 
 ~~~java
 import java.math.BigDecimal;
@@ -584,7 +584,7 @@ public final class RabbitMqDiskCapacityCalculator {
                 throw new IllegalArgumentException(
                     "Invalid capacity model input");
             }
-            // Các members của cùng resource phải khác node.
+            // Members of the same resource must be on distinct nodes.
             if (replicaNodes.stream().distinct().count()
                     != replicaNodes.size()) {
                 throw new IllegalArgumentException(
@@ -657,7 +657,7 @@ public final class RabbitMqDiskCapacityCalculator {
 }
 ~~~
 
-**Đầu ra kỳ vọng (xấp xỉ):**
+**Expected output (approximate):**
 
 ~~~text
 Orders quorum backlog 90 min: logical=2.49 GB, replicated=7.46 GB
@@ -668,56 +668,56 @@ Node C: raw=42.30 GB, footprint=54.99 GB, min_provisioned=78.56 GB
 Raw cluster total: 126.90 GB
 ~~~
 
-**Giới hạn của calculator:**
+**Calculator limitations:**
 
-- Các input là **average message rate và bytes** ổn định trong một cửa sổ; nó không tự mô phỏng burst theo thời gian.
-- `liveSeconds` là **worst-case backlog age** với queue hoặc retention window với stream, không phải TTL chung.
-- Không tự tính những dữ liệu đã chết nhưng chưa được WAL/segment compaction giải phóng; dùng `K_storage` đã hiệu chỉnh.
-- Không tự đặt giới hạn disk-free tuyệt đối; phải dùng thêm công thức `max(...)` ở phần 6 nếu cần minimum free space cố định.
-- Không tự phát hiện node members thật; operator phải đưa danh sách placement vào từ CLI/metrics.
-- Nó không đưa ra **IOPS, disk latency, network bandwidth hoặc RTO**; capacity đủ không có nghĩa hiệu năng đủ.
+- Inputs assume steady **average message rates and bytes** over a window; it does not simulate time-varying bursts.
+- `liveSeconds` represents **worst-case backlog age** for a queue or retention window for a stream, not a generic TTL.
+- Does not model dead data awaiting WAL/segment compaction; rely on calibrated `K_storage`.
+- Does not enforce an absolute disk-free floor; apply the `max(...)` formula in Section 6 if a fixed minimum free space is needed.
+- Does not auto-discover live node members; operators must supply placement lists from CLI/metrics.
+- Does not output **IOPS, disk latency, network bandwidth, or RTO**; sufficient capacity does not guarantee sufficient performance.
 
-### 8.1. Làm thế nào để đưa burst traffic vào calculator?
+### 8.1. How to Incorporate Burst Traffic into the Calculator
 
-Thay một cặp `(messagesPerSecond, liveSeconds)` bằng nhiều **time buckets**:
+Replace a single `(messagesPerSecond, liveSeconds)` pair with multiple **time buckets**:
 
 ~~~text
-00:00–00:30    200 msg/s × 1.800 s × S
-00:30–01:00  1.000 msg/s × 1.800 s × S
-01:00–01:30    300 msg/s × 1.800 s × S
+00:00–00:30    200 msg/s × 1,800 s × S
+00:30–01:00  1,000 msg/s × 1,800 s × S
+01:00–01:30    300 msg/s × 1,800 s × S
 ~~~
 
-Sau đó cộng:
+Then sum:
 
 \[
 B=\sum_k \lambda_k \times \Delta t_k \times S_k
 \]
 
-Đối với work queue, trừ số message **đã ACK** trong từng bucket, nhưng không để backlog nhỏ hơn 0. Đối với stream theo tuổi, lấy **những buckets còn nằm trong cửa sổ retention**, không trừ consumer ACK.
+For a work queue, subtract messages **ACKed** within each bucket without letting backlog go below 0. For an age-retained stream, include **buckets still inside the retention window**, without subtracting consumer ACKs.
 
-**Đừng dùng P99 message size × P99 messages/s × full retention** mà gọi đó là 99th percentile capacity: hai percentile có thể không đồng thời. Hãy lập kịch bản **reasonable worst case** từ traffic shape và message size distribution có liên hệ thực tế, rồi làm sensitivity analysis.
+**Do not multiply P99 message size × P99 messages/s × full retention** and call it 99th-percentile capacity: both percentiles may not coincide. Construct a **reasonable worst-case** scenario from realistic traffic shapes and message size distributions, then perform sensitivity analysis.
 
-### 8.2. Kích thước thay đổi tác động ra sao?
+### 8.2. How Input Changes Affect Capacity
 
-Với bài toán trên, các thay đổi độc lập có tác động:
+For the problem above, independent changes have the following impacts:
 
-| Điều thay đổi | Hệ quả chính | Cần tính lại |
+| Change | Primary Consequence | Must Recalculate |
 | --- | --- | --- |
-| Message body tăng từ 2 KiB lên 4 KiB, header vẫn 256 B | `S_effective` từ 2.304 lên 4.352 B, tăng khoảng **1,89 lần** | Quorum + stream bytes và write bandwidth |
-| Stream retention 24 h → 48 h | Raw stream bytes xấp xỉ **gấp đôi** nếu không bị size retention cắt trước | Stream per-replica data, segment reserve |
-| Quorum members 3 → 5 | Raw quorum replicated bytes xấp xỉ **×5/3** | Placement và majority; không nhân stream nếu stream vẫn 3 |
-| Consumer down 90 → 180 phút | Worst-case quorum backlog xấp xỉ **gấp đôi** | Queue peak + recovery drain time |
-| Fan-out sang thêm một queue | Tăng footprint của **queue mới** | Thời gian giữ và replicas riêng của queue đó |
-| Tăng ingress 200 → 400/s **liên tục** | Steady-state stream bytes/retention xấp xỉ gấp đôi | Cả disk, network, IO/CPU |
-| Một node thêm 10 classic queues lớn | Node đó có thêm data, các node khác không | Placement và disk alarm node hotspot |
+| Message body grows from 2 KiB to 4 KiB, headers stay 256 B | `S_effective` rises from 2,304 to 4,352 B (~**1.89×**) | Quorum + stream bytes and write bandwidth |
+| Stream retention 24 h → 48 h | Raw stream bytes roughly **double** unless capped by size retention | Per-replica stream data, segment reserve |
+| Quorum members 3 → 5 | Raw quorum replicated bytes roughly **×5/3** | Placement and majority; do not multiply stream if stream stays at 3 |
+| Consumer outage 90 → 180 minutes | Worst-case quorum backlog roughly **doubles** | Queue peak + recovery drain time |
+| Fan-out to one additional queue | Adds footprint of the **new queue** | That queue's own retention/age and replicas |
+| **Sustained** ingress 200 → 400/s | Steady-state stream bytes/retention roughly double | Disk, network, I/O/CPU |
+| One node adds 10 large classic queues | Only that node gains data | Placement and hotspot node disk alarms |
 
-Điểm quan trọng: **quorum members và stream replicas không nhất thiết cùng tăng**, vì mỗi tài nguyên có membership riêng.
+Key point: **quorum members and stream replicas do not have to scale together**, because each resource has independent membership.
 
-## 9. Khai báo topology lab để kiểm chứng phép tính
+## 9. Declaring a Lab Topology to Verify Calculations
 
-Để kiểm thử cùng một loại message được route vào **quorum queue** và **stream**, dùng Spring AMQP hoặc RabbitMQ Java Client. Ví dụ dưới đây áp dụng trên **cluster lab ba node thực sự** đã có vhost `capacity-lab` và account có quyền configure/write/read phù hợp.
+To test routing the same message into both a **quorum queue** and a **stream**, use Spring AMQP or the RabbitMQ Java Client. The example below targets a **real three-node lab cluster** with vhost `capacity-lab` and an account granted appropriate configure/write/read permissions.
 
-### 9.1. Java Client khai báo hai tài nguyên
+### 9.1. Java Client Declaring Both Resources
 
 ~~~java
 import com.rabbitmq.client.BuiltinExchangeType;
@@ -763,7 +763,7 @@ public final class CapacityLabTopology {
             stream.put("x-queue-type", "stream");
             stream.put("x-initial-cluster-size", 3);
             stream.put("x-max-age", "1D");
-            // Mức 100 GB/stream logic: chỉ là một retention guardrail.
+            // 100 GB logical per stream: merely a retention guardrail.
             stream.put("x-max-length-bytes", 100_000_000_000L);
             stream.put("x-stream-max-segment-size-bytes", 500_000_000);
 
@@ -784,11 +784,11 @@ public final class CapacityLabTopology {
 }
 ~~~
 
-Ví dụ cố ý có **một exchange fanout** để mỗi event được ghi tới hai destinations. Với queue đã tồn tại loại khác, RabbitMQ sẽ từ chối redeclare bằng `PRECONDITION_FAILED`; `x-queue-type` không phải một khóa policy thay đổi queue type in-place.
+The example intentionally uses a **fanout exchange** so every event goes to both destinations. If a queue already exists with a different type, RabbitMQ rejects redeclaration with `PRECONDITION_FAILED`; `x-queue-type` is not a policy key that converts queue types in place.
 
-**Không nhầm `x-max-length-bytes=100 GB` với tổng dung lượng vật lý:** với stream ba replicas, 100 GB logical stream log có thể tạo ~300 GB raw replicated data cộng segment/metadata overhead. Thiết lập này không bảo vệ cluster nếu chỉ cấp 50 GB cho mỗi node.
+**Do not confuse `x-max-length-bytes=100 GB` with total physical space:** on a three-replica stream, a 100 GB logical stream log can produce ~300 GB of raw replicated data plus segment/metadata overhead. This setting will not protect a cluster with only 50 GB provisioned per node.
 
-### 9.2. Spring AMQP khai báo topology tương đương
+### 9.2. Spring AMQP Declaring the Equivalent Topology
 
 ~~~java
 import org.springframework.amqp.core.BindingBuilder;
@@ -829,14 +829,14 @@ public class CapacityQueuesConfiguration {
 }
 ~~~
 
-Hai snippets là **hai cách tạo cùng topology**; **không chạy cùng lúc trên một queue đã có arguments khác**, vì có thể phát sinh precondition mismatch. Spring snippet không đặt `x-stream-max-segment-size-bytes` như Java snippet; muốn cùng arguments thì phải thêm tham số tương ứng trước khi queue được tạo, hoặc chỉ chạy một biến thể.
+Both snippets represent **two ways to create the same topology**; **do not run both against an existing queue with differing arguments**, or a precondition mismatch occurs. The Spring snippet omits `x-stream-max-segment-size-bytes` unlike the Java snippet; to match arguments, add it before the queue is created, or run only one variant.
 
-Production thường **provision topology tách khỏi runtime** để publisher/consumer không cần configure permissions. Trong mô hình sizing, topology và queue type phải là đầu vào đã được phê duyệt, không phụ thuộc một service startup vô tình khai báo classic queue với cấu hình mặc định.
+Production typically **provisions topology separately from runtime** so publishers/consumers do not need configure permissions. In sizing models, topology and queue types must be approved inputs rather than relying on service startup accidentally declaring default classic queues.
 
-### 9.3. Kiểm tra loại queue và số replicas thật
+### 9.3. Checking Actual Queue Types and Replica Counts
 
 ~~~bash
-# Xem RabbitMQ cluster, không giả định 3 containers là 1 cluster.
+# Inspect the RabbitMQ cluster; do not assume 3 containers equal 1 cluster.
 rabbitmq-diagnostics cluster_status
 
 rabbitmqctl list_queues -p capacity-lab \
@@ -849,9 +849,9 @@ rabbitmq-streams stream_status \
   -p capacity-lab orders.capacity.stream
 ~~~
 
-**Đặt riêng nguồn và đích khi benchmark:** một stream có retention dài vẫn giữ log khi quorum queue ACK hết, vì vậy không so sánh trực tiếp `messages_ready` của hai tài nguyên để kết luận dung lượng sẽ giống nhau.
+**Keep sources and destinations distinct when benchmarking:** a long-retention stream keeps its log even after a quorum queue ACKs everything, so never compare `messages_ready` across the two and assume equal disk usage.
 
-### 9.4. Producer mẫu cho phép đo bytes thực tế
+### 9.4. Sample Producer for Measuring Actual Bytes
 
 ~~~java
 import com.rabbitmq.client.Channel;
@@ -876,7 +876,7 @@ public final class CapacityLabPublisher {
         f.setUsername(user);
         f.setPassword(password);
 
-        // 2 KiB body; metadata properties có kích thước riêng.
+        // 2 KiB body; metadata properties have separate size.
         byte[] payload = new byte[2048];
         Arrays.fill(payload, (byte) 'A');
 
@@ -884,7 +884,7 @@ public final class CapacityLabPublisher {
                  f.newConnection("capacity-producer");
              Channel channel = connection.createChannel()) {
             channel.confirmSelect();
-            // Chỉ 1000 events, tránh vô tình bơm backlog khổng lồ.
+            // Only 1000 events, avoiding an accidental huge backlog.
             for (int i = 0; i < 1000; i++) {
                 channel.basicPublish(
                     "orders.capacity.x", "",
@@ -898,84 +898,84 @@ public final class CapacityLabPublisher {
 }
 ~~~
 
-Producer mẫu có message size không phản ánh **256 bytes headers/properties** của công thức vì `PERSISTENT_BASIC` có metadata tối thiểu. Nếu muốn kiểm chứng đúng giả định `2.304 bytes`, thêm các headers/IDs có **kích thước đo được**, sau đó đọc delta disk. Không dùng 1.000 messages nhỏ rồi ngoại suy nguyên xi sang production millions of events với payload/header distributions khác.
+This sample producer does not reflect the **256 bytes of headers/properties** in our formula because `PERSISTENT_BASIC` has minimal metadata. To verify the `2,304 bytes` assumption, add headers/IDs of **measurable size**, then read disk deltas. Never extrapolate directly from 1,000 small messages to tens of millions of production events with different payload/header distributions.
 
-**Publisher confirms** giúp xác định broker đã chấp nhận publish; chúng không chứng minh consumer đã ACK hoặc dữ liệu đã được compact. Khi đo disk footprint, phải phân biệt **đang ghi**, **backlog đã ổn định**, **sau consumer ACK**, **sau segment retention cleanup**.
+**Publisher confirms** establish that the broker accepted the publish; they do not prove consumers have ACKed or data has compacted. When measuring disk footprint, distinguish **while writing**, **steady backlog**, **post-consumer ACK**, and **post-segment retention cleanup**.
 
-## 10. Hiệu chỉnh mô hình bằng dữ liệu đĩa thật
+## 10. Calibrating the Model with Real Disk Data
 
-Đừng chọn `K_storage=1,30` cho production chỉ vì bài toán ví dụ có hệ số đó. Một bài capacity test cần tái hiện đúng **queue type, replica count, số resources, payload distribution, publish confirms, consumer ACK và retention**.
+Do not pick `K_storage=1.30` for production simply because the worked example used it. A capacity test must reproduce the real **queue type, replica count, resource count, payload distribution, publisher confirms, consumer ACKs, and retention**.
 
-### 10.1. Quy trình đo theo từng pha
+### 10.1. Phased Measurement Procedure
 
-1. **Chuẩn bị một cluster lab** với cùng RabbitMQ release, disk type/volume settings và vhost/queue types gần production.
-2. **Đo baseline**: dung lượng dùng trên filesystem chứa RabbitMQ data của **từng node** sau khi broker khởi động ổn định.
-3. **Ghi trong khi consumer tắt/chậm**: publish theo phân phối message-size và rates thực tế trong một cửa sổ được kiểm soát.
-4. **Xác nhận số messages** qua publisher confirms + queue counters; đo `messages_ready`, `messages_unacknowledged`, số stream records trong cửa sổ và actual per-node disk used.
-5. **Bật consumer drain**: ACK các work queue messages, đo bao lâu dữ liệu trên disk thực sự được reclaim. Đừng cho rằng footprint giảm ngay cùng thời điểm ACK.
-6. **Đợi stream retention thực thi**: tiếp tục publish hoặc chờ dọn segment cũ, đo kích thước vật lý và thời gian dọn.
-7. **Thử mất một node và cho replica catch-up**, đo disk write amplification và free space thấp nhất khi hệ thống phục hồi.
-8. **Tính `K_storage` theo từng queue type và workload**, cập nhật worksheet, rồi thêm headroom theo failure SLO.
+1. **Prepare a lab cluster** matching production RabbitMQ release, disk type/volume settings, and vhost/queue types.
+2. **Measure baseline:** used space on the filesystem holding RabbitMQ data on **each node** after clean startup.
+3. **Write while consumers are off/slow:** publish realistic message-size distributions and rates over a controlled window.
+4. **Verify message counts** via publisher confirms + queue counters; record `messages_ready`, `messages_unacknowledged`, stream record counts, and actual per-node disk used.
+5. **Enable consumer drain:** ACK work-queue messages and measure how long disk usage takes to reclaim. Never assume footprint drops simultaneously with ACKs.
+6. **Wait for stream retention enforcement:** continue publishing or wait for old segment deletion; measure physical size and cleanup timing.
+7. **Simulate a node failure and replica catch-up:** measure disk write amplification and lowest free space during recovery.
+8. **Compute `K_storage` per queue type and workload**, update the worksheet, and add headroom per failure SLOs.
 
-### 10.2. Thu thập từ RabbitMQ và hệ điều hành
+### 10.2. Collecting Data from RabbitMQ and OS
 
 ~~~bash
-# Trên mỗi RabbitMQ node của LAB (không chạy lệnh phá dữ liệu):
+# On each LAB RabbitMQ node (do not run destructive commands):
 rabbitmq-diagnostics status
 rabbitmq-diagnostics cluster_status
 
-# Quan sát số lượng và loại queue trong vhost:
+# Observe queue count and types in the vhost:
 rabbitmqctl list_queues -p capacity-lab \
   name type messages_ready messages_unacknowledged consumers
 
-# Thành viên replicated resource:
+# Replicated resource membership:
 rabbitmq-queues quorum_status \
   -p capacity-lab orders.capacity.quorum.q
 rabbitmq-streams stream_status \
   -p capacity-lab orders.capacity.stream
 
-# Nếu RabbitMQ chạy trên Linux, kiểm tra volume thực tế:
+# If RabbitMQ runs on Linux, check the actual volume:
 # df -h /var/lib/rabbitmq
 ~~~
 
-**Không xác định nơi RabbitMQ lưu database chỉ bằng cách đoán path `/var/lib/rabbitmq`:** deployments dùng containers, Kubernetes PVC, `RABBITMQ_MNESIA_DIR` hoặc cấu hình khác có thể đặt dữ liệu nơi khác. Tìm đúng data mount ở hạ tầng đã cấp quyền, sau đó đo usage của mount đó. Lệnh `df` báo **filesystem usable/free**, không chỉ bytes thuộc một queue; cần tính cả OS/filesystem overhead và workload chia sẻ mount.
+**Do not guess where RabbitMQ stores its database as `/var/lib/rabbitmq`:** container deployments, Kubernetes PVCs, `RABBITMQ_MNESIA_DIR`, or custom configurations may store data elsewhere. Locate the authorized data mount in your infrastructure and measure usage on that mount. `df` reports **usable/free filesystem space**, not only bytes belonging to one queue; account for OS/filesystem overhead and shared workloads on the mount.
 
-RabbitMQ Management UI không bảo đảm có **cột disk-bytes chính xác, nhất quán cho mọi queue type** để thay phép đo filesystem. Dùng broker metrics làm bối cảnh (message count, queue type, throughput, leader/replicas) và filesystem metrics để ghi nhận footprint thật.
+RabbitMQ Management UI does not guarantee an **exact, consistent disk-bytes column across all queue types** to replace filesystem measurement. Use broker metrics for context (message counts, queue types, throughput, leader/replicas) and filesystem metrics for true footprint.
 
-### 10.3. Prometheus metrics cho disk free và watermarks
+### 10.3. Prometheus Metrics for Disk Free and Watermarks
 
-Bật exporter trên node lab:
+Enable the exporter on lab nodes:
 
 ~~~bash
 rabbitmq-plugins enable rabbitmq_prometheus
 ~~~
 
-RabbitMQ có endpoint `/metrics` và `/metrics/detailed`; dưới nhóm metrics chi tiết:
+RabbitMQ exposes `/metrics` and `/metrics/detailed`; under detailed metric groups:
 
-| Metric | Nhóm `/metrics/detailed` | Ý nghĩa |
+| Metric | `/metrics/detailed` Family | Meaning |
 | --- | --- | --- |
-| `rabbitmq_detailed_disk_space_available_bytes` | `node_coarse_metrics` | Số byte free mà node thấy trên disk |
-| `rabbitmq_detailed_disk_space_available_limit_bytes` | `node_metrics` | Disk-free low watermark của node |
-| `rabbitmq_detailed_io_write_bytes_total` | `node_persister_metrics` | Bytes I/O write được broker thống kê |
-| `rabbitmq_detailed_io_read_bytes_total` | `node_persister_metrics` | Bytes I/O read được broker thống kê |
-| Queue ready/unacked | `queue_coarse_metrics` | Số lượng message chưa delivered/chưa ACK |
+| `rabbitmq_detailed_disk_space_available_bytes` | `node_coarse_metrics` | Free disk bytes seen by the node |
+| `rabbitmq_detailed_disk_space_available_limit_bytes` | `node_metrics` | Node's disk-free low watermark |
+| `rabbitmq_detailed_io_write_bytes_total` | `node_persister_metrics` | Disk write bytes reported by the broker |
+| `rabbitmq_detailed_io_read_bytes_total` | `node_persister_metrics` | Disk read bytes reported by the broker |
+| Queue ready/unacked | `queue_coarse_metrics` | Undelivered/unacked message counts |
 
-Các metric names/labels và endpoint families còn tùy RabbitMQ version/export mode. Xem **metrics thật trên cluster** trước khi viết alert. Scrape node/queue metrics vừa đủ để không tạo quá nhiều Prometheus series; `/metrics/per-object` có thể tốn tài nguyên trên cluster nhiều queues.
+Exact metric names, labels, and endpoint families vary by RabbitMQ version and export mode. Inspect **live metrics on your cluster** before writing alerts. Scrape node/queue metrics selectively to avoid Prometheus series explosion; `/metrics/per-object` can be expensive on clusters with many queues.
 
-Ví dụ Prometheus queries:
+Prometheus query examples:
 
 ~~~promql
-# Dung lượng disk free theo node (bytes).
+# Free disk space per node (bytes).
 rabbitmq_detailed_disk_space_available_bytes
 
-# Ngưỡng disk alarm theo node (bytes).
+# Disk alarm threshold per node (bytes).
 rabbitmq_detailed_disk_space_available_limit_bytes
 
-# Tốc độ disk writes (byte/s) theo node.
+# Disk write rate (bytes/s) per node.
 rate(rabbitmq_detailed_io_write_bytes_total[5m])
 ~~~
 
-Khi Prometheus đã có các series cùng nhãn `node`, có thể tính khoảng cách đến alarm:
+When Prometheus series share the `node` label, you can compute distance to alarm:
 
 ~~~promql
 rabbitmq_detailed_disk_space_available_bytes
@@ -983,11 +983,11 @@ rabbitmq_detailed_disk_space_available_bytes
 rabbitmq_detailed_disk_space_available_limit_bytes
 ~~~
 
-**Điều kiện:** hai metric có cùng định danh node và không gây many-to-many vector matching; trong cluster thực, kiểm tra thêm labels `cluster`, `job`, `instance` để không ghép nhầm những node có tên giống nhau từ các môi trường. Nếu không khớp, sửa scrape labels/PromQL cho đúng, không ép labels bỏ hết rồi cộng nhiều clusters thành một số.
+**Condition:** both metrics share the same node identifier without many-to-many vector matching; in real clusters, also match labels like `cluster`, `job`, and `instance` so similarly named nodes across environments do not collide. Fix scrape labels/PromQL properly rather than dropping labels and summing multiple clusters together.
 
-### 10.4. Alert sớm hơn disk alarm
+### 10.4. Alerting Ahead of Disk Alarms
 
-Một cảnh báo xu hướng, **chỉ là ví dụ**, dự báo dung lượng free sau một giờ bằng tốc độ giảm tuyến tính trong 30 phút:
+An example trend alert—**illustrative only**—predicting free space one hour ahead using a 30-minute linear slope:
 
 ~~~promql
 predict_linear(
@@ -996,22 +996,22 @@ predict_linear(
 ) < 20000000000
 ~~~
 
-Ở đây ngưỡng 20.000.000.000 bytes = **20 GB** chỉ là chính sách lab. Dự báo tuyến tính **không tin cậy khi retention/compaction giải phóng disk theo từng đợt**, lúc mở rộng volume hoặc khi traffic burst; phải kết hợp absolute free, disk alarms, backlog growth, message rate và lịch sử usage.
+Here `20,000,000,000` bytes = **20 GB** is merely a lab policy. Linear prediction is **unreliable when retention/compaction frees disk in steps**, during volume expansion, or during bursts; combine it with absolute free space, disk alarms, backlog growth, message rates, and historical usage.
 
-### 10.5. Disk alarm là cluster-wide
+### 10.5. Disk Alarms Are Cluster-Wide
 
-**Một node chạm disk alarm có thể khiến cả cluster chặn các kết nối publisher**, không chỉ node đó. RabbitMQ vẫn cố cho consumer tiếp tục xử lý để giảm backlog; các publisher có thể nhận connection blocked notifications, bị treo chờ hoặc timeout.
+**One node hitting a disk alarm can cause the entire cluster to block publisher connections**, not just that node. RabbitMQ still tries to let consumers drain backlogs; publishers may receive connection-blocked notifications, stall, or time out.
 
-Vì vậy:
+Therefore:
 
-- Sizing theo **node bị đầy trước**, không theo tổng free space toàn cluster.
-- Dùng publisher confirms và retry có kiểm soát; publisher không biết message đã commit hay chưa khi connection timeout phải xử lý outcome `UNKNOWN` và duplicate.
-- Không đặt `disk_free_limit` cực thấp để “tăng throughput”; việc hết disk đột ngột nguy hiểm hơn nhiều.
-- Khi một node hết disk, cần xử lý **nguồn tạo backlog** và kế hoạch capacity, không chỉ restart RabbitMQ.
+- Size for the **node that fills first**, not total cluster free space.
+- Use publisher confirms and controlled retries; publishers uncertain whether a timed-out message committed must handle `UNKNOWN` outcomes and duplicates.
+- Never set `disk_free_limit` ultra-low to "raise throughput"; sudden disk exhaustion is far worse.
+- When a node runs out of disk, address the **source of backlog** and capacity plan, not just restarting RabbitMQ.
 
-## 11. Ảnh hưởng của retry, DLX, TTL, overflow và fan-out
+## 11. Impact of Retries, DLX, TTL, Overflow, and Fan-out
 
-### 11.1. Retry queue là một nơi lưu dữ liệu khác
+### 11.1. A Retry Queue Is Another Storage Location
 
 ~~~mermaid
 flowchart LR
@@ -1023,316 +1023,316 @@ flowchart LR
     PX --> PQ[("orders.parking.q")]
 ~~~
 
-Nếu queue chính có 1 triệu messages, retry queue có 200.000 messages, parking có 50.000 messages:
+If the main queue holds 1 million messages, the retry queue holds 200,000 messages, and parking holds 50,000 messages:
 
 ~~~text
-Main logical bytes    ≈ 1.000.000 × S_effective
-Retry logical bytes   ≈   200.000 × S_effective
-Parking logical bytes ≈    50.000 × S_effective
+Main logical bytes    ≈ 1,000,000 × S_effective
+Retry logical bytes   ≈   200,000 × S_effective
+Parking logical bytes ≈    50,000 × S_effective
 ~~~
 
-**Tính từng queue theo queue type và replica count riêng.** Nếu main quorum 3 replicas, retry classic 1 replica, parking quorum 3 replicas, nhân các hệ số tương ứng rồi cộng theo node placement.
+**Size each queue by its own type and replica count.** If main is quorum 3 replicas, retry is classic 1 replica, and parking is quorum 3 replicas, apply each factor and sum by node placement.
 
-Một event có thể được chuyển từ main sang retry rồi sang parking, không phải lúc nào nó tồn tại **ba lần cùng lúc**. Khi tính worst-case, phải mô hình hóa **trạng thái có thể cùng tồn tại**, bao gồm độ trễ dead-letter, duplicate publishes và pending at-least-once DLX. Đừng cộng ba queue sizes của ba thời điểm khác nhau rồi tuyên bố đó là snapshot chính xác.
+An event may move from main to retry and then to parking, so it does not necessarily reside in **all three simultaneously**. For worst-case sizing, model **states that can coexist**, including dead-letter delays, duplicate publishes, and pending at-least-once DLX. Never add peak sizes from three different timestamps and present that as an exact snapshot.
 
-### 11.2. At-least-once dead lettering có thêm dữ liệu pending
+### 11.2. At-Least-Once Dead-Lettering Adds Pending Data
 
-Với quorum queue dùng `dead-letter-strategy=at-least-once` và cấu hình phù hợp, message có thể tiếp tục được giữ ở source tới khi **đích xác nhận**. Khi destination DLX bị lỗi, source queue có thể tích lũy **pending dead-lettered messages**, chiếm disk trên các quorum replicas.
+With quorum queues using `dead-letter-strategy=at-least-once` and matching configuration, messages may remain on the source until the **target confirms**. When the DLX destination is unavailable, the source queue accumulates **pending dead-lettered messages**, consuming disk across quorum replicas.
 
-Lúc này, số message nhìn thấy trong một queue thường không đủ để suy ra footprint của toàn bộ quy trình. Cần theo dõi dead-letter backlog, source retention, target queue capacity, disk alarms và cùng một eventId trên các bước; **at-least-once có thể duplicate ở đích**.
+In that situation, message counts visible on one queue rarely capture the whole pipeline footprint. Track dead-letter backlog, source retention, target queue capacity, disk alarms, and the same `eventId` across stages; **at-least-once can create duplicates at the destination**.
 
-### 11.3. TTL và queue length limits không phải disk quotas chính xác
+### 11.3. TTL and Queue Length Limits Are Not Exact Disk Quotas
 
-| Cơ chế | Chặn điều gì? | Không bảo đảm điều gì? |
+| Mechanism | What It Bounds | What It Does Not Guarantee |
 | --- | --- | --- |
-| `x-message-ttl` | Message có thời gian sống giới hạn trong queue | Không bảo đảm bytes được reclaim ngay đúng mili-giây hết TTL |
-| `max-length` | Giới hạn số lượng ready messages theo semantics queue type | Không tương đương số byte lưu trên disk |
-| `max-length-bytes` trên work queue | Giới hạn byte-size của **ready messages** theo semantics RabbitMQ | Không phải giới hạn toàn bộ WAL/index, unacked và replicas |
-| `overflow=reject-publish` | Có thể từ chối publish khi queue đạt limit | Không sửa được data đã tồn tại hoặc tăng disk reserve |
-| `overflow=drop-head` | Bỏ message cũ nhất để nhường chỗ | Có thể **mất dữ liệu nghiệp vụ**, không nên dùng âm thầm cho event quan trọng |
-| Stream `max-age`/`max-length-bytes` | Retention theo thời gian/kích thước log | Cleanup theo segment, không là hard volume quota |
+| `x-message-ttl` | Message lifetime in the queue | Does not guarantee bytes are reclaimed the exact millisecond TTL expires |
+| `max-length` | Count of ready messages per queue-type semantics | Not equivalent to bytes stored on disk |
+| `max-length-bytes` on work queue | Byte size of **ready messages** per RabbitMQ semantics | Does not cap WAL/index, unacked messages, or replicas |
+| `overflow=reject-publish` | Can reject new publishes at limit | Does not clean existing data or increase disk reserves |
+| `overflow=drop-head` | Drops oldest message to make room | Can **lose business data**; avoid silently enabling on critical events |
+| Stream `max-age`/`max-length-bytes` | Time/size-based log retention | Cleans up by segment, not a hard volume quota |
 
-Với quorum queue, một số giới hạn length còn tính delayed messages và những message pending at-least-once dead-lettering tùy RabbitMQ version. **Đọc semantics đúng queue type/version** trước khi coi `x-max-length-bytes` là một cơ chế giảm disk consumption.
+For quorum queues, certain length limits also count delayed messages and messages pending at-least-once dead-lettering depending on RabbitMQ version. **Check exact queue-type/version semantics** before treating `x-max-length-bytes` as a disk-cap mechanism.
 
-### 11.4. Chống message quá lớn
+### 11.4. Preventing Oversized Messages
 
-Một publish 50 MiB có thể tốn nhiều RAM/disk/network và replication traffic hơn hàng nghìn events nhỏ. RabbitMQ có `max_message_size` và protocol limits, nhưng ngưỡng broker không thay thế kiểm soát từ producer.
+A single 50 MiB publish can consume more RAM/disk/network and replication traffic than thousands of small events. RabbitMQ enforces `max_message_size` and protocol limits, but broker limits do not replace producer validation.
 
-Đối với payload lớn:
+For large payloads:
 
-1. Lưu file/blob vào object storage với lifecycle/retention phù hợp.
-2. Chỉ publish **object key/URL có quyền truy cập phù hợp**, checksum, version và metadata nhỏ qua RabbitMQ.
-3. Xử lý tính nhất quán giữa blob commit và event publish qua outbox/transactional workflow.
-4. Tính dung lượng blob storage **riêng** khỏi RabbitMQ; không giả định dữ liệu đã được bảo vệ chỉ vì queue có replica.
+1. Store files/blobs in object storage with appropriate lifecycle/retention.
+2. Publish only an **appropriately scoped object key/URL**, checksum, version, and small metadata via RabbitMQ.
+3. Maintain consistency between blob commit and event publish using an outbox/transactional workflow.
+4. Size blob storage **separately** from RabbitMQ; do not assume blob data is protected just because queues are replicated.
 
-Việc giảm message body cũng giảm replicated network bytes, IO pressure, publisher confirm latency và thời gian catch-up sau lỗi node.
+Shrinking message bodies also reduces replicated network bytes, I/O pressure, publisher confirm latency, and node recovery catch-up time.
 
-## 12. Sizing theo failure scenario và thời gian phục hồi
+## 12. Sizing for Failure Scenarios and Recovery Time
 
-Một capacity plan chỉ dựa trên “consumer hoạt động bình thường” thường đánh giá thiếu đáng kể.
+A capacity plan built only on "consumers working normally" underestimates disk requirements dramatically.
 
-| Scenario | Message age/backlog | Sức ép lên disk |
+| Scenario | Message Age / Backlog | Disk Pressure |
 | --- | --- | --- |
-| Bình thường | Consumer ACK gần bằng ingress | Quorum backlog thấp; stream vẫn giữ retention |
-| DB consumer dừng 90 phút | Quorum backlog tăng `λ×5.400` | Phải có sức chứa cho backlog + WAL/segments |
-| Consumer chậm hơn producer suốt 6 giờ | Backlog tăng với `(λ−μ)×6h` | Dùng tốc độ chênh lệch, không lấy toàn ingress |
-| Stream reader offline 3 ngày | Stream giữ log theo retention | Disk phụ thuộc retention/publish, không theo reader ACK |
-| Node mất và phục hồi replica | Một member absent rồi catch-up | Tăng disk IO và tạm tăng file/temp space |
-| DLQ destination offline | Pending dead-letter ở source tăng | Cần reserve ở source quorum và cảnh báo target |
-| Region/network outage với Shovel | Dedicated source queue tích backlog | Cần tính backlog **ở cluster nguồn**, chưa phải đích |
-| Ingress tăng gấp 5 lần trong flash sale | Bytes/s và potential backlog tăng | Phải tích phân burst, đo write bandwidth |
-| Đặt stream retention 7 ngày thay 1 ngày | Live log window tăng | Stream per-replica storage tăng theo dữ liệu giữ |
+| Normal | Consumer ACKs match ingress | Quorum backlog low; stream still holds retention |
+| Consumer DB down 90 min | Quorum backlog grows by `λ×5,400` | Must fit backlog + WAL/segments |
+| Consumer slower than producer for 6 h | Backlog grows by `(λ−μ)×6h` | Use net differential rate, not raw ingress |
+| Stream reader offline 3 days | Stream retains logs per retention | Disk depends on retention/publishes, not reader ACKs |
+| Node loss and replica recovery | One member absent then catches up | Raises disk I/O and temporary/catch-up space |
+| DLQ destination offline | Pending dead-letters grow on source | Need reserve on source quorum and target alerts |
+| Region/network outage with Shovel | Dedicated source queue builds backlog | Size backlog on the **source cluster**, not just destination |
+| Ingress spikes 5× during flash sale | Bytes/s and potential backlog rise | Integrate burst and measure write bandwidth |
+| Stream retention changed 1 d → 7 d | Live log window expands | Per-replica stream storage scales with retained data |
 
-### 12.1. Failure of one of three replicas
+### 12.1. Failure of One of Three Replicas
 
-Với quorum/stream ba members, khi một node chết và hai members còn majority, dịch vụ có thể tiếp tục (sau failover) nhưng:
+With a three-member quorum queue or stream, if one node dies and two keep majority, service can continue (after failover), yet:
 
-- **Mỗi member còn sống vẫn giữ bản sao đầy đủ dữ liệu logic cần thiết**; data không biến thành “2/3 kích thước” trên từng node.
-- Khi node lỗi quay lại, nó cần bắt kịp log/segments, làm phát sinh **write traffic và thời gian phục hồi**.
-- Khi thay node bằng node mới, bootstrap/catch-up có thể cần **toàn bộ dung lượng dữ liệu** cho replica mới.
-- Disk reserve ở những node còn hoạt động và volume của node thay thế phải có kế hoạch riêng.
+- **Each surviving member still holds a full copy of required logical data**; storage does not become "2/3 size" per node.
+- When the failed node returns, catching up logs/segments generates **write traffic and recovery time**.
+- When replacing a node, bootstrapping/catching up may require the **full data footprint** on the new replica.
+- Disk reserves on surviving nodes and the replacement node's volume must be planned separately.
 
-Không sử dụng replication factor 2 chỉ vì một node tạm down rồi giữ nguyên capacity plan lâu dài; vẫn cần phục hồi redundancy 3 members theo SLO.
+Never treat replication factor 2 as a steady-state plan just because one node is down temporarily; restore 3-member redundancy per SLO.
 
-### 12.2. Tính dung lượng theo failure domain
+### 12.2. Sizing by Failure Domain
 
-Ba replicas cùng một availability zone **không bảo vệ** khi cả zone mất. Nếu yêu cầu RPO/RTO bao gồm mất zone:
+Three replicas in a single availability zone **offer no protection** if that entire zone fails. If RPO/RTO requirements cover zone loss:
 
-1. Thiết kế placement phân tán qua AZ theo khả năng của RabbitMQ version và cluster network.
-2. Đảm bảo mỗi AZ/node có disk, bandwidth, CPU đủ cho recovery, leader election và catch-up.
-3. Kiểm tra topology của **từng queue/stream**, không mặc định RabbitMQ tự chia members đều qua AZ.
-4. Dùng nhiều clusters/Federation/Shovel khi topology xuyên vùng có latency quá cao để duy trì Raft consensus.
-5. **Tính disk riêng ở mỗi cluster**, ví dụ source + destination + retention của bridge; Shovel không phải một replica nội bộ.
+1. Design AZ-distributed placement according to your RabbitMQ version and cluster network capabilities.
+2. Ensure each AZ/node has enough disk, bandwidth, and CPU for recovery, leader election, and catch-up.
+3. Inspect placement **per queue/stream**; do not assume RabbitMQ spreads members evenly across AZs automatically.
+4. Use multiple clusters with Federation/Shovel when cross-region latency is too high for Raft consensus.
+5. **Size disk on each cluster separately**, e.g., source + destination + bridge retention; Shovel is not an internal replica.
 
-Capacity là một phần của tính sẵn sàng: một cluster có majority nhưng thiếu disk/free reserve vẫn có thể chặn traffic.
+Capacity is part of availability: a cluster with quorum majority but exhausted disk/free reserves will still block traffic.
 
-## 13. Runbook khi disk usage tăng nhanh
+## 13. Runbook When Disk Usage Rises Rapidly
 
 ~~~mermaid
 flowchart TD
-    START["Disk free giảm / publisher blocked"] --> ALARM{"Có disk/memory alarm?"}
-    ALARM -->|Có| PROTECT["Bảo vệ publisher state:<br/>confirm, timeout, retry tránh duplicate"]
-    ALARM -->|Không| FORECAST["Xem tốc độ disk tăng<br/>và cảnh báo sớm"]
-    PROTECT --> Q{"Ready/unacked tăng?"}
+    START["Free disk dropping / publisher blocked"] --> ALARM{"Disk/memory alarm active?"}
+    ALARM -->|Yes| PROTECT["Protect publisher state:<br/>confirms, timeouts, deduplicated retries"]
+    ALARM -->|No| FORECAST["Inspect disk growth rate<br/>and early alerts"]
+    PROTECT --> Q{"Ready/unacked rising?"}
     FORECAST --> Q
-    Q -->|Có| CONSUMER["Xem consumer ACK throughput,<br/>DB lỗi, prefetch và retry"]
-    Q -->|Không| STREAM{"Có stream retention dài?"}
-    STREAM -->|Có| RET["Kiểm tra max-age/max-length,<br/>segment cleanup và replay SLO"]
-    STREAM -->|Không| WAL["Kiểm tra quorum WAL/compaction,<br/>replica catch-up và queues mới"]
-    CONSUMER --> FIX["Khôi phục xử lý / giảm ingress<br/>hoặc tăng data volume an toàn"]
+    Q -->|Yes| CONSUMER["Check consumer ACK throughput,<br/>DB errors, prefetch, and retries"]
+    Q -->|No| STREAM{"Long stream retention?"}
+    STREAM -->|Yes| RET["Check max-age/max-length,<br/>segment cleanup, and replay SLO"]
+    STREAM -->|No| WAL["Check quorum WAL/compaction,<br/>replica catch-up, and new queues"]
+    CONSUMER --> FIX["Restore processing / throttle ingress<br/>or safely expand data volume"]
     RET --> FIX
     WAL --> FIX
 ~~~
 
-### 13.1. Các bước điều tra an toàn
+### 13.1. Safe Investigation Steps
 
-1. **Kiểm tra mức nghiêm trọng:** free disk còn bao nhiêu trên mỗi RabbitMQ node; `disk_free_limit` và alarm của node nào đã kích hoạt?
-2. **Bảo vệ data safety:** publisher đang chờ confirms hay đã timeout? Không retry vô hạn bằng messageId mới; dùng event ID ổn định, outbox và idempotent consumers.
-3. **Kiểm tra vhost/queues tăng:** ready/unacked tăng ở đâu, có DLQ, stream, retry queue, Shovel bridge hoặc quorum delayed messages nào tăng?
-4. **Kiểm tra stream retention:** cấu hình tuổi/bytes và lịch segment cleanup; liệu thay retention gần đây khiến tăng dữ liệu có chủ đích?
-5. **Kiểm tra WAL/compaction:** quorum consumers đã ACK nhưng files không shrink ngay có thể là background compaction; so sánh snapshot/log và I/O thay vì xóa file thủ công.
-6. **Kiểm tra placement/catch-up:** một node có nhiều replicas mới hơn không? Có rolling restart, member rebalance hoặc node mới cần bootstrap?
-7. **Chọn remediation:** khôi phục consumer, sửa DLX, áp dụng backpressure, mở rộng volume, giảm retention theo change control hoặc chuyển workloads.
-8. **Xác minh hồi phục:** alarm clear, publisher unblock, confirms hoạt động, backlog giảm, không mất eventId, DB downstream idempotent.
+1. **Assess severity:** how much free disk remains on each RabbitMQ node; which node's `disk_free_limit` and alarm triggered?
+2. **Protect data safety:** are publishers awaiting confirms or timing out? Never retry infinitely with new `messageId`s; use stable event IDs, outbox, and idempotent consumers.
+3. **Inspect growing vhosts/queues:** where are ready/unacked messages rising—DLQs, streams, retry queues, Shovel bridges, or quorum delayed messages?
+4. **Check stream retention:** age/bytes config and segment cleanup schedule; did a recent retention increase intentionally grow data?
+5. **Check WAL/compaction:** quorum consumers ACKing while files do not shrink immediately can indicate background compaction; inspect snapshots/logs and I/O instead of deleting files manually.
+6. **Check placement/catch-up:** did one node gain new replicas? Is there a rolling restart, member rebalance, or new node bootstrapping?
+7. **Choose remediation:** restore consumers, fix DLX, apply backpressure, expand volumes, reduce retention under change control, or migrate workloads.
+8. **Verify recovery:** alarms cleared, publishers unblocked, confirms working, backlog shrinking, no lost `eventId`s, downstream DB idempotent.
 
-**Không bao giờ** khắc phục nhanh bằng cách tự xóa các file WAL/snapshot/stream segments trong RabbitMQ data directory. Những file đó là một phần storage format và consensus; xóa trực tiếp có thể làm queue không thể phục hồi hoặc mất dữ liệu.
+**Never** attempt a quick fix by manually deleting WAL, snapshot, or stream segment files inside the RabbitMQ data directory. Those files belong to the storage format and consensus state; deleting them directly can corrupt queues beyond recovery or lose data.
 
-### 13.2. Khi nào được giảm retention?
+### 13.2. When Is Reducing Retention Acceptable?
 
-Giảm stream retention có thể **xóa lịch sử mà consumer chưa kịp replay**. Trước khi thay:
+Shortening stream retention can **delete history that consumers have not yet replayed**. Before changing it:
 
-- Xem consumer-group/offset lag, khả năng retention còn đủ để catch up.
-- Xác nhận có bản lưu event ở hệ thống khác nếu lịch sử cần phục hồi.
-- Phê duyệt giảm số ngày/bytes retention cùng nghiệp vụ, không chỉ đội vận hành broker.
-- Có backup/đối soát phù hợp trước cutover; không dựa vào replication làm backup.
-- Sau thay đổi, quan sát segment deletion, disk usage và consumer lỗi offset.
+- Check consumer-group/offset lag and whether remaining retention still covers catch-up.
+- Confirm events are archived elsewhere if historical recovery is needed.
+- Obtain business approval for reducing retention days/bytes, not just broker-ops sign-off.
+- Perform backups/reconciliation before cutover; never treat replication as backup.
+- Afterward, monitor segment deletions, disk usage, and consumer offset errors.
 
-Với quorum/classic, giảm message TTL/overflow policies để xóa backlog cũng là một **thay đổi dữ liệu nghiệp vụ**, có nguy cơ làm mất event chưa xử lý. Giải pháp an toàn dài hạn thường là **tăng năng lực xử lý, phân tách luồng hoặc kiểm soát ingress**, thay vì âm thầm drop messages.
+For quorum/classic queues, tightening message TTL or overflow policies to shed backlog is also a **business data change** that risks dropping unprocessed events. Safe long-term fixes are usually **scaling processing capacity, splitting flows, or controlling ingress** rather than silently dropping messages.
 
-### 13.3. Khi nào cần nâng dung lượng volume?
+### 13.3. When Should Volume Size Be Increased?
 
-Ưu tiên hành động khi:
+Prioritize expanding volumes when:
 
-- Predicted free disk chạm watermark trước khi sự cố có thể được xử lý.
-- Hệ số `K_measured` cao hơn kế hoạch trong nhiều chu kỳ benchmark/retention.
-- Số replica/stream partitions/queue mới làm per-node placement không còn cân.
-- RPO/RTO tăng: phải giữ backlog hoặc retention dài hơn trong một outage.
-- Kế hoạch rollout thêm workers làm tăng temporary retry/DLX hoặc warm-up data.
+- Predicted free disk hits the watermark faster than an incident can be resolved.
+- Measured `K_measured` exceeds plan across multiple benchmark/retention cycles.
+- New replicas/stream partitions/queues skew per-node placement.
+- RPO/RTO increases, requiring longer outages or retention to be buffered.
+- Planned worker rollouts increase temporary retry/DLX or warm-up data.
 
-Nâng volume cũng cần kiểm tra giới hạn cloud provider, filesystem expansion, encryption, throughput/IOPS cấp phát và tính tương thích với RabbitMQ node lifecycle. Một volume lớn nhưng IOPS rất thấp vẫn có thể tạo publish confirm latency cao và khiến disk backlog tăng.
+Expanding volumes also requires checking cloud provider limits, filesystem resizing, encryption, provisioned IOPS/throughput, and compatibility with RabbitMQ node lifecycles. A huge volume with tiny IOPS still drives high publish confirm latency and causes disk backlogs to grow.
 
-## 14. Ma trận kiểm thử dung lượng và bảo vệ dữ liệu
+## 14. Capacity and Data-Protection Test Matrix
 
-Một bài capacity test cần có **baseline + kịch bản lỗi + phép đo sau recovery**, không chỉ gửi vài message và nhìn queue count.
+A capacity test needs **baseline + failure scenarios + post-recovery measurements**, not just sending a few messages and checking queue count.
 
-| Mã | Thử nghiệm | Điều phải đo | Kết quả mong đợi |
+| Code | Test | What to Measure | Expected Outcome |
 | --- | --- | --- | --- |
-| C01 | Publish 1.000 events, size đã biết | Body/headers bytes, queue count | Message shape đúng hợp đồng |
-| C02 | Tắt consumer quorum 10 phút | `λ`, ready/unacked, delta disk mỗi member | Disk tăng tương ứng backlog, không vượt mô hình quá bất thường |
-| C03 | Bật consumer và ACK backlog | Drain rate, compaction delay, disk trend | Queue logic giảm trước, disk có thể giảm trễ |
-| C04 | Stream giữ 1 ngày và reader đọc hết | Stream size/retention, reader offsets | ACK không tự xóa retained log |
-| C05 | Đặt stream max-age ngắn trong lab | Segment deletion time/size | Cleanup theo segments, không chính xác từng record |
-| C06 | Quorum 3 members và mất một node | Quorum status, disk writes, catch-up | Hai members còn majority, phục hồi replica cần I/O |
-| C07 | Quorum chỉ một member | Status và chịu lỗi | Không được báo đã chịu lỗi node |
-| C08 | Bơm 5× traffic peak trong thời gian giới hạn | Bytes/s, disk IOPS, confirm P95, free disk | Capacity model dùng burst, không chỉ daily average |
-| C09 | Destination DLX unavailable | Pending DLX, source footprint | Phát hiện data còn retained và cần space |
-| C10 | Một node nhận thêm 10 classic queues | Per-node bytes và free disk | Node placement skew nhìn thấy được |
-| C11 | Low disk threshold trong isolated lab | Resource alarm, connection blocked | Publisher bị block, consumer vẫn có thể giúp drain |
-| C12 | Stream retention 24h → 48h | Byte footprint theo thời gian | Dự toán tăng khi length cap chưa chi phối |
-| C13 | Message size x2 | Bytes/s, physical disk, confirm latency | Chênh lệch disk gần model nhưng có overhead |
-| C14 | Node mới nhận replica | Initial copy, free disk, catch-up duration | Có chỗ cho member data và recovery |
-| C15 | Shovel nguồn/đích gián đoạn | Backlog ở mỗi cluster | Tính disk cho từng cluster, không nhầm một replicated queue |
-| C16 | Disk alarm báo ở một node | Publisher trạng thái các nodes | Hiểu tác động cluster-wide và recover an toàn |
+| C01 | Publish 1,000 events of known size | Body/header bytes, queue count | Message shape matches contract |
+| C02 | Stop quorum consumers for 10 min | `λ`, ready/unacked, disk delta per member | Disk grows proportionally to backlog without unexpected spikes |
+| C03 | Start consumers and ACK backlog | Drain rate, compaction lag, disk trend | Logical queue drops first; disk may reclaim later |
+| C04 | 1-day stream retention; reader reads all | Stream size/retention, reader offsets | ACKs do not delete retained logs |
+| C05 | Short stream max-age in lab | Segment deletion timing/size | Cleanup happens by segment, not per record |
+| C06 | 3-member quorum loses one node | Quorum status, disk writes, catch-up | Two members retain majority; replica catch-up adds I/O |
+| C07 | Single-member quorum queue | Status and fault tolerance | Must not be certified as node-fault tolerant |
+| C08 | Inject 5× peak traffic for bounded window | Bytes/s, disk IOPS, confirm P95, free disk | Capacity model uses bursts, not daily averages |
+| C09 | DLX destination unavailable | Pending DLX, source footprint | Confirms retained data still needs disk space |
+| C10 | One node gets 10 extra classic queues | Per-node bytes and free disk | Node placement skew is observable |
+| C11 | Low disk threshold in isolated lab | Resource alarm, connection blocked | Publishers block while consumers can still drain |
+| C12 | Stream retention 24h → 48h | Byte footprint over time | Forecast grows unless size cap already governs |
+| C13 | Message size 2× | Bytes/s, physical disk, confirm latency | Disk delta tracks model plus overhead |
+| C14 | New node receives replica | Initial copy, free disk, catch-up duration | Room exists for member data and recovery |
+| C15 | Shovel source/destination interrupted | Backlog on each cluster | Disk sized per cluster, not mistaken for one replicated queue |
+| C16 | Disk alarm triggered on one node | Publisher status across nodes | Cluster-wide impact observed and safely recovered |
 
-### 14.1. Không giả lập replication bằng container độc lập
+### 14.1. Do Not Fake Replication with Standalone Containers
 
-Ba RabbitMQContainers tách rời nhau **không tự là một RabbitMQ cluster**. Để kiểm thử quorum/stream:
+Three separate RabbitMQ containers **do not automatically form a RabbitMQ cluster**. To test quorum/streams:
 
-- Các RabbitMQ nodes phải thực sự join một cluster và hoạt động trên các storage volumes **độc lập**.
-- Kiểm tra `cluster_status`, `quorum_status` và `stream_status` trước fault injection.
-- Với test dữ liệu đã nhận publisher confirm, lưu tập `eventId` và đối chiếu sau khi node phục hồi.
-- Không dùng consumer khác trên queue test khiến assertions sai vì competing consumers.
-- Không dùng `Thread.sleep(1000)` làm tiêu chí chắc chắn segment retention đã dọn; chờ điều kiện quan sát được với timeout hữu hạn.
-- Không xóa volume hoặc force-reset node để mô phỏng failure trên production.
+- RabbitMQ nodes must actually join one cluster on **independent** storage volumes.
+- Verify `cluster_status`, `quorum_status`, and `stream_status` before fault injection.
+- For tests verifying publisher-confirmed data, record confirmed `eventId` sets and reconcile after node recovery.
+- Ensure no stray consumers read test queues and skew assertions via competing consumption.
+- Never use `Thread.sleep(1000)` to assert segment retention cleanup; wait for observable conditions with a bounded timeout.
+- Never delete volumes or force-reset nodes to simulate failure in production.
 
-### 14.2. Tính sai số từ phép đo
+### 14.2. Calculating Error from Measurements
 
-Ví dụ size model dự đoán node A phải dùng `10 GB` sau một batch, nhưng đo filesystem tăng `13 GB`:
+Suppose the sizing model predicts Node A uses `10 GB` after a batch, while filesystem measurement shows `13 GB` growth:
 
 \[
 K_{\text{observed}} = \frac{13}{10}=1.30
 \]
 
-Để kết luận `K_observed=1,30` có thể dùng cho production:
+Before adopting `K_observed=1.30` for production:
 
-1. Đo cùng thời điểm logical live-data, không lấy snapshot lúc queue count còn chưa đầy.
-2. Đảm bảo baseline được trừ đúng, không có workloads khác trên data volume.
-3. Lặp lại với message count lớn hơn, tránh overhead cố định lấn át mẫu quá nhỏ.
-4. Lặp lại trong trạng thái steady, sau ACK/compaction và sau stream retention cleanup.
-5. Đo theo từng node, không gom cluster; phân biệt raw payload, disk usage và **bytes written** (I/O counter).
-6. Dùng percentile/worst-case `K` theo workload thay vì tin đúng một lần đo.
+1. Measure logical live data at the same timestamp, not while queues are partially drained.
+2. Ensure baseline was cleanly subtracted with no competing workloads on the data volume.
+3. Repeat with larger message counts so fixed overhead does not skew small samples.
+4. Repeat at steady state, post-ACK/compaction, and post-stream retention cleanup.
+5. Measure per node rather than cluster-wide; distinguish raw payload, disk used, and **bytes written** (I/O counter).
+6. Use percentile/worst-case `K` per workload rather than trusting a single run.
 
-**Không sử dụng `disk_write_bytes_total / message_count` làm “message footprint” trực tiếp:** I/O write counter có thể tính nhiều lượt ghi do WAL, snapshots, segment rewrite và các tác vụ nội bộ. Nó đo lưu lượng ghi, không phải bytes còn chiếm disk lúc khảo sát.
+**Do not use `disk_write_bytes_total / message_count` directly as "message footprint":** the I/O write counter includes multiple writes from WAL, snapshots, segment rewrites, and internal tasks. It measures write traffic, not bytes currently occupying disk.
 
-## 15. Lỗi capacity planning thường gặp
+## 15. Common Capacity Planning Mistakes
 
-| Sai lầm | Tác hại | Cách sửa |
+| Mistake | Harm | Fix |
 | --- | --- | --- |
-| “Cluster 3 node = mọi queue có 3 copies” | Tính sai classic, quorum một member hoặc stream membership thực | Đọc leader/members từng resource |
-| Nhân payload với retention nhưng bỏ header/properties | Ước tính thiếu message size | Đo bytes sau serialization/metadata |
-| Dùng message size P50 làm byte trung bình | Các message lớn kéo disk usage lên | Dùng weighted mean + tail distribution |
-| Lấy queue depth hiện tại làm peak capacity | Không tính consumer outage/burst | Mô hình `λ−μ` và duration lỗi |
-| Với stream, trừ số message đã ACK | Hiểu sai append-only log | Tính giữ dữ liệu theo retention/segments |
-| Với work queue, coi TTL là retention chính xác | Dọn message không tức thì, có unacked/retry | Quan sát actual queue state + disk usage |
-| `x-max-length-bytes` = filesystem disk cap | Chưa tính replicas/WAL/unacked/index | Tính footprint vật lý và headroom riêng |
-| Quorum queue ACK xong thì disk giảm ngay | WAL/compaction asynchronous | Đo hậu ACK và compaction window |
-| Chỉ tính một queue sau exchange fanout | Bỏ các destination copies | Liệt kê từng binding và retention |
-| Quorum 3 members tính trên 5 node rồi chia 5 | Phân bố bytes/node sai | Cộng theo actual membership |
-| Quên retry/DLX/parking | Không đủ space trong lỗi nghiệp vụ | Tính các backlog riêng và overlap |
-| Đặt disk free limit bằng vài chục MB | Publisher bị block quá muộn, có thể hết disk | Đặt reserve thực tế, cảnh báo sớm |
-| Tính theo tổng free cluster | Một node đầy có thể chặn toàn cluster | Cảnh báo per-node và kiểm tra skew |
-| Chọn 70% target rồi cộng thêm 30% tùy tiện | Double-count dự phòng | Dùng `max(B/U, B+absoluteReserve)` |
-| Coi retention `max-age` là xóa record ngay đúng hạn | Stream cleanup theo segment | Chừa slack và quan sát cleaner |
-| Coi data replication là backup | Không chống xóa nhầm/cấu hình retention sai | Thiết kế backup và disaster recovery riêng |
-| Dùng disk GB và GiB lẫn lộn | Sai nhiều GB/TB khi scale | Ghi rõ base-10/base-2 trong worksheet |
-| Chỉ cấp volume lớn mà bỏ IOPS/latency | Publish confirms chậm, throughput không đủ | Benchmark disk/network/CPU |
-| Khi hết disk, xóa file WAL/stream thủ công | Có thể phá state machine/replication | Recovery theo runbook RabbitMQ, không sửa data dir |
-| Dùng benchmark 1.000 message làm chắc chắn cho 50 triệu | Fixed overhead và compaction không đại diện | Load test đủ thời lượng và workload shape |
+| "3-node cluster = 3 copies of every queue" | Mis-sizes classic queues, single-member quorums, or real stream membership | Read leader/members per resource |
+| Multiplying payload by retention without headers/props | Underestimates message size | Measure serialized bytes + metadata |
+| Using P50 message size as average bytes | Large messages drive disk usage up | Use weighted mean + tail distribution |
+| Treating current queue depth as peak capacity | Ignores consumer outages and bursts | Model `λ−μ` and outage duration |
+| Subtracting ACKed messages from streams | Misunderstands append-only logs | Size retention by time/segments |
+| Treating work-queue TTL as exact retention | Cleanup is not instant; unacked/retries exist | Monitor actual queue state + disk usage |
+| Treating `x-max-length-bytes` as filesystem cap | Omits replicas/WAL/unacked/index | Size physical footprint and headroom separately |
+| Expecting disk to drop immediately on quorum ACK | WAL/compaction are asynchronous | Measure post-ACK and compaction window |
+| Sizing only one queue after exchange fanout | Misses other destination copies | Enumerate every binding and retention |
+| Dividing 3-member quorum across 5 nodes by 5 | Wrong per-node byte distribution | Sum by actual membership |
+| Forgetting retry/DLX/parking | Runs out of disk during business errors | Size separate backlogs and overlaps |
+| Setting disk free limit to tens of MB | Publishers block too late; risk disk exhaustion | Set realistic reserve and early alerts |
+| Sizing on cluster total free disk | One full node can block the whole cluster | Alert per node and inspect skew |
+| Picking 70% target and adding 30% on top | Double-counts reserve | Use `max(B/U, B+absoluteReserve)` |
+| Assuming `max-age` deletes individual records on the dot | Streams clean up by segment | Leave slack and observe cleaner |
+| Treating data replication as backup | Does not protect against accidental deletes/bad retention | Design separate backups and disaster recovery |
+| Mixing decimal GB and binary GiB | Off by GBs/TBs at scale | Label base-10/base-2 explicitly in worksheets |
+| Provisioning large capacity with poor IOPS/latency | Slow publish confirms, insufficient throughput | Benchmark disk/network/CPU |
+| Manually deleting WAL/stream files when disk fills | Corrupts state machines/replication | Follow RabbitMQ recovery runbooks, never edit data dir |
+| Extrapolating 1,000-message tests to 50 million | Fixed overhead and compaction unrepresented | Run full-duration tests with realistic workload shapes |
 
-## 16. Checklist tính dung lượng trước triển khai
+## 16. Pre-Deployment Sizing Checklist
 
-1. **Đo traffic** `λ_avg`, `λ_peak`, kích thước body/header/properties trung bình và tail theo từng loại event.
-2. **Liệt kê fan-out**: một event được route đến các queues/streams nào? Có retry/DLQ/Shovel ở cluster khác không?
-3. **Ghi rõ queue types** và số members/replicas thực, không suy đoán từ số node.
-4. **Với classic/quorum**, chọn thời gian lỗi dài nhất phải chịu, tính `max(λ−μ,0)×T` và baseline/unacked/pending.
-5. **Với stream**, chọn retention `max-age/max-length-bytes`, kích thước segment và consumer lag/replay policy.
-6. **Tính bytes logic** của từng resource với đơn vị rõ ràng.
-7. **Map copies tới từng node**, tìm node có disk risk cao nhất.
-8. **Đo `K_storage`**, tính I/O amplification và growth của WAL/segments/catch-up.
-9. **Đặt target utilization + absolute reserve** bằng công thức không double-count.
-10. **Cấu hình disk free alarm**, alert sớm và kế hoạch mở rộng volume; nhớ alarm có tác động toàn cluster.
-11. **Kiểm thử mất consumer, peak traffic, một node lỗi và replica recovery** trong môi trường cô lập.
-12. **Đối chiếu event IDs, confirms, ACK và DLQ**, không đánh đổi độ an toàn dữ liệu để ép disk usage xuống.
+1. **Measure traffic** `λ_avg`, `λ_peak`, plus average and tail body/header/property sizes per event type.
+2. **Enumerate fan-out:** which queues/streams receive each event? Are there retries/DLQs/Shovels to other clusters?
+3. **Record queue types** and actual member/replica counts rather than guessing from node count.
+4. **For classic/quorum queues**, select longest outage to survive; compute `max(λ−μ,0)×T` plus baseline/unacked/pending.
+5. **For streams**, pick `max-age`/`max-length-bytes` retention, segment size, and consumer lag/replay policy.
+6. **Compute logical bytes** per resource with unambiguous units.
+7. **Map copies onto individual nodes** and identify the highest-risk disk node.
+8. **Measure `K_storage`**, account for I/O amplification and WAL/segment/catch-up growth.
+9. **Set target utilization + absolute reserve** without double-counting.
+10. **Configure disk free alarms**, early alerts, and volume expansion plans; remember alarms act cluster-wide.
+11. **Test consumer loss, peak traffic, single-node failure, and replica recovery** in isolation.
+12. **Reconcile event IDs, confirms, ACKs, and DLQs** without trading away data safety to force disk usage lower.
 
-## 17. Bài thực hành và câu hỏi tự đánh giá
+## 17. Lab Exercises and Self-Assessment Questions
 
-### Bài A — Tính size của một quorum queue
+### Exercise A — Sizing a Quorum Queue
 
-Cho `λ=500 message/s`, body `1 KiB`, headers/properties `128 B`, consumer có thể dừng `2 giờ`, quorum queue có `3 members` trên các node riêng.
+Given `λ=500 messages/s`, body `1 KiB`, headers/properties `128 B`, consumers may be down for `2 hours`, quorum queue with `3 members` on separate nodes.
 
-1. Tính `S_effective`, backlog count và logical bytes.
-2. Tính raw replicated data trên cluster và mỗi member.
-3. Với `K_storage=1,35` và `U_target=0,65`, tính dung lượng data volume tối thiểu mỗi node nếu không có workload khác.
-4. Giải thích tại sao kết quả vẫn cần đo thật sau WAL compaction và disk reserve.
+1. Compute `S_effective`, backlog count, and logical bytes.
+2. Compute raw replicated data across the cluster and per member.
+3. With `K_storage=1.35` and `U_target=0.65`, compute minimum data volume per node assuming no other workloads.
+4. Explain why the result must still be measured after WAL compaction and disk reserves.
 
-**Gợi ý kiểm tra:** `S_effective=1.152 B`; backlog `3.600.000 messages`; logical bytes `4.147.200.000 B`. Tính tiếp các bước còn lại.
+**Verification hint:** `S_effective=1,152 B`; backlog `3,600,000 messages`; logical bytes `4,147,200,000 B`. Finish the remaining steps.
 
-### Bài B — Stream retention theo tuổi hoặc bytes
+### Exercise B — Age- vs. Byte-Based Stream Retention
 
-Một stream nhận `800 message/s`, trung bình `1.500 B`/record, retention `48 giờ` và `max-length-bytes=60 GB`; có 3 replicas, segment size 500 MB.
+A stream receives `800 messages/s`, averaging `1,500 B`/record, retention `48 hours`, and `max-length-bytes=60 GB`; 3 replicas, segment size 500 MB.
 
-1. Tính bytes theo **48 giờ** nếu không có giới hạn kích thước.
-2. Xác định retention condition nào có thể chi phối ở steady state.
-3. Ước tính replicated logical bytes rồi nêu những nguồn overhead/segment slack.
-4. Nếu một consumer chậm 72 giờ, liệu nó còn replay toàn bộ không? Cần kiểm tra thêm điều gì?
-5. Vì sao cấu hình 60 GB không đồng nghĩa tổng disk cluster chỉ cần 60 GB?
+1. Compute bytes for **48 hours** without a size cap.
+2. Determine which retention limit governs at steady state.
+3. Estimate replicated logical bytes, then list sources of overhead/segment slack.
+4. If a consumer lags 72 hours, can it replay everything? What else must be checked?
+5. Why does a 60 GB setting not mean the cluster only needs 60 GB of disk?
 
-### Bài C — Tính lệch placement
+### Exercise C — Skewed Placement
 
-Cluster A/B/C có ba quorum queues:
+Cluster A/B/C has three quorum queues:
 
 ~~~text
-Queue Q1: 10 GB logic, 3 members A/B/C
-Queue Q2: 20 GB logic, 3 members A/B/C
-Queue Q3:  8 GB logic, 1 member A
+Queue Q1: 10 GB logical, 3 members A/B/C
+Queue Q2: 20 GB logical, 3 members A/B/C
+Queue Q3:  8 GB logical, 1 member A
 ~~~
 
-1. Tính raw bytes riêng A/B/C.
-2. Với hệ số overhead `1,3`, node nào dễ chạm disk alarm trước?
-3. Có thể nói Q3 một member chịu lỗi node được không?
-4. Nếu chuyển Q3 sang ba members thì raw footprint tăng thế nào?
+1. Compute raw bytes individually for A, B, and C.
+2. With overhead factor `1.3`, which node hits disk alarm first?
+3. Can single-member Q3 survive a node failure?
+4. If Q3 moves to three members, how does raw footprint change?
 
-### Bài D — Kiểm thử RabbitMQ cluster
+### Exercise D — RabbitMQ Cluster Verification Test
 
-1. Tạo vhost lab, quorum queue và stream theo `CapacityLabTopology`, kiểm tra `quorum_status`/`stream_status`.
-2. Publish batch events, đo bodies/headers và actual disk delta trên mỗi node.
-3. Tắt quorum consumer, đo backlog và disk growth sau 5 phút.
-4. Bật consumer, theo dõi ACK → compaction và stream retention.
-5. Dừng **một node trong cluster lab**, kiểm tra quorum/stream catch-up và I/O spike khi node trở lại.
-6. Đưa số đo vào `RabbitMqDiskCapacityCalculator`, so sánh với phép tính và ghi lại `K_measured`.
+1. Create the lab vhost, quorum queue, and stream per `CapacityLabTopology`; inspect `quorum_status`/`stream_status`.
+2. Publish a batch of events, measure bodies/headers and actual disk delta per node.
+3. Stop the quorum consumer; measure backlog and disk growth after 5 minutes.
+4. Start the consumer; observe ACKs → compaction and stream retention.
+5. Stop **one node in the lab cluster**; observe quorum/stream catch-up and I/O spikes when the node returns.
+6. Feed measurements into `RabbitMqDiskCapacityCalculator`, compare with estimates, and record `K_measured`.
 
-**Đạt:** có phép tính lặp lại được, danh sách replicas rõ ràng và bằng chứng đo actual per-node disk footprint trước/sau failure.
+**Pass:** reproducible calculation, clear replica lists, and measured per-node physical disk footprint before/after failure.
 
-### Câu hỏi tự đánh giá
+### Self-Assessment Questions
 
-1. Vì sao cùng throughput, classic queue và stream retention một ngày có thể dùng disk khác nhau rất lớn?
-2. RabbitMQ 4.x classic queue có tự sao chép dữ liệu khi cluster ba node không?
-3. Công thức backlog tăng khi `λ=300/s`, `μ=180/s` và consumer yếu đi 30 phút là gì?
-4. Tại sao `S_payload` không bằng `S_effective`?
-5. Stream `max-length-bytes` áp dụng cho một replica hay tổng vật lý của cluster?
-6. Vì sao compaction có thể khiến disk chưa giảm ngay sau ACK?
-7. Tại sao không nên dùng `raw_cluster_bytes / cluster_nodes` nếu placement bị lệch?
-8. Thay retention từ 24h lên 72h tác động ra sao nếu `max-length-bytes` chưa chi phối?
-9. Khi một node bị disk alarm, điều gì xảy ra với publisher connections trong cluster?
-10. Vì sao replication không thay thế backup, và vì sao một data volume đủ lớn vẫn có thể không đủ IOPS?
+1. Why can a classic queue and a one-day retention stream use vastly different disk at the same throughput?
+2. Does a RabbitMQ 4.x classic queue replicate data across a three-node cluster?
+3. What is the backlog growth formula when `λ=300/s`, `μ=180/s`, and consumers are degraded for 30 minutes?
+4. Why does `S_payload` differ from `S_effective`?
+5. Does stream `max-length-bytes` apply per replica or to total cluster physical storage?
+6. Why might compaction keep disk usage from dropping immediately after ACKs?
+7. Why should you avoid `raw_cluster_bytes / cluster_nodes` when placement is skewed?
+8. How does raising retention from 24h to 72h affect storage when `max-length-bytes` does not govern?
+9. When one node triggers a disk alarm, what happens to publisher connections across the cluster?
+10. Why does replication not replace backups, and why can a large volume still lack sufficient IOPS?
 
-## 18. Tài liệu tham khảo chính thức
+## 18. Official References
 
-- [RabbitMQ — Classic Queues](https://www.rabbitmq.com/docs/classic-queues): storage v2, non-replicated queue, per-queue/shared message stores và index.
-- [RabbitMQ — Quorum Queues](https://www.rabbitmq.com/docs/quorum-queues): Raft members, log, quorum WAL, snapshots/compaction, disk provisioning và at-least-once dead-lettering.
-- [RabbitMQ — Streams](https://www.rabbitmq.com/docs/streams): retention `max-age/max-length-bytes`, segment size, stream replicas, log replay và disk semantics.
-- [RabbitMQ — Persistence Configuration](https://www.rabbitmq.com/docs/persistence-conf): cấu trúc lưu trữ classic/quorum/streams và tuning hợp lệ.
-- [RabbitMQ — Free Disk Space Alarms](https://www.rabbitmq.com/docs/disk-alarms): `disk_free_limit`, free disk watermark, publisher blocking và ngưỡng dự phòng.
-- [RabbitMQ — Memory and Disk Alarms](https://www.rabbitmq.com/docs/alarms): cluster-wide alarm behavior, notifications và ứng xử khi producer bị chặn.
-- [RabbitMQ — Monitoring with Prometheus and Grafana](https://www.rabbitmq.com/docs/prometheus): `rabbitmq_prometheus`, node disk free/limit/IO metrics và scrape overhead.
-- [RabbitMQ — Queues](https://www.rabbitmq.com/docs/queues): queue types, declaration equivalence và cluster placement.
-- [RabbitMQ — Queue Length Limits](https://www.rabbitmq.com/docs/maxlength): `max-length`, `max-length-bytes`, overflow và các giới hạn không tương đương physical disk cap.
-- [RabbitMQ — Time-to-Live and Expiration](https://www.rabbitmq.com/docs/ttl): message TTL, queue expiry, tác động backlog và giới hạn cleanup.
-- [RabbitMQ — Dead Letter Exchanges](https://www.rabbitmq.com/docs/dlx): dead-letter routing, retry/parking và pending data.
-- [RabbitMQ — Clustering](https://www.rabbitmq.com/docs/clustering): metadata cluster, node membership và khác biệt replication.
-- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): ý nghĩa của publisher confirms/consumer ACK khi tính live backlog.
-- [RabbitMQ — Production Checklist](https://www.rabbitmq.com/docs/production-checklist): storage planning, hạ tầng, bảo mật và giám sát vận hành.
-- [RabbitMQ Java Client API Guide](https://www.rabbitmq.com/client-libraries/java-api-guide): `queueDeclare`, publish confirms, ACK và client reliability.
-- [Spring AMQP — Configuring the Broker](https://docs.spring.io/spring-amqp/reference/amqp/broker-configuration.html): `Declarables`, `RabbitAdmin` và cấu hình topology.
+- [RabbitMQ — Classic Queues](https://www.rabbitmq.com/docs/classic-queues): storage v2, non-replicated queues, per-queue/shared message stores, and indexes.
+- [RabbitMQ — Quorum Queues](https://www.rabbitmq.com/docs/quorum-queues): Raft members, log, quorum WAL, snapshots/compaction, disk provisioning, and at-least-once dead-lettering.
+- [RabbitMQ — Streams](https://www.rabbitmq.com/docs/streams): `max-age`/`max-length-bytes` retention, segment size, stream replicas, log replay, and disk semantics.
+- [RabbitMQ — Persistence Configuration](https://www.rabbitmq.com/docs/persistence-conf): classic/quorum/streams storage architectures and valid tuning.
+- [RabbitMQ — Free Disk Space Alarms](https://www.rabbitmq.com/docs/disk-alarms): `disk_free_limit`, free disk watermarks, publisher blocking, and safety margins.
+- [RabbitMQ — Memory and Disk Alarms](https://www.rabbitmq.com/docs/alarms): cluster-wide alarm behavior, notifications, and blocked-producer behavior.
+- [RabbitMQ — Monitoring with Prometheus and Grafana](https://www.rabbitmq.com/docs/prometheus): `rabbitmq_prometheus`, node disk free/limit/IO metrics, and scrape overhead.
+- [RabbitMQ — Queues](https://www.rabbitmq.com/docs/queues): queue types, declaration equivalence, and cluster placement.
+- [RabbitMQ — Queue Length Limits](https://www.rabbitmq.com/docs/maxlength): `max-length`, `max-length-bytes`, overflow, and why limits are not physical disk caps.
+- [RabbitMQ — Time-to-Live and Expiration](https://www.rabbitmq.com/docs/ttl): message TTL, queue expiry, backlog effects, and cleanup limits.
+- [RabbitMQ — Dead Letter Exchanges](https://www.rabbitmq.com/docs/dlx): dead-letter routing, retry/parking, and pending data.
+- [RabbitMQ — Clustering](https://www.rabbitmq.com/docs/clustering): cluster metadata, node membership, and replication differences.
+- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): meaning of publisher confirms/consumer ACKs for live backlog estimation.
+- [RabbitMQ — Production Checklist](https://www.rabbitmq.com/docs/production-checklist): storage planning, infrastructure, security, and operational monitoring.
+- [RabbitMQ Java Client API Guide](https://www.rabbitmq.com/client-libraries/java-api-guide): `queueDeclare`, publish confirms, ACKs, and client reliability.
+- [Spring AMQP — Configuring the Broker](https://docs.spring.io/spring-amqp/reference/amqp/broker-configuration.html): `Declarables`, `RabbitAdmin`, and topology configuration.
 
-> **Ghi nhớ:** Tính disk cho RabbitMQ là **bài toán từng resource + từng replica + từng node + từng tình huống lỗi**. Công thức `λ × S_effective × T` chỉ cho biết **live logical bytes**; để ra dung lượng cấp phát phải tính **số replicas thực, backlog/retention semantics, WAL/index/segment/compaction, placement, disk alarm và khoảng trống phục hồi**. Đo và hiệu chỉnh trên workload thật trước khi chốt volume production.
+> **Takeaway:** RabbitMQ disk sizing is a **per-resource + per-replica + per-node + per-failure-scenario problem**. The formula `λ × S_effective × T` gives only **live logical bytes**; arriving at provisioned capacity requires **actual replica counts, backlog/retention semantics, WAL/index/segment/compaction overhead, placement, disk alarms, and recovery headroom**. Measure and calibrate on real workloads before locking production volumes.

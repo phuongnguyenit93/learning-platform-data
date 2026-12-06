@@ -1,80 +1,80 @@
-# Thiết kế đối soát và sửa sai sau tác dụng phụ từng phần
+# Designing Reconciliation and Remediation After Partial Side Effects
 
-## 1. Bài toán: một request REST có thể để lại nhiều tác dụng phụ
+## 1. Problem: A Single REST Request Can Leave Partial Side Effects
 
-Một API thương mại điện tử nhận `POST /orders`. Để hoàn tất một đơn, hệ thống có thể phải:
+An e-commerce API receives `POST /orders`. Completing an order may require:
 
-1. Ghi đơn hàng vào cơ sở dữ liệu cục bộ.
-2. Giữ tồn kho qua Inventory Service.
-3. Ủy quyền hoặc thu tiền qua Payment Provider.
-4. Đặt vận chuyển và phát thông báo cho người mua.
+1. Writing the order to the local database.
+2. Reserving inventory via Inventory Service.
+3. Authorizing or capturing payment via Payment Provider.
+4. Booking shipping and notifying the buyer.
 
-Các bước này thường đi qua **nhiều cơ sở dữ liệu hoặc hệ thống bên ngoài**. Không có một transaction ACID chung bảo đảm tất cả cùng commit hoặc cùng rollback. Nếu Inventory giữ hàng thành công, Payment thu tiền thành công nhưng Orders API mất kết nối trước khi ghi kết quả, ta có thể gặp trạng thái:
+These steps typically cross **multiple databases or external systems**. There is no single shared ACID transaction guaranteeing all commit or roll back together. If Inventory reserves stock and Payment captures funds, yet Orders API loses connectivity before recording the outcome, you can end up with:
 
 ~~~text
 Orders DB:       PENDING_PAYMENT
 Inventory API:   RESERVATION_CONFIRMED
 Payment API:     CAPTURED
-REST client:     timeout / không rõ kết quả
+REST client:     timeout / unknown outcome
 ~~~
 
-Client không biết đơn đã thành công hay chưa; server cục bộ cũng chưa chắc biết kết quả thanh toán. Retry mù có thể **thu tiền lần hai**. Đánh dấu order `FAILED` có thể làm khách nghĩ không bị thu tiền. Hoàn tiền ngay khi chưa đối chiếu cũng có thể tạo hoàn tiền sai.
+The client does not know whether the order succeeded; the local server is unsure about the payment outcome either. Blindly retrying can **charge the customer twice**. Marking the order `FAILED` misleads the customer into thinking they weren't charged. Refunding immediately before checking can issue an erroneous refund.
 
-Chủ đề của bài này là **đối soát (reconciliation)** và **sửa sai (remediation)** sau những tác dụng phụ xảy ra từng phần. Đây là lớp thiết kế tiếp nối các khái niệm REST resource, HTTP status, idempotency, transaction, event và Saga. Mục đích không phải mô phỏng một distributed transaction lý tưởng; mục đích là bảo đảm hệ thống **phát hiện sai lệch, giữ bằng chứng, hội tụ về trạng thái hợp lệ và có đường xử lý khi tự động không an toàn**.
+This lesson covers **reconciliation** and **remediation** after partial side effects. It builds on REST resources, HTTP statuses, idempotency, transactions, events, and Sagas. The goal is not to simulate an idealized distributed transaction, but to ensure the system **detects discrepancies, preserves evidence, converges to a valid state, and provides safe escalation paths when automation is unsafe**.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, you will be able to:
 
-- Phân biệt lỗi rõ kết quả với **kết quả chưa biết** sau timeout hoặc crash.
-- Thiết kế trạng thái nghiệp vụ, effect intent, bằng chứng và bất biến để nhận biết “một phần đã thành công”.
-- Tổ chức outbox, inbox, idempotency và reconciliation worker không tạo trùng tác dụng phụ.
-- Chọn giữa hoàn tất phần còn thiếu, bù trừ (compensation) và xử lý thủ công dựa trên bằng chứng.
-- Thiết kế REST API có trạng thái xử lý dài, HTTP/Java/Spring/SQL và ma trận kiểm thử tình huống lỗi.
-- Theo dõi các đơn cần đối soát bằng chỉ số vận hành, audit và cảnh báo.
+- Distinguish deterministic failures from **unknown outcomes** after timeouts or crashes.
+- Design business states, effect intents, evidence, and invariants to detect "partially succeeded" states.
+- Structure outboxes, inboxes, idempotency, and reconciliation workers without duplicating side effects.
+- Choose among completing missing steps, compensating, and manual review based on evidence.
+- Design REST APIs with long-running states, HTTP/Java/Spring/SQL implementations, and failure-case test matrices.
+- Monitor operations needing reconciliation using operational metrics, audits, and alerts.
 
-## 2. Phân biệt transaction, Saga, đối soát và bù trừ
+## 2. Distinguishing Transactions, Sagas, Reconciliation, and Compensation
 
-| Cơ chế | Giải quyết việc gì? | Giới hạn |
+| Mechanism | What It Solves | Limitations |
 |---|---|---|
-| Transaction cơ sở dữ liệu cục bộ | Commit/rollback nguyên tử những thay đổi trong **cùng** DB | Không rollback được chuyển khoản hoặc API khác đã thực hiện |
-| Transactional outbox | Ghi thay đổi nội bộ và **ý định phát thông điệp** trong cùng DB transaction | Publisher vẫn có thể gửi trùng; consumer cần idempotency |
-| Saga | Điều phối nhiều bước với trạng thái và hành động bù trừ | Compensation không phải rollback tức thời hoặc đảm bảo khôi phục mọi thứ |
-| Idempotency | Một thao tác logic lặp lại bằng cùng khóa không tạo tác dụng phụ trùng, theo hợp đồng provider | Khóa có phạm vi/thời gian sống; không ngăn trùng khi thay khóa |
-| Inbox/deduplication | Consumer xử lý message/event lặp với hiệu ứng logic một lần | Không chứng minh provider bên ngoài đã thực hiện thành công |
-| Reconciliation | So sánh **trạng thái mong muốn** với **sự thật đã quan sát có bằng chứng** ở các hệ thống | Có độ trễ, API lookup không đáng tin/không đủ lịch sử |
-| Compensation | Tạo tác dụng phụ mới để khắc phục bước trước (release, void, refund) | Có thể mất phí, bị từ chối, không thể đảo ngược hoặc lại rơi vào UNKNOWN |
+| Local DB transaction | Atomic commit/rollback of writes inside **the same** DB | Cannot roll back transfers or external API calls already executed |
+| Transactional outbox | Writes local state and **message intent** in the same DB transaction | Publisher can still send duplicates; consumers need idempotency |
+| Saga | Coordinates multi-step workflows with states and compensations | Compensation is not instant rollback or guaranteed to undo everything |
+| Idempotency | Repeating one logical operation with the same key avoids duplicate side effects per provider contract | Keys have scopes and TTLs; changing keys breaks protection |
+| Inbox / deduplication | Consumer processes repeated messages/events with single net logical effect | Does not prove external providers executed cleanly |
+| Reconciliation | Compares **desired state** against **verifiable observed reality** across systems | Subject to visibility lag, unreliable or retention-limited lookup APIs |
+| Compensation | Creates a new side effect to offset an earlier step (release, void, refund) | May incur fees, be rejected, be impossible, or itself become `UNKNOWN` |
 
-Ví dụ: payment đã **captured** không thể “rollback” bằng `ROLLBACK` SQL. Refund là một **nghiệp vụ mới** có mã giao dịch, số tiền, trạng thái, thời gian và khả năng thất bại riêng. Nếu hàng đã được giao, gửi email xin lỗi cũng không thể hoàn nguyên hoàn toàn tác động của việc giao.
+For example, a **captured** payment cannot be undone with SQL `ROLLBACK`. A refund is a **new business transaction** with its own transaction ID, amount, status, latency, and failure modes. If physical goods already shipped, sending an apology email cannot undo delivery either.
 
-**Đối soát là cơ chế tìm và sửa bất đồng giữa các hệ thống**; Saga mô tả dòng công việc và quy tắc tiến/lùi. Hai cơ chế bổ sung nhau: Saga kiểm soát con đường thông thường; đối soát tìm trường hợp thông điệp mất, xử lý dở, timeout không rõ kết quả, event đến trễ hoặc thao tác sửa thủ công làm lệch trạng thái.
+**Reconciliation detects and repairs divergence across systems**, while Sagas define workflow progression and forward/backward rules. The two complement each other: Sagas govern the normal path; reconciliation catches dropped messages, partial runs, ambiguous timeouts, late events, and manual interventions that skew state.
 
-## 3. Ba dạng kết quả của một tác dụng phụ
+## 3. Three Outcomes of an External Side Effect
 
-Một cuộc gọi từ Orders tới Payment có thể kết thúc bằng:
+A call from Orders to Payment can end in one of three ways:
 
-| Quan sát | Điều có thể kết luận | Điều **không** thể kết luận |
+| Observation | What Can Be Concluded | What **Cannot** Be Concluded |
 |---|---|---|
-| Phản hồi xác nhận thành công, có provider transaction ID | Provider đã ghi nhận một hành động theo hợp đồng | Mọi bước khác của đơn đã thành công |
-| Phản hồi lỗi **tường minh, kết thúc cuối cùng** theo hợp đồng | Hành động đó bị từ chối, không có hiệu ứng được cam kết | Các hành động trước hoặc callback khác đều thất bại |
-| Timeout, connection reset, process crash, response 5xx không có cam kết kết quả | **UNKNOWN**: chưa biết đã thực hiện hay chưa | “Chưa thu tiền”, “được phép gửi lại bằng khóa khác” hoặc “chắc chắn thất bại” |
+| Confirmed success response with provider transaction ID | Provider recorded an action per contract | That all other order steps succeeded |
+| Explicit, **final terminal** failure response per contract | That action was rejected with no committed effect | That earlier steps or other callbacks also failed |
+| Timeout, connection reset, process crash, or non-committal 5xx | **UNKNOWN**: unclear whether it executed | "Not charged," "safe to retry with a new key," or "definitely failed" |
 
-Một HTTP `500`, `502`, `503` hay `504` **không tự chứng minh** provider chưa ghi giao dịch: request có thể đã tới provider rồi response bị mất. Ngay cả `200 OK` ở gateway cũng cần đọc **trạng thái nghiệp vụ** của provider; có API trả HTTP 200 kèm `state=PENDING`.
+HTTP `500`, `502`, `503`, or `504` **does not prove** the provider never recorded the transaction: the request may have reached the provider and the response dropped. Even a gateway `200 OK` requires inspecting the provider's **business status**; some APIs return HTTP 200 with `state=PENDING`.
 
-### 3.1. Quy tắc an toàn khi gặp UNKNOWN
+### 3.1. Safety Rules for `UNKNOWN`
 
-1. Giữ nguyên **idempotency key/correlation ID** đã dùng cho thao tác ban đầu.
-2. Ghi lại `UNKNOWN`, thời điểm, attempt, provider và thông tin phi nhạy cảm phục vụ tra cứu.
-3. Hỏi provider bằng **provider reference** hoặc **idempotency key** đã gắn từ lần đầu, nếu API cho phép.
-4. Phân biệt `CONFIRMED`, `FAILED_FINAL`, `NOT_FOUND` và `UNKNOWN`; `NOT_FOUND` có thể chỉ là chưa được index hoặc dữ liệu còn trễ.
-5. Chỉ retry thao tác khi provider **cam kết idempotency với cùng key** trong khoảng hiệu lực, hoặc có bằng chứng chắc chắn thao tác chưa xảy ra và được phép thực hiện.
-6. Nếu không đủ bằng chứng, giữ `NEEDS_REVIEW`/chặn bước gây tác dụng phụ mới, đồng thời cảnh báo người vận hành.
+1. Preserve the original **idempotency key / correlation ID** used on the initial attempt.
+2. Record `UNKNOWN`, timestamp, attempt metadata, provider, and non-sensitive lookup identifiers.
+3. Query the provider using the **provider reference** or original **idempotency key** if supported.
+4. Distinguish `CONFIRMED`, `FAILED_FINAL`, `NOT_FOUND`, and `UNKNOWN`; `NOT_FOUND` might simply reflect indexing or visibility lag.
+5. Retry execution only when the provider **guarantees idempotency on the same key** within its retention window, or you have definitive proof nothing ran and retrying is allowed.
+6. Without sufficient evidence, move to `NEEDS_REVIEW`, block new side-effecting steps, and alert operators.
 
-**Không tạo idempotency key mới chỉ vì lần trước timeout.** Key mới thường mô tả một thao tác mới và có thể khiến provider thu tiền lần nữa.
+**Never mint a new idempotency key just because the previous call timed out.** A new key represents a new operation and can double-charge the user.
 
-### 3.2. Ví dụ hai trục trạng thái
+### 3.2. Example Two-Axis State Model
 
-Tách **trạng thái công việc** của đơn khỏi **trạng thái quan sát** từng effect:
+Separate the order's **workflow state** from the **observed state** of each effect:
 
 ~~~text
 Order workflow:
@@ -91,43 +91,43 @@ Inventory effect:
 Payment capture effect:
   PLANNED -> SENT -> UNKNOWN -> CONFIRMED | FAILED_FINAL
 
-Refund/void effect (một effect mới):
+Refund/void effect (a distinct new effect):
   PLANNED -> SENT -> UNKNOWN -> CONFIRMED | FAILED_FINAL
 ~~~
 
-Đây là **một mô hình minh họa**, không bắt buộc phải có tất cả trạng thái. Đừng gộp `UNKNOWN` với `FAILED`, hoặc gộp `COMPENSATED` với `SUCCEEDED`. `COMPENSATED` nói rằng hệ thống đã có các hành động sửa sai được **xác nhận**; nếu refund chưa chắc thành công thì workflow chưa được kết thúc.
+This is an **illustrative model**; not every system needs all states. Never collapse `UNKNOWN` into `FAILED`, or `COMPENSATED` into `SUCCEEDED`. `COMPENSATED` means corrective actions have been **confirmed**; if a refund's outcome is still unverified, the workflow is not done yet.
 
-## 4. Xác định bất biến nghiệp vụ trước khi viết worker
+## 4. Define Business Invariants Before Writing Workers
 
-Một hệ thống “hội tụ” chỉ có ý nghĩa khi biết **thế nào là trạng thái đúng**. Đối với bài toán đặt hàng:
+"Convergence" makes sense only if you know **what a valid state looks like**. For an ordering system:
 
-- **Một thao tác tạo đơn logic** (`tenantId + caller + Idempotency-Key` và fingerprint request) không được tạo hai đơn.
-- **Một lần capture logic** cho một đơn, một khoản tiền và một mục đích phải có một danh tính giao dịch ổn định. Không capture thêm nếu lần trước chưa biết kết quả.
-- `order.status=PAID` chỉ khi có **bằng chứng thanh toán hợp lệ** khớp đơn, tiền tệ, số tiền, bên nhận và provider.
-- `order.status=READY_TO_SHIP` chỉ khi các điều kiện stock và payment cần thiết đã được xác nhận.
-- Refund hoặc inventory release chỉ được phát cho **tác dụng phụ thực sự tồn tại**, theo policy và lịch sử.
-- Một provider transaction chỉ được gắn với đúng một thao tác nghiệp vụ theo ràng buộc độc nhất, tránh ghi cùng giao dịch cho nhiều order.
-- Mọi quan sát/callback phải thuộc **đúng tenant, provider, operation và phiên bản chính sách**; event của đơn khác không được làm thay đổi trạng thái.
-- Mỗi trạng thái không thể tự động giải quyết phải có owner vận hành, thời điểm kiểm tra tiếp và lịch sử lý do.
+- **One logical order creation** (`tenantId + caller + Idempotency-Key` plus request fingerprint) never creates two orders.
+- **One logical capture** for an order, amount, and purpose keeps one stable transaction identity. Never initiate another capture while the previous one is indeterminate.
+- `order.status=PAID` only when **valid payment evidence** matches the order, currency, amount, payee, and provider.
+- `order.status=READY_TO_SHIP` only after required stock and payment conditions are confirmed.
+- Refunds or inventory releases are issued only for **side effects proven to exist**, per policy and history.
+- One provider transaction maps uniquely to one business operation via a uniqueness constraint, preventing the same payment from settling multiple orders.
+- Every observation or callback must belong to the **exact tenant, provider, operation, and policy version**; events for other orders must never mutate state.
+- Any state that cannot resolve automatically has an operational owner, next check time, and reason history.
 
-Các bất biến phải sống ở **business service và database constraints**. Chỉ chặn ở UI không đủ; scheduled job, webhook và replay event đều có thể đi đường khác.
+Invariants live in **business services and database constraints**. UI validation alone is insufficient; scheduled jobs, webhooks, and event replays follow separate execution paths.
 
-### 4.1. Chọn thứ tự giảm tác dụng phụ không thể đảo ngược
+### 4.1. Ordering Steps to Minimize Irreversible Side Effects
 
-Ưu tiên **giữ tồn kho trước, authorize trước và capture khi sẵn sàng** nếu hợp đồng thanh toán/kinh doanh cho phép. Authorization có thể được void hoặc tự hết hạn, thường dễ quản lý hơn captured payment cần refund. Tuy nhiên, thời hạn hold, phí, yêu cầu pháp lý và chính sách provider có khác biệt; không suy đoán “void luôn miễn phí” hay “refund luôn thành công”. Với hàng vật lý đã giao, không thể sửa sai chỉ bằng việc đổi cột `status`.
+Prefer **reserving inventory first, authorizing second, and capturing when ready** when payment and business contracts allow. Authorizations can be voided or left to expire, which is generally easier than refunding captured funds. Hold durations, fees, regulations, and provider rules vary, though—never assume "voids are always free" or "refunds always succeed." Once physical goods ship, changing a `status` column cannot undo delivery.
 
-## 5. Dữ liệu phải lưu: ý định, lần thử, bằng chứng và hành động sửa
+## 5. Data to Persist: Intents, Attempts, Evidence, and Remediation
 
-Nếu chỉ lưu `orders.status` thì khi sự cố không thể biết bước nào đã phát lệnh và provider có khả năng đã xử lý hay chưa. Tối thiểu nên tách:
+Storing only `orders.status` makes it impossible to tell after an outage which steps fired and whether providers may have acted. Separate at least:
 
-1. **Operation**: request logic, tenant, caller, fingerprint, idempotency key, trạng thái workflow.
-2. **Effect intent**: muốn tạo tác dụng phụ gì (reserve stock, capture payment), số tiền/đơn hàng đích, **key ổn định** và trạng thái dự kiến.
-3. **Attempt**: lần gửi lệnh, thời điểm, endpoint/transport, timeout hay response, correlation/request ID.
-4. **Evidence/observation**: kết quả lookup, webhook đã xác minh, provider transaction ID, phiên bản/số thứ tự nếu có, nguồn và thời điểm.
-5. **Remediation action**: quyết định hoàn tất lại bước còn thiếu, void/refund/release hay chuyển thủ công; actor và kết quả riêng.
-6. **Outbox/inbox**: lệnh/event cần chuyển và khóa deduplication.
+1. **Operation**: logical request, tenant, caller, fingerprint, idempotency key, workflow state.
+2. **Effect intent**: intended side effect (reserve stock, capture payment), target order/amount, **stable key**, and desired state.
+3. **Attempt**: outbound send metadata, timestamps, endpoint/transport, timeout vs response, correlation/request ID.
+4. **Evidence/observation**: lookup results, verified webhooks, provider transaction ID, provider sequence/version if any, source, and timestamp.
+5. **Remediation action**: decision to complete missing steps, void/refund/release, or escalate manually; actor and independent outcome.
+6. **Outbox/inbox**: commands/events to deliver and deduplication keys.
 
-Một phác thảo bảng PostgreSQL:
+PostgreSQL schema sketch:
 
 ~~~sql
 CREATE TABLE operations (
@@ -149,7 +149,7 @@ CREATE TABLE effect_intents (
     operation_id UUID NOT NULL REFERENCES operations(id),
     tenant_id UUID NOT NULL,
     kind TEXT NOT NULL,                 -- STOCK_RESERVE / PAYMENT_CAPTURE / REFUND ...
-    logical_step TEXT NOT NULL,         -- ví dụ capture:order-123:v1
+    logical_step TEXT NOT NULL,         -- e.g. capture:order-123:v1
     provider TEXT NOT NULL,
     idempotency_key TEXT NOT NULL,
     desired_state TEXT NOT NULL,
@@ -195,13 +195,13 @@ CREATE TABLE outbox_events (
 );
 ~~~
 
-**Lưu ý kỹ thuật:** `UNIQUE (source, provider_event_id)` trên PostgreSQL cho phép nhiều hàng có `provider_event_id IS NULL`; điều đó có thể phù hợp với kết quả polling không có event ID. Với webhook cần dedupe chắc chắn, dùng khóa `provider + provider_event_id` đã xác minh hoặc unique partial index theo nguồn có event ID. `UNIQUE(provider,idempotency_key)` yêu cầu key thực sự có tính duy nhất theo không gian của provider; nếu provider scope key theo tài khoản merchant, thêm `merchant_account` vào unique key. Bảng ví dụ là khung tối thiểu; cần bổ sung các CHECK/ENUM, FK tenant và phân quyền DB phù hợp trước production.
+**Technical notes:** `UNIQUE (source, provider_event_id)` in PostgreSQL permits multiple rows with `provider_event_id IS NULL`, which fits polling observations lacking event IDs. For strict webhook deduplication, enforce `provider + provider_event_id` after verification or use a partial unique index for event-bearing sources. `UNIQUE(provider, idempotency_key)` requires keys to be unique across the provider's namespace; if the provider scopes keys per merchant account, include `merchant_account` in the unique constraint. These tables are a minimal skeleton—add CHECK/ENUM constraints, tenant FKs, and DB access controls before production.
 
-Không lưu token xác thực hoặc full payment-card data trong audit. Có thể giữ provider reference và hash của bằng chứng được bảo vệ. Thời gian retention phải dài **ít nhất** theo cửa sổ tranh chấp, thời hạn tra cứu/retry của provider và yêu cầu nghiệp vụ/tuân thủ, thay vì xóa record UNKNOWN sau vài giờ.
+Never store auth tokens or full payment-card data in audit logs. Retain provider references and protected digests of evidence. Keep records **at least** as long as chargeback/dispute windows, provider lookup/retry retention, and compliance rules—never purge `UNKNOWN` rows after a few hours.
 
-### 5.1. Outbox và ranh giới transaction
+### 5.1. Outbox and Transaction Boundaries
 
-Trong một `@Transactional` cục bộ, tạo `operation`, `effect_intent` ban đầu và **outbox event** cùng commit. Worker phát lệnh ngoài DB transaction, rồi cập nhật attempt/evidence ở transaction khác. Nếu worker crash ngay sau khi provider thực hiện nhưng **trước khi ghi CONFIRMED**, DB còn `SENT/UNKNOWN` và reconciliation sẽ tra cứu bằng key cũ.
+Inside a single local `@Transactional`, create the `operation`, initial `effect_intent`, and **outbox event** together. A worker executes outbound calls outside DB transactions, updating attempts and evidence in subsequent transactions. If the worker crashes right after the provider succeeds **before recording `CONFIRMED`**, the DB still shows `SENT`/`UNKNOWN` and reconciliation looks it up with the original key.
 
 ~~~mermaid
 sequenceDiagram
@@ -217,121 +217,121 @@ sequenceDiagram
     D-->>A: COMMIT
     A-->>U: 202 Accepted + operation URI
     W->>D: Claim intent (lease)
-    W->>P: Capture với provider key K-pay
-    P-->>W: Thực hiện thành công nhưng response mất
+    W->>P: Capture with provider key K-pay
+    P-->>W: Succeeded, but response dropped
     Note over W: Timeout/crash; local result UNKNOWN
-    R->>D: Quét intent UNKNOWN đã đến hạn
-    R->>P: Lookup bằng K-pay / provider ref
+    R->>D: Poll due UNKNOWN intents
+    R->>P: Lookup by K-pay / provider ref
     P-->>R: CONFIRMED + transaction ref
     R->>D: TX: evidence + update state + outbox
     U->>A: GET /operations/{id}
-    A->>D: Đọc trạng thái đã đối soát
-    A-->>U: 200 trạng thái SUCCEEDED
+    A->>D: Read reconciled state
+    A-->>U: 200 status SUCCEEDED
 ~~~
 
-**Outbox cho phép phát lại ít nhất một lần**, không đem lại “exactly once” trên toàn bộ internet. Worker, message consumer và provider API phải có idempotency/deduplication tương ứng. Nếu provider không hỗ trợ idempotency hoặc lookup tin cậy, đặt tác dụng phụ rủi ro vào `NEEDS_REVIEW` thay vì tự động gửi lại.
+**Outboxes yield at-least-once delivery**, not internet-wide "exactly once." Workers, consumers, and provider calls still need idempotency and deduplication. When a provider supports neither idempotency nor reliable lookup, route risky indeterminate side effects to `NEEDS_REVIEW` instead of auto-retrying.
 
-## 6. Đối soát: so sánh “mong muốn” với “đã xảy ra”
+## 6. Reconciliation: Comparing "Desired" Against "Observed"
 
-Một reconciliation run phải xác định:
+Every reconciliation run must establish:
 
-- **Đối tượng**: effect intents nào chưa đạt trạng thái cuối hoặc đang có bằng chứng mâu thuẫn?
-- **Nguồn sự thật**: DB nội bộ, Payment Provider, Inventory Provider hay báo cáo settlement?
-- **Độ tin cậy**: lookup có bao phủ đúng merchant/tenant, tiền tệ, amount, khoảng thời gian và có độ trễ hiển thị không?
-- **Hành động**: ghi nhận success, thử lại bằng **cùng key**, tạo compensation độc lập, đợi thêm hay mở incident?
-- **Điều kiện hoàn tất**: bằng chứng nào là đủ để chuyển trạng thái cuối, theo phiên bản business rules nào?
+- **Targets**: which effect intents have not reached a terminal state or carry conflicting evidence?
+- **Sources of truth**: local DB, Payment Provider, Inventory Provider, or settlement reports?
+- **Reliability**: does the lookup cover the right merchant/tenant, currency, amount, and date range, and does it have visibility lag?
+- **Actions**: record success, retry with the **same key**, issue an independent compensation, wait longer, or open an incident?
+- **Completion criteria**: what evidence suffices to transition to a final state, and under which business-rule version?
 
-### 6.1. Bốn kết quả quan sát
+### 6.1. Four Observation Outcomes
 
-| Kết quả lookup | Ý nghĩa | Quyết định mặc định |
+| Lookup Outcome | Meaning | Default Decision |
 |---|---|---|
-| `CONFIRMED` | Provider xác nhận effect đã được thực hiện, có reference/evidence khớp | Ghi bằng chứng và chuyển tiếp workflow nếu các invariant khác đạt |
-| `FAILED_FINAL` | Provider đảm bảo lệnh bị từ chối cuối cùng, không có effect cần xử lý | Ghi thất bại, chọn retry nghiệp vụ khác hoặc compensation bước trước |
-| `NOT_FOUND` | Chưa thấy effect khi truy vấn | **Chưa chắc** chưa xảy ra; xét độ trễ index, cửa sổ tra cứu và cam kết provider |
-| `UNKNOWN` | Timeout lookup, dữ liệu mâu thuẫn/không đầy đủ | Backoff rồi tra tiếp; quá ngưỡng chuyển manual review |
+| `CONFIRMED` | Provider confirms the effect executed, with matching reference/evidence | Persist evidence and advance workflow if other invariants pass |
+| `FAILED_FINAL` | Provider guarantees the command was permanently rejected with no committed effect | Record failure; decide on alternative business retry or compensating earlier steps |
+| `NOT_FOUND` | Effect not visible in query results yet | **Not proof** it did not occur; check indexing lag, lookup window, and provider guarantees |
+| `UNKNOWN` | Lookup timed out, or data is conflicting/incomplete | Back off and re-query; escalate to manual review past threshold |
 
-Một `NOT_FOUND` chỉ trở thành bằng chứng mạnh cho “chưa xảy ra” nếu **provider cam kết lookup đầy đủ** sau khoảng visibility lag, đúng account/scope, đúng idempotency key và trong thời gian retention. Nếu không, phải coi là chưa chắc chắn.
+`NOT_FOUND` becomes strong proof of "did not happen" only when **the provider guarantees lookup completeness** after its visibility window, scoped to the right account and idempotency key within retention. Otherwise, treat it as uncertain.
 
-### 6.2. Ma trận quyết định an toàn
+### 6.2. Safe Decision Matrix
 
-| Trạng thái cục bộ | Bằng chứng bên ngoài | Điều kiện phụ | Hành động |
+| Local State | External Evidence | Additional Conditions | Action |
 |---|---|---|---|
-| `UNKNOWN` | `CONFIRMED` | Reference/amount/currency/tenant khớp | Ghi `CONFIRMED`, tiếp tục workflow |
-| `UNKNOWN` | `CONFIRMED` | Amount hoặc merchant khác | **Dừng tự động**, incident/kiểm tra gian lận |
-| `UNKNOWN` | `FAILED_FINAL` | Provider đảm bảo không có effect | Ghi failed; xác định bước bù trừ còn lại |
-| `UNKNOWN` | `NOT_FOUND` | Chưa qua visibility window | Chờ rồi tra tiếp |
-| `UNKNOWN` | `NOT_FOUND` | Lookup đầy đủ, same-key retry được cam kết và chưa hết retention | Có thể **retry cùng key**, theo budget |
-| `UNKNOWN` | `NOT_FOUND` | Key hết hạn hoặc provider không có cam kết idempotency | `NEEDS_REVIEW`, không tạo key mới |
-| `UNKNOWN` | `UNKNOWN` | Chưa vượt số lần/thời gian tối đa | Backoff+jitter, đặt `next_check_at` |
-| `UNKNOWN` | `UNKNOWN` | Vượt ngưỡng vận hành | `NEEDS_REVIEW`, cảnh báo |
-| `COMPENSATING` | Refund `UNKNOWN` | Chưa biết đã hoàn tiền | Tra refund theo **key hoàn tiền**, không gửi refund khác |
-| `SUCCEEDED` | Webhook cũ báo `PENDING` | Event đến trễ/out-of-order | Giữ trạng thái đã xác minh; lưu event, không lùi trạng thái mù |
+| `UNKNOWN` | `CONFIRMED` | Reference/amount/currency/tenant match | Record `CONFIRMED`; advance workflow |
+| `UNKNOWN` | `CONFIRMED` | Amount or merchant mismatches | **Halt automation**; file incident / fraud check |
+| `UNKNOWN` | `FAILED_FINAL` | Provider guarantees zero side effect | Record failed; plan remaining compensations |
+| `UNKNOWN` | `NOT_FOUND` | Within visibility window | Wait and re-check |
+| `UNKNOWN` | `NOT_FOUND` | Complete lookup, same-key retry guaranteed, key still valid | May **retry same key** within budget |
+| `UNKNOWN` | `NOT_FOUND` | Key expired or provider lacks idempotency guarantee | `NEEDS_REVIEW`; never mint a new key |
+| `UNKNOWN` | `UNKNOWN` | Within max attempts/duration | Backoff + jitter; update `next_check_at` |
+| `UNKNOWN` | `UNKNOWN` | Operational threshold exceeded | `NEEDS_REVIEW` + alert |
+| `COMPENSATING` | Refund `UNKNOWN` | Unclear if refund processed | Query refund by **refund key**; do not send a second refund |
+| `SUCCEEDED` | Late webhook says `PENDING` | Delayed / out-of-order event | Keep verified state; log event without regressing state blindly |
 
-**Không quyết định chỉ dựa vào HTTP code của lời gọi tra cứu.** Ví dụ provider trả 200 chứa `status=PENDING` thì effect vẫn chưa được xác nhận. Khi có sự kiện mâu thuẫn nhau (provider lookup CONFIRMED nhưng webhook FAILED), không dùng nguyên tắc “event đến sau thắng”: cần quy tắc tin cậy/sequence của provider, tra cứu lại và có thể chuyển review.
+**Never decide solely from the lookup's HTTP status code.** If a provider returns 200 containing `status=PENDING`, the effect is still unconfirmed. When evidence conflicts (e.g., lookup says `CONFIRMED` while a webhook says `FAILED`), do not apply "last event wins": follow provider authority/sequence rules, re-query, and escalate to review if needed.
 
-### 6.3. Thuật toán đối soát có kiểm soát
+### 6.3. Controlled Reconciliation Algorithm
 
 ~~~text
 reconcile(intent):
-    assert intent chưa final hoặc có discrepancy cần làm rõ
-    if intent đã có lease đang hiệu lực:
-        bỏ qua hoặc sắp lại
+    assert intent is non-final or has an unresolved discrepancy
+    if intent holds an active lease:
+        skip or reschedule
     observation = provider.lookup(intent.providerAccount,
                                   intent.idempotencyKey,
                                   intent.providerReference)
 
-    if observation == CONFIRMED và thuộc đúng amount/currency/order:
-        transaction: ghi evidence; cập nhật effect; enqueue bước tiếp
-    else if observation == FAILED_FINAL có bảo đảm không tạo effect:
-        transaction: ghi evidence; lên kế hoạch compensation khi cần
+    if observation == CONFIRMED and matches amount/currency/order:
+        transaction: save evidence; update effect; enqueue next step
+    else if observation == FAILED_FINAL guaranteed no effect:
+        transaction: save evidence; schedule compensation if needed
     else if observation == NOT_FOUND:
         if visibilityWindowPassed AND lookupComplete
            AND sameKeyRetryGuaranteed AND keyStillValid:
-            enqueue retry với CÙNG idempotency key
+            enqueue retry with SAME idempotency key
         else:
-            đặt nextCheckAt hoặc NEEDS_REVIEW
+            set nextCheckAt or NEEDS_REVIEW
     else:
-        backoff+jitter; vượt budget thì NEEDS_REVIEW
+        backoff+jitter; escalate to NEEDS_REVIEW if budget spent
 
-    mọi quyết định và bằng chứng được audit
+    audit every decision and piece of evidence
 ~~~
 
-Bước lookup có thể cần phân trang/tổng hợp report, vì không phải provider nào hỗ trợ truy vấn trực tiếp bằng idempotency key. Nếu provider không có API lookup, có thể đối chiếu qua webhook/báo cáo settlement/batch export, nhưng độ trễ và tính đầy đủ phải được thể hiện trong SLA. Không suy từ “chưa có webhook” sang “chưa thu tiền”.
+Lookups may require pagination or report aggregation because not every provider supports direct queries by idempotency key. If a provider has no lookup API, reconcile via webhooks or settlement/batch exports while reflecting their latency and completeness in SLAs. Never infer "not charged" from "no webhook received yet."
 
-### 6.4. Quét những effect nào?
+### 6.4. What Should Workers Scan?
 
-Worker nên quét các intent `SENT` quá hạn acknowledgment, `UNKNOWN` đến `next_check_at`, workflow `PENDING` quá SLA, outbox chưa được publish và trạng thái bất biến bị vi phạm. Bổ sung **full reconciliation định kỳ** giữa sổ nội bộ và báo cáo của provider để tìm những giao dịch không hề xuất hiện trong intent cục bộ, ví dụ do bug cũ hoặc thao tác thủ công. Đây là dạng sai lệch khác với retry hàng đợi.
+Scan `SENT` intents past acknowledgment timeout, `UNKNOWN` intents past `next_check_at`, `PENDING` workflows exceeding SLA, unpublished outbox rows, and invariant violations. Complement this with **periodic full reconciliation** between internal ledgers and provider reports to catch transactions missing local intent records (due to legacy bugs or manual actions). That is a distinct class of discrepancy from queue retries.
 
-Khi query dữ liệu lớn, dùng cursor theo `(updated_at, id)` hoặc watermark có overlap, phân trang ổn định và **quét lặp những cửa sổ gần đây** để tránh bỏ sự kiện đến trễ. Watermark `processed_until` không nên được đẩy tới khi các trang cần xử lý đã được ghi checkpoint thành công.
+On large tables, paginate stably with a cursor on `(updated_at, id)` or overlapping watermarks, **re-scanning recent time windows** to avoid missing late-arriving records. Advance `processed_until` watermarks only after all pages in the window checkpoint cleanly.
 
-## 7. Chọn giữa hoàn tất công việc và compensation
+## 7. Choosing Between Forward Recovery and Compensation
 
-Khi một số tác dụng phụ đã xảy ra, quyết định sửa sai là **quyết định nghiệp vụ**. Ba hướng:
+Once partial side effects exist, remediation is a **business decision** with three paths:
 
-1. **Forward recovery**: giữ các effect đã xảy ra và làm tiếp bước còn thiếu. Ví dụ payment CAPTURED, reservation CONFIRMED, chỉ thiếu ghi đơn vào hệ thống logistics; có thể tái phát lệnh logistics bằng key ổn định.
-2. **Compensation**: phát tác dụng phụ ngược có chủ đích. Ví dụ không thể giữ tồn kho nhưng đã thu tiền: tạo `REFUND_REQUESTED` với một refund idempotency key riêng; nếu refund xác nhận thì đánh dấu `REFUNDED`.
-3. **Human review**: bằng chứng thiếu/mâu thuẫn, giao dịch đã settlement, giao hàng không thể hủy, provider hết thời hạn lookup/idempotency, hoặc có nguy cơ gây thiệt hại nếu tự động thực hiện.
+1. **Forward recovery**: keep committed effects and finish remaining steps. E.g., payment is `CAPTURED` and reservation is `CONFIRMED`, only logistics submission failed; re-dispatch logistics using a stable key.
+2. **Compensation**: intentionally trigger an offsetting side effect. E.g., stock cannot be reserved after payment was captured: create `REFUND_REQUESTED` with a dedicated refund idempotency key, marking `REFUNDED` once confirmed.
+3. **Human review**: evidence is missing or contradictory, transactions have already settled, shipments cannot be intercepted, lookup/idempotency windows expired, or automated recovery risks financial loss.
 
-| Effect đã xảy ra | Bước thất bại sau đó | Sửa sai có thể dùng | Rủi ro cần xét |
+| Effect Already Applied | Later Failing Step | Possible Remediation | Risks to Weigh |
 |---|---|---|---|
-| Giữ tồn kho | Thanh toán bị từ chối cuối cùng | Release reservation theo reservation ID/key | Reservation có thể đã hết hạn/đã release |
-| Payment **authorized** | Không thể hoàn tất order | Void/cancel authorization theo provider contract | Hold có thể tự hết hạn, trạng thái settlement thay đổi |
-| Payment **captured** | Không thể giữ hàng | Refund theo key riêng | Refund có thể mất thời gian/phí hoặc bị từ chối |
-| Shipping label đã tạo | Order bị hủy | Void label nếu hãng hỗ trợ | Không đồng nghĩa kiện hàng đã được thu hồi |
-| Hàng đã giao | Payment bị đảo ngược | Quy trình thu hồi công nợ/hỗ trợ khách | Không thể “undo” giao hàng bằng HTTP |
-| Email đã gửi | Order bị hủy | Gửi thông báo đính chính | Không thể xóa email đã đọc |
+| Stock reserved | Payment permanently declined | Release reservation by reservation ID/key | Reservation may already be expired or released |
+| Payment **authorized** | Order cannot complete | Void/cancel authorization per provider contract | Hold may expire on its own; settlement state may shift |
+| Payment **captured** | Unable to reserve stock | Refund using dedicated key | Refunds take time, incur fees, or can fail |
+| Shipping label created | Order cancelled | Void label if carrier supports it | Voiding a label does not recall an already-collected parcel |
+| Goods delivered | Payment reversed/charged back | Collections / customer support workflow | Delivery cannot be "undone" via HTTP |
+| Email sent | Order cancelled | Send follow-up correction notice | Already-read emails cannot be retracted |
 
-Compensation là **state machine riêng**, không phải lệnh `DELETE` không có audit. Ví dụ refund có các trạng thái `REQUESTED → SENT → UNKNOWN → CONFIRMED` hoặc `FAILED_FINAL`; chỉ khi đủ điều kiện mới kết thúc workflow ở `COMPENSATED`. Một refund gửi đi nhưng chưa biết kết quả vẫn phải đi qua reconciliation giống payment ban đầu.
+Compensation is its own **state machine**, not an unaudited `DELETE`. Refunds progress through `REQUESTED → SENT → UNKNOWN → CONFIRMED` or `FAILED_FINAL`; only once satisfied does the workflow end in `COMPENSATED`. An indeterminate refund undergoes the exact same reconciliation loop as the original charge.
 
-### 7.1. Tránh bù trừ hai lần
+### 7.1. Preventing Double Compensation
 
-Đặt constraint `UNIQUE (operation_id, logical_step)` cho effect `refund:paymentRef:v1`. Hai worker phát hiện cùng discrepancy chỉ được tạo **một refund intent logic**, và provider nhận cùng idempotency key. Có thể tạo phiên bản `v2` chỉ sau khi policy/nhân viên phê duyệt một thao tác refund thật sự khác (ví dụ refund một phần bổ sung), với amount còn lại và audit riêng. Không thay key chỉ vì worker retry.
+Enforce `UNIQUE (operation_id, logical_step)` for effects like `refund:paymentRef:v1`. Two workers spotting the same discrepancy can create at most **one logical refund intent**, sending the same idempotency key to the provider. Only create a `v2` intent after policy or authorized staff approves a genuinely distinct follow-up refund (e.g., an additional partial refund) with remaining balance checks and dedicated auditing. Never swap keys on worker retry.
 
-## 8. REST API: trả kết quả theo tiến trình dài
+## 8. REST API: Returning Progress for Long-Running Workflows
 
-Thực hiện nhiều tác dụng phụ ngoài tiến trình HTTP request thường không thể bảo đảm hoàn tất trước timeout. Thiết kế tài nguyên **operation** để client có thể theo dõi và retry yêu cầu ban đầu an toàn.
+Running external side effects outside the HTTP request cannot guarantee completion before request timeouts. Expose an **operation** resource so clients can track progress and retry safely.
 
-### 8.1. Tạo đơn với `Idempotency-Key`
+### 8.1. Creating an Order with `Idempotency-Key`
 
 ~~~http
 POST /api/tenants/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/orders HTTP/1.1
@@ -347,15 +347,15 @@ Idempotency-Key: order-create-7c8e
 }
 ~~~
 
-Ở server:
+On the server:
 
-- Xác thực token, audience, scope, membership tenant, quyền tạo đơn; kiểm `cartId`, số tiền và logic chống thao túng giá từ client.
-- Chuẩn hóa request và tính fingerprint theo những trường nghiệp vụ được công bố; không dùng trực tiếp `totalAmount` client để quyết định tiền phải thu, mà phải tính trên dữ liệu giá server.
-- Kiểm unique `(tenant, caller, kind, idempotencyKey)`. Nếu **cùng key, cùng fingerprint**, trả lại operation đã tồn tại. Nếu **cùng key, payload khác**, trả `409 Conflict` (hoặc mã thống nhất trong hợp đồng).
-- Trong một transaction tạo operation, order dự thảo, effect intent và outbox; sau khi commit mới trả acknowledgment.
-- Chỉ trả thành công hoàn tất khi có bằng chứng nghiệp vụ; đã nhận request vào xử lý thì trả `202 Accepted`.
+- Verify token, audience, scope, tenant membership, and order-creation permissions; validate `cartId`, amounts, and anti-price-tampering rules.
+- Canonicalize the request and compute its fingerprint from published business fields; never trust client-supplied `totalAmount` to set charge amounts—compute pricing server-side.
+- Enforce unique `(tenant, caller, kind, idempotencyKey)`. **Same key, same fingerprint** returns the existing operation. **Same key, different payload** returns `409 Conflict` (or contract-consistent code).
+- Inside one transaction, create the operation, draft order, initial effect intent, and outbox row; return acknowledgment only after commit.
+- Return final completion only with business evidence; when queued for execution, return `202 Accepted`.
 
-Ví dụ response sau commit:
+Example post-commit response:
 
 ~~~http
 HTTP/1.1 202 Accepted
@@ -372,9 +372,9 @@ Cache-Control: no-store
 }
 ~~~
 
-**202 chỉ xác nhận server đã chấp nhận công việc**, chưa chứng minh các bước bên ngoài thành công. Nếu hệ thống **không lưu bền vững** command/operation trước khi trả, đừng hứa tiếp tục xử lý bằng 202. Nếu nhận request nhưng service không có năng lực ghi nhận công việc, có thể trả `503` theo policy và cho client retry với **cùng key**.
+**202 confirms only that the server accepted the work**, not that external steps succeeded. Never return 202 unless the command/operation was **durably persisted**. If the service cannot persist work right now, return `503` per policy so the client can retry with the **same key**.
 
-### 8.2. Theo dõi operation
+### 8.2. Tracking the Operation
 
 ~~~http
 GET /api/tenants/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/operations/11111111-1111-4111-8111-111111111111 HTTP/1.1
@@ -397,31 +397,31 @@ Cache-Control: private, no-store
 }
 ~~~
 
-Client chỉ thấy trạng thái nghiệp vụ công khai (`ACCEPTED`, `PROCESSING`, `RECONCILING`, `SUCCEEDED`, `COMPENSATED`, `NEEDS_REVIEW`), không xem token provider hoặc chi tiết giao dịch người khác. Nếu operation đã thành công, `GET` có thể trả `200` với trạng thái và liên kết tới order; khi chưa xong vẫn có thể trả `200` cho tài nguyên operation tồn tại. HTTP `200` của lần polling **không** có nghĩa nghiệp vụ đã `SUCCEEDED`.
+Clients see only public business statuses (`ACCEPTED`, `PROCESSING`, `RECONCILING`, `SUCCEEDED`, `COMPENSATED`, `NEEDS_REVIEW`), never provider tokens or other customers' details. `GET` returns `200` with status and order links once complete, as well as `200` while pending. HTTP `200` on polling **does not** mean the business workflow `SUCCEEDED`.
 
-### 8.3. Mã lỗi của API và khi nào dùng
+### 8.3. API Status Codes and Usage
 
-| HTTP | Tình huống | Lưu ý |
+| HTTP | Situation | Notes |
 |---|---|---|
-| `202 Accepted` | Command đã ghi bền vững, xử lý bất đồng bộ | `Location` trỏ operation |
-| `200 OK` | GET operation hoặc replay cùng key đã có kết quả theo contract | Status nghiệp vụ nằm trong JSON |
-| `201 Created` | Đơn đã được tạo và API cam kết resource theo contract | Không diễn giải là đã thanh toán nếu chưa có bằng chứng |
-| `400/422` | Payload không hợp lệ/quy tắc nghiệp vụ không thỏa | Không tự động retry nguyên request |
-| `409 Conflict` | Cùng idempotency key nhưng fingerprint khác; action xung đột trạng thái | Trả Problem Details ổn định |
-| `401/403` | Chưa xác thực/không được phép | Không tiết lộ operation tenant khác |
-| `404` | Operation không tồn tại hoặc bị che giấu theo policy | Chống BOLA với tenant/owner |
-| `429` | Client vượt quota khi poll/retry | Dùng backoff/`Retry-After` nếu có |
-| `503` | API tạm không nhận hoặc phục vụ được | Retry có giới hạn và **cùng Idempotency-Key** |
+| `202 Accepted` | Command durably persisted; executing asynchronously | `Location` points to operation |
+| `200 OK` | Operation GET, or same-key replay once outcome exists per contract | Business status is in JSON body |
+| `201 Created` | Order resource created and committed per contract | Never interpret as "paid" without payment evidence |
+| `400/422` | Invalid payload / business rule violated | Do not auto-retry identical request |
+| `409 Conflict` | Same idempotency key with different fingerprint; conflicting state | Return consistent Problem Details |
+| `401/403` | Unauthenticated / unauthorized | Never reveal another tenant's operations |
+| `404` | Operation nonexistent or hidden per policy | Prevents BOLA across tenants/owners |
+| `429` | Client polling/retrying above quota | Apply backoff / `Retry-After` if provided |
+| `503` | API temporarily unable to accept or serve | Bounded retry using **same Idempotency-Key** |
 
-Không biến timeout của provider thành `201 PAID`; cũng không mặc định trả `500` và khuyên client tạo đơn mới. Một request idempotent có cùng key cần cho client cách truy hồi kết quả kể cả khi response ban đầu bị mất.
+Never turn a provider timeout into `201 PAID`, and do not return `500` instructing clients to submit a brand-new order. An idempotent request with the same key must let clients retrieve the result even when the initial response dropped.
 
-**Hủy operation:** `DELETE /operations/{id}` không có nghĩa rollback tất cả tác dụng phụ. Nếu hỗ trợ hủy, định nghĩa một command `POST /operations/{id}/cancellations` hoặc resource/action có contract rõ, kiểm trạng thái hiện tại và cho biết hủy có thể chuyển thành compensation. Trạng thái `CANCEL_REQUESTED` chưa phải `CANCELLED`.
+**Cancelling operations:** `DELETE /operations/{id}` does not mean rolling back all external side effects. If cancellation is supported, define `POST /operations/{id}/cancellations` or an explicit command resource, validate current state, and document that cancellation may trigger compensation. `CANCEL_REQUESTED` is not `CANCELLED`.
 
-## 9. Java/Spring Boot: nhận command an toàn
+## 9. Java/Spring Boot: Accepting Commands Safely
 
-Ví dụ Java 17+, Spring Boot 3.x, Spring Security 6.x và Spring Data JPA. Những đoạn code sau minh họa **ranh giới transaction, idempotency và quyết định đối soát**; entity/repository/provider adapter được định nghĩa theo dự án. Mã không tự thay thế xác thực access token, tenant isolation hoặc hợp đồng provider thực tế.
+Examples use Java 17+, Spring Boot 3.x, Spring Security 6.x, and Spring Data JPA. They illustrate **transaction boundaries, idempotency, and reconciliation decisions**; entities, repositories, and provider adapters are project-specific. These snippets do not replace access-token validation, tenant isolation, or actual provider contracts.
 
-### 9.1. Lưu operation + outbox cùng transaction
+### 9.1. Saving Operation + Outbox in One Transaction
 
 ~~~java
 import java.util.UUID;
@@ -461,11 +461,11 @@ class OrderCommandService {
         UUID tenantId, String verifiedIssuer, String verifiedSubject,
         String idemKey, CreateOrderRequest request
     ) {
-        // Kiểm quyền tạo đơn và membership tenant từ principal đã xác minh.
+        // Verify creation permission and tenant membership from verified principal.
         UUID actor = identities.requireActiveMemberWithCreatePermission(
             tenantId, verifiedIssuer, verifiedSubject);
 
-        // Fingerprint canonical và tính tiền trên dữ liệu server.
+        // Canonical fingerprint and server-side pricing.
         String requestHash = fingerprints.of(request, tenantId, actor);
 
         var existing = operations.findByTenantIdAndActorIdAndKindAndIdempotencyKey(
@@ -493,11 +493,11 @@ class OrderCommandService {
 }
 ~~~
 
-Ví dụ dùng các factory `Operation.accepted`, `Order.draftFromServerPricing`, `EffectIntent.stockReserve` và các repository **tượng trưng cho domain model**. Trong ứng dụng thật phải định nghĩa chúng, kiểm validation, request hash, khóa unique và lỗi constraint.
+Factories `Operation.accepted`, `Order.draftFromServerPricing`, `EffectIntent.stockReserve`, and repositories **represent the domain model**. In production, implement them with validation, request hashing, unique keys, and constraint handling.
 
-**Race condition:** Hai request cùng key có thể cùng thấy “chưa tồn tại”. Unique constraint DB là điểm chặn cuối cùng. Nếu `save/flush` ném unique violation trong transaction, **đừng tiếp tục truy vấn trong transaction đã bị rollback-only**. Xử lý ngoại lệ ở ngoài transaction đó, đọc lại operation đã commit trong transaction mới, so fingerprint và trả cùng operation. Có thể dùng câu `INSERT ... ON CONFLICT` theo PostgreSQL với logic đối chiếu fingerprint được kiểm thử. Chỉ `synchronized` trong một JVM không đủ khi chạy nhiều pod.
+**Race condition:** Two concurrent requests with the same key can both see "not found." The DB unique constraint is the final arbiter. If `save/flush` throws a unique violation inside the transaction, **do not keep querying inside the rollback-only transaction**. Catch outside the transaction boundary, read the committed operation in a fresh transaction, verify the fingerprint, and return the existing operation. Alternatively, use PostgreSQL `INSERT ... ON CONFLICT` with tested fingerprint checks. JVM-local `synchronized` blocks do not work across multiple pods.
 
-### 9.2. Controller HTTP với operation URI
+### 9.2. HTTP Controller Returning Operation URI
 
 ~~~java
 import java.net.URI;
@@ -538,11 +538,11 @@ class OrderCommandController {
 }
 ~~~
 
-Ở đây controller luôn trả `202` cho operation đã được ghi nhận, kể cả replay đang chạy; nếu contract muốn trả 200 khi đã kết thúc, service/controller cần phân biệt trạng thái rõ. Header `Idempotency-Key` phải được kiểm độ dài, ký tự và giới hạn kích thước; mã này trình bày luồng cơ bản. Với Spring Security Resource Server, cần xác minh chữ ký JWT, issuer, expiry, audience API và `orders.write`; service vẫn kiểm membership/role của tenant theo request, ownership theo resource. Không lấy actor từ `actorId` trong body.
+Here the controller always returns `202` for persisted operations, including in-flight replays; if your contract returns 200 once finished, distinguish states accordingly. Validate `Idempotency-Key` length, allowed characters, and request size; this snippet shows the core flow. With Spring Security Resource Server, verify JWT signature, issuer, expiry, API audience, and `orders.write`; the service still checks tenant membership/roles per request and resource ownership. Never take `actorId` from the request body.
 
-### 9.3. Worker chọn effect không giữ DB transaction khi gọi mạng
+### 9.3. Workers Claim Effects Without Holding DB Transactions Across Network Calls
 
-Worker có thể dùng SQL claim batch:
+Workers can claim a batch via SQL:
 
 ~~~sql
 SELECT id
@@ -555,30 +555,30 @@ FOR UPDATE SKIP LOCKED
 LIMIT 50;
 ~~~
 
-Truy vấn này dành cho **reconciler**: `SENT` là lệnh đã được dispatch nhưng chưa có xác nhận cuối, còn `UNKNOWN` là kết quả mơ hồ; cả hai chỉ được tra lại khi đến `next_check_at`. Intent `PLANNED` được **outbox dispatcher** xử lý ở luồng phát lệnh lần đầu, với same-key idempotency và ghi lại attempt/trạng thái; không gọi `lookup` cho `PLANNED` rồi suy ra lệnh đã được gửi. Với `SENT`, đặt `next_check_at` khi dispatch để phát hiện trường hợp không có acknowledgment.
+This query targets the **reconciler**: `SENT` means dispatched without final confirmation, and `UNKNOWN` means an indeterminate outcome; both wait until `next_check_at`. `PLANNED` intents are handled by the **outbox dispatcher** on initial dispatch with same-key idempotency and attempt tracking—never run `lookup` on `PLANNED` assuming it was already sent. For `SENT`, set `next_check_at` at dispatch time to catch missing acknowledgments.
 
-**Phải thực hiện câu SELECT cùng thao tác claim lease trong một transaction ngắn.** `SKIP LOCKED` tránh hai worker cùng lấy một hàng đang khóa, nhưng chỉ giữ lock đến lúc commit. Nếu commit rồi gọi provider mà không lưu trạng thái claim/lease, worker khác vẫn có thể xử lý cùng intent. Mẫu production cần `lease_owner`, `lease_until`, `attempt_count` và fencing/version, cùng cơ chế thu hồi lease quá hạn.
+**Run the `SELECT` and lease claim in the same short transaction.** `SKIP LOCKED` keeps workers from blocking on locked rows, yet locks last only until commit. If you commit and call the provider without saving lease ownership, another worker can pick up the same intent. Production needs `lease_owner`, `lease_until`, `attempt_count`, fencing/version checks, and expired-lease recovery.
 
 ~~~text
-Transaction 1 (ngắn):
-  lock/claim những intent đến hạn
-  ghi leaseOwner, leaseUntil, version
+Transaction 1 (short):
+  lock/claim due intents
+  write leaseOwner, leaseUntil, version
   commit
 
-Ngoài transaction:
-  lookup provider / gửi lệnh với same idempotency key
+Outside transaction:
+  lookup provider / dispatch with same idempotency key
 
-Transaction 2 (ngắn):
-  kiểm lease/version vẫn hợp lệ
-  ghi attempt + evidence
-  chuyển state hoặc đặt nextCheckAt
-  phát outbox khi có bước kế tiếp
+Transaction 2 (short):
+  verify lease/version still valid
+  persist attempt + evidence
+  transition state or schedule nextCheckAt
+  emit outbox if advancing to next step
   commit
 ~~~
 
-Không giữ lock DB xuyên suốt API call vài giây hoặc hàng phút. **Lease không bảo đảm đúng một lần gọi** khi worker crash, timeout hoặc lease hết hạn trong lúc provider xử lý. Đúng đắn phải đến từ identity của logical effect, cùng idempotency key, constraint và phép ghi trạng thái có điều kiện.
+Never hold DB locks across network calls lasting seconds or minutes. **Leases do not guarantee single invocation** if a worker crashes, times out, or loses its lease while the provider is still executing. Correctness relies on logical effect identity, stable idempotency keys, DB constraints, and conditional state updates.
 
-Một scheduler minh họa (các thành phần cần triển khai theo DB/provider thật):
+Illustrative scheduler (components implemented against your real DB/provider):
 
 ~~~java
 import org.springframework.scheduling.annotation.Scheduled;
@@ -602,7 +602,7 @@ class ReconciliationScheduler {
 
     @Scheduled(fixedDelay = 10_000)
     void reconcileDueIntents() {
-        // claimBatch phải commit lease trước khi trả về.
+        // claimBatch must commit the lease before returning.
         for (LeasedEffect effect : queue.claimBatch(50)) {
             try {
                 ProviderObservation observation =
@@ -610,11 +610,11 @@ class ReconciliationScheduler {
                                     effect.idempotencyKey(),
                                     effect.providerReference());
 
-                // recorder thực hiện transaction với optimistic
-                // version/lease check, lưu evidence và next action.
+                // recorder runs a transaction with optimistic
+                // version/lease checks, saves evidence, and schedules next action.
                 recorder.record(effect, observation);
             } catch (Exception transientError) {
-                // Ghi lỗi quan sát và lịch retry, không đánh dấu FAILED_FINAL.
+                // Record observation error and schedule retry; do not mark FAILED_FINAL.
                 recorder.deferWithBackoff(effect, transientError);
             }
         }
@@ -622,9 +622,9 @@ class ReconciliationScheduler {
 }
 ~~~
 
-Bật scheduling bằng `@EnableScheduling` trong cấu hình ứng dụng. `catch (Exception)` ở đây chỉ nhằm **không làm mất batch đang xử lý**; code thực tế cần phân loại lỗi tạm thời, lỗi cấu hình, security/credential và lỗi không thể retry. Không nuốt hoặc đánh dấu success khi recorder lỗi. Khi lưu evidence thất bại, lease phải hết hạn và reconciler sẽ tra lại, không gửi một effect mới thiếu kiểm soát.
+Enable scheduling with `@EnableScheduling` in application config. `catch (Exception)` here prevents **dropping the rest of the batch**; production code should classify transient errors, configuration errors, security/credential errors, and non-retryable errors. Never swallow failures or mark success when `recorder` fails. If saving evidence fails, let the lease expire so the reconciler checks again rather than firing an uncontrolled new effect.
 
-### 9.4. Hàm quyết định thuần để dễ kiểm thử
+### 9.4. Pure Decision Function for Easy Testing
 
 ~~~java
 enum ObservationStatus {
@@ -679,133 +679,133 @@ final class ReconciliationPolicy {
 }
 ~~~
 
-Đây là **policy thuần minh họa**: `WAIT_AND_RECHECK` chỉ được dùng khi chưa vượt SLA; tầng orchestrator phải đổi thành `MANUAL_REVIEW` nếu không thể có bằng chứng đủ tin cậy, hoặc quá thời hạn xử lý. Khi key đã hết hạn mà lookup trả NOT_FOUND, policy minh họa chuyển thẳng `MANUAL_REVIEW`; nó không thử lại bằng khóa mới. `FAILED_FINAL` cần bằng chứng thật từ provider, không được suy từ timeout. Việc state chuyển sang `SUCCEEDED` hoặc `COMPENSATED` là quyết định của workflow dựa trên **tất cả effect**, không phải chỉ một `Evidence`.
+This is an **illustrative pure policy**: `WAIT_AND_RECHECK` applies only within SLA; the orchestrator must escalate to `MANUAL_REVIEW` when trustworthy evidence cannot be obtained or deadlines expire. When the key has expired and lookup returns `NOT_FOUND`, the policy moves straight to `MANUAL_REVIEW` rather than retrying with a new key. `FAILED_FINAL` requires authoritative provider proof, never inference from timeouts. Moving the overall workflow to `SUCCEEDED` or `COMPENSATED` depends on **all effects**, not just a single `Evidence` instance.
 
-## 10. Webhook, outbox và sự kiện đến trễ
+## 10. Webhooks, Outboxes, and Late Events
 
-Payment Provider có thể gửi webhook `payment.succeeded` ngay khi worker vẫn nghĩ HTTP call timeout. Reconciler và webhook consumer sẽ cùng cập nhật một effect.
+Payment Provider may send a `payment.succeeded` webhook right while a worker thinks the HTTP call timed out. Both the reconciler and the webhook consumer can end up updating the same effect.
 
-Quy tắc thiết kế:
+Design rules:
 
-- **Xác minh webhook**: chữ ký, secret/key rotation, timestamp/replay window và mapping đúng merchant/tenant; không tin callback không có xác thực.
-- **Dedupe**: ghi provider event ID vào inbox với unique constraint trong DB transaction; event trùng được ACK an toàn, không chạy lại nghiệp vụ.
-- **Không suy thứ tự từ thời gian nhận**: event `PENDING` đến sau `CAPTURED` không được hạ trạng thái chỉ vì nhận muộn. Dựa theo sequence/version từ provider nếu có, hoặc query trạng thái authoritative.
-- **Ghi evidence trước quyết định**: lưu loại event, transaction ref, amount/currency, thời điểm và hash/bằng chứng; không lưu thông tin thanh toán nhạy cảm.
-- **Idempotent transition**: cập nhật DB với `WHERE version=?` hoặc khóa ngắn, chỉ chuyển từ state hợp lệ; chỉ phát outbox cho effect tiếp theo một lần.
-- **Conflict handling**: nếu webhook nói `FAILED` nhưng lookup sau đó xác nhận `CAPTURED`, giữ evidence hai bên và mở review theo độ tin cậy/semantics của provider.
+- **Verify webhooks**: signature, secret/key rotation, timestamp/replay window, and merchant/tenant mapping; never trust unauthenticated callbacks.
+- **Deduplicate**: persist the provider event ID in a DB inbox with a unique constraint inside the transaction; ACK duplicate events cleanly without re-running business logic.
+- **Do not infer order from arrival time**: a `PENDING` event arriving after `CAPTURED` must never downgrade state merely because it arrived late. Use provider sequence/version numbers when available, or query authoritative state.
+- **Persist evidence before deciding**: save event type, transaction ref, amount/currency, timestamp, and digest/evidence; omit sensitive card data.
+- **Idempotent transitions**: update DB rows with `WHERE version=?` or short locks, advancing only from valid states; emit outbox events for the next step at most once.
+- **Conflict handling**: if a webhook reports `FAILED` while a subsequent lookup confirms `CAPTURED`, retain both pieces of evidence and escalate to review per provider reliability/semantics.
 
-Outbox publisher có thể phát hai bản `PaymentCaptured`; consumer kho vận phải có inbox/dedupe hoặc khóa business operation để không giao hàng hai lần. Cũng không được tuyên bố “kafka exactly-once” là đủ để ngăn hai lần gọi REST sang Payment Provider: chính các external calls vẫn cần stable idempotency key và reconciliation.
+An outbox publisher can emit `PaymentCaptured` twice; the warehouse consumer needs its own inbox/deduplication or business key lock so it never ships twice. Likewise, never claim "Kafka exactly-once" prevents duplicate REST calls to Payment Provider: external calls still require stable idempotency keys and reconciliation.
 
-## 11. Backoff, ngân sách retry và tránh retry storm
+## 11. Backoff, Retry Budgets, and Avoiding Retry Storms
 
-Việc quét trạng thái UNKNOWN quá thường xuyên dễ làm provider bị rate limit và khiến recovery chậm hơn. Dùng `next_check_at`, exponential backoff có jitter, giới hạn số lần và tổng thời gian:
+Polling `UNKNOWN` intents too aggressively triggers provider rate limits and slows recovery. Use `next_check_at`, exponential backoff with full jitter, max attempts, and overall time budgets:
 
 ~~~text
-base = 5 giây
-cap = 15 phút
+base = 5 seconds
+cap = 15 minutes
 upper = min(cap, base * 2^attempt)
 delay = random(0, upper)
 nextCheckAt = now + max(providerRetryAfter, delay)
 ~~~
 
-- Nếu provider trả `429` hoặc `503` kèm `Retry-After` hợp lệ, **không gửi lại sớm hơn** thời điểm được khuyến nghị; có thể thêm jitter sau mốc đó.
-- Nếu provider lookup chậm hoặc hết hạn, dùng timeout/deadline của từng attempt và tổng SLA. Không giữ hàng chờ vô hạn.
-- Khi hết budget, đưa vào `NEEDS_REVIEW`/dead-letter queue có owner xử lý; **không bỏ mất effect intent**.
-- Nếu provider không hỗ trợ same-key retry trong cửa sổ đủ dài, sau expiry của key cần dừng automation; dùng báo cáo/tra cứu hỗ trợ hoặc manual reconciliation.
-- Giới hạn concurrency theo provider, merchant và tenant; ngăn một batch nhiều nghìn effect UNKNOWN làm gián đoạn đường tạo đơn mới.
-- Dùng circuit breaker cho lookup provider đang hỏng; nhưng breaker mở không chứng minh effect thất bại.
+- If the provider returns `429` or `503` with a valid `Retry-After`, **never send again earlier** than advised; add jitter past that boundary.
+- When provider lookups lag or time out, enforce per-attempt timeouts and total SLA deadlines rather than queueing indefinitely.
+- Once budget is spent, escalate to `NEEDS_REVIEW`/dead-letter with an assigned owner—**never discard the effect intent**.
+- If the provider does not guarantee same-key retries across a long enough window, stop automation after key expiry and switch to settlement reports, support lookups, or manual reconciliation.
+- Bound concurrency per provider, merchant, and tenant so thousands of `UNKNOWN` intents never starve live order creation.
+- Apply circuit breakers to failing provider lookups, noting that an open breaker does not prove an effect failed.
 
-Với dòng tiền, “retry cho tới khi hết lỗi” không phải chính sách đủ an toàn. Cần biết **lệnh retry có idempotent không**, liệu key được lưu qua restart, và kết quả từ lần gọi trước còn đang có thể xuất hiện hay không.
+With money movement, "retry until errors stop" is unsafe. You must know **whether the retry is idempotent**, whether keys survive restarts, and whether an earlier attempt's outcome may still materialize.
 
-## 12. Đối soát định kỳ với báo cáo bên ngoài
+## 12. Periodic Reconciliation Against External Reports
 
-Không phải bất đồng nào cũng có một intent `UNKNOWN` rõ ràng. Có thể có một khoản thanh toán thành công **mà Orders DB không có dòng liên quan** do bug, thao tác thủ công hoặc migration. Do đó cần **đối soát hai chiều**:
+Not every mismatch starts with a clean `UNKNOWN` intent. A payment can succeed **without any matching row in Orders DB** due to a bug, manual console action, or migration glitch. Run **two-way reconciliation**:
 
-- **Từ nội bộ ra ngoài:** mọi effect intent `CONFIRMED` phải có provider transaction hợp lệ; mọi `UNKNOWN` phải có chính sách xử lý; không có order SUCCEEDED thiếu bằng chứng.
-- **Từ ngoài vào trong:** mọi giao dịch provider thuộc merchant/tenant/phạm vi ngày cần được gắn với đúng operation/order hoặc đưa vào danh sách **unmatched external transactions** để điều tra.
+- **Internal → External:** every `CONFIRMED` intent must have a valid provider transaction; every `UNKNOWN` must have an active resolution path; no order is `SUCCEEDED` without evidence.
+- **External → Internal:** every provider transaction within the merchant/tenant/date scope must link to an operation/order or enter **unmatched external transactions** for investigation.
 
-Ví dụ đối soát settlement cuối ngày:
+End-of-day settlement reconciliation example:
 
-| Provider transaction | Orders DB | Phát hiện | Hành động |
+| Provider Transaction | Orders DB | Finding | Action |
 |---|---|---|---|
-| PAY-101 captured 320.000 VND | Order 101 paid, amount khớp | Đồng nhất | Lưu checkpoint đối soát |
-| PAY-102 captured 450.000 VND | Order 102 đang UNKNOWN | Chưa cập nhật bằng chứng | Gắn evidence, cập nhật workflow nếu đủ điều kiện |
-| PAY-103 captured 500.000 VND | Không tìm thấy order | Giao dịch mồ côi | Quarantine/manual review, không refund tự động |
-| PAY-104 absent | Order 104 ghi PAID | DB tuyên bố success thiếu bằng chứng | Dừng fulfillment, điều tra provider/lookup lag |
-| PAY-105 refunded | Order 105 ghi REFUND_UNKNOWN | Sửa sai đã xảy ra | Ghi refund CONFIRMED và xét workflow compensated |
+| PAY-101 captured 320,000 VND | Order 101 paid, amount matches | Reconciled | Save reconciliation checkpoint |
+| PAY-102 captured 450,000 VND | Order 102 `UNKNOWN` | Missing evidence update | Attach evidence; advance workflow if invariants hold |
+| PAY-103 captured 500,000 VND | No order found | Orphan transaction | Quarantine / manual review; do not auto-refund |
+| PAY-104 absent | Order 104 marked `PAID` | DB claims success without evidence | Halt fulfillment; investigate provider/lookup lag |
+| PAY-105 refunded | Order 105 `REFUND_UNKNOWN` | Remediation completed | Record refund `CONFIRMED`; evaluate `COMPENSATED` |
 
-Đối soát phải kiểm **amount, currency, merchant account, payment method/provider reference, trạng thái settlement, tenant và order**. Chỉ match theo `orderId` trong metadata có thể bị trùng/giả; nếu transaction ID có uniqueness, dùng nó làm căn cứ mạnh hơn. Việc đối chiếu với báo cáo tài chính còn có timezone, ngày settlement, phí, partial capture, partial refund, chargeback và rounding; không được so sánh tổng tiền tùy tiện rồi kết luận hết lệch.
+Reconciliation must verify **amount, currency, merchant account, payment method/provider reference, settlement status, tenant, and order**. Matching solely on `orderId` metadata risks collisions or spoofing; anchor on unique provider transaction IDs when available. Financial report reconciliation also involves timezones, settlement dates, fees, partial captures, partial refunds, chargebacks, and rounding—never compare gross sums casually and assume zero discrepancies.
 
-Với dữ liệu lớn: phân vùng ngày/merchant, lưu watermark/checkpoint an toàn, chạy overlap cho giao dịch đến trễ, ghi tổng số record đọc/xử lý, đánh dấu batch `COMPLETED` chỉ sau khi checkpoint được lưu. Mọi bản ghi unmatched cần có tuổi, mức độ rủi ro, người phụ trách và kế hoạch xử lý.
+At scale: partition by date/merchant, persist watermarks/checkpoints safely, re-scan an overlap window for late-settling items, log record counts read/processed, and mark a batch `COMPLETED` only after saving the checkpoint. Track age, risk tier, owner, and resolution plan for every unmatched item.
 
-## 13. Bảo mật, phân quyền và khả năng truy vết
+## 13. Security, Authorization, and Auditability
 
-Đối soát có quyền truy cập nhiều hệ thống và đôi khi phát lệnh **refund/release**; đây là đường API/job cần kiểm soát chặt.
+Reconciliation touches multiple systems and sometimes triggers **refunds or releases**, making its APIs and jobs high-privilege surfaces.
 
-- **Tenant isolation:** operation, effect, evidence, report và log tra cứu phải liên kết cùng tenant. Khi worker chạy không có HTTP principal, nó cần service identity, tenant context đã xác minh và quyền trên provider account tương ứng.
-- **Least privilege:** tài khoản đọc trạng thái provider khác tài khoản có quyền refund/capture nếu hạ tầng cho phép; manual override cần quyền theo vai trò và có thể yêu cầu hai người phê duyệt.
-- **Bằng chứng có xác thực:** xác minh chữ ký webhook; chỉ nhận provider reference từ adapter đã tin cậy; không cho caller sửa trạng thái `PAID` qua `PATCH /orders`.
-- **Audit append-only:** ghi actor/service, lý do, operation ID, effect ID, quyết định, evidence source, thời gian và result; các thay đổi thủ công phải lưu trước/sau, người phê duyệt.
-- **Ẩn thông tin nhạy cảm:** không lưu nguyên access token, API key, số thẻ, CVV hoặc payload provider chứa PII trong trace/log; dùng masked reference và quyền truy cập log.
-- **Ngăn chạy song song:** unique key, lease, optimistic locking và idempotency khiến hai worker không tạo refund/capture logic trùng.
-- **Khả năng hủy/đổi policy:** quyết định manual override cần kiểm tra state mới nhất và version để không thực hiện thao tác trên bản ghi vừa được reconciler cập nhật.
+- **Tenant isolation:** operations, intents, evidence, reports, and lookup logs must bind to a single tenant. Background workers lacking an HTTP principal need a verified service identity, tenant context, and scoped provider account credentials.
+- **Least privilege:** separate read-only lookup credentials from capture/refund credentials where supported; manual overrides require role-based authorization and optionally dual approval.
+- **Authenticated evidence:** verify webhook signatures; accept provider references only from trusted adapters; never allow callers to set `PAID` via `PATCH /orders`.
+- **Append-only audit trail:** record actor/service, reason, operation ID, effect ID, decision, evidence source, timestamp, and outcome; manual edits must store before/after state and approver.
+- **Redact sensitive fields:** never store raw access tokens, API keys, card numbers, CVVs, or PII-heavy provider payloads in traces/logs; use masked references and access-controlled logs.
+- **Prevent parallel execution:** unique keys, leases, optimistic locking, and idempotency stop two workers from issuing duplicate logical captures or refunds.
+- **Protect manual overrides:** verify latest state and version before applying manual fixes so an operator does not overwrite an update just committed by the reconciler.
 
-### 13.1. HTTP status và bảo mật endpoint theo dõi
+### 13.1. HTTP Statuses and Securing Tracking Endpoints
 
-`GET /operations/{id}` phải kiểm caller thuộc đúng tenant và có quyền xem operation. Không dùng UUID khó đoán làm bằng chứng quyền. Có thể trả 404 che giấu operation tenant khác. Request đọc trạng thái không nên trả toàn bộ payment-provider reference hoặc chi tiết tranh chấp nếu caller chỉ có quyền xem đơn cơ bản.
+`GET /operations/{id}` must verify the caller belongs to the right tenant and is authorized to view that operation. Never rely on unguessable UUIDs as access control. Return `404` to hide other tenants' operations. Basic status reads should not expose raw payment-provider references or dispute details unless the caller's role permits it.
 
-Đối với API quản trị `POST /operations/{id}/reconcile` hoặc `POST /remediations`, cần quyền tách biệt, idempotency key và policy chặn thao tác lặp; không để user thường buộc server gửi lại charge/refund liên tục. Có thể cho phép người dùng gửi “yêu cầu kiểm tra” nhưng worker vẫn quyết định theo policy và ngân sách, không biến endpoint đó thành cổng gọi provider không giới hạn.
+Admin endpoints like `POST /operations/{id}/reconcile` or `POST /remediations` require separate privileges, idempotency keys, and rate/replay guards so normal users cannot force unlimited provider calls. You may allow users to request a "status refresh," letting the worker decide per policy and budget rather than turning the endpoint into an unbounded proxy to the provider.
 
-## 14. Quan sát và SLO của reconciliation
+## 14. Observability and Reconciliation SLOs
 
-Một workflow có thể vẫn trả 202 và không có lỗi HTTP nhưng **không bao giờ hoàn tất**. Chỉ số phải phản ánh chất lượng hội tụ, không chỉ tỷ lệ 2xx.
+A workflow can keep returning `202` with zero HTTP errors while **never finishing**. Metrics must track convergence quality, not just 2xx rates.
 
-| Metric/telemetry | Ý nghĩa |
+| Metric / Telemetry | Meaning |
 |---|---|
-| `operations_inflight` theo workflow/status | Số đơn đang chờ hoặc đối soát |
-| `effect_unknown_total` và tuổi effect UNKNOWN | Mức độ mơ hồ chưa được giải quyết |
-| `reconciliation_backlog`, `oldest_due_age` | Worker có đang tụt hậu không |
-| `reconciliation_attempts_total` theo result/source | Lookup thành công/thất bại, vòng retry |
-| `reconciliation_resolution_latency` p50/p95/p99 | Thời gian từ UNKNOWN đến trạng thái đã xác minh |
-| `unmatched_provider_transactions` | Giao dịch bên ngoài chưa liên kết nội bộ |
-| `compensation_requested/confirmed/failed` | Độ tin cậy của luồng sửa sai |
-| `idempotency_conflict_total` | Client dùng lại key với payload khác hoặc thiết kế key sai |
-| `inbox_duplicate_total` / `outbox_lag` | Sự kiện trùng/lưu thông điệp chậm |
-| `manual_review_age` | Vụ việc còn mở vượt SLA |
-| `provider_429/503/timeout` | Dấu hiệu provider bận, cần điều chỉnh backoff |
+| `operations_inflight` by workflow/status | Orders currently pending or reconciling |
+| `effect_unknown_total` and oldest `UNKNOWN` age | Unresolved ambiguity across the system |
+| `reconciliation_backlog`, `oldest_due_age` | Whether reconcilers are falling behind |
+| `reconciliation_attempts_total` by result/source | Lookup success/failure and retry churn |
+| `reconciliation_resolution_latency` p50/p95/p99 | Time from `UNKNOWN` to verified state |
+| `unmatched_provider_transactions` | External transactions lacking internal links |
+| `compensation_requested/confirmed/failed` | Reliability of remediation flows |
+| `idempotency_conflict_total` | Clients reusing keys with altered bodies or broken key generation |
+| `inbox_duplicate_total` / `outbox_lag` | Duplicate deliveries or message-publish delays |
+| `manual_review_age` | Open cases exceeding SLA |
+| `provider_429/503/timeout` | Provider congestion signals for tuning backoff |
 
-Tránh dùng `orderId`/`userId` làm label Prometheus có cardinality cao; dùng route template, provider, status, tenant tier và error class. Trace/log có phân quyền mới chứa ID liên kết cần điều tra. SLO có thể là “99,9% operation không rủi ro đạt trạng thái terminal trong 10 phút” cùng SLO riêng cho UNKNOWN/NEEDS_REVIEW; xác định riêng khoảng cách settlement dài hơn vì nghiệp vụ tiền không nhất thiết hoàn tất tức thời.
+Never put `orderId`/`userId` into high-cardinality Prometheus labels; stick to route templates, providers, statuses, tenant tiers, and error classes, keeping correlation IDs in access-controlled traces/logs. Define SLOs such as "99.9% of non-exception operations reach a terminal state within 10 minutes," alongside separate SLAs for `UNKNOWN`/`NEEDS_REVIEW` and longer settlement windows where money movement is asynchronous.
 
-**Cảnh báo quan trọng:** UNKNOWN quá lâu với captured payment; refund UNKNOWN quá SLA; unmatched external payment; double capture/refund attempts; stale outbox; lease tồn đọng; chênh tiền không khớp và số operations chuyển manual review tăng đột biến. Không đánh giá worker “thành công” chỉ vì job scheduler chạy xong không ném exception.
+**Critical alerts:** `UNKNOWN` on captured payments past threshold; `REFUND_UNKNOWN` past SLA; unmatched external payments; multiple logical capture/refund attempts; stale outboxes; expired leases piling up; amount mismatches; and spikes in `NEEDS_REVIEW`. Never judge a worker "healthy" merely because the scheduled job finished without throwing.
 
-## 15. Kiểm thử: chèn lỗi vào từng ranh giới
+## 15. Testing: Injecting Faults at Every Boundary
 
-Không thể chứng minh khả năng phục hồi chỉ bằng unit test happy path. Tạo **fake provider có thể ghi hiệu ứng nhưng cố tình làm mất response**, hoặc dùng sandbox provider cùng contract idempotency. Với PostgreSQL dùng Testcontainers khi muốn kiểm unique constraint, transaction, outbox và lease/lock đúng semantics; mock không tái hiện đủ race.
+Happy-path unit tests cannot prove recovery. Build a **fake provider able to persist effects while intentionally dropping responses**, or use a provider sandbox with real idempotency contracts. Use Testcontainers PostgreSQL when verifying unique constraints, transactions, outboxes, and lease locks; mocks do not reproduce real lock contention.
 
-### 15.1. Ma trận lỗi và bất biến
+### 15.1. Fault and Invariant Matrix
 
-| Kịch bản | Quan sát đầu tiên | Kỳ vọng sau reconciliation |
+| Scenario | Initial Observation | Expected State After Reconciliation |
 |---|---|---|
-| Orders DB rollback **trước** khi ghi outbox | Không có operation bền vững | Không gọi provider; client retry cùng key có thể tạo operation hợp lệ |
-| Outbox commit, publisher crash trước khi gửi | Operation + outbox chờ | Publisher lần sau tiếp tục, không mất lệnh |
-| Provider xử lý thành công, response bị mất | Effect UNKNOWN | Lookup CONFIRMED; không tạo capture thứ hai |
-| Provider từ chối cuối cùng, stock đã giữ | Failed final + reservation confirmed | Release reservation có key riêng và được xác minh |
-| Payment capture thành công, stock giữ thất bại | Captured + stock failed | Theo policy refund hoặc forward recovery, có audit |
-| Refund thành công, response mất | Refund UNKNOWN | Lookup refund CONFIRMED; không refund lần hai |
-| Cùng webhook gửi 3 lần | Trùng event ID | Inbox dedupe, chuyển trạng thái một lần |
-| Webhook PENDING đến sau CAPTURED | Event đến lệch thứ tự | Không lùi trạng thái confirmed nếu không có bằng chứng hợp lệ |
-| Provider lookup trả NOT_FOUND trong cửa sổ indexing | Chưa thấy giao dịch | Đợi, không retry bằng key mới |
-| Provider key hết hiệu lực và kết quả không chắc | UNKNOWN sau retention | NEEDS_REVIEW, chặn tự động tạo effect trùng |
-| Hai worker cùng claim khi lease hết hạn | Nguy cơ gọi trùng | Same-key provider idempotency, lease/fencing, một logical effect |
-| Client retry POST cùng key và cùng body | Replay | Cùng operation ID, không tạo thêm order |
-| Client retry cùng key nhưng khác body | Conflict | 409, không thay operation đầu |
-| Tenant B đoán operation của Tenant A | Cross-tenant request | 403/404 theo policy, không lộ evidence |
-| Provider timeout/429/503 nhiều lần | Lookup UNKNOWN | Backoff/jitter; không gây retry storm |
-| Worker phát lệnh xong nhưng DB lưu evidence lỗi | State vẫn UNKNOWN | Lần sau lookup lại và hội tụ, không tự tạo key mới |
+| Orders DB rolls back **before** writing outbox | No durable operation | Provider never called; client retry with same key creates valid operation |
+| Outbox commits; publisher crashes before send | Operation + outbox waiting | Next publisher run dispatches; no lost command |
+| Provider succeeds; response dropped | Effect `UNKNOWN` | Lookup returns `CONFIRMED`; zero duplicate captures |
+| Provider rejects finally after stock reserved | `FAILED_FINAL` + reservation confirmed | Release reservation issued with its own key and verified |
+| Payment capture succeeds; stock reservation fails | Captured + stock failed | Refund or forward recovery per policy, with audit trail |
+| Refund succeeds; response dropped | Refund `UNKNOWN` | Lookup confirms refund; zero duplicate refunds |
+| Same webhook delivered 3 times | Duplicate event ID | Inbox deduplicates; state transitions once |
+| `PENDING` webhook arrives after `CAPTURED` | Out-of-order event | Confirmed state never regresses without authoritative proof |
+| Provider lookup returns `NOT_FOUND` within indexing window | Transaction not yet visible | Waits; never retries with a new key |
+| Provider key expired and outcome uncertain | `UNKNOWN` past retention | `NEEDS_REVIEW`; automated duplicate effects blocked |
+| Two workers claim on lease expiration | Risk of duplicate call | Same-key provider idempotency + lease/fencing yield one logical effect |
+| Client retries POST with same key and body | Replay | Same operation ID; no second order |
+| Client retries same key with different body | Conflict | 409; original operation untouched |
+| Tenant B guesses Tenant A's operation ID | Cross-tenant request | 403/404 per policy; no evidence leaked |
+| Repeated provider timeouts / 429 / 503 | Lookup `UNKNOWN` | Backoff/jitter applied; no retry storm |
+| Worker receives response then fails saving evidence | State stays `UNKNOWN` | Next lookup converges without generating a new key |
 
-**Điều kiện kiểm thử mạnh:** đếm **tác dụng phụ thực ở provider fake**, không chỉ số lần HTTP call. Hai request HTTP giống nhau có thể được provider idempotently dedupe; điều cần bảo đảm là **một capture logic** và state cuối đúng.
+**Strict test assertion:** count **actual side effects inside the fake provider**, not just HTTP request counts. Two identical HTTP requests deduplicated by the provider are fine; what must hold is **one logical capture** and accurate final state.
 
-### 15.2. Unit test cho quyết định đối soát
+### 15.2. Unit Tests for Reconciliation Decisions
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -859,11 +859,11 @@ class ReconciliationPolicyTest {
 }
 ~~~
 
-Bộ test kiểm **policy thuần**; cần test orchestration nâng `WAIT_AND_RECHECK` thành `MANUAL_REVIEW` khi vượt SLA, kiểm transition được ghi trong DB và không tạo duplicate refund.
+This suite verifies the **pure policy**; also test orchestration escalating `WAIT_AND_RECHECK` to `MANUAL_REVIEW` past SLA, DB state transitions, and zero duplicate refunds.
 
-### 15.3. MockMvc và HTTP contract
+### 15.3. MockMvc and HTTP Contracts
 
-Ví dụ giả định `@SpringBootTest`, `@AutoConfigureMockMvc`, test DB seed và Spring Security `jwt()`:
+Example assuming `@SpringBootTest`, `@AutoConfigureMockMvc`, test DB seeding, and Spring Security `jwt()`:
 
 ~~~java
 import static org.springframework.security.test.web.servlet.request
@@ -908,90 +908,90 @@ class OrderOperationHttpTest {
 }
 ~~~
 
-Test thực tế phải có membership/giá server/cart fixture và repository, nên ví dụ trên là **khung test**, không chạy độc lập nếu chưa dựng domain. `jwt()` chỉ tạo principal giả cho security test; cần test tích hợp decoder thật để xác minh chữ ký, issuer, audience và expiry. Bổ sung kiểm thử GET operation của tenant khác trả 403/404; retry cùng idempotency key trả cùng ID; key + payload khác trả 409.
+Real tests require tenant memberships, server-side pricing, cart fixtures, and repositories, so this is a **test skeleton**. `jwt()` mocks the principal only; add integration tests with a real decoder to test signatures, issuers, audiences, and expiry. Also test cross-tenant operation GET returning 403/404, same-key replay returning the same ID, and key + altered payload returning 409.
 
-### 15.4. Fault injection có thứ tự
+### 15.4. Ordered Fault-Injection Sequence
 
-Một chuỗi fault injection hiệu quả là:
+An effective fault-injection suite tests:
 
-1. Crash trước khi commit operation/outbox.
-2. Crash sau khi commit outbox nhưng trước khi gửi lệnh.
-3. Cho provider **ghi tác dụng phụ**, rồi cắt kết nối trước khi server nhận response.
-4. Crash sau khi provider phản hồi thành công nhưng **trước khi local DB cập nhật evidence**.
-5. Phát lại webhook và outbox event, đảo thứ tự các event.
-6. Mô phỏng `NOT_FOUND` sớm rồi `CONFIRMED` sau visibility window.
-7. Hết TTL idempotency key, tạo discrepancy và kiểm manual review.
-8. Kích hoạt worker kép, lease hết hạn, membership bị thu hồi và một refund đang UNKNOWN.
-9. Chạy full reconciliation với settlement report có giao dịch mồ côi.
-10. Xác minh không có capture/refund trùng, mọi operation có trạng thái giải thích được và alert được mở khi cần.
+1. Crash before committing operation/outbox.
+2. Crash after outbox commit before sending command.
+3. Provider **commits the side effect**, then drops the connection before the server receives the response.
+4. Crash after provider returns success **before local DB records evidence**.
+5. Replay webhooks and outbox events, and deliver events out of order.
+6. Simulate early `NOT_FOUND` followed by `CONFIRMED` after the visibility window.
+7. Expire idempotency key TTL, induce a discrepancy, and verify manual review escalation.
+8. Trigger dual workers, lease expiration, revoked membership, and an `UNKNOWN` refund.
+9. Run full reconciliation against a settlement report containing an orphan transaction.
+10. Assert zero duplicate captures/refunds, explainable states on all operations, and alerts fired where expected.
 
-Không cần tạo tải thật vào provider sản xuất. Có thể triển khai fake adapter có `effectCount`, `lookupByKey`, điều khiển độ trễ/cut response và chạy integration test bằng Spring/Testcontainers ở staging.
+Never load-test against production providers. Build a fake adapter exposing `effectCount`, `lookupByKey`, and controllable delays/dropped responses, running Spring/Testcontainers integration tests in CI or staging.
 
-## 16. Bài tập thực hành
+## 16. Hands-on Exercises
 
-### Bài tập 1 — Dựng state machine cho thanh toán UNKNOWN
+### Exercise 1 — State Machine for an `UNKNOWN` Payment
 
-Đơn `O-101` đã giữ tồn kho `R-55`. Orders Service gọi capture với key `CAP-O101-1`; provider thu 320.000 VND nhưng response mất. DB còn `PAYMENT_UNKNOWN`.
+Order `O-101` reserved inventory `R-55`. Orders Service called capture with key `CAP-O101-1`; the provider captured 320,000 VND, but the response dropped. The DB holds `PAYMENT_UNKNOWN`.
 
-Hãy đề xuất các trạng thái, bảng evidence tối thiểu, truy vấn lookup và quyết định khi provider lần lượt trả: (a) CONFIRMED khớp số tiền; (b) NOT_FOUND nhưng index có trễ 2 phút; (c) CONFIRMED sai merchant; (d) không có API lookup và key đã hết hạn. Chỉ ra lúc nào được phát lệnh capture mới.
+Propose the states, minimal evidence table, lookup query, and decision when the provider returns: (a) `CONFIRMED` matching amount; (b) `NOT_FOUND` with a 2-minute index lag; (c) `CONFIRMED` for the wrong merchant; (d) no lookup API and an expired key. Identify when issuing a new capture command is allowed.
 
-**Gợi ý:** (a) ghi evidence và tiếp tục; (b) chờ; (c) manual review; (d) manual review. Không tự tạo capture mới trong trạng thái UNKNOWN.
+**Hint:** (a) save evidence and continue; (b) wait; (c) manual review; (d) manual review. Never issue a new capture while `UNKNOWN`.
 
-### Bài tập 2 — Hoàn thành thiếu hay hoàn tiền?
+### Exercise 2 — Forward Recovery or Refund?
 
-Đơn `O-102` đã capture thành công nhưng Inventory Service báo `FAILED_FINAL`. Hãy so sánh **forward recovery** (lấy hàng từ kho khác) với **compensation** (refund), đề xuất điều kiện business quyết định, trạng thái refund, cách xác minh và audit. Xem xét trường hợp refund bị timeout sau khi provider đã hoàn tiền.
+Order `O-102` captured payment successfully, yet Inventory Service reported `FAILED_FINAL`. Compare **forward recovery** (sourcing stock from another warehouse) with **compensation** (refund), proposing business decision rules, refund states, verification, and auditing. Handle the case where the refund call times out after the provider already refunded.
 
-**Tiêu chí đạt:** Refund là effect riêng có key ổn định; chỉ `COMPENSATED` khi có bằng chứng hoàn tiền; không coi `refund sent` là `refunded`.
+**Pass criteria:** Refund is its own effect with a stable key; `COMPENSATED` requires refund confirmation; "refund sent" is never treated as "refunded."
 
-### Bài tập 3 — Xử lý hai request cùng Idempotency-Key
+### Exercise 3 — Concurrent Requests with the Same `Idempotency-Key`
 
-Hai pod nhận đồng thời `POST /orders` với tenant/user/key giống nhau. Cả hai đọc DB chưa thấy operation rồi cùng INSERT.
+Two pods simultaneously receive `POST /orders` with identical tenant/user/key. Both read the DB, see no operation, and both attempt `INSERT`.
 
-Hãy đề xuất unique constraint, điểm catch exception phù hợp với transaction boundary, cách đọc operation sau race và so request hash. Viết test gửi 20 request đồng thời có cùng key, kiểm chỉ có **một order** và **một effect intent logic**.
+Propose the unique constraint, the exact exception-handling boundary outside the failed transaction, post-race operation lookup, and request hash comparison. Write a test sending 20 concurrent requests with the same key, verifying **one order** and **one logical effect intent**.
 
-**Tiêu chí đạt:** Không dựa vào lock trong một JVM; trả cùng operation ID khi body giống nhau và 409 khi khác.
+**Pass criteria:** No single-JVM lock dependency; returns the same operation ID for matching bodies and 409 for mismatches.
 
-### Bài tập 4 — Đối soát theo báo cáo cuối ngày
+### Exercise 4 — End-of-Day Report Reconciliation
 
-Provider trả danh sách `PAY-201`, `PAY-202`, `PAY-203`; DB có `PAY-201` khớp, `PAY-202` ở UNKNOWN, còn `PAY-203` không có operation. Thiết kế batch reconciliation hai chiều, watermark/checkpoint, cửa sổ overlap, bảng discrepancy và kế hoạch cho unmatched transaction.
+Provider reports `PAY-201`, `PAY-202`, and `PAY-203`; DB has matching `PAY-201`, `PAY-202` in `UNKNOWN`, and no operation for `PAY-203`. Design two-way batch reconciliation, watermarks/checkpoints, overlap windows, a discrepancy table, and handling for unmatched transactions.
 
-**Tiêu chí đạt:** Không chỉ quét intent UNKNOWN; có quy trình phát hiện giao dịch bên ngoài không có record cục bộ và không tự refund một khoản chưa xác định chủ sở hữu.
+**Pass criteria:** Does more than scan `UNKNOWN` intents; detects external transactions lacking local records and never auto-refunds an unattributed payment.
 
-### Bài tập 5 — Viết fault-injection test
+### Exercise 5 — Fault-Injection Test
 
-Thiết kế fake Payment Provider hỗ trợ idempotency key và lookup. Cho provider ghi `CAPTURED`, nhưng client adapter ném timeout. Worker retry với same key và reconciliation xác nhận.
+Build a fake Payment Provider supporting idempotency keys and lookups. Have it record `CAPTURED` while the client adapter throws a timeout. The worker retries with the same key and reconciliation confirms it.
 
-**Tiêu chí đạt:** `provider.captureCountForLogicalKey == 1`, order chỉ chuyển `PAID` khi bằng chứng khớp, status endpoint ban đầu không tự báo thành công; kiểm webhook đến hai lần và outbox publish trùng.
+**Pass criteria:** `provider.captureCountForLogicalKey == 1`, order transitions to `PAID` only with matching evidence, status endpoint does not prematurely report success, and duplicate webhooks plus outbox replays are tested.
 
-### Bài tập 6 — Quy trình manual review an toàn
+### Exercise 6 — Safe Manual Review Workflow
 
-Một refund ở `UNKNOWN` quá 24 giờ; provider không hỗ trợ lookup và key đã mất hiệu lực. Hãy thiết kế ticket review, thông tin bằng chứng được phép nhìn thấy, quyền phê duyệt, thao tác đặt lại trạng thái và cách tránh worker tự động chạy song song với quyết định của nhân viên.
+A refund remains `UNKNOWN` for over 24 hours; the provider lacks lookups and the key expired. Design the review ticket, visible evidence fields, approval permissions, state-reset actions, and safeguards preventing automated workers from racing with an operator's decision.
 
-**Tiêu chí đạt:** Không refund lại mù; ticket có owner/SLA, version check, audit append-only, có khả năng đối chiếu báo cáo settlement và thông báo khách hàng theo chính sách.
+**Pass criteria:** Never blind-refunds again; tickets track owner/SLA, version checks, append-only audits, settlement report cross-checks, and customer communication per policy.
 
-## 17. Tự kiểm tra và tài liệu đối chiếu
+## 17. Self-Check and Reference Materials
 
-1. **Timeout từ Payment có nghĩa chưa thu tiền?** Không; trạng thái đúng là UNKNOWN cho tới khi có bằng chứng.
-2. **DB rollback có hoàn tác capture ở provider không?** Không; tác dụng phụ bên ngoài nằm ngoài local transaction.
-3. **Có outbox là được “exactly once” toàn hệ thống?** Không; publisher có thể phát trùng, consumer/provider cần idempotency và đối soát.
-4. **Vì sao NOT_FOUND chưa đủ để retry?** Lookup có thể trễ, sai phạm vi hoặc hết cửa sổ tra cứu.
-5. **Một refund có thể coi là rollback không?** Không; đó là effect mới cần state, key và bằng chứng riêng.
-6. **Khi nào 202 hợp lý?** Khi command đã được chấp nhận/ghi bền vững để xử lý và chưa cam kết outcome cuối cùng.
-7. **Tại sao GET operation phải kiểm tenant/owner?** Operation chứa trạng thái và dấu vết tác dụng phụ liên quan dữ liệu người dùng.
-8. **Khi nào chuyển NEEDS_REVIEW?** Khi không còn cách xác minh/retry an toàn, có bằng chứng mâu thuẫn hoặc vượt SLA.
-9. **Làm sao tránh double capture sau crash?** Stable logical key, provider idempotency, lookup theo key/reference, unique intent và reconciliation.
-10. **Đối soát hàng ngày khác worker UNKNOWN thế nào?** Nó phát hiện cả giao dịch không có bản ghi cục bộ, chênh số tiền và kết quả settlement đến trễ.
+1. **Does a Payment timeout mean the customer was not charged?** No; the accurate state is `UNKNOWN` until verified with evidence.
+2. **Does a DB rollback undo a provider capture?** No; external side effects live outside the local transaction.
+3. **Does an outbox guarantee system-wide "exactly once"?** No; publishers may redeliver, requiring consumer/provider idempotency and reconciliation.
+4. **Why is `NOT_FOUND` insufficient to retry immediately?** Lookups can lag, be mis-scoped, or fall outside retention windows.
+5. **Can a refund be treated as a rollback?** No; it is a new effect requiring its own state, key, and evidence.
+6. **When is `202` appropriate?** When the command is durably accepted for deferred execution without committing to the final outcome yet.
+7. **Why must `GET` operations verify tenant/owner?** Operations expose statuses and side-effect trails tied to user data.
+8. **When should an intent move to `NEEDS_REVIEW`?** When safe automated verification/retry is exhausted, evidence conflicts, or SLA is breached.
+9. **How do you prevent double captures after a crash?** Stable logical keys, provider idempotency, key/reference lookups, unique intents, and reconciliation.
+10. **How does daily reconciliation differ from `UNKNOWN` workers?** It also catches external transactions missing local records, amount mismatches, and late settlement updates.
 
-Tài liệu nên đối chiếu khi triển khai:
+References for implementation:
 
-- **RFC 9110 — HTTP Semantics:** response 202, 409, 503 và cách diễn giải trạng thái HTTP — https://www.rfc-editor.org/rfc/rfc9110
-- **RFC 9457 — Problem Details for HTTP APIs:** lỗi có cấu trúc — https://www.rfc-editor.org/rfc/rfc9457
-- **RFC 9111 — HTTP Caching:** quy tắc cache response operation/dữ liệu cá nhân — https://www.rfc-editor.org/rfc/rfc9111
-- **Spring Framework — Transaction Management:** transaction cục bộ, ranh giới commit và exception — https://docs.spring.io/spring-framework/reference/data-access/transaction.html
-- **Spring Security — OAuth2 Resource Server:** xác minh access token trước khi truy cập operation — https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/index.html
-- **PostgreSQL — Explicit Locking:** `FOR UPDATE SKIP LOCKED`, khóa và cạnh tranh — https://www.postgresql.org/docs/current/explicit-locking.html
-- **Microservices.io — Transactional Outbox Pattern:** cách kết hợp thay đổi DB và message intent — https://microservices.io/patterns/data/transactional-outbox
-- **Microservices.io — Saga Pattern:** điều phối bước và compensation — https://microservices.io/patterns/data/saga.html
-- **Provider-specific idempotency/webhook/lookup documentation:** bắt buộc xác minh phạm vi key, TTL, độ trễ quan sát và semantics của refund/capture theo nhà cung cấp cụ thể.
+- **RFC 9110 — HTTP Semantics:** `202`, `409`, `503`, and HTTP status semantics — https://www.rfc-editor.org/rfc/rfc9110
+- **RFC 9457 — Problem Details for HTTP APIs:** structured error payloads — https://www.rfc-editor.org/rfc/rfc9457
+- **RFC 9111 — HTTP Caching:** caching rules for operation/private responses — https://www.rfc-editor.org/rfc/rfc9111
+- **Spring Framework — Transaction Management:** local transactions, commit boundaries, and exceptions — https://docs.spring.io/spring-framework/reference/data-access/transaction.html
+- **Spring Security — OAuth2 Resource Server:** verifying access tokens before accessing operations — https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/index.html
+- **PostgreSQL — Explicit Locking:** `FOR UPDATE SKIP LOCKED`, locks, and concurrency — https://www.postgresql.org/docs/current/explicit-locking.html
+- **Microservices.io — Transactional Outbox Pattern:** combining DB mutations and message intent — https://microservices.io/patterns/data/transactional-outbox
+- **Microservices.io — Saga Pattern:** step coordination and compensation — https://microservices.io/patterns/data/saga.html
+- **Provider-specific idempotency/webhook/lookup documentation:** always verify key scopes, TTLs, visibility lag, and capture/refund semantics for each provider.
 
-**Điểm cốt lõi:** Sau tác dụng phụ từng phần, trạng thái **chưa biết** phải được giữ như một trạng thái có ý nghĩa. Hệ thống cần lưu **ý định → lần thử → bằng chứng → quyết định sửa sai**, đối chiếu với nguồn sự thật có độ tin cậy đã xác định, và chỉ tạo tác dụng phụ tiếp theo khi các bất biến nghiệp vụ được chứng minh. Sửa sai an toàn là một quá trình có trạng thái, idempotency, giới hạn retry, kiểm toán và lối thoát cho xử lý thủ công.
+**Core takeaway:** After partial side effects, an **unknown** outcome must be modeled as a first-class state. Systems should record **intent → attempt → evidence → remediation decision**, reconcile against sources of truth with explicit trust boundaries, and issue follow-up side effects only when business invariants are proven. Safe remediation requires state machines, idempotency, retry budgets, audit trails, and clean manual escalation paths.

@@ -1,101 +1,101 @@
-# Phát hiện độ trễ nhân bản, áp lực bộ nhớ hoặc phân vùng nóng
+# Detecting Replication Lag, Memory Pressure, or Hot Partitions
 
-Ứng dụng Java kết nối NoSQL có thể vẫn trả lời phần lớn request nhanh trong khi một replica đã tụt lại hàng chục giây, một node đang phải đẩy dữ liệu ra khỏi cache hoặc một nhóm khóa nhận nhiều yêu cầu gấp hàng chục lần các nhóm còn lại. Nếu chỉ nhìn latency trung bình và CPU toàn cụm, các vấn đề này dễ bị bỏ sót cho đến khi xảy ra timeout, đọc dữ liệu cũ hoặc mất khả năng phục vụ cao điểm.
+A Java application connecting to NoSQL may still answer most requests quickly even while a replica lags tens of seconds behind, a node is actively evicting data from cache, or a small group of keys receives tens of times more traffic than the rest. Looking only at average latency and cluster-wide CPU easily misses these problems until timeouts, stale reads, or peak-hour outages strike.
 
-Bài học thuộc chương **Quan sát vận hành** của module **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS**. Trong phạm vi module truy cập dữ liệu NoSQL từ Java, ta học cách thu thập, diễn giải và liên hệ ba nhóm tín hiệu: **độ trễ nhân bản (replication lag)**, **áp lực bộ nhớ (memory pressure)** và **phân vùng/khóa nóng (hot partition/hot key)**. Các ví dụ sử dụng MongoDB, Redis, Cassandra và Neo4j; mỗi hệ có kiến trúc nhân bản, quản lý bộ nhớ và phân phối tải khác nhau nên không thể áp một ngưỡng chung cho tất cả.
+This lesson belongs to the **Operational Observability** chapter of the **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS** module. Within the scope of Java NoSQL data access, we learn how to collect, interpret, and correlate three signal groups: **replication lag**, **memory pressure**, and **hot partitions/hot keys**. Examples use MongoDB, Redis, Cassandra, and Neo4j; each system has distinct replication architectures, memory management, and load distribution, so a single universal threshold cannot be applied across all of them.
 
-## 1. Ba triệu chứng khác nhau nhưng có thể tác động lẫn nhau
+## 1. Three Distinct Symptoms That Can Interact
 
-| Tình huống | Định nghĩa vận hành | Ảnh hưởng có thể thấy từ Java | Tín hiệu kiểm tra đầu tiên |
+| Situation | Operational Definition | Symptoms Visible from Java | First Signals to Check |
 | --- | --- | --- | --- |
-| **Replica chậm** | Một bản sao chưa nhận hoặc chưa áp dụng kịp thay đổi so với nguồn/thành viên khác, theo cơ chế nhân bản cụ thể | Đọc từ replica có thể trả dữ liệu cũ; failover/read consistency có thể chậm; thời gian xác nhận ghi có thể tăng | Tiến độ nhân bản/apply, backlog, tình trạng kết nối replica, read staleness |
-| **Áp lực bộ nhớ** | Working set, heap, page cache, buffer hoặc bộ nhớ của tiến trình/container không còn đủ cho tải hiện tại | p95/p99 tăng, GC pause, cache miss, eviction, OOM, truy vấn chuyển sang disk I/O | Bộ nhớ sử dụng so với giới hạn, RSS/heap, GC, cache eviction/miss, disk I/O |
-| **Phân vùng/khóa nóng** | Một key, partition, shard hoặc vùng đồ thị tập trung tài nguyên/tải không cân xứng | Một số thao tác chậm dù latency toàn cụm vẫn ổn; retry/timeout tập trung vào nhóm request | Tải theo node/shard/partition, key distribution, queue, CPU, lock/contended resource |
+| **Slow replica** | A replica has not yet received or applied changes compared to its source/peers, per the specific replication mechanism | Reads from replicas may return stale data; failover/read consistency may slow down; write acknowledgment time may rise | Replication/apply progress, backlog, replica connection state, read staleness |
+| **Memory pressure** | Working set, heap, page cache, buffers, or process/container memory is no longer sufficient for current load | Rising p95/p99, GC pauses, cache misses, evictions, OOM, queries spilling to disk I/O | Memory usage vs. limits, RSS/heap, GC, cache evictions/misses, disk I/O |
+| **Hot partition/hot key** | A key, partition, shard, or graph region concentrates a disproportionate share of traffic/resources | Some operations are slow even though cluster-wide latency looks fine; retries/timeouts cluster on one request group | Load per node/shard/partition, key distribution, queues, CPU, locks/contended resources |
 
-Ba tình huống có thể hình thành chuỗi nhân quả:
+The three conditions can form a causal chain:
 
 ~~~text
 Hot partition / hot key
           |
           v
-Node xử lý nhiều hơn phần còn lại
+One node handles more work than the rest
           |
-          +--> CPU, I/O, queue cao --> p99 tăng --> retry --> tải càng tăng
+          +--> High CPU, I/O, queues --> p99 rises --> retries --> load increases further
           |
-          +--> Cache/heap bị cạnh tranh --> eviction, GC, disk read
+          +--> Cache/heap contention --> evictions, GC, disk reads
           |
-          +--> Ghi và áp dụng thay đổi chậm --> một số replica theo không kịp
-                                                    |
-                                                    v
-                                           Đọc cũ / chậm xác nhận
+          +--> Slow writes and change application --> some replicas fall behind
+                                                            |
+                                                            v
+                                                   Stale reads / slow acknowledgments
 ~~~
 
-Sơ đồ này là **một khả năng**, không phải bằng chứng rằng cứ có replication lag thì nguyên nhân là hot partition. Việc thiếu băng thông mạng, mất kết nối, bảo trì, cấu hình replica hoặc công việc nền cũng có thể gây ra cùng triệu chứng. Quy trình điều tra cần bắt đầu từ số đo và kiểm chứng giả thuyết.
+This diagram is **one possibility**, not proof that replication lag is always caused by a hot partition. Insufficient network bandwidth, disconnections, maintenance, replica misconfiguration, or background jobs can produce the same symptom. Investigation must begin with measurements and hypothesis testing.
 
-## 2. Thu thập số liệu theo đúng ranh giới
+## 2. Collecting Metrics Within Exact Boundaries
 
-Trước khi đặt alert, ghi lại bản đồ hệ thống và các đường đọc/ghi:
+Before configuring alerts, document the system map and read/write paths:
 
-1. **Ứng dụng:** phiên bản Java/driver, loại thao tác, pool, retry policy, read/write timeout, read routing và mức consistency.
-2. **Database:** phiên bản engine, số node, role, primary/leader/coordinator (nếu có), replica, shard/token range/slot hoặc phân bố database.
-3. **Dữ liệu:** số bản ghi, kích cỡ, working set, index, TTL, phân bố khóa, write rate và tỷ lệ đọc/ghi.
-4. **Điều kiện tải:** request/s được gửi và hoàn tất, concurrency, thời điểm batch/background job, giờ cao điểm, lượng yêu cầu bị từ chối.
-5. **Yêu cầu chất lượng:** SLO cho latency, error rate, độ mới dữ liệu hoặc thời gian xác nhận ghi; xác định thao tác nào thật sự cần đọc mới nhất.
+1. **Application:** Java/driver versions, operation types, pool settings, retry policies, read/write timeouts, read routing, and consistency levels.
+2. **Database:** engine version, node count, roles, primary/leader/coordinator (if applicable), replicas, shards/token ranges/slots, or database distribution.
+3. **Data:** record counts, sizes, working set, indexes, TTLs, key distribution, write rate, and read/write ratio.
+4. **Load conditions:** offered and completed requests/s, concurrency, batch/background job schedules, peak hours, rejected request volume.
+5. **Quality requirements:** SLOs for latency, error rates, data freshness, or write acknowledgment time; identify which operations truly require the latest read.
 
-Một bộ số đo cơ bản nên có:
+A baseline metric set should include:
 
-| Lớp | Metric và cách phân loại nên có | Lý do |
+| Layer | Recommended Metrics and Classification | Purpose |
 | --- | --- | --- |
-| HTTP/business | offered/completed requests/s, p50/p95/p99, timeout/error theo endpoint | Đo tác động lên người dùng |
-| Java driver | command duration, pool wait, in-flight requests, retries, timeout, read route | Phân biệt app chờ với DB chậm |
-| Replication | tiến độ nhận/apply, độ lệch, backlog, trạng thái kết nối, node role | Nhận diện bản sao đi sau và xu hướng tích lũy |
-| Memory | heap/RSS, container memory/limit, GC, native/off-heap, cache usage/eviction/miss | Tìm hiện tượng cạn bộ nhớ và cache |
-| Phân bố tải | ops/s, CPU, I/O, queue theo node/shard; skew/top nhóm khóa qua phép tổng hợp | Tìm một phần cụm quá tải dù trung bình còn thấp |
+| HTTP/business | offered/completed requests/s, p50/p95/p99, timeouts/errors per endpoint | Measure user impact |
+| Java driver | command duration, pool wait, in-flight requests, retries, timeouts, read route | Distinguish app waiting from slow DB execution |
+| Replication | receive/apply progress, offset/lag, backlog, connection state, node role | Identify lagging replicas and growing backlogs |
+| Memory | heap/RSS, container memory/limit, GC, native/off-heap, cache usage/evictions/misses | Detect memory and cache exhaustion |
+| Load distribution | ops/s, CPU, I/O, queues per node/shard; skew/top key groups via aggregation | Spot an overloaded part of the cluster despite low cluster averages |
 
-**Chỉ số đo ở đâu phải ghi rõ ở đó.** Lag theo thời gian, lag theo số byte và lag theo số phiên bản giao dịch là ba thước đo khác nhau; chúng không thể tự động quy đổi sang nhau. “Memory used” trong Redis khác “heap used” trong JVM và khác page cache của Neo4j. “Partition” của Cassandra cũng không đồng nghĩa với shard của MongoDB.
+**Wherever a metric is measured, state that scope explicitly.** Time-based lag, byte-based lag, and transaction-version lag are three different measures and cannot be converted directly into one another. `used_memory` in Redis differs from JVM `heap used` and Neo4j page cache. A Cassandra `partition` is not the same as a MongoDB `shard`.
 
-### Chọn nhãn metric và cửa sổ đo
+### Choosing Metric Labels and Measurement Windows
 
-Những nhãn thường hợp lý: **engine, cluster, database/keyspace, node, role, region/DC, operation, outcome**. Giữ số giá trị mỗi nhãn có giới hạn. Không đưa raw document ID, Redis key, Cassandra partition key, Neo4j node ID, query text hoặc thông tin người dùng vào metric phổ thông vì cardinality tăng rất nhanh và có thể lộ dữ liệu.
+Reasonable labels include: **engine, cluster, database/keyspace, node, role, region/DC, operation, outcome**. Keep the value set of each label bounded. Never include raw document IDs, Redis keys, Cassandra partition keys, Neo4j node IDs, query text, or user information in standard metrics because cardinality explodes and data can leak.
 
-Dùng hai cửa sổ:
+Use two windows:
 
-- **Ngắn (ví dụ 1–5 phút):** nhận ra tăng đột biến, timeout, reconnect, bão hòa một node.
-- **Dài (ví dụ 15–60 phút):** phân biệt nhiễu nhất thời với backlog kéo dài, memory leak, phân bố tải mất cân bằng ổn định.
+- **Short (e.g., 1–5 minutes):** spot sudden spikes, timeouts, reconnects, or single-node saturation.
+- **Long (e.g., 15–60 minutes):** distinguish transient noise from persistent backlogs, memory leaks, or steady load imbalance.
 
-Các khoảng trên chỉ mang tính minh họa. Thu cùng timestamp, zone và metadata triển khai; khi so sánh trước/sau, bảo đảm số liệu cùng đơn vị và cùng cửa sổ. Với giá trị tốc độ từ Counter, lấy delta/rate thay vì so tuyệt đối số đếm tích lũy.
+These intervals are illustrative only. Collect using consistent timestamps, time zones, and deployment metadata; when comparing before/after, verify identical units and windows. For counter-based rates, compute deltas/rates rather than comparing cumulative counts directly.
 
-## 3. Phát hiện độ trễ nhân bản
+## 3. Detecting Replication Lag
 
-### 3.1. Hiểu thế nào là replica “đi sau”
+### 3.1. Understanding What It Means for a Replica to "Fall Behind"
 
-Trong hệ primary–replica, bản ghi mới thường được chấp nhận tại primary rồi sao chép tới replica; việc **nhận** dữ liệu, **ghi bền** và **áp dụng** dữ liệu có thể là các mốc khác nhau. Một replica đã nhận log nhưng chưa apply vẫn có khả năng phục vụ dữ liệu cũ. Trong một số hệ, metric là thời gian so với timestamp của thao tác mới nhất; hệ khác đo bằng log offset, transaction ID hoặc khoảng cách tiến độ.
+In a primary–replica system, new writes are typically accepted on the primary and then replicated to replicas; **receiving**, **durably persisting**, and **applying** data can be distinct checkpoints. A replica that has received logs but not yet applied them can still serve stale data. Some systems report lag as time relative to the latest operation timestamp; others measure log offsets, transaction IDs, or progress gaps.
 
-Có thể quan sát:
+Signals to observe:
 
-| Thước đo | Diễn giải | Cạm bẫy |
+| Measure | Interpretation | Pitfalls |
 | --- | --- | --- |
-| **Apply lag theo thời gian** | Mức chậm của thời điểm/cập nhật đã áp dụng so với nguồn | Khi không có ghi mới, timestamp của cập nhật cuối có thể cũ dù replica đã bắt kịp |
-| **Log/byte/operation lag** | Khoảng cách vị trí log/offset hoặc số sự kiện chưa áp dụng | Không quy đổi thành giây một cách cố định; phụ thuộc tốc độ ghi và kích cỡ mỗi thao tác |
-| **Backlog / pending apply** | Hàng đợi dữ liệu đã nhận nhưng chờ xử lý | Hàng đợi tăng lâu là dấu hiệu tốc độ xử lý nhỏ hơn tốc độ nhận |
-| **Replication connection health** | Replica đang kết nối, đồng bộ hay reconnect | Kết nối “up” không chứng minh dữ liệu đủ mới |
-| **Application staleness** | Phiên bản dữ liệu đọc được thấp hơn phiên bản tối thiểu ứng dụng mong đợi | Phụ thuộc semantics của application và đường đọc; không thay thế mọi metric DB |
+| **Time-based apply lag** | How far behind the applied timestamp is relative to the source | During idle write periods, the last update timestamp can look old even when the replica is caught up |
+| **Log/byte/operation lag** | Distance in log position/offset or unapplied events | Does not map to a fixed number of seconds; depends on write rate and operation size |
+| **Backlog / pending apply** | Queue of received data waiting to be applied | A persistently growing queue indicates apply speed is below receive rate |
+| **Replication connection health** | Whether the replica is connected, syncing, or reconnecting | An "up" connection does not prove data is fresh enough |
+| **Application staleness** | Observed data version is lower than the minimum version the application expected | Depends on application semantics and read path; does not replace all DB metrics |
 
-Với hệ primary–replica, có thể mô tả khái niệm **lag = vị trí cập nhật mới nhất ở nguồn − vị trí cập nhật đã áp dụng ở replica**. Phép trừ này chỉ có ý nghĩa khi hai vị trí cùng thang đo (ví dụ cùng log offset); nếu dùng timestamp của nhiều máy, phải kiểm soát đồng bộ đồng hồ và ý nghĩa timestamp. Không tính trực tiếp “hiện tại trừ timestamp lần ghi cuối” để kết luận replica trễ khi nguồn hoàn toàn không có ghi.
+In primary–replica setups, the concept can be expressed as **lag = latest update position on source − applied update position on replica**. This subtraction is meaningful only when both positions use the same scale (e.g., the same log offset); if comparing timestamps across hosts, control clock synchronization and timestamp semantics. Never naively compute "now minus last write timestamp" to claim replica lag when the source has zero writes.
 
-### 3.2. Quan sát theo từng hệ NoSQL
+### 3.2. Observing Per NoSQL System
 
-| Hệ thống | Nguồn số liệu cần xem | Cách diễn giải |
+| System | Signal Sources to Inspect | Interpretation |
 | --- | --- | --- |
-| **MongoDB replica set** | Replica/member state, thời điểm optime/apply, replication lag tương ứng, replication buffer, health và network | So tiến độ primary với từng secondary; đo đọc có đi vào secondary không, write concern và tình trạng election |
-| **Redis replication** | Role, kết nối master–replica, master/replica replication offset, backlog, thời gian giao tiếp gần nhất | Offset chênh lệch phản ánh byte stream chưa bắt kịp; thời gian kể từ I/O gần nhất chỉ là tín hiệu liên lạc, không tự nó là data lag |
-| **Cassandra** | Trạng thái node/DC, read/write latency theo replica/coordinator, pending hints, dropped messages, repair/streaming backlog, consistency failures | Cassandra phân tán theo kiểu nhiều replica cùng nhận ghi; không có một giá trị primary-vs-secondary lag chung áp cho mọi partition |
-| **Neo4j cluster** | Trạng thái leader/primary và secondary, tiến độ log/transaction apply, catch-up hoặc bookmark/causal-read outcome theo phiên bản/edition | Cần biết topology và bản phát hành: tên metric và cách replica đuổi theo leader có thể thay đổi |
+| **MongoDB replica set** | Replica/member state, optime/apply timestamps, corresponding replication lag, replication buffer, health, and network | Compare primary progress with each secondary; check whether reads hit secondaries, write concern, and election status |
+| **Redis replication** | Role, master–replica link, master/replica replication offsets, backlog, time since last communication | Increasing offset difference reflects unapplied byte stream; time since last I/O is a heartbeat/link signal, not data lag |
+| **Cassandra** | Node/DC status, read/write latency per replica/coordinator, pending hints, dropped messages, repair/streaming backlog, consistency failures | Cassandra replicates across peers rather than a single primary–secondary chain; there is no cluster-wide primary-vs-secondary lag number for all partitions |
+| **Neo4j cluster** | Leader/primary and secondary states, log/transaction apply progress, catch-up or bookmark/causal-read outcomes per version/edition | Know your topology and edition: metric names and how replicas catch up to the leader vary |
 
-**MongoDB.** Một phép xem nhanh với quyền đủ phù hợp trong mongosh:
+**MongoDB.** A quick check with appropriate privileges in `mongosh`:
 
 ~~~javascript
-// Phản ánh trạng thái replica set theo thời điểm thực hiện.
+// Reflects replica set state at execution time.
 const status = rs.status();
 status.members.map(m => ({
   name: m.name,
@@ -105,9 +105,9 @@ status.members.map(m => ({
 }));
 ~~~
 
-Theo dõi từng secondary so với primary bằng metric mà phiên bản MongoDB/monitoring exporter cung cấp. Nếu secondaries bị chậm trong khi primary ghi cao, kiểm tra oplog, I/O, replication network và CPU trên từng node. Nếu ứng dụng đọc từ secondary, kết hợp staleness với request route và read concern. Nếu dùng write concern chờ nhiều bản sao, replica chậm còn có thể ảnh hưởng thời gian xác nhận ghi.
+Track each secondary against the primary using metrics provided by your MongoDB version/monitoring exporter. If secondaries lag during heavy primary writes, inspect oplog sizing, I/O, replication network, and per-node CPU. If the application reads from secondaries, correlate staleness with request routing and read concern. If write concern waits for multiple replicas, slow replicas can also increase write acknowledgment time.
 
-**Redis.** Kiểm tra các báo cáo sau trên node thích hợp:
+**Redis.** Inspect the following reports on the appropriate node:
 
 ~~~bash
 redis-cli INFO replication
@@ -115,9 +115,9 @@ redis-cli INFO memory
 redis-cli INFO stats
 ~~~
 
-Trên primary, xem master replication offset và offset của các replica được báo; trên replica, xem trạng thái liên kết upstream và offset đã xử lý. Một chênh lệch offset tăng dần phản ánh backlog byte chưa theo kịp. Khi workload ghi đứng yên, phép tính số byte chênh có thể không thay đổi; cần xét cùng write rate và kết nối. Trong Redis Cluster, đo trên **từng primary–replica pair/slot owner**, không chỉ một node ngẫu nhiên.
+On the primary, check the master replication offset and reported offsets of connected replicas; on a replica, inspect upstream link status and processed offset. A growing offset gap indicates an unapplied byte backlog. When writes stop, a static byte gap may stay constant; evaluate alongside write rate and link health. In Redis Cluster, measure **per primary–replica pair/slot owner**, not just a single random node.
 
-**Cassandra.** Tính nhất quán phụ thuộc consistency level, số replica đáp ứng và việc sửa chữa đồng bộ bất đồng bộ. Ghi ở mức consistency thấp có thể thành công dù một replica chưa nhận cập nhật; hinted handoff, read repair và anti-entropy repair có vai trò khác nhau. Các lệnh hỗ trợ kiểm tra:
+**Cassandra.** Consistency depends on consistency level, responding replicas, and asynchronous repair mechanisms. Low-consistency writes can succeed even if one replica misses an update; hinted handoff, read repair, and anti-entropy repair play distinct roles. Helpful diagnostic commands:
 
 ~~~bash
 nodetool status
@@ -126,250 +126,250 @@ nodetool netstats
 nodetool compactionstats
 ~~~
 
-Những lệnh trên cho tình trạng node/queue/streaming và tác vụ nền, **không** tự động cung cấp một con số “replication lag = N giây” có thể dùng cho toàn cụm Cassandra. Khi cần kiểm tra độ mới, dùng phép đọc có consistency rõ ràng hoặc canary ghi/đọc có phiên bản, kết hợp metric hints/repair và lỗi consistency. Không kết luận dữ liệu chắc chắn đã hội tụ chỉ vì tất cả node hiển thị trạng thái UP/NORMAL.
+These commands report node/queue/streaming states and background tasks; they do **not** automatically yield a single cluster-wide `"replication lag = N seconds"` metric. To verify freshness, use reads with explicit consistency or versioned canary writes/reads combined with hints/repair metrics and consistency errors. Never conclude data has converged simply because every node shows `UP/NORMAL`.
 
-**Neo4j.** Xác định vai trò thành viên cluster, tiến độ transaction log được nhận/áp dụng (khi phiên bản có metric tương ứng), trạng thái catch-up và độ trễ truy vấn trên đường đọc. Dùng bookmark/causal consistency đúng cách trong session khi thao tác yêu cầu thấy các ghi trước đó. Phân biệt đọc từ primary và secondary; không coi mọi database Neo4j đều có cơ chế sharding theo graph partition.
+**Neo4j.** Identify cluster member roles, transaction log receive/apply progress (where metrics are exposed by the version), catch-up state, and read-path query latency. Use bookmarks/causal consistency properly in sessions when operations must observe prior writes. Distinguish reads hitting primary vs. secondary; do not assume every Neo4j database shards by graph partition.
 
-### 3.3. Điều tra và xác nhận replication lag
+### 3.3. Investigating and Confirming Replication Lag
 
-1. **Khoanh vùng:** replica nào, khoảng thời gian nào, dữ liệu nào bị cũ? Ảnh hưởng chỉ ở đọc secondary hay cả write confirmation?
-2. **So tiến độ:** đo vị trí nhận và áp dụng, queue/backlog và xu hướng theo thời gian; đối chiếu write rate nguồn.
-3. **Kiểm tra khả năng theo kịp:** CPU, disk write/flush, memory pressure, network, reconnect, compaction/GC và tác vụ bảo trì của replica.
-4. **Xem read routing và consistency:** Java driver đang chọn node nào; retry/failover có đổi đường đọc không; SLA dữ liệu mới đến mức nào?
-5. **Kiểm chứng bằng canary:** trên dữ liệu thử nghiệm hoặc dữ liệu canary có kiểm soát, ghi giá trị kèm version và đo thời điểm từng đường đọc quan sát thấy version ấy.
+1. **Isolate:** which replica, which time window, which data is stale? Does it affect only secondary reads or also write confirmation?
+2. **Compare progress:** measure receive and apply positions, queues/backlogs, and trends over time; correlate with source write rate.
+3. **Check catch-up capacity:** CPU, disk writes/flushes, memory pressure, network, reconnects, compaction/GC, and maintenance jobs on the replica.
+4. **Inspect read routing and consistency:** which node is the Java driver selecting; did retries/failover change the read path; what is the freshness SLA?
+5. **Verify with a canary:** using test data or controlled canary records, write a versioned value and measure when each read path observes that version.
 
-Ví dụ: một replica Redis cách primary 35 MB offset, còn write rate gần đây 10 MB/s. Không thể khẳng định dữ liệu “trễ đúng 3,5 giây” chỉ bằng phép chia vì tốc độ áp dụng, loại lệnh, độ biến thiên write rate và trạng thái stream đều có thể khác. Hãy theo dõi tốc độ thay đổi offset chênh qua nhiều lần đo và kết quả canary đọc.
+Example: a Redis replica trails the primary by a 35 MB offset while the recent write rate is 10 MB/s. You cannot conclude the data is "exactly 3.5 seconds behind" simply by dividing, because apply speed, command types, fluctuating write rates, and stream state all vary. Track the rate of change in the offset gap over multiple intervals alongside canary read results.
 
-## 4. Phát hiện áp lực bộ nhớ
+## 4. Detecting Memory Pressure
 
-### 4.1. “Dùng nhiều bộ nhớ” chưa có nghĩa là “thiếu bộ nhớ”
+### 4.1. "High Memory Usage" Does Not Automatically Mean "Out of Memory"
 
-Cache thường cố dùng RAM để tăng hiệu năng; tỷ lệ sử dụng cao có thể là bình thường. Áp lực bộ nhớ xảy ra khi hệ thống phải **tranh giành, thu hồi hoặc không cấp phát được** bộ nhớ mà workload cần. Tín hiệu thuyết phục hơn một điểm đo đơn lẻ là nhiều hiện tượng xuất hiện cùng lúc:
+Caches intentionally utilize RAM to improve performance; high utilization can be completely normal. Memory pressure occurs when the system must **contend for, reclaim, or fail to allocate** memory needed by the workload. Multiple concurrent symptoms are far more convincing than a single metric:
 
-- Tăng GC pause, GC frequency hoặc thời gian ứng dụng bị đình trệ.
-- Eviction/reclaim tăng, cache hit ratio giảm, disk/page faults tăng.
-- RSS gần giới hạn memory của container/host; OOM hoặc restart; swapping (nếu có) khiến latency tăng.
-- Backend query/command p95–p99 tăng, throughput hoàn tất giảm và queue/in-flight tăng.
-- Hệ thống phải spill/sort sang đĩa, hoặc không còn đủ memory để thực hiện thao tác.
+- Longer GC pauses, higher GC frequency, or application stalls.
+- Rising evictions/reclaims, falling cache hit ratio, increasing disk/page faults.
+- RSS approaching container/host memory limits; OOMs or restarts; swapping (if enabled) spiking latency.
+- Backend query/command p95–p99 rising while completed throughput falls and queues/in-flight grow.
+- The engine spilling/sorting to disk, or running out of memory to execute operations.
 
-Đừng trộn lẫn **JVM heap**, **bộ nhớ native/off-heap**, **database page cache**, **OS page cache** và **Redis used_memory**. Một Java process có heap còn trống vẫn có thể bị container OOM vì direct buffers, thread stacks hoặc bộ nhớ native; phía database có thể cạn cache độc lập với ứng dụng.
+Do not confuse **JVM heap**, **native/off-heap memory**, **database page cache**, **OS page cache**, and **Redis `used_memory`**. A Java process with free heap can still hit a container OOM from direct buffers, thread stacks, or native allocations; the database side can exhaust its cache independently of the application.
 
-### 4.2. Tín hiệu riêng cho mỗi engine
+### 4.2. Engine-Specific Signals
 
-| Hệ thống | Những nhóm số liệu nên xem | Dấu hiệu áp lực quan trọng |
+| System | Metric Groups to Inspect | Key Pressure Indicators |
 | --- | --- | --- |
-| **MongoDB** | WiredTiger cache usage/dirty bytes/evictions, resident memory, OS cache, disk reads/writes, page faults, query latency | Working set vượt cache, đọc đĩa tăng, eviction hoặc checkpoint gây chậm |
-| **Redis** | used_memory, used_memory_rss, maxmemory, allocator fragmentation, evicted_keys, keyspace hits/misses, latency, OOM errors | Chạm chính sách maxmemory, eviction hoặc OOM; RSS/fragmentation tăng dù payload không tăng |
-| **Cassandra** | Heap/GC, memtables, off-heap, key/row cache, bloom filters, compaction pending, disk I/O | GC lâu, memtable/compaction backlog, cache churn, tombstone-heavy reads |
-| **Neo4j** | JVM heap, page cache hit/miss, page faults, query/transaction memory, GC, spill/disk I/O | Graph working set vượt page cache, transaction/query memory căng, GC hoặc page fault tăng |
+| **MongoDB** | WiredTiger cache usage/dirty bytes/evictions, resident memory, OS cache, disk reads/writes, page faults, query latency | Working set exceeds cache, rising disk reads, evictions or checkpoints causing slowdowns |
+| **Redis** | `used_memory`, `used_memory_rss`, `maxmemory`, allocator fragmentation, `evicted_keys`, keyspace hits/misses, latency, OOM errors | Hitting `maxmemory` policy, evictions or OOMs; rising RSS/fragmentation without payload growth |
+| **Cassandra** | Heap/GC, memtables, off-heap, key/row caches, bloom filters, pending compactions, disk I/O | Long GC pauses, memtable/compaction backlog, cache churn, tombstone-heavy reads |
+| **Neo4j** | JVM heap, page cache hits/misses, page faults, query/transaction memory, GC, disk spills/I/O | Graph working set exceeds page cache, strained transaction/query memory, rising GC or page faults |
 
-**MongoDB:** xem server metrics và WiredTiger cache theo phiên bản triển khai. Cache eviction tăng không tự động là lỗi; cần so với page read I/O và độ trễ. Khi secondary chậm và cache miss tăng cùng lúc, kiểm tra replica có đang chạy compaction, snapshot hoặc bị nghẽn disk trước khi thay cache size.
+**MongoDB:** inspect server metrics and WiredTiger cache stats according to your deployment version. Rising cache evictions are not automatically an error; compare against page-read I/O and latency. When a secondary lags and cache misses climb simultaneously, check whether the replica is running compaction, snapshots, or disk bottlenecks before resizing the cache.
 
-**Redis:** memory policy quyết định hành vi ở ngưỡng maxmemory. Với policy cho phép eviction, expired/evicted key có thể tăng, dẫn đến nhiều cache miss và tải chuyển sang database gốc. Với policy không cho eviction, một số lệnh ghi có thể bị từ chối khi chạm giới hạn. Quan sát used_memory, RSS, maxmemory, evicted_keys **và** lỗi ứng dụng; không coi mem_fragmentation_ratio cao là nguyên nhân chắc chắn khi kích thước process nhỏ hoặc vừa mới thay đổi.
+**Redis:** memory policies dictate behavior at the `maxmemory` limit. Under eviction-allowing policies, expired/evicted keys can climb, causing cache misses and shifting load onto the origin database. Under non-evicting policies, write commands may be rejected once the limit is reached. Observe `used_memory`, RSS, `maxmemory`, `evicted_keys`, **and** application errors; do not treat a high `mem_fragmentation_ratio` as the definite root cause when process memory is small or recently shrank.
 
-**Cassandra:** heap chỉ là một phần memory footprint; memtable và các cấu trúc cache/off-heap góp vào giới hạn tài nguyên. Khi compaction chậm, dữ liệu rác/tombstone và SSTable có thể tăng, kéo theo disk I/O và read latency. Phải đánh giá chung node memory, GC, pending compactions, partition size và mức tải.
+**Cassandra:** heap is only part of the memory footprint; memtables and off-heap/cache structures count toward resource limits. When compaction falls behind, tombstones and SSTables accumulate, driving up disk I/O and read latency. Evaluate node memory, GC, pending compactions, partition sizes, and load together.
 
-**Neo4j:** page cache nên được cấp đủ cho tập dữ liệu/index thường xuyên truy cập trong giới hạn vật lý. Query traverse graph có fan-out lớn dễ tạo tập kết quả hoặc trạng thái trung gian tiêu tốn heap/transaction memory; nhìn cùng page cache miss, GC và kế hoạch truy vấn để phân biệt hai nguyên nhân.
+**Neo4j:** page cache should be sized for the frequently accessed graph data and indexes within physical limits. High-fan-out graph traversals can build large result sets or intermediate state that exhaust heap/transaction memory; inspect page cache misses alongside GC and query plans to distinguish the two causes.
 
-### 4.3. Phân tích một trường hợp memory pressure
+### 4.3. Analyzing a Memory Pressure Case
 
-Giả sử sau khi tăng số sản phẩm:
+Suppose after product catalog growth:
 
-| Tín hiệu | Trước tăng dữ liệu | Sau tăng dữ liệu |
+| Signal | Before Data Growth | After Data Growth |
 | --- | ---: | ---: |
 | Cache hit ratio | 96% | 72% |
 | Read p95 | 32 ms | 180 ms |
-| Disk read IOPS | 850 | 4.900 |
-| CPU node | 50% | 62% |
+| Disk read IOPS | 850 | 4,900 |
+| Node CPU | 50% | 62% |
 | Memory usage | 78% | 89% |
 
-Các số chỉ minh họa. Tăng memory usage 78% lên 89% **chưa đủ** để khẳng định cần thêm RAM. Nhưng hit ratio giảm đồng thời disk read và p95 tăng cho thấy working set hoặc mô hình truy vấn có thể gây áp lực cache. Tiếp tục kiểm tra: index có thay đổi không, truy vấn có tăng phạm vi quét không, page faults/eviction có tăng không, dữ liệu mới có kích cỡ lớn hơn không.
+These numbers are illustrative only. Memory usage rising from 78% to 89% is **not enough** to claim you need more RAM. However, a falling hit ratio combined with rising disk reads and p95 indicates the working set or query pattern may be straining cache. Check further: did indexes change, did queries widen their scan range, did page faults/evictions rise, or did new records grow larger?
 
-Không nên chữa memory pressure bằng cách tăng connection pool hoặc retry. Chúng có thể khiến queue và memory footprint tăng thêm. Cần ưu tiên giảm lượng dữ liệu đọc mỗi request, điều chỉnh index/truy vấn, kích thước batch, memory limit/cấu hình cache và số node sau khi có bằng chứng.
+Do not treat memory pressure by increasing connection pools or retries. Those can increase queues and memory footprints further. Prioritize reducing data read per request, tuning indexes/queries, batch sizes, memory limits/cache configuration, and node count once supported by evidence.
 
-## 5. Phát hiện phân vùng, khóa hoặc vùng đồ thị nóng
+## 5. Detecting Hot Partitions, Hot Keys, or Hot Graph Regions
 
-### 5.1. Phân biệt mất cân bằng và tải cao toàn cụm
+### 5.1. Distinguishing Imbalance from Cluster-Wide High Load
 
-Một hot partition/hot key là điểm tập trung truy cập bất thường so với phần còn lại. Cụm có CPU trung bình 45% vẫn có thể có một node dùng 95% CPU trong khi các node khác rảnh. Tín hiệu quan trọng là **độ lệch phân bố**, không chỉ tổng request/s.
+A hot partition/hot key concentrates disproportionate access compared to the rest of the keyspace. A cluster at 45% average CPU can still have one node pinned at 95% CPU while other nodes sit idle. The critical signal is **distribution skew**, not just total requests/s.
 
 ~~~text
-Lưu lượng theo node (cùng cửa sổ đo)
+Traffic per node (same measurement window)
 
-Node A:  5.000 ops/s  ██████████████████████████████████████
+Node A:  5,000 ops/s  ██████████████████████████████████████
 Node B:    900 ops/s  ███████
 Node C:    820 ops/s  ██████
 Node D:    880 ops/s  ███████
 
-CPU tổng cụm có thể chưa cao,
-nhưng queue, p99 và timeout của Node A đã tăng.
+Cluster-wide CPU may still look moderate,
+but Node A's queue, p99, and timeouts are already climbing.
 ~~~
 
-Một chỉ báo thô có thể tính:
+A rough indicator can be calculated:
 
 ~~~text
 skew_ratio = max(ops_per_node) / avg(ops_per_active_node)
 ~~~
 
-Ví dụ bốn node nhận 5.000, 900, 820 và 880 ops/s có trung bình 1.900 ops/s, nên skew_ratio ≈ 2,63. Chỉ số này chỉ có nghĩa khi các node có **vai trò và khả năng phục vụ tương đương**. Một primary vốn nhận ghi nhiều hơn replica, hoặc một node chứa shard lớn hơn, không nên đem so ngang máy khác mà không chuẩn hóa. Với key/partition, cần đo cùng loại operation và dùng lấy mẫu/tổng hợp để tránh bùng nổ metric cardinality.
+For example, four nodes receiving 5,000, 900, 820, and 880 ops/s average 1,900 ops/s, yielding `skew_ratio ≈ 2.63`. This metric is meaningful only when nodes have **equivalent roles and capacity**. A primary naturally handles more writes than a replica, and a node holding a larger shard should not be compared raw against others without normalization. For keys/partitions, compare within the same operation type and use sampling/aggregation to avoid metric cardinality explosions.
 
-### 5.2. “Điểm nóng” khác nhau giữa các hệ
+### 5.2. "Hot Spots" Differ Across Systems
 
-| Hệ thống | Đơn vị có thể nóng | Cách quan sát / kiểm tra |
+| System | Unit That Can Run Hot | How to Observe / Check |
 | --- | --- | --- |
-| **MongoDB** | Shard, vùng shard key/chunk, collection hoặc một document bị cập nhật dồn dập | Ops/latency theo shard, phân bố shard key, mongos routing, query shape, lock/contended updates; so với data size và index |
-| **Redis** | Một key, nhóm key cùng Redis Cluster hash slot, một primary phục vụ quá nhiều lệnh | Command rate/latency theo node, CPU, keyspace hit/miss, phân bố key được lấy mẫu; kiểm tra slot ownership và hot key |
-| **Cassandra** | Một partition key/token range, một coordinator hoặc replica set nhận tải lệch | Partition size, read/write latency theo node, pending tasks, dropped messages, kết quả phân tích partition/trace có giới hạn |
-| **Neo4j** | Node/relationship được truy cập hoặc cập nhật liên tục, graph traversal có độ phân nhánh cao; server/leader bị dồn tải | Query plan, DB hits, lock contention, transaction retries, page cache và latency theo query shape |
+| **MongoDB** | Shard, shard key range/chunk, collection, or a heavily updated document | Ops/latency per shard, shard key distribution, `mongos` routing, query shapes, lock/contended updates; compare with data size and indexes |
+| **Redis** | Single key, group of keys sharing a Redis Cluster hash slot, a primary handling too many commands | Command rate/latency per node, CPU, keyspace hits/misses, sampled key distribution; check slot ownership and hot keys |
+| **Cassandra** | Partition key/token range, a coordinator or replica set receiving skewed load | Partition sizes, read/write latency per node, pending tasks, dropped messages, bounded partition/trace analysis |
+| **Neo4j** | Frequently accessed/updated node, relationship, high-fan-out traversal, or overloaded server/leader | Query plans, DB hits, lock contention, transaction retries, page cache and latency per query shape |
 
-**MongoDB:** Nếu collection dùng sharding, shard key có phân bố không đều hoặc là trường tăng dần liên tục, vùng key mới có thể dồn ghi vào một shard. Ngay cả với phân bố shard đều, một document bị cập nhật bởi nhiều client vẫn có thể là điểm tranh chấp. Kiểm tra cả phân bố dữ liệu và phân bố lưu lượng thực tế. Nếu collection không sharded, không gán vấn đề là hot shard.
+**MongoDB:** if a collection is sharded with an unevenly distributed or monotonically increasing shard key, new key ranges can funnel writes onto a single shard. Even with balanced shards, a single document updated concurrently by many clients becomes a contention point. Check both data distribution and live traffic distribution. If a collection is unsharded, do not misdiagnose it as a hot shard.
 
-**Redis:** Một key cache “bán chạy nhất” có thể dồn tất cả read vào một node dù Redis Cluster còn nhiều node nhàn rỗi. Với policy LFU phù hợp, công cụ phân tích hot keys có thể hỗ trợ; nếu không, lấy mẫu tần suất key tại ứng dụng hoặc hệ quan sát phù hợp. Tránh chạy lệnh quét/chặn nặng như KEYS hoặc MONITOR tùy tiện trên production vì chúng có thể làm tình hình tệ hơn. Không xuất raw key nhạy cảm thành label Prometheus.
+**Redis:** a single "best-seller" cache key can route all reads to one node even while other Redis Cluster nodes remain idle. With an appropriate LFU policy, hot-key analysis tools can help; otherwise, sample key frequencies in the application or a suitable observability pipeline. Avoid running heavy scanning/blocking commands like `KEYS` or `MONITOR` casually in production, as they can worsen the incident. Never export sensitive raw keys as Prometheus labels.
 
-**Cassandra:** Partition quá lớn hoặc nhận ghi quá thường xuyên có thể khiến một số replica gánh CPU, I/O, compaction và tombstone nhiều hơn. Với partition key có tính tập trung cao, thêm node chưa chắc giải quyết điểm nóng bởi một partition logic vẫn phải được phục vụ bởi các replica sở hữu nó. Xem mô hình partition key, giới hạn kích cỡ partition, bucketing theo thời gian/nhóm khi thích hợp, và tác động lên query.
+**Cassandra:** overly large or frequently written partitions force specific replicas to shoulder extra CPU, I/O, compaction, and tombstones. With a concentrated partition key, adding nodes will not automatically relieve the hotspot because one logical partition must still be served by its owning replicas. Re-examine the partition key model, partition size limits, time/group bucketing where appropriate, and query impact.
 
-**Neo4j:** “Hot partition” thường phải diễn giải thành **hot node, quan hệ, subgraph hoặc nơi đặt database** tùy kiến trúc; Neo4j không mặc nhiên chia một graph thành các partition có thể quan sát như Cassandra. Một node có rất nhiều quan hệ hoặc bị cập nhật đồng thời có thể gây traversal chậm/lock contention. Query profile và wait/lock metrics giúp kiểm tra giả thuyết này.
+**Neo4j:** "hot partition" usually translates to a **hot node, relationship, subgraph, or database placement** depending on architecture; Neo4j does not inherently shard a single graph into observable partitions like Cassandra. A supernode with many relationships or heavy concurrent updates causes slow traversals and lock contention. Query profiles and wait/lock metrics help test this hypothesis.
 
-### 5.3. Xác nhận hot key mà không phá hệ thống đang chạy
+### 5.3. Confirming Hot Keys Without Breaking a Live System
 
-1. Nhận diện node/shard hoặc loại truy vấn có p99, timeout hoặc queue cao nhất.
-2. Đối chiếu lưu lượng theo loại thao tác; xác định liệu read, write, scan hay traversal tạo tải lệch.
-3. Lấy mẫu truy vấn/trace theo **query shape, khóa đã băm có kiểm soát hoặc nhóm khóa** trong công cụ nội bộ có phân quyền. Không đưa ID thô vào metric toàn hệ thống.
-4. So phân bố trước và sau các thời điểm burst, chiến dịch, batch job hoặc thay đổi dữ liệu.
-5. Thử can thiệp có thể đảo ngược: sửa partition/shard key ở môi trường thử, thêm cache tầng ứng dụng, phân tán write theo bucket, hoặc giới hạn concurrency; đo p95/p99 và tính đúng dữ liệu.
+1. Identify the node/shard or query type with the highest p99, timeouts, or queue depth.
+2. Break down traffic by operation type; determine whether reads, writes, scans, or traversals create the skew.
+3. Sample queries/traces by **query shape, policy-controlled hashed keys, or key groups** inside an access-controlled internal tool. Never push raw IDs into global metrics.
+4. Compare distribution before and after bursts, campaigns, batch jobs, or data changes.
+5. Test reversible mitigations: adjust partition/shard keys in staging, add application-tier caching, distribute writes across buckets, or limit concurrency; measure p95/p99 and data correctness.
 
-Không kết luận “hot partition” chỉ vì một truy vấn chậm. Truy vấn thiếu index hoặc đọc quá nhiều bản ghi có thể chậm trên mọi node dù tải phân bố đều. Cần cả **bằng chứng tập trung lưu lượng/tài nguyên** và **mối liên hệ với nhóm request bị ảnh hưởng**.
+Do not conclude "hot partition" solely because a query is slow. A query missing an index or reading too many rows can be slow across every node even under uniform load. You need both **evidence of traffic/resource concentration** and **correlation with the affected request group**.
 
-## 6. Liên kết ba loại dấu hiệu với triệu chứng Java
+## 6. Linking the Three Signal Groups to Java Symptoms
 
-Một bảng điều tra nhanh giúp chọn hướng kiểm chứng:
+A quick investigation table helps select the next verification step:
 
-| Triệu chứng quan sát | Kiểm tra trước | Phân biệt với nguyên nhân khác |
+| Observed Symptom | Check First | Distinguish From Other Causes |
 | --- | --- | --- |
-| Đọc từ secondary có lúc trả bản cũ | Replica apply progress, read routing, read concern, canary version | App cache cũ, request đi sai node, consistency policy cho phép đọc cũ |
-| Write acknowledgement chậm | Write concern/quorum, RTT replica, pending apply, disk/network | Lock, index write cost, pool wait, client retry |
-| p99 tăng khi memory gần giới hạn | Cache hit/miss, eviction, GC, page faults, I/O, OOM | Query plan thay đổi, batch lớn, client memory pressure |
-| Một node CPU cao dù cụm còn rảnh | Ops/s và queue theo node/shard, key/token/slot distribution | Vai trò primary/coordinator vốn tải cao, node có hardware khác |
-| Timeout và retry tăng sau khi hot key xuất hiện | Per-key aggregated load, in-flight, write contention, pool wait | Retry storm tự phát, failover, throttling, network |
-| Lag tăng sau compaction/snapshot | I/O và CPU replica, memory/page cache, backlog theo thời gian | Replica mất mạng, nguồn ghi đột biến, cấu hình replica sai |
+| Reads from secondaries sometimes return stale data | Replica apply progress, read routing, read concern, canary version | Stale app cache, request routed to wrong node, consistency policy allowing stale reads |
+| Slow write acknowledgments | Write concern/quorum, replica RTT, pending apply, disk/network | Locks, index write cost, pool wait, client retries |
+| p99 rises as memory nears limits | Cache hit/miss, evictions, GC, page faults, I/O, OOM | Query plan regression, large batches, client memory pressure |
+| One node shows high CPU while cluster is idle | Ops/s and queues per node/shard, key/token/slot distribution | Primary/coordinator role naturally carrying more load, heterogeneous hardware |
+| Timeouts and retries climb after a hot key appears | Aggregated per-key load, in-flight, write contention, pool wait | Self-inflicted retry storm, failover, throttling, network |
+| Lag grows after compaction/snapshot | Replica I/O and CPU, memory/page cache, backlog over time | Replica network drop, source write spike, misconfigured replica |
 
-### Ví dụ liên hệ bằng dữ liệu
+### Data-Driven Correlation Example
 
-Ứng dụng Java có read timeout tăng trên Redis cache đúng giờ chạy chiến dịch. Dashboard cho thấy:
+A Java application sees rising read timeouts on its Redis cache during a promotional campaign. Dashboards show:
 
-- Tổng request/s tăng 1,3 lần, nhưng một primary Redis nhận 4 lần mức lưu lượng thường ngày.
-- p99 command RTT của primary đó tăng từ 5 ms lên 80 ms, còn các primary khác gần như không đổi.
-- Memory eviction tăng; cache hit ratio giảm; MongoDB read/s cũng tăng do nhiều cache miss.
-- Một Redis replica cùng cặp có offset gap tăng dần trong đợt cao điểm.
+- Total requests/s increased 1.3×, yet one Redis primary receives 4× its normal traffic.
+- Command RTT p99 on that primary jumped from 5 ms to 80 ms, while other primaries barely changed.
+- Memory evictions climbed, cache hit ratio dropped, and MongoDB reads/s rose due to cache misses.
+- A Redis replica paired with that primary shows a steadily widening offset gap during the peak.
 
-Giả thuyết: một nhóm key nóng tạo tải lệch ở Redis, gây cạnh tranh CPU/memory; miss chuyển tải sang MongoDB, còn replication link/apply không theo kịp. Phải kiểm tra ngược bằng **phân bố key, CPU/event loop của node, eviction/memory policy, network replication và tốc độ thay đổi offset**. Nếu phân bố key thật ra đều mà mạng replica mất kết nối, giả thuyết hot key không đứng vững.
+Hypothesis: a group of hot keys skewed Redis load, creating CPU/memory contention; cache misses spilled traffic into MongoDB, and replication apply/streaming fell behind. Cross-check with **key distribution, node CPU/event loop, evictions/memory policy, replication link health, and offset rate of change**. If key distribution was actually even while the replica network dropped, the hot-key hypothesis does not hold.
 
-Sau khi sửa một nguyên nhân (ví dụ thay TTL/chính sách cache, phân phối read hoặc xử lý hot key), chạy lại cùng mẫu tải. Chỉ coi là cải thiện khi **latency/error, phân bố tải, eviction và tiến độ nhân bản** cùng trở về ngưỡng chấp nhận được; lưu ý tính đúng và độ mới của dữ liệu.
+After fixing one cause (e.g., adjusting TTL/cache policy, read distribution, or hot-key mitigation), replay the same traffic pattern. Consider it improved only when **latency/errors, load distribution, evictions, and replication progress** all return within acceptable bounds—verifying data correctness and freshness as well.
 
-## 7. Thiết kế cảnh báo có ngữ cảnh
+## 7. Designing Context-Aware Alerts
 
-Một alert chỉ dựa trên một gauge thường tạo nhiều báo động giả. Nên kết hợp **mức độ**, **thời gian duy trì**, **xu hướng** và **ảnh hưởng tới người dùng**. Ngưỡng phải phù hợp với SLO, write rate, consistency và tải thông thường của từng engine.
+An alert triggered by a single gauge often creates false alarms. Combine **severity**, **sustained duration**, **trend**, and **user impact**. Thresholds must fit each engine's SLOs, write rates, consistency guarantees, and normal load.
 
-| Rủi ro | Điều kiện cảnh báo ví dụ | Cần biết trước khi hành động |
+| Risk | Example Alert Condition | Verify Before Acting |
 | --- | --- | --- |
-| Replica không theo kịp | Apply lag đã được định nghĩa rõ vượt ngân sách độ mới trong 10 phút, đồng thời backlog tăng hoặc canary stale | Có ghi mới hay không, read route, mạng và I/O replica |
-| Redis replication backlog | Offset gap tăng liên tục qua nhiều cửa sổ và kết nối replica gặp lỗi/latency tăng | Số byte gap không tương đương cố định với số giây |
-| Memory pressure | Memory tiến gần giới hạn **và** eviction/GC/page fault/timeout tăng liên tục | Cache đầy bình thường khác với memory pressure |
-| Hot partition | Skew vượt baseline nhiều lần **và** node có queue/p99/error tăng | Vai trò node, cấu hình shard và sự khác biệt phần cứng |
-| Dữ liệu cũ ảnh hưởng nghiệp vụ | Tỷ lệ canary đọc không đạt phiên bản bắt buộc vượt SLO | Đường đọc và mức consistency đã được ứng dụng yêu cầu |
+| Replica falling behind | Well-defined apply lag exceeds freshness budget for 10 min, alongside rising backlog or canary staleness | Are new writes arriving, read route, replica network and I/O |
+| Redis replication backlog | Offset gap widens continuously over multiple windows and replica link shows errors/latency spikes | Byte gap does not map to a fixed number of seconds |
+| Memory pressure | Memory approaches limit **and** evictions/GC/page faults/timeouts rise continuously | Normal full cache differs from memory pressure |
+| Hot partition | Skew exceeds baseline multiple times **and** node shows rising queues/p99/errors | Node roles, shard layout, and hardware differences |
+| Stale data affecting business | Canary stale-read rate missing required version breaches SLO | Read path and consistency level requested by the application |
 
-**Ví dụ ngưỡng minh họa:** ứng dụng có yêu cầu đọc dữ liệu mới trong 5 giây. Một alert có thể kích hoạt khi lag đo trên đường đọc phù hợp vượt 5 giây liên tục 10 phút, kèm tăng canary stale. Tuy nhiên, ngưỡng này **không** áp cho hệ được thiết kế chấp nhận dữ liệu cũ trong vài phút hoặc cho workload không có SLA freshness.
+**Illustrative threshold example:** an application requires reading data within 5 seconds of freshness. An alert may fire when lag measured along the relevant read path exceeds 5 seconds continuously for 10 minutes, accompanied by rising canary staleness. However, this threshold does **not** apply to systems designed to tolerate minutes of staleness or workloads without freshness SLOs.
 
-Trong hệ Prometheus, có thể chuẩn hóa metric ở lớp exporter/adapter, chẳng hạn:
+In Prometheus, metrics can be normalized at the exporter/adapter layer, for instance:
 
 ~~~text
-nosql_replica_lag_seconds{engine,cluster,node,role}        # Gauge; chỉ khi có cách đo hợp lệ
-nosql_replica_backlog_bytes{engine,cluster,node}           # Gauge; nếu engine cung cấp
+nosql_replica_lag_seconds{engine,cluster,node,role}          # Gauge; only where validly measurable
+nosql_replica_backlog_bytes{engine,cluster,node}             # Gauge; if exposed by engine
 nosql_memory_pressure_events_total{engine,cluster,node,type} # Counter
-nosql_hotspot_skew_ratio{engine,cluster,scope}             # Gauge đã tổng hợp, không gắn raw key
-nosql_read_stale_total{engine,operation,route}             # Counter từ phép kiểm tra ứng dụng
+nosql_hotspot_skew_ratio{engine,cluster,scope}               # Aggregated gauge, no raw keys
+nosql_read_stale_total{engine,operation,route}               # Counter from app-level checks
 ~~~
 
-Đây là **tên metric đề xuất của hệ quan sát nội bộ**, không phải tên metric mặc định của MongoDB/Redis/Cassandra/Neo4j. Đặc biệt không tạo metric replication lag theo giây cho Cassandra bằng phép ước lượng võ đoán. Với các hệ có cơ chế đo khác nhau, giữ metric gốc kèm mô tả semantics và chỉ chuẩn hóa khi thực sự cùng ý nghĩa.
+These are **proposed internal observability metric names**, not default metric names emitted by MongoDB/Redis/Cassandra/Neo4j. In particular, never fabricate a seconds-based replication lag metric for Cassandra via arbitrary guesswork. Keep native metrics with documented semantics across systems that measure differently, normalizing only when meanings truly match.
 
-Ví dụ truy vấn PromQL khi đã có các metric đề xuất:
+Example PromQL queries once proposed metrics exist:
 
 ~~~promql
-# Mức lag lớn nhất trong từng cluster; chỉ với engine có gauge seconds hợp lệ.
+# Maximum lag per cluster; only for engines with a valid seconds gauge.
 max by (engine, cluster) (
   nosql_replica_lag_seconds
 )
 
-# Tốc độ sự kiện áp lực bộ nhớ theo node.
+# Rate of memory pressure events per node.
 sum by (engine, cluster, node, type) (
   rate(nosql_memory_pressure_events_total[5m])
 )
 
-# Độ lệch phân phối do collector đã tổng hợp theo node/shard/slot.
+# Collector-aggregated distribution skew across nodes/shards/slots.
 max by (engine, cluster, scope) (
   nosql_hotspot_skew_ratio
 )
 ~~~
 
-Nếu dựa vào exporter hiện có, phải kiểm tra lại tên metric, đơn vị và label với phiên bản đang chạy. Với alert kiểu kết hợp, dùng cùng cửa sổ thời gian, định nghĩa rõ khi thiếu metric và không mặc định xem dữ liệu missing là “0 lag”.
+When relying on existing exporters, verify metric names, units, and labels against the running version. For composite alerts, use matching time windows, explicitly define missing-data behavior, and never treat missing metrics as "0 lag".
 
-## 8. Runbook ứng phó và thứ tự kiểm tra
+## 8. Response Runbook and Inspection Order
 
-Khi cảnh báo xuất hiện, thực hiện một quy trình có thể tái lập:
+When an alert fires, follow a repeatable workflow:
 
-1. **Đánh giá tác động:** tỷ lệ lỗi, p95/p99, số request đang chờ, khách hàng/endpoint bị ảnh hưởng, mức độ stale so với SLO. Ghi thời gian bắt đầu sự cố.
-2. **Khoanh phạm vi:** cluster, node/shard/slot/partition, datacenter và vai trò; vấn đề toàn cụm hay chỉ một nhóm khóa/đường đọc?
-3. **Chọn tín hiệu chủ đạo:** replication lag/backlog, memory/eviction/GC hay skew/hot key; kiểm tra các tín hiệu còn lại để tìm quan hệ nhân quả.
-4. **Đối chiếu thay đổi:** deploy, cấu hình pool, read/write concern, retry, index, TTL, khối lượng dữ liệu, batch job, node restart, failover, backup/compaction.
-5. **Hành động có kiểm soát:** giảm nguồn tải hoặc retry không cần thiết; sửa truy vấn/index; điều chỉnh dữ liệu/partition key; thay đổi memory/cache hoặc mở rộng tài nguyên **sau khi** xác định bottleneck. Xem xét yêu cầu nhất quán trước khi đổi đường đọc.
-6. **Xác minh:** cùng workload, cùng cửa sổ và cùng metric; quan sát queue giảm, replica bắt kịp, eviction/GC giảm, p99 và tỷ lệ lỗi hồi phục.
-7. **Lưu bằng chứng:** run ID, đồ thị trước/sau, trace/query shape (đã ẩn dữ liệu nhạy cảm), cấu hình, nguyên nhân kết luận và điều kiện khiến sự cố có thể tái diễn.
+1. **Assess impact:** error rate, p95/p99, pending requests, affected customers/endpoints (per authorized dashboards), and staleness vs. SLO. Record incident start time.
+2. **Isolate scope:** cluster, node/shard/slot/partition, datacenter, and role; is it cluster-wide or limited to one key group/read path?
+3. **Identify primary signal:** replication lag/backlog, memory/evictions/GC, or skew/hot key; inspect the remaining signals for causal links.
+4. **Correlate changes:** deployments, pool configs, read/write concern, retries, indexes, TTLs, data volume, batch jobs, node restarts, failovers, backups/compactions.
+5. **Take controlled action:** shed load or trim unnecessary retries; fix queries/indexes; adjust data/partition keys; tune memory/cache or scale resources **after** confirming the bottleneck. Check consistency requirements before altering read routing.
+6. **Verify:** same workload, same window, same metrics; observe falling queues, catching-up replicas, lower evictions/GC, and recovered p99/error rates.
+7. **Record evidence:** run ID, before/after graphs, scrubbed trace/query shapes, configuration, confirmed root cause, and conditions under which it could recur.
 
-Những hành động dễ làm mất giá trị phép đo hoặc tăng rủi ro cần được tránh: restart toàn cụm chỉ vì một metric tăng; thêm kết nối/trình retry khi server đã nghẽn; đổi consistency để làm “lag hết” nhưng nghiệp vụ không còn đủ độ mới; chạy full scan hay profiler nặng đúng lúc production đã quá tải.
+Avoid actions that destroy measurement value or raise risk: restarting the entire cluster because one metric spiked; adding connections or retries while the server is already choked; relaxing consistency to make "lag disappear" at the cost of freshness requirements; or running heavy scans or profilers during live production overload.
 
-### Dùng công cụ nào để tra số liệu?
+### Which Tools to Query for Metrics?
 
-| Hệ | Nguồn thực hành | Lưu ý |
+| System | Practical Sources | Notes |
 | --- | --- | --- |
-| MongoDB | Metric driver Java, replica set status, serverStatus, explain/query profiler có chọn lọc | Quyền truy cập và chi phí profiler; đối chiếu primary/secondary, sharded hoặc standalone |
-| Redis | INFO replication/memory/stats/commandstats, latency observations, client metrics và slot mapping | Đọc trên từng node; không quét key toàn bộ production khi đang nghẽn |
-| Cassandra | Driver metrics, JMX/Prometheus exporter, nodetool status/tpstats/netstats/compactionstats/tablestats | Tách coordinator/replica, keyspace/table, DC và consistency; không suy “lag giây” từ node UP |
-| Neo4j | Driver/connection metrics, query log, cluster state/transaction apply metrics (nếu hỗ trợ), PROFILE/EXPLAIN | Tên công cụ/metric tùy edition/version; cân nhắc chi phí PROFILE trên query lớn |
+| MongoDB | Java driver metrics, replica set status, `serverStatus`, selective `explain`/profiler | Access permissions and profiler overhead; compare primary/secondary, sharded vs. standalone |
+| Redis | `INFO replication/memory/stats/commandstats`, latency observations, client metrics, slot mapping | Read on each node; do not scan all keys in production under load |
+| Cassandra | Driver metrics, JMX/Prometheus exporter, `nodetool status/tpstats/netstats/compactionstats/tablestats` | Separate coordinator/replica, keyspace/table, DC, and consistency; do not infer "lag seconds" from node UP |
+| Neo4j | Driver/connection metrics, query logs, cluster state/transaction apply metrics (if supported), `PROFILE`/`EXPLAIN` | Tool/metric names depend on edition/version; weigh `PROFILE` overhead on large queries |
 
-## 9. Bài thực hành có kiểm chứng
+## 9. Verifiable Hands-On Exercise
 
-**Bối cảnh:** một ứng dụng Java dùng Redis làm cache và MongoDB lưu dữ liệu sản phẩm. Tải đọc tăng trong giờ cao điểm; có một nhóm sản phẩm phổ biến và một Redis replica dùng để phục vụ một số đường đọc. Mục tiêu là **phân biệt hot key, áp lực bộ nhớ và replication lag**, đồng thời xác nhận ảnh hưởng thực tế đến API.
+**Context:** a Java application uses Redis as a cache and MongoDB for product storage. Read load increases during peak hours; there is a group of popular products and a Redis replica serving some read paths. The goal is to **distinguish hot keys, memory pressure, and replication lag**, and confirm actual API impact.
 
-**Chuẩn bị:** môi trường thử nghiệm cô lập, bộ dữ liệu tổng hợp, phân bố hot/cold key biết trước, dashboard cho API/driver/Redis/MongoDB và cách đánh dấu phiên bản ghi để thử read freshness. Ghi rõ cấu hình Redis maxmemory/eviction policy, replica topology, MongoDB read preference/concern, connection pool và retry.
+**Preparation:** an isolated test environment, synthetic dataset, known hot/cold key distribution, dashboards for API/driver/Redis/MongoDB, and version markers on writes to measure read freshness. Document Redis `maxmemory`/eviction policy, replica topology, MongoDB read preference/concern, connection pools, and retry settings.
 
-**Các bước:**
+**Steps:**
 
-1. **Baseline:** tạo 15 phút tải ổn định; ghi API p50/p95/p99, error, cache hit, Redis per-node ops, memory, eviction, replication offset và MongoDB read/s.
-2. **Tạo điểm nóng:** tăng tỷ lệ đọc một nhóm key nhưng giữ tổng request/s gần như cũ; kiểm tra node nào nhận tải dồn, queue/CPU/p99 thay đổi ra sao. Nếu không có skew, điều chỉnh giả định và kiểm tra lại cách định tuyến key.
-3. **Tạo áp lực cache có kiểm soát:** tăng working set hoặc thay TTL trong môi trường thử; theo dõi used_memory/maxmemory, evictions, hits/misses, read I/O và latency. Không cho workload làm OOM hệ thống dùng chung.
-4. **Đo nhân bản:** thực hiện các lần ghi canary có version; đọc qua đường primary/replica theo cấu hình rõ ràng; ghi thời gian replica thấy version và đối chiếu offset gap, trạng thái kết nối. Không dùng thời gian kể từ lần ghi cuối làm lag nếu không phát sinh ghi mới.
-5. **Tổng hợp và sửa:** tạo bảng quan sát ba loại tín hiệu, chọn một bottleneck có bằng chứng, thử một thay đổi kỹ thuật và đo lại cùng workload. Ghi tác động tới consistency và tính đúng dữ liệu.
+1. **Baseline:** apply 15 minutes of steady load; record API p50/p95/p99, errors, cache hits, Redis per-node ops, memory, evictions, replication offsets, and MongoDB reads/s.
+2. **Induce a hot spot:** increase read share on one key group while keeping total requests/s nearly constant; verify which node receives skewed traffic and how queues/CPU/p99 react. If no skew appears, revisit assumptions and inspect key routing.
+3. **Induce controlled cache pressure:** grow the working set or adjust TTLs in the test environment; track `used_memory`/`maxmemory`, evictions, hits/misses, read I/O, and latency. Prevent the workload from OOMing shared infrastructure.
+4. **Measure replication:** perform versioned canary writes; read via configured primary/replica paths; measure when replicas observe each version and compare against offset gaps and link status. Never treat time since last write as lag when no new writes occur.
+5. **Synthesize and remediate:** build an observation table across all three signals, choose one evidence-backed bottleneck, test one technical change, and re-measure under the same workload. Document impacts on consistency and data correctness.
 
-Ví dụ bảng báo cáo kết quả:
+Example result report table:
 
-| Lượt đo | API p99 | Redis hot node ops/s | Eviction/s | Offset gap | Nhận định bước đầu |
+| Run | API p99 | Redis Hot Node ops/s | Evictions/s | Offset Gap | Initial Assessment |
 | --- | ---: | ---: | ---: | ---: | --- |
-| Baseline | 50 ms | 1.000 | 0 | 0 B | Chưa thấy áp lực |
-| Nhóm key nóng | 170 ms | 4.500 | 0 | 2 MB | Kiểm tra skew và CPU node |
-| Working set lớn | 290 ms | 4.500 | 500 | 12 MB | Có thêm memory/cache pressure; cần kiểm tra replication |
+| Baseline | 50 ms | 1,000 | 0 | 0 B | No pressure observed |
+| Hot key group | 170 ms | 4,500 | 0 | 2 MB | Inspect node skew and CPU |
+| Large working set | 290 ms | 4,500 | 500 | 12 MB | Additional memory/cache pressure; check replication |
 
-Các số **chỉ là ví dụ minh họa**, không xác nhận quan hệ nhân quả. Offset gap 12 MB không đồng nghĩa một độ trễ thời gian cố định; eviction/s tăng cũng không tự chứng minh OOM. Cần thêm trace/driver latency, cache hit, CPU/I/O, progression của offset và canary data freshness để xác minh.
+These numbers **are illustrative examples only** and do not prove causality. A 12 MB offset gap does not imply a fixed time delay; rising evictions/s do not prove OOM. Corroborate with traces/driver latency, cache hits, CPU/I/O, offset progression, and canary freshness.
 
-**Đầu ra yêu cầu:** sơ đồ topology và đường đọc/ghi, bảng metric có nguồn/đơn vị/ngưỡng, biểu đồ theo thời gian, phân bố tải giữa node, kết quả đọc canary, một giả thuyết được kiểm tra và báo cáo trước/sau. Với Cassandra hoặc Neo4j, điều chỉnh phép thử đúng kiến trúc tương ứng; không sao chép logic offset của Redis cho những hệ không có cùng semantics.
+**Required deliverables:** topology and read/write path diagram, metric table with sources/units/thresholds, time-series charts, per-node load distribution, canary read results, one tested hypothesis, and a before/after report. For Cassandra or Neo4j, adapt tests to the corresponding architecture; do not copy Redis offset logic onto engines with different semantics.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Vì sao chỉ nhìn “thời gian từ lần giao tiếp cuối của Redis replica” chưa thể xác nhận dữ liệu bị trễ bao nhiêu giây?
-2. Vì sao Cassandra cần kiểm tra consistency, hints/repair và kết quả canary thay vì một metric primary–secondary lag chung?
-3. Khi Redis used_memory gần maxmemory nhưng không có eviction hay lỗi và latency ổn định, có đủ bằng chứng để kết luận memory pressure không?
-4. CPU toàn cluster dưới 50% có loại trừ khả năng hot shard/partition không? Cần metric nào để kiểm chứng?
-5. Vì sao việc thêm connection pool hoặc retry có thể làm tình trạng hot partition trở nên nặng hơn?
-6. Khi Neo4j traversal chậm ở một loại truy vấn, điều gì giúp phân biệt node/relationship nóng với query plan thiếu index?
-7. Làm thế nào đo đọc cũ ở cấp ứng dụng mà không phụ thuộc vào đồng hồ không đồng bộ giữa các máy?
+1. Why can't looking only at "time since last communication from a Redis replica" confirm how many seconds data is lagging?
+2. Why does Cassandra require checking consistency, hints/repair, and canary results instead of a single primary–secondary lag metric?
+3. When Redis `used_memory` is close to `maxmemory` with zero evictions, zero errors, and stable latency, is there enough evidence to declare memory pressure?
+4. Does cluster-wide CPU below 50% rule out a hot shard/partition? Which metrics verify it?
+5. Why can adding connection pool size or retries worsen a hot partition?
+6. When a Neo4j traversal is slow for one query type, what helps distinguish a hot node/relationship from a query plan missing an index?
+7. How can you measure stale reads at the application layer without relying on unsynchronized clocks across machines?
 
-Để phát hiện và xử lý ba vấn đề này, hãy gắn mỗi tín hiệu với **một định nghĩa đo được, một đối tượng cụ thể (node/replica/partition), một khoảng thời gian và một tác động tới SLO**. Khi kết hợp số liệu từ ứng dụng Java, driver và engine đúng cách, nhóm vận hành có thể xác định nguyên nhân nghẽn, tránh thay đổi cấu hình theo suy đoán và kiểm chứng hiệu quả sửa chữa trên MongoDB, Redis, Cassandra và Neo4j.
+To detect and resolve these three issues, bind each signal to **a measurable definition, a specific target (node/replica/partition), a time window, and an SLO impact**. By properly combining metrics from the Java application, driver, and engine, operations teams can pinpoint bottlenecks, avoid guesswork tuning, and verify fixes across MongoDB, Redis, Cassandra, and Neo4j.

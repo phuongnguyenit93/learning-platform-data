@@ -1,21 +1,21 @@
-# Ảnh hưởng của phân mảnh, zero-copy và bộ nhớ trực tiếp
+# Impact of Fragmentation, Zero-Copy, and Direct Memory
 
-RSocket được xây dựng trên các transport bất đồng bộ như TCP và WebSocket. Trong RSocket Java, Netty thường đảm nhiệm I/O và quản lý buffer; dữ liệu đi qua nhiều lớp từ object Java, codec, `Payload`, frame RSocket đến transport. Hiệu năng và mức sử dụng bộ nhớ phụ thuộc vào số lần cấp phát, sao chép, cách chia nhỏ payload, allocator và vòng đời của các buffer.
+RSocket is built on asynchronous transports such as TCP and WebSocket. In RSocket Java, Netty typically handles I/O and buffer management; data travels through multiple layers from Java objects, codecs, `Payload`, and RSocket frames down to the transport. Performance and memory consumption depend on allocation counts, copying, how payloads are split, the allocator, and buffer lifecycles.
 
-Ba khái niệm trong bài có liên hệ nhưng không đồng nghĩa:
+The three concepts in this lesson are related yet not synonymous:
 
-- **Phân mảnh (fragmentation):** có thể nói về việc chia một payload thành nhiều frame RSocket hoặc tình trạng vùng nhớ bị chia thành các block khó tái sử dụng hiệu quả.
-- **Zero-copy:** giảm hoặc loại bỏ việc sao chép bytes giữa các buffer/lớp khi các bên có thể chia sẻ cùng vùng nhớ.
-- **Bộ nhớ trực tiếp (direct memory):** vùng nhớ native/off-heap mà Java có thể truy cập qua `ByteBuffer` hoặc Netty `ByteBuf`.
+- **Fragmentation:** can refer to splitting a single payload into multiple RSocket frames, or to a memory region becoming divided into blocks that are hard to reuse effectively.
+- **Zero-copy:** reducing or eliminating byte copying between buffers/layers when parties can share the same memory region.
+- **Direct memory:** native/off-heap memory that Java can access via `ByteBuffer` or Netty `ByteBuf`.
 
-Direct memory không tự động tạo ra zero-copy; zero-copy cũng không có nghĩa là không cần quản lý ownership. Muốn tối ưu RSocket, cần nhìn toàn bộ đường đi dữ liệu và đo chi phí thực tế thay vì chỉ chọn một API có tên “direct” hoặc “slice”.
+Direct memory does not automatically yield zero-copy; zero-copy also does not eliminate the need for ownership management. Optimizing RSocket requires looking at the entire data path and measuring real costs rather than simply picking an API named "direct" or "slice".
 
-## 1. Đường đi của dữ liệu trong RSocket Java
+## 1. Data Path in RSocket Java
 
-Một request có thể đi qua các bước khái quát sau:
+A request can pass through the following general steps:
 
 ```text
-Object Java / DTO
+Java Object / DTO
       |
       v
 Message encoder / codec
@@ -30,32 +30,32 @@ RSocket frame encoder
 Netty ByteBuf
       |
       v
-TCP hoặc WebSocket transport
+TCP or WebSocket transport
 ```
 
-Ở phía nhận, các bước diễn ra theo chiều ngược lại: transport nhận bytes, Netty tạo/đọc buffer, RSocket giải mã frame, runtime tạo payload và Spring codec có thể giải mã thành object Java.
+On the receiving side, the steps happen in reverse: the transport receives bytes, Netty creates/reads buffers, RSocket decodes frames, the runtime constructs a payload, and the Spring codec may decode it into a Java object.
 
-Một payload nhỏ vẫn có thể tạo nhiều lần cấp phát hoặc copy nếu ứng dụng chuyển qua `byte[]`, `String`, JSON, `ByteBuffer` và `ByteBuf` ở nhiều lớp. Ngược lại, dùng direct buffer hoặc slice chỉ giảm copy ở một số ranh giới; encoder, TLS, compression hoặc consumer vẫn có thể cần tạo buffer mới.
+Even a small payload can trigger multiple allocations or copies if the application passes through `byte[]`, `String`, JSON, `ByteBuffer`, and `ByteBuf` across layers. Conversely, using direct buffers or slices only eliminates copies at certain boundaries; encoders, TLS, compression, or consumers may still need to allocate new buffers.
 
-Khi tối ưu, hãy xác định cụ thể copy nào đang xảy ra: copy từ heap sang native I/O buffer, copy do codec serialize, copy do ghép các component, copy khi giải nén, hay copy do ứng dụng tạo DTO mới.
+When optimizing, identify specifically which copy is occurring: copying from heap to native I/O buffer, copying during codec serialization, copying when assembling components, copying during decompression, or copying when the application builds new DTOs.
 
-## 2. Hai loại phân mảnh cần phân biệt
+## 2. Two Types of Fragmentation to Distinguish
 
-Từ “fragmentation” thường được dùng cho hai hiện tượng khác nhau.
+The term "fragmentation" is commonly used for two distinct phenomena.
 
-| Loại | Xảy ra ở đâu? | Hệ quả chính |
+| Type | Where does it occur? | Main consequence |
 |---|---|---|
-| Protocol/frame fragmentation | Một payload lớn được chia thành nhiều frame RSocket. | Tăng số frame, header, trạng thái reassembly và bộ nhớ tạm. |
-| Memory allocator fragmentation | Vùng nhớ heap hoặc native được chia thành các block có kích thước/vị trí khác nhau. | Có thể còn tổng dung lượng trống nhưng khó cấp phát block lớn hoặc giữ lại nhiều dung lượng chưa sử dụng. |
+| Protocol/frame fragmentation | A large payload is split into multiple RSocket frames. | Increases frame count, headers, reassembly state, and temporary memory. |
+| Memory allocator fragmentation | Heap or native memory becomes split into blocks of varying sizes/locations. | Total free capacity may remain, yet large contiguous blocks are hard to allocate or unused space stays retained. |
 
-Ngoài ra, TCP chia byte stream thành segment và IP có cơ chế phân mảnh ở tầng mạng trong một số điều kiện. Đây là các khái niệm khác với fragmentation do RSocket runtime thực hiện. Ứng dụng không nên coi ranh giới TCP segment là ranh giới message RSocket.
+Additionally, TCP splits byte streams into segments and IP has network-layer fragmentation under certain conditions. These are separate from fragmentation performed by the RSocket runtime. Applications must not treat TCP segment boundaries as RSocket message boundaries.
 
-## 3. Phân mảnh payload ở tầng RSocket
+## 3. Payload Fragmentation at the RSocket Layer
 
-Một frame RSocket có giới hạn kích thước theo cấu hình transport/runtime. Khi payload lớn hơn kích thước frame cho phép, RSocket có thể chia payload thành nhiều fragment. Các frame fragment mang thông tin cho biết payload còn tiếp tục; cờ `FOLLOWS` được dùng để đánh dấu phần chưa phải fragment cuối.
+An RSocket frame has a size limit governed by transport/runtime configuration. When a payload exceeds the allowed frame size, RSocket can split the payload into multiple fragments. Fragment frames carry information indicating the payload continues; the `FOLLOWS` flag marks parts that are not the final fragment.
 
 ```text
-Payload logic: [---------------- 900 KB ----------------]
+Logical payload: [---------------- 900 KB ----------------]
 
 RSocket frames:
   Frame 1: [fragment A] [FOLLOWS]
@@ -64,163 +64,163 @@ RSocket frames:
   Frame 4: [fragment D] [last fragment]
 
 Receiver:
-  nhận fragments -> ghép/reassemble -> chuyển payload hoàn chỉnh
+  receive fragments -> reassemble -> deliver complete payload
 ```
 
-Kích thước fragment và cách reassembly phụ thuộc cấu hình cùng implementation. Ý nghĩa của fragmentation là cho phép truyền payload lớn qua giới hạn frame, không phải biến một payload lớn thành nhiều message nghiệp vụ độc lập.
+Fragment size and reassembly behavior depend on configuration and implementation. The purpose of fragmentation is to allow large payloads to cross frame limits, not to turn one large payload into multiple independent business messages.
 
-### Chi phí của frame fragmentation
+### Cost of Frame Fragmentation
 
-- Mỗi fragment có frame header và chi phí encode/decode riêng.
-- Receiver cần giữ trạng thái và dữ liệu fragment cho đến khi payload hoàn chỉnh.
-- Nhiều fragment có thể làm tăng số lần xử lý frame và scheduling.
-- Reassembly có thể giữ buffer trong thời gian dài nếu một fragment đến chậm hoặc kết nối bị gián đoạn.
-- Payload lớn làm tăng peak memory, đặc biệt khi nhiều stream cùng gửi payload lớn.
+- Each fragment carries its own frame header and encode/decode cost.
+- The receiver must retain state and fragment data until the payload is complete.
+- Many fragments can increase per-frame processing and scheduling overhead.
+- Reassembly can hold buffers for a long time if a fragment arrives late or the connection stalls.
+- Large payloads increase peak memory, especially when many streams send large payloads concurrently.
 
-Fragment nhỏ giảm kích thước mỗi lần ghi nhưng tăng số frame và overhead. Fragment lớn giảm số frame nhưng có thể tạo buffer lớn hơn và burst memory cao hơn. Không có một kích thước tối ưu cho mọi workload.
+Smaller fragments reduce per-write size yet increase frame count and overhead. Larger fragments reduce frame count yet can create larger buffers and higher burst memory. No single size is optimal for every workload.
 
-### Fragmentation không thay thế streaming
+### Fragmentation Does Not Replace Streaming
 
-Nếu nghiệp vụ có thể xử lý dữ liệu theo từng phần, `requestStream` hoặc `requestChannel` thường phù hợp hơn việc gửi một payload rất lớn rồi chờ reassembly toàn bộ. Streaming cho phép consumer xử lý từng phần, áp dụng backpressure và giới hạn lượng dữ liệu đang giữ.
+If the business logic can process data incrementally, `requestStream` or `requestChannel` is usually more suitable than sending a huge payload and waiting for full reassembly. Streaming lets the consumer process piece by piece, apply backpressure, and bound retained data.
 
-Ví dụ thay vì gửi toàn bộ danh sách telemetry trong một payload, client có thể phát từng batch có kích thước giới hạn. Server xử lý batch rồi tiếp tục nhận phần tiếp theo theo demand. Cách này giảm peak memory và giúp giới hạn thời gian xử lý từng phần.
+For instance, instead of sending an entire telemetry list in a single payload, the client can emit bounded batches. The server processes a batch and then pulls the next part on demand. This lowers peak memory and bounds processing time per chunk.
 
-## 4. Phân mảnh bộ nhớ: internal và external fragmentation
+## 4. Memory Fragmentation: Internal and External Fragmentation
 
-Memory allocator cấp phát vùng nhớ theo kích thước và cấu trúc riêng. Khi các vùng nhớ được cấp phát và giải phóng theo thời gian, có thể xuất hiện hai dạng phân mảnh:
+Memory allocators allocate regions using their own sizes and structures. As regions are allocated and freed over time, two forms of fragmentation can arise:
 
-**Internal fragmentation:** allocator cấp phát một block lớn hơn kích thước ứng dụng yêu cầu do làm tròn theo size class, page hoặc đơn vị quản lý. Phần chênh lệch bên trong block chưa được ứng dụng sử dụng.
+**Internal fragmentation:** the allocator assigns a block larger than the application requested due to rounding up to size classes, pages, or management units. The unused difference inside the block goes unused by the application.
 
-**External fragmentation:** tổng dung lượng trống có thể đủ lớn nhưng bị chia thành nhiều vùng không liền nhau. Một yêu cầu cần block liên tục lớn có thể không được đáp ứng bằng một vùng duy nhất.
+**External fragmentation:** total free space may be large enough, yet split across non-contiguous regions. A request needing a large contiguous block may fail to fit into a single region.
 
 ```text
-Một vùng nhớ ban đầu:
+An initial memory region:
 ┌────────────────────────────────────────────────────┐
 │                    free space                       │
 └────────────────────────────────────────────────────┘
 
-Sau nhiều lần allocate/release:
+After many allocate/release cycles:
 ┌────────┬───────┬────────┬──────┬────────┬───────────┐
 │ live A │ free  │ live B │ free │ live C │   free    │
 └────────┴───────┴────────┴──────┴────────┴───────────┘
 
-Tổng free có thể đủ, nhưng không nhất thiết có một block liền đủ lớn.
+Total free space may suffice, yet no single contiguous block may be large enough.
 ```
 
-Allocator hiện đại dùng pool, arena và size class để giảm chi phí cấp phát cũng như kiểm soát phân mảnh. Đổi lại, allocator có thể giữ lại vùng nhớ để tái sử dụng thay vì trả ngay cho hệ điều hành.
+Modern allocators use pools, arenas, and size classes to cut allocation cost and control fragmentation. In exchange, the allocator may keep regions for reuse rather than returning them immediately to the operating system.
 
-## 5. Heap memory và direct memory
+## 5. Heap Memory and Direct Memory
 
-Java có thể dùng buffer dựa trên heap hoặc vùng nhớ trực tiếp ngoài heap.
+Java can use heap-backed buffers or off-heap direct memory regions.
 
-| Đặc điểm | Heap buffer | Direct buffer |
+| Characteristic | Heap buffer | Direct buffer |
 |---|---|---|
-| Vùng nhớ | Heap do JVM quản lý | Native/off-heap memory |
-| Vòng đời | Đối tượng được quản lý bởi GC | Buffer object do GC quản lý, vùng nhớ native được giải phóng theo cơ chế của JVM/allocator |
-| Truy cập từ Java | Có thể truy cập backing array nếu API cho phép | Không có backing array Java thông thường |
-| Native I/O | Có thể cần copy sang vùng native phù hợp | Có thể cho native I/O truy cập trực tiếp vùng nhớ |
-| Chi phí cấp phát | Thường thấp hơn và dễ thu hồi theo GC | Cấp phát/thu hồi thường đắt hơn; phù hợp hơn khi tái sử dụng |
-| Quan sát bộ nhớ | Heap metrics và GC | Cần theo dõi direct/native memory riêng |
+| Memory region | Heap managed by JVM | Native/off-heap memory |
+| Lifecycle | Object managed by GC | Buffer object managed by GC; native memory freed via JVM/allocator mechanisms |
+| Access from Java | Can access backing array if API permits | No standard Java backing array |
+| Native I/O | May require copying to a suitable native region | Allows native I/O to access the memory region directly |
+| Allocation cost | Usually lower and easily reclaimed by GC | Allocation/reclamation usually costlier; better suited for reuse |
+| Memory observation | Heap metrics and GC | Direct/native memory must be monitored separately |
 
-`ByteBuffer.allocate(...)` tạo heap buffer; `ByteBuffer.allocateDirect(...)` tạo direct buffer. Netty `ByteBuf` cũng có thể được backed bởi heap hoặc direct memory.
+`ByteBuffer.allocate(...)` creates a heap buffer; `ByteBuffer.allocateDirect(...)` creates a direct buffer. Netty `ByteBuf` can also be backed by heap or direct memory.
 
-Direct memory hữu ích khi dữ liệu được truyền tới native I/O vì có thể tránh một lần copy từ heap sang native buffer. Nhưng direct memory không miễn phí: cấp phát nhiều buffer direct nhỏ, ngắn hạn có thể đắt hơn dùng pool; dữ liệu vẫn có thể bị copy ở codec, TLS hoặc các lớp trung gian.
+Direct memory is beneficial when passing data to native I/O because it can avoid a copy from heap to native buffer. However, direct memory is not free: allocating many small, short-lived direct buffers can cost more than pooling; data can still be copied inside codecs, TLS, or intermediate layers.
 
-## 6. Netty ByteBuf và allocator
+## 6. Netty ByteBuf and Allocators
 
-Trong Netty, `ByteBuf` cung cấp API đọc/ghi bytes với `readerIndex`, `writerIndex`, capacity và cơ chế reference counting. Nó trừu tượng hóa việc buffer nằm trên heap, direct memory hay vùng nhớ được quản lý bởi allocator.
+In Netty, `ByteBuf` provides a byte read/write API with `readerIndex`, `writerIndex`, capacity, and reference counting. It abstracts whether the buffer lives on the heap, in direct memory, or in allocator-managed memory.
 
 ```java
 ByteBuf buffer = allocator.directBuffer(1024);
 try {
     buffer.writeBytes(payloadBytes);
-    // encode hoặc chuyển buffer cho component sở hữu tiếp theo
+    // encode or pass buffer to the next owning component
 } finally {
     buffer.release();
 }
 ```
 
-Đoạn code minh họa việc cấp phát và giải phóng buffer do ứng dụng sở hữu. Trong RSocket runtime, ownership có thể được chuyển cho component khác; không release một buffer sau khi đã chuyển quyền sở hữu theo contract API.
+This snippet illustrates allocating and releasing an application-owned buffer. In the RSocket runtime, ownership can be transferred to another component; never release a buffer after transferring ownership per the API contract.
 
-### Pooled allocator
+### Pooled Allocator
 
-Netty có pooled allocator để tái sử dụng vùng nhớ thay vì liên tục gọi native allocator. Các triển khai pool thường tổ chức bộ nhớ theo arena, chunk, page và các lớp kích thước nhỏ hơn. Việc tái sử dụng giảm chi phí cấp phát/thu hồi và giảm áp lực allocator dưới tải cao.
+Netty provides a pooled allocator to reuse memory instead of repeatedly invoking the native allocator. Pooled implementations typically organize memory into arenas, chunks, pages, and smaller size classes. Reuse cuts allocation/reclamation cost and eases allocator pressure under high load.
 
-Pool cũng có trade-off:
+Pooling also carries trade-offs:
 
-- Dung lượng đã cấp cho pool có thể tiếp tục được giữ lại để tái sử dụng.
-- Các arena hoặc thread-local cache có thể giữ vùng nhớ chưa được dùng ngay.
-- Một chunk còn vài allocation sống có thể chưa được trả lại hoàn toàn.
-- Workload có kích thước buffer thay đổi mạnh có thể để lại vùng trống khó tận dụng.
+- Capacity allocated to the pool may remain retained for reuse.
+- Arenas or thread-local caches may hold regions not immediately in active use.
+- A chunk holding a few live allocations may not yet be completely reclaimed.
+- Workloads with wildly varying buffer sizes may leave gaps that are hard to reuse.
 
-Do đó, RSS hoặc direct memory không giảm ngay sau khi ứng dụng release payload chưa chắc là memory leak. Cần phân biệt memory đang được pool giữ để tái sử dụng với reference bị rò rỉ.
+Consequently, RSS or direct memory not dropping immediately after releasing payloads is not necessarily a memory leak. Distinguish memory retained by pools for reuse from leaked references.
 
-### Unpooled allocator
+### Unpooled Allocator
 
-Unpooled allocation có thể hữu ích cho một số workload ít cấp phát hoặc buffer tồn tại ngắn, nhưng thường làm tăng chi phí cấp phát khi số lượng thao tác cao. Không nên chuyển toàn bộ hệ thống sang pooled hoặc unpooled chỉ dựa trên một benchmark nhỏ; cần đo với phân bố kích thước payload, concurrency và transport thật.
+Unpooled allocation can suit workloads with infrequent allocations or short-lived buffers, but typically raises allocation overhead at high operation counts. Do not switch the whole system to pooled or unpooled based on one small benchmark; measure with realistic payload size distributions, concurrency, and transport.
 
-## 7. Zero-copy nghĩa là gì?
+## 7. What Does Zero-Copy Mean?
 
-Zero-copy là cách tổ chức đường đi dữ liệu để tránh sao chép bytes khi có thể chia sẻ cùng vùng nhớ hoặc để hệ thống native chuyển dữ liệu trực tiếp giữa các vùng phù hợp.
+Zero-copy is a way of organizing the data path to avoid copying bytes whenever the same memory region can be shared, or allowing native subsystems to transfer data directly between compatible regions.
 
-Trong ứng dụng Netty/RSocket, zero-copy thường được dùng theo nghĩa hẹp: tạo view/slice của một buffer, ghép nhiều component hoặc chuyển buffer giữa các lớp mà không copy toàn bộ bytes. Nó không bảo đảm toàn bộ hành trình từ object Java đến NIC và ngược lại không có bất kỳ bản sao nào.
+In Netty/RSocket applications, zero-copy is commonly used in a narrower sense: creating views/slices of a buffer, assembling multiple components, or passing buffers across layers without copying all bytes. It does not guarantee that the entire journey from Java object to NIC and back involves zero copies anywhere.
 
-Ví dụ một đường đi có thể vẫn copy:
+Example path where copies may still occur:
 
 ```text
 DTO -> JSON encoder -> byte[] -> ByteBuf -> TLS buffer -> socket
        copy/encode       copy      wrap/copy?   copy/transform
 ```
 
-Đường đi tối ưu hơn có thể giảm một số bước:
+A more optimized path can eliminate some steps:
 
 ```text
 ByteBuf-backed payload -> frame encoder -> transport buffer -> socket
-       shared view          có thể encode header/metadata riêng
+       shared view          may encode header/metadata separately
 ```
 
-Ngay cả ở đường đi thứ hai, frame header, TLS encryption, compression hoặc transport implementation vẫn có thể tạo buffer mới. Hãy mô tả chính xác copy nào được loại bỏ thay vì gọi toàn bộ pipeline là zero-copy.
+Even on the second path, frame headers, TLS encryption, compression, or transport implementations can still allocate new buffers. State precisely which copies were eliminated rather than calling the whole pipeline zero-copy.
 
-## 8. `slice()`, `duplicate()` và `copy()`
+## 8. `slice()`, `duplicate()`, and `copy()`
 
-Netty `ByteBuf` cung cấp các cách tạo view hoặc bản sao:
+Netty `ByteBuf` provides methods for creating views or copies:
 
-| API | Có copy bytes? | Index | Reference count/lifetime |
+| API | Copies bytes? | Indices | Reference count/lifetime |
 |---|---:|---|---|
-| `slice()` | Không | View có reader/writer index riêng cho vùng con | Chia sẻ reference count và lifetime với buffer gốc; không tự retain. |
-| `duplicate()` | Không | Có index riêng nhưng nhìn cùng nội dung | Chia sẻ reference count và lifetime với buffer gốc; không tự retain. |
-| `retainedSlice()` | Không | View của vùng con | Tăng reference count để giữ vùng nhớ sống thêm một reference. |
-| `retainedDuplicate()` | Không | View toàn buffer với index riêng | Giữ thêm một reference. |
-| `copy()` | Có | Buffer mới với nội dung được sao chép | Có ownership/lifetime độc lập. |
+| `slice()` | No | View with independent reader/writer indices for a subregion | Shares reference count and lifetime with source buffer; does not retain. |
+| `duplicate()` | No | Independent indices viewing the same content | Shares reference count and lifetime with source buffer; does not retain. |
+| `retainedSlice()` | No | View of a subregion | Increments reference count to keep memory alive for one more reference. |
+| `retainedDuplicate()` | No | View of entire buffer with independent indices | Retains one additional reference. |
+| `copy()` | Yes | New buffer with copied contents | Independent ownership/lifetime. |
 
-Ví dụ tạo slice để xử lý đồng bộ:
+Example creating a slice for synchronous processing:
 
 ```java
 ByteBuf view = source.slice(offset, length);
 decodeSynchronously(view);
-// Không release view như một allocation độc lập.
-// Owner của source chỉ release sau khi decodeSynchronously hoàn tất.
+// Do not release view as an independent allocation.
+// Owner of source releases only after decodeSynchronously finishes.
 ```
 
-`slice()` không giữ parent sống. Nếu component sở hữu `source` release nó trước khi `decodeSynchronously` hoàn tất, view cũng không còn hợp lệ.
+`slice()` does not keep the parent alive. If the component owning `source` releases it before `decodeSynchronously` finishes, the view becomes invalid as well.
 
-Nếu cần giữ dữ liệu qua ranh giới bất đồng bộ, dùng retained view và release reference được giữ:
+To retain data across an asynchronous boundary, use a retained view and release the retained reference:
 
 ```java
 ByteBuf retained = source.retainedSlice(offset, length);
-source.release(); // chỉ khi method hiện tại sở hữu reference ban đầu
+source.release(); // only when current method owns the initial reference
 
 return asyncProcessor.process(retained)
     .doFinally(signal -> retained.release());
 ```
 
-Ví dụ giả định `asyncProcessor.process(...)` không giữ `retained` sau khi publisher kết thúc và việc tạo publisher không ném lỗi đồng bộ. Trong code production, phải giải phóng retained reference cả khi việc khởi tạo tác vụ thất bại; có thể dùng resource operator hoặc một helper quản lý cleanup. Mỗi `retain()` cần đúng một lần `release()` tương ứng.
+This example assumes `asyncProcessor.process(...)` does not retain `retained` past publisher termination and publisher creation does not throw synchronously. In production code, ensure the retained reference is released even if task initialization fails; use a resource operator or cleanup helper. Every `retain()` needs exactly one matching `release()`.
 
-`copy()` tạo bản sao thật sự. Nó tốn CPU và memory bandwidth nhưng có ích khi cần lifetime độc lập, cần sửa bytes mà không ảnh hưởng nguồn hoặc cần gom dữ liệu từ nhiều vùng thành một buffer liên tục.
+`copy()` creates a true duplicate. It consumes CPU and memory bandwidth, yet is useful when independent lifetimes are required, bytes must be modified without affecting the source, or scattered regions must be merged into a single contiguous buffer.
 
-## 9. CompositeByteBuf và ghép nhiều vùng nhớ
+## 9. CompositeByteBuf and Assembling Multiple Regions
 
-`CompositeByteBuf` có thể biểu diễn nhiều `ByteBuf` thành một buffer logic bằng cách quản lý danh sách component, tránh copy toàn bộ nội dung chỉ để ghép header và body.
+`CompositeByteBuf` can present multiple `ByteBuf` instances as one logical buffer by maintaining a list of components, avoiding copying all contents merely to join headers and bodies.
 
 ```text
 Logical composite buffer
@@ -229,143 +229,143 @@ Logical composite buffer
 └──────────────┴───────────────────┴──────────────┘
        |                |                 |
        +----------------+-----------------+
-            các component được tham chiếu
+               referenced components
 ```
 
-Khi consumer có thể đọc qua các component, việc ghép logic này tránh copy. Nhưng nếu consumer yêu cầu một vùng nhớ liên tục duy nhất, thao tác coalesce/consolidate hoặc codec tiếp theo có thể phải copy.
+When the consumer can read across components, this logical assembly avoids copying. However, if a consumer demands a single contiguous memory region, a coalesce/consolidate operation or downstream codec may have to copy.
 
-Composite buffer cũng làm ownership phức tạp hơn: component có thể được quản lý như một phần của composite. Cần đọc contract của API `addComponent(s)` đang dùng và xác định ai chịu trách nhiệm release composite cùng các component; không retain/release theo phỏng đoán.
+Composite buffers also complicate ownership: components may be managed as part of the composite. Read the contract of the `addComponent(s)` API being used and clarify who is responsible for releasing the composite and its components; do not guess retain/release behavior.
 
-## 10. Direct ByteBuffer và view NIO
+## 10. Direct ByteBuffer and NIO Views
 
-Netty có thể cung cấp NIO `ByteBuffer` view của dữ liệu `ByteBuf` qua các API như `nioBuffer()`. Với một buffer contiguous, view có thể chia sẻ vùng nhớ bên dưới thay vì copy bytes. Tuy nhiên, với composite buffer hoặc trường hợp cần nhiều NIO buffers, kết quả phụ thuộc cấu trúc và API cụ thể; đừng giả định mọi lời gọi `nioBuffer()` luôn zero-copy.
+Netty can expose an NIO `ByteBuffer` view of `ByteBuf` data via APIs like `nioBuffer()`. For a contiguous buffer, the view can share underlying memory rather than copying bytes. However, with composite buffers or cases requiring multiple NIO buffers, behavior depends on layout and the specific API; never assume every `nioBuffer()` call is zero-copy.
 
-Một `ByteBuffer` view cũng không tự kéo dài lifetime của `ByteBuf` gốc. Nếu vùng nhớ Netty được release trong khi code khác vẫn đọc NIO view, hành vi đó không an toàn. Giữ ownership của buffer gốc hoặc tạo một bản sao độc lập theo contract.
+An NIO `ByteBuffer` view also does not extend the original `ByteBuf`'s lifetime. If Netty memory is released while other code continues reading the NIO view, behavior is unsafe. Retain ownership of the backing buffer or make an independent copy per the contract.
 
-Direct `ByteBuffer` phù hợp khi API native cần địa chỉ vùng nhớ trực tiếp. Nhưng việc chuyển một heap `byte[]` sang `ByteBuffer.allocateDirect(...)` rồi copy bytes vào đó vẫn là một lần copy. Muốn giảm copy, cần tránh tạo bản sao ở ranh giới trước đó chứ không chỉ thay loại buffer ở cuối pipeline.
+Direct `ByteBuffer` fits when native APIs require a direct memory address. Still, converting a heap `byte[]` to `ByteBuffer.allocateDirect(...)` and copying bytes into it remains a copy. To cut copies, eliminate copying at earlier boundaries rather than merely swapping buffer types at the end of the pipeline.
 
-## 11. Direct memory không đồng nghĩa zero-copy
+## 11. Direct Memory Does Not Equal Zero-Copy
 
-Hai quyết định này giải quyết vấn đề khác nhau:
+These two decisions address different problems:
 
-| Quyết định | Tác động | Không bảo đảm |
+| Decision | Effect | What it does not guarantee |
 |---|---|---|
-| Dùng direct memory | Có thể giảm copy giữa heap và native I/O; giảm áp lực một số đường GC heap. | Không bảo đảm không copy trong codec, TLS hoặc ứng dụng. |
-| Dùng slice/duplicate | Tạo view cùng vùng nhớ, tránh copy bytes cho thao tác đó. | Không tự giữ lifetime, không làm dữ liệu bất biến. |
-| Dùng retained slice | Chia sẻ vùng nhớ và giữ thêm reference. | Không miễn phí; phải release và có thể giữ vùng lớn lâu hơn. |
-| Dùng composite buffer | Ghép nhiều component theo logic mà không cần copy ngay. | Consumer cuối có thể yêu cầu buffer contiguous và gây copy. |
-| Dùng pooled allocator | Tái sử dụng vùng nhớ, giảm chi phí cấp phát. | Không bảo đảm RSS giảm ngay hoặc không có fragmentation. |
+| Using direct memory | Can reduce copies between heap and native I/O; eases some heap GC pressure. | Does not guarantee zero copies in codecs, TLS, or application code. |
+| Using slice/duplicate | Creates views over shared memory, avoiding byte copies for that step. | Does not retain lifetime by itself or make data immutable. |
+| Using retained slice | Shares memory while retaining an extra reference. | Not free; must be released and may keep large regions alive longer. |
+| Using composite buffer | Joins components logically without immediate copying. | Final consumer may still require contiguous memory and trigger a copy. |
+| Using pooled allocator | Reuses memory regions, lowering allocation cost. | Does not guarantee immediate RSS drops or zero fragmentation. |
 
-Một hệ thống có thể dùng direct memory nhưng vẫn copy nhiều lần. Ngược lại, một pipeline heap-based có thể dùng slice và tránh một số copy. Hãy đo số bytes được copy và allocation rate thực tế.
+A system can use direct memory and still copy many times. Conversely, a heap-based pipeline can use slices to avoid some copies. Measure actual bytes copied and allocation rates.
 
-## 12. TLS, compression và codec ảnh hưởng zero-copy
+## 12. How TLS, Compression, and Codecs Affect Zero-Copy
 
-Các lớp xử lý bảo mật và serialization thường biến đổi nội dung bytes:
+Security and serialization layers commonly transform byte contents:
 
-- **TLS:** mã hóa/giải mã record; thường cần buffer và bước xử lý riêng, có thể làm giảm cơ hội chia sẻ buffer xuyên suốt.
-- **Compression:** đọc dữ liệu đầu vào và tạo nội dung đã nén/giải nén, thường phát sinh buffer mới.
-- **JSON/CBOR codec:** chuyển object Java thành bytes và ngược lại; đây là công việc encode/decode, không thể bỏ qua chỉ bằng cách dùng direct memory.
-- **WebSocket framing:** thêm hoặc xử lý frame header/mask theo vai trò client/server; transport có thể tạo buffer trung gian.
-- **Logging/tracing:** chuyển payload thành chuỗi hoặc copy một phần nội dung để ghi log có thể thêm allocation và CPU đáng kể.
+- **TLS:** encrypts/decrypts records; typically requires dedicated buffers and processing steps, reducing opportunities for end-to-end buffer sharing.
+- **Compression:** reads input data and produces compressed/decompressed output, usually allocating new buffers.
+- **JSON/CBOR codecs:** convert Java objects to bytes and back; this is encode/decode work that cannot be bypassed simply by using direct memory.
+- **WebSocket framing:** adds or processes frame headers/masks per client/server role; transport may allocate intermediate buffers.
+- **Logging/tracing:** converting payloads to strings or copying content for logging can add substantial allocations and CPU.
 
-Zero-copy tối ưu một số đường truyền bytes, nhưng không loại bỏ chi phí biến đổi dữ liệu. Với payload nhạy cảm, tránh log toàn bộ nội dung chỉ để debug hiệu năng.
+Zero-copy optimizes certain byte-transfer paths, yet does not eliminate data-transformation costs. For sensitive payloads, avoid logging full contents solely to debug performance.
 
-## 13. Quản lý reference count khi dùng view
+## 13. Managing Reference Counts When Using Views
 
-Netty `ByteBuf` và nhiều RSocket `Payload` dùng reference counting. Khi reference count về `0`, vùng nhớ không còn được phép truy cập. Garbage collector không thay thế trách nhiệm release đối với reference-counted buffer.
+Netty `ByteBuf` and many RSocket `Payload` implementations use reference counting. When the reference count reaches `0`, the memory may no longer be accessed. The garbage collector does not replace the duty to release reference-counted buffers.
 
-Quy tắc thực hành:
+Practical rules:
 
-1. Mỗi component chỉ release reference mà nó sở hữu.
-2. Khi chuyển ownership cho runtime hoặc subscriber, không release thêm ở phía đã chuyển quyền.
-3. `slice()`/`duplicate()` thông thường chia sẻ lifetime với nguồn; không dùng chúng vượt quá lifetime nguồn.
-4. `retainedSlice()`/`retain()` tạo thêm reference; phải release đúng một lần.
-5. `copy()` tạo buffer mới và có ownership độc lập.
-6. Cleanup phải chạy ở cả complete, error và cancellation.
+1. Each component releases only references it owns.
+2. Once transferring ownership to the runtime or a subscriber, do not release again on the transferring side.
+3. Plain `slice()`/`duplicate()` share the source's lifetime; never use them past the source's lifetime.
+4. `retainedSlice()`/`retain()` add a reference; each must be released exactly once.
+5. `copy()` allocates a new buffer with independent ownership.
+6. Cleanup must run across complete, error, and cancellation paths.
 
-Ví dụ `Payload` chứa data và tạo một view được giữ riêng:
+Example holding a dedicated view from a `Payload` containing data:
 
 ```java
 ByteBuf dataView = payload.data().retainedSlice();
-payload.release(); // chỉ khi handler đang sở hữu payload đầu vào
+payload.release(); // only when the handler owns the input payload
 
 return processAsync(dataView)
     .doFinally(signal -> dataView.release());
 ```
 
-Đoạn code minh họa ranh giới ownership: retained view vẫn sống sau khi payload gốc được release. Nếu `processAsync` có thể ném lỗi đồng bộ trước khi trả publisher, cần giải phóng `dataView` trong nhánh lỗi đó. Nếu framework hoặc codec đã sở hữu payload, không tự release payload từ một handler không có ownership theo contract.
+This snippet shows the ownership boundary: the retained view outlives the released original payload. If `processAsync` can throw synchronously before returning a publisher, release `dataView` in that error path. If the framework or codec already owns the payload, do not release the payload from a handler that lacks ownership under the contract.
 
-## 14. Direct memory và garbage collection
+## 14. Direct Memory and Garbage Collection
 
-Direct memory nằm ngoài Java heap nên không được phản ánh đầy đủ qua chỉ số heap used. Một ứng dụng có heap còn nhiều nhưng vẫn có thể gặp lỗi cấp phát direct buffer nếu direct memory chạm giới hạn hoặc native memory bị áp lực.
+Direct memory resides outside the Java heap and is not fully reflected in heap-used metrics. An application with ample free heap can still hit direct-buffer allocation errors if direct memory hits its limit or native memory comes under pressure.
 
-Các nguồn tiêu thụ cần theo dõi riêng:
+Consumers to monitor separately:
 
-- Direct `ByteBuffer` do JDK tạo.
-- Direct `ByteBuf` do Netty allocator quản lý.
-- Pooled chunks và thread-local caches.
-- Memory mapping nếu ứng dụng dùng mapped buffers.
-- Native memory của TLS, compression hoặc thư viện native khác.
+- JDK-allocated direct `ByteBuffer` instances.
+- Direct `ByteBuf` instances managed by Netty allocators.
+- Pooled chunks and thread-local caches.
+- Memory mappings if the application uses mapped buffers.
+- Native memory from TLS, compression, or other native libraries.
 
-`-XX:MaxDirectMemorySize` có thể giới hạn dung lượng direct buffer do JVM quản lý theo cơ chế tương ứng. Đây không phải giới hạn tổng RSS của process và không bao phủ mọi loại native allocation của thư viện bên thứ ba. Cần hiểu runtime và Netty version đang dùng trước khi thay đổi giới hạn.
+`-XX:MaxDirectMemorySize` can cap JVM-managed direct buffers per its mechanism. It does not cap total process RSS and does not cover every third-party native allocation. Understand your runtime and Netty version before changing limits.
 
-Không tăng `MaxDirectMemorySize` chỉ để che lỗi `OutOfMemoryError: Direct buffer memory`. Trước tiên hãy xác định buffer đang được giữ hợp lệ, pool đang giữ vùng nhớ để tái sử dụng hay reference bị leak.
+Do not increase `MaxDirectMemorySize` merely to mask `OutOfMemoryError: Direct buffer memory`. First determine whether buffers are legitimately retained, pools are holding regions for reuse, or references are leaking.
 
-## 15. Pooled allocator và hiện tượng bộ nhớ không giảm
+## 15. Pooled Allocators and Memory That Does Not Shrink
 
-Một allocator pool có thể giữ chunk sau khi một số buffer được release để phục vụ allocation tiếp theo. Vì vậy:
+A pooled allocator can hold onto chunks after buffers are released to serve future allocations. Therefore:
 
-- Direct memory usage có thể giữ ở mức cao sau khi tải giảm.
-- RSS không nhất thiết giảm ngay sau khi một request hoàn tất.
-- Một số arena/cache có thể giữ vùng nhớ riêng để giảm contention.
-- Một allocation còn sống có thể ngăn một phần chunk được tái sử dụng hoặc trả lại hệ điều hành.
+- Direct memory usage may stay elevated after load drops.
+- RSS does not necessarily fall immediately after a request finishes.
+- Arenas/caches may hold private memory regions to minimize contention.
+- A single surviving allocation can prevent part of a chunk from being reused or returned to the OS.
 
-Để phân biệt pool retention và leak, quan sát xu hướng theo thời gian:
+To distinguish pool retention from leaks, observe trends over time:
 
-| Quan sát | Cách diễn giải có thể |
+| Observation | Possible interpretation |
 |---|---|
-| Usage tăng khi tải tăng rồi ổn định ở plateau | Có thể là pool đã mở rộng để đáp ứng peak và đang tái sử dụng. |
-| Usage tăng liên tục qua nhiều chu kỳ tải và không ổn định | Có thể có leak, queue giữ buffer hoặc workload chưa giải phóng. |
-| Heap ổn định nhưng direct memory tăng | Kiểm tra Netty ByteBuf, direct ByteBuffer và native allocation. |
-| Release xong nhưng RSS vẫn cao | Pool/native allocator có thể giữ vùng nhớ; cần kiểm tra allocator metrics và process memory. |
-| Leak detector báo allocation chưa release | Lần theo stack trace và ownership của reference. |
+| Usage rises with load and then stabilizes at a plateau | Pool likely expanded to meet peak and is reusing memory. |
+| Usage climbs steadily across load cycles without stabilizing | Possible leak, queues retaining buffers, or unreleased workload. |
+| Heap stays stable while direct memory rises | Inspect Netty `ByteBuf`, direct `ByteBuffer`, and native allocations. |
+| Released yet RSS stays high | Pool/native allocator may retain memory; inspect allocator metrics and process memory. |
+| Leak detector reports unreleased allocations | Trace stack frames and reference ownership. |
 
-Không dùng RSS đơn lẻ để kết luận memory leak; cũng không dùng việc pool giữ memory để bỏ qua cảnh báo leak detector.
+Do not use RSS alone to conclude a memory leak; equally, do not invoke pool retention to ignore leak detector warnings.
 
-## 16. Backpressure và giới hạn bộ nhớ
+## 16. Backpressure and Memory Bounds
 
-Backpressure điều tiết số phần tử mà subscriber yêu cầu từ publisher. Nó giúp kiểm soát tốc độ giữa producer và consumer, nhưng không tự giới hạn kích thước bytes của từng payload.
+Backpressure throttles the number of items a subscriber requests from a publisher. It regulates pacing between producer and consumer, yet does not automatically cap the byte size of each payload.
 
-Ví dụ `requestStream` có thể phát một phần tử mỗi lần demand, nhưng nếu một payload đơn lẻ chứa hàng trăm MB thì peak memory vẫn rất lớn. Tương tự, `flatMap` với concurrency cao có thể giữ nhiều payload/inner request cùng lúc.
+For example, `requestStream` might emit one item per demand, yet if a single payload carries hundreds of MB, peak memory remains huge. Likewise, `flatMap` with high concurrency can hold many payloads/inner requests concurrently.
 
-Các biện pháp kết hợp:
+Combined safeguards:
 
-- Giới hạn kích thước payload và metadata.
-- Chia dữ liệu lớn thành batch/stream có kích thước kiểm soát.
-- Đặt concurrency và prefetch phù hợp với capacity downstream.
-- Giới hạn queue/buffer ở producer và consumer.
-- Hủy stream không còn cần thiết và release buffer đúng ownership.
-- Theo dõi số payload đang chờ, số bytes đang giữ và active streams.
+- Bound payload and metadata sizes.
+- Split large data into size-controlled batches/streams.
+- Size concurrency and prefetch to downstream capacity.
+- Bound queues/buffers at producer and consumer.
+- Cancel unneeded streams and release buffers per ownership.
+- Monitor pending payloads, retained bytes, and active streams.
 
-Backpressure giải quyết tốc độ phát/nhận; size limit giải quyết lượng bytes mỗi message; allocator/ownership giải quyết cách vùng nhớ được cấp phát và thu hồi. Cần cả ba lớp.
+Backpressure governs item send/receive rate; size limits govern bytes per message; allocator/ownership rules govern how memory is allocated and reclaimed. All three layers are needed.
 
-## 17. Chọn kích thước payload và batch
+## 17. Choosing Payload and Batch Sizes
 
-Payload quá nhỏ làm tăng số frame, header, scheduler và call overhead. Payload quá lớn làm tăng latency trước khi consumer có dữ liệu hoàn chỉnh, peak memory, reassembly và chi phí retry.
+Payloads that are too small increase frame count, headers, scheduler, and call overhead. Payloads that are too large increase latency before the consumer gets complete data, peak memory, reassembly overhead, and retry cost.
 
-| Kích thước/kiểu dữ liệu | Cân nhắc |
+| Size / data pattern | Considerations |
 |---|---|
-| Message nhỏ, tần suất cao | Giảm allocation và codec overhead; tránh tạo nhiều object/buffer nhỏ không cần thiết. |
-| Batch vừa phải | Cân bằng số frame, throughput và peak memory; thường dễ áp dụng backpressure. |
-| Payload rất lớn | Cân nhắc streaming/chunking, giới hạn kích thước và xử lý theo cursor. |
-| Stream dài hạn | Kiểm soát demand, queue và lifetime của buffer từng phần tử. |
-| Metadata lớn | Giữ metadata gọn; không dùng metadata thay cho data payload lớn. |
+| Small, high-frequency messages | Reduce allocations and codec overhead; avoid unnecessary small object/buffer churn. |
+| Moderate batches | Balance frame count, throughput, and peak memory; usually easier to backpressure. |
+| Very large payloads | Consider streaming/chunking, size limits, and cursor-based processing. |
+| Long-lived streams | Control demand, queues, and per-item buffer lifetimes. |
+| Large metadata | Keep metadata compact; do not abuse metadata as a substitute for large data payloads. |
 
-Kích thước batch tối ưu phụ thuộc payload schema, network latency, codec, TLS, transport và khả năng xử lý của server. Cần benchmark với dữ liệu gần thực tế thay vì dùng một con số cố định cho mọi route.
+Optimal batch size depends on payload schema, network latency, codec, TLS, transport, and server capacity. Benchmark with realistic data instead of applying one fixed number across all routes.
 
-## 18. Đo direct memory và allocator metrics
+## 18. Measuring Direct Memory and Allocator Metrics
 
-JVM cung cấp `BufferPoolMXBean` để quan sát các buffer pool như `direct` và `mapped`. Có thể truy cập qua `ManagementFactory`:
+The JVM provides `BufferPoolMXBean` to inspect buffer pools such as `direct` and `mapped`, accessible via `ManagementFactory`:
 
 ```java
 List<BufferPoolMXBean> pools =
@@ -380,132 +380,132 @@ for (BufferPoolMXBean pool : pools) {
 }
 ```
 
-`getMemoryUsed()` và `getTotalCapacity()` có thể trả về `-1` nếu không xác định được. Dữ liệu này giúp quan sát direct/mapped ByteBuffer pool nhưng không phải báo cáo đầy đủ cho mọi native allocation.
+`getMemoryUsed()` and `getTotalCapacity()` can return `-1` if undefined. This reports on direct/mapped `ByteBuffer` pools, though it is not a full accounting of every native allocation.
 
-Netty `PooledByteBufAllocator` cũng cung cấp allocator metrics tùy version, có thể bao gồm used heap/direct memory, số arena và thread-local cache. Có thể lấy metric từ allocator đang dùng và xuất ra hệ thống monitoring. Không tạo một allocator khác chỉ để đọc metrics vì sẽ đo nhầm pool.
+Netty `PooledByteBufAllocator` also exposes allocator metrics depending on version, potentially covering used heap/direct memory, arena count, and thread-local caches. Extract metrics from the active allocator and export them to monitoring. Do not instantiate a separate allocator just to read metrics, or you will measure the wrong pool.
 
-Nên theo dõi đồng thời:
+Track concurrently:
 
-- Heap used, GC frequency và pause time.
+- Heap used, GC frequency, and pause duration.
 - Direct/mapped buffer pool usage.
 - Netty pooled allocator metrics.
-- Process RSS và native memory nếu môi trường hỗ trợ.
-- Số buffer/payload đang sống, active streams và queue depth.
-- Allocation rate, bytes copied nếu profiler có thể quan sát.
-- p50/p95/p99 latency, throughput và CPU.
+- Process RSS and native memory if supported by the environment.
+- Live buffers/payloads, active streams, and queue depth.
+- Allocation rate and bytes copied if observable via profilers.
+- p50/p95/p99 latency, throughput, and CPU.
 
-## 19. Phát hiện leak và lỗi ownership
+## 19. Detecting Leaks and Ownership Bugs
 
-Netty ResourceLeakDetector giúp phát hiện một số trường hợp reference-counted resource không được release. Trong môi trường phát triển hoặc test, có thể tăng mức kiểm tra:
+Netty `ResourceLeakDetector` helps catch certain cases where reference-counted resources go unreleased. In dev or test environments, you can raise the detection level:
 
 ```text
 -Dio.netty.leakDetection.level=advanced
 ```
 
-Các mức kiểm tra cao hơn có thể tăng overhead. `paranoid` phù hợp với test cô lập hoặc điều tra có kiểm soát, không nên bật tùy tiện cho production tải lớn.
+Higher detection levels increase overhead. `paranoid` suits isolated tests or controlled investigations, not casual enablement in high-load production.
 
-Các dấu hiệu cần phân biệt:
+Symptoms to distinguish:
 
-| Lỗi | Triệu chứng thường gặp |
+| Bug | Typical symptom |
 |---|---|
-| Memory leak | Direct memory tăng dần, leak detector cảnh báo, buffer không được release. |
-| Double release | `IllegalReferenceCountException` hoặc reference count không hợp lệ. |
-| Use-after-release | Truy cập buffer sau khi reference count về 0. |
-| Pool retention | Allocator giữ vùng nhớ để tái sử dụng dù buffer đã release. |
-| Fragmentation | Tổng vùng nhớ trống không đồng nghĩa có block phù hợp với yêu cầu cấp phát. |
+| Memory leak | Direct memory climbs steadily, leak detector warns, buffers go unreleased. |
+| Double release | `IllegalReferenceCountException` or invalid reference count. |
+| Use-after-release | Accessing a buffer after reference count reaches 0. |
+| Pool retention | Allocator retains memory for reuse even after buffers are released. |
+| Fragmentation | Total free memory does not guarantee a contiguous block matching the allocation request. |
 
-Khi nhận `OutOfMemoryError: Direct buffer memory`, kiểm tra cả leak, peak concurrency, kích thước payload, allocator pool và giới hạn direct memory. Không chỉ tăng heap vì heap và direct memory là hai vùng khác nhau.
+When encountering `OutOfMemoryError: Direct buffer memory`, check leaks, peak concurrency, payload sizes, allocator pools, and direct-memory limits. Do not merely raise heap size, since heap and direct memory are separate spaces.
 
-## 20. Benchmark zero-copy và direct memory đúng cách
+## 20. Benchmarking Zero-Copy and Direct Memory Properly
 
-Một benchmark chỉ đo `slice()` nhanh hơn `copy()` không đủ để kết luận toàn bộ ứng dụng RSocket nhanh hơn. Cần đo đường đi end-to-end và workload thực tế.
+A microbenchmark showing `slice()` is faster than `copy()` does not prove the entire RSocket application will run faster. You must measure the end-to-end path under realistic workloads.
 
-### Các biến cần thay đổi
+### Variables to Vary
 
-- Heap buffer so với direct buffer.
-- Pooled so với unpooled allocator.
-- Copy so với slice/retained slice/composite buffer.
-- Kích thước payload và metadata.
-- Payload đơn so với fragmentation.
-- TCP so với WebSocket.
-- TLS bật/tắt nếu production sử dụng TLS.
-- Mức concurrency và số connection.
-- `requestResponse`, `requestStream`, `requestChannel` và fire-and-forget.
-- Codec và compression thực tế.
+- Heap buffers vs. direct buffers.
+- Pooled vs. unpooled allocators.
+- Copy vs. slice/retained slice/composite buffer.
+- Payload and metadata sizes.
+- Single payload vs. fragmentation.
+- TCP vs. WebSocket.
+- TLS on/off if production uses TLS.
+- Concurrency levels and connection counts.
+- `requestResponse`, `requestStream`, `requestChannel`, and fire-and-forget.
+- Actual codecs and compression.
 
-### Các chỉ số cần đo
+### Metrics to Measure
 
-- Throughput (messages/s và bytes/s).
-- Latency p50, p95 và p99.
-- CPU và memory bandwidth.
-- Allocation rate và GC pause.
-- Direct memory, heap và RSS.
-- Số buffer còn sống và leak detector warnings.
-- Số frame trên mỗi payload và thời gian reassembly.
-- Tỷ lệ timeout, cancellation và lỗi transport.
+- Throughput (messages/s and bytes/s).
+- p50, p95, and p99 latency.
+- CPU and memory bandwidth.
+- Allocation rate and GC pauses.
+- Direct memory, heap, and RSS.
+- Live buffer count and leak detector warnings.
+- Frames per payload and reassembly duration.
+- Timeout, cancellation, and transport error rates.
 
-### Quy trình
+### Procedure
 
-1. Dùng JMH cho các phép đo hẹp như copy, slice, encode hoặc decode.
-2. Dùng integration/load test qua RSocket transport thật để đo overhead của frame, TLS và scheduler.
-3. Warm up JVM và allocator trước khi ghi số liệu.
-4. Dùng cùng dữ liệu, concurrency và thời gian chạy giữa các phương án.
-5. Đo cả steady state và burst/peak load.
-6. Chạy đủ lâu để thấy pool growth, GC và hành vi sau khi tải giảm.
-7. So sánh p99 và memory footprint, không chỉ throughput trung bình.
-8. Lặp lại nhiều lần và ghi rõ JVM, Netty, Spring và phần cứng.
+1. Use JMH for narrow measurements such as copy, slice, encode, or decode.
+2. Use integration/load tests over real RSocket transports to capture frame, TLS, and scheduler overhead.
+3. Warm up JVM and allocators before recording metrics.
+4. Keep data, concurrency, and run duration identical across alternatives.
+5. Measure both steady state and burst/peak load.
+6. Run long enough to observe pool growth, GC, and behavior after load subsides.
+7. Compare p99 and memory footprint, not just mean throughput.
+8. Repeat multiple times and document JVM, Netty, Spring, and hardware versions.
 
-Tối ưu chỉ có giá trị nếu cải thiện mục tiêu đã chọn mà không làm xấu latency tail, memory footprint hoặc độ ổn định.
+An optimization is only worthwhile if it improves target objectives without degrading tail latency, memory footprint, or stability.
 
-## 21. Khi nào nên dùng direct memory, pooling và zero-copy?
+## 21. When to Use Direct Memory, Pooling, and Zero-Copy
 
-| Điều kiện | Hướng cân nhắc |
+| Condition | Direction to consider |
 |---|---|
-| I/O network throughput cao, buffer được tái sử dụng | Direct `ByteBuf` và pooled allocator có thể hữu ích; đo allocator metrics. |
-| Buffer nhỏ, ngắn hạn và số lượng thấp | Heap buffer có thể đơn giản và đủ nhanh. |
-| Cần truyền một vùng dữ liệu con đồng bộ | `slice()`/`duplicate()` tránh copy nếu lifetime nguồn được bảo đảm. |
-| Cần giữ view qua async boundary | `retainedSlice()`/`retain()` với cleanup rõ ràng hoặc copy nếu cần ownership độc lập. |
-| Ghép nhiều component mà consumer đọc được từng vùng | `CompositeByteBuf` có thể tránh copy ngay lúc ghép. |
-| Consumer bắt buộc một vùng liên tục | Có thể cần consolidate/copy; benchmark trước khi tối ưu. |
-| Payload lớn và stream dài | Chia batch/stream, backpressure và giới hạn bytes. |
-| Native memory tăng không kiểm soát | Kiểm tra ownership, leak, pool retention, concurrency và direct-memory limit. |
+| High-throughput network I/O, reusable buffers | Direct `ByteBuf` and pooled allocator can help; monitor allocator metrics. |
+| Small, short-lived, low-volume buffers | Heap buffers may be simpler and plenty fast. |
+| Passing a synchronous subregion | `slice()`/`duplicate()` avoid copying if source lifetime is guaranteed. |
+| Keeping a view across an async boundary | `retainedSlice()`/`retain()` with explicit cleanup, or copy if independent ownership is needed. |
+| Joining components where consumer reads sequentially across regions | `CompositeByteBuf` can avoid copying upon assembly. |
+| Consumer requires one contiguous region | Consolidation/copying may be required; benchmark before optimizing. |
+| Large payloads and long streams | Batching/streaming, backpressure, and byte limits. |
+| Unbounded native memory growth | Check ownership, leaks, pool retention, concurrency, and direct-memory limits. |
 
-Không áp dụng zero-copy bằng mọi giá. Một lần copy có kiểm soát đôi khi tốt hơn chia sẻ buffer phức tạp, kéo dài lifetime hoặc gây contention. Copy cũng có thể giúp giảm coupling giữa component và đơn giản hóa ownership.
+Do not force zero-copy at all costs. A controlled copy is sometimes better than complex buffer sharing that extends lifetimes or causes contention. Copying can also reduce coupling between components and simplify ownership.
 
-## 22. Những lỗi thường gặp
+## 22. Common Mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Nghĩ direct memory luôn nhanh hơn heap | Tăng chi phí cấp phát hoặc native memory mà không giảm copy thực tế. | Benchmark theo workload và vòng đời buffer. |
-| Đồng nhất direct memory với zero-copy | Bỏ qua copy trong codec, TLS, compression và transport. | Theo dõi từng ranh giới copy. |
-| Dùng `slice()` sau khi parent đã release | View trỏ vào vùng nhớ không còn hợp lệ. | Giữ parent sống hoặc dùng retained view đúng cách. |
-| Gọi `retain()` nhưng quên `release()` | Giữ buffer và làm direct memory tăng. | Ghép mỗi retain với một release ở mọi đường complete/error/cancel. |
-| Release payload sau khi đã chuyển ownership | Runtime hoặc subscriber có thể truy cập buffer đã giải phóng. | Theo đúng ownership contract của RSocket API. |
-| Dùng `copy()` cho mọi thao tác nhỏ | Tăng CPU, memory bandwidth và allocation rate. | Dùng view khi lifetime cho phép; copy khi cần độc lập. |
-| Cho rằng `CompositeByteBuf` không bao giờ copy | Consumer có thể yêu cầu vùng liên tục và kích hoạt copy. | Đo toàn bộ consumer path. |
-| Chỉ nhìn heap để chẩn đoán OOM | Bỏ qua direct/native memory. | Theo dõi BufferPoolMXBean, Netty metrics và RSS. |
-| Coi pool giữ memory là leak | Tuning sai allocator hoặc tăng churn không cần thiết. | Quan sát xu hướng, live references và leak detector. |
-| Coi mọi memory không trả OS là pool retention | Bỏ sót leak thật. | Kết hợp allocator metrics, leak detector và load-cycle tests. |
-| Gửi payload cực lớn rồi dựa vào fragmentation | Peak memory/reassembly có thể rất cao. | Dùng streaming/chunking và size limit. |
-| Chỉ benchmark micro-operation | Kết quả không phản ánh TLS, transport và concurrency thật. | Bổ sung end-to-end load test. |
+| Assuming direct memory is always faster than heap | Increases allocation cost or native memory without cutting real copies. | Benchmark against workload and buffer lifecycle. |
+| Equating direct memory with zero-copy | Misses copies in codecs, TLS, compression, and transport. | Audit every copy boundary. |
+| Using `slice()` after parent release | View points to invalid memory. | Keep parent alive or use retained views properly. |
+| Calling `retain()` without `release()` | Retains buffers and grows direct memory. | Pair every retain with a release on complete/error/cancel paths. |
+| Releasing payload after transferring ownership | Runtime or subscriber may access freed memory. | Follow RSocket API ownership contracts strictly. |
+| Using `copy()` for every small operation | Increases CPU, memory bandwidth, and allocation rate. | Use views when lifetimes allow; copy when independence is needed. |
+| Assuming `CompositeByteBuf` never copies | Consumers may require contiguous memory and trigger a copy. | Measure the entire consumer path. |
+| Checking only heap to diagnose OOM | Misses direct/native memory. | Monitor `BufferPoolMXBean`, Netty metrics, and RSS. |
+| Treating pool retention as a leak | Mis-tuning allocators or raising churn needlessly. | Watch trends, live references, and leak detector. |
+| Treating all unreturned OS memory as pool retention | Overlooks real leaks. | Combine allocator metrics, leak detector, and load-cycle tests. |
+| Sending huge payloads relying on fragmentation | Peak memory/reassembly can spike severely. | Use streaming/chunking and size limits. |
+| Benchmarking only micro-operations | Results ignore TLS, transport, and real concurrency. | Complement with end-to-end load tests. |
 
-## 23. Checklist tối ưu RSocket memory path
+## 23. RSocket Memory Path Optimization Checklist
 
-Trước khi thay đổi allocator hoặc buffer strategy, hãy trả lời:
+Before altering allocator or buffer strategies, answer:
 
-- Payload được encode/decode qua những lớp nào và copy xảy ra ở đâu?
-- Payload lớn có thực sự cần là một message duy nhất hay có thể stream theo batch?
-- Kích thước frame và fragmentation có phù hợp với workload không?
-- Direct memory có giảm copy trong đường I/O thực tế hay chỉ chuyển nơi cấp phát?
-- Pooled allocator đang giữ bao nhiêu heap/direct memory?
-- Buffer nào được chia sẻ qua slice/duplicate và ai sở hữu lifetime?
-- Mỗi `retain()` có một `release()` tương ứng trong complete/error/cancel không?
-- Composite buffer có bị consumer consolidate thành một vùng liên tục không?
-- Backpressure, concurrency, prefetch và queue có giới hạn số bytes đang giữ không?
-- Heap, direct memory, RSS, GC và allocator metrics có được quan sát riêng không?
-- Có test leak, use-after-release và peak-load không?
-- Benchmark có bao gồm transport, TLS, codec, payload size và p99 latency không?
+- Which layers encode/decode payloads and where do copies happen?
+- Does a large payload truly need to be a single message, or can it stream in batches?
+- Are frame size and fragmentation tuned to the workload?
+- Does direct memory actually eliminate copies on the I/O path, or just shift where memory is allocated?
+- How much heap/direct memory is the pooled allocator retaining?
+- Which buffers are shared via slice/duplicate and who owns their lifetimes?
+- Does every `retain()` have a matching `release()` across complete/error/cancel?
+- Do consumers consolidate composite buffers into contiguous memory?
+- Do backpressure, concurrency, prefetch, and queues cap retained bytes?
+- Are heap, direct memory, RSS, GC, and allocator metrics monitored separately?
+- Are there tests for leaks, use-after-release, and peak load?
+- Do benchmarks include transport, TLS, codecs, payload sizes, and p99 latency?
 
-## Kết luận
+## Conclusion
 
-Phân mảnh payload ở tầng RSocket làm tăng số frame và chi phí reassembly; phân mảnh allocator làm vùng nhớ khó được tái sử dụng hiệu quả. Direct memory có thể giảm một số lần copy giữa heap và native I/O, còn zero-copy dựa trên view hoặc composite buffer có thể tránh copy ở những ranh giới cụ thể. Cả hai đều có trade-off về allocation, pooling, lifetime và ownership. Trong RSocket Java, hãy hiểu rõ `ByteBuf`/`Payload` reference counting, phân biệt direct memory với zero-copy, giới hạn kích thước và concurrency, theo dõi heap/direct/native memory riêng và benchmark qua transport thật. Một pipeline tối ưu là pipeline giảm được copy và allocation thực sự mà vẫn giữ vòng đời buffer an toàn, backpressure ổn định và latency dự đoán được.
+Payload fragmentation at the RSocket layer increases frame count and reassembly overhead; allocator fragmentation leaves memory harder to reuse effectively. Direct memory can eliminate certain copies between heap and native I/O, while zero-copy via views or composite buffers can avoid copies at specific boundaries. Both carry trade-offs around allocation, pooling, lifetimes, and ownership. In RSocket Java, understand `ByteBuf`/`Payload` reference counting, distinguish direct memory from zero-copy, enforce size and concurrency limits, track heap/direct/native memory separately, and benchmark over real transports. An optimized pipeline is one that cuts real copies and allocations while keeping buffer lifecycles safe, backpressure stable, and latency predictable.

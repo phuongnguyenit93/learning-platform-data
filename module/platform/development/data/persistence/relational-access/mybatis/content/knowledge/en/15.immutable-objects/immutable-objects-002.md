@@ -1,30 +1,30 @@
-# Khai báo constructor, idArg và arg trong resultMap
+# Declaring constructor, idArg, and arg in resultMap
 
-## 1. Mục tiêu và tình huống sử dụng
+## 1. Goals and Use Case
 
-Một màn hình danh mục cần đọc sản phẩm gồm mã định danh, SKU, đơn giá và số lượng tồn. Đối tượng Java phục vụ màn hình chỉ cần được tạo từ dữ liệu truy vấn rồi chuyển lên tầng dịch vụ; ứng dụng không cần thay đổi từng thuộc tính sau đó. Ta có thể biểu diễn kết quả này bằng một lớp có field `final`, constructor nhận đủ dữ liệu và chỉ cung cấp getter.
+A catalog screen needs to read products consisting of an identifier, SKU, unit price, and stock quantity. The Java object serving the screen only needs to be created from query data and passed up to the service layer; the application does not need to mutate individual properties afterward. We can represent this result with a class that has `final` fields, a constructor receiving all required data, and only getters.
 
-Trong MyBatis, phần `<constructor>` của `resultMap` mô tả cách đưa dữ liệu từ hàng kết quả vào constructor Java. Bên trong, `<idArg>` khai báo đối số nhận diện và `<arg>` khai báo những đối số còn lại. Cả hai đều truyền giá trị vào constructor khi đối tượng được tạo. Cấu trúc này được mô tả trong [tài liệu Result Maps của MyBatis](https://mybatis.org/mybatis-3/sqlmap-xml.html#Result_Maps).
+In MyBatis, the `<constructor>` section of a `resultMap` describes how to pass data from a result row into a Java constructor. Inside it, `<idArg>` declares an identifying argument and `<arg>` declares the remaining arguments. Both pass values into the constructor when the object is created. This structure is described in the [MyBatis Result Maps documentation](https://mybatis.org/mybatis-3/sqlmap-xml.html#Result_Maps).
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Viết `resultMap` có `constructor`, `idArg` và `arg` cho một lớp bất biến đơn giản.
-- Ghép đúng nhãn cột SQL, kiểu Java và vị trí đối số.
-- Phân biệt định danh của `resultMap`, đối số nhận diện và tham số đầu vào của Mapper.
-- Nhận ra những lỗi cấu hình dễ gặp trước khi mở rộng sang ánh xạ quan hệ.
+- Write a `resultMap` with `constructor`, `idArg`, and `arg` for a simple immutable class.
+- Correctly match SQL column labels, Java types, and argument positions.
+- Distinguish the identifier of a `resultMap`, an identifying argument, and an input parameter of a Mapper.
+- Recognize common configuration errors before extending to relationship mapping.
 
-## 2. Ba thành phần phối hợp như thế nào
+## 2. How the Three Components Work Together
 
-Xét constructor sau:
+Consider the following constructor:
 
 ```java
 public ProductSnapshot(Long id, String sku,
                        BigDecimal unitPrice, Integer stock) {
-    // Gán dữ liệu và kiểm tra điều kiện hợp lệ.
+    // Assign data and validate conditions.
 }
 ```
 
-Hợp đồng ánh xạ cần trả lời bốn câu hỏi: tạo lớp nào, gọi constructor có chữ ký nào, lấy giá trị từ cột nào và chuyển mỗi giá trị sang kiểu Java nào.
+The mapping contract must answer four questions: which class to instantiate, which constructor signature to invoke, which column to take each value from, and which Java type to convert each value to.
 
 ```xml
 <resultMap id="productSnapshotMap"
@@ -39,20 +39,20 @@ Hợp đồng ánh xạ cần trả lời bốn câu hỏi: tạo lớp nào, g�
 </resultMap>
 ```
 
-Trong ví dụ tự xây dựng này, quan hệ giữa các thành phần là:
+In this self-contained example, the relationship between the elements is:
 
-| Khai báo | Ý nghĩa trong ví dụ |
+| Declaration | Meaning in the example |
 | --- | --- |
-| `resultMap.id="productSnapshotMap"` | Tên cấu hình để câu `select` tham chiếu |
-| `resultMap.type` | Lớp của từng phần tử kết quả |
-| `constructor` | Danh sách đối số dùng khi tạo đối tượng |
-| `idArg column="product_id"` | Giá trị `id` truyền vào constructor, đồng thời được đánh dấu nhận diện |
-| `arg column="sku"` | Giá trị SKU truyền vào constructor |
-| `javaType="java.math.BigDecimal"` | Kiểu Java của đối số đơn giá |
+| `resultMap.id="productSnapshotMap"` | Configuration name referenced by the `select` statement |
+| `resultMap.type` | Class of each result element |
+| `constructor` | Argument list used when creating the object |
+| `idArg column="product_id"` | Value of `id` passed into the constructor, also marked as an identifier |
+| `arg column="sku"` | Value of SKU passed into the constructor |
+| `javaType="java.math.BigDecimal"` | Java type of the unit price argument |
 
-`productSnapshotMap` là tên một cấu hình; `product_id` là nhãn cột trong `ResultSet`; `id` là tham số Java trong constructor. Ba tên này thuộc ba vai trò khác nhau, vì vậy không có yêu cầu chúng phải giống nhau.
+`productSnapshotMap` is the name of a configuration; `product_id` is a column label in `ResultSet`; `id` is a Java parameter in the constructor. These three names belong to three different roles, so there is no requirement that they be identical.
 
-Khi không dùng thuộc tính `name`, hãy giữ danh sách khai báo theo thứ tự constructor. Với cấu hình trên, có thể hình dung lời gọi tạo đối tượng như sau:
+When not using the `name` attribute, keep the declaration list in the constructor's order. With the configuration above, object creation can be pictured as follows:
 
 ```java
 new ProductSnapshot(
@@ -63,11 +63,11 @@ new ProductSnapshot(
 );
 ```
 
-Đây là cách diễn giải ví dụ để hiểu dữ liệu đi đâu; MyBatis thực hiện việc đọc và tạo đối tượng thông qua hạ tầng ánh xạ của framework.
+This is an illustrative view of the example to show where data goes; MyBatis performs the reading and object instantiation through the framework's mapping infrastructure.
 
-## 3. Ví dụ hoàn chỉnh: đọc một mô hình sản phẩm bất biến
+## 3. Complete Example: Reading an Immutable Product Model
 
-### 3.1. Lớp kết quả
+### 3.1. Result Class
 
 ```java
 package com.example.catalog;
@@ -113,11 +113,11 @@ public final class ProductSnapshot {
 }
 ```
 
-Các kiểu giá trị sử dụng ở đây là bất biến. Vì thế, lớp không cần sao chép phòng vệ cho các field này. Nếu thay chúng bằng danh sách hoặc một kiểu dữ liệu có thể sửa nội dung, chỉ đặt field `final` chưa đủ để bảo vệ toàn bộ trạng thái.
+The value types used here are immutable. Therefore, the class does not need defensive copies for these fields. If they are replaced with a list or a data type whose contents can be modified, making the field `final` alone is not enough to protect the entire state.
 
-Constructor đặt ra quy ước riêng của ví dụ: `id`, `sku`, `unitPrice` bắt buộc có giá trị; `stock` có thể vắng mặt và khi có phải không âm. Việc đặt điều kiện này trong constructor giúp đối tượng đã tạo luôn tuân thủ quy ước của mô hình. Cần bảo đảm dữ liệu truy vấn đáp ứng quy ước, kể cả khi đọc dữ liệu cũ hoặc thực hiện `LEFT JOIN`.
+The constructor enforces the example's own convention: `id`, `sku`, and `unitPrice` must have values; `stock` may be absent and, when present, must be non-negative. Placing these checks in the constructor ensures created objects always obey the model's convention. You must ensure query data satisfies the convention, even when reading legacy data or performing a `LEFT JOIN`.
 
-### 3.2. Bảng và dữ liệu minh họa
+### 3.2. Illustrative Table and Data
 
 ```sql
 CREATE TABLE catalog_product (
@@ -134,9 +134,9 @@ INSERT INTO catalog_product (
 );
 ```
 
-Đây là dữ liệu nhỏ để theo dõi ánh xạ. Khi áp dụng trên hệ quản trị thực tế, hãy dùng DDL và kiểu dữ liệu đã thống nhất trong dự án, đặc biệt với độ chính xác tiền tệ và cơ chế sinh khóa.
+This is minimal data for tracing the mapping. When applying to a real database system, use the DDL and data types agreed upon in the project, especially regarding currency precision and key generation mechanisms.
 
-### 3.3. Mapper Java
+### 3.3. Java Mapper
 
 ```java
 package com.example.catalog;
@@ -148,9 +148,9 @@ public interface ProductMapper {
 }
 ```
 
-Tham số `id` của phương thức này dùng để tìm hàng dữ liệu. Nó độc lập với đối số `id` của `ProductSnapshot`: một giá trị đi vào SQL, giá trị kia đi từ kết quả SQL vào đối tượng.
+The `id` parameter of this method is used to look up the data row. It is independent of the `id` argument of `ProductSnapshot`: one value goes into SQL, and the other goes from the SQL result into the object.
 
-### 3.4. Mapper XML
+### 3.4. XML Mapper
 
 ```xml
 <?xml version="1.0" encoding="UTF-8" ?>
@@ -180,7 +180,7 @@ Tham số `id` của phương thức này dùng để tìm hàng dữ liệu. N�
 </mapper>
 ```
 
-Giả sử tài nguyên XML đã được đăng ký trong cấu hình MyBatis, lời gọi sau đọc một sản phẩm:
+Assuming the XML resource is registered in the MyBatis configuration, the following call reads a product:
 
 ```java
 ProductSnapshot product = mapper.findById(101L);
@@ -191,15 +191,15 @@ if (product != null) {
 }
 ```
 
-Phần `if` xử lý trường hợp truy vấn không có hàng. Đó là tình huống khác với một hàng tồn tại nhưng một cột của hàng mang SQL `NULL`.
+The `if` block handles the case where the query returns no row. That is a different situation from a row existing while one of its columns holds SQL `NULL`.
 
-`autoMapping="false"` thể hiện lựa chọn của ví dụ: toàn bộ dữ liệu cần thiết để dựng `ProductSnapshot` được khai báo ngay trong `constructor`. Khi bổ sung cột vào SQL, người đọc vẫn có thể nhìn cấu hình để xác định những giá trị tham gia tạo đối tượng.
+`autoMapping="false"` expresses the example's choice: all data needed to construct `ProductSnapshot` is declared directly inside `constructor`. When columns are added to SQL, readers can still look at the configuration to determine which values participate in object creation.
 
-## 4. column và javaType phải đối chiếu với hai đầu khác nhau
+## 4. column and javaType Must Be Checked Against Two Different Ends
 
-`column` được đối chiếu với nhãn cột kết quả; `javaType` được đối chiếu với kiểu đối số Java. Hãy đọc mỗi dòng XML theo hai đầu này thay vì suy từ tên field.
+`column` is checked against the result column label; `javaType` is checked against the Java argument type. Read each XML line against these two ends rather than inferring from field names.
 
-Ví dụ SQL đổi tên cột:
+For example, SQL renames a column:
 
 ```sql
 SELECT product_id AS product_key,
@@ -210,23 +210,23 @@ FROM catalog_product
 WHERE product_id = #{id}
 ```
 
-Khi đó đối số đầu đổi thành:
+Then the first argument changes to:
 
 ```xml
 <idArg column="product_key" javaType="java.lang.Long"/>
 ```
 
-Constructor vẫn nhận `Long id`. Không cần đổi tên tham số thành `productKey` chỉ vì nhãn SQL là `product_key`.
+The constructor still receives `Long id`. There is no need to rename the parameter to `productKey` merely because the SQL label is `product_key`.
 
-Trong bài này dùng tên lớp đầy đủ để làm rõ chữ ký. Khi dùng alias, cần nhớ MyBatis phân biệt alias cho wrapper và primitive: `int` đại diện `Integer`, còn `_int` đại diện primitive `int`; tương tự `long` và `_long`. Danh sách alias được nêu trong [tài liệu cấu hình MyBatis](https://mybatis.org/mybatis-3/configuration.html#typeAliases).
+This lesson uses fully qualified class names to make the signature explicit. When using aliases, remember that MyBatis distinguishes aliases for wrappers and primitives: `int` represents `Integer`, whereas `_int` represents primitive `int`; similarly `long` and `_long`. The list of aliases is documented in the [MyBatis configuration documentation](https://mybatis.org/mybatis-3/configuration.html#typeAliases).
 
-Với constructor `ProductSnapshot(Long, String, BigDecimal, Integer)`, bốn kiểu được khai báo phải phù hợp với đúng chữ ký đó. Không thay `java.lang.Long` bằng `_long` chỉ vì cột cơ sở dữ liệu là `BIGINT`. Kiểu SQL và kiểu tham số constructor thuộc hai lớp hợp đồng khác nhau.
+For the constructor `ProductSnapshot(Long, String, BigDecimal, Integer)`, the four declared types must match that exact signature. Do not replace `java.lang.Long` with `_long` just because the database column is `BIGINT`. The SQL type and the constructor parameter type belong to two different contract layers.
 
-## 5. idArg có thêm ý nghĩa nhận diện
+## 5. idArg Carries Additional Identification Meaning
 
-Trong mô hình sản phẩm, `product_id` là lựa chọn phù hợp cho `idArg` vì một giá trị định danh một sản phẩm. Dấu nhận diện này đặc biệt đáng chú ý khi sau này ánh xạ nhiều hàng JOIN thành cấu trúc đối tượng lồng nhau. MyBatis có cơ chế tạo khóa nhận diện hàng từ mapping; có thể xem phần `createRowKey` trong [mã nguồn DefaultResultSetHandler](https://mybatis.org/mybatis-3/xref/org/apache/ibatis/executor/resultset/DefaultResultSetHandler.html).
+In the product model, `product_id` is the appropriate choice for `idArg` because a single value identifies one product. This identification marker becomes particularly important later when mapping multiple joined rows into nested object structures. MyBatis has a mechanism for creating row keys from mappings; you can inspect `createRowKey` in the [DefaultResultSetHandler source](https://mybatis.org/mybatis-3/xref/org/apache/ibatis/executor/resultset/DefaultResultSetHandler.html).
 
-Khi lựa chọn cột nhận diện, hãy xuất phát từ đối tượng mà `resultMap` đang mô tả. Chẳng hạn, đối tượng tồn kho tại một kho có thể cần cả mã kho và mã sản phẩm:
+When selecting identifying columns, start from the object that the `resultMap` describes. For instance, an inventory object at a warehouse might require both the warehouse ID and the product ID:
 
 ```java
 public StockSnapshot(Long warehouseId, Long productId, Integer quantity) {
@@ -242,15 +242,15 @@ public StockSnapshot(Long warehouseId, Long productId, Integer quantity) {
 </constructor>
 ```
 
-Ở đây cả hai thành phần định danh đều được đưa vào constructor trước `quantity`, đúng thứ tự chữ ký minh họa. Nếu chỉ dùng mã sản phẩm để nhận diện tồn kho, dữ liệu của hai kho sẽ mất một phần thông tin nhận diện cần thiết khi ghép cấu trúc kết quả phức tạp.
+Here both identity components are passed into the constructor before `quantity`, matching the order of the illustrated signature. If only the product ID were used to identify inventory, data across two warehouses would lose part of the identifying information needed when assembling complex result structures.
 
-Việc đặt `idArg` không tự tạo ràng buộc `PRIMARY KEY` trong cơ sở dữ liệu, không sinh khóa mới, không tạo phương thức `equals`/`hashCode` và không thay cho điều kiện kiểm tra đầu vào trong constructor. Cũng không nên xem nó như một cam kết rằng mọi truy vấn sẽ tự loại các hàng trùng nhau. Khi SQL trả nhiều hàng cho phương thức mong đợi một kết quả, cần kiểm tra lại truy vấn và hợp đồng trả về.
+Specifying `idArg` does not automatically create a `PRIMARY KEY` constraint in the database, does not generate new keys, does not generate `equals`/`hashCode` methods, and does not replace input validation in the constructor. Nor should it be treated as a guarantee that every query will automatically deduplicate rows. When SQL returns multiple rows for a method expecting a single result, re-check the query and the return contract.
 
-## 6. name giúp mô tả đối số bằng tên
+## 6. name Enables Describing Arguments by Name
 
-Với constructor nhiều đối số, có thể khai báo tên để giảm phụ thuộc vào thứ tự XML. Cách dùng này cần tên tham số mà MyBatis nhận biết được: chẳng hạn đặt `@Param` trực tiếp trên các tham số constructor. Một lựa chọn khác là giữ tên khi biên dịch bằng `-parameters` và bật `useActualParamName`. Cơ chế này được mô tả ở [mục constructor trong tài liệu Mapper XML](https://mybatis.org/mybatis-3/sqlmap-xml.html#constructor).
+For constructors with many arguments, you can declare names to reduce dependence on XML order. This approach requires parameter names that MyBatis can recognize: for example, placing `@Param` directly on constructor parameters. Another option is preserving names during compilation with `-parameters` and enabling `useActualParamName`. This mechanism is described in the [constructor section of the Mapper XML documentation](https://mybatis.org/mybatis-3/sqlmap-xml.html#constructor).
 
-Ví dụ một constructor có tên tường minh:
+Example of a constructor with explicit names:
 
 ```java
 public ProductSnapshot(
@@ -258,11 +258,11 @@ public ProductSnapshot(
         @org.apache.ibatis.annotations.Param("sku") String sku,
         @org.apache.ibatis.annotations.Param("unitPrice") BigDecimal unitPrice,
         @org.apache.ibatis.annotations.Param("stock") Integer stock) {
-    // Giữ các phép gán và kiểm tra như ví dụ chính.
+    // Keep assignments and validations as in the main example.
 }
 ```
 
-XML tương ứng có thể đổi vị trí hai `arg` sau đây:
+The corresponding XML can reorder the following `arg` elements:
 
 ```xml
 <constructor>
@@ -273,42 +273,42 @@ XML tương ứng có thể đổi vị trí hai `arg` sau đây:
 </constructor>
 ```
 
-`name="stock"` chỉ tham số constructor; `column="stock_quantity"` chỉ nguồn dữ liệu SQL. Đặt `@Param("id")` trên phương thức `ProductMapper.findById` không cung cấp tên cho constructor của lớp kết quả. Nếu chọn chiến lược tên tường minh, cần thực hiện ở đúng constructor và khai báo nhất quán cho tất cả đối số.
+`name="stock"` refers to the constructor parameter; `column="stock_quantity"` refers to the SQL data source. Putting `@Param("id")` on the `ProductMapper.findById` method does not supply names for the result class's constructor. If you choose an explicit-name strategy, apply it on the constructor itself and declare it consistently for all arguments.
 
-## 7. NULL và quy tắc của mô hình Java
+## 7. NULL and Rules of the Java Model
 
-Ví dụ dùng `Integer stock` để biểu diễn khả năng không biết số lượng tồn. Khi hàng có `stock_quantity = NULL`, ứng dụng cần giữ và xử lý ý nghĩa vắng mặt đã chọn, thay vì ngầm coi đó là số không.
+The example uses `Integer stock` to represent the possibility of an unknown stock quantity. When a row has `stock_quantity = NULL`, the application should preserve and handle the chosen meaning of absence instead of implicitly treating it as zero.
 
 ```java
 Integer stock = product.getStock();
-String stockLabel = stock == null ? "Chưa xác định" : stock.toString();
+String stockLabel = stock == null ? "Unspecified" : stock.toString();
 ```
 
-Nếu mô hình bắt buộc số lượng tồn luôn xác định, hãy thống nhất điều kiện này ở dữ liệu, SQL và constructor. Chẳng hạn có thể đặt cột `NOT NULL` sau khi xử lý dữ liệu cũ; hoặc truy vấn tạo giá trị thay thế nếu đó đúng là quy tắc nghiệp vụ. Tự đưa `COALESCE(stock_quantity, 0)` vào SQL chỉ để tránh lỗi có thể thay đổi ý nghĩa dữ liệu.
+If the model requires stock quantity to always be known, align that rule across the data, SQL, and constructor. For example, set the column `NOT NULL` after cleaning legacy data; or have the query produce a substitute value if that is genuinely the domain rule. Putting `COALESCE(stock_quantity, 0)` into SQL just to avoid an error can alter the meaning of the data.
 
-Tương tự, constructor của ví dụ từ chối `unitPrice = null` và giá âm. Khi việc khởi tạo thất bại, hãy xem cả dữ liệu nguồn và điều kiện của mô hình, không chỉ sửa XML đến khi hết ngoại lệ. Có thể dữ liệu thật đang vi phạm điều kiện mà ứng dụng cần làm rõ.
+Similarly, the example's constructor rejects `unitPrice = null` and negative prices. When instantiation fails, examine both the source data and the model's rules rather than merely editing XML until the exception disappears. Real data may be violating a rule that the application needs to clarify.
 
-## 8. Những lỗi thường gặp
+## 8. Common Mistakes
 
-| Biểu hiện | Điểm cần đối chiếu |
+| Symptom | What to compare |
 | --- | --- |
-| Không tìm được constructor phù hợp | Số đối số, thứ tự và kiểu Java của constructor so với XML |
-| Hai giá trị chuỗi bị đặt nhầm vị trí | Thứ tự các `arg`, nhất là khi chúng cùng `javaType` |
-| Không đọc được cột | Nhãn cột cuối cùng trong câu SELECT, bao gồm alias |
-| Constructor báo dữ liệu không hợp lệ | Giá trị SQL thực tế và điều kiện trong constructor |
-| Thay đổi tham số Mapper nhưng kết quả vẫn lỗi | Tách phần binding đầu vào `#{...}` khỏi mapping đầu ra |
-| XML có `resultType` và `resultMap` cùng lúc | Chọn `resultMap` cho câu SELECT dùng cấu hình tường minh này |
+| Unable to find a matching constructor | Argument count, order, and Java types of the constructor vs. XML |
+| Two string values placed in wrong positions | Order of `arg` elements, especially when they share the same `javaType` |
+| Unable to read column | Final column label in the SELECT statement, including aliases |
+| Constructor reports invalid data | Actual SQL values and conditions inside the constructor |
+| Changed Mapper parameters yet result still fails | Separate input binding `#{...}` from output mapping |
+| XML has both `resultType` and `resultMap` | Choose `resultMap` for a SELECT statement using this explicit configuration |
 
-Một lỗi dễ bỏ sót là đổi constructor từ `(Long id, String sku, String name)` thành `(Long id, String name, String sku)` nhưng giữ nguyên XML ánh xạ theo vị trí. Kiểu Java của hai đối số sau vẫn giống nhau nên kết quả có thể được tạo thành công với dữ liệu đặt sai chỗ. Vì vậy, việc quan sát một đối tượng tồn tại chưa đủ; cần đối chiếu từng giá trị với cột đã chọn.
+An easily overlooked mistake is changing the constructor from `(Long id, String sku, String name)` to `(Long id, String name, String sku)` while leaving positional XML unchanged. The Java types of the latter two arguments remain identical, so the object can still be instantiated successfully with misplaced data. Therefore, observing that an object exists is not enough; verify each value against its selected column.
 
-## 9. Tự thực hành
+## 9. Hands-On Practice
 
-Với ví dụ `ProductSnapshot`, hãy thực hiện lần lượt các thay đổi sau trong môi trường học tập:
+With the `ProductSnapshot` example, apply the following changes one by one in your learning environment:
 
-1. Đổi alias SQL của `product_id` thành `product_key`, rồi cập nhật riêng `column` tương ứng.
-2. Thêm trường `String displayName` vào constructor và thêm cột `display_name` vào dữ liệu truy vấn; xác định chính xác vị trí `arg` mới.
-3. Chuyển sang cấu hình có `name`, dùng tên constructor tường minh và đổi thứ tự các `arg` trong XML.
-4. Tạo một hàng có `stock_quantity = NULL`, rồi giải thích vì sao mô hình hiện tại có thể biểu diễn nó.
-5. Thiết kế khóa nhận diện cho `StockSnapshot` khi một sản phẩm tồn tại ở nhiều kho.
+1. Change the SQL alias of `product_id` to `product_key`, then update only the corresponding `column`.
+2. Add a `String displayName` field to the constructor and add a `display_name` column to the query data; determine the exact position of the new `arg`.
+3. Switch to a configuration with `name`, using explicit constructor names and changing the order of `arg` elements in XML.
+4. Insert a row with `stock_quantity = NULL`, then explain why the current model can represent it.
+5. Design the identifying key for `StockSnapshot` when one product exists across multiple warehouses.
 
-Tiêu chí quan sát là từng giá trị kết quả phải đi vào đúng đối số, đối tượng tuân thủ điều kiện của constructor và ánh xạ vẫn dễ đối chiếu khi SQL thay đổi. Các ví dụ trong bài phục vụ việc học cách khai báo; việc kiểm chứng với driver, cấu hình và dữ liệu cụ thể cần được thực hiện trong ứng dụng sử dụng chúng.
+The observation criterion is that every result value goes into the right argument, the object satisfies the constructor's rules, and the mapping remains easy to verify when SQL changes. The snippets in this lesson serve as guides for learning declarations; verification against your specific driver, configuration, and data should be performed in the application that uses them.

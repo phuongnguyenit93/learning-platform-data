@@ -1,29 +1,29 @@
-# Rolling update, điều kiện dừng và khả năng rollback service
+# Rolling Updates, Pause Conditions, and Service Rollback
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau khi hoàn thành bài này, bạn có thể:
+After completing this lesson, you will be able to:
 
-- Mô tả cách **Docker Swarm manager** duy trì trạng thái mong muốn của service bằng những **tasks** và vì sao thay đổi image/config có thể làm tasks bị thay thế.
-- Thiết kế rolling update với `update-parallelism`, `update-delay`, `update-order`, `update-monitor`, `update-max-failure-ratio` và `update-failure-action`.
-- Phân biệt **dừng cập nhật (pause)**, **tiếp tục bất chấp lỗi (continue)** và **tự động quay về cấu hình trước (rollback)**.
-- Đọc và cấu hình **rollback policy riêng**: `rollback-parallelism`, `rollback-delay`, `rollback-order`, `rollback-monitor`, `rollback-max-failure-ratio` và `rollback-failure-action`.
-- Sử dụng `docker service inspect`, `docker service ps --no-trunc`, `docker service ls`, `docker service logs` và `docker service rollback` để chẩn đoán tiến trình thay phiên bản.
-- Hiểu vì sao task ở trạng thái `RUNNING` hoặc health check thành công **không tự bảo đảm ứng dụng đã sẵn sàng tiếp nhận request**.
-- Lựa chọn `start-first`/`stop-first` theo concurrency, tài nguyên, port, stateful workloads và graceful shutdown.
-- Cấu hình `deploy.update_config` / `deploy.rollback_config` cho stack chạy trên Swarm và phân biệt `docker stack deploy` với `docker compose up`.
-- Thực hành cập nhật thành công, cố tình tạo **một task thất bại có kiểm soát**, quan sát auto-rollback và hoàn nguyên môi trường lab.
-- Nêu được giới hạn của rollback: Swarm quay lại **service specification trước đó**, không tự phục hồi database, schema, file trong volume hoặc secrets đã bị ghi/đổi bên ngoài.
-- Lập runbook rollout/rollback có quan sát, ngưỡng dừng, khả năng tương thích dữ liệu và phê duyệt cho môi trường production.
+- Describe how the **Docker Swarm manager** maintains a service's desired state via **tasks** and why changing image/config triggers task replacement.
+- Design rolling updates using `update-parallelism`, `update-delay`, `update-order`, `update-monitor`, `update-max-failure-ratio`, and `update-failure-action`.
+- Distinguish **pausing an update (`pause`)**, **continuing despite failures (`continue`)**, and **automatically reverting to the previous config (`rollback`)**.
+- Read and configure a dedicated **rollback policy**: `rollback-parallelism`, `rollback-delay`, `rollback-order`, `rollback-monitor`, `rollback-max-failure-ratio`, and `rollback-failure-action`.
+- Use `docker service inspect`, `docker service ps --no-trunc`, `docker service ls`, `docker service logs`, and `docker service rollback` to diagnose version transitions.
+- Understand why a task in `RUNNING` state or a passing health check **does not automatically guarantee the application is ready for requests**.
+- Choose `start-first` vs. `stop-first` based on concurrency, resources, ports, stateful workloads, and graceful shutdown.
+- Configure `deploy.update_config` / `deploy.rollback_config` for Swarm stacks and distinguish `docker stack deploy` from `docker compose up`.
+- Practice a clean update, intentionally inject **a controlled task failure**, observe auto-rollback, and restore the lab environment.
+- State rollback boundaries: Swarm reverts to the **previous service specification**, not databases, schemas, volume files, or externally changed secrets.
+- Build a production rollout/rollback runbook incorporating observability, stop thresholds, data compatibility, and approvals.
 
-## 1. Tình huống: phát hành phiên bản mới nhưng không muốn thay tất cả cùng lúc
+## 1. Scenario: shipping a new release without replacing everything at once
 
-Một service web có 6 replicas. Nhóm cần triển khai image phiên bản mới, nhưng một lỗi cấu hình có thể khiến container khởi động rồi thoát ngay. Nếu cùng lúc thay cả 6 replicas, hệ thống có nguy cơ mất khả năng phục vụ.
+A web service has 6 replicas. The team needs to roll out a new image version, yet a configuration bug could make containers start and immediately exit. Replacing all 6 replicas simultaneously risks a complete outage.
 
-**Rolling update** là quá trình thay các task của service theo từng đợt (batch), có thể kèm delay và chính sách phản ứng khi phát hiện task lỗi.
+A **rolling update** replaces service tasks in batches, optionally adding delays and automated reactions when failing tasks are detected.
 
 ~~~text
-Trước update:
+Before update:
   Service api: V1 V1 V1 V1 V1 V1
 
 Batch 1 (parallelism = 2):
@@ -36,11 +36,11 @@ Batch 3:
   Service api: V2 V2 V2 V2 V2 V2
 ~~~
 
-Đây là sơ đồ logic, không cho biết thứ tự phân bổ từng node. Khi có sự cố ở một batch, Swarm quyết định **pause/continue/rollback** theo policy; trạng thái thực tại từng thời điểm có thể là **trộn phiên bản cũ và mới**.
+This is a logical diagram, not showing exact node placement order. If a batch fails, Swarm decides to **pause/continue/rollback** per policy; live state mid-rollout can hold a **mix of old and new versions**.
 
-**Rolling update giảm phạm vi sự cố; không tự tạo zero-downtime, không tự chạy migration an toàn và không tự đánh giá SLO của ứng dụng.**
+**Rolling updates limit blast radius; they do not automatically provide zero downtime, safe database migrations, or application SLO evaluation.**
 
-## 2. Service, task, container: ba cấp cần phân biệt
+## 2. Service, task, container: three levels to keep distinct
 
 ~~~mermaid
 flowchart TD
@@ -48,39 +48,39 @@ flowchart TD
     S --> T1["Task slot 1"]
     S --> T2["Task slot 2"]
     S --> T3["Task slot 3"]
-    T1 --> C1["Container A trên Node X"]
-    T2 --> C2["Container B trên Node Y"]
-    T3 --> C3["Container C trên Node Z"]
+    T1 --> C1["Container A on Node X"]
+    T2 --> C2["Container B on Node Y"]
+    T3 --> C3["Container C on Node Z"]
     S --> U["Update/rollback controller<br/>reconcile desired spec"]
     U -.-> T1
     U -.-> T2
     U -.-> T3
 ~~~
 
-**Service** mô tả trạng thái mong muốn: image, command, env, replicas, networking, resource constraints, mounts và các policy.
+**Service** declares desired state: image, command, env, replicas, networking, resource constraints, mounts, and policies.
 
-**Task** là một đơn vị công việc do Swarm lên lịch cho service. Task đã đạt trạng thái terminal không được “hồi sinh” bằng cách đổi image trong container cũ; Swarm tạo **task mới** theo desired state.
+**Task** is a unit of work scheduled by Swarm for a service. A terminal task is never “revived” by swapping the image inside the old container; Swarm spawns a **new task** matching the desired state.
 
-**Container** là process runtime cụ thể triển khai một task trên một node. Một service update có thể khiến cùng một replica slot được đại diện bởi nhiều task IDs **ở những thời điểm khác nhau**.
+**Container** is the runtime process implementing a task on a node. A service update can cause one replica slot to be backed by multiple distinct task IDs **at different points in time**.
 
-Vì vậy không nên gọi thao tác update là “Docker thay file bên trong container đang chạy”. Nó thường là **thay thế container/task** bằng instance theo service specification mới.
+Therefore, never describe an update as “Docker swapping files inside a running container.” It is **replacing containers/tasks** with new instances from the updated service specification.
 
-## 3. Rolling update khác `docker run` và `docker compose up`
+## 3. Rolling updates vs. `docker run` and `docker compose up`
 
-| Công cụ | Đối tượng quản lý | Update/rollback policy của Swarm? |
+| Tool | Managed object | Swarm update/rollback policies? |
 | --- | --- | --- |
-| `docker run` | Một container trên daemon. | Không; người vận hành tự lên phương án recreate/rollback. |
-| `docker compose up` | Ứng dụng Compose trên Docker Engine tương ứng. | Không phải Swarm scheduler; `deploy.update_config` không có cùng ý nghĩa thực thi Swarm khi dùng Compose local. |
-| `docker service update` | Một Swarm service. | Có; Swarm manager thực thi `UpdateConfig` và `RollbackConfig`. |
-| `docker stack deploy` | Nhiều Swarm services/stacks. | Có theo service specs do Swarm nhận, trong phạm vi định dạng được hỗ trợ. |
+| `docker run` | One container on a daemon. | No; operator handles recreation/rollback manually. |
+| `docker compose up` | Compose app on target Docker Engine. | Not the Swarm scheduler; `deploy.update_config` does not carry Swarm execution semantics in local Compose. |
+| `docker service update` | One Swarm service. | Yes; Swarm manager executes `UpdateConfig` and `RollbackConfig`. |
+| `docker stack deploy` | Multiple Swarm services/stacks. | Yes, per service specs accepted by Swarm within supported format limits. |
 
-**Bẫy phổ biến:** Đặt `deploy.update_config.parallelism: 1` trong file Compose rồi chạy `docker compose up -d` **không có nghĩa** bạn đã dùng Swarm rolling update. Cần biết **đang điều phối bằng công cụ nào**, xem service task state ở đâu.
+**Common trap:** Adding `deploy.update_config.parallelism: 1` to a Compose file and running `docker compose up -d` **does not mean** you are running Swarm rolling updates. Know **which orchestrator is running** and where task state lives.
 
-## 4. Update bắt đầu khi nào?
+## 4. When does an update start?
 
-Một thay đổi service specification **ảnh hưởng container tasks**, như image, command, environment, mounts hay secrets/config references, thường khiến Swarm thay tasks theo update policy.
+Changing a service specification field that **affects container tasks**—such as image, command, environment, mounts, or secret/config references—typically causes Swarm to replace tasks per update policy.
 
-Ví dụ:
+Example:
 
 ~~~bash
 docker service update \
@@ -88,14 +88,14 @@ docker service update \
   my_api
 ~~~
 
-Hostname và image name trên chỉ là **placeholder**; không chạy nguyên xi. Trong production cần dùng image/digest đã build/push và xác minh các nodes có thể pull.
+Hostname and image above are **placeholders**; do not run verbatim. In production, use built/pushed images or digests and verify nodes can pull them.
 
-Các thao tác có thể **không tự thay tasks**:
+Actions that may **not replace tasks automatically**:
 
-- Chỉ đổi `--update-parallelism` hoặc policy metadata.
-- Chỉ cập nhật một số service settings không ảnh hưởng task template.
+- Changing only `--update-parallelism` or policy metadata.
+- Updating service settings that leave the task template untouched.
 
-Khi muốn **rolling restart dù task template không đổi**:
+To force a **rolling restart even when the task template hasn't changed**:
 
 ~~~bash
 docker service update \
@@ -105,11 +105,11 @@ docker service update \
   my_api
 ~~~
 
-**Cảnh báo:** `--force` thực sự thay tasks và có thể làm gián đoạn ứng dụng. Không dùng để “thử xem có tác dụng không” trên production.
+**Warning:** `--force` genuinely replaces tasks and can disrupt applications. Never run it in production “just to see if it helps.”
 
-## 5. `stop-first` và `start-first`: thay thế theo thứ tự nào?
+## 5. `stop-first` vs. `start-first`: in what order are tasks replaced?
 
-Một update của replica slot gồm **task cũ** và **task mới**. Chính sách `order` quyết định chúng chồng lấn hay không.
+Updating a replica slot involves an **old task** and a **new task**. The `order` setting decides whether they overlap.
 
 ### `stop-first`
 
@@ -117,11 +117,11 @@ Một update của replica slot gồm **task cũ** và **task mới**. Chính s�
 slot N:  [V1 running] ─ stop ─ [gap / scheduling] ─ [V2 starting] ─ [V2 running]
 ~~~
 
-Swarm dừng task cũ trước rồi mới start task mới. Đây là default thường gặp trong Docker service update.
+Swarm stops the old task before starting the new task. This is the common default in Docker service updates.
 
-**Ưu điểm:** Không phải chạy đồng thời hai instance trong cùng slot; phù hợp khi dùng resource/port độc quyền hoặc workload không được phép có hai writers.
+**Pros:** Avoids running two instances per slot simultaneously; fits exclusive resources/ports or workloads prohibiting dual writers.
 
-**Đánh đổi:** Có thể giảm số replicas đang phục vụ trong quá trình cập nhật; service một replica có thể bị gián đoạn.
+**Trade-off:** Temporarily reduces active replica capacity mid-update; single-replica services experience downtime.
 
 ### `start-first`
 
@@ -130,50 +130,50 @@ slot N:  [V1 running ────────────── stop]
                   [V2 starting ─ V2 running ─────]
 ~~~
 
-Swarm khởi động task mới **trước khi dừng task cũ**. Có thể giảm khoảng trống phục vụ khi startup nhanh và platform đủ resources.
+Swarm starts the new task **before stopping the old task**. This can reduce serving gaps when startup is fast and spare resources exist.
 
-**Không bảo đảm zero downtime**, vì:
+**Does not guarantee zero downtime**, because:
 
-- Process `RUNNING` có thể chưa mở cổng hoặc chưa sẵn sàng nghiệp vụ.
-- Hai bản có thể đồng thời xử lý request/event.
-- Host-mode published port cố định, thiết bị GPU, local lock, volume writer hoặc placement constraint có thể khiến overlap **không khả thi**.
-- Swarm/ingress/load balancer có thể vẫn gửi traffic tới task vừa chuẩn bị dừng hoặc task chưa sẵn sàng nếu routing/healthcheck không được thiết kế đúng.
+- A `RUNNING` process might not have bound its port or warmed up yet.
+- Both versions handle requests/events simultaneously.
+- Fixed host-mode published ports, GPUs, local locks, exclusive volume writers, or placement constraints may make overlap **impossible**.
+- Swarm/ingress/load balancers may still route to a stopping task or unready new task without proper routing and healthcheck design.
 
-### Nguyên tắc lựa chọn
+### Selection guidelines
 
-| Workload | Hướng ưu tiên | Điều kiện |
+| Workload | Preferred direction | Conditions |
 | --- | --- | --- |
-| Stateless HTTP với nhiều replicas | Có thể dùng `start-first`. | Có headroom, readiness/health design, graceful drain. |
-| Single replica HTTP | `start-first` có thể giảm downtime. | Không tranh chấp host port và có đủ tài nguyên. |
-| Worker lấy message từ queue | Tùy queue/ack/idempotency. | Hai phiên bản có thể chạy đồng thời; không duplicate side effects. |
-| Scheduler/cron singleton | Thường `stop-first` hoặc có leader election. | Tránh hai jobs chạy cùng lúc. |
-| Database có writer độc quyền | Không coi Swarm `start-first` là DB failover strategy. | Dùng cơ chế HA/migration/backup chuyên biệt. |
+| Stateless HTTP with multiple replicas | Can use `start-first`. | Spare headroom, readiness/health design, graceful drain. |
+| Single-replica HTTP | `start-first` can reduce downtime. | No host-port conflict and sufficient resources. |
+| Queue-consuming worker | Depends on queue/ack/idempotency. | Two versions run concurrently; avoid duplicate side effects. |
+| Singleton scheduler/cron | Usually `stop-first` or leader election. | Prevent two overlapping job runs. |
+| Exclusive-writer database | Never treat Swarm `start-first` as DB failover. | Use dedicated HA/migration/backup tooling. |
 
-## 6. `update-parallelism`: một đợt thay bao nhiêu task?
+## 6. `update-parallelism`: how many tasks change per batch?
 
 ~~~bash
 docker service update --update-parallelism 2 my_api
 ~~~
 
-Với service replicated 10 tasks, parallelism 2 tương ứng **tối đa 2 tasks được cập nhật đồng thời** theo update controller. Khi đủ điều kiện, controller tiếp tục batch sau.
+For a 10-replica service, parallelism 2 allows **at most 2 tasks updated concurrently** by the update controller. Once conditions clear, the controller proceeds to the next batch.
 
-| Giá trị | Ý nghĩa thực tế | Rủi ro |
+| Value | Practical meaning | Risk |
 | --- | --- | --- |
-| `1` | Thay từng task. | Chậm hơn nhưng phạm vi thay đổi mỗi đợt nhỏ. |
-| `2`/`3` | Thay một nhóm nhỏ. | Cần lượng headroom phù hợp. |
-| `0` | Cập nhật tất cả tasks cùng lúc. | Có thể mất toàn bộ khả năng phục vụ nếu bản mới lỗi. |
+| `1` | Replace one task at a time. | Slower, but minimal blast radius per batch. |
+| `2`/`3` | Replace a small group. | Requires proportional headroom. |
+| `0` | Update all tasks simultaneously. | Total outage if the new version fails. |
 
-**Không suy luận rằng 10 replicas × parallelism 2 luôn hoàn thành trong đúng 5 lần thời gian startup**. Scheduler có thể chờ tasks, node resources, image pulls, update monitoring và network constraints.
+**Do not assume 10 replicas × parallelism 2 finishes in exactly 5 × startup time.** The scheduler waits on task placement, node resources, image pulls, update monitoring, and network constraints.
 
-### Bài toán capacity
+### Capacity math
 
-Nếu service có 8 replicas, update `start-first`, parallelism 2, cluster có thể cần năng lực chạy khoảng **10 instances trong một thời điểm**, tùy cơ chế overlap. Đặt reservation CPU/memory phải tính thêm phần này.
+If a service has 8 replicas and updates with `start-first` and parallelism 2, the cluster may temporarily need capacity for **around 10 instances at once** due to overlap. Factor this headroom into CPU/memory reservations.
 
-### `global` và `replicated`
+### `global` and `replicated`
 
-Service `replicated` đặt số replicas cụ thể; `global` thường chạy task trên mỗi node đủ điều kiện. Update policy vẫn là service-level behavior, nhưng số tasks thay đổi theo nodes/placement. `replicated-job`/`global-job` là **job mode khác**, không hỗ trợ update/rollback theo rolling policy như service liên tục.
+`replicated` sets a fixed replica count; `global` runs one task per eligible node. Update policies remain service-level behavior, though task count follows node/placement eligibility. `replicated-job` and `global-job` are **job modes** that do not support rolling update/rollback policies like long-running services.
 
-## 7. `update-delay`: khoảng cách giữa các nhóm tasks
+## 7. `update-delay`: spacing between task batches
 
 ~~~bash
 docker service update \
@@ -182,17 +182,17 @@ docker service update \
   my_api
 ~~~
 
-Delay giúp:
+Delay helps:
 
-- Giảm áp lực pull image và node/container restarts.
-- Cho metrics và logs có thời gian phản ánh lỗi sau batch.
-- Hạn chế tỷ lệ lưu lượng lập tức đi qua phiên bản mới.
+- Smooth out image pull spikes and container restarts.
+- Give metrics and logs time to surface errors after each batch.
+- Limit how quickly traffic shifts onto the new version.
 
-Nhưng `delay` **không phải** một readiness gate và không tự kiểm tra business SLO. Nếu ứng dụng lỗi sau 3 phút mà delay chỉ 10 giây, một update có thể đã thay nhiều tasks trước khi canary monitor bên ngoài phát hiện.
+However, `delay` is **not** a readiness gate and does not check business SLOs. If an app breaks after 3 minutes while delay is 10 seconds, the rollout may replace many tasks before external canary monitors notice.
 
-**Ưu tiên:** kết hợp delay với `update-monitor`, healthchecks, synthetic traffic/SLO monitoring và quyết định rollout của đội vận hành.
+**Best practice:** pair delay with `update-monitor`, healthchecks, synthetic traffic/SLO monitoring, and operator rollout gates.
 
-## 8. `update-monitor`: cửa sổ phát hiện task lỗi
+## 8. `update-monitor`: window to detect failing tasks
 
 ~~~bash
 docker service update \
@@ -200,29 +200,29 @@ docker service update \
   my_api
 ~~~
 
-Swarm dùng monitor duration sau mỗi task update để đánh giá sự cố theo update policy. Một task **không khởi động được** hoặc **dừng bất thường trong cửa sổ giám sát** có thể được tính là update failure.
+Swarm watches each updated task during the monitor duration to judge rollout failures under the update policy. A task that **fails to start** or **exits abnormally within the monitor window** counts as an update failure.
 
-### Ví dụ
+### Example
 
 ~~~text
-T0:         V2 task được tạo
+T0:         V2 task created
 T0 + 2s:    process RUNNING
 T0 + 5s:    process exit 1
 monitor:    30s
-Result:     task failure được ghi nhận trong update window
+Result:     task failure recorded inside update window
 ~~~
 
-Nếu process gặp lỗi **sau** monitor window, Swarm có thể tiếp tục restart/reschedule theo restart policy, nhưng lỗi đó không nhất thiết kích hoạt **update failure action** đã đặt cho rollout trước đó.
+If a process crashes **after** the monitor window expires, Swarm may still restart/reschedule per restart policy, but that crash won't necessarily trigger the rollout's **update failure action**.
 
-### Lưu ý về các giá trị mặc định
+### Note on defaults
 
-Docker Docs có trang/định dạng tài liệu ghi **default monitor khác nhau** theo tham chiếu CLI và diễn giải. Không xây bài tập/SLO dựa trên một default “nghe nói là 5 giây hay 30 giây”. **Trong release thực, đặt `--update-monitor` rõ ràng và kiểm tra `docker service inspect .Spec.UpdateConfig.Monitor`** trên Engine/version đích.
+Different Docker Docs pages/CLI references state **different default monitor values**. Never build exercises or SLOs around an assumed default “5s or 30s.” **In real releases, set `--update-monitor` explicitly and verify `docker service inspect .Spec.UpdateConfig.Monitor`** on your target Engine version.
 
-**Giới hạn:** Monitor không phải phép thử HTTP readiness; hãy thiết kế healthcheck và thử traffic ở cấp application.
+**Limitation:** Monitor is not an HTTP readiness test; implement application-level healthchecks and traffic probes.
 
-## 9. `update-max-failure-ratio`: ngưỡng lỗi được chấp nhận
+## 9. `update-max-failure-ratio`: tolerated failure threshold
 
-Giá trị nằm trong **[0, 1]** và biểu diễn tỉ lệ failures cho update.
+Value lies in **[0, 1]**, expressing the tolerated failure fraction during an update.
 
 ~~~bash
 docker service update \
@@ -230,19 +230,19 @@ docker service update \
   my_api
 ~~~
 
-| Giá trị | Ý nghĩa thực tiễn |
+| Value | Practical meaning |
 | --- | --- |
-| `0` | Không chấp nhận update task failure theo cách controller tính. |
-| `0.1` | Một mức sai hỏng khoảng 10% trong thống kê update; không đồng nghĩa “đúng một task” cho mọi batch. |
-| `1` | Rất khoan dung với failures, thường không phù hợp deployment cần tự dừng khi lỗi. |
+| `0` | Zero tolerated update task failures as counted by the controller. |
+| `0.1` | Roughly 10% failure tolerance in update accounting; not “exactly one task” per batch. |
+| `1` | Very permissive of failures; rarely safe when rollouts must halt on errors. |
 
-### Ví dụ lý thuyết
+### Conceptual example
 
-Với service 10 replicas, một policy có failure ratio 0.1 có thể cho phép một mức lỗi nhất định trước khi toàn update bị đánh dấu failed. Nhưng cách tính gắn với **tasks được update và trạng thái thực**, không nên tự suy ngưỡng theo mỗi batch chỉ bằng phép chia số replicas.
+On a 10-replica service, a `0.1` failure ratio permits a bounded failure share before marking the overall update failed. Accounting ties to **updated tasks and live states**, so do not assume you can predict per-batch thresholds purely by dividing replica count.
 
-**Policy gợi ý cho workload nhạy cảm:** bắt đầu với `0` và parallelism nhỏ, sau đó điều chỉnh khi có bằng chứng từ canary, metrics và capacity test.
+**Suggested policy for sensitive workloads:** start at `0` with low parallelism, adjusting only with evidence from canarying, metrics, and capacity tests.
 
-## 10. `update-failure-action`: tiếp tục, tạm dừng hay rollback?
+## 10. `update-failure-action`: `continue`, `pause`, or `rollback`?
 
 ~~~bash
 docker service update \
@@ -250,27 +250,27 @@ docker service update \
   my_api
 ~~~
 
-| Giá trị | Hành vi khi update failure vượt ngưỡng | Ứng dụng thực tế |
+| Value | Behavior when failures exceed threshold | Practical use |
 | --- | --- | --- |
-| `pause` | Tạm dừng rollout, giữ service ở trạng thái có thể trộn bản cũ/mới. | Muốn SRE đánh giá trước khi đổi thêm. |
-| `continue` | Vẫn tiếp tục update các tasks còn lại. | Chỉ dùng khi có lý do chấp nhận từng task lỗi; rất rủi ro cho availability. |
-| `rollback` | Tự động bắt đầu rollback về **previous service specification** theo rollback policy. | Giảm thời gian có bản lỗi khi tín hiệu failure đáng tin. |
+| `pause` | Halts rollout, leaving a possible mix of old/new tasks. | Want SREs to inspect before changing further. |
+| `continue` | Keeps updating remaining tasks anyway. | Only when per-task failures are explicitly tolerable; risky for availability. |
+| `rollback` | Automatically initiates rollback to the **previous service specification** per rollback policy. | Shortens exposure to broken builds when failure signals are trustworthy. |
 
-### Pause không phải “hệ thống tự quay về bản cũ”
+### `pause` does not mean “system reverted to old version”
 
-Khi update bị pause, các tasks đã update thành công **có thể vẫn chạy bản mới**. Những task chưa update có thể vẫn chạy bản cũ. Muốn khôi phục trạng thái đồng nhất, phải quyết định **resume update** hoặc **rollback** theo runbook.
+When an update pauses, tasks already updated cleanly **remain on the new version**, while untouched tasks remain on the old version. To restore uniformity, decide whether to **resume the update** or **roll back** per runbook.
 
-### Continue không phải retry vô hạn
+### `continue` is not infinite retry
 
-`continue` cho phép update controller tiếp tục dù đã ghi nhận failures; restart policy của task là cơ chế riêng. Nếu service lỗi toàn bộ, tiếp tục rollout có thể làm ảnh hưởng lớn hơn.
+`continue` lets the update controller advance despite recorded failures; task restart policies remain separate. If the entire new version is broken, continuing widens the outage.
 
-### Auto-rollback cũng có thể thất bại
+### Auto-rollback can also fail
 
-Nếu image cũ không pull được, secrets bị xóa, node hết resources hoặc schema DB đã thay không tương thích, bản cũ **không thể phục hồi chỉ bằng rollback spec**.
+If the old image cannot be pulled, secrets were deleted, nodes ran out of resources, or DB schemas changed incompatibly, the previous version **cannot recover via spec rollback alone**.
 
-## 11. Cấu hình update toàn diện qua CLI
+## 11. Complete CLI update policy example
 
-Một chính sách mẫu dành cho service replicated:
+Sample policy for a replicated service:
 
 ~~~bash
 docker service update \
@@ -283,9 +283,9 @@ docker service update \
   my_api
 ~~~
 
-**Lệnh ví dụ**, không chạy trên production: `my_api` là placeholder, `start-first` cần kiểm tra resource/port/stateful conflicts, và đặt nhiều flag này có thể không thay tasks ngay nếu chỉ thay policy.
+**Example command**, do not run on production: `my_api` is a placeholder, `start-first` requires checking resource/port/stateful conflicts, and setting policy flags alone may not replace tasks until a template field changes.
 
-Một bước cập nhật image có thể tách riêng sau khi policy được review:
+An image update step can follow separately once the policy is reviewed:
 
 ~~~bash
 docker service update \
@@ -293,11 +293,11 @@ docker service update \
   my_api
 ~~~
 
-`ACTUAL_DIGEST` phải là digest thực đã verify, không chạy placeholder. Nếu muốn đảm bảo cấu hình rollout được chốt trước image deployment, **kiểm tra `docker service inspect` ngay trước khi đổi image**.
+`ACTUAL_DIGEST` must be a real verified digest; never run placeholders. To confirm rollout settings are locked in before deploying an image, **run `docker service inspect` right before changing the image**.
 
-## 12. Rollback policy là cấu hình riêng với update policy
+## 12. Rollback policy is configured separately from update policy
 
-Sau khi service bị yêu cầu trở lại spec cũ, Swarm dùng **rollback config**, không đơn giản “chạy lại update policy đảo chiều”.
+When instructed to revert to the previous spec, Swarm follows **rollback config**, rather than simply “reversing update config.”
 
 ~~~bash
 docker service update \
@@ -310,40 +310,40 @@ docker service update \
   my_api
 ~~~
 
-| Tham số | Ý nghĩa |
+| Parameter | Meaning |
 | --- | --- |
-| `rollback-parallelism` | Số tasks rolled back tối đa cùng lúc; `0` có thể đổi tất cả cùng lúc. |
-| `rollback-delay` | Khoảng cách giữa các nhóm rollback. |
-| `rollback-order` | `stop-first` hoặc `start-first` khi quay lại spec cũ. |
-| `rollback-monitor` | Cửa sổ quan sát lỗi sau mỗi task rollback. |
-| `rollback-max-failure-ratio` | Tỉ lệ lỗi được chấp nhận trong rollback. |
-| `rollback-failure-action` | `pause` hoặc `continue` khi rollback vượt ngưỡng; **không có giá trị rollback lồng nhau**. |
+| `rollback-parallelism` | Max tasks rolled back concurrently; `0` can revert all at once. |
+| `rollback-delay` | Interval between rollback batches. |
+| `rollback-order` | `stop-first` or `start-first` when reverting to old spec. |
+| `rollback-monitor` | Window watching each rolled-back task for failures. |
+| `rollback-max-failure-ratio` | Failure ratio tolerated during rollback. |
+| `rollback-failure-action` | `pause` or `continue` if rollback exceeds threshold; **no nested `rollback` option**. |
 
-**Không mặc định rollback phải nhanh nhất:** Nếu rollback bản cũ gây va chạm state hoặc thiếu capacity, `parallelism=0` có thể làm tình hình tệ hơn. Cần đánh giá rủi ro hồi phục tương tự rollout.
+**Do not assume rollback must always be maximally fast:** if reverting to the old version causes state contention or capacity shortages, `parallelism=0` can worsen things. Assess recovery risk just like forward rollouts.
 
-## 13. Rollback thủ công: lệnh nào được hỗ trợ?
+## 13. Manual rollback: which commands are supported?
 
-Hai cách được Docker CLI mô tả:
+Two forms appear in Docker CLI docs:
 
 ~~~bash
-# Cú pháp rõ ràng:
+# Explicit syntax:
 docker service rollback my_api
 
-# Cú pháp khác:
+# Alternative syntax:
 docker service update --rollback my_api
 ~~~
 
-Cả hai đều yêu cầu gọi từ **Swarm manager node** và quay về cấu hình dịch vụ trước lần update phù hợp.
+Both require a **Swarm manager node** and revert to the service configuration prior to the last applicable update.
 
-### Không trộn rollback với tùy chọn sửa service trong cùng một lệnh
+### Never mix `--rollback` with other service-update flags in one command
 
-Tài liệu có một số ví dụ cũ kết hợp `--rollback` với flags update. Tài liệu Swarm services cũng cảnh báo `--rollback` không được dùng cùng các cờ khác trong các CLI/version mới. **Cách ít mơ hồ là dùng `docker service rollback SERVICE` hoặc `docker service update --rollback SERVICE` đứng riêng**, còn rollback policy đã được cấu hình trước đó.
+Older docs show examples combining `--rollback` with update flags. Newer Swarm service docs warn against combining `--rollback` with other flags. **The clearest practice is running `docker service rollback SERVICE` or `docker service update --rollback SERVICE` standalone**, having configured rollback policies ahead of time.
 
-### Rollback không phải “revert bất kỳ commit nào”
+### Rollback is not “revert to any arbitrary commit”
 
-Swarm lưu service spec trước đó để rollback, không thay cho hệ thống release history nhiều phiên bản. Nếu cần rollback đến release cách đây nhiều lần, dùng **artifact digest/config cụ thể đã lưu** và thực hiện một deployment có kiểm chứng.
+Swarm stores the immediate previous service spec for rollback—not a multi-version release archive. To revert to an older release several deploys back, pull its **recorded artifact digest/config** and execute a verified deployment.
 
-## 14. UpdateStatus, desired state và dấu hiệu quyết định
+## 14. `UpdateStatus`, desired state, and decision signals
 
 ~~~bash
 docker service inspect --pretty my_api
@@ -352,7 +352,7 @@ docker service inspect --format '{{json .Spec.UpdateConfig}}' my_api
 docker service inspect --format '{{json .Spec.RollbackConfig}}' my_api
 ~~~
 
-Một output có thể mang thông tin:
+Sample output:
 
 ~~~json
 {
@@ -362,98 +362,98 @@ Một output có thể mang thông tin:
 }
 ~~~
 
-Đây là JSON **minh họa**; timestamp/message thực phụ thuộc Engine và lần update. Một số trạng thái thường gặp: `updating`, `paused`, `completed`, `rollback_started`, `rollback_paused`, `rollback_completed`.
+This JSON is **illustrative**; real timestamps/messages depend on Engine version and rollout details. Common states include `updating`, `paused`, `completed`, `rollback_started`, `rollback_paused`, and `rollback_completed`.
 
-**Cần xem đồng thời:**
+**Inspect together:**
 
-- `.Spec`: desired service configuration hiện tại.
-- `.PreviousSpec` (nếu có): previous service config dùng cho rollback.
-- `.UpdateStatus`: trạng thái/phản hồi gần nhất của update/rollback.
-- `docker service ps`: **tasks thực sự** đang RUNNING/FAILED/REJECTED ở các nodes.
-- `docker service ls`: replicas đang chạy/được yêu cầu, ví dụ `2/3`.
+- `.Spec`: current desired service configuration.
+- `.PreviousSpec` (when present): previous service config used for rollback.
+- `.UpdateStatus`: latest update/rollback state and message.
+- `docker service ps`: **actual tasks** `RUNNING/FAILED/REJECTED` across nodes.
+- `docker service ls`: running vs. desired replicas, e.g. `2/3`.
 
-Không kết luận “rollback đã phục hồi” chỉ vì `UpdateStatus=rollback_completed`. Cần cả health/traffic/business metrics và xác minh đồng nhất image/command/env trên replicas mới.
+Never conclude “rollback restored service” solely because `UpdateStatus=rollback_completed`. Verify health, traffic, business metrics, and consistent image/command/env across new replicas.
 
-## 15. `docker service ps --no-trunc`: quan sát task history
+## 15. `docker service ps --no-trunc`: observing task history
 
 ~~~bash
 docker service ps my_api
 docker service ps --no-trunc my_api
 ~~~
 
-Kết quả có thể cho một slot:
+Healthy slot output might look like:
 
 ~~~text
 api.1          my-image:v2   nodeA   Running    Running 12s
  \_ api.1      my-image:v1   nodeA   Shutdown   Shutdown 20s
 ~~~
 
-Trong một update lỗi:
+Failed update example:
 
 ~~~text
 api.2          my-image:v1   nodeB   Running    Running 40s
  \_ api.2      my-image:v2   nodeB   Shutdown   Failed 15s  "task: non-zero exit ..."
 ~~~
 
-Các output này **mang tính minh họa**, không bắt buộc trùng trình tự/format. `--no-trunc` giúp xem task IDs, image digest resolved (nếu có) và error messages đầy đủ.
+These outputs are **illustrative**; exact ordering/formatting may vary. `--no-trunc` reveals full task IDs, resolved image digests (where present), and complete error messages.
 
-### Task history có giới hạn
+### Task history is bounded
 
-Swarm manager lưu số lượng task histories theo cấu hình `task-history-limit`. Tasks quá cũ có thể không còn trong `docker service ps`. Vì vậy:
+Swarm managers keep a finite number of historical tasks controlled by `task-history-limit`. Older tasks drop out of `docker service ps`. Therefore:
 
-- Lưu release events, deployment ID và task/error logs ở hệ thống quan sát tập trung.
-- Đừng xem task cũ không còn xuất hiện là bằng chứng “chưa từng lỗi”.
-- Không tự thay retention/history limit trên production chỉ để có thêm một dòng lịch sử nếu chưa tính tài nguyên manager.
+- Send release events, deployment IDs, and task/error logs to centralized observability.
+- Never treat the absence of old tasks in `service ps` as proof “no error ever happened.”
+- Never raise production retention/history limits blindly without sizing manager resources.
 
-## 16. Log ở cấp service và log driver
+## 16. Service-level logs and log drivers
 
 ~~~bash
 docker service logs --tail 50 --timestamps my_api
 docker service logs --tail 30 --follow my_api
 ~~~
 
-Theo Docker Docs, `docker service logs` hoạt động với services dùng **`json-file` hoặc `journald`**. Không tự kỳ vọng lệnh này có đầy đủ log nếu service dùng `local` hoặc remote logging driver khác.
+Per Docker Docs, `docker service logs` works for services using **`json-file` or `journald`**. Do not expect full output if the service uses `local` or another remote logging driver.
 
-Nếu log command không được hỗ trợ:
+When `service logs` is unsupported:
 
-1. Kiểm tra logging driver của service/containers.
-2. Đọc log collector tương ứng hoặc node-level logs theo quyền của bạn.
-3. Dùng `docker service ps --no-trunc` để lấy reason/exit states.
-4. Kiểm tra container logs ở **node chứa task** nếu vẫn tồn tại và driver hỗ trợ.
+1. Check the service/container logging driver.
+2. Query the corresponding log collector or authorized node-level logs.
+3. Run `docker service ps --no-trunc` for exit reasons/states.
+4. Inspect container logs on the **node hosting the task** if still present and supported.
 
-**Không in toàn bộ secrets vào logs** hoặc dùng `docker service inspect` trên màn hình/log CI công khai; service spec có thể chứa env/labels và những thông tin vận hành không nên tiết lộ.
+**Never print secrets into logs** or show raw `docker service inspect` on public screens/CI logs; specs can expose env vars, labels, and sensitive operational details.
 
-## 17. Healthcheck và readiness: Swarm thực sự thấy gì?
+## 17. Healthcheck and readiness: what does Swarm actually see?
 
-Image `HEALTHCHECK` hoặc service `--health-cmd` kiểm tra một tín hiệu sức khỏe process/container:
+Image `HEALTHCHECK` or service `--health-cmd` tests a process/container health signal:
 
 ~~~dockerfile
 HEALTHCHECK --interval=10s --timeout=2s --retries=3 \
   CMD wget -qO- http://127.0.0.1:8080/health || exit 1
 ~~~
 
-Đây là **đoạn ví dụ**, image phải có `wget` hoặc binary tương đương; endpoint `/health` phải được ứng dụng cung cấp.
+This is an **example snippet**; the image must contain `wget` (or equivalent), and the app must serve `/health`.
 
-### Ba trạng thái khác nhau
+### Three distinct layers
 
-| Lớp | Câu hỏi | Hạn chế |
+| Layer | Question | Limitation |
 | --- | --- | --- |
-| Process/task `RUNNING` | Container process đã chạy chưa? | Có thể chưa init cache, schema hoặc listener. |
-| Container healthcheck | Một điều kiện kiểm tra cục bộ có đạt không? | Có thể chỉ là liveness, chưa chắc xử lý request thật. |
-| Readiness/SLO bên ngoài | Request business qua ingress/auth/DB có thành công không? | Cần đo từ client/load balancer/monitor, Swarm không tự phân tích mọi SLO. |
+| Process/task `RUNNING` | Is the container process running? | May not have initialized caches, schemas, or listeners yet. |
+| Container healthcheck | Did a local probe pass? | Often just liveness; doesn't prove real request handling. |
+| External readiness/SLO | Do business requests via ingress/auth/DB succeed? | Must be measured by clients/LBs/monitors; Swarm doesn't evaluate all SLOs. |
 
-Task chết hoặc bị đánh dấu unhealthy có thể dẫn tới thay task theo cơ chế Swarm/runtime; cách sự cố được ghi vào update window phụ thuộc cấu hình healthcheck/restart/update monitor. **Đừng mặc định healthcheck “healthy” là điều kiện Swarm bắt buộc phải chờ để gửi mọi traffic tới task mới**, như một Kubernetes readiness probe riêng biệt.
+Dead or unhealthy tasks trigger replacement under Swarm/runtime rules; how failures count against update windows depends on healthcheck/restart/update-monitor config. **Never assume a “healthy” check acts as a strict Swarm traffic gate like a separate Kubernetes readiness probe.**
 
-### Đề xuất
+### Recommendations
 
-- Tách `/live` (process còn sống) và `/ready` (đủ điều kiện phục vụ) khi có thể.
-- Healthcheck không thực hiện destructive DB migration hay thao tác ghi phức tạp.
-- Phải thử **request thật qua ingress** và business latency/errors trong canary/rolling rollout.
-- Đặt `update-monitor` đủ thời gian để startup/crash sớm lộ ra, nhưng không coi nó là giải pháp thay thế canary observability.
+- Separate `/live` (process alive) from `/ready` (able to serve) where feasible.
+- Healthchecks must never run destructive DB migrations or heavy writes.
+- Test **real requests through ingress** and track business latency/errors during canary/rolling rollouts.
+- Set `update-monitor` long enough for early startup crashes to surface, without mistaking it for canary observability.
 
-## 18. Graceful shutdown và stop grace period
+## 18. Graceful shutdown and stop grace period
 
-Khi Swarm dừng task cũ, Docker gửi stop signal (thường `SIGTERM` theo image/runtime config) và cho process thời gian kết thúc trước khi force-kill theo timeout.
+When stopping an old task, Docker sends the stop signal (typically `SIGTERM` per image/runtime config) and waits for graceful exit before force-killing after timeout.
 
 ~~~bash
 docker service update \
@@ -461,84 +461,84 @@ docker service update \
   my_api
 ~~~
 
-Để giảm request bị cắt:
+To prevent severed requests:
 
-1. Process chính nhận stop signal, không nuốt tín hiệu ở shell wrapper.
-2. Ngừng nhận request mới hoặc trở nên unavailable theo cơ chế load balancing phù hợp.
-3. Cho request đang xử lý hoàn tất trong timeout.
-4. Đảm bảo worker ACK/requeue job đúng và có idempotency.
-5. Đóng tài nguyên/network connections rồi exit.
+1. The main process handles stop signals directly without shell wrappers swallowing them.
+2. Stop accepting new requests or mark unavailable for load balancers.
+3. Finish in-flight requests within the grace timeout.
+4. Ensure queue workers ACK/requeue cleanly with idempotency.
+5. Close resources/network sockets and exit cleanly.
 
-**Không coi `start-first` là đủ để zero-downtime** nếu app xử lý SIGTERM sai hoặc load balancer tiếp tục route tới task sắp dừng.
+**Never count on `start-first` alone for zero downtime** if the app ignores `SIGTERM` or load balancers keep routing to stopping tasks.
 
-## 19. Cập nhật image: tag, digest và node consistency
+## 19. Updating images: tags, digests, and node consistency
 
-Một tag:
+A tag like:
 
 ~~~text
 registry.example.org/team/api:2.0
 ~~~
 
-có thể được trỏ lại tới artifact khác theo chính sách registry. Swarm manager thường cố resolve tag thành digest lúc tạo/cập nhật service để các worker dùng cùng nội dung khi pull, nhưng **việc resolve có thể thất bại** do network/auth/registry.
+can be repointed to another artifact by registry policy. Swarm managers normally try resolving tags to digests at service create/update so workers pull identical content, yet **resolution can fail** due to network, auth, or registry issues.
 
-### Rủi ro khi không pin artifact
+### Risks of unpinned artifacts
 
-- Node A có image cache khác Node B.
-- Registry tag bị thay đổi giữa các lần rollout.
-- Một node không có quyền pull image hoặc thiếu platform tương thích.
-- Rollback về spec cũ không thành công nếu image cũ đã bị xóa khỏi registry/cache.
+- Node A runs a different cached image than Node B.
+- A registry tag mutates mid-rollout.
+- A node lacks registry pull access or matching platform architecture.
+- Rolling back to the old spec fails if the old tag/image was deleted from registry/cache.
 
-**Thực hành:** Ghi image digest/image index/platform phù hợp và nguồn tin cậy của artifact, retention bản cũ cho rollback, registry credentials theo least privilege và test khả năng pull trên các nodes.
+**Practice:** pin image digests/multi-platform indexes from trusted sources, retain old artifacts for rollback, grant least-privilege pull credentials, and test pulls across nodes.
 
 ~~~bash
-# Inspect image reference mà service đang muốn chạy.
+# Inspect the image reference the service wants to run.
 docker service inspect \
   --format '{{.Spec.TaskTemplate.ContainerSpec.Image}}' \
   my_api
 ~~~
 
-Không nhầm image tag trong release notes với **digest thực được service pin/đang chạy**. Nếu dùng `--no-resolve-image`, hành vi resolve digest cũng thay đổi; cần đánh giá nhất quán nội dung trên từng node.
+Never mistake a release-note tag for the **actual pinned digest** running on the service. Passing `--no-resolve-image` alters digest pinning; evaluate node content consistency accordingly.
 
-## 20. Registry credentials và quyền truy cập image khi rollback
+## 20. Registry credentials and image access during rollback
 
-Với private registry, manager/worker nodes cần khả năng lấy đúng image artifact:
+For private registries, managers and workers need pull access to the exact artifact:
 
 ~~~bash
-# Minh họa: gửi thông tin xác thực registry hiện có tới Swarm agents khi cần.
+# Illustrative: forwards current registry auth to Swarm agents when needed.
 docker service update \
   --with-registry-auth \
   --image REGISTRY_HOST/team/app@sha256:ACTUAL_DIGEST \
   my_api
 ~~~
 
-Chỉ chạy khi bạn được phép phân phối credentials theo quy trình tổ chức. `REGISTRY_HOST` và `ACTUAL_DIGEST` là placeholders. `--with-registry-auth` không bảo đảm:
+Run only when authorized to distribute credentials per organizational policy. `REGISTRY_HOST` and `ACTUAL_DIGEST` are placeholders. `--with-registry-auth` does not guarantee:
 
-- Image cũ còn tồn tại trong registry ở thời điểm rollback.
-- Token không hết hạn hoặc bị thu hồi.
-- Registry đáp ứng đủ nhanh/được các nodes kết nối tới.
-- Artifact support đúng OS/CPU architecture của node.
+- The old image still exists in the registry at rollback time.
+- Tokens haven't expired or been revoked.
+- The registry responds fast enough and is reachable from all nodes.
+- The artifact supports each node's OS/CPU architecture.
 
-**Không đưa registry password trực tiếp vào `docker service update --env-add`**, image label hay log công khai. Dùng credential management/secret scope phù hợp với hạ tầng.
+**Never pass registry passwords via `docker service update --env-add`**, image labels, or public logs. Use scoped credential management suited to your infrastructure.
 
-### Một điều kiện rollback thường bị bỏ sót
+### An often-missed rollback requirement
 
-Nếu deploy V2 và xóa ngay V1 để tiết kiệm registry storage, Swarm có thể biết **spec V1** nhưng worker không thể pull V1 khi rollback. Artifact retention là một phần của **rollback readiness**, không chỉ cleanup policy.
+If you deploy V2 and immediately purge V1 to save registry space, Swarm remembers **spec V1** yet workers cannot pull V1 during rollback. Artifact retention is part of **rollback readiness**, not merely storage cleanup.
 
-## 21. Placement, node availability và tài nguyên ảnh hưởng rollout
+## 21. Placement, node availability, and resources affect rollouts
 
-Task mới cần có node hợp lệ để scheduler chạy:
+Replacement tasks need eligible nodes to schedule:
 
-| Điều kiện | Triệu chứng khi update | Phương án phân tích |
+| Condition | Rollout symptom | Diagnostic path |
 | --- | --- | --- |
-| Placement constraints quá chặt | Task ở `Pending` hoặc `Rejected`. | `docker service inspect`, `docker node ls/inspect`. |
-| CPU/memory reservations vượt capacity | Không schedule được task mới. | Kiểm resource reservations và available nodes. |
-| `start-first` cần chạy overlap | Task V2 không có chỗ khi V1 còn running. | Headroom/scheduler placement, cân nhắc `stop-first`. |
-| Node ở trạng thái `Drain`/`Down` | Tasks di chuyển, update bị trễ. | Xác minh node availability, network và agent health. |
-| Image pull fail | `Rejected`/`Failed` với image error. | Registry auth, image/platform, DNS/TLS. |
-| Host-mode published port đã bị chiếm | Container mới không bind được port. | Port publishing mode, start order, placement. |
-| Volume local chỉ tồn tại ở node cũ | Task mới không có đúng data. | Storage driver/shared volume/placement constraints. |
+| Overly tight placement constraints | Tasks `Pending` or `Rejected`. | `docker service inspect`, `docker node ls/inspect`. |
+| CPU/memory reservations exceed capacity | New tasks cannot schedule. | Check resource reservations and node availability. |
+| `start-first` requires overlap | V2 task cannot fit while V1 still runs. | Check headroom/placement; consider `stop-first`. |
+| Node in `Drain`/`Down` | Tasks relocate; update slows. | Check node availability, networking, agent health. |
+| Image pull failure | `Rejected`/`Failed` with pull error. | Registry auth, image/platform, DNS/TLS. |
+| Host-mode published port busy | New container fails to bind port. | Publish mode, update order, placement. |
+| Local volume exists only on old node | New task lacks expected data. | Storage driver/shared volume/placement constraints. |
 
-### Kiểm tra read-only
+### Read-only inspection
 
 ~~~bash
 docker node ls
@@ -546,124 +546,124 @@ docker service inspect --pretty my_api
 docker service ps --no-trunc my_api
 ~~~
 
-`docker node ls` chỉ chạy với quyền Swarm manager phù hợp. **Không drain hay thay placement của production node để “tạo lại update”** trước khi hiểu các service đang chạy trên node đó.
+`docker node ls` requires appropriate Swarm manager access. **Never drain or edit production node placement just to “unstick an update”** before understanding all services running on that node.
 
-## 22. Networking và độ sẵn sàng trong lúc overlap
+## 22. Networking and availability during overlap
 
-Docker Swarm có thể cung cấp service discovery, VIP và ingress routing mesh. Điều đó giúp clients kết nối tới service với tên/port ổn định, nhưng **không loại bỏ nhu cầu kiểm tra phiên bản ứng dụng mới**.
+Docker Swarm provides service discovery, VIPs, and the ingress routing mesh. That gives clients stable service names/ports, yet **does not eliminate testing new application versions**.
 
-### Ba lớp ảnh hưởng kết nối
+### Three connection layers
 
-1. **Ứng dụng:** listener đã bind chưa, có xử lý request và dependency readiness không?
-2. **Swarm service/endpoint:** task nào đang running, endpoint_mode `vip` hay `dnsrr`, overlay/ingress có hoạt động không?
-3. **External LB/proxy:** health checks, drain, sticky sessions, connection lifetime và retry behavior.
+1. **Application:** is the listener bound and handling requests with healthy dependencies?
+2. **Swarm service/endpoint:** which tasks are running, is `endpoint_mode` `vip` or `dnsrr`, and are overlays/ingress healthy?
+3. **External LB/proxy:** health checks, draining, sticky sessions, connection lifetimes, and retry behavior.
 
-Với `start-first` có thể có giai đoạn **nhiều process hơn số replicas mong muốn**, và cả V1/V2 phục vụ song song.
+With `start-first`, **more processes than desired replicas** briefly coexist, with V1 and V2 both serving traffic simultaneously.
 
-### Trường hợp nguy hiểm
+### Dangerous cases
 
-- API V2 bắt đầu ghi một schema mới trong khi V1 vẫn đọc schema cũ.
-- Client có sticky session tới task V1 đang dừng.
-- Websocket/long-poll chưa được drain.
-- Scheduler V1 và V2 cùng phát một event hai lần.
-- Tất cả host port chỉ chấp nhận một process trên một node.
+- API V2 writes a new schema while V1 reads the old schema.
+- Clients hold sticky sessions to a stopping V1 task.
+- WebSockets/long-polls aren't drained.
+- V1 and V2 schedulers fire the same scheduled event twice.
+- Host-mode ports allow only one binding per node.
 
-Do đó cần external/synthetic traffic test theo release criteria, không chỉ chờ Swarm báo cập nhật hoàn tất.
+Run external/synthetic traffic checks against release criteria instead of just waiting for Swarm to declare the update done.
 
-## 23. Database và persistent volumes: rollback service spec không rollback dữ liệu
+## 23. Databases and persistent volumes: spec rollback does not roll back data
 
-Một chuỗi phát hành:
+Release sequence:
 
 ~~~text
 T0: Service V1 + database schema S1
-T1: Migration S1 -> S2 (data changed)
-T2: Deploy service V2 (writes data using S2)
-T3: V2 thất bại, Swarm rollback service -> V1
+T1: Migration S1 -> S2 (data modified)
+T2: Deploy service V2 (writes using S2)
+T3: V2 fails, Swarm rolls back service -> V1
 
-Vấn đề: V1 có thể không tương thích schema S2.
+Problem: V1 may be incompatible with schema S2.
 ~~~
 
-**Swarm rollback chỉ quay lại phiên bản service specification**, không:
+**Swarm rollback reverts only the service specification**; it never:
 
-- Hoàn tác database migrations.
-- Khôi phục rows đã được cập nhật/xóa.
-- Chuyển volume local qua một node khác.
-- Phục hồi file đã bị container mới ghi đè.
-- Hủy API side effects gửi tới queue, email hoặc hệ thống thanh toán.
-- Hoàn tác secrets/config objects ngoài phạm vi service references.
+- Reverses database migrations.
+- Restores updated or deleted rows.
+- Transfers local volumes to another node.
+- Restores files overwritten by the new container.
+- Cancels API side effects sent to queues, email, or payment gateways.
+- Reverts external secrets/config objects outside service references.
 
-### Mẫu migration có thể đảo ngược về mặt tương thích
+### Compatibility-safe migration pattern
 
-- **Expand:** thêm cột/index/format mới tương thích ngược, V1 vẫn chạy được.
-- **Deploy:** V2 sử dụng cả format cũ và mới nếu cần, dùng feature flag.
-- **Observe:** canary/rolling rollout, theo dõi errors/latency/data integrity.
-- **Contract:** chỉ xóa legacy schema sau khi chắc chắn không rollback sang V1 nữa.
+- **Expand:** add backward-compatible columns/indexes/formats so V1 still runs cleanly.
+- **Deploy:** V2 supports old and new formats as needed, guarded by feature flags.
+- **Observe:** canary/rolling rollout tracking errors, latency, and data integrity.
+- **Contract:** remove legacy schema only once V1 rollback is safely ruled out.
 
-**Không áp dụng bừa** một lệnh down-migration lên production vì service tự rollback. DB rollback/restore có thể phá dữ liệu mới; chỉ quyết định theo database-native runbook, backup nhất quán và business owner.
+**Never run blind down-migrations in production** simply because Swarm auto-rolled back. DB rollbacks/restores can destroy newly written data; follow DB-native runbooks, consistent backups, and business-owner approval.
 
-## 24. Stateful services và local volume trên nhiều nodes
+## 24. Stateful services and local volumes across multiple nodes
 
-Trong Swarm, named volume với default `local` driver thường gắn với **host node cụ thể**. Service task chuyển node không có nghĩa dữ liệu được tự di chuyển theo.
+In Swarm, named volumes using the default `local` driver belong to **a specific host node**. Moving a service task to another node never migrates local volume data automatically.
 
 ~~~text
 Node A: local volume orders-data (dataset A)
-Node B: local volume orders-data (dataset B, có thể rỗng)
+Node B: local volume orders-data (dataset B, possibly empty)
 
-Task bị reschedule sang Node B
-  -> tên volume giống nhưng dữ liệu khác
+Task reschedules to Node B
+  -> identical volume name, completely different data
 ~~~
 
-Với database hoặc stateful workload:
+For databases or stateful workloads:
 
-- Cần shared/persistent storage được thiết kế phù hợp hoặc placement affinity và HA/backup.
-- Không start hai instances cùng ghi vào một data directory nếu DB không hỗ trợ.
-- Thử node failure/rollback trên staging có dữ liệu giả và metrics nhất quán.
-- Một update policy đúng vẫn có thể làm service **nhìn thấy dữ liệu khác** nếu storage/placement sai.
+- Design proper shared/persistent storage or placement affinity plus HA/backups.
+- Never start two instances writing to the same data directory unless the DB supports it.
+- Rehearse node failures and rollbacks in staging with synthetic data and integrity metrics.
+- Even a valid update policy makes a service **see wrong data** if storage/placement is misdesigned.
 
-**Bài rolling update chủ yếu áp dụng ví dụ stateless service.** Đừng biến nó thành hướng dẫn HA DB bằng cách đặt replicas=3 rồi share một volume.
+**This rolling update lesson primarily demonstrates stateless services.** Never turn it into a “DB HA guide” by setting `replicas=3` over a shared volume.
 
-## 25. Worker queues, cron và các side effects khó rollback
+## 25. Worker queues, cron jobs, and hard-to-reverse side effects
 
-Khi hai phiên bản worker chạy overlap (`start-first`), mỗi worker có thể cùng consume jobs từ queue. Nếu xử lý không idempotent:
+When two worker versions overlap (`start-first`), both can consume jobs from the same queue. Without idempotency:
 
-- Job retry có thể bị thực hiện lại.
-- Các bản V1/V2 có thể serialize message khác nhau.
-- Scheduler tạo hai lần cùng một tác vụ theo lịch.
-- Task bị dừng lúc đang thực hiện side effect chưa ACK có thể được queue redeliver.
+- Retried jobs execute twice.
+- V1 and V2 serialize payloads inconsistently.
+- Duplicate scheduled jobs fire concurrently.
+- Tasks killed mid-side-effect before ACK get redelivered by the queue.
 
-### Thiết kế an toàn hơn
+### Safer design patterns
 
-| Rủi ro | Biện pháp |
+| Risk | Mitigation |
 | --- | --- |
-| Duplicate job | Idempotency key, transactional outbox/inbox, dedup theo nghiệp vụ. |
-| Job quá dài | Graceful shutdown, job lease/timeout, checkpoint và retry. |
-| V1/V2 không tương thích message | Versioned message schema, backward-compatible consumers. |
-| Singleton scheduler overlap | Leader election/locking hoặc `stop-first` với plan rõ. |
-| Side effect đã thực hiện | Compensation workflow, không trông chờ Swarm rollback. |
+| Duplicate job execution | Idempotency keys, transactional outbox/inbox, business deduplication. |
+| Long-running jobs | Graceful shutdown, job leases/timeouts, checkpoints, retries. |
+| V1/V2 message incompatibility | Versioned message schemas, backward-compatible consumers. |
+| Singleton scheduler overlap | Leader election/distributed locks or explicit `stop-first` plan. |
+| Committed external side effects | Compensation workflows; never expect Swarm rollback to undo them. |
 
-**Rolling update chỉ điều phối container lifecycle; không cung cấp exactly-once business semantics.**
+**Rolling updates orchestrate container lifecycles; they do not provide exactly-once business semantics.**
 
-## 26. Secrets/configs và các phụ thuộc khi quay lui
+## 26. Secrets, configs, and dependencies during rollback
 
-Swarm service spec có thể tham chiếu:
+Swarm service specs can reference:
 
-- Docker secrets/configs theo ID/name.
+- Docker secrets/configs by ID/name.
 - Environment variables.
 - Network aliases/endpoints.
-- Volumes, mounts và read-only settings.
-- Service labels, user, command và image.
+- Volumes, mounts, and read-only flags.
+- Service labels, user, command, and image.
 
-Trước khi deploy, hãy xác minh cả **V1 và V2** có thể chạy với các secrets/config objects/DB schema vẫn đang được giữ. Nếu V2 cần secret mới, đừng xóa secret cũ ngay khi rollout bắt đầu.
+Before deploying, confirm both **V1 and V2** work against retained secrets, config objects, and DB schemas. When V2 introduces a new secret, never delete V1's secret as soon as rollout begins.
 
-### Bẫy versioning
+### Versioning trap
 
-Secrets và configs thường được tạo như objects độc lập rồi gắn vào service; thay đổi tên/reference có thể đòi recreate tasks. Rollback spec cũ có thể phụ thuộc object cũ còn khả dụng.
+Secrets and configs are independent immutable objects attached to services; swapping names/references replaces tasks. Rolling back to an old spec fails if its referenced old objects were already deleted.
 
-**Bảo vệ dữ liệu nhạy cảm:** Không in giá trị secrets vào `docker service inspect`, CI logs, health endpoint hoặc bug report. Chỉ kiểm tra metadata/references và khả năng mở secret theo cơ chế được phép.
+**Protect sensitive data:** never print secret values in `docker service inspect`, CI logs, health endpoints, or bug reports. Check metadata/references and permitted access only.
 
-## 27. Compose Deploy Specification: diễn đạt policy bằng YAML
+## 27. Compose Deploy Specification: expressing policies in YAML
 
-Với stack deploy trên Docker Swarm, một mô hình tham khảo:
+Reference stack policy for Docker Swarm:
 
 ~~~yaml
 version: "3.8"
@@ -695,40 +695,40 @@ services:
       retries: 3
 ~~~
 
-**Đây là cấu hình minh họa, không thể chạy trực tiếp** nếu image không tồn tại, không có `wget`, không có endpoint health, registry không truy cập được hoặc nguồn dữ liệu chưa phù hợp.
+**This configuration is illustrative and will not run as-is** without a real image, `wget`, health endpoint, reachable registry, and backend data.
 
-### Giải thích quan trọng
+### Key clarifications
 
-- `deploy.update_config` và `deploy.rollback_config` là **Swarm deployment policy**, không phải command-line options cho Dockerfile.
-- `parallelism` và `delay` giới hạn tốc độ thay tasks.
-- `failure_action: rollback` tự yêu cầu quay lại service spec trước đó khi update failure vượt ngưỡng.
-- `rollback_config.failure_action` chỉ nhận `pause` hoặc `continue`.
-- `healthcheck` là process-level signal; cần kiểm chứng integration với workload/traffic.
+- `deploy.update_config` and `deploy.rollback_config` are **Swarm deployment policies**, not Dockerfile flags.
+- `parallelism` and `delay` pace task replacement.
+- `failure_action: rollback` triggers automatic rollback to the previous spec when failure limits trip.
+- `rollback_config.failure_action` accepts only `pause` or `continue`.
+- `healthcheck` is a process-level signal; verify integration with real workloads/traffic.
 
-Docker Compose Specification là định dạng nhiều mục đích; `deploy` có tính tùy chọn tùy orchestrator. **Đừng dùng `docker compose up` để diễn tập Swarm rolling update**.
+The Docker Compose Specification serves multiple runtimes; `deploy` behavior depends on the orchestrator. **Never use `docker compose up` to rehearse Swarm rolling updates.**
 
-## 28. `docker stack deploy` khác `docker compose up` như thế nào?
+## 28. How does `docker stack deploy` differ from `docker compose up`?
 
 ~~~bash
-# Chỉ chạy trên swarm manager được phép.
+# Run only on an authorized swarm manager.
 docker stack deploy -c stack.yml demo
 docker stack services demo
 docker stack ps --no-trunc demo
 ~~~
 
-Docker Docs nêu `docker stack deploy` còn dùng **legacy Compose file version 3 format** và **không tương thích đầy đủ** với Compose Specification mới hiện nay. Vì vậy:
+Docker Docs note `docker stack deploy` still parses **legacy Compose file version 3 format** and is **not fully compatible** with the modern Compose Specification. Therefore:
 
-- Không giả định mọi Compose property (`build`, `depends_on`, `profiles`, `develop`...) đều được stack deploy thực thi giống local Compose.
-- Với Swarm, cần image đã **build/push** tới registry các nodes có thể pull; `docker stack deploy` không thay cho `docker compose build`.
-- Kiểm tra parser hỗ trợ fields nào; các properties không hỗ trợ có thể bị bỏ qua hoặc tạo cảnh báo.
-- Khi dùng `deploy.update_config`, xác minh service `Spec.UpdateConfig` sau stack deploy.
-- Stack deploy có thể **cập nhật service spec** trong khi automation khác cũng chạy `docker service update`: nguy cơ config drift.
+- Never assume all Compose properties (`build`, `depends_on`, `profiles`, `develop`...) execute under `stack deploy` like local Compose.
+- Swarm requires images already **built and pushed** to a registry workers can pull from; `docker stack deploy` never replaces `docker compose build`.
+- Check which fields the parser supports; unsupported options may be ignored or trigger warnings.
+- Verify service `Spec.UpdateConfig` after `stack deploy` when using `deploy.update_config`.
+- Running `stack deploy` alongside separate `docker service update` automation risks configuration drift.
 
-**Không dùng đồng thời** một pipeline stack deploy và một pipeline `docker service update` trên cùng service mà không có thiết kế source-of-truth/idempotency. Stack apply lại có thể ghi đè các hotfix đã làm ở CLI.
+**Never run both a `stack deploy` pipeline and a `service update` pipeline against the same service** without a clear source-of-truth/idempotency model—re-applying the stack overwrites CLI hotfixes.
 
-## 29. Rollout từ declarative stack: giữ một nguồn cấu hình thống nhất
+## 29. Declarative stack rollouts: maintaining a single source of truth
 
-Một phương án CI/CD:
+Typical CI/CD flow:
 
 ~~~text
 Source commit + tested image digest
@@ -746,49 +746,49 @@ docker stack services / ps --no-trunc
 service inspect UpdateStatus + external canary metrics
        |
        v
-approve/hold/rollback theo runbook
+approve/hold/rollback per runbook
 ~~~
 
-Trong trường hợp auto-rollback xảy ra, stack manifest trên repository **có thể vẫn mô tả V2**, trong khi Swarm đã phục hồi V1. Nếu CI tự `docker stack deploy` lại file V2 ngay sau đó, nó có thể **tái triển khai bản lỗi**.
+If auto-rollback triggers, the repository's stack manifest **may still point to V2**, while Swarm has reverted to V1. If CI automatically runs `docker stack deploy` again with the V2 manifest, it will **re-deploy the broken version**.
 
-### Cần làm khi rollback
+### Required actions on rollback
 
-1. Ghi sự kiện rollback và release ID.
-2. Đóng băng automation tự deploy lại artifact lỗi.
-3. Cập nhật source-of-truth/commit/feature flags theo quy trình.
-4. Phân tích nguyên nhân thay vì chạy lại cùng spec vô hạn.
-5. Chỉ cho phép retry khi đã có fix, validation hoặc exception được phê duyệt.
+1. Log the rollback event and release ID.
+2. Freeze automated re-deployments of the failing artifact.
+3. Update the source-of-truth commit/feature flags per process.
+4. Perform root-cause analysis rather than looping the same broken spec.
+5. Re-enable deploys only with a verified fix or approved exception.
 
-**Rollback ở runtime và Git revert là hai thao tác khác nhau.** Một thao tác không tự đồng bộ thao tác kia.
+**Runtime rollback and Git revert are separate operations.** Neither automatically updates the other.
 
-## 30. Điều kiện dừng: lỗi task là một loại tín hiệu, không phải toàn bộ SLO
+## 30. Stop conditions: task failures are one signal, not the entire SLO
 
-Ba tập tín hiệu nên phân biệt:
+Distinguish three signal sets:
 
-| Tín hiệu | Có thể Swarm dùng tự động trong update? | Ai chịu trách nhiệm? |
+| Signal | Can Swarm react automatically during update? | Who owns it? |
 | --- | --- | --- |
-| Task không start được/exit bất thường trong monitor window | Có, theo update controller. | Swarm manager/runtime. |
-| Healthcheck báo unhealthy dẫn tới task failure theo Engine/runtime | Có thể ảnh hưởng lifecycle và update detection; cần kiểm chứng version/config. | App healthcheck + Docker Engine. |
-| HTTP 5xx, p95 latency, business conversion, external dependency, dữ liệu sai | Không được Swarm hiểu hoàn toàn chỉ qua `update-monitor`. | SRE/observability/canary gates. |
-| Regression chức năng chỉ xuất hiện sau một giờ | Có thể nằm ngoài update monitor. | Continuous monitoring và manual rollback/hotfix policy. |
+| Task fails to start or exits abnormally within monitor window | Yes, per update controller. | Swarm manager/runtime. |
+| Healthcheck reports unhealthy leading to task failure per Engine/runtime | Can affect lifecycle and update tracking; verify version/config. | App healthcheck + Docker Engine. |
+| HTTP 5xx, p95 latency, business conversion, dependency failures, corrupt data | Not understood automatically via `update-monitor` alone. | SRE/observability/canary gates. |
+| Functional regression surfacing an hour later | Outside the update monitor window. | Continuous monitoring and manual rollback/hotfix policy. |
 
-### Một release gate có thể gồm
+### Sample release gate
 
-- Ít nhất số replicas mong muốn đang RUNNING.
-- Không có unexpected failed/rejected tasks trong `docker service ps`.
-- Synthetic requests qua VIP/ingress thành công.
-- Error rate/latency không vượt ngưỡng SLO đã đặt.
-- Dependency health (DB/queue/storage) được kiểm tra an toàn.
-- Trạng thái data/schema có thể rollback sang V1 nếu cần.
-- Có approver hoặc automation đáng tin để dừng rollout khi metrics xấu.
+- At least desired replica count `RUNNING`.
+- Zero unexpected failed/rejected tasks in `docker service ps`.
+- Synthetic requests through VIP/ingress succeed.
+- Error rate/latency within defined SLO thresholds.
+- Dependency health (DB/queue/storage) verified safely.
+- Data/schema confirmed able to roll back to V1 if needed.
+- Authorized approver or reliable automation able to halt rollout on metric degradation.
 
-**Ngưỡng SLO không do Docker Swarm tự suy ra.** Nếu muốn rollout dừng do 5xx, cần external controller/automation hoặc người vận hành quyết định `docker service rollback`.
+**Docker Swarm does not infer SLO thresholds automatically.** Halting rollouts on 5xx spikes requires external controllers/automation or operator `docker service rollback`.
 
-## 31. Phân biệt failure action và restart policy
+## 31. Distinguishing failure action from restart policy
 
-**Update policy** trả lời: khi thay tasks sang spec mới gặp lỗi, **quá trình rollout** sẽ dừng/tiếp tục/quay lại?
+**Update policy** answers: if transitioning tasks to a new spec fails, should the **rollout** pause, continue, or revert?
 
-**Restart policy** trả lời: khi **một task/container** thất bại hoặc hoàn thành, scheduler có nên tạo task thay thế không và theo giới hạn nào?
+**Restart policy** answers: when **an individual task/container** fails or finishes, should the scheduler create a replacement task and under what limits?
 
 ~~~yaml
 services:
@@ -808,19 +808,19 @@ services:
         max_failure_ratio: 0
 ~~~
 
-Đây là đoạn minh họa các policy trong Compose Deploy Specification; image giả định chưa tồn tại.
+This illustrates both policies in the Compose Deploy Specification; the placeholder image does not exist.
 
-### Hai lớp có thể tương tác
+### Interaction between the two layers
 
-Một process exit sớm có thể làm task bị restart. Nếu nó liên tục thất bại trong update monitor window, Swarm có thể đánh dấu update failure. Nhưng **restart policy và update policy vẫn là hai cơ chế khác nhau**; bạn phải kiểm chứng bằng `docker service ps --no-trunc` và `UpdateStatus`.
+An early process exit triggers task restart attempts. Repeated failures inside the update monitor window flag an update failure. Still, **restart policy and update policy remain distinct mechanisms**; verify both via `docker service ps --no-trunc` and `UpdateStatus`.
 
-### Không “chữa” lỗi rollout bằng retry vô hạn
+### Never “fix” rollout failures with infinite retries
 
-Nếu V2 crash do missing config, restart nhiều lần không làm config xuất hiện. Nó có thể tạo thêm tải, log spam và làm khó chẩn đoán. Tốt hơn là chặn bản lỗi, giữ logs/error và rollback/sửa config có kiểm soát.
+If V2 crashes due to a missing config, endless restarts will not conjure the config—they only generate load, log noise, and confusion. Halt the broken rollout, preserve logs/errors, and roll back or fix config cleanly.
 
-## 32. Cửa sổ quan sát so với startup time
+## 32. Monitor window vs. startup duration
 
-Giả sử image V2 có:
+Suppose image V2 takes:
 
 ~~~text
 Pull image:          20 s
@@ -829,32 +829,32 @@ Warm cache:          35 s
 Business readiness: +10 s
 ~~~
 
-Nếu `update-monitor=5s`, lỗi chỉ xuất hiện lúc warm cache có thể bị bỏ lỡ trong update window. Nhưng đặt `monitor=5m` cũng không tự giúp nếu bạn chỉ kiểm tra **process alive** mà không có app readiness/SLO signal.
+With `update-monitor=5s`, crashes during cache warmup fall outside the update window. Yet raising `monitor=5m` helps little if you check only **process alive** without application readiness or SLO signals.
 
-### Thiết kế theo thời gian thực tế
+### Timing design steps
 
-1. Đo startup distributions trên staging/production-like nodes.
-2. Phân biệt pull/scheduling time với app initialization.
-3. Đặt healthcheck start period/interval/retries hợp lý để tránh false positives.
-4. Đặt `update-monitor` đủ để các failure modes **có thể quan sát qua task lifecycle** xảy ra.
-5. Chạy external canary/synthetic probe cho nghiệp vụ, timeout/latency/5xx.
-6. Không tăng `max-failure-ratio` như một cách che startup lỗi đã biết.
+1. Measure startup distributions on staging or production-like nodes.
+2. Separate pull/scheduling time from application initialization.
+3. Tune healthcheck `start-period`/interval/retries to avoid false positives.
+4. Set `update-monitor` long enough to catch **task-lifecycle-visible** startup failures.
+5. Run external canary/synthetic probes for business logic, timeouts, latency, and 5xxs.
+6. Never raise `max-failure-ratio` just to mask known startup errors.
 
-**Lưu ý:** Thời gian trong bảng chỉ là ví dụ; mỗi app khác nhau, và `monitor` không thay thế mọi bước canary gating.
+**Note:** timings above are purely illustrative; every app differs, and `monitor` never replaces canary gating.
 
-## 33. Khi task ở `Pending`, `Rejected`, `Failed` hoặc `Shutdown`
+## 33. Interpreting `Pending`, `Rejected`, `Failed`, and `Shutdown` tasks
 
-| Trạng thái task | Cần đọc gì? | Điều không được suy |
+| Task state | What to inspect | What not to assume |
 | --- | --- | --- |
-| `Pending` | Scheduling/node resources, constraints, image, capacity. | Không tự coi là lỗi code V2. |
-| `Preparing`/`Starting` | Pull/setup/mount/startup progress. | Không tự coi là readiness thành công. |
-| `Running` | Process đã chạy; kiểm tra health/app. | Không tự cho rằng SLO đạt. |
-| `Rejected` | Lỗi node/daemon từ chối task, image/device/network. | Không mặc định chỉ cần tăng replicas. |
-| `Failed` | Exit/errors, health failure, runtime issues. | Không bỏ qua nếu update policy đã pause. |
-| `Shutdown` | Desired task bị stop trong update/scale/rollback. | Không coi mọi `Shutdown` là bất thường. |
-| `Orphaned` | Manager không còn chắc task status/có vấn đề node. | Cần đánh giá node availability và reconciliation. |
+| `Pending` | Scheduling/node resources, constraints, image, capacity. | Don't assume V2 code is broken. |
+| `Preparing`/`Starting` | Pull/setup/mount/startup progress. | Don't assume readiness succeeded. |
+| `Running` | Process is up; check health/app. | Don't assume SLOs pass. |
+| `Rejected` | Node/daemon rejected task: image/device/network. | Don't assume scaling up fixes it. |
+| `Failed` | Exit code/errors, health failure, runtime issues. | Don't ignore if update paused. |
+| `Shutdown` | Desired task stopped during update/scale/rollback. | Don't treat every `Shutdown` as an error. |
+| `Orphaned` | Manager lost track of task/node issue. | Check node availability and reconciliation. |
 
-### Bộ lệnh chẩn đoán cơ bản
+### Core diagnostic commands
 
 ~~~bash
 docker service ls
@@ -864,39 +864,39 @@ docker service inspect --format '{{json .UpdateStatus}}' my_api
 docker node ls
 ~~~
 
-**Không thử `docker service rm my_api` chỉ vì có failed tasks**. Xóa service là thao tác thay đổi hạ tầng, không phải cách khôi phục dữ liệu hoặc rollout.
+**Never run `docker service rm my_api` just because tasks failed.** Deleting a service destroys infrastructure rather than recovering rollouts or data.
 
-## 34. Tiêu chí thành công cần xác minh sau update/rollback
+## 34. Verification criteria after update or rollback
 
-| Phạm vi | Bằng chứng tối thiểu |
+| Scope | Minimum evidence |
 | --- | --- |
-| Desired spec | `docker service inspect` cho đúng image/digest/env/policy. |
-| Tasks | `docker service ps --no-trunc` có expected replicas Running, không còn unexpected failures. |
-| Update controller | `.UpdateStatus.State` đã kết thúc/rollback đúng và message nhất quán. |
-| Networking | Synthetic probe qua đúng published endpoint/ingress. |
-| Application | Key business transaction và response schema đúng. |
-| Data | DB schema tương thích, không có dữ liệu mất/hỏng do side effects. |
-| Observability | Logs/metrics đủ cho điều tra, không lộ secrets. |
-| Deployment record | CI/source-of-truth phản ánh artifact hiện thực, không tự deploy lại bản lỗi. |
+| Desired spec | `docker service inspect` shows intended image/digest/env/policy. |
+| Tasks | `docker service ps --no-trunc` shows expected Running replicas without unexpected failures. |
+| Update controller | `.UpdateStatus.State` completed/rolled back cleanly with consistent message. |
+| Networking | Synthetic probes succeed through published endpoint/ingress. |
+| Application | Core business transactions and response schemas pass. |
+| Data | DB schema compatible; zero corruption or lost records from side effects. |
+| Observability | Logs/metrics sufficient for investigation without leaking secrets. |
+| Deployment record | CI/source-of-truth matches live artifact, preventing re-deploy of failed build. |
 
-**`docker service ls` hiển thị `3/3` là cần nhưng không đủ**. Nó chỉ chứng minh 3 replicas theo trạng thái task, không chứng minh business request 100% thành công.
+**`docker service ls` showing `3/3` is necessary but insufficient.** It confirms task count only, not 100% business request success.
 
-## 35. Lab A — môi trường an toàn và điều kiện trước khi chạy
+## 35. Lab A — Safe environment and prerequisites
 
-Mục tiêu: tạo **một replicated service vô trạng thái** trên **Swarm một node riêng để thực hành**, cập nhật một biến môi trường, cố tình làm task mới exit 42, quan sát update failure và **automatic rollback**.
+Goal: create a **stateless replicated service** on a **dedicated single-node Swarm**, update an environment variable, force the new task to exit 42, and observe update failure plus **automatic rollback**.
 
-### An toàn trước khi bắt đầu
+### Safety before starting
 
-- Chỉ dùng Docker Engine/VM/test daemon **mà bạn có toàn quyền quản trị và không chứa workload quan trọng**.
-- Không chạy các lệnh thay đổi Swarm nếu Docker CLI đang trỏ đến production/shared cluster.
-- Lab cần Swarm manager. Swarm mode service commands không hoạt động trên daemon chưa tham gia Swarm hoặc trên worker không có quyền manager.
-- Image `alpine:3.21` phải pull được hoặc đã ở local image cache của node lab.
-- Không dùng volumes, secrets, host bind mounts, published ports, Docker socket hoặc privileged containers.
-- Không chạy `docker swarm leave --force` để “dọn lab” nếu Engine đã nằm trong Swarm trước khi bài bắt đầu.
-- Tên `sw006-demo` phải chưa thuộc service khác; nếu đã có thì chọn tên khác và thay nhất quán.
-- Các lệnh CLI Bash phía dưới dùng cú pháp **Bash/Zsh/WSL**. Trên PowerShell native, viết từng lệnh một dòng và điều chỉnh shell quoting; không chép nguyên dấu `\` của Bash.
+- Use only a Docker Engine/VM/test daemon **you fully administer with zero critical workloads**.
+- Never run Swarm-mutating commands if Docker CLI points to a production or shared cluster.
+- Lab requires a Swarm manager. Swarm service commands fail on non-Swarm daemons or worker endpoints.
+- `alpine:3.21` must be pullable or already in the lab node's local image cache.
+- Zero volumes, secrets, host bind mounts, published ports, Docker sockets, or privileged containers.
+- Never run `docker swarm leave --force` for “cleanup” if the Engine already belonged to a Swarm prior to this lab.
+- Confirm `sw006-demo` is unused; if taken, pick another name and substitute consistently.
+- CLI examples below use **Bash/Zsh/WSL** syntax. On native PowerShell, write single-line commands with adjusted quoting instead of copying Bash `\` line continuations.
 
-### Preflight chỉ đọc
+### Read-only preflight
 
 ~~~bash
 docker context show
@@ -906,33 +906,33 @@ docker service ls
 docker image ls alpine
 ~~~
 
-Nếu `docker service ls` báo "not a swarm manager", **dừng lab thay đổi service**. Chỉ tiếp tục sau khi xác minh đây là Engine lab.
+If `docker service ls` reports `"not a swarm manager"`, **stop before mutating services**. Continue only after verifying you are on a dedicated lab Engine.
 
-### Khởi tạo Swarm nếu Engine lab hoàn toàn mới
+### Initialize Swarm if the lab Engine is brand new
 
-Trên một **Docker Engine lab riêng, chưa gia nhập Swarm**:
+On a **dedicated lab Docker Engine not yet in a Swarm**:
 
 ~~~bash
 docker swarm init
 docker node ls
 ~~~
 
-`docker swarm init` thay đổi trạng thái hạ tầng, do đó chỉ chạy khi bạn **chủ động chuẩn bị VM/Engine thử nghiệm**. Nó có thể yêu cầu `--advertise-addr` nếu host nhiều NIC; dùng địa chỉ host lab **thực**, không bịa IP. Với Swarm đã có sẵn và được phép lab, bỏ qua init, nhưng phải có quyền manager và không có workload ngoài bài.
+`docker swarm init` alters infrastructure state, so run it only when **intentionally preparing a test VM/Engine**. Multi-NIC hosts may ask for `--advertise-addr`; supply the **real** lab host IP, never an invented one. On an already-initialized authorized lab Swarm, skip `init`, ensuring manager permissions and zero unrelated workloads.
 
-### Swarm một node và giới hạn diễn giải
+### Single-node Swarm interpretation limits
 
-Swarm manager có thể chạy các tasks ngay trên manager node nếu node ở trạng thái Active/eligible. Bạn vẫn quan sát được update/rollback lifecycle, nhưng **không mô phỏng** đầy đủ:
+A Swarm manager can run tasks on itself if `Active`/eligible. You will see authentic update/rollback controller behavior, yet **this does not simulate**:
 
-- Image pull phân tán qua nhiều nodes.
-- Node failure, quorum của nhiều managers.
-- Network partition hoặc overlay multi-host.
-- Placement availability và HA của cluster thật.
+- Distributed image pulls across multiple nodes.
+- Node failures or multi-manager quorum.
+- Network partitions or multi-host overlays.
+- True cluster placement availability and HA.
 
-Vì vậy lab là **bài thực hành về update controller**, không phải test đầy đủ Swarm HA.
+Treat this lab as an **update controller exercise**, not full Swarm HA testing.
 
-## 36. Lab B — tạo service với update/rollback policy rõ ràng
+## 36. Lab B — Creating a service with explicit update/rollback policies
 
-Trong Bash/Zsh/WSL, sau preflight:
+In Bash/Zsh/WSL, after preflight:
 
 ~~~bash
 docker service create \
@@ -960,7 +960,7 @@ docker service create \
   sh -c 'if [ "$LAB_FAIL" = "1" ]; then echo "intentional_failure"; exit 42; fi; echo "started:$LAB_LABEL"; exec sleep 3600'
 ~~~
 
-### Service chạy gì?
+### What does the service run?
 
 ~~~sh
 if [ "$LAB_FAIL" = "1" ]; then
@@ -972,21 +972,21 @@ echo "started:$LAB_LABEL"
 exec sleep 3600
 ~~~
 
-Đây là nội dung logic truyền cho `sh -c` trong service. Khi `LAB_FAIL=0`, task in một dòng khởi động và chạy `sleep`. Khi `LAB_FAIL=1`, task **thoát mã 42** trước khi chạy sleep. Không truy cập hệ thống ngoài hay ghi dữ liệu vào host.
+This script runs inside `sh -c`. When `LAB_FAIL=0`, tasks print a startup line and run `sleep`. When `LAB_FAIL=1`, tasks **exit 42** before sleeping. Nothing touches external systems or host storage.
 
-### Vì sao chọn các policy trên?
+### Why these policy settings?
 
-- `3 replicas` đủ để thấy update thay từng task.
-- `parallelism=1` giúp dễ đọc task history.
-- `delay=2s` chỉ là khoảng cách lab; production cần sizing riêng.
-- `monitor=10s` đủ cho lỗi start ngay của ví dụ.
-- `max-failure-ratio=0` yêu cầu phát hiện thất bại ngay.
-- `failure-action=rollback` yêu cầu tự quay về spec trước.
-- `restart-condition=none` tránh retry loop làm nhiễu minh họa; **không phải khuyến nghị mặc định cho production service liên tục**.
-- `json-file` giúp `docker service logs` hoạt động trong lab; `2m×2` giới hạn log local.
-- Task có thể chạy đến 3600 giây nếu không dọn; sau lab cần `docker service rm sw006-demo`, không để lại process không cần.
+- `3 replicas` clearly shows batch-by-batch task replacement.
+- `parallelism=1` keeps task history easy to read.
+- `delay=2s` speeds up the lab; size production delays properly.
+- `monitor=10s` catches immediate startup exits.
+- `max-failure-ratio=0` triggers failure handling on the first failed task.
+- `failure-action=rollback` requests automatic spec reversion.
+- `restart-condition=none` avoids retry loops cluttering the demo; **not a default recommendation for continuous production services**.
+- `json-file` enables `docker service logs` in the lab; `2m×2` caps local log usage.
+- Tasks sleep up to 3600 seconds unless removed; clean up afterward with `docker service rm sw006-demo` to avoid lingering processes.
 
-## 37. Lab C — đọc policy và trạng thái đầu tiên
+## 37. Lab C — Inspecting initial policy and state
 
 ~~~bash
 docker service ls
@@ -998,37 +998,37 @@ docker service ps --no-trunc sw006-demo
 docker service logs --tail 20 sw006-demo
 ~~~
 
-Kỳ vọng:
+Expected:
 
-- Replicated service có `3/3` tasks đang Running **sau khi scheduling/startup hoàn tất**.
-- `UpdateConfig` có `Parallelism=1`, `Delay` khoảng 2 giây, `FailureAction=rollback`, `MaxFailureRatio=0`.
-- `RollbackConfig` có policy độc lập.
-- `Env` chứa `LAB_FAIL=0` và `LAB_LABEL=v1`.
-- Logs in `started:v1` cho những tasks đã khởi động.
+- Replicated service reaches `3/3` Running tasks **after scheduling/startup completes**.
+- `UpdateConfig` shows `Parallelism=1`, `Delay` ~2s, `FailureAction=rollback`, `MaxFailureRatio=0`.
+- `RollbackConfig` shows its independent policy.
+- `Env` contains `LAB_FAIL=0` and `LAB_LABEL=v1`.
+- Logs print `started:v1` for started tasks.
 
-**Không dựa vào output JSON tuyệt đối giống ví dụ**: duration trong Engine API thường là số nanoseconds và field ordering khác theo version. Một số fields có thể bị lược trong output nếu zero/default.
+**Do not expect literal JSON formatting identical to examples**: Engine API durations often print in nanoseconds, field order varies by version, and zero/default fields may be omitted.
 
-### Phân biệt service và task
+### Separating service and tasks
 
 ~~~text
 Service name: sw006-demo
 Replicated slots: sw006-demo.1, sw006-demo.2, sw006-demo.3
-Task IDs: các ID mới được tạo khi update
+Task IDs: fresh IDs generated on each update
 ~~~
 
-Để xem task IDs đầy đủ và error messages, dùng `docker service ps --no-trunc` thay vì đoán tên container rồi `docker exec` vào manager node.
+Use `docker service ps --no-trunc` to inspect full task IDs and error messages rather than guessing container names and running `docker exec` on the manager.
 
-## 38. Lab D — rolling update thành công với thay đổi nhỏ
+## 38. Lab D — Successful rolling update with a small change
 
-Chỉ đổi biến nhãn, không thay image/command:
+Change only the label variable without changing image or command:
 
 ~~~bash
 docker service update --env-add LAB_LABEL=v2 sw006-demo
 ~~~
 
-**Lưu ý:** Swarm hỗ trợ `--env-add` để thêm hoặc cập nhật biến môi trường của service; thay `LAB_LABEL` làm **task template thay đổi**, nên các tasks được thay thế theo update policy đã cấu hình.
+**Note:** `--env-add` adds or updates service environment variables; changing `LAB_LABEL` **alters the task template**, causing Swarm to replace tasks per the configured update policy.
 
-### Đọc kết quả
+### Read the results
 
 ~~~bash
 docker service inspect --format '{{json .UpdateStatus}}' sw006-demo
@@ -1037,33 +1037,33 @@ docker service ps --no-trunc sw006-demo
 docker service logs --tail 30 sw006-demo
 ~~~
 
-Khi rollout kết thúc, kỳ vọng:
+Once rollout completes, expect:
 
-- UpdateStatus tiến tới trạng thái hoàn tất.
-- `LAB_LABEL=v2` xuất hiện trong service spec.
-- Tasks mới in `started:v2`.
-- Tasks V1 có thể xuất hiện là `Shutdown` trong task history.
+- `UpdateStatus` reaches `completed`.
+- `LAB_LABEL=v2` appears in the service spec.
+- New tasks log `started:v2`.
+- V1 tasks appear as `Shutdown` in task history.
 
-**Vì sao thay env được xem là phiên bản mới?** Đây là thay đổi service spec mô phỏng deployment; trong production, một update thường thay image digest và có thể thay config/secrets. Dùng env giúp lab không phải build/push một image thứ hai.
+**Why treat an env change as a new release?** Modifying the service spec simulates deployment; production updates normally change the image digest and possibly configs/secrets. Using an env var avoids building/pushing a second lab image.
 
-## 39. Lab E — gây lỗi task có chủ đích để quan sát auto-rollback
+## 39. Lab E — Injecting a deliberate task failure to observe auto-rollback
 
-Chỉ khi `LAB_FAIL=0` và `LAB_LABEL=v2` đã được xác nhận:
+Run only once `LAB_FAIL=0` and `LAB_LABEL=v2` are confirmed:
 
 ~~~bash
 docker service update --env-add LAB_FAIL=1 sw006-demo
 ~~~
 
-Lệnh yêu cầu Swarm tạo tasks mới với `LAB_FAIL=1`. Mỗi task mới sẽ:
+This asks Swarm to launch new tasks with `LAB_FAIL=1`. Each new task will:
 
-1. Start shell script.
-2. In `intentional_failure`.
-3. `exit 42`.
-4. Được update controller ghi nhận là failure theo policy đã cấu hình.
+1. Start the shell script.
+2. Print `intentional_failure`.
+3. Run `exit 42`.
+4. Be counted as an update failure by the update controller per policy.
 
-Vì `--update-max-failure-ratio=0` và `--update-failure-action=rollback`, Swarm được cấu hình **tự động quay lại service spec trước** khi phát hiện update failure. Ở đây previous spec là lần update thành công có `LAB_LABEL=v2` và `LAB_FAIL=0`.
+Because `--update-max-failure-ratio=0` and `--update-failure-action=rollback`, Swarm is configured to **automatically revert to the previous service spec** upon detecting update failure—here, the successful update with `LAB_LABEL=v2` and `LAB_FAIL=0`.
 
-### Điều cần quan sát, không đoán
+### Observe, never guess
 
 ~~~bash
 docker service inspect --format '{{json .UpdateStatus}}' sw006-demo
@@ -1072,17 +1072,17 @@ docker service ls
 docker service logs --tail 40 sw006-demo
 ~~~
 
-Bạn có thể thấy:
+Expected sequence:
 
 ~~~text
 UpdateStatus.State: rollback_started -> rollback_completed
-Task mới lỗi:       Failed / non-zero exit code 42
-Task sau rollback:  Running, service env LAB_FAIL=0
+Failed new task:    Failed / non-zero exit code 42
+Post-rollback task: Running, service env LAB_FAIL=0
 ~~~
 
-Đây là **kỳ vọng khi Engine thực thi đúng policy và lỗi task được ghi nhận**; không phải output thực đã chạy trong bài học. Swarm có thể hiển thị trạng thái trung gian khác hoặc task history bị giới hạn.
+This represents **expected behavior when the Engine executes the policy and records the failure**—not live captured output. Intermediate states or history limits may vary slightly.
 
-### Xác minh sau rollback
+### Verify after rollback
 
 ~~~bash
 docker service inspect \
@@ -1096,24 +1096,24 @@ docker service inspect \
 docker service ps --no-trunc sw006-demo
 ~~~
 
-Tiêu chí quan trọng:
+Pass criteria:
 
-- Desired env đã được đưa về `LAB_FAIL=0`.
-- Các tasks tốt thay thế các tasks đã fail theo rollback.
-- Service quay lại desired replica count; không còn task đang failed trong **desired running tasks**.
+- Desired env has reverted to `LAB_FAIL=0`.
+- Healthy tasks replace failed tasks via rollback.
+- Service returns to desired replica count with zero failed tasks among **desired running tasks**.
 
-Các failed tasks cũ có thể vẫn hiện trong `docker service ps` dưới dạng **lịch sử**; không cần xóa thủ công task entries. Nếu `rollback_paused` hoặc replicas thiếu, **không báo lab PASS**; chuyển sang bảng troubleshooting.
+Old failed tasks remain in `docker service ps` as **history**; do not try removing task entries manually. If `rollback_paused` appears or replicas stay short, **do not mark the lab PASS**; consult the troubleshooting table.
 
-## 40. Lab F — phân biệt auto-rollback với pause
+## 40. Lab F — Contrasting auto-rollback with `pause`
 
-*Phần này tùy chọn*, chỉ thử trên service lab `sw006-demo` sau khi bước auto-rollback đã ổn định. Trước hết đổi **policy**, không đổi image:
+*Optional step*, run only on lab service `sw006-demo` after auto-rollback stabilizes. First change the **policy** without touching the image:
 
 ~~~bash
 docker service update --update-failure-action pause sw006-demo
 docker service inspect --format '{{json .Spec.UpdateConfig}}' sw006-demo
 ~~~
 
-Khi policy đã được xác nhận, tạo lỗi lần nữa:
+Once the policy update is confirmed, trigger the failure again:
 
 ~~~bash
 docker service update --env-add LAB_FAIL=1 sw006-demo
@@ -1121,11 +1121,11 @@ docker service inspect --format '{{json .UpdateStatus}}' sw006-demo
 docker service ps --no-trunc sw006-demo
 ~~~
 
-Với `pause`, update controller có thể dừng rollout sau failure, **không tự trở lại spec an toàn**. Service có thể đang ở trạng thái **trộn tasks** hoặc thiếu replicas.
+With `pause`, the update controller halts rollout after the failure **without reverting to the safe spec**. The service may hold **mixed tasks** or sit short of replicas.
 
-### Quyết định của người vận hành
+### Operator decision
 
-Trong lab, mục tiêu là phục hồi về previous safe spec:
+In this lab, recover to the previous safe spec:
 
 ~~~bash
 docker service rollback sw006-demo
@@ -1134,27 +1134,27 @@ docker service inspect --format '{{json .Spec.TaskTemplate.ContainerSpec.Env}}' 
 docker service ps --no-trunc sw006-demo
 ~~~
 
-Nếu rollback hoàn tất, `LAB_FAIL` trở về `0` theo spec trước đó. **Không chỉ chạy lại `docker service update sw006-demo` khi nguyên nhân crash chưa sửa**, vì thao tác đó có thể tiếp tục bản lỗi.
+Once rollback completes, `LAB_FAIL` returns to `0` per the prior spec. **Never re-run `docker service update sw006-demo` blindly before fixing the crash root cause**, as it simply resumes the broken release.
 
-**Cẩn thận với previous spec:** Nếu bạn thực hiện nhiều update chính sách hoặc thay image giữa các bước, previous spec có thể khác chuỗi ví dụ. **Inspect `.PreviousSpec` và `.Spec` thật** trước khi rollback. Trên production, cần lưu release specs/digests theo CI artifact.
+**Watch `.PreviousSpec` carefully:** after multiple policy updates or image edits, `.PreviousSpec` may differ from this exact lab sequence. **Always inspect `.PreviousSpec` and `.Spec`** before triggering rollback. In production, store release specs/digests in CI artifacts.
 
-## 41. Lab G — manual rollback của một update đã thành công
+## 41. Lab G — Manual rollback of a successful update
 
-Thực hành này minh họa rollback không nhất thiết đợi có task failure. Khi service lab **đang ổn định và `LAB_FAIL=0`**, hãy lấy baseline:
+This step shows rollback doesn't require a task crash. While the lab service is **stable with `LAB_FAIL=0`**, record the baseline:
 
 ~~~bash
 docker service inspect --format '{{json .Spec.TaskTemplate.ContainerSpec.Env}}' sw006-demo
 docker service ps --no-trunc sw006-demo
 ~~~
 
-Thay nhãn sang giá trị mới:
+Update the label to a new value:
 
 ~~~bash
 docker service update --env-add LAB_LABEL=v3 sw006-demo
 docker service inspect --format '{{json .UpdateStatus}}' sw006-demo
 ~~~
 
-Sau khi update thành công và bạn xác nhận previous safe spec là version mình muốn quay lại, yêu cầu manual rollback:
+After the update completes and you verify the previous safe spec is the target you want back, trigger a manual rollback:
 
 ~~~bash
 docker service rollback sw006-demo
@@ -1162,17 +1162,17 @@ docker service inspect --format '{{json .UpdateStatus}}' sw006-demo
 docker service inspect --format '{{json .Spec.TaskTemplate.ContainerSpec.Env}}' sw006-demo
 ~~~
 
-**Điều cần hiểu:**
+**Key points:**
 
-- Rollback là một **lần chuyển service spec**, có thể thay tasks theo rollback config.
-- Việc chọn version quay lại dựa trên **previous service specification thực tế**, không mặc định `LAB_LABEL=v2` nếu trước đó đã làm nhiều thao tác.
-- Một update thành công vẫn có thể rollback khi canary/SLO ngoài Swarm phát hiện lỗi nghiệp vụ.
+- Rollback is a **service spec transition** that replaces tasks per rollback config.
+- The target version comes from the **actual previous service specification**, not necessarily `LAB_LABEL=v2` if intermediate updates occurred.
+- Even a technically successful update can be rolled back manually when external canaries/SLOs detect business bugs.
 
-Nếu không chắc previous spec hoặc thấy task failures, bỏ qua bước tùy chọn; giữ nguyên service để chẩn đoán read-only thay vì lặp thao tác thay đổi.
+If unsure about `.PreviousSpec` or seeing task failures, skip this optional step and inspect read-only rather than issuing repeated mutations.
 
-## 42. Lab H — dọn đúng service và Swarm lab
+## 42. Lab H — Cleaning up only your lab service and Swarm
 
-### Chỉ xóa service lab do chính bạn tạo
+### Delete only the lab service you created
 
 ~~~bash
 docker service inspect sw006-demo
@@ -1180,26 +1180,26 @@ docker service rm sw006-demo
 docker service ls
 ~~~
 
-**Không** chạy `docker service rm` trên service khác, không xóa images/volumes của cluster và không dùng `docker system prune` như bước cleanup.
+**Never** run `docker service rm` on other services, delete cluster images/volumes, or use `docker system prune` for cleanup.
 
-### Nếu bạn đã khởi tạo Swarm riêng cho lab
+### If you initialized a dedicated lab Swarm
 
-Một Swarm một node trên VM/Engine **dùng riêng, trống trước lab**, có thể được tắt/hủy theo chính sách môi trường học tập hoặc xóa VM test.
+A single-node Swarm on a **dedicated Engine/VM that was empty before the lab** may be shut down or destroyed per your learning environment policy.
 
-**Không chạy `docker swarm leave --force` trên một manager của cluster đang hoạt động** chỉ để “dọn”. Lệnh đó thay đổi membership/quorum/control plane và có thể ảnh hưởng tất cả services. Nếu lab sử dụng một manager được chia sẻ, chỉ xóa đúng service `sw006-demo` sau khi xác minh ownership; **giữ nguyên Swarm**.
+**Never run `docker swarm leave --force` on a manager of an active cluster** just to “clean up.” That alters membership/quorum/control plane and breaks all services. On a shared manager, remove strictly `sw006-demo` after verifying ownership and **leave the Swarm intact**.
 
-### Khi dọn xong phải còn gì?
+### Expected post-cleanup state
 
-- Không còn service `sw006-demo` hoặc tasks mới của nó.
-- Không có volume/bind mount/secret do lab tạo (lab không tạo những resource này).
-- Image `alpine:3.21` có thể ở cache và được dùng bởi workload khác; **không tự xóa**.
-- Docker Engine/Swarm membership của môi trường chia sẻ được giữ nguyên.
+- Zero `sw006-demo` services or active tasks remain.
+- Zero lab volumes, bind mounts, or secrets (the lab created none).
+- `alpine:3.21` may remain cached for other workloads; **do not delete it blindly**.
+- Shared Docker Engine/Swarm membership stays unchanged.
 
-## 43. Lab stack tùy chọn — policy declarative tương đương
+## 43. Optional stack lab — Declarative policy equivalent
 
-Nếu có một **Swarm test cluster/manager được cấp phép**, bạn có thể dùng một stack chỉ gồm service Alpine không có port/volume.
+With an **authorized Swarm test cluster/manager**, you can deploy a port-less, volume-less Alpine stack.
 
-Tạo file `stack.yml` trong một thư mục lab riêng:
+Create `stack.yml` in a dedicated lab folder:
 
 ~~~yaml
 version: "3.8"
@@ -1234,9 +1234,9 @@ services:
         max-file: "2"
 ~~~
 
-Đây là file **dành cho Docker stack deploy (legacy Compose v3 subset)**. Khi dùng `docker compose up`, đây không phải mô phỏng rolling update của Swarm.
+This file **targets `docker stack deploy` (legacy Compose v3 subset)**. Running `docker compose up` does not simulate Swarm rolling updates.
 
-### Triển khai và inspect
+### Deploy and inspect
 
 ~~~bash
 docker stack deploy -c stack.yml sw006lab
@@ -1246,78 +1246,78 @@ docker service inspect --format '{{json .Spec.UpdateConfig}}' sw006lab_watcher
 docker service inspect --format '{{json .Spec.RollbackConfig}}' sw006lab_watcher
 ~~~
 
-### Cập nhật có kiểm soát
+### Controlled update
 
-Thay `command` từ `echo started` thành `echo updated` trong **cùng file** rồi:
+Change `command` from `echo started` to `echo updated` in the **same file**, then:
 
 ~~~bash
 docker stack deploy -c stack.yml sw006lab
 docker stack ps --no-trunc sw006lab
 ~~~
 
-Một thay đổi command làm service task template đổi và Swarm rollout theo policy. **Không chuyển ngay sang image không tồn tại để thử rollback**: lỗi pull/registry/manifest có thể xảy ra trước khi update controller tạo một task lỗi theo cách bạn muốn quan sát.
+Changing `command` alters the service task template, triggering a rolling update per policy. **Do not switch straight to a nonexistent image to test rollback**: pull/registry/manifest failures may reject tasks differently than an in-container runtime exit.
 
-### Cleanup riêng cho stack
+### Scoped stack cleanup
 
 ~~~bash
 docker stack rm sw006lab
 ~~~
 
-Đây là thao tác xóa **stack lab** và các services/resources thuộc phạm vi stack đó; chỉ chạy khi bạn đã xác minh stack `sw006lab` do mình vừa tạo và không chứa workload/dữ liệu khác. Vì các thao tác Swarm asynchronous, kiểm tra `docker stack ls`/`docker stack services` sau đó. **Không xóa nhầm một stack production có tên tương tự**.
+This removes the **lab stack** and its scoped services/resources; run only after verifying `sw006lab` is yours and holds no unrelated workloads/data. Because Swarm removal is asynchronous, verify via `docker stack ls`/`docker stack services`. **Never accidentally delete a similarly named production stack.**
 
-**Không chạy đồng thời** lab `sw006-demo` và stack `sw006lab` nếu đang ở máy yếu hoặc đang quan sát một trong hai, tránh lẫn task history/metrics.
+**Do not run** lab `sw006-demo` and stack `sw006lab` concurrently on low-resource hosts or when observing one cleanly, to avoid mixing task histories/metrics.
 
-## 44. Case study: rolling update bị pause nhưng service vẫn một phần chạy V2
+## 44. Case study: rolling update paused while part of the service runs V2
 
-### Bối cảnh
+### Context
 
-Service có 6 replicas, update `parallelism=2` và `failure_action=pause`. Batch đầu có một task V2 lên `RUNNING`, task còn lại crash trong monitor window. Controller dừng rollout.
+A 6-replica service updates with `parallelism=2` and `failure_action=pause`. In the first batch, one V2 task reaches `RUNNING`, while the other crashes inside the monitor window. The controller pauses rollout.
 
 ~~~text
-Một lát sau khi pause:
+Shortly after pause:
   V1 V1 V1 V1 V2 FAILED(V2)
-                 ^ phiên bản mới đã có mặt một phần
+                 ^ new version is partially live
 ~~~
 
-**Điểm dễ hiểu sai:** “Update paused” không phải “Swarm tự phục hồi V1 cho mọi slot”.
+**Common misunderstanding:** “Update paused” does not mean “Swarm reverted all slots to V1.”
 
-### Hành động đúng
+### Proper actions
 
-1. Inspect `UpdateStatus`, `docker service ps --no-trunc` và task error.
-2. Xác định V2 có đang xử lý traffic/ghi DB/queue không.
-3. Nếu lỗi là missing config/image và chưa có data side effects, cân nhắc `docker service rollback`.
-4. Nếu V2 đã ghi dữ liệu format mới, đánh giá compatibility/backup trước rollback.
-5. Nếu muốn fix-forward, sửa artifact/config rồi lên kế hoạch tiếp tục update có canary.
+1. Inspect `UpdateStatus`, `docker service ps --no-trunc`, and task errors.
+2. Determine whether V2 is serving traffic or writing to DBs/queues.
+3. If the fault is a missing config/image with no data side effects, consider `docker service rollback`.
+4. If V2 already wrote new-format data, assess compatibility/backups before rolling back.
+5. If fixing forward, fix the artifact/config and run a canary-checked update.
 
-**Không dùng `docker service update SERVICE` để resume mù quáng** khi service có thể đã chứa một bản V2 gây lỗi. Resume hợp lý chỉ sau khi xác định nguyên nhân và fix.
+**Never run `docker service update SERVICE` to resume blindly** while a faulty V2 instance may already be running. Resume only after confirming root cause and fix.
 
-## 45. Case study: auto-rollback báo hoàn tất nhưng web 5xx tăng
+## 45. Case study: auto-rollback reports completed, yet HTTP 5xx spikes
 
-V2 có bug logic nghiệp vụ: process không crash, `/health` luôn 200 nhưng một phần API trả 500 cho dữ liệu thật. Swarm nhận tasks `RUNNING` và rollout xong; lỗi chỉ được dashboard SLO phát hiện sau đó.
+V2 ships a business-logic bug: the process doesn't crash and `/health` returns 200, yet an API route returns 500 on real payloads. Swarm sees `RUNNING` tasks and finishes rollout; SLO dashboards detect the failure later.
 
-**Vì sao policy không bắt lỗi?** Update failure monitor quan sát failures của tasks theo lifecycle; nó không tự phân tích toàn bộ HTTP/DB/business metrics.
+**Why didn't the policy catch it?** The update monitor watches task-lifecycle failures; it cannot evaluate every HTTP, DB, or business metric.
 
-### Biện pháp
+### Safeguards
 
-- Dùng synthetic canary/request thử với dữ liệu đủ đại diện.
-- Tăng dần traffic theo ingress/proxy nếu hạ tầng hỗ trợ.
-- Phát cảnh báo 5xx/p95 và có người/automation có quyền thực hiện manual rollback.
-- Giữ image V1 và schema tương thích để rollback thực sự phục hồi.
-- Sau rollback, kiểm tra **HTTP requests**, không chỉ `UpdateStatus=rollback_completed`.
+- Run synthetic canary requests using representative payloads.
+- Shift traffic gradually at ingress/proxies if supported.
+- Alert on 5xx/p95 spikes with authorized operators or automation ready to trigger manual rollback.
+- Retain the V1 image and compatible schemas so rollback truly restores service.
+- After rollback, verify **real HTTP requests**, not solely `UpdateStatus=rollback_completed`.
 
-**Bài học:** Rolling update là **công cụ điều phối task**; canary release là **quy trình đánh giá chất lượng qua traffic thực**.
+**Lesson:** Rolling updates are a **task orchestration mechanism**; canary releases are a **traffic-driven quality verification process**.
 
-## 46. Case study: `start-first` khiến task mới không được schedule
+## 46. Case study: `start-first` prevents new tasks from scheduling
 
-Service có một replica, chiếm gần hết memory reservation khả dụng của node. Operator bật `start-first` để tránh downtime. Task mới cần memory reservation bổ sung nhưng node không còn capacity.
+A single-replica service consumes nearly all reserved memory available on a node. An operator enables `start-first` to avoid downtime. The new task requires extra memory reservation, yet the node lacks spare capacity.
 
-Kết quả:
+Result:
 
-- Task V1 vẫn running.
-- Task V2 có thể ở Pending hoặc Rejected.
-- Update không tiến triển như kỳ vọng, có thể bị lỗi theo tình huống.
+- V1 task remains running.
+- V2 task stays `Pending` or `Rejected`.
+- Update stalls and may fail per policy.
 
-### Chẩn đoán
+### Diagnostics
 
 ~~~bash
 docker service ps --no-trunc SERVICE_NAME
@@ -1325,323 +1325,322 @@ docker service inspect --pretty SERVICE_NAME
 docker node ls
 ~~~
 
-Xem resource reservations, constraints và khả năng schedule. Nếu service publish host-mode fixed port, còn phải kiểm tra tranh chấp port.
+Inspect resource reservations, constraints, and scheduling headroom. If using host-mode fixed ports, also check port contention.
 
-### Lựa chọn
+### Options
 
-1. Tăng capacity/headroom trước release.
-2. Giảm resource requests nếu đã capacity-tested, không hy sinh ứng dụng để giảm con số.
-3. Cân nhắc `stop-first` khi downtime được chấp nhận và có maintenance plan.
-4. Thiết kế nhiều replicas/nodes và external LB nếu cần availability.
+1. Add node capacity/headroom before releasing.
+2. Tune resource requests if capacity-tested—never shrink numbers blindly at the cost of OOMs.
+3. Consider `stop-first` when brief downtime is acceptable under a maintenance plan.
+4. Scale across multiple replicas/nodes behind an external LB if high availability is required.
 
-**Bài học:** `start-first` là một **điều kiện thực thi**, không phải một câu thần chú bảo đảm zero downtime.
+**Lesson:** `start-first` is an **execution scheduling rule**, not a magic zero-downtime guarantee.
 
-## 47. Case study: rollback V1 fail vì migration đã thay schema
+## 47. Case study: V1 rollback fails because a migration altered the schema
 
-Trước release, team chạy migration **đổi tên/xóa một cột** mà V1 vẫn cần. Sau đó V2 deploy bị lỗi, Swarm tự rollback tasks về image V1.
+Before release, the team runs a migration **renaming/dropping a column** V1 still queries. V2 then fails deployment, and Swarm auto-rolls back tasks to image V1.
 
-V1 process vẫn có thể start nhưng database queries bắt đầu lỗi vì schema cũ không còn.
+V1 starts, yet database queries fail immediately because the old schema is gone.
 
-### Nguyên nhân gốc
+### Root causes
 
-- Rollback engine chỉ khôi phục service spec, không khôi phục DB schema và records.
-- Auto-rollback trigger dựa vào task failures, không hiểu data compatibility.
-- Migration không được thiết kế theo expand/contract, không có rollback window.
+- The rollback engine restores only the service spec, not DB schemas or records.
+- Auto-rollback triggers on task failures without understanding data compatibility.
+- The migration skipped expand/contract, leaving zero safe rollback window.
 
-### Hướng thiết kế
+### Design solution
 
-- Thực hiện schema **expand** tương thích V1 trước rollout V2.
-- Có feature flag/dual-write/dual-read khi thay data format cần chuyển tiếp.
-- Chỉ contract schema sau khi version mới ổn định và đóng cửa sổ rollback V1.
-- Dùng DB-native backups/restore/snapshot phù hợp và xác minh nhất quán.
-- Có migration owner và quyết định cụ thể khi rollback không còn an toàn.
+- Execute backward-compatible schema **expand** steps before V2 rollout.
+- Use feature flags or dual-write/dual-read during transitional format changes.
+- Run schema **contract** only after the new version stabilizes and the V1 rollback window closes.
+- Maintain DB-native backups/snapshots/restore plans and verify consistency.
+- Assign a migration owner with explicit rules when rollback is no longer safe.
 
-**Không tự chạy down-migration để “đưa DB về V1”** nếu nó làm mất những records mới đã được xử lý hợp lệ.
+**Never run ad-hoc down-migrations to “force DB back to V1”** if doing so destroys valid newly committed records.
 
-## 48. Case study: CI tự deploy lại V2 sau auto-rollback
+## 48. Case study: CI re-deploys V2 right after auto-rollback
 
-Pipeline có:
+Pipeline sequence:
 
 ~~~text
 Step 1: docker stack deploy -c stack.yml prod
-Step 2: thấy job kết thúc, ghi release success
-Step 3: reconcile từ Git định kỳ -> deploy lại stack.yml (vẫn dùng V2)
+Step 2: sees CLI exit 0, marks release succeeded
+Step 3: periodic Git reconciler -> re-deploys stack.yml (still pointing to V2)
 ~~~
 
-Khi V2 crash, Swarm tự rollback service về V1. Nhưng `stack.yml` trong Git **vẫn tham chiếu V2**. Reconciler/CI deploy lại file và V2 tiếp tục lỗi.
+When V2 crashes, Swarm auto-rolls back to V1. Yet `stack.yml` in Git **still specifies V2**. The reconciler/CI re-applies the file and re-breaks production.
 
-### Giải pháp
+### Fix
 
-1. Chỉ báo CI thành công sau khi kiểm tra service update status **và** application health/SLO.
-2. Nếu rollback, đánh dấu release **failed/reverted**, ngăn automation phát lại artifact lỗi.
-3. Cập nhật nguồn cấu hình declarative về digest an toàn hoặc sửa bản V2 theo quy trình.
-4. Theo dõi event "rollback_completed" nhưng không coi đó là success của V2.
-5. Hệ thống deploy phải có release IDs và kết nối service spec/digest/metrics.
+1. Report CI release success only after verifying service update status **and** application health/SLOs.
+2. On rollback, mark the release **failed/reverted** and pause automated re-deploys of the failing artifact.
+3. Update the declarative source of truth back to the safe digest or ship a fixed V2 via proper workflow.
+4. Monitor `"rollback_completed"` events instead of mistaking them for V2 success.
+5. Link release IDs across CI, service specs, digests, and metrics.
 
-**Bài học:** Một rollout thất bại cần được phản ánh trong cả **Swarm runtime state** và **pipeline/source-of-truth**, nếu không lỗi sẽ tự tái diễn.
+**Lesson:** A failed rollout must update both **Swarm runtime state** and **pipeline/source-of-truth**, otherwise failures loop endlessly.
 
-## 49. Case study: update trên nhiều nodes thất bại vì image registry
+## 49. Case study: multi-node update fails on image registry access
 
-Service V2 được build từ laptop, tag image tồn tại local trên manager nhưng chưa push lên registry mà workers đọc được. Một số tasks chạy trên manager thành công; workers khác bị `Rejected` hoặc pull failure.
+V2 is built on a laptop, tagged locally on the manager, and never pushed to a registry reachable by workers. Tasks scheduled on the manager start cleanly; tasks scheduled on workers fail with `Rejected` or pull errors.
 
-### Vì sao
+### Why
 
-- Swarm không tự truyền toàn bộ local image từ manager tới mọi worker chỉ vì service name.
-- Image reference cần resolve/pull ở những nodes được scheduler chọn.
-- Registry auth, TLS, image platform và network connectivity là phụ thuộc của rollout/rollback.
+- Swarm never transfers local images automatically from managers to workers.
+- Every node chosen by the scheduler must resolve/pull the image reference independently.
+- Registry auth, TLS, image platform, and network reachability are hard rollout/rollback dependencies.
 
-### Khắc phục
+### Fix
 
-- Build/push image vào registry có quyền truy cập từ các nodes.
-- Pin digest/platform phù hợp, kiểm tra image availability/retention.
-- Dùng `--with-registry-auth` có kiểm soát nếu auth distribution được phép.
-- Đọc task errors đầy đủ từ `docker service ps --no-trunc`.
-- Không dùng `--force` lặp lại chỉ để “may ra image xuất hiện”.
+- Build/push images to a registry accessible from all eligible nodes.
+- Pin matching digests/platforms and verify image availability/retention.
+- Use `--with-registry-auth` intentionally when credential distribution is permitted.
+- Read full task errors from `docker service ps --no-trunc`.
+- Never spam `--force` hoping an image “magically appears.”
 
-**Đừng kết luận code V2 hỏng** nếu task chưa khởi động vì registry/image pull.
+**Never blame V2 application code** if tasks fail before starting due to registry/image pull errors.
 
-## 50. Bảng troubleshooting: update/rollback không như kỳ vọng
+## 50. Troubleshooting table: unexpected update/rollback behavior
 
-| Triệu chứng | Giả thuyết | Kiểm tra/biện pháp |
+| Symptom | Hypothesis | Check / action |
 | --- | --- | --- |
-| `docker service update` báo not a swarm manager | CLI nhắm daemon chưa ở Swarm/worker. | `docker context show`, `docker info`, xác định manager được phép. |
-| Service không thay tasks khi sửa parallelism | Chỉ đổi policy, không đổi task template. | Inspect spec; dùng `--force` chỉ khi thực sự muốn rolling restart. |
-| Update thay tất cả tasks cùng lúc | `parallelism=0` hoặc policy khác kỳ vọng. | Inspect `.Spec.UpdateConfig`. |
-| Update kéo dài hơn dự tính | Image pulls, monitor, delay, scheduling, resource limits. | Task states, node status, collector logs. |
-| Task mới `Pending` khi `start-first` | Không đủ headroom/reservation/placement. | Node resources, constraints và overlap. |
-| Task mới `Rejected` do bind port | Host-mode fixed port đang chiếm. | Published port mode, order/placement. |
-| Task `Rejected` do image pull | Registry auth/network/image digest/platform. | `service ps --no-trunc`, node diagnostics. |
-| UpdateStatus `paused` | Failure threshold bị vượt với action pause. | Task errors, chọn rollback/fix-forward; đừng resume mù. |
-| Auto-rollback không chạy | `failure_action` không phải rollback, lỗi ngoài monitor hoặc controller chưa ghi nhận failure. | Inspect update policy/window, task states. |
-| Auto-rollback bắt đầu nhưng không hoàn tất | V1 image/secret/storage không khả dụng hoặc rollback task fail. | `RollbackConfig`, `UpdateStatus`, `service ps`. |
-| `rollback_paused` | Rollback vượt failure threshold. | Đọc lỗi task, artifact/secret/placement, incident response. |
-| `continue` làm service mất nhiều replicas | Controller vẫn thay tasks dù thất bại. | Đánh giá lại policy; dừng rollout/phục hồi. |
-| `service ls` là 3/3 nhưng API 5xx | RUNNING khác app readiness. | Synthetic probe, latency, application logs. |
-| Healthcheck trả 200 nhưng DB lỗi | Probe không đủ sâu hoặc không bao phủ use case. | Thiết kế readiness/business probe riêng. |
-| Không thấy log từ `docker service logs` | Dùng driver ngoài `json-file`/`journald`. | Xem log backend/node-level logs. |
-| Task cũ không còn trong `service ps` | Task history limit/GC. | Dùng centralized logs/release events. |
-| Rollback V1 chạy nhưng query lỗi | Schema/data side effects không tương thích. | DB runbook, expand/contract, backup validation. |
-| V1 không pull được khi rollback | Artifact cũ đã bị xóa/credentials hết hạn. | Registry retention/auth check. |
-| CI deploy lại V2 sau rollback | Stack manifest/source-of-truth chưa cập nhật. | Release gate và reconcile workflow. |
-| Multi-node task khác nội dung dù cùng tag | Image resolution/caches/digest không nhất quán. | Pin digest và kiểm artifact trên nodes. |
-| Local volume trống sau reschedule | Dataset gắn node khác. | Storage driver, placement, data recovery plan. |
-| Scheduler chạy hai lần trong update | `start-first` overlap, không có leader lock. | Idempotency/leader election hoặc stop-first. |
-| Thời gian dừng task quá ngắn | Grace period không đủ, process không xử lý SIGTERM. | App shutdown path và `--stop-grace-period`. |
-| `docker compose up` không rollout theo update_config | Đó không phải Swarm service update controller. | Dùng `docker stack deploy`/`service update` trên Swarm. |
-| Stack deploy bỏ qua `build` | Legacy stack deploy không build image. | Prebuild/push image, triển khai digest. |
-| Manual rollback về spec không mong đợi | Previous spec đã đổi do nhiều updates. | Inspect current/previous spec; dùng versioned release artifacts. |
-| Rollback không sửa được dữ liệu đã ghi | Rollback chỉ đổi service spec/tasks. | Data recovery/compensation runbook. |
+| `docker service update` says not a swarm manager | CLI targeting non-Swarm daemon or worker. | `docker context show`, `docker info`; point to authorized manager. |
+| Changing parallelism doesn't replace tasks | Policy edited without changing task template. | Inspect spec; use `--force` only for intentional rolling restart. |
+| Update replaces all tasks at once | `parallelism=0` or unexpected policy. | Inspect `.Spec.UpdateConfig`. |
+| Update takes longer than expected | Image pulls, monitor, delay, scheduling, limits. | Check task states, node status, collector logs. |
+| New task `Pending` with `start-first` | Insufficient headroom/reservation/placement. | Check node resources, constraints, overlap. |
+| New task `Rejected` on port bind | Host-mode fixed port occupied. | Check publish mode, order, placement. |
+| Task `Rejected` on image pull | Registry auth/network/digest/platform mismatch. | `service ps --no-trunc`, node diagnostics. |
+| `UpdateStatus` is `paused` | Failure threshold exceeded under `pause`. | Inspect task errors; roll back or fix forward; don't blind-resume. |
+| Auto-rollback didn't trigger | `failure_action` not rollback, failure outside monitor, or not recorded. | Inspect update policy/window and task states. |
+| Auto-rollback started yet won't finish | V1 image/secret/storage missing or rollback task fails. | `RollbackConfig`, `UpdateStatus`, `service ps`. |
+| `rollback_paused` | Rollback exceeded failure threshold. | Inspect task errors, artifacts/secrets/placement; run incident response. |
+| `continue` drops multiple replicas | Controller advances despite failing tasks. | Re-evaluate policy; halt rollout and recover. |
+| `service ls` shows `3/3` yet API 5xxs | `RUNNING` ≠ app readiness. | Synthetic probes, latency, app logs. |
+| Healthcheck returns 200 yet DB fails | Probe too shallow or skips key path. | Design meaningful readiness/business probes. |
+| No output from `docker service logs` | Driver other than `json-file`/`journald`. | Check logging backend or node-level logs. |
+| Old tasks missing from `service ps` | Task history limit/GC pruned them. | Check centralized logs and release events. |
+| V1 rollback starts yet DB queries fail | Incompatible schema/data side effects. | DB runbook, expand/contract, backup validation. |
+| V1 fails to pull during rollback | Old artifact purged or credentials expired. | Check registry retention and auth. |
+| CI re-deploys V2 after rollback | Stack manifest/source-of-truth not updated. | Release gates and reconciler controls. |
+| Multi-node tasks run mismatched images for same tag | Inconsistent tag resolution/caches/digests. | Pin digests and verify artifacts across nodes. |
+| Empty local volume after reschedule | Dataset bound to another node. | Storage driver, placement, data recovery plan. |
+| Scheduled job runs twice during update | `start-first` overlap without leader lock. | Add idempotency/leader election or use `stop-first`. |
+| Task killed too fast during stop | Short grace period or process ignores `SIGTERM`. | Fix app shutdown handling and `--stop-grace-period`. |
+| `docker compose up` ignores `update_config` | Not using the Swarm service update controller. | Use `docker stack deploy`/`service update` on Swarm. |
+| Stack deploy ignores `build` | Legacy stack deploy never builds images. | Prebuild/push images and deploy digests. |
+| Manual rollback reverts to unexpected spec | `.PreviousSpec` shifted across multiple updates. | Inspect current/previous specs; track versioned release artifacts. |
+| Rollback doesn't undo written data | Rollback reverts only service spec/tasks. | Execute data recovery/compensation runbook. |
 
-### Một chuỗi điều tra thực dụng
+### Practical investigation sequence
 
-1. **Ai?** Context, manager, service ID, deployment/release owner.
-2. **Cái gì?** `Spec`, `PreviousSpec`, image digest, env/config/secrets.
-3. **Trạng thái?** `UpdateStatus`, `service ps --no-trunc`, `service ls`.
-4. **Nguyên nhân?** Task error, logs, image registry, node resource, application.
-5. **Tác động?** SLO/traffic, DB/queue/external side effects, stateful storage.
-6. **Quyết định?** Pause, rollback, fix-forward, maintenance/incident action.
-7. **Xác minh?** Task convergence, synthetic traffic, data compatibility.
-8. **Hậu kiểm?** CI/source-of-truth, artifact retention, rollback drills và alerts.
+1. **Who?** Context, manager, service ID, deployment/release owner.
+2. **What?** `Spec`, `PreviousSpec`, image digest, env/configs/secrets.
+3. **Status?** `UpdateStatus`, `service ps --no-trunc`, `service ls`.
+4. **Why?** Task errors, logs, image registry, node resources, app code.
+5. **Impact?** SLO/traffic, DB/queue/external side effects, stateful storage.
+6. **Decision?** Pause, rollback, fix-forward, maintenance/incident action.
+7. **Verification?** Task convergence, synthetic traffic, data compatibility.
+8. **Postmortem?** CI/source-of-truth, artifact retention, rollback drills, alerts.
 
-## 51. Runbook production: trước, trong và sau rolling update
+## 51. Production runbook: before, during, and after a rolling update
 
-### Trước khi triển khai
+### Before deployment
 
-| Hoạt động | Câu hỏi kiểm tra |
+| Activity | Check question |
 | --- | --- |
-| Xác định scope | Đúng Swarm/context/manager/service/stack nào? |
-| Artifact | Image digest/platform đã test, đã push và giữ bản cũ? |
-| Capacity | Có tài nguyên cho `start-first` và replicas update song song không? |
-| Readiness | Healthcheck/synthetic transactions đủ phát hiện lỗi quan trọng không? |
-| Failure threshold | Đặt `parallelism`, `delay`, `monitor`, `max_failure_ratio` theo SLO? |
-| Rollback | Rollback policy rõ ràng, V1 pull được, secrets/configs còn tồn tại? |
-| Database | Schema tương thích cả V1/V2, migration có backup và owner? |
-| Observability | Task history, logs, metrics, error budget và alarms có sẵn? |
-| Authorization | Ai được phép rollout, pause, rollback, và thao tác node? |
+| Confirm scope | Exact Swarm, context, manager, service, and stack confirmed? |
+| Artifact | Image digest/platform tested, pushed, and old version retained? |
+| Capacity | Enough headroom for `start-first` and parallel task updates? |
+| Readiness | Healthchecks/synthetic transactions catch critical failures? |
+| Failure thresholds | `parallelism`, `delay`, `monitor`, `max_failure_ratio` aligned with SLO? |
+| Rollback | Rollback policy explicit, V1 pullable, old secrets/configs intact? |
+| Database | Schema compatible across V1/V2; migration backed up with clear owner? |
+| Observability | Task history, logs, metrics, error budgets, and alerts ready? |
+| Authorization | Who is approved to roll out, pause, roll back, and touch nodes? |
 
-### Trong rollout
+### During rollout
 
-1. Ghi release ID, image digest và timestamp deploy.
-2. Thực hiện một thay đổi service có chủ đích, tránh concurrent deployments.
-3. Xem `service ps --no-trunc` và `UpdateStatus` theo từng batch.
-4. Kiểm tra synthetic requests/metrics ở mức không gây tải bất thường.
-5. Khi threshold vượt, **dừng tăng phạm vi rollout** và đánh giá rollback/fix-forward.
-6. Nếu auto-rollback, **không liên tục deploy lại V2** từ CI.
-7. Không xóa task logs/volume/rollback image ngay khi sự cố xảy ra.
+1. Record release ID, image digest, and deployment timestamp.
+2. Execute one intentional service update; avoid concurrent deployments.
+3. Watch `service ps --no-trunc` and `UpdateStatus` across batches.
+4. Run synthetic checks/metrics gently without overloading the system.
+5. When thresholds trip, **halt expansion** and decide between rollback or fix-forward.
+6. On auto-rollback, **prevent CI from continuously re-deploying V2**.
+7. Preserve task logs, volumes, and rollback images during incidents.
 
-### Sau rollout hoặc rollback
+### After rollout or rollback
 
-1. Xác minh desired image/spec và replicas.
-2. Xác minh business transactions, dependency health, error rate và latency.
-3. Kiểm tra DB/queue side effects và dữ liệu khi có thay đổi version.
-4. Ghi lại kết quả của rollout, logs/digests/incident link.
-5. Cập nhật deployment manifest/source-of-truth.
-6. Dọn image/cache có chọn lọc theo retention/approval, **không xóa rollback artifact quá sớm**.
+1. Verify desired image/spec and replica counts.
+2. Verify business transactions, dependency health, error rates, and latency.
+3. Check DB/queue side effects and data integrity across versions.
+4. Record rollout outcome, logs/digests, and any incident links.
+5. Update deployment manifests/source of truth.
+6. Prune old images/caches selectively per retention/approval—**never purge rollback artifacts prematurely**.
 
-**Runbook này không tự thay thế quy trình change management của tổ chức.** Những lệnh thay đổi trên Swarm production phải có authorization, phạm vi và kế hoạch phục hồi.
+**This runbook does not replace your organization's change management process.** Production Swarm changes require authorization, clear scope, and recovery plans.
 
-## 52. Câu hỏi tự kiểm tra
+## 52. Self-check questions
 
-**Câu 1.** Vì sao rolling update của Swarm thường tạo task/container mới thay vì sửa nội dung container đang chạy?
+**Q1.** Why do Swarm rolling updates normally spawn new tasks/containers instead of modifying files inside a running container?
 
-*Gợi ý:* Service spec là desired state; tasks được thay để chạy task template mới.
+*Hint:* The service spec is desired state; tasks are replaced to run the new task template.
 
-**Câu 2.** `parallelism=0` nghĩa là an toàn nhất vì không thay task nào?
+**Q2.** Does `parallelism=0` mean safest because zero tasks change?
 
-*Gợi ý:* Không; nó cho phép cập nhật tất cả cùng lúc.
+*Hint:* No; it updates all tasks simultaneously.
 
-**Câu 3.** `update-delay=10s` có tự chờ endpoint `/ready` thành công không?
+**Q3.** Does `update-delay=10s` wait for `/ready` to pass?
 
-*Gợi ý:* Không. Đó là delay giữa batches, không phải readiness check.
+*Hint:* No. It is a delay between batches, not a readiness probe.
 
-**Câu 4.** Khi `failure_action=pause` và một task V2 thất bại, Swarm có tự khôi phục mọi task V1 không?
+**Q4.** With `failure_action=pause` and one failing V2 task, does Swarm automatically restore all slots to V1?
 
-*Gợi ý:* Không. Service có thể còn pha trộn V1/V2.
+*Hint:* No. The service may remain a mix of V1 and V2.
 
-**Câu 5.** `failure_action=continue` có ý nghĩa gì?
+**Q5.** What does `failure_action=continue` do?
 
-*Gợi ý:* Tiếp tục cập nhật tasks còn lại bất chấp failure threshold; có thể tăng blast radius.
+*Hint:* Keeps updating remaining tasks despite exceeding failure thresholds; increases blast radius.
 
-**Câu 6.** `failure_action=rollback` quay về đâu?
+**Q6.** Where does `failure_action=rollback` revert to?
 
-*Gợi ý:* Previous service specification theo cơ chế rollback, không phải bản code bất kỳ.
+*Hint:* The previous service specification per rollback mechanism, not an arbitrary earlier version.
 
-**Câu 7.** Các tham số rollback có hoàn toàn dùng lại `update_config` không?
+**Q7.** Do rollback settings automatically reuse `update_config` verbatim?
 
-*Gợi ý:* Không; có `RollbackConfig` riêng.
+*Hint:* No; a separate `RollbackConfig` governs rollback.
 
-**Câu 8.** Tại sao `start-first` cần headroom?
+**Q8.** Why does `start-first` require headroom?
 
-*Gợi ý:* Task mới có thể chạy trong khi task cũ chưa dừng.
+*Hint:* New tasks start before old tasks stop.
 
-**Câu 9.** Khi published port là host-mode fixed port, `start-first` có luôn thành công?
+**Q9.** When publishing a fixed host-mode port, will `start-first` always succeed?
 
-*Gợi ý:* Không; có thể xung đột port trên node.
+*Hint:* No; the old and new tasks collide on the node's host port.
 
-**Câu 10.** `Task RUNNING` có tương đương app trả HTTP đúng và DB sẵn sàng?
+**Q10.** Does `Task RUNNING` equal an app serving valid HTTP with a healthy DB?
 
-*Gợi ý:* Không; cần kiểm chứng readiness/traffic nghiệp vụ.
+*Hint:* No; verify business readiness and traffic separately.
 
-**Câu 11.** Vì sao error sau `update-monitor` có thể không gây auto-rollback?
+**Q11.** Why might an error occurring after `update-monitor` not trigger auto-rollback?
 
-*Gợi ý:* Nó có thể nằm ngoài thời gian controller đánh giá update task failure.
+*Hint:* It occurs outside the controller's update failure evaluation window.
 
-**Câu 12.** Lệnh CLI nào hiển thị error của task không bị cắt?
+**Q12.** Which CLI command displays untruncated task errors?
 
-*Gợi ý:* `docker service ps --no-trunc SERVICE`.
+*Hint:* `docker service ps --no-trunc SERVICE`.
 
-**Câu 13.** `docker service logs` có làm việc với mọi logging driver không?
+**Q13.** Does `docker service logs` work with every logging driver?
 
-*Gợi ý:* Không; Docker Docs ghi hỗ trợ `json-file` và `journald`.
+*Hint:* No; Docker Docs list `json-file` and `journald`.
 
-**Câu 14.** Làm sao biết service đang pause hoặc đã rollback?
+**Q14.** How do you tell whether a service paused or rolled back?
 
-*Gợi ý:* `docker service inspect .UpdateStatus` kết hợp task states.
+*Hint:* `docker service inspect .UpdateStatus` combined with task states.
 
-**Câu 15.** `docker service rollback` có hoàn tác database migration không?
+**Q15.** Does `docker service rollback` undo database migrations?
 
-*Gợi ý:* Không. Nó không rollback database/files/side effects.
+*Hint:* No. It does not revert databases, files, or side effects.
 
-**Câu 16.** Vì sao cần giữ V1 image trong registry sau khi deploy V2?
+**Q16.** Why retain the V1 image in the registry after deploying V2?
 
-*Gợi ý:* Rollback có thể cần pull V1 trên worker khác.
+*Hint:* Rollback may require pulling V1 onto another worker.
 
-**Câu 17.** Một cluster có 3 replicas, `service ls` báo 3/3 nhưng metrics 5xx cao. Có thể coi release thành công không?
+**Q17.** A 3-replica cluster reports `3/3` in `service ls` while 5xx errors spike. Is the release successful?
 
-*Gợi ý:* Không; phải đánh giá SLO/business readiness.
+*Hint:* No; evaluate SLOs and business readiness.
 
-**Câu 18.** Vì sao không nên dùng `docker compose up` để thử Swarm `update_config`?
+**Q18.** Why shouldn't you use `docker compose up` to test Swarm `update_config`?
 
-*Gợi ý:* Đây là hai orchestrators khác nhau; Swarm dùng service/stack commands.
+*Hint:* They are separate orchestrators; Swarm uses service/stack commands.
 
-**Câu 19.** Khi rollback xảy ra nhưng Git stack manifest vẫn trỏ V2, có rủi ro gì?
+**Q19.** When auto-rollback triggers while a Git stack manifest still references V2, what is the risk?
 
-*Gợi ý:* CI/reconciler có thể triển khai lại V2 lỗi.
+*Hint:* CI/reconcilers may re-deploy the broken V2 spec.
 
-**Câu 20.** Replicated-job có dùng rollback policy như replicated long-running service không?
+**Q20.** Do `replicated-job` services use rolling update/rollback policies like long-running replicated services?
 
-*Gợi ý:* Không; job modes có giới hạn update/rollback riêng.
+*Hint:* No; job modes have distinct update/rollback restrictions.
 
-**Câu 21.** Lab đổi `LAB_FAIL=1` minh họa loại failure nào?
+**Q21.** What failure type does `LAB_FAIL=1` in the lab simulate?
 
-*Gợi ý:* Task exit nonzero ngay khi khởi động, được controller đánh giá trong update window.
+*Hint:* Non-zero exit immediately on startup, caught inside the update monitor window.
 
-**Câu 22.** Nếu service đã rollback nhưng image cũ không còn trong registry, điều gì có thể xảy ra?
+**Q22.** If a service triggers rollback yet the old image is gone from the registry, what happens?
 
-*Gợi ý:* Tasks cũ không pull được; rollback có thể failed/paused.
+*Hint:* Old tasks fail to pull; rollback can fail or pause.
 
-**Câu 23.** `start-first` có phù hợp với một scheduler singleton không có leader election?
+**Q23.** Is `start-first` safe for a singleton scheduler lacking leader election?
 
-*Gợi ý:* Có thể tạo hai schedulers overlap, chạy job trùng; cần khóa/stop-first hoặc kiến trúc khác.
+*Hint:* Overlapping schedulers can double-run jobs; use locking, `stop-first`, or redesign.
 
-**Câu 24.** Vì sao ghi `max_failure_ratio` nên có giải thích theo workload thay vì luôn chọn 1?
+**Q24.** Why should `max_failure_ratio` be chosen per workload rather than always set to `1`?
 
-*Gợi ý:* Nó quyết định mức lỗi được chấp nhận trước hành động pause/rollback, ảnh hưởng blast radius.
+*Hint:* It defines failure tolerance before pause/rollback, directly controlling blast radius.
 
-## 53. Checklist cho rollout/rollback service
+## 53. Service rollout/rollback checklist
 
-- [ ] Đã xác nhận đúng Docker context/manager/service và phạm vi được phép.
-- [ ] Đã phân biệt Swarm service/stack với local `docker run`/`docker compose up`.
-- [ ] Replicated/global service mode đúng yêu cầu; không giả định job modes có rollback.
-- [ ] Image digest/platform đã được lưu và có quyền pull từ tất cả nodes dự kiến.
-- [ ] Giữ được image **cũ**/registry credentials để rollback.
-- [ ] Có artifact provenance/CI release ID để xác định đúng version.
-- [ ] Đã kiểm tra `update-parallelism` và tác động tới số task thay cùng lúc.
-- [ ] `update-delay` phù hợp với quan sát workload, không coi là readiness gate.
-- [ ] `update-monitor` được đặt rõ và kiểm tra trên service spec.
-- [ ] `update-max-failure-ratio` có lý do và định nghĩa failure modes.
-- [ ] `update-failure-action` là pause/continue/rollback theo risk appetite.
-- [ ] `RollbackConfig` được xác định độc lập với `UpdateConfig`.
-- [ ] Đã chọn `start-first`/`stop-first` theo resource, host port, storage và side effects.
-- [ ] Có headroom cho overlapping tasks khi dùng `start-first`.
-- [ ] App có graceful shutdown/stop-grace-period hợp lý.
-- [ ] Healthcheck có binary/endpoint thật và tránh false positives.
-- [ ] Có synthetic readiness/traffic/business SLO checks ngoài task RUNNING.
-- [ ] Logging driver cho phép quan sát tasks hoặc có central collector phù hợp.
-- [ ] DB/queue/schema có backward compatibility cho rollback window.
-- [ ] Có backup/snapshot nhất quán cho dữ liệu stateful, không nhầm với service rollback.
-- [ ] Không chuyển local volume sang node khác mà thiếu storage plan.
-- [ ] Secrets/config references cũ còn tồn tại trong thời gian rollback.
-- [ ] Placement constraints và resource reservations đã được kiểm tra.
-- [ ] Không có concurrent deployments gây drift trên cùng service.
-- [ ] Stack manifest/runtime spec được đồng bộ khi auto-rollback.
-- [ ] Không dùng `docker stack deploy` như builder; image đã build/push trước.
-- [ ] Cấu hình `deploy.update_config` trong file thực được Swarm nhận.
-- [ ] Đã kiểm tra task history bằng `docker service ps --no-trunc`.
-- [ ] Đã kiểm tra `.UpdateStatus` và replicas count sau mỗi thay đổi.
-- [ ] Rollback manual đã thử trên staging và hiểu chỉ quay về previous spec.
-- [ ] CI không tự deploy lại version đã rollback khi đang có incident.
-- [ ] Có alert cho update paused/rollback paused/task errors/5xx/latency.
-- [ ] Không dùng `--force`, `parallelism=0` hoặc `continue` tùy tiện trên production.
-- [ ] Không sửa Swarm membership/quorum hay xóa service khác để dọn lab.
-- [ ] Có runbook phục hồi nếu **rollback cũng thất bại**.
-- [ ] Kết luận release chỉ khi test chức năng và dữ liệu đạt yêu cầu, không chỉ 3/3 tasks.
+- [ ] Confirmed target Docker context, manager, service, and authorized scope.
+- [ ] Separated Swarm service/stack workflows from local `docker run`/`docker compose up`.
+- [ ] Verified replicated/global service mode; never assume job modes roll back.
+- [ ] Recorded image digest/platform and confirmed pull access on all target nodes.
+- [ ] Retained **previous** image and registry credentials for rollback.
+- [ ] Recorded artifact provenance and CI release ID.
+- [ ] Reviewed `update-parallelism` and concurrent replacement count.
+- [ ] Tuned `update-delay` for observation without mistaking it for a readiness gate.
+- [ ] Explicitly configured `update-monitor` and verified it in the service spec.
+- [ ] Justified `update-max-failure-ratio` and failure handling per risk appetite.
+- [ ] Configured `RollbackConfig` independently from `UpdateConfig`.
+- [ ] Picked `start-first`/`stop-first` considering resources, host ports, storage, and side effects.
+- [ ] Verified headroom for overlapping tasks when using `start-first`.
+- [ ] Implemented graceful shutdown and an appropriate `--stop-grace-period`.
+- [ ] Configured meaningful healthchecks with required binaries/endpoints, avoiding false positives.
+- [ ] Added synthetic readiness/traffic/business SLO checks beyond task `RUNNING`.
+- [ ] Confirmed logging driver supports task observation or centralized log collection.
+- [ ] Verified DB/queue/schema backward compatibility across the rollback window.
+- [ ] Maintained consistent backups/snapshots for stateful data rather than relying on service rollback.
+- [ ] Avoided moving local volumes across nodes without a storage plan.
+- [ ] Kept old secrets/config references intact throughout the rollback window.
+- [ ] Verified placement constraints and resource reservations.
+- [ ] Prevented concurrent deployments causing drift on the same service.
+- [ ] Synchronized stack manifests and runtime specs after auto-rollback.
+- [ ] Never used `docker stack deploy` as an image builder; built/pushed images beforehand.
+- [ ] Confirmed `deploy.update_config` in the actual file took effect in Swarm.
+- [ ] Checked task history via `docker service ps --no-trunc`.
+- [ ] Verified `.UpdateStatus` and replica counts after every change.
+- [ ] Tested manual rollback in staging, understanding it restores only `.PreviousSpec`.
+- [ ] Prevented CI from re-deploying a rolled-back version during incidents.
+- [ ] Enabled alerts for `paused`, `rollback_paused`, task errors, 5xx spikes, and latency.
+- [ ] Avoided arbitrary `--force`, `parallelism=0`, or `continue` in production.
+- [ ] Kept Swarm membership/quorum and unrelated services untouched during lab cleanup.
+- [ ] Prepared a recovery runbook if **rollback itself fails**.
+- [ ] Signed off releases only after functional and data checks pass, not merely `3/3` tasks.
 
-## 54. Tổng kết
+## 54. Summary
 
-**Docker Swarm rolling update là cơ chế thay tasks theo nhóm trong lúc manager tiếp tục duy trì desired state của service.** Hai trục quan trọng nhất là **tốc độ/thứ tự thay task** (`parallelism`, `delay`, `order`) và **cách nhận diện/phản ứng với lỗi update** (`monitor`, `max-failure-ratio`, `failure-action`).
+**Docker Swarm rolling updates replace tasks in controlled batches while the manager continuously maintains desired service state.** The two primary axes are **replacement rate and ordering** (`parallelism`, `delay`, `order`) and **failure detection and reaction** (`monitor`, `max-failure-ratio`, `failure-action`).
 
-Khi một update vượt ngưỡng lỗi, Swarm có thể **pause**, **continue** hoặc **tự động rollback**. Rollback có policy riêng về parallelism/delay/order/monitor và thường đưa service về **previous service specification**. `docker service rollback` cho phép người vận hành chủ động quay lại ngay cả khi controller đã hoàn tất update nhưng business metrics báo lỗi.
+When an update exceeds failure thresholds, Swarm can **pause**, **continue**, or **automatically roll back**. Rollbacks follow an independent `RollbackConfig` (parallelism/delay/order/monitor) and revert to the **previous service specification**. `docker service rollback` lets operators manually revert even when the controller finished updating cleanly yet business metrics degraded.
 
-**Không có zero downtime hay data rollback tự động chỉ nhờ một cờ.** `start-first` cần tài nguyên và có thể gây overlap tác vụ; task `RUNNING` chưa đủ chứng minh readiness; DB migrations, queue side effects, persistent volumes và image registry availability nằm ngoài phạm vi Swarm service rollback.
+**No single flag gives automatic zero downtime or data rollback.** `start-first` requires headroom and introduces overlap; task `RUNNING` does not prove readiness; and DB migrations, queue side effects, persistent volumes, and image registry availability sit outside Swarm service rollback.
 
-Quy trình vận hành nên gồm: **pin artifact → kiểm resource/data compatibility → chọn policy rõ ràng → cập nhật từng batch → quan sát task + SLO → dừng/rollback khi cần → kiểm chứng dữ liệu/traffic → đồng bộ source-of-truth và hậu kiểm**. Lab với Alpine mô phỏng failure task để hiểu các bước đó trong phạm vi kiểm soát, không biến production thành nơi diễn tập.
+A disciplined operational flow follows: **pin artifacts → check resource/data compatibility → set explicit policies → roll out in batches → monitor tasks + SLOs → pause/roll back when needed → verify data/traffic → sync source of truth and run postmortems**. The Alpine lab demonstrates failure simulation safely within a controlled scope—never use production as your rehearsal ground.
 
-## Tài liệu tham khảo chính thức
+## Official references
 
-- [Docker Docs — Swarm mode](https://docs.docker.com/engine/swarm/): tổng quan service, multi-host networking, rolling updates và desired state.
-- [Docker Docs — How services work](https://docs.docker.com/engine/swarm/how-swarm-mode-works/services/): service, task, container và desired-state reconciliation.
-- [Docker Docs — Apply rolling updates to a service](https://docs.docker.com/engine/swarm/swarm-tutorial/rolling-update/): update parallelism/delay, task states và pause on failure.
-- [Docker Docs — Deploy services to a swarm](https://docs.docker.com/engine/swarm/services/): update behavior, monitor/failure ratio, rollback configs và storage caveats.
-- [Docker CLI — docker service create](https://docs.docker.com/reference/cli/docker/service/create/): flags `--update-*`, `--rollback-*`, restart/health options.
-- [Docker CLI — docker service update](https://docs.docker.com/reference/cli/docker/service/update/): update behavior, `--force`, `--env-add`, `--rollback` và job restrictions.
-- [Docker CLI — docker service rollback](https://docs.docker.com/reference/cli/docker/service/rollback/): revert previous service configuration.
-- [Docker CLI — docker service inspect](https://docs.docker.com/reference/cli/docker/service/inspect/): `UpdateStatus`, `UpdateConfig`, `RollbackConfig` và current spec.
-- [Docker CLI — docker service ps](https://docs.docker.com/reference/cli/docker/service/ps/): task history, `--no-trunc`, state và errors.
-- [Docker CLI — docker service logs](https://docs.docker.com/reference/cli/docker/service/logs/): logs cho Swarm services và logging-driver restriction.
-- [Docker Docs — Compose Deploy Specification](https://docs.docker.com/reference/compose-file/deploy/): `deploy.update_config`, `deploy.rollback_config` và restart policies.
-- [Docker Docs — Deploy a stack to a swarm](https://docs.docker.com/engine/swarm/stack-deploy/): `docker stack deploy`, legacy Compose v3 compatibility và prebuilt images.
-- [Docker CLI — docker stack deploy](https://docs.docker.com/reference/cli/docker/stack/deploy/): stack deployment và các tùy chọn.
-- [Docker Docs — Administer and maintain a swarm](https://docs.docker.com/engine/swarm/admin_guide/): node maintenance, scheduling và tác động của `service update --force`.
-- [Docker Docs — Configure logging drivers](https://docs.docker.com/engine/logging/configure/): driver settings để đọc logs khi troubleshooting.
-- [Docker Docs — Getting started with Swarm mode](https://docs.docker.com/engine/swarm/swarm-tutorial/): manager/worker, Swarm một node cho lab và các điều kiện multi-node.
+- [Docker Docs — Swarm mode](https://docs.docker.com/engine/swarm/): overview of services, multi-host networking, rolling updates, and desired state.
+- [Docker Docs — How services work](https://docs.docker.com/engine/swarm/how-swarm-mode-works/services/): service, task, container, and desired-state reconciliation.
+- [Docker Docs — Apply rolling updates to a service](https://docs.docker.com/engine/swarm/swarm-tutorial/rolling-update/): update parallelism/delay, task states, and pause on failure.
+- [Docker Docs — Deploy services to a swarm](https://docs.docker.com/engine/swarm/services/): update behavior, monitor/failure ratio, rollback configs, and storage caveats.
+- [Docker CLI — docker service create](https://docs.docker.com/reference/cli/docker/service/create/): `--update-*`, `--rollback-*`, restart/health options.
+- [Docker CLI — docker service update](https://docs.docker.com/reference/cli/docker/service/update/): update behavior, `--force`, `--env-add`, `--rollback`, and job restrictions.
+- [Docker CLI — docker service rollback](https://docs.docker.com/reference/cli/docker/service/rollback/): reverting to the previous service configuration.
+- [Docker CLI — docker service inspect](https://docs.docker.com/reference/cli/docker/service/inspect/): `UpdateStatus`, `UpdateConfig`, `RollbackConfig`, and current spec.
+- [Docker CLI — docker service ps](https://docs.docker.com/reference/cli/docker/service/ps/): task history, `--no-trunc`, state, and errors.
+- [Docker CLI — docker service logs](https://docs.docker.com/reference/cli/docker/service/logs/): logs for Swarm services and logging-driver restrictions.
+- [Docker Docs — Compose Deploy Specification](https://docs.docker.com/reference/compose-file/deploy/): `deploy.update_config`, `deploy.rollback_config`, and restart policies.
+- [Docker Docs — Deploy a stack to a swarm](https://docs.docker.com/engine/swarm/stack-deploy/): `docker stack deploy`, legacy Compose v3 compatibility, and prebuilt images.
+- [Docker CLI — docker stack deploy](https://docs.docker.com/reference/cli/docker/stack/deploy/): stack deployment and options.
+- [Docker Docs — Administer and maintain a swarm](https://docs.docker.com/engine/swarm/admin_guide/): node maintenance, scheduling, and `service update --force` effects.
+- [Docker Docs — Configure logging drivers](https://docs.docker.com/engine/logging/configure/): driver settings for troubleshooting logs.
+- [Docker Docs — Getting started with Swarm mode](https://docs.docker.com/engine/swarm/swarm-tutorial/): manager/worker, single-node lab Swarm, and multi-node prerequisites.

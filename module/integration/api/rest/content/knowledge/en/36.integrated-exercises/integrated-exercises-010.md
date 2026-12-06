@@ -1,15 +1,15 @@
-# Upload, download theo luồng với kiểm soát quyền và kích thước
+# Streaming Upload and Download with Access and Size Controls
 
-> **Chương:** Thực hành tổng hợp  
-> **Module:** **INTEGRATION_API_REST** — thiết kế REST API theo resource, URI, HTTP method và status, hợp đồng dữ liệu rõ ràng; thực hành phân trang, cache, idempotency, OpenAPI, xác thực, phân quyền, xử lý lỗi và kiểm thử với Java/Spring hoặc công nghệ tương đương.
+> **Chapter:** Integrated Exercises  
+> **Module:** **INTEGRATION_API_REST** — designing REST APIs around resources, URIs, HTTP methods and statuses, and clear data contracts; practicing pagination, caching, idempotency, OpenAPI, authentication, authorization, error handling, and testing with Java/Spring or equivalent stacks.
 >
-> **Nhiệm vụ:** Xây dựng API nhận file **theo luồng** (streaming upload), lưu vào vùng riêng chưa công bố, kiểm tra kích thước và quyền truy cập, sau đó cho phép **download theo luồng** mà không đọc toàn bộ file vào heap. Phải chứng minh user thuộc tenant khác không thể tải file bằng cách đoán ID, file quá lớn bị dừng trong lúc đọc, và lỗi không để lại file tạm/metadata sai trạng thái.
+> **Mission:** Build an API that receives files **as a stream** (streaming upload), writes them to an unpublished private area, enforces size and access controls, and supports **streaming downloads** without loading the whole file onto the heap. You must prove that a user from another tenant cannot download a file by guessing its ID, oversized files are halted mid-stream, and failures leave no stray temp files or inconsistent metadata.
 
-## 1. Bối cảnh thực hành và kết quả cần nộp
+## 1. Practice Context and Deliverables
 
-Một hệ thống thương mại điện tử cần lưu tài liệu đính kèm cho đơn hàng: hóa đơn, tài liệu chứng nhận hoặc file do nhân viên nội bộ tải lên. Giả sử mỗi tài khoản có một tenant, mỗi file có chủ sở hữu và mỗi người dùng chỉ được truy cập file thuộc tenant mà mình được cấp quyền.
+An e-commerce platform needs to store order attachments: invoices, certificates, or files uploaded by internal staff. Assume each account belongs to a tenant, each file has an owner, and users may only access files within tenants they are authorized for.
 
-Sơ đồ yêu cầu:
+Requirements flow:
 
 ```mermaid
 flowchart LR
@@ -27,59 +27,59 @@ flowchart LR
     S --> C
 ```
 
-Mô hình bài tập sử dụng Spring Boot 3, Java 17+, Spring MVC/Servlet và filesystem riêng để hiểu rõ xử lý luồng. Trong triển khai production, có thể thay filesystem bằng object storage nhưng vẫn giữ **phân quyền, quota, kiểm kích thước thực, lifecycle và API contract**.
+This exercise model uses Spring Boot 3, Java 17+, Spring MVC/Servlet, and a private filesystem to clearly expose stream handling. In production, the filesystem can be replaced with object storage while keeping **authorization, quotas, actual-byte enforcement, lifecycle, and the API contract**.
 
-### 1.1. Năng lực cần đạt
+### 1.1. Competencies to Achieve
 
-Sau khi thực hành, người học có thể:
+After this exercise, learners will be able to:
 
-1. Phân biệt streaming với cách đọc toàn bộ request bằng `byte[]` hoặc `MultipartFile.getBytes()`; nêu rõ giới hạn của multipart parser.
-2. Thiết kế HTTP contract cho tạo file, đọc metadata, download, lỗi `401`/`403`/`404`/`413`/`415`/`429`/`503` và trường hợp upload bị ngắt.
-3. Giới hạn bytes **thực sự đọc** thay vì tin `Content-Length`; tính checksum trong lúc ghi, dọn staging sau lỗi, giới hạn thời gian, số upload song song và dung lượng tenant.
-4. Kiểm tra principal đã xác thực, tenant/owner **trước khi phát bytes**; không sử dụng ID, filename hay đường dẫn do client gửi làm quyền truy cập.
-5. Tạo `StreamingResponseBody`/response binary với `Content-Type`, `Content-Length` (khi bảo đảm), `Content-Disposition` và `X-Content-Type-Options` đúng.
-6. Viết test chứng minh file 0 byte, file đúng hạn mức, vượt hạn mức không khai báo size, quyền chéo tenant, file bị xóa giữa lúc download và cleanup khi lỗi.
-7. Giải thích tính nhất quán metadata ↔ blob, idempotency khi retry, tải file lớn/Range, quan sát hệ thống và giới hạn tài nguyên thực tế.
+1. Distinguish streaming from buffering the whole request via `byte[]` or `MultipartFile.getBytes()`; explain multipart parser limitations.
+2. Design the HTTP contract for file creation, metadata reads, downloads, `401`/`403`/`404`/`413`/`415`/`429`/`503` errors, and interrupted uploads.
+3. Enforce limits on **actually read bytes** instead of trusting `Content-Length`; compute checksums while writing, clean up staging on failure, and bound durations, concurrent uploads, and tenant storage.
+4. Verify the authenticated principal and tenant/owner **before emitting bytes**; never rely on client-supplied IDs, filenames, or paths as access control.
+5. Produce a `StreamingResponseBody`/binary response with accurate `Content-Type`, `Content-Length` (when guaranteed), `Content-Disposition`, and `X-Content-Type-Options`.
+6. Write tests proving 0-byte rejection, exact-limit acceptance, over-limit rejection without declared size, cross-tenant isolation, mid-download file removal, and error cleanup.
+7. Explain metadata ↔ blob consistency, retry idempotency, large-file/Range downloads, observability, and real resource limits.
 
-### 1.2. Chính sách minh họa
+### 1.2. Illustrative Policy
 
-Các ngưỡng sau **để học thiết kế**, không phải số chuẩn cho mọi hệ thống:
+These thresholds are **for learning design**, not universal defaults:
 
-| Quy tắc | Giá trị ví dụ | Ý nghĩa |
-|---|---:|---|
-| Kích thước file tối đa | 16 MiB = 16.777.216 byte | Từ chối byte thứ 16.777.217, không phụ thuộc header. |
-| Số upload đồng thời mỗi tenant | 3 | Tránh một tenant chiếm toàn bộ I/O và temp disk. |
-| Số stream download đồng thời toàn instance | 32 | Bảo vệ file handles, bandwidth và async executor. |
-| Quota storage mỗi tenant | 512 MiB | Tính cả file đang upload/quarantine và file đã lưu. |
-| Thời gian upload tối đa | 60 giây | Ngăn slow client giữ request mãi. |
-| Thời gian download tối đa | Theo SLA, ví dụ 120 giây | Ngắt/cleanup khi client quá chậm. |
-| Retention staging lỗi/treo | TTL có kiểm soát, ví dụ 1 giờ | Dọn file orphan sau crash. |
-| Content type của API mẫu | `application/octet-stream` | File được tải xuống dạng attachment, không render inline. |
-| Quyền | `files.write`, `files.read`, kiểm tenant/owner | Scope không thay authorization trên từng file. |
-
-Mô hình tham chiếu **không tự thực hiện** antivirus hoặc lưu quota phân tán. Những điểm cần adapter thực tế được chỉ rõ; không đánh dấu `READY` khi bước kiểm nội dung bắt buộc chưa chạy.
-
-## 2. Ràng buộc và mô hình đe dọa
-
-### 2.1. Vì sao upload/download là bề mặt nguy hiểm?
-
-| Đe dọa | Hành vi tấn công/lỗi | Kiểm soát cần có |
+| Rule | Example value | Meaning |
 |---|---|---|
-| **Excessive upload** | Gửi body không có `Content-Length`, liên tục vượt 16 MiB. | Đếm bytes thực trong stream + cap ở gateway/container. |
-| **Memory exhaustion** | Controller nhận `@RequestBody byte[]` hoặc gọi `getBytes()` với file lớn. | Copy theo buffer cố định, streaming và bounded concurrency. |
-| **Slow upload / slow download** | Client gửi/nhận vài byte mỗi giây, chiếm socket/worker. | Deadlines, idle timeout, bandwidth và in-flight cap. |
-| **Path traversal** | Filename `../../secrets.txt` hoặc path do client chọn. | Server tạo ID/key ngẫu nhiên; không ghép raw filename vào path. |
-| **Symlink/path race** | File trên disk bị thay bằng symlink hoặc sửa nội dung. | Private directory, phân quyền OS, immutable blob, không cho untrusted process ghi. |
-| **IDOR / BOLA** | Đoán `fileId` của tenant khác và gọi GET. | Lookup theo ID **và** tenant/owner từ security context. |
-| **Malware / active content** | Đăng HTML/script/ZIP bomb nhưng khai image/png. | Quarantine, allowlist, sniff/scan, decode limits, tải về dạng attachment. |
-| **Quota bypass** | Chia 1 GiB thành nhiều file 10 MiB, retry song song. | Per-tenant reservation và tổng usage quota **atomic**. |
-| **TOCTOU / orphan** | Blob đã move nhưng DB chưa `READY` hoặc ngược lại. | State machine, thứ tự publish, reconciler và TTL cleanup. |
-| **Replay / duplicate** | POST timeout sau commit, client gửi lại tạo file thứ hai. | Idempotency key hoặc upload session có state bền vững. |
-| **Leak qua HTTP** | Tải file nhạy cảm inline, proxy cache công khai. | `Content-Disposition: attachment`, `nosniff`, `Cache-Control: no-store`. |
-| **Broken download** | File biến mất giữa lúc stream; server đã gửi 200. | Storage immutable, lifecycle/lease, checksum, log và cảnh báo. |
-| **Credential leak** | Ghi raw bearer token, signed URL hoặc file nội dung vào log. | Structured logging chỉ chứa route, trạng thái, ID phù hợp chính sách. |
+| Maximum file size | 16 MiB = 16,777,216 bytes | Reject on byte 16,777,217 regardless of headers. |
+| Concurrent uploads per tenant | 3 | Prevent one tenant from monopolizing I/O and temp disk. |
+| Concurrent download streams per instance | 32 | Protect file descriptors, bandwidth, and async executor. |
+| Storage quota per tenant | 512 MiB | Includes in-flight/quarantined uploads and stored files. |
+| Maximum upload duration | 60 seconds | Stop slow clients from holding requests indefinitely. |
+| Maximum download duration | Per SLA, e.g., 120 seconds | Abort/clean up when clients read too slowly. |
+| Failed/hung staging retention | Controlled TTL, e.g., 1 hour | Clean up orphan files after crashes. |
+| Sample API content type | `application/octet-stream` | Files download as attachments, never rendered inline. |
+| Permissions | `files.write`, `files.read`, tenant/owner check | Scopes do not replace per-file authorization. |
 
-### 2.2. Streaming không đồng nghĩa không có bộ đệm ở mọi tầng
+This reference model **does not itself implement** antivirus scanning or distributed quota persistence. Adapter integration points are highlighted; never mark `READY` before mandatory content inspection runs.
+
+## 2. Constraints and Threat Model
+
+### 2.1. Why Are Upload/Download Surfaces High-Risk?
+
+| Threat | Attack / failure behavior | Required control |
+|---|---|---|
+| **Excessive upload** | Sending a body without `Content-Length`, streaming past 16 MiB. | Count actual bytes in stream + cap at gateway/container. |
+| **Memory exhaustion** | Controller uses `@RequestBody byte[]` or calls `getBytes()` on large files. | Copy using a fixed buffer, stream end-to-end, and cap concurrency. |
+| **Slow upload / slow download** | Client drips/reads a few bytes per second, tying up sockets/workers. | Deadlines, idle timeouts, bandwidth and in-flight caps. |
+| **Path traversal** | Filename `../../secrets.txt` or client-chosen paths. | Server generates random IDs/keys; never join raw filenames into paths. |
+| **Symlink/path race** | File on disk swapped with a symlink or altered in place. | Private directory, OS permissions, immutable blobs, no untrusted writes. |
+| **IDOR / BOLA** | Guessing another tenant's `fileId` and calling GET. | Look up by ID **and** tenant/owner from security context. |
+| **Malware / active content** | Uploading HTML/script/ZIP bombs disguised as `image/png`. | Quarantine, allowlists, sniffing/scanning, decode limits, attachment downloads. |
+| **Quota bypass** | Splitting 1 GiB into parallel 10 MiB uploads/retries. | **Atomic** per-tenant reservation and total usage quota. |
+| **TOCTOU / orphans** | Blob moved while DB isn't `READY`, or vice versa. | State machine, publication order, reconciler, and TTL cleanup. |
+| **Replay / duplicate** | POST times out after commit; client retries and creates a second blob. | Idempotency key or durable stateful upload sessions. |
+| **Leak over HTTP** | Sensitive files rendered inline or cached in shared proxies. | `Content-Disposition: attachment`, `nosniff`, `Cache-Control: no-store`. |
+| **Broken download** | File disappears mid-stream after server already sent `200`. | Immutable storage, leases/lifecycle, checksums, logs, and alerts. |
+| **Credential leak** | Logging raw bearer tokens, signed URLs, or file contents. | Structured logs containing only policy-safe routes, statuses, and IDs. |
+
+### 2.2. Streaming in the App Does Not Mean Zero Buffering Everywhere
 
 ```text
 Browser/File
@@ -89,23 +89,23 @@ Browser/File
     -> staging storage
 ```
 
-Controller gọi `request.getInputStream()` và đọc theo buffer **không bảo đảm** gateway/ingress đã stream request từ đầu tới cuối: proxy có thể buffer/spool body trước khi chuyển cho ứng dụng. Vì vậy phải kiểm kích thước và timeouts tại **gateway, HTTP container và code copy**.
+Having the controller read `request.getInputStream()` in chunks **does not guarantee** the gateway/ingress streamed the body end-to-end: proxies may buffer or spool bodies to disk before forwarding to the application. Enforce size limits and timeouts across **gateway, HTTP container, and copy loop**.
 
-Với `multipart/form-data`, Spring MVC/Servlet multipart parser có thể đã lưu các part vào disk trước khi controller nhận `MultipartFile`. `MultipartFile.getInputStream()` giúp tránh gọi `getBytes()` trong controller, **nhưng không phải streaming end-to-end trước parser**. Bài này chọn **raw body `application/octet-stream`** để minh họa đường đọc stream trực tiếp.
+With `multipart/form-data`, Spring MVC/Servlet multipart parsers may already spool parts to disk before the controller receives `MultipartFile`. Calling `MultipartFile.getInputStream()` avoids `getBytes()` in the controller, **but it is not end-to-end streaming ahead of the parser**. This exercise chooses a **raw `application/octet-stream` body** to demonstrate direct stream consumption.
 
-## 3. HTTP contract đề xuất
+## 3. Proposed HTTP Contract
 
-API gồm ba resource/operation:
+The API comprises three resources/operations:
 
-| Operation | Request | Response bình thường | Ghi chú |
+| Operation | Request | Normal response | Notes |
 |---|---|---|---|
-| Tạo file | `POST /v1/files`, body binary, `Content-Type: application/octet-stream` | `201 Created` + `Location` + JSON metadata | Server tạo ID; chưa công bố nếu chưa đạt scan/quota. |
-| Đọc metadata | `GET /v1/files/{id}` | `200 OK` + JSON metadata | Kiểm tenant/owner và quyền đọc. |
-| Download | `GET /v1/files/{id}/content` | `200 OK` + stream binary | Response attachment, không buffer toàn file. |
+| Create file | `POST /v1/files`, binary body, `Content-Type: application/octet-stream` | `201 Created` + `Location` + JSON metadata | Server generates ID; unpublished until scan/quota pass. |
+| Read metadata | `GET /v1/files/{id}` | `200 OK` + JSON metadata | Enforces tenant/owner and read permission. |
+| Download | `GET /v1/files/{id}/content` | `200 OK` + binary stream | Attachment response; never buffers full file. |
 
-Phần cơ bản không yêu cầu `DELETE` và `Range`; đó là phần mở rộng có tiêu chí kiểm thử riêng, không được tự quảng bá hỗ trợ nếu chưa triển khai.
+The core exercise does not require `DELETE` or `Range`; those are extensions with their own test criteria—never advertise support if unimplemented.
 
-### 3.1. Upload thành công
+### 3.1. Successful Upload
 
 ```http
 POST /v1/files HTTP/1.1
@@ -132,9 +132,9 @@ Cache-Control: no-store
 }
 ```
 
-Chuỗi SHA-256 minh họa trên **không phải hash hợp lệ hoàn chỉnh**; khi implement phải trả hex đủ 64 ký tự tính từ bytes thực. Nếu scan nội dung bất đồng bộ, không được trả `READY` giả: trả `202 Accepted` và tài nguyên trạng thái `SCANNING/QUARANTINED`, chỉ cho download khi `READY`.
+The truncated SHA-256 string above is **not a complete valid digest**; real implementations must return the full 64-character hex string computed from actual bytes. If content scanning runs asynchronously, never fake `READY`: return `202 Accepted` with a `SCANNING/QUARANTINED` status resource and allow downloads only once `READY`.
 
-### 3.2. Download thành công
+### 3.2. Successful Download
 
 ```http
 GET /v1/files/f8d85389-0a9e-4bb2-ab21-3cce02ba73c1/content HTTP/1.1
@@ -153,34 +153,34 @@ Cache-Control: no-store
 <1 MiB raw bytes>
 ```
 
-`Content-Length` phải lấy từ metadata đã xác minh và đối tượng lưu **bất biến**. Nếu kích thước thực không khớp hoặc file bị mất sau khi response đã bắt đầu, không thể quay lại gửi JSON `404`/`500` như chưa có byte nào truyền; cần đóng stream, log sự cố và báo client phát hiện download không đầy đủ qua size/checksum.
+`Content-Length` must come from verified metadata for an **immutable** stored object. If actual size mismatches or the file vanishes after the response starts, you cannot rewind to send JSON `404`/`500`; close the stream, log the incident, and let clients detect incomplete downloads via size/checksum.
 
-### 3.3. Bảng lỗi HTTP và phản ứng client
+### 3.3. HTTP Error Matrix and Client Reactions
 
-| Tình huống | HTTP status | Phản ứng đúng |
+| Scenario | HTTP status | Proper reaction |
 |---|---|---|
-| Thiếu/sai token | `401 Unauthorized` | Lấy/đổi credential hợp lệ; không tạo file trước auth. |
-| Có token nhưng thiếu `files.write`/`files.read` | `403 Forbidden` | Dừng hoặc xin quyền; không retry vô hạn. |
-| File không tồn tại hoặc thuộc tenant khác | `404 Not Found` theo chính sách che tồn tại | Không tiết lộ owner/tenant, ngay cả qua timing/log client. |
-| Request JSON/multipart tới operation chỉ nhận binary | `415 Unsupported Media Type` | Dùng đúng protocol hoặc route multipart riêng. |
-| Kích thước file vượt 16 MiB | `413 Content Too Large` | Thu nhỏ/chia theo protocol được hỗ trợ. |
-| Body 0 byte (chính sách bài tập) | `400 Bad Request` | Chọn file có nội dung; không lưu object rỗng. |
-| Tenant vượt số upload/quota | `429 Too Many Requests` hoặc `403`/`409` tùy quota contract | Không chia nhỏ để lách quota; chờ/giải phóng dung lượng. |
-| Server hết slot stream/temporary storage | `503 Service Unavailable` | Backoff bounded; không bắt đầu upload nếu chưa đủ capacity. |
-| Client hủy kết nối giữa upload | Có thể không nhận được response | Server cleanup và ghi metric; client kiểm trạng thái trước retry. |
-| Upload thành công nhưng client timeout trước `201` | Trạng thái **không rõ** từ client | Dùng idempotency/session; không POST mới tùy tiện. |
-| Scan fail hoặc file bị cách ly | `422`/`409` hoặc trạng thái job theo hợp đồng | Không cho download trước khi `READY`. |
+| Missing/invalid token | `401 Unauthorized` | Obtain/refresh valid credentials; never write files before auth. |
+| Valid token lacking `files.write`/`files.read` | `403 Forbidden` | Stop or request permission; do not retry forever. |
+| File missing or belongs to another tenant | `404 Not Found` per concealment policy | Never leak owner/tenant, including via timing or client logs. |
+| JSON/multipart sent to binary-only endpoint | `415 Unsupported Media Type` | Use the right protocol or a separate multipart route. |
+| File exceeds 16 MiB | `413 Content Too Large` | Shrink/split using a supported upload protocol. |
+| 0-byte body (exercise policy) | `400 Bad Request` | Choose a non-empty file; do not store empty objects. |
+| Tenant exceeds concurrent uploads/quota | `429 Too Many Requests` or `403`/`409` per quota contract | Do not split files to evade quota; wait or free space. |
+| Server out of stream slots/temp storage | `503 Service Unavailable` | Bounded backoff; do not start uploads without capacity. |
+| Client aborts connection mid-upload | May receive no response | Server cleans up and records metrics; client checks state before retrying. |
+| Upload succeeded but client timed out before `201` | State **unknown** to client | Use idempotency/sessions; never blindly fire a fresh POST. |
+| Scan fails or file quarantined | `422`/`409` or job state per contract | Disallow downloads until `READY`. |
 
-`413` có thể được trả bởi gateway trước khi vào ứng dụng; `@RestControllerAdvice` không xử lý các lỗi phát sinh ngoài Spring MVC. Với `429` của quota caller và `503` của capacity chung, `Retry-After` có thể được phát theo chính sách. Những mã `400`/`409`/`422` tùy thiết kế nghiệp vụ; phải ghi rõ trong OpenAPI và test.
+`413` may be returned by the gateway before reaching the application; `@RestControllerAdvice` does not intercept errors raised outside Spring MVC. For caller-quota `429` and capacity `503`, `Retry-After` may be returned per policy. Choices among `400`/`409`/`422` depend on business design; document them in OpenAPI and test them.
 
-## 4. Kiến trúc metadata và blob tách rời
+## 4. Decoupled Metadata and Blob Architecture
 
-Một hệ thống lưu file cần hai phần:
+A file storage system needs two parts:
 
-- **Metadata** trong DB: `id` (UUID), `tenant_id`, `owner_subject`, `state`, `size_bytes`, `sha256`, `storage_key`, `created_at`, `expires_at`/`deleted_at`, scan result và quota state.
-- **Blob** lưu trên filesystem/object storage dưới **key do server tạo**, không phải tên file từ client.
+- **Metadata** in the DB: `id` (UUID), `tenant_id`, `owner_subject`, `state`, `size_bytes`, `sha256`, `storage_key`, `created_at`, `expires_at`/`deleted_at`, scan result, and quota state.
+- **Blob** on filesystem/object storage under a **server-generated key**, never a client-supplied filename.
 
-Ví dụ:
+Example:
 
 ```text
 /private-files/
@@ -190,9 +190,9 @@ Ví dụ:
     4da1a4a9-b5a4-4a3d-9723-5e0fc3cfb572.bin
 ```
 
-Thư mục này **không nằm dưới `static/`, `public/`, document root của reverse proxy hoặc thư mục người dùng có thể duyệt trực tiếp**. Hệ điều hành nên giới hạn quyền đọc/ghi cho service account của ứng dụng; container volume, backup và secret/config không dùng chung khu vực.
+This directory **must never reside under `static/`, `public/`, a reverse proxy document root, or any directly browsable path**. The OS should restrict read/write permissions to the app service account; container volumes, backups, and secrets/configs must not share the same area.
 
-### 4.1. State machine cơ bản
+### 4.1. Basic State Machine
 
 ```mermaid
 stateDiagram-v2
@@ -210,29 +210,29 @@ stateDiagram-v2
     DELETED --> [*]: Audit/TTL cleanup
 ```
 
-Chỉ trạng thái `READY` mới được cấp download. Nếu quá trình publish bị crash, có thể còn file ở `staging` hoặc `objects` nhưng DB chưa `READY`; cần **reconciliation job** tìm orphan/hồ sơ treo để xử lý lại hoặc xóa an toàn.
+Only `READY` files may be downloaded. If publication crashes partway, files may sit in `staging` or `objects` while the DB is not `READY`; a **reconciliation job** must detect orphans/hung records and either finish processing or safely delete them.
 
-### 4.2. Nhất quán không phải một transaction đơn giản
+### 4.2. Consistency Is Not a Simple Single Transaction
 
-Không thể mở DB transaction rồi giả định `Files.move` hoặc ghi object storage rollback theo DB. Một trình tự có khả năng phục hồi là:
+You cannot open a DB transaction and expect `Files.move` or an object-storage write to roll back with the DB. A recoverable sequence is:
 
-1. Xác thực/authorize, đặt **reservation** quota và tạo ID trong DB atomically.
-2. Stream vào staging và tính checksum/size.
-3. Verify nội dung và thực hiện scan/quarantine theo policy.
-4. Move sang immutable object/key do server quản lý (tốt nhất atomic trong cùng filesystem khi có thể).
-5. Chuyển metadata sang `READY` bằng cập nhật có điều kiện/optimistic lock.
-6. Settle quota đúng byte thực, phát event/audit; cleanup theo TTL nếu bất kỳ bước nào bị bỏ dở.
+1. Authenticate/authorize, place an atomic quota **reservation**, and insert a DB ID.
+2. Stream into staging while computing checksum/size.
+3. Verify content and run scanning/quarantine per policy.
+4. Move to a server-managed immutable object/key (atomically within the same filesystem where possible).
+5. Transition metadata to `READY` via conditional update/optimistic lock.
+6. Settle quota to actual bytes and emit audit/events; clean up by TTL if any step fails mid-way.
 
-Không trả `201 READY` trước khi bước 4–5 bền vững theo cam kết. Nếu object storage eventual consistency hoặc publish có nhiều bước, cần retry/reconciliation/idempotency và tránh client truy cập object khi chưa được kiểm.
+Never return `201 READY` before steps 4–5 are durably committed per contract. If object storage is eventually consistent or multi-step, implement retries/reconciliation/idempotency and prevent clients from accessing uninspected objects.
 
-## 5. Spring Boot: cấu hình tối thiểu cho thực hành
+## 5. Spring Boot: Minimal Configuration for the Exercise
 
-### 5.1. Công nghệ
+### 5.1. Dependencies
 
-Ví dụ dùng Java 17+, Spring Boot 3.x với MVC, Security và Validation:
+Example using Java 17+, Spring Boot 3.x with MVC, Security, and Validation:
 
 ```kotlin
-// build.gradle.kts (ví dụ dependency declarations, version theo Boot BOM)
+// build.gradle.kts (illustrative dependency declarations; versions from Boot BOM)
 dependencies {
     implementation("org.springframework.boot:spring-boot-starter-web")
     implementation("org.springframework.boot:spring-boot-starter-security")
@@ -243,9 +243,9 @@ dependencies {
 }
 ```
 
-Với token thật, phải cấu hình trusted issuer/JWKS và kiểm audience/scope phù hợp. Ở bài test MockMvc có thể dùng `jwt()` để giả lập Authentication cho các ca authorization; nó **không chứng minh** chữ ký/issuer/audience JWT được kiểm trong runtime thật.
+For real tokens, configure a trusted issuer/JWKS and validate audience and scopes. MockMvc tests can use `jwt()` to simulate `Authentication` for authorization cases; it **does not prove** JWT signatures/issuer/audience are verified in real runtime.
 
-### 5.2. Cấu hình tham khảo
+### 5.2. Reference Configuration
 
 ```yaml
 # application.yml
@@ -260,34 +260,34 @@ spring:
       max-file-size: 16MB
       max-request-size: 18MB
 
-# Chỉ minh họa khi tích hợp resource server:
+# Illustrative when integrating the resource server:
 # spring.security.oauth2.resourceserver.jwt.issuer-uri: ...
 ```
 
-**Lưu ý quan trọng:** `spring.servlet.multipart.*` chỉ áp dụng **multipart parser**, không phải raw `application/octet-stream` của bài. Raw upload phải có byte cap ở gateway/connector và trong vòng copy ứng dụng. Quota tenant và tổng bytes tạm phải được đặt trong service/database hoặc infrastructure, không chỉ trong cấu hình multipart.
+**Important note:** `spring.servlet.multipart.*` applies only to the **multipart parser**, not this exercise's raw `application/octet-stream`. Raw uploads need byte caps at the gateway/connector and inside the application copy loop. Tenant quotas and total temp bytes must live in the service/database or infrastructure, not just multipart settings.
 
-Một ingress có thể giới hạn request body, idle timeout, concurrent connections và bandwidth. Giá trị tối đa ở ingress nên khớp hoặc đủ chặt theo protocol; tính cả request overhead nếu dùng multipart. Reverse proxy có thể spool body trước controller; phải kiểm đường triển khai thực.
+An ingress can cap request bodies, idle timeouts, concurrent connections, and bandwidth. Ingress limits should align tightly with the protocol, adding framing overhead if multipart is used. Reverse proxies may spool bodies before the controller; verify your actual deployment path.
 
-## 6. Streaming upload: nhận `InputStream` và giới hạn bytes thực
+## 6. Streaming Upload: Reading `InputStream` and Bounding Actual Bytes
 
-### 6.1. Vì sao không chọn `@RequestBody byte[]`?
+### 6.1. Why Not `@RequestBody byte[]`?
 
-Mẫu có nguy cơ:
+Risky pattern:
 
 ```java
 @PostMapping("/v1/files")
 void bad(@RequestBody byte[] allBytes) {
-    fileRepository.save(allBytes); // Đã cấp phát toàn body trên heap.
+    fileRepository.save(allBytes); // Allocates the entire body on the heap.
 }
 ```
 
-Đọc toàn bộ body khiến RAM tăng xấp xỉ kích thước file nhân với số request đồng thời, chưa tính copies/JSON converter/object graph. Khi client gửi body không khai `Content-Length` hoặc cố ý chậm, toàn hệ thống có thể cạn bộ nhớ/worker.
+Reading the entire body causes RAM usage to scale with file size × concurrent requests, before even counting converter copies or object graphs. When clients omit `Content-Length` or stream slowly, the whole instance can run out of memory or worker threads.
 
-Với raw binary, dùng `HttpServletRequest.getInputStream()` và copy theo buffer cố định. Mỗi lần đọc kiểm **giới hạn tổng bytes** trước khi ghi.
+For raw binary, use `HttpServletRequest.getInputStream()` and copy with a fixed buffer. Check the **cumulative byte limit** on every read before writing.
 
-### 6.2. Hàm copy có trần, checksum và cleanup
+### 6.2. Bounded Copy Helper with Checksum and Cleanup
 
-Primitive này độc lập Spring, thích hợp cho unit test. Nó **không** tự xác thực principal, chọn đường dẫn, virus scan hay quota tenant; các bước đó phải được gọi ở service. Đặt record kết quả trong file `CopyResult.java` để các package khác truy cập được:
+This primitive is Spring-independent and easy to unit-test. It **does not** authenticate principals, pick paths, scan for viruses, or enforce tenant quotas; the service must invoke those steps. Put the result record in `CopyResult.java` so other packages can access it:
 
 ```java
 package example.files.storage;
@@ -295,7 +295,7 @@ package example.files.storage;
 public record CopyResult(long sizeBytes, String sha256) {}
 ```
 
-Nội dung `BoundedFileCopy.java`:
+Contents of `BoundedFileCopy.java`:
 
 ```java
 package example.files.storage;
@@ -337,7 +337,7 @@ public final class BoundedFileCopy {
             while ((n = source.read(buffer)) != -1) {
                 if (n == 0) continue;
 
-                // Phép trừ tránh tràn long; KHÔNG ghi byte vượt trần.
+                // Subtraction avoids long overflow; NEVER write past cap.
                 if (n > maxBytes - total) {
                     throw new UploadTooLargeException();
                 }
@@ -349,7 +349,7 @@ public final class BoundedFileCopy {
                 throw new EmptyUploadException();
             }
         } catch (IOException | RuntimeException ex) {
-            // Khi CREATE_NEW thất bại vì file đã tồn tại, không xóa file đó.
+            // If CREATE_NEW failed because file existed, do not delete it.
             if (createdByUs) {
                 try {
                     Files.deleteIfExists(destination);
@@ -366,7 +366,7 @@ public final class BoundedFileCopy {
 }
 ```
 
-Hai exception domain (đặt mỗi public type trong file Java riêng nếu dùng ở nhiều package):
+Two domain exceptions (put each public type in its own Java file if used across packages):
 
 ```java
 package example.files.storage;
@@ -388,20 +388,20 @@ public final class EmptyUploadException extends RuntimeException {
 }
 ```
 
-**Các điểm cần giải thích:**
+**Key points to explain:**
 
-- Buffer 64 KiB không phụ thuộc tổng file size; một stream 16 MiB không đòi buffer 16 MiB.
-- `source.read(...)` đo số bytes thực sau các tầng proxy/container; header `Content-Length` chỉ giúp từ chối sớm khi đáng tin, không thay kiểm.
-- `n > maxBytes - total` tránh tràn `long` khi cộng, và dừng **trước khi ghi** chunk vượt giới hạn.
-- `MessageDigest` cập nhật trong lúc ghi, không đọc lại toàn file chỉ để tính SHA-256.
-- `CREATE_NEW` không ghi đè file tồn tại. Nhánh cleanup **chỉ xóa nếu lần gọi đã tạo thành công file đích**, tránh xóa nhầm file của request khác.
-- `copy` không đóng `source` vì vòng đời stream request do Servlet/controller quản lý. Phần ví dụ chỉ đóng output file. **Trong production cần bảo đảm input stream được giải phóng ở tầng tiếp nhận khi framework hoàn tất/hủy request.**
-- Nếu hệ điều hành bị crash khi ghi, có thể còn file tạm; phải có reconciler/TTL cleanup. Ở mức yêu cầu durability cao, cần flush/fsync và chiến lược filesystem/object storage thích hợp.
-- `SHA-256` phát hiện dữ liệu đổi/hỏng; **không chứng minh file không độc hại** và không thay chữ ký số/kênh TLS.
+- The 64 KiB buffer is independent of total file size; a 16 MiB stream never allocates a 16 MiB buffer.
+- `source.read(...)` counts actual bytes arriving past proxies/containers; `Content-Length` only enables early rejection when reliable, never replacing stream counting.
+- `n > maxBytes - total` prevents `long` overflow during addition and halts **before writing** an over-limit chunk.
+- `MessageDigest` updates inline during writing instead of re-reading the file just to compute SHA-256.
+- `CREATE_NEW` refuses to overwrite an existing file. Cleanup **deletes the target only if this call created it**, avoiding deleting another request's file.
+- `copy` does not close `source` because the Servlet/controller manages the request stream lifecycle. The example only closes the output file. **In production, ensure the input stream is properly released at the ingestion layer when the framework completes/aborts the request.**
+- If the OS crashes mid-write, temp files can remain; a reconciler/TTL cleanup is mandatory. For strict durability, configure flush/fsync and appropriate filesystem/object-storage semantics.
+- `SHA-256` detects modification/corruption; **it does not prove a file is benign** and does not replace digital signatures or TLS.
 
-### 6.3. Có nên tin `Content-Length`?
+### 6.3. Should You Trust `Content-Length`?
 
-Không. Ví dụ client dùng `Transfer-Encoding: chunked` và không cung cấp tổng kích thước, hoặc proxy thay cách truyền. Ngay cả khi có header, nó mô tả **declared bytes**, không đảm bảo bytes cuối cùng thực sự được đọc và ghi. Có thể kiểm sớm:
+No. A client may use `Transfer-Encoding: chunked` with no declared total length, or a proxy may re-frame the body. Even when present, the header states **declared bytes**, not guaranteed actual bytes read and written. You can perform an early check:
 
 ```java
 long declared = request.getContentLengthLong();
@@ -410,17 +410,17 @@ if (declared > MAX_BYTES) {
 }
 ```
 
-Sau đó **vẫn** gọi `BoundedFileCopy.copy(...)`. Nếu khai báo quá nhỏ so với bytes thực, HTTP parser/gateway có thể từ chối kết nối hoặc không cho body vượt framing; code vẫn phải độc lập với giả định header luôn chính xác. Cũng cần chặn unsupported `Content-Encoding`, ví dụ request gzip, nếu API chỉ chấp nhận raw bytes và pipeline không decode.
+Then **still** invoke `BoundedFileCopy.copy(...)`. If the declared length is smaller than actual bytes, HTTP parsers/gateways may reject the framing or truncate; your code must not rely on the header always being truthful. Also reject unsupported `Content-Encoding` (e.g., gzip) when the API expects raw bytes and the pipeline does not decode them.
 
-### 6.4. Tạo đường dẫn an toàn
+### 6.4. Constructing Safe Paths
 
-Không viết:
+Never write:
 
 ```java
 Path target = root.resolve(request.getHeader("X-Filename"));
 ```
 
-Client có thể dùng `../`, dấu phân tách path, tên file đặc biệt hoặc Unicode control characters. Chọn ID/key do server tạo:
+Clients can send `../`, path separators, special filenames, or Unicode control characters. Use server-generated IDs/keys:
 
 ```java
 UUID fileId = UUID.randomUUID();
@@ -430,11 +430,11 @@ Path finalBlob = privateRoot.resolve("objects")
     .resolve(fileId.toString() + ".bin");
 ```
 
-Với private root do cấu hình an toàn và chỉ app account được ghi, UUID server-generated làm path traversal qua header không xảy ra. Bảo vệ thêm symlink/path replacement bằng quyền OS, mount isolation và option đọc file không theo symlink khi storage hỗ trợ. **Không nhận raw `storage_key` hoặc filesystem path từ HTTP** rồi mở trực tiếp.
+With a securely configured private root writable only by the app account, server-generated UUIDs prevent header-based path traversal. Defend further against symlink/path replacement via OS permissions, mount isolation, and non-symlink open options where supported. **Never accept a raw `storage_key` or filesystem path over HTTP** and open it directly.
 
-### 6.5. Orchestrator: từ stream tới `READY`
+### 6.5. Orchestrator: From Stream to `READY`
 
-Một service có thể giữ các interface sau (đây là **skeleton thiết kế**, các adapter DB/quota/scanner cần triển khai trong bài thực hành). Trước hết, tạo `UploadReceipt.java` trong package application để controller có thể truy cập kiểu kết quả:
+A service can coordinate these interfaces (this is a **design skeleton**; DB/quota/scanner adapters must be implemented in the exercise). First, create `UploadReceipt.java` in the application package so the controller can access the return type:
 
 ```java
 package example.files.application;
@@ -444,7 +444,7 @@ import java.util.UUID;
 public record UploadReceipt(UUID id, long sizeBytes, String sha256) {}
 ```
 
-Sau đó là `FileUploadWorkflow.java`. Các interface package-private bên dưới có thể được triển khai trong **cùng package**, hoặc tách thành public interfaces trong các file riêng nếu adapter thuộc package khác:
+Next is `FileUploadWorkflow.java`. The package-private interfaces below can be implemented in the **same package**, or promoted to public interfaces in separate files if adapters reside in other packages:
 
 ```java
 package example.files.application;
@@ -477,13 +477,13 @@ interface FileRegistry {
     void flagReconciliation(UUID id);
 }
 interface ContentScanner {
-    // Phải kiểm loại file, policy và malware theo yêu cầu thực tế.
-    // Fail closed nếu dịch vụ scan bắt buộc không sẵn sàng.
+    // Must check file type, policy, and malware per real requirements.
+    // Fail closed if mandatory scanning is unavailable.
     void validateOrReject(Path quarantinedFile) throws IOException;
 }
 interface PrivateBlobStore {
     Path stagingPath(UUID id);
-    void publish(UUID id) throws IOException; // atomic/immutable nếu có thể
+    void publish(UUID id) throws IOException; // atomic/immutable where possible
     void cleanup(UUID id);
 }
 
@@ -515,8 +515,8 @@ public final class FileUploadWorkflow {
             throw new UploadTooLargeException();
         }
 
-        // reserve() phải atomic, bao gồm số upload đang chạy +
-        // bytes staging/quarantine/READY của tenant.
+        // reserve() must be atomic, covering active uploads +
+        // staging/quarantine/READY bytes of the tenant.
         QuotaReservation reservation = quota.reserve(actor, MAX_BYTES);
         UUID id = UUID.randomUUID();
         boolean blobPublished = false;
@@ -527,17 +527,17 @@ public final class FileUploadWorkflow {
                 input, temp, MAX_BYTES);
 
             scanner.validateOrReject(temp);
-            blobs.publish(id);  // immutable object, đúng key server tạo
+            blobs.publish(id);  // immutable object under server key
             blobPublished = true;
-            // Blob đã publish -> settle quota -> công bố READY.
+            // Blob published -> settle quota -> mark READY.
             quota.settle(reservation, copy.sizeBytes());
             registry.markReady(id, copy.sizeBytes(), copy.sha256());
             return new UploadReceipt(
                 id, copy.sizeBytes(), copy.sha256());
         } catch (IOException | RuntimeException failure) {
             if (!blobPublished) {
-                // Trước publish: cleanup + release theo trạng thái thực.
-                // Các thao tác cleanup phải idempotent và kiểm owner.
+                // Before publish: cleanup + release per actual state.
+                // Cleanup operations must be idempotent and owner-checked.
                 try { blobs.cleanup(id); }
                 catch (RuntimeException cleanup) {
                     failure.addSuppressed(cleanup);
@@ -551,8 +551,8 @@ public final class FileUploadWorkflow {
                     failure.addSuppressed(cleanup);
                 }
             } else {
-                // Sau publish, DB/quota có thể không đồng bộ.
-                // Không xóa blob vội vì record có thể đã READY.
+                // After publish, DB/quota may be out of sync.
+                // Do not delete blob prematurely; record may already be READY.
                 try { registry.flagReconciliation(id); }
                 catch (RuntimeException cleanup) {
                     failure.addSuppressed(cleanup);
@@ -564,11 +564,11 @@ public final class FileUploadWorkflow {
 }
 ```
 
-Đây là **khung để người học hoàn thiện**, chưa có implementation DB/quota/scanner/storage. Khi lỗi xảy ra **trước publish**, code thử cleanup và release reservation, giữ lỗi gốc cùng suppressed exceptions. Khi lỗi xảy ra **sau publish**, chỉ đánh dấu cần đối soát: nếu `quota.settle` đã commit nhưng `markReady` thất bại, không được xóa blob hoặc trừ quota mù quáng. Các adapter phải idempotent, có outbox/reconciliation và không chuyển `READY` ngược lại tùy tiện khi download đang diễn ra. Ngay cả nếu `publish` ném lỗi, storage có thể đã move một phần; `cleanup` phải kiểm trạng thái thực. **Không xem skeleton là transaction ACID xuyên DB và filesystem.**
+This is a **skeleton for learners to complete**, without DB/quota/scanner/storage implementations. On failures **before publish**, the code cleans up and releases the reservation while preserving the original error and suppressed cleanup exceptions. On failures **after publish**, it flags reconciliation: if `quota.settle` committed while `markReady` failed, it must not blindly delete the blob or double-subtract quota. Adapters must be idempotent, use outbox/reconciliation, and never arbitrarily flip `READY` backward while downloads are active. Even if `publish` throws, storage may have partially moved; `cleanup` must inspect actual state. **Never treat this skeleton as an ACID transaction spanning DB and filesystem.**
 
-**Vì sao dùng reserve đủ `MAX_BYTES` trước khi stream?** Khi request không có `Content-Length`, nếu chỉ tính quota sau khi nhận hết, nhiều upload đồng thời có thể làm đầy disk. Reserve worst case trước rồi settle phần thực, release khi thất bại. Bộ quota phải giới hạn concurrency và state cập nhật **atomic** xuyên các replica; không chỉ dùng `AtomicLong` trong một JVM.
+**Why reserve the full `MAX_BYTES` before streaming?** When a request omits `Content-Length`, waiting until completion to check quota allows multiple concurrent uploads to exhaust disk. Reserve worst-case upfront, settle to actual bytes on success, and release on failure. The quota store must bound concurrency and update state **atomically** across replicas—never merely an `AtomicLong` in one JVM.
 
-### 6.6. REST controller raw body
+### 6.6. Raw Body REST Controller
 
 ```java
 package example.files.api;
@@ -618,11 +618,11 @@ record UploadResult(
     String id, String state, long sizeBytes, String sha256) {}
 ```
 
-**Đường đi của exception/authorization:** `@PreAuthorize` cần `@EnableMethodSecurity`; phương thức này phải qua proxy Spring. Với `401/403`, Spring Security có thể từ chối trước controller. Để kiểm BOLA và quota, `FileUploadWorkflow` cần kiểm actor từ principal đã xác thực; không tin `X-Tenant-Id` hay `tenantId` trong body.
+**Exception/authorization path:** `@PreAuthorize` requires `@EnableMethodSecurity` and invocation through a Spring proxy. For `401/403`, Spring Security may reject before the controller runs. To prevent BOLA and enforce quotas, `FileUploadWorkflow` resolves the actor from the verified principal—never trusting `X-Tenant-Id` or body `tenantId`.
 
-`@PostMapping(consumes=application/octet-stream)` khiến JSON/multipart được từ chối `415` trước khi đọc raw bytes. Nếu cần upload multipart, **tạo endpoint/hợp đồng riêng** hoặc mở rộng controller và test parser một cách có chủ đích; không đặt wildcard `consumes="*/*"` để “chữa 415”.
+`@PostMapping(consumes=application/octet-stream)` rejects JSON/multipart with `415` before reading raw bytes. To support multipart uploads, **create a dedicated endpoint/contract** or deliberately extend the controller and test the parser; never set wildcard `consumes="*/*"` to "fix 415."
 
-Một handler tối thiểu có thể chuyển lỗi kích thước và body rỗng thành HTTP status phù hợp, không trả stack trace hay tên đường dẫn lưu trữ:
+A minimal handler maps oversize and empty-body errors to appropriate HTTP statuses without exposing stack traces or storage paths:
 
 ```java
 package example.files.api;
@@ -637,7 +637,7 @@ class FileUploadErrors {
     @ExceptionHandler(UploadTooLargeException.class)
     ResponseEntity<ProblemDetail> tooLarge(UploadTooLargeException ex) {
         var p = ProblemDetail.forStatusAndDetail(
-            HttpStatusCode.valueOf(413), "File vượt kích thước tối đa");
+            HttpStatusCode.valueOf(413), "File exceeds maximum size");
         return ResponseEntity.status(413)
             .cacheControl(CacheControl.noStore())
             .body(p);
@@ -646,52 +646,52 @@ class FileUploadErrors {
     @ExceptionHandler(EmptyUploadException.class)
     ResponseEntity<ProblemDetail> empty(EmptyUploadException ex) {
         var p = ProblemDetail.forStatusAndDetail(
-            HttpStatus.BAD_REQUEST, "File không được rỗng");
+            HttpStatus.BAD_REQUEST, "File must not be empty");
         return ResponseEntity.badRequest().body(p);
     }
 }
 ```
 
-`413` do gateway/ngắt body xảy ra trước controller sẽ không đi qua advice này. Quota/scan/storage failures cần handler riêng theo policy; không ánh xạ mọi `IOException` thành `413`.
+Gateway-level `413` or connection aborts happen before the controller and bypass this advice. Quota, scan, and storage failures need dedicated handlers per policy; never map every `IOException` to `413`.
 
-### 6.7. Upload chưa nhận xong không được xem là thành công
+### 6.7. Incomplete Uploads Must Never Count as Success
 
-Lỗi giữa stream:
+Mid-stream failures:
 
-- Client cắt kết nối: `InputStream.read` có thể ném `IOException`; cleanup và release quota theo protocol.
-- Quá size: `UploadTooLargeException`; dừng đọc/ghi, trả `413` nếu còn khả năng gửi response.
-- Scanner fail: không publish `READY`, trả lỗi theo policy hoặc giữ `SCANNING` cho retry kiểm soát.
-- Disk full: fail closed, `503`/lỗi capacity hợp lý, không trả `201`.
-- Thread bị interrupt/timeout: không chắc client nhận status; theo dõi trạng thái bằng upload ID/session nếu giao thức hỗ trợ.
+- Client disconnects: `InputStream.read` may throw `IOException`; clean up and release quota per protocol.
+- Oversize: `UploadTooLargeException`; stop reading/writing and return `413` if a response can still be sent.
+- Scanner failure: never publish `READY`; return an error per policy or hold in `SCANNING` for controlled retries.
+- Disk full: fail closed, return `503`/capacity error, never `201`.
+- Thread interrupted/timed out: client may not receive status; track via upload ID/session if supported by protocol.
 
-**Không đọc hết phần còn lại của body quá lớn chỉ để giữ kết nối sống.** Server/gateway có thể quyết định đóng connection. Client phải chuẩn bị cho việc nhận connection reset thay vì body `413` khi server ngắt sớm.
+**Do not drain the rest of an oversized body merely to keep the connection alive.** The server/gateway may close the connection. Clients must expect a connection reset instead of a `413` body when the server aborts early.
 
-## 7. Streaming download: kiểm quyền trước khi trả bytes
+## 7. Streaming Download: Check Permissions Before Emitting Bytes
 
-### 7.1. Đường kiểm quyền bắt buộc
+### 7.1. Mandatory Authorization Path
 
 ```mermaid
 flowchart TD
     G[GET /v1/files/{id}/content] --> A[Authenticated principal]
     A --> S{Scope files.read?}
-    S -->|Không| E403[403]
-    S -->|Có| R[Lookup metadata by ID]
+    S -->|No| E403[403]
+    S -->|Yes| R[Lookup metadata by ID]
     R --> X{Record READY and readable?}
-    X -->|Không| E404[404]
-    X -->|Có| T{Tenant + owner/ACL allowed?}
-    T -->|Không| H404[404 / 403 theo policy]
-    T -->|Có| P[Prepared download ticket]
+    X -->|No| E404[404]
+    X -->|Yes| T{Tenant + owner/ACL allowed?}
+    T -->|No| H404[404 / 403 per policy]
+    T -->|Yes| P[Prepared download ticket]
     P --> B[Stream immutable blob by server key]
     B --> OK[200 + binary bytes]
 ```
 
-**Không chỉ kiểm scope.** Nếu tenant A có token hợp lệ với `files.read`, token đó **không** được phép tải file tenant B chỉ vì ID đoán được. Tốt nhất truy vấn metadata theo `id AND tenant_id` từ identity đã xác thực, sau đó kiểm owner/ACL. Khi không có bản ghi phù hợp, trả `404` đồng nhất để không tiết lộ file tenant khác tồn tại.
+**Scope checks alone are not enough.** If tenant A has a valid token with `files.read`, that token must **never** download tenant B's file simply by guessing its ID. Preferably query metadata by `id AND tenant_id` from the authenticated identity, then enforce owner/ACL checks. When no matching record exists, consistently return `404` to avoid disclosing that another tenant's file exists.
 
-### 7.2. Không lấy path từ URL
+### 7.2. Never Take Paths from the URL
 
-Không dùng `/v1/files?path=/var/private/secrets` hoặc lấy `filename` từ query rồi `Files.newInputStream(filename)`. API nhận **opaque ID**, repository trả storage key server-owned. Nếu dùng object storage, metadata có blob key không được công bố như authorization token.
+Never expose `/v1/files?path=/var/private/secrets` or accept `filename` in a query and run `Files.newInputStream(filename)`. The API takes an **opaque ID**, and the repository resolves the server-owned storage key. With object storage, internal blob keys in metadata must never double as authorization tokens.
 
-Một record kết quả chuẩn bị download:
+Record representing a prepared download:
 
 ```java
 package example.files.application;
@@ -707,15 +707,15 @@ public record DownloadTicket(
 ) {}
 ```
 
-Service có trách nhiệm:
+Service responsibilities:
 
-1. Resolve actor từ `Authentication` đã được xác minh.
-2. Query metadata với tenant/owner/ACL, file state `READY`, chưa xóa/hết hạn.
-3. Trả 404/403 **trước khi** tạo `StreamingResponseBody`.
-4. Tạo ticket tới immutable blob trong private root, không tới raw user path.
-5. Ngăn garbage collector/retention job xóa blob khi stream còn hợp lệ (lease/reference count hoặc thời gian giữ), hoặc có cơ chế stream lỗi được quan sát rõ.
+1. Resolve actor from verified `Authentication`.
+2. Query metadata with tenant/owner/ACL, verifying state `READY`, not deleted, and not expired.
+3. Return `404`/`403` **before** creating `StreamingResponseBody`.
+4. Issue a ticket referencing the immutable blob in the private root, never a raw user path.
+5. Prevent garbage collection/retention jobs from deleting the blob while valid streams run (leases/reference counts/grace windows), or explicitly observe stream failures.
 
-Để thể hiện điểm mở rộng phải triển khai, khai báo interface `FileReadService.java`:
+To define the extension point to implement, declare `FileReadService.java`:
 
 ```java
 package example.files.application;
@@ -723,15 +723,15 @@ package example.files.application;
 import org.springframework.security.core.Authentication;
 
 public interface FileReadService {
-    // Parse UUID, query (id, tenant), READY, owner/ACL và
-    // resolve immutable path bằng server-controlled storage key.
+    // Parse UUID, query (id, tenant), READY, owner/ACL and
+    // resolve immutable path using server-controlled storage key.
     DownloadTicket prepareDownload(String id, Authentication actor);
 }
 ```
 
-### 7.3. Controller trả `StreamingResponseBody`
+### 7.3. Controller Returning `StreamingResponseBody`
 
-Spring MVC có thể chạy `StreamingResponseBody` qua async executor. Code dưới minh họa streaming với buffer cố định, không đọc toàn bộ file trước khi gửi:
+Spring MVC runs `StreamingResponseBody` on an async executor. The code below streams using a fixed buffer without loading the file into memory before sending:
 
 ```java
 package example.files.api;
@@ -809,42 +809,42 @@ class FileDownloadController {
 }
 ```
 
-`FileReadService` là service cần triển khai (mẫu ranh giới dưới). Trong code thật, cần chọn async executor/bulkhead **bounded**, có idle/response timeout, handle disconnect và theo dõi active downloads. Đừng giữ DB transaction mở suốt thời gian stream.
+`FileReadService` is the service you implement (per the boundary interface above). In production code, configure a **bounded** async executor/bulkhead, idle/response timeouts, disconnect handling, and active-download tracking. Never hold a DB transaction open for the duration of the stream.
 
-**Tại sao authorization trước callback?** Callback có thể bắt đầu sau khi Spring đã chọn status/headers và response có thể đã commit; nếu đợi tới callback mới kiểm quyền, không thể đảm bảo trả `403`/`404` trước khi bytes bị phát. Vì vậy `prepareDownload` phải kiểm quyền và trạng thái `READY` trước.
+**Why authorize before the callback?** The callback may execute after Spring has already committed status and headers; if you defer authorization into the callback, you cannot reliably return `403`/`404` before emitting bytes. Therefore `prepareDownload` must verify permissions and `READY` first.
 
-**Tại sao không mở file bằng đường dẫn client?** `ticket.immutablePath()` phải đến từ private blob store và metadata **đã qua kiểm tenant**, tuyệt đối không nhận path từ HTTP. Hàm controller không tự chứng minh path an toàn; đó là nhiệm vụ storage adapter.
+**Why never open files from client paths?** `ticket.immutablePath()` must originate from the private blob store and **tenant-checked** metadata, never from HTTP parameters. The controller alone cannot prove a path safe; that is the storage adapter's responsibility.
 
-### 7.4. Race khi file biến mất sau khi kiểm quyền
+### 7.4. Race When the File Disappears After Authorization
 
-Có một khoảng thời gian giữa `prepareDownload` và callback mở file. Nếu file bị xóa/move trong lúc đó, callback có thể ném `NoSuchFileException` **sau khi header 200 đã được chuẩn bị**. Các chiến lược:
+There is a window between `prepareDownload` and the callback opening the file. If the file is deleted/moved in between, the callback may throw `NoSuchFileException` **after `200` headers are prepared**. Mitigations:
 
-- Blob immutable; soft-delete metadata trước nhưng không xóa vật lý cho đến khi active download hết hoặc hết TTL an toàn.
-- Dùng download lease/reference counter hoặc object store có version ID ổn định.
-- Với local filesystem, có thể mở handle trước khi response commit, nhưng phải xử lý chắc chắn việc đóng handle nếu async callback không bao giờ chạy hoặc executor reject; không được leak file descriptors.
-- Ghi metric `download.stream.failed`, số bytes đã gửi và error code; client kiểm `Content-Length`/checksum, không coi kết nối bị cắt là download hợp lệ.
-- Tránh tính checksum bằng cách đọc toàn file trước mỗi GET nếu file rất lớn; checksum đã lưu từ lúc upload, có kiểm đối soát khi cần.
+- Keep blobs immutable; soft-delete metadata first and defer physical deletion until active downloads finish or a safe grace TTL passes.
+- Use download leases/reference counters or versioned object-store IDs.
+- On local filesystems, you can open the handle before committing the response, provided you guarantee closing the handle if the async callback never runs or the executor rejects—never leak file descriptors.
+- Emit `download.stream.failed`, bytes sent, and error codes; clients verify `Content-Length`/checksum and never treat truncated streams as valid downloads.
+- Avoid re-reading huge files to recompute checksums on every GET; store checksums at upload and run periodic integrity audits as needed.
 
-**Không cố trả `ResponseEntity.status(500)` trong callback sau khi đã ghi bytes.** HTTP response đã có thể commit; việc đúng là dừng stream, giải phóng tài nguyên và ghi sự cố.
+**Never try returning `ResponseEntity.status(500)` inside the callback after bytes have been written.** The HTTP response may already be committed; stop the stream, release resources, and log the failure.
 
-### 7.5. Cần xử lý `Range` và `HEAD` thế nào?
+### 7.5. How to Handle `Range` and `HEAD`
 
-Bài cơ bản chỉ cam kết download toàn file `200`. Nếu client gửi `Range: bytes=100-999` mà endpoint chưa implement 206, **đừng trả `206 Partial Content` giả**. Server có thể bỏ qua Range và trả 200 toàn file theo HTTP, nhưng API/client cần biết contract rõ và kiểm behavior. Khi bổ sung resume download:
+The core exercise only guarantees full-file `200` downloads. If a client sends `Range: bytes=100-999` and the endpoint has not implemented `206`, **never return a fake `206 Partial Content`**. The server may ignore `Range` and return the full `200` file per HTTP, while making sure API and clients document and test the behavior. When adding resume support:
 
-- Parse và validate range (start/end/size), không cấp phát buffer theo range size.
-- Trả `206 Partial Content` với `Content-Range` chính xác và body đúng đoạn.
-- Trả `416 Range Not Satisfiable` cho range không thỏa mãn với header phù hợp.
-- Kết hợp `If-Range`, ETag/Last-Modified theo semantics; tránh ghép hai phiên bản file khác nhau.
-- Kiểm authorization cho **mọi** range, HEAD và conditional request.
-- Hạn chế nhiều range hoặc multipart response phức tạp khi không cần.
+- Parse and validate ranges (start/end/size) without allocating buffers sized to the range.
+- Return `206 Partial Content` with accurate `Content-Range` and the exact byte slice.
+- Return `416 Range Not Satisfiable` for unsatisfiable ranges with appropriate headers.
+- Combine with `If-Range` and ETag/`Last-Modified` semantics to avoid splicing two different file versions.
+- Enforce authorization on **every** range, `HEAD`, and conditional request.
+- Restrict multi-range or complex multipart responses when unnecessary.
 
-`HEAD` không nên tải toàn bộ file rồi bỏ body; cần kiểm response headers phản ánh GET và không có bytes body. Spring có thể hỗ trợ HEAD cho GET mappings theo framework, nhưng với streaming/async hãy **test** thay vì giả định mọi version/config đều không khởi tạo stream.
+`HEAD` should not download the entire file only to discard the body; verify response headers mirror `GET` with zero body bytes. Spring may automatically support `HEAD` on `@GetMapping`, yet with streaming/async handlers always **test** rather than assuming every version/config avoids running the stream.
 
-## 8. Security: authentication, authorization, tenant và signed URL
+## 8. Security: Authentication, Authorization, Tenant Isolation, and Signed URLs
 
-### 8.1. Một security chain theo scope
+### 8.1. A Scope-Based Security Chain
 
-Ví dụ stateless Bearer JWT:
+Stateless Bearer JWT example:
 
 ```java
 package example.files.security;
@@ -877,13 +877,13 @@ class FileApiSecurity {
 }
 ```
 
-**Chỉ tắt CSRF trong trường hợp stateless Bearer không dùng cookie/session làm credential.** Nếu browser dùng cookie/SSO, cần chính sách CSRF, SameSite, CORS và session phù hợp. `@EnableMethodSecurity` kích hoạt `@PreAuthorize` tại controller, nhưng authorization theo tenant/owner vẫn phải trong `FileReadService`/`FileUploadWorkflow`.
+**Disable CSRF only for stateless Bearer APIs that do not rely on cookies/sessions as credentials.** If browsers use cookies/SSO, configure appropriate CSRF, `SameSite`, CORS, and session rules. `@EnableMethodSecurity` activates `@PreAuthorize` on controllers, while tenant/owner authorization still lives in `FileReadService`/`FileUploadWorkflow`.
 
-Cấu hình JWT resource server phải kiểm signature, issuer, audience, expiration và scope mapping phù hợp provider. **`tenantId` từ request body, query hoặc header do client tự khai không được xem là identity có quyền**; có thể dùng claim đã ký từ issuer đáng tin sau khi xác minh membership hoặc lấy tenant từ DB theo subject.
+JWT resource server config must verify signature, issuer, audience, expiration, and provider-specific scope mappings. **`tenantId` from request body, query params, or self-asserted headers must never serve as an authorized identity**; extract a signed claim from a trusted issuer after verifying membership, or look up the tenant in the DB by `subject`.
 
-### 8.2. Pattern truy vấn DB chống IDOR
+### 8.2. Database Query Pattern Against IDOR
 
-Một truy vấn metadata cần đi kèm tenant đã xác thực:
+Metadata queries must include the authenticated tenant:
 
 ```sql
 SELECT id, tenant_id, owner_subject, state,
@@ -895,40 +895,40 @@ WHERE id = :file_id
   AND deleted_at IS NULL;
 ```
 
-Sau đó kiểm owner/ACL nếu role của caller yêu cầu. Không làm:
+Then check owner/ACL if required by caller role. Never write:
 
 ```java
 FileRecord file = repository.findById(fileId);
-return download(file); // Thiếu kiểm tenant/owner!
+return download(file); // Missing tenant/owner check!
 ```
 
-Phải định nghĩa object-level authorization trong service; dùng `404` cho file tenant khác theo policy có thể giảm lộ thông tin tồn tại, nhưng phải dùng nhất quán. Log phía server vẫn cần phân loại authorization denied, song không echo owner/tenant khác vào body trả cho caller.
+Implement object-level authorization in the service; returning `404` for cross-tenant files per policy hides existence, and must be applied consistently. Server logs should still record authorization denials without echoing another tenant's owner/tenant in HTTP responses.
 
-### 8.3. Không coi ID ngẫu nhiên hoặc URL đã ký là đủ
+### 8.3. Neither Random IDs Nor Signed URLs Are Enough on Their Own
 
-UUID khó đoán giúp giảm khả năng enumeration nhưng **không thay authorization**. Nếu thiết kế cho phép người dùng tải trực tiếp từ object storage qua presigned URL:
+Unguessable UUIDs reduce enumeration risk, but **do not replace authorization**. If allowing direct downloads from object storage via presigned URLs:
 
-1. API kiểm identity/tenant/owner trước khi tạo URL ngắn hạn.
-2. URL chỉ cho đúng object/version, method và TTL đã định, không cấp quyền list toàn bucket.
-3. Không log hoặc chèn URL vào analytics/referrer không kiểm soát; ai có URL khi còn hạn có thể có quyền bearer tương đương.
-4. Có chính sách revoke/expire, antivirus/quarantine, cache và kiểm lại ownership khi cần.
-5. Verify provider-specific constraints: presigned PUT, POST policy và multipart có khả năng ràng buộc size/checksum khác nhau; xác minh object sau complete.
+1. Verify identity/tenant/owner in the API before issuing a short-lived URL.
+2. Scope the URL strictly to the target object/version, HTTP method, and TTL—never grant bucket-wide listing.
+3. Never log URLs or leak them via uncontrolled analytics/referrers; anyone holding a live URL effectively holds a bearer capability.
+4. Establish revocation/expiry, antivirus/quarantine, caching, and ownership re-check policies where needed.
+5. Verify provider-specific limits: presigned PUT, POST policies, and multipart uploads enforce size/checksum constraints differently; verify the object upon completion.
 
-**Direct download** có thể giảm tải băng thông của API instance nhưng không biến việc cấp quyền download thành public hoặc bỏ quota.
+**Direct downloads** offload API bandwidth, yet never make downloads public or exempt from quotas.
 
-## 9. Quota, timeout, concurrency và xử lý gián đoạn
+## 9. Quotas, Timeouts, Concurrency, and Interruption Handling
 
-### 9.1. Ba giới hạn phải có cùng lúc
+### 9.1. Three Simultaneous Limits
 
-- **Per-request:** 16 MiB file, có giới hạn khai báo ở ingress và đo bytes thực.
-- **Per-tenant:** tối đa 3 uploads đồng thời, tổng 512 MiB đã dùng + reserved, quyền user/role.
-- **Global capacity:** giới hạn disk space, open file descriptors, active stream/download, network throughput và async workers.
+- **Per-request:** 16 MiB file limit, declared cap at ingress and actual-byte count in stream.
+- **Per-tenant:** max 3 concurrent uploads, 512 MiB total used + reserved, and user/role permissions.
+- **Global capacity:** bounds on disk space, open file descriptors, active streams/downloads, network throughput, and async workers.
 
-Chỉ một `Semaphore(3)` trong một pod không bảo vệ tenant khi app chạy 10 replicas; có thể thành 30 slots. Nếu yêu cầu quota cấp cluster, dùng DB transaction/atomic counter/distributed admission và reconciliation khi worker crash.
+A single `Semaphore(3)` inside one pod fails to protect the tenant across 10 replicas (becoming 30 slots). For cluster-wide quotas, use DB transactions, atomic counters, or distributed admission control plus crash reconciliation.
 
-### 9.2. Quota phải tính reservation trước khi upload
+### 9.2. Quotas Must Reserve Before Streaming
 
-Giả sử tenant còn 20 MiB storage và đồng thời gửi hai file 16 MiB. Nếu service chỉ kiểm usage **sau khi** copy xong, cả hai có thể vượt quota. Cần:
+Suppose a tenant has 20 MiB remaining and sends two 16 MiB uploads concurrently. Checking usage **only after** copying finishes lets both exceed quota. Instead:
 
 ```text
 Atomic transaction:
@@ -940,40 +940,40 @@ Then stream:
   on failure: decrement reserved by MAX, mark FAILED
 ```
 
-Dùng điều kiện atomic và unique idempotency key; reservation hết hạn phải có job kiểm/reconcile, không chỉ dựa trên `finally` vốn không chạy khi process crash. Với quota dynamic, policy có thể reserve dựa trên declared size và chặn nếu chênh lớn, nhưng **vẫn** cần trần bytes thực.
+Use atomic updates and unique idempotency keys; expired reservations require a periodic reconciler rather than relying solely on `finally` blocks, which do not run if a process crashes. With dynamic quotas, policy may reserve based on declared size and reject large discrepancies, while **still** enforcing the real-byte cap.
 
-### 9.3. Deadline và client chậm
+### 9.3. Deadlines and Slow Clients
 
-Đối với request streaming:
+For streaming requests:
 
-- Gateway/read idle timeout ngăn client gửi từng byte trong nhiều phút.
-- Servlet async executor cho download phải có giới hạn workers/queue và phản hồi khi quá tải.
-- Disk I/O, scan và object storage có timeout và circuit breaker phù hợp.
-- Không giữ DB connection/transaction trong toàn bộ thời gian stream.
-- Khi client disconnect, bắt lỗi IOException, hủy work/giải phóng permit theo policy, ghi metric không lộ dữ liệu.
-- Download response có thể bị chặn vì browser CORS/`Content-Disposition` exposure; đó là bài toán khác với authorization trên server.
+- Gateway/read idle timeouts prevent clients from trickling bytes over minutes.
+- Servlet async download executors must bound workers/queues and reject overload gracefully.
+- Disk I/O, scanning, and object storage need timeouts and circuit breakers.
+- Never hold DB connections/transactions open for the full duration of a stream.
+- On client disconnect, catch `IOException`, abort work, release permits per policy, and emit metrics without leaking data.
+- Browser downloads can fail due to CORS or `Content-Disposition` exposure; that is separate from server authorization.
 
-Virtual threads có thể giúp giảm overhead platform thread khi chờ I/O, nhưng **không** tăng disk IOPS, bandwidth hay quota. Một nghìn stream đồng thời vẫn có thể làm đầy open file descriptors và network buffers.
+Virtual threads reduce platform-thread overhead during I/O waits, yet **do not** expand disk IOPS, bandwidth, or file-descriptor limits. A thousand concurrent streams can still exhaust open FDs and network buffers.
 
-### 9.4. Retry và idempotency của upload
+### 9.4. Upload Retries and Idempotency
 
-Nếu `POST /v1/files` thành công nhưng response mất giữa đường, client không biết đã tạo file hay chưa. Gửi lại POST có thể tạo **hai blobs và trừ quota hai lần**.
+If `POST /v1/files` succeeds on the server yet the response drops in transit, the client does not know if the file was created. Retrying `POST` can create **two blobs and charge quota twice**.
 
-Giải pháp nâng cao:
+Advanced solutions:
 
-- Client cung cấp `Idempotency-Key` cho cùng upload intent, server gắn atomic với principal/tenant + checksum/metadata/fingerprint, lưu trạng thái RESERVED/UPLOADING/READY.
-- Khi retry cùng key, API trả lại file ID/receipt cũ hoặc cho tiếp tục session theo contract; cùng key nhưng request khác phải `409 Conflict`.
-- Với file rất lớn, dùng `POST /v1/upload-sessions` rồi `PUT /v1/upload-sessions/{id}/chunks` hoặc direct object storage, kiểm part limits và complete/abort.
-- Vì request body có thể chưa đọc khi phát hiện replay, server/gateway cần quy tắc giữ/đóng HTTP connection và không vô tình đọc toàn bộ file vào RAM chỉ để so fingerprint. Có thể dùng checksum do client khai **và** xác minh bytes thực khi nhận mới.
-- Dùng DB unique constraints, trạng thái bền vững và reconciler; không chỉ một `ConcurrentHashMap` trong JVM.
+- Clients pass `Idempotency-Key` per upload intent, atomically bound to principal/tenant + checksum/metadata/fingerprint with `RESERVED/UPLOADING/READY` states.
+- Retrying with the same key returns the existing file ID/receipt or resumes the session per contract; reusing a key for a different request returns `409 Conflict`.
+- For very large files, use `POST /v1/upload-sessions` then `PUT /v1/upload-sessions/{id}/chunks` or direct object storage with part limits and complete/abort calls.
+- Because a replay may be detected before reading the body, the server/gateway needs HTTP connection handling rules that do not accidentally load the entire file into RAM just to check fingerprints. Clients can declare a checksum upfront **and** the server verifies actual bytes on new uploads.
+- Rely on DB unique constraints, durable states, and a reconciler—not a single-JVM `ConcurrentHashMap`.
 
-**Không đơn giản đặt `@Transactional` quanh toàn bộ stream 60 giây.** Giao dịch dài giữ connection/lock và không rollback file/object storage khi DB thất bại.
+**Never slap `@Transactional` around an entire 60-second stream.** Long transactions pin connections/locks and cannot roll back filesystem/object writes if the DB fails.
 
-## 10. Test trước khi kết luận upload/download an toàn
+## 10. Tests Required Before Declaring Upload/Download Safe
 
-### 10.1. Unit test copy: đúng hạn mức, quá hạn, empty và cleanup
+### 10.1. Copy Unit Tests: Exact Limit, Over Limit, Empty, and Cleanup
 
-Có thể test trực tiếp `BoundedFileCopy` với stream trong RAM nhỏ; đây là **unit test primitive**, không có security/network. Ví dụ JUnit 5:
+`BoundedFileCopy` can be unit-tested with small in-memory streams; this is a **primitive unit test** with no security or networking. JUnit 5 example:
 
 ```java
 package example.files.storage;
@@ -1045,40 +1045,40 @@ class BoundedFileCopyTest {
 }
 ```
 
-Test đầu dùng `Files.readAllBytes` trên **4 bytes** trong unit test, không phải đường production upload; không vi phạm yêu cầu streaming. Test quan trọng thứ tư bắt bug cleanup xóa nhầm file tồn tại khi `CREATE_NEW` thất bại.
+The first test calls `Files.readAllBytes` on **4 bytes** in a unit test, not on the production upload path; this does not violate streaming rules. The critical fourth test catches a cleanup bug that deletes a preexisting file when `CREATE_NEW` fails.
 
-### 10.2. Streaming upload vượt 16 MiB mà không có `Content-Length`
+### 10.2. Streaming Upload Exceeding 16 MiB Without `Content-Length`
 
-Một test integration thực sự phải gửi body dạng stream/chunked, có gateway/container cấu hình tương đương production và tạo dữ liệu lớn hơn 16 MiB. Assertions:
+A genuine integration test must stream/chunk a body exceeding 16 MiB through a production-like gateway/container configuration. Assertions:
 
-1. API từ chối bằng `413` hoặc đóng kết nối theo policy khi kích thước vượt giới hạn (kết quả quan sát có thể khác nếu gateway reject sớm).
-2. Không tạo file trạng thái `READY`.
-3. Staging bị xóa hoặc bị đánh dấu cleanup, quota reservation được release/reconcile.
-4. Heap không tăng tỷ lệ với file size, số bytes ứng dụng đã ghi **không vượt** max.
-5. Log chỉ ghi error code, request/tenant ID phù hợp quyền, không chứa binary body.
-6. Test với `Content-Length` vắng mặt và `Content-Length` khai báo lớn để chứng minh hai lớp kiểm.
+1. API rejects with `413` or closes the connection per policy once size exceeds limit (observed behavior may differ if the gateway rejects first).
+2. No `READY` file record is created.
+3. Staging file is deleted or marked for cleanup, and quota reservation is released/reconciled.
+4. Heap does not grow proportionally to file size, and bytes written by the app **never exceed** max.
+5. Logs record only safe error codes and request/tenant IDs, never binary body data.
+6. Test both omitted `Content-Length` and large declared `Content-Length` to prove both enforcement layers work.
 
-**Không chỉ test `MockMultipartFile` nhỏ** rồi tuyên bố hệ thống đã hỗ trợ raw streaming. MockMvc có thể materialize request trong RAM; chỉ test HTTP client/proxy thật mới phản ánh cách ingress gửi chunked body và disconnect.
+**Never test only with a tiny `MockMultipartFile`** and claim raw streaming works. MockMvc can materialize bodies in RAM; only real HTTP client/proxy tests exercise chunked framing and disconnects.
 
-### 10.3. Test object-level authorization
+### 10.3. Object-Level Authorization Tests
 
-Ma trận tối thiểu:
+Minimum matrix:
 
-| Principal | Scope | Tenant/owner của file | Kết quả |
+| Principal | Scope | File tenant/owner | Expected |
 |---|---|---|---|
-| Anonymous | Không | Bất kỳ | `401`; không phát bytes. |
-| User A | Thiếu `files.read` | Tenant A | `403`; không phát bytes. |
-| User A | Có `files.read` | File A của chính mình | `200`; bytes đúng. |
-| User A | Có `files.read` | File B tenant B | `404` hoặc `403` theo policy; không phát bytes. |
-| User A | Có `files.read` | File cùng tenant nhưng ACL không cấp | `404`/`403` theo policy. |
-| User A | Có `files.write` | Upload tới tenant B tự khai trong header | Không thể ép lưu sang B; tenant lấy từ identity hợp lệ. |
-| Admin service | Scope chuyên biệt | File theo role/scope cho phép | Đúng policy, có audit. |
+| Anonymous | None | Any | `401`; zero bytes emitted. |
+| User A | Lacks `files.read` | Tenant A | `403`; zero bytes emitted. |
+| User A | Has `files.read` | Own file in Tenant A | `200`; exact bytes. |
+| User A | Has `files.read` | File B in Tenant B | `404` or `403` per policy; zero bytes emitted. |
+| User A | Has `files.read` | Same tenant, ACL denied | `404`/`403` per policy. |
+| User A | Has `files.write` | Uploads claiming Tenant B in header | Cannot target B; tenant taken from verified identity. |
+| Admin service | Dedicated scope | Permitted file per role/scope | Follows policy with audit trail. |
 
-**Chứng cứ phải kiểm cả status và body:** Test không chỉ assert 404; còn phải xác nhận không có bytes của file B trên wire, không có header tiết lộ tên file/hash của B, và không gọi blob store khi authz bị từ chối.
+**Check both status and body/side effects:** do not assert only `404`; verify zero bytes of file B appeared on the wire, no headers leaked B's filename/hash, and the blob store was never invoked when authz failed.
 
-### 10.4. Ví dụ MockMvc cho security scope
+### 10.4. MockMvc Security Scope Example
 
-Đoạn test này minh họa cách giả lập authentication; dùng service/repository fake trả dữ liệu đã seed trong test. Để test thực sự chạy, lớp `FileReadService` và bean `DownloadTicket` phải được triển khai trong project.
+This test mocks authentication using fake services/repositories returning seeded test fixtures. To run it, `FileReadService` and `DownloadTicket` must be implemented in the project.
 
 ```java
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
@@ -1111,44 +1111,44 @@ class FileDownloadSecurityTest {
             .andExpect(status().isUnauthorized());
     }
 
-    // Test khác tenant cần DB/fixture mô phỏng owner thật,
-    // không chỉ dùng @WithMockUser rồi bỏ qua service authorization.
+    // Cross-tenant tests need real DB/fixtures modeling owners,
+    // not just @WithMockUser bypassing service authorization.
 }
 ```
 
-`jwt()` trong `spring-security-test` tạo Authentication để test filter/policy, **không kiểm chữ ký token JWT thật**. Cần security integration test đưa token thật (hoặc mock JWKS đáng tin) qua `JwtDecoder`/introspection để xác minh issuer, audience, expiration và quyền. Khi dùng `@PreAuthorize`, đảm bảo bean method security được bật và test thực sự qua Spring proxy.
+`jwt()` in `spring-security-test` builds an `Authentication` for testing filters/policies and **does not verify real JWT signatures**. Write security integration tests passing real signed tokens (or a trusted mock JWKS) through `JwtDecoder`/introspection to verify issuer, audience, expiration, and permissions. When using `@PreAuthorize`, confirm method security is enabled and invoked through the Spring proxy.
 
-### 10.5. Download theo luồng: kiểm bytes và không OOM
+### 10.5. Streaming Download: Byte Integrity and Zero OOM
 
-Các assertions:
+Assertions:
 
-- Với file chính xác 4 MiB, response body hash SHA-256 bằng hash đã lưu; `Content-Length` chính xác.
-- `Content-Type=application/octet-stream`, `Content-Disposition=attachment`, `nosniff`, `Cache-Control=no-store`.
-- Khi client disconnect sau 100 KiB, server giải phóng InputStream/file descriptor/permit và ghi event, không retry tự động từ byte 0 trong server.
-- Khi file bị thay đổi/rút ngắn ở storage (trường hợp lỗi) server không im lặng coi download thành công; client xác minh length/hash.
-- 1.000 download đồng thời chỉ nhận tối đa 32 active per instance theo policy; phần vượt bị từ chối sớm (`503`/backpressure), không tạo queue vô hạn.
-- Không giữ DB connection hoặc transaction trong khi client đọc chậm.
-- Nếu dùng browser, test `Content-Disposition`, CORS expose headers cần thiết và việc trình duyệt xử lý file như attachment; CORS **không thay authorization**.
+- For an exact 4 MiB file, response body SHA-256 matches stored hash and `Content-Length` is exact.
+- `Content-Type=application/octet-stream`, `Content-Disposition=attachment`, `nosniff`, and `Cache-Control=no-store`.
+- When client disconnects after 100 KiB, server closes the `InputStream`, frees file descriptors/permits, and logs the event rather than retrying from byte 0.
+- When the underlying storage file is altered/truncated (fault test), the server does not silently report success; the client detects mismatch via length/hash.
+- 1,000 concurrent downloads allow at most 32 active per instance per policy; excess requests fail fast (`503`/backpressure) instead of queuing unboundedly.
+- No DB connection or transaction is held open while a slow client reads.
+- For browser clients, verify `Content-Disposition`, CORS exposed headers, and attachment handling; CORS **never replaces authorization**.
 
-**Cẩn trọng với MockMvc:** `StreamingResponseBody` chạy bất đồng bộ; test cần xử lý `asyncDispatch` khi thích hợp. Nếu chỉ gọi `mvc.perform(...).andExpect(status().isOk())` và không đợi stream hoàn tất, không chứng minh bytes thực đã được gửi hay stream bị đóng.
+**MockMvc caution:** `StreamingResponseBody` executes asynchronously; use `asyncDispatch` in tests when appropriate. Calling only `mvc.perform(...).andExpect(status().isOk())` without awaiting stream completion does not prove bytes were actually written or streams closed.
 
-### 10.6. Test theo nhiều tầng
+### 10.6. Multi-Layer Testing
 
-| Tầng | Test | Bằng chứng |
+| Layer | Tests | Evidence |
 |---|---|---|
-| Unit | `BoundedFileCopy`, quota policy, path rules | Đếm byte, hash, cleanup, không overwrite. |
-| MVC slice | Route, consumes/produces, validation, security annotation | HTTP 201/400/403/413/415 theo hợp đồng. |
-| DB integration | Atomic quota, owner/tenant lookup, state transitions | Không race, không lộ file cross-tenant. |
-| Storage integration | Move/publish, scanner/quarantine, immutable blob | READY chỉ khi blob hợp lệ, cleanup orphan. |
-| HTTP integration | Chunked upload, download stream, disconnect | Không buffer toàn file, status/header, size. |
-| Gateway/staging | Proxy body cap, timeout, concurrency, CORS | Chặn trước app và không bỏ qua auth. |
-| Load/chaos | Disk full, kill instance, scanner down, 1000 stream | Không lộ data, không quota âm, không stale READY. |
+| Unit | `BoundedFileCopy`, quota policies, path rules | Byte counting, hashing, cleanup, no overwrites. |
+| MVC slice | Routes, consumes/produces, validation, security annotations | HTTP 201/400/403/413/415 per contract. |
+| DB integration | Atomic quotas, owner/tenant lookup, state transitions | Race-free, zero cross-tenant leaks. |
+| Storage integration | Move/publish, scanner/quarantine, immutable blobs | `READY` only with valid blob, orphan cleanup. |
+| HTTP integration | Chunked uploads, download streams, disconnects | No whole-file buffering, proper status/headers/sizes. |
+| Gateway/staging | Proxy body caps, timeouts, concurrency, CORS | Rejects early without bypassing auth. |
+| Load/chaos | Disk full, killed instances, scanner down, 1,000 streams | No data leaks, negative quotas, or stale `READY`. |
 
-## 11. Mở rộng: Multipart, content scanning, video lớn và cloud object storage
+## 11. Extensions: Multipart, Content Scanning, Large Video, and Cloud Object Storage
 
-### 11.1. Multipart có metadata và file
+### 11.1. Multipart with Metadata and File
 
-Nếu client cần upload tên file, mô tả và binary trong một request, có thể dùng:
+When clients must upload filename, description, and binary together in one request:
 
 ```http
 POST /v1/files/multipart HTTP/1.1
@@ -1179,34 +1179,34 @@ ResponseEntity<?> multipart(
         @RequestPart("metadata") MetadataDto metadata,
         Authentication authentication) throws IOException {
 
-    // Multipart parser có thể đã spool disk TRƯỚC controller.
-    // Không dùng file.getBytes() cho file lớn.
+    // Multipart parser may have spooled to disk BEFORE the controller.
+    // Never call file.getBytes() for large files.
     try (InputStream in = file.getInputStream()) {
-        // Kiểm quyền, byte cap, quota, type, scan, publish
-        // theo cùng workflow của raw upload.
+        // Check permissions, byte cap, quota, type, scan, publish
+        // using the same workflow as raw upload.
     }
-    return ResponseEntity.accepted().build(); // ví dụ nếu scan async
+    return ResponseEntity.accepted().build(); // e.g., if scanning async
 }
 ```
 
-**Phải cấu hình** `spring.servlet.multipart.max-file-size`, `max-request-size`, số parts, temp dir và gateway body limit. `MultipartFile.getOriginalFilename()` chỉ là dữ liệu không tin cậy; không dùng làm storage path. Nếu scan chạy đồng bộ trước response 201, chỉ trả READY khi đầy đủ bước; nếu scan async trả `202` và job status resource.
+**Configure** `spring.servlet.multipart.max-file-size`, `max-request-size`, part count limits, temp directory, and gateway body limits. `MultipartFile.getOriginalFilename()` is untrusted data; never use it as a storage path. If scanning runs synchronously before `201`, return `READY` only after all checks pass; if asynchronous, return `202` and a job status resource.
 
-### 11.2. Nhận diện và kiểm nội dung
+### 11.2. Content Identification and Inspection
 
-Một file khai `Content-Type: image/png` có thể chứa nội dung khác. Nếu dịch vụ chỉ chấp nhận PDF/PNG:
+A file declaring `Content-Type: image/png` may contain something else entirely. If the service permits only PDF/PNG:
 
-- Kiểm magic bytes, parser/decoder phù hợp, giới hạn số trang/pixel/độ sâu/nesting.
-- Với ZIP, chống zip slip và zip bomb: cap bytes sau giải nén, số entries, depth và tỷ lệ nén.
-- Virus scan trong quarantine; fail closed khi scanner không sẵn sàng nếu security policy bắt buộc.
-- Với PDF, cân nhắc embedded JS/macros/link, text extraction và sanitization theo bài toán sử dụng.
-- Không phục vụ file chưa kiểm qua public CDN; không tin MIME type do client cung cấp.
-- Dù sniff type thành công, vẫn nên download `attachment` nếu file do user upload và có thể chứa active content.
+- Inspect magic bytes with proper parsers/decoders and bound page counts, pixel dimensions, and nesting depth.
+- For ZIPs, defend against zip slip and zip bombs: cap decompressed bytes, entry counts, depth, and compression ratio.
+- Run virus scanning in quarantine; fail closed if a mandatory scanner is unavailable.
+- For PDFs, account for embedded JS/macros/links, text extraction, and sanitization per use case.
+- Never serve uninspected files from a public CDN; never trust client-provided MIME types.
+- Even after type sniffing succeeds, serve user-uploaded files with `attachment` disposition if active content could be present.
 
-Chỉ nhìn vài bytes đầu để thấy `%PDF` hoặc PNG signature **không chứng minh** file an toàn. Cần validation và scanner thích hợp mức rủi ro.
+Peeking at the first few bytes for `%PDF` or a PNG header **does not prove** a file is safe. Use validation and scanning commensurate with risk.
 
-### 11.3. Direct-to-object-storage upload
+### 11.3. Direct-to-Object-Storage Upload
 
-Khi file vượt hàng trăm MiB, API proxy stream có thể tốn băng thông và connection lâu. Có thể dùng:
+When files exceed hundreds of MiB, proxying streams through the API wastes bandwidth and ties up connections. Consider:
 
 ```text
 POST /v1/upload-sessions
@@ -1220,11 +1220,11 @@ GET /v1/files/{id}/content
    -> authorize -> proxy stream OR issue short-lived signed download URL
 ```
 
-Không tự mặc định presigned PUT hoặc multipart upload provider **enforce max size/checksum** giống nhau. Kiểm tài liệu provider, policy conditions, object versioning, complete/abort, orphan parts, quota và quyền bucket. Với direct download, signed URL là bearer capability có TTL; không log/đính vào referrer, chỉ cấp sau authz.
+Do not assume presigned PUT, POST policies, and multipart uploads enforce **max size and checksums** identically across cloud providers. Check provider documentation, policy conditions, object versioning, complete/abort handling, orphan parts, quotas, and bucket permissions. For direct downloads, a signed URL is a TTL-bound bearer capability—never log it or leak it via referrers, and issue it only after authz.
 
-## 12. OpenAPI 3.1: mô tả binary và lỗi
+## 12. OpenAPI 3.1: Describing Binary Payloads and Errors
 
-Một đặc tả rút gọn cho raw upload/download:
+Compact spec for raw upload/download:
 
 ```yaml
 openapi: 3.1.0
@@ -1340,15 +1340,15 @@ components:
           pattern: "^[0-9a-f]{64}$"
 ```
 
-OpenAPI chỉ mô tả **hợp đồng giao thức**, không tự enforce streaming, tenant ACL, scan, quota hoặc TLS. Cần provider integration test đối chiếu actual responses. Với binary payload, `type: string, format: binary` là biểu diễn quen thuộc trong OpenAPI 3.x; kiểm công cụ sinh client hỗ trợ streaming thay vì tự động load toàn bộ bytes vào RAM. Media type của file metadata cũng phải theo chuẩn riêng.
+OpenAPI describes the **protocol contract**; it does not enforce streaming, tenant ACLs, scanning, quotas, or TLS by itself. Run provider integration tests against actual responses. For binary payloads, `type: string, format: binary` is standard in OpenAPI 3.x; ensure generated clients support streaming rather than buffering entire payloads in RAM. Metadata media types should also be standardized.
 
-**Quan trọng:** Đặc tả mẫu cho download chưa khai `Range/206`, vì bài cơ bản không cam kết partial download. Nếu sau này cung cấp Range, phải cập nhật OpenAPI và test kỹ cache/ETag/If-Range.
+**Important:** the sample download spec does not declare `Range/206`, because the base exercise does not promise partial downloads. When adding Range later, update OpenAPI and thoroughly test caching/ETag/`If-Range`.
 
-## 13. Vận hành và quan sát hệ thống
+## 13. Operations and Observability
 
-### 13.1. Logging có cấu trúc, không ghi binary
+### 13.1. Structured Logging Without Binary Payloads
 
-Một completion event nên có:
+A completion event should contain:
 
 ```json
 {
@@ -1363,7 +1363,7 @@ Một completion event nên có:
 }
 ```
 
-Khi failed:
+On failure:
 
 ```json
 {
@@ -1375,141 +1375,141 @@ Khi failed:
 }
 ```
 
-Không log bearer token, raw filename chứa PII, body bytes, presigned URL hoặc dữ liệu tài chính. `fileId` có thể là định danh cần bảo vệ; ghi log với quyền/retention phù hợp, không dùng ID động làm metric label.
+Never log bearer tokens, raw PII filenames, body bytes, presigned URLs, or financial details. `fileId` may be a protected identifier; log it under appropriate access/retention controls and never use dynamic IDs as metric labels.
 
-### 13.2. Metrics và alert gợi ý
+### 13.2. Suggested Metrics and Alerts
 
-| Metric | Mục đích |
+| Metric | Purpose |
 |---|---|
-| `files_upload_bytes_total` | Khối lượng bytes đã nhận/xử lý. |
-| `files_upload_rejected_total{reason}` | Tỷ lệ 413/quota/scanner/invalid content. |
-| `files_upload_inflight` | Số luồng upload và nguy cơ resource exhaustion. |
-| `files_staging_bytes` / `files_staging_age_seconds` | Phát hiện orphan và cleanup sai. |
-| `files_download_inflight` | Quản lý file handles/bandwidth. |
-| `files_download_stream_failures_total{reason}` | Client disconnect, missing blob, I/O error. |
-| `files_scan_duration_seconds` | Phát hiện scanner chậm/không sẵn sàng. |
-| `files_quota_reserved_bytes` | Phát hiện quota reservation bị treo. |
-| HTTP p95/p99 theo route | Đo độ trễ và backpressure. |
+| `files_upload_bytes_total` | Volume of bytes received/processed. |
+| `files_upload_rejected_total{reason}` | Rate of 413/quota/scanner/invalid-content rejections. |
+| `files_upload_inflight` | Concurrent upload count and resource exhaustion risk. |
+| `files_staging_bytes` / `files_staging_age_seconds` | Detect orphans and broken cleanup. |
+| `files_download_inflight` | Track file handles and bandwidth usage. |
+| `files_download_stream_failures_total{reason}` | Client disconnects, missing blobs, I/O errors. |
+| `files_scan_duration_seconds` | Detect slow or unavailable scanners. |
+| `files_quota_reserved_bytes` | Detect stuck quota reservations. |
+| HTTP p95/p99 per route | Measure latency and backpressure. |
 
-Không đưa tenant ID tùy ý vào metric label nếu cardinality cao hoặc làm lộ workload; có thể ghi thống kê tenant trong database/quota service với kiểm soát truy cập riêng. Khi staging gần đầy hoặc scanner down, hệ thống cần **từ chối sớm** thay vì tiếp tục nhận upload rồi làm đầy disk.
+Never put arbitrary tenant IDs in metric labels if cardinality is high or workload leakage is a risk; store per-tenant usage stats in the access-controlled quota database instead. When staging nears capacity or the scanner goes down, **reject early** rather than accepting uploads that fill disk.
 
-### 13.3. Runbook sự cố
+### 13.3. Incident Runbook
 
-**Khi nhiều request nhận 413:** kiểm gateway cap, byte cap của app, client có gửi file lớn/transfer-encoding chunked, có nhầm MiB/MB không; tuyệt đối không mở cap vô hạn để “hết lỗi”.
+**Spike in 413 responses:** check gateway cap, app byte cap, whether clients send oversized files or chunked encoding, or MiB vs. MB confusion; never remove the cap just to "silence errors."
 
-**Khi download trả 404 nhưng DB có row:** kiểm trạng thái `READY`, tenant/owner quyền, blob lifecycle, metadata/outbox đồng bộ; không tự chuyển toàn bộ row sang READY hoặc public bucket.
+**Download returns 404 despite DB row:** verify `READY` state, tenant/owner permissions, blob lifecycle, and metadata/outbox sync; never flip rows to `READY` or expose a public bucket indiscriminately.
 
-**Khi disk staging đầy:** tạm ngừng admission, đo số reservation/age, bật cleanup đã kiểm owner và state, đối soát DB với filesystem; tránh xóa file đang được upload chỉ vì cùng hậu tố `.part`.
+**Staging disk full:** pause admissions, inspect reservation counts/ages, run owner- and state-checked cleanup, and reconcile DB against filesystem; avoid deleting active `.part` files currently uploading.
 
-**Khi response 200 nhưng client nhận file thiếu:** kiểm client disconnect, proxy buffering, Content-Length mismatch, storage mutation, async executor error; so SHA-256/size, tăng metrics và thiết kế immutable/lease.
+**200 response yet client receives truncated file:** check client disconnects, proxy buffering, `Content-Length` mismatches, storage mutations, and async executor errors; verify SHA-256/size, add metrics, and ensure immutability/leases.
 
-**Khi client browser nhận CORS error:** kiểm preflight `OPTIONS`, `Authorization`, `Content-Type: application/octet-stream`, response CORS headers và cookie/CSRF. `curl` thành công không chứng minh browser dùng được. CORS không phải biên authorization.
+**Browser receives CORS errors:** check `OPTIONS` preflight, `Authorization`, `Content-Type: application/octet-stream`, CORS response headers, and cookies/CSRF. `curl` succeeding does not prove browsers work. CORS is not an authorization boundary.
 
-## 14. Bài tập giao cho người học
+## 14. Exercises Assigned to Learners
 
-### Bài 1 — Raw streaming upload có byte cap
+### Exercise 1 — Raw Streaming Upload with Byte Cap
 
-Xây dựng `POST /v1/files` theo giao thức `application/octet-stream`, giới hạn 16 MiB, nhận file 1 KiB/đúng 16 MiB/vượt 16 MiB/không `Content-Length`/body rỗng. Tính SHA-256 trong lúc copy; xác nhận không có `@RequestBody byte[]` hay `getBytes()` trên đường production.
+Build `POST /v1/files` accepting `application/octet-stream`, capped at 16 MiB, handling 1 KiB, exact 16 MiB, over 16 MiB, omitted `Content-Length`, and empty bodies. Compute SHA-256 while copying; confirm `@RequestBody byte[]` and `getBytes()` do not appear on production paths.
 
-**Tiêu chí:** Không ghi byte vượt limit; file tạm được cleanup khi lỗi; request thành công có `201`/`Location`/receipt đúng bytes/hash.
+**Criteria:** zero bytes written past the limit; temp files cleaned on error; successful requests return `201`/`Location`/receipt with accurate size and hash.
 
-### Bài 2 — Download có object authorization
+### Exercise 2 — Download with Object Authorization
 
-Dùng metadata DB với `tenant_id`, `owner_subject`, `state` và server-generated key. Xây dựng `GET /v1/files/{id}/content` với `StreamingResponseBody`, `Content-Disposition: attachment`, `nosniff` và `no-store`. Test user A đọc file A và không thể đọc file tenant B.
+Use a metadata DB with `tenant_id`, `owner_subject`, `state`, and server-generated keys. Build `GET /v1/files/{id}/content` with `StreamingResponseBody`, `Content-Disposition: attachment`, `nosniff`, and `no-store`. Test user A reading file A and being blocked from Tenant B's file.
 
-**Tiêu chí:** Authorization hoàn tất trước khi callback phát byte; không có data leak khi đoán ID, không mở file nếu bị từ chối.
+**Criteria:** authorization completes before the callback emits bytes; no data leaks when guessing IDs; file is never opened on denial.
 
-### Bài 3 — Atomic quota và rollback
+### Exercise 3 — Atomic Quotas and Rollback
 
-Cho tenant còn 20 MiB quota, hai upload 16 MiB đến cùng lúc trên hai replicas. Thiết kế transaction/counter để chỉ nhận công việc phù hợp, reserve trước khi copy, settle sau publish và cleanup khi fail/crash. Bổ sung job reconcile các file ở `UPLOADING` quá TTL.
+Give a tenant 20 MiB remaining quota and send two concurrent 16 MiB uploads across two replicas. Design transactions/counters to accept only valid work, reserve before copying, settle after publishing, and clean up on failures/crashes. Add a reconciler for `UPLOADING` files past TTL.
 
-**Tiêu chí:** Không có race làm vượt quota; không có quota reservation âm, READY giả hoặc blob orphan tồn tại vĩnh viễn.
+**Criteria:** no race exceeding quota; no negative quota reservations, false `READY` rows, or permanent orphan blobs.
 
-### Bài 4 — Fault injection
+### Exercise 4 — Fault Injection
 
-Giả lập các điểm lỗi: client disconnect sau 3 MiB, disk full, scanner outage, DB lỗi sau blob publish, storage xóa file trong lúc download, async executor reject. Nêu response/metrics/cleanup/retry và bằng chứng hệ thống không trả file chưa kiểm.
+Simulate failure points: client disconnect after 3 MiB, disk full, scanner outage, DB failure after blob publish, storage file deleted mid-download, and async executor rejection. Document responses/metrics/cleanup/retries and prove uninspected files are never served.
 
-**Tiêu chí:** Không hứa rollback xuyên DB/filesystem đơn giản; có lifecycle và reconciliation rõ.
+**Criteria:** do not promise naive ACID rollback across DB and filesystem; implement clear lifecycle and reconciliation.
 
-### Bài 5 — Multipart và cloud storage
+### Exercise 5 — Multipart and Cloud Storage
 
-Mở rộng endpoint nhận metadata JSON và file multipart, cấu hình max request/file/parts, giới hạn bytes sau parser, reject filename traversal, file chứa active content. Sau đó đề xuất upload session/direct object storage cho file 2 GiB với pre-signed policy/chunk/complete/abort.
+Add an endpoint accepting JSON metadata and a multipart file; configure max request/file/part limits, bound bytes post-parser, and reject filename traversal and active content. Then propose an upload-session/direct-object-storage design for 2 GiB files with presigned policies, chunks, complete, and abort.
 
-**Tiêu chí:** Nhận biết `MultipartFile.getInputStream()` không chứng minh toàn request không bị spool disk; xác minh object size/checksum sau upload.
+**Criteria:** recognize that `MultipartFile.getInputStream()` does not prevent prior disk spooling; verify object size/checksum after upload.
 
-### Bài 6 — Idempotent retry, Range và cache
+### Exercise 6 — Idempotent Retries, Range, and Caching
 
-Thiết kế `Idempotency-Key` cho upload khi `201` bị mất trong mạng; đảm bảo không tạo blob trùng trên cùng intent. Bổ sung `Range`/`206`/`416`, ETag/`If-Range` cho download immutable blob và giữ authz trên mọi request. Nếu file nhạy cảm, xác định lý do sử dụng `no-store`.
+Design `Idempotency-Key` for uploads when `201` is lost in transit, ensuring retries do not create duplicate blobs for the same intent. Add `Range`/`206`/`416` and ETag/`If-Range` for immutable blob downloads while keeping authz on every request. For sensitive files, explain why `no-store` applies.
 
-**Tiêu chí:** Retry POST an toàn qua nhiều replica, Range trả đúng bytes/headers và không vượt quyền khi request một phần.
+**Criteria:** POST retries are safe across replicas, Range returns exact bytes/headers, and partial requests never bypass permissions.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Vì sao `Content-Length` không thể là kiểm soát duy nhất cho upload?
-2. Tại sao `@RequestBody byte[]` không phù hợp file lớn?
-3. `MultipartFile.getInputStream()` có bảo đảm không có disk spool trước controller không?
-4. Làm sao giới hạn bytes theo stream mà tránh tràn số và ghi vượt cap?
-5. Vì sao cleanup phải không xóa nhầm file khi `CREATE_NEW` thất bại?
-6. Khi nào được trả `201 READY` và khi nào phải trả `202`?
-7. Vì sao UUID file ID vẫn cần object-level authorization?
-8. Có nên dùng tên file gốc của user làm filesystem path không?
-9. `Content-Disposition: attachment` và `nosniff` giải quyết rủi ro gì?
-10. Tại sao phải kiểm quyền **trước** `StreamingResponseBody`?
-11. Có thể đổi response từ 200 sang 404 sau khi đã gửi một phần file không?
-12. Nếu client mất response 201, cần thiết kế retry thế nào để không tạo file trùng?
-13. Vì sao quota phải reserve trước khi nhận body khi nhiều uploads đồng thời?
-14. Virtual threads có tự tăng băng thông/IOPS/giới hạn file handles không?
-15. Khi nào cần trả `206`, `416` và kiểm `If-Range`?
-16. Vì sao SHA-256 không thay antivirus/content validation?
-17. Làm sao chứng minh test mock không che lỗi gateway/ingress có buffer request?
-18. Nếu blob đã lưu nhưng DB update READY fail, bước xử lý nào giúp nhất quán?
+1. Why cannot `Content-Length` serve as the sole upload size control?
+2. Why is `@RequestBody byte[]` unsuitable for large files?
+3. Does `MultipartFile.getInputStream()` guarantee zero disk spooling before the controller?
+4. How do you cap streamed bytes while avoiding integer overflow and over-limit writes?
+5. Why must cleanup avoid deleting preexisting files when `CREATE_NEW` fails?
+6. When is `201 READY` valid, and when must you return `202` instead?
+7. Why does a UUID file ID still require object-level authorization?
+8. Should you use the user's original filename as a filesystem path?
+9. What risks do `Content-Disposition: attachment` and `nosniff` mitigate?
+10. Why must permissions be verified **before** `StreamingResponseBody`?
+11. Can you switch a response from `200` to `404` after writing part of the file?
+12. If a client loses a `201` response, how should retries work without creating duplicate files?
+13. Why must quota be reserved before reading the body when uploads arrive concurrently?
+14. Do virtual threads automatically increase bandwidth, IOPS, or file-descriptor limits?
+15. When should you return `206`, `416`, and check `If-Range`?
+16. Why does SHA-256 not replace antivirus/content validation?
+17. How do you prove mock tests aren't hiding gateway/ingress request buffering bugs?
+18. If a blob is saved yet the DB `READY` update fails, what step restores consistency?
 
-## 15. Rubric đánh giá và checklist hoàn tất
+## 15. Evaluation Rubric and Completion Checklist
 
-| Hạng mục | Điểm tối đa | Bằng chứng đạt |
+| Category | Max points | Passing evidence |
 |---|---:|---|
-| HTTP contract và OpenAPI | 15 | Định nghĩa 201/200/400/401/403/404/413/415/429/503, binary schema, Location và headers. |
-| Upload streaming + size bound | 20 | Buffer cố định, đếm bytes thực, không copy whole body, cleanup/sha256 đúng. |
-| Object authorization | 20 | JWT/scope + tenant/owner/ACL, cross-tenant/anonymous tests, không leak bytes. |
-| Download streaming | 15 | StreamingResponseBody/équivalent, attachment/nosniff/no-store, size/checksum, cleanup. |
-| Quota/lifecycle/idempotency | 15 | Atomic reserve, STAGED/SCANNING/READY, reconcile, xử lý retry sau timeout. |
-| Kiểm thử, observability, vận hành | 15 | Test cạnh tranh/disconnect/oversize/disk full và metrics, runbook. |
-| **Tổng** | **100** | Bài hoàn chỉnh và kiểm được qua API thực. |
+| HTTP contract and OpenAPI | 15 | Defines 201/200/400/401/403/404/413/415/429/503, binary schemas, Location, and headers. |
+| Streaming upload + size bound | 20 | Fixed buffer, counts actual bytes, no whole-body buffering, proper cleanup/sha256. |
+| Object authorization | 20 | JWT/scopes + tenant/owner/ACL, cross-tenant/anonymous tests, zero leaked bytes. |
+| Streaming download | 15 | `StreamingResponseBody`/equivalent, attachment/nosniff/no-store, size/checksum, cleanup. |
+| Quota/lifecycle/idempotency | 15 | Atomic reservation, STAGED/SCANNING/READY, reconciliation, post-timeout retry handling. |
+| Testing, observability, operations | 15 | Concurrency/disconnect/oversize/disk-full tests plus metrics and runbook. |
+| **Total** | **100** | Complete and verifiable against a real API. |
 
 Checklist:
 
-- [ ] Đã chọn raw binary hay multipart **theo contract**, không lẫn lộn `Content-Type`.
-- [ ] Gateway/Servlet và service đều có body size, deadline và concurrency limits phù hợp.
-- [ ] Upload đo **bytes thực**, có checksum, không giữ toàn file trên heap.
-- [ ] Staging nằm ngoài web root, path chỉ do server-generated key tạo; private OS permissions.
-- [ ] Không public file trước khi validation/quarantine/scan theo chính sách xong.
-- [ ] Quota tenant và global storage/concurrency được reserve/settle atomic, có TTL cleanup.
-- [ ] Không trả 201 khi metadata/blob chưa READY nhất quán; có reconciler và audit.
-- [ ] Download kiểm token/scope/tenant/owner trước khi stream.
-- [ ] Không lấy path/filename/signed URL không tin cậy làm quyền truy cập file.
-- [ ] Download có Content-Type, Content-Disposition, nosniff, Cache-Control và size/hash đúng.
-- [ ] Streaming/download callback xử lý disconnect/I/O failure; không giữ DB transaction dài.
-- [ ] Range/HEAD/ETag có contract hoặc không tự quảng bá hỗ trợ.
-- [ ] Có test anonymous, wrong scope, wrong tenant, size vượt trần, chunked upload, stream disconnect.
-- [ ] Có test cleanup sau exception và race quota/job, kể cả restart.
-- [ ] Log không chứa raw payload/credential, metrics có cardinality thấp.
-- [ ] OpenAPI và SDK phản ánh binary semantics; client không mặc định buffer toàn file.
-- [ ] Có runbook khi 413 tăng, scan down, staging đầy, READY nhưng blob mất, download bị cắt.
+- [ ] Chosen raw binary or multipart **explicitly by contract**, without mixing `Content-Type`s.
+- [ ] Gateway/Servlet and service enforce aligned body size, deadline, and concurrency limits.
+- [ ] Uploads measure **actual bytes**, compute checksums, and never retain whole files on the heap.
+- [ ] Staging sits outside web roots, paths use only server-generated keys, and OS permissions are private.
+- [ ] Files are never published before policy-required validation/quarantine/scanning passes.
+- [ ] Tenant quotas and global storage/concurrency use atomic reserve/settle with TTL cleanup.
+- [ ] `201` is never returned before metadata and blob are consistently `READY`; reconciler and audits exist.
+- [ ] Downloads enforce token/scope/tenant/owner before streaming.
+- [ ] Untrusted paths, filenames, or signed URLs never act as access control.
+- [ ] Downloads include accurate `Content-Type`, `Content-Disposition`, `nosniff`, `Cache-Control`, and size/hash.
+- [ ] Streaming/download callbacks handle disconnects and I/O failures without holding long DB transactions.
+- [ ] Range/HEAD/ETag have an explicit contract or do not falsely advertise support.
+- [ ] Tests cover anonymous, wrong scope, wrong tenant, over-limit, chunked upload, and stream disconnects.
+- [ ] Tests cover post-exception cleanup and quota/job races, including restarts.
+- [ ] Logs contain no raw payloads/credentials; metrics maintain low cardinality.
+- [ ] OpenAPI and SDKs reflect binary semantics; clients do not default to buffering whole files.
+- [ ] Runbooks exist for 413 spikes, scanner outages, full staging, `READY` missing blobs, and truncated downloads.
 
-## 16. Kết luận và tài liệu tham khảo
+## 16. Conclusion and References
 
-**Streaming** giúp kiểm soát bộ nhớ khi nhận và trả dữ liệu lớn, nhưng API vẫn cần **giới hạn bytes theo stream, admission/quota, thời gian, trạng thái lưu trữ và object-level authorization**. Một upload thành công là kết quả của HTTP contract, kiểm danh tính/quyền, ghi blob, kiểm nội dung, publish và metadata nhất quán. Một download thành công phải được phép trước khi phát byte, có headers an toàn và khả năng phát hiện stream bị cắt.
+**Streaming** keeps memory bounded when receiving and serving large data, yet an API still needs **stream byte limits, admission/quotas, timeouts, storage lifecycles, and object-level authorization**. A successful upload combines an HTTP contract, identity/permission checks, blob streaming, content validation, publication, and consistent metadata. A successful download must authorize before emitting bytes, send safe headers, and allow detecting truncated streams.
 
-Tài liệu tham khảo để mở rộng bài:
+References for further study:
 
-- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110) — Content-Type, Content-Length, 200/201/202/206/413/416 và Range.
-- [RFC 9457 — Problem Details for HTTP APIs](https://www.rfc-editor.org/rfc/rfc9457) — error body có cấu trúc.
-- [OWASP File Upload Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/File_Upload_Cheat_Sheet.html) — kiểm loại file, lưu trữ và scan.
+- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110) — Content-Type, Content-Length, 200/201/202/206/413/416, and Range.
+- [RFC 9457 — Problem Details for HTTP APIs](https://www.rfc-editor.org/rfc/rfc9457) — structured error bodies.
+- [OWASP File Upload Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/File_Upload_Cheat_Sheet.html) — file type verification, storage, and scanning.
 - [OWASP API Security Top 10: Broken Object Level Authorization](https://owasp.org/API-Security/editions/2023/en/0xa1-broken-object-level-authorization/) — IDOR/BOLA.
 - [OWASP API Security Top 10: Unrestricted Resource Consumption](https://owasp.org/API-Security/editions/2023/en/0xa4-unrestricted-resource-consumption/) — size/quota/cost limits.
-- [Spring Framework — StreamingResponseBody](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-ann-async.html) — async response streaming trong Spring MVC.
-- [Spring Framework — Multipart](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-servlet/multipart.html) — multipart parsing và upload.
+- [Spring Framework — StreamingResponseBody](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-ann-async.html) — async response streaming in Spring MVC.
+- [Spring Framework — Multipart](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-servlet/multipart.html) — multipart parsing and uploads.
 - [Spring Boot — Servlet Web Applications](https://docs.spring.io/spring-boot/reference/web/servlet.html) — multipart configuration.
-- [Spring Security — Method Security](https://docs.spring.io/spring-security/reference/servlet/authorization/method-security.html) — kiểm scope ở method.
-- [OpenAPI Specification](https://spec.openapis.org/oas/latest.html) — binary request/response media type.
-- [Java 17 — InputStream](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/io/InputStream.html) — streaming reads và close semantics.
+- [Spring Security — Method Security](https://docs.spring.io/spring-security/reference/servlet/authorization/method-security.html) — method-level scope checks.
+- [OpenAPI Specification](https://spec.openapis.org/oas/latest.html) — binary request/response media types.
+- [Java 17 — InputStream](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/io/InputStream.html) — streaming reads and close semantics.

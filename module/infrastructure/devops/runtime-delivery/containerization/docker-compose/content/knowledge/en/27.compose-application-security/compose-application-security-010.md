@@ -1,29 +1,29 @@
-# Rà soát cấu hình hiệu lực trước khi dùng ở môi trường quan trọng
+# Reviewing Effective Configuration Before Using in Critical Environments
 
-> **Chương:** Bảo mật ứng dụng Compose  
-> **Module:** DEVOPS_DOCKER_COMPOSE — Sử dụng Docker Compose để khai báo và vận hành ứng dụng nhiều container với service, network, volume, biến môi trường và healthcheck; thực hành dựng stack phát triển hoặc kiểm thử tích hợp có thể tái tạo, xử lý phụ thuộc, secrets, dữ liệu bền vững và sự cố khi chạy.
+> **Chapter:** Compose Application Security  
+> **Module:** DEVOPS_DOCKER_COMPOSE — Using Docker Compose to declare and run multi-container applications with services, networks, volumes, environment variables, and healthchecks; practicing reproducible dev or integration testing stacks, handling dependencies, secrets, persistent data, and runtime incidents.
 
-Một tệp `compose.yaml` có thể trông an toàn: ứng dụng chạy dưới user không phải root, chỉ publish cổng tại `127.0.0.1`, root filesystem read-only và không mount Docker socket. Nhưng khi triển khai, pipeline lại truyền thêm `-f compose.release.yaml`, bật profile `debug` hoặc cấp biến môi trường khác. **Cấu hình mà Docker Compose cuối cùng sử dụng** có thể khác đáng kể so với file gốc: một cổng mới được publish ra mọi interface, quyền `privileged` xuất hiện trong một service tùy chọn hoặc một bind mount trỏ tới đường dẫn host ngoài dự kiến.
+A `compose.yaml` file can look safe on its own: the app runs as non-root, publishes ports only on `127.0.0.1`, uses a read-only root filesystem, and mounts no Docker socket. Yet during deployment, the pipeline passes `-f compose.release.yaml`, enables the `debug` profile, or supplies different environment variables. **The effective configuration Docker Compose actually uses** can differ dramatically from the base file: a new port is published on all interfaces, `privileged` appears in an optional service, or a bind mount points to an unintended host path.
 
-Trong môi trường quan trọng — production, staging có dữ liệu nhạy cảm, CI chạy trên runner dùng chung hoặc máy tích hợp với dịch vụ nội bộ — **không được phê duyệt chỉ vì một file YAML riêng lẻ có vẻ đúng**. Phải rà soát **mô hình Compose đã được gộp và nội suy**, kiểm tra các giả định về quyền truy cập mạng, process, filesystem, image, secrets, dữ liệu và tài nguyên; sau đó xác nhận Docker Engine **thực sự tạo container với các thông số dự kiến**.
+In critical environments—production, staging holding sensitive data, CI on shared runners, or machines integrated with internal services—**never approve a deployment merely because one YAML file looks clean**. Review the **merged and interpolated Compose model**, verify assumptions about networking, processes, filesystems, images, secrets, data, and resources, and then confirm Docker Engine **actually created containers with the expected parameters**.
 
-Bài này trình bày một quy trình rà soát có thể lặp lại, bảng kiểm về các nhóm rủi ro, ví dụ đối chiếu cấu hình trước/sau gộp và **lab an toàn** có bộ kiểm tra chính sách bằng JSON. Lab chủ động tạo một file override rủi ro **chỉ để kiểm tra cấu hình**, không khởi chạy file đó.
+This lesson presents a repeatable review workflow, a risk-category checklist, before/after merge comparisons, and a **safe lab** featuring a JSON policy checker. The lab deliberately creates a risky override file **solely for static config checking**, never launching it.
 
-## 1. Mục tiêu và phạm vi kiểm tra
+## 1. Objectives and Review Scope
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích **cấu hình hiệu lực**: mô hình mà Compose tạo sau khi xử lý file, override, nội suy biến, profile, đường dẫn và các quy tắc chuẩn hóa.
-2. Sử dụng `docker compose config --quiet`, `config --services`, `config --profiles` và `config --format json` với **đúng tổ hợp option sẽ dùng khi triển khai**.
-3. Nhận diện thay đổi bảo mật do nhiều file `-f`, biến môi trường shell/`.env`/`--env-file`, profile và các mục có quy tắc merge đặc biệt.
-4. Rà soát `ports`, network, `network_mode`, `privileged`, `user`, `cap_add`/`cap_drop`, `security_opt`, `read_only`, `volumes` và Docker socket.
-5. Phân biệt **secret thật** với biến môi trường/`.env` và nguồn secret mount trên host; tránh làm lộ credential khi xuất cấu hình để kiểm tra.
-6. Kiểm tra rủi ro image/tag/digest, build context, dependencies, healthcheck, restart, resource limits, dữ liệu bền vững và external resources.
-7. Dùng một bộ **policy gate** tối giản để phát hiện host port mở công khai, quyền đặc biệt, Docker socket mount và sự suy giảm một số thiết lập hardening.
-8. Hiểu giới hạn của `docker compose config`: YAML hợp lệ **không đồng nghĩa** workload an toàn, image sạch lỗ hổng, secret được bảo vệ hoặc runtime không bị drift.
-9. Lập quy trình phê duyệt, kiểm chứng runtime và rollback dựa trên bằng chứng mà không lộ dữ liệu nhạy cảm.
+1. Explain **effective configuration**: the model Compose builds after processing files, overrides, variable interpolation, profiles, paths, and normalization rules.
+2. Run `docker compose config --quiet`, `config --services`, `config --profiles`, and `config --format json` using the **exact flag combination used at deployment**.
+3. Identify security changes caused by multiple `-f` files, shell/`.env`/`--env-file` variables, profiles, and special merge rules.
+4. Audit `ports`, networks, `network_mode`, `privileged`, `user`, `cap_add`/`cap_drop`, `security_opt`, `read_only`, `volumes`, and Docker socket mounts.
+5. Distinguish **real secrets** from environment variables/`.env` and host secret mounts; avoid leaking credentials when exporting config for checks.
+6. Review risks across images/tags/digests, build contexts, dependencies, healthchecks, restart policies, resource limits, persistent data, and external resources.
+7. Use a minimal **policy gate** to flag public host ports, elevated privileges, Docker socket mounts, and weakened hardening settings.
+8. Understand the limits of `docker compose config`: valid YAML **does not mean** workloads are safe, images are vulnerability-free, secrets are protected, or runtime has not drifted.
+9. Establish an evidence-based approval, runtime verification, and rollback workflow without exposing sensitive data.
 
-**Điều kiện:** Docker Engine hoặc Docker Desktop đang hoạt động, Docker Compose V2. Lab dùng image `python:3.12-alpine` và có thể dùng Python 3 **trên host** để chạy file kiểm tra JSON; phần kiểm tra bằng Compose CLI vẫn làm được khi host không có Python.
+**Prerequisites:** Running Docker Engine or Docker Desktop, Docker Compose V2. The lab uses `python:3.12-alpine` and can use Python 3 **on the host** to run the JSON policy checker; Compose CLI checks still work even without Python on the host.
 
 ```bash
 docker compose version
@@ -31,17 +31,17 @@ docker version
 docker context show
 ```
 
-**Ranh giới an toàn:** Chỉ khởi động **cấu hình cơ sở an toàn của lab** sau khi đã kiểm tra. Cấu hình override có `privileged`, Docker socket hoặc cổng public được cung cấp để phân tích **tĩnh** và **tuyệt đối không dùng trong lệnh `up`**. Không tự lấy secret, file production hoặc dữ liệu khách hàng làm đầu vào thử nghiệm.
+**Safety boundary:** Start **only the lab's safe base configuration** after verifying it. The override configuration containing `privileged`, the Docker socket, and public ports is provided for **static** analysis and **must never be passed to `up`**. Never use production secrets, files, or customer data as test inputs.
 
-## 2. Cấu hình hiệu lực là gì và khác file YAML ra sao?
+## 2. What Is Effective Configuration and How Does It Differ from Raw YAML?
 
-### 2.1. Một lệnh Compose có nhiều đầu vào
+### 2.1. One Compose Command Has Multiple Inputs
 
 ```text
-Lệnh triển khai thực tế
+Actual deployment command
   docker compose \
-    --project-name <tên project> \
-    --env-file <nguồn biến> \
+    --project-name <project-name> \
+    --env-file <env-source> \
     -f compose.yaml \
     -f compose.release.yaml \
     --profile <profile> \
@@ -49,39 +49,39 @@ Lệnh triển khai thực tế
              |
              v
   +-------------------------------+
-  | Nạp Compose files theo thứ tự |
+  | Load Compose files in order   |
   | Merge maps/lists/unique items |
-  | Nội suy biến môi trường       |
-  | Chọn profile/service         |
-  | Chuẩn hóa paths/giá trị      |
+  | Interpolate env variables     |
+  | Select profiles/services      |
+  | Normalize paths/values        |
   +-------------------------------+
              |
              v
-    Mô hình Compose hiệu lực
+    Effective Compose Model
              |
              v
-   Docker Engine tạo/cập nhật
-       container/resources
+   Docker Engine creates/updates
+       containers/resources
              |
              v
-  Runtime thực tế còn phụ thuộc
-  image, host, kernel, quyền,
-  DNS, secrets, state đã có
+  Actual runtime also depends on
+  images, host, kernel, perms,
+  DNS, secrets, existing state
 ```
 
-**Ba cấp phải phân biệt:**
+**Three levels to separate:**
 
-| Cấp | Nguồn bằng chứng | Có thể kết luận điều gì? |
+| Level | Source of Evidence | What Can Be Concluded? |
 |---|---|---|
-| **Source Compose** | `compose.yaml`, override, templates | Ý định của tác giả; có thể chưa phải cấu hình được dùng |
-| **Resolved/effective model** | `docker compose ... config` với đúng args | Compose đã hiểu kết quả của gộp và nội suy như thế nào |
-| **Runtime thực tế** | `docker inspect`, `docker compose ps`, image ID, logs và host/network checks | Docker Engine đã tạo resource ra sao và service đang chạy thế nào |
+| **Source Compose** | `compose.yaml`, overrides, templates | Author's intent; may not match what gets deployed |
+| **Resolved / effective model** | `docker compose ... config` with exact args | How Compose interpreted merges and interpolation |
+| **Actual runtime** | `docker inspect`, `docker compose ps`, image IDs, logs, host/network checks | How Docker Engine actually built resources and how services behave |
 
-Không nên dùng cụm từ “cấu hình hiệu lực” để ngụ ý nó chứng minh **mọi kiểm soát bảo mật thực sự có hiệu lực**. Ví dụ `read_only: true` trong model cần được kiểm tra trên container được tạo; ngay cả khi đúng, những bind mount writable vẫn có thể cho ứng dụng ghi host filesystem.
+Never use the phrase "effective configuration" to imply it proves **every security control is enforced**. For instance, `read_only: true` in the model must still be verified on the created container; even then, writable bind mounts still allow writing to the host filesystem.
 
-### 2.2. Cùng source, khác invocation có thể khác kết quả
+### 2.2. Same Source, Different Invocation Can Yield Different Results
 
-Hai lệnh dưới đây **không tương đương**:
+These two commands **are not equivalent**:
 
 ```bash
 docker compose -f compose.yaml config --quiet
@@ -94,27 +94,27 @@ docker compose \
   config --quiet
 ```
 
-Lệnh thứ hai có thêm nguồn biến, override và profile. File `release.env`/`compose.release.yaml` trong ví dụ này chỉ là **đường dẫn minh họa**, không phải file của lab. Khi review một deployment thật, phải dùng **chính xác** các file/tên profile/biến mà pipeline triển khai sử dụng.
+The second adds an env file, an override, and a profile. `release.env` and `compose.release.yaml` here are **illustrative paths**, not lab files. When reviewing a real deployment, use **the exact files, profile flags, and variables** used by the deployment pipeline.
 
-**Cẩn thận:** `config --quiet` chỉ xác minh cấu hình có thể được phân tích/kiểm tra theo mức mà Compose hỗ trợ; **không phải một security scanner** và không cho thấy các vấn đề do image hoặc ứng dụng.
+**Caution:** `config --quiet` only checks that configuration parses and validates at Compose's level; **it is not a security scanner** and reveals nothing about image or application flaws.
 
-## 3. Quy trình kiểm tra trước tiên: cố định ngữ cảnh triển khai
+## 3. First Step of Review: Pin Down the Deployment Context
 
-Trước khi đọc model, ghi lại các đầu vào **không nhạy cảm**:
+Before inspecting the model, record **non-sensitive** inputs:
 
-| Thông tin | Câu hỏi phải trả lời |
+| Detail | Question to Answer |
 |---|---|
-| Docker context/daemon | Đang trỏ tới host thử nghiệm hay production? |
-| Compose version | Những feature/flags/merge semantics nào được hỗ trợ? |
-| Working directory | Relative path và file mặc định được giải quyết theo đâu? |
-| Danh sách `-f` theo đúng thứ tự | Có override nào được áp ngoài dự kiến không? |
-| Project name `-p`/`COMPOSE_PROJECT_NAME` | Có nguy cơ chạm container/network/volume của project khác không? |
-| Profile flags/`COMPOSE_PROFILES` | Optional services nào sẽ được chọn? |
-| `--env-file`/shell vars/`.env` | Nguồn nội suy là gì, có dữ liệu nhạy cảm không? |
-| Service được target | Chạy toàn project hay `up -d SERVICE`, có dependency bị bỏ qua không? |
-| Image identifier | Tag/digest thực sự được pull/build là gì? |
+| Docker context / daemon | Is it pointing at a test host or production? |
+| Compose version | Which features, flags, and merge semantics are supported? |
+| Working directory | Where do relative paths and default filenames resolve? |
+| Ordered `-f` list | Are any unexpected overrides applied? |
+| Project name `-p`/`COMPOSE_PROJECT_NAME` | Could it collide with another project's containers/networks/volumes? |
+| Profile flags / `COMPOSE_PROFILES` | Which optional services will be selected? |
+| `--env-file` / shell vars / `.env` | What feeds interpolation, and does it hold sensitive values? |
+| Targeted services | Starting the full project or `up -d SERVICE` (potentially skipping dependencies)? |
+| Image identifier | Which exact tag/digest is actually pulled or built? |
 
-Một bộ lệnh mở đầu ít tiết lộ giá trị bí mật:
+A low-leakage opening check sequence:
 
 ```bash
 docker context show
@@ -124,15 +124,15 @@ docker compose -f compose.yaml config --services
 docker compose -f compose.yaml config --profiles
 ```
 
-**Không** tự in toàn bộ shell environment, file `.env`, `docker compose config --environment` hoặc `docker compose config` ra log CI: chúng có thể chứa token/password đã nội suy. `--quiet` tốt cho tính hợp lệ cấu trúc, nhưng muốn review quyền/port/mount vẫn cần xem một **bản xuất đã chọn lọc hoặc được bảo vệ**.
+**Never** blindly print the full shell environment, `.env` files, `docker compose config --environment`, or raw `docker compose config` into public CI logs: they may expose interpolated tokens or passwords. `--quiet` checks structural validity, whereas reviewing privileges, ports, and mounts requires a **filtered or protected export**.
 
-## 4. Gộp nhiều file: vì sao các giá trị “an toàn” có thể bị thay đổi?
+## 4. Merging Multiple Files: Why "Safe" Values Can Change
 
-### 4.1. Quy tắc merge không phải luôn “file sau thay file trước”
+### 4.1. Merge Rules Are Not Always "Later File Replaces Earlier File"
 
-Compose thường **gộp mapping**, thay thế nhiều giá trị scalar bằng giá trị ở file sau, và kết hợp danh sách theo các quy tắc của Compose Specification. Một số danh sách như `ports` có **khóa định danh duy nhất** riêng; phần tử có khóa khác nhau có thể cùng tồn tại sau merge.
+Compose generally **merges mappings**, replaces many scalar values with later files, and combines lists per Compose Specification rules. Certain lists like `ports` have **unique key identifiers**; items with distinct keys can coexist after merging.
 
-Ví dụ file cơ sở:
+Base file example:
 
 ```yaml
 services:
@@ -143,7 +143,7 @@ services:
       - "127.0.0.1:18080:8080"
 ```
 
-Một file override chỉ chứa:
+Override file containing only:
 
 ```yaml
 services:
@@ -153,41 +153,41 @@ services:
       - "0.0.0.0:18081:8080"
 ```
 
-Sau gộp, `read_only` có thể thành `false`; cổng mới trên mọi interface có thể **được thêm** chứ không tự xóa mapping loopback cũ, vì các entry có khóa xuất bản khác nhau.
+After merging, `read_only` becomes `false`, and the new all-interface port **is appended** rather than removing the prior loopback mapping, because their published keys differ.
 
-Hãy kết luận dựa trên **`docker compose -f ... -f ... config` thực tế**, không tự đoán từ cú pháp của một file. Đặc biệt không coi việc bổ sung một port trong override là “thay duy nhất port cũ”.
+Draw conclusions from **actual `docker compose -f ... -f ... config`**, never by guessing from one file's text. Specifically, never assume adding one port in an override replaces old ports.
 
-### 4.2. Các nhóm cấu hình cần đối chiếu sau merge
+### 4.2. Configuration Groups to Compare Post-Merge
 
-| Nhóm | Nguy cơ khi override | Điểm cần so |
+| Group | Risk on Override | What to Compare |
 |---|---|---|
-| `ports` | Thêm cổng bind `0.0.0.0`/`::` không mong muốn | Mọi host IP/published port/target/protocol |
-| `volumes` | Gắn writable host path, Docker socket hoặc đè target | Source, target, type, read_only, external |
-| `user` | Đổi từ non-root sang root | Giá trị hiệu lực và UID/GID runtime |
-| `privileged`/`cap_add` | Bổ sung quyền kernel/daemon mạnh | Danh sách quyền hiện có |
-| `security_opt` | Tắt seccomp hoặc AppArmor | Những profile/option cuối cùng |
-| `read_only` | Cho phép ghi root filesystem | Rootfs còn read-only không? |
-| `environment` | Inject debug flags, credential hoặc thay endpoint | Tên biến và nguồn cấp; không xuất giá trị secret |
-| `networks`/`network_mode` | Service nối vào mạng không mong muốn hoặc host | Network thực, aliases, internal/external |
-| `build`/`image` | Build từ context khác, tag động hoặc image không tin cậy | Build context, Dockerfile, nguồn image/digest |
-| `depends_on`/healthcheck | Bỏ gating, readiness yếu | Điều kiện và phép thử thực tế |
-| `profiles` | Kích hoạt debug/admin/job nguy hiểm | Tập service được chọn cho lệnh deploy |
+| `ports` | Adds unwanted `0.0.0.0`/`::` binds | Every host IP, published port, target, protocol |
+| `volumes` | Mounts writable host paths, Docker socket, or shadows targets | Source, target, type, `read_only`, `external` |
+| `user` | Changes from non-root back to root | Effective value and runtime UID/GID |
+| `privileged` / `cap_add` | Adds broad kernel/daemon capabilities | Full effective privilege list |
+| `security_opt` | Disables seccomp or AppArmor | Final security profiles/options |
+| `read_only` | Re-enables writing to root filesystem | Is rootfs still read-only? |
+| `environment` | Injects debug flags, credentials, or swaps endpoints | Variable keys and sources; never print secret values |
+| `networks` / `network_mode` | Attaches service to unintended networks or host | Actual networks, aliases, internal/external flags |
+| `build` / `image` | Switches build context, uses mutable tags, or untrusted image | Build context, Dockerfile, image source/digest |
+| `depends_on` / healthcheck | Drops gating or weakens readiness | Conditions and actual probes |
+| `profiles` | Activates dangerous debug/admin/job services | Set of services selected by deploy command |
 
-### 4.3. `!reset` và `!override` không thay thế review
+### 4.3. `!reset` and `!override` Do Not Replace Review
 
-Compose hỗ trợ các YAML tag có ngữ nghĩa đặc biệt để xóa/ghi đè giá trị ở một số phiên bản, ví dụ `!reset` và `!override`. Chúng giúp diễn đạt ý định thay vì dựa vào append ngầm, nhưng **tính khả dụng phụ thuộc phiên bản Docker Compose**. `!override` cần bản Compose V2 hỗ trợ tính năng này (theo tài liệu Compose file merging); phải xác minh phiên bản trước khi áp dụng.
+Compose supports special YAML tags in newer versions, such as `!reset` and `!override`, to clear or replace fields cleanly. They express intent better than implicit appending, yet **availability depends on your Docker Compose version**. `!override` requires a supporting Compose V2 release (per Compose file merging documentation); verify version support before relying on them.
 
-Trong môi trường quan trọng, một override phức tạp nên đi kèm kiểm tra model cuối cùng. **Không sử dụng** `!reset`/`!override` trong bài lab để tránh phụ thuộc vào khác biệt phiên bản.
+In critical environments, complex overrides still require inspecting the final model. **This lab avoids `!reset`/`!override`** to prevent version-specific friction.
 
-### 4.4. Relative path có thể không tính theo file override
+### 4.4. Relative Paths May Resolve Against the Base File, Not Overrides
 
-Khi gộp nhiều file bằng `-f`, các relative paths của Compose được giải quyết theo **base Compose file/project directory** theo quy tắc hỗ trợ (thường là file đầu tiên), không mặc nhiên theo thư mục chứa từng override. Điều này đặc biệt quan trọng với `build.context`, bind mount và `env_file`.
+When merging multiple files with `-f`, relative Compose paths generally resolve relative to the **base Compose file / project directory** (typically the first file), not each override's directory. This matters greatly for `build.context`, bind mounts, and `env_file`.
 
-Một override chứa `./secrets` nhưng trỏ sai thư mục có thể làm service lấy **file khác** hoặc tạo host directory rỗng. Nếu dùng `docker compose -f -` hoặc `--project-directory`, quy tắc giải quyết đường dẫn còn phụ thuộc invocation. Hãy xem source path đã chuẩn hóa, không phê duyệt dựa trên chuỗi tương đối chưa xử lý.
+An override referencing `./secrets` from another directory can accidentally point to a **different file** or auto-create an empty host directory. With `docker compose -f -` or `--project-directory`, path resolution depends on invocation flags too. Always inspect normalized source paths rather than approving unexpanded relative strings.
 
-## 5. Nội suy biến: `.env` có thể thay đổi cả cổng lẫn quyền truy cập
+## 5. Variable Interpolation: `.env` Can Alter Both Ports and Access
 
-### 5.1. Phân biệt ba tầng biến
+### 5.1. Distinguishing Three Variable Layers
 
 ```yaml
 services:
@@ -199,45 +199,45 @@ services:
       APP_MODE: "${APP_MODE:-production}"
 ```
 
-Giá trị của `WEB_BIND_IP` và `WEB_PORT` được **Compose nội suy** thành port mapping cuối. `APP_MODE` được đưa vào môi trường container vì `environment` khai báo nó.
+`WEB_BIND_IP` and `WEB_PORT` are **interpolated by Compose** into the final port mapping. `APP_MODE` enters the container environment because `environment` declares it.
 
-Một `.env` ở project có thể đặt `WEB_BIND_IP=0.0.0.0` và vô tình mở cổng từ loopback ra mọi interface mà **không sửa một dòng YAML**. Do đó **chỉ review text `compose.yaml` là chưa đủ**.
+A project `.env` setting `WEB_BIND_IP=0.0.0.0` silently opens the port from loopback to every interface **without changing a single line of YAML**. Hence **reviewing raw `compose.yaml` text is never enough**.
 
-Các nguồn cần phân biệt:
+Sources to distinguish:
 
-- **Shell environment** khi gọi Compose và các quy tắc ưu tiên nội suy.
-- **`.env` hoặc `--env-file`** dùng làm nguồn cho nội suy Compose; có thể có nhiều file và thứ tự nếu bản Compose hỗ trợ.
-- **`environment`/`env_file` của service** quyết định những key xuất hiện bên trong container, với quy tắc ưu tiên riêng.
+- **Shell environment** invoking Compose and its interpolation precedence.
+- **`.env` or `--env-file`** feeding Compose interpolation (multiple files/ordering where supported).
+- **Service `environment`/`env_file`** controlling keys injected inside containers, with their own precedence rules.
 
-`--env-file` ở cấp CLI không tự giống `env_file` bên trong service. Kiểm tra cụ thể **giá trị sau nội suy** và **biến app thực nhận** là hai công việc khác nhau.
+CLI `--env-file` is not identical to service-level `env_file`. Auditing **interpolated values** and **variables received by the app** are two distinct checks.
 
-### 5.2. Tránh biến “giá trị mặc định” thành security policy duy nhất
+### 5.2. Avoid Letting Default Values Become Your Sole Security Policy
 
-Sử dụng:
+Writing:
 
 ```yaml
 ports:
   - "${WEB_BIND_IP:-127.0.0.1}:${WEB_PORT:-18080}:8080"
 ```
 
-giúp môi trường local mặc định bind loopback, nhưng nếu `WEB_BIND_IP` được người khác cấp thành `0.0.0.0` thì policy vẫn bị vi phạm. Với cổng không được phép public, cần **policy gate kiểm tra kết quả hiệu lực**, không chỉ nhìn default.
+defaults local runs to loopback, yet if someone sets `WEB_BIND_IP=0.0.0.0`, the policy is still violated. For ports that must never be public, enforce a **policy gate on the resolved effective output**, not just the YAML defaults.
 
-### 5.3. Phát hiện biến thiếu mà không log secret
+### 5.3. Catching Missing Variables Without Logging Secrets
 
-Với biến bắt buộc:
+For required variables:
 
 ```yaml
 environment:
   APP_DATABASE_HOST: "${DB_HOST:?DB_HOST is required}"
 ```
 
-`${DB_HOST:?message}` buộc Compose báo lỗi nếu giá trị thiếu/rỗng. Điều này giúp phát hiện cấu hình thiếu từ sớm, nhưng chưa kiểm tra DB thực sự truy cập được hoặc giá trị có an toàn.
+`${DB_HOST:?message}` forces Compose to fail if the variable is unset or empty. That catches missing configs early, though it cannot verify DB reachability or whether the value is safe.
 
-Không dùng output `docker compose config --environment` trong CI log công khai chỉ để xem biến có tồn tại. Có thể xác nhận key hoặc kiểm tra lược đồ cấu hình trong script riêng mà **không in giá trị**.
+Never dump `docker compose config --environment` into public CI logs just to check variable existence. Validate keys or schemas inside a dedicated script that **never prints values**.
 
-## 6. Rà soát bề mặt mạng: cổng, network và DNS
+## 6. Reviewing the Network Surface: Ports, Networks, and DNS
 
-### 6.1. `ports`: host bind mới là cánh cửa ra ngoài
+### 6.1. `ports`: Host Bindings Are the External Doorway
 
 ```yaml
 services:
@@ -247,23 +247,23 @@ services:
       - "127.0.0.1:18080:8080"
 ```
 
-Đây là **ví dụ cấu hình**, không phải image chạy trong lab. Ý nghĩa: cổng container `8080` được publish lên **loopback của Docker host** tại `18080`.
+This is a **configuration example**, not a lab image. It publishes container port `8080` onto the **Docker host's loopback** at `18080`.
 
-So sánh:
+Comparison:
 
-| Mapping | Ý nghĩa vận hành | Nhận xét review |
+| Mapping | Operational Meaning | Review Note |
 |---|---|---|
-| `127.0.0.1:18080:8080` | Host loopback IPv4 | Phù hợp một số công cụ dev nội bộ; vẫn phải xét host/VM, SSH tunnel và local users |
-| `0.0.0.0:18080:8080` | Bind mọi interface IPv4 của Docker host | Chỉ chấp nhận nếu đã phê duyệt firewall, auth, TLS và exposure |
-| `18080:8080` | Không chỉ rõ bind address; có thể dùng mọi interface theo cấu hình daemon/network | **Không được mặc định coi là private** |
-| `[::1]:18080:8080` | Host loopback IPv6 (nếu được hỗ trợ) | Kiểm tra cách daemon xử lý IPv6 |
-| `expose: ["8080"]` | Khai báo container port, **không publish ra host** như `ports` | Các container cùng network vẫn có thể truy cập port lắng nghe |
+| `127.0.0.1:18080:8080` | Host IPv4 loopback | Suitable for some internal dev tools; still consider host/VM, SSH tunnels, local users |
+| `0.0.0.0:18080:8080` | Binds all Docker host IPv4 interfaces | Accept only with approved firewall, auth, TLS, and exposure review |
+| `18080:8080` | Omits bind address; may bind all interfaces per daemon/network defaults | **Must never be assumed private by default** |
+| `[::1]:18080:8080` | Host IPv6 loopback (where supported) | Verify how the daemon handles IPv6 |
+| `expose: ["8080"]` | Declares container port; **does not publish to host** like `ports` | Containers on the same network can still reach listening ports |
 
-Ở Docker Desktop/remote daemon, `127.0.0.1` của port publishing gắn với cách host/daemon nhận và chuyển tiếp cổng. Nó **không phải bảo đảm bảo mật tuyệt đối**, nhất là khi có tunnel/proxy hoặc phiên bản Docker/network đặc thù. Luôn kiểm tra exposure thực tế trên hạ tầng định triển khai.
+On Docker Desktop/remote daemons, `127.0.0.1` port publishing follows how the host/daemon listens and forwards traffic. It **is not an absolute security guarantee**, especially around tunnels, proxies, or specific Docker/network versions. Always test actual exposure on your target infrastructure.
 
-### 6.2. Service nào thật sự cần publish port?
+### 6.2. Which Services Truly Need Published Ports?
 
-Trong stack API + PostgreSQL + Redis + RabbitMQ:
+In an API + PostgreSQL + Redis + RabbitMQ stack:
 
 ```text
 Host/public client -> reverse proxy/API
@@ -274,23 +274,23 @@ Host/public client -> reverse proxy/API
           (private)    (private)   (private)
 ```
 
-Thường chỉ gateway/API cần endpoint host hoặc load balancer. Database/cache/broker trao đổi trong network Compose bằng **service name + container port**; không cần publish cổng host chỉ để API kết nối.
+Usually only the gateway/API needs a host endpoint or load balancer. Databases, caches, and brokers talk over Compose networks using **service name + container port**; never publish host ports just so the API can connect.
 
-### 6.3. Network không phải tường lửa cho toàn bộ rủi ro
+### 6.3. Networks Are Not Firewalls Against Every Risk
 
-Kiểm tra:
+Check:
 
-- Những service nào cùng network và có thể nói chuyện với nhau?
-- Có service nào dùng `network_mode: host` không?
-- Có external network chung với dự án khác?
-- Có aliases trùng tên hoặc endpoint DNS dễ nhầm?
-- `internal: true` có được dùng đúng mục đích và đã thử tính năng cần truy cập Internet chưa?
+- Which services share each network and can talk to one another?
+- Does any service use `network_mode: host`?
+- Is an external network shared with another project?
+- Are there colliding aliases or confusing DNS names?
+- Is `internal: true` used purposefully, and tested if any feature requires Internet access?
 
-Network riêng, `internal` hoặc profiles **không thay thế** xác thực, TLS, policy của Docker host hoặc cô lập multi-tenant ở cấp hạ tầng.
+Dedicated networks, `internal`, and profiles **do not replace** authentication, TLS, host policies, or infrastructure-level multi-tenant isolation.
 
-## 7. Quyền tiến trình: root, privileged, capability và security profiles
+## 7. Process Privileges: Root, `privileged`, Capabilities, and Security Profiles
 
-### 7.1. `privileged: true` là dấu hiệu phải chặn/giải trình
+### 7.1. `privileged: true` Must Be Blocked or Justified
 
 ```yaml
 services:
@@ -300,11 +300,11 @@ services:
     privileged: true
 ```
 
-Đây là **mẫu rủi ro để review, không chạy**. `privileged` nới lỏng đáng kể cách ly của container, tăng khả năng tương tác với thiết bị/kernel. Một service debug thuộc profile không làm quyền này tự trở nên an toàn: người có quyền triển khai vẫn có thể bật profile hoặc gọi đích danh service đó.
+This is a **risk pattern for review—do not run**. `privileged` drastically weakens container isolation and expands access to devices and the kernel. Putting a debug service behind a profile does not neutralize this risk: anyone with deploy access can activate the profile or target the service explicitly.
 
-Quy tắc thực tế: không cho phép `privileged: true` trong một workload thông thường trừ khi có lý do được phê duyệt, phương án hạn chế quyền cụ thể, cách ly runner/host và kiểm chứng bổ sung.
+Practical rule: forbid `privileged: true` in ordinary workloads unless backed by formal approval, specific privilege restrictions, runner/host isolation, and extra verification.
 
-### 7.2. `user` và UID/GID
+### 7.2. `user` and UID/GID
 
 ```yaml
 services:
@@ -313,11 +313,11 @@ services:
     user: "65534:65534"
 ```
 
-Chạy tiến trình dưới UID/GID không phải root giảm thiểu nhiều rủi ro **trong container**. Nhưng nó không bảo đảm bảo mật toàn diện: UID có thể truy cập bind-mounted file theo quyền host, vẫn có thể có khả năng network và app có thể có lỗ hổng.
+Running under a non-zero UID/GID mitigates many **in-container** risks. Yet it is not complete security: that UID can still access bind-mounted files per host permissions, use available networks, and suffer application vulnerabilities.
 
-Việc không khai báo `user` **không đủ để kết luận image chạy root** (image có thể có `USER` trong Dockerfile). Tuy nhiên, khi review một image không rõ nguồn gốc, cần kiểm tra image config và **UID thực tế trong container**. Đừng tin rằng `container_name`, tên role ứng dụng hoặc network riêng tự thể hiện quyền user.
+Omitting `user` in Compose **does not necessarily mean the image runs as root** (the image's Dockerfile may set `USER`). Still, when reviewing unfamiliar images, verify the image config and **actual runtime UID inside the container**. Never assume `container_name`, app role names, or private networks imply user privileges.
 
-### 7.3. Linux capabilities
+### 7.3. Linux Capabilities
 
 ```yaml
 services:
@@ -327,26 +327,26 @@ services:
       - ALL
 ```
 
-`cap_drop: [ALL]` giảm các Linux capabilities được cấp; `cap_add` có thể thêm lại quyền cụ thể. Những capability như `SYS_ADMIN` hoặc `NET_ADMIN` có thể mở rộng bề mặt tấn công đáng kể và cần review nghiêm ngặt.
+`cap_drop: [ALL]` strips Linux capabilities; `cap_add` restores specific ones. Capabilities like `SYS_ADMIN` or `NET_ADMIN` vastly widen the attack surface and require strict scrutiny.
 
-Không thêm toàn bộ capability chỉ để tránh lỗi permission. Hãy xác định ứng dụng thực sự cần thao tác nào và xem có thể chạy bằng user/cổng/file permission đúng thay vì cấp quyền kernel.
+Never add all capabilities just to clear permission errors. Determine the exact operation the app needs and solve it via non-root users, unprivileged ports, or proper file permissions instead of kernel privileges.
 
-### 7.4. `security_opt`, seccomp, AppArmor/SELinux
+### 7.4. `security_opt`, Seccomp, AppArmor/SELinux
 
-Ví dụ hardening:
+Hardening example:
 
 ```yaml
 security_opt:
   - "no-new-privileges:true"
 ```
 
-`no-new-privileges` giúp hạn chế tăng đặc quyền qua cơ chế thực thi trên Linux. Ngược lại, những cấu hình như `seccomp:unconfined` hoặc vô hiệu hóa profile bảo mật hệ điều hành làm giảm cách ly; cần bị phát hiện trong review.
+`no-new-privileges` restricts privilege escalation across `exec` on Linux. Conversely, options like `seccomp:unconfined` or disabling OS security profiles weaken isolation and must be caught in review.
 
-Không ngầm coi một giá trị `security_opt` là bằng chứng toàn bộ seccomp/AppArmor/SELinux và user namespace đều đã hoạt động như mong đợi. Tác dụng còn phụ thuộc Docker Engine, kernel, policy trên host và cách container được tạo.
+Never assume a single `security_opt` line proves seccomp, AppArmor/SELinux, and user namespaces are all active as expected. Enforcement depends on the Docker Engine, kernel, host policies, and how containers are created.
 
-## 8. Filesystem: root read-only không có nghĩa mọi volume read-only
+## 8. Filesystem: Read-Only Root Does Not Mean Read-Only Volumes
 
-### 8.1. `read_only` bảo vệ root filesystem ở mức container
+### 8.1. `read_only` Protects the Container Root Filesystem
 
 ```yaml
 services:
@@ -357,9 +357,9 @@ services:
       - /tmp:size=16m
 ```
 
-`read_only: true` giúp ngăn ghi vào nhiều đường dẫn của root filesystem ở runtime. Khi ứng dụng cần file tạm, có thể cấp tmpfs có kích thước và quyền phù hợp. Nhưng điều này **không** có nghĩa những volume/mount bổ sung cũng trở thành read-only.
+`read_only: true` prevents runtime writes across most root filesystem paths. When temporary files are needed, mount a sized and permissioned `tmpfs`. However, this **does not** make additional volumes or mounts read-only.
 
-### 8.2. Bind mount có thể cho quyền ghi trên host
+### 8.2. Bind Mounts Can Permit Writes on the Host
 
 ```yaml
 services:
@@ -373,9 +373,9 @@ services:
         read_only: false
 ```
 
-Đây là ví dụ khái niệm. Dù root filesystem read-only, process có thể ghi vào `/app/outputs` nếu mount và permission cho phép. Vì vậy review cần xem **từng mount source/target/mode**, không chỉ kiểm tra `read_only: true`.
+Conceptual example. Even with a read-only rootfs, the process can write into `/app/outputs` if the mount and permissions allow. Always audit **each mount's source, target, and mode**, not just `read_only: true`.
 
-Với source code hoặc config chỉ cần đọc, ưu tiên:
+For read-only source code or configs, prefer:
 
 ```yaml
 volumes:
@@ -387,11 +387,11 @@ volumes:
       create_host_path: false
 ```
 
-`create_host_path: false` giúp giảm rủi ro Compose tự tạo thư mục host rỗng do gõ sai đường dẫn. Không mặc định mount `/`, home directory, `~/.ssh` hoặc thư mục secrets vào service để thuận tiện debug.
+`create_host_path: false` reduces the risk of Compose creating empty host directories on path typos. Never mount `/`, home directories, `~/.ssh`, or secret folders casually for debugging convenience.
 
-### 8.3. Docker socket là điểm có rủi ro cao
+### 8.3. The Docker Socket Is High Risk
 
-**Không triển khai** mẫu dưới nếu chưa có kiến trúc bảo mật được phê duyệt:
+**Never deploy** the pattern below without an approved security architecture:
 
 ```yaml
 services:
@@ -401,24 +401,24 @@ services:
       - /var/run/docker.sock:/var/run/docker.sock
 ```
 
-Truy cập Docker socket thường cho phép điều khiển Docker daemon, từ đó có thể tạo container mới, mount các đường dẫn host và tăng ảnh hưởng ra ngoài service hiện tại. Gắn socket dưới dạng `:ro` **không biến API Docker thành read-only về mặt quyền điều khiển**. Nếu cần build/test với Docker, ưu tiên runner cách ly, cơ chế ủy quyền hoặc giải pháp build ít đặc quyền được thẩm định.
+Access to the Docker socket generally enables controlling the Docker daemon, spawning new containers, mounting host paths, and expanding impact beyond the current service. Mounting the socket `:ro` **does not make the Docker API read-only in control privileges**. For Docker builds/tests, use isolated runners, delegated workflows, or vetted low-privilege builders.
 
-### 8.4. Volumes bền vững và external resources
+### 8.4. Persistent Volumes and External Resources
 
-Rà soát:
+Review:
 
-- Named volume nào chứa PostgreSQL, broker, uploads và secret-related state?
-- `external: true` có làm service truy cập một volume/network được dùng chung ngoài project?
-- Có `name: fixed_name` khiến nhiều Compose project cùng truy cập tài nguyên không?
-- Nếu dùng `down --volumes` trong CI, có nguy cơ xóa dữ liệu quan trọng không?
-- Dữ liệu có backup/restore, retention, encryption-at-rest và quyền truy cập phù hợp không?
-- Bind mount có path chuẩn hóa đúng trên Docker daemon/host không?
+- Which named volumes store PostgreSQL, broker data, uploads, and secret-related state?
+- Does `external: true` connect the service to a volume or network shared outside this project?
+- Does a fixed `name:` cause multiple Compose projects to collide on the same resource?
+- If CI runs `down --volumes`, could critical data be wiped?
+- Do volumes have verified backups/restores, retention, encryption at rest, and access controls?
+- Do bind mount paths resolve accurately on the Docker daemon host?
 
-**Cấu hình hiệu lực** giúp phát hiện mount, nhưng **không xác minh** volume thực tế trống, dữ liệu đúng owner hay backup đã thử restore thành công.
+**Effective configuration** reveals mounts, yet **cannot verify** whether an existing volume is empty, has matching ownership, or has tested backups.
 
-## 9. Secrets, môi trường và chuỗi kết nối
+## 9. Secrets, Environment, and Connection Strings
 
-### 9.1. Secret trong `environment` không thành bí mật chỉ nhờ đặt tên
+### 9.1. Secrets in `environment` Do Not Become Secret Because of Their Name
 
 ```yaml
 services:
@@ -428,9 +428,9 @@ services:
       DB_PASSWORD: "do-not-put-a-real-password-here"
 ```
 
-Đây là ví dụ phản diện với giá trị giả. Giá trị môi trường có thể xuất hiện qua cấu hình đã render, inspect và các công cụ quan sát container. Không đưa password/token thật vào Git, Dockerfile `ARG`/`ENV`, dòng lệnh hoặc CI logs.
+Counterexample with a dummy value. Environment values show up in rendered configs, `inspect`, and container observability tools. Never put real passwords/tokens into Git, Dockerfile `ARG`/`ENV`, CLI lines, or CI logs.
 
-### 9.2. `secrets` của Compose là cơ chế cấp file
+### 9.2. Compose `secrets` Is a File-Provisioning Mechanism
 
 ```yaml
 services:
@@ -444,13 +444,13 @@ secrets:
     file: ./secrets/db_password.txt
 ```
 
-Compose local cấp secret cho service theo cơ chế mount file được hỗ trợ, thường dưới `/run/secrets/...`. **Ứng dụng phải chủ động đọc file đó** hoặc image hỗ trợ biến kiểu `*_FILE`; không tự biến thành biến môi trường `DB_PASSWORD`.
+Local Compose provisions secrets via supported file mounts, typically under `/run/secrets/...`. **The application must read that file** (or use an image supporting `*_FILE` variables); Compose does not automatically convert it into `DB_PASSWORD`.
 
-Compose local secrets **không mặc nhiên** có mã hóa tập trung, rotation, IAM và audit như một secret manager. File `./secrets/db_password.txt` trên host, máy CI và quyền người chạy Docker vẫn phải được bảo vệ. Thêm secret vào danh sách chỉ giải quyết cách phân phối **trong phạm vi Compose**, không chứng minh data-at-rest an toàn.
+Local Compose secrets **do not automatically** provide centralized encryption, rotation, IAM, or auditing like a dedicated secret manager. Host `./secrets/db_password.txt`, CI runners, and Docker operator privileges still require protection. Listing a secret solves only **Compose-level distribution**, not data-at-rest security.
 
-### 9.3. Không xuất cấu hình đầy đủ ra artifact
+### 9.3. Never Export Full Resolved Configurations Into Public Artifacts
 
-Những thao tác như:
+Commands such as:
 
 ```bash
 docker compose config
@@ -459,24 +459,24 @@ docker compose config --environment
 docker inspect CONTAINER_ID
 ```
 
-có thể chứa biến môi trường, đường dẫn bí mật, địa chỉ nội bộ hoặc thông tin vận hành nhạy cảm. Chỉ dùng chúng ở terminal/runner có quyền và **lọc hoặc redact** trước khi lưu hay gửi ra ngoài.
+can contain environment variables, secret paths, internal addresses, and sensitive operational details. Run them only on authorized terminals/runners and **filter or redact** before storing or sharing.
 
-Một lệnh `config --format json` được đưa trực tiếp qua pipe tới script policy có thể tránh **in** giá trị vào console, nhưng script vẫn xử lý nội dung nhạy cảm **trong bộ nhớ**. Không tự gửi dữ liệu đó tới dịch vụ bên ngoài hoặc cho kết quả debug in toàn bộ JSON khi parser gặp lỗi.
+Piping `config --format json` straight into a policy script avoids **printing** values to the console, yet the script still handles sensitive content **in memory**. Never forward raw data externally or dump the entire JSON on parser failures.
 
-### 9.4. Rà soát credential lifecycle, không chỉ nơi chứa
+### 9.4. Review Credential Lifecycle, Not Just Storage
 
-- Credential nào được tạo **lần đầu** bởi image database/broker và có bị volume cũ làm thay đổi ý nghĩa bootstrap không?
-- Role có đủ quyền cần thiết nhưng không dư quyền không?
-- App/worker dùng identity riêng hay tái sử dụng superuser?
-- TLS certificate/CA có được kiểm tra, có tắt verification ở môi trường quan trọng không?
-- Secret được rotate/revoke thế nào, service nạp lại credential qua restart hay reload?
-- CI/job logs, crash dumps và error messages có nguy cơ tiết lộ secret không?
+- Which credentials are initialized **on first run** by DB/broker images, and does an existing volume alter bootstrap expectations?
+- Do roles hold only required privileges without excess admin rights?
+- Do apps/workers use dedicated identities instead of reusing superusers?
+- Are TLS certs/CAs validated, and is verification ever disabled in critical environments?
+- How are secrets rotated/revoked, and do services reload via restart or live reload?
+- Can CI/job logs, crash dumps, or error messages expose secrets?
 
-Một cấu hình trông đúng vẫn có thể kết nối vào **database sai** hoặc dùng credential đã hết hạn; cần kiểm tra runtime và runbook rotation.
+A clean-looking config can still connect to the **wrong database** or use expired credentials; verify runtime behavior and rotation runbooks.
 
-## 10. Image, build context và nguồn cung ứng phần mềm
+## 10. Images, Build Context, and Software Supply Chain
 
-### 10.1. Image tag không phải định danh bất biến
+### 10.1. Image Tags Are Not Immutable Identifiers
 
 ```yaml
 services:
@@ -484,17 +484,17 @@ services:
     image: example/web:latest
 ```
 
-`latest` hoặc một tag mutable có thể trỏ đến image mới theo thời gian; lệnh `pull` sau này có thể tạo artifact khác dù Compose file không đổi. Với môi trường quan trọng, xem xét:
+`:latest` or any mutable tag can move to a different image over time; subsequent `pull`s can fetch different artifacts without any YAML change. For critical environments, evaluate:
 
-1. Dùng image được quản lý bởi registry đáng tin cậy.
-2. Ghi nhận **digest** hoặc provenance/signature theo quy trình supply-chain của tổ chức.
-3. Quét lỗ hổng và chính sách cập nhật định kỳ.
-4. Đánh giá user mặc định, entrypoint, packages, CA trust store và capabilities cần thiết.
-5. Kiểm chứng image ID/digest **thực đang chạy** sau deploy.
+1. Pulling from trusted, managed registries.
+2. Recording **digests** and provenance/signatures per organizational supply-chain policy.
+3. Vulnerability scanning and scheduled patch updates.
+4. Reviewing default image user, entrypoint, packages, CA trust store, and required capabilities.
+5. Verifying the **actually running** image ID/digest after deployment.
 
-Digest pin giúp tăng tính tái tạo, nhưng **không** tự sửa lỗ hổng bảo mật. Phải có quy trình nâng cấp digest, không pin vĩnh viễn một image lỗi thời.
+Digest pinning improves reproducibility, yet **does not** patch vulnerabilities by itself. Maintain a digest-upgrade workflow instead of pinning stale images forever.
 
-### 10.2. Build context và secrets trong image layer
+### 10.2. Build Context and Secrets in Image Layers
 
 ```yaml
 services:
@@ -504,19 +504,19 @@ services:
       dockerfile: Dockerfile
 ```
 
-Khi `build.context: .` bao gồm toàn repository, một Dockerfile `COPY . .` có thể đưa secret hoặc dữ liệu nhạy cảm vào image nếu `.dockerignore` thiếu. Rà soát:
+When `build.context: .` spans the whole repository, a `COPY . .` in the Dockerfile can bake secrets or sensitive data into image layers if `.dockerignore` is incomplete. Check:
 
-- `.dockerignore` loại `.env` thật, private keys, `secrets/`, artifact không cần thiết?
-- Có secret nào đi qua `ARG`/`ENV` hoặc lệnh build và lưu vào layer/history không?
-- Có dùng BuildKit secrets khi cần secret ở build-time không?
-- Build đang chạy trên runner đáng tin cậy, với quyền registry/token tối thiểu?
-- Dockerfile có cài package/tải script bên ngoài mà không kiểm tra nguồn không?
+- Does `.dockerignore` exclude real `.env` files, private keys, `secrets/`, and unneeded artifacts?
+- Do any secrets pass through `ARG`/`ENV` or build commands and persist in layers/history?
+- Are BuildKit build secrets used whenever build-time secrets are needed?
+- Do builds run on trusted runners with minimal registry/token scopes?
+- Does the Dockerfile install packages or run remote scripts without source verification?
 
-`docker compose config` có thể chỉ ra build context/Dockerfile, nhưng **không phân tích** các lệnh `RUN`, dependencies hoặc nội dung layer. Vì vậy bước audit image/build phải được thực hiện riêng.
+`docker compose config` reveals build contexts and Dockerfiles, yet **does not inspect** `RUN` instructions, dependencies, or layer contents. Audit images and builds separately.
 
-## 11. Healthcheck, dependencies, tài nguyên và độ an toàn vận hành
+## 11. Healthchecks, Dependencies, Resources, and Operational Safety
 
-### 11.1. Healthcheck không phải phép chứng minh an toàn
+### 11.1. Healthchecks Are Not Security Proof
 
 ```yaml
 services:
@@ -527,16 +527,16 @@ services:
         condition: service_healthy
 ```
 
-Ví dụ khái niệm. `service_healthy` chờ điều kiện được định nghĩa bởi healthcheck của `db`; không chứng minh quyền SQL của app đúng, migration hoàn tất, transport được mã hóa hoặc DB cho phép đúng tenant.
+Conceptual example. `service_healthy` waits for `db`'s healthcheck condition; it does not prove app SQL grants are valid, migrations finished, transport is encrypted, or tenant isolation works.
 
-Kiểm tra:
+Check:
 
-- Probe có được thiết kế đúng tầng (process, TCP, authenticated query, schema/app readiness)?
-- Có timeout/retries/start_period hợp lý, tránh đánh dấu healthy quá sớm?
-- Có vô tình dùng password thật trong lệnh healthcheck hiển thị qua inspect?
-- Có healthcheck nào ghi dữ liệu hoặc gửi message liên tục không?
+- Do probes check the right layer (process, TCP, authenticated query, schema/app readiness)?
+- Are `timeout`/`retries`/`start_period` tuned to avoid premature healthy states?
+- Do healthcheck commands accidentally expose real passwords visible via `inspect`?
+- Do any healthchecks write data or emit messages continuously?
 
-### 11.2. Resource limits giúp giảm blast radius
+### 11.2. Resource Limits Contain Blast Radius
 
 ```yaml
 services:
@@ -547,56 +547,56 @@ services:
     pids_limit: 128
 ```
 
-Các giới hạn tài nguyên nên dựa trên **đo đạc thực tế**. Chúng giúp giảm rủi ro một process sử dụng quá nhiều CPU/RAM/PIDs, nhưng giới hạn quá thấp có thể gây OOM kill, latency hoặc false healthcheck failure. Tác dụng phụ thuộc runtime/Engine và phải được xác nhận qua HostConfig/cgroup sau khi tạo container.
+Set limits based on **real measurements**. They curb runaway CPU/RAM/PID consumption, yet setting them too tight causes OOM kills, latency spikes, or false healthcheck failures. Enforcement depends on the runtime/Engine and should be confirmed via `HostConfig`/cgroups after container creation.
 
-`mem_reservation` là ngưỡng mềm, không phải lượng RAM đã đặt trước. `restart: always` có thể che restart loop do OOM; một container unhealthy không tự được restart chỉ vì Docker restart policy.
+`mem_reservation` is a soft threshold, not guaranteed reserved RAM. `restart: always` can mask OOM crash loops; an unhealthy container is not automatically restarted by Docker's restart policy alone.
 
-### 11.3. Vòng đời dữ liệu và khả năng khôi phục
+### 11.3. Data Lifecycle and Recoverability
 
-Một Compose model có named volume PostgreSQL không chứng minh dữ liệu đã được backup, transaction an toàn hoặc restore thành công. Rà soát thêm migration, init scripts một lần, restore drill, shutdown grace period, worker ack/retry/idempotency và chiến lược thay image.
+A Compose model with a PostgreSQL named volume does not guarantee backups exist, transactions are safe, or restores succeed. Also audit migrations, one-time init scripts, restore drills, `stop_grace_period`, worker ack/retry/idempotency, and image replacement strategies.
 
-Đối với môi trường quan trọng, **security review không tách khỏi reliability review**: mất dữ liệu, lộ dữ liệu, quyền truy cập quá rộng và sự cố OOM có thể là các dạng tác động cùng mức nghiêm trọng.
+For critical environments, **security review is inseparable from reliability review**: data loss, data leaks, over-broad access, and OOM outages carry comparable impact.
 
-## 12. Bài lab: một cấu hình cơ sở tốt và một override cố ý rủi ro
+## 12. Lab: A Safe Base Configuration and an Intentionally Risky Override
 
-Lab chỉ dùng một static HTTP server đơn giản và một service debug tùy chọn. Mục tiêu **không phải chứng minh mô hình đạt tiêu chuẩn production**, mà là quan sát chính xác điều Compose sẽ dùng sau merge. Ta tạo hai file Compose:
+The lab uses only a simple static HTTP server and an optional debug service. The goal **is not to certify a production-ready model**, but to observe exactly what Compose resolves after merging. We create two Compose files:
 
-- `compose.yaml`: cấu hình cơ sở có loopback port, non-root, root filesystem read-only, drop capabilities, bind mount read-only.
-- `compose.review-risky.yaml`: **chỉ để kiểm tra tĩnh**, cố ý mở thêm cổng public, chuyển user về root, tắt read-only, thêm `seccomp:unconfined` và gắn Docker socket vào service debug có `privileged`.
+- `compose.yaml`: safe base with loopback port, non-root, read-only rootfs, dropped capabilities, and read-only bind mount.
+- `compose.review-risky.yaml`: **for static inspection only**, intentionally adding a public port, reverting user to root, disabling read-only, adding `seccomp:unconfined`, and mounting the Docker socket onto a `privileged` debug service.
 
-**Tuyệt đối không chạy `docker compose ... -f compose.review-risky.yaml up`, `run` hoặc `create`.** Ngay cả khi một profile đang tắt, người khác vẫn có thể chọn service bằng tên. Ví dụ nguy hiểm chỉ để thấy bộ kiểm tra chính sách chặn được nó.
+**Never run `docker compose ... -f compose.review-risky.yaml up`, `run`, or `create`.** Even if a profile is inactive, anyone could still target the service by name. The risky example exists strictly to test that the policy checker rejects it.
 
-### 12.1. Cấu trúc thư mục
+### 12.1. Directory Structure
 
 ```text
 compose-effective-security-lab/
   compose.yaml
-  compose.review-risky.yaml   # TUYỆT ĐỐI KHÔNG START
+  compose.review-risky.yaml   # NEVER START THIS
   audit-config.py
   public/
     index.html
 ```
 
-Trên Bash:
+On Bash:
 
 ```bash
 mkdir -p compose-effective-security-lab/public
 cd compose-effective-security-lab
 ```
 
-Trên PowerShell, tạo thư mục bằng `New-Item -ItemType Directory -Force compose-effective-security-lab/public` rồi chuyển vào thư mục lab. Dùng editor tạo nội dung các file dưới đây.
+On PowerShell, create the folder with `New-Item -ItemType Directory -Force compose-effective-security-lab/public` and change into the lab directory. Use an editor to populate the files below.
 
-### 12.2. File `public/index.html`
+### 12.2. `public/index.html`
 
 ```html
 <!doctype html>
-<html lang="vi">
+<html lang="en">
   <head><meta charset="utf-8"><title>Security config review lab</title></head>
   <body><h1>Compose review: safe base only</h1></body>
 </html>
 ```
 
-### 12.3. File `compose.yaml` — cấu hình cơ sở
+### 12.3. `compose.yaml` — Safe Base Configuration
 
 ```yaml
 name: compose-effective-security-lab
@@ -651,17 +651,17 @@ networks:
   frontend: {}
 ```
 
-**Lưu ý:** `web` lắng nghe `0.0.0.0:8080` **trong container**, nhưng Compose chỉ publish tới `127.0.0.1:18080` của Docker host. Đây là hai tầng bind khác nhau. `tools` thuộc profile `debug` và không start mặc định, nhưng vẫn phải review cấu hình của nó nếu pipeline có thể kích hoạt profile hoặc gọi đích danh service.
+**Note:** `web` listens on `0.0.0.0:8080` **inside the container**, while Compose publishes only to `127.0.0.1:18080` on the Docker host. Those are two separate bind layers. `tools` belongs to profile `debug` and does not start by default, yet still requires review if pipelines can activate that profile or target the service explicitly.
 
-Đây vẫn là **lab**, chưa phải chuẩn production hoàn chỉnh: image tag chưa pin digest, chưa có reverse proxy/TLS, audit logging, image scanning hoặc kiểm thử nhu cầu tài nguyên thực tế.
+This remains a **lab**, not full production readiness: image tags lack digest pins, and there is no reverse proxy/TLS, audit logging, image scanning, or workload resource tuning.
 
-### 12.4. File `compose.review-risky.yaml` — chỉ để phân tích
+### 12.4. `compose.review-risky.yaml` — For Static Analysis Only
 
 ```yaml
 # REVIEW-ONLY. DO NOT START/CREATE THIS COMPOSE COMBINATION.
 services:
   web:
-    # Có thể được thêm bên cạnh mapping 127.0.0.1:18080:8080.
+    # Appended alongside 127.0.0.1:18080:8080.
     ports:
       - "0.0.0.0:18081:8080"
     user: "0:0"
@@ -678,17 +678,17 @@ services:
         target: /var/run/docker.sock
 ```
 
-**Những tín hiệu phải được phát hiện:**
+**Signals that must be caught:**
 
-1. `web` có thêm cổng **public bind** `0.0.0.0:18081`.
-2. `web` trở lại UID 0, dù base đặt `65534:65534`.
-3. `web` không còn root filesystem read-only.
-4. `web` có tùy chọn `seccomp:unconfined`.
-5. `tools` nhận `privileged: true`, `pid: host` và bind Docker socket.
+1. `web` gains a **public bind** port `0.0.0.0:18081`.
+2. `web` reverts to UID 0 despite the base setting `65534:65534`.
+3. `web` loses its read-only root filesystem.
+4. `web` adds `seccomp:unconfined`.
+5. `tools` receives `privileged: true`, `pid: host`, and a Docker socket bind mount.
 
-Việc file được gọi là `review-risky` **không ngăn Compose chạy nó** nếu ai đó gõ `-f` và `up`. Chính quy trình kiểm soát phải cấm triển khai tổ hợp này.
+Naming the file `review-risky` **does not stop Compose from running it** if someone runs `-f` and `up`. Your governance controls must forbid deploying that combination.
 
-### 12.5. Kiểm tra mô hình cơ sở mà không chạy container
+### 12.5. Inspecting the Base Model Without Starting Containers
 
 ```bash
 docker compose -f compose.yaml config --quiet
@@ -696,15 +696,15 @@ docker compose -f compose.yaml config --services
 docker compose -f compose.yaml config --profiles
 ```
 
-Kỳ vọng:
+Expected:
 
-- `config --quiet` không báo lỗi khi Docker Compose hỗ trợ các trường trên.
-- Không bật profile, `--services` thường hiển thị `web` trong tập service được chọn.
-- `--profiles` cho biết profile **được khai báo** là `debug`, không có nghĩa nó đã được kích hoạt.
+- `config --quiet` succeeds cleanly where Compose supports these fields.
+- Without active profiles, `--services` shows `web` in the selected service set.
+- `--profiles` shows `debug` is **declared**, not necessarily active.
 
-Lệnh `-f compose.yaml` được ghi **tường minh** để tránh việc Compose tự tìm và áp một file override mặc định ở thư mục khác. Bài lab không có file `compose.override.yaml`.
+Passing `-f compose.yaml` **explicitly** prevents Compose from silently picking up a default override file in another directory. This lab has no `compose.override.yaml`.
 
-### 12.6. Kiểm tra tổ hợp rủi ro ở chế độ config-only
+### 12.6. Checking the Risky Combination in Config-Only Mode
 
 ```bash
 docker compose \
@@ -714,25 +714,25 @@ docker compose \
   config --quiet
 ```
 
-Kỳ vọng model vẫn **hợp lệ về cú pháp**, dù chứa nhiều thiết lập không được phép theo policy. Đây là bài học trọng tâm: **`config --quiet` PASS không có nghĩa security review PASS**.
+Expect the model to be **syntactically valid**, even though it contains numerous policy violations. This is the central lesson: **`config --quiet` PASSING does not mean security review PASSED**.
 
-**Không** thay `config` bằng `up`/`create` ở bước này. Mục đích là phân tích đầu ra của model, không thực thi đặc quyền hoặc mount Docker socket trên máy người học.
+**Never** replace `config` with `up` or `create` here. The purpose is analyzing the model output, not executing elevated privileges or mounting the Docker socket on your machine.
 
-## 13. Bộ kiểm tra chính sách tối thiểu qua JSON
+## 13. Minimal Policy Gate via JSON
 
-### 13.1. Vì sao cần tự động hóa một phần?
+### 13.1. Why Automate Part of the Review?
 
-Khi project có nhiều services và overrides, kiểm tra thủ công dễ bỏ sót một port mới, quyền `privileged` hoặc mount lạ. Compose có thể xuất model dưới dạng JSON:
+When projects span many services and overrides, manual review easily misses an extra port, `privileged` flag, or unexpected mount. Compose can export the resolved model as JSON:
 
 ```bash
 docker compose -f compose.yaml config --format json
 ```
 
-**Lệnh trên chỉ dùng trong môi trường lab với dữ liệu giả.** Ở hệ thống thật, không in JSON thô ra log vì có thể chứa `environment` và giá trị bí mật. Thay vào đó, truyền đầu ra trực tiếp vào policy scanner trong CI với quyền đọc, lưu trữ và log được kiểm soát.
+**Run the bare print command above only in a lab with dummy data.** In real systems, never dump raw JSON into logs since it may expose `environment` and sensitive values. Instead, pipe output straight into a CI policy scanner with controlled access, storage, and logging.
 
-Mẫu kiểm tra dưới đây có phạm vi **cố ý hẹp**: phát hiện public port, quyền root/privileged, Docker socket, host PID/network, seccomp unconfined, và việc `web` mất read-only. Nó **không phải công cụ chứng nhận chuẩn CIS, không thay thế scanner chuyên dụng**.
+The sample checker below is **intentionally narrow**: flagging public ports, root/`privileged`, Docker socket mounts, host PID/network, `seccomp:unconfined`, and `web` losing `read_only`. It **is not a CIS compliance tool and does not replace dedicated scanners**.
 
-### 13.2. File `audit-config.py`
+### 13.2. `audit-config.py`
 
 ```python
 #!/usr/bin/env python3
@@ -787,7 +787,7 @@ def reject_findings(model):
         for port in svc.get("ports") or []:
             if isinstance(port, dict):
                 ip = str(port.get("host_ip") or "0.0.0.0")
-                # Chỉ cho phép IPv4/IPv6 loopback trong lab.
+                # Allow only IPv4/IPv6 loopback in the lab.
                 if ip not in ("127.0.0.1", "::1"):
                     problems.append(f"{name}: published port not loopback")
             else:
@@ -824,34 +824,34 @@ if __name__ == "__main__":
     sys.exit(main())
 ```
 
-**Giới hạn quan trọng của scanner:**
+**Important limitations of this scanner:**
 
-- Phép kiểm tra mount chỉ phát hiện đường dẫn kết thúc bằng `/docker.sock`; nó **không** phát hiện mọi cách truy cập Docker API/host devices, socket tên khác, bind path root hay quyền qua external service.
-- Chỉ kiểm tra `web` bắt buộc non-root/read-only; một service khác có thể còn cấu hình chưa được review.
-- Chưa phân tích user mặc định trong image, `devices`/`device_cgroup_rules`, `sysctls`, `ulimits`, `ipc`, cấu hình `deploy`, secrets, image digest hoặc vulnerability.
-- Một script Python tự viết không tự tạo ra approval chính thức. Chính sách quan trọng cần được version-control, test với các fixture pass/fail và quản trị ngoại lệ.
-- Không nên dùng biểu thức regex đơn giản trên raw YAML để review merge; đầu ra JSON đã giải quyết làm giảm nhầm lẫn nhưng vẫn phải chạy trên **đúng profile và file set**.
+- The mount check only flags paths ending in `/docker.sock`; it **misses** other Docker API/host device access, differently named sockets, root bind paths, or external service privileges.
+- Only `web` is enforced as non-root/read-only; another service could still hold unreviewed settings.
+- It ignores image default users, `devices`/`device_cgroup_rules`, `sysctls`, `ulimits`, `ipc`, `deploy` keys, secrets, image digests, and vulnerabilities.
+- A custom Python script does not confer formal security approval. Critical policies should be version-controlled, tested with pass/fail fixtures, and backed by exception governance.
+- Never use naive regex over raw YAML to review merges; resolved JSON reduces ambiguity, yet must still run against **the exact profiles and file set**.
 
-### 13.3. Kiểm thử cấu hình cơ sở: dự kiến PASS
+### 13.3. Testing the Base Configuration: Expected PASS
 
-Trên Bash/macOS/WSL có Python 3:
+On Bash/macOS/WSL with Python 3:
 
 ```bash
 set -o pipefail
 docker compose -f compose.yaml config --format json | python3 audit-config.py
 ```
 
-Kỳ vọng:
+Expected:
 
 ```text
 POLICY_PASS: lab checks only; not a full security approval
 ```
 
-Trong bộ kiểm tra này, `web` có `read_only: true`, UID `65534`, không có `privileged`, và port bind vào `127.0.0.1`.
+In this check, `web` has `read_only: true`, UID `65534`, no `privileged`, and its port bound to `127.0.0.1`.
 
-### 13.4. Kiểm thử override rủi ro: dự kiến FAIL
+### 13.4. Testing the Risky Override: Expected FAIL
 
-**Chỉ dùng `config`; tuyệt đối không khởi động tổ hợp rủi ro.**
+**Run `config` only; never start the risky combination.**
 
 ```bash
 set -o pipefail
@@ -862,7 +862,7 @@ docker compose \
   config --format json | python3 audit-config.py
 ```
 
-Kỳ vọng các cảnh báo tương tự:
+Expect warnings similar to:
 
 ```text
 POLICY_DENIED: web: published port not loopback
@@ -874,22 +874,22 @@ POLICY_DENIED: tools: shares host PID namespace
 POLICY_DENIED: tools: Docker socket mount
 ```
 
-**Thứ tự và số dòng thông báo có thể khác**, tùy giá trị Compose đã chuẩn hóa. Điều quan trọng là scanner trả **exit 2**, ngăn pipeline triển khai theo policy lab. Phép kiểm tra này không in password/URI vì chỉ in loại vi phạm.
+**Exact ordering and line counts may vary** depending on Compose normalization. What matters is the scanner exiting **2**, blocking deployment under the lab policy. This check prints no passwords or URIs—only violation categories.
 
-### 13.5. Nếu dùng PowerShell
+### 13.5. Using PowerShell
 
-PowerShell không có Bash `set -o pipefail`. Có thể chạy:
+PowerShell has no Bash `set -o pipefail`. You can run:
 
 ```powershell
 docker compose -f compose.yaml config --format json | python audit-config.py
 $LASTEXITCODE
 ```
 
-Với PowerShell 5.1 và các lệnh native trong pipeline, cần kiểm tra exit code của cả **Compose** lẫn script policy và cách truyền mã ra hệ thống CI; chỉ đọc `$LASTEXITCODE` ở cuối chưa tự bảo đảm mọi lỗi command upstream đều được phát hiện như Bash `pipefail`. Khi thực thi gate production, có thể dùng PowerShell `try/finally` hoặc bước riêng ghi model vào file **được bảo vệ và xóa an toàn** theo policy rồi kiểm tra từng exit code. Không lưu JSON thô vào thư mục artifact công khai.
+In PowerShell 5.1 with native commands in pipelines, check exit codes of both **Compose** and the policy script and how they propagate to CI; checking `$LASTEXITCODE` at the end alone does not catch upstream command failures like Bash `pipefail` does. For production gates, use PowerShell `try/finally` or a separate step writing the model to a **protected, securely deleted** temp file while checking each exit code explicitly. Never leave raw JSON in public artifact folders.
 
-## 14. Chỉ chạy cấu hình cơ sở đã review, không chạy override
+## 14. Start Only the Reviewed Base Configuration, Never the Override
 
-Sau khi **cấu hình cơ sở** vượt các kiểm tra ở trên, có thể chạy một static HTTP server thử nghiệm:
+Once the **base configuration** passes the checks above, start the test static HTTP server:
 
 ```bash
 docker compose -f compose.yaml up -d web
@@ -897,19 +897,19 @@ docker compose -f compose.yaml ps -a
 docker compose -f compose.yaml logs --no-color --tail=30 web
 ```
 
-Không thêm `-f compose.review-risky.yaml` và không bật profile debug trong lệnh `up` này.
+Do not pass `-f compose.review-risky.yaml` and do not enable the `debug` profile in this `up` command.
 
-Kiểm tra từ host:
+Test from the host:
 
 ```bash
 curl -fsS http://127.0.0.1:18080/
 ```
 
-Kỳ vọng HTML chứa `Compose review: safe base only`. Nếu cổng 18080 đã bị sử dụng, chọn cổng loopback khác bằng một giá trị `WEB_PORT` phù hợp và **audit lại cấu hình đã nội suy** trước khi chạy; không tự chuyển sang `0.0.0.0` để “cho nhanh”.
+Expect HTML containing `Compose review: safe base only`. If port 18080 is taken, pick another loopback port via `WEB_PORT` and **re-audit the interpolated config** before starting; never switch to `0.0.0.0` "for speed."
 
-### 14.1. Xem container thực tế đã nhận quyền gì
+### 14.1. Inspecting What Privileges the Running Container Actually Received
 
-Lấy đúng container ID:
+Retrieve the exact container ID:
 
 ```bash
 web_id="$(docker compose -f compose.yaml ps -q web)"
@@ -918,7 +918,7 @@ docker inspect --format \
   "$web_id"
 ```
 
-Kỳ vọng `user=65534:65534`, `readonly_rootfs=true` và `privileged=false`. Kiểm tra thêm `ports` và mounts với các trường được lọc:
+Expect `user=65534:65534`, `readonly_rootfs=true`, and `privileged=false`. Also inspect filtered `ports` and `Mounts`:
 
 ```bash
 docker inspect --format '{{json .HostConfig.PortBindings}}' "$web_id"
@@ -926,33 +926,33 @@ docker inspect --format '{{json .Mounts}}' "$web_id"
 docker compose -f compose.yaml exec -T web id
 ```
 
-Đối chiếu:
+Cross-check:
 
-- HostConfig port chỉ publish container 8080 lên loopback host 18080 theo cấu hình lab.
-- Mount `/srv` là bind source từ `./public`, ở chế độ read-only.
-- Process là UID/GID `65534`, không phải UID 0.
+- `HostConfig` ports publish only container 8080 to host loopback 18080 per lab config.
+- `/srv` is a read-only bind mount from `./public`.
+- Process runs as UID/GID `65534`, not UID 0.
 
-Đây là kiểm chứng runtime cho **một số thuộc tính**. Muốn phê duyệt production còn phải kiểm tra image provenance, hosts, filesystem permissions, TLS/auth, scanner, monitoring và dữ liệu.
+This verifies **a subset of attributes** at runtime. Production approval also requires image provenance, host security, filesystem permissions, TLS/auth, scanners, monitoring, and data checks.
 
-### 14.2. Dọn project lab an toàn
+### 14.2. Clean Up the Lab Project Safely
 
 ```bash
 docker compose -f compose.yaml down
 ```
 
-Lab không có named volume dữ liệu quan trọng. `down` sẽ dừng/xóa container/network mà project quản lý theo phạm vi Compose, nhưng vẫn giữ thư mục `./public` trên host và có thể giữ image trong cache. Không cần `docker system prune`; không chạy lệnh dọn project thật hoặc thêm `-v` theo thói quen.
+The lab has no critical persistent named volumes. `down` stops and removes project-scoped containers/networks while keeping `./public` on the host and leaving images cached. There is no need for `docker system prune`; never run cleanup against real projects or pass `-v` out of habit.
 
-## 15. Từ lab tới policy gate trong CI/CD
+## 15. From Lab to CI/CD Policy Gate
 
-### 15.1. Kiểm tra trong pipeline theo đúng cấu hình deploy
+### 15.1. Checking in the Pipeline Using Exact Deployment Inputs
 
-Một pipeline bảo mật tối thiểu có thể tổ chức:
+A minimal security pipeline can be structured as:
 
 ```text
-Checkout commit đã được review
+Checkout reviewed commit
           |
           v
-Xác nhận Docker/Compose version, context, file set, profiles
+Verify Docker/Compose version, context, file set, profiles
           |
           v
 docker compose ... config --quiet
@@ -961,87 +961,87 @@ docker compose ... config --quiet
 docker compose ... config --format json
           |
           v
-Policy gate / lược đồ cấu hình / allowlist
+Policy gate / schema checks / allowlists
           |
-          +-- FAIL --> không deploy; chỉ xuất loại vi phạm
+          +-- FAIL --> block deploy; emit violation types only
           |
-          +-- PASS --> quét image/build/dependencies/secrets
+          +-- PASS --> scan images/builds/dependencies/secrets
                           |
                           v
-                      Phê duyệt thay đổi
+                      Change approval
                           |
                           v
-                 Deploy bằng CÙNG inputs
+                 Deploy with IDENTICAL inputs
                           |
                           v
                  Inspect runtime + health/smoke tests
                           |
                           v
-                    Monitor và rollback
+                    Monitor and rollback
 ```
 
-**Cạm bẫy lớn:** Review bằng `docker compose -f compose.yaml config`, nhưng triển khai bằng `docker compose -f compose.yaml -f compose.prod.yaml --profile admin up -d`. Lúc đó gate không đánh giá cấu hình thật. CI phải **dùng lại chính xác danh sách file, env source, project scope và profile** trong cả hai bước.
+**Major pitfall:** Reviewing with `docker compose -f compose.yaml config`, yet deploying with `docker compose -f compose.yaml -f compose.prod.yaml --profile admin up -d`. The gate then never inspected the real config. CI must **reuse the exact file list, env sources, project scope, and profiles** across both steps.
 
-### 15.2. Cách thiết kế policy có thể quản trị
+### 15.2. Designing Governable Policies
 
-| Kiểm soát | Quy tắc đề xuất | Ngoại lệ cần gì? |
+| Control | Proposed Rule | What Exceptions Require |
 |---|---|---|
-| Public port | Mặc định deny cổng không thuộc allowlist | Chủ sở hữu, TLS/auth, firewall, đánh giá exposure |
-| Privileged/Docker socket | Mặc định deny | Kiến trúc đã phê duyệt, host/runner isolation |
-| Host PID/network/device | Mặc định deny workload thường | Lý do kỹ thuật và giảm quyền |
-| Root process | Ưu tiên non-root | Giải thích và biện pháp bù trừ nếu image cần root |
-| Filesystem | Rootfs read-only nếu khả thi; writable mounts có phạm vi | Đường ghi thật sự cần thiết và ownership |
-| Images | Approved registry/digest/provenance | Exception có hạn định và quét lỗ hổng |
-| Secret exposure | Không dùng plaintext trong source/CI artifact | Secret store và rotation đã kiểm tra |
-| External volumes/networks | Allowlist rõ owner/data classification | Hợp đồng chia sẻ và teardown |
-| Resources/healthchecks | Limit/timeout/monitoring theo SLO | Test tải và chấp nhận rủi ro |
+| Public ports | Default deny ports not on allowlist | Owner, TLS/auth, firewall, exposure assessment |
+| Privileged / Docker socket | Default deny | Approved architecture, host/runner isolation |
+| Host PID/network/devices | Default deny for ordinary workloads | Technical justification and privilege minimization |
+| Root processes | Prefer non-root | Rationale and compensating controls if image requires root |
+| Filesystem | Read-only rootfs where feasible; scoped writable mounts | Genuine write paths and ownership model |
+| Images | Approved registries/digests/provenance | Time-bound exception and vulnerability scan |
+| Secret exposure | No plaintext in source/CI artifacts | Secret store and tested rotation |
+| External volumes/networks | Explicit allowlist with owner/data classification | Sharing contract and teardown rules |
+| Resources/healthchecks | Limits/timeouts/monitoring per SLO | Load tests and risk acceptance |
 
-Không tự chọn một cấu hình “chuẩn cứng” cho mọi ứng dụng: có service cần ghi disk, có service cần capability riêng, có database yêu cầu named volume và có gateway thật sự cần cổng public. **Ngoại lệ phải có lý do, chủ sở hữu và ngày rà soát**, không mở quyền rộng toàn project để một service chạy được.
+Avoid forcing one rigid template onto every workload: some services need disk writes, some need a specific capability, databases need named volumes, and gateways legitimately need public ports. **Exceptions must carry justification, an owner, and a review date**, rather than loosening policy across the whole project to make one service run.
 
-### 15.3. Ngăn leak output của policy gate
+### 15.3. Preventing Policy Gate Output Leaks
 
-Nếu scanner đọc model qua stdin, mặc định **chỉ in finding tổng hợp**: service, loại vấn đề, severity, hướng khắc phục. Không in `environment` đầy đủ, chuỗi kết nối, private registry token hoặc các giá trị secret.
+When a scanner reads the model on stdin, **print only summary findings** by default: service, issue category, severity, and remediation. Never print full `environment`, connection strings, private registry tokens, or secret values.
 
-Một pipeline nên:
+Pipelines should:
 
-1. Dùng runner với quyền tối thiểu và thư mục làm việc cô lập.
-2. Không bật shell tracing `set -x` khi thao tác credential.
-3. Không upload bản `config --format json` thô làm artifact nếu chưa có cơ chế bảo vệ.
-4. Giới hạn retention, ACL và audit của logs.
-5. Dùng policy-as-code có kiểm thử chính bộ quy tắc; xác nhận đường **deny** thực sự làm job thất bại.
-6. Tách quyền **review cấu hình** khỏi quyền **deploy tới daemon production** khi phù hợp.
+1. Use least-privilege runners and isolated working directories.
+2. Disable shell tracing `set -x` whenever handling credentials.
+3. Never upload raw `config --format json` as build artifacts without strong access protections.
+4. Restrict log retention, ACLs, and auditing.
+5. Maintain policy-as-code with unit tests on the rules themselves—verifying **deny** paths truly fail jobs.
+6. Separate **config review** privileges from **production daemon deploy** privileges where appropriate.
 
-### 15.4. Gate PASS không có nghĩa được deploy ngay
+### 15.4. Gate PASS Does Not Mean Immediate Deploy
 
-Ngoài cấu hình Compose, còn cần:
+Beyond Compose config, you still must verify:
 
-- Quét image, packages và SBOM theo policy.
-- Review code ứng dụng, authentication/authorization, input validation, logging.
-- Xác nhận secrets/trust roots, TLS/certificate rotation.
-- Kiểm tra backup/restore, migration, healthchecks và SLO.
-- Xác minh firewall/LB/DNS thật, egress policy và giám sát.
-- Kiểm tra host Docker daemon, plugin/volume driver, rootless/userns và chính sách kernel.
-- Đánh giá rủi ro đồng thời giữa các CI jobs, project names và tài nguyên external.
+- Image, package, and SBOM scans per policy.
+- App code reviews, authentication/authorization, input validation, and logging.
+- Secret/trust-root management and TLS/certificate rotation.
+- Backup/restore, migrations, healthchecks, and SLOs.
+- Live firewall/LB/DNS rules, egress policies, and monitoring.
+- Host Docker daemon, volume/plugin drivers, rootless/`userns`, and kernel policies.
+- Concurrency risks across CI jobs, project names, and external resources.
 
-`docker compose config` là **điểm xuất phát cần thiết** nhưng không đủ để cấp giấy chứng nhận an toàn cho toàn bộ ứng dụng.
+`docker compose config` is a **necessary starting point**, never sufficient alone to certify overall application security.
 
-## 16. Đối chiếu sau deploy: runtime drift và tài nguyên đã tồn tại
+## 16. Post-Deploy Verification: Runtime Drift and Pre-Existing Resources
 
-### 16.1. Vì sao cấu hình render đúng nhưng container vẫn khác?
+### 16.1. Why Can Live Containers Differ Even When Rendered Config Looks Right?
 
-Các nguyên nhân có thể gồm:
+Common causes include:
 
-- Bước deploy dùng sai `-f`, `--env-file`, `--profile` hoặc tên project.
-- Đã sửa YAML nhưng chỉ chạy `docker compose restart` nên container cũ vẫn giữ HostConfig của lần tạo trước.
-- Image tag đã thay đổi nhưng container hiện tại dùng image ID/digest cũ.
-- Một người vận hành chạy `docker update` hoặc thao tác trực tiếp với Docker daemon.
-- Volume đã có dữ liệu từ deployment trước; thay `POSTGRES_*` không tự đổi database.
-- Một service debug cũ còn chạy từ lệnh trước dù profile hiện tại không được bật.
-- Một resource external hoặc host path trỏ tới nguồn dữ liệu khác với dự kiến.
+- Deployment used wrong `-f`, `--env-file`, `--profile`, or project name.
+- Edited YAML yet ran only `docker compose restart`, leaving old `HostConfig` settings intact.
+- Registry tag changed while the live container kept an older image ID/digest.
+- An operator ran `docker update` or modified the Docker daemon directly.
+- Volume held data from an earlier deploy; changing `POSTGRES_*` did not reinitialize the database.
+- A stale debug service remained running from a previous command even though the profile is currently off.
+- An external resource or host path points somewhere unexpected.
 
-### 16.2. Quy trình kiểm chứng runtime
+### 16.2. Runtime Verification Steps
 
-Sau khi deploy bằng đúng input đã phê duyệt:
+After deploying with the exact approved inputs:
 
 ```bash
 docker compose ps -a
@@ -1049,7 +1049,7 @@ docker compose images
 docker compose logs --no-color --tail=50
 ```
 
-Với container ID **đúng service và đúng project**, đọc những trường cần thiết:
+For each container ID matching the **target service and project**, inspect needed fields:
 
 ```bash
 docker inspect --format \
@@ -1059,139 +1059,139 @@ docker inspect --format '{{json .HostConfig.PortBindings}}' CONTAINER_ID
 docker inspect --format '{{json .Mounts}}' CONTAINER_ID
 ```
 
-Những lệnh này là ví dụ cho môi trường có quyền truy cập Docker; không dump toàn bộ inspect nếu container có secrets trong environment. Nếu service scale, kiểm tra **tất cả replicas**, không chỉ container đầu tiên.
+These commands are examples for Docker-authorized environments; never dump full `inspect` if containers hold secrets in environment variables. When services are scaled, check **all replicas**, not only the first container.
 
-### 16.3. Không nhầm live network với config network
+### 16.3. Do Not Confuse Live Network Exposure with Config Networks
 
-Container có thể tham gia external network, port được expose qua firewall/load balancer, hoặc có reverse proxy phục vụ endpoint ngoài Compose model. Phải kiểm tra cả network/host policy ở runtime. Rà soát Compose thuần không chứng minh endpoint **thực sự unreachable** từ một vùng mạng không tin cậy.
+Containers may attach to external networks, ports may be exposed via firewalls/load balancers, or reverse proxies may route endpoints outside the Compose model. Check live network/host policies at runtime too. Pure Compose review never proves an endpoint is **unreachable** from untrusted networks.
 
-### 16.4. Quy trình rollback khi phát hiện sai lệch
+### 16.4. Rollback Procedure on Misconfiguration Discovery
 
-Nếu phát hiện cấu hình hiệu lực có cổng public ngoài dự kiến hoặc quyền quá rộng:
+If an effective configuration unintentionally exposed a public port or granted excess privileges:
 
-1. Đánh giá **mức độ ảnh hưởng và thời gian đã phơi lộ**; không chỉ sửa YAML rồi bỏ qua incident.
-2. Hạn chế exposure ở firewall/LB/daemon theo thẩm quyền; không thao tác tùy tiện trên host dùng chung.
-3. Chuẩn bị bản Compose đã phê duyệt và image định danh rõ ràng; tạo/cập nhật container theo change procedure.
-4. Kiểm chứng HostConfig/ports/mounts **sau** khi thay container.
-5. Nếu credential có nguy cơ lộ, thực hiện rotation/revoke và điều tra truy cập.
-6. Theo dõi logs, metrics và chức năng; ghi lại nguyên nhân gốc và bổ sung policy gate để tránh tái diễn.
+1. Assess **severity and exposure duration**; never simply edit YAML and ignore the incident.
+2. Restrict exposure at firewall/LB/daemon within your authority; avoid reckless commands on shared hosts.
+3. Prepare the approved Compose bundle and pinned image identifiers; update/recreate containers via change control.
+4. Verify `HostConfig`/ports/mounts **after** replacing containers.
+5. If credentials may have been exposed, rotate/revoke them and audit access.
+6. Monitor logs, metrics, and functionality; document root cause and strengthen policy gates to prevent recurrence.
 
-**Không mặc định** `docker compose down -v` là một phần của rollback: nó có thể xóa named volume dữ liệu quan trọng. Rollback image không đồng nghĩa rollback schema/database.
+**Never include `docker compose down -v` as a default rollback step**: it can wipe critical named volumes. Rolling back an image also does not roll back database schema changes.
 
-## 17. Lỗi rà soát thường gặp và cách xử lý
+## 17. Common Review Errors and Fixes
 
-| Triệu chứng | Nhầm lẫn/nguồn gốc | Hành động đúng |
+| Symptom | Misconception / Root Cause | Proper Action |
 |---|---|---|
-| File gốc bind localhost nhưng container mở cổng public | Override có thêm mapping `0.0.0.0` hoặc biến đổi `WEB_BIND_IP` | Review danh sách `ports` sau merge và runtime PortBindings |
-| `config --quiet` PASS nhưng có `privileged: true` | Chỉ kiểm tra cú pháp/model | Dùng security policy gate và phê duyệt ngoại lệ |
-| Service debug không có trong `config --services` mặc định | Profile chưa bật | Review mọi profile có thể được deploy; thử `--profile debug` ở config-only |
-| Đặt `read_only: true` nhưng app ghi được host | Writable bind/named volume | Kiểm tra từng mount, quyền và target |
-| `.env` có password nhưng app không có biến đó | Nội suy khác `environment`/`env_file` | Kiểm tra contract và các biến được đưa vào service |
-| `docker compose config` làm lộ secret trong CI log | In mô hình đã nội suy không lọc | Dùng `--quiet`/policy redaction, hạn chế artifact/ACL |
-| Đổi image tag nhưng code cũ vẫn chạy | Container cũ chưa recreate/pull | Đối chiếu image ID, deploy đúng quy trình |
-| Đổi `user`/`mem_limit` rồi chỉ `restart` | Restart không đảm bảo áp HostConfig mới | `up` để update/recreate, inspect lại |
-| Audit chạy trên dev nhưng deploy prod | Sai file list/env/profile/context | Cố định cùng invocation từ CI gate tới deploy |
-| App không truy cập DB dù có network | DNS/service name, credentials hoặc readiness sai | Chẩn đoán DNS, TCP, auth, SQL; không mở public DB port |
-| Port mở nhưng người kiểm tra tưởng `127.0.0.1` là laptop | Docker daemon từ xa/VM | Kiểm tra endpoint thật trên Docker host |
-| Hai CI job làm hỏng dữ liệu nhau | Cùng project, external resource, fixed volume/port | Tách project name, volume, backend và quyền |
-| Volume bị xóa trong cleanup | `down --volumes` trên resource không phải test | Chỉ xóa tài nguyên job-owned, có backup và guard |
-| Image đã pin digest vẫn bị khai thác | Digest pin không sửa CVE | Cập nhật image/patch, scan, runtime hardening |
-| Scanner báo PASS nhưng mount nguy hiểm tên khác | Chính sách chỉ nhận ra một pattern | Cập nhật policy, manual review và kiểm thử với fixture mới |
-| Xem `config --profiles` rồi tưởng tất cả profile active | Lệnh liệt kê profile khai báo | Xác định profile được bật bởi invocation hoặc service target |
-| Healthcheck xanh nhưng secret/app sai | Healthcheck không chứng minh mọi quyền/truy vấn | Kiểm thử xác thực, schema và nghiệp vụ thực |
+| Base file binds localhost yet container opens public port | Override added `0.0.0.0` mapping or env changed `WEB_BIND_IP` | Review merged `ports` list and runtime `PortBindings` |
+| `config --quiet` PASSES yet `privileged: true` is present | Only checked syntax/schema validity | Run security policy gate and exception approvals |
+| Debug service absent from default `config --services` | Profile currently disabled | Audit all deployable profiles; run `--profile debug` config-only |
+| `read_only: true` set yet app writes to host | Writable bind or named volume | Inspect every mount, permission, and target |
+| `.env` holds password yet app lacks that variable | Interpolation differs from service `environment`/`env_file` | Check service contract and injected container vars |
+| `docker compose config` leaks secret in CI logs | Unfiltered interpolated model printed | Use `--quiet`, policy redaction, restricted artifacts/ACLs |
+| Changed image tag yet old code still runs | Container not pulled/recreated | Verify image IDs and follow proper deploy steps |
+| Changed `user`/`mem_limit` then ran only `restart` | Restart does not apply new `HostConfig` | Run `up` to update/recreate and re-inspect |
+| Audited dev config, deployed prod config | Mismatched file list/env/profile/context | Lock identical CLI invocation from CI gate through deploy |
+| App fails connecting to DB despite sharing network | Wrong DNS/service name, credentials, or readiness | Debug DNS, TCP, auth, SQL; never publish public DB port |
+| Port open yet reviewer assumes `127.0.0.1` means laptop | Remote Docker daemon or VM | Verify real endpoint on the Docker host |
+| Two CI jobs corrupt each other's data | Shared project name, external resources, fixed volumes/ports | Isolate project names, volumes, backends, and permissions |
+| Cleanup wipes persistent volume | `down --volumes` run on non-test resources | Delete only job-owned resources, enforce backups and guards |
+| Digest-pinned image still exploited | Digest pinning does not patch CVEs | Patch/update images, scan, apply runtime hardening |
+| Scanner PASSES yet differently named dangerous mount exists | Policy matched only a narrow pattern | Broaden policy, keep manual review, add test fixtures |
+| Ran `config --profiles` and assumed all profiles are active | Command lists declared profiles | Identify profiles actually enabled by flags or targets |
+| Healthcheck green yet secrets/app broken | Healthcheck does not prove all permissions/queries | Test auth, schema, and real business flows |
 
-## 18. Quy trình phê duyệt trước khi dùng ở môi trường quan trọng
+## 18. Approval Workflow Before Using in Critical Environments
 
-Một bản ghi review nên có **đầu vào, kết quả, quyết định và người chịu trách nhiệm**.
+A review record should capture **inputs, findings, decisions, and accountable owners**.
 
-### 18.1. Bước 1 — Ghi lại bối cảnh
+### 18.1. Step 1 — Record the Context
 
-Ghi:
+Record:
 
-- Môi trường, owner, thời điểm, yêu cầu thay đổi và mức độ nhạy cảm của dữ liệu.
-- Docker Engine/Compose version và context được dùng để review.
-- Git commit, tất cả file Compose/override theo **đúng thứ tự**, profile, nguồn biến (chỉ ghi tên/ID nguồn, không lưu mật khẩu).
-- Project name và chính sách chia sẻ network/volume.
+- Environment, owner, timestamp, change ticket, and data sensitivity classification.
+- Docker Engine/Compose versions and Docker context used for review.
+- Git commit, every Compose/override file in **exact order**, profiles, and variable sources (names/IDs only—never store passwords).
+- Project name and network/volume sharing boundaries.
 
-### 18.2. Bước 2 — Kết xuất và đánh giá model đã resolve
+### 18.2. Step 2 — Render and Evaluate the Resolved Model
 
-- Chạy `docker compose ... config --quiet` để xác nhận model phân tích được.
-- Chạy chính tổ hợp `config --format json`, đưa qua policy gate kiểm tra `ports`, `privileged`, host namespaces, mounts, user, rootfs và security options.
-- Đánh giá phần policy chưa bao phủ bằng manual review: images/build, secrets, networks/external, resources, dependencies, profiles và dữ liệu.
-- Không đưa JSON chứa secret vào tài liệu phê duyệt; chỉ lưu **danh sách finding đã redact**.
+- Run `docker compose ... config --quiet` to confirm structural validity.
+- Pipe `config --format json` with identical options into your policy gate checking `ports`, `privileged`, host namespaces, mounts, users, rootfs, and security options.
+- Manually review areas uncovered by automated checks: images/builds, secrets, networks/externals, resources, dependencies, profiles, and data lifecycle.
+- Never attach secret-containing JSON to approval records; store only **redacted findings**.
 
-### 18.3. Bước 3 — Phê duyệt ngoại lệ
+### 18.3. Step 3 — Approve Exceptions Explicitly
 
-Nếu thật sự cần một quyền đặc biệt, tài liệu ngoại lệ phải có: service, quyền cần, mục đích, tác động, biện pháp bù trừ, owner, môi trường áp dụng, thời hạn và kế hoạch loại bỏ. Không nới policy toàn bộ hệ thống chỉ để một dịch vụ chạy được.
+Whenever elevated privilege is genuinely unavoidable, the exception record must specify: service, privilege, business purpose, impact, compensating controls, owner, applicable environment, expiration date, and removal plan. Never relax global policy just to unblock one service.
 
-### 18.4. Bước 4 — Deploy và kiểm chứng
+### 18.4. Step 4 — Deploy and Verify
 
-- Triển khai bằng **chính đầu vào đã được review**.
-- Kiểm tra trạng thái/health, image ID, HostConfig, networks, ports, mounts, user và security settings.
-- Thử smoke test theo yêu cầu nghiệp vụ; xác minh auth/TLS từ phía client thực.
-- Ghi log thay đổi và trạng thái rollback/monitoring.
+- Deploy using **the exact same inputs reviewed**.
+- Verify status/health, image IDs, `HostConfig`, networks, ports, mounts, users, and security settings.
+- Run business smoke tests; verify auth/TLS from an actual client vantage point.
+- Record change logs, rollback readiness, and monitoring state.
 
-### 18.5. Bước 5 — Rà soát lại khi có thay đổi
+### 18.5. Step 5 — Re-Review on Every Change
 
-Review không chỉ xảy ra khi thêm service mới. Cần kích hoạt lại khi đổi:
+Reviews are not just for adding new services. Re-trigger review whenever changing:
 
-- Compose file, override, profile, `.env`/env source hoặc CI runner.
-- Image tag/digest, Dockerfile, base image hoặc package.
-- Host networking/firewall, DNS, volume driver, Docker context hoặc Engine version.
-- Quyền service account, secrets, certificate, database access hoặc data classification.
-- Quy mô replica, ports, resources, dependencies và retry/restart policy.
+- Compose files, overrides, profiles, `.env`/env sources, or CI runners.
+- Image tags/digests, Dockerfiles, base images, or packages.
+- Host networking/firewalls, DNS, volume drivers, Docker contexts, or Engine versions.
+- Service account privileges, secrets, certificates, database grants, or data classification.
+- Replica counts, ports, resource limits, dependencies, or retry/restart policies.
 
-Một config được phê duyệt tháng trước không tự động phù hợp với topology và mối đe dọa hôm nay.
+A configuration approved last month does not automatically remain safe against today's topology and threats.
 
-## 19. Checklist bảo mật Compose trước triển khai
+## 19. Pre-Deployment Compose Security Checklist
 
-- [ ] Tôi biết **đúng Docker context/host**, working directory, Compose version và project name.
-- [ ] Tôi kiểm tra **đủ danh sách `-f` theo thứ tự**, không chỉ file gốc.
-- [ ] Tôi xác minh shell/`.env`/`--env-file` và `environment`/`env_file` không bị nhầm lẫn.
-- [ ] Tôi dùng `config --quiet` để kiểm tra tính hợp lệ nhưng không xem đó là security approval.
-- [ ] Tôi đã review model sau merge/nội suy/profile, không đánh giá raw YAML riêng lẻ.
-- [ ] Tôi đã kiểm tra `config --services` cho invocation chính thức và cả những profile có thể được kích hoạt.
-- [ ] Tôi không xuất raw `config`/`inspect` chứa environment secrets ra logs/artifacts công khai.
-- [ ] Tôi rà soát mọi host port, host IP, protocol và service mở cổng; không giả định `18080:8080` là private.
-- [ ] Database/cache/broker không publish host port khi chỉ cần giao tiếp nội bộ.
-- [ ] Tôi rà soát shared/external networks, host network và network aliases.
-- [ ] Mọi `privileged`, host PID/IPC/network, `devices` và capabilities mạnh đều có lý do/ngoại lệ được phê duyệt.
-- [ ] Service thường chạy non-root nếu khả thi; tôi đã kiểm tra UID thực tế của image/container.
-- [ ] Root filesystem và các bind/named volumes được review riêng về khả năng ghi.
-- [ ] Không mount Docker socket hoặc host path nhạy cảm vào workload thông thường.
-- [ ] `security_opt` không vô hiệu hóa seccomp/AppArmor không có lý do được phê duyệt.
-- [ ] Secret thật được cấp bằng cơ chế quản lý phù hợp và không có trong Git/Dockerfile/CI logs.
-- [ ] Tôi hiểu Compose local secrets không mặc nhiên có mã hóa/rotation/audit tập trung.
-- [ ] Image có nguồn tin cậy, version/digest rõ, quét CVE và có quy trình cập nhật.
-- [ ] Dockerfile/build context/`.dockerignore` không đưa secret vào image layer.
-- [ ] Healthchecks, dependencies, resource limits và restart policy được đánh giá theo nhu cầu thật.
-- [ ] Named/external volumes và mount paths đúng owner, có backup/restore/teardown phù hợp.
-- [ ] CI dùng project name riêng và không share nhầm host ports/volumes/backend.
-- [ ] Chính sách tự động **chặn cấu hình không được phép** và không lộ dữ liệu nhạy cảm.
-- [ ] Gate và bước deploy dùng **cùng file set, env sources và profiles**.
-- [ ] Sau deploy đã đối chiếu HostConfig/image/ports/mounts của **mọi replica**.
-- [ ] Có owner phê duyệt, ngày review, ngoại lệ có thời hạn và phương án rollback.
+- [ ] I know the **exact Docker context/host**, working directory, Compose version, and project name.
+- [ ] I inspect **the full ordered `-f` list**, not only the base file.
+- [ ] I verify shell/`.env`/`--env-file` vs. `environment`/`env_file` without confusing them.
+- [ ] I use `config --quiet` for validity checks without treating it as security approval.
+- [ ] I review the post-merge, interpolated, profile-resolved model rather than raw YAML in isolation.
+- [ ] I check `config --services` for the main invocation and for every activatable profile.
+- [ ] I never dump raw `config`/`inspect` holding environment secrets into public logs or artifacts.
+- [ ] I audit every host port, host IP, protocol, and port-exposing service; never assuming `18080:8080` is private.
+- [ ] Databases, caches, and brokers publish no host ports when only internal traffic is needed.
+- [ ] I audit shared/external networks, host networking, and network aliases.
+- [ ] All `privileged`, host PID/IPC/network, `devices`, and powerful capabilities have approved exceptions/justifications.
+- [ ] Ordinary services run non-root where feasible; actual image/container UIDs verified.
+- [ ] Root filesystems and bind/named volumes are each reviewed separately for writability.
+- [ ] No Docker socket or sensitive host paths are mounted into standard workloads.
+- [ ] `security_opt` never disables seccomp/AppArmor without approved justification.
+- [ ] Real secrets are provisioned safely and absent from Git, Dockerfiles, and CI logs.
+- [ ] I remember local Compose secrets do not inherently provide centralized encryption, rotation, or auditing.
+- [ ] Images use trusted sources, clear versions/digests, CVE scans, and update workflows.
+- [ ] Dockerfiles, build contexts, and `.dockerignore` keep secrets out of image layers.
+- [ ] Healthchecks, dependencies, resource limits, and restart policies match real needs.
+- [ ] Named/external volumes and mount paths have proper ownership, backups/restores, and teardown guards.
+- [ ] CI uses isolated project names and avoids colliding host ports/volumes/backends.
+- [ ] Automated policy gates **block disallowed configs** without leaking sensitive data.
+- [ ] Policy gate and deployment steps use **identical file sets, env sources, and profiles**.
+- [ ] Post-deploy verification checked `HostConfig`/images/ports/mounts across **every replica**.
+- [ ] Approver, review date, time-bound exceptions, and rollback plans are documented.
 
-**Câu hỏi tự kiểm tra**
+**Self-Check Questions**
 
-1. Cấu hình hiệu lực khác một file `compose.yaml` ban đầu ở những bước xử lý nào?
-2. Vì sao `docker compose config --quiet` PASS vẫn có thể đi kèm `privileged: true`?
-3. Nếu file gốc có `127.0.0.1:18080:8080`, override thêm `0.0.0.0:18081:8080`, có thể có bao nhiêu port mapping sau merge?
-4. `config --profiles` có nghĩa các profile đó đều đang bật không?
-5. Tại sao cấu hình `WEB_BIND_IP=0.0.0.0` từ shell/`.env` có thể thay đổi mức exposure dù YAML không đổi?
-6. Khác nhau giữa `--env-file` ở CLI và `env_file` của service là gì?
-7. Một service có `read_only: true` nhưng mount `./data:/data` RW có thể ghi vào `/data` không?
-8. Tại sao mount Docker socket với `:ro` vẫn là rủi ro lớn?
-9. Vì sao một image pin digest vẫn cần scan và nâng cấp?
-10. Tại sao `docker compose restart` có thể không áp dụng thay đổi `user` hoặc `mem_limit`?
-11. Nếu app chỉ cần nói chuyện với PostgreSQL trong Compose network, có cần publish 5432 lên host không?
-12. Tại sao `config --format json` cần được bảo vệ/giảm dữ liệu đầu ra trong môi trường có secrets?
-13. Khi CI job pass policy trên file base nhưng deploy thêm profile `debug`, vấn đề ở quy trình review là gì?
-14. Một scanner chỉ kiểm tra `privileged`, ports và Docker socket có thể bỏ sót loại rủi ro nào?
-15. Sau khi cấu hình được phê duyệt, tại sao vẫn cần `docker inspect` và kiểm tra runtime?
-16. Khi phát hiện bind public ngoài ý muốn, ngoài việc sửa YAML còn cần những hoạt động incident response nào?
+1. Through which processing steps can effective configuration differ from an initial `compose.yaml` file?
+2. Why can `docker compose config --quiet` PASS even when `privileged: true` is configured?
+3. If the base file defines `127.0.0.1:18080:8080` and an override adds `0.0.0.0:18081:8080`, how many port mappings can exist after merging?
+4. Does `config --profiles` mean all listed profiles are active?
+5. Why can setting `WEB_BIND_IP=0.0.0.0` in shell/`.env` alter exposure without changing YAML?
+6. What is the difference between CLI `--env-file` and service-level `env_file`?
+7. Can a service with `read_only: true` and an RW mount `./data:/data` still write into `/data`?
+8. Why is mounting the Docker socket with `:ro` still a major risk?
+9. Why does a digest-pinned image still require scanning and upgrades?
+10. Why might `docker compose restart` fail to apply changes to `user` or `mem_limit`?
+11. If an app only talks to PostgreSQL over a Compose network, does port 5432 need publishing to the host?
+12. Why must `config --format json` output be protected or redacted in environments holding secrets?
+13. If a CI job passes policy checks on the base file yet deploys with `--profile debug`, what is the flaw in the review process?
+14. Which risk categories might a scanner miss if it checks only `privileged`, `ports`, and the Docker socket?
+15. After approving a configuration, why are `docker inspect` and runtime verification still needed?
+16. When unintended public port binding is discovered, what incident response steps are required beyond editing YAML?
 
-## 20. Tài liệu tham khảo chính thức
+## 20. Official References
 
 - [Docker Compose — Use multiple Compose files](https://docs.docker.com/compose/how-tos/multiple-compose-files/)
 - [Docker Compose — Merge Compose files](https://docs.docker.com/compose/how-tos/multiple-compose-files/merge/)
@@ -1214,4 +1214,4 @@ Một config được phê duyệt tháng trước không tự động phù hợ
 - [Docker Build — Secrets](https://docs.docker.com/build/building/secrets/)
 - [Docker Scout — Vulnerability analysis](https://docs.docker.com/scout/)
 
-**Ghi nhớ:** **Review phải bắt đầu từ mô hình Compose sau khi gộp file, nội suy biến và chọn profile, chứ không dừng ở một YAML riêng lẻ.** `docker compose config --quiet` kiểm tra tính hợp lệ cấu hình, **không phải chứng nhận bảo mật**. Hãy soi public ports, quyền root/privileged, Docker socket, mounts, networks, secrets, image và resource settings trong **kết quả hiệu lực**, dùng policy gate có kiểm soát, rồi đối chiếu với Docker runtime thực tế. **Không in secrets ra log; không chạy override rủi ro chỉ để chứng minh scanner đúng; và không deploy cho tới khi cùng tập đầu vào đã vượt review.**
+**Key takeaway:** **Reviews must inspect the resolved Compose model after file merges, variable interpolation, and profile selection—never just one raw YAML file.** `docker compose config --quiet` checks configuration validity, **not security approval**. Examine public ports, root/`privileged` settings, the Docker socket, mounts, networks, secrets, images, and resource constraints in the **effective output**, enforce controlled policy gates, and verify against live Docker runtime state. **Never print secrets to logs; never launch risky overrides just to prove a scanner works; and never deploy until the exact deployment inputs have passed review.**

@@ -1,10 +1,10 @@
-# Đánh số tham số và gán giá trị đúng vị trí trong JDBC
+# Parameter Numbering and Positional Binding in JDBC
 
-## 1. Vì sao vị trí tham số lại quan trọng?
+## 1. Why does parameter position matter?
 
-Trong chương **Truy vấn tham số**, `PreparedStatement` là công cụ trung tâm của **JDBC (Java Database Connectivity)**, API để Java truy cập cơ sở dữ liệu quan hệ. Thay vì ghép dữ liệu trực tiếp vào chuỗi SQL, ta đặt dấu hỏi `?` tại những vị trí cần truyền giá trị và sử dụng các phương thức `setXxx(index, value)` để gán tham số.
+In the **Parameterized Queries** chapter, `PreparedStatement` is the central tool of **JDBC (Java Database Connectivity)**, the Java API for accessing relational databases. Instead of concatenating data directly into an SQL string, we place question marks `?` at the positions where values should be passed and use `setXxx(index, value)` methods to bind parameters.
 
-Ví dụ, ứng dụng cần tìm đơn hàng của một khách có tổng tiền từ 500.000 đồng trở lên:
+For example, suppose an application needs to find orders for a customer with a total amount of 500,000 VND or more:
 
 ~~~sql
 SELECT id, customer_id, total_amount
@@ -12,13 +12,13 @@ FROM orders
 WHERE customer_id = ? AND total_amount >= ?
 ~~~
 
-Hai dấu `?` biểu diễn **hai tham số riêng biệt**. Tham số đầu tiên là mã khách hàng, tham số thứ hai là mức tiền tối thiểu. Nếu đảo vị trí, câu lệnh có thể lỗi kiểu dữ liệu hoặc tệ hơn là chạy thành công nhưng trả kết quả sai.
+The two `?` symbols represent **two separate parameters**. The first parameter is the customer ID, and the second is the minimum amount. Swapping their positions can cause a data type error, or worse, succeed while returning incorrect results.
 
-Sau bài này, bạn có thể xác định chính xác thứ tự các tham số trong SQL, gán giá trị đúng vị trí và kiểu, xử lý tham số lặp, giá trị `NULL`, câu SQL động và các lỗi thường xảy ra khi tái sử dụng `PreparedStatement`.
+After this lesson, you will be able to accurately determine the order of parameters in SQL, bind values at the right position and type, handle repeated parameters, `NULL` values, dynamic SQL, and common bugs when reusing a `PreparedStatement`.
 
-## 2. Quy tắc số một: JDBC đếm tham số từ 1
+## 2. Rule number one: JDBC counts parameters from 1
 
-Đối với `java.sql.PreparedStatement`, **chỉ số tham số bắt đầu từ 1**, không bắt đầu từ 0 như mảng Java. Đọc câu lệnh SQL **từ trái sang phải**, đánh số cho từng dấu `?` đóng vai trò *parameter marker*:
+For `java.sql.PreparedStatement`, **parameter indices start at 1**, not at 0 like Java arrays. Read the SQL statement **from left to right**, numbering each `?` acting as a *parameter marker*:
 
 ~~~text
 SQL:  SELECT id FROM orders
@@ -30,27 +30,27 @@ Java: ps.setLong(1, customerId);
       ps.setString(3, status);
 ~~~
 
-Nếu SQL có ba marker thì phải gán đúng các tham số có chỉ số **1, 2, 3**:
+If the SQL has three markers, you must bind parameters at indices **1, 2, and 3**:
 
-| Vị trí `?` | Biểu thức SQL tương ứng | Giá trị Java | Lệnh gán |
+| `?` Position | Corresponding SQL Expression | Java Value | Binding Call |
 | --- | --- | --- | --- |
 | 1 | `customer_id = ?` | `long customerId` | `ps.setLong(1, customerId)` |
 | 2 | `total_amount >= ?` | `BigDecimal minimumTotal` | `ps.setBigDecimal(2, minimumTotal)` |
 | 3 | `status = ?` | `String status` | `ps.setString(3, status)` |
 
-Các điểm cần ghi nhớ:
+Key points to remember:
 
-- **Chỉ số phụ thuộc vị trí dấu `?` trong câu SQL**, không phụ thuộc thứ tự cột trong bảng, vị trí biến Java, thứ tự điều kiện khi bạn hình dung, hay vị trí cột trong `ResultSet`.
-- **Mỗi dấu `?` là một vị trí độc lập**, ngay cả khi hai vị trí phải nhận cùng một giá trị.
-- Bạn có thể gọi các phương thức gán theo thứ tự bất kỳ, nhưng **giá trị cuối cùng tại từng chỉ số** phải khớp đúng marker tương ứng trước khi thực thi.
-- `setXxx(0, ...)` là sai vì JDBC không có tham số thứ 0. Dùng chỉ số vượt số lượng marker cũng sẽ gây lỗi.
-- JDBC `PreparedStatement` chuẩn dùng tham số **theo vị trí**; không tự hỗ trợ cú pháp tên như `:customerId` của một số framework.
+- **The index depends on the `?` position in the SQL statement**, not on table column order, Java variable order, the order you mentally picture conditions, or column positions in `ResultSet`.
+- **Each `?` is an independent position**, even if two positions must receive the same value.
+- You can call setter methods in any order, but the **final value at each index** must match its corresponding marker before execution.
+- `setXxx(0, ...)` is wrong because JDBC has no parameter 0. Using an index beyond the marker count also causes an error.
+- Standard JDBC `PreparedStatement` uses **positional** parameters; it does not natively support named syntax like `:customerId` found in some frameworks.
 
-> **Phân biệt:** `ResultSet.getString(1)` cũng đếm cột từ 1, nhưng chỉ số cột trong `ResultSet` **độc lập** với chỉ số tham số của `PreparedStatement`.
+> **Distinction:** `ResultSet.getString(1)` also counts columns from 1, but `ResultSet` column indices are **independent** of `PreparedStatement` parameter indices.
 
-## 3. Ví dụ hoàn chỉnh: ba tham số ở ba vị trí
+## 3. Complete example: three parameters at three positions
 
-Giả sử có bảng `orders`:
+Suppose there is an `orders` table:
 
 ~~~sql
 CREATE TABLE orders (
@@ -62,7 +62,7 @@ CREATE TABLE orders (
 );
 ~~~
 
-Phương thức sau tìm đơn hàng của một khách hàng theo số tiền tối thiểu và trạng thái:
+The following method finds orders for a customer by minimum amount and status:
 
 ~~~java
 import java.math.BigDecimal;
@@ -108,7 +108,7 @@ public final class OrderSearch {
 }
 ~~~
 
-Ví dụ sử dụng Java 17 (text block `"""` khả dụng từ Java 15) và một `DataSource` đã cấu hình. Một lần gọi:
+This example uses Java 17 (text blocks `"""` are available since Java 15) and a configured `DataSource`. A call:
 
 ~~~java
 OrderSearch search = new OrderSearch(dataSource);
@@ -118,46 +118,46 @@ search.printOrders(
         "PAID");
 ~~~
 
-đặt **42** vào marker 1, **500000.00** vào marker 2 và **PAID** vào marker 3. `try-with-resources` đóng `ResultSet`, `PreparedStatement` và `Connection` sau khi truy vấn kết thúc.
+places **42** into marker 1, **500000.00** into marker 2, and **PAID** into marker 3. `try-with-resources` closes `ResultSet`, `PreparedStatement`, and `Connection` after the query finishes.
 
-**Cách tự kiểm tra:** đọc phần SQL trước, ghi lại danh sách marker theo thứ tự xuất hiện, sau đó đối chiếu từng lời gọi `setXxx`. Không đoán thứ tự dựa trên tên biến.
+**How to self-check:** read the SQL first, list the markers in order of appearance, then match each `setXxx` call against that list. Do not guess the order based on variable names.
 
-## 4. Mỗi marker phải được gán giá trị tương ứng
+## 4. Every marker must be bound to an appropriate value
 
-### 4.1. Gọi thiếu setter
+### 4.1. Missing a setter call
 
 ~~~java
 String sql = "SELECT id FROM orders WHERE customer_id = ? AND status = ?";
 try (PreparedStatement ps = connection.prepareStatement(sql)) {
     ps.setLong(1, 42L);
-    // Quên ps.setString(2, "PAID").
+    // Forgot ps.setString(2, "PAID").
     try (ResultSet rs = ps.executeQuery()) {
-        // Có thể bị SQLException do tham số 2 chưa được gán.
+        // May throw SQLException because parameter 2 is not set.
     }
 }
 ~~~
 
-Một marker chưa có giá trị hợp lệ sẽ khiến câu lệnh không thể thực thi đúng theo hợp đồng JDBC; driver thường báo lỗi thiếu tham số. **Không** được giả định marker chưa gán sẽ tự trở thành SQL `NULL`.
+An unbound marker prevents the statement from executing properly under the JDBC contract; the driver typically reports a missing parameter error. **Do not** assume an unbound marker automatically becomes SQL `NULL`.
 
-### 4.2. Dùng chỉ số 0 hoặc vượt phạm vi
+### 4.2. Using index 0 or out-of-range index
 
 ~~~java
 String sql = "SELECT id FROM orders WHERE customer_id = ?";
 try (PreparedStatement ps = connection.prepareStatement(sql)) {
-    // Sai: không có tham số thứ 0.
+    // Wrong: there is no parameter 0.
     // ps.setLong(0, 42L);
 
-    // Sai: SQL chỉ có một dấu hỏi.
+    // Wrong: SQL only has one question mark.
     // ps.setLong(2, 42L);
 
-    // Đúng:
+    // Correct:
     ps.setLong(1, 42L);
 }
 ~~~
 
-### 4.3. Đảo vị trí nhưng vẫn đúng kiểu dữ liệu
+### 4.3. Swapping positions with matching data types
 
-Một lỗi nguy hiểm là hai marker cùng kiểu, ví dụ:
+A dangerous bug occurs when two markers share the same type, for example:
 
 ~~~sql
 UPDATE orders
@@ -166,27 +166,27 @@ WHERE status = ?
 ~~~
 
 ~~~java
-// Có thể chạy không lỗi cú pháp hay kiểu, nhưng logic bị đảo!
+// May execute with no syntax or type error, but the logic is reversed!
 ps.setString(1, "PENDING");
 ps.setString(2, "PAID");
 ~~~
 
-Đoạn trên chuyển các đơn `PAID` về `PENDING`. Nếu mục tiêu là đổi `PENDING` thành `PAID`, giá trị phải theo thứ tự ngược lại. Điều này cho thấy JDBC chỉ biết *vị trí và kiểu tham số*, không biết ý định nghiệp vụ của bạn.
+This snippet changes `PAID` orders back to `PENDING`. If the goal was to change `PENDING` to `PAID`, the values must be in the opposite order. This shows that JDBC only knows *parameter positions and types*, not your business intent.
 
-### 4.4. Gán lặp một tham số
+### 4.4. Binding the same parameter repeatedly
 
-Trong một câu lệnh đã chuẩn bị, nếu gọi `setXxx` nhiều lần vào cùng chỉ số trước khi thực thi thì lời gọi sau cập nhật giá trị tham số tại vị trí đó:
+On a prepared statement, calling `setXxx` multiple times for the same index before execution updates the value at that position with the latest call:
 
 ~~~java
 ps.setString(1, "PENDING");
-ps.setString(1, "PAID"); // Giá trị vị trí 1 hiện là "PAID".
+ps.setString(1, "PAID"); // Position 1 now has value "PAID".
 ~~~
 
-Đây không phải cách tạo một tham số mới. Muốn gán marker thứ hai, phải truyền **chỉ số 2**.
+This is not how you bind a new parameter. To bind the second marker, you must pass **index 2**.
 
-## 5. Cùng một giá trị xuất hiện nhiều lần vẫn phải gán nhiều vị trí
+## 5. Same value appearing multiple times still requires binding multiple positions
 
-Giả sử trừ tiền khỏi một tài khoản, đồng thời kiểm tra số dư hiện tại ngay trong câu `UPDATE`:
+Suppose you deduct money from an account while checking its current balance inside the same `UPDATE` statement:
 
 ~~~sql
 UPDATE account
@@ -194,13 +194,13 @@ SET balance = balance - ?
 WHERE id = ? AND balance >= ?
 ~~~
 
-SQL có **ba** marker. Giá trị số tiền xuất hiện ở marker 1 và marker 3, nhưng JDBC **không tự hiểu rằng hai marker dùng chung một giá trị**:
+The SQL has **three** markers. The amount value appears at marker 1 and marker 3, but JDBC **does not automatically know that both markers share the same value**:
 
-| Marker | Mục đích | Giá trị phải gán |
+| Marker | Purpose | Value to Bind |
 | --- | --- | --- |
-| 1 | Số tiền cần trừ | `amount` |
-| 2 | ID tài khoản | `accountId` |
-| 3 | Số dư tối thiểu cần có | `amount` |
+| 1 | Amount to deduct | `amount` |
+| 2 | Account ID | `accountId` |
+| 3 | Minimum required balance | `amount` |
 
 ~~~java
 String sql = """
@@ -212,44 +212,44 @@ String sql = """
 try (PreparedStatement ps = connection.prepareStatement(sql)) {
     ps.setBigDecimal(1, amount);
     ps.setLong(2, accountId);
-    ps.setBigDecimal(3, amount); // Cùng amount nhưng marker riêng.
+    ps.setBigDecimal(3, amount); // Same amount, separate marker.
 
     int updatedRows = ps.executeUpdate();
     if (updatedRows != 1) {
-        throw new SQLException("Không có tài khoản hoặc không đủ số dư");
+        throw new SQLException("Account not found or insufficient balance");
     }
 }
 ~~~
 
-Điều kiện `balance >= ?` cùng câu `UPDATE` còn giúp database kiểm tra và thay đổi số dư như một thao tác nguyên tử tùy ngữ nghĩa DBMS, tránh mẫu “đọc số dư, kiểm tra trong Java rồi cập nhật” dễ bị cạnh tranh đồng thời. Quy tắc giao dịch cho nhiều câu SQL vẫn cần được quản lý riêng.
+Checking `balance >= ?` within the `UPDATE` statement also lets the database validate and modify the balance as an atomic operation depending on DBMS semantics, avoiding the "read balance, check in Java, then update" pattern that is prone to concurrency races. Transaction rules across multiple SQL statements still need to be managed separately.
 
-## 6. Chọn `setXxx` phù hợp với kiểu dữ liệu
+## 6. Choosing `setXxx` to match the data type
 
-Đúng vị trí nhưng **sai kiểu** vẫn có thể gây lỗi chuyển đổi, mất dữ liệu hoặc kết quả không đúng mong muốn. Một số ánh xạ phổ biến:
+Having the right position with the **wrong type** can still cause conversion errors, data loss, or unexpected results. Common mappings include:
 
-| Dữ liệu Java | Phương thức | Kiểu cột SQL thường gặp |
+| Java Data | Method | Common SQL Column Type |
 | --- | --- | --- |
 | `long` | `setLong(index, value)` | `BIGINT` |
 | `int` | `setInt(index, value)` | `INTEGER` |
 | `String` | `setString(index, value)` | `VARCHAR`, `CHAR` |
 | `BigDecimal` | `setBigDecimal(index, value)` | `DECIMAL`, `NUMERIC` |
-| `boolean` | `setBoolean(index, value)` | `BOOLEAN` nếu DBMS hỗ trợ |
+| `boolean` | `setBoolean(index, value)` | `BOOLEAN` if supported by DBMS |
 | `java.sql.Date` | `setDate(index, value)` | `DATE` |
 | `java.sql.Timestamp` | `setTimestamp(index, value)` | `TIMESTAMP` |
-| Giá trị SQL `NULL` | `setNull(index, sqlType)` | Kiểu do `java.sql.Types` chỉ định |
+| SQL `NULL` value | `setNull(index, sqlType)` | Type specified by `java.sql.Types` |
 
-Ví dụ với `LocalDate`:
+Example with `LocalDate`:
 
 ~~~java
 java.time.LocalDate createdOn = java.time.LocalDate.of(2026, 11, 16);
 ps.setDate(1, java.sql.Date.valueOf(createdOn));
 ~~~
 
-Với JDBC 4.2 và driver hỗ trợ ánh xạ `java.time`, `ps.setObject(1, createdOn)` cũng có thể phù hợp. Những kiểu không chuẩn hoặc do nhà cung cấp định nghĩa có thể yêu cầu kiểu SQL hoặc cách gán riêng.
+With JDBC 4.2 and a driver that supports `java.time` mappings, `ps.setObject(1, createdOn)` may also be appropriate. Non-standard or vendor-defined types may require specific SQL types or binding approaches.
 
-### 6.1. Gán SQL NULL đúng vị trí và kiểu
+### 6.1. Binding SQL NULL at the right position and type
 
-Nếu điều kiện `? IS NULL` hoặc cột cập nhật cho phép `NULL`, hãy phân biệt `null` của Java với chuỗi chữ `"null"`. Ví dụ cập nhật ghi chú tùy chọn:
+If a condition is `? IS NULL` or an updated column is nullable, distinguish Java `null` from the literal string `"null"`. Example updating an optional note:
 
 ~~~java
 String sql = "UPDATE orders SET note = ? WHERE id = ?";
@@ -265,15 +265,15 @@ try (PreparedStatement ps = connection.prepareStatement(sql)) {
 }
 ~~~
 
-`setNull(1, Types.VARCHAR)` gán **SQL NULL** cho marker 1. Không thể bỏ lời gọi setter chỉ vì dữ liệu Java là `null`. Một số driver hỗ trợ `setObject(index, null)`, nhưng xác định kiểu SQL rõ ràng giúp tránh trường hợp không suy ra được kiểu tham số.
+`setNull(1, Types.VARCHAR)` binds **SQL NULL** for marker 1. You cannot omit the setter call just because the Java value is `null`. Some drivers support `setObject(index, null)`, but explicitly specifying the SQL type avoids cases where the parameter type cannot be inferred.
 
-**Lưu ý:** `WHERE note = NULL` hoặc `WHERE note = ?` với marker nhận SQL `NULL` **không tương đương** `WHERE note IS NULL` trong SQL ba giá trị. Khi cần tìm giá trị NULL, dùng `IS NULL` hoặc xây dựng biểu thức thích hợp với DBMS.
+**Note:** `WHERE note = NULL` or `WHERE note = ?` with a marker bound to SQL `NULL` is **not equivalent** to `WHERE note IS NULL` in SQL three-valued logic. When searching for NULL values, use `IS NULL` or construct an expression appropriate for your DBMS.
 
-## 7. Câu SQL động làm thay đổi thứ tự tham số
+## 7. Dynamic SQL changes parameter ordering
 
-Một nhu cầu phổ biến là tìm đơn hàng với một số điều kiện **không bắt buộc**. Khi thêm/bớt các mệnh đề có `?`, chỉ số của các marker sau đó cũng thay đổi. Không nên hardcode `setString(3, ...)` nếu truy vấn hiện tại chỉ có hai marker.
+A common requirement is searching orders with several **optional** conditions. When clauses containing `?` are added or removed, the indices of subsequent markers shift as well. Do not hardcode `setString(3, ...)` if the current query only has two markers.
 
-Ví dụ phương thức dưới đây đặt trong một lớp Java phù hợp, chỉ ghép các **đoạn SQL cố định do lập trình viên kiểm soát**; dữ liệu người dùng vẫn được truyền bằng `setXxx`:
+The method example below belongs in an appropriate Java class and only concatenates **fixed SQL fragments controlled by the developer**; user data is still passed via `setXxx`:
 
 ~~~java
 import java.math.BigDecimal;
@@ -327,38 +327,38 @@ public void searchOptionalFilters(
 }
 ~~~
 
-Ý nghĩa của `index++`: lấy giá trị chỉ số hiện tại để gán, **sau đó tăng lên 1**. Khi `customerId` không có nhưng `minimumTotal` có, điều kiện `total_amount >= ?` trở thành marker **1**. Nếu `status` cũng có, nó nhận marker **2**:
+What `index++` does: it uses the current index value for binding, **then increments it by 1**. When `customerId` is absent but `minimumTotal` is present, `total_amount >= ?` becomes marker **1**. If `status` is also present, it receives marker **2**:
 
-| Điều kiện được bật | SQL có marker theo thứ tự | Chỉ số phải gán |
+| Enabled Conditions | SQL Markers in Order | Indices to Bind |
 | --- | --- | --- |
-| Chỉ `customerId` | `customer_id = ?` | `customerId → 1` |
-| Chỉ `minimumTotal` và `status` | `total_amount >= ?`, `status = ?` | `minimumTotal → 1`, `status → 2` |
-| Cả ba | `customer_id = ?`, `total_amount >= ?`, `status = ?` | `1, 2, 3` tương ứng |
-| Không có điều kiện tùy chọn | Không có marker | Không gọi `setXxx` |
+| Only `customerId` | `customer_id = ?` | `customerId → 1` |
+| Only `minimumTotal` and `status` | `total_amount >= ?`, `status = ?` | `minimumTotal → 1`, `status → 2` |
+| All three | `customer_id = ?`, `total_amount >= ?`, `status = ?` | `1, 2, 3` respectively |
+| No optional conditions | No markers | Do not call `setXxx` |
 
-Nếu số điều kiện phức tạp, có thể lưu một danh sách các đối tượng *parameter binder* tương ứng với mỗi mệnh đề theo đúng thứ tự được thêm vào câu SQL. Nguyên tắc quan trọng là **xây SQL và bind giá trị theo cùng một thứ tự**.
+If there are many complex conditions, you can store a list of *parameter binder* objects matching each clause in the exact order they are appended to the SQL. The key rule is to **build the SQL and bind values in the exact same order**.
 
-## 8. Danh sách `IN` không tự mở rộng từ một dấu hỏi
+## 8. `IN` lists do not auto-expand from a single question mark
 
-Trong JDBC chuẩn, **một `?` đại diện cho một tham số**, không tự tách một `List<Long>` thành nhiều placeholder:
+In standard JDBC, **one `?` represents one parameter**, and does not automatically expand a `List<Long>` into multiple placeholders:
 
 ~~~sql
--- Sai nếu dự định truyền trực tiếp một List<Long> để JDBC tự mở rộng:
+-- Wrong if you expect to pass a List<Long> directly and have JDBC expand it:
 SELECT id FROM orders WHERE id IN (?)
 ~~~
 
-Nếu có ba ID, cách thông dụng là tạo ba marker:
+If there are three IDs, the standard approach is to generate three markers:
 
 ~~~sql
 SELECT id FROM orders WHERE id IN (?, ?, ?)
 ~~~
 
-Ví dụ xây đủ số placeholder theo kích thước danh sách, rồi gán từ trái sang phải:
+Example generating the exact number of placeholders for the list size, then binding left to right:
 
 ~~~java
 List<Long> ids = java.util.List.of(10L, 20L, 30L);
 if (ids.isEmpty()) {
-    return; // Với nghiệp vụ "lọc theo ID", không có ID thì không có kết quả.
+    return; // For "filter by ID", no IDs means no results.
 }
 
 String placeholders = String.join(
@@ -377,13 +377,13 @@ try (PreparedStatement ps = connection.prepareStatement(sql)) {
 }
 ~~~
 
-Đoạn ví dụ giả định các import, biến `connection` và bối cảnh phương thức đã tồn tại. `i` là chỉ số của danh sách Java (bắt đầu từ **0**), còn `i + 1` là chỉ số parameter marker JDBC (bắt đầu từ **1**). Việc ghép dấu `?` ở đây an toàn vì chỉ ghép chuỗi ký hiệu cố định, không ghép trực tiếp giá trị ID do người dùng cung cấp.
+This snippet assumes imports, the `connection` variable, and enclosing method context already exist. `i` is the Java list index (starting at **0**), while `i + 1` is the JDBC parameter marker index (starting at **1**). Concatenating `?` here is safe because only fixed symbol strings are joined, never user-supplied ID values.
 
-Một số DBMS/driver hỗ trợ SQL array hoặc table-valued parameters để truyền tập giá trị, nhưng cú pháp và API khác nhau; **không thể mặc định `IN (?)` tự biến thành `IN (?, ?, ?)`**.
+Some DBMSs/drivers support SQL arrays or table-valued parameters to pass sets of values, but syntax and APIs differ; **you cannot assume `IN (?)` turns into `IN (?, ?, ?)`**.
 
-## 9. Tái sử dụng PreparedStatement: gán lại đủ tham số
+## 9. Reusing a `PreparedStatement`: rebind all parameters
 
-Một `PreparedStatement` có thể được thực thi nhiều lần với các giá trị khác nhau. Các giá trị tham số **có thể được giữ lại** qua các lượt thực thi, nên cần gán lại tất cả vị trí theo mỗi bộ dữ liệu; tránh vô tình dùng giá trị của lượt trước.
+A `PreparedStatement` can be executed multiple times with different values. Parameter values **may persist** across executions, so all positions should be rebound for each dataset to avoid accidentally reusing values from the previous run.
 
 ~~~java
 String sql = "UPDATE orders SET status = ? WHERE id = ?";
@@ -399,7 +399,7 @@ try (PreparedStatement ps = connection.prepareStatement(sql)) {
 }
 ~~~
 
-Nếu một tham số có thể không có giá trị ở một lượt, vẫn phải chủ động gán `NULL` đúng kiểu hoặc `clearParameters()` rồi gán lại đầy đủ. `clearParameters()` xóa các giá trị đã gán cho statement; **nó không thay thế thao tác gán tham số bắt buộc**:
+If a parameter may be absent on one iteration, you must still explicitly bind a typed `NULL` or call `clearParameters()` and rebind everything. `clearParameters()` clears the bound values on the statement; **it does not replace required parameter binding**:
 
 ~~~java
 ps.clearParameters();
@@ -408,7 +408,7 @@ ps.setLong(2, nextId);
 ps.executeUpdate();
 ~~~
 
-Với batch update, việc gán đủ từng bộ tham số trước `addBatch()` cũng quan trọng:
+With batch updates, binding every parameter set completely before `addBatch()` is equally important:
 
 ~~~java
 try (PreparedStatement ps = connection.prepareStatement(
@@ -422,69 +422,69 @@ try (PreparedStatement ps = connection.prepareStatement(
 }
 ~~~
 
-Mỗi bộ dữ liệu cần được gán đầy đủ để bản ghi trong batch không lấy nhầm giá trị của lượt trước. Việc batch được commit lúc nào vẫn phụ thuộc chế độ `autoCommit`, giao dịch và DBMS, không phụ thuộc số thứ tự tham số.
+Each parameter set must be fully bound so batch entries do not accidentally pick up values from the previous iteration. When the batch is committed still depends on `autoCommit` mode, transactions, and the DBMS, not on parameter numbering.
 
-## 10. Những giới hạn và lưu ý bảo mật
+## 10. Limitations and security notes
 
-`PreparedStatement` bảo vệ việc truyền **giá trị** bằng cơ chế bind và tránh lỗi SQL injection do nối trực tiếp dữ liệu đầu vào thành cú pháp SQL:
+`PreparedStatement` protects passing **values** via binding and prevents SQL injection caused by concatenating input data directly into SQL syntax:
 
 ~~~java
-// Không nên: người dùng có thể làm thay đổi cú pháp SQL.
+// Avoid: user input can alter SQL syntax.
 String sqlUnsafe = "SELECT id FROM orders WHERE status = '" + userStatus + "'";
 
-// Nên: dữ liệu được truyền dưới dạng tham số.
+// Prefer: data is passed as a parameter.
 String sqlSafe = "SELECT id FROM orders WHERE status = ?";
 try (PreparedStatement ps = connection.prepareStatement(sqlSafe)) {
     ps.setString(1, userStatus);
 }
 ~~~
 
-Tuy nhiên, marker `?` **không thay thế được** tên bảng, tên cột, từ khóa SQL hay một đoạn mệnh đề:
+However, `?` markers **cannot replace** table names, column names, SQL keywords, or entire clause fragments:
 
 ~~~sql
--- Không thể bind tên cột để ORDER BY như một identifier:
+-- Cannot bind a column name for ORDER BY as an identifier:
 SELECT id FROM orders ORDER BY ?
 ~~~
 
-Câu trên (nếu được DBMS chấp nhận) thường hiểu `?` là một **giá trị**, không phải “chọn cột từ tên được truyền vào”. Nếu người dùng được phép chọn trường sắp xếp, hãy ánh xạ lựa chọn đó vào một tập tên cột hằng số được cho phép rồi ghép **chính tên cột đã được kiểm soát** vào SQL. Dùng `setXxx` cho mọi giá trị cần so sánh.
+The query above (if accepted by the DBMS) typically treats `?` as a **value**, not as "select column by the passed-in name". If users are allowed to pick a sort field, map that choice to a set of allowed constant column names and concatenate **only the controlled column name** into the SQL. Use `setXxx` for all comparison values.
 
-**Dấu `?` trong chuỗi ký tự hoặc cú pháp đặc thù của DBMS** có thể được driver xử lý khác với marker tham số. Không nên đếm tất cả ký tự `?` bằng cách quét chuỗi thô khi SQL có literal, comment hoặc toán tử riêng; hãy xác định marker thực sự theo cú pháp SQL và tài liệu driver.
+**`?` characters inside string literals or DBMS-specific syntax** may be treated differently from parameter markers by the driver. Do not count all `?` characters by raw string scanning when SQL contains literals, comments, or special operators; determine actual markers according to SQL syntax and driver documentation.
 
-## 11. Chẩn đoán lỗi vị trí tham số
+## 11. Diagnosing parameter position errors
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách kiểm tra |
+| Symptom | Common Cause | How to Check |
 | --- | --- | --- |
-| Lỗi chỉ số tham số `0` | Mang quy tắc đánh số từ 0 của mảng Java sang JDBC | Marker đầu tiên luôn là 1. |
-| Lỗi “parameter index out of range” | Gán chỉ số lớn hơn số marker | Đếm lại marker thực tế trong SQL từ trái sang phải. |
-| Lỗi thiếu tham số | Có dấu `?` chưa được bind, hoặc đã `clearParameters()` nhưng chưa gán đủ | Đối chiếu từng marker và setter trước `execute...`. |
-| Truy vấn trả sai dòng dù không có lỗi SQL | Đảo giá trị cho hai marker cùng kiểu | Ghi bản đồ `index → biểu thức SQL → biến Java`. |
-| Sai số hoặc lỗi chuyển kiểu | Dùng `setString`, `setInt` cho dữ liệu không phù hợp | Dùng setter tương ứng và kiểm tra kiểu cột SQL. |
-| So sánh NULL không khớp | Bỏ setter hoặc dùng `= NULL` | Gán `setNull` đúng kiểu và dùng `IS NULL` khi cần. |
-| SQL động bị lỗi chỉ số | Bớt một điều kiện nhưng giữ chỉ số hardcode | Xây câu SQL và bind bằng cùng thứ tự có điều kiện; dùng `int index = 1`. |
-| Truy vấn `IN (?)` chỉ nhận một giá trị | Nghĩ rằng JDBC tự trải danh sách thành nhiều marker | Tạo số `?` phù hợp hoặc dùng chức năng riêng của DBMS. |
-| Lượt thực thi sau có giá trị của lượt trước | Tái sử dụng statement nhưng không bind đủ vị trí | Gán lại tất cả tham số, hoặc `clearParameters()` rồi gán lại. |
+| Error for parameter index `0` | Bringing Java 0-based array indexing to JDBC | The first marker is always 1. |
+| "parameter index out of range" error | Binding an index larger than the marker count | Recount actual markers in the SQL from left to right. |
+| Missing parameter error | A `?` was left unbound, or `clearParameters()` was called without rebinding everything | Match every marker against a setter before `execute...`. |
+| Query returns wrong rows with no SQL error | Swapped values between two markers of the same type | Write out an `index → SQL expression → Java variable` map. |
+| Precision loss or conversion error | Using `setString` or `setInt` for incompatible data | Use the matching setter and check the SQL column type. |
+| NULL comparison does not match | Omitting the setter or using `= NULL` | Bind typed `setNull` and use `IS NULL` when needed. |
+| Index error in dynamic SQL | Removing a condition while keeping hardcoded indices | Build SQL and bind conditionally in the same order; use `int index = 1`. |
+| `IN (?)` query accepts only one value | Assuming JDBC expands a list into multiple markers | Generate the right number of `?` or use a DBMS-specific feature. |
+| Next execution uses values from previous run | Reusing a statement without binding all positions | Rebind all parameters, or call `clearParameters()` then rebind. |
 
-JDBC có `PreparedStatement.getParameterMetaData()` và `ParameterMetaData.getParameterCount()` để truy vấn thông tin tham số **khi driver hỗ trợ**. Đây là công cụ hỗ trợ chẩn đoán, không phải bảo đảm mọi driver trả metadata đầy đủ:
+JDBC provides `PreparedStatement.getParameterMetaData()` and `ParameterMetaData.getParameterCount()` to query parameter information **when supported by the driver**. This is a diagnostic aid, not a guarantee that every driver returns complete metadata:
 
 ~~~java
 try (PreparedStatement ps = connection.prepareStatement(sql)) {
     int count = ps.getParameterMetaData().getParameterCount();
-    System.out.println("Số tham số: " + count);
+    System.out.println("Parameter count: " + count);
 }
 ~~~
 
-Tránh log trực tiếp mọi giá trị bind trong môi trường thật, đặc biệt mật khẩu, token, định danh cá nhân hoặc dữ liệu tài chính. Có thể log tên truy vấn, số tham số, lỗi `SQLState` và vị trí tham số trong môi trường chẩn đoán có kiểm soát.
+Avoid logging all bound values directly in production environments, especially passwords, tokens, personal identifiers, or financial data. You can log the query name, parameter count, `SQLState`, and parameter position in controlled diagnostic environments.
 
-## 12. Bài tập thực hành
+## 12. Practice exercises
 
-**Bài 1 — Điền chỉ số còn thiếu.** Với SQL:
+**Exercise 1 — Fill in the missing indices.** Given the SQL:
 
 ~~~sql
 SELECT id FROM orders
 WHERE status = ? AND customer_id = ? AND total_amount BETWEEN ? AND ?
 ~~~
 
-Hãy gán `"PAID"`, `42L`, `100000.00`, `500000.00`. Đáp án:
+Bind `"PAID"`, `42L`, `100000.00`, and `500000.00`. Answer:
 
 ~~~java
 ps.setString(1, "PAID");
@@ -493,7 +493,7 @@ ps.setBigDecimal(3, new BigDecimal("100000.00"));
 ps.setBigDecimal(4, new BigDecimal("500000.00"));
 ~~~
 
-**Bài 2 — Tìm lỗi.** Đoạn dưới sai ở đâu?
+**Exercise 2 — Find the bug.** What is wrong with the snippet below?
 
 ~~~java
 String sql = "DELETE FROM orders WHERE customer_id = ? AND status = ?";
@@ -504,21 +504,21 @@ try (PreparedStatement ps = connection.prepareStatement(sql)) {
 }
 ~~~
 
-**Đáp án:** marker 1 là `customer_id` nên phải gọi `setLong(1, 42L)`; marker 2 là `status` nên gọi `setString(2, "CANCELLED")`. SQL và Java đều có hai tham số nhưng đang bị đảo vị trí.
+**Answer:** marker 1 is `customer_id`, so it must call `setLong(1, 42L)`; marker 2 is `status`, so it must call `setString(2, "CANCELLED")`. Both SQL and Java have two parameters, but their positions are swapped.
 
-**Bài 3 — SQL động.** Khi không có `customerId` nhưng có `status="PAID"`, hãy xác định chỉ số của `status` trong mẫu ở mục 7. Đáp án: **1** nếu không có điều kiện tùy chọn nào khác đứng trước được bật, hoặc **2** khi `minimumTotal` được bật trước nó.
+**Exercise 3 — Dynamic SQL.** When `customerId` is absent but `status="PAID"` is present, determine the index of `status` in the example in Section 7. Answer: **1** if no preceding optional condition is enabled, or **2** if `minimumTotal` is enabled before it.
 
-**Bài 4 — Marker lặp.** Viết ba lời gọi setter cho SQL `UPDATE account SET balance = balance - ? WHERE id = ? AND balance >= ?`. Đảm bảo gán số tiền ở cả marker **1** và **3**, ID tài khoản ở marker **2**.
+**Exercise 4 — Repeated marker.** Write the three setter calls for `UPDATE account SET balance = balance - ? WHERE id = ? AND balance >= ?`. Ensure the amount is bound at both markers **1** and **3**, and the account ID at marker **2**.
 
-## 13. Checklist khi dùng PreparedStatement
+## 13. Checklist for using `PreparedStatement`
 
-- **Đọc SQL từ trái sang phải** để xác định mỗi marker `?` thực sự biểu diễn giá trị nào.
-- **Đánh số bắt đầu từ 1**, độc lập với chỉ số mảng Java, thứ tự cột bảng và cột `ResultSet`.
-- **Bind đủ từng marker**, kể cả các marker cần nhận cùng một giá trị hoặc SQL `NULL`.
-- **Chọn đúng setter và kiểu SQL**, đặc biệt với tiền tệ, thời gian và kiểu nullable.
-- **Khi thay đổi SQL động**, cập nhật thứ tự bind tương ứng; dùng bộ đếm chỉ số nếu phù hợp.
-- **Khi tái sử dụng hoặc batch**, luôn gán lại tất cả tham số cho mỗi bộ dữ liệu.
-- **Chỉ dùng dấu `?` cho giá trị**; mọi tên bảng, tên cột và cấu trúc SQL động phải đến từ danh sách cho phép.
-- **Thực thi và xử lý `SQLException`**, kiểm tra số dòng cập nhật và đóng tài nguyên đúng vòng đời.
+- **Read SQL from left to right** to determine what value each `?` marker actually represents.
+- **Number parameters starting at 1**, independent of Java array indices, table column order, and `ResultSet` columns.
+- **Bind every marker**, including markers that receive the same value or SQL `NULL`.
+- **Choose the right setter and SQL type**, especially for currency, date/time, and nullable types.
+- **When changing SQL dynamically**, update the binding order accordingly; use an index counter when appropriate.
+- **When reusing or batching**, always rebind all parameters for each dataset.
+- **Use `?` only for values**; all table names, column names, and dynamic SQL structures must come from an allowlist.
+- **Execute and handle `SQLException`**, check updated row counts, and close resources properly according to their lifecycle.
 
-**Ghi nhớ:** trong JDBC, **marker thứ nhất `?` ứng với chỉ số 1, marker thứ hai ứng với chỉ số 2...**. Chính thứ tự xuất hiện của marker trong câu SQL quyết định nơi bạn phải gán giá trị bằng `PreparedStatement.setXxx(index, value)`. Viết đúng số lượng, vị trí và kiểu của từng tham số là điều kiện nền tảng để truy vấn có tham số chạy đúng và an toàn.
+**Takeaway:** in JDBC, **the 1st `?` marker corresponds to index 1, the 2nd `?` marker to index 2, and so on**. The order of appearance of markers in the SQL statement dictates where you must bind values using `PreparedStatement.setXxx(index, value)`. Getting the count, position, and type of each parameter right is fundamental to running parameterized queries correctly and safely.

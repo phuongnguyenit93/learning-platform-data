@@ -1,107 +1,107 @@
-# Giới hạn queue và lựa chọn chính sách overflow
+# Queue Limits and Choosing an Overflow Policy
 
-> **Chương:** Điều tiết tải  
-> **Bài học:** Giới hạn queue và lựa chọn chính sách overflow  
-> **Module:** INTEGRATION_MESSAGING_MESSAGE_BROKER_RABBITMQ — xây dựng hệ thống nhắn tin bất đồng bộ với RabbitMQ, hiểu exchange, queue, binding, routing và cơ chế gửi nhận qua Java hoặc Spring AMQP; thực hành publisher confirm, consumer acknowledgement, retry, dead-letter, quorum queue, giới hạn tải, bảo mật và vận hành cụm.
+> **Chapter:** Flow Control  
+> **Lesson:** Queue Limits and Choosing an Overflow Policy  
+> **Module:** INTEGRATION_MESSAGING_MESSAGE_BROKER_RABBITMQ — building asynchronous messaging systems with RabbitMQ, understanding exchanges, queues, bindings, routing, and Java or Spring AMQP messaging; practicing publisher confirms, consumer acknowledgements, retries, dead-lettering, quorum queues, load limiting, security, and cluster operations.
 
-## 1. Mục tiêu học tập và bài toán thực tế
+## 1. Learning Objectives and Practical Problem
 
-Trong hệ thống bất đồng bộ, publisher có thể gửi message nhanh hơn consumer xử lý. Ví dụ service Order phát hàng nghìn sự kiện mỗi giây, nhưng service Billing gặp sự cố database, khiến hàng đợi tích lũy message. Nếu không giới hạn và giám sát, backlog tăng có thể chiếm dung lượng lưu trữ, kéo dài độ trễ và tác động đến những workload khác.
+In asynchronous systems, publishers can emit messages faster than consumers process them. For example, an Order service emits thousands of events per second while the Billing service hits a database outage, causing messages to pile up in the queue. Left unbounded and unmonitored, growing backlogs consume storage, stretch latency, and impact peer workloads.
 
-RabbitMQ cho phép đặt **giới hạn số lượng message** (`max-length`), **tổng kích thước body message** (`max-length-bytes`), đồng thời chọn **overflow behavior** khi giới hạn bị chạm. Điểm khó không chỉ là đặt con số, mà là **quyết định điều gì phải được bảo vệ khi queue đầy**: giữ dữ liệu mới nhất, bảo vệ dữ liệu đang chờ, hay chuyển message bị loại sang một nơi xử lý riêng.
+RabbitMQ lets you set a **message count limit** (`max-length`), a **total message body size limit** (`max-length-bytes`), and choose an **overflow behavior** when limits are hit. The hard part is not picking a number, but **deciding what must be protected when a queue fills**: keep the newest data, protect waiting data, or route dropped messages to a separate handling path.
 
-Sau bài này, người học có thể:
+After this lesson, you can:
 
-1. Giải thích `max-length`, `max-length-bytes`, `x-max-length`, `x-max-length-bytes` và cách theo dõi `messages_ready`/`message_bytes_ready`.
-2. Phân biệt chính xác ba chính sách `drop-head`, `reject-publish`, `reject-publish-dlx`, kể cả hiệu ứng lên queue nguồn, publisher confirms và DLX.
-3. Biết những khác biệt giữa **classic queue** và **quorum queue**: tính hỗ trợ các chế độ, giới hạn được đếm, overshoot, và tương tác với at-least-once dead-lettering.
-4. Thiết lập giới hạn qua **RabbitMQ policy** (ưu tiên cho vận hành) và khai báo queue arguments (dùng trong lab); hiểu chính sách hiệu lực và thứ tự ưu tiên.
-5. Lựa chọn overflow theo yêu cầu nghiệp vụ: telemetry có thể mất dữ liệu cũ, order/payment không được phép âm thầm mất, hệ thống có DLQ/quarantine để kiểm tra.
-6. Thực hành với RabbitMQ Java Client và Spring AMQP, phân biệt **publisher confirm ACK/NACK** với **consumer acknowledgement**, **mandatory return** và các lỗi do exchange không tồn tại.
-7. Đọc Management UI, CLI, HTTP API và thiết kế cảnh báo trước khi queue đầy; phối hợp giới hạn queue với prefetch, rate limiting, retry, DLX và backpressure.
-8. Kiểm thử kịch bản queue đầy theo cách có kiểm soát, ghi nhận rủi ro khi thay policy trên queue đang có dữ liệu.
+1. Explain `max-length`, `max-length-bytes`, `x-max-length`, `x-max-length-bytes`, and how to monitor `messages_ready`/`message_bytes_ready`.
+2. Distinguish `drop-head`, `reject-publish`, and `reject-publish-dlx`, including effects on the source queue, publisher confirms, and DLXs.
+3. Understand key differences between **classic queues** and **quorum queues**: supported modes, counted messages, overshoot, and interaction with at-least-once dead-lettering.
+4. Configure limits via **RabbitMQ policies** (preferred operationally) and queue declaration arguments (used in labs); understand effective policies and precedence.
+5. Select overflow behaviors by business requirements: telemetry that tolerates dropping old samples, orders/payments that must never silently vanish, or pipelines needing DLQ/quarantine inspection.
+6. Practice with RabbitMQ Java Client and Spring AMQP, distinguishing **publisher confirm ACK/NACK** from **consumer acknowledgement**, **mandatory return**, and missing-exchange errors.
+7. Read Management UI, CLI, and HTTP API, design pre-full alerts, and align queue limits with prefetch, rate limiting, retries, DLX, and backpressure.
+8. Test full-queue scenarios safely while accounting for risks of modifying policies on queues holding live data.
 
-**Tiêu chí nghiệm thu:** trên ba queue classic lab có `max-length=2`, publish ba message tuần tự. Xác định message nào còn trong queue và message nào bị bỏ/reject/dead-letter với từng overflow policy. Trình bày vì sao **confirm ACK của publish** không đồng nghĩa “mọi message đã publish vẫn còn trong queue”, và vì sao **publisher NACK khi một queue đầy** không nhất thiết nghĩa message không tới bất kỳ queue nào.
+**Acceptance criteria:** across three lab classic queues configured with `max-length=2`, publish three messages sequentially. Identify which messages remain in each queue and which are dropped/rejected/dead-lettered under each overflow policy. Explain why a **publish confirm ACK** does not guarantee "every published message stays in the queue," and why a **publisher NACK when one queue fills** does not necessarily mean no queue received the message.
 
-> **Phạm vi an toàn:** mọi thí nghiệm chỉ dùng queue/exchange có tiền tố `lab.flow.010.` trên vhost test do bạn quản lý. Không đổi policy của queue production, không purge/xóa queue chung và không gửi message có dữ liệu nhạy cảm.
+> **Safety scope:** run all experiments solely on queues/exchanges prefixed with `lab.flow.010.` in a test vhost you control. Never alter policies on production queues, never purge/delete shared queues, and never send sensitive data.
 
-## 2. Khi không giới hạn queue, điều gì có thể xảy ra?
+## 2. What Happens When Queues Are Unbounded?
 
-Giả sử trung bình publisher gửi `λ` message/giây, các consumer xử lý và ACK được `μ` message/giây. Nếu `λ > μ` trong thời gian đủ dài, backlog có xu hướng tăng.
+Suppose publishers average `λ` messages/second while consumers process and ACK `μ` messages/second. If `λ > μ` long enough, backlog grows.
 
-Với mô hình đơn giản, không xét TTL, priority, requeue và burst:
+In a simple model ignoring TTL, priorities, requeues, and bursts:
 
 \[
 B(t) \approx \max(0, B_0 + (\lambda-\mu)t)
 \]
 
-Trong đó `B(t)` là số message đang chờ, `B_0` là backlog ban đầu. Đây là **mô hình hoạch định dung lượng**, không phải thuật toán chính xác nội bộ của RabbitMQ; số thực tế còn chịu ảnh hưởng delivery, Unacked, queue type, policies và tốc độ biến thiên.
+Where `B(t)` is queued messages and `B_0` is initial backlog. This is a **capacity-planning model**, not RabbitMQ's exact internal accounting; actual numbers depend on deliveries, Unacked, queue types, policies, and rate variance.
 
 ```mermaid
 flowchart LR
-    P["Publisher\nđến nhanh hơn"] -->|"λ"| X{"Exchange"}
-    X --> Q[("Queue\nReady tăng dần")]
-    Q -->|"μ"| C["Consumer\nDB/API chậm"]
-    Q -.->|"Chạm giới hạn"| O{"Overflow policy"}
-    O --> D["drop-head\nloại message cũ"]
-    O --> R["reject-publish\nkhông nhận publish mới"]
-    O --> DL["reject-publish-dlx\nchuyển publish bị loại tới DLX\n(chỉ khi được hỗ trợ)"]
+    P["Publisher\narriving faster"] -->|"λ"| X{"Exchange"}
+    X --> Q[("Queue\nReady grows")]
+    Q -->|"μ"| C["Consumer\nslow DB/API"]
+    Q -.->|"Limit hit"| O{"Overflow policy"}
+    O --> D["drop-head\nevict oldest message"]
+    O --> R["reject-publish\nreject new publishes"]
+    O --> DL["reject-publish-dlx\nroute rejected publish to DLX\n(only where supported)"]
 ```
 
-### 2.1 Giới hạn queue giải quyết điều gì?
+### 2.1 What Do Queue Limits Solve?
 
-- Ngăn số message **đang chờ** tăng không kiểm soát vượt ngưỡng theo cấu hình.
-- Đưa ra quyết định khi hệ thống không thể giữ mọi message trong cùng một queue.
-- Là một lớp bảo vệ dung lượng và thời gian chờ, giúp quan sát tắc nghẽn.
-- Kết hợp được với retry, DLX và chính sách vận hành.
+- Prevent **waiting** messages from growing unchecked past configured bounds.
+- Enforce an explicit decision when one queue cannot retain every message.
+- Act as a capacity and wait-time guardrail, surfacing congestion visibly.
+- Integrate with retries, DLXs, and operational policies.
 
-**Giới hạn queue không tự làm consumer nhanh hơn**, không trực tiếp giải quyết DB lock, không bảo đảm latency SLA và cũng không thay thế **rate limiting, load shedding hoặc nguồn lưu trữ bền vững phía producer**.
+**Queue limits do not speed up consumers**, resolve DB locks directly, guarantee latency SLAs, or replace **rate limiting, load shedding, and producer-side durable storage**.
 
-### 2.2 Không đồng nhất “queue đầy” với “broker hết RAM/đĩa”
+### 2.2 Do Not Equate "Queue Full" with "Broker Out of RAM/Disk"
 
-Giới hạn độ dài queue là cấu hình **trên từng queue**. RabbitMQ còn có **memory alarm**, **disk free alarm**, connection blocking và internal flow control ở cấp node/broker. Một queue có `max-length=1000` chưa chắc broker có đủ dung lượng/CPU để xử lý 1.000 message lớn; ngược lại, một broker khỏe mạnh vẫn có thể reject publish vào queue nhỏ đã đạt limit.
+A queue length limit is configured **per queue**. RabbitMQ also enforces **memory alarms**, **disk free alarms**, connection blocking, and internal flow control at node/broker level. A queue with `max-length=1000` does not guarantee the broker has RAM/CPU for 1,000 huge messages; conversely, a healthy broker will still reject publishes to a small queue that hit its own limit.
 
-| Tầng điều tiết | Phạm vi | Hành động điển hình |
+| Throttling Layer | Scope | Typical Action |
 |---|---|---|
-| Queue length limit | Một queue cụ thể | Drop/dead-letter cũ hoặc reject/dead-letter message mới. |
-| Consumer prefetch | Delivery Unacked của consumer | Hạn chế số message được giao trước khi ACK. |
-| Producer rate limit | Ứng dụng gửi | Giảm tốc độ phát theo capacity/SLO. |
-| Publisher confirm/outstanding window | Publisher/channel | Giới hạn số lần publish chưa xác nhận. |
-| Broker memory/disk alarms | Node/connection | Có thể block publisher và làm tăng publish/confirm latency. |
-| Durable outbox/retry | Tầng ứng dụng | Giữ công việc khi broker reject/timeout hoặc downstream chưa sẵn sàng. |
+| Queue length limit | One specific queue | Drop/dead-letter old or reject/dead-letter new messages. |
+| Consumer prefetch | Consumer Unacked deliveries | Caps messages delivered ahead of ACKs. |
+| Producer rate limit | Sending application | Slows emission per capacity/SLO. |
+| Publisher confirm/outstanding window | Publisher/channel | Caps unconfirmed publish attempts. |
+| Broker memory/disk alarms | Node/connection | Can block publishers and raise publish/confirm latency. |
+| Durable outbox/retry | Application layer | Retains work when broker rejects/times out or downstream lags. |
 
-## 3. `max-length` và `max-length-bytes` được tính thế nào?
+## 3. How Are `max-length` and `max-length-bytes` Calculated?
 
-RabbitMQ cung cấp hai dạng giới hạn chính:
+RabbitMQ offers two primary bounds:
 
-| Cấu hình policy | Queue argument | Đơn vị | Ý nghĩa |
+| Policy Setting | Queue Argument | Unit | Meaning |
 |---|---|---|---|
-| `max-length` | `x-max-length` | Số message | Ngưỡng số lượng message được tính cho queue. |
-| `max-length-bytes` | `x-max-length-bytes` | Byte | Tổng độ dài **message body**, không gồm properties và overhead lưu trữ. |
-| `overflow` | `x-overflow` | Chuỗi | Chọn cách ứng xử khi giới hạn chạm: `drop-head`, `reject-publish`, `reject-publish-dlx` khi queue type hỗ trợ. |
+| `max-length` | `x-max-length` | Message count | Threshold on message count counted for the queue. |
+| `max-length-bytes` | `x-max-length-bytes` | Bytes | Sum of **message body** lengths, excluding properties and storage overhead. |
+| `overflow` | `x-overflow` | String | Action when limit hits: `drop-head`, `reject-publish`, `reject-publish-dlx` if supported by queue type. |
 
-Có thể đặt **cả hai giới hạn**: cái nào bị chạm trước sẽ kích hoạt overflow. Dùng `max-length-bytes` khi kích thước message không đồng đều; dùng cả hai nếu muốn bảo vệ đồng thời độ dài và dung lượng payload.
+Both limits can be set **together**: whichever hits first triggers overflow. Use `max-length-bytes` when payload sizes vary wildly; use both to bound count and payload volume simultaneously.
 
-### 3.1 Ready, Unacked và delayed messages
+### 3.1 Ready, Unacked, and Delayed Messages
 
-Một điểm rất dễ kiểm thử sai:
+A common testing pitfall:
 
-- **Classic queue:** giới hạn độ dài thông thường chỉ đếm **message ở trạng thái Ready**; message đã giao và còn **Unacked không được tính** vào max-length.
-- **Quorum queue:** cũng không tính các delivery **Unacked** theo cách đo giới hạn này; nhưng còn tính một số message **delayed/pending** nội bộ, gồm delayed retries và message đang chờ **at-least-once dead-lettering**.
-- `messages_ready` và `message_bytes_ready` giúp quan sát phần Ready. Với quorum queue, chỉ nhìn hai số này có thể **chưa phản ánh hết** các message delayed/retained đang tác động tới effective length limit.
-- Không suy rằng `max-length=1000` giới hạn **tổng Ready + Unacked** luôn bằng 1000, cũng không suy rằng queue sử dụng đúng bằng `max-length-bytes` byte trên đĩa.
+- **Classic queues:** length limits normally count only **Ready messages**; already delivered **Unacked** messages do not count toward max-length.
+- **Quorum queues:** likewise exclude consumer **Unacked** deliveries from this limit, yet include certain internal **delayed/pending** messages, such as delayed retries and messages awaiting **at-least-once dead-lettering**.
+- `messages_ready` and `message_bytes_ready` show Ready counts. On quorum queues, reading only those two numbers may **miss** delayed/retained messages affecting the effective length limit.
+- Never assume `max-length=1000` caps **Ready + Unacked** at 1000, nor that the queue uses exactly `max-length-bytes` bytes on disk.
 
-Ví dụ classic queue có `max-length=2`, `Ready=2` và `Unacked=5`: limit đã bị chạm do hai message Ready; `Total=7` không tự động vi phạm cấu hình. Nếu một consumer nhận message Ready, phần Ready có thể giảm, mở chỗ cho publish mới dù vẫn còn nhiều Unacked.
+For example, a classic queue with `max-length=2`, `Ready=2`, and `Unacked=5`: the limit is reached because two Ready messages exist; `Total=7` does not violate the setting. If a consumer pulls a Ready message, Ready drops, freeing space for a new publish even while Unacked remains high.
 
-### 3.2 Body bytes khác disk bytes
+### 3.2 Body Bytes Differ from Disk Bytes
 
-`max-length-bytes=1048576` đặt ngưỡng khoảng 1 MiB **tổng kích thước body**, không phải hard cap của queue trên đĩa. Properties, index, metadata, WAL/segment file, replication, memory overhead và đặc tính queue type có thể làm disk usage cao hơn đáng kể.
+`max-length-bytes=1048576` caps **total body bytes** at ~1 MiB, not a hard cap on disk usage. Properties, indexes, metadata, WAL/segment files, replication, memory overhead, and queue-type internals can make disk usage substantially larger.
 
-Ví dụ một message body lớn hơn byte limit: với `drop-head`, broker có thể không giữ được message đó trong queue; với `reject-publish`, broker có thể từ chối thay vì cố xóa các message khác. Không thiết kế dựa trên giả định mỗi body luôn nhỏ hơn limit mà không kiểm tra giới hạn payload đầu vào.
+What if one message body alone exceeds the byte limit? Under `drop-head`, the broker may fail to retain it in the queue; under `reject-publish`, the broker can reject it rather than trying to evict others. Never design assuming every body fits under the limit without validating ingress payload sizes.
 
-### 3.3 Quan sát bằng chỉ số gì?
+### 3.3 Which Metrics to Inspect?
 
-Ví dụ qua CLI (chạy trên RabbitMQ node, đúng vhost):
+CLI example (run on RabbitMQ node, targeting the right vhost):
 
 ```bash
 rabbitmqctl list_queues -p / \
@@ -109,117 +109,117 @@ rabbitmqctl list_queues -p / \
   messages message_bytes_ready consumers
 ```
 
-- `messages_ready`: số message Ready.
-- `message_bytes_ready`: tổng body bytes của phần Ready theo metric.
-- `messages_unacknowledged`: đã giao, chưa ACK.
-- `messages`: tổng tồn đọng theo snapshot.
-- `type`: classic/quorum; rất quan trọng khi diễn giải giới hạn.
+- `messages_ready`: Ready message count.
+- `message_bytes_ready`: sum of Ready body bytes per metric.
+- `messages_unacknowledged`: delivered, unacked count.
+- `messages`: total backlog snapshot.
+- `type`: classic/quorum; essential when interpreting limits.
 
-**Không dùng `queueDeclarePassive(...).getMessageCount()` để suy ra Total:** trường này phản ánh số Ready, không bao gồm Unacked.
+**Never use `queueDeclarePassive(...).getMessageCount()` to infer Total:** that field reports Ready messages, excluding Unacked.
 
-## 4. Ba chính sách overflow và điều gì thật sự xảy ra?
+## 4. Three Overflow Policies and What Actually Happens
 
-### 4.1 `drop-head` — ưu tiên dữ liệu mới, loại message cũ
+### 4.1 `drop-head` — Prioritize New Data, Evict Old Messages
 
-`drop-head` là hành vi mặc định **khi đã đặt length limit** mà không chỉ định overflow khác. Khi có publish mới trong lúc queue tới hạn, RabbitMQ loại message **cũ nhất ở đầu queue** để tạo chỗ; nếu có DLX phù hợp, message bị loại có thể được dead-letter.
+`drop-head` is the default behavior **when a length limit is set** without specifying another overflow mode. When a new publish arrives at the limit, RabbitMQ drops the **oldest message at the head of the queue** to make room; if a valid DLX exists, evicted messages can be dead-lettered.
 
-Ví dụ queue classic test, max-length=2, không có consumer:
+Example classic test queue, `max-length=2`, zero consumers:
 
 ```text
 Publish M1 → Ready [M1]
 Publish M2 → Ready [M1, M2]
-Publish M3 → loại M1 khỏi queue nguồn, Ready [M2, M3]
+Publish M3 → evicts M1 from source queue, Ready [M2, M3]
 ```
 
-**Publisher confirm:** publisher có thể nhận confirm ACK cho cả M1, M2, M3; ACK xác nhận publish được broker xử lý chứ **không hứa M1 sẽ mãi ở queue**. Đó là khác biệt giữa *độ bền của việc publish* và *chính sách retention khi đầy*.
+**Publisher confirm:** the publisher can receive confirm ACKs for M1, M2, and M3; ACK confirms the broker processed the publish, **not that M1 will stay in the queue forever**. That is the difference between *publish durability* and *overflow retention policy*.
 
-Điểm đánh đổi:
+Trade-offs:
 
-- Phù hợp với **telemetry/giá trị mới nhất**, trạng thái snapshot hay cache invalidation nếu nghiệp vụ thật sự chấp nhận mất mẫu cũ.
-- Không phù hợp với công việc “mỗi đơn hàng phải xử lý một lần” nếu thiếu lưu trữ/phục hồi khác.
-- Nếu DLX không được cấu hình hoặc không thể định tuyến, các message bị loại có thể **mất khỏi queue nguồn mà không lưu ở queue khác**.
-- Không suy rằng `drop-head` luôn chỉ xóa đúng một message: điều kiện byte-limit và kích thước message có thể đòi loại nhiều message cũ.
+- Suits **real-time telemetry/latest-value**, snapshot states, or cache invalidations when business logic genuinely accepts dropping older samples.
+- Unsuitable for "every order must be processed once" workloads without alternative storage/recovery.
+- Without a valid, routable DLX, evicted messages can **vanish from the source queue with no copy saved elsewhere**.
+- Never assume `drop-head` always drops only one message: under byte limits, one large message can evict multiple smaller older messages.
 
-### 4.2 `reject-publish` — bảo vệ backlog đang chờ, từ chối publish mới
+### 4.2 `reject-publish` — Protect Existing Backlog, Reject New Publishes
 
-Khi queue chạm limit, broker từ chối message mới đối với queue đó. Với **publisher confirms**, RabbitMQ phản hồi **publisher confirm NACK** cho publish bị reject.
+Once the queue reaches its limit, the broker rejects new messages targeting that queue. With **publisher confirms**, RabbitMQ returns a **publisher confirm NACK** for the rejected publish.
 
 ```text
 Publish M1 → Ready [M1] → confirm ACK
 Publish M2 → Ready [M1, M2] → confirm ACK
-Publish M3 → Queue không nhận M3 → publisher confirm NACK
+Publish M3 → Queue rejects M3 → publisher confirm NACK
 ```
 
-Điểm đánh đổi:
+Trade-offs:
 
-- Giữ các message Ready đã có thay vì âm thầm loại chúng.
-- Phù hợp khi dữ liệu cũ **có giá trị không thể vứt bỏ**, ví dụ nhiệm vụ đã được chấp nhận trước đó.
-- Publisher **bắt buộc xử lý NACK**: giữ event trong outbox bền vững, retry có backoff hoặc đưa ra thông báo từ chối/429 cho upstream theo hợp đồng. Nếu publisher bỏ qua confirm NACK, toàn hệ thống vẫn có thể **mất việc**.
-- NACK không phải broker tự làm producer chậm lại theo một giao thức request/response đồng bộ: ứng dụng tự thiết kế backpressure.
+- Preserves existing Ready messages rather than silently evicting them.
+- Fits workloads where older queued data **cannot be discarded**, such as previously accepted jobs.
+- Publishers **must handle NACKs**: keep events in a durable outbox, retry with backoff, or return rejection/429 upstream per contract. If publishers ignore confirm NACKs, the system still **loses work**.
+- NACKs do not magically throttle producers synchronously: the application must implement backpressure.
 
-**Cảnh báo fanout/topic nhiều queue:** nếu **một** queue reject vì đầy, broker có thể gửi **NACK cho toàn lần publish**, dù **queue khác vẫn đã nhận** bản sao của message. Nếu publisher retry toàn bộ publish, queue vốn đã nhận trước đó có thể nhận **duplicate**. Vì vậy consumer ở các queue liên quan cần idempotent.
+**Fanout/topic multi-queue warning:** if **one** queue rejects because it is full, the broker can send a **NACK for the entire publish**, even if **another queue still accepted** its copy. If the publisher blindly retries to the exchange, the queue that already accepted it receives a **duplicate**. Thus consumers on every fanout/topic queue need idempotency.
 
-### 4.3 `reject-publish-dlx` — từ chối publish mới và dead-letter nó
+### 4.3 `reject-publish-dlx` — Reject New Publishes and Dead-Letter Them
 
-Chính sách này từ chối message mới khi queue đầy, đồng thời cố gắng **dead-letter chính message bị từ chối** qua DLX được cấu hình. Khác với `drop-head`, nó không ưu tiên message mới bằng cách loại cái cũ trong queue nguồn.
+This policy rejects new messages when the queue is full, while attempting to **dead-letter the newly rejected message** to the configured DLX. Unlike `drop-head`, it does not favor new messages by evicting old ones from the source queue.
 
 ```text
 Source Ready [M1, M2], max-length=2
-Publish M3 → bị REJECT ở source
+Publish M3 → REJECTED at source
              → publisher confirm NACK
-             → M3 được dead-letter tới DLX nếu route được
-Source Ready vẫn [M1, M2]
+             → M3 dead-lettered to DLX if routable
+Source Ready remains [M1, M2]
 ```
 
-**Giới hạn cực kỳ quan trọng:** `reject-publish-dlx` **không được hỗ trợ cho quorum queues** theo tài liệu RabbitMQ; chỉ chọn khi queue type và phiên bản hỗ trợ (thường là classic queue). Không cố áp policy này cho quorum rồi giả định nó hoạt động.
+**Critical limitation:** `reject-publish-dlx` **is not supported on quorum queues** per RabbitMQ documentation; select it only where supported by queue type and version (typically classic queues). Never apply it to quorum queues assuming it works.
 
-Với **classic queue** trong lab, đây là lựa chọn có thể dùng khi yêu cầu:
+In a **classic queue** lab, this fits scenarios requiring:
 
-- Không thay thế message cũ bằng message mới.
-- Message bị từ chối có một nơi để kiểm tra, replay và cảnh báo.
-- Publisher phải biết publish không được queue nguồn chấp nhận (NACK), **dù** có đường dead-letter.
+- Preserving older messages instead of replacing them with newer ones.
+- Routing rejected messages somewhere inspectable for replay and alerting.
+- Informing the publisher via NACK that the source queue rejected the message, **even though** dead-lettering occurs.
 
-**Không khẳng định có DLQ là đã đảm bảo lưu dữ liệu 100%.** DLX và target queue phải tồn tại, route đúng, quyền cho phép và broker có thể chuyển tiếp thành công. Dead-lettering có semantics/giới hạn tin cậy riêng, không phải mặc nhiên là một transaction nguyên tử với publish nguồn.
+**Having a DLQ does not guarantee 100% data retention.** The DLX and target queue must exist, route validly, allow permissions, and successfully forward. Dead-lettering has its own reliability semantics/limits rather than acting as an atomic transaction with the source publish.
 
-### 4.4 Ma trận hành vi
+### 4.4 Behavior Matrix
 
-| Tiêu chí | `drop-head` | `reject-publish` | `reject-publish-dlx` |
+| Criterion | `drop-head` | `reject-publish` | `reject-publish-dlx` |
 |---|---|---|---|
-| Khi đầy | Loại cũ, cố nhận mới | Reject mới | Reject mới và cố dead-letter mới |
-| Message cũ trong source | Có thể bị loại | Được ưu tiên giữ | Được ưu tiên giữ |
-| Message mới trong source | Thường được nhận nếu phù hợp limit | Không nhận khi đã đầy | Không nhận khi đã đầy |
-| Publisher confirm | Có thể ACK message mới | NACK message bị reject | NACK message bị reject |
-| Có thể tạo dead-letter | Có, nếu xóa do limit và DLX hợp lệ | Không tự dead-letter chỉ vì overflow | Có, nếu DLX hợp lệ |
-| Classic queue | Hỗ trợ | Hỗ trợ | Hỗ trợ |
-| Quorum queue | Hỗ trợ, lưu ý dead-letter strategy | Hỗ trợ, có thể overshoot limit | **Không hỗ trợ** |
-| Trade-off chính | Mất backlog cũ nếu không có DLX | Publisher phải giữ/retry dữ liệu bị reject | DLX là thêm bước chuyển tiếp cần giám sát |
+| When full | Evicts old, accepts new | Rejects new | Rejects new and attempts to dead-letter new |
+| Older messages in source | Can be evicted | Kept preferentially | Kept preferentially |
+| Newer message in source | Usually accepted if within limit | Rejected when full | Rejected when full |
+| Publisher confirm | Typically ACKs new message | NACKs rejected message | NACKs rejected message |
+| Can trigger dead-letter | Yes, on eviction with valid DLX | Does not dead-letter merely from overflow | Yes, with valid DLX |
+| Classic queue | Supported | Supported | Supported |
+| Quorum queue | Supported (mind dead-letter strategy) | Supported (can overshoot limit) | **Unsupported** |
+| Primary trade-off | Loses old backlog without DLX | Producer must retain/retry rejected data | DLX adds another forwarding hop to monitor |
 
-Không nên chọn theo tên nghe “an toàn” hơn; hãy chọn theo **hợp đồng dữ liệu**: bỏ dữ liệu nào được phép, ai chịu trách nhiệm dữ liệu bị từ chối và khả năng phục hồi tới đâu.
+Never pick a policy just because its name sounds "safer"; choose by **data contract**: which data may drop, who owns rejected data, and how recovery works.
 
-## 5. Chọn overflow cho các kiểu nghiệp vụ
+## 5. Choosing Overflow Policies by Business Workload
 
-| Workload | Ưu tiên | Khuyến nghị khởi đầu | Lý do |
+| Workload | Priority | Recommended Starting Choice | Reason |
 |---|---|---|---|
-| Dashboard telemetry thời gian thực, có thể bỏ mẫu cũ | Giá trị hiện tại | `drop-head` với TTL hợp lý | Dữ liệu cũ có thể không còn hữu ích; tránh backlog nhiều giờ. |
-| Sensor alerts/kiểm toán phải lưu mọi sự kiện | Không âm thầm mất thông tin | `reject-publish` + durable producer outbox | Không loại message cũ; upstream giữ event tới khi broker chấp nhận. |
-| Order/payment/fulfillment | Tác vụ đã chấp nhận phải được xử lý hoặc bàn giao an toàn | `reject-publish` + confirms + outbox + consumer idempotency | Giữ backlog đã nhận; reject có kiểm soát để bảo vệ tài nguyên. |
-| Task phân tích có thể trì hoãn và cần điều tra dữ liệu bị vượt ngưỡng | Có nơi quarantine/replay | Classic `reject-publish-dlx` + DLX có giám sát | Giữ backlog cũ, chuyển message mới bị từ chối sang nơi xem xét. |
-| Quorum queue cần dead-letter có bảo đảm at-least-once khi cấu hình phù hợp | Tránh mất dead-letter khi target sự cố | `reject-publish` + DLX + `dead-letter-strategy=at-least-once` | Quorum không hỗ trợ reject-publish-dlx; chiến lược dead-letter có yêu cầu riêng. |
-| Event stream lưu dài hạn/high throughput | Retention theo thời gian/dung lượng | Đánh giá **RabbitMQ Streams** hoặc event store | Queue length overflow không thay thế kiến trúc log/retention. |
+| Real-time dashboard telemetry, old samples expendable | Latest values | `drop-head` + sensible TTL | Stale samples lose value; avoid multi-hour backlogs. |
+| Sensor alerts / audit logs requiring every event | Never silently lose events | `reject-publish` + durable producer outbox | Preserves old messages; upstream holds new ones until accepted. |
+| Orders / payments / fulfillment | Accepted tasks must finish or hand off safely | `reject-publish` + confirms + outbox + consumer idempotency | Protects queued work; controlled rejection defends resources. |
+| Deferrable analytics needing inspection of excess items | Quarantine/replay space | Classic `reject-publish-dlx` + monitored DLX | Protects existing backlog while parking excess items for review. |
+| Quorum queue needing at-least-once dead-lettering | Prevent lost dead-letters if DLQ fails | `reject-publish` + DLX + `dead-letter-strategy=at-least-once` | Quorum lacks `reject-publish-dlx`; at-least-once strategy has specific rules. |
+| Long-retention / high-throughput event streams | Time/size-based log retention | Evaluate **RabbitMQ Streams** or an event store | Queue overflow doesn't replace log/retention architecture. |
 
-Đây là gợi ý **khởi đầu**, không phải chính sách bắt buộc. Ví dụ telemetry có cảnh báo cháy nổ không được coi là “có thể bỏ mẫu cũ” chỉ vì được gọi là telemetry. Với event quan trọng, chọn kiến trúc bảo toàn dữ liệu trước khi tối ưu queue memory.
+These are **starting points**, not rigid mandates. For example, fire-alarm telemetry must not be dismissed as "expendable old samples" simply because someone labels it telemetry. Protect critical events before optimizing queue RAM.
 
-### 5.1 Một câu hỏi quyết định hữu ích
+### 5.1 A Helpful Decision Question
 
-> **Khi nguồn phát gửi M3 nhưng queue chỉ giữ được hai message, doanh nghiệp muốn giữ M1/M2 hay M3? Nếu M3 bị từ chối, ai phải chịu trách nhiệm giữ và phát lại M3?**
+> **When the producer sends M3 into a queue holding at most two messages, does the business want to keep M1/M2 or M3? If M3 is rejected, who owns storing and re-emitting M3?**
 
-Câu trả lời cần đi đến **producer retries/outbox**, **consumer SLA**, **DLX/replay** và **vận hành**, không kết thúc ở một tham số `overflow`.
+The answer must address **producer retries/outbox**, **consumer SLAs**, **DLX/replay**, and **operations**—not stop at one `overflow` parameter.
 
-## 6. Tạo giới hạn bằng policy — cách được khuyến nghị cho vận hành
+## 6. Configuring Limits via Policy — Operationally Recommended
 
-RabbitMQ khuyến khích dùng **policies** để cấu hình giới hạn queue: có thể áp dụng và thay đổi mà không cần nhúng tham số cố định trong mã khai báo queue. Trong lab, chọn tên **chỉ khớp queue riêng của bài**; không dùng regex rộng `.*` trên vhost có các queue khác.
+RabbitMQ recommends **policies** for queue limits: they apply and change dynamically without embedding hardcoded arguments in queue-declaration code. In labs, choose patterns **matching only your lab queues**; never use broad `.*` regexes on shared vhosts.
 
-### 6.1 Policy theo số message
+### 6.1 Message-Count Policy
 
 ```bash
 rabbitmqctl set_policy -p / lab-flow-010-reject \
@@ -228,18 +228,18 @@ rabbitmqctl set_policy -p / lab-flow-010-reject \
   --apply-to queues
 ```
 
-Giải thích:
+Breakdown:
 
-- `-p /`: vhost test. Đổi theo vhost mà bạn được cấp.
-- `lab-flow-010-reject`: tên policy.
-- Regex chỉ khớp **một** queue được định nghĩa.
-- `max-length=2`: giới hạn hai message theo queue semantics.
-- `overflow=reject-publish`: khi chạm giới hạn, broker reject publish mới và có thể gửi publisher NACK.
-- `--apply-to queues`: loại đối tượng policy.
+- `-p /`: test vhost (substitute your assigned vhost).
+- `lab-flow-010-reject`: policy name.
+- Regex matches **exactly one** defined queue.
+- `max-length=2`: limits to two messages per queue semantics.
+- `overflow=reject-publish`: rejects new publishes at limit and can send publisher NACK.
+- `--apply-to queues`: target entity type.
 
-Nếu policy được gán sau khi queue đã có dữ liệu, có thể tạo thay đổi retention/overflow ngay lập tức; thử trên queue lab trước, không hạ limit của queue production đang chứa event quan trọng mà chưa có phương án rollback/replay.
+Applying a policy to a queue already holding messages can immediately alter retention/overflow; test on lab queues first, and never lower limits on live production queues holding critical events without a rollback/replay plan.
 
-### 6.2 Policy theo tổng body bytes
+### 6.2 Total Body-Bytes Policy
 
 ```bash
 rabbitmqctl set_policy -p / lab-flow-010-bytes \
@@ -248,7 +248,7 @@ rabbitmqctl set_policy -p / lab-flow-010-bytes \
   --apply-to queues
 ```
 
-Để giới hạn **cả số message và bytes**:
+Limiting **both message count and bytes**:
 
 ```bash
 rabbitmqctl set_policy -p / lab-flow-010-both \
@@ -257,9 +257,9 @@ rabbitmqctl set_policy -p / lab-flow-010-both \
   --apply-to queues
 ```
 
-Khi một trong hai giới hạn bị chạm, overflow có thể xảy ra. Lấy mẫu kích thước body thực tế trước khi chọn byte limit; không quy đổi bằng kích thước payload trung bình duy nhất nếu có outliers rất lớn.
+Whichever limit hits first triggers overflow. Sample real body sizes before picking byte caps; never rely solely on average payload sizes if huge outliers occur.
 
-### 6.3 Xem policy và cấu hình hiệu lực
+### 6.3 Inspecting Policies and Effective Configuration
 
 ```bash
 rabbitmqctl list_policies -p /
@@ -270,13 +270,13 @@ rabbitmqctl list_queues -p / \
   messages_ready message_bytes_ready
 ```
 
-Management UI → **Admin / Policies** để xem policy; **Queues and Streams → chọn queue** để xem policy, operator policy, arguments và số liệu. Các trường CLI sẵn có có thể khác theo broker version, cần kiểm tra công cụ trên node tương ứng.
+In Management UI: **Admin / Policies** shows policies; **Queues and Streams → select queue** shows active policy, operator policy, arguments, and metrics. Available CLI columns vary by broker version—check your node's tools.
 
-**Một queue thường chỉ chịu tác động của một regular policy khớp có ưu tiên cao nhất**, không phải tự hợp nhất mọi regular policies khớp regex. Khi có chính sách khác đang áp dụng, kiểm tra priority và pattern để tránh vô tình thay đổi thuộc tính unrelated (TTL, DLX, delivery-limit).
+**A queue normally applies only the single highest-priority matching regular policy**, rather than merging all matching regular policies. Check priorities and regexes whenever other policies exist so you don't accidentally wipe out unrelated keys (TTL, DLX, delivery-limit).
 
-### 6.4 Operator policy — giới hạn an toàn do đội vận hành đặt
+### 6.4 Operator Policies — Operations Safety Guardrails
 
-Operator policy có thể đặt guardrail về `max-length`/`max-length-bytes` và các thuộc tính được RabbitMQ cho phép:
+Operator policies enforce guardrails on `max-length`/`max-length-bytes` and permitted attributes:
 
 ```bash
 rabbitmqctl set_operator_policy -p / lab-flow-010-guardrail \
@@ -285,13 +285,13 @@ rabbitmqctl set_operator_policy -p / lab-flow-010-guardrail \
   --apply-to queues
 ```
 
-Khi regular policy và operator policy cùng đặt một ngưỡng số, RabbitMQ thường dùng **giá trị bảo thủ hơn** (ví dụ giới hạn nhỏ hơn). Với `overflow`, operator policy có thể quyết định giá trị hiệu lực theo quy tắc precedence riêng. Đừng cho rằng mọi khóa đều “giá trị nhỏ hơn thắng”; phải kiểm tra loại tham số.
+When regular and operator policies both specify a numeric threshold, RabbitMQ typically enforces the **more conservative value** (e.g., the smaller limit). For `overflow`, operator policy precedence follows specific rules. Never assume "smaller always wins" for every key—verify parameter semantics.
 
-**Lưu ý quyền hạn:** các lệnh `set_policy`/`set_operator_policy` yêu cầu quyền quản trị phù hợp. Chỉ chạy trên vhost lab được cho phép; không đề nghị user áp operator guardrail trên toàn production chỉ để thử bài.
+**Privilege note:** `set_policy`/`set_operator_policy` require administrative rights. Run only on authorized lab vhosts; never ask users to apply operator guardrails across all of production just for an exercise.
 
-### 6.5 Arguments khi declare và quy tắc precedence
+### 6.5 Declaration Arguments and Precedence Rules
 
-Khi Java Client declare queue:
+Declaring a queue via Java Client:
 
 ```java
 Map<String, Object> args = Map.of(
@@ -306,39 +306,39 @@ channel.queueDeclare(
     true, false, false, args);
 ```
 
-Điều quan trọng:
+Key caveats:
 
-- Queue arguments được **khóa theo declaration** ở nhiều thuộc tính; thay chúng trên queue đang tồn tại có thể gây lỗi `406 PRECONDITION_FAILED` vì queue attributes không tương đương.
-- **Regular policy và x-arguments**: với nhiều khóa, x-arguments ưu tiên; riêng các giới hạn numeric length cùng được đặt có thể dẫn đến **ngưỡng hiệu lực nhỏ hơn**. Không ghi đè một operator policy bằng tham số ứng dụng.
-- **Quorum queue** có một số precedence khác, đặc biệt `overflow` được policy ưu tiên hơn client arguments; luôn kiểm tra effective configuration thay vì áp một quy tắc chung cho mọi queue type.
-- **Operator policy** có thể áp guardrail lên cấu hình của queue bất kể client x-arguments/regular policy.
-- **Không dùng x-arguments để thử đổi kiểu queue tại chỗ**: classic và quorum có storage semantics khác nhau; migration cần topology/consumer plan riêng.
+- Queue arguments are **locked on declaration** for many attributes; changing them on an existing queue triggers `406 PRECONDITION_FAILED` for inequivalent arguments.
+- **Regular policies vs. x-arguments:** for many keys, x-arguments win; when numeric length limits are set in both, the **smaller effective bound** can apply. Applications cannot override operator policies.
+- **Quorum queues** have specific precedence differences—notably, policy `overflow` takes precedence over client arguments; always verify effective config instead of assuming uniform precedence across queue types.
+- **Operator policies** enforce guardrails regardless of client x-arguments or regular policies.
+- **Never use x-arguments to try converting queue types in place**: classic and quorum differ fundamentally in storage; migrate with dedicated topology/consumer plans.
 
-Các quy tắc policy có thể khác theo **RabbitMQ version, queue type và loại key**; tham chiếu [RabbitMQ Policies](https://www.rabbitmq.com/docs/policies) để kiểm tra trường hợp cụ thể.
+Policy rules can vary by **RabbitMQ version, queue type, and key**; consult [RabbitMQ Policies](https://www.rabbitmq.com/docs/policies) for exact cases.
 
-## 7. Quorum queues: các ngoại lệ quan trọng
+## 7. Quorum Queues: Important Exceptions
 
-Không áp dụng máy móc hành vi của classic queue vào quorum queue.
+Never mechanically assume classic queue behavior applies to quorum queues.
 
-### 7.1 Các overflow mode được hỗ trợ
+### 7.1 Supported Overflow Modes
 
-Theo tài liệu RabbitMQ:
+Per RabbitMQ documentation:
 
-- Quorum queue hỗ trợ **`drop-head`** và **`reject-publish`**.
-- Quorum queue **không hỗ trợ `reject-publish-dlx`**.
-- Khi dùng `reject-publish`, quorum queue **có thể vượt giới hạn một số message** vì các publisher/channel được thông báo khi đầy trong lúc còn message đang truyền/in-flight. Không xem `max-length` như hard boundary tuyệt đối ở mọi thời điểm.
+- Quorum queues support **`drop-head`** and **`reject-publish`**.
+- Quorum queues **do not support `reject-publish-dlx`**.
+- Under `reject-publish`, quorum queues **can briefly overshoot the limit by a few messages** because publisher channels are notified asynchronously while in-flight messages are already en route. Never treat `max-length` as an exact instantaneous ceiling.
 
-Ví dụ quorum queue đặt `max-length=1000` và `overflow=reject-publish`: nếu nhiều publisher đang gửi song song, số message chờ có thể vượt 1000 một mức nhỏ trước khi cơ chế reject ổn định. Không thiết kế capacity còn đúng 0 byte ngay tại mốc 1000.
+For instance, a quorum queue with `max-length=1000` and `overflow=reject-publish` receiving concurrent publishes may exceed 1000 slightly before rejections stabilize. Never size capacity down to zero spare bytes at 1000.
 
-### 7.2 Delayed retries và dead-letter pending có thể ảnh hưởng giới hạn
+### 7.2 Delayed Retries and Dead-Letter Pending Affect Limits
 
-Quorum queue còn tính **delayed messages** và **message chờ at-least-once dead-letter transfer** vào lượng dùng để kiểm soát giới hạn, trong khi delivery Unacked của consumer không được tính theo cùng cách. Vì vậy, một quorum queue có vẻ ít Ready nhưng vẫn có thể gặp tác động của limit nếu backlog delayed/retained cao.
+Quorum queues also count **delayed messages** and **messages awaiting at-least-once dead-letter transfer** toward length control, while consumer Unacked deliveries are excluded similarly. Thus a quorum queue with low Ready can still hit its limit if delayed/retained backlogs are high.
 
-Khi tra cứu, xem cả queue metrics, DLX pending, delayed retry, resource alarms, chứ không dựa chỉ một trường `messages_ready`.
+When diagnosing, inspect queue metrics, DLX pending, delayed retries, and resource alarms—not `messages_ready` alone.
 
-### 7.3 At-least-once dead-lettering cần `reject-publish`
+### 7.3 At-Least-Once Dead-Lettering Requires `reject-publish`
 
-Để quorum queue giữ message bị dead-letter cho tới khi target queue xác nhận nhận được, RabbitMQ có chiến lược `dead-letter-strategy=at-least-once`, với các điều kiện cụ thể về queue type, broker version/feature flags và topology. Một cấu hình policy minh họa:
+To retain dead-lettered messages in a quorum queue until the target queue confirms receipt, RabbitMQ provides `dead-letter-strategy=at-least-once`, subject to queue type, broker version/feature flags, and topology conditions. Illustrative policy:
 
 ```bash
 rabbitmqctl set_policy -p / lab-flow-010-quorum-dlx \
@@ -350,64 +350,64 @@ rabbitmqctl set_policy -p / lab-flow-010-quorum-dlx \
   --apply-to quorum_queues
 ```
 
-**Điều kiện quan trọng:** at-least-once dead-lettering của quorum queue cần `overflow=reject-publish`. Với `drop-head`, broker có thể fallback sang `at-most-once`; đổi policy từ at-least-once sang at-most-once khi còn message dead-letter chưa được xác nhận có nguy cơ mất chúng. Phải kiểm tra chính xác yêu cầu phiên bản/feature flag và queue đích trước khi áp dụng.
+**Critical requirement:** quorum at-least-once dead-lettering requires `overflow=reject-publish`. With `drop-head`, the broker falls back to `at-most-once`; switching from `at-least-once` to `at-most-once` while dead-lettered messages await confirmation risks losing them. Verify version/feature flag requirements and target queues before enabling.
 
-**Hạn chế:** at-least-once dead-lettering tiêu thụ thêm tài nguyên, tạo retained messages khi DLQ không sẵn sàng và có thể góp phần làm source queue đạt max-length. Không dùng nó như bảo đảm “không bao giờ mất dữ liệu trong mọi lỗi cluster”. Publisher vẫn phải xử lý NACK khi queue đầy, consumer vẫn cần idempotency và vận hành vẫn phải cảnh báo.
+**Limitations:** at-least-once dead-lettering consumes extra resources, builds retained messages if the DLQ fails, and can push the source queue into `max-length`. Never treat it as a "zero data loss under any cluster fault" guarantee. Publishers still must handle NACKs at limit, consumers still need idempotency, and ops still need alerts.
 
-### 7.4 Quorum delivery limit khác queue length limit
+### 7.4 Quorum Delivery Limit Differs from Queue Length Limit
 
-`delivery-limit` quản lý số lần message bị delivery thất bại/redeliver theo semantics phiên bản; **khác** `max-length` quản lý backlog. Một message bị loại vì vượt delivery limit có thể được dead-letter nếu cấu hình; đó không phải cùng nguyên nhân với overflow do nhiều message Ready. Khi điều tra DLQ, xem cả x-death/headers, delivery-limit, TTL và overflow.
+`delivery-limit` caps failed/redelivered attempts per version semantics; it is **distinct** from `max-length` backlog caps. A message dead-lettered for exceeding `delivery-limit` differs in cause from Ready-queue overflow. When investigating DLQs, inspect `x-death`/headers, delivery-limit, TTL, and overflow together.
 
-## 8. Overflow và publisher confirms: bốn hiểu nhầm cần tránh
+## 8. Overflow and Publisher Confirms: Four Misconceptions to Avoid
 
-### 8.1 Confirm ACK không có nghĩa message sẽ còn ở queue mãi
+### 8.1 Confirm ACK Does Not Mean Messages Stay in the Queue Forever
 
-Với `drop-head` và `max-length=2`, broker có thể ACK cả ba publish nhưng ngay sau publish thứ ba, **message đầu đã bị loại**. Publisher confirm xác nhận **publish**, không cấp bảo đảm retention vô hạn vượt queue policy.
+With `drop-head` and `max-length=2`, the broker can ACK all three publishes, yet immediately after the third publish, **the first message was evicted**. Publisher confirm confirms **publish acceptance**, not infinite retention overriding queue policies.
 
-### 8.2 Confirm NACK có thể đi kèm partial routing success
+### 8.2 Confirm NACK Can Coexist with Partial Routing Success
 
-Với một topic exchange định tuyến tới queue A và B:
+With a topic exchange routing to queues A and B:
 
 ```text
 Publish order.created
-  ├── Queue A: còn chỗ → nhận message
-  └── Queue B: đầy, reject-publish → không nhận message
+  ├── Queue A: space available → accepts message
+  └── Queue B: full, reject-publish → rejects message
 
-Publisher: confirm NACK cho lần publish này
+Publisher: receives confirm NACK for this publish
 ```
 
-Nếu producer retry cùng event cho cả exchange, queue A **có thể nhận bản thứ hai**. Consumer ở A cần dedupe theo `eventId`; muốn đạt full multi-queue fanout, cần thiết kế recovery/idempotency thích hợp. Không giả định NACK nghĩa mọi queue đều không có message.
+If the producer retries the event to the whole exchange, Queue A **receives a second copy**. Consumers on A must deduplicate by `eventId`; achieving reliable multi-queue fanout needs tailored recovery/idempotency. Never assume NACK means zero queues received the message.
 
-### 8.3 `basic.return(NO_ROUTE)` không giống overflow NACK
+### 8.3 `basic.return(NO_ROUTE)` Is Not Overflow NACK
 
-- `basic.return` với `mandatory=true` thường chỉ ra **không route vào queue nào** theo semantics routing/alternate exchange.
-- `basic.nack` khi `reject-publish` có thể là **queue đích đầy**, dù exchange và binding hoàn toàn hợp lệ.
-- Publish tới **exchange không tồn tại** có thể đóng channel với `404 NOT_FOUND`; đây là lỗi giao thức, không phải overflow return thông thường.
-- Consumer `basic.nack` là **consumer từ chối một delivery**, không phải publisher confirm NACK.
+- `basic.return` with `mandatory=true` indicates **no queue matched** per routing/alternate-exchange semantics.
+- `basic.nack` under `reject-publish` indicates **a target queue is full**, even when exchange and bindings are completely valid.
+- Publishing to a **missing exchange** closes the channel with `404 NOT_FOUND`—a protocol error, not normal overflow return.
+- Consumer `basic.nack` is a **consumer rejecting a delivery**, not a publisher confirm NACK.
 
-Mỗi loại tín hiệu cần metric và nhánh xử lý riêng; không gọi mọi lỗi là “RabbitMQ full”.
+Each signal requires separate metrics and handling; never lump every error under "RabbitMQ full."
 
-### 8.4 Retry phải giữ event ID và payload ổn định
+### 8.4 Retries Must Keep Event ID and Payload Stable
 
-Nếu publisher nhận NACK hoặc không nhận confirm do network timeout, cách giữ dữ liệu thường là:
+When a publisher gets NACK or times out awaiting confirm, typical data preservation looks like:
 
 ```text
 Business DB transaction
-  → ghi publisher_outbox(eventId, payload, PENDING)
-  → publisher gửi
-  → confirm ACK và route đạt → mark CONFIRMED
-  → NACK / timeout / connection close → giữ PENDING/UNKNOWN
-  → retry có backoff bằng CÙNG eventId
-  → consumer dedupe eventId trong transaction nghiệp vụ
+  → insert publisher_outbox(eventId, payload, PENDING)
+  → publisher sends
+  → confirm ACK and routed → mark CONFIRMED
+  → NACK / timeout / connection close → keep PENDING/UNKNOWN
+  → retry with backoff using SAME eventId
+  → consumer dedupes eventId inside business transaction
 ```
 
-**Outbox không tự loại bỏ duplicate:** nếu broker đã nhận publish nhưng confirm hoặc update DB outbox thất lạc, lần retry có thể đưa cùng event vào queue một lần nữa. Đó là lý do các queue quan trọng cần consumer idempotent, bất kể policy overflow nào.
+**An outbox alone does not eliminate duplicates:** if the broker accepted a publish yet the confirm or DB outbox update was lost, retrying re-inserts the event into the queue. Hence critical queues require idempotent consumers regardless of overflow policy.
 
-## 9. Lab Java 17: ba queue cùng giới hạn, ba kết quả khác nhau
+## 9. Java 17 Lab: Three Queues with the Same Limit, Three Outcomes
 
-Bài lab dùng **RabbitMQ Java Client** và **Maven** để chủ động publish vào các queue **classic** với `x-max-length=2`. Các queue có tên riêng, giúp bạn có thể quan sát từng overflow strategy mà không cần purge queue khác.
+This lab uses **RabbitMQ Java Client** and **Maven** to publish to **classic** queues with `x-max-length=2`. Distinct queue names let you observe each overflow strategy without purging other queues.
 
-### 9.1 Topology và các chế độ chạy
+### 9.1 Topology and Run Modes
 
 ```mermaid
 flowchart TB
@@ -422,40 +422,40 @@ flowchart TB
     E --> O[("lab.flow.010.other.q\nunbounded demo")]
 ```
 
-| Tài nguyên | Queue type | Length limit | Overflow | DLX |
+| Resource | Queue Type | Length Limit | Overflow | DLX |
 |---|---|---:|---|---|
 | `lab.flow.010.drop.q` | classic | 2 | `drop-head` | `lab.flow.010.dlx` |
-| `lab.flow.010.reject.q` | classic | 2 | `reject-publish` | Không cấu hình trong lab |
+| `lab.flow.010.reject.q` | classic | 2 | `reject-publish` | Not configured in lab |
 | `lab.flow.010.reject-dlx.q` | classic | 2 | `reject-publish-dlx` | `lab.flow.010.dlx` |
-| `lab.flow.010.dead.q` | classic | Không đặt length limit trong lab | Mặc định | — |
-| `lab.flow.010.other.q` | classic | Không đặt length limit trong lab | Mặc định | — |
+| `lab.flow.010.dead.q` | classic | No length limit in lab | Default | — |
+| `lab.flow.010.other.q` | classic | No length limit in lab | Default | — |
 
-Tất cả message là JSON giả lập. Không sử dụng dữ liệu cá nhân. Chỉ thực hành trên vhost test.
+All messages are synthetic JSON. Never use personal data. Practice solely on a test vhost.
 
-**Các lệnh:**
+**Commands:**
 
-| Mode | Chức năng |
+| Mode | Purpose |
 |---|---|
-| `setup` | Declare exchange, binding, các queue. Không xóa dữ liệu đã có. |
-| `demo-drop` | Publish M1/M2/M3 vào queue `drop-head`, mỗi lần đợi confirm. |
-| `demo-reject` | Publish M1/M2/M3 vào queue `reject-publish`, mỗi lần đợi confirm. |
-| `demo-reject-dlx` | Publish M1/M2/M3 vào queue `reject-publish-dlx`, mỗi lần đợi confirm. |
-| `demo-multi` | Publish một message tới fanout exchange nối với queue reject (cần đã đầy) và queue other; minh họa partial routing success. |
-| `inspect` | In Ready của từng queue và số consumer subscriptions bằng passive declaration. |
-| `drain <alias>` | **Tiêu thụ/ACK** message trong đúng queue lab sau khi quan sát, để in body — chỉ dùng khi bạn chủ động nghiệm thu. |
+| `setup` | Declare exchanges, bindings, and queues. Does not delete existing data. |
+| `demo-drop` | Publish M1/M2/M3 to `drop-head` queue, awaiting confirm each time. |
+| `demo-reject` | Publish M1/M2/M3 to `reject-publish` queue, awaiting confirm each time. |
+| `demo-reject-dlx` | Publish M1/M2/M3 to `reject-publish-dlx` queue, awaiting confirm each time. |
+| `demo-multi` | Publish one message to the fanout exchange bound to reject (must be full) and other queues; shows partial routing success. |
+| `inspect` | Print Ready and consumer subscription counts via passive declaration. |
+| `drain <alias>` | **Consume/ACK** messages from that specific lab queue after observation to print bodies — use only when intentionally verifying. |
 
-### 9.2 Chuẩn bị môi trường
+### 9.2 Environment Setup
 
-- RabbitMQ có AMQP listener tại `127.0.0.1:5672` (hoặc broker test bạn quản lý).
-- Java 17+, Maven 3.9+, quyền RabbitMQ `configure/read/write` trong vhost test.
-- RabbitMQ Management Plugin nếu muốn xem UI/HTTP API.
-- Đảm bảo **chưa có queue cùng tên nhưng khác arguments**, tránh `406 PRECONDITION_FAILED`.
-- Đảm bảo không có consumer khác đọc các queue lab trong lúc thử nghiệm; một consumer đang hoạt động có thể làm Ready giảm trước khi limit chạm.
-- Không áp operator policy từ môi trường chung khiến limit hiệu lực khác x-arguments của lab; kiểm tra effective policy trước khi chạy.
+- RabbitMQ AMQP listener at `127.0.0.1:5672` (or a test broker you manage).
+- Java 17+, Maven 3.9+, RabbitMQ `configure/read/write` permissions in the test vhost.
+- RabbitMQ Management Plugin if viewing UI/HTTP API.
+- Ensure **no queue with the same name and different arguments exists**, avoiding `406 PRECONDITION_FAILED`.
+- Ensure no stray consumers read these lab queues mid-test, or Ready drops before hitting limits.
+- Ensure no shared-environment operator policy overrides lab x-arguments; verify effective policies upfront.
 
-**Cảnh báo:** nếu đã chạy demo một lần, queue có thể đang đầy. Chạy lại sẽ cho kết quả khác, hoàn toàn bình thường. Chỉ dùng `drain` để làm rỗng queue **do bạn sở hữu** trong lab, sau khi đã ghi nhận bằng chứng cần thiết.
+**Warning:** after one run, queues remain full. Re-running produces different results, which is expected. Use `drain` solely to empty **your own** lab queues after capturing required evidence.
 
-### 9.3 Cấu trúc dự án Maven
+### 9.3 Maven Project Structure
 
 ```text
 rabbitmq-overflow-lab/
@@ -508,9 +508,9 @@ rabbitmq-overflow-lab/
 </project>
 ```
 
-Dependency versions là minh họa; dự án thật nên dùng phiên bản được quản lý và kiểm tra tương thích/bảo mật. Lab tạo classic queues vì `reject-publish-dlx` không được quorum queues hỗ trợ.
+Dependency versions are illustrative; real projects should use managed versions verified for compatibility/security. The lab uses classic queues because quorum queues do not support `reject-publish-dlx`.
 
-### 9.4 Mã `QueueOverflowLab.java` hoàn chỉnh
+### 9.4 Complete `QueueOverflowLab.java` Code
 
 ```java
 package demo;
@@ -554,7 +554,7 @@ public final class QueueOverflowLab {
         cf.setUsername(env("RABBITMQ_USER", "guest"));
         cf.setPassword(env("RABBITMQ_PASS", "guest"));
 
-        // Chủ động quản lý từng lần chạy lab.
+        // Explicitly manage each lab run.
         cf.setAutomaticRecoveryEnabled(false);
         return cf;
     }
@@ -613,8 +613,8 @@ public final class QueueOverflowLab {
                 .build();
     }
 
-    // Chỉ gửi một publish mỗi channel để kết quả confirm
-    // không bị nhầm với message khác. Không tối ưu throughput.
+    // Send one publish per channel so confirm results
+    // cannot mix across messages. Not optimized for throughput.
     private static void sendOne(
             Connection connection,
             String exchange,
@@ -641,13 +641,13 @@ public final class QueueOverflowLab {
             channel.basicPublish(
                     exchange,
                     routingKey,
-                    true, // mandatory: nếu không route, broker trả return
+                    true, // mandatory: if unroutable, broker returns
                     properties(id),
                     json.getBytes(StandardCharsets.UTF_8));
 
             try {
-                // true = các publisher confirms đã ACK;
-                // false = đã có publisher NACK.
+                // true = publisher confirms ACKed;
+                // false = publisher NACK occurred.
                 boolean ack = channel.waitForConfirms(5_000);
 
                 String result = ack ? "ACK" : "NACK";
@@ -714,7 +714,7 @@ public final class QueueOverflowLab {
         };
 
         for (String queueName : queues) {
-            // Passive declare chỉ đọc; không tự tạo queue.
+            // Passive declare is read-only; does not create queue.
             AMQP.Queue.DeclareOk info =
                     channel.queueDeclarePassive(queueName);
 
@@ -731,14 +731,14 @@ public final class QueueOverflowLab {
                 + "Unacked, message_bytes_ready and policies.");
     }
 
-    // Có tác dụng phụ: dùng ONLY với queue LAB
-    // sau khi đã lưu bằng chứng và muốn kiểm tra payloads.
+    // Has side effects: use ONLY on LAB queues
+    // after capturing evidence and wanting to inspect payloads.
     private static void drainLabQueue(Channel channel, String alias)
             throws Exception {
 
         String queueName = queueFor(alias);
 
-        // Guard: queueFor chỉ trả về những tên cố định PREFIX.
+        // Guard: queueFor returns only PREFIX-scoped names.
         if (!queueName.startsWith(PREFIX)) {
             throw new IllegalStateException("Not a lab queue");
         }
@@ -757,7 +757,7 @@ public final class QueueOverflowLab {
 
             System.out.println("DRAIN " + queueName + " -> " + body);
 
-            // ACK xóa delivery khỏi queue.
+            // ACK removes delivery from queue.
             channel.basicAck(
                     delivery.getEnvelope().getDeliveryTag(), false);
             count++;
@@ -823,27 +823,27 @@ public final class QueueOverflowLab {
 }
 ```
 
-### 9.5 Phân tích mã Java
+### 9.5 Java Code Analysis
 
-- `setup` tạo **ba queue classic** để đủ cả ba overflow strategies. Với `reject-publish-dlx` phải có DLX đích và binding để quan sát message bị dead-letter.
-- `sendOne` dùng **một channel cho một publish** và `channel.confirmSelect()`, sau đó `channel.waitForConfirms(5_000)`. Cách này chậm nhưng giúp tránh nhầm sequence/correlation trong lab. Production nên dùng confirmations bất đồng bộ/batching phù hợp.
-- `waitForConfirms(5_000)` trả `true` khi confirms đều ACK, `false` khi có NACK; ném `TimeoutException` nếu chưa có kết quả kịp. Timeout là **UNKNOWN**, không phải NACK chắc chắn.
-- `mandatory=true` được bật để phân biệt trường hợp **unroutable** (có thể gọi `basic.return`). Trong lab default exchange và queue tồn tại nên normally không return.
-- `demo-multi` publish vào **fanout exchange** có hai bindings; nếu `REJECT` đã đầy thì publish có thể bị NACK dù `OTHER` vẫn nhận message.
-- `inspect` dùng passive declare, chỉ in Ready và consumer count. **Không** dùng số này làm Total hay disk usage.
-- `drain` là thao tác **tiêu thụ/ACK thật** trên queue lab. Nó không chỉ đọc. Đừng gọi trước khi ghi lại kết quả cần quan sát.
-- Mode `demo-drop` nhận ACK cho cả ba publish không hứa giữ M1. Mode `demo-reject` nhận NACK cho message mới vượt limit; publisher thật phải giữ event để retry, lab chỉ ghi log và giữ nguyên message giả lập ở source code.
-- Các message gửi trong lab dùng delivery mode 2 và queue durable, nhưng không có publisher outbox/consumer inbox đầy đủ. Code nhằm minh họa overflow, **chưa phải publisher production chống mất message**.
+- `setup` creates **three classic queues** covering all three overflow strategies. `reject-publish-dlx` requires a target DLX and binding to observe dead-lettered messages.
+- `sendOne` opens **one channel per publish** with `channel.confirmSelect()`, then `channel.waitForConfirms(5_000)`. This is slow yet avoids sequence/correlation confusion in the lab. Production should use async/batched confirms.
+- `waitForConfirms(5_000)` returns `true` when confirms ACK, `false` on NACK, or throws `TimeoutException` if unsettled in time. Timeout is **`UNKNOWN`**, not a guaranteed NACK.
+- `mandatory=true` distinguishes **unroutable** (`basic.return`). Because the lab uses the default exchange to existing queues, returns normally stay false.
+- `demo-multi` publishes to a **fanout exchange** with two bindings; when `REJECT` is full, publishing can NACK even though `OTHER` still accepts the message.
+- `inspect` uses passive declare, printing only Ready and consumer count. **Never** treat it as Total or disk usage.
+- `drain` performs **real consumption/ACK** on the lab queue—it is not read-only. Never run it before recording your evidence.
+- `demo-drop` receiving ACKs for all three publishes does not promise retaining M1. `demo-reject` gets NACK for the excess message; real publishers retain events to retry while the lab just logs.
+- Messages use delivery mode 2 and durable queues, yet lack full publisher outboxes and consumer inboxes. This code illustrates overflow, **not a loss-proof production publisher**.
 
-### 9.6 Tại sao cần chọn queue classic ở lab?
+### 9.6 Why Pick Classic Queues for This Lab?
 
-Quorum queue không hỗ trợ `reject-publish-dlx` và có thêm retained/delayed semantics, có thể overshoot limit khi `reject-publish`. Nếu dùng quorum cho cả ba queue demo, các lệnh và kỳ vọng sẽ không tương đương. Sau khi nắm behavior classic, thực hành quorum với **queue lab khác**, chỉ chọn `drop-head` hoặc `reject-publish` và quan sát sai số giới hạn khi gửi đồng thời.
+Quorum queues do not support `reject-publish-dlx`, include retained/delayed semantics, and can briefly overshoot `reject-publish` limits under concurrency. Using quorum for all three demo queues would break equivalent behavior across modes. After mastering classic behavior, test quorum on **separate lab queues** using only `drop-head` or `reject-publish` and observe overshoot under concurrent sends.
 
-## 10. Các bước chạy lab và kết quả dự kiến
+## 10. Running the Lab and Expected Outcomes
 
-### 10.1 Khai báo môi trường
+### 10.1 Setting Environment Variables
 
-Code mặc định kết nối `127.0.0.1:5672`, vhost `/`, `guest/guest`. RabbitMQ mặc định thường chỉ cho `guest` từ loopback. Với tài khoản test riêng:
+Defaults connect to `127.0.0.1:5672`, vhost `/`, `guest/guest`. Default RabbitMQ restricts `guest` to loopback. For dedicated test accounts:
 
 **Bash:**
 
@@ -867,9 +867,9 @@ $env:RABBITMQ_USER = "lab-admin"
 $env:RABBITMQ_PASS = Read-Host "RabbitMQ password"
 ```
 
-Trong production, dùng TLS, secret manager, quyền tối thiểu theo vhost; không ghi password vào source code. Các command dưới giả định đang ở thư mục dự án chứa `pom.xml`.
+In production, use TLS, secret managers, and least-privilege vhost permissions; never embed passwords in source code. Commands below assume your working directory contains `pom.xml`.
 
-### 10.2 Setup topology
+### 10.2 Setup Topology
 
 ```bash
 mvn -q compile exec:java \
@@ -877,15 +877,15 @@ mvn -q compile exec:java \
   -Dexec.args=setup
 ```
 
-Kỳ vọng:
+Expected:
 
 ```text
 Lab topology ready.
 ```
 
-Nếu `406 PRECONDITION_FAILED`, có thể queue cùng tên đã tồn tại với arguments khác. Không tự động xóa queue đang có dữ liệu của người khác; kiểm tra vhost và đổi tên queue lab trong mã nếu cần.
+If `406 PRECONDITION_FAILED` occurs, a queue with the same name and different arguments already exists. Never auto-delete queues holding others' data; inspect the vhost and rename lab queues in code if needed.
 
-### 10.3 Thử `drop-head` với ba publish
+### 10.3 Testing `drop-head` with Three Publishes
 
 ```bash
 mvn -q compile exec:java \
@@ -897,7 +897,7 @@ mvn -q compile exec:java \
   -Dexec.args=inspect
 ```
 
-Nếu queue `DROP` ban đầu rỗng, không có consumer, chính sách hiệu lực đúng như code và các publish được broker xác nhận:
+Assuming `DROP` starts empty with no consumers, effective policy matches code, and broker confirms succeed:
 
 ```text
 PUBLISH demo-drop-M1 -> publisher confirm ACK
@@ -905,14 +905,14 @@ PUBLISH demo-drop-M2 -> publisher confirm ACK
 PUBLISH demo-drop-M3 -> publisher confirm ACK
 
 lab.flow.010.drop.q: Ready=2
-lab.flow.010.dead.q: Ready=1  (do M1 được dead-letter)
+lab.flow.010.dead.q: Ready=1  (because M1 was dead-lettered)
 ```
 
-Message trong source queue: **M2, M3**. Message bị evict M1 được thử dead-letter qua DLX, và trong setup bình thường sẽ đến `DEAD`.
+Remaining in source queue: **M2, M3**. Evicted M1 is dead-lettered via DLX and arrives in `DEAD` under normal setup.
 
-**Cảnh báo:** nếu DLX không còn tồn tại hoặc binding bị thay đổi, M1 có thể bị mất thay vì đến DLQ. Publisher confirm ACK cho M3 **không phải** xác nhận DLQ đã lưu M1.
+**Warning:** if the DLX is missing or bindings changed, M1 can be lost rather than reaching the DLQ. Publisher confirm ACK for M3 **does not** confirm the DLQ stored M1.
 
-Để kiểm tra body, sau khi đã lưu evidence:
+To inspect bodies after saving evidence:
 
 ```bash
 mvn -q compile exec:java \
@@ -920,9 +920,9 @@ mvn -q compile exec:java \
   -Dexec.args="drain drop"
 ```
 
-Mode drain **ACK và loại message khỏi queue lab**. Nó không phải chức năng “peek” không làm thay đổi dữ liệu.
+`drain` **ACKs and removes messages from the lab queue**. It is not a non-destructive "peek."
 
-### 10.4 Thử `reject-publish` với ba publish
+### 10.4 Testing `reject-publish` with Three Publishes
 
 ```bash
 mvn -q compile exec:java \
@@ -934,7 +934,7 @@ mvn -q compile exec:java \
   -Dexec.args=inspect
 ```
 
-Nếu `REJECT` ban đầu rỗng:
+Assuming `REJECT` starts empty:
 
 ```text
 PUBLISH demo-reject-M1 -> publisher confirm ACK
@@ -944,11 +944,11 @@ PUBLISH demo-reject-M3 -> publisher confirm NACK
 lab.flow.010.reject.q: Ready=2
 ```
 
-Source queue giữ **M1 và M2**; M3 bị từ chối, không được queue nguồn nhận. Đây không phải lỗi `NO_ROUTE`: exchange và queue vẫn tồn tại. Consumer chưa hoạt động thì M1/M2 còn Ready.
+Source queue holds **M1 and M2**; M3 is rejected and excluded from the source queue. This is not `NO_ROUTE`: exchange and queue both exist. With no consumer running, M1/M2 stay Ready.
 
-Nếu publisher business không lưu M3 ở outbox hoặc không xử lý NACK, M3 sẽ **mất khỏi luồng nghiệp vụ**. Lab chỉ in kết quả để nhìn rõ; production cần durable retry/backoff.
+If a real publisher fails to keep M3 in an outbox or handle NACK, M3 is **lost from business flow**. The lab only logs; production needs durable retry/backoff.
 
-### 10.5 Thử `reject-publish-dlx` với ba publish
+### 10.5 Testing `reject-publish-dlx` with Three Publishes
 
 ```bash
 mvn -q compile exec:java \
@@ -960,7 +960,7 @@ mvn -q compile exec:java \
   -Dexec.args=inspect
 ```
 
-Nếu `REJECT_DLX` ban đầu rỗng:
+Assuming `REJECT_DLX` starts empty:
 
 ```text
 PUBLISH demo-reject-dlx-M1 -> publisher confirm ACK
@@ -968,14 +968,14 @@ PUBLISH demo-reject-dlx-M2 -> publisher confirm ACK
 PUBLISH demo-reject-dlx-M3 -> publisher confirm NACK
 
 lab.flow.010.reject-dlx.q: Ready=2
-lab.flow.010.dead.q: Ready tăng thêm 1 (M3)
+lab.flow.010.dead.q: Ready increases by 1 (M3)
 ```
 
-Message source giữ **M1/M2**, message bị reject **M3** được dead-letter nếu DLX/binding target hoạt động. Vì `DEAD` là queue chung của demo, nếu đã chạy `drop-head` trước đó, DLQ có thể có cả **M1 của drop** và **M3 của reject-dlx**. Theo dõi **mức tăng thêm**, không yêu cầu số tuyệt đối bằng 1.
+Source holds **M1/M2** while rejected **M3** is dead-lettered if the DLX/binding target works. Since `DEAD` is shared in the demo, running `drop-head` earlier means the DLQ holds both **M1 from drop** and **M3 from reject-dlx**. Observe the **delta**, not an absolute count of 1.
 
-### 10.6 Tình huống một queue reject, queue khác vẫn nhận
+### 10.6 Scenario: One Queue Rejects, Peer Queue Still Receives
 
-Sau khi `demo-reject` làm `REJECT` đầy, chạy:
+After `demo-reject` fills `REJECT`, run:
 
 ```bash
 mvn -q compile exec:java \
@@ -987,19 +987,19 @@ mvn -q compile exec:java \
   -Dexec.args=inspect
 ```
 
-Giả định `REJECT` vẫn đầy và `OTHER` chưa có consumer xóa message:
+Assuming `REJECT` stays full and `OTHER` has no consumer draining messages:
 
 ```text
 Fanout:
-  lab.flow.010.reject.q: đã đầy -> không nhận multi-M4
-  lab.flow.010.other.q: còn chỗ -> có thể nhận multi-M4
+  lab.flow.010.reject.q: already full -> does not receive multi-M4
+  lab.flow.010.other.q: space available -> can receive multi-M4
 
 PUBLISH multi-M4 -> publisher confirm NACK
 ```
 
-**Kết luận:** NACK ở phía publisher có thể phản ánh **một queue từ chối**, trong khi queue khác đã nhận message. Nếu publisher retry toàn bộ exchange, queue OTHER có thể nhận bản sao nữa. Đây là lý do cần idempotency ở mỗi consumer.
+**Conclusion:** a publisher-side NACK can reflect **one rejecting queue**, even while another queue accepted the message. Retrying to the whole exchange delivers another copy to `OTHER`. That is why every consumer needs idempotency.
 
-### 10.7 Lệnh PowerShell tương đương
+### 10.7 Equivalent PowerShell Commands
 
 ```powershell
 mvn -q compile exec:java "-Dexec.mainClass=demo.QueueOverflowLab" "-Dexec.args=setup"
@@ -1017,27 +1017,27 @@ mvn -q compile exec:java "-Dexec.mainClass=demo.QueueOverflowLab" "-Dexec.args=i
 mvn -q compile exec:java "-Dexec.mainClass=demo.QueueOverflowLab" "-Dexec.args=drain drop"
 ```
 
-**Lưu ý:** tham số chứa khoảng trắng như `"-Dexec.args=drain drop"` cần được đặt trong dấu nháy kép như lệnh trên khi dùng PowerShell.
+**Note:** arguments containing spaces like `"-Dexec.args=drain drop"` must be quoted as shown in PowerShell.
 
-### 10.8 Bảng nghiệm thu
+### 10.8 Acceptance Matrix
 
-| Chế độ và điều kiện | Source Ready sau ba publish | Source giữ message | Publisher confirm của M3 | DLQ tăng |
+| Mode and Precondition | Source Ready After 3 Publishes | Source Retains | M3 Publisher Confirm | DLQ Delta |
 |---|---:|---|---|---|
-| `drop-head`, queue rỗng trước test | 2 | M2, M3 | Thường ACK | +1: M1 nếu DLX thành công |
-| `reject-publish`, queue rỗng trước test | 2 | M1, M2 | NACK | +0 nếu không có flow khác |
-| `reject-publish-dlx`, queue rỗng trước test | 2 | M1, M2 | NACK | +1: M3 nếu DLX thành công |
-| Fanout tới REJECT đầy + OTHER có chỗ | REJECT giữ M1/M2 | OTHER có multi-M4 | NACK | Không do policy REJECT đơn thuần |
+| `drop-head`, empty queue pre-test | 2 | M2, M3 | Usually ACK | +1: M1 if DLX succeeds |
+| `reject-publish`, empty queue pre-test | 2 | M1, M2 | NACK | +0 absent other flows |
+| `reject-publish-dlx`, empty queue pre-test | 2 | M1, M2 | NACK | +1: M3 if DLX succeeds |
+| Fanout to full REJECT + open OTHER | REJECT keeps M1/M2 | OTHER gets multi-M4 | NACK | None from REJECT policy alone |
 
-Bảng giả định classic queue, không có consumer, limit=2 theo x-arguments và không có policy khác can thiệp. Trên quorum queue, không dùng kỳ vọng của `reject-publish-dlx` và không khẳng định giới hạn tuyệt đối khi gửi concurrent.
+Table assumes classic queues, zero consumers, x-argument limit=2, and no interfering policies. On quorum queues, never expect `reject-publish-dlx` or strict limits under concurrent sends.
 
-## 11. Spring AMQP: giới hạn queue, correlated confirms và xử lý NACK
+## 11. Spring AMQP: Queue Limits, Correlated Confirms, and Handling NACKs
 
-Trong ứng dụng Spring Boot, có hai cách cấu hình:
+In Spring Boot applications, two configuration patterns apply:
 
-- **Production:** đội vận hành dùng RabbitMQ policies để đặt `max-length`/`overflow`, ứng dụng chỉ declare topology ổn định; cần kiểm tra hiệu lực policy và operator policy.
-- **Lab:** declare queue bằng Bean `Queue` với arguments cố định để thấy rõ overflow.
+- **Production:** operations apply RabbitMQ policies for `max-length`/`overflow`, while the app declares stable topology; inspect effective policies and operator policies.
+- **Lab:** declare a `Queue` bean with fixed arguments to see overflow clearly.
 
-### 11.1 Khai báo queue có arguments trong lab
+### 11.1 Declaring a Queue with Arguments in the Lab
 
 ```java
 import java.util.Map;
@@ -1065,13 +1065,13 @@ public class OverflowLabTopologyConfig {
 }
 ```
 
-Khi `RabbitAdmin`/`AmqpAdmin` được bật cho connection factory thích hợp, Spring có thể khai báo Bean queue theo lifecycle cấu hình. Trong dự án không tự khai báo, hãy provisioning queue trước khi chạy publisher.
+When `RabbitAdmin`/`AmqpAdmin` is enabled on the right connection factory, Spring declares queue beans per lifecycle. In projects disabling auto-declaration, pre-provision queues before starting publishers.
 
-**Lưu ý:** nếu queue cùng tên đã tồn tại với arguments khác, redeclare có thể gây `406 PRECONDITION_FAILED` và đóng channel. Đổi giới hạn động trên production nên dùng policy thay vì liên tục sửa x-arguments trong source code.
+**Note:** if a queue with the same name already exists with differing arguments, redeclaring causes `406 PRECONDITION_FAILED` and closes the channel. Dynamic limit tuning in production should use policies instead of repeatedly altering x-arguments in code.
 
-### 11.2 Bật correlated publisher confirms và mandatory returns
+### 11.2 Enabling Correlated Publisher Confirms and Mandatory Returns
 
-Ví dụ `application.yml`:
+`application.yml` example:
 
 ```yaml
 spring:
@@ -1087,13 +1087,13 @@ spring:
       mandatory: true
 ```
 
-`${RABBITMQ_PASS}` phải được thay bằng một cấu hình secret/env của Spring Boot; **không** commit mật khẩu thật vào repository. Trong production, dùng TLS, secret manager và least privilege.
+`${RABBITMQ_PASS}` must be supplied via Spring Boot secrets/env config; **never** commit real passwords into repositories. Production requires TLS, secret managers, and least privilege.
 
-- `publisher-confirm-type=correlated` giúp ghép ACK/NACK với logical event.
-- `publisher-returns=true`, `mandatory=true` giúp theo dõi message không route được.
-- Confirm ACK không phải consumer ACK và không bảo đảm message còn trong queue nếu đã bị `drop-head` evict.
+- `publisher-confirm-type=correlated` correlates ACK/NACK with logical events.
+- `publisher-returns=true`, `mandatory=true` detects unroutable messages.
+- Confirm ACK is not consumer ACK and does not guarantee retention if `drop-head` evicts messages.
 
-### 11.3 Xử lý confirm và kết quả UNKNOWN
+### 11.3 Handling Confirms and `UNKNOWN` Outcomes
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -1131,7 +1131,7 @@ public class BoundedQueuePublisher {
 
         CorrelationData correlation = new CorrelationData(eventId);
 
-        // Default exchange, queue name là routing key.
+        // Default exchange; queue name is routing key.
         template.send(
                 "",
                 "lab.flow.010.spring.reject.q",
@@ -1143,8 +1143,8 @@ public class BoundedQueuePublisher {
                     correlation.getFuture().get(5, TimeUnit.SECONDS);
 
             if (!confirm.isAck()) {
-                // Một nguyên nhân là queue đầy và reject-publish.
-                // Outbox record phải còn để retry có backoff.
+                // One cause is queue full with reject-publish.
+                // Outbox record must stay for backoff retry.
                 throw new IllegalStateException(
                         "PUBLISH NACK: " + confirm.getReason());
             }
@@ -1159,8 +1159,8 @@ public class BoundedQueuePublisher {
                     "Broker confirmed eventId=" + eventId);
 
         } catch (TimeoutException e) {
-            // Timeout = chưa biết broker đã nhận hay chưa.
-            // Retry cùng event ID, không tạo UUID mới.
+            // Timeout = uncertain whether broker received it.
+            // Retry with same event ID; never generate a new UUID.
             throw new IllegalStateException(
                     "Publish result UNKNOWN: " + eventId, e);
         }
@@ -1168,11 +1168,11 @@ public class BoundedQueuePublisher {
 }
 ```
 
-Đây là minh họa cách sử dụng `CorrelationData` ở Spring AMQP có correlated confirms. Mã không tự triển khai DB outbox, claim/lease, retry budget, xử lý connection shutdown hoặc ghi trạng thái bền vững. Đối với publisher throughput cao, cần giới hạn outstanding confirms và tránh DB I/O nặng trên callback thread.
+This illustrates `CorrelationData` in Spring AMQP with correlated confirms. It omits DB outbox tables, claim/lease logic, retry budgets, connection shutdown handling, and durable state transitions. High-throughput publishers should bound outstanding confirms and avoid heavy DB I/O on callback threads.
 
-### 11.4 Consumer prefetch khác giới hạn Ready
+### 11.4 Consumer Prefetch Differs from Ready Limits
 
-Cấu hình listener:
+Listener configuration:
 
 ```java
 import org.springframework.amqp.rabbit.config.SimpleRabbitListenerContainerFactory;
@@ -1199,29 +1199,29 @@ public class FlowListenerConfig {
 }
 ```
 
-Với `@RabbitListener(queues="lab.flow.010.spring.reject.q", containerFactory="boundedConsumerFactory")`, prefetch giới hạn delivery **Unacked** của consumer, còn `max-length` giới hạn **Ready/delayed** theo queue type. Hai thông số này không gộp thành một hard limit cho tổng message.
+With `@RabbitListener(queues="lab.flow.010.spring.reject.q", containerFactory="boundedConsumerFactory")`, prefetch bounds consumer **Unacked** deliveries while `max-length` bounds **Ready/delayed** per queue type. These two parameters do not combine into a single hard cap on total messages.
 
-**Không bật autoAck** chỉ để Unacked về 0 nếu tác vụ nghiệp vụ quan trọng; Spring `AcknowledgeMode.AUTO` thường ACK sau khi listener thành công, còn Java Client `autoAck=true` nghĩa broker không đợi ứng dụng ACK. Consumer vẫn cần commit trước ACK và xử lý redelivery idempotent.
+**Never enable autoAck** merely to keep Unacked at 0 for important business work; Spring `AcknowledgeMode.AUTO` ACKs after listener success, whereas Java Client `autoAck=true` tells the broker not to wait for app ACKs. Consumers must still commit before ACKing and handle redeliveries idempotently.
 
-## 12. Quan sát overflow bằng Management UI, CLI và HTTP API
+## 12. Observing Overflow via Management UI, CLI, and HTTP API
 
 ### 12.1 Management UI
 
-Trong RabbitMQ Management UI (thường `http://127.0.0.1:15672`), chọn đúng vhost → **Queues and Streams** → mở queue lab.
+In RabbitMQ Management UI (typically `http://127.0.0.1:15672`), select the right vhost → **Queues and Streams** → open the lab queue.
 
-| Thông tin | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| **Queue type** | Phân biệt classic/quorum; kiểm tra các mode overflow được hỗ trợ. |
-| **Arguments / regular policy / operator policy** | Xác nhận cấu hình hiệu lực của limit, overflow, DLX. |
-| **Ready** | Số message chờ giao; dùng cùng limit phù hợp theo queue semantics. |
-| **Unacked** | Đã giao nhưng consumer chưa ACK; không cộng trực tiếp vào Ready limit. |
-| **Total** | Tổng tồn đọng snapshot; có thể lớn hơn max-length vì còn Unacked. |
-| **Message bytes ready** | Tổng body bytes Ready; khác disk usage thực tế. |
-| **Publish/confirm/return rates** | Biết producer đang gửi và gặp ACK/NACK/NO_ROUTE. |
-| **DLQ depth** | Nhận biết lượng message bị loại/dead-letter cần xử lý. |
-| **Consumer count / ack rate** | Năng lực tiêu thụ và tốc độ giảm backlog. |
+| **Queue type** | Classic vs. quorum; tells which overflow modes are supported. |
+| **Arguments / regular policy / operator policy** | Confirms effective limits, overflow, and DLX config. |
+| **Ready** | Messages awaiting delivery; used with limits per queue semantics. |
+| **Unacked** | Delivered, awaiting consumer ACK; not added directly into Ready limit. |
+| **Total** | Snapshot total backlog; can exceed max-length due to Unacked. |
+| **Message bytes ready** | Total Ready body bytes; differs from actual disk usage. |
+| **Publish/confirm/return rates** | Shows producer send volume and ACK/NACK/NO_ROUTE outcomes. |
+| **DLQ depth** | Tracks evicted/dead-lettered messages needing attention. |
+| **Consumer count / ack rate** | Consumption capacity and backlog drain speed. |
 
-Chú ý: một lần Ready giảm không tự chứng minh consumer đã xử lý. Có thể do TTL, eviction, reject/dead-letter, purge hoặc các policy khác. Hãy đối chiếu publisher logs, DLQ và business commit.
+Note: Ready dropping does not prove consumers processed those messages. It could stem from TTL, eviction, reject/dead-lettering, purging, or other policies. Always correlate publisher logs, DLQs, and business commits.
 
 ### 12.2 CLI
 
@@ -1237,7 +1237,7 @@ rabbitmqctl list_queues -p / \
   name arguments policy operator_policy
 ```
 
-Nếu RabbitMQ chạy trong Docker container `rabbitmq-lab`:
+If RabbitMQ runs inside Docker container `rabbitmq-lab`:
 
 ```bash
 docker exec rabbitmq-lab rabbitmqctl list_queues -p / \
@@ -1245,18 +1245,18 @@ docker exec rabbitmq-lab rabbitmqctl list_queues -p / \
   messages message_bytes_ready
 ```
 
-Các trường/định dạng CLI có thể khác theo phiên bản; xác minh với broker test đang dùng. Không lấy queue cùng tên ở vhost khác để so sánh.
+CLI columns/formats vary by version; verify against your test broker. Never compare a same-named queue from a different vhost.
 
 ### 12.3 HTTP API
 
-Vhost `/` URL-encode thành `%2F`:
+URL-encode vhost `/` as `%2F`:
 
 ```bash
 curl --user lab-admin \
   "http://127.0.0.1:15672/api/queues/%2F/lab.flow.010.reject.q"
 ```
 
-Ví dụ phần JSON rút gọn:
+Abbreviated JSON excerpt:
 
 ```json
 {
@@ -1274,7 +1274,7 @@ Ví dụ phần JSON rút gọn:
 }
 ```
 
-Đây là ví dụ, không phải response đầy đủ. Tương tự có thể xem policy:
+This is an excerpt, not a full response. Similarly inspect policies:
 
 ```bash
 curl --user lab-admin \
@@ -1284,32 +1284,32 @@ curl --user lab-admin \
   "http://127.0.0.1:15672/api/operator-policies/%2F"
 ```
 
-Lỗi HTTP `401/403` thường liên quan quyền truy cập Management API, không chứng minh queue đã overflow.
+HTTP `401/403` errors indicate Management API permissions, not queue overflow.
 
-### 12.4 Bốn lớp bằng chứng bắt buộc khi kiểm thử
+### 12.4 Four Mandatory Evidence Layers During Testing
 
-1. **Cấu hình hiệu lực:** queue type, max-length/max-length-bytes, overflow, DLX và policy.
+1. **Effective configuration:** queue type, max-length/max-length-bytes, overflow, DLX, and policies.
 2. **Broker state:** Ready, Unacked, Total, bytes ready, DLQ depth.
-3. **Publisher outcome:** ACK/NACK, mandatory return, timeout/UNKNOWN, attempts và event ID.
-4. **Business/downstream:** consumer xử lý/dedupe, trạng thái transaction, outbox pending và SLA.
+3. **Publisher outcomes:** ACK/NACK, mandatory return, timeout/UNKNOWN, attempts, and event IDs.
+4. **Business/downstream:** consumer processing/dedupe, transaction state, outbox pending, and SLAs.
 
-**Queue Ready=0 không chứng minh tất cả message đã xử lý nghiệp vụ.** Consumer có thể đã nhận vào Unacked, hoặc message bị drop/TTL, hoặc đã ACK sau khi bàn giao bền vững vào outbox.
+**Queue Ready=0 does not prove all messages finished business processing.** Consumers may hold them Unacked, messages may have dropped/expired, or ACKs occurred after durable handoff to an outbox.
 
-## 13. Capacity planning: chọn giới hạn theo tốc độ, byte và SLA
+## 13. Capacity Planning: Choosing Limits by Rate, Bytes, and SLA
 
-### 13.1 Không đo bằng “số message trung bình mỗi ngày”
+### 13.1 Do Not Size by "Average Messages per Day"
 
-Các thông số nên đo trước khi chọn limit:
+Measure these before picking limits:
 
-- `λ_peak`: publish rate đỉnh và dạng burst.
-- `μ_sustained`: throughput consumer **đã ACK sau nghiệp vụ**, không chỉ tốc độ gọi `basic.consume`.
-- `T_burst`: thời gian chịu tải khi `λ > μ`.
-- `T_recovery`: thời gian cần để DB/service downstream khôi phục.
-- `S_body`: kích thước body p50/p95/p99, outliers lớn nhất.
-- `RPO/RTO/SLO`: chấp nhận mất dữ liệu không, thời gian xử lý chậm nhất có thể chấp nhận.
-- **Queue type:** classic/quorum, replication, retained dead-letter messages và disk headroom.
+- `λ_peak`: peak publish rate and burst profile.
+- `μ_sustained`: consumer throughput **ACKed after business completion**, not raw `basic.consume` delivery rate.
+- `T_burst`: duration when `λ > μ`.
+- `T_recovery`: time needed for downstream DB/services to recover.
+- `S_body`: p50/p95/p99 body sizes and largest outliers.
+- `RPO/RTO/SLO`: data-loss tolerance and max acceptable processing delay.
+- **Queue type:** classic/quorum, replication, retained dead-letter messages, and disk headroom.
 
-Mô hình ước lượng:
+Estimation model:
 
 \[
 B_{\mathrm{growth}}
@@ -1317,22 +1317,22 @@ B_{\mathrm{growth}}
  \times T_{\mathrm{burst}}
 \]
 
-Đây là công cụ **sizing sơ bộ**, không phải lời hứa RabbitMQ sẽ giữ đúng số message này. Với byte limit, cần dùng phân phối size thay vì nhân một kích thước trung bình cố định; disk footprint luôn có metadata/overhead/replication ngoài body bytes.
+This is a **preliminary sizing tool**, not a guarantee RabbitMQ holds that exact count. For byte limits, use size distributions rather than multiplying by one fixed average; disk footprints always include metadata/overhead/replication beyond body bytes.
 
-Khi chọn `max-length` và `max-length-bytes`, hãy có **headroom** cho burst, retry, failover và thời gian khôi phục. Trong quorum, `reject-publish` có thể overshoot một mức nhỏ khi nhiều publish in flight.
+When choosing `max-length` and `max-length-bytes`, reserve **headroom** for bursts, retries, failovers, and recovery windows. On quorum queues, `reject-publish` can slightly overshoot under concurrent in-flight publishes.
 
-### 13.2 Các mốc cảnh báo tham khảo
+### 13.2 Reference Alert Thresholds
 
-| Cấp độ | Dấu hiệu gợi ý | Hành động |
+| Level | Suggested Signal | Action |
 |---|---|---|
-| Quan sát sớm | Ready tiến gần khoảng 70% limit, backlog age tăng | Kiểm tra consumer ACK rate, DB/API latency, publish rate và outbox. |
-| Cảnh báo quan trọng | Ready hoặc body bytes đạt khoảng 85% limit | Hạn chế upstream, kiểm tra prefetch/concurrency, capacity, DLQ. |
-| Khẩn cấp | Tiệm cận khoảng 95%, publisher NACK hoặc dead-letter surge | Backpressure/circuit breaker, durable retry, phân công xử lý sự cố. |
-| Hồi phục | Ready giảm nhưng outbox retry/duplicate tăng | Đối soát event IDs, consumer idempotency, SLA và message loss. |
+| Early watch | Ready nears ~70% of limit, backlog age rises | Check consumer ACK rate, DB/API latency, publish rate, outbox. |
+| High warning | Ready or body bytes hit ~85% of limit | Throttle upstream, inspect prefetch/concurrency, capacity, DLQ. |
+| Critical | Near ~95%, publisher NACKs or dead-letter surge | Backpressure/circuit breakers, durable retries, escalate incident. |
+| Recovery | Ready drops while outbox retries/duplicates climb | Reconcile event IDs, consumer idempotency, SLAs, message loss. |
 
-70/85/95% là **ngưỡng minh họa**, không phải giá trị mặc định RabbitMQ. Độ dốc tăng backlog và thời gian còn lại trước khi đầy thường quan trọng hơn tỷ lệ đơn thuần.
+70/85/95% are **illustrative thresholds**, not RabbitMQ defaults. Backlog growth slope and time-to-full usually matter more than raw ratios alone.
 
-### 13.3 Giới hạn queue chỉ là lớp bảo vệ cuối
+### 13.3 Queue Limits Are Only the Last Line of Defense
 
 ```mermaid
 flowchart TD
@@ -1342,126 +1342,126 @@ flowchart TD
     P --> Q[("RabbitMQ\nbounded queue")]
     Q --> C["Consumer\nprefetch + concurrency"]
     C --> D["Database / downstream"]
-    G -->|"Over budget"| L["429 / 503 / defer\nRetry-After theo contract"]
+    G -->|"Over budget"| L["429 / 503 / defer\nRetry-After per contract"]
     Q -.->|"Overflow NACK"| B["Keep outbox\nretry backoff + jitter"]
     B --> P
 ```
 
-Điều tiết chủ động nên bắt đầu **trước khi queue đầy**:
+Proactive throttling should start **before queues fill**:
 
-1. API ingress dùng token bucket/capacity gate khi business cho phép từ chối hoặc hoãn.
-2. Publisher giới hạn **outstanding confirms** và số batch gửi đồng thời.
-3. Outbox giữ event chưa confirmed khi NACK/timeout/connection loss.
-4. Consumer prefetch chỉ đủ giữ worker bận, không chiếm hàng nghìn Unacked khi DB chậm.
-5. Retry có **exponential backoff + jitter** để không tạo retry storm.
-6. DLQ/replay có quota riêng; không chuyển tất cả message lỗi trở lại queue nguồn cùng lúc.
+1. API ingress applies token buckets/capacity gates when business contracts allow rejecting or deferring.
+2. Publishers bound **outstanding confirms** and concurrent batches.
+3. Outboxes hold unconfirmed events on NACK/timeout/disconnect.
+4. Consumer prefetch keeps workers fed without hoarding thousands of Unacked when DB slows.
+5. Retries use **exponential backoff + jitter** to avoid retry storms.
+6. DLQs/replays enforce quotas; never dump all failed messages back into the source queue simultaneously.
 
-**Không dùng đoạn code sau làm producer production:**
+**Never run this as a production producer:**
 
 ```java
 while (true) {
     channel.basicPublish(exchange, routingKey, properties, body);
-    // Không chờ confirm, không giới hạn in-flight, không backoff.
+    // No confirm waits, no in-flight cap, no backoff.
 }
 ```
 
-Nó có thể làm broker/connection quá tải và không bảo đảm biết kết quả từng publish.
+It overloads brokers/connections and provides zero knowledge of individual publish outcomes.
 
-## 14. Thay policy và rollout an toàn
+## 14. Changing Policies and Safe Rollouts
 
-### 14.1 Checklist trước khi sửa
+### 14.1 Pre-Change Checklist
 
-- [ ] Biết **vhost, queue name, type** và regex policy chính xác.
-- [ ] Xác nhận policy/operator policy đang hiệu lực và các x-arguments client.
-- [ ] Chụp số liệu Ready/Unacked/Total, message bytes, DLQ, publish/confirm/ACK rates.
-- [ ] Biết loại dữ liệu nào được phép drop; có durable retry/replay nếu dữ liệu bắt buộc giữ.
-- [ ] Producer **thật sự xử lý publisher NACK** trước khi bật `reject-publish`.
-- [ ] Queue DLX đích có binding, quyền, retention và monitoring đúng nếu cần dead-letter.
-- [ ] Đánh giá tác động của lowering max-length lên backlog đã có, nhất là với `drop-head`.
-- [ ] Với quorum, kiểm tra at-least-once DLX, overflow tương thích và message dead-letter pending.
-- [ ] Thử trên staging với queue type và broker version tương đương, gồm burst và sự cố downstream.
-- [ ] Có rollback plan, change window và người phê duyệt của domain sở hữu dữ liệu.
+- [ ] Know the exact **vhost, queue name, type**, and policy regex.
+- [ ] Verify active policies/operator policies and client x-arguments.
+- [ ] Capture Ready/Unacked/Total, message bytes, DLQ depth, and publish/confirm/ACK rates.
+- [ ] Know which data may drop; ensure durable retry/replay exists for critical data.
+- [ ] Verify producers **actually handle publisher NACKs** before enabling `reject-publish`.
+- [ ] Verify target DLQ bindings, permissions, retention, and monitoring if dead-lettering is needed.
+- [ ] Assess impact of lowering `max-length` on existing backlog, especially with `drop-head`.
+- [ ] For quorum queues, verify at-least-once DLX, compatible overflow, and pending dead-letter counts.
+- [ ] Test in staging with matching queue type and broker version, including bursts and downstream outages.
+- [ ] Have a rollback plan, change window, and approval from the data-owning domain.
 
-### 14.2 Thay đổi từng bước
+### 14.2 Incremental Rollout
 
-**Ưu tiên policy hẹp** và chỉ áp dụng sau khi đã xác minh match regex. Khi chuyển từ `drop-head` sang `reject-publish`, producer chưa có outbox/backoff có thể gây mất công việc mới; phải nâng cấp producer trước hoặc đồng thời theo kế hoạch.
+**Prefer narrow policies** applied only after verifying regex matches. Moving from `drop-head` to `reject-publish` with producers lacking outbox/backoff risks losing new work; upgrade producers beforehand or in lockstep.
 
-Giảm limit mạnh khi queue đang chứa message **có thể kích hoạt eviction hoặc rejection ngay**, tùy mode và timing. Không nên đặt limit nhỏ hơn Ready hiện có trên queue production mà chưa biết dữ liệu nào sẽ bị ảnh hưởng. Không dùng purge như thao tác xử lý mặc định.
+Sharply lowering limits on queues holding backlog **can trigger immediate eviction or rejection**, depending on mode and timing. Never set limits below current Ready on production queues without knowing which messages will be affected. Never treat purging as standard maintenance.
 
-Đối với quorum queue đang dùng `dead-letter-strategy=at-least-once`, thay sang `drop-head`/`at-most-once` có thể làm message đang chờ xác nhận ở DLQ bị xóa theo semantics chuyển chiến lược. Cần kiểm tra kỹ trước khi đổi.
+For quorum queues using `dead-letter-strategy=at-least-once`, switching to `drop-head`/`at-most-once` can drop dead-lettered messages still awaiting confirmation per strategy-switch semantics. Double-check before changing.
 
-### 14.3 Theo dõi sau khi rollout
+### 14.3 Post-Rollout Monitoring
 
-| Hiện tượng | Cần kiểm tra |
+| Symptom | What to Check |
 |---|---|
-| Publish NACK tăng mạnh | Queue đã đầy, consumer chậm, publisher retry quá nhanh. |
-| Drop-head làm DLQ tăng đột biến | Dữ liệu cũ bị loại do overload; xem business loss budget. |
-| DLQ không tăng dù đang reject-publish | `reject-publish` không tự dead-letter; khác `reject-publish-dlx`. |
-| Queue Ready thấp nhưng publisher vẫn NACK (quorum) | Delayed/at-least-once DLX pending, effective policy, in-flight overshoot. |
-| Message ở DLQ không xử lý | DLQ retention, manual redrive, dead-letter routing, cảnh báo và quyền truy cập. |
-| Disk/memory alarm dù max-length thấp | Body limit không tính toàn bộ broker overhead/replication/log. |
-| Outbox retry pending tăng | Publisher đang giữ event bị reject nhưng downstream chưa khôi phục. |
-| Subscriber xử lý event hai lần | Partial routing + publisher retry hoặc redelivery; xem unique event ID/inbox. |
+| Sharp rise in publish NACKs | Queue full, slow consumers, publisher retrying too aggressively. |
+| `drop-head` causes sudden DLQ spike | Old data evicted under overload; check business loss budget. |
+| DLQ stays flat under `reject-publish` | `reject-publish` does not auto-dead-letter; differs from `reject-publish-dlx`. |
+| Low Ready yet publisher still gets NACKs (quorum) | Delayed/at-least-once DLX pending, effective policy, in-flight overshoot. |
+| Messages sitting unaddressed in DLQ | DLQ retention, manual redrive, dead-letter routing, alerts, access control. |
+| Disk/memory alarm despite low max-length | Body limit ignores broker overhead, replication, and logs. |
+| Growing pending outbox retries | Publisher holding rejected events while downstream remains down. |
+| Subscribers process an event twice | Partial routing + publisher retry or redelivery; check unique event ID/inbox. |
 
-## 15. Các lỗi thường gặp và cách chẩn đoán
+## 15. Common Pitfalls and Diagnostics
 
-| Sai lầm/triệu chứng | Nguyên nhân | Hướng xử lý |
+| Misconception / Symptom | Root Cause | Resolution |
 |---|---|---|
-| “`max-length=100` thì Total không thể trên 100.” | Unacked không tính cùng Ready limit; quorum có delayed/pending riêng. | Xem Ready, Unacked, queue type và các message retained. |
-| “`max-length-bytes` là giới hạn disk usage.” | Chỉ đo body bytes, không tính mọi metadata/replication. | Theo dõi disk usage và broker alarms riêng. |
-| “Drop-head và confirm ACK bảo đảm không mất event.” | ACK publish không hứa giữ event vượt policy. | Chỉ dùng cho dữ liệu mất được, hoặc có DLX/replay đã xác minh. |
-| “Reject-publish tự chặn producer.” | Broker có thể NACK, ứng dụng phải xử lý. | Durable outbox, rate limit, backoff, metrics. |
-| “NACK nghĩa không queue nào đã nhận.” | Một queue reject nhưng queue khác vẫn nhận bản sao. | Consumer idempotency từng queue, event ID ổn định. |
-| “`basic.return` là tín hiệu queue đầy.” | Return thường là unroutable; overflow NACK là khác. | Phân loại return, NACK, channel close. |
-| “Quorum hỗ trợ reject-publish-dlx như classic.” | Mode đó không được hỗ trợ. | Dùng drop-head/reject-publish; DLX/quorum strategy phù hợp. |
-| “Queue limit luôn được thực thi chính xác trên quorum.” | Có in-flight overshoot khi reject-publish. | Capacity headroom, producer backpressure. |
-| “Có DLX thì chắc chắn không mất message.” | Dead-letter transfer có giới hạn tin cậy và phụ thuộc target. | Kiểm tra DLX/binding, target availability, at-least-once quorum khi phù hợp. |
-| “Đổi `x-max-length` trong code rồi redeclare là xong.” | Queue arguments có thể không tương đương. | Dùng policy hoặc migration có kiểm soát, xử lý 406. |
-| “Regular policy của tôi đã thắng tất cả.” | Có operator policy/client args và precedence theo key. | Inspect effective arguments/policy/operator policy. |
-| “Tăng consumer prefetch sẽ làm queue limit lớn hơn.” | Prefetch chỉ giới hạn Unacked, không phải queue Ready budget. | Sizing concurrency và queue limit riêng. |
-| “Quorum queue ít Ready nên chắc chắn chưa đầy.” | Delayed retry/dead-letter pending cũng có thể tính. | Xem thêm retained/delayed metrics và DLX availability. |
-| “Queue trống nghĩa mọi sự kiện đã xử lý.” | Có thể drop/TTL/ACK early/outbox pending. | Đối chiếu business DB, outbox và DLQ. |
-| “Retry cùng event phải tạo UUID mới.” | Duplicate khó dedupe khi có partial routing success. | Dùng stable event ID + consumer inbox. |
-| “Khi đầy chỉ cần purge.” | Xóa dữ liệu Ready, không sửa nguyên nhân load/throughput. | Chẩn đoán capacity, backpressure, policy, có audit và phê duyệt. |
+| "`max-length=100` means Total can't exceed 100." | Unacked excluded from Ready limit; quorum also counts delayed/pending. | Inspect Ready, Unacked, queue type, and retained messages. |
+| "`max-length-bytes` caps disk usage." | Counts body bytes only, excluding metadata/replication. | Monitor disk usage and broker alarms separately. |
+| "`Drop-head` + confirm ACK guarantees zero lost events." | Publish ACK never promises retention past policy limits. | Use only for expendable data, or verify DLX/replay. |
+| "`Reject-publish` automatically throttles producers." | Broker returns NACKs; app must react. | Durable outbox, rate limits, backoff, metrics. |
+| "NACK means zero queues received it." | One queue rejected while another accepted a copy. | Per-queue consumer idempotency, stable event IDs. |
+| "`basic.return` signals a full queue." | Return means unroutable; overflow NACK is separate. | Classify returns, NACKs, and channel closes separately. |
+| "Quorum supports `reject-publish-dlx` like classic." | Mode is unsupported. | Use `drop-head`/`reject-publish` and valid quorum DLX strategies. |
+| "Queue limits are strictly enforced on quorum." | In-flight overshoot occurs under `reject-publish`. | Keep capacity headroom and producer backpressure. |
+| "Having a DLX guarantees zero lost messages." | Dead-letter forwarding has limits and target dependencies. | Verify DLX/bindings, target availability, at-least-once quorum where needed. |
+| "Just edit `x-max-length` in code and redeclare." | Mismatched queue arguments fail redeclaration. | Use policies or controlled migration; handle 406. |
+| "My regular policy overrides everything." | Operator policies/client args and per-key precedence exist. | Inspect effective arguments/policies/operator policies. |
+| "Raising consumer prefetch enlarges queue limits." | Prefetch bounds Unacked, not Ready capacity. | Size concurrency and queue limits independently. |
+| "Quorum Ready is low so it can't be full." | Delayed retries/dead-letter pending also count. | Check retained/delayed metrics and DLX health. |
+| "Empty queue means all events succeeded." | Could be dropped/TTL/early ACK/outbox pending. | Reconcile business DB, outbox, and DLQ. |
+| "Retries should generate a fresh UUID." | Breaks deduplication after partial routing success. | Keep stable event ID + consumer inbox. |
+| "When full, just purge." | Deletes Ready data without fixing load/throughput. | Diagnose capacity, backpressure, policies; require audit and approval. |
 
-## 16. Bài tập vận dụng và tiêu chí nghiệm thu
+## 16. Practical Exercises and Acceptance Criteria
 
-### Bài tập A — Chọn chính sách phù hợp
+### Exercise A — Choosing the Right Policy
 
-Cho ba workload:
+Given three workloads:
 
-1. Nhiệt độ của cảm biến hiển thị realtime, dữ liệu cũ hết giá trị nhanh và đã có hệ lưu trữ khác.
-2. Sự kiện đơn hàng phải được Fulfillment xử lý hoặc có bằng chứng bàn giao bền vững.
-3. Công việc phân tích có thể delay và cần kiểm tra message bị reject trong một queue riêng.
+1. Live sensor temperature readings for a dashboard; old readings expire quickly and another archive stores history.
+2. Order events that Fulfillment must process or hold durably.
+3. Deferrable analytics jobs where rejected messages should be inspected in a dedicated queue.
 
-Hãy chọn overflow mode, producer confirm/retry policy, DLX và cách giám sát cho từng workload. Giải thích vì sao không chọn `drop-head` cho đơn hàng mà không có cơ chế bù.
+Select overflow mode, producer confirm/retry policy, DLX, and monitoring for each workload. Explain why `drop-head` must not be chosen for orders without compensation.
 
-**PASS:** giải thích được dữ liệu được phép drop, nguồn lưu bền vững và cách xử lý NACK/DLQ.
+**PASS:** clearly justifies expendable data rules, durable storage, and NACK/DLQ handling.
 
-### Bài tập B — Thực nghiệm cả ba mode
+### Exercise B — Testing All Three Modes
 
-1. `setup` tạo các queue lab.
-2. Chạy `demo-drop`, ghi Ready/confirm và message nào xuất hiện trong DLQ.
-3. Chạy `demo-reject`, ghi ACK/NACK và message còn ở source.
-4. Chạy `demo-reject-dlx`, ghi publisher NACK và DLQ tăng thêm.
-5. Dùng `inspect`/Management UI để đối chiếu queue type, arguments và body bytes.
-6. Sau khi ghi evidence, dùng `drain` trên queue lab để kiểm tra payload cuối.
+1. `setup` creates the lab queues.
+2. Run `demo-drop`; record Ready/confirms and which message lands in the DLQ.
+3. Run `demo-reject`; record ACK/NACK and remaining source messages.
+4. Run `demo-reject-dlx`; record publisher NACK and DLQ delta.
+5. Use `inspect`/Management UI to verify queue types, arguments, and body bytes.
+6. After capturing evidence, run `drain` on lab queues to verify final payloads.
 
-**PASS:** bảng quan sát đúng `drop-head = M2/M3`, `reject = M1/M2`, `reject-dlx = M1/M2 và M3 ở DLQ` trong điều kiện lab nêu tại mục 10.
+**PASS:** observation table matches `drop-head = M2/M3`, `reject = M1/M2`, `reject-dlx = M1/M2 and M3 in DLQ` under Section 10's preconditions.
 
-### Bài tập C — Partial routing success
+### Exercise C — Partial Routing Success
 
-1. Đảm bảo `lab.flow.010.reject.q` đang đầy.
-2. Publish `demo-multi`.
-3. Quan sát confirm NACK.
-4. Kiểm tra `lab.flow.010.other.q` có thể nhận message dù queue reject không nhận.
-5. Giải thích vì sao retry cùng event ID có thể làm OTHER nhận duplicate và consumer cần unique key.
+1. Ensure `lab.flow.010.reject.q` is full.
+2. Run `demo-multi`.
+3. Observe confirm NACK.
+4. Verify `lab.flow.010.other.q` still received the message despite `reject` rejecting it.
+5. Explain why retrying with the same event ID sends a duplicate to `OTHER` and why consumers need unique keys.
 
-**PASS:** không suy NACK toàn publish nghĩa mọi queue đều không có message.
+**PASS:** never infers from a publish NACK that zero queues received the message.
 
-### Bài tập D — Thay policy bằng giới hạn bytes
+### Exercise D — Policy-Based Byte Limits
 
-Trên một **queue lab khác**, đặt:
+On a **separate lab queue**, apply:
 
 ```bash
 rabbitmqctl set_policy -p / lab-flow-010-payload-budget \
@@ -1470,37 +1470,37 @@ rabbitmqctl set_policy -p / lab-flow-010-payload-budget \
   --apply-to queues
 ```
 
-Publish các body có kích thước khác nhau; ghi `message_bytes_ready` và mốc bắt đầu reject. Giải thích tại sao body bytes không phải disk bytes và tại sao một message lớn có thể làm queue đầy dù số message thấp.
+Publish varying body sizes; record `message_bytes_ready` and when rejections begin. Explain why body bytes differ from disk bytes and how a single huge message fills the queue despite a low message count.
 
-**PASS:** đo body bytes, policy hiệu lực, không dựa vào số message đơn thuần.
+**PASS:** measures body bytes and effective policies rather than relying on message counts alone.
 
-### Bài tập E — Quorum queue khác classic ra sao?
+### Exercise E — How Do Quorum Queues Differ from Classic?
 
-1. Liệt kê overflow mode được quorum queue hỗ trợ.
-2. Giải thích vì sao `reject-publish-dlx` không dùng được cho quorum.
-3. Tại sao `reject-publish` trên quorum có thể overshoot một ít?
-4. Nêu các message delayed/at-least-once DLX pending có thể ảnh hưởng quota.
-5. Mô tả rủi ro khi đổi quorum dead-letter strategy lúc còn message chờ transfer.
+1. List overflow modes supported by quorum queues.
+2. Explain why `reject-publish-dlx` cannot be used on quorum.
+3. Why can quorum `reject-publish` overshoot briefly?
+4. Name delayed/at-least-once DLX pending messages that count toward quotas.
+5. Describe the risk of changing quorum dead-letter strategy while messages await transfer.
 
-**PASS:** không áp classic semantics một cách máy móc cho quorum.
+**PASS:** avoids blindly applying classic semantics to quorum queues.
 
-### Bài tập F — Capacity + SLA
+### Exercise F — Capacity + SLA
 
-Cho một service có các đợt publish vượt consumer throughput, kích thước payload có outliers và DLQ cần retention. Thiết kế bảng quyết định gồm:
+For a service with publish bursts exceeding consumer throughput, outlier payload sizes, and DLQ retention needs, build a decision table covering:
 
-- Max-length và max-length-bytes từ workload measurements.
+- `max-length` and `max-length-bytes` derived from workload measurements.
 - Queue type, overflow, DLX, publisher confirms/returns.
 - Producer max outstanding + retry backoff.
-- Consumer prefetch/concurrency và transaction throughput.
-- Alert theo ngưỡng, oldest age, NACK, DLQ depth và outbox backlog.
-- Kế hoạch ứng phó khi broker node/quorum leader thay đổi.
+- Consumer prefetch/concurrency and transaction throughput.
+- Threshold alerts, oldest age, NACKs, DLQ depth, and outbox backlog.
+- Incident plan when broker nodes/quorum leaders change.
 
-**PASS:** không giới hạn chỉ bằng một con số Ready mà bỏ qua độ trễ nghiệp vụ và kênh retry.
+**PASS:** does not cap solely by a single Ready number while ignoring business latency and retry paths.
 
-### Mẫu biên bản lab
+### Lab Report Template
 
 ```text
-Ngày giờ:
+Date/time:
 RabbitMQ version / node / vhost:
 Queue type:
 Queue name:
@@ -1510,74 +1510,68 @@ Effective max-length:
 Effective max-length-bytes:
 Effective overflow:
 DLX + target queue:
-Trước publish: Ready=..., Unacked=..., Total=..., bodyBytesReady=...
-Message ID / sequence đã publish:
-Publisher confirm từng publish:
-basic.return nếu có:
-Sau publish: Ready=..., Unacked=..., Total=..., bodyBytesReady=...
-Source giữ message nào:
-DLQ tăng thêm bao nhiêu, message nào:
-Có partial routing success?:
-Consumer có thể duplicate?:
-Mục tiêu business SLA:
-Nguồn dữ liệu bền vững cho retry:
-Bằng chứng UI/CLI/API/log:
-Kết luận PASS/FAIL:
+Pre-publish: Ready=..., Unacked=..., Total=..., bodyBytesReady=...
+Published message IDs / sequences:
+Publisher confirm per publish:
+basic.return if any:
+Post-publish: Ready=..., Unacked=..., Total=..., bodyBytesReady=...
+Messages remaining in source:
+DLQ delta and message IDs:
+Partial routing success observed?:
+Consumer duplicate risk?:
+Target business SLA:
+Durable source for retries:
+UI/CLI/API/log evidence:
+Result PASS/FAIL:
 ```
 
-## 17. Tự kiểm tra kiến thức
+## 17. Knowledge Check
 
-1. `max-length` và `max-length-bytes` giới hạn hai đại lượng gì?
-2. `max-length-bytes` có tính AMQP properties và mọi disk overhead không?
-3. Nếu đặt cả hai giới hạn, cái nào kích hoạt overflow?
-4. Classic queue tính Unacked vào max-length không?
-5. Quorum queue có tính delayed retry và retained at-least-once dead-letter messages không?
-6. Overflow mặc định khi queue đã có length limit nhưng chưa chọn mode là gì?
-7. Với drop-head max-length=2, gửi M1/M2/M3, message nào còn lại nếu queue không có consumer?
-8. Tại sao publisher có thể nhận ACK cho M1 dù sau đó M1 bị drop-head evict?
-9. Khi reject-publish, publisher có thể nhận tín hiệu nào nếu confirms được bật?
-10. Nếu producer bỏ qua NACK, nguy cơ nào xuất hiện?
-11. `reject-publish` có tự chuyển message bị từ chối sang DLX không?
-12. `reject-publish-dlx` khác `reject-publish` ở đâu?
-13. Quorum queue có hỗ trợ `reject-publish-dlx` không?
-14. Vì sao quorum `reject-publish` có thể vượt limit trong thời gian ngắn?
-15. Khi một publish route tới hai queue và một queue đầy, publisher có thể NACK trong khi queue kia vẫn nhận không?
-16. Vì sao consumer cần idempotency khi publisher retry sau partial routing success?
-17. `basic.return(NO_ROUTE)` khác confirm NACK do overflow thế nào?
-18. Missing exchange thường gây lỗi gì?
-19. Tại sao policy được khuyến nghị hơn hardcoded x-arguments khi vận hành?
-20. Operator policy có thể đặt giới hạn bảo vệ tài nguyên không?
-21. Với cả operator policy, regular policy và x-arguments, có thể đoán hiệu lực chỉ từ một trường không?
-22. Vì sao giảm max-length trên queue đang có backlog có rủi ro?
-23. Prefetch quản lý Ready hay Unacked?
-24. Queue Total=0 có đủ chứng minh nghiệp vụ đã hoàn tất không?
-25. Khi có DLX, có thể khẳng định mọi message bị loại đều luôn tới DLQ không?
-26. Quorum at-least-once dead-lettering yêu cầu overflow mode nào?
-27. Publisher confirm timeout có nghĩa message chắc chắn bị mất không?
-28. Có nên tạo `eventId` mới cho mỗi lần retry cùng event không?
-29. Những metric nào giúp cảnh báo trước khi queue đầy?
-30. Với event thanh toán không được mất, `drop-head` có phải lựa chọn mặc định an toàn không?
+1. What two quantities do `max-length` and `max-length-bytes` limit?
+2. Does `max-length-bytes` include AMQP properties and all disk overhead?
+3. If both limits are set, which triggers overflow?
+4. Do classic queues count Unacked toward `max-length`?
+5. Do quorum queues count delayed retries and retained at-least-once dead-letter messages?
+6. What is the default overflow mode when a queue has a length limit without an explicit mode?
+7. With `drop-head`, `max-length=2`, sending M1/M2/M3 with no consumers, which remain?
+8. Why can the publisher get ACK for M1 even though `drop-head` later evicts M1?
+9. Under `reject-publish`, what signal can the publisher receive if confirms are enabled?
+10. What risk arises if producers ignore NACKs?
+11. Does `reject-publish` automatically forward rejected messages to a DLX?
+12. How does `reject-publish-dlx` differ from `reject-publish`?
+13. Do quorum queues support `reject-publish-dlx`?
+14. Why can quorum `reject-publish` briefly overshoot its limit?
+15. When a publish routes to two queues and one is full, can the publisher get NACK while the other queue still receives it?
+16. Why do consumers need idempotency when publishers retry after partial routing success?
+17. How does `basic.return(NO_ROUTE)` differ from an overflow confirm NACK?
+18. What error does a missing exchange typically cause?
+19. Why are policies operationally preferred over hardcoded x-arguments?
+20. Can operator policies enforce resource-protection limits?
+21. With operator policy, regular policy, and x-arguments all present, can you guess effective settings from one field alone?
+22. Why is lowering `max-length` on a queue with existing backlog risky?
+23. Does prefetch manage Ready or Unacked?
+24. Is `Total=0` proof all business work finished?
+25. If a DLX exists, is every evicted/rejected message guaranteed to reach the DLQ?
+26. Which overflow mode does quorum at-least-once dead-lettering require?
+27. Does a publisher confirm timeout mean the message was definitely lost?
+28. Should retries generate a fresh `eventId` each time?
+29. Which metrics warn before a queue fills?
+30. For critical payment events, is `drop-head` a safe default?
 
-**Đáp án gợi ý:** (1) Số message và tổng body bytes. (2) Không. (3) Giới hạn chạm trước. (4) Không; Ready là phần chính được tính. (5) Có. (6) `drop-head`. (7) M2/M3. (8) Confirm xác nhận publish, không hứa retention vô hạn. (9) Publisher confirm NACK. (10) Mất event mới nếu không có durable retry. (11) Không. (12) Cố dead-letter message bị reject. (13) Không. (14) Message in-flight khi publisher channels được thông báo. (15) Có. (16) Queue còn chỗ có thể nhận bản thứ hai. (17) No-route khác queue full/reject. (18) Channel `404 NOT_FOUND`. (19) Dễ thay đổi mà không redeclare. (20) Có. (21) Không, precedence theo loại key/queue type. (22) Có thể làm evict/drop dữ liệu cũ. (23) Unacked in-flight. (24) Không. (25) Không, DLX transfer cũng có thể lỗi. (26) `reject-publish` cùng cấu hình khác thích hợp. (27) Không, UNKNOWN. (28) Không, giữ ID ổn định. (29) Ready ratio, body bytes ratio, rates, pending age, NACK, DLQ, outbox. (30) Không, cần chính sách giữ dữ liệu và retry idempotent.
+**Suggested answers:** (1) Message count and total body bytes. (2) No. (3) Whichever hits first. (4) No; Ready is primarily counted. (5) Yes. (6) `drop-head`. (7) M2/M3. (8) Confirms confirm publishing, not infinite retention. (9) Publisher confirm NACK. (10) Losing new events without durable retries. (11) No. (12) Attempts to dead-letter rejected messages. (13) No. (14) Messages in-flight when publisher channels are notified. (15) Yes. (16) Open queues can receive a second copy. (17) No-route differs from full/rejecting queue. (18) Channel `404 NOT_FOUND`. (19) Easily changed without redeclaring. (20) Yes. (21) No; precedence varies by key/queue type. (22) Can evict/drop existing data. (23) In-flight Unacked. (24) No. (25) No, DLX forwarding can fail too. (26) `reject-publish` plus other compatible config. (27) No, `UNKNOWN`. (28) No, keep stable ID. (29) Ready ratio, body-bytes ratio, rates, pending age, NACKs, DLQ, outbox. (30) No; use data-preserving policies and idempotent retries.
 
-## 18. Tài liệu tham khảo
+## 18. References
 
-- [RabbitMQ — Queue Length Limit](https://www.rabbitmq.com/docs/maxlength) — `max-length`, `max-length-bytes`, Ready, ba overflow modes, quorum caveats và ví dụ policy/x-arguments.
-- [RabbitMQ — Policies](https://www.rabbitmq.com/docs/policies) — regular/operator policies, precedence, điều kiện áp dụng theo queue type.
-- [RabbitMQ — Quorum Queues](https://www.rabbitmq.com/docs/quorum-queues) — `reject-publish` overshoot, không hỗ trợ `reject-publish-dlx`, at-least-once dead-lettering, delivery limit.
-- [RabbitMQ — Dead Letter Exchanges](https://www.rabbitmq.com/docs/dlx) — overflow/TTL/reject dead-letter, DLX configuration và giới hạn độ tin cậy.
-- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms) — publisher ACK/NACK, consumer ACK/NACK và semantics xác nhận.
-- [RabbitMQ — Monitoring](https://www.rabbitmq.com/docs/monitoring) — queue metrics, node/connection state, resource alarms.
-- [RabbitMQ — Memory and Disk Alarms](https://www.rabbitmq.com/docs/alarms) — broker-wide memory/disk alarms và block publisher.
-- [RabbitMQ — Java Client API Guide](https://www.rabbitmq.com/client-libraries/java-api-guide) — queue declare, confirms, returns và consumer APIs.
-- [RabbitMQ — Consumer Prefetch](https://www.rabbitmq.com/docs/consumer-prefetch) — số delivery Unacked được giao cho consumer.
-- [Spring AMQP Reference](https://docs.spring.io/spring-amqp/reference/) — `RabbitTemplate`, `CorrelationData`, confirms/returns và queue declaration.
-- [Microservices.io — Transactional Outbox](https://microservices.io/patterns/data/transactional-outbox) — durable producer retry khi broker chưa xác nhận.
+- [RabbitMQ — Queue Length Limit](https://www.rabbitmq.com/docs/maxlength) — `max-length`, `max-length-bytes`, Ready, three overflow modes, quorum caveats, and policy/x-argument examples.
+- [RabbitMQ — Policies](https://www.rabbitmq.com/docs/policies) — regular/operator policies, precedence, queue-type rules.
+- [RabbitMQ — Quorum Queues](https://www.rabbitmq.com/docs/quorum-queues) — `reject-publish` overshoot, lack of `reject-publish-dlx`, at-least-once dead-lettering, delivery limit.
+- [RabbitMQ — Dead Letter Exchanges](https://www.rabbitmq.com/docs/dlx) — overflow/TTL/reject dead-lettering, DLX config, and reliability bounds.
+- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms) — publisher ACK/NACK, consumer ACK/NACK, confirmation semantics.
+- [RabbitMQ — Monitoring](https://www.rabbitmq.com/docs/monitoring) — queue metrics, node/connection states, resource alarms.
+- [RabbitMQ — Memory and Disk Alarms](https://www.rabbitmq.com/docs/alarms) — cluster-wide memory/disk alarms and blocking publishers.
+- [RabbitMQ — Java Client API Guide](https://www.rabbitmq.com/client-libraries/java-api-guide) — queue declarations, confirms, returns, consumer APIs.
+- [RabbitMQ — Consumer Prefetch](https://www.rabbitmq.com/docs/consumer-prefetch) — Unacked deliveries issued to consumers.
+- [Spring AMQP Reference](https://docs.spring.io/spring-amqp/reference/) — `RabbitTemplate`, `CorrelationData`, confirms/returns, queue declarations.
+- [Microservices.io — Transactional Outbox](https://microservices.io/patterns/data/transactional-outbox) — durable producer retries when broker confirmation is missing.
 
-> **Ghi nhớ:** **max-length/max-length-bytes** bảo vệ backlog của một queue, còn **overflow policy** quyết định mất dữ liệu nào hoặc ai phải retry. `drop-head` ưu tiên dữ liệu mới, `reject-publish` bảo vệ backlog cũ và yêu cầu producer xử lý NACK, `reject-publish-dlx` còn dead-letter message mới bị reject nhưng **không hỗ trợ trên quorum**. Kết hợp với **publisher confirms, transactional outbox, consumer idempotency, DLQ, prefetch và backpressure**; không dùng một queue limit để thay thế thiết kế độ tin cậy end-to-end.
-
-
-
-
-
-
+> **Takeaway:** **`max-length`/`max-length-bytes` protect a queue's backlog, while `overflow policy` decides which data drops or who must retry.** `drop-head` favors fresh data, `reject-publish` protects existing backlog and requires producers to handle NACKs, and `reject-publish-dlx` also dead-letters rejected new messages yet **is unsupported on quorum queues**. Combine with **publisher confirms, transactional outboxes, consumer idempotency, DLQs, prefetch, and backpressure**; never treat one queue limit as a substitute for end-to-end reliability engineering.

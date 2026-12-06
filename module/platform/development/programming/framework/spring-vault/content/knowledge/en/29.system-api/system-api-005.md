@@ -1,95 +1,95 @@
-# Liệt kê và cấu hình auth mount trong Vault System API
+# Listing and Configuring Auth Mounts in the Vault System API
 
-Trong chương **API hệ thống**, chúng ta tìm hiểu cách kiểm tra và quản lý các *authentication methods* (phương thức xác thực) đã được bật trong HashiCorp Vault. Một ứng dụng Java dùng **Spring Vault** thường đăng nhập bằng AppRole, Kubernetes, AWS IAM hoặc cơ chế workload khác trước khi đọc KV secrets, dùng Transit encryption hay gọi PKI. Để những lượt đăng nhập đó hoạt động, **người vận hành** cần biết auth method được mount ở đâu, đang dùng loại nào, được cấu hình giới hạn token ra sao và chính sách nào cho phép thao tác.
+In the **System API** chapter, we examine how to inspect and manage enabled *authentication methods* in HashiCorp Vault. A Java application using **Spring Vault** typically authenticates via AppRole, Kubernetes, AWS IAM, or another workload mechanism before reading KV secrets, using Transit encryption, or calling PKI. For those logins to work, **operators** need to know where each auth method is mounted, which type it uses, how token bounds are configured, and which policies authorize changes.
 
-Bài này đi sâu vào hai nhóm công việc:
+This lesson dives into two task groups:
 
-1. **Liệt kê/kiểm tra auth mount**: lấy danh sách method, nhận diện `path`, `type`, `accessor` và cấu hình hiện hành.
-2. **Cấu hình auth mount**: bật method ở đường dẫn mong muốn, tune TTL/hiển thị, xác minh kết quả và xử lý thay đổi an toàn.
+1. **Listing/inspecting auth mounts**: retrieving the method list, identifying `path`, `type`, `accessor`, and current settings.
+2. **Configuring auth mounts**: enabling a method at a desired path, tuning TTL/visibility, verifying the outcome, and handling changes safely.
 
-Ví dụ xuyên suốt sử dụng auth method **AppRole** có mount path `approle-ci/` để các workload CI/CD xác thực. Các ví dụ khác như Kubernetes cũng tuân cùng hợp đồng `sys/auth` nhưng có API cấu hình riêng. Phần thực hành quản trị phải được chạy bằng danh tính có **quyền quản trị tách biệt** với token mà ứng dụng sử dụng hằng ngày.
+The running example uses the **AppRole** auth method mounted at `approle-ci/` for CI/CD workload authentication. Other methods such as Kubernetes follow the same `sys/auth` contract while having their own backend configuration APIs. Administrative hands-on steps must be executed using an identity with **administrative privileges separated** from the token used daily by applications.
 
-## 1. Phân biệt auth method, auth mount và secrets engine
+## 1. Distinguishing Auth Method, Auth Mount, and Secrets Engine
 
-Vault có nhiều phương thức xác thực: `token`, `approle`, `kubernetes`, `userpass`, `oidc` và một số phương thức khác. **Auth method** là loại backend thực hiện kiểm chứng danh tính; **auth mount** là một instance của backend được bật tại một đường dẫn cụ thể. Các mount đều có tiền tố `auth/` khi dùng để đăng nhập.
+Vault supports many authentication methods: `token`, `approle`, `kubernetes`, `userpass`, `oidc`, and others. An **auth method** is the backend type that verifies identities; an **auth mount** is an instance of that backend enabled at a specific path. All mounts carry the `auth/` prefix when used for login.
 
-Ví dụ, tổ chức muốn tách hai môi trường:
+For example, suppose an organization separates two environments:
 
-| Loại backend | Mount path trong kết quả `sys/auth` | API đăng nhập (ví dụ) | Mục đích |
+| Backend Type | Mount Path in `sys/auth` Output | Login API (Example) | Purpose |
 | --- | --- | --- | --- |
-| `approle` | `approle-ci/` | `auth/approle-ci/login` | Workload CI/CD |
-| `approle` | `approle-batch/` | `auth/approle-batch/login` | Batch job |
-| `kubernetes` | `k8s-prod/` | `auth/k8s-prod/login` | Pod sản xuất |
-| `token` | `token/` | `auth/token/lookup-self` và các API token | Xử lý token nền tảng |
+| `approle` | `approle-ci/` | `auth/approle-ci/login` | CI/CD workloads |
+| `approle` | `approle-batch/` | `auth/approle-batch/login` | Batch jobs |
+| `kubernetes` | `k8s-prod/` | `auth/k8s-prod/login` | Production Pods |
+| `token` | `token/` | `auth/token/lookup-self` and token APIs | Foundational token operations |
 
-Hai auth mount cùng `type=approle` **không tự động chia sẻ role, cấu hình và policy**: `auth/approle-ci/role/orders` và `auth/approle-batch/role/orders` thuộc hai backend khác nhau.
+Two auth mounts sharing `type=approle` **do not automatically share roles, settings, or policies**: `auth/approle-ci/role/orders` and `auth/approle-batch/role/orders` belong to two distinct backends.
 
-Điểm phân biệt quan trọng:
+Key distinctions:
 
-- `sys/auth` quản lý **đăng ký và cấu hình chung của auth mount**: liệt kê, bật, tắt, đọc metadata và tune.
-- `auth/<mount>/...` là API **nghiệp vụ bên trong auth method**, ví dụ `auth/approle-ci/role/orders` và `auth/approle-ci/login`.
-- `sys/mounts` dùng để quản lý **secrets engine** (KV, Transit, PKI...). Không bật auth method bằng `vault secrets enable`.
-- `sys/mounts/auth/<mount>` và `sys/mounts/auth/<mount>/tune` là các đường dẫn hệ thống bổ sung để xem/tune auth mount ở những phiên bản Vault hỗ trợ; chính sách của các đường dẫn này không tự động dùng chung với `sys/auth/...`.
+- `sys/auth` manages **registration and general mount configuration**: listing, enabling, disabling, reading metadata, and tuning.
+- `auth/<mount>/...` is the **business API inside the auth method**, such as `auth/approle-ci/role/orders` and `auth/approle-ci/login`.
+- `sys/mounts` manages **secrets engines** (KV, Transit, PKI...). Never enable an auth method with `vault secrets enable`.
+- `sys/mounts/auth/<mount>` and `sys/mounts/auth/<mount>/tune` are additional system paths to inspect/tune auth mounts in supporting Vault versions; policies on those paths are not automatically shared with `sys/auth/...`.
 
-Đừng nhầm thao tác “bật AppRole” với “tạo AppRole role”. Sau khi bật mount `approle-ci/`, chưa có role `orders`, chính sách token, hoặc thông tin đăng nhập phù hợp. Phải thực hiện cấu hình backend và cấp policy riêng theo nhu cầu.
+Do not confuse "enabling AppRole" with "creating an AppRole role". After enabling `approle-ci/`, no `orders` role, token policy, or login credentials exist yet. You must configure the backend and assign policies separately as needed.
 
-## 2. Sơ đồ luồng vận hành
+## 2. Operational Flow Diagram
 
 ~~~mermaid
 flowchart TD
-    A[Người vận hành lấy inventory từ sys/auth] --> B{Mount approle-ci đã tồn tại?}
-    B -- Chưa --> C[Bật type approle tại path approle-ci]
-    B -- Có --> D{Type có đúng approle?}
-    D -- Sai --> E[Dừng: path đang bị backend khác sử dụng]
-    D -- Đúng --> F[Đọc mount config và tune]
+    A[Operator retrieves inventory from sys/auth] --> B{Does mount approle-ci exist?}
+    B -- No --> C[Enable type approle at path approle-ci]
+    B -- Yes --> D{Is type approle?}
+    D -- No --> E[Stop: path is occupied by another backend]
+    D -- Yes --> F[Read mount config and tune]
     C --> F
-    F --> G[Cấu hình TTL và mô tả theo chính sách]
-    G --> H[Đọc lại sys/auth và tune]
-    H --> I[Cấu hình AppRole role và policy riêng]
-    I --> J[Thử login bằng workload test]
-    J --> K[Đo token TTL và quyền thực tế]
+    F --> G[Configure TTL and description per policy]
+    G --> H[Read back sys/auth and tune]
+    H --> I[Configure AppRole role and dedicated policy]
+    I --> J[Test login with a test workload]
+    J --> K[Verify token TTL and effective permissions]
 ~~~
 
-Khi hệ thống đã hoạt động, không nên gọi `enable` hoặc `tune` tự động trong quá trình khởi động mọi replica Spring Boot. Đây là thay đổi **control plane** có thể ảnh hưởng nhiều workload, nên quản lý qua công cụ triển khai, quy trình phê duyệt và danh tính operator riêng. Ứng dụng business chỉ dùng phương thức đăng nhập đã được provision.
+Once a system is running, do not automatically invoke `enable` or `tune` during startup of every Spring Boot replica. These are **control plane** changes that can affect many workloads and should be managed through deployment tooling, approval workflows, and a separate operator identity. Business applications simply use the already-provisioned login method.
 
-## 3. Bảng hợp đồng HTTP API `sys/auth`
+## 3. `sys/auth` HTTP API Contract Table
 
-Các đường dẫn dưới đây nằm dưới tiền tố `/v1/` trong HTTP API:
+The paths below sit under the `/v1/` prefix in the HTTP API:
 
-| Nhiệm vụ | HTTP method | Đường dẫn | Quyền ACL chính |
+| Task | HTTP method | Path | Primary ACL Permissions |
 | --- | --- | --- | --- |
-| Liệt kê auth mount | `GET` | `/v1/sys/auth` | `read` trên `sys/auth` |
-| Bật auth mount | `POST` | `/v1/sys/auth/<path>` | `create/update` và `sudo` trên đường dẫn mount |
-| Đọc metadata của mount | `GET` | `/v1/sys/auth/<path>` | `read` và `sudo` |
-| Đọc cấu hình tune | `GET` | `/v1/sys/auth/<path>/tune` | `read` và `sudo` |
-| Thay cấu hình tune | `POST` | `/v1/sys/auth/<path>/tune` | `update` và `sudo` |
-| Tắt auth mount | `DELETE` | `/v1/sys/auth/<path>` | `delete` và `sudo` |
+| List auth mounts | `GET` | `/v1/sys/auth` | `read` on `sys/auth` |
+| Enable auth mount | `POST` | `/v1/sys/auth/<path>` | `create/update` and `sudo` on the mount path |
+| Read mount metadata | `GET` | `/v1/sys/auth/<path>` | `read` and `sudo` |
+| Read tune config | `GET` | `/v1/sys/auth/<path>/tune` | `read` and `sudo` |
+| Update tune config | `POST` | `/v1/sys/auth/<path>/tune` | `update` and `sudo` |
+| Disable auth mount | `DELETE` | `/v1/sys/auth/<path>` | `delete` and `sudo` |
 
-**`sudo` trong Vault ACL không phải câu lệnh `sudo` của hệ điều hành.** Đây là capability bổ sung được yêu cầu trên các endpoint *root-protected*. Một token chỉ có `update` nhưng không có `sudo` sẽ bị từ chối khi tune hoặc bật auth mount.
+**`sudo` in Vault ACLs is not the operating system `sudo` command.** It is an additional capability required on *root-protected* endpoints. A token with `update` but without `sudo` will be denied when tuning or enabling an auth mount.
 
-Đường dẫn `<path>` là tên mount **không gồm `auth/`**. Ví dụ mount dùng để đăng nhập là `auth/approle-ci/login` thì quản lý bằng `sys/auth/approle-ci`. Tên auth mount không phải tên method: `approle-ci` là `path`; `approle` là `type`.
+`<path>` is the mount name **without `auth/`**. For example, a mount whose login path is `auth/approle-ci/login` is managed at `sys/auth/approle-ci`. The mount name is not the method type: `approle-ci` is `path`; `approle` is `type`.
 
-### 3.1. Liệt kê mount: `GET /sys/auth`
+### 3.1. Listing Mounts: `GET /sys/auth`
 
 ~~~bash
-# Chạy bằng token operator có quyền xem inventory.
+# Run with an operator token authorized to read inventory.
 vault auth list
 
-# Có thêm accessor và cấu hình mount.
+# Includes accessor and mount configuration.
 vault auth list -detailed
 
-# Trả về JSON, thuận tiện cho automation.
+# Outputs JSON, convenient for automation.
 vault auth list -format=json
 
-# Tương đương dùng System HTTP API.
+# Equivalent using the System HTTP API.
 curl --fail-with-body --silent --show-error \
   --header "X-Vault-Token: $VAULT_TOKEN" \
   "$VAULT_ADDR/v1/sys/auth"
 ~~~
 
-Để tránh ghi token vào lịch sử terminal, ví dụ trên giả định `VAULT_TOKEN` đã được cấp qua môi trường bí mật phù hợp; trong môi trường thật cần ngăn việc log giá trị header. Chỉ dùng HTTPS/TLS tới Vault production.
+To avoid recording tokens in shell history, this example assumes `VAULT_TOKEN` is supplied via an appropriate secret environment mechanism; in real environments, prevent header values from being logged. Always use HTTPS/TLS to production Vault.
 
-Response từ `GET /v1/sys/auth` có `data` là map, các khóa là **mount path có dấu `/` cuối**:
+The response from `GET /v1/sys/auth` has `data` as a map whose keys are **mount paths with a trailing `/`**:
 
 ~~~json
 {
@@ -103,47 +103,47 @@ Response từ `GET /v1/sys/auth` có `data` là map, các khóa là **mount path
     "approle-ci/": {
       "type": "approle",
       "accessor": "auth_approle_example",
-      "description": "AppRole cho CI workloads",
+      "description": "AppRole for CI workloads",
       "config": { "default_lease_ttl": 1800, "max_lease_ttl": 7200 }
     }
   }
 }
 ~~~
 
-JSON trên chỉ minh họa các trường quan trọng, không phải phản hồi đầy đủ; `accessor` là giá trị động do Vault phát sinh, không đoán theo tên. Một response thực còn có `request_id`, thông tin plugin, `local`, `seal_wrap`, `options` và các trường khác tùy phiên bản.
+This JSON illustrates only key fields, not a full response; `accessor` is dynamically generated by Vault and must not be guessed by name. A real response also includes `request_id`, plugin info, `local`, `seal_wrap`, `options`, and other version-dependent fields.
 
-| Field | Diễn giải | Cách sử dụng |
+| Field | Interpretation | How to Use |
 | --- | --- | --- |
-| Khóa `approle-ci/` | Đường dẫn mount hiện hành | Dùng để xác định endpoint login/role chính xác |
-| `type` | Loại backend (`approle`, `kubernetes`...) | Kiểm tra mount có đúng loại dự kiến |
-| `accessor` | Định danh mount do Vault tạo | Dùng trong identity alias/đối chiếu kiểm toán; không gán cố định |
-| `description` | Nhãn phục vụ vận hành | Nên mô tả workload/nhóm dùng mount |
-| `config.default_lease_ttl` | TTL mặc định cấp bởi mount, dạng giây trong response | Kiểm tra so với yêu cầu quản lý token |
-| `config.max_lease_ttl` | TTL tối đa của mount theo cấu hình | Đối chiếu với giới hạn cluster và role |
-| `config.token_type` | Kiểu token mặc định/ép kiểu theo mount | Cần hiểu khác biệt service token, batch token |
-| `local`, `seal_wrap`, `options` | Thuộc tính hệ thống hoặc tùy chọn plugin | So sánh cấu hình theo hạ tầng đang dùng |
+| Key `approle-ci/` | Active mount path | Used to determine exact login/role endpoints |
+| `type` | Backend type (`approle`, `kubernetes`...) | Verify the mount is the expected type |
+| `accessor` | Vault-generated mount identifier | Used in identity aliases/audit correlation; do not hardcode |
+| `description` | Operational label | Should describe the workload/team using the mount |
+| `config.default_lease_ttl` | Default TTL issued by the mount, in seconds in response | Check against token management requirements |
+| `config.max_lease_ttl` | Configured max TTL of the mount | Cross-check with cluster and role limits |
+| `config.token_type` | Default/enforced service or batch token type | Understand differences between service tokens and batch tokens |
+| `local`, `seal_wrap`, `options` | System flags or plugin options | Compare against underlying infrastructure settings |
 
-Khi một giá trị TTL bằng `0`, thường có nghĩa mount **kế thừa** cấu hình mặc định có liên quan; đó không phải chỉ báo token sẽ sống vĩnh viễn. Hãy đọc TTL của token được cấp thực tế để hiểu giới hạn cuối cùng.
+When a TTL value is `0`, it usually means the mount **inherits** the relevant default configuration; it does not mean tokens live forever. Inspect the TTL of an actually issued token to confirm the effective limit.
 
-Đừng dùng `LIST /sys/auth` chỉ vì tên công việc là “liệt kê”. API chính thức của inventory sử dụng **HTTP GET**, tương ứng capability `read`. `VaultOperations.list(...)` chuyên phục vụ những endpoint hỗ trợ HTTP LIST nên không phải lựa chọn phù hợp ở đây.
+Do not use `LIST /sys/auth` just because the task is called "listing". The official inventory API uses **HTTP GET**, corresponding to the `read` capability. `VaultOperations.list(...)` is meant for endpoints that support HTTP LIST, so it is not appropriate here.
 
-### 3.2. Bật mount: `POST /sys/auth/<path>`
+### 3.2. Enabling a Mount: `POST /sys/auth/<path>`
 
-Ví dụ bật thêm một mount AppRole:
+Example enabling an additional AppRole mount:
 
 ~~~bash
-# Thực hiện ở môi trường kiểm thử hoặc qua workflow quản trị đã duyệt.
+# Execute in a test environment or via an approved admin workflow.
 vault auth enable \
   -path=approle-ci \
-  -description="AppRole cho CI workloads" \
+  -description="AppRole for CI workloads" \
   approle
 
 vault auth list -detailed
 ~~~
 
-Lệnh này làm cho AppRole được truy cập dưới `auth/approle-ci/...`. Nếu mount path đã tồn tại, Vault trả lỗi; không tự xóa mount cũ để bật lại. Tên path cần được quản lý như một cấu hình ổn định vì client có thể đang dùng nó để login.
+This makes AppRole accessible under `auth/approle-ci/...`. If the mount path already exists, Vault returns an error; never delete an old mount just to re-enable it. Treat path names as stable configuration because clients may actively use them to log in.
 
-HTTP body tương ứng có thể là:
+The corresponding HTTP body can look like:
 
 ~~~http
 POST /v1/sys/auth/approle-ci
@@ -151,7 +151,7 @@ Content-Type: application/json
 
 {
   "type": "approle",
-  "description": "AppRole cho CI workloads",
+  "description": "AppRole for CI workloads",
   "config": {
     "default_lease_ttl": "30m",
     "max_lease_ttl": "2h",
@@ -160,26 +160,26 @@ Content-Type: application/json
 }
 ~~~
 
-`type` xác định plugin auth thực tế; `path` nằm trong URL. `config` là cấu hình **toàn mount**, chưa bao gồm các trường riêng của AppRole role như `role_id`, `secret_id`, `token_policies`. Nếu muốn sửa TTL sau khi mount đã tồn tại, dùng endpoint `/tune`.
+`type` identifies the actual auth plugin; `path` is in the URL. `config` is **mount-wide** configuration and does not include AppRole-role-specific fields like `role_id`, `secret_id`, or `token_policies`. To modify TTL after the mount already exists, use the `/tune` endpoint.
 
-### 3.3. Đọc và cập nhật tune của mount
+### 3.3. Reading and Updating Mount Tuning
 
 ~~~bash
-# Đọc tham số tune hiện hành.
+# Read current tune parameters.
 vault read sys/auth/approle-ci/tune
 
-# Cập nhật qua CLI, với giá trị duration dễ đọc.
+# Update via CLI with human-readable durations.
 vault auth tune \
   -default-lease-ttl=30m \
   -max-lease-ttl=2h \
-  -description="AppRole cho CI workloads" \
+  -description="AppRole for CI workloads" \
   approle-ci/
 
-# Đọc lại để xác minh trạng thái.
+# Read back to verify state.
 vault read sys/auth/approle-ci/tune
 ~~~
 
-Ví dụ HTTP tương đương khi muốn đặt TTL theo **số giây**:
+Equivalent HTTP example setting TTLs in **seconds**:
 
 ~~~http
 POST /v1/sys/auth/approle-ci/tune
@@ -188,90 +188,90 @@ Content-Type: application/json
 {
   "default_lease_ttl": 1800,
   "max_lease_ttl": 7200,
-  "description": "AppRole cho CI workloads"
+  "description": "AppRole for CI workloads"
 }
 ~~~
 
-Những tham số tune thường gặp:
+Common tune parameters:
 
-| Tham số | Ý nghĩa | Rủi ro nếu cấu hình sai |
+| Parameter | Meaning | Risk If Misconfigured |
 | --- | --- | --- |
-| `default_lease_ttl` | TTL mặc định cho token do mount cấp | Quá dài tăng thời gian sử dụng token bị lộ; quá ngắn gây lỗi gia hạn |
-| `max_lease_ttl` | Giới hạn TTL của mount | Workload chạy lâu có thể bị ngắt khi token hết khả năng renew |
-| `token_type` | Mặc định/ép kiểu service hoặc batch token | Batch token có thuộc tính vòng đời khác service token; không chọn tùy tiện |
-| `description` | Mô tả mount | Sai nhãn khiến vận hành nhầm mount |
-| `listing_visibility` | Hiển thị mount trong endpoint dành cho UI, ví dụ `hidden`/`unauth` | Nhầm UI visibility với kiểm soát truy cập thật |
-| `audit_non_hmac_request_keys` và `audit_non_hmac_response_keys` | Khóa được phép xuất hiện không HMAC trong audit log | Có thể làm lộ thông tin nhạy cảm nếu chọn sai |
-| `passthrough_request_headers`, `allowed_response_headers` | Header được chuyển đến/từ plugin | Rủi ro lộ header hoặc mở rộng bề mặt plugin nếu cấu hình quá rộng |
+| `default_lease_ttl` | Default TTL for tokens issued by the mount | Too long widens exposure of a leaked token; too short causes renewal errors |
+| `max_lease_ttl` | Maximum TTL cap of the mount | Long-running workloads may break when tokens exhaust renewal window |
+| `token_type` | Default/enforced service or batch token | Batch tokens have a different lifecycle than service tokens; do not pick arbitrarily |
+| `description` | Mount description | Mislabeling causes operators to target the wrong mount |
+| `listing_visibility` | Mount visibility in UI endpoints, e.g., `hidden`/`unauth` | Mistaking UI visibility for real access control |
+| `audit_non_hmac_request_keys` and `audit_non_hmac_response_keys` | Keys allowed to appear un-HMAC'd in audit logs | Can leak sensitive details if misconfigured |
+| `passthrough_request_headers`, `allowed_response_headers` | Headers passed to/from the plugin | Risk of header leakage or widening plugin surface if overly broad |
 
-Không nên thay nhiều tham số không liên quan trong cùng một lần tune. `max_lease_ttl` cần phù hợp với `default_lease_ttl` và policy của từng role. Tuning TTL không phải thao tác “gia hạn ngay” token đang có: ứng dụng vẫn phải theo dõi `lease_duration`, thời gian hết hạn và khả năng renew của token thực tế.
+Avoid changing multiple unrelated parameters in a single tune call. `max_lease_ttl` should align with `default_lease_ttl` and individual role policies. Tuning TTL does not "immediately extend" existing tokens: applications must still track `lease_duration`, expiration time, and actual token renewability.
 
-**Lưu ý phiên bản Vault:** từ **Vault 2.2.0 trở lên**, cả `GET` và `POST` tới `sys/mounts/auth/<path>/tune` cũng yêu cầu `sudo`. Các phiên bản trước có thể khác; `sys/auth/<path>/tune` vốn đã yêu cầu `sudo`. Chính sách cho `sys/auth/...` không tự cấp quyền `sys/mounts/auth/...`. Khi nâng cấp Vault/Terraform provider, phải đối chiếu endpoint thực được client sử dụng và ACL chính xác.
+**Vault version note:** starting in **Vault 2.2.0 and later**, both `GET` and `POST` to `sys/mounts/auth/<path>/tune` also require `sudo`. Earlier versions may differ; `sys/auth/<path>/tune` already requires `sudo`. Policies for `sys/auth/...` do not automatically grant permissions on `sys/mounts/auth/...`. When upgrading Vault or Terraform providers, cross-check the exact endpoint called by the client against exact ACLs.
 
-### 3.4. Tắt mount: thao tác có ảnh hưởng lớn
+### 3.4. Disabling a Mount: High-Impact Operation
 
 ~~~bash
-# CHỈ để minh họa cú pháp; KHÔNG chạy trên mount đang phục vụ production.
+# Syntax illustration ONLY; DO NOT run on a mount serving production.
 # vault auth disable approle-ci/
 ~~~
 
-`DELETE /v1/sys/auth/approle-ci` hoặc `vault auth disable approle-ci/` **gỡ toàn bộ auth method tại mount đó**. Token đã được cấp từ auth method này sẽ bị vô hiệu theo cơ chế Vault, khiến các workload cần đăng nhập/gia hạn có thể mất truy cập. Việc bật lại cùng tên không tự khôi phục role, cấu hình, accessor hay identity alias đã mất.
+`DELETE /v1/sys/auth/approle-ci` or `vault auth disable approle-ci/` **removes the entire auth method at that mount**. Tokens issued from that auth method are invalidated per Vault mechanics, causing workloads that need to log in or renew to lose access. Re-enabling with the same name does not restore lost roles, configuration, accessor, or identity aliases.
 
-Trước bất kỳ thao tác disable/migrate nào, cần inventory các role và client, lên kế hoạch thay login path, kiểm thử, giám sát luồng đăng nhập và bảo đảm có phương thức operator dự phòng. Không dùng xóa mount làm cách xử lý lỗi “already enabled”.
+Before any disable/migrate operation, inventory roles and clients, plan login path transitions, test, monitor login flows, and ensure an operator fallback exists. Never delete a mount to resolve an "already enabled" error.
 
-## 4. Phân quyền System API theo nguyên tắc tối thiểu
+## 4. Least-Privilege System API Permissions
 
-Giả sử công cụ đọc inventory và công cụ provision được tách riêng:
+Suppose the inventory-reading tool and the provisioning tool are separated:
 
 ~~~hcl
-# Policy cho công cụ kiểm kê auth mounts.
+# Policy for an auth-mount inventory tool.
 path "sys/auth" {
   capabilities = ["read"]
 }
 ~~~
 
-Ví dụ policy **operator provision** riêng, chỉ cho mount `approle-ci`:
+Example separate **provisioning operator** policy, scoped strictly to `approle-ci`:
 
 ~~~hcl
-# Các thao tác bật và đọc thông tin mount đúng một path.
+# Enable and read mount info for exactly one path.
 path "sys/auth/approle-ci" {
   capabilities = ["create", "update", "read", "sudo"]
 }
 
-# Đọc/tune cùng mount; không có quyền delete.
+# Read/tune the same mount; no delete permission.
 path "sys/auth/approle-ci/tune" {
   capabilities = ["read", "update", "sudo"]
 }
 ~~~
 
-Như vậy công cụ provision **không được mặc định cấp quyền disable**. Khi có nhu cầu dùng đường dẫn thay thế trong Vault 2.2.0+:
+Thus the provisioning tool is **not granted disable permission by default**. When using the alternative path in Vault 2.2.0+:
 
 ~~~hcl
-# Chỉ khi client thật sự đọc/tune qua sys/mounts/auth.
+# Only if the client actually reads/tunes via sys/mounts/auth.
 path "sys/mounts/auth/approle-ci/tune" {
   capabilities = ["read", "update", "sudo"]
 }
 ~~~
 
-Các đường dẫn này không cho phép cấu hình role bên trong AppRole. Quyền như `auth/approle-ci/role/orders-service` phải được cấp bằng policy khác, chỉ cho chủ thể chịu trách nhiệm quản lý role. Token mà ứng dụng orders dùng để đọc `secret/data/orders/...` không cần bất kỳ quyền `sys/auth` nào.
+These paths do not authorize configuring roles inside AppRole. Permissions such as `auth/approle-ci/role/orders-service` must be granted by a separate policy assigned only to the principal responsible for managing roles. The token that the orders app uses to read `secret/data/orders/...` needs no `sys/auth` permissions whatsoever.
 
-**Giao quyền `sudo` trong Vault rất nhạy cảm:** chỉ cấp cho chủ thể quản trị đã kiểm soát, với scope nhỏ nhất. Một operator có quyền tạo auth method và định nghĩa role/token policies có thể trở thành đường leo thang quyền nếu thiếu kiểm soát; tách nhiệm vụ, xét duyệt IaC, audit và xác minh token sau khi provision.
+**Granting `sudo` in Vault is highly sensitive:** grant it only to controlled administrative principals with minimal scope. An operator able to create auth methods and define role/token policies can become a privilege-escalation vector if uncontrolled; enforce separation of duties, IaC review, auditing, and post-provisioning token verification.
 
-`listing_visibility=hidden` chỉ tác động đến **cách hiển thị mount ở endpoint UI**; nó không thay cho Vault ACL, không ngăn một client đã biết path thử login. Quyền thực sự đến từ auth backend, role, token policy, identity và các lớp bảo mật khác.
+`listing_visibility=hidden` only affects **how a mount appears on UI endpoints**; it does not replace Vault ACLs and does not stop a client that knows the path from attempting login. Real authorization comes from the auth backend, roles, token policies, identity, and other security layers.
 
-## 5. Làm việc với System API bằng Spring Vault
+## 5. Working with the System API in Spring Vault
 
-Spring Vault cung cấp `VaultOperations.opsForSys()` trả về `VaultSysOperations`, có sẵn các thao tác:
+Spring Vault provides `VaultOperations.opsForSys()` returning `VaultSysOperations`, which exposes:
 
-- `getAuthMounts()`: liệt kê `Map<String, VaultMount>`.
-- `authMount(path, VaultMount)`: bật mount tại path đã chọn.
-- `authUnmount(path)`: gỡ mount (chỉ dành cho workflow có kiểm soát).
+- `getAuthMounts()`: lists `Map<String, VaultMount>`.
+- `authMount(path, VaultMount)`: enables a mount at the chosen path.
+- `authUnmount(path)`: disables a mount (for controlled workflows only).
 
-Riêng **tune mount**, có thể dùng `VaultOperations.write("sys/auth/<path>/tune", body)` để gọi API. `VaultTemplate` xử lý tiền tố `/v1/` dựa trên Vault endpoint; code Java không cần tự ghép `/v1/`.
+Specifically for **mount tuning**, you can use `VaultOperations.write("sys/auth/<path>/tune", body)` to invoke the API. `VaultTemplate` handles the `/v1/` prefix based on the Vault endpoint; Java code does not prepend `/v1/`.
 
-### 5.1. Chỉ đọc inventory bằng Java
+### 5.1. Read-Only Inventory in Java
 
-Ví dụ service Java 17+ đã được inject `VaultOperations` (bean Spring Vault được cấu hình TLS và workload authentication phù hợp):
+Example Java 17+ service injected with `VaultOperations` (a Spring Vault bean configured with TLS and appropriate workload authentication):
 
 ~~~java
 import java.util.Map;
@@ -302,7 +302,7 @@ public class VaultAuthMountInventory {
 }
 ~~~
 
-Ví dụ dữ liệu được trả về:
+Example returned data:
 
 ~~~text
 {
@@ -312,11 +312,11 @@ Ví dụ dữ liệu được trả về:
 }
 ~~~
 
-Đây là phương pháp **read-only**, thích hợp cho công cụ inventory có token `read` trên `sys/auth`. Map key chứa dấu `/` cuối. Không lấy `getMounts()` để liệt kê auth methods: phương thức đó liệt kê **secrets engine mounts**.
+This is a **read-only** approach, suitable for an inventory tool holding a `read` token on `sys/auth`. Map keys include a trailing `/`. Do not call `getMounts()` to list auth methods: that method lists **secrets engine mounts**.
 
-### 5.2. Provision và tune với một danh tính operator riêng
+### 5.2. Provisioning and Tuning with a Separate Operator Identity
 
-Đoạn mã tiếp theo minh họa một lệnh quản trị chạy có chủ đích. Nó kiểm tra mount có tồn tại và đúng type trước khi tạo; nếu trùng path nhưng khác type thì báo lỗi thay vì ghi đè. **Không gọi từ `@PostConstruct` hay mỗi lần Spring Boot khởi động.**
+The following snippet illustrates an intentional administrative command. It checks whether the mount exists and matches the expected type before creating it; if the path is already taken by a different type, it throws an error instead of overwriting. **Do not call this from `@PostConstruct` or on every Spring Boot startup.**
 
 ~~~java
 import java.util.Map;
@@ -329,7 +329,7 @@ public final class AppRoleMountProvisioner {
     private static final String MOUNT_PATH = "approle-ci";
     private final VaultOperations adminVault;
 
-    // adminVault PHẢI sử dụng token/identity của operator, không phải app.
+    // adminVault MUST use an operator token/identity, never the app's.
     public AppRoleMountProvisioner(VaultOperations adminVault) {
         this.adminVault = adminVault;
     }
@@ -344,47 +344,47 @@ public final class AppRoleMountProvisioner {
                     .authMount(MOUNT_PATH, VaultMount.create("approle"));
         } else if (!"approle".equals(existing.getType())) {
             throw new IllegalStateException(
-                    "Mount path đã có backend loại " + existing.getType());
+                    "Mount path already has backend type " + existing.getType());
         }
 
         VaultMount readback = adminVault.opsForSys()
                 .getAuthMounts().get(MOUNT_PATH + "/");
 
         if (readback == null || !"approle".equals(readback.getType())) {
-            throw new IllegalStateException("Auth mount readback thất bại");
+            throw new IllegalStateException("Auth mount readback failed");
         }
     }
 
     public void tuneTtl() {
         // HTTP POST /v1/sys/auth/approle-ci/tune.
-        // Theo API sys/auth: TTL được truyền bằng số giây.
+        // Per sys/auth API: TTLs are passed in seconds.
         adminVault.write(
                 "sys/auth/" + MOUNT_PATH + "/tune",
                 Map.of(
                         "default_lease_ttl", 1800,
                         "max_lease_ttl", 7200,
-                        "description", "AppRole cho CI workloads"));
+                        "description", "AppRole for CI workloads"));
     }
 }
 ~~~
 
-Chạy hai bước dưới danh tính operator, sau đó **đọc lại** cấu hình:
+Run both steps under the operator identity, then **read back** the configuration:
 
 ~~~bash
 vault auth list -detailed
 vault read sys/auth/approle-ci/tune
 ~~~
 
-Khi `write(...)` gọi endpoint tune chỉ trả thành công không kèm body, phản hồi Java có thể `null`; **đừng coi `null` là thất bại** nếu lời gọi không ném lỗi. Thành công cần dựa vào HTTP status/API exception và readback TTL/description thực tế. Với nhiều operator song song, đoạn `getAuthMounts()` → `authMount()` vẫn có thể gặp *race*: nếu một tiến trình khác vừa tạo mount thì Vault có thể từ chối; cần quản lý quyền sở hữu rollout và re-read sau lỗi thay vì retry tạo mù.
+When `write(...)` calls the tune endpoint and receives a bodyless success response, the Java return value may be `null`; **do not treat `null` as failure** if the call did not throw an exception. Base success on HTTP status/API exceptions and readback of the actual TTL/description. With concurrent operators, `getAuthMounts()` → `authMount()` can still hit a *race*: if another process creates the mount in between, Vault may reject it; manage rollout ownership and re-read after errors instead of blindly retrying creation.
 
-Ví dụ chưa bao gồm cơ chế phê duyệt, rollback, quản lý namespace hoặc policy của chính AppRole. Các phần này thuộc pipeline provision riêng. Nếu đang dùng Vault Enterprise namespaces hoặc HCP Vault, phải xác minh request chạy ở đúng namespace; có thể cần header `X-Vault-Namespace` do client được cấu hình. Kết quả inventory chỉ có nghĩa trong phạm vi namespace được truy vấn.
+This example omits approval gates, rollbacks, namespace handling, and AppRole's own policies. Those belong to a dedicated provisioning pipeline. If using Vault Enterprise namespaces or HCP Vault, verify requests run in the intended namespace; the client may need to configure the `X-Vault-Namespace` header. Inventory results are meaningful only within the queried namespace.
 
-## 6. Cấu hình bên trong auth method: bước tiếp sau mount
+## 6. Configuring Inside the Auth Method: The Step After Mounting
 
-Sau khi mount `approle-ci/` tồn tại, mới cấu hình **AppRole role** và policy mà token của workload sẽ nhận. Đây là API khác với `sys/auth`:
+Only after the `approle-ci/` mount exists do you configure the **AppRole role** and the policies that workload tokens will receive. This is a different API from `sys/auth`:
 
 ~~~bash
-# Đã có policy "orders-read" được tạo riêng và cấp quyền đọc cần thiết.
+# Assumes policy "orders-read" was created separately with the needed read rights.
 vault write auth/approle-ci/role/orders-service \
   token_policies="orders-read" \
   token_ttl="30m" \
@@ -392,24 +392,24 @@ vault write auth/approle-ci/role/orders-service \
   secret_id_ttl="10m" \
   secret_id_num_uses=1
 
-# Chỉ đọc cấu hình role bằng danh tính vận hành phù hợp.
+# Read role configuration using an appropriate operational identity.
 vault read auth/approle-ci/role/orders-service
 ~~~
 
-Workload khi đăng nhập AppRole sẽ gọi `POST /v1/auth/approle-ci/login` bằng `role_id` và `secret_id` được phân phối an toàn. Không đặt hai giá trị này trong ví dụ cấu hình commit vào Git hoặc log response token. Trong Spring Vault, cần khai báo đúng **AppRole path** của mount (ở đây `approle-ci`) khi cấu hình `ClientAuthentication`; nếu code vẫn trỏ tới `auth/approle/login` mặc định thì dù mount đã bật thành công, login vẫn thất bại.
+When a workload logs in with AppRole, it calls `POST /v1/auth/approle-ci/login` using a securely distributed `role_id` and `secret_id`. Never commit those two values into example configs in Git or log token responses. In Spring Vault, specify the exact **AppRole mount path** (here `approle-ci`) when configuring `ClientAuthentication`; if code still points to the default `auth/approle/login`, login will fail even though the mount was enabled successfully.
 
-### Ràng buộc TTL nhiều tầng
+### Multi-Layer TTL Constraints
 
-Một token được cấp phụ thuộc đồng thời vào:
+An issued token depends simultaneously on:
 
-1. Giới hạn toàn Vault/namespace.
-2. `default_lease_ttl` và `max_lease_ttl` của auth mount.
-3. Tham số cụ thể của role như `token_ttl`, `token_max_ttl`, `token_period`, số lần sử dụng hoặc kiểu token (nếu được hỗ trợ).
-4. Cơ chế renew, số lần sử dụng và tình trạng token thực.
+1. Vault-wide/namespace bounds.
+2. `default_lease_ttl` and `max_lease_ttl` on the auth mount.
+3. Role-specific parameters such as `token_ttl`, `token_max_ttl`, `token_period`, usage limits, or token type (where supported).
+4. Renewal behavior, remaining uses, and actual token state.
 
-Vì vậy một role cấu hình `token_ttl=1h` không bảo đảm token sẽ có TTL 1 giờ nếu mount có giới hạn thấp hơn. Ngược lại, tune mount thành 2 giờ cũng không tự kéo dài token đã phát hành. Spring Vault session manager cần theo dõi và gia hạn/đăng nhập lại theo khả năng thực tế; test phải kiểm tra `auth.lease_duration`, `auth.renewable` và token behavior.
+Therefore, configuring `token_ttl=1h` on a role does not guarantee a 1-hour token if the mount enforces a lower cap. Conversely, tuning the mount to 2 hours does not automatically extend already-issued tokens. Spring Vault's session manager must track and renew/re-authenticate according to actual behavior; tests must verify `auth.lease_duration`, `auth.renewable`, and token behavior.
 
-### Ví dụ luồng end-to-end
+### End-to-End Flow Example
 
 ~~~mermaid
 sequenceDiagram
@@ -418,101 +418,101 @@ sequenceDiagram
     participant A as Spring application
     O->>V: GET /sys/auth
     V-->>O: token/, approle-ci/, ...
-    O->>V: POST /sys/auth/approle-ci (nếu chưa tồn tại)
+    O->>V: POST /sys/auth/approle-ci (if not present)
     O->>V: POST /sys/auth/approle-ci/tune
     O->>V: Configure auth/approle-ci/role/orders-service
-    O->>V: GET /sys/auth và /tune để xác minh
+    O->>V: GET /sys/auth and /tune to verify
     A->>V: POST /auth/approle-ci/login
     V-->>A: Vault token + policies + TTL
     A->>V: GET /secret/data/orders/config
-    V-->>A: Secret (nếu token được policy cho phép)
+    V-->>A: Secret (if permitted by token policy)
 ~~~
 
-Các bước operator và workload dùng **hai danh tính, hai nhóm quyền khác nhau**. Service ứng dụng không cần liệt kê/tune mount chỉ để có thể đăng nhập qua mount đó.
+Operator and workload steps use **two identities and two different permission sets**. Application services do not need to list/tune a mount simply to log in through it.
 
-## 7. Xử lý lỗi và giám sát
+## 7. Error Handling and Monitoring
 
-| Hiện tượng | Nguyên nhân có thể | Cách khắc phục |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| `GET sys/auth` trả 403 | Token inventory thiếu capability `read` | Kiểm tra đúng policy/namespace, không nâng quyền cho token ứng dụng |
-| `POST sys/auth/...` trả 403 | Thiếu `create/update` hoặc `sudo` | Dùng operator identity được cấp đúng path; kiểm tra capability thực |
-| `GET/POST .../tune` trả 403 | Thiếu `sudo`, hoặc client gọi `sys/mounts/auth/.../tune` mà policy chỉ cấp `sys/auth/.../tune` | Đối chiếu URL thực, phiên bản Vault và ACL tương ứng |
-| Enable báo path đã có | Mount trùng tên | Đọc inventory, kiểm tra `type` và ownership, không disable để retry |
-| `GET .../tune` báo 404 | Path sai, mount chưa tồn tại hoặc nhầm namespace | Kiểm tra `sys/auth`, dấu gạch chéo và loại mount |
-| `vault auth list` đã có AppRole nhưng login báo 404 | Ứng dụng gọi nhầm `auth/approle/login` thay vì `auth/approle-ci/login` | Đồng bộ cấu hình AppRole path trong Spring Vault |
-| Token được cấp ngắn hơn mong đợi | Mount max TTL, role TTL hoặc global max TTL giới hạn | Đối chiếu các lớp cấu hình và thời gian sống token thực |
-| Đổi mount xong workload bị 403 khi đọc KV | Policy gắn cho role/token không đúng | Kiểm tra role, identity mapping, token policies; không cấp `sys/auth` bừa bãi |
-| Auth method bị disable | Quá trình vận hành đã gỡ mount, token thuộc mount mất hiệu lực | Dừng rollout, khôi phục theo quy trình dự phòng và cấu hình lại đúng có kiểm soát |
-| Lỗi 429, timeout, 5xx | Quá tải, Vault không sẵn sàng, leader change hoặc mạng | Retry có giới hạn và jitter cho thao tác đọc; thận trọng với thao tác thay đổi trạng thái |
+| `GET sys/auth` returns 403 | Inventory token lacks `read` capability | Check the exact policy/namespace; do not escalate the app token |
+| `POST sys/auth/...` returns 403 | Missing `create/update` or `sudo` | Use an operator identity authorized for the path; inspect effective capabilities |
+| `GET/POST .../tune` returns 403 | Missing `sudo`, or client calls `sys/mounts/auth/.../tune` while policy only grants `sys/auth/.../tune` | Match actual URL, Vault version, and corresponding ACL |
+| Enable reports path already exists | Duplicate mount name | Read inventory, check `type` and ownership; do not disable to retry |
+| `GET .../tune` returns 404 | Wrong path, mount missing, or wrong namespace | Check `sys/auth`, trailing slashes, and mount type |
+| `vault auth list` shows AppRole yet login returns 404 | App calls `auth/approle/login` instead of `auth/approle-ci/login` | Synchronize AppRole path config in Spring Vault |
+| Issued token has shorter TTL than expected | Mount max TTL, role TTL, or global max TTL caps it | Compare configuration layers and actual token lifetime |
+| Workload gets 403 reading KV after mount change | Wrong policies bound to role/token | Check role, identity mapping, token policies; do not blindly grant `sys/auth` |
+| Auth method disabled | Operations removed the mount; tokens from it became invalid | Halt rollout, recover via backup workflow, and reconfigure under control |
+| 429, timeout, 5xx errors | Overload, Vault unready, leader change, or network issue | Bounded retries with jitter for reads; exercise caution with state-mutating calls |
 
-Lỗi `403` có thể đến từ policy, namespace hoặc yêu cầu `sudo`; không thể kết luận chỉ bằng HTTP status. Dùng audit/request ID để tìm nguyên nhân, đồng thời tránh in token, SecretID, RoleID hoặc dữ liệu xác thực nhạy cảm ra log.
+A `403` error can stem from policy, namespace, or a `sudo` requirement; HTTP status alone is insufficient to diagnose it. Use audit logs/request IDs to pinpoint the cause, while avoiding printing tokens, SecretIDs, RoleIDs, or sensitive auth data in logs.
 
-Những số liệu vận hành đáng theo dõi:
+Operational metrics worth tracking:
 
-- **Số lượng và danh sách auth mount** theo namespace, `type`, `path` và trạng thái chênh lệch so với cấu hình mong muốn.
-- **Tỷ lệ login thành công/thất bại** theo mount và role; sự gia tăng 403/429, độ trễ auth và số token sắp hết hạn.
-- **Sự kiện cấu hình control plane**: enable, tune, disable, đổi `description`/`token_type` hoặc điều chỉnh TTL; ghi danh tính operator và request ID.
-- **Chất lượng cấu hình**: mount nào tồn tại mà không có role hợp lệ, TTL vượt chính sách nội bộ, role tạo token rộng quyền hoặc mount ít được sử dụng.
+- **Count and inventory of auth mounts** by namespace, `type`, `path`, and drift from desired state.
+- **Login success/failure rate** per mount and role; spikes in 403/429, auth latency, and tokens nearing expiration.
+- **Control-plane config events**: enable, tune, disable, `description`/`token_type` changes, or TTL adjustments; record operator identity and request ID.
+- **Config hygiene**: mounts with no valid roles, TTLs exceeding internal policy, roles issuing overly broad tokens, or stale mounts.
 
-Nếu hệ thống dùng Micrometer, có thể tự xây metric `vault_auth_mount_inventory_count` hoặc `vault_auth_login_failure_total`. Đây là **metric minh họa cho ứng dụng/giám sát**, không phải tên metric mặc định của Spring Vault. Các thông tin trong audit log cần tuân thủ cấu hình HMAC và chính sách bảo vệ dữ liệu nhạy cảm.
+If using Micrometer, you can define custom metrics like `vault_auth_mount_inventory_count` or `vault_auth_login_failure_total`. These are **illustrative application/monitoring metric names**, not built-in Spring Vault defaults. Audit log details must follow HMAC settings and sensitive-data protection policies.
 
-## 8. Kiểm thử tích hợp theo hợp đồng API
+## 8. Integration Testing Against the API Contract
 
-Trong một Vault test instance hoặc môi trường lab tách biệt, hãy thực hiện các kiểm thử sau:
+In a test Vault instance or isolated lab environment, run the following checks:
 
-| Tình huống | Thao tác | Điều kiện đạt |
+| Scenario | Action | Pass Criteria |
 | --- | --- | --- |
-| Liệt kê mount | Gọi `GET /sys/auth` bằng token chỉ có quyền inventory | Có map `data`; mỗi key gồm `path/` và `type` hợp lệ |
-| Thiếu quyền xem | Dùng token ứng dụng không có `sys/auth` | Nhận 403, nhưng vẫn có thể login qua auth method được cấp |
-| Bật AppRole | Enable mount `approle-ci` mới với operator token | `sys/auth` trả mount cùng `type=approle`, có `accessor` |
-| Enable trùng | Gọi enable lần hai cùng path | API từ chối; không làm mất backend/role đã có |
-| Sai loại mount | Path tồn tại với `type=kubernetes` nhưng provision code yêu cầu `approle` | Code dừng và báo sai type |
-| Tune TTL | Đặt `1800/7200` giây rồi đọc lại `/tune` | Giá trị đọc về tương ứng 30 phút/2 giờ |
-| Thiếu `sudo` | Token có `update` nhưng không có `sudo` gọi tune | Bị 403 |
-| Khác endpoint tune | Kiểm thử `sys/auth/.../tune` và `sys/mounts/auth/.../tune` trên Vault 2.2+ | Mỗi endpoint tuân theo quyền riêng; cả hai yêu cầu `sudo` |
-| Auth method đã bật nhưng chưa có role | Gọi login bằng một AppRole chưa provision | Bị từ chối; không cấp token trái phép |
-| Token lifecycle | Tạo AppRole role, login và đọc token TTL | TTL và policies tuân theo global/mount/role; renew thực tế đúng kỳ vọng |
-| Kiểm tra namespace | Liệt kê cùng path trên namespace khác | Không nhầm hai inventory/role giữa các namespace |
+| List mounts | Call `GET /sys/auth` with an inventory-only token | Returns `data` map; every key has `path/` and valid `type` |
+| Missing read permission | Use an app token without `sys/auth` | Receives 403, yet can still log in via its assigned auth method |
+| Enable AppRole | Enable a new `approle-ci` mount with operator token | `sys/auth` returns mount with `type=approle` and an `accessor` |
+| Duplicate enable | Call enable a second time on the same path | API rejects it; existing backend/roles remain intact |
+| Wrong mount type | Path exists with `type=kubernetes` while provisioning code expects `approle` | Code halts and reports type mismatch |
+| Tune TTL | Set `1800/7200` seconds then read back `/tune` | Returned values reflect 30 minutes / 2 hours |
+| Missing `sudo` | Token with `update` but without `sudo` calls tune | Denied with 403 |
+| Tune endpoint difference | Test `sys/auth/.../tune` and `sys/mounts/auth/.../tune` on Vault 2.2+ | Each endpoint enforces its own ACL; both require `sudo` |
+| Auth method enabled without roles | Call login with an unprovisioned AppRole | Rejected; no unauthorized token issued |
+| Token lifecycle | Create AppRole role, log in, and read token TTL | TTL and policies honor global/mount/role bounds; renewal behaves as expected |
+| Namespace isolation | List the same path in a different namespace | Inventories/roles do not bleed across namespaces |
 
-Đối với trường hợp disable, nên thử **chỉ trên mount dùng riêng cho lab** và không dùng credential của hệ thống đang phục vụ. Sau kiểm thử, quan sát ảnh hưởng tới login/token rồi khởi tạo lại lab theo quy trình; không đưa xóa mount vào bài test chạy tự động trên môi trường dùng chung.
+For disable testing, run **only on a lab-dedicated mount** with no credentials from live systems. Afterward, observe the impact on logins/tokens and reset the lab per procedure; never include mount deletion in automated tests running on shared environments.
 
-Kiểm thử trong Java có thể sử dụng instance Vault test được provision sẵn và assert kết quả `VaultSysOperations.getAuthMounts()`, không cần mô phỏng chính method đang test bằng mock. Các phép thử create/tune đòi hỏi operator token riêng; test read-only dùng token ít quyền hơn để xác minh ranh giới.
+Java tests can run against a pre-provisioned test Vault instance and assert the output of `VaultSysOperations.getAuthMounts()`, rather than mocking the very method under test. Create/tune tests require a dedicated operator token; read-only tests use a lower-privilege token to verify boundaries.
 
-## 9. Những lỗi thiết kế thường gặp
+## 9. Common Design Mistakes
 
-1. **Nhầm `type` với `path`:** bật `approle` tại `approle-ci/` nhưng client vẫn login ở `auth/approle/login`.
-2. **Dùng `sys/mounts` cho auth:** API đó quản lý secrets engines; auth phải dùng `sys/auth` hoặc `VaultSysOperations.getAuthMounts()`.
-3. **Gán `sudo` cho ứng dụng:** quyền vận hành mount không phục vụ yêu cầu đọc secrets/Transit/PKI thông thường.
-4. **Xem `listing_visibility=hidden` là tính năng chặn login:** đây chỉ là hiển thị; quyền login vẫn do backend và policy kiểm soát.
-5. **Đọc `default_lease_ttl=0` là token vô hạn:** phải hiểu cơ chế kế thừa và đối chiếu token thật.
-6. **Tự động disable và enable lại khi nhận “already mounted”:** có thể thu hồi token, mất role/cấu hình và làm gián đoạn hệ thống.
-7. **Đọc `vault.write(.../tune) == null` thành thất bại:** nhiều system endpoint trả response rỗng khi thành công; cần readback.
-8. **Bỏ qua phiên bản Vault và endpoint thực:** quyền `sudo` của `sys/mounts/auth/<path>/tune` thay đổi ở Vault 2.2+; policy phải khớp đường dẫn client sử dụng.
+1. **Confusing `type` with `path`:** enabling `approle` at `approle-ci/` while clients still log in at `auth/approle/login`.
+2. **Using `sys/mounts` for auth:** that API manages secrets engines; auth uses `sys/auth` or `VaultSysOperations.getAuthMounts()`.
+3. **Granting `sudo` to applications:** mount management permissions do not serve normal secrets/Transit/PKI reads.
+4. **Treating `listing_visibility=hidden` as login blocking:** this only affects UI visibility; login permissions remain enforced by the backend and policies.
+5. **Reading `default_lease_ttl=0` as infinite token lifetime:** understand inheritance and verify against actual issued tokens.
+6. **Automatically disabling and re-enabling on "already mounted":** can revoke tokens, wipe roles/config, and disrupt systems.
+7. **Treating `vault.write(.../tune) == null` as failure:** many system endpoints return an empty body on success; verify via readback.
+8. **Ignoring Vault version and actual endpoints:** `sudo` requirements for `sys/mounts/auth/<path>/tune` changed in Vault 2.2+; policies must match the path used by the client.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. `GET /v1/sys/auth` khác `GET /v1/sys/mounts` ở đối tượng được liệt kê như thế nào?
-2. Khi kết quả list có khóa `approle-ci/` và `type=approle`, URL login AppRole của client nằm ở đâu?
-3. Vì sao policy có `update` trên `sys/auth/approle-ci/tune` vẫn có thể nhận 403?
-4. Cấu hình `default_lease_ttl=30m` ở mount có tự động gia hạn token đang còn hiệu lực thành 30 phút không?
-5. Tại sao cần tách token operator quản lý auth mount khỏi token Spring application đọc KV?
-6. Khi `VaultSysOperations.getAuthMounts()` báo mount đã tồn tại với `type=kubernetes` nhưng automation muốn bật `approle` cùng path, bạn nên làm gì?
-7. Những bước readback nào giúp xác minh mount đã bật đúng và ứng dụng thực sự có thể đăng nhập?
+1. How does `GET /v1/sys/auth` differ from `GET /v1/sys/mounts` in what it lists?
+2. When the list output contains key `approle-ci/` with `type=approle`, what is the client's AppRole login URL?
+3. Why can a policy granting `update` on `sys/auth/approle-ci/tune` still receive 403?
+4. Does configuring `default_lease_ttl=30m` on a mount automatically extend currently active tokens to 30 minutes?
+5. Why must the operator token managing auth mounts be separated from the Spring application token reading KV?
+6. When `VaultSysOperations.getAuthMounts()` shows a mount already exists with `type=kubernetes` while automation wants to enable `approle` at the same path, what should you do?
+7. Which readback steps confirm that a mount was enabled properly and an application can actually log in?
 
-## 10. Ghi nhớ
+## 10. Takeaways
 
-**Auth mount là một instance phương thức xác thực nằm dưới `auth/<mount>/`.** `sys/auth` cho phép operator liệt kê, bật và tune mount; cấu hình role/identity nằm ở API riêng của từng auth method. Trong Spring Vault, `opsForSys().getAuthMounts()` và `authMount(...)` cung cấp thao tác hệ thống ở mức cao, còn `VaultOperations.write("sys/auth/.../tune", ...)` dùng được cho yêu cầu tune.
+**An auth mount is an authentication method instance located under `auth/<mount>/`.** `sys/auth` lets operators list, enable, and tune mounts; role/identity configuration lives in each auth method's dedicated API. In Spring Vault, `opsForSys().getAuthMounts()` and `authMount(...)` provide high-level system operations, while `VaultOperations.write("sys/auth/.../tune", ...)` handles tuning requests.
 
-Mọi thay đổi phải được kiểm soát bằng **đúng path, đúng quyền ACL và `sudo`**, readback cấu hình sau khi ghi, rồi kiểm tra **token TTL, policy và login thật**. Những ứng dụng chỉ cần đọc secret hay dùng Transit/PKI nên xác thực qua auth mount đã được provision mà không mang quyền quản trị mount vào runtime.
+Every change must be governed by **exact paths, proper ACLs and `sudo`**, configuration readback after writes, and verification of **token TTL, policies, and real logins**. Applications that only read secrets or use Transit/PKI should authenticate through pre-provisioned auth mounts without carrying mount-management privileges at runtime.
 
-### Tài liệu tham khảo
+### References
 
 - [HashiCorp Vault — System API `/sys/auth`](https://developer.hashicorp.com/vault/api-docs/system/auth)
 - [HashiCorp Vault — Authentication methods](https://developer.hashicorp.com/vault/docs/auth)
 - [HashiCorp Vault — `vault auth enable`](https://developer.hashicorp.com/vault/docs/commands/auth/enable)
 - [HashiCorp Vault — `vault auth tune`](https://developer.hashicorp.com/vault/docs/commands/auth/tune)
-- [HashiCorp Vault — ACL policy và capability `sudo`](https://developer.hashicorp.com/vault/docs/concepts/policies)
-- [HashiCorp Vault — Important changes, `sys/mounts/auth/.../tune` ở Vault 2.2.0+](https://developer.hashicorp.com/vault/docs/updates/important-changes)
+- [HashiCorp Vault — ACL policies and `sudo` capability](https://developer.hashicorp.com/vault/docs/concepts/policies)
+- [HashiCorp Vault — Important changes, `sys/mounts/auth/.../tune` in Vault 2.2.0+](https://developer.hashicorp.com/vault/docs/updates/important-changes)
 - [Spring Vault — `VaultSysOperations`](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/VaultSysOperations.html)
 - [Spring Vault — `VaultMount`](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/support/VaultMount.html)
 - [Spring Vault — `VaultOperations`](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/VaultOperations.html)

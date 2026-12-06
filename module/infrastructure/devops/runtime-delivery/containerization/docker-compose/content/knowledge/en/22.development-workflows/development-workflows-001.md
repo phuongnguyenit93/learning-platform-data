@@ -1,29 +1,29 @@
-# Kết hợp mã nguồn trên host với runtime trong container
+# Combining Host Source Code with Container Runtimes
 
-Trong chương **Quy trình phát triển**, Docker Compose giúp lập trình viên giữ **mã nguồn ở máy host** — nơi có IDE, Git, trình soạn thảo và các công cụ quen thuộc — trong khi chạy **runtime cùng dependency trong container**. Đây là một cách tạo môi trường phát triển gần giống nhau giữa các máy: người học sửa file trên host, service trong Compose dùng nội dung đã sửa, còn phiên bản runtime, database, network và cấu hình khởi động được khai báo tập trung.
+In the **Development Workflows** chapter, Docker Compose helps developers keep **source code on the host machine**—where their IDE, Git, editor, and familiar tools live—while running the **runtime and dependencies inside containers**. This is a way to create a nearly identical development environment across machines: learners edit files on the host, Compose services use the modified content, and the runtime version, database, network, and startup configuration are declared centrally.
 
-Ví dụ, dự án Node.js có thể dùng Node 22 trong container mà không yêu cầu cài Node 22 trực tiếp trên laptop. File `src/server.mjs` vẫn nằm trên host và được mount vào container; khi sửa code, tiến trình `node --watch` có thể tự khởi động lại để áp dụng thay đổi. Cùng stack đó có PostgreSQL chạy trong service riêng, dùng named volume cho dữ liệu, secret file cho password và healthcheck để kiểm tra khả năng phục vụ.
+For example, a Node.js project can use Node 22 inside a container without requiring Node 22 to be installed directly on the laptop. The `src/server.mjs` file stays on the host and is mounted into the container; when code is edited, the `node --watch` process can automatically restart to apply changes. In the same stack, PostgreSQL runs in a separate service using a named volume for data, a secret file for the password, and a healthcheck to verify readiness to serve.
 
-Cách làm này chỉ hiệu quả khi hiểu rõ **ranh giới host/container**. Bind mount có thể che nội dung đã được đóng gói trong image; quyền ghi và sự kiện thay đổi file phụ thuộc nền tảng; `localhost` của container không phải `localhost` của host; sửa mã nguồn khác với đổi environment hoặc dependency. Bài này xây dựng một workflow thực hành, chỉ ra lệnh kiểm chứng và cách chọn giữa **bind mount, live reload, Compose Watch và image rebuild**.
+This approach is only effective when you clearly understand the **host/container boundary**. A bind mount can shadow content already packaged inside the image; write permissions and file change events depend on the platform; a container's `localhost` is not the host's `localhost`; and editing source code is different from changing environment variables or dependencies. This lesson builds a hands-on workflow, showing verification commands and how to choose between **bind mounts, live reload, Compose Watch, and image rebuilds**.
 
-## 1. Mô hình: biên tập ở host, thực thi ở container
+## 1. The Model: Edit on the Host, Execute in the Container
 
-Hãy phân vai rõ:
+Let us clearly separate the roles:
 
-| Thành phần | Nơi hoạt động | Công dụng |
+| Component | Where It Operates | Purpose |
 | --- | --- | --- |
-| IDE, Git và file `src/server.mjs` | Máy host | Sửa mã, review diff, commit, quản lý lịch sử. |
-| Docker Compose CLI | Nơi chạy lệnh quản lý project | Đọc cấu hình, yêu cầu Docker Engine tạo/điều chỉnh service. |
-| Docker Engine | Linux host, VM của Docker Desktop hoặc máy từ xa | Quản lý container, network, mount và volume. |
-| Runtime `node` | Container `api` | Chạy code ứng dụng bằng phiên bản đã chọn trong image. |
-| PostgreSQL | Container `db` | Cung cấp dịch vụ dữ liệu cho API qua Docker network. |
-| Named volume `db_data` | Lưu trữ do Engine quản lý | Giữ dữ liệu DB qua vòng đời container. |
-| Bind mount `./src:/workspace/src` | Liên kết host source với đường dẫn trong container | Cho container thấy bản code đang được sửa trên host. |
-| Browser/curl trên host | Máy host | Truy cập API qua cổng được publish của Compose. |
+| IDE, Git, and `src/server.mjs` | Host machine | Edit code, review diffs, commit, manage history. |
+| Docker Compose CLI | Where project management commands run | Read configuration, instruct Docker Engine to create/adjust services. |
+| Docker Engine | Linux host, Docker Desktop VM, or remote host | Manage containers, networks, mounts, and volumes. |
+| `node` runtime | `api` container | Run application code with the version chosen in the image. |
+| PostgreSQL | `db` container | Provide database service to the API over the Docker network. |
+| Named volume `db_data` | Engine-managed storage | Persist DB data across container lifecycles. |
+| Bind mount `./src:/workspace/src` | Links host source to a path inside the container | Lets the container see the code being edited on the host. |
+| Browser/curl on the host | Host machine | Access the API through the port published by Compose. |
 
 ~~~mermaid
 flowchart LR
-    subgraph Host["Máy phát triển / host"]
+    subgraph Host["Development machine / host"]
         IDE["IDE + Git<br/>./src/server.mjs"]
         Browser["Browser / curl<br/>127.0.0.1:8080"]
     end
@@ -37,22 +37,22 @@ flowchart LR
     end
     IDE -->|"Bind mount code"| API
     Browser -->|"Host port 8080 → container 3000"| API
-    API -->|"db:5432 (DNS service)"| DB
+    API -->|"db:5432 (service DNS)"| DB
     TEST -->|"http://api:3000"| API
     DB --> VOL
 ~~~
 
-Câu chốt: **mã nguồn và môi trường thực thi là hai lớp độc lập nhưng được kết nối có chủ đích**. Chỉnh `src/server.mjs` trên host có thể làm ứng dụng trong container thấy nội dung mới; nhưng chỉ chỉnh file source không tự thay đổi phiên bản Node, thư viện cài trong image, biến môi trường đã gắn cho container hoặc cấu hình `ports`/`networks`.
+Key takeaway: **source code and the execution environment are two independent layers connected intentionally**. Editing `src/server.mjs` on the host allows the application in the container to see the new content; however, editing source files alone does not automatically change the Node version, libraries installed in the image, environment variables attached to the container, or `ports`/`networks` configuration.
 
-### Ba loại thay đổi cần phân biệt
+### Three Types of Changes to Distinguish
 
-1. **Sửa file nguồn được bind mount:** dữ liệu file mới có thể xuất hiện ngay trong container; tiến trình cần *reload* hoặc được file watcher khởi động lại để chạy code mới.
-2. **Sửa image/runtime/dependency:** thường phải cài/build lại image và dùng `docker compose up -d --build` để áp dụng container mới. Một bind mount mã nguồn không thay nội dung đã cài trong image.
-3. **Sửa `compose.yaml`, environment, ports hoặc mounts:** chạy lại `docker compose up -d` (có thể recreate container); `docker compose restart` không áp dụng một cách chắc chắn các thay đổi cấu hình khi tạo container.
+1. **Editing bind-mounted source files:** the updated file data can appear immediately in the container; the process needs to *reload* or be restarted by a file watcher to run the new code.
+2. **Editing the image/runtime/dependencies:** usually requires reinstalling/rebuilding the image and running `docker compose up -d --build` to apply the new container. A source code bind mount does not replace content installed inside the image.
+3. **Editing `compose.yaml`, environment variables, ports, or mounts:** re-run `docker compose up -d` (which may recreate containers); `docker compose restart` does not reliably apply container creation configuration changes.
 
-## 2. Bind mount là cầu nối host source với runtime
+## 2. Bind Mounts as the Bridge Between Host Source and Runtime
 
-Cú pháp Compose ngắn thường thấy:
+Common short Compose syntax:
 
 ~~~yaml
 services:
@@ -64,14 +64,14 @@ services:
     command: ["node", "--watch", "src/server.mjs"]
 ~~~
 
-Phân tích `./src:/workspace/src:ro`:
+Breaking down `./src:/workspace/src:ro`:
 
-- `./src`: **thư mục source trên host** (trong ngữ cảnh project/đường dẫn file Compose).
-- `/workspace/src`: **đích bên trong container**.
-- `:ro`: container có quyền đọc qua mount; không ghi vào source host qua mount ấy. Host vẫn có thể sửa code bằng IDE.
-- `command`: runtime Node chạy file tại đích mount; `--watch` giúp tự restart tiến trình ứng dụng khi phát hiện thay đổi theo khả năng watcher/nền tảng.
+- `./src`: **source directory on the host** (relative to the project / Compose file path).
+- `/workspace/src`: **target inside the container**.
+- `:ro`: the container has read access through the mount and cannot write to the host source through that mount. The host can still edit code using an IDE.
+- `command`: the Node runtime runs the file at the mount target; `--watch` helps automatically restart the application process when changes are detected, depending on watcher/platform support.
 
-Dạng dài rõ ý hơn:
+More explicit long syntax:
 
 ~~~yaml
 volumes:
@@ -81,54 +81,54 @@ volumes:
     read_only: true
 ~~~
 
-**Quan trọng:** `read_only: true` giới hạn chiều **container ghi ra source mount**, không ngăn IDE trên host ghi file. Tuy nhiên, việc host sửa file có được watcher phát hiện ngay không còn phụ thuộc filesystem sharing và runtime watcher.
+**Important:** `read_only: true` restricts the **container from writing back to the source mount**; it does not prevent the IDE on the host from writing files. However, whether host edits are immediately detected by the watcher depends on filesystem sharing and the runtime watcher.
 
-### Bind mount có thể che file trong image
+### Bind Mounts Can Shadow Files in the Image
 
-Giả sử image đã có `/workspace/src/server.mjs` vì Dockerfile dùng `COPY`. Khi bind mount host `./src` lên đúng `/workspace/src`, nội dung thư mục từ image tại đó sẽ **bị che bởi filesystem của mount** trong thời gian container sử dụng mount.
+Suppose the image already contains `/workspace/src/server.mjs` because the Dockerfile used `COPY`. When host `./src` is bind-mounted directly onto `/workspace/src`, the directory content from the image at that path is **shadowed by the mount's filesystem** for as long as the container uses that mount.
 
-Hệ quả:
+Consequences:
 
-- Nếu `./src` trên host thiếu `server.mjs`, container không “tự rơi về file trong image”; chạy ứng dụng có thể lỗi `MODULE_NOT_FOUND`/`ENOENT`.
-- Nếu host có bản code khác version đã build, container **chạy bản host mount**, không nhất thiết bản đã được đóng gói.
-- Nếu bind cả root project (`./:/workspace`), các thư mục trong image dưới `/workspace` có thể bị che, kể cả thư viện cài trong `node_modules`. Do đó thường nên **mount đúng thư mục source**, giữ dependency trong image hoặc volume riêng với quy trình cài đặt rõ ràng.
+- If `./src` on the host is missing `server.mjs`, the container does not "fall back to the file in the image"; running the app may fail with `MODULE_NOT_FOUND`/`ENOENT`.
+- If the host has a different code version than what was built, the container **runs the host-mounted version**, not necessarily the packaged version.
+- If you bind-mount the entire project root (`./:/workspace`), directories in the image under `/workspace` can be shadowed, including dependencies installed in `node_modules`. Therefore, you should usually **mount only the source directory**, keeping dependencies in the image or a separate volume with a clear installation workflow.
 
-### Bind mount không phải image build
+### A Bind Mount Is Not an Image Build
 
-| Thao tác | Thay đổi code runtime khi nào? | Có cài dependency mới? |
+| Action | When Does Runtime Code Change? | Are New Dependencies Installed? |
 | --- | --- | --- |
-| Sửa `./src/server.mjs` khi đang bind mount | File mới xuất hiện trong container; cần reload/watch để chạy | Không. |
-| `docker compose restart api` | Restart tiến trình trong container hiện có, đọc lại file mount | Không tự rebuild image. |
-| `docker compose up -d api` | Áp dụng cấu hình service, có thể recreate nếu cần | Không tự cài thư viện mới khi image không đổi. |
-| `docker compose up -d --build api` | Build lại service có `build:` rồi áp dụng | Có thể, nếu Dockerfile xây dependency từ package manifest/lockfile. |
-| `docker compose build api` | Chỉ build image cho service có `build:` | Có thể, nhưng không tự thay container đang chạy. |
-| `docker compose watch` / `up --watch` | Đồng bộ/rebuild theo quy tắc `develop.watch` nếu hỗ trợ | Phụ thuộc hành động `sync`/`rebuild` đã khai báo. |
+| Edit `./src/server.mjs` while bind-mounted | New file appears in the container; requires reload/watch to run | No. |
+| `docker compose restart api` | Restarts the process in the existing container, re-reading mounted files | Does not automatically rebuild the image. |
+| `docker compose up -d api` | Applies service configuration, recreating if needed | Does not automatically install new packages if the image hasn't changed. |
+| `docker compose up -d --build api` | Rebuilds services with `build:` and applies them | Yes, if the Dockerfile installs dependencies from the package manifest/lockfile. |
+| `docker compose build api` | Only builds the image for services with `build:` | Potentially, but does not automatically replace running containers. |
+| `docker compose watch` / `up --watch` | Syncs/rebuilds per `develop.watch` rules if supported | Depends on the declared `sync`/`rebuild` action. |
 
-Không nên dùng `docker compose down --volumes` để “cập nhật code”: lệnh này có thể xóa database và dữ liệu bền vững; việc chỉnh source không đòi xóa named volume.
+Do not use `docker compose down --volumes` to "update code": this command can delete databases and persistent data; editing source code does not require deleting named volumes.
 
-## 3. Mục tiêu của workflow phát triển có thể tái tạo
+## 3. Goals of a Reproducible Development Workflow
 
-Một workflow tốt không chỉ là “mở được trang web”. Nó nên đạt các tiêu chí:
+A good workflow is not just "getting a web page to open." It should meet these criteria:
 
-- **Runtime nhất quán:** phiên bản ngôn ngữ/công cụ có thể xác định qua image hoặc Dockerfile; tránh phụ thuộc package cài ngẫu nhiên trên host.
-- **Chu kỳ phản hồi ngắn:** sửa code và kiểm tra thay đổi mà không cần build lại cả stack cho mỗi dòng sửa.
-- **Dữ liệu có vòng đời rõ:** source ở host, file tạm ở nơi phù hợp, database trong named volume; biết lệnh nào có thể xóa dữ liệu.
-- **Truy cập tối thiểu:** API dev chỉ publish qua host loopback; database không publish port nếu chỉ API/tests cần truy cập.
-- **Biến và secret tách biệt:** biến không nhạy cảm ở `environment`/`.env` khi phù hợp; password DB từ secret file riêng, không commit lên Git.
-- **Kiểm tra dependency:** PostgreSQL có healthcheck; API dùng tên service `db` thay vì `localhost`.
-- **Phép thử chạy trong cùng network:** service test có thể gọi `api:3000` và tái tạo ở CI.
-- **Dễ dọn dẹp:** `down` dừng/xóa container/network theo project nhưng giữ named volume trừ khi được yêu cầu xóa.
-- **Không dùng cấu hình dev làm production một cách máy móc:** source mount, watcher, debug flag và port dev cần được tách khỏi image triển khai thực.
+- **Consistent runtime:** language/tool versions are pinned via an image or Dockerfile; avoid relying on arbitrarily installed host packages.
+- **Short feedback loop:** edit code and verify changes without rebuilding the entire stack for every edited line.
+- **Clear data lifecycles:** source on the host, temporary files in an appropriate location, database in a named volume; know which commands can delete data.
+- **Minimal exposure:** dev API published only on host loopback; database does not publish a port if only API/tests need access.
+- **Separated variables and secrets:** non-sensitive variables in `environment`/`.env` where appropriate; DB password in a separate secret file, never committed to Git.
+- **Dependency checks:** PostgreSQL has a healthcheck; the API uses the service name `db` instead of `localhost`.
+- **Tests running on the same network:** the test service can call `api:3000` and can be reproduced in CI.
+- **Easy cleanup:** `down` stops/removes project containers and networks while preserving named volumes unless deletion is explicitly requested.
+- **Never blindly use dev config as production:** source mounts, watchers, debug flags, and dev ports must be separated from the actual deployment image.
 
-Bài thực hành sau hiện thực các tiêu chí này bằng Node.js standard library để tránh phải cài package bên ngoài. PostgreSQL là dependency để minh họa network, secrets và dữ liệu bền vững; API chỉ thử TCP tới DB, **không thực hiện SQL hay xác thực database**.
+The following lab implements these criteria using the Node.js standard library to avoid installing external packages. PostgreSQL serves as a dependency to demonstrate networking, secrets, and persistent data; the API only performs a TCP check to the DB and **does not execute SQL or database authentication**.
 
-## 4. Lab hoàn chỉnh: chỉnh code ở host, Node chạy trong container
+## 4. Complete Lab: Edit Code on Host, Run Node in Container
 
-### 4.1. Điều kiện và cấu trúc project
+### 4.1. Prerequisites and Project Structure
 
-Cần Docker Engine/Docker Desktop chạy **Linux containers** và Docker Compose CLI v2; môi trường có thể kéo image `node:22-alpine` và `postgres:16-alpine`. Khi không có network tới registry hoặc image chưa được cache, bước `up` sẽ cần giải quyết yêu cầu pull trước.
+You need Docker Engine/Docker Desktop running **Linux containers** and Docker Compose CLI v2; the environment must be able to pull the `node:22-alpine` and `postgres:16-alpine` images. If there is no network access to the registry or the images are not cached yet, the `up` step will require resolving the image pull first.
 
-Tạo thư mục lab:
+Create the lab directory:
 
 ~~~text
 host-code-runtime-lab/
@@ -142,27 +142,27 @@ host-code-runtime-lab/
     └── db_password.txt
 ~~~
 
-Tạo các thư mục `src`, `tests` và `secrets` **trước khi khởi động**. Đường dẫn bind mount phải trỏ tới nguồn có thật; nếu source thiếu, một số cú pháp/implementation có thể tạo một thư mục host ngoài ý muốn hoặc báo lỗi, gây khó hiểu khi Node không tìm thấy file.
+Create the `src`, `tests`, and `secrets` directories **before starting**. Bind mount paths must point to existing sources; if a source is missing, some syntaxes/implementations may create an unintended host directory or raise an error, causing confusion when Node cannot find the file.
 
-File `.env`:
+`.env` file:
 
 ~~~dotenv
 WEB_PORT=8080
 ~~~
 
-Biến `WEB_PORT` phục vụ **nội suy Compose** ở mục `ports`. Nó không tự xuất hiện trong environment container; muốn truyền một giá trị vào ứng dụng cần khai báo nó ở `services.api.environment` hoặc cơ chế tương ứng.
+The `WEB_PORT` variable is used for **Compose interpolation** in `ports`. It does not automatically appear in the container's environment; to pass a value into the application, declare it in `services.api.environment` or an equivalent mechanism.
 
-File `secrets/db_password.txt`: tạo một **mật khẩu phát triển riêng đủ mạnh trên một dòng** bằng công cụ quản lý bí mật hoặc trình soạn thảo. Không tái sử dụng credential thật. Không commit file: thêm `secrets/` vào `.gitignore` hoặc cơ chế ignore tương đương của repository. Không in mật khẩu lên màn hình khi debug.
+`secrets/db_password.txt` file: create a **strong, single-line dedicated development password** using a secrets management tool or text editor. Do not reuse real credentials. Do not commit the file: add `secrets/` to `.gitignore` or the repository's equivalent ignore mechanism. Do not print the password to the screen while debugging.
 
-### 4.2. Server Node.js
+### 4.2. Node.js Server
 
-Nội dung `src/server.mjs`:
+Contents of `src/server.mjs`:
 
 ~~~javascript
 import http from "node:http";
 import net from "node:net";
 
-const CODE_VERSION = "source-v1"; // Sẽ sửa trên host để thử reload.
+const CODE_VERSION = "source-v1"; // Will be edited on the host to test reload.
 const host = process.env.HOST ?? "0.0.0.0";
 const port = Number(process.env.PORT ?? "3000");
 const dbHost = process.env.DB_HOST ?? "db";
@@ -237,20 +237,20 @@ server.listen(port, host, () => {
 });
 ~~~
 
-Lệnh log dùng cách nối chuỗi để đoạn ví dụ chạy trực tiếp; ứng dụng chỉ in thông tin không nhạy cảm. Trong project thật, tránh log token/password hoặc toàn bộ object `process.env`.
+The log statement uses string concatenation so the example runs directly; the application only prints non-sensitive information. In real projects, avoid logging tokens/passwords or the entire `process.env` object.
 
-Ý nghĩa:
+What this demonstrates:
 
-- `CODE_VERSION` nằm trong **source file trên host**, để chứng minh rằng sửa mã sẽ tác động đến runtime đang chạy trong container.
-- `APP_GREETING`, `DB_HOST` và `DB_PORT` lấy từ **environment khi container được tạo**; sửa file source không tự cập nhật environment container.
-- `node_version` là phiên bản Node thực sự **trong container**, không phải phiên bản Node trên host.
-- `dbHost=db` dùng tên service Compose trên network chung.
-- `/health` trả 200 khi mở TCP tới PostgreSQL được; đây chỉ là **TCP reachability**, không kiểm tra username/password hay SQL migration.
-- Server bind `0.0.0.0:3000` bên trong container để host publishing và container tests kết nối được. Nó **không** đồng nghĩa API được publish trên mọi địa chỉ host.
+- `CODE_VERSION` resides in the **source file on the host**, proving that code edits affect the runtime executing inside the container.
+- `APP_GREETING`, `DB_HOST`, and `DB_PORT` come from **environment variables set when the container is created**; editing source files does not automatically update container environment variables.
+- `node_version` is the actual Node version **inside the container**, not the Node version on the host.
+- `dbHost=db` uses the Compose service name on the shared network.
+- `/health` returns 200 when a TCP connection to PostgreSQL succeeds; this is only **TCP reachability**, not checking username/password or SQL migrations.
+- The server binds `0.0.0.0:3000` inside the container so host port publishing and container tests can connect. It does **not** mean the API is published on all host addresses.
 
-### 4.3. Phép thử chạy trong container
+### 4.3. Tests Running Inside a Container
 
-Nội dung `tests/smoke.mjs`:
+Contents of `tests/smoke.mjs`:
 
 ~~~javascript
 import assert from "node:assert/strict";
@@ -275,9 +275,9 @@ assert.equal(health.status, 200);
 console.log("smoke test passed: " + body.code_version);
 ~~~
 
-Phép thử này chạy trong container `tests` và gọi `http://api:3000` **qua Docker network**. Từ host, hostname `api` không mặc định là DNS được phân giải; host dùng cổng đã publish, ví dụ `http://127.0.0.1:8080`.
+This test runs inside the `tests` container and calls `http://api:3000` **over the Docker network**. From the host, the hostname `api` does not resolve via DNS by default; the host uses the published port, such as `http://127.0.0.1:8080`.
 
-### 4.4. `compose.yaml` hoàn chỉnh
+### 4.4. Complete `compose.yaml`
 
 ~~~yaml
 name: host-code-runtime-lab
@@ -372,28 +372,28 @@ secrets:
     file: ./secrets/db_password.txt
 ~~~
 
-**Tại sao đây là workflow host-source/container-runtime?**
+**Why is this a host-source/container-runtime workflow?**
 
-| Khai báo | Hành vi |
+| Declaration | Behavior |
 | --- | --- |
-| `api.image: node:22-alpine` | Cố định dòng runtime Node ở môi trường container, không cần cài Node trên host. |
-| `api.working_dir: /workspace` | Giữ đường dẫn chạy chương trình nhất quán. |
-| `api.volumes: ./src → /workspace/src` | Source được sửa ở host và đọc từ container. |
-| `read_only: true` | Tránh process trong container tự sửa code trên host qua mount. |
-| `node --watch src/server.mjs` | Theo dõi thay đổi source được hỗ trợ để restart tiến trình Node, không rebuild image. |
-| `user: node` | Chạy API bằng user không đặc quyền có sẵn trong image; cần quyền **đọc** trên bind source. |
-| `init: true` | Hỗ trợ tín hiệu và quản lý child process của runtime watcher theo cơ chế Docker. |
-| `db` + `db_data` | PostgreSQL chạy tách biệt, dữ liệu cần giữ trong named volume. |
-| `db_password` | File mật khẩu riêng cấp cho DB; API và tests không được cấp secret này. |
-| `api.healthcheck` | Kiểm tra HTTP và TCP tới DB; không tự reload code hoặc sửa dependency. |
-| `tests.profiles: [test]` | Không chạy service test khi phát triển thường ngày; chỉ chạy khi được yêu cầu. |
-| `backend` | API, DB và tests liên lạc bằng DNS service, không cần publish cổng DB. |
+| `api.image: node:22-alpine` | Pins the Node runtime line in the container environment without requiring Node on the host. |
+| `api.working_dir: /workspace` | Keeps the program execution path consistent. |
+| `api.volumes: ./src → /workspace/src` | Source is edited on the host and read from the container. |
+| `read_only: true` | Prevents processes in the container from modifying host code through the mount. |
+| `node --watch src/server.mjs` | Watches supported source changes to restart the Node process without rebuilding the image. |
+| `user: node` | Runs the API as the unprivileged user built into the image; requires **read** permissions on the bind source. |
+| `init: true` | Supports signal handling and child process management for the runtime watcher via Docker's init mechanism. |
+| `db` + `db_data` | PostgreSQL runs separately with data persisted in a named volume. |
+| `db_password` | Dedicated password file provided to DB; API and tests are not granted this secret. |
+| `api.healthcheck` | Verifies HTTP and TCP connectivity to DB; does not reload code or fix dependencies. |
+| `tests.profiles: [test]` | Does not run the test service during daily development; only runs when requested. |
+| `backend` | API, DB, and tests communicate via service DNS without publishing a DB port. |
 
-Trong healthcheck PostgreSQL, `$$POSTGRES_USER` và `$$POSTGRES_DB` escape ký tự `$` để **shell trong container** mở rộng biến sau khi Compose nội suy. Dòng `POSTGRES_PASSWORD_FILE` chứa **đường dẫn file**, không đưa mật khẩu trực tiếp vào environment của container DB.
+In the PostgreSQL healthcheck, `$$POSTGRES_USER` and `$$POSTGRES_DB` escape the `$` character so the **shell inside the container** expands the variables after Compose interpolation. The `POSTGRES_PASSWORD_FILE` line holds a **file path**, avoiding putting the password directly into the DB container's environment.
 
-## 5. Preflight: kiểm tra cấu hình trước khi dựng stack
+## 5. Preflight: Verify Configuration Before Starting the Stack
 
-Trong thư mục gốc lab, xác nhận file đã tồn tại:
+In the lab root directory, verify that the files exist:
 
 ~~~text
 src/server.mjs
@@ -403,7 +403,7 @@ compose.yaml
 .env
 ~~~
 
-Đặc biệt, `./src` và `./tests` phải là thư mục có các file đã khai báo; secret là file tồn tại và không rỗng. Đối với shell POSIX:
+Specifically, `./src` and `./tests` must be directories containing the declared files; the secret must be an existing, non-empty file. For a POSIX shell:
 
 ~~~bash
 test -f ./src/server.mjs
@@ -414,11 +414,11 @@ docker compose config -q
 docker compose config
 ~~~
 
-Với shell tương tác, mỗi lệnh `test` thất bại chỉ trả exit code khác 0, **không tự chặn lệnh sau** nếu bạn tiếp tục chạy; để tự động hóa, hãy dùng script với `set -e` hoặc kiểm tra mã lỗi từng bước. `docker compose config -q` kiểm tra mô hình, nhưng **không chứng minh** host bind mount có quyền đọc phù hợp với UID trong container hoặc PostgreSQL sẽ khởi tạo thành công.
+In an interactive shell, each failing `test` command only returns a non-zero exit code and **does not automatically stop subsequent commands** if you keep running them; for automation, use a script with `set -e` or check exit codes at each step. `docker compose config -q` validates the model, but **does not prove** that the host bind mount has read permissions compatible with the container UID or that PostgreSQL will initialize successfully.
 
-Cũng kiểm tra `docker context show` nếu máy có nhiều Docker context hoặc kết nối đến Engine từ xa. Với **remote Engine**, nguồn bind mount phải khả dụng ở **máy chạy Engine**, không phải đương nhiên đọc được từ filesystem máy đang gõ lệnh. Docker Desktop có cơ chế chia sẻ filesystem đặc thù; kiểm tra môi trường thực trước khi kết luận thư mục source sẽ mount như ý.
+Also check `docker context show` if the machine has multiple Docker contexts or connects to a remote Engine. With a **remote Engine**, bind mount sources must be available on the **machine running the Engine**, and are not automatically readable from the local filesystem where commands are typed. Docker Desktop has specific filesystem sharing mechanisms; check your actual environment before assuming a source directory will mount as intended.
 
-### Khởi động
+### Starting Up
 
 ~~~bash
 docker compose up -d --wait db api
@@ -427,20 +427,20 @@ docker compose logs --tail=50 db
 docker compose logs --tail=50 api
 ~~~
 
-`up -d --wait` chờ các service running hoặc healthy theo các healthcheck hiện có trên phiên bản Compose hỗ trợ. Nếu Compose CLI cũ không có `--wait`, dùng `docker compose up -d db api` và đọc `ps`/`logs`. Lần chạy đầu có thể phải pull image và khởi tạo database, nên trạng thái healthy không nhất thiết xuất hiện ngay.
+`up -d --wait` waits for services to become running or healthy according to configured healthchecks on Compose versions that support it. If an older Compose CLI lacks `--wait`, use `docker compose up -d db api` and inspect `ps`/`logs`. The first run may need to pull images and initialize the database, so the healthy state may not appear immediately.
 
-Điều kiện dự kiến:
+Expected state:
 
-- `db` healthy và chỉ có cổng `5432` **bên trong Docker network**, không publish ra host.
-- `api` healthy khi HTTP server mở cổng container `3000` và TCP tới PostgreSQL được.
-- `tests` **không tự chạy** vì có profile `test` và chưa được yêu cầu.
-- Named volume `host-code-runtime-lab_db_data` có thể được tạo cho dữ liệu DB.
+- `db` is healthy and exposes port `5432` **only inside the Docker network**, not published to the host.
+- `api` is healthy when the HTTP server opens container port `3000` and TCP to PostgreSQL succeeds.
+- `tests` **does not run automatically** because it belongs to the `test` profile and has not been requested.
+- Named volume `host-code-runtime-lab_db_data` may be created for DB data.
 
-Nếu cần đổi host port vì `8080` đang bị chiếm, sửa `WEB_PORT=8081` trong `.env` rồi chạy `docker compose up -d api` để áp dụng port mapping mới. Cổng container vẫn là `3000`, hostname service vẫn là `api`.
+If you need to change the host port because `8080` is occupied, edit `WEB_PORT=8081` in `.env` and run `docker compose up -d api` to apply the new port mapping. The container port remains `3000` and the service hostname remains `api`.
 
-## 6. Xác nhận runtime Node đang đọc source trên host
+## 6. Confirm the Node Runtime Is Reading Host Source
 
-Trên máy host:
+On the host machine:
 
 ~~~bash
 curl http://127.0.0.1:8080/
@@ -448,7 +448,7 @@ curl http://127.0.0.1:8080/health
 docker compose port api 3000
 ~~~
 
-Với `WEB_PORT=8080`, `GET /` dự kiến trả JSON tương tự:
+With `WEB_PORT=8080`, `GET /` is expected to return JSON similar to:
 
 ~~~json
 {
@@ -460,9 +460,9 @@ Với `WEB_PORT=8080`, `GET /` dự kiến trả JSON tương tự:
 }
 ~~~
 
-Giá trị `v22.x.x` chỉ biểu diễn ví dụ; runtime trả phiên bản cụ thể của image Node đang chạy.
+`v22.x.x` is an illustrative placeholder; the runtime returns the specific version of the running Node image.
 
-Bên trong container API:
+Inside the API container:
 
 ~~~bash
 docker compose exec api node --version
@@ -471,121 +471,121 @@ docker compose exec api sh -c 'grep "source-v1" /workspace/src/server.mjs'
 docker compose exec api printenv DB_HOST
 ~~~
 
-Lệnh kiểm tra chứng minh ba điều khác nhau:
+These checks prove three distinct things:
 
-1. `node --version` phản ánh **runtime trong container**, không phải công cụ Node trên host.
-2. `/workspace/src/server.mjs` là file mà container đọc qua **bind mount**.
-3. `DB_HOST=db` là environment runtime, còn `db` chỉ có ý nghĩa service DNS từ container cùng network.
+1. `node --version` reflects the **runtime inside the container**, not Node tools on the host.
+2. `/workspace/src/server.mjs` is the file read by the container through the **bind mount**.
+3. `DB_HOST=db` is a runtime environment variable, and `db` only resolves as service DNS from containers on the same network.
 
-Không cần cài Node trên host để chạy `docker compose exec api node --version`, vì lệnh `node` được thực thi **bên trong container**.
+Node does not need to be installed on the host to run `docker compose exec api node --version`, because the `node` command executes **inside the container**.
 
-### Xem mount thực thay vì đoán
+### Inspect the Actual Mount Instead of Guessing
 
 ~~~bash
 docker compose ps -q api
 ~~~
 
-Lấy container ID thật, rồi:
+Grab the real container ID, then run:
 
 ~~~bash
 docker container inspect <API_CONTAINER_ID>
 ~~~
 
-Trong `Mounts`, tìm `Type: bind`, `Source` trỏ đến source thật mà Engine nhìn thấy, `Destination: /workspace/src` và `RW: false`. Nếu `Source` không phải thư mục dự tính, kiểm tra đường dẫn tương đối, Docker context và cơ chế file sharing của Desktop.
+Under `Mounts`, look for `Type: bind`, `Source` pointing to the actual source seen by the Engine, `Destination: /workspace/src`, and `RW: false`. If `Source` is not the intended directory, check relative paths, Docker context, and Docker Desktop file sharing settings.
 
-`<API_CONTAINER_ID>` chỉ là chỗ giữ chỗ: cần thay bằng ID thực do `ps -q` in ra. Không dùng `docker inspect` để công khai toàn bộ environment của service thật nếu nó có thông tin nhạy cảm.
+`<API_CONTAINER_ID>` is a placeholder: replace it with the actual ID printed by `ps -q`. Do not use `docker inspect` to publicly expose the full environment of a real service if it contains sensitive information.
 
-## 7. Sửa code trên host và xem Node tự reload
+## 7. Edit Code on the Host and Watch Node Reload Automatically
 
-Thực hiện trong editor trên **host**:
+Edit in the editor on the **host**:
 
 ~~~javascript
-// src/server.mjs — đổi đúng dòng sau
+// src/server.mjs — change only this line
 const CODE_VERSION = "source-v2";
 ~~~
 
-Lưu file và theo dõi log:
+Save the file and watch the logs:
 
 ~~~bash
 docker compose logs -f api
 ~~~
 
-Nếu watcher nhận sự kiện thay đổi thành công, Node watch mode sẽ khởi động lại tiến trình chạy source. Log có thể cho biết tiến trình được restart và server lại listening với `code_version=source-v2`. Bấm Ctrl+C để **dừng theo dõi log**, không dừng container đang chạy.
+If the watcher successfully receives the change event, Node watch mode restarts the process running the source. Logs may indicate the process restarted and the server is listening again with `code_version=source-v2`. Press Ctrl+C to **stop following logs**, without stopping the running container.
 
-Xác nhận từ host:
+Verify from the host:
 
 ~~~bash
 curl http://127.0.0.1:8080/
 docker compose ps -q api
 ~~~
 
-Kết quả `GET /` dự kiến đổi `code_version` thành `source-v2`, trong khi **container ID không cần đổi**. Node watch khởi động lại tiến trình ứng dụng trong container, không phải Compose tạo lại container hay build lại image.
+`GET /` is expected to change `code_version` to `source-v2`, while the **container ID does not need to change**. Node watch restarts the application process inside the container; Compose does not recreate the container or rebuild the image.
 
-**Cần phân biệt ba tình huống:**
+**Distinguish three situations:**
 
-| Quan sát | Giải thích |
+| Observation | Explanation |
 | --- | --- |
-| File trong container đã có `source-v2` và HTTP cũng trả `source-v2` | Bind mount và watcher đều hoạt động. |
-| File trong container là `source-v2` nhưng HTTP vẫn trả `source-v1` | Bind mount hoạt động, nhưng watcher chưa reload; cần kiểm tra watcher hoặc restart tiến trình. |
-| File trong container vẫn là `source-v1` | Bind source sai đường dẫn, file host chưa lưu, file sharing/remote Engine không đồng bộ hoặc container cũ không có mount mong muốn. |
+| File in container has `source-v2` and HTTP also returns `source-v2` | Both bind mount and watcher are working. |
+| File in container is `source-v2` but HTTP still returns `source-v1` | Bind mount works, but the watcher did not reload; check the watcher or restart the process. |
+| File in container is still `source-v1` | Wrong bind source path, unsaved host file, file sharing/remote Engine out of sync, or an old container without the expected mount. |
 
-### Khi watcher không nhận thay đổi file
+### When the Watcher Misses File Changes
 
-Trên một số hệ thống Docker Desktop, VM/file sharing, filesystem mạng hoặc editor thay file theo cách đặc biệt, các **filesystem events** có thể không tới watcher đúng như trên native Linux. Khi đó:
+On some Docker Desktop setups, VM/file sharing layers, network filesystems, or editors that replace files in special ways, **filesystem events** may not reach the watcher the same way as on native Linux. In that case:
 
-1. Xác minh nội dung file đã đổi **bên trong container** bằng `docker compose exec api grep ...`.
-2. Kiểm tra log watcher và phiên bản Node đang chạy.
-3. Có thể dùng `docker compose restart api` để **đọc lại source bind** trong lab khi sự kiện watch không ổn định.
-4. Với framework hỗ trợ polling, cấu hình đúng tùy chọn polling của framework, cân nhắc CPU/IO do polling tạo ra.
-5. Khi cần đồng bộ file ổn định hơn trên hệ thống có bind-mount events hạn chế, cân nhắc **Compose Watch** với `develop.watch` theo khả năng CLI/runtime.
+1. Verify the updated file content **inside the container** using `docker compose exec api grep ...`.
+2. Check watcher logs and the running Node version.
+3. You can use `docker compose restart api` to **re-read the bind source** in the lab when watch events are unreliable.
+4. For frameworks that support polling, configure the framework's polling option appropriately, keeping CPU/IO overhead in mind.
+5. When more reliable file synchronization is needed on systems with limited bind-mount events, consider **Compose Watch** with `develop.watch` depending on CLI/runtime support.
 
-Đừng mặc định `docker compose up --build` cho mỗi lần save file: nếu source đã bind và watcher hoạt động, rebuild thường không cần. Ngược lại, nếu source nằm **trong image**, thay file host không tự ảnh hưởng image nếu không có bind/sync.
+Do not default to `docker compose up --build` on every file save: if source is bind-mounted and the watcher works, rebuilding is usually unnecessary. Conversely, if source lives **inside the image**, changing a host file will not affect the image without a bind mount or sync.
 
-## 8. Chạy integration smoke test trong cùng Docker network
+## 8. Run Integration Smoke Tests on the Same Docker Network
 
-Trong project lab:
+In the lab project:
 
 ~~~bash
 docker compose --profile test run --rm tests
 ~~~
 
-Compose tạo container tác vụ `tests`, mount `./tests`, cho nó tham gia network `backend` rồi chạy Node `tests/smoke.mjs`. Test dùng địa chỉ `http://api:3000`, không phải `http://localhost:3000` — vì `localhost` trong container test là **chính container test**, không phải API.
+Compose creates a `tests` task container, mounts `./tests`, attaches it to the `backend` network, and runs Node `tests/smoke.mjs`. The test calls `http://api:3000`, not `http://localhost:3000`—because `localhost` inside the test container is **the test container itself**, not the API.
 
-Khi source vẫn là `source-v1` và API/DB healthy, test dự kiến in:
+When the source is still `source-v1` and API/DB are healthy, the test is expected to print:
 
 ~~~text
 smoke test passed: source-v1
 ~~~
 
-Sau khi đã sửa `CODE_VERSION` thành `source-v2`, bản test mặc định sẽ **cố ý thất bại** do `EXPECTED_CODE_VERSION` vẫn là `source-v1`. Đây là dấu hiệu quan trọng: test đang xác nhận **đúng phiên bản code**. Có thể chạy:
+After changing `CODE_VERSION` to `source-v2`, the default test run will **intentionally fail** because `EXPECTED_CODE_VERSION` is still `source-v1`. This is an important signal: the test is verifying the **exact code version**. You can run:
 
 ~~~bash
 docker compose --profile test run --rm -e EXPECTED_CODE_VERSION=source-v2 tests
 ~~~
 
-Dự kiến:
+Expected output:
 
 ~~~text
 smoke test passed: source-v2
 ~~~
 
-Khi test thất bại, `docker compose run` thường trả exit code khác 0; một pipeline CI nên coi đó là lỗi, không nuốt lỗi bằng `|| true` hoặc tương đương.
+When a test fails, `docker compose run` normally returns a non-zero exit code; a CI pipeline should treat that as a failure and never swallow errors with `|| true` or equivalent.
 
-**Giới hạn test:** đây là kiểm thử HTTP và TCP dependency, **chưa phải kiểm thử câu lệnh SQL** hay chứng minh secret PostgreSQL đúng cho một client. Để kiểm thử DB integration thật, cần client/driver, migration và credential được cấp qua cơ chế thích hợp, không copy secret vào mã test.
+**Test scope limits:** this is an HTTP and TCP dependency check, **not an SQL query test** nor proof that PostgreSQL secrets are valid for a client. Real DB integration testing requires a client/driver, migrations, and credentials supplied through an appropriate mechanism without copying secrets into test code.
 
-### Vì sao dùng profile cho test?
+### Why Use a Profile for Tests?
 
-Service test không cần chạy lâu dài ở chế độ phát triển. Với `profiles: [test]`, khi gọi `docker compose up -d` thông thường, Compose không khởi động test container; khi cần, `--profile test run --rm tests` tạo tác vụ ngắn rồi loại bỏ container sau khi kết thúc.
+The test service does not need to stay running long-term during development. With `profiles: [test]`, during a normal `docker compose up -d`, Compose does not start the test container; when needed, `--profile test run --rm tests` creates a short-lived task and removes the container after completion.
 
-Mô hình này có lợi trong CI hoặc chạy smoke test sau thay đổi, nhưng nhớ rằng `depends_on`/healthcheck chỉ là **điều kiện hỗ trợ khởi động**; chính test phải xác thực hành vi nghiệp vụ.
+This pattern works well in CI or for running smoke tests after changes, but remember that `depends_on`/healthcheck are only **startup coordination helpers**; the tests themselves must validate business behavior.
 
-## 9. Mã nguồn, dependency và dữ liệu runtime không nên trộn vào một mount
+## 9. Source Code, Dependencies, and Runtime Data Should Not Share One Mount
 
-Với Node/Python/Java, việc bind toàn bộ repository vào thư mục làm việc container có thể che dependency hoặc artifact được build sẵn trong image.
+For Node/Python/Java, bind-mounting the entire repository into the container's working directory can shadow dependencies or prebuilt artifacts inside the image.
 
-### Trường hợp Node có `node_modules`
+### The Node Case with `node_modules`
 
-Một Dockerfile phổ biến:
+A common Dockerfile:
 
 ~~~dockerfile
 FROM node:22-alpine
@@ -598,27 +598,27 @@ COPY src/ ./src/
 CMD ["node", "src/server.mjs"]
 ~~~
 
-Sau đó nếu Compose dùng:
+If Compose then uses:
 
 ~~~yaml
 volumes:
   - "./:/workspace"
 ~~~
 
-toàn bộ `/workspace` bị che bởi thư mục host. Thư mục `node_modules` mà `npm ci` tạo trong image ở `/workspace/node_modules` có thể **không nhìn thấy**, dẫn tới `Cannot find package` khi runtime cần dependency.
+the entire `/workspace` is shadowed by the host directory. The `node_modules` directory created by `npm ci` in the image at `/workspace/node_modules` may **no longer be visible**, leading to `Cannot find package` when the runtime needs dependencies.
 
-Một giải pháp thường dễ kiểm soát hơn là **chỉ bind source**:
+An often easier-to-control solution is to **bind-mount only the source**:
 
 ~~~yaml
 volumes:
   - "./src:/workspace/src:ro"
 ~~~
 
-Khi đó `node_modules` trong image vẫn ở `/workspace/node_modules`. Nếu dự án cần sửa cả file template/config trên host, hãy mount thêm **đúng thư mục tương ứng**, tránh bind toàn bộ workspace mà không hiểu tác động.
+Then `node_modules` in the image remains at `/workspace/node_modules`. If the project also needs to edit template or config files on the host, mount **only those specific directories**, avoiding binding the entire workspace without understanding the impact.
 
-### Khi nào cần một volume riêng cho dependency?
+### When Do You Need a Separate Volume for Dependencies?
 
-Một số workflow dùng:
+Some workflows use:
 
 ~~~yaml
 volumes:
@@ -630,28 +630,28 @@ volumes:
   node_modules_cache: {}
 ~~~
 
-Đây chỉ là **phương án minh họa**, không phải cấu hình bắt buộc của lab; không tự thêm vào `compose.yaml` chính. Nó tách thư mục dependency trong container khỏi thư mục host, nhưng tạo thêm vấn đề **đồng bộ version của dependency**: named volume cũ có thể giữ `node_modules` từ lần cài đặt trước, ngay cả khi image mới có thư viện khác. Muốn dùng, phải có quy trình cài/migrate dependency vào volume và kiểm tra lockfile, không kỳ vọng Docker tự làm mọi việc.
+This is an **illustrative option only**, not a required lab configuration; do not add it blindly to the main `compose.yaml`. It separates the container's dependency directory from the host directory, but introduces **dependency version synchronization** issues: an old named volume may retain `node_modules` from a previous installation even when a new image has different packages. To use this pattern, you need an explicit install/migration process into the volume and lockfile verification—do not expect Docker to handle everything automatically.
 
-**Nguyên tắc an toàn cho người mới:** nếu có thể, dùng Dockerfile cài dependency theo lockfile, bind **chỉ** source cần chỉnh và rebuild khi manifest/lockfile thay đổi. Không tự đưa `node_modules` của host (có thể được build cho hệ điều hành/kiến trúc khác) vào Linux container.
+**Safe rule for beginners:** whenever possible, use a Dockerfile to install dependencies from a lockfile, bind-mount **only** the source that needs editing, and rebuild when the manifest/lockfile changes. Do not pass host `node_modules` (which may be built for a different OS/architecture) into a Linux container.
 
-### Bảng quyết định thay đổi
+### Change Decision Table
 
-| Thay đổi | Cần gì? | Vì sao? |
+| Change | What Is Required? | Why? |
 | --- | --- | --- |
-| Sửa `server.mjs` đang bind, watcher hoạt động | Lưu file, quan sát reload và chạy test | Runtime đọc source mới qua mount. |
-| Sửa `server.mjs` nhưng watcher không hoạt động | Restart process/container hoặc cấu hình watcher | Bind chỉ đồng bộ byte của file, không bắt chương trình reload. |
-| Thay `package.json`/`package-lock.json` và Dockerfile cài deps | Build lại image rồi áp dụng container | Các gói cài trong image phải khớp lockfile. |
-| Thay `Dockerfile` hoặc phiên bản Node base | Build/pull image thích hợp, recreate service | Runtime không đổi chỉ vì source mount cập nhật. |
-| Thay `WEB_PORT` trong `.env` | `docker compose up -d api` | Host port là cấu hình container, cần áp dụng mapping mới. |
-| Thay `APP_GREETING` trong `environment` | `docker compose up -d api` để áp dụng container mới | Environment được cấp khi container tạo, watcher không nạp lại Compose. |
-| Thay file secret của DB | Quy trình rotation/restart/recreate có kiểm soát theo image | PostgreSQL với data volume cũ không tự đổi password SQL. |
-| Thay schema/migration DB | Migration/rollback theo ứng dụng và backup | Volume giữ dữ liệu, thay code không tự áp schema. |
+| Edit bind-mounted `server.mjs`, watcher working | Save file, observe reload, and run tests | Runtime reads new source via the mount. |
+| Edit `server.mjs` but watcher not working | Restart process/container or configure watcher | Bind mount only syncs file bytes; it does not force the program to reload. |
+| Change `package.json`/`package-lock.json` and Dockerfile installs deps | Rebuild image and apply container | Packages installed in the image must match the lockfile. |
+| Change `Dockerfile` or Node base version | Build/pull appropriate image, recreate service | Runtime does not change just because a source mount updates. |
+| Change `WEB_PORT` in `.env` | `docker compose up -d api` | Host port is a container config and needs the new mapping applied. |
+| Change `APP_GREETING` in `environment` | `docker compose up -d api` to apply new container | Environment is injected at container creation; watchers do not reload Compose. |
+| Change DB secret file | Controlled rotation/restart/recreate per image | PostgreSQL with an existing data volume does not automatically change its SQL password. |
+| Change DB schema/migrations | Application migration/rollback and backup | Volumes persist data; changing code does not automatically apply schema changes. |
 
-## 10. Bind mount và Compose Watch là hai cơ chế khác nhau
+## 10. Bind Mounts and Compose Watch Are Different Mechanisms
 
-Docker Compose hỗ trợ workflow khác với bind mount ở các phiên bản có tính năng **Compose Watch**: khai báo `develop.watch` để đồng bộ file vào container hoặc rebuild image khi một nhóm file thay đổi.
+Docker Compose supports an alternative workflow to bind mounts on versions with **Compose Watch**: declaring `develop.watch` to sync files into the container or rebuild the image when a group of files changes.
 
-Ví dụ **mang tính phương án độc lập** (không ghép trực tiếp vào lab chính đã bind cùng target):
+An **independent alternative example** (do not merge directly into the main lab that already binds the same target):
 
 ~~~yaml
 services:
@@ -670,16 +670,16 @@ services:
           path: ./package-lock.json
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- `sync`: Compose Watch quan sát thư mục `./src` trên host và **đồng bộ thay đổi vào target trong container**.
-- `rebuild`: khi lockfile thay đổi, yêu cầu build lại image và cập nhật service theo cơ chế tính năng.
-- `node --watch` bên trong container vẫn chịu trách nhiệm **restart tiến trình khi file được cập nhật**; sync file không tự bảo đảm framework reload.
-- `develop.watch` **không đồng nghĩa** một bind mount liên tục; nó là workflow theo sự kiện được Compose quản lý.
+- `sync`: Compose Watch watches `./src` on the host and **syncs changes into the target inside the container**.
+- `rebuild`: when the lockfile changes, triggers an image rebuild and service update according to the feature's mechanism.
+- `node --watch` inside the container is still responsible for **restarting the process when files update**; syncing files does not guarantee framework reload on its own.
+- `develop.watch` is **not equivalent** to a continuous bind mount; it is an event-driven workflow managed by Compose.
 
-Để ví dụ `develop.watch` chạy thực, Dockerfile phải **copy source và dependency vào image**, service phải build được, và target cần có quyền ghi cho cơ chế sync. Cần Compose version/implementation hỗ trợ action tương ứng, khả năng chạy được trên Engine đích và file watcher tương thích; `action: rebuild` chỉ có ý nghĩa nếu service có `build:` phù hợp.
+For the `develop.watch` example to actually run, the Dockerfile must **copy source and dependencies into the image**, the service must be buildable, and the target must have write permissions for syncing. You need a Compose version/implementation that supports the respective actions, compatibility with the target Engine, and a compatible file watcher; `action: rebuild` only makes sense if the service has an appropriate `build:`.
 
-Một Dockerfile minh họa đi kèm phương án Watch cho ứng dụng Node không có package ngoài:
+An illustrative Dockerfile accompanying the Watch approach for a Node app with no external packages:
 
 ~~~dockerfile
 FROM node:22-alpine
@@ -688,37 +688,38 @@ COPY src/ ./src/
 CMD ["node", "--watch", "src/server.mjs"]
 ~~~
 
-Ở phương án này, mặc định nên **không mount bind `./src` vào cùng `/workspace/src`** khi dùng `sync`, vì hai cơ chế cùng quản lý target sẽ gây hành vi khó hiểu hoặc không được hỗ trợ.
+In this approach, by default you should **not bind-mount `./src` to the same `/workspace/src`** when using `sync`, because two mechanisms managing the same target cause confusing behavior or are unsupported.
 
-Lệnh phổ biến khi Compose đã hỗ trợ Watch:
+Common commands when Compose supports Watch:
 
 ~~~bash
 docker compose up --watch
 ~~~
 
-hoặc chạy service trước rồi theo dõi:
+or start services first and then watch:
 
 ~~~bash
+docker compose up -d --build
 docker compose watch
 ~~~
 
-**Không dùng cú pháp trên như lệnh thay thế ngay cho lab chính nếu chưa tạo Dockerfile và cấu hình Watch riêng.** Trong lab chính, watcher là **Node `--watch`** và source đến từ **bind mount**. Với Watch, việc đồng bộ/rebuild phụ thuộc `develop.watch` và phiên bản Compose đang chạy.
+**Do not use the syntax above as an immediate replacement for the main lab unless you create a separate Dockerfile and Watch configuration.** In the main lab, the watcher is **Node `--watch`** and source comes from a **bind mount**. With Watch, syncing/rebuilding depends on `develop.watch` and the running Compose version.
 
-### Khi nào chọn cách nào?
+### When to Choose Which?
 
-| Cách | Phù hợp khi | Đánh đổi |
+| Approach | Best Suited When | Trade-offs |
 | --- | --- | --- |
-| Bind source + runtime watch | Docker Engine/host file sharing hoạt động tốt; cần edit-run nhanh | Event file từ bind mount có thể không ổn định trên một số nền tảng. |
-| Bind source + restart thủ công | Dự án nhỏ hoặc không có watcher | Mỗi lần sửa phải restart tiến trình/container. |
-| Compose Watch `sync` | Cần cơ chế đồng bộ theo sự kiện được Compose quản lý | Cần phiên bản hỗ trợ, quyền sync và cấu hình action/path chính xác. |
-| Compose Watch `rebuild` | Manifest, dependency hoặc artifact cần image mới | Build có chi phí, không nhanh như chỉ reload process. |
-| Build image + chạy không bind | Kiểm thử release, staging, production, môi trường cần bất biến | Chu kỳ sửa code chậm hơn nhưng dễ đối soát version image. |
+| Bind source + runtime watch | Docker Engine/host file sharing works well; need fast edit-run | Bind mount file events can be unreliable on some platforms. |
+| Bind source + manual restart | Small project or no watcher available | Must restart process/container on every edit. |
+| Compose Watch `sync` | Need Compose-managed event-driven sync | Requires supported version, sync permissions, and accurate action/path config. |
+| Compose Watch `rebuild` | Manifests, dependencies, or artifacts need a new image | Builds have cost and are slower than reloading a process. |
+| Build image + run without bind | Release testing, staging, production, immutable environments | Slower edit cycle, but easier to verify image versions. |
 
-## 11. Vấn đề quyền và hiệu năng khi mount source
+## 11. Permission and Performance Issues When Mounting Source
 
-Trên Linux Engine, container đọc/ghi file bind mount thông qua filesystem host với cơ chế quyền và ánh xạ user namespace liên quan. Với `user: "node"` trong lab, source cần **đọc được** bởi UID/GID mà image dùng cho user `node`.
+On a Linux Engine, containers read/write bind-mounted files through the host filesystem subject to relevant permissions and user namespace mappings. With `user: "node"` in the lab, source files must be **readable** by the UID/GID that the image uses for the `node` user.
 
-Lệnh kiểm tra:
+Verification commands:
 
 ~~~bash
 docker compose exec api sh -c 'id; ls -ldn /workspace/src'
@@ -726,40 +727,40 @@ docker compose exec api sh -c 'ls -ln /workspace/src/server.mjs'
 docker compose exec api sh -c 'test -r /workspace/src/server.mjs && echo readable'
 ~~~
 
-Nếu ứng dụng cần ghi file cache hoặc artifact, không chuyển tất cả source mount thành `rw` mà không suy nghĩ. Nên:
+If the application needs to write cache files or artifacts, do not switch all source mounts to `rw` without thinking. Instead:
 
-1. Xác định **đường dẫn thật sự cần ghi**.
-2. Đặt nó vào named volume, tmpfs hoặc thư mục host chuyên dụng theo vòng đời dữ liệu.
-3. Cấp UID/GID, group permissions và ACL ở phạm vi tối thiểu.
-4. Không dùng `chmod -R 777` hoặc chạy app root như phương án mặc định.
-5. Kiểm tra read/write bằng chính user của ứng dụng sau khi mount.
+1. Identify the **exact path that actually needs writes**.
+2. Place it in a named volume, tmpfs, or a dedicated host directory according to the data lifecycle.
+3. Grant minimal UID/GID, group permissions, and ACLs.
+4. Do not use `chmod -R 777` or run the app as root as a default workaround.
+5. Verify read/write access as the actual application user after mounting.
 
-### Linux, macOS, Windows và remote Engine
+### Linux, macOS, Windows, and Remote Engines
 
-- **Linux Engine trực tiếp:** bind mount bám sát quyền và đường dẫn host; UID/GID số thường quan trọng.
-- **Docker Desktop trên macOS/Windows:** source đi qua lớp file sharing với Linux VM; watcher và hiệu năng có thể khác native Linux. File trong repository lớn có thể khiến thao tác I/O nhiều và độ trễ cao.
-- **Windows path, newline và case-sensitivity:** đường dẫn, chữ hoa/chữ thường và CRLF của script có thể gây lỗi khi vào Linux container; chuẩn hóa tên file và line ending theo nhu cầu.
-- **Remote Engine:** bind source path thuộc filesystem của **host chạy daemon**, không mặc định là thư mục local của máy điều khiển. Trong trường hợp này, cân nhắc clone/build source ở remote, dùng Compose Watch sync hoặc image build/push phù hợp.
-- **Rootless/user namespace/SELinux:** quyền host và policy có thể chặn mount hoặc đọc/ghi dù `ls -l` trông phù hợp; chẩn đoán theo nền tảng, không áp một công thức chown cho mọi máy.
+- **Native Linux Engine:** bind mounts closely follow host permissions and paths; numeric UID/GID usually matters.
+- **Docker Desktop on macOS/Windows:** source goes through a file sharing layer with the Linux VM; watchers and performance can differ from native Linux. Large repositories can cause heavy I/O and high latency.
+- **Windows paths, newlines, and case-sensitivity:** paths, casing, and CRLF line endings in scripts can cause errors inside Linux containers; normalize filenames and line endings as needed.
+- **Remote Engine:** bind source paths belong to the filesystem of the **host running the daemon**, not automatically the local directory of the machine running the CLI. In this case, consider cloning/building source on the remote host, using Compose Watch sync, or appropriate image build/push workflows.
+- **Rootless/user namespaces/SELinux:** host permissions and policies can block mounts or reads/writes even when `ls -l` looks fine; diagnose per platform rather than applying one `chown` recipe to every machine.
 
-### Hiệu năng và thư mục nhiều file
+### Performance and Directories with Many Files
 
-Bind mount nguyên repository lớn có thể làm watcher quét hàng chục nghìn file, đặc biệt với `node_modules`, cache, build output hoặc Git metadata. Mount ít thư mục cần thiết; tránh watch thư mục generated output tạo vòng lặp reload; cấu hình ignore ở watcher/Compose Watch theo hỗ trợ; và đo hiệu năng thực thay vì coi mọi máy giống nhau.
+Bind-mounting an entire large repository can force watchers to scan tens of thousands of files, especially `node_modules`, caches, build outputs, or Git metadata. Mount only the necessary directories; avoid watching generated output directories that trigger reload loops; configure ignores in the watcher/Compose Watch as supported; and measure actual performance instead of assuming all machines behave the same.
 
-## 12. Config, secret, network và data volume trong workflow dev
+## 12. Config, Secrets, Networks, and Data Volumes in Dev Workflows
 
-Dù source ở host, các thành phần còn lại vẫn cần tổ chức có chủ đích.
+Even with source on the host, the remaining components still require intentional organization.
 
-### Environment và source code đổi theo vòng đời khác nhau
+### Environment Variables and Source Code Change on Different Lifecycles
 
-Giả sử đổi:
+Suppose you change:
 
 ~~~yaml
 environment:
   APP_GREETING: "Hello from changed Compose env"
 ~~~
 
-Lưu file `compose.yaml` không tự sửa environment của container đang chạy. Node `--watch` chỉ theo dõi source/module, **không quản lý việc Compose thay environment**. Cần:
+Saving `compose.yaml` does not automatically change the environment of a running container. Node `--watch` only watches source/modules and **does not manage Compose environment changes**. You need:
 
 ~~~bash
 docker compose config
@@ -767,45 +768,45 @@ docker compose up -d api
 curl http://127.0.0.1:8080/
 ~~~
 
-Nếu Compose nhận thấy thay đổi cấu hình tạo container, nó sẽ recreate để cấp environment mới. Trường hợp không chắc, đọc `docker compose exec api printenv APP_GREETING` và `docker compose ps -q api`.
+If Compose detects a change in container creation config, it recreates the container to inject the new environment. When unsure, inspect `docker compose exec api printenv APP_GREETING` and `docker compose ps -q api`.
 
-### Container gọi database qua tên service
+### Containers Call the Database by Service Name
 
-Từ API, hostname PostgreSQL là `db` vì hai service tham gia network `backend`. Không đặt `DB_HOST=localhost` để gọi DB container khác. Port `5432` ở đây là **port container**, không phải host port.
+From the API, PostgreSQL's hostname is `db` because both services share the `backend` network. Do not set `DB_HOST=localhost` to call another DB container. Port `5432` here is the **container port**, not a host port.
 
-Vì DB không khai báo `ports`, host không truy cập trực tiếp DB qua `localhost:5432` chỉ bằng YAML lab. Đây là lựa chọn giảm bề mặt truy cập khi API/tests mới là client thực sự của DB.
+Because the DB declares no `ports`, the host cannot reach the DB directly via `localhost:5432` using the lab YAML alone. This reduces the exposure surface when only API/tests are real clients of the DB.
 
-### Secret và named volume không phải một phần source code hot reload
+### Secrets and Named Volumes Are Not Part of Hot-Reloaded Source Code
 
-- `secrets/db_password.txt` là **file nguồn secret** ở project/host. Compose cấp file đó cho service `db`; API không được cấp secret.
-- `db_data` là **named volume** cho dữ liệu PostgreSQL. Nó có thể tồn tại qua `docker compose down` và `up`. Nếu đổi cấu hình/source API, không cần xóa DB volume.
-- Thay file password không tự thay password user đã lưu trong PostgreSQL sau khi data directory được khởi tạo. Rotation cần quy trình quản trị DB và cập nhật client phù hợp.
-- Không để IDE/hot reload tự log secret hoặc copy secret vào bundle/source/image.
+- `secrets/db_password.txt` is the **secret source file** on the project/host. Compose provides that file to the `db` service; the API is not granted the secret.
+- `db_data` is a **named volume** for PostgreSQL data. It can persist across `docker compose down` and `up`. If you change API config or source, there is no need to delete the DB volume.
+- Changing the password file does not automatically change the database user password stored in PostgreSQL once the data directory has been initialized. Rotation requires a DB administration procedure and updating clients accordingly.
+- Do not let your IDE or hot reload automatically log secrets or copy secrets into bundles/source/images.
 
-Một môi trường dev tiện lợi không nên trở thành lý do bỏ xác thực, lưu credential thật trong Git, hoặc publish database ra host mà không có nhu cầu.
+A convenient dev environment should not be an excuse to disable authentication, store real credentials in Git, or publish databases to the host unnecessarily.
 
-## 13. Workflow hằng ngày: sửa → quan sát → test → dọn
+## 13. Daily Workflow: Edit → Observe → Test → Clean Up
 
-Một vòng làm việc ngắn có thể diễn ra như sau:
+A short working loop can look like this:
 
 ~~~mermaid
 flowchart TD
-    E["Mở project trên host và kiểm tra Compose config"]
+    E["Open project on host and verify Compose config"]
     U["docker compose up -d --wait db api"]
-    S["Sửa file ./src/server.mjs trong IDE"]
-    R["Node --watch phát hiện và reload trong container"]
-    C["curl / hoặc /health từ host"]
+    S["Edit ./src/server.mjs in IDE"]
+    R["Node --watch detects and reloads in container"]
+    C["curl / or /health from host"]
     T["docker compose --profile test run --rm tests"]
-    D{"Kết quả đúng?"}
-    F["Đọc logs, kiểm tra bind, DNS, runtime"]
-    N["Commit code và test"]
-    X["docker compose down (giữ volume)"]
+    D{"Expected result?"}
+    F["Read logs, check bind, DNS, runtime"]
+    N["Commit code and tests"]
+    X["docker compose down (keep volume)"]
     E --> U --> S --> R --> C --> T --> D
-    D -->|"Không"| F --> S
-    D -->|"Có"| N --> X
+    D -->|"No"| F --> S
+    D -->|"Yes"| N --> X
 ~~~
 
-Lệnh tham khảo theo thứ tự:
+Reference commands in order:
 
 ~~~bash
 docker compose config -q
@@ -814,7 +815,7 @@ docker compose ps -a
 docker compose logs -f api
 ~~~
 
-Sau khi lưu code và dừng theo dõi log bằng Ctrl+C:
+After saving code and stopping log following with Ctrl+C:
 
 ~~~bash
 curl http://127.0.0.1:8080/
@@ -822,27 +823,27 @@ docker compose --profile test run --rm tests
 docker compose down
 ~~~
 
-Với biến thể đã đổi `CODE_VERSION` sang `source-v2`, truyền `EXPECTED_CODE_VERSION=source-v2` cho test như mục 8. Tập lệnh trên minh họa quy trình; không nên chạy lệnh test với kỳ vọng `source-v1` nếu source đã đổi sang `v2`.
+For the variant where `CODE_VERSION` was changed to `source-v2`, pass `EXPECTED_CODE_VERSION=source-v2` to the test as shown in section 8. These commands illustrate the workflow; do not run the test expecting `source-v1` if the source has already changed to `v2`.
 
-**Không sử dụng `down --volumes` để kết thúc mỗi phiên phát triển** nếu muốn giữ dữ liệu DB. Nếu cần reset database cho bài thực hành, phải chấp nhận thao tác xóa dữ liệu của project lab và kiểm tra đúng project/volume trước khi dùng lệnh phá hủy.
+**Do not use `down --volumes` at the end of every development session** if you want to keep DB data. If you need to reset the database for the lab, acknowledge that it deletes the lab project's data and verify the exact project/volume before running a destructive command.
 
-### Các lệnh vận hành theo mục tiêu
+### Operational Commands by Goal
 
-| Mục tiêu | Lệnh phù hợp | Lưu ý |
+| Goal | Appropriate Command | Notes |
 | --- | --- | --- |
-| Xem mô hình Compose sau nội suy | `docker compose config` | Không chứng minh watcher đã reload. |
-| Khởi động API và DB | `docker compose up -d --wait db api` | Cần file secret và source đúng trước đó. |
-| Quan sát log reload | `docker compose logs -f api` | Ctrl+C chỉ ngừng follow log. |
-| Chạy lệnh trong runtime container | `docker compose exec api node --version` | Không cần cài Node trên host. |
-| Chạy test ngắn rồi dọn container test | `docker compose --profile test run --rm tests` | Test dùng `api:3000`, không dùng localhost. |
-| Áp dụng thay đổi environment/ports | `docker compose up -d api` | Có thể recreate service, xem `ps`/`inspect`. |
-| Dừng mà giữ container | `docker compose stop api` | Có thể `start api` lại. |
-| Gỡ stack nhưng giữ DB volume | `docker compose down` | Named volume mặc định vẫn còn. |
-| Xóa cả volume lab có chủ đích | `docker compose down --volumes` | **Mất dữ liệu**; không dùng mặc định. |
+| View interpolated Compose model | `docker compose config` | Does not prove the watcher reloaded. |
+| Start API and DB | `docker compose up -d --wait db api` | Requires valid secret file and source beforehand. |
+| Watch reload logs | `docker compose logs -f api` | Ctrl+C only stops following logs. |
+| Run a command in the runtime container | `docker compose exec api node --version` | Does not require Node installed on the host. |
+| Run short test and remove test container | `docker compose --profile test run --rm tests` | Tests use `api:3000`, not localhost. |
+| Apply environment/ports changes | `docker compose up -d api` | May recreate service; inspect with `ps`/`inspect`. |
+| Stop while keeping containers | `docker compose stop api` | Can `start api` again later. |
+| Tear down stack while keeping DB volume | `docker compose down` | Named volumes persist by default. |
+| Intentionally delete lab volumes as well | `docker compose down --volumes` | **Data loss**; never use by default. |
 
-## 14. Tách môi trường phát triển và image triển khai
+## 14. Separating Development Environments from Deployment Images
 
-Bind mount là công cụ phát triển, không phải hợp đồng triển khai production. Với release, thông thường cần image tự chứa code đã được kiểm thử:
+Bind mounts are a development tool, not a production deployment contract. For releases, you typically need a self-contained image with tested code:
 
 ~~~dockerfile
 FROM node:22-alpine
@@ -855,9 +856,9 @@ EXPOSE 3000
 CMD ["node", "src/server.mjs"]
 ~~~
 
-Đây là Dockerfile tối giản cho ứng dụng không có package ngoài, minh họa **đóng gói source vào image**. Một project có package dependencies cần `COPY package.json package-lock.json` và `npm ci` ở bước phù hợp, đồng thời xác nhận quyền file/user. Dùng build/push/tag digest theo quy trình CI; không dùng trực tiếp image dev có bind host source để bảo đảm bản phát hành có thể tái tạo.
+This is a minimal Dockerfile for an app without external packages, illustrating **packaging source into an image**. A project with package dependencies needs `COPY package.json package-lock.json` and `npm ci` at the appropriate step, while verifying file/user permissions. Use build/push/tag digest per CI procedures; do not directly use a dev image relying on host-bound source to guarantee reproducible releases.
 
-Trong thực tế, có thể giữ cấu hình chung ở `compose.yaml` và cấu hình chỉ dành cho dev ở `compose.dev.yaml`, ví dụ:
+In practice, you can keep shared config in `compose.yaml` and dev-only config in `compose.dev.yaml`, for example:
 
 ~~~yaml
 services:
@@ -869,19 +870,19 @@ services:
       - "127.0.0.1:8080:3000"
 ~~~
 
-Đoạn này là **minh họa override dành cho dev**, không phải file bổ sung phải ghép với lab chính (lab đã có bind mount và port). Với Compose merge, port/mount/environment có quy tắc ghép riêng; đừng kỳ vọng một file production chỉ bỏ key dev thì key ấy tự biến mất nếu nằm ở file nền. Thiết kế **base tối thiểu + dev override + prod override** tách biệt ngay từ đầu để tránh mang watcher, bind source và debug env sang production.
+This snippet is an **illustrative dev override**, not an extra file to merge with the main lab (the lab already has a bind mount and port). With Compose merging, ports/mounts/environments have specific merge rules; do not expect a production file that merely omits dev keys to make those keys disappear if they exist in the base file. Design **minimal base + dev override + prod override** separately from the start to avoid carrying watchers, source binds, and debug env vars into production.
 
-### Khác biệt reproducibility giữa dev và release
+### Reproducibility Differences Between Dev and Release
 
-- **Dev:** code chủ động thay đổi trên host, container runtime có thể reload, dữ liệu DB có thể giữ giữa nhiều lần chạy để thử nghiệm.
-- **CI integration:** test chạy với source/revision đã xác định, image/runtime và DB fixture rõ ràng, container test có exit code, dọn dữ liệu test theo chính sách.
-- **Release/prod:** code và dependency được đóng gói, version image rõ; không phụ thuộc thư mục code trên laptop developer hoặc hot reload.
+- **Dev:** code is actively edited on the host, the container runtime can reload, and DB data can persist across runs for testing.
+- **CI integration:** tests run against a defined source/revision, clear image/runtime and DB fixtures, the test container exits with an exit code, and test data is cleaned up per policy.
+- **Release/prod:** code and dependencies are packaged, image versions are explicit; no reliance on code directories on a developer's laptop or hot reload.
 
-Không nên lấy tính tiện của bind mount để đánh đổi tính lặp lại của pipeline. Một tập test chỉ chạy được trên máy có source mount nhưng không chạy được với image đã build là tín hiệu cần bổ sung bước build+test image.
+Do not trade pipeline reproducibility for the convenience of bind mounts. A test suite that only passes on a machine with source mounts but fails on the built image signals that an image build+test step is missing.
 
-## 15. Chẩn đoán khi source ở host không khớp runtime
+## 15. Troubleshooting When Host Source Does Not Match Runtime
 
-Quy trình gỡ lỗi nên đi từ **source → mount → runtime process → network → service dependencies**.
+The debugging workflow should proceed from **source → mount → runtime process → network → service dependencies**.
 
 ~~~bash
 docker compose config
@@ -893,69 +894,69 @@ docker compose exec api node --version
 docker compose port api 3000
 ~~~
 
-| Triệu chứng | Nguyên nhân hay gặp | Cách xác minh và xử lý |
+| Symptom | Common Cause | Verification and Fix |
 | --- | --- | --- |
-| Host sửa `server.mjs` nhưng API vẫn trả `source-v1` | Watcher không nhận sự kiện hoặc source file khác | `exec grep` xem file trong container trước; xem log watch, restart có kiểm soát. |
-| File container vẫn là bản cũ | Bind sai `source`/`target`, remote daemon, host chưa lưu | `docker compose config` và `docker inspect Mounts`; kiểm tra Docker context. |
-| Node báo `Cannot find module` | Thiếu file bind, sai working_dir hoặc mount toàn workspace che file của image | Xem `pwd`, `ls`, cấu hình mount; bind source chọn lọc. |
-| Có file nhưng báo `Permission denied` | User `node` không đọc được source hoặc thư mục cha | `id`, `ls -ldn`, ACL/host mapping; cấp quyền tối thiểu. |
-| Container ghi file rồi host thấy file thuộc root | Service chạy root với bind mount `rw` | Cấu hình UID/GID và quyền phù hợp; tránh ghi artifacts vào source khi không cần. |
-| Watcher ăn CPU cao | Quét thư mục lớn hoặc polling quá rộng | Chỉ watch/source mount đúng thư mục, ignore generated output. |
-| Host `curl localhost:3000` không được | Nhầm port container `3000` với host port `8080` | `docker compose port api 3000` và xem `ports`. |
-| Tests gọi `localhost:3000` và thất bại | Localhost của tests không phải API | Dùng `http://api:3000` trên network chung. |
-| API không phân giải được `db` | Hai service không chung network hoặc DB không chạy | `config`, `ps`, network inspect; xem `DB_HOST`. |
-| API healthcheck báo unhealthy | DB chưa sẵn sàng, Node chưa lắng nghe hoặc TCP không được | Xem log DB/API, healthcheck, DNS và cổng 5432. |
-| Sửa `APP_GREETING` nhưng response không đổi | Environment cũ của container chưa được recreate | Chạy `up -d api` và `exec printenv APP_GREETING`. |
-| Thêm package nhưng Node không import được | Dependency chưa cài vào image/volume | Cập nhật Dockerfile/lockfile, build image và recreate. |
-| `docker compose up --build` không làm gì với source | Service chỉ dùng `image: node:22-alpine`, không có `build:` | Bind source và watcher là cơ chế lab; build chỉ dùng cho service có Dockerfile. |
-| PostgreSQL đổi password source nhưng không nhận password mới | Data volume cũ đã khởi tạo user | Rotation password qua DB, không xóa volume. |
-| Bind mount chạy trên Linux nhưng không sync trên Desktop | File sharing/event delivery khác nhau | Kiểm tra mount content, xem Watch/polling và phiên bản Engine. |
-| Cổng `8080` không bind được | Port host đã bị chiếm | Đổi `WEB_PORT` rồi `up -d api`; không tự publish `0.0.0.0`. |
-| App hoạt động nhưng test mặc định fail sau code đổi v2 | `EXPECTED_CODE_VERSION` vẫn là `source-v1` | Truyền kỳ vọng v2 hoặc cập nhật test có chủ đích. |
-| Sau `down` dữ liệu DB vẫn còn | Named volume tồn tại như thiết kế | Xác minh tên volume; chỉ xóa khi thực sự cần reset lab. |
+| Edited `server.mjs` on host but API still returns `source-v1` | Watcher missed event or wrong source file | Run `exec grep` to inspect the file inside the container first; check watch logs, perform a controlled restart. |
+| Container file is still the old version | Wrong bind `source`/`target`, remote daemon, unsaved host file | Check `docker compose config` and `docker inspect Mounts`; verify Docker context. |
+| Node reports `Cannot find module` | Missing bind file, wrong `working_dir`, or full-workspace mount shadowed image files | Check `pwd`, `ls`, mount config; bind-mount source selectively. |
+| File exists but reports `Permission denied` | User `node` cannot read source or parent directory | Check `id`, `ls -ldn`, ACL/host mapping; grant minimal permissions. |
+| Container writes file and host sees it owned by root | Service runs as root with `rw` bind mount | Configure appropriate UID/GID and permissions; avoid writing artifacts into source unnecessarily. |
+| Watcher consumes high CPU | Scanning large directories or overly broad polling | Watch/bind-mount only the necessary directory, ignore generated output. |
+| Host `curl localhost:3000` fails | Confusing container port `3000` with host port `8080` | Run `docker compose port api 3000` and inspect `ports`. |
+| Tests call `localhost:3000` and fail | `localhost` in `tests` is not `api` | Use `http://api:3000` on the shared network. |
+| API cannot resolve `db` | Services not on the same network or DB not running | Check `config`, `ps`, network inspect; verify `DB_HOST`. |
+| API healthcheck reports unhealthy | DB not ready, Node not listening, or TCP failing | Check DB/API logs, healthcheck, DNS, and port 5432. |
+| Changed `APP_GREETING` but response unchanged | Container's old environment was not recreated | Run `up -d api` and `exec printenv APP_GREETING`. |
+| Added a package but Node cannot import it | Dependency not installed into image/volume | Update Dockerfile/lockfile, rebuild image, and recreate. |
+| `docker compose up --build` does nothing to source | Service only uses `image: node:22-alpine` with no `build:` | Source bind and watcher are the lab mechanism; `build` only applies to services with a Dockerfile. |
+| Changed PostgreSQL password source but new password not accepted | Existing data volume already initialized the user | Rotate password via DB rather than deleting the volume. |
+| Bind mount works on Linux but doesn't sync on Desktop | Different file sharing/event delivery | Inspect mount content, check Watch/polling and Engine version. |
+| Port `8080` fails to bind | Host port already in use | Change `WEB_PORT` and run `up -d api`; do not blindly publish `0.0.0.0`. |
+| App works but default test fails after changing code to v2 | `EXPECTED_CODE_VERSION` is still `source-v1` | Pass the v2 expectation or intentionally update the test. |
+| DB data remains after `down` | Named volume persists by design | Verify volume name; only delete when genuinely resetting the lab. |
 
-### Ba phép thử khoanh lỗi nhanh
+### Three Quick Isolation Checks
 
-**Một — mount:** nội dung `/workspace/src/server.mjs` bên trong container có giống file vừa sửa trên host không? Nếu không, watcher không phải nghi phạm đầu tiên; kiểm tra bind source/path/daemon.
+**One — mount:** does `/workspace/src/server.mjs` inside the container match the file just edited on the host? If not, the watcher is not the first suspect; check bind source/path/daemon.
 
-**Hai — runtime:** nếu file trong container đúng, process Node có restart và đang đọc đúng file không? Kiểm tra `command`, `working_dir`, logs và Node `--watch`.
+**Two — runtime:** if the file in the container is correct, did the Node process restart and is it reading the right file? Check `command`, `working_dir`, logs, and Node `--watch`.
 
-**Ba — giao tiếp:** nếu API trả source đúng nhưng healthcheck lỗi, xem network và PostgreSQL. Chạy app trong container không đồng nghĩa DB luôn healthy hoặc DNS `db` luôn phân giải được.
+**Three — communication:** if the API serves the right source but healthcheck fails, check the network and PostgreSQL. Running the app in a container does not guarantee the DB is always healthy or `db` DNS always resolves.
 
-## 16. Bài tập thực hành
+## 16. Practice Exercises
 
-**Bài 1 — Vẽ ranh giới.** Hãy xác định nơi đặt IDE/Git, file `server.mjs`, Docker Engine, Node runtime, DB và named volume trong lab. Phân tích hai đường request: browser host → API và container tests → API.
+**Exercise 1 — Draw the boundaries.** Identify where the IDE/Git, `server.mjs`, Docker Engine, Node runtime, DB, and named volume reside in the lab. Trace the two request paths: host browser → API and `tests` container → API.
 
-**Bài 2 — Dựng lab.** Tạo đúng file `compose.yaml`, `src/server.mjs`, `tests/smoke.mjs` và secret file. Chạy `docker compose config -q`, `up -d --wait db api`, rồi đọc log và gọi `GET /`. Ghi nhận Node version trả về.
+**Exercise 2 — Build the lab.** Create `compose.yaml`, `src/server.mjs`, `tests/smoke.mjs`, and the secret file correctly. Run `docker compose config -q`, `up -d --wait db api`, then read logs and call `GET /`. Note the returned Node version.
 
-**Bài 3 — Bind mount read-only.** Tại sao `./src:/workspace/src:ro` vẫn cho phép lập trình viên sửa code trong IDE host? Lệnh nào chứng minh mount đang có `RW: false`? Vì sao nên hạn chế container ghi source?
+**Exercise 3 — Read-only bind mount.** Why does `./src:/workspace/src:ro` still allow a developer to edit code in the host IDE? Which command proves the mount has `RW: false`? Why should container writes to source be restricted?
 
-**Bài 4 — Hot reload.** Đổi `CODE_VERSION` từ `source-v1` sang `source-v2` trên host. Theo dõi log và HTTP response. Nếu file trong container đã v2 nhưng response vẫn v1, bạn kiểm tra gì trước khi rebuild image?
+**Exercise 4 — Hot reload.** Change `CODE_VERSION` from `source-v1` to `source-v2` on the host. Follow logs and HTTP responses. If the file inside the container is already v2 but the response is still v1, what do you check before rebuilding the image?
 
-**Bài 5 — Test trong network.** Chạy `docker compose --profile test run --rm tests`. Vì sao test dùng `api:3000` thay vì `localhost:8080`? Sau khi sửa source v2, làm thế nào đổi kỳ vọng của test bằng `-e`?
+**Exercise 5 — Network testing.** Run `docker compose --profile test run --rm tests`. Why does the test use `api:3000` instead of `localhost:8080`? After updating source to v2, how do you change the test expectation with `-e`?
 
-**Bài 6 — Source khác runtime.** Giả sử laptop có Node 24 nhưng container dùng `node:22-alpine`. Lệnh nào cho biết runtime thật? IDE có nhất thiết cần Node 22 trên host để sửa file và chạy Compose hay không?
+**Exercise 6 — Source vs. runtime.** Suppose a laptop has Node 24 while the container uses `node:22-alpine`. Which command reveals the actual runtime? Does the IDE strictly need Node 22 on the host to edit files and run Compose?
 
-**Bài 7 — Bind che dependency.** Một Dockerfile chạy `npm ci` vào `/workspace/node_modules`, nhưng Compose bind toàn repository vào `/workspace`. Tại sao container có thể thiếu thư viện? Hãy thiết kế cách chỉ mount `src` hoặc quản lý `node_modules` riêng.
+**Exercise 7 — Bind shadowing dependencies.** A Dockerfile runs `npm ci` into `/workspace/node_modules`, yet Compose bind-mounts the entire repository to `/workspace`. Why might the container lack packages? Design a way to mount only `src` or manage `node_modules` separately.
 
-**Bài 8 — Đổi environment.** Thay `APP_GREETING` trong Compose nhưng không sửa source. Vì sao Node watch có thể không cập nhật giá trị? Lệnh nào áp dụng thay đổi và cách kiểm tra bằng `printenv`?
+**Exercise 8 — Changing environment.** Change `APP_GREETING` in Compose without editing source code. Why might Node watch not update the value? Which command applies the change, and how do you verify with `printenv`?
 
-**Bài 9 — Đổi cổng host.** Đặt `WEB_PORT=8081`. So host port, container port và hostname `api` trên network. Vì sao tests vẫn có thể dùng `api:3000` mà không đổi?
+**Exercise 9 — Changing host port.** Set `WEB_PORT=8081`. Compare host port, container port, and the `api` hostname on the network. Why can `tests` still use `api:3000` unchanged?
 
-**Bài 10 — Database và secrets.** PostgreSQL chỉ chạy trên `backend`, password được cấp qua `POSTGRES_PASSWORD_FILE` và named volume chứa dữ liệu. Vì sao API không cần host publish cổng 5432? Tại sao không đưa password vào `server.mjs`?
+**Exercise 10 — Database and secrets.** PostgreSQL runs only on `backend`, the password is provided via `POSTGRES_PASSWORD_FILE`, and a named volume holds the data. Why doesn't the API need port 5432 published to the host? Why shouldn't passwords be put inside `server.mjs`?
 
-**Bài 11 — Compose Watch.** So cơ chế bind mount + Node `--watch` với `develop.watch` action `sync`/`rebuild`. Vì sao không nên cấu hình đồng thời sync và bind mount tại cùng target mà không có thiết kế rõ?
+**Exercise 11 — Compose Watch.** Compare bind mount + Node `--watch` with `develop.watch` `sync`/`rebuild` actions. Why shouldn't `sync` and a bind mount be configured simultaneously on the same target without a clear design?
 
-**Bài 12 — Quyền và đa nền tảng.** Service chạy user `node` nhưng bind source trên Linux host thuộc root mode `700`. Lỗi có thể xuất hiện gì? Trên Docker Desktop Windows/macOS, giả định UID/GID và file events có thể khác như thế nào?
+**Exercise 12 — Permissions and cross-platform.** A service runs as user `node`, but the bind source on a Linux host is owned by root with mode `700`. What error can occur? On Docker Desktop for Windows/macOS, how might UID/GID assumptions and file events differ?
 
-**Bài 13 — CI và production.** Hãy đề xuất workflow: sửa source trên host → smoke test container → build image đóng gói source → test image → publish release. Vì sao production không nên phụ thuộc bind mount từ laptop?
+**Exercise 13 — CI and production.** Propose a workflow: edit source on host → smoke test container → build image packaging source → test image → publish release. Why shouldn't production depend on a bind mount from a laptop?
 
-**Bài 14 — Sự cố stale runtime.** `docker compose config` đúng, file mount đúng, nhưng code runtime vẫn cũ. Hãy viết trình tự 5 bước để phân biệt watcher, command, working_dir, container ID và image build.
+**Exercise 14 — Stale runtime troubleshooting.** `docker compose config` is valid, the mounted file is correct, yet runtime code is still stale. Write a 5-step sequence to distinguish watcher, command, `working_dir`, container ID, and image build issues.
 
-**Bài 15 — Dữ liệu bền vững.** Sau `docker compose down` rồi `up` lại, PostgreSQL còn dữ liệu cũ nhưng source vẫn ở host. Điều này có đúng không? `down --volumes` có rủi ro gì nếu dự án chứa dữ liệu quan trọng?
+**Exercise 15 — Persistent data.** After `docker compose down` and `up` again, PostgreSQL retains old data while source remains on the host. Is this expected? What risk does `down --volumes` pose if a project holds important data?
 
-**Tiêu chí đạt:** bạn biết phối hợp source trên host với runtime/container dependency; kiểm tra bind mount và Node version thực, làm hot reload đúng tầng, chạy smoke test qua service DNS, tránh che dependency trong image, áp dụng riêng code/env/image changes, kiểm soát quyền và platform differences, đồng thời bảo vệ secret và dữ liệu bền vững.
+**Completion criteria:** you can coordinate host source with container runtimes/dependencies; verify real bind mounts and Node versions, perform hot reload at the right layer, run smoke tests over service DNS, avoid shadowing image dependencies, apply code/env/image changes separately, handle permissions and platform differences, and protect secrets and persistent data.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Workflow phát triển với Docker Compose nên tách rõ “sửa source ở host” khỏi “chạy runtime và dependency trong container”.** Bind mount đưa file host tới đường dẫn container, nhưng file mới chỉ được **thực thi** khi chương trình reload/restart; `node --watch` hoặc Compose Watch hỗ trợ chu kỳ sửa nhanh tùy nền tảng. Mã nguồn không thay phiên bản runtime hay environment khi tạo container. Khi thêm dependency, đổi Dockerfile hoặc cấu hình Compose, cần build/recreate thích hợp; khi test container gọi service khác, dùng **tên service và cổng nội bộ**, không dùng localhost của container. Giữ database trong named volume, secret ngoài source code, chỉ publish cổng cần thiết qua host và không mang bind mount/hot reload của môi trường phát triển sang production một cách vô thức.
+**A Docker Compose development workflow should clearly separate "editing source on the host" from "running runtime and dependencies inside containers."** Bind mounts bring host files to a container path, but new files only **execute** when the program reloads or restarts; `node --watch` or Compose Watch supports fast edit loops depending on the platform. Source code does not alter the runtime version or container creation environment. When adding dependencies, editing the Dockerfile, or changing Compose configuration, rebuild or recreate appropriately; when a test container calls another service, use **the service name and internal port**, not the container's localhost. Keep databases in named volumes, keep secrets out of source code, publish only necessary ports to the host, and never carry development bind mounts or hot reload blindly into production.

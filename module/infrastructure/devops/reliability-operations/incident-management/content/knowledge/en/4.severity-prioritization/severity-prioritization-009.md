@@ -1,393 +1,393 @@
-# Tránh hạ cấp chỉ vì đã có biện pháp giảm thiểu tạm thời
+# Avoiding Downgrades Merely Because Temporary Mitigation Is in Place
 
-Một incident có thể chuyển từ 40% request thất bại xuống 1% sau khi đội vận hành đổi tuyến lưu lượng, vô hiệu hóa một tính năng hoặc áp dụng rollback. Đó là tín hiệu **giảm thiểu có hiệu quả bước đầu**, không tự động chứng minh sự cố đã hết nghiêm trọng. Có thể một nhóm khách hàng vẫn bị chặn, dữ liệu đã bị ghi sai chưa được xử lý, hệ thống dự phòng sắp quá tải hoặc biện pháp tạm thời chỉ duy trì được trong vài giờ. Nếu Incident Commander (IC) hạ severity ngay khi thấy biểu đồ “xanh”, đội ứng cứu có nguy cơ rút nguồn lực quá sớm và để sự cố tái phát với hậu quả lớn hơn.
+An incident can drop from 40% failed requests to 1% after operations reroutes traffic, disables a feature, or executes a rollback. That is a sign of **initial mitigation effect**, not automatic proof that the incident is no longer severe. One customer cohort may still be blocked, previously miswritten data may remain unhandled, fallback capacity may be nearing overload, or the temporary measure may hold for only a few hours. If the Incident Commander (IC) downgrades severity the moment charts turn "green", the response team risks releasing resources prematurely and letting the incident recur with worse consequences.
 
-Bài này thuộc chương **Phân cấp và ưu tiên** của module **DEVOPS_INCIDENT_MANAGEMENT**, kết nối kỹ năng đánh giá tác động với Incident Command, điều tra và giảm thiểu, xác nhận khôi phục, truyền thông trong tình huống khẩn cấp, postmortem không đổ lỗi, cập nhật runbook và diễn tập ứng phó.
+This lesson belongs to the **Severity and Prioritization** chapter of the **DEVOPS_INCIDENT_MANAGEMENT** module, connecting impact assessment with Incident Command, investigation and mitigation, recovery verification, emergency communication, blameless postmortems, runbook updates, and response drills.
 
-> **Nguyên tắc:** **Biện pháp đã triển khai ≠ tác động đã chấm dứt ≠ dữ liệu đã đúng ≠ đủ điều kiện đóng hoặc hạ mức.** Việc hạ severity, nếu chính sách cho phép, cần dựa trên bằng chứng tích cực về tác động người dùng, độ ổn định, rủi ro tồn dư và điều kiện phục hồi, có người chịu trách nhiệm phê duyệt.
+> **Principle:** **Measure deployed ≠ impact ended ≠ data accurate ≠ eligible for closure or downgrade.** Any severity downgrade, where policy allows, must rest on positive evidence of user impact, stability, residual risk, and recovery criteria, approved by an accountable role.
 
-Các mức `SEV1–SEV4` và `P0–P3` trong bài chỉ để **minh họa cách lập luận**, không phải ngưỡng chung. Một số tổ chức giữ nguyên nhãn severity đỉnh của incident suốt vòng đời và chỉ cập nhật `state` hay `current_impact`; tổ chức khác cho phép `current_severity` giảm khi đủ điều kiện. Phải tuân thủ chính sách của đơn vị, lưu lại **mức nghiêm trọng đỉnh** và toàn bộ quyết định.
+The `SEV1–SEV4` and `P0–P3` levels here **illustrate reasoning only**, not universal thresholds. Some organizations retain an incident's peak severity label across its entire lifecycle and update only `state` or `current_impact`; others allow `current_severity` to drop once criteria are met. Follow your unit's policy while preserving **peak severity** and all decisions.
 
-## 1. Phân biệt rõ biện pháp tạm thời và phục hồi thực sự
+## 1. Clearly Separating Temporary Measures from True Recovery
 
-### 1.1. Các mốc trong vòng đời incident không thể dùng thay nhau
+### 1.1. Incident Lifecycle Milestones Are Not Interchangeable
 
-| Khái niệm | Câu hỏi cần trả lời | Ví dụ | Điều **chưa được chứng minh** |
+| Concept | Question to Answer | Example | What Is **Not Yet Proven** |
 |---|---|---|---|
-| **Containment — khống chế** | Đường gây tổn hại mới đã được chặn chưa? | Dừng job ghi sai, đóng quyền public, dừng rollout | Dữ liệu cũ đã sửa, người dùng đã phục hồi |
-| **Mitigation — giảm thiểu** | Biện pháp đã làm giảm tác động đang diễn ra ra sao? | Chuyển traffic, bật cache dự phòng, giảm tải, rollback | Tất cả hành trình đã đúng và ổn định |
-| **Recovery — khôi phục** | Dịch vụ và nghiệp vụ đã trở lại mức chấp nhận được với bằng chứng nào? | Thanh toán thành công, dữ liệu khớp, hàng đợi xử lý an toàn | Mọi vấn đề dài hạn đã được loại bỏ hoàn toàn |
-| **Monitoring — theo dõi ổn định** | Điều kiện phục hồi có bền qua các chu kỳ/đỉnh tải liên quan không? | Theo dõi các nhóm từng bị lỗi, năng lực vùng dự phòng | Sự cố không thể tái diễn trong tương lai |
-| **Resolution — kết thúc theo quy trình** | Đã đáp ứng điều kiện đóng, có quyết định xử lý hậu quả tồn dư? | IC xác nhận checklist, giao remediation có owner | Căn nguyên đã được sửa nếu chính sách cho phép đóng trước đó |
+| **Containment** | Is the path causing new harm blocked? | Stop corrupt write job, close public access, halt rollout | Old data fixed, users recovered |
+| **Mitigation** | How has the measure reduced ongoing impact? | Shift traffic, enable fallback cache, shed load, roll back | All journeys are accurate and stable |
+| **Recovery** | With what evidence have service and business returned to acceptable levels? | Payments succeed, data matches, queues process safely | All long-term issues completely eliminated |
+| **Monitoring** | Do recovery conditions hold across relevant load cycles/peaks? | Watch previously failing cohorts, backup region capacity | Incident cannot recur in the future |
+| **Resolution** | Are closure criteria met, with decisions on residual consequences? | IC verifies checklist, hands off owned remediation | Root cause fixed if policy allows closing beforehand |
 
-Một rollback có thể vừa là **containment** (ngăn code mới tạo lỗi) vừa là **mitigation** (giảm timeout), nhưng chưa phải **recovery về dữ liệu** nếu đã có giao dịch sai trong thời gian code lỗi hoạt động.
+A rollback can serve as both **containment** (stopping new buggy code from creating errors) and **mitigation** (cutting timeouts), yet it is not **data recovery** if wrong transactions occurred while the buggy code ran.
 
-### 1.2. Thao tác kỹ thuật thành công chưa chắc có hiệu quả nghiệp vụ
+### 1.2. Technical Command Success Does Not Guarantee Business Effect
 
-Tách tối thiểu ba loại bằng chứng:
+Separate at least three classes of evidence:
 
-1. **Action completed:** hệ thống điều khiển xác nhận lệnh đã được thực hiện, chẳng hạn `rollout paused`.
-2. **Technical signal improved:** chỉ số của service thay đổi theo hướng tốt hơn, chẳng hạn `5xx` giảm.
-3. **User and business outcome restored:** người dùng có thể hoàn thành hành trình đúng và kịp thời; không có hậu quả dữ liệu chưa đánh giá.
+1. **Action completed:** Control plane confirms execution, e.g., `rollout paused`.
+2. **Technical signal improved:** Service metrics move favorably, e.g., `5xx` drops.
+3. **User and business outcome restored:** Users complete journeys accurately and on time; no unassessed data consequences remain.
 
-Nếu chỉ có bằng chứng (1), chưa nên tuyên bố “đã giảm thiểu thành công”. Nếu mới có (1) và (2), nên ghi “đã triển khai biện pháp và quan sát tín hiệu kỹ thuật cải thiện, **đang xác minh tác động người dùng**”.
+With only evidence (1), do not announce "successfully mitigated". With (1) and (2), write "mitigation deployed and technical signals improving; **verifying user impact**".
 
-Một cuộc gọi API trả `202 Accepted` nhưng hàng đợi bị tắc là ví dụ điển hình: API nhận request thành công, song người dùng vẫn không nhận được kết quả cuối.
+An API call returning `202 Accepted` while queues are jammed is a classic example: the API accepts requests cleanly, yet users still receive no final outcome.
 
-### 1.3. Severity, priority và trạng thái phải được quản lý riêng
+### 1.3. Severity, Priority, and State Must Be Managed Separately
 
-- **Severity (SEV):** mức nghiêm trọng của hậu quả incident theo chính sách, xét phạm vi, thời lượng, hành trình, dữ liệu, nghĩa vụ và mức đảo ngược.
-- **Priority (P):** hành động nào cấp bách nhất tại thời điểm này, dựa vào hậu quả nếu trì hoãn.
-- **State:** vòng đời như investigating, mitigating, monitoring hoặc resolved.
-- **Confidence:** độ tin cậy của đánh giá tác động/phục hồi.
-- **Peak severity:** mức severity cao nhất đã được ghi nhận trong lịch sử incident.
+- **Severity (SEV):** Seriousness of incident consequences per policy, considering scope, duration, journeys, data, obligations, and reversibility.
+- **Priority (P):** Which action is most urgent right now based on cost of delay.
+- **State:** Lifecycle stage such as investigating, mitigating, monitoring, or resolved.
+- **Confidence:** Reliability of impact/recovery assessment.
+- **Peak severity:** Highest severity recorded in incident history.
 
-Một incident có thể vẫn giữ `SEV1` trong lúc chuyển sang `monitoring`, và công việc điều tra căn nguyên có priority thấp hơn thao tác ngăn mất dữ liệu trước đó. Không tự động đổi `SEV1 → SEV3` chỉ vì `state=mitigating`.
+An incident may remain `SEV1` while transitioning to `monitoring`, and root-cause investigation can carry lower priority than earlier data-loss prevention. Never automatically switch `SEV1 → SEV3` just because `state=mitigating`.
 
-## 2. Vì sao biện pháp giảm thiểu tạm thời dễ tạo cảm giác an toàn giả?
+## 2. Why Temporary Mitigation Easily Creates False Safety
 
-### 2.1. Các “tín hiệu xanh” chưa đủ
+### 2.1. "Green Signals" Are Not Enough
 
-| Tín hiệu sau mitigation | Cách hiểu quá sớm | Điều cần kiểm tra thêm |
+| Post-Mitigation Signal | Premature Interpretation | What Else Must Be Checked |
 |---|---|---|
-| `5xx` giảm gần 0 | “Không còn người dùng lỗi” | Lưu lượng có giảm/mất đo, hành trình end-to-end và timeout tại client không? |
-| Pod/VM healthy | “Dịch vụ đã phục hồi” | Chức năng nghiệp vụ và dữ liệu có đúng, queue có xử lý không? |
-| Rollback xong | “Code xấu không còn gây hậu quả” | Có ghi sai dữ liệu trước đó, schema có tương thích, retry có gây trùng? |
-| Failover sang vùng B | “Toàn bộ vùng A dùng được lại” | Người dùng A thực tế có truy cập được, vùng B đủ capacity, dữ liệu đã đồng bộ? |
-| Bật cache dự phòng | “Hành trình đã bình thường” | Dữ liệu cache có quá cũ, quyền truy cập và kết quả có đúng? |
-| Giới hạn lưu lượng thành công | “Nhu cầu đã được xử lý” | Người bị rate limit/load shedding có bị chặn tác vụ trọng yếu? |
-| Không còn support ticket mới | “Tác động đã hết” | Có người dùng không thể gửi phản ánh, mẫu support có đại diện không? |
-| Không thấy giao dịch sai mới | “Không còn hậu quả dữ liệu” | Đã đối soát toàn bộ cửa sổ lỗi, hệ thống phụ thuộc và bản ghi tồn dư chưa? |
+| `5xx` drops near 0 | "No users are failing anymore" | Did traffic drop/lose visibility; what about end-to-end journeys and client timeouts? |
+| Pods/VMs healthy | "Service recovered" | Are business functions and data accurate; are queues draining? |
+| Rollback finished | "Bad code no longer causes harm" | Were prior corrupt writes made, is schema compatible, do retries duplicate? |
+| Failed over to Region B | "All of Region A can use it again" | Can Region A users actually connect, does Region B have capacity, is data synced? |
+| Fallback cache enabled | "Journey is normal" | Is cached data stale, are permissions and results accurate? |
+| Rate limiting succeeded | "Demand is handled" | Are rate-limited/shed users blocked from essential tasks? |
+| No new support tickets | "Impact ended" | Are users unable to submit reports; is support sample representative? |
+| No new wrong transactions seen | "No data consequences left" | Reconciled entire error window, downstream systems, and residual records? |
 
-**Không có số liệu** phải được ghi là `unknown`, không điền `0`. Một error rate bằng 0 khi request count cũng bằng 0 là **không có mẫu để kết luận**, chứ không phải 100% thành công.
+**Missing metrics** must be recorded as `unknown`, never `0`. A 0 error rate when request count is also 0 means **no sample to conclude**, not 100% success.
 
-### 2.2. Traffic bị bỏ qua có thể biến mất khỏi mẫu số
+### 2.2. Dropped Traffic Can Vanish from the Denominator
 
-Giả sử trước failover có **10.000 lượt checkout đủ điều kiện**, trong đó **3.000 lượt thất bại** do hệ thống: tỷ lệ lỗi `3.000/10.000 = 30%`.
+Suppose pre-failover there were **10,000 eligible checkout attempts**, with **3,000 failing** due to system errors: error rate `3,000/10,000 = 30%`.
 
-Sau failover, backend ghi nhận **8.000 lượt thử**, với **7.920 lượt thành công**: tỷ lệ thành công trong tập quan sát là `7.920/8.000 = 99%`. Tuy nhiên, 2.000 lượt so với mốc tải tham khảo trước đó không còn xuất hiện trong telemetry backend. **Không được suy ra** 2.000 lượt đều thất bại, cũng không thể khẳng định người dùng của chúng đã phục hồi; nhu cầu có thể đổi theo thời gian hoặc request bị chặn trước backend.
+Post-failover, backend logs **8,000 attempts**, with **7,920 succeeding**: observed success rate is `7,920/8,000 = 99%`. However, 2,000 attempts relative to the earlier baseline load no longer appear in backend telemetry. **You cannot infer** all 2,000 failed, nor claim their users recovered; demand may have shifted over time or requests may be blocked upstream of the backend.
 
-Nhóm ứng cứu cần đối chiếu **edge logs, synthetic, RUM, sự kiện giao dịch, lưu lượng nền cùng giờ và các vùng**. Nếu không đủ bằng chứng, báo:
+Responders must cross-check **edge logs, synthetics, RUM, transaction events, same-hour baseline traffic, and regions**. Without sufficient evidence, state:
 
-> “Trong 8.000 lượt checkout quan sát được sau failover, 99% thành công. Mức bao phủ traffic so với trước sự cố chưa được xác minh; chưa thể kết luận toàn bộ người dùng đã phục hồi.”
+> "Of 8,000 observed checkout attempts post-failover, 99% succeeded. Traffic coverage relative to pre-incident baseline is not yet verified; cannot yet conclude all users recovered."
 
-### 2.3. Mitigation thường chuyển hình thức tổn hại
+### 2.3. Mitigation Often Shifts the Form of Harm
 
-Một số ví dụ:
+Examples:
 
-- Chuyển từ **API lỗi** sang **xử lý chậm** do queue tích tụ.
-- Chuyển từ **outage** sang **kết quả sai hoặc cũ** khi dùng cache dự phòng.
-- Chuyển từ **lỗi diện rộng** sang **outage toàn phần cho nhóm bị loại khỏi route**.
-- Chuyển từ **đường ghi sai đang hoạt động** sang **dữ liệu tồn dư sai** sau khi dừng job.
-- Chuyển từ **link công khai** sang **đã thu hồi link**, nhưng chưa biết dữ liệu đã bị sao chép chưa.
-- Chuyển từ **hạ tầng chính quá tải** sang **vùng dự phòng cạn năng lực**, sắp tái phát.
+- Shifting from **API errors** to **slow processing** due to queue buildup.
+- Shifting from **outage** to **wrong or stale outcomes** when serving fallback cache.
+- Shifting from **broad errors** to **total outage for a cohort excluded from routing**.
+- Shifting from **active corrupt write path** to **residual wrong data** after halting the job.
+- Shifting from **public link** to **revoked link**, while unknown whether data was already copied.
+- Shifting from **overloaded primary infra** to **capacity-exhausted backup region**, about to recur.
 
-Do đó, mỗi biện pháp phải được đánh giá trên **điều kiện thành công đầy đủ của hành trình người dùng**: khả dụng, đúng hạn và đúng dữ liệu.
+Therefore, every measure must be evaluated against **full success criteria of the user journey**: availability, timeliness, and data accuracy.
 
-## 3. Phân loại những biện pháp dễ bị nhầm với phục hồi
+## 3. Categorizing Measures Commonly Mistaken for Recovery
 
-### 3.1. Chuyển vùng và sử dụng hạ tầng dự phòng
+### 3.1. Failover and Using Backup Infrastructure
 
-Failover có thể khôi phục sớm availability nhưng tạo thêm rủi ro: replica chậm, khả năng tải thấp, thiếu khóa phiên, phân tách ghi hoặc hệ thống bên thứ ba chưa hỗ trợ vùng mới.
+Failover can restore availability early yet introduce new risks: replica lag, lower capacity, missing session keys, split writes, or third-party systems not supporting the new region.
 
-Cần kiểm tra:
+Check:
 
-1. **Định tuyến:** traffic thực tế từ các vùng/tenant cũ đã tới đích mới; không có nhóm bị bỏ lại ở DNS/CDN/edge.
-2. **Công suất dự phòng:** tài nguyên, pool kết nối, quota, network và dependency còn đủ margin cho traffic thực và đỉnh dự kiến.
-3. **Dữ liệu:** mốc đồng bộ, RPO thực tế, transaction consistency, idempotency và nguy cơ split-brain.
-4. **End-to-end:** hành trình thật ở vùng bị lỗi đáp ứng chất lượng, không chỉ health check vùng mới.
-5. **Tính bền:** có cơ chế tự quay về vùng lỗi, TTL hoặc đường phụ thuộc nào khiến mitigation hết hiệu lực không?
+1. **Routing:** Actual traffic from old regions/tenants reaches the new target; no cohort stranded by DNS/CDN/edge.
+2. **Backup capacity:** Compute, connection pools, quotas, network, and dependencies have headroom for real traffic and expected peaks.
+3. **Data:** Sync point, actual RPO, transaction consistency, idempotency, and split-brain risk.
+4. **End-to-end:** Real journeys in the previously failing region meet quality—not just health checks in the new region.
+5. **Durability:** Are there auto-failback triggers, TTLs, or dependency paths that could expire the mitigation?
 
-**Kết luận phù hợp:** “Đã chuyển traffic và ghi nhận checkout phục hồi trên nhóm được kiểm chứng; tiếp tục SEV theo chính sách cho đến khi xác nhận capacity, giao dịch và vùng chưa quan sát.”
+**Appropriate conclusion:** "Shifted traffic and observed checkout recovery in verified cohorts; maintaining SEV per policy until capacity, transactions, and unobserved regions are confirmed."
 
-### 3.2. Rollback code hoặc vô hiệu feature flag
+### 3.2. Code Rollback or Disabling Feature Flags
 
-Rollback chặn phiên bản gây lỗi mới, nhưng không tự:
+Rollback stops the newly deployed buggy code, yet does not automatically:
 
-- Hoàn tác dữ liệu đã ghi;
-- Khôi phục schema/định dạng không tương thích;
-- Hủy job đã được lên lịch hoặc message trong queue;
-- Sửa cache/projection đã chứa kết quả lỗi;
-- Bảo đảm client cũ hoặc canary không còn dùng code lỗi;
-- Hoàn trả hành trình mà người dùng đã bỏ lỡ vì deadline.
+- Undo already written data;
+- Restore incompatible schemas/formats;
+- Cancel scheduled jobs or queued messages;
+- Clean caches/projections holding bad results;
+- Ensure old clients or canaries stopped running buggy code;
+- Restore journeys users missed past deadlines.
 
-Sau rollback phải kiểm tra **version đang thực sự phục vụ**, trạng thái feature flag, luồng dữ liệu và số giao dịch đã xảy ra trong cửa sổ lỗi. Nếu dùng cơ chế rollback tự động, đảm bảo kết quả vẫn được xác minh độc lập.
+Post-rollback, verify **the version actually serving**, feature flag state, data flows, and transactions executed during the error window. Even with automated rollback, verify outcomes independently.
 
-### 3.3. Rate limiting, load shedding và degraded mode
+### 3.3. Rate Limiting, Load Shedding, and Degraded Mode
 
-Giới hạn traffic có thể cứu hệ thống cốt lõi khỏi sập, nhưng những request bị từ chối **vẫn là tác động người dùng**. Nếu tắt xuất báo cáo, tìm kiếm, upload hoặc cả thanh toán để giữ trang chủ khỏe, phải đo riêng các hành trình bị tắt.
+Throttling traffic can save core systems from crashing, yet rejected requests **remain user impact**. If disabling report exports, search, uploads, or payments keeps the homepage healthy, measure the disabled journeys separately.
 
-| Điều thay đổi | Vì sao chưa thể hạ SEV | Cần chứng minh |
+| Change Made | Why SEV Cannot Be Lowered Yet | What Must Be Proven |
 |---|---|---|
-| Chặn một nhóm tenant ít lưu lượng | Nhóm đó có thể không còn dùng được hành trình thiết yếu | Tỷ lệ lỗi **trong nhóm**, nghĩa vụ và workaround |
-| Trả dữ liệu cache thay dữ liệu trực tiếp | Dữ liệu có thể stale/sai, mất quyền cập nhật | Freshness, tính đúng đắn, phạm vi thao tác vẫn hỗ trợ |
-| Giới hạn số giao dịch/phút | Deadline nghiệp vụ có thể không đạt | Throughput end-to-end, backlog age, số giao dịch hoàn tất đúng hạn |
-| Tạm ngưng tính năng phụ | Hậu quả có thể đã nhỏ hơn nếu tính năng không trọng yếu | Điều kiện SLO/contract, tác động nhóm và xác nhận người dùng |
-| Trả trạng thái “đang xử lý” | Chưa chứng minh công việc hoàn tất | Kết quả cuối, timeout nghiệp vụ, retry/idempotency |
+| Blocking a low-traffic tenant group | That group may lose an essential journey | **Within-group** error rate, obligations, and workarounds |
+| Serving cached data instead of live data | Data may be stale/wrong; updates lost | Freshness, accuracy, supported operation scope |
+| Capping transactions per minute | Business deadlines may be missed | End-to-end throughput, backlog age, timely completions |
+| Pausing secondary features | Consequences may be smaller if truly non-critical | SLO/contract terms, cohort impact, user confirmation |
+| Returning "processing" status | Task completion not yet proven | Final outcome, business timeouts, retry/idempotency |
 
-Một degraded mode đã được thiết kế, kiểm chứng và được phép theo chính sách **có thể** hỗ trợ đánh giá lại mức tác động. Điều kiện là hậu quả thực sự giảm đến ngưỡng phù hợp, chứ không chỉ dashboard ghi ít lỗi hơn.
+A degraded mode that was pre-designed, tested, and policy-permitted **can** support reassessing impact—provided real harm truly dropped to appropriate thresholds, not merely because dashboards log fewer errors.
 
-### 3.4. Bypass bên thứ ba hoặc thao tác thủ công
+### 3.4. Third-Party Bypass or Manual Operations
 
-Dùng cổng thanh toán phụ, xuất báo cáo thủ công hoặc chạy job bù trừ có thể giúp đáp ứng nhu cầu khẩn. Nhưng các đường này thường có:
+Using a secondary payment gateway, manual report export, or compensating jobs can satisfy urgent needs. Yet these paths often carry:
 
-- Sản lượng giới hạn và phụ thuộc người vận hành;
-- Khác biệt định dạng/điều kiện nghiệp vụ;
-- Nguy cơ mất audit trail, idempotency hoặc kiểm soát quyền;
-- Rủi ro xử lý trùng khi đường chính hoạt động lại;
-- Chi phí phối hợp khách hàng và thời hạn sử dụng.
+- Limited throughput and operator dependency;
+- Differences in formats/business rules;
+- Risk of losing audit trails, idempotency, or access controls;
+- Risk of duplicate processing when the primary path returns;
+- Customer coordination overhead and limited lifespan.
 
-Nếu workaround đòi người dùng thao tác nhiều bước không khả thi hoặc không hợp lệ về bảo mật, không mô tả là “đã khôi phục đầy đủ”. Cần ghi **ai đã được phục vụ**, **ai vẫn bị chặn**, **đã xác nhận kết quả nào**, **đến khi nào workaround còn hiệu lực**.
+If a workaround requires users to follow impractical steps or violates security, do not call it "fully recovered". Record **who is served**, **who stays blocked**, **which outcomes are verified**, and **until when the workaround holds**.
 
-## 4. Những điều kiện bắt buộc xem xét trước khi hạ severity
+## 4. Mandatory Conditions to Review Before Downgrading Severity
 
-### 4.1. Năm cổng kiểm chứng phục hồi
+### 4.1. Five Recovery Verification Gates
 
-Một checklist có thể dùng năm nhóm điều kiện. Mỗi điều kiện ghi `PASS / FAIL / UNKNOWN / NOT_APPLICABLE` kèm nguồn, timestamp và owner; `UNKNOWN` không được coi là `PASS`.
+A checklist can use five condition groups. Mark each `PASS / FAIL / UNKNOWN / NOT_APPLICABLE` with source, timestamp, and owner; `UNKNOWN` must never count as `PASS`.
 
-| Cổng | Câu hỏi cốt lõi | Bằng chứng |
+| Gate | Core Question | Evidence |
 |---|---|---|
-| **G1 — Tác động người dùng** | Các nhóm bị ảnh hưởng đã thật sự hoàn thành hành trình trong ngưỡng chấp nhận? | Journey SLI, synthetic đa vùng, RUM, business event |
-| **G2 — Tính đúng đắn và hậu quả tồn dư** | Không còn lỗi dữ liệu mới; giao dịch trong cửa sổ sự cố đã đối soát hoặc có quyết định xử lý tồn dư được phép? | Transaction IDs, invariants, reconciliation, chủ dữ liệu |
-| **G3 — Độ ổn định của mitigation** | Biện pháp có tiếp tục hoạt động qua tải thích hợp, retry, queue, thời gian và chuyển giao ca trực? | Capacity, backlog, dependency, health và kết quả theo dõi |
-| **G4 — Phạm vi quan sát và ngoại lệ** | Những tenant/vùng/kênh từng lỗi có đủ telemetry; không còn nhóm ẩn bị chặn? | Dashboard phân tổ, edge, synthetic, kiểm tra freshness |
-| **G5 — Quy trình và thẩm quyền** | Người được ủy quyền đã đối chiếu chính sách severity; việc còn mở, truyền thông và mốc xem lại đã rõ? | Decision log, runbook, sign-off và handoff |
+| **G1 — User impact** | Do affected cohorts actually complete journeys within acceptable thresholds? | Journey SLI, multi-region synthetics, RUM, business events |
+| **G2 — Correctness & residual impact** | No new data errors; transactions in incident window reconciled or covered by authorized residual plan? | Transaction IDs, invariants, reconciliation, data owners |
+| **G3 — Mitigation stability** | Will the measure hold across relevant load, retries, queues, duration, and shift handoffs? | Capacity, backlog, dependencies, health, monitoring results |
+| **G4 — Observability coverage & exceptions** | Do previously failing tenants/regions/channels have sufficient telemetry; no hidden blocked cohort? | Sliced dashboards, edge, synthetics, freshness checks |
+| **G5 — Process & authority** | Has an authorized role checked severity policy; are open tasks, comms, and next review clear? | Decision log, runbook, sign-off, handoff |
 
-**Tùy tổ chức, không phải mọi cổng đều là điều kiện đóng incident theo nghĩa cứng.** Ví dụ một remediation dài hạn có thể được chuyển sang backlog có kiểm soát mà không giữ incident mãi mãi. Tuy nhiên phải **ghi phần tồn dư và quyết định phê duyệt**; không coi việc chuyển ticket là bằng chứng dữ liệu đã đúng.
+**Depending on policy, not every gate is a hard blocker for incident closure.** For instance, long-term remediation may move to a controlled backlog without keeping an incident open forever. However, **log residual items and approval decisions**—never treat moving a ticket as proof data is accurate.
 
-### 4.2. Tiêu chí hạ mức phải dựa trên kết quả, không dựa trên hành động
+### 4.2. Downgrade Criteria Must Rest on Outcomes, Not Actions
 
-| Chưa đủ | Có giá trị hơn |
+| Insufficient | Stronger |
 |---|---|
-| “Đã chuyển 80% traffic” | “Ở các nhóm từng bị lỗi, tỷ lệ hoàn thành hành trình đạt ngưỡng, lưu lượng được quan sát đầy đủ và không còn nhóm bị bỏ lại” |
-| “Hệ thống chạy trên vùng dự phòng” | “Vùng dự phòng xử lý tải thực, có margin phù hợp và dữ liệu nhất quán qua cửa sổ theo dõi” |
-| “Đã tắt feature lỗi” | “Không còn phát sinh dữ liệu sai, đã kiểm tra các bản ghi từ cửa sổ lỗi và rủi ro tồn dư được xử lý theo quy trình” |
-| “Support không còn báo thêm” | “Synthetic/RUM và kết quả nghiệp vụ xác nhận nhóm khách hàng chịu ảnh hưởng đã dùng được” |
-| “Rollback thành công, HTTP 200” | “Checkout, thanh toán và trạng thái đơn đúng; queue/backlog và retry không tạo tổn hại mới” |
-| “Đã đóng public bucket” | “Đường truy cập ngoài quyền đã đóng và kết quả điều tra/phạm vi rủi ro được nhóm an ninh đánh giá theo policy” |
+| "Shifted 80% of traffic" | "In previously failing cohorts, journey completion meets target, traffic is fully observed, and no cohort is stranded" |
+| "Running on backup region" | "Backup region handles real load with adequate margin and consistent data across observation window" |
+| "Disabled buggy feature" | "No new corrupt data generated, records from error window checked, and residual risk handled per procedure" |
+| "Support stopped getting tickets" | "Synthetics/RUM and business outcomes confirm affected customer cohorts can use the service" |
+| "Rollback succeeded, HTTP 200" | "Checkout, payments, and order states accurate; queues/backlogs and retries cause no new harm" |
+| "Closed public bucket" | "Unauthorized access path closed and prior exposure scope/risk assessed by security per policy" |
 
-### 4.3. Phân biệt downgrade và chuyển trạng thái
+### 4.3. Distinguishing Downgrade from State Transition
 
-Hai mô hình chính sách minh họa:
+Two illustrative policy models:
 
-**Mô hình A — Giữ incident severity đỉnh:** Incident `SEV1` chuyển từ `mitigating` sang `monitoring` và `resolved`, nhưng nhãn sự cố vẫn `SEV1` cho báo cáo lịch sử. Tác động hiện tại có trường riêng, ví dụ `current_impact=reduced`.
+**Model A — Peak-fixed incident severity:** A `SEV1` incident moves from `mitigating` to `monitoring` and `resolved`, yet its label stays `SEV1` for historical reporting. Current impact uses a separate field, e.g., `current_impact=reduced`.
 
-**Mô hình B — Severity động:** Sau khi G1–G5 đạt theo policy, IC có thể chuyển `current_severity=SEV1` thành `SEV2/SEV3`, đồng thời giữ `peak_severity=SEV1` và lịch sử quyết định.
+**Model B — Dynamic severity:** After G1–G5 pass per policy, the IC may change `current_severity=SEV1` to `SEV2/SEV3`, while preserving `peak_severity=SEV1` and the decision history.
 
-Không dùng mô hình B nếu tổ chức đang định nghĩa SEV là mức tác động đỉnh cố định; cũng không ép mô hình A vào hệ thống nơi người trực cần nhãn mức tác động hiện tại để điều phối. Trong cả hai mô hình, **“mitigation initiated” không phải bằng chứng đủ**.
+Do not use Model B if your organization defines SEV as fixed peak impact; nor force Model A onto a system where responders rely on current-impact labels to coordinate. In both models, **"mitigation initiated" is insufficient evidence**.
 
-### 4.4. Nguyên tắc bảo thủ nhưng không giữ mức cao vô hạn
+### 4.4. Be Conservative Without Holding High Levels Indefinitely
 
-Tránh hạ vội **không có nghĩa cứ giữ SEV cao mãi**, kể cả khi bằng chứng tốt đã chứng minh sự cố được khoanh vùng nhỏ và không còn hậu quả lớn. Việc giữ mức quá cao có thể làm tốn nguồn lực, lệch truyền thông và gây mệt mỏi.
+Avoiding premature downgrades **does not mean holding high SEV forever**, even once strong evidence proves the issue is narrowly contained with no major remaining harm. Keeping levels artificially high wastes resources, skews communication, and causes fatigue.
 
-Quyết định hợp lý là:
+Reasonable calls are:
 
-- **Giữ mức** khi chưa đủ chứng cứ về phục hồi hoặc còn nguy cơ đáng kể.
-- **Nâng mức** nếu mitigation thất bại/lan rộng, phát hiện lỗi dữ liệu mới hoặc hậu quả tăng.
-- **Hạ mức hoặc chuyển monitoring** khi đủ bằng chứng phù hợp chính sách, có người duyệt và không làm mất lịch sử.
-- **Đóng theo runbook** khi tiêu chí resolution được đáp ứng và việc còn mở đã được xử lý hoặc bàn giao có kiểm soát.
+- **Hold** when recovery evidence is insufficient or significant risk persists.
+- **Upgrade** if mitigation fails/spreads, new data errors emerge, or consequences grow.
+- **Downgrade or move to monitoring** when policy-compliant evidence suffices, approved by an authorized role, preserving history.
+- **Close per runbook** once resolution criteria are met and open tasks are resolved or handed off under control.
 
-## 5. Kiểm tra tính bền của giải pháp tạm thời
+## 5. Testing the Durability of Temporary Solutions
 
-### 5.1. Mitigation có thể hết hiệu lực
+### 5.1. Mitigations Can Expire
 
-Mỗi phương án tạm thời nên có một “hồ sơ rủi ro”:
+Every temporary solution should have a "risk profile":
 
-1. **Thời điểm áp dụng và người thực hiện**.
-2. **Điều kiện để tiếp tục có hiệu lực:** feature flag, quota, token, hạ tầng, sự đồng thuận đối tác, nhân sự trực.
-3. **Mốc hết hiệu lực hoặc mốc rủi ro:** token hết hạn, cache TTL, lịch tự rollback, vùng B đạt ngưỡng tải, job scheduler chạy lại.
-4. **Tham số chất lượng đang bị đánh đổi:** độ trễ, tính mới của dữ liệu, thông lượng, chức năng bị tắt, chi phí.
-5. **Trigger khôi phục/tái escalation:** backlog tăng, lỗi xuất hiện ở nhóm mới, stale data quá ngưỡng, failover tự quay lại.
-6. **Phương án thay thế:** làm gì nếu workaround thất bại; ai có quyền thay đổi, có rollback an toàn không?
+1. **Time applied and executor**.
+2. **Conditions required to keep working:** Feature flags, quotas, tokens, infrastructure, partner agreement, staffing.
+3. **Expiry or risk milestones:** Token expiration, cache TTL, scheduled auto-rollback, Region B hitting load threshold, job scheduler rerun.
+4. **Quality parameters traded off:** Latency, data freshness, throughput, disabled features, cost.
+5. **Re-escalation triggers:** Rising backlog, errors in new cohorts, stale data past threshold, failover reverting automatically.
+6. **Fallback plan:** What to do if the workaround fails; who has authority to change, is safe rollback available?
 
-Khi biện pháp chỉ còn vài phút hiệu lực và chưa có kế hoạch tiếp theo, không nên coi tác động đã được giải quyết bền vững dù hệ thống hiện xanh.
+When a measure has only minutes left to hold and no follow-up plan exists, do not treat impact as sustainably resolved even if the system looks green right now.
 
-### 5.2. Ví dụ năng lực dự phòng
+### 5.2. Backup Capacity Example
 
-Một hệ thống bình thường có lưu lượng cao điểm **12.000 request/phút**. Vùng chính bị lỗi; vùng dự phòng xử lý tốt ở mức **7.000 request/phút**, nhưng chỉ có năng lực vận hành đã kiểm chứng đến **8.000 request/phút** trước khi độ trễ tăng mạnh. Trong 10 phút sau chuyển vùng, traffic mới ở mức 6.500 request/phút và `5xx` rất thấp.
+A system normally peaks at **12,000 requests/minute**. Primary region fails; backup region handles **7,000 requests/minute** well, yet is only verified operationally up to **8,000 requests/minute** before latency spikes sharply. In the 10 minutes after failover, traffic sits at 6,500 requests/minute with very low `5xx`.
 
-Điều này chứng minh **mitigation đang hiệu quả ở tải hiện tại**, chưa chứng minh vùng dự phòng chịu được 12.000 request/phút. Capacity gap tiềm năng là `12.000 - 8.000 = 4.000 request/phút` so với mức cao điểm tham khảo. Tuy nhiên, không coi gap đó là số request chắc chắn sẽ lỗi; có thể có cache, autoscaling hoặc thay đổi hành vi tải.
+This proves **mitigation works at current load**, not that the backup can survive 12,000 requests/minute. Potential capacity gap is `12,000 - 8,000 = 4,000 requests/minute` relative to peak reference. Still, do not assume that gap equals guaranteed failed requests; caching, autoscaling, or load shifts may help.
 
-Quyết định: giữ đánh giá thận trọng theo hậu quả và mốc cao điểm, kiểm tra khả năng mở rộng, giảm tải có kiểm soát và kế hoạch khôi phục hạ tầng chính. Nếu hạ severity, cần chứng cứ rằng **nhóm người dùng bị ảnh hưởng thực tế đã phục hồi** và nguy cơ tái phát được quản lý theo chính sách.
+Decision: maintain conservative assessment against peak consequences, verify scaling capability, prepare controlled load shedding, and plan primary restoration. If downgrading, require proof that **actually affected cohorts recovered** and recurrence risk is managed per policy.
 
-### 5.3. Đề phòng độ trễ tích lũy và lỗi chậm phát hiện
+### 5.3. Guarding Against Cumulative Lag and Late-Surfacing Bugs
 
-Sau mitigation, một số tác động chỉ lộ ra theo thời gian:
+Post-mitigation, some impacts surface only over time:
 
-- Queue tiếp tục tích lũy, dù ingress API trả thành công.
-- Khách hàng đến giờ nộp báo cáo mới phát hiện file chưa được giao.
-- Batch đối soát chạy cuối ngày mới phát hiện số tiền hoặc tồn kho sai.
-- Cache hết TTL mới làm lộ một dependency chưa được sửa.
-- Chuyển ca trực làm mất thao tác thủ công duy trì workaround.
-- Đối tác bên thứ ba đưa traffic trở lại đường cũ vì cấu hình TTL.
+- Queues keep accumulating even while ingress APIs succeed.
+- Customers discover missing files only when report-submission hour arrives.
+- End-of-day reconciliation batches uncover wrong amounts or inventory.
+- Cache TTL expiration exposes an unfixed dependency.
+- Shift handoff drops manual steps keeping a workaround alive.
+- Third-party partners route traffic back to the broken path due to DNS/config TTL.
 
-Không thể kết luận ổn định từ một vài phút đo trong lúc tải thấp. Khoảng theo dõi phải do runbook quyết định theo **chu kỳ tải, nghiệp vụ, cửa sổ dữ liệu và điều kiện tái phát**.
+Stability cannot be concluded from a few low-load minutes. Observation windows must be set by runbooks around **load cycles, business rhythms, data windows, and recurrence conditions**.
 
-## 6. Cấu trúc ra quyết định của Incident Commander
+## 6. Incident Commander Decision Structure
 
-### 6.1. Vòng quyết định sau mỗi thao tác mitigation
+### 6.1. Decision Loop After Each Mitigation Action
 
 ```mermaid
 flowchart TD
-    A["Biện pháp mitigation đã thực hiện"] --> B["Kiểm tra action success và tác động end-to-end"]
-    B --> C{"Còn người dùng, tenant hoặc hành trình bị chặn?"}
-    C -->|"Có"| D["Giữ/nâng mức theo hậu quả; tiếp tục giảm thiểu"]
-    C -->|"Chưa biết"| E["Giữ mức tạm thời; bổ sung quan sát và owner"]
-    C -->|"Không thấy, đã xác minh"| F["Kiểm tra correctness, backlog, dữ liệu và bảo mật"]
-    F --> G{"Có hậu quả tồn dư hoặc bất định trọng yếu?"}
-    G -->|"Có/chưa rõ"| E
-    G -->|"Không, theo policy"| H["Kiểm tra độ bền mitigation và trigger tái phát"]
-    H --> I{"Đủ cửa sổ theo dõi và điều kiện hạ mức?"}
-    I -->|"Chưa"| E
-    I -->|"Đủ"| J["IC hoặc người được ủy quyền quyết định state/SEV"]
-    J --> K["Lưu peak severity, bằng chứng, truyền thông và next review"]
+    A["Mitigation measure executed"] --> B["Check action success and end-to-end impact"]
+    B --> C{"Users, tenants, or journeys still blocked?"}
+    C -->|"Yes"| D["Hold/upgrade per consequences; continue mitigation"]
+    C -->|"Unknown"| E["Hold provisional level; add visibility and owner"]
+    C -->|"None seen, verified"| F["Check correctness, backlog, data, and security"]
+    F --> G{"Residual harm or material uncertainty?"}
+    G -->|"Yes / unclear"| E
+    G -->|"No, per policy"| H["Check mitigation durability and recurrence triggers"]
+    H --> I{"Observation window and downgrade criteria met?"}
+    I -->|"Not yet"| E
+    I -->|"Met"| J["IC or authorized role decides state/SEV"]
+    J --> K["Preserve peak severity, evidence, comms, and next review"]
     D --> B
     E --> B
 ```
 
-Sơ đồ là công cụ thảo luận, không thay chính sách của đơn vị. Với bảo mật, an toàn và dữ liệu nhạy cảm, quy trình riêng có thể chỉ định người phê duyệt hoặc điều kiện containment/recovery khác.
+This diagram is a discussion aid, not a substitute for unit policy. For security, safety, and sensitive data, dedicated workflows may specify different approvers or containment/recovery conditions.
 
-### 6.2. Quyết định “giữ nguyên” cũng cần ghi lý do
+### 6.2. "No Change" Decisions Also Need Rationale
 
-Một quyết định đúng có thể là **`NO_CHANGE`**:
+A valid call can be **`NO_CHANGE`**:
 
-> “10:24 ICT — Giữ SEV2. Rollback đã áp dụng, `5xx` giảm trên backend, nhưng synthetic ở tenant A vẫn thất bại, queue thanh toán còn backlog và chưa hoàn tất đối soát 90 giao dịch pending. Chưa đủ bằng chứng khôi phục; IC yêu cầu xác minh lại sau khi đội payment có kết quả đối soát.”
+> "10:24 ICT — Hold SEV2. Rollback applied and backend `5xx` dropped, yet Tenant A synthetics still fail, payment queue has backlog, and 90 pending transactions remain unreconciled. Insufficient recovery evidence; IC requests re-verification after payment team delivers reconciliation results."
 
-Nếu không ghi lý do giữ mức, người nhận ca có thể nhìn biểu đồ xanh rồi hạ mức theo trực giác.
+Without logging why the level held, an incoming shift looking at green charts may downgrade by intuition.
 
-### 6.3. Phân công vai trò
+### 6.3. Role Assignments
 
-| Vai trò | Trách nhiệm trong quyết định hạ mức |
+| Role | Responsibility in Downgrade Decisions |
 |---|---|
-| **IC** | Duy trì severity/state, yêu cầu bằng chứng, quyết định hoặc xin phê duyệt đúng thẩm quyền, thông báo và mốc xét lại |
-| **Technical lead/on-call** | Chứng minh mitigation thực sự đã thực thi, đánh giá rủi ro và khả năng duy trì |
-| **Impact/observability owner** | Xác minh journey SLI, các vùng/tenant, sample coverage, freshness và lỗi đo bị che |
-| **Data/business owner** | Kiểm tra kết quả nghiệp vụ, dữ liệu, deadline, giao dịch pending/trùng và điều kiện chấp nhận |
-| **Security/privacy owner** | Kiểm tra rủi ro lộ dữ liệu, quyền truy cập, audit và quyết định theo quy trình chuyên biệt |
-| **Comms/scribe** | Lưu timeline, nêu tác động còn lại và mốc tiếp theo, giữ thống nhất giữa kênh |
+| **IC** | Maintain severity/state, demand evidence, decide or seek authorized approval, communicate, and set review checkpoints |
+| **Technical lead / on-call** | Prove mitigation actually executed, assess risks and sustainability |
+| **Impact / observability owner** | Verify journey SLIs, regions/tenants, sample coverage, freshness, and hidden measurement blind spots |
+| **Data / business owner** | Check business outcomes, data, deadlines, pending/duplicate transactions, and acceptance conditions |
+| **Security / privacy owner** | Check exposure risk, permissions, audits, and decisions per dedicated workflow |
+| **Comms / scribe** | Maintain timeline, note remaining impact and next checkpoint, keep channels aligned |
 
-Một người có thể kiêm nhiều vai trò trong incident nhỏ, nhưng phải phân biệt **ai đánh giá** và **ai phê duyệt**. Không hạ mức chỉ vì nhóm kỹ thuật muốn rút ca hoặc áp lực báo cáo “đã khôi phục”.
+One person may wear multiple hats in a small incident, yet **who assesses** and **who approves** must remain clear. Never downgrade merely because engineers want to end shifts or face pressure to report "recovered".
 
-### 6.4. Thời điểm review phải dựa trên risk window
+### 6.4. Review Timing Must Track Risk Windows
 
-Không áp “sau 15 phút xanh thì hạ” như quy tắc chung. Cần xác định:
+Do not apply "downgrade after 15 green minutes" as a blanket rule. Check:
 
-- Có batch quan trọng sắp chạy không?
-- Đỉnh tải dự kiến khi nào?
-- Retry/backlog có thể gây kết quả sai sau bao lâu?
-- Token/cache/route tạm thời hết hạn lúc nào?
-- Một khách hàng quan trọng có thời hạn nộp báo cáo hoặc thanh toán trong cửa sổ sự cố không?
+- Is an important batch about to run?
+- When is the next expected traffic peak?
+- How long before retries/backlogs cause wrong outcomes?
+- When do temporary tokens/caches/routes expire?
+- Does a key customer have a reporting or payment cutoff inside the incident window?
 
-Nếu cửa sổ rủi ro chưa qua, có thể chuyển sang monitoring có người phụ trách nhưng **không mặc định đủ bằng chứng để hạ severity**.
+If a risk window has not passed, you can transition to owned monitoring **without assuming enough evidence exists to downgrade severity**.
 
-## 7. Bảy tình huống vận hành để luyện quyết định
+## 7. Seven Operational Scenarios for Decision Practice
 
-### Tình huống A — Rollback thành công nhưng dữ liệu thanh toán tồn đọng
+### Scenario A — Rollback Succeeded, Yet Payment Data Backlog Remains
 
-**Ban đầu:** 40% checkout attempts thất bại; nhóm trực phân loại incident theo chính sách ở mức nghiêm trọng.
+**Initial:** 40% of checkout attempts failing; on-call classifies severely per policy.
 
-**Mitigation:** Rollback ứng dụng đưa HTTP 5xx xuống gần baseline trong 5 phút.
+**Mitigation:** App rollback brings HTTP 5xx down near baseline within 5 minutes.
 
-**Bằng chứng còn thiếu:** Có 320 đơn `pending`, một số request timeout sau khi cổng thanh toán đã nhận; chưa biết có thu tiền hai lần hay không.
+**Missing evidence:** 320 `pending` orders exist, some requests timed out after the gateway accepted payment; unknown whether double charges occurred.
 
-**Quyết định:** Không hạ severity chỉ dựa vào `5xx`. IC giao đội payment/Order đối soát ID, kiểm tra idempotency và tách số giao dịch sai đã xác nhận với số nghi ngờ.
+**Decision:** Do not downgrade based on `5xx` alone. IC assigns payment/Order teams to reconcile IDs, verify idempotency, and separate confirmed wrong transactions from suspected ones.
 
-**Tiêu chí tiếp:** Checkout end-to-end thành công ở các nhóm từng lỗi, không có lỗi mới; 320 giao dịch được đối soát hoặc có phương án xử lý tồn dư được phê duyệt; theo dõi tái phát.
+**Next criteria:** End-to-end checkout succeeds in previously failing cohorts with no new errors; 320 transactions reconciled or covered by approved residual handling; watch for recurrence.
 
-### Tình huống B — Failover sang vùng dự phòng, hết lỗi nhưng thiếu capacity
+### Scenario B — Failover to Backup Region, Zero Errors Yet Low Capacity
 
-**Ban đầu:** Vùng A không phục vụ đăng nhập; người dùng bị chặn trong 12 phút.
+**Initial:** Region A stopped serving logins; users blocked for 12 minutes.
 
-**Mitigation:** Chuyển sang vùng B và synthetic đăng nhập thành công. B hiện dùng 88% công suất đã kiểm chứng trong giờ thường, gần đến giờ cao điểm.
+**Mitigation:** Switched to Region B and login synthetics pass. Region B currently uses 88% of verified off-peak capacity, with peak hours approaching.
 
-**Rủi ro tồn dư:** Vùng B có thể quá tải; replication trạng thái phiên chưa được xác nhận đầy đủ; một số tenant vẫn dùng DNS cũ.
+**Residual risk:** Region B may overload; session-state replication not fully confirmed; some tenants still hit stale DNS.
 
-**Quyết định:** Giữ mức/monitoring theo policy cho đến khi xác minh toàn bộ nhóm, tải dự kiến và nhất quán dữ liệu. Không ghi “đã phục hồi toàn cầu” từ vài synthetic.
+**Decision:** Hold level/monitoring per policy until all cohorts, projected peak load, and data consistency are verified. Never log "globally recovered" from a few synthetics.
 
-**Tiêu chí tiếp:** Kiểm tra đường truy cập của tenant vùng A, đủ capacity margin, độ trễ/end-to-end và kế hoạch duy trì hoặc quay lại vùng chính an toàn.
+**Next criteria:** Verify Region A tenant routing, adequate capacity margin, end-to-end latency, and a plan to sustain or safely fail back to primary.
 
-### Tình huống C — Load shedding giúp 95% traffic sống, 5% khách hàng vẫn bị chặn
+### Scenario C — Load Shedding Saves 95% of Traffic, 5% Customers Stay Blocked
 
-**Ban đầu:** Quá tải khiến nhiều API thất bại.
+**Initial:** Overload breaks multiple APIs.
 
-**Mitigation:** Rate limit traffic từ một nhóm tenant để hệ thống cốt lõi hồi phục; global success rate tăng lên 99%.
+**Mitigation:** Rate-limit traffic from one tenant group so core systems recover; global success rate rises to 99%.
 
-**Tác động còn lại:** Nhóm bị rate limit chứa một đối tác không thể hoàn tất tác vụ quan trọng trước hạn.
+**Remaining impact:** The rate-limited group contains a partner unable to finish a critical task before deadline.
 
-**Quyết định:** Không hạ mức từ chỉ số global; báo riêng tỷ lệ thất bại trong nhóm, nghĩa vụ và khả năng có workaround an toàn. Mitigation hiệu quả **cho đa số**, nhưng incident **chưa khôi phục cho mọi nhóm quan trọng**.
+**Decision:** Do not downgrade from global metrics; report separately the cohort failure rate, obligations, and safe workaround feasibility. Mitigation works **for the majority**, yet the incident **is not recovered for all critical cohorts**.
 
-**Tiêu chí tiếp:** Đối tác có thể hoàn thành trước hạn hoặc chủ nghiệp vụ phê duyệt phương án thay thế; kiểm tra năng lực tăng lại traffic.
+**Next criteria:** Partner can complete before deadline or business owner approves alternatives; check capacity to restore traffic.
 
-### Tình huống D — Cache dự phòng trả dữ liệu cũ
+### Scenario D — Fallback Cache Serves Stale Data
 
-**Ban đầu:** Database catalog không phục vụ được request; trang mua hàng lỗi.
+**Initial:** Catalog database cannot serve requests; shopping page fails.
 
-**Mitigation:** Bật cache, trang trả HTTP 200 và thời gian phản hồi cải thiện.
+**Mitigation:** Enable cache; pages return HTTP 200 and response times improve.
 
-**Tác động còn lại:** Dữ liệu tồn kho quá cũ dẫn đến một số đơn không thể giao hoặc giá không còn đúng trong ngưỡng nghiệp vụ.
+**Remaining impact:** Stale inventory causes some unfulfillable orders or prices drifting outside business tolerance.
 
-**Quyết định:** Không coi HTTP 200 là recovery nếu kết quả sai. Giữ/nâng severity dựa vào hậu quả correctness, kiểm tra freshness, phạm vi đơn bị ảnh hưởng và cách vô hiệu cache sai.
+**Decision:** Never treat HTTP 200 as recovery if outcomes are wrong. Hold/upgrade severity per correctness harm; check freshness, affected order scope, and cache-invalidation steps.
 
-**Tiêu chí tiếp:** Dữ liệu đáp ứng bất biến, các đơn trong cửa sổ sai được kiểm tra và hệ thống nguồn/đường ghi phục hồi.
+**Next criteria:** Data satisfies invariants, orders in the error window are inspected, and origin/write paths recover.
 
-### Tình huống E — Thu hồi quyền truy cập sai nhưng nguy cơ lộ chưa được đánh giá
+### Scenario E — Faulty Access Revoked, Exposure Risk Unassessed
 
-**Ban đầu:** Một tệp nhạy cảm có thể đọc ngoài quyền trong 25 phút; chưa rõ có ai truy cập.
+**Initial:** Sensitive file was readable without authorization for 25 minutes; unknown if anyone accessed it.
 
-**Mitigation:** Đội an ninh đóng quyền public và kiểm tra đường truy cập mới đã bị chặn.
+**Mitigation:** Security closes public access and confirms new access attempts fail.
 
-**Tác động tồn dư:** Một phần audit thiếu và chưa xác minh tệp có bản sao ở CDN/đối tác hay không.
+**Residual impact:** Partial audit gap exists, and whether CDN/partner copies remain is unverified.
 
-**Quyết định:** Thu hồi quyền chứng minh containment; **chưa chứng minh không có phơi nhiễm trong quá khứ**. Incident an ninh tiếp tục theo quy trình chuyên trách; không tự hạ vì đường public đã đóng.
+**Decision:** Revoking access proves containment; **it does not prove zero past exposure**. Security incident continues per dedicated workflow; do not auto-downgrade because public access closed.
 
-**Tiêu chí tiếp:** Chủ an ninh đánh giá khả năng/phạm vi truy cập, log coverage, nghĩa vụ xử lý và quyết định trạng thái/hậu quả còn mở theo policy.
+**Next criteria:** Security owner evaluates access likelihood/scope, log coverage, handling duties, and state/open risk decisions per policy.
 
-### Tình huống F — Workaround thủ công hoạt động nhưng không đủ công suất
+### Scenario F — Manual Workaround Works Yet Lacks Throughput
 
-**Ban đầu:** Job gửi báo cáo đối tác tự động ngừng hoạt động. Đến cuối ngày phải gửi 900 bộ báo cáo.
+**Initial:** Automated partner reporting job died. 900 report sets must ship by end of day.
 
-**Mitigation:** Kỹ thuật tạo script xuất thủ công; có thể xử lý 50 bộ/giờ, còn 4 giờ trước hạn.
+**Mitigation:** Engineering writes a manual export script handling 50 sets/hour, with 4 hours left before deadline.
 
-**Đánh giá:** Công suất theo giả định tối đa `50 × 4 = 200 bộ`, chưa đủ cho **900 bộ** nếu toàn bộ chưa được xử lý và không có kênh bổ sung. Workaround có hiệu quả cục bộ nhưng không đáp ứng yêu cầu tổng thể.
+**Assessment:** Hypothetical max throughput is `50 × 4 = 200 sets`, insufficient for **900 sets** if none are processed yet and no extra channel exists. The workaround works locally yet misses overall demand.
 
-**Quyết định:** Không hạ severity vì đã có script. IC cần chủ nghiệp vụ xác nhận bao nhiêu báo cáo thực sự đến hạn, có ưu tiên/hạn khác nhau không, các kênh thay thế và biện pháp khôi phục nhanh hơn.
+**Decision:** Do not downgrade because a script exists. IC gets business owner to confirm how many reports are actually due, whether priorities/deadlines vary, alternative channels, and faster recovery options.
 
-**Tiêu chí tiếp:** Số báo cáo thực sự được bên nhận xác nhận trước hạn, tính đầy đủ/đúng dữ liệu và kế hoạch xử lý các bộ tồn.
+**Next criteria:** Actual reports confirmed received by recipients before cutoff, data completeness/accuracy, and backlog plan.
 
-### Tình huống G — Biện pháp tạm thời đủ tốt, có bằng chứng hỗ trợ hạ tác động
+### Scenario G — Temporary Measure Good Enough, Evidence Supports Reducing Impact
 
-**Ban đầu:** Một service đề xuất bị gián đoạn 20 phút, người dùng vẫn mua hàng được nhưng trang gợi ý trống.
+**Initial:** A recommendation service degraded for 20 minutes; users could still buy, though the recommendations widget was blank.
 
-**Mitigation:** Bật đường gợi ý tĩnh đã được thiết kế sẵn. Synthetic nhiều kênh và RUM xác nhận người dùng vẫn điều hướng, tìm sản phẩm và hoàn tất mua hàng. Business owner xác nhận gợi ý tĩnh đáp ứng chất lượng tạm chấp nhận, không có dữ liệu nhạy cảm hoặc giao dịch sai; fallback đủ capacity cho tải dự kiến.
+**Mitigation:** Enabled pre-designed static recommendations fallback. Multi-channel synthetics and RUM confirm users navigate, find products, and complete purchases. Business owner confirms static recommendations meet acceptable temporary quality with no sensitive data or wrong transactions; fallback has capacity for expected load.
 
-**Đánh giá:** Đây là trường hợp **có thể xem xét hạ tác động hiện tại hoặc chuyển monitoring** theo chính sách, vì có bằng chứng về hậu quả đã giảm và tính bền, không chỉ vì bật fallback.
+**Assessment:** This case **can warrant lowering current impact or moving to monitoring** per policy, supported by evidence of reduced harm and durability—not merely enabling a fallback.
 
-**Quyết định:** IC ghi bằng chứng, phần suy giảm vẫn tồn tại, mức đỉnh lịch sử và kế hoạch sửa căn nguyên. Nếu tổ chức giữ incident severity cố định, đổi state/current impact thay vì đổi nhãn `SEV`.
+**Decision:** IC logs evidence, remaining degradation, historical peak, and root-cause fix plan. If the organization keeps incident severity fixed, update state/current impact rather than changing the `SEV` label.
 
-Ví dụ G giúp tránh thái cực “tuyệt đối không bao giờ hạ severity khi dùng workaround”. Điều đúng là **không hạ chỉ vì đã triển khai biện pháp tạm thời**.
+Scenario G avoids the extreme of "never downgrade while using a workaround". The right rule is **never downgrade solely because a temporary measure was deployed**.
 
-## 8. Timeline minh họa của một incident
+## 8. Illustrative Incident Timeline
 
-Giả sử chính sách minh họa cho phép theo dõi severity hiện tại và mức đỉnh:
+Suppose illustrative policy permits tracking current severity and peak:
 
-| Thời điểm ICT | Quan sát và quyết định | Trạng thái/điều cần làm |
+| Time ICT | Observations & Decisions | State / Next Steps |
 |---|---|---|
-| **10:02** | 3.600/12.000 lượt checkout thất bại trong 10 phút (30%); IC khai báo `SEV1` giả định theo policy | Investigating; ưu tiên khống chế |
-| **10:10** | Rollback triển khai thành công; backend `5xx` giảm mạnh | **Giữ SEV1**; chưa có xác nhận từ hành trình người dùng |
-| **10:18** | Checkout synthetic cải thiện, nhưng 250 giao dịch pending và telemetry mobile trễ | **Giữ SEV1**; chủ payment đối soát, đội mobile khôi phục quan sát |
-| **10:35** | Các nhóm bị ảnh hưởng hoàn thành checkout; backlog giảm còn 30 giao dịch chưa đối soát | Tiếp tục đánh giá hậu quả, owner xử lý phần tồn |
-| **10:50** | 30 giao dịch đã đối soát hoặc có quyết định xử lý được phê duyệt; hệ thống ổn định qua cửa sổ theo dõi áp dụng | IC xem xét chuyển monitoring/hạ current impact **nếu policy cho phép**, giữ peak SEV1 |
-| **11:20** | Đủ điều kiện khôi phục và chuyển giao việc sửa căn nguyên | Resolved theo runbook; lập postmortem |
+| **10:02** | 3,600/12,000 checkout attempts failed in 10 minutes (30%); IC declares hypothetical `SEV1` per policy | Investigating; prioritize containment |
+| **10:10** | Release rollback succeeded; backend `5xx` dropped sharply | **Hold SEV1**; no user-journey confirmation yet |
+| **10:18** | Checkout synthetics improve, yet 250 transactions pending and mobile telemetry lags | **Hold SEV1**; payment owner reconciles, mobile restores visibility |
+| **10:35** | Affected groups complete checkout; backlog drops to 30 unreconciled transactions | Keep assessing consequences; owner handles remainder |
+| **10:50** | 30 transactions reconciled or have approved handling decisions; system stable across applicable observation window | IC considers monitoring/lowering current impact **if policy allows**, keeping peak SEV1 |
+| **11:20** | Recovery criteria met and root cause work handed off | Resolved per runbook; schedule postmortem |
 
-Các con số và thời điểm là giả định. Chúng **không định nghĩa** số phút tối thiểu trước khi hạ mức. Điều quan trọng là **loại bằng chứng** có tại từng mốc: 10:10 chỉ có action success và metric kỹ thuật; 10:50 có thêm kết quả nghiệp vụ và kiểm tra tồn dư.
+Numbers and times are hypothetical. They **do not define** minimum minutes before downgrading. What matters is **the type of evidence** at each milestone: 10:10 had only action success and technical metrics; 10:50 added business outcomes and residual checks.
 
-**Không sửa lại severity đỉnh trong lịch sử**, ngay cả khi current impact đã giảm. Một sự cố SEV1 trong quá khứ vẫn có giá trị cho thống kê, học tập và báo cáo.
+**Never alter historical peak severity**, even after current impact drops. A past SEV1 remains vital for statistics, learning, and reporting.
 
-## 9. Mẫu runbook để ngăn hạ mức quá sớm
+## 9. Runbook Template to Prevent Premature Downgrades
 
-### 9.1. Các trường cần có sau mitigation
+### 9.1. Required Fields After Mitigation
 
-Mẫu YAML chỉ phục vụ đào tạo, không phải policy tự động hoặc cấu hình production:
+YAML template for training only, not an automated policy or production config:
 
 ```yaml
 incident_id: INC-MITIGATION-GATE-EXAMPLE
@@ -401,43 +401,43 @@ classification:
   policy_mode: "dynamic-current-and-peak"
 
 mitigation:
-  action: "Rollback release và chuyển một phần traffic"
+  action: "Roll back release and shift partial traffic"
   started_at: "10:07 ICT"
   completed_at: "10:10 ICT"
   action_verified: true
   technical_metrics_improved: true
   user_outcome_restored: false
-  expires_or_risk_window: "Đánh giá tại đỉnh tải kế tiếp"
+  expires_or_risk_window: "Evaluate at next peak load"
   capacity_margin_verified: false
 
 recovery_gates:
   user_journey:
     status: partial
-    evidence: "Synthetic web PASS, mobile chưa đủ mẫu"
+    evidence: "Web synthetic PASS, mobile lacks sufficient samples"
   correctness:
     status: unknown
-    evidence: "Còn 250 giao dịch pending cần đối soát"
+    evidence: "250 pending transactions need reconciliation"
   stability:
     status: pending
-    evidence: "Chưa qua cửa sổ theo dõi của runbook"
+    evidence: "Has not passed runbook observation window"
   affected_groups:
     status: partial
-    evidence: "Tenant vùng Đông chưa đủ telemetry"
+    evidence: "East tenants lack complete telemetry"
   authorized_review:
     status: pending
     owner: "incident-commander"
 
 severity_decision:
   type: no_change
-  reason: "Chưa đủ bằng chứng phục hồi nghiệp vụ và dữ liệu"
+  reason: "Insufficient evidence of business and data recovery"
   decided_by: "incident-commander"
   decision_at: "10:18 ICT"
-  next_review: "Sau khi đối soát và kiểm tra mobile"
+  next_review: "After reconciliation and mobile verification"
 ```
 
-Giá trị `user_outcome_restored: false` ở đây biểu thị **chưa xác minh đạt điều kiện**, không nhất thiết khẳng định mọi người dùng còn thất bại. Một hệ thống ghi chép tốt có thể sử dụng `unknown` để tránh hiểu sai; mục tiêu là không đổi `unknown` thành `pass`.
+`user_outcome_restored: false` here signals **criteria not yet verified**, not necessarily that every user is still failing. A well-designed tracker can use `unknown` to prevent misreading; the aim is never flipping `unknown` to `pass`.
 
-### 9.2. Mã giả cổng quyết định
+### 9.2. Decision-Gate Pseudocode
 
 ```text
 mitigation = verify_action_and_observed_effect()
@@ -461,132 +461,132 @@ else:
 communicate_confirmed_effects_remaining_risks_and_next_step()
 ```
 
-Mã giả diễn giải nguyên tắc, **không thay tiêu chí chính sách hoặc thẩm quyền của IC**. Trong incident có rủi ro bảo mật, dữ liệu không thể đảo ngược hoặc an toàn, quyết định cần phối hợp quy trình chuyên biệt.
+Pseudocode explains principles—**it does not replace policy criteria or IC authority**. In incidents with security, irreversible data, or safety risks, decisions must coordinate with dedicated workflows.
 
-### 9.3. Mẫu nhật ký quyết định “không hạ”
+### 9.3. Sample "No-Downgrade" Decision Log
 
-> **Quyết định D-04 — 10:18 ICT — NO_CHANGE (SEV1)**
+> **Decision D-04 — 10:18 ICT — NO_CHANGE (SEV1)**
 >
-> **Bằng chứng mới:** Rollback thành công, `5xx` của backend giảm, web checkout synthetic PASS ở hai điểm.
+> **New evidence:** Rollback succeeded, backend `5xx` dropped, web checkout synthetic PASS at two points.
 >
-> **Điều chưa đạt:** Mobile vùng Đông chưa đủ telemetry; 250 giao dịch pending chưa đối soát; vùng dự phòng chưa chứng minh capacity qua đỉnh tải.
+> **Unmet criteria:** East mobile lacks sufficient telemetry; 250 pending transactions unreconciled; backup region capacity unproven through peak load.
 >
-> **Lý do:** Hiệu quả mitigation kỹ thuật đã thấy, nhưng chưa xác nhận phục hồi nghiệp vụ và khả năng duy trì; hạ mức lúc này sẽ không phản ánh nguy cơ và hậu quả còn tồn.
+> **Rationale:** Technical mitigation effect observed, yet business recovery and sustainability remain unconfirmed; downgrading now would misrepresent remaining risk and consequences.
 >
-> **Owner:** Impact lead kiểm tra mobile; payment owner đối soát; capacity owner xác nhận dự phòng.
+> **Owners:** Impact lead checks mobile; payment owner reconciles; capacity owner verifies backup.
 >
-> **Xét lại:** Sau khi hoàn tất kiểm tra đã giao hoặc khi xuất hiện bằng chứng thay đổi mức.
+> **Revisit:** Upon completing assigned checks or if level-changing evidence emerges.
 
-Một bản ghi `NO_CHANGE` có giá trị ngang với bản ghi nâng/hạ: nó chứng minh IC **đã xem xét** dữ liệu mới và chọn giữ mức có lý do.
+A `NO_CHANGE` record carries equal weight to an upgrade/downgrade record: it proves the IC **examined** new data and deliberately chose to hold the level with rationale.
 
-## 10. Truyền thông về giảm thiểu mà không tuyên bố phục hồi sớm
+## 10. Communicating Mitigation Without Prematurely Declaring Recovery
 
-### 10.1. Dùng ngôn ngữ mô tả đúng mức chắc chắn
+### 10.1. Use Wording Reflecting True Certainty
 
-| Không nên viết | Nên viết |
+| Avoid Writing | Write Instead |
 |---|---|
-| “Đã xử lý xong, severity giảm” khi vừa rollback | “Đã rollback và thấy tín hiệu kỹ thuật cải thiện; đang xác minh hành trình và hậu quả dữ liệu trước khi thay đổi phân cấp” |
-| “Không còn khách hàng bị ảnh hưởng” vì global error rate giảm | “Tỷ lệ lỗi quan sát giảm; phạm vi người dùng/tenant đang kiểm tra, chưa loại trừ nhóm thiếu telemetry” |
-| “Dữ liệu an toàn” vì đóng quyền truy cập | “Đường truy cập sai quyền đã đóng; đang đánh giá phạm vi phơi nhiễm trước đó theo quy trình bảo mật” |
-| “Hệ thống hoạt động như bình thường” khi tắt nhiều tính năng | “Dịch vụ đã phục hồi một phần ở chế độ suy giảm; một số chức năng vẫn chưa khả dụng” |
-| “Tạm thời có script là đủ” khi không đáp ứng tải | “Đã có kênh xử lý thủ công cho một phần khối lượng; đang xử lý giới hạn năng lực và công việc tồn” |
+| "Resolved, severity lowered" right after rollback | "Rolled back and observing improved technical signals; verifying user journeys and data consequences before changing classification" |
+| "No customers affected anymore" because global error rate dropped | "Observed error rate dropped; verifying user/tenant scope, unexcluding cohorts lacking telemetry" |
+| "Data is safe" after closing permissions | "Unauthorized access path closed; assessing prior exposure scope per security workflow" |
+| "System operating normally" while features are disabled | "Service partially recovered in degraded mode; some features remain unavailable" |
+| "Temporary script is enough" when short on throughput | "Manual path running for partial volume; addressing capacity limit and backlog" |
 
-### 10.2. Mẫu thông báo nội bộ sau mitigation
+### 10.2. Post-Mitigation Internal Update Template
 
-> **10:21 ICT — Checkout: đã giảm thiểu một phần, đang xác minh**
+> **10:21 ICT — Checkout: Partially Mitigated, Verifying**
 >
-> - **Biện pháp:** Rollback phiên bản phát hành hoàn tất lúc 10:10; backend `5xx` giảm.
-> - **Đã xác nhận:** Synthetic web ở vùng Đông thành công; lỗi checkout mới đang giảm trong tập đo đủ điều kiện.
-> - **Chưa xác nhận:** Mobile vùng Đông chưa có telemetry đầy đủ; 250 giao dịch pending đang đối soát; năng lực vùng dự phòng qua đỉnh tải chưa được thử.
-> - **Severity:** Giữ SEV1 theo chính sách minh họa đến khi có bằng chứng phục hồi người dùng, dữ liệu và ổn định.
-> - **Hành động:** On-call kiểm tra end-to-end; payment owner đối soát; capacity owner kiểm tra dự phòng.
-> - **Mốc tiếp:** Sau các kết quả xác minh hoặc ngay khi xuất hiện dấu hiệu tái phát.
+> - **Measure:** Release rollback completed at 10:10; backend `5xx` dropped.
+> - **Confirmed:** East web synthetics pass; new checkout errors declining in eligible measured set.
+> - **Unconfirmed:** East mobile lacks full telemetry; 250 pending transactions reconciling; backup capacity through peak untested.
+> - **Severity:** Holding SEV1 per illustrative policy until user, data, and stability recovery evidence arrives.
+> - **Actions:** On-call running end-to-end checks; payment owner reconciling; capacity owner checking backup.
+> - **Next checkpoint:** Upon verification results or immediately upon recurrence signals.
 
-Thông báo ra bên ngoài phải được điều chỉnh cho người dùng: nói **chức năng nào đang phục hồi và chức năng nào còn bị ảnh hưởng**, không yêu cầu họ hiểu thang SEV nội bộ. Khi có rủi ro dữ liệu nhạy cảm, tiền hoặc nghĩa vụ hợp đồng, cần qua người phụ trách được ủy quyền trước khi công bố kết luận.
+External updates must be tailored to users: state **which functions are recovering and which remain affected**, without expecting them to interpret internal SEV scales. When sensitive data, money, or contractual obligations are at risk, clear conclusions through authorized owners first.
 
-### 10.3. Khi có đủ căn cứ giảm tác động, cũng phải nói rõ phần còn lại
+### 10.3. When Impact Drop Is Evidenced, Still State What Remains
 
-Thay vì “SEV1 đã biến mất”, hãy ghi:
+Instead of "SEV1 is gone", write:
 
-> “Tác động của hành trình thanh toán đã giảm và được xác nhận bằng synthetic cùng dữ liệu nghiệp vụ trong các nhóm từng lỗi. Chúng tôi tiếp tục vận hành qua vùng dự phòng và theo dõi năng lực. Phân cấp/trạng thái được IC cập nhật theo policy; lịch sử severity đỉnh vẫn được giữ. Các đầu việc xử lý nguyên nhân gốc có owner riêng.”
+> "Payment journey impact dropped and is verified by synthetics and business data in previously failing cohorts. We continue running through the backup region and monitoring capacity. IC updated classification/state per policy; historical peak severity is preserved. Root-cause work items have dedicated owners."
 
-**Không lấy hạ severity làm bằng chứng sự cố đã hoàn toàn giải quyết.** Có thể còn mitigation tạm thời hợp lệ và remediation dài hạn, miễn là trạng thái, rủi ro và trách nhiệm rõ ràng.
+**Never treat a severity downgrade as proof the incident is completely resolved.** Valid temporary mitigations and long-term remediation may still remain, provided state, risk, and ownership are explicit.
 
-## 11. Handoff và giám sát khi mitigation kéo dài
+## 11. Handoff and Monitoring When Mitigation Persists
 
-### 11.1. Bàn giao qua ca trực
+### 11.1. Shift Handoff
 
-Một workaround kéo dài qua nhiều ca phải có:
+A workaround spanning shifts must document:
 
-- **Tình trạng hiện tại:** ảnh hưởng người dùng đã xác minh, phần suy giảm còn lại, severity/state/peak.
-- **Cách workaround hoạt động:** tuyến traffic, feature flag, quota, script, lịch chạy, quyền và mối phụ thuộc.
-- **Giới hạn hiệu lực:** TTL, thời điểm hết hạn, điều kiện tải, token, hành động thủ công cần duy trì.
-- **Trigger tái escalation:** SLI theo vùng/tenant, queue age, dữ liệu sai mới, capacity giảm, đường truy cập sai quyền tái mở.
-- **Biện pháp hồi phục:** điều kiện quay lại kiến trúc chuẩn, kiểm tra tính đúng đắn, phương án rollback.
-- **Owner và mốc:** ai trực, ai có quyền thay đổi, khi nào review, kênh thông báo.
-- **Hậu quả tồn dư:** bản ghi/giao dịch cần sửa, nghĩa vụ nghiệp vụ, đầu việc đối soát và liên hệ chủ dữ liệu.
+- **Current state:** Verified user impact, remaining degradation, severity/state/peak.
+- **How the workaround operates:** Traffic routes, feature flags, quotas, scripts, schedules, permissions, and dependencies.
+- **Validity limits:** TTLs, expiration timestamps, load ceilings, tokens, manual upkeep actions.
+- **Re-escalation triggers:** Per-region/tenant SLIs, queue age, new corrupt data, capacity drop, faulty access path reopening.
+- **Restoration path:** Conditions to return to standard architecture, correctness checks, rollback plan.
+- **Owners and milestones:** Who is on call, who may modify, when to review, notification channels.
+- **Residual consequences:** Records/transactions to fix, business obligations, reconciliation tasks, and data-owner contacts.
 
-Nếu một thao tác thủ công phải được lặp lại mỗi 30 phút và không có người nhận ca, đó là rủi ro **mất biện pháp mitigation**, phải được ghi rõ trước khi chuyển monitoring/hạ mức.
+If a manual task must repeat every 30 minutes with no shift taker, that is **mitigation-loss risk** and must be logged before moving to monitoring/downgrading.
 
-### 11.2. Theo dõi những chỉ số phản ánh đúng tác động
+### 11.2. Track Metrics Reflecting Actual Impact
 
-Một dashboard sau mitigation nên có ít nhất:
+A post-mitigation dashboard should include at least:
 
-| Nhóm | Theo dõi | Tại sao |
+| Group | What to Monitor | Why |
 |---|---|---|
-| **User journey** | Tỷ lệ hoàn thành, p95/p99, timeout, kết quả đúng | Đánh giá tác động thật thay vì chỉ máy chủ |
-| **Affected slices** | Vùng, tenant, web/mobile, phiên bản, tuyến dự phòng | Tránh che lỗi tập trung |
-| **Mitigation health** | Route/flag/worker/script có còn hiệu lực, TTL, lỗi của fallback | Phát hiện đường giảm thiểu sắp mất |
-| **Capacity** | Load, queue age, saturation, quota ở hạ tầng dự phòng | Phát hiện giới hạn bền vững |
-| **Data correctness** | Đối soát, giao dịch trùng/pending, bản ghi mất/sai, audit | Phát hiện hậu quả tồn dư hoặc mới |
-| **Observability quality** | Freshness, sample volume, ingestion lag, coverage | Ngăn kết luận phục hồi vì “không có số liệu” |
+| **User journey** | Completion rate, p95/p99, timeouts, accurate outcomes | Gauges real impact instead of servers alone |
+| **Affected slices** | Region, tenant, web/mobile, version, backup path | Prevents hiding concentrated faults |
+| **Mitigation health** | Route/flag/worker/script still active, TTLs, fallback errors | Catches failing mitigation paths early |
+| **Capacity** | Load, queue age, saturation, quotas on backup infra | Detects sustainability limits |
+| **Data correctness** | Reconciliation, duplicate/pending transactions, lost/wrong records, audits | Catches residual or new consequences |
+| **Observability quality** | Freshness, sample volume, ingestion lag, coverage | Prevents declaring recovery from "no data" |
 
-Khi chọn metric, phải nêu **mẫu số, cửa sổ, nguồn và độ tin cậy**. Một tỷ lệ 100% thành công với 2 request không thể đại diện toàn bộ tenant có hàng nghìn người dùng.
+When presenting metrics, state **denominator, window, source, and confidence**. A 100% success rate across 2 requests cannot represent a tenant of thousands of users.
 
-## 12. Hậu kiểm không đổ lỗi và diễn tập
+## 12. Blameless Postmortems and Drills
 
-### 12.1. Câu hỏi postmortem
+### 12.1. Postmortem Questions
 
-- Vì sao đội trực coi “đã rollback” hoặc “`5xx` giảm” là lý do đủ để hạ severity?
-- Dashboard có tách **request-level** khỏi **user journey/business outcome** không?
-- Có nhóm người dùng bị loại khỏi mẫu sau failover/load shedding mà không ai nhận ra không?
-- Runbook có quy định **tiêu chí G1–G5**, độ bao phủ đo và người phê duyệt không?
-- Đội đã đo độ bền của fallback, capacity ở giờ cao điểm và các mốc hết hiệu lực chưa?
-- Hậu quả dữ liệu tồn dư có được xác định, đối soát và chuyển giao đúng quyền không?
-- Việc hạ mức có làm mất nguồn lực cần thiết khiến incident tái phát không?
-- Timeline có lưu **tác động hiện tại, severity đỉnh, quyết định giữ mức và phần chưa biết** không?
-- Truyền thông có nói “đã khôi phục” trước khi được người dùng/nghiệp vụ xác nhận không?
+- Why did on-call treat "rolled back" or "`5xx` dropped" as sufficient reason to downgrade severity?
+- Did dashboards separate **request-level** from **user journey / business outcome**?
+- Was any user group dropped from samples after failover/load shedding unnoticed?
+- Did the runbook specify **G1–G5 criteria**, measurement coverage, and approvers?
+- Did the team check fallback durability, peak-hour capacity, and expiration milestones?
+- Were residual data consequences identified, reconciled, and handed off with clear ownership?
+- Did downgrading strip needed resources, allowing the incident to recur?
+- Did the timeline preserve **current impact, peak severity, hold decisions, and unknowns**?
+- Did communications claim "recovered" before user/business confirmation?
 
-Postmortem phải tìm **điều kiện tổ chức và kỹ thuật** khiến quyết định vội xuất hiện, không quy lỗi cho cá nhân. Cải tiến có owner và tiêu chí nghiệm thu: dashboard phân tổ, SLI nghiệp vụ, điều kiện downgrade, cảnh báo TTL/capacity, mẫu báo cáo mitigation, kiểm thử restore và diễn tập.
+Postmortems must uncover **organizational and technical conditions** behind hasty calls—never blame individuals. Owned improvements with acceptance criteria include: sliced dashboards, business SLIs, downgrade gates, TTL/capacity alerts, mitigation report templates, restore tests, and drills.
 
-### 12.2. Bài tập tabletop có thể sử dụng
+### 12.2. Tabletop Exercise You Can Run
 
-**Vòng 1 — Mitigation vừa triển khai:** Cung cấp màn hình báo rollback successful và `5xx` giảm, yêu cầu nhóm ra quyết định SEV/state ngay. Đánh giá những điều còn chưa biết.
+**Round 1 — Mitigation just deployed:** Show screens with rollback successful and `5xx` falling; ask team to decide SEV/state now. Assess open unknowns.
 
-**Vòng 2 — Phát hiện mất quan sát:** Cho biết 20% traffic không còn đến backend sau reroute. Nhóm cần phân biệt việc người dùng đã phục hồi với việc request mất khỏi mẫu.
+**Round 2 — Observability gap found:** Reveal 20% of traffic no longer hits backend after reroute. Team must separate recovered users from requests lost from samples.
 
-**Vòng 3 — Hậu quả dữ liệu:** Xuất hiện 120 giao dịch pending; nhóm phải bố trí đối soát, chủ dữ liệu và truyền thông.
+**Round 3 — Data consequences:** 120 pending transactions surface; team must arrange reconciliation, data owner, and communications.
 
-**Vòng 4 — Rủi ro fallback:** Vùng dự phòng gần đầy và sẽ gặp đỉnh tải; yêu cầu lập trigger tái escalation, owner, phương án chuyển tiếp.
+**Round 4 — Fallback risk:** Backup region nears saturation ahead of peak load; require re-escalation triggers, owners, and contingency plan.
 
-**Vòng 5 — Có bằng chứng phục hồi:** Journey và dữ liệu đạt ngưỡng theo chính sách, capacity đủ qua cửa sổ cần kiểm tra. Nhóm thảo luận chuyển monitoring/hạ current impact và giữ peak severity.
+**Round 5 — Recovery evidence arrives:** Journeys and data meet policy thresholds with sufficient capacity across the check window. Team discusses moving to monitoring/lowering current impact while keeping peak severity.
 
-Chấm kết quả theo **chứng cứ, khả năng phân biệt mitigation/recovery, độ an toàn của hành động, tốc độ xem lại và minh bạch truyền thông**, không theo áp lực phải chọn một nhãn SEV cụ thể.
+Grade on **evidence rigor, ability to distinguish mitigation from recovery, action safety, review speed, and communication transparency**, not pressure to pick one specific SEV label.
 
-## 13. Checklist trước khi hạ mức sau giảm thiểu
+## 13. Pre-Downgrade Checklist After Mitigation
 
-- [ ] Đã phân biệt **containment, mitigation, recovery, monitoring và resolution**.
-- [ ] Có bằng chứng **biện pháp đã được triển khai** và **tác động người dùng thực sự đã giảm**; không dùng action success thay outcome.
-- [ ] Đã kiểm tra **hành trình end-to-end**, không chỉ `5xx`, health check hoặc trạng thái pod.
-- [ ] Đã phân tổ theo **vùng, tenant, nền tảng và nhóm chịu tác động mạnh nhất**.
-- [ ] Đã xác minh **sample volume, telemetry freshness và khả năng mất quan sát** sau reroute/failover.
-- [ ] Đã kiểm tra **tính đúng đắn dữ liệu, giao dịch pending/trùng, queue backlog và tác động downstream**.
-- [ ] Biện pháp tạm thời có **owner, giới hạn năng lực, mốc hết hiệu lực và trigger tái escalation**.
-- [ ] Có bằng chứng **ổn định đủ cửa sổ theo runbook**, không chỉ một lần synthetic thành công.
-- [ ] Đã đánh giá **hậu quả khó đảo ngược, nghĩa vụ nghiệp vụ, an toàn và nguy cơ lộ thông tin** khi liên quan.
-- [ ] **G1–G5** hoặc điều kiện tương đương của policy được kiểm chứng; `UNKNOWN` không bị coi là `PASS`.
-- [ ] Có **người được ủy quyền quyết định** giữ/nâng/hạ SEV hoặc đổi trạng thái, ghi mức cũ/mới, lý do và thời điểm.
-- [ ] **Peak severity và timeline** được giữ nguyên; phân biệt priority hành động và incident severity.
-- [ ] Đã cập nhật **truyền thông, handoff, đầu việc tồn dư và mốc đánh giá tiếp theo**.
+- [ ] Distinguished **containment, mitigation, recovery, monitoring, and resolution**.
+- [ ] Evidenced both **measure deployed** and **actual user impact reduced**; did not use action success as outcome.
+- [ ] Checked **end-to-end journeys**, not just `5xx`, health checks, or pod status.
+- [ ] Sliced by **region, tenant, platform, and hardest-hit cohorts**.
+- [ ] Verified **sample volume, telemetry freshness, and visibility-loss risks** post-reroute/failover.
+- [ ] Checked **data correctness, pending/duplicate transactions, queue backlog, and downstream impact**.
+- [ ] Temporary measure has **owner, capacity limits, expiry milestone, and re-escalation trigger**.
+- [ ] Evidenced **stability across full runbook window**, not a single passing synthetic check.
+- [ ] Assessed **hard-to-reverse consequences, business obligations, safety, and exposure risks** where relevant.
+- [ ] Verified **G1–G5** or equivalent policy criteria; `UNKNOWN` not treated as `PASS`.
+- [ ] **Authorized decision maker** decided hold/upgrade/downgrade or state shift, logging old/new, rationale, and time.
+- [ ] **Peak severity and timeline** preserved; separated action priority from incident severity.
+- [ ] Updated **communications, handoffs, residual tasks, and next review checkpoint**.
 
-**Ghi nhớ:** Mitigation tốt là thành tựu quan trọng nhưng chưa phải giấy chứng nhận khôi phục. Chỉ xem xét hạ severity hoặc chuyển trạng thái khi có bằng chứng rằng **người dùng đã làm được việc cần làm, kết quả đúng, hậu quả tồn dư được xử lý thích hợp và biện pháp còn đủ bền cho cửa sổ vận hành liên quan**. Nếu vẫn còn điều chưa biết quan trọng, giữ quyết định thận trọng có giải trình, giao người xác minh và cập nhật lại ngay khi xuất hiện bằng chứng mới.
+**Key takeaway:** Good mitigation is an important milestone, not a recovery certificate. Consider downgrading severity or transitioning state only with evidence that **users can complete their tasks, outcomes are accurate, residual harms are properly handled, and the measure holds across the relevant operational window**. While key unknowns persist, keep a justified conservative decision, assign verification, and update promptly as new evidence arrives.

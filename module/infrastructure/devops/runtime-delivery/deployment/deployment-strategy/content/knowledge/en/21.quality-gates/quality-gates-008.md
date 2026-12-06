@@ -1,199 +1,199 @@
-# Quản lý ngoại lệ có thời hạn và ghi nhận lý do vượt cổng kiểm soát
+# Managing Time-Bounded Exceptions and Recording Gate Bypass Rationales
 
-Trong module `DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY`, quality gate là điều kiện kiểm tra trước hoặc trong khi phát hành nhằm ngăn phiên bản không đạt yêu cầu đi tiếp đến môi trường hoặc phạm vi người dùng lớn hơn. Gate có thể kiểm tra test, bảo mật, chất lượng mã, tương thích dữ liệu, health check, error rate, latency, quan sát và mức độ sẵn sàng rollback.
+In the `DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY` module, quality gates are checks run before or during releases to prevent substandard versions from advancing to larger environments or broader user scopes. Gates can check tests, security, code quality, data compatibility, health checks, error rates, latency, observability, and rollback readiness.
 
-Trong thực tế, đôi khi một gate không đạt vì dữ liệu kiểm tra bị thiếu, hệ thống đo lường tạm thời gián đoạn hoặc một lỗi đã được đánh giá có phạm vi ảnh hưởng thấp và có biện pháp kiểm soát. Khi đó nhóm có thể cần một ngoại lệ (exception/waiver) để tiếp tục một bước phát hành có giới hạn. Ngoại lệ không có nghĩa là bỏ qua kiểm soát vô thời hạn. Nó phải nêu rõ gate nào không đạt, lý do, bằng chứng, phạm vi, người chịu trách nhiệm, biện pháp giảm thiểu và thời điểm tự hết hiệu lực.
+In practice, a gate may fail due to missing test data, temporary telemetry outages, or a low-impact bug with verified controls in place. Teams may then need a time-bounded exception (waiver) to proceed with a limited release step. An exception never means ignoring controls indefinitely. It must specify which gate failed, the reason, evidence, scope, accountable owner, compensating controls, and automatic expiration timestamp.
 
-Quản lý ngoại lệ tốt giúp quyết định phát hành có thể kiểm tra lại: ai đã cho phép, cho phép điều gì, trong môi trường nào, trong bao lâu, dựa trên bằng chứng nào và điều kiện nào khiến ngoại lệ bị thu hồi. Nếu thiếu những thông tin này, một quyết định tạm thời rất dễ trở thành đường tắt vĩnh viễn hoặc bị áp dụng nhầm cho artifact và môi trường khác.
+Good exception management keeps release decisions auditable: who authorized it, what was authorized, in which environment, for how long, based on what evidence, and what conditions revoke it early. Without these details, temporary workarounds quickly turn into permanent shortcuts or get misapplied to wrong artifacts and environments.
 
-## 1. Quality gate và exception khác nhau như thế nào?
+## 1. How Do Quality Gates and Exceptions Differ?
 
-Quality gate là một quy tắc quyết định. Nó đánh giá dữ liệu hoặc trạng thái rồi trả về kết quả như Pass, Fail, Warning hoặc Insufficient Data. Exception là một quyết định có thẩm quyền cho phép một phạm vi cụ thể tiếp tục dù một gate đang Fail hoặc chưa đủ dữ liệu, trong những điều kiện đã ghi nhận.
+A quality gate is a decision rule. It evaluates data or state and returns results like Pass, Fail, Warning, or Insufficient Data. An exception is an authorized decision permitting a specific scope to proceed despite a gate failing or lacking data, under documented conditions.
 
-| Khái niệm | Câu hỏi được trả lời | Ví dụ |
+| Concept | Question Answered | Example |
 |---|---|---|
-| Quality gate | Điều kiện phát hành có đạt không? | Tỷ lệ lỗi canary dưới ngưỡng và đủ mẫu |
-| Warning | Có dấu hiệu cần chú ý nhưng chưa chặn tự động không? | Coverage giảm nhẹ so với baseline |
-| Insufficient data | Có đủ dữ liệu tin cậy để đánh giá không? | Telemetry đến chậm hoặc thiếu label version |
-| Exception / waiver | Ai cho phép tiếp tục dù gate chưa đạt, trong phạm vi nào và đến khi nào? | Cho phép triển khai canary 2% trong 30 phút khi dashboard chính bị trễ, với health check độc lập và on-call giám sát |
-| Remediation | Ai sẽ sửa nguyên nhân và khi nào? | Khôi phục collector và chạy lại phân tích trước khi promote |
+| Quality gate | Are release conditions met? | Canary error rate below threshold with sufficient samples |
+| Warning | Are there signals needing attention without auto-blocking? | Slight coverage drop versus baseline |
+| Insufficient data | Is there enough reliable data to evaluate? | Telemetry lagging or missing version labels |
+| Exception / waiver | Who authorizes continuing despite an unmet gate, in what scope, and until when? | Permit holding 2% canary for 30 minutes while main dashboard lags, with independent health checks and on-call watch |
+| Remediation | Who fixes the root cause and by when? | Restore collector and re-run analysis before promoting |
 
-Không nên đổi trạng thái Fail thành Pass chỉ để pipeline chạy tiếp. Gate vẫn phải lưu kết quả thật; hệ thống ghi nhận một quyết định exception riêng và liên kết nó với lần chạy pipeline. Nhờ đó báo cáo sau này vẫn cho thấy gate nào thất bại và vì sao phát hành được phép tiếp tục.
+Never rewrite a `Fail` gate status to `Pass` just to keep a pipeline running. Gates must preserve their real result; the system records a separate exception decision linked to the pipeline run. That way reports still show which gate failed and why the release proceeded.
 
-## 2. Phân loại gate trước khi xác định gate nào có thể được miễn
+## 2. Classifying Gates Before Deciding Which Can Be Waived
 
-Không phải gate nào cũng phù hợp để tạo ngoại lệ. Trước tiên cần phân loại theo hậu quả nếu phát hành tiếp khi điều kiện chưa đạt.
+Not every gate is eligible for exceptions. First classify gates by the consequence of proceeding when conditions are unmet.
 
-| Nhóm gate | Ví dụ | Cách xử lý ngoại lệ |
+| Gate Group | Examples | Exception Handling |
 |---|---|---|
-| Bảo vệ an toàn/bảo mật bắt buộc | Lộ secret, xác thực bị vô hiệu, lỗ hổng có khai thác đang hoạt động, vi phạm quyền truy cập | Thường là hard stop; chỉ quy trình khẩn cấp được phê duyệt riêng mới có thể thay đổi cách xử lý, không được tắt kiểm tra cốt lõi |
-| Tính đúng đắn dữ liệu/nghiệp vụ | Migration có nguy cơ mất dữ liệu, thanh toán sai, ghi trùng đơn hàng | Không miễn khi chưa có biện pháp bảo vệ và phương án phục hồi được chứng minh |
-| Độ tin cậy vận hành | Health check fail, error rate vượt hard threshold, crash loop | Dừng hoặc rollback theo runbook; ngoại lệ chỉ phù hợp nếu chứng minh tín hiệu sai và có kiểm tra độc lập |
-| Chất lượng kỹ thuật | Test không liên quan đến thay đổi bị flaky, coverage giảm nhẹ | Có thể xem xét ngoại lệ hẹp nếu lỗi test được xác định và phần rủi ro còn lại được kiểm tra |
-| Dữ liệu quan sát/phân tích | Telemetry thiếu nhãn, dữ liệu đến chậm, sample size chưa đủ | Có thể giữ exposure ở mức giới hạn nếu có tín hiệu độc lập, nhưng không được kết luận metric chưa đủ dữ liệu là đạt |
-| Quy trình/phê duyệt | Thiếu một xác nhận hành chính hoặc tài liệu chưa đồng bộ | Chỉ xem xét khi chính sách cho phép và có người chịu trách nhiệm hoàn tất trước hạn |
+| Mandatory safety/security controls | Leaked secrets, disabled auth, active exploitable vulnerabilities, access violations | Typically a hard stop; only a separately approved emergency workflow can alter handling, never disable core checks |
+| Data/business correctness | Data-loss-risk migrations, wrong billing, duplicate orders | Never waive without proven safeguards and verified recovery plans |
+| Operational reliability | Health check failures, error rate breaching hard thresholds, crash loops | Stop or rollback per runbook; exceptions apply only if the signal is proven false and independent checks exist |
+| Technical quality | Flaky tests unrelated to the change, slight coverage dip | Narrow exception possible if test failures are isolated and remaining risks are verified |
+| Observability/analytics data | Missing telemetry labels, delayed ingestion, unmet sample size | May hold limited exposure using independent signals, but never mark insufficient-data metrics as passing |
+| Process/approvals | Missing administrative sign-off or out-of-sync docs | Consider only if policy permits and an owner commits to closing before deadline |
 
-Một số tổ chức quy định rõ gate không thể miễn, chẳng hạn kiểm soát pháp lý, bảo vệ dữ liệu hoặc xác minh chữ ký artifact. Danh sách này phải được định nghĩa ở cấp policy của tổ chức. Người trực phát hành không tự ý phân loại một hard gate thành soft gate trong lúc incident.
+Some organizations explicitly prohibit waiving certain gates—such as legal compliance, data protection, or artifact signature verification. This list must be defined in organizational policy. On-call release engineers must never reclassify a hard gate into a soft gate mid-incident.
 
-## 3. Nguyên tắc của một ngoại lệ an toàn
+## 3. Principles of a Safe Exception
 
-Một exception cần đáp ứng các nguyên tắc sau:
+An exception must satisfy these principles:
 
-1. **Cụ thể:** chỉ rõ gate, rule ID, lần chạy, artifact/version, service và môi trường chịu ảnh hưởng.
-2. **Có lý do:** giải thích nguyên nhân gate không đạt và vì sao tiếp tục là quyết định hợp lý trong tình huống hiện tại.
-3. **Có bằng chứng:** đính kèm log, kết quả test, dashboard, incident hoặc phân tích rủi ro có thể kiểm tra.
-4. **Có phạm vi nhỏ:** giới hạn theo service, version, environment, region, cohort hoặc tỷ lệ traffic cần thiết.
-5. **Có thời hạn:** đặt thời điểm hết hạn rõ ràng theo UTC; không dùng “đến khi có thông báo mới”.
-6. **Có người sở hữu:** chỉ định người yêu cầu, người phê duyệt và owner khắc phục.
-7. **Có biện pháp bù:** nêu kiểm tra thay thế, guardrail, giám sát tăng cường và rollback trigger.
-8. **Có audit:** lưu trạng thái gate gốc và quyết định exception riêng, không xóa dấu vết thất bại.
-9. **Tự hết hiệu lực:** pipeline phải từ chối dùng exception sau expiry hoặc khi artifact/phạm vi không còn khớp.
-10. **Có điều kiện thu hồi:** định nghĩa tình huống phải dừng ngay, kể cả trước thời điểm hết hạn.
+1. **Specific:** pin exact gate, rule ID, pipeline run, artifact/version, service, and affected environment.
+2. **Justified:** explain why the gate failed and why proceeding is safer/better than waiting.
+3. **Evidenced:** attach verifiable logs, supplemental test outputs, dashboards, incidents, or risk assessments.
+4. **Narrowly scoped:** constrain to the exact service, version, environment, region, cohort, or traffic percentage needed.
+5. **Time-bounded:** set a clear UTC expiration timestamp; never write "until further notice."
+6. **Owned:** name requester, approver, and remediation owner.
+7. **Compensated:** specify alternative checks, guardrails, heightened monitoring, and rollback triggers.
+8. **Audited:** preserve original gate status and exception decision separately without erasing failure traces.
+9. **Self-expiring:** pipelines must reject expired exceptions or mismatched artifacts/scopes.
+10. **Revocable:** define conditions requiring immediate halt, even before expiration.
 
-Ngoại lệ càng rộng, càng lâu và càng liên quan đến dữ liệu hoặc bảo mật thì mức phê duyệt càng cao. Không tạo một exception global cho mọi version chỉ vì một lần deploy gặp sự cố.
+The broader, longer, or more data/security-sensitive an exception is, the higher the required approval authority. Never create a global exception across all versions simply because one deploy hit an issue.
 
-## 4. Ghi nhận lý do vượt gate
+## 4. Recording the Gate Bypass Rationale
 
-Phần lý do cần đủ thông tin để một người không tham gia quyết định ban đầu vẫn hiểu được hoàn cảnh và đánh giá lại được.
+The rationale must contain enough detail for someone uninvolved in the original decision to understand the context and re-evaluate it later.
 
-### 4.1. Cấu trúc lý do
+### 4.1. Rationale Structure
 
-Một bản ghi tốt nên trả lời:
+A solid record answers:
 
-- **What failed?** Gate nào không đạt, rule/threshold nào bị vi phạm và kết quả thực tế là gì?
-- **Why did it fail?** Nguyên nhân đã xác định hay vẫn là giả thuyết? Có phải lỗi sản phẩm, môi trường kiểm thử hay pipeline đo lường?
-- **Why proceed?** Vì sao tiếp tục trong phạm vi giới hạn ít rủi ro hơn việc chờ sửa hoàn toàn? Lợi ích và hậu quả nếu chờ là gì?
-- **What evidence supports this?** Có log, test bổ sung, trace, dashboard hoặc incident record nào xác nhận nhận định?
-- **What remains unknown?** Rủi ro nào chưa loại trừ được và dữ liệu nào còn thiếu?
-- **How is risk reduced?** Có guardrail, traffic cap, canary, read-only mode, backup hoặc người giám sát nào?
-- **Who owns remediation?** Ai sửa nguyên nhân, deliverable là gì và hạn hoàn thành khi nào?
-- **When does it expire?** Ngoại lệ hết hạn lúc nào và điều kiện nào khiến nó bị thu hồi sớm?
+- **What failed?** Which gate failed, which rule/threshold breached, and what were actual values?
+- **Why did it fail?** Is root cause confirmed or hypothesized? Product bug, test infra, or telemetry pipeline?
+- **Why proceed?** Why is limited continuation lower-risk than waiting for a complete fix? What are the benefits and consequences of waiting?
+- **What evidence supports this?** Which logs, extra tests, traces, dashboards, or incident tickets validate the assessment?
+- **What remains unknown?** Which risks remain unexcluded and what data is still missing?
+- **How is risk reduced?** Which guardrails, traffic caps, canaries, read-only modes, backups, or observers apply?
+- **Who owns remediation?** Who fixes the root cause, what is the deliverable, and when is it due?
+- **When does it expire?** Exact expiration time and conditions for early revocation?
 
-Tránh lý do chung chung như “cần deploy gấp”, “đã kiểm tra rồi”, “lỗi không đáng kể” hoặc “được quản lý đồng ý”. Nếu có lý do kinh doanh khẩn cấp, ghi rõ deadline hoặc tác động thực tế; vẫn phải mô tả rủi ro kỹ thuật và biện pháp kiểm soát.
+Avoid vague reasons like "urgent deploy needed," "already checked," "minor bug," or "manager approved." If an urgent business deadline exists, document the exact deadline or real impact while still detailing technical risks and controls.
 
-### 4.2. Bằng chứng cần đính kèm
+### 4.2. Evidence to Attach
 
-Tùy gate, bằng chứng có thể gồm:
+Depending on the gate, evidence may include:
 
-- Test report, danh sách test flaky và lịch sử lỗi tái hiện.
-- Artifact digest, commit SHA, image tag bất biến và build ID.
-- Dashboard theo version/region/route, timestamp dữ liệu và sample count.
-- Security scan result, advisory ID và đánh giá exploitability.
-- Kết quả migration dry-run, backup verification, row count/checksum và replication lag.
-- Health check, SLO/error budget, trace hoặc log đã loại dữ liệu nhạy cảm.
-- Incident/change ticket, runbook và kế hoạch rollback đã kiểm tra.
+- Test reports, flaky test lists, and failure reproduction history.
+- Artifact digest, commit SHA, immutable image tag, and build ID.
+- Dashboards segmented by version/region/route, data timestamps, and sample counts.
+- Security scan outputs, advisory IDs, and exploitability assessments.
+- Migration dry-run results, backup verification, row counts/checksums, and replication lag.
+- Health checks, SLO/error budgets, traces, or sanitized logs.
+- Incident/change tickets, runbooks, and tested rollback plans.
 
-Liên kết evidence phải trỏ đến bản ghi có thể truy cập và giữ được sau khi pipeline kết thúc. Không đính kèm password, token, private key, session cookie hoặc payload chứa dữ liệu cá nhân không cần thiết.
+Evidence links must point to durable records accessible after the pipeline finishes. Never attach passwords, tokens, private keys, session cookies, or unnecessary PII payloads.
 
-## 5. Phạm vi exception: càng hẹp càng tốt
+## 5. Exception Scope: The Narrower the Better
 
-Một exception phải gắn với đúng đối tượng được đánh giá. Những trường sau giúp ngăn việc tái sử dụng ngoài ý muốn:
+An exception must bind to the exact evaluated subject. These fields prevent unintended reuse:
 
-| Phạm vi | Ví dụ | Lý do cần giới hạn |
+| Scope | Example | Why Limit |
 |---|---|---|
-| Service | `checkout-api` | Không ảnh hưởng service khác |
-| Gate/rule | `canary-min-sample-size` | Không vô hiệu hóa toàn bộ quality pipeline |
-| Artifact | Digest của image cụ thể | Build khác phải được kiểm tra lại |
-| Version/commit | `v2.4.1`, commit SHA | Không áp dụng cho lần phát hành tiếp theo |
-| Environment | `staging` hoặc `production` | Exception staging không tự có hiệu lực production |
-| Region | `region-a` | Không tự mở rộng sang vùng khác |
-| Traffic/cohort | Canary tối đa 2% hoặc tenant thử nghiệm | Giới hạn blast radius |
-| Thời gian | Bắt đầu và hết hạn UTC | Ngăn exception tồn tại vô thời hạn |
+| Service | `checkout-api` | Does not affect other services |
+| Gate/rule | `canary-min-sample-size` | Does not disable the whole quality pipeline |
+| Artifact | Specific image digest | New builds must be re-evaluated |
+| Version/commit | `v2.4.1`, commit SHA | Does not carry over to future releases |
+| Environment | `staging` or `production` | Staging exceptions never grant production rights |
+| Region | `region-a` | Does not expand to other regions |
+| Traffic/cohort | Max 2% Canary or test tenants | Limits blast radius |
+| Time | Start and end UTC timestamps | Prevents indefinite waivers |
 
-Nếu pipeline chạy lại với artifact digest khác, gate phải đánh giá lại. Nếu tăng Canary từ 2% lên 20%, đó là thay đổi phạm vi và cần xác nhận exception có cho phép mức exposure mới hay không. Mặc định nên yêu cầu phê duyệt mới khi phạm vi tăng.
+If the pipeline re-runs with a different artifact digest, gates must re-evaluate. Raising Canary from 2% to 20% alters scope and requires checking whether the exception permits the higher exposure—by default, require fresh approval whenever scope grows.
 
-## 6. Thời hạn, TTL và tự động hết hiệu lực
+## 6. Expiration, TTL, and Automatic Expiry
 
-Thời hạn exception cần đủ để xử lý tình huống được nêu nhưng không dài hơn mức cần thiết. Thời hạn có thể tính bằng phút/giờ cho sự cố rollout hoặc ngày cho việc hoàn thiện tài liệu/quy trình, tùy loại gate và policy.
+Exception duration should suffice to handle the stated situation without lasting longer than necessary—minutes/hours for rollout glitches, or days for documentation/process catch-up depending on gate type and policy.
 
-### 6.1. Các mốc thời gian
+### 6.1. Timestamps
 
-- `requested_at`: thời điểm gửi yêu cầu.
-- `approved_at`: thời điểm người có thẩm quyền phê duyệt.
-- `effective_from`: thời điểm exception bắt đầu có hiệu lực.
-- `expires_at`: thời điểm tự hết hiệu lực.
-- `review_by`: thời điểm cần kiểm tra lại trước khi hết hạn, nếu có.
-- `remediation_due_at`: hạn hoàn thành việc khắc phục nguyên nhân.
+- `requested_at`: submission time.
+- `approved_at`: authorized approval time.
+- `effective_from`: when the exception takes effect.
+- `expires_at`: automatic expiration time.
+- `review_by`: checkpoint time before expiration, if any.
+- `remediation_due_at`: deadline to fix the underlying cause.
 
-Lưu thời gian theo UTC và hiển thị timezone rõ ràng cho người vận hành. Không dùng chuỗi như “hết ca trực” hoặc “cuối ngày” vì mỗi người có thể hiểu khác nhau.
+Store times in UTC and display clear timezones to operators. Avoid ambiguous phrases like "end of shift" or "EOD."
 
-### 6.2. Hành vi khi hết hạn
+### 6.2. Expiration Behavior
 
-Khi đến `expires_at`:
+When `expires_at` arrives:
 
-1. Exception chuyển sang Expired và không còn được dùng cho lần đánh giá gate tiếp theo.
-2. Pipeline áp dụng lại gate gốc; nếu gate vẫn Fail thì deployment bị chặn hoặc giữ ở checkpoint an toàn.
-3. Hệ thống thông báo owner và approver về việc hết hạn và remediation còn mở.
-4. Nếu cần tiếp tục, tạo yêu cầu mới với bằng chứng và đánh giá rủi ro cập nhật; không tự gia hạn.
+1. Exception moves to `Expired` and can no longer satisfy subsequent gate checks.
+2. Pipeline re-applies the original gate; if it still fails, deployment blocks or stays at a safe checkpoint.
+3. System notifies owner and approver of expiration and open remediation.
+4. Continuing requires a new request with updated evidence and risk review; never auto-renew.
 
-Không nên xóa record exception sau khi hết hạn. Giữ lịch sử để audit và phân tích các ngoại lệ lặp lại.
+Do not delete exception records after expiration. Preserve history for audits and recurring-waiver analysis.
 
-### 6.3. Không tự gia hạn theo lần chạy pipeline
+### 6.3. Do Not Auto-Renew on Pipeline Retries
 
-TTL phải gắn với exception record, không được reset mỗi khi pipeline retry. Nếu không, một exception 30 phút có thể tồn tại vô hạn chỉ vì job liên tục chạy lại. Gia hạn phải là quyết định mới, có lý do, approver và thời hạn mới.
+TTLs must bind to the exception record, never reset on pipeline retries. Otherwise, a 30-minute waiver could survive indefinitely simply by re-running jobs. Renewals require a fresh decision with updated rationale, approver, and expiration.
 
-## 7. Quy trình yêu cầu và phê duyệt
+## 7. Request and Approval Workflow
 
-Một workflow cơ bản:
+A basic workflow:
 
-1. **Gate đánh giá:** pipeline ghi kết quả Pass/Fail/Warning/Insufficient Data cùng rule, thời điểm và artifact.
-2. **Tạo yêu cầu:** owner tạo exception tham chiếu đến đúng lần chạy và mô tả phạm vi, lý do, evidence, risk và TTL.
-3. **Đánh giá:** approver kiểm tra gate có được miễn theo policy không, bằng chứng có đủ không và biện pháp bù có thực hiện được không.
-4. **Phê duyệt:** người có thẩm quyền ký quyết định; người yêu cầu không tự phê duyệt yêu cầu của chính mình nếu policy yêu cầu separation of duties.
-5. **Áp dụng:** pipeline xác minh exception còn hiệu lực và scope khớp artifact/environment trước khi cho phép bước tiếp theo.
-6. **Theo dõi:** dashboard và alert theo dõi guardrail, expiry và remediation.
-7. **Đóng:** khi gate đã đạt hoặc nguyên nhân đã khắc phục, đóng exception sớm và ghi bằng chứng xác nhận.
-8. **Hết hạn/thu hồi:** tự chuyển trạng thái, chặn sử dụng tiếp và thông báo owner.
+1. **Gate evaluates:** pipeline records Pass/Fail/Warning/Insufficient Data alongside rule, timestamp, and artifact.
+2. **Create request:** owner creates an exception referencing the exact run, describing scope, reason, evidence, risk, and TTL.
+3. **Review:** approver verifies policy permits waiving the gate, evidence is sufficient, and compensating controls are actionable.
+4. **Approve:** authorized person signs off; requesters cannot self-approve if policy enforces separation of duties.
+5. **Enforce:** pipeline validates exception status, expiration, and artifact/environment match before proceeding.
+6. **Monitor:** dashboards and alerts track guardrails, expirations, and remediation.
+7. **Close:** once the gate recovers or root cause is fixed, close the exception early with verification evidence.
+8. **Expire/revoke:** transition automatically, block further use, and notify owners.
 
 ```mermaid
 flowchart TD
-    A[Quality gate chạy] --> B{Gate đạt?}
-    B -->|Có| C[Tiếp tục pipeline bình thường]
-    B -->|Không| D[Fail + ghi evidence]
-    D --> E{Gate được phép exception theo policy?}
-    E -->|Không| F[Block / remediation]
-    E -->|Có| G[Tạo exception: scope, reason, evidence, TTL]
-    G --> H[Approver đánh giá rủi ro]
-    H --> I{Phê duyệt?}
-    I -->|Không| F
-    I -->|Có| J[Pipeline xác minh scope và expiry]
-    J --> K[Tiếp tục có guardrail]
-    K --> L{Gate phục hồi hoặc exception hết hạn?}
-    L -->|Gate phục hồi| M[Đóng exception sớm]
-    L -->|Hết hạn| N[Exception Expired, gate gốc áp dụng lại]
+    A[Quality gate runs] --> B{Gate passed?}
+    B -->|Yes| C[Continue normal pipeline]
+    B -->|No| D[Fail + record evidence]
+    D --> E{Policy allows exception?}
+    E -->|No| F[Block / remediate]
+    E -->|Yes| G[Create exception: scope, reason, evidence, TTL]
+    G --> H[Approver assesses risk]
+    H --> I{Approved?}
+    I -->|No| F
+    I -->|Yes| J[Pipeline verifies scope and expiry]
+    J --> K[Proceed with guardrails]
+    K --> L{Gate recovers or exception expires?}
+    L -->|Gate recovers| M[Close exception early]
+    L -->|Expired| N[Exception Expired, original gate re-applies]
 ```
 
-### 7.1. Vai trò và separation of duties
+### 7.1. Roles and Separation of Duties
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibility |
 |---|---|
-| Requester / Service owner | Mô tả gate, lý do, scope, evidence, remediation và đề xuất TTL |
-| Approver | Đánh giá rủi ro, xác nhận policy cho phép và phê duyệt trong thẩm quyền |
-| On-call / Incident commander | Theo dõi guardrail trong cửa sổ khẩn cấp; có thể thu hồi theo runbook |
-| Security / Data owner | Đánh giá ngoại lệ liên quan bảo mật, dữ liệu, privacy hoặc compliance |
-| Release controller / CI system | Kiểm tra chữ ký, scope, trạng thái và expiry; thực thi quyết định |
-| Auditor | Xem lịch sử yêu cầu, phê duyệt, sử dụng, gia hạn và đóng exception |
+| Requester / Service owner | Describe gate, rationale, scope, evidence, remediation, and proposed TTL |
+| Approver | Assess risk, confirm policy eligibility, and approve within authority |
+| On-call / Incident commander | Monitor guardrails during emergency windows; may revoke per runbook |
+| Security / Data owner | Review waivers touching security, data, privacy, or compliance |
+| Release controller / CI system | Verify signatures, scope, state, and expiry; enforce decisions |
+| Auditor | Inspect history of requests, approvals, usage, renewals, and closures |
 
-Với gate rủi ro cao, yêu cầu ít nhất hai vai trò độc lập hoặc phê duyệt theo cấp. Một người không nên vừa tạo, vừa phê duyệt, vừa tự xác nhận hoàn tất remediation nếu policy yêu cầu kiểm soát chéo.
+High-risk gates require at least two independent roles or tiered approvals. One person should not create, approve, and self-certify remediation if policy mandates cross-checks.
 
-## 8. Biện pháp bù (compensating controls)
+## 8. Compensating Controls
 
-Khi một gate được miễn tạm thời, phải xác định kiểm soát nào thay thế hoặc giảm phần rủi ro còn lại. Ví dụ:
+When a gate is temporarily waived, define which controls substitute for or reduce residual risk. Examples:
 
-| Gate chưa đạt | Rủi ro | Biện pháp bù có thể xem xét |
+| Unmet Gate | Risk | Compensating Controls to Consider |
 |---|---|---|
-| Canary sample size chưa đủ | Chưa đủ độ tin cậy để so sánh tỷ lệ/percentile | Giữ traffic ở mức rất nhỏ, kéo dài quan sát, dùng health/error signal độc lập; không tuyên bố metric thống kê đã đạt |
-| Telemetry đến chậm | Dashboard có thể bỏ sót lỗi mới | Giữ exposure, theo dõi health check, application logs/alerts độc lập và chờ dữ liệu hoàn chỉnh trước promote |
-| Một test không ổn định | Có thể bỏ sót regression liên quan | Chạy test thay thế, test thủ công có ghi nhận, kiểm tra phạm vi code liên quan và tạo remediation ticket |
-| Coverage thấp ở một package ít thay đổi | Có thể thiếu kiểm tra nhánh | Review diff, chạy test targeted và giới hạn phát hành theo route/feature flag |
-| Migration check chưa có dữ liệu đủ mới | Có thể chuyển traffic khi replication lag còn cao | Không chuyển writer; xác minh backup, watermark và read-only shadow trước khi cutover |
-| Dashboard một region thiếu label | Không thể phân tích lỗi riêng theo version/region | Giữ rollout ở vùng đó, dùng log/trace đã xác minh và sửa instrumentation trước khi mở rộng |
+| Insufficient Canary sample size | Low confidence comparing rates/percentiles | Keep traffic tiny, extend observation, rely on independent health/error signals; never declare statistical pass |
+| Delayed telemetry | Dashboards may miss fresh bugs | Hold exposure, watch health checks and independent app logs/alerts, wait for complete data before promoting |
+| Flaky test | Could miss related regressions | Run alternate tests, recorded manual checks, inspect affected code diffs, file remediation ticket |
+| Low coverage in rarely changed package | Missing branch verification | Diff review, targeted tests, restrict rollout by route/feature flag |
+| Stale migration check | Risk shifting traffic while replication lags | Do not switch writers; verify backups, watermarks, and read-only shadow before cutover |
+| Missing labels in one region | Cannot isolate version/region errors | Hold rollout in that region, use verified logs/traces, fix instrumentation before expanding |
 
-Biện pháp bù phải đo được và có owner. “Theo dõi kỹ hơn” chưa đủ nếu không nói rõ metric nào, ngưỡng nào, ai trực và hành động khi vượt ngưỡng.
+Compensating controls must be measurable and owned. "Watch more closely" is inadequate without specifying metrics, thresholds, on-call owner, and breach actions.
 
-## 9. Ví dụ cấu trúc exception record
+## 9. Example Exception Record Structure
 
-Ví dụ YAML dưới đây là cấu trúc minh họa để thể hiện các trường cần lưu; tên field thực tế cần khớp với hệ thống quản lý release/exception của tổ chức.
+The YAML below illustrates fields to store; real field names should match your organization's release/exception system.
 
 ```yaml
 exception_id: EXC-2026-041
@@ -211,10 +211,10 @@ scope:
   rollout_strategy: CANARY
   max_traffic_percent: 2
 reason: >-
-  Telemetry collector tại region-a đang có backlog. Sample size chưa đạt
-  ngưỡng phân tích, nhưng health check, application error signal và payment
-  reconciliation độc lập đang ổn định. Chỉ cho phép giữ canary ở 2% để
-  tiếp tục thu thập dữ liệu; chưa cho phép promote.
+  Telemetry collector in region-a is experiencing a backlog. Sample size has
+  not reached the analysis threshold, yet health checks, application error
+  signals, and independent payment reconciliation remain stable. Only allowing
+  canary to hold at 2% to keep gathering data; promotion remains blocked.
 evidence:
   - incident: INC-2041
   - dashboard: checkout-canary-region-a
@@ -236,41 +236,41 @@ revocation_conditions:
   - telemetry_integrity_failure
 ```
 
-Ví dụ này cho thấy exception chỉ cho phép duy trì canary ở mức 2% trong một region và trong 30 phút. Nó không biến kết quả `INSUFFICIENT_DATA` thành Pass, không cho phép promote và vẫn yêu cầu sửa pipeline telemetry. Địa chỉ email minh họa không phải danh tính hoặc địa chỉ dùng trong hệ thống thật.
+This example shows the exception only permits holding Canary at 2% in one region for 30 minutes. It does not turn `INSUFFICIENT_DATA` into Pass, does not allow promotion, and still requires fixing the telemetry pipeline. Illustrative email addresses are not real system identities.
 
-## 10. Ví dụ thực hành: vượt gate sample size trong Canary
+## 10. Practical Example: Waiving a Sample-Size Gate in Canary
 
-Giả sử `checkout-api:v2` đang chạy Canary 2% tại Region A. Gate yêu cầu tối thiểu 1.000 request cho mỗi nhóm trước khi đánh giá conversion và error rate. Sau 15 phút, Canary mới có 350 request vì traffic thấp; telemetry collector cũng có ingestion lag 4 phút.
+Suppose `checkout-api:v2` runs at 2% Canary in Region A. The gate requires at least 1,000 requests per group before evaluating conversion and error rates. After 15 minutes, Canary has only 350 requests due to low traffic, and the telemetry collector also lags by 4 minutes.
 
-**Bước 1 — Giữ kết quả gốc.** Pipeline ghi `INSUFFICIENT_DATA` cho sample-size gate và cảnh báo freshness chưa đạt. Không sửa trạng thái thành Pass.
+**Step 1 — Preserve original result.** Pipeline records `INSUFFICIENT_DATA` for the sample-size gate and alerts on missed freshness. Do not change status to Pass.
 
-**Bước 2 — Xác định điều có thể tiếp tục.** Nhóm đánh giá đây không phải hard gate về dữ liệu sai hoặc lỗi bảo mật. Health check, crash rate và payment reconciliation độc lập vẫn ổn định. Đề xuất giữ canary ở 2%, không tăng traffic và không promote.
+**Step 2 — Determine what can continue.** The team confirms this is not a hard data-corruption or security gate. Health checks, crash rates, and independent payment reconciliation are healthy. Propose holding Canary at 2% without ramping or promoting.
 
-**Bước 3 — Tạo exception.** Ghi rõ artifact digest, region, gate ID, số mẫu 350, ingestion lag 4 phút, lý do traffic thấp, dashboard và incident collector. Đặt TTL 30 phút, người theo dõi on-call và owner sửa collector.
+**Step 3 — Create exception.** Record artifact digest, region, gate ID, 350 samples, 4-minute ingestion lag, low-traffic reason, dashboards, and collector incident. Set a 30-minute TTL, on-call observer, and collector remediation owner.
 
-**Bước 4 — Phê duyệt.** Release approver xác nhận policy cho phép ngoại lệ với gate sample-size trong điều kiện giới hạn. Security/data owner được yêu cầu tham gia nếu dữ liệu hoặc rủi ro thuộc phạm vi của họ.
+**Step 4 — Approve.** Release approver confirms policy permits waiving sample-size under capped conditions. Security/data owners join if data or risks touch their domains.
 
-**Bước 5 — Áp dụng có giới hạn.** Pipeline xác minh chữ ký phê duyệt, artifact digest, region, max traffic 2% và expiry. Hệ thống vẫn chặn bước promote vì gate gốc chưa đạt.
+**Step 5 — Apply within limits.** Pipeline verifies approval signature, artifact digest, region, 2% traffic cap, and expiration. Promotion stays blocked since the original gate has not passed.
 
-**Bước 6 — Hết hạn hoặc đóng sớm.** Nếu collector phục hồi và dữ liệu hoàn chỉnh, chạy lại phân tích theo event time, đạt sample gate rồi đóng exception. Nếu hết 30 phút mà gate vẫn chưa đạt, exception tự hết hiệu lực; pipeline giữ trạng thái Hold và yêu cầu đánh giá mới nếu muốn tiếp tục.
+**Step 6 — Expire or close early.** If the collector recovers and data completes, re-run event-time analysis, pass the sample gate, and close the exception. If 30 minutes pass without the gate passing, the exception expires automatically; pipeline stays in Hold and requires fresh review to continue.
 
-Nếu trong thời gian này payment error vượt hard threshold, on-call thu hồi exception và dừng/rollback canary ngay. Không cần chờ TTL hết hạn.
+If payment errors breach hard thresholds during this window, on-call revokes the exception and stops/rolls back the canary immediately without waiting for TTL expiration.
 
-## 11. Tự động hóa enforcement trong CI/CD
+## 11. Automating Enforcement in CI/CD
 
-Pipeline không nên tin một cờ boolean do người dùng truyền như `SKIP_GATE=true` mà không xác minh quyền và phạm vi. Cần có exception record được quản lý tập trung, có chữ ký hoặc danh tính xác thực và có thể kiểm tra lại.
+Pipelines must never trust a user-supplied boolean flag like `SKIP_GATE=true` without verifying permissions and scope. Maintain centrally managed, signed or identity-verified exception records that can be audited.
 
-Một luồng kiểm tra có thể gồm:
+A verification flow can include:
 
-1. Lấy kết quả gate gốc và artifact digest.
-2. Tìm exception có trạng thái APPROVED, đúng service/gate/environment/region/artifact.
-3. Kiểm tra thời gian hiện tại nằm trong `[effective_from, expires_at)`.
-4. Kiểm tra approver có quyền với loại gate và môi trường đó.
-5. Kiểm tra scope không rộng hơn giới hạn đã phê duyệt.
-6. Áp dụng compensating controls và ghi nhận exception ID vào pipeline run.
-7. Nếu không có exception hợp lệ, giữ hành vi Fail/Block như bình thường.
+1. Fetch original gate result and artifact digest.
+2. Find an `APPROVED` exception matching service/gate/environment/region/artifact.
+3. Verify current time falls within `[effective_from, expires_at)`.
+4. Verify approver authority for that gate type and environment.
+5. Verify actual scope does not exceed approved bounds.
+6. Apply compensating controls and record the exception ID on the pipeline run.
+7. If no valid exception exists, maintain normal Fail/Block behavior.
 
-Pseudocode minh họa:
+Illustrative pseudocode:
 
 ```typescript
 function mayProceed(gate: GateResult, run: ReleaseRun, exception?: Exception) {
@@ -297,119 +297,119 @@ function mayProceed(gate: GateResult, run: ReleaseRun, exception?: Exception) {
 }
 ```
 
-Đây là pseudocode, không phải thư viện policy hoàn chỉnh. Hệ thống thật cần xác minh chữ ký, danh tính approver, quyền theo môi trường, chống sửa record sau phê duyệt, đồng hồ tin cậy và trạng thái thu hồi. Kiểm tra exception phải chạy ở phía control plane/pipeline có quyền; không để ứng dụng tự tin dữ liệu exception do client gửi lên.
+This is pseudocode, not a complete policy library. Production systems must verify signatures, approver identities, environment permissions, post-approval immutability, trusted clocks, and revocation state. Exception checks must run in privileged control-plane/pipeline layers; never let applications trust client-supplied exception payloads.
 
-### 11.1. Fail closed khi không thể xác minh exception
+### 11.1. Fail Closed When Exceptions Cannot Be Verified
 
-Nếu exception service không truy cập được, chữ ký không hợp lệ, thời gian không xác định hoặc scope thiếu field bắt buộc, pipeline nên từ chối dùng exception và giữ gate gốc. Đây là lựa chọn fail closed cho cơ chế override. Cần có quy trình break-glass riêng được kiểm soát cho incident thực sự khẩn cấp, có audit và review sau sự kiện.
+If the exception service is unreachable, signatures fail, time is uncertain, or scope fields are missing, pipelines should reject the exception and enforce the original gate. That is fail-closed override behavior. Maintain a separate, controlled break-glass workflow for genuine emergencies, complete with audits and post-incident reviews.
 
-### 11.2. Không để exception bị tái sử dụng
+### 11.2. Preventing Exception Reuse
 
-Gắn exception với một hoặc nhiều định danh bất biến:
+Bind exceptions to one or more immutable identifiers:
 
-- Pipeline run ID và artifact digest.
-- Service, environment và region.
+- Pipeline run ID and artifact digest.
+- Service, environment, and region.
 - Gate ID/rule version.
-- Rollout strategy và traffic cap.
+- Rollout strategy and traffic cap.
 
-Nếu build mới, rule thay đổi hoặc scope tăng, yêu cầu đánh giá lại. Nếu cho phép dùng cùng một exception cho nhiều lần retry của cùng pipeline run, phải giới hạn theo run ID và TTL; không mở rộng ngầm sang release khác.
+If a new build arrives, rules change, or scope grows, require re-evaluation. If reusing one exception across retries of the same pipeline run is allowed, constrain it by run ID and TTL; never silently carry over to another release.
 
-## 12. Audit trail, thông báo và review sau khi dùng
+## 12. Audit Trails, Notifications, and Post-Use Reviews
 
-Lịch sử exception cần ghi đủ vòng đời:
+Exception history must capture the full lifecycle:
 
-- Yêu cầu được tạo, sửa hoặc rút lại.
-- Gate gốc và kết quả tại thời điểm yêu cầu.
-- Evidence được đính kèm và phiên bản evidence.
-- Người phê duyệt, vai trò, thời gian và nội dung quyết định.
-- Thời điểm pipeline sử dụng exception, run ID và artifact digest.
-- Guardrail được áp dụng và cảnh báo xảy ra trong cửa sổ exception.
-- Gia hạn, thu hồi, hết hạn và đóng sớm.
-- Remediation ticket, người sở hữu và bằng chứng hoàn tất.
+- Request created, edited, or withdrawn.
+- Original gate and result at request time.
+- Attached evidence and evidence versions.
+- Approver, role, timestamp, and decision content.
+- Pipeline execution timestamp, run ID, and artifact digest using the exception.
+- Active guardrails and alerts raised during the exception window.
+- Renewals, revocations, expirations, and early closures.
+- Remediation ticket, owner, and completion evidence.
 
-Audit log nên append-only hoặc có kiểm soát chống sửa; quyền xem và sửa phải tách biệt. Thông báo nên gửi cho requester, approver, service owner và on-call khi exception được duyệt, sắp hết hạn, hết hạn hoặc bị thu hồi.
+Audit logs should be append-only or tamper-evident; read and write permissions must be separated. Send notifications to requester, approver, service owner, and on-call when an exception is approved, nearing expiration, expired, or revoked.
 
-Sau khi dùng exception, thực hiện review ngắn:
+After using an exception, conduct a brief review:
 
-1. Quyết định có giảm rủi ro đúng như dự kiến không?
-2. Guardrail có phát hiện vấn đề kịp thời không?
-3. Gate bị miễn có cần sửa ngưỡng, sửa instrumentation hay giữ nguyên?
-4. Remediation có hoàn tất đúng hạn không?
-5. Exception có bị yêu cầu lặp lại không? Nếu có, cần xử lý nguyên nhân gốc hoặc xem lại thiết kế gate.
+1. Did the decision reduce risk as intended?
+2. Did guardrails surface issues promptly?
+3. Should the waived gate's thresholds or instrumentation be tuned, or kept as-is?
+4. Did remediation finish on schedule?
+5. Is the exception being requested repeatedly? If so, fix root cause or revisit gate design.
 
-## 13. Theo dõi exception đang hoạt động
+## 13. Monitoring Active Exceptions
 
-Nên có dashboard riêng cho exception thay vì chỉ tìm trong log pipeline.
+Maintain a dedicated exception dashboard rather than digging through pipeline logs.
 
-| Metric | Mục đích |
+| Metric | Purpose |
 |---|---|
-| `active_exceptions` | Số ngoại lệ đang có hiệu lực |
-| `exceptions_by_gate` | Gate nào thường xuyên cần miễn |
-| `exceptions_by_service/environment` | Service hoặc môi trường nào có rủi ro lặp lại |
-| `exception_age_seconds` | Ngoại lệ đã tồn tại bao lâu |
-| `exceptions_expiring_soon` | Ngoại lệ sắp hết hạn cần owner xử lý |
-| `expired_exception_reuse_attempts` | Pipeline cố dùng exception đã hết hạn |
-| `scope_mismatch_attempts` | Cố áp dụng exception cho artifact/region khác |
-| `remediation_overdue` | Công việc khắc phục đã quá hạn |
-| `exception_revocations` | Số ngoại lệ bị thu hồi sớm |
-| `repeat_exception_count` | Số lần cùng gate/service cần exception lặp lại |
+| `active_exceptions` | Currently active waivers |
+| `exceptions_by_gate` | Which gates frequently require waivers |
+| `exceptions_by_service/environment` | Which services or environments carry recurring risk |
+| `exception_age_seconds` | How long waivers stay open |
+| `exceptions_expiring_soon` | Waivers nearing expiry requiring owner action |
+| `expired_exception_reuse_attempts` | Pipelines attempting to reuse expired waivers |
+| `scope_mismatch_attempts` | Attempts to apply waivers to other artifacts/regions |
+| `remediation_overdue` | Overdue root-cause remediation tasks |
+| `exception_revocations` | Waivers revoked early |
+| `repeat_exception_count` | Repeated waivers on the same gate/service |
 
-Theo dõi tỷ lệ exception theo số release, không chỉ tổng số. Một service có nhiều release có thể có số exception cao hơn tự nhiên; tỷ lệ giúp so sánh công bằng hơn. Tuy nhiên, không dùng chỉ số này để tạo áp lực khiến team che giấu exception. Mục tiêu là tìm gate thiếu ổn định hoặc quy trình cần cải thiện.
+Track exception rate per release count, not just raw totals. High-release services naturally see more total exceptions; rates allow fairer comparisons. Never weaponize this metric to pressure teams into hiding waivers. The goal is spotting unstable gates or processes needing improvement.
 
-## 14. Phối hợp với Recreate, Rolling Update, Blue-Green và Canary
+## 14. Coordinating With Recreate, Rolling Update, Blue-Green, and Canary
 
-Exception cần phản ánh blast radius và khả năng rollback của chiến lược đang dùng.
+Exceptions must reflect the blast radius and rollback capability of the strategy in use.
 
-| Chiến lược | Phạm vi exception nên giới hạn | Guardrail/biện pháp bù cần cân nhắc |
+| Strategy | Scope Exception Should Limit | Guardrails/Compensating Controls to Consider |
 |---|---|---|
-| Recreate | Một service, một artifact và một cửa sổ bảo trì cụ thể | Xác nhận backup, startup/health sau khi tạo lại, thời gian downtime và runbook phục hồi |
-| Rolling Update | Batch/Pod hoặc revision cụ thể; không mặc định miễn cho toàn bộ rollout | Giữ maxUnavailable phù hợp, kiểm tra readiness, error rate và tương thích phiên bản |
-| Blue-Green | Môi trường Green hoặc bước chuyển route cụ thể | Giữ Blue sẵn sàng, xác minh dữ liệu và route, giới hạn traffic trước khi cutover hoàn toàn |
-| Canary | Region/cohort/traffic cap và thời gian quan sát cụ thể | Không tăng weight khi thiếu dữ liệu; theo dõi hard guardrail và giữ khả năng đưa weight về 0 |
+| Recreate | Single service, single artifact, and specific maintenance window | Verify backups, post-recreate startup/health, downtime duration, and recovery runbook |
+| Rolling Update | Specific batch/Pod or revision; never waive the full rollout by default | Keep safe `maxUnavailable`, monitor readiness, error rate, and version compatibility |
+| Blue-Green | Green environment or specific route-switch step | Keep Blue ready, verify data and routing, cap traffic before full cutover |
+| Canary | Specific region/cohort/traffic cap and observation window | Do not ramp weight with missing data; watch hard guardrails and keep weight-to-zero capability |
 
-Ví dụ, một exception cho phép Canary 2% tại Region A không tự cho phép mở Region B hoặc tăng traffic lên 20%. Một exception cho health check ở staging không được tái sử dụng trong production. Khi đổi từ Canary sang Blue-Green, phạm vi và rủi ro đã thay đổi nên phải đánh giá lại.
+For instance, a waiver allowing 2% Canary in Region A does not authorize opening Region B or ramping to 20%. A health-check waiver in staging must never be reused in production. Switching from Canary to Blue-Green alters scope and risk and requires re-evaluation.
 
-## 15. Khi nào phải thu hồi exception ngay?
+## 15. When Must an Exception Be Revoked Immediately?
 
-Hết hạn là một điều kiện thu hồi tự động, nhưng có các điều kiện cần hành động sớm:
+Expiration is an automatic stop condition, yet early revocation is required when:
 
-- Hard guardrail về bảo mật, dữ liệu hoặc nghiệp vụ bị vi phạm.
-- Error rate, latency, crash hoặc saturation vượt ngưỡng abort đã định.
-- Biện pháp bù không hoạt động hoặc telemetry dùng để giám sát bị mất.
-- Artifact digest, config, region hoặc traffic scope thay đổi khỏi phạm vi được duyệt.
-- Phát hiện evidence sai, thiếu hoặc bị sửa.
-- Người phê duyệt thu hồi hoặc incident commander kích hoạt runbook.
-- Remediation làm thay đổi giả định rủi ro ban đầu.
+- Hard security, data, or business guardrails breach.
+- Error rate, latency, crashes, or saturation exceed abort thresholds.
+- Compensating controls fail or monitoring telemetry drops.
+- Artifact digest, config, region, or traffic scope drifts from approved bounds.
+- Evidence is found to be wrong, missing, or tampered with.
+- Approvers revoke it or the incident commander triggers a runbook.
+- Remediation alters original risk assumptions.
 
-Khi thu hồi, pipeline phải ngừng sử dụng exception ngay cho bước tiếp theo. Tùy trạng thái phát hành, hành động có thể là giữ rollout, dừng nhận traffic mới, rollback hoặc chuyển sang chế độ an toàn. Không tự động kill mọi instance chỉ vì exception hết hạn nếu điều đó có thể gây downtime; thực hiện hành động theo policy và runbook đã xác định trước.
+Upon revocation, pipelines must immediately stop honoring the exception for subsequent steps. Depending on rollout state, actions include holding rollout, halting new traffic, rolling back, or entering a safe mode. Never blindly kill all running instances solely on expiration if doing so causes downtime; follow predefined policy and runbooks.
 
-## 16. Checklist quản lý ngoại lệ quality gate
+## 16. Quality Gate Exception Management Checklist
 
-### Trước khi yêu cầu
+### Before Requesting
 
-- [ ] Gate và rule ID được xác định rõ; kết quả gốc Fail/Warning/Insufficient Data vẫn được giữ.
-- [ ] Gate được policy cho phép xem xét ngoại lệ.
-- [ ] Lý do nêu nguyên nhân, tác động nếu chờ và rủi ro còn lại.
-- [ ] Evidence có thể truy cập, có timestamp và gắn với đúng artifact/run.
-- [ ] Scope giới hạn theo service, gate, artifact, environment, region và traffic cần thiết.
-- [ ] Có TTL, remediation owner, due date và điều kiện thu hồi.
+- [ ] Gate and rule ID are clear; original Fail/Warning/Insufficient Data result is preserved.
+- [ ] Policy permits exceptions for this gate.
+- [ ] Rationale states root cause, wait impact, and residual risk.
+- [ ] Evidence is accessible, timestamped, and bound to the exact artifact/run.
+- [ ] Scope is constrained to needed service, gate, artifact, environment, region, and traffic.
+- [ ] TTL, remediation owner, due date, and revocation conditions exist.
 
-### Phê duyệt và thực thi
+### Approval and Enforcement
 
-- [ ] Approver có thẩm quyền; separation of duties được tuân thủ.
-- [ ] Biện pháp bù có thể đo và có người trực theo dõi.
-- [ ] Pipeline xác minh trạng thái, chữ ký, scope và expiry trước khi tiếp tục.
-- [ ] Gate không thể miễn vẫn chặn pipeline.
-- [ ] Exception không tự reset TTL khi retry và không được tái sử dụng cho artifact khác.
-- [ ] Nếu không xác minh được exception, pipeline fail closed.
+- [ ] Approver is authorized; separation of duties is enforced.
+- [ ] Compensating controls are measurable and monitored by on-call.
+- [ ] Pipeline verifies status, signature, scope, and expiry before proceeding.
+- [ ] Non-waivable gates still block the pipeline.
+- [ ] Exceptions never reset TTL on retry and are not reused for other artifacts.
+- [ ] If exception verification fails, the pipeline fails closed.
 
-### Sau khi sử dụng
+### Post-Use
 
-- [ ] Audit trail ghi requester, approver, reason, evidence, scope, run ID và artifact digest.
-- [ ] Có thông báo trước expiry và khi exception bị thu hồi/hết hạn.
-- [ ] Exception được đóng sớm khi gate phục hồi.
-- [ ] Remediation hoàn tất và có bằng chứng xác nhận.
-- [ ] Có review nếu cùng gate/service cần exception lặp lại.
-- [ ] Không còn exception production hết hạn nhưng vẫn được áp dụng.
+- [ ] Audit trail logs requester, approver, reason, evidence, scope, run ID, and artifact digest.
+- [ ] Notifications fire prior to expiry and upon revocation/expiration.
+- [ ] Exceptions close early when gates recover.
+- [ ] Remediation completes with verification evidence.
+- [ ] Repeated waivers for the same gate/service trigger review.
+- [ ] Zero expired production exceptions remain active.
 
-Ngoại lệ quality gate là một quyết định phát hành có kiểm soát, không phải cách biến một kết quả Fail thành Pass. Hãy giữ nguyên kết quả gate, ghi rõ lý do và bằng chứng, giới hạn đúng artifact/phạm vi, đặt TTL tự hết hạn, yêu cầu người có thẩm quyền phê duyệt và áp dụng guardrail bù. Khi điều kiện thay đổi hoặc rủi ro vượt ngưỡng, thu hồi ngoại lệ và dừng mở rộng; khi gate phục hồi, đóng exception cùng bằng chứng khắc phục để tránh đường tắt tạm thời trở thành quy trình mặc định.
+A quality gate exception is a controlled release decision, not a trick to turn Fail into Pass. Preserve original gate results, document rationales and evidence, pin exact artifacts/scopes, set self-expiring TTLs, require authorized approval, and enforce compensating guardrails. When conditions shift or risks exceed limits, revoke the exception and halt expansion; when gates recover, close the exception with remediation proof so temporary shortcuts never become standard practice.

@@ -1,76 +1,76 @@
-# Quản lý mật khẩu và thông tin xác thực ngoài mã nguồn khi dùng JDBC
+# Managing Passwords and Credentials Outside Source Code in JDBC
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Trong **JDBC**, ứng dụng Java kết nối cơ sở dữ liệu quan hệ qua driver và `DataSource` hoặc `DriverManager`, sau đó thao tác với `Connection`, `PreparedStatement` và `ResultSet`. Để đăng nhập database, một số hệ thống cần tên tài khoản và mật khẩu; hệ thống khác sử dụng token ngắn hạn, chứng chỉ máy khách hoặc danh tính workload. **Thông tin xác thực là bí mật vận hành**, không nên viết trực tiếp trong mã Java, tệp cấu hình được commit vào Git, ví dụ tài liệu hoặc câu lệnh build.
+In **JDBC**, a Java application connects to a relational database via a driver and `DataSource` or `DriverManager`, then interacts with `Connection`, `PreparedStatement`, and `ResultSet`. To authenticate to the database, some systems require a username and password; others use short-lived tokens, client certificates, or workload identities. **Credentials are operational secrets** and must never be written directly in Java code, configuration files committed to Git, documentation examples, or build commands.
 
-Một thiết kế an toàn cần giải quyết cả **nơi lưu bí mật**, **cách cấp cho ứng dụng khi khởi động**, **ai có quyền đọc**, **cách ngăn rò rỉ qua log**, **cách xoay vòng khi hết hạn hoặc bị lộ**, và **cách connection pool phản ứng khi thông tin xác thực thay đổi**. Chỉ chuyển mật khẩu từ một hằng `String` sang một file khác chưa chắc đạt yêu cầu nếu file đó vẫn nằm trong repository hoặc được đưa nguyên văn vào artifact triển khai.
+A secure design must address **where secrets are stored**, **how they are supplied to the application at startup**, **who has read access**, **how to prevent leaks via logs**, **how to rotate them on expiration or compromise**, and **how the connection pool reacts when credentials change**. Moving a password from a `String` constant into another file is insufficient if that file remains in the repository or is copied verbatim into deployment artifacts.
 
-Bài thuộc chương **Bảo mật truy cập** giúp bạn:
+This lesson in the **Access Security** chapter helps you:
 
-- Nhận diện các kênh làm lộ credential trong code, repository, build, log, monitoring và môi trường chạy.
-- Phân biệt **biến môi trường**, **tệp cấu hình ngoài repository**, **secret manager** và **xác thực dựa trên danh tính workload**.
-- Thiết kế tầng persistence để service nhận `DataSource` đã cấu hình, thay vì tự biết mật khẩu database.
-- Viết ví dụ JDBC dùng SQL tham số hóa mà không hard-code hoặc in bí mật.
-- Áp dụng **least privilege**, TLS và phân tách quyền truy cập theo môi trường.
-- Lập kế hoạch **rotation** và kiểm tra connection pool sau khi thay credential.
-- Thiết kế quy trình kiểm thử, kiểm tra CI/CD và ứng phó khi credential bị lộ.
+- Identify credential leak channels across code, repositories, builds, logs, monitoring, and runtime environments.
+- Distinguish **environment variables**, **external configuration files outside repositories**, **secret managers**, and **workload-identity-based authentication**.
+- Design the persistence layer so services receive a preconfigured `DataSource` instead of knowing database passwords directly.
+- Write JDBC examples using parameterized SQL without hard-coding or printing secrets.
+- Apply **least privilege**, TLS, and per-environment access separation.
+- Plan **rotation** and verify connection pools after credential changes.
+- Design testing, CI/CD checks, and incident response when credentials are exposed.
 
-## 1. Tại sao không đặt mật khẩu trong mã Java?
+## 1. Why Not Put Passwords in Java Code?
 
-Một đoạn mã như sau có vẻ tiện cho thử nghiệm:
+A snippet like this may seem convenient for testing:
 
 ```java
-// PHẢN VÍ DỤ: không làm như thế trong dự án thật.
+// ANTI-PATTERN: do not do this in a real project.
 String url = "jdbc:vendor://db.internal:5432/app";
 String user = "app_user";
-String password = "example-password-in-source"; // Giá trị giả!
+String password = "example-password-in-source"; // Dummy value!
 Connection connection =
     java.sql.DriverManager.getConnection(url, user, password);
 ```
 
-Vấn đề không chỉ là người khác đọc được source. Một credential được commit vào Git có thể tồn tại trong **lịch sử commit, nhánh, bản sao repository, artifact CI, review, cache và máy của nhiều thành viên**, ngay cả khi bạn xóa nó ở commit sau. Người có credential cũng có thể truy cập database **ngoài phạm vi ứng dụng** nếu network và quyền DBMS cho phép.
+The problem is not just others reading the source. A credential committed to Git can persist in **commit history, branches, repository clones, CI artifacts, code reviews, caches, and team members' machines**, even after you delete it in a later commit. Anyone holding the credential can also access the database **outside the application** if network and DBMS privileges permit.
 
-Những đường rò rỉ thường gặp:
+Common leak paths:
 
-| Vị trí | Dấu hiệu rủi ro | Biện pháp |
+| Location | Risk indicator | Safeguard |
 | --- | --- | --- |
-| Mã Java hoặc test | `PASSWORD = "..."`, chuỗi JDBC URL chứa password | Cấp secret ở runtime; dùng credential giả cho ví dụ |
-| Git và lịch sử Git | File `application.properties` có password thật đã commit | Không commit secret; nếu lộ phải thu hồi/rotation |
-| File `.env` trên máy phát triển | File bị commit hoặc chia sẻ qua chat | Đưa vào `.gitignore`, kiểm soát quyền file và vòng đời |
-| CI/CD | In secret trong log lệnh, test report, environment dump | Dùng secret injection, masking, giới hạn job có quyền |
-| Command line | `--db-password=...` hoặc `-Ddb.password=...` | Tránh đưa bí mật vào tham số có thể xuất hiện trong process list/history |
-| Stack trace và exception | Log nguyên JDBC URL, `Properties` hoặc thông điệp chứa dữ liệu nhạy cảm | Chỉ log mã lỗi và metadata an toàn |
-| Metrics/health endpoint | Trả về cấu hình kết nối, username, endpoint nội bộ | Chỉ báo trạng thái; không xuất credential |
-| Container image | Sao chép file chứa secret vào image layer | Không đóng gói secret vào image; mount/cấp lúc chạy |
-| Bản backup và crash dump | Credential nằm trong heap, file tạm, log | Kiểm soát truy cập, mã hóa và retention |
+| Java code or tests | `PASSWORD = "..."`, JDBC URL strings containing passwords | Supply secrets at runtime; use dummy credentials for examples |
+| Git and Git history | Committed `application.properties` containing real passwords | Never commit secrets; if exposed, revoke/rotate |
+| `.env` files on dev machines | File gets committed or shared over chat | Add to `.gitignore`, control file permissions and lifecycle |
+| CI/CD | Secrets printed in command logs, test reports, environment dumps | Use secret injection, masking, restrict job permissions |
+| Command line | `--db-password=...` or `-Ddb.password=...` | Avoid putting secrets in arguments visible in process lists/history |
+| Stack traces and exceptions | Logging raw JDBC URLs, `Properties`, or messages with sensitive data | Log only error codes and safe metadata |
+| Metrics/health endpoints | Returning connection config, username, internal endpoints | Report status only; never expose credentials |
+| Container images | Copying secret files into image layers | Never bake secrets into images; mount/inject at runtime |
+| Backups and crash dumps | Credentials sitting in heap, temp files, logs | Control access, encryption, and retention |
 
-**Mã hóa một chuỗi rồi commit cả khóa giải mã vào repository không giải quyết vấn đề.** Tương tự, Base64 là cách biểu diễn dữ liệu, không phải bảo vệ bí mật.
+**Encrypting a string and committing the decryption key to the repository as well does not solve the problem.** Likewise, Base64 is a data encoding, not secret protection.
 
-## 2. Kiến trúc: ứng dụng cần DataSource, không cần biết nguồn secret
+## 2. Architecture: The Application Needs a DataSource, Not the Secret Source
 
-Thiết kế nên tách **tầng nghiệp vụ** khỏi **tầng cung cấp thông tin xác thực**.
+Design should separate the **business layer** from the **credential-provisioning layer**.
 
 ```mermaid
 flowchart LR
-    A["Ứng dụng Java: repository/service"] -->|"getConnection()"| B["DataSource / connection pool"]
+    A["Java application: repository/service"] -->|"getConnection()"| B["DataSource / connection pool"]
     C["Runtime/Deployment config"] --> B
-    D["Secret manager hoặc workload identity"] --> C
-    B -->|"TLS, DB identity được cấp"| E["DBMS"]
-    F["IAM/RBAC + audit + rotation"] -. "Quản trị quyền" .-> D
+    D["Secret manager or workload identity"] --> C
+    B -->|"TLS, provisioned DB identity"| E["DBMS"]
+    F["IAM/RBAC + audit + rotation"] -. "Access governance" .-> D
 ```
 
-Trong mô hình này:
+In this model:
 
-1. **Repository** nhận `DataSource` và chỉ thực hiện SQL/thao tác transaction; không chứa mật khẩu.
-2. **Bootstrap/deployment** cấu hình pool và nguồn credential trong môi trường chạy.
-3. **Secret manager hoặc cơ chế danh tính** kiểm soát ai được lấy secret và cách cấp/luân chuyển.
-4. **DBMS** kiểm tra tài khoản có quyền tối thiểu trên những schema/bảng cần thiết.
-5. **Giám sát** ghi kết nối thành công/thất bại, thời gian cấp connection và số lỗi, không ghi giá trị bí mật.
+1. **Repository** receives a `DataSource` and executes only SQL/transaction operations; it holds no passwords.
+2. **Bootstrap/deployment** configures the pool and credential source in the runtime environment.
+3. **Secret manager or identity mechanism** controls who can fetch secrets and how they are issued/rotated.
+4. **DBMS** enforces an account with least privilege on the required schemas/tables.
+5. **Monitoring** records successful/failed connections, connection acquisition times, and error counts, without logging secret values.
 
-`DataSource` là **interface tiêu chuẩn** của JDBC, nhưng **không có một API chuẩn duy nhất để cấu hình host, URL, username, password cho mọi triển khai DataSource**. Cách cấu hình phụ thuộc server ứng dụng, framework, pool hoặc driver. Vì thế nên định nghĩa lớp nghiệp vụ phụ thuộc vào interface `DataSource`, còn cấu hình được xử lý ở một tầng cụ thể.
+`DataSource` is JDBC's **standard interface**, yet **there is no single standard API to configure host, URL, username, and password across all DataSource implementations**. Configuration depends on the application server, framework, pool, or driver. Therefore, make business classes depend on the `DataSource` interface while handling configuration in a dedicated layer.
 
-### 2.1. Ví dụ repository không chứa credential
+### 2.1. Example Repository Containing No Credentials
 
 ```java
 import java.sql.Connection;
@@ -105,7 +105,7 @@ public final class CustomerRepository {
                 if (!rs.next()) {
                     return Optional.empty();
                 }
-                // Ví dụ giả định display_name NOT NULL.
+                // Example assumes display_name is NOT NULL.
                 return Optional.of(rs.getString("display_name"));
             }
         }
@@ -113,53 +113,53 @@ public final class CustomerRepository {
 }
 ```
 
-Lớp này dùng **Java 15+** vì text block, có thể đổi thành chuỗi thường ở Java 8/11. Nó không biết password đến từ biến môi trường, secret manager hay token. Nhờ vậy có thể cấu hình nguồn kết nối khác nhau cho development, staging và production mà không sửa code nghiệp vụ.
+This class uses **Java 15+** for text blocks and can be changed to regular strings on Java 8/11. It does not know whether the password comes from environment variables, a secret manager, or a token. As a result, different connection sources can be configured for development, staging, and production without changing business code.
 
-**Tách secret khỏi mã nguồn không thay thế SQL tham số hóa**: `PreparedStatement` với dấu `?` vẫn cần thiết để giảm rủi ro SQL injection khi tham số có nguồn từ người dùng.
+**Separating secrets from source code does not replace parameterized SQL**: `PreparedStatement` with `?` is still required to mitigate SQL injection when parameters originate from users.
 
-## 3. So sánh các cách cấp thông tin xác thực
+## 3. Comparing Credential Provisioning Approaches
 
-| Phương thức | Điểm mạnh | Giới hạn cần biết | Trường hợp phù hợp |
+| Method | Strengths | Limitations to know | Best suited for |
 | --- | --- | --- | --- |
-| Biến môi trường lúc khởi động | Đơn giản, tương thích nhiều nền tảng | Có thể lộ qua debug, crash dump, process inspection hoặc child process tùy hệ thống; khó xoay vòng mà không restart | Local dev, môi trường nhỏ có kiểm soát |
-| Tệp cấu hình ở ngoài repository | Cấu hình độc lập source; có thể mount read-only | Phải kiểm soát quyền file, backup, copy và xóa khi không cần | Server có quản trị filesystem tốt |
-| Secret manager | Quyền truy cập, audit, version, rotation, cấp secret theo workload | Cần bảo vệ danh tính truy cập secret manager và kiểm soát cache/failure | Production, hệ thống nhiều dịch vụ |
-| Kubernetes Secret/secret volume (hoặc cơ chế tương đương) | Tích hợp với deployment, tách image khỏi secret | Secret vẫn cần RBAC, bảo vệ kênh và lưu trữ; cơ chế cập nhật mounted secret khác env var | Triển khai container có kiểm soát |
-| Danh tính workload + token ngắn hạn / mTLS | Có thể giảm nhu cầu giữ mật khẩu dài hạn; danh tính theo service | Driver/DBMS/proxy phải hỗ trợ, token expiry ảnh hưởng pool | Hạ tầng có identity federation |
-| Kho khóa dành cho con người | Phân phối quyền và MFA cho nhân sự | Không nên biến tài khoản cá nhân thành tài khoản chạy service | Quản trị, thao tác DBA bằng người thật |
+| Startup environment variables | Simple, portable across platforms | Can leak via debug, crash dumps, process inspection, or child processes depending on OS; hard to rotate without restart | Local dev, small controlled environments |
+| Config file outside repository | Config independent of source; mountable read-only | Must control file permissions, backups, copies, and cleanup | Servers with strong filesystem administration |
+| Secret manager | Access control, audit, versioning, rotation, per-workload secret issuance | Must protect identity accessing secret manager and handle caching/failures | Production, multi-service systems |
+| Kubernetes Secret/secret volume (or equivalent) | Integrates with deployment, separates image from secret | Secrets still need RBAC, channel protection, and storage controls; mounted secret updates differ from env vars | Controlled container deployments |
+| Workload identity + short-lived tokens / mTLS | Reduces need for long-lived passwords; per-service identity | Driver/DBMS/proxy must support it; token expiry affects pools | Infrastructures with identity federation |
+| Human password vaults | Key distribution and MFA for staff | Never turn personal accounts into service runtime accounts | Admin, DBA human operations |
 
-Không tồn tại một lựa chọn an toàn tuyệt đối. **Secret manager không phải phép màu** nếu mọi workload dùng chung quyền đọc mọi secret; file ngoài repository vẫn có thể an toàn khi được bảo vệ tốt; biến môi trường có thể phù hợp với development nhưng không nên được hiểu là nơi lưu secret bền vững có đầy đủ audit/rotation.
+No single option is universally bulletproof. **A secret manager is not a silver bullet** if every workload shares read access to every secret; an external file can still be safe when properly locked down; environment variables may suit development yet should not be treated as durable secret storage with full audit/rotation.
 
-### 3.1. Biến môi trường: tiện nhưng không được thần thánh hóa
+### 3.1. Environment Variables: Convenient But Not Magical
 
-Một convention ở tầng triển khai có thể là:
+A deployment-layer convention might look like:
 
 ```text
-APP_DB_JDBC_URL=<JDBC URL không chứa user/password>
-APP_DB_USER=<tài khoản riêng của môi trường>
-APP_DB_PASSWORD=<được cấp qua secret injection>
+APP_DB_JDBC_URL=<JDBC URL without user/password>
+APP_DB_USER=<environment-specific account>
+APP_DB_PASSWORD=<supplied via secret injection>
 ```
 
-Đây là **placeholder**, không phải giá trị thật. Không commit file chứa giá trị thực; không gửi ảnh màn hình cấu hình hoặc các biến môi trường này qua kênh không được phép. Tránh ghi password vào JDBC URL dù driver hỗ trợ, vì URL thường xuất hiện trong log/cấu hình.
+These are **placeholders**, not real values. Never commit files holding real values; never send screenshots of configuration or these environment variables over unauthorized channels. Avoid putting passwords into the JDBC URL even if the driver supports it, because URLs frequently appear in logs and configuration dumps.
 
-Nếu dùng tệp `.env` cho development, giữ nó **ngoài Git**, dùng quyền truy cập chỉ cho người dùng cần thiết và chỉ nạp vào tiến trình khi chạy. Tên `.env` tự nó không cung cấp cơ chế bảo mật hoặc tự động ngăn file bị commit.
+If using a `.env` file for development, keep it **outside Git**, restrict file permissions to only the needed user, and load it only into the process at runtime. The name `.env` itself provides no security mechanism and does not automatically prevent committing the file.
 
-### 3.2. Secret manager trong production
+### 3.2. Secret Manager in Production
 
-Luồng thường gặp:
+Typical flow:
 
-1. Tạo secret trong hệ thống lưu trữ bí mật được quản lý, gắn với đúng môi trường.
-2. Cấp quyền **chỉ đọc secret đó** cho danh tính workload cụ thể; không chia sẻ khóa quản trị.
-3. Runtime lấy secret bằng danh tính của workload, hoặc platform đưa secret vào file/biến môi trường tại lúc chạy.
-4. Cấu hình `DataSource`/pool bằng credential trong bộ nhớ, không log giá trị.
-5. Áp chính sách refresh/rotation theo vòng đời pool.
-6. Theo dõi sự kiện đọc secret và lỗi xác thực, không xuất bí mật vào telemetry.
+1. Create the secret in a managed secret store, scoped to the exact environment.
+2. Grant **read-only access to that secret** for the specific workload identity; do not share admin keys.
+3. Runtime fetches the secret using the workload's identity, or the platform injects the secret into a file/environment variable at startup.
+4. Configure the `DataSource`/pool with the credentials in memory without logging values.
+5. Apply refresh/rotation policies aligned with the pool lifecycle.
+6. Monitor secret-read events and authentication failures without emitting secrets in telemetry.
 
-Nếu secret manager trả lỗi hoặc mất kết nối lúc khởi động, ứng dụng nên xử lý theo **chính sách fail closed** phù hợp: không tự rơi về password hard-code, password của môi trường khác hoặc tài khoản DBA. Có thể đánh dấu instance chưa sẵn sàng (*not ready*) và thử lại có giới hạn, nhưng không được để dịch vụ chạy với quyền cao ngoài dự kiến.
+If the secret manager returns an error or loses connectivity at startup, the application should follow an appropriate **fail-closed policy**: never fall back to a hard-coded password, another environment's password, or a DBA account. It may mark the instance *not ready* and retry with limits, but must never run the service with unintended elevated privileges.
 
-## 4. Ví dụ phát triển cục bộ: DriverManager lấy cấu hình từ runtime
+## 4. Local Development Example: DriverManager Reading Runtime Config
 
-Với công cụ nhỏ hoặc bài thử, `DriverManager` giúp minh họa việc đọc cấu hình từ biến môi trường. Mẫu này **không thay thế connection pool production**; mục tiêu là không đặt password trong source.
+For small tools or exercises, `DriverManager` illustrates reading configuration from environment variables. This pattern **does not replace a production connection pool**; the goal is keeping passwords out of source code.
 
 ```java
 import java.sql.Connection;
@@ -175,8 +175,8 @@ public final class LocalJdbcConnection {
         String user = requiredEnvironment("APP_DB_USER");
         String password = requiredEnvironment("APP_DB_PASSWORD");
 
-        // Tên key user/password là cách thường dùng với JDBC drivers,
-        // nhưng thuộc tính bổ sung như TLS phụ thuộc driver cụ thể.
+        // user/password keys are common across JDBC drivers,
+        // while extra properties like TLS depend on the specific driver.
         Properties props = new Properties();
         props.setProperty("user", user);
         props.setProperty("password", password);
@@ -184,8 +184,8 @@ public final class LocalJdbcConnection {
         try {
             return DriverManager.getConnection(url, props);
         } finally {
-            // Bỏ tham chiếu trong Properties sớm nhất có thể.
-            // KHÔNG có nghĩa String mật khẩu đã bị xóa khỏi heap.
+            // Drop references in Properties as early as possible.
+            // This does NOT mean the password String was erased from heap.
             props.clear();
         }
     }
@@ -193,9 +193,9 @@ public final class LocalJdbcConnection {
     private static String requiredEnvironment(String name) {
         String value = System.getenv(name);
         if (value == null || value.isBlank()) {
-            // Chỉ báo tên biến còn thiếu, không báo giá trị.
+            // Report only the missing variable name, never values.
             throw new IllegalStateException(
-                "Thiếu biến môi trường bắt buộc: " + name
+                "Missing required environment variable: " + name
             );
         }
         return value;
@@ -203,40 +203,40 @@ public final class LocalJdbcConnection {
 }
 ```
 
-Cách sử dụng:
+Usage:
 
 ```java
 try (java.sql.Connection connection = LocalJdbcConnection.open()) {
-    // Chỉ thực thi truy vấn cần thiết.
-    // Không System.out.println(connection) hay log cấu hình đầy đủ.
+    // Execute only needed queries.
+    // Never System.out.println(connection) or log full config.
 }
 ```
 
-Những giới hạn cần hiểu:
+Limitations to understand:
 
-- `System.getenv(...)` chỉ đọc **môi trường của tiến trình**; không tự lấy secret từ secret manager hay file `.env`. Tầng triển khai phải cung cấp biến trước khi Java chạy.
-- `DriverManager.getConnection(...)` thiết lập kết nối mỗi lần gọi; **không mặc nhiên là pool**. Ứng dụng server nên cấu hình `DataSource`/pool ở tầng bootstrap.
-- `Properties.clear()` xóa entry từ đối tượng `Properties`, **không bảo đảm xóa chuỗi password khỏi JVM**. API JDBC tiêu chuẩn thường dùng `String`, nên không thể hứa rằng việc dùng `char[]` sẽ luôn bảo vệ bí mật khỏi heap dump; vẫn cần khóa truy cập vào tiến trình/dump.
-- Một số driver yêu cầu hoặc hỗ trợ thuộc tính xác thực riêng. Không tự lắp các tham số `password=...` vào URL hay chuyển thông tin xác thực qua chuỗi SQL.
-- Thiết lập TLS/kiểm tra chứng chỉ phải theo **tài liệu driver và DBMS cụ thể**; `DriverManager` không tự bảo đảm đường truyền đã được xác thực và mã hóa.
-- Nếu URL hoặc secret không hợp lệ, tránh log toàn bộ `Properties` hoặc ghép password vào thông điệp ngoại lệ.
+- `System.getenv(...)` reads only the **process environment**; it does not automatically fetch secrets from a secret manager or `.env` file. The deployment layer must supply variables before Java starts.
+- `DriverManager.getConnection(...)` opens a connection on each call; it is **not inherently pooled**. Server applications should configure a `DataSource`/pool in the bootstrap layer.
+- `Properties.clear()` removes entries from the `Properties` object, **without guaranteeing erasure of the password string from the JVM**. Standard JDBC APIs typically use `String`, so `char[]` cannot promise complete protection of secrets from heap dumps; process and dump access must still be locked down.
+- Some drivers require or support custom authentication properties. Do not assemble `password=...` parameters into URLs or pass credentials through SQL strings.
+- TLS/certificate verification settings must follow **specific driver and DBMS documentation**; `DriverManager` does not automatically guarantee the channel is authenticated and encrypted.
+- If the URL or secret is invalid, avoid logging the entire `Properties` or appending passwords to exception messages.
 
-### 4.1. Không log toàn bộ cấu hình lúc khởi động
+### 4.1. Never Log Full Configuration at Startup
 
-Phản ví dụ:
+Anti-pattern:
 
 ```java
-// KHÔNG làm vậy trong production:
+// DO NOT do this in production:
 System.out.println(System.getenv());
 System.out.println("JDBC config: " + props);
-// Không đưa JDBC URL chứa credential vào log.
+// Never include JDBC URLs containing credentials in logs.
 ```
 
-Có thể ghi dữ liệu vận hành **không nhạy cảm** theo một danh sách cho phép: tên môi trường, tên pool, phiên bản driver, trạng thái kết nối và error category. Host/database name cũng có thể là thông tin nội bộ; chỉ ghi khi policy cho phép và tránh đưa trực tiếp vào response public.
+You may log **non-sensitive** operational data from an allowlist: environment name, pool name, driver version, connection status, and error category. Host/database names can also be internal info; log them only when policy permits and keep them out of public responses.
 
-## 5. Cách ưu tiên: để runtime cung cấp DataSource
+## 5. Preferred Approach: Let the Runtime Provide the DataSource
 
-Ở một số application server có JNDI, runtime quản lý resource `DataSource` và credential của nó. Java chỉ lookup theo tên resource.
+In some application servers with JNDI, the runtime manages the `DataSource` resource and its credentials. Java simply looks up the resource by name.
 
 ```java
 import javax.naming.InitialContext;
@@ -254,7 +254,7 @@ public final class DataSourceLookup {
             );
             if (!(value instanceof DataSource dataSource)) {
                 throw new NamingException(
-                    "Resource JDBC không phải DataSource"
+                    "JDBC resource is not a DataSource"
                 );
             }
             return dataSource;
@@ -265,146 +265,146 @@ public final class DataSourceLookup {
 }
 ```
 
-**Điều kiện:** đây là ví dụ cho một runtime **thực sự cung cấp** JNDI resource với tên đó, chẳng hạn môi trường Jakarta EE hoặc server ứng dụng được cấu hình. Chạy một ứng dụng Java SE độc lập chưa có JNDI provider/resource không tự nhiên hoạt động chỉ vì có `InitialContext` trong JDK.
+**Precondition:** this example applies to a runtime that **actually provides** a JNDI resource under that name, such as a Jakarta EE environment or configured application server. Running a standalone Java SE app without a JNDI provider/resource will not work automatically merely because `InitialContext` exists in the JDK.
 
-Ứng dụng có thể dùng:
+The application can use it as:
 
 ```java
 DataSource dataSource = DataSourceLookup.fromContainer();
 CustomerRepository repository = new CustomerRepository(dataSource);
 
 repository.findDisplayName(1001L);
-// Không có mật khẩu nào được truyền tới repository.
+// No password is ever passed to the repository.
 ```
 
-Trong framework có dependency injection, ý tưởng tương tự: cấp `DataSource` qua container. Configuration code vẫn cần quyền nhận secret, nhưng tầng nghiệp vụ không phụ thuộc cách lấy secret. Cấu hình pool có thể sử dụng thuộc tính riêng của thư viện hoặc driver; **không có một tập setter chung cho mọi DataSource** ngoài giao diện JDBC.
+In dependency-injection frameworks, the idea is similar: inject `DataSource` via the container. Configuration code still needs permission to receive secrets, but the business layer has no dependency on how secrets are fetched. Pool configuration may use library- or driver-specific properties; **there is no universal set of setters across all DataSources** outside the JDBC interface.
 
-### 5.1. Ai có quyền đọc secret trong kiến trúc này?
+### 5.1. Who Has Permission to Read Secrets in This Architecture?
 
-Điều kiện tối thiểu nên có:
+Minimum conditions to enforce:
 
-- Identity của service production chỉ được lấy secret database **của production dành riêng cho service đó**.
-- Service staging/dev có secret và tài khoản DBMS **khác production**.
-- Developer không mặc định có quyền đọc password production.
-- Runtime có thể quản lý connection pool mà không cần đưa giá trị credential vào code ứng dụng hoặc log.
-- Quyền đọc secret và quyền **ghi/rotate** secret nên tách theo vai trò.
-- Các lệnh truy cập secret và thay đổi phân quyền có audit log phù hợp.
+- A production service identity may only fetch the **production database secret dedicated to that service**.
+- Staging/dev services have **different secrets and DBMS accounts from production**.
+- Developers do not have read access to production passwords by default.
+- Runtime can manage connection pools without putting credential values in application code or logs.
+- Permission to read secrets and permission to **write/rotate** secrets should be separated by role.
+- Secret access events and permission changes have appropriate audit logs.
 
-Ngay cả nếu ứng dụng “không biết password” ở tầng repository, một lỗi cấu hình IAM quá rộng vẫn có thể làm credential bị lộ thông qua các thành phần khác.
+Even if the application "does not know the password" at the repository layer, an overly broad IAM configuration can still expose credentials through other components.
 
-## 6. Mật khẩu mạnh chưa đủ: least privilege tại database
+## 6. Strong Passwords Are Not Enough: Least Privilege at the Database
 
-Nếu một service chỉ đọc bảng `products`, tài khoản JDBC của nó không cần quyền tạo bảng, xóa schema hoặc quản trị user. Nếu service ghi đơn hàng, cấp quyền cần thiết trên đúng bảng/sequence/procedure, thay vì cấp quyền DBA.
+If a service only reads the `products` table, its JDBC account needs no privileges to create tables, drop schemas, or manage users. If a service writes orders, grant only the needed privileges on the exact tables/sequences/procedures rather than DBA rights.
 
-| Loại workload | Quyền phù hợp cần cân nhắc | Quyền thường không nên cấp mặc định |
+| Workload type | Appropriate privileges to consider | Privileges generally not granted by default |
 | --- | --- | --- |
-| API tra cứu dữ liệu | `SELECT` trên bảng/view cần thiết | `DROP`, `ALTER`, tạo user |
-| API CRUD nghiệp vụ | `SELECT/INSERT/UPDATE/DELETE` đúng phạm vi | Quyền quản trị schema toàn database |
-| Migration | Quyền DDL trong quy trình triển khai có kiểm soát | Dùng chung account migration cho mọi request |
-| Job báo cáo | Quyền đọc view hoặc schema báo cáo | Ghi/xóa dữ liệu giao dịch |
-| Backup/maintenance | Quyền riêng theo công cụ/quy trình | Tài khoản ứng dụng thông thường dùng thay |
+| Read lookup API | `SELECT` on required tables/views | `DROP`, `ALTER`, creating users |
+| Business CRUD API | Scoped `SELECT/INSERT/UPDATE/DELETE` | Database-wide schema admin privileges |
+| Migration | DDL privileges in controlled deployment pipelines | Sharing migration account across normal requests |
+| Reporting job | Read access to reporting views or schemas | Writing/deleting transactional data |
+| Backup/maintenance | Dedicated privileges per tool/process | Regular application accounts used as substitutes |
 
-DBMS khác nhau về grant syntax và đối tượng được cấp quyền. **Không có một câu GRANT chung** cho mọi hệ quản trị; cần dựa vào tài liệu và review quyền của DBMS thực tế.
+DBMSs differ in grant syntax and grantable objects. **There is no universal `GRANT` statement** across all systems; rely on documentation and privilege reviews for the actual DBMS.
 
-### Tài khoản riêng cho môi trường và mục đích
+### Separate Accounts per Environment and Purpose
 
-Không dùng cùng một password cho dev, staging và production. Một credential lộ trên máy phát triển không nên có đường trực tiếp tới database production. Tách tài khoản read-only và read-write khi kiến trúc phù hợp cũng giúp giảm tác động khi một thành phần bị chiếm quyền.
+Never reuse the same password across dev, staging, and production. A credential leaked on a developer workstation must have no direct path to the production database. Separating read-only and read-write accounts where architecture fits also reduces blast radius if one component is compromised.
 
-**Least privilege còn áp dụng ở tầng ứng dụng:** tài khoản JDBC có quyền `SELECT` nhiều bản ghi không có nghĩa mọi HTTP client được quyền đọc tất cả chúng. Ứng dụng vẫn cần kiểm soát xác thực và phân quyền người dùng; tài khoản DB của service không thay thế authorization nghiệp vụ.
+**Least privilege also applies at the application layer:** a JDBC account having `SELECT` on many records does not mean every HTTP client may read all of them. The application still must enforce user authentication and authorization; the service's DB account does not replace business authorization.
 
-## 7. Bảo vệ đường truyền JDBC bằng TLS đúng cách
+## 7. Securing the JDBC Channel Properly with TLS
 
-Đưa credential ra khỏi source giải quyết rủi ro lưu trữ/lộ trong repository, **không tự bảo vệ** password trên đường truyền mạng. Khi driver hỗ trợ, cần cấu hình TLS với **xác minh chứng chỉ máy chủ và danh tính endpoint**, không chỉ bật mã hóa mà bỏ qua validation.
+Removing credentials from source code solves storage/repo exposure risks, but **does not protect** passwords in transit on the network. Where supported by the driver, configure TLS with **server certificate and endpoint identity verification**, rather than enabling encryption while skipping validation.
 
-Một checklist:
+A checklist:
 
-1. Kiểm tra DBMS và JDBC driver hỗ trợ TLS và phiên bản giao thức thích hợp.
-2. Cấu hình client trust store hoặc CA được tin cậy theo kiến trúc.
-3. Yêu cầu kiểm tra chứng chỉ và hostname server; tránh bật tùy chọn “trust all”.
-4. Nếu dùng mutual TLS/client certificate, đặt khóa riêng và chứng chỉ trong kho thích hợp, giới hạn quyền đọc.
-5. Kiểm tra thông tin TLS qua công cụ đo và tài liệu driver; không chỉ suy từ việc TCP kết nối được.
-6. Khi xoay vòng certificate, triển khai theo trình tự không làm tất cả connection mới thất bại đồng thời.
+1. Verify the DBMS and JDBC driver support TLS and appropriate protocol versions.
+2. Configure the client trust store or trusted CA per the architecture.
+3. Require server certificate and hostname checks; avoid enabling "trust all" options.
+4. When using mutual TLS/client certificates, place the private key and certificate in an appropriate store with restricted read permissions.
+5. Verify TLS details using inspection tools and driver documentation; do not infer security merely because TCP connects.
+6. When rotating certificates, deploy in a sequence that does not cause all new connections to fail simultaneously.
 
-Tên thuộc tính để yêu cầu verify-full, encrypt, trust certificate hoặc keystore **khác nhau theo driver**. Không đưa một cấu hình ví dụ của PostgreSQL/MySQL/SQL Server/Oracle như thể là thuộc tính JDBC chuẩn áp dụng cho mọi driver.
+Property names for verify-full, encrypt, trust certificate, or keystore **vary across drivers**. Never present an example property from PostgreSQL/MySQL/SQL Server/Oracle as if it were a universal JDBC property applying to every driver.
 
-Nếu có proxy/connection broker giữa ứng dụng và database, cần kiểm tra bảo vệ từng chặng và ranh giới trust của proxy, không mặc nhiên rằng TLS từ ứng dụng tới proxy nghĩa là toàn bộ đường đi đã được bảo vệ.
+If there is a proxy or connection broker between the application and the database, inspect protection on each hop and the proxy's trust boundary rather than assuming TLS from application to proxy means the whole path is protected.
 
-## 8. Rotation: credential mới không tự đi vào connection pool
+## 8. Rotation: New Credentials Do Not Automatically Reach the Connection Pool
 
-Khi mật khẩu được cập nhật trong secret manager hoặc DBMS, nhiều pool JDBC **không tự biết** giá trị đã đổi. Pool có thể giữ credential cũ để tạo **connection mới**, trong khi những connection vật lý đã được xác thực từ trước vẫn còn hoạt động cho tới khi server đóng chúng hoặc chính sách bảo mật bắt buộc ngắt.
+When a password is updated in a secret manager or DBMS, many JDBC pools **do not automatically notice** the value changed. A pool may continue using the old credential to open **new connections**, while previously authenticated physical connections stay alive until the server closes them or security policy forces disconnection.
 
-Các bước thường cần phối hợp:
+Steps that typically need coordination:
 
 ```mermaid
 sequenceDiagram
-    participant Ops as Quản trị/secret manager
-    participant App as Ứng dụng + pool
+    participant Ops as Ops / secret manager
+    participant App as Application + pool
     participant DB as DBMS
-    Ops->>DB: Chuẩn bị credential/identity mới
-    Ops->>Ops: Cập nhật phiên bản secret
-    Ops->>App: Triển khai/refresh secret qua runtime
-    App->>App: Tạo hoặc thay thế pool/connection theo contract
-    App->>DB: Kết nối mới dùng credential mới
-    DB-->>App: Xác thực thành công
-    Ops->>DB: Thu hồi credential cũ sau giai đoạn chuyển tiếp
-    Note over Ops,DB: Cần giám sát lỗi kết nối và rollback
+    Ops->>DB: Provision new credential/identity
+    Ops->>Ops: Update secret version
+    Ops->>App: Deploy/refresh secret via runtime
+    App->>App: Create or replace pool/connections per contract
+    App->>DB: New connection uses new credential
+    DB-->>App: Authentication succeeds
+    Ops->>DB: Revoke old credential after transition window
+    Note over Ops,DB: Monitor connection errors and rollback plan
 ```
 
-**Không có trình tự duy nhất** cho mọi DBMS. Một số hệ thống cho phép tồn tại đồng thời hai credential hoặc hai user trong giai đoạn chuyển tiếp; hệ thống khác đổi password ngay lập tức. Với token ngắn hạn, việc cấp lại token và tuổi thọ connection phải được kiểm soát. Mục tiêu là không ngắt đồng loạt kết nối hợp lệ hoặc mở ra khoảng thời gian bí mật cũ tồn tại quá lâu.
+**There is no single sequence** for all DBMSs. Some systems allow two credentials or two users to coexist during a transition window; others replace passwords immediately. With short-lived tokens, token re-issuance and connection lifetimes must be controlled. The goal is avoiding mass disconnection of valid connections while not leaving old secrets active for too long.
 
-### 8.1. Các loại rotation
+### 8.1. Types of Rotation
 
-| Loại | Mục tiêu | Tác động tới ứng dụng |
+| Type | Goal | Impact on application |
 | --- | --- | --- |
-| Theo lịch | Giảm vòng đời credential dài hạn | Refresh pool và giám sát xác thực |
-| Khi nhân sự/quyền thay đổi | Thu hồi quyền truy cập không còn cần thiết | Kiểm tra owner, service accounts và audit |
-| Khi nghi ngờ lộ secret | Ngắt khả năng dùng lại credential bị lộ | Thu hồi sớm, xử lý incident và truy tìm nơi còn bản sao |
-| Token ngắn hạn | Thay password cố định bằng chứng thực có thời hạn | Cấp token mới đúng lúc tạo connection |
-| Thay certificate/CA | Bảo vệ transport identity | Cập nhật trust store/client cert và kiểm tra TLS |
+| Scheduled | Reduce lifetime of long-lived credentials | Refresh pool and monitor authentication |
+| Personnel/access change | Revoke unneeded access | Review owners, service accounts, and audits |
+| Suspected secret leak | Cut off reuse of compromised credential | Revoke early, handle incident, trace remaining copies |
+| Short-lived tokens | Replace static passwords with time-limited credentials | Supply fresh token at connection creation time |
+| Certificate/CA replacement | Protect transport identity | Update trust store/client certs and verify TLS |
 
-### 8.2. Kế hoạch thay pool có kiểm soát
+### 8.2. Controlled Pool Replacement Plan
 
-Khi cấu hình pool không hỗ trợ đổi credential động an toàn, có thể:
+When a pool configuration does not support safe dynamic credential updates, you can:
 
-1. Cấp secret/identity mới ở nơi quản lý.
-2. Khởi tạo **pool mới** bằng credential mới và kiểm tra health qua một kết nối thực.
-3. Chuyển những request mới sang pool mới.
-4. Chờ các giao dịch đang chạy trên pool cũ hoàn tất trong thời hạn cho phép.
-5. Đóng pool cũ, rồi thu hồi credential cũ theo chính sách an ninh.
+1. Provision the new secret/identity in the management plane.
+2. Initialize a **new pool** with the new credential and verify health through a real connection.
+3. Route new requests to the new pool.
+4. Wait for in-flight transactions on the old pool to complete within an allowed drain window.
+5. Close the old pool, then revoke the old credential per security policy.
 
-Đây là mô hình **khái niệm**; code và thứ tự rollback thuộc framework/pool/DBMS cụ thể. Không tự chia sẻ `Connection` đang hoạt động giữa pool cũ/mới; không thay credentials trong session đang thực hiện transaction rồi giả định trạng thái nhất quán.
+This is a **conceptual** pattern; exact code and rollback ordering depend on the framework, pool, and DBMS. Never share an active `Connection` between old and new pools; never swap credentials inside a session mid-transaction assuming consistent state.
 
-Nếu bắt buộc restart để nhận env vars mới, dùng rollout có kiểm soát và xác minh số instance sẵn sàng, tránh restart đồng loạt khi database đang ở giới hạn kết nối. Secret manager cập nhật secret nhưng ứng dụng chưa refresh **không phải rotation đã hoàn tất**.
+If a restart is required to pick up new environment variables, use a controlled rollout and verify ready instance counts, avoiding simultaneous restarts when the database is near connection limits. Updating a secret in the secret manager before the application refreshes **does not mean rotation is complete**.
 
-## 9. Chuẩn bị cho lỗi xác thực và lỗi secret service
+## 9. Preparing for Authentication Failures and Secret Service Outages
 
-Phân biệt các lỗi có thể gặp:
+Distinguish potential failure modes:
 
-| Hiện tượng | Nguyên nhân có thể | Hành động |
+| Symptom | Possible cause | Action |
 | --- | --- | --- |
-| Không có biến cấu hình | Runtime chưa inject hoặc tên biến sai | Fail startup/readiness, log **tên biến** thiếu |
-| Secret manager trả 403/Access Denied | Identity workload thiếu quyền hoặc policy bị đổi | Kiểm tra IAM; không dùng account quyền cao để “chữa cháy” |
-| DBMS từ chối user/password | Secret lệch với DBMS, credential hết hạn, user bị khóa | Kiểm tra secret version và DB audit |
-| Connection cũ chạy được nhưng tạo connection mới lỗi | Pool đang dùng credential cũ sau rotation | Refresh/recreate pool có kiểm soát |
-| TLS handshake lỗi | CA/certificate/hostname không hợp lệ hoặc cấu hình TLS sai | Sửa trust/cert, không tắt xác thực hostname |
-| Nhiều connection timeout | Database quá tải, network hoặc pool bão hòa | Phân loại khỏi lỗi password; xem pool metrics |
-| Lỗi commit giữa mất kết nối | Trạng thái transaction có thể chưa xác định | Đối soát theo request ID; không retry mù quáng |
+| Missing config variable | Runtime didn't inject or variable name typo | Fail startup/readiness, log missing **variable name** |
+| Secret manager returns 403/Access Denied | Workload identity lacks permissions or policy changed | Check IAM; never use an admin account as a "quick fix" |
+| DBMS rejects user/password | Secret out of sync with DBMS, expired credential, locked user | Check secret version and DB audit |
+| Existing connections work, new ones fail | Pool still uses old credential after rotation | Controlled pool refresh/recreate |
+| TLS handshake error | Invalid CA/certificate/hostname or bad TLS config | Fix trust/cert, never disable hostname verification |
+| Frequent connection timeouts | Overloaded DB, network, or saturated pool | Separate from password errors; inspect pool metrics |
+| Commit failure during disconnect | Transaction outcome may be unknown | Reconcile by request ID; never blindly retry |
 
-### Không lặp lại lỗi xác thực vô hạn
+### Do Not Retry Authentication Failures Infinitely
 
-Nếu service liên tục thử mở connection bằng password cũ hàng nghìn lần, bạn có thể làm quá tải DBMS hoặc kích hoạt cơ chế khóa tài khoản. Hãy giới hạn retry, có backoff và cảnh báo. Một lỗi cấu hình không thể tự sửa bằng lặp lại `getConnection()` liên tục.
+If a service repeatedly attempts to open connections with an old password thousands of times, you can overload the DBMS or trigger account lockouts. Limit retries with backoff and alerting. A configuration error cannot fix itself by calling `getConnection()` in a tight loop.
 
-Tương tự, lỗi secret manager hoặc token hết hạn **không nên** làm ứng dụng fallback sang secret hard-coded “dự phòng” nằm trong source.
+Similarly, a secret manager outage or expired token **must not** cause the application to fall back to a "backup" hard-coded secret in source code.
 
-### Lỗi trong transaction không đồng nghĩa retry an toàn
+### Failure Inside a Transaction Does Not Imply Safe Retry
 
-Lỗi xác thực thường xảy ra trước khi connection được cấp, nhưng lỗi mạng/token/certificate có thể xuất hiện tại nhiều giai đoạn. Nếu `commit()` ném `SQLException`, database có thể đã commit rồi nhưng phản hồi bị mất. Không tự động chạy lại một yêu cầu tạo đơn hàng/chuyển tiền với mã mới chỉ vì thông điệp có từ “connection”. Cần idempotency và đối soát giao dịch.
+Authentication failures typically happen before a connection is handed out, but network/token/certificate errors can happen at many stages. If `commit()` throws `SQLException`, the database may have already committed while the response was lost. Do not automatically re-run an order-creation or money-transfer request with a new ID just because a message contains the word "connection." Idempotency and transaction reconciliation are required.
 
-## 10. Cẩn thận với log, tracing và SQLException
+## 10. Be Careful with Logs, Tracing, and SQLException
 
-Thông điệp JDBC có thể cung cấp `SQLState`, `getErrorCode()` và chuỗi `getNextException()`. Đây là thông tin hữu ích để chẩn đoán lỗi xác thực và connection, nhưng log phải có chính sách bảo vệ thông tin nhạy cảm.
+JDBC messages can expose `SQLState`, `getErrorCode()`, and `getNextException()` chains. This is valuable for diagnosing authentication and connection failures, yet logging must enforce policies protecting sensitive info.
 
-Ví dụ helper ghi **các trường có cấu trúc**:
+Example helper logging **structured fields**:
 
 ```java
 import java.sql.SQLException;
@@ -439,114 +439,114 @@ public final class SafeJdbcErrorLog {
 }
 ```
 
-Đối số `operation` nên là giá trị tĩnh do code chọn (ví dụ `"customerLookup"`), **không phải chuỗi input của người dùng**. Helper cố ý không log `getMessage()` vì thông điệp driver đôi khi có thông tin môi trường hoặc SQL. Đối với log chẩn đoán sâu được cấp quyền, có thể áp quy tắc lọc và giới hạn truy cập để thu thông tin thêm, nhưng không nên lấy việc “ẩn password bằng regex” làm hàng rào duy nhất: driver và định dạng secret có thể thay đổi.
+The `operation` argument should be a static value chosen by code (such as `"customerLookup"`), **not a user input string**. The helper intentionally avoids logging `getMessage()` because driver messages sometimes contain environment details or SQL. For privileged deep diagnostics, filtering rules and restricted access may allow collecting more info, but never rely on "masking passwords via regex" as the sole barrier: drivers and secret formats can change.
 
-**Không log nguyên `Throwable` hoặc stack trace vào hệ thống công khai khi chưa đánh giá đường rò rỉ**; stack trace có thể kèm exception message chứa endpoint, SQL hoặc tài liệu nội bộ. Log bảo mật nên có retention, giới hạn người xem và audit.
+**Never log full `Throwable` objects or stack traces to public sinks without assessing leak paths**; stack traces can include exception messages holding endpoints, SQL, or internal info. Security logs should have defined retention, restricted viewers, and auditing.
 
-### 10.1. Tránh secret trong metric labels
+### 10.1. Avoid Secrets in Metric Labels
 
-Metrics như `jdbc_pool_active{pool="orders"}` thường an toàn hơn label chứa cả JDBC URL, username hoặc password. Nhãn có giá trị biến thiên cao còn làm tăng cardinality. Chỉ ghi những thuộc tính được cho phép và đã được đánh giá bảo mật.
+Metrics like `jdbc_pool_active{pool="orders"}` are far safer than labels containing full JDBC URLs, usernames, or passwords. High-variance label values also explode cardinality. Emit only approved and security-reviewed attributes.
 
-## 11. CI/CD và môi trường phát triển: phòng ngừa từ đầu
+## 11. CI/CD and Development Environments: Prevent Leaks Upfront
 
-### 11.1. Quy trình cho developer
+### 11.1. Developer Workflow
 
-- Cung cấp file mẫu **không chứa bí mật**, ví dụ `.env.example` có **tên biến** và giá trị placeholder.
-- Đưa file cấu hình cục bộ có secret vào `.gitignore`, đồng thời dùng công cụ secret scanner trước commit và trong CI.
-- Dùng database phát triển hoặc container local với tài khoản riêng, dữ liệu thử nghiệm; không sao chép password production cho dễ debug.
-- Không chia sẻ mật khẩu qua issue, comment code, email, ảnh màn hình terminal hoặc tài liệu công khai.
-- Không đặt credential vào lệnh chạy mà shell history hoặc process viewer có thể thu được.
-- Nếu cần truy cập DB production để hỗ trợ sự cố, dùng quy trình break-glass/audit có quyền tối thiểu và thời hạn rõ.
+- Provide template files **without secrets**, e.g., `.env.example` containing **variable names** and placeholder values.
+- Put local secret-bearing config files in `.gitignore`, and run secret scanners pre-commit and in CI.
+- Use a development database or local container with separate accounts and test data; never copy production passwords for convenient debugging.
+- Never share passwords in issues, code comments, emails, terminal screenshots, or public docs.
+- Never put credentials in commands where shell history or process viewers can capture them.
+- If production DB access is needed for incident support, use a least-privilege, time-bound break-glass/audit workflow.
 
-**`.gitignore` không bảo vệ file đã được Git theo dõi trước đó**. Nếu password đã xuất hiện trong commit, phải xử lý như sự cố lộ secret; việc thêm ignore sau đó không thu hồi được credential.
+**`.gitignore` does not protect files already tracked by Git.** If a password appeared in an earlier commit, treat it as a secret exposure incident; adding an ignore rule afterward does not revoke the credential.
 
-### 11.2. Quy trình cho CI/CD
+### 11.2. CI/CD Workflow
 
-- Chỉ cấp secret cho job cần database test hoặc deployment; job chạy PR từ nguồn không tin cậy không nên tự có quyền đọc secret production.
-- Ưu tiên **identity federation / short-lived credentials** tới secret manager thay vì token quản trị dài hạn trong biến CI.
-- Tắt echo/verbose ở bước có thể in bí mật; tránh đưa secret vào tham số dòng lệnh hay artifact test.
-- Không lưu secret trong cache dependency, build artifact, container image hoặc test report.
-- Cấu hình khả năng revoke nhanh khi runner bị xâm nhập.
-- Tách secret của integration test khỏi production và giới hạn mạng từ runner tới DB.
-- Ghi nhận thành công/thất bại theo trạng thái, không xuất nội dung secret.
+- Provide secrets only to jobs needing integration DBs or deployment; PR jobs from untrusted sources should not automatically read production secrets.
+- Prefer **identity federation / short-lived credentials** to secret managers over long-lived admin tokens in CI variables.
+- Disable echo/verbose output on steps that could print secrets; keep secrets out of CLI arguments and test artifacts.
+- Never store secrets in dependency caches, build artifacts, container images, or test reports.
+- Configure rapid revocation if a runner is compromised.
+- Separate integration-test secrets from production and restrict network access from runners to DBs.
+- Record success/failure status without printing secret contents.
 
-### 11.3. Kiểm thử an toàn cấu hình JDBC
+### 11.3. Testing JDBC Configuration Security
 
-| Ca kiểm thử | Kỳ vọng |
+| Test case | Expected result |
 | --- | --- |
-| Thiếu `APP_DB_PASSWORD` | Startup hoặc tác vụ kết nối báo lỗi an toàn, không in password khác |
-| Credential sai | DBMS từ chối; không tự fallback account quyền cao |
-| DB server chứng chỉ không hợp lệ | Kết nối thất bại nếu policy yêu cầu verify TLS |
-| Secret được rotation | Kết nối mới dùng secret mới đúng kế hoạch; pool cũ được drain |
-| Service chỉ có quyền SELECT | `SELECT` thành công, `DROP/ALTER` bị DBMS từ chối |
-| Secret manager tạm lỗi | Retry có giới hạn, readiness phản ánh lỗi, không lộ secret trong log |
-| Driver ném `SQLException` | Log có SQLState/mã vendor an toàn; không in credential |
-| Nhiều replica cùng deploy | Tổng số connection không vượt DB budget |
-| Credential bị thu hồi | Instance không tiếp tục tạo connection mới bằng secret cũ |
-| Bản backup, log, artifact | Không chứa mật khẩu hoặc token thực |
+| Missing `APP_DB_PASSWORD` | Startup or connect action fails safely without printing other passwords |
+| Wrong credential | DBMS rejects; no fallback to high-privilege account |
+| DB server has invalid certificate | Connection fails if policy requires TLS verification |
+| Secret is rotated | New connections use new secret per plan; old pool drains |
+| Service only has SELECT privilege | `SELECT` succeeds, `DROP/ALTER` rejected by DBMS |
+| Secret manager temporarily unavailable | Bounded retries, readiness reflects failure, no secret leaked in logs |
+| Driver throws `SQLException` | Log contains safe SQLState/vendor code; no credentials printed |
+| Multiple replicas deploy simultaneously | Total connections stay within DB budget |
+| Credential revoked | Instances cannot continue opening new connections with old secret |
+| Backups, logs, artifacts | Contain no real passwords or tokens |
 
-## 12. Ứng phó khi phát hiện credential đã lộ
+## 12. Responding When a Credential Leak Is Discovered
 
-Nếu một password đã được đưa vào repository hoặc log, **đừng chỉ xóa chuỗi rồi coi như xong**. Một quy trình thường cần:
+If a password was placed into a repository or log, **do not merely delete the string and consider it done**. A typical response requires:
 
-1. **Xác định phạm vi:** credential nào, môi trường nào, quyền nào, thời gian nó có thể đã bị xem hoặc sao chép.
-2. **Thu hồi hoặc xoay vòng ngay** theo quy trình khẩn cấp tương ứng; tránh để hệ thống tiếp tục phụ thuộc bí mật đã lộ.
-3. **Điều tra hoạt động bất thường** từ audit DBMS, secret manager, network và CI trong giai đoạn liên quan.
-4. **Xóa bản sao có thể kiểm soát** khỏi log, cache, artifact, ticket và repository theo quy trình; cần hiểu lịch sử Git hoặc bản sao ngoài quyền kiểm soát có thể vẫn còn.
-5. **Cập nhật cơ chế triển khai** để ứng dụng nhận secret mới và làm mới pool mà không lộ thêm trong log.
-6. **Thu hẹp quyền** nếu credential trước đó được cấp vượt nhu cầu, đồng thời cải thiện secret scanning và kiểm thử.
-7. **Ghi nhận sự cố và khắc phục** theo chính sách bảo mật của tổ chức.
+1. **Scope assessment:** which credential, which environment, what privileges, and how long it could have been viewed or copied.
+2. **Immediate revocation or rotation** per emergency procedure; stop the system from relying on the exposed secret.
+3. **Investigate anomalous activity** across DBMS audits, secret manager, network, and CI during the relevant window.
+4. **Remove controllable copies** from logs, caches, artifacts, tickets, and repositories per process; recognize that Git history or external copies may still exist.
+5. **Update deployment mechanism** so the app receives the new secret and refreshes pools without further log leaks.
+6. **Narrow privileges** if the prior credential held excessive rights, while improving secret scanning and testing.
+7. **Document the incident and remediation** per organizational security policy.
 
-**Điểm quan trọng:** viết lại lịch sử Git không thu hồi credential. Nếu credential từng thật sự hợp lệ và có khả năng bị lộ, **revocation/rotation** mới làm vô hiệu việc sử dụng lại nó. Việc dọn lịch sử, nếu cần, là bước bổ sung để giảm phát tán, không phải bước thay thế.
+**Key point:** rewriting Git history does not revoke a credential. If a credential was genuinely valid and potentially exposed, **revocation/rotation** is what invalidates reuse. Cleaning history, if done, is a supplementary step to reduce spread, not a replacement.
 
-## 13. Bảng quyết định nhanh theo từng môi trường
+## 13. Quick Decision Table by Environment
 
-| Bối cảnh | Cách tiếp cận hợp lý | Điều không nên làm |
+| Context | Sound approach | What not to do |
 | --- | --- | --- |
-| Bài thực hành JDBC trên máy cá nhân | Biến môi trường hoặc local secret file không commit; DB test riêng | Đặt mật khẩu thật trong bài viết/source |
-| Backend production dùng connection pool | Runtime cấp `DataSource`; secret manager/workload identity; giám sát rotation | Cho repository tự đọc password và giữ toàn cục |
-| Job CI chạy integration test | Credential test tạm thời, quyền tối thiểu, secret injection | Cho PR tùy ý đọc secret production |
-| Nhiều replica Kubernetes | Cấp secret theo workload, RBAC, rollout/pool refresh có kiểm soát | Tưởng cập nhật Secret tự đổi env var của tiến trình đang chạy |
-| DB chỉ hỗ trợ user/password dài hạn | Password riêng từng service, rotation, TLS, least privilege | Dùng tài khoản admin chung cho mọi dịch vụ |
-| DB hỗ trợ token ngắn hạn/mTLS | Kiểm tra driver/pool hỗ trợ refresh, expiration và reauthentication | Tái sử dụng token hết hạn cho kết nối mới |
-| Cần hỗ trợ sự cố production | Danh tính tạm thời, quyền có thời hạn, audit | Chia sẻ password dịch vụ qua chat/ticket |
+| JDBC exercises on personal machine | Env vars or uncommitted local secret file; dedicated test DB | Put real passwords in articles/source |
+| Production backend with connection pool | Runtime injects `DataSource`; secret manager/workload identity; monitor rotation | Let repository read passwords and hold them globally |
+| CI job running integration tests | Ephemeral test credentials, least privilege, secret injection | Allow arbitrary PRs to read production secrets |
+| Multiple Kubernetes replicas | Per-workload secrets, RBAC, controlled rollout/pool refresh | Assume updating a Secret updates env vars of running processes |
+| DB supports only long-lived user/password | Per-service passwords, rotation, TLS, least privilege | Share one admin account across all services |
+| DB supports short-lived tokens/mTLS | Verify driver/pool supports refresh, expiry, and reauthentication | Reuse expired tokens for new connections |
+| Production incident support needed | Temporary identity, time-bound privileges, audit | Share service passwords via chat/tickets |
 
-Không phải mọi driver có cùng cách nhận token, certificate hoặc credential provider. Đối với những cơ chế đặc thù, phải xác minh **DBMS, phiên bản driver và cách pool tạo connection mới** trước khi chọn phương án.
+Not all drivers accept tokens, certificates, or credential providers identically. For specialized mechanisms, verify **DBMS, driver version, and how the pool creates new connections** before selecting an approach.
 
-## 14. Bài luyện tập
+## 14. Practice Exercises
 
-**Bài 1 — Di chuyển secret khỏi source.** Một dự án có `private static final String PASSWORD = "..."`. Bạn chuyển chuỗi sang file `db.properties` nhưng vẫn commit file này. Đã giải quyết rủi ro chưa?
+**Exercise 1 — Moving secrets out of source.** A project has `private static final String PASSWORD = "..."`. You move the string into `db.properties` but still commit that file. Is the risk resolved?
 
-*Đáp án:* Chưa. Secret vẫn nằm trong repository và lịch sử, có thể bị sao chép. Cần cấp thông tin xác thực tại runtime hoặc dùng kho bí mật có kiểm soát quyền.
+*Answer:* No. The secret remains in the repository and history and can be copied. Supply credentials at runtime or use an access-controlled secret store.
 
-**Bài 2 — Biến môi trường.** Một service dùng `System.getenv("APP_DB_PASSWORD")`. Điều đó có nghĩa password không thể bị lộ qua debug, crash dump hoặc process inspection không?
+**Exercise 2 — Environment variables.** A service calls `System.getenv("APP_DB_PASSWORD")`. Does that mean the password can never leak via debug, crash dumps, or process inspection?
 
-*Đáp án:* Không. Biến môi trường tách password khỏi source, nhưng chưa phải bảo vệ tuyệt đối; vẫn cần kiểm soát quyền trên môi trường chạy, log và dump.
+*Answer:* No. Environment variables separate passwords from source code, not an absolute shield; runtime environment, log, and dump access controls are still required.
 
-**Bài 3 — DataSource.** Vì sao nên truyền `DataSource` vào `CustomerRepository` thay vì để repository gọi secret manager trực tiếp?
+**Exercise 3 — DataSource.** Why pass `DataSource` into `CustomerRepository` instead of having the repository call the secret manager directly?
 
-*Đáp án:* Giảm coupling với cơ chế lấy secret, cho phép thay nguồn xác thực/pool qua cấu hình, tập trung quyền và quản lý rotation ở một tầng.
+*Answer:* Reduces coupling to the secret-fetching mechanism, allows swapping auth/pool sources via configuration, and centralizes access control and rotation in one layer.
 
-**Bài 4 — Pool rotation.** Secret manager đã có password mới, nhưng pool vẫn dùng password cũ khi tạo connection. Có thể coi rotation đã hoàn tất chưa?
+**Exercise 4 — Pool rotation.** The secret manager holds a new password, but the pool still uses the old password when creating connections. Can rotation be considered complete?
 
-*Đáp án:* Chưa. Ứng dụng/pool phải refresh hoặc được thay thế theo contract, các kết nối mới phải được xác nhận dùng credential mới rồi mới thu hồi hoàn toàn credential cũ.
+*Answer:* No. The app/pool must refresh or be replaced per contract, new connections must be verified with the new credential, and only then should the old credential be fully revoked.
 
-**Bài 5 — Least privilege.** Một API chỉ đọc danh sách sản phẩm. Tài khoản JDBC có cần quyền `DROP TABLE` không?
+**Exercise 5 — Least privilege.** An API only reads a product list. Does the JDBC account need `DROP TABLE` privilege?
 
-*Đáp án:* Không. Cấp `SELECT` trên đối tượng cần thiết; tài khoản migration riêng xử lý DDL.
+*Answer:* No. Grant `SELECT` on needed objects; a separate migration account handles DDL.
 
-**Bài 6 — TLS.** JDBC connection sử dụng TLS nhưng bỏ qua kiểm tra chứng chỉ máy chủ. Password có được bảo vệ hoàn toàn khỏi máy chủ giả mạo không?
+**Exercise 6 — TLS.** A JDBC connection uses TLS but skips verifying the server certificate. Is the password fully protected from a rogue server?
 
-*Đáp án:* Không. Nếu không xác thực đúng server, có thể bị kết nối tới endpoint giả mạo tùy threat model. Cần certificate/hostname validation phù hợp.
+*Answer:* No. Without verifying the server properly, connections may go to an imposter endpoint depending on the threat model. Proper certificate/hostname validation is needed.
 
-**Bài 7 — Password từng nằm trong Git.** Bạn xóa password ở commit mới và thêm `db.properties` vào `.gitignore`. Còn việc nào bắt buộc phải cân nhắc?
+**Exercise 7 — Password previously in Git.** You delete the password in a new commit and add `db.properties` to `.gitignore`. What else must be considered?
 
-*Đáp án:* Thu hồi/rotation secret, kiểm tra nơi khác còn bản sao và audit truy cập. Chỉ xóa file hoặc viết lại lịch sử Git không làm password cũ tự mất hiệu lực.
+*Answer:* Revoke/rotate the secret, check for copies elsewhere, and audit access. Simply deleting the file or rewriting Git history does not invalidate the old password.
 
-**Bài 8 — Lỗi commit.** Một yêu cầu ghi đơn hàng đã dùng connection hợp lệ, nhưng `commit()` ném lỗi mạng. Có nên tự động tạo đơn hàng mới với ID khác?
+**Exercise 8 — Commit failure.** An order-write request used a valid connection, but `commit()` threw a network error. Should you automatically create a new order with a different ID?
 
-*Đáp án:* Không. Kết quả commit có thể chưa xác định; cần đối soát theo request ID/idempotency trước khi retry.
+*Answer:* No. The commit outcome may be unknown; reconcile using request ID/idempotency before retrying.
 
-## Kết luận
+## Conclusion
 
-**Bảo mật thông tin xác thực JDBC bắt đầu bằng việc không để mật khẩu hoặc token thật trong mã nguồn và artifact được chia sẻ, nhưng không dừng ở đó.** Một thiết kế vững chắc để `DataSource`/pool được cấu hình bởi runtime có kiểm soát, secret manager hoặc danh tính workload, còn repository chỉ nhận connection và thực hiện SQL tham số hóa. Hãy cấp quyền tối thiểu ở DBMS, bảo vệ kết nối bằng TLS có kiểm tra danh tính máy chủ, tránh log credential, tách bí mật theo môi trường và kiểm soát CI/CD. Khi rotation diễn ra, bảo đảm pool tạo kết nối mới bằng thông tin xác thực mới và có kế hoạch thu hồi credential cũ. Nếu secret đã lộ, cần revoke/rotate và điều tra, không chỉ xóa chuỗi trong Git. Những nguyên tắc này giúp ứng dụng Java sử dụng JDBC với tính bảo mật vận hành phù hợp mà vẫn giữ được khả năng kiểm thử, triển khai và thay đổi cấu hình.
+**Securing JDBC credentials starts with keeping real passwords and tokens out of source code and shared artifacts, but does not stop there.** A solid design lets `DataSource`/pools be configured by a controlled runtime, secret manager, or workload identity, while repositories only receive connections and run parameterized SQL. Grant least privilege in the DBMS, protect connections with TLS verifying server identity, avoid logging credentials, separate secrets by environment, and govern CI/CD. During rotation, ensure pools open new connections with new credentials and plan old-credential revocation. If a secret leaks, revoke/rotate and investigate rather than merely deleting strings in Git. These principles help Java applications use JDBC with sound operational security while preserving testability, deployability, and configurability.

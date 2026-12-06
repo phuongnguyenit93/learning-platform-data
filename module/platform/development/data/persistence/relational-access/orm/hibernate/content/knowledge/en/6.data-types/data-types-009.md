@@ -1,29 +1,29 @@
-# Kiểu tùy chỉnh với UserType hoặc SPI kiểu dữ liệu khi converter chưa đủ
+# Custom Types with UserType or Type SPIs When Converters Are Not Enough
 
-## 1. Bối cảnh: khi kiểu Java và kiểu SQL không còn khớp một cách đơn giản
+## 1. Context: When Java Types and SQL Types No Longer Match Simply
 
-Trong Java, một thuộc tính entity thường dùng `String`, `Long`, `BigDecimal`, `LocalDate`, `UUID` hoặc enum. Jakarta Persistence (JPA) và Hibernate ORM đã có cách ánh xạ các kiểu phổ biến này sang cột trong cơ sở dữ liệu quan hệ. Tuy nhiên, các ứng dụng thực tế còn dùng **value object** do đội phát triển định nghĩa hoặc loại cột riêng của một hệ quản trị cơ sở dữ liệu:
+In Java, entity attributes commonly use `String`, `Long`, `BigDecimal`, `LocalDate`, `UUID`, or enums. Jakarta Persistence (JPA) and Hibernate ORM already map these common types to relational database columns. However, real-world applications also use developer-defined **value objects** or database-specific column types:
 
-- `ProductCode` là mã sản phẩm được kiểm tra định dạng thay vì một chuỗi bất kỳ.
-- `Money` lưu số tiền và loại tiền, có thể cần nhiều cột.
-- `InetNetwork` lưu địa chỉ IP và prefix vào cột PostgreSQL `inet`.
-- `Map<String, Object>` hoặc POJO được lưu dưới dạng JSON/JSONB.
-- Kiểu SQL đặc thù như range, geometry hoặc định dạng binary có giao thức JDBC riêng.
+- `ProductCode` is a format-validated product code rather than an arbitrary string.
+- `Money` stores an amount and currency, potentially requiring multiple columns.
+- `InetNetwork` stores an IP address and prefix in a PostgreSQL `inet` column.
+- `Map<String, Object>` or POJOs stored as JSON/JSONB.
+- Specialized SQL types such as ranges, geometry, or binary formats with custom JDBC protocols.
 
-Vấn đề không chỉ là chuyển dữ liệu thành một chuỗi. Hibernate còn phải chọn mã JDBC type, cách bind vào `PreparedStatement`, cách đọc `ResultSet`, cách so sánh giá trị để dirty checking, cách tạo snapshot và xử lý cache.
+The challenge is not merely converting data into a string. Hibernate must also choose a JDBC type code, bind parameters to a `PreparedStatement`, read from a `ResultSet`, compare values for dirty checking, create snapshots, and handle caching.
 
-Bài học này trình bày cách chọn mức mở rộng phù hợp, từ converter chuẩn đến `UserType<T>` và các SPI kiểu dữ liệu của Hibernate. Ví dụ chính sử dụng PostgreSQL `inet` vì nó cho thấy rõ tại sao **trả về `String` từ converter chưa chắc giúp JDBC bind đúng kiểu của database**.
+This lesson shows how to pick the right extension level, from standard converters to `UserType<T>` and Hibernate's type SPIs. The primary example uses PostgreSQL `inet` because it clearly demonstrates why **returning a `String` from a converter does not necessarily make JDBC bind the database's native type**.
 
-> **Phạm vi:** Ví dụ triển khai `UserType<T>` dựa trên Hibernate ORM **6.x**, Jakarta Persistence (`jakarta.persistence.*`) và Java 17+. Hibernate 5.x dùng các chữ ký method và cách tổ chức type khác; luôn đối chiếu API với phiên bản đang sử dụng.
+> **Scope:** The `UserType<T>` implementation examples are based on Hibernate ORM **6.x**, Jakarta Persistence (`jakarta.persistence.*`), and Java 17+. Hibernate 5.x uses different method signatures and type organization; always verify APIs against your running version.
 
-Sau bài học, bạn cần phân biệt được: chuyển đổi giá trị, ánh xạ một hay nhiều cột, lựa chọn JDBC binder/extractor, kế hoạch mutability, registration và rủi ro khi phụ thuộc vào một provider cụ thể.
+After this lesson, you should be able to distinguish: value conversion, single-column vs. multi-column mapping, JDBC binder/extractor selection, mutability plans, registration, and provider-coupling risks.
 
-## 2. Mô hình các tầng ánh xạ kiểu
+## 2. Layered Type Mapping Model
 
-Sơ đồ khái niệm khi Hibernate ghi hoặc đọc một thuộc tính:
+Conceptual diagram when Hibernate writes or reads an attribute:
 
 ~~~text
-     Domain object trong Java
+     Domain object in Java
           InetNetwork
                |
           JavaType<T>
@@ -42,26 +42,26 @@ Sơ đồ khái niệm khi Hibernate ghi hoặc đọc một thuộc tính:
        PostgreSQL inet
 ~~~
 
-Các khái niệm có nhiệm vụ khác nhau:
+Each concept has a distinct responsibility:
 
-| Thành phần | Nguồn API | Trách nhiệm chính |
+| Component | API Source | Primary Responsibility |
 |---|---|---|
-| `AttributeConverter<X, Y>` | Jakarta Persistence | Chuyển giá trị Java kiểu X sang kiểu cột Y và ngược lại |
-| `@Embedded` / `@Embeddable` | Jakarta Persistence | Gom nhiều thuộc tính vào đối tượng giá trị, thường lưu nhiều cột |
-| `UserType<T>` | Hibernate | Mô tả basic mapping, trực tiếp điều khiển JDBC đọc/ghi và ngữ nghĩa giá trị |
-| `JavaType<T>` | Hibernate SPI | Mô tả kiểu Java: equality, wrap/unwrap, mutability |
-| `JdbcType` | Hibernate SPI | Mô tả loại JDBC và cơ chế bind/extract |
-| `BasicType<T>` | Hibernate SPI | Kết hợp mô tả Java type và JDBC type |
-| `MutabilityPlan<T>` | Hibernate SPI | Quy định deep copy và tách/khôi phục giá trị |
-| `@JdbcTypeCode` | Hibernate | Chọn JDBC type code được Hibernate hỗ trợ |
+| `AttributeConverter<X, Y>` | Jakarta Persistence | Converts Java type X to column type Y and vice versa |
+| `@Embedded` / `@Embeddable` | Jakarta Persistence | Groups multiple attributes into a value object, usually stored across multiple columns |
+| `UserType<T>` | Hibernate | Describes a basic mapping, directly controlling JDBC read/write and value semantics |
+| `JavaType<T>` | Hibernate SPI | Describes the Java type: equality, wrap/unwrap, mutability |
+| `JdbcType` | Hibernate SPI | Describes the JDBC type and bind/extract mechanism |
+| `BasicType<T>` | Hibernate SPI | Combines a Java type descriptor and a JDBC type descriptor |
+| `MutabilityPlan<T>` | Hibernate SPI | Defines deep copying and disassembling/assembling values |
+| `@JdbcTypeCode` | Hibernate | Selects a Hibernate-supported JDBC type code |
 
-**Kiểu Java**, **loại JDBC** và **tên kiểu cột SQL** là ba khái niệm có liên hệ nhưng không đồng nhất. Ví dụ, `InetNetwork` là lớp Java; `Types.OTHER` là JDBC type code có thể dùng; còn `inet` là kiểu cột của PostgreSQL.
+**Java type**, **JDBC type**, and **SQL column type name** are three related yet distinct concepts. For example, `InetNetwork` is the Java class; `Types.OTHER` is a usable JDBC type code; and `inet` is PostgreSQL's column type.
 
-Một thiết kế custom type tốt cần làm rõ trách nhiệm nào đã được Hibernate hỗ trợ và trách nhiệm nào thực sự phải viết thêm.
+Good custom type design clarifies which responsibilities Hibernate already handles and which ones genuinely need custom code.
 
-## 3. Điểm xuất phát: AttributeConverter của Jakarta Persistence
+## 3. Starting Point: Jakarta Persistence AttributeConverter
 
-Giả sử muốn tránh truyền mã sản phẩm như chuỗi tùy ý:
+Suppose we want to avoid passing product codes around as arbitrary strings:
 
 ~~~java
 package example.types;
@@ -77,7 +77,7 @@ public record ProductCode(String value) implements Serializable {
 }
 ~~~
 
-Cơ sở dữ liệu chỉ cần `VARCHAR(30)`. Một converter chuẩn thường là đủ:
+The database only needs `VARCHAR(30)`. A standard converter is normally sufficient:
 
 ~~~java
 package example.types;
@@ -101,7 +101,7 @@ public class ProductCodeConverter
 }
 ~~~
 
-Áp dụng trong entity:
+Applied in an entity:
 
 ~~~java
 import jakarta.persistence.Column;
@@ -124,53 +124,53 @@ public class Product {
 }
 ~~~
 
-Converter chuyển đổi dữ liệu giá trị, còn Hibernate tiếp tục dùng JDBC mapping dành cho `String`. Domain model không phải biết cách gọi `PreparedStatement.setString`.
+The converter transforms the value data, while Hibernate continues using its standard JDBC mapping for `String`. The domain model never needs to know about `PreparedStatement.setString`.
 
-Một vài đặc điểm:
+Key traits:
 
-- `X` là kiểu domain (`ProductCode`), `Y` là kiểu biểu diễn lưu trữ (`String`).
-- `autoApply = true` có thể tự áp dụng converter cho các thuộc tính đủ điều kiện cùng kiểu, nhưng cần cân nhắc phạm vi tác động.
-- `@Convert` cho phép khai báo converter tường minh trên thuộc tính, trừ trường hợp bị quy định khác bởi mapping của JPA.
-- Converter không thay thế validation, database constraint, schema migration hoặc transaction.
-- Một converter của JPA thường thích hợp khi đầu ra của nó là một kiểu basic đã được provider/JDBC hỗ trợ tốt.
+- `X` is the domain type (`ProductCode`), `Y` is the storage representation (`String`).
+- `autoApply = true` can apply a converter automatically to eligible attributes of the same type, though scope must be weighed carefully.
+- `@Convert` declares the converter explicitly on an attribute, unless governed otherwise by JPA mapping rules.
+- Converters do not replace validation, database constraints, schema migrations, or transactions.
+- A JPA converter is generally appropriate when its output is a basic type already well-supported by the provider/JDBC.
 
-### Giới hạn của converter
+### Limitations of a Converter
 
-Interface `AttributeConverter` chỉ có hai phép chuyển đổi:
+The `AttributeConverter` interface offers only two conversions:
 
 ~~~java
 Y convertToDatabaseColumn(X attribute);
 X convertToEntityAttribute(Y dbData);
 ~~~
 
-Nó không cho ứng dụng truy cập trực tiếp `PreparedStatement`, `ResultSet`, JDBC type code, binder/extractor hoặc mutability plan. Nếu converter trả về `String`, Hibernate có thể bind bằng cách thông thường cho `String`; điều này chưa chắc phù hợp với một kiểu database riêng.
+It gives the application no direct access to `PreparedStatement`, `ResultSet`, JDBC type codes, binders/extractors, or mutability plans. If a converter returns `String`, Hibernate binds it in the standard way for `String`; this may not satisfy a specialized database type.
 
-Ví dụ: `@Column(columnDefinition = "inet")` có thể giúp sinh DDL cho cột PostgreSQL, nhưng tự nó **không bảo đảm tham số của custom domain type được bind theo giao thức `inet`**. Nếu query ghi một chuỗi được bind theo kiểu `VARCHAR`, PostgreSQL có thể từ chối kiểu dữ liệu tùy vào ngữ cảnh SQL và quy tắc cast.
+For instance, `@Column(columnDefinition = "inet")` can help generate DDL for a PostgreSQL column, yet by itself **does not ensure parameters of a custom domain type bind using the `inet` protocol**. If a query sends a string bound as `VARCHAR`, PostgreSQL may reject the data type depending on the SQL context and cast rules.
 
-Converter cũng không phải công cụ chính để trải một object ra nhiều cột: với `Money(amount, currency)` cần hai cột riêng, `@Embeddable` thường hợp lý hơn.
+Nor is a converter the primary tool for splitting one object across multiple columns: for `Money(amount, currency)` needing two separate columns, `@Embeddable` is usually more appropriate.
 
-## 4. Chọn công cụ dựa trên yêu cầu
+## 4. Choosing the Right Tool Based on Requirements
 
-| Nhu cầu ánh xạ | Công cụ nên xét trước | Điểm cần chú ý |
+| Mapping Need | Tool to Consider First | Points to Watch |
 |---|---|---|
-| Value object ↔ `VARCHAR`, `INTEGER`, v.v. | `AttributeConverter` | Đầu ra phải là kiểu cột/JDBC mà provider đã hiểu |
-| Enum ↔ chuỗi | `@Enumerated(EnumType.STRING)` | Không cần tự viết type cho enum thông thường |
-| Value object ↔ nhiều cột | `@Embeddable`, `@AttributeOverride` | Không ép basic mapping một cột quản lý nhiều cột |
-| Java object ↔ JSON | `@JdbcTypeCode(SqlTypes.JSON)` nếu được hỗ trợ | Kiểm tra dialect, thư viện serialization và version |
-| Java object ↔ loại JDBC/driver đặc thù | `UserType<T>` hoặc `JdbcType` | Cần tự điều khiển bind/extract |
-| Kiểu Java mutable cần snapshot riêng | `MutabilityPlan` hoặc custom type phù hợp | Dirty checking và cache phụ thuộc copy/equality |
-| Nhiều domain type dùng cùng JDBC protocol | `JavaType` + `JdbcType` | Có thể chia sẻ descriptor thay vì lặp code |
-| Một field cần type riêng, ít sử dụng lại | `@Type(CustomUserType.class)` | Chọn phạm vi mapping cục bộ |
+| Value object ↔ `VARCHAR`, `INTEGER`, etc. | `AttributeConverter` | Output must be a column/JDBC type already understood by the provider |
+| Enum ↔ string | `@Enumerated(EnumType.STRING)` | No need to write a custom type for ordinary enums |
+| Value object ↔ multiple columns | `@Embeddable`, `@AttributeOverride` | Do not force a single-column basic mapping to manage multiple columns |
+| Java object ↔ JSON | `@JdbcTypeCode(SqlTypes.JSON)` if supported | Verify dialect, serialization library, and version |
+| Java object ↔ specialized JDBC/driver type | `UserType<T>` or `JdbcType` | Requires custom bind/extract control |
+| Mutable Java type needing dedicated snapshots | `MutabilityPlan` or suitable custom type | Dirty checking and caching depend on copying/equality |
+| Multiple domain types sharing one JDBC protocol | `JavaType` + `JdbcType` | Allows sharing descriptors instead of duplicating code |
+| Single field needing custom type, rarely reused | `@Type(CustomUserType.class)` | Keeps mapping scope local |
 
-Không chọn UserType chỉ vì kiểu Java là lớp tự viết. Khi Hibernate có built-in mapping hoặc converter chuẩn đã xử lý đủ yêu cầu, thêm SPI có thể làm tăng phụ thuộc và khó nâng cấp.
+Do not pick `UserType` merely because the Java type is a custom class. When Hibernate's built-in mappings or standard converters meet your needs, adding SPI code increases coupling and upgrade effort.
 
-## 5. Ví dụ: ánh xạ PostgreSQL inet bằng UserType
+## 5. Example: Mapping PostgreSQL `inet` with UserType
 
-### 5.1. Bài toán và lược đồ
+### 5.1. Problem and Schema
 
-Ứng dụng ghi lại IP client trong sự kiện đăng nhập. PostgreSQL có kiểu `inet` hỗ trợ IPv4/IPv6 và thông tin prefix. Domain chỉ muốn dùng `InetNetwork`, không muốn đưa `PGobject` của PostgreSQL JDBC vào business service.
+An application records client IPs on login events. PostgreSQL has the `inet` type supporting IPv4/IPv6 addresses and prefix lengths. The domain layer wants to use `InetNetwork` without leaking PostgreSQL JDBC's `PGobject` into business services.
 
-Ví dụ DDL:
+Example DDL:
 
 ~~~sql
 CREATE TABLE login_events (
@@ -183,9 +183,9 @@ INSERT INTO login_events (client_address, note)
 VALUES ('192.0.2.20/32', 'Example login');
 ~~~
 
-Mục tiêu là bind/extract trực tiếp theo JDBC protocol mà driver PostgreSQL dùng cho `inet`. Trước khi triển khai, hãy kiểm tra Hibernate version/dialect có sẵn mapping mong muốn không; ví dụ sau minh họa cách tự triển khai khi tính năng tích hợp không đáp ứng.
+The goal is binding and extracting directly via the JDBC protocol PostgreSQL's driver expects for `inet`. Before building one, check whether your Hibernate version/dialect already offers the desired mapping; the example below demonstrates custom implementation when built-in features do not fit.
 
-### 5.2. Domain value object bất biến
+### 5.2. Immutable Domain Value Object
 
 File `InetNetwork.java`:
 
@@ -205,11 +205,11 @@ public record InetNetwork(String notation) implements Serializable {
 }
 ~~~
 
-Có thể tạo `new InetNetwork("192.0.2.20/32")`. Đối tượng chỉ chuẩn hóa khoảng trắng và kiểm tra rỗng; **chưa phải parser hợp lệ hóa toàn bộ cú pháp địa chỉ IP và prefix**. Trong ứng dụng production, cần validation/canonicalization phù hợp hoặc thư viện địa chỉ mạng có hợp đồng rõ ràng. PostgreSQL sẽ áp đặt quy tắc kiểu `inet` khi ghi.
+You can construct `new InetNetwork("192.0.2.20/32")`. The object only trims whitespace and checks emptiness; **it is not yet a full parser validating IP address and prefix syntax**. In production, add proper validation/canonicalization or use a well-defined network address library. PostgreSQL will enforce `inet` rules on write.
 
-Dùng record với `String` bất biến giúp đơn giản hóa deep copy và snapshot semantics.
+Using a record with an immutable `String` simplifies deep copying and snapshot semantics.
 
-### 5.3. Implement UserType trong Hibernate 6.x
+### 5.3. Implementing UserType in Hibernate 6.x
 
 File `PostgresInetUserType.java`:
 
@@ -308,9 +308,9 @@ public class PostgresInetUserType implements UserType<InetNetwork> {
 }
 ~~~
 
-Code dựa vào dependency Hibernate 6.x và PostgreSQL JDBC driver (artifact phổ biến: `org.postgresql:postgresql`). `UserType<T>` là API riêng của Hibernate, nên type này phụ thuộc version/provider và driver PostgreSQL.
+This code depends on Hibernate 6.x and the PostgreSQL JDBC driver (common artifact: `org.postgresql:postgresql`). `UserType<T>` is a Hibernate-specific API, making this type coupled to the framework version/provider and PostgreSQL driver.
 
-### 5.4. Gắn UserType vào entity
+### 5.4. Attaching UserType to an Entity
 
 ~~~java
 package example.network;
@@ -355,14 +355,14 @@ public class LoginEvent {
 }
 ~~~
 
-- `@Type(PostgresInetUserType.class)` gắn Hibernate UserType cho thuộc tính Java.
-- `@Column(columnDefinition = "inet")` mô tả định nghĩa cột cho DDL; không thay thế `@Type`.
-- Constraint `NOT NULL` và kiểu `inet` phải thực sự tồn tại trong schema DB. Khi dùng migration, chỉ đổi annotation không tự sửa bảng đang chạy.
-- PostgreSQL driver cần sẵn sàng trong classpath; `PGobject` không phải lớp của JDBC chuẩn.
+- `@Type(PostgresInetUserType.class)` attaches the Hibernate `UserType` to the Java attribute.
+- `@Column(columnDefinition = "inet")` describes the column definition for DDL; it does not replace `@Type`.
+- The `NOT NULL` constraint and `inet` type must physically exist in the DB schema. When using migrations, changing annotations alone does not alter live tables.
+- The PostgreSQL driver must be on the classpath; `PGobject` is not part of standard JDBC.
 
-### 5.5. Lưu và truy vấn
+### 5.5. Saving and Querying
 
-Với `EntityManager` được tạo hợp lệ trong Java SE:
+With a properly initialized `EntityManager` in Java SE:
 
 ~~~java
 EntityTransaction tx = entityManager.getTransaction();
@@ -380,9 +380,9 @@ try {
 }
 ~~~
 
-Trong Spring/Jakarta EE có transaction do framework/container quản lý, không tự ý `begin()/commit()` với container-managed entity manager.
+In Spring or Jakarta EE, transactions are managed by the framework/container; never manually invoke `begin()/commit()` on a container-managed entity manager.
 
-Truy vấn JPQL theo tên thuộc tính entity:
+JPQL query using the entity attribute name:
 
 ~~~java
 List<LoginEvent> events = entityManager.createQuery(
@@ -392,14 +392,15 @@ List<LoginEvent> events = entityManager.createQuery(
     .getResultList();
 ~~~
 
-Trong ngữ cảnh `e.clientAddress`, Hibernate có thể suy luận kiểu tham số từ mapping của thuộc tính và dùng binder tương ứng. Với native SQL hoặc truy vấn mà Hibernate không suy luận được kiểu, cần xét việc khai báo type khi bind theo API Hibernate version thực tế.
+In the context of `e.clientAddress`, Hibernate infers the parameter type from the attribute's mapping and uses the matching binder. In native SQL or queries where Hibernate cannot infer the type, evaluate specifying the bind type explicitly per your Hibernate version's API.
 
-**Định nghĩa equality cần nhất quán:** `"192.0.2.20"` và `"192.0.2.20/32"` là hai chuỗi khác nhau trong record, dù về ngữ nghĩa PostgreSQL có thể coi chúng tương đương trong trường hợp thích hợp. Nếu yêu cầu ứng dụng coi chúng giống nhau, cần canonicalize IP/prefix ở tầng value object và định nghĩa equality tương ứng.
-## 6. Phân tích hợp đồng UserType
+**Equality definitions must be consistent:** `"192.0.2.20"` and `"192.0.2.20/32"` are two distinct strings in the record, even though PostgreSQL treats them identically in appropriate contexts. If the application must consider them equal, canonicalize IP/prefix strings in the value object and align equality accordingly.
 
-Một custom type cần mô tả cả giá trị Java, đường JDBC và hành vi khi Hibernate so sánh hoặc lưu trạng thái. Đây là lý do UserType có nhiều phương thức hơn converter.
+## 6. Analyzing the UserType Contract
 
-### 6.1. returnedClass và getSqlType
+A custom type must describe the Java value, the JDBC path, and how Hibernate compares or snapshots state. That is why `UserType` defines more methods than a converter.
+
+### 6.1. returnedClass and getSqlType
 
 ~~~java
 @Override
@@ -413,22 +414,22 @@ public int getSqlType() {
 }
 ~~~
 
-`returnedClass()` cho biết Java type được ánh xạ. `getSqlType()` là JDBC type code; trong ví dụ PostgreSQL driver xử lý cột `inet` thông qua `Types.OTHER`.
+`returnedClass()` declares the mapped Java type. `getSqlType()` returns the JDBC type code; here, the PostgreSQL driver handles `inet` columns via `Types.OTHER`.
 
-Cần phân biệt `Types.OTHER` với tên SQL `inet`. Type code không tự tạo cột và không đồng nghĩa một kiểu cụ thể của database. Cú pháp DDL thuộc schema, dialect và migration.
+Distinguish `Types.OTHER` from the SQL name `inet`. A type code does not create a column and is not synonymous with a specific database type. DDL syntax belongs to the schema, dialect, and migrations.
 
-### 6.2. nullSafeGet: đường đọc
+### 6.2. nullSafeGet: The Read Path
 
 ~~~java
 String stored = rs.getString(position);
 return stored == null ? null : new InetNetwork(stored);
 ~~~
 
-`position` của Hibernate 6 là chỉ số cột `ResultSet`, bắt đầu từ 1. Ví dụ `getString()` trả Java null cho SQL NULL. Khi đọc primitive bằng `getInt()` hoặc `getBoolean()`, đôi khi phải gọi `rs.wasNull()` để phân biệt SQL NULL với giá trị mặc định của primitive.
+In Hibernate 6, `position` is the 1-based `ResultSet` column index. `getString()` returns Java `null` for SQL `NULL`. When reading primitives via `getInt()` or `getBoolean()`, you sometimes must call `rs.wasNull()` to distinguish SQL `NULL` from primitive default values.
 
-PostgreSQL có thể chuẩn hóa biểu diễn mạng khi lưu hoặc đọc. Nếu muốn equality theo ngữ nghĩa địa chỉ mạng thay vì so sánh literal, cần thiết kế parser/canonicalization riêng, vì việc loại khoảng trắng chưa đảm bảo hai cách biểu diễn tương đương có cùng chuỗi.
+PostgreSQL may normalize network representations on storage or retrieval. If equality should reflect network-address semantics rather than literal strings, build proper parsing/canonicalization, as trimming whitespace alone does not guarantee two equivalent notations produce identical strings.
 
-### 6.3. nullSafeSet: đường ghi
+### 6.3. nullSafeSet: The Write Path
 
 ~~~java
 if (value == null) {
@@ -441,13 +442,13 @@ if (value == null) {
 }
 ~~~
 
-`index` là chỉ số tham số của `PreparedStatement`, bắt đầu từ 1. `PGobject` cho driver biết cả giá trị lẫn type `inet`. Đây là phần converter không trực tiếp điều khiển được.
+`index` is the 1-based `PreparedStatement` parameter index. `PGobject` informs the driver of both the value and the `inet` type. This is what a converter cannot control directly.
 
-Đường ghi gồm SQL INSERT, UPDATE và phép bind tham số dùng trong truy vấn. Một mapping đọc bằng `ResultSet.getString()` thành công chưa chứng minh rằng cách bind tham số cũng tương thích. Nếu truy vấn báo sai kiểu như “column is of type inet but expression is of type character varying”, cần kiểm tra JDBC binder và type inference.
+The write path covers SQL `INSERT`, `UPDATE`, and parameter binding in queries. A mapping whose `ResultSet.getString()` read path succeeds does not prove parameter binding is compatible. If queries fail with messages like "column is of type inet but expression is of type character varying," inspect the JDBC binder and type inference.
 
-Luôn sử dụng tham số SQL thay vì ghép dữ liệu người dùng vào chuỗi câu lệnh.
+Always use SQL parameters rather than concatenating user inputs into SQL statements.
 
-### 6.4. equals và hashCode
+### 6.4. equals and hashCode
 
 ~~~java
 @Override
@@ -461,11 +462,11 @@ public int hashCode(InetNetwork x) {
 }
 ~~~
 
-Hibernate cần so sánh giá trị cũ và mới khi dirty checking. Hai phương thức phải nhất quán: hai giá trị bằng nhau phải có cùng hash code.
+Hibernate must compare old and new values during dirty checking. Both methods must agree: equal values must produce equal hash codes.
 
-Đối với value object, so sánh bằng tham chiếu `==` thường không đúng. Nhưng so sánh cấu trúc cũng cần cân nhắc ngữ nghĩa: `BigDecimal("1.0")` và `BigDecimal("1.00")` có cùng giá trị số học nhưng `equals()` của BigDecimal phân biệt scale; JSON có thể khác thứ tự key; địa chỉ IPv6 có nhiều ký pháp tương đương. Tùy nghiệp vụ, phải xác định cách chuẩn hóa và so sánh ổn định.
+For value objects, reference equality `==` is usually wrong. Structural comparison must also account for semantics: `BigDecimal("1.0")` and `BigDecimal("1.00")` have equal numeric values while `BigDecimal.equals()` checks scale; JSON may vary key ordering; IPv6 addresses have multiple equivalent notations. Depending on business rules, define stable normalization and comparison.
 
-### 6.5. isMutable và deepCopy
+### 6.5. isMutable and deepCopy
 
 ~~~java
 @Override
@@ -479,21 +480,21 @@ public InetNetwork deepCopy(InetNetwork value) {
 }
 ~~~
 
-`InetNetwork` là record chứa `String` bất biến. Trả về cùng tham chiếu là an toàn vì không thể sửa nội dung của object theo API đã thiết kế.
+`InetNetwork` is a record wrapping an immutable `String`. Returning the same reference is safe because the object's state cannot be mutated through its public API.
 
-Với kiểu chứa `byte[]` hay `ArrayList` thay đổi được, code tương tự có thể sai:
+For types containing mutable `byte[]` or `ArrayList`, returning the input directly is wrong:
 
 ~~~java
 byte[] current = {1, 2, 3};
-byte[] snapshot = current; // Chưa tạo bản sao
+byte[] snapshot = current; // No copy created
 current[0] = 9;
 
-// snapshot[0] cũng là 9
+// snapshot[0] is also 9
 ~~~
 
-Nếu snapshot dùng chung bộ nhớ với giá trị hiện tại, Hibernate có thể bỏ sót thay đổi nội bộ hoặc xử lý cache không đúng. Với mutable type cần deep copy đủ sâu, equality nhất quán và kiểm soát quyền sửa dữ liệu.
+If the snapshot shares memory with the live value, Hibernate can miss internal mutations or corrupt cached entries. Mutable types need true deep copies, consistent equality, and controlled mutation boundaries.
 
-### 6.6. disassemble, assemble và replace
+### 6.6. disassemble, assemble, and replace
 
 ~~~java
 @Override
@@ -515,34 +516,34 @@ public InetNetwork replace(
 }
 ~~~
 
-`disassemble` cung cấp representation được dùng khi lưu trạng thái cache; `assemble` dựng lại giá trị; `replace` hỗ trợ luồng thay thế/merge giá trị.
+`disassemble` produces the representation stored in caches; `assemble` reconstructs the value; `replace` handles merge/replacement flows.
 
-Đối với record bất biến và `Serializable`, ví dụ dùng chính object. Với mutable type cần copy thích hợp. Một lớp `Serializable` không tự giải quyết mọi vấn đề second-level cache: định dạng serialization, thay đổi version class, cache phân tán và invalidation vẫn cần được thiết kế riêng.
+For an immutable, `Serializable` record, the example uses the object itself. Mutable types must copy appropriately. Implementing `Serializable` does not automatically solve all second-level cache concerns: serialization formats, class versioning, distributed caches, and invalidation still require explicit design.
 
-## 7. Dirty checking, mutability và cache
+## 7. Dirty Checking, Mutability, and Caching
 
-### 7.1. Thay đổi giá trị của entity được quản lý
+### 7.1. Mutating an Attribute of a Managed Entity
 
-Giả sử entity có setter cho địa chỉ mạng:
+Suppose the entity has a setter for the network address:
 
 ~~~java
 LoginEvent managed = entityManager.find(LoginEvent.class, eventId);
 managed.changeAddress(new InetNetwork("198.51.100.25/32"));
 ~~~
 
-Khi flush, Hibernate phải so sánh thuộc tính hiện tại với snapshot để biết có cần UPDATE. Nếu `UserType.equals` hiểu sai equality hoặc `deepCopy` dùng chung dữ liệu mutable, Hibernate có thể không phát hiện thay đổi hoặc phát sinh update không cần thiết.
+On flush, Hibernate compares the current attribute against its snapshot to decide whether an `UPDATE` is needed. If `UserType.equals` gets equality wrong or `deepCopy` shares mutable data, Hibernate may fail to detect changes or emit spurious updates.
 
-Phân biệt thêm:
+Keep these separate:
 
-- **Dirty checking** phát hiện thay đổi trong persistence context.
-- **Optimistic locking** với `@Version` phát hiện tranh chấp cập nhật.
-- **Database constraint** bảo vệ các quy tắc dữ liệu tại DB.
+- **Dirty checking** detects changes inside the persistence context.
+- **Optimistic locking** with `@Version` detects concurrent update conflicts.
+- **Database constraints** enforce data rules inside the DB.
 
-Một UserType đúng không tự thay thế optimistic locking hay database constraint.
+A correct `UserType` does not replace optimistic locking or database constraints.
 
-### 7.2. MutabilityPlan của Hibernate 6
+### 7.2. MutabilityPlan in Hibernate 6
 
-Khi sử dụng hệ `JavaType<T>`, `MutabilityPlan<T>` có thể quy định tính bất biến, tạo snapshot, disassemble/assemble. Tách mutability ra khỏi binder giúp cùng quy tắc giá trị được dùng lại qua những JDBC mapping khác nhau.
+When using the `JavaType<T>` model, `MutabilityPlan<T>` defines immutability, snapshot creation, and disassemble/assemble behavior. Separating mutability from the binder lets the same value rules be reused across different JDBC mappings.
 
 ~~~text
 JavaType<CustomValue>
@@ -557,25 +558,25 @@ JavaType<CustomValue>
     +-- wrap / unwrap
 ~~~
 
-Nếu custom type có nested list, map hoặc byte array, bản sao chỉ có lớp ngoài chưa chắc đủ. Ngược lại, value object bất biến thường đơn giản và đáng tin cậy hơn.
+If a custom type holds nested lists, maps, or byte arrays, copying only the outer wrapper is insufficient. By contrast, immutable value objects are simpler and more reliable.
 
-### 7.3. Second-level cache không tự nhiên an toàn
+### 7.3. Second-Level Cache Is Not Automatically Safe
 
-First-level cache gắn với persistence context. Second-level cache là cơ chế tùy chọn để chia sẻ dữ liệu giữa các session trong cấu hình phù hợp. Khi custom type được cache, cần xem:
+The first-level cache is bound to the persistence context. The second-level cache is an optional mechanism sharing state across sessions when enabled/configured. When a custom type is cached, check:
 
-- Representation lưu cache có thể serialize/deserialize không?
-- Có chia sẻ reference mutable với ứng dụng không?
-- Giá trị có chứa dữ liệu nhạy cảm hoặc thay đổi thường xuyên không?
-- Các hệ thống khác ghi DB trực tiếp có làm cache cũ không?
-- Sau nâng cấp phiên bản domain class, dữ liệu cache tồn tại trước đó còn tương thích không?
+- Can the cached representation be serialized and deserialized?
+- Does it leak shared mutable references to callers?
+- Does the value contain sensitive or frequently updated data?
+- Do external systems writing directly to the DB render the cache stale?
+- After upgrading domain classes, are previously cached entries still compatible?
 
-Không bật cache chỉ vì UserType có method `disassemble`.
+Never enable caching just because `UserType` has a `disassemble` method.
 
-## 8. Khi cần nhiều cột: ưu tiên Embeddable
+## 8. When Multiple Columns Are Needed: Prefer Embeddable
 
-`UserType<T>` cơ bản của Hibernate 6 phục vụ ánh xạ một giá trị qua một JDBC type, không phải giải pháp chung để tách mọi object thành nhiều cột.
+Hibernate 6's basic `UserType<T>` maps one value through one JDBC type—it is not a general-purpose mechanism for splitting objects across multiple columns.
 
-Ví dụ `Money` có số tiền và mã đơn vị tiền tệ:
+For example, `Money` with an amount and currency code:
 
 ~~~text
 Money(100.00, USD)
@@ -584,7 +585,7 @@ Money(100.00, USD)
     +-- currency_code VARCHAR(3)
 ~~~
 
-Mô hình này thích hợp với Jakarta Persistence `@Embeddable`:
+This model fits Jakarta Persistence `@Embeddable`:
 
 ~~~java
 import jakarta.persistence.Column;
@@ -616,44 +617,44 @@ public class Money {
 }
 ~~~
 
-Dùng trong entity:
+Used in an entity:
 
 ~~~java
 @Embedded
 private Money total;
 ~~~
 
-Khi cần nhúng cùng lớp ở nhiều vị trí với tên cột khác nhau, dùng `@AttributeOverrides`. Hibernate còn có `CompositeUserType` cho các composite mapping phức tạp; API này đã thay đổi đáng kể giữa Hibernate 5 và 6. Chỉ chọn nó khi các công cụ chuẩn không thể giải quyết mô hình dữ liệu.
+To embed the same class in multiple places with different column names, use `@AttributeOverrides`. Hibernate also provides `CompositeUserType` for complex composite mappings; this API changed substantially between Hibernate 5 and 6. Choose it only when standard tools cannot express the data model.
 
-Nếu Money thực sự được lưu trong một cột binary hoặc JSON riêng, câu chuyện lại là basic mapping một cột và cần xét converter, built-in mapping hoặc UserType theo JDBC protocol.
+If `Money` is genuinely stored inside a single binary or JSON column, that returns to single-column basic mapping where converters, built-in mappings, or a `UserType` apply per JDBC protocol.
 
-## 9. JavaType, JdbcType, BasicType: mở rộng theo thành phần
+## 9. JavaType, JdbcType, BasicType: Compositional Extension
 
-Một `UserType` viết gọn cho một field có thể đủ. Khi nhiều kiểu Java dùng chung cách bind PostgreSQL, hoặc một kiểu Java được lưu theo nhiều cách JDBC, chia descriptor giúp hạn chế trùng lặp.
+A concise `UserType` may suffice for one field. When multiple Java types share the same PostgreSQL binding approach, or one Java type is stored via different JDBC protocols, splitting descriptors eliminates duplication.
 
 ### 9.1. JavaType<T>
 
-`JavaType<T>` mô tả phía Java:
+`JavaType<T>` describes the Java side:
 
-- Loại Java được ánh xạ và equality/hash semantics.
-- Cách chuyển giá trị sang representation mà JDBC type cần (`unwrap`).
-- Cách dựng giá trị Java từ representation đọc được (`wrap`).
-- MutabilityPlan và các thông tin giúp Hibernate chọn type.
+- The mapped Java class and equality/hash semantics.
+- How to convert the value to the representation needed by the JDBC type (`unwrap`).
+- How to construct the Java value from the extracted representation (`wrap`).
+- The `MutabilityPlan` and hints helping Hibernate select types.
 
-Một `JavaType<InetNetwork>` có thể biết cách xử lý ký pháp địa chỉ mà không cần biết `PreparedStatement` của PostgreSQL.
+An `InetNetworkJavaType` can handle address notation without knowing anything about PostgreSQL `PreparedStatement`s.
 
 ### 9.2. JdbcType
 
-`JdbcType` mô tả phía JDBC:
+`JdbcType` describes the JDBC side:
 
-- JDBC type code.
-- `ValueBinder`: đưa giá trị lên `PreparedStatement`.
-- `ValueExtractor`: lấy giá trị từ `ResultSet`.
-- Những thông tin type và SQL khác mà Hibernate/dialect sử dụng.
+- The JDBC type code.
+- `ValueBinder`: sets the value onto a `PreparedStatement`.
+- `ValueExtractor`: extracts the value from a `ResultSet`.
+- Other type and SQL metadata used by Hibernate/dialects.
 
-Một PostgresInetJdbcType có thể đóng gói cách tạo `PGobject(type="inet")`, giúp nhiều domain type tương thích có thể dùng chung binder/extractor.
+A `PostgresInetJdbcType` can encapsulate creating `PGobject(type="inet")`, letting multiple compatible domain types reuse the same binder/extractor.
 
-### 9.3. BasicType<T> và hệ thống registry
+### 9.3. BasicType<T> and the Registry System
 
 ~~~text
 JavaType<InetNetwork> ----------+
@@ -663,39 +664,40 @@ JdbcType(PostgreSQL inet) ------+
                                  SQL/JDBC/Database
 ~~~
 
-Hibernate dùng hệ thống `TypeConfiguration` và các registry để chọn, kết hợp và áp dụng descriptors. Cách đăng ký type, thứ tự ưu tiên giữa annotation và registry, và cách tùy chỉnh dialect phụ thuộc version.
+Hibernate uses `TypeConfiguration` and registries to select, combine, and apply descriptors. Type registration mechanisms, precedence between annotations and registries, and dialect customizations vary by version.
 
-Một ví dụ **minh họa cách kết nối descriptor**, chưa chứa implementation đầy đủ:
+An example **illustrating how descriptors wire together**, without complete implementations:
 
 ~~~java
-// InetNetworkJavaType và PostgresInetJdbcType
-// là hai class custom ứng dụng cần tự định nghĩa.
+// InetNetworkJavaType and PostgresInetJdbcType
+// are custom classes that the application must define.
 @org.hibernate.annotations.JavaType(InetNetworkJavaType.class)
 @org.hibernate.annotations.JdbcType(PostgresInetJdbcType.class)
 @Column(name = "client_address", columnDefinition = "inet")
 private InetNetwork clientAddress;
 ~~~
 
-Không thể chỉ sao chép đoạn này rồi biên dịch, vì hai lớp descriptor chưa tồn tại. Muốn triển khai SPI ở mức này, cần thực hiện đúng contract interfaces của Hibernate, bao gồm binder/extractor và mutability semantics.
+You cannot copy and compile this snippet as-is because those two descriptor classes do not exist yet. To implement SPIs at this level, fulfill Hibernate's contract interfaces, including binders/extractors and mutability semantics.
 
-Một custom UserType có thể dễ hiểu hơn cho một thuộc tính đơn giản. SPI theo thành phần thường hợp lý khi cần **tái sử dụng và phối hợp sâu** giữa các kiểu Java, JDBC và dialect.
+A custom `UserType` can be easier to follow for a single simple attribute. Compositional SPIs make sense when you need **deep reuse and coordination** across Java types, JDBC protocols, and dialects.
 
-## 10. Chọn phạm vi áp dụng custom type
+## 10. Choosing the Scope of a Custom Type
 
-Có ba cách tổ chức thường gặp:
+Three common organization patterns:
 
-1. **Cục bộ theo thuộc tính:** gắn `@Type(PostgresInetUserType.class)` vào field. Dễ xác định nơi phụ thuộc vào Hibernate, nhưng lặp lại nếu có nhiều entity.
-2. **Đăng ký dùng chung:** dùng cơ chế type registration/registry của Hibernate để nhiều thuộc tính tự nhận mapping phù hợp. Ít lặp code hơn nhưng cần kiểm soát phạm vi, thứ tự ưu tiên và version.
-3. **Descriptor tái sử dụng:** định nghĩa `JavaType`, `JdbcType` dùng chung rồi chọn chúng theo từng mapping/dialect. Phù hợp khi hạ tầng type phức tạp.
+1. **Local per attribute:** attach `@Type(PostgresInetUserType.class)` to the field. Makes Hibernate coupling explicit, though repetitive across many entities.
+2. **Shared registration:** use Hibernate's type registration/registry mechanism so matching attributes pick up the mapping automatically. Reduces boilerplate, yet requires managing scope, precedence, and version nuances.
+3. **Reusable descriptors:** define shared `JavaType` and `JdbcType` descriptors and apply them per mapping/dialect. Suited for complex type infrastructures.
 
-Không nên đăng ký một mapping toàn cục nếu cùng kiểu Java đôi khi lưu thành `VARCHAR`, đôi khi lưu bằng PostgreSQL `inet`. Trong tình huống đó, lựa chọn cục bộ hoặc cấu hình rõ ràng theo context giúp tránh áp dụng sai.
+Never register a mapping globally if the same Java type is sometimes stored as `VARCHAR` and other times as PostgreSQL `inet`. In that situation, local annotations or context-scoped setup prevent misapplication.
 
-Tài liệu Hibernate 5 thường dùng cách đăng ký `UserType` và chữ ký API khác. Khi nâng cấp, không đổi mỗi import rồi cho rằng mapping đã tương đương; phải kiểm tra lại cơ chế registration của Hibernate 6.
-## 11. Kiểm tra các mapping tích hợp trước khi tự viết SPI
+Hibernate 5 documentation often shows legacy `UserType` registration and API signatures. When upgrading, never swap imports and assume equivalent behavior; verify Hibernate 6's registration mechanics.
+
+## 11. Checking Built-In Mappings Before Writing Custom SPIs
 
 ### 11.1. JSON
 
-Trong những phiên bản Hibernate 6 hỗ trợ, có thể dùng:
+In supported Hibernate 6 versions, you can use:
 
 ~~~java
 import org.hibernate.annotations.JdbcTypeCode;
@@ -708,11 +710,11 @@ import java.util.Map;
 private Map<String, Object> attributes;
 ~~~
 
-Đây là ví dụ về việc chọn JDBC type mà Hibernate đã hiểu. Ứng dụng cần có cơ chế serialization JSON phù hợp với version và classpath. Database/dialect quyết định kiểu cột, có thể là `jsonb` hoặc kiểu JSON khác. Tự viết UserType chỉ để gọi serializer của riêng ứng dụng có thể là trùng lặp nếu mapping tích hợp đã đủ.
+This selects a JDBC type Hibernate already understands. The application needs a JSON serialization mechanism matching the Hibernate version and classpath. The database/dialect picks the column type, such as `jsonb` or another JSON type. Writing a custom `UserType` just to call your own serializer duplicates work when built-in mapping suffices.
 
-Việc hỗ trợ lưu JSON **không** đồng nghĩa JPQL tự hiểu mọi toán tử JSON đặc thù hay tự tạo index tối ưu. Những yêu cầu truy vấn sâu trong JSON còn liên quan đến SQL dialect và thiết kế schema.
+Built-in JSON storage **does not** mean JPQL understands every vendor JSON operator or creates optimal indexes automatically. Deep JSON queries still involve SQL dialects and schema design.
 
-### 11.2. Enum
+### 11.2. Enums
 
 ~~~java
 @Enumerated(EnumType.STRING)
@@ -720,15 +722,15 @@ Việc hỗ trợ lưu JSON **không** đồng nghĩa JPQL tự hiểu mọi to�
 private OrderStatus status;
 ~~~
 
-Enum đơn giản thường không cần custom type. Nếu mã lưu trữ ổn định khác với tên enum, một `AttributeConverter<OrderStatus, String>` có thể đủ. Không kết hợp `@Enumerated` với converter theo cách mâu thuẫn trên cùng một thuộc tính.
+Simple enums rarely need custom types. When stable storage codes differ from enum names, an `AttributeConverter<OrderStatus, String>` is usually enough. Avoid combining `@Enumerated` and a converter in conflicting ways on the same attribute.
 
-### 11.3. Các kiểu phổ biến khác
+### 11.3. Other Common Types
 
-Hibernate/JDBC hỗ trợ nhiều kiểu như `UUID`, Java Time, `byte[]`, `BigDecimal`. Khi gặp các kiểu này, kiểm tra default mapping, annotation có sẵn và dialect trước. Một UserType tự viết cho kiểu đã có hỗ trợ tốt có thể làm ứng dụng khó nâng cấp, thay đổi ngữ nghĩa null, DDL hoặc query parameter mà không có lợi ích rõ rệt.
+Hibernate/JDBC supports many types such as `UUID`, Java Time, `byte[]`, and `BigDecimal`. Check default mappings, built-in annotations, and dialect behavior first. A custom `UserType` for an already well-supported type can hinder upgrades and subtly alter null semantics, DDL, or query parameter behavior with no real gain.
 
-## 12. Driver, DDL và SQL query là ba trách nhiệm riêng
+## 12. Driver, DDL, and SQL Queries Are Three Separate Responsibilities
 
-Xét entity:
+Consider the entity:
 
 ~~~java
 @Type(PostgresInetUserType.class)
@@ -736,7 +738,7 @@ Xét entity:
 private InetNetwork clientAddress;
 ~~~
 
-và UserType:
+and the `UserType`:
 
 ~~~java
 @Override
@@ -745,19 +747,19 @@ public int getSqlType() {
 }
 ~~~
 
-Ba tầng cần thống nhất:
+Three layers must align:
 
-| Tầng | Nội dung điều khiển | Kiểm tra ở đâu? |
+| Layer | What It Controls | Where to Inspect |
 |---|---|---|
-| Mapping Java | Field `InetNetwork` dùng UserType nào | Annotation, registration, Hibernate metadata |
-| JDBC | Giá trị được bind/extract bằng cách nào | JDBC driver, UserType/JdbcType, prepared statement |
-| Database schema | Cột thực tế có kiểu `inet`, constraint và index nào | Migration, catalog DB, dialect |
+| Java mapping | Which `UserType` the `InetNetwork` field uses | Annotations, registration, Hibernate metadata |
+| JDBC | How the value is bound/extracted | JDBC driver, `UserType`/`JdbcType`, prepared statement |
+| Database schema | Physical column type `inet`, constraints, and indexes | Migrations, DB catalog, dialect |
 
-Chỉ có `columnDefinition = "inet"` nhưng không có binder phù hợp thì chưa chắc ghi được dữ liệu. Chỉ có binder đúng nhưng schema thực tế vẫn là `VARCHAR` thì mapping cũng có thể sai. Khi dùng migration, thay annotation không tự biến đổi cột trong DB đang chạy.
+Having `columnDefinition = "inet"` without a proper binder will not guarantee writes succeed. Having a proper binder when the physical schema column is still `VARCHAR` will also fail or misbehave. With migrations, changing annotations does not alter live DB columns.
 
-### SQL extension không tự trở thành JPQL extension
+### SQL Extensions Do Not Automatically Become JPQL Extensions
 
-PostgreSQL có các toán tử mạng riêng. Ví dụ một truy vấn SQL:
+PostgreSQL provides dedicated network operators. Example SQL query:
 
 ~~~sql
 SELECT id, client_address
@@ -765,143 +767,141 @@ FROM login_events
 WHERE client_address <<= inet '192.0.2.0/24';
 ~~~
 
-`<<=` là toán tử liên quan đến mạng của PostgreSQL; ý nghĩa và cú pháp cần được tra cứu theo DB version. UserType giúp ORM ánh xạ kiểu giá trị, **không tự dạy JPQL hiểu mọi toán tử SQL riêng**. Khi cần truy vấn mạng đặc thù, có thể sử dụng HQL extension, đăng ký hàm hoặc native SQL tùy Hibernate version và yêu cầu.
+`<<=` is a PostgreSQL network operator; verify its exact syntax and semantics against your DB version. `UserType` teaches the ORM how to map a value type—**it does not teach JPQL every vendor-specific SQL operator**. For specialized network queries, use HQL extensions, registered functions, or native SQL depending on Hibernate version and requirements.
 
-Trong native query, phải chú ý binding của parameter nếu provider không suy luận được UserType từ một entity path. Kiểu cột, kiểu tham số, index và execution plan có thể quyết định hiệu năng truy vấn.
+In native queries, watch parameter binding if the provider cannot infer the `UserType` from an entity path. Column types, parameter types, indexes, and execution plans govern query performance.
 
-### Vấn đề khả năng chuyển database
+### Database Portability Considerations
 
-Nếu cần hỗ trợ PostgreSQL và MySQL, custom type phụ thuộc `PGobject` không thể tự hoạt động trên mọi JDBC driver. Lựa chọn bao gồm:
+If you must support both PostgreSQL and MySQL, a custom type relying on `PGobject` cannot work across all JDBC drivers. Options include:
 
-- Chuẩn hóa schema ở mức portable, ví dụ lưu ký pháp IP vào chuỗi với validation rõ ràng nếu nghiệp vụ cho phép.
-- Định nghĩa một abstraction type ở tầng hạ tầng, ánh xạ khác nhau theo dialect.
-- Giới hạn hệ thống ở PostgreSQL và tài liệu hóa phụ thuộc này.
-- Sử dụng mapping tích hợp có hỗ trợ đa dialect nếu phù hợp với mục đích.
+- Standardizing the schema portably, e.g., storing IP notation as validated strings if acceptable to the business.
+- Defining an infrastructure type abstraction that maps differently per dialect.
+- Restricting the system to PostgreSQL and documenting the dependency.
+- Using built-in multi-dialect mappings if suitable for the purpose.
 
-Cần phân biệt tính di động giữa **provider ORM**, **JDBC driver**, **schema SQL**, và **ngữ nghĩa truy vấn**. Dùng Jakarta Persistence API cho CRUD không đảm bảo mọi custom column và SQL extension portable.
+Distinguish portability across **ORM provider**, **JDBC driver**, **SQL schema**, and **query semantics**. Using Jakarta Persistence APIs for CRUD does not make custom columns or SQL extensions portable.
 
-## 13. Sự khác biệt giữa UserType Hibernate 5 và Hibernate 6
+## 13. Differences Between Hibernate 5 and Hibernate 6 UserType
 
-Một nguyên nhân gây lỗi khi học custom types là sao chép code từ hướng dẫn không cùng thế hệ Hibernate.
+A frequent source of build errors when learning custom types is copying snippets from a different Hibernate generation.
 
-Giao diện trong nhiều ví dụ Hibernate 5 có dạng:
+Many Hibernate 5 examples show interfaces like:
 
 ~~~java
-// Chỉ minh họa kiểu chữ ký cũ của Hibernate 5,
-// không dùng nguyên văn trong Hibernate 6.
+// Illustrating legacy Hibernate 5 signatures only;
+// do not use verbatim in Hibernate 6.
 int[] sqlTypes();
 Object nullSafeGet(ResultSet rs, String[] names, ...);
 ~~~
 
-Hệ type của Hibernate 6 có các thay đổi đáng kể:
+Hibernate 6's type system introduced major changes:
 
-- `UserType<T>` hỗ trợ generic type.
-- API mới dùng `getSqlType()` cho một JDBC type code trong UserType cơ bản.
-- `nullSafeGet()` dùng vị trí cột `int position` trong `ResultSet`.
-- Những trách nhiệm type được tách rõ qua `JavaType`, `JdbcType` và `MutabilityPlan`.
-- Annotation `@Type`, cơ chế registration và nhiều API type cũ thay đổi.
-- Các hệ Hibernate/JPA mới thường dùng `jakarta.persistence.*` thay cho `javax.persistence.*`.
+- `UserType<T>` is generic.
+- The new API uses `getSqlType()` returning a single JDBC type code for basic `UserType`s.
+- `nullSafeGet()` takes a `ResultSet` column `int position`.
+- Type responsibilities are cleanly separated into `JavaType`, `JdbcType`, and `MutabilityPlan`.
+- `@Type`, registration mechanisms, and many legacy type APIs changed.
+- Modern Hibernate/JPA stacks use `jakarta.persistence.*` instead of `javax.persistence.*`.
 
-Việc đổi import có thể chưa đủ. Cần đọc migration guide của Hibernate version đích, xác định mapping sẵn có đã thay thế extension cũ chưa và điều chỉnh code theo contract mới.
+Changing imports alone is rarely enough. Read the target Hibernate version's migration guide, check whether built-in mappings now replace old extensions, and adapt code to the new contracts.
 
-**Lưu ý phạm vi:** không phải mọi phiên bản 6.x hay 7.x đều có API, helper, giá trị mặc định và cách đăng ký y hệt. Bài học dùng cơ chế Hibernate 6.x làm nền tảng khái niệm, còn code production phải dựa vào Javadoc/dependency cụ thể.
+**Scope note:** not every 6.x or 7.x release shares identical APIs, helpers, defaults, and registration hooks. This lesson uses Hibernate 6.x mechanisms as the conceptual foundation; production code must follow the exact project Javadocs and dependencies.
 
-## 14. Quy trình thiết kế một custom type
+## 14. Process for Designing a Custom Type
 
-Khi phải mở rộng, có thể suy nghĩ theo các bước sau:
+When you must extend the type system, follow these steps:
 
-1. **Định nghĩa domain value:** giá trị bất biến hay mutable? Cần validation và canonicalization ra sao? Equality biểu diễn gì?
-2. **Xác định số cột:** một cột hay nhiều cột? Nếu nhiều cột, xem `@Embeddable` trước.
-3. **Xác định biểu diễn lưu trữ:** kiểu cột SQL, JDBC type code và dữ liệu driver thực sự nhận/trả.
-4. **Kiểm tra khả năng hiện có:** built-in mapping của Hibernate/dialect, `@JdbcTypeCode`, `@Enumerated`, `AttributeConverter`.
-5. **Chọn mức mở rộng:** `UserType` cho một custom basic mapping, hoặc `JavaType/JdbcType` để dùng lại theo thành phần.
-6. **Thiết kế read/write/null:** tránh bind type sai; xử lý SQL NULL và representation không hợp lệ.
-7. **Thiết kế trạng thái:** equality, hash code, mutability/deep copy, cache representation.
-8. **Định nghĩa phạm vi:** cục bộ theo property hay đăng ký dùng chung.
-9. **Ràng buộc database:** migration, index, constraints, dialect và SQL query.
-10. **Chuẩn bị tương thích phiên bản:** dependency Hibernate, JDBC driver, Jakarta Persistence và migration guide phù hợp.
+1. **Define the domain value:** is it immutable or mutable? What validation and canonicalization are needed? What does equality mean?
+2. **Determine column count:** single column or multiple columns? If multiple columns, check `@Embeddable` first.
+3. **Determine storage representation:** SQL column type, JDBC type code, and what the driver actually accepts/returns.
+4. **Check existing capabilities:** Hibernate/dialect built-in mappings, `@JdbcTypeCode`, `@Enumerated`, `AttributeConverter`.
+5. **Choose extension depth:** `UserType` for a custom basic mapping, or `JavaType`/`JdbcType` for compositional reuse.
+6. **Design read/write/null handling:** avoid mismatched bind types; handle SQL `NULL` and invalid representations.
+7. **Design state handling:** equality, hash code, mutability/deep copying, cache representation.
+8. **Define scope:** local per property or shared registration.
+9. **Align database constraints:** migrations, indexes, constraints, dialects, and SQL queries.
+10. **Prepare version compatibility:** matching Hibernate dependencies, JDBC driver, Jakarta Persistence, and migration guides.
 
-Đây là quy trình **thiết kế kỹ thuật**. Không nên coi việc viết xong một lớp `UserType` là đã giải quyết toàn bộ các vấn đề về schema, dữ liệu lịch sử, concurrency và vận hành.
+This is an **engineering design checklist**. Writing a `UserType` class alone does not resolve schema, historical data, concurrency, and operational concerns.
 
-## 15. Những lỗi điển hình và ý nghĩa
+## 15. Typical Errors and Their Meanings
 
-| Hiện tượng | Nguyên nhân có thể | Điều cần kiểm tra |
+| Symptom | Possible Cause | What to Check |
 |---|---|---|
-| Hibernate báo không xác định basic type | Class Java chưa có mapping phù hợp | `@Type`, `@JdbcTypeCode`, converter hoặc registration |
-| Cột PostgreSQL `inet` từ chối `VARCHAR` | Converter trả chuỗi nhưng binder dùng JDBC String | Custom JdbcType/UserType hoặc built-in mapping phù hợp |
-| SELECT chạy, INSERT lỗi | Đường extract đúng nhưng bind sai JDBC type | `nullSafeSet`, driver, DDL thực |
-| INSERT chạy, truy vấn `WHERE` lỗi | Parameter không được suy luận đúng custom type | Typed path, HQL/native binding và Hibernate version |
-| Object mutable thay đổi nhưng không có UPDATE | Snapshot/deepCopy/equality không đúng | `isMutable`, `deepCopy`, dirty checking |
-| Hibernate luôn UPDATE dù value không đổi | Equality hoặc canonicalization không nhất quán | `equals`, `hashCode`, dữ liệu trả về từ DB |
-| Cache trả object bị thay đổi từ nơi khác | Dùng chung reference mutable, disassemble không phù hợp | MutabilityPlan, cache representation |
-| Schema tạo ra cột không đúng | JDBC code khác tên DDL/dialect chưa phù hợp | Migration, `columnDefinition`, schema DB |
-| Mapping chạy PostgreSQL nhưng lỗi ở H2/MySQL | Phụ thuộc `PGobject` hoặc type `inet` | Chiến lược đa DB và JDBC driver |
-| Class `PGobject` không tìm thấy | Thiếu PostgreSQL JDBC dependency | Classpath compile/runtime |
-| Ví dụ UserType không compile | Code Hibernate 5 đưa vào Hibernate 6 | Chữ ký `UserType<T>` và Javadoc version |
-| Nhiều field mapping trùng một Java type nhưng cần cột khác | Registration toàn cục quá rộng | Mapping cục bộ/descriptor theo context |
-| JPQL báo không hiểu toán tử mạng | Toán tử SQL DB không thuộc cú pháp JPQL | Native SQL, HQL extension hoặc function |
+| Hibernate reports unknown basic type | Java class lacks a matching mapping | `@Type`, `@JdbcTypeCode`, converter, or registration |
+| PostgreSQL `inet` column rejects `VARCHAR` | Converter returns a string, binder sends JDBC String | Custom `JdbcType`/`UserType` or suitable built-in mapping |
+| `SELECT` works, `INSERT` fails | Extract path succeeds, bind JDBC type is wrong | `nullSafeSet`, driver, physical DDL |
+| `INSERT` works, `WHERE` query fails | Parameter fails to infer the custom type | Typed path, HQL/native binding, Hibernate version |
+| Mutable object modified yet no `UPDATE` occurs | Snapshot/deepCopy/equality mismatch | `isMutable`, `deepCopy`, dirty checking |
+| Hibernate always emits `UPDATE` even unchanged | Inconsistent equality or canonicalization | `equals`, `hashCode`, value returned by DB |
+| Cache returns object mutated elsewhere | Shared mutable reference, improper disassemble | `MutabilityPlan`, cache representation |
+| Schema generates wrong column | JDBC code differs from DDL/dialect expectations | Migrations, `columnDefinition`, DB schema |
+| Mapping works on PostgreSQL, fails on H2/MySQL | Relies on `PGobject` or `inet` type | Multi-DB strategy and JDBC driver |
+| `PGobject` class not found | Missing PostgreSQL JDBC dependency | Compile/runtime classpath |
+| `UserType` example fails to compile | Hibernate 5 code pasted into Hibernate 6 | `UserType<T>` signatures and version Javadoc |
+| Multiple fields share Java type yet need different columns | Global registration is too broad | Local mapping or context-scoped descriptors |
+| JPQL rejects network operator | DB SQL operator is not JPQL syntax | Native SQL, HQL extensions, or functions |
 
-Nhìn lỗi cần tách các giai đoạn: metadata Hibernate, chuẩn bị parameter, SQL do ORM sinh, schema thực và ngữ nghĩa của DB. Chỉ dựa vào một annotation thường chưa đủ để kết luận nguyên nhân.
+When diagnosing errors, separate the stages: Hibernate metadata, parameter preparation, ORM-generated SQL, physical schema, and DB semantics. One annotation alone rarely tells the whole story.
 
-## 16. Bài tập tình huống
+## 16. Case Study Exercises
 
-### Bài 1 — ProductCode
+### Exercise 1 — ProductCode
 
-Bạn có record `ProductCode(String value)` lưu trong `VARCHAR(30)`. Domain cần kiểm tra format và tự chuẩn hóa chữ hoa. Có cần viết UserType?
+You have a record `ProductCode(String value)` stored in `VARCHAR(30)`. Domain logic needs format validation and uppercase normalization. Do you need to write a `UserType`?
 
-**Gợi ý:** Converter sang `String` thường đủ, kết hợp validation và DB constraint. Không có yêu cầu JDBC type/binder đặc biệt.
+**Hint:** A converter to `String` is usually enough, paired with validation and DB constraints. There is no special JDBC type/binder requirement.
 
-### Bài 2 — Money với hai cột
+### Exercise 2 — Money Across Two Columns
 
-Một `Money` gồm `amount` và `currency` cần lưu trong `DECIMAL(14,2)` và `VARCHAR(3)`. Chọn UserType một cột hay embeddable?
+A `Money` value with `amount` and `currency` must be stored in `DECIMAL(14,2)` and `VARCHAR(3)`. Choose a single-column `UserType` or an embeddable?
 
-**Gợi ý:** `@Embeddable` vì mô hình cần hai cột riêng. Có thể dùng `@AttributeOverrides` nếu muốn đổi tên cột theo vị trí nhúng.
+**Hint:** `@Embeddable` because the model requires two separate columns. Use `@AttributeOverrides` when renaming columns per embedding site.
 
-### Bài 3 — PostgreSQL inet
+### Exercise 3 — PostgreSQL `inet`
 
-DB đã có cột `inet`. Converter trả `String` nhưng lệnh INSERT gặp type mismatch. Thay `@Column(columnDefinition="inet")` có chắc sửa được không?
+The DB already has an `inet` column. A converter returns `String`, and `INSERT` fails with a type mismatch. Will setting `@Column(columnDefinition="inet")` definitely fix it?
 
-**Gợi ý:** Không chắc. Cần kiểm tra binder có đang gửi `VARCHAR` hay không. Chọn built-in mapping tương ứng hoặc UserType/JdbcType bind đúng kiểu driver.
+**Hint:** Not necessarily. Check whether the binder is sending `VARCHAR`. Use a matching built-in mapping or a `UserType`/`JdbcType` that binds the driver's expected type.
 
-### Bài 4 — Mutable value
+### Exercise 4 — Mutable Value
 
-Custom type quản lý `ByteBuffer` nhưng `deepCopy(value)` trả nguyên reference. Có thể xảy ra điều gì?
+A custom type manages a `ByteBuffer`, yet `deepCopy(value)` returns the same reference. What can go wrong?
 
-**Gợi ý:** Object snapshot và object hiện tại có thể chia sẻ trạng thái thay đổi được; dirty checking/cache không còn đáng tin. Cần xác định khả năng thay đổi và viết copy semantics phù hợp.
+**Hint:** The snapshot and live object can share mutable state; dirty checking and caches become unreliable. Define mutability accurately and implement proper copy semantics.
 
-### Bài 5 — Đăng ký toàn cục
+### Exercise 5 — Global Registration
 
-Cùng class `NetworkValue` được lưu `inet` trong bảng PostgreSQL mới nhưng thành `VARCHAR` ở bảng legacy. Có nên áp một custom UserType cho tất cả field cùng class?
+The same `NetworkValue` class is stored as `inet` in a new PostgreSQL table but as `VARCHAR` in a legacy table. Should you apply one custom `UserType` globally to all fields of that class?
 
-**Gợi ý:** Không nếu hai JDBC mapping khác nhau. Dùng mapping cục bộ hoặc registration được giới hạn đúng phạm vi.
+**Hint:** No, because the two JDBC mappings differ. Use local mappings or scope-restricted registration.
 
-### Bài 6 — Chuyển Hibernate version
+### Exercise 6 — Switching Hibernate Versions
 
-Project sử dụng Hibernate 6 nhưng tài liệu code gọi `sqlTypes()` và `nullSafeGet(ResultSet, String[], ...)`. Bạn nên sửa gì trước?
+A project uses Hibernate 6, while reference code calls `sqlTypes()` and `nullSafeGet(ResultSet, String[], ...)`. What should you fix first?
 
-**Gợi ý:** Xác minh nguồn code thuộc Hibernate 5, tra Javadoc/migration guide của phiên bản đích, rồi chuyển contract UserType và cách đăng ký mapping. Đồng thời kiểm tra xem extension cũ còn cần thiết không.
+**Hint:** Confirm the snippet comes from Hibernate 5, consult the target version's Javadoc/migration guide, and update the `UserType` contract and mapping registration. Also check whether the custom extension is still needed.
 
-## 17. Ghi nhớ
+## 17. Takeaways
 
-- `AttributeConverter` chuyển giá trị domain sang một kiểu đích mà provider/JDBC đã hỗ trợ. Nó đơn giản và thuộc Jakarta Persistence.
-- `UserType<T>` cho phép custom basic mapping ở mức Hibernate: JDBC type code, đọc ghi, null handling, equality, copy và cache representation.
-- `JavaType`, `JdbcType`, `BasicType` và `MutabilityPlan` chia trách nhiệm thành những phần có thể kết hợp, hữu ích cho hạ tầng type phức tạp hoặc tái sử dụng nhiều nơi.
-- Mapping một value object vào nhiều cột thường nên bắt đầu bằng `@Embeddable`.
-- Hibernate tích hợp nhiều kiểu sẵn có như JSON, enum và UUID; kiểm tra trước khi viết custom extension.
-- SQL DDL, JDBC binder/extractor, query semantics và database constraint phải được thiết kế nhất quán.
-- Phụ thuộc driver/dialect như PostgreSQL `PGobject` phải được khai báo rõ; code Hibernate 5 và 6 không thể coi là tương thích chỉ nhờ đổi import.
+- `AttributeConverter` converts a domain value to a target type already supported by the provider/JDBC. It is simple and part of Jakarta Persistence.
+- `UserType<T>` enables Hibernate-level custom basic mapping: JDBC type code, reading/writing, null handling, equality, copying, and cache representation.
+- `JavaType`, `JdbcType`, `BasicType`, and `MutabilityPlan` split responsibilities into composable pieces, helpful for complex or widely reused type infrastructures.
+- Mapping a value object across multiple columns should usually start with `@Embeddable`.
+- Hibernate includes built-in support for JSON, enums, and UUIDs; check those before writing custom extensions.
+- SQL DDL, JDBC binders/extractors, query semantics, and database constraints must be designed consistently.
+- Driver/dialect dependencies like PostgreSQL `PGobject` must be declared clearly; Hibernate 5 and 6 code cannot be treated as compatible just by swapping imports.
 
-**Mấu chốt:** hãy xác định cụ thể converter đang thiếu điều gì. Nếu chỉ cần chuyển đổi một value object thành `String`, converter đủ. Nếu ứng dụng cần điều khiển **cách Hibernate giao tiếp với JDBC driver** hoặc quản lý tính biến đổi của một giá trị phức tạp, UserType/SPI là công cụ thích hợp hơn.
+**Bottom line:** pinpoint specifically what a converter lacks. If you only need to turn a value object into a `String`, a converter suffices. When the application must control **how Hibernate talks to the JDBC driver** or manage the mutability of a complex value, `UserType`/SPIs are the right tools.
 
-### Tài liệu chính thức để học sâu
+### Official Documentation for Deeper Study
 
-- [Jakarta Persistence Specification](https://jakarta.ee/specifications/persistence/) — converter, basic mapping và embeddable theo chuẩn.
-- [Hibernate ORM 6.6 User Guide](https://docs.hibernate.org/orm/6.6/userguide/html_single/Hibernate_User_Guide.html) — mapping giá trị cơ bản, type system và custom types.
-- [Hibernate ORM 6.6 UserType Javadoc](https://docs.hibernate.org/orm/6.6/javadocs/org/hibernate/usertype/UserType.html) — chữ ký giao diện dùng trong ví dụ.
-- [Hibernate ORM 6.6 JavaType Javadoc](https://docs.hibernate.org/orm/6.6/javadocs/org/hibernate/type/descriptor/java/JavaType.html) — phía Java của hệ type.
-- [Hibernate ORM 6.6 JdbcType Javadoc](https://docs.hibernate.org/orm/6.6/javadocs/org/hibernate/type/descriptor/jdbc/JdbcType.html) — phía JDBC và các binder/extractor.
-- [PostgreSQL Network Address Types](https://www.postgresql.org/docs/current/datatype-net-types.html) — kiểu `inet`, `cidr` và ngữ nghĩa truy vấn mạng.
+- [Jakarta Persistence Specification](https://jakarta.ee/specifications/persistence/) — standard converters, basic mappings, and embeddables.
+- [Hibernate ORM 6.6 User Guide](https://docs.hibernate.org/orm/6.6/userguide/html_single/Hibernate_User_Guide.html) — basic value mapping, the type system, and custom types.
+- [Hibernate ORM 6.6 UserType Javadoc](https://docs.hibernate.org/orm/6.6/javadocs/org/hibernate/usertype/UserType.html) — interface signatures used in the examples.
+- [Hibernate ORM 6.6 JavaType Javadoc](https://docs.hibernate.org/orm/6.6/javadocs/org/hibernate/type/descriptor/java/JavaType.html) — Java side of the type system.
+- [Hibernate ORM 6.6 JdbcType Javadoc](https://docs.hibernate.org/orm/6.6/javadocs/org/hibernate/type/descriptor/jdbc/JdbcType.html) — JDBC side and binders/extractors.
+- [PostgreSQL Network Address Types](https://www.postgresql.org/docs/current/datatype-net-types.html) — `inet`, `cidr`, and network query semantics.
 
-Tất cả code chứa `PGobject` phụ thuộc PostgreSQL JDBC. Khi áp dụng, hãy dùng chính xác version Hibernate, Jakarta Persistence và driver của project thay vì xem mọi API extension là bất biến qua các bản phát hành.
-
-
+All code containing `PGobject` depends on PostgreSQL JDBC. When applying these patterns, rely on your project's exact Hibernate, Jakarta Persistence, and driver versions rather than treating extension APIs as immutable across releases.

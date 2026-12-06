@@ -1,25 +1,25 @@
-# Đánh giá allowEmpty khi tập manifest trở thành rỗng
+# Evaluating allowEmpty when a manifest set becomes empty
 
-Khi một Application đang quản lý tài nguyên nhưng kết quả render mới không còn resource nào, automated sync có pruning sẽ đứng trước khả năng xóa toàn bộ tập tài nguyên được quản lý. `allowEmpty` là lựa chọn cho phép tình huống rỗng đó đi qua cơ chế bảo vệ tương ứng của chính sách tự động.
+When an Application manages resources but the new render output contains no resources, automated sync with pruning faces the prospect of deleting all managed resources. `allowEmpty` is the option that permits this empty situation to pass through the corresponding safeguard of the automated policy.
 
-Quyết định bật cờ này cần dựa trên ý định vòng đời ứng dụng và bằng chứng về đầu vào render. Tập rỗng có thể là kết quả thu hồi đúng kế hoạch, cũng có thể đến từ một thay đổi values, filter hoặc overlay không đúng ý định.
+The decision to enable this flag must be based on application lifecycle intent and evidence about the render inputs. An empty set can be the result of planned decommissioning, or it can come from an unintended change in values, filters, or overlays.
 
-Bài học thuộc chương **Đồng bộ tự động** của module **DEVOPS_ARGO_CD**, tập trung vào cách đánh giá trạng thái desired rỗng trong luồng GitOps và kiểm chứng tác động trước, trong, sau khi cho phép triển khai.
+This lesson belongs to the **Automated Sync** chapter of the **DEVOPS_ARGO_CD** module, focusing on how to evaluate an empty desired state in a GitOps flow and verify impact before, during, and after permitting deployment.
 
-## 1. “Rỗng” phải được hiểu ở kết quả render
+## 1. "Empty" must be understood at the render output
 
-Desired là tập Kubernetes resource mà Argo CD tạo ra từ những nguồn của Application. Số file còn trong repository không phải số resource desired.
+Desired state is the set of Kubernetes resources that Argo CD produces from the Application's sources. The number of files remaining in the repository is not the number of desired resources.
 
-| Quan sát ở nguồn | Có thể kết luận desired rỗng ngay không? |
+| Observation in source | Can we immediately conclude desired is empty? |
 |---|---|
-| Một thư mục không còn file Deployment | Chưa; vẫn có thể còn Service hoặc nguồn khác |
-| Helm values tắt tính năng chính | Chưa; chart có thể vẫn sinh những resource khác |
-| Kustomize không còn tham chiếu resource | Cần build đúng cấu hình để xác nhận |
-| Một nguồn chỉ chứa values cho chart | Nguồn đó không tự sinh resource vẫn có thể đúng thiết kế |
-| Công cụ render trả lỗi và không có stdout | Không được coi là render thành công với tập rỗng |
-| Render thành công, không có object Kubernetes | Có bằng chứng về tập rỗng, vẫn cần xác định có đúng ý định không |
+| A directory no longer has a Deployment file | Not yet; Services or other sources may remain |
+| Helm values disable the main feature | Not yet; the chart may still generate other resources |
+| Kustomize no longer references resources | Must build with the exact configuration to confirm |
+| One source only holds values for a chart | That source generating no resources on its own can be by design |
+| Render tool returns an error with no stdout | Must not be treated as a successful render with an empty set |
+| Render succeeds with zero Kubernetes objects | Evidence of an empty set; still must determine if intended |
 
-Ví dụ Kustomize:
+Kustomize example:
 
 ```yaml
 apiVersion: kustomize.config.k8s.io/v1beta1
@@ -27,20 +27,20 @@ kind: Kustomization
 resources: []
 ```
 
-File vẫn tồn tại trong Git nhưng cấu hình này không đưa resource nào vào tập kết quả. Ngược lại, một repository còn nhiều YAML không bảo đảm Application đang đọc đúng path hoặc những YAML đó còn được build vào desired.
+The file still exists in Git, but this configuration places no resources into the output set. Conversely, a repository containing many YAML files does not guarantee the Application is reading the right path or that those YAMLs are still built into desired state.
 
-### Tách hai câu hỏi
+### Separating two questions
 
 ```text
-Render có thành công và trả về không có resource không?
-Kết quả không có resource đó có đúng mục tiêu thay đổi không?
+Did rendering succeed and return zero resources?
+Does that zero-resource result match the intent of the change?
 ```
 
-Một kết quả hợp lệ về cú pháp vẫn có thể sai mục tiêu triển khai. `allowEmpty` không thể tự trả lời câu hỏi về ý định của người thay đổi.
+A syntactically valid result can still violate deployment intent. `allowEmpty` cannot answer the question of the author's intent by itself.
 
-## 2. Vị trí cấu hình và quan hệ với các cờ khác
+## 2. Configuration location and relationship to other flags
 
-Đoạn cấu hình liên quan nằm trên Application:
+The relevant configuration snippet on the Application:
 
 ```yaml
 spec:
@@ -52,260 +52,260 @@ spec:
       allowEmpty: false
 ```
 
-Các field có vai trò riêng:
+The fields have distinct roles:
 
-| Field | Câu hỏi nó điều khiển |
+| Field | Question it controls |
 |---|---|
-| `enabled` | Có cho controller khởi phát đồng bộ tự động không? |
-| `prune` | Có cho tự động xóa resource không còn desired không? |
-| `selfHeal` | Có tự động sửa sai lệch chỉ phát sinh ở live không? |
-| `allowEmpty` | Có cho phép trường hợp rỗng trong auto-prune không? |
+| `enabled` | Should the controller initiate automated sync? |
+| `prune` | Should resources no longer in desired be automatically deleted? |
+| `selfHeal` | Should drift originating only in live be automatically corrected? |
+| `allowEmpty` | Should an empty set be permitted in auto-prune? |
 
-Theo tài liệu, `allowEmpty` mặc định là `false`; để tự động xóa toàn bộ resource khi desired rỗng, cần đánh giá nó cùng automated prune. [Automated Sync Policy](https://argo-cd.readthedocs.io/en/stable/user-guide/auto_sync/).
+According to the documentation, `allowEmpty` defaults to `false`; to automatically delete all resources when desired is empty, it must be evaluated alongside automated prune. [Automated Sync Policy](https://argo-cd.readthedocs.io/en/stable/user-guide/auto_sync/).
 
-Khai báo tường minh giúp người review nhìn thấy lựa chọn. Cấu trúc policy là một phần của Application spec, không đặt vào Deployment hay annotation tùy ý. [Application Specification](https://argo-cd.readthedocs.io/en/stable/user-guide/application-specification/).
+Explicit declaration makes the choice visible to reviewers. The policy structure is part of the Application spec, not placed on a Deployment or arbitrary annotations. [Application Specification](https://argo-cd.readthedocs.io/en/stable/user-guide/application-specification/).
 
-### Bảng quyết định khái niệm
+### Conceptual decision table
 
-Bảng dưới giả định desired được render thành công nhưng không còn tài nguyên, live còn những resource thuộc phạm vi Application và không có operation khác đang xử lý:
+The table below assumes desired rendered successfully with no remaining resources, live still holds resources within the Application scope, and no other operation is processing:
 
-| Automated hoạt động? | Auto-prune? | allowEmpty? | Cách đọc chính sách |
+| Automated active? | Auto-prune? | allowEmpty? | How to read the policy |
 |---|---|---|---|
-| Không | Bất kỳ | Bất kỳ | Không dùng chính sách này để khởi phát auto-sync |
-| Có | Không | Không hoặc có | Chưa cho tự động xóa tập resource dư thừa |
-| Có | Có | Không | Có cơ chế chặn lần tự động có thể xóa hết |
-| Có | Có | Có | Đã cho phép trường hợp rỗng đi qua kiểm tra đó |
+| No | Any | Any | This policy is not used to initiate auto-sync |
+| Yes | No | No or Yes | Automated deletion of extraneous resources is not permitted |
+| Yes | Yes | No | Safeguard active to block an automated run that could delete everything |
+| Yes | Yes | Yes | The empty case is permitted past that check |
 
-Đây là bảng đọc quyền cho phép, không phải lời hứa thao tác luôn bắt đầu hoặc mọi object chắc chắn bị xóa. Những điều kiện khác vẫn cần được đáp ứng.
+This table indicates permission, not a guarantee that an operation will always start or every object will definitely be deleted. Other conditions must still be satisfied.
 
-## 3. Cơ chế bảo vệ nằm ở bước nào?
+## 3. Where does the safeguard sit?
 
-Có thể hiểu đường đi như sau:
+The flow can be understood as follows:
 
 ```mermaid
 flowchart TD
-    A[Đọc nguồn và render] --> B{Có lỗi render?}
-    B -- Có --> C[Điều tra lỗi nguồn hoặc công cụ]
-    B -- Không --> D[Đối chiếu desired và live]
-    D --> E{Đủ điều kiện auto-sync?}
-    E -- Chưa --> F[Đọc trạng thái và lý do chờ]
-    E -- Có --> G{Tự động prune có thể xóa hết?}
-    G -- Có --> H{allowEmpty cho phép?}
-    H -- Không --> I[Chặn khởi phát theo kiểm tra tập rỗng]
-    H -- Có --> J[Tiếp tục tạo operation]
-    G -- Không --> J
-    J --> K[Thực thi theo quyền và sync options]
+    A[Read source and render] --> B{Render error?}
+    B -- Yes --> C[Investigate source or tool error]
+    B -- No --> D[Compare desired and live]
+    D --> E{Eligible for auto-sync?}
+    E -- Not yet --> F[Read status and waiting reason]
+    E -- Yes --> G{Auto-prune could delete all?}
+    G -- Yes --> H{allowEmpty permits?}
+    H -- No --> I[Block initiation per empty check]
+    H -- Yes --> J[Proceed to create operation]
+    G -- No --> J
+    J --> K[Execute per permissions and sync options]
 ```
 
-Trong controller, kiểm tra liên quan được thực hiện trước khi đặt operation tự động; khi auto-prune được bật và allowEmpty chưa cho phép, controller kiểm tra tập resource cần prune và có thể ghi một điều kiện lỗi thay vì bắt đầu operation mới. [Đường xử lý autoSync](https://raw.githubusercontent.com/argoproj/argo-cd/stable/controller/appcontroller.go).
+In the controller, the relevant check runs before scheduling an automated operation; when auto-prune is enabled and `allowEmpty` does not allow it, the controller checks the resources to prune and can record an error condition instead of starting a new operation. [autoSync processing path](https://raw.githubusercontent.com/argoproj/argo-cd/stable/controller/appcontroller.go).
 
-Điều này giải thích một quan sát dễ nhầm: Application đã đọc revision mới và đang OutOfSync, nhưng operation state vẫn mô tả lần triển khai trước. Không có operation xóa mới không có nghĩa controller chưa nhìn thấy commit.
+This explains a confusing observation: the Application has read the new revision and is OutOfSync, yet the operation state still describes the previous deployment. Having no new delete operation does not mean the controller has not seen the commit.
 
-Đọc cả conditions, message, source revision và trạng thái tài nguyên. Không chỉ nhìn dòng kết quả sync gần nhất.
+Read conditions, messages, source revision, and resource states together. Do not look only at the most recent sync result line.
 
-## 4. Phân biệt render rỗng với lỗi render
+## 4. Distinguishing an empty render from a render error
 
-Hai trường hợp có hướng xử lý khác nhau:
+The two cases have different handling paths:
 
-| Trường hợp | Dấu hiệu cần xác minh | Cách xử lý |
+| Case | Signals to verify | Handling |
 |---|---|---|
-| Lỗi truy cập repository | Lỗi xác thực, TLS, mạng hoặc revision | Sửa truy cập và nguồn |
-| Path không hợp lệ | Không tìm thấy thư mục hoặc cấu hình nguồn sai | Sửa Application/nguồn sở hữu |
-| Helm/Kustomize/plugin thất bại | Exit code lỗi và message công cụ | Sửa nguyên nhân build |
-| Render thành công nhưng số object bằng 0 | Output hợp lệ và không có object | Đánh giá ý định tập rỗng |
-| Script chỉ thu stdout và bỏ lỗi | Trông rỗng nhưng thiếu kết quả thực thi | Sửa bước quan sát trước khi quyết định |
+| Repository access error | Auth, TLS, network, or revision error | Fix access and source |
+| Invalid path | Directory not found or wrong source configuration | Fix Application/owning source |
+| Helm/Kustomize/plugin failure | Error exit code and tool message | Fix build cause |
+| Render succeeds with 0 objects | Valid output and no objects | Evaluate empty set intent |
+| Script captures only stdout and ignores errors | Looks empty but lacks execution result | Fix observation step before deciding |
 
-Không bật allowEmpty để chữa lỗi repository, YAML hoặc plugin. Cờ này không biến một lần render thất bại thành cấu hình ứng dụng hợp lệ.
+Do not enable `allowEmpty` to fix repository, YAML, or plugin errors. This flag does not turn a failed render into a valid application configuration.
 
-### Ví dụ đọc manifest có kiểm tra lỗi lệnh
+### Example reading manifests with command error checking
 
-Với Application một nguồn Git:
+For a single-source Git Application:
 
 ```powershell
 $rendered = argocd app manifests empty-review-lab --revision REPLACE_WITH_COMMIT_SHA
 if ($LASTEXITCODE -ne 0) {
-    throw 'Không đọc được manifest tại revision cần đánh giá'
+    throw 'Failed to read manifests at the revision under review'
 }
 $rendered
 ```
 
-Thay SHA bằng commit thật. Lệnh hỗ trợ lấy manifest ở revision được chọn; đối với nhiều nguồn cần dùng bộ revision phù hợp. [argocd app manifests](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_manifests/).
+Replace the SHA with a real commit. The command supports fetching manifests at a selected revision; for multiple sources, use the appropriate revision set. [argocd app manifests](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_manifests/).
 
-Một script kiểm tra nâng cao nên parse YAML thành object và xác minh kết quả thực thi. Đếm dòng stdout hoặc số dấu `---` dễ nhầm comment, tài liệu rỗng và object thật.
+An advanced check script should parse YAML into objects and verify execution status. Counting stdout lines or `---` separators easily confuses comments, empty documents, and real objects.
 
-### Render local hỗ trợ điều tra, kết quả Argo CD vẫn cần được đọc
+### Local rendering aids investigation; Argo CD's output must still be read
 
-Dùng local build giúp tìm nguyên nhân nhanh, nhưng phải xét phiên bản công cụ, options, values và quyền truy cập nguồn. Một lệnh local thành công với đầu vào khác chưa chứng minh repo-server render cùng kết quả.
+Local builds help pinpoint causes quickly, but tool versions, options, values, and source access permissions must be accounted for. A local command succeeding with different inputs does not prove repo-server renders the same output.
 
-Ghi đầu vào thực tế thay vì chỉ gửi một ảnh terminal có output trống.
+Record actual inputs rather than sending a screenshot of a terminal with empty output.
 
-## 5. Xác định vì sao tập desired trở thành rỗng
+## 5. Identifying why the desired set became empty
 
-Những nguyên nhân có thể tạo tập rỗng hợp lệ nhưng không đúng mục tiêu:
+Causes that can produce a valid yet unintended empty set:
 
-- Values tắt tất cả nhóm template có điều kiện.
-- Overlay bỏ nhầm base/resource trong lúc refactor.
-- Filter của directory hoặc plugin loại hết resource.
-- Application trỏ nhầm môi trường/path vẫn hợp lệ.
-- Chart hoặc generator thay đổi cách đặt điều kiện.
-- Một script render xử lý lỗi đầu vào bằng cách xuất kết quả rỗng.
+- Values disable all conditional template groups.
+- An overlay accidentally drops the base/resources during refactoring.
+- Directory or plugin filters exclude all resources.
+- The Application points to the wrong environment/path that still happens to be valid.
+- A chart or generator changes how conditions are structured.
+- A render script handles input errors by outputting an empty result.
 
-Cũng có những mục tiêu hợp lệ:
+There are also valid goals:
 
-- Kết thúc một môi trường preview đã hết vòng đời.
-- Thu hồi một ứng dụng sau khi chuyển hoàn toàn sang hệ thống khác.
-- Giữ Application để biểu đạt một trạng thái tạm thời không có workload.
-- Một quy trình vòng đời đã được thiết kế để chuyển giữa có resource và không có resource.
+- Retiring a preview environment that has reached end of life.
+- Decommissioning an application after fully migrating to another system.
+- Retaining the Application to represent a temporary state with no workloads.
+- A lifecycle workflow designed to transition between having resources and having none.
 
-Giá trị của cờ cần theo mục tiêu cuối cùng, không theo mong muốn làm mất một cảnh báo ở hiện tại.
+The flag value must follow the end goal, not a desire to silence a current warning.
 
-### Bản ghi nguyên nhân nên cụ thể
-
-```text
-Không đủ: “manifest rỗng nên bật allowEmpty”.
-
-Cụ thể hơn:
-“Môi trường preview PR-248 đã đóng. Revision X bỏ toàn bộ resource
-của môi trường này sau khi xác minh không còn người dùng và dữ liệu
-cần giữ. Application vẫn được giữ để truy vết quá trình thu hồi”.
-```
-
-Ví dụ trên minh họa cách mô tả ý định. Với dữ liệu hoặc môi trường dùng chung, điều kiện thu hồi cần bổ sung theo quyền sở hữu thật.
-
-## 6. Giới hạn quan trọng: đây không phải ngưỡng số lượng xóa
-
-`allowEmpty: false` không có nghĩa mọi thay đổi xóa nhiều resource đều bị chặn. Nếu desired vẫn còn một nhóm resource, việc xóa phần còn lại cần được đánh giá theo phạm vi pruning thông thường.
-
-Ví dụ khái niệm:
+### Cause records should be specific
 
 ```text
-Trước: 40 resource
-Sau:   1 ConfigMap vẫn còn desired
+Insufficient: "manifest empty so enable allowEmpty".
+
+More specific:
+"Preview environment PR-248 closed. Revision X removes all resources
+for this environment after verifying no active users or data
+need retention. The Application is kept to trace the decommissioning process."
 ```
 
-Tập desired chưa rỗng, dù phần workload quan trọng có thể đã biến mất. Vì thế, không dùng cờ này làm quy tắc duy nhất để phát hiện giảm số lượng bất thường.
+The example above illustrates how to describe intent. For data or shared environments, decommissioning conditions must reflect actual ownership.
 
-Một số kiểm tra bổ sung phù hợp trong quy trình nguồn:
+## 6. Important limitation: this is not a deletion count threshold
 
-| Kiểm tra | Điều cần phát hiện |
+`allowEmpty: false` does not mean every change deleting many resources is blocked. If desired still retains a subset of resources, deleting the rest is evaluated under normal pruning scope.
+
+Conceptual example:
+
+```text
+Before: 40 resources
+After:  1 ConfigMap still remains in desired
+```
+
+The desired set is not empty, even though critical workloads may have disappeared. Therefore, do not use this flag as the sole rule to detect abnormal drops in resource count.
+
+Additional useful checks in the source pipeline:
+
+| Check | What to detect |
 |---|---|
-| Danh sách resource trước/sau render | Resource nào biến mất, không chỉ tổng số |
-| Loại resource bắt buộc theo môi trường | Workload/route cần có nhưng bị bỏ |
-| Phạm vi namespace và cluster | Nội dung bị chuyển nhầm vị trí |
-| Thay đổi tỷ lệ lớn | Một refactor làm giảm phần lớn desired |
-| Ý định thu hồi được ghi nhận | Tập rỗng có phải lựa chọn có chủ đích không? |
+| Pre/post-render resource list | Which resources disappeared, not just the total count |
+| Required resource kinds per environment | Workloads/routes that must exist but were dropped |
+| Namespace and cluster scope | Content moved to the wrong location |
+| Large percentage drop | A refactor dropping most of desired |
+| Recorded decommissioning intent | Whether an empty set is an intentional choice |
 
-Đây là gợi ý thiết kế kiểm tra, không phải hành vi có sẵn mà allowEmpty tự cung cấp.
+These are check design suggestions, not built-in behaviors automatically provided by `allowEmpty`.
 
-### Không thêm resource “giữ chỗ” để tránh kiểm tra
+### Do not add "placeholder" resources to bypass checks
 
-Nếu mục tiêu là thu hồi toàn bộ ứng dụng, một ConfigMap giữ lại chỉ để desired khác rỗng sẽ làm ý định khó hiểu hơn. Nếu resource giữ lại có chức năng thật, mô tả chức năng đó và đánh giá riêng phần xóa còn lại.
+If the goal is to decommission the entire application, keeping a ConfigMap solely to keep desired non-empty makes intent harder to understand. If a retained resource serves a real function, describe that function and evaluate the remaining deletions separately.
 
-## 7. Đánh giá tập hợp cuối cùng khi Application có nhiều nguồn
+## 7. Evaluating the final set when an Application has multiple sources
 
-Một Application nhiều nguồn render rồi kết hợp nội dung của các nguồn. Việc một nguồn không sinh resource không tự có nghĩa tập desired toàn Application rỗng. [Multiple Sources for an Application](https://argo-cd.readthedocs.io/en/stable/user-guide/multiple_sources/).
+A multi-source Application renders and combines content from its sources. One source generating zero resources does not automatically mean the Application's overall desired set is empty. [Multiple Sources for an Application](https://argo-cd.readthedocs.io/en/stable/user-guide/multiple_sources/).
 
-Ví dụ:
-
-```text
-Nguồn A: chart ứng dụng              → 8 resource
-Nguồn B: repository chứa values     → 0 resource tự sinh
-Nguồn C: manifest bổ sung           → 1 resource
-Tập hợp cuối cùng                   → vẫn có resource
-```
-
-Nguồn values không cần tự sinh object để tham gia tạo nội dung chart. Ngược lại, nếu chart không còn sinh workload nhưng nguồn bổ sung vẫn còn một ConfigMap, ứng dụng có thể mất chức năng chính dù tập hợp cuối cùng không rỗng.
-
-Khi điều tra:
-
-1. Ghi bộ revision theo đúng nguồn.
-2. Xem kết quả render của Application.
-3. Xác định nguồn nào làm resource biến mất.
-4. Đánh giá tập resource cuối cùng và chức năng còn lại.
-
-Không lấy số source, số repository hoặc số file values thay cho bằng chứng về desired.
-
-## 8. Cho phép rỗng vẫn phải đánh giá khả năng xóa thực tế
-
-Sau khi cho phép trường hợp rỗng, việc xóa vẫn liên quan tới quyền cluster, sync options, yêu cầu xác nhận và cơ chế Kubernetes.
-
-Ví dụ `Prune=false` có thể giữ một object, `Prune=confirm` yêu cầu xác nhận và lựa chọn propagation ảnh hưởng xử lý quan hệ phụ thuộc. Chúng là những cơ chế riêng với allowEmpty. [Sync Options](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-options/).
-
-Bảng đánh giá tác động:
-
-| Đối tượng trong tập bị loại bỏ | Điều cần biết |
-|---|---|
-| Deployment hoặc StatefulSet | Workload nào sẽ dừng, chuyển giao phục vụ đã hoàn tất chưa? |
-| Service/Ingress/route | Client, DNS và endpoint còn được dùng không? |
-| Secret/ConfigMap | Có workload hoặc hệ thống khác còn tham chiếu không? |
-| PVC/PV | Dữ liệu cần giữ, reclaim policy và phục hồi là gì? |
-| Namespace | Có resource hoặc bên sở hữu khác bên trong không? |
-| Custom resource | Controller có dọn tài nguyên ngoài cluster không? |
-| Application con | Cơ chế xóa của Application con sẽ tác động tài nguyên nào? |
-
-Với PVC/PV, khả năng giữ hoặc xóa phần lưu trữ phụ thuộc cấu hình và lifecycle tương ứng. Tạo lại manifest không tự phục hồi dữ liệu đã bị xóa. [Persistent Volumes](https://kubernetes.io/docs/concepts/storage/persistent-volumes/).
-
-### Xóa đang chờ hoàn tất
-
-Một object có thể đã nhận yêu cầu xóa nhưng còn finalizer. `deletionTimestamp` và controller chịu trách nhiệm cleanup giúp giải thích trạng thái đó. [Finalizers](https://kubernetes.io/docs/concepts/overview/working-with-objects/finalizers/).
-
-Không coi mọi object còn hiện trong API là bằng chứng allowEmpty không hoạt động. Xác định operation đã bắt đầu, đã yêu cầu xóa hay còn bị chặn ở bước nào.
-
-## 9. Phân biệt ba thao tác có vòng đời khác nhau
-
-| Tình huống | Đối tượng bị điều khiển trực tiếp |
-|---|---|
-| Desired của một Application còn tồn tại trở thành rỗng | Tập resource workload thuộc Application đó |
-| Xóa object Application | Vòng đời Application và cơ chế cascade/finalizer |
-| ApplicationSet không còn sinh một Application | Vòng đời Application được generator/controller quản lý |
-
-`allowEmpty` trong automated policy của một Application không phải công tắc bảo vệ việc ApplicationSet xóa Application đó. ApplicationSet có cơ chế ownership và xóa tài nguyên riêng cần được đánh giá. [Application Pruning & Resource Deletion](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Application-Deletion/).
-
-Tương tự, manual sync có yêu cầu pruning là một thao tác riêng. Không dùng allowEmpty false như bằng chứng mọi đường xóa thủ công đều bị khóa; CLI cho phép yêu cầu prune theo phạm vi operation. [argocd app sync](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_sync/).
-
-Khi báo cáo “đã bảo vệ khỏi xóa hết”, phải nói rõ đường đi nào đã được kiểm tra và đường đi nào vẫn cần cơ chế kiểm soát tương ứng.
-
-## 10. Quy trình quyết định trước khi bật allowEmpty
-
-Một trình tự đánh giá có thể dùng trong review:
-
-1. Chốt Application, môi trường và revision/bộ revision cần đánh giá.
-2. Xác nhận đọc/render thành công, ghi nhận tập desired cuối cùng.
-3. Giải thích nguyên nhân tập rỗng và đối chiếu với mục tiêu thay đổi.
-4. Liệt kê tài nguyên live được quản lý và tác động khi loại bỏ.
-5. Xác nhận ownership, dependency, dữ liệu và bên tiếp nhận nếu có.
-6. Đọc toàn bộ policy/options cùng trạng thái operation hiện tại.
-7. Sửa ở nguồn sở hữu policy và theo dõi tác động sau áp dụng.
-
-Bản ghi quyết định:
+Example:
 
 ```text
-Application/instance/môi trường:
-Nguồn và revision đã kiểm tra:
-Bằng chứng render thành công với tập rỗng:
-Mục tiêu trạng thái rỗng:
-Resource và dữ liệu bị ảnh hưởng:
-Điều kiện chuyển giao hoặc thu hồi:
-Giá trị policy trước/sau:
-Kết quả quan sát sau khi áp dụng:
-Phương án đưa ứng dụng về trạng thái cần thiết nếu có sự cố:
+Source A: application chart       → 8 resources
+Source B: values repository       → 0 resources generated directly
+Source C: extra manifests         → 1 resource
+Final set                         → still has resources
 ```
 
-### Sửa ở nguồn thực sự sở hữu Application
+A values source does not need to generate objects directly to participate in rendering the chart. Conversely, if the chart stops generating workloads while the extra source still has one ConfigMap, the application may lose its primary function even though the final set is non-empty.
 
-Nếu Application do ApplicationSet hoặc Application cha quản lý, sửa template/nguồn sinh Application. Một patch trực tiếp bị lớp cha khôi phục có thể khiến giá trị cờ đổi qua lại và làm việc quan sát khó hiểu.
+When investigating:
 
-Nếu dùng cờ cho một đợt thu hồi cụ thể, mô tả chính sách sau đợt đó: giữ khả năng rỗng lâu dài hay đưa cấu hình trở về lựa chọn mặc định. Đừng để một thay đổi phục vụ sự kiện đơn lẻ trở thành thiết lập không còn ai nhớ lý do.
+1. Record the revision set per source.
+2. Inspect the Application's render output.
+3. Identify which source caused resources to disappear.
+4. Evaluate the final resource set and remaining functionality.
 
-## 11. Lab: quan sát bảo vệ tập rỗng bằng Kustomize
+Do not substitute source count, repository count, or values file count for evidence of desired state.
 
-Lab dùng hai ConfigMap, Application một nguồn Git và namespace `gitops-empty-lab` đã tồn tại. Namespace này được tạo ngoài Application, không phải resource trong desired của lab.
+## 8. Permitting empty still requires evaluating actual deletion feasibility
 
-Mục tiêu là thấy khác biệt giữa tập rỗng bị chặn theo policy và tập rỗng được phép thu hồi. Không dùng PVC, Namespace dùng chung hoặc tài nguyên dữ liệu cho bài thực hành.
+After allowing the empty case, deletion still depends on cluster permissions, sync options, confirmation requirements, and Kubernetes mechanisms.
 
-### 11.1. Tạo nguồn ban đầu
+For example, `Prune=false` can retain an object, `Prune=confirm` requires confirmation, and propagation choices affect dependent handling. These are separate mechanisms from `allowEmpty`. [Sync Options](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-options/).
 
-Cấu trúc repository lab:
+Impact assessment table:
+
+| Object in removed set | What must be known |
+|---|---|
+| Deployment or StatefulSet | Which workloads will stop, and is traffic handover complete? |
+| Service/Ingress/route | Are clients, DNS, and endpoints still in use? |
+| Secret/ConfigMap | Do other workloads or systems still reference them? |
+| PVC/PV | What data must be kept, and what are reclaim policy and recovery? |
+| Namespace | Are there other resources or owners inside? |
+| Custom resource | Does a controller clean up external resources? |
+| Child Application | Which resources will the child Application's deletion affect? |
+
+For PVC/PV, whether storage is retained or deleted depends on the corresponding configuration and lifecycle. Recreating manifests does not automatically recover deleted data. [Persistent Volumes](https://kubernetes.io/docs/concepts/storage/persistent-volumes/).
+
+### Deletion pending completion
+
+An object may have received a delete request yet still hold a finalizer. `deletionTimestamp` and the controller responsible for cleanup help explain that state. [Finalizers](https://kubernetes.io/docs/concepts/overview/working-with-objects/finalizers/).
+
+Do not treat any object still appearing in the API as proof that `allowEmpty` is not working. Determine whether the operation started, requested deletion, or is blocked at a specific step.
+
+## 9. Distinguishing three operations with different lifecycles
+
+| Situation | Directly controlled target |
+|---|---|
+| Desired of an existing Application becomes empty | Workload resource set belonging to that Application |
+| Deleting the Application object | Application lifecycle and cascade/finalizer mechanism |
+| ApplicationSet stops generating an Application | Application lifecycle managed by generator/controller |
+
+`allowEmpty` in an Application's automated policy is not a switch protecting against an ApplicationSet deleting that Application. ApplicationSet has its own ownership and resource deletion mechanisms that must be evaluated. [Application Pruning & Resource Deletion](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Application-Deletion/).
+
+Similarly, a manual sync requesting pruning is a separate action. Do not use `allowEmpty: false` as proof that all manual deletion paths are locked; the CLI allows requesting prune within an operation scope. [argocd app sync](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_sync/).
+
+When reporting "protected against wiping everything," state clearly which path was checked and which paths still require corresponding controls.
+
+## 10. Decision workflow before enabling allowEmpty
+
+A review sequence you can use:
+
+1. Lock down the Application, environment, and revision/revision set to evaluate.
+2. Confirm read/render succeeded and record the final desired set.
+3. Explain the cause of the empty set and match it against the change goal.
+4. List managed live resources and impact upon removal.
+5. Confirm ownership, dependencies, data, and receiving parties if any.
+6. Read the full policy/options along with current operation state.
+7. Edit at the policy-owning source and monitor impact after applying.
+
+Decision record:
+
+```text
+Application/instance/environment:
+Sources and revisions checked:
+Evidence of successful render with empty set:
+Goal of the empty state:
+Affected resources and data:
+Handover or decommissioning conditions:
+Policy values before/after:
+Observed outcome after applying:
+Plan to return application to required state if an incident occurs:
+```
+
+### Edit at the true owning source of the Application
+
+If the Application is managed by an ApplicationSet or parent Application, edit the template/source generating the Application. A direct patch reverted by a parent layer can make the flag value flip back and forth and confuse observation.
+
+If using the flag for a specific decommissioning event, describe the policy afterward: keep empty capability long-term or return configuration to the default choice. Do not let a change made for a single event become a setting nobody remembers the reason for.
+
+## 11. Lab: observing empty-set protection with Kustomize
+
+The lab uses two ConfigMaps, a single-source Git Application, and an existing `gitops-empty-lab` namespace. This namespace is created outside the Application and is not a resource in the lab's desired state.
+
+The goal is to see the difference between an empty set blocked by policy and an empty set permitted for decommissioning. Do not use PVCs, shared Namespaces, or data resources for the exercise.
+
+### 11.1. Create the initial source
+
+Lab repository structure:
 
 ```text
 labs/empty-review/
@@ -341,9 +341,9 @@ data:
   release: lab-v1
 ```
 
-Argo CD hỗ trợ render thư mục Kustomize dựa trên cấu hình ở path nguồn. Kiểm tra đúng version/options của môi trường khi tái hiện. [Kustomize](https://argo-cd.readthedocs.io/en/stable/user-guide/kustomize/).
+Argo CD supports rendering Kustomize directories based on configuration at the source path. Verify the environment's exact version/options when reproducing. [Kustomize](https://argo-cd.readthedocs.io/en/stable/user-guide/kustomize/).
 
-### 11.2. Khai báo Application có bảo vệ tập rỗng
+### 11.2. Declare the Application with empty-set protection
 
 ```yaml
 apiVersion: argoproj.io/v1alpha1
@@ -368,20 +368,20 @@ spec:
       allowEmpty: false
 ```
 
-Thay repository bằng nguồn thật, kiểm tra project/quyền và phiên bản hỗ trợ schema. File Application được quản lý ngoài thư mục workload để nó không trở thành một resource giữ cho desired của chính lab luôn khác rỗng.
+Replace the repository with the real source, and check project/permissions and schema version support. The Application file is managed outside the workload directory so it does not become a resource keeping the lab's own desired set non-empty.
 
-Commit nguồn ban đầu, tạo Application theo quy trình lab và quan sát tự động triển khai:
+Commit the initial source, create the Application per the lab workflow, and observe automated deployment:
 
 ```bash
 argocd app get empty-review-lab --refresh --show-operation
 kubectl get configmap empty-review-a empty-review-b -n gitops-empty-lab
 ```
 
-Chỉ tiếp tục khi cả hai ConfigMap đã được triển khai, có tracking phù hợp và không có operation đang chạy.
+Proceed only when both ConfigMaps are deployed, have proper tracking, and no operation is running.
 
-### 11.3. Tạo desired rỗng có chủ đích
+### 11.3. Create an intentional empty desired set
 
-Sửa `kustomization.yaml` trong Git thành:
+Edit `kustomization.yaml` in Git to:
 
 ```yaml
 apiVersion: kustomize.config.k8s.io/v1beta1
@@ -390,9 +390,9 @@ namespace: gitops-empty-lab
 resources: []
 ```
 
-Có thể giữ `configmaps.yaml` trong repository; vì không còn được tham chiếu trong build này, nó không thuộc tập render. Cách thực hành này làm rõ sự khác nhau giữa file còn tồn tại và resource còn desired.
+You can keep `configmaps.yaml` in the repository; because it is no longer referenced in this build, it does not belong to the render set. This practice clarifies the difference between a file still existing and a resource still desired.
 
-Commit, push và ghi SHA mới. Kiểm tra đúng revision:
+Commit, push, and record the new SHA. Check the exact revision:
 
 ```bash
 argocd app manifests empty-review-lab --revision REPLACE_WITH_EMPTY_SHA
@@ -401,19 +401,19 @@ argocd app diff empty-review-lab
 kubectl get configmap empty-review-a empty-review-b -n gitops-empty-lab
 ```
 
-Xác nhận manifest được đọc thành công và rỗng. Đọc conditions/message để nhận ra quyết định bảo vệ. Hai ConfigMap live cần được theo dõi theo trạng thái thật; không gửi manual sync có prune trong lượt này vì sẽ đổi đường đi đang thử nghiệm.
+Confirm manifests are read successfully and are empty. Read conditions/messages to recognize the protection decision. The two live ConfigMaps should be monitored for actual status; do not issue manual sync with prune in this run because it changes the path under test.
 
-Những câu cần trả lời:
+Questions to answer:
 
-- Controller đã đọc revision rỗng chưa?
-- Tập desired có rỗng thật hay lệnh render lỗi?
-- Có operation xóa mới hay mới chỉ có điều kiện chặn?
-- Operation state hiển thị có thuộc revision trước không?
-- Hai ConfigMap hiện còn tồn tại không?
+- Has the controller read the empty revision yet?
+- Is the desired set genuinely empty or did the render command error?
+- Is there a new delete operation or only a blocking condition?
+- Does the displayed operation state belong to the previous revision?
+- Do the two ConfigMaps still exist?
 
-### 11.4. Đánh giá rồi cho phép thu hồi trong lab
+### 11.4. Evaluate and allow decommissioning in the lab
 
-Đọc lại danh sách ứng viên và xác nhận chỉ có hai ConfigMap lab, không có người dùng hoặc dữ liệu cần giữ. Sau đó đổi nguồn policy của Application:
+Re-read the candidate list and confirm only the two lab ConfigMaps are present, with no users or data requiring retention. Then edit the Application policy source:
 
 ```diff
      automated:
@@ -424,7 +424,7 @@ Những câu cần trả lời:
 +      allowEmpty: true
 ```
 
-Áp dụng qua nguồn quản lý Application theo mô hình lab. Khi policy mới có hiệu lực và đủ điều kiện, operation có thể bắt đầu ngay; chuẩn bị quan sát trước khi thay đổi.
+Apply through the Application-managing source per the lab model. Once the new policy takes effect and conditions are met, the operation may start immediately; prepare observation beforehand.
 
 ```bash
 argocd app get empty-review-lab --refresh --show-operation
@@ -432,50 +432,50 @@ kubectl get configmap empty-review-a -n gitops-empty-lab
 kubectl get configmap empty-review-b -n gitops-empty-lab
 ```
 
-Sau khi xóa hoàn tất, lệnh đọc tên tương ứng dự kiến trả NotFound. Phân biệt NotFound với lỗi quyền, lỗi mạng hoặc đọc nhầm context.
+After deletion completes, commands reading those names are expected to return `NotFound`. Distinguish `NotFound` from permission errors, network errors, or reading the wrong context.
 
-Xác nhận object Application và namespace tạo ngoài nó vẫn còn, rồi đọc sync status cùng kết quả operation. Không dùng trạng thái của hai object bên ngoài tập desired để kết luận tập workload chưa rỗng.
+Confirm the Application object and the externally created namespace remain, then read sync status and operation result. Do not use the status of those two objects outside the desired set to conclude the workload set is non-empty.
 
-### 11.5. Đưa lab về trạng thái có resource
+### 11.5. Return the lab to a resource-bearing state
 
-Khôi phục tham chiếu `configmaps.yaml` bằng commit mới, xác nhận desired có hai ConfigMap và đưa policy về lựa chọn mong muốn sau bài thực hành. Quan sát resource được tạo lại từ Git.
+Restore the `configmaps.yaml` reference via a new commit, confirm desired has two ConfigMaps, and return the policy to the intended post-lab setting. Observe the resources being recreated from Git.
 
-Resource được tạo lại là object mới; việc tái tạo ConfigMap trong lab không chứng minh khôi phục dữ liệu đã xóa của một ứng dụng có trạng thái.
+Recreated resources are new objects; recreating ConfigMaps in the lab does not demonstrate restoring deleted data of a stateful application.
 
-## 12. Điều tra khi kết quả không như dự đoán
+## 12. Investigating unexpected results
 
-| Hiện tượng | Giả thuyết cần kiểm tra |
+| Symptom | Hypothesis to check |
 |---|---|
-| Không có output manifest | Lệnh lỗi hay render thật sự rỗng? |
-| allowEmpty false nhưng nhiều resource vẫn bị xóa | Desired có còn resource không, operation có thủ công không? |
-| allowEmpty true nhưng không có operation mới | Automated có hoạt động không, controller đã đọc revision/policy chưa? |
-| Policy vừa đổi lại quay về cũ | Lớp cha/ApplicationSet đang quản lý giá trị nào? |
-| Có operation nhưng resource được giữ | Sync options, xác nhận, quyền hoặc phạm vi |
-| Resource ở Terminating | Finalizer, cleanup controller hoặc dependency |
-| Một nguồn rỗng nhưng app không rỗng | Những nguồn khác còn sinh resource nào? |
-| History chưa có lượt xóa mới | Có thể bị chặn trước khởi phát, cần xem conditions |
-| App Synced nhưng dịch vụ đã dừng | Trạng thái desired rỗng có thể đã được thực hiện đúng cấu hình; kiểm tra ý định |
+| No manifest output | Command error or genuinely empty render? |
+| `allowEmpty: false` yet many resources deleted | Does desired still contain resources, or was the operation manual? |
+| `allowEmpty: true` yet no new operation | Is automated active, and has the controller read the revision/policy? |
+| Newly changed policy reverts to old | Which values is the parent layer/ApplicationSet managing? |
+| Operation ran yet resources retained | Sync options, confirmation, permissions, or scope |
+| Resource stuck in Terminating | Finalizer, cleanup controller, or dependencies |
+| One source empty yet app non-empty | Which resources do the other sources still generate? |
+| History lacks new delete run | May be blocked before initiation; check conditions |
+| App Synced yet service stopped | Empty desired state may have been executed as configured; check intent |
 
-Câu cuối đặc biệt quan trọng: trạng thái đồng bộ thành công mô tả sự khớp với khai báo. Nếu khai báo đã cho phép thu hồi toàn ứng dụng, hệ thống không còn phục vụ có thể đúng với khai báo nhưng sai mục tiêu kinh doanh ban đầu.
+The last item is especially important: a successful sync status describes matching the declaration. If the declaration permitted decommissioning the entire application, the system no longer serving may match the declaration yet violate the original business goal.
 
-## 13. Phản ứng khi tập rỗng không đúng ý định
+## 13. Responding when an empty set is unintended
 
-Trước hết ghi lại revision, policy live, message và operation hiện tại. Xác định hệ thống đang ở một trong ba mốc:
+First record the revision, live policy, message, and current operation. Determine which of three milestones the system is at:
 
 ```text
-A. Chưa có operation xóa
-B. Operation đã gửi một phần yêu cầu xóa
-C. Resource đã được thu hồi hoàn tất
+A. No delete operation yet
+B. Operation already sent partial delete requests
+C. Resources have been completely decommissioned
 ```
 
-Ở mốc A, sửa nguồn gây rỗng hoặc chính sách theo quyền sở hữu có thể tránh một operation không đúng mục tiêu. Ở mốc B/C, phải kiểm tra những gì đã xảy ra và thực hiện phương án phục hồi tương ứng.
+At milestone A, fixing the source causing emptiness or the policy per ownership can avoid an unintended operation. At milestones B/C, inspect what occurred and execute the corresponding recovery plan.
 
-Tắt automated sync hay đưa allowEmpty về false không phải phép hoàn tác yêu cầu xóa đã gửi. Revert Git có thể tái khai báo object, còn dữ liệu, tài sản ngoài cluster và danh tính object cần được đánh giá riêng.
+Disabling automated sync or setting `allowEmpty` to `false` does not undo delete requests already sent. A Git revert can redeclare objects, while data, external assets, and object identities must be evaluated separately.
 
-Sau xử lý, bổ sung kiểm tra vào điểm đã làm mất ý định: values, overlay, render pipeline, đường dẫn Application hoặc quy trình thu hồi. Một thay đổi có nguyên nhân cụ thể sẽ giúp quyết định dùng allowEmpty về sau chính xác hơn.
+After remediation, add checks at the point where intent was lost: values, overlays, render pipeline, Application paths, or decommissioning workflow. A fix with a specific cause makes future decisions to use `allowEmpty` more accurate.
 
-## 14. Kết quả cần đạt khi đánh giá allowEmpty
+## 14. Expected outcomes when evaluating allowEmpty
 
-Bạn nên giải thích được tập desired rỗng được tạo ra như thế nào, vì sao trạng thái đó hợp lệ hoặc không hợp lệ, những resource nào bị ảnh hưởng và policy nào đang có hiệu lực.
+You should be able to explain how the empty desired set was produced, why that state is valid or invalid, which resources are affected, and which policy is in effect.
 
-Chọn allowEmpty dựa trên vòng đời ứng dụng đã được mô tả. Khi kết hợp bằng chứng render, phạm vi pruning và kết quả thực thi, người vận hành có thể phân biệt một lần thu hồi có chủ đích với một cấu hình nguồn vô tình làm ứng dụng biến mất.
+Choose `allowEmpty` based on a documented application lifecycle. When combining render evidence, pruning scope, and execution outcomes, operators can distinguish an intentional decommissioning from a source configuration that accidentally makes the application disappear.

@@ -1,77 +1,77 @@
-# Khác biệt đường dẫn, quyền và hiệu năng trên Docker Desktop
+# Path, Permission, and Performance Differences on Docker Desktop
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học này, bạn có thể:
+After completing this lesson, you will be able to:
 
-- Giải thích **bind mount** và **tmpfs mount** khác nhau về nguồn dữ liệu, vòng đời, quyền truy cập và chi phí I/O; chọn đúng cơ chế khi phát triển ứng dụng bằng Docker Desktop.
-- Nhận biết đường đi của file giữa macOS/Windows host, lớp chia sẻ file của Docker Desktop, Linux VM/WSL 2 và container Linux; không coi mọi đường dẫn hiển thị trong container là đường dẫn thật trên host.
-- Viết đúng `--mount type=bind`, `-v` và `--mount type=tmpfs` trong Linux/macOS shell, PowerShell và môi trường WSL; tránh tự tạo nhầm thư mục nguồn khi gõ sai đường dẫn.
-- Phân tích những khác biệt liên quan tới **UID/GID**, ACL, executable bit, phân biệt chữ hoa/thường, line endings, read-only mount và user không phải root.
-- Giải thích vì sao thao tác với hàng nghìn file nhỏ trên bind mount của Docker Desktop có thể chậm hơn Linux filesystem native; cân nhắc named volume cho dependency/cache và tmpfs cho dữ liệu tạm.
-- Thực hành đọc/ghi một bind mount trên host, kiểm tra metadata mount và chứng minh tmpfs không giữ dữ liệu sau khi container bị xóa.
-- Thiết lập quy trình chẩn đoán khi Docker Desktop báo lỗi chia sẻ thư mục, permission denied, không thấy file mới hoặc build/test chạy chậm.
+- Explain how **bind mounts** and **tmpfs mounts** differ in data source, lifecycle, access permissions, and I/O cost, and pick the right mechanism when developing applications on Docker Desktop.
+- Trace how files move across the macOS/Windows host, Docker Desktop's file-sharing layer, the Linux VM / WSL 2, and Linux containers without assuming every path shown inside a container is an actual path on the host.
+- Write `--mount type=bind`, `-v`, and `--mount type=tmpfs` properly across Linux/macOS shells, PowerShell, and WSL environments while avoiding accidental source directory creation from path typos.
+- Analyze differences involving **UID/GID**, ACLs, executable bits, case sensitivity, line endings, read-only mounts, and non-root users.
+- Explain why operating on thousands of small files over a Docker Desktop bind mount can be slower than on a native Linux filesystem, and consider named volumes for dependencies/caches and tmpfs for temporary data.
+- Practice reading/writing a host bind mount, inspecting mount metadata, and proving tmpfs does not retain data after a container is removed.
+- Establish a diagnostic workflow when Docker Desktop reports directory-sharing errors, permission denied, missing updated files, or slow builds/tests.
 
-## 1. Docker Desktop có thêm một ranh giới filesystem
+## 1. Docker Desktop Introduces an Additional Filesystem Boundary
 
-Trên Docker Engine Linux native, một bind mount thường nối **đường dẫn trên Linux host chạy daemon** với một đường dẫn bên trong container. Trên Docker Desktop dành cho macOS hoặc Windows chạy **Linux containers**, Docker Engine lại hoạt động trong một **Linux VM/môi trường Linux được Desktop quản lý**. Docker Desktop cung cấp cơ chế chia sẻ hoặc ánh xạ file để container truy cập file của macOS/Windows.
+On native Linux Docker Engine, a bind mount normally connects a **path on the Linux host running the daemon** to a path inside the container. On Docker Desktop for macOS or Windows running **Linux containers**, Docker Engine runs inside a **Linux VM or Desktop-managed Linux environment**. Docker Desktop provides a file-sharing or mapping mechanism so containers can access macOS/Windows files.
 
 ~~~mermaid
 flowchart LR
-    A["Thư mục dự án trên macOS/Windows<br/>source code, config, assets"] --> B["Docker Desktop file sharing<br/>cơ chế tùy nền tảng/phiên bản"]
+    A["Project folder on macOS/Windows<br/>source code, config, assets"] --> B["Docker Desktop file sharing<br/>platform/version-specific mechanism"]
     B --> C["Linux VM / WSL 2 backend<br/>Docker Engine"]
-    C -->|"bind mount"| D["Container Linux<br/>/workspace"]
-    E["Docker-managed named volume<br/>trong môi trường Engine"] --> D
-    F["tmpfs<br/>bộ nhớ do kernel quản lý"] --> D
+    C -->|"bind mount"| D["Linux Container<br/>/workspace"]
+    E["Docker-managed named volume<br/>inside Engine environment"] --> D
+    F["tmpfs<br/>kernel-managed memory"] --> D
 ~~~
 
-Điều này giải thích tại sao cùng một Dockerfile hoặc Compose file có thể có **khác biệt đường dẫn, quyền và tốc độ** khi chạy trên:
+This explains why the exact same Dockerfile or Compose file can exhibit **differences in paths, permissions, and speed** across:
 
-- Linux native.
+- Native Linux.
 - macOS Docker Desktop.
-- Windows Docker Desktop từ PowerShell.
-- Windows Docker Desktop tích hợp WSL 2, chạy Docker CLI từ một Linux distribution.
-- Docker CLI trỏ tới một Docker Engine **từ xa** qua context.
+- Windows Docker Desktop from PowerShell.
+- Windows Docker Desktop with WSL 2 integration, running the Docker CLI from a Linux distribution.
+- Docker CLI pointing to a **remote** Docker Engine via context.
 
-**Nguyên tắc quan trọng:** Bind mount được thực hiện ở phía **Docker daemon/Engine**, không phải nơi một chương trình bất kỳ gọi Docker CLI. Docker Desktop tạo cầu nối file sharing cho đường dẫn host local được hỗ trợ; với Engine remote thông thường, không có cơ chế tự động biến một đường dẫn laptop thành đường dẫn trên remote host.
+**Key principle:** Bind mounts are executed on the **Docker daemon/Engine** side, not wherever an arbitrary program invokes the Docker CLI. Docker Desktop bridges supported local host paths via file sharing; with a standard remote Engine, there is no automatic mechanism turning a laptop path into a path on the remote host.
 
-## 2. So sánh bind mount, named volume và tmpfs
+## 2. Comparing Bind Mounts, Named Volumes, and `tmpfs`
 
-| Đặc điểm | Bind mount | Named volume | tmpfs mount |
+| Feature | Bind mount | Named volume | tmpfs mount |
 | --- | --- | --- | --- |
-| Nguồn dữ liệu | Thư mục/file cụ thể trên host của Engine, hoặc đường dẫn host được Docker Desktop chia sẻ. | Kho do Docker volume driver quản lý. | Bộ nhớ của kernel Linux phục vụ mount tạm. |
-| Cú pháp phổ biến | `--mount type=bind,source=...,target=...` | `--mount type=volume,source=NAME,target=...` | `--mount type=tmpfs,target=...` |
-| Host nhìn thấy file trực tiếp | Có, nếu source là một đường dẫn host có thể truy cập; Desktop có lớp file sharing. | Không nên tự sửa qua mountpoint nội bộ của daemon; dùng Docker/container quản lý. | Không phải thư mục file bền vững trên host. |
-| Khi xóa container | File host vẫn còn. | Named volume thường vẫn còn. | Dữ liệu tmpfs của container không còn. |
-| Khi tạo container mới | Gắn lại đúng source path. | Gắn lại đúng volume name. | Tạo một tmpfs mới, không kế thừa dữ liệu cũ. |
-| Hiệu năng I/O trên Docker Desktop | Có thể chịu chi phí qua lớp chia sẻ, nhất là thao tác metadata/file nhỏ. | Thường thuận lợi hơn cho dữ liệu Linux container thao tác thường xuyên. | Thường phù hợp dữ liệu tạm/nhỏ, phụ thuộc RAM, giới hạn và workload. |
-| Use case | Live-edit source, chia sẻ file cấu hình/asset từ host. | Database, dependency, cache/working data cần bền vững. | Scratch files, dữ liệu nhạy cảm/tạm trong một container. |
-| Rủi ro chính | Container có thể đọc/sửa file host; phụ thuộc quyền và đường dẫn. | Dữ liệu có thể bị xóa nhầm, cần backup nếu quan trọng. | Mất dữ liệu khi dừng/xóa, áp lực bộ nhớ, không bảo đảm bí mật tuyệt đối khỏi swap. |
+| Data source | Specific directory/file on Engine host, or host path shared by Docker Desktop. | Storage managed by a Docker volume driver. | Linux kernel memory backing a temporary mount. |
+| Common syntax | `--mount type=bind,source=...,target=...` | `--mount type=volume,source=NAME,target=...` | `--mount type=tmpfs,target=...` |
+| Host sees files directly | Yes, if source is an accessible host path; Desktop adds a file-sharing layer. | Do not edit manually through internal daemon mountpoints; manage via Docker/containers. | Not a persistent file directory on the host. |
+| On container removal | Host files remain. | Named volume normally remains. | Container's tmpfs data is gone. |
+| On new container creation | Reattaches the exact source path. | Reattaches the exact volume name. | Creates a fresh tmpfs, inheriting no prior data. |
+| I/O performance on Docker Desktop | Can incur overhead across the sharing layer, especially for metadata/small files. | Usually more favorable for data frequently accessed by Linux containers. | Usually suits small/temporary data; depends on RAM, limits, and workload. |
+| Use cases | Live-editing source, sharing host config/asset files. | Databases, dependencies, persistent caches/working data. | Scratch files, transient/sensitive data within a single container. |
+| Primary risks | Container can read/modify host files; depends on permissions and paths. | Data can be deleted accidentally; needs backups if important. | Data lost on stop/remove, memory pressure, no absolute guarantee against swap. |
 
-Không có cơ chế nào “tốt nhất cho mọi thứ”. Phải chọn theo **vòng đời dữ liệu**, khả năng chia sẻ với host, độ nhạy cảm và đặc điểm I/O.
+No single mechanism is "best for everything." Choose based on **data lifecycle**, host sharing needs, sensitivity, and I/O characteristics.
 
-Ví dụ thực tế:
+Practical examples:
 
-- Mã nguồn cần IDE trên host sửa liên tục: **bind mount**.
-- `node_modules` có rất nhiều file, chỉ cần môi trường Linux container dùng: cân nhắc **named volume**.
-- Một file dữ liệu phải sống qua recreate ứng dụng: **named volume** hoặc storage chuyên dụng.
-- Thư mục chứa file tạm chỉ dùng trong một phiên chạy: **tmpfs**.
+- Source code continuously edited by a host IDE: **bind mount**.
+- `node_modules` containing vast numbers of files needed only in the Linux container environment: consider a **named volume**.
+- A data file that must survive application recreation: **named volume** or dedicated storage.
+- A directory holding temporary files used only within a single run: **tmpfs**.
 
-## 3. Quy tắc đường dẫn: source ở host, target trong container
+## 3. Path Rules: Source on Host, Target in Container
 
-Cú pháp tường minh cho bind mount:
+Explicit syntax for a bind mount:
 
 ~~~text
-docker run --mount type=bind,source=<DUONG_DAN_HOST>,target=<DUONG_DAN_CONTAINER> IMAGE
+docker run --mount type=bind,source=<HOST_PATH>,target=<CONTAINER_PATH> IMAGE
 ~~~
 
-Trong đó:
+Where:
 
-- **`source`**: đường dẫn **được daemon nhìn thấy**; với Docker Desktop local, phải là đường dẫn host mà cơ chế file sharing của Desktop hỗ trợ.
-- **`target`**: đường dẫn **tuyệt đối bên trong container**, thường có kiểu Linux như `/workspace`.
-- **`type=bind`**: không tạo Docker-managed volume, mà liên kết dữ liệu từ source path.
+- **`source`**: path **seen by the daemon**; on local Docker Desktop, it must be a host path supported by Desktop's file-sharing mechanism.
+- **`target`**: **absolute path inside the container**, typically Linux-style such as `/workspace`.
+- **`type=bind`**: does not create a Docker-managed volume; links data from the source path.
 
-Ví dụ trên Linux hoặc terminal macOS:
+Example on Linux or a macOS terminal:
 
 ~~~bash
 mkdir -p desktop-mount-lab
@@ -82,83 +82,83 @@ docker run --rm \
   alpine:3.21 cat /workspace/message.txt
 ~~~
 
-Kết quả mong đợi:
+Expected output:
 
 ~~~text
 hello-from-host
 ~~~
 
-Dấu `$(pwd)` được shell Bash/Zsh thay bằng **đường dẫn tuyệt đối** hiện tại. Đường dẫn `/workspace` chỉ tồn tại **bên trong container**; không nên tìm trực tiếp một thư mục `/workspace` trên máy macOS để kiểm tra file này.
+`$(pwd)` is replaced by the Bash/Zsh shell with the current **absolute path**. `/workspace` exists only **inside the container**; do not look directly for a `/workspace` directory on macOS to inspect this file.
 
-### Đường dẫn tương đối thường gây hiểu nhầm
+### Relative Paths Often Cause Confusion
 
-Không nên viết:
+Avoid writing:
 
 ~~~bash
-# Không phải cách viết portable với --mount type=bind
+# Not portable with --mount type=bind
 docker run --rm --mount type=bind,source=./desktop-mount-lab,target=/workspace alpine:3.21 ls /workspace
 ~~~
 
-Với `docker run --mount type=bind`, source cần là đường dẫn hợp lệ mà daemon/CLI xử lý theo cú pháp được hỗ trợ; để ổn định giữa các shell và nền tảng, hãy truyền **đường dẫn tuyệt đối**. Dấu `.` làm build context ở `docker build ... .` khác với source của bind mount khi chạy container.
+With `docker run --mount type=bind`, the source needs to be a valid path handled according to supported daemon/CLI syntax; for consistency across shells and platforms, pass an **absolute path**. The `.` build context in `docker build ... .` is distinct from a runtime container bind mount source.
 
-## 4. macOS Docker Desktop: file sharing đi qua Linux VM
+## 4. macOS Docker Desktop: File Sharing Goes Through a Linux VM
 
-Trên macOS Docker Desktop, hệ thống file chính là macOS (APFS hoặc filesystem khác), còn tiến trình Linux container chạy thông qua Linux VM. Khi bạn bind mount `/Users/me/project` vào `/workspace`, Docker Desktop cần ánh xạ truy cập file giữa hai môi trường.
+On macOS Docker Desktop, the main filesystem is macOS (APFS or another filesystem), while Linux container processes run inside a Linux VM. When you bind-mount `/Users/me/project` to `/workspace`, Docker Desktop must map file access between the two environments.
 
-Các cơ chế file sharing có thể khác theo phiên bản, kiến trúc máy và cấu hình Docker Desktop. **VirtioFS** là một lựa chọn quan trọng trên macOS; một số phiên bản/thiết lập lịch sử sử dụng các cơ chế khác. Không nên viết script phụ thuộc tên mountpoint nội bộ của VM hoặc một implementation riêng.
+File-sharing mechanisms vary by Docker Desktop version, machine architecture, and configuration. **VirtioFS** is a key option on macOS; historical versions/setups used other mechanisms. Do not write scripts that depend on internal VM mountpoint names or a specific implementation detail.
 
-### Các khác biệt cần kiểm tra
+### Differences to Check
 
-1. **Phạm vi chia sẻ**: không phải mọi đường dẫn macOS đều mặc nhiên được Docker Desktop cấp quyền truy cập. Thư mục ngoài các vùng được cho phép có thể gặp yêu cầu cấp quyền hoặc lỗi mount.
-2. **Owner/permission**: container Linux nhìn thấy UID/GID và permission theo lớp ánh xạ; đây không nhất thiết là bản sao hoàn toàn của cơ chế UID/GID/ACL của macOS.
-3. **Case sensitivity**: nhiều volume macOS sử dụng filesystem không phân biệt chữ hoa/thường; một container Linux có thể quan sát hành vi file name khác Linux native.
-4. **Thời gian truy cập file nhỏ**: mỗi phép `stat`, `open`, `readdir` hoặc nhiều thao tác create/delete file có thể tốn thêm chi phí khi đi qua cơ chế chia sẻ.
-5. **File watcher**: việc truyền sự kiện thay đổi file cho chương trình chạy trong container phụ thuộc backend và công cụ, không nên xem là hoàn toàn đồng nhất với Linux ext4.
+1. **Sharing scope**: not every macOS path is granted access to Docker Desktop by default. Directories outside allowed areas may trigger permission prompts or mount errors.
+2. **Owner/permissions**: the Linux container sees UID/GID and permissions through a mapping layer; this is not necessarily a literal mirror of macOS UID/GID/ACL semantics.
+3. **Case sensitivity**: many macOS volumes use case-insensitive filesystems; a Linux container may observe filename behavior different from native Linux.
+4. **Small-file access time**: every `stat`, `open`, `readdir`, or burst of create/delete operations can incur extra cost across the sharing layer.
+5. **File watchers**: propagating file-change events to programs inside containers depends on the backend and tooling; do not assume identical behavior to Linux ext4.
 
-### Ví dụ source trên macOS
+### Example Source on macOS
 
 ~~~bash
-# Chạy trong thư mục dự án đã được Docker Desktop cho phép chia sẻ
+# Run inside a project directory permitted for sharing by Docker Desktop
 docker run --rm \
   --mount "type=bind,source=$(pwd),target=/workspace,readonly" \
   alpine:3.21 ls -la /workspace
 ~~~
 
-Nếu Docker Desktop từ chối source, hãy kiểm tra đường dẫn và cài đặt file sharing/permissions trong Docker Desktop của **chính phiên bản đang sử dụng**. Đừng chuyển sang chạy container `--privileged` để giải quyết một lỗi host path sharing.
+If Docker Desktop rejects the source, check the path and file-sharing/permissions settings in Docker Desktop for **the exact version you are running**. Never switch to `--privileged` containers to bypass a host path-sharing error.
 
-### Khi nào nên dùng volume thay bind trên macOS?
+### When to Use a Volume Instead of a Bind on macOS
 
-Đối với những thư mục mà ứng dụng không cần chỉnh sửa trực tiếp từ macOS, ví dụ cache dependency hoặc dữ liệu database, named volume thường tránh một phần chi phí đi qua lớp chia sẻ host. Tuy nhiên named volume không tiện bằng bind mount nếu bạn muốn dùng IDE, Finder hoặc tool host để đọc/sửa từng file ngay lập tức.
+For directories the app does not need edited directly from macOS—such as dependency caches or database data—a named volume generally avoids part of the host-sharing overhead. However, a named volume is less convenient than a bind mount if you want an IDE, Finder, or host tools to read/edit individual files immediately.
 
-## 5. Windows Docker Desktop: PowerShell, WSL 2 và hai cách lưu source
+## 5. Windows Docker Desktop: PowerShell, WSL 2, and Two Ways to Store Source
 
-Windows có thêm hai kiểu workflow thường gặp:
+Windows adds two common workflows:
 
-- **Windows shell** (PowerShell/Windows Terminal) với project trên `C:\Users\...` hoặc một ổ đĩa Windows.
-- **WSL 2 Linux shell** (Ubuntu và các distro được hỗ trợ) với project trong `/home/<user>/project` hoặc ở `/mnt/c/Users/...`.
+- **Windows shell** (PowerShell/Windows Terminal) with projects on `C:\Users\...` or a Windows drive.
+- **WSL 2 Linux shell** (Ubuntu and supported distros) with projects inside `/home/<user>/project` or under `/mnt/c/Users/...`.
 
-Khi dùng Docker Desktop với backend WSL 2, Docker Engine chạy trong môi trường Linux do Desktop quản lý. Docker Desktop tích hợp với distro WSL được bật quyền truy cập; không cần mặc định cài thêm một Docker daemon thứ hai trong distro chỉ để dùng Desktop.
+When running Docker Desktop with the WSL 2 backend, Docker Engine runs inside a Desktop-managed Linux environment. Docker Desktop integrates with enabled WSL distros; you normally do not need to install a second standalone Docker daemon inside the distro just to use Desktop.
 
-### 5.1. Từ PowerShell dùng Windows host path
+### 5.1. From PowerShell Using a Windows Host Path
 
 ~~~powershell
-# Tạo thư mục/file trong thư mục hiện tại của PowerShell
+# Create directory/file in PowerShell's current directory
 $src = Join-Path (Get-Location).Path 'desktop-mount-lab'
 New-Item -ItemType Directory -Path $src -Force | Out-Null
 Set-Content -LiteralPath (Join-Path $src 'message.txt') -Value 'hello-from-windows-host' -Encoding Ascii
 
-# Docker Desktop ánh xạ source Windows sang Linux container.
+# Docker Desktop maps the Windows source into the Linux container.
 docker run --rm --mount "type=bind,source=$src,target=/workspace,readonly" alpine:3.21 cat /workspace/message.txt
 ~~~
 
-Ở đây `$src` thường là đường dẫn Windows tuyệt đối. Dấu nháy kép bao toàn bộ `--mount` giúp PowerShell truyền đúng một đối số khi đường dẫn có khoảng trắng.
+Here `$src` is typically an absolute Windows path. Double quotes around the whole `--mount` argument help PowerShell pass a single argument when paths contain spaces.
 
-Không sử dụng `$(pwd)` trong PowerShell rồi mặc định nó có cùng cách biểu diễn với Bash trên mọi phiên bản. Tạo path bằng `Join-Path` và kiểm tra `$src` trước khi chạy là cách rõ ràng hơn. Một số đường dẫn đặc biệt (dấu phẩy, ký tự Unicode, share không hỗ trợ) cần kiểm chứng với CLI/Compose phiên bản đang dùng.
+Do not use `$(pwd)` in PowerShell assuming it behaves identically to Bash across all versions. Constructing paths with `Join-Path` and checking `$src` before running is clearer. Special paths (commas, Unicode characters, unsupported shares) should be tested against your CLI/Compose version.
 
-### 5.2. Từ WSL 2 Linux shell
+### 5.2. From a WSL 2 Linux Shell
 
 ~~~bash
-# Thực hiện trong WSL distro đã được Docker Desktop tích hợp
+# Run inside a WSL distro integrated with Docker Desktop
 mkdir -p ~/desktop-mount-lab
 printf 'hello-from-wsl\n' > ~/desktop-mount-lab/message.txt
 cd ~/desktop-mount-lab
@@ -168,29 +168,29 @@ docker run --rm \
   alpine:3.21 cat /workspace/message.txt
 ~~~
 
-Kết quả mong đợi là `hello-from-wsl`. Thư mục dự án nằm trên filesystem Linux của distro (`/home/...`), không phải cùng đường dẫn với `C:\Users\...` của Windows host.
+The expected output is `hello-from-wsl`. The project directory lives on the distro's Linux filesystem (`/home/...`), not the same path as `C:\Users\...` on the Windows host.
 
-### 5.3. `/home/...` khác `/mnt/c/...` như thế nào?
+### 5.3. How `/home/...` Differs from `/mnt/c/...`
 
-Trong WSL 2:
+In WSL 2:
 
-| Vị trí project | Đặc điểm | Gợi ý |
+| Project location | Characteristics | Recommendation |
 | --- | --- | --- |
-| `/home/user/project` | Filesystem Linux của distro WSL, thường nằm trên virtual disk ext4. | Thường phù hợp khi toolchain/node_modules thực thi trong Linux container/WSL và xử lý nhiều file nhỏ. |
-| `/mnt/c/Users/.../project` | Ổ đĩa Windows được truy cập qua lớp tích hợp WSL. | Tiện cho ứng dụng Windows host, nhưng nhiều thao tác file Linux nhỏ có thể chậm hơn; file watcher/permission có khác biệt. |
-| `C:\Users\...\project` từ PowerShell | Đường dẫn Windows, được Docker Desktop ánh xạ khi bind vào Linux container. | Phù hợp workflow Windows; cần kiểm chứng hiệu năng và chia sẻ file. |
+| `/home/user/project` | Linux filesystem of the WSL distro, typically on an ext4 virtual disk. | Usually suitable when toolchains/`node_modules` execute inside Linux containers/WSL and touch many small files. |
+| `/mnt/c/Users/.../project` | Windows drive accessed through WSL integration layer. | Convenient for Windows host apps, yet heavy small-Linux-file operations can be slower; watchers/permissions differ. |
+| `C:\Users\...\project` from PowerShell | Windows path mapped by Docker Desktop when bound into Linux containers. | Fits Windows workflows; verify performance and file sharing. |
 
-Không có khẳng định “mọi project trên WSL đều luôn nhanh hơn”: kết quả phụ thuộc Docker Desktop version, backend, loại file, antivirus, cấu hình resource, filesystem và khối lượng thao tác. Với ứng dụng Node, Python, PHP hoặc monorepo có rất nhiều file nhỏ, đặt mã nguồn trong filesystem Linux của WSL thường là một thử nghiệm cải thiện đáng làm.
+Do not claim "every WSL project is always faster": results depend on Docker Desktop version, backend, file types, antivirus, resource configuration, filesystem, and operation mix. For Node, Python, PHP, or monorepos with vast numbers of small files, placing source code inside WSL's Linux filesystem is usually a worthwhile performance test.
 
-### 5.4. Case-sensitive và line endings
+### 5.4. Case Sensitivity and Line Endings
 
-Nhiều ứng dụng Linux phân biệt tên file `Config.json` và `config.json`; filesystem Windows mặc định thường không phân biệt chữ hoa/thường theo cách Linux ext4. Nếu team phát triển trên cả Linux và Windows, hãy chuẩn hóa tên file, Git settings và test CI trên Linux.
+Many Linux applications distinguish `Config.json` from `config.json`; default Windows filesystems are typically case-insensitive compared to Linux ext4. If a team develops across both Linux and Windows, standardize filenames, Git settings, and CI testing on Linux.
 
-Ngoài ra, file script dùng **CRLF** có thể tạo lỗi như `/bin/sh^M: bad interpreter` hoặc `not found` khi chạy trong Linux container. Đây là vấn đề **nội dung file/line ending**, không tự chứng minh bind mount hỏng. Chuẩn hóa script sang LF và kiểm tra executable bit/shebang phù hợp.
+In addition, scripts saved with **CRLF** can produce errors such as `/bin/sh^M: bad interpreter` or `not found` when run inside a Linux container. This is a **file content / line-ending** issue, not evidence of a broken bind mount. Normalize scripts to LF and verify executable bits and shebangs.
 
-## 6. Cẩn thận khi dùng Docker context từ xa
+## 6. Caution When Using a Remote Docker Context
 
-Ví dụ Docker CLI trên laptop đang dùng remote context:
+Suppose the Docker CLI on a laptop is using a remote context:
 
 ~~~bash
 docker context show
@@ -198,53 +198,53 @@ docker context ls
 docker info --format 'Engine={{.Name}} OSType={{.OSType}}'
 ~~~
 
-Nếu context trỏ tới Docker Engine ở server khác, `--mount type=bind,source=/home/me/project,target=/workspace` được daemon xử lý theo filesystem **của server**, không phải tự chia sẻ thư mục cùng tên ở laptop. Tên đường dẫn có thể giống nhau nhưng đó là hai hệ thống khác nhau.
+If the context points to a Docker Engine on another server, `--mount type=bind,source=/home/me/project,target=/workspace` is resolved by the daemon against **the server's** filesystem, rather than automatically sharing an identically named laptop directory. The path strings might look identical, yet they are two distinct systems.
 
-Docker Desktop hỗ trợ chia sẻ file **từ host local vào VM local** qua cơ chế Desktop, chứ **không biến một remote Docker Engine tùy ý thành điểm mount tự động cho filesystem laptop**.
+Docker Desktop supports file sharing **from the local host into the local VM** through Desktop's mechanisms; it **does not turn an arbitrary remote Docker Engine into an automatic mount point for your laptop's filesystem**.
 
-Trước khi sửa lỗi “container không thấy file”, xác nhận:
+Before troubleshooting "container cannot see files," confirm:
 
-1. Docker CLI đang trỏ vào đúng Engine?
-2. Engine nằm trên Desktop local hay host từ xa?
-3. Source path thực sự tồn tại **ở nơi daemon cần truy cập**?
-4. Path có nằm trong vùng Desktop được phép chia sẻ không?
+1. Is the Docker CLI pointing to the right Engine?
+2. Is the Engine on local Desktop or a remote host?
+3. Does the source path actually exist **where the daemon needs to reach it**?
+4. Is the path within Desktop's allowed sharing scope?
 
-## 7. `--mount` và `-v` khác nhau khi đường dẫn nguồn không tồn tại
+## 7. `--mount` and `-v` Differ When the Source Path Does Not Exist
 
-Hai cú pháp hay dùng:
+Two common syntaxes:
 
 ~~~bash
-# Cú pháp tường minh
+# Explicit syntax
 docker run --rm \
   --mount "type=bind,source=$(pwd)/desktop-mount-lab,target=/workspace" \
   alpine:3.21 ls /workspace
 
-# Cú pháp ngắn
+# Short syntax
 docker run --rm \
   -v "$(pwd)/desktop-mount-lab:/workspace" \
   alpine:3.21 ls /workspace
 ~~~
 
-**Khác biệt quan trọng:** Khi source là **bind mount**:
+**Key difference:** When the source is a **bind mount**:
 
-- Với `--mount type=bind`, Docker thường **báo lỗi** nếu source path không tồn tại.
-- Với `-v /path/on/host:/path/in/container`, Docker có thể **tự tạo source path dưới dạng directory** nếu chưa tồn tại.
+- With `--mount type=bind`, Docker usually **fails with an error** if the source path does not exist.
+- With `-v /path/on/host:/path/in/container`, Docker can **auto-create the source path as a directory** if it does not exist yet.
 
-Ví dụ gõ sai `src` thành `scr` có thể khiến `-v` tạo thư mục rỗng, làm ứng dụng container thấy thiếu source dù mount “thành công”.
+For example, mistyping `src` as `scr` can cause `-v` to create an empty directory, making the container app see missing source files even though the mount "succeeded."
 
 ~~~text
 project/
-├── src/           # source thật
-└── scr/           # có thể bị tạo ngoài ý muốn do gõ sai -v
+├── src/           # actual source
+└── scr/           # can be created accidentally by a mistyped -v
 ~~~
 
-Với dữ liệu hoặc cấu hình quan trọng, ưu tiên `--mount` và kiểm tra sự tồn tại của source trước khi chạy. Trong Docker Compose, thuộc tính `bind.create_host_path: false` có thể giúp tránh âm thầm tạo đường dẫn nguồn mới trong cấu hình hỗ trợ.
+For important data or configuration, prefer `--mount` and check source existence before running. In Docker Compose, `bind.create_host_path: false` helps avoid silently creating new source paths in supporting configurations.
 
-**Không nhầm `-v NAME:/data` với bind mount:** Nếu `NAME` không phải đường dẫn host mà là tên hợp lệ của Docker volume, Docker dùng **named volume**. Đường dẫn có ký tự `:` trên Windows càng khiến cú pháp ngắn dễ gây rối; dùng `--mount` tường minh giúp tránh đoán.
+**Do not confuse `-v NAME:/data` with a bind mount:** If `NAME` is not a host path and is a valid Docker volume name, Docker uses a **named volume**. Paths containing `:` on Windows make short syntax even easier to misparse; using explicit `--mount` avoids guesswork.
 
-## 8. Đường dẫn Compose được giải theo project/config, không theo WORKDIR container
+## 8. Compose Paths Resolve by Project/Config, Not by Container `WORKDIR`
 
-Ví dụ dự án:
+Example project:
 
 ~~~text
 desktop-project/
@@ -254,7 +254,7 @@ desktop-project/
 └── logs/
 ~~~
 
-Một Compose file:
+A Compose file:
 
 ~~~yaml
 services:
@@ -271,9 +271,9 @@ services:
           create_host_path: false
 ~~~
 
-Ở đây `./src` là **đường dẫn tương đối phía host theo các quy tắc Compose project/config**, không phải `/workspace/src` trong container. Khi dùng nhiều `-f`, `--project-directory` hoặc Compose file đặt ở vị trí khác, cần kiểm tra cách Compose xác định base path; thông thường đường dẫn tương đối được giải theo thư mục chứa Compose file gốc hoặc project directory được cấu hình.
+Here `./src` is a **host-side relative path per Compose project/config rules**, not `/workspace/src` inside the container. When using multiple `-f` flags, `--project-directory`, or Compose files in other directories, verify how Compose determines the base path; normally relative paths resolve against the root Compose file's directory or configured project directory.
 
-Để xác minh cấu hình đã được resolve:
+To verify the resolved configuration:
 
 ~~~bash
 docker compose config
@@ -282,13 +282,13 @@ docker compose exec dev ls -la /workspace/src
 docker compose down
 ~~~
 
-Các lệnh chỉ phù hợp nếu bạn đã tạo đúng thư mục `src/` và Compose file như trên. `docker compose config` cho phép xem cấu hình sau nội suy và chuẩn hóa, nhưng **không chứng minh file sharing, quyền hoặc nội dung dữ liệu đã hoạt động**; vẫn cần thử container thực tế.
+These commands apply only if you already created `src/` and the Compose file as above. `docker compose config` shows configuration after interpolation and normalization, yet **does not prove file sharing, permissions, or data contents work**; you still must test with an actual container.
 
-## 9. Quyền file trên macOS/Windows không luôn khớp với Linux UID/GID
+## 9. File Permissions on macOS/Windows Do Not Always Match Linux UID/GID
 
-Linux container dùng UID/GID, mode bits và các cơ chế bảo mật kernel. Host macOS dùng quyền POSIX cùng các cơ chế ACL/chính sách riêng; Windows dùng ACL/NTFS và cách ánh xạ danh tính khác. Docker Desktop đứng giữa hai môi trường khi bind mount file host vào Linux container.
+Linux containers use UID/GID, mode bits, and kernel security mechanisms. macOS hosts use POSIX permissions alongside their own ACLs/policies; Windows uses NTFS/ACLs and a different identity model. Docker Desktop sits between the two environments when bind-mounting host files into Linux containers.
 
-Ví dụ xem danh tính và quyền từ container:
+Example viewing identity and permissions from inside a container:
 
 ~~~bash
 docker run --rm \
@@ -296,20 +296,20 @@ docker run --rm \
   alpine:3.21 sh -c 'id; ls -ld /workspace; ls -l /workspace'
 ~~~
 
-Kết quả của `id` và `ls -l` cho biết cách **container Linux đang nhìn nhận** owner/group/mode. Nó không nhất thiết bằng cách Windows Explorer hay macOS Finder biểu diễn quyền đối với chính file đó.
+The output of `id` and `ls -l` shows how the **Linux container perceives** owner/group/mode. It does not necessarily match how Windows Explorer or macOS Finder displays permissions on that same file.
 
-### 9.1. Vì sao `chmod` hoặc `chown` có thể bất ngờ?
+### 9.1. Why `chmod` or `chown` Can Be Surprising
 
-Trên một bind mount từ Windows NTFS/macOS qua Desktop, việc đổi UID/GID và permission từ container có thể bị giới hạn, mô phỏng hoặc phụ thuộc backend/file sharing. Không nên giả định:
+On a bind mount from Windows NTFS or macOS via Desktop, changing UID/GID and permissions from inside the container can be restricted, emulated, or dependent on backend/file sharing. Do not assume:
 
-- `chown -R 1000:1000 /workspace` trong container luôn thay đổi owner trên host theo cách Linux native.
-- Một tài khoản Windows có cùng số UID với container Linux.
-- `chmod 777` là cách an toàn để giải quyết mọi lỗi.
-- Root trong container được phép ghi bất kỳ file nào ngoài phạm vi quyền host và cơ chế chia sẻ.
+- `chown -R 1000:1000 /workspace` inside a container always changes host ownership the way native Linux does.
+- A Windows account shares the same numeric UID as a Linux container.
+- `chmod 777` is a safe fix for any error.
+- Root inside a container is allowed to write any file beyond host permissions and sharing constraints.
 
-Trước khi sửa quyền, hãy xem **host ACL**, quyền chia sẻ Desktop, mount mode, user của container và tính chất filesystem.
+Before changing permissions, check **host ACLs**, Desktop sharing permissions, mount mode, container user, and filesystem characteristics.
 
-### 9.2. Dùng read-only mount khi chỉ cần đọc
+### 9.2. Use Read-Only Mounts When Only Reading Is Needed
 
 ~~~bash
 docker run --rm \
@@ -317,11 +317,11 @@ docker run --rm \
   alpine:3.21 sh -c 'cat /workspace/message.txt; id'
 ~~~
 
-`readonly` làm mount đó không cho phép container ghi qua mount. Đây là một biện pháp giảm tác động, nhất là với file config hoặc tài nguyên chỉ đọc; tuy nhiên nó **không mã hóa dữ liệu** và không thay thế giới hạn quyền đối với mount khác hay Docker daemon.
+`readonly` prevents the container from writing through that mount. This reduces blast radius, especially for config files or read-only assets; however, it **does not encrypt data** and does not replace restricting privileges on other mounts or the Docker daemon.
 
-### 9.3. Container non-root cần quyền gì?
+### 9.3. What Permissions Does a Non-Root Container Need?
 
-Ví dụ:
+Example:
 
 ~~~bash
 docker run --rm \
@@ -330,20 +330,20 @@ docker run --rm \
   alpine:3.21 sh -c 'id; cat /workspace/message.txt'
 ~~~
 
-Lệnh có thể thành công nếu backend chia sẻ file và quyền host cho phép đọc. Nếu báo `Permission denied`, kiểm tra `id`, `ls -ld` từng thành phần đường dẫn, ACL host, Docker Desktop file sharing và cấu hình bảo mật. Đừng chuyển sang `--privileged` hoặc root theo phản xạ.
+The command can succeed if the file-sharing backend and host permissions allow reading. If it reports `Permission denied`, check `id`, `ls -ld` on each path segment, host ACLs, Docker Desktop file sharing, and security configuration. Never switch reflexively to `--privileged` or root.
 
-## 10. Bind mount có thể che file trong image
+## 10. Bind Mounts Can Obscure Files in the Image
 
-Giả sử image đã chứa `/app/config.json` hoặc một thư mục `/app/node_modules`. Khi bind mount một source directory của host vào **chính `/app`**, nội dung có sẵn trong image dưới đường dẫn đó có thể bị **che khuất** bởi nội dung mount.
+Suppose the image already contains `/app/config.json` or an `/app/node_modules` directory. When bind-mounting a host source directory onto **`/app` itself**, pre-existing image content under that path can be **obscured** by the mounted content.
 
 ~~~mermaid
 flowchart LR
-    A["Image chứa /app/node_modules"] --> C["Container filesystem"]
-    B["Host project được bind vào /app"] --> C
-    C --> D["Dưới /app là nội dung host mount<br/>file image cũ bị che tại mountpoint"]
+    A["Image contains /app/node_modules"] --> C["Container filesystem"]
+    B["Host project bound onto /app"] --> C
+    C --> D["Under /app is host mount content<br/>old image files are obscured at mountpoint"]
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~dockerfile
 FROM node:22-alpine
@@ -354,48 +354,48 @@ COPY src/ ./src/
 CMD ["node", "src/server.js"]
 ~~~
 
-Nếu chạy:
+If you run:
 
 ~~~bash
-# Minh họa: source trên host có thể chưa chứa node_modules.
+# Illustrative: host source may not contain node_modules yet.
 docker run --rm -v "$(pwd):/app" node-app:dev
 ~~~
 
-`node_modules` đã được cài trong image có thể không còn nhìn thấy dưới `/app` vì bind mount host che filesystem image tại mountpoint. Đây là một nguyên nhân phổ biến của lỗi “build thành công nhưng chạy dev container báo thiếu dependency”.
+`node_modules` installed in the image may no longer be visible under `/app` because the host bind mount obscures the image filesystem at the mountpoint. This is a common cause of "build succeeded, yet dev container reports missing dependencies."
 
-**Hướng giải quyết:** Mount source vào thư mục phù hợp, đặt dependency/cache ở named volume riêng, hoặc giữ cách chạy image production không phụ thuộc bind source. Với production, ưu tiên artifact được đóng gói trong image và volume/bind mount chỉ cho dữ liệu thực sự cần tách.
+**Remediation:** Mount source into an appropriate directory, place dependencies/caches in a separate named volume, or keep production image runs independent of bind sources. For production, prefer artifacts packaged in the image, using volumes/bind mounts only for data that genuinely must be separated.
 
-## 11. Hiệu năng Docker Desktop: metadata I/O mới là nút thắt thường gặp
+## 11. Docker Desktop Performance: Metadata I/O Is Often the Bottleneck
 
-Đường đi của một thao tác file từ Linux container tới file host trên macOS/Windows có thể đi qua file sharing và lớp ảo hóa; điều này tạo chi phí mà Linux native không có ở cùng mức.
+The path of a file operation from a Linux container to a host file on macOS/Windows may pass through file sharing and virtualization layers, introducing overhead not present at the same level on native Linux.
 
-Những workload dễ thấy khác biệt:
+Workloads where the difference stands out:
 
-- `npm install`/`npm ci`, package manager JavaScript tạo nhiều file nhỏ và thư mục lồng nhau.
-- Python virtualenv/`pip install`, PHP Composer, Ruby gems và các cây dependency lớn.
-- Watcher phát hiện thay đổi file, reload ứng dụng và test framework duyệt toàn bộ source.
-- IDE/indexer và chương trình thực hiện nhiều `stat`/`readdir`.
-- Database ghi fsync/transaction lên thư mục bind từ host, vừa có chi phí vừa cần đánh giá tính đúng đắn của filesystem.
+- `npm install`/`npm ci`, JavaScript package managers creating many small files and nested directories.
+- Python virtualenv/`pip install`, PHP Composer, Ruby gems, and large dependency trees.
+- File-change watchers, app reloaders, and test frameworks scanning the entire source tree.
+- IDEs/indexers and programs performing heavy `stat`/`readdir` calls.
+- Databases issuing fsync/transactions to a host bind directory, incurring both overhead and filesystem semantics concerns.
 
-Ngược lại, đọc tuần tự một file lớn hoặc chạy ứng dụng chỉ dùng file đã đóng gói trong image có thể có profile rất khác.
+By contrast, sequentially reading a single large file or running an app using only files packaged in the image can have a very different profile.
 
-### Nhìn đúng các yếu tố ảnh hưởng
+### Identifying the Influencing Factors
 
-| Yếu tố | Tác động có thể gặp | Cách thử cải thiện |
+| Factor | Potential impact | What to try |
 | --- | --- | --- |
-| Source trên macOS host | Phải qua cơ chế chia sẻ vào Linux VM. | Kiểm tra cấu hình file sharing hiện có; dùng named volume cho dependency/cache. |
-| Source ở `/mnt/c` trên WSL 2 | Thao tác file Linux qua Windows filesystem có thể tốn chi phí. | Thử chuyển project vào filesystem Linux `/home/...` trong WSL distro. |
-| Source trên WSL Linux filesystem | Thường tương thích tốt hơn với Linux metadata operations. | Giữ toolchain/container chạy cùng môi trường WSL và đo workload thực. |
-| Hàng trăm nghìn file `node_modules` trên bind | Metadata I/O dày đặc. | Mount named volume ở `/workspace/node_modules`. |
-| Database ghi liên tục vào host bind | I/O và sync có thể chậm/khác semantics. | Dùng named volume hoặc storage được hỗ trợ, test backup/consistency. |
-| File watcher không nhận sự kiện | File sharing/backend và vị trí source khác Linux native. | Di chuyển source, cập nhật toolchain, thử cấu hình polling có giới hạn. |
-| Antivirus/indexer trên host | Có thể tăng độ trễ file I/O. | Đánh giá cấu hình theo chính sách bảo mật, không tắt bảo vệ tùy tiện. |
+| Source on macOS host | Must traverse sharing layer into Linux VM. | Check current file-sharing settings; use named volumes for dependencies/caches. |
+| Source under `/mnt/c` on WSL 2 | Linux file operations over the Windows filesystem can be costly. | Try moving the project to the Linux `/home/...` filesystem in the WSL distro. |
+| Source on WSL Linux filesystem | Generally better aligned with Linux metadata operations. | Keep toolchain/containers running in the same WSL environment and measure real workload. |
+| Hundreds of thousands of `node_modules` files on bind | Heavy metadata I/O. | Mount a named volume at `/workspace/node_modules`. |
+| Database continuously writing to host bind | I/O and sync can be slow or have different semantics. | Use a named volume or supported storage; test backups/consistency. |
+| File watcher misses events | Sharing/backend and source location differ from native Linux. | Move source, update toolchain, test bounded polling settings. |
+| Host antivirus/indexer | Can increase file I/O latency. | Review configuration per security policy; do not disable protections carelessly. |
 
-**Không có thứ hạng tuyệt đối** như “tmpfs luôn nhanh hơn volume” hay “VirtioFS luôn có cùng tốc độ”. Cần đo trên máy, phiên bản Desktop, backend, kiểu thao tác và resource limit thực tế.
+**There is no absolute ranking** such as "tmpfs is always faster than volumes" or "VirtioFS always has the same speed." Measure on your real machine, Desktop version, backend, operation mix, and resource limits.
 
-## 12. Đặt dependency vào named volume để giảm chi phí file sharing
+## 12. Putting Dependencies in a Named Volume to Reduce File-Sharing Overhead
 
-Ví dụ Compose phục vụ development với Node.js:
+Example Compose configuration for Node.js development:
 
 ~~~yaml
 services:
@@ -404,11 +404,11 @@ services:
     working_dir: /workspace
     command: ["sh", "-c", "sleep 3600"]
     volumes:
-      # Project host để IDE sửa source và container đọc thay đổi.
+      # Host project so IDE edits source and container reads changes.
       - type: bind
         source: .
         target: /workspace
-      # node_modules do Docker quản lý, tránh đặt hàng nghìn file trên host bind.
+      # Docker-managed node_modules, avoiding thousands of files on the host bind.
       - type: volume
         source: dependencies
         target: /workspace/node_modules
@@ -419,7 +419,7 @@ volumes:
   dependencies:
 ~~~
 
-Lưu cấu hình thành `compose.yaml` ở root một dự án Node hợp lệ và chạy trên Engine **lab**:
+Save as `compose.yaml` at the root of a valid Node project and run on a **lab** Engine:
 
 ~~~bash
 docker compose config
@@ -428,48 +428,48 @@ docker compose exec dev sh -c 'node --version; ls -ld /workspace /workspace/node
 docker compose down
 ~~~
 
-Lệnh trên kiểm tra mount và runtime cơ bản, không tự cài dependency. Với một dự án có `package-lock.json`, bạn có thể vào container để chạy `npm ci` khi đã xác minh quyền ghi:
+These commands check basic mounts and runtime without installing dependencies automatically. For a project with `package-lock.json`, you can enter the container to run `npm ci` once write permissions are verified:
 
 ~~~bash
 docker compose run --rm dev npm ci
 ~~~
 
-Khi thực hiện, npm có thể ghi vào named volume được gắn tại `/workspace/node_modules`. **Compose `down` mặc định không xóa named volume**; nếu muốn dọn, cần thao tác có chủ đích và xác minh dữ liệu trước.
+When executed, npm writes into the named volume mounted at `/workspace/node_modules`. **Compose `down` does not delete named volumes by default**; if you want to clean them up, do so deliberately after verifying data.
 
-### Ưu và nhược điểm
+### Trade-offs
 
-**Ưu:** Giảm số file dependency phải đồng bộ trực tiếp qua host filesystem, tránh xung đột `node_modules` giữa Windows/macOS và Linux container, có thể cải thiện thao tác metadata dày đặc.
+**Pros:** Reduces the number of dependency files synced directly through the host filesystem, avoids `node_modules` conflicts between Windows/macOS and Linux containers, and can improve heavy metadata operations.
 
-**Nhược:** IDE/tool chạy trên host không tự nhìn thấy nội dung volume như thư mục project thường; phải thực hiện một phần toolchain trong container. Nếu UID/GID, lockfile hoặc nền tảng thay đổi, volume dependency có thể cần tái cài theo quy trình.
+**Cons:** IDEs and tools running on the host cannot directly see the volume's contents like a regular project directory; some toolchain commands must run inside the container. If UID/GID, lockfile, or platform changes, the dependency volume may need reinstalling per workflow.
 
-Vì vậy đây là một **lựa chọn workflow development**, không phải cấu hình bắt buộc cho mọi repo.
+Therefore, this is a **development workflow choice**, not a mandatory setup for every repository.
 
-## 13. tmpfs là gì và nó nằm ở đâu trên Docker Desktop?
+## 13. What Is `tmpfs` and Where Does It Live on Docker Desktop?
 
-**tmpfs** là filesystem tạm do kernel Linux quản lý, chủ yếu sử dụng bộ nhớ. Với Docker Desktop chạy Linux containers, tmpfs tồn tại **bên trong môi trường Linux VM/kernel của Engine**, không phải một thư mục macOS hay Windows host được share.
+**tmpfs** is a temporary filesystem managed by the Linux kernel, primarily using memory. With Docker Desktop running Linux containers, tmpfs lives **inside the Engine's Linux VM/kernel environment**, not in a shared macOS or Windows host directory.
 
 ~~~mermaid
 flowchart TB
     A["Docker Desktop Linux VM/WSL backend"] --> B["Linux kernel"]
     B --> C["Container A<br/>tmpfs /run/scratch"]
     B --> D["Container B<br/>tmpfs /run/scratch"]
-    C -. "Không dùng chung dữ liệu chỉ nhờ trùng target path" .- D
-    C --> E["Container A bị gỡ<br/>tmpfs mount biến mất"]
+    C -. "Do not share data merely by matching target path" .- D
+    C --> E["Container A removed<br/>tmpfs mount vanishes"]
 ~~~
 
-Đặc điểm:
+Characteristics:
 
-- Dữ liệu tmpfs không được đóng gói trong image layer.
-- Tmpfs không phải named volume; không thể gắn lại bằng tên để đọc dữ liệu container trước.
-- Dữ liệu thường mất khi container dừng/xóa hoặc mount không còn tồn tại; không dùng cho dữ liệu quan trọng cần bền vững.
-- Việc dùng RAM có thể tác động bộ nhớ Linux VM, cgroup limit, khả năng OOM và workload khác.
-- **Không nên nói “tmpfs chắc chắn không bao giờ chạm đĩa”**: tùy chính sách kernel, swap và hạ tầng, các trang bộ nhớ có thể bị swap. Với secret có yêu cầu cao, phải xét cả chính sách swap, memory dump, quyền và vòng đời của credential.
+- Tmpfs data is not packaged into image layers.
+- Tmpfs is not a named volume; it cannot be reattached by name to read a previous container's data.
+- Data normally disappears when the container stops/is removed or the mount ends; do not use it for important data requiring persistence.
+- RAM usage can impact the Linux VM's memory, cgroup limits, OOM behavior, and other workloads.
+- **Do not say "tmpfs is guaranteed never to touch disk"**: depending on kernel policy, swap, and infrastructure, memory pages can be swapped out. For high-sensitivity secrets, evaluate swap policies, memory dumps, permissions, and credential lifecycles.
 
-Trên **Windows containers**, Docker tmpfs mount không được hỗ trợ theo cách dành cho Linux containers. Bài học chỉ áp dụng cho **Linux container backend** của Docker Desktop.
+On **Windows containers**, Docker tmpfs mounts are not supported the way they are for Linux containers. This lesson applies strictly to Docker Desktop's **Linux container backend**.
 
-## 14. Tạo tmpfs có giới hạn kích thước và quyền
+## 14. Creating `tmpfs` with Size and Permission Limits
 
-Cú pháp phổ biến:
+Common syntax:
 
 ~~~bash
 docker run --rm \
@@ -477,9 +477,9 @@ docker run --rm \
   alpine:3.21 sh -c 'echo temporary > /run/scratch/info.txt; cat /run/scratch/info.txt'
 ~~~
 
-`16777216` byte là 16 MiB. Giới hạn này là trần theo cách filesystem xử lý; không tự dành sẵn toàn bộ lượng RAM tại thời điểm container khởi chạy.
+`16777216` bytes is 16 MiB. This limit caps how large the filesystem can grow; it does not pre-allocate that entire amount of RAM at container startup.
 
-Một dạng khác:
+Alternative form:
 
 ~~~bash
 docker run --rm \
@@ -487,48 +487,48 @@ docker run --rm \
   alpine:3.21 sh -c 'ls -ld /run/scratch'
 ~~~
 
-Các cờ `--tmpfs` và `--mount type=tmpfs` có cách khai báo options khác nhau tùy phiên bản Docker CLI/Engine; nên kiểm tra tài liệu phiên bản hiện tại khi cần thêm `mode`, `uid` hoặc `gid`. Không áp dụng ý nghĩa của `readonly` đối với bind mount một cách máy móc sang tất cả option của tmpfs.
+The `--tmpfs` and `--mount type=tmpfs` flags accept slightly different option syntax depending on Docker CLI/Engine version; consult docs for your version when specifying `mode`, `uid`, or `gid`. Do not mechanically transfer `readonly` semantics from bind mounts to every tmpfs option.
 
-### Khi nào dùng tmpfs?
+### When to Use `tmpfs`
 
-Ví dụ phù hợp:
+Suitable cases:
 
-- Dữ liệu trung gian để xử lý request, không cần sau khi container kết thúc.
-- Tệp tạm khi root filesystem được chạy ở chế độ read-only.
-- Vùng làm việc có yêu cầu hạn chế ghi xuống storage bền vững, nếu đã đánh giá rủi ro swap.
+- Intermediate data for request processing, unneeded after the container finishes.
+- Temporary files when running with a read-only root filesystem.
+- A working area intended to reduce persistent storage writes, once swap risks have been evaluated.
 
-Ví dụ **không phù hợp**:
+**Unsuitable** cases:
 
-- Database data directory cần recovery sau crash/redeploy.
-- File upload mà người dùng cần tải lại ngày mai.
-- Cache build cần tái sử dụng qua nhiều lần tạo container.
-- Nơi duy nhất lưu private key dài hạn không có cơ chế phục hồi/kiểm soát.
+- Database data directories requiring recovery after crash/redeploy.
+- User uploads that must still be downloadable tomorrow.
+- Build caches meant to be reused across multiple container runs.
+- Sole storage for long-lived private keys lacking recovery or controls.
 
-### Kết hợp rootfs read-only và tmpfs
+### Combining a Read-Only Rootfs with `tmpfs`
 
 ~~~bash
-# Chỉ minh họa chính sách cho ứng dụng có thể chạy read-only rootfs.
+# Illustrates policy for apps capable of running with a read-only rootfs.
 docker run --rm --read-only \
   --mount type=tmpfs,target=/tmp,tmpfs-size=16777216 \
   alpine:3.21 sh -c 'printf "ok\n" > /tmp/probe; cat /tmp/probe'
 ~~~
 
-`--read-only` khiến root filesystem của container read-only, nhưng mount tmpfs riêng tại `/tmp` vẫn có thể ghi theo quyền. Đây là một phần của hardening; không tự thay thế việc giới hạn capabilities, network, user và tài nguyên.
+`--read-only` makes the container's root filesystem read-only, while the separate tmpfs mount at `/tmp` remains writable per permissions. This is one piece of hardening; it does not replace restricting capabilities, network, users, and resources.
 
-## 15. Lab A: kiểm chứng bind mount trên Linux/macOS hoặc WSL shell
+## 15. Lab A: Verifying Bind Mounts on Linux/macOS or a WSL Shell
 
-Lab này không cần build Dockerfile. Chỉ sử dụng image `alpine:3.21` và thư mục host do bạn tạo.
+This lab requires no Dockerfile build. It uses only `alpine:3.21` and a host directory you create.
 
-**Preflight:** Docker Engine Linux containers đang chạy, Docker context trỏ tới **Desktop/Engine local đã được phép**, thư mục project là thư mục dành riêng cho lab, và bạn không chạy lệnh trên thư mục chứa dữ liệu production.
+**Preflight:** Docker Engine Linux containers are running, Docker context points to an **authorized local Desktop/Engine**, the project directory is dedicated to the lab, and you are not running commands against a directory containing production data.
 
-### Bước 1 — Tạo source ở host
+### Step 1 — Create the Host Source
 
 ~~~bash
 mkdir -p desktop-mount-lab
 printf 'created-on-host\n' > desktop-mount-lab/message.txt
 ~~~
 
-### Bước 2 — Container đọc source
+### Step 2 — Container Reads the Source
 
 ~~~bash
 docker run --rm \
@@ -536,13 +536,13 @@ docker run --rm \
   alpine:3.21 cat /workspace/message.txt
 ~~~
 
-Kết quả mong đợi:
+Expected output:
 
 ~~~text
 created-on-host
 ~~~
 
-### Bước 3 — Cho container thêm một dòng, kiểm tra từ host
+### Step 3 — Have the Container Append a Line and Check from the Host
 
 ~~~bash
 docker run --rm \
@@ -552,16 +552,16 @@ docker run --rm \
 cat desktop-mount-lab/message.txt
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 created-on-host
 written-from-container
 ~~~
 
-Đây là **dữ liệu host thật**, không nằm trong writable layer của container. Container đã bị xóa bằng `--rm` nhưng nội dung file host vẫn tồn tại.
+This is **real host data**, not inside the container's writable layer. The container was removed by `--rm`, yet the host file contents remain.
 
-### Bước 4 — Quan sát metadata mount
+### Step 4 — Inspect Mount Metadata
 
 ~~~bash
 docker run -d --name desktop007-inspect \
@@ -574,47 +574,47 @@ docker stop desktop007-inspect
 docker rm desktop007-inspect
 ~~~
 
-Trong `.Mounts`, tìm `Type=bind`, `Destination=/workspace` và `RW=false`. `Source` là đường dẫn mà daemon/Desktop biểu diễn cho mount; có thể khác chuỗi path của shell host do lớp ánh xạ.
+In `.Mounts`, find `Type=bind`, `Destination=/workspace`, and `RW=false`. `Source` is the path represented by the daemon/Desktop for the mount; it may differ from the host shell's path string because of the mapping layer.
 
-### Bước 5 — Dọn dữ liệu tạo bởi lab
+### Step 5 — Clean Up Lab-Created Data
 
-Bạn có thể giữ thư mục `desktop-mount-lab` để thực hành thêm. Nếu muốn xóa, chỉ xóa **đúng thư mục do mình tạo** sau khi kiểm tra nội dung trên host. Không dùng câu lệnh xóa đệ quy từ trong container khi source bind tới thư mục lớn của máy.
+You can keep `desktop-mount-lab` for further practice. If you want to remove it, delete **only the exact directory you created** after checking host contents. Do not run recursive delete commands from inside a container when the source binds to a broad host directory.
 
-## 16. Lab B: tương đương trên Windows PowerShell
+## 16. Lab B: Equivalent on Windows PowerShell
 
-Sử dụng **Windows Docker Desktop ở Linux containers mode** và thư mục PowerShell local đã được Desktop cho phép chia sẻ.
+Use **Windows Docker Desktop in Linux containers mode** and a local PowerShell directory permitted for sharing by Desktop.
 
 ~~~powershell
-# Chuẩn bị source Windows host
+# Prepare Windows host source
 $src = Join-Path (Get-Location).Path 'desktop-mount-lab'
 New-Item -ItemType Directory -Path $src -Force | Out-Null
 Set-Content -LiteralPath (Join-Path $src 'message.txt') -Value 'created-on-windows-host' -Encoding Ascii
 
-# Read-only bind: container chỉ đọc file host
+# Read-only bind: container reads host file only
 docker run --rm --mount "type=bind,source=$src,target=/workspace,readonly" alpine:3.21 cat /workspace/message.txt
 
-# Writable bind: container thêm dòng, host nhìn thấy thay đổi
+# Writable bind: container appends a line, host sees the change
 docker run --rm --mount "type=bind,source=$src,target=/workspace" alpine:3.21 sh -c 'echo written-from-linux-container >> /workspace/message.txt'
 Get-Content -LiteralPath (Join-Path $src 'message.txt')
 ~~~
 
-Nếu path `$src` chứa dấu phẩy hoặc ký tự đặc biệt ảnh hưởng parser của `--mount`, hoặc thuộc một ổ đĩa không được Desktop chia sẻ, hãy thử một thư mục test đơn giản trong vùng được hỗ trợ và kiểm tra `docker info`/cấu hình Desktop. Không mặc định mọi đường dẫn UNC, ổ mạng hoặc ổ gắn ngoài đều được ánh xạ như thư mục người dùng.
+If `$src` contains commas or special characters affecting the `--mount` parser, or resides on a drive not shared by Desktop, try a simple test directory in a supported area and check `docker info`/Desktop settings. Do not assume UNC paths, network shares, or external drives are mapped automatically the same way user directories are.
 
-**Đừng dùng lệnh Bash `$(pwd)` và cú pháp PowerShell `Join-Path` lẫn nhau**. Chúng phục vụ các shell khác nhau, trong khi **đích trong Linux container vẫn là `/workspace`** ở cả hai ví dụ.
+**Do not mix Bash `$(pwd)` commands with PowerShell `Join-Path` syntax.** They serve different shells, whereas **the target inside the Linux container remains `/workspace`** in both examples.
 
-## 17. Lab C: chứng minh tmpfs không giữ dữ liệu sau khi container biến mất
+## 17. Lab C: Proving `tmpfs` Does Not Retain Data After Container Removal
 
-Lab dùng một container chạy nền để bạn có thể `exec` vào xem file, sau đó xóa container và tạo một tmpfs mới ở cùng đích.
+This lab runs a background container so you can `exec` in to inspect the file, then removes the container and creates a new tmpfs at the same target.
 
-### Bước 1 — Xác minh tên container chưa được sử dụng
+### Step 1 — Verify the Container Name Is Not Already In Use
 
 ~~~bash
 docker ps -a --filter name=desktop007-tmpfs
 ~~~
 
-Nếu tên đã được sử dụng bởi workload khác, hãy chọn tên riêng, **không xóa container của người khác**.
+If the name is already taken by another workload, pick a unique name; **do not delete someone else's container**.
 
-### Bước 2 — Tạo container có tmpfs 16 MiB
+### Step 2 — Create a Container with a 16 MiB `tmpfs`
 
 ~~~bash
 docker run -d --name desktop007-tmpfs \
@@ -623,16 +623,16 @@ docker run -d --name desktop007-tmpfs \
   sh -c 'printf "one-container-only\n" > /run/scratch/state.txt; sleep 3600'
 ~~~
 
-Quan sát:
+Inspect:
 
 ~~~bash
 docker exec desktop007-tmpfs cat /run/scratch/state.txt
 docker inspect --format '{{json .Mounts}}' desktop007-tmpfs
 ~~~
 
-Trong `.Mounts`, `Type` là `tmpfs` và `Destination` là `/run/scratch`. Không có tên volume ổn định để gắn lại.
+In `.Mounts`, `Type` is `tmpfs` and `Destination` is `/run/scratch`. There is no persistent volume name to reattach.
 
-### Bước 3 — Xóa container rồi tạo tmpfs khác
+### Step 3 — Remove the Container and Create Another `tmpfs`
 
 ~~~bash
 docker stop desktop007-tmpfs
@@ -644,47 +644,47 @@ docker run --rm \
   sh -c 'if [ -e /run/scratch/state.txt ]; then echo unexpected-existing-file; else echo fresh-empty-tmpfs; fi'
 ~~~
 
-Kết quả mong đợi:
+Expected output:
 
 ~~~text
 fresh-empty-tmpfs
 ~~~
 
-Dữ liệu từ container cũ không được kế thừa. **Đây là hành vi đúng của tmpfs**, không phải lỗi Docker Desktop hay lỗi permission.
+Data from the previous container is not inherited. **This is the expected behavior of tmpfs**, not a Docker Desktop bug or permission error.
 
-### Bước 4 — Đối chiếu với bind mount
+### Step 4 — Contrast with Bind Mounts
 
-Trong Lab A/B, dữ liệu ghi từ container vẫn còn ở file host khi container biến mất. Trong Lab C, dữ liệu chỉ nằm trong tmpfs của container cũ, và tmpfs mới không chứa file đó.
+In Labs A/B, data written from the container remained in the host file after the container vanished. In Lab C, the data lived only inside the old container's tmpfs, and the new tmpfs does not contain that file.
 
-Sự khác biệt này là lý do không nên dùng tmpfs thay volume khi xây dựng database hoặc ứng dụng cần persistence.
+This difference is why you should not use tmpfs in place of volumes when building databases or apps requiring persistence.
 
-## 18. Phương pháp đo hiệu năng có bằng chứng
+## 18. Evidence-Based Performance Measurement
 
-Để quyết định nên đặt một directory ở bind mount hay named volume, cần đo **cùng workload**, cùng container image và đúng Docker Engine. Không nên chỉ dựa trên một số “x lần nhanh hơn” từ hệ thống khác.
+To decide whether a directory belongs on a bind mount or a named volume, measure **the same workload**, the same container image, and the right Docker Engine. Do not rely solely on an "X times faster" claim from another system.
 
-### Bảng thí nghiệm gợi ý
+### Suggested Experiment Matrix
 
-| Điều kiện | Thử nghiệm | Điều cần ghi nhận |
+| Condition | Test | What to record |
 | --- | --- | --- |
-| Linux source trên WSL `/home` | Duyệt/tạo nhiều file nhỏ trong container với bind source. | Thời gian, CPU, RAM, số file và khả năng watcher. |
-| Source trên Windows `/mnt/c` | Chạy y hệt workload. | Chênh lệch so với filesystem Linux, tác động host I/O. |
-| Named volume | Chạy thao tác file tương đương trên volume Docker-managed. | Chi phí metadata trong Linux VM, vòng đời dữ liệu. |
-| tmpfs | Chạy thao tác tạm nhỏ trong giới hạn RAM. | Tốc độ và mức tăng memory/cgroup usage. |
-| Image layer / container writable layer | Đọc hoặc ghi trong container không bind host. | Mốc tham khảo, lưu ý cơ chế overlay và cache kernel. |
+| Linux source on WSL `/home` | Scan/create many small files inside container with bind source. | Duration, CPU, RAM, file count, and watcher responsiveness. |
+| Source on Windows `/mnt/c` | Run identical workload. | Delta vs. Linux filesystem, host I/O impact. |
+| Named volume | Run equivalent file operations on Docker-managed volume. | Metadata cost inside Linux VM, data lifecycle. |
+| tmpfs | Run small temporary operations within RAM limits. | Speed and memory/cgroup usage increase. |
+| Image layer / container writable layer | Read or write inside container without host bind. | Baseline reference; note overlay mechanics and kernel cache. |
 
-### Ví dụ nhỏ để quan sát chi phí thao tác file
+### Small Example to Observe File Operation Cost
 
-Với thư mục `desktop-mount-lab` của lab còn tồn tại:
+With the lab's `desktop-mount-lab` directory still present:
 
 ~~~bash
-# Tạo đúng 200 file nhỏ trong thư mục lab, không dùng trên project thật.
+# Creates exactly 200 small files in the lab directory; do not use on a real project.
 time docker run --rm \
   --mount "type=bind,source=$(pwd)/desktop-mount-lab,target=/work" \
   alpine:3.21 \
   sh -c 'i=0; while [ "$i" -lt 200 ]; do : > "/work/perf-$i.txt"; i=$((i+1)); done'
 ~~~
 
-Thí nghiệm so sánh với named volume:
+Comparison experiment with a named volume:
 
 ~~~bash
 docker volume create desktop007-perf
@@ -694,106 +694,106 @@ time docker run --rm \
   sh -c 'i=0; while [ "$i" -lt 200 ]; do : > "/work/perf-$i.txt"; i=$((i+1)); done'
 ~~~
 
-Sau khi xác minh volume chỉ chứa dữ liệu lab và không còn container dùng, có thể xóa:
+Once you confirm the volume holds only lab data and no containers use it, you can remove it:
 
 ~~~bash
 docker volume rm desktop007-perf
 ~~~
 
-**Lưu ý phương pháp:** `time docker run` bao gồm startup container và có thể chịu ảnh hưởng cache kernel; phép thử 200 file quá nhỏ để đại diện cho mọi workload. Nên lặp lại nhiều lần, thử số file phù hợp, đo thêm riêng operations bằng công cụ profiling và không chạy benchmark gây tải lớn trên Docker Engine đang có workload quan trọng.
+**Methodology note:** `time docker run` includes container startup and can be affected by kernel caching; a 200-file test is too small to represent all workloads. Repeat multiple runs, test suitable file counts, profile operations separately, and avoid running heavy benchmarks on a Docker Engine hosting critical workloads.
 
-Trên PowerShell, thay phép đo `time` bằng `Measure-Command` cho một script block phù hợp; không tự sao chép cú pháp Bash vào PowerShell. Không kết luận cách tối ưu chỉ từ một lần chạy.
+In PowerShell, replace `time` with `Measure-Command` around a suitable script block; do not copy Bash syntax verbatim into PowerShell. Never draw optimization conclusions from a single run.
 
-### Giám sát tài nguyên
+### Resource Monitoring
 
 ~~~bash
 docker stats
 docker system df
 ~~~
 
-`docker stats` giúp quan sát tài nguyên container, nhưng kết quả memory/CPU/I/O không trực tiếp đo riêng latency của lớp file sharing. Trên Docker Desktop, xem thêm giới hạn RAM/CPU của VM, tình trạng host và các chỉ số workload. Không lấy `docker system df` làm phép đo trực tiếp độ trễ bind mount.
+`docker stats` helps observe container resources, yet memory/CPU/I/O metrics do not directly isolate file-sharing layer latency. On Docker Desktop, also inspect VM RAM/CPU limits, host load, and workload metrics. Do not treat `docker system df` as a direct measurement of bind mount latency.
 
-## 19. File watcher và tính nhất quán khi chỉnh sửa bằng IDE
+## 19. File Watchers and Consistency When Editing in an IDE
 
-Trong môi trường phát triển, bạn thường sửa file trên host bằng IDE và mong ứng dụng Linux trong container tự reload. Việc cập nhật nội dung file và việc nhận **file change events** là hai câu hỏi khác nhau:
+In development, you edit files on the host in an IDE and expect the Linux app inside the container to reload automatically. Whether updated file contents appear and whether **file-change events** are delivered are two separate questions:
 
-1. **File content mới có xuất hiện trong container không?** Có thể kiểm tra bằng `cat` hoặc checksum tại cả host và container.
-2. **Watcher đã nhận event chưa?** Phụ thuộc filesystem, backend file sharing và công cụ theo dõi.
+1. **Does the new file content appear inside the container?** You can verify with `cat` or checksums on both host and container.
+2. **Did the watcher receive the event?** Depends on filesystem, file-sharing backend, and watching tool.
 
-Ví dụ khi một watcher không phản ứng:
+Example when a watcher fails to react:
 
 ~~~bash
-# Giả sử container dev của bạn đang chạy và có /workspace/src
-docker exec TEN_CONTAINER sh -c 'ls -l /workspace/src; date'
+# Suppose your dev container is running and has /workspace/src
+docker exec CONTAINER_NAME sh -c 'ls -l /workspace/src; date'
 ~~~
 
-Trước tiên kiểm tra path và file content thực tế. Nếu nội dung đã cập nhật nhưng ứng dụng không reload, xem cấu hình watcher/polling và môi trường chia sẻ file. Một số công cụ hỗ trợ **polling** để kiểm tra thay đổi theo chu kỳ, nhưng polling có thể tăng CPU, pin và I/O; chỉ bật khi đã đánh giá nguyên nhân và ngưỡng phù hợp.
+First check the actual path and file contents. If the updated content is visible yet the app did not reload, check watcher/polling configuration and the file-sharing environment. Some tools support **polling** to check for changes periodically, though polling can increase CPU, battery, and I/O usage; enable it only after diagnosing the cause and picking reasonable intervals.
 
-Docker Compose có các workflow phát triển như **Compose Watch** trong những phiên bản hỗ trợ, có thể đồng bộ hoặc rebuild khi file đổi. Đây là một lựa chọn khác ngoài bind source trực tiếp, không phải giải pháp mặc định cho mọi stack. Cần kiểm tra phiên bản Compose và cấu hình đồng bộ/ignore trước khi áp dụng.
+Docker Compose includes development workflows such as **Compose Watch** in supported versions, which can sync or rebuild on file changes. This is an alternative to direct bind sources, not a default solution for every stack. Check your Compose version and sync/ignore rules before adopting it.
 
-## 20. Bảo mật bind mount và tmpfs trên Docker Desktop
+## 20. Bind Mount and `tmpfs` Security on Docker Desktop
 
-Bind mount có thể trao cho container quyền truy cập **file thật trên host**. Một container chạy bằng image không đáng tin cậy nếu được gắn `$HOME` hoặc toàn bộ ổ đĩa host có quyền ghi có thể đọc/sửa dữ liệu không liên quan ứng dụng.
+Bind mounts can grant a container access to **real files on the host**. A container running an untrusted image with `$HOME` or an entire host drive mounted writable can read or modify data unrelated to the application.
 
-Các nguyên tắc:
+Principles:
 
-- **Mount phạm vi nhỏ nhất**: chỉ cấp thư mục/file cần dùng, không mount home directory hoặc Docker socket nếu không cần.
-- **Ưu tiên read-only** với source code/config chỉ cần đọc; đừng để container sửa file host một cách tình cờ.
-- **Không dựa vào việc “đã ở trong VM” để coi dữ liệu host vô hại**; file sharing là một cầu nối có chủ đích và tạo bề mặt truy cập.
-- **Dùng non-root** khi có thể, nhưng vẫn phải kiểm tra ACL/quyền ánh xạ; non-root không tự tạo ranh giới bảo mật đầy đủ.
-- **Tmpfs không phải secret manager**: dữ liệu có thể hiện trong process memory, logs, dumps hoặc swap; dùng Docker/BuildKit secrets hay cơ chế phân phối credential thích hợp khi cần.
-- **Tránh `--privileged`, `chmod 777` và sửa ACL toàn bộ thư mục** chỉ để khắc phục lỗi mount.
-- **Kiểm soát Docker context** trước thao tác: một mount path remote sai hoặc tài nguyên production bị tác động là rủi ro vận hành riêng.
+- **Minimal mount scope**: pass only the needed directory/file; never mount your home directory or the Docker socket unnecessarily.
+- **Prefer read-only** for source code/configs that only need reading; do not let containers alter host files accidentally.
+- **Do not assume "it's inside a VM" makes host data safe**; file sharing is an intentional bridge and creates an access surface.
+- **Use non-root** where possible, while still verifying ACLs and mapped permissions; non-root alone is not a complete security boundary.
+- **Tmpfs is not a secret manager**: data can appear in process memory, logs, dumps, or swap; use Docker/BuildKit secrets or proper credential delivery mechanisms when needed.
+- **Avoid `--privileged`, `chmod 777`, and opening ACLs on whole directories** just to work around a mount error.
+- **Verify Docker context** before running: acting on a wrong remote mount path or production resource is a distinct operational risk.
 
-### Một cấu hình giới hạn ghi để tham khảo
+### Reference Write-Restricted Configuration
 
 ~~~bash
-# Dành cho bài lab: root filesystem readonly, code host readonly,
-# chỉ có tmpfs tạm cho chương trình tạo file nhỏ.
+# For lab use: read-only root filesystem, read-only host code,
+# only temporary tmpfs for the program to create small files.
 docker run --rm --read-only --user 10001:10001 \
   --mount "type=bind,source=$(pwd)/desktop-mount-lab,target=/workspace,readonly" \
   --mount type=tmpfs,target=/tmp,tmpfs-size=16777216 \
   alpine:3.21 sh -c 'cat /workspace/message.txt; printf "ok\n" > /tmp/healthcheck'
 ~~~
 
-Tùy permission của tmpfs và Desktop file sharing, user 10001 có thể cần được phép đọc file host và ghi tmpfs. Nếu lỗi, hãy kiểm tra quyền thực tế; không tự động thêm root hoặc sửa quyền host rộng hơn. Đây là ví dụ ranh giới truy cập, không phải cấu hình production hoàn chỉnh.
+Depending on tmpfs permissions and Desktop file sharing, user 10001 may need permission to read host files and write tmpfs. On error, inspect actual permissions rather than reflexively adding root or widening host permissions. This is an access-boundary example, not a complete production configuration.
 
-## 21. Bảng xử lý lỗi thực tế
+## 21. Practical Troubleshooting Table
 
-| Triệu chứng | Nguyên nhân có thể | Cách điều tra/khắc phục |
+| Symptom | Possible cause | Investigation / remediation |
 | --- | --- | --- |
-| `invalid mount config for type "bind": bind source path does not exist` | Source path sai, đang ở sai shell hoặc không tồn tại tại nơi daemon nhìn thấy. | In path tuyệt đối, kiểm tra Desktop sharing/remote context, tạo đúng thư mục nếu thuộc lab. |
-| Dùng `-v` không báo lỗi nhưng container thấy thư mục rỗng | Docker tự tạo source directory do gõ sai tên. | Kiểm tra `docker inspect .Mounts`, host path và dùng `--mount` để phát hiện sớm. |
-| `Mounts.Source` không giống chuỗi Windows/macOS đã nhập | Docker Desktop ánh xạ path vào Linux VM. | Đối chiếu dữ liệu thực và source ở host; không phụ thuộc đường dẫn mountpoint nội bộ. |
-| Docker Desktop báo `Mounts denied` hoặc thư mục chưa được chia sẻ | Source nằm ngoài vùng Desktop cho phép hoặc bị hệ điều hành từ chối. | Kiểm tra quyền file sharing và quyền riêng tư của host; cấp đúng thư mục cần thiết. |
-| `Permission denied` dù đã mount thành công | User Linux khác UID/GID, host ACL hạn chế, mount readonly hoặc security policy. | `id`, `ls -l`, inspect `RW`, kiểm tra ACL Windows/macOS. |
-| `chown` không mang lại hiệu quả mong đợi trên Windows bind | NTFS/ACL không ánh xạ hoàn toàn vào Linux ownership. | Chỉnh quyền ở tầng host phù hợp hoặc dùng named volume cho dữ liệu Linux-managed. |
-| Script chạy trong Linux báo `bad interpreter` hoặc `^M` | File được lưu với CRLF hoặc shebang sai. | Chuẩn hóa LF, kiểm tra executable permission và interpreter. |
-| Hai file chỉ khác chữ hoa nhưng không tách biệt | Host filesystem không phân biệt chữ hoa/thường. | Chuẩn hóa tên file hoặc đặt project trên filesystem Linux hỗ trợ đúng semantics. |
-| `npm ci`/`composer install` chậm trên bind | Nhiều thao tác file nhỏ qua lớp file sharing. | Thử named volume cho dependencies, source ở WSL Linux fs, đo lại. |
-| Source đổi nhưng hot reload không chạy | Watcher event không đến đúng hoặc watcher cấu hình sai. | Kiểm tra content trong container, thử polling có kiểm soát/Compose Watch. |
-| `docker exec` không thấy file vừa sửa trên laptop | Gắn nhầm path, context remote, hoặc mount bị che bởi mount khác. | Inspect `.Mounts`, xác minh source/target và Desktop sharing. |
-| Bind mount che `node_modules` đã cài trong image | Mount host vào cả thư mục ứng dụng làm khuất file image. | Tách mounts, dùng named volume cho `node_modules` hoặc bỏ bind khi chạy production. |
-| Tmpfs có file khi container chạy nhưng mất sau recreate | Tmpfs tạm thời theo vòng đời mount/container. | Dùng named volume nếu cần persistence. |
-| Tmpfs báo `No space left on device` | Đụng trần `tmpfs-size` hoặc giới hạn tài nguyên. | Kiểm tra file và size, memory/cgroup, chọn giới hạn phù hợp, không để file tạm phình vô hạn. |
-| Tmpfs gây OOM hoặc container bị kill | Tăng memory usage dưới giới hạn VM/cgroup. | Quan sát `docker stats`, giới hạn tmpfs và workload; xử lý áp lực bộ nhớ. |
-| `tmpfs` không chạy với Windows container | Linux tmpfs không được hỗ trợ như trên Linux backend. | Chuyển Linux containers cho lab hoặc dùng cơ chế phù hợp Windows. |
-| Chạy từ PowerShell nhưng path kiểu `/home/user` không tồn tại | Nhầm Windows host path với WSL/Linux path. | Xác định môi trường shell và lưu dự án ở vị trí phù hợp. |
-| `docker compose down -v` xóa dependency volume | Compose được yêu cầu xóa named/anonymous volumes thuộc project. | Kiểm tra dữ liệu/backup; không dùng `-v` trong cleanup mặc định nếu còn cần volume. |
+| `invalid mount config for type "bind": bind source path does not exist` | Wrong source path, wrong shell, or absent where the daemon looks. | Print absolute path; check Desktop sharing / remote context; create exact directory if in a lab. |
+| `-v` gives no error, yet container sees an empty directory | Docker auto-created a source directory from a typo. | Check `docker inspect .Mounts`, host path, and use `--mount` to fail early. |
+| `Mounts.Source` differs from Windows/macOS string entered | Docker Desktop translates paths into the Linux VM. | Cross-check actual data and host source; do not rely on internal mountpoint paths. |
+| Docker Desktop reports `Mounts denied` or unshared folder | Source lies outside Desktop's permitted paths or is blocked by OS. | Check file-sharing and host privacy permissions; share only the required folder. |
+| `Permission denied` despite successful mount | Different Linux UID/GID, restrictive host ACLs, readonly mount, or security policy. | `id`, `ls -l`, inspect `RW`, check Windows/macOS ACLs. |
+| `chown` has no expected effect on Windows bind | NTFS/ACLs do not map identically to Linux ownership. | Adjust permissions at host layer or use a named volume for Linux-managed data. |
+| Script running in Linux reports `bad interpreter` or `^M` | File saved with CRLF or wrong shebang. | Normalize to LF; check executable bit and interpreter. |
+| Two files differing only in case collide | Host filesystem is case-insensitive. | Standardize filenames or put the project on a Linux filesystem with proper semantics. |
+| `npm ci`/`composer install` slow on bind | Many small-file operations across the file-sharing layer. | Try a named volume for dependencies or source on WSL Linux fs; re-measure. |
+| Source changed, yet hot reload did not fire | Watcher events not delivered or watcher misconfigured. | Check contents in container; test bounded polling or Compose Watch. |
+| `docker exec` misses file just edited on laptop | Wrong path mounted, remote context, or obscured by another mount. | Inspect `.Mounts`, verify source/target and Desktop sharing. |
+| Bind mount hides `node_modules` installed in image | Binding host over whole app dir obscures image files. | Separate mounts, use a named volume for `node_modules`, or drop bind in production. |
+| Tmpfs has files while running, lost after recreate | Tmpfs is temporary for the mount/container lifecycle. | Use a named volume if persistence is required. |
+| Tmpfs reports `No space left on device` | Hit `tmpfs-size` ceiling or resource limits. | Check files and size, memory/cgroup; choose sensible cap and avoid unbounded temp files. |
+| Tmpfs causes OOM or container kill | Increased memory usage under VM/cgroup limits. | Monitor `docker stats`, cap tmpfs and workload; address memory pressure. |
+| `tmpfs` fails with Windows containers | Linux tmpfs is not supported the same way as on Linux backend. | Switch to Linux containers for the lab or use a Windows-compatible mechanism. |
+| Running from PowerShell, `/home/user` path not found | Confused Windows host path with WSL/Linux path. | Identify shell environment and store project in the matching location. |
+| `docker compose down -v` deleted dependency volume | Compose was instructed to remove project named/anonymous volumes. | Check data/backups; omit `-v` from default cleanup if volumes are still needed. |
 
-### Quy trình chẩn đoán ngắn
+### Short Diagnostic Workflow
 
-1. **Đúng daemon và backend?** `docker context show`, `docker info`, Docker Desktop Linux containers mode.
-2. **Source nằm ở đâu?** macOS, Windows PowerShell path, WSL `/home` hay `/mnt/c`, hoặc remote host.
-3. **Mount type là gì?** `docker inspect .Mounts`: bind, volume hay tmpfs; kiểm tra destination và `RW`.
-4. **File content có đúng không?** Đọc file từ host và container, so sánh tên, case và line endings.
-5. **Permission nào ngăn truy cập?** Linux UID/GID, Windows/macOS ACL, readonly mode, Desktop sharing.
-6. **Nếu chậm, workload gì?** Metadata/file nhỏ, event watcher, fsync, cache, hay CPU/network.
-7. **Dữ liệu cần bền vững không?** Nếu có, không để duy nhất trên tmpfs hoặc writable layer.
+1. **Right daemon and backend?** `docker context show`, `docker info`, Docker Desktop Linux containers mode.
+2. **Where does the source live?** macOS, Windows PowerShell path, WSL `/home` vs. `/mnt/c`, or remote host.
+3. **What is the mount type?** `docker inspect .Mounts`: bind, volume, or tmpfs; check destination and `RW`.
+4. **Are file contents right?** Read the file on both host and container; compare names, casing, and line endings.
+5. **Which permission blocks access?** Linux UID/GID, Windows/macOS ACLs, readonly mode, Desktop sharing.
+6. **If slow, what is the workload?** Metadata/small files, watcher events, fsync, cache, or CPU/network.
+7. **Does data need persistence?** If yes, do not leave it solely in tmpfs or the writable layer.
 
-## 22. Case study: Node development chậm và mất dependency sau khi bind source
+## 22. Case Study: Slow Node Development and Missing Dependencies After Source Bind
 
-Một nhóm phát triển Node.js trên Windows Docker Desktop. Repo nằm ở `C:\Users\dev\project`. Dockerfile build image đã chạy `npm ci`, nhưng Compose gắn toàn bộ repo host vào `/app`:
+A Node.js team develops on Windows Docker Desktop. The repo sits at `C:\Users\dev\project`. The Dockerfile builds an image that ran `npm ci`, yet Compose binds the entire host repo onto `/app`:
 
 ~~~yaml
 services:
@@ -804,20 +804,20 @@ services:
       - .:/app
 ~~~
 
-**Triệu chứng:**
+**Symptoms:**
 
-- Container báo thiếu module dù Dockerfile đã cài dependency.
-- Khi chạy `npm install` trong container, thời gian rất lâu và hàng nghìn file xuất hiện trong Windows repo.
-- IDE sửa file nhưng watcher đôi khi không reload.
+- The container reports missing modules even though the Dockerfile installed dependencies.
+- Running `npm install` inside the container takes a long time and creates thousands of files in the Windows repo.
+- Editing files in the IDE occasionally fails to trigger watcher reloads.
 
-**Phân tích theo từng tầng:**
+**Layer-by-layer analysis:**
 
-1. Bind `.:/app` có thể **che** `/app/node_modules` từ image.
-2. Package manager ghi hàng nghìn file lên Windows host bind, làm tăng metadata I/O qua Desktop/WSL.
-3. File watcher gặp semantics và event forwarding khác Linux native.
-4. Chạy container bằng root để “fix” không giải quyết đúng nguyên nhân và còn làm tăng rủi ro quyền ghi.
+1. Binding `.:/app` can **obscure** `/app/node_modules` from the image.
+2. The package manager writes thousands of files onto the Windows host bind, amplifying metadata I/O across Desktop/WSL.
+3. File watchers encounter semantics and event forwarding different from native Linux.
+4. Running the container as root to "fix" it fails to address the root cause and increases write-permission risks.
 
-**Một phương án phát triển khác:**
+**An alternative development setup:**
 
 ~~~yaml
 services:
@@ -837,82 +837,82 @@ volumes:
   api_deps:
 ~~~
 
-Sau `docker compose up -d`, có thể cài dependency vào named volume bằng `docker compose exec api npm ci` khi có `package.json`/lockfile và quyền tương ứng. Nếu dùng WSL 2, thử đặt source ở `/home/...` và đo lại cùng workload.
+After `docker compose up -d`, dependencies can be installed into the named volume with `docker compose exec api npm ci` when `package.json`/lockfile and permissions allow. If using WSL 2, try placing the source under `/home/...` and re-measuring the same workload.
 
-**Đánh đổi:** Named volume giúp giữ dependency riêng trong Linux VM, nhưng tooling chạy trên Windows host có thể không truy cập được trực tiếp vào `node_modules`; khi đó nên chạy lint/test/IDE integration trong container hoặc WSL. Một workflow tốt được chọn theo **khả năng cộng tác, file watcher và đo lường** chứ không chỉ theo benchmark đơn lẻ.
+**Trade-off:** Named volumes isolate dependencies cleanly inside the Linux VM, yet tooling running directly on the Windows host cannot directly access `node_modules`; in that case run linting/tests/IDE integration inside the container or WSL. A good workflow is chosen by **collaboration needs, file watchers, and measurement**, not a single benchmark alone.
 
-## 23. Câu hỏi tự kiểm tra
+## 23. Self-Check Questions
 
-**Câu 1.** Trên Docker Desktop macOS, một bind mount từ `/Users/me/project` vào `/workspace` có bỏ qua Linux VM hoàn toàn không?
+**Q1.** On macOS Docker Desktop, does a bind mount from `/Users/me/project` to `/workspace` bypass the Linux VM completely?
 
-*Gợi ý:* Không. Linux container/daemon chạy qua môi trường VM và cơ chế file sharing của Desktop.
+*Hint:* No. Linux containers/daemon run via the VM environment and Desktop's file-sharing mechanism.
 
-**Câu 2.** Một thư mục source không tồn tại, `-v` và `--mount type=bind` thường khác nhau ở điều gì?
+**Q2.** For a non-existent source directory, how do `-v` and `--mount type=bind` usually differ?
 
-*Gợi ý:* `-v` có thể tự tạo thư mục nguồn, còn `--mount type=bind` thường báo lỗi. Vì vậy `--mount` giúp phát hiện typo.
+*Hint:* `-v` can auto-create the source directory, whereas `--mount type=bind` usually fails with an error. Hence `--mount` catches typos.
 
-**Câu 3.** Trên Windows WSL 2, vì sao dự án ở `/home/user/project` có thể phù hợp hơn `/mnt/c/...` cho toolchain Linux nhiều file nhỏ?
+**Q3.** On Windows WSL 2, why can a project under `/home/user/project` be better suited than `/mnt/c/...` for Linux toolchains with many small files?
 
-*Gợi ý:* Filesystem Linux của WSL thường tránh một phần overhead khi thao tác metadata qua ổ Windows; vẫn cần đo từng workload.
+*Hint:* WSL's Linux filesystem typically avoids part of the overhead of metadata operations across the Windows drive; still measure per workload.
 
-**Câu 4.** Container Linux báo file owner UID 1000. Có thể suy ra Windows ACL của file host tương ứng với user 1000 không?
+**Q4.** A Linux container reports file owner UID 1000. Can you deduce that the host Windows ACL belongs to user 1000?
 
-*Gợi ý:* Không. Docker Desktop có lớp ánh xạ filesystem; Windows ACL không đơn giản là Linux UID/GID.
+*Hint:* No. Docker Desktop uses a filesystem mapping layer; Windows ACLs are not simply Linux UID/GIDs.
 
-**Câu 5.** Một bind mount source code từ host có quyền đọc-ghi cho container. Xóa file bằng lệnh trong container có thể làm mất file host không?
+**Q5.** A host source code bind mount gives the container read-write permissions. Can deleting a file with a command inside the container delete the host file?
 
-*Gợi ý:* Có. Bind mount là liên kết tới dữ liệu host thật, không phải bản copy trong image.
+*Hint:* Yes. A bind mount links to actual host data, not an image copy.
 
-**Câu 6.** Vì sao `node_modules` có thể biến mất sau khi bind toàn bộ project vào `/app`?
+**Q6.** Why can `node_modules` disappear after binding the entire project onto `/app`?
 
-*Gợi ý:* Bind mount che các file có sẵn trong image tại cùng mountpoint.
+*Hint:* The bind mount obscures files pre-existing in the image at that same mountpoint.
 
-**Câu 7.** Tmpfs có phải lựa chọn đúng để giữ uploads sau khi recreate container không?
+**Q7.** Is `tmpfs` the right choice to keep uploads across container recreates?
 
-*Gợi ý:* Không. Dữ liệu tmpfs không bền vững qua vòng đời container; dùng named volume hoặc storage phù hợp.
+*Hint:* No. Tmpfs data does not persist across the container lifecycle; use a named volume or appropriate storage.
 
-**Câu 8.** Dùng tmpfs để giữ secret có đảm bảo tuyệt đối dữ liệu không bao giờ đi xuống disk không?
+**Q8.** Does using `tmpfs` to hold secrets guarantee absolutely that the data will never hit disk?
 
-*Gợi ý:* Không. Swap/memory dump và chính sách kernel vẫn cần đánh giá; tmpfs không thay secret manager.
+*Hint:* No. Swap, memory dumps, and kernel policies must still be evaluated; tmpfs does not replace a secret manager.
 
-**Câu 9.** `docker inspect .Mounts` hiện `Type=bind` và `RW=false`. Điều đó chứng minh gì?
+**Q9.** `docker inspect .Mounts` shows `Type=bind` and `RW=false`. What does that prove?
 
-*Gợi ý:* Container có bind mount được cấu hình read-only ở destination tương ứng; không chứng minh mọi mount khác đều chỉ đọc.
+*Hint:* The container has a bind mount configured read-only at that destination; it does not prove all other mounts are read-only.
 
-**Câu 10.** Vì sao benchmark dùng `time docker run` một lần chưa đủ kết luận bind mount chậm hơn named volume bao nhiêu?
+**Q10.** Why is timing `docker run` once with `time` insufficient to conclude how much slower bind mounts are than named volumes?
 
-*Gợi ý:* Thời gian gồm startup, cache, I/O nền và các biến số host; cần lặp lại và đo workload tương đương.
+*Hint:* Elapsed time includes startup, cache effects, background I/O, and host variables; you must repeat runs and measure equivalent workloads.
 
-## 24. Checklist cho dự án chạy trên Docker Desktop
+## 24. Checklist for Projects Running on Docker Desktop
 
-- [ ] Xác định host OS, Docker Desktop backend, Docker context và Linux/Windows container mode.
-- [ ] Ghi rõ source host path và target container path; không nhầm WSL `/home` với Windows `C:\...`.
-- [ ] Ưu tiên đường dẫn tuyệt đối với `--mount type=bind`; tránh source bị tự tạo do typo.
-- [ ] Kiểm tra thư mục đã được Docker Desktop chia sẻ đúng phạm vi và host ACL cho phép truy cập cần thiết.
-- [ ] Đặt read-only cho bind mount chỉ cần đọc; không mount cả home/disk nếu không cần.
-- [ ] Không phụ thuộc vào `chown/chmod` trên host bind như thể luôn là Linux ext4 native.
-- [ ] Kiểm tra case sensitivity, executable bit, Git line endings và file watcher trên OS thực tế.
-- [ ] Không vô tình che dependency/file từ image bằng bind mount project root.
-- [ ] Thử named volume cho directory nhiều file nhỏ hoặc dữ liệu cần bền vững; có backup khi dữ liệu quan trọng.
-- [ ] Dùng tmpfs cho file tạm, đặt giới hạn memory và hiểu rằng dữ liệu không tồn tại sau recreate.
-- [ ] Đo latency, metadata I/O, CPU và resource usage thay vì tối ưu theo cảm giác.
-- [ ] Đảm bảo Compose không xóa named volume còn cần khi `down --volumes`.
-- [ ] Đã kiểm tra lại `docker inspect .Mounts` và ứng dụng thật sau khi thay đổi cấu hình.
+- [ ] Identify host OS, Docker Desktop backend, Docker context, and Linux/Windows container mode.
+- [ ] Explicitly record host source path and container target path; do not confuse WSL `/home` with Windows `C:\...`.
+- [ ] Prefer absolute paths with `--mount type=bind`; avoid auto-creating sources on typos.
+- [ ] Verify the directory is properly shared by Docker Desktop and host ACLs grant needed access.
+- [ ] Mark bind mounts read-only when only reading is required; avoid mounting all of home/disks unnecessarily.
+- [ ] Do not rely on `chown`/`chmod` on host binds behaving identically to native Linux ext4.
+- [ ] Check case sensitivity, executable bits, Git line endings, and file watchers on the actual OS.
+- [ ] Avoid accidentally obscuring image dependencies/files by binding the project root over them.
+- [ ] Try named volumes for high-small-file directories or data needing persistence; keep backups for important data.
+- [ ] Use tmpfs for temp files, set memory limits, and remember data vanishes on recreate.
+- [ ] Measure latency, metadata I/O, CPU, and resource usage instead of optimizing by guesswork.
+- [ ] Ensure Compose does not delete needed named volumes via `down --volumes`.
+- [ ] Re-verify `docker inspect .Mounts` and the real app after configuration changes.
 
-## 25. Tổng kết
+## 25. Summary
 
-Trên Docker Desktop, **bind mount là cầu nối giữa filesystem của macOS/Windows (hoặc WSL 2) và Linux container**, nên phải quan tâm tới vị trí đường dẫn, quyền file, semantics và chi phí file sharing. **Named volume** thường thích hợp hơn cho dữ liệu mà Linux container cần quản lý lâu dài hoặc truy cập với mật độ file nhỏ cao; **tmpfs** phù hợp dữ liệu tạm trong một container, nhưng không phải giải pháp persistence.
+On Docker Desktop, **bind mounts bridge the macOS/Windows (or WSL 2) filesystem and Linux containers**, so you must pay attention to path locations, file permissions, semantics, and file-sharing costs. **Named volumes** are usually better for data that Linux containers manage long-term or access with high small-file density; **tmpfs** suits temporary data within a container, not persistence.
 
-Khi gặp lỗi hoặc hiệu năng kém, hãy đi theo thứ tự: **đúng context/Engine → đúng đường dẫn source/target → đúng loại mount → quyền/ACL → file content/case/line endings → cache/I/O/watchers → chọn lại bind/volume/tmpfs**. Thực hành và đo đạc trên đúng Docker Desktop version/backend quan trọng hơn các quy tắc tối ưu mang tính tuyệt đối. Kiến thức này là nền tảng để phát triển Dockerfile, BuildKit, Compose và vận hành container có dữ liệu an toàn trong môi trường đa hệ điều hành.
+When encountering errors or poor performance, follow the sequence: **right context/Engine → right source/target paths → right mount type → permissions/ACLs → file content/casing/line endings → cache/I/O/watchers → re-evaluate bind/volume/tmpfs**. Practicing and measuring on your exact Docker Desktop version and backend matters more than absolute optimization rules. This knowledge provides the foundation for authoring Dockerfiles, BuildKit setups, Compose configs, and operating stateful containers safely across operating systems.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-- [Docker Docs — Bind mounts](https://docs.docker.com/engine/storage/bind-mounts/): source/target, read-only, đường dẫn host và khác biệt `--mount`/`-v`.
-- [Docker Docs — tmpfs mounts](https://docs.docker.com/engine/storage/tmpfs/): tmpfs, giới hạn kích thước, quyền và rủi ro dữ liệu không bền vững.
-- [Docker Docs — Volumes](https://docs.docker.com/engine/storage/volumes/): Docker-managed volumes và vòng đời dữ liệu.
-- [Docker Docs — Docker Desktop for Mac settings](https://docs.docker.com/desktop/settings-and-maintenance/settings/): các tùy chọn tài nguyên và file sharing theo nền tảng.
-- [Docker Docs — Docker Desktop WSL 2 backend](https://docs.docker.com/desktop/features/wsl/): tích hợp WSL 2, cách lưu source và thực hành hiệu năng.
-- [Docker Docs — Compose services](https://docs.docker.com/reference/compose-file/services/): volumes, tmpfs và cấu hình service.
-- [Docker Docs — Compose file volumes](https://docs.docker.com/reference/compose-file/volumes/): named volume, lifecycle và external volumes.
-- [Docker Docs — Compose Watch](https://docs.docker.com/compose/how-tos/file-watch/): workflow đồng bộ/rebuild cho development.
-- [Docker Docs — docker container inspect](https://docs.docker.com/reference/cli/docker/container/inspect/): kiểm chứng `.Mounts` và cấu hình runtime.
+- [Docker Docs — Bind mounts](https://docs.docker.com/engine/storage/bind-mounts/): source/target, read-only, host paths, and `--mount`/`-v` differences.
+- [Docker Docs — tmpfs mounts](https://docs.docker.com/engine/storage/tmpfs/): tmpfs, size limits, permissions, and ephemeral data risks.
+- [Docker Docs — Volumes](https://docs.docker.com/engine/storage/volumes/): Docker-managed volumes and data lifecycle.
+- [Docker Docs — Docker Desktop for Mac settings](https://docs.docker.com/desktop/settings-and-maintenance/settings/): platform-specific resource and file-sharing options.
+- [Docker Docs — Docker Desktop WSL 2 backend](https://docs.docker.com/desktop/features/wsl/): WSL 2 integration, source placement, and performance practices.
+- [Docker Docs — Compose services](https://docs.docker.com/reference/compose-file/services/): volumes, tmpfs, and service configuration.
+- [Docker Docs — Compose file volumes](https://docs.docker.com/reference/compose-file/volumes/): named volumes, lifecycle, and external volumes.
+- [Docker Docs — Compose Watch](https://docs.docker.com/compose/how-tos/file-watch/): sync/rebuild workflows for development.
+- [Docker Docs — docker container inspect](https://docs.docker.com/reference/cli/docker/container/inspect/): verifying `.Mounts` and runtime configuration.

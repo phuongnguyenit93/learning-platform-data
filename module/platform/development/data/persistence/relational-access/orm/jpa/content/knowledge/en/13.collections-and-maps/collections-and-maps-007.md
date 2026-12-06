@@ -1,14 +1,14 @@
-# Ánh xạ khóa Map từ thuộc tính của đối tượng liên quan trong JPA
+# Mapping Map Keys from Attributes of Associated Objects in JPA
 
-Trong Java, `Map<K, V>` là cấu trúc dữ liệu cho phép tìm một giá trị `V` bằng khóa `K`. Khi thiết kế entity JPA, một tập hợp các entity liên quan cũng có thể được biểu diễn bằng `Map` thay vì `List` hoặc `Set`. Điều này đặc biệt hữu ích khi nghiệp vụ thường xuyên tra cứu phần tử theo một thuộc tính có ý nghĩa, chẳng hạn mã sản phẩm, mã ngôn ngữ, mã nhân viên hoặc mã dòng công việc.
+In Java, `Map<K, V>` is a data structure that lets you look up a value `V` by a key `K`. When designing JPA entities, a collection of associated entities can also be represented as a `Map` instead of a `List` or `Set`. This is especially useful when business logic frequently looks up elements by a meaningful attribute, such as a product code, language code, employee code, or line code.
 
-Ví dụ một kho hàng có nhiều dòng tồn kho. Mỗi dòng `StockItem` có một mã SKU; trong một kho, SKU là duy nhất. Ở Java, ta muốn truy cập:
+For example, a warehouse has many stock items. Each `StockItem` has an SKU code; within a single warehouse, the SKU is unique. In Java, we want to access:
 
 ~~~java
 StockItem item = warehouse.getItemsBySku().get("SKU-001");
 ~~~
 
-Trong cơ sở dữ liệu, có thể chỉ cần hai bảng:
+In the database, only two tables may be needed:
 
 ~~~text
 warehouse                      stock_item
@@ -19,17 +19,17 @@ name                            id (PK)
                                 quantity
 ~~~
 
-JPA hỗ trợ mô hình này qua **`@MapKey(name = "sku")`**: khóa `Map` được **suy ra từ thuộc tính persistent `sku` của entity giá trị `StockItem`**. Không cần tạo thêm một cột riêng để lưu map key nếu thuộc tính `sku` đã có trong bảng `stock_item`.
+JPA supports this model via **`@MapKey(name = "sku")`**: the `Map` key is **derived from the persistent `sku` attribute of the value entity `StockItem`**. There is no need to create an extra column just to store the map key if `sku` already exists in `stock_item`.
 
-Điểm cốt lõi của bài học:
+Core takeaway of the lesson:
 
-> **`@MapKey(name = "...")` chọn một thuộc tính của entity liên quan làm khóa của `Map`; nó không tạo ra định danh mới và cũng không tự bảo đảm thuộc tính đó là duy nhất hay bất biến.**
+> **`@MapKey(name = "...")` selects an attribute of the associated entity as the `Map` key; it neither creates a new identifier nor guarantees by itself that the attribute is unique or immutable.**
 
-Bài này tập trung vào việc chuyển từ yêu cầu nghiệp vụ sang mapping, phân biệt `@MapKey` với `@MapKeyColumn`, xác định phía sở hữu quan hệ, xử lý thao tác thêm/xóa/đổi khóa, truy vấn JPQL, constraint cơ sở dữ liệu và những giới hạn cần lưu ý khi dùng `Map` trong ORM.
+This lesson focuses on translating business requirements into mappings, distinguishing `@MapKey` from `@MapKeyColumn`, identifying the owning side of the relationship, handling add/remove/re-key operations, JPQL queries, database constraints, and limitations to keep in mind when using `Map` in an ORM.
 
-## 1. Tại sao dùng `Map` trong quan hệ entity?
+## 1. Why Use `Map` in Entity Associations?
 
-Giả sử một `Warehouse` có nhiều dòng `StockItem`. Có ba cách khai báo thông dụng ở Java:
+Suppose a `Warehouse` has many `StockItem`s. There are three common ways to declare it in Java:
 
 ~~~java
 private List<StockItem> items;
@@ -37,38 +37,38 @@ private Set<StockItem> items;
 private Map<String, StockItem> itemsBySku;
 ~~~
 
-Cùng mô tả quan hệ một-nhiều, nhưng mỗi cấu trúc truyền tải một ý nghĩa khác nhau.
+All describe a one-to-many relationship, yet each structure conveys a different meaning.
 
-| Kiểu Java | Cách truy cập đặc trưng | Cần chú ý |
+| Java Type | Typical Access Pattern | Watch Out For |
 |---|---|---|
-| `List<StockItem>` | Lặp qua các dòng, có thể quan tâm thứ tự | Tìm theo SKU thường cần duyệt hoặc truy vấn riêng |
-| `Set<StockItem>` | Tập các phần tử không trùng theo quy tắc `equals/hashCode` | Không có phép tra cứu trực tiếp bằng SKU |
-| `Map<String, StockItem>` | `get("SKU-001")` | Mỗi khóa duy nhất trong Map; cần giữ khóa đồng bộ với dữ liệu của entity |
+| `List<StockItem>` | Iterate over lines, possibly caring about order | Lookup by SKU usually requires iteration or a separate query |
+| `Set<StockItem>` | Set of unique elements under `equals/hashCode` | No direct lookup by SKU |
+| `Map<String, StockItem>` | `get("SKU-001")` | Each key is unique in the `Map`; keys must stay synchronized with entity data |
 
-`Map` đặc biệt phù hợp nếu:
+`Map` is especially suitable if:
 
-1. Nghiệp vụ sử dụng một khóa tra cứu ổn định và có ý nghĩa.
-2. Trong phạm vi entity cha, mỗi khóa tương ứng tối đa một entity con.
-3. Code thường xuyên truy cập theo khóa thay vì duyệt toàn bộ tập hợp.
-4. Mô hình muốn thể hiện rõ ràng quy tắc “mỗi kho có tối đa một dòng cho cùng SKU”.
+1. The business uses a stable, meaningful lookup key.
+2. Within the parent entity's scope, each key corresponds to at most one child entity.
+3. Code frequently accesses items by key rather than iterating the entire collection.
+4. The model wants to explicitly express the rule "each warehouse has at most one row per SKU".
 
-Tuy nhiên, `Map` trong Java **không tự tạo UNIQUE constraint ở database**. Và `Map.get(...)` chỉ truy cập dữ liệu trong collection đã nạp vào persistence context; nó không mặc định là một truy vấn SQL tối ưu có điều kiện `WHERE sku = ?`.
+However, a Java `Map` **does not automatically create a `UNIQUE` constraint in the database**. Furthermore, `Map.get(...)` only accesses data in the collection loaded into the persistence context; it does not by default issue an optimized SQL query with `WHERE sku = ?`.
 
-### 1.1. Khóa của `Map` không nhất thiết là khóa chính của entity
+### 1.1. The `Map` Key Need Not Be the Entity's Primary Key
 
-Ví dụ:
+Example:
 
 ~~~text
-StockItem.id    = 5001       -- khóa chính kỹ thuật
-StockItem.sku   = "SKU-001"  -- mã nghiệp vụ trong phạm vi Warehouse
+StockItem.id    = 5001       -- technical primary key
+StockItem.sku   = "SKU-001"  -- business code within Warehouse scope
 Map key         = "SKU-001"
 ~~~
 
-`StockItem.id` định danh bản ghi ở DB; `StockItem.sku` làm khóa tra cứu trong collection của kho. Hai giá trị độc lập. Không phải vì dùng `Map` mà JPA tự thay thế primary key của `StockItem` bằng `sku`.
+`StockItem.id` identifies the DB record; `StockItem.sku` serves as the lookup key in the warehouse's collection. The two values are independent. Using `Map` does not cause JPA to replace `StockItem`'s primary key with `sku`.
 
-### 1.2. Bài toán quan trọng là tính duy nhất trong phạm vi cha
+### 1.2. The Key Issue Is Uniqueness Within the Parent Scope
 
-Hai kho khác nhau có thể cùng một SKU:
+Two different warehouses can hold the same SKU:
 
 ~~~text
 warehouse_id | stock_item_id | sku       | quantity
@@ -78,13 +78,13 @@ warehouse_id | stock_item_id | sku       | quantity
 20           | 503           | SKU-001   | 30
 ~~~
 
-Trong mỗi kho, một SKU chỉ được xuất hiện một lần. Nhưng SKU không nhất thiết duy nhất trên **toàn hệ thống**. Do đó, constraint phù hợp thường là **`UNIQUE(warehouse_id, sku)`**, không phải chỉ `UNIQUE(sku)`.
+Within each warehouse, an SKU can appear only once. However, the SKU need not be unique **system-wide**. Therefore, the right constraint is usually **`UNIQUE(warehouse_id, sku)`**, not just `UNIQUE(sku)`.
 
-## 2. Cơ chế của `@MapKey(name = "...")`
+## 2. Mechanism of `@MapKey(name = "...")`
 
-`@MapKey` là annotation chuẩn của Jakarta Persistence, nằm trong package `jakarta.persistence`. Thuộc tính `name` xác định **tên thuộc tính persistent của entity được dùng làm value trong Map**.
+`@MapKey` is a standard Jakarta Persistence annotation in the `jakarta.persistence` package. The `name` attribute specifies **the name of the persistent attribute on the entity used as the `Map` value**.
 
-Ví dụ:
+Example:
 
 ~~~java
 @OneToMany(mappedBy = "warehouse")
@@ -92,95 +92,95 @@ Ví dụ:
 private Map<String, StockItem> itemsBySku = new HashMap<>();
 ~~~
 
-Có thể đọc annotation theo cách sau:
+The annotations read as follows:
 
-- `@OneToMany`: `Warehouse` liên kết đến nhiều `StockItem`.
-- `mappedBy = "warehouse"`: phía sở hữu foreign key là thuộc tính `StockItem.warehouse`.
-- `@MapKey(name = "sku")`: khi các `StockItem` được biểu diễn bằng `Map`, giá trị khóa lấy từ `StockItem.sku`.
-- `Map<String, StockItem>`: khóa Java là `String`, giá trị là `StockItem`.
+- `@OneToMany`: `Warehouse` links to multiple `StockItem`s.
+- `mappedBy = "warehouse"`: the side owning the foreign key is `StockItem.warehouse`.
+- `@MapKey(name = "sku")`: when `StockItem`s are represented as a `Map`, the key value comes from `StockItem.sku`.
+- `Map<String, StockItem>`: Java key is `String`, value is `StockItem`.
 
-Với một entity con:
+For a child entity:
 
 ~~~java
 StockItem item = ...;
 String key = item.getSku();
 ~~~
 
-về mặt ý nghĩa, phần tử của map là:
+semantically, the map entry is:
 
 ~~~java
 itemsBySku.put(item.getSku(), item);
 ~~~
 
-**Chú ý:** Đây là minh họa mô hình dữ liệu, không có nghĩa provider bắt buộc gọi chính phương thức `Map.put` này khi nạp entity. JPA quản lý persistent collection theo cơ chế riêng và có thể thay collection bằng wrapper/proxy do provider cung cấp.
+**Note:** This illustrates the data model, not that the provider literally calls this exact `Map.put` when loading the entity. JPA manages persistent collections with its own mechanisms and may substitute provider-supplied wrappers/proxies.
 
-### 2.1. Tên trong `name` là tên thuộc tính Java
+### 2.1. The Value in `name` Is the Java Attribute Name
 
-Cấu hình đúng:
+Correct configuration:
 
 ~~~java
 @MapKey(name = "sku")
 private Map<String, StockItem> itemsBySku;
 ~~~
 
-Nếu `StockItem` khai báo:
+If `StockItem` declares:
 
 ~~~java
 @Column(name = "stock_keeping_unit")
 private String sku;
 ~~~
 
-thì `@MapKey(name = "sku")` vẫn dùng **`sku`**, không dùng `stock_keeping_unit`. Tên sau là tên cột SQL.
+then `@MapKey(name = "sku")` still uses **`sku`**, not `stock_keeping_unit`. The latter is the SQL column name.
 
-Phân biệt ba tầng tên:
+Distinguish three naming layers:
 
-| Cấu hình | Tên | Vai trò |
+| Configuration | Name | Role |
 |---|---|---|
-| `@MapKey(name = "sku")` | `sku` | Thuộc tính Java của entity giá trị |
-| `@Column(name = "stock_keeping_unit")` | `stock_keeping_unit` | Tên cột SQL lưu thuộc tính đó |
-| `@JoinColumn(name = "warehouse_id")` | `warehouse_id` | Cột FK trỏ tới entity cha |
-| `mappedBy = "warehouse"` | `warehouse` | Thuộc tính Java ở phía owning side |
-| `@Id private Long id` | `id` | Định danh kỹ thuật của bản ghi con |
+| `@MapKey(name = "sku")` | `sku` | Java attribute on the value entity |
+| `@Column(name = "stock_keeping_unit")` | `stock_keeping_unit` | SQL column storing that attribute |
+| `@JoinColumn(name = "warehouse_id")` | `warehouse_id` | FK column pointing to parent entity |
+| `mappedBy = "warehouse"` | `warehouse` | Java attribute on the owning side |
+| `@Id private Long id` | `id` | Technical identifier of the child record |
 
-Đặt `@MapKey(name = "stock_keeping_unit")` trong khi entity chỉ có field `sku` thường dẫn tới lỗi metadata hoặc mapping, vì JPA đang tìm một thuộc tính persistent có tên không tồn tại.
+Writing `@MapKey(name = "stock_keeping_unit")` when the entity only has field `sku` typically causes metadata or mapping errors, because JPA looks for a non-existent persistent attribute.
 
-### 2.2. Thuộc tính dùng làm khóa phải phù hợp với kiểu `K`
+### 2.2. The Key Attribute Must Match Type `K`
 
-Ví dụ `StockItem.sku` là `String`:
+For example, if `StockItem.sku` is `String`:
 
 ~~~java
 private String sku;
 ~~~
 
-thì khai báo hợp lý:
+then the appropriate declaration is:
 
 ~~~java
 Map<String, StockItem>
 ~~~
 
-Nếu khóa lấy từ một thuộc tính `Long`:
+If the key comes from a `Long` attribute:
 
 ~~~java
 @MapKey(name = "externalId")
 private Map<Long, StockItem> itemsByExternalId;
 ~~~
 
-Nếu khóa lấy từ thuộc tính enum:
+If the key comes from an enum attribute:
 
 ~~~java
 @MapKey(name = "state")
 private Map<StockState, StockItem> itemsByState;
 ~~~
 
-thì phải xem xét liệu mỗi trạng thái có thật sự tương ứng tối đa một StockItem trong một Warehouse hay không. Nếu nhiều dòng đều có `state = AVAILABLE`, `Map<StockState, StockItem>` không đại diện đầy đủ được tập dữ liệu đó.
+verify whether each state truly corresponds to at most one `StockItem` per `Warehouse`. If multiple rows share `state = AVAILABLE`, `Map<StockState, StockItem>` cannot represent that dataset completely.
 
-**Không chọn khóa chỉ vì thuộc tính tồn tại; phải chọn thuộc tính mà nghiệp vụ bảo đảm tính duy nhất phù hợp với cấu trúc `Map`.**
+**Do not pick a key merely because an attribute exists; pick an attribute whose business uniqueness matches `Map` semantics.**
 
-## 3. Ví dụ hoàn chỉnh: Warehouse ánh xạ các StockItem theo SKU
+## 3. Complete Example: Warehouse Mapping StockItems by SKU
 
-### 3.1. Thiết kế database
+### 3.1. Database Design
 
-Ví dụ PostgreSQL:
+PostgreSQL example:
 
 ~~~sql
 CREATE TABLE warehouse (
@@ -206,15 +206,15 @@ CREATE TABLE stock_item (
 );
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- `stock_item.id` là khóa chính riêng của StockItem.
-- `warehouse_id` là FK tới `Warehouse.id`.
-- `sku` là mã nghiệp vụ được dùng làm khóa Map.
-- `UNIQUE(warehouse_id, sku)` bảo đảm không tồn tại hai dòng cùng SKU trong một kho.
-- `quantity >= 0` là một quy tắc lưu trữ; ứng dụng cũng nên kiểm tra trước khi ghi.
+- `stock_item.id` is `StockItem`'s own primary key.
+- `warehouse_id` is an FK to `Warehouse.id`.
+- `sku` is the business code used as the `Map` key.
+- `UNIQUE(warehouse_id, sku)` guarantees two rows with the same SKU cannot exist in one warehouse.
+- `quantity >= 0` is a storage rule; the application should also validate before writing.
 
-Sơ đồ:
+Diagram:
 
 ~~~text
 Warehouse(id = 10)
@@ -225,10 +225,10 @@ Warehouse(id = 10)
   |
   +-- itemsBySku["SKU-003"] --> StockItem(id=503, sku="SKU-003")
 
-Bảng stock_item chỉ có một cột sku, không có cột map_key bổ sung.
+The stock_item table has only one sku column, with no extra map_key column.
 ~~~
 
-### 3.2. Entity `Warehouse`
+### 3.2. The `Warehouse` Entity
 
 ~~~java
 package com.example.inventory.domain;
@@ -267,7 +267,7 @@ public class Warehouse {
     private Map<String, StockItem> itemsBySku = new HashMap<>();
 
     protected Warehouse() {
-        // Constructor cho JPA.
+        // Constructor for JPA.
     }
 
     public Warehouse(String name) {
@@ -313,18 +313,18 @@ public class Warehouse {
 }
 ~~~
 
-Các điểm quan trọng:
+Key points:
 
-1. `@OneToMany(mappedBy = "warehouse")` xác định chiều ngược của quan hệ; phía StockItem sẽ quản lý FK.
-2. `@MapKey(name = "sku")` dùng thuộc tính `StockItem.sku` làm khóa Map.
-3. `cascade = ALL` và `orphanRemoval = true` là lựa chọn **vòng đời**, phù hợp với ví dụ một dòng tồn kho phụ thuộc Warehouse. Nếu hệ thống cần lưu lịch sử hoặc không cho xóa dòng, chính sách sẽ khác.
-4. `addItem` khởi tạo StockItem đã liên kết tới Warehouse và chèn bằng đúng `item.getSku()`.
-5. `getItemsBySku()` trả về view chỉ đọc để caller không tùy tiện phá vỡ invariant. Trong một entity managed, không nên thay hẳn collection do provider quản lý bằng Map khác.
-6. `removeItem` gỡ phần tử khỏi Map và cập nhật mối quan hệ trong bộ nhớ; `orphanRemoval` cho phép JPA xóa entity phụ thuộc theo vòng đời ở thời điểm thích hợp.
+1. `@OneToMany(mappedBy = "warehouse")` identifies the inverse side of the association; `StockItem` manages the FK.
+2. `@MapKey(name = "sku")` uses `StockItem.sku` as the `Map` key.
+3. `cascade = ALL` and `orphanRemoval = true` are **lifecycle** choices fitting an example where stock lines belong to `Warehouse`. If history must be kept or row deletion disallowed, the policy differs.
+4. `addItem` constructs a `StockItem` linked to `Warehouse` and inserts it under `item.getSku()`.
+5. `getItemsBySku()` returns an unmodifiable view so callers cannot break invariants arbitrarily. On a managed entity, never replace the provider-managed collection with another `Map`.
+6. `removeItem` removes the entry from the `Map` and updates the in-memory association; `orphanRemoval` lets JPA delete the dependent entity at the appropriate lifecycle point.
 
-Ở ví dụ, SKU đã được kiểm tra theo một định dạng nghiệp vụ trong StockItem. Với hệ thống thực tế, có thể chuẩn hóa đầu vào tại boundary/service trước khi gọi `getItem` hoặc `removeItem`, để tránh khác biệt viết hoa/thường và khoảng trắng.
+In the example, SKU is validated against a business format inside `StockItem`. In real systems, normalize inputs at the boundary/service before calling `getItem` or `removeItem` to avoid case and whitespace mismatches.
 
-### 3.3. Entity `StockItem`
+### 3.3. The `StockItem` Entity
 
 ~~~java
 package com.example.inventory.domain;
@@ -367,7 +367,7 @@ public class StockItem {
     private int quantity;
 
     protected StockItem() {
-        // Constructor cho JPA.
+        // Constructor for JPA.
     }
 
     StockItem(Warehouse warehouse, String sku, int quantity) {
@@ -425,7 +425,7 @@ public class StockItem {
 }
 ~~~
 
-`StockItem` có PK riêng nhưng vẫn có thuộc tính nghiệp vụ `sku`, và **chính `sku` làm khóa Map**. Người đọc không nên lẫn:
+`StockItem` has its own PK yet also has a business attribute `sku`, and **`sku` itself serves as the `Map` key**. Do not confuse them:
 
 ~~~text
 Warehouse.itemsBySku key       -> StockItem.sku
@@ -433,13 +433,13 @@ StockItem primary key          -> StockItem.id
 StockItem foreign key          -> stock_item.warehouse_id
 ~~~
 
-Trong ví dụ, constructor cho phép gán `sku` đúng một lần và không công khai setter sửa SKU. Cách này có chủ đích: **khóa Map nên ổn định sau khi entity được đưa vào collection**.
+In the example, the constructor assigns `sku` once and exposes no setter to modify SKU. This is intentional: **a `Map` key should remain stable after the entity enters the collection**.
 
-Lưu ý về `detachFromWarehouse`: helper chỉ dùng khi entity đang được tách khỏi collection có `orphanRemoval = true`. Entity bị orphan được dự kiến xóa khi flush, không phải trở thành dòng tồn kho hợp lệ với FK null. Nếu không dùng orphanRemoval hoặc cần chuyển StockItem sang kho khác, phải thiết kế thao tác và constraint riêng.
+Note on `detachFromWarehouse`: this helper is only meant when detaching the entity from a collection with `orphanRemoval = true`. An orphaned entity is scheduled for deletion on flush, not meant to become a valid stock row with a null FK. If you do not use orphan removal or need to transfer a `StockItem` to another warehouse, design separate operations and constraints.
 
-### 3.4. Lưu một kho cùng các dòng tồn
+### 3.4. Saving a Warehouse Together with Its Stock Items
 
-Sử dụng Spring:
+Using Spring:
 
 ~~~java
 import jakarta.persistence.EntityManager;
@@ -457,25 +457,25 @@ public class WarehouseService {
 
     @Transactional
     public Long createWarehouse() {
-        Warehouse warehouse = new Warehouse("Kho phía Nam");
+        Warehouse warehouse = new Warehouse("South Warehouse");
 
         warehouse.addItem("SKU-001", 15);
         warehouse.addItem("SKU-002", 7);
 
         entityManager.persist(warehouse);
 
-        // Cascade PERSIST lưu các StockItem mới.
-        // Không phải gọi persist từng phần tử nếu mapping cascade đúng.
+        // Cascade PERSIST saves the new StockItems.
+        // No need to call persist per element when cascade is mapped properly.
         return warehouse.getId();
     }
 }
 ~~~
 
-`@Transactional` là annotation của Spring, không phải JPA thuần. Nếu method mở transaction ngoài cùng và gọi qua Spring proxy, transaction manager sẽ commit khi luồng xử lý hoàn tất bình thường; nếu tham gia transaction bao ngoài thì ID trả về **không chứng minh transaction ngoài đã commit**.
+`@Transactional` is a Spring annotation, not pure JPA. If the method opens the outermost transaction and runs through a Spring proxy, the transaction manager commits when execution finishes normally; if it participates in an enclosing outer transaction, the returned ID **does not prove the outer transaction has committed**.
 
-Trong JPA `RESOURCE_LOCAL` thuần, cần điều khiển transaction bằng `EntityTransaction` tương ứng. Việc `persist`/`flush` và cấp ID có thời điểm riêng, không nên đồng nhất với commit.
+In pure `RESOURCE_LOCAL` JPA, manage transactions using `EntityTransaction`. `persist`/`flush` and ID assignment each have their own timing and must not be equated with commit.
 
-### 3.5. Đọc từ database
+### 3.5. Reading from the Database
 
 ~~~java
 Warehouse warehouse =
@@ -484,15 +484,15 @@ Warehouse warehouse =
 StockItem first = warehouse.getItemsBySku().get("SKU-001");
 ~~~
 
-Nếu `Warehouse` đã được tải và Map được khởi tạo, JPA provider sẽ vật chất hóa các mục Map với khóa lấy từ `StockItem.sku`.
+Once `Warehouse` is loaded and the `Map` is initialized, the JPA provider materializes the `Map` entries with keys taken from `StockItem.sku`.
 
-Tuy nhiên, `@OneToMany` mặc định LAZY, và `getItemsBySku().get(...)` **có thể khiến ORM tải cả collection**, tùy provider và loại persistent Map. Đừng mặc định phép `Map.get` này luôn được dịch thành SQL có `WHERE sku = ?` mà không nạp các phần tử khác.
+However, `@OneToMany` defaults to `LAZY`, and `getItemsBySku().get(...)` **may cause the ORM to load the entire collection**, depending on the provider and persistent `Map` type. Do not assume this `Map.get` always translates into a SQL `WHERE sku = ?` query without loading other elements.
 
-Khi chỉ cần một StockItem theo SKU ở kho lớn, một truy vấn có điều kiện rõ ràng có thể hiệu quả và dễ kiểm soát hơn.
+When only one `StockItem` by SKU is needed in a large warehouse, an explicit filtered query is more efficient and predictable.
 
-## 4. Map key là thuộc tính của *value entity*, không phải cột thứ hai
+## 4. The Map Key Is an Attribute of the *Value Entity*, Not a Second Column
 
-Cách đọc chuẩn của ánh xạ:
+Standard reading of the mapping:
 
 ~~~java
 @OneToMany(mappedBy = "warehouse")
@@ -500,7 +500,7 @@ Cách đọc chuẩn của ánh xạ:
 private Map<String, StockItem> itemsBySku;
 ~~~
 
-giống việc định nghĩa:
+is like defining:
 
 ~~~text
 Key       = stockItem.sku
@@ -508,15 +508,15 @@ Value     = stockItem
 Parent    = stockItem.warehouse
 ~~~
 
-Do đó:
+Thus:
 
-- Khóa Map được lấy từ thuộc tính `sku` **đã được ánh xạ** của StockItem.
-- Cột `stock_item.sku` vừa lưu dữ liệu nghiệp vụ vừa là nguồn khóa Map.
-- Không cần tạo cột `stock_item.map_key` thứ hai chỉ để JPA biết dùng khóa nào.
-- Không cần `@Id` trên `sku`; PK của StockItem vẫn là `id`.
-- Nếu muốn bảo đảm khóa duy nhất **trong mỗi Warehouse**, cần constraint tương ứng ở schema.
+- The `Map` key is taken from the **already mapped** `sku` attribute of `StockItem`.
+- The `stock_item.sku` column both stores business data and provides the `Map` key.
+- No second `stock_item.map_key` column is needed just so JPA knows which key to use.
+- No `@Id` is needed on `sku`; `StockItem`'s PK remains `id`.
+- To guarantee unique keys **within each `Warehouse`**, add an appropriate schema constraint.
 
-Một cấu hình không phù hợp:
+An invalid configuration:
 
 ~~~java
 @OneToMany(mappedBy = "warehouse")
@@ -525,11 +525,11 @@ Một cấu hình không phù hợp:
 private Map<String, StockItem> itemsBySku;
 ~~~
 
-`@MapKey` đã yêu cầu lấy khóa từ property của StockItem, còn `@MapKeyColumn` phục vụ một kiểu lưu khóa Map khác. Không nên phối hợp hai annotation với hai nguồn khóa mâu thuẫn cho cùng collection. Hãy xác định rõ **khóa được suy ra từ value entity hay được lưu độc lập ở cấu trúc collection**.
+`@MapKey` already asks to derive the key from a `StockItem` property, while `@MapKeyColumn` serves a different map-key storage model. Do not combine two annotations with conflicting key sources on the same collection. Clarify whether **the key is derived from the value entity or stored independently in the collection structure**.
 
-## 5. `@MapKey` không tham số: Khóa lấy từ primary key của entity giá trị
+## 5. Argumentless `@MapKey`: Key Derived from the Value Entity's Primary Key
 
-`@MapKey` có thuộc tính `name` mặc định là chuỗi rỗng. Khi dùng:
+`@MapKey` has a `name` attribute defaulting to an empty string. When using:
 
 ~~~java
 @OneToMany(mappedBy = "warehouse")
@@ -537,36 +537,36 @@ private Map<String, StockItem> itemsBySku;
 private Map<Long, StockItem> itemsById;
 ~~~
 
-trong bối cảnh value là entity `StockItem` có `@Id Long id`, JPA có thể dùng **khóa chính của StockItem** làm khóa Map.
+where the value is entity `StockItem` with `@Id Long id`, JPA can use **`StockItem`'s primary key** as the `Map` key.
 
-So sánh:
+Compare:
 
 ~~~java
 @MapKey(name = "sku")
 private Map<String, StockItem> itemsBySku;
 ~~~
 
-và:
+and:
 
 ~~~java
 @MapKey
 private Map<Long, StockItem> itemsById;
 ~~~
 
-| Cấu hình | Nguồn Map key | Kiểu khóa | Đặc điểm |
+| Configuration | Map Key Source | Key Type | Characteristics |
 |---|---|---|---|
-| `@MapKey(name = "sku")` | `StockItem.sku` | `String` | Mã nghiệp vụ có ý nghĩa với người dùng |
-| `@MapKey` hoặc `@MapKey(name = "")` | `StockItem.id` | `Long` | Dựa trên PK kỹ thuật của entity con |
+| `@MapKey(name = "sku")` | `StockItem.sku` | `String` | Business code meaningful to users |
+| `@MapKey` or `@MapKey(name = "")` | `StockItem.id` | `Long` | Based on the child entity's technical PK |
 
-**Cẩn thận với generated ID:** trước khi JPA cấp `id`, một `new StockItem(...)` có thể có `id == null`. Nếu application tự chèn item vào Map keyed by ID trước persist, nó có thể đưa vào dưới khóa null hoặc khóa chưa ổn định. Khi ID sinh ra sau đó, Map Java không tự đổi khóa theo giá trị mới.
+**Be careful with generated IDs:** before JPA assigns `id`, a `new StockItem(...)` may have `id == null`. If the application manually inserts items into an ID-keyed `Map` before `persist`, it may insert under a null or unstable key. When the ID is generated later, the Java `Map` does not automatically update its key to the new value.
 
-Vì vậy, dùng mã nghiệp vụ được gán từ lúc tạo và không thay đổi như `sku` thường thuận tiện hơn khi cần xây dựng một Map các entity mới trước persist. Với khóa chính sinh tự động, cần thiết kế thời điểm materialize collection hoặc chọn cấu trúc `List/Set` rồi truy vấn theo ID.
+Hence, using a business code assigned at creation and immutable like `sku` is usually more convenient when building a `Map` of new entities prior to `persist`. With auto-generated primary keys, plan when the collection is materialized or use `List`/`Set` and query by ID.
 
-## 6. Phân biệt `@MapKey` và `@MapKeyColumn`
+## 6. Distinguishing `@MapKey` and `@MapKeyColumn`
 
-Hai annotation có mục đích khác nhau.
+The two annotations serve different purposes.
 
-### 6.1. `@MapKey(name = "...")`: Khóa **đã là một thuộc tính** của entity value
+### 6.1. `@MapKey(name = "...")`: The Key **Is Already an Attribute** of the Value Entity
 
 ~~~java
 @OneToMany(mappedBy = "warehouse")
@@ -574,21 +574,21 @@ Hai annotation có mục đích khác nhau.
 private Map<String, StockItem> itemsBySku;
 ~~~
 
-Nguồn khóa:
+Key source:
 
 ~~~text
 stock_item.sku
   |
   +-- property StockItem.sku
   |
-  +-- key của Warehouse.itemsBySku
+  +-- key of Warehouse.itemsBySku
 ~~~
 
-Cột `sku` đã có vì đó là một thuộc tính persistent trên StockItem.
+The `sku` column already exists because it is a persistent attribute on `StockItem`.
 
-### 6.2. `@MapKeyColumn`: Khóa có cột riêng trong cấu trúc lưu collection
+### 6.2. `@MapKeyColumn`: The Key Has Its Own Column in the Collection Storage Structure
 
-Ví dụ các ghi chú của Warehouse theo mã ngôn ngữ. Mỗi mục là một chuỗi, **không có entity value riêng**:
+For example, `Warehouse` notes by language code. Each entry is a string, **with no separate value entity**:
 
 ~~~java
 @ElementCollection
@@ -601,7 +601,7 @@ Ví dụ các ghi chú của Warehouse theo mã ngôn ngữ. Mỗi mục là m�
 private Map<String, String> notesByLocale = new HashMap<>();
 ~~~
 
-Schema minh họa:
+Illustrative schema:
 
 ~~~sql
 CREATE TABLE warehouse_note (
@@ -613,61 +613,61 @@ CREATE TABLE warehouse_note (
 );
 ~~~
 
-Ở đây:
+Here:
 
-- `Map key` là `locale_code`, nằm trong bảng collection `warehouse_note`.
-- `Map value` là chuỗi `note_text`, không phải một entity có field `localeCode` riêng.
-- `@MapKeyColumn` ánh xạ khóa Map sang một cột cơ bản riêng.
+- The `Map` key is `locale_code`, stored in the `warehouse_note` collection table.
+- The `Map` value is the `note_text` string, not an entity with its own `localeCode` field.
+- `@MapKeyColumn` maps the `Map` key to a dedicated basic column.
 
-### 6.3. Bảng so sánh
+### 6.3. Comparison Table
 
-| Tiêu chí | `@MapKey(name = "...")` | `@MapKeyColumn(name = "...")` |
+| Criterion | `@MapKey(name = "...")` | `@MapKeyColumn(name = "...")` |
 |---|---|---|
-| Nguồn khóa | Thuộc tính persistent của entity value | Cột dùng để lưu khóa của Map |
-| Ví dụ | `StockItem.sku` | `warehouse_note.locale_code` |
-| Thường dùng với | Map chứa entity value trong association | Map có khóa basic trong element collection hoặc mapping collection phù hợp |
-| Có cột khóa Map tách riêng khỏi thuộc tính value? | Không, dùng cột của thuộc tính value | Có một cột lưu map key |
-| `name` chỉ cái gì? | Tên property Java | Tên cột database |
-| Sai lầm điển hình | Truyền tên cột SQL vào `name` | Dùng để chọn field của entity value |
+| Key source | Persistent attribute on the value entity | Column used to store the `Map`'s key |
+| Example | `StockItem.sku` | `warehouse_note.locale_code` |
+| Commonly used with | Map holding value entities in an association | Map with basic keys in an element collection or suitable collection mapping |
+| Dedicated map key column separate from value attribute? | No, reuses the value attribute's column | Has a column storing the map key |
+| What does `name` refer to? | Java property name | Database column name |
+| Typical mistake | Passing a SQL column name to `name` | Using it to pick a field on a value entity |
 
-Không dùng `@MapKeyColumn` chỉ vì thấy chữ “Map” nếu nhu cầu thật là “lấy `sku` của StockItem làm khóa”.
+Do not use `@MapKeyColumn` just because you see the word "Map" if the real goal is "use `StockItem`'s `sku` as the key".
 
-## 7. Phân biệt `@MapKey(name)` và `@MapKeyJoinColumn`
+## 7. Distinguishing `@MapKey(name)` and `@MapKeyJoinColumn`
 
-Có những Map mà **khóa là một entity**, chẳng hạn `Map<Product, StockItem>`. Nếu giá trị `StockItem` đã có thuộc tính liên kết `product`, có thể muốn khóa Map lấy trực tiếp từ chính liên kết đó:
+Some `Map`s have **an entity as the key**, such as `Map<Product, StockItem>`. If the `StockItem` value already has a `product` association attribute, you can derive the `Map` key directly from that association:
 
 ~~~java
-// Trong StockItem:
+// Inside StockItem:
 @ManyToOne(fetch = FetchType.LAZY, optional = false)
 @JoinColumn(name = "product_id", nullable = false)
 private Product product;
 
-// Trong Warehouse:
+// Inside Warehouse:
 @OneToMany(mappedBy = "warehouse")
 @MapKey(name = "product")
 private Map<Product, StockItem> itemsByProduct;
 ~~~
 
-Ở đây `@MapKey(name = "product")` chọn **thuộc tính `StockItem.product`**. Khóa Map là entity Product; kiểu `K` trong Map phải khớp.
+Here `@MapKey(name = "product")` selects **the `StockItem.product` attribute**. The `Map` key is the `Product` entity; type `K` in the `Map` must match.
 
-Cách này khác `@MapKeyJoinColumn`, dùng để cấu hình **khóa Map là entity reference với join column riêng** trong mapping nơi khóa không được dẫn xuất từ property của value entity theo cách trên.
+This differs from `@MapKeyJoinColumn`, which configures **an entity-referenced `Map` key with its own join column** in mappings where the key is not derived from a property on the value entity in the manner above.
 
-Ví dụ so sánh về mặt thiết kế:
+Design comparison examples:
 
-| Yêu cầu | Cách suy nghĩ |
+| Requirement | How to think about it |
 |---|---|
-| Khóa Map là `StockItem.sku` | `@MapKey(name = "sku")` |
-| Khóa Map là `StockItem.product` | `@MapKey(name = "product")` |
-| Map có khóa tham chiếu entity riêng cần ánh xạ bằng join column của map | Cân nhắc `@MapKeyJoinColumn` trong cấu trúc association/collection phù hợp |
-| Map có khóa basic độc lập với value | Cân nhắc `@MapKeyColumn` |
+| Map key is `StockItem.sku` | `@MapKey(name = "sku")` |
+| Map key is `StockItem.product` | `@MapKey(name = "product")` |
+| Map has a separate entity-reference key needing a map join column | Consider `@MapKeyJoinColumn` in an appropriate association/collection structure |
+| Map has a basic key independent of the value | Consider `@MapKeyColumn` |
 
-**Không nhầm `@MapKeyJoinColumn` với `@JoinColumn`** trên `@ManyToOne` ở StockItem. `@JoinColumn(name = "warehouse_id")` trên `StockItem.warehouse` quyết định FK từ StockItem tới cha; nó không nói Map nên được index bằng SKU hay Product.
+**Do not confuse `@MapKeyJoinColumn` with `@JoinColumn`** on `@ManyToOne` in `StockItem`. `@JoinColumn(name = "warehouse_id")` on `StockItem.warehouse` defines the FK from `StockItem` to its parent; it does not state whether the `Map` is indexed by SKU or `Product`.
 
-Khi dùng entity làm Map key, cần đặc biệt chú ý `equals/hashCode` và identity của entity key. Khóa không ổn định có thể khiến `Map.get(...)` không hoạt động như kỳ vọng.
+When using an entity as a `Map` key, pay close attention to `equals/hashCode` and key entity identity. An unstable key can cause `Map.get(...)` to behave unexpectedly.
 
-## 8. Vị trí annotation và owning side của quan hệ
+## 8. Annotation Placement and Owning Side of the Relationship
 
-Với ánh xạ:
+With the mapping:
 
 ~~~java
 // Warehouse
@@ -681,14 +681,14 @@ private Map<String, StockItem> itemsBySku;
 private Warehouse warehouse;
 ~~~
 
-phía sở hữu liên kết tới warehouse là `StockItem.warehouse`. `Warehouse.itemsBySku` là phía nghịch (`inverse side`) vì có `mappedBy`.
+the owning side of the link to warehouse is `StockItem.warehouse`. `Warehouse.itemsBySku` is the `inverse side` because of `mappedBy`.
 
-### 8.1. `mappedBy` và `@MapKey(name)` trỏ tới hai thuộc tính khác nhau
+### 8.1. `mappedBy` and `@MapKey(name)` Point to Two Different Attributes
 
-- `mappedBy = "warehouse"`: field **quan hệ cha** trên StockItem. Nó quyết định FK.
-- `@MapKey(name = "sku")`: field **giá trị khóa Map** trên StockItem. Nó quyết định cách tổ chức collection ở Java.
+- `mappedBy = "warehouse"`: the **parent relationship** field on `StockItem`. It determines the FK.
+- `@MapKey(name = "sku")`: the **`Map` key value** field on `StockItem`. It determines how the collection is organized in Java.
 
-Cả hai đều dùng tên property Java nhưng có ý nghĩa khác nhau. Có thể hình dung:
+Both take Java property names, yet they serve different roles. Visually:
 
 ~~~text
 Warehouse.itemsBySku
@@ -701,30 +701,30 @@ Warehouse.itemsBySku
            +---- StockItem.sku -------> stock_item.sku (map key)
 ~~~
 
-### 8.2. Cập nhật owning side là điều cần thiết
+### 8.2. Updating the Owning Side Is Essential
 
-Nếu chỉ làm:
+If code only executes:
 
 ~~~java
 warehouse.getItemsBySku().put("SKU-001", item);
 ~~~
 
-trong khi `item.warehouse` vẫn là `null`, phía sở hữu FK chưa được thiết lập. Hơn nữa, việc cho caller truy cập trực tiếp Map mutable có thể phá vỡ invariant và làm orphan removal xảy ra ngoài ý muốn.
+while `item.warehouse` remains `null`, the FK owning side has not been set. Moreover, letting callers access a mutable `Map` directly can break invariants and cause unintended orphan removal.
 
-Nên dùng helper để:
+Use helpers to:
 
-1. Đảm bảo SKU hợp lệ, đúng định dạng.
-2. Từ chối khóa trùng.
-3. Gán `item.warehouse`.
-4. Chèn `item` dưới đúng `item.getSku()`.
-5. Cập nhật hai phía khi loại bỏ quan hệ.
-6. Thực hiện trong transaction thích hợp khi entity đang managed.
+1. Ensure the SKU is valid and well-formatted.
+2. Reject duplicate keys.
+3. Assign `item.warehouse`.
+4. Insert `item` under the exact `item.getSku()`.
+5. Update both sides when removing the association.
+6. Execute inside an appropriate transaction when the entity is managed.
 
-**`@MapKey` không thay thế `mappedBy` hoặc việc duy trì owning side.**
+**`@MapKey` does not replace `mappedBy` or maintaining the owning side.**
 
-### 8.3. Field access và property access
+### 8.3. Field Access vs. Property Access
 
-JPA có thể dùng field access (ví dụ `@Id` trên field) hoặc property access (ví dụ `@Id` trên getter). Đặt `@MapKey` cạnh annotation ánh xạ quan hệ đúng theo access strategy đang sử dụng:
+JPA can use field access (e.g., `@Id` on fields) or property access (e.g., `@Id` on getters). Place `@MapKey` alongside the association mapping annotation matching your active access strategy:
 
 ~~~java
 // Field access:
@@ -733,7 +733,7 @@ JPA có thể dùng field access (ví dụ `@Id` trên field) hoặc property ac
 private Map<String, StockItem> itemsBySku;
 ~~~
 
-Hoặc:
+Or:
 
 ~~~java
 // Property access:
@@ -744,50 +744,50 @@ public Map<String, StockItem> getItemsBySku() {
 }
 ~~~
 
-Không rải annotation lên field và getter một cách không nhất quán. Nếu cần thay đổi access strategy ở một vị trí đặc biệt, dùng `@Access` theo quy tắc của JPA.
+Do not scatter annotations inconsistently across fields and getters. If you need to switch access strategy in a specific place, use `@Access` per JPA rules.
 
-## 9. Tại sao khóa Map nên bất biến hoặc ít thay đổi?
+## 9. Why Should Map Keys Be Immutable or Rarely Changed?
 
-Đây là một trong những điểm dễ sai nhất của `@MapKey(name)`.
+This is one of the easiest traps with `@MapKey(name)`.
 
-Giả sử Map đã chứa:
+Suppose the `Map` already holds:
 
 ~~~java
 StockItem item = warehouse.getItemsBySku().get("SKU-001");
-// Map hiện có: "SKU-001" -> item
+// Map currently has: "SKU-001" -> item
 ~~~
 
-Nếu code sau đó đổi `item.sku` thành `"SKU-999"`:
+If code then changes `item.sku` to `"SKU-999"`:
 
 ~~~java
 item.setSku("SKU-999");
 ~~~
 
-thì Java Map đang tồn tại trong bộ nhớ **không tự cập nhật khóa** thành `"SKU-999"`. Nó có thể vẫn giữ entry `"SKU-001" -> item` đến khi collection được tải lại hoặc được ứng dụng điều chỉnh.
+the existing in-memory Java `Map` **does not automatically update the key** to `"SKU-999"`. It may keep `"SKU-001" -> item` until the collection is reloaded or adjusted by the application.
 
-Kết quả gây bất ngờ:
+Surprising result:
 
 ~~~text
-StockItem.sku               = "SKU-999"
-itemsBySku.containsKey("SKU-001") = true  (có thể trong Map đã load)
+StockItem.sku                     = "SKU-999"
+itemsBySku.containsKey("SKU-001") = true  (may still hold in loaded Map)
 itemsBySku.containsKey("SKU-999") = false
 ~~~
 
-JPA xử lý thuộc tính entity và trạng thái Map như những phần của persistence context, nhưng **không bảo đảm tự động re-key Map ngay lúc property được sửa**. Theo ngữ nghĩa `@MapKey`, sau khi tải collection, sự thay đổi thuộc tính được dùng làm khóa không tự phản ánh ngay trong các khóa của Map đang nằm trong bộ nhớ.
+JPA treats entity attributes and `Map` state as parts of the persistence context, yet **does not guarantee automatically re-keying the `Map` the moment a property is mutated**. Under `@MapKey` semantics, after loading a collection, mutating the attribute used as the key is not automatically reflected immediately in the keys of the in-memory `Map`.
 
-### 9.1. Giải pháp đơn giản: Chọn thuộc tính ổn định
+### 9.1. Simple Solution: Pick a Stable Attribute
 
-Trong ví dụ kho hàng:
+In the warehouse example:
 
-- Xem SKU như mã nghiệp vụ định danh một StockItem trong Warehouse.
-- Không công khai setter `setSku` trên StockItem đang persistent.
-- Nếu cần sửa mã SKU do lỗi nhập liệu, thiết kế operation riêng có kiểm soát.
-- Khi thay đổi thật sự diễn ra, bảo đảm transaction, constraint DB và Map trong bộ nhớ nhất quán.
-- Nếu SKU thay đổi có thể xảy ra thường xuyên, cân nhắc dùng khóa Map khác ổn định hơn hoặc dùng `List/Set` và query theo SKU.
+- Treat SKU as the business code identifying a `StockItem` inside a `Warehouse`.
+- Do not expose a public `setSku` setter on persistent `StockItem`s.
+- If an SKU typo must be corrected, design a dedicated controlled operation.
+- When a change actually occurs, keep the transaction, DB constraints, and in-memory `Map` consistent.
+- If SKUs can change frequently, consider using a more stable `Map` key or using `List`/`Set` and querying by SKU.
 
-### 9.2. Có nên remove key cũ rồi put key mới?
+### 9.2. Should You Remove the Old Key and Put the New Key?
 
-Một số mã Java viết:
+Some Java code writes:
 
 ~~~java
 StockItem item = itemsBySku.remove(oldSku);
@@ -795,85 +795,85 @@ item.changeSku(newSku);
 itemsBySku.put(newSku, item);
 ~~~
 
-Về mặt Java, thao tác này có thể tạo đúng Map, nhưng **không nên áp dụng máy móc trên persistent Map có `orphanRemoval = true`**. Khi phần tử bị remove khỏi association, provider có thể đánh dấu entity là orphan để xóa; việc thêm lại cùng object dưới khóa mới trong một flush cycle có thể gặp hành vi không mong muốn, phụ thuộc timing và provider.
+From a Java perspective this produces the right `Map`, yet **do not apply it mechanically on a persistent `Map` with `orphanRemoval = true`**. When an element is removed from the association, the provider may mark the entity as an orphan for deletion; re-adding the same object under a new key within the same flush cycle can produce unexpected behavior depending on timing and provider.
 
-Nếu nghiệp vụ cho phép đổi mã:
+If business rules allow changing codes:
 
-1. Ưu tiên một API domain rõ ràng, không mở setter tự do.
-2. Hiểu giới hạn `orphanRemoval` và vòng đời của StockItem.
-3. Thực hiện thao tác trong transaction, tránh các trạng thái trung gian bị flush sai.
-4. Kiểm tra unique constraint với SKU mới.
-5. Nếu cần, thiết kế cơ chế thay thế/xóa-tạo có chủ đích hoặc chọn mô hình khác.
-6. Quan sát hành vi của provider thực tế đối với persistent collection.
+1. Prefer a clear domain API without exposing free-form setters.
+2. Understand the limits of `orphanRemoval` and `StockItem` lifecycle.
+3. Perform the operation inside a transaction, avoiding intermediate flushes of inconsistent state.
+4. Check unique constraints against the new SKU.
+5. If needed, design a deliberate replace/delete-recreate mechanism or choose a different model.
+6. Observe actual provider behavior on persistent collections.
 
-Với khóa biến động nhiều lần, dùng Map derived key có thể không phải lựa chọn thuận tiện nhất.
+With keys that change often, a derived-key `Map` may not be the most convenient choice.
 
-### 9.3. Map key từ thuộc tính liên quan cũng có thể bị thay đổi gián tiếp
+### 9.3. A Key Derived from an Association Attribute Can Also Change Indirectly
 
-Nếu sử dụng `@MapKey(name = "product")` và khóa là entity `Product`, việc sửa `StockItem.product` sang Product khác cũng là thay đổi nguồn key. Map đã load có thể không tự re-key.
+If using `@MapKey(name = "product")` with `Product` as an entity key, changing `StockItem.product` to another `Product` also changes the key source. An already-loaded `Map` may not automatically re-key.
 
-Ngoài ra, nếu entity key dùng `equals/hashCode` dựa trên ID chưa được cấp, việc khóa thay đổi hash sau persist có thể làm Map dựa trên hash bị lỗi lookup. Cần thiết kế equality ổn định và không thay đổi khóa sau khi đã đưa vào Map.
+Additionally, if the entity key uses `equals/hashCode` based on an unassigned ID, changing the key's hash after `persist` can break lookups in a hash-based `Map`. Design stable equality and do not change keys after placing them in a `Map`.
 
-## 10. Ràng buộc duy nhất ở tầng database là cần thiết
+## 10. Database-Level Unique Constraints Are Necessary
 
-Java Map chỉ có một value cho mỗi key, nhưng nhiều luồng, nhiều instance và các đường ghi dữ liệu ngoài JPA vẫn có thể tạo bản ghi trùng SKU.
+A Java `Map` holds only one value per key, yet multiple threads, instances, and non-JPA write paths can still create duplicate SKU records.
 
-Một ví dụ nguy hiểm:
+A dangerous example:
 
 ~~~text
-Kho 10:
+Warehouse 10:
 stock_item(id=1, warehouse_id=10, sku="SKU-001")
 stock_item(id=2, warehouse_id=10, sku="SKU-001")
 ~~~
 
-Cả hai bản ghi đều thuộc cùng Warehouse và có cùng map key. Khi nạp vào `Map<String, StockItem>`, cấu trúc Map không thể biểu diễn cả hai dưới một khóa duy nhất. Hành vi nạp/ghi đè entry cụ thể tùy provider, và dữ liệu có thể bị nhìn thiếu ở tầng Java.
+Both records belong to the same `Warehouse` and share the same map key. When loaded into `Map<String, StockItem>`, the `Map` structure cannot represent both under a single unique key. Exact load/overwrite behavior depends on the provider, and data can appear missing at the Java layer.
 
-Do đó, schema nên có:
+Therefore, the schema should include:
 
 ~~~sql
 CONSTRAINT uk_stock_item_warehouse_sku
     UNIQUE (warehouse_id, sku)
 ~~~
 
-Bên cạnh đó:
+Alongside:
 
 ~~~sql
 warehouse_id BIGINT NOT NULL,
 sku VARCHAR(40) NOT NULL
 ~~~
 
-để tránh khóa Map null và quan hệ thiếu cha.
+to prevent null `Map` keys and parentless rows.
 
-### 10.1. UNIQUE theo toàn cục hay theo cha?
+### 10.1. Global UNIQUE or Scoped to Parent?
 
-Chọn theo quy tắc nghiệp vụ:
+Choose according to business rules:
 
-- Nếu SKU chỉ được duy nhất trong từng kho: `UNIQUE(warehouse_id, sku)`.
-- Nếu SKU là mã toàn hệ thống độc lập mọi kho: có thể cần `UNIQUE(sku)` trên bảng danh mục Product; StockItem khi đó tham chiếu Product bằng FK.
-- Nếu có phiên bản hay thời điểm hiệu lực: có thể phải mở rộng unique key, chẳng hạn `(warehouse_id, sku, effective_date)`, và lúc đó Map key cũng cần đại diện đủ thông tin.
+- If SKUs are only unique within each warehouse: `UNIQUE(warehouse_id, sku)`.
+- If SKU is a system-wide code independent of any warehouse: you may need `UNIQUE(sku)` on a `Product` catalog table, with `StockItem` referencing `Product` by FK.
+- If versions or effective dates exist: you may need to widen the unique key, e.g., `(warehouse_id, sku, effective_date)`, in which case the `Map` key must also represent sufficient information.
 
-Không có một UNIQUE constraint mặc định nào do riêng `@MapKey(name="sku")` bảo đảm cho mọi schema. JPA metadata và migration phải được thiết kế đồng bộ.
+No default `UNIQUE` constraint is guaranteed across every schema by `@MapKey(name="sku")` alone. JPA metadata and migrations must be designed together.
 
-### 10.2. Collation ảnh hưởng đến tính duy nhất của khóa chuỗi
+### 10.2. Collation Affects Uniqueness of String Keys
 
-Nếu DB dùng collation không phân biệt hoa/thường, `"sku-001"` và `"SKU-001"` có thể bị xem là trùng trong UNIQUE constraint, trong khi một `HashMap<String, StockItem>` thông thường dùng `String.equals` và xem chúng là khác nhau.
+If the DB uses a case-insensitive collation, `"sku-001"` and `"SKU-001"` may collide under a `UNIQUE` constraint, whereas a standard `HashMap<String, StockItem>` uses `String.equals` and treats them as distinct.
 
-Vì vậy cần một quy ước canonicalization rõ ràng, ví dụ:
+Hence, establish a clear canonicalization convention, e.g.:
 
 ~~~java
 String normalized =
     rawSku.trim().toUpperCase(Locale.ROOT);
 ~~~
 
-Trong ví dụ entity, chuẩn hóa này diễn ra ở constructor. Ứng dụng phải dùng cùng quy tắc khi thêm, tìm và xóa; DB collation/index cũng cần phù hợp với chính sách. Không nên giả định Java và database dùng cùng một quy tắc so sánh văn bản.
+In the entity example, this normalization runs in the constructor. The application must apply the same rule when adding, looking up, and removing; DB collation/indexes must also align with that policy. Do not assume Java and the database share the same text comparison rules.
 
-## 11. Truy vấn JPQL qua Map: `KEY`, `VALUE` và join
+## 11. Querying via Map in JPQL: `KEY`, `VALUE`, and Joins
 
-JPA hỗ trợ các biểu thức dành cho Map trong JPQL, tiêu biểu là `KEY(...)` và `VALUE(...)` đối với biến join của map-valued association.
+JPA supports Map expressions in JPQL, notably `KEY(...)` and `VALUE(...)` on a map-valued association's join variable.
 
-Giả sử `Warehouse.itemsBySku` được ánh xạ như trước.
+Suppose `Warehouse.itemsBySku` is mapped as before.
 
-### 11.1. Tra cứu dòng tồn theo SKU bằng JPQL
+### 11.1. Looking Up a Stock Item by SKU in JPQL
 
 ~~~java
 List<StockItem> items = entityManager.createQuery(
@@ -887,14 +887,14 @@ List<StockItem> items = entityManager.createQuery(
     .getResultList();
 ~~~
 
-Giải thích:
+Explanation:
 
-- `JOIN w.itemsBySku item` điều hướng từ entity Warehouse sang các phần tử value trong Map.
-- `KEY(item)` truy cập khóa Map của entry đang join.
-- Với `@MapKey(name = "sku")`, khóa đó được dẫn xuất từ `StockItem.sku`.
-- `item` biểu diễn entity value `StockItem` trong JPQL.
+- `JOIN w.itemsBySku item` navigates from `Warehouse` to the value elements in the `Map`.
+- `KEY(item)` accesses the `Map` key of the joined entry.
+- With `@MapKey(name = "sku")`, that key is derived from `StockItem.sku`.
+- `item` represents the value entity `StockItem` in JPQL.
 
-Truy vấn mang ý nghĩa tương tự:
+An equivalent query in meaning:
 
 ~~~java
 List<StockItem> items = entityManager.createQuery(
@@ -908,9 +908,9 @@ List<StockItem> items = entityManager.createQuery(
     .getResultList();
 ~~~
 
-Cách thứ hai không phụ thuộc đường dẫn map-valued association trong truy vấn; đôi khi nó đơn giản hơn nếu chỉ cần tra một dòng theo mã.
+The second form does not rely on navigating the map-valued association in the query; it is often simpler when you only need to look up one row by code.
 
-### 11.2. Lấy cả khóa và entity value
+### 11.2. Selecting Both the Key and the Value Entity
 
 ~~~java
 List<Object[]> rows = entityManager.createQuery(
@@ -930,13 +930,13 @@ for (Object[] row : rows) {
 }
 ~~~
 
-`KEY(item)` là map key, `VALUE(item)` là map value. Với ví dụ này `VALUE(item)` là entity StockItem.
+`KEY(item)` is the map key and `VALUE(item)` is the map value. Here `VALUE(item)` is the `StockItem` entity.
 
-Các provider có thể có cách tối ưu SQL khác nhau, nhưng ngữ nghĩa JPQL vẫn làm việc với tên entity/thuộc tính JPA thay vì tên bảng SQL.
+Providers may optimize SQL differently, while JPQL semantics operate on JPA entity/attribute names rather than SQL table names.
 
-### 11.3. Truy vấn theo thuộc tính value thay cho KEY
+### 11.3. Querying by Value Attribute Instead of KEY
 
-Vì Map key lấy từ một thuộc tính của StockItem, ta cũng có thể viết:
+Because the `Map` key comes from an attribute of `StockItem`, you can also write:
 
 ~~~jpql
 SELECT item
@@ -945,19 +945,19 @@ WHERE w.id = :warehouseId
   AND item.sku = :sku
 ~~~
 
-Điều này phù hợp khi `sku` là thuộc tính basic và được ánh xạ bình thường. Việc dùng `KEY(item)` nhấn mạnh ngữ nghĩa map-valued association; dùng `item.sku` nhấn mạnh thuộc tính entity giá trị. Cả hai có thể cho phép provider tạo điều kiện SQL trên cùng dữ liệu nguồn.
+This works when `sku` is a basic attribute mapped normally. Using `KEY(item)` emphasizes map-valued association semantics; using `item.sku` emphasizes the value entity's attribute. Both allow the provider to generate SQL conditions over the same underlying data.
 
-### 11.4. Khi chỉ cần một bản ghi, đừng tải cả Map lớn
+### 11.4. When Only One Record Is Needed, Do Not Load a Huge Map
 
-Giả sử một Warehouse có 200.000 StockItem. Gọi:
+Suppose a `Warehouse` has 200,000 `StockItem`s. Calling:
 
 ~~~java
 warehouse.getItemsBySku().get("SKU-001");
 ~~~
 
-có thể khiến ORM nạp một lượng dữ liệu không cần thiết nếu collection chưa được khởi tạo và provider không hỗ trợ truy cập entry một cách tối ưu.
+can force the ORM to load an unnecessary amount of data if the collection is uninitialized and the provider does not optimize single-entry access.
 
-Với use case lấy một SKU, truy vấn repository trực tiếp thường dễ kiểm soát hơn:
+For looking up a single SKU, a direct repository query is much easier to control:
 
 ~~~java
 public StockItem findByWarehouseAndSku(
@@ -976,15 +976,15 @@ public StockItem findByWarehouseAndSku(
 }
 ~~~
 
-Đây là ví dụ API JPA có `getResultStream()`; có thể dùng `getResultList()` nếu dự án theo quy ước khác. `UNIQUE(warehouse_id, sku)` ở DB giúp bảo đảm kỳ vọng tối đa một kết quả.
+This uses the JPA `getResultStream()` API; `getResultList()` can be used if your project follows another convention. `UNIQUE(warehouse_id, sku)` in the DB backs the expectation of at most one result.
 
-## 12. Fetching và persistent Map
+## 12. Fetching and Persistent Maps
 
-### 12.1. Mặc định LAZY với One-to-Many
+### 12.1. LAZY Default on One-to-Many
 
-`@OneToMany` có default fetch là `LAZY`, nên collection thường được tải khi truy cập. Tuy nhiên, provider có thể hiện thực bằng proxy/wrapper khác `HashMap`, và một số thao tác có thể kích hoạt SQL.
+`@OneToMany` defaults to `LAZY` fetching, so collections normally load on access. However, the provider may implement the field with a proxy/wrapper other than `HashMap`, and certain operations can trigger SQL.
 
-Ví dụ:
+Example:
 
 ~~~java
 Warehouse warehouse =
@@ -994,23 +994,23 @@ Map<String, StockItem> items = warehouse.getItemsBySku();
 int count = items.size();
 ~~~
 
-`size()` có thể kích hoạt việc khởi tạo collection hoặc truy vấn đếm riêng tùy tính năng provider. Không suy ra chính xác SQL chỉ từ việc `items` là Map.
+`size()` may trigger initializing the collection or a dedicated count query depending on provider features. Do not infer exact SQL solely from `items` being a `Map`.
 
-### 12.2. Vấn đề N+1
+### 12.2. The N+1 Problem
 
-Nếu tải danh sách 100 Warehouse rồi lặp qua `itemsBySku` của từng Warehouse, có thể xuất hiện một truy vấn lấy danh sách kho cộng thêm nhiều truy vấn nạp collection.
+Loading a list of 100 `Warehouse`s and then iterating over each warehouse's `itemsBySku` can trigger one query for the warehouse list plus many additional queries to load collections.
 
-Có thể cân nhắc:
+Consider:
 
-- Chỉ tải danh sách kho với DTO không kèm Map nếu màn hình không cần chi tiết.
-- Tải chi tiết cho một kho khi người dùng mở trang kho.
-- Sử dụng JPQL fetch join/EntityGraph theo use case.
-- Với nhiều kho cùng cần chi tiết, dùng query riêng, batching hoặc strategy do provider hỗ trợ.
-- Kiểm tra SQL và kích thước dữ liệu thực tế.
+- Loading only warehouse summaries with DTOs omitting the `Map` when the screen needs no details.
+- Loading details for one warehouse when the user opens a warehouse page.
+- Using JPQL fetch joins / `EntityGraph` per use case.
+- When details for multiple warehouses are needed, using separate queries, batching, or provider-supported strategies.
+- Inspecting actual SQL and data sizes.
 
-### 12.3. Fetch join Map
+### 12.3. Fetch-Joining a Map
 
-Một ví dụ:
+Example:
 
 ~~~java
 List<Warehouse> warehouses = entityManager.createQuery(
@@ -1023,11 +1023,11 @@ List<Warehouse> warehouses = entityManager.createQuery(
     .getResultList();
 ~~~
 
-Fetch join có thể nạp những StockItem của Warehouse trong cùng truy vấn. Tuy nhiên, join collection có thể nhân số hàng SQL và không phù hợp với phân trang trực tiếp trên danh sách nhiều Warehouse. Hãy thiết kế truy vấn theo nhu cầu thực tế.
+Fetch join loads the `Warehouse`'s `StockItem`s in the same query. However, joining a collection multiplies SQL rows and is unsuitable for direct pagination over a list of many `Warehouse`s. Design queries around actual needs.
 
-### 12.4. Tránh trả trực tiếp entity Map qua JSON
+### 12.4. Avoid Returning Entity Maps Directly as JSON
 
-Một đồ thị hai chiều:
+A bidirectional graph:
 
 ~~~text
 Warehouse.itemsBySku
@@ -1040,7 +1040,7 @@ Warehouse.itemsBySku
        | ...
 ~~~
 
-có thể làm serializer đi theo vòng lặp, nạp collection ngoài transaction hoặc tạo payload quá lớn. Thường nên chuyển sang DTO:
+can cause serializers to recurse infinitely, load collections outside transactions, or produce huge payloads. Usually convert to DTOs:
 
 ~~~java
 public record StockItemDto(
@@ -1055,11 +1055,11 @@ public record WarehouseDto(
 ) {}
 ~~~
 
-DTO cho phép kiểm soát dữ liệu công khai, số phần tử, thứ tự và chính sách phân trang thay vì phơi toàn bộ persistent Map.
+DTOs let you control exposed data, element counts, ordering, and pagination policies instead of exposing the whole persistent `Map`.
 
-## 13. Quan hệ và collection có vòng đời như thế nào?
+## 13. Relationship and Collection Lifecycles
 
-Đối với `Warehouse.itemsBySku`:
+For `Warehouse.itemsBySku`:
 
 ~~~java
 @OneToMany(
@@ -1071,55 +1071,55 @@ DTO cho phép kiểm soát dữ liệu công khai, số phần tử, thứ tự 
 private Map<String, StockItem> itemsBySku;
 ~~~
 
-`CascadeType.ALL` bao gồm `PERSIST`, `MERGE`, `REMOVE` và các thao tác khác theo JPA. Điều này thể hiện quyết định rằng StockItem được quản lý theo vòng đời Warehouse.
+`CascadeType.ALL` includes `PERSIST`, `MERGE`, `REMOVE`, and other JPA operations. This expresses the decision that `StockItem` is managed under `Warehouse`'s lifecycle.
 
-**Nhưng Map không mặc định đồng nghĩa quyền sở hữu vòng đời.** Nếu value là một entity dùng chung, ví dụ `Map<String, Product>` biểu diễn danh mục Product đã tồn tại, cascade REMOVE thường không thích hợp. Lựa chọn cascade dựa trên domain, không chỉ dựa trên kiểu dữ liệu `Map`.
+**However, `Map` does not inherently mean lifecycle ownership.** If the value is a shared entity—e.g., `Map<String, Product>` representing an existing `Product` catalog—`cascade = REMOVE` is usually inappropriate. Choose cascade based on domain rules, not merely because the data type is `Map`.
 
-### 13.1. `orphanRemoval` khi xóa entry
+### 13.1. `orphanRemoval` When Removing an Entry
 
-Nếu một StockItem không còn ý nghĩa khi bị gỡ khỏi kho:
+If a `StockItem` makes no sense once removed from a warehouse:
 
 ~~~java
 warehouse.removeItem("SKU-001");
 ~~~
 
-và mapping có `orphanRemoval = true`, provider có thể xóa bản ghi StockItem khi flush theo quy tắc JPA.
+and the mapping has `orphanRemoval = true`, the provider can delete the `StockItem` record on flush per JPA rules.
 
-Không nên nghĩ đơn giản rằng:
+Do not naively assume:
 
 ~~~java
 itemsBySku.remove("SKU-001");
 ~~~
 
-luôn tương đương:
+always equals:
 
 ~~~sql
 DELETE FROM stock_item WHERE sku = 'SKU-001';
 ~~~
 
-Provider phải xác định entity bị gỡ trong ngữ cảnh relationship, transaction và mapping. SQL thực tế có thể khác, bao gồm điều kiện theo PK, FK hoặc thêm những thao tác nội bộ.
+The provider must identify the removed entity within the context of the relationship, transaction, and mapping. Actual SQL may differ, including PK/FK conditions or extra internal operations.
 
-### 13.2. Không dùng `CascadeType.REMOVE` trên value entity độc lập
+### 13.2. Do Not Put `CascadeType.REMOVE` on Independent Value Entities
 
-Một Map biểu diễn “phòng ban phân công nhân viên theo mã nhân viên” có thể chứa các Employee tồn tại độc lập. Xóa phòng ban không nhất thiết có nghĩa xóa toàn bộ tài khoản nhân viên. Trường hợp đó có thể yêu cầu null FK, chuyển nhân viên sang đơn vị khác hoặc giữ lịch sử; cascade REMOVE phải được quyết định riêng.
+A `Map` representing "a department's assigned employees by employee code" may hold `Employee`s that exist independently. Deleting a department does not necessarily mean deleting all employee accounts. That case may call for nulling the FK, transferring employees to another unit, or retaining history; cascade `REMOVE` must be decided separately.
 
-### 13.3. Thay Map instance khi entity managed
+### 13.3. Replacing the Map Instance on a Managed Entity
 
-Không nên tạo:
+Do not write:
 
 ~~~java
 warehouse.itemsBySku = new HashMap<>();
 ~~~
 
-để “xóa tất cả dòng” trên entity managed có persistent collection. Điều này có thể khiến ORM mất wrapper theo dõi collection hoặc không áp dụng orphanRemoval theo cách mong muốn.
+to "delete all rows" on a managed entity with a persistent collection. This can make the ORM lose its collection-tracking wrapper or fail to apply `orphanRemoval` as intended.
 
-Thay vào đó, sử dụng helper thao tác từng entry hoặc một operation `clearInventory` được thiết kế cho vòng đời entity, kiểm tra tác động xóa và xử lý transaction rõ ràng.
+Instead, use entry-level helpers or a lifecycle-aware `clearInventory` operation, verify deletion effects, and manage transactions clearly.
 
-## 14. Các kiểu khóa Map khác có thể suy ra từ value entity
+## 14. Other Map Key Types Derivable from Value Entities
 
-Không phải lúc nào khóa cũng là `String`. JPA có thể dùng thuộc tính persistent phù hợp của value entity.
+Keys are not always `String`. JPA can use any suitable persistent attribute of the value entity.
 
-### 14.1. Khóa là mã số nguyên
+### 14.1. Integer Code Keys
 
 ~~~java
 // StockItem:
@@ -1132,9 +1132,9 @@ private Integer positionNo;
 private Map<Integer, StockItem> itemsByPosition;
 ~~~
 
-Nghiệp vụ cần bảo đảm `positionNo` không trùng trong cùng Warehouse. Nếu số vị trí được đổi thường xuyên, rủi ro mất đồng bộ Map cũng phải được xử lý.
+The business must guarantee `positionNo` does not repeat within the same `Warehouse`. If position numbers change often, `Map` desynchronization risks must also be handled.
 
-### 14.2. Khóa là enum trạng thái
+### 14.2. Status Enum Keys
 
 ~~~java
 public enum SlotType {
@@ -1144,7 +1144,7 @@ public enum SlotType {
 }
 ~~~
 
-Nếu mỗi Warehouse được phép có **tối đa một StockItem cho mỗi SlotType**, có thể:
+If each `Warehouse` can have **at most one `StockItem` per `SlotType`**, you can write:
 
 ~~~java
 // StockItem:
@@ -1158,29 +1158,29 @@ private SlotType slotType;
 private Map<SlotType, StockItem> itemsBySlotType;
 ~~~
 
-`@Enumerated(EnumType.STRING)` ở **thuộc tính StockItem.slotType** quyết định cách lưu enum trong cột. `@MapKey(name="slotType")` lấy chính thuộc tính đó làm khóa.
+`@Enumerated(EnumType.STRING)` on **`StockItem.slotType`** determines how the enum is stored in the column. `@MapKey(name="slotType")` uses that attribute as the key.
 
-Nếu một kho có nhiều StockItem cùng `slotType = PRIMARY` thì Map này **không phù hợp**; cần chọn khóa duy nhất khác hoặc dùng `Map<SlotType, List<StockItem>>` ở DTO/service (không nhất thiết ánh xạ trực tiếp như collection JPA tương tự).
+If a warehouse can have multiple `StockItem`s with `slotType = PRIMARY`, this `Map` **does not fit**; pick another unique key or build `Map<SlotType, List<StockItem>>` in the DTO/service layer (not directly mapped as a similar JPA collection).
 
-### 14.3. Khóa là một entity liên quan
+### 14.3. Associated Entity Keys
 
 ~~~java
-// Trong StockItem:
+// Inside StockItem:
 @ManyToOne(fetch = FetchType.LAZY)
 @JoinColumn(name = "product_id", nullable = false)
 private Product product;
 
-// Trong Warehouse:
+// Inside Warehouse:
 @OneToMany(mappedBy = "warehouse")
 @MapKey(name = "product")
 private Map<Product, StockItem> itemsByProduct;
 ~~~
 
-Thiết kế này nói mỗi Product có tối đa một dòng StockItem trong mỗi Warehouse. Database nên bảo vệ bằng `UNIQUE(warehouse_id, product_id)` nếu đó là invariant thực.
+This design states each `Product` has at most one `StockItem` row per `Warehouse`. The database should enforce `UNIQUE(warehouse_id, product_id)` if that is a true invariant.
 
-Khi khóa là entity, chú ý identity và `equals/hashCode`. Nếu Product mới chưa được persist và ID là generated, dùng nó làm key của `HashMap` có thể gặp vấn đề khi hash thay đổi. Trong nhiều hệ thống, khóa đơn giản/ổn định như SKU hoặc Product ID được xử lý có kiểm soát sẽ dễ sử dụng hơn.
+When keys are entities, watch identity and `equals/hashCode`. If a new `Product` is unpersisted and its ID is generated, using it as a `HashMap` key can fail when its hash changes. In many systems, a simple/stable key like SKU or a controlled `Product` ID is easier to work with.
 
-### 14.4. Khóa bằng primary key
+### 14.4. Primary Key as Map Key
 
 ~~~java
 @OneToMany(mappedBy = "warehouse")
@@ -1188,180 +1188,180 @@ Khi khóa là entity, chú ý identity và `equals/hashCode`. Nếu Product mớ
 private Map<Long, StockItem> itemsById;
 ~~~
 
-Đây là lựa chọn khi object đã persisted và luôn có ID. Nếu cần thêm StockItem mới vào Map trước khi ID được sinh, thiết kế này kém thuận tiện hơn khóa nghiệp vụ đã biết từ đầu.
+This fits when objects are already persisted and always have IDs. If new `StockItem`s must be added to the `Map` before IDs are generated, this design is less convenient than a business key known upfront.
 
-## 15. Cần làm gì nếu một khóa có nhiều giá trị?
+## 15. What If One Key Has Multiple Values?
 
-Giả sử nghiệp vụ nói “Một Warehouse có nhiều StockItem thuộc cùng nhóm hàng `ELECTRONICS`”.
+Suppose business requirements state: "A `Warehouse` has multiple `StockItem`s in the same category `ELECTRONICS`."
 
-Đây **không phải** quan hệ có thể ánh xạ đầy đủ bằng:
+This **cannot** be completely mapped with:
 
 ~~~java
 @MapKey(name = "category")
 private Map<String, StockItem> itemsByCategory;
 ~~~
 
-vì nhiều StockItem có thể cùng category. `Map<String, StockItem>` chỉ chứa một value trên mỗi khóa.
+because multiple `StockItem`s can share a category. `Map<String, StockItem>` holds only one value per key.
 
-Các hướng thiết kế khác:
+Alternative design options:
 
-1. Lưu collection dưới dạng `List<StockItem>` hoặc `Set<StockItem>` và truy vấn nhóm theo category.
-2. Xây dựng `Map<String, List<StockItem>>` ở tầng service/DTO bằng cách group dữ liệu đã truy vấn, không mặc định nó là một association JPA trực tiếp.
-3. Nếu “nhóm hàng” là entity có identity riêng, ánh xạ `@ManyToOne` tới Category rồi truy vấn theo Category.
-4. Nếu mỗi category có một bản ghi tổng hợp đại diện và các item bên trong, mô hình lại entity tổng hợp và collection của nó.
+1. Store the collection as `List<StockItem>` or `Set<StockItem>` and query/group by category.
+2. Build `Map<String, List<StockItem>>` in the service/DTO layer by grouping queried data, rather than assuming it is a direct JPA association.
+3. If "category" is an entity with its own identity, map `@ManyToOne` to `Category` and query by `Category`.
+4. If each category has a summary parent record with items inside, model the summary entity and its collection.
 
-**Khóa Map phải là ánh xạ một-một từ khóa sang phần tử value trong phạm vi collection**, dù quan hệ entity cha–con vẫn là một-nhiều.
+**A `Map` key must map one-to-one to a value element within the collection's scope**, even though the parent–child entity relationship remains one-to-many.
 
-### 15.1. Khóa thực tế là khóa tổng hợp
+### 15.1. When the True Key Is Composite
 
-Nếu định danh logic của dòng tồn phụ thuộc cả `sku` và `batchNo`, chỉ dùng SKU là thiếu:
+If the logical identity of a stock row depends on both `sku` and `batchNo`, using only SKU is incomplete:
 
 ~~~text
 SKU-001, batch-A
 SKU-001, batch-B
 ~~~
 
-Hai dòng cùng SKU có thể cùng tồn tại, nên `Map<String, StockItem>` keyed by SKU không phù hợp. Có thể tạo một value type khóa tổng hợp ở tầng domain, dùng cấu trúc query phù hợp, hoặc ánh xạ một khóa embedded/natural key theo tính năng JPA và yêu cầu thực tế. Không ép hai bản ghi vào cùng một key rồi mong ORM giữ đủ dữ liệu.
+Two rows with the same SKU can coexist, so `Map<String, StockItem>` keyed by SKU does not fit. You can create a composite key value type at the domain layer, use suitable query structures, or map an embedded/natural key according to JPA features and practical needs. Never force two records onto the same key expecting the ORM to retain both.
 
-## 16. Annotation khác liên quan đến Map, nhưng không giải quyết cùng bài toán
+## 16. Other Map-Related Annotations That Solve Different Problems
 
-| Annotation | Tác dụng | Có phải lựa chọn chính khi khóa lấy từ property của entity value? |
+| Annotation | Effect | Primary choice when key comes from a value entity property? |
 |---|---|---|
-| `@MapKey(name = "sku")` | Lấy thuộc tính `sku` của value entity làm Map key | **Có** |
-| `@MapKey` | Lấy primary key của value entity làm Map key | Khi khóa cần là PK |
-| `@MapKeyColumn` | Ánh xạ cột lưu khóa basic riêng | Không, nếu khóa đã là `StockItem.sku` |
-| `@MapKeyJoinColumn` | Cấu hình khóa Map là entity reference qua join column | Không, nếu chỉ lấy field basic `sku` |
-| `@MapKeyEnumerated` | Cấu hình cách lưu enum dùng làm map key trong mapping có key enum riêng | Không cần chỉ để đọc `StockItem.slotType` đã được ánh xạ |
-| `@MapKeyTemporal` | Cấu hình temporal map key theo kiểu legacy liên quan | Không cần chỉ để đọc thuộc tính đã ánh xạ |
-| `@ElementCollection` | Collection của basic/embeddable values | Không dùng cho collection entity StockItem |
-| `@OneToMany` | Quan hệ một-nhiều với entity value | Có trong ví dụ chính |
-| `@ManyToMany` | Quan hệ nhiều-nhiều tới entity value | Có thể kết hợp với Map tùy mô hình |
-| `@JoinColumn` | Xác định FK của liên kết | Cần cho owning side tương ứng |
-| `mappedBy` | Xác định phía ngược của quan hệ hai chiều | Cần nếu dùng inverse association |
-| `@OrderBy` | Cấu hình thứ tự lấy phần tử collection theo thuộc tính | Không quyết định Map key |
-| `@OrderColumn` | Cột lưu vị trí thứ tự List | Không tương đương Map key |
+| `@MapKey(name = "sku")` | Uses the `sku` attribute of the value entity as `Map` key | **Yes** |
+| `@MapKey` | Uses the primary key of the value entity as `Map` key | When the key should be the PK |
+| `@MapKeyColumn` | Maps a dedicated column storing a basic key | No, if the key is already `StockItem.sku` |
+| `@MapKeyJoinColumn` | Configures an entity-reference `Map` key via a join column | No, if just reading basic field `sku` |
+| `@MapKeyEnumerated` | Configures storage for an enum used as a separate map key | Not needed just to read an already-mapped `StockItem.slotType` |
+| `@MapKeyTemporal` | Configures legacy temporal map keys | Not needed just to read an already-mapped attribute |
+| `@ElementCollection` | Collection of basic/embeddable values | Not used for `StockItem` entity collections |
+| `@OneToMany` | One-to-many relationship to value entities | Yes in the main example |
+| `@ManyToMany` | Many-to-many relationship to value entities | Can combine with `Map` depending on model |
+| `@JoinColumn` | Specifies association FK | Needed on the corresponding owning side |
+| `mappedBy` | Specifies inverse side of bidirectional relationship | Needed when using inverse associations |
+| `@OrderBy` | Configures collection retrieval sort order by attribute | Does not determine `Map` key |
+| `@OrderColumn` | Column storing `List` positional order | Not equivalent to `Map` key |
 
-Đặc biệt, **Map không đồng nghĩa dữ liệu có thứ tự**. `HashMap` và nhiều persistent Map không bảo đảm thứ tự lặp. Nếu giao diện cần sắp xếp các dòng theo SKU, cần truy vấn `ORDER BY` hoặc sử dụng cấu trúc kết quả có thứ tự ở tầng DTO. Đừng dùng Map key như một giải pháp thay thế cho yêu cầu ordering.
+In particular, **`Map` does not imply ordered data**. `HashMap` and many persistent `Map`s do not guarantee iteration order. If the UI needs items sorted by SKU, query with `ORDER BY` or use an ordered structure in the DTO layer. Do not treat `Map` keys as a substitute for ordering requirements.
 
-## 17. Lỗi thường gặp và cách xử lý
+## 17. Common Errors and How to Fix Them
 
-### 17.1. Dùng tên cột thay vì tên property
+### 17.1. Using the Column Name Instead of the Property Name
 
 ~~~java
 @MapKey(name = "stock_keeping_unit")
 private Map<String, StockItem> itemsBySku;
 ~~~
 
-Nhưng entity có:
+Yet the entity has:
 
 ~~~java
 @Column(name = "stock_keeping_unit")
 private String sku;
 ~~~
 
-**Vấn đề:** `@MapKey.name` phải trỏ tới thuộc tính persistent Java `sku`. Sửa thành:
+**Issue:** `@MapKey.name` must point to the persistent Java attribute `sku`. Fix:
 
 ~~~java
 @MapKey(name = "sku")
 ~~~
 
-### 17.2. Khai báo kiểu khóa Map không khớp
+### 17.2. Mismatched Map Key Type Declaration
 
 ~~~java
 @MapKey(name = "sku")
 private Map<Long, StockItem> itemsBySku;
 ~~~
 
-Trong khi `sku` là String. Mapping có thể thất bại khi bootstrap hoặc tải dữ liệu. Sửa kiểu `K` khớp nguồn khóa:
+while `sku` is `String`. Mapping can fail at bootstrap or data load. Fix `K` to match the key source:
 
 ~~~java
 private Map<String, StockItem> itemsBySku;
 ~~~
 
-### 17.3. Chỉ thêm phần tử vào Map, không gán quan hệ cha
+### 17.3. Adding to the Map Without Setting the Parent Association
 
 ~~~java
 warehouse.getMutableMap().put(item.getSku(), item);
 ~~~
 
-Nhưng `item.warehouse` chưa được đặt. Trong mapping `@OneToMany(mappedBy="warehouse")`, owning side là child. Dùng helper gán cả owning side và collection entry.
+without setting `item.warehouse`. In `@OneToMany(mappedBy="warehouse")`, the child is the owning side. Use a helper setting both the owning side and the collection entry.
 
-### 17.4. Hai entity con trùng khóa Map
+### 17.4. Two Child Entities with Duplicate Map Keys
 
-Nếu database cho phép hai StockItem cùng warehouse và SKU, collection Map không thể đại diện đầy đủ cả hai. Thiết kế `UNIQUE(warehouse_id, sku)` theo nghiệp vụ và từ chối trùng ngay ở helper. Constraint DB vẫn là lớp bảo vệ khi có concurrency.
+If the database permits two `StockItem`s with the same warehouse and SKU, the `Map` collection cannot represent both. Design `UNIQUE(warehouse_id, sku)` per business rules and reject duplicates in helpers. DB constraints remain the safeguard under concurrency.
 
-### 17.5. Đổi SKU sau khi Map đã load
+### 17.5. Changing SKU After the Map Is Loaded
 
 ~~~java
 item.setSku("SKU-999");
 ~~~
 
-Entity value đổi field, nhưng Map Java vẫn có thể giữ key cũ. Cân nhắc khóa bất biến, re-key có kiểm soát và chú ý `orphanRemoval`; nếu đổi khóa thường xuyên, cần thay đổi cấu trúc mapping.
+The value entity's field changed, yet the Java `Map` may still hold the old key. Consider immutable keys, controlled re-keying, and `orphanRemoval` effects; if keys change frequently, change the mapping structure.
 
-### 17.6. Lạm dụng `@MapKeyColumn`
+### 17.6. Misusing `@MapKeyColumn`
 
-Nếu `StockItem` đã có field `sku`, không cần tạo thêm cột key độc lập cho Map. Dùng `@MapKey(name="sku")` thay vì cấu hình `@MapKeyColumn` như thể khóa Map chưa được lưu ở đâu.
+If `StockItem` already has a `sku` field, do not create an independent key column for the `Map`. Use `@MapKey(name="sku")` instead of configuring `@MapKeyColumn` as if the `Map` key were not stored anywhere yet.
 
-### 17.7. Chọn khóa không duy nhất như trạng thái
+### 17.7. Picking a Non-Unique Key Like Status
 
-`Map<OrderStatus, OrderLine>` không thể chứa nhiều OrderLine cùng trạng thái `NEW`. Cần chọn một key khác hoặc giữ List/Set. Không dựa vào “Map sẽ tự chọn một bản ghi” vì đó là mất thông tin.
+`Map<OrderStatus, OrderLine>` cannot hold multiple `OrderLine`s with status `NEW`. Choose a different key or keep a `List`/`Set`. Do not rely on "the `Map` will pick one record", as that silently loses data.
 
-### 17.8. Đặt cascade REMOVE cho entity dùng chung
+### 17.8. Putting Cascade REMOVE on Shared Entities
 
-Nếu Map value là Product dùng chung toàn hệ thống, xóa Warehouse không nên xóa Product. Cascade và orphanRemoval phải phản ánh vòng đời, không phải “collection nào cũng cascade ALL”.
+If the `Map` value is a system-wide shared `Product`, deleting a `Warehouse` should not delete the `Product`. Cascade and `orphanRemoval` must reflect lifecycles, not "cascade `ALL` on every collection".
 
-### 17.9. Truy cập Map ngoài persistence context
+### 17.9. Accessing the Map Outside the Persistence Context
 
-Nếu One-to-Many LAZY chưa được tải, gọi `getItemsBySku()` sau khi đóng EntityManager/session có thể gây lỗi lazy loading ở một số provider. Dùng DTO/projection hoặc fetch cần thiết trong transaction.
+If a `LAZY` one-to-many has not loaded, calling `getItemsBySku()` after closing the `EntityManager`/session can trigger lazy-loading errors on some providers. Use DTOs/projections or fetch what is needed within the transaction.
 
-### 17.10. Dùng Map key làm thứ tự hiển thị
+### 17.10. Using Map Keys as Display Order
 
-Map key không bảo đảm Map được sắp xếp. Nếu cần thứ tự tăng theo SKU, hãy truy vấn `ORDER BY` hoặc sắp xếp ở tầng hiển thị; không suy ra từ `@MapKey`.
+`Map` keys do not guarantee a sorted `Map`. If ascending SKU order is needed, query with `ORDER BY` or sort at the presentation layer; do not infer sorting from `@MapKey`.
 
-## 18. Quy trình thiết kế quan hệ Map cho một mô hình nghiệp vụ
+## 18. Process for Designing a Map Association for a Business Model
 
-Có thể áp dụng quy trình sau với bất kỳ quan hệ một-nhiều nào.
+Apply this sequence to any one-to-many relationship.
 
-### Bước 1. Xác định nhu cầu tra cứu theo khóa
+### Step 1. Identify Key-Based Lookup Needs
 
-Nghiệp vụ có thường hỏi “lấy phần tử theo mã X” không? Nếu chỉ hiển thị tất cả phần tử theo thứ tự, List hoặc query riêng có thể đơn giản hơn.
+Does the business frequently ask "get the element by code X"? If it only displays all elements in order, a `List` or dedicated query may be simpler.
 
-### Bước 2. Xác định khóa nằm ở đâu
+### Step 2. Identify Where the Key Lives
 
-- Khóa là thuộc tính đã có của entity value → cân nhắc `@MapKey(name="...")`.
-- Khóa là primary key của entity value → cân nhắc `@MapKey` không tham số.
-- Khóa là thuộc tính độc lập của entry Map, cần cột riêng → cân nhắc `@MapKeyColumn`.
-- Khóa là entity reference độc lập cần join column riêng → cân nhắc `@MapKeyJoinColumn`.
+- Key is an existing attribute of the value entity -> consider `@MapKey(name="...")`.
+- Key is the primary key of the value entity -> consider argumentless `@MapKey`.
+- Key is an independent attribute of the `Map` entry needing its own column -> consider `@MapKeyColumn`.
+- Key is an independent entity reference needing its own join column -> consider `@MapKeyJoinColumn`.
 
-### Bước 3. Chứng minh tính duy nhất
+### Step 3. Prove Uniqueness
 
-Kiểm tra có thể có hai value cùng khóa trong một cha hay không. Nếu có, `Map<K,V>` không phù hợp để đại diện đầy đủ. Nếu không, thiết kế UNIQUE constraint theo khóa và phạm vi cha.
+Check whether two values can share a key within one parent. If so, `Map<K,V>` cannot represent the full data. If not, design a `UNIQUE` constraint scoped by key and parent.
 
-### Bước 4. Chọn phía sở hữu quan hệ
+### Step 4. Identify the Owning Side
 
-Nếu FK nằm trong bảng con, có thể đặt `@ManyToOne` và `@JoinColumn` trên con, `@OneToMany(mappedBy="...")` trên cha. Đảm bảo `mappedBy` trỏ đúng tên field Java.
+If the FK resides in the child table, place `@ManyToOne` and `@JoinColumn` on the child, and `@OneToMany(mappedBy="...")` on the parent. Ensure `mappedBy` matches the exact Java field name.
 
-### Bước 5. Chọn độ ổn định của khóa
+### Step 5. Choose Key Stability
 
-Khóa nên ổn định sau khi entry được đưa vào Map. Nếu có khả năng đổi, thiết kế operation re-key tường minh; đừng trông đợi JPA cập nhật Map key đang load.
+Keys should stay stable after entries enter the `Map`. If changes are possible, design an explicit re-key operation; do not expect JPA to update loaded `Map` keys automatically.
 
-### Bước 6. Chọn cascade/orphanRemoval theo vòng đời
+### Step 6. Choose Cascade and orphanRemoval by Lifecycle
 
-Phân biệt value entity phụ thuộc hoàn toàn vào cha với entity dùng chung. Quyết định xóa, chuyển cha, lưu lịch sử trước khi bật cascade.
+Distinguish value entities wholly dependent on the parent from shared entities. Decide deletion, parent transfers, and history retention before enabling cascade.
 
-### Bước 7. Chọn truy vấn và fetching
+### Step 7. Choose Querying and Fetching
 
-Map phù hợp cho điều hướng dữ liệu đã tải. Đối với collection lớn hoặc tra một entry, query có điều kiện theo FK và key có thể hiệu quả hơn. Kiểm tra SQL thực tế.
+`Map` fits navigating loaded data. For large collections or single-entry lookups, queries filtered by FK and key are often more efficient. Inspect actual SQL.
 
-### Bước 8. Thiết kế transaction và constraint database
+### Step 8. Design Transactions and Database Constraints
 
-Kiểm tra input, chuẩn hóa mã, xử lý trùng khóa trong Java, rồi bảo vệ bằng UNIQUE/FK/NOT NULL ở DB. Không coi `persist` hoặc ID đã cấp là commit thành công.
+Validate inputs, normalize codes, reject key collisions in Java, and enforce `UNIQUE`/`FK`/`NOT NULL` in the DB. Never equate `persist` or ID generation with a successful commit.
 
-## 19. Bài tập thực hành
+## 19. Practice Exercises
 
-### Bài 1. Đọc mapping
+### Exercise 1. Reading the Mapping
 
-Cho:
+Given:
 
 ~~~java
 @Entity
@@ -1390,13 +1390,13 @@ class Employee {
 }
 ~~~
 
-**Câu hỏi:** Map key lấy từ đâu? FK nằm ở bảng nào? `mappedBy = "department"` có phải tên cột không?
+**Question:** Where does the `Map` key come from? Which table holds the FK? Is `mappedBy = "department"` a column name?
 
-**Đáp án:** Map key lấy từ `Employee.employeeCode`; FK là `employee.department_id`; `mappedBy` là tên field Java `Employee.department`, không phải tên cột. Nếu employeeCode chỉ duy nhất trong mỗi Department, nên có constraint phù hợp `UNIQUE(department_id, employee_code)`.
+**Answer:** The `Map` key comes from `Employee.employeeCode`; the FK is `employee.department_id`; `mappedBy` is the Java field name `Employee.department`, not a column name. If `employeeCode` is unique within each `Department`, add an appropriate constraint `UNIQUE(department_id, employee_code)`.
 
-### Bài 2. So sánh `@MapKey` và `@MapKeyColumn`
+### Exercise 2. Comparing `@MapKey` and `@MapKeyColumn`
 
-Hệ thống có:
+A system has:
 
 ~~~java
 @ElementCollection
@@ -1406,61 +1406,61 @@ Hệ thống có:
 Map<String, String> namesByLanguage;
 ~~~
 
-**Câu hỏi:** Có nên thay `@MapKeyColumn(name="language_code")` bằng `@MapKey(name="languageCode")` không?
+**Question:** Should `@MapKeyColumn(name="language_code")` be replaced with `@MapKey(name="languageCode")`?
 
-**Đáp án:** Không trong thiết kế này. Map value là String, không phải entity value có property persistent `languageCode`. Khóa được lưu riêng trong bảng collection, nên `@MapKeyColumn` phù hợp.
+**Answer:** Not in this design. The `Map` value is a `String`, not a value entity with a persistent `languageCode` property. The key is stored separately in the collection table, so `@MapKeyColumn` fits.
 
-### Bài 3. Khóa không duy nhất
+### Exercise 3. Non-Unique Keys
 
-Warehouse có 20 dòng tồn cùng `status = AVAILABLE`. Một lập trình viên đề xuất:
+A `Warehouse` has 20 stock lines with `status = AVAILABLE`. A developer proposes:
 
 ~~~java
 @MapKey(name = "status")
 Map<StockStatus, StockItem> itemsByStatus;
 ~~~
 
-**Câu hỏi:** Sai ở đâu?
+**Question:** What is wrong here?
 
-**Đáp án:** Một Map chỉ lưu tối đa một StockItem cho key AVAILABLE. Nếu nghiệp vụ cho phép nhiều dòng cùng status, cấu trúc Map này không biểu diễn đầy đủ quan hệ. Chọn SKU duy nhất hoặc List/Set rồi group ở tầng query/DTO.
+**Answer:** A `Map` stores at most one `StockItem` for key `AVAILABLE`. If the business permits multiple lines with the same status, this `Map` cannot represent the relationship completely. Choose unique SKU or use `List`/`Set` and group in the query/DTO layer.
 
-### Bài 4. Đổi thuộc tính khóa
+### Exercise 4. Changing a Key Attribute
 
-Map được nạp với entry `"SKU-001" -> item`. Sau đó code đổi `item.sku` thành `"SKU-002"`.
+A `Map` is loaded with entry `"SKU-001" -> item`. Code then changes `item.sku` to `"SKU-002"`.
 
-**Câu hỏi:** Có chắc `map.get("SKU-002")` trả item ngay không?
+**Question:** Is `map.get("SKU-002")` guaranteed to return `item` immediately?
 
-**Đáp án:** Không. Map đã nạp không nhất thiết được tự re-key khi thuộc tính value thay đổi. Nên chọn khóa ổn định hoặc thực hiện thay đổi có kiểm soát; đặc biệt cẩn trọng nếu collection có orphanRemoval.
+**Answer:** No. A loaded `Map` does not necessarily re-key automatically when the value's attribute changes. Prefer stable keys or perform controlled updates; be especially careful if the collection uses `orphanRemoval`.
 
-### Bài 5. Thiết kế UNIQUE
+### Exercise 5. Designing UNIQUE
 
-StockItem có các cột `id`, `warehouse_id`, `sku`. SKU chỉ cần duy nhất trong một kho.
+`StockItem` has columns `id`, `warehouse_id`, `sku`. SKU only needs to be unique within one warehouse.
 
-**Câu hỏi:** Dùng `UNIQUE(sku)` hay `UNIQUE(warehouse_id, sku)`?
+**Question:** Use `UNIQUE(sku)` or `UNIQUE(warehouse_id, sku)`?
 
-**Đáp án:** `UNIQUE(warehouse_id, sku)`. Điều này bảo đảm mỗi Warehouse chỉ có một StockItem cho mỗi SKU nhưng cho phép cùng SKU có mặt tại nhiều kho.
+**Answer:** `UNIQUE(warehouse_id, sku)`. This guarantees each `Warehouse` has one `StockItem` per SKU while allowing the same SKU to exist in multiple warehouses.
 
-### Bài 6. Truy vấn một entry
+### Exercise 6. Querying a Single Entry
 
-Kho có 300.000 dòng tồn kho. API nhận `warehouseId` và `sku`, chỉ cần trả số lượng.
+A warehouse has 300,000 stock lines. An API receives `warehouseId` and `sku` and only needs to return the quantity.
 
-**Câu hỏi:** Có nên luôn `find(Warehouse.class, id)` rồi `itemsBySku.get(sku)` không?
+**Question:** Should it always `find(Warehouse.class, id)` and then `itemsBySku.get(sku)`?
 
-**Đáp án:** Không nhất thiết. Nếu collection LAZY, Map access có thể kích hoạt tải nhiều phần tử. Truy vấn trực tiếp `StockItem` theo `warehouse.id` và `sku`, hoặc projection chỉ lấy `quantity`, thường giúp tối ưu lượng dữ liệu tải.
+**Answer:** Not necessarily. If the collection is `LAZY`, accessing the `Map` can trigger loading many elements. Querying `StockItem` directly by `warehouse.id` and `sku`, or projecting just `quantity`, usually optimizes loaded data volume.
 
-### Bài 7. Khóa Map là entity
+### Exercise 7. Entity as Map Key
 
-`StockItem` có `@ManyToOne Product product`. Trong Warehouse:
+`StockItem` has `@ManyToOne Product product`. In `Warehouse`:
 
 ~~~java
 @MapKey(name = "product")
 private Map<Product, StockItem> itemsByProduct;
 ~~~
 
-**Câu hỏi:** Map key có phải `product_id` dưới dạng `Long` không?
+**Question:** Is the `Map` key `product_id` as a `Long`?
 
-**Đáp án:** Không. Theo cấu hình, Map key là **entity `Product`** (thuộc tính Java `StockItem.product`). Nếu muốn `Map<Long, StockItem>` keyed by Product ID, phải chọn mapping/kiến trúc phù hợp khác; `@MapKey(name="product")` không tự chuyển kiểu key thành Long.
+**Answer:** No. Per this configuration, the `Map` key is **the `Product` entity** (Java attribute `StockItem.product`). If you want `Map<Long, StockItem>` keyed by `Product` ID, choose a different mapping/architecture; `@MapKey(name="product")` does not convert the key type to `Long`.
 
-## 20. Tóm tắt nguyên tắc cốt lõi
+## 20. Summary of Core Principles
 
 ~~~text
 Warehouse.itemsBySku : Map<String, StockItem>
@@ -1478,17 +1478,17 @@ Warehouse.itemsBySku : Map<String, StockItem>
       StockItem.id         ----------> stock_item.id (PK)
 ~~~
 
-Các nguyên tắc quan trọng:
+Key principles:
 
-1. **`@MapKey(name = "...")` lấy khóa Map từ thuộc tính persistent của entity value**; `name` là tên property Java, không phải tên cột SQL.
-2. **Map key không nhất thiết là primary key.** Ví dụ `StockItem.sku` làm Map key còn `StockItem.id` vẫn là PK kỹ thuật.
-3. **Khi khóa đã có trên entity value, không cần cột map key riêng.** Đây là điểm phân biệt quan trọng với `@MapKeyColumn`.
-4. **Khóa phải duy nhất trong phạm vi Map.** Hãy bảo vệ invariant bằng constraint như `UNIQUE(warehouse_id, sku)`.
-5. **`mappedBy` và `@MapKey.name` giải quyết hai việc khác nhau:** một cái xác định owning side của liên kết, cái kia chọn thuộc tính dùng làm Map key.
-6. **JPA không tự động sửa khóa trong Map đã nạp khi thuộc tính key của value thay đổi.** Ưu tiên khóa ổn định hoặc thiết kế operation re-key có kiểm soát.
-7. **Không trông đợi `Map.get` trên persistent collection là một truy vấn SQL theo key tối ưu.** Với collection lớn, dùng JPQL/repository query trực tiếp.
-8. **Cascade và orphanRemoval phải theo vòng đời nghiệp vụ**, không phải cứ dùng Map thì bật `ALL`.
-9. **`KEY(...)` và `VALUE(...)` cho phép truy vấn map-valued association trong JPQL**, còn SQL thực tế được provider tạo từ mapping.
-10. **Nếu mỗi key có nhiều value, `Map<K,V>` không phù hợp để chứa đầy đủ dữ liệu**; hãy xem xét List/Set, grouping DTO hoặc mô hình entity khác.
+1. **`@MapKey(name = "...")` derives the `Map` key from a persistent attribute of the value entity**; `name` is the Java property name, not the SQL column name.
+2. **A `Map` key does not have to be the primary key.** For instance, `StockItem.sku` acts as the `Map` key while `StockItem.id` remains the technical PK.
+3. **When the key already exists on the value entity, no separate map key column is needed.** This is the key distinction from `@MapKeyColumn`.
+4. **The key must be unique within the `Map`'s scope.** Protect the invariant with constraints like `UNIQUE(warehouse_id, sku)`.
+5. **`mappedBy` and `@MapKey.name` solve two different things:** one identifies the association's owning side, the other selects the attribute used as the `Map` key.
+6. **JPA does not automatically fix keys in an already-loaded `Map` when the value's key attribute changes.** Prefer stable keys or design controlled re-key operations.
+7. **Do not expect `Map.get` on a persistent collection to be an optimized key-filtered SQL query.** For large collections, use direct JPQL/repository queries.
+8. **Cascade and `orphanRemoval` must follow business lifecycles**, rather than enabling `ALL` simply because a `Map` is used.
+9. **`KEY(...)` and `VALUE(...)` allow querying map-valued associations in JPQL**, while actual SQL is generated by the provider from the mapping.
+10. **If a key has multiple values, `Map<K,V>` cannot hold the full data**; consider `List`/`Set`, DTO grouping, or a different entity model.
 
-Ánh xạ khóa Map từ thuộc tính của đối tượng liên quan là cách diễn đạt tự nhiên khi nghiệp vụ cần **tra cứu các entity con theo mã ổn định của chính chúng**. Dùng đúng `@MapKey(name)`, foreign key, constraint và lifecycle giúp Map trong Java phản ánh trung thực dữ liệu quan hệ, thay vì trở thành một lớp chỉ mục dễ mất đồng bộ với database.
+Mapping `Map` keys from attributes of associated objects is a natural way to express business requirements that **look up child entities by their own stable codes**. Using `@MapKey(name)`, foreign keys, constraints, and lifecycles properly ensures the Java `Map` faithfully reflects relational data instead of becoming an index layer prone to falling out of sync with the database.

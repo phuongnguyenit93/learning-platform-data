@@ -1,142 +1,142 @@
-# Xử lý kết nối đang hoạt động khi thông tin cũ bị thu hồi
+# Handling Active Connections When Old Credentials Are Revoked
 
-## 1. Bài toán xoay vòng credential trong ứng dụng
+## 1. The Credential Rotation Problem in Applications
 
-Trong module **SPRING_VAULT**, ứng dụng Java thường dùng `VaultTemplate` để đăng nhập HashiCorp Vault bằng danh tính workload, lấy **dynamic database credentials** và kết nối đến PostgreSQL, MySQL hoặc một dịch vụ khác. Vault có thể cấp username/password tạm thời kèm `lease_id` và TTL; ứng dụng cần sử dụng chúng, gia hạn hoặc thay thế khi lease sắp hết hạn.
+In the **SPRING_VAULT** module, Java applications typically use `VaultTemplate` to authenticate with HashiCorp Vault via a workload identity, fetch **dynamic database credentials**, and connect to PostgreSQL, MySQL, or another service. Vault can issue temporary usernames/passwords accompanied by a `lease_id` and TTL; the application needs to use them, renew them, or replace them as the lease nears expiration.
 
-Vấn đề xuất hiện khi **credential cũ bị thu hồi trong lúc ứng dụng vẫn có kết nối đang hoạt động**. Một connection pool có thể chứa hàng chục kết nối TCP đã được xác thực bằng username/password cũ. Nếu chỉ thay password trong một biến Java khi Vault cấp credential mới, các kết nối có sẵn không tự đăng nhập lại, giao dịch đang chạy có thể lỗi, và một số kết nối mới vẫn cố sử dụng credential cũ.
+The problem arises when **old credentials are revoked while the application still has active connections**. A connection pool can hold dozens of TCP connections already authenticated with the old username/password. If you merely swap the password in a Java variable when Vault issues new credentials, existing connections do not re-authenticate automatically, in-flight transactions can fail, and some new connections may still attempt to use old credentials.
 
-Ví dụ: dịch vụ Orders có HikariCP. Vault cấp tài khoản `v_orders_a` với lease `L1` và TTL 20 phút, sau đó cần đổi sang `v_orders_b` với lease `L2`. Cùng lúc:
+For example: the Orders service uses HikariCP. Vault issues account `v_orders_a` with lease `L1` and a 20-minute TTL, then later needs to rotate to `v_orders_b` with lease `L2`. Simultaneously:
 
-- Request A đang thực hiện một giao dịch dùng connection của `v_orders_a`.
-- Request B chuẩn bị lấy connection mới từ pool.
-- Background job vừa nhận tín hiệu rotation từ Spring Vault.
-- Vault hoặc DBA có thể revoke `v_orders_a` trước khi A hoàn thành.
+- Request A is executing a transaction using a connection from `v_orders_a`.
+- Request B is about to borrow a new connection from the pool.
+- A background job has just received a rotation signal from Spring Vault.
+- Vault or a DBA may revoke `v_orders_a` before A finishes.
 
-Mục tiêu là **chuyển request mới sang credential mới, drain giao dịch cũ và xử lý revoke sớm**. Zero downtime cần phối hợp TTL, backend, pool và retry.
+The goal is to **route new requests to the new credentials, drain old transactions, and handle early revocation**. Zero downtime requires coordinating TTLs, the backend, the pool, and retries.
 
-### Kết quả cần đạt
+### Expected Outcomes
 
-Sau bài học, bạn có thể phân biệt lease của Vault với trạng thái kết nối, xây dựng quy trình chuyển pool hai thế hệ, xử lý kết nối đang dùng và lỗi khi credential bị revoke, thiết kế cách dùng `SecretLeaseContainer` với `RequestedSecret.rotating(...)`, và kiểm thử khả năng phục hồi của ứng dụng Java.
+After this lesson, you will be able to distinguish Vault leases from connection state, build a two-generation pool-switching workflow, handle in-use connections and errors when credentials are revoked, design `SecretLeaseContainer` usage with `RequestedSecret.rotating(...)`, and test recovery in Java applications.
 
-## 2. Credential, lease, connection và transaction là bốn đối tượng khác nhau
+## 2. Credentials, Leases, Connections, and Transactions Are Four Distinct Objects
 
-| Đối tượng | Được quản lý bởi | Khi xoay vòng hoặc thu hồi |
+| Object | Managed By | During Rotation or Revocation |
 | --- | --- | --- |
-| **Vault login token** | Auth method, `LifecycleAwareSessionManager` | Có thể renew/re-login để tiếp tục gọi Vault API. Token mới không tự tạo database user mới. |
-| **Dynamic secret lease** | Vault database secrets engine, `SecretLeaseContainer` | Có TTL, `lease_id`, trạng thái renewable; revoke có thể khiến DB user bị xóa hoặc mất quyền. |
-| **JDBC connection** | Driver, database, HikariCP hoặc pool khác | Giữ session với DB đã xác thực trước đó. Thay password ở cấu hình không thay session hiện tại. |
-| **Transaction / business request** | Ứng dụng, Spring transaction manager | Có thể đang giữ connection trong suốt transaction. Khi backend hủy session, transaction có thể rollback hoặc gặp lỗi giữa chừng. |
+| **Vault login token** | Auth method, `LifecycleAwareSessionManager` | Can be renewed/re-logged in to keep calling the Vault API. A new token does not automatically create a new database user. |
+| **Dynamic secret lease** | Vault database secrets engine, `SecretLeaseContainer` | Has a TTL, `lease_id`, and renewability status; revocation can delete or remove privileges from the DB user. |
+| **JDBC connection** | Driver, database, HikariCP, or another pool | Holds an already-authenticated session with the DB. Changing configuration passwords does not change the existing session. |
+| **Transaction / business request** | Application, Spring transaction manager | May hold a connection throughout the transaction. When the backend terminates the session, the transaction can roll back or fail mid-flight. |
 
-Login token còn hạn không chứng minh database credential còn hợp lệ: `VaultTemplate` có thể dùng token mới, còn connection đang mở vẫn mang danh tính DB cũ.
+An unexpired login token does not prove database credentials remain valid: `VaultTemplate` may be using a new token while open connections still carry the old DB identity.
 
-**Revoke phụ thuộc database và câu lệnh thu hồi.** Backend có thể chỉ chặn login mới hoặc làm hỏng session đang chạy. PostgreSQL có ràng buộc khi drop role còn session/đối tượng phụ thuộc. Phải kiểm thử đúng backend và cấu hình Vault; không suy đoán mọi TCP connection sẽ sống hoặc bị cắt ngay.
+**Revocation behavior depends on the database and the revocation statements.** The backend may only block new logins or may terminate running sessions. PostgreSQL has constraints when dropping roles that still own sessions/dependent objects. Always test against your exact backend and Vault configuration; never assume every TCP connection stays alive or drops immediately.
 
-### Trường hợp khác với dynamic database credentials
+### Cases Beyond Dynamic Database Credentials
 
-- **KV v2 static secret:** có version và metadata; cập nhật giá trị trong Vault không tạo sự kiện thay connection pool tự động cho mọi ứng dụng. Nếu có password tĩnh do hệ thống khác đổi, cần cơ chế refresh riêng.
-- **Transit encryption:** xoay khóa mã hóa Transit không đòi thay JDBC connection; ciphertext có thể gắn key version và chính sách decrypt riêng.
-- **PKI certificate:** thay chứng thư trong keystore không tự đổi những TLS session đang mở; TLS client/server có cách nạp lại key material và đóng kết nối riêng.
-- **Vault token / lease:** hết TTL login token có thể ảnh hưởng đến lease con tùy cấu trúc token; không được coi token renew hoặc re-login là một lần rotate credential của database.
+- **KV v2 static secret:** carries versions and metadata; updating a value in Vault does not generate an automatic connection-pool replacement event for every application. If a static password is changed externally, a dedicated refresh mechanism is needed.
+- **Transit encryption:** rotating Transit encryption keys does not require replacing JDBC connections; ciphertexts can carry key versions and separate decryption policies.
+- **PKI certificate:** replacing a certificate in a keystore does not automatically switch open TLS sessions; TLS clients/servers have their own mechanisms for reloading key material and closing connections.
+- **Vault token / lease:** login token TTL expiration can affect child leases depending on token hierarchy; never treat token renewal or re-login as a database credential rotation.
 
-## 3. Điều gì xảy ra khi credential cũ bị thu hồi?
+## 3. What Happens When Old Credentials Are Revoked?
 
-Giả sử pool P1 dùng `user_a`, pool P2 dùng `user_b`. Có bốn loại connection cần xem xét:
+Suppose pool P1 uses `user_a` and pool P2 uses `user_b`. There are four connection states to consider:
 
-| Trạng thái ở thời điểm revoke | Hệ quả có thể xảy ra | Ứng dụng cần làm |
+| State at Revocation Time | Possible Consequence | What the Application Must Do |
 | --- | --- | --- |
-| **Idle** trong P1 | Kết nối vẫn mở nhưng có thể đã mất quyền, hoặc bị backend cắt. | Không cấp phát mới từ P1; đóng/evict kết nối cũ. |
-| **Borrowed** từ P1, chưa bắt đầu SQL | SQL đầu tiên có thể thất bại do session bị hủy hoặc quyền bị thu hồi. | Phát hiện lỗi, rollback và chỉ retry khi an toàn. |
-| **Transaction đang chạy** qua P1 | Một câu lệnh có thể lỗi giữa giao dịch; trạng thái commit cần được xác minh. | Đánh dấu transaction failed, rollback nếu có thể; không tự chuyển sang P2 giữa transaction. |
-| **New checkout** sau khi đã publish P2 | Nếu router còn trỏ P1, request có thể dùng credential cũ. | Chuyển tuyến nguyên tử; mọi checkout mới phải chọn P2. |
+| **Idle** in P1 | Connection remains open but may have lost privileges or been terminated by the backend. | Do not issue new checkouts from P1; close/evict old connections. |
+| **Borrowed** from P1, SQL not started yet | The first SQL statement may fail because the session was killed or privileges revoked. | Detect error, roll back, and retry only when safe. |
+| **Active transaction** via P1 | A statement can fail mid-transaction; commit status must be verified. | Mark transaction failed, roll back if possible; never switch to P2 mid-transaction. |
+| **New checkout** after P2 is published | If the router still points to P1, requests can use old credentials. | Switch routing atomically; all new checkouts must select P2. |
 
-Không cố “thay username/password” của một `Connection` đã mở. JDBC `Connection` thường gắn với session/authentication do server thiết lập lúc connect. Ngay cả khi pool hỗ trợ thay thuộc tính credential ở runtime, các kết nối cũ vẫn có vòng đời riêng; cách dễ kiểm soát là **xây dựng pool mới và chuyển luồng sử dụng**.
+Do not try to "swap username/password" on an already-open `Connection`. A JDBC `Connection` is typically bound to the session/authentication established by the server at connect time. Even when a pool supports mutating credential properties at runtime, old connections still have their own lifecycle; the easier-to-control approach is **building a new pool and shifting traffic**.
 
-### Ba mục tiêu kiểm chứng được
+### Three Verifiable Goals
 
-1. **Không có checkout mới từ pool cũ** sau khi hệ thống công bố pool mới.
-2. **Các operation đã bắt đầu được gắn với đúng một thế hệ pool**, tránh chuyển connection ở giữa transaction.
-3. **Pool cũ được đóng** sau khi hết operation đang dùng hoặc sau một hạn drain có chính sách rõ ràng; mọi lỗi do revoke được báo và phân loại.
+1. **No new checkouts from the old pool** once the system publishes the new pool.
+2. **Already-started operations stay pinned to a single pool generation**, avoiding switching connections mid-transaction.
+3. **The old pool is closed** once active operations finish or after a policy-defined drain deadline; all revocation-related errors are reported and classified.
 
-Khả năng không gián đoạn phụ thuộc việc Vault/DB có cho phép **hai credential cùng tồn tại** trong lúc chuyển tiếp.
+Uninterrupted transition depends on whether Vault/the DB permits **two credentials to coexist** during cutover.
 
-## 4. Chiến lược chuyển tiếp: prepare, switch, drain, retire
+## 4. Cutover Strategy: Prepare, Switch, Drain, Retire
 
-Một quy trình an toàn hơn việc sửa password trực tiếp:
+A safer workflow than mutating passwords directly:
 
 ~~~mermaid
 sequenceDiagram
     participant V as Vault / Database backend
     participant R as Rotation coordinator
-    participant P2 as Pool P2 (credential mới)
+    participant P2 as Pool P2 (new credential)
     participant Route as Request router
-    participant P1 as Pool P1 (credential cũ)
-    participant Req as Request đang chạy
-    R->>V: Yêu cầu credential C2 + lease L2
+    participant P1 as Pool P1 (old credential)
+    participant Req as In-flight request
+    R->>V: Request credential C2 + lease L2
     V-->>R: C2 / L2
-    R->>P2: Khởi tạo pool và thử query
+    R->>P2: Initialize pool and run probe query
     P2-->>R: Health-check PASS
-    R->>Route: Publish P2 nguyên tử
-    Route->>P2: Checkout mới
-    Req->>P1: Kết thúc SQL/transaction nếu còn hợp lệ
-    R->>P1: Ngừng checkout mới; chờ drain
-    P1-->>R: Số operation in-flight = 0
-    R->>P1: Close pool cũ
-    R->>V: Revoke L1 nếu policy và quyền cho phép
+    R->>Route: Publish P2 atomically
+    Route->>P2: New checkouts
+    Req->>P1: Finish SQL/transaction while still valid
+    R->>P1: Stop new checkouts; wait for drain
+    P1-->>R: In-flight operations = 0
+    R->>P1: Close old pool
+    R->>V: Revoke L1 if policy and permissions allow
 ~~~
 
-Thứ tự ở sơ đồ áp dụng khi **ta kiểm soát được thời điểm revoke L1**. Với lease đã hết hạn hoặc Vault tự revoke trước khi P2 sẵn sàng, không thể hoàn thành một giao dịch đã bị backend hủy bằng cách chuyển pool. Khi đó, ứng dụng cần phục hồi ở lớp nghiệp vụ.
+The order in this diagram applies when **we control when L1 is revoked**. If the lease already expired or Vault revoked it before P2 was ready, you cannot rescue a transaction already terminated by the backend simply by swapping pools. In that case, the application must recover at the business layer.
 
-### Pha 1 — Prepare
+### Phase 1 — Prepare
 
-Đọc hoặc nhận credential C2, tạo **một HikariDataSource mới** với `username`/`password` C2, SSL/driver/options đúng như P1. Thử kết nối thật và câu query tối thiểu, có timeout và giới hạn connection. Không coi “Vault trả credential” là bằng chứng database đã sẵn sàng chấp nhận C2; có thể có độ trễ tạo user hoặc propagation.
+Read or receive credential C2 and create **a new HikariDataSource** with `username`/`password` C2, matching P1's SSL/driver/options. Test a real connection and minimal query with a timeout and bounded connections. Do not treat "Vault returned credentials" as proof that the database is ready to accept C2; user creation or propagation delays can occur.
 
-Nếu prepare thất bại, **không publish P2**. Giữ P1 nếu còn hợp lệ, retry có giới hạn; nếu L1 đã bị revoke, báo degraded/unready.
+If prepare fails, **do not publish P2**. Keep P1 if still valid and retry within bounds; if L1 is already revoked, report degraded/unready.
 
-### Pha 2 — Switch
+### Phase 2 — Switch
 
-Sau khi P2 đạt health-check, publish pointer **nguyên tử**: operation mới chọn P2, operation đã mượn P1 giữ P1 đến cuối. Tránh thay singleton `DataSource` tùy tiện giữa giao dịch Spring `@Transactional`.
+Once P2 passes its health check, publish the pointer **atomically**: new operations pick P2, while operations already holding P1 finish on P1. Avoid arbitrarily swapping a singleton `DataSource` mid-way through a Spring `@Transactional` method.
 
-### Pha 3 — Drain
+### Phase 3 — Drain
 
-Đánh dấu P1 **retiring**, không cho borrow mới, đếm operation còn dùng P1 và đóng khi in-flight bằng 0. Đặt drain deadline cho job treo/connection leak, ngắn hơn thời gian còn lại của lease cũ.
+Mark P1 **retiring**, block new borrows, count operations still using P1, and close it when in-flight reaches 0. Set a drain deadline for hung jobs/leaked connections that is shorter than the old lease's remaining time.
 
-Đóng P1 khi còn operation có thể gây rollback; phải có timeout, idempotency và xử lý thất bại.
+Closing P1 while operations remain can force rollbacks; ensure timeouts, idempotency, and failure handling are in place.
 
-### Pha 4 — Retire
+### Phase 4 — Retire
 
-Đóng P1, xác minh số connection/active sessions trở về 0; nếu chịu trách nhiệm revoke lease L1, thực hiện theo quyền và quy trình đã thiết kế. Với `SecretLeaseContainer`, kiểm tra **ai quản lý renew/revoke** để tránh thao tác revoke trùng hoặc revoke trước khi drain. Không cấp quyền `sudo` hay `sys/*` cho app chỉ vì nó cần đọc database credential.
+Close P1 and verify active connections/sessions drop to 0; if responsible for revoking lease L1, do so according to your designed permissions and procedure. With `SecretLeaseContainer`, verify **who manages renew/revoke** to avoid duplicate revocations or revoking before draining finishes. Never grant `sudo` or `sys/*` to an app merely because it needs to read database credentials.
 
-Khi không kiểm soát được revoke, bắt đầu rotation **sớm trước TTL**, tính cả prepare, health-check, transaction dài nhất và trễ mạng.
+When you do not control revocation, begin rotation **well before TTL expiration**, accounting for prepare, health check, the longest transaction, and network latency.
 
-## 5. Spring Vault hỗ trợ nhận thông tin rotation thế nào?
+## 5. How Does Spring Vault Help Receive Rotation Signals?
 
-Với **database secrets engine**, Vault trả một dynamic secret kèm `lease_id`, `lease_duration` và `renewable`. Trong Spring Vault, `SecretLeaseContainer` theo dõi một `RequestedSecret`, renew lease khi còn được phép hoặc yêu cầu secret mới theo chính sách.
+With the **database secrets engine**, Vault returns a dynamic secret with `lease_id`, `lease_duration`, and `renewable`. In Spring Vault, `SecretLeaseContainer` tracks a `RequestedSecret`, renewing the lease while permitted or requesting a new secret per policy.
 
-| Chế độ | Cách đăng ký | Ý nghĩa với ứng dụng |
+| Mode | How to Register | Meaning for the Application |
 | --- | --- | --- |
-| `RENEW` | `RequestedSecret.renewable("database/creds/orders-ro")` | Cố gia hạn lease; không tự cung cấp bộ credential mới khi đến giới hạn như rotation. |
-| `ROTATE` | `RequestedSecret.rotating("database/creds/orders-ro")` | Theo dõi lease và lấy secret mới khi tới điểm rotation theo điều kiện backend/container. |
+| `RENEW` | `RequestedSecret.renewable("database/creds/orders-ro")` | Attempts to renew the lease; does not automatically fetch a new credential set upon hitting limits like rotating mode. |
+| `ROTATE` | `RequestedSecret.rotating("database/creds/orders-ro")` | Tracks the lease and fetches a new secret at the rotation point per backend/container conditions. |
 
-Các sự kiện thường gặp:
+Common events:
 
-| Event | Dùng để làm gì? |
+| Event | What Is It Used For? |
 | --- | --- |
-| `SecretLeaseCreatedEvent` | Nhận secret lần đầu, lấy username/password và chuẩn bị pool ban đầu. |
-| `SecretLeaseRotatedEvent` | Nhận credential thay thế và khởi động quá trình build/switch/drain. |
-| `AfterSecretLeaseRenewedEvent` | Theo dõi gia hạn lease; không cần đổi pool chỉ vì TTL tăng. |
-| `SecretLeaseExpiredEvent` | Đánh dấu credential có thể không còn hợp lệ; kiểm tra readiness và chuyển sang fallback. |
-| `SecretLeaseErrorEvent` hoặc `LeaseErrorListener` | Xác định lỗi đọc/renew/revoke, ghi metric và áp dụng phục hồi có giới hạn. |
+| `SecretLeaseCreatedEvent` | Receives the initial secret, extracts username/password, and prepares the initial pool. |
+| `SecretLeaseRotatedEvent` | Receives replacement credentials and starts the build/switch/drain workflow. |
+| `AfterSecretLeaseRenewedEvent` | Tracks lease renewal; no need to swap pools solely because TTL extended. |
+| `SecretLeaseExpiredEvent` | Signals credentials may no longer be valid; check readiness and fall back. |
+| `SecretLeaseErrorEvent` or `LeaseErrorListener` | Identifies read/renew/revoke failures, records metrics, and applies bounded recovery. |
 
-Tùy phiên bản, `SecretLeaseRotatedEvent` là một dạng `SecretLeaseCreatedEvent`. Với listener có nhiều nhánh, **xử lý rotated trước created**, hoặc dùng một nhánh chung nhận cả hai và giữ trạng thái generation đúng. `getSecrets()` chứa credential nhạy cảm: không log raw event.
+Depending on version, `SecretLeaseRotatedEvent` is a subtype of `SecretLeaseCreatedEvent`. With multi-branch listeners, **handle rotated before created**, or use one shared branch for both while tracking generation state properly. `getSecrets()` contains sensitive credentials: never log raw events.
 
-### Điểm giới hạn rất quan trọng
+### A Very Important Limitation
 
-Khi container đã đến thời điểm rotate, **đừng mặc nhiên cho rằng credential cũ còn hiệu lực đủ lâu để drain**. Lease có thể đã đạt max TTL hoặc đã bị revoke bởi backend. Nếu yêu cầu “không gián đoạn”, coordinator phải chủ động lấy bộ credential **trước** khi bộ cũ đến hạn, và kiểm soát thời điểm thu hồi nếu hệ thống hỗ trợ. `SecretLeaseContainer` cung cấp tín hiệu và lifecycle, nhưng chính ứng dụng phải thực hiện thay datasource/pool và xử lý các connection đang dùng.
+When the container reaches rotation time, **do not assume the old credential stays valid long enough to drain**. The lease may have hit max TTL or already been revoked by the backend. If "zero downtime" is required, the coordinator must proactively fetch a new credential set **before** the old set expires and control revocation timing where the backend supports it. `SecretLeaseContainer` supplies signals and lifecycle management, but the application itself must swap the datasource/pool and handle active connections.
 
-## 6. Mẫu Java: quản lý hai thế hệ pool an toàn với operation in-flight
+## 6. Java Pattern: Safely Managing Two Pool Generations with In-Flight Operations
 
-Ví dụ dưới đây dùng **Java 17, HikariCP và Spring JDBC**. `RotatingJdbcPools` giữ pointer tới một pool hiện hành. Mỗi operation mượn một `Handle`; handle gắn với pool cụ thể đến khi đóng, kể cả khi một thread khác cài credential mới. Thao tác đổi pointer và cập nhật bộ đếm được bảo vệ bằng cùng một monitor để tránh race giữa borrow và retire.
+The example below uses **Java 17, HikariCP, and Spring JDBC**. `RotatingJdbcPools` holds a pointer to an active pool. Each operation borrows a `Handle`; the handle stays bound to a specific pool until closed, even if another thread installs new credentials. Pointer swapping and reference-count updates are guarded by the same monitor to prevent races between borrowing and retiring.
 
 ~~~java
 import com.zaxxer.hikari.HikariConfig;
@@ -168,7 +168,7 @@ public final class RotatingJdbcPools implements AutoCloseable {
         config.setConnectionTimeout(5000);
         HikariDataSource candidate = new HikariDataSource(config);
 
-        // Validate bằng chính credential mới trước khi public.
+        // Validate using the new credentials before publishing.
         try (Connection connection = candidate.getConnection();
              Statement statement = connection.createStatement()) {
             statement.execute("SELECT 1");
@@ -215,7 +215,7 @@ public final class RotatingJdbcPools implements AutoCloseable {
             this.generation = generation;
         }
 
-        // Transaction luôn dùng một generation từ đầu tới cuối.
+        // A transaction always uses one generation from start to finish.
         public <T> T inTransaction(Function<JdbcTemplate, T> operation) {
             if (released) throw new IllegalStateException("Handle closed");
             var transactionManager =
@@ -272,7 +272,7 @@ public final class RotatingJdbcPools implements AutoCloseable {
 }
 ~~~
 
-Sử dụng trong một operation:
+Usage within an operation:
 
 ~~~java
 try (RotatingJdbcPools.Handle handle = pools.acquire()) {
@@ -282,19 +282,19 @@ try (RotatingJdbcPools.Handle handle = pools.acquire()) {
 }
 ~~~
 
-**Điều kiện sử dụng mã mẫu:**
+**Conditions for using this sample code:**
 
-1. Operation/transaction phải hoàn tất **trước khi đóng handle**; không trả `Connection`, `ResultSet` hay lazy stream đang dùng pool ra ngoài scope.
-2. Nếu một giao dịch gồm nhiều repository calls, toàn bộ giao dịch phải dùng **cùng handle và transaction manager**. Mẫu tạo `TransactionTemplate` trong handle nhằm làm rõ phạm vi; production có thể lưu sẵn các wrapper và phối hợp Spring transaction management hiệu quả hơn.
-3. Khi nhiều event rotation đến, hãy **tuần tự hóa quá trình install**. Mã mẫu chỉ bảo vệ việc publish pointer, chưa điều phối các lần kiểm tra P2 song song. Nếu P3 đã được publish rồi một task P2 hoàn thành muộn, pool có thể bị hạ phiên bản nếu không có coordinator.
-4. Manager này đóng pool cũ khi mọi handle được trả, **chưa thực thi deadline drain hoặc xử lý handle bị rò rỉ**. Production cần timeout, metric in-flight, cảnh báo và chính sách cưỡng bức kết thúc/quarantine khi vượt hạn.
-5. Một handle đã mượn không ngăn database thu hồi quyền của username cũ; operation vẫn có thể lỗi giữa chừng. Phải xử lý rollback/retry ở tầng nghiệp vụ.
+1. The operation/transaction must finish **before closing the handle**; never return a `Connection`, `ResultSet`, or lazy stream tied to the pool outside the scope.
+2. If a transaction spans multiple repository calls, the entire transaction must use the **same handle and transaction manager**. Creating `TransactionTemplate` inside the handle illustrates scoping clearly; production code can pre-cache wrappers and integrate more efficiently with Spring transaction management.
+3. When multiple rotation events arrive, **serialize the install process**. The sample only guards pointer publishing, not concurrent P2 probe executions. If P3 is published and a P2 task finishes late, the pool could downgrade without coordinator serialization.
+4. This manager closes the old pool when all handles return, **without enforcing a drain deadline or handling leaked handles**. Production systems need timeouts, in-flight metrics, alerts, and forced termination/quarantine policies when limits are exceeded.
+5. A borrowed handle does not stop the database from revoking the old username's privileges; an operation can still fail mid-flight. Rollback/retry must be handled at the business layer.
 
-Dùng `try-with-resources`, theo dõi borrowed handles; không giữ handle trong singleton hay queue vô hạn.
+Use `try-with-resources`, track borrowed handles, and never store handles in singletons or unbounded queues.
 
-## 7. Nối `SecretLeaseContainer` vào rotation coordinator
+## 7. Wiring `SecretLeaseContainer` into the Rotation Coordinator
 
-Ví dụ wiring khái niệm dưới đây tạo `RequestedSecret` và lắng nghe secret mới. `rotationExecutor` nên là **executor đơn luồng có queue giới hạn**, bảo đảm sự kiện credential đi qua một hàng đợi có thứ tự; đặt metric queue depth và xử lý trường hợp backlog. Bean `RotatingJdbcPools` được cấu hình riêng với JDBC URL.
+The conceptual wiring example below creates a `RequestedSecret` and listens for new secrets. `rotationExecutor` should be a **single-threaded executor with a bounded queue**, ensuring credential events pass through an ordered queue; add queue-depth metrics and handle rejected tasks. The `RotatingJdbcPools` bean is configured separately with the JDBC URL.
 
 ~~~java
 import java.util.HashMap;
@@ -327,7 +327,7 @@ public class OrdersRotationConfiguration {
             public void onLeaseEvent(SecretLeaseEvent event) {
                 if (!requested.equals(event.getSource())) return;
 
-                // RotatedEvent cũng có thể là CreatedEvent.
+                // RotatedEvent can also be a CreatedEvent.
                 if (event instanceof SecretLeaseCreatedEvent created) {
                     Map<String, Object> values =
                         new HashMap<>(created.getSecrets());
@@ -336,52 +336,52 @@ public class OrdersRotationConfiguration {
                             String user = (String) values.get("username");
                             String pass = (String) values.get("password");
                             pools.install(user, pass);
-                            // Báo READY chỉ sau khi install thành công.
+                            // Report READY only after install succeeds.
                         } catch (Exception failure) {
-                            // Báo unhealthy và retry theo chính sách.
-                            // Tuyệt đối không log values hoặc password.
+                            // Report unhealthy and retry per policy.
+                            // Never log values or password.
                         } finally {
                             values.clear();
                         }
                     });
                 } else if (event instanceof SecretLeaseExpiredEvent) {
-                    // Kiểm tra trạng thái pool/readiness;
-                    // không coi kết nối cũ vẫn hợp lệ.
+                    // Check pool/readiness status;
+                    // do not assume old connections remain valid.
                 }
             }
         });
 
         container.addRequestedSecret(requested);
-        return container; // Spring quản lý start/stop/destroy.
+        return container; // Spring manages start/stop/destroy.
     }
 }
 ~~~
 
-Đây là khung tích hợp để chỉ ra **thứ tự các tác vụ**. Production cần thay khối xử lý lỗi bằng telemetry/alert thực, xác nhận `username/password` và `lease_id` tương ứng, bỏ qua sự kiện cũ, đặt queue timeout và xử lý executor bị từ chối task. Sao chép map vào một task bất đồng bộ vẫn giữ bí mật trong heap cho tới khi hoàn tất; bảo vệ heap/log, giới hạn queue và không cho phép dump trái phép.
+This is an integration skeleton illustrating **task ordering**. Production code must replace the error-handling block with real telemetry/alerts, validate `username/password` and matching `lease_id`, ignore stale events, configure queue timeouts, and handle executor rejection. Copying the map into an async task keeps secrets on the heap until completion; protect heap/logs, bound the queue, and disallow unauthorized dumps.
 
-**Quan trọng:** việc nghe `SecretLeaseCreatedEvent` và cài P2 chỉ đủ khi secret mới thực sự đến **trước** thời điểm revoke gây mất khả năng làm việc của P1. Nếu `SecretLeaseContainer` phát sự kiện sau expiry, phần chuyển pool vẫn cần khả năng xử lý gián đoạn. Muốn điều phối overlap chủ động, cần thiết kế một **credential rotation orchestrator** có quyền lấy lease mới trước hạn và trì hoãn revoke cũ phù hợp backend, thay vì chỉ dựa vào một event đã xảy ra.
+**Important:** listening to `SecretLeaseCreatedEvent` and installing P2 is only sufficient when the new secret genuinely arrives **before** revocation disables P1. If `SecretLeaseContainer` emits the event after expiry, the pool switcher still needs to handle disruption. To coordinate proactive overlap, design a **credential rotation orchestrator** authorized to obtain a new lease before expiry and defer old revocation appropriately for the backend, rather than relying solely on an after-the-fact event.
 
-Không register lại cùng `RequestedSecret` mỗi khi workload login lại. `LifecycleAwareSessionManager` xử lý token; `SecretLeaseContainer` xử lý lease; rotation của database là bước ứng dụng áp dụng secret vào consumer.
+Do not re-register the same `RequestedSecret` every time the workload re-logs in. `LifecycleAwareSessionManager` handles tokens; `SecretLeaseContainer` handles leases; database rotation is the application step applying secrets to consumers.
 
-## 8. Xử lý transaction và retry khi pool cũ bị vô hiệu hóa
+## 8. Handling Transactions and Retries When the Old Pool Is Invalidated
 
-Ngay cả khi P2 đã được publish, transaction đang dùng P1 có thể bị revoke giữa chừng. Đây là sự cố **tại tầng nghiệp vụ**, vì DB có thể trả lỗi ngay trước hoặc sau thao tác ghi.
+Even after P2 is published, transactions currently using P1 can be revoked mid-flight. This is a **business-layer failure**, because the DB may return an error right before or right after a write operation.
 
-### Không retry mù mọi yêu cầu
+### Do Not Blindly Retry Every Request
 
-| Loại operation | Khi connection cũ thất bại | Chính sách gợi ý |
+| Operation Type | When the Old Connection Fails | Recommended Policy |
 | --- | --- | --- |
-| `SELECT` không có side effect | Thường có thể thử lại sau khi lấy connection từ P2. | Retry có giới hạn, backoff, timeout và quan sát lỗi. |
-| Ghi dữ liệu có transaction rõ ràng, rollback chắc chắn | Có thể thử lại **toàn bộ transaction** nếu idempotent. | Dùng idempotency key hoặc điều kiện version/CAS. |
-| Gửi thanh toán, email, sự kiện ra ngoài | Có thể đã tạo side effect dù DB báo lỗi. | Không retry tự động nếu chưa có cơ chế chống trùng; dùng outbox/dedupe. |
-| COMMIT timeout, trạng thái không chắc chắn | Có thể đã commit nhưng client không thấy kết quả. | Tra cứu theo business key/transaction ID trước khi quyết định retry. |
-| Lỗi xác thực khi checkout P1 | Có thể do credential đã revoke. | Chuyển sang P2 nếu đã sẵn sàng; đo lỗi và chặn cấp lại P1. |
+| Side-effect-free `SELECT` | Can usually retry after acquiring a connection from P2. | Bounded retries, backoff, timeouts, and error tracking. |
+| Writes with clear transactions and guaranteed rollback | Can retry the **entire transaction** if idempotent. | Use idempotency keys or version/CAS conditions. |
+| Sending payments, emails, external events | May have produced side effects even if the DB returned an error. | Never auto-retry without deduplication; use outbox/dedupe. |
+| COMMIT timeout, uncertain state | May have committed while the client missed the response. | Query by business key/transaction ID before deciding to retry. |
+| Authentication error on P1 checkout | Likely caused by revoked credentials. | Switch to P2 if ready; measure failure and block further P1 checkouts. |
 
-Không coi mọi `SQLException` hoặc HTTP `403` là lỗi credential hết hạn: phân biệt SQLState, vendor error code, DNS, network partition, deadlock, connection timeout và Vault ACL. Ví dụ SQLState `28xxx` thường liên quan lỗi ủy quyền/xác thực, nhưng mã chính xác và hành vi phụ thuộc driver/backend.
+Do not treat every `SQLException` or HTTP `403` as an expired-credential error: distinguish SQLState, vendor error codes, DNS, network partitions, deadlocks, connection timeouts, and Vault ACLs. For example, SQLState `28xxx` typically relates to authorization/authentication errors, though exact codes and behavior depend on driver/backend.
 
-### Transaction phải giữ nguyên một generation
+### Transactions Must Stay Within One Generation
 
-Sơ đồ đúng:
+Correct flow:
 
 ~~~text
 Request / Business transaction
@@ -392,97 +392,97 @@ Request / Business transaction
 
                      ROTATE P1 -> P2
 
-Request bắt đầu sau publish --> acquire Handle(P2) -> ...
+Request started after publish --> acquire Handle(P2) -> ...
 ~~~
 
-Không đổi connection ở giữa transaction hoặc bỏ qua quy tắc nhất quán để tiếp tục một giao dịch P1 bằng câu lệnh P2. Khi P1 gặp lỗi sau revoke, transaction thường cần rollback, rồi quyết định retry một **operation mới** từ đầu nếu nghiệp vụ cho phép.
+Never swap connections mid-transaction or violate consistency rules by continuing a P1 transaction with a P2 statement. When P1 fails after revocation, the transaction normally must roll back, and only then decide whether to retry a **fresh operation** from the beginning if business semantics allow.
 
-## 9. Drain deadline, readiness và rollback có kiểm soát
+## 9. Drain Deadlines, Readiness, and Controlled Rollback
 
-### Deadline hữu hạn
+### Finite Deadlines
 
-Operation bị treo có thể giữ P1 vô hạn. Theo dõi `in_flight_per_generation`, `retiring_age_seconds`, `old_pool_active_connections` và **max drain duration**. Khi vượt hạn, chọn ngắt operation hoặc đưa instance ra khỏi traffic theo SLO.
+Hung operations can pin P1 indefinitely. Track `in_flight_per_generation`, `retiring_age_seconds`, `old_pool_active_connections`, and **max drain duration**. Once exceeded, choose to abort operations or pull the instance out of traffic per SLO.
 
-Nếu L1 hết hạn sau 30 giây nhưng transaction kéo dài 5 phút, phải tăng overlap, rút ngắn transaction hoặc chấp nhận rollback.
+If L1 expires in 30 seconds while transactions run for 5 minutes, you must increase overlap, shorten transactions, or accept rollbacks.
 
-### Startup và shutdown
+### Startup and Shutdown
 
-**Khởi động:** readiness chỉ PASS sau khi nhận credential, build pool và test DB thành công.
+**Startup:** readiness passes only after credentials are received, the pool is built, and the DB probe succeeds.
 
-**Shutdown:** ngừng nhận traffic, drain tới deadline, đóng pool rồi revoke lease nếu có quyền; không revoke credential còn được replica khác dùng chung.
+**Shutdown:** stop accepting traffic, drain up to the deadline, close pools, and then revoke leases if authorized; never revoke credentials still shared by other replicas.
 
-**Rotation lỗi:** giữ P1 nếu hợp lệ, retry trước expiry; nếu đã revoke thì báo unready. Tránh event P2 tới muộn ghi đè generation P3 mới hơn.
+**Failed rotation:** keep P1 if still valid and retry before expiry; if already revoked, report unready. Prevent a late P2 event from overwriting a newer P3 generation.
 
-### Nhiều replica
+### Multiple Replicas
 
-Mỗi replica nên có session manager, lease và pool riêng nếu khả thi. Nếu chia sẻ credential, xác định chủ sở hữu lease và quyền revoke để tránh gián đoạn cả cụm.
+Each replica should have its own session manager, leases, and pools whenever feasible. If sharing credentials, define lease ownership and revocation permissions clearly to avoid disrupting the entire cluster.
 
-## 10. Kiểm thử tích hợp cần chứng minh điều gì?
+## 10. What Must Integration Tests Prove?
 
-Kiểm thử với Vault và database thật trong lab có cấu hình tạo/revoke user. Mock `VaultTemplate` không kiểm chứng được tác động lên DB session.
+Test with a real Vault and database in a lab configured to create/revoke users. Mocking `VaultTemplate` cannot verify effects on live DB sessions.
 
-| ID | Tình huống | Kết quả cần xác nhận |
+| ID | Scenario | Outcome to Verify |
 | --- | --- | --- |
-| ROT-01 | P1 active; cấp C2/L2; build P2 PASS | Chỉ sau health-check mới publish P2; checkout mới dùng C2. |
-| ROT-02 | Request A đã acquire P1 trong lúc publish P2 | A giữ P1 đến khi kết thúc; không đổi transaction manager/connection giữa chừng. |
-| ROT-03 | P1 còn hai handle, một handle đóng | P1 chưa bị đóng; đóng khi handle cuối cùng trả về. |
-| ROT-04 | P2 không connect được (sai credential/TLS) | P2 bị dọn; P1 vẫn hiện hành nếu còn hợp lệ; có lỗi rotation rõ ràng. |
-| ROT-05 | Credential C1 bị revoke trước khi A commit | A nhận lỗi thực tế; rollback/retry có kiểm soát, không báo thành công giả. |
-| ROT-06 | Event P3 đến sau P2 nhưng P2 hoàn thành muộn | P3 vẫn là pool hiện hành; generation không lùi. |
-| ROT-08 | Token Vault re-login nhưng lease cũ chưa rotate | Không tự đăng ký thêm secret, không tự đổi pool nếu credential không đổi. |
-| ROT-09 | L1 revoke, Pod shutdown | Xác minh trạng thái session theo backend và drain trước khi đóng pool. |
+| ROT-01 | P1 active; C2/L2 issued; P2 build PASS | P2 published only after health check; new checkouts use C2. |
+| ROT-02 | Request A already acquired P1 while P2 is published | A retains P1 until completion; never switches transaction manager/connection mid-flight. |
+| ROT-03 | P1 has two handles, one closes | P1 is not closed yet; closes when the last handle returns. |
+| ROT-04 | P2 cannot connect (bad credential/TLS) | P2 is cleaned up; P1 stays active if valid; explicit rotation error recorded. |
+| ROT-05 | Credential C1 revoked before A commits | A receives real error; controlled rollback/retry, never reports false success. |
+| ROT-06 | P3 event arrives after P2, but P2 finishes late | P3 remains the active pool; generation never moves backward. |
+| ROT-08 | Vault token re-logins while old lease has not rotated | Does not duplicate secret registrations or swap pools if credentials did not change. |
+| ROT-09 | L1 revoked, Pod shutdown | Verify session state per backend and drain before closing pools. |
 
-Một phép test concurrency hữu ích dùng **`CountDownLatch`**:
+A useful concurrency test uses **`CountDownLatch`**:
 
-1. Thread A acquire P1, vào transaction và chờ latch giữa hai câu lệnh SQL.
-2. Thread B nhận credential C2, build/health-check P2 rồi publish pointer.
-3. Thread C acquire và truy vấn, xác nhận connection thuộc generation P2.
-4. Thread A được thả latch, commit hoặc gặp lỗi revoke theo điều kiện test; sau khi đóng handle cuối cùng, P1 phải được retire.
-5. Kiểm tra sự kiện và metric không chứa username/password, token, `lease_id` nhạy cảm hoặc kết quả secret thô.
+1. Thread A acquires P1, starts a transaction, and waits on the latch between two SQL statements.
+2. Thread B receives credential C2, builds/health-checks P2, and publishes the pointer.
+3. Thread C acquires and queries, verifying the connection belongs to generation P2.
+4. Thread A is released from the latch, commits or hits the revocation error per test setup; after closing the last handle, P1 must retire.
+5. Verify events and metrics contain no usernames/passwords, tokens, sensitive `lease_id`s, or raw secret payloads.
 
-Các test trên phải xác minh **hành vi database thật** và phân biệt lỗi Vault authentication/ACL, lỗi kết nối DB, lỗi transaction. Với test revoke, không dựa vào “request thất bại” chung chung: cần xem đúng SQLState/response và log đã được lọc bí mật.
+These tests must verify **real database behavior** and separate Vault authentication/ACL failures, DB connection failures, and transaction failures. For revocation tests, do not rely on a generic "request failed": inspect exact SQLState/responses and secret-filtered logs.
 
-## 11. Giám sát và vận hành an toàn
+## 11. Monitoring and Safe Operations
 
-Theo dõi ba nhóm tín hiệu:
+Monitor three signal groups:
 
-- **Vault:** số lease cấp/renew/revoke, thời gian tới expiry, lỗi `sys/leases/...` và auth.
-- **Connection pool:** active/idle/pending, generation retiring, thời gian drain và health-check fail.
-- **Nghiệp vụ:** latency, rollback, lỗi sau revoke, retry và commit không rõ trạng thái.
+- **Vault:** leases issued/renewed/revoked, time to expiry, `sys/leases/...` and auth errors.
+- **Connection pool:** active/idle/pending counts, retiring generations, drain duration, and health-check failures.
+- **Business layer:** latency, rollbacks, post-revocation errors, retries, and ambiguous commit states.
 
-Không log giá trị từ `SecretLeaseCreatedEvent.getSecrets()`, Vault token, database password hoặc thông tin authentication header. Có thể log path đã được phân loại, generation ID nội bộ, loại lỗi, request ID và lease metadata không nhạy cảm theo chính sách của tổ chức.
+Never log values from `SecretLeaseCreatedEvent.getSecrets()`, Vault tokens, database passwords, or authorization header values. You may log classified paths, internal generation IDs, error categories, request IDs, and non-sensitive lease metadata per organizational policy.
 
-Mẫu cảnh báo đáng ưu tiên: credential cũ sắp hết hạn nhưng P2 chưa sẵn sàng; pool retiring quá thời hạn; số transaction lỗi tăng sau rotation; P1 còn checkout mới sau publish; replica nhận `403` từ Vault hoặc mất quyền với database. Với mỗi cảnh báo, cần thông tin generation và mốc thời gian để điều tra.
+High-priority alert patterns: old credential nearing expiration while P2 is unready; retiring pool exceeding drain deadline; rising transaction errors after rotation; P1 still receiving new checkouts after publish; replicas receiving `403` from Vault or losing DB privileges. Every alert should include generation metadata and timestamps for investigation.
 
-### Checklist trước khi triển khai
+### Pre-Deployment Checklist
 
-- [ ] Có kế hoạch cấp credential mới **trước thời hạn revoke** với overlap đủ cho build, switch, drain.
-- [ ] Pool P2 được kết nối thử thật và kiểm tra quyền trước khi công bố.
-- [ ] Checkout mới chỉ dùng generation hiện hành; transaction đang chạy giữ một generation cố định.
-- [ ] Pool cũ không nhận checkout mới, được đóng sau khi drain hoặc khi hết deadline theo chính sách.
-- [ ] Lỗi revoke giữa transaction được rollback/phân loại; retry chỉ khi có idempotency.
-- [ ] `SecretLeaseContainer` và session manager được quản lý đúng lifecycle, không đăng ký trùng khi re-login.
-- [ ] Mỗi replica có ownership lease rõ ràng; không revoke credential đang dùng chung.
-- [ ] Có metric, audit, readiness và thử nghiệm end-to-end với Vault + DB thực.
+- [ ] Have a plan to issue new credentials **before revocation deadline** with enough overlap for build, switch, and drain.
+- [ ] Pool P2 is tested with a real connection and permission check before publishing.
+- [ ] New checkouts use only the active generation; active transactions stay pinned to a single generation.
+- [ ] Old pool stops taking new checkouts and closes after draining or reaching the policy deadline.
+- [ ] Mid-transaction revocation errors roll back and classify properly; retries occur only when idempotent.
+- [ ] `SecretLeaseContainer` and session manager follow proper lifecycles without duplicate registrations on re-login.
+- [ ] Each replica has clear lease ownership; never revoke shared credentials.
+- [ ] Metrics, audits, readiness probes, and end-to-end tests with real Vault + DB are in place.
 
-### Câu hỏi tự đánh giá
+### Self-Assessment Questions
 
-1. Tại sao cập nhật password trên HikariCP không bảo đảm các connection đã mở dùng danh tính mới?
-2. Sau khi Vault revoke credential cũ, một transaction đang chạy có luôn được phép commit không? Cần kiểm chứng điều gì trên database?
-3. Vì sao phải build và thử P2 trước khi chuyển pointer từ P1?
-4. Tại sao `SecretLeaseRotatedEvent` không đủ để khẳng định đã có zero downtime?
-5. Nếu transaction bị lỗi ngay khi COMMIT, có thể retry toàn bộ thao tác mà không xem trạng thái thực tế không?
-6. `LifecycleAwareSessionManager` đăng nhập lại có khiến `SecretLeaseContainer` bắt buộc tạo credential mới không?
-7. Khi nào `RequestedSecret.rotating(...)` phù hợp hơn `RequestedSecret.renewable(...)`?
-8. Một pool retiring còn một handle bị rò rỉ: cần chuẩn bị chính sách gì để không giữ credential quá hạn vô hạn?
+1. Why does updating the password on HikariCP not guarantee already-open connections use the new identity?
+2. After Vault revokes old credentials, is an active transaction always allowed to commit? What must be verified on the database?
+3. Why must P2 be built and probed before switching the pointer away from P1?
+4. Why is `SecretLeaseRotatedEvent` insufficient to claim zero downtime?
+5. If a transaction fails right at COMMIT, can the entire operation be retried without checking actual state?
+6. Does `LifecycleAwareSessionManager` re-logging in force `SecretLeaseContainer` to create new credentials?
+7. When is `RequestedSecret.rotating(...)` more suitable than `RequestedSecret.renewable(...)`?
+8. A retiring pool has one leaked handle: what policy must be prepared so overdue credentials are not retained indefinitely?
 
-## Tài liệu tham khảo chính thức
+## Official References
 
 - [Spring Vault — Credential Rotation](https://docs.spring.io/spring-vault/reference/vault/credential-rotation.html)
 - [Spring Vault API — SecretLeaseContainer](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/lease/SecretLeaseContainer.html)
 - [Spring Vault API — RequestedSecret](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/lease/domain/RequestedSecret.html)
 - [HashiCorp Vault — Database secrets engine](https://developer.hashicorp.com/vault/docs/secrets/databases)
-- [HashiCorp Vault — Lease, renew và revoke](https://developer.hashicorp.com/vault/docs/concepts/lease)
-- [HikariCP — Configuration và pool lifecycle](https://github.com/brettwooldridge/HikariCP)
+- [HashiCorp Vault — Lease, renew, and revoke](https://developer.hashicorp.com/vault/docs/concepts/lease)
+- [HikariCP — Configuration and pool lifecycle](https://github.com/brettwooldridge/HikariCP)
 
-**Ghi nhớ:** Xoay vòng credential hoàn chỉnh phải kết nối hai vòng đời: **Vault cấp/thu hồi secret có lease** và **ứng dụng chuyển các operation từ pool cũ sang pool mới**. Với kết nối đang hoạt động, hãy giữ transaction nhất quán, drain trong giới hạn TTL, chuẩn bị retry có kiểm soát và chấp nhận rằng một credential đã bị backend thu hồi không thể được “cứu” chỉ bằng việc thay password trong Java.
+**Takeaway:** Complete credential rotation must bridge two lifecycles: **Vault issuing/revoking leased secrets** and **the application migrating operations from the old pool to the new pool**. For active connections, keep transactions consistent, drain within TTL bounds, prepare controlled retries, and accept that credentials already revoked by the backend cannot be "rescued" simply by swapping a password in Java.

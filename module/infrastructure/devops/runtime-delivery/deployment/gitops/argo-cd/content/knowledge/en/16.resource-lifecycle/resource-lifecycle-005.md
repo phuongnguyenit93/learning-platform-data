@@ -1,56 +1,56 @@
-# Phân biệt pruning khi đồng bộ với xóa Application
+# Distinguishing Pruning During Sync from Deleting an Application
 
-Trong Argo CD, bỏ một tài nguyên khỏi trạng thái mong muốn rồi đồng bộ có bật prune là một thao tác khác với xóa đối tượng `Application`. Thao tác đầu tiếp tục vòng đời Application và đưa tập tài nguyên live về đúng Git. Thao tác sau kết thúc đối tượng quản lý; tài nguyên triển khai có bị dọn theo hay không phụ thuộc cách xóa, finalizer và các chính sách giữ lại.
+In Argo CD, removing a resource from desired state and syncing with prune enabled is a different operation from deleting the `Application` object. The former continues the Application's lifecycle and aligns live resources with Git. The latter terminates the management object; whether deployed resources are cleaned up depends on the deletion method, finalizers, and retention policies.
 
-Sự khác biệt này rất quan trọng khi ngừng một dịch vụ, đổi cấu trúc repository, bàn giao quyền quản lý hoặc giữ lại dữ liệu. `automated.prune: false` không có nghĩa tài nguyên sẽ tồn tại khi Application bị cascade delete. Ngược lại, `Delete=false` trên tài nguyên không ngăn tài nguyên đó bị prune khỏi một Application vẫn đang tồn tại.
+This distinction is critical when retiring a service, restructuring a repository, handing over management rights, or preserving data. `automated.prune: false` does not mean resources will survive when an Application is cascade-deleted. Conversely, `Delete=false` on a resource does not prevent that resource from being pruned from a still-existing Application.
 
-## 1. Hai thao tác, hai câu hỏi
+## 1. Two Operations, Two Questions
 
-Gọi tập tài nguyên mong muốn được render ở revision hiện tại là **D**, và tập tài nguyên live được Argo CD liên hệ với Application là **L**. Một mô hình giúp suy luận về prune là:
+Let **D** be the set of desired resources rendered at the current revision, and **L** be the set of live resources associated by Argo CD with the Application. A helpful model for reasoning about pruning is:
 
 ```text
-Ứng viên prune = tài nguyên thuộc L nhưng không còn trong D
+Prune candidates = resources in L that are no longer in D
 ```
 
-Đây là mô hình tập hợp để giải thích ý định, không phải toàn bộ thuật toán. Tracking, phạm vi được quản lý, lựa chọn sync, chính sách tài nguyên và quyền API vẫn ảnh hưởng kết quả.
+This is a set model to explain intent, not the entire algorithm. Tracking, managed scope, sync options, resource policies, and API permissions still affect the outcome.
 
-Ví dụ, Application `store-staging` quản lý một Deployment, một Service và một ConfigMap. Commit mới bỏ ConfigMap:
+For example, Application `store-staging` manages a Deployment, a Service, and a ConfigMap. A new commit removes the ConfigMap:
 
-- Application vẫn tồn tại.
-- Deployment và Service vẫn nằm trong desired state.
-- ConfigMap live trở thành tài nguyên dư cần xem xét.
-- Sync có prune có thể xóa ConfigMap nếu không có chính sách chặn và controller có quyền.
+- The Application still exists.
+- The Deployment and Service remain in desired state.
+- The live ConfigMap becomes an extraneous resource to evaluate.
+- Syncing with prune can delete the ConfigMap if no blocking policy exists and the controller has permissions.
 
-Xóa `store-staging` đặt câu hỏi khác: có kết thúc việc quản lý và dọn các tài nguyên của Application hay chỉ bỏ đối tượng Application, giữ workload đang chạy?
+Deleting `store-staging` asks a different question: should management terminate and clean up the Application's resources, or only remove the Application object while keeping running workloads?
 
-| Khía cạnh | Pruning trong sync | Xóa Application có cascade | Xóa Application không cascade |
+| Aspect | Pruning During Sync | Cascade Application Deletion | Non-Cascade Application Deletion |
 |---|---|---|---|
-| Đối tượng thao tác chính | Trạng thái tài nguyên khi sync | Đối tượng `Application` và việc dọn tài nguyên do controller xử lý | Đối tượng `Application` |
-| Application còn tồn tại sau hoàn tất? | Có | Không | Không |
-| Tài nguyên nào được xem xét xóa? | Tài nguyên được quản lý nhưng không còn trong desired state | Tài nguyên nằm trong phạm vi xử lý xóa của Application, kể cả còn trong Git | Không yêu cầu Argo CD dọn workload theo Application |
-| Vai trò của Git hiện tại | Xác định tập mong muốn để đối soát | Tài nguyên còn trong Git vẫn có thể bị xóa theo vòng đời Application | Git không tự tiếp tục đối soát nếu không còn Application quản lý |
-| Cơ chế trọng tâm | Prune của sync operation hoặc automated sync | Finalizer xóa tài nguyên của Argo CD | Bỏ liên kết vòng đời dọn tài nguyên khi xóa Application |
-| Sau thao tác cần xác minh | Danh sách tài nguyên và trạng thái sync | Application đã mất và tài nguyên nào đã xóa/được giữ | Application đã mất, tài nguyên còn và người chịu trách nhiệm tiếp theo |
+| Primary target | Resource state during sync | `Application` object and controller-handled resource cleanup | `Application` object |
+| Does Application still exist afterward? | Yes | No | No |
+| Which resources are evaluated for deletion? | Managed resources no longer in desired state | Resources within the Application's deletion scope, even if still in Git | Does not instruct Argo CD to clean up workloads per the Application |
+| Role of current Git state | Defines desired set for reconciliation | Resources still in Git can still be deleted under the Application lifecycle | Git stops reconciling automatically once no Application manages it |
+| Core mechanism | Prune in sync operation or automated sync | Argo CD resource deletion finalizer | Removes resource cleanup lifecycle link when deleting Application |
+| What to verify afterward | Resource list and sync status | Application is gone and which resources were deleted/kept | Application is gone, resources remain, and next accountable owner |
 
-## 2. Pruning là một phần của đối soát
+## 2. Pruning Is Part of Reconciliation
 
-Một commit xóa manifest chưa tự nó là lời gọi xóa tài nguyên Kubernetes. Argo CD cần render desired state, đối chiếu với live state và thực hiện sync theo chính sách.
+A commit deleting a manifest is not itself a Kubernetes resource deletion call. Argo CD must render desired state, compare it with live state, and execute sync according to policy.
 
-Với manual sync, cờ `--prune` cho phép xóa tài nguyên dư của Application. Vì thế, cùng một revision có thể được sync mà chưa dọn tài nguyên dư, rồi thực hiện một lượt sync có prune sau khi đã xem xét phạm vi. [Argo CD CLI: app sync](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_sync/).
+With manual sync, the `--prune` flag enables deleting extraneous Application resources. Thus, the same revision can first be synced without cleaning up extraneous resources, and then synced with prune after reviewing scope. [Argo CD CLI: app sync](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_sync/).
 
 ```bash
-# Đồng bộ tài nguyên mong muốn; không yêu cầu prune ở lượt này
+# Sync desired resources; do not request prune in this pass
 argocd app sync store-staging
 
-# Có thể xóa tài nguyên dư của Application đã xác nhận
+# Can delete confirmed extraneous resources of the Application
 argocd app sync store-staging --prune
 ```
 
-Các ví dụ ngắn trên giả định context và namespace Application đã đúng. Phần thực hành bên dưới luôn truyền chúng tường minh.
+The short examples above assume the context and Application namespace are already set correctly. The lab section below passes them explicitly.
 
-### Automated sync và automated prune khác nhau
+### Automated Sync and Automated Prune Are Different
 
-Cấu hình minh họa:
+Illustrative configuration:
 
 ```yaml
 spec:
@@ -61,29 +61,29 @@ spec:
       selfHeal: true
 ```
 
-`prune: false` không bật dọn tài nguyên dư tự động. `selfHeal` phục vụ tự sửa drift theo desired state, không thay cho cờ prune. Có thể bật automated prune bằng `prune: true`; còn `allowEmpty` kiểm soát việc cho phép automated sync với prune đi đến tập target rỗng. [Argo CD: Automated Sync Policy](https://argo-cd.readthedocs.io/en/stable/user-guide/auto_sync/).
+`prune: false` does not enable automatic cleanup of extraneous resources. `selfHeal` serves to automatically fix drift against desired state, not as a substitute for the prune flag. Automated prune can be enabled with `prune: true`; `allowEmpty` controls whether automated sync with prune is allowed to proceed to an empty target set. [Argo CD: Automated Sync Policy](https://argo-cd.readthedocs.io/en/stable/user-guide/auto_sync/).
 
-Những tùy chọn đó không phải hàng rào chung cho mọi con đường xóa. Chúng không ngăn một người có quyền gửi lệnh delete trực tiếp lên Kubernetes, và không quyết định việc cascade khi xóa Application.
+Those options are not a universal barrier against every deletion path. They do not prevent an authorized user from issuing a direct delete command to Kubernetes, and they do not govern cascading upon Application deletion.
 
-Nếu xóa hoặc đổi sai path khiến manifest không render được, cần phân biệt **lỗi tạo desired state** với **desired state hợp lệ nhưng ít tài nguyên hơn**. Không coi mọi lỗi repository là bằng chứng Argo CD đã chấp nhận một tập rỗng. Hãy đọc điều kiện lỗi, revision và kết quả render trước khi hành động.
+If deleting or misconfiguring a path prevents manifests from rendering, distinguish a **desired-state generation error** from a **valid desired state with fewer resources**. Do not treat every repository error as proof Argo CD accepted an empty set. Read error conditions, revision, and render output before acting.
 
-## 3. Xóa Application và vai trò của finalizer
+## 3. Deleting an Application and the Role of Finalizers
 
-Argo CD có thể xóa Application theo hai ý định rõ ràng:
+Argo CD can delete an Application with two explicit intents:
 
 ```bash
-# Xóa Application và yêu cầu dọn tài nguyên được quản lý theo cascade
+# Delete the Application and request cascade cleanup of managed resources
 argocd app delete store-staging --cascade=true
 
-# Xóa Application, giữ tài nguyên triển khai
+# Delete the Application, keeping deployed resources
 argocd app delete store-staging --cascade=false
 ```
 
-CLI hiện hành có mặc định cascade bật. Khi làm việc vận hành, nên ghi rõ giá trị để người đọc lệnh thấy được ý định. `--propagation-policy` của lệnh delete nhận `foreground` hoặc `background`. [Argo CD CLI: app delete](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_delete/).
+The current CLI defaults cascade to enabled. In operational work, specify the value explicitly so readers of the command see the intent. `--propagation-policy` on the delete command accepts `foreground` or `background`. [Argo CD CLI: app delete](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_delete/).
 
-### Finalizer của Argo CD
+### Argo CD Finalizer
 
-Trên đối tượng Application có thể có:
+An Application object may contain:
 
 ```yaml
 metadata:
@@ -91,7 +91,7 @@ metadata:
     - resources-finalizer.argocd.argoproj.io
 ```
 
-Hoặc dùng biến thể background:
+Or use the background variant:
 
 ```yaml
 metadata:
@@ -99,17 +99,17 @@ metadata:
     - resources-finalizer.argocd.argoproj.io/background
 ```
 
-Khi Application bị yêu cầu xóa với finalizer tài nguyên này, application controller thực hiện công việc dọn tài nguyên. CLI cascade sử dụng cơ chế finalizer; non-cascade xử lý để không thực hiện cascade tài nguyên theo Application. [Argo CD: App Deletion](https://argo-cd.readthedocs.io/en/stable/user-guide/app_deletion/).
+When an Application is requested for deletion with this resource finalizer, the application controller performs the resource cleanup work. CLI cascade uses the finalizer mechanism; non-cascade handles avoiding resource cascade per Application. [Argo CD: App Deletion](https://argo-cd.readthedocs.io/en/stable/user-guide/app_deletion/).
 
-Cần đọc **metadata live** trước khi dùng `kubectl delete application`. Không thể suy ra kết quả chỉ từ việc câu lệnh không chứa chữ `cascade`: Application có finalizer vẫn có thể kích hoạt Argo CD dọn workload.
+Inspect **live metadata** before running `kubectl delete application`. You cannot infer the outcome merely from the command lacking the word `cascade`: an Application with a finalizer can still trigger Argo CD workload cleanup.
 
-Ngược lại, nếu không có finalizer dọn tài nguyên, việc xóa đối tượng Application bằng Kubernetes API không mặc nhiên yêu cầu Argo CD dọn toàn bộ tài nguyên đã triển khai. Các quan hệ Kubernetes khác, controller khác và các finalizer khác vẫn cần được xem xét.
+Conversely, without a resource cleanup finalizer, deleting the Application object via the Kubernetes API does not automatically instruct Argo CD to clean up all deployed resources. Other Kubernetes relationships, other controllers, and other finalizers must still be reviewed.
 
-### Finalizer không phải một đoạn mã nằm trong API server
+### A Finalizer Is Not Code Running Inside the API Server
 
-Khi nhận yêu cầu xóa đối tượng có finalizers, Kubernetes đặt `metadata.deletionTimestamp` và giữ đối tượng chờ các điều kiện hoàn tất. Controller chịu trách nhiệm thực hiện công việc tương ứng rồi gỡ finalizer của mình. Do đó, lệnh delete được API chấp nhận không chứng minh việc dọn đã hoàn thành. [Kubernetes: Finalizers](https://kubernetes.io/docs/concepts/overview/working-with-objects/finalizers/).
+Upon receiving a delete request for an object with finalizers, Kubernetes sets `metadata.deletionTimestamp` and retains the object while waiting for conditions to finish. The responsible controller performs the corresponding work and then removes its finalizer. Therefore, API acceptance of a delete command does not prove cleanup has finished. [Kubernetes: Finalizers](https://kubernetes.io/docs/concepts/overview/working-with-objects/finalizers/).
 
-Ví dụ trạng thái cần điều tra:
+Example state requiring investigation:
 
 ```yaml
 metadata:
@@ -119,39 +119,39 @@ metadata:
     - resources-finalizer.argocd.argoproj.io
 ```
 
-Đó là Application đang trong tiến trình xóa, không phải một Application bình thường chỉ cần bấm sync lại. Không xem việc xóa finalizer bằng tay là bước sửa mặc định: nó có thể bỏ qua công việc dọn và để lại tài nguyên cần quản lý.
+That is an Application in the middle of deletion, not a normal Application where you just click sync again. Do not treat manually deleting the finalizer as a default fix: it can skip cleanup work and leave managed resources behind.
 
-## 4. Hai nghĩa của cascade cần tách biệt
+## 4. Two Meanings of Cascade to Separate
 
-Có hai tầng thường bị gom vào cùng một từ:
+Two layers are often conflated under the same word:
 
-1. **Argo CD dọn các tài nguyên thuộc Application.** Đây là việc application controller thực hiện theo finalizer và chính sách xóa.
-2. **Kubernetes dọn dependent của một tài nguyên bị xóa.** Ví dụ, xóa Deployment có thể kéo theo ReplicaSet và Pod theo `ownerReferences` và propagation policy.
+1. **Argo CD cleaning up the Application's resources.** This is performed by the application controller per finalizers and deletion policy.
+2. **Kubernetes cleaning up dependents of a deleted resource.** For example, deleting a Deployment can remove ReplicaSets and Pods per `ownerReferences` and propagation policy.
 
 ```mermaid
 flowchart TD
-    A[Yêu cầu xóa Application] --> B{Có thực hiện cascade của Argo CD?}
-    B -->|Có| C[Controller xác định tài nguyên cần dọn]
-    C --> D[Gửi yêu cầu xóa tới cluster đích]
-    D --> E[Kubernetes xử lý finalizers và dependents]
-    B -->|Không| F[Giữ workload và kết thúc đối tượng Application]
+    A[Application delete request] --> B{Perform Argo CD cascade?}
+    B -->|Yes| C[Controller identifies resources to clean up]
+    C --> D[Send delete requests to target cluster]
+    D --> E[Kubernetes handles finalizers and dependents]
+    B -->|No| F[Keep workloads and terminate Application object]
 ```
 
-Chính sách foreground/background/orphan của Kubernetes mô tả xử lý dependent theo owner references. Nó không thay thế quyết định có thực hiện cascade của Argo CD hay không. [Kubernetes: Garbage Collection](https://kubernetes.io/docs/concepts/architecture/garbage-collection/).
+Kubernetes foreground/background/orphan policies describe dependent handling via owner references. They do not replace the decision of whether Argo CD performs a cascade. [Kubernetes: Garbage Collection](https://kubernetes.io/docs/concepts/architecture/garbage-collection/).
 
-Ví dụ cần tránh hiểu sai:
+Example misunderstanding to avoid:
 
 ```bash
 kubectl delete application store-staging --cascade=orphan
 ```
 
-Cờ trên nói với Kubernetes về dependent của đối tượng Application. Nó không tự gỡ finalizer `resources-finalizer.argocd.argoproj.io` và không phải cách thay thế tương đương cho `argocd app delete ... --cascade=false`. Nếu finalizer Argo CD vẫn có mặt, controller vẫn có công việc xử lý tài nguyên theo cơ chế đó.
+That flag instructs Kubernetes regarding dependents of the Application object itself. It does not remove `resources-finalizer.argocd.argoproj.io` and is not an equivalent substitute for `argocd app delete ... --cascade=false`. If the Argo CD finalizer remains present, the controller still has work to process resources under that mechanism.
 
-Tương tự, `PrunePropagationPolicy=orphan` là cấu hình cho propagation khi prune tài nguyên dư. Nó không có nghĩa “prune sẽ giữ nguyên chính tài nguyên bị prune”, cũng không quyết định giữ workload khi xóa Application.
+Similarly, `PrunePropagationPolicy=orphan` configures propagation when pruning extraneous resources. It does not mean "pruning leaves the pruned resource intact," nor does it decide whether workloads stay when deleting an Application.
 
-## 5. `Prune=false` và `Delete=false` bảo vệ ở hai thời điểm khác nhau
+## 5. `Prune=false` and `Delete=false` Protect at Different Moments
 
-Trên một tài nguyên, có thể khai báo:
+On a resource, you can declare:
 
 ```yaml
 metadata:
@@ -159,9 +159,9 @@ metadata:
     argocd.argoproj.io/sync-options: Prune=false
 ```
 
-Tài nguyên không được prune theo tùy chọn này khi nó trở thành tài nguyên dư. Application có thể tiếp tục `OutOfSync` vì tài nguyên vẫn tồn tại ngoài desired state.
+Under this option, the resource is not pruned when it becomes extraneous. The Application may remain `OutOfSync` because the resource still exists outside desired state.
 
-Cấu hình khác:
+Another configuration:
 
 ```yaml
 metadata:
@@ -169,60 +169,60 @@ metadata:
     argocd.argoproj.io/sync-options: Delete=false
 ```
 
-Cấu hình này yêu cầu giữ tài nguyên khi dọn do xóa Application. Nó không đồng nghĩa cấm prune khi Application còn tồn tại. Hai lựa chọn có thể kết hợp bằng dấu phẩy trong một annotation. [Argo CD: Sync Options](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-options/).
+This configuration requests retaining the resource during cleanup triggered by Application deletion. It does not mean forbidding pruning while the Application still exists. Both options can be combined with a comma in one annotation. [Argo CD: Sync Options](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-options/).
 
-| Annotation trên tài nguyên | Khi bị bỏ khỏi desired state và sync có prune | Khi xóa Application có cascade |
+| Annotation on Resource | When Removed from Desired State and Synced with Prune | When Deleting Application with Cascade |
 |---|---|---|
-| Không có hai tùy chọn | Có thể bị prune | Có thể bị dọn |
-| `Prune=false` | Được giữ theo chính sách prune | Vẫn có thể bị dọn |
-| `Delete=false` | Vẫn có thể bị prune | Được giữ theo chính sách xóa Application |
-| `Prune=false,Delete=false` | Được giữ theo chính sách prune | Được giữ theo chính sách xóa Application |
+| Neither option | Can be pruned | Can be cleaned up |
+| `Prune=false` | Retained per prune policy | Can still be cleaned up |
+| `Delete=false` | Can still be pruned | Retained per Application deletion policy |
+| `Prune=false,Delete=false` | Retained per prune policy | Retained per Application deletion policy |
 
-Bảng giả định tài nguyên thông thường trong phạm vi quản lý, không có cơ chế giữ lại khác hoặc tác động gián tiếp từ tài nguyên cha. Đây là lý do bài thực hành dùng ConfigMap riêng, không dùng Namespace, PVC hoặc CRD để chứng minh ma trận.
+The table assumes an ordinary managed resource with no other retention mechanism or indirect impact from a parent resource. This is why the lab uses dedicated ConfigMaps rather than Namespaces, PVCs, or CRDs to demonstrate the matrix.
 
-### Annotation cần hiện diện đúng thời điểm
+### The Annotation Must Be Present at the Right Moment
 
-Nếu muốn thêm `Prune=false`, hãy đưa annotation vào manifest và sync trong khi tài nguyên vẫn còn trong desired state; xác minh annotation live, rồi mới bỏ manifest ở một thay đổi sau. Thêm annotation vào một file rồi xóa luôn file đó trong cùng commit không làm annotation tự xuất hiện trên tài nguyên live.
+To add `Prune=false`, put the annotation in the manifest and sync while the resource is still in desired state; verify the live annotation, and only then remove the manifest in a subsequent change. Adding the annotation to a file and deleting that same file in the same commit does not make the annotation appear on the live resource.
 
-Tương tự, muốn giữ một tài nguyên khi xóa Application cần bảo đảm `Delete=false` đã được áp dụng và quan sát thấy trên tài nguyên trước yêu cầu xóa. Ý định chưa sync trong Git chưa phải bằng chứng controller sẽ đọc đúng chính sách trên đối tượng live.
+Similarly, retaining a resource upon Application deletion requires ensuring `Delete=false` has been applied and observed on the resource prior to the delete request. Unsynced intent in Git is not proof the controller will read that policy on the live object.
 
-### Giữ đối tượng không phải bảo vệ dữ liệu tuyệt đối
+### Keeping the Object Is Not Absolute Data Protection
 
-Ví dụ, đánh dấu một ConfigMap `Delete=false` nhưng để một Namespace chứa nó bị xóa vẫn có thể mất ConfigMap qua việc dọn Namespace. Với volume, việc giữ một PVC cũng không thay thế việc kiểm tra reclaim policy, controller lưu trữ và bản sao lưu dữ liệu.
+For example, marking a ConfigMap `Delete=false` while allowing the Namespace containing it to be deleted can still lose the ConfigMap through Namespace cleanup. For volumes, keeping a PVC does not replace inspecting reclaim policy, the storage controller, and data backups.
 
-Phải xem đường xóa gián tiếp: Namespace, owner references, operator hoặc hệ thống ngoài cluster. Một tùy chọn Argo CD không thể cấm mọi chủ thể có quyền xóa Kubernetes object.
+Indirect deletion paths must be checked: Namespaces, owner references, operators, or off-cluster systems. An Argo CD option cannot forbid every subject authorized to delete Kubernetes objects.
 
-## 6. Chính sách yêu cầu xác nhận
+## 6. Policies Requiring Confirmation
 
-Ngoài giữ lại hoàn toàn, có hai lựa chọn yêu cầu xác nhận:
+Besides full retention, two options require confirmation:
 
 ```yaml
-# Chờ xác nhận trước prune
+# Wait for confirmation before pruning
 metadata:
   annotations:
     argocd.argoproj.io/sync-options: Prune=confirm
 ```
 
 ```yaml
-# Chờ xác nhận khi dọn do xóa Application
+# Wait for confirmation during cleanup on Application deletion
 metadata:
   annotations:
     argocd.argoproj.io/sync-options: Delete=confirm
 ```
 
-Chúng vẫn áp dụng ở hai thời điểm tương ứng. Việc phê duyệt được thực hiện qua UI/CLI hoặc annotation `argocd.argoproj.io/deletion-approved` trên **Application** với timestamp theo định dạng ISO. [Argo CD: Resource Pruning With Confirmation và Resource Deletion With Confirmation](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-options/).
+They still apply at their respective moments. Approval is performed via UI/CLI or the `argocd.argoproj.io/deletion-approved` annotation on the **Application** with an ISO-formatted timestamp. [Argo CD: Resource Pruning With Confirmation and Resource Deletion With Confirmation](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-options/).
 
-Cần xem đúng danh sách tài nguyên đang chờ và revision trước khi phê duyệt. Không xem xác nhận là một dòng dữ liệu cố định cần chép sẵn vào template cho mọi lần triển khai. Nếu cần thao tác bằng CLI, kiểm tra lệnh `argocd app confirm-deletion --help` của phiên bản đang dùng và hiểu rằng xác nhận ở cấp Application có phạm vi cần được xem xét đầy đủ. [Mã nguồn chính thức của lệnh xác nhận](https://github.com/argoproj/argo-cd/blob/stable/cmd/argocd/commands/app.go).
+Inspect the exact list of pending resources and revision before approving. Do not treat confirmation as a static line to copy into templates for every deployment. If operating via CLI, check `argocd app confirm-deletion --help` for your running version and understand that Application-level approval has a scope that must be fully reviewed. [Official confirmation command source](https://github.com/argoproj/argo-cd/blob/stable/cmd/argocd/commands/app.go).
 
-Cờ `--yes` của lệnh delete bỏ lời nhắc tương tác CLI; không nên nhầm nó với một quy trình đánh giá tài nguyên đang yêu cầu `Prune=confirm` hoặc `Delete=confirm`. Thực hành bên dưới không dùng các tùy chọn xác nhận để kết quả giữ/xóa dễ quan sát.
+The `--yes` flag on the delete command skips the interactive CLI prompt; do not confuse it with an evaluation workflow for resources requiring `Prune=confirm` or `Delete=confirm`. The lab below omits confirmation options so keep/delete outcomes are easy to observe.
 
-## 7. ApplicationSet và App of Apps làm xuất hiện tầng quản lý phía trên
+## 7. ApplicationSet and App of Apps Introduce an Upper Management Layer
 
-Một Application có thể là đầu ra của ApplicationSet hoặc tài nguyên do Application cha quản lý. Trước khi xóa bằng tay, cần biết có controller phía trên sẽ tạo lại nó hoặc sẽ xóa nó theo thay đổi nguồn hay không.
+An Application may be the output of an ApplicationSet or a resource managed by a parent Application. Before deleting manually, know whether an upper controller will recreate it or delete it upon a source change.
 
 ### ApplicationSet
 
-Application do ApplicationSet tạo có owner reference về ApplicationSet. ApplicationSet có thể cấu hình:
+Applications created by an ApplicationSet carry an owner reference back to the ApplicationSet. An ApplicationSet can configure:
 
 ```yaml
 apiVersion: argoproj.io/v1alpha1
@@ -232,32 +232,32 @@ metadata:
 spec:
   syncPolicy:
     preserveResourcesOnDeletion: true
-  # generators và template được cấu hình riêng theo nhu cầu
+  # generators and template configured separately as needed
 ```
 
-Đây là tùy chọn ở `spec.syncPolicy` của **ApplicationSet**. Nó phục vụ giữ tài nguyên triển khai khi Application bị xóa bằng cách ngăn thêm finalizer dọn tài nguyên theo cơ chế ApplicationSet. Cần đọc finalizers thực tế của các Application đã tồn tại, đặc biệt khi thay cấu hình trên hệ thống đang chạy. [Argo CD: Application Pruning & Resource Deletion](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Application-Deletion/).
+This is an option in `spec.syncPolicy` of the **ApplicationSet**. It preserves deployed resources when Applications are deleted by preventing addition of the resource deletion finalizer via the ApplicationSet mechanism. Inspect actual finalizers on existing Applications, especially when changing settings on a running system. [Argo CD: Application Pruning & Resource Deletion](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Application-Deletion/).
 
-Xóa ApplicationSet bằng Kubernetes orphan propagation có thể giữ các Application con, nhưng finalizer trên từng Application con vẫn cần được xét khi chính Application con bị xóa sau đó. Đừng coi việc orphan một tầng là bảo đảm giữ tài nguyên ở mọi tầng.
+Deleting an ApplicationSet with Kubernetes orphan propagation may keep child Applications, yet finalizers on each child Application must still be evaluated when those child Applications are deleted later. Do not treat orphaning one layer as a guarantee that resources are preserved across all layers.
 
-Ngoài ra, chính sách hạn chế ApplicationSet cập nhật/xóa Application và chính sách giữ workload giải quyết những phần khác nhau. Khi muốn ngừng quản lý thật sự, phải điều chỉnh generator hoặc nguồn quản lý tương ứng; xóa một Application con bằng tay khi generator vẫn sinh nó có thể chỉ tạo ra một khoảng gián đoạn quản lý.
+Additionally, policies restricting ApplicationSet from updating/deleting Applications and policies preserving workloads solve different parts. To genuinely stop management, adjust the generator or corresponding authoritative source; manually deleting a child Application while a generator still emits it may only cause a temporary management gap.
 
 ### App of Apps
 
-Một Application cha có thể khai báo các Application con trong Git. Bỏ manifest của Application con rồi prune ở cha sẽ xóa **đối tượng Application con**. Nếu Application con có finalizer dọn tài nguyên, sự kiện đó có thể tiếp tục dọn workload của con.
+A parent Application may declare child Applications in Git. Removing a child Application's manifest and pruning on the parent will delete the **child Application object**. If the child Application has a resource deletion finalizer, that event can cascade into cleaning up the child's workloads.
 
-Do đó, một hành động được mô tả là “prune ở cha” vẫn có thể trở thành “xóa Application có cascade ở con”. Cần xem toàn bộ chuỗi, không chỉ tên nút bấm trên Application cha. [Argo CD: Cluster Bootstrapping](https://argo-cd.readthedocs.io/en/stable/operator-manual/cluster-bootstrapping/).
+Hence, an action described as "pruning on the parent" can still become "cascade-deleting on the child." Inspect the entire chain, not just the button label on the parent Application. [Argo CD: Cluster Bootstrapping](https://argo-cd.readthedocs.io/en/stable/operator-manual/cluster-bootstrapping/).
 
-## 8. Thực hành: một Application và năm ConfigMap
+## 8. Lab: One Application and Five ConfigMaps
 
-Lab này làm rõ ba kết quả: prune tài nguyên dư; xóa Application có cascade; xóa Application không cascade. Các nhánh xóa ở cuối là **hai lựa chọn thay thế trên cùng baseline**, không phải hai lệnh cần chạy liên tiếp.
+This lab clarifies three outcomes: pruning extraneous resources; cascade-deleting an Application; non-cascade-deleting an Application. The deletion branches at the end are **two alternative choices from the same baseline**, not two commands to run sequentially.
 
-### 8.1. Chuẩn bị phạm vi riêng
+### 8.1. Prepare a Dedicated Scope
 
-Chuẩn bị một cluster lab và namespace đích `lifecycle-lab` đã tồn tại, một repository được phép dùng, Argo CD và AppProject `training` cho phép repository/cluster/namespace này. Không đưa Namespace vào tài nguyên Application của bài.
+Prepare a lab cluster and an existing target namespace `lifecycle-lab`, an authorized repository, Argo CD, and an AppProject `training` permitting this repository/cluster/namespace. Do not put the Namespace inside this lesson's Application resources.
 
-Application phải là standalone, không do ApplicationSet hoặc Application cha tạo lại. Path của nó chỉ chứa năm ConfigMap lab. Không có automated sync, automated prune, hook hoặc default sync option làm thay đổi các ví dụ. Các ConfigMap không chứa bí mật, không được workload thật sử dụng và không có controller khác quản lý.
+The Application must be standalone, not recreated by an ApplicationSet or parent Application. Its path contains only the five lab ConfigMaps. No automated sync, automated prune, hooks, or default sync options altering the examples. The ConfigMaps hold no secrets, serve no real workloads, and have no other managing controller.
 
-Cấu trúc repository gợi ý:
+Suggested repository layout:
 
 ```text
 bootstrap/
@@ -268,7 +268,7 @@ lab/
     candidates.yaml
 ```
 
-Manifest Application đặt ngoài path `lab/lifecycle`, tránh vô tình để Application tự quản lý chính nó:
+Place the Application manifest outside `lab/lifecycle` to avoid accidentally having the Application manage itself:
 
 ```yaml
 apiVersion: argoproj.io/v1alpha1
@@ -290,9 +290,9 @@ spec:
   syncPolicy: {}
 ```
 
-Thay repository URL và cluster đăng ký bằng môi trường lab thực tế. `training-cluster` là tên cluster Argo CD đã đăng ký, không mặc nhiên là tên Kubernetes context. Namespace `argocd` là nơi lưu Application trong ví dụ, không phải namespace đích của ConfigMap.
+Replace repository URL and registered cluster with actual lab values. `training-cluster` is the Argo CD registered cluster name, not necessarily the Kubernetes context name. Namespace `argocd` is where the Application lives in the example, not the ConfigMaps' target namespace.
 
-### 8.2. Hai file tài nguyên
+### 8.2. Two Resource Files
 
 `lab/lifecycle/anchor.yaml`:
 
@@ -358,11 +358,11 @@ data:
   policy: "Keep in both Argo CD lifecycle paths"
 ```
 
-Đưa hai file qua luồng commit/push của repository. Ghi lại SHA của commit baseline, chẳng hạn trong biến `BASELINE_COMMIT`, để phục hồi file sau bài prune. Lưu manifest Application ngoài path workload và tạo Application qua quy trình bootstrap lab đã thống nhất.
+Push both files through the repository's commit/push workflow. Record the baseline commit SHA, e.g., in `BASELINE_COMMIT`, to restore the file after the prune exercise. Store the Application manifest outside the workload path and create the Application via the agreed lab bootstrap process.
 
-### 8.3. Chốt ba context và kiểm tra trước sync
+### 8.3. Pin Down Three Contexts and Check Before Sync
 
-Các lệnh dưới dùng Bash:
+The commands below use Bash:
 
 ```bash
 CONTROL_CONTEXT=training-control
@@ -380,9 +380,9 @@ kubectl --context "$CONTROL_CONTEXT" -n "$APP_NAMESPACE" \
   get application "$APP" -o yaml
 ```
 
-`CONTROL_CONTEXT` trỏ cluster chứa Application; `TARGET_CONTEXT` trỏ cluster đích; `ARGO_CONTEXT` trỏ server Argo CD. Kiểm tra repository, revision, path, destination, `ownerReferences`, `finalizers` và sync policy của Application live. Dừng nếu có tài nguyên hoặc tầng quản lý ngoài phạm vi lab.
+`CONTROL_CONTEXT` points to the cluster hosting the Application; `TARGET_CONTEXT` points to the target cluster; `ARGO_CONTEXT` points to the Argo CD server. Verify repository, revision, path, destination, `ownerReferences`, `finalizers`, and sync policy of the live Application. Stop if any resource or management layer falls outside the lab scope.
 
-Sync baseline:
+Baseline sync:
 
 ```bash
 argocd app diff "$APP" --app-namespace "$APP_NAMESPACE" \
@@ -395,9 +395,9 @@ argocd app wait "$APP" --sync --timeout 120 \
   --app-namespace "$APP_NAMESPACE" --argocd-context "$ARGO_CONTEXT"
 ```
 
-`app diff` có thể trả exit code biểu thị có khác biệt; đọc nội dung để phân biệt diff mong đợi với lỗi render. Baseline phải có đúng năm ConfigMap, không có Namespace hoặc tài nguyên dữ liệu khác cần xóa.
+`app diff` may return an exit code indicating differences; read the output to separate expected diffs from render errors. The baseline must have exactly five ConfigMaps, with no Namespace or other data resources slated for deletion.
 
-Đọc tài nguyên live và UID:
+Inspect live resources and UIDs:
 
 ```bash
 kubectl --context "$TARGET_CONTEXT" -n "$TARGET_NAMESPACE" \
@@ -409,11 +409,11 @@ kubectl --context "$TARGET_CONTEXT" -n "$TARGET_NAMESPACE" \
   lifecycle-both-protected -o yaml
 ```
 
-Xác minh các annotations đã xuất hiện trên tài nguyên live. Ghi UID để phân biệt tài nguyên được giữ nguyên với tài nguyên bị xóa rồi tạo lại.
+Verify the annotations appeared on the live resources. Record UIDs to distinguish retained resources from deleted-and-recreated ones.
 
-### 8.4. Bỏ bốn candidate khỏi Git, sync chưa prune
+### 8.4. Remove the Four Candidates from Git, Sync Without Prune
 
-Xóa riêng file `lab/lifecycle/candidates.yaml` khỏi Git và commit/push, giữ `anchor.yaml`. Commit mới render một ConfigMap anchor, không phải một tập desired state rỗng.
+Delete only `lab/lifecycle/candidates.yaml` from Git and commit/push, keeping `anchor.yaml`. The new commit renders one anchor ConfigMap, not an empty desired state.
 
 ```bash
 argocd app get "$APP" --refresh --app-namespace "$APP_NAMESPACE" \
@@ -426,11 +426,11 @@ argocd app sync "$APP" --app-namespace "$APP_NAMESPACE" \
   --argocd-context "$ARGO_CONTEXT"
 ```
 
-Kỳ vọng cả bốn candidate vẫn còn khi lượt sync không yêu cầu prune và không có automation xóa khác. Application có khác biệt vì desired state chỉ còn anchor. Đọc kết quả operation, không kết luận “sync thành công nghĩa là mọi tài nguyên dư đã mất”.
+Expect all four candidates to remain when the sync does not request prune and no other deletion automation is active. The Application has differences because desired state contains only the anchor. Read the operation result rather than concluding "sync succeeded means all extraneous resources are gone."
 
-### 8.5. Sync có prune
+### 8.5. Sync with Prune
 
-Đối chiếu diff: chỉ bốn ConfigMap candidate trở thành tài nguyên dư. Sau khi xác nhận đúng revision và phạm vi lab:
+Check the diff: only the four candidate ConfigMaps became extraneous resources. After confirming the exact revision and lab scope:
 
 ```bash
 argocd app sync "$APP" --prune --app-namespace "$APP_NAMESPACE" \
@@ -443,21 +443,21 @@ argocd app get "$APP" --refresh --app-namespace "$APP_NAMESPACE" \
   --argocd-context "$ARGO_CONTEXT"
 ```
 
-Kỳ vọng:
+Expectations:
 
-| ConfigMap | Sau sync có prune | Lý do |
+| ConfigMap | After Sync with Prune | Reason |
 |---|---|---|
-| `lifecycle-anchor` | Còn | Vẫn trong desired state |
-| `lifecycle-normal` | Mất | Tài nguyên dư, không có `Prune=false` |
-| `lifecycle-prune-protected` | Còn | Có `Prune=false` |
-| `lifecycle-delete-protected` | Mất | `Delete=false` không chặn prune |
-| `lifecycle-both-protected` | Còn | Có `Prune=false` |
+| `lifecycle-anchor` | Remains | Still in desired state |
+| `lifecycle-normal` | Gone | Extraneous resource, no `Prune=false` |
+| `lifecycle-prune-protected` | Remains | Has `Prune=false` |
+| `lifecycle-delete-protected` | Gone | `Delete=false` does not block prune |
+| `lifecycle-both-protected` | Remains | Has `Prune=false` |
 
-Application vẫn tồn tại. Nó có thể tiếp tục `OutOfSync` vì hai tài nguyên được giữ ngoài desired state. CLI có thể báo trạng thái chưa đồng bộ đầy đủ; hãy dùng bảng tài nguyên và lý do skip để giải thích, không lặp prune với force nhằm ép đạt `Synced`.
+The Application still exists. It may remain `OutOfSync` because two resources are kept outside desired state. The CLI may report not fully synced; use the resource table and skip reasons to explain it, rather than repeating prune with force to force `Synced`.
 
-### 8.6. Phục hồi baseline trước bài xóa Application
+### 8.6. Restore Baseline Before the Application Deletion Exercise
 
-Phục hồi `candidates.yaml` từ commit baseline bằng một commit mới trên nhánh đang được theo dõi. Ví dụ, khi `BASELINE_COMMIT` đã chứa đúng SHA được ghi ở bước đầu:
+Restore `candidates.yaml` from the baseline commit via a new commit on the tracked branch. For example, when `BASELINE_COMMIT` holds the exact SHA recorded initially:
 
 ```bash
 git restore --source="$BASELINE_COMMIT" -- lab/lifecycle/candidates.yaml
@@ -466,7 +466,7 @@ git commit -m "Restore ConfigMaps for Application deletion exercise"
 git push
 ```
 
-Xem diff và sync không prune:
+Review diff and sync without prune:
 
 ```bash
 argocd app get "$APP" --refresh --app-namespace "$APP_NAMESPACE" \
@@ -482,11 +482,11 @@ argocd app wait "$APP" --sync --timeout 120 \
   --app-namespace "$APP_NAMESPACE" --argocd-context "$ARGO_CONTEXT"
 ```
 
-Phải thấy đủ năm ConfigMap và đúng annotations trước khi tiếp tục. Hai ConfigMap đã bị prune sẽ được tạo lại, có UID mới; hai tài nguyên được bảo vệ prune có thể giữ UID cũ. Đây là bằng chứng khác biệt giữa giữ tài nguyên và tái tạo nó.
+All five ConfigMaps and exact annotations must be visible before continuing. The two pruned ConfigMaps will be recreated with new UIDs; the two prune-protected resources can retain their old UIDs. This is evidence of the difference between retaining a resource and recreating it.
 
-### 8.7. Chọn nhánh A: xóa Application có cascade
+### 8.7. Branch A: Delete Application with Cascade
 
-Nhánh này yêu cầu Application lab vẫn chứa đúng năm ConfigMap đã xác minh. Git vẫn còn manifest baseline, nhưng thao tác sau có thể dọn tài nguyên dù chúng chưa bị bỏ khỏi Git:
+This branch requires the lab Application to still contain all five verified ConfigMaps. Git still has the baseline manifests, yet the operation below can clean up resources even though they have not been removed from Git:
 
 ```bash
 argocd app delete "$APP" --cascade=true \
@@ -494,9 +494,9 @@ argocd app delete "$APP" --cascade=true \
   --app-namespace "$APP_NAMESPACE" --argocd-context "$ARGO_CONTEXT"
 ```
 
-Đọc lời nhắc của CLI và tên Application trước khi xác nhận. Không dùng selector hoặc tên nhiều Application trong lab.
+Read the CLI prompt and Application name before confirming. Do not use selectors or multiple Application names in the lab.
 
-Sau hoàn tất, kiểm tra cả cluster quản lý và cluster đích:
+After completion, check both the management cluster and target cluster:
 
 ```bash
 kubectl --context "$CONTROL_CONTEXT" -n "$APP_NAMESPACE" \
@@ -506,34 +506,34 @@ kubectl --context "$TARGET_CONTEXT" -n "$TARGET_NAMESPACE" \
   get configmap -l training.example.com/lab=lifecycle-lab
 ```
 
-Kỳ vọng Application không còn; `get application` trả `NotFound`. Trong cluster đích, chỉ `lifecycle-delete-protected` và `lifecycle-both-protected` còn lại. `lifecycle-prune-protected` bị dọn vì bảo vệ prune không áp dụng cho lần xóa Application này. Namespace đích vẫn còn vì bài không giao nó cho Application quản lý.
+Expect the Application to be gone; `get application` returns `NotFound`. On the target cluster, only `lifecycle-delete-protected` and `lifecycle-both-protected` remain. `lifecycle-prune-protected` is cleaned up because prune protection does not apply to this Application deletion. The target namespace remains because the exercise did not assign it to the Application.
 
-Nếu Application đang `Terminating`, điều tra phần 9 thay vì tự coi bài đã hoàn tất. `--wait` có thể phải chờ các điều kiện xóa, nên cần quan sát từ terminal khác khi thao tác chưa trả về.
+If the Application is `Terminating`, investigate section 9 instead of assuming the exercise finished. `--wait` may wait on deletion conditions, so observe from another terminal if the command does not return.
 
-### 8.8. Nhánh B thay thế: xóa Application không cascade
+### 8.8. Alternative Branch B: Delete Application Without Cascade
 
-Nhánh này bắt đầu từ baseline đủ năm ConfigMap và Application đang tồn tại. Không chạy nó ngay sau nhánh A trên cùng trạng thái đã xóa.
+This branch starts from the baseline with all five ConfigMaps and an existing Application. Do not run it right after Branch A on the already-deleted state.
 
 ```bash
 argocd app delete "$APP" --cascade=false --wait \
   --app-namespace "$APP_NAMESPACE" --argocd-context "$ARGO_CONTEXT"
 ```
 
-Đọc lại Application ở cluster quản lý và danh sách ConfigMap ở cluster đích. Kỳ vọng Application không còn, cả năm ConfigMap vẫn tồn tại với UID quan sát ở baseline.
+Re-read the Application on the management cluster and the ConfigMap list on the target cluster. Expect the Application to be gone, while all five ConfigMaps still exist with the UIDs observed at baseline.
 
-Từ thời điểm đó, Application đã xóa không còn tiếp tục đối soát năm tài nguyên. Cần quyết định ai quản lý chúng tiếp: một quy trình bàn giao có kiểm tra ownership, hoặc dọn có chủ đích. Đừng để lại tài nguyên chỉ vì chúng “vẫn chạy” mà thiếu người chịu trách nhiệm, nguồn cấu hình và kế hoạch kết thúc.
+From that point onward, the deleted Application no longer reconciles the five resources. Decide who manages them next: an ownership-checked handover workflow, or intentional cleanup. Do not leave resources behind simply because they are "still running" without an accountable person, configuration source, and end-of-life plan.
 
-### 8.9. Dọn phần còn lại của lab
+### 8.9. Clean Up Remaining Lab Artifacts
 
-Ghi rõ nhánh đã chọn và danh sách ConfigMap còn lại trước khi dọn. Vì Application đã không còn, chỉ bỏ file workload khỏi Git chưa xóa các ConfigMap được giữ.
+Record the chosen branch and remaining ConfigMaps before cleaning up. Since the Application is gone, removing workload files from Git alone will not delete retained ConfigMaps.
 
-Người thực hành có thể xóa trực tiếp **những ConfigMap lab đã xác nhận**, theo context và namespace đích. Không dùng lệnh xóa cả namespace để rút ngắn bước dọn, không xóa tài nguyên ngoài nhãn lab và không tái sử dụng tên Application cho một mục đích khác khi metadata quản lý cũ chưa được kiểm tra.
+Practitioners can directly delete **the confirmed lab ConfigMaps**, targeting the right context and namespace. Do not run a command deleting the whole namespace as a cleanup shortcut, do not delete resources outside the lab label, and do not reuse the Application name for another purpose before checking old management metadata.
 
-Cập nhật hoặc loại bỏ manifest bootstrap theo quy trình repository để người vận hành khác không vô tình tạo lại Application lab. Báo cáo gồm commit baseline, commit bỏ candidate, commit phục hồi, các UID và kết quả ở mỗi bước.
+Update or remove the bootstrap manifest following repository workflow so another operator does not accidentally recreate the lab Application. The report includes the baseline commit, candidate-removal commit, restore commit, UIDs, and results at each step.
 
-## 9. Khi prune hoặc xóa Application không hoàn tất
+## 9. When Pruning or Application Deletion Does Not Complete
 
-### 9.1. Đọc trạng thái trước khi thay đổi thêm
+### 9.1. Read State Before Making Further Changes
 
 ```bash
 kubectl --context "$CONTROL_CONTEXT" -n "$APP_NAMESPACE" \
@@ -543,52 +543,52 @@ kubectl --context "$CONTROL_CONTEXT" -n "$APP_NAMESPACE" \
   describe application "$APP"
 ```
 
-Xem `deletionTimestamp`, `finalizers`, conditions, operation state và events. Với tài nguyên còn lại, đọc ở **cluster đích**:
+Inspect `deletionTimestamp`, `finalizers`, conditions, operation state, and events. For remaining resources, inspect on the **target cluster**:
 
 ```bash
 kubectl --context "$TARGET_CONTEXT" -n "$TARGET_NAMESPACE" \
   get configmap lifecycle-delete-protected -o yaml
 ```
 
-Lệnh ConfigMap chỉ là ví dụ lab. Trong sự cố thật, dùng đúng kind/namespace/name được báo đang chờ, tránh liệt kê hoặc thao tác rộng không cần thiết.
+The ConfigMap command is just a lab example. In a real incident, use the exact kind/namespace/name reported as pending, avoiding unnecessarily broad listing or actions.
 
-### 9.2. Phân loại nguyên nhân
+### 9.2. Classify Causes
 
-| Hiện tượng | Câu hỏi cần trả lời |
+| Observation | Questions to Answer |
 |---|---|
-| Application vẫn còn nhưng tài nguyên dư chưa bị xóa | Operation có bật prune không? Có `Prune=false` hoặc chờ xác nhận không? |
-| Application đang chờ xóa | Finalizer nào còn? Argo CD controller còn hoạt động và đọc được destination không? |
-| Tài nguyên có `deletionTimestamp` nhưng chưa mất | Finalizer của chính tài nguyên hoặc dependent nào đang chờ? |
-| Có lỗi `Forbidden` khi dọn | Credentials và quyền delete ở cluster đích có đúng không? |
-| Workload còn sau cascade | Có `Delete=false`, chính sách giữ lại khác, tài nguyên ngoài phạm vi, hoặc đường xử lý đặc thù theo phiên bản không? |
-| Application xuất hiện lại sau khi xóa | ApplicationSet, Application cha hoặc quy trình bootstrap nào vẫn sinh nó? |
-| Chỉ xóa một Application con nhưng nhiều workload mất | Finalizer của con và chuỗi quản lý phía trên có được đánh giá trước không? |
+| Application remains, extraneous resources not deleted | Was prune enabled for the operation? Is `Prune=false` or confirmation pending? |
+| Application stuck deleting | Which finalizers remain? Is the Argo CD controller running and able to reach destination? |
+| Resource has `deletionTimestamp` but has not vanished | Which finalizer on the resource itself or dependent is waiting? |
+| `Forbidden` error during cleanup | Are target cluster credentials and delete permissions valid? |
+| Workload remains after cascade | Is `Delete=false`, another retention policy, out-of-scope resource, or version-specific handling involved? |
+| Application reappears after deletion | Which ApplicationSet, parent Application, or bootstrap workflow still generates it? |
+| Only one child Application deleted, yet many workloads vanished | Were child finalizers and the upper management chain evaluated beforehand? |
 
-Nếu thiếu quyền hoặc mất kết nối cluster đích, xử lý nguyên nhân đó trước. Nếu chờ controller của một tài nguyên dọn hệ thống ngoài Kubernetes, cần hiểu công việc của controller trước khi can thiệp finalizer. Background deletion không phải cách chứng minh tài nguyên đã sạch, và bỏ finalizer không khôi phục các tài nguyên đã bị xóa trước đó.
+If permissions are missing or target cluster connectivity is lost, fix that cause first. If waiting for a resource's controller to clean up off-Kubernetes systems, understand the controller's work before touching finalizers. Background deletion is not proof resources are clean, and removing finalizers does not restore already-deleted resources.
 
-### 9.3. Không thể hoàn tác một yêu cầu delete bằng Git revert đơn thuần
+### 9.3. You Cannot Undo a Delete Request via Simple Git Revert
 
-Khi một đối tượng đã có `deletionTimestamp`, không coi việc đưa manifest trở lại Git là thao tác hủy yêu cầu xóa. Kubernetes không cho hồi sinh đối tượng đang bị xóa thành cùng một đối tượng bình thường; sau khi xóa cần tạo lại đối tượng tương tự nếu đó là ý định phục hồi. UID mới giúp nhận ra sự khác biệt. [Kubernetes: Finalizers](https://kubernetes.io/docs/concepts/overview/working-with-objects/finalizers/).
+Once an object has a `deletionTimestamp`, do not treat restoring the manifest in Git as canceling the delete request. Kubernetes does not resurrect an object being deleted back into a normal object; after deletion, a similar object must be created anew if recovery is intended. The new UID reveals the difference. [Kubernetes: Finalizers](https://kubernetes.io/docs/concepts/overview/working-with-objects/finalizers/).
 
-Với ConfigMap stateless trong lab, tạo lại có thể đủ để tiếp tục thử nghiệm. Với cơ sở dữ liệu, PVC hoặc hạ tầng ngoài cluster, manifest không phải bản sao của dữ liệu. Quy trình phục hồi cần dựa vào trạng thái thực tế và cơ chế khôi phục tương ứng.
+For stateless ConfigMaps in a lab, recreation may suffice to resume testing. For databases, PVCs, or off-cluster infrastructure, the manifest is not a copy of the data. Recovery procedures must rely on actual state and corresponding restore mechanisms.
 
-## 10. Chọn hành động theo mục tiêu
+## 10. Choosing Actions by Goal
 
-| Mục tiêu | Hành động cần thiết kế |
+| Goal | Action to Design |
 |---|---|
-| Bỏ một Service cũ nhưng tiếp tục quản lý ứng dụng | Bỏ khỏi desired state, xem diff và prune đúng phạm vi |
-| Ngừng toàn bộ ứng dụng và dọn workload | Xem inventory/chính sách giữ lại, rồi xóa Application có cascade |
-| Ngừng Argo CD quản lý nhưng giữ workload chạy | Xử lý nguồn sinh Application, chọn non-cascade và lập kế hoạch bàn giao |
-| Giữ tài nguyên khi bỏ khỏi Git | Áp dụng và xác minh chính sách prune trước khi bỏ manifest |
-| Giữ tài nguyên khi kết thúc Application | Áp dụng và xác minh chính sách delete trước yêu cầu xóa |
-| Tránh xóa tài nguyên quan trọng khi chưa có đánh giá | Chọn cơ chế xác nhận đúng thời điểm prune hoặc Application deletion |
-| Thấy Application kẹt xóa | Điều tra finalizers, controller, quyền và destination trước can thiệp |
+| Remove an old Service while continuing to manage the app | Remove from desired state, review diff, and prune with exact scope |
+| Retire the entire application and clean up workloads | Check inventory/retention policies, then cascade-delete Application |
+| Stop Argo CD management while keeping workloads running | Address Application generator, choose non-cascade, and plan handover |
+| Keep resource when removed from Git | Apply and verify prune policy before removing manifest |
+| Keep resource when terminating Application | Apply and verify delete policy before delete request |
+| Prevent deleting critical resources without review | Choose confirmation mechanism at prune or Application deletion time |
+| Application stuck deleting | Investigate finalizers, controller, permissions, and destination before intervening |
 
-Tự kiểm tra bằng bốn câu hỏi:
+Self-check with four questions:
 
-1. Nếu `automated.prune: false` nhưng Application có finalizer và bị cascade delete, Deployment còn trong Git có thể bị dọn không? **Có**; đây là con đường xóa Application.
-2. Nếu ConfigMap có `Delete=false` rồi bị bỏ khỏi Git, manual sync có prune có thể xóa nó không? **Có**; cần `Prune=false` nếu muốn giữ ở thời điểm prune.
-3. Nếu non-cascade delete giữ workload, workload còn tự được Application cũ sửa drift không? **Không**; đối tượng quản lý đó đã kết thúc.
-4. Nếu prune ở Application cha xóa một Application con, chỉ nhìn cấu hình prune của workload có đủ không? **Không**; phải xét finalizer và chính sách delete của con.
+1. If `automated.prune: false` yet the Application has a finalizer and is cascade-deleted, can a Deployment still in Git be cleaned up? **Yes**; that is the Application deletion path.
+2. If a ConfigMap has `Delete=false` and is removed from Git, can manual sync with prune delete it? **Yes**; `Prune=false` is needed to keep it at prune time.
+3. If non-cascade delete keeps workloads, will the old Application still automatically fix drift on them? **No**; that management object has terminated.
+4. If pruning on a parent Application deletes a child Application, is looking only at the workload's prune configuration enough? **No**; you must also check the child's finalizers and delete policies.
 
-Trước mỗi thao tác, hãy gọi đúng tên sự kiện: đối soát có prune, xóa Application có cascade, hay xóa Application và giữ tài nguyên. Sau đó xác minh kết quả bằng cả đối tượng Application lẫn tài nguyên ở cluster đích; trạng thái ở một phía chưa đủ mô tả toàn bộ vòng đời.
+Before each operation, name the event accurately: reconciliation with prune, cascade Application deletion, or deleting the Application while keeping resources. Afterward, verify results via both the Application object and resources on the target cluster; state on one side alone is not enough to describe the whole lifecycle.

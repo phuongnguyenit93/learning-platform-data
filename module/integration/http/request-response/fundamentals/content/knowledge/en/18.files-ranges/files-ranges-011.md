@@ -1,47 +1,47 @@
-# Giới hạn kích thước, truyền theo dòng và tránh giữ tệp lớn trong bộ nhớ
+# Size Limits, Streaming, and Keeping Large Files Out of Memory
 
-Một API nhận tệp 3 GiB có thể gặp lỗi bộ nhớ dù máy chủ còn rất nhiều dung lượng ổ đĩa. Nguyên nhân không nhất thiết là “tệp quá lớn so với HTTP”, mà có thể vì code đã gọi `readAllBytes()`, chuyển cả body thành `byte[]`/`String`, parse multipart vào bộ nhớ, giải nén nội dung quá lớn hoặc giữ nhiều upload đồng thời. Một API tải tệp xuống cũng có rủi ro tương tự nếu nó tạo `byte[]` cho toàn file trước khi gửi response.
+An API accepting a 3 GiB file can run out of memory even with abundant free disk space. The culprit is rarely "the file is too big for HTTP," and often code calling `readAllBytes()`, loading the whole body into a `byte[]` or `String`, parsing multipart in memory, decompressing oversized payloads, or holding too many concurrent uploads. A file-download API faces the exact same risk if it materializes an entire `byte[]` before sending the response.
 
-**Truyền theo dòng (*streaming*)** nhằm xử lý dữ liệu **từng phần nhỏ**, không yêu cầu toàn bộ nội dung cùng nằm trong RAM. Nhưng streaming **không tự thay thế** giới hạn byte, hạn ngạch ổ đĩa, kiểm soát thời gian, số kết nối, kiểm tra bảo mật và xử lý lỗi. Ngược lại, đặt `Content-Length` hoặc `Transfer-Encoding: chunked` cũng **không tự biến** một chương trình đang buffer toàn bộ nội dung thành streaming.
+**Streaming** processes data **in small chunks** without requiring the whole payload in RAM at once. Yet streaming **does not replace** byte limits, disk quotas, timeouts, connection caps, security checks, and error handling. Conversely, setting `Content-Length` or `Transfer-Encoding: chunked` **does not magically turn** an application buffering the whole body into streaming.
 
-Bài thuộc chương **Tệp và phạm vi** của module `INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS`. Module hướng tới hiểu đầy đủ hành trình HTTP request–response qua URL, method, status code, header, body, phiên bản giao thức và kết nối, đồng thời thực hành cache, redirect, content negotiation và lỗi truyền tải. Trọng tâm ở đây là **thiết kế upload và download tệp lớn qua HTTP mà không giữ toàn bộ tệp trong bộ nhớ**, từ lựa chọn giới hạn, framing, streaming API đến kiểm thử và vận hành.
+This lesson belongs to the **Files and Ranges** chapter of the `INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS` module. The module explores the full HTTP request–response journey across URLs, methods, status codes, headers, bodies, protocol versions, and connections, while practicing caching, redirects, content negotiation, and transport errors. The focus here is **designing large file uploads and downloads over HTTP without holding entire files in memory**, covering limits, framing, streaming APIs, testing, and operations.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **kích thước request/response content**, **dữ liệu sau giải nén**, **tệp lưu trên đĩa** và **overhead multipart**.
-- Thiết kế giới hạn theo nhiều lớp: proxy, server, framework, ứng dụng, bộ giải nén, storage, tenant và concurrency.
-- Giải thích `Content-Length`, HTTP/1.1 chunked transfer, HTTP/2–3 DATA frames và vì sao chúng không bảo đảm ứng dụng đang streaming.
-- Dùng buffer cố định và đếm byte thực đọc/ghi để ngăn vượt giới hạn, kể cả khi `Content-Length` thiếu hoặc không đáng tin.
-- Phân biệt multipart được framework **spool vào tệp tạm** với raw request body **đọc dần qua stream**.
-- Tạo API upload/download bằng Java và Spring MVC; hiểu trade-off với Spring WebFlux/backpressure.
-- Kết hợp `Range`/`Content-Range` để tải tiếp tệp lớn mà không tải lại vô ích.
-- Chẩn đoán OOM, disk full, partial writes, timeout, zip bomb, slow clients và lỗi sau khi response đã commit.
+- Distinguish **request/response content size**, **post-decompression size**, **disk file size**, and **multipart overhead**.
+- Design multi-layer limits across proxies, servers, frameworks, applications, decompressors, storage, tenants, and concurrency.
+- Explain `Content-Length`, HTTP/1.1 chunked transfer, HTTP/2–3 DATA frames, and why they do not guarantee application streaming.
+- Use fixed buffers and actual read/write byte counters to enforce limits, even when `Content-Length` is missing or untrusted.
+- Distinguish multipart payloads **spooled to temp files** by a framework from raw bodies **read incrementally via streams**.
+- Build upload/download APIs in Java and Spring MVC; understand trade-offs with Spring WebFlux and backpressure.
+- Combine `Range`/`Content-Range` to resume large files without wasteful re-downloads.
+- Diagnose OOMs, disk-full failures, partial writes, timeouts, zip bombs, slow clients, and post-commit errors.
 
-## 1. Vì sao một tệp 3 GiB có thể làm ứng dụng hết RAM?
+## 1. Why Can a 3 GiB File Exhaust Application RAM?
 
-Giả sử một endpoint tải tệp lên có đoạn code:
+Suppose an upload endpoint contains:
 
 ```java
-// KHÔNG NÊN dùng cho file lớn.
+// DO NOT USE for large files.
 byte[] allBytes = request.getInputStream().readAllBytes();
 storage.save(allBytes);
 ```
 
-Nó phải giữ toàn bộ body trong một mảng. Với tệp 3 GiB, một Java `byte[]` đơn lẻ còn bị ràng buộc bởi giới hạn chỉ số mảng/heap JVM; ngay cả với file nhỏ hơn, nhiều request đồng thời và các bản sao byte trong framework có thể khiến heap bị áp lực rất lớn.
+It must hold the entire body in one array. At 3 GiB, a single Java `byte[]` even hits JVM array-index/heap constraints; even with smaller files, concurrent requests and framework byte copies can overwhelm the heap.
 
-Một download controller cũng có thể mắc lỗi tương tự:
+A download controller can make the same mistake:
 
 ```java
-// KHÔNG NÊN khi tệp có thể rất lớn.
+// DO NOT USE when files can be very large.
 byte[] file = Files.readAllBytes(path);
 return ResponseEntity.ok().body(file);
 ```
 
-Hệ thống có thể phải giữ mảng `file`, các buffer ở socket, serialization framework, cùng những dữ liệu đang xử lý của request khác. Nếu có 50 request đồng thời, bộ nhớ dùng cho tệp có thể tăng gần theo số request.
+The system may hold the `file` array, socket buffers, serialization buffers, and other concurrent requests' allocations. With 50 concurrent downloads, memory usage scales roughly with request count.
 
-### 1.1. Truyền theo dòng dùng buffer cố định
+### 1.1. Streaming with a Fixed Buffer
 
-Mẫu nền tảng cho việc **sao chép byte không cần giữ toàn bộ file**:
+The foundational pattern for **copying bytes without holding the whole file**:
 
 ```java
 byte[] buffer = new byte[64 * 1024]; // 64 KiB
@@ -54,56 +54,56 @@ while ((n = input.read(buffer)) != -1) {
 }
 ```
 
-Mảng 64 KiB có thể được tái sử dụng để truyền nhiều GiB. Dung lượng RAM dành cho **buffer ứng dụng này** gần như không đổi theo kích thước file. Tuy nhiên các tầng TLS, kernel, servlet container, proxy và storage **vẫn có những buffer riêng**; tổng RAM thực không đơn giản bằng đúng 64 KiB.
+A 64 KiB array can be reused to transfer many GiB. RAM used by **this application buffer** stays essentially constant regardless of file size. However, TLS, kernel, servlet container, proxy, and storage layers **maintain their own buffers**; total process memory is never literally just 64 KiB.
 
-### 1.2. Độ phức tạp bộ nhớ
+### 1.2. Memory Complexity
 
-Giả sử:
+Let:
 
-- Kích thước file: `F` byte.
-- Số request upload/download đồng thời: `C`.
-- Mỗi request dùng buffer ứng dụng `B` byte.
-- Những bộ đệm khác: `M_0`.
+- File size: `F` bytes.
+- Concurrent upload/download requests: `C`.
+- Application buffer per request: `B` bytes.
+- Baseline/other buffers: `M_0`.
 
-**Buffer toàn file** có thể cần bộ nhớ xấp xỉ:
+**Whole-body buffering** needs memory roughly proportional to:
 
 \[
 M_\text{buffer-all} \sim C \times F + M_0.
 \]
 
-**Streaming dùng buffer cố định** thường gần hơn với:
+**Fixed-buffer streaming** stays closer to:
 
 \[
 M_\text{stream} \sim C \times B + M_0.
 \]
 
-Ví dụ **20 request**, mỗi buffer **64 KiB**:
+For example, **20 requests**, each using a **64 KiB** buffer:
 
 \[
 20 \times 64\ \mathrm{KiB}=1\,280\ \mathrm{KiB}\approx 1{,}25\ \mathrm{MiB}.
 \]
 
-Đây chỉ là **chi phí của các mảng buffer được nêu**, không phải dự báo heap/RSS toàn tiến trình. Với nhiều stream, vẫn cần giới hạn **số kết nối, thread, bộ giải nén, queue, buffer của framework và disk I/O**.
+This measures only the **stated buffer arrays**, not full process heap/RSS prediction. With many streams, you still need caps on **connections, threads, decompressors, queues, framework buffers, and disk I/O**.
 
-### 1.3. “Streaming” không có nghĩa dữ liệu không bao giờ nằm trên đĩa
+### 1.3. "Streaming" Does Not Mean Data Never Touches Disk
 
-Ba mô hình khác nhau:
+Three distinct models:
 
-| Mô hình | Byte được giữ ở đâu? | Đặc điểm |
+| Model | Where are bytes held? | Characteristics |
 |---|---|---|
-| Buffer toàn body | `byte[]`/`String` trong heap. | Đơn giản nhưng rủi ro OOM với file lớn. |
-| Streaming tới storage | Đọc buffer nhỏ, ghi dần ra file/object store. | RAM ứng dụng thường bị chặn, cần xử lý lỗi giữa chừng. |
-| Multipart spooling | Servlet/container ghi part tới file tạm rồi controller nhận `MultipartFile`. | RAM có thể nhỏ nhưng **ổ tạm** vẫn có thể đầy; upload đã được đọc trước khi controller xử lý. |
+| Buffer whole body | `byte[]`/`String` on heap. | Simple, yet high OOM risk on large files. |
+| Stream to storage | Read small buffers, write incrementally to file/object store. | App RAM stays bounded; must handle mid-stream errors. |
+| Multipart spooling | Servlet/container writes parts to temp files before controller receives `MultipartFile`. | RAM stays small, yet **temp disk** can still fill; upload is read before controller executes. |
 
-**Không được coi việc “không OOM” là đủ** nếu tệp lớn đã chuyển rủi ro sang `/tmp`, phân vùng chứa container hoặc object storage.
+**Never treat "no OOM" as sufficient** if large files simply shift exhaustion to `/tmp`, container storage, or object storage.
 
-## 2. Xác định chính xác “kích thước” cần giới hạn
+## 2. Pinpoint Exactly Which "Size" You Are Limiting
 
-Một endpoint nhận file có nhiều số kích thước cùng tồn tại. Chính sách “tối đa 100 MiB” chưa đủ rõ nếu không ghi **100 MiB của đối tượng nào**.
+A file-upload endpoint involves multiple size numbers. A policy stating "max 100 MiB" is ambiguous without specifying **100 MiB of what**.
 
-### 2.1. Request content so với file trong multipart
+### 2.1. Request Content vs. File Inside Multipart
 
-Request multipart có thể gồm:
+A multipart request may contain:
 
 ```http
 POST /v1/files HTTP/1.1
@@ -118,72 +118,72 @@ Quarterly report
 Content-Disposition: form-data; name="file"; filename="report.pdf"
 Content-Type: application/pdf
 
-[byte PDF]
+[PDF bytes]
 --Boundary123--
 ```
 
-Đây là **minh họa cấu trúc**, không phải byte stream multipart hoàn chỉnh: các ký hiệu trong ngoặc là chú thích và multipart thực yêu cầu boundary/CRLF đúng MIME.
+This is a **structural illustration**, not a complete multipart byte stream: bracketed lines are notes, and real multipart requires MIME-compliant boundaries and CRLFs.
 
-Kích thước **toàn request body** bao gồm file bytes, text fields, MIME boundaries, CRLF và part headers. Vì vậy:
+The **entire request body** includes file bytes, text fields, MIME boundaries, CRLFs, and part headers. Thus:
 
 ```text
 multipartRequestBytes
   = filePartBytes
   + fieldBytes
   + multipartHeadersAndBoundaryBytes
-  + các part khác
+  + other parts
 ```
 
-Giới hạn **mỗi file** và giới hạn **toàn request** phải được thiết kế riêng. Không đặt cả hai bằng đúng 100 MiB rồi mong một file 100 MiB cộng metadata luôn được chấp nhận.
+**Per-file** limits and **total-request** limits must be configured separately. Never set both to exactly 100 MiB and expect a 100 MiB file plus metadata to always succeed.
 
-### 2.2. Payload “trên wire” so với dữ liệu sau giải nén
+### 2.2. Wire Payload vs. Post-Decompression Data
 
-HTTP có thể áp `Content-Encoding: gzip`. Nếu client gửi 10 MiB gzip nhưng sau giải nén tạo 2 GiB:
+HTTP can apply `Content-Encoding: gzip`. If a client sends 10 MiB gzipped that expands to 2 GiB:
 
-- **Byte content đã content-encode** có thể chỉ 10 MiB.
-- **Byte sau giải nén** là 2 GiB.
-- File được lưu có thể là compressed bytes hoặc decoded bytes, tùy contract.
-- RAM/CPU/disk có thể bị tiêu hao ở tầng giải nén, **vượt xa** giới hạn chỉ tính trên byte nén.
+- **Content-encoded bytes** may be only 10 MiB.
+- **Post-decompression bytes** are 2 GiB.
+- Saved file bytes may be compressed or decoded depending on contract.
+- RAM/CPU/disk can be exhausted at decompression, **far exceeding** the compressed-byte limit.
 
-Giới hạn phải ghi rõ nó đo **encoded content**, **decoded content**, **file part**, hay cả ba. Khi ứng dụng tự giải nén ZIP/archive, cần **giới hạn tổng byte giải nén, số entry, chiều sâu, tỉ lệ mở rộng và thời gian**.
+Limits must clarify whether they measure **encoded content**, **decoded content**, **file part**, or all three. When the application extracts ZIP/archive containers, enforce **limits on total decoded bytes, entry count, depth, expansion ratio, and time**.
 
-### 2.3. MiB khác MB
-
-\[
-1\ \mathrm{MiB}=1\,048\,576\ \text{byte};\qquad
-1\ \mathrm{MB}=1\,000\,000\ \text{byte}.
-\]
-
-Với 100 MiB:
+### 2.3. MiB vs. MB
 
 \[
-100\times 1\,048\,576=104\,857\,600\ \text{byte}.
+1\ \mathrm{MiB}=1\,048\,576\ \text{bytes};\qquad
+1\ \mathrm{MB}=1\,000\,000\ \text{bytes}.
 \]
 
-Trong config, tài liệu API và tests, nên nêu rõ đơn vị. Nếu framework nhận giá trị như `100MB`, phải đối chiếu **quy tắc giải mã đơn vị của phiên bản framework**; đừng tự suy từ chuỗi hiển thị.
+For 100 MiB:
 
-### 2.4. Bảng các giới hạn nên có
+\[
+100\times 1\,048\,576=104\,857\,600\ \text{bytes}.
+\]
 
-| Giới hạn | Đối tượng được kiểm soát | Nếu thiếu sẽ thế nào? |
+In configs, API docs, and tests, state units explicitly. If a framework accepts values like `100MB`, verify **that framework version's unit parsing rules** rather than guessing from the display string.
+
+### 2.4. Table of Recommended Limits
+
+| Limit | What it controls | What happens if missing? |
 |---|---|---|
-| **Header size** | URL/request headers/cookie/Range list. | Request quá nhiều headers, parser abuse. |
-| **Total request body size** | Tất cả content của request. | Bypass giới hạn qua nhiều parts. |
-| **Per-file size** | Byte của một file part hoặc raw upload object. | Một file quá lớn chiếm disk. |
-| **Số part/field** | Multipart form fields và files. | Nhiều part nhỏ gây CPU/disk exhaustion. |
-| **Decoded-size limit** | Dữ liệu sau gzip/ZIP/decompression. | Zip bomb hoặc compression bomb. |
-| **File/path count** | Số file tạo được mỗi lượt upload. | Quá nhiều temp files/inodes. |
-| **Temporary disk quota** | Storage tạm dành cho uploads. | Hết `/tmp` làm hỏng dịch vụ khác. |
-| **Stored bytes quota** | Tổng dung lượng per user/tenant. | Một tenant chiếm toàn storage. |
-| **Concurrency cap** | Số upload/download đang hoạt động. | Nhiều buffer/thread/socket cùng lúc. |
-| **Duration/rate limits** | Thời gian, idle timeout và throughput tối thiểu khi cần. | Slow uploads giữ tài nguyên vô hạn. |
-| **Download egress/response cap** | Băng thông, kích thước response theo endpoint. | Chi phí egress hoặc truyền quá mức. |
-| **Range count/total** | Số khoảng byte và độ phức tạp một Range GET. | Range flood, multipart overhead, random I/O. |
+| **Header size** | URL/request headers/cookies/Range lists. | Header floods, parser abuse. |
+| **Total request body size** | All request content. | Bypassing per-file limits via multiple parts. |
+| **Per-file size** | Bytes of one file part or raw upload object. | One huge file consumes disk. |
+| **Part/field count** | Multipart form fields and files. | Many small parts cause CPU/disk exhaustion. |
+| **Decoded-size limit** | Post-gzip/ZIP/decompression bytes. | Zip bombs or compression bombs. |
+| **File/path count** | Files created per upload. | Temp-file or inode exhaustion. |
+| **Temporary disk quota** | Scratch storage for uploads. | Filling `/tmp` breaks neighboring services. |
+| **Stored bytes quota** | Total storage per user/tenant. | One tenant starves storage. |
+| **Concurrency cap** | Active uploads/downloads. | Too many buffers, threads, or sockets simultaneously. |
+| **Duration/rate limits** | Total duration, idle timeout, and minimum throughput where needed. | Slow uploads pin resources indefinitely. |
+| **Download egress/response cap** | Bandwidth and response size per endpoint. | Egress cost spikes or excessive transfer. |
+| **Range count/total** | Number of slices and complexity on Range GETs. | Range floods, multipart overhead, random I/O. |
 
-Không có một giá trị max chung chuẩn cho mọi ứng dụng. Tệp avatar 5 MiB, video 2 GiB và snapshot 50 GiB cần chính sách khác nhau.
+No single max value fits all apps. A 5 MiB avatar, a 2 GiB video, and a 50 GiB snapshot call for different policies.
 
-## 3. Giới hạn ở những tầng nào?
+## 3. At Which Layers Are Limits Enforced?
 
-Một request thường qua nhiều chặng:
+A request typically traverses multiple hops:
 
 ```mermaid
 flowchart LR
@@ -195,32 +195,32 @@ flowchart LR
     F --> G["Temporary disk / object storage"]
 ```
 
-Mỗi chặng có thể:
+Each hop can:
 
-- **Từ chối sớm** dựa vào headers hoặc quota.
-- **Buffer** body trước khi chuyển đến chặng tiếp theo.
-- **Truyền theo dòng** với bộ đệm và backpressure.
-- Áp giới hạn khác với các chặng còn lại.
+- **Reject early** based on headers or quotas.
+- **Buffer** the body before forwarding to the next hop.
+- **Stream** with bounded buffers and backpressure.
+- Enforce limits different from neighboring hops.
 
-### 3.1. Phân biệt giới hạn *hard* và ngưỡng cảnh báo
+### 3.1. Distinguish *Hard* Limits from Alert Thresholds
 
-Ví dụ một dịch vụ chỉ cho phép **file ≤ 100 MiB**:
+Suppose a service allows **files ≤ 100 MiB**:
 
-| Lớp | Chính sách minh họa, không phải mặc định |
+| Layer | Illustrative policy (not a default) |
 |---|---|
-| API contract | Tối đa 100 MiB cho **một file raw**. |
-| Edge/ingress | Giới hạn tổng request vừa đủ cho endpoint và overhead nếu multipart. |
-| Multipart parser | Giới hạn từng file, toàn request, số field/part. |
-| Ứng dụng | Đếm byte thực đọc và dừng khi vượt 100 MiB. |
-| Storage | Quota theo user/tenant, free-space reservation. |
-| Giải nén | Giới hạn decoded byte và expansion ratio nếu có decode. |
-| Monitoring | Cảnh báo khi gần quota, timeout bất thường hoặc tỉ lệ `413` tăng. |
+| API contract | Max 100 MiB for **one raw file**. |
+| Edge/ingress | Total request limit large enough for endpoint plus multipart overhead. |
+| Multipart parser | Per-file, total-request, and field/part-count caps. |
+| Application | Counts actual read bytes and halts above 100 MiB. |
+| Storage | Per-user/tenant quotas and free-space reservation. |
+| Decompression | Decoded byte and expansion-ratio caps if decoding. |
+| Monitoring | Alerts near quota, unusual timeouts, or spikes in `413`. |
 
-**Không** đặt giới hạn proxy nhỏ hơn contract một cách vô tình: API ghi 100 MiB nhưng ingress từ chối mọi request lớn hơn 10 MiB sẽ tạo trải nghiệm không nhất quán. Tuy nhiên, nếu một lớp có giới hạn bảo mật chặt hơn thì phải **công bố và kiểm thử** rõ.
+**Never** accidentally set a proxy limit smaller than your API contract: documenting 100 MiB while an ingress rejects anything over 10 MiB creates inconsistent UX. If an upstream hop must enforce a tighter security cap, **document and test it clearly**.
 
-### 3.2. Giới hạn sớm theo `Content-Length`
+### 3.2. Early Rejection by `Content-Length`
 
-Client có thể gửi:
+A client sends:
 
 ```http
 POST /v1/files/raw HTTP/1.1
@@ -231,13 +231,13 @@ Content-Length: 209715200
 [200 MiB content]
 ```
 
-Nếu policy tối đa 100 MiB, server **có thể từ chối sớm** khi đọc headers, không cần nhận hết body.
+If policy caps at 100 MiB, the server **can reject early** upon reading headers without consuming the body.
 
-Nhưng `Content-Length` chỉ phản ánh **độ dài body đã công bố**, không phải bằng chứng caller sẽ gửi đúng số byte thực tế hay rằng dữ liệu decoded/storage cũng nằm trong giới hạn. Nếu body không có `Content-Length` hoặc bị truyền theo cách khác, logic vẫn phải **đếm byte thật nhận được**.
+However, `Content-Length` reflects only the **declared body length**, not proof the caller will send that exact count or that decoded/storage sizes stay within bounds. If `Content-Length` is absent or the body arrives via another framing, logic must still **count actual received bytes**.
 
-### 3.3. Giới hạn khi đang đọc
+### 3.3. Enforcing Limits While Reading
 
-Cách kiểm tra bền vững cho raw upload:
+Robust raw-upload check:
 
 ```text
 maxBytes = 100 MiB
@@ -249,36 +249,36 @@ for each chunk:
     received += chunkLength
 ```
 
-Dùng phép so `chunkLength > maxBytes - received` sau khi đã xác minh `received ≤ maxBytes` giúp tránh overflow khi cộng `received + chunkLength`. Không đợi đọc toàn file vào `byte[]` rồi mới kiểm tra size.
+Comparing `chunkLength > maxBytes - received` after ensuring `received ≤ maxBytes` prevents integer overflow when computing `received + chunkLength`. Never read the entire file into `byte[]` before checking size.
 
-### 3.4. `413 Content Too Large` và các status liên quan
+### 3.4. `413 Content Too Large` and Related Status Codes
 
-| Status | Tình huống hay gặp | Không nên nhầm với |
+| Status | Common scenario | Do NOT confuse with |
 |---|---|---|
-| **`413 Content Too Large`** | Request content vượt giới hạn server cho phép. | `416` của Range GET. |
-| **`431 Request Header Fields Too Large`** | Tổng/đơn lẻ header fields vượt giới hạn. | Kích thước file upload. |
-| **`414 URI Too Long`** | Request-target/URI dài không được xử lý. | Raw body 1 GiB. |
-| **`400 Bad Request`** | Request sai cú pháp hoặc framing malformed. | Mọi upload quá lớn đều là `400`. |
-| **`408 Request Timeout`** | Server không nhận đủ request trong khoảng thời gian chờ thích hợp. | Content quá lớn mặc định. |
-| **`429 Too Many Requests`** | Vượt rate limit/quota request. | Tệp đơn lẻ quá kích thước. |
-| **`507 Insufficient Storage`** | Server không đủ dung lượng để hoàn thành yêu cầu theo semantics thích hợp. | Mọi disk full đều phải là `507`. |
-| **`416 Range Not Satisfiable`** | Một Range request không được đáp ứng. | Giới hạn kích thước request upload. |
+| **`413 Content Too Large`** | Request content exceeds server limit. | `416` on Range GETs. |
+| **`431 Request Header Fields Too Large`** | Total or individual header fields exceed limit. | Upload file body size. |
+| **`414 URI Too Long`** | Request-target/URI too long to process. | 1 GiB raw body. |
+| **`400 Bad Request`** | Syntactically invalid request or malformed framing. | Every oversized upload returning `400`. |
+| **`408 Request Timeout`** | Server did not receive the full request within timeout. | Oversized content by default. |
+| **`429 Too Many Requests`** | Rate limit / request quota exceeded. | Single oversized file. |
+| **`507 Insufficient Storage`** | Server lacks storage space per appropriate semantics. | Every disk-full condition must return `507`. |
+| **`416 Range Not Satisfiable`** | A Range request cannot be served. | Upload request size limits. |
 
-`413` là status chuẩn cho **request content quá lớn**; RFC 9110 cho phép server đóng kết nối hoặc đưa thông tin retry trong một số trường hợp. Không cố giữ kết nối và đọc vô hạn sau khi đã vượt policy; cách cleanup/drain phụ thuộc HTTP version, keep-alive và framework.
+`413` is the standard status for **oversized request content**; RFC 9110 allows servers to close the connection or include retry hints in some cases. Never keep draining bytes forever after exceeding policy; cleanup/draining depends on HTTP version, keep-alive, and framework.
 
-### 3.5. Một response lỗi chưa chắc tới được client
+### 3.5. Error Responses May Never Reach the Client
 
-Nếu client đang gửi body rất lớn và server từ chối giữa chừng, client có thể:
+If a client sends a huge body and the server rejects mid-transfer, the client may:
 
-- Nhận final HTTP `413`.
-- Thấy kết nối đóng/reset hoặc upload write error.
-- Không nhận được response hoàn chỉnh do mạng/stream bị ngắt.
+- Receive final HTTP `413`.
+- Experience connection close/reset or a write error.
+- Receive no complete response due to network/stream abort.
 
-Client không được tự gán status `413` khi **không có final response**; lỗi transport và HTTP response là hai sự kiện khác nhau.
+Clients must never fabricate `413` when **no final response arrived**; transport errors and HTTP responses are distinct events.
 
-## 4. HTTP framing không đồng nghĩa với ứng dụng streaming
+## 4. HTTP Framing Does Not Imply Application Streaming
 
-### 4.1. HTTP/1.1 có `Content-Length`
+### 4.1. HTTP/1.1 with `Content-Length`
 
 ```http
 POST /v1/files/raw HTTP/1.1
@@ -286,14 +286,14 @@ Host: api.example.test
 Content-Type: application/octet-stream
 Content-Length: 1048576
 
-[đúng 1048576 byte content trong request hoàn chỉnh]
+[exact 1048576 content bytes in a complete request]
 ```
 
-`Content-Length` giúp xác định số byte content kỳ vọng của request, nhưng **không yêu cầu** app giữ toàn bộ content trong bộ nhớ. Server có thể đọc dần từng 64 KiB.
+`Content-Length` declares the expected request content length, yet **does not require** the app to keep all bytes in RAM. The server can read incrementally in 64 KiB chunks.
 
-### 4.2. HTTP/1.1 dùng chunked transfer coding
+### 4.2. HTTP/1.1 Using Chunked Transfer Coding
 
-Ví dụ message body truyền bằng các chunk:
+Example message body sent in chunks:
 
 ```http
 POST /v1/files/raw HTTP/1.1
@@ -309,54 +309,54 @@ pedia
 
 ```
 
-Ví dụ này minh họa dữ liệu `Wikipedia` (4 + 5 = 9 byte), với framing CRLF bắt buộc **không hiển thị trực quan đầy đủ**. Chunk sizes `4`, `5`, `0` và CRLF thuộc **HTTP/1.1 transfer framing**, không phải byte của tệp sau khi server giải mã transfer coding.
+This illustrates the payload `Wikipedia` (4 + 5 = 9 bytes), with mandatory CRLF framing **not fully visible**. Chunk sizes `4`, `5`, `0`, and CRLFs belong to **HTTP/1.1 transfer framing**, not to the file bytes after the server decodes transfer coding.
 
-**Chunked không phải HTTP `Range`**, không phải multipart, và không bảo đảm Java controller đang streaming: một proxy hoặc framework vẫn có thể buffer toàn bộ body dù HTTP/1.1 dùng chunked.
+**Chunked is not HTTP `Range`**, is not multipart, and does not guarantee a Java controller is streaming: a proxy or framework might still buffer the entire body despite HTTP/1.1 chunked framing.
 
-**Không phát đồng thời `Content-Length` và `Transfer-Encoding` trong cùng message theo cách tự tạo framing mâu thuẫn.** Với request có framing bất thường, dùng HTTP server/parser chuẩn và xử lý an toàn để tránh request smuggling.
+**Never send both `Content-Length` and `Transfer-Encoding` in the same message to fabricate conflicting framing.** Use standard HTTP servers/parsers and handle malformed framing safely to prevent request smuggling.
 
-### 4.3. HTTP/2 và HTTP/3
+### 4.3. HTTP/2 and HTTP/3
 
-| Khía cạnh | HTTP/1.1 | HTTP/2 | HTTP/3 |
+| Aspect | HTTP/1.1 | HTTP/2 | HTTP/3 |
 |---|---|---|---|
-| Header framing | Header lines và HTTP/1.1 message syntax. | HEADERS frames/HPACK. | HEADERS frames/QPACK. |
-| Content transmission | Body framing HTTP/1.1; chunked khi thích hợp. | DATA frames trên streams. | DATA frames trên QUIC streams. |
-| `Content-Length` | Có thể hiện diện theo semantics. | Có thể hiện diện khi đúng byte length. | Có thể hiện diện khi đúng byte length. |
-| Chunked transfer coding | Có trong HTTP/1.1. | **Không dùng `Transfer-Encoding: chunked`**. | **Không dùng `Transfer-Encoding: chunked`**. |
-| `Range` và `Content-Range` | Các byte offsets thuộc selected representation. | Cùng ngữ nghĩa. | Cùng ngữ nghĩa. |
+| Header framing | Header lines and HTTP/1.1 message syntax. | HEADERS frames / HPACK. | HEADERS frames / QPACK. |
+| Content transmission | HTTP/1.1 body framing; chunked when valid. | DATA frames on streams. | DATA frames on QUIC streams. |
+| `Content-Length` | May appear per semantics. | May appear if exact byte length matches. | May appear if exact byte length matches. |
+| Chunked transfer coding | Exists in HTTP/1.1. | **Does not use `Transfer-Encoding: chunked`**. | **Does not use `Transfer-Encoding: chunked`**. |
+| `Range` and `Content-Range` | Byte offsets of selected representation. | Identical semantics. | Identical semantics. |
 
-**DATA frame ≠ file chunk của ứng dụng.** Khung DATA do giao thức tạo có thể cắt tại vị trí khác với chunk upload, multipart part hoặc byte range.
+**DATA frame ≠ application file chunk.** Protocol-level DATA frames may split at completely different boundaries from application upload chunks, multipart parts, or byte ranges.
 
-### 4.4. `Expect: 100-continue` giúp tránh gửi body vô ích
+### 4.4. `Expect: 100-continue` Avoids Sending Bodies Wastefully
 
-Với request lớn, client HTTP/1.1 có thể gửi headers chứa:
+For large requests, an HTTP/1.1 client can send headers containing:
 
 ```http
 Expect: 100-continue
 ```
 
-Client chờ một khoảng phù hợp trước khi gửi body; server có thể trả **`100 Continue`** để báo tiếp tục gửi hoặc **một final status như `413`/`401`** từ sớm khi đã biết request không được chấp nhận. Nhưng:
+The client pauses briefly before sending the body; the server can reply **`100 Continue`** to proceed or **a final status like `413`/`401`** early when it already knows the request is unacceptable. Keep in mind:
 
-- **`100 Continue` không xác nhận upload đã thành công**, chỉ là informational response.
-- Client có thể gửi body sau thời gian chờ nếu chưa thấy `100` hoặc final response.
-- Proxy/framework có thể có chính sách riêng, nên vẫn phải giới hạn byte trong khi nhận.
-- `Expect` không thay thế authentication, disk quota hay việc đếm actual bytes.
+- **`100 Continue` does not confirm upload success**; it is only an informational response.
+- The client may proceed to send the body after a wait timeout if neither `100` nor a final response arrives.
+- Proxies/frameworks have varying policies, so you must still enforce byte limits while reading.
+- `Expect` does not replace authentication, disk quotas, or counting actual bytes.
 
-### 4.5. `Content-Encoding` và chuyện streaming giải nén
+### 4.5. `Content-Encoding` and Streaming Decompression
 
-`Content-Encoding: gzip` không nói rằng ứng dụng **phải giữ toàn bộ dữ liệu giải nén** trong RAM. Một decoder có thể xử lý theo luồng, nhưng vẫn cần:
+`Content-Encoding: gzip` does not mean the app **must hold all decompressed data** in RAM. A decoder can stream incrementally, while still needing:
 
-- Giới hạn **compressed bytes** đầu vào.
-- Giới hạn **decompressed bytes** đầu ra.
-- Giới hạn **CPU/thời gian** và compression ratio.
-- Loại bỏ dữ liệu tạm khi giải nén thất bại.
-- Xác định byte nào được tính hash/range trước và sau content coding.
+- Limits on incoming **compressed bytes**.
+- Limits on outgoing **decompressed bytes**.
+- Limits on **CPU/time** and compression ratio.
+- Cleanup of temporary data if decompression fails.
+- Clarity on which bytes are hashed/ranged before vs. after content coding.
 
-Với ZIP, TAR hoặc các container file, việc giải nén toàn bộ vào bộ nhớ hay ổ đĩa trước khi kiểm tra entries cũng nguy hiểm. Đây là **tầng xử lý nội dung ứng dụng**, không đơn giản là message framing của HTTP.
+For ZIP, TAR, or container files, extracting everything into memory or disk before inspecting entries is also dangerous. That belongs to **application content processing**, not merely HTTP message framing.
 
-## 5. Upload raw body qua Servlet: đọc đến đâu, kiểm tra đến đó
+## 5. Raw Body Uploads in Servlets: Validate as You Read
 
-Một API có thể nhận **toàn bộ request body là một file**, không dùng `multipart/form-data`:
+An API can accept the **entire request body as a file** without `multipart/form-data`:
 
 ```http
 POST /v1/uploads/raw HTTP/1.1
@@ -365,14 +365,14 @@ Authorization: Bearer TOKEN_REDACTED
 Content-Type: application/octet-stream
 Content-Length: 1048576
 
-[byte file]
+[file bytes]
 ```
 
-Khi chọn contract này, endpoint cần biết metadata (tên gợi ý, media type, checksum, idempotency key...) được gửi qua **headers hoặc bước tạo upload session riêng**, với validation phù hợp. Một header filename từ client vẫn là **dữ liệu không đáng tin**, không được dùng trực tiếp làm filesystem path.
+With this contract, metadata (suggested filename, media type, checksum, idempotency key, etc.) must arrive via **headers or a separate upload-session creation step** with proper validation. Any client-sent filename header remains **untrusted data** and must never become a filesystem path.
 
-### 5.1. Controller Spring MVC nhận raw stream có giới hạn
+### 5.1. Bounded Raw-Stream Spring MVC Controller
 
-Ví dụ Java 17+ và Spring Boot 3/Spring MVC, dùng một **service lưu trữ do ứng dụng tự cung cấp**:
+Java 17+ and Spring Boot 3 / Spring MVC example using an **application-provided storage service**:
 
 ```java
 import jakarta.servlet.http.HttpServletRequest;
@@ -401,7 +401,7 @@ interface UploadStorage {
 
 @RestController
 class RawUploadController {
-    // Ví dụ. Directory phải được cấp quyền, kiểm soát quota và tạo sẵn.
+    // Example. Directory must be pre-created with strict permissions and quota.
     private static final Path STAGING =
             Path.of("/srv/app-upload-staging");
     private static final long LIMIT = 32L * 1024 * 1024; // 32 MiB
@@ -436,7 +436,7 @@ class RawUploadController {
                 int n;
                 while ((n = in.read(buffer)) != -1) {
                     if (n == 0) continue;
-                    // Chống vượt giới hạn, kể cả khi Content-Length vắng mặt.
+                    // Guard against exceeding limit even if Content-Length is absent.
                     if (n > LIMIT - received) {
                         throw new ResponseStatusException(
                             HttpStatus.valueOf(413),
@@ -452,7 +452,7 @@ class RawUploadController {
                     HttpStatus.BAD_REQUEST, "Body length mismatch");
             }
 
-            // Service phải validate content, quota và publish an toàn.
+            // Service must validate content, quota, and publish safely.
             UploadReceipt result =
                     storage.publishValidated(temp, received, caller);
             return ResponseEntity.status(HttpStatus.CREATED).body(result);
@@ -463,28 +463,28 @@ class RawUploadController {
 }
 ```
 
-Đây là **mẫu minh họa chính sách và byte counting**, không phải một endpoint production hoàn chỉnh. `UploadStorage` là interface giả định, phải thực hiện virus/content checks phù hợp, quota, object-level authorization, lưu trữ bền vững/atomic publication, metadata và audit. Cần cấu hình directory tạm có quyền chặt, dung lượng hữu hạn và quy tắc cleanup khi process crash.
+This **sample illustrates policy and byte counting**, not a complete production endpoint. `UploadStorage` is a hypothetical interface that must handle virus/content checks, quotas, object-level authorization, durable/atomic publication, metadata, and auditing. Configure the staging directory with tight permissions, bounded capacity, and crash-cleanup jobs.
 
-**Những điểm kỹ thuật cần hiểu:**
+**Key technical details:**
 
-- `request.getContentLengthLong()` có thể trả **-1** nếu độ dài chưa biết; trường hợp đó vẫn đếm byte thực nhận trong vòng lặp.
-- `n > LIMIT - received` ngăn vượt giới hạn, đồng thời tránh overflow do cộng trước.
-- `Files.createTempFile` tạo một file tạm độc lập cho request; không dùng original filename làm đường dẫn.
-- Nếu ghi đầy ổ đĩa hoặc đọc request body lỗi, `IOException` có thể xuất hiện; file tạm vẫn cần cleanup.
-- Một `ResponseStatusException(413)` khi đang đọc body không bảo đảm client sẽ thấy status; server/proxy có thể đóng stream/kết nối.
-- Lớp trước controller (ingress, HTTP server) có thể đã buffer một phần hoặc toàn bộ body. **Controller đọc stream không chứng minh end-to-end streaming**.
-- Nếu cần nhận file hơn 32 MiB, hãy đổi **hợp đồng giới hạn ở tất cả các tầng**; đừng xóa giới hạn và hy vọng buffer nhỏ giải quyết mọi thứ.
+- `request.getContentLengthLong()` can return **-1** when length is unknown; the loop still counts actual received bytes.
+- `n > LIMIT - received` stops over-limit uploads while avoiding overflow from pre-addition.
+- `Files.createTempFile` creates an isolated temp file per request; never use original filenames as paths.
+- Disk-full errors or stream read failures throw `IOException`; the temp file must still be cleaned up.
+- Throwing `ResponseStatusException(413)` mid-body does not guarantee the client sees the status; servers/proxies may reset the stream/connection.
+- Layers ahead of the controller (ingress, HTTP server) may already buffer part or all of the body. **A streaming controller does not prove end-to-end streaming.**
+- To accept files larger than 32 MiB, adjust the **limit contract across all layers**; never remove limits hoping small buffers solve everything.
 
-### 5.2. Tránh `InputStream.readAllBytes()` và `byte[]`
+### 5.2. Avoid `InputStream.readAllBytes()` and `byte[]`
 
-So sánh:
+Compare:
 
 ```java
-// Dễ OOM: giữ mọi byte của request trong RAM.
+// High OOM risk: holds every byte of the request in RAM.
 byte[] payload = request.getInputStream().readAllBytes();
 
-// Tốt hơn cho file lớn: đọc và xử lý theo buffer cố định,
-// có byte counter, deadline, quota và cleanup.
+// Better for large files: read and process with a fixed buffer,
+// alongside byte counter, deadline, quota, and cleanup.
 byte[] buffer = new byte[64 * 1024];
 int n;
 while ((n = input.read(buffer)) != -1) {
@@ -494,32 +494,32 @@ while ((n = input.read(buffer)) != -1) {
 }
 ```
 
-Trong code thực, **kiểm tra byte limit trước `output.write`**, như controller ở trên. Ví dụ thứ hai chỉ diễn đạt ý tưởng luồng đọc/ghi, chưa đầy đủ policy.
+In real code, **check the byte limit before `output.write`**, as shown in the controller above. The second snippet only illustrates the read/write loop without full policy enforcement.
 
-### 5.3. Không được tin `Content-Length` là “file thực nhận”
+### 5.3. Never Trust `Content-Length` as "Actual Received File"
 
-| Trường hợp | Cần xử lý |
+| Scenario | Required handling |
 |---|---|
-| `Content-Length` lớn hơn policy | Có thể từ chối sớm, `413` khi thích hợp. |
-| Không có `Content-Length` | Đếm byte khi đọc; không suy body bằng 0. |
-| Đọc bị ngắt trước khi hoàn tất | Không publish object thiếu byte. |
-| Byte thực vượt policy | Dừng và hủy tệp tạm; phản hồi theo tình trạng kết nối. |
-| Body kết thúc nhưng metadata/length không phù hợp | Xử lý malformed/truncated request hoặc lỗi framing thích hợp. |
-| HTTP parser đã xác định framing mâu thuẫn | Dùng hành vi của container/parser chuẩn; không tự viết HTTP framing bên trong controller. |
+| `Content-Length` exceeds policy | Reject early with `413` where appropriate. |
+| `Content-Length` absent | Count bytes while reading; never assume body is 0. |
+| Read interrupted before completion | Never publish a truncated object. |
+| Actual bytes exceed policy | Halt and discard temp file; respond per connection state. |
+| Body ends yet metadata/length mismatches | Handle malformed/truncated request or framing error appropriately. |
+| HTTP parser detected conflicting framing | Rely on standard container/parser behavior; never hand-roll HTTP framing in controllers. |
 
-### 5.4. Trả `201` chỉ sau khi object đã được lưu hợp lệ
+### 5.4. Return `201` Only After Valid Object Storage
 
-Nếu API có semantics “POST tạo một resource”, `201 Created` chỉ nên được dùng sau khi điều kiện tạo resource đã hoàn thành theo contract, không phải ngay khi socket nhận được byte cuối. Nếu upload chỉ được xếp vào hàng đợi scan/processing, `202 Accepted` có thể phù hợp hơn, kèm trạng thái xử lý riêng. Một raw upload **không tự động luôn là `201`**; status do contract nghiệp vụ quyết định.
+If the API follows "POST creates a resource," return `201 Created` only once resource-creation conditions finish per contract—not merely when the socket reads the last byte. If the upload is queued for scanning/processing, `202 Accepted` may fit better alongside a status resource. A raw upload **is not automatically `201`**; business contracts dictate status.
 
-### 5.5. Client hủy giữa upload
+### 5.5. Client Cancels Mid-Upload
 
-Người dùng đóng trình duyệt sau khi gửi 70% body. Server không nên giữ 70% đó như một file hoàn chỉnh hoặc gắn `status=READY`. Cần cleanup hoặc một **upload session** có trạng thái `IN_PROGRESS`, timeout và quy tắc resume chuyên biệt. **HTTP `Range` của GET không định nghĩa upload resume**; nếu upload có thể tiếp tục, thiết kế offset/session/chunk API riêng.
+A user closes the browser after sending 70% of the body. The server must not retain that 70% as a finished file or mark `status=READY`. Clean it up, or maintain an **upload session** with `IN_PROGRESS` status, timeouts, and a dedicated resume contract. **GET's HTTP `Range` does not define upload resumption**; resumable uploads need dedicated offset/session/chunk APIs.
 
-## 6. Multipart: framework có thể buffer/spool trước khi controller chạy
+## 6. Multipart: Frameworks May Buffer/Spool Before Controller Execution
 
-`multipart/form-data` phù hợp với file **kèm metadata form**. Ở Spring MVC, `MultipartFile` tiện lợi, nhưng việc controller nhận object đó không có nghĩa tệp “đang được đọc byte-by-byte trực tiếp từ network” tại thời điểm method chạy.
+`multipart/form-data` suits files **accompanied by form metadata**. In Spring MVC, `MultipartFile` is convenient, yet the controller receiving it does not mean the file "is being read byte-by-byte straight off the network" when the method executes.
 
-### 6.1. Ví dụ cấu hình giới hạn multipart trong Spring Boot
+### 6.1. Example Spring Boot Multipart Limit Config
 
 ```yaml
 spring:
@@ -532,16 +532,16 @@ spring:
       location: /srv/app-upload-staging
 ```
 
-**Đây là ví dụ cấu hình, không phải mô tả mặc định của Spring Boot.** Hãy xác minh cú pháp đơn vị kích thước, phiên bản framework, resolver đang dùng và cấu hình thực ở container. Các ý chính:
+**This is an example configuration, not a description of Spring Boot defaults.** Verify unit syntax, framework version, active resolver, and actual container config. Key settings:
 
-- `max-file-size`: giới hạn cho **một file**.
-- `max-request-size`: giới hạn cho **toàn multipart request**, gồm file(s) và form overhead.
-- `file-size-threshold`: ngưỡng ghi multipart file content xuống disk thay vì giữ trong memory theo cơ chế servlet/container được dùng.
-- `location`: nơi đặt temporary multipart files; đường dẫn phải tồn tại, writable và có disk quota.
+- `max-file-size`: limit for **a single file**.
+- `max-request-size`: limit for the **entire multipart request**, including file(s) and form overhead.
+- `file-size-threshold`: threshold beyond which multipart file content is spooled to disk instead of held in memory per servlet/container mechanisms.
+- `location`: directory for temporary multipart files; must exist, be writable, and have disk quotas.
 
-Giới hạn ở ingress/proxy, Servlet container, quota người dùng và storage **vẫn cần được cấu hình đồng bộ**. Đừng coi hai property Spring là bộ bảo vệ toàn hệ thống.
+Ingress/proxy limits, servlet container limits, user quotas, and storage limits **still need consistent configuration**. Never treat two Spring properties as full-system protection.
 
-### 6.2. Upload controller với `MultipartFile`
+### 6.2. Upload Controller with `MultipartFile`
 
 ```java
 import java.io.IOException;
@@ -588,74 +588,74 @@ class MultipartUploadController {
 }
 ```
 
-`ValidatedFileStorage` là **dependency giả định** phải xử lý auth/quota, đọc có giới hạn, kiểm tra nội dung và lưu an toàn. Ví dụ controller minh họa cách **không gọi `file.getBytes()`**. Với file rỗng, code trên đang **chọn chính sách từ chối bằng `400`** để ngắn gọn; trong API thật có thể cho phép file rỗng theo contract. `413` chỉ dành cho trường hợp vượt size limit thích hợp, không phải mọi trường hợp thiếu file.
+`ValidatedFileStorage` is a **hypothetical dependency** handling auth/quotas, bounded reads, content validation, and safe storage. This controller demonstrates **avoiding `file.getBytes()`**. For brevity, it chooses a **policy rejecting empty files with `400`**; real APIs may allow empty files per contract. `413` is strictly for exceeding size limits, not missing files.
 
-Quan trọng: **`MultipartFile.getInputStream()` chỉ giúp đọc file part theo dòng**. Servlet multipart resolver có thể đã parse và spool toàn bộ part lên đĩa **trước khi controller vào method**. Vì vậy **kích thước upload phải được chặn ở resolver và ingress** chứ không chỉ trong controller.
+Important: **`MultipartFile.getInputStream()` only streams reading the parsed file part.** The servlet multipart resolver may have already parsed and spooled the entire part to disk **before the controller method runs**. Hence, **upload sizes must be blocked at the resolver and ingress**, not solely inside the controller.
 
-### 6.3. `file.getBytes()` và `transferTo()` khác nhau thế nào?
+### 6.3. How `file.getBytes()` Differs from `transferTo()`
 
 ```java
-// Không nên với file lớn: tạo byte[] cho toàn file part.
+// Avoid for large files: allocates byte[] for the whole file part.
 byte[] bytes = file.getBytes();
 ```
 
-Trong khi đó:
+Whereas:
 
 ```java
-// Có thể dùng để chuyển một MultipartFile đã được framework nhận.
+// Can move/copy a MultipartFile already received by the framework.
 file.transferTo(serverControlledTarget);
 ```
 
-`transferTo` có thể thực hiện move/copy theo implementation và container. Nó **không thay thế** bước xác thực, kiểm tra file thực, quota, format/virus scans, object identity và cleanup; cũng không chứng minh request được stream trực tiếp từ network tới target.
+`transferTo` may move or copy depending on implementation and container. It **does not replace** authentication, real file-type validation, quotas, format/virus scans, object identity, or cleanup; nor does it prove the request streamed directly off the network to the target.
 
-Không dùng:
+Never write:
 
 ```java
-// KHÔNG AN TOÀN: original filename do caller gửi.
+// UNSAFE: original filename is sent by caller.
 Path target = uploadRoot.resolve(file.getOriginalFilename());
 file.transferTo(target);
 ```
 
-Tên tệp gốc có thể chứa path separators, Unicode gây nhầm lẫn, tên trùng hoặc ký tự không hợp lệ. Hãy tạo storage key server kiểm soát và lưu filename chỉ như **metadata đã chuẩn hóa**.
+Original filenames can contain path separators, confusable Unicode, colliding names, or illegal characters. Generate a server-controlled storage key and keep the filename only as **normalized metadata**.
 
-### 6.4. Multipart nhỏ nhưng rất nhiều parts
+### 6.4. Small Multipart with Huge Part Counts
 
-Một request có 10.000 phần nhỏ có thể vượt mức chịu tải của parser/metadata dù từng file part đều nhỏ hơn `max-file-size`. Ngoài byte limit, cần giới hạn:
+A request carrying 10,000 tiny parts can overwhelm parsers and metadata handling even when every part is below `max-file-size`. Beyond byte limits, also cap:
 
-- Số fields và số file parts.
-- Độ dài tên field, filename và part headers.
-- Tổng request body.
-- CPU/time parsing và kích thước metadata.
-- Số temporary files/inodes.
+- Number of form fields and file parts.
+- Lengths of field names, filenames, and part headers.
+- Total request body size.
+- Parsing CPU/time and metadata size.
+- Temporary file/inode counts.
 
-Khả năng cấu hình từng giới hạn thay đổi theo Servlet container và multipart library. Phải kiểm tra **đúng stack đang triển khai**; không bịa ra một property Spring duy nhất sẽ kiểm soát toàn bộ.
+How each limit is configured varies across servlet containers and multipart libraries. Verify against **your exact deployed stack**; never invent a single Spring property expecting it to govern everything.
 
-### 6.5. Multipart vs raw streaming: chọn theo bài toán
+### 6.5. Multipart vs. Raw Streaming: Choosing by Problem
 
-| Tiêu chí | Raw `application/octet-stream` | `multipart/form-data` |
+| Criterion | Raw `application/octet-stream` | `multipart/form-data` |
 |---|---|---|
-| Dữ liệu chính | Một body file trực tiếp. | Một hoặc nhiều part, có metadata form. |
-| Metadata | Header hoặc API/session phụ. | Field của form, part headers. |
-| Streaming | Có thể đọc `ServletInputStream` ngay trong controller. | Có thể đã spool trước controller tùy resolver. |
-| Giới hạn | App raw byte counter + ingress/container. | Multipart parser limits + ingress + app/storage quota. |
-| Rủi ro chính | Đọc unlimited, stream bị cắt, request kéo dài. | Temp disk exhaustion, nhiều parts, parser overhead. |
-| Khi nên chọn | Large object upload với protocol rõ ràng. | Form upload truyền thống, file kèm các field nhỏ. |
+| Primary data | One file body directly. | One or more parts with form metadata. |
+| Metadata | Headers or separate API/session. | Form fields, part headers. |
+| Streaming | Can read `ServletInputStream` directly in controller. | May already be spooled before controller depending on resolver. |
+| Limits | App raw byte counter + ingress/container. | Multipart parser limits + ingress + app/storage quotas. |
+| Main risks | Unbounded reads, cut streams, slow requests. | Temp disk exhaustion, part floods, parser overhead. |
+| Best fit | Large object uploads with an explicit protocol. | Traditional form uploads, files alongside small fields. |
 
-Với tệp rất lớn, có thể cân nhắc **direct-to-object-storage upload** bằng URL có chữ ký hoặc upload session chia part. Khi đó app server không phải proxy toàn bộ byte; tuy nhiên nó vẫn phải quản lý **quyền, quota, session, completion verification và lifecycle**.
+For very large files, consider **direct-to-object-storage uploads** using signed URLs or part-based upload sessions. That keeps the app server from proxying multi-GiB payloads, while the API still enforces **permissions, quotas, sessions, completion checks, and lifecycle**.
 
-## 7. Download file lớn: không xây `byte[]` cho toàn response
+## 7. Large File Downloads: Never Materialize `byte[]` for the Full Response
 
-Trường hợp tải xuống cũng cần streaming. Server phải:
+Downloads also require streaming. The server must:
 
-1. Xác thực caller và kiểm tra quyền file.
-2. Chọn **một object/version ổn định**.
-3. Xác định media type, content coding, ETag/Last-Modified khi phù hợp.
-4. Stream đúng byte từ storage tới response, dùng buffer hữu hạn.
-5. Xử lý timeout/client disconnect và không giả vờ đã gửi đủ khi stream đứt.
+1. Authenticate the caller and authorize access to the file.
+2. Select a **stable object/version**.
+3. Set verified media type, content coding, and ETag/Last-Modified as appropriate.
+4. Stream exact bytes from storage to response using a bounded buffer.
+5. Handle timeouts/client disconnects and never pretend full delivery when streams drop.
 
 ### 7.1. Spring MVC `ResponseEntity<Resource>`
 
-Với tệp trên filesystem ổn định:
+For a stable file on the filesystem:
 
 ```java
 import java.nio.file.Path;
@@ -683,7 +683,7 @@ class FileDownloadController {
 
     @GetMapping("/{id}/download")
     ResponseEntity<Resource> download(@PathVariable String id) {
-        // Catalog xác thực principal, kiểm tra quyền và trả object bất biến.
+        // Catalog authenticates principal, checks permissions, returns immutable object.
         DownloadAsset asset = catalog.findReadable(id);
         Resource resource =
                 new FileSystemResource(asset.immutablePath());
@@ -702,11 +702,11 @@ class FileDownloadController {
 }
 ```
 
-`DownloadCatalog` là **service giả định**, không phải class Spring có sẵn. Cần bảo đảm object path do server quản lý, immutable/snapshot, metadata đúng và authorization. Với kiểu `Resource` thích hợp, converter của Spring MVC **có thể** hỗ trợ byte ranges, nhưng phải test **đúng phiên bản Spring/container** và sự kết hợp với preconditions/`If-Range`. Chỉ thêm header `Accept-Ranges: bytes` **không bảo đảm** controller thực tế xử lý `206` đúng.
+`DownloadCatalog` is a **hypothetical service**, not a built-in Spring class. Ensure server-controlled immutable/snapshot paths, accurate metadata, and authorization. With appropriate `Resource` types, Spring MVC's converter **may** support byte ranges, yet you must test your **exact Spring/container version** including preconditions and `If-Range`. Adding `Accept-Ranges: bytes` alone **does not guarantee** the controller actually serves `206` properly.
 
-### 7.2. `StreamingResponseBody` để chủ động xuất theo dòng
+### 7.2. `StreamingResponseBody` for Explicit Streaming Output
 
-Một ví dụ dành cho download **toàn file**, không tự triển khai Range:
+Example for **full-file** downloads without Range implementation:
 
 ```java
 import java.io.InputStream;
@@ -748,44 +748,44 @@ class FullFileStreamController {
 }
 ```
 
-Đây là code **minh họa** với `DownloadCatalog`/`DownloadAsset` được định nghĩa như service/domain model riêng. File nên là immutable hoặc có snapshot. **`StreamingResponseBody` không tự tạo `206`/`Content-Range` cho `Range`**; nếu endpoint cần resume, phải dùng cơ chế Range được kiểm chứng hoặc tự hiện thực correct partial responses.
+This is **illustrative code** assuming `DownloadCatalog`/`DownloadAsset` as application domain types. Files should be immutable or snapshot-backed. **`StreamingResponseBody` does not automatically produce `206`/`Content-Range` for `Range`**; if the endpoint needs resumption, use a verified Range mechanism or implement compliant partial responses.
 
-Với Spring MVC, streaming asynchronous có thể cần cấu hình **task executor/async timeout** phù hợp; nếu có nhiều tải dài mà mỗi stream chiếm worker thread, server vẫn cạn threads dù heap không đầy.
+In Spring MVC, asynchronous streaming may require tuning **task executors and async timeouts**; many long-running streams pinning worker threads can still exhaust threads even when heap stays flat.
 
-### 7.3. Khi nào công bố `Content-Length`?
+### 7.3. When Should `Content-Length` Be Sent?
 
-Nếu server biết chính xác số byte representation sẽ gửi, `Content-Length` giúp client dự đoán tiến độ và phát hiện truncated response. Nhưng nếu content sẽ bị thay đổi/encode/compress trên đường truyền, hoặc không biết tổng độ dài thực, **không tự gắn một Content-Length cũ**.
+When the server knows the exact representation byte count it will transmit, `Content-Length` helps clients track progress and detect truncated responses. Yet if content will be transformed/encoded/compressed en route, or total length is unknown, **never attach a stale `Content-Length`**.
 
-Ở HTTP/1.1, server có thể sử dụng message framing thích hợp khi không biết length trước. Ở HTTP/2/3, body được truyền qua DATA frames. Trong mọi trường hợp, **ứng dụng vẫn phải quản lý số byte thực ghi**, và client cần biết khi response không hoàn tất.
+In HTTP/1.1, servers can use appropriate framing when length is unknown upfront. In HTTP/2/3, bodies travel in DATA frames. Either way, **the application must track actually written bytes**, and clients must detect incomplete responses.
 
-### 7.4. “Zero-copy” là một tối ưu, không phải hợp đồng HTTP
+### 7.4. "Zero-Copy" Is an Optimization, Not an HTTP Contract
 
-Một số server/OS có cơ chế `sendfile`/zero-copy, giảm số lần copy giữa user space và kernel khi gửi file tĩnh. Tối ưu này phụ thuộc container, TLS, filesystem và cấu hình; không được xem nó như bảo đảm một controller bất kỳ dùng 0 byte RAM. Streaming với buffer hữu hạn vẫn là mô hình đúng về bộ nhớ dù không có zero-copy.
+Some servers/OSes provide `sendfile`/zero-copy, cutting copies between user space and kernel for static files. This optimization depends on container, TLS, filesystem, and config; never rely on it as a guarantee that any controller uses 0 bytes of RAM. Bounded-buffer streaming remains the right memory model even without zero-copy.
 
-### 7.5. Không lộ file bằng `Range` hoặc HEAD
+### 7.5. Never Leak Files via `Range` or HEAD
 
-Một request `Range: bytes=0-0` chỉ yêu cầu 1 byte nhưng vẫn phải qua **object-level authorization**. `HEAD` hoặc `416 Content-Range: bytes */N` cũng có thể làm lộ độ dài tệp; metadata cần chịu cùng chính sách quyền với download.
+`Range: bytes=0-0` requests 1 byte, yet still requires **object-level authorization**. `HEAD` or `416 Content-Range: bytes */N` can also disclose file length; metadata must share the exact same access policy as full downloads.
 
-## 8. Java `HttpClient`: tải response lớn mà không giữ body trong RAM
+## 8. Java `HttpClient`: Downloading Large Responses Without Buffering in RAM
 
-Java 11+ có `java.net.http.HttpClient` với nhiều `BodyHandler`. Cách chọn handler ảnh hưởng trực tiếp tới memory, file I/O và thời điểm biết status response.
+Java 11+ provides `java.net.http.HttpClient` with several `BodyHandler` options. Choosing the handler directly impacts memory, disk I/O, and when response status is inspected.
 
-### 8.1. So sánh `BodyHandlers`
+### 8.1. Comparing `BodyHandlers`
 
-| Handler | Hành vi thường dùng | Điểm cần lưu ý |
+| Handler | Typical behavior | Key caveats |
 |---|---|---|
-| `ofByteArray()` | Thu tất cả response content thành `byte[]`. | **Không phù hợp** cho tệp có thể rất lớn. |
-| `ofString()` | Tạo `String` từ response content. | Dành cho text nhỏ; thêm chi phí decode/bộ nhớ. |
-| `ofFile(path)` | Ghi response content vào file do handler quản lý. | Cần kiểm tra status và tránh ghi nhầm error/`200` vào file tạm có dữ liệu. |
-| `ofInputStream()` | Cung cấp `InputStream` để ứng dụng đọc dần. | Có thể kiểm tra response status/headers rồi quyết định chỗ ghi, nhưng phải **đóng stream**. |
-| `ofPublisher()` | Cung cấp publisher của các byte buffers. | Hữu ích với subscriber/backpressure, cần quản lý subscription và lỗi. |
-| `discarding()` | Bỏ nội dung response. | Phù hợp khi chủ động không cần body; vẫn phải xử lý status. |
+| `ofByteArray()` | Collects all response content into `byte[]`. | **Unsuitable** for potentially large files. |
+| `ofString()` | Builds a `String` from response content. | For small text only; adds decoding/memory cost. |
+| `ofFile(path)` | Writes response content to a handler-managed file. | Must verify status and avoid overwriting partial temp data with error/`200` bodies. |
+| `ofInputStream()` | Exposes an `InputStream` for incremental reads. | Lets app inspect status/headers before choosing where to write, yet you must **close the stream**. |
+| `ofPublisher()` | Exposes a publisher of byte buffers. | Useful with backpressure subscribers; requires managing subscriptions and errors. |
+| `discarding()` | Discards response content. | Good when body is unwanted; still check status. |
 
-Đừng chọn handler chỉ vì code ví dụ ngắn. Một request `Range: bytes=N-` có thể nhận **`200 OK` với toàn file** nếu server bỏ qua Range hoặc `If-Range` không khớp. `ofByteArray()` có thể khiến một “resume request” bất ngờ chiếm RAM tương ứng **full file**.
+Never choose a handler just for concise sample code. A `Range: bytes=N-` request can receive **`200 OK` with the whole file** if the server ignores Range or `If-Range` mismatches. `ofByteArray()` can cause a "resume request" to suddenly allocate RAM for the **full file**.
 
-### 8.2. Ví dụ client tải toàn bộ response vào file tạm với byte limit
+### 8.2. Client Example Downloading a Full Response to a Temp File with a Byte Limit
 
-Ví dụ Java 17+:
+Java 17+ example:
 
 ```java
 import java.io.InputStream;
@@ -852,23 +852,23 @@ public final class BoundedFileDownload {
 }
 ```
 
-**Hạn chế cố ý của ví dụ:** Đây là **full download**, chưa hỗ trợ resume, redirects hay checksum, chưa cleanup file khi có lỗi và chưa validate content coding/representation có thật là identity. `stagingFile` phải là đường dẫn **được ứng dụng tạo và kiểm soát**, không phải filename từ header. Chỉ sau khi hash/format/quota/integrity đạt mới publish file.
+**Intentional limitations of this example:** this is a **full download**, lacking resume, redirects, checksums, error cleanup, and verification that the response truly used identity coding. `stagingFile` must be an **application-generated and controlled** path, never a header filename. Publish only after hash/format/quota/integrity checks pass.
 
-`ofInputStream()` giúp ứng dụng quyết định theo status trước khi copy. Nhưng nó không tự giải quyết timeout, idle connection, stop/cancel, disk quota, checksum hoặc nội dung bị intermediary biến đổi.
+`ofInputStream()` lets the application inspect status before copying. Yet it does not automatically solve timeouts, idle connections, cancellation, disk quotas, checksums, or intermediary transformations.
 
-### 8.3. Streaming không loại trừ disk full
+### 8.3. Streaming Does Not Eliminate Disk-Full Failures
 
-`Files.newOutputStream` có thể lỗi khi ổ đĩa đầy, quyền ghi thay đổi hoặc media storage hỏng. Khi đó cần:
+`Files.newOutputStream` can fail when the disk fills up, write permissions change, or storage hardware fails. When that happens:
 
-1. Đóng input/body stream để giải phóng HTTP connection resources.
-2. Đóng file stream.
-3. Xóa hoặc đánh dấu file tạm bị lỗi.
-4. Không ghi metadata “download completed”.
-5. Nếu retry, tính lại trạng thái từ **byte đã được xác minh**, không chỉ từ số byte HTTP đã nhận.
+1. Close the input/body stream to release HTTP connection resources.
+2. Close the file stream.
+3. Delete or mark the failed temp file.
+4. Never record "download completed" metadata.
+5. On retry, recompute state from **verified bytes**, not HTTP bytes received.
 
-### 8.4. Tải tiếp bằng `Range` không được append theo status 2xx
+### 8.4. Resuming with `Range` Must Never Append Based on `2xx` Status
 
-Với một file tạm đã có N byte, request:
+With a temp file holding `N` bytes, request:
 
 ```http
 GET /files/large.bin HTTP/1.1
@@ -879,86 +879,86 @@ Accept-Encoding: identity
 
 ```
 
-Khi nhận `206`, cần parse `Content-Range`, xác minh `first == N`, total, validator và body. Khi nhận `200`, phải **khởi tạo/tải lại toàn bộ representation**; không append vào file cũ. `416` không tự chứng minh file đã hoàn tất. Đọc headers xong rồi mới chọn ghi/append/truncate.
+On `206`, parse `Content-Range`, confirm `first == N`, total, validator, and body. On `200`, **restart/re-download the whole representation**; never append to the old file. `416` never proves completion on its own. Inspect headers before choosing write, append, or truncate.
 
-### 8.5. HTTP error body cũng có thể lớn
+### 8.5. HTTP Error Bodies Can Also Be Large
 
-Ngay cả với response `400`/`413`/`500`, đừng đọc vô hạn body lỗi vào RAM chỉ để log. Có thể đọc tối đa vài KiB để ghi nhận message, sau đó đóng stream. Cần che token, PII, signed URLs và byte tệp khỏi log.
+Even on `400`/`413`/`500` responses, never read an unbounded error body into RAM just for logging. Read at most a few KiB for error diagnostics, then close the stream. Redact tokens, PII, signed URLs, and file bytes from logs.
 
-## 9. Spring WebFlux: backpressure, `DataBuffer` và giới hạn codec
+## 9. Spring WebFlux: Backpressure, `DataBuffer`, and Codec Limits
 
-Spring WebFlux dùng luồng reactive, thích hợp cho một số workload có nhiều kết nối I/O mà không muốn **mỗi luồng đọc cần một thread chặn riêng**. Nhưng reactive không tự có nghĩa là “không buffering”.
+Spring WebFlux uses reactive streams, fitting workloads with many concurrent I/O streams where you want to avoid **pinning one blocking thread per stream**. However, reactive does not automatically mean "zero buffering."
 
-### 9.1. Vì sao `Mono<byte[]>`/`Mono<String>` vẫn có thể OOM?
+### 9.1. Why Can `Mono<byte[]>` / `Mono<String>` Still OOM?
 
-Nếu controller gom toàn bộ request body bằng `collectList()`, `DataBufferUtils.join(...)` hoặc decode thành một object rất lớn, nó vẫn có thể giữ nhiều byte trong RAM. Việc code trả `Mono` hay `Flux` không làm thay đổi bản chất **aggregate toàn body**.
+If a controller aggregates the entire body with `collectList()`, `DataBufferUtils.join(...)`, or decodes into a giant object, it still holds all bytes in RAM. Returning `Mono` or `Flux` does not change the reality of **buffering the full body**.
 
-Một số codecs có ngưỡng buffer trong memory và có thể phát sinh `DataBufferLimitException` khi vượt giới hạn. Cấu hình `maxInMemorySize` áp dụng cho **những thao tác codec/buffering tương ứng**, không phải một giới hạn tổng cho mọi raw streaming route.
+Some codecs enforce in-memory buffer limits and throw `DataBufferLimitException` when exceeded. `maxInMemorySize` configures **those codec/buffering operations**, not a universal cap for all raw streaming routes.
 
-### 9.2. Luồng `Flux<DataBuffer>` cần tiêu thụ có kiểm soát
+### 9.2. `Flux<DataBuffer>` Streams Must Be Consumed Under Control
 
-Sơ đồ khái niệm:
+Conceptual diagram:
 
 ```mermaid
 flowchart LR
     A["Network DATA/body bytes"] --> B["Flux<DataBuffer>"]
-    B --> C["Kiểm tra accumulated byte limit"]
+    B --> C["Check accumulated byte limit"]
     C --> D["Backpressure-aware file/storage writer"]
     D --> E["Finalize, validate, commit"]
 ```
 
-Một pipeline reactive đúng cần:
+A proper reactive pipeline must:
 
-- Kiểm tra **total bytes đã đọc**, không chỉ `Content-Length`.
-- Ghi theo luồng tới disk/object storage với tốc độ tiêu thụ thực.
-- Không `collectList` toàn file hoặc tạo queue không giới hạn.
-- Quản lý **release/retain** của `DataBuffer` theo contract API, kể cả lỗi, cancel và discard.
-- Không chặn Netty event-loop bằng `Files.write`, virus scan, JDBC hoặc code CPU-intensive tùy tiện.
-- Cleanup file tạm khi publisher bị cancel/error.
+- Check **total bytes read**, not just `Content-Length`.
+- Stream to disk/object storage at actual consumer pace.
+- Never `collectList` whole files or build unbounded queues.
+- Manage **`DataBuffer` release/retain** per API contract, including errors, cancellation, and discards.
+- Never block the Netty event loop with `Files.write`, virus scanning, JDBC, or heavy CPU work.
+- Clean up temp files when the publisher cancels or errors.
 
-### 9.3. `DataBufferUtils.write` không tự hoàn thành chính sách upload
+### 9.3. `DataBufferUtils.write` Does Not Complete Your Upload Policy
 
-Spring có tiện ích `DataBufferUtils.write(...)` để chuyển dữ liệu từ publisher ra file/stream. Nhưng người triển khai vẫn phải thiết kế:
+Spring provides `DataBufferUtils.write(...)` to drain a publisher into a file/stream. Still, implementers must design:
 
-1. Limit trên tổng byte **đã đi qua** pipeline.
-2. Xử lý `DataBuffer` sở hữu/release đúng.
-3. Quản lý cancellation/error và temp-file cleanup.
-4. Ghi có quota, timeout và backpressure.
-5. Kiểm tra checksum/content type/virus scan, quyền và công bố object đúng trạng thái.
+1. Limits on total bytes **flowing through** the pipeline.
+2. Proper `DataBuffer` ownership and release.
+3. Cancellation/error handling and temp-file cleanup.
+4. Writes bounded by quotas, timeouts, and backpressure.
+5. Checksum/content-type/virus checks, permissions, and safe object publication.
 
-Một đoạn như `request.getBody().collectList()` không được coi là streaming an toàn chỉ vì nguồn là `Flux<DataBuffer>`.
+Something like `request.getBody().collectList()` is never safe streaming just because the source is `Flux<DataBuffer>`.
 
-### 9.4. Backpressure là gì?
+### 9.4. What Is Backpressure?
 
-Nếu writer chỉ ghi ổ đĩa được 10 MiB/s nhưng inbound stream có thể đạt 100 MiB/s, hệ thống cần **làm chậm upstream** hoặc giới hạn hàng đợi để dữ liệu không chất đống trong memory.
+If a writer persists to disk at 10 MiB/s while the inbound stream pushes at 100 MiB/s, the system must **slow down upstream** or bound queues so data does not pile up in memory.
 
-Backpressure cho phép downstream biểu đạt khả năng tiêu thụ, nhưng:
+Backpressure lets downstream signal consumption capacity, yet:
 
-- Không thay thế disk quota.
-- Không ngăn malicious client gửi rất chậm (*slow upload*).
-- Không tự giới hạn kích thước object.
-- Không bảo đảm mọi connector/proxy phía trước đều truyền backpressure end-to-end.
-- Không miễn trừ trách nhiệm cleanup khi client disconnect.
+- It does not replace disk quotas.
+- It does not stop malicious clients from sending very slowly (*slow uploads*).
+- It does not automatically limit object size.
+- It does not guarantee every upstream connector/proxy propagates backpressure end-to-end.
+- It does not remove cleanup duties when clients disconnect.
 
-### 9.5. Cần biết chỗ nào đang **blocking**
+### 9.5. Know Where Work Is **Blocking**
 
-| Công việc | Rủi ro trong reactive/event loop | Biện pháp |
+| Task | Risk on reactive event loop | Mitigation |
 |---|---|---|
-| Đọc/ghi file bằng blocking stream | Event-loop bị chặn. | Dùng API phù hợp hoặc scheduler dành cho blocking I/O. |
-| Virus scanning CPU-heavy | Làm giảm khả năng xử lý các stream khác. | Tách sang worker/resource pool giới hạn. |
-| Hash SHA-256 toàn file | Tốn CPU theo byte, dù không cần nhiều RAM. | Giới hạn concurrency, có thể thực hiện theo luồng. |
-| Gọi database đồng bộ | Blocking request path. | Driver/reactive adapter phù hợp hoặc isolate. |
-| Tạo `byte[]`/`String` từ toàn body | RAM vẫn tăng theo file. | Stream + giới hạn aggregate size. |
+| Reading/writing files with blocking streams | Event loop stalls. | Use appropriate APIs or a dedicated blocking-I/O scheduler. |
+| CPU-heavy virus scanning | Starves other active streams. | Offload to bounded worker/resource pool. |
+| Whole-file SHA-256 hashing | CPU cost scales with bytes, though RAM stays small. | Limit concurrency; compute incrementally while streaming. |
+| Synchronous database calls | Blocks request path. | Use reactive drivers/adapters or isolate appropriately. |
+| Materializing `byte[]`/`String` from body | RAM still grows with file size. | Stream and bound aggregate sizes. |
 
-Chọn Spring MVC hay WebFlux theo hạ tầng, loại storage, chiến lược thread/concurrency và kỹ năng vận hành. Không có lý do mặc định phải chuyển toàn bộ hệ thống sang reactive chỉ để gửi một tệp lớn; Servlet streaming với giới hạn đúng cũng có thể đáp ứng.
+Choose Spring MVC or WebFlux based on infrastructure, storage type, thread/concurrency strategy, and operational skills. There is no blanket requirement to rewrite a system as reactive solely to transfer large files; properly bounded Servlet streaming works well too.
 
-## 10. Range, `206` và resume giúp giảm băng thông cho download lớn
+## 10. Range, `206`, and Resumption Cut Bandwidth on Large Downloads
 
-Với file lớn đã tải dở, `Range` có thể tránh tải lại những byte đã xác minh. Nhưng nó không phải một cách **loại bỏ giới hạn bộ nhớ** nếu client vẫn dùng `BodyHandlers.ofByteArray()` hoặc server vẫn buffer toàn response.
+For interrupted large downloads, `Range` avoids re-fetching verified bytes. Yet it does not **eliminate memory limits** if the client still uses `BodyHandlers.ofByteArray()` or the server buffers whole responses.
 
-### 10.1. Tính toán một đoạn thực tế
+### 10.1. Calculating a Realistic Slice
 
-Giả sử selected representation dài **1.048.576.000 byte** (1.000 MiB). Client đã lưu đúng **524.288.000 byte** đầu (500 MiB). Byte còn thiếu đầu tiên là offset 524.288.000.
+Suppose a selected representation is **1,048,576,000 bytes** (1,000 MiB). The client already persisted the first **524,288,000 bytes** (500 MiB). The first missing byte sits at offset 524,288,000.
 
 ```http
 GET /files/big.iso HTTP/1.1
@@ -969,7 +969,7 @@ Accept-Encoding: identity
 
 ```
 
-Nếu validator còn khớp, server xử lý Range có thể trả:
+If the validator matches, a range-capable server can return:
 
 ```http
 HTTP/1.1 206 Partial Content
@@ -978,203 +978,203 @@ Content-Range: bytes 524288000-1048575999/1048576000
 Content-Length: 524288000
 ETag: "iso-v4"
 
-[524288000 byte của cùng selected representation]
+[524288000 bytes of the same selected representation]
 ```
 
-Client phải **stream 500 MiB còn lại vào đúng offset**, không giữ toàn bộ 500 MiB trong RAM. `Content-Length` phản ánh chiều dài **response content hiện tại**; `Content-Range` phản ánh total representation.
+The client must **stream the remaining 500 MiB straight to the exact offset**, never holding all 500 MiB in RAM. `Content-Length` reflects the **current response content** length; `Content-Range` reflects total representation length.
 
-### 10.2. Nếu file thay đổi giữa các lần tải
+### 10.2. When the File Changes Between Requests
 
-Khi `If-Range` không khớp, server bỏ qua Range và thường trả full `200`. Client **không append full response vào file cũ**; nó phải tạo file tạm mới cho representation mới. Một ETag mạnh phải phản ánh đúng selected representation, không được chỉ dựa vào filename/size khi byte có thể đổi.
+When `If-Range` mismatches, the server ignores Range and typically returns full `200`. The client **must not append the full response to the old file**; it must create a fresh temp file for the new representation. Strong ETags must reflect the exact selected representation, never merely filename or size when bytes can change.
 
-### 10.3. Nếu server trả `416`
+### 10.3. When the Server Returns `416`
 
-Với file dài `N`, request `Range: bytes=N-` không còn byte để phục vụ. `416` có thể mang `Content-Range: bytes */N`. Client không nên lập tức tuyên bố download hoàn tất chỉ vì local file length cũng bằng N; file có thể chứa khoảng trống, byte trùng hoặc data của version khác. Cần kiểm tra **validator, byte coverage và integrity**.
+For an `N`-byte file, `Range: bytes=N-` has no bytes left to serve. `416` may carry `Content-Range: bytes */N`. The client must not immediately declare the download complete solely because local file length also equals `N`; the file might hold gaps, duplicate bytes, or another version's data. Verify **validator, byte coverage, and integrity**.
 
-### 10.4. Một `206` vẫn có thể bị cắt giữa chừng
+### 10.4. A `206` Can Still Break Mid-Transfer
 
-Headers có thể khai 500 MiB nhưng kết nối ngắt sau 300 MiB thực nhận. Đừng tăng checkpoint theo byte **dự kiến**. Chỉ giữ phần đã ghi và xác minh, retry từ offset thực còn thiếu. Một response đã commit `206` không thể chuyển thành `500` giữa body.
+Headers may advertise 500 MiB, yet the connection drops after 300 MiB arrive. Never advance checkpoints by **expected** bytes. Keep only persisted and verified slices, and resume from the actual missing offset. An already-committed `206` cannot switch to `500` mid-body.
 
-### 10.5. Nhiều khoảng và `multipart/byteranges`
+### 10.5. Multiple Intervals and `multipart/byteranges`
 
 ```http
 Range: bytes=0-99,100000-100099
 ```
 
-Server có thể trả `206` với `Content-Type: multipart/byteranges; boundary=...`; mỗi part có `Content-Range`. Body response chứa cả **MIME boundary/headers**, không phải chỉ 200 byte hữu ích. Nếu downloader chỉ hỗ trợ một prefix liên tục, hãy yêu cầu **một phạm vi** thay vì tự xử lý multipart phức tạp.
+The server may return `206` with `Content-Type: multipart/byteranges; boundary=...`, each part carrying `Content-Range`. The body includes **MIME boundaries/headers**, not merely 200 payload bytes. If a downloader only handles one contiguous prefix, request **a single range** instead of complicating it with multipart.
 
-### 10.6. Truyền theo dòng qua object storage và CDN
+### 10.6. Streaming Through Object Storage and CDNs
 
-Một CDN có thể lấy toàn object từ origin rồi phục vụ Range cho client; một reverse proxy có thể buffer body; object storage có thể hỗ trợ Range trực tiếp. Để biết memory và egress thực sự đi qua chặng nào, phải:
+A CDN might pull the whole object from origin before serving Range to clients; a reverse proxy might buffer responses; object storage may serve Range natively. To see where memory and egress actually flow:
 
-- Kiểm tra cấu hình proxy **request/response buffering**.
-- Quan sát response headers cuối và byte thực gửi.
-- Kiểm tra HTTP caching/ETag/Vary/content coding khi cache partial responses.
-- Đo disk/network I/O ở origin và edge.
-- Kiểm thử end-to-end thay vì chỉ thử controller trực tiếp.
+- Check proxy **request/response buffering** configuration.
+- Inspect final response headers and actual transmitted bytes.
+- Verify HTTP caching, ETags, `Vary`, and content coding when caching partials.
+- Measure disk/network I/O at both origin and edge.
+- Test end-to-end rather than only calling controllers directly.
 
-### 10.7. Không coi một Range nhỏ là chi phí hệ thống nhỏ
+### 10.7. Never Mistake a Tiny Range for Tiny System Cost
 
-Một request `Range: bytes=0-0` trả một byte nhưng vẫn tốn authentication, rate limiting, cache lookup, connection/TLS và có thể random I/O trên object lớn. Hàng nghìn ranges một byte có thể là **range flood**. Server cần giới hạn số request/ranges và chi phí, không chỉ response content length.
+`Range: bytes=0-0` returns 1 byte yet still incurs authentication, rate limiting, cache lookup, TLS/connection setup, and potentially random I/O on a huge object. Thousands of 1-byte ranges constitute a **range flood**. Servers must limit request/range counts and resource cost, not just response `Content-Length`.
 
-## 11. Tính ngân sách RAM, ổ tạm, băng thông và concurrency
+## 11. Budgeting RAM, Temp Disk, Bandwidth, and Concurrency
 
-Streaming giúp giảm bộ nhớ theo **file size**, nhưng không loại bỏ bài toán số lượng request và thời gian giữ tài nguyên.
+Streaming removes linear memory scaling by **file size**, yet leaves concurrency and resource-hold duration to manage.
 
-### 11.1. Ví dụ năng lực cho 100 upload đồng thời
+### 11.1. Capacity Example for 100 Concurrent Uploads
 
-Giả sử hệ thống cho phép:
+Suppose a system permits:
 
-- Upload file tối đa **100 MiB**.
-- Có tối đa **100 upload đồng thời**.
-- Mỗi upload dùng buffer ứng dụng **64 KiB**.
-- Multipart spooling hoặc raw upload dùng ổ tạm.
+- Max upload file: **100 MiB**.
+- Max **100 concurrent uploads**.
+- **64 KiB** app buffer per upload.
+- Multipart spooling or raw upload staging on temp disk.
 
-**Bộ nhớ riêng của 100 buffer:**
+**Memory for just those 100 buffers:**
 
 \[
 100\times 64\ \mathrm{KiB} = 6\,400\ \mathrm{KiB}
 \approx 6{,}25\ \mathrm{MiB}.
 \]
 
-**Dung lượng file tạm nếu cả 100 upload cùng gần chạm giới hạn:**
+**Temp disk space if all 100 uploads approach the limit simultaneously:**
 
 \[
 100\times 100\ \mathrm{MiB}=10\,000\ \mathrm{MiB}
 \approx 9{,}77\ \mathrm{GiB}.
 \]
 
-Tức là RAM dành cho những buffer được nêu chỉ khoảng vài MiB, trong khi temporary disk có thể cần **xấp xỉ 10 GiB cộng overhead**. Cộng thêm server buffers, TLS, threads, metadata, pending uploads và object staging.
+Thus, RAM for those buffers is only a few MiB, while temp disk can require **nearly 10 GiB plus overhead**—on top of server buffers, TLS, threads, metadata, pending uploads, and staging.
 
-Nếu vùng tạm chỉ có 4 GiB, hệ thống có thể hết ổ **dù endpoint hoàn toàn không gọi `readAllBytes()`**.
+If `/tmp` has only 4 GiB, the system runs out of disk **even though the endpoint never called `readAllBytes()`**.
 
-### 11.2. Giới hạn concurrency không phải chỉ giới hạn thread
+### 11.2. Concurrency Limits Are More Than Thread Limits
 
-Một upload dùng một worker thread trong mô hình blocking cũng có thể giữ:
+In a blocking model, one upload worker thread can pin:
 
-- Kết nối client lâu, có thể vài phút/giờ.
-- Socket buffer và TLS state.
-- File descriptor.
-- Temporary file và inode.
-- Phiên quét virus hoặc giải nén.
-- DB connection nếu code giữ transaction sai cách.
-- Slot trong thread pool hoặc queue.
+- A long-lived client connection for minutes or hours.
+- Socket buffers and TLS state.
+- A file descriptor.
+- A temporary file and inode.
+- A virus-scan or decompression session.
+- A DB connection if transactions are held open improperly.
+- A thread-pool or queue slot.
 
-Ngay cả WebFlux không dùng một thread cho mỗi kết nối cũng vẫn cần quản lý những nguồn lực trên. **Không giữ transaction database mở suốt thời gian client upload hàng GiB** nếu nghiệp vụ có thể tách lưu object và commit metadata sau.
+Even WebFlux—without one thread per connection—still pins all those remaining resources. **Never hold a database transaction open while a client uploads gigabytes** when you can decouple object storage from committing metadata afterward.
 
-### 11.3. Băng thông và thời gian upload
+### 11.3. Bandwidth and Upload Duration
 
-Nếu tốc độ upload thực tế là **5 MiB/s**, một tệp **100 MiB** lý tưởng cần:
+At a sustained **5 MiB/s**, a **100 MiB** file ideally takes:
 
 \[
 100\ \mathrm{MiB} / (5\ \mathrm{MiB/s})=20\ \mathrm{s}.
 \]
 
-Đây là thời gian **truyền dữ liệu thuần ở tốc độ không đổi**, không tính RTT, TLS, retransmission, network contention, scanning và storage I/O. Nếu client chỉ gửi **10 KiB/s**, cùng tệp cần thời gian lâu hơn hàng trăm lần, có thể giữ tài nguyên quá lâu.
+That is **pure transfer time at constant throughput**, excluding RTT, TLS, retransmissions, congestion, scanning, and storage I/O. If a client trickles at **10 KiB/s**, the same file takes hundreds of times longer, pinning resources.
 
-Cần **idle timeout**, **tổng duration budget**, và khi phù hợp **minimum sustained throughput** hoặc chính sách slow-client, nhưng cũng tránh loại bỏ vô lý người dùng trên mạng di động chậm. Không có một ngưỡng chung cho mọi khu vực/mạng.
+Configure **idle timeouts**, **total duration budgets**, and where suitable **minimum sustained throughput** or slow-client policies—while avoiding unfairly kicking legitimate users on slow mobile links. No single threshold fits all regions and networks.
 
-### 11.4. Bốn loại quota bổ trợ nhau
+### 11.4. Four Complementary Quota Types
 
-| Loại quota | Ví dụ chính sách | Đối tượng |
+| Quota type | Example policy | Target |
 |---|---|---|
-| Per-object | Mỗi file tối đa 100 MiB. | Chặn một file quá lớn. |
-| Per-request | Tổng multipart body tối đa 110 MiB. | Chặn nhiều parts cộng dồn. |
-| Per-tenant | Tối đa 10 GiB đã lưu. | Tránh một tenant chiếm storage. |
-| In-flight | Tối đa 4 upload đang chạy per user. | Giữ concurrency trong ngân sách. |
+| Per-object | Max 100 MiB per file. | Blocks single oversized files. |
+| Per-request | Max 110 MiB total multipart body. | Blocks accumulated parts. |
+| Per-tenant | Max 10 GiB stored total. | Prevents one tenant exhausting storage. |
+| In-flight | Max 4 active uploads per user. | Keeps concurrency within budget. |
 
-Ngoài ra còn quota egress, tổng requests/s, thời gian, decoded bytes và giới hạn file parts. Số minh họa trên là **chính sách ví dụ**, không phải mặc định hoặc khuyến nghị toàn cục.
+Add egress quotas, requests/sec limits, timeouts, decoded-byte caps, and part-count caps as needed. The numbers above are **illustrative policies**, not defaults or universal recommendations.
 
-### 11.5. Preflight reservation và cleanup
+### 11.5. Preflight Reservation and Cleanup
 
-Với upload lớn, có thể dùng bước tạo upload session:
+For large uploads, use an upload-session setup step:
 
 ```text
-POST /v1/upload-sessions        → kiểm tra auth/quota, cấp upload ID
-PUT  /v1/upload-sessions/{id}  → stream bytes/chunks vào staging
-POST /v1/upload-sessions/{id}/complete → validate checksum, commit
-DELETE /v1/upload-sessions/{id} → cancel và cleanup
+POST /v1/upload-sessions               → check auth/quota, issue upload ID
+PUT  /v1/upload-sessions/{id}          → stream bytes/chunks into staging
+POST /v1/upload-sessions/{id}/complete → verify checksum, commit
+DELETE /v1/upload-sessions/{id}        → cancel and clean up
 ```
 
-Đây là **contract ứng dụng minh họa**, không phải chuẩn giao thức HTTP resumable upload bắt buộc. Session cần expiration, idempotency, permission, storage quota và việc kiểm tra tất cả chunks thuộc cùng một object/version.
+This is an **illustrative application contract**, not a mandatory HTTP resumable-upload standard. Sessions require expiration, idempotency, permissions, storage quotas, and verification that all chunks match one object/version.
 
-### 11.6. Upload thẳng tới object storage
+### 11.6. Direct-to-Object-Storage Uploads
 
-Một thiết kế thường hiệu quả:
+An effective architecture:
 
 ```mermaid
 sequenceDiagram
     participant C as Client
     participant A as Application API
     participant S as Object storage
-    C->>A: Xin upload session / quyền và quota
-    A-->>C: Session + upload URL/part specification
-    C->>S: Upload bytes trực tiếp theo session
+    C->>A: Request upload session / auth & quota
+    A-->>C: Session + upload URL / part spec
+    C->>S: Upload bytes directly per session
     S-->>C: Storage response / part identifiers
-    C->>A: Yêu cầu complete với manifest
-    A->>S: Xác minh object/parts/size/checksum
+    C->>A: Request complete with manifest
+    A->>S: Verify object / parts / size / checksum
     S-->>A: Metadata verified
     A-->>C: Committed object ID / status
 ```
 
-Ưu điểm là app server không cần làm data proxy cho nhiều GiB, nhưng **không được để client tự tuyên bố “đã upload xong”** chỉ dựa trên số part nó nghĩ đã gửi. API phải xác minh object storage báo gì, kiểm soát quyền upload, destination bucket/key, content type, tổng bytes và checksum theo yêu cầu. Không log signed upload URLs chưa hết hạn.
+The advantage is keeping the app server out of multi-GiB proxying, yet **never let the client self-assert "upload finished"** based solely on parts it claims to have sent. The API must verify what object storage actually holds, enforce upload permissions, bucket/key containment, content type, total bytes, and checksums. Never log active signed upload URLs.
 
-### 11.7. Mọi queue đều cần giới hạn
+### 11.7. Every Queue Must Be Bounded
 
-Một server có thể đọc stream vào `ArrayBlockingQueue` có bounded capacity rồi writer xử lý dần. Nếu dùng queue vô hạn và producer nhanh hơn consumer, memory vẫn tăng dù mỗi item chỉ là 64 KiB.
+A server might read a stream into an `ArrayBlockingQueue` with bounded capacity while a writer drains it. Using an unbounded queue when the producer outpaces the consumer still balloons memory even in 64 KiB chunks.
 
-Tương tự, một reactive stream dùng `onBackpressureBuffer` không giới hạn có thể trở thành **buffer toàn upload dạng phân mảnh**. Streaming an toàn yêu cầu **bounded buffering + flow control + cancellation + cleanup**.
+Likewise, a reactive stream using an unbounded `onBackpressureBuffer` simply becomes a **fragmented whole-upload buffer in RAM**. Safe streaming demands **bounded buffering + flow control + cancellation + cleanup**.
 
-## 12. Timeouts và partial failures là một phần của API
+## 12. Timeouts and Partial Failures Are Part of the API
 
-### 12.1. Ba thời điểm lỗi cần phân biệt
+### 12.1. Three Failure Phases to Distinguish
 
-1. **Trước khi có request body:** server phát hiện `Content-Length` quá lớn, auth sai hoặc header malformed. Có thể gửi final `413`/`401`/`400` sớm.
-2. **Đang đọc request body:** byte thực vượt limit, client ngắt, disk full hoặc proxy đóng kết nối. Cần hủy file tạm và rollback metadata.
-3. **Đang gửi response body:** client download ngắt hoặc storage lỗi sau khi response headers đã commit. Không thể thay status đã gửi thành một response lỗi JSON mới trong cùng stream.
+1. **Before reading the request body:** server detects oversized `Content-Length`, bad auth, or malformed headers. Can return final `413`/`401`/`400` early.
+2. **While reading the request body:** actual bytes exceed limit, client disconnects, disk fills, or proxy closes connection. Must discard temp files and roll back metadata.
+3. **While sending the response body:** download client disconnects or storage fails after response headers committed. Cannot rewrite the sent status into a fresh JSON error on the same stream.
 
-### 12.2. Không hứa mọi lỗi đều thành một status HTTP
+### 12.2. Never Promise Every Error Becomes an HTTP Status
 
-Ví dụ server phát `HTTP/1.1 200 OK` + `Content-Length: 104857600` rồi stream 20 MiB và ổ đĩa nguồn phát lỗi. Server **không thể quay lại đổi response đã commit thành `500`**. Client có thể thấy body ngắn hơn dự kiến hoặc reset, và cần coi download chưa hoàn tất.
+Suppose the server emits `HTTP/1.1 200 OK` + `Content-Length: 104857600`, streams 20 MiB, and then the source disk fails. The server **cannot rewind and turn the committed response into `500`**. The client observes a truncated body or stream reset and must treat the download as incomplete.
 
-Ngược lại, nếu lỗi được phát hiện **trước khi response bắt đầu**, server có thể trả `500`/`503` hoặc status khác thích hợp. Quan trọng là log/correlation ID phân biệt **error trước commit** và **error sau commit**.
+Conversely, if failure happens **before the response starts**, the server can return `500`/`503` or another appropriate status. Logs and correlation IDs should distinguish **pre-commit errors** from **post-commit errors**.
 
-### 12.3. Slowloris, slow upload và idle timeout
+### 12.3. Slowloris, Slow Uploads, and Idle Timeouts
 
-Một client gửi header/body rất chậm có thể chiếm kết nối trong thời gian dài. Server/proxy nên áp:
+A client dripping headers or body bytes very slowly can pin connections for a long time. Servers/proxies should enforce:
 
-- Header read timeout.
-- Request body idle timeout.
-- Tổng request duration hoặc policy throughput hợp lý.
-- Concurrency limit.
-- Per-client/per-tenant rate limit.
-- Circuit breaker/load shedding khi storage quá tải.
+- Header read timeouts.
+- Request body idle timeouts.
+- Reasonable total request duration or throughput policies.
+- Concurrency caps.
+- Per-client/per-tenant rate limits.
+- Circuit breaking/load shedding when storage overloads.
 
-Các giá trị cần thử trên mạng thực và với người dùng hợp pháp, không “cấm mạng chậm” theo một ngưỡng tùy ý.
+Tune thresholds on real networks with legitimate users rather than blocking slow mobile networks at arbitrary cutoffs.
 
-### 12.4. Client cancellation và cleanup
+### 12.4. Client Cancellation and Cleanup
 
-Khi người dùng hủy:
+When a user cancels:
 
-- Dừng đọc thêm body/không tiêu thụ CPU giải nén.
-- Đóng network/file streams.
-- Hủy hoặc đánh dấu upload session.
-- Xóa file tạm không cần giữ; nếu hỗ trợ resume, lưu trạng thái **IN_PROGRESS** với TTL/quota rõ ràng.
-- Không publish file thành phẩm hoặc trả metadata “READY” trước khi mọi bước kiểm tra đạt.
+- Stop reading more body bytes and halt decompression CPU work.
+- Close network and file streams.
+- Cancel or transition the upload session.
+- Delete unretained temp files; if resumable, keep `IN_PROGRESS` state with clear TTL/quotas.
+- Never publish completed objects or return `READY` metadata until all checks pass.
 
-### 12.5. Retry: GET và POST có ý nghĩa khác nhau
+### 12.5. Retries: GET and POST Have Different Semantics
 
-GET thường có ngữ nghĩa safe và có thể retry có giới hạn khi network lỗi. POST upload có thể tạo resource; nếu client không nhận response sau khi gửi đủ bytes, nó **không biết server đã commit hay chưa**. Không retry mù quáng tạo file trùng. Dùng **idempotency key**, upload session ID, object version/status endpoint và quy tắc commit idempotent theo contract.
+GET is safe and generally supports bounded retries on network errors. POST uploads can create resources; if the client loses connection after sending all bytes without receiving a response, it **does not know whether the server committed**. Never retry blindly creating duplicate files. Use **idempotency keys**, upload session IDs, status-query endpoints, and idempotent completion contracts.
 
-### 12.6. Tải tiếp trên byte đúng là bài toán storage state
+### 12.6. Byte-Accurate Resumption Depends on Storage State
 
-Giả sử client đang upload file bằng các chunks do ứng dụng tự định nghĩa. Nó cần biết session đã lưu **những part nào và checksum nào**, không chỉ socket gửi được bao nhiêu byte. Với download, nó cần biết local file đã ghi và xác minh **những byte nào**, không chỉ HTTP server công bố `Content-Length`. Hai hướng cùng cần trạng thái bền vững nhưng **không dùng chung một ý nghĩa chuẩn của `Range`**.
+Suppose a client uploads a file via application-defined chunks. It must know **which parts and checksums** the session persisted, not just how many bytes the socket wrote. For downloads, it must know **which bytes** the local file persisted and verified, not merely the server's `Content-Length`. Both directions need durable state, yet **do not share a single standard `Range` mechanism**.
 
-## 13. Bảo mật tệp lớn: ngoài kích thước còn có nội dung
+## 13. Security for Large Files: Beyond Size, Check Content
 
-### 13.1. Filename là metadata không đáng tin
+### 13.1. Filenames Are Untrusted Metadata
 
-Một request multipart có thể gắn filename như:
+A multipart request may attach filenames like:
 
 ```text
 ../../config.yml
@@ -1183,101 +1183,101 @@ report.pdf.exe
 file-with-control-characters
 ```
 
-Không ghi trực tiếp filename vào đường dẫn storage. Tạo object ID hoặc storage key server kiểm soát, chuẩn hóa metadata hiển thị, và áp policy tránh path traversal, symlink/hardlink race, filename collision, Unicode confusables khi cần.
+Never write directly to a filename-derived storage path. Generate a server-controlled object ID or storage key, normalize display metadata, and protect against path traversal, symlink/hardlink races, collisions, and Unicode confusables as needed.
 
-### 13.2. Media type do client khai có thể sai
+### 13.2. Client-Declared Media Types Can Be Wrong
 
-`Content-Type: image/png` hoặc filename `photo.png` **không chứng minh bytes là PNG hợp lệ**. Tùy mức rủi ro, cần kiểm tra signature/format bằng parser an toàn, giải nén có giới hạn, virus/malware scanning hoặc định dạng whitelist. Đừng xử lý mọi file upload như dữ liệu đáng tin chỉ vì Content-Type trông hợp lệ.
+`Content-Type: image/png` or `filename="photo.png"` **does not prove the bytes are a valid PNG**. Depending on risk level, verify file signatures/formats with safe parsers, run bounded decompression, scan for malware, and enforce format allowlists. Never treat uploads as trusted merely because `Content-Type` looks benign.
 
-### 13.3. Zip bomb và decompression limit
+### 13.3. Zip Bombs and Decompression Limits
 
-Một archive nén chỉ vài MiB có thể giải nén thành hàng GiB/TiB hoặc hàng triệu file nhỏ. Giới hạn network body không đủ; cần kiểm soát:
+An archive of a few MiB can decompress to GiB/TiB or millions of tiny files. Limiting network body size is not enough; bound:
 
-1. Tổng decoded bytes.
-2. Số entries.
-3. Dung lượng từng entry.
-4. Độ sâu thư mục/nested archives.
-5. Số lần giải nén lồng nhau.
-6. Thời gian/CPU.
-7. Đường dẫn entry khi extract để tránh **zip slip/path traversal**.
+1. Total decoded bytes.
+2. Entry count.
+3. Individual entry size.
+4. Directory/nested-archive depth.
+5. Nested decompression passes.
+6. CPU/wall-clock time.
+7. Extracted entry paths against **Zip Slip / path traversal**.
 
-Không bao giờ giải nén một archive không đáng tin trực tiếp vào thư mục ứng dụng có quyền ghi rộng mà chưa kiểm tra các ràng buộc đó.
+Never extract an untrusted archive directly into an application directory with broad write permissions without enforcing these constraints.
 
-### 13.4. Multipart parser, request smuggling và framing
+### 13.4. Multipart Parsers, Request Smuggling, and Framing
 
-Không tự parse raw HTTP/1.1 bằng `split("\\r\\n")` hoặc trộn `Content-Length` với `Transfer-Encoding` sai chuẩn. Dùng HTTP server/parser được bảo trì, giới hạn headers, và đảm bảo proxy/origin thống nhất framing để tránh request desynchronization/smuggling.
+Never parse raw HTTP/1.1 with `split("\\r\\n")` or mix `Content-Length` and `Transfer-Encoding` improperly. Use maintained HTTP servers/parsers, bound headers, and keep proxy/origin framing consistent to prevent request desynchronization/smuggling.
 
-Multipart boundary/part header có thể được tạo có chủ đích để làm parser quá tải. Giới hạn **cả request size lẫn metadata/part count**, và dùng thư viện có bảo trì.
+Crafted multipart boundaries/part headers can also overload parsers. Limit **both request size and metadata/part counts**, and rely on maintained libraries.
 
-### 13.5. Thông tin nhạy cảm và cache
+### 13.5. Sensitive Information and Caching
 
-Tệp được tải xuống có thể chứa dữ liệu khách hàng. `Content-Disposition: attachment` không ngăn cache lưu nó. Chọn `Cache-Control: private`/`no-store` phù hợp, đảm bảo CDN cache key/authorization đúng và không phát byte trước khi phân quyền.
+Downloaded files can hold customer data. `Content-Disposition: attachment` does not prevent caching. Choose appropriate `Cache-Control: private`/`no-store`, keep CDN cache keys/authorization accurate, and never stream bytes before authorization.
 
-Ngay cả request `Range: bytes=0-0` hoặc `HEAD` cũng có thể làm lộ byte hoặc `Content-Length`/ETag nhạy cảm. Giới hạn kích thước không phải cơ chế authorization.
+Even `Range: bytes=0-0` or `HEAD` can leak sensitive bytes or `Content-Length`/ETags. Size limits are not authorization.
 
-### 13.6. Integrity và trust của nguồn
+### 13.6. Integrity and Source Trust
 
-Khi cần bảo vệ tệp khỏi hỏng dữ liệu:
+When protecting files from corruption:
 
-- Tính SHA-256 toàn file hoặc từng chunk **theo đúng byte representation được quy định**.
-- Lấy expected digest từ manifest/kênh tin cậy.
-- Xác thực chữ ký hoặc publisher khi có yêu cầu chống giả mạo.
-- Không coi opaque ETag bắt buộc là MD5/SHA-256.
-- Không coi byte count/`Content-Length` là bằng chứng integrity.
+- Compute SHA-256 over the whole file or per chunk **on the exact specified byte representation**.
+- Obtain expected digests from trusted manifests/channels.
+- Verify digital signatures or publisher authenticity when anti-tampering is required.
+- Never assume an opaque ETag equals MD5/SHA-256.
+- Never treat byte count/`Content-Length` as proof of integrity.
 
-Với HTTP, RFC 9530 định nghĩa `Content-Digest` và `Repr-Digest`, nhưng phải phân biệt digest của **message content** với digest của **selected representation**. Khi dùng `206`, digest một response có thể chỉ bao phủ **partial content**, không phải file hoàn chỉnh.
+In HTTP, RFC 9530 defines `Content-Digest` and `Repr-Digest`, yet you must distinguish **message content** digests from **selected representation** digests. On `206`, a response's digest may cover only the **partial content**, not the full file.
 
-### 13.7. Quota và công bằng giữa người dùng
+### 13.7. Quotas and Multi-Tenant Fairness
 
-Một user có thể mở 100 phiên upload, mỗi phiên mới gửi vài byte mỗi giây, giữ tài nguyên dù chưa vượt giới hạn file. Cần quota/rate limits per user/IP/tenant, số phiên đang mở, reserved storage, TTL và số request đồng thời. Không dựa vào `413` như biện pháp chống mọi dạng DoS.
+One user could open 100 upload sessions dripping a few bytes per second each, tying up resources without hitting file-size caps. Enforce quotas and rate limits per user/IP/tenant across open sessions, reserved storage, TTLs, and concurrent requests. Never rely on `413` alone to stop DoS.
 
-## 14. Chẩn đoán lỗi khi truyền tệp lớn
+## 14. Troubleshooting Large File Transfers
 
-### 14.1. Ma trận nguyên nhân
+### 14.1. Root-Cause Matrix
 
-| Triệu chứng | Nguyên nhân khả dĩ | Cách kiểm tra/khắc phục |
+| Symptom | Likely causes | Inspection / fix |
 |---|---|---|
-| JVM `OutOfMemoryError` khi upload 2 GiB | `readAllBytes()`, `MultipartFile.getBytes()`, aggregate body hoặc nhiều bản sao buffer. | Profile heap; dùng bounded streaming, giới hạn concurrency. |
-| Heap không cao nhưng pod bị OOMKilled | Native memory, direct buffers, thread stacks, container memory hoặc tmpfs tính vào memory limit. | Đọc RSS/container metrics; kiểm tra `/tmp` là disk hay memory-backed. |
-| Upload `413` dù file nằm trong API contract | Ingress/proxy nhỏ hơn app limit, hoặc multipart overhead làm total request vượt limit. | Truy vết chặng trả `413`, so per-file và total caps. |
-| Upload `431` | Header fields quá lớn, cookie hoặc metadata trong header. | Giảm header, kiểm tra limit; không coi là body quá lớn. |
-| Upload `400` với request body | Framing malformed, multipart boundary sai, request bị cắt. | Phân tích parser errors, Content-Length/Transfer-Encoding. |
-| Upload `408`/timeout | Client chậm, idle timeout, reverse proxy/gateway timeout. | Xem từng timeout và tốc độ thực; cân nhắc session upload. |
-| Client không nhận HTTP status | TLS/connection reset khi đang gửi hoặc trước response. | Phân biệt transport error với `413`/`500` thực. |
-| Controller không chạy, file vẫn chiếm ổ tạm | Multipart resolver/servlet đã spool trước controller. | Kiểm tra temp directory, multipart parser và cleanup. |
-| Disk full dù request nhỏ | Nhiều upload đồng thời, temp files bỏ sót, multipart part flood. | Quota, TTL cleanup, session/inode metrics. |
-| `MultipartFile.getSize()` nhỏ nhưng disk đầy | Nhiều parts, requests đồng thời hoặc file tạm cũ chưa xóa. | Tổng request/concurrency/storage quota. |
-| Raw streaming endpoint vượt limit | Chỉ kiểm tra `Content-Length`, không đếm actual bytes. | Đếm trong loop và dừng trước write vượt cap. |
-| Upload nén nhỏ nhưng giải nén phá ổ | Compression bomb, ZIP nhiều entries. | Giới hạn decoded bytes, ratio, entries, recursion/time. |
-| Download trả `200` nhưng file thiếu | Response stream bị cắt, client disconnect, storage I/O lỗi sau commit. | Kiểm tra byte count, `Content-Length`, checksum, transport logs. |
-| Download RAM tăng theo kích thước file | `Files.readAllBytes()` hoặc `ofByteArray()`. | `Resource`/`StreamingResponseBody`/`ofInputStream()`. |
-| Download file hỏng khi resume | Append `200`, `Content-Range` lệch hoặc khác ETag/coding. | Rẽ nhánh theo status, validate offset/validator/hash. |
-| `206 multipart` bị ghi như file binary | Không parse MIME parts. | Xác minh `Content-Type: multipart/byteranges`. |
-| `Range` GET trả `200` | Server bỏ qua Range, `If-Range` không khớp hoặc edge policy. | Treat as full response; kiểm tra chặng trả. |
-| `416` khi resume | Offset vượt resource length hoặc range set không thỏa. | Đọc `Content-Range: bytes */N`, validator/coverage. |
-| Spring WebFlux báo `DataBufferLimitException` | Codec gom/deserialize quá nhiều byte vào memory. | Stream DataBuffers, kiểm tra `maxInMemorySize`/body handling. |
-| WebFlux có memory leak sau cancel | `DataBuffer` không release/discard đúng. | Kiểm tra ownership/cancellation/test leak detection. |
-| CPU cao khi multipart nhỏ | Quá nhiều parts, boundary/metadata parsing hoặc antivirus. | Giới hạn part count, profiling và concurrency. |
-| Ghi file tạm xong nhưng không có object hợp lệ | Lỗi commit/scanning, cleanup không nhất quán. | Tách `STAGING` vs `READY`, transactional metadata/publish. |
-| Không có log ở origin nhưng client nhận `413` | WAF, gateway hoặc CDN đã từ chối trước. | Truy vết edge/proxy logs và correlation IDs. |
-| File được lưu đúng bytes nhưng user không có quyền | Authorization sai trước khi đọc/lưu. | Kiểm tra ACL, tenant/object authorization, audit. |
+| JVM `OutOfMemoryError` uploading 2 GiB | `readAllBytes()`, `MultipartFile.getBytes()`, body aggregation, or excess buffer copies. | Profile heap; switch to bounded streaming and cap concurrency. |
+| Heap looks fine yet pod is OOMKilled | Native memory, direct buffers, thread stacks, container limits, or tmpfs counted in memory limit. | Inspect RSS/container metrics; check whether `/tmp` is disk or memory-backed. |
+| Upload gets `413` despite fitting API contract | Ingress/proxy limit lower than app limit, or multipart overhead pushed total over limit. | Find which hop emitted `413`; compare per-file vs. total caps. |
+| Upload gets `431` | Request header fields, cookies, or header metadata too large. | Shrink headers, inspect limits; do not confuse with body size. |
+| Upload gets `400` on request body | Malformed framing, wrong multipart boundary, truncated request. | Check parser errors and `Content-Length`/`Transfer-Encoding`. |
+| Upload gets `408`/timeout | Slow client, idle timeout, reverse proxy/gateway timeout. | Review per-hop timeouts and throughput; consider upload sessions. |
+| Client gets no HTTP status | TLS/connection reset mid-upload or before response. | Distinguish transport error from `413`/`500`. |
+| Controller never ran yet temp disk grew | Multipart resolver/servlet spooled before controller execution. | Inspect temp directory, multipart parser, and cleanup. |
+| Disk full despite small requests | Many concurrent uploads, leaked temp files, multipart part flood. | Quotas, TTL cleanup, session/inode metrics. |
+| `MultipartFile.getSize()` small yet disk full | Many parts, concurrent requests, or uncleaned temp files. | Total request/concurrency/storage quotas. |
+| Raw streaming endpoint exceeds limit | Checked only `Content-Length`, didn't count actual bytes. | Count inside read loop and abort before writing past cap. |
+| Small compressed upload blows up disk | Compression bomb or multi-entry ZIP. | Limit decoded bytes, ratio, entries, recursion/time. |
+| Download returns `200` yet file is short | Truncated response stream, client disconnect, post-commit storage error. | Check byte count, `Content-Length`, checksum, transport logs. |
+| Download RAM scales with file size | `Files.readAllBytes()` or `ofByteArray()`. | Use `Resource`/`StreamingResponseBody`/`ofInputStream()`. |
+| Resumed download corrupted | Appended `200`, shifted `Content-Range`, or switched ETag/coding. | Branch on status; validate offset/validator/hash. |
+| `206 multipart` saved as binary file | Failed to parse MIME parts. | Check `Content-Type: multipart/byteranges`. |
+| `Range` GET returns `200` | Server ignored Range, `If-Range` mismatched, or edge policy. | Treat as full response; trace responding hop. |
+| `416` on resume | Offset past resource length or range set rejected. | Inspect `Content-Range: bytes */N`, validator/coverage. |
+| Spring WebFlux throws `DataBufferLimitException` | Codec buffered/deserialized too many bytes in memory. | Stream `DataBuffer`s; check `maxInMemorySize`/body handling. |
+| WebFlux leaks memory after cancel | `DataBuffer` not released/discarded properly. | Check buffer ownership/cancellation and run leak detection. |
+| High CPU on small multipart | Excessive parts, boundary/metadata parsing, or antivirus. | Cap part count; profile parser and concurrency. |
+| Temp file written yet no valid object exists | Commit/scan error or inconsistent cleanup. | Separate `STAGING` vs. `READY`; transactional metadata/publish. |
+| No origin logs yet client sees `413` | WAF, gateway, or CDN rejected upstream. | Trace edge/proxy logs and correlation IDs. |
+| File stored accurately yet unauthorized user can access | Missing authorization before read/write. | Check ACLs, tenant/object authorization, and audit logs. |
 
-### 14.2. Quy trình debug có hệ thống
+### 14.2. Systematic Debugging Sequence
 
-1. **Phân loại hướng:** upload request content hay download response content?
-2. **Xác định chặng:** client → CDN/WAF → ingress → servlet/Netty → controller → storage.
-3. **Đọc final status thực nhận**; nếu không có, ghi rõ transport failure.
-4. **Xem `Content-Length`/framing** nhưng không tin header là byte count thực.
-5. **Kiểm tra các byte counter:** bytes inbound, bytes decoded, bytes stored, bytes outbound.
-6. **Kiểm tra RAM/RSS, native buffers, disk space/inodes và concurrency**.
-7. **Xem framework path:** multipart resolver, Spring MVC message converter hay WebFlux codec?
-8. **Kiểm tra auth/quotas** tại thời điểm request bắt đầu và khi stream đang chạy.
-9. **Kiểm tra object lifecycle:** temp file có bị bỏ sót hoặc được publish quá sớm không?
-10. **Kiểm tra integrity:** checksum, validator, coding và partial coverage nếu có resume.
+1. **Identify direction:** upload request content or download response content?
+2. **Map hops:** client → CDN/WAF → ingress → servlet/Netty → controller → storage.
+3. **Inspect actual final status**; if absent, mark as transport failure.
+4. **Check `Content-Length`/framing**, without trusting headers as true byte counts.
+5. **Inspect byte counters:** inbound bytes, decoded bytes, stored bytes, outbound bytes.
+6. **Check RAM/RSS, native buffers, disk space/inodes, and concurrency.**
+7. **Trace framework path:** multipart resolver, Spring MVC converter, or WebFlux codec?
+8. **Verify auth/quotas** at request start and during streaming.
+9. **Verify object lifecycle:** were temp files leaked or published prematurely?
+10. **Verify integrity:** checksum, validator, coding, and partial coverage if resumed.
 
-### 14.3. Structured log nên chứa gì?
+### 14.3. What Should Structured Logs Capture?
 
-Ví dụ **log do ứng dụng tự định nghĩa**:
+Example **application-defined log**:
 
 ```text
 requestId=req-1011
@@ -1295,72 +1295,72 @@ requestDurationMs=18432
 responseStatus=NONE
 ```
 
-`responseStatus=NONE` là giá trị **log nghiệp vụ** chỉ trường hợp không quan sát được final status, **không phải HTTP status chuẩn**. Chỉ ghi `actualBytesRead` nếu thật sự đo được; không sao chép token, nội dung file, signed URLs hoặc raw filename chứa dữ liệu nhạy cảm vào log.
+`responseStatus=NONE` is an **application log marker** indicating no final status was observed, **not a standard HTTP status**. Record `actualBytesRead` only when measured; never copy tokens, file contents, signed URLs, or sensitive raw filenames into logs.
 
-### 14.4. Metrics gợi ý
+### 14.4. Suggested Metrics
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| `uploads_in_flight` | Số upload đang hoạt động. |
-| `upload_bytes_received_total` | Tổng byte request body đã đọc thực. |
-| `upload_rejected_total{reason=...}` | Phân loại 413, auth, quota, parser, storage errors. |
-| `staging_disk_bytes` | Dung lượng tạm đang chiếm. |
-| `staging_file_count` | Số tệp tạm/inodes. |
-| `upload_duration_seconds` | Phân phối thời gian hoàn thành hoặc thất bại. |
-| `download_bytes_sent_total` | Byte thực sự truyền được (tại chặng có thể đo). |
-| `download_aborted_total` | Stream bị ngắt hoặc client cancel. |
-| `multipart_parse_failures_total` | Lỗi parse/giới hạn multipart. |
-| `decompression_rejected_total` | Bị chặn vì decoded bytes/ratio/entries/time. |
+| `uploads_in_flight` | Active uploads. |
+| `upload_bytes_received_total` | Total actual request body bytes read. |
+| `upload_rejected_total{reason=...}` | Breakdown by `413`, auth, quota, parser, storage failures. |
+| `staging_disk_bytes` | Scratch disk space currently occupied. |
+| `staging_file_count` | Temp file/inode count. |
+| `upload_duration_seconds` | Distribution of completion or failure durations. |
+| `download_bytes_sent_total` | Bytes actually transmitted (at the observable hop). |
+| `download_aborted_total` | Interrupted streams or client cancellations. |
+| `multipart_parse_failures_total` | Multipart parsing/limit failures. |
+| `decompression_rejected_total` | Rejected due to decoded bytes/ratio/entries/time. |
 
-Đây là tên metric gợi ý, **không phải metric Spring hoặc Prometheus bắt buộc**. Không đặt user ID/file name ở metric labels có cardinality cao; đưa correlation ID vào tracing/log được bảo vệ khi cần.
+These metric names are suggestions, **not mandatory Spring or Prometheus names**. Never put high-cardinality user IDs or filenames in metric labels; place correlation IDs in protected tracing/logs instead.
 
-## 15. Kiểm thử theo ranh giới và lỗi giữa chừng
+## 15. Testing Boundaries and Mid-Stream Failures
 
-Kiểm thử chỉ gửi một file nhỏ rồi nhận `201` là chưa đủ. Các lỗi bộ nhớ và ổ đĩa thường chỉ lộ ra khi **nhiều request đồng thời**, ở đúng ranh giới size limit hoặc khi **mạng/ổ đĩa ngắt giữa stream**.
+Testing with one small file returning `201` is insufficient. Memory and disk bugs usually surface only under **concurrency**, right at **size-limit boundaries**, or when **networks/disks fail mid-stream**.
 
-### 15.1. Bộ test upload
+### 15.1. Upload Test Suite
 
-| Test | Input | Điều cần xác nhận |
+| Test | Input | What to confirm |
 |---|---|---|
-| File rỗng | 0 byte | Endpoint nhận hay từ chối theo contract, không mặc định 413. |
-| Nhỏ hơn giới hạn | Limit - 1 byte | Được xử lý theo policy, không OOM. |
-| Bằng giới hạn | Limit byte | Được chấp nhận nếu contract dùng `≤`. |
-| Vượt 1 byte | Limit + 1 byte | Bị từ chối, không publish object. |
-| `Content-Length` lớn hơn giới hạn | Header biết sớm | Phát hiện sớm, response/connection xử lý đúng. |
-| Không có `Content-Length` | Body truyền theo framing hợp lệ | Byte counter vẫn chặn vượt limit. |
-| Declared length thấp nhưng body bất thường | Request malformed/framing conflict | Parser chuẩn từ chối/đóng an toàn, không bypass. |
-| Body ngắt giữa chừng | Client đóng stream sau một phần | Temp cleanup hoặc session partial theo policy. |
-| Multipart một file đúng limit + fields | Body vượt per-request limit | Phân biệt per-file và total multipart. |
-| Multipart rất nhiều fields | Hàng nghìn parts nhỏ | Limit part count/metadata/time hiệu lực. |
-| ZIP có expansion ratio rất lớn | Ít byte nén, nhiều byte giải nén | Chặn decoded size/time/entry count. |
-| Disk full ở giữa upload | Storage write trả lỗi | Không publish, cleanup và quan sát được lỗi. |
-| 100 upload song song | Tối đa/đạt quota concurrent | Không hết RAM/disk, có backpressure/rate limits. |
-| Caller không được quyền | Token sai hoặc tenant khác | Không ghi/commit object ngoài quyền. |
-| Filename chứa path traversal | `../...` | Không ghi ngoài storage root. |
-| Duplicate upload retry | Client mất response sau complete | Idempotency/session tránh object trùng. |
+| Empty file | 0 bytes | Accepted or rejected per contract, never defaulting to `413`. |
+| Under limit | Limit - 1 byte | Processed per policy, no OOM. |
+| Exact limit | Limit bytes | Accepted if contract uses `≤`. |
+| 1 byte over limit | Limit + 1 byte | Rejected; object not published. |
+| `Content-Length` over limit | Early header | Caught early; response/connection handled cleanly. |
+| Missing `Content-Length` | Body sent with valid framing | Byte counter still blocks over-limit payload. |
+| Low declared length, malformed body | Framing conflict | Standard parser rejects/closes safely; no bypass. |
+| Interrupted body | Client closes stream early | Temp cleanup or partial session per policy. |
+| Multipart file at limit + fields | Body exceeds per-request limit | Distinguishes per-file from total multipart caps. |
+| Multipart with thousands of fields | Many tiny parts | Part count/metadata/time limits trigger. |
+| High-ratio ZIP | Few compressed bytes, huge decoded output | Blocks decoded size/time/entry count. |
+| Disk full mid-upload | Storage write fails | Does not publish; cleans up and logs error. |
+| 100 parallel uploads | At concurrency quota | No RAM/disk exhaustion; backpressure/rate limits hold. |
+| Unauthorized caller | Bad token or wrong tenant | No unauthorized writes/commits. |
+| Path traversal filename | `../...` | Never writes outside storage root. |
+| Duplicate upload retry | Client loses response after complete | Idempotency/session prevents duplicate objects. |
 
-### 15.2. Bộ test download
+### 15.2. Download Test Suite
 
-| Test | Input | Điều cần xác nhận |
+| Test | Input | What to confirm |
 |---|---|---|
-| Full GET tệp lớn | File nhiều GiB | RAM không tăng tuyến tính theo file size. |
-| HEAD | Không tải content | Headers đúng, không gửi byte body. |
-| Client download chậm | Đọc response rất chậm | Bộ đệm có giới hạn, không tích tụ vô hạn. |
-| Client ngắt giữa stream | Đóng kết nối sau N byte | Server cleanup, log bytes thật, không giả status mới. |
-| `Range: bytes=0-99` | Tệp 1.000 byte | Nếu hỗ trợ, `206` đúng 100 byte và `Content-Range`. |
-| `Range: bytes=900-1200` | File 1.000 byte | Có thể kẹp tới 999, không đọc ngoài biên. |
-| `Range: bytes=1000-` | File 1.000 byte | `416` hoặc fallback theo semantics. |
-| `If-Range` strong ETag còn khớp | Resume | Partial đúng version. |
-| `If-Range` stale | File đã đổi | Full `200`, client không append. |
-| Gzip vs identity | Cùng URL, khác byte lengths | Không ghép selected representations khác nhau. |
-| Multi-range | Hai đoạn không liên tục | MIME parts/overhead đúng nếu hỗ trợ. |
-| Disk/network lỗi sau headers | Stream bị cắt | Client nhận lỗi/truncated body; không commit. |
-| CDN/proxy bật buffering | Tệp lớn qua edge | Quan sát disk/RAM, latency, headers ở từng hop. |
-| Tệp riêng tư + Range | Caller không có ACL | Không rò rỉ byte, ETag, length. |
+| Full GET on large file | Multi-GiB file | RAM does not scale linearly with file size. |
+| HEAD | Metadata only | Accurate headers, zero body bytes sent. |
+| Slow download client | Client reads very slowly | Bounded buffers; no unbounded memory buildup. |
+| Client disconnects mid-stream | Closes socket after N bytes | Server cleans up, logs real bytes, never fabricates new status. |
+| `Range: bytes=0-99` | 1,000-byte file | If supported, `206` with exact 100 bytes and `Content-Range`. |
+| `Range: bytes=900-1200` | 1,000-byte file | Clamped to 999; no out-of-bounds read. |
+| `Range: bytes=1000-` | 1,000-byte file | `416` or fallback per semantics. |
+| `If-Range` matching strong ETag | Resume | Partial of the exact same version. |
+| Stale `If-Range` | File updated | Full `200`; client does not append. |
+| Gzip vs. identity | Same URL, differing byte lengths | Never splices different selected representations. |
+| Multi-range | Two non-contiguous intervals | Valid MIME parts/overhead if supported. |
+| Disk/network failure post-headers | Stream cut | Client detects error/truncated body; never commits. |
+| CDN/proxy buffering enabled | Large file through edge | Inspect per-hop disk/RAM, latency, headers. |
+| Private file + Range | Caller lacks ACL | Leaks neither bytes, ETag, nor length. |
 
-### 15.3. Thử upload bằng `curl`
+### 15.3. Testing Uploads with `curl`
 
-Ví dụ endpoint giả định ở `localhost:8080`, file test do bạn sở hữu:
+Example hypothetical endpoint at `localhost:8080` and self-owned test file:
 
 ```bash
 curl --http1.1 \
@@ -1370,7 +1370,7 @@ curl --http1.1 \
   'http://localhost:8080/v1/uploads/raw'
 ```
 
-`--data-binary @...` gửi byte file làm request content. Nó **không bảo đảm client sẽ gửi theo kiểu transfer chunked** hoặc tự kiểm tra quota phía server. Lưu ý shell có thể chứa token nếu lệnh thêm `Authorization`; không chia sẻ token ở output/log.
+`--data-binary @...` sends file bytes as request content. It **does not force chunked transfer** or bypass server quotas. Note that shell commands adding `Authorization` can expose tokens; never share tokens in outputs/logs.
 
 Multipart:
 
@@ -1382,348 +1382,343 @@ curl --http1.1 \
   'http://localhost:8080/v1/uploads/form'
 ```
 
-`-F` tạo multipart form body, nên **total request body lớn hơn file size**. Không tự đặt `Content-Type: multipart/form-data` thủ công mà quên boundary; để curl tạo header/boundary đúng.
+`-F` builds a multipart form body, so **total request body exceeds file size**. Never manually set `Content-Type: multipart/form-data` omitting the boundary; let curl supply matching header and boundary.
 
-### 15.4. Tạo file kiểm thử có kích thước biết trước
+### 15.4. Generating Test Files of Exact Known Size
 
-Trên hệ thống có `dd` và nguồn byte phù hợp:
+On systems with `dd` and appropriate byte sources:
 
 ```bash
 dd if=/dev/zero of=./sample-1mib.bin bs=1048576 count=1
 ```
 
-Đây là **1 MiB byte 0**, thích hợp kiểm tra giới hạn/kích thước, **không đại diện file có entropy cao hoặc nội dung hợp lệ** theo định dạng PDF/PNG. Để kiểm thử buffer/throughput khác nhau, nên dùng fixtures đa dạng.
+This creates **1 MiB of zero bytes**, handy for size-limit tests, though **not representative of high-entropy files or valid PDF/PNG structures**. Use varied fixtures when testing compression/format checks.
 
-Trên PowerShell, có thể dùng code test tạo stream có giới hạn, nhưng đừng chạy tool tạo nhiều file GiB trên máy production hay ổ tạm chung. Test gần quota cần **môi trường riêng có giới hạn tài nguyên**.
+On PowerShell, you can use test code to stream bounded bytes, though never generate multi-GiB files on production machines or shared temp disks. Run near-quota tests in an **isolated resource-bounded environment**.
 
-### 15.5. Kiểm thử boundary với byte cap thật
+### 15.5. Boundary Testing Around Exact Byte Caps
 
-Ví dụ policy 32 MiB:
+For a 32 MiB policy:
 
 ```text
 N = 33554432 bytes
-Case A: N - 1 = 33554431 bytes → hợp lệ về size
-Case B: N     = 33554432 bytes → hợp lệ nếu cho phép <= N
-Case C: N + 1 = 33554433 bytes → vượt giới hạn
+Case A: N - 1 = 33554431 bytes → valid size
+Case B: N     = 33554432 bytes → valid if policy uses <= N
+Case C: N + 1 = 33554433 bytes → exceeds limit
 ```
 
-Nếu request là multipart, cần quyết định xét **file part size** hay **request body size**. Một file part đúng 32 MiB cộng part headers có thể vượt một **total request limit** cũng đặt đúng 32 MiB; đó không phải lỗi số học của `MultipartFile` mà là thiết kế quota thiếu overhead.
+For multipart, verify whether the test targets the **file part limit** or **total request body limit**. A 32 MiB file part plus part headers will exceed a **32 MiB total request limit**; that is not a math bug in `MultipartFile`, but a quota design omitting multipart overhead.
 
-### 15.6. Test streaming không dùng quá RAM bằng quan sát
+### 15.6. Observing Streaming Memory Usage
 
-Đo heap/RSS khi:
+Measure heap/RSS while:
 
-1. Upload tệp 1 MiB.
-2. Upload tệp 100 MiB.
-3. Upload tệp 1 GiB trong môi trường cho phép.
-4. Thử nhiều upload đồng thời.
+1. Uploading a 1 MiB file.
+2. Uploading a 100 MiB file.
+3. Uploading a 1 GiB file in a permitted environment.
+4. Running multiple concurrent uploads.
 
-Nếu memory tăng gần tuyến tính theo file size, có thể vẫn tồn tại buffer-all ở một tầng nào đó. Nhưng đừng kết luận từ heap một mình: **tmpfs, native buffers, socket buffers và mapped files** có thể tiêu thụ memory ngoài Java heap.
+If memory scales nearly linearly with file size, whole-body buffering still exists at some layer. Yet never rely on Java heap alone: **tmpfs, native buffers, socket buffers, and mapped files** consume memory outside the JVM heap.
 
-### 15.7. Test phản hồi sớm `413` với `Expect: 100-continue`
+### 15.7. Testing Early `413` with `Expect: 100-continue`
 
-Khi HTTP stack/client hỗ trợ, thử request lớn có `Expect: 100-continue` để kiểm tra server có thể từ chối từ headers trước khi gửi body không. Tuy nhiên, phải test cả trường hợp client **vẫn gửi body sau wait timeout**, và không dựa hoàn toàn vào `100` để bảo vệ service.
+Where the HTTP stack/client supports it, test large requests with `Expect: 100-continue` to confirm the server rejects from headers before body transfer. Still test the case where the client **sends the body anyway after its wait timeout**, and never rely solely on `100` to protect the service.
 
-### 15.8. Test sau khi headers đã commit
+### 15.8. Testing Failures After Headers Commit
 
-Cho download server bắt đầu phát `200` rồi cố ý ngắt stream giữa chừng. Client phải thấy **tệp chưa hoàn thành**, không tin `Content-Length` hoặc status `200` một mình. Server phải cleanup, không cố tạo JSON `500` ngay giữa binary response.
+Configure a test download server to send `200` and intentionally abort the stream mid-transfer. The client must recognize the **incomplete file**, rather than trusting `Content-Length` or `200` alone. The server must clean up and never inject JSON `500` inside the binary response.
 
-## 16. Bài tập tình huống có đáp án
+## 16. Practice Scenarios with Answers
 
-### Bài 1 — Tại sao `readAllBytes()` nguy hiểm?
+### Exercise 1 — Why Is `readAllBytes()` Dangerous?
 
-Một controller gọi `request.getInputStream().readAllBytes()` với upload 2 GiB. Vấn đề có thể gặp?
+A controller calls `request.getInputStream().readAllBytes()` on a 2 GiB upload. What issues arise?
 
-**Đáp án:** Toàn body được đưa vào một `byte[]`, tăng sử dụng heap theo file size và có nguy cơ OOM/giới hạn Java array. Dùng buffer cố định, streaming và giới hạn byte thực đọc.
+**Answer:** The entire body is loaded into one `byte[]`, scaling heap usage with file size and risking OOMs or Java array limits. Use fixed buffers, streaming, and bounded byte counters.
 
-### Bài 2 — Buffer 64 KiB cho file 3 GiB
+### Exercise 2 — 64 KiB Buffer for a 3 GiB File
 
-Một chương trình dùng buffer 64 KiB, đọc tới EOF và ghi từng phần. Có cần một mảng 3 GiB không?
+A program uses a 64 KiB buffer, reading until EOF and writing incrementally. Does it need a 3 GiB array?
 
-**Đáp án:** Không. Mảng 64 KiB được tái sử dụng; RAM dành cho buffer đó không tăng theo file size. Nhưng vẫn có buffers ở các tầng khác và chi phí storage/concurrency.
+**Answer:** No. The 64 KiB array is reused; RAM for that buffer stays constant regardless of file size. Still, buffers in other layers plus storage and concurrency costs remain.
 
-### Bài 3 — Concurrency và RAM
+### Exercise 3 — Concurrency and RAM
 
-Có 20 uploads đồng thời, mỗi request dùng buffer 64 KiB. Tổng dung lượng những buffer này là bao nhiêu?
+20 concurrent uploads each use a 64 KiB buffer. How much RAM do those buffers occupy?
 
-**Đáp án:** **1.280 KiB ≈ 1,25 MiB**. Không tính native memory, TLS, threads, framework và storage buffers.
+**Answer:** **1,280 KiB ≈ 1.25 MiB**, excluding native memory, TLS, threads, framework overhead, and storage buffers.
 
-### Bài 4 — Disk quota khi 100 uploads
+### Exercise 4 — Temp Disk Quota Across 100 Uploads
 
-Mỗi upload có thể spool 100 MiB vào ổ tạm, tối đa 100 upload đồng thời. Worst-case file bytes chiếm khoảng bao nhiêu?
+Each upload can spool 100 MiB to temp disk, up to 100 concurrent uploads. Roughly how much worst-case file space is needed?
 
-**Đáp án:** **10.000 MiB ≈ 9,77 GiB**, chưa tính metadata và overhead. Streaming không loại bỏ disk quota.
+**Answer:** **10,000 MiB ≈ 9.77 GiB**, before metadata and overhead. Streaming does not eliminate disk quotas.
 
-### Bài 5 — MiB và MB
+### Exercise 5 — MiB vs. MB
 
-Một giới hạn nói “100 MiB”. Chính xác bao nhiêu byte?
+A limit states "100 MiB." Exactly how many bytes is that?
 
-**Đáp án:** **104.857.600 byte**. Không nhầm với 100 MB = 100.000.000 byte.
+**Answer:** **104,857,600 bytes**. Never confuse with 100 MB = 100,000,000 bytes.
 
-### Bài 6 — File part và total multipart request
+### Exercise 6 — File Part vs. Total Multipart Request
 
-Một file part đúng 100 MiB và form có thêm description, headers và boundaries. Total multipart request có bằng 100 MiB không?
+A file part is exactly 100 MiB, and the form adds description, headers, and boundaries. Is the total multipart request 100 MiB?
 
-**Đáp án:** Thường **lớn hơn 100 MiB**. Cần per-file và total-request limits riêng, có overhead hợp lý.
+**Answer:** Usually **more than 100 MiB**. Maintain separate per-file and total-request limits accounting for overhead.
 
-### Bài 7 — `Content-Length` đủ nhỏ
+### Exercise 7 — Small Enough `Content-Length`
 
-Request có `Content-Length: 10 MiB` nhưng endpoint policy 20 MiB. Có được bỏ hẳn kiểm tra byte khi đọc?
+A request declares `Content-Length: 10 MiB` on an endpoint capped at 20 MiB. May runtime byte checks while reading be skipped?
 
-**Đáp án:** Không. Cần kiểm tra byte thực đọc, request framing, decoded size và storage quotas; header không thay cho giới hạn runtime.
+**Answer:** No. Always verify actual bytes read, framing, decoded size, and storage quotas; headers never replace runtime limits.
 
-### Bài 8 — Không có `Content-Length`
+### Exercise 8 — Missing `Content-Length`
 
-HTTP request hợp lệ không công bố trước kích thước content. Server có thể tiếp tục streaming an toàn không?
+A valid HTTP request does not declare content length upfront. Can the server still stream safely?
 
-**Đáp án:** Có, nếu parser xác định framing và app **đếm byte trên mỗi chunk**, dừng khi vượt max, kèm timeout/quota.
+**Answer:** Yes, if the parser resolves framing and the app **counts bytes per chunk**, aborting if the cap is exceeded, alongside timeouts and quotas.
 
-### Bài 9 — `413` khác `416`
+### Exercise 9 — `413` vs. `416`
 
-Upload POST vượt body limit 100 MiB. Nên nghĩ đến `413` hay `416`?
+A POST upload exceeds a 100 MiB body limit. Think `413` or `416`?
 
-**Đáp án:** **`413 Content Too Large`** cho request content vượt limit. `416` dùng trong ngữ nghĩa byte-range GET không thể được đáp ứng.
+**Answer:** **`413 Content Too Large`** for oversized request content. `416` belongs to GET byte-range requests that cannot be satisfied.
 
-### Bài 10 — `431` nghĩa gì?
+### Exercise 10 — What Does `431` Mean?
 
-Một request chứa 500 header fields rất dài nhưng body chỉ 1 KiB. Status nào có thể phù hợp?
+A request carries 500 very long header fields with a 1 KiB body. Which status fits?
 
-**Đáp án:** **`431 Request Header Fields Too Large`** khi header fields vượt giới hạn, không phải vì file lớn.
+**Answer:** **`431 Request Header Fields Too Large`** when header fields exceed limits, not because the file body is large.
 
-### Bài 11 — Gửi chunked có nghĩa ứng dụng streaming?
+### Exercise 11 — Does Chunked Mean the App Streams?
 
-Client HTTP/1.1 gửi `Transfer-Encoding: chunked`. Spring controller có chắc không buffer toàn bộ request?
+An HTTP/1.1 client sends `Transfer-Encoding: chunked`. Is the Spring controller guaranteed not to buffer the whole request?
 
-**Đáp án:** Không. Chunked chỉ là transfer framing; proxy/multipart parser/framework có thể buffer trước controller.
+**Answer:** No. Chunked is only transfer framing; a proxy, multipart parser, or framework may buffer upstream of the controller.
 
-### Bài 12 — HTTP/2 DATA frame
+### Exercise 12 — HTTP/2 DATA Frames
 
-HTTP/2 gửi 20 DATA frames cho một file. Có nghĩa file được ứng dụng xử lý đúng 20 chunks hay ranges không?
+HTTP/2 delivers 20 DATA frames for a file. Does that mean the app handled exactly 20 chunks or ranges?
 
-**Đáp án:** Không. DATA frames là transport framing, độc lập với application chunks, multipart parts hoặc HTTP byte ranges.
+**Answer:** No. DATA frames are transport framing, independent of application chunks, multipart parts, or HTTP byte ranges.
 
-### Bài 13 — `Expect: 100-continue`
+### Exercise 13 — `Expect: 100-continue`
 
-Client gửi headers lớn kèm `Expect: 100-continue` và server trả `100 Continue`. Upload đã thành công chưa?
+A client sends large headers with `Expect: 100-continue` and the server returns `100 Continue`. Has the upload succeeded?
 
-**Đáp án:** Chưa. `100` chỉ cho biết có thể tiếp tục gửi request content; vẫn cần final response sau khi xử lý body, auth và storage.
+**Answer:** Not yet. `100` only permits sending the request content; a final response still follows body processing, auth, and storage.
 
-### Bài 14 — Giải nén quá lớn
+### Exercise 14 — Decompression Blowup
 
-Client gửi gzip body 10 MiB nhưng sau giải nén thành 2 GiB. Request byte limit 100 MiB đã đủ bảo vệ storage chưa?
+A client sends a 10 MiB gzip body that expands to 2 GiB. Does a 100 MiB request-byte limit protect storage?
 
-**Đáp án:** Chưa. Cần giới hạn **decoded bytes**, ratio, CPU/time và nơi lưu dữ liệu đã giải nén.
+**Answer:** Not enough. You also need caps on **decoded bytes**, expansion ratio, CPU/time, and output storage.
 
-### Bài 15 — ZIP bomb
+### Exercise 15 — ZIP Bomb
 
-Một ZIP chỉ 5 MiB nhưng chứa 1 triệu entries sau extract. Dù decoded byte limit chưa vượt, còn vấn đề nào?
+A 5 MiB ZIP contains 1 million entries upon extraction. Even if decoded byte count stays under limit, what else is at risk?
 
-**Đáp án:** Số file/inode, CPU, đường dẫn, nested archives và overhead metadata. Cần giới hạn **entry count/depth/time** và chống zip slip.
+**Answer:** File/inode counts, CPU, path traversal, nested archives, and metadata overhead. Bound **entry count, depth, and time** and guard against Zip Slip.
 
-### Bài 16 — `MultipartFile.getBytes()`
+### Exercise 16 — `MultipartFile.getBytes()`
 
-Controller Spring MVC nhận `MultipartFile` và gọi `getBytes()` cho file 500 MiB. Tại sao có rủi ro?
+A Spring MVC controller receives `MultipartFile` and calls `getBytes()` on a 500 MiB file. Why is this risky?
 
-**Đáp án:** Nó tạo/giữ toàn file part trong một mảng, dù multipart parser đã spool part lên disk. Nên đọc stream hoặc chuyển file an toàn với size/quota checks.
+**Answer:** It materializes the entire file part in a single heap array, even if the multipart parser spooled it to disk. Stream it or transfer safely with size/quota checks.
 
-### Bài 17 — MultipartFile đã spool
+### Exercise 17 — Already Spooled `MultipartFile`
 
-Controller nhận `MultipartFile` nhưng không thấy RAM tăng. Có thể kết luận upload dùng zero disk space trước controller?
+The controller receives `MultipartFile` with flat RAM usage. Can you conclude the upload used zero disk space before the controller?
 
-**Đáp án:** Không. Servlet/container có thể đã ghi part vào **temporary disk**, cần theo dõi và giới hạn vùng tạm.
+**Answer:** No. The servlet/container may have spooled the part to **temporary disk**, which requires monitoring and quotas.
 
-### Bài 18 — `file-size-threshold`
+### Exercise 18 — `file-size-threshold`
 
-Một cấu hình đặt threshold multipart rất nhỏ. Có thể giảm RAM nhưng tăng điều gì?
+A configuration sets a tiny multipart threshold. That saves RAM, yet increases what?
 
-**Đáp án:** Tăng việc **spool xuống disk**, I/O, temp files và quota cần thiết. Không thay thế max-file/max-request.
+**Answer:** Increases **disk spooling**, I/O, temp-file counts, and scratch quota usage. Does not replace max-file or max-request limits.
 
-### Bài 19 — `transferTo()` có tự bảo vệ path?
+### Exercise 19 — Does `transferTo()` Protect Paths?
 
-Code dùng `file.transferTo(uploadRoot.resolve(file.getOriginalFilename()))`. Có an toàn không?
+Code calls `file.transferTo(uploadRoot.resolve(file.getOriginalFilename()))`. Is that safe?
 
-**Đáp án:** Không. Original filename không đáng tin, có thể gây path traversal/collision. Tạo storage key do server kiểm soát và kiểm tra metadata.
+**Answer:** No. Original filenames are untrusted and risk path traversal/collisions. Generate server-controlled storage keys and validate metadata.
 
-### Bài 20 — Controller bị bỏ qua bởi upload lỗi
+### Exercise 20 — Controller Bypassed on Failed Upload
 
-Spring MVC controller không có log, nhưng ổ tạm tăng rồi request bị từ chối. Có thể xảy ra tại đâu?
+Spring MVC controller logs show nothing, yet temp disk spiked before the request failed. Where did it happen?
 
-**Đáp án:** Multipart resolver/servlet, ingress hoặc proxy có thể đọc/spool trước khi method controller chạy. Cần quan sát từng chặng.
+**Answer:** The multipart resolver/servlet, ingress, or proxy may have read/spooled before the controller method executed. Inspect every hop.
 
-### Bài 21 — `BodyHandlers.ofByteArray()`
+### Exercise 21 — `BodyHandlers.ofByteArray()`
 
-Java client định lấy nốt 10 MiB nhưng server bỏ qua `Range`, trả full 5 GiB. Dùng `ofByteArray()` có nguy cơ gì?
+A Java client tries to fetch the remaining 10 MiB, yet the server ignores `Range` and returns 5 GiB in full. What risk does `ofByteArray()` pose?
 
-**Đáp án:** Dễ OOM vì client cố thu toàn full response vào RAM. Dùng streaming handler, phân nhánh `200`/`206` và quota.
+**Answer:** High OOM risk because the client tries to buffer the full response in RAM. Use a streaming handler, branch on `200`/`206`, and enforce quotas.
 
-### Bài 22 — `ofInputStream()` và status
+### Exercise 22 — `ofInputStream()` and Status
 
-Java HttpClient dùng `ofInputStream()`. Lợi ích chính cho resumable download?
+A Java `HttpClient` uses `ofInputStream()`. What is its main benefit for resumable downloads?
 
-**Đáp án:** Có thể đọc status/headers rồi chọn stream vào file mới hay ghi theo offset, thay vì luôn thu body vào RAM. Vẫn cần đóng stream và integrity checks.
+**Answer:** It allows inspecting status/headers before choosing to stream to a fresh file or write at an offset, instead of buffering whole bodies in RAM. Still requires closing streams and checking integrity.
 
-### Bài 23 — `ResponseEntity<Resource>`
+### Exercise 23 — `ResponseEntity<Resource>`
 
-Spring MVC trả `FileSystemResource`. Có chắc mọi phiên bản Spring tự xử lý `If-Range` và multi-range đúng không?
+Spring MVC returns `FileSystemResource`. Is every Spring version guaranteed to handle `If-Range` and multi-range identically?
 
-**Đáp án:** Không được mặc định. Phải kiểm thử đúng Spring/container/proxy và kiểu resource, status, validators, headers.
+**Answer:** Never assume so. Test against your exact Spring/container/proxy versions and resource types for status, validators, and headers.
 
-### Bài 24 — `StreamingResponseBody` và `Range`
+### Exercise 24 — `StreamingResponseBody` and `Range`
 
-Một controller dùng `StreamingResponseBody` để ghi toàn file dần. Client gửi `Range: bytes=400-`. Controller có tự trả `206` không?
+A controller uses `StreamingResponseBody` to stream the full file. A client sends `Range: bytes=400-`. Does the controller automatically return `206`?
 
-**Đáp án:** Không tự động chỉ vì là streaming body. Nếu cần partial download, phải có cơ chế Range đúng hoặc endpoint khác hỗ trợ.
+**Answer:** Not automatically just because it streams. Supporting partial downloads requires explicit Range handling or a Range-capable endpoint.
 
-### Bài 25 — Lỗi sau khi response commit
+### Exercise 25 — Failure After Response Commit
 
-Server đã gửi `200 OK` rồi lỗi I/O sau 20 MiB của file 100 MiB. Có thể đổi status thành `500` giữa body không?
+A server emits `200 OK` and then hits an I/O error after 20 MiB of a 100 MiB file. Can it change the status to `500` mid-body?
 
-**Đáp án:** Không. Status đã commit. Client phải phát hiện truncated stream; server log/cleanup theo transport failure.
+**Answer:** No. Status is already committed. The client must detect a truncated stream; the server logs and cleans up per transport failure.
 
-### Bài 26 — `Range` không sửa được buffer-all
+### Exercise 26 — `Range` Does Not Fix Buffer-All
 
-Client gửi `Range` để nhận 500 MiB còn lại rồi dùng `BodyHandlers.ofByteArray()`. Bộ nhớ đã được đảm bảo bounded?
+A client sends `Range` to fetch the remaining 500 MiB and uses `BodyHandlers.ofByteArray()`. Is memory guaranteed bounded?
 
-**Đáp án:** Không. Dù response là `206`, vẫn có thể thu 500 MiB vào mảng. Cần đọc/ghi theo stream.
+**Answer:** No. Even a `206` response can still buffer 500 MiB into an array. Read and write incrementally via streams.
 
-### Bài 27 — Range bắt đầu tại byte cuối
+### Exercise 27 — Range Starting at the Last Byte
 
-File 1.000 byte, client gửi `Range: bytes=999-`. Nếu phục vụ, đoạn gồm bao nhiêu byte?
+A 1,000-byte file; client sends `Range: bytes=999-`. If served, how many bytes are in the slice?
 
-**Đáp án:** **Một byte**, ở offset 999.
+**Answer:** **One byte**, at offset 999.
 
-### Bài 28 — Range bắt đầu bằng total
+### Exercise 28 — Range Starting at Total
 
-File 1.000 byte, client gửi `Range: bytes=1000-`. Một response thích hợp khi server từ chối phạm vi không thỏa?
+A 1,000-byte file; client sends `Range: bytes=1000-`. What response fits if the server rejects unsatisfiable ranges?
 
-**Đáp án:** `416 Range Not Satisfiable`, thường kèm `Content-Range: bytes */1000` nếu biết total. Server cũng có thể bỏ qua Range trả full `200`.
+**Answer:** `416 Range Not Satisfiable`, typically with `Content-Range: bytes */1000` if total is known. The server may also ignore Range and return full `200`.
 
-### Bài 29 — `206` có `Content-Length` nhỏ hơn total
+### Exercise 29 — `206` with `Content-Length` Smaller Than Total
 
-Response `206` mang `Content-Range: bytes 400-999/1000` và `Content-Length: 600`. Có sai vì file dài 1.000 byte không?
+A `206` carries `Content-Range: bytes 400-999/1000` and `Content-Length: 600`. Is that wrong for a 1,000-byte file?
 
-**Đáp án:** Không. `Content-Length` là **response body** 600 byte; total representation là 1.000.
+**Answer:** No. `Content-Length` measures the 600-byte **response body**; total representation length is 1,000.
 
-### Bài 30 — `200` khi resume
+### Exercise 30 — `200` on Resume
 
-Client đã lưu 400 byte v7, nhận `200` full v8 sau `If-Range` mismatch. Có được append vào v7 không?
+A client saved 400 bytes of v7 and receives `200` full v8 after an `If-Range` mismatch. May it append onto v7?
 
-**Đáp án:** Không. Phải thay file tạm bằng full representation mới, không ghép hai versions.
+**Answer:** No. Replace the temp file with the new full representation; never splice two versions.
 
-### Bài 31 — Content coding và offset
+### Exercise 31 — Content Coding and Offsets
 
-Byte range `400-` được dùng với representation gzip nhưng client lưu byte sau giải nén. Có thể dùng offset sau giải nén để resume gzip không?
+Byte range `400-` is applied to a gzip representation while the client saved decompressed bytes. Can decompressed offsets resume gzip?
 
-**Đáp án:** Không. Range áp dụng cho selected representation đã content-encode; offsets phải tương ứng cùng byte representation.
+**Answer:** No. Ranges apply to the content-encoded selected representation; offsets must match the exact byte representation.
 
-### Bài 32 — Sparse file
+### Exercise 32 — Sparse File
 
-Downloader tải song song chunk cuối trước, file length bằng total nhưng một chunk giữa chưa tải. Có thể publish completed không?
+A parallel downloader fetches the final chunk first so file length hits total while a middle chunk is missing. May it publish as complete?
 
-**Đáp án:** Không. Phải kiểm tra **range coverage** hoặc chunk manifest, không chỉ tổng file length.
+**Answer:** No. Verify **range coverage** or chunk manifests, never total file length alone.
 
-### Bài 33 — WebFlux `collectList()`
+### Exercise 33 — WebFlux `collectList()`
 
-Controller WebFlux nhận `Flux<DataBuffer>` rồi gọi `collectList()` cho toàn body 3 GiB. Có thực sự stream bounded không?
+A WebFlux controller takes `Flux<DataBuffer>` and calls `collectList()` on a 3 GiB body. Is that truly bounded streaming?
 
-**Đáp án:** Không. Nó gom mọi buffer lại trước khi xử lý; RAM có thể tăng theo body size.
+**Answer:** No. It collects all buffers before processing; RAM grows with body size.
 
-### Bài 34 — Backpressure có thay disk quota?
+### Exercise 34 — Does Backpressure Replace Disk Quotas?
 
-Writer xử lý chậm, reactive pipeline có backpressure. Vậy hệ thống không cần giới hạn file size/temp disk nữa?
+A writer is slow and the reactive pipeline supports backpressure. Can the system drop file-size and temp-disk limits?
 
-**Đáp án:** Sai. Backpressure giúp điều tiết tốc độ/queue; không giới hạn tổng bytes, thời gian hoặc disk capacity.
+**Answer:** False. Backpressure regulates flow rate and queues; it does not bound total bytes, duration, or disk capacity.
 
-### Bài 35 — Số buffer chưa nói hết RSS
+### Exercise 35 — Buffer Count Does Not Tell the Whole RSS Story
 
-Ứng dụng có 100 buffer 64 KiB nhưng pod bị OOMKilled. Có phải tính toán 6,25 MiB sai?
+An app holds 100 buffers of 64 KiB yet the pod gets OOMKilled. Was the 6.25 MiB math wrong?
 
-**Đáp án:** Không nhất thiết. 6,25 MiB chỉ tính các mảng buffer đó; còn native/direct buffers, threads, TLS, tmpfs, framework và các thành phần khác.
+**Answer:** Not necessarily. 6.25 MiB covers only those buffer arrays; native/direct buffers, threads, TLS, tmpfs, frameworks, and other allocations also consume memory.
 
-### Bài 36 — Request có rất nhiều parts
+### Exercise 36 — Request with Many Parts
 
-Một multipart request gồm 10.000 file parts, mỗi part 1 KiB. `max-file-size=10MB` đủ chặn abuse?
+A multipart request has 10,000 file parts of 1 KiB each. Does `max-file-size=10MB` stop abuse?
 
-**Đáp án:** Không. Cần giới hạn **part count, total request, temp files, metadata và CPU/time**.
+**Answer:** No. You also need limits on **part count, total request, temp files, metadata, and CPU/time**.
 
-### Bài 37 — Disk full giữa upload
+### Exercise 37 — Disk Full Mid-Upload
 
-Server nhận được toàn bộ 100 MiB qua network nhưng chỉ ghi thành công 90 MiB vì disk full. Có được `201 Created` không?
+A server receives all 100 MiB off the network yet only writes 90 MiB before disk fills. May it return `201 Created`?
 
-**Đáp án:** Không nếu contract yêu cầu tạo object hoàn chỉnh. Phải xử lý storage failure, cleanup và không publish file thiếu.
+**Answer:** No, when the contract requires creating a complete object. Handle storage failures, clean up, and never publish incomplete files.
 
-### Bài 38 — Upload retry sau mất response
+### Exercise 38 — Upload Retry After Lost Response
 
-Client POST file, server lưu xong nhưng response bị mất. Client retry POST mù quáng có nguy cơ gì?
+A client POSTs a file, the server saves it, and the response is lost. What is the risk of blindly retrying POST?
 
-**Đáp án:** Có thể tạo resource trùng hoặc lặp side effects. Cần idempotency key, upload session/status query hoặc contract retry an toàn.
+**Answer:** Creating duplicate resources or repeated side effects. Use idempotency keys, upload sessions/status queries, or safe retry contracts.
 
-### Bài 39 — File private và HEAD
+### Exercise 39 — Private File and HEAD
 
-Caller không có quyền tải file, nhưng server trả `Content-Length`/ETag qua HEAD. Có vấn đề không?
+An unauthorized caller sends HEAD and receives `Content-Length`/ETag. Is there an issue?
 
-**Đáp án:** Có thể lộ metadata nhạy cảm. Cần áp object-level authorization trên GET, HEAD và Range nhất quán.
+**Answer:** It can leak sensitive metadata. Enforce object-level authorization consistently on GET, HEAD, and Range.
 
-### Bài 40 — Hash khác ETag
+### Exercise 40 — Hash Differs from ETag
 
-Một server trả `ETag: "object-version-123"`. Client có thể coi chuỗi đó là SHA-256 toàn file để kiểm integrity không?
+A server returns `ETag: "object-version-123"`. Can the client treat that string as the whole-file SHA-256 for integrity verification?
 
-**Đáp án:** Không. ETag là opaque validator, không mặc nhiên là hash. Dùng checksum/digest được định nghĩa rõ từ nguồn tin cậy.
+**Answer:** No. ETags are opaque validators, not automatically hashes. Use a clearly defined checksum/digest from a trusted source.
 
-## 17. Checklist triển khai streaming và giới hạn kích thước
+## 17. Checklist for Streaming and Size-Limit Implementation
 
-| Câu hỏi cần trả lời | Trạng thái mong muốn |
+| Question to answer | Desired state |
 |---|---|
-| Endpoint nhận raw body hay multipart? | Contract và byte boundary được định nghĩa rõ. |
-| File limit và total-request limit có khác nhau? | Có, tính cả multipart overhead. |
-| Đơn vị MiB/MB đã nhất quán? | Có trong API, config và tests. |
-| Ingress/WAF/CDN có body/header limit đồng bộ? | Không từ chối ngoài dự kiến so với contract. |
-| Servlet/Netty/multipart parser có giới hạn? | Có, không chỉ kiểm tra trong controller. |
-| Có kiểm tra `Content-Length` sớm nếu có? | Có, nhưng **không tin header thay byte counter**. |
-| Có byte counter khi streaming? | Có, chống vượt cap và integer overflow. |
-| Có đọc toàn body vào `byte[]`/`String`? | Không cho file có thể lớn. |
-| Có `getBytes()`/`readAllBytes()` ở code path lớn? | Được loại bỏ hoặc giới hạn rõ. |
-| Buffer size có hữu hạn? | Có, ví dụ 64 KiB tùy I/O profiling. |
-| Queue giữa producer/consumer có bounded capacity? | Có, có flow control/backpressure. |
-| Có giới hạn concurrency? | Có theo user/tenant/service và storage capability. |
-| Có quota temporary disk? | Có, giám sát byte và inode. |
-| Temp directory có permission và cleanup? | Có, kể cả crash/timeout/cancel. |
-| Có kiểm tra decoded size của gzip/ZIP? | Có, kèm ratio/depth/entries/CPU. |
-| Có validate content type/format an toàn? | Có theo trust/risk profile. |
-| Original filename có bị dùng làm path? | Không, storage key do server cấp. |
-| Có giới hạn request duration/idle timeout? | Có, phù hợp mạng và workload. |
-| Có tránh giữ DB transaction qua upload lâu? | Có khi thiết kế cho phép. |
-| `413`/`431`/`408`/`429`/`416` được phân biệt? | Có, không gán status theo suy đoán. |
-| Không có final HTTP status được phân biệt? | Có, xử lý transport errors riêng. |
-| Có kiểm soát lỗi disk full sau khi nhận body? | Không publish object thiếu. |
-| Có status/metadata rõ khi upload đang xử lý? | Có `STAGING`/`READY` hoặc session lifecycle. |
-| Có idempotency cho upload retry? | Có nếu POST/complete có thể bị gửi lại. |
-| Spring multipart config có kiểm chứng phiên bản? | Có và đã test size/part count/temp disk. |
-| WebFlux `DataBuffer` có release/cancel đúng? | Có, không gom toàn body. |
-| Download dùng `Resource`/streaming thay vì byte[]? | Có với file lớn. |
-| Download có cần `Range`? | Nếu có, test `206`/`416`/`If-Range` đúng chuẩn. |
-| Client dùng stream/file handler cho download lớn? | Có, không `ofByteArray()` vô hạn. |
-| Client phân nhánh `200`/`206`/`416` khi resume? | Có, không append full `200`. |
-| Response Content-Length/Content-Range/coding đúng? | Có, phản ánh selected representation. |
-| Có byte count/integrity sau transport failure? | Có, không tin header đã giao hết byte. |
-| Có kiểm tra checksum khi contract yêu cầu? | Có, từ nguồn tin cậy và đúng bytes. |
-| Có object-level authorization trước byte/metadata? | Có với GET/HEAD/Range và upload. |
-| Cache private có chính sách đúng? | Không rò rỉ qua CDN/proxy. |
-| Có kiểm tra redirect/signed URLs? | Không chuyển secrets sang host không tin cậy. |
-| Có test concurrency/OOM/temp disk/duration? | Có trong môi trường giới hạn tài nguyên. |
-| Có quan sát byte thật, RSS, disk, status? | Có metrics/traces/logs không lộ dữ liệu nhạy cảm. |
+| Does the endpoint accept raw body or multipart? | Clear contract and byte boundaries defined. |
+| Are per-file and total-request limits distinct? | Yes, accounting for multipart overhead. |
+| Are MiB/MB units consistent? | Consistent across API docs, config, and tests. |
+| Do ingress/WAF/CDN have aligned body/header limits? | No unexpected rejections ahead of the contract. |
+| Do Servlet/Netty/multipart parsers enforce limits? | Yes, not checked solely inside the controller. |
+| Checked `Content-Length` early when present? | Yes, while **never trusting headers over byte counters**. |
+| Is there a byte counter during streaming? | Yes, preventing cap bypass and integer overflow. |
+| Avoided reading whole bodies into `byte[]`/`String`? | Never done for potentially large files. |
+| Removed or strictly bounded `getBytes()`/`readAllBytes()`? | Eliminated on large-file code paths. |
+| Are buffer sizes bounded? | Yes, e.g., 64 KiB tuned via I/O profiling. |
+| Are producer/consumer queues bounded? | Yes, with flow control/backpressure. |
+| Is concurrency capped? | Capped per user/tenant/service and storage capability. |
+| Are temp disk quotas enforced? | Yes, monitoring bytes and inodes. |
+| Does temp directory enforce permissions and cleanup? | Yes, including crashes, timeouts, and cancellations. |
+| Checked decoded sizes for gzip/ZIP? | Yes, plus ratio, depth, entries, and CPU limits. |
+| Validated content type/format safely? | Yes, matched to trust/risk profile. |
+| Avoided using original filenames as paths? | Server-generated storage keys only. |
+| Enforced request duration and idle timeouts? | Tuned for real networks and workloads. |
+| Avoided holding DB transactions open during huge uploads? | Decoupled where design permits. |
+| Distinguished `413`/`431`/`408`/`429`/`416`? | Yes, never guessing status codes. |
+| Distinguished missing final HTTP status? | Yes, handling transport errors separately. |
+| Handled disk-full failures mid-body? | Never publishes incomplete objects. |
+| Clear status/metadata while upload processes? | `STAGING`/`READY` or session lifecycle. |
+| Idempotency for upload retries? | Yes, whenever POST/complete may be retried. |
+| Verified Spring multipart config on deployed version? | Tested size, part count, and temp disk. |
+| Managed WebFlux `DataBuffer` release/cancel cleanly? | Yes, without aggregating entire bodies. |
+| Downloads use `Resource`/streaming instead of `byte[]`? | Yes for large files. |
+| Do downloads need `Range`? | If so, tested `206`/`416`/`If-Range` per spec. |
+| Clients use streaming/file handlers for large downloads? | Yes, never unbounded `ofByteArray()`. |
+| Clients branch on `200`/`206`/`416` on resume? | Yes, never appending full `200`. |
+| Accurate response `Content-Length`/`Content-Range`/coding? | Matches selected representation. |
+| Verifies byte count/integrity after transport failures? | Yes, never trusting headers alone for delivery. |
+| Verifies checksums when required by contract? | Yes, from trusted sources over exact bytes. |
+| Object-level authorization before bytes/metadata? | Enforced on GET/HEAD/Range and uploads. |
+| Proper cache policies for private files? | Zero leaks through CDNs/proxies. |
+| Validated redirects and signed URLs? | Never forwards secrets to untrusted hosts. |
+| Tested concurrency, OOM, temp disk, and duration? | Tested in resource-constrained environments. |
+| Observability for real bytes, RSS, disk, and status? | Metrics/traces/logs without leaking sensitive data. |
 
-## Ghi nhớ
+## Summary
 
-**Streaming xử lý tệp bằng các phần nhỏ thay vì giữ cả tệp trong RAM.** Nhưng nó chỉ giải quyết một phần bài toán: hệ thống còn phải chặn **tổng byte, số request đồng thời, thời gian, decoded size, temp disk usage và nguy cơ parser abuse**. `Content-Length`, chunked transfer hoặc HTTP/2 DATA frames là thông tin framing/transport, **không phải bằng chứng ứng dụng đang streaming**.
+**Streaming handles files in small slices rather than holding whole files in RAM.** Yet it solves only part of the problem: systems must also bound **total bytes, concurrent requests, duration, decoded sizes, temp disk usage, and parser abuse**. `Content-Length`, chunked transfer, and HTTP/2 DATA frames are framing/transport details, **not proof that an application is streaming**.
 
-Ở phía **upload**, phân biệt raw body với `multipart/form-data`: Servlet multipart parser có thể spool tệp xuống đĩa **trước khi controller chạy**. Ở phía **download**, chọn `Resource` hoặc streaming output phù hợp; **không giả định streaming toàn file tự xử lý `Range`**. Khi tiếp tục tải, `206`/`Content-Range` cùng validator giúp đặt byte đúng vị trí; `200` cần coi là full response; `416` không tự xác nhận file đã hoàn tất.
+On the **upload** side, distinguish raw bodies from `multipart/form-data`: Servlet multipart parsers may spool files to disk **before the controller executes**. On the **download** side, pick an appropriate `Resource` or streaming output; **never assume full-file streaming automatically handles `Range`**. During resumption, `206`/`Content-Range` with validators puts bytes at the right offsets; `200` must be treated as a full response; `416` does not prove completion by itself.
 
-**Một hệ thống truyền file an toàn phải giới hạn, quan sát, xác minh và dọn dẹp:** đếm byte thật, không tin headers một mình, giới hạn RAM/disk/concurrency, áp quyền trước khi đọc byte hay tiết lộ metadata, kiểm tra file format/integrity theo nhu cầu và chỉ publish object đã hoàn chỉnh. Khi stream bị ngắt sau khi headers đã commit, xử lý **lỗi truyền tải**, không dựng một HTTP status mới ở giữa body.
+**A safe file-transfer system must bound, observe, verify, and clean up:** count actual bytes, never trust headers alone, cap RAM/disk/concurrency, enforce permissions before reading bytes or leaking metadata, validate formats/integrity as needed, and publish only complete objects. When a stream breaks after headers commit, handle the **transport failure** rather than fabricating a new HTTP status mid-body.
 
-**Tài liệu chuẩn tham khảo:** RFC 9110 (*HTTP Semantics*: message content, `Content-Length`, `Range`/`Content-Range`, `Expect`, `413`/`416`); RFC 9112 (*HTTP/1.1 Message Syntax and Routing*, chunked transfer framing); RFC 9113 (*HTTP/2*); RFC 9114 (*HTTP/3*); RFC 9111 (*HTTP Caching*); RFC 7578 (*multipart/form-data*); RFC 9530 (*Digest Fields*, `Content-Digest` và `Repr-Digest`); RFC 9457 (*Problem Details for HTTP APIs*). Với Spring MVC, Spring WebFlux, Servlet container, Java `HttpClient`, reverse proxy, CDN và object storage, cần kiểm thử trên **đúng phiên bản triển khai, cấu hình giới hạn và selected representation thực tế**.
-
-
-
-
-
+**Reference standards:** RFC 9110 (*HTTP Semantics*: message content, `Content-Length`, `Range`/`Content-Range`, `Expect`, `413`/`416`); RFC 9112 (*HTTP/1.1 Message Syntax and Routing*, chunked transfer framing); RFC 9113 (*HTTP/2*); RFC 9114 (*HTTP/3*); RFC 9111 (*HTTP Caching*); RFC 7578 (*multipart/form-data*); RFC 9530 (*Digest Fields*, `Content-Digest` and `Repr-Digest`); RFC 9457 (*Problem Details for HTTP APIs*). For Spring MVC, Spring WebFlux, Servlet containers, Java `HttpClient`, reverse proxies, CDNs, and object storage, test against the **exact deployed versions, limit configs, and actual selected representations**.

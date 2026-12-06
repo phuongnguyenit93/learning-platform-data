@@ -1,59 +1,59 @@
-# Điều chỉnh polling, requeue và webhook của từng nguồn generator
+# Tuning Polling, Requeue, and Webhooks per Generator Source
 
-ApplicationSet cần nhận biết khi nguồn generator thay đổi để sinh hoặc cập nhật đúng tập Application. Cơ chế phát hiện không giống nhau giữa Git, pull request, SCM discovery, cluster registry và dịch vụ plugin.
+An ApplicationSet needs to detect when a generator source changes to generate or update the right set of Applications. Detection mechanisms differ across Git, pull requests, SCM discovery, the cluster registry, and plugin services.
 
-Điều chỉnh một interval có thể giảm thời gian chờ, nhưng cũng làm tăng lượng request và công việc reconcile. Nếu nút thắt nằm ở cache, hàng đợi hoặc bước sync workload, polling nhanh hơn chưa chắc giúp ứng dụng cập nhật nhanh hơn.
+Tuning an interval can reduce wait time, but it also increases request volume and reconciliation work. If the bottleneck lies in caching, the work queue, or the workload sync step, faster polling will not necessarily update the application any faster.
 
-Bài thuộc chương **Vận hành ApplicationSet** của module **DEVOPS_ARGO_CD**, hướng dẫn đọc các nguồn kích hoạt, đặt requeue theo từng generator, cấu hình đường webhook phù hợp và đo kết quả từ nguồn tới Application thay vì chỉ nhìn trạng thái workload.
+This lesson belongs to the **ApplicationSet Operations** chapter of the **DEVOPS_ARGO_CD** module. It guides you on reading trigger sources, setting requeue per generator, configuring the appropriate webhook path, and measuring results from the source to the Application instead of looking only at workload status.
 
-## 1. Phân biệt phát hiện nguồn, sinh Application và sync workload
+## 1. Distinguishing Source Detection, Application Generation, and Workload Sync
 
-Một thay đổi thường đi qua nhiều bước:
+A change typically goes through multiple steps:
 
 ```mermaid
 flowchart LR
-    A[Nguồn generator thay đổi] --> B[Event hoặc polling phát hiện]
-    B --> C[ApplicationSet vào hàng đợi]
-    C --> D[Đọc nguồn và render tham số]
-    D --> E[Tạo hoặc cập nhật Application]
-    E --> F[Argo CD đối soát nguồn workload]
-    F --> G[Sync theo policy]
-    G --> H[Workload đạt trạng thái mong muốn]
+    A[Generator source changes] --> B[Event or polling detects change]
+    B --> C[ApplicationSet enters queue]
+    C --> D[Read source and render parameters]
+    D --> E[Create or update Application]
+    E --> F[Argo CD reconciles workload source]
+    F --> G[Sync according to policy]
+    G --> H[Workload reaches desired state]
 ```
 
-`requeueAfterSeconds` liên quan lịch xử lý lại của generator/ApplicationSet. Nó không tự là khoảng thời gian đảm bảo workload Healthy.
+`requeueAfterSeconds` pertains to the rescheduling interval of the generator/ApplicationSet. It does not by itself guarantee that the workload is Healthy within that timeframe.
 
-### Có ba câu hỏi đo lường khác nhau
+### Three Different Measurement Questions
 
-| Câu hỏi | Bằng chứng nên đọc |
+| Question | Evidence to Read |
 |---|---|
-| Nguồn mới đã được generator đọc chưa? | Revision/response nguồn, log và condition của ApplicationSet |
-| Application đã được tạo/cập nhật đúng chưa? | Spec/metadata và tập danh tính Application |
-| Workload đã được sync và hoạt động chưa? | Revision/operation của Application và resource live |
+| Has the new source been read by the generator? | Source revision/response, ApplicationSet logs and conditions |
+| Has the Application been created/updated correctly? | Application spec/metadata and identity set |
+| Has the workload been synced and become operational? | Application revision/operation and live resources |
 
-Nếu lab đang dùng manual sync, ApplicationSet có thể đã cập nhật Application trong khi workload vẫn giữ trạng thái cũ. Đây không tự là lỗi polling.
+If the lab uses manual sync, the ApplicationSet may have already updated the Application while the workload remains in its old state. This is not inherently a polling error.
 
-### Revision được theo dõi quyết định thay đổi nào có liên quan
+### Tracked Revisions Determine Which Changes Are Relevant
 
-Một Git generator pin commit không tự nhận commit mới của main. Một PR generator có filter label không coi mọi PR mới là thành viên. Một cluster selector chỉ quan tâm tập registry phù hợp với điều kiện.
+A Git generator pinned to a commit does not automatically pick up new commits on `main`. A PR generator with a label filter does not treat every new PR as a member. A cluster selector only cares about the subset of registry entries matching its criteria.
 
-Xác minh scope/ref/filter trước khi giảm interval để xử lý một thay đổi vốn không thuộc nguồn đang được theo dõi.
+Verify scope, ref, and filters before shortening an interval to chase a change that does not belong to the tracked source in the first place.
 
-## 2. Polling, requeue và event là các khái niệm khác nhau
+## 2. Polling, Requeue, and Events Are Distinct Concepts
 
-**Polling** là kiểm tra lại một nguồn để tìm thay đổi. **Requeue** là đưa ApplicationSet vào lịch xử lý lại. **Event** từ Kubernetes hoặc webhook có thể đưa đối tượng vào hàng đợi sớm hơn lịch định kỳ.
+**Polling** means re-checking a source for changes. **Requeue** means scheduling the ApplicationSet for reprocessing. An **Event** from Kubernetes or a webhook can put an object into the queue earlier than its periodic schedule.
 
-Một reconcile có thể được kích hoạt vì nhiều nguyên nhân, không chỉ vì timer của một generator.
+A reconciliation can be triggered by multiple causes, not solely by a single generator's timer.
 
-### Interval không phải một luồng cron độc lập cho từng nguồn
+### An Interval Is Not an Independent Cron Stream per Source
 
-ApplicationSet reconcile xử lý cấu hình generator để tính tập Application mong muốn. Khi nhiều nguồn nằm trong cùng cấu trúc, lịch nhanh của một nguồn có thể làm cả vòng tính lại chạy thường xuyên hơn người viết dự kiến.
+ApplicationSet reconciliation processes generator configurations to compute the desired set of Applications. When multiple sources live in the same structure, a fast schedule on one source can cause the entire recalculation loop to run more frequently than the author intended.
 
-Không đọc `git: 60` và `plugin: 600` như hai scheduler độc lập chắc chắn chỉ gọi riêng từng dịch vụ vào đúng thời điểm ấy.
+Do not read `git: 60` and `plugin: 600` as two independent schedulers guaranteed to call each service separately at those exact cadences.
 
-### Không đặt requeue ở một vị trí tùy ý
+### Do Not Place Requeue in an Arbitrary Location
 
-Ví dụ Git:
+Git example:
 
 ```yaml
 generators:
@@ -65,50 +65,50 @@ generators:
         - path: registrations/dev/catalog.json
 ```
 
-Field thuộc cấu hình loại generator tương ứng. Không thêm nó ở `spec.template`, `spec.template.spec.syncPolicy` hoặc mọi generator không hỗ trợ rồi chờ có cùng hiệu lực.
+The field belongs to the corresponding generator type's configuration. Do not add it under `spec.template`, `spec.template.spec.syncPolicy`, or any unsupported generator expecting it to take the same effect.
 
-### Lịch khi có lỗi có thể khác lịch thành công
+### Error Schedules May Differ from Success Schedules
 
-Controller có đường xử lý validation/generation error và retry riêng. Một interval 60 giây trong YAML không chứng minh mọi lỗi được thử lại đúng mỗi 60 giây.
+The controller has separate handling paths and retries for validation/generation errors. A 60-second interval in YAML does not prove that every error is retried strictly every 60 seconds.
 
-Đọc condition, error và lịch thực trong log theo phiên bản đang chạy. Không tăng tốc retry hàng loạt khi nguồn đang rate limit hoặc credential đã hết hiệu lực.
+Read conditions, errors, and actual schedules in the logs for the running version. Do not aggressively speed up retries across the board when a source is rate-limiting or credentials have expired.
 
-## 3. Bảng định hướng theo từng nguồn generator
+## 3. Orientation Table by Generator Source
 
-Những mặc định dưới đây phản ánh tài liệu/mã hiện hành để nhận diện, không thay việc kiểm kê bản cài:
+The defaults below reflect current documentation/code for identification purposes and do not replace inspecting your actual installation:
 
-| Generator | Cơ chế chính cần nghĩ tới | Mốc mặc định thường gặp và điều chỉnh |
+| Generator | Primary Mechanism to Consider | Common Default & Tuning |
 |---|---|---|
-| List | Thay ApplicationSet/source đang quản lý manifest | Không có polling nguồn ngoài riêng cho List inline |
-| Cluster | Event từ cluster Secret/registry được theo dõi | Không đặt lịch Git/PR cho nguồn này |
-| Git directory/file | Requeue định kỳ, repo-server/cache, webhook hỗ trợ | Thường 3 phút; có requeueAfterSeconds |
-| Pull Request | API provider, requeue và PR/MR webhook hỗ trợ | Thường 30 phút; có requeueAfterSeconds |
-| SCM Provider | Quét repository/branch qua API provider | Thường 30 phút; kiểm tra field/version hỗ trợ |
-| Cluster Decision Resource | Đọc resource quyết định theo requeue | Thường 3 phút; có requeueAfterSeconds |
-| Plugin | Gọi dịch vụ HTTP theo requeue | Thường 30 phút; có requeueAfterSeconds |
-| Matrix/Merge | Tổng hợp lịch các generator con | Cần xem lịch nhỏ nhất có hiệu lực và toàn bộ chi phí tính lại |
+| List | Changing the ApplicationSet/source managing the manifest | No separate external source polling for inline List |
+| Cluster | Events from watched cluster Secrets/registry | Do not set Git/PR schedules for this source |
+| Git directory/file | Periodic requeue, repo-server/cache, webhook support | Typically 3 minutes; supports requeueAfterSeconds |
+| Pull Request | Provider API, requeue, and PR/MR webhook support | Typically 30 minutes; supports requeueAfterSeconds |
+| SCM Provider | Repository/branch scanning via provider API | Typically 30 minutes; check field/version support |
+| Cluster Decision Resource | Reading the decision resource on requeue | Typically 3 minutes; supports requeueAfterSeconds |
+| Plugin | Calling the HTTP service on requeue | Typically 30 minutes; supports requeueAfterSeconds |
+| Matrix/Merge | Aggregating child generator schedules | Must check effective shortest schedule and full recalculation cost |
 
-### List inline không tự tìm dữ liệu mới trong Git
+### Inline List Does Not Automatically Fetch New Data from Git
 
-Nếu ApplicationSet dùng List và manifest đó nằm trong Git, cần cơ chế GitOps quản trị cập nhật CR ApplicationSet. List đọc elements đang có trong CR, không tự có một vòng Git fetch vì file được lưu ở repository.
+If an ApplicationSet uses List and that manifest lives in Git, a GitOps mechanism is needed to manage updates to the ApplicationSet CR. List reads elements currently present in the CR; it does not run its own Git fetch loop just because the file is stored in a repository.
 
-Mã List không yêu cầu requeue định kỳ riêng. [List generator implementation](https://raw.githubusercontent.com/argoproj/argo-cd/stable/applicationset/generators/list.go).
+The List code does not require a separate periodic requeue. [List generator implementation](https://raw.githubusercontent.com/argoproj/argo-cd/stable/applicationset/generators/list.go).
 
-### Cluster generator có đường event riêng
+### Cluster Generator Has Its Own Event Path
 
-Mã Cluster generator sử dụng sự kiện cluster Secret để đưa những ApplicationSet liên quan vào xử lý lại, thay vì polling Git. [Cluster generator implementation](https://raw.githubusercontent.com/argoproj/argo-cd/stable/applicationset/generators/cluster.go).
+The Cluster generator code uses cluster Secret events to re-enqueue related ApplicationSets rather than polling Git. [Cluster generator implementation](https://raw.githubusercontent.com/argoproj/argo-cd/stable/applicationset/generators/cluster.go).
 
-Nếu label registry đổi mà kết quả không đổi, kiểm tra Secret/selector và phạm vi controller trước khi thêm một field timer không thuộc schema.
+If registry labels change without changing the result, check the Secret/selector and controller scope before adding a timer field that is not part of the schema.
 
-### Không có một mặc định toàn cục thay mọi loại nguồn
+### There Is No Single Global Default Replacing All Source Types
 
-Cấu hình default requeue của controller được những generator tương ứng sử dụng. PR/SCM/Plugin có thể có mặc định riêng trong mã; không suy thay một key toàn cục sẽ đổi tất cả chúng cùng một cách.
+The controller's default requeue configuration is used by the corresponding generators. PR/SCM/Plugin generators may have their own defaults in code; do not assume changing one global key will alter all of them in the same way.
 
-Ưu tiên biểu đạt interval tại nguồn cần thay khi có field hỗ trợ và nhu cầu thực sự chỉ thuộc nguồn đó.
+Prefer expressing intervals on the specific source that needs adjustment when the field is supported and the requirement truly belongs only to that source.
 
-## 4. Git generator: interval, ref và revision cache
+## 4. Git Generator: Interval, Ref, and Revision Cache
 
-Ví dụ chọn 180 giây:
+Example choosing 180 seconds:
 
 ```yaml
 git:
@@ -119,38 +119,38 @@ git:
   requeueAfterSeconds: 180
 ```
 
-Git generator lấy danh sách/file qua repo-server. Revision cache có thể khiến lần kiểm tra chưa nhìn thấy commit mới ngay dù vòng reconcile đã chạy. [Git Generator — Git Polling Interval](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Generators-Git/#git-polling-interval).
+The Git generator retrieves directory/file lists via the repo-server. The revision cache can prevent a check from seeing a new commit immediately even after a reconcile loop runs. [Git Generator — Git Polling Interval](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Generators-Git/#git-polling-interval).
 
-### Giảm interval trước khi đo cache có thể chỉ tăng công việc
+### Reducing the Interval Before Measuring Cache May Only Add Work
 
-Nếu ApplicationSet kiểm tra mỗi 30 giây nhưng lần đọc vẫn giải quyết nhánh qua cache còn hiệu lực, tăng số vòng kiểm tra không tự đảm bảo đọc SHA mới mỗi vòng.
+If an ApplicationSet checks every 30 seconds while reads still resolve the branch through a valid cache entry, increasing check frequency does not guarantee reading a new SHA on every cycle.
 
-Xác định controller đã chạy chưa, nguồn đã trả revision nào và cache nào liên quan. Đừng đổi mọi timeout/cache toàn hệ thống chỉ vì một app chưa được tạo.
+Determine whether the controller ran, what revision the source returned, and which cache is involved. Do not change every system-wide timeout or cache setting just because one app has not been created yet.
 
-### Generator revision khác workload revision
+### Generator Revision Differs from Workload Revision
 
-Một file dữ liệu ở catalog/main có thể tham chiếu workload tại SHA cụ thể. Phát hiện file mới và Argo CD đọc revision workload là hai bước khác nhau.
+A data file in `catalog/main` might reference a workload at a specific SHA. Detecting the new file and Argo CD reading the workload revision are two separate steps.
 
-Khi điều tra, ghi cả revision catalog và targetRevision cuối trong Application. Chỉ thấy workload chưa đổi không cho biết generator đang chậm hay người dùng chưa sync.
+When investigating, record both the catalog revision and the final `targetRevision` in the Application. Seeing only that the workload hasn't changed does not tell you whether the generator is slow or the user simply hasn't synced.
 
-### Khoảng mặc định toàn cục cần xét phạm vi
+### Global Default Intervals Require Scope Evaluation
 
-Bản cài có thể khai báo trong nguồn `argocd-cmd-params-cm`:
+An installation may declare the following in `argocd-cmd-params-cm`:
 
 ```yaml
 data:
   applicationsetcontroller.requeue.after: "3m"
 ```
 
-Đây là ví dụ key cấu hình controller; `"3m"` là duration, khác field requeueAfterSeconds nhận số giây. Kiểm tra cách Helm/operator/manifests đưa cấu hình vào process và quy trình nạp lại tương ứng. [argocd-cmd-params-cm example](https://argo-cd.readthedocs.io/en/stable/operator-manual/argocd-cmd-params-cm-yaml/).
+This is an example controller configuration key; `"3m"` is a duration, unlike `requeueAfterSeconds` which takes an integer number of seconds. Check how Helm, the operator, or manifests pass configuration to the process and the corresponding reload procedure. [argocd-cmd-params-cm example](https://argo-cd.readthedocs.io/en/stable/operator-manual/argocd-cmd-params-cm-yaml/).
 
-Không chỉ xác nhận ConfigMap đã đổi rồi kết luận controller đang dùng giá trị mới.
+Do not simply confirm that the ConfigMap changed and conclude the controller is using the new value.
 
-## 5. Pull Request và SCM Provider: nghĩ theo ngân sách API
+## 5. Pull Request and SCM Provider: Think in Terms of API Budget
 
-PR generator truy vấn PR/MR của repository và trả bộ tham số theo filter. SCM Provider có thể quét nhiều repository và branch nên số request mỗi vòng không bằng số ApplicationSet.
+The PR generator queries repository PRs/MRs and returns parameter sets based on filters. SCM Provider can scan many repositories and branches, so the number of requests per cycle does not equal the number of ApplicationSets.
 
-Ví dụ một phần cấu hình PR GitHub:
+Partial example of a GitHub PR configuration:
 
 ```yaml
 pullRequest:
@@ -165,29 +165,29 @@ pullRequest:
   requeueAfterSeconds: 600
 ```
 
-Secret thật được cung cấp qua cơ chế quản trị credential; không lưu token trong manifest này.
+Real Secrets are supplied via a credential management mechanism; do not store tokens in this manifest.
 
-### PR dùng webhook cho đúng sự kiện membership và revision
+### PR Uses Webhooks for the Right Membership and Revision Events
 
-Webhook cần bao phủ những sự kiện liên quan như mở/đóng PR, đổi label hoặc cập nhật nội dung theo provider và phiên bản. Chỉ nhận push event có thể chưa phản ánh việc một PR được gắn/bỏ label preview.
+Webhooks must cover relevant events such as opening/closing PRs, changing labels, or updating content depending on the provider and version. Receiving only push events may fail to reflect when a PR has a `preview` label added or removed.
 
-Tài liệu PR mô tả polling mặc định và các sự kiện webhook GitHub/GitLab được hỗ trợ. [Pull Request Generator — Webhook Configuration](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Generators-Pull-Request/#webhook-configuration).
+The PR documentation describes default polling and supported GitHub/GitLab webhook events. [Pull Request Generator — Webhook Configuration](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Generators-Pull-Request/#webhook-configuration).
 
-### SCM discovery không mặc nhiên dùng mọi webhook của PR
+### SCM Discovery Does Not Automatically Use All PR Webhooks
 
-Không coi webhook PR đã chạy là bằng chứng việc tạo repository mới hoặc thêm branch trong SCM Provider sẽ được phát hiện ngay. Xác minh khả năng sự kiện cụ thể của nguồn/provider và giữ polling phù hợp cho các thay đổi chưa có đường event.
+Do not treat a working PR webhook as proof that creating a new repository or adding a branch in SCM Provider will be detected immediately. Verify the exact event capabilities of the source/provider and keep appropriate polling for changes lacking an event path.
 
-Mã SCM Provider hiện hành có requeueAfterSeconds và default 30 phút. [SCM Provider generator implementation](https://raw.githubusercontent.com/argoproj/argo-cd/stable/applicationset/generators/scm_provider.go).
+Current SCM Provider code has `requeueAfterSeconds` and a 30-minute default. [SCM Provider generator implementation](https://raw.githubusercontent.com/argoproj/argo-cd/stable/applicationset/generators/scm_provider.go).
 
-### Tần suất thấp hơn không sửa credential hoặc filter sai
+### Lower Frequency Does Not Fix Bad Credentials or Filters
 
-Một token thiếu quyền đọc repository, lỗi TLS hay filter không khớp cần được sửa tại lớp tương ứng. Giảm interval không tạo thêm quyền hoặc làm label khác nhau trở thành cùng một giá trị.
+A token lacking repository read permissions, TLS errors, or non-matching filters must be fixed at the appropriate layer. Shortening the interval does not grant extra permissions or make different labels evaluate as equal.
 
-Khi provider rate limit, ghi credential scope, endpoint, response/rate-limit và lượng request thực; không tự trả danh sách rỗng thành công để che lỗi nguồn.
+When a provider rate-limits requests, record the credential scope, endpoint, response/rate-limit headers, and actual request volume; do not return an empty success list to mask a source error.
 
-## 6. Decision Resource và Plugin: requeue không thay chất lượng nguồn
+## 6. Decision Resource and Plugin: Requeue Does Not Replace Source Quality
 
-Ví dụ Decision Resource:
+Decision Resource example:
 
 ```yaml
 clusterDecisionResource:
@@ -196,9 +196,9 @@ clusterDecisionResource:
   requeueAfterSeconds: 180
 ```
 
-Generator kiểm tra resource quyết định đã được tích hợp đúng; interval không khiến controller placement bên ngoài cập nhật status nhanh hơn. [Cluster Decision Resource Generator](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Generators-Cluster-Decision-Resource/).
+The generator checks the decision resource once properly integrated; the interval does not make an external placement controller update its status any faster. [Cluster Decision Resource Generator](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Generators-Cluster-Decision-Resource/).
 
-### Plugin có timeout request riêng
+### Plugins Have Their Own Request Timeout
 
 ```yaml
 plugin:
@@ -210,206 +210,206 @@ plugin:
   requeueAfterSeconds: 300
 ```
 
-ConfigMap plugin có thể đặt requestTimeout theo giây cho một lần gọi HTTP. Đây không phải cùng tham số với interval kiểm tra lại. Hợp đồng HTTP và lịch kiểm tra của Plugin được mô tả tại [Plugin Generator](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Generators-Plugin/).
+The plugin ConfigMap can set `requestTimeout` in seconds for a single HTTP call. This is not the same parameter as the re-check interval. The HTTP contract and check schedule of the Plugin are described in [Plugin Generator](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Generators-Plugin/).
 
-### Không polling nhanh hơn tốc độ dữ liệu có ích một cách mù quáng
+### Do Not Blindly Poll Faster Than Useful Data Updates
 
-Nếu upstream chỉ phát hành snapshot mỗi 10 phút, gọi plugin mỗi 5 giây có thể tăng tải mà dữ liệu không mới hơn. Đo độ tươi nguồn và chi phí xử lý trước khi chọn interval.
+If upstream only publishes a snapshot every 10 minutes, calling the plugin every 5 seconds can increase load without yielding fresher data. Measure source freshness and processing cost before choosing an interval.
 
-Code plugin cần xử lý gọi lặp lại ổn định. Không đặt một side effect cấp phát/migration vào mỗi lần getparams mà chưa có cơ chế điều phối riêng.
+Plugin code must handle repeated calls idempotently. Do not place a provisioning or migration side effect inside every `getparams` call without a dedicated coordination mechanism.
 
-### Giữ kết quả rỗng khác lỗi nguồn
+### Keep Empty Results Distinct from Source Errors
 
-Decision không có cluster hoặc plugin trả output.parameters rỗng có thể thay đổi membership. Timeout/403/JSON lỗi không nên được diễn giải thành “không còn app” chỉ để controller nhìn có vẻ thành công.
+A Decision with no clusters or a plugin returning an empty `output.parameters` list can alter membership. Timeouts, 403s, or malformed JSON should not be interpreted as "no apps left" just to make the controller look successful.
 
-Kiểm chứng behavior thực của bản cài và lifecycle policy trong lab khi nguồn rỗng hoặc lỗi; không thử bằng cách làm rỗng dữ liệu production.
+Verify the actual behavior of your installation and lifecycle policies in a lab when the source is empty or erroring; do not test by emptying production data.
 
-## 7. Matrix, Merge và nhiều generator dùng lịch chung của ApplicationSet
+## 7. Matrix, Merge, and Multiple Generators Share the ApplicationSet Schedule
 
-Cấu trúc kết hợp cần được đánh giá cả requeue lẫn số lần gọi nguồn.
+Combined structures must be evaluated for both requeue behavior and the number of source calls.
 
-Giả sử Matrix dùng PR và Plugin:
+Suppose a Matrix uses PR and Plugin:
 
 ```text
-PR requeue: 600 giây
-Plugin requeue: 60 giây
-Một vòng có 20 PR cần bổ sung dữ liệu plugin
+PR requeue: 600 seconds
+Plugin requeue: 60 seconds
+One cycle has 20 PRs needing plugin enrichment
 ```
 
-Không mặc định PR chỉ bị đọc mỗi 600 giây, còn Plugin chạy độc lập mỗi 60 giây. Vòng tính lại ApplicationSet có thể truy vấn các nguồn và gọi plugin nhiều lần theo cấu trúc tham số.
+Do not assume PR is only read every 600 seconds while Plugin runs independently every 60 seconds. The ApplicationSet recalculation loop may query sources and invoke the plugin multiple times depending on the parameter structure.
 
-### Lịch nhỏ nhất có thể kéo các nguồn khác chạy cùng
+### The Shortest Schedule Can Pull Other Sources Along
 
-Mã Matrix và Merge lấy khoảng requeue nhỏ nhất có hiệu lực từ các generator con, bỏ qua nguồn không yêu cầu lịch định kỳ riêng. [Matrix scheduling implementation](https://raw.githubusercontent.com/argoproj/argo-cd/stable/applicationset/generators/matrix.go), [Merge scheduling implementation](https://raw.githubusercontent.com/argoproj/argo-cd/stable/applicationset/generators/merge.go).
+Matrix and Merge code takes the shortest effective requeue interval from child generators, ignoring sources that do not require their own periodic schedule. [Matrix scheduling implementation](https://raw.githubusercontent.com/argoproj/argo-cd/stable/applicationset/generators/matrix.go), [Merge scheduling implementation](https://raw.githubusercontent.com/argoproj/argo-cd/stable/applicationset/generators/merge.go).
 
-Khi cấu trúc lồng nhau, tính lịch từ những nguồn thật được sử dụng. Không chỉ xem một requeueAfterSeconds ở cấp gần đầu file.
+When structures are nested, compute the schedule from the actual sources being used. Do not look only at a single `requeueAfterSeconds` near the top of the file.
 
-### Event cũng kích hoạt cả vòng đối soát
+### Events Also Trigger the Entire Reconciliation Loop
 
-Webhook hoặc Kubernetes event có thể gây vòng xử lý sớm hơn timer. Một nguồn có interval dài vẫn có thể được đọc trong vòng do nguồn khác kích hoạt.
+A webhook or Kubernetes event can trigger a processing loop earlier than the timer. A source with a long interval can still be read during a cycle triggered by another source.
 
-Nếu thật sự cần cách ly tải/lifecycle, có thể phải cân nhắc cấu trúc ApplicationSet hoặc dịch vụ/cache nguồn, không chỉ đổi timer.
+If load or lifecycle isolation is truly required, you may need to reconsider the ApplicationSet structure or introduce a source service/cache rather than merely changing timers.
 
-### Ước lượng chi phí theo fan-out
+### Estimate Cost by Fan-Out
 
-Một request tới provider có thể phân trang. Một generator plugin phía sau Matrix có thể nhận request cho từng bộ đầu vào. Chi phí mỗi vòng phải được đo theo repository/PR/branch/cluster thực, không lấy một đơn vị cố định cho mọi generator.
+One provider request may be paginated. A plugin generator behind a Matrix may receive a request for each input set. Cost per cycle must be measured against actual repositories, PRs, branches, and clusters rather than assuming one fixed unit for every generator.
 
-Ghi cả số Application kết quả để biết một thay đổi polling có làm hệ thống xử lý tập lớn hơn ngoài ý định không.
+Record the resulting Application count as well to see if a polling change causes the system to process a larger set than intended.
 
-## 8. Webhook của ApplicationSet là một đường riêng
+## 8. The ApplicationSet Webhook Is a Separate Path
 
-Webhook có thể giảm thời gian chờ polling cho nguồn/sự kiện được hỗ trợ. Cần cấu hình đường tới webhook server của ApplicationSet, không chỉ webhook API server dành cho Application.
+Webhooks can reduce polling wait times for supported sources and events. You must configure a route to the ApplicationSet webhook server, not just the Argo CD API server webhook meant for Applications.
 
-Ví dụ sơ đồ routing:
+Example routing diagram:
 
 ```text
 GitHub/GitLab
-→ HTTPS host dành cho ApplicationSet
+→ HTTPS host dedicated to ApplicationSet
 → /api/webhook
-→ Ingress/Gateway đã xác minh
-→ Service webhook ApplicationSet
-→ controller enqueue các ApplicationSet liên quan
+→ Verified Ingress/Gateway
+→ ApplicationSet webhook Service
+→ controller enqueues related ApplicationSets
 ```
 
-Tên Service/port phụ thuộc bản cài; đọc inventory thực tế và cấu hình chart/manifests trước khi tạo route.
+Service names and ports depend on the installation; read your actual inventory and chart/manifest configurations before creating routes.
 
-### Cùng path không có nghĩa cùng backend
+### Same Path Does Not Mean Same Backend
 
-Hai host có thể cùng dùng `/api/webhook` nhưng đi tới các service khác nhau. Một request tới Argo CD API server thành công chưa chứng minh ApplicationSet webhook đã nhận.
+Two hosts can both use `/api/webhook` while routing to different services. A successful request to the Argo CD API server does not prove the ApplicationSet webhook received it.
 
-Tài liệu Git generator phân biệt hai webhook và hướng dẫn event, JSON content type, shared secret. [Git Generator — Webhook Configuration](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Generators-Git/#webhook-configuration).
+The Git generator documentation distinguishes the two webhooks and explains events, JSON content type, and shared secrets. [Git Generator — Webhook Configuration](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Generators-Git/#webhook-configuration).
 
-### Payload kích hoạt refresh không tự là nguồn manifest được tin cậy
+### A Refresh-Triggering Payload Is Not Automatically a Trusted Manifest Source
 
-Webhook là tín hiệu yêu cầu kiểm tra nguồn liên quan. Không xem nó như một API được phép gửi manifest tùy ý để deploy mà bỏ Git/provider/source policy.
+A webhook is a signal requesting a check of the relevant source. Do not treat it as an API allowed to push arbitrary manifests for deployment while bypassing Git, provider, or source policies.
 
-Việc có chữ ký hợp lệ không thay quyền commit, review hoặc filter của generator.
+Having a valid signature does not replace commit permissions, reviews, or generator filters.
 
-### Chọn event theo câu hỏi cần phát hiện
+### Choose Events Based on the Change You Need to Detect
 
-| Nguồn/thay đổi | Event cần đánh giá |
+| Source/Change | Events to Evaluate |
 |---|---|
-| Git directory/file thay trên ref được theo dõi | Push và khả năng mapping repo/ref của bộ nhận |
-| PR/MR mở hoặc đóng | Event vòng đời PR/MR được hỗ trợ |
-| PR đổi label quyết định membership | Event label/update theo provider |
-| PR có commit mới | Event synchronize/update theo provider |
-| Nguồn Plugin/Decision tùy biến | Không tự giả định webhook Git/PR có ý nghĩa cho nguồn này |
+| Git directory/file changed on tracked ref | Push and the receiver's repo/ref mapping capability |
+| PR/MR opened or closed | Supported PR/MR lifecycle events |
+| PR label changed affecting membership | Provider label/update events |
+| PR receives new commits | Provider synchronize/update events |
+| Custom Plugin/Decision source | Do not assume Git/PR webhooks are meaningful for this source |
 
-Đừng đăng ký mọi event chỉ để thử cho chắc. Bắt đầu từ loại thay đổi và khả năng hỗ trợ đã xác minh của bản cài.
+Do not subscribe to every event just to be safe. Start from the change types and verified support capabilities of your installation.
 
-## 9. Credential webhook khác credential đọc nguồn
+## 9. Webhook Credentials Differ from Source-Reading Credentials
 
-Có hai chiều xác thực:
-
-```text
-Provider → webhook server: chữ ký/shared secret xác thực sự kiện
-Controller → Git/provider/plugin: credential đọc dữ liệu hoặc gọi API
-```
-
-Một webhook hợp lệ không cấp cho controller quyền đọc private repository. Một token đọc repository tốt cũng không tự xác thực request webhook đi vào từ Internet.
-
-### Khai báo secret bằng cơ chế quản trị đang dùng
-
-Với cấu hình được tài liệu mô tả, key webhook provider nằm trong argocd-secret, chẳng hạn webhook.github.secret hoặc webhook.gitlab.secret. Cung cấp giá trị qua secret manager/GitOps secret mechanism phù hợp, không ghi plaintext thật vào ví dụ hoặc Git.
-
-Nạp lại thành phần nhận theo hướng dẫn đúng phiên bản/cách cài. Kiểm chứng request mới được xác thực sau thay đổi, không chỉ xác nhận object Secret đã có key.
-
-### Quan sát delivery trước rồi mới kết luận reconcile
-
-Ghi delivery ID, thời điểm, event/action, repository/ref, HTTP status và backend đã nhận. Sau đó nối tới log reconcile của đúng ApplicationSet và nội dung Application sau xử lý.
-
-HTTP 2xx chỉ là một bước bằng chứng. Event có thể không liên quan ref/filter, hoặc reconcile xảy ra nhưng nguồn/cache chưa trả dữ liệu mới.
-
-### Giữ polling làm đường kiểm tra lại có chủ đích
-
-Webhook có thể mất, chậm hoặc được cấu hình thiếu loại event. Đừng dùng một giá trị như 0 để tắt polling đồng loạt nếu schema/implementation không định nghĩa rõ ý nghĩa và chưa kiểm chứng khả năng phục hồi.
-
-Chọn interval kiểm tra lại phù hợp ngân sách nguồn và nhu cầu vận hành; không suy “đã có webhook” đồng nghĩa không còn cần xét tính đầy đủ của sự kiện.
-
-## 10. Chọn interval theo mục tiêu và chi phí
-
-Định nghĩa mục tiêu trước, ví dụ:
+There are two authentication directions:
 
 ```text
-Thay đổi đăng ký dev nên xuất hiện trong Application trong vài phút.
-PR preview cần phản hồi nhanh sau event hợp lệ.
-Quét repository toàn organization có thể chấp nhận chậm hơn.
-Workload production chỉ sync theo quy trình phát hành đã chọn.
+Provider → webhook server: signature/shared secret authenticates the event
+Controller → Git/provider/plugin: credentials read data or call APIs
 ```
 
-Mục tiêu phải tách thời gian cập nhật Application với thời gian rollout ứng dụng.
+A valid webhook does not grant the controller permission to read a private repository. A working repository read token likewise does not authenticate incoming webhook requests from the Internet.
 
-### Một phép ước lượng tải đơn giản
+### Declare Secrets Using the Active Management Mechanism
 
-Nếu có N ApplicationSet tương tự, mỗi vòng cần Q request và interval là T giây, tải trung bình nền xấp xỉ:
+In the documented configuration, provider webhook keys reside in `argocd-secret`, such as `webhook.github.secret` or `webhook.gitlab.secret`. Supply values through an appropriate secret manager or GitOps secret mechanism; do not commit real plaintext values into examples or Git.
+
+Reload the receiving component according to the instructions for your exact version and installation method. Verify that new requests authenticate properly after changes rather than only checking that the Secret object contains the key.
+
+### Observe Delivery First Before Concluding Reconciliation
+
+Record the delivery ID, timestamp, event/action, repository/ref, HTTP status, and receiving backend. Then correlate them to the reconcile logs of the right ApplicationSet and the post-processing Application contents.
+
+HTTP 2xx is only one piece of evidence. The event might not match the ref/filter, or reconciliation might run while the source/cache has not yet returned new data.
+
+### Keep Polling as an Intentional Fallback Re-Check Path
+
+Webhooks can be dropped, delayed, or misconfigured for certain event types. Do not use a value like `0` to disable polling across the board if the schema/implementation does not clearly define its meaning and recovery behavior has not been verified.
+
+Choose a fallback re-check interval suited to your source budget and operational needs; do not assume "we have webhooks" means you no longer need to consider event completeness.
+
+## 10. Choose Intervals Based on Goals and Cost
+
+Define goals first, for example:
 
 ```text
-request/giây ≈ N × Q / T
+Dev registration changes should appear in Applications within a few minutes.
+Preview PRs need fast response after valid events.
+Org-wide repository scanning can tolerate slower updates.
+Production workloads only sync according to the chosen release workflow.
 ```
 
-Ví dụ N=100, Q=10, T=300 cho khoảng 3,3 request/giây, chưa tính webhook, retry, phân trang biến động hoặc generator kết hợp.
+Goals must separate Application update latency from application rollout time.
 
-Giảm T từ 300 xuống 30 làm phần tải này tăng khoảng 10 lần trong mô hình đơn giản. Đây là phép ước lượng, không thay đo lường trên provider và controller thật.
+### A Simple Load Estimation
 
-### Độ trễ không chỉ gồm thời gian chờ timer
-
-Có thể phân tích:
+If there are `N` similar ApplicationSets, each cycle requires `Q` requests, and the interval is `T` seconds, the average background load is roughly:
 
 ```text
-Nguồn cập nhật
-+ chờ polling/event
-+ queue và rate limiting
-+ giải quyết ref/cache, đọc API và sinh tham số
-+ ghi Application
-+ render/sync/rollout workload nếu có
+requests/second ≈ N × Q / T
 ```
 
-Nếu queue dài hoặc nguồn đang 429/timeout, giảm interval có thể tạo thêm cạnh tranh. Nếu nguồn đã mới nhưng manual sync chưa thực hiện, interval không giải quyết bước còn lại.
+For example, `N=100`, `Q=10`, `T=300` yields about 3.3 requests/second, excluding webhooks, retries, variable pagination, or combined generators.
 
-### Thay một nhóm nhỏ, giữ phương án quay lại
+Lowering `T` from 300 to 30 increases this load component by roughly 10x in this simple model. This is an estimate and does not replace measuring against the real provider and controller.
 
-Ưu tiên một ApplicationSet hoặc một nhóm cùng nguồn để đo. Ghi cấu hình trước/sau, phạm vi, số lần kiểm tra, độ trễ quan sát và tỷ lệ lỗi.
+### Latency Is Not Just Timer Wait Time
 
-Khi kết quả đạt mục tiêu với tải chấp nhận được, mới mở rộng phạm vi. Không cần sửa mặc định toàn cục cho mọi generator chỉ vì một nhóm dev có yêu cầu nhanh hơn.
+It can be broken down as:
 
-## 11. Quan sát lịch thực và độ tươi dữ liệu
+```text
+Source updated
++ polling/event wait
++ queue and rate limiting
++ ref/cache resolution, API reads, and parameter generation
++ Application write
++ workload render/sync/rollout if applicable
+```
 
-ApplicationSet condition giúp đọc lỗi sinh tham số hoặc validation. Log reconcile giúp thấy thời điểm bắt đầu/kết thúc và requeue dự kiến theo phiên bản.
+If the queue is long or the source is returning 429s/timeouts, shortening the interval can increase contention. If the source is already fresh but manual sync has not run, the interval will not solve the remaining step.
 
-Controller có thể xử lý event/validation theo những đường khác nhau, nên log không nhất thiết khớp một chuỗi thời gian đều đặn tuyệt đối. [ApplicationSet controller implementation](https://raw.githubusercontent.com/argoproj/argo-cd/stable/applicationset/controllers/applicationset_controller.go).
+### Change a Small Group and Keep a Rollback Plan
 
-### Đừng dùng lastTransitionTime như bộ đếm mọi vòng kiểm tra
+Prefer measuring on a single ApplicationSet or a small group sharing a source. Record before/after configurations, scope, check counts, observed latency, and error rates.
 
-Một condition giữ nguyên True có thể không đổi transition time qua nhiều lần reconcile. Muốn biết mỗi vòng chạy, dùng log/metric phù hợp thay vì chỉ đọc một timestamp condition không đổi.
+Only expand the scope once results meet the goal at an acceptable load. There is no need to alter global defaults for every generator just because one dev team wants faster updates.
 
-Tương tự, annotation refresh bị gỡ chỉ cho thấy đã có bước xử lý tương ứng; vẫn cần kiểm tra kết quả nguồn và Application cuối.
+## 11. Observing Actual Schedules and Data Freshness
 
-### Một số metric hữu ích
+ApplicationSet conditions help read parameter generation or validation errors. Reconcile logs show start/end timestamps and expected requeue intervals depending on the version.
 
-| Metric theo tài liệu | Câu hỏi hỗ trợ |
+The controller can handle events and validations through different paths, so logs will not necessarily align to a strictly uniform time series. [ApplicationSet controller implementation](https://raw.githubusercontent.com/argoproj/argo-cd/stable/applicationset/controllers/applicationset_controller.go).
+
+### Do Not Use lastTransitionTime as a Counter for Every Check Cycle
+
+A condition that remains `True` may not update its transition time across multiple reconciliations. To know when each cycle ran, use appropriate logs/metrics instead of reading an unchanged condition timestamp.
+
+Similarly, the removal of a refresh annotation only shows that the corresponding processing step ran; you still need to check the source output and final Application.
+
+### Useful Metrics
+
+| Documented Metric | Question It Helps Answer |
 |---|---|
-| argocd_appset_reconcile | Vòng reconcile mất bao lâu? |
-| argocd_appset_info | ApplicationSet có trạng thái cập nhật tài nguyên thế nào? |
-| argocd_appset_owned_applications | Tập app do nó sở hữu có thay đổi không? |
+| `argocd_appset_reconcile` | How long did the reconcile cycle take? |
+| `argocd_appset_info` | What is the ApplicationSet's resource update status? |
+| `argocd_appset_owned_applications` | Did the set of apps it owns change? |
 
-Đối chiếu metric/label thực sự được expose ở phiên bản đang chạy. Metric reconcile không tự đo đầy đủ thời gian từ commit tới workload Healthy. [Application Set Controller metrics](https://argo-cd.readthedocs.io/en/stable/operator-manual/metrics/#application-set-controller-metrics).
+Cross-check the metrics and labels actually exposed in your running version. Reconcile metrics do not by themselves measure the full end-to-end time from commit to a Healthy workload. [Application Set Controller metrics](https://argo-cd.readthedocs.io/en/stable/operator-manual/metrics/#application-set-controller-metrics).
 
-### Ghi timeline đủ để phân loại chậm
+### Record Enough of a Timeline to Classify Slowness
 
 ```text
-T0: nguồn chính thức có thay đổi, SHA/PR/snapshot cụ thể
-T1: webhook nhận event nếu có
-T2: reconcile ApplicationSet xử lý nguồn
-T3: Application có spec/metadata mong muốn
-T4: sync bắt đầu nếu được thực hiện
-T5: workload đạt trạng thái cần quan sát
+T0: authoritative source has a change, specific SHA/PR/snapshot
+T1: webhook receives event if applicable
+T2: ApplicationSet reconcile processes the source
+T3: Application has desired spec/metadata
+T4: sync begins if executed
+T5: workload reaches observed target state
 ```
 
-So sánh T3−T0 cho độ trễ cập nhật Application. Chỉ gộp tới T5 nếu câu hỏi thực sự là thời gian triển khai đầu cuối và policy sync cho phép.
+Comparing `T3 − T0` gives Application update latency. Only include up to `T5` if the question is truly end-to-end deployment time and the sync policy permits it.
 
-## 12. Lab Git file: đo polling mà chưa sync workload
+## 12. Git File Lab: Measuring Polling Without Syncing the Workload
 
-Dùng instance lab riêng, repository thật và namespace workload polling-lab-dev đã được cấp. Project polling-generator-lab cho phép đúng repo, ConfigMap và destination lab; người thực hiện có quyền đọc/cập nhật nguồn ApplicationSet theo quy trình lab.
+Use a dedicated lab instance, a real repository, and a pre-provisioned workload namespace `polling-lab-dev`. The `polling-generator-lab` project permits the proper repo, ConfigMap, and lab destination; the operator has permissions to read/update the ApplicationSet source per lab procedure.
 
 File `registrations/catalog.json`:
 
@@ -457,123 +457,123 @@ spec:
         namespace: polling-lab-dev
 ```
 
-Thay URL thống nhất. Workload path chứa ConfigMap riêng của lab; chưa bật automated sync. releaseMarker nằm trên Application để quan sát bước sinh mà không cần đợi rollout.
+Replace the URL consistently. The workload path contains a lab-specific ConfigMap; automated sync is not enabled. `releaseMarker` sits on the Application to observe the generation step without waiting for a rollout.
 
-### 12.1. Xác minh baseline
+### 12.1. Verify the Baseline
 
-Sau khi nguồn đã được đưa vào lab, đọc:
+After the source has been introduced to the lab, read:
 
 ```bash
 kubectl get applicationset polling-lab -n argocd -o yaml
 kubectl get application polling-catalog -n argocd -o yaml
 ```
 
-Application dự kiến có marker poll-v1, đúng project/repo/path/namespace. Xác minh không có webhook lab đang kích hoạt phép đo polling đầu tiên, hoặc ghi rõ những event khác có thể tác động.
+The Application is expected to have marker `poll-v1` and the right project, repo, path, and namespace. Verify that no lab webhook is triggering the first polling measurement, or clearly document any other events that could interfere.
 
-### 12.2. Đổi marker và ghi timeline
+### 12.2. Change the Marker and Record the Timeline
 
-Đổi releaseMarker thành poll-v2, commit/push vào đúng main và ghi SHA/thời điểm nguồn chính thức có thay đổi. Không sửa CR ApplicationSet hoặc tự annotate refresh trong cùng phép đo.
+Change `releaseMarker` to `poll-v2`, commit/push to `main`, and record the SHA and timestamp when the authoritative source changed. Do not edit the ApplicationSet CR or manually annotate refresh during the same measurement.
 
-Theo dõi log reconcile và Application cho tới khi marker mới xuất hiện. Ghi T0/T2/T3, revision thực và các yếu tố cache/queue quan sát được.
+Watch reconcile logs and the Application until the new marker appears. Record `T0`/`T2`/`T3`, the actual revision, and any observed cache/queue factors.
 
-Một lần cập nhật nhanh có thể trùng thời điểm sắp tới lượt poll; nó chưa chứng minh mọi lần sẽ có độ trễ ấy. So sánh một số thay đổi nhỏ độc lập nếu cần đánh giá khoảng dao động.
+A fast single update might simply coincide with an upcoming poll cycle; it does not prove every run will have that latency. Compare several small independent changes if you need to evaluate variance.
 
-### 12.3. Thử 60 giây cho riêng nguồn lab
+### 12.3. Test 60 Seconds for the Lab Source Alone
 
-Sửa requeueAfterSeconds thành 60 tại nguồn quản trị ApplicationSet, áp dụng và xác minh process/object đã nhận cấu hình. Việc sửa spec có thể tự kích hoạt reconcile, nên chờ baseline ổn định rồi tạo một commit marker mới cho phép đo tiếp.
+Change `requeueAfterSeconds` to `60` in the ApplicationSet's managed source, apply it, and verify that the process/object received the configuration. Editing the spec can itself trigger a reconcile, so wait for the baseline to settle before creating a new marker commit for the next measurement.
 
-So sánh độ trễ cập nhật Application, số request và reconcile duration. Không kết luận chỉ từ lần reconcile ngay sau khi đổi interval.
+Compare Application update latency, request count, and reconcile duration. Do not draw conclusions solely from the reconcile immediately after changing the interval.
 
-Không đổi timeout.reconciliation hoặc mọi global key cùng lúc; nếu cần điều tra cache, thực hiện thành phép thử riêng có bằng chứng.
+Do not change `timeout.reconciliation` or all global keys at once; if cache investigation is needed, run it as a separate test with its own evidence.
 
-### 12.4. Refresh có chủ đích là phép thử khác
+### 12.4. Intentional Refresh Is a Different Test
 
-Trong một thay đổi riêng, có thể yêu cầu refresh:
+In a separate change, you can request a refresh:
 
 ```bash
 kubectl annotate applicationset polling-lab -n argocd argocd.argoproj.io/application-set-refresh=true --overwrite
 ```
 
-Cơ chế Git refresh được mô tả để resolve ref ngoài revision cache tương ứng. Nó không sync workload và không phải phép đo polling tự nhiên.
+The Git refresh mechanism is documented to resolve the ref bypassing the corresponding revision cache. It does not sync the workload and is not a natural polling measurement.
 
-Kiểm tra annotation được xử lý, nguồn/marker mới đã vào Application và lỗi cụ thể nếu còn. Không gọi refresh liên tục để che một cấu hình nguồn hoặc timer chưa được hiểu.
+Verify that the annotation was processed, the new source/marker reached the Application, and check any remaining specific errors. Do not repeatedly invoke refresh to mask an ununderstood source configuration or timer.
 
-## 13. Lab webhook: đối chiếu delivery với kết quả Application
+## 13. Webhook Lab: Correlating Delivery with Application Results
 
-Chuẩn bị host HTTPS trỏ đúng ApplicationSet webhook service của lab, provider shared secret được cấp và nạp theo bản cài. Với GitHub, payload JSON và push event phù hợp nguồn Git; với PR/MR, thêm event mà bộ sinh cần như phần 5.
+Prepare an HTTPS host pointing to the lab's ApplicationSet webhook service, with a provider shared secret supplied and loaded per your installation method. For GitHub, JSON payload and push events suit a Git source; for PR/MR, add the events required by the generator as covered in Section 5.
 
-### 13.1. Kiểm tra route và receiver
+### 13.1. Verify Route and Receiver
 
-Ghi host/path, Service/port thực, thành phần kết thúc TLS và thành phần xác thực webhook. Dùng công cụ inventory của cluster để xác nhận backend; không suy chỉ từ tên DNS có chữ argocd.
+Record the host/path, actual Service/port, TLS termination component, and webhook authentication component. Use cluster inventory tools to confirm the backend; do not infer it merely from a DNS name containing `argocd`.
 
-Gửi thay đổi marker mới qua Git/provider theo nguồn được theo dõi. Đọc delivery ID, thời điểm/status, log receiver/reconcile và marker trên Application.
+Send a new marker change via Git/provider to the tracked source. Read the delivery ID, timestamp/status, receiver/reconcile logs, and the marker on the Application.
 
-Nếu webhook tới API server khác, sửa route về đúng receiver theo thiết kế. Không giảm polling để coi cấu hình webhook đã thành công.
+If the webhook hits the API server instead, fix the route to the proper receiver per design. Do not shorten polling to pretend the webhook configuration succeeded.
 
-### 13.2. Không dùng 2xx làm tiêu chí duy nhất
+### 13.2. Do Not Use 2xx as the Sole Criterion
 
-Một kết quả đầy đủ cần nối được:
+A complete result must connect:
 
 ```text
-Event đúng repo/ref/action
-→ đúng receiver ApplicationSet chấp nhận
-→ đúng ApplicationSet xử lý
-→ đúng nguồn/revision được đọc
-→ Application nhận marker/spec mong muốn
+Event matching repo/ref/action
+→ accepted by the right ApplicationSet receiver
+→ processed by the right ApplicationSet
+→ right source/revision read
+→ Application receives desired marker/spec
 ```
 
-Nếu mục tiêu là workload, thực hiện sync lab sau khi xác minh nguồn và diff rồi đo thêm T4/T5. Không tự gộp hai bước vào một kết quả “webhook deploy thành công”.
+If the goal includes the workload, run a lab sync after verifying the source and diff, then measure `T4`/`T5` as well. Do not lump both steps into a single "webhook deployment succeeded" result.
 
-### 13.3. Kiểm tra polling khi webhook không tới
+### 13.3. Test Polling When Webhooks Do Not Arrive
 
-Trong môi trường lab đã có kế hoạch, tạo một thay đổi không gửi delivery hoặc tạm tắt riêng đường event lab, giữ polling hợp lệ. Quan sát nguồn vẫn được phát hiện theo cơ chế kiểm tra lại.
+In a planned lab environment, make a change without sending a delivery or temporarily disable only the lab event path while keeping polling valid. Observe that the source is still detected via the re-check mechanism.
 
-Phục hồi cấu hình webhook sau phép thử và ghi lại kết quả. Không thay route dùng chung production hoặc xóa credential để giả lập mất event.
+Restore the webhook configuration after the test and record the results. Do not alter shared production routes or delete credentials to simulate missed events.
 
-## 14. Rollout cấu hình và điều tra sự cố
+## 14. Configuration Rollout and Incident Investigation
 
-Trước thay đổi, ghi:
+Before changing anything, record:
 
 ```text
-Phiên bản controller, CLI và CRD:
+Controller, CLI, and CRD versions:
 Generator/provider/source scope:
-Interval từng nguồn, mặc định toàn cục liên quan:
-Generator kết hợp và lịch hiệu lực:
-Cache/timeout/rate-limit liên quan:
+Per-source intervals and related global defaults:
+Combined generators and effective schedule:
+Related cache/timeout/rate-limits:
 Webhook host/backend/event/secret mechanism:
-Nguồn Git/Helm/operator quản lý cấu hình:
-Mục tiêu độ trễ, baseline tải và phương án phục hồi:
+Git/Helm/operator source managing configuration:
+Latency target, load baseline, and rollback plan:
 ```
 
-### Các lỗi thường gặp
+### Common Failure Modes
 
-| Hiện tượng | Điều cần kiểm tra |
+| Symptom | What to Check |
 |---|---|
-| Poll nhanh hơn nhưng không thấy commit mới | Ref, cache, nguồn thật được đọc và queue |
-| PR label đổi nhưng app không đổi | Event label/update, filter và quyền provider |
-| SCM quét gây rate limit | Số repo/branch, phân trang, token scope và interval |
-| Plugin bị gọi nhiều hơn dự kiến | Matrix fan-out, interval nhỏ nhất và event toàn ApplicationSet |
-| List không tự cập nhật từ Git | Cơ chế đưa manifest ApplicationSet mới vào cluster |
-| Webhook trả 2xx nhưng app không đổi | Receiver, mapping repo/ref/action, log reconcile và kết quả nguồn |
-| Cấu hình CM đổi mà lịch không đổi | Nguồn cài đặt, env/args hiệu lực và việc nạp lại process |
-| Log không chạy đều theo timer | Event/retry/queue và thời gian xử lý thực |
-| App cập nhật nhưng workload cũ | Manual/auto-sync, source revision và operation workload |
-| Polling tăng làm app biến mất sớm hơn | Membership nguồn và lifecycle policy, không chỉ timer |
+| Polling faster but new commits do not appear | Ref, cache, actual source read, and queue |
+| PR label changed but app did not change | Label/update events, filters, and provider permissions |
+| SCM scan causes rate limits | Repo/branch count, pagination, token scope, and interval |
+| Plugin called more often than expected | Matrix fan-out, shortest interval, and ApplicationSet-wide events |
+| List does not auto-update from Git | Mechanism applying updated ApplicationSet manifests to the cluster |
+| Webhook returns 2xx but app does not change | Receiver, repo/ref/action mapping, reconcile logs, and source result |
+| CM config changed but schedule did not | Installation source, effective env/args, and process reload |
+| Logs do not run evenly on timer | Events/retries/queue and actual processing duration |
+| App updated but workload stays old | Manual/auto-sync, source revision, and workload operations |
+| Faster polling makes apps disappear sooner | Source membership and lifecycle policy, not just the timer |
 
-### Đổi lịch không đổi chính sách xóa
+### Changing the Schedule Does Not Change Deletion Policy
 
-Khi PR đóng, file rời pattern hoặc cluster rời tập chọn, Application có thể rời tập mong muốn sớm hơn vì phát hiện nhanh hơn. Tác động xóa vẫn phải xét ApplicationSet policy, ownership/finalizer và dữ liệu cần giữ.
+When a PR closes, a file leaves a pattern, or a cluster leaves a selector, an Application may leave the desired set earlier because detection is faster. Deletion impact still depends on ApplicationSet policy, ownership/finalizers, and data retention requirements.
 
-Không dùng interval dài như một biện pháp bảo vệ dữ liệu. Chốt lifecycle độc lập với tốc độ phát hiện nguồn.
+Do not use long intervals as a data-protection measure. Lock down lifecycle policies independently of source detection speed.
 
-### Khôi phục đúng nguồn có thẩm quyền
+### Restore via the Authoritative Source
 
-Nếu interval mới làm tăng lỗi/tải mà không cải thiện mục tiêu, phục hồi giá trị tại Git/Helm/operator đang quản lý cấu hình rồi xác minh hiệu lực. Đừng chỉ patch live để rồi nguồn quản trị ghi lại.
+If a new interval increases errors or load without improving goals, revert the value in Git, Helm, or the operator managing the configuration and verify it takes effect. Do not merely patch live only for the authoritative source to overwrite it.
 
-Trước khi tăng concurrency hoặc giảm cache toàn hệ thống, cần có bằng chứng nút thắt tương ứng. Một thay đổi timer thất bại không tự chứng minh mọi thành phần cần tăng tốc.
+Before increasing concurrency or reducing system-wide caches, gather evidence of the corresponding bottleneck. A failed timer change does not prove every component needs speeding up.
 
-## 15. Kết quả cần đạt
+## 15. Expected Outcomes
 
-Bạn cần xác định từng generator nhận event hay polling nào, đặt requeue ở đúng field và hiểu lịch kết hợp có thể làm nhiều nguồn cùng được tính lại. Đồng thời phải phân biệt webhook ApplicationSet với webhook API server, credential webhook với credential đọc nguồn và interval với timeout/sync policy.
+You should be able to identify which events or polling each generator uses, set requeue on the right field, and understand how combined schedules can cause multiple sources to be recalculated together. You must also distinguish ApplicationSet webhooks from API server webhooks, webhook credentials from source-reading credentials, and intervals from timeouts or sync policies.
 
-Một cấu hình vận hành tốt đáp ứng mục tiêu độ tươi dữ liệu với lượng request chấp nhận được, có timeline từ nguồn tới Application và có đường kiểm tra lại khi event không tới. Khi điều chỉnh, đo đúng lớp bị chậm và mở rộng thay đổi sau khi đã kiểm chứng phạm vi nhỏ.
+A well-operated setup meets data freshness targets with acceptable request volume, provides a timeline from source to Application, and retains a fallback re-check path when events fail to arrive. When tuning, measure the exact layer experiencing delay and expand changes only after verifying a small scope.

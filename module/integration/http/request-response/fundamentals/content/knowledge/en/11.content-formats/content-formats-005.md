@@ -1,35 +1,35 @@
-# Mã hóa biểu mẫu application/x-www-form-urlencoded
+# Form Encoding application/x-www-form-urlencoded
 
-Khi người dùng nhấn **Gửi** trên một biểu mẫu HTML, hoặc khi một HTTP client gửi các cặp tên–giá trị tới server, dữ liệu có thể được biểu diễn bằng định dạng `application/x-www-form-urlencoded`. Đây là kiểu mã hóa quen thuộc của các form đơn giản và của nhiều chuỗi tham số truy vấn (query string), nhưng nó có những quy tắc riêng về dấu cách, dấu `+`, ký tự `&`, dấu `=` và ký tự Unicode.
+When a user clicks **Submit** on an HTML form, or when an HTTP client sends name–value pairs to a server, the data can be represented using the `application/x-www-form-urlencoded` format. This is a familiar encoding for simple forms and many query strings, yet it has specific rules regarding spaces, `+` signs, `&`, `=`, and Unicode characters.
 
-Bài học thuộc chương **Nội dung và định dạng** của module **INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS**. Trong hành trình HTTP request–response, URL và method xác định nơi gửi và thao tác; `Content-Type` mô tả request body; status code và response headers cho biết kết quả. Bài này giải thích cách **serialize và parse dữ liệu form**, lựa chọn giữa GET và POST, xử lý UTF-8, kiểm tra với Java, JavaScript và `curl`, cũng như phân tích lỗi và rủi ro thường gặp.
+This lesson belongs to the **Content and Formats** chapter of the **INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS** module. Along the HTTP request–response journey, the URL and method identify where to send and what operation to perform; `Content-Type` describes the request body; status codes and response headers report the result. This lesson explains how to **serialize and parse form data**, choose between GET and POST, handle UTF-8, test with Java, JavaScript, and `curl`, and analyze common errors and risks.
 
-## 1. application/x-www-form-urlencoded là gì?
+## 1. What Is application/x-www-form-urlencoded?
 
-Định dạng `application/x-www-form-urlencoded` chuyển một tập hợp cặp **tên = giá trị** thành chuỗi các byte, theo quy tắc:
+The `application/x-www-form-urlencoded` format converts a set of **name = value** pairs into a sequence of bytes according to these rules:
 
-- Một cặp có dạng `name=value`.
-- Các cặp nối với nhau bằng dấu `&`.
-- Tên và giá trị được mã hóa riêng: ký tự không nằm trong tập được giữ nguyên sẽ chuyển thành dạng percent-encoding `%HH` theo byte; dấu cách thành `+`.
-- Các giá trị có thể trùng tên và xuất hiện nhiều lần; thứ tự các cặp vẫn tồn tại trên đường truyền.
+- Each pair has the form `name=value`.
+- Pairs are joined together with `&`.
+- Names and values are encoded individually: characters outside the unencoded set are converted to `%HH` percent-encoding by byte; spaces become `+`.
+- Keys can repeat and appear multiple times; the order of pairs is preserved on the wire.
 
-Ví dụ dữ liệu ban đầu:
+Example of original data:
 
-| Tên trường | Giá trị |
+| Field name | Value |
 |---|---|
 | `name` | `Nguyễn An` |
 | `city` | `Hà Nội` |
 | `note` | `a+b & c=d` |
 
-Biểu diễn `application/x-www-form-urlencoded` tương ứng khi dùng UTF-8 là:
+The corresponding `application/x-www-form-urlencoded` representation in UTF-8 is:
 
 ```text
 name=Nguy%E1%BB%85n+An&city=H%C3%A0+N%E1%BB%99i&note=a%2Bb+%26+c%3Dd
 ```
 
-Đây là **nội dung đã mã hóa**, không phải một câu chữ thông thường. Client và server cần thống nhất cách hiểu để khôi phục các tên/giá trị ban đầu.
+This is **encoded content**, not ordinary prose. Client and server must agree on how to interpret it to recover the original names and values.
 
-Ví dụ một HTTP request POST (bỏ qua các header về độ dài do thư viện HTTP thường tự tính):
+Example of an HTTP POST request (omitting length headers since HTTP libraries usually calculate them automatically):
 
 ```http
 POST /contacts HTTP/1.1
@@ -40,94 +40,94 @@ Accept: application/json
 name=Nguy%E1%BB%85n+An&city=H%C3%A0+N%E1%BB%99i&note=a%2Bb+%26+c%3Dd
 ```
 
-Ở đây `Content-Type` chỉ **định dạng request body**; `Accept: application/json` cho biết client muốn nhận response JSON. Hai header này có mục đích khác nhau.
+Here `Content-Type` specifies **the request body format**; `Accept: application/json` states that the client wants a JSON response. These two headers serve different purposes.
 
-## 2. Dấu phân cách và quy tắc mã hóa ký tự
+## 2. Delimiters and Character Encoding Rules
 
-Cú pháp khái quát:
+General syntax:
 
 ```text
 name1=value1&name2=value2&name3=value3
   │      │   │
-  │      │   └─ Bắt đầu cặp tiếp theo
-  │      └─ Giá trị của cặp hiện tại
-  └─ Tên trường
+  │      │   └─ Start of the next pair
+  │      └─ Value of the current pair
+  └─ Field name
 ```
 
-Cần phân biệt **ký tự điều khiển cú pháp** với những ký tự là **dữ liệu bên trong giá trị**:
+Distinguish **syntax control characters** from characters that are **data inside a value**:
 
-| Ký tự gốc trong tên/giá trị | Biểu diễn khi form-encode (UTF-8) | Giải thích |
+| Original character in name/value | Form-encoded representation (UTF-8) | Explanation |
 |---|---|---|
-| `A`, `z`, `7` | `A`, `z`, `7` | Chữ số và chữ cái ASCII thường được giữ nguyên |
-| Dấu cách | `+` | Quy tắc riêng của form-url-encoding |
-| Dấu `+` | `%2B` | Tránh bị hiểu nhầm thành dấu cách |
-| Dấu `&` | `%26` | Tránh bị hiểu là ngăn cách các trường |
-| Dấu `=` | `%3D` | Tránh bị hiểu là ranh giới tên–giá trị |
-| Dấu `%` | `%25` | Tránh bị hiểu là mở đầu chuỗi `%HH` |
-| Dấu `/` | `%2F` | Không giữ nguyên như khi dùng trong một số thành phần URL |
-| Dấu `~` | `%7E` | Form encoding có tập ký tự giữ nguyên riêng |
-| Dấu `*` | `*` | Có thể được giữ nguyên theo thuật toán form-url-encoding |
-| `à` | `%C3%A0` | Ký tự Unicode được mã hóa UTF-8 thành hai byte `C3 A0` |
-| `🍵` | `%F0%9F%8D%B5` | Một Unicode code point có thể thành bốn byte UTF-8 |
+| `A`, `z`, `7` | `A`, `z`, `7` | ASCII digits and letters are normally preserved verbatim |
+| Space | `+` | Specific rule of form-url-encoding |
+| `+` sign | `%2B` | Avoids being mistaken for a space |
+| `&` sign | `%26` | Avoids being treated as a field separator |
+| `=` sign | `%3D` | Avoids being treated as a name–value delimiter |
+| `%` sign | `%25` | Avoids being treated as the start of a `%HH` sequence |
+| `/` sign | `%2F` | Not preserved verbatim as in certain URL components |
+| `~` sign | `%7E` | Form encoding has its own preserved character set |
+| `*` sign | `*` | May be preserved verbatim per the form-url-encoding algorithm |
+| `à` | `%C3%A0` | Unicode character UTF-8 encoded into two bytes `C3 A0` |
+| `🍵` | `%F0%9F%8D%B5` | A single Unicode code point can become four UTF-8 bytes |
 
-Trong quy tắc form-url-encoding dựa trên UTF-8, tập ký tự ASCII thường được giữ nguyên gồm chữ cái, chữ số, `*`, `-`, `.` và `_`. Các byte khác được percent-encode thành `%HH` với hai chữ số hex.
+In UTF-8-based form-url-encoding rules, the ASCII characters normally preserved verbatim are letters, digits, `*`, `-`, `.`, and `_`. Other bytes are percent-encoded as `%HH` with two hex digits.
 
-**Không phải cứ nhìn thấy `%20` hoặc `+` là mọi nơi trong URL đều diễn giải giống nhau.** Dấu `+` có ý nghĩa đặc biệt là *khoảng trắng* khi dùng parser của `application/x-www-form-urlencoded`, còn trong **đường dẫn URL (path)**, dấu `+` thông thường là ký tự dấu cộng. `%20` cũng biểu diễn khoảng trắng theo percent-encoding, nhưng bộ serialize form chuẩn dùng `+`.
+**Seeing `%20` or `+` does not mean every part of a URL interprets them identically.** The `+` sign specifically means *space* when using an `application/x-www-form-urlencoded` parser, whereas in a **URL path**, `+` is ordinarily a literal plus character. `%20` also represents a space under percent-encoding, though standard form serializers emit `+`.
 
-### Trình tự mã hóa đúng
+### Proper Encoding Sequence
 
-Giả sử giá trị là `Cà phê & trà`. Với UTF-8:
+Suppose the value is `Cà phê & trà`. With UTF-8:
 
-1. Lấy chuỗi Unicode `Cà phê & trà`.
-2. Encode thành byte UTF-8. Chẳng hạn `à` → `C3 A0` và `ê` → `C3 AA`.
-3. Giữ các byte thuộc nhóm ký tự được phép giữ nguyên.
-4. Chuyển byte của dấu cách thành `+`; byte còn lại cần escape thành `%HH`.
-5. Ghép tên và giá trị bằng `=`, rồi ghép các cặp bằng `&`.
+1. Take the Unicode string `Cà phê & trà`.
+2. Encode into UTF-8 bytes. For instance, `à` → `C3 A0` and `ê` → `C3 AA`.
+3. Keep bytes belonging to the allowed unencoded character set.
+4. Convert the space byte to `+`; escape remaining bytes as `%HH`.
+5. Join name and value with `=`, then join pairs with `&`.
 
-Kết quả:
+Result:
 
 ```text
 q=C%C3%A0+ph%C3%AA+%26+tr%C3%A0
 ```
 
-**Percent-encoding diễn ra trên byte, không phải bằng cách thay trực tiếp một ký tự Unicode bằng `%` và mã code point của nó.** Một ký tự có thể tạo ra nhiều bộ ba `%HH`.
+**Percent-encoding operates on bytes, not by directly replacing a Unicode character with `%` and its code point.** A single character can produce multiple `%HH` triplets.
 
-## 3. Giải mã: làm ngược lại, đúng thứ tự
+## 3. Decoding: Reverse the Process in the Right Order
 
-Khi server nhận:
+When the server receives:
 
 ```text
 note=a%2Bb+%26+c%3Dd
 ```
 
-Nó cần khôi phục tên `note` và giá trị `a+b & c=d`.
+It needs to recover the name `note` and value `a+b & c=d`.
 
-Quy trình giải mã về mặt logic:
+Logical decoding workflow:
 
-1. Chia chuỗi thành các **cặp** tại dấu `&` chưa được mã hóa.
-2. Với mỗi cặp, tách **tại dấu `=` đầu tiên** để lấy tên và giá trị.
-3. Với từng tên và giá trị, diễn giải dấu `+` thành dấu cách.
-4. Diễn giải từng `%HH` thành byte tương ứng.
-5. Giải mã các byte bằng bộ mã ký tự đã được thỏa thuận, thường là UTF-8.
-6. Chuyển các cặp vào cấu trúc dữ liệu ứng dụng, **giữ được những tên xuất hiện nhiều lần**.
+1. Split the string into **pairs** at unencoded `&` characters.
+2. For each pair, split **at the first `=`** to obtain the name and value.
+3. For each name and value, interpret `+` as a space.
+4. Interpret each `%HH` as its corresponding byte.
+5. Decode the bytes using the agreed character encoding, usually UTF-8.
+6. Store the pairs in an application data structure, **preserving repeated names**.
 
-Không nên percent-decode **toàn bộ chuỗi trước khi tách cặp**. Nếu làm vậy, `%26` trong giá trị sẽ biến thành `&` và bị chia nhầm thành tham số mới; `%3D` cũng có thể bị hiểu nhầm là dấu phân cách tên–giá trị.
+Do not percent-decode **the entire string before splitting pairs**. Doing so turns `%26` inside a value into `&` and mistakenly splits it into a new parameter; `%3D` could likewise be mistaken for a name–value delimiter.
 
-### Ba bẫy kinh điển
+### Three Classic Traps
 
-| Dữ liệu muốn truyền | Chuỗi đã form-encode | Nếu giải mã sai |
+| Intended data | Form-encoded string | If decoded improperly |
 |---|---|---|
-| `a b` | `a+b` | Có thể bỏ sót dấu cách |
-| `a+b` | `a%2Bb` | Có thể đánh mất dấu cộng |
-| `a&b=c` | `a%26b%3Dc` | Có thể xuất hiện trường giả nếu tách sau khi decode |
+| `a b` | `a+b` | Spaces may be lost |
+| `a+b` | `a%2Bb` | Plus sign may be lost |
+| `a&b=c` | `a%26b%3Dc` | Phantom fields may appear if split after decoding |
 
-Một parser theo chuẩn có thể xử lý cả cặp không có dấu `=` như một tên với giá trị rỗng; nhiều thư viện cũng xử lý `flag` và `flag=` khá giống nhau. Tuy nhiên **trường vắng mặt**, **trường có giá trị rỗng**, và **trường có chuỗi `"null"`** vẫn là những trường hợp nghiệp vụ khác nhau.
+A compliant parser can treat a pair without `=` as a name with an empty value; many libraries also treat `flag` and `flag=` similarly. However, **an absent field**, **a field with an empty value**, and **a field with the string `"null"`** remain distinct business cases.
 
-Các chuỗi percent-escape không hợp lệ hoặc byte không hợp lệ theo encoding có thể bị **thay thế ký tự** hoặc bị **từ chối**, tùy parser và hợp đồng API. Không nên giả định mọi thư viện đều báo cùng một lỗi.
+Invalid percent-escape sequences or invalid bytes for the encoding may trigger **replacement characters** or **rejection**, depending on the parser and API contract. Do not assume all libraries report the exact same error.
 
-## 4. Biểu mẫu HTML sử dụng định dạng này thế nào?
+## 4. How Do HTML Forms Use This Format?
 
-HTML form đơn giản:
+A simple HTML form:
 
 ```html
 <form action="/search" method="get" accept-charset="UTF-8">
@@ -140,15 +140,15 @@ HTML form đơn giản:
 </form>
 ```
 
-Với method GET, trình duyệt có thể điều hướng tới URL chứa query:
+With the GET method, the browser can navigate to a URL containing a query:
 
 ```text
 /search?q=C%C3%A0+ph%C3%AA+%26+tr%C3%A0&page=1
 ```
 
-Các cặp form được đưa vào **query của URL** thay vì gửi thành body của một request POST. Phần query vẫn dùng quy tắc form-url-encoding khi được tạo từ biểu mẫu này.
+The form pairs are placed into the **URL query** instead of being sent as the body of a POST request. The query portion still uses form-url-encoding rules when generated by this form.
 
-Nếu đổi thành POST:
+If changed to POST:
 
 ```html
 <form action="/contacts" method="post"
@@ -160,7 +160,7 @@ Nếu đổi thành POST:
 </form>
 ```
 
-Trình duyệt thường tạo request có dạng:
+The browser typically constructs a request like:
 
 ```http
 POST /contacts HTTP/1.1
@@ -170,101 +170,101 @@ Content-Type: application/x-www-form-urlencoded
 name=Nguy%E1%BB%85n+An&city=H%C3%A0+N%E1%BB%99i
 ```
 
-Trong ví dụ, `api.example.test` và đường dẫn là địa chỉ giả định. Việc `method="post"` hoặc `method="get"` quyết định vị trí dữ liệu trong HTTP; `enctype` quyết định **kiểu biểu diễn body khi form được gửi dưới dạng request có body**.
+In the example, `api.example.test` and the path are placeholder addresses. `method="post"` or `method="get"` determines where the data lives in HTTP; `enctype` determines **the body representation type when the form is sent as a request with a body**.
 
-### Trường nào được gửi?
+### Which Fields Are Sent?
 
-Không phải mọi element nằm trong `<form>` đều thành cặp tên–giá trị. Theo quy tắc HTML form submission, chỉ những điều khiển đủ điều kiện đóng góp dữ liệu:
+Not every element inside `<form>` becomes a name–value pair. Under HTML form submission rules, only eligible controls contribute data:
 
-- Element cần có tên `name` phù hợp; `id` riêng lẻ không tự trở thành tên tham số.
-- Phần tử bị `disabled` thông thường không được gửi.
-- Checkbox/radio **không được chọn** thường không tạo cặp dữ liệu.
-- Một nhóm checkbox cùng tên có thể tạo **nhiều cặp trùng tên**.
-- Giá trị rỗng có thể vẫn được gửi dưới dạng `name=`.
-- Nút submit có tên thường chỉ đóng góp dữ liệu khi chính nút đó được dùng để gửi biểu mẫu.
+- The element needs a proper `name` attribute; an `id` alone does not become a parameter name.
+- `disabled` elements are normally not sent.
+- **Unchecked** checkboxes/radios usually do not produce a pair.
+- A group of checkboxes sharing a name can produce **multiple pairs with the same name**.
+- Empty values can still be sent as `name=`.
+- A named submit button usually contributes data only when that button itself was used to submit the form.
 
-Ví dụ hai ô checkbox cùng tên `tag` được chọn:
+For example, two checked checkboxes named `tag`:
 
 ```text
 tag=http&tag=java
 ```
 
-Đây là hai giá trị `tag`, không phải lỗi giao thức. Một số framework map thành list/array, nhưng một số lại lấy giá trị đầu, cuối hoặc xử lý theo chính sách khác. Vì thế API cần quy định **có cho phép tên trùng lặp hay không**.
+These are two `tag` values, not a protocol error. Some frameworks map them to a list/array, while others pick the first, last, or apply another policy. Hence the API must specify **whether duplicate names are allowed**.
 
-### GET và POST khác nhau ở đâu?
+### How Do GET and POST Differ?
 
-| Thuộc tính | Form GET | Form POST dùng urlencoded |
+| Property | GET form | POST form using urlencoded |
 |---|---|---|
-| Vị trí dữ liệu form | Query string trong URL đích | Body của request |
-| `Content-Type` mô tả body form | Thường không có body form để khai báo | `application/x-www-form-urlencoded` |
-| URL chứa tham số | Có | Không bắt buộc; URL vẫn có thể có query riêng |
-| Truy cập bằng bookmark/link | Phù hợp với tìm kiếm, lọc, phân trang | Không biểu diễn thao tác chỉ bằng bookmark |
-| Ý nghĩa HTTP | GET là phương thức an toàn theo ngữ nghĩa, dùng để truy xuất | POST thường dùng khi gửi dữ liệu để được xử lý |
-| Vấn đề nhạy cảm | Query dễ xuất hiện trong lịch sử, log, liên kết chia sẻ | Body cũng cần HTTPS và chính sách bảo vệ/log phù hợp |
+| Location of form data | Query string in target URL | Request body |
+| `Content-Type` describing form body | Typically no form body to declare | `application/x-www-form-urlencoded` |
+| URL contains parameters | Yes | Not required; URL may still have its own query |
+| Bookmark/link accessibility | Suitable for search, filtering, pagination | Does not represent operations purely via bookmarks |
+| HTTP semantics | GET is semantically safe, used for retrieval | POST is typically used when submitting data to be processed |
+| Sensitivity concerns | Query easily appears in history, logs, shared links | Body also needs HTTPS and proper protection/logging policies |
 
-**Không nên dùng GET để thực hiện thao tác thay đổi trạng thái** như chuyển tiền, đổi mật khẩu hay xóa dữ liệu. Điều này xuất phát từ ngữ nghĩa **method GET là safe**, không phải vì percent-encoding có đặc tính bảo vệ dữ liệu.
+**Do not use GET to perform state-changing actions** such as transferring money, changing passwords, or deleting data. This stems from **GET's safe method semantics**, not because percent-encoding has any data-protection property.
 
-## 5. Không đánh đồng form-urlencoded với query string nói chung
+## 5. Do Not Equate Form-Urlencoded with Query Strings in General
 
-Một URL có thể chứa:
+A URL may contain:
 
 ```text
 https://example.test/search?q=a+b&tag=http
 ```
 
-Khi query này được xử lý bằng parser `application/x-www-form-urlencoded`, `q` có giá trị `a b`. Nhưng `query` theo cú pháp URI nói chung **không tự áp đặt** rằng tất cả chương trình phải diễn giải `+` thành dấu cách. Đây là quy ước gắn với cách tạo và parse form data, `URLSearchParams` và nhiều thư viện web.
+When this query is processed by an `application/x-www-form-urlencoded` parser, `q` has the value `a b`. However, `query` in general URI syntax **does not itself mandate** that all programs interpret `+` as a space. That convention is tied to generating and parsing form data, `URLSearchParams`, and many web libraries.
 
-Ví dụ:
+Examples:
 
-| Ngữ cảnh | Cách đọc ký tự `+` |
+| Context | How `+` is read |
 |---|---|
-| Giá trị form-urlencoded `q=a+b` | `q` = `a b` |
-| Giá trị form-urlencoded `q=a%2Bb` | `q` = `a+b` |
-| URL path `/files/a+b.txt` | `+` là dấu cộng trong path |
-| Chuỗi URL thô được xử lý bằng parser riêng | Phụ thuộc quy tắc parser/hợp đồng |
+| Form-urlencoded value `q=a+b` | `q` = `a b` |
+| Form-urlencoded value `q=a%2Bb` | `q` = `a+b` |
+| URL path `/files/a+b.txt` | `+` is a literal plus sign in the path |
+| Raw URL string handled by a custom parser | Depends on the parser/contract rules |
 
-Đừng lấy hàm form-decoder để giải mã **toàn bộ URL**, đặc biệt là path. Java `URLDecoder` mang ngữ nghĩa `application/x-www-form-urlencoded`, không phải bộ giải mã URL tổng quát cho mọi thành phần URI.
+Do not use a form-decoder function to decode **an entire URL**, especially the path. Java's `URLDecoder` carries `application/x-www-form-urlencoded` semantics, not a general URL decoder for all URI components.
 
-Tương tự, `URLEncoder` của Java không phải hàm “mã hóa toàn bộ URL”: nếu gọi nó trên `https://example.test/a/b`, các dấu `:` và `/` sẽ bị escape và làm thay đổi cấu trúc URL. Chỉ nên dùng trên **từng tên/giá trị form**, rồi ghép vào đúng thành phần URL cần dùng.
+Similarly, Java's `URLEncoder` is not a “encode the whole URL” function: calling it on `https://example.test/a/b` escapes `:` and `/` and alters the URL structure. Use it only on **individual form names/values**, then assemble them into the right URL component.
 
-## 6. UTF-8, charset và ký tự tiếng Việt
+## 6. UTF-8, Charset, and Vietnamese Characters
 
-Khi form chứa Unicode, cần đồng ý **bộ mã ký tự dùng để biến chuỗi thành byte trước khi percent-encode**. Với dữ liệu mới, **UTF-8** là lựa chọn phù hợp và là cách `URLSearchParams` hoạt động theo chuẩn URL hiện đại.
+When a form contains Unicode, both sides must agree on **the character encoding used to turn strings into bytes before percent-encoding**. For new data, **UTF-8** is the right choice and is how `URLSearchParams` operates per modern URL standards.
 
-Ví dụ với `Hà Nội`:
+Example with `Hà Nội`:
 
 ```text
 H         à           (space)   N   ộ           i
-48        C3 A0       20        4E  E1 BB 99    69    (byte UTF-8, hex)
+48        C3 A0       20        4E  E1 BB 99    69    (UTF-8 bytes, hex)
 H         %C3%A0      +         N   %E1%BB%99    i    (form-encoded)
 ```
 
-Kết quả: `H%C3%A0+N%E1%BB%99i`.
+Result: `H%C3%A0+N%E1%BB%99i`.
 
-### Có cần thêm `charset=UTF-8` vào Content-Type?
+### Should `charset=UTF-8` Be Added to Content-Type?
 
-Trong thực tế, một số HTTP client gửi:
+In practice, some HTTP clients send:
 
 ```http
 Content-Type: application/x-www-form-urlencoded; charset=UTF-8
 ```
 
-nhằm công bố ý định dùng UTF-8. Nhiều framework hiểu tham số này; một số quy trình form HTML lại gửi `application/x-www-form-urlencoded` mà không kèm tham số charset, trong khi encoding được xác định theo thuật toán submission của HTML. **Đừng giả định mọi server tuân theo cùng một cách xác định charset chỉ từ header này**.
+to announce their intent to use UTF-8. Many frameworks understand this parameter; some HTML form workflows send `application/x-www-form-urlencoded` without a charset parameter while the encoding is determined by HTML's submission algorithm. **Do not assume every server determines the charset identically solely from this header.**
 
-Điều chắc chắn cần làm ở cả hai phía là **thống nhất encoding trong hợp đồng API**. Với hệ thống mới, nên dùng UTF-8 cho dữ liệu form; khi nhận dữ liệu cũ, kiểm tra quy tắc form, cấu hình ứng dụng, khai báo charset và byte thực tế.
+What both sides definitely need is **agreeing on the encoding in the API contract**. For new systems, use UTF-8 for form data; when receiving legacy data, check form rules, application configuration, charset declarations, and actual bytes.
 
-Trong môi trường HTML, `accept-charset="UTF-8"` chỉ định encoding biểu mẫu và nên thống nhất với encoding trang; trình duyệt hiện đại ưu tiên UTF-8. Trường ẩn `_charset_` có thể được HTML form submission sử dụng để truyền tên encoding được chọn trong một số ngữ cảnh; đây không phải cơ chế thay thế cho việc hai bên cấu hình encoding đúng.
+In HTML environments, `accept-charset="UTF-8"` specifies the form's encoding and should align with the page encoding; modern browsers prioritize UTF-8. The hidden `_charset_` field may be used by HTML form submission to pass the chosen encoding name in certain contexts; it is not a replacement for configuring encoding properly on both sides.
 
-**Mã hóa form khác mã hóa bảo mật.** Percent-encoding không mã hóa bí mật, không che giấu password hay token, không nén dữ liệu và không chứng minh tính toàn vẹn. Muốn bảo vệ thông tin trên đường truyền, dùng **HTTPS**, xác thực và chính sách log phù hợp.
+**Form encoding is different from security encryption.** Percent-encoding does not encrypt secrets, hide passwords or tokens, compress data, or prove integrity. To protect information in transit, use **HTTPS**, authentication, and appropriate logging policies.
 
-## 7. Mã hóa và giải mã với Java
+## 7. Encoding and Decoding in Java
 
-Java có hai lớp trong `java.net` dành cho dữ liệu form:
+Java has two classes in `java.net` for form data:
 
-- `URLEncoder`: mã hóa một **tên hoặc giá trị** theo quy tắc `application/x-www-form-urlencoded`.
-- `URLDecoder`: giải mã một tên hoặc giá trị đã form-encode.
+- `URLEncoder`: encodes a **name or value** according to `application/x-www-form-urlencoded` rules.
+- `URLDecoder`: decodes a form-encoded name or value.
 
-Ví dụ Java 11+:
+Java 11+ example:
 
 ```java
 import java.net.URLEncoder;
@@ -290,9 +290,9 @@ public class FormEncodingExample {
 }
 ```
 
-Đoạn code phân biệt rõ `+` gốc (thành `%2B`) với dấu cách gốc (thành `+`). `URLDecoder` sẽ giải mã `%2B` về dấu cộng và `+` về khoảng trắng.
+The snippet clearly distinguishes an original `+` (which becomes `%2B`) from an original space (which becomes `+`). `URLDecoder` decodes `%2B` back to a plus sign and `+` back to a space.
 
-### Tạo body form với nhiều cặp
+### Building a Form Body with Multiple Pairs
 
 ```java
 import java.net.URLEncoder;
@@ -319,9 +319,9 @@ public class FormBodyExample {
 }
 ```
 
-Trong ví dụ, **mã hóa từng tên và từng giá trị trước khi ghép**; không đưa nguyên cả body đã ghép vào `URLEncoder.encode` lần nữa, vì khi đó `&` và `=` giữa các trường sẽ bị mã hóa và server có thể chỉ thấy một giá trị.
+In this example, **encode each name and each value before joining**; do not pass the already-joined body through `URLEncoder.encode` again, because `&` and `=` between fields would be encoded and the server might see only a single value.
 
-### Gửi body form qua Java HttpClient
+### Sending a Form Body via Java HttpClient
 
 ```java
 import java.net.URI;
@@ -361,19 +361,19 @@ public class FormPostExample {
 
         System.out.println(response.statusCode());
         System.out.println(response.headers()
-            .firstValue("Content-Type").orElse("(không có)"));
+            .firstValue("Content-Type").orElse("(none)"));
         System.out.println(response.body());
     }
 }
 ```
 
-Chuỗi `form` sau khi được `URLEncoder` mã hóa đúng UTF-8 chỉ còn các ký tự ASCII, nên `BodyPublishers.ofString(form, US_ASCII)` giữ đúng byte của chuỗi đã mã hóa. Có thể dùng UTF-8 cho chuỗi ASCII đó với kết quả byte tương đương. Lựa chọn `BodyHandlers.ofString(UTF_8)` trong ví dụ phù hợp nếu **response là JSON UTF-8** theo RFC 8259; ứng dụng thực tế cần xem status và `Content-Type` trước khi xử lý response như JSON.
+Once `form` is UTF-8 encoded by `URLEncoder`, it contains only ASCII characters, so `BodyPublishers.ofString(form, US_ASCII)` preserves the exact bytes of the encoded string. UTF-8 can be used for that ASCII string with identical byte results. Choosing `BodyHandlers.ofString(UTF_8)` in the example is appropriate if **the response is UTF-8 JSON** per RFC 8259; real applications must inspect status and `Content-Type` before handling the response as JSON.
 
-Các host `example.test` trong bài chỉ minh họa và không phải API sẵn có.
+The `example.test` hosts in this lesson are illustrative only and are not live APIs.
 
-## 8. JavaScript: URLSearchParams và fetch
+## 8. JavaScript: URLSearchParams and fetch
 
-Trong trình duyệt và môi trường JavaScript hiện đại, `URLSearchParams` là công cụ tiện để tạo và đọc dữ liệu form:
+In browsers and modern JavaScript environments, `URLSearchParams` is a convenient tool for building and reading form data:
 
 ```javascript
 const params = new URLSearchParams();
@@ -392,9 +392,9 @@ console.log(params.getAll("tag"));
 // ["http", "java"]
 ```
 
-`append()` giữ được **cặp trùng tên**, còn `get()` lấy giá trị đầu tiên theo API này. Nếu hợp đồng cho phép nhiều giá trị, dùng `getAll()` hoặc duyệt từng cặp; đừng chuyển ngay vào một object chỉ có một giá trị cho mỗi key nếu cần giữ trùng lặp.
+`append()` preserves **repeated keys**, whereas `get()` retrieves the first value in this API. If the contract permits multiple values, use `getAll()` or iterate over pairs; do not immediately collapse into an object with one value per key if duplicates must be retained.
 
-### Gửi form bằng fetch
+### Sending a Form with fetch
 
 ```javascript
 const form = new URLSearchParams({
@@ -413,9 +413,9 @@ const response = await fetch("/api/contacts", {
 console.log(response.status, response.headers.get("content-type"));
 ```
 
-Khi truyền một đối tượng `URLSearchParams` làm `body`, Fetch sẽ serialize theo `application/x-www-form-urlencoded` và tự đặt `Content-Type` thích hợp nếu người gọi chưa đặt. Không cần tự nối chuỗi `&` và `=`, cũng không cần tự percent-encode từng giá trị đã đưa vào `URLSearchParams`.
+When passing a `URLSearchParams` instance as `body`, Fetch serializes it as `application/x-www-form-urlencoded` and automatically sets the appropriate `Content-Type` if the caller has not set one. There is no need to concatenate `&` and `=` manually or percent-encode values passed into `URLSearchParams`.
 
-Nếu dữ liệu đến từ một HTML form:
+If data comes from an HTML form:
 
 ```javascript
 const formElement = document.querySelector("#contact-form");
@@ -427,28 +427,28 @@ await fetch(formElement.action, {
 });
 ```
 
-Cách trên phù hợp cho các form **chỉ có giá trị văn bản**. Nếu form chứa file cần tải lên dưới dạng byte, hãy dùng `FormData` trực tiếp với `multipart/form-data` và để trình duyệt đặt boundary.
+This approach works for forms with **text values only**. If the form includes files to upload as bytes, use `FormData` directly with `multipart/form-data` and let the browser set the boundary.
 
-### Bẫy double encoding
+### Double-Encoding Trap
 
 ```javascript
 const params = new URLSearchParams();
 
-// ĐÚNG: đưa giá trị gốc cho thư viện:
+// RIGHT: pass original values to the library:
 params.append("q", "Cà phê");
 
-// SAI: tự percent-encode rồi tiếp tục nhờ URLSearchParams encode:
+// WRONG: percent-encode manually and let URLSearchParams encode again:
 params.append("wrong", "C%C3%A0+ph%C3%AA");
 
 console.log(params.toString());
 // q=C%C3%A0+ph%C3%AA&wrong=C%25C3%25A0%2Bph%25C3%25AA
 ```
 
-Tình trạng `%` bị biến thành `%25` cho thấy dữ liệu có thể đã bị encode **hai lần**. Một ứng dụng chỉ nên có **một tầng chịu trách nhiệm mã hóa đúng từng thành phần**.
+Seeing `%` turn into `%25` indicates data may have been encoded **twice**. An application should have **a single layer responsible for properly encoding each component**.
 
-## 9. Thực hành với curl
+## 9. Practicing with curl
 
-### Gửi một form POST
+### Sending a POST Form
 
 ```bash
 curl -i 'https://api.example.test/contacts' \
@@ -458,11 +458,11 @@ curl -i 'https://api.example.test/contacts' \
   --data-urlencode 'note=a+b & c=d'
 ```
 
-Với `--data-urlencode`, curl mã hóa phần giá trị tương ứng theo cú pháp của tùy chọn rồi gửi request POST; dữ liệu có dấu cách, dấu cộng, dấu `&` và ký tự tiếng Việt được xử lý theo byte của đầu vào. Hãy đảm bảo shell/terminal chuyển cho curl đúng byte UTF-8.
+With `--data-urlencode`, curl encodes the corresponding value per the option's syntax and sends a POST request; data with spaces, plus signs, `&`, and Vietnamese characters is handled based on input bytes. Make sure your shell/terminal passes UTF-8 bytes to curl.
 
-`curl --data-urlencode` không phải công cụ tự chuyển đổi mọi encoding cũ thành UTF-8; nó mã hóa **byte đầu vào**. Muốn gửi tiếng Việt đúng, dữ liệu nguồn phải thực sự ở encoding mà server mong đợi.
+`curl --data-urlencode` does not automatically convert legacy encodings to UTF-8; it encodes **the input bytes**. To send Vietnamese properly, the source data must actually be in the encoding the server expects.
 
-### Gửi form GET
+### Sending a GET Form
 
 ```bash
 curl -i -G 'https://api.example.test/search' \
@@ -470,9 +470,9 @@ curl -i -G 'https://api.example.test/search' \
   --data-urlencode 'page=1'
 ```
 
-Tùy chọn `-G`/`--get` đưa các cặp được chỉ định vào **query URL** thay vì body POST. `--data-urlencode` tiếp tục đảm nhiệm percent-encoding tên/giá trị theo cách sử dụng của curl.
+The `-G`/`--get` option places the specified pairs into the **URL query** instead of a POST body. `--data-urlencode` continues to handle percent-encoding names/values per curl's rules.
 
-### Gửi body đã encode sẵn
+### Sending a Pre-Encoded Body
 
 ```bash
 curl -i 'https://api.example.test/contacts' \
@@ -480,72 +480,72 @@ curl -i 'https://api.example.test/contacts' \
   --data-binary 'name=Nguy%E1%BB%85n+An&city=H%C3%A0+N%E1%BB%99i'
 ```
 
-`--data-binary` gửi nội dung đối số như byte đã cung cấp; **nó không tự form-encode dữ liệu cho bạn**. Khi tự dựng body, trách nhiệm encode đúng từng tên/giá trị thuộc về ứng dụng. Đừng nhập `name=Nguyễn An` vào `--data-binary` rồi giả định curl tự chuyển `Nguyễn An` sang form-urlencoded.
+`--data-binary` sends the argument's content as the exact bytes provided; **it does not form-encode data for you**. When constructing the body manually, encoding each name and value properly is the application's responsibility. Do not pass `name=Nguyễn An` to `--data-binary` expecting curl to convert `Nguyễn An` to form-urlencoded.
 
-### Quan sát bằng trình duyệt
+### Inspecting in the Browser
 
-Mở **Developer Tools → Network**, chọn request và kiểm tra:
+Open **Developer Tools → Network**, select the request, and check:
 
-- **Request Method**, **Request URL**: form có đi bằng GET hay POST?
-- **Request Headers → Content-Type**: request body có đúng `application/x-www-form-urlencoded`?
-- **Query String Parameters** hoặc **Form Data/Payload**: thư viện có hiển thị dữ liệu đã decode không? Nếu nghi ngờ, xem bản raw hoặc byte gốc.
-- **Response Status**, **Response Content-Type**, **Response Body**: server đã trả JSON, HTML hay thông báo lỗi?
+- **Request Method**, **Request URL**: did the form go via GET or POST?
+- **Request Headers → Content-Type**: is the request body truly `application/x-www-form-urlencoded`?
+- **Query String Parameters** or **Form Data/Payload**: is the tool displaying decoded data? When in doubt, view the raw payload or original bytes.
+- **Response Status**, **Response Content-Type**, **Response Body**: did the server return JSON, HTML, or an error message?
 
-Công cụ phát triển thường hiển thị **giá trị đã giải mã**, vì vậy cần phân biệt phần giao diện đang thấy với chuỗi `%HH` thực tế được truyền.
+Developer tools often display **decoded values**, so distinguish what the UI shows from the actual `%HH` sequence sent on the wire.
 
-## 10. Dữ liệu urlencoded, JSON và multipart khác nhau ra sao?
+## 10. How Do urlencoded, JSON, and multipart Differ?
 
-Ba định dạng rất hay xuất hiện ở phía client:
+Three formats frequently encountered on the client side:
 
-| Tiêu chí | `application/x-www-form-urlencoded` | `application/json` | `multipart/form-data` |
+| Criterion | `application/x-www-form-urlencoded` | `application/json` | `multipart/form-data` |
 |---|---|---|---|
-| Cấu trúc trực tiếp | Danh sách cặp tên–giá trị | Object, array và giá trị JSON | Nhiều part, mỗi part có header/body riêng |
-| Loại giá trị | Chủ yếu là chuỗi văn bản | Number, boolean, null, string, object, array | Có thể gồm trường văn bản và dữ liệu file |
-| Cặp trùng tên | Có thể xuất hiện tự nhiên | Tên property trùng không nên được dùng để biểu diễn multi-value | Có thể có nhiều part cùng `name` |
-| Mã hóa ký tự | Form encoding và percent-encoding | JSON UTF-8 theo RFC 8259 | Quy tắc encoding tùy part/biểu mẫu |
-| File nhị phân lớn | Không thuận tiện | Cần cách biểu diễn khác, ví dụ base64 (tăng kích thước) | Phù hợp hơn |
-| `Content-Type` mẫu | `application/x-www-form-urlencoded` | `application/json` | `multipart/form-data; boundary=...` |
+| Direct structure | List of name–value pairs | Objects, arrays, and JSON values | Multiple parts, each with its own headers/body |
+| Value types | Primarily text strings | Number, boolean, null, string, object, array | Can include text fields and file data |
+| Repeated keys | Can appear naturally | Duplicate property names should not be used for multi-value | Can have multiple parts with the same `name` |
+| Character encoding | Form encoding and percent-encoding | UTF-8 JSON per RFC 8259 | Encoding rules per part/form |
+| Large binary files | Inconvenient | Needs another representation, e.g., base64 (increases size) | Better suited |
+| Sample `Content-Type` | `application/x-www-form-urlencoded` | `application/json` | `multipart/form-data; boundary=...` |
 
-Ví dụ cùng một thông tin:
+Example of the same information:
 
 ```text
 name=Nguy%E1%BB%85n+An&active=true
 ```
 
-và:
+and:
 
 ```json
 {"name":"Nguyễn An","active":true}
 ```
 
-Trong form-urlencoded, `active=true` là **chuỗi ký tự `"true"`** sau khi decode; ứng dụng cần chuyển đổi thành boolean nếu hợp đồng yêu cầu. Trong JSON, `true` không có dấu nháy kép là kiểu boolean của JSON. Đây là khác biệt quan trọng khi validate và xử lý nghiệp vụ.
+In form-urlencoded, `active=true` is **the string `"true"`** after decoding; the application must convert it to a boolean if required by the contract. In JSON, unquoted `true` is JSON's boolean type. This is an important difference when validating and processing business logic.
 
-### Tên dạng `items[]` có đặc biệt không?
+### Are Names Like `items[]` Special?
 
-`tags[]=http&tags[]=java` và `tags[0]=http&tags[1]=java` là **quy ước** mà một số backend/framework dùng để biểu diễn array hay object lồng nhau. Bản thân `application/x-www-form-urlencoded` chỉ mô tả cặp tên–giá trị; nó không định nghĩa chuẩn chung rằng dấu `[]` sẽ biến thành array, hoặc `user.name` sẽ biến thành object lồng nhau.
+`tags[]=http&tags[]=java` and `tags[0]=http&tags[1]=java` are **conventions** used by certain backends/frameworks to represent arrays or nested objects. `application/x-www-form-urlencoded` itself only describes name–value pairs; it does not define a universal standard that `[]` turns into an array or `user.name` turns into a nested object.
 
-Nếu cần dữ liệu có cấu trúc sâu, hãy cân nhắc JSON hoặc định nghĩa chính xác quy ước đặt tên và cách parse ở cả hai phía.
+If deeply structured data is needed, consider JSON or define the exact naming convention and parsing rules on both sides.
 
-## 11. Các lỗi HTTP thường gặp
+## 11. Common HTTP Errors
 
-| Hiện tượng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| `415 Unsupported Media Type` | Endpoint chỉ nhận JSON nhưng client gửi form-urlencoded, hoặc ngược lại | Kiểm tra hợp đồng API, `Content-Type` và body thật |
-| `400 Bad Request` | Form thiếu trường bắt buộc, percent-escape lỗi hoặc server không parse được request | Kiểm tra giá trị raw, log parse và validation phía server |
-| `413 Content Too Large` | Body form vượt giới hạn nhận | Giảm dữ liệu, tăng giới hạn hợp lý hoặc chọn cơ chế truyền phù hợp |
-| `414 URI Too Long` | GET form đưa quá nhiều dữ liệu vào URL | Rút gọn query hoặc chuyển sang POST nếu ngữ nghĩa/hợp đồng cho phép |
-| Chữ tiếng Việt bị lỗi | Byte/charset không thống nhất | Kiểm tra encoding lúc tạo form và lúc server decode |
-| Dấu `+` biến thành dấu cách | Gửi dấu cộng nguyên dạng trong dữ liệu form | Encode dấu cộng thành `%2B` bằng thư viện |
-| Kết quả chỉ còn một giá trị `tag` | Backend đã làm mất cặp trùng tên | Dùng API nhận nhiều giá trị hoặc quy định một giá trị duy nhất |
-| `%25`, `%2520` xuất hiện trong dữ liệu | Encode nhiều lần hoặc decode thiếu lần | Xác định tầng duy nhất chịu trách nhiệm encode/decode |
-| API trả HTML thay vì JSON | Redirect đến trang đăng nhập, lỗi proxy, hoặc server không hỗ trợ response JSON | Kiểm tra status, redirect, `Accept` và `Content-Type` response |
-| Trường form biến mất | Input bị disabled, thiếu `name` hoặc checkbox chưa chọn | Kiểm tra quy tắc HTML successful controls và payload thực tế |
+| `415 Unsupported Media Type` | Endpoint only accepts JSON but client sent form-urlencoded, or vice versa | Check API contract, `Content-Type`, and actual body |
+| `400 Bad Request` | Form missing required field, invalid percent-escape, or server cannot parse request | Inspect raw values, parse logs, and server-side validation |
+| `413 Content Too Large` | Form body exceeds accepted limit | Reduce payload, raise limit reasonably, or choose an appropriate transfer mechanism |
+| `414 URI Too Long` | GET form puts too much data into the URL | Shorten query or switch to POST if semantics/contract allow |
+| Vietnamese text is garbled | Mismatched bytes/charset | Check encoding when building the form and when the server decodes |
+| `+` turns into a space | Sent literal plus sign in form data | Encode plus signs as `%2B` using a library |
+| Only one `tag` value remains | Backend dropped duplicate keys | Use a multi-value API or enforce a single-value rule |
+| `%25`, `%2520` appear in data | Encoded multiple times or decoded too few times | Establish a single layer responsible for encoding/decoding |
+| API returns HTML instead of JSON | Redirect to login page, proxy error, or server does not support JSON response | Check status, redirects, `Accept`, and response `Content-Type` |
+| Form field disappears | Input is disabled, lacks `name`, or checkbox is unchecked | Check HTML successful controls rules and actual payload |
 
-**`Content-Type` chỉ định định dạng; nó không tự encode dữ liệu.** Nếu body là JSON nhưng header lại khai báo form-urlencoded, server có quyền từ chối hoặc parser có thể hiểu sai. Khi sửa, phải điều chỉnh **cả header, byte body và hợp đồng endpoint**.
+**`Content-Type` declares the format; it does not encode data automatically.** If the body is JSON while the header declares form-urlencoded, the server has the right to reject it or the parser may misread it. When fixing, align **header, body bytes, and endpoint contract**.
 
-### Redirect sau khi submit form
+### Redirect After Form Submission
 
-Một luồng phổ biến:
+A common flow:
 
 ```http
 POST /orders HTTP/1.1
@@ -554,34 +554,34 @@ Content-Type: application/x-www-form-urlencoded
 product=42&quantity=2
 ```
 
-Sau khi xử lý, server có thể trả:
+After processing, the server may return:
 
 ```http
 HTTP/1.1 303 See Other
 Location: /orders/123
 ```
 
-Client sau đó thực hiện GET tới `/orders/123`. Đây là mẫu **Post/Redirect/Get** giúp tránh việc người dùng refresh trang và gửi lại thao tác POST một cách vô tình.
+The client then performs a GET to `/orders/123`. This is the **Post/Redirect/Get** pattern, preventing users from accidentally resending a POST operation upon refreshing the page.
 
-Đừng nhầm điều này với `307 Temporary Redirect` hoặc `308 Permanent Redirect`, những mã redirect được định nghĩa để giữ nguyên method khi client tự chuyển hướng. Việc gửi lại request body phải theo đúng ngữ nghĩa redirect và chính sách HTTP client.
+Do not confuse this with `307 Temporary Redirect` or `308 Permanent Redirect`, which are defined to preserve the method when the client redirects automatically. Resending a request body must follow proper redirect semantics and HTTP client policies.
 
-## 12. Bảo mật và xác thực dữ liệu form
+## 12. Security and Validation of Form Data
 
-Percent-encoding chỉ giúp biểu diễn ký tự trong một cú pháp có dấu phân cách. Nó **không** bảo vệ tính bí mật hoặc tính toàn vẹn. Các biện pháp quan trọng:
+Percent-encoding only helps represent characters within a delimiter-based syntax. It does **not** protect confidentiality or integrity. Important safeguards:
 
-1. **Dùng HTTPS.** GET query vẫn có thể xuất hiện trong URL, lịch sử trình duyệt, log máy chủ và nơi sao chép liên kết; POST body cũng có thể bị ghi log ở client/server/proxy. Tránh đặt token/password trong query.
-2. **Giới hạn kích thước và số lượng cặp.** Một request có hàng nghìn key hoặc các giá trị cực lớn có thể gây tốn CPU/RAM khi parse.
-3. **Kiểm tra tên trùng lặp.** Nếu chỉ cho phép một `role` hoặc `amount`, hãy quy định xử lý khi client gửi `role=user&role=admin`. Các tầng proxy, framework và code ứng dụng có thể chọn giá trị khác nhau, dẫn đến **HTTP parameter pollution**.
-4. **Validate kiểu và nghiệp vụ.** Sau giải mã, các giá trị form vẫn là string; `price=-1`, `quantity=abc` hoặc giá trị quá dài cần được từ chối theo hợp đồng.
-5. **Escape khi hiển thị.** Dữ liệu giải mã có thể chứa thẻ HTML hoặc ký tự đặc biệt; không đưa trực tiếp vào HTML không an toàn.
-6. **Bảo vệ CSRF khi cần.** Nếu ứng dụng dùng cookie đăng nhập và form có thao tác thay đổi trạng thái, áp dụng token CSRF hoặc cơ chế bảo vệ tương ứng, kết hợp kiểm tra Origin/Referer và chính sách cookie thích hợp.
-7. **Không decode tùy tiện nhiều lần.** Nếu tầng proxy và ứng dụng giải mã khác số lần, có thể xuất hiện sai lệch khi kiểm tra dữ liệu hoặc thực thi thao tác.
+1. **Use HTTPS.** GET queries can still appear in URLs, browser history, server logs, and shared links; POST bodies can also be logged by clients, servers, or proxies. Avoid placing tokens/passwords in queries.
+2. **Limit size and pair count.** A request with thousands of keys or huge values can consume excessive CPU/RAM during parsing.
+3. **Check duplicate names.** If only one `role` or `amount` is permitted, specify how to handle `role=user&role=admin`. Proxies, frameworks, and application code may pick different values, leading to **HTTP parameter pollution**.
+4. **Validate types and business rules.** After decoding, form values remain strings; `price=-1`, `quantity=abc`, or overly long values must be rejected per the contract.
+5. **Escape on display.** Decoded data may contain HTML tags or special characters; do not insert them directly into HTML unsafely.
+6. **Protect against CSRF when needed.** If the application uses login cookies and the form performs state-changing actions, apply CSRF tokens or equivalent protections, combined with Origin/Referer checks and proper cookie policies.
+7. **Do not decode arbitrarily multiple times.** If proxies and the application decode a different number of times, discrepancies can arise between validation checks and execution.
 
-Phân tích form phải được thực hiện bởi parser tin cậy và hợp đồng thống nhất; không tự viết parser bằng chuỗi `split("&")`/`split("=")` rồi bỏ qua edge case hoặc giới hạn đầu vào.
+Form parsing must use a trusted parser and an agreed contract; do not write a custom parser with `split("&")`/`split("=")` while ignoring edge cases or input limits.
 
-## 13. Thực hành đọc request–response
+## 13. Practicing Reading a Request–Response
 
-Giả sử client muốn tìm sách với từ khóa `HTTP & Java`:
+Suppose a client wants to search for books with the keyword `HTTP & Java`:
 
 ```http
 GET /books?q=HTTP+%26+Java&page=2 HTTP/1.1
@@ -589,14 +589,14 @@ Host: api.example.test
 Accept: application/json
 ```
 
-Nếu endpoint dùng query parser theo form encoding, server đọc được:
+If the endpoint uses a form-encoding query parser, the server reads:
 
 ```text
 q    = HTTP & Java
 page = 2
 ```
 
-Server trả:
+The server returns:
 
 ```http
 HTTP/1.1 200 OK
@@ -606,64 +606,64 @@ Cache-Control: private, max-age=30
 {"query":"HTTP & Java","page":2,"items":[]}
 ```
 
-Điều cần nhìn thấy:
+What to observe:
 
-- Query nằm trong **request target**, vì vậy không có form body phải được parse ở ví dụ GET.
-- `Accept: application/json` nêu mong muốn về response; `Content-Type: application/json` ở response nói dữ liệu thực tế là JSON.
-- `page=2` ban đầu chỉ là chuỗi; server chuyển thành số theo contract rồi kiểm tra phạm vi hợp lệ.
-- Cache cho request GET còn phụ thuộc URI đầy đủ (bao gồm query), response headers và chính sách cache; hai giá trị `q` khác nhau thường tương ứng các kết quả khác nhau.
-- Nếu server trả `302` đến trang đăng nhập hoặc `400` với body HTML, client cần xem status và `Content-Type` trước khi gọi JSON parser.
+- The query is in the **request target**, so there is no form body to parse in this GET example.
+- `Accept: application/json` expresses the response preference; `Content-Type: application/json` in the response states the actual data is JSON.
+- `page=2` starts as a string; the server converts it to a number per the contract and checks the valid range.
+- Caching for GET requests also depends on the full URI (including query), response headers, and cache policy; two different `q` values typically correspond to different results.
+- If the server returns `302` to a login page or `400` with an HTML body, the client must inspect status and `Content-Type` before calling the JSON parser.
 
-Với request POST gửi form, các quy tắc decode cặp tên–giá trị **giữ nguyên**, nhưng chúng áp dụng lên **body**, và `Content-Type` của request phải đúng với body thực tế.
+With a POST request sending a form, the name–value pair decoding rules **remain the same**, but they apply to the **body**, and the request's `Content-Type` must match the actual body.
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-Check Questions
 
-**Câu 1.** Muốn truyền giá trị `C++` trong tham số form `lang`, body phải viết thế nào?
+**Question 1.** To pass the value `C++` in the form parameter `lang`, how must the body be written?
 
-**Đáp án:** `lang=C%2B%2B`. Nếu viết `lang=C++`, parser form sẽ giải hai dấu `+` thành hai khoảng trắng.
+**Answer:** `lang=C%2B%2B`. Writing `lang=C++` causes the form parser to decode the two `+` signs as two spaces.
 
-**Câu 2.** Body `name=An+Nguy%E1%BB%85n` sau giải mã UTF-8 có giá trị `name` là gì?
+**Question 2.** What is the value of `name` after UTF-8 decoding the body `name=An+Nguy%E1%BB%85n`?
 
-**Đáp án:** `An Nguyễn`. Dấu `+` trở thành khoảng trắng; `%E1%BB%85` là các byte UTF-8 của `ễ`.
+**Answer:** `An Nguyễn`. `+` becomes a space; `%E1%BB%85` are the UTF-8 bytes of `ễ`.
 
-**Câu 3.** Vì sao cần chia chuỗi thành cặp trước khi percent-decode dữ liệu?
+**Question 3.** Why must the string be split into pairs before percent-decoding data?
 
-**Đáp án:** Vì `%26` bên trong giá trị là dữ liệu dấu `&`. Decode toàn chuỗi rồi mới chia theo `&` sẽ tạo trường giả.
+**Answer:** Because `%26` inside a value represents literal `&` data. Decoding the whole string before splitting on `&` would create spurious fields.
 
-**Câu 4.** Gửi `tag=http&tag=java` có phải form-urlencoded không hợp lệ?
+**Question 4.** Is sending `tag=http&tag=java` invalid form-urlencoded?
 
-**Đáp án:** Không. Định dạng cho phép tên lặp lại. Backend phải quy định nhận một hay nhiều giá trị.
+**Answer:** No. The format allows repeated names. The backend must specify whether it accepts one or multiple values.
 
-**Câu 5.** Có nên dùng `URLEncoder.encode("https://example.test/a/b", UTF_8)` để tạo URL?
+**Question 5.** Should you use `URLEncoder.encode("https://example.test/a/b", UTF_8)` to build a URL?
 
-**Đáp án:** Không. `URLEncoder` encode **thành phần tên/giá trị form**, không phải toàn bộ URL; nó sẽ escape cả các ký tự có ý nghĩa cấu trúc như `:` và `/`.
+**Answer:** No. `URLEncoder` encodes **form name/value components**, not an entire URL; it will escape structural characters such as `:` and `/`.
 
-**Câu 6.** Request gửi `Content-Type: application/x-www-form-urlencoded` nhưng body là `{"name":"An"}`. Vì sao server có thể trả `400` hoặc `415`?
+**Question 6.** A request sends `Content-Type: application/x-www-form-urlencoded` but the body is `{"name":"An"}`. Why might the server return `400` or `415`?
 
-**Đáp án:** Header và body không khớp hợp đồng: body là cú pháp JSON, còn header nói form-urlencoded. Server có thể không hỗ trợ loại body được khai báo hoặc không đọc được dữ liệu yêu cầu. Cần thống nhất định dạng gửi.
+**Answer:** Header and body violate the contract: the body has JSON syntax while the header declares form-urlencoded. The server may not support the declared body type or cannot read the expected data. Both sides must align on the format sent.
 
-**Câu 7.** Form có file nhị phân cần upload. Nên dùng urlencoded hay multipart?
+**Question 7.** A form has a binary file to upload. Should you use urlencoded or multipart?
 
-**Đáp án:** Thông thường dùng `multipart/form-data` và để thư viện HTTP thiết lập `boundary`. Urlencoded phù hợp dữ liệu cặp tên–giá trị dạng văn bản; không phù hợp truyền byte file trực tiếp theo mẫu form thông thường.
+**Answer:** Typically `multipart/form-data`, letting the HTTP library set the `boundary`. Urlencoded suits text name–value pairs; it is unsuitable for sending raw file bytes in standard form workflows.
 
-**Câu 8.** Dùng POST urlencoded có tự bảo vệ password khỏi bị đọc trộm không?
+**Question 8.** Does using POST urlencoded automatically protect a password from being read in transit or logs?
 
-**Đáp án:** Không. Percent-encoding không phải mã hóa bảo mật. Cần HTTPS và chính sách xử lý dữ liệu nhạy cảm; POST body cũng có thể bị ghi log trong một số hệ thống.
+**Answer:** No. Percent-encoding is not security encryption. HTTPS and sensitive-data handling policies are required; POST bodies can still be logged in some systems.
 
-## Ghi nhớ
+## Key Takeaways
 
-- **`application/x-www-form-urlencoded`** biểu diễn danh sách cặp tên–giá trị với `=` và `&`; dấu cách trong tên/giá trị thành **`+`**, dấu cộng thật thành **`%2B`**.
-- Percent-encoding áp dụng trên **byte của encoding**, phổ biến là UTF-8. Dữ liệu Unicode cần được encode và decode bằng quy tắc thống nhất.
-- Với **GET form**, dữ liệu thường nằm trong **query URL**; với **POST form**, dữ liệu thường nằm trong **request body**, cùng header `Content-Type: application/x-www-form-urlencoded`.
-- **Mã hóa từng tên và giá trị trước khi ghép**; khi giải mã, phải tách cặp/trường đúng cách rồi mới decode. Tránh double encoding và không dùng form decoder cho toàn bộ URL.
-- `URLEncoder`/`URLDecoder` của Java, `URLSearchParams` của JavaScript và `curl --data-urlencode` hỗ trợ thao tác đúng quy tắc.
-- Sau khi parse, dữ liệu vẫn cần **validation, kiểm tra tên trùng lặp, bảo vệ CSRF/HTTPS** nếu phù hợp; percent-encoding không cung cấp bảo mật.
+- **`application/x-www-form-urlencoded`** represents a list of name–value pairs using `=` and `&`; spaces in names/values become **`+`**, while literal plus signs become **`%2B`**.
+- Percent-encoding applies to **encoded bytes**, commonly UTF-8. Unicode data must be encoded and decoded using consistent rules.
+- For **GET forms**, data typically goes into the **URL query**; for **POST forms**, data typically goes into the **request body**, with `Content-Type: application/x-www-form-urlencoded`.
+- **Encode each name and value before joining**; when decoding, split pairs/fields properly before decoding. Avoid double encoding and do not use a form decoder on an entire URL.
+- Java's `URLEncoder`/`URLDecoder`, JavaScript's `URLSearchParams`, and `curl --data-urlencode` handle these rules correctly.
+- After parsing, data still needs **validation, duplicate-key checks, and CSRF/HTTPS protection** where appropriate; percent-encoding provides no security.
 
-### Tài liệu tham khảo
+### References
 
 - [WHATWG URL Standard — application/x-www-form-urlencoded](https://url.spec.whatwg.org/#application/x-www-form-urlencoded)
 - [WHATWG HTML Standard — Form submission](https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#form-submission-algorithm)
-- [RFC 9110 — HTTP Semantics: request methods, Content-Type, status và redirect](https://www.rfc-editor.org/rfc/rfc9110.html)
+- [RFC 9110 — HTTP Semantics: request methods, Content-Type, status, and redirects](https://www.rfc-editor.org/rfc/rfc9110.html)
 - [RFC 3986 — Uniform Resource Identifier (URI): Generic Syntax](https://www.rfc-editor.org/rfc/rfc3986.html)
 - [MDN — Sending form data](https://developer.mozilla.org/en-US/docs/Learn_web_development/Extensions/Forms/Sending_and_retrieving_form_data)
 - [Java SE — URLEncoder](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/net/URLEncoder.html)

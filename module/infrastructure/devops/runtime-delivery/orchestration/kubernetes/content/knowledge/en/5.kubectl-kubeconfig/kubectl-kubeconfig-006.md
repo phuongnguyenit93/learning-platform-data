@@ -1,24 +1,24 @@
-# Server-Side Apply, quyền sở hữu field và xung đột giữa các bên quản lý
+# Server-Side Apply, Field Ownership, and Conflicts Between Managers
 
-Trong Kubernetes, một Deployment có thể được cấu hình bởi nhóm phát triển, cập nhật bởi pipeline CI/CD, đồng bộ bởi GitOps controller và điều chỉnh số lượng Pod bởi Horizontal Pod Autoscaler (HPA). Khi các bên cùng ghi vào **một đối tượng API**, vấn đề không chỉ là “ai ghi sau cùng”, mà còn là **ai chịu trách nhiệm quản lý từng field**. **Server-Side Apply (SSA)** giúp Kubernetes API server theo dõi việc quản lý field và phát hiện khi một bên cố thay đổi field do bên khác quản lý.
+In Kubernetes, a single Deployment may be configured by a development team, updated by a CI/CD pipeline, synced by a GitOps controller, and scaled in Pod count by a Horizontal Pod Autoscaler (HPA). When multiple actors write to **the same API object**, the issue is not only "who wrote last," but **who is responsible for managing each field**. **Server-Side Apply (SSA)** lets the Kubernetes API server track field management and detect when one actor attempts to modify a field owned by another.
 
-Bài học thuộc chương **kubectl và kubeconfig** của module **DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES**, trong lộ trình triển khai và vận hành Kubernetes từ Pod, Deployment, Service tới networking, lưu trữ, scheduling, RBAC và autoscaling. Hiểu SSA giúp triển khai theo **desired state**, phát hiện xung đột cấu hình trước khi ghi, và tránh phá vỡ những quyết định mà controller khác đang thực thi.
+This lesson belongs to the **kubectl and kubeconfig** chapter of the **DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES** module, on the path to deploying and operating Kubernetes across Pods, Deployments, Services, networking, storage, scheduling, RBAC, and autoscaling. Understanding SSA helps deploy by **desired state**, catch configuration conflicts before writing, and avoid breaking decisions actively enforced by other controllers.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **Client-Side Apply** và **Server-Side Apply**, biết dùng **kubectl apply --server-side** đúng trường hợp.
-- Giải thích **field manager**, **metadata.managedFields**, ownership của field và các kiểu operation **Apply**/**Update**.
-- Biết khi nào SSA trả lỗi **409 Conflict**, khi nào nhiều manager có thể cùng sở hữu một field và khi nào field bị xóa khỏi object.
-- Giải quyết conflict bằng cách thống nhất nguồn quản lý, nhường field, dùng cùng giá trị hoặc chuyển ownership có chủ đích.
-- Phối hợp manifest GitOps với HPA, operator, admission controller và các workflow imperative mà không tranh chấp field.
-- Sử dụng **kubectl diff**, **--dry-run=server**, **--field-manager**, **--show-managed-fields** để quan sát tác động trước và sau khi áp dụng.
-- Thực hành lab hai manager trên ConfigMap để tái hiện conflict và xử lý một cách có kiểm soát.
+- Distinguish **Client-Side Apply** from **Server-Side Apply**, and know when to use **kubectl apply --server-side**.
+- Explain **field manager**, **metadata.managedFields**, field ownership, and **Apply**/**Update** operation types.
+- Identify when SSA returns **409 Conflict**, when multiple managers can share ownership of a field, and when a field is removed from an object.
+- Resolve conflicts by aligning the source of truth, relinquishing a field, sharing the same value, or transferring ownership intentionally.
+- Coordinate GitOps manifests with HPA, operators, admission controllers, and imperative workflows without fighting over fields.
+- Use **kubectl diff**, **--dry-run=server**, **--field-manager**, and **--show-managed-fields** to inspect impact before and after applying.
+- Practice a two-manager lab on a ConfigMap to reproduce a conflict and resolve it under control.
 
-## 2. Vì sao cần quyền sở hữu ở cấp field?
+## 2. Why is field-level ownership needed?
 
-Hãy tưởng tượng một Deployment có cấu hình:
+Imagine a Deployment with this configuration:
 
 ~~~yaml
 spec:
@@ -34,58 +34,58 @@ spec:
               memory: 128Mi
 ~~~
 
-Ba bên vận hành hệ thống:
+Three actors operate on the system:
 
-| Bên quản lý | Ý định | Field thường muốn quản lý |
+| Manager | Intent | Fields typically managed |
 | --- | --- | --- |
-| GitOps controller | Giữ phiên bản ứng dụng và Pod template theo Git | **spec.template.spec.containers**, labels và nhiều field của template |
-| HPA | Tăng/giảm số Pod theo metrics | **spec.replicas** qua scale subresource |
-| Nhóm vận hành | Thay đổi cấu hình tạm thời khi ứng cứu | Một số field cần can thiệp, tùy chính sách và thời hạn |
+| GitOps controller | Keep app version and Pod template synced to Git | **spec.template.spec.containers**, labels, and many template fields |
+| HPA | Scale Pod count up/down based on metrics | **spec.replicas** via the scale subresource |
+| Operations team | Make temporary config changes during incident response | Specific fields needing intervention, per policy and duration |
 
-Nếu GitOps liên tục ghi **spec.replicas: 3** trong khi HPA muốn **spec.replicas: 8**, hai bên có thể thay nhau thay đổi cùng một trường. Thông báo “configured” hoặc “applied” chưa giải thích được bên nào chịu trách nhiệm. Một trường hợp khác: pipeline triển khai image mới ngay khi một operator cũng quản lý image của container đó.
+If GitOps continually writes **spec.replicas: 3** while HPA wants **spec.replicas: 8**, the two may repeatedly overwrite the same field. Messages like "configured" or "applied" do not tell you which actor is responsible. Another example: a pipeline deploys a new image at the exact moment an operator also manages that container's image.
 
-**Server-Side Apply** cung cấp mô hình để khai báo “manager này mong muốn những field nào có giá trị gì”, để API server có thể so sánh với các manager đang sở hữu field đó và báo conflict khi cần.
+**Server-Side Apply** provides a model to declare "which fields this manager wants set to which values," enabling the API server to compare against existing field owners and report conflicts when needed.
 
-### Ranh giới với RBAC
+### Boundary with RBAC
 
-**Field manager không phải danh tính bảo mật.** Chuỗi như **gitops**, **platform-team** hay **hpa-controller** là tên ghi nhận bên quản lý field trong metadata. Client có thể gửi tên manager; bản thân tên này **không cấp quyền** tạo/sửa object. Kubernetes vẫn thực hiện **authentication, authorization (RBAC)**, admission và validation theo danh tính API request.
+**A field manager is not a security identity.** Strings such as **gitops**, **platform-team**, or **hpa-controller** are labels recording the managing actor in metadata. Clients supply the manager name; the name itself **grants no permission** to create or edit objects. Kubernetes still performs **authentication, authorization (RBAC)**, admission, and validation based on the API request's authenticated identity.
 
-Do đó:
+Therefore:
 
-- **403 Forbidden** thường nghĩa là yêu cầu không được phép theo RBAC hoặc chính sách liên quan.
-- **409 Conflict** của SSA thường nghĩa là yêu cầu hợp lệ về quyền truy cập, nhưng giá trị muốn áp dụng xung đột với ownership.
-- Hai lỗi cần hai cách xử lý khác nhau: không cấp cluster-admin để “sửa” một xung đột field, và không dùng ép ownership để vượt một lỗi thiếu quyền.
+- **403 Forbidden** usually means the request is not allowed under RBAC or related policies.
+- **409 Conflict** from SSA usually means the request is authorized, but the value being applied conflicts with existing field ownership.
+- The two errors require different fixes: never grant `cluster-admin` to "fix" a field conflict, and never force ownership to bypass a missing permission.
 
-## 3. Client-Side Apply và Server-Side Apply khác nhau thế nào?
+## 3. How do Client-Side Apply and Server-Side Apply differ?
 
-Lệnh **kubectl apply** hỗ trợ hai cơ chế:
+**kubectl apply** supports two modes:
 
-| Khía cạnh | Client-Side Apply (CSA) | Server-Side Apply (SSA) |
+| Aspect | Client-Side Apply (CSA) | Server-Side Apply (SSA) |
 | --- | --- | --- |
-| Lệnh minh họa | **kubectl apply -f app.yaml** | **kubectl apply --server-side -f app.yaml** |
-| Nơi tính merge cho apply | kubectl thực hiện logic apply phía client rồi gửi patch | API server xử lý declarative apply và hợp nhất field |
-| Dữ liệu quản lý thường dùng | Annotation **kubectl.kubernetes.io/last-applied-configuration** | **metadata.managedFields** tại API server |
-| Cách ghi nhận field manager | Không dựa vào SSA field-ownership model cho merge của CSA | Theo dõi tập field từng manager quản lý |
-| Phát hiện xung đột ownership | Không có cùng cơ chế SSA conflict rõ ràng | API server có thể từ chối field conflict với **409** |
-| Tình huống phù hợp | Workflow cũ chưa chuyển đổi | GitOps, nhiều controller và workflow khai báo có quản lý field rõ ràng |
+| Example command | **kubectl apply -f app.yaml** | **kubectl apply --server-side -f app.yaml** |
+| Where apply merge is computed | `kubectl` runs apply logic client-side then sends a patch | API server handles declarative apply and merges fields |
+| Tracking metadata typically used | Annotation **kubectl.kubernetes.io/last-applied-configuration** | **metadata.managedFields** on the API server |
+| How field managers are recorded | Does not rely on the SSA field-ownership model for CSA merges | Tracks the set of fields managed by each manager |
+| Ownership conflict detection | Lacks the same explicit SSA conflict mechanism | API server can reject field conflicts with **409** |
+| Best-fit scenarios | Legacy workflows not yet migrated | GitOps, multi-controller setups, and declarative workflows needing explicit field ownership |
 
-Cần phân biệt **“mọi request do kubectl thực hiện”** với **“Server-Side Apply”**. Các lệnh **kubectl patch**, **kubectl edit**, **kubectl scale**, **kubectl replace** và các controller có thể dùng các hoạt động cập nhật thông thường. Chúng vẫn có thể ảnh hưởng tới tập field ownership được ghi trong **managedFields**, nhưng không có cùng hành vi xung đột như một request Apply.
+Distinguish **"any request made by kubectl"** from **"Server-Side Apply"**. Commands such as **kubectl patch**, **kubectl edit**, **kubectl scale**, **kubectl replace**, and controllers can use standard update operations. They still affect the field ownership tracked in **managedFields**, yet do not share the exact conflict behavior of an Apply request.
 
-### 3.1. Lệnh SSA cơ bản
+### 3.1. Basic SSA command
 
 ~~~bash
 kubectl apply --server-side --field-manager=gitops -f deployment.yaml
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- **--server-side:** sử dụng SSA thay cho Client-Side Apply.
-- **--field-manager=gitops:** chỉ định tên manager để API server ghi nhận field ownership.
-- **-f deployment.yaml:** manifest desired state của manager đó.
+- **--server-side:** uses SSA instead of Client-Side Apply.
+- **--field-manager=gitops:** specifies the manager name for the API server to record field ownership.
+- **-f deployment.yaml:** the desired-state manifest for that manager.
 
-Có thể đặt namespace bằng **-n** hoặc trong **metadata.namespace**. Nên dùng một convention nhất quán để tránh cập nhật nhầm môi trường. **--field-manager** là tên ổn định cho một luồng quản lý; không nên đổi tên manager tùy hứng giữa các lần deploy.
+Namespace can be passed with **-n** or set in **metadata.namespace**. Use a consistent naming convention to avoid updating the wrong environment. **--field-manager** should be a stable name for a management stream; do not change manager names arbitrarily across deployments.
 
-### 3.2. Phần nào của yêu cầu được xử lý trên API server?
+### 3.2. What part of the request is processed on the API server?
 
 ~~~mermaid
 sequenceDiagram
@@ -94,34 +94,34 @@ sequenceDiagram
     participant S as Storage / etcd
     participant K as Controller
     C->>A: Apply PATCH + fieldManager=gitops + manifest
-    Note over A: Xác thực, phân quyền, admission, validation
-    A->>A: Hợp nhất field và kiểm tra ownership
-    alt Field conflict chưa được giải quyết
-        A-->>C: 409 Conflict, object không được áp dụng theo yêu cầu
-    else Apply hợp lệ
-        A->>S: Lưu object và managedFields mới
-        A-->>C: Phản hồi object đã cập nhật
-        A-->>K: Watch thấy thay đổi
-        K->>A: Tiếp tục đối soát workload
+    Note over A: Authentication, authorization, admission, validation
+    A->>A: Merge fields and check ownership
+    alt Unresolved field conflict
+        A-->>C: 409 Conflict, object not applied as requested
+    else Valid apply
+        A->>S: Persist object and updated managedFields
+        A-->>C: Return updated object
+        A-->>K: Watch sees change
+        K->>A: Continue reconciling workload
     end
 ~~~
 
-SSA sử dụng HTTP **PATCH** với nội dung ở dạng **Apply patch**; xử lý merge dựa trên kiểu dữ liệu và schema Kubernetes. Cách ghi “PATCH” ở đây không có nghĩa mọi loại JSON Merge Patch đều tự động trở thành SSA.
+SSA uses HTTP **PATCH** with an **Apply patch** payload; merging is driven by data types and Kubernetes schema. Saying "PATCH" here does not mean every JSON Merge Patch automatically becomes SSA.
 
-Một thao tác SSA thành công cho biết desired state đã được API server chấp nhận. **Nó không đảm bảo Deployment đã rollout xong, Pod đã Ready hoặc Service đã có endpoint hoạt động**. Các controller, scheduler và kubelet tiếp tục đối soát sau đó.
+A successful SSA operation indicates the desired state was accepted by the API server. **It does not guarantee the Deployment finished rolling out, Pods are Ready, or Services have active endpoints**. Controllers, the scheduler, and kubelet reconcile asynchronously afterward.
 
-## 4. Field manager và metadata.managedFields
+## 4. Field manager and metadata.managedFields
 
-Kubernetes lưu thông tin quản lý field trong **metadata.managedFields** của object. Các entry thường thể hiện:
+Kubernetes stores field management info in an object's **metadata.managedFields**. Entries typically show:
 
-- **manager:** tên bên quản lý, ví dụ **gitops**, **team-a**, **kubectl-patch**.
-- **operation:** **Apply** hoặc **Update**.
-- **apiVersion:** phiên bản API đã dùng khi xử lý các field.
-- **fieldsType** và **fieldsV1:** biểu diễn tập đường dẫn field thuộc quyền quản lý.
-- **time:** thời điểm cập nhật liên quan, khi có.
-- **subresource:** subresource tương ứng như **status** hoặc **scale**, khi áp dụng.
+- **manager:** name of the managing actor, e.g., **gitops**, **team-a**, **kubectl-patch**.
+- **operation:** **Apply** or **Update**.
+- **apiVersion:** API version used when processing those fields.
+- **fieldsType** and **fieldsV1:** representation of the set of field paths owned.
+- **time:** timestamp of the relevant update, when present.
+- **subresource:** corresponding subresource such as **status** or **scale**, when applicable.
 
-Ví dụ rút gọn để minh họa, không phải đầu ra đầy đủ của API:
+Abbreviated illustrative example, not full API output:
 
 ~~~yaml
 metadata:
@@ -143,28 +143,28 @@ metadata:
         f:status: {}
 ~~~
 
-**fieldsV1** là một cấu trúc máy đọc dùng các khóa như **f:spec**, **f:replicas**; những mảnh trên được giản lược để giải thích ý nghĩa. Không tự chỉnh sửa **managedFields** như cách phối hợp manager thông thường.
+**fieldsV1** is a machine-readable structure using keys like **f:spec** and **f:replicas**; the snippets above are simplified to illustrate meaning. Do not manually edit **managedFields** as a normal way to coordinate managers.
 
-### 4.1. Cách xem ownership bằng kubectl
+### 4.1. Viewing ownership with kubectl
 
 ~~~bash
 kubectl -n demo get deployment api -o yaml --show-managed-fields
 ~~~
 
-Theo mặc định, **kubectl get -o yaml** có thể ẩn **managedFields** cho dễ đọc. Dùng **--show-managed-fields** để xem đầy đủ.
+By default, **kubectl get -o yaml** hides **managedFields** for readability. Pass **--show-managed-fields** to display them in full.
 
-Muốn xem danh sách manager nhanh:
+To quickly list managers:
 
 ~~~bash
 kubectl -n demo get deployment api \
   -o jsonpath='{range .metadata.managedFields[*]}{.manager}{"\t"}{.operation}{"\t"}{.subresource}{"\n"}{end}'
 ~~~
 
-Lệnh trên dùng cú pháp shell kiểu Bash; các shell khác có thể cần điều chỉnh quoting. Để xem cụ thể ownership của một field, cần đọc cấu trúc **fieldsV1** và xét schema, thay vì chỉ nhìn danh sách manager.
+This uses Bash-style shell syntax; other shells may require quoting adjustments. To inspect ownership of a specific field, read the **fieldsV1** structure alongside the schema rather than only listing manager names.
 
-### 4.2. Ownership không phải khóa độc quyền toàn object
+### 4.2. Ownership is not a whole-object exclusive lock
 
-Một object có thể được nhiều manager cập nhật hợp lệ nếu họ quản lý **những field tách biệt**. Ví dụ với ConfigMap:
+An object can validly be updated by multiple managers if they manage **disjoint fields**. For example, on a ConfigMap:
 
 ~~~yaml
 data:
@@ -172,60 +172,60 @@ data:
   supportContact: team-b
 ~~~
 
-Manager **team-a** có thể sở hữu **data.logLevel**, còn manager **team-b** sở hữu **data.supportContact**. Hai bên vẫn quản lý chung một ConfigMap mà không xung đột, miễn là không tranh chấp thay đổi trên cùng field hoặc trên một cấu trúc được schema xem là atomic.
+Manager **team-a** can own **data.logLevel**, while manager **team-b** owns **data.supportContact**. Both manage the same ConfigMap without conflict as long as they do not contend over the same field or a structure treated as atomic by the schema.
 
-**Một field cũng có thể có nhiều owner** khi manager khác áp dụng **cùng giá trị hiện hữu**. Khi một trong các manager muốn đổi giá trị đó, xung đột có thể phát sinh với owner còn lại. Do đó không nên suy luận “manager nào xuất hiện trước là chủ sở hữu duy nhất mãi mãi”.
+**A single field can also have multiple owners** when another manager applies **the exact same current value**. When either manager later tries to change that value, a conflict can occur with the remaining owner. Never assume "whichever manager appeared first is the sole owner forever."
 
-## 5. Chính xác khi nào SSA trả 409 Conflict?
+## 5. When exactly does SSA return 409 Conflict?
 
-Giả sử object hiện có field:
+Suppose an object currently has:
 
 ~~~yaml
 data:
   logLevel: info
 ~~~
 
-Manager **team-a** đang sở hữu **data.logLevel**. Manager **team-b** gửi SSA với:
+Manager **team-a** owns **data.logLevel**. Manager **team-b** sends an SSA request with:
 
 ~~~yaml
 data:
   logLevel: debug
 ~~~
 
-Vì **team-b** muốn đổi field do **team-a** quản lý, API server thường từ chối với **409 Conflict**. Lỗi có thể chỉ ra manager và đường dẫn field gây tranh chấp, chẳng hạn:
+Because **team-b** attempts to change a field owned by **team-a**, the API server typically rejects it with **409 Conflict**. The error may name the conflicting manager and field path, such as:
 
 ~~~text
 Apply failed with 1 conflict:
   conflict with "team-a": .data.logLevel
 ~~~
 
-Đây là ví dụ thông điệp rút gọn; nội dung thực tế phụ thuộc tài nguyên và phiên bản công cụ.
+This is an abbreviated message example; exact wording depends on the resource and tool version.
 
-Các trường hợp cần phân biệt:
+Cases to distinguish:
 
-| Tình huống | Hành vi điển hình |
+| Scenario | Typical behavior |
 | --- | --- |
-| B áp dụng field chưa ai sở hữu, không vi phạm schema/policy | Apply thành công; B quản lý field đó |
-| B áp dụng cùng giá trị với field do A sở hữu | Có thể cùng sở hữu field, không nhất thiết gây conflict |
-| B muốn đổi giá trị field do A sở hữu | Thường trả **409 Conflict** nếu không yêu cầu ép chuyển ownership |
-| A áp dụng lại giá trị mới cho field A sở hữu độc lập | Thường thành công nếu các điều kiện khác hợp lệ |
-| A bỏ một field từng quản lý khỏi manifest SSA | API server có thể xóa field hoặc trả về default nếu không có owner khác |
-| Manager dùng thao tác **Update** thay vì Apply | Có quy tắc ownership khác; không suy luận sẽ báo conflict SSA như Apply |
+| B applies an unowned field without violating schema/policy | Apply succeeds; B owns that field |
+| B applies the same value as a field owned by A | Can share ownership of the field without causing a conflict |
+| B attempts to change the value of a field owned by A | Usually returns **409 Conflict** unless forcing ownership transfer |
+| A re-applies a new value to a field A owns exclusively | Usually succeeds if other checks pass |
+| A removes a previously owned field from its SSA manifest | API server may delete the field or reset to default if no other owner exists |
+| Manager uses **Update** instead of Apply | Different ownership rules apply; do not assume identical SSA Apply conflict behavior |
 
-Một conflict SSA không nhất thiết có nghĩa API server lỗi hoặc cluster không khỏe. Đây thường là tín hiệu hai bên đang khai báo **ý định khác nhau** đối với cùng phần dữ liệu.
+An SSA conflict does not necessarily mean the API server is broken or the cluster is unhealthy. It usually signals that two actors are declaring **different intents** for the same piece of data.
 
-## 6. Quy tắc nhường field và xóa field khi dùng SSA
+## 6. Field relinquishment and deletion rules in SSA
 
-SSA lưu lại **những field mà một manager khai báo quản lý**. Khi manager áp dụng lại manifest và **bỏ một field trước đây mình sở hữu**, API server hiểu manager đó không còn muốn quản lý field này.
+SSA remembers **which fields a manager declares it manages**. When a manager re-applies a manifest and **omits a field it previously owned**, the API server interprets that as the manager no longer managing that field.
 
-Tùy tình trạng ownership:
+Depending on ownership state:
 
-1. **Không manager nào khác sở hữu field:** field có thể bị xóa khỏi live object, hoặc được đặt lại giá trị mặc định nếu schema/admission áp dụng default.
-2. **Có manager khác cũng sở hữu field:** field có thể được giữ lại với giá trị hiện tại, và manager bỏ field không còn sở hữu nó.
-3. **Field thuộc cấu trúc atomic hoặc đặc thù:** hiệu ứng có thể áp dụng cho cả map/list, không chỉ một mục con mà người viết manifest nhìn thấy.
-4. **Field bị ràng buộc immutable/validation:** API server vẫn có thể từ chối thay đổi dù ownership không xung đột.
+1. **No other manager owns the field:** the field may be deleted from the live object, or reset to its default value if schema/admission applies defaulting.
+2. **Another manager also owns the field:** the field can remain at its current value, and the manager dropping it simply loses ownership.
+3. **Field belongs to an atomic or special structure:** the effect may apply to the entire map/list, not just a sub-entry visible to the manifest author.
+4. **Field is subject to immutable/validation constraints:** the API server may still reject the change even without an ownership conflict.
 
-Ví dụ một manifest cũ của **team-a**:
+Example prior manifest from **team-a**:
 
 ~~~yaml
 data:
@@ -233,40 +233,40 @@ data:
   featureFlag: "on"
 ~~~
 
-Nếu phiên bản tiếp theo của chính manager đó chỉ còn:
+If the next version from the same manager contains only:
 
 ~~~yaml
 data:
   featureFlag: "on"
 ~~~
 
-và không có ai khác sở hữu **data.logLevel**, key **logLevel** có thể biến mất khỏi ConfigMap sau Apply. Đây là hành vi quan trọng khi dùng GitOps: **xóa một field khỏi Git có thể làm thay đổi hoặc xóa field thật trên cluster**.
+and nobody else owns **data.logLevel**, the **logLevel** key can vanish from the ConfigMap after Apply. This is a critical behavior in GitOps: **removing a field from Git can alter or delete the live field on the cluster**.
 
-Không áp dụng quy tắc này giống nhau cho mọi lệnh **kubectl patch** hay **kubectl edit**; đây là ngữ nghĩa declarative của Apply cùng ownership và schema.
+Do not assume this exact rule applies to every **kubectl patch** or **kubectl edit** command; it is the declarative semantics of Apply combined with ownership and schema.
 
-## 7. Bốn cách xử lý xung đột đúng mục đích
+## 7. Four purposeful ways to resolve conflicts
 
-Khi nhận conflict, trước tiên tìm **field bị tranh chấp**, **manager hiện sở hữu**, **nguồn mong muốn** và **ai phải là chủ sở hữu lâu dài**. Sau đó chọn một trong các hướng:
+When hitting a conflict, first identify **the contested field**, **the current owner**, **the desired source of truth**, and **who should own it long-term**. Then choose one of these paths:
 
-### 7.1. Giữ nguyên ownership hiện tại
+### 7.1. Keep current ownership
 
-Nếu HPA là bên được giao quản lý replicas, GitOps không nên liên tục khai báo một số replicas cố định làm trái HPA. Điều chỉnh manifest GitOps để không sở hữu field đó và kiểm tra tình trạng ownership thực tế trước khi tiếp tục sync.
+If HPA is assigned to manage replicas, GitOps should not continually declare a fixed replica count conflicting with HPA. Update the GitOps manifest so it does not own that field and check actual ownership state before resuming sync.
 
-Đây thường là cách tốt nhất khi hai bên có trách nhiệm rõ ràng: GitOps sở hữu image/template; HPA sở hữu số replicas.
+This is usually the best option when responsibilities are cleanly split: GitOps owns image/template; HPA owns replica count.
 
-### 7.2. Bên cũ nhường field có chủ đích
+### 7.2. Former owner relinquishes the field intentionally
 
-Manager A xóa field khỏi cấu hình SSA của mình, rồi **áp dụng lại bằng đúng tên manager A**. Sau đó manager B có thể áp dụng field với giá trị mới mà không cần ép. Nếu field tạm biến mất hoặc được default lại giữa hai thao tác, phải xem tác động đến workload và chọn thời điểm thực hiện thích hợp.
+Manager A removes the field from its SSA configuration, then **re-applies using the exact manager name A**. Afterward, manager B can apply the field with its new value without forcing. If the field temporarily disappears or resets to default between the two operations, evaluate the workload impact and pick an appropriate maintenance window.
 
-Trên môi trường production, có thể phải thiết kế quy trình chuyển giao tránh khoảng gián đoạn; không coi việc nhường một field nhạy cảm là thao tác luôn vô hại.
+In production environments, you may need a handoff workflow that avoids any gap; never assume dropping a sensitive field is always harmless.
 
-### 7.3. Các bên thống nhất dùng cùng giá trị
+### 7.3. Both actors agree on the same value
 
-Nếu hai manager muốn một giá trị giống nhau, Apply của manager thứ hai có thể thành công và tạo **shared ownership**. Tuy nhiên, shared ownership làm việc thay đổi sau này phức tạp hơn: muốn đổi, cần phối hợp để tránh xung đột với manager còn lại.
+If two managers want the identical value, the second manager's Apply can succeed and establish **shared ownership**. However, shared ownership complicates future changes: altering the value later requires coordination to avoid conflicting with the co-owner.
 
-Điều này có ích khi có mục tiêu chia sẻ rõ ràng, nhưng không thay thế thiết kế trách nhiệm lâu dài.
+This helps when sharing is explicitly intended, yet does not replace clear long-term ownership design.
 
-### 7.4. Chuyển ownership bằng --force-conflicts
+### 7.4. Transfer ownership with --force-conflicts
 
 ~~~bash
 kubectl apply --server-side \
@@ -275,15 +275,15 @@ kubectl apply --server-side \
   -f desired.yaml
 ~~~
 
-**--force-conflicts** cho phép một request SSA cố ý chiếm quyền quản lý các field đang xung đột, cập nhật giá trị theo manifest và chuyển ownership tương ứng. Nó **không** vượt qua RBAC, validation, policy hay hạn chế immutable field. Tùy tình huống, controller khác có thể tiếp tục ghi lại field đó, tạo vòng tranh chấp.
+**--force-conflicts** lets an SSA request deliberately take ownership of conflicting fields, update values per the manifest, and transfer ownership accordingly. It **does not** bypass RBAC, validation, policies, or immutable field restrictions. Depending on the situation, another controller may still write that field back, creating an update fight.
 
-Chỉ dùng sau khi đã xác định rõ tác động và bên nào sẽ tiếp tục quản lý field về lâu dài. **Không đặt --force-conflicts mặc định trong mọi pipeline** chỉ để không thấy lỗi 409.
+Use this only after confirming the impact and which actor will manage the field long-term. **Never enable --force-conflicts by default in every pipeline** merely to silence 409 errors.
 
-## 8. Thực hành đầy đủ: hai manager cùng quản lý một ConfigMap
+## 8. Complete hands-on lab: two managers sharing one ConfigMap
 
-Lab này minh họa việc **tách biệt field** rồi chủ động tạo xung đột. Chỉ thao tác trên cluster thử nghiệm. Bạn cần **kubectl**, quyền tạo namespace hoặc namespace lab có sẵn, và quyền quản lý ConfigMap trong phạm vi đó.
+This lab demonstrates **field separation** followed by an intentional conflict. Operate only on a test cluster. You need **kubectl**, permission to create namespaces (or an existing lab namespace), and permission to manage ConfigMaps within it.
 
-### Bước 1 — Xác nhận context và namespace thử nghiệm
+### Step 1 — Confirm context and test namespace
 
 ~~~bash
 kubectl config current-context
@@ -293,11 +293,11 @@ kubectl auth can-i create configmaps -n ssa-field-lab
 kubectl auth can-i patch configmaps -n ssa-field-lab
 ~~~
 
-Nếu không có quyền tạo namespace, dùng một namespace lab được cấp, sửa các manifest và lệnh ở dưới cho thống nhất. Nếu namespace **ssa-field-lab** đã tồn tại, phải xác minh đó là namespace dành riêng cho bài lab; không ghi đè ConfigMap người khác tạo.
+If you lack permission to create namespaces, use an assigned lab namespace and adjust manifests and commands below consistently. If **ssa-field-lab** already exists, confirm it is dedicated to this lab; never overwrite someone else's ConfigMap.
 
-### Bước 2 — Manager A tạo object và sở hữu hai key
+### Step 2 — Manager A creates the object and owns two keys
 
-Lưu file **config-a.yaml**:
+Save **config-a.yaml**:
 
 ~~~yaml
 apiVersion: v1
@@ -310,18 +310,18 @@ data:
   featureFlag: "on"
 ~~~
 
-Áp dụng:
+Apply it:
 
 ~~~bash
 kubectl apply --server-side --field-manager=team-a -f config-a.yaml
 kubectl -n ssa-field-lab get configmap shared-config -o yaml --show-managed-fields
 ~~~
 
-Kết quả: ConfigMap được tạo, với **data.logLevel = info** và **data.featureFlag = on**. Trong managedFields, **team-a** xuất hiện với operation **Apply**, quản lý các field đã khai báo theo schema.
+Result: the ConfigMap is created with **data.logLevel = info** and **data.featureFlag = on**. In `managedFields`, **team-a** appears with operation **Apply**, managing the declared fields per schema.
 
-### Bước 3 — Manager B thêm key khác, không gây conflict
+### Step 3 — Manager B adds another key without conflict
 
-Lưu **config-b-add.yaml**:
+Save **config-b-add.yaml**:
 
 ~~~yaml
 apiVersion: v1
@@ -333,14 +333,14 @@ data:
   teamNote: managed-by-team-b
 ~~~
 
-Áp dụng bằng manager khác:
+Apply using a different manager:
 
 ~~~bash
 kubectl apply --server-side --field-manager=team-b -f config-b-add.yaml
 kubectl -n ssa-field-lab get configmap shared-config -o yaml --show-managed-fields
 ~~~
 
-Kỳ vọng cả ba key tồn tại:
+Expect all three keys to exist:
 
 ~~~yaml
 data:
@@ -349,11 +349,11 @@ data:
   teamNote: managed-by-team-b
 ~~~
 
-Ở đây **team-a** vẫn quản lý **featureFlag**, **logLevel** và **team-b** quản lý **teamNote**. Việc B không khai báo **logLevel** trong manifest của mình **không tự xóa logLevel** vì B chưa sở hữu key đó.
+Here **team-a** still manages **featureFlag** and **logLevel**, while **team-b** manages **teamNote**. Omitting **logLevel** in B's manifest **does not delete logLevel** because B never owned that key.
 
-### Bước 4 — Manager B cố thay đổi field do A sở hữu
+### Step 4 — Manager B tries to modify a field owned by A
 
-Lưu file **config-b-conflict.yaml**:
+Save **config-b-conflict.yaml**:
 
 ~~~yaml
 apiVersion: v1
@@ -366,7 +366,7 @@ data:
   logLevel: debug
 ~~~
 
-Thử trước bằng server dry-run:
+Test first with server dry-run:
 
 ~~~bash
 kubectl apply --server-side --dry-run=server \
@@ -374,17 +374,17 @@ kubectl apply --server-side --dry-run=server \
   -f config-b-conflict.yaml
 ~~~
 
-Lệnh có thể trả conflict chỉ tới **data.logLevel** của **team-a**. Tiếp tục kiểm tra trực tiếp object:
+The command returns a conflict pointing to **data.logLevel** owned by **team-a**. Verify the object directly:
 
 ~~~bash
 kubectl -n ssa-field-lab get configmap shared-config -o jsonpath='{.data.logLevel}'
 ~~~
 
-Giá trị vẫn là **info** vì Apply thử nghiệm đã bị từ chối và **--dry-run=server** không lưu thay đổi. Ngay cả khi không có conflict, dry-run cũng không ghi vào object thật.
+The value remains **info** because the test Apply was rejected and **--dry-run=server** never persists changes. Even without a conflict, dry-run does not write to the live object.
 
-### Bước 5 — Giải quyết bằng cách manager A nhường quyền
+### Step 5 — Resolve by having manager A relinquish ownership
 
-Sửa file **config-a.yaml** thành:
+Edit **config-a.yaml** to:
 
 ~~~yaml
 apiVersion: v1
@@ -396,23 +396,23 @@ data:
   featureFlag: "on"
 ~~~
 
-Áp dụng bằng **đúng field manager team-a** đã dùng ban đầu:
+Apply with the **exact same field manager team-a** used initially:
 
 ~~~bash
 kubectl apply --server-side --field-manager=team-a -f config-a.yaml
 kubectl -n ssa-field-lab get configmap shared-config -o yaml
 ~~~
 
-Vì **team-a** bỏ **logLevel** và chưa có manager nào khác sở hữu field này sau lần Apply conflict, key **logLevel** thường bị xóa khỏi ConfigMap. **teamNote** của manager B vẫn còn.
+Because **team-a** dropped **logLevel** and no other manager owned it after the rejected conflict Apply, the **logLevel** key is removed from the ConfigMap. Manager B's **teamNote** remains intact.
 
-Bây giờ manager B có thể áp dụng cấu hình mà trước đó bị từ chối:
+Now manager B can apply the configuration that was previously rejected:
 
 ~~~bash
 kubectl apply --server-side --field-manager=team-b -f config-b-conflict.yaml
 kubectl -n ssa-field-lab get configmap shared-config -o yaml --show-managed-fields
 ~~~
 
-Kết quả mong đợi:
+Expected result:
 
 ~~~yaml
 data:
@@ -421,37 +421,37 @@ data:
   teamNote: managed-by-team-b
 ~~~
 
-**team-a** quản lý **featureFlag**, **team-b** quản lý **logLevel** và **teamNote**. UID của ConfigMap giữ nguyên xuyên suốt các lần Apply thành công vì đây vẫn là một đối tượng, nhưng **resourceVersion** thay đổi khi dữ liệu hoặc metadata được lưu mới.
+**team-a** manages **featureFlag**, while **team-b** manages **logLevel** and **teamNote**. The ConfigMap's UID stays identical across successful Apply calls because it remains the same object, while **resourceVersion** changes whenever data or metadata is saved.
 
-### Bước 6 — Quan sát khác biệt trước khi áp dụng lần tiếp theo
+### Step 6 — Inspect differences before the next apply
 
 ~~~bash
 kubectl diff --server-side --field-manager=team-a -f config-a.yaml
 kubectl apply --server-side --dry-run=server --field-manager=team-a -f config-a.yaml
 ~~~
 
-**kubectl diff** có thể dùng mã thoát **1** để biểu thị có khác biệt, khác với mã thoát khi công cụ không thể xử lý yêu cầu. **--dry-run=server** chạy quá trình kiểm tra trên server mà không lưu thay đổi; nó không mô phỏng được mọi tác động lâu dài của controller hay workload.
+**kubectl diff** uses exit code **1** to indicate differences exist, distinct from exit codes when the tool fails to process the request. **--dry-run=server** runs server-side validation without persisting changes; it does not simulate every long-running controller or workload effect.
 
-### Bước 7 — Dọn tài nguyên lab
+### Step 7 — Clean up lab resources
 
 ~~~bash
 kubectl -n ssa-field-lab delete configmap shared-config
 ~~~
 
-Chỉ xóa toàn bộ namespace nếu bạn tạo nó riêng cho lab và đã xác nhận không chứa tài nguyên của người khác. Không dùng bài lab để ép field của một Deployment/GitOps controller đang chạy production.
+Only delete the entire namespace if you created it solely for the lab and confirmed it contains no one else's resources. Never use this lab to force fields on a Deployment or GitOps controller running in production.
 
-## 9. Khi nào dùng cùng field, khi nào nên chia field?
+## 9. When can fields be shared, and when should they be split?
 
-Có thể chia ownership ở cấp **trường đơn**, **key trong map**, hoặc **phần tử trong list**, nhưng mức độ chi tiết phụ thuộc **schema của loại tài nguyên**. Kubernetes có khái niệm các collection như **atomic**, **map** và **set**:
+Ownership can be split at the level of a **single field**, a **key in a map**, or an **item in a list**, depending on **the resource type's schema**. Kubernetes defines collection semantics such as **atomic**, **map**, and **set**:
 
-- **Map được quản lý theo từng key:** các manager có thể quản lý các key khác nhau, như **data.logLevel** và **data.teamNote** của ConfigMap.
-- **Atomic map/list:** API xem cả cấu trúc là một đơn vị ownership; hai bên sửa các phần tử nhìn có vẻ khác nhau vẫn có thể conflict.
-- **List dạng map:** phần tử được nhận diện bằng key do schema định nghĩa; ví dụ một số list container dùng **name** để xác định phần tử.
-- **List dạng set:** ownership dựa trên phần tử theo semantics của schema.
+- **Map managed by key:** managers can own separate keys, like **data.logLevel** and **data.teamNote** on a ConfigMap.
+- **Atomic map/list:** the API treats the whole structure as a single ownership unit; two actors editing seemingly different entries still conflict.
+- **Map-typed list:** items are identified by a schema-defined key; for instance, certain container lists use **name** to identify elements.
+- **Set-typed list:** ownership is tracked per item according to schema semantics.
 
-Với **CustomResourceDefinition (CRD)**, cấu trúc **OpenAPI schema** và các extension như **x-kubernetes-list-type**, **x-kubernetes-list-map-keys**, **x-kubernetes-map-type** quyết định cách SSA phân biệt field.
+For **CustomResourceDefinitions (CRDs)**, the **OpenAPI schema** and extensions such as **x-kubernetes-list-type**, **x-kubernetes-list-map-keys**, and **x-kubernetes-map-type** govern how SSA distinguishes fields.
 
-Ví dụ đoạn schema minh họa list phần tử có key **name**:
+Example schema snippet illustrating a list keyed by **name**:
 
 ~~~yaml
 type: array
@@ -469,17 +469,17 @@ items:
       type: integer
 ~~~
 
-Đây là **đoạn schema bên trong CRD**, không phải manifest Kubernetes hoàn chỉnh. Trong thiết kế CRD, cần xác nhận schema structural, cơ chế defaulting và các quy tắc hiện hành tương ứng phiên bản cluster.
+This is a **schema fragment inside a CRD**, not a complete Kubernetes manifest. In CRD design, verify structural schemas, defaulting behavior, and rules for your cluster version.
 
-**Không suy luận rằng hai manager luôn sửa được hai phần tử khác nhau của mọi list.** Nếu list được định nghĩa atomic, SSA có thể coi toàn bộ list là một field; việc chia ownership phải xét schema.
+**Do not assume two managers can always edit different elements of every list.** If a list is defined as atomic, SSA treats the entire list as one field; splitting ownership depends on the schema.
 
-## 10. Các tình huống phối hợp thực tế: GitOps, HPA và operator
+## 10. Real-world coordination scenarios: GitOps, HPA, and operators
 
-### 10.1. GitOps quản lý Pod template, HPA quản lý số replicas
+### 10.1. GitOps manages Pod template, HPA manages replica count
 
-HPA điều chỉnh số replicas theo metrics bằng cách làm việc với scale subresource của workload. Manifest GitOps khai báo một số replicas cố định có thể cạnh tranh với HPA nếu workflow liên tục ép giá trị đó.
+HPA adjusts replica count based on metrics by interacting with a workload's scale subresource. A GitOps manifest hardcoding a fixed replica count can fight with HPA if the workflow continually enforces that value.
 
-Mẫu Deployment dùng với HPA thường tránh ghi cứng **spec.replicas** khi cơ chế autoscaling sẽ quản lý trường này:
+Deployment manifests paired with HPA commonly omit **spec.replicas** when autoscaling manages that field:
 
 ~~~yaml
 apiVersion: apps/v1
@@ -505,46 +505,46 @@ spec:
               memory: 128Mi
 ~~~
 
-Tuy nhiên, **chỉ xóa replicas khỏi Git chưa chắc ngay lập tức giải quyết mọi ownership conflict**: cần kiểm tra manager nào đang sở hữu trường, lịch sử áp dụng và cách công cụ GitOps xử lý field. HPA cũng cần metrics, requests và cấu hình autoscaling phù hợp; SSA không thay thế HPA.
+However, **merely deleting replicas from Git may not immediately solve every ownership conflict**: check which manager owns the field, apply history, and how your GitOps tool handles the field. HPA also needs metrics, requests, and valid autoscaling config; SSA does not replace HPA.
 
-### 10.2. Operator quản lý một phần spec và status
+### 10.2. Operator managing part of spec and status
 
-Nhiều operator đọc custom resource để tạo các Deployment/Service/Secret liên quan, rồi cập nhật **status**. Với những tài nguyên có **status subresource**, các thao tác tới **/status** có semantics riêng và được phân quyền riêng; không nên đưa status do operator điều khiển vào manifest desired state của người dùng.
+Many operators read custom resources to create related Deployments/Services/Secrets and update **status**. For resources with a **status subresource**, operations against **/status** have separate semantics and authorization; do not put operator-managed status fields into user desired-state manifests.
 
-Một controller cần đặt **field manager ổn định**, chỉ ghi các field được giao và tránh sửa cả object theo kiểu replace khi chỉ muốn đổi một số field.
+A controller should use a **stable field manager**, write only the fields it is responsible for, and avoid whole-object `replace` calls when updating only a few fields.
 
-### 10.3. Admission webhook có thể thay đổi dữ liệu trước khi lưu
+### 10.3. Admission webhooks can mutate data before storage
 
-Mutating admission webhook có thể thêm hoặc điều chỉnh các field. Khi SSA gặp dữ liệu do webhook hoặc controller khác thêm, cần xem **live object**, **managedFields**, schema và chính sách admission để phân tích. Không nên kết luận ngay cứ có field lạ là GitOps drift do người vận hành sửa tay.
+Mutating admission webhooks can add or adjust fields. When SSA encounters data added by webhooks or other controllers, inspect the **live object**, **managedFields**, schema, and admission policies. Do not immediately assume every unfamiliar field is manual operator drift against GitOps.
 
-### 10.4. Imperative hotfix và GitOps
+### 10.4. Imperative hotfixes and GitOps
 
-Lệnh như:
+A command like:
 
 ~~~bash
 kubectl -n demo set image deployment/api api=registry.example.com/api:1.4.1
 ~~~
 
-có thể sửa image trực tiếp trong cluster. Nhưng nếu GitOps vẫn yêu cầu **1.4.0**, đợt đồng bộ tiếp theo có thể đưa object về desired state hoặc phát sinh xung đột tùy cơ chế áp dụng và ownership.
+updates the image directly in the cluster. Yet if GitOps still declares **1.4.0**, the next sync cycle may revert the object to desired state or trigger a conflict depending on apply mode and ownership.
 
-Quy trình khuyến nghị: ghi nhận hotfix, xác định manager nào sở hữu image, cập nhật nguồn cấu hình Git tương ứng và lên kế hoạch đồng bộ/rollback. Không để hai nguồn cấu hình tiếp tục tranh chấp không có chủ sở hữu rõ ràng.
+Recommended workflow: record the hotfix, identify which manager owns the image field, update the corresponding Git source, and plan sync/rollback. Never leave two config sources fighting without clear ownership.
 
-## 11. Chuyển từ Client-Side Apply sang Server-Side Apply
+## 11. Migrating from Client-Side Apply to Server-Side Apply
 
-Trong nhiều cluster cũ, tài nguyên được quản lý bằng Client-Side Apply và annotation:
+In many older clusters, resources were managed with Client-Side Apply and the annotation:
 
 ~~~text
 kubectl.kubernetes.io/last-applied-configuration
 ~~~
 
-Khi chuyển sang SSA, cần hiểu rằng:
+When migrating to SSA, understand that:
 
-1. **CSA** sử dụng annotation last-applied phục vụ tính toán apply ba chiều phía client.
-2. **SSA** ghi nhận field ownership trong **metadata.managedFields** của API server.
-3. Kubernetes/kubectl có cơ chế hỗ trợ chuyển ownership trong các workflow chuyển từ CSA sang SSA, nhưng kết quả cụ thể phụ thuộc lịch sử quản lý, phiên bản công cụ và object.
-4. Các field đã được controller khác sửa hoặc quản lý vẫn có thể phát sinh conflict khi lần đầu SSA khai báo lại desired state.
+1. **CSA** uses the last-applied annotation for client-side three-way apply calculations.
+2. **SSA** records field ownership in the API server's **metadata.managedFields**.
+3. Kubernetes/`kubectl` provide mechanisms to transition ownership in CSA-to-SSA migrations, though exact behavior depends on management history, tool versions, and the object.
+4. Fields modified or managed by other controllers can still raise conflicts the first time SSA declares desired state.
 
-Một quy trình chuyển đổi an toàn:
+A safe migration sequence:
 
 ~~~bash
 kubectl config current-context
@@ -553,20 +553,20 @@ kubectl diff --server-side --field-manager=gitops -f deployment.yaml
 kubectl apply --server-side --dry-run=server --field-manager=gitops -f deployment.yaml
 ~~~
 
-Sau khi kiểm tra diff, conflict và tác động tới workload, mới áp dụng thay đổi thực:
+Only after reviewing diff, conflicts, and workload impact, apply the real change:
 
 ~~~bash
 kubectl apply --server-side --field-manager=gitops -f deployment.yaml
 kubectl -n demo rollout status deployment/api --timeout=180s
 ~~~
 
-Trên production, hãy thử với một ứng dụng có phạm vi nhỏ trước. Không tự xóa annotation last-applied hay managedFields để “làm sạch” khi chưa hiểu cơ chế migration đang dùng. Nếu tài nguyên do Helm, Argo CD, Flux hoặc operator quản lý, hãy kiểm tra chiến lược apply của công cụ đó; chúng không nhất thiết có cùng cách sử dụng SSA hoặc xử lý conflict.
+In production, test on a small-scoped app first. Never delete the last-applied annotation or `managedFields` manually to "clean up" without understanding the migration mechanism in use. If resources are managed by Helm, Argo CD, Flux, or an operator, check that tool's apply strategy; they do not all use SSA or handle conflicts identically.
 
-## 12. Kubeconfig, RBAC và điều kiện vận hành an toàn
+## 12. Kubeconfig, RBAC, and safe operational conditions
 
-Vì SSA có thể thay đổi desired state, việc chọn đúng cluster và namespace quan trọng tương đương chọn đúng manager.
+Because SSA modifies desired state, picking the right cluster and namespace is just as critical as picking the right manager.
 
-### 12.1. Kiểm tra context và quyền trước khi ghi
+### 12.1. Checking context and permissions before writing
 
 ~~~bash
 kubectl config current-context
@@ -575,18 +575,18 @@ kubectl auth can-i patch deployments -n demo
 kubectl auth can-i patch configmaps -n demo
 ~~~
 
-SSA là một dạng **PATCH** API request; quyền truy cập phụ thuộc resource, verb, namespace, subresource và chính sách cluster. Với các tài nguyên có subresource chuyên biệt, phải kiểm tra đúng quyền cho hành động đang thực hiện.
+SSA is a **PATCH** API request; access depends on resource, verb, namespace, subresource, and cluster policies. For resources with specialized subresources, verify permissions for the exact action performed.
 
-**--field-manager=gitops** không thay đổi danh tính trong kubeconfig và không cấp thêm quyền. Nếu gặp lỗi RBAC, sửa binding/quyền theo nguyên tắc ít quyền nhất, không đổi tên manager để thử vượt kiểm soát.
+**--field-manager=gitops** does not alter the identity in kubeconfig and grants no extra permissions. If an RBAC error occurs, fix bindings/permissions following least privilege rather than changing manager names to bypass controls.
 
-### 12.2. Nhìn diff trước khi áp dụng
+### 12.2. Viewing diff before applying
 
 ~~~bash
 kubectl diff --server-side --field-manager=gitops -f deployment.yaml
 kubectl apply --server-side --dry-run=server --field-manager=gitops -f deployment.yaml
 ~~~
 
-Cả hai lệnh đều hữu ích để phát hiện thay đổi ngoài ý muốn trước khi ghi. Tuy nhiên, server dry-run không thực thi việc chạy container hoặc toàn bộ hoạt động bất đồng bộ của controller. Khi quản lý workloads thật, tiếp tục theo dõi:
+Both commands help catch unintended changes before writing. Still, server dry-run does not execute containers or all asynchronous controller behavior. For live workloads, continue monitoring:
 
 ~~~bash
 kubectl -n demo rollout status deployment/api --timeout=180s
@@ -595,64 +595,64 @@ kubectl -n demo get pods -l app=api
 kubectl -n demo get events --sort-by=.metadata.creationTimestamp
 ~~~
 
-Cập nhật API thành công chưa đồng nghĩa ứng dụng sẵn sàng phục vụ traffic. Đây là điểm nối SSA với cơ chế vận hành desired state của Kubernetes.
+API update success does not mean the application is ready to serve traffic. This connects SSA directly to Kubernetes desired-state operations.
 
-### 12.3. Chọn field manager ổn định
+### 12.3. Choosing a stable field manager
 
-Nên dùng các tên mô tả **luồng quản lý thật** như **team-a**, **platform-gitops**, **release-controller**. Tránh đặt manager bằng tên build ngẫu nhiên mỗi lần chạy vì làm ownership phân mảnh và khó giải thích. Manager có thể là một chuỗi không bí mật; không dùng nó để chứa token, thông tin tài khoản hay dữ liệu riêng tư.
+Use names describing **real management streams** such as **team-a**, **platform-gitops**, or **release-controller**. Avoid random build IDs per run, which fragment ownership and make debugging hard. The manager name is a non-secret string; never store tokens, account credentials, or private data in it.
 
-## 13. Chẩn đoán nhanh các lỗi SSA
+## 13. Quick diagnosis of SSA errors
 
-| Dấu hiệu | Khả năng nguyên nhân | Hướng xử lý |
+| Symptom | Possible causes | Resolution |
 | --- | --- | --- |
-| **409 Conflict** kèm đường dẫn field | Manager khác đang sở hữu field với giá trị trái ý định | Xem managedFields, xác định bên chịu trách nhiệm; phối hợp nhường/nhận field |
-| **403 Forbidden** | Thiếu RBAC hoặc chính sách từ chối | Kiểm tra context, identity, namespace, resource và verb |
-| **422 Unprocessable Entity** | Manifest vi phạm schema hoặc validation | Xem lỗi chi tiết, field immutable, định dạng dữ liệu |
-| **404 NotFound** | Sai namespace, kind, name hoặc đường dẫn API | Xác minh cluster/context, namespaced resource và manifest |
-| **kubectl apply** thành công nhưng config bị đổi lại | GitOps, HPA, operator hoặc automation khác tiếp tục đối soát | Tìm controller sở hữu field và nguồn desired state |
-| Bỏ field khỏi manifest rồi live field biến mất | SSA manager ngừng sở hữu field và không còn owner khác | Xem quy tắc omission, schema/defaulting, phục hồi field nếu cần |
-| Hai manager khác key vẫn conflict | Trường chứa key có thể thuộc cấu trúc atomic | Xem schema/map/list ownership và field path trong lỗi |
-| Không thấy **managedFields** trong kubectl get | Kubectl ẩn thông tin mặc định | Thêm **--show-managed-fields** |
-| **--force-conflicts** áp dụng được rồi bị đổi lại | Controller cũ vẫn chạy hoặc hệ thống có nguồn desired state khác | Sửa nguồn cấu hình và luồng quản lý, đừng lặp force không kiểm soát |
-| SSA hợp lệ nhưng rollout Pending/CrashLoopBackOff | Vấn đề scheduling, image, quota, CNI, CSI hoặc ứng dụng | Xem Deployment/Pod status và Events; không quy kết ngay cho SSA |
+| **409 Conflict** with field path | Another manager owns the field with a conflicting value | Inspect `managedFields`, identify owner; coordinate relinquishing/taking the field |
+| **403 Forbidden** | Missing RBAC or policy denial | Check context, identity, namespace, resource, and verb |
+| **422 Unprocessable Entity** | Manifest violates schema or validation | Read detailed error, immutable fields, data formatting |
+| **404 NotFound** | Wrong namespace, kind, name, or API path | Verify cluster/context, namespaced resource, and manifest |
+| **kubectl apply** succeeds then config reverts | GitOps, HPA, operator, or another automation reconciling | Find controller owning the field and desired-state source |
+| Removing a field from manifest makes live field vanish | SSA manager stopped owning the field with no other owner | Review omission rules, schema/defaulting; restore field if needed |
+| Two managers editing different keys still conflict | Parent structure may be atomic | Check schema/map/list ownership and field path in error |
+| **managedFields** missing in `kubectl get` | `kubectl` hides it by default | Add **--show-managed-fields** |
+| **--force-conflicts** works then reverts | Old controller still running or another desired-state source exists | Fix config source and management flow; avoid uncontrolled repeated forcing |
+| Valid SSA yet rollout Pending/CrashLoopBackOff | Scheduling, image, quota, CNI, CSI, or application issue | Inspect Deployment/Pod status and Events; do not immediately blame SSA |
 
-### Phân biệt SSA conflict và optimistic concurrency conflict
+### Distinguishing SSA conflict from optimistic concurrency conflict
 
-Kubernetes còn có **metadata.resourceVersion** để kiểm soát cập nhật đồng thời. Một lỗi 409 có thể xuất hiện vì client gửi bản object cũ trong cơ chế optimistic concurrency, **không nhất thiết vì SSA field ownership**.
+Kubernetes also uses **metadata.resourceVersion** for optimistic concurrency control. A 409 error can occur because a client submitted a stale object version under optimistic concurrency, **not necessarily due to SSA field ownership**.
 
-Đọc chi tiết thông báo để phân loại:
+Read the full error message to classify it:
 
-- **Field-ownership conflict:** lỗi thường chỉ manager/field đang xung đột; giải quyết trách nhiệm quản lý.
-- **ResourceVersion conflict:** client cập nhật trên phiên bản đã cũ; đọc lại live object, hòa giải rồi retry hợp lệ.
+- **Field-ownership conflict:** error typically names the conflicting manager/field; resolve management responsibility.
+- **ResourceVersion conflict:** client updated against an older version; refetch the live object, reconcile, and retry cleanly.
 
-Không tự cộng hoặc so sánh resourceVersion như số tuần tự phổ thông; đây là giá trị phiên bản do API server quản lý.
+Never increment or compare `resourceVersion` as a plain sequential integer; it is an opaque version token managed by the API server.
 
-## 14. Những nhầm lẫn cần tránh
+## 14. Misconceptions to avoid
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Accurate understanding |
 | --- | --- |
-| “SSA là kubectl apply mặc định trong mọi phiên bản” | Phải biết đang dùng **--server-side** hay cơ chế CSA của lệnh |
-| “Field manager là tài khoản có quyền RBAC” | Manager là metadata về ownership; danh tính và quyền đến từ cơ chế xác thực/phân quyền |
-| “Chỉ một manager được sở hữu cả object” | Nhiều manager có thể quản lý các field tách biệt |
-| “Hai manager cùng sở hữu một field chắc chắn conflict ngay” | Cùng giá trị có thể tạo shared ownership; đổi giá trị về sau có thể conflict |
-| “Mỗi key trong mọi list đều sở hữu độc lập” | Granularity phụ thuộc schema; một số cấu trúc atomic |
-| “Xóa field khỏi YAML chỉ có nghĩa ngừng quan tâm tới field” | Với SSA, field từng sở hữu có thể bị xóa hoặc default lại nếu không còn owner khác |
-| “Force conflict chỉ là cách bỏ qua cảnh báo” | Đây là hành động chuyển ownership và cập nhật giá trị, có thể ảnh hưởng controller khác |
-| “Giải quyết conflict bằng tăng replicas hoặc restart Pod” | Conflict là vấn đề quản lý desired state, không phải lỗi runtime Pod |
-| “Apply thành công là rollout hoàn tất” | Controllers và kubelet vẫn phải đối soát; cần xem conditions, readiness và events |
-| “managedFields là cấu hình nghiệp vụ cần chỉnh tay” | Đây là metadata quản lý field do API server duy trì |
+| "SSA is the default in `kubectl apply` across all versions" | Know whether **--server-side** or CSA mode is being used |
+| "A field manager is an account with RBAC permissions" | Manager is ownership metadata; identity and permissions come from authentication/authorization |
+| "Only one manager can own an entire object" | Multiple managers can manage disjoint fields |
+| "Two managers owning the same field always conflict immediately" | Applying the same value creates shared ownership; changing the value later can conflict |
+| "Every entry in every list is owned independently" | Granularity depends on schema; some structures are atomic |
+| "Deleting a field from YAML only means ignoring it" | In SSA, a previously owned field may be deleted or defaulted if no other owner remains |
+| "Force conflict just dismisses a warning" | It transfers ownership and overwrites values, potentially impacting other controllers |
+| "Fix conflicts by scaling replicas or restarting Pods" | Conflicts are desired-state management issues, not Pod runtime failures |
+| "Apply success means rollout is complete" | Controllers and kubelet still reconcile; check conditions, readiness, and events |
+| "`managedFields` is business config to edit manually" | It is API-server-maintained field management metadata |
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-check questions
 
-1. Vì sao GitOps quản lý **spec.template** và HPA quản lý **spec.replicas** thường hợp lý hơn việc cả hai liên tục ghi replicas?
-2. Sự khác biệt giữa **kubectl apply -f** và **kubectl apply --server-side -f** là gì?
-3. Khi xem **metadata.managedFields**, bạn tìm các thông tin nào để xác định manager đang sở hữu field?
-4. Manager A sở hữu **data.logLevel = info**. Manager B SSA giá trị **debug** mà không dùng force sẽ gặp kết quả gì?
-5. Nếu B áp dụng **data.logLevel = info** và trở thành shared owner, điều gì cần cân nhắc trước khi A muốn đổi logLevel?
-6. Nếu A loại field từng sở hữu khỏi manifest SSA của mình và không manager khác sở hữu, field trên live object có thể thay đổi ra sao?
-7. Vì sao hai manager sửa hai phần tử khác nhau của một list có thể vẫn conflict đối với CRD?
-8. **--force-conflicts** thay đổi điều gì và vì sao không nên bật mặc định trong CI/CD?
-9. Một lệnh SSA thành công nhưng Pod không Ready. Bạn sẽ tiếp tục kiểm tra những thành phần và trạng thái nào?
-10. Vì sao cần phân biệt lỗi 409 do ownership với lỗi 409 do **resourceVersion**?
+1. Why does GitOps managing **spec.template** and HPA managing **spec.replicas** usually make more sense than both continually writing replicas?
+2. What is the difference between **kubectl apply -f** and **kubectl apply --server-side -f**?
+3. When viewing **metadata.managedFields**, which details do you inspect to identify the manager owning a field?
+4. Manager A owns **data.logLevel = info**. Manager B sends an SSA request setting **debug** without force—what happens?
+5. If B applies **data.logLevel = info** and becomes a shared owner, what must be considered before A later changes `logLevel`?
+6. If A omits a previously owned field from its SSA manifest and no other manager owns it, how can the field on the live object change?
+7. Why might two managers editing different items of a list still conflict on a CRD?
+8. What does **--force-conflicts** change, and why should it not be enabled by default in CI/CD?
+9. An SSA command succeeds, yet Pods are not Ready. Which components and states should you inspect next?
+10. Why is it necessary to distinguish a 409 caused by field ownership from a 409 caused by **resourceVersion**?
 
-**Ghi nhớ:** **Server-Side Apply** là cách khai báo desired state qua Kubernetes API với cơ chế **quản lý ownership theo field**. **metadata.managedFields** giúp nhận biết bên quản lý, còn lỗi conflict buộc các bên làm rõ trách nhiệm trước khi thay đổi giá trị. Quy trình an toàn là **xem context và quyền → xem managedFields → diff/dry-run → áp dụng với manager ổn định → kiểm tra rollout và trạng thái thực tế**.
+**Summary:** **Server-Side Apply** declares desired state through the Kubernetes API with **per-field ownership tracking**. **metadata.managedFields** identifies who manages what, while conflict errors force actors to clarify responsibility before changing values. A safe workflow is **check context and permissions → inspect managedFields → diff/dry-run → apply with a stable manager → verify rollout and actual state**.

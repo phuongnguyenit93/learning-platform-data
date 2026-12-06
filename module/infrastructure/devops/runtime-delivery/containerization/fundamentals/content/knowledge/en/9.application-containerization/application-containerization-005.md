@@ -1,32 +1,32 @@
-# Đưa log ứng dụng ra stdout hoặc stderr
+# Directing Application Logs to stdout or stderr
 
-Trong chương **Chuẩn bị ứng dụng để chạy đúng trong container**, bài học này giải thích cách thiết kế ứng dụng để ghi log ra hai luồng chuẩn `stdout` và `stderr`. Khi ứng dụng chạy trong container, runtime có thể thu nhận các luồng này và chuyển log đến logging driver, từ đó người vận hành đọc, lọc, lưu trữ và chuyển tiếp log mà không cần truy cập trực tiếp filesystem bên trong container.
+In the chapter **Preparing Applications to Run Properly in Containers**, this lesson explains how to design applications to write logs to the two standard streams, `stdout` and `stderr`. When an application runs inside a container, the runtime can capture these streams and forward logs to a logging driver, enabling operators to read, filter, store, and ship logs without directly accessing the filesystem inside the container.
 
-Module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** giúp người học hiểu cách container đóng gói và cô lập ứng dụng thông qua image, layers, runtime, namespaces và cgroups, đồng thời phân biệt container với máy ảo. Người học thực hành xây dựng, phân phối và chạy image, quản lý mạng, lưu trữ, tài nguyên, bảo mật và vòng đời triển khai. Log ra `stdout`/`stderr` là một phần quan trọng của quá trình vận hành vì container có thể được thay thế hoặc tạo lại nhiều lần; log cần được thu thập từ luồng tiến trình và chuyển đến hệ thống quan sát bên ngoài.
+The **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module helps learners understand how containers package and isolate applications through images, layers, runtimes, namespaces, and cgroups, while distinguishing containers from virtual machines. Learners practice building, distributing, and running images, managing networking, storage, resources, security, and the deployment lifecycle. Logging to `stdout`/`stderr` is an important operational practice because containers may be replaced or recreated repeatedly; logs need to be collected from process streams and shipped to an external observability system.
 
-## 1. Vì sao ứng dụng container nên ghi log ra stdout hoặc stderr?
+## 1. Why Should Containerized Applications Write Logs to stdout or stderr?
 
-Trong môi trường máy chủ truyền thống, ứng dụng thường ghi log vào file như `/var/log/app/application.log`. Người vận hành phải quản lý đường dẫn, quyền ghi, dung lượng đĩa, xoay vòng file và cách thu thập log từ từng máy.
+In traditional server environments, applications often write logs to files such as `/var/log/app/application.log`. Operators must manage paths, write permissions, disk usage, file rotation, and how logs are collected from each host.
 
-Container thường có vòng đời ngắn và filesystem gắn với vòng đời instance. Khi container bị xóa hoặc thay thế, file log chỉ nằm trong writable layer có thể mất theo container. Việc ghi log vào file riêng trong mỗi container cũng khiến hệ thống phải có thêm cơ chế mount volume, agent đọc file hoặc quy trình gom log.
+Containers are typically short-lived, and their filesystems are tied to the instance lifecycle. When a container is removed or replaced, log files residing solely in the writable layer can be lost with the container. Writing to separate log files inside each container also forces the system to add volume mounts, file-reading agents, or log aggregation workflows.
 
-Khi ứng dụng ghi log ra `stdout` hoặc `stderr`:
+When an application writes logs to `stdout` or `stderr`:
 
-- Tiến trình ghi log vào các file descriptor chuẩn của nó.
-- Container runtime thu nhận dữ liệu từ các luồng chuẩn của tiến trình chính.
-- Docker Engine chuyển log đến logging driver đã cấu hình.
-- Logging driver có thể lưu log cục bộ hoặc chuyển log đến hệ thống tập trung, tùy driver và nền tảng.
-- Người vận hành có thể xem log bằng Docker CLI hoặc công cụ quan sát của nền tảng.
+- The process writes logs to its standard file descriptors.
+- The container runtime captures data from the main process's standard streams.
+- Docker Engine forwards logs to the configured logging driver.
+- The logging driver can store logs locally or ship them to a centralized system, depending on the driver and platform.
+- Operators can inspect logs via the Docker CLI or platform observability tools.
 
 ```mermaid
 flowchart LR
-    APP[Ứng dụng trong container]
+    APP[Application in container]
     OUT[stdout]
     ERR[stderr]
     RUNTIME[Container runtime / Docker Engine]
     DRIVER[Logging driver]
-    STORE[Log storage / hệ thống tập trung]
-    VIEW[CLI / dashboard / cảnh báo]
+    STORE[Log storage / centralized system]
+    VIEW[CLI / dashboard / alerts]
 
     APP --> OUT
     APP --> ERR
@@ -37,44 +37,44 @@ flowchart LR
     STORE --> VIEW
 ```
 
-Ứng dụng chỉ cần xuất log đúng cách. Việc lưu trữ lâu dài, tìm kiếm, phân quyền truy cập và cảnh báo nên được giao cho logging pipeline hoặc nền tảng vận hành phù hợp.
+The application only needs to emit logs properly. Long-term storage, search, access control, and alerting should be delegated to the logging pipeline or an appropriate operations platform.
 
-## 2. Phân biệt stdout và stderr
+## 2. Distinguishing stdout and stderr
 
-Mỗi tiến trình trên hệ điều hành thường có ba file descriptor chuẩn:
+Each operating system process normally has three standard file descriptors:
 
-| File descriptor | Tên | Mục đích |
+| File Descriptor | Name | Purpose |
 |---|---|---|
-| `0` | `stdin` | Nhận dữ liệu đầu vào |
-| `1` | `stdout` | Xuất dữ liệu thông thường |
-| `2` | `stderr` | Xuất lỗi và thông tin chẩn đoán |
+| `0` | `stdin` | Receives input data |
+| `1` | `stdout` | Outputs normal data |
+| `2` | `stderr` | Outputs errors and diagnostic information |
 
-`stdout` thường dành cho log vận hành và thông tin mà ứng dụng muốn xuất ra. `stderr` thường dành cho lỗi, cảnh báo nghiêm trọng hoặc thông báo chẩn đoán. Đây là quy ước giúp phân loại luồng; ứng dụng và logging framework cần được cấu hình để thực hiện đúng ý định.
+`stdout` is typically meant for operational logs and informational output emitted by the application. `stderr` is typically meant for errors, critical warnings, or diagnostic messages. This is a convention for classifying streams; the application and logging framework must be configured to carry out the intended behavior.
 
-Không phải ứng dụng nào cũng tự động đưa log mức `ERROR` sang `stderr`. Một số framework gửi tất cả log ra `stdout` theo mặc định. Điều đó vẫn cho phép Docker thu thập log, nhưng nếu muốn phân biệt luồng lỗi và luồng thông thường thì cần cấu hình appender hoặc handler tương ứng.
+Not all applications automatically route `ERROR`-level logs to `stderr`. Some frameworks send all logs to `stdout` by default. That still allows Docker to collect logs, but if you want to distinguish the error stream from the standard stream, configure the corresponding appender or handler.
 
-Hai luồng được thu nhận riêng khi container không cấp TTY. Nếu chạy container với tùy chọn `-t`, các luồng có thể được ghép vào cùng một pseudo-terminal; khi đó khả năng phân biệt stdout và stderr trong log bị hạn chế. Với ứng dụng server chạy nền, thường không cần cấp TTY.
+The two streams are captured separately when the container is not allocated a TTY. If a container is run with the `-t` option, the streams may be merged into a single pseudo-terminal, limiting the ability to distinguish stdout and stderr in logs. For background server applications, allocating a TTY is usually unnecessary.
 
-## 3. Nguyên tắc thiết kế log cho container
+## 3. Log Design Principles for Containers
 
-Một ứng dụng phù hợp với môi trường container nên tuân theo các nguyên tắc sau:
+An application suited for containerized environments should follow these principles:
 
-1. **Ghi log ra console:** gửi log vận hành đến stdout hoặc stderr để runtime thu nhận.
-2. **Không phụ thuộc file log cục bộ:** tránh coi file nằm trong writable layer của container là nơi lưu log lâu dài.
-3. **Ghi log có cấu trúc:** ưu tiên một sự kiện trên mỗi dòng, thường là JSON, để hệ thống tập trung dễ phân tích.
-4. **Có timestamp và mức độ:** mỗi bản ghi nên có thời gian, level, tên logger hoặc thành phần và thông điệp.
-5. **Thêm ngữ cảnh tương quan:** đưa request ID, trace ID, correlation ID hoặc thông tin định danh phù hợp vào log.
-6. **Không ghi bí mật:** không ghi password, access token, cookie, private key hoặc dữ liệu cá nhân không cần thiết.
-7. **Kiểm soát lượng log:** chọn level phù hợp, tránh log lặp quá nhiều và tránh ghi payload lớn không cần thiết.
-8. **Để hệ thống bên ngoài quản lý lưu trữ:** cấu hình logging driver, agent hoặc nền tảng tập trung để lưu, xoay vòng, tìm kiếm và đặt thời hạn lưu giữ.
+1. **Write logs to console:** send operational logs to stdout or stderr for runtime collection.
+2. **Do not rely on local log files:** avoid treating files in the container's writable layer as durable log storage.
+3. **Write structured logs:** prefer one event per line, typically JSON, so centralized systems can easily parse fields.
+4. **Include timestamp and severity:** each record should contain time, level, logger or component name, and message.
+5. **Add correlation context:** include request ID, trace ID, correlation ID, or relevant identifying details in logs.
+6. **Do not log secrets:** never log passwords, access tokens, cookies, private keys, or unnecessary personal data.
+7. **Control log volume:** choose appropriate log levels, avoid excessive repetitive logging, and avoid printing unnecessarily large payloads.
+8. **Let external systems manage storage:** configure logging drivers, agents, or centralized platforms to store, rotate, search, and set retention periods.
 
-Log là dữ liệu vận hành. Nếu ghi quá ít, việc điều tra sự cố khó khăn; nếu ghi quá nhiều, log làm tăng chi phí lưu trữ, truyền tải và truy vấn. Cần cân bằng giữa khả năng quan sát và lượng dữ liệu thực sự hữu ích.
+Logs are operational data. Logging too little makes incident investigation difficult; logging too much increases storage, transport, and query costs. Balance observability against the volume of genuinely useful data.
 
-## 4. Đưa log của ứng dụng Java/Spring Boot ra console
+## 4. Sending Java/Spring Boot Application Logs to Console
 
-Spring Boot thường sử dụng SLF4J làm facade logging và Logback làm logging implementation mặc định khi dùng starter logging. Cấu hình mặc định của Spring Boot ghi log ra console. Vì vậy, với ứng dụng Spring Boot thông thường, có thể bắt đầu bằng cách dùng logger thay vì tự ghi file.
+Spring Boot commonly uses SLF4J as a logging facade and Logback as the default logging implementation when using the logging starter. Spring Boot's default configuration writes logs to the console. Therefore, in typical Spring Boot applications, you can start by using a logger instead of writing to files manually.
 
-Ví dụ trong một service:
+Example in a service:
 
 ```java
 import org.slf4j.Logger;
@@ -89,7 +89,7 @@ public class OrderService {
     public void createOrder(String orderId) {
         log.info("Creating order: orderId={}", orderId);
         try {
-            // Thực hiện xử lý nghiệp vụ
+            // Execute business logic
             log.info("Order created: orderId={}", orderId);
         } catch (RuntimeException ex) {
             log.error("Failed to create order: orderId={}", orderId, ex);
@@ -99,20 +99,20 @@ public class OrderService {
 }
 ```
 
-Log được gửi qua logger và logging framework. Với cấu hình console mặc định, Logback ghi sự kiện ra console để Docker thu nhận từ luồng chuẩn của tiến trình Java.
+Logs are emitted through the logger and logging framework. With the default console configuration, Logback writes events to the console so Docker captures them from the Java process's standard streams.
 
-Không nên dùng `System.out.println()` cho mọi log trong ứng dụng lớn. Cách đó thiếu level, logger name, cấu hình format, quản lý exception và khả năng điều chỉnh mức log theo package. Dùng SLF4J giúp thay đổi implementation hoặc cấu hình logging mà ít phải sửa code nghiệp vụ.
+Avoid using `System.out.println()` for all logs in large applications. That approach lacks log levels, logger names, format configuration, exception handling, and package-level log tuning. Using SLF4J allows changing the logging implementation or configuration with minimal business code changes.
 
-### 4.1. Cấu hình mức log
+### 4.1. Configuring Log Levels
 
-Có thể đặt level trong `application.properties`:
+Levels can be set in `application.properties`:
 
 ```properties
 logging.level.root=INFO
 logging.level.com.example.orders=DEBUG
 ```
 
-Hoặc trong `application.yml`:
+Or in `application.yml`:
 
 ```yaml
 logging:
@@ -121,27 +121,27 @@ logging:
     com.example.orders: DEBUG
 ```
 
-Level thường dùng gồm `TRACE`, `DEBUG`, `INFO`, `WARN` và `ERROR`. Nên dùng `INFO` cho sự kiện vận hành quan trọng, `DEBUG` cho thông tin điều tra chi tiết trong môi trường phù hợp, `WARN` cho tình huống bất thường cần chú ý và `ERROR` cho lỗi khiến một thao tác thất bại hoặc cần điều tra.
+Common levels include `TRACE`, `DEBUG`, `INFO`, `WARN`, and `ERROR`. Use `INFO` for important operational events, `DEBUG` for detailed troubleshooting info in appropriate environments, `WARN` for unusual conditions needing attention, and `ERROR` for failures that cause an operation to fail or require investigation.
 
-Không nên bật DEBUG toàn bộ trong production nếu chưa đánh giá lượng log và dữ liệu nhạy cảm có thể xuất hiện.
+Avoid enabling DEBUG globally in production without assessing log volume and sensitive data that might appear.
 
-### 4.2. Không cấu hình file appender khi không cần
+### 4.2. Do Not Configure File Appenders When Unneeded
 
-Spring Boot mặc định ghi log ra console. Nếu đặt `logging.file.name` hoặc `logging.file.path`, ứng dụng có thể đồng thời ghi log ra file. Ví dụ:
+Spring Boot logs to the console by default. If `logging.file.name` or `logging.file.path` is set, the application may simultaneously write logs to a file. Example:
 
 ```properties
 logging.file.name=/var/log/orders/application.log
 ```
 
-Trong container, chỉ nên cấu hình file log khi có yêu cầu cụ thể và đã thiết kế volume, quyền ghi, rotation, backup và agent thu thập file. Nếu mục tiêu là để Docker hoặc nền tảng container thu thập log, không cần bật file appender này; giữ console logging làm đầu ra chính.
+Inside containers, only configure log files when specifically required and when volumes, write permissions, rotation, backups, and file-collecting agents have been designed. If the goal is for Docker or the container platform to collect logs, do not enable this file appender; keep console logging as the primary output.
 
-Nếu dự án có `logback-spring.xml` hoặc `logback.xml`, hãy kiểm tra appender đang được tham chiếu. Một cấu hình tự định nghĩa có thể thay thế cấu hình console mặc định của Spring Boot và chuyển log sang file.
+If the project contains `logback-spring.xml` or `logback.xml`, inspect the referenced appenders. A custom configuration can override Spring Boot's default console configuration and redirect logs to a file.
 
-## 5. Phân luồng log ra stdout và stderr
+## 5. Routing Logs to stdout and stderr
 
-Trong nhiều ứng dụng, tất cả log được gửi ra stdout là đủ để logging driver thu nhận. Nếu có yêu cầu phân biệt luồng, có thể cấu hình logging framework để gửi log thông thường ra stdout và log cảnh báo/lỗi ra stderr.
+In many applications, sending all logs to stdout is sufficient for the logging driver to capture. If stream separation is required, configure the logging framework to send normal logs to stdout and warning/error logs to stderr.
 
-Với Logback, `ConsoleAppender` có thuộc tính `target`. Giá trị mặc định thường là `System.out`; có thể đặt `System.err` cho appender lỗi. Ví dụ minh họa cấu hình:
+With Logback, `ConsoleAppender` has a `target` property. The default value is typically `System.out`; `System.err` can be set for an error appender. Illustrative configuration example:
 
 ```xml
 <configuration>
@@ -169,131 +169,131 @@ Với Logback, `ConsoleAppender` có thuộc tính `target`. Giá trị mặc đ
 </configuration>
 ```
 
-Đây là ví dụ định tuyến theo logger name: log của package `com.example.critical` được gửi đến stderr, còn log từ root logger được gửi đến stdout. Nếu muốn phân luồng theo level trên toàn ứng dụng, cần thêm filter phù hợp cho từng appender để tránh một sự kiện được ghi trùng ra cả hai luồng. Cấu hình thực tế cần kiểm tra thứ tự filter, additivity và logger hierarchy của Logback.
+This is an example of routing by logger name: logs from the `com.example.critical` package go to stderr, while logs from the root logger go to stdout. If you want application-wide routing by log level, add appropriate filters to each appender so the same event is not duplicated across both streams. Real configurations need checking for filter order, additivity, and Logback logger hierarchy.
 
-Không nên cho rằng chỉ cần gọi `log.error()` là Logback mặc định tự chuyển sang stderr. Hãy kiểm tra appender đang sử dụng và xác minh output thực tế trong container.
+Do not assume calling `log.error()` causes Logback to switch to stderr automatically. Check the appenders in use and verify actual output inside the container.
 
-## 6. Log có cấu trúc và JSON
+## 6. Structured Logging and JSON
 
-Log văn bản tự do dễ đọc với con người nhưng khó truy vấn ổn định khi format thay đổi. Log JSON giúp hệ thống thu thập có thể phân tích các trường riêng biệt.
+Free-form text logs are easy for humans to read but difficult to query reliably when formats change. JSON logs allow collection systems to parse individual fields.
 
-Ví dụ một sự kiện JSON trên một dòng:
+Example of a single-line JSON event:
 
 ```json
 {"timestamp":"2026-12-01T10:15:30.123Z","level":"INFO","service":"orders-api","logger":"com.example.orders.OrderService","message":"Order created","orderId":"ORD-1024","traceId":"4bf92f3577b34da6a3ce929d0e0e4736"}
 ```
 
-Các trường thường hữu ích:
+Commonly useful fields:
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| `timestamp` | Thời điểm sự kiện, nên dùng định dạng chuẩn và múi giờ rõ ràng |
-| `level` | Mức độ log |
-| `service` | Tên dịch vụ phát sinh log |
-| `logger` | Thành phần hoặc class ghi log |
-| `message` | Mô tả ngắn sự kiện |
-| `traceId` / `requestId` | Liên kết log với request hoặc trace |
-| `durationMs` | Thời gian xử lý nếu có ý nghĩa |
-| `error` | Loại lỗi và thông tin stack trace đã được kiểm soát |
+| `timestamp` | Event time; use standard formatting and explicit timezone |
+| `level` | Log severity level |
+| `service` | Name of the service emitting the log |
+| `logger` | Component or class writing the log |
+| `message` | Brief description of the event |
+| `traceId` / `requestId` | Links the log to a request or trace |
+| `durationMs` | Processing duration when meaningful |
+| `error` | Error type and controlled stack trace details |
 
-Với Spring Boot, có thể dùng encoder JSON của logging framework hoặc tính năng structured logging nếu phiên bản Spring Boot đang dùng hỗ trợ. Hãy bảo đảm mỗi sự kiện được xuất thành một JSON object trên một dòng (NDJSON), tránh format nhiều dòng làm hệ thống thu thập hiểu nhầm một stack trace là nhiều sự kiện độc lập. Một số nền tảng hỗ trợ phân tích stack trace nhiều dòng, nhưng vẫn nên có định dạng rõ ràng.
+With Spring Boot, you can use a JSON encoder from the logging framework or built-in structured logging features if supported by your Spring Boot version. Ensure each event is emitted as one JSON object per line (NDJSON), avoiding multi-line formats that can cause collectors to misinterpret a single stack trace as multiple independent events. Some platforms support multi-line stack trace parsing, but a clear format is still advisable.
 
-Log JSON không tự động bảo đảm an toàn dữ liệu. Cần lọc hoặc che thông tin nhạy cảm trước khi ghi. Tránh đưa toàn bộ request/response body vào log nếu nội dung có token, mật khẩu hoặc dữ liệu cá nhân.
+JSON logging does not automatically guarantee data safety. Filter or mask sensitive details before writing. Avoid logging entire request/response bodies if they contain tokens, passwords, or personal data.
 
-## 7. Kiểm tra log bằng Docker
+## 7. Inspecting Logs with Docker
 
-### 7.1. Chạy container và xem log
+### 7.1. Running a Container and Viewing Logs
 
-Ví dụ chạy Nginx:
+Example running Nginx:
 
 ```bash
 docker run -d --name web-demo -p 8080:80 nginx:alpine
 ```
 
-Xem log:
+View logs:
 
 ```bash
 docker logs web-demo
 ```
 
-Theo dõi log mới:
+Follow new logs:
 
 ```bash
 docker logs -f web-demo
 ```
 
-Lấy 100 dòng cuối và tiếp tục theo dõi:
+Fetch the last 100 lines and keep following:
 
 ```bash
 docker logs --tail 100 -f web-demo
 ```
 
-Chỉ xem log từ một thời điểm:
+View logs only since a certain time:
 
 ```bash
 docker logs --since 10m --timestamps web-demo
 ```
 
-`docker logs` đọc dữ liệu log mà Docker Engine có thể cung cấp theo logging driver và cấu hình của container. Không phải mọi logging driver đều cung cấp khả năng đọc log qua `docker logs` theo cùng cách; với driver từ xa hoặc cấu hình không lưu log cục bộ, cần xem log trong hệ thống đích. Một số cấu hình dùng dual logging cache để vẫn hỗ trợ đọc log gần đây bằng Docker CLI.
+`docker logs` reads log data that Docker Engine can supply according to the container's logging driver and configuration. Not all logging drivers support reading logs via `docker logs` in the same way; with remote drivers or setups that do not store logs locally, check logs in the target system. Some configurations use a dual logging cache to still support reading recent logs via the Docker CLI.
 
-### 7.2. Quan sát stdout và stderr
+### 7.2. Observing stdout and stderr
 
-Khi container được tạo mà không cấp TTY, Docker có thể giữ metadata phân biệt stdout và stderr. Dùng `docker logs` để xem nội dung tổng hợp; để kiểm tra chính xác stream nào nhận dữ liệu, có thể dùng công cụ runtime hoặc thử nghiệm với ứng dụng phát một thông điệp riêng trên mỗi luồng.
+When a container is created without a TTY, Docker can retain metadata distinguishing stdout and stderr. Use `docker logs` to view combined content; to verify exactly which stream receives data, use runtime tools or test with an application emitting a distinct message on each stream.
 
-Ví dụ shell đơn giản:
+Simple shell example:
 
 ```bash
 docker run --rm alpine:3.21 sh -c 'echo "normal message"; echo "error message" >&2'
 ```
 
-Lệnh `echo` đầu ghi vào stdout; lệnh thứ hai chuyển output sang stderr bằng `>&2`. Docker thu nhận cả hai luồng. Khi cấp TTY bằng `-t`, stdout và stderr có thể được hợp nhất trong pseudo-terminal nên không còn dễ phân biệt.
+The first `echo` writes to stdout; the second redirects output to stderr using `>&2`. Docker captures both streams. When a TTY is allocated via `-t`, stdout and stderr can be combined into the pseudo-terminal, making them no longer easily separable.
 
 ### 7.3. Docker Compose
 
-Với ứng dụng chạy bằng Compose:
+For applications run with Compose:
 
 ```bash
 docker compose logs -f api
 ```
 
-Lấy log của service và các dòng gần nhất:
+Fetch logs for a service and its recent lines:
 
 ```bash
 docker compose logs --tail=200 api
 ```
 
-Compose tập hợp log của container thuộc service được chọn. Tên service trong lệnh phải khớp với khóa service trong file Compose.
+Compose aggregates logs from the containers belonging to the selected service. The service name in the command must match the service key in the Compose file.
 
-## 8. Logging driver và vòng đời lưu trữ
+## 8. Logging Drivers and Storage Lifecycle
 
-Ứng dụng ghi ra stdout/stderr chỉ là bước đầu. Docker Engine cần logging driver để quyết định cách log được lưu hoặc chuyển tiếp.
+Having the application write to stdout/stderr is only the first step. Docker Engine needs a logging driver to determine how logs are stored or forwarded.
 
-Một số driver thường gặp:
+Common drivers:
 
-| Driver | Cách hoạt động khái quát | Trường hợp sử dụng |
+| Driver | General Operation | Use Case |
 |---|---|---|
-| `json-file` | Lưu log dưới dạng JSON trên host | Phổ biến trong cấu hình Docker Engine truyền thống |
-| `local` | Lưu log theo định dạng tối ưu cho Docker, có rotation mặc định | Lưu log cục bộ với kiểm soát dung lượng tốt hơn |
-| `journald` | Chuyển log vào systemd journal | Máy chủ Linux dùng systemd |
-| `syslog` | Gửi log đến syslog endpoint | Hạ tầng đã có syslog collector |
-| `fluentd` | Chuyển log đến Fluentd | Pipeline tập trung qua Fluentd |
-| `gelf` | Gửi log theo Graylog Extended Log Format | Hệ thống thu thập tương thích GELF |
+| `json-file` | Stores logs as JSON on the host | Common in traditional Docker Engine setups |
+| `local` | Stores logs in a Docker-optimized format with default rotation | Local log storage with better disk usage control |
+| `journald` | Forwards logs to the systemd journal | Linux servers running systemd |
+| `syslog` | Sends logs to a syslog endpoint | Infrastructure with an existing syslog collector |
+| `fluentd` | Forwards logs to Fluentd | Centralized pipeline via Fluentd |
+| `gelf` | Sends logs in Graylog Extended Log Format | GELF-compatible collection systems |
 
-Driver khả dụng và cách cấu hình phụ thuộc môi trường Docker Engine. Có thể xem driver mặc định bằng:
+Available drivers and configuration options depend on the Docker Engine environment. Check the default driver with:
 
 ```bash
 docker info --format '{{.LoggingDriver}}'
 ```
 
-Và xem driver của một container:
+And check a specific container's driver:
 
 ```bash
 docker inspect web-demo --format '{{.HostConfig.LogConfig.Type}}'
 ```
 
-### 8.1. Giới hạn dung lượng và rotation
+### 8.1. Size Limits and Rotation
 
-Nếu dùng `json-file`, cần cấu hình giới hạn kích thước và số file log để tránh log chiếm đầy đĩa host. Ví dụ cấu hình daemon:
+If using `json-file`, configure file size and count limits to prevent logs from filling the host disk. Example daemon configuration:
 
 ```json
 {
@@ -305,9 +305,9 @@ Nếu dùng `json-file`, cần cấu hình giới hạn kích thước và số 
 }
 ```
 
-Các giá trị trong `log-opts` của daemon thường cần được biểu diễn dưới dạng chuỗi. Sau khi thay đổi cấu hình daemon, cần áp dụng theo quy trình quản trị của môi trường; cấu hình mặc định mới thường chỉ ảnh hưởng đến container được tạo sau khi thay đổi.
+Values in the daemon's `log-opts` typically must be represented as strings. After changing the daemon configuration, apply it following your environment's administrative procedure; new default settings usually only affect containers created after the change.
 
-Có thể chỉ định driver và giới hạn cho một container:
+A driver and limits can be specified per container:
 
 ```bash
 docker run -d \
@@ -318,7 +318,7 @@ docker run -d \
   example/api:1.0
 ```
 
-Driver `local` thường có rotation mặc định và được thiết kế để quản lý log cục bộ hiệu quả:
+The `local` driver typically includes default rotation and is designed to manage local logs efficiently:
 
 ```bash
 docker run -d \
@@ -327,77 +327,77 @@ docker run -d \
   example/api:1.0
 ```
 
-Không nên mặc định rằng logging driver sẽ tự động giữ log vô thời hạn. Cần đặt retention, dung lượng, cảnh báo đầy đĩa và chính sách chuyển log sang nơi lưu trữ tập trung.
+Do not assume a logging driver keeps logs indefinitely by default. Configure retention, storage limits, disk-full alerts, and policies for shipping logs to centralized storage.
 
-### 8.2. Logging driver không thay thế log application
+### 8.2. Logging Drivers Do Not Replace Application Logging
 
-Logging driver nhận dữ liệu ứng dụng đã xuất ra stdout/stderr. Nó không tự bổ sung request ID, phân loại nghiệp vụ hoặc stack trace nếu ứng dụng không ghi những thông tin đó. Ngược lại, ứng dụng không nên tự đảm nhiệm toàn bộ việc rotation và quản lý dung lượng log cục bộ khi nền tảng đã cung cấp logging pipeline.
+A logging driver receives whatever data the application has already written to stdout/stderr. It does not automatically add request IDs, business classifications, or stack traces if the application does not log that information. Conversely, the application should not take over full responsibility for local log rotation and disk space management when the platform already provides a logging pipeline.
 
-## 9. Trường hợp cần ghi log vào file
+## 9. When Logging to a File Is Required
 
-Có thể có phần mềm bên thứ ba chỉ hỗ trợ ghi log ra file hoặc yêu cầu định dạng file cụ thể. Trong trường hợp này, cần thiết kế đường đi log rõ ràng:
+Third-party software may only support writing logs to files or require a specific file format. In such cases, design a clear log path:
 
-- Cấu hình ứng dụng ghi vào file nằm trên volume hoặc mount có vòng đời phù hợp.
-- Dùng agent hoặc collector đọc file và chuyển log đến hệ thống tập trung.
-- Cấu hình rotation, quyền truy cập, giới hạn dung lượng và retention.
-- Theo dõi collector để tránh file log tăng dung lượng mà không được thu thập.
+- Configure the application to write to a file located on a volume or mount with an appropriate lifecycle.
+- Use an agent or collector to read the file and ship logs to the centralized system.
+- Configure rotation, access permissions, size limits, and retention.
+- Monitor the collector to prevent log files from growing uncollected.
 
-Một cách khác là dùng tiến trình chuyển tiếp log từ file sang stdout, nhưng cần bảo đảm tiến trình theo dõi file xử lý được rotation, truncate, quyền truy cập và kết thúc đúng cách. Đây là giải pháp tương thích khi chưa thể sửa ứng dụng; với ứng dụng do nhóm phát triển kiểm soát, ghi log trực tiếp ra stdout/stderr thường đơn giản hơn.
+Another approach is using a process that forwards logs from the file to stdout, ensuring the file tailer handles rotation, truncation, permissions, and clean termination. This is a compatibility workaround when the application cannot yet be modified; for applications controlled by the development team, logging directly to stdout/stderr is usually simpler.
 
-Không nên ghi log vào filesystem writable layer rồi kỳ vọng dữ liệu tồn tại sau khi container bị xóa. Nếu file log cần được giữ, phải đặt nó trên storage có vòng đời được quản lý và có cơ chế backup/retention thích hợp.
+Do not write logs into the writable layer filesystem expecting data to survive container removal. If log files must be retained, place them on storage with a managed lifecycle and appropriate backup/retention mechanisms.
 
-## 10. Tránh mất log và giảm rủi ro vận hành
+## 10. Preventing Log Loss and Reducing Operational Risk
 
-### 10.1. Flush và buffering
+### 10.1. Flushing and Buffering
 
-Một số runtime hoặc thư viện có thể buffer output trước khi ghi ra file descriptor. Nếu tiến trình bị dừng đột ngột, dữ liệu còn trong buffer có thể chưa được gửi đến Docker. Hãy dùng logging framework được cấu hình phù hợp, bảo đảm appender flush theo yêu cầu và không giữ buffer quá lâu.
+Some runtimes or libraries buffer output before writing to a file descriptor. If the process terminates abruptly, data still in the buffer may not have reached Docker. Use a properly configured logging framework, ensure appenders flush as needed, and do not hold buffers for too long.
 
-Với Java, logging framework thường quản lý việc ghi console; tránh tự xây dựng buffer lớn cho log nếu không có nhu cầu đo lường rõ ràng. Nếu dùng shell pipeline hoặc công cụ trung gian, kiểm tra chế độ buffering của từng chương trình.
+In Java, logging frameworks typically manage console writes; avoid building large custom log buffers unless there is a clear measurement need. If using shell pipelines or intermediate tools, check the buffering mode of each program.
 
-### 10.2. Ghi sự kiện theo dòng
+### 10.2. Line-Oriented Event Logging
 
-Ưu tiên một sự kiện log trên một dòng. Với stack trace, có thể ghi như một event có trường exception/stack trace hoặc dùng định dạng mà collector hỗ trợ. Log nhiều dòng không được đóng gói có thể làm hệ thống thu thập tách một lỗi thành nhiều bản ghi.
+Prefer one log event per line. For stack traces, log them as a single event with an exception/stack trace field or use a format supported by the collector. Unwrapped multi-line logs can cause collection systems to split a single error into multiple records.
 
-### 10.3. Không làm nghẽn ứng dụng
+### 10.3. Do Not Bottleneck the Application
 
-Logging quá nhiều hoặc ghi đồng bộ đến một endpoint chậm có thể ảnh hưởng độ trễ của request. Nên đánh giá appender đồng bộ/bất đồng bộ, queue, backpressure và hành vi khi logging backend không sẵn sàng. Nếu dùng hàng đợi bất đồng bộ, phải cân nhắc giới hạn queue và nguy cơ mất log khi tiến trình bị dừng.
+Excessive logging or synchronous writes to a slow endpoint can affect request latency. Evaluate synchronous vs. asynchronous appenders, queues, backpressure, and behavior when the logging backend is unavailable. If using an asynchronous queue, weigh queue limits and the risk of losing logs when the process stops.
 
-### 10.4. Bảo vệ dữ liệu
+### 10.4. Data Protection
 
-- Không ghi password, token, session cookie, authorization header hoặc private key.
-- Che hoặc loại bỏ dữ liệu cá nhân và dữ liệu nghiệp vụ nhạy cảm.
-- Kiểm soát ký tự xuống dòng và nội dung do người dùng cung cấp để tránh log injection.
-- Hạn chế quyền đọc log vì log có thể chứa thông tin nội bộ.
-- Đặt thời hạn lưu giữ phù hợp và xóa log theo chính sách dữ liệu của tổ chức.
+- Do not log passwords, tokens, session cookies, authorization headers, or private keys.
+- Mask or strip personal data and sensitive business data.
+- Sanitize newlines and user-supplied content to prevent log injection.
+- Restrict log read permissions because logs may contain internal information.
+- Set appropriate retention periods and delete logs according to organizational data policy.
 
-## 11. Xử lý sự cố thường gặp
+## 11. Common Troubleshooting Scenarios
 
-| Hiện tượng | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible Cause | Investigation Direction |
 |---|---|---|
-| `docker logs` không có dữ liệu | Ứng dụng ghi vào file, chưa phát log hoặc logging driver không hỗ trợ truy xuất qua Docker CLI | Kiểm tra appender, `docker inspect` logging driver và hệ thống log đích |
-| Log xuất hiện trong file nhưng không có trên console | Cấu hình appender ghi file thay vì console | Kiểm tra `logback-spring.xml`, `logging.file.*` và appender được gắn vào logger |
-| Log mức ERROR không nằm ở stderr | Framework gửi mọi level đến stdout theo cấu hình hiện tại | Kiểm tra target của console appender và filter theo level |
-| Log bị mất khi container dừng | Output còn trong buffer hoặc collector chưa kịp nhận | Kiểm tra flush, appender, logging driver và cơ chế shutdown |
-| Log chiếm đầy đĩa host | Thiếu rotation hoặc retention | Kiểm tra driver, `max-size`, `max-file`, driver `local` và dung lượng host |
-| Log JSON không parse được | Log nhiều dòng, format không hợp lệ hoặc có text ngoài JSON | Kiểm tra encoder, một-event-một-dòng và cấu hình collector |
-| Không xem được log bằng `docker logs` | Dùng remote logging driver hoặc cấu hình dual logging cache không phù hợp | Đọc log tại backend đích và kiểm tra khả năng hỗ trợ của driver |
-| Log bị trùng | Appender được gắn ở cả logger con và root, additivity chưa đúng | Kiểm tra logger hierarchy, `additivity` và appender references |
-| Container chậm khi log nhiều | Appender đồng bộ hoặc logging backend bị nghẽn | Đo throughput, độ trễ, queue và backpressure; giảm log không cần thiết |
+| `docker logs` has no data | App writes to a file, has not logged yet, or driver doesn't support Docker CLI retrieval | Check appenders, `docker inspect` logging driver, and target log system |
+| Logs appear in file but not on console | Appender configured for file instead of console | Check `logback-spring.xml`, `logging.file.*`, and appenders attached to loggers |
+| ERROR-level logs are not on stderr | Framework sends all levels to stdout under current config | Check console appender target and level filters |
+| Logs lost when container stops | Output still in buffer or collector hasn't received it yet | Check flushing, appenders, logging driver, and shutdown handling |
+| Logs fill host disk | Missing rotation or retention | Check driver, `max-size`, `max-file`, `local` driver, and host disk space |
+| JSON logs fail to parse | Multi-line logs, invalid format, or non-JSON text mixed in | Check encoder, one-event-per-line rule, and collector config |
+| Cannot view logs with `docker logs` | Remote logging driver used or dual logging cache not configured appropriately | Read logs at destination backend and check driver support |
+| Duplicate logs | Appender attached to both child and root loggers, improper additivity | Check logger hierarchy, `additivity`, and appender references |
+| Container slows down under heavy logging | Synchronous appender or congested logging backend | Measure throughput, latency, queue, and backpressure; reduce unnecessary logs |
 
-Trình tự chẩn đoán gợi ý:
+Suggested diagnostic sequence:
 
-1. Xác nhận container đang chạy và đúng container/service cần kiểm tra.
-2. Dùng `docker inspect` xác định logging driver và TTY configuration.
-3. Kiểm tra ứng dụng đang dùng console appender hay file appender.
-4. Phát một thông điệp thử nghiệm có định danh riêng ra stdout và stderr.
-5. Kiểm tra `docker logs` nếu driver hỗ trợ; nếu không, kiểm tra backend log được cấu hình.
-6. Kiểm tra rotation, retention, quyền truy cập và dung lượng host.
+1. Confirm the container is running and is the right container/service to inspect.
+2. Use `docker inspect` to identify the logging driver and TTY configuration.
+3. Check whether the application uses a console appender or a file appender.
+4. Emit a test message with a unique identifier to stdout and stderr.
+5. Check `docker logs` if supported by the driver; otherwise, check the configured log backend.
+6. Check rotation, retention, permissions, and host disk capacity.
 
-## 12. Thực hành: xác minh ứng dụng ghi log ra console
+## 12. Hands-On: Verifying Application Console Logging
 
-### 12.1. Thêm log vào ứng dụng
+### 12.1. Add Logging to the Application
 
-Trong một controller hoặc service Spring Boot, dùng SLF4J:
+In a Spring Boot controller or service, use SLF4J:
 
 ```java
 private static final Logger log =
@@ -410,37 +410,37 @@ public String healthDemo() {
 }
 ```
 
-Với cấu hình console mặc định của Spring Boot, sự kiện được ghi ra console. Nếu dự án có cấu hình Logback riêng, hãy xác minh console appender vẫn được bật.
+With Spring Boot's default console configuration, the event is written to the console. If the project has custom Logback config, verify that the console appender remains enabled.
 
-### 12.2. Build và chạy container
+### 12.2. Build and Run the Container
 
 ```bash
 docker build -t sample-api:logging .
 docker run -d --name sample-api-logging -p 8080:8080 sample-api:logging
 ```
 
-Gửi request thử nghiệm:
+Send a test request:
 
 ```bash
 curl http://localhost:8080/health-demo
 ```
 
-Xem log:
+View logs:
 
 ```bash
 docker logs --tail 100 -f sample-api-logging
 ```
 
-Nếu request trả về `ok` nhưng không thấy log, kiểm tra level của logger, console appender, cấu hình file logging và logging driver. Không nên lập tức thêm volume để ghi file nếu mục tiêu là kiểm tra console output.
+If the request returns `ok` but no logs appear, inspect logger levels, console appenders, file logging configuration, and the logging driver. Do not immediately add a volume to write files if the goal is to verify console output.
 
-### 12.3. Dọn dẹp
+### 12.3. Clean Up
 
 ```bash
 docker rm -f sample-api-logging
 ```
 
-## 13. Kết luận
+## 13. Conclusion
 
-Ứng dụng container nên xuất log vận hành ra `stdout` và log lỗi/chẩn đoán ra `stderr` theo quy ước của hệ thống. Container runtime và Docker logging driver thu nhận các luồng này để hiển thị hoặc chuyển log đến nơi lưu trữ tập trung. Với Spring Boot, console logging mặc định là điểm khởi đầu phù hợp; cần kiểm tra cấu hình Logback nếu dự án có appender tùy chỉnh hoặc ghi log ra file.
+Containerized applications should emit operational logs to `stdout` and error/diagnostic logs to `stderr` following system conventions. The container runtime and Docker logging driver capture these streams to display or ship logs to centralized storage. With Spring Boot, default console logging is an appropriate starting point; check Logback configuration if the project has custom appenders or writes logs to files.
 
-Log có cấu trúc, timestamp, level và thông tin tương quan giúp điều tra sự cố. Logging driver và nền tảng vận hành chịu trách nhiệm lưu trữ, rotation và chuyển tiếp; ứng dụng cần kiểm soát buffering, lượng log và dữ liệu nhạy cảm. Thiết kế như vậy giúp log tồn tại độc lập với vòng đời container và hỗ trợ vận hành ứng dụng nhất quán trong môi trường container hóa.
+Structured logs with timestamps, severity levels, and correlation info aid incident investigation. The logging driver and operations platform handle storage, rotation, and forwarding; the application must manage buffering, log volume, and sensitive data. This design allows logs to exist independently of the container lifecycle and supports consistent application operations in containerized environments.

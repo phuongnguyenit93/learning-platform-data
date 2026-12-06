@@ -1,12 +1,12 @@
-# Khai báo, kiểm tra tồn tại và xóa exchange trong RabbitMQ
+# Declaring, Checking Existence, and Deleting Exchanges in RabbitMQ
 
-Trong RabbitMQ, **exchange** là nơi publisher gửi message đến trước khi broker định tuyến message tới một hoặc nhiều queue dựa trên **exchange type**, **routing key** và **binding**. Vì exchange là một thành phần của topology dùng chung, việc tạo, kiểm tra và xóa exchange cần được thực hiện có chủ đích: một khai báo sai thuộc tính có thể làm **AMQP channel bị đóng**; một lần xóa nhầm có thể khiến message mới **không còn được định tuyến** dù các queue vẫn tồn tại.
+In RabbitMQ, an **exchange** is where publishers send messages before the broker routes them to one or more queues based on **exchange type**, **routing key**, and **bindings**. Because an exchange is a shared topology component, creating, checking, and deleting exchanges must be done deliberately: a declaration with wrong attributes can cause the **AMQP channel to be closed**; an accidental deletion can leave new messages **unrouted** even though queues still exist.
 
-Bài học thuộc chương **Exchange** của module **INTEGRATION_MESSAGING_MESSAGE_BROKER_RABBITMQ**, tập trung vào vòng đời exchange trong ứng dụng Java/Spring AMQP và khi vận hành hệ thống nhắn tin bất đồng bộ. Các ví dụ liên hệ tới publisher confirm, consumer acknowledgement, dead-letter, giới hạn tải và cụm RabbitMQ khi chúng ảnh hưởng đến quyết định quản lý topology.
+This lesson belongs to the **Exchange** chapter of the **INTEGRATION_MESSAGING_MESSAGE_BROKER_RABBITMQ** module, focusing on exchange lifecycle in Java/Spring AMQP applications and when operating asynchronous messaging systems. Examples connect to publisher confirms, consumer acknowledgements, dead-lettering, load limiting, and RabbitMQ clusters where they affect topology management decisions.
 
-## 1. Hiểu exchange trước khi quản lý vòng đời
+## 1. Understand Exchanges Before Managing Lifecycle
 
-Một message không được gửi trực tiếp đến queue bằng tên queue ở thao tác AMQP `basic.publish`. Publisher chỉ định **exchange** và **routing key**; broker tra cứu binding để xác định các queue đích. Trường hợp thường gọi là “publish trực tiếp vào queue” thực chất sử dụng **default exchange** với routing key bằng tên queue.
+A message is not sent directly to a queue by queue name in the AMQP `basic.publish` operation. The publisher specifies an **exchange** and a **routing key**; the broker looks up bindings to determine destination queues. What is commonly called "publishing directly to a queue" actually uses the **default exchange** with the queue name as the routing key.
 
 ```mermaid
 flowchart LR
@@ -17,61 +17,61 @@ flowchart LR
     Q2 --> C2[Analytics consumer]
 ```
 
-Exchange thông thường **không lưu backlog message**. Message đã được định tuyến và lưu tại các queue tương ứng; nếu không có tuyến phù hợp, message có thể trở thành **unroutable**. Vì vậy, xác nhận exchange tồn tại là điều kiện cần nhưng **chưa đủ** để biết message sẽ đến đúng queue.
+Standard exchanges **do not store a message backlog**. Routed messages are stored in their corresponding queues; if no route matches, a message can become **unroutable**. Therefore, verifying that an exchange exists is a necessary condition, yet **not sufficient** to know messages will reach the right queue.
 
-| Thành phần | Nhiệm vụ | Vòng đời cần quản lý |
+| Component | Responsibility | Lifecycle to Manage |
 | --- | --- | --- |
-| Exchange | Định tuyến message | Declare, xác nhận thuộc tính, binding, delete |
-| Queue | Chứa message chờ consumer | Declare, giới hạn tài nguyên, consume, ack/retry |
-| Binding | Nối exchange với queue hoặc exchange khác | Tạo/xóa với routing key và arguments phù hợp |
-| Publisher | Gửi message tới exchange | Kiểm tra returns/confirms và hợp đồng routing |
-| Consumer | Nhận delivery từ queue | Ack/nack, idempotency, retry và dead-letter |
+| Exchange | Routes messages | Declare, verify attributes, bindings, delete |
+| Queue | Holds messages waiting for consumers | Declare, resource limits, consume, ack/retry |
+| Binding | Connects an exchange to a queue or another exchange | Create/remove with matching routing key and arguments |
+| Publisher | Sends messages to an exchange | Check returns/confirms and routing contract |
+| Consumer | Receives deliveries from a queue | Ack/nack, idempotency, retries, and dead-lettering |
 
-## 2. Các thuộc tính được quyết định khi khai báo
+## 2. Attributes Decided During Declaration
 
-Exchange thường được định danh bởi **tên** trong **một virtual host (vhost)**. Hai exchange cùng tên ở hai vhost khác nhau là hai thực thể độc lập.
+An exchange is normally identified by **name** within a **virtual host (vhost)**. Two exchanges with the same name in two different vhosts are two independent entities.
 
-| Thuộc tính | Ý nghĩa | Ví dụ |
+| Attribute | Meaning | Example |
 | --- | --- | --- |
-| `name` | Tên exchange trong vhost | `orders.events` |
-| `type` | Quy tắc routing | `direct`, `fanout`, `topic`, `headers` |
-| `durable` | Metadata exchange có được duy trì qua broker restart không | `true` cho topology nghiệp vụ lâu dài |
-| `autoDelete` | Tự xóa sau khi binding cuối cùng được gỡ, với điều kiện đã từng có binding | `false` cho exchange dùng chung lâu dài |
-| `internal` | Chỉ cho phép exchange nhận message qua định tuyến nội bộ từ exchange khác; client không publish trực tiếp | Dùng cho một số topology trung gian |
-| `arguments` | Tham số mở rộng theo loại exchange/tính năng | `alternate-exchange` hoặc tham số phù hợp khác |
+| `name` | Exchange name in the vhost | `orders.events` |
+| `type` | Routing rule | `direct`, `fanout`, `topic`, `headers` |
+| `durable` | Whether exchange metadata survives broker restarts | `true` for long-lived business topology |
+| `autoDelete` | Automatically deleted after its last binding is removed, provided it once had a binding | `false` for long-lived shared exchanges |
+| `internal` | Allows exchange to receive messages only via internal routing from another exchange; clients cannot publish directly | Used for certain intermediate topologies |
+| `arguments` | Extended parameters by exchange type/feature | `alternate-exchange` or other appropriate arguments |
 
-**Các loại exchange thường gặp:**
+**Common exchange types:**
 
-- **Direct:** routing key khớp chính xác binding key, phù hợp lệnh/sự kiện phân tuyến theo tên cố định.
-- **Fanout:** phát tới tất cả queue được bind, không xét routing key.
-- **Topic:** hỗ trợ binding pattern với `*` (một từ) và `#` (không hoặc nhiều từ), phân cách bằng dấu chấm.
-- **Headers:** chọn tuyến theo các thuộc tính header và binding arguments, thay vì so routing key theo cách của direct/topic.
+- **Direct:** routing key matches binding key exactly, suitable for commands/events routed by fixed names.
+- **Fanout:** broadcasts to all bound queues, ignoring routing keys.
+- **Topic:** supports dot-separated binding patterns with `*` (one word) and `#` (zero or more words).
+- **Headers:** selects routes by header attributes and binding arguments instead of matching routing keys like direct/topic.
 
-`durable: true` giúp **định nghĩa exchange** tồn tại qua restart, **không bảo đảm bản thân message đã được lưu bền vững**. Độ bền message còn liên quan tới queue type, durability, message persistence, publisher confirms và trạng thái cluster. Không nhầm `autoDelete` của exchange với thời hạn sống của message hoặc queue.
+`durable: true` preserves the **exchange definition** across restarts, **not guaranteeing that messages themselves are stored durably**. Message durability also involves queue type, durability, message persistence, publisher confirms, and cluster state. Do not confuse an exchange's `autoDelete` with message or queue lifetimes.
 
-### Tên đặc biệt phải nhận diện
+### Special Names to Recognize
 
-- **Default exchange** có tên rỗng `""`, thuộc loại direct và được RabbitMQ tạo sẵn cho mỗi vhost. Queue được tự động bind với nó bằng tên queue; ứng dụng có thể publish bằng `exchange=""` nhưng không quản lý nó như exchange tự tạo.
-- **Các exchange dựng sẵn**, ví dụ `amq.direct`, `amq.fanout`, `amq.topic`, `amq.headers`, được broker cung cấp sẵn. Không nên coi chúng là tài nguyên tự do để xóa hoặc dùng tên tùy tiện.
-- Tên bắt đầu bằng `amq.` thuộc không gian tên dành riêng cho broker; với exchange của ứng dụng, nên dùng tên như `orders.events`, `notifications.fanout`, `payments.commands`.
+- **Default exchange** has the empty string name `""`, is of type direct, and is pre-created by RabbitMQ for each vhost. Queues are automatically bound to it by queue name; applications can publish with `exchange=""` but do not manage it like a custom-created exchange.
+- **Built-in exchanges**, such as `amq.direct`, `amq.fanout`, `amq.topic`, `amq.headers`, are pre-provided by the broker. Do not treat them as free resources to delete or repurpose arbitrarily.
+- Names starting with `amq.` belong to the reserved broker namespace; for application exchanges, use names like `orders.events`, `notifications.fanout`, `payments.commands`.
 
-## 3. Khai báo exchange chủ động (active declare)
+## 3. Active Declaration (`active declare`)
 
-**Active declare** yêu cầu RabbitMQ bảo đảm exchange có tên và thuộc tính yêu cầu đã tồn tại: nếu chưa có, broker tạo mới; nếu đã có **với thuộc tính tương thích**, thao tác được coi là thành công.
+**Active declare** asks RabbitMQ to ensure an exchange with the requested name and attributes exists: if it does not exist, the broker creates it; if it already exists **with compatible attributes**, the operation succeeds.
 
 ```mermaid
 flowchart TD
-    A["exchange.declare(name, type, flags, args)"] --> B{Exchange đã tồn tại?}
-    B -->|Chưa| C[Tạo exchange trong vhost]
-    B -->|Đã có| D{Thuộc tính tương thích?}
-    D -->|Có| E[declare-ok]
+    A["exchange.declare(name, type, flags, args)"] --> B{Exchange already exists?}
+    B -->|No| C[Create exchange in vhost]
+    B -->|Yes| D{Compatible attributes?}
+    D -->|Yes| E[declare-ok]
     C --> E
-    D -->|Không| F["PRECONDITION_FAILED / channel đóng"]
+    D -->|No| F["PRECONDITION_FAILED / channel closed"]
 ```
 
-Đây là lý do có thể **khai báo cùng một exchange trong nhiều lần startup** nếu các ứng dụng dùng chung định nghĩa topology nhất quán. Tuy nhiên, active declare không phải một thao tác “upsert” được phép đổi tùy ý exchange type hoặc `durable`.
+This is why you can **declare the same exchange across multiple startups** if applications share a consistent topology definition. However, active declare is not an "upsert" that lets you arbitrarily change exchange type or `durable`.
 
-### Ví dụ khai báo bằng RabbitMQ Java client
+### Example Declaration with RabbitMQ Java Client
 
 ```java
 import com.rabbitmq.client.BuiltinExchangeType;
@@ -96,30 +96,30 @@ public class ExchangeDeclareExample {
                     false,    // autoDelete
                     null);    // arguments
 
-            // Nếu method trả về bình thường, broker đã phản hồi declare-ok.
-            System.out.println("Exchange đã được khai báo");
+            // If the method returns normally, the broker responded declare-ok.
+            System.out.println("Exchange declared");
         }
     }
 }
 ```
 
-Đoạn code giả định vhost, credential và broker đã được cấu hình; ứng dụng có quyền **configure** phù hợp. Với production cần quản lý TLS, secret và vòng đời connection đúng cách. Khai báo là thao tác quản lý topology; **không tạo queue/binding và không publish message**.
+The code assumes the vhost, credentials, and broker are configured and the application has appropriate **configure** permissions. In production, manage TLS, secrets, and connection lifecycles properly. Declaration is a topology management operation; **it does not create queues/bindings and does not publish messages**.
 
-Trong ví dụ, một exchange `topic` được khai báo durable để dùng dài hạn. Nếu muốn định tuyến `order.paid` tới queue, vẫn phải khai báo/bảo đảm tồn tại queue và binding:
+In the example, a `topic` exchange is declared durable for long-term use. To route `order.paid` to a queue, you must still declare/ensure the queue and binding exist:
 
 ```java
 channel.queueDeclare("billing.events", true, false, false, null);
 channel.queueBind("billing.events", "orders.events", "order.paid");
 ```
 
-Khi publisher gọi `basicPublish("orders.events", "order.paid", ...)`, binding trên mới khiến message được route đến `billing.events`. Nếu thiếu binding, exchange vẫn tồn tại nhưng message có thể không đến queue nào.
+When a publisher calls `basicPublish("orders.events", "order.paid", ...)`, that binding causes the message to be routed to `billing.events`. If the binding is missing, the exchange still exists, yet messages may reach no queue.
 
-### Nếu khai báo lại với thuộc tính khác?
+### What If You Redeclare with Different Attributes?
 
-Giả sử exchange `orders.events` đã tồn tại dưới dạng **topic, durable**. Một service khác chạy:
+Suppose `orders.events` already exists as **topic, durable**. Another service runs:
 
 ```java
-// Sai so với exchange đang tồn tại:
+// Mismatches the existing exchange:
 channel.exchangeDeclare(
         "orders.events",
         BuiltinExchangeType.FANOUT,
@@ -128,23 +128,23 @@ channel.exchangeDeclare(
         null);
 ```
 
-RabbitMQ thường trả lỗi **`406 PRECONDITION_FAILED`** do khai báo thuộc tính không tương thích. **Channel bị đóng**; các thao tác tiếp theo trên channel cũ không còn hợp lệ. Không tự động xóa exchange rồi tạo lại chỉ để ứng dụng khởi động thành công: như vậy có thể làm mất toàn bộ binding đang phục vụ các publisher khác.
+RabbitMQ typically returns **`406 PRECONDITION_FAILED`** due to incompatible attribute declaration. **The channel is closed**; subsequent operations on the old channel are no longer valid. Never automatically delete and recreate the exchange just to let an application start up: doing so can wipe out all bindings serving other publishers.
 
-Cách giải quyết là xác định **định nghĩa topology chuẩn**, sửa cấu hình service sai hoặc tiến hành thay đổi có migration rõ ràng. Nếu cần đổi type/routing contract, cân nhắc tạo **exchange tên mới**, chuyển binding và publisher theo từng đợt trước khi dọn tài nguyên cũ.
+The solution is to determine the **canonical topology definition**, fix the misconfigured service, or perform a planned migration. If you need to change the type or routing contract, consider creating a **newly named exchange** and migrating bindings and publishers in phases before cleaning up old resources.
 
-## 4. Khai báo kiểu passive để kiểm tra exchange tồn tại
+## 4. Passive Declaration to Check Exchange Existence
 
-**Passive declare** là thao tác kiểm tra exchange có tồn tại hay không, **không tạo exchange mới** và không thay đổi thuộc tính. Với Java client:
+**Passive declare** checks whether an exchange exists **without creating a new exchange** and without modifying attributes. In the Java client:
 
 ```java
 channel.exchangeDeclarePassive("orders.events");
 ```
 
-Nếu exchange tồn tại và thao tác hợp lệ, phương thức trả về thành công. Nếu exchange không tồn tại, broker thường phản hồi **`404 NOT_FOUND` và đóng AMQP channel**. Connection có thể vẫn sống, nhưng channel đã bị đóng **không được tái sử dụng**.
+If the exchange exists and the operation is valid, the method returns normally. If the exchange does not exist, the broker typically responds with **`404 NOT_FOUND` and closes the AMQP channel**. The connection may remain alive, but the closed channel **must not be reused**.
 
-Vì vậy, **đừng dùng channel đang publish/consume để dò thử một exchange có thể không tồn tại**. Hãy tạo một channel ngắn hạn riêng cho phép kiểm tra và đóng nó sau khi hoàn tất.
+Therefore, **do not use a channel actively publishing/consuming to probe an exchange that might not exist**. Create a short-lived channel dedicated to probing and close it afterward.
 
-### Ví dụ kiểm tra tồn tại và phân biệt 404
+### Example Checking Existence and Distinguishing 404
 
 ```java
 import com.rabbitmq.client.AMQP;
@@ -165,7 +165,7 @@ public final class ExchangeProbe {
             if (isExchangeNotFound(exception)) {
                 return false;
             }
-            // Auth/permission, network, shutdown hay lỗi khác không phải "không tồn tại".
+            // Auth/permission, network, shutdown, or other errors are not "does not exist".
             throw exception;
         }
     }
@@ -182,110 +182,110 @@ public final class ExchangeProbe {
 }
 ```
 
-Ví dụ sử dụng cú pháp **Java 17+** và RabbitMQ Java client có các API tương ứng; khi thử trên một phiên bản client cụ thể, cần xác minh cách ngoại lệ được bọc và đóng channel. Không nên `catch (Exception)` rồi trả `false`, vì lỗi cấp quyền, mất connection hoặc timeout sẽ bị **ngụy trang thành exchange không tồn tại**.
+The example uses **Java 17+** syntax and corresponding RabbitMQ Java client APIs; when testing on a specific client version, verify how exceptions are wrapped and how channels close. Avoid catching `Exception` and returning `false`, because permission errors, connection losses, or timeouts would be **disguised as a non-existent exchange**.
 
-**Giới hạn của passive declare:** nó chứng minh exchange **có tên đó** tồn tại tại thời điểm kiểm tra, nhưng **không trả về type/durability/bindings hữu ích**. Nếu cần kiểm tra chính xác topology, kết hợp đọc Management API/UI hoặc active declare tương thích; thao tác passive không thay thế kiểm chứng hợp đồng routing.
+**Limitation of passive declare:** it proves an exchange **with that name** existed at the moment of the check, but **does not return useful type/durability/binding details**. If you need to verify exact topology, combine reading the Management API/UI or a compatible active declare; passive probing does not replace verifying the routing contract.
 
-## 5. Chọn cách kiểm tra tồn tại phù hợp
+## 5. Choosing the Right Existence Check Method
 
-| Nhu cầu | Cách phù hợp | Ưu điểm | Giới hạn |
+| Need | Suitable Method | Advantages | Limitations |
 | --- | --- | --- | --- |
-| Ứng dụng cần bảo đảm exchange đã được khai báo với cấu hình chuẩn | **Active declare** với type/flags/args chuẩn | Tạo khi chưa có, phát hiện bất tương thích | Cần quyền cấu hình; lỗi có thể đóng channel |
-| Chỉ muốn biết tên exchange có tồn tại | **Passive declare** trên channel riêng | Không thay đổi topology | Thiếu exchange → 404 và channel bị đóng |
-| SRE cần xem type, flags, arguments và message rates | **RabbitMQ Management UI/API** | Dễ đối chiếu nhiều thuộc tính | Cần Management Plugin và quyền truy cập |
-| Script kiểm kê topology trên broker | **`rabbitmqctl list_exchanges`** | Đọc exchange theo vhost | CLI vận hành có quyền trên node phù hợp |
-| Kiểm tra message có route đúng queue | Đọc **bindings**, publisher returns và queue/consumer metrics | Kiểm tra luồng thực tế | Exchange tồn tại riêng lẻ là chưa đủ |
+| Application needs to ensure exchange is declared with standard config | **Active declare** with standard type/flags/args | Creates if missing, detects incompatibilities | Needs configure permission; mismatch closes channel |
+| Only want to know if an exchange name exists | **Passive declare** on a separate channel | Does not modify topology | Missing exchange → 404 and channel closes |
+| SRE needs to view type, flags, arguments, and message rates | **RabbitMQ Management UI/API** | Easy to cross-check many properties | Requires Management Plugin and access rights |
+| Script inventorying topology on broker | **`rabbitmqctl list_exchanges`** | Lists exchanges per vhost | Ops CLI with permissions on the appropriate node |
+| Verify messages route to the right queue | Inspect **bindings**, publisher returns, and queue/consumer metrics | Checks actual flow | Exchange existence alone is insufficient |
 
-### Xem exchange bằng CLI
+### Viewing Exchanges via CLI
 
-Ví dụ cho vhost `/orders`:
+Example for vhost `/orders`:
 
 ```bash
 rabbitmqctl list_exchanges -p /orders name type durable auto_delete arguments
 ```
 
-Lệnh dùng để **đọc** định nghĩa exchange trong vhost; không thay đổi topology. CLI phải được chạy từ môi trường có quyền và kết nối đúng broker node. Tên các cột và khả năng hiển thị phụ thuộc phiên bản RabbitMQ đang triển khai.
+This command **reads** exchange definitions in the vhost; it does not alter topology. The CLI must run from an environment with permissions targeting the right broker node. Column names and display capabilities depend on the deployed RabbitMQ version.
 
-### Xem exchange bằng RabbitMQ Management HTTP API
+### Viewing Exchanges via RabbitMQ Management HTTP API
 
-Khi có Management Plugin, API cho phép đọc exchange theo vhost và tên:
+When the Management Plugin is enabled, the API reads an exchange by vhost and name:
 
 ```http
 GET /api/exchanges/%2Forders/orders.events
 ```
 
-Với mặc định vhost `/`, thành phần path phải được **URL-encode** thành `%2F`. Các vhost có dấu `/` như `/orders` cũng cần URL-encode theo quy tắc path. Nếu đang viết công cụ, hãy dùng encoder của HTTP client thay vì ghép chuỗi tùy tiện.
+For the default `/` vhost, the path segment must be **URL-encoded** as `%2F`. Vhosts containing `/` such as `/orders` also need URL encoding per path rules. When writing tooling, use your HTTP client's encoder rather than ad-hoc string concatenation.
 
-Phản hồi cho exchange có thể gồm `name`, `vhost`, `type`, `durable`, `auto_delete`, `internal`, `arguments` và một số metric khi được bật. **HTTP `404`** có thể cho biết tài nguyên không tồn tại trong ngữ cảnh truy vấn; kiểm tra cả URL, vhost, quyền và trạng thái Management API trước khi kết luận. **HTTP `401`/`403`** liên quan đến xác thực hoặc phân quyền, không phải bằng chứng exchange không tồn tại.
+The response for an exchange can include `name`, `vhost`, `type`, `durable`, `auto_delete`, `internal`, `arguments`, and some metrics when enabled. **HTTP `404`** may indicate the resource does not exist in the queried context; check the URL, vhost, permissions, and Management API status before concluding. **HTTP `401`/`403`** relate to authentication or authorization, not proof that the exchange doesn't exist.
 
-## 6. Xóa exchange: cần hiểu tác động trước khi gọi API
+## 6. Deleting an Exchange: Understand the Impact Before Calling the API
 
-Khi xóa exchange, broker loại bỏ **định nghĩa exchange và những binding liên quan**. Các **queue đích không tự bị xóa chỉ vì exchange bị xóa**, và message đã nằm trong queue không tự biến mất theo thao tác này. Tuy nhiên, publisher tiếp tục gửi đến **tên exchange vừa bị xóa** sẽ gặp lỗi; message mới sẽ không được định tuyến như trước.
+When deleting an exchange, the broker removes the **exchange definition and its associated bindings**. **Destination queues are not automatically deleted just because an exchange is deleted**, and messages already sitting in queues do not vanish from this action. However, publishers continuing to send to the **deleted exchange name** will fail; new messages will no longer be routed as before.
 
-Điều này có thể ảnh hưởng đến cả hệ thống dù exchange chưa có message tại thời điểm xóa:
+This can affect the entire system even if the exchange held no messages at deletion time:
 
-- Publisher phát sự kiện `order.paid` vào `orders.events` có thể gặp lỗi vì exchange không còn tồn tại.
-- Các consumer vẫn có thể lấy message **đã lưu trong queue** cho tới khi queue được xử lý hết, nhưng sẽ không còn nhận các message mới qua tuyến vừa bị xóa.
-- Binding của exchange bị loại bỏ. Tạo lại exchange **cùng tên** không bảo đảm các binding cũ tự trở lại, trừ khi có cơ chế khai báo lại topology đáng tin cậy.
-- Một ứng dụng hoặc bộ quản lý topology có thể **tạo lại** exchange sau khi xóa vì cấu hình khai báo tự động hoặc topology recovery.
+- Publishers emitting `order.paid` to `orders.events` will hit errors because the exchange no longer exists.
+- Consumers can still drain messages **already stored in queues** until empty, yet will no longer receive new messages via the deleted route.
+- Exchange bindings are removed. Recreating an exchange with the **same name** does not guarantee old bindings automatically return, unless a reliable topology redeclaration mechanism exists.
+- An application or topology manager might **recreate** the exchange after deletion due to auto-declaration config or topology recovery.
 
-### Xóa có điều kiện bằng `ifUnused`
+### Conditional Deletion with `ifUnused`
 
-Trong RabbitMQ Java client, có hai thao tác khác nhau:
+In the RabbitMQ Java client, there are two distinct calls:
 
 ```java
-// Chỉ xóa nếu exchange không còn được sử dụng bởi các binding.
+// Delete only if the exchange is no longer used by any bindings.
 channel.exchangeDelete("orders.events", true);
 
-// Xóa bất kể exchange còn bindings hay không.
+// Delete regardless of whether the exchange still has bindings.
 channel.exchangeDelete("orders.events");
 ```
 
-Tham số thứ hai trong overload đầu là **`ifUnused`**. Khi đặt `true` và exchange đang được dùng (ví dụ còn binding làm nguồn đến queue hoặc exchange khác), broker từ chối xóa theo điều kiện; thao tác có thể dẫn tới lỗi **channel-level**. Với API của client có phản hồi đồng bộ, khi xóa thành công broker trả `exchange.delete-ok`.
+The second parameter in the first overload is **`ifUnused`**. When set to `true` and the exchange is still in use (e.g., still acts as source for a binding to a queue or another exchange), the broker refuses the conditional delete; the operation can result in a **channel-level** error. With synchronous client APIs, a successful deletion returns `exchange.delete-ok`.
 
-**Ưu tiên `ifUnused=true` cho các bước dọn dẹp cần điều kiện an toàn.** Nhưng điều kiện này chỉ kiểm tra **tình trạng binding trong broker tại thời điểm thao tác**. Nó **không biết** có publisher nào đã cấu hình sẵn tên exchange nhưng tạm thời chưa gửi hoặc có kế hoạch gửi trong vài giờ tới. Exchange có thể chưa có binding nhưng vẫn là tài nguyên cần giữ theo thiết kế.
+**Prefer `ifUnused=true` for safe conditional cleanup steps.** However, this condition only checks **binding status inside the broker at the moment of the call**. It **does not know** whether a publisher is configured with that exchange name and happens to be idle or scheduled to send in a few hours. An exchange might have zero bindings yet still be an intentional design resource to keep.
 
-Không nhầm `ifUnused` của exchange với `ifEmpty` của queue: **exchange không giữ hàng đợi message**, nên không có điều kiện “xóa nếu exchange rỗng message” tương đương.
+Do not confuse an exchange's `ifUnused` with a queue's `ifEmpty`: **exchanges do not hold message queues**, so there is no equivalent "delete if exchange has no messages" condition.
 
-### Xóa qua Management HTTP API
+### Deleting via Management HTTP API
 
-HTTP Management API cung cấp phương thức:
+The HTTP Management API provides:
 
 ```http
 DELETE /api/exchanges/%2Forders/orders.events?if-unused=true
 ```
 
-Theo tài liệu HTTP API của RabbitMQ, tham số `if-unused=true` khiến yêu cầu **không thực hiện xóa** nếu exchange còn binding với queue hoặc là nguồn của binding đến exchange khác. **Không nên suy ra rằng phản hồi HTTP thành công luôn có nghĩa exchange đã biến mất** khi dùng điều kiện này; hãy GET kiểm tra lại sau yêu cầu. Cách API HTTP mô tả kết quả khi `if-unused` không thỏa có thể khác cách **AMQP exchange.delete** báo lỗi qua channel.
+According to the RabbitMQ HTTP API documentation, `if-unused=true` prevents the request from **performing the deletion** if the exchange still has bindings to queues or is the source of bindings to other exchanges. **Do not assume a successful HTTP response always means the exchange is gone** when using this parameter; follow up with a GET check afterward. How the HTTP API reports an unsatisfied `if-unused` check can differ from how **AMQP `exchange.delete`** reports errors over a channel.
 
-Không tự động đổi thành `if-unused=false` khi phát hiện exchange còn binding. Đó là tín hiệu cần kiểm kê và làm rõ ai đang sử dụng tài nguyên.
+Do not automatically switch to `if-unused=false` upon discovering the exchange still has bindings. That is a signal to audit and clarify who is using the resource.
 
-### Default exchange và exchange dựng sẵn
+### Default Exchange and Built-in Exchanges
 
-**Không xóa/redeclare default exchange có tên rỗng `""`**; RabbitMQ tạo và quản lý nó như một thành phần đặc biệt của vhost. Không viết script xóa hàng loạt những exchange dựng sẵn hoặc tên thuộc không gian `amq.`. Nếu cần dọn các exchange tự tạo của tổ chức, chỉ chọn danh sách đã có chủ sở hữu và được xác minh.
+**Do not delete/redeclare the empty-named default exchange `""`**; RabbitMQ creates and manages it as a special vhost component. Do not write scripts that bulk-delete built-in exchanges or names in the `amq.` namespace. When cleaning up organization-created exchanges, target only verified lists with clear ownership.
 
-## 7. Auto-delete exchange không giống xóa thủ công
+## 7. Auto-Delete Exchanges Are Not Manual Deletions
 
-Khi khai báo với `autoDelete=true`, RabbitMQ có thể tự xóa exchange **sau khi binding cuối cùng mà exchange là nguồn được gỡ**. Cơ chế này đòi hỏi **đã từng tồn tại ít nhất một binding**; một exchange được tạo với `autoDelete=true` nhưng chưa từng được bind sẽ không tự biến mất chỉ vì không có consumer.
+When declared with `autoDelete=true`, RabbitMQ can automatically delete an exchange **after the last binding for which the exchange is the source is removed**. This mechanism requires **at least one binding to have existed previously**; an exchange created with `autoDelete=true` that has never been bound does not disappear just because there are no consumers.
 
 ```mermaid
 flowchart TD
-    A["Declare autoDelete=true"] --> B{Đã từng có binding?}
-    B -->|Chưa| C[Exchange tồn tại; chưa kích hoạt điều kiện tự xóa]
-    B -->|Có| D[Binding còn tồn tại]
-    D --> E{Binding cuối cùng đã được gỡ?}
-    E -->|Chưa| D
-    E -->|Rồi| F[RabbitMQ tự xóa exchange]
+    A["Declare autoDelete=true"] --> B{Ever had a binding?}
+    B -->|No| C[Exchange remains; auto-delete condition not triggered]
+    B -->|Yes| D[Binding exists]
+    D --> E{Last binding removed?}
+    E -->|No| D
+    E -->|Yes| F[RabbitMQ auto-deletes exchange]
 ```
 
-Với binding **exchange-to-exchange**, cần phân biệt exchange đóng vai trò **source** (có đường ra) và **destination** (nhận định tuyến từ một exchange khác). Điều kiện auto-delete xét các binding mà exchange là **source**; việc một exchange chỉ là destination không làm nó tự được giữ lại vô hạn bằng cơ chế auto-delete.
+With **exchange-to-exchange** bindings, distinguish an exchange acting as **source** (outbound paths) versus **destination** (receiving routes from another exchange). The auto-delete condition checks bindings where the exchange is the **source**; merely being a destination does not keep it alive indefinitely under auto-delete.
 
-Không dùng `autoDelete` tùy tiện cho exchange làm bus sự kiện lâu dài: thay đổi topology, gỡ binding hoặc deploy theo nhiều đợt có thể làm exchange tự biến mất ngoài dự kiến. Với exchange nghiệp vụ dùng chung, cấu hình phổ biến là **durable=true, autoDelete=false**; exchange tạm thời mới nên có vòng đời riêng rõ ràng.
+Do not carelessly use `autoDelete` on exchanges serving as long-lived event buses: topology changes, unbinds, or rolling deployments can make the exchange vanish unexpectedly. For shared business exchanges, the common configuration is **`durable=true`, `autoDelete=false`**; only temporary exchanges should have an explicit auto-delete lifecycle.
 
-## 8. Quản lý exchange bằng Spring AMQP
+## 8. Managing Exchanges with Spring AMQP
 
-Trong Spring AMQP, một cách quản lý topology dễ bảo trì là khai báo **Spring beans** đại diện cho exchange, queue và binding; `RabbitAdmin` có thể sử dụng các khai báo đó khi ứng dụng kết nối tới broker.
+In Spring AMQP, a maintainable way to manage topology is declaring **Spring beans** representing exchanges, queues, and bindings; `RabbitAdmin` can apply those declarations when the application connects to the broker.
 
-### 8.1. Khai báo exchange và binding bằng beans
+### 8.1. Declaring Exchanges and Bindings with Beans
 
 ```java
 import org.springframework.amqp.core.Binding;
@@ -317,13 +317,13 @@ public class OrderExchangeConfiguration {
 }
 ```
 
-Trong môi trường Spring Boot đã bật cấu hình Spring AMQP, `RabbitAdmin` có thể được tạo tự động tùy phiên bản và điều kiện auto-configuration. Khi quản lý nhiều `ConnectionFactory` hoặc nhiều broker, cần xác định **admin nào khai báo vào vhost/cluster nào** và tránh để nhiều admin vô tình dùng các khai báo không tương thích.
+In a Spring Boot environment with Spring AMQP configuration enabled, `RabbitAdmin` can be auto-created depending on version and auto-configuration conditions. When managing multiple `ConnectionFactory` instances or multiple brokers, identify **which admin declares onto which vhost/cluster** and avoid multiple admins accidentally applying incompatible declarations.
 
-**Điểm cần nhớ:** Spring bean mô tả topology mong muốn, còn exchange thật tồn tại trên broker. Chỉ có bean trong application context **chưa đủ kết luận broker đã khai báo thành công**. Cần quan sát lỗi startup, quyền configure, `RabbitAdmin` và topology thực tế.
+**Point to remember:** Spring beans describe the desired topology, whereas the actual exchange lives on the broker. Merely having beans in the application context **is not enough to conclude the broker declared them successfully**. Check startup errors, `configure` permissions, `RabbitAdmin`, and actual broker topology.
 
-### 8.2. Khai báo và xóa tường minh với `AmqpAdmin`
+### 8.2. Explicit Declaration and Deletion with `AmqpAdmin`
 
-Ví dụ một thành phần quản trị được gọi trong một quy trình bootstrap/maintenance phù hợp:
+Example of an administration component invoked in an appropriate bootstrap/maintenance workflow:
 
 ```java
 import org.springframework.amqp.core.AmqpAdmin;
@@ -341,163 +341,163 @@ public class ExchangeTopologyService {
     }
 
     public void deleteRetiredExchange() {
-        // Chỉ gọi sau khi đã kiểm kê và xác nhận migration.
+        // Call only after inventorying and confirming migration.
         admin.deleteExchange("orders.events.legacy");
     }
 }
 ```
 
-`AmqpAdmin.deleteExchange(name)` có thể xóa exchange **không xét còn được sử dụng hay không** theo triển khai RabbitMQ. Vì thế, mã ví dụ là một bước quản trị có kiểm soát, **không đặt trong logic xử lý từng HTTP request/message**. Nếu yêu cầu xóa có điều kiện `ifUnused=true`, sử dụng RabbitMQ Java client hoặc Management HTTP API phù hợp và kiểm tra lại kết quả.
+`AmqpAdmin.deleteExchange(name)` can delete an exchange **regardless of whether it is still in use** per RabbitMQ implementation. Therefore, the example code belongs in a controlled administrative step, **never inside per-HTTP-request/message handling logic**. If conditional deletion `ifUnused=true` is required, use the RabbitMQ Java client or Management HTTP API appropriately and verify the result.
 
-### 8.3. Vòng đời khai báo tự động và rủi ro tái tạo exchange
+### 8.3. Auto-Declaration Lifecycle and Exchange Recreation Risk
 
-RabbitAdmin thường khai báo topology đã cấu hình khi mở connection nếu tính năng automatic declaration hoạt động. RabbitMQ Java client cũng hỗ trợ **topology recovery** sau một số lỗi kết nối. Vì vậy, exchange bị xóa thủ công có thể **được tạo lại** nếu service vẫn chạy cấu hình khai báo exchange đó.
+`RabbitAdmin` typically declares configured topology upon opening a connection if automatic declaration is active. The RabbitMQ Java client also supports **topology recovery** after certain connection errors. Thus, a manually deleted exchange can **be recreated** if services are still running with configuration declaring that exchange.
 
-Để ngừng dùng exchange một cách bền vững, cần loại bỏ hoặc cập nhật định nghĩa trong **nguồn quản lý topology** và rollout các service liên quan, rồi mới xóa tài nguyên broker. Không dựa vào lệnh xóa một lần trong Management UI để thực hiện migration lâu dài.
+To permanently retire an exchange, remove or update the definition in the **topology management source** and roll out affected services before deleting the broker resource. Do not rely on a one-off delete in the Management UI for lasting migrations.
 
-## 9. Quy trình thay đổi hoặc xóa exchange an toàn
+## 9. Safe Workflow for Changing or Deleting an Exchange
 
-Trong môi trường production, việc xóa exchange có thể gây gián đoạn định tuyến cho nhiều dịch vụ. Dưới đây là quy trình có thể kiểm tra trước khi thực hiện:
+In production, deleting an exchange can disrupt routing across many services. Here is a checklist to follow beforehand:
 
-1. **Xác định chủ sở hữu và phạm vi:** tên exchange chính xác, vhost, loại exchange, mọi publisher/consumer đang sử dụng và các cấu hình ở môi trường khác.
-2. **Kiểm kê bindings:** danh sách queue hoặc exchange đích, routing keys, arguments, dead-letter/alternate-exchange liên quan và các quy tắc bảo mật. Không suy ra chỉ bằng số queue hiện có.
-3. **Xem lưu lượng:** publish-in, publish-out, returned/unroutable message, queue depth, consumer ack rate; xác định có publisher chạy theo lịch không.
-4. **Chuẩn bị thay thế:** nếu đổi tên hoặc type, tạo exchange mới và bindings chuẩn, cấu hình publisher mới, bảo đảm consumer có đường nhận message.
-5. **Chuyển đổi theo giai đoạn:** kiểm tra publisher confirms và mandatory returns, quan sát backlog, tỷ lệ xử lý thành công; tính đến khoảng thời gian publisher cũ còn chạy.
-6. **Dừng tham chiếu tới exchange cũ:** cập nhật cấu hình các ứng dụng, Spring bean/RabbitAdmin và các automation dùng topology cũ.
-7. **Gỡ binding đã được duyệt**, kiểm tra exchange không còn được sử dụng, sau đó xóa có `ifUnused=true`; xác minh bằng passive declare trên channel mới hoặc Management API.
-8. **Theo dõi sau triển khai:** các lỗi publish tới exchange không tồn tại, unroutable returns, DLQ, độ trễ consumer và metrics nghiệp vụ; giữ phương án phục hồi có kiểm soát.
+1. **Identify owner and scope:** exact exchange name, vhost, exchange type, all publishers/consumers using it, and configs across other environments.
+2. **Inventory bindings:** list of destination queues or exchanges, routing keys, arguments, related dead-letter/alternate exchanges, and security rules. Do not infer usage solely from current queue count.
+3. **Inspect traffic:** publish-in, publish-out, returned/unroutable messages, queue depth, consumer ack rate; check for scheduled batch publishers.
+4. **Prepare replacement:** if changing name or type, create the new exchange and standard bindings, configure new publishers, and ensure consumers have a path to receive messages.
+5. **Cut over in phases:** monitor publisher confirms and mandatory returns, observe backlogs and success rates; account for any window while old publishers still run.
+6. **Stop referencing the old exchange:** update application configs, Spring beans/`RabbitAdmin`, and any automation using the old topology.
+7. **Remove approved bindings**, verify the exchange is unused, then delete with `ifUnused=true`; verify via passive declare on a fresh channel or Management API.
+8. **Monitor post-deployment:** publish errors to non-existent exchanges, unroutable returns, DLQs, consumer latency, and business metrics; keep a controlled recovery plan.
 
-Một thay đổi topology cần được triển khai giống thay đổi **API contract**: có phiên bản, chủ sở hữu và kế hoạch tương thích. Nếu muốn đổi exchange `orders.events` từ topic thành fanout, **đừng redeclare cùng tên với type mới trong lúc service cũ còn hoạt động**; tạo tên mới, cấu hình bindings tương ứng và chuyển dần.
+A topology change should be rolled out like an **API contract** change: with versioning, owners, and a compatibility plan. To change `orders.events` from topic to fanout, **do not redeclare the same name with the new type while old services are running**; create a new name, configure bindings accordingly, and migrate gradually.
 
-### Trước và sau khi xóa
+### Before and After Deletion
 
 ```mermaid
 flowchart LR
-    subgraph Before["Trước migration"]
-      P1[Publisher cũ] --> X1["orders.events.v1 (topic)"]
-      X1 --> Q1[Queue billing]
+    subgraph Before["Before migration"]
+      P1[Old publisher] --> X1["orders.events.v1 (topic)"]
+      X1 --> Q1[Billing queue]
     end
-    subgraph After["Sau migration"]
-      P2[Publisher mới] --> X2["orders.events.v2 (fanout)"]
-      X2 --> Q2[Queue billing]
+    subgraph After["After migration"]
+      P2[New publisher] --> X2["orders.events.v2 (fanout)"]
+      X2 --> Q2[Billing queue]
     end
 ```
 
-Sơ đồ là minh họa về **hai giai đoạn khác nhau**, không ngụ ý một queue mới luôn cần được tạo. Khi migration dùng cùng queue hiện có, có thể tạm thời bind queue vào cả exchange cũ và mới; phải xử lý **message trùng** và thứ tự sự kiện nếu một publisher gửi tới cả hai đường. Không tự động double-publish mà không thiết kế idempotency.
+The diagram illustrates **two distinct phases**, and does not imply a new queue must always be created. When migrating using the same existing queue, you can temporarily bind the queue to both the old and new exchanges; **duplicate messages** and event ordering must be handled if a publisher sends to both paths. Never double-publish without designing idempotency.
 
-## 10. Những lỗi thường gặp và cách xử lý
+## 10. Common Errors and Troubleshooting
 
-| Triệu chứng | Nguyên nhân hay gặp | Cách xử lý |
+| Symptom | Common Cause | Resolution |
 | --- | --- | --- |
-| `404 NOT_FOUND` khi passive declare | Exchange chưa tồn tại hoặc sai tên/vhost | Kiểm tra vhost, topology; tạo channel mới sau khi channel kiểm tra bị đóng |
-| `406 PRECONDITION_FAILED` khi active declare | Exchange đã tồn tại với `type`, durability, autoDelete hoặc arguments không tương thích | So sánh định nghĩa chuẩn; không tự động xóa để khắc phục |
-| `ACCESS_REFUSED` khi declare/delete | User thiếu quyền phù hợp trong vhost | Kiểm tra RabbitMQ permissions và tài khoản ứng dụng/quản trị |
-| Exchange tồn tại nhưng message không tới queue | Thiếu binding, routing key sai, exchange type không đúng hoặc queue không sẵn sàng | Xem bindings, mandatory returns, queue và consumer metrics |
-| Publish tới exchange không tồn tại | Broker trả channel-level exception, không chỉ là `basic.return` | Tạo lại topology đúng chuẩn, mở channel mới và xử lý publish chưa rõ kết quả |
-| `exchangeDelete(name, true)` không xóa | Exchange vẫn còn binding | Kiểm kê nguồn dùng, gỡ binding đã được phê duyệt rồi thử lại |
-| Exchange tự biến mất | `autoDelete=true` và binding cuối đã được gỡ | Đổi chính sách vòng đời nếu cần exchange tồn tại lâu dài |
-| Xóa xong exchange xuất hiện lại | RabbitAdmin hoặc topology recovery khai báo lại | Sửa nguồn cấu hình/recovery trước khi xóa lần cuối |
-| Tạo lại exchange nhưng route vẫn sai | Bindings cũ đã bị gỡ khi xóa | Áp dụng lại topology đầy đủ; verify cả bindings |
-| Có confirm nhưng không có delivery | Message không được route hoặc consumer chưa xử lý | Phân biệt publisher confirm, `basic.return`, queue depth và consumer ack |
+| `404 NOT_FOUND` on passive declare | Exchange does not exist or wrong name/vhost | Check vhost, topology; open a new channel after the probe channel closes |
+| `406 PRECONDITION_FAILED` on active declare | Exchange already exists with incompatible `type`, durability, autoDelete, or arguments | Compare against canonical definition; do not auto-delete to work around it |
+| `ACCESS_REFUSED` on declare/delete | User lacks required permissions in vhost | Check RabbitMQ permissions and app/admin accounts |
+| Exchange exists but messages don't reach queue | Missing binding, wrong routing key, wrong exchange type, or queue not ready | Inspect bindings, mandatory returns, queues, and consumer metrics |
+| Publishing to a non-existent exchange | Broker returns a channel-level exception, not just `basic.return` | Recreate canonical topology, open a new channel, and handle uncertain publish states |
+| `exchangeDelete(name, true)` does not delete | Exchange still has bindings | Inventory users, remove approved bindings, and retry |
+| Exchange disappears on its own | `autoDelete=true` and last binding was removed | Change lifecycle policy if a long-lived exchange is needed |
+| Deleted exchange reappears | `RabbitAdmin` or topology recovery redeclared it | Fix config/recovery source before final deletion |
+| Recreated exchange still routes wrong | Old bindings were removed on deletion | Reapply full topology; verify bindings too |
+| Confirm received but no delivery | Message was unroutable or consumer hasn't processed yet | Distinguish publisher confirms, `basic.return`, queue depth, and consumer acks |
 
-### `basic.return` và publisher confirm giải quyết vấn đề khác nhau
+### `basic.return` and Publisher Confirms Solve Different Problems
 
-- **Publisher confirm**: broker xác nhận xử lý publish ở cấp giao thức và các queue đích tương ứng; **không có nghĩa consumer đã xử lý xong**.
-- **`basic.return` với `mandatory=true`**: cho publisher biết message **không được route tới queue** trong các trường hợp hỗ trợ, dù exchange tồn tại.
-- **Lỗi publish tới exchange không tồn tại**: lỗi ở cấp **channel**, khác với message **unroutable** do exchange hợp lệ nhưng không có binding khớp.
-- **Consumer ack**: xác nhận một delivery mà consumer đã xử lý theo hợp đồng của ứng dụng; không liên quan tới việc exchange được khai báo hoặc xóa.
+- **Publisher confirm**: broker confirms handling the publish at protocol level and for corresponding destination queues; **does not mean the consumer finished processing**.
+- **`basic.return` with `mandatory=true`**: tells the publisher the message **was not routed to any queue** in supported cases, even though the exchange exists.
+- **Error publishing to a non-existent exchange**: a **channel-level** error, unlike an **unroutable** message on a valid exchange with no matching binding.
+- **Consumer ack**: confirms a delivery that the consumer processed per the application contract; unrelated to whether an exchange is declared or deleted.
 
-Không dùng `exchangeDeclarePassive()` trên channel publisher chính để “đảm bảo an toàn trước từng message”: exchange có thể bị xóa sau khi kiểm tra (time-of-check/time-of-use), và nếu thiếu exchange, phép thử đóng channel đang dùng. Nên quản lý topology theo quy trình, theo dõi lỗi publish và có cơ chế khôi phục.
+Do not call `exchangeDeclarePassive()` on the main publisher channel to "verify safety before every message": the exchange could be deleted right after checking (time-of-check/time-of-use), and if missing, the probe closes the active channel. Manage topology systematically, monitor publish errors, and build recovery mechanisms.
 
-## 11. Quyền truy cập, độ tin cậy và vận hành cluster
+## 11. Access Control, Reliability, and Cluster Operations
 
-### Quản trị quyền trong vhost
+### Managing Permissions in a Vhost
 
-Ứng dụng khai báo, binding và xóa exchange cần có **quyền phù hợp** theo mô hình RabbitMQ user/vhost/permissions. Nên dùng tài khoản có phạm vi tối thiểu:
+Applications that declare, bind, and delete exchanges need **appropriate permissions** under RabbitMQ's user/vhost/permissions model. Use least-privilege accounts:
 
-- **Ứng dụng publisher:** chỉ có quyền viết tới exchange cần thiết; không cần quyền xóa topology nếu topology được provision bởi quy trình riêng.
-- **Ứng dụng consumer:** được phép đọc queue tương ứng, không nhất thiết được phép xóa exchange.
-- **Bộ quản lý topology:** được cấp quyền configure cho những tên queue/exchange được quản lý và có kiểm soát quy trình thay đổi.
-- **Người vận hành:** dùng role/Management API theo chính sách bảo mật, lưu vết hoạt động chỉnh sửa.
+- **Publisher app:** only needs write permission on required exchanges; does not need topology deletion rights if topology is provisioned separately.
+- **Consumer app:** allowed to read corresponding queues, not necessarily allowed to delete exchanges.
+- **Topology manager:** granted `configure` permission for managed exchange/queue names with change-control procedures.
+- **Operators:** use roles/Management API per security policy, with audit trails for modifications.
 
-**Không dùng tài khoản quản trị rộng** cho mọi microservice chỉ để khởi tạo exchange thuận tiện. Với môi trường cần tách nhiệm vụ, triển khai topology bằng IaC hoặc một bootstrap job có quyền cấu hình, còn publisher/consumer chạy bằng tài khoản giới hạn hơn.
+**Do not use a broad admin account** for every microservice just to declare exchanges conveniently. Where separation of duties is needed, deploy topology via IaC or a bootstrap job with configure rights, while publishers/consumers run with tighter accounts.
 
-### Exchange durable khác với message durable
+### Durable Exchange Differs from Durable Message
 
-Để pipeline có độ tin cậy phù hợp, cần kết hợp:
+For a pipeline with proper reliability, combine:
 
-1. Exchange/queue được khai báo đúng topology và bền vững khi cần.
-2. Message có thuộc tính persistence theo mô hình sử dụng.
-3. Queue type được chọn theo yêu cầu, ví dụ quorum queue để sử dụng replication phù hợp.
-4. Publisher sử dụng confirms; xử lý trường hợp message **không định tuyến** bằng `mandatory`/returns khi cần.
-5. Consumer ack sau khi xử lý và có idempotency, retry giới hạn, dead-letter.
+1. Exchanges/queues declared with correct topology and durability when needed.
+2. Messages carrying persistence attributes matching the usage model.
+3. Queue type chosen per requirements, e.g., quorum queues for appropriate replication.
+4. Publishers using confirms; handling **unroutable** messages with `mandatory`/returns when needed.
+5. Consumers acking after processing, with idempotency, bounded retries, and dead-lettering.
 
-Việc exchange tồn tại hoặc có `durable=true` **không thay thế** bất kỳ bước nào trong chuỗi trên. Khi làm việc với cluster, exchange topology là metadata được cluster quản lý, còn việc queue leader hoặc quorum có sẵn sàng hay không cần quan sát riêng.
+An exchange existing or having `durable=true` **does not replace** any step above. In a cluster, exchange topology is cluster-managed metadata, whereas whether a queue leader or quorum is available must be monitored separately.
 
-### Không lạm dụng thao tác `NoWait`
+### Do Not Overuse `NoWait` Operations
 
-RabbitMQ Java client có phiên bản khai báo/xóa **no-wait** cho phép gửi lệnh mà không chờ phản hồi từ broker. Những thao tác này có thể phù hợp với trường hợp tạo/xóa topology tần suất cao có thiết kế riêng, nhưng **khó biết thao tác thành công tức thì hay không**. Khi viết script quản trị, bài thực hành hoặc bootstrap cần kiểm soát, nên ưu tiên `exchangeDeclare`, `exchangeDeclarePassive` và `exchangeDelete` **có phản hồi**.
+The RabbitMQ Java client has **no-wait** variants of declare/delete that send commands without waiting for a broker response. These can fit high-frequency topology creation/deletion in specialized designs, but make it **hard to know immediately whether an operation succeeded**. When writing admin scripts, lab exercises, or controlled bootstraps, prefer `exchangeDeclare`, `exchangeDeclarePassive`, and `exchangeDelete` **with broker responses**.
 
-## 12. Bài thực hành có kiểm soát
+## 12. Controlled Hands-On Lab
 
-Thực hiện trên RabbitMQ **development/test** với user có quyền và một vhost dành riêng; không thử xóa exchange nghiệp vụ production. Mỗi bước cần ghi lại tên exchange, thuộc tính, kết quả lệnh và trạng thái channel.
+Run on a **development/test** RabbitMQ instance with an authorized user and a dedicated vhost; never test deleting production business exchanges. Record the exchange name, properties, command results, and channel state at every step.
 
-### Thực hành A: Khai báo và kiểm tra tồn tại
+### Exercise A: Declaring and Checking Existence
 
-1. Mở connection đến vhost test và tạo channel thứ nhất.
-2. Gọi `exchangeDeclare("lab.orders", BuiltinExchangeType.TOPIC, true, false, null)` hai lần với **cùng thông số**; ghi nhận cả hai lần thành công.
-3. Dùng **channel thứ hai** gọi `exchangeDeclarePassive("lab.orders")`; xác minh thành công.
-4. Dùng **channel thứ ba** kiểm tra `lab.nonexistent`; quan sát lỗi `404` và xác nhận channel thứ ba không còn dùng được.
-5. Tạo channel mới rồi tiếp tục thao tác; xác minh connection ban đầu không bắt buộc phải đóng do lỗi 404 trên channel thử.
+1. Open a connection to the test vhost and create a first channel.
+2. Call `exchangeDeclare("lab.orders", BuiltinExchangeType.TOPIC, true, false, null)` twice with **identical parameters**; observe both succeed.
+3. Using a **second channel**, call `exchangeDeclarePassive("lab.orders")`; verify success.
+4. Using a **third channel**, probe `lab.nonexistent`; observe error `404` and confirm the third channel is no longer usable.
+5. Create a new channel and continue; verify the initial connection did not necessarily close due to the 404 error on the probe channel.
 
-**Tiêu chí đạt:** phân biệt rõ active và passive declaration, hiểu vì sao lỗi giao thức có thể chỉ đóng channel và không tự tạo exchange.
+**Acceptance criteria:** clearly distinguish active and passive declaration, and understand why protocol errors may close only the channel without auto-creating the exchange.
 
-### Thực hành B: Kiểm tra tính tương thích khai báo
+### Exercise B: Testing Declaration Compatibility
 
-Trên một **channel mới**, thử khai báo `lab.orders` thành `fanout` thay vì `topic`. Ghi nhận kết quả `406 PRECONDITION_FAILED` và channel bị đóng. Kiểm tra trong Management UI để thấy exchange `lab.orders` vẫn giữ **kiểu `topic` ban đầu**. Không xóa exchange nhằm che lỗi khai báo.
+On a **new channel**, try declaring `lab.orders` as `fanout` instead of `topic`. Record `406 PRECONDITION_FAILED` and channel closure. Check in Management UI that `lab.orders` still retains its **original `topic` type**. Do not delete the exchange to mask the declaration error.
 
-**Tiêu chí đạt:** giải thích được active declare là tạo **hoặc xác thực thuộc tính tương thích**, không phải API sửa type.
+**Acceptance criteria:** explain that active declare creates **or verifies compatible attributes**, rather than acting as a type-editing API.
 
-### Thực hành C: Xóa exchange còn binding
+### Exercise C: Deleting an Exchange That Still Has Bindings
 
-1. Tạo queue test `lab.orders.queue` và binding từ `lab.orders` với key `order.*`.
-2. Mở **channel cleanup riêng**, gọi `exchangeDelete("lab.orders", true)`; quan sát thao tác không được xóa khi còn binding và kiểm tra channel sau lỗi.
-3. Dùng channel mới gỡ binding **đã tạo trong bài tập**, ví dụ `queueUnbind("lab.orders.queue", "lab.orders", "order.*")`.
-4. Gọi `exchangeDelete("lab.orders", true)` trên channel hợp lệ và kiểm tra exchange không còn tồn tại.
-5. Kiểm tra queue `lab.orders.queue` **vẫn tồn tại** và hiểu rằng message cũ trong queue (nếu đã có) không tự bị xóa theo exchange.
+1. Create test queue `lab.orders.queue` and bind it from `lab.orders` with key `order.*`.
+2. Open a **separate cleanup channel**, call `exchangeDelete("lab.orders", true)`; observe it is not deleted while bindings exist and inspect channel state after error.
+3. On a new channel, remove the binding **created in the exercise**, e.g., `queueUnbind("lab.orders.queue", "lab.orders", "order.*")`.
+4. Call `exchangeDelete("lab.orders", true)` on a valid channel and verify the exchange no longer exists.
+5. Verify queue `lab.orders.queue` **still exists** and understand that existing messages in the queue (if any) are not automatically deleted with the exchange.
 
-**Tiêu chí đạt:** không nhầm thao tác xóa exchange với xóa queue; biết `ifUnused` giúp bảo vệ điều kiện tại broker nhưng không thay thế kiểm tra phụ thuộc ứng dụng.
+**Acceptance criteria:** do not confuse deleting an exchange with deleting a queue; know that `ifUnused` enforces a broker-level check but does not replace checking application dependencies.
 
-### Thực hành D: Exchange tồn tại nhưng không có binding khớp
+### Exercise D: Exchange Exists but Has No Matching Binding
 
-Tạo một exchange `lab.unroutable` kiểu direct, không tạo binding cho routing key `missing`. Bật `mandatory=true`, gửi một message và kiểm tra **returned message** cùng publisher confirm nếu đã bật. So sánh với publish tới tên exchange **không tồn tại**: trường hợp sau có thể gây lỗi channel thay vì một returned message bình thường.
+Create a direct exchange `lab.unroutable` with no binding for routing key `missing`. Enable `mandatory=true`, send a message, and inspect the **returned message** along with publisher confirm if enabled. Compare with publishing to a **non-existent** exchange name: the latter can trigger a channel error rather than a normal returned message.
 
-**Tiêu chí đạt:** biết rằng passive declare thành công không đảm bảo có đường đi đến queue hoặc consumer.
+**Acceptance criteria:** recognize that a successful passive declare does not guarantee a path to queues or consumers.
 
-## 13. Câu hỏi ôn tập
+## 13. Review Questions
 
-1. **Một exchange đã tồn tại, gọi active declare cùng tên/cùng type/cùng thuộc tính thì sao?** Vì sao đây là thao tác thường dùng khi ứng dụng startup?
-2. **Passive declare trên exchange không tồn tại tác động đến connection và channel như thế nào?** Vì sao phải chọn channel riêng để kiểm tra?
-3. **Exchange `orders.events` là topic, nhưng service khai báo thành direct.** Cách sửa an toàn là gì? Có nên tự động delete/redeclare không?
-4. **Một exchange có năm binding và năm queue đích.** Điều gì xảy ra với bindings, queues và message đang chờ nếu exchange bị xóa thành công?
-5. **Một exchange được khai báo auto-delete nhưng chưa từng có binding.** Nó có tự xóa vì không có người dùng không? Vì sao?
-6. **Một ứng dụng đã nhận publisher confirm nhưng consumer chưa thấy message.** Nên kiểm tra thêm điều gì bên cạnh sự tồn tại của exchange?
-7. **Vì sao `ifUnused=true` chưa đủ chứng minh xóa exchange là an toàn cho toàn bộ tổ chức?**
-8. **Tại sao exchange có thể xuất hiện lại sau khi vừa xóa trong Management UI?** Cần kiểm tra cơ chế nào ở client và Spring AMQP?
+1. **An exchange already exists; what happens when calling active declare with the same name/type/attributes?** Why is this common during application startup?
+2. **How does passive declare on a non-existent exchange affect the connection and channel?** Why must a separate channel be used to probe?
+3. **Exchange `orders.events` is topic, yet a service declares it as direct.** What is the safe fix? Should you auto-delete/redeclare?
+4. **An exchange has five bindings and five destination queues.** What happens to bindings, queues, and waiting messages if the exchange is deleted?
+5. **An exchange is declared auto-delete and has never had a binding.** Does it auto-delete because there are no users? Why?
+6. **An application receives a publisher confirm, yet consumers haven't seen the message.** What else should be checked besides exchange existence?
+7. **Why is `ifUnused=true` insufficient proof that deleting an exchange is safe organization-wide?**
+8. **Why might an exchange reappear right after being deleted in the Management UI?** Which mechanisms in the client and Spring AMQP should be checked?
 
-**Gợi ý trả lời:** (1) thành công nếu cấu hình tương thích; (2) lỗi `404` đóng channel, tạo channel mới; (3) thống nhất contract hoặc versioned exchange migration; (4) binding bị gỡ, queue/message đã lưu còn; (5) auto-delete cần đã từng có binding; (6) routing key, bindings, mandatory returns, queue và consumer ack; (7) broker không biết phụ thuộc ngoài hệ thống/batch publisher; (8) RabbitAdmin auto-declare/topology recovery.
+**Suggested answers:** (1) succeeds if config is compatible; (2) `404` closes the channel, open a new channel; (3) align contract or versioned exchange migration; (4) bindings are removed, queues/stored messages remain; (5) auto-delete requires having had at least one binding; (6) routing key, bindings, mandatory returns, queues, and consumer acks; (7) broker doesn't know external dependencies or batch publishers; (8) `RabbitAdmin` auto-declare / topology recovery.
 
-## 14. Ghi nhớ
+## 14. Key Takeaways
 
-**Active declare** tạo exchange nếu chưa có và xác nhận cấu hình tương thích nếu đã có. **Passive declare** chỉ kiểm tra sự tồn tại, nên dùng trên **channel riêng** vì thiếu exchange thường dẫn tới `404` và đóng channel. **Xóa exchange** gỡ định nghĩa cùng bindings nhưng không tự xóa queue hay message đã nằm trong queue; `ifUnused=true` giúp tránh xóa exchange đang có binding tại thời điểm thao tác.
+**Active declare** creates an exchange if missing and verifies compatible configuration if present. **Passive declare** only checks existence and should run on a **separate channel** because a missing exchange typically yields `404` and closes the channel. **Deleting an exchange** removes its definition and bindings without automatically deleting queues or messages already in queues; `ifUnused=true` helps prevent deleting an exchange that has bindings at the moment of the call.
 
-Để quản lý RabbitMQ an toàn, hãy xem exchange là **hợp đồng định tuyến được nhiều ứng dụng dùng chung**: quản lý tên/vhost/type/flags rõ ràng, kiểm kê bindings, hạn chế quyền cấu hình, theo dõi publisher returns/confirms và thay đổi topology bằng migration có kiểm chứng. Không coi một lần gọi API thành công là bằng chứng toàn bộ luồng gửi nhận nghiệp vụ đã hoàn tất.
+To manage RabbitMQ safely, treat exchanges as **shared routing contracts across applications**: manage names/vhost/types/flags explicitly, inventory bindings, restrict configure permissions, monitor publisher returns/confirms, and make topology changes via verified migrations. Never treat a single successful API call as proof that the entire business send-and-process flow has completed.
 
-### Tài liệu tham khảo
+### References
 
-- [RabbitMQ – Exchanges](https://www.rabbitmq.com/docs/exchanges): loại exchange, durability, auto-delete và tham số khai báo.
-- [RabbitMQ – Java Client API Guide](https://www.rabbitmq.com/client-libraries/java-api-guide): active/passive declare, channel exceptions và topology recovery.
-- [RabbitMQ – Java Client Channel API](https://rabbitmq.github.io/rabbitmq-java-client/api/current/com/rabbitmq/client/Channel.html): chữ ký `exchangeDeclarePassive`, `exchangeDelete` và các overload.
-- [RabbitMQ – Management HTTP API](https://www.rabbitmq.com/docs/http-api-reference): GET/PUT/DELETE exchange, `if-unused` và bindings API.
-- [Spring AMQP – Configuring the Broker](https://docs.spring.io/spring-amqp/reference/amqp/broker-configuration.html): `AmqpAdmin`, `RabbitAdmin`, khai báo topology bằng Spring beans.
+- [RabbitMQ – Exchanges](https://www.rabbitmq.com/docs/exchanges): exchange types, durability, auto-deletion, and declaration parameters.
+- [RabbitMQ – Java Client API Guide](https://www.rabbitmq.com/client-libraries/java-api-guide): active/passive declare, channel exceptions, and topology recovery.
+- [RabbitMQ – Java Client Channel API](https://rabbitmq.github.io/rabbitmq-java-client/api/current/com/rabbitmq/client/Channel.html): signatures for `exchangeDeclarePassive`, `exchangeDelete`, and overloads.
+- [RabbitMQ – Management HTTP API](https://www.rabbitmq.com/docs/http-api-reference): GET/PUT/DELETE exchange, `if-unused`, and bindings API.
+- [Spring AMQP – Configuring the Broker](https://docs.spring.io/spring-amqp/reference/amqp/broker-configuration.html): `AmqpAdmin`, `RabbitAdmin`, declaring topology with Spring beans.

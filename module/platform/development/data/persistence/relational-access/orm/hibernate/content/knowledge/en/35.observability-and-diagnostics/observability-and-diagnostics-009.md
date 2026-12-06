@@ -1,28 +1,28 @@
-# Chẩn đoán lỗi ánh xạ, ràng buộc, kiểu dữ liệu hoặc tham chiếu không tồn tại
+# Diagnosing Mapping, Constraint, Data Type, or Missing Reference Errors
 
-## 1. Bắt đầu từ triệu chứng và thời điểm lỗi xuất hiện
+## 1. Start from the Symptom and When the Error Occurs
 
-Khi Hibernate báo lỗi trong lúc đọc hoặc ghi dữ liệu, thông báo ngoài cùng thường chỉ nói rằng một thao tác persistence thất bại. Nguyên nhân thật có thể nằm ở mapping entity, schema database, kiểu JDBC, ràng buộc quan hệ, transaction hoặc dữ liệu đã có từ trước.
+When Hibernate throws an error during a read or write operation, the outermost message usually states only that a persistence operation failed. The actual cause may lie in entity mappings, database schema, JDBC types, relationship constraints, transactions, or pre-existing data.
 
-Ví dụ, một lệnh `save()` có thể chạy qua mà không thấy exception, nhưng đến lúc transaction flush/commit mới xuất hiện lỗi `constraint violation`. Một association có thể được gán ID mà không kiểm tra bản ghi đích tồn tại; lỗi chỉ xuất hiện khi Hibernate cần khởi tạo proxy. Một entity có annotation `@Entity` vẫn có thể không được quản lý bởi `EntityManagerFactory` mà repository đang sử dụng.
+For instance, `save()` may run with no apparent exception until transaction flush/commit surfaces a `constraint violation`. An association might be assigned an ID without verifying the target record exists, failing only when Hibernate initializes the proxy. Even an entity annotated with `@Entity` might not be managed by the `EntityManagerFactory` backing a repository.
 
-Trước khi sửa, hãy xác định **lỗi xảy ra ở giai đoạn nào**:
+Before changing anything, identify **which stage threw the error**:
 
-| Giai đoạn | Triệu chứng thường gặp | Khu vực cần xem |
+| Stage | Common symptoms | Areas to inspect |
 |---|---|---|
-| Application startup | `Not a managed type`, lỗi mapping, không tạo được EntityManagerFactory | Entity scanning, annotation, mapping metadata, dialect |
-| Tạo query | Không nhận ra entity/property, SQL grammar error | JPQL/HQL, tên property, table/column mapping |
-| Load entity | Không tìm thấy hàng, lỗi convert type, lazy proxy | ID, FK, schema, converter, association |
-| Persist/update | Transient reference, duplicate key, not-null, type mismatch | Cascade, identifier, constraints, JDBC type |
-| Flush/commit | Lỗi xuất hiện muộn, transaction rollback-only | SQL thực thi, constraint, optimistic locking |
-| Truy cập association | EntityNotFoundException, LazyInitializationException | FK stale, proxy, fetch plan, persistence context |
-| Concurrent writes | Optimistic lock, deadlock, lock timeout | @Version, transaction order, indexes, isolation |
+| Application startup | `Not a managed type`, mapping errors, failed `EntityManagerFactory` creation | Entity scanning, annotations, mapping metadata, dialect |
+| Query creation | Unrecognized entity/property, SQL grammar errors | JPQL/HQL, property names, table/column mappings |
+| Loading entities | Row not found, type conversion errors, lazy proxy failures | ID, FK, schema, converters, associations |
+| Persist/update | Transient references, duplicate keys, not-null, type mismatch | Cascades, identifiers, constraints, JDBC types |
+| Flush/commit | Delayed errors, rollback-only transactions | Executed SQL, constraints, optimistic locking |
+| Accessing associations | `EntityNotFoundException`, `LazyInitializationException` | Stale FKs, proxies, fetch plans, persistence context |
+| Concurrent writes | Optimistic locks, deadlocks, lock timeouts | `@Version`, transaction order, indexes, isolation |
 
-Đừng bắt đầu bằng cách đổi `ddl-auto` sang `update`, tắt constraint hoặc bắt exception rồi tiếp tục. Trước tiên cần tìm ra **câu SQL và điều kiện dữ liệu cụ thể** gây lỗi.
+Never start by changing `ddl-auto` to `update`, disabling constraints, or catching exceptions to carry on. First uncover the **exact SQL statement and data conditions** triggering the failure.
 
-## 2. Đọc exception chain, không chỉ dòng log đầu tiên
+## 2. Read the Exception Chain, Not Just the First Log Line
 
-Spring và Hibernate thường bọc exception từ tầng thấp lên tầng cao:
+Spring and Hibernate wrap low-level exceptions into higher-level ones:
 
 ```text
 Service method
@@ -44,14 +44,14 @@ JDBC SQLException
   +-- database message
 ```
 
-Một log có thể bắt đầu bằng:
+Logs might start with:
 
 ```text
 org.springframework.dao.DataIntegrityViolationException:
 could not execute statement
 ```
 
-Nhưng nguyên nhân có ích hơn có thể nằm sâu bên dưới:
+Yet the actionable cause sits deeper down:
 
 ```text
 Caused by: org.hibernate.exception.ConstraintViolationException:
@@ -61,48 +61,48 @@ Caused by: org.postgresql.util.PSQLException:
 ERROR: duplicate key value violates unique constraint
 ```
 
-Khi điều tra, ghi lại:
+When investigating, capture:
 
-- Toàn bộ exception chain và stack trace có liên quan.
-- Tên constraint/table/column nếu database cung cấp.
-- SQLState và vendor error code.
-- SQL statement đã thực thi, với các giá trị nhạy cảm được redaction.
-- Tenant, database/schema và transaction boundary liên quan.
-- Phiên bản Hibernate, JDBC driver và DBMS.
+- The full relevant exception chain and stack trace.
+- Constraint/table/column names reported by the database.
+- `SQLState` and vendor error code.
+- Executed SQL statement with sensitive values redacted.
+- Relevant tenant, database/schema, and transaction boundary.
+- Hibernate, JDBC driver, and DBMS versions.
 
-Thông báo `could not execute statement` tự nó chưa cho biết lỗi là unique constraint, FK, sai kiểu dữ liệu hay mất kết nối. Cần đi đến `SQLException` hoặc thông tin tương đương của provider.
+`could not execute statement` by itself does not tell you whether the failure was a unique constraint, FK, type mismatch, or lost connection. Follow the chain down to `SQLException` or equivalent provider diagnostics.
 
-## 3. Phân biệt các loại exception có tên gần giống nhau
+## 3. Distinguish Similarly Named Exception Classes
 
-Tên exception có thể gây nhầm:
+Exception names can be misleading:
 
-| Exception | Nguồn | Ý nghĩa |
+| Exception | Source | Meaning |
 |---|---|---|
-| `org.hibernate.exception.ConstraintViolationException` | Hibernate JDBC exception conversion | Database từ chối statement do constraint |
-| `jakarta.validation.ConstraintViolationException` | Jakarta Bean Validation | Object vi phạm validation constraint như @NotNull, @Size |
-| `jakarta.persistence.PersistenceException` | Jakarta Persistence | Lỗi persistence tổng quát |
-| `org.springframework.dao.DataIntegrityViolationException` | Spring DAO abstraction | Lỗi integrity được dịch từ persistence/JDBC |
-| `org.hibernate.StaleObjectStateException` | Hibernate | State/row count không còn như Hibernate kỳ vọng |
-| `jakarta.persistence.OptimisticLockException` | JPA | Optimistic lock thất bại |
-| `org.springframework.orm.ObjectOptimisticLockingFailureException` | Spring ORM | Spring translation cho optimistic locking failure |
+| `org.hibernate.exception.ConstraintViolationException` | Hibernate JDBC exception conversion | Database rejected statement due to a constraint |
+| `jakarta.validation.ConstraintViolationException` | Jakarta Bean Validation | Object failed validation constraints like `@NotNull`, `@Size` |
+| `jakarta.persistence.PersistenceException` | Jakarta Persistence | General persistence failure |
+| `org.springframework.dao.DataIntegrityViolationException` | Spring DAO abstraction | Integrity error translated from persistence/JDBC |
+| `org.hibernate.StaleObjectStateException` | Hibernate | State or affected row count no longer matches Hibernate expectations |
+| `jakarta.persistence.OptimisticLockException` | JPA | Optimistic lock failure |
+| `org.springframework.orm.ObjectOptimisticLockingFailureException` | Spring ORM | Spring translation for optimistic locking failure |
 
-Đặc biệt, `ConstraintViolationException` của Bean Validation và của Hibernate JDBC là **hai class khác nhau**. Hãy kiểm tra fully qualified class name/import trong log, không suy luận từ tên rút gọn.
+In particular, Bean Validation's `ConstraintViolationException` and Hibernate JDBC's `ConstraintViolationException` are **two completely different classes**. Check the fully qualified class name/import in logs rather than guessing from the short name.
 
-## 4. Dùng SQLState để phân nhóm lỗi JDBC
+## 4. Use `SQLState` to Classify JDBC Errors
 
-SQLState là mã phân loại lỗi theo chuẩn SQL/JDBC, dù chi tiết và vendor code vẫn phụ thuộc DBMS.
+`SQLState` is a standardized SQL/JDBC error classification code, though exact details and vendor codes depend on the DBMS.
 
-| SQLState class | Ý nghĩa khái quát | Ví dụ |
+| SQLState class | General meaning | Examples |
 |---|---|---|
-| `08` | Connection exception | Connection mất, lỗi thiết lập kết nối |
-| `22` | Data exception | Giá trị không phù hợp kiểu, vượt precision/length |
+| `08` | Connection exception | Lost connection, connection setup failure |
+| `22` | Data exception | Value incompatible with type, exceeded precision/length |
 | `23` | Integrity constraint violation | Unique, FK, NOT NULL, CHECK |
 | `40` | Transaction rollback | Deadlock, serialization failure |
-| `42` | Syntax/access rule | Sai SQL, table/column không tồn tại hoặc quyền truy cập |
+| `42` | Syntax/access rule | Invalid SQL, missing table/column, permission error |
 
-Ví dụ PostgreSQL thường dùng:
+Common PostgreSQL examples:
 
-| SQLState | Ý nghĩa thường gặp trên PostgreSQL |
+| SQLState | Common meaning in PostgreSQL |
 |---|---|
 | `23502` | Not-null violation |
 | `23503` | Foreign-key violation |
@@ -114,27 +114,27 @@ Ví dụ PostgreSQL thường dùng:
 | `40001` | Serialization failure |
 | `40P01` | Deadlock detected |
 
-Các mã cụ thể trong bảng này là **PostgreSQL-specific**; không dùng chúng như danh mục vendor-neutral. Với MySQL, SQL Server, Oracle hoặc DBMS khác, tra SQLState/vendor code của driver và tài liệu database tương ứng.
+These specific codes are **PostgreSQL-specific**; never treat them as vendor-neutral. For MySQL, SQL Server, Oracle, or other DBMSs, check the driver's `SQLState`/vendor codes and database documentation.
 
-## 5. Lỗi Not a managed type
+## 5. `Not a managed type` Error
 
-Triệu chứng:
+Symptom:
 
 ```text
 Not a managed type: class com.example.Product
 ```
 
-Spring Data JPA repository hoặc code gọi metamodel/EntityManager đang sử dụng một class không thuộc persistence unit hiện tại.
+A Spring Data JPA repository or metamodel/`EntityManager` call references a class absent from the current persistence unit.
 
-Kiểm tra theo thứ tự:
+Check in order:
 
-1. Class có annotation `jakarta.persistence.Entity` đúng namespace không?
-2. Package của entity có nằm trong vùng entity scanning không?
-3. Repository có đang gắn đúng `EntityManagerFactory` không?
-4. Nếu có nhiều persistence units, entity đã được đăng ký vào đúng factory chưa?
-5. Có vô tình import `javax.persistence.Entity` trong stack Jakarta không?
+1. Does the class carry `jakarta.persistence.Entity` from the right namespace?
+2. Is the entity's package within entity-scanning scope?
+3. Is the repository bound to the right `EntityManagerFactory`?
+4. With multiple persistence units, is the entity registered in the right factory?
+5. Was `javax.persistence.Entity` accidentally imported in a Jakarta stack?
 
-Ví dụ:
+Example:
 
 ```java
 import jakarta.persistence.Entity;
@@ -147,7 +147,7 @@ public class Product {
 }
 ```
 
-Nếu main class ở `com.example.app`, Boot convention thường quét các package con. Nếu entity nằm ở `com.example.shared.domain`, có thể cần:
+If the main application class sits in `com.example.app`, Boot conventions scan subpackages. If the entity resides in `com.example.shared.domain`, you may need:
 
 ```java
 @SpringBootApplication
@@ -158,13 +158,13 @@ Nếu main class ở `com.example.app`, Boot convention thường quét các pac
 public class Application {}
 ```
 
-Với multi-datasource, kiểm tra `@EnableJpaRepositories` có đúng `entityManagerFactoryRef` và `transactionManagerRef`. Thêm `@EntityScan` toàn cục không tự đảm bảo một entity được đăng ký vào mọi custom persistence unit.
+With multiple datasources, verify `@EnableJpaRepositories` points to the exact `entityManagerFactoryRef` and `transactionManagerRef`. Adding a global `@EntityScan` does not automatically register entities into every custom persistence unit.
 
-## 6. Lỗi Unknown entity hoặc Association targets an unknown entity
+## 6. `Unknown entity` or `Association targets an unknown entity`
 
-Những lỗi này thường có nghĩa Hibernate không có mapping metadata cho entity được yêu cầu hoặc entity đích của association.
+These errors generally mean Hibernate lacks mapping metadata for the requested entity or the target of an association.
 
-Ví dụ:
+Example:
 
 ```java
 @Entity
@@ -177,21 +177,21 @@ public class PurchaseOrder {
 }
 ```
 
-Nếu `Customer` không được đăng ký trong cùng persistence unit, Hibernate không thể xây dựng association mapping hợp lệ.
+If `Customer` is not registered in the same persistence unit, Hibernate cannot build a valid association mapping.
 
-Kiểm tra:
+Check:
 
-- `Customer` có phải entity thật hay chỉ là DTO/value object?
-- `Customer` có nằm trong entity packages của đúng EMF không?
-- `@ManyToOne` có trỏ tới class đúng không, hay import nhầm class trùng tên từ module khác?
-- Có nhiều persistence units nhưng hai entity ở hai factory khác nhau không?
-- Annotation `@Entity` có đúng namespace/provider không?
+- Is `Customer` a true entity rather than a DTO or value object?
+- Is `Customer` inside the entity packages of the right EMF?
+- Does `@ManyToOne` reference the right class, or was an identically named class imported from another module?
+- Are there multiple persistence units where the two entities live in separate factories?
+- Does `@Entity` use the correct namespace/provider?
 
-Một association JPA thông thường không thể tự động tham chiếu entity do một `EntityManagerFactory` độc lập quản lý. Nếu dữ liệu ở database khác, thường cần lưu external ID và kết hợp ở service/read model.
+A standard JPA association cannot automatically reference an entity managed by an independent `EntityManagerFactory`. Across separate databases, store an external ID and compose at the service/read-model layer.
 
-## 7. Lỗi entity không có identifier
+## 7. Entity Missing an Identifier
 
-Một JPA entity cần có identifier mapping:
+Every JPA entity requires an identifier mapping:
 
 ```java
 @Entity
@@ -201,9 +201,9 @@ public class Customer {
 }
 ```
 
-Nếu quên `@Id`/`@EmbeddedId`, hoặc annotation đặt nhầm trên getter/field so với access strategy, Hibernate có thể báo entity không có identifier hoặc không xây dựng được mapping.
+Omitting `@Id`/`@EmbeddedId`, or mixing field vs getter placement relative to the access strategy, causes Hibernate to reject the entity as lacking an identifier or fail mapping construction.
 
-Ví dụ với composite key:
+Composite key example:
 
 ```java
 @Embeddable
@@ -213,7 +213,7 @@ public class MembershipId implements Serializable {
 
     protected MembershipId() {}
 
-    // equals() và hashCode() dựa trên cả hai thành phần.
+    // equals() and hashCode() based on both components.
 }
 
 @Entity
@@ -223,17 +223,17 @@ public class Membership {
 }
 ```
 
-Composite key cần tuân thủ quy tắc JPA về kiểu ID, equality và mapping. Nếu `equals()`/`hashCode()` sai, collection, persistence context hoặc thao tác merge có thể có hành vi khó hiểu dù schema vẫn có primary key.
+Composite keys must satisfy JPA rules on ID types, equality, and mapping. Broken `equals()`/`hashCode()` causes confusing collection, persistence-context, or merge behavior even when the schema has a valid primary key.
 
-### 7.1. Field access và property access
+### 7.1. Field Access vs Property Access
 
-JPA xác định access strategy dựa trên vị trí annotation mapping như `@Id` hoặc cấu hình `@Access`. Nếu `@Id` đặt trên field, Hibernate thường đọc field; nếu đặt trên getter, Hibernate thường dùng property access. Trộn annotations trên field và getter không có chủ đích có thể khiến mapping không như mong muốn.
+JPA infers access strategy from where mapping annotations like `@Id` are placed, or via `@Access`. Placing `@Id` on a field tells Hibernate to read fields; placing it on a getter selects property access. Mixing annotations unintentionally across fields and getters produces broken mappings.
 
-Giữ annotations nhất quán, hoặc chỉ định `@Access(AccessType.FIELD)`/`PROPERTY` khi cần.
+Keep annotations consistent, or specify `@Access(AccessType.FIELD)`/`PROPERTY` explicitly when required.
 
-## 8. Lỗi duplicate column mapping
+## 8. Duplicate Column Mapping Errors
 
-Một lỗi mapping phổ biến xảy ra khi cùng một cột được ánh xạ writable qua hai thuộc tính:
+A common mapping error occurs when two writable properties map to the same column:
 
 ```java
 @Entity
@@ -250,9 +250,9 @@ public class PurchaseOrder {
 }
 ```
 
-Hibernate có thể báo column mapped more than once. Một cột đang được cả scalar property và association cùng ghi.
+Hibernate reports the column as mapped more than once. Both the scalar property and the association attempt to write to it.
 
-Nếu cần giữ cả ID scalar để đọc và association để điều hướng, chỉ một mapping nên writable:
+If you need both the scalar ID for reading and the association for navigation, keep only one writable:
 
 ```java
 @Column(name = "customer_id", insertable = false, updatable = false)
@@ -263,11 +263,11 @@ private Long customerId;
 private Customer customer;
 ```
 
-Hoặc thiết kế chỉ dùng association và lấy `customer.getId()` khi cần. Với derived/composite identifiers, xem `@MapsId` thay vì tạo hai mapping cạnh tranh.
+Alternatively, keep only the association and read `customer.getId()`. For derived/composite identifiers, use `@MapsId` rather than competing mappings.
 
-## 9. JPQL/HQL không tìm thấy entity hoặc property
+## 9. JPQL/HQL Cannot Resolve Entity or Property
 
-JPQL/HQL thường dùng **tên entity và thuộc tính Java**, không mặc định dùng tên bảng/cột vật lý.
+JPQL/HQL uses **Java entity and property names**, not physical table and column names by default.
 
 Entity:
 
@@ -283,7 +283,7 @@ public class PurchaseOrder {
 }
 ```
 
-Query đúng theo entity/property:
+Correct query by entity/property:
 
 ```hql
 select o
@@ -291,7 +291,7 @@ from PurchaseOrder o
 where o.status = :status
 ```
 
-Query sai nếu coi `purchase_orders` là entity name hoặc `order_status` là property:
+Broken query using physical names `purchase_orders` or `order_status`:
 
 ```hql
 select o
@@ -299,7 +299,7 @@ from purchase_orders o
 where o.order_status = :status
 ```
 
-Native SQL mới dùng tên table/column vật lý:
+Only native SQL uses physical table and column names:
 
 ```sql
 SELECT *
@@ -307,11 +307,11 @@ FROM purchase_orders
 WHERE order_status = ?;
 ```
 
-Khi gặp `Could not resolve attribute`, `UnknownPathException` hoặc lỗi tương tự, kiểm tra entity name, Java property, embedded path, inheritance mapping và query alias trước khi sửa schema.
+On `Could not resolve attribute`, `UnknownPathException`, or similar errors, inspect entity names, Java properties, embedded paths, inheritance mappings, and query aliases before touching the schema.
 
-## 10. Lỗi table/column không tồn tại
+## 10. Missing Table or Column Errors
 
-Các thông báo:
+Messages such as:
 
 ```text
 relation "purchase_orders" does not exist
@@ -319,40 +319,40 @@ column "order_status" does not exist
 invalid object name 'purchase_orders'
 ```
 
-có thể đến từ:
+can arise from:
 
-- Migration chưa chạy trên database/schema mà ứng dụng đang kết nối.
-- Hibernate dùng sai `DataSource` hoặc schema.
-- `@Table`/`@Column` không khớp DDL.
-- Physical naming strategy chuyển tên khác dự kiến.
-- Chữ hoa/chữ thường và quoted identifiers khác nhau.
-- PostgreSQL `search_path` hoặc default schema khác.
-- User database không có quyền nhìn thấy object.
+- Migrations not run on the database/schema the app connects to.
+- Hibernate pointing to the wrong `DataSource` or schema.
+- `@Table`/`@Column` out of sync with DDL.
+- Physical naming strategy transforming names differently than expected.
+- Case sensitivity and quoted identifier mismatches.
+- Differing PostgreSQL `search_path` or default schema.
+- Database user lacking privileges to see the object.
 
-Đừng chỉ nhìn tên JDBC URL. Hãy xác minh connection đang dùng đúng database, catalog và schema bằng chính user của ứng dụng.
+Do not inspect only the JDBC URL string. Verify the active connection's database, catalog, and schema using the application's actual database user.
 
-### 10.1. Naming strategy
+### 10.1. Naming Strategy
 
-Ví dụ Java:
+Java field:
 
 ```java
 private String orderStatus;
 ```
 
-có thể được chuyển thành `order_status` bởi physical naming strategy mặc định của cấu hình Spring Boot/Hibernate. Nếu DDL tạo `orderStatus`, SQL generated có thể không tìm thấy cột.
+may be converted to `order_status` by Spring Boot/Hibernate's default physical naming strategy. If DDL defined `orderStatus`, generated SQL will fail to find the column.
 
-Khi cần tên rõ ràng:
+When explicit naming is needed:
 
 ```java
 @Column(name = "order_status")
 private String orderStatus;
 ```
 
-Đừng đổi naming strategy toàn ứng dụng chỉ để sửa một cột mà chưa xem ảnh hưởng tới mọi entities và migrations.
+Never change the global naming strategy to fix one column without checking every entity and migration across the application.
 
-## 11. Kiểm tra schema thực tế bằng JDBC metadata
+## 11. Inspecting Actual Schema via JDBC Metadata
 
-Khi nghi ngờ table/column không khớp, có thể kiểm tra metadata qua JDBC trong môi trường debug:
+When suspecting table/column mismatches, inspect JDBC metadata in a debugging session:
 
 ```java
 try (Connection connection = dataSource.getConnection()) {
@@ -377,13 +377,13 @@ try (Connection connection = dataSource.getConnection()) {
 }
 ```
 
-Đây là ví dụ JDBC chẩn đoán; kết quả metadata phụ thuộc driver và schema naming. Không log connection URL chứa credentials hoặc các thông tin nhạy cảm.
+This is a diagnostic JDBC example; metadata output varies by driver and schema naming rules. Never log connection URLs containing credentials or sensitive data.
 
-Nếu dùng Hibernate schema validation, lỗi validate có thể phát hiện một số mismatch lúc startup. Nhưng validation không thay thế migration review và không bảo đảm mọi native query/constraint nghiệp vụ đều đúng.
+Hibernate schema validation catches some mismatches at startup, yet validation does not replace migration reviews or verify native queries and business constraints.
 
-## 12. Kiểu dữ liệu Java và kiểu cột SQL không tương thích
+## 12. Incompatible Java Types and SQL Column Types
 
-Ví dụ:
+Example:
 
 ```java
 @Column(name = "total_amount")
@@ -396,28 +396,28 @@ Schema:
 total_amount INTEGER
 ```
 
-Nếu nghiệp vụ cần tiền với phần thập phân, mapping/schema này không phù hợp. Khi ghi giá trị, DBMS có thể từ chối, làm tròn hoặc cắt theo quy tắc của nó.
+If business logic requires fractional currency values, this mapping/schema mismatches. On writes, the DBMS may reject, round, or truncate values according to its rules.
 
-Các cặp kiểu thường cần kiểm tra:
+Common pairs to audit:
 
-| Java | SQL thường gặp | Vấn đề cần để ý |
+| Java | Common SQL | Watch out for |
 |---|---|---|
-| `String` | VARCHAR, CHAR, TEXT | Độ dài, collation, Unicode |
-| `Long` | BIGINT | Range, identity/sequence |
-| `Integer` | INTEGER | Range overflow |
-| `BigDecimal` | DECIMAL/NUMERIC(p,s) | Precision và scale |
-| `Boolean` | BOOLEAN, BIT, NUMBER(1) | Biểu diễn theo DBMS/converter |
-| `UUID` | UUID, BINARY(16), CHAR(36) | JDBC type và representation |
-| `LocalDate` | DATE | Không có giờ/múi giờ |
-| `LocalDateTime` | TIMESTAMP | Semantics timezone phải rõ |
-| `Instant` | Timestamp type phù hợp | UTC/DB timezone/precision |
-| Enum | VARCHAR hoặc ordinal integer | Đổi tên/thứ tự enum |
+| `String` | `VARCHAR`, `CHAR`, `TEXT` | Length, collation, Unicode |
+| `Long` | `BIGINT` | Range, identity/sequence |
+| `Integer` | `INTEGER` | Range overflow |
+| `BigDecimal` | `DECIMAL`/`NUMERIC(p,s)` | Precision and scale |
+| `Boolean` | `BOOLEAN`, `BIT`, `NUMBER(1)` | DBMS/converter representation |
+| `UUID` | `UUID`, `BINARY(16)`, `CHAR(36)` | JDBC type and representation |
+| `LocalDate` | `DATE` | No time or timezone |
+| `LocalDateTime` | `TIMESTAMP` | Timezone semantics must be explicit |
+| `Instant` | Appropriate timestamp type | UTC/DB timezone/precision |
+| Enum | `VARCHAR` or ordinal integer | Renaming/reordering enum constants |
 
-Đừng chỉ sửa Java field type; cần kiểm tra migration, dữ liệu cũ và SQL generated.
+Do not fix only the Java field type; inspect migrations, existing rows, and generated SQL.
 
-## 13. Lỗi precision/scale và giá trị số
+## 13. Precision/Scale and Numeric Overflow Errors
 
-Ví dụ:
+Example:
 
 ```java
 @Column(precision = 12, scale = 2)
@@ -430,21 +430,21 @@ Schema:
 amount NUMERIC(12, 2)
 ```
 
-Với precision 12 và scale 2, số chữ số tổng cộng tối đa là 12, trong đó 2 chữ số phần thập phân. Một giá trị có phần nguyên quá lớn có thể bị từ chối.
+With precision 12 and scale 2, total digits max out at 12, with 2 fractional digits. Values with too many integer digits will be rejected.
 
-Khi gặp numeric overflow/truncation:
+On numeric overflow/truncation:
 
-1. Kiểm tra giá trị thực được bind.
-2. Kiểm tra precision/scale trong annotation và DDL.
-3. Kiểm tra calculation trung gian có vượt giới hạn không.
-4. Kiểm tra rounding policy nghiệp vụ.
-5. Migrate schema và validate dữ liệu cũ trước khi mở rộng precision.
+1. Check the actual bound value.
+2. Check precision/scale in both annotations and DDL.
+3. Check intermediate calculations for overflow.
+4. Check business rounding policies.
+5. Migrate schema and validate existing data before widening precision.
 
-Không tự động tăng precision vô hạn; database storage, index và business limits vẫn cần được cân nhắc.
+Never widen precision arbitrarily without evaluating DB storage, indexes, and business limits.
 
-## 14. Enum mapping bị lệch
+## 14. Drifted Enum Mappings
 
-Nếu không chỉ định rõ, enum có thể được lưu theo ordinal trong một số mapping conventions:
+Without explicit configuration, enums may default to ordinal storage in some mapping conventions:
 
 ```java
 enum OrderStatus {
@@ -452,9 +452,9 @@ enum OrderStatus {
 }
 ```
 
-Ordinal mapping có rủi ro: đổi thứ tự enum có thể khiến giá trị cũ được diễn giải thành trạng thái khác.
+Ordinal mapping is brittle: reordering enum constants silently reinterprets historical rows as different statuses.
 
-Thông thường nên dùng:
+Prefer:
 
 ```java
 @Enumerated(EnumType.STRING)
@@ -468,11 +468,11 @@ Schema:
 status VARCHAR(32) NOT NULL
 ```
 
-Nhưng STRING vẫn cần tương thích với enum values cũ. Nếu đổi `CONFIRMED` thành `APPROVED`, cần migration dữ liệu hoặc converter giữ backward compatibility. Đừng đổi tên enum rồi mong Hibernate tự suy ra giá trị lịch sử.
+Even `STRING` must stay compatible with existing DB values. Renaming `CONFIRMED` to `APPROVED` requires a data migration or backward-compatible converter. Never rename an enum constant expecting Hibernate to infer historical values.
 
-## 15. Converter và kiểu dữ liệu tùy biến
+## 15. Converters and Custom Data Types
 
-Một `AttributeConverter`:
+An `AttributeConverter`:
 
 ```java
 @Converter
@@ -507,19 +507,19 @@ Mapping:
 private Boolean enabled;
 ```
 
-Khi gặp lỗi convert:
+On conversion failures:
 
-- Xác định giá trị database thực tế.
-- Xác định domain type và relational type của converter.
-- Kiểm tra legacy values, NULL và giá trị ngoài miền.
-- Kiểm tra converter có bị áp dụng nhầm sang field không mong muốn.
-- Đảm bảo migration đổi representation đồng bộ với code.
+- Inspect the actual database value.
+- Check the converter's domain type and relational column type.
+- Check legacy values, NULLs, and out-of-domain strings.
+- Confirm the converter wasn't auto-applied (`autoApply=true`) to an unintended field.
+- Coordinate migrations if changing database representation.
 
-Không để converter âm thầm biến dữ liệu lỗi thành một default hợp lệ nếu việc đó che giấu corruption.
+Never let a converter silently coerce invalid data into a valid default if that hides data corruption.
 
-## 16. Lỗi JDBC type không xác định
+## 16. Unknown JDBC Type Errors
 
-Hibernate có thể báo lỗi dạng:
+Hibernate can fail with:
 
 ```text
 Could not determine recommended JdbcType for Java type ...
@@ -527,9 +527,9 @@ UnknownBasicJavaType ...
 Could not resolve JDBC type ...
 ```
 
-Nguyên nhân thường là một thuộc tính Java có kiểu mà Hibernate không biết cách map thành SQL type trong context hiện tại.
+This usually happens when a Java property lacks a portable default relational column mapping in the current context.
 
-Ví dụ:
+Example:
 
 ```java
 @Entity
@@ -541,73 +541,73 @@ public class ImportJob {
 }
 ```
 
-`Map<String,Object>` không tự động có một biểu diễn portable trong cột quan hệ thông thường. Có thể cần:
+`Map<String, Object>` has no automatic portable SQL column representation. Options include:
 
-- Một `@Embeddable`/entity model hóa rõ dữ liệu.
-- `AttributeConverter` sang JSON/text/binary representation phù hợp.
-- Hibernate-specific JSON type support đúng dialect/version.
-- Bảng con cho collection/value objects.
+- Modeling explicitly as an `@Embeddable` or child entity.
+- An `AttributeConverter` to JSON/text/binary.
+- Hibernate's dialect/version-specific JSON mapping support.
+- A child table for key/value pairs.
 
-Không đánh dấu mọi kiểu phức tạp thành `@Lob` để ép qua lỗi; đó có thể chỉ chuyển lỗi mapping thành dữ liệu khó truy vấn và khó migrate.
+Never slap `@Lob` onto complex types just to bypass startup errors; that turns a mapping issue into unqueryable, hard-to-migrate blobs.
 
-## 17. Date, time và timezone mismatch
+## 17. Date, Time, and Timezone Mismatches
 
-Các kiểu:
+Types:
 
-| Java type | Ý nghĩa |
+| Java type | Meaning |
 |---|---|
-| `LocalDate` | Ngày lịch, không có giờ |
-| `LocalTime` | Giờ trong ngày, không có ngày |
-| `LocalDateTime` | Ngày + giờ địa phương, không mang offset/zone |
-| `OffsetDateTime` | Ngày + giờ với UTC offset |
-| `Instant` | Một thời điểm trên timeline UTC |
+| `LocalDate` | Calendar date without time |
+| `LocalTime` | Time of day without date |
+| `LocalDateTime` | Local date + time with no offset/zone |
+| `OffsetDateTime` | Date + time with UTC offset |
+| `Instant` | Exact point on the UTC timeline |
 
-Lỗi thường gặp không chỉ là JDBC type mà còn là **semantics**: database lưu `timestamp without time zone` trong khi ứng dụng nghĩ đó là UTC instant.
+Common failures involve not just JDBC types, but **semantics**: storing `timestamp without time zone` in the DB while the application treats it as a UTC instant.
 
-Khi điều tra:
+When investigating:
 
-- Xem DDL thực tế: DATE, TIMESTAMP, TIMESTAMP WITH TIME ZONE hay kiểu vendor-specific.
-- Kiểm tra JDBC driver/version và Hibernate dialect.
-- Kiểm tra `hibernate.jdbc.time_zone` nếu cấu hình phù hợp.
-- Xác định timezone của DB/session/application.
-- Kiểm tra precision (milliseconds/microseconds).
-- Không chuyển LocalDateTime thành UTC bằng suy đoán khi không biết zone gốc.
+- Check real DDL: `DATE`, `TIMESTAMP`, `TIMESTAMP WITH TIME ZONE`, or vendor-specific types.
+- Check JDBC driver/version and Hibernate dialect.
+- Check `hibernate.jdbc.time_zone` if configured.
+- Verify DB, session, and application timezones.
+- Check fractional precision (milliseconds vs microseconds).
+- Never guess a timezone to convert `LocalDateTime` to UTC.
 
-Test với giờ gần nửa đêm, DST boundary (nếu zone áp dụng), và timestamp có precision khác nhau khi hệ thống cần độ chính xác cao.
+Test around midnight, DST transitions (where applicable), and varying sub-second precisions when temporal accuracy matters.
 
-## 18. Lỗi TransientPropertyValueException
+## 18. `TransientPropertyValueException`
 
-Ví dụ:
+Example:
 
 ```java
 PurchaseOrder order = new PurchaseOrder();
-Customer customer = new Customer(); // transient, chưa persist
+Customer customer = new Customer(); // transient, not persisted
 
 order.setCustomer(customer);
 entityManager.persist(order);
 ```
 
-Nếu association không có cascade persist và Customer chưa được lưu, Hibernate có thể báo:
+If the association has no cascade persist and `Customer` is unsaved, Hibernate throws:
 
 ```text
 TransientPropertyValueException:
 object references an unsaved transient instance
 ```
 
-Có hai ý định khác nhau:
+Two distinct intentions exist:
 
-**A. Customer là object mới và phải được tạo cùng Order.**
+**A. Customer is brand-new and must be created with Order.**
 
 ```java
 @ManyToOne(cascade = CascadeType.PERSIST)
 private Customer customer;
 ```
 
-hoặc persist Customer rõ ràng trước Order, nếu lifecycle cho phép.
+or explicitly persist `Customer` before `Order`, if lifecycle permits.
 
-**B. Customer đã tồn tại và Order chỉ cần tham chiếu.**
+**B. Customer already exists and Order merely references it.**
 
-Tải một managed instance:
+Load a managed instance:
 
 ```java
 Customer customer = entityManager.find(
@@ -620,22 +620,22 @@ if (customer == null) {
 order.setCustomer(customer);
 ```
 
-Không thêm `CascadeType.PERSIST` theo phản xạ cho mọi `@ManyToOne`; có thể khiến Hibernate cố tạo mới một đối tượng tham chiếu vốn phải tồn tại.
+Do not reflexively add `CascadeType.PERSIST` to every `@ManyToOne`; it can make Hibernate try inserting duplicate records for references that should already exist.
 
-## 19. Lỗi detached entity passed to persist
+## 19. `detached entity passed to persist` Error
 
-Một entity detached là object đã từng được quản lý nhưng hiện không còn thuộc persistence context hiện tại.
+A detached entity was once managed but no longer belongs to the current persistence context.
 
-Ví dụ:
+Example:
 
 ```java
 Customer detached = loadInAnotherTransaction();
-entityManager.persist(detached); // Sai ý định phổ biến.
+entityManager.persist(detached); // Common misuse.
 ```
 
-`persist()` dành cho instance mới. Nếu instance có identity đã tồn tại/detached, Hibernate có thể từ chối.
+`persist()` is for new instances. Passing an existing/detached identity causes Hibernate to reject it.
 
-Giải pháp thường là tải managed instance trong transaction hiện tại rồi áp dụng thay đổi:
+Usually, load the managed instance in the current transaction and apply changes:
 
 ```java
 Customer managed = entityManager.find(
@@ -648,35 +648,35 @@ if (managed == null) {
 managed.changeName(detached.getName());
 ```
 
-`merge()` có thể sao chép state từ detached object vào managed instance và trả về instance managed khác. Đừng bỏ qua giá trị trả về:
+`merge()` copies state from a detached object onto a managed instance and returns the managed reference. Never ignore its return value:
 
 ```java
 Customer managed = entityManager.merge(detached);
 ```
 
-Không dùng `merge()` như một cách “làm mọi object thành managed” mà không kiểm tra stale fields, association graph, authorization và optimistic version.
+Never treat `merge()` as a magic wand to "make everything managed" without checking stale fields, association graphs, authorization, and optimistic versions.
 
-## 20. Tham chiếu ID không tồn tại: getReference() và find()
+## 20. Referencing Non-Existent IDs: `getReference()` vs `find()`
 
-Hai API có semantics khác nhau:
+Two APIs with different semantics:
 
 ```java
 Customer found = entityManager.find(
     Customer.class, customerId);
 ```
 
-`find()` thường tải entity và trả `null` nếu không tìm thấy (trừ trường hợp entity đã có trong persistence context).
+`find()` loads the entity and returns `null` if missing (unless already in the persistence context).
 
 ```java
 Customer reference = entityManager.getReference(
     Customer.class, customerId);
 ```
 
-`getReference()` có thể trả một proxy/reference mà không truy vấn database ngay. Nếu row không tồn tại, lỗi có thể xuất hiện muộn khi proxy cần được khởi tạo hoặc khi database kiểm tra foreign key.
+`getReference()` may return an uninitialized proxy without hitting the database immediately. If the row does not exist, errors surface later when the proxy initializes or when the DB validates the foreign key.
 
-### 20.1. Khi nào dùng getReference?
+### 20.1. When to Use `getReference()`?
 
-Nếu ứng dụng đã xác thực ID và chỉ cần gắn association mà không cần đọc field:
+When the application already validated the ID and needs only to set an association without reading fields:
 
 ```java
 Customer customer = em.getReference(
@@ -684,34 +684,34 @@ Customer customer = em.getReference(
 order.setCustomer(customer);
 ```
 
-đây có thể là cách giảm một SELECT. Nhưng nếu cần thông báo domain rõ “Customer không tồn tại” ngay trong service, `find()` thường dễ kiểm soát hơn.
+this can save one SELECT. Yet if the service needs a clear domain error ("Customer not found") right away, `find()` is easier to reason about.
 
-Dù dùng `getReference()`, database FK vẫn là lớp bảo vệ cuối cùng khi insert/update. Không biến `getReference()` thành cơ chế validate tồn tại mà không kiểm tra behavior thực tế.
+Even with `getReference()`, database FKs remain the final safeguard on insert/update. Never treat `getReference()` as an existence validator without verifying actual behavior.
 
-## 21. Lỗi EntityNotFoundException hoặc ObjectNotFoundException
+## 21. `EntityNotFoundException` or `ObjectNotFoundException`
 
-Một proxy có thể đại diện cho identifier mà database không còn row tương ứng.
+A proxy can hold an identifier whose row no longer exists in the database.
 
-Nguyên nhân:
+Causes:
 
-- FK không được khai báo hoặc dữ liệu legacy bị orphan.
-- Row đích bị xóa vật lý bởi SQL ngoài Hibernate.
-- Database khác schema/tenant so với dự kiến.
-- Một import/job đã xóa target nhưng không cập nhật references.
-- `getReference()` được gọi với ID không tồn tại.
-- Cache/proxy giữ state cũ trong tình huống ngoài ORM.
+- Missing FK constraints or orphaned legacy data.
+- Target row physically deleted via SQL outside Hibernate.
+- Wrong schema or tenant database.
+- An import/job deleted the target without updating references.
+- `getReference()` called with a non-existent ID.
+- Caches/proxies holding stale state from external mutations.
 
-Ví dụ:
+Example:
 
 ```java
 PurchaseOrder order = em.find(PurchaseOrder.class, orderId);
 Customer customer = order.getCustomer();
 
-// Lỗi có thể chỉ xuất hiện khi:
+// Error may surface only here:
 String name = customer.getName();
 ```
 
-Kiểm tra bằng SQL trên đúng database/schema/user:
+Verify via SQL on the exact database/schema/user:
 
 ```sql
 SELECT id
@@ -719,42 +719,42 @@ FROM customers
 WHERE id = :customerId;
 ```
 
-Sau đó kiểm tra bảng tham chiếu và foreign key. Nếu target thực sự không tồn tại, quyết định sửa dữ liệu, tạo target hợp lệ hoặc xử lý domain exception; không chỉ catch exception rồi trả một object rỗng.
+Then inspect referencing tables and foreign keys. If the target truly disappeared, decide whether to repair data, create a valid target, or surface a domain error—never swallow the exception and return an empty object.
 
-## 22. Foreign-key violation khi ghi
+## 22. Foreign-Key Violation on Writes
 
-Một lỗi:
+An error:
 
 ```text
 insert or update on table "purchase_orders"
 violates foreign key constraint "fk_order_customer"
 ```
 
-thường nghĩa là giá trị FK không tham chiếu tới row đích hợp lệ trong database.
+normally means the FK value points to no valid target row in the database.
 
-Ví dụ:
+Example:
 
 ```sql
 INSERT INTO purchase_orders (id, customer_id)
 VALUES (10, 999999);
 ```
 
-nếu `customers.id=999999` không tồn tại thì DB từ chối.
+if `customers.id=999999` is absent, the DB rejects it.
 
-Kiểm tra:
+Check:
 
-1. Customer ID được lấy từ nguồn nào?
-2. Có đang tham chiếu nhầm tenant/database/schema không?
-3. Customer đã được persist/commit chưa?
-4. Transaction order và flush timing có đúng không?
-5. Association join columns có khớp FK thật không?
-6. FK có composite tenant columns nhưng mapping chỉ gửi một phần không?
+1. Where did the Customer ID originate?
+2. Is the request referencing the wrong tenant/database/schema?
+3. Was Customer persisted and committed?
+4. Are transaction ordering and flush timing right?
+5. Do association join columns match the real FK?
+6. Does a composite FK include tenant columns while the mapping sends only part of it?
 
-Không tắt foreign key để lệnh INSERT chạy qua. Constraint đang bảo vệ tính toàn vẹn quan hệ; hãy sửa dữ liệu hoặc luồng ghi.
+Never disable foreign keys just to let INSERTs pass. Constraints protect relational integrity; fix the data or write flow.
 
-## 23. FK và transaction ordering
+## 23. FKs and Transaction Ordering
 
-Ví dụ:
+Example:
 
 ```java
 @Transactional
@@ -768,36 +768,36 @@ public void createOrder(CreateCommand command) {
 }
 ```
 
-Hibernate có thể sắp xếp action queue theo dependency và mapping, nhưng không nên dựa vào thứ tự code như một cam kết SQL statement order cho mọi mapping. Nếu mapping không có cascade và dependency không được provider xử lý như mong đợi, flush có thể thất bại.
+Hibernate orders its action queue based on dependencies and mappings, yet you should not rely on Java statement order as a guaranteed SQL order across all mappings. Without proper cascades or dependency handling, flush can fail.
 
-Cách rõ ràng:
+Clearer code:
 
 ```java
 entityManager.persist(customer);
 entityManager.persist(order);
 ```
 
-hoặc cấu hình cascade phù hợp với aggregate lifecycle. Với dữ liệu đã tồn tại, lấy managed reference thay vì tạo một Customer object mới chỉ có ID.
+or configure cascades matching aggregate lifecycles. For pre-existing records, load a managed reference instead of instantiating a new Customer object with just an ID.
 
-Nếu cần kiểm soát ordering của nhiều writes, dùng mapping/cascade đúng và kiểm tra SQL/constraint bằng integration test.
+When write ordering matters, configure mappings/cascades cleanly and verify SQL/constraints with integration tests.
 
-## 24. Unique constraint violation
+## 24. Unique Constraint Violations
 
-Ví dụ:
+Example:
 
 ```text
 duplicate key value violates unique constraint "uq_customer_email"
 ```
 
-Có thể xảy ra khi:
+Occurs when:
 
-- Email đã tồn tại.
-- Hai requests đồng thời cùng đăng ký một email.
-- Code kiểm tra `existsByEmail()` rồi insert nhưng race xảy ra giữa check và insert.
-- Unique index bao gồm tenant scope khác với business rule.
-- Soft-deleted rows vẫn chiếm unique key.
+- Email already exists.
+- Two concurrent requests register the same email.
+- Code checks `existsByEmail()` then inserts, hitting a race between check and insert.
+- Unique index spans a tenant scope differing from business rules.
+- Soft-deleted rows still occupy the unique key.
 
-### 24.1. existsBy... không thay thế unique constraint
+### 24.1. `existsBy...` Does Not Replace a Unique Constraint
 
 ```java
 if (repository.existsByEmail(email)) {
@@ -806,28 +806,28 @@ if (repository.existsByEmail(email)) {
 repository.save(new Customer(email));
 ```
 
-Đoạn code cải thiện thông báo thân thiện nhưng không đảm bảo concurrency. Hai transactions có thể cùng thấy “chưa tồn tại” rồi cùng insert. Unique constraint của DB phải là lớp bảo vệ cuối.
+This produces friendlier errors in the common path yet gives zero concurrency safety. Two transactions can both see "not found" and both attempt to insert. The DB unique constraint remains the final line of defense.
 
-Bắt và translate đúng constraint violation thành domain error; đừng xóa constraint để tránh exception.
+Catch and translate constraint violations cleanly into domain errors; never drop the constraint to avoid exceptions.
 
-## 25. NOT NULL và CHECK constraint
+## 25. NOT NULL and CHECK Constraints
 
-Ví dụ not-null:
+Not-null example:
 
 ```text
 null value in column "order_number"
 violates not-null constraint
 ```
 
-Kiểm tra cả:
+Check:
 
-- Field Java có null không?
-- DTO mapping có bỏ sót property?
-- Constructor/builder có gán default?
-- `@Column(nullable=false)` có khớp DDL không?
-- Native SQL/batch writer có gửi NULL không?
+- Is the Java field null?
+- Did DTO mapping omit a property?
+- Did a constructor/builder set a default?
+- Does `@Column(nullable=false)` match DDL?
+- Did native SQL or a batch writer send NULL?
 
-Ví dụ check:
+Check constraint example:
 
 ```sql
 ALTER TABLE purchase_orders
@@ -835,9 +835,9 @@ ADD CONSTRAINT ck_order_total_nonnegative
 CHECK (total_amount >= 0);
 ```
 
-Nếu database báo CHECK violation, xem giá trị thực được bind và business invariant. Bean Validation như `@PositiveOrZero` có thể cải thiện lỗi sớm, nhưng DB constraint vẫn bảo vệ dữ liệu từ các writer khác.
+On CHECK violations, inspect the actual bound value and business invariant. Bean Validation like `@PositiveOrZero` gives earlier feedback, while the DB constraint still guards against external writers.
 
-## 26. Optimistic locking failure
+## 26. Optimistic Locking Failures
 
 Entity:
 
@@ -854,7 +854,7 @@ public class InventoryItem {
 }
 ```
 
-Hai transactions cùng đọc version 4:
+Two transactions both read version 4:
 
 ```text
 Transaction A: read version=4
@@ -868,21 +868,21 @@ B UPDATE ... WHERE id=7 AND version=4
   -> optimistic locking failure
 ```
 
-Đây không phải lỗi mapping FK hay sai JDBC type. Một transaction đang dùng state cũ.
+This is not an FK mapping bug or JDBC type error; one transaction held stale state.
 
-Hướng xử lý:
+Remediation:
 
-- Xác định business có cho phép retry không.
-- Tải state mới và áp dụng lại business operation nếu có thể.
-- Không retry một lệnh không idempotent mà không kiểm tra tác dụng phụ.
-- Kiểm tra native SQL/bulk updates có cập nhật version đúng không.
-- Xem transaction duration và concurrent writers.
+- Determine if business rules permit retries.
+- Reload fresh state and re-apply the business operation when safe.
+- Never retry non-idempotent commands without checking side effects.
+- Confirm native SQL/bulk updates increment `version` properly.
+- Inspect transaction durations and concurrent writers.
 
-Không xóa `@Version` chỉ để hết exception; làm vậy có thể biến lost update thành lỗi dữ liệu âm thầm.
+Never delete `@Version` just to stop exceptions; doing so turns optimistic failures into silent lost updates.
 
-## 27. Deadlock và lock timeout
+## 27. Deadlocks and Lock Timeouts
 
-Hai transactions có thể lấy locks theo thứ tự ngược:
+Two transactions acquire locks in opposite order:
 
 ```text
 Transaction A:
@@ -894,57 +894,57 @@ Transaction B:
   waits for Order #1
 
 Database detects deadlock
-  -> abort one transaction
+  -> aborts one transaction
 ```
 
-Deadlock thường là lỗi runtime/concurrency, không phải lỗi entity mapping. Kiểm tra:
+Deadlocks are runtime/concurrency issues, not entity mapping bugs. Check:
 
-- Database deadlock report/transaction graph.
-- SQL statements và thứ tự lock.
-- Indexes có khiến query khóa nhiều rows hơn cần thiết không.
-- Transaction có giữ lock khi gọi network/slow code không.
-- Isolation level và lock hints.
+- Database deadlock report / transaction wait graph.
+- SQL statements and lock acquisition order.
+- Whether missing indexes cause queries to lock more rows than needed.
+- Whether transactions hold locks across network calls or slow logic.
+- Isolation levels and lock hints.
 
-Retry transaction bị deadlock có thể hợp lý nếu thao tác idempotent và giới hạn số lần retry/backoff; không retry vô hạn hoặc nuốt lỗi.
+Retrying deadlocked transactions can be valid if operations are idempotent with bounded retries/backoff; never retry endlessly or swallow errors.
 
-## 28. Lỗi SQLGrammarException và cú pháp SQL
+## 28. `SQLGrammarException` and SQL Syntax
 
-Hibernate có thể bọc lỗi cú pháp/access rule trong `SQLGrammarException` dù SQL có thể đúng cú pháp ở một DBMS khác.
+Hibernate wraps syntax or access-rule errors in `SQLGrammarException`, even when the SQL might be valid on another DBMS.
 
-Nguyên nhân:
+Causes:
 
-- Hibernate dialect không đúng DBMS/version.
-- Table/column name sai.
-- Reserved keyword dùng làm identifier không quote đúng.
-- Native query viết theo cú pháp vendor khác.
-- Function/type/sequence không được hỗ trợ.
-- Schema/search path không đúng.
+- Hibernate dialect mismatched with DBMS/version.
+- Misspelled table/column name.
+- Unquoted reserved keyword used as an identifier.
+- Native query written in another vendor's SQL dialect.
+- Unsupported function, type, or sequence syntax.
+- Wrong schema or `search_path`.
 
-Lấy SQL generated đầy đủ, chạy thử trên cùng DBMS/user/schema, sau đó đọc vendor message. Không sửa bằng cách quote mọi identifier một cách tùy tiện vì có thể làm thay đổi case-sensitive semantics.
+Extract the full generated SQL, test it directly against the exact DBMS/user/schema, and inspect the vendor message. Never fix by quoting every identifier blindly, as that alters case-sensitivity semantics.
 
-## 29. Dialect và JDBC metadata
+## 29. Dialects and JDBC Metadata
 
-Hibernate cần biết đặc điểm DBMS để sinh SQL và chọn kiểu JDBC/DDL phù hợp. Trong nhiều cấu hình hiện đại, dialect có thể được xác định qua JDBC metadata.
+Hibernate needs DBMS characteristics to generate SQL and pick JDBC/DDL types. Modern setups detect the dialect automatically from JDBC metadata.
 
-Nếu gặp:
+If you encounter:
 
 ```text
 Unable to determine Dialect without JDBC metadata
 ```
 
-đừng vội thêm một dialect class để che lỗi. Kiểm tra:
+do not blindly hardcode a dialect class to hide the error. Check:
 
-1. JDBC URL có đúng không?
-2. Driver có trên runtime classpath không?
-3. Database có sẵn sàng và reachable không?
-4. Credentials/schema permissions có đúng không?
-5. Connection pool có mở được connection không?
+1. Is the JDBC URL correct?
+2. Is the driver on the runtime classpath?
+3. Is the database up and reachable?
+4. Are credentials and schema permissions valid?
+5. Could the connection pool open a connection?
 
-Chỉ cấu hình dialect tường minh khi có lý do và class phù hợp với Hibernate version. Không dùng dialect của một major version khác hoặc database khác.
+Specify an explicit dialect only when justified and matching your exact Hibernate version. Never use a dialect from another major version or another database engine.
 
-## 30. Lỗi column type khi dùng UUID, JSON hoặc ARRAY
+## 30. Column Type Errors with UUID, JSON, or ARRAY
 
-Một Java field phức tạp không luôn map tự nhiên thành một SQL type portable:
+Complex Java fields do not always map naturally to a portable SQL type:
 
 ```java
 @Entity
@@ -956,37 +956,37 @@ public class EventPayload {
 }
 ```
 
-Nếu muốn lưu JSON, cần chọn:
+To store JSON, pick deliberately:
 
-- Converter serialize JSON thành VARCHAR/TEXT/CLOB.
-- Hibernate JSON type mapping phù hợp dialect/version.
-- Một bảng con lưu key/value.
+- A converter serializing JSON into `VARCHAR`/`TEXT`/`CLOB`.
+- Hibernate JSON type mapping compatible with your dialect/version.
+- A child key/value table.
 
-Nếu muốn dùng DB-native JSON, kiểm tra DDL, JDBC driver, Hibernate type mapping và query operators. Không giả định `Map` sẽ tự biến thành JSON column.
+For DB-native JSON, verify DDL, JDBC driver, Hibernate type mapping, and query operators. Never assume `Map` turns into a JSON column automatically.
 
-Tương tự UUID: PostgreSQL có type `uuid`, một số DBMS dùng binary/char. Representation và parameter binding phải thống nhất giữa Java mapping, DDL, migrations và native SQL.
+Similarly for UUIDs: PostgreSQL has a native `uuid` type, whereas other DBMSs use binary or char. Keep representation and parameter binding consistent across Java mappings, DDL, migrations, and native SQL.
 
-## 31. Lỗi sai độ dài chuỗi hoặc encoding
+## 31. String Length or Encoding Errors
 
-Ví dụ:
+Example:
 
 ```text
 value too long for type character varying(50)
 ```
 
-Kiểm tra:
+Check:
 
-- Dữ liệu thực có vượt độ dài không?
-- Schema có cột cũ ngắn hơn mapping?
-- Unicode code points và độ dài byte có bị nhầm?
-- Có trimming/normalization policy?
-- API có giới hạn độ dài trước khi persistence không?
+- Does actual data exceed the limit?
+- Does an older schema column have a shorter limit than the mapping?
+- Are Unicode code points vs byte lengths being confused?
+- Is there a trimming/normalization policy?
+- Does the API validate length before persistence?
 
-`@Column(length=255)` là mapping/DDL metadata; nó không đảm bảo một schema production cũ đã được migrate lên 255.
+`@Column(length=255)` is mapping/DDL metadata; it does not guarantee an older production schema was migrated to 255.
 
-Không cắt chuỗi tự động nếu việc đó làm thay đổi email, identifier hoặc dữ liệu pháp lý.
+Never silently truncate strings if doing so corrupts emails, identifiers, or legal data.
 
-## 32. Phân biệt Bean Validation với database constraint
+## 32. Distinguishing Bean Validation from Database Constraints
 
 Entity:
 
@@ -1003,24 +1003,24 @@ public class Customer {
 }
 ```
 
-Hai lớp bảo vệ:
+Two protection layers:
 
-- Bean Validation có thể phát hiện dữ liệu không hợp lệ trước khi SQL được thực thi, tùy validation integration và lifecycle.
-- Database NOT NULL/VARCHAR(100) bảo vệ cả JDBC, SQL scripts và ứng dụng khác.
+- Bean Validation catches invalid objects before SQL executes, depending on validation integration and lifecycle.
+- Database `NOT NULL`/`VARCHAR(100)` protects against JDBC, SQL scripts, and external applications.
 
-Nếu validation exception xuất hiện trước SQL, xem object input và validator. Nếu DB exception xuất hiện lúc flush, kiểm tra DDL, actual value và writers ngoài ứng dụng.
+If validation throws before SQL runs, check input objects and validator wiring. If the DB throws at flush, check DDL, actual values, and external writers.
 
-Đừng chỉ dựa vào Bean Validation để bảo vệ constraint liên quan uniqueness hoặc concurrent writes; DB unique index vẫn cần thiết.
+Never rely solely on Bean Validation for uniqueness or concurrent write invariants; DB unique indexes remain mandatory.
 
-## 33. Flush khiến lỗi xuất hiện muộn
+## 33. Flush Delays Error Surfacing
 
-Hibernate thường trì hoãn SQL cho tới lúc flush. Những điểm có thể kích hoạt flush gồm:
+Hibernate defers SQL until flush. Flush triggers include:
 
-- Explicit `entityManager.flush()`/`session.flush()`.
+- Explicit `entityManager.flush()` / `session.flush()`.
 - Transaction commit.
-- Một số query theo flush mode cần đồng bộ pending changes.
+- Queries requiring pending-change synchronization under the active flush mode.
 
-Ví dụ:
+Example:
 
 ```java
 @Transactional
@@ -1028,107 +1028,107 @@ public void createCustomer(String email) {
     Customer customer = new Customer(email);
     entityManager.persist(customer);
 
-    // Không thấy lỗi tại persist() không có nghĩa
-    // INSERT đã thành công.
+    // No error at persist() does not mean
+    // the INSERT succeeded.
 
     entityManager.flush();
 }
 ```
 
-Nếu email vi phạm unique constraint, exception có thể chỉ xuất hiện ở `flush()` hoặc khi transaction commit.
+If `email` violates a unique constraint, the exception surfaces only at `flush()` or commit.
 
-### 33.1. Flush không phải commit
+### 33.1. Flush Is Not Commit
 
 ```text
 persist()
    |
    v
-Entity managed, SQL có thể đang pending
+Entity managed, SQL may be pending
    |
    v
 flush()
    |
    v
-SQL gửi tới DB trong transaction
+SQL sent to DB within transaction
    |
-   +-- rollback -> thay đổi chưa commit bị hoàn tác
+   +-- rollback -> uncommitted changes undone
    |
-   +-- commit -> thay đổi trở nên durable theo DB semantics
+   +-- commit -> changes durable per DB semantics
 ```
 
-Đừng ghi log “đã lưu thành công” ngay sau `persist()` nếu chưa biết transaction sẽ commit hay rollback.
+Never log "saved successfully" right after `persist()` before knowing whether the transaction commits or rolls back.
 
-## 34. Transaction rollback-only và lỗi thứ cấp
+## 34. Rollback-Only Transactions and Secondary Exceptions
 
-Một lỗi persistence có thể đánh dấu transaction rollback-only. Code sau đó catch exception và tiếp tục chạy, nhưng lúc commit Spring có thể báo:
+A persistence failure can mark the transaction rollback-only. If code catches the exception and proceeds, Spring throws at commit:
 
 ```text
 UnexpectedRollbackException:
 Transaction rolled back because it has been marked as rollback-only
 ```
 
-Exception này đôi khi là **hậu quả** của lỗi xảy ra trước đó, không phải root cause.
+This exception is often a **consequence** of an earlier failure, not the root cause.
 
-Hãy tìm exception đầu tiên trong transaction và xem:
+Find the first exception inside the transaction and verify:
 
-- Có repository call nào đã ném exception nhưng bị catch?
-- Transaction propagation có tham gia transaction cha?
-- Một inner method đã đánh dấu rollback-only?
-- Exception type có kích hoạt rollback rule?
-- Code có nuốt lỗi và trả kết quả thành công giả không?
+- Did a repository call throw an exception that got caught?
+- Did transaction propagation join an outer transaction?
+- Did an inner method mark rollback-only?
+- Did the exception type trigger rollback rules?
+- Did code swallow an error and return a fake success?
 
-Không bắt `DataAccessException` rồi bỏ qua chỉ để API trả HTTP 200. Transaction đã rollback thì response phải phản ánh trạng thái thất bại hoặc trạng thái nghiệp vụ có thể tiếp tục.
+Never catch `DataAccessException` and ignore it just to return HTTP 200. Once rolled back, the response must reflect failure or a valid recoverable state.
 
-## 35. SQL logging trong Hibernate
+## 35. SQL Logging in Hibernate
 
-Để xem SQL do Hibernate phát, cấu hình logger phù hợp với version. Với Hibernate 6.x, một cấu hình thường dùng:
+To inspect Hibernate-generated SQL, configure loggers matching your version. For Hibernate 6.x, a common setup is:
 
 ```properties
 logging.level.org.hibernate.SQL=DEBUG
 logging.level.org.hibernate.orm.jdbc.bind=TRACE
 ```
 
-Trong một số version, logger bind/extract khác nhau; Hibernate 5.x thường dùng category cũ như `org.hibernate.type.descriptor.sql.BasicBinder` cho bind parameters. Tra logging guide của đúng version.
+Bind/extract loggers differ across releases; Hibernate 5.x used legacy categories such as `org.hibernate.type.descriptor.sql.BasicBinder`. Consult the logging guide for your exact version.
 
-SQL logging giúp thấy:
+SQL logging reveals:
 
-- Statement thật sự được thực thi.
-- Cột/table names sau naming strategy.
-- Join và predicate.
-- Số lần query/N+1.
+- Exact executed statements.
+- Column/table names after naming strategy translation.
+- Joins and predicates.
+- Query counts / N+1.
 
-Bind logging có thể tiết lộ email, token, PII, thông tin tài chính và payload. Chỉ bật tạm ở môi trường phát triển/test với dữ liệu giả hoặc được redaction; không bật TRACE bind parameters rộng rãi trong production.
+Bind logging can expose emails, tokens, PII, financial data, and payloads. Enable only temporarily in dev/test with fake or redacted data; never enable bind TRACE broadly in production.
 
-## 36. Kiểm tra JDBC bind types và values
+## 36. Inspecting JDBC Bind Types and Values
 
-Một statement:
+A statement:
 
 ```sql
 INSERT INTO purchase_orders (id, total_amount, created_at)
 VALUES (?, ?, ?);
 ```
 
-có thể sai do:
+can fail because of:
 
-- Bind String vào cột numeric.
-- Bind timestamp với timezone semantics không đúng.
-- Gửi null nhưng Hibernate không có type metadata cần thiết.
-- Dùng UUID representation không khớp DB column.
-- Converter trả value không hợp lệ.
+- Binding a `String` into a numeric column.
+- Binding a timestamp with wrong timezone semantics.
+- Passing `null` without required Hibernate type metadata.
+- Using a UUID representation mismatched with the DB column.
+- A converter returning an invalid value.
 
-Khi debug, cần biết cả **giá trị đã redaction** và **JDBC type**. Chỉ nhìn SQL placeholders không đủ.
+When debugging, capture both **redacted values** and **JDBC types**. SQL placeholders alone are insufficient.
 
-Không copy nguyên dữ liệu nhạy cảm từ bind logs vào ticket/chat. Dùng giá trị giả giữ nguyên kiểu/độ dài/biên lỗi để tái hiện.
+Never paste real sensitive bind data into tickets or chats. Use fake values preserving types, lengths, and edge boundaries to reproduce.
 
-## 37. Thống kê Hibernate giúp tìm query bất thường
+## 37. Hibernate Statistics Help Spot Abnormal Queries
 
-Khi bật statistics:
+When statistics are enabled:
 
 ```properties
 spring.jpa.properties.hibernate.generate_statistics=true
 ```
 
-Có thể đọc một số counters:
+You can inspect counters:
 
 ```java
 SessionFactory sf =
@@ -1147,57 +1147,57 @@ long queryExecutions =
     statistics.getQueryExecutionCount();
 ```
 
-Statistics giúp xác định workload, query counts và entity/collection fetch behavior. Chúng không tự cung cấp root cause cho mọi constraint failure và thường là counters tích lũy ở phạm vi SessionFactory.
+Statistics reveal workload, query counts, and entity/collection fetch patterns. They do not pinpoint root causes of constraint failures and are normally cumulative at `SessionFactory` scope.
 
-Trong production, nếu lấy delta giữa hai thời điểm, hoạt động đồng thời của requests khác có thể nằm trong cùng delta. Hãy kết hợp tracing, datasource metrics và DB monitoring thay vì gán aggregate counter cho một request.
+In production, taking before/after deltas includes concurrent requests. Combine tracing, datasource metrics, and DB monitoring instead of attributing global counters to one request.
 
-## 38. Dùng schema validation để phát hiện mismatch sớm
+## 38. Use Schema Validation to Catch Mismatches Early
 
-Với schema do migration quản lý:
+With migration-managed schemas:
 
 ```properties
 spring.jpa.hibernate.ddl-auto=validate
 ```
 
-Hibernate có thể kiểm tra một phần sự tương thích giữa mapping và schema khi khởi tạo. Điều này giúp phát hiện thiếu bảng/cột hoặc một số kiểu không phù hợp trước khi traffic đến.
+Hibernate verifies partial compatibility between mappings and schema at startup, catching missing tables/columns or incompatible types before live traffic hits.
 
-Nhưng `validate`:
+Yet `validate`:
 
-- Không chứng minh mọi constraint nghiệp vụ đã tồn tại.
-- Không kiểm tra mọi native query.
-- Không thay migration review.
-- Không sửa schema.
-- Không đảm bảo hai databases trong multi-datasource đều được migrate đúng.
+- Does not prove every business constraint exists.
+- Does not validate native queries.
+- Does not replace migration reviews.
+- Does not repair schemas.
+- Does not prove secondary datasources in multi-datasource setups are migrated properly.
 
-Không chuyển sang `update` trên production để né validation failure. Hãy sửa migration/schema hoặc mapping có chủ đích.
+Never switch to `update` in production to bypass validation errors. Fix the migration/schema or mapping deliberately.
 
-## 39. Kiểm tra DB/schema mà ứng dụng thực sự đang dùng
+## 39. Verify Which DB/Schema the Application Actually Uses
 
-Một ứng dụng có nhiều profiles/DataSources có thể kết nối khác với bạn nghĩ.
+An application with multiple profiles/DataSources may connect somewhere unexpected.
 
-Ví dụ:
+Example:
 
 ```properties
 spring.datasource.url=jdbc:postgresql://db-prod:5432/orders
 spring.datasource.username=orders_app
 ```
 
-Nhưng test/local profile có thể override URL. Hãy xác minh runtime:
+A test/local profile might override the URL. Verify at runtime:
 
 - Active Spring profiles.
-- DataSource bean được inject vào EntityManagerFactory.
-- Database product/version và current schema.
+- `DataSource` bean injected into `EntityManagerFactory`.
+- Database product/version and current schema.
 - Database username/role.
-- Tenant routing key nếu có.
+- Tenant routing key, if applicable.
 - Migration version table.
 
-Không gửi password hoặc URL chứa secret vào logs. Có thể log database product, schema và một định danh môi trường đã được redaction.
+Never write passwords or secret-bearing URLs to logs. Log only database product, schema, and a redacted environment identifier.
 
-## 40. Dùng DB console để kiểm tra constraint và dữ liệu
+## 40. Use the DB Console to Inspect Constraints and Data
 
-Khi Hibernate báo unique/FK failure, hãy kiểm tra database trực tiếp trên đúng môi trường và schema.
+When Hibernate reports unique/FK failures, inspect the target environment and schema directly.
 
-Ví dụ PostgreSQL tìm constraints:
+PostgreSQL constraint lookup:
 
 ```sql
 SELECT
@@ -1208,7 +1208,7 @@ FROM pg_constraint
 WHERE conrelid = 'purchase_orders'::regclass;
 ```
 
-Kiểm tra duplicate:
+Check duplicates:
 
 ```sql
 SELECT email, COUNT(*)
@@ -1217,7 +1217,7 @@ GROUP BY email
 HAVING COUNT(*) > 1;
 ```
 
-Kiểm tra orphan references:
+Check orphan references:
 
 ```sql
 SELECT o.id, o.customer_id
@@ -1227,11 +1227,11 @@ WHERE o.customer_id IS NOT NULL
   AND c.id IS NULL;
 ```
 
-Các câu lệnh trên dành cho PostgreSQL hoặc SQL phổ biến tùy cú pháp. Trước khi chạy query điều tra trên production, kiểm tra chi phí scan và quyền truy cập; dùng read-only role khi phù hợp.
+These queries target PostgreSQL or standard SQL depending on syntax. Before running diagnostic queries in production, evaluate scan cost and permissions; use a read-only role where appropriate.
 
-## 41. getReference() có thể trì hoãn phát hiện dữ liệu thiếu
+## 41. `getReference()` Can Delay Missing-Data Detection
 
-Ví dụ:
+Example:
 
 ```java
 PurchaseOrder order = new PurchaseOrder();
@@ -1242,14 +1242,14 @@ order.setCustomer(customer);
 em.persist(order);
 ```
 
-Nếu ID không tồn tại:
+If the ID does not exist:
 
-- Proxy có thể chưa được khởi tạo khi được gán.
-- Hibernate có thể chỉ bind ID vào FK.
-- DB FK có thể phát hiện ở INSERT/flush.
-- Nếu không có FK, lỗi có thể xuất hiện muộn hơn khi dereference proxy.
+- The proxy may stay uninitialized when assigned.
+- Hibernate may bind only the ID into the FK column.
+- The DB FK may fail at INSERT/flush.
+- Without an FK, failure surfaces later when dereferencing the proxy.
 
-Nếu API cần lỗi domain rõ ràng ngay tại thời điểm xử lý:
+If the API must throw a clear domain error immediately:
 
 ```java
 Customer customer = em.find(
@@ -1261,80 +1261,80 @@ if (customer == null) {
 }
 ```
 
-Với nhiều request đồng thời, row vẫn có thể bị xóa sau lần `find()`. Database FK và transaction/isolation là lớp cuối cùng; kiểm tra tồn tại ở application không thay thế constraint.
+Under concurrency, the row could still be deleted right after `find()`. Database FKs and transaction isolation remain the final guard; application-level checks do not replace constraints.
 
-## 42. Composite foreign key và tenant mismatch
+## 42. Composite Foreign Keys and Tenant Mismatches
 
-Trong shared-schema multi-tenancy, một FK có thể phải bao gồm tenant ID:
+In shared-schema multi-tenancy, an FK may need to include tenant ID:
 
 ```sql
 FOREIGN KEY (tenant_id, customer_id)
 REFERENCES customers (tenant_id, id)
 ```
 
-Nếu Hibernate mapping chỉ khai báo `customer_id`, SQL có thể không cung cấp đủ khóa quan hệ hoặc model không phản ánh constraint thật.
+If the Hibernate mapping specifies only `customer_id`, SQL may omit part of the relational key or the model fails to reflect the real constraint.
 
-Kiểm tra:
+Check:
 
-- Primary/unique key của bảng đích.
-- `@JoinColumns` và tên cột chính xác.
-- Insertable/updatable flags.
-- `@EmbeddedId`/`@MapsId` nếu có composite identity.
-- Tenant context và SQL generated.
+- Target table primary/unique key.
+- `@JoinColumns` and exact column names.
+- `insertable`/`updatable` flags.
+- `@EmbeddedId`/`@MapsId` for composite identities.
+- Tenant context and generated SQL.
 
-Đừng sửa lỗi FK bằng cách chỉ tìm row có cùng customer_id mà bỏ qua tenant_id; như vậy có thể che một lỗi truy cập chéo tổ chức.
+Never work around an FK error by querying by `customer_id` without `tenant_id`; doing so can hide cross-tenant access bugs.
 
-## 43. Sai schema hoặc search_path
+## 43. Wrong Schema or `search_path`
 
-Một query có thể chạy trên máy dev nhưng thất bại trên môi trường khác vì schema resolution.
+A query works locally yet fails elsewhere due to schema resolution.
 
-PostgreSQL ví dụ:
+PostgreSQL example:
 
 ```sql
 SHOW search_path;
 SELECT current_database(), current_schema(), current_user;
 ```
 
-Nếu bảng ở schema `sales` nhưng connection tìm trong `public`, `purchase_orders` có thể không được tìm thấy hoặc có thể trỏ tới một bảng khác cùng tên.
+If tables live in `sales` while the connection searches `public`, `purchase_orders` may be missing or resolve to a different table of the same name.
 
-Giải pháp:
+Remediation:
 
-- Cấu hình default schema phù hợp khi cần.
-- Dùng `@Table(schema=...)` nếu schema là cố định.
-- Dùng tenant schema routing nếu schema thay đổi theo tenant.
-- Quản lý `search_path`/connection state trong pool.
-- Migration và application phải thống nhất schema.
+- Configure the appropriate default schema.
+- Use `@Table(schema=...)` when the schema is fixed.
+- Use tenant schema routing when schemas vary per tenant.
+- Manage `search_path`/connection state cleanly at the pool level.
+- Keep migrations and application schemas aligned.
 
-Không hard-code schema tenant Alpha vào entity mapping nếu Session phải chạy cho nhiều tenants.
+Never hardcode tenant Alpha's schema into entity mappings if the Session serves multiple tenants.
 
-## 44. Phân biệt lỗi mapping với lỗi dữ liệu legacy
+## 44. Separating Mapping Bugs from Legacy Data Issues
 
-Một mapping có thể đúng cho dữ liệu mới nhưng thất bại khi đọc hàng cũ:
+A mapping can be right for new data yet fail reading older rows:
 
-- Enum DB chứa giá trị đã bị xóa khỏi code.
-- Cột mới NOT NULL nhưng legacy rows chưa backfill.
-- Numeric cũ có precision vượt giới hạn mới.
-- Timestamp chứa giá trị bất hợp lệ hoặc timezone assumption khác.
-- FK legacy bị orphan.
-- JSON/text có payload không parse được.
+- DB enum holds a value removed from code.
+- New `NOT NULL` column has un-backfilled legacy rows.
+- Legacy numerics exceed new precision limits.
+- Timestamps hold invalid values or different timezone assumptions.
+- Legacy FKs are orphaned.
+- JSON/text columns hold unparseable payloads.
 
-Khi lỗi chỉ xảy ra với một số IDs, hãy lấy sample row đã redaction và so sánh với rows đọc thành công. Đừng mặc định mapping sai chỉ vì một dữ liệu cũ không hợp lệ.
+When errors hit only specific IDs, inspect a redacted sample row alongside healthy rows. Do not assume the mapping is wrong just because legacy data is dirty.
 
-Quy trình sửa thường là:
+Typical remediation flow:
 
-1. Xác định phạm vi rows bị ảnh hưởng.
-2. Xác định dữ liệu nào đúng theo business contract.
-3. Viết migration/backfill có thể kiểm tra và chạy lại an toàn.
-4. Cập nhật mapping/validation để ngăn lỗi mới.
-5. Kiểm tra dữ liệu sau migration.
+1. Scope affected rows.
+2. Determine valid data per business contracts.
+3. Author a verifiable, safely re-runnable migration/backfill.
+4. Update mappings/validation to block new bad rows.
+5. Verify data post-migration.
 
-Không tự sửa dữ liệu production trực tiếp bằng câu UPDATE không có backup/review.
+Never patch production data directly with ad-hoc UPDATEs lacking backups or reviews.
 
-## 45. Lỗi duplicate entity trong một Session
+## 45. Duplicate Entities Within One Session
 
-Hibernate có thể báo `NonUniqueObjectException` khi cùng một Session chứa hai Java instances khác nhau với cùng entity type/identifier.
+Hibernate throws `NonUniqueObjectException` when the same Session holds two distinct Java instances with the same entity type and identifier.
 
-Ví dụ:
+Example:
 
 ```java
 Customer a = new Customer();
@@ -1344,21 +1344,21 @@ Customer b = new Customer();
 b.setId(10L);
 
 session.update(a);
-session.update(b); // Conflict trong cùng Session.
+session.update(b); // Conflict inside the same Session.
 ```
 
-Persistence context cần một managed identity duy nhất cho cùng entity key. Hướng xử lý:
+A persistence context requires a single managed identity per entity key. Resolution:
 
-- Tải managed instance một lần và cập nhật nó.
-- Không tạo nhiều detached copies cùng ID rồi attach đồng thời.
-- Dùng `merge()` đúng semantics nếu thật sự cần merge detached state; sử dụng instance được trả về.
-- Clear/close Session ở boundary phù hợp, không dùng để che xung đột logic.
+- Load the managed instance once and mutate it.
+- Avoid creating multiple detached copies with the same ID and attaching both.
+- Use `merge()` properly if detached state must merge, keeping the returned instance.
+- Clear/close Sessions at clean boundaries rather than using them to paper over logic conflicts.
 
-Với multi-tenancy, kiểm tra tenant identity của Session và key. Không tự giả định hai instances cùng ID nhưng khác tenant có thể dùng chung Session.
+In multi-tenancy, check Session and key tenant identities. Never assume two instances with the same ID across tenants can share a Session.
 
-## 46. Lỗi LazyInitializationException
+## 46. `LazyInitializationException`
 
-Ví dụ:
+Example:
 
 ```java
 PurchaseOrder order;
@@ -1369,25 +1369,25 @@ try (Session session = sessionFactory.openSession()) {
 String customerName = order.getCustomer().getName();
 ```
 
-Association lazy cần Session để tải, nhưng Session đã đóng. Hibernate có thể báo:
+A lazy association needs an open Session to load, yet the Session closed. Hibernate throws:
 
 ```text
 LazyInitializationException:
 could not initialize proxy - no Session
 ```
 
-Giải pháp:
+Solutions:
 
-- Load dữ liệu cần thiết trong transaction bằng fetch join/entity graph.
-- Dùng DTO projection.
-- Chuyển entity thành DTO trước khi service transaction kết thúc.
-- Xác định rõ OSIV policy nếu ứng dụng web dùng.
+- Load required data inside the transaction via fetch join or `EntityGraph`.
+- Use DTO projections.
+- Convert entities to DTOs before the service transaction closes.
+- Define a clear OSIV policy if used in web layers.
 
-Không chuyển tất cả associations sang `FetchType.EAGER` để dập lỗi; điều đó có thể tạo query quá lớn hoặc N+1 ở nơi khác.
+Never switch all associations to `FetchType.EAGER` to suppress the error; that triggers oversized queries and N+1 elsewhere.
 
-## 47. NoResultException và NonUniqueResultException
+## 47. `NoResultException` and `NonUniqueResultException`
 
-Một query được mong đợi trả đúng một kết quả:
+A query expected to return one row:
 
 ```java
 Customer customer = em.createQuery("""
@@ -1399,26 +1399,26 @@ Customer customer = em.createQuery("""
     .getSingleResult();
 ```
 
-Hai tình huống:
+Two failure modes:
 
-- Không có row: có thể ném `NoResultException`.
-- Có nhiều hơn một row: có thể ném `NonUniqueResultException`.
+- Zero rows: throws `NoResultException`.
+- Multiple rows: throws `NonUniqueResultException`.
 
-Nếu nghiệp vụ yêu cầu email unique, hãy có database unique constraint. Nếu query vốn có thể trả nhiều rows, dùng `getResultList()` hoặc định nghĩa ordering/limit rõ thay vì mong `getSingleResult()` chọn ngẫu nhiên.
+If business rules require email uniqueness, enforce a DB unique constraint. If a query legitimately matches multiple rows, use `getResultList()` or deterministic ordering and limits instead of expecting `getSingleResult()` to pick arbitrarily.
 
-Spring Data method trả `Optional<T>` và derived query cũng có semantics riêng; kiểm tra method return type so với cardinality thực tế.
+Spring Data methods returning `Optional<T>` and derived queries carry their own semantics; check return types against actual cardinality.
 
-## 48. Dùng EXPLAIN để tách lỗi cú pháp khỏi lỗi query plan
+## 48. Using `EXPLAIN` to Separate Syntax Errors from Plan Issues
 
-Một query có thể chạy đúng nhưng chậm do:
+A query may run cleanly yet slowly due to:
 
-- Index thiếu hoặc không được dùng.
-- Predicate/cast khiến index không thể sử dụng.
-- Join cardinality lớn.
-- Statistics database cũ.
+- Missing or unused indexes.
+- Predicates/casts preventing index usage.
+- Large join cardinality.
+- Stale database statistics.
 - Parameter distribution skew.
 
-Với PostgreSQL:
+In PostgreSQL:
 
 ```sql
 EXPLAIN (ANALYZE, BUFFERS)
@@ -1428,34 +1428,34 @@ WHERE customer_id = 42
 ORDER BY created_at DESC;
 ```
 
-`ANALYZE` thực sự chạy query. Tránh chạy `EXPLAIN ANALYZE` với câu lệnh có tác dụng phụ hoặc trên workload production mà chưa đánh giá; dùng read-only query và môi trường phù hợp.
+`ANALYZE` executes the query. Avoid running `EXPLAIN ANALYZE` on side-effecting statements or unvetted production workloads; stick to read-only queries in appropriate environments.
 
-Nếu query không chạy do type mismatch/column missing, sửa mapping/schema trước; EXPLAIN không thay thế điều tra exception.
+If a query fails due to type mismatch or missing columns, fix the mapping/schema first; `EXPLAIN` does not replace exception investigation.
 
-## 49. Không dùng log SQL để lộ dữ liệu nhạy cảm
+## 49. Do Not Leak Sensitive Data in SQL Logs
 
-Trong lúc debug, một bind value có thể chứa:
+During debugging, bind values may hold:
 
-- Password, access token, refresh token.
-- Email, số điện thoại, địa chỉ.
-- Thông tin thanh toán.
-- Nội dung cá nhân.
+- Passwords, access tokens, refresh tokens.
+- Emails, phone numbers, addresses.
+- Payment details.
+- Personal contents.
 
-Quy tắc:
+Rules:
 
-- Dùng fixture giả trong dev/test.
-- Bật bind logging trong khoảng thời gian giới hạn.
-- Redact trước khi chia sẻ logs.
-- Không đưa nguyên dump production vào ticket/chat.
-- Thu thập đủ SQLState/vendor code và kiểu dữ liệu mà không cần lộ secret.
+- Use fake fixtures in dev/test.
+- Keep bind logging time-boxed.
+- Redact logs before sharing.
+- Never paste raw production dumps into tickets/chats.
+- Capture `SQLState`/vendor codes and types without exposing secrets.
 
-Thông tin kỹ thuật hữu ích nhất thường là table, column, constraint name, type, length, SQLState và giá trị đã thay bằng placeholder an toàn.
+The most useful technical details are usually table, column, constraint name, type, length, `SQLState`, and values replaced by safe placeholders.
 
-## 50. Exception translation của Spring
+## 50. Spring Exception Translation
 
-Trong Spring, `@Repository` và persistence exception translation có thể chuyển exception JDBC/Hibernate sang hệ `DataAccessException`.
+In Spring, `@Repository` and persistence exception translation convert JDBC/Hibernate exceptions into the `DataAccessException` hierarchy.
 
-Ví dụ:
+Example:
 
 ```java
 @Repository
@@ -1469,34 +1469,34 @@ public class CustomerRepositoryAdapter {
 }
 ```
 
-Service có thể bắt exception ở boundary phù hợp:
+Services can catch exceptions at clean boundaries:
 
 ```java
 try {
     customerService.register(command);
 } catch (DataIntegrityViolationException ex) {
-    // Phân loại lỗi theo constraint/SQLState nếu cần.
+    // Classify by constraint/SQLState if needed.
     throw new DuplicateCustomerDataException();
 }
 ```
 
-Không map mọi `DataIntegrityViolationException` thành “email đã tồn tại”; nó có thể là FK, NOT NULL hoặc CHECK failure. Hãy phân biệt constraint name/vendor code hoặc validate dữ liệu theo business rule.
+Do not blindly map every `DataIntegrityViolationException` to "email already exists"; it could be an FK, NOT NULL, or CHECK violation. Distinguish constraint names/vendor codes or validate per business rules.
 
-Không trả stack trace hay SQL nội bộ cho client. Ghi log correlation ID và error classification, trả response phù hợp.
+Never return stack traces or internal SQL to clients. Log correlation IDs and error classifications internally, returning safe responses externally.
 
-## 51. Thiết kế thông báo lỗi ở API boundary
+## 51. Designing Error Responses at the API Boundary
 
-Một response hữu ích cho client:
+A helpful client response:
 
 ```json
 {
   "code": "CUSTOMER_EMAIL_ALREADY_EXISTS",
-  "message": "Email đã được sử dụng.",
+  "message": "Email is already in use.",
   "correlationId": "req-8f2a"
 }
 ```
 
-Không trả:
+Do not return:
 
 ```json
 {
@@ -1506,68 +1506,68 @@ Không trả:
 }
 ```
 
-Response thứ hai có thể tiết lộ cấu trúc database, tên nội bộ và dữ liệu. Error translation nên:
+The second leaks database structure, internal identifiers, and raw data. Error translation should:
 
-- Giữ lỗi gốc trong server logs đã được bảo vệ.
-- Phân loại lỗi domain mà client có thể xử lý.
-- Không làm mất correlation ID.
-- Không che các lỗi không xác định thành một thông báo nghiệp vụ sai.
+- Preserve full root errors inside protected server logs.
+- Classify domain errors clients can act upon.
+- Preserve correlation IDs.
+- Avoid masking unknown failures as misleading business messages.
 
-## 52. Quy trình điều tra có thể lặp lại
+## 52. Repeatable Investigation Workflow
 
-Một workflow thực tế:
+Practical workflow:
 
-**Bước 1 — Reproduce.** Ghi lại endpoint/command, entity ID giả lập, tenant, input shape và thời điểm lỗi.
+**Step 1 — Reproduce.** Capture endpoint/command, synthetic entity ID, tenant, input shape, and timestamp.
 
-**Bước 2 — Đọc root cause.** Đi từ exception ngoài cùng tới JDBC/vendor exception.
+**Step 2 — Read root cause.** Walk from the outermost exception down to the JDBC/vendor exception.
 
-**Bước 3 — Lấy SQL.** Bật SQL logging phù hợp trong dev/test; lấy bind types/values đã redaction.
+**Step 3 — Capture SQL.** Enable appropriate SQL logging in dev/test; gather redacted bind types/values.
 
-**Bước 4 — Xác định resource.** Đúng DataSource, database, schema, user, tenant và Hibernate version chưa?
+**Step 4 — Verify resources.** Confirm `DataSource`, database, schema, user, tenant, and Hibernate version.
 
-**Bước 5 — So mapping với DDL.** Entity annotations, converters, identifiers, joins, constraints, migration version.
+**Step 5 — Compare mappings with DDL.** Entity annotations, converters, identifiers, joins, constraints, migration version.
 
-**Bước 6 — Kiểm tra dữ liệu.** Row đích có tồn tại? Unique value có trùng? Legacy values có nằm ngoài domain?
+**Step 6 — Inspect data.** Does the target row exist? Are unique values duplicated? Are legacy values out of domain?
 
-**Bước 7 — Kiểm tra transaction/flush.** Lỗi phát sinh lúc persist, flush, commit hay lazy access? Có exception trước đó đã đánh dấu rollback-only không?
+**Step 7 — Inspect transaction/flush.** Did failure happen at persist, flush, commit, or lazy access? Did an earlier caught exception mark rollback-only?
 
-**Bước 8 — Sửa nguyên nhân gốc.** Mapping, migration, data, domain validation, transaction order hoặc concurrency strategy.
+**Step 8 — Fix root cause.** Mapping, migration, data, domain validation, transaction order, or concurrency handling.
 
-**Bước 9 — Viết integration test.** Dùng DBMS đích, migrations thật và dữ liệu tái hiện failure.
+**Step 9 — Write an integration test.** Target the real DBMS, real migrations, and failure-reproducing data.
 
-**Bước 10 — Xác nhận regression.** Kiểm tra các tenant/association/query paths liên quan và quan sát metrics sau triển khai.
+**Step 10 — Verify regressions.** Check related tenants, associations, and query paths, and monitor post-deploy metrics.
 
-## 53. Bảng tra cứu nhanh triệu chứng và nguyên nhân
+## 53. Quick Symptom-to-Cause Lookup Table
 
-| Triệu chứng/log | Nhóm lỗi có thể có | Kiểm tra đầu tiên |
+| Symptom / log | Probable error group | First check |
 |---|---|---|
-| `Not a managed type` | Entity scan/EMF mismatch | Entity annotation/package/factory |
-| `Unknown entity` | Entity không được map | Persistence unit và class imports |
-| `Association targets an unknown entity` | Target relation không managed | Target entity scan |
-| `has no identifier` | Thiếu/mapping sai ID | @Id, access strategy, composite ID |
-| `Repeated column in mapping` | Hai property cùng ghi một cột | Join column, insertable=false/updatable=false |
-| `Could not resolve attribute` | HQL property path sai | Java property/entity name |
-| `relation/table does not exist` | Schema/migration/naming | Database/schema/search path |
-| `column does not exist` | Mapping/DDL mismatch | @Column, naming strategy |
-| `Could not determine recommended JdbcType` | Java type không map được | Converter/type mapping |
-| `DataException` / SQLState 22 | Giá trị không hợp lệ | Length, precision, type, format |
-| `ConstraintViolationException` | DB constraint | Root SQLException và constraint name |
-| `TransientPropertyValueException` | Association tới object mới chưa persist | Cascade/lifecycle |
-| `detached entity passed to persist` | Dùng persist cho detached object | Load managed/merge semantics |
-| `EntityNotFoundException` | Proxy target không còn row | FK, getReference, schema/tenant |
-| `LazyInitializationException` | Lazy load ngoài Session | Fetch plan/transaction boundary |
-| `NonUniqueObjectException` | Hai instances cùng identity trong Session | Persistence context lifecycle |
-| `OptimisticLockException` | Concurrent state changed | @Version, retries |
-| Deadlock/lock timeout | Concurrent lock order/contention | DB deadlock report, transaction duration |
-| `UnexpectedRollbackException` | Transaction đã bị đánh dấu rollback-only | Exception đầu tiên trong transaction |
-| `NoResultException` | Query không có row | Cardinality/optional result |
-| `NonUniqueResultException` | Query trả nhiều rows | Unique constraint/query semantics |
+| `Not a managed type` | Entity scan / EMF mismatch | Entity annotation / package / factory |
+| `Unknown entity` | Unmapped entity | Persistence unit and class imports |
+| `Association targets an unknown entity` | Target relation unmanaged | Target entity scanning |
+| `has no identifier` | Missing / mis-mapped ID | `@Id`, access strategy, composite ID |
+| `Repeated column in mapping` | Two properties write same column | Join column, `insertable=false`/`updatable=false` |
+| `Could not resolve attribute` | Wrong HQL property path | Java property / entity name |
+| `relation/table does not exist` | Schema / migration / naming | Database / schema / `search_path` |
+| `column does not exist` | Mapping / DDL mismatch | `@Column`, naming strategy |
+| `Could not determine recommended JdbcType` | Unmappable Java type | Converter / type mapping |
+| `DataException` / SQLState `22` | Invalid data value | Length, precision, type, format |
+| `ConstraintViolationException` | DB constraint | Root `SQLException` and constraint name |
+| `TransientPropertyValueException` | Association to unsaved new object | Cascade / lifecycle |
+| `detached entity passed to persist` | Using `persist` on detached object | Load managed / `merge` semantics |
+| `EntityNotFoundException` | Proxy target row missing | FK, `getReference`, schema/tenant |
+| `LazyInitializationException` | Lazy load outside Session | Fetch plan / transaction boundary |
+| `NonUniqueObjectException` | Two instances with same ID in Session | Persistence context lifecycle |
+| `OptimisticLockException` | Concurrent state change | `@Version`, retries |
+| Deadlock / lock timeout | Concurrent lock order / contention | DB deadlock report, tx duration |
+| `UnexpectedRollbackException` | Transaction marked rollback-only | First exception in transaction |
+| `NoResultException` | Query returned zero rows | Cardinality / optional result |
+| `NonUniqueResultException` | Query returned multiple rows | Unique constraint / query semantics |
 
-Các dòng trên là hướng định vị, không phải mapping một-một. Luôn xem full exception chain và vendor diagnostics.
+These entries provide starting pointers, not rigid 1:1 mappings. Always inspect the full exception chain and vendor diagnostics.
 
-## 54. Ví dụ hoàn chỉnh: chẩn đoán FK reference không tồn tại
+## 54. Complete Example: Diagnosing a Missing FK Reference
 
-Giả sử code:
+Code:
 
 ```java
 @Transactional
@@ -1593,15 +1593,15 @@ DataIntegrityViolationException
       foreign key constraint fk_order_customer violated
 ```
 
-Điều tra:
+Investigation:
 
-1. SQL INSERT có customer_id bằng ID từ command.
-2. Query trực tiếp đúng database/schema xác nhận customer ID đó không tồn tại.
-3. Request đang thuộc tenant Alpha; ID được client gửi có thể thuộc Beta hoặc đã bị xóa.
-4. API trước đây dùng getReference() nên không validate existence sớm.
-5. FK database ngăn ghi orphan như thiết kế.
+1. SQL INSERT carries `customer_id` from `command`.
+2. Direct query on the exact database/schema confirms that customer ID is missing.
+3. Request belongs to tenant Alpha; the client-supplied ID belonged to Beta or was deleted.
+4. The API used `getReference()` and skipped early existence validation.
+5. The DB FK prevented an orphan write as designed.
 
-Sửa:
+Fix:
 
 ```java
 Customer customer = em.find(
@@ -1615,9 +1615,9 @@ if (customer == null) {
 order.setCustomer(customer);
 ```
 
-Nếu có multi-tenancy, `find()` phải chạy trong Session tenant Alpha và FK phải tenant-aware khi schema dùng shared tables. Test thêm ID của tenant Beta để xác nhận không thể tham chiếu chéo.
+With multi-tenancy, `find()` must run inside tenant Alpha's Session, and FKs must be tenant-aware on shared tables. Add tests passing tenant Beta's ID to verify cross-tenant references fail.
 
-## 55. Ví dụ hoàn chỉnh: chẩn đoán sai kiểu dữ liệu
+## 55. Complete Example: Diagnosing a Data Type Mismatch
 
 Entity:
 
@@ -1626,41 +1626,41 @@ Entity:
 private BigDecimal totalAmount;
 ```
 
-DDL cũ:
+Old DDL:
 
 ```sql
 total_amount NUMERIC(8, 2)
 ```
 
-Giá trị gửi:
+Submitted value:
 
 ```text
 123456789.99
 ```
 
-Số chữ số cần thiết vượt precision 8, nên DB có thể báo numeric overflow.
+Required digits exceed precision 8, so the DB throws numeric overflow.
 
-Sửa không chỉ là đổi Java field. Cần:
+Fixing requires more than editing the Java field:
 
-1. Xác định giới hạn tiền nghiệp vụ.
-2. Chọn precision/scale mới phù hợp.
-3. Kiểm tra dữ liệu hiện tại có chuyển đổi an toàn không.
-4. Viết migration tăng precision.
-5. Cập nhật mapping/validation.
+1. Determine business monetary limits.
+2. Pick appropriate new precision and scale.
+3. Verify existing data converts safely.
+4. Author a migration widening precision.
+5. Update mappings and validation.
 6. Test boundary values: min, max, scale, overflow.
 
-Ví dụ migration:
+Example migration:
 
 ```sql
 ALTER TABLE purchase_orders
 ALTER COLUMN total_amount TYPE NUMERIC(19, 2);
 ```
 
-Đây là cú pháp PostgreSQL. DBMS khác cần syntax phù hợp; kiểm tra lock/rewrite impact trên bảng lớn trước khi triển khai.
+This uses PostgreSQL syntax. Other DBMSs need matching syntax; assess lock/table-rewrite impact on large tables prior to rollout.
 
-## 56. Ví dụ hoàn chỉnh: chẩn đoán mapping association trùng cột
+## 56. Complete Example: Diagnosing Duplicate Column Association Mapping
 
-Mapping lỗi:
+Broken mapping:
 
 ```java
 @Column(name = "customer_id")
@@ -1671,7 +1671,7 @@ private Long customerId;
 private Customer customer;
 ```
 
-Nếu code cần cả scalar ID và object association:
+If code needs both the scalar ID and the entity association:
 
 ```java
 @Column(name = "customer_id",
@@ -1684,28 +1684,28 @@ private Long customerId;
 private Customer customer;
 ```
 
-Chỉ association ghi FK; scalar property đọc cùng cột. Cần kiểm tra:
+Only the association writes the FK; the scalar property reads the same column. Verify:
 
-- Khi đổi `customer`, scalar `customerId` có thể chưa phản ánh ngay như field Java nếu mapping/provider synchronization không được thiết kế.
-- Khi đọc ID, có thể dùng `customer.getId()` hoặc một projection rõ.
-- Không tự sửa `customerId` writable đồng thời với association.
+- When `customer` changes, scalar `customerId` may not update in memory immediately unless provider/mapping synchronization handles it.
+- For ID reads, `customer.getId()` or an explicit projection often works cleanly.
+- Never keep `customerId` writable alongside the association.
 
-Một thiết kế đơn giản hơn thường chỉ giữ association và dùng DTO projection khi cần scalar ID.
+A simpler design keeps only the association and uses DTO projections whenever scalar IDs are needed.
 
-## 57. Integration tests phải dùng database gần production
+## 57. Integration Tests Must Target a Production-Like Database
 
-H2 có ích cho một số unit tests nhưng không chứng minh:
+H2 helps with basic tests, yet does not prove:
 
-- PostgreSQL enum/JSON/UUID types hoạt động đúng.
-- MySQL collation/unsigned semantics đúng.
-- SQL Server identity/locking đúng.
-- Oracle sequence/precision đúng.
-- Unique filtered/partial index đúng.
-- FK, schema và isolation behavior đúng.
+- PostgreSQL enum/JSON/UUID types work.
+- MySQL collation/unsigned semantics match.
+- SQL Server identity/locking match.
+- Oracle sequences/precision match.
+- Unique filtered/partial indexes match.
+- FK, schema, and isolation behavior match.
 
-Nếu production dùng PostgreSQL, hãy chạy migration và Hibernate tests trên PostgreSQL thật hoặc Testcontainers PostgreSQL cùng major version phù hợp.
+If production runs PostgreSQL, run migrations and Hibernate tests against real PostgreSQL or Testcontainers PostgreSQL of the matching major version.
 
-Một test skeleton:
+Test skeleton:
 
 ```java
 @Testcontainers
@@ -1726,89 +1726,89 @@ class PurchaseOrderPersistenceIT {
 }
 ```
 
-Đây là khung cần dependencies/imports/test methods và migrations thực tế. Nếu production dùng DBMS khác, dùng đúng engine; không ép mọi database thành PostgreSQL chỉ vì tiện.
+This skeleton still needs dependencies, imports, test methods, and real migrations. If production uses another DBMS, run that engine—never swap everything to PostgreSQL out of convenience.
 
-## 58. Test mapping và schema validation
+## 58. Testing Mappings and Schema Validation
 
-Một nhóm integration tests nên kiểm tra:
+An integration test suite should verify:
 
-1. Application context khởi tạo với `ddl-auto=validate`.
-2. Tất cả entities/repositories thuộc đúng persistence unit.
-3. Các association join columns khớp FK thật.
-4. Insert/load/update/delete với representative values.
-5. Enum/converter/date/UUID/JSON mapping.
-6. Unique, NOT NULL, CHECK và FK constraints.
-7. Composite keys/tenant-scoped constraints.
-8. Bulk HQL/native SQL paths được kiểm soát.
-9. Flush/commit/rollback behavior.
-10. Concurrent update/optimistic locking.
+1. Application context boots with `ddl-auto=validate`.
+2. All entities/repositories bind to the intended persistence unit.
+3. Association join columns match real FKs.
+4. Insert/load/update/delete with representative values.
+5. Enum/converter/date/UUID/JSON mappings.
+6. Unique, NOT NULL, CHECK, and FK constraints.
+7. Composite keys and tenant-scoped constraints.
+8. Controlled bulk HQL and native SQL paths.
+9. Flush, commit, and rollback behavior.
+10. Concurrent updates and optimistic locking.
 
-Không viết test chỉ để lặp lại đúng implementation của converter hoặc repository. Test nên chứng minh hợp đồng với database và business invariants.
+Do not write tests that merely mirror converter or repository internals. Tests should verify the database contract and business invariants.
 
-## 59. Migration và dữ liệu cũ phải được kiểm tra cùng nhau
+## 59. Migrations and Legacy Data Must Be Verified Together
 
-Một mapping mới:
+A new mapping:
 
 ```java
 @Column(nullable = false)
 private String currencyCode;
 ```
 
-không thể áp dụng an toàn nếu bảng hiện tại có hàng cũ với `currency_code IS NULL`.
+cannot deploy safely if existing rows contain `currency_code IS NULL`.
 
-Một migration có thể cần:
+A safe migration often requires:
 
-1. Thêm cột nullable.
-2. Backfill dữ liệu từ nguồn đáng tin.
-3. Kiểm tra rows còn null/bất hợp lệ.
-4. Đặt default nếu có ý nghĩa nghiệp vụ.
-5. Thêm NOT NULL constraint.
-6. Deploy code đọc/ghi mapping mới theo chiến lược tương thích.
+1. Adding the column as nullable.
+2. Backfilling data from a trusted source.
+3. Checking no null or invalid rows remain.
+4. Setting a default if semantically meaningful.
+5. Adding the `NOT NULL` constraint.
+6. Deploying code reading/writing the new mapping under a compatible rollout strategy.
 
-Không thêm NOT NULL trực tiếp vào bảng lớn rồi kỳ vọng DB tự đoán giá trị đúng cho các rows cũ.
+Never slap `NOT NULL` straight onto a large table expecting the DB to invent values for old rows.
 
-## 60. Không chữa lỗi bằng cách tắt constraint
+## 60. Never "Fix" Errors by Disabling Constraints
 
-Khi FK/unique/check constraint gây lỗi, nó thường chỉ ra một invariant đang bị vi phạm. Tắt constraint có thể khiến:
+When FK/unique/check constraints fail, they normally signal a violated invariant. Disabling constraints causes:
 
-- Orphan rows tích lũy.
-- Hai records cùng một business identity.
-- Dữ liệu âm hoặc status không hợp lệ.
-- Một tenant tham chiếu entity tenant khác.
-- Lỗi chỉ xuất hiện về sau trong báo cáo hoặc thanh toán.
+- Orphan rows accumulating.
+- Multiple records sharing one business identity.
+- Negative balances or invalid statuses.
+- One tenant referencing another tenant's entity.
+- Silent failures surfacing much later in billing or reports.
 
-Chỉ thay đổi constraint khi business rule thực sự thay đổi, có migration dữ liệu, kế hoạch rollback và test đầy đủ. Không tắt constraint như workaround để production “chạy qua”.
+Modify constraints only when business rules genuinely change, backed by data migrations, rollback plans, and full tests. Never drop constraints as a production workaround to "keep things running."
 
-## 61. Khi nào cần sửa mapping, khi nào sửa dữ liệu?
+## 61. When to Fix Mappings vs When to Fix Data
 
-| Bằng chứng | Hướng sửa thường phù hợp |
+| Evidence | Usually appropriate fix |
 |---|---|
-| Nhiều rows mới đều sai cùng một column mapping | Sửa mapping/DDL |
-| Chỉ một số legacy rows có giá trị ngoài domain | Data cleanup/backfill có kiểm soát |
-| SQL sai schema ở mọi requests | DataSource/schema/naming configuration |
-| FK target thiếu do transaction order | Sửa unit-of-work/cascade/reference flow |
-| Duplicate xảy ra dưới concurrent requests | Giữ unique constraint, xử lý race/idempotency |
-| Optimistic lock ở concurrent update hợp lệ | Business retry/merge policy |
-| Native SQL bỏ tenant predicate | Sửa query và kiểm thử isolation |
-| Converter lỗi ở một số values cũ | Migrate representation hoặc hỗ trợ backward compatibility |
+| All new rows fail on the same column mapping | Fix mapping/DDL |
+| Only specific legacy rows hold out-of-domain values | Controlled data cleanup/backfill |
+| SQL hits the wrong schema on every request | Fix DataSource/schema/naming config |
+| Missing FK target due to transaction order | Fix unit-of-work/cascade/reference flow |
+| Duplicates occur under concurrent requests | Keep unique constraint; handle race/idempotency |
+| Optimistic lock fails on valid concurrent edits | Business retry/merge policy |
+| Native SQL omits tenant predicate | Fix query and test isolation |
+| Converter fails on certain legacy values | Migrate representation or add backward compatibility |
 
-Không sửa code để chấp nhận dữ liệu sai nếu invariant vẫn phải được bảo vệ. Cũng không sửa dữ liệu để bù cho một mapping sai đang tiếp tục tạo rows lỗi.
+Never alter code to tolerate corrupt data when an invariant must hold. Conversely, never patch data to compensate for a broken mapping still writing bad rows.
 
-## 62. Checklist trước khi đóng một incident persistence
+## 62. Checklist Before Closing a Persistence Incident
 
-- [ ] Root cause đã được xác định từ exception chain/vendor diagnostics.
-- [ ] SQL statement và bind types đã được xem với dữ liệu đã redaction.
-- [ ] Đúng DBMS/database/schema/tenant/transaction đã được xác minh.
-- [ ] Mapping entity/association/ID đã được đối chiếu với DDL.
-- [ ] Constraint/index có semantics phù hợp business rule.
-- [ ] Legacy data và migration đã được kiểm tra.
-- [ ] Flush/commit/rollback và concurrent behavior đã được xác nhận.
-- [ ] Native SQL/bulk paths liên quan đã được rà soát.
-- [ ] Có integration test tái hiện lỗi trên DBMS đích.
-- [ ] API không lộ SQL, schema hoặc dữ liệu nhạy cảm.
-- [ ] Metrics/logging đủ để nhận biết nếu lỗi tái diễn.
+- [ ] Root cause identified from full exception chain and vendor diagnostics.
+- [ ] SQL statement and bind types inspected with sensitive data redacted.
+- [ ] Exact DBMS, database, schema, tenant, and transaction verified.
+- [ ] Entity/association/ID mappings compared against DDL.
+- [ ] Constraint/index semantics match business rules.
+- [ ] Legacy data and migrations verified.
+- [ ] Flush/commit/rollback and concurrency behavior confirmed.
+- [ ] Related native SQL and bulk paths audited.
+- [ ] Integration test reproducing the failure passes on target DBMS.
+- [ ] API responses expose no SQL, schema, or sensitive data.
+- [ ] Metrics/logging suffice to detect recurrence.
 
-## 63. Sơ đồ quyết định chẩn đoán
+## 63. Diagnostic Decision Diagram
 
 ```text
                  Hibernate/JPA persistence error
@@ -1856,12 +1856,12 @@ Không sửa code để chấp nhận dữ liệu sai nếu invariant vẫn ph�
                     Deploy and observe
 ```
 
-## 64. Tổng kết
+## 64. Summary
 
-Chẩn đoán Hibernate hiệu quả bắt đầu bằng việc xác định lỗi xuất hiện ở **startup, query, load, persist, flush/commit hay lazy access**. Sau đó đọc toàn bộ exception chain đến JDBC `SQLException`, SQLState và vendor error code. Các lỗi mapping như `Not a managed type`, `Unknown entity`, thiếu identifier hoặc duplicate column cần xem entity scanning, persistence unit và annotation access. Các lỗi constraint cần kiểm tra giá trị thực, FK/unique/NOT NULL/CHECK và transaction order. Các lỗi type cần đối chiếu Java type, Hibernate mapping, JDBC bind type, DDL và dữ liệu legacy.
+Effective Hibernate diagnostics begin by identifying whether an error occurs at **startup, query creation, loading, persisting, flush/commit, or lazy access**. Next, walk the entire exception chain down to JDBC `SQLException`, `SQLState`, and vendor error codes. Mapping errors such as `Not a managed type`, `Unknown entity`, missing identifiers, or duplicate columns require inspecting entity scanning, persistence units, and annotation access strategies. Constraint errors require checking actual values, FK/unique/NOT NULL/CHECK definitions, and transaction order. Type errors require aligning Java types, Hibernate mappings, JDBC bind types, DDL, and legacy data.
 
-Những lỗi tham chiếu không tồn tại thường liên quan `getReference()`, proxy chưa được khởi tạo, FK thiếu hoặc tenant/schema không đúng. `find()` có thể phát hiện thiếu dữ liệu sớm hơn, nhưng database constraint vẫn cần bảo vệ race conditions. Flush có thể trì hoãn lỗi đến cuối transaction; exception thứ cấp như `UnexpectedRollbackException` không nhất thiết là nguyên nhân đầu tiên.
+Missing-reference failures commonly stem from `getReference()`, uninitialized proxies, missing FKs, or wrong tenant/schema resolution. `find()` surfaces missing data earlier, yet database constraints remain essential for race conditions. Flushing can defer failures until transaction end; secondary exceptions like `UnexpectedRollbackException` are rarely the initial root cause.
 
-Khi debug, hãy xem SQL generated và bind types có redaction, xác minh đúng database/schema/tenant, so mapping với migrations và kiểm tra DB metadata/constraints. Dùng integration tests trên DBMS đích để tái hiện unique/FK/type/locking failures. Giữ các constraint bảo vệ dữ liệu; sửa đúng mapping, migration, dữ liệu hoặc workflow tạo ra vi phạm.
+When debugging, inspect generated SQL and redacted bind types, verify the exact database/schema/tenant, compare mappings against migrations, and query DB metadata/constraints. Write integration tests against the target DBMS to reproduce unique, FK, type, and locking failures. Keep constraints protecting data integrity; fix the underlying mapping, migration, data, or workflow causing the violation.
 
-**Nguyên tắc cần nhớ:** một thông báo Hibernate thường là tín hiệu ở tầng trên. Muốn sửa bền vững, phải tìm được statement, dữ liệu, mapping và invariant database thực sự gây ra lỗi.
+**Key principle to remember:** a Hibernate exception message is usually a high-level signal. Durable fixes come from pinpointing the exact statement, data, mapping, and database invariant responsible for the failure.

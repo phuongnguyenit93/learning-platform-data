@@ -1,90 +1,90 @@
-# Kiểm tra permission tại nơi thực thi hành động
+# Checking Permissions at the Point of Action Enforcement
 
-> **Chương: Plugin backend.** Trong **DEVOPS_BACKSTAGE**, backend plugin có thể cung cấp API để xem dữ liệu, tạo tài nguyên, kích hoạt pipeline hoặc triển khai service. Mỗi thao tác có tác động phải được kiểm tra quyền tại nơi backend thực thi nó. Việc ẩn nút trên giao diện, kiểm tra quyền ở route page hoặc xác thực người dùng khi đăng nhập chưa đủ để bảo vệ endpoint. Bài này hướng dẫn tích hợp Backstage Permission Framework vào backend route và service, phân biệt quyền cơ bản với quyền theo resource, xử lý quyết định có điều kiện, kiểm tra danh tính và kiểm thử đường đi thực tế của hành động.
+> **Chapter: Plugin backend.** In **DEVOPS_BACKSTAGE**, backend plugins can provide APIs to view data, create resources, trigger pipelines, or deploy services. Every operation with impact must undergo a permission check at the point where the backend executes it. Hiding a button in the UI, guarding a page route, or authenticating a user at login is not enough to protect endpoints. This lesson walks through integrating the Backstage Permission Framework into backend routes and services, distinguishing basic permissions from resource permissions, handling conditional decisions, verifying identity, and testing the actual execution path of an action.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt authentication, authorization, permission policy và enforcement.
-2. Giải thích vì sao quyền phải được kiểm tra ở backend ngay trước side effect.
-3. Phân biệt basic permission và resource permission.
-4. Khai báo permission trong package dùng chung để frontend, backend và policy cùng sử dụng.
-5. Đăng ký permission hoặc resource type với PermissionsRegistryService.
-6. Lấy credentials và danh tính của caller bằng các core services.
-7. Dùng PermissionsService.authorize cho thao tác cần quyết định ALLOW/DENY rõ ràng.
-8. Dùng authorizeConditional để lọc danh sách theo điều kiện policy.
-9. Định nghĩa resource rules có apply và toQuery.
-10. Tạo custom policy theo nhóm, owner hoặc thuộc tính resource.
-11. Kết hợp frontend permission checks với backend enforcement.
-12. Bảo vệ API, Scaffolder action, worker và service-to-service operation.
-13. Ghi audit, xử lý lỗi và kiểm thử cả đường gọi trực tiếp.
-14. Tránh lỗi fail-open, confused deputy, race condition và lộ dữ liệu đa tenant.
+1. Distinguish authentication, authorization, permission policy, and enforcement.
+2. Explain why permissions must be checked on the backend right before side effects.
+3. Distinguish basic permissions from resource permissions.
+4. Declare permissions in a shared package so frontend, backend, and policies can all use them.
+5. Register permissions or resource types with PermissionsRegistryService.
+6. Retrieve caller credentials and identity using core services.
+7. Use PermissionsService.authorize for operations needing an explicit ALLOW/DENY decision.
+8. Use authorizeConditional to filter lists according to policy conditions.
+9. Define resource rules with both apply and toQuery.
+10. Build custom policies based on groups, owners, or resource attributes.
+11. Combine frontend permission checks with backend enforcement.
+12. Protect APIs, Scaffolder actions, workers, and service-to-service operations.
+13. Record audit logs, handle errors, and test direct call paths.
+14. Avoid fail-open bugs, confused deputy issues, race conditions, and multi-tenant data leaks.
 
-## 2. Vì sao phải kiểm tra quyền tại nơi thực thi hành động?
+## 2. Why Must Permissions Be Checked at the Point of Action Enforcement?
 
-Một hành động trong portal thường đi qua nhiều lớp:
+An action in the portal typically passes through several layers:
 
-1. Người dùng nhìn thấy button hoặc menu.
-2. Frontend gửi request tới backend.
-3. Backend xác thực caller.
-4. Backend kiểm tra caller có quyền trên hành động và resource hay không.
-5. Backend thực hiện nghiệp vụ hoặc gọi hệ thống ngoài.
-6. Backend trả kết quả và ghi nhận audit.
+1. The user sees a button or menu item.
+2. The frontend sends a request to the backend.
+3. The backend authenticates the caller.
+4. The backend checks whether the caller has permission for the action and resource.
+5. The backend executes business logic or calls an external system.
+6. The backend returns the result and records an audit event.
 
-Authorization phải được enforce ở bước 4, trước bước 5. Đây là ranh giới mà tại đó plugin có đủ thông tin về caller, permission, resource và tác động sắp xảy ra.
+Authorization must be enforced at step 4, before step 5. This is the boundary where the plugin has complete information about the caller, the permission, the resource, and the impending side effect.
 
-Ví dụ: service owner nhìn thấy nút “Deploy staging”. Frontend có thể ẩn nút với user không có quyền, nhưng người đó vẫn có thể gửi trực tiếp request POST tới backend bằng curl hoặc tự tạo HTTP request. Nếu backend không kiểm tra permission, request vẫn có thể kích hoạt deployment.
+For example: a service owner sees a "Deploy staging" button. The frontend can hide the button from users lacking permission, yet a user can still send a direct POST request to the backend with curl or craft an HTTP request manually. If the backend does not verify permissions, the request can still trigger a deployment.
 
-### 2.1 Decision và enforcement là hai trách nhiệm khác nhau
+### 2.1 Decision and Enforcement Are Separate Responsibilities
 
-Backstage Permission Framework tách hai trách nhiệm:
+The Backstage Permission Framework separates two responsibilities:
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 |---|---|
-| Permission policy | Quyết định caller được phép hay bị từ chối |
-| Plugin backend | Gửi yêu cầu authorization và thực thi quyết định |
-| Frontend | Hiển thị hoặc ẩn UI phù hợp với quyết định để cải thiện trải nghiệm |
-| API/service đích | Enforce authorization riêng nếu nó có ranh giới bảo mật độc lập |
+| Permission policy | Decides whether a caller is allowed or denied |
+| Plugin backend | Sends authorization requests and enforces the decision |
+| Frontend | Shows or hides UI elements to match the decision and improve UX |
+| Target API/service | Enforces its own authorization if it has an independent security boundary |
 
-Policy có thể dùng RBAC, ABAC, logic tùy chỉnh hoặc external authorization provider. Plugin backend vẫn phải thực thi kết quả. Policy trả về ALLOW mà handler không kiểm tra, hoặc handler bỏ qua CONDITIONAL, đều tạo lỗ hổng.
+A policy may use RBAC, ABAC, custom logic, or an external authorization provider. The plugin backend must still enforce the outcome. A policy returning DENY that the handler fails to check, or a handler ignoring CONDITIONAL, both create security vulnerabilities.
 
-### 2.2 Các đường gọi đều phải đi qua cùng một điểm kiểm soát
+### 2.2 All Call Paths Must Pass Through the Same Control Point
 
-Một backend action có thể được kích hoạt bởi:
+A backend action can be triggered by:
 
-- Button trong Backstage frontend.
-- Request trực tiếp tới backend API.
-- Một plugin khác gọi backend plugin.
-- Scaffolder task hoặc custom action.
-- Scheduler hoặc worker nền.
-- Service-to-service integration.
-- CLI hoặc automation bên ngoài.
+- A button in the Backstage frontend.
+- A direct request to a backend API.
+- Another plugin calling the backend plugin.
+- A Scaffolder task or custom action.
+- A scheduler or background worker.
+- A service-to-service integration.
+- A CLI or external automation.
 
-Không nên giả định mọi request đều bắt nguồn từ giao diện hoặc mọi caller đều là người dùng đã đăng nhập. Backend phải xác định loại credentials thực tế và áp dụng policy phù hợp cho từng principal.
+Do not assume every request originates from the UI or that every caller is a signed-in human user. The backend must determine the actual credential type and apply the right policy for each principal.
 
-### 2.3 Phạm vi bài học trong DEVOPS_BACKSTAGE
+### 2.3 Scope of Examples in DEVOPS_BACKSTAGE
 
-Các ví dụ dùng plugin triển khai service. Một developer có thể xem deployment, còn thao tác trigger deployment chỉ được phép với resource thuộc phạm vi họ quản lý và môi trường được cấp quyền.
+Examples use a service deployment plugin. A developer may view deployments, whereas triggering a deployment is permitted only for resources within their ownership scope and authorized environments.
 
-Bài học áp dụng tương tự cho retry workflow CI, tạo repository hoặc service từ template, approve/promote release, thay đổi cấu hình môi trường, xem log hoặc secret metadata, xóa resource và chạy action thay đổi trạng thái ở hệ thống bên ngoài.
+The same principles apply to retrying CI workflows, creating repositories or services from templates, approving/promoting releases, modifying environment configurations, viewing logs or secret metadata, deleting resources, and executing actions that mutate state in external systems.
 
-## 3. Authentication và authorization
+## 3. Authentication and Authorization
 
-Hai khái niệm này trả lời hai câu hỏi khác nhau.
+These two concepts answer different questions.
 
-| Khái niệm | Câu hỏi | Ví dụ |
+| Concept | Question | Example |
 |---|---|---|
-| Authentication | Request đến từ ai? | User user:default/alex đã đăng nhập bằng identity provider |
-| Authorization | Người đó được làm gì trên resource nào? | Alex được trigger deployment payments-staging, nhưng không được deploy payments-production |
+| Authentication | Who sent the request? | User user:default/alex signed in via the identity provider |
+| Authorization | What is that caller allowed to do on which resource? | Alex may trigger deployment payments-staging, but may not deploy payments-production |
 
-Authentication tạo ra danh tính/credentials đáng tin cậy. Authorization sử dụng danh tính đó cùng permission và resource để quyết định hành động.
+Authentication establishes a trusted identity/credentials. Authorization uses that identity alongside a permission and resource to decide whether an action is allowed.
 
-Một access token hợp lệ không có nghĩa caller được phép thực hiện mọi operation. Tương tự, biết tên user hoặc gửi ownerRef trong JSON body không chứng minh request thật sự đến từ user đó.
+A valid access token does not mean the caller is permitted to execute every operation. Similarly, knowing a username or sending ownerRef in a JSON body does not prove the request truly originated from that user.
 
-### 3.1 Lấy credentials từ request
+### 3.1 Extracting Credentials from a Request
 
-Trong backend plugin mới, dùng HttpAuthService để lấy credentials từ request:
+In a new backend plugin, use HttpAuthService to retrieve credentials from a request:
 
 ```ts
 const credentials = await httpAuth.credentials(req, {
@@ -92,30 +92,30 @@ const credentials = await httpAuth.credentials(req, {
 });
 ```
 
-allow: ['user'] giới hạn endpoint này chấp nhận user credentials. Nếu endpoint được thiết kế cho service principal, phải xác định loại credentials mà service được phép dùng và policy tương ứng. Không mở rộng loại principal chỉ để làm request hiện tại chạy được.
+allow: ['user'] restricts the endpoint to user credentials. If an endpoint is intended for service principals, define which credential types services may use and their corresponding policy. Do not broaden accepted principal types simply to make the current request succeed.
 
-Không tự decode JWT hoặc đọc header Authorization để tự kết luận danh tính. Hãy dùng core auth services và identity services của Backstage.
+Never manually decode a JWT or read the Authorization header to infer identity yourself. Use Backstage's core auth and identity services.
 
-### 3.2 Lấy user entity reference
+### 3.2 Getting the User Entity Reference
 
-Khi cần biết user entity ref để so sánh với owner hoặc group membership, dùng UserInfoService với credentials đã xác thực:
+When you need the user entity ref to compare against an owner or group membership, use UserInfoService with verified credentials:
 
 ```ts
 const userInfo = await userInfoService.getUserInfo(credentials);
 const userEntityRef = userInfo.userEntityRef;
 ```
 
-Không nhận userEntityRef từ body rồi dùng nó thay danh tính của caller. Client có thể thay body để mạo danh một user khác.
+Never accept userEntityRef from the request body and treat it as the caller's identity. A client can alter the body to impersonate another user.
 
-### 3.3 Group membership và identity resolver
+### 3.3 Group Membership and the Identity Resolver
 
-Policy thường cần biết user thuộc team nào. Backstage Permission Framework dựa vào thông tin group membership được identity resolver cung cấp khi sign-in.
+Policies often need to know which teams a user belongs to. The Backstage Permission Framework relies on group membership provided by the identity resolver during sign-in.
 
-Nếu group membership không được đồng bộ hoặc resolver không tạo được thông tin cần thiết, policy theo team owner có thể cho kết quả sai. Trước khi triển khai RBAC/ABAC, xác minh identity provider, user entity, group entity và quan hệ membership đã được đồng bộ đúng.
+If group membership is not synchronized or the resolver does not emit the expected claims, team-owner policies can produce incorrect outcomes. Before deploying RBAC/ABAC, verify that the identity provider, user entities, group entities, and membership relations are properly synced.
 
-## 4. Permission Framework hoạt động như thế nào?
+## 4. How Does the Permission Framework Work?
 
-Một permission có tên duy nhất và có thể mô tả loại action. Plugin khai báo permission mà nó hỗ trợ; integrator định nghĩa policy; backend plugin gửi request authorization và thực thi kết quả.
+A permission has a unique name and can describe an action type. A plugin declares the permissions it supports; the integrator defines a policy; and the backend plugin issues authorization requests and enforces the results.
 
 ```mermaid
 sequenceDiagram
@@ -126,16 +126,16 @@ sequenceDiagram
   participant P as PermissionsService
   participant POL as Permission Policy
   participant S as Business Service
-  U->>FE: Chọn Trigger Deployment
+  U->>FE: Click Trigger Deployment
   FE->>API: POST /deployments/:id/trigger
-  API->>AUTH: Lấy credentials
+  API->>AUTH: Extract credentials
   AUTH-->>API: User credentials
   API->>P: authorize(permission, resourceRef)
-  P->>POL: Đánh giá policy cho caller
+  P->>POL: Evaluate policy for caller
   POL-->>P: ALLOW / DENY / CONDITIONAL
-  P-->>API: Quyết định đã đánh giá
+  P-->>API: Evaluated decision
   alt ALLOW
-    API->>S: Thực hiện trigger
+    API->>S: Execute trigger
     S-->>API: Operation ID
     API-->>FE: Accepted
   else DENY
@@ -143,72 +143,72 @@ sequenceDiagram
   end
 ```
 
-### 4.1 Permission policy
+### 4.1 Permission Policy
 
-Policy là hàm nhận permission request và thông tin user, sau đó trả về một trong các quyết định:
+A policy is a function receiving a permission request and user information, returning one of these decisions:
 
-- ALLOW: cho phép hành động.
-- DENY: từ chối hành động.
-- CONDITIONAL: cần kiểm tra điều kiện trên resource cụ thể.
+- ALLOW: permits the action.
+- DENY: rejects the action.
+- CONDITIONAL: requires evaluating conditions against a specific resource.
 
-Conditional decision chỉ phù hợp với resource permissions. Với basic permission, policy trả quyết định ALLOW hoặc DENY.
+Conditional decisions apply only to resource permissions. For basic permissions, policies return ALLOW or DENY.
 
-### 4.2 Plugin phải enforce kết quả
+### 4.2 Plugins Must Enforce Results
 
-Permission Framework không tự động bảo vệ mọi route chỉ vì plugin đã cài permission backend. Backend route phải tích hợp permission service và kiểm tra quyết định trước khi gọi business service.
+The Permission Framework does not automatically guard every route simply because the permission backend is installed. Backend routes must integrate the permission service and verify the decision before invoking business services.
 
-Một endpoint không được gắn permission check vẫn có thể hoạt động theo auth policy của backend. Vì vậy, cần inventory các route có side effect và xác minh từng route được bảo vệ.
+An endpoint without a permission check will still run under the backend's auth policy. Therefore, inventory all routes with side effects and verify that each one enforces authorization.
 
-### 4.3 Cấu hình permission backend
+### 4.3 Configuring the Permission Backend
 
-Một Backstage app cần cài và đăng ký permission backend cùng policy module phù hợp. Trong cấu hình ứng dụng, bật permission framework:
+A Backstage app must install and register the permission backend along with an appropriate policy module. In app configuration, enable the permission framework:
 
 ```yaml
 permission:
   enabled: true
 ```
 
-Kiểm tra backend entry point có permission backend và policy module mà tổ chức lựa chọn. Backstage Getting Started minh họa việc bỏ allow-all policy module khi muốn custom policy có hiệu lực.
+Check the backend entry point to ensure the permission backend and your organization's chosen policy module are registered. Backstage Getting Started illustrates removing the allow-all policy module so a custom policy takes effect.
 
-Không để allow-all policy hoạt động trong khi kỳ vọng các rule custom sẽ bảo vệ production. Với policy do tổ chức tự viết, nên xử lý các permission không nhận diện theo nguyên tắc deny-by-default; chỉ mở các quyền đã được định nghĩa và chủ động xử lý.
+Never leave an allow-all policy enabled while expecting custom rules to protect production. In custom organizational policies, handle unrecognized permissions as deny-by-default; allow only explicitly defined and handled permissions.
 
-## 5. Basic permission và resource permission
+## 5. Basic Permissions and Resource Permissions
 
-Chọn loại permission theo việc quyết định có phụ thuộc vào một resource cụ thể hay không.
+Choose the permission type based on whether the decision depends on a specific resource.
 
-| Loại | Dùng khi | Ví dụ |
+| Type | When to Use | Examples |
 |---|---|---|
-| Basic permission | Quyền không thay đổi theo resource | deployment.create, template.create |
-| Resource permission | Quyền phụ thuộc resource cụ thể | deployment.trigger, deployment.read, deployment.delete |
+| Basic permission | Decision does not vary by resource | deployment.create, template.create |
+| Resource permission | Decision depends on a specific resource | deployment.trigger, deployment.read, deployment.delete |
 
-### 5.1 Basic permission
+### 5.1 Basic Permissions
 
-Ví dụ deployment.create: user có được phép tạo deployment mới hay không. Policy có thể cho phép nhóm Platform Engineers và từ chối nhóm khác.
+For example, deployment.create: whether a user is allowed to create a new deployment. A policy might allow the Platform Engineers group and deny other groups.
 
-Basic permission không có resourceType. Khi kiểm tra, dùng permissions.authorize với permission đó.
+Basic permissions have no resourceType. When checking them, call permissions.authorize with that permission.
 
-### 5.2 Resource permission
+### 5.2 Resource Permissions
 
-Ví dụ deployment.trigger: quyền phụ thuộc deployment cụ thể, owner, environment hoặc trạng thái resource.
+For example, deployment.trigger: permission depends on the specific deployment, its owner, environment, or resource state.
 
-Resource permission khai báo resourceType để framework biết permission này được kiểm tra trên loại resource nào. Khi gọi authorize, backend truyền thêm resourceRef để framework tải resource và đánh giá conditional rules.
+A resource permission declares a resourceType so the framework knows which resource type the permission applies to. When calling authorize, the backend passes a resourceRef so the framework can load the resource and evaluate conditional rules.
 
-### 5.3 Tách quyền theo hành động
+### 5.3 Separating Permissions by Action
 
-Không gom mọi thao tác vào một permission chung như deployment.manage. Nên tách quyền đọc, trigger, promote và delete để policy có thể giới hạn rõ ràng:
+Do not lump every operation into a single coarse permission like deployment.manage. Separate read, trigger, promote, and delete permissions so policies can grant granular control:
 
 - deployment.read
 - deployment.trigger
 - deployment.promote
 - deployment.delete
 
-Một user có thể được xem trạng thái deployment nhưng không được trigger hoặc promote. Việc tách permission giúp audit và policy dễ hiểu hơn.
+A user may be allowed to view deployment status without being allowed to trigger or promote. Splitting permissions also makes audits and policies clearer.
 
-## 6. Khai báo permission trong common package
+## 6. Declaring Permissions in a Common Package
 
-Permission definitions nên được đặt trong package dùng chung để frontend, backend và policy module có thể import mà không phụ thuộc vào backend implementation.
+Permission definitions should live in a shared package so frontend, backend, and policy modules can import them without depending on backend implementations.
 
-Ví dụ plugins/deployment-common/src/permissions.ts:
+Example plugins/deployment-common/src/permissions.ts:
 
 ```ts
 import { createPermission } from '@backstage/plugin-permission-common';
@@ -239,21 +239,21 @@ export const deploymentPermissions = [
 ];
 ```
 
-Export permission definitions từ plugins/deployment-common/src/index.ts:
+Export permission definitions from plugins/deployment-common/src/index.ts:
 
 ```ts
 export * from './permissions';
 ```
 
-Tên permission phải ổn định và duy nhất trong Backstage instance. resourceType cần được dùng nhất quán trong permission definition, resource ref và registry.
+Permission names must be stable and unique within the Backstage instance. resourceType must be used consistently across permission definitions, resource refs, and the registry.
 
-Không đặt permission definitions chỉ trong backend package. Policy module và frontend cần tham chiếu permission object mà không kéo theo code server-side.
+Do not place permission definitions solely in the backend package. Policy modules and the frontend need to reference permission objects without pulling in server-side code.
 
-## 7. Đăng ký basic permission và resource type
+## 7. Registering Basic Permissions and Resource Types
 
-Backend plugin cần nhận permissions và permissionsRegistry core services.
+The backend plugin needs the permissions and permissionsRegistry core services.
 
-Ví dụ cấu trúc khởi tạo plugin:
+Example plugin initialization structure:
 
 ```ts
 import {
@@ -281,16 +281,16 @@ export const deploymentPlugin = createBackendPlugin({
         permissionsRegistry,
         deploymentService,
       }) {
-        // Đăng ký permission và resource type tại đây.
+        // Register permissions and resource types here.
       },
     });
   },
 });
 ```
 
-### 7.1 Đăng ký basic permission
+### 7.1 Registering Basic Permissions
 
-Permission không gắn resource được đăng ký bằng addPermissions:
+Non-resource permissions are registered using addPermissions:
 
 ```ts
 permissionsRegistry.addPermissions([
@@ -298,9 +298,9 @@ permissionsRegistry.addPermissions([
 ]);
 ```
 
-### 7.2 Đăng ký resource type
+### 7.2 Registering Resource Types
 
-Resource permissions được đăng ký cùng resource ref, rules và hàm tải resource:
+Resource permissions are registered together with the resource ref, rules, and a resource loader function:
 
 ```ts
 permissionsRegistry.addResourceType({
@@ -317,13 +317,13 @@ permissionsRegistry.addResourceType({
 });
 ```
 
-getResources phải trả resource theo đúng thứ tự các resourceRefs. Nếu resource không tồn tại, trả undefined cho vị trí tương ứng. Nếu data service báo lỗi not-found bằng exception, chỉ chuyển đúng lỗi not-found thành undefined; không nuốt lỗi database hoặc lỗi hệ thống khác. Framework dùng hàm này để đánh giá conditional decision trên resource thật.
+getResources must return resources in the exact same order as resourceRefs. If a resource does not exist, return undefined at that position. If the data service signals not-found by throwing an exception, convert only that not-found error into undefined; do not swallow database errors or other system failures. The framework uses this function to evaluate conditional decisions on real resources.
 
-Không đăng ký cùng một permission theo hai cách không nhất quán. Basic permissions dùng addPermissions; resource permissions được khai báo trong addResourceType.
+Do not register the same permission inconsistently in two ways. Basic permissions use addPermissions; resource permissions are declared via addResourceType.
 
-## 8. Kiểm tra basic permission ngay trước khi thực thi
+## 8. Checking a Basic Permission Right Before Execution
 
-Ví dụ endpoint tạo deployment. Vì chưa có resource cụ thể trước khi tạo, dùng basic permission deployment.create.
+Example endpoint for creating a deployment. Because no concrete resource exists before creation, use the basic permission deployment.create.
 
 ```ts
 import { NotAllowedError, InputError } from '@backstage/errors';
@@ -357,19 +357,19 @@ router.post('/deployments', async (req, res) => {
 });
 ```
 
-Thứ tự xử lý có chủ đích:
+The order of operations is deliberate:
 
-1. Validate payload để loại input sai định dạng.
-2. Lấy credentials của caller.
-3. Xin quyết định authorization.
-4. Từ chối nếu không có ALLOW.
-5. Chỉ sau đó mới gọi service tạo deployment.
+1. Validate payload to reject malformed input.
+2. Extract caller credentials.
+3. Request an authorization decision.
+4. Reject if the result is not ALLOW.
+5. Only then call the service to create the deployment.
 
-Không thực hiện side effect trước permission check rồi mới kiểm tra quyền. Không trả về ALLOW mặc định khi permission service lỗi hoặc không có policy phù hợp.
+Never execute side effects before checking permissions. Never fall back to ALLOW when the permission service errors or lacks a matching policy.
 
-## 9. Kiểm tra resource permission cho một hành động cụ thể
+## 9. Checking a Resource Permission for a Specific Action
 
-Khi trigger một deployment đã tồn tại, quyết định phụ thuộc resource đó. Backend truyền resourceRef vào authorize.
+When triggering an existing deployment, the decision depends on that resource. The backend passes resourceRef to authorize.
 
 ```ts
 router.post('/deployments/:deploymentId/trigger', async (req, res) => {
@@ -406,13 +406,13 @@ router.post('/deployments/:deploymentId/trigger', async (req, res) => {
 });
 ```
 
-Ở đây, resourceRef là định danh deployment mà permission framework dùng để tải resource qua getResources. Policy có thể trả CONDITIONAL; khi resource permission được gọi qua authorize cùng resourceRef, framework đánh giá điều kiện trên resource và trả kết quả definitive cho handler.
+Here, resourceRef is the deployment identifier the permission framework uses to load the resource via getResources. The policy may return CONDITIONAL; when a resource permission is checked via authorize with a resourceRef, the framework evaluates the conditions on the resource and returns a definitive result to the handler.
 
-Chỉ khi kết quả là ALLOW, handler mới gọi deploymentService.trigger.
+Only when the result is ALLOW does the handler call deploymentService.trigger.
 
-### 9.1 Không nhận caller identity từ request body
+### 9.1 Never Accept Caller Identity from the Request Body
 
-Không dùng payload sau để xác định người gọi:
+Never rely on a payload like this to determine the caller:
 
 ```json
 {
@@ -421,21 +421,21 @@ Không dùng payload sau để xác định người gọi:
 }
 ```
 
-Client có thể tự sửa requestedBy. Backend phải suy ra principal từ credentials đã xác thực, sau đó dùng identity đó cho policy và audit.
+A client can freely alter requestedBy. The backend must derive the principal from verified credentials and use that identity for policy evaluation and auditing.
 
-### 9.2 Resource phải được kiểm tra đúng phạm vi
+### 9.2 Resources Must Be Checked in the Proper Scope
 
-Nếu deployment thuộc tenant hoặc environment khác, policy phải dựa trên dữ liệu resource thật đã được backend tải. Không tin các trường owner, namespace, environment do client gửi để quyết định quyền.
+If a deployment belongs to another tenant or environment, the policy must evaluate against real resource data loaded by the backend. Never trust owner, namespace, or environment fields supplied by the client when making authorization decisions.
 
-Nếu resource không tồn tại, trả kết quả không tiết lộ thông tin nhạy cảm theo chính sách API của tổ chức. Không biến lỗi resource missing thành ALLOW.
+If a resource does not exist, return an outcome that avoids leaking sensitive information per your organization's API policy. Never turn a missing-resource error into ALLOW.
 
-## 10. Định nghĩa resource rule và conditional decision
+## 10. Defining Resource Rules and Conditional Decisions
 
-Một resource permission có thể cần policy kiểu “chỉ owner của deployment mới được trigger”. Plugin cung cấp rule để policy mô tả điều kiện mà không cần biết cấu trúc database của plugin.
+A resource permission may require a policy such as "only the deployment's owner may trigger it." The plugin provides rules so policies can express conditions without knowing the plugin's database schema.
 
-### 10.1 Khai báo resource reference
+### 10.1 Declaring a Resource Reference
 
-Ví dụ plugins/deployment-backend/src/service/rules.ts:
+Example plugins/deployment-backend/src/service/rules.ts:
 
 ```ts
 import {
@@ -454,9 +454,9 @@ export const deploymentResourceRef =
   });
 ```
 
-Deployment là kiểu resource của plugin. Kiểu filter ownerRef mô tả điều kiện mà data layer có thể chuyển thành truy vấn.
+Deployment is the plugin's resource type. The filter type ownerRef describes the condition that the data layer can translate into a query.
 
-### 10.2 Định nghĩa rule
+### 10.2 Defining a Rule
 
 ```ts
 export const isDeploymentOwner = createPermissionRule({
@@ -482,16 +482,16 @@ export const deploymentRules = {
 };
 ```
 
-Hai phần của rule có vai trò khác nhau:
+The two parts of a rule have different roles:
 
-- apply kiểm tra một resource đã được tải trong bộ nhớ.
-- toQuery chuyển cùng điều kiện thành filter để data layer có thể truy vấn hiệu quả.
+- apply evaluates an in-memory loaded resource.
+- toQuery translates the same condition into a filter so the data layer can query efficiently.
 
-Hai phần phải có logic tương đương. Nếu apply cho phép nhưng toQuery lọc ra kết quả khác, endpoint có thể trả dữ liệu khác nhau tùy cách truy vấn.
+Both parts must implement equivalent logic. If apply allows a resource while toQuery filters differently, endpoints can return inconsistent data depending on how resources are queried.
 
-### 10.3 Export condition helpers
+### 10.3 Exporting Condition Helpers
 
-Để policy module của tổ chức có thể tạo conditional decision, export helpers:
+To let an organization's policy module construct conditional decisions, export helpers:
 
 ```ts
 import { createConditionExports } from '@backstage/plugin-permission-node';
@@ -509,13 +509,13 @@ export const createDeploymentConditionalDecision =
   createConditionalDecision;
 ```
 
-Re-export các helper này từ backend package hoặc package node phù hợp để policy module có thể import. Không buộc policy module phải phụ thuộc vào implementation nội bộ của data layer.
+Re-export these helpers from the backend package or an appropriate node package so policy modules can import them. Never force policy modules to depend on internal data-layer implementations.
 
-## 11. Viết policy theo owner hoặc group
+## 11. Writing a Policy by Owner or Group
 
-Policy là nơi tổ chức quyết định ai được làm gì. Plugin định nghĩa permission và rules; policy module quyết định điều kiện nào sẽ áp dụng.
+The policy is where an organization decides who can do what. The plugin defines permissions and rules; the policy module decides which conditions apply.
 
-Ví dụ policy chỉ cho phép owner của deployment trigger:
+Example policy allowing only deployment owners to trigger:
 
 ```ts
 import { UserInfoService } from '@backstage/backend-plugin-api';
@@ -577,25 +577,25 @@ export class DeploymentPermissionPolicy implements PermissionPolicy {
 }
 ```
 
-Đây là policy minh họa: user đã xác thực được xem deployment, còn trigger chỉ dành cho owner. Nhánh create cũng đang cho phép mọi user đã xác thực để làm ví dụ dễ theo dõi; production nên giới hạn quyền create theo group hoặc policy của nền tảng. Trong tổ chức thực tế, policy có thể kiểm tra group membership, system ownership, environment, deployment window hoặc approval state.
+This is an illustrative policy: authenticated users can view deployments, while triggering is restricted to the owner. The create branch also allows all authenticated users here for clarity; in production, restrict creation by group or platform policy. In real organizations, policies can evaluate group membership, system ownership, environment, deployment windows, or approval state.
 
-### 11.1 Policy theo group
+### 11.1 Group-Based Policies
 
-Nếu quyền thuộc một nhóm như group:default/platform-engineers, identity resolver cần cung cấp group membership đúng. Policy có thể kiểm tra group trước khi trả ALLOW cho basic permission hoặc tạo conditional decision cho resource permission.
+If a permission belongs to a group such as group:default/platform-engineers, the identity resolver must supply accurate group membership. The policy can inspect groups before returning ALLOW for basic permissions or constructing conditional decisions for resource permissions.
 
-Không nên hardcode danh sách user cá nhân trong policy nếu quyền thực tế được quản lý theo team. Dùng group entity và quy trình đồng bộ membership để việc thay đổi nhân sự không buộc phải sửa code.
+Avoid hard-coding lists of individual users in policies when permissions are actually team-managed. Use group entities and membership synchronization so staffing changes do not require code edits.
 
-### 11.2 Deny-by-default
+### 11.2 Deny-by-Default
 
-Ví dụ policy trả DENY cho permission không nhận diện. Đây là cách tránh mở quyền mới ngoài dự kiến khi plugin bổ sung permission trong tương lai.
+The example policy returns DENY for unrecognized permissions. This prevents accidentally granting new permissions when plugins introduce them in future releases.
 
-Nếu tổ chức cần một số permission mặc định mở, hãy liệt kê rõ từng permission và lý do. Không dùng nhánh default ALLOW cho toàn bộ permission nếu backend có endpoint thay đổi trạng thái hoặc dữ liệu nhạy cảm.
+If an organization intends certain permissions to be open by default, list each permission and its rationale explicitly. Never use a default ALLOW fallback across all permissions when the backend exposes state-changing endpoints or sensitive data.
 
-## 12. Dùng authorizeConditional để lọc danh sách resource
+## 12. Using authorizeConditional to Filter Resource Lists
 
-Với endpoint trả về danh sách deployment, không nên tải toàn bộ dữ liệu rồi lọc bằng vòng lặp trong bộ nhớ nếu database có thể áp dụng filter.
+For endpoints returning lists of deployments, do not load all records and filter them in memory with a loop when the database can apply the filter.
 
-Dùng authorizeConditional để nhận conditional decision và chuyển điều kiện thành query:
+Use authorizeConditional to receive a conditional decision and translate conditions into a query:
 
 ```ts
 import {
@@ -631,21 +631,21 @@ router.get('/deployments', async (req, res) => {
 });
 ```
 
-Ý nghĩa:
+Meaning:
 
-- DENY: từ chối toàn bộ request.
-- CONDITIONAL: chuyển conditions thành filter và chỉ trả resource phù hợp.
-- ALLOW: không cần filter theo policy này, trả danh sách trong phạm vi mà endpoint cho phép.
+- DENY: reject the entire request.
+- CONDITIONAL: transform conditions into a filter and return only matching resources.
+- ALLOW: no filter needed from this policy; return the list within the endpoint's permitted scope.
 
-Data layer phải kết hợp điều kiện bằng logic tương đương với rule. Với dữ liệu phân trang, lọc tại query layer giúp pagination, count và sorting phản ánh đúng tập resource mà user được phép xem.
+The data layer must combine conditions using logic equivalent to the rules. With paginated data, filtering at the query layer ensures pagination, counts, and sorting accurately reflect only the resources the user is allowed to see.
 
-Không lấy toàn bộ danh sách rồi chỉ ẩn row ở frontend. Điều đó vẫn gửi dữ liệu không được phép tới browser.
+Never fetch the full list and hide rows only in the frontend. Doing so still sends unauthorized data to the browser.
 
-## 13. Frontend permission check chỉ hỗ trợ trải nghiệm
+## 13. Frontend Permission Checks Are for UX Only
 
-Frontend có thể ẩn hoặc disable button để user biết trước họ có quyền thao tác hay không. Backstage cung cấp usePermission và RequirePermission từ @backstage/plugin-permission-react.
+The frontend can hide or disable buttons so users know beforehand whether they have permission for an action. Backstage provides usePermission and RequirePermission from @backstage/plugin-permission-react.
 
-Ví dụ:
+Example:
 
 ```tsx
 import { usePermission } from '@backstage/plugin-permission-react';
@@ -681,132 +681,132 @@ export function TriggerDeploymentButton({
 }
 ```
 
-Frontend check giúp giảm thao tác thất bại và ẩn chức năng không phù hợp. Backend vẫn phải gọi permission service trong handler thực thi. User có thể sửa JavaScript, gọi REST endpoint trực tiếp hoặc gửi request từ một client khác.
+Frontend checks reduce failed operations and hide inapplicable controls. The backend must still call the permission service in the executing handler. A user can edit JavaScript, invoke REST endpoints directly, or send requests from another client.
 
-Không coi RequirePermission trên page route hoặc việc ẩn button là ranh giới bảo mật cho backend API.
+Never treat RequirePermission on a page route or button hiding as a security boundary for backend APIs.
 
-## 14. Bảo vệ Scaffolder action và background task
+## 14. Protecting Scaffolder Actions and Background Tasks
 
-Không phải mọi side effect đều nằm trong HTTP route do frontend gọi trực tiếp.
+Not every side effect lives inside an HTTP route called directly by the frontend.
 
-Ví dụ một Software Template có thể tạo repository, đăng ký entity, cấp resource hoặc trigger deploy. Một custom Scaffolder action có thể gọi hệ thống bên ngoài sau khi task bắt đầu chạy.
+For example, a Software Template may create a repository, register an entity, provision resources, or trigger a deployment. A custom Scaffolder action can call external systems after the task has started running.
 
-### 14.1 Phân biệt quyền bắt đầu task và quyền thực hiện side effect
+### 14.1 Distinguishing Permission to Start a Task vs. Execute Side Effects
 
-Việc user được phép mở template hoặc tạo Scaffolder task không tự động có nghĩa mọi action trong task đều được phép thực hiện với mọi resource.
+Being allowed to open a template or start a Scaffolder task does not automatically mean every action inside that task is allowed for every resource.
 
-Với custom action có tác động, cần xác định:
+For custom actions with side effects, determine:
 
-- Ai là người yêu cầu task?
-- Action chạy bằng user identity hay service identity?
-- Resource nào sẽ bị thay đổi?
-- Permission nào kiểm soát thao tác đó?
-- Backend action có thể lấy được trusted caller context hay không?
-- Nếu task chạy nền sau khi user rời portal, policy sẽ xử lý principal nào?
+- Who requested the task?
+- Does the action run under a user identity or a service identity?
+- Which resource will be modified?
+- Which permission governs that operation?
+- Can the backend action obtain a trusted caller context?
+- If the task runs in the background after the user leaves the portal, which principal will the policy evaluate?
 
-### 14.2 Không tin input do template truyền vào
+### 14.2 Do Not Trust Inputs Passed by Templates
 
-Một template parameter như owner, environment, requestedBy hoặc project là input. Nó không phải bằng chứng authorization.
+Template parameters such as owner, environment, requestedBy, or project are user inputs. They are not proof of authorization.
 
-Action phải xác thực input, lấy caller identity từ context đáng tin cậy nếu có, kiểm tra permission với resource đích và chỉ sau đó mới gọi provider. Nếu action chạy bằng service credentials, policy phải giới hạn service principal theo phạm vi cụ thể.
+An action must validate inputs, obtain the caller identity from trusted context when available, check permissions against the target resource, and only then call the provider. If the action runs using service credentials, the policy must constrain the service principal to an explicit scope.
 
-### 14.3 Worker và scheduler
+### 14.3 Workers and Schedulers
 
-Job nền có thể không có user session. Không gán quyền của một user tùy ý cho worker bằng cách nhận user ref từ payload. Thiết kế một trong các cách:
+Background jobs may not have a user session. Never grant an arbitrary user's permissions to a worker by reading a user ref from a payload. Use one of these patterns:
 
-- Ghi nhận actor đã yêu cầu action và lưu metadata audit đáng tin cậy.
-- Dùng service principal có quyền tối thiểu cho đúng loại task.
-- Kiểm tra trạng thái phê duyệt hoặc policy trước khi worker thực hiện side effect.
-- Thu hồi hoặc hủy task nếu resource đã đổi trạng thái hoặc quyền không còn hợp lệ.
+- Record the actor who requested the action and store trustworthy audit metadata.
+- Use a least-privilege service principal scoped specifically to that task type.
+- Check approval state or policies before the worker executes side effects.
+- Revoke or cancel tasks if the resource changed state or permissions are no longer valid.
 
-Đối với thao tác có rủi ro cao như production deployment, có thể cần kiểm tra lại điều kiện ngay trước thời điểm thực thi thực tế, kể cả khi task đã được tạo trước đó.
+For high-risk operations such as production deployments, you may need to re-verify conditions right before actual execution, even if the task was created earlier.
 
-## 15. Quyền khi gọi hệ thống bên ngoài
+## 15. Permissions When Calling External Systems
 
-Backstage permission chỉ kiểm soát quyết định trong Backstage. Nó không tự động cấp quyền tại GitHub, Jenkins, Kubernetes, Argo CD hoặc cloud provider.
+Backstage permissions only control decisions within Backstage. They do not automatically grant permissions in GitHub, Jenkins, Kubernetes, Argo CD, or cloud providers.
 
-Ví dụ Backstage cho phép user trigger deployment. Backend có thể dùng service account để gọi Argo CD. Khi đó cần kiểm soát hai lớp:
+For example, Backstage may allow a user to trigger a deployment. The backend might use a service account to call Argo CD. Two layers of control are needed:
 
-1. Backstage policy xác định user có được trigger deployment cụ thể không.
-2. Argo CD token/service account chỉ được phép thao tác đúng application/environment cần thiết.
+1. Backstage policy determines whether the user is allowed to trigger that specific deployment.
+2. The Argo CD token/service account is restricted to operating only on the required applications/environments.
 
-Nếu mọi user đều dùng chung một token quyền admin, plugin backend có thể trở thành confused deputy: user quyền thấp lợi dụng quyền rộng của backend để thực hiện thao tác vượt quá phạm vi được phép.
+If all users share a single admin-level token, the plugin backend can become a confused deputy: a low-privilege user abuses the backend's broad credentials to perform actions beyond their allowed scope.
 
-### 15.1 Dùng credential tối thiểu
+### 15.1 Using Least-Privilege Credentials
 
-- Tách service account theo integration hoặc môi trường.
-- Chỉ cấp permission cần thiết cho operation.
-- Giới hạn namespace, project, repository hoặc application.
-- Không dùng credential production cho thao tác thử nghiệm.
-- Rotate và revoke credential định kỳ.
-- Không trả token hoặc upstream response chứa secret về frontend.
+- Separate service accounts by integration or environment.
+- Grant only the permissions needed for the operation.
+- Scope access to specific namespaces, projects, repositories, or applications.
+- Never use production credentials for experimental runs.
+- Rotate and revoke credentials periodically.
+- Never return tokens or upstream responses containing secrets to the frontend.
 
-### 15.2 Authorization hai chiều
+### 15.2 Two-Way Authorization
 
-Backstage policy có thể cho phép, nhưng provider vẫn có thể từ chối vì credential hết hạn, policy thay đổi hoặc resource đã bị khóa. Backend phải xử lý lỗi upstream và không báo thành công khi operation chưa được chấp nhận.
+Backstage policy may allow an action, yet the provider may still deny it because credentials expired, policies changed, or a resource was locked. The backend must handle upstream errors and never report success when the operation was not accepted.
 
-Ngược lại, provider token có quyền rộng không thay thế Backstage policy. Backend phải kiểm tra caller trước khi dùng service credential.
+Conversely, a broad provider token does not replace Backstage policy. The backend must authorize the caller before using service credentials.
 
-## 16. Xử lý lỗi và trạng thái
+## 16. Error and Status Handling
 
-Các kết quả cần được phân biệt rõ:
+Outcomes must be clearly distinguished:
 
-| Tình huống | Cách xử lý thường gặp |
+| Situation | Typical Handling |
 |---|---|
-| Không có hoặc credentials không hợp lệ | Authentication error, thường là HTTP 401 |
-| Caller đã xác thực nhưng bị DENY | NotAllowedError, thường trả HTTP 403 |
-| Resource không tồn tại | HTTP 404 theo chính sách endpoint |
-| Payload sai | InputError, thường trả HTTP 400 |
-| Permission service không khả dụng | Fail closed; không thực hiện side effect |
-| Provider bên ngoài từ chối | Trả lỗi upstream phù hợp và ghi correlation ID |
-| Operation được chấp nhận nhưng chạy nền | HTTP 202 và operation/task ID |
-| Operation hoàn tất | Trả trạng thái cuối cùng từ service |
+| Missing or invalid credentials | Authentication error, typically HTTP 401 |
+| Caller authenticated but received DENY | NotAllowedError, typically returns HTTP 403 |
+| Resource does not exist | HTTP 404 per endpoint policy |
+| Invalid payload | InputError, typically returns HTTP 400 |
+| Permission service unavailable | Fail closed; do not perform side effects |
+| External provider rejects request | Return an appropriate upstream error and log correlation ID |
+| Operation accepted and running asynchronously | HTTP 202 with operation/task ID |
+| Operation completed | Return final status from the service |
 
-Không chuyển lỗi permission service thành ALLOW để giữ portal hoạt động. Với action có side effect, nếu không xác định được quyết định authorization thì không thực hiện action.
+Never turn permission service failures into ALLOW just to keep the portal running. For operations with side effects, if an authorization decision cannot be determined, do not execute the action.
 
-Tránh trả thông tin quá chi tiết về resource mà caller không được phép nhìn thấy. Ví dụ, policy có thể không tiết lộ một deployment production có tồn tại hay không.
+Avoid returning overly detailed information about resources the caller is not permitted to view. For instance, policy may dictate not revealing whether a production deployment even exists.
 
-## 17. Audit và chống race condition
+## 17. Auditing and Preventing Race Conditions
 
-Permission check diễn ra tại một thời điểm. Resource có thể thay đổi giữa lúc kiểm tra và lúc side effect bắt đầu.
+Permission checks happen at a specific point in time. A resource can change between the check and the start of the side effect.
 
-Ví dụ:
+For example:
 
-1. User được phép trigger deployment vì đang là owner.
-2. Owner của deployment được thay đổi.
-3. Worker tiếp tục thực hiện trigger bằng trạng thái cũ.
+1. A user is allowed to trigger a deployment because they are currently the owner.
+2. Ownership of the deployment changes.
+3. A worker proceeds to trigger using stale state.
 
-Với action nhạy cảm, cân nhắc:
+For sensitive actions, consider:
 
-- Đọc resource và kiểm tra version/state trước khi mutate.
-- Thực hiện authorization và update trong transaction hoặc cơ chế khóa phù hợp.
-- Kiểm tra lại state ngay trước external side effect.
-- Dùng idempotency key để tránh trigger trùng khi client retry.
-- Hạn chế khoảng thời gian giữa authorize và side effect.
-- Ghi lại actor, resource ref, permission, decision, timestamp và operation ID.
+- Reading the resource and checking its version/state before mutating.
+- Performing authorization and state updates inside a transaction or appropriate lock.
+- Re-checking state right before external side effects.
+- Using idempotency keys to avoid duplicate triggers on client retries.
+- Minimizing the window between authorize and the side effect.
+- Recording actor, resource ref, permission, decision, timestamp, and operation ID.
 
-Audit record không nên chứa access token, API key, private key hoặc raw request body có dữ liệu nhạy cảm.
+Audit records must never contain access tokens, API keys, private keys, or raw request bodies holding sensitive data.
 
-## 18. Kiểm thử permission tại điểm thực thi
+## 18. Testing Permissions at the Enforcement Point
 
-Không chỉ kiểm tra frontend button có bị disable. Hãy gọi trực tiếp backend route để chứng minh authorization được enforce.
+Do not test only that a frontend button is disabled. Call the backend route directly to prove authorization is enforced.
 
-### 18.1 Ma trận kiểm thử cơ bản
+### 18.1 Basic Test Matrix
 
-| Caller | Resource | Permission | Kết quả mong đợi |
+| Caller | Resource | Permission | Expected Result |
 |---|---|---|---|
-| Owner | Deployment staging của mình | trigger | ALLOW |
-| Non-owner | Deployment staging của team khác | trigger | DENY |
-| Platform engineer | Deployment trong phạm vi được giao | trigger | ALLOW theo policy |
-| Developer | Deployment production ngoài phạm vi | trigger | DENY |
-| Anonymous caller | Bất kỳ deployment nào | trigger | Authentication failure |
-| Service principal không có scope | Deployment bất kỳ | trigger | DENY |
-| Owner | Resource không tồn tại | trigger | Không thực thi; trả 404 hoặc lỗi tương ứng |
-| Caller bất kỳ | Tạo deployment mới | create | Theo basic permission policy |
+| Owner | Their own staging deployment | trigger | ALLOW |
+| Non-owner | Another team's staging deployment | trigger | DENY |
+| Platform engineer | Deployment within assigned scope | trigger | ALLOW per policy |
+| Developer | Out-of-scope production deployment | trigger | DENY |
+| Anonymous caller | Any deployment | trigger | Authentication failure |
+| Unscoped service principal | Any deployment | trigger | DENY |
+| Owner | Non-existent resource | trigger | Do not execute; return 404 or matching error |
+| Any caller | Create new deployment | create | Per basic permission policy |
 
-### 18.2 Kiểm thử bằng HTTP request trực tiếp
+### 18.2 Testing with Direct HTTP Requests
 
-Dùng user token của môi trường test:
+Using a test-environment user token:
 
 ```bash
 curl -i -X POST \
@@ -816,134 +816,134 @@ curl -i -X POST \
   -d '{}'
 ```
 
-Lặp lại với token của owner, token của non-owner, token không có group membership, request không có token, resource ref không tồn tại, policy trả DENY và permission service không khả dụng.
+Repeat with an owner token, non-owner token, token lacking group membership, request without a token, non-existent resource ref, policy returning DENY, and permission service unavailable.
 
-Không dùng token production trong ví dụ hoặc ghi token thật vào shell history, issue hay log.
+Never use production tokens in examples or record real tokens in shell history, issues, or logs.
 
-### 18.3 Kiểm thử unit/integration ở backend
+### 18.3 Backend Unit/Integration Testing
 
-Mock HttpAuthService và PermissionsService để kiểm tra handler:
+Mock HttpAuthService and PermissionsService to test handlers:
 
-- ALLOW: service được gọi đúng một lần.
-- DENY: service không được gọi.
-- Conditional decision cho resource: framework phải trả definitive result trước khi side effect chạy.
-- Permission service throw error: handler không gọi service.
-- Caller không hợp lệ: không thực hiện mutation.
-- Retry request: idempotency logic ngăn side effect lặp ngoài ý muốn.
+- ALLOW: service is called exactly once.
+- DENY: service is not called.
+- Conditional decision on a resource: framework must yield a definitive result before side effects execute.
+- Permission service throws an error: handler does not call the service.
+- Invalid caller: no mutation is performed.
+- Retried request: idempotency logic prevents unintended duplicate side effects.
 
-Kiểm tra audit được ghi cho cả thành công và từ chối, nhưng không chứa secret.
+Verify audit logs are written for both approvals and denials without containing secrets.
 
-### 18.4 Kiểm thử policy và condition
+### 18.4 Testing Policies and Conditions
 
-Với custom rule:
+For custom rules:
 
-- apply cho kết quả đúng với resource thật.
-- toQuery tạo filter tương đương.
-- getResources trả đúng thứ tự và undefined cho resource không tồn tại.
-- Conditional decision chỉ được tạo cho resource permission.
-- User không có identity hợp lệ không nhận điều kiện owner rỗng mà vô tình được phép.
+- apply evaluates accurately against real resources.
+- toQuery generates an equivalent filter.
+- getResources preserves input order and returns undefined for missing resources.
+- Conditional decisions are generated only for resource permissions.
+- A user without a valid identity does not receive an empty owner condition that accidentally grants access.
 
-## 19. Lỗi thường gặp và cách xử lý
+## 19. Common Pitfalls and How to Fix Them
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| UI ẩn button nhưng API vẫn thực thi | Backend route không kiểm tra permission | Thêm authorize ngay trước side effect |
-| Policy trả DENY nhưng action vẫn chạy | Handler bỏ qua decision | Bắt buộc kiểm tra kết quả trước khi gọi service |
-| Mọi user đều được phép | Allow-all policy còn hoạt động hoặc custom policy fallback ALLOW | Kiểm tra policy module và deny-by-default |
-| Permission không được nhận diện | Chưa đăng ký với permissionsRegistry | Dùng addPermissions hoặc addResourceType đúng loại |
-| Resource permission luôn DENY | Sai resource type, resourceRef hoặc getResources | Đối chiếu ID, resource ref và registry |
-| Owner bị từ chối | Identity resolver/group membership hoặc owner ref không đồng nhất | Kiểm tra user entity ref và owner field |
-| Danh sách trả cả resource ngoài quyền | Backend không áp dụng conditional filter | Dùng authorizeConditional và filter ở data layer |
-| Danh sách trống dù policy cho phép | toQuery không khớp schema/filter của data layer | So sánh logic apply và toQuery |
-| Permission service lỗi nhưng action vẫn chạy | Handler fail-open | Chặn side effect khi không có decision hợp lệ |
-| User có thể giả mạo owner | Backend tin ownerRef hoặc requestedBy từ body | Lấy identity từ credentials và resource từ backend |
-| Background task dùng nhầm quyền user | Không phân biệt user principal và service principal | Thiết kế actor context và service policy rõ ràng |
-| Upstream chấp nhận action quá rộng | Shared token có quyền admin | Thu hẹp service account và kiểm tra Backstage policy |
-| Retry gây nhiều deployment | Không có idempotency hoặc kiểm tra trạng thái | Dùng idempotency key và state transition guard |
-| User truy cập URL trực tiếp được | Chỉ bảo vệ route/page ở frontend | Enforce permission ở backend handler |
-| Audit thiếu thông tin | Chỉ log status mà không có actor/resource/operation ID | Ghi structured audit với dữ liệu không nhạy cảm |
+| UI hides button but API still executes | Backend route lacks a permission check | Add authorize right before side effects |
+| Policy returns DENY but action still runs | Handler ignores the decision | Enforce checking decision.result before calling service |
+| Every user is allowed | Allow-all policy still active or custom policy defaults to ALLOW | Check policy module and enforce deny-by-default |
+| Permission not recognized | Not registered with permissionsRegistry | Call addPermissions or addResourceType appropriately |
+| Resource permission always returns DENY | Mismatched resource type, resourceRef, or getResources | Align IDs, resource refs, and registry registration |
+| Owner is denied | Identity resolver/group membership or owner ref mismatch | Inspect user entity ref and owner field |
+| List returns resources outside permission scope | Backend fails to apply conditional filter | Use authorizeConditional and filter at the data layer |
+| List is empty even though policy allows | toQuery does not match data layer schema/filter | Compare apply and toQuery logic |
+| Permission service errors yet action runs | Handler fails open | Block side effects whenever a valid decision is absent |
+| User can spoof owner | Backend trusts ownerRef or requestedBy from body | Derive identity from credentials and load resources on backend |
+| Background task uses wrong user permissions | Confusing user principals with service principals | Design clear actor contexts and service policies |
+| Upstream accepts overly broad actions | Shared token has admin privileges | Narrow service accounts and verify Backstage policies |
+| Retries trigger multiple deployments | Missing idempotency or state checks | Use idempotency keys and state transition guards |
+| User accesses URL directly | Protection only on frontend routes/pages | Enforce permissions in backend handlers |
+| Audit lacks details | Only logging status without actor/resource/operation ID | Log structured audit records with non-sensitive fields |
 
-## 20. Bài thực hành: bảo vệ thao tác Trigger Deployment
+## 20. Hands-on Exercise: Protecting the Trigger Deployment Action
 
-### Bối cảnh
+### Context
 
-DEVOPS_BACKSTAGE có plugin deployment hiển thị deployment của các Component. Team Platform yêu cầu service owner được trigger deployment staging cho resource họ sở hữu. Developer khác chỉ được xem trạng thái. Production deployment cần policy riêng và không nằm trong quyền mặc định.
+DEVOPS_BACKSTAGE has a deployment plugin displaying Component deployments. The Platform team requires that service owners can trigger staging deployments for resources they own. Other developers may only view status. Production deployments require a dedicated policy and are excluded from default permissions.
 
-### Phần A — Định nghĩa permission
+### Part A — Define Permissions
 
-1. Tạo deployment-common/src/permissions.ts.
-2. Khai báo deployment.create, deployment.read và deployment.trigger.
-3. Gắn resourceType cho quyền đọc và trigger.
-4. Export permission definitions từ common package.
+1. Create deployment-common/src/permissions.ts.
+2. Declare deployment.create, deployment.read, and deployment.trigger.
+3. Attach resourceType to read and trigger permissions.
+4. Export permission definitions from the common package.
 
-### Phần B — Đăng ký resource type
+### Part B — Register the Resource Type
 
-1. Tạo deploymentResourceRef.
-2. Viết rule isDeploymentOwner.
-3. Đăng ký deploymentTriggerPermission và rules qua addResourceType.
-4. Cung cấp getResources để tải deployment theo resource ID.
-5. Đăng ký basic permission deploymentCreatePermission bằng addPermissions.
+1. Create deploymentResourceRef.
+2. Implement the isDeploymentOwner rule.
+3. Register deploymentTriggerPermission and rules via addResourceType.
+4. Implement getResources to load deployments by resource ID.
+5. Register basic permission deploymentCreatePermission via addPermissions.
 
-### Phần C — Viết policy
+### Part C — Write the Policy
 
-1. Lấy userEntityRef từ UserInfoService.
-2. Trả conditional decision cho deploymentTriggerPermission.
-3. Chỉ cho phép owner của resource.
-4. Trả DENY cho permission không được policy xử lý.
-5. Xác minh group membership đã được resolve nếu policy cần quyền theo team.
+1. Retrieve userEntityRef from UserInfoService.
+2. Return a conditional decision for deploymentTriggerPermission.
+3. Allow only the resource owner.
+4. Return DENY for permissions not handled by the policy.
+5. Verify group membership is resolved if the policy evaluates team permissions.
 
-### Phần D — Enforce tại route
+### Part D — Enforce at the Route
 
-1. Tạo endpoint POST /deployments/:deploymentId/trigger.
-2. Lấy credentials bằng httpAuth.credentials.
-3. Gọi permissions.authorize với permission và resourceRef.
-4. Từ chối nếu kết quả không phải ALLOW.
-5. Sau đó mới gọi deploymentService.trigger.
-6. Lấy actor từ trusted credentials để ghi audit.
-7. Trả operation ID và trạng thái accepted.
+1. Create the POST /deployments/:deploymentId/trigger endpoint.
+2. Extract credentials using httpAuth.credentials.
+3. Call permissions.authorize with the permission and resourceRef.
+4. Reject if the result is not ALLOW.
+5. Only then call deploymentService.trigger.
+6. Extract the actor from trusted credentials for auditing.
+7. Return the operation ID and accepted status.
 
-### Phần E — Frontend và kiểm thử
+### Part E — Frontend and Testing
 
-1. Dùng usePermission để disable button khi user không được phép.
-2. Gọi API trực tiếp bằng token owner và non-owner.
-3. Xác minh non-owner bị từ chối ở backend.
-4. Thử thiếu token và token không hợp lệ.
-5. Thử resource không tồn tại.
-6. Giả lập permission service lỗi và xác minh không có deployment được trigger.
-7. Kiểm tra audit log và idempotency khi gửi lại request.
+1. Use usePermission to disable the button when the user is not allowed.
+2. Call the API directly with owner and non-owner tokens.
+3. Verify non-owners are rejected by the backend.
+4. Test missing tokens and invalid tokens.
+5. Test non-existent resources.
+6. Simulate permission service failure and verify no deployment is triggered.
+7. Check audit logs and idempotency when resending requests.
 
-### Tiêu chí hoàn thành
+### Completion Criteria
 
-- Phân biệt authentication và authorization.
-- Định nghĩa basic permission và resource permission đúng mục đích.
-- Đăng ký permission/resource type với registry.
-- Backend lấy credentials từ HttpAuthService.
-- Backend kiểm tra permission trước khi side effect xảy ra.
-- Resource permission dùng đúng resource ref.
-- Conditional rule có apply và toQuery tương đương.
-- Collection endpoint lọc dữ liệu ở data layer.
-- Policy xử lý unknown permission theo deny-by-default.
-- Frontend check chỉ cải thiện UX.
-- Scaffolder/background task có actor/service identity rõ ràng.
-- Provider credential có quyền tối thiểu.
-- Có audit, idempotency và kiểm thử direct API.
+- Distinguish authentication and authorization.
+- Define basic and resource permissions appropriately.
+- Register permissions/resource types with the registry.
+- Backend extracts credentials from HttpAuthService.
+- Backend checks permissions before side effects occur.
+- Resource permissions use proper resource refs.
+- Conditional rules have equivalent apply and toQuery logic.
+- Collection endpoints filter data at the data layer.
+- Policy handles unknown permissions as deny-by-default.
+- Frontend checks only improve UX.
+- Scaffolder/background tasks have clear actor/service identities.
+- Provider credentials follow least privilege.
+- Auditing, idempotency, and direct API tests are in place.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Vì sao authentication thành công chưa đủ để cho phép trigger deployment?
-2. Vì sao ẩn button không bảo vệ được backend route?
-3. Basic permission khác resource permission ở điểm nào?
-4. Khi nào dùng authorize và khi nào dùng authorizeConditional?
-5. resourceRef được dùng để làm gì?
-6. Vì sao getResources phải trả đúng thứ tự resource refs?
-7. apply và toQuery cần tương đương như thế nào?
-8. Ai chịu trách nhiệm đưa ra policy decision và ai enforce?
-9. Vì sao không được tin requestedBy từ request body?
-10. Khi nào cần kiểm tra quyền lại trong background task?
-11. Vì sao shared service token có thể tạo confused deputy?
-12. Làm thế nào để kiểm thử chắc chắn rằng DENY không tạo side effect?
+1. Why is successful authentication insufficient to allow triggering a deployment?
+2. Why does hiding a button fail to protect a backend route?
+3. How does a basic permission differ from a resource permission?
+4. When do you use authorize vs. authorizeConditional?
+5. What is resourceRef used for?
+6. Why must getResources return items in the exact order of resource refs?
+7. How must apply and toQuery correspond?
+8. Who makes policy decisions and who enforces them?
+9. Why must requestedBy from a request body never be trusted?
+10. When should permissions be re-checked inside a background task?
+11. How can a shared service token create a confused deputy?
+12. How do you verify in tests that DENY causes no side effects?
 
-## 21. Tài liệu tham khảo
+## 21. References
 
 - [Backstage — Permissions Overview](https://backstage.io/docs/permissions/overview/)
 - [Backstage — Permission Concepts](https://backstage.io/docs/permissions/concepts/)
@@ -957,5 +957,4 @@ DEVOPS_BACKSTAGE có plugin deployment hiển thị deployment của các Compon
 - [Backstage — Frontend Components with Authorization](https://backstage.io/docs/permissions/plugin-authors/05-frontend-authorization/)
 - [Backstage — usePermission API](https://backstage.io/api/stable/functions/_backstage_plugin-permission-react.usePermission.html)
 
-> **Lưu ý phiên bản:** Permission Framework, core services và plugin permission integrations có thể thay đổi theo phiên bản Backstage. Đối chiếu API reference và tài liệu của đúng phiên bản package đang cài. Các ví dụ route và resource rules trong bài là mẫu để tổ chức theo use case deployment; cần thay kiểu resource, data layer và policy theo hệ thống thực tế. Bài này tập trung vào kiểm tra permission tại điểm thực thi; chưa thực hiện vòng Content QA chuyên môn.
-
+> **Version Note:** The Permission Framework, core services, and plugin permission integrations may change across Backstage versions. Consult the API reference and documentation for your exact installed package versions. Route examples and resource rules in this lesson illustrate patterns tailored to a deployment use case; adapt resource types, data layers, and policies to your real system. This lesson focuses on checking permissions at the point of action enforcement and has not yet undergone a dedicated Content QA pass.

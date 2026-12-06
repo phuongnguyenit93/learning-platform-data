@@ -1,23 +1,23 @@
-# Mạng overlay và giao tiếp giữa các node
+# Overlay Networking and Inter-Node Communication
 
-Một ứng dụng có hai container: API đặt trên máy `swarm-a`, worker đặt trên máy `swarm-b`. Hai container đều có địa chỉ IP riêng, nhưng địa chỉ này nằm trong những không gian mạng khác nhau. API có thể gọi worker bằng tên service hay không? Khi một task bị thay và được lập lịch sang node khác, client có phải cập nhật IP? Nếu cổng của container chỉ được publish trên một node, vì sao request gửi tới một node khác vẫn có thể tới service? Và nếu trạng thái Swarm báo `Ready` nhưng hai task không nói chuyện được, lỗi nằm ở cổng điều khiển, VXLAN, DNS hay firewall?
+An application has two containers: an API placed on machine `swarm-a`, and a worker placed on machine `swarm-b`. Both containers have their own IP addresses, yet those addresses reside in separate network namespaces. Can the API call the worker by service name? When a task is replaced and scheduled onto another node, must clients update IP addresses? If a container's port is published only on one node, why can requests sent to another node still reach the service? And if Swarm reports nodes as `Ready` yet two tasks cannot talk, is the fault in control ports, VXLAN, DNS, or firewalls?
 
-Docker Swarm sử dụng **overlay network** để kết nối các task/container nằm trên nhiều Docker Engine nodes trong cùng một Swarm. Overlay tạo ra một mạng logic ở phía trên mạng vật lý (*underlay*), kết hợp cơ chế mạng của Linux, thông tin thành viên của Swarm, khám phá service qua DNS và đường dữ liệu VXLAN. Nó giải quyết bài toán **giao tiếp liên node**, nhưng không thay việc thiết kế mạng host, firewall, mã hóa, load balancing hoặc phân quyền ứng dụng.
+Docker Swarm uses an **overlay network** to connect tasks/containers across multiple Docker Engine nodes in the same Swarm. An overlay creates a logical network atop the physical (*underlay*) network, combining Linux networking primitives, Swarm membership state, DNS-based service discovery, and a VXLAN data path. It solves **inter-node communication**, without replacing host network design, firewalls, encryption, load balancing, or application authorization.
 
-Bài thuộc chương **Docker Swarm** của module `DEVOPS_RUNTIME_DELIVERY_CONTAINERIZATION_DOCKER`. Trong phạm vi học kiến trúc Docker Engine, container, network, volume, Dockerfile/BuildKit, Compose và vận hành an toàn, trọng tâm là **đường đi gói tin giữa các node, dịch vụ nội bộ, ingress routing mesh, tách mạng và xử lý sự cố có bằng chứng**.
+This lesson belongs to the **Docker Swarm** chapter of the `DEVOPS_RUNTIME_DELIVERY_CONTAINERIZATION_DOCKER` module. Within the scope of Docker Engine architecture, containers, networking, volumes, Dockerfile/BuildKit, Compose, and safe operations, the focus is on **inter-node packet paths, internal service discovery, ingress routing mesh, network segmentation, and evidence-based troubleshooting**.
 
-Sau bài này, người học cần có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích quan hệ giữa **underlay network**, **overlay network**, **VXLAN**, **Swarm control plane** và **service discovery**.
-2. Xác định các cổng liên node quan trọng: `2377/TCP`, `7946/TCP+UDP`, `4789/UDP` mặc định; yêu cầu bổ sung khi mã hóa overlay.
-3. Phân biệt **VIP**, **DNS round-robin**, `tasks.<service>`, **ingress routing mesh** và publish `mode=host`.
-4. Tạo overlay riêng cho services, kiểm tra task placement và kết nối từ container ở node này sang container ở node khác.
-5. Hiểu phạm vi `--attachable`, overlay encryption, MTU, multi-NIC và rủi ro xung đột subnet.
-6. Chẩn đoán lỗi theo từng lớp thay vì thay cấu hình firewall/daemon một cách phỏng đoán.
+1. Explain the relationship between the **underlay network**, **overlay network**, **VXLAN**, **Swarm control plane**, and **service discovery**.
+2. Identify critical inter-node ports: `2377/TCP`, `7946/TCP+UDP`, `4789/UDP` by default, plus additional requirements for encrypted overlays.
+3. Distinguish **VIP**, **DNS round-robin**, `tasks.<service>`, **ingress routing mesh**, and `mode=host` publishing.
+4. Create a dedicated overlay for services, inspect task placement, and verify connectivity from a container on one node to a container on another.
+5. Understand the scope of `--attachable`, overlay encryption, MTU, multi-NIC hosts, and subnet overlap risks.
+6. Diagnose failures layer by layer instead of guessing firewall or daemon changes.
 
-## 1. Bài toán mà overlay network giải quyết
+## 1. The problem overlay networking solves
 
-Với Docker Engine độc lập, một bridge network trên host A không tự mở rộng sang host B:
+On standalone Docker Engines, a bridge network on host A does not extend automatically to host B:
 
 ```text
 Host A                                Host B
@@ -30,182 +30,182 @@ Host A                                Host B
                  underlay IP network
 ```
 
-Một container ở host A không thể chỉ giả định rằng địa chỉ `172.y.y.y` trong bridge của host B có thể định tuyến trực tiếp. Docker bridge networks thường phục vụ liên lạc **cục bộ trên một Engine**. Việc expose host port, thiết lập route thủ công hoặc vận hành reverse proxy có thể giải quyết một số luồng riêng lẻ, nhưng khó quản lý nếu tasks thay đổi node liên tục.
+A container on host A cannot simply assume that `172.y.y.y` inside host B's bridge is directly routable. Docker bridge networks normally serve **local communication on one Engine**. Exposing host ports, adding manual static routes, or running reverse proxies can bridge individual flows, yet becomes hard to maintain as tasks move across nodes continuously.
 
-Swarm overlay cung cấp một mạng logic:
+A Swarm overlay provides a unified logical network:
 
 ```mermaid
 flowchart LR
-    A["Node swarm-a"] --> U["Underlay: IP connectivity giữa các hosts"]
+    A["Node swarm-a"] --> U["Underlay: IP connectivity between hosts"]
     B["Node swarm-b"] --> U
     C["Node swarm-c"] --> U
-    API["Task API trên swarm-a"] --> O["Overlay app-net: IP/subnet logic"]
-    WORK["Task worker trên swarm-b"] --> O
-    DB["Task khác trên swarm-c"] --> O
-    O -->|"VXLAN qua underlay"| U
+    API["API task on swarm-a"] --> O["Overlay app-net: logical IP/subnet"]
+    WORK["Worker task on swarm-b"] --> O
+    DB["Other task on swarm-c"] --> O
+    O -->|"VXLAN over underlay"| U
 ```
 
-**Đường đi chính:** task gửi packet tới IP trên overlay; runtime/network stack sử dụng thông tin endpoint và cơ chế encapsulation để vận chuyển qua underlay tới node đích; node đích đưa packet tới task trên overlay.
+**Core path:** a task sends packets to an overlay IP; the runtime/network stack uses endpoint metadata and encapsulation to transport frames across the underlay to the target node; the target node decapsulates and delivers packets to the destination task on the overlay.
 
-Từ góc nhìn ứng dụng, giao tiếp có thể đơn giản như:
+From the application's perspective, communication can be as simple as:
 
 ```text
 http://worker:8080
 ```
 
-vì Docker cung cấp DNS/service discovery cho các service được kết nối vào mạng phù hợp.
+because Docker provides DNS/service discovery for services attached to the shared network.
 
-**Không hiểu sai:** overlay không tự cho các container trên mọi mạng khác nhau gọi nhau. Chúng phải có **mạng chung phù hợp, đường dưới mạng hoạt động và quyền truy cập không bị policy ngăn**.
+**Do not misunderstand:** overlays do not let containers on unrelated networks talk automatically. They require a **shared eligible network, functioning underlay connectivity, and no blocking policies**.
 
-## 2. Phân biệt network plane và application plane
+## 2. Distinguishing the network plane and the application plane
 
-Một Swarm hoạt động có nhiều luồng mạng:
+An active Swarm carries multiple network flows:
 
-| Luồng | Thành phần | Dùng để làm gì? |
+| Flow | Components | Purpose |
 | --- | --- | --- |
-| **Control plane** | Swarm managers, workers, Docker Engine | Join cluster, quản lý trạng thái, lập lịch task, quản trị service/network |
-| **Gossip/network discovery** | Các Swarm nodes | Trao đổi thông tin thành viên và endpoint/network |
-| **Overlay data plane** | Linux network stack, VXLAN endpoints | Chuyển packets giữa containers ở các nodes |
-| **Service discovery** | Docker embedded DNS, VIP/DNSRR | Chuyển tên service thành endpoint có thể truy cập |
-| **Ingress routing mesh** | Published ports, ingress network/load balancing | Đưa lưu lượng vào published service thông qua nodes |
-| **Application plane** | HTTP, gRPC, database protocols, message queue | Giao tiếp nghiệp vụ cần auth/TLS/retry |
+| **Control plane** | Swarm managers, workers, Docker Engine | Cluster join, state management, task scheduling, service/network admin |
+| **Gossip/network discovery** | Swarm nodes | Exchanging membership and endpoint/network state |
+| **Overlay data plane** | Linux network stack, VXLAN endpoints | Carrying packets between containers across nodes |
+| **Service discovery** | Docker embedded DNS, VIP/DNSRR | Resolving service names to reachable endpoints |
+| **Ingress routing mesh** | Published ports, ingress network/load balancing | Routing external traffic into published services across nodes |
+| **Application plane** | HTTP, gRPC, database protocols, message queues | Business traffic requiring auth/TLS/retries |
 
-Một node báo còn trong cluster chỉ cho thấy **một phần trạng thái điều khiển**. Nó không khẳng định đường VXLAN/UDP, app TCP listener hoặc DNS đang hoạt động đúng.
+A node reporting itself present in the cluster reflects only **part of the control-plane status**. It does not verify VXLAN/UDP data paths, app TCP listeners, or DNS resolution.
 
 ```mermaid
 flowchart TD
-    S["Service API gọi tên backend"] --> DNS["Embedded DNS / service discovery"]
-    DNS --> VIP["VIP hoặc task endpoint IP"]
+    S["API service calls backend name"] --> DNS["Embedded DNS / service discovery"]
+    DNS --> VIP["VIP or task endpoint IP"]
     VIP --> NET["Overlay logical network"]
-    NET --> VX["VXLAN / data plane qua underlay"]
-    VX --> DEST["Task backend trên node khác"]
-    DEST --> APP["Port ứng dụng đang lắng nghe"]
+    NET --> VX["VXLAN / data plane over underlay"]
+    VX --> DEST["Backend task on another node"]
+    DEST --> APP["Listening application port"]
 ```
 
-Nếu lỗi ở tầng nào, triệu chứng và cách kiểm tra sẽ khác nhau. Ví dụ tên service resolve được nhưng TCP timeout có thể chỉ ra **data plane hoặc listener**, không nhất thiết là DNS.
+Symptoms and checks vary by failing layer. For example, a service name resolving cleanly followed by a TCP timeout points to the **data plane or listener**, not necessarily DNS.
 
-## 3. Managers, workers, tasks và service endpoints
+## 3. Managers, workers, tasks, and service endpoints
 
-Swarm có các đối tượng chính:
+Key Swarm objects:
 
-- **Manager node:** duy trì trạng thái cluster, quản lý services, nhận administrative API và lập lịch tasks.
-- **Worker node:** nhận tasks được phân công và chạy chúng theo cơ chế runtime.
-- **Service:** khai báo image, số replicas, networks, ports, placement, update policy.
-- **Task:** một đơn vị được Swarm lập lịch trên node; vòng đời task là đối tượng riêng.
-- **Container:** tiến trình runtime thực thi cho task.
-- **Overlay network:** mạng logic mà task/service có thể được gắn vào.
-- **Endpoint:** nơi service/task được truy cập trong network theo VIP hoặc DNSRR.
+- **Manager node:** maintains cluster state, manages services, exposes administrative APIs, and schedules tasks.
+- **Worker node:** accepts assigned tasks and executes them via the container runtime.
+- **Service:** declares image, replica count, networks, ports, placement, and update policies.
+- **Task:** a unit scheduled by Swarm onto a node; the task lifecycle is distinct.
+- **Container:** the runtime process executing the task.
+- **Overlay network:** the logical network services/tasks attach to.
+- **Endpoint:** where a service/task is reached on the network via VIP or DNSRR.
 
-Ví dụ:
+Example:
 
 ```text
 Service: api
-Replicas mong muốn: 3
+Desired replicas: 3
 
 Task 1 → Node swarm-a → container api.1...
 Task 2 → Node swarm-b → container api.2...
 Task 3 → Node swarm-c → container api.3...
 ```
 
-Khi Task 2 lỗi, Swarm có thể tạo **task mới** ở cùng hoặc node khác. IP của task mới có thể đổi. Client nên dùng **tên service**, DNSRR với cập nhật endpoint thích hợp hoặc một load balancer được quản lý, không lưu cứng IP của từng task.
+When Task 2 fails, Swarm can create a **new task** on the same or a different node, and the new task's IP can change. Clients should connect via **service name**, DNSRR with proper endpoint refresh, or a managed load balancer—never hardcode individual task IPs.
 
-**Điểm quan trọng:** overlay tạo kết nối giữa tasks, còn **Swarm scheduler quyết định tasks được đặt ở đâu**. Không có yêu cầu các replicas phải chạy trên nhiều nodes nếu chưa có placement/availability strategy.
+**Key point:** overlays provide connectivity between tasks, while the **Swarm scheduler decides where tasks run**. Replicas are not forced across distinct nodes without explicit placement/availability design.
 
-## 4. Điều kiện nền tảng trước khi tạo overlay
+## 4. Prerequisites before creating an overlay
 
-Mạng overlay không hoạt động chỉ bằng việc đặt `-d overlay` trên hai Engine độc lập. Nodes cần tham gia **cùng Swarm**, có underlay IP connectivity và hỗ trợ network driver/runtime tương ứng.
+Overlay networking will not work merely by passing `-d overlay` on two independent Engines. Nodes must belong to the **same Swarm**, have underlay IP connectivity, and support the network driver/runtime.
 
-Checklist cơ bản:
+Baseline checklist:
 
-1. Các Docker Engines có versions/runtime tương thích theo chính sách vận hành.
-2. Nodes có **IP ổn định** và có thể liên lạc hai chiều theo underlay network.
-3. Firewall/security groups mở **đúng protocol và port giữa các nodes được tin cậy**.
-4. Subnet dành cho overlay không xung đột với các mạng host/VPN/cloud/khách hàng quan trọng.
-5. Docker Engine có quyền quản lý network interfaces và VXLAN.
-6. MTU/fragmentation phù hợp với underlay và loại encapsulation.
-7. Swarm managers có thể duy trì quorum; join tokens/certificates được quản lý an toàn.
-8. DNS/services được truy cập **từ container gắn cùng mạng**, không suy luận từ DNS của laptop.
+1. Docker Engines run compatible versions/runtimes per operational policy.
+2. Nodes have **stable IPs** and bidirectional reachability over the underlay network.
+3. Firewalls/security groups allow **exact required protocols and ports between trusted nodes**.
+4. Overlay subnets do not collide with critical host, VPN, cloud, or client networks.
+5. Docker Engine has privileges to manage network interfaces and VXLAN.
+6. MTU/fragmentation accounts for the underlay and encapsulation overhead.
+7. Swarm managers maintain quorum, and join tokens/certificates are managed securely.
+8. DNS/services are queried **from a container on the same network**, not inferred from a laptop's host DNS.
 
-**Không sử dụng các máy thật không thuộc quyền quản trị để tham gia Swarm thử nghiệm.** Thao tác `swarm init`/`join`, mở firewall hoặc đổi daemon network có thể ảnh hưởng workloads khác.
+**Never join unmanaged or unowned machines into an experimental Swarm.** `swarm init`/`join`, firewall changes, or daemon network edits can disrupt other workloads.
 
-## 5. Các cổng và giao thức liên node cần kiểm soát
+## 5. Inter-node ports and protocols to control
 
-Với Docker Swarm Linux và cấu hình data path mặc định, các luồng thường cần là:
+For Linux Docker Swarm with the default data-path configuration, required flows typically include:
 
-| Giao thức/port | Vai trò | Các node cần kết nối |
+| Protocol/port | Role | Nodes needing connectivity |
 | --- | --- | --- |
-| `2377/TCP` | Swarm management/control plane | Workers/managers đến managers theo topology |
-| `7946/TCP` | Network discovery/communication | Giữa Swarm nodes |
-| `7946/UDP` | Network discovery/gossip | Giữa Swarm nodes |
-| `4789/UDP` | VXLAN overlay data traffic mặc định | Giữa nodes có giao tiếp overlay |
-| IP protocol **50 (ESP)** | IPsec payload khi dùng encrypted overlay trên môi trường hỗ trợ | Giữa nodes tham gia encrypted overlay |
-| Service published ports | Ingress traffic của ứng dụng | Theo `mode=ingress` hoặc `mode=host`, firewall policy |
+| `2377/TCP` | Swarm management/control plane | Workers/managers to managers per topology |
+| `7946/TCP` | Network discovery/communication | Between Swarm nodes |
+| `7946/UDP` | Network discovery/gossip | Between Swarm nodes |
+| `4789/UDP` | Default VXLAN overlay data traffic | Between nodes communicating over overlays |
+| IP protocol **50 (ESP)** | IPsec payload for encrypted overlays where supported | Between nodes participating in encrypted overlays |
+| Service published ports | Application ingress traffic | Per `mode=ingress` or `mode=host` and firewall policy |
 
-**ESP là giao thức IP số 50, không phải “TCP port 50” hay “UDP port 50”.** Chỉ mở TCP/UDP 50 không tương đương cho phép IPsec ESP.
+**ESP is IP protocol number 50, not “TCP port 50” or “UDP port 50.”** Opening TCP/UDP port 50 does not permit IPsec ESP.
 
-### Mở đúng phạm vi, không công khai tất cả
+### Open narrowly, never to everyone
 
-- Chỉ cho phép traffic liên node từ **các địa chỉ/node thuộc cluster được tin cậy**.
-- Không mở `2377`, `7946`, `4789` ra Internet công khai theo kiểu toàn bộ nguồn.
-- Các published service ports có security policy riêng; có thể phục vụ client hoặc chỉ internal load balancer.
-- Cloud security groups, host firewall, network ACL và network appliance đều cần khớp.
-- Đừng nhầm một phép thử TCP port thành bằng chứng UDP VXLAN đã đi qua.
+- Allow inter-node traffic strictly from **trusted cluster node addresses**.
+- Never expose `2377`, `7946`, or `4789` to the public Internet or all sources.
+- Apply dedicated security policies to published service ports—whether serving public clients or only an internal load balancer.
+- Cloud security groups, host firewalls, network ACLs, and physical appliances must all agree.
+- Never treat a successful TCP port check as proof that UDP VXLAN packets pass through.
 
-**Lưu ý version:** data path VXLAN port mặc định có thể được tùy chỉnh khi khởi tạo Swarm bằng cờ như `--data-path-port` trên Engine hỗ trợ; nếu đã thay thì không tiếp tục giả định mọi node dùng `4789/UDP`.
+**Version note:** the default VXLAN data-path port can be customized at Swarm initialization with flags such as `--data-path-port` on supported Engines; if customized, do not assume every node uses `4789/UDP`.
 
-## 6. Dòng dữ liệu VXLAN đi như thế nào?
+## 6. How does the VXLAN data flow travel?
 
-Overlay sử dụng cơ chế **VXLAN** để vận chuyển frame của mạng logic bên trong packet của underlay.
+Overlays use **VXLAN** to encapsulate logical network frames inside underlay packets.
 
-Ví dụ mô hình:
+Conceptual model:
 
 ```text
 Task A: 10.20.0.3/24          Task B: 10.20.0.7/24
 Node A: 192.0.2.11            Node B: 192.0.2.12
 
-A gửi packet tới 10.20.0.7
+A sends packet to 10.20.0.7
      ↓
-Node A gói traffic overlay vào UDP/VXLAN
+Node A encapsulates overlay frame into UDP/VXLAN
      ↓
-Underlay: 192.0.2.11 → 192.0.2.12, UDP 4789 mặc định
+Underlay: 192.0.2.11 → 192.0.2.12, default UDP 4789
      ↓
-Node B tháo VXLAN encapsulation
+Node B decapsulates VXLAN
      ↓
-Task B nhận packet tại 10.20.0.7
+Task B receives packet at 10.20.0.7
 ```
 
-Đây là địa chỉ ví dụ và khái niệm, **không phải IP của một Swarm thật**. Đừng dùng `192.0.2.0/24` như mạng production.
+These addresses are purely conceptual examples, **not IPs of a real Swarm**. Never use `192.0.2.0/24` as a production network.
 
-VXLAN làm tăng overhead header so với việc chỉ gửi packet IP trực tiếp. Nếu underlay MTU nhỏ hoặc kết nối đi qua VPN, firewall, cloud tunnel hay đường link đặc biệt, có thể xuất hiện **packet fragmentation, PMTUD blackhole, timeout với payload lớn**.
+VXLAN adds header overhead compared to raw IP packets. If the underlay MTU is constrained or traffic crosses VPNs, firewalls, cloud tunnels, or specialized links, **packet fragmentation, PMTUD blackholes, and timeouts on large payloads** can occur.
 
-### Điều VXLAN không tự làm
+### What VXLAN does not do automatically
 
-- Không tự xác thực một HTTP request.
-- Không mặc định mã hóa toàn bộ payload overlay.
-- Không cung cấp database consistency.
-- Không bảo đảm task đích có port đang lắng nghe.
-- Không thể vượt qua firewall chặn UDP data path.
-- Không thay năng lực chuyển mạch/định tuyến của mạng vật lý.
+- Does not authenticate HTTP requests.
+- Does not encrypt all overlay payloads by default.
+- Does not provide database consistency.
+- Does not guarantee the destination task has a listening port open.
+- Cannot bypass firewalls dropping UDP data-path traffic.
+- Does not replace switching/routing reliability of the physical network.
 
-## 7. `--advertise-addr`, `--listen-addr` và `--data-path-addr`
+## 7. `--advertise-addr`, `--listen-addr`, and `--data-path-addr`
 
-Trong Swarm, các địa chỉ này phục vụ những mục đích khác nhau:
+In Swarm, these address flags serve distinct roles:
 
-| Tham số | Mục đích | Cần chú ý |
+| Flag | Purpose | Key consideration |
 | --- | --- | --- |
-| `--advertise-addr` | Địa chỉ node công bố cho các thành viên khác liên hệ tới Swarm control plane | IP/DNS ổn định, reachable từ các nodes |
-| `--listen-addr` | Địa chỉ/port nơi node lắng nghe kết nối Swarm management | Không nhất thiết là IP mạng dữ liệu |
-| `--data-path-addr` | Địa chỉ/interface dùng cho overlay data traffic giữa nodes | Hữu ích khi có NIC riêng cho data |
-| `--data-path-port` | UDP port cho overlay data traffic, mặc định thường là 4789 | Phải thống nhất và hỗ trợ trong cluster |
+| `--advertise-addr` | Address announced to peers to reach this node's Swarm control plane | Stable IP/DNS reachable by other nodes |
+| `--listen-addr` | Address/port where the node listens for Swarm management connections | Need not match the data-network IP |
+| `--data-path-addr` | Address/interface used for inter-node overlay data traffic | Useful when dedicating a separate NIC for data |
+| `--data-path-port` | UDP port for overlay data traffic (usually 4789 default) | Must be consistent and supported cluster-wide |
 
-Trên một VM chỉ có một NIC, control và data traffic thường dùng cùng một interface. Trên host có hai NIC:
+On a single-NIC VM, control and data traffic typically share one interface. On a dual-NIC host:
 
 ```text
 eth0 / 10.77.0.11   ← management/control
 eth1 / 10.78.0.11   ← overlay data traffic
 ```
 
-Một lựa chọn khởi tạo **chỉ minh họa cho lab được cấp phép**:
+An initialization option **for an authorized lab only**:
 
 ```bash
 docker swarm init \
@@ -213,38 +213,38 @@ docker swarm init \
   --data-path-addr 10.78.0.11
 ```
 
-Cần có mạng underlay kết nối các NIC data của mọi node; lựa chọn một địa chỉ **không thể liên hệ từ node khác** sẽ khiến overlay hỏng dù control plane có thể hoạt động.
+Underlay connectivity must join the data NICs across all nodes; picking a `--data-path-addr` **unreachable from peer nodes** breaks overlay traffic even while the control plane stays up.
 
-### Sai lầm điển hình
+### Typical mistakes
 
-- Dùng IP chỉ có trên laptop quản trị, không có trên Docker host.
-- Dùng địa chỉ DHCP thay đổi sau reboot.
-- Chỉ cho phép TCP 2377 giữa management interfaces, nhưng chặn UDP 4789 giữa data interfaces.
-- Chọn một data interface không được route tới các nodes khác.
-- Đặt overlay subnet trùng với IP range của network management hoặc VPN.
+- Using an IP present only on an admin laptop, not on the Docker host.
+- Using DHCP addresses that change across reboots.
+- Allowing TCP 2377 between management interfaces while blocking UDP 4789 between data interfaces.
+- Choosing a data interface with no route to peer nodes.
+- Picking an overlay subnet overlapping management or VPN IP ranges.
 
-**Đừng đổi NIC/daemon network settings trên cluster production trước khi có mapping, maintenance và rollback plan.**
+**Never change NIC or daemon network settings on a production cluster without mapping, a maintenance window, and a rollback plan.**
 
-## 8. Ba mạng dễ bị nhầm: `ingress`, `docker_gwbridge`, overlay tùy chỉnh
+## 8. Three commonly confused networks: `ingress`, `docker_gwbridge`, and custom overlays
 
-Trong một Linux Swarm node, có thể gặp:
+On a Linux Swarm node, you may see:
 
-| Network | Bản chất | Vai trò |
+| Network | Nature | Role |
 | --- | --- | --- |
-| `ingress` | Overlay đặc biệt do Swarm quản lý | Routing mesh cho các service published theo `mode=ingress` |
-| `docker_gwbridge` | Bridge network cục bộ trên node, không phải overlay chung | Kết nối một số overlay endpoints với mạng ngoài/host |
-| `app-net` do quản trị tạo | Overlay network tùy chỉnh | Service-to-service traffic theo scope ứng dụng |
-| `bridge` mặc định | Bridge cục bộ trên Docker Engine | Standalone containers trên cùng host, không tự nối multi-host |
-| `host` | Network mode dùng host namespace theo platform | Không phải Swarm overlay network |
-| `none` | Network isolation | Không có network interface ngoài loopback theo cấu hình |
+| `ingress` | Special Swarm-managed overlay | Routing mesh for services published via `mode=ingress` |
+| `docker_gwbridge` | Local bridge network on each node, not a shared overlay | Connects overlay endpoints to the host/external network |
+| Admin-created `app-net` | Custom overlay network | Scoped service-to-service application traffic |
+| Default `bridge` | Local bridge on Docker Engine | Standalone containers on one host; no multi-host span |
+| `host` | Network mode using the host namespace per platform | Not a Swarm overlay network |
+| `none` | Network isolation | Loopback-only / no external network interface configured |
 
-Mạng `ingress` **không phải lựa chọn mặc định tốt để làm toàn bộ traffic nội bộ của mọi ứng dụng**. Nên tạo những overlay networks riêng theo nhóm services/trust boundaries cần giao tiếp.
+The `ingress` network **is not a good default for all internal application traffic**. Create dedicated overlay networks matching service groups and trust boundaries.
 
-**Không xóa hoặc tái tạo `ingress`/`docker_gwbridge` tùy tiện trên Swarm đang hoạt động**. Đây là các tài nguyên hạ tầng có thể ảnh hưởng published ports và các service khác.
+**Never delete or recreate `ingress` or `docker_gwbridge` casually on an active Swarm.** They are infrastructure networks supporting published ports and other services.
 
-## 9. Tạo overlay network riêng cho services
+## 9. Creating a dedicated overlay network for services
 
-Sau khi đã có Swarm, trên **manager node**:
+Once Swarm is active, on a **manager node**:
 
 ```bash
 docker network create \
@@ -252,22 +252,22 @@ docker network create \
   app-net
 ```
 
-Sau đó:
+Then inspect:
 
 ```bash
 docker network ls
 docker network inspect app-net
 ```
 
-Một overlay do người quản trị tạo có **scope swarm** và có thể được dùng bởi services trên các nodes khác. Thông thường network này được phân phối/hiện thực tại nodes khi có endpoints cần đến, vì thế danh sách endpoint cục bộ có thể khác theo node.
+An admin-created overlay has **swarm scope** and can be used by services across nodes. Typically, the network is realized/instantiated on worker nodes on demand when local endpoints need it, so local network lists can differ by node.
 
-### Tại sao tạo network trên manager?
+### Why create the network on a manager?
 
-Quản trị overlay network thuộc đối tượng Swarm, cần thực hiện qua manager API phù hợp. Một worker có thể chạy tasks được gắn vào overlay đã khai báo, nhưng không phải nơi tùy tiện tạo network cluster-scoped theo cách của manager.
+Overlay network administration is a Swarm-level operation requiring the manager API. Workers run tasks attached to declared overlays, rather than creating cluster-scoped networks arbitrarily like managers.
 
-### Network không tự chứa service
+### A network alone contains no services
 
-Chỉ tạo `app-net` **chưa làm các container bắt đầu nói chuyện được**. Phải attach services vào mạng:
+Merely creating `app-net` **does not make containers talk**. Attach services to the network:
 
 ```bash
 docker service create \
@@ -277,11 +277,11 @@ docker service create \
   example/api:1.0
 ```
 
-Dòng `example/api:1.0` là image placeholder, không phải artifact đã được tạo và kiểm thử trong bài. Trong thực tế chọn image đã được publish ở registry mà **mọi node được lập lịch** có thể pull, tốt nhất pin digest và xét platform.
+`example/api:1.0` is an image placeholder, not a verified artifact built in this lesson. In practice, choose an image published to a registry that **every eligible node** can pull, preferably pinned by digest and verified for platform compatibility.
 
-## 10. `--attachable`: cho phép standalone containers tham gia overlay
+## 10. `--attachable`: allowing standalone containers into an overlay
 
-Một overlay dành cho Swarm services **không mặc định** cho mọi standalone container tùy ý attach vào. Nếu cần một container chạy bằng `docker run` tham gia network Swarm, có thể tạo mạng dạng attachable:
+An overlay created for Swarm services **does not by default** allow arbitrary standalone containers to attach. If a `docker run` container must join a Swarm network, create an attachable network:
 
 ```bash
 docker network create \
@@ -290,7 +290,7 @@ docker network create \
   debug-net
 ```
 
-Trên một node có quyền phù hợp, có thể dùng:
+On a node with proper authorization, you can run:
 
 ```bash
 docker run --rm \
@@ -299,36 +299,36 @@ docker run --rm \
   sh -c 'echo "attached for permitted diagnostics"'
 ```
 
-### Trade-off bảo mật
+### Security trade-off
 
-`--attachable` làm tăng các chủ thể có thể tham gia network: người có quyền Docker API trên node có thể tạo standalone container và cho nó vào overlay đó theo điều kiện runtime. Điều này hữu ích khi debug, nhưng không phải cơ chế cô lập chặt chẽ nhất.
+`--attachable` widens who can join the network: anyone with Docker API privileges on a node can launch a standalone container onto that overlay subject to runtime rules. This is convenient for debugging, yet weakens strict isolation.
 
-| Lựa chọn | Khi nào phù hợp |
+| Choice | When appropriate |
 | --- | --- |
-| Overlay không attachable | Chỉ Swarm services theo cấu hình quản lý |
-| Overlay attachable | Debug/sidecar đặc thù có kiểm soát, standalone membership thực sự cần |
-| Network riêng cho debug | Tránh mở rộng quyền vào mạng chứa dữ liệu nhạy cảm |
-| Service debug được deploy có thời hạn | Có thể audit và gỡ sau điều tra |
+| Non-attachable overlay | Managed Swarm services only |
+| Attachable overlay | Controlled diagnostics/sidecars where standalone membership is genuinely required |
+| Dedicated debug network | Avoid exposing sensitive data networks |
+| Time-boxed debug service | Auditable and removable after investigation |
 
-**Không bật `--attachable` cho mọi overlay của production chỉ vì tiện chạy `docker exec`**. `docker exec` vào một task container đang chạy không yêu cầu network attachable; nó thực thi process mới trong chính container đó.
+**Do not enable `--attachable` on every production overlay just to run `docker exec`.** `docker exec` into a running task container does not require an attachable network; it runs a new process directly inside that container.
 
-## 11. Khám phá service: vì sao không nên lưu IP của task?
+## 11. Service discovery: why never store task IPs?
 
-Swarm tasks có vòng đời động. Khi một task bị thay, vị trí node và overlay IP có thể khác. Docker cung cấp service discovery nội bộ trên các networks được gắn.
+Swarm tasks have dynamic lifecycles. When a task is replaced, its node and overlay IP can change. Docker provides internal service discovery across attached networks.
 
-Ví dụ một API gọi backend theo **service name**:
+For example, an API calls a backend by **service name**:
 
 ```text
 http://backend:8080
 ```
 
-Khi cả hai services có chung overlay, DNS nội bộ có thể trả về một VIP hoặc danh sách task IPs tùy endpoint mode.
+When both services share an overlay, internal DNS returns either a VIP or a list of task IPs depending on endpoint mode.
 
 ### Embedded DNS
 
-Container thường dùng một DNS resolver do Docker cung cấp, trong nhiều Linux network configurations là `127.0.0.11`. Đây là **resolver bên trong network namespace**, không phải DNS server công khai của host.
+Containers typically use a Docker-provided DNS resolver—in many Linux network configurations, `127.0.0.11`. This is a **resolver inside the container network namespace**, not the host's public DNS server.
 
-Kiểm tra từ container trên network liên quan:
+Verify from a container on the relevant network:
 
 ```bash
 cat /etc/resolv.conf
@@ -338,54 +338,54 @@ cat /etc/resolv.conf
 nslookup backend
 ```
 
-`nslookup` phụ thuộc image có công cụ này. Một image distroless có thể không có shell/diagnostic tools; không nên đưa toàn bộ bộ công cụ debug vào production image chỉ để kiểm tra DNS.
+`nslookup` depends on the image shipping that tool. Distroless images may omit shells and diagnostic utilities; do not bloat production images with full debug toolkits just to test DNS.
 
-### Điều kiện dịch vụ được resolve
+### Conditions for service resolution
 
-- Client ở network có thể nhìn thấy service.
-- Service/task có endpoint trong network tương ứng.
-- Embedded DNS và thông tin endpoint đã hội tụ.
-- Tên dịch vụ đúng scope; khi dùng stack, tên có thể được prefix theo stack.
-- DNS caching trong application có được xử lý khi tasks đổi IP.
+- Client resides on a network able to see the service.
+- Target service/tasks have endpoints on that matching network.
+- Embedded DNS and endpoint state have converged.
+- Service name matches scope; within stacks, names may carry a stack prefix.
+- Application DNS caching handles task IP changes cleanly.
 
-**Không suy ra DNS nội bộ của Swarm hoạt động từ việc host `nslookup backend` thành công**: host DNS và embedded Docker DNS là hai nơi khác nhau.
+**Never infer Swarm internal DNS works just because `nslookup backend` succeeded on the host:** host DNS and Docker embedded DNS are completely separate.
 
-## 12. VIP mode: một địa chỉ đại diện cho service
+## 12. VIP mode: one address representing a service
 
-Mặc định, Swarm service thường dùng endpoint mode **VIP** (*Virtual IP*) trên overlay networks.
+By default, Swarm services generally use **VIP** (*Virtual IP*) endpoint mode on overlay networks.
 
 ```mermaid
 flowchart LR
-    CLIENT["Client trên app-net"] --> DNS["DNS: backend → VIP"]
+    CLIENT["Client on app-net"] --> DNS["DNS: backend → VIP"]
     DNS --> VIP["Service VIP"]
-    VIP --> T1["Task 1 trên node A"]
-    VIP --> T2["Task 2 trên node B"]
-    VIP --> T3["Task 3 trên node C"]
+    VIP --> T1["Task 1 on node A"]
+    VIP --> T2["Task 2 on node B"]
+    VIP --> T3["Task 3 on node C"]
 ```
 
-Khái niệm:
+Conceptually:
 
-1. Client resolve tên service.
-2. DNS có thể trả về **một VIP** của service trên network.
-3. Cơ chế nội bộ của Swarm/Linux phân phối traffic tới các task endpoints phù hợp.
-4. Khi task bị thay, VIP có thể vẫn ổn định trong vòng đời service/network, còn backend task IP thay đổi.
+1. The client resolves the service name.
+2. DNS returns **a VIP** for the service on that network.
+3. Swarm/Linux internal load balancing distributes traffic across healthy task endpoints.
+4. When a task is replaced, the VIP persists across the service/network lifecycle while backend task IPs change.
 
-Kiểm tra:
+Inspect with:
 
 ```bash
 docker service inspect backend --format \
   'mode={{.Spec.EndpointSpec.Mode}} virtualIPs={{json .Endpoint.VirtualIPs}}'
 ```
 
-**VIP không phải TCP proxy tầng ứng dụng với healthcheck chuyên sâu**. Nó không tự đảm bảo request idempotency, circuit breaking, mTLS, retry hoặc session affinity cho ứng dụng.
+**A VIP is not an application-layer TCP proxy with deep healthchecks.** It does not automatically provide request idempotency, circuit breaking, mTLS, retries, or application session affinity.
 
 ### Long-lived connections
 
-Nếu client duy trì một kết nối TCP/gRPC lâu tới task A, Swarm không thể tự chuyển **kết nối đang tồn tại** sang task B mà không gián đoạn khi task A chết. Application cần timeout, reconnect, retry và xử lý state thích hợp.
+If a client holds a long-lived TCP/gRPC connection to task A, Swarm cannot seamlessly migrate that **already established socket** to task B without dropping when task A dies. Applications need timeouts, reconnects, retries, and proper state management.
 
-## 13. DNS round-robin: trả về địa chỉ task thay vì VIP
+## 13. DNS round-robin: returning task addresses instead of a VIP
 
-Swarm có endpoint mode `dnsrr`:
+Swarm provides endpoint mode `dnsrr`:
 
 ```bash
 docker service create \
@@ -396,40 +396,40 @@ docker service create \
   example/backend:1.0
 ```
 
-Với mode này, truy vấn DNS có thể trả về danh sách **task IPs** thay vì một VIP, để client hoặc external load balancer tự thực hiện phân phối kết nối.
+In this mode, DNS queries return a list of **task IPs** instead of a single VIP, letting the client or external load balancer distribute connections.
 
-| Tiêu chí | VIP | DNSRR |
+| Criterion | VIP | DNSRR |
 | --- | --- | --- |
-| Kết quả DNS thông dụng | Một virtual IP | Danh sách task IPs |
-| Nơi làm load balancing | Cơ chế service-level internal LB | Client/LB chọn địa chỉ trong DNS answers |
-| Ảnh hưởng khi task IP thay | Client thường tiếp tục dùng VIP | Client phải làm mới DNS và xử lý stale IP |
-| Kết nối lâu dài | Vẫn cần reconnect/retry | Vẫn cần reconnect/retry |
-| Phù hợp với | Phần lớn service-to-service traffic đơn giản | Client/LB có endpoint discovery riêng |
-| Caveat | Không phải app-aware load balancing | DNS cache/TTL và stale task list cần xử lý |
+| Typical DNS result | One virtual IP | List of task IPs |
+| Where load balancing occurs | Service-level internal LB mechanism | Client/LB picks an address from DNS records |
+| Effect when task IP changes | Client continues hitting VIP | Client must refresh DNS and handle stale IPs |
+| Long-lived connections | Still require reconnect/retry | Still require reconnect/retry |
+| Best suited for | Most simple service-to-service traffic | Clients/LBs with their own endpoint discovery |
+| Caveat | Not app-aware L7 balancing | DNS cache/TTL and stale task lists need care |
 
-### DNSRR và ingress published ports
+### DNSRR and ingress published ports
 
-Trong Swarm, **không nên kết hợp DNSRR endpoint mode với ingress publish mode như một cấu hình được bảo đảm hỗ trợ**; Docker có giới hạn cụ thể đối với việc dùng `dnsrr` cùng `mode=ingress`. Khi cần DNSRR và đưa traffic từ ngoài vào, nên thiết kế **external load balancer** hoặc cân nhắc `mode=host` theo use case, rồi kiểm tra trên Engine version mục tiêu.
+In Swarm, **do not combine `dnsrr` endpoint mode with `ingress` publish mode as a supported configuration**; Docker documents explicit restrictions against using `dnsrr` together with `mode=ingress`. When external traffic must reach a DNSRR service, design an **external load balancer** or consider `mode=host` per use case, and verify on your target Engine version.
 
-Không nên chuyển endpoint mode của production service chỉ để xem DNS có đổi: thay mode có thể gây service update/recreate và tác động kết nối đang sống.
+Never flip a production service's endpoint mode casually just to watch DNS change: switching modes can trigger service updates/recreation and disrupt live connections.
 
-### Tên `tasks.<service>`
+### `tasks.<service>` queries
 
-Trên nhiều phiên bản Swarm, truy vấn:
+On many Swarm versions, querying:
 
 ```bash
 nslookup tasks.backend
 ```
 
-có thể cung cấp các task addresses thay vì chỉ VIP. Điều này hữu ích khi kiểm tra endpoints trực tiếp nhưng không phải lý do để application tự hardcode danh sách task IP.
+returns individual task addresses rather than only the VIP. This helps inspect live endpoints directly, though it is not a reason to hardcode task IP lists in applications.
 
-## 14. Ingress routing mesh: published port trên nhiều node
+## 14. Ingress routing mesh: published ports across multiple nodes
 
-Một vấn đề khác là **client bên ngoài Swarm** cần truy cập HTTP service.
+Another requirement is **clients outside the Swarm** accessing an HTTP service.
 
-Khi publish service port theo `mode=ingress`, Swarm dùng routing mesh. Về mặt hành vi, client có thể gửi tới **published port trên một node thuộc Swarm**, kể cả node đó **không trực tiếp chạy task** của service; packet được định tuyến qua hạ tầng ingress tới một task.
+When publishing a service port with `mode=ingress`, Swarm uses the routing mesh. Functionally, clients can connect to the **published port on any Swarm node**, even if that node **does not host a task** of the service; packets route over the ingress infrastructure to a running task.
 
-Ví dụ:
+Example:
 
 ```bash
 docker service create \
@@ -446,26 +446,26 @@ flowchart TD
     C --> B["Node B :18080"]
     A --> IN["Swarm ingress routing mesh"]
     B --> IN
-    IN --> T1["Task web.1 trên node A"]
-    IN --> T2["Task web.2 trên node C"]
+    IN --> T1["Task web.1 on node A"]
+    IN --> T2["Task web.2 on node C"]
 ```
 
-**Không nhầm:** ingress publish đưa lưu lượng **từ ngoài vào service**, còn overlay tùy chỉnh như `app-net` phục vụ **nhiều luồng service-to-service nội bộ**. Một service có thể đồng thời tham gia `app-net` và network `ingress` phục vụ published port.
+**Do not confuse:** ingress publishing brings **external traffic into a service**, whereas custom overlays like `app-net` carry **internal service-to-service flows**. A service can attach to both `app-net` and the `ingress` network serving its published port.
 
-### Routing mesh không tạo HTTP load balancer cao cấp
+### The routing mesh is not a full HTTP load balancer
 
-- Không tự quản lý TLS certificates, HTTP routing theo path/host header.
-- Không tự cung cấp WAF, authentication hoặc rate limit.
-- Không đảm bảo affinity của ứng dụng.
-- Published ports theo ingress có thể lộ trên **nhiều node**, không chỉ node thực sự đặt task.
-- Lượng traffic phải đi qua thêm network hops nếu client vào một node khác node chạy task.
-- Source IP mà task nhìn thấy có thể khác địa chỉ client thực, tùy ingress/NAT/proxy path.
+- Does not manage TLS certificates or L7 HTTP routing by path/Host header.
+- Does not provide WAF, authentication, or rate limiting.
+- Does not guarantee application affinity.
+- Ingress-published ports can be exposed on **many nodes**, not solely nodes running tasks.
+- Traffic takes extra network hops when arriving at a node that does not run the target task.
+- The source IP seen by the task may differ from the real client IP depending on ingress/NAT/proxy paths.
 
-Để phục vụ traffic production, thường dùng external LB/reverse proxy, TLS, readiness và health monitoring phù hợp, ngay cả khi Swarm ingress đã có routing mesh.
+For production traffic, place an appropriate L7 external LB/reverse proxy with TLS, readiness, and health monitoring in front, even when Swarm ingress provides the routing mesh.
 
-## 15. Publish `mode=host`: chỉ node có task nhận cổng service
+## 15. Publishing with `mode=host`: only nodes running tasks expose the port
 
-Một lựa chọn khác:
+Another option:
 
 ```bash
 docker service create \
@@ -476,41 +476,41 @@ docker service create \
   nginx:alpine
 ```
 
-Với **host publish mode**, published port được gắn trực tiếp trên node **đang chạy task**, không tự dùng ingress routing mesh để nhận traffic qua mọi node.
+With **host publish mode**, the published port binds directly on the node **running the task**, without using the ingress routing mesh to accept traffic across all nodes.
 
-| Chủ đề | `mode=ingress` | `mode=host` |
+| Aspect | `mode=ingress` | `mode=host` |
 | --- | --- | --- |
-| Nút nhận traffic | Nhiều node trong Swarm có thể nhận published port | Node nơi service task chạy |
-| Đường forwarding | Có ingress routing mesh | Không dùng Swarm ingress routing mesh theo cách đó |
-| LB ngoài | Có thể gửi tới nodes tham gia Swarm được mở port | Phải biết những nodes nào đang có task |
-| Source IP / network hop | Có thể bị NAT/chuyển tiếp qua node khác | Có thể giảm số hop, nhưng vẫn cần kiểm chứng stack |
-| Scale nhiều tasks với published port cố định | Routing mesh xử lý mapping theo service | **Có thể xung đột port** nếu nhiều tasks cùng node |
-| Use case | Truy cập service qua mesh đơn giản | External LB quản lý backend nodes rõ ràng, yêu cầu kiểm soát ingress |
+| Receiving nodes | Many Swarm nodes can accept the published port | Only nodes running a service task |
+| Forwarding path | Uses ingress routing mesh | Bypasses ingress routing mesh for that port |
+| External LB | Can target any Swarm node with port open | Must track exactly which nodes host tasks |
+| Source IP / network hops | May traverse NAT/forwarding across nodes | Can reduce hops, though stack verification still needed |
+| Scaling multiple tasks with fixed port | Routing mesh handles service mapping | **Port conflicts occur** if multiple tasks land on one node |
+| Use case | Simple mesh-wide port exposure | External LB managing explicit backends, strict path control |
 
-**Lưu ý port collisions:** nếu `mode=host` và published port cố định, không phải mọi cách scale/placement đều hợp lệ trên cùng node. Cần cân nhắc one-task-per-node, published port động hoặc cấu trúc load balancer phù hợp.
+**Port collision warning:** with `mode=host` and a fixed published port, not every scale/placement plan fits on one node. Plan one-task-per-node constraints, dynamic published ports, or an appropriate load-balancer topology.
 
-### Ingress vs host publish không đổi internal DNS
+### Ingress vs. host publishing does not change internal DNS
 
-Dù dùng `mode=host` để đưa traffic từ ngoài vào, một service vẫn có thể tham gia overlay `app-net` và được services khác gọi qua DNS nội bộ. Hai cơ chế phục vụ các bài toán khác nhau.
+Even when exposing external traffic via `mode=host`, a service can remain attached to overlay `app-net` and be called by other services via internal DNS. The two mechanisms solve different problems.
 
-## 16. Các kiểu giao tiếp trong Swarm: bảng tổng hợp
+## 16. Communication patterns in Swarm: summary table
 
-| Người gọi → đích | Đường đi nên cân nhắc | Cần publish port? |
+| Caller → destination | Recommended path | Publish port needed? |
 | --- | --- | --- |
-| API task → backend service trong cùng overlay | Tên service, VIP/DNSRR, overlay | **Không** |
-| Task node A → task node B cùng overlay | VXLAN data plane qua underlay | **Không** |
-| Client bên ngoài → HTTP service qua ingress mesh | Published port `mode=ingress` | **Có** |
-| Client/LB ngoài → task trên host mode | Published port trên đúng task node | **Có** |
-| App → external database trên mạng khác | Egress qua gateway/routing/network policy | Tùy DB, không phải Swarm service publish |
-| Quản trị node → manager API | Docker CLI/API và Swarm control plane | Không liên quan app publish |
-| Standalone debug container → overlay attachable | Attach network có chủ đích | Không cần nếu debug nội bộ |
-| Manager → worker để lập lịch | Control plane, TLS/Swarm protocols | Không liên quan HTTP service port |
+| API task → backend service on same overlay | Service name, VIP/DNSRR, overlay | **No** |
+| Task on node A → task on node B on same overlay | VXLAN data plane over underlay | **No** |
+| External client → HTTP service via ingress mesh | Published port `mode=ingress` | **Yes** |
+| External client/LB → task in host mode | Published port on exact task node | **Yes** |
+| App → external database on another network | Egress via gateway/routing/network policy | Depends on DB; not Swarm service publish |
+| Node admin → manager API | Docker CLI/API and Swarm control plane | Unrelated to app publishing |
+| Standalone debug container → attachable overlay | Intentional network attachment | Not needed for internal debugging |
+| Manager → worker for scheduling | Control plane, TLS/Swarm protocols | Unrelated to HTTP service ports |
 
-**Một service không cần publish port để được gọi từ service khác trên cùng overlay.** Publish cổng chỉ khi có **caller nằm ngoài đường truy cập nội bộ** hoặc kiến trúc thực sự yêu cầu.
+**A service does not need a published port to be called by another service on the same overlay.** Publish ports only when **callers sit outside internal overlay access** or architecture explicitly demands it.
 
-## 17. Mạng overlay tạo ranh giới, nhưng không phải full network policy
+## 17. Overlays provide boundaries, not a full network policy
 
-Nếu API và database ở mạng `private-db`, trong khi frontend ở `public-web`, có thể giới hạn network membership:
+If the API and database share `private-db` while the frontend sits on `public-web`, you can restrict network membership:
 
 ```text
 Frontend ── public-web ── API
@@ -518,22 +518,22 @@ Frontend ── public-web ── API
                           └── private-db ── Database
 ```
 
-Frontend không được gắn `private-db` sẽ không có đường mặc định qua overlay đó tới database. Đây là một lớp phân tách hữu ích.
+Because the frontend is not attached to `private-db`, it has no default route over that overlay to the database—a useful segmentation layer.
 
-Nhưng cần cẩn trọng:
+Yet remain cautious:
 
-- Một service **đã gắn** vào overlay thường có khả năng kết nối tới những endpoints trên mạng đó nếu không có firewall/LSM/application policy bổ sung.
-- Nếu API đồng thời ở cả hai mạng, nó có thể là điểm trung chuyển logic bị lạm dụng nếu ứng dụng bị chiếm quyền.
-- Network segmentation không thay database authentication/authorization.
-- Không coi overlay name là một secret hoặc một control xác thực.
-- Người có quyền quản trị Docker Engine/Swarm có thể tạo hoặc sửa network attachments.
-- Không dựa vào việc không publish DB port để cho phép DB không cần password hoặc TLS.
+- Any service **attached** to an overlay can normally reach endpoints on that network unless blocked by host firewalls, LSMs, or app policies.
+- Because the API bridges both networks, a compromised API becomes a pivot point.
+- Network segmentation never replaces database authentication and authorization.
+- Never treat an overlay name as a secret or an authentication control.
+- Anyone with Docker Engine/Swarm admin rights can create or alter network attachments.
+- Never skip database passwords or TLS simply because the DB port isn't published.
 
-**Least privilege:** mỗi service chỉ tham gia các networks nó cần, chỉ publish ports thực sự phục vụ bên ngoài và dùng authentication/TLS ở lớp ứng dụng.
+**Least privilege:** attach services strictly to needed networks, publish only externally required ports, and enforce application-layer auth and TLS.
 
-## 18. Mã hóa overlay: tùy chọn `--opt encrypted`
+## 18. Overlay encryption: `--opt encrypted`
 
-Đường Swarm control plane có cơ chế xác thực/chứng chỉ của Swarm, nhưng **overlay data traffic không nhất thiết được mã hóa theo mặc định**. Trên Linux Engine hỗ trợ, có thể tạo encrypted overlay:
+While the Swarm control plane uses Swarm certificates and mutual TLS, **overlay data traffic is not necessarily encrypted by default**. On supported Linux Engines, you can create an encrypted overlay:
 
 ```bash
 docker network create \
@@ -542,7 +542,7 @@ docker network create \
   secure-backend
 ```
 
-Cơ chế mã hóa overlay của Docker trên những môi trường hỗ trợ dùng IPsec cho traffic VXLAN giữa các node, với yêu cầu thông qua **IP protocol 50/ESP** và network paths liên quan.
+Docker's overlay encryption on supported platforms uses IPsec for inter-node VXLAN traffic, requiring **IP protocol 50/ESP** and compatible network paths.
 
 ```mermaid
 flowchart LR
@@ -551,76 +551,76 @@ flowchart LR
     NB --> B["Task B"]
 ```
 
-### Những giới hạn của encrypted overlay
+### Limitations of encrypted overlays
 
-1. Có **overhead CPU và packet size**, ảnh hưởng throughput/latency/MTU.
-2. Chỉ bảo vệ những traffic thuộc **encrypted overlay** theo cơ chế hỗ trợ; traffic đến các mạng khác không tự được mã hóa.
-3. Không thay TLS/mTLS giữa các ứng dụng, không bảo vệ trước một node đã bị compromise.
-4. Không tự bảo vệ log, cache, volume hoặc dữ liệu ở registry.
-5. Một số platform — đặc biệt Windows containers — có giới hạn/không hỗ trợ tính năng mã hóa overlay tương ứng; **không bật bừa trên cluster mixed-OS**.
-6. Firewall cần cho ESP thực sự đi qua; một gateway/NAT appliance có thể xử lý IPsec không phù hợp.
-7. Không coi cờ đã có trong network options là bằng chứng cryptographic traffic đi qua đúng đường; cần xác minh trên các nodes và network paths được cấp phép.
+1. Adds **CPU and packet-size overhead**, affecting throughput, latency, and MTU.
+2. Protects only traffic traversing **that encrypted overlay** per supported mechanism; traffic on other networks is not automatically encrypted.
+3. Does not replace application-level TLS/mTLS and does not protect against a compromised node.
+4. Does not protect logs, caches, volumes, or registry data.
+5. Some platforms—especially Windows containers—have limits or lack support for equivalent overlay encryption; **never enable blindly on mixed-OS clusters**.
+6. Firewalls must allow ESP through; certain gateways/NAT appliances handle IPsec poorly.
+7. Seeing the flag in network options is not cryptographic proof packets traverse properly; verify on authorized nodes and paths.
 
-### Khi nào nên bật?
+### When should you enable it?
 
-Cân nhắc nếu traffic giữa nodes đi qua hạ tầng không hoàn toàn tin cậy hoặc có yêu cầu defense in depth. Nhưng với dữ liệu nhạy cảm, **TLS ở lớp ứng dụng vẫn cần thiết** để xác thực danh tính service/endpoint và bảo vệ trên đường đi end-to-end theo chính sách.
+Consider it when inter-node traffic crosses infrastructure that is not fully trusted or defense-in-depth requires it. Even then, **application-layer TLS remains essential** for end-to-end service identity verification and policy compliance.
 
-## 19. TLS của Swarm control plane khác TLS/mTLS của ứng dụng
+## 19. Swarm control-plane TLS vs. application TLS/mTLS
 
-Swarm có cơ chế chứng chỉ và xác thực node phục vụ control plane. Nó không tự biến mọi kết nối HTTP bên trong overlay thành HTTPS.
+Swarm manages node certificates and authentication for the control plane. It does not automatically convert plain HTTP inside overlays into HTTPS.
 
-| Lớp | Bảo vệ gì? | Không tự bảo vệ gì? |
+| Layer | What it protects | What it does NOT protect automatically |
 | --- | --- | --- |
-| Swarm node identity/control-plane TLS | Quản lý node và trao đổi control-plane theo cơ chế Swarm | Plain HTTP app traffic trong overlay thông thường |
-| Encrypted overlay/IPsec | Overlay data giữa nodes tham gia network phù hợp | Traffic app ngoài overlay, endpoints trong node bị chiếm quyền |
-| App TLS/mTLS | Mã hóa/xác thực giao tiếp giữa các services được cấu hình | Container filesystem và secret đã rò |
-| Authn/authz ứng dụng | Ai có quyền gọi API hoặc đọc DB | UDP VXLAN underlay availability |
-| Firewall/network ACL | Những node/port/protocol được phép qua underlay | Xác thực payload HTTP ở lớp ứng dụng |
+| Swarm node identity/control-plane TLS | Node management and control-plane exchanges per Swarm | Plaintext HTTP app traffic inside ordinary overlays |
+| Encrypted overlay/IPsec | Overlay data between nodes on that network | App traffic outside overlay; endpoints on compromised nodes |
+| App TLS/mTLS | Encryption/authentication between configured services | Container filesystems and leaked secrets |
+| App authn/authz | Who can call an API or read a DB | UDP VXLAN underlay availability |
+| Firewalls/network ACLs | Allowed nodes/ports/protocols over underlay | Application-layer HTTP payload validation |
 
-### Join token và node trust
+### Join tokens and node trust
 
-Một Swarm join token là **thông tin nhạy cảm**. Không đưa token vào tài liệu công khai, tickets hoặc CI logs. Việc một host được join vào Swarm không phải thao tác vô hại: node mới trở thành một thành phần của cơ sở hạ tầng cluster và có thể được lập lịch tasks theo vai trò và policy.
+A Swarm join token is **sensitive information**. Never put tokens into public documentation, tickets, or CI logs. Joining a host to Swarm is not harmless: the new node becomes cluster infrastructure capable of receiving tasks according to its role and policy.
 
-Không mount Docker socket hoặc cấp manager credentials cho ứng dụng chỉ để nó khám phá DNS service.
+Never mount the Docker socket or hand manager credentials to an app just so it can discover service DNS.
 
-## 20. MTU và payload lớn: lỗi chỉ xuất hiện với một số request
+## 20. MTU and large payloads: failures affecting only certain requests
 
-VXLAN encapsulation và encryption làm tăng overhead. Với underlay có MTU 1500, **effective payload MTU của overlay có thể nhỏ hơn 1500**.
+VXLAN encapsulation and encryption add header overhead. With a 1500-byte underlay MTU, the **effective payload MTU of the overlay is smaller than 1500**.
 
-Ví dụ:
+Example:
 
 ```text
-Underlay Ethernet/IP path MTU: 1500 (giả định)
-Outer IP + UDP + VXLAN headers: overhead thêm
-Encrypted overlay: overhead có thể tăng tiếp
-Overlay effective MTU: thấp hơn underlay
+Underlay Ethernet/IP path MTU: 1500 (assumed)
+Outer IP + UDP + VXLAN headers: extra overhead
+Encrypted overlay: further overhead
+Overlay effective MTU: lower than underlay
 ```
 
-Giá trị **không thể áp dụng một con số cố định** cho mọi nền tảng vì còn IPv4/IPv6, VLAN, VPN, ESP, host NIC offloads và network driver.
+No **single fixed number applies across all platforms**, because IPv4/IPv6, VLANs, VPNs, ESP, NIC offloads, and drivers vary.
 
-### Dấu hiệu mismatch MTU
+### Signs of MTU mismatch
 
-- HTTP healthcheck nhỏ thành công, response hoặc upload lớn bị treo.
-- DNS resolve được và TCP handshake có thể thành công, nhưng TLS handshake/data transfer lỗi.
-- Một số đường đi node A↔B hoạt động, A↔C thất bại vì underlay khác.
-- Retransmission tăng hoặc có `fragmentation needed`/PMTUD issues.
-- Không có lỗi rõ ràng trong `docker service ps`; tasks vẫn `Running`.
+- Small HTTP healthchecks pass while large responses or uploads hang.
+- DNS resolves and TCP handshake succeeds, yet TLS handshake or bulk transfer stalls.
+- Node A↔B works while A↔C fails due to a different underlay path.
+- Retransmissions spike or `fragmentation needed`/PMTUD issues occur.
+- `docker service ps` shows no obvious error; tasks remain `Running`.
 
-### Cách chẩn đoán
+### How to diagnose
 
-1. Xác định interface/route của **underlay** giữa source và destination nodes.
-2. Xem MTU của interface, VPN, cloud network và security appliance.
-3. Quan sát MTU của các overlay interfaces theo công cụ hỗ trợ.
-4. Thử những kích thước payload có kiểm soát, không flood mạng production.
-5. Kiểm tra ICMP/PMTUD và có firewall nào vô tình chặn thông tin cần thiết không.
-6. Nếu dùng encrypted overlay, tính thêm overhead ESP.
-7. Thay MTU theo cấu hình chính thức của driver/Engine **sau khi có test và rollback plan**.
+1. Identify the **underlay** interface and route between source and destination nodes.
+2. Check MTUs of host interfaces, VPNs, cloud networks, and security appliances.
+3. Inspect overlay interface MTUs with supported tooling.
+4. Test controlled payload sizes without flooding production networks.
+5. Check ICMP/PMTUD and whether firewalls drop required messages.
+6. If using encrypted overlays, factor in ESP overhead.
+7. Adjust MTU via official driver/Engine configuration **only after testing and preparing a rollback plan**.
 
-**Đừng tắt toàn bộ firewall hoặc giảm MTU tùy tiện** chỉ vì một test HTTP lớn bị timeout.
+**Never disable entire firewalls or change MTUs arbitrarily** just because one large HTTP test timed out.
 
-## 21. Xung đột subnet và địa chỉ overlay
+## 21. Subnet conflicts and overlay addressing
 
-Overlay networks có IP address spaces riêng. Khi chọn subnet:
+Overlay networks allocate their own IP address spaces. When picking a subnet:
 
 ```bash
 docker network create \
@@ -629,59 +629,59 @@ docker network create \
   app-net
 ```
 
-Hãy đảm bảo subnet **không xung đột** với:
+Verify the subnet **does not conflict** with:
 
-- IP subnet của Docker hosts, management VLAN.
-- Mạng VPN đi tới databases/partner.
-- Cloud VPC/VNet hoặc transit routing.
-- Một network khác trong cùng Swarm theo policy.
-- Route được quảng bá từ môi trường on-premises.
+- Docker host subnets or management VLANs.
+- VPN ranges reaching databases or partners.
+- Cloud VPC/VNet or transit routing CIDRs.
+- Other networks in the same Swarm per policy.
+- Routes advertised from on-premises environments.
 
-Địa chỉ `10.92.10.0/24` chỉ là ví dụ private subnet; cần chọn theo IPAM của tổ chức.
+`10.92.10.0/24` is only an example private subnet; pick ranges from your organization's IPAM.
 
 ### Default address pools
 
-Docker Swarm hỗ trợ cấu hình pools cho overlay allocation theo tính năng/phiên bản Engine, có thể chỉ định khi **khởi tạo Swarm**. Việc thay default pools sau khi cluster đã hình thành không nên coi là một sửa đổi runtime đơn giản; có thể cần migration/recreate theo documentation hỗ trợ.
+Docker Swarm allows configuring overlay allocation pools (per Engine features/version), typically specified during **Swarm initialization**. Changing default pools after a cluster is running is not a trivial runtime tweak; migration or recreation per supported docs may be required.
 
-**Không chạy `docker swarm leave --force` hoặc init lại cluster production để thay subnet.** Phải thiết kế phương án di chuyển networks/services và đánh giá data/state trước.
+**Never run `docker swarm leave --force` or re-init a production cluster to change subnets.** Plan network/service migration and evaluate data/state first.
 
-### Vì sao xung đột subnet gây lỗi “khó hiểu”?
+### Why subnet conflicts cause baffling bugs
 
-Task có thể gửi traffic tới một IP mà kernel ưu tiên route qua overlay thay vì VPN hoặc ngược lại. DNS phân giải đúng nhưng packet đi sai interface hoặc mất ở NAT/route layer. Vì vậy khi điều tra cần xem **route table và network overlaps**, không chỉ DNS.
+Tasks may send traffic toward an IP whose kernel route prefers the overlay instead of a VPN—or vice versa. DNS resolves properly, yet packets leave the wrong interface or vanish at NAT/routing layers. Always inspect **route tables and network overlaps**, not just DNS.
 
-## 22. DNS service name và thay đổi task placement
+## 22. Service DNS names and task placement changes
 
-Khi service scale hoặc một task chết:
+When a service scales or a task dies:
 
 ```text
-Task web.1 ở node A → lỗi
-Swarm lập lịch task thay thế web.1... ở node C
-Task mới có thể nhận IP overlay khác
-Service name/VIP vẫn là cách client truy cập
+Task web.1 on node A → fails
+Swarm schedules replacement web.1... on node C
+New task may receive a different overlay IP
+Service name/VIP remains the client's access point
 ```
 
-Sự hội tụ cần thời gian. Trong giai đoạn chuyển đổi, client có thể gặp:
+Convergence takes time. During transitions, clients may experience:
 
-- Kết nối TCP cũ bị đóng/reset.
-- DNS cached task IP đã hết hiệu lực.
-- Service chưa đủ replicas healthy.
-- Readiness chưa đạt dù container đã `Running`.
-- Application load balancer chưa cập nhật backend list.
+- Old TCP connections closed/reset.
+- Cached DNS task IPs becoming stale.
+- Fewer healthy replicas temporarily.
+- App not yet ready despite container being `Running`.
+- Application load balancer not yet refreshing backend lists.
 
-### Cần làm gì ở tầng ứng dụng?
+### What should the application layer do?
 
-- Đặt connection timeout, retry có backoff và retry budget.
-- Đảm bảo những operations được retry có tính **idempotent** hoặc có idempotency key.
-- Có readiness/health để không gửi traffic đến task đang warm-up khi kiến trúc hỗ trợ.
-- Đừng cache IP tasks vô thời hạn.
-- Không lưu session chỉ trong memory của một task nếu client có thể chuyển sang task khác.
-- Tránh dùng direct task IP cho service discovery thường ngày khi không có lý do đặc biệt.
+- Configure connection timeouts, backoff retries, and retry budgets.
+- Ensure retried operations are **idempotent** or use idempotency keys.
+- Implement readiness/health checks so unready warming tasks avoid traffic where architecture supports it.
+- Never cache task IPs indefinitely.
+- Never store sessions exclusively in one task's memory when clients can hit other tasks.
+- Avoid direct task IPs for routine service discovery without compelling reason.
 
-**Overlay giúp định tuyến giữa nodes, nhưng không bảo đảm một request đang xử lý sẽ sống qua việc task bị thay.**
+**Overlays route between nodes, yet never keep an in-flight request alive across task replacement.**
 
-## 23. Docker Compose local khác Swarm stack networking
+## 23. Local Docker Compose vs. Swarm stack networking
 
-Một `compose.yaml` có thể khai báo networks, nhưng hai lệnh sau phục vụ mô hình triển khai khác nhau:
+A `compose.yaml` can declare networks, yet these two commands drive different deployment models:
 
 ```bash
 docker compose up -d
@@ -691,9 +691,9 @@ docker compose up -d
 docker stack deploy -c stack.yaml mystack
 ```
 
-`docker compose up` thường tạo **Compose project containers** trên Docker Engine được chọn, không tự biến chúng thành Swarm service tasks đa node. `docker stack deploy` gửi service/network objects theo mô hình Swarm stack; khả năng hỗ trợ từng Compose specification field có thể khác Compose plugin hiện đại.
+`docker compose up` creates **Compose project containers** on the selected Docker Engine and does not turn them into multi-node Swarm service tasks. `docker stack deploy` submits service/network definitions to the Swarm stack model; support for modern Compose specification fields can differ from the modern Compose plugin.
 
-### Ví dụ stack với overlay rõ ràng
+### Example stack with an explicit overlay
 
 ```yaml
 services:
@@ -716,89 +716,89 @@ networks:
     driver: overlay
 ```
 
-Đây là mô hình minh họa; cả hai service dùng Nginx để tập trung vào mạng. Trong stack thật, frontend phải được cấu hình để gọi backend bằng service name/stack-scoped DNS.
+This is an illustrative model; both services use Nginx to focus on networking. In real stacks, `frontend` calls `backend` via service name or stack-scoped DNS.
 
-Triển khai từ manager:
+Deploy from a manager:
 
 ```bash
 docker stack deploy -c stack.yaml mystack
 ```
 
-Quan sát:
+Observe:
 
 ```bash
 docker stack services mystack
 docker stack ps mystack
 ```
 
-### Những điểm cần tránh
+### Pitfalls to avoid
 
-- Không giả định `build:` được Swarm stack tự thực thi như `docker compose up --build`.
-- Images phải truy cập được bởi nodes có thể nhận tasks.
-- `depends_on` trong Compose local **không thay orchestration readiness** cho Swarm services.
-- Nhiều fields Compose có semantics khác/không được stack deploy hỗ trợ; kiểm tra bản Engine và kết quả thực.
-- Không gắn host bind mount chứa file chỉ có trên manager rồi cho rằng worker có file ấy.
-- Stack network name có thể được prefix theo stack project, không luôn là chuỗi đơn giản `app-net`.
+- Never assume `build:` is executed automatically by Swarm stack like `docker compose up --build`.
+- Images must be pullable by every node eligible to run tasks.
+- Local Compose `depends_on` **does not enforce orchestration readiness** for Swarm services.
+- Many Compose fields have different semantics or are ignored by `stack deploy`; verify against your Engine version and live state.
+- Never attach a host bind mount present only on the manager assuming workers have that file.
+- Stack network names are typically prefixed by stack name, not always the bare string `app-net`.
 
-## 24. Mạng và storage là hai bài toán khác nhau
+## 24. Networking and storage are separate problems
 
-Một Swarm task được lập lịch từ node A sang B có thể vẫn kết nối overlay bằng service DNS, nhưng **named volume local trên A không tự di chuyển sang B**.
+A Swarm task rescheduled from node A to B can still communicate over the overlay via service DNS, yet **a local named volume on A does not move automatically to B**.
 
 ```text
 Node A                         Node B
-Task cũ + local volume A  -->  Task mới + ? volume B
+Old task + local volume A -->  New task + ? volume B
        │                               │
        └──── overlay network ──────────┘
 ```
 
-Overlay chỉ xử lý liên lạc mạng. Nó không đảm bảo:
+Overlays handle only network communication. They do not:
 
 - Replicate database files.
-- Chuyển upload directory qua hosts.
-- Shared POSIX filesystem semantics.
-- Snapshot/backup state giữa nodes.
-- Distributed locking/transactions.
+- Copy upload directories across hosts.
+- Provide shared POSIX filesystem semantics.
+- Snapshot or back up state between nodes.
+- Provide distributed locking or transactions.
 
-Với stateful services, cần external database/managed storage, volume driver hỗ trợ multi-node hoặc cơ chế replication riêng đã được thiết kế và kiểm chứng. Không dùng `--replicas 2` cho một database local volume rồi tự suy ra HA dữ liệu.
+Stateful services require external databases/managed storage, multi-node volume drivers, or tested replication mechanisms. Never pass `--replicas 2` on a local-volume database assuming data HA.
 
-## 25. Lab hai VM: chuẩn bị môi trường Swarm cô lập
+## 25. Two-VM lab: preparing an isolated Swarm environment
 
-Lab nhằm chứng minh **container ở node khác có thể gọi service bằng DNS/VIP qua overlay** và **published port ingress có thể nhận traffic trên node không chạy task**.
+This lab proves that **a container on one node can call a service via DNS/VIP over an overlay** and **an ingress published port accepts traffic on a node not running the task**.
 
-### Điều kiện an toàn
+### Safety prerequisites
 
-1. Có hai Linux VMs mới, riêng biệt, được phép quản trị, không có workload production.
-2. Hostnames minh họa là `swarm-a` (manager) và `swarm-b` (worker); đặt đúng trong DNS/hostnames hoặc thay constraint theo tên thực.
-3. Underlay IP riêng của VM: `10.77.0.11` (A), `10.77.0.12` (B), **chỉ là giá trị ví dụ**. Trong lab thực phải thay bằng private IP thật.
-4. Hai VMs có thể liên lạc **hai chiều** trên `2377/TCP` tới manager, `7946/TCP+UDP`, `4789/UDP` qua host/network firewall.
-5. Mỗi VM dùng Docker Engine Linux hỗ trợ Swarm; có thể pull `nginx:alpine` và `alpine:3.21`.
-6. Có terminal và quyền Docker CLI trên **cả hai VMs**; không chỉ một remote CLI không rõ context.
-7. Ports `18080/TCP` và `18081/TCP` chưa sử dụng và được mở **chỉ trong lab underlay**, không ra Internet.
-8. Tên `swlab-overlay`, `swlab-web`, `swlab-client`, `swlab-dnsrr`, `swlab-host` chưa thuộc workload khác.
-9. Swarm được tạo **chỉ cho lab**; không join một cluster production, không thực hiện restart Docker Engine/kernel hoặc sửa subnet hệ thống trong bài.
-10. Join token/daemon credentials phải được giữ riêng tư; không đưa vào chat, Git hoặc CI logs.
+1. Two fresh, isolated Linux VMs you are authorized to administer, with zero production workloads.
+2. Illustrative hostnames `swarm-a` (manager) and `swarm-b` (worker); configure DNS/hostnames accurately or adjust constraints to real names.
+3. Dedicated lab private underlay IPs: `10.77.0.11` (A), `10.77.0.12` (B) — **illustrative values only**. Replace with real private IPs in your lab.
+4. Both VMs have **bidirectional** underlay reachability over `2377/TCP` to manager, `7946/TCP+UDP`, and `4789/UDP` across host/network firewalls.
+5. Both VMs run Linux Docker Engine supporting Swarm and can pull `nginx:alpine` and `alpine:3.21`.
+6. You have terminal and Docker CLI access on **both VMs**, not just one ambiguous remote context.
+7. Ports `18080/TCP` and `18081/TCP` are free and open **only inside the lab underlay**, never to the Internet.
+8. Names `swlab-overlay`, `swlab-web`, `swlab-client`, `swlab-dnsrr`, and `swlab-host` do not collide with existing workloads.
+9. The Swarm is created **strictly for this lab**; never join a production cluster, restart unrelated daemons/kernels, or modify system subnets.
+10. Keep join tokens and daemon credentials private; never paste them into chat, Git, or CI logs.
 
-**Không có sẵn hai nodes được phép quản trị thì dừng ở bước thiết kế.** Overlay đa node không thể được chứng minh đúng trên một host bằng cách chạy hai containers trong một bridge network.
+**If two authorized nodes are unavailable, stop at the design sections.** Multi-node overlays cannot be verified authentically on one host with two containers on a bridge network.
 
-## 26. Lab bước 1: tạo Swarm và xác nhận cả hai nodes
+## 26. Lab step 1: create the Swarm and confirm both nodes
 
-Trên manager VM A, chỉ khi đã xác nhận đây là máy thử nghiệm riêng:
+On manager VM A, only after confirming it is a dedicated test machine:
 
 ```bash
 docker swarm init --advertise-addr 10.77.0.11
 ```
 
-Địa chỉ phải thay bằng IP của **VM A thực tế**, reachable từ VM B. Swarm init có thể in ra một lệnh join có token; **đừng đăng token vào logs công khai**.
+Replace the address with **VM A's real IP** reachable from VM B. `swarm init` prints a join command containing a token; **never post tokens into public logs**.
 
-Trên manager, một cách lấy join instructions khi thật sự cần:
+On the manager, retrieve join instructions only when genuinely needed:
 
 ```bash
 docker swarm join-token worker
 ```
 
-**Lệnh này có thể in token bí mật.** Chỉ xem trong terminal được bảo vệ; nếu đã lộ token cần rotate theo chính sách cluster.
+**This command prints a secret token.** View only in a protected terminal; if leaked, rotate per cluster policy.
 
-Trên worker VM B, thay token bằng token được nhận qua kênh an toàn:
+On worker VM B, replace the placeholder with the token received securely:
 
 ```bash
 docker swarm join \
@@ -806,23 +806,23 @@ docker swarm join \
   10.77.0.11:2377
 ```
 
-`<WORKER_JOIN_TOKEN>` là placeholder, không phải token thật. Trên shell dùng ký hiệu `< >` theo nghĩa literal có thể gây redirection hoặc cú pháp lỗi; khi thực thi phải **thay toàn bộ placeholder** bằng chuỗi token thực, không giữ dấu ngoặc nhọn.
+`<WORKER_JOIN_TOKEN>` is a placeholder, not a real token. Literal `< >` characters in shells cause redirection or syntax errors; **replace the entire placeholder including angle brackets** with the real token string.
 
-Trên manager:
+On the manager:
 
 ```bash
 docker node ls
 ```
 
-Kỳ vọng có hai nodes, manager và worker, ở trạng thái `Ready`, availability `Active` theo setup bình thường.
+Expect two nodes—manager and worker—in `Ready` status and `Active` availability.
 
-### Vì sao hai nodes chưa phải HA managers?
+### Why two nodes are not manager HA
 
-Lab có **một manager duy nhất**; nếu manager mất, cluster control plane có thể không quản lý services được như bình thường. Đây là bài mạng, **không phải cấu hình Swarm HA production**. Production cần số manager/quorum và failure domains theo kiến trúc được phê duyệt.
+This lab has **a single manager**; if the manager is lost, the control plane cannot manage services normally. This is a networking lab, **not a production HA Swarm topology**. Production needs manager counts/quorum and failure domains per approved architecture.
 
-## 27. Lab bước 2: tạo overlay và service cố định ở node A
+## 27. Lab step 2: create an overlay and pin a service to node A
 
-Chỉ trên manager A:
+On manager A only:
 
 ```bash
 docker network create \
@@ -830,13 +830,13 @@ docker network create \
   swlab-overlay
 ```
 
-Quan sát:
+Inspect:
 
 ```bash
 docker network inspect swlab-overlay
 ```
 
-Tạo Nginx service chỉ trên node có hostname `swarm-a`:
+Create an Nginx service constrained to hostname `swarm-a`:
 
 ```bash
 docker service create \
@@ -848,24 +848,24 @@ docker service create \
   nginx:alpine
 ```
 
-**Vì sao constraint?** Nếu để scheduler chọn node bất kỳ, web và client có thể cùng nằm trên một VM. Bài học muốn chứng minh **giao tiếp xuyên node**, nên dùng placement constraints chỉ trong lab.
+**Why the constraint?** Without it, the scheduler might put both web and client on the same VM. Because this lesson demonstrates **cross-node communication**, placement constraints are used strictly for the lab.
 
-Kiểm tra:
+Check:
 
 ```bash
 docker service ls
 docker service ps --no-trunc swlab-web
 ```
 
-Chỉ tiếp tục khi `swlab-web` task đang `Running` trên `swarm-a`. Nếu `Rejected`/`Pending`, đọc `docker service ps --no-trunc`, image pull status, hostname chính xác và node availability; không vội mở mọi firewall.
+Proceed only once `swlab-web` is `Running` on `swarm-a`. If `Rejected`/`Pending`, inspect `docker service ps --no-trunc`, image pull status, exact hostname, and node availability instead of opening every firewall blindly.
 
-### Một lưu ý về image platform
+### Note on image platform
 
-`nginx:alpine` phải có image cho kiến trúc của node A. Nếu node A/B khác CPU architecture, cần registry artifact multi-platform tương thích hoặc pin image riêng; overlay network không tự sửa được lỗi thiếu image platform.
+`nginx:alpine` must match node A's architecture. If nodes A and B differ in CPU architecture, use compatible multi-platform registry artifacts or pin per platform; overlays cannot fix missing image platforms.
 
-## 28. Lab bước 3: đặt client trên worker B và kiểm tra DNS
+## 28. Lab step 3: place a client on worker B and test DNS
 
-Trên manager A tạo client service chạy **trên node `swarm-b`**:
+On manager A, create a client service running **on node `swarm-b`**:
 
 ```bash
 docker service create \
@@ -877,17 +877,17 @@ docker service create \
   sh -c 'while :; do sleep 3600; done'
 ```
 
-Quan sát:
+Observe:
 
 ```bash
 docker service ps --no-trunc swlab-client
 ```
 
-Chỉ tiếp tục khi `swlab-client` chạy trên `swarm-b`.
+Proceed only once `swlab-client` is running on `swarm-b`.
 
-### Tìm task container trên VM B
+### Locate the task container on VM B
 
-Chạy **trực tiếp trên VM B hoặc Docker context trỏ đúng Engine B**:
+Run **directly on VM B or via a Docker context pointing to Engine B**:
 
 ```bash
 docker ps \
@@ -895,89 +895,89 @@ docker ps \
   --format '{{.ID}} {{.Names}}'
 ```
 
-Thay `CLIENT_TASK_CONTAINER_ID` bằng ID thực tế từ lệnh trên; không copy placeholder:
+Replace `CLIENT_TASK_CONTAINER_ID` with the real ID from above; never copy the placeholder:
 
 ```bash
 docker exec CLIENT_TASK_CONTAINER_ID \
   sh -c 'cat /etc/resolv.conf; nslookup swlab-web'
 ```
 
-Trong image Alpine thông dụng, `nslookup` do BusyBox cung cấp. Nếu image thay đổi và không có diagnostic tool, dùng môi trường debug được phép thay vì sửa production image.
+In standard Alpine images, `nslookup` is provided by BusyBox. If an image lacks diagnostic tools, use an approved debug environment rather than modifying production images.
 
-### Kiểm tra HTTP từ client B tới web A
+### Test HTTP from client B to web A
 
 ```bash
 docker exec CLIENT_TASK_CONTAINER_ID \
   sh -c 'wget -qO- http://swlab-web/ | head -n 3'
 ```
 
-Kỳ vọng có một phần HTML mặc định của Nginx. Điều đó chứng minh:
+Expect Nginx's default HTML snippet. That proves:
 
-1. Client task đã được gắn vào `swlab-overlay`.
-2. Docker internal DNS resolve tên service `swlab-web`.
-3. Network path từ `swarm-b` qua underlay/VXLAN tới task trên `swarm-a` hoạt động đủ để trao đổi HTTP.
-4. Nginx thực sự phục vụ trên port 80.
+1. The client task attached to `swlab-overlay`.
+2. Docker internal DNS resolved service name `swlab-web`.
+3. The network path from `swarm-b` over underlay/VXLAN to the task on `swarm-a` carried HTTP traffic.
+4. Nginx is listening on port 80.
 
-**Không cần publish 80 của Nginx để client nội bộ gọi `http://swlab-web/`.** Published port `18080` phục vụ thử nghiệm ingress ở bước kế tiếp.
+**Port 80 does not need to be published for internal clients to call `http://swlab-web/`.** Published port `18080` serves the ingress test in the next step.
 
-## 29. Lab bước 4: xác minh VIP và task endpoints
+## 29. Lab step 4: verify VIP and task endpoints
 
-Trên manager A:
+On manager A:
 
 ```bash
 docker service inspect swlab-web --format \
   'mode={{.Spec.EndpointSpec.Mode}} virtualIPs={{json .Endpoint.VirtualIPs}}'
 ```
 
-Trong setup thông dụng, endpoint mode của `swlab-web` là `vip`. Output `VirtualIPs` có thể gồm các entries cho những mạng liên quan; đừng gán một địa chỉ IP trong đó là đúng `swlab-overlay` mà chưa đối chiếu network IDs.
+In standard setups, `swlab-web` uses endpoint mode `vip`. `VirtualIPs` may include entries for multiple attached networks; match network IDs before assuming which IP belongs to `swlab-overlay`.
 
-Kiểm tra service networks:
+Inspect service networks:
 
 ```bash
 docker service inspect swlab-web --format \
   '{{json .Spec.TaskTemplate.Networks}}'
 ```
 
-Kiểm tra overlay:
+Inspect the overlay:
 
 ```bash
 docker network inspect swlab-overlay
 ```
 
-### Vì sao container IP không giống service VIP?
+### Why isn't the container IP identical to the service VIP?
 
-Task container có một IP trên overlay; service cũng có thể có một VIP đại diện cho tập task endpoints. Client resolve service name có thể thấy VIP, không phải IP task cụ thể.
+A task container gets an overlay IP, while the service also gets a VIP representing its task endpoints. Clients resolving the service name typically receive the VIP rather than a specific task IP.
 
-Trong quá trình scale/redeploy:
+During scaling or redeployment:
 
-- VIP tồn tại theo service endpoint lifecycle.
-- Task addresses có thể thay.
-- DNS/load balancing có thể cập nhật nội bộ.
-- Kết nối TCP đã thiết lập với task cũ vẫn có thể bị ngắt khi task đó bị thay.
+- The VIP persists across the service endpoint lifecycle.
+- Individual task addresses can change.
+- Internal DNS/load balancing updates endpoints.
+- Existing TCP connections to a replaced old task can still drop.
 
-Không lưu một task IP từ `docker inspect` vào application config như endpoint production lâu dài.
+Never hardcode a task IP from `docker inspect` into application configs as a durable production endpoint.
 
-## 30. Lab bước 5: routing mesh qua node không chạy Nginx
+## 30. Lab step 5: routing mesh via a node not running Nginx
 
-Service `swlab-web` được publish `18080` theo `mode=ingress`. Task Nginx bị giới hạn chạy ở VM A, nhưng ingress routing mesh có thể nhận kết nối qua VM B nếu network/firewall cho phép.
+Service `swlab-web` publishes `18080` in `mode=ingress`. The Nginx task is pinned to VM A, yet the ingress routing mesh can accept connections on VM B if networking and firewalls permit.
 
-Từ **VM A**:
+From **VM A**:
 
 ```bash
 curl --fail --show-error --max-time 3 \
   http://10.77.0.11:18080/
 ```
 
-Từ **VM B**:
+From **VM B**:
 
 ```bash
 curl --fail --show-error --max-time 3 \
   http://10.77.0.12:18080/
 ```
 
-Thay địa chỉ theo private IP thật của VMs. Cả hai request được kỳ vọng trả HTML Nginx mặc định nếu ingress mesh hoạt động.
+Substitute your VMs' real private IPs. Both requests should return Nginx's default HTML if the ingress mesh works.
 
-Điểm then chốt:
+Key takeaway:
 
 ```text
 Client → VM B :18080
@@ -987,23 +987,23 @@ Client → VM B :18080
       VM A : task swlab-web :80
 ```
 
-VM B **không cần có task `swlab-web`** để nhận published port `18080` qua ingress mode, nhưng VM B phải là node tham gia Swarm, network/ports được cấu hình đúng và firewall cho phép ingress/data path.
+VM B **does not need a local `swlab-web` task** to accept published port `18080` in ingress mode, though VM B must belong to the Swarm with healthy networking/ports and firewall rules allowing ingress/data paths.
 
-### Nếu VM A thành công nhưng VM B thất bại
+### If VM A succeeds yet VM B fails
 
-Đừng kết luận ngay “DNS overlay hỏng”. Bài kiểm tra này đi qua **published port + ingress mesh**, khác với `wget http://swlab-web/` từ client task trên overlay. Hãy phân loại:
+Do not immediately blame “broken overlay DNS.” This test exercises **published port + ingress mesh**, unlike `wget http://swlab-web/` from the overlay client task. Triage:
 
-- Host firewall/security group của VM B chặn TCP 18080?
-- Overlay ingress VXLAN UDP 4789 bị chặn giữa nodes?
-- Swarm ingress network hoặc service published port có vấn đề?
-- Client gọi sai IP/interface của VM B?
-- Có NAT/router policy khác ở VM B?
+- Is VM B's host firewall/security group blocking TCP 18080?
+- Is ingress VXLAN UDP 4789 blocked between nodes?
+- Is the Swarm ingress network or published port unhealthy?
+- Did the client call the wrong VM B IP/interface?
+- Are different NAT/router policies active on VM B?
 
-Kết hợp với test DNS/HTTP nội bộ của bước 3 để phân biệt.
+Compare against Step 3's internal DNS/HTTP test to isolate the layer.
 
-## 31. Lab bước 6: so sánh với publish mode host
+## 31. Lab step 6: compare with host publish mode
 
-Trên manager A, tạo một service thứ hai **chỉ chạy ở A** và publish host mode:
+On manager A, create a second service **pinned to A** publishing in host mode:
 
 ```bash
 docker service create \
@@ -1015,40 +1015,40 @@ docker service create \
   nginx:alpine
 ```
 
-Kiểm tra task placement:
+Verify task placement:
 
 ```bash
 docker service ps --no-trunc swlab-host
 ```
 
-Từ VM A:
+From VM A:
 
 ```bash
 curl --fail --show-error --max-time 3 \
   http://10.77.0.11:18081/
 ```
 
-Từ VM B:
+From VM B:
 
 ```bash
 curl --max-time 3 \
   http://10.77.0.12:18081/
 ```
 
-Trong setup lab bình thường, cổng `18081` chỉ được publish tại **node A có task**, nên lệnh tới B **không có service listener/routing mesh tương ứng** và có thể fail. Đây là **negative test có chủ đích**; mã lỗi cụ thể phụ thuộc host firewall và routing.
+In a normal lab setup, port `18081` is published **only on node A holding the task**, so querying B **has no service listener or routing mesh** and fails. This is an **intentional negative test**; the exact error depends on host firewalls and routing.
 
-### Kết quả kỳ vọng
+### Expected comparison
 
-| Địa chỉ | `swlab-web` ingress :18080 | `swlab-host` host :18081 |
+| Target address | `swlab-web` ingress :18080 | `swlab-host` host :18081 |
 | --- | --- | --- |
-| VM A có Nginx task | Thành công | Thành công |
-| VM B không có Nginx task | Có thể thành công qua ingress mesh | Thường không được publish trên B |
+| VM A (hosts Nginx task) | Succeeds | Succeeds |
+| VM B (no Nginx task) | Succeeds via ingress mesh | Not published on B |
 
-Đừng thử nghiệm với cổng internet-facing của host production; phạm vi lab nên được giới hạn trong private underlay network.
+Never test against Internet-facing ports of production hosts; confine lab tests to private underlay networks.
 
-## 32. Lab bước 7: DNSRR và danh sách task IP
+## 32. Lab step 7: DNSRR and task IP lists
 
-Trên manager A tạo một service riêng, **không publish ingress port**:
+On manager A, create a separate service **without publishing ingress ports**:
 
 ```bash
 docker service create \
@@ -1059,32 +1059,32 @@ docker service create \
   nginx:alpine
 ```
 
-Chờ cả hai tasks chạy:
+Wait for both tasks to run:
 
 ```bash
 docker service ps --no-trunc swlab-dnsrr
 ```
 
-Từ client task trên VM B:
+From the client task on VM B:
 
 ```bash
 docker exec CLIENT_TASK_CONTAINER_ID \
   sh -c 'nslookup swlab-dnsrr; nslookup tasks.swlab-dnsrr'
 ```
 
-Ở endpoint mode DNSRR, tên service thường trả **các task IPs**. Số địa chỉ trả về ở một lần truy vấn có thể phụ thuộc trạng thái tasks, cache/resolver và mức hội tụ. Không gán cứng địa chỉ từ output vào app config.
+In `dnsrr` endpoint mode, the service name returns **task IPs**. The exact count returned depends on task state, resolver caching, and convergence. Never hardcode returned addresses into app config.
 
-### Khi nào dùng DNSRR?
+### When to use DNSRR?
 
-- Một external/internal LB cần danh sách backend task endpoints.
-- Ứng dụng có client-side service discovery với khả năng cập nhật DNS và retry.
-- Workload cần tránh service VIP theo kiến trúc đã đánh giá.
+- An external/internal LB expects raw backend task endpoint lists.
+- Applications implement client-side discovery with DNS refresh and retries.
+- Workloads intentionally avoid a service VIP per evaluated architecture.
 
-**Không dùng DNSRR như biện pháp sửa DNS không hoạt động.** Nếu overlay/gossip bị chặn, cả VIP và DNSRR đều có thể bị ảnh hưởng vì task endpoint information chưa chính xác.
+**Never use DNSRR as a “fix” for broken DNS.** If overlay/gossip traffic is blocked, both VIP and DNSRR suffer from stale or missing endpoint information.
 
-## 33. Lab bước 8: đọc network/task state mà không thay hệ thống
+## 33. Lab step 8: inspecting network/task state without mutating the system
 
-Trên manager A:
+On manager A:
 
 ```bash
 docker network inspect swlab-overlay
@@ -1094,7 +1094,7 @@ docker service ps --no-trunc swlab-web
 docker service ps --no-trunc swlab-client
 ```
 
-Trên VM B:
+On VM B:
 
 ```bash
 docker network ls
@@ -1102,29 +1102,29 @@ docker ps \
   --filter label=com.docker.swarm.service.name=swlab-client
 ```
 
-Một overlay network được tạo ở manager có thể chỉ xuất hiện/hiện thực tại worker khi node có task/container liên quan; kết quả `docker network ls/inspect` có thể khác theo node và thời điểm. **Không tự kết luận network đã mất chỉ vì worker không hiển thị mọi network object khi chưa có endpoint local**.
+An overlay created on a manager may appear/instantiate on a worker only once that worker has an attached task/endpoint; `docker network ls/inspect` can differ by node and timing. **Never assume a network vanished just because a worker without local endpoints omits it.**
 
-### Đọc container networking từ đúng node
+### Inspect container networking from the right node
 
-Trên VM B sau khi thay ID:
+On VM B after substituting the real container ID:
 
 ```bash
 docker inspect CLIENT_TASK_CONTAINER_ID --format \
   '{{json .NetworkSettings.Networks}}'
 ```
 
-Đối chiếu tên overlay/network ID và container endpoint. Không dựa chỉ vào `IPAddress` ở một trường chung nếu container có nhiều networks; địa chỉ cần gắn với **đúng network**.
+Cross-check the overlay name/network ID and container endpoint. Do not rely on a single top-level `IPAddress` field if a container attaches to multiple networks; match addresses to the **exact network**.
 
-### Kiểm tra DNS phải diễn ra từ đúng nơi
+### Run DNS checks from the right place
 
-- Host `nslookup swlab-web`: dùng DNS host, có thể không resolve.
-- Container `swlab-client` trên `swlab-overlay`: dùng Docker DNS, nên có thể resolve.
-- Container không attach overlay: không có quyền/scope khám phá service qua network đó.
-- Task của service bị xóa/recreate: container ID cũ có thể không còn hợp lệ cho `docker exec`.
+- Host `nslookup swlab-web`: queries host DNS, typically fails to resolve.
+- Container `swlab-client` on `swlab-overlay`: queries Docker embedded DNS, resolves cleanly.
+- Container not attached to the overlay: has no scope/access to discover services on that network.
+- Service task removed/recreated: old container ID is no longer valid for `docker exec`.
 
-## 34. Lab bước 9: dọn đúng services và overlay của bài thử
+## 34. Lab step 9: cleaning up only the lab's services and overlay
 
-Chỉ từ manager của **Swarm lab độc lập**:
+From the manager of the **isolated lab Swarm** only:
 
 ```bash
 docker service rm \
@@ -1134,28 +1134,28 @@ docker service rm \
   swlab-client
 ```
 
-Chờ tasks tách khỏi network rồi xác minh:
+Wait for tasks to detach from the network, then verify:
 
 ```bash
 docker service ls
 docker network inspect swlab-overlay
 ```
 
-Khi không còn endpoints thuộc lab:
+Once no lab endpoints remain:
 
 ```bash
 docker network rm swlab-overlay
 ```
 
-Nếu network vẫn đang được sử dụng, lệnh có thể báo lỗi do task removal là quá trình bất đồng bộ. **Không xóa network hệ thống hoặc chạy prune toàn Engine để cưỡng bức cleanup.** Kiểm tra các containers/services còn đang gắn trước khi thử lại.
+If Docker reports the network is still in use, wait a few seconds because task removal is asynchronous. **Never delete system networks or prune the entire Engine to force cleanup.** Verify active containers/services before retrying.
 
-### Có nên chạy `docker swarm leave --force`?
+### Should you run `docker swarm leave --force`?
 
-**Không phải bước cleanup mặc định của bài.** `docker swarm leave --force` trên manager có thể phá trạng thái Swarm hoặc ảnh hưởng các services khác. Chỉ teardown cluster nếu hai VMs là **lab dùng một lần, được phép xóa toàn bộ Swarm và đã xác minh không chứa workload khác**. Dọn cluster theo quy trình chủ VM, không copy lệnh xóa của bài vào production.
+**Not as a default cleanup step for this lesson.** `docker swarm leave --force` on a manager can break Swarm state and affect other services. Tear down the cluster only if both VMs are **disposable lab machines authorized for complete Swarm teardown with zero other workloads**. Clean up per the VM owner's procedures; never copy teardown commands into production.
 
-## 35. Lab tùy chọn: kiểm tra encrypted overlay không phá cấu hình hiện có
+## 35. Optional lab: testing an encrypted overlay without breaking existing config
 
-Nếu tổ chức muốn thử encryption và có **VM Linux lab, firewall cho ESP và Engine hỗ trợ**, tạo một overlay riêng:
+If your organization wants to evaluate encryption and you have **Linux lab VMs, ESP firewall rules, and Engine support**, create a separate overlay:
 
 ```bash
 docker network create \
@@ -1164,96 +1164,96 @@ docker network create \
   swlab-encrypted
 ```
 
-Kiểm tra:
+Inspect:
 
 ```bash
 docker network inspect swlab-encrypted
 ```
 
-Chỉ deploy service test trên network này sau khi kiểm tra hỗ trợ, MTU và đường ESP giữa VMs. Không di chuyển database/production tasks sang encrypted overlay chỉ để thử.
+Deploy test services onto this network only after verifying support, MTU, and ESP paths between VMs. Never migrate database or production tasks onto an encrypted overlay merely to experiment.
 
-### Những phép đo có ích
+### Useful measurements
 
-- DNS/service connectivity trên encrypted overlay.
-- Latency và throughput với workload đại diện.
-- CPU usage và packet loss.
-- MTU/PMTUD với payload nhỏ và lớn.
-- Firewall logs/protocol 50 ESP reachability.
-- Behavior sau failover/restart của một task.
+- DNS/service connectivity across the encrypted overlay.
+- Latency and throughput under representative workloads.
+- CPU usage and packet loss.
+- MTU/PMTUD behavior with small and large payloads.
+- Firewall logs and IP protocol 50 (ESP) reachability.
+- Task failover and restart behavior.
 
-**Không dùng packet capture chứa thông tin nghiệp vụ thật để chia sẻ công khai.** Nếu cần chứng minh mã hóa đang hoạt động, làm trong lab có dữ liệu giả và quyền truy cập capture được kiểm soát.
+**Never share packet captures containing real business payloads publicly.** Perform encryption verification in a lab with synthetic data and access-controlled captures.
 
-Dọn encrypted network khi không còn endpoint và được phép:
+Remove the encrypted network once no endpoints remain and authorized:
 
 ```bash
 docker network rm swlab-encrypted
 ```
 
-## 36. Bốn nhóm lỗi cần phân loại trước khi sửa
+## 36. Four failure classes to separate before changing anything
 
-| Nhóm | Dấu hiệu | Đầu mối cần kiểm tra |
+| Class | Symptoms | Clues to check |
 | --- | --- | --- |
-| **Cluster membership/control plane** | Worker không join, node Down, service task Pending | 2377/TCP, manager health/quorum, join token, advertise address |
-| **Service discovery/DNS** | `nslookup service` lỗi, tên không tồn tại, sai network | Shared overlay membership, service name, DNS mode, endpoint state |
-| **Overlay data path** | DNS resolve nhưng TCP timeout giữa nodes, task cùng node thì OK | 7946/TCP+UDP, VXLAN 4789/UDP, ESP, routing/MTU |
-| **Ingress/publish layer** | Internal service OK nhưng external port fail, chỉ một node lỗi | Publish mode, ingress network, host firewall/LB, TCP/UDP port |
-| **Application layer** | HTTP 503, auth/TLS fail, process không listening | App logs/health, bind address, port, dependency, resource limits |
-| **Storage/placement** | Task chạy node mới nhưng dữ liệu trống hoặc mount fail | Local volume/bind mount, driver, placement constraints |
+| **Cluster membership/control plane** | Worker won't join, node `Down`, service tasks `Pending` | `2377/TCP`, manager health/quorum, join token, advertise address |
+| **Service discovery/DNS** | `nslookup service` fails, unknown host, wrong network | Shared overlay membership, service name, DNS mode, endpoint state |
+| **Overlay data plane** | DNS resolves yet cross-node TCP times out; same-node tasks work | `7946/TCP+UDP`, VXLAN `4789/UDP`, ESP, routing/MTU |
+| **Ingress/publish layer** | Internal service works yet external port fails; single node fails | Publish mode, ingress network, host firewall/LB, TCP/UDP port |
+| **Application layer** | HTTP 503, auth/TLS failures, process not listening | App logs/health, bind address, port, dependencies, resource limits |
+| **Storage/placement** | Task starts on new node with empty data or failed mount | Local volume/bind mount, driver, placement constraints |
 
-Bảng có sáu hàng vì hai nhóm cuối thường **bị chẩn đoán nhầm là sự cố overlay** và phải tách ra.
+This table has six rows because the last two classes are frequently **misdiagnosed as overlay issues** and must be separated.
 
-**Nguyên tắc điều tra:** đi từ **node membership → service placement → DNS → data path → ingress → application**, nhưng luôn dựa vào triệu chứng cụ thể để không kiểm tra vòng vo.
+**Investigation rule:** progress from **node membership → service placement → DNS → data path → ingress → application**, guided by actual symptoms rather than wandering blindly.
 
-## 37. Runbook khi node Ready nhưng service-to-service timeout
+## 37. Runbook when nodes are `Ready` yet service-to-service traffic times out
 
-Giả sử:
+Suppose:
 
 ```text
-docker node ls            → cả hai nodes Ready
+docker node ls            → both nodes Ready
 docker service ps          → tasks Running
-nslookup swlab-web         → có IP/VIP
-wget http://swlab-web/     → timeout
+nslookup swlab-web         → returns IP/VIP
+wget http://swlab-web/     → times out
 ```
 
-Thứ tự tìm nguyên nhân:
+Troubleshooting order:
 
-1. Xác định source task đang chạy **trên node nào**, destination task trên node nào.
-2. Test service HTTP từ một task **cùng node** (nếu có) để xem app listener có hoạt động không.
-3. Kiểm tra underlay IP connectivity và route giữa các node theo giao diện đã chọn.
-4. Xác minh UDP `4789` (hoặc data-path-port riêng) không bị firewall/cloud ACL chặn.
-5. Xác minh `7946/TCP+UDP` để network discovery cập nhật endpoint state.
-6. Nếu encrypted overlay, kiểm tra **IP protocol 50/ESP**.
-7. Kiểm tra MTU và nested VPN/cloud encapsulation nếu payload lớn bị treo.
-8. Kiểm tra overlay subnet có xung đột route/VPN không.
-9. Đọc Docker daemon/containerd/network logs và task health.
-10. Chỉ thay một network/firewall control sau khi đã xác định bằng chứng và có rollback.
+1. Identify **which node** hosts the source task and which hosts the destination task.
+2. Test the service over HTTP from a task on the **same node** (if available) to verify the app listener works.
+3. Verify underlay IP connectivity and routing between the nodes' chosen interfaces.
+4. Confirm UDP `4789` (or custom data-path port) is not blocked by host firewalls or cloud ACLs.
+5. Confirm `7946/TCP+UDP` is open so discovery updates endpoint state.
+6. If using an encrypted overlay, verify **IP protocol 50/ESP**.
+7. Check MTU and nested VPN/cloud encapsulation if large payloads stall.
+8. Verify overlay subnets do not overlap routes or VPNs.
+9. Read Docker daemon, containerd, and network logs plus task health.
+10. Change only one network/firewall control at a time after collecting evidence and preparing rollback.
 
-### Vì sao TCP 2377 thành công không đủ?
+### Why TCP 2377 succeeding isn't enough
 
-TCP `2377` cho phép một phần giao tiếp quản lý cluster. Nó **không tự mở đường cho VXLAN UDP**. Một firewall chỉ cho phép control plane có thể tạo trạng thái gây hiểu lầm: nodes join được, service tasks được lập lịch, nhưng data packets giữa nodes bị drop.
+TCP `2377` handles cluster management communication. It **does not open VXLAN UDP traffic**. A firewall permitting only control-plane traffic creates a deceptive state: nodes join cleanly and tasks schedule, yet inter-node data packets drop silently.
 
-### Vì sao `ping` không đủ?
+### Why `ping` isn't enough
 
-ICMP ping giữa node host addresses chứng minh **một loại traffic underlay** có thể đi qua, không khẳng định UDP 4789 hoặc ESP hoạt động. Ngược lại, một mạng chặn ICMP nhưng cho phép đúng UDP data path vẫn có thể chạy overlay.
+ICMP ping between node host IPs proves only **one kind of underlay traffic** passes; it does not confirm UDP 4789 or ESP works. Conversely, a network blocking ICMP while permitting the right UDP data path can still run overlays cleanly.
 
-## 38. Chẩn đoán ingress khi node không chạy task
+## 38. Diagnosing ingress on a node without a running task
 
-Tình huống:
+Scenario:
 
 ```text
-Task web chạy trên A
+Task web runs on A
 curl A:18080 OK
 curl B:18080 FAIL
-wget http://web/ từ client B OK
+wget http://web/ from client on B OK
 ```
 
-Nhận định:
+Diagnosis:
 
-- Overlay nội bộ có thể vẫn hoạt động vì client B gọi được service web A.
-- Vấn đề có thể nằm ở ingress publish path, firewall cho published port trên B, network ingress hoặc cách traffic vào B.
-- Không cần thay DNSRR/VIP của service ngay.
+- Internal overlay works because client B reaches web on A.
+- The fault likely sits in the ingress publish path, node B's firewall for the published port, the ingress network, or how traffic reaches B.
+- No immediate need to alter service VIP/DNSRR.
 
-Kiểm tra:
+Inspect:
 
 ```bash
 docker service inspect web --format \
@@ -1268,22 +1268,22 @@ docker service ps --no-trunc web
 docker network inspect ingress
 ```
 
-`docker network inspect ingress` chỉ là lệnh quan sát; **không xóa/tái tạo network đặc biệt này** khi production đang hoạt động.
+`docker network inspect ingress` is read-only; **never delete or recreate this special network** in active production.
 
-### Nếu dùng mode host
+### What if `mode=host` is used?
 
-Nếu service được publish `mode=host`, B không chạy task thì published port **không phải** được nhận trên B theo routing mesh. Đó có thể là **hành vi đúng theo thiết kế**, không phải bug.
+If the service publishes with `mode=host` and B runs no task, the published port **should not** accept traffic via routing mesh on B. That is **by design**, not a bug.
 
-### External load balancer cần biết gì?
+### What external load balancers must know
 
-- Với ingress mode, LB có thể phân phối tới những Swarm nodes được phép nhận published port và đủ healthy.
-- Với host mode, LB phải khám phá/giới hạn upstream theo **nodes đang chạy tasks**.
-- LB healthchecks và firewall phải được test khi task reschedule.
-- Không dựa chỉ vào việc node Docker `Ready` để cho LB coi một HTTP endpoint là healthy.
+- In ingress mode, LBs can distribute across eligible Swarm nodes permitted to receive the published port and passing health checks.
+- In host mode, LBs must discover and restrict upstreams strictly to **nodes running tasks**.
+- Test LB healthchecks and firewalls across task reschedules.
+- Never let an LB treat a Docker node simply being `Ready` as proof an HTTP endpoint is healthy.
 
-## 39. Công cụ chẩn đoán trên Linux host: đọc trước khi sửa
+## 39. Linux host diagnostic tools: read before editing
 
-Khi được phép trên Docker host Linux:
+When authorized on a Linux Docker host:
 
 ```bash
 ip address
@@ -1295,226 +1295,226 @@ ss -lnt
 ss -lun
 ```
 
-Đây là các lệnh **đọc trạng thái**. `ss` thấy một socket UDP/TCP đang lắng nghe chưa chứng minh mọi packet từ node khác đi qua network policy.
+These are **read-only inspection commands**. Seeing a listening UDP/TCP socket in `ss` does not prove packets from peer nodes pass through network policies.
 
-Trong một lab có quyền quan sát packet:
+In a lab with packet-capture permission:
 
 ```bash
 sudo tcpdump -ni <UNDERLAY_INTERFACE> \
   'udp port 4789 or udp port 7946 or tcp port 2377'
 ```
 
-`<UNDERLAY_INTERFACE>` là placeholder, phải thay bằng tên interface thật. Packet capture có thể chứa địa chỉ và payload nhạy cảm; không chạy hoặc lưu capture production khi chưa được phê duyệt.
+`<UNDERLAY_INTERFACE>` is a placeholder; replace with the real interface name. Packet captures can expose sensitive addresses and payloads; never capture or store production traffic without approval.
 
-### Đọc container DNS và route
+### Inspecting container DNS and routes
 
-Trên một task container có công cụ phù hợp:
+Inside a task container with appropriate tools:
 
 ```bash
 cat /etc/resolv.conf
 ip route
 ```
 
-Một image Alpine tối giản có thể không có `ip` vì `iproute2` chưa được cài. Không mặc định mọi image phải chứa package debug. Dùng approved debug image/task trong mạng dành riêng cho chẩn đoán khi cần.
+Minimal Alpine images may lack `ip` because `iproute2` is not installed. Never expect every image to ship debug packages; use an approved debug image/task on a dedicated diagnostic network when needed.
 
-### UDP port tests có giới hạn
+### Limits of UDP port tests
 
-Một kết quả `nc -u` hoặc “UDP port open” không đáng tin như TCP handshake: UDP không có handshake buộc dịch vụ trả lời. Cần đối chiếu **packet capture/counters thực tế và HTTP/traffic từ task đích** khi chẩn đoán VXLAN.
+An `nc -u` check or “UDP port open” probe is far less reliable than a TCP handshake: UDP lacks a handshake forcing a reply. Correlate with **actual packet captures, counters, and HTTP/application traffic to target tasks** when troubleshooting VXLAN.
 
-## 40. Các lỗi cấu hình thường gặp và cách khắc phục có bằng chứng
+## 40. Common misconfigurations and evidence-based fixes
 
-| Hiện tượng | Nguyên nhân khả dĩ | Cách kiểm tra và hướng sửa |
+| Symptom | Possible cause | Check and remediation |
 | --- | --- | --- |
-| Worker không join Swarm | Sai advertise address hoặc chặn 2377/TCP | Join command, manager IP, firewall |
-| Node Ready nhưng tasks liên node không nói chuyện | VXLAN UDP bị drop | 4789/UDP, data-path-addr, packet counters |
-| Overlay chập chờn khi thêm node | 7946/TCP+UDP, gossip/network convergence | Firewall hai chiều, node logs |
-| Service name không resolve | Client không cùng overlay hoặc tên sai | `docker service inspect`, network membership |
-| Host không resolve được service name | Nhầm host DNS với embedded Docker DNS | Test DNS từ task container |
-| Truy vấn service nhận một VIP | Endpoint mode mặc định VIP | `docker service inspect` |
-| DNSRR trả IP task đã mất | DNS caching/stale endpoint updates | Task state, cache TTL, retry |
-| Task mới chạy node khác, IP thay | Swarm scheduling bình thường | Dùng service name/VIP/LB |
-| Client gọi task IP cũ | Hardcode IP hoặc stale DNS | Service discovery và reconnect |
-| A:port OK, B:port fail | Ingress/firewall hoặc publish mode host | Endpoint ports, routing mesh, LB |
-| Port host mode bị xung đột | Nhiều tasks trên cùng host published port | Placement, one-task-per-node |
-| HTTPS với payload lớn treo | Overlay/VPN/ESP MTU/PMTUD | Effective MTU và packet captures |
-| Encrypted overlay không hoạt động | ESP bị chặn hoặc platform không hỗ trợ | IP protocol 50, Engine/OS compatibility |
-| Vừa đổi address pool, traffic lệch route | Subnet overlap/route conflict | IPAM, host route table |
-| Chỉ một node mất kết nối | Firewall/NIC/route/driver trên node ấy | Compare node config và underlay paths |
-| Overlay network không hiện ở worker | Chưa có local task endpoint hoặc khác context | Service placement, node network state |
-| Task `Rejected` vì image | Registry permission/platform mismatch | `service ps --no-trunc`, pull/digest |
-| Task `Running` nhưng HTTP fail | Listener chỉ bind localhost hoặc app unhealthy | App logs, bind address/port |
-| DB hoạt động trên A, reschedule sang B mất data | Local volume không theo task | Storage design/replication |
-| `docker compose up` không tạo multi-node services | Dùng Compose standalone, không phải Swarm stack | `docker stack deploy` và engine mode |
-| Network segmentation không chặn app đã compromise | App có quyền truy cập overlay/credentials | Authn/authz, TLS, least privilege |
-| Sau `--attachable`, debug container đọc được app | Network membership được mở rộng | Dùng debug network/role policy |
-| Publish ingress lộ trên node không chạy task | Routing mesh đúng thiết kế | Ingress firewall/host mode choice |
-| Ingress port bị mở public ngoài ý định | Security groups/firewall policy sai | Giới hạn source, external LB, audit |
-| Overlay có nhiều network hops gây latency | VXLAN/ingress forwarding | Placement, host publish, telemetry |
-| Node được đánh dấu Down | Control-plane connectivity hoặc host health | 2377, membership, daemon logs |
+| Worker fails to join Swarm | Wrong advertise address or 2377/TCP blocked | Join command, manager IP, firewall |
+| Nodes `Ready` yet cross-node tasks can't talk | VXLAN UDP dropped | `4789/UDP`, `data-path-addr`, packet counters |
+| Overlay flaps when adding a node | `7946/TCP+UDP` or gossip convergence issue | Bidirectional firewall rules, node logs |
+| Service name fails to resolve | Client on wrong overlay or wrong name | `docker service inspect`, network attachments |
+| Host cannot resolve service name | Confusing host DNS with embedded Docker DNS | Test DNS from inside a task container |
+| Service lookup returns one VIP | Default VIP endpoint mode | `docker service inspect` |
+| DNSRR returns dead task IPs | DNS caching or stale endpoint updates | Task state, cache TTL, retries |
+| New task moves node and IP changes | Normal Swarm scheduling | Use service name/VIP/LB |
+| Client hits old task IP | Hardcoded IP or stale DNS | Service discovery and reconnects |
+| A:port OK, B:port fails | Ingress/firewall or `mode=host` | Endpoint ports, routing mesh, LB |
+| Host-mode port conflict | Multiple tasks needing same host port | Placement, one-task-per-node |
+| HTTPS large payloads hang | Overlay/VPN/ESP MTU or PMTUD issue | Effective MTU and packet captures |
+| Encrypted overlay fails | ESP blocked or unsupported platform | IP protocol 50, Engine/OS compatibility |
+| Traffic misroutes after address pool change | Subnet overlap or route conflict | IPAM, host route tables |
+| Single node loses connectivity | Local firewall/NIC/route/driver fault | Compare node config and underlay paths |
+| Overlay network missing on worker | No local task endpoint yet, or wrong context | Service placement, node network state |
+| Task `Rejected` on image | Registry auth/platform mismatch | `service ps --no-trunc`, pull/digest |
+| Task `Running` yet HTTP fails | Listener bound to localhost only or app unhealthy | App logs, bind address/port |
+| DB worked on A, empty after moving to B | Local volume stayed on A | Storage design/replication |
+| `docker compose up` creates no multi-node services | Using standalone Compose instead of Swarm stack | `docker stack deploy` and engine mode |
+| Network segmentation fails to block compromised app | App holds valid overlay access/credentials | Authn/authz, TLS, least privilege |
+| Debug container reads app after `--attachable` | Network membership widened | Dedicated debug network and role policy |
+| Ingress port open on taskless node | Routing mesh working as designed | Ingress firewall or `mode=host` choice |
+| Ingress port unintentionally public | Misconfigured security groups/firewalls | Restrict sources, external LB, audit |
+| Extra overlay hops increase latency | VXLAN/ingress forwarding | Placement, host publish, telemetry |
+| Node marked `Down` | Control-plane connectivity or host health | `2377`, membership, daemon logs |
 
-**Không dùng `docker system prune`, xóa `ingress`, tắt firewall toàn host hoặc `docker swarm leave --force` như một cách xử lý mạng mặc định.** Những hành động này có thể ảnh hưởng services và dữ liệu ngoài phạm vi lỗi.
+**Never use `docker system prune`, delete `ingress`, disable entire host firewalls, or run `docker swarm leave --force` as default network troubleshooting.** These actions can damage unrelated services and data.
 
-## 41. Giám sát overlay và giao tiếp giữa nodes
+## 41. Monitoring overlays and inter-node communication
 
-Một chương trình giám sát tốt cần ít nhất bốn lớp:
+Sound monitoring spans at least four layers:
 
-| Lớp | Chỉ số/bằng chứng |
+| Layer | Metrics / evidence |
 | --- | --- |
-| Swarm control | Manager quorum, node Ready/Active, task Pending/Rejected, service replicas |
+| Swarm control | Manager quorum, node `Ready/Active`, tasks `Pending/Rejected`, service replicas |
 | Network underlay | Latency/packet loss, NIC errors, routes, firewall drops, UDP VXLAN reachability |
-| Overlay/service discovery | DNS lookup errors, VIP/task endpoint changes, MTU/fragmentation indicators |
+| Overlay/service discovery | DNS lookup errors, VIP/task endpoint churn, MTU/fragmentation indicators |
 | Application | HTTP/gRPC success rate, p95/p99 latency, retries, connection resets, queue lag |
 
 ### Canary traffic probes
 
-Có thể triển khai một service canary ở mỗi vùng/node để gọi backend qua overlay một cách đều đặn, thu metric từ **bên trong Docker network**. Một external synthetic probe gọi published port giúp phát hiện ingress failures.
+Deploy canary services per zone/node to call backends periodically across the overlay, capturing metrics from **inside Docker networks**. External synthetic probes hitting published ports detect ingress failures.
 
-Hai loại probe trả lời câu hỏi khác nhau:
+Both probe types answer different questions:
 
 ```text
 Internal probe:
-  Task trên node B → DNS service → overlay → task node A
+  Task on node B → DNS service → overlay → task on node A
 
 External probe:
   Client/LB → node published port → ingress/host publish → task
 ```
 
-Nếu internal probe thành công nhưng external thất bại, tập trung vào ingress/LB/firewall. Nếu external tới A OK nhưng internal liên node lỗi, tập trung overlay/VXLAN/data path.
+If internal probes pass while external probes fail, focus on ingress/LB/firewalls. If external access to A passes while cross-node internal probes fail, focus on overlay/VXLAN/data paths.
 
-**Probe vẫn cần giới hạn tốc độ và thông tin truy cập**; không dùng token thật trong log và không tăng traffic chẩn đoán quá mức khi cluster đang yếu.
+**Keep probes rate-limited and unprivileged**; never log real tokens or flood an already degraded cluster with diagnostic traffic.
 
-## 42. Năng lực mở rộng và failure domains
+## 42. Scalability and failure domains
 
-Overlay network giúp Swarm services **di chuyển hoặc phân bố giữa nodes**, nhưng tính sẵn sàng cần nhiều điều kiện khác:
+Overlay networks let Swarm services **move or scale across nodes**, yet high availability depends on additional conditions:
 
-- Nhiều managers đủ quorum.
-- Nhiều worker nodes với capacity dự phòng.
-- Replicas thực sự được phân tán qua các fault domains.
-- External LB hoặc ingress phù hợp.
-- State được đưa ra storage có HA hoặc replication.
-- Image registry khả dụng cho mỗi node.
-- Network underlay có redundancy và latency/MTU phù hợp.
-- Application chịu được reconnect/retry và graceful shutdown.
+- Enough managers maintaining quorum.
+- Multiple worker nodes with spare capacity.
+- Replicas genuinely spread across distinct fault domains.
+- Proper external LBs or ingress setups.
+- State offloaded to HA storage or replicated backends.
+- Image registries reachable by every node.
+- Redundant underlay networks with appropriate latency/MTU.
+- Applications built for reconnects, retries, and graceful shutdowns.
 
-### Khi một node hỏng
+### When a node fails
 
-Nếu node A mất điện, VXLAN endpoints trên A biến mất; tasks ở A dừng. Swarm có thể lập lịch tasks thay thế sang B/C nếu managers còn quorum và resources thỏa placement. Trong thời gian hội tụ, client có thể gặp lỗi. **Overlay không làm request dang dở tự phục hồi hoặc tự tạo bản sao dữ liệu của task.**
+If node A loses power, VXLAN endpoints on A vanish and tasks on A stop. Swarm can schedule replacement tasks onto B/C if managers hold quorum and resources match placement. During convergence, clients may experience errors. **Overlays do not replay in-flight requests or duplicate task data.**
 
-### Khi mạng phân vùng
+### When a network partitions
 
-Một network partition có thể khiến một số nodes không liên hệ managers, hoặc data path giữa nodes bị hỏng trong khi một phần control plane còn hoạt động. Cần phân biệt:
+A network partition can isolate nodes from managers, or break inter-node data paths while part of the control plane stays up. Distinguish:
 
 ```text
-Control plane partition ≠ overlay data path failure
+Control-plane partition ≠ overlay data-path failure
 ```
 
-hai sự cố có thể chồng lên nhau, nhưng không đồng nhất. Quản trị split-brain/quorum và phục hồi cần theo quy trình Swarm chính thức, không tự `swarm init` một cluster mới trên node đang tách mạng.
+Both can overlap yet are distinct. Follow official Swarm procedures for split-brain/quorum recovery—never run `swarm init` to start a competing cluster on an isolated node.
 
-## 43. Bảo mật vận hành overlay trong production
+## 43. Operational security for overlays in production
 
-Checklist cho network security:
+Network security checklist:
 
-1. Dùng private IP/network được quản trị cho Swarm management và data path.
-2. Firewall chỉ cho những nodes đã được phê duyệt nói chuyện trên `2377`, `7946` và VXLAN port.
-3. Nếu encrypted overlay, kiểm tra ESP/IP protocol 50 và đo overhead; không mặc định mọi traffic được mã hóa.
-4. Không lưu hoặc in Swarm join tokens trong artifact/CI logs.
-5. Chỉ manager/admin được phép thay cluster membership và network configuration.
-6. Tạo overlay networks riêng theo trust boundary, tránh mạng chung quá rộng.
-7. Chỉ publish ports cần thiết, hạn chế ingress bằng LB/firewall/TLS.
-8. Không cho standalone debug containers join mạng nhạy cảm khi không cần.
-9. Dùng authentication/authorization và TLS/mTLS ở ứng dụng.
-10. Không mount Docker socket hoặc cấp daemon credentials cho ứng dụng không tin cậy.
-11. Cập nhật Engine/kernel, kiểm soát image digest và registry access.
-12. Kiểm tra data path sau mỗi thay đổi firewall, routing, VPN, NIC, MTU hoặc Engine.
-13. Đưa dữ liệu stateful ra storage thiết kế riêng, không nhầm overlay với replication.
-14. Có incident runbook cho join token leak, node compromise và unauthorized network membership.
+1. Use managed private IPs/networks for Swarm management and data paths.
+2. Restrict firewalls on `2377`, `7946`, and the VXLAN port strictly to approved nodes.
+3. With encrypted overlays, verify ESP/IP protocol 50 and benchmark overhead; never assume all traffic is encrypted automatically.
+4. Never store or print Swarm join tokens in artifacts or CI logs.
+5. Limit cluster membership and network configuration changes to authorized managers/admins.
+6. Create separate overlay networks along trust boundaries rather than one giant flat network.
+7. Publish only necessary ports, guarding ingress with LBs, firewalls, and TLS.
+8. Keep standalone debug containers off sensitive networks unless strictly required.
+9. Enforce application-level authn/authz and TLS/mTLS.
+10. Never mount the Docker socket or hand daemon credentials to untrusted apps.
+11. Patch Engines/kernels, enforce image digests, and control registry access.
+12. Re-test data paths after every firewall, routing, VPN, NIC, MTU, or Engine change.
+13. Place stateful data on dedicated storage rather than mistaking overlays for replication.
+14. Maintain incident runbooks for join-token leaks, compromised nodes, and unauthorized network membership.
 
-**Bảo vệ mạng chỉ là một lớp.** Một process hợp pháp trong overlay đã có database credentials vẫn có thể làm những thao tác mà DB cho phép; cần chính sách ứng dụng và dữ liệu độc lập.
+**Network defense is only one layer.** A legitimate process inside an overlay holding database credentials can still do anything the DB authorizes; maintain independent app and data controls.
 
-## 44. Checklist triển khai và nghiệm thu một overlay network
+## 44. Overlay network deployment and acceptance checklist
 
-| Câu hỏi | Bằng chứng cần có |
+| Question | Required evidence |
 | --- | --- |
-| Tất cả nodes thuộc đúng Swarm? | `docker node ls`, cluster ID/context |
-| Manager quorum khỏe? | Trạng thái managers và cluster operations |
-| Underlay có kết nối hai chiều? | IP route, firewall policy, network monitoring |
-| Cổng control 2377/TCP được giới hạn đúng? | Security groups/firewall, không public Internet |
-| Gossip 7946/TCP và UDP được cho phép? | Node connectivity/network evidence |
-| VXLAN UDP 4789 hoặc port tùy chỉnh mở? | Data path tests/packet counters |
-| Data-path-addr đúng NIC? | `swarm init/join` config và underlay reachability |
-| Overlay subnet không xung đột? | IPAM review và route table |
-| MTU phù hợp VXLAN/ESP? | Packet size/latency tests |
-| Cần encryption? | `--opt encrypted`, ESP firewall và support matrix |
-| Network membership có nhỏ nhất? | Service-to-network graph |
-| `--attachable` có lý do? | Debug/service access policy |
-| Services dùng đúng overlay? | Service inspect và task endpoints |
-| VIP/DNSRR đã chọn theo use case? | Endpoint mode, DNS behavior |
-| App dùng tên service thay task IP? | Configuration và reconnect tests |
-| Ports nội bộ có bị publish vô cớ? | Service inspect `.Endpoint.Ports` |
-| Ingress vs host publish đã xác định? | Mode, external LB backend config |
-| Internal DNS probe cross-node đạt? | Client task trên node B gọi task ở A |
-| Ingress published port probe đạt? | External/client probes tới nodes liên quan |
-| Task rescheduling đã kiểm thử? | Availability, retry, endpoint updates |
-| Overlay có logs/metrics phù hợp? | Network, task, app SLO dashboards |
-| Volumes/state không bị nhầm với overlay? | Storage architecture, backup |
-| Có kế hoạch rollback thay đổi network? | Config baseline và maintenance plan |
-| CI/registry images có thể pull ở mọi node? | Digest/platform/registry access |
-| Security review hoàn tất? | Node trust, TLS, secrets, firewall |
-| Không đụng mạng hệ thống để debug bừa bãi? | Change approval và safe diagnostics |
+| Are all nodes in the right Swarm? | `docker node ls`, cluster ID/context |
+| Is manager quorum healthy? | Manager status and cluster operations |
+| Does the underlay have bidirectional connectivity? | IP routes, firewall policy, network monitoring |
+| Is control port `2377/TCP` properly restricted? | Security groups/firewalls, no public Internet access |
+| Are gossip `7946/TCP` and `UDP` permitted? | Node connectivity/network evidence |
+| Is VXLAN `4789/UDP` (or custom port) open? | Data-path tests/packet counters |
+| Does `--data-path-addr` match the right NIC? | `swarm init/join` config and underlay reachability |
+| Are overlay subnets free of conflicts? | IPAM review and route tables |
+| Does MTU fit VXLAN/ESP overhead? | Packet-size/latency tests |
+| Is encryption required? | `--opt encrypted`, ESP firewall, and support matrix |
+| Is network membership minimal? | Service-to-network graph |
+| Is `--attachable` justified? | Debug/service access policy |
+| Are services attached to the intended overlays? | Service inspect and task endpoints |
+| Is VIP vs. DNSRR chosen per use case? | Endpoint mode and DNS behavior |
+| Do apps use service names rather than task IPs? | Config and reconnect tests |
+| Are internal ports free of needless publishing? | Service inspect `.Endpoint.Ports` |
+| Is ingress vs. host publishing decided? | Publish mode and external LB backend config |
+| Do cross-node internal DNS probes pass? | Client task on node B calling task on A |
+| Do ingress published port probes pass? | External/client probes to relevant nodes |
+| Is task rescheduling tested? | Availability, retries, endpoint updates |
+| Are overlay logs/metrics configured? | Network, task, and app SLO dashboards |
+| Are volumes/state separated from overlays? | Storage architecture and backups |
+| Does a network rollback plan exist? | Config baseline and maintenance plan |
+| Can every node pull CI/registry images? | Digest/platform/registry access checks |
+| Is security review signed off? | Node trust, TLS, secrets, firewalls |
+| Are system networks left untouched during debugging? | Change approvals and safe diagnostics |
 
-**Tiêu chí đạt:** task trên **node B thực sự kết nối được service task ở node A** qua overlay, DNS/VIP/DNSRR có semantics như đã cấu hình, published ports theo đúng ingress/host mode, firewall chỉ mở các đường cần thiết và kết quả được đo cả **internal lẫn external traffic**.
+**Acceptance criteria:** a task on **node B actually reaches a service task on node A** over the overlay, DNS/VIP/DNSRR behave as configured, published ports follow the chosen ingress/host mode, firewalls open only required paths, and both **internal and external traffic** are measured.
 
-## 45. Câu hỏi tự kiểm tra
+## 45. Self-check questions
 
-1. Overlay network trong Docker Swarm giải quyết bài toán nào so với bridge network cục bộ?
-2. Underlay và overlay khác nhau về địa chỉ IP và đường đi packet như thế nào?
-3. VXLAN đóng vai trò gì trong việc đưa traffic từ task node A tới task node B?
-4. Vì sao node Swarm `Ready` chưa chứng minh service data path hoạt động?
-5. Manager, worker, service, task và container khác nhau thế nào?
-6. Những port/protocol nào thường cần mở cho Swarm management, gossip và VXLAN?
-7. Vai trò của TCP 2377 khác UDP 4789 thế nào?
-8. Vì sao phải mở cả TCP và UDP 7946 giữa các nodes?
-9. Với encrypted overlay, IP protocol 50 là gì? Nó có phải UDP port 50 không?
-10. Vì sao không nên mở các Swarm inter-node ports ra Internet công khai?
-11. `--advertise-addr` khác `--data-path-addr` như thế nào?
-12. Khi nào nên tách management NIC và data NIC?
-13. Vì sao ping thành công giữa hosts chưa chứng minh VXLAN hoạt động?
-14. Network `ingress` khác `docker_gwbridge` và overlay tùy chỉnh ra sao?
-15. Vì sao không nên xóa `ingress` network trên production để thử sửa lỗi?
-16. `docker network create -d overlay` khác việc tạo bridge network bình thường như thế nào?
-17. Vì sao nên tạo overlay network trên Swarm manager?
-18. `--attachable` cho phép điều gì và có thể tăng những rủi ro nào?
-19. Tại sao `docker exec` không cần network `--attachable`?
-20. Vì sao task IP không nên được hardcode trong config của một service?
-21. Docker embedded DNS thường được quan sát ở địa chỉ nào trong Linux container?
-22. Tại sao host `nslookup backend` và container `nslookup backend` có thể khác kết quả?
-23. VIP endpoint mode khác DNSRR mode như thế nào?
-24. Một service VIP có tự đảm bảo gRPC request không bị ngắt khi task chết không?
-25. `tasks.<service>` hữu ích trong tình huống chẩn đoán nào?
-26. Vì sao DNSRR cần client hoặc LB xử lý DNS cache và stale task IP?
-27. Có giới hạn gì khi kết hợp DNSRR với ingress publishing?
-28. Ingress routing mesh cho phép node không chạy task vẫn nhận published port như thế nào?
-29. Routing mesh có tự cung cấp WAF, HTTP routing theo host/path hoặc TLS không?
-30. `mode=host` khác `mode=ingress` về nodes nhận traffic thế nào?
-31. Vì sao publish host mode có thể xung đột port khi scale nhiều tasks trên cùng node?
-32. Tại sao internal service-to-service traffic thường không cần publish port?
-33. Tại sao overlay segmentation không thay authentication của database?
-34. `--opt encrypted` bảo vệ layer nào và không bảo vệ layer nào?
-35. Vì sao encrypted overlay vẫn có thể cần app-level TLS/mTLS?
-36. MTU mismatch có thể gây lỗi chỉ với payload lớn dù request nhỏ hoạt động như thế nào?
-37. Vì sao overlay subnet không nên trùng với VPC/VPN/host route?
-38. Trong lab, tại sao dùng placement constraints để chắc chắn có cross-node traffic?
-39. Lab nào chứng minh DNS/VIP overlay qua node B sang node A?
-40. Lab nào chứng minh ingress routing mesh trên node không chạy Nginx task?
-41. Vì sao cổng 18081 host publish không được kỳ vọng có trên worker B?
-42. Khi reader/task resolve được service name nhưng HTTP timeout, bạn nên kiểm tra gì tiếp?
-43. Vì sao `docker compose up` không tự tạo multi-node Swarm service?
-44. `docker stack deploy` có những giới hạn nào so với Compose local?
-45. Vì sao service có local named volume không tự mang dữ liệu khi task được lập lịch sang node khác?
-46. Khi một node rời cluster, DNS/VIP/task endpoints cần hội tụ ra sao?
-47. Những dấu hiệu nào giúp phân biệt ingress lỗi với overlay data path lỗi?
-48. Vì sao một phép thử UDP bằng `nc -u` có thể không đủ tin cậy?
-49. Khi Swarm bị network partition, vì sao không được tự `swarm init` thêm một cluster trên node tách biệt?
-50. Những metrics/probes nào cần có để chứng minh overlay hoạt động bền vững khi task reschedule?
+1. What problem does a Swarm overlay network solve compared to a local bridge network?
+2. How do underlay and overlay differ in IP addressing and packet path?
+3. What role does VXLAN play in carrying traffic from a task on node A to a task on node B?
+4. Why does a Swarm node being `Ready` not prove the service data path works?
+5. How do manager, worker, service, task, and container differ?
+6. Which ports/protocols usually must be open for Swarm management, gossip, and VXLAN?
+7. How does TCP 2377's role differ from UDP 4789?
+8. Why must both TCP and UDP 7946 be open between nodes?
+9. For encrypted overlays, what is IP protocol 50? Is it UDP port 50?
+10. Why shouldn't Swarm inter-node ports be exposed to the public Internet?
+11. How does `--advertise-addr` differ from `--data-path-addr`?
+12. When should management NICs and data NICs be separated?
+13. Why does a successful host-to-host ping not prove VXLAN works?
+14. How does the `ingress` network differ from `docker_gwbridge` and custom overlays?
+15. Why shouldn't you delete the `ingress` network in production to troubleshoot?
+16. How does `docker network create -d overlay` differ from creating a normal bridge network?
+17. Why should overlay networks be created on a Swarm manager?
+18. What does `--attachable` allow, and what risks can it increase?
+19. Why doesn't `docker exec` require an `--attachable` network?
+20. Why shouldn't task IPs be hardcoded in a service's config?
+21. At which address is Docker embedded DNS typically observed inside Linux containers?
+22. Why can `nslookup backend` return different results on the host vs. inside a container?
+23. How does VIP endpoint mode differ from DNSRR mode?
+24. Does a service VIP prevent an active gRPC call from breaking when a task dies?
+25. In which diagnostic scenario is `tasks.<service>` useful?
+26. Why does DNSRR require clients or LBs to handle DNS caching and stale task IPs?
+27. What limitation exists when combining DNSRR with ingress publishing?
+28. How does the ingress routing mesh allow a node without a local task to accept a published port?
+29. Does the routing mesh automatically supply WAF, Host/path HTTP routing, or TLS?
+30. How does `mode=host` differ from `mode=ingress` regarding which nodes accept traffic?
+31. Why can host-mode publishing hit port conflicts when scaling multiple tasks on one node?
+32. Why does internal service-to-service traffic usually not require published ports?
+33. Why does overlay segmentation not replace database authentication?
+34. Which layer does `--opt encrypted` protect, and which layers does it not?
+35. Why might encrypted overlays still require app-level TLS/mTLS?
+36. How can an MTU mismatch break only large payloads while small requests succeed?
+37. Why must overlay subnets never overlap VPC, VPN, or host routes?
+38. In the lab, why use placement constraints to force cross-node traffic?
+39. Which lab step proves DNS/VIP overlay connectivity from node B to node A?
+40. Which lab step proves the ingress routing mesh works on a node not running Nginx?
+41. Why is host-published port 18081 not expected to listen on worker B?
+42. When a task resolves a service name yet HTTP times out, what should you check next?
+43. Why doesn't `docker compose up` create multi-node Swarm services?
+44. What limitations does `docker stack deploy` have compared to local Compose?
+45. Why doesn't a local named volume carry its data along when a task reschedules to another node?
+46. When a node leaves the cluster, how must DNS/VIP/task endpoints converge?
+47. Which symptoms separate an ingress failure from an overlay data-path failure?
+48. Why can a UDP probe with `nc -u` be unreliable?
+49. During a Swarm network partition, why must you never run `swarm init` to form another cluster on a partitioned node?
+50. Which metrics/probes verify overlay stability across task reschedules?
 
-**Ghi nhớ:** **Swarm overlay network nối các task ở nhiều Docker nodes thông qua underlay/VXLAN**, còn managers và cơ chế gossip cung cấp thông tin cluster/endpoint. Các đường quan trọng thường là **`2377/TCP` cho quản lý, `7946/TCP+UDP` cho discovery, `4789/UDP` mặc định cho VXLAN**, và **ESP/IP protocol 50** khi dùng encrypted overlay trên nền tảng hỗ trợ. **DNS/VIP/DNSRR** giải quyết khám phá service bên trong mạng, còn **ingress routing mesh** và publish **`mode=host`** là hai cách đưa traffic từ ngoài vào khác nhau. Chỉ tạo networks cần thiết, giới hạn network membership và published ports, bảo vệ join tokens, sử dụng TLS ở lớp ứng dụng, kiểm tra MTU/subnet và **thực chứng kết nối từ task ở node B tới service ở node A**. Khi lỗi, hãy phân biệt **control plane, DNS, VXLAN data path, ingress và ứng dụng** trước khi sửa firewall, Swarm hoặc storage.
+**Remember:** **Swarm overlay networks connect tasks across Docker nodes via underlay/VXLAN**, while managers and gossip propagate cluster/endpoint state. Critical paths are usually **`2377/TCP` for management, `7946/TCP+UDP` for discovery, `4789/UDP` default for VXLAN**, and **ESP/IP protocol 50** for encrypted overlays on supported platforms. **DNS/VIP/DNSRR** solve internal service discovery, whereas the **ingress routing mesh** and **`mode=host`** publishing are two distinct ways to expose services externally. Create only necessary networks, minimize network membership and published ports, protect join tokens, enforce application-layer TLS, verify MTUs/subnets, and **explicitly test connectivity from a task on node B to a service on node A**. When failures strike, separate **control plane, DNS, VXLAN data path, ingress, and application** before changing firewalls, Swarm, or storage.

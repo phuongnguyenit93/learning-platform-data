@@ -1,37 +1,37 @@
-# Giới hạn hỗ trợ reactive của từng cơ chế xác thực
+# Reactive Support Limits of Each Authentication Mechanism
 
-## 1. Đặt vấn đề: dùng WebFlux có đồng nghĩa mọi cloud authentication đều reactive?
+## 1. Problem Statement: Does Using WebFlux Mean All Cloud Authentication Is Reactive?
 
-Trong module **SPRING_VAULT**, ứng dụng Java cần chứng minh danh tính workload với HashiCorp Vault trước khi sử dụng `VaultTemplate` để đọc KV secrets, quản lý token/lease, gọi Transit encryption hoặc PKI. Khi ứng dụng chạy trên **Spring WebFlux**, việc chọn phương thức xác thực cloud cũng ảnh hưởng tới khả năng vận hành theo mô hình non-blocking.
+In the **SPRING_VAULT** module, Java applications must prove their workload identity to HashiCorp Vault before using `VaultTemplate` to read KV secrets, manage tokens/leases, call Transit encryption, or use PKI. When running on **Spring WebFlux**, choosing a cloud authentication method also affects non-blocking execution behavior.
 
-Spring Vault cung cấp cả API đồng bộ (`VaultOperations`/`VaultTemplate`) lẫn API reactive (`ReactiveVaultOperations`/`ReactiveVaultTemplate`). Tuy nhiên, **Vault có hỗ trợ một phương thức xác thực không đồng nghĩa Spring Vault triển khai phương thức ấy hoàn toàn reactive**. Một số cơ chế cần gọi metadata service hoặc SDK cloud để lấy bằng chứng danh tính; một cơ chế có thể đăng nhập Vault thành công theo kiểu đồng bộ nhưng không có `AuthenticationSteps` để chạy trong hạ tầng xác thực reactive.
+Spring Vault provides both synchronous APIs (`VaultOperations`/`VaultTemplate`) and reactive APIs (`ReactiveVaultOperations`/`ReactiveVaultTemplate`). However, **Vault supporting an authentication method does not mean Spring Vault implements it fully reactively**. Some mechanisms must call a metadata service or cloud SDK to gather identity proof; a mechanism may log in to Vault synchronously yet lack `AuthenticationSteps` for reactive authentication infrastructure.
 
-Mục tiêu của bài:
+Lesson objectives:
 
-- Giải thích vai trò của `ClientAuthentication`, `AuthenticationStepsFactory`, `AuthenticationStepsOperator` và reactive session trong luồng đăng nhập.
-- Đối chiếu giới hạn reactive của **AWS EC2, AWS IAM, Azure MSI, GCP GCE và GCP IAM**; liên hệ với Kubernetes và AppRole khi thiết kế workload authentication.
-- Nhận diện sự khác nhau giữa *API reactive*, *luồng xác thực có hỗ trợ reactive* và *toàn bộ tác vụ thực sự không blocking*.
-- Chọn phương án tích hợp, kiểm thử, xử lý lỗi và giám sát để ứng dụng không mắc kẹt khi làm mới Vault token.
+- Explain the roles of `ClientAuthentication`, `AuthenticationStepsFactory`, `AuthenticationStepsOperator`, and reactive sessions in the login flow.
+- Compare reactive limits across **AWS EC2, AWS IAM, Azure MSI, GCP GCE, and GCP IAM**; relate to Kubernetes and AppRole when designing workload authentication.
+- Distinguish between a *reactive API*, an *authentication flow with reactive support*, and *truly non-blocking end-to-end execution*.
+- Choose integration, testing, error-handling, and monitoring strategies so apps do not stall when refreshing Vault tokens.
 
-> Phạm vi tương thích phụ thuộc phiên bản Spring Vault, Spring Cloud Vault, thư viện cloud và cấu hình triển khai. Các ví dụ dưới đây dùng những API được mô tả trong tài liệu Spring Vault 4.x / Spring Cloud Vault 5.x; khi dùng bản cũ, cần đối chiếu Javadoc của đúng phiên bản đang chạy.
+> Compatibility scope depends on Spring Vault, Spring Cloud Vault, cloud library versions, and deployment settings. Examples below reflect APIs documented for Spring Vault 4.x / Spring Cloud Vault 5.x; on older releases, verify against the Javadoc of the exact running version.
 
-## 2. Ba tầng phải phân biệt
+## 2. Three Layers to Distinguish
 
-| Tầng | Thành phần Spring | Câu hỏi cần trả lời |
+| Layer | Spring Component | Question to Answer |
 | --- | --- | --- |
-| **Truy cập Vault** | `VaultTemplate` hoặc `ReactiveVaultTemplate` | Ứng dụng gọi KV/Transit/PKI theo kiểu blocking hay trả `Mono`/`Flux`? |
-| **Tạo token từ danh tính workload** | `ClientAuthentication`, `AuthenticationStepsFactory`, `AuthenticationStepsOperator` | Cơ chế xác thực có thể biểu diễn thành các bước để reactive executor chạy không? |
-| **Giữ token theo vòng đời phiên** | `SessionManager` hoặc `ReactiveSessionManager` (ví dụ `ReactiveLifecycleAwareSessionManager`) | Token được tái sử dụng, renew và đăng nhập lại thế nào, có đưa blocking vào event loop không? |
+| **Accessing Vault** | `VaultTemplate` or `ReactiveVaultTemplate` | Does the app call KV/Transit/PKI via blocking calls or return `Mono`/`Flux`? |
+| **Obtaining a token from workload identity** | `ClientAuthentication`, `AuthenticationStepsFactory`, `AuthenticationStepsOperator` | Can the auth mechanism be expressed as steps executed by a reactive executor? |
+| **Holding the token across the session lifecycle** | `SessionManager` or `ReactiveSessionManager` (e.g., `ReactiveLifecycleAwareSessionManager`) | How is the token reused, renewed, and re-authenticated, and does it introduce blocking onto the event loop? |
 
-`ClientAuthentication` là hợp đồng đăng nhập đồng bộ, thường cung cấp `VaultToken`. Nhiều implementation còn triển khai `AuthenticationStepsFactory`: tạo một chuỗi `AuthenticationSteps` mô tả việc lấy credential, chuẩn bị payload và gửi request đăng nhập. `AuthenticationStepsOperator` dùng chuỗi đó trong pipeline reactive để cung cấp token. `ReactiveVaultTemplate` sử dụng token supplier hoặc reactive session manager thích hợp khi gọi Vault.
+`ClientAuthentication` is the synchronous login contract, typically supplying a `VaultToken`. Many implementations also implement `AuthenticationStepsFactory`: building an `AuthenticationSteps` chain describing credential retrieval, payload preparation, and login submission. `AuthenticationStepsOperator` runs that chain in a reactive pipeline to supply the token. `ReactiveVaultTemplate` uses an appropriate token supplier or reactive session manager when calling Vault.
 
 ```mermaid
 flowchart LR
-    W[Workload WebFlux] --> R[ReactiveVaultOperations]
+    W[WebFlux workload] --> R[ReactiveVaultOperations]
     R --> S[ReactiveSessionManager]
     S --> A[AuthenticationStepsOperator]
     A --> C[AuthenticationStepsFactory]
-    C --> I[Danh tính AWS / Azure / GCP / Kubernetes]
+    C --> I[AWS / Azure / GCP / Kubernetes identity]
     I --> V[Vault auth login]
     V --> T[Vault token]
     T --> S
@@ -39,88 +39,88 @@ flowchart LR
     R --> K[KV / Transit / PKI HTTP API]
 ```
 
-Sơ đồ thể hiện các vai trò logic, không có nghĩa mỗi thao tác đều xảy ra ở mỗi request: **session manager giữ và gia hạn token**, vì vậy ứng dụng không nên đăng nhập Vault lại sau mỗi lần đọc một secret.
+The diagram shows logical roles, not that every step happens on every request: **the session manager retains and renews the token**, so the app should not re-login to Vault on every secret read.
 
-**Reactive-compatible** trong bài nghĩa là cơ chế có thể tham gia luồng `AuthenticationSteps` mà Spring Vault dùng cho xác thực reactive. Điều đó **chưa bảo đảm tất cả thao tác bên trong là non-blocking**: provider credentials của SDK, đọc file, ký dữ liệu, DNS, truy cập instance metadata service hoặc các hook tùy biến vẫn cần được kiểm tra riêng.
+In this lesson, **reactive-compatible** means the mechanism can participate in the `AuthenticationSteps` flow Spring Vault uses for reactive authentication. That **does not guarantee every internal operation is non-blocking**: SDK credential providers, file reads, cryptographic signing, DNS, instance metadata queries, or custom hooks still need separate verification.
 
-## 3. Ma trận giới hạn hỗ trợ reactive theo từng cloud auth
+## 3. Reactive Support Matrix Across Cloud Auth Methods
 
-| Cơ chế / Spring class | Bằng chứng gửi cho Vault | `AuthenticationStepsFactory` | Khả năng dùng trong luồng reactive tiêu chuẩn | Giới hạn đáng chú ý |
+| Mechanism / Spring Class | Proof Sent to Vault | `AuthenticationStepsFactory` | Usable in Standard Reactive Flow | Notable Limitations |
 | --- | --- | --- | --- | --- |
-| **AWS EC2** — `AwsEc2Authentication` | Instance identity document/PKCS#7 từ EC2 metadata; tùy cấu hình kèm nonce | Có | **Có** | Phụ thuộc EC2 IMDS, nonce, identity document; cần xem cách lấy metadata và vòng đời nonce. |
-| **AWS IAM** — `AwsIamAuthentication` | Request STS `GetCallerIdentity` được ký AWS Signature V4 | Có | **Có** | Lấy/refresh AWS credentials và ký request qua AWS SDK; credential provider cụ thể có thể dùng API đồng bộ. |
-| **Azure MSI** — `AzureMsiAuthentication` | Managed identity JWT và thông tin môi trường VM | Có | **Có** | Phụ thuộc Azure instance metadata/identity token service, quyền của managed identity và role binding tại Vault. |
-| **GCP GCE** — `GcpComputeAuthentication` | Identity JWT từ GCE metadata service | Có | **Có** | Phải có môi trường cung cấp GCE identity token và Vault role khớp instance/service account. |
-| **GCP IAM** — `GcpIamCredentialsAuthentication` | JWT được ký nhờ IAM Credentials API `signJwt` | **Không** | **Không hỗ trợ qua `AuthenticationSteps` tiêu chuẩn** | Google OAuth 2 token + IAM Credentials SDK có vòng đời/token API đồng bộ; đây là giới hạn đã nêu rõ trong tài liệu Spring Vault. |
+| **AWS EC2** — `AwsEc2Authentication` | Instance identity document/PKCS#7 from EC2 metadata; optionally with nonce | Yes | **Yes** | Depends on EC2 IMDS, nonces, and identity documents; verify metadata retrieval and nonce lifecycle. |
+| **AWS IAM** — `AwsIamAuthentication` | STS `GetCallerIdentity` request signed with AWS Signature V4 | Yes | **Yes** | Fetches/refreshes AWS credentials and signs via AWS SDK; specific credential providers may use synchronous APIs. |
+| **Azure MSI** — `AzureMsiAuthentication` | Managed identity JWT and VM environment metadata | Yes | **Yes** | Depends on Azure instance metadata/identity token service, managed identity permissions, and Vault role bindings. |
+| **GCP GCE** — `GcpComputeAuthentication` | Identity JWT from GCE metadata service | Yes | **Yes** | Requires an environment providing GCE identity tokens and a Vault role matching instance/service account. |
+| **GCP IAM** — `GcpIamCredentialsAuthentication` | JWT signed via IAM Credentials API `signJwt` | **No** | **Not supported via standard `AuthenticationSteps`** | Google OAuth 2 token + IAM Credentials SDK have synchronous lifecycle/token APIs; explicitly documented as a limit in Spring Vault. |
 
-Ma trận nói về **implementation có sẵn**, không phải việc Vault server hỗ trợ hay không hỗ trợ cơ chế. Ví dụ, Vault chấp nhận login GCP IAM qua API `auth/gcp/login`, nhưng implementation `GcpIamCredentialsAuthentication` của Spring Vault không cung cấp `AuthenticationSteps` cho reactive. Các bản cũ có tên `GcpIamAuthentication`; khi nâng cấp cần kiểm tra API thay thế và trạng thái deprecated.
+This matrix describes **available client implementations**, not whether the Vault server supports the mechanism. For instance, Vault accepts GCP IAM logins via `auth/gcp/login`, yet Spring Vault's `GcpIamCredentialsAuthentication` implementation does not expose `AuthenticationSteps` for reactive login. Older releases named it `GcpIamAuthentication`; when upgrading, check replacement APIs and deprecation status.
 
-> **Điểm mấu chốt:** AWS EC2/IAM, Azure MSI, GCP GCE có thể tham gia reactive authentication flow; **GCP IAM là trường hợp ngoại lệ nổi bật**. Đừng suy ra từ việc ứng dụng có `spring-boot-starter-webflux` rằng mọi cách đăng nhập Vault đều tự động chuyển thành non-blocking.
+> **Key takeaway:** AWS EC2/IAM, Azure MSI, and GCP GCE can participate in reactive authentication flows; **GCP IAM is the prominent exception**. Do not infer from having `spring-boot-starter-webflux` that every Vault login method automatically becomes non-blocking.
 
-### 3.1. AWS EC2: identity document và vấn đề nonce
+### 3.1. AWS EC2: Identity Document and the Nonce Issue
 
-AWS EC2 auth dựa trên tài liệu danh tính instance và bằng chứng được AWS ký, thay vì ứng dụng phải chứa AWS access key tĩnh. Khi login, Vault kiểm tra danh tính và ràng buộc role. Spring Vault hỗ trợ `AuthenticationSteps` cho cơ chế này.
+AWS EC2 auth relies on an instance identity document and AWS-signed proof instead of storing static AWS access keys in the app. On login, Vault verifies the identity and role bindings. Spring Vault supports `AuthenticationSteps` for this mechanism.
 
-Điểm cần kiểm tra trong một service reactive:
+Checks for a reactive service:
 
-- Endpoint IMDS và cách đọc instance identity document có truy cập được từ runtime (EC2, container trên host EC2, cấu hình mạng) hay không.
-- IMDSv2 yêu cầu lấy session token metadata trước khi đọc dữ liệu; hỗ trợ phụ thuộc phiên bản Spring Vault. Đọc metadata có thể thất bại bởi hop limit, proxy hoặc rule mạng.
-- AWS EC2 auth thường sử dụng **nonce** để chống việc tái sử dụng identity document trái phép. Nonce mặc định trong Spring Vault được lưu trong bộ nhớ tiến trình; sau restart cần đánh giá quy tắc xác thực lại.
-- Vault token TTL và chính sách renew cần được quản lý bởi session, không nhầm với lifetime của instance identity document.
+- Whether the IMDS endpoint and instance identity document retrieval are reachable from the runtime (EC2, containers on an EC2 host, network rules).
+- IMDSv2 requires fetching a metadata session token before reading data; support depends on the Spring Vault version. Metadata reads can fail due to hop limits, proxies, or network rules.
+- AWS EC2 auth commonly uses a **nonce** to prevent unauthorized reuse of the identity document. By default in Spring Vault, the nonce lives in process memory; plan re-authentication rules across restarts.
+- Vault token TTL and renewal policies must be managed by the session manager, never confused with the instance identity document's lifetime.
 
-Ở đây “có reactive flow” không bảo đảm không có I/O bên ngoài request Vault; đo lường việc đọc IMDS và hành vi khi kết nối chậm.
+Here, "has a reactive flow" does not guarantee zero I/O outside Vault requests; measure IMDS reads and behavior under slow connections.
 
-### 3.2. AWS IAM: request STS được ký và AWS credentials provider
+### 3.2. AWS IAM: Signed STS Requests and AWS Credentials Providers
 
-AWS IAM auth tạo chữ ký trên request STS `GetCallerIdentity`, sau đó gửi các trường đã ký cho Vault. Vault dùng chúng để xác minh danh tính IAM principal. Spring Vault có `AwsIamAuthentication` triển khai `AuthenticationStepsFactory`, vì vậy cơ chế này **có đường tích hợp reactive**.
+AWS IAM auth signs an STS `GetCallerIdentity` request and sends the signed fields to Vault. Vault uses them to verify the IAM principal's identity. Spring Vault's `AwsIamAuthentication` implements `AuthenticationStepsFactory`, giving it a **reactive integration path**.
 
-Tuy nhiên, việc lấy thông tin từ credential chain có thể liên quan environment variables, shared credential profile, EC2 instance profile, ECS task role hoặc phương thức khác của AWS SDK. Một provider đồng bộ có thể tải credential, refresh cache hoặc gọi metadata service. Bởi vậy:
+However, fetching credentials from the credential chain can involve environment variables, shared credential profiles, EC2 instance profiles, ECS task roles, or other AWS SDK mechanisms. A synchronous provider may load credentials, refresh caches, or call a metadata service. Therefore:
 
-1. Dùng IAM role gắn với workload, tránh hard-code access key/secret key.
-2. Kiểm tra phiên bản AWS SDK tương thích và cấu hình signing; trong tài liệu Spring Cloud Vault mới, AWS IAM yêu cầu `software.amazon.awssdk:auth` (AWS SDK v2).
-3. Nếu có thao tác blocking ở provider hoặc mã tùy biến, tách nó khỏi Netty event-loop hoặc sử dụng cơ chế tương thích theo hướng dẫn SDK; không cho rằng chữ `reactive` tự giải quyết mọi blocking.
-4. Kiểm tra `X-Vault-AWS-IAM-Server-ID` và Vault role binding khi dùng server ID để giảm nguy cơ replay.
+1. Use workload-bound IAM roles; avoid hard-coding access keys/secret keys.
+2. Verify compatible AWS SDK versions and signing setup; newer Spring Cloud Vault docs require `software.amazon.awssdk:auth` (AWS SDK v2) for AWS IAM.
+3. If any provider or custom code performs blocking operations, isolate it off the Netty event loop or use SDK-guided async mechanisms; never assume the word `reactive` eliminates all blocking.
+4. Check `X-Vault-AWS-IAM-Server-ID` and Vault role bindings when using server IDs to mitigate replay risk.
 
-### 3.3. Azure MSI: có AuthenticationSteps, phụ thuộc môi trường Azure
+### 3.3. Azure MSI: Has AuthenticationSteps, Depends on Azure Environment
 
-`AzureMsiAuthentication` lấy token của managed identity và thông tin VM (subscription, resource group, VM name) khi cần, rồi đăng nhập vào auth mount Azure của Vault. Implementation có thể dùng reactive authentication flow.
+`AzureMsiAuthentication` retrieves the managed identity token and VM metadata (subscription, resource group, VM name) when needed, then logs in to Vault's Azure auth mount. The implementation supports the reactive authentication flow.
 
-Giới hạn thực tế thường nằm ở identity token service và IMDS. Ví dụ một service được đưa vào Docker cục bộ, CI hoặc môi trường không có managed identity có thể không lấy được token. Việc đó là **lỗi điều kiện môi trường/xác thực**, không chứng minh `ReactiveVaultTemplate` không hỗ trợ Azure MSI. Cũng cần phân biệt cơ chế Azure MSI dành cho danh tính hạ tầng phù hợp với các phương thức liên kết danh tính Azure khác: không tự cho rằng mọi dạng Microsoft Entra workload identity đều có cùng luồng xác thực.
+Practical constraints typically lie in the identity token service and IMDS. For instance, a service running in local Docker, CI, or an environment lacking a managed identity cannot obtain a token. That is an **environment/authentication prerequisite error**, not proof that `ReactiveVaultTemplate` lacks Azure MSI support. Also distinguish Azure MSI for infrastructure identities from other Azure identity federation methods: do not assume every Microsoft Entra workload identity follows the same flow.
 
-### 3.4. GCP GCE: có AuthenticationSteps, cần metadata identity JWT
+### 3.4. GCP GCE: Has AuthenticationSteps, Requires Metadata Identity JWT
 
-`GcpComputeAuthentication` lấy JWT nhận diện instance thông qua metadata service của Compute Engine và gửi cho Vault GCP GCE auth. Spring Vault có `AuthenticationStepsFactory` cho cơ chế này.
+`GcpComputeAuthentication` fetches an instance identity JWT via the Compute Engine metadata service and sends it to Vault GCP GCE auth. Spring Vault provides `AuthenticationStepsFactory` for this mechanism.
 
-Một môi trường GCP khác không tự động tương đương GCE: Workload Identity, Cloud Run hay máy trạm không nhất thiết cung cấp cùng endpoint hoặc cùng kiểu identity assertion. Kiểm tra chỗ chạy thực tế, service account, audience, ràng buộc Vault role và khả năng truy cập metadata server trước khi bật chế độ này. Token nhận từ metadata và Vault token sau khi đăng nhập là hai token khác nhau, có TTL và policy riêng.
+Other GCP environments are not automatically equivalent to GCE: Workload Identity, Cloud Run, or developer workstations do not necessarily expose the same endpoint or identity assertion format. Verify the actual runtime, service account, audience, Vault role bindings, and metadata server reachability before enabling this mode. The token from metadata and the post-login Vault token are two separate tokens with distinct TTLs and policies.
 
-### 3.5. GCP IAM: giới hạn reactive cần xử lý có chủ đích
+### 3.5. GCP IAM: A Reactive Limit Requiring Intentional Handling
 
-`GcpIamCredentialsAuthentication` dùng Google credentials để gọi IAM Credentials API `projects.serviceAccounts.signJwt`. Quá trình này cần duy trì OAuth 2 access token và thực hiện lời gọi Google IAM. Theo tài liệu Spring Vault, các API liên quan ở implementation này là **synchronous**, do đó **không hỗ trợ `AuthenticationSteps`**, là cơ chế cần cho reactive login mặc định. Đây là giới hạn của client Spring Vault, không phải Vault GCP auth method thiếu tính năng.
+`GcpIamCredentialsAuthentication` uses Google credentials to call the IAM Credentials API `projects.serviceAccounts.signJwt`. This maintains an OAuth 2 access token and invokes Google IAM. Per Spring Vault documentation, the underlying APIs in this implementation are **synchronous**, so it **does not support `AuthenticationSteps`**, which default reactive login requires. This is a Spring Vault client limitation, not a missing feature in Vault's GCP auth method.
 
-Nếu ứng dụng WebFlux cần GCP IAM auth, có ba hướng để đánh giá:
+If a WebFlux application requires GCP IAM auth, evaluate three directions:
 
-1. **Đưa phần xác thực/Vault interaction qua infrastructure đồng bộ** và cô lập các lời gọi blocking ở executor/scheduler phù hợp; kiểm tra riêng cơ chế làm mới token. Không gọi `VaultTemplate` hoặc SDK đồng bộ trực tiếp trong Netty event-loop.
-2. **Chọn phương thức workload identity khác có reactive support phù hợp môi trường** (ví dụ GCP GCE khi thật sự chạy trên môi trường có metadata identity JWT, hoặc Kubernetes/JWT auth khi hạ tầng hỗ trợ), sau khi thẩm định Vault role/policy.
-3. **Dùng Vault Agent auto-auth** hoặc dịch vụ trung gian có trách nhiệm quản lý token, nếu kiến trúc tổ chức cho phép. Khi ấy luồng cung cấp token cho ứng dụng phải được thiết kế rõ; không tự chuyển đổi lớp `GcpIamCredentialsAuthentication` thành reactive bằng cách đổi cấu hình WebFlux.
+1. **Move Vault authentication/interaction onto synchronous infrastructure** and isolate blocking calls on a dedicated executor/scheduler; verify token refresh behavior independently. Never call `VaultTemplate` or synchronous SDKs directly on the Netty event loop.
+2. **Select another workload identity method with reactive support suited to the environment** (e.g., GCP GCE when genuinely running with metadata identity JWTs, or Kubernetes/JWT auth when supported by infrastructure), after reviewing Vault roles/policies.
+3. **Use Vault Agent auto-auth** or an intermediary token-managing service if your architecture permits. Design the token delivery flow explicitly; you cannot turn `GcpIamCredentialsAuthentication` reactive by changing WebFlux settings.
 
-Nếu bắt buộc xây custom auth integration, cần xác minh việc lấy Google credentials, OAuth refresh và ký JWT có thể vận hành non-blocking. Chỉ bọc một hàm đồng bộ trong `Mono.fromCallable(...)` mà không định vị scheduler phù hợp **không** tạo ra một luồng an toàn cho event-loop.
+If forced to build a custom auth integration, verify that obtaining Google credentials, OAuth refresh, and JWT signing can all run non-blockingly. Wrapping a synchronous call in `Mono.fromCallable(...)` without scheduling it onto an appropriate scheduler **does not** make it safe for the event loop.
 
-## 4. So sánh Spring Vault core và Spring Cloud Vault auto-configuration
+## 4. Comparing Spring Vault Core and Spring Cloud Vault Auto-Configuration
 
-Sự khác nhau này dễ gây nhầm khi đọc tài liệu:
+This distinction causes frequent confusion when reading documentation:
 
-- **Spring Vault core** cung cấp các lớp authentication, `AuthenticationSteps`, session manager và `ReactiveVaultTemplate` để người phát triển cấu hình trực tiếp.
-- **Spring Cloud Vault** cung cấp cấu hình thuộc tính `spring.cloud.vault.*`, tích hợp Spring Boot và tự tạo những bean cần thiết khi điều kiện auto-configuration phù hợp. Khả năng cấp bean reactive theo cơ chế xác thực có thể có giới hạn riêng.
+- **Spring Vault core** supplies authentication classes, `AuthenticationSteps`, session managers, and `ReactiveVaultTemplate` for developers to wire directly.
+- **Spring Cloud Vault** supplies `spring.cloud.vault.*` properties, Spring Boot integration, and auto-configured beans when conditions match. Auto-configured reactive bean support per auth method can carry additional constraints.
 
-Tài liệu Spring Cloud Vault mô tả rằng khi dùng stack WebFlux, auto-configuration reactive được bật theo điều kiện và có thể tắt qua `spring.cloud.vault.reactive.enabled=false`. **Tắt reactive auto-configuration chỉ thay đổi cấu hình client được tạo; không biến lời gọi đồng bộ thành non-blocking.**
+Spring Cloud Vault docs note that on a WebFlux stack, reactive auto-configuration is enabled conditionally and can be turned off via `spring.cloud.vault.reactive.enabled=false`. **Disabling reactive auto-configuration only changes which client bean is created; it does not turn synchronous calls into non-blocking ones.**
 
-Ví dụ phụ để thấy sự khác nhau giữa tầng API và tầng auto-config là **AppRole**: Spring Vault core từng bổ sung hỗ trợ full-pull trong reactive AppRole, nhưng tài liệu Spring Cloud Vault vẫn nêu giới hạn auto-config reactive ở **simple pull**, chưa hỗ trợ full pull theo cùng cách. Vì thế không thể kết luận chỉ từ việc một lớp implement `AuthenticationStepsFactory` rằng mọi tổ hợp cấu hình Spring Cloud Vault được hỗ trợ.
+A helpful secondary example of the gap between core API and auto-config layers is **AppRole**: Spring Vault core added full-pull support in reactive AppRole, while Spring Cloud Vault docs still noted reactive auto-config limitations at **simple pull**, not supporting full pull identically. Therefore, seeing a class implement `AuthenticationStepsFactory` does not guarantee every Spring Cloud Vault property combination is supported.
 
-Các cơ chế **Kubernetes authentication**, **JWT authentication** và **AppRole authentication** cũng có implementation `AuthenticationStepsFactory` trong Spring Vault; chúng hữu ích khi một workload chạy trên Kubernetes hoặc cần một phương pháp xác thực khác AWS/Azure/GCP. Tuy nhiên, mỗi phương thức vẫn cần đúng role binding, credentials/token source và xác minh reactive auto-configuration của version triển khai.
+**Kubernetes authentication**, **JWT authentication**, and **AppRole authentication** also implement `AuthenticationStepsFactory` in Spring Vault; they are useful when workloads run on Kubernetes or need an auth method outside AWS/Azure/GCP. Each method still requires proper role bindings, credential/token sources, and verifying reactive auto-configuration for your deployed version.
 
-## 5. Ví dụ: cấu hình AWS IAM cho một ứng dụng WebFlux
+## 5. Example: Configuring AWS IAM for a WebFlux Application
 
-Giả sử service Java `orders-api` chạy trên AWS với IAM role được Vault bind vào auth mount `aws/`. Cấu hình minh họa cho Spring Cloud Vault:
+Suppose Java service `orders-api` runs on AWS with an IAM role bound in Vault under mount `aws/`. Illustrative configuration for Spring Cloud Vault:
 
 ```yaml
 spring:
@@ -138,9 +138,9 @@ spring:
         server-name: vault.example.internal
 ```
 
-`spring.config.import` áp dụng cho các bản Spring Boot/Spring Cloud Vault sử dụng Config Data API. Phải bảo đảm `server-name`, role và mount khớp cấu hình Vault, ứng dụng có AWS credentials provider được hỗ trợ và dependency AWS SDK cần thiết. Giá trị `${VAULT_ADDR}` và danh tính workload đến từ môi trường triển khai.
+`spring.config.import` applies to Spring Boot/Spring Cloud Vault releases using the Config Data API. Ensure `server-name`, role, and mount match Vault's configuration, the app has a supported AWS credentials provider, and required AWS SDK dependencies are present. `${VAULT_ADDR}` and workload identity come from the runtime environment.
 
-Sau khi auto-configuration tạo bean `ReactiveVaultOperations`, nghiệp vụ có thể đọc KV v2 theo kiểu reactive:
+Once auto-configuration creates the `ReactiveVaultOperations` bean, business code reads KV v2 reactively:
 
 ```java
 import org.springframework.stereotype.Service;
@@ -160,39 +160,39 @@ public class OrderSecrets {
     public Mono<String> databaseUser() {
         return vault.opsForKeyValue("secret", KeyValueBackend.KV_2)
                 .get("orders/db")
-                .switchIfEmpty(Mono.error(new IllegalStateException("Secret orders/db không tồn tại")))
+                .switchIfEmpty(Mono.error(new IllegalStateException("Secret orders/db does not exist")))
                 .flatMap(response -> {
                     Object username = response.getData() == null
                             ? null : response.getData().get("username");
                     return username instanceof String name
                             ? Mono.just(name)
-                            : Mono.error(new IllegalStateException("Secret thiếu username"));
+                            : Mono.error(new IllegalStateException("Secret missing username"));
                 });
     }
 }
 ```
 
-Các điểm cần hiểu khi đọc ví dụ:
+Key points when reading this example:
 
-- `ReactiveVaultOperations` trả `Mono` từ hoạt động đọc, không cần gọi `.block()` trong controller/service WebFlux.
-- `opsForKeyValue("secret", KV_2)` tự ánh xạ key logic `orders/db` đến path KV v2 `secret/data/orders/db`; session sẽ cung cấp Vault token.
-- Thao tác đọc `Mono` có thể thất bại do **login cloud** (IAM identity/STS/Vault role), **token/session** (TTL/renew) hoặc **ACL KV** (`secret/data/orders/db`). Phải phân biệt những điểm này khi điều tra lỗi.
-- Mã giả định dự án đã tích hợp đúng dependency và bật reactive auto-configuration. Việc có một bean reactive không xác nhận AWS credential provider bên dưới không blocking; cần kiểm thử thời gian cấp và gia hạn token.
+- `ReactiveVaultOperations` returns a `Mono` from the read operation—no `.block()` needed in WebFlux controllers/services.
+- `opsForKeyValue("secret", KV_2)` maps logical key `orders/db` to KV v2 path `secret/data/orders/db`; the session supplies the Vault token.
+- The `Mono` read can fail due to **cloud login** (IAM identity/STS/Vault role), **token/session** (TTL/renewal), or **KV ACL** (`secret/data/orders/db`). Separate these failure points when investigating errors.
+- The code assumes proper dependencies and reactive auto-configuration are enabled. Having a reactive bean does not confirm the underlying AWS credential provider is non-blocking; measure token acquisition and renewal timings.
 
-## 6. Chọn cách triển khai theo môi trường
+## 6. Choosing a Deployment Strategy by Environment
 
-| Nơi chạy workload | Lựa chọn thường cần đánh giá | Tiêu chí xác minh |
+| Workload Runtime | Typical Options to Evaluate | Verification Criteria |
 | --- | --- | --- |
-| EC2 instance | AWS EC2 hoặc AWS IAM | Có IMDS/instance identity document hay IAM principal phù hợp? Nonce và credential refresh ra sao? |
-| ECS/Lambda trên AWS | AWS IAM | AWS SDK nhận task/execution role thích hợp và tạo được STS signed request không? |
-| Azure VM có managed identity | Azure MSI | IMDS/identity endpoint, managed identity token và Vault role binding sẵn sàng không? |
-| Compute Engine trên GCP | GCP GCE | Metadata identity JWT, service account và Vault GCP role có hợp lệ không? |
-| GCP cần ký JWT bằng IAM Credentials API | GCP IAM | Có chấp nhận đường synchronous và tách thread đúng cách, hay cần auth architecture khác? |
-| Kubernetes chạy trên AWS/Azure/GCP | Kubernetes hoặc JWT auth; cân nhắc cloud IAM theo runtime | Vault bind đúng service account/token issuer/audience? Cơ chế xác thực có đáp ứng reactive không? |
+| EC2 instance | AWS EC2 or AWS IAM | Is IMDS/instance identity document or an IAM principal available? How do nonces and credential refresh behave? |
+| ECS/Lambda on AWS | AWS IAM | Does the AWS SDK receive the right task/execution role and produce a valid signed STS request? |
+| Azure VM with managed identity | Azure MSI | Are IMDS/identity endpoints, managed identity tokens, and Vault role bindings ready? |
+| Compute Engine on GCP | GCP GCE | Are the metadata identity JWT, service account, and Vault GCP role valid? |
+| GCP needing JWT signing via IAM Credentials API | GCP IAM | Is a synchronous path on an isolated thread pool acceptable, or is another auth architecture needed? |
+| Kubernetes on AWS/Azure/GCP | Kubernetes or JWT auth; evaluate cloud IAM per runtime | Does Vault bind the right service account/issuer/audience? Does the auth mechanism meet reactive requirements? |
 
-Không có cơ chế “tốt nhất” cho mọi cloud. Quyết định cần dựa vào danh tính nền tảng thực tế, quyền tối thiểu của Vault role, khả năng gia hạn/đăng nhập lại, điều kiện metadata service, chính sách token và hành vi dưới tải. Đối với Spring Vault, một lựa chọn được hỗ trợ reactive cần được kiểm tra cả **luồng login** lẫn các bước lấy danh tính cloud ở thời điểm token cần được cấp lại.
+There is no universally "best" mechanism across all clouds. Decide based on actual platform identity, Vault role least privilege, renewal/re-login behavior, metadata service conditions, token policies, and behavior under load. With Spring Vault, a reactively supported choice must be tested across both **the login flow** and the cloud identity retrieval steps whenever a new token is minted.
 
-## 7. Xử lý lỗi và giám sát luồng reactive authentication
+## 7. Error Handling and Monitoring Reactive Authentication Flows
 
 ```mermaid
 sequenceDiagram
@@ -201,80 +201,80 @@ sequenceDiagram
     participant Cloud as Cloud identity / SDK
     participant Vault as HashiCorp Vault
 
-    App->>Session: Cần Vault token để đọc secret
-    alt Token còn hợp lệ
-        Session-->>App: Token đã lưu
-    else Phải login hoặc renew
-        Session->>Cloud: Lấy bằng chứng workload
+    App->>Session: Need Vault token to read secret
+    alt Token still valid
+        Session-->>App: Cached token
+    else Must login or renew
+        Session->>Cloud: Fetch workload proof
         Cloud-->>Session: Identity document / JWT / signed request
-        Session->>Vault: Login qua auth mount tương ứng
-        Vault-->>Session: Token hoặc lỗi xác thực
-        Session-->>App: Token hoặc Mono.error
+        Session->>Vault: Login via matching auth mount
+        Vault-->>Session: Token or auth error
+        Session-->>App: Token or Mono.error
     end
-    App->>Vault: GET secret bằng token
-    Vault-->>App: Dữ liệu hoặc HTTP error
+    App->>Vault: GET secret with token
+    Vault-->>App: Data or HTTP error
 ```
 
-| Triệu chứng | Vị trí cần kiểm tra | Hành động phù hợp |
+| Symptom | Where to Check | Appropriate Action |
 | --- | --- | --- |
-| Không có bean `ReactiveVaultOperations`, lỗi auto-config reactive | Dependency Spring Vault/WebFlux, `reactive.enabled`, phiên bản, auth mode | Kiểm tra điều kiện bean, tài liệu version và cơ chế có `AuthenticationSteps` hay không. |
-| GCP IAM không vào được reactive authentication flow | Client dùng `GcpIamCredentialsAuthentication` đồng bộ, thiếu `AuthenticationSteps` | Thiết kế sync integration riêng hoặc chọn auth method khác; không ép `.block()` vào event-loop. |
-| Timeout trước request login tới Vault | AWS IMDS/credential provider, Azure MSI, GCE metadata, Google IAM SDK | Theo dõi thời gian lấy danh tính và quyền truy cập metadata; kiểm tra thread bị blocking. |
-| `403`/`400` ở `auth/<mount>/login` | Role binding, JWT/audience, cloud principal, CIDR hoặc payload | Kiểm tra Vault audit và cấu hình role; không quy mọi lỗi thành thiếu reactive support. |
-| Login thành công nhưng KV/Transit/PKI bị `403` | Vault token đã cấp nhưng thiếu policy tại path secrets engine | Kiểm tra capability trên path thực tế (ví dụ `secret/data/...` với KV v2). |
-| Sau nhiều giờ mới lỗi khi token hết hạn | Token renewal, reauthentication, cloud credential refresh, nonce | Kiểm thử login lại/renew; không chỉ dựa vào test khởi động ban đầu. |
-| Event-loop latency tăng vọt khi refresh token | Blocking SDK, DNS, filesystem hoặc callback tự viết | Đo stack/thread thực tế; đưa blocking có chủ đích sang scheduler riêng nếu không có lựa chọn async. |
+| Missing `ReactiveVaultOperations` bean, reactive auto-config error | Spring Vault/WebFlux dependencies, `reactive.enabled`, version, auth mode | Check bean conditions, version docs, and whether `AuthenticationSteps` exists. |
+| GCP IAM fails to join reactive authentication flow | Client uses synchronous `GcpIamCredentialsAuthentication`, lacking `AuthenticationSteps` | Design a dedicated sync integration or choose another auth method; never force `.block()` onto the event loop. |
+| Timeout before sending Vault login request | AWS IMDS/credential provider, Azure MSI, GCE metadata, Google IAM SDK | Measure identity retrieval latency and metadata access permissions; check for blocked threads. |
+| `403`/`400` at `auth/<mount>/login` | Role binding, JWT/audience, cloud principal, CIDR, or payload | Check Vault audit logs and role config; do not blame every failure on missing reactive support. |
+| Login succeeds, yet KV/Transit/PKI returns `403` | Vault token issued, yet lacks policy on secrets engine path | Check capabilities on the actual path (e.g., `secret/data/...` for KV v2). |
+| Errors appear hours later upon token expiry | Token renewal, reauthentication, cloud credential refresh, nonces | Test re-login/renewal; do not rely solely on startup tests. |
+| Event-loop latency spikes during token refresh | Blocking SDK, DNS, filesystem, or custom callbacks | Profile actual stacks/threads; move unavoidable blocking onto a dedicated scheduler if no async alternative exists. |
 
-Theo dõi thời gian lấy cloud identity, thời gian Vault login, tỷ lệ login/renew thất bại, số lần reauthentication, HTTP status theo **auth mount**, số ứng dụng không có token và thời gian đáp ứng của API nghiệp vụ. Khi thu thập trace/log, giữ `request_id`/correlation ID an toàn và các metadata cần thiết; **không log Vault token, AWS signed headers, Google JWT, Azure identity token, SecretID hoặc nội dung bí mật**.
+Track cloud identity retrieval latency, Vault login latency, login/renewal failure rates, reauthentication counts, HTTP statuses by **auth mount**, instances lacking tokens, and business API response times. When collecting traces/logs, keep safe `request_id`/correlation IDs and required metadata; **never log Vault tokens, AWS signed headers, Google JWTs, Azure identity tokens, SecretIDs, or secret contents**.
 
-Trong WebFlux, dùng `onErrorResume` hoặc `onErrorMap` để phân loại lỗi và phản hồi phù hợp. Không tự động biến lỗi xác thực thành secret mặc định hoặc trả `Mono.empty()` như thể secret không tồn tại. Retry chỉ nên áp dụng có giới hạn cho lỗi tạm thời và cân nhắc đặc tính của hoạt động tạo token/secret.
+In WebFlux, use `onErrorResume` or `onErrorMap` to classify errors and respond appropriately. Never silently turn authentication errors into default secrets or return `Mono.empty()` as if a secret did not exist. Apply bounded retries only for transient errors while considering token/secret creation characteristics.
 
-## 8. Kiểm thử: từ khả năng chạy được đến khả năng không blocking
+## 8. Testing: From "It Runs" to Truly Non-Blocking
 
-Mỗi cơ chế cần ít nhất hai lớp kiểm tra: **(a)** Vault chấp nhận danh tính và cấp token; **(b)** pipeline không chặn event-loop trong điều kiện danh tính, metadata và session thực tế.
+Every mechanism needs at least two test layers: **(a)** Vault accepts the identity and issues a token; **(b)** the pipeline does not block the event loop under realistic identity, metadata, and session conditions.
 
-| Kịch bản thử nghiệm | Điều cần chứng minh | Cách đánh giá |
+| Test Scenario | What Must Be Proven | How to Evaluate |
 | --- | --- | --- |
-| AWS EC2 lần đầu và sau restart | Identity document/nonce hợp lệ, session lấy lại token theo chính sách | Chạy test với role kiểm thử; kiểm tra thời điểm login mới và metadata failures. |
-| AWS IAM SDK credentials có độ trễ | Có reactive auth flow nhưng độ trễ của provider không chặn event-loop | Mô phỏng credential provider chậm; kiểm tra threads và tail latency song song nhiều request. |
-| Azure MSI metadata chập chờn | Timeout của metadata được xử lý, không mất kiểm soát số lần retry | Fault injection vào metadata/identity endpoint trong staging. |
-| GCP GCE thiếu identity metadata | Lỗi được báo đúng nguồn; workload không tự nhận là GCE | Chạy ở môi trường không có GCE metadata và xác nhận fail rõ ràng. |
-| GCP IAM trong cấu hình reactive | Giới hạn `AuthenticationSteps` được nhận diện khi khởi tạo, tránh chuyển đổi ngầm | Kiểm thử wiring/auto-config, xác minh lối tích hợp đồng bộ đã chọn. |
-| Cloud identity đúng, ACL sai | Login thành công nhưng `403` tại secrets engine | Dùng KV v2/Transit test policy tối thiểu và kiểm tra phân loại lỗi. |
-| Token hết hạn hoặc không renew được | Cơ chế thực hiện login mới đúng lúc, kể cả sau nhiều giờ | Dùng TTL ngắn trong Vault thử nghiệm; kiểm tra luồng refresh dưới tải. |
+| AWS EC2 first login and post-restart | Valid identity document/nonce; session reacquires tokens per policy | Test with a staging role; verify fresh login timing and metadata failures. |
+| AWS IAM SDK credentials with latency | Reactive auth flow exists, and provider latency does not stall the event loop | Simulate a slow credential provider; inspect threads and tail latency under concurrent requests. |
+| Flaky Azure MSI metadata | Metadata timeouts handled cleanly without runaway retries | Fault-inject metadata/identity endpoints in staging. |
+| GCP GCE missing identity metadata | Error is reported accurately; workload does not pretend to be GCE | Run in a non-GCE environment and confirm explicit failure. |
+| GCP IAM in reactive configuration | `AuthenticationSteps` limit caught at startup, avoiding silent misconfiguration | Test bean wiring/auto-config; verify the chosen synchronous integration path. |
+| Valid cloud identity, wrong ACL | Login succeeds while secrets engine returns `403` | Use a minimal KV v2/Transit test policy and verify error classification. |
+| Token expired or non-renewable | Mechanism performs fresh login on time, even hours later | Use short TTLs in test Vault; test refresh flows under load. |
 
-`StepVerifier` của Reactor hữu ích để kiểm tra `Mono` hoàn tất, lỗi hay thời gian chờ, nhưng **không tự chứng minh non-blocking**. Hãy bổ sung giám sát thread/latency hoặc công cụ phát hiện blocking khi thích hợp (ví dụ BlockHound trong test), đồng thời kiểm tra các trường hợp token refresh. Mock IMDS/STS/IAM giúp kiểm tra xây request và cách xử lý lỗi; để chứng minh kết nối cloud-to-Vault thực sự hoạt động, vẫn cần một môi trường tích hợp có danh tính cloud và Vault role thật dành cho test.
+Reactor's `StepVerifier` helps assert `Mono` completion, errors, or timeouts, yet **does not by itself prove non-blocking execution**. Add thread/latency monitoring or blocking detection tools where appropriate (e.g., BlockHound in tests), and exercise token refresh paths. Mocking IMDS/STS/IAM tests request construction and error handling; proving cloud-to-Vault authentication actually works still requires an integration environment with real test cloud identities and Vault roles.
 
-Không dùng token production hoặc bí mật thật trong integration tests. Với Vault KV, Transit, PKI và dynamic secrets, cấp policy thử nghiệm rõ ràng để kết quả lỗi từ secrets engine không lẫn với lỗi cloud authentication. Đặc biệt, lease của database dynamic secrets là vòng đời khác với **Vault client token** và **JWT/IAM credential** dùng ở bước đăng nhập.
+Never use production tokens or real secrets in integration tests. For Vault KV, Transit, PKI, and dynamic secrets, configure explicit test policies so secrets engine errors are never confused with cloud authentication errors. Specifically, dynamic database secret leases follow a separate lifecycle from **Vault client tokens** and login **JWT/IAM credentials**.
 
-## 9. Tình huống thực hành: vì sao service GCP IAM lỗi còn GCP GCE chạy được?
+## 9. Practice Scenario: Why Does the GCP IAM Service Fail While GCP GCE Works?
 
-Một nhóm triển khai hai service WebFlux cùng truy cập Vault: `audit-api` chạy trên Compute Engine và dùng `GCP_GCE`; `billing-api` dùng Google IAM Credentials `signJwt` qua `GCP_IAM`. Cả hai có thể đăng nhập Vault qua cơ chế của Google khi chạy đồng bộ. Khi chuyển sang reactive auto-configuration, `audit-api` hoạt động nhưng `billing-api` không dựng được luồng xác thực như mong đợi.
+A team deploys two WebFlux services accessing Vault: `audit-api` runs on Compute Engine using `GCP_GCE`; `billing-api` uses Google IAM Credentials `signJwt` via `GCP_IAM`. Both log in to Vault via Google mechanisms when run synchronously. After switching to reactive auto-configuration, `audit-api` works while `billing-api` fails to construct the expected authentication flow.
 
-**Phân tích:**
+**Analysis:**
 
-1. `GcpComputeAuthentication` có `AuthenticationStepsFactory`, có thể tạo luồng authentication reactive dựa trên GCE metadata identity JWT.
-2. `GcpIamCredentialsAuthentication` không có `AuthenticationSteps` do phần OAuth lifecycle và IAM Credentials API ở implementation này dùng giao diện đồng bộ.
-3. Hai service có thể dùng cùng Vault GCP auth mount, nhưng vẫn khác **cách chứng minh danh tính** và **khả năng tích hợp client reactive**. Đây không phải dấu hiệu Vault GCP engine bị hỏng.
-4. Cần chọn đường tích hợp đồng bộ tách khỏi event-loop cho `billing-api`, hoặc đổi phương thức workload authentication nếu hệ thống đáp ứng được; sau đó test lại login, token renew/re-login và policy trên secrets engine.
+1. `GcpComputeAuthentication` implements `AuthenticationStepsFactory`, constructing a reactive authentication flow from GCE metadata identity JWTs.
+2. `GcpIamCredentialsAuthentication` lacks `AuthenticationSteps` because its OAuth lifecycle and IAM Credentials API calls use synchronous interfaces.
+3. Both services can share the same Vault GCP auth mount, yet differ in **how they prove identity** and **reactive client integration capability**. This is not a sign that Vault's GCP engine is broken.
+4. Choose a synchronous integration path isolated from the event loop for `billing-api`, or switch workload authentication methods if the environment supports it; then re-test login, token renewal/re-login, and secrets engine policies.
 
-**Câu hỏi tự kiểm tra:** Nếu `AwsIamAuthentication` triển khai `AuthenticationStepsFactory`, có được khẳng định mọi AWS credential provider đều không blocking? **Không.** Interface này chứng minh có khả năng mô tả authentication flow để reactive executor xử lý; việc lấy/refresh credentials phụ thuộc SDK và provider cụ thể. Phải kiểm tra bằng test và quan sát runtime.
+**Self-check question:** If `AwsIamAuthentication` implements `AuthenticationStepsFactory`, can we guarantee every AWS credential provider is non-blocking? **No.** That interface shows the authentication flow can be modeled for the reactive executor; actual credential retrieval/refresh depends on the specific SDK and provider. Verify with tests and runtime profiling.
 
-## 10. Checklist quyết định và tài liệu tham khảo
+## 10. Decision Checklist and References
 
-Trước khi kết luận một cloud auth phù hợp với Spring WebFlux, hãy xác nhận:
+Before concluding a cloud auth method fits Spring WebFlux, confirm:
 
-1. Cơ chế đó có trong **version Spring Vault thực tế**, và implementation có tạo `AuthenticationSteps` cho reactive authentication không?
-2. **Spring Cloud Vault auto-configuration** của version đang dùng có hỗ trợ đúng kiểu cấu hình này hay cần viết bean riêng?
-3. Môi trường có cung cấp **identity evidence** phù hợp (IMDS, metadata JWT, AWS credential chain, Azure managed identity, Google IAM Credentials API) và Vault role có bind đúng danh tính không?
-4. Phần SDK/metadata/credential provider có thể blocking không; nếu có, nó chạy trên thread nào và xử lý timeout/backoff thế nào?
-5. Vault token được renew/re-authenticated theo TTL ra sao? Các thao tác KV, Transit, PKI và secret lease được theo dõi độc lập thế nào?
+1. Is the mechanism present in your **actual Spring Vault version**, and does its implementation expose `AuthenticationSteps` for reactive authentication?
+2. Does **Spring Cloud Vault auto-configuration** in your version support that configuration style, or do you need a custom bean?
+3. Does the runtime provide matching **identity evidence** (IMDS, metadata JWT, AWS credential chain, Azure managed identity, Google IAM Credentials API), and does the Vault role bind the exact identity?
+4. Can the SDK/metadata/credential provider block; if so, which thread does it run on and how are timeouts/backoff handled?
+5. How are Vault tokens renewed/re-authenticated against TTLs? How are KV, Transit, PKI, and secret leases monitored independently?
 
-**Tài liệu chính thức để kiểm tra theo phiên bản:**
+**Official documentation to verify by version:**
 
-- [Spring Vault — Authentication Methods](https://docs.spring.io/spring-vault/reference/vault/authentication.html): cơ chế cloud auth, các lớp xác thực và giới hạn GCP IAM.
-- [Spring Vault — Reactive Infrastructure](https://docs.spring.io/spring-vault/reference/vault/reactive-template.html): `ReactiveVaultTemplate`, `ReactiveVaultOperations`, reactive session/token supplier.
-- [Spring Vault — AuthenticationStepsFactory Javadoc](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/authentication/AuthenticationStepsFactory.html): những implementation có `AuthenticationSteps`.
-- [Spring Cloud Vault — Authentication methods](https://docs.spring.io/spring-cloud-vault/reference/authentication.html): thuộc tính AWS/GCP/Azure, WebFlux reactive auto-configuration và giới hạn AppRole/GCP IAM.
+- [Spring Vault — Authentication Methods](https://docs.spring.io/spring-vault/reference/vault/authentication.html): cloud auth mechanisms, authentication classes, and GCP IAM limits.
+- [Spring Vault — Reactive Infrastructure](https://docs.spring.io/spring-vault/reference/vault/reactive-template.html): `ReactiveVaultTemplate`, `ReactiveVaultOperations`, reactive session/token suppliers.
+- [Spring Vault — AuthenticationStepsFactory Javadoc](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/authentication/AuthenticationStepsFactory.html): implementations providing `AuthenticationSteps`.
+- [Spring Cloud Vault — Authentication methods](https://docs.spring.io/spring-cloud-vault/reference/authentication.html): AWS/GCP/Azure properties, WebFlux reactive auto-configuration, and AppRole/GCP IAM limits.
 
-**Kết luận thực hành:** Spring Vault hỗ trợ reactive authentication cho nhiều cơ chế cloud, nhưng **khả năng reactive được quyết định bởi luồng xác thực của implementation**, đặc biệt là `AuthenticationSteps`. GCP IAM hiện có giới hạn do SDK đồng bộ; AWS EC2/IAM, Azure MSI và GCP GCE có hỗ trợ luồng reactive nhưng vẫn phải kiểm tra các thao tác lấy danh tính ngoài Vault. Phân biệt rõ ba tầng *cloud identity → Vault token → KV/Transit/PKI* sẽ giúp ứng dụng Java dùng Spring Vault giữ được tính an toàn, khả năng quan sát và hiệu năng đúng với kỳ vọng WebFlux.
+**Practical takeaway:** Spring Vault supports reactive authentication for several cloud mechanisms, yet **reactive capability is determined by each implementation's authentication flow**, specifically `AuthenticationSteps`. GCP IAM currently has a synchronous SDK limit; AWS EC2/IAM, Azure MSI, and GCP GCE support reactive flows, though off-Vault identity retrieval steps still need verification. Clearly separating *cloud identity → Vault token → KV/Transit/PKI* keeps Spring Vault Java applications secure, observable, and aligned with WebFlux performance expectations.

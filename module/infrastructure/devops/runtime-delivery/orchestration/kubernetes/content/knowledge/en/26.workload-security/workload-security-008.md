@@ -1,152 +1,152 @@
-# Quản lý phiên bản chính sách cùng ngoại lệ được kiểm soát
+# Policy Versioning and Controlled Exceptions
 
-> **Chương:** Bảo mật workload  
-> **Mô-đun:** `DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES`  
-> **Phạm vi:** Quản lý chính sách bảo mật workload Kubernetes như mã nguồn có phiên bản, đưa chính sách vào thực thi an toàn qua kiểm thử và triển khai theo giai đoạn, kiểm soát ngoại lệ tối thiểu có người chịu trách nhiệm và ngày hết hạn, quan sát sai lệch, khôi phục khi có sự cố và duy trì nguyên tắc trạng thái mong muốn.
+> **Chapter:** Workload Security  
+> **Module:** `DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES`  
+> **Scope:** Managing Kubernetes workload security policies as versioned code, safely rolling out policies into enforcement through testing and phased deployment, controlling minimal exceptions with accountable owners and expiration dates, observing drift, recovering from incidents, and maintaining desired-state principles.
 
-Kubernetes điều phối Pod, Deployment, Service, lưu trữ, networking, scheduling, RBAC và autoscaling theo trạng thái mong muốn. Tuy nhiên, một workload có thể **chạy thành công nhưng không đáp ứng yêu cầu bảo mật**: container chạy root, được cấp Linux capabilities dư thừa, dùng image không kiểm soát, tự động mount ServiceAccount token, sử dụng `hostPath` hoặc thay đổi cấu hình để vượt chính sách. Hệ thống cần những **chính sách bảo mật workload** được định nghĩa, kiểm thử và áp dụng nhất quán.
+Kubernetes orchestrates Pods, Deployments, Services, storage, networking, scheduling, RBAC, and autoscaling according to desired state. However, a workload can **run successfully yet fail security requirements**: containers running as root, granted excessive Linux capabilities, using uncontrolled images, automatically mounting ServiceAccount tokens, mounting `hostPath`, or altering configs to bypass policy. Systems need **workload security policies** that are defined, tested, and applied consistently.
 
-Vấn đề khó nhất thường không phải viết ra câu “cấm container privileged”, mà là vận hành chính sách qua thời gian:
+The hardest part is usually not writing the sentence "forbid privileged containers," but operating policies over time:
 
-- Một phiên bản chính sách mới có thể làm Pod của hệ thống cũ không deploy được.
-- Một ứng dụng cần thời gian sửa image hoặc thư viện để đáp ứng `restricted`.
-- Một ngoại lệ được duyệt cho một workload có thể vô tình mở ra quyền cho cả namespace.
-- Người phụ trách rời nhóm; ngoại lệ không có ngày hết hạn trở thành “cửa hậu” tồn tại nhiều năm.
-- Một chính sách đã được sửa trực tiếp trên cluster không còn khớp bản trong Git.
-- Một control đang ở chế độ `Audit` bị hiểu nhầm là đang **chặn** vi phạm.
-- Kubernetes nâng phiên bản, nhưng phiên bản Pod Security Standards (PSS) không được rà soát, dẫn tới chính sách khác giữa các clusters.
+- A new policy version can break deployments for a legacy system's Pods.
+- An application needs time to update its image or libraries to satisfy `restricted`.
+- An exception approved for one workload can accidentally open permissions across an entire namespace.
+- An owner leaves the team; an exception with no expiration date becomes a lingering "backdoor" for years.
+- A policy edited directly on the cluster no longer matches the version in Git.
+- A control in `Audit` mode is mistaken for actively **blocking** violations.
+- Kubernetes gets upgraded, yet the Pod Security Standards (PSS) version goes unreviewed, causing policy differences across clusters.
 
-**Nguyên tắc xuyên suốt:** chính sách là một phần của hệ thống sản xuất. Mỗi lần sửa quyền được phép/không được phép phải có **phiên bản, owner, bằng chứng kiểm thử, phạm vi rollout, giám sát và phương án rollback**. Ngoại lệ phải có **mục đích, đối tượng chính xác, người phê duyệt, mức rủi ro, thời hạn và cơ chế thu hồi**. Nếu thiếu các yếu tố đó, “ngoại lệ tạm thời” rất dễ trở thành nới lỏng vĩnh viễn.
+**Overarching principle:** policy is part of the production system. Every change to allowed/disallowed permissions must have a **version, owner, test evidence, rollout scope, monitoring, and rollback plan**. Every exception must have a **purpose, exact target, approver, risk level, time limit, and revocation mechanism**. Without these elements, a "temporary exception" easily becomes a permanent relaxation.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích các lớp chính sách liên quan workload: Pod Security Standards/Admission, RBAC, NetworkPolicy, admission policy, image provenance và chính sách tổ chức; xác định lớp nào **không thể thay lớp nào**.
-2. Phân biệt phiên bản **mã chính sách trong Git**, phiên bản **Pod Security Standards**, phiên bản **API/engine/controller**, và phiên bản **gói triển khai chính sách**.
-3. Thiết kế GitOps policy-as-code có owner, pull request, review, version tag, tests, changelog và rollback.
-4. Hiểu các chế độ `enforce`, `warn`, `audit` trong Pod Security Admission (PSA), và sự khác nhau giữa cảnh báo, ghi nhận, từ chối admission.
-5. Giải thích ảnh hưởng của nhãn namespace `pod-security.kubernetes.io/*-version` khi nâng phiên bản Kubernetes và PSS.
-6. Áp dụng rollout theo giai đoạn: inventory → baseline → warn/audit → sửa vi phạm → pilot enforce → mở rộng → theo dõi.
-7. Thiết kế ngoại lệ theo tiêu chí **nhỏ nhất có thể** về workload, control, namespace, thời gian và đối tượng được phép sử dụng.
-8. Phân biệt ngoại lệ được **khai báo** với ngoại lệ thực sự được **enforce** bởi admission/controller; biết cách rà soát định kỳ và tự động hết hạn.
-9. Dùng server-side dry-run, Pod Security warnings, kiểm tra manifest và policy test cases để hạn chế việc thử nghiệm lên workload thật.
-10. Có runbook xử lý Pod bị từ chối, policy drift, exception quá hạn, upgrade thay đổi hành vi và trường hợp phải rollback khẩn cấp.
-11. Thực hành lab trong namespace sở hữu riêng: pin một phiên bản PSS được hỗ trợ, thử Pod tuân thủ và Pod vi phạm bằng dry-run, so sánh `warn/audit/enforce` mà không chạy container nguy hiểm.
-12. Dùng checklist, bài tập và mô hình phê duyệt ngoại lệ để vận hành workload theo nguyên tắc đặc quyền tối thiểu.
+1. Explain the policy layers related to workloads: Pod Security Standards/Admission, RBAC, NetworkPolicy, admission policies, image provenance, and organizational policies; identify which layer **cannot replace another**.
+2. Distinguish **policy source code versions in Git**, **Pod Security Standards versions**, **API/engine/controller versions**, and **policy bundle deployment revisions**.
+3. Design GitOps policy-as-code with owners, pull requests, reviews, version tags, tests, changelogs, and rollbacks.
+4. Understand `enforce`, `warn`, and `audit` modes in Pod Security Admission (PSA), and distinguish warnings, logging, and admission rejections.
+5. Explain the impact of `pod-security.kubernetes.io/*-version` namespace labels when upgrading Kubernetes and PSS.
+6. Apply a phased rollout: inventory → baseline → warn/audit → fix violations → pilot enforce → expand → monitor.
+7. Design exceptions using the **narrowest possible scope** across workload, control, namespace, duration, and authorized actors.
+8. Distinguish **declared** exceptions from exceptions actually **enforced** by admission/controllers; perform periodic reviews and automatic expiration.
+9. Use server-side dry-run, Pod Security warnings, manifest validation, and policy test cases to avoid experimenting on live workloads.
+10. Follow runbooks for rejected Pods, policy drift, expired exceptions, upgrade behavior shifts, and emergency rollbacks.
+11. Practice a lab in an owned namespace: pin a supported PSS version, test compliant and violating Pods via dry-run, and compare `warn/audit/enforce` without running dangerous containers.
+12. Apply checklists, exercises, and exception approval models to operate workloads under least-privilege principles.
 
-## 1. Chính sách bảo mật workload là gì, và ai thực thi?
+## 1. What Is Workload Security Policy, and Who Enforces It?
 
-### 1.1. Từ yêu cầu an ninh đến cơ chế thực thi
+### 1.1. From Security Requirement to Enforcement Mechanism
 
-Ví dụ nhóm bảo mật yêu cầu:
+Suppose the security team states:
 
-> “Pod ứng dụng không được chạy đặc quyền, phải dùng seccomp và không được tự động dùng host filesystem nếu không có phê duyệt.”
+> "Application Pods must not run privileged, must use seccomp, and must not use the host filesystem automatically without approval."
 
-Không nên chỉ đưa câu này vào wiki. Cần xác định **control** được áp ở đâu:
+This sentence shouldn't live only in a wiki. You must determine where the **control** is applied:
 
 ~~~mermaid
 flowchart TD
-    SPEC["Yêu cầu bảo mật / threat model"] --> GIT["Policy-as-code trong Git"]
+    SPEC["Security requirements / threat model"] --> GIT["Policy-as-code in Git"]
     GIT --> TEST["Validation + policy tests + approval"]
     TEST --> GITOPS["GitOps/Deployment controller"]
     GITOPS --> ADM["Kubernetes admission / policy engine"]
-    ADM -->|Cho phép| API["API Server lưu object"]
-    ADM -->|Từ chối| DENY["Admission rejected + event/feedback"]
+    ADM -->|Allowed| API["API Server persists object"]
+    ADM -->|Rejected| DENY["Admission rejected + event/feedback"]
     API --> CONTROLLER["Deployment/ReplicaSet/Job controller"]
-    CONTROLLER --> POD["Pod được tạo và chạy"]
+    CONTROLLER --> POD["Pod created and running"]
     POD --> OBS["Audit, security telemetry, runtime monitoring"]
     OBS --> SPEC
 ~~~
 
-**Admission** giúp kiểm tra object khi API request được xử lý. Nó **không thay thế giám sát runtime**: một Pod đã chạy có thể vi phạm ý định bảo mật sau thay đổi trạng thái hệ thống, hoặc chính sách admission không kiểm tra nội dung image, kernel exploit hay dữ liệu network trong runtime.
+**Admission** checks objects when API requests are processed. It **does not replace runtime monitoring**: an already-running Pod can violate security intent after system state changes, and admission policies do not inspect image contents, kernel exploits, or runtime network payloads.
 
-### 1.2. Các lớp bảo vệ không tương đương nhau
+### 1.2. Protection Layers Are Not Equivalent
 
-| Lớp | Điều kiểm soát | Ví dụ | Giới hạn |
+| Layer | What It Controls | Example | Limitation |
 | --- | --- | --- | --- |
-| **Pod Security Standards (PSS)** | Tập các kiểm soát Pod securityContext/host access phổ biến | `restricted` yêu cầu cấu hình giảm đặc quyền | Không kiểm tra nguồn gốc image/permission ứng dụng |
-| **Pod Security Admission (PSA)** | Thực thi PSS theo namespace, chế độ enforce/warn/audit | Từ chối Pod privileged trong namespace enforce restricted | Không hỗ trợ ngoại lệ tùy ý theo từng Pod chỉ bằng namespace labels |
-| **ValidatingAdmissionPolicy** | Logic xác thực đối tượng qua CEL ở admission | Yêu cầu labels/fields hoặc điều kiện trong manifest | Phụ thuộc API/cluster version và policy design |
-| **Policy engines** | Mở rộng rule/exception qua Gatekeeper, Kyverno, engine khác | Image registry allowlist, require runAsNonRoot | API và exception semantics khác nhau theo engine/version |
-| **RBAC** | Ai được gọi API verbs trên resources | Chỉ release bot được patch Deployment | Không quyết định mọi trường securityContext hợp lệ |
-| **NetworkPolicy** | Kết nối Pod theo L3/L4 nếu CNI hỗ trợ | Chỉ frontend gọi API backend | Không chặn Pod chạy privileged |
-| **Supply-chain controls** | Nguồn gốc/signer/digest/scan của image | Chỉ image đã ký/được phê duyệt | Signature không chứng minh ứng dụng không có lỗi |
-| **Runtime/host hardening** | Quan sát/hạn chế hành vi container, node, kernel | Seccomp, AppArmor, runtime alerts | Không thay admission hoặc RBAC |
-| **Audit & observability** | Ghi nhận ai đổi gì, vi phạm xuất hiện ở đâu | API audit, policy reports, alerts | Chỉ ghi nhận không tự chặn nếu không có enforcement |
+| **Pod Security Standards (PSS)** | Set of common Pod `securityContext`/host-access controls | `restricted` requires privilege-reducing fields | Does not check image provenance or app permissions |
+| **Pod Security Admission (PSA)** | Enforces PSS per namespace via enforce/warn/audit modes | Rejects privileged Pods in `enforce=restricted` namespaces | Does not support arbitrary per-Pod exceptions via namespace labels alone |
+| **ValidatingAdmissionPolicy** | Object validation logic using CEL at admission | Requires labels/fields or manifest conditions | Depends on API/cluster version and policy design |
+| **Policy engines** | Extensible rules/exceptions via Gatekeeper, Kyverno, or others | Image registry allowlist, require `runAsNonRoot` | APIs and exception semantics vary by engine/version |
+| **RBAC** | Who can call which API verbs on resources | Only release bot can patch Deployments | Does not enforce all valid `securityContext` fields |
+| **NetworkPolicy** | L3/L4 Pod connectivity if supported by CNI | Only frontend calls API backend | Does not block privileged Pods |
+| **Supply-chain controls** | Image origin/signer/digest/scan status | Only signed/approved images | Signatures do not prove an app is bug-free |
+| **Runtime/host hardening** | Observes/restricts container, node, and kernel behavior | Seccomp, AppArmor, runtime alerts | Does not replace admission or RBAC |
+| **Audit & observability** | Records who changed what and where violations occur | API audit logs, policy reports, alerts | Logging alone does not block without enforcement |
 
-Không có một YAML duy nhất thay thế tất cả lớp bảo vệ. Đặc biệt:
+No single YAML file replaces every protection layer. Specifically:
 
-- `PodSecurity restricted` không tự yêu cầu image digest cố định hoặc chữ ký hợp lệ.
-- `NetworkPolicy default-deny` không cấm tạo Pod với `hostPath`.
-- `RBAC get pods` không cho biết user có đang chạy root trong container hay không.
-- Một policy engine ở chế độ `Audit` chỉ phát hiện vấn đề, **không tạo rào chặn trực tiếp**.
+- `PodSecurity restricted` does not inherently require pinned image digests or valid signatures.
+- `NetworkPolicy default-deny` does not prohibit creating Pods with `hostPath`.
+- `RBAC get pods` does not reveal whether a user runs as root inside the container.
+- A policy engine in `Audit` mode only detects issues—**it creates no direct blocking barrier**.
 
-### 1.3. Bốn mức chính sách cần phân biệt
+### 1.3. Four Policy Levels to Distinguish
 
-1. **Tiêu chuẩn tổ chức:** “Tất cả ứng dụng Internet-facing phải dùng non-root và không mount hostPath”.
-2. **Quy tắc máy kiểm tra được:** “Các Pod không được có `securityContext.privileged: true`”.
-3. **Cấu hình rollout:** “Dự án A đang `warn/audit`, staging đã `enforce`”.
-4. **Ngoại lệ có kiểm soát:** “Agent giám sát cần quyền đặc biệt X trên node pool Y, chỉ tới ngày Z, bởi owner A”.
+1. **Organizational standard:** "All Internet-facing apps must run non-root and never mount `hostPath`."
+2. **Machine-checkable rule:** "Pods must not have `securityContext.privileged: true`."
+3. **Rollout configuration:** "Project A is in `warn/audit`; staging is already `enforce`."
+4. **Controlled exception:** "Monitoring agent requires special right X on node pool Y, only until date Z, by owner A."
 
-Lỗi quản trị xảy ra khi nhóm **đổi rule mà quên rollout** hoặc **phê duyệt ngoại lệ nhưng không gắn nó vào cơ chế thực thi**.
+Governance failures happen when teams **change a rule without rolling it out** or **approve an exception without wiring it into enforcement**.
 
-### 1.4. Phân biệt “chính sách viết ra” và “chính sách thực thi”
+### 1.4. Distinguishing "Written Policy" from "Enforced Policy"
 
 ~~~text
 Desired policy:
-  "Namespace payments phải restricted từ bản đã phê duyệt"
+  "Namespace payments must enforce restricted from approved release"
 
 Actual policy:
-  label namespace payments vẫn baseline hoặc missing
+  namespace payments label is still baseline or missing
 
 Reported policy:
-  CI report cho biết mọi manifest mẫu đều pass
+  CI report says all sample manifests passed
 
 Reality:
-  một Pod mới vẫn được admit theo baseline.
+  a new Pod can still be admitted under baseline.
 ~~~
 
-**Chỉ pass CI chưa chứng minh cluster đã enforce.** Cần kiểm tra trạng thái thực tế của namespace, admission controller/engine, sự kiện violation và GitOps reconciliation.
+**Passing CI alone does not prove the cluster enforces the policy.** Inspect the actual namespace state, admission controller/engine, violation events, and GitOps reconciliation.
 
-## 2. Quản lý phiên bản: không chỉ có một con số version
+## 2. Versioning: More Than a Single Version Number
 
-### 2.1. Bốn loại phiên bản khác nhau
+### 2.1. Four Distinct Version Types
 
-| Loại | Ví dụ | Ý nghĩa |
+| Type | Example | Meaning |
 | --- | --- | --- |
-| **Policy source version** | Git commit `a1b2c3`, release tag `policy-pack-v2.4.0` | Rules/exception definitions đã qua review trong repository |
-| **Policy engine/API version** | `admissionregistration.k8s.io/v1`, Kyverno/Gatekeeper controller release | Khả năng nhận manifest và thực thi rule |
-| **PSS version** | `pod-security.kubernetes.io/enforce-version: v1.30` | Phiên bản chuẩn kiểm soát Pod Security được PSA dùng |
-| **Deployment revision/config** | GitOps application revision, Helm chart version | Những object/labels nào đang áp vào cluster nào |
+| **Policy source version** | Git commit `a1b2c3`, release tag `policy-pack-v2.4.0` | Reviewed rule/exception definitions in repository |
+| **Policy engine/API version** | `admissionregistration.k8s.io/v1`, Kyverno/Gatekeeper controller release | Ability to accept manifests and evaluate rules |
+| **PSS version** | `pod-security.kubernetes.io/enforce-version: v1.30` | Pod Security Standard version evaluated by PSA |
+| **Deployment revision/config** | GitOps application revision, Helm chart version | Which objects/labels apply to which clusters |
 
-**Không đồng nhất “policy-pack-v2.4.0” với “PSS v1.30”**. Một là quy ước phát hành source của tổ chức, một là version của chuẩn Pod Security. Controller và API version lại là ràng buộc tương thích riêng.
+**Do not conflate `policy-pack-v2.4.0` with `PSS v1.30`.** One is an organizational source release convention; the other is the Pod Security Standard version. Controller and API versions form a separate compatibility constraint.
 
-### 2.2. Version hóa từ Git
+### 2.2. Versioning from Git
 
-Một quy trình cơ bản:
+A baseline workflow:
 
 ~~~text
 Branch feature/tighten-pod-security
   ↓
-Pull request sửa policy + tests + notes
+Pull request updating policy + tests + notes
   ↓
-Review bởi platform/security và owner ứng dụng bị ảnh hưởng
+Review by platform/security and impacted app owners
   ↓
-CI validate syntax, policy tests, negative tests, expected violations
+CI validates syntax, policy tests, negative tests, expected violations
   ↓
-Merge vào main, tạo commit/tag bất biến theo release
+Merge to main, create immutable release commit/tag
   ↓
-Rollout môi trường thử → canary → production
+Roll out test env → canary → production
   ↓
-Theo dõi violations/denied requests, rollback hoặc nâng phiên bản
+Monitor violations/denied requests, roll back or bump version
 ~~~
 
-Git log cung cấp lịch sử **ý định thay đổi**; Kubernetes API audit/GitOps status cung cấp lịch sử **thực tế triển khai**. Cần liên kết cả hai, vì người có quyền vẫn có thể sửa resource trực tiếp ngoài GitOps.
+Git history captures **intent to change**; Kubernetes API audit/GitOps status captures **actual deployment state**. Correlate both, since authorized actors might still modify live resources outside GitOps.
 
-### 2.3. Gợi ý cấu trúc repository để minh họa
+### 2.3. Conceptual Repository Structure Example
 
-Đây là **ví dụ cấu trúc khái niệm trong tài liệu**, không yêu cầu tạo các file/thư mục đó:
+This is a **conceptual structure example in documentation**; creating these exact files/directories is not required:
 
 ~~~text
 security-policies/
@@ -171,61 +171,61 @@ security-policies/
     └── policy-pack-v2.4.0.yaml
 ~~~
 
-Mỗi policy cần một ID ổn định như `WS-POD-001`, mô tả control, severity, owner, scope và test cases. Đừng dựa vào **đường dẫn file hoặc tên resource duy nhất** để biết policy có phải revision mới hay không; cần commit/release thông tin và các bước compatibility.
+Each policy needs a stable ID such as `WS-POD-001`, control description, severity, owner, scope, and test cases. Do not rely solely on **file paths or resource names** to identify whether a policy is a new revision; track commit/release metadata and compatibility checks.
 
-### 2.4. Một thay đổi nhỏ có thể là thay đổi lớn về quyền
+### 2.4. A Small Change Can Mean a Major Privilege Change
 
-Ví dụ chính sách có:
+Consider a policy transitioning from:
 
 ~~~text
 v1:
-  Chỉ cảnh báo Pod thiếu readOnlyRootFilesystem
+  Warn only on Pods missing readOnlyRootFilesystem
 
 v2:
-  Từ chối Pod thiếu readOnlyRootFilesystem
+  Deny Pods missing readOnlyRootFilesystem
 ~~~
 
-Đây không đơn thuần là đổi một boolean. Nó có thể làm Deployment rollout bị kẹt, Job không tạo được Pod mới hoặc operator không reconcile. **Thay `warn` sang `enforce` là thay đổi hành vi production**, cần đánh giá blast radius như một thay đổi ứng dụng lớn.
+This is not merely flipping a boolean. It can stall Deployment rollouts, block Jobs from spawning new Pods, or break operator reconciliation. **Switching from `warn` to `enforce` is a production behavior change** requiring blast-radius assessment like a major application release.
 
-### 2.5. Version và compatibility
+### 2.5. Versions and Compatibility
 
-Khi nâng cluster hoặc policy engine, trả lời:
+When upgrading a cluster or policy engine, verify:
 
-- Rule syntax/CRD/API của phiên bản mới còn tương thích không?
-- Có thay đổi cách nhận diện securityContext hoặc container types không?
-- PSS version trong namespace đang được **pin** hay tự theo `latest`?
-- Các image của DaemonSets/Jobs/controller có khai báo securityContext phù hợp không?
-- Những object cũ đang tồn tại có được re-evaluate/reject khi update không?
-- Ngoại lệ engine-specific còn hiệu lực hay bị bỏ qua do nâng phiên bản?
-- Có kiểm thử `create` và `update`/`patch`, không chỉ creation?
+- Are the rule syntax/CRDs/APIs still compatible with the new version?
+- Have changes occurred in how `securityContext` or container types are inspected?
+- Are namespace PSS versions **pinned** or tracking `latest`?
+- Do DaemonSet/Job/controller images declare compliant `securityContext` settings?
+- Are existing objects re-evaluated/rejected on updates?
+- Do engine-specific exceptions remain valid or get ignored after upgrading?
+- Are `update`/`patch` paths tested in addition to `create`?
 
-**Đừng nâng policy engine và policy bundle đồng thời trên mọi cluster khi chưa thử compatibility**; khi có lỗi sẽ khó phân biệt lỗi migration CRD với sự thay đổi rules.
+**Never upgrade the policy engine and policy bundle simultaneously across every cluster without compatibility testing**; when failures happen, CRD migration bugs become hard to separate from rule changes.
 
-## 3. Pod Security Standards và Pod Security Admission: ví dụ về version
+## 3. Pod Security Standards and Pod Security Admission: Versioning Examples
 
-### 3.1. Ba cấp độ của Pod Security Standards (PSS)
+### 3.1. Three Pod Security Standards (PSS) Levels
 
-Kubernetes định nghĩa ba mức PSS phổ biến:
+Kubernetes defines three standard PSS levels:
 
-| Cấp độ | Ý tưởng | Phù hợp điển hình | Rủi ro cần quản trị |
+| Level | Concept | Typical Fit | Risk Governance Needed |
 | --- | --- | --- | --- |
-| **Privileged** | Gần như không hạn chế ở lớp PSS | Một số thành phần hệ thống cần quyền host, chỉ khi được phê duyệt | Bề mặt tấn công lớn, không dùng mặc định cho ứng dụng |
-| **Baseline** | Ngăn một số đường leo thang đặc quyền phổ biến trong Pod | Workload legacy chưa đáp ứng restricted | Không có nghĩa đã đáp ứng mọi yêu cầu least privilege |
-| **Restricted** | Hardening Pod theo thực hành bảo mật hiện đại | Phần lớn ứng dụng không cần quyền host đặc biệt | Có thể phải sửa image, UID/GID, seccomp, capabilities |
+| **Privileged** | Nearly unrestricted at the PSS layer | Specific system components needing host access, only when approved | Broad attack surface; never default for apps |
+| **Baseline** | Prevents common Pod privilege escalation paths | Legacy workloads not yet ready for restricted | Does not guarantee least privilege |
+| **Restricted** | Hardens Pods to modern security practices | Most apps needing no special host access | May require updating images, UID/GID, seccomp, capabilities |
 
-Chọn cấp độ **không thay cho threat modeling**. Pod đạt restricted vẫn có thể chứa mã độc, lộ Secret qua logs hoặc có quyền ServiceAccount quá rộng. PSS không kiểm soát mọi mặt của image supply chain, runtime network hay ứng dụng.
+Choosing a level **does not replace threat modeling**. A `restricted` Pod can still run vulnerable code, leak Secrets in logs, or hold excessive `ServiceAccount` permissions. PSS does not govern the full image supply chain, runtime network, or app logic.
 
-### 3.2. Ba chế độ Pod Security Admission (PSA)
+### 3.2. Three Pod Security Admission (PSA) Modes
 
-PSA sử dụng nhãn namespace:
+PSA uses namespace labels:
 
-| Chế độ | Nhãn namespace | Hành vi chính |
+| Mode | Namespace Label | Primary Behavior |
 | --- | --- | --- |
-| **Enforce** | `pod-security.kubernetes.io/enforce` | **Từ chối** Pod vi phạm cấp PSS khai báo khi admission tương ứng |
-| **Warn** | `pod-security.kubernetes.io/warn` | Trả **cảnh báo** cho client; không chặn chỉ vì warn |
-| **Audit** | `pod-security.kubernetes.io/audit` | Gắn thông tin vi phạm vào **audit event**; không tự chặn |
+| **Enforce** | `pod-security.kubernetes.io/enforce` | **Rejects** Pods violating the declared PSS level at admission |
+| **Warn** | `pod-security.kubernetes.io/warn` | Returns a **warning** to the client; does not block solely for `warn` |
+| **Audit** | `pod-security.kubernetes.io/audit` | Annotates **audit events** with violation details; does not block on its own |
 
-Ví dụ namespace:
+Example namespace:
 
 ~~~yaml
 apiVersion: v1
@@ -238,17 +238,17 @@ metadata:
     pod-security.kubernetes.io/audit: restricted
 ~~~
 
-Đây chỉ là **ví dụ**, không apply lên namespace có ứng dụng thực khi chưa review. Trong ví dụ:
+This is an **illustrative example**; do not apply it to namespaces with live apps without review. In this setup:
 
-- Pod vi phạm baseline có thể bị chặn theo enforce.
-- Pod qua baseline nhưng không đạt restricted có thể được admit kèm cảnh báo.
-- Audit có thể ghi nhận vi phạm restricted nếu cluster có pipeline audit phù hợp.
+- Pods violating `baseline` can be blocked by `enforce`.
+- Pods passing `baseline` but failing `restricted` can be admitted with warnings.
+- Audit can log `restricted` violations when a cluster audit pipeline is active.
 
-**Có cảnh báo không đồng nghĩa đã bị chặn.** Nếu mục tiêu là buộc Pod mới đáp ứng restricted, cần enforce restricted hoặc cơ chế admission tương đương.
+**Having a warning does not mean a Pod was blocked.** If the goal is requiring new Pods to satisfy `restricted`, you need `enforce=restricted` or an equivalent admission control.
 
-### 3.3. PSS version pin có ý nghĩa gì?
+### 3.3. What Does Pinning a PSS Version Mean?
 
-PSA cho phép ghim phiên bản chuẩn dùng để đánh giá:
+PSA lets you pin the standard version used for evaluation:
 
 ~~~yaml
 metadata:
@@ -261,56 +261,56 @@ metadata:
     pod-security.kubernetes.io/audit-version: v1.30
 ~~~
 
-`v1.30` **chỉ là phiên bản ví dụ**, cần thay bằng phiên bản PSS mà API server hiện tại hỗ trợ và đã được phê duyệt. Không copy vào cluster cũ hoặc giả định đây là bản mới nhất. Pin giúp kết quả kiểm tra tái lập tốt hơn khi PSS thay đổi qua các bản Kubernetes.
+`v1.30` is **an illustrative version only**; substitute a PSS version actually supported by your current API server and approved by your team. Do not copy it blindly into older clusters or assume it is the newest version. Pinning improves reproducibility when PSS rules evolve across Kubernetes releases.
 
-Chọn `latest` có thể giúp dùng chuẩn mới khi cluster upgrade, nhưng cũng tạo **rủi ro policy drift theo phiên bản Kubernetes** khi chưa có compatibility tests. Không mặc định latest hay pin luôn đúng hơn; chọn theo chiến lược nâng cấp.
+Choosing `latest` adopts newer checks when upgrading the cluster, but also introduces **policy drift risk tied to Kubernetes upgrades** if compatibility tests haven't run. Neither `latest` nor pinning is universally better—choose according to your upgrade strategy.
 
-### 3.4. PSS version khác phiên bản cluster
+### 3.4. PSS Version vs. Cluster Version
 
 ~~~text
-Kubernetes API server: v1.32 (ví dụ)
+Kubernetes API server: v1.32 (example)
 PSA enforce level: restricted
 PSA enforce-version: v1.30
 ~~~
 
-Ví dụ cho thấy cluster có thể chạy bản Kubernetes mới hơn phiên bản PSS đang enforce. Đây không phải lời khuyên pin v1.30 mãi mãi. Sau nâng cấp, nhóm bảo mật lên kế hoạch nâng PSS version, chạy compatibility tests rồi cập nhật có kiểm soát.
+This shows a cluster can run a newer Kubernetes version than the PSS version currently enforced. This is not advice to pin `v1.30` forever. After upgrading, security teams plan the PSS version bump, run compatibility tests, and update labels intentionally.
 
-**Không pin PSS version chưa được API server hỗ trợ.** Khi thay labels, API validation có thể báo lỗi; phải kiểm tra cluster hiện hành và kết quả policy thực tế.
+**Never pin a PSS version unsupported by the API server.** Updating labels may fail API validation; verify the live cluster and actual policy behavior.
 
-### 3.5. Vì sao warn/audit trước enforce?
+### 3.5. Why Warn/Audit Before Enforce?
 
 ~~~text
-Giai đoạn 1:
+Phase 1:
   enforce = baseline
   warn    = restricted
   audit   = restricted
 
-Giai đoạn 2:
-  sửa Pod templates và images vi phạm restricted
+Phase 2:
+  fix Pod templates and images violating restricted
 
-Giai đoạn 3:
-  pilot namespace đạt restricted
+Phase 3:
+  pilot namespace ready for restricted
   enforce = restricted
 
-Giai đoạn 4:
-  rollout các namespaces còn lại
-  monitor denials và application SLO
+Phase 4:
+  roll out remaining namespaces
+  monitor denials and application SLOs
 ~~~
 
-Không nên bật restricted trên tất cả namespaces rồi chờ xem cái gì hỏng. Pod cũ có thể tiếp tục chạy, nhưng **Pod mới, Pod thay thế, Jobs và rollouts** có thể bị từ chối; hậu quả đôi khi chỉ xuất hiện khi node failure hoặc autoscaling.
+Never flip `restricted` onto all namespaces and wait to see what breaks. Existing Pods keep running, while **new Pods, replacement Pods, Jobs, and rollouts** get rejected—often surfacing only during a node failure or autoscaling event.
 
-### 3.6. Existing Pods và controllers
+### 3.6. Existing Pods and Controllers
 
-PSA là **admission control**, không phải agent liên tục xóa Pod cũ không hợp lệ:
+PSA is **admission control**, not an agent continuously deleting non-compliant existing Pods:
 
-- Pod đang chạy có thể tiếp tục tồn tại khi namespace nâng mức policy.
-- Pod mới do Deployment/DaemonSet/Job tạo có thể bị chặn.
-- Một số update operations có xử lý đặc biệt theo quy tắc PSA; cần test hành động cụ thể.
-- Warnings có thể xuất hiện khi xét Pod template qua workload controller nhưng không bảo đảm mọi client hiển thị giống nhau.
+- Running Pods can remain up when a namespace tightens its policy.
+- New Pods spawned by Deployments/DaemonSets/Jobs can be blocked.
+- Certain update operations have special handling under PSA rules; test specific actions.
+- Warnings can surface when checking Pod templates on workload controllers, though not all clients display them identically.
 
-**Thấy Pod cũ Running không chứng minh policy mới không hiệu lực.** Cần test Pod mới qua server-side dry-run ở namespace lab.
+**Seeing old Pods stay `Running` does not prove a new policy is inactive.** Test new Pods via server-side dry-run in a lab namespace.
 
-### 3.7. PSA không cho ngoại lệ tùy ý qua annotation
+### 3.7. PSA Does Not Allow Arbitrary Exceptions via Annotations
 
 ~~~yaml
 metadata:
@@ -318,58 +318,58 @@ metadata:
     security.example.com/skip-psa: "true"
 ~~~
 
-Annotation trên **không phải cú pháp PSA**. Người tạo Pod không thể tự bỏ restricted chỉ bằng annotation không được admission controller công nhận.
+This annotation **is not valid PSA syntax**. Pod creators cannot opt out of `restricted` using arbitrary annotations ignored by the admission controller.
 
-PSA có cơ chế **exemptions trong cấu hình admission ở API server** cho các scope như usernames, namespaces, runtimeClasses. Đây là cấu hình cấp control plane, không phải RoleBinding hoặc annotation do developer tự tạo. Nó có thể mở rộng rất lớn và cần security review/owner.
+PSA supports **API server admission config exemptions** scoped by supported attributes like usernames, namespaces, and `runtimeClasses`. These are control-plane configurations, not RoleBindings or developer-authored annotations. Their scope can be very broad and requires security review and clear ownership.
 
-### 3.8. Rủi ro khi dùng namespace ngoại lệ
+### 3.8. Risks of Namespace-Wide Exceptions
 
-Tách workload legacy vào namespace riêng với `enforce=baseline`, `warn/audit=restricted` đôi khi là lộ trình chuyển tiếp hợp lý. Tuy nhiên:
+Moving legacy workloads into a dedicated namespace with `enforce=baseline` and `warn/audit=restricted` can be a sensible transition path. Still:
 
-- Tất cả Pods trong namespace chịu ngưỡng baseline, không chỉ một Pod legacy.
-- User có quyền create Pods có thể tận dụng namespace ngoại lệ.
-- Workload mới dễ chạy lẫn vào namespace nới lỏng.
-- RBAC, NetworkPolicy, Quota, ServiceAccount và Secret isolation phải được quản trị bổ sung.
+- Every Pod in that namespace gets the looser `baseline` threshold, not just the legacy Pod.
+- Any user with `create pods` permission there can exploit the relaxed namespace.
+- New workloads can easily drift into the relaxed namespace by mistake.
+- Additional governance is needed for RBAC, NetworkPolicy, Quota, `ServiceAccount`s, and Secret isolation.
 
-**Namespace ngoại lệ chỉ là một ranh giới thô.** Nếu cần ngoại lệ một Deployment/container và một control cụ thể, dùng admission mechanism có scope phù hợp hoặc thay thiết kế workload để bỏ nhu cầu ngoại lệ.
+**A namespace exception is a coarse boundary.** When only one Deployment/container needs one specific control relaxed, use a scoped admission mechanism—or redesign the workload to drop the exception need altogether.
 
-## 4. Tạo chính sách có thể kiểm thử và phát hành
+## 4. Authoring Testable, Releasable Policies
 
-### 4.1. Viết mục tiêu an toàn trước cú pháp YAML
+### 4.1. State the Security Objective Before YAML Syntax
 
-Ví dụ control `WS-POD-001`:
+Example control `WS-POD-001`:
 
 ~~~text
 Policy ID: WS-POD-001
-Control: Chặn containers chạy privileged
-Business risk: Escalation vào host/node
+Control: Block privileged containers
+Business risk: Host/node privilege escalation
 Protected scope: Application namespaces
-Exclusions: Chỉ system agents có kiến trúc và approval riêng
-Test positive: Pod privileged false/omitted và đạt các kiểm tra liên quan
-Test negative: Container privileged true
+Exclusions: Approved system agents under separate architecture & sign-off
+Test positive: Pod with privileged false/omitted passing related checks
+Test negative: Container with privileged true
 Owner: Platform Security
 Rollout stage: Audit → pilot enforce → enforce eligible namespaces
-Rollback: Quay về policy release đã được phê duyệt trước đó
+Rollback: Revert to previously approved policy release
 ~~~
 
-Từ mục tiêu này mới viết implementation phù hợp engine: PSS baseline/restricted nếu đủ nhu cầu, hoặc validating policy chuyên biệt nếu control nằm ngoài PSS.
+From this specification, write the engine-matched implementation: PSS `baseline`/`restricted` if sufficient, or a dedicated validating policy if the rule falls outside PSS.
 
-### 4.2. Policy tests phải có cả hai chiều
+### 4.2. Policy Tests Must Cover Both Directions
 
-| Loại test | Ví dụ manifest | Kỳ vọng |
+| Test Type | Manifest Example | Expected Outcome |
 | --- | --- | --- |
-| **Positive** | Pod non-root, không privileged, seccomp hợp lệ | Được admit |
-| **Negative** | Pod `privileged: true` | Bị từ chối khi enforce |
-| **Boundary** | Pod có hai container, chỉ một container vi phạm | Bị từ chối |
-| **Update** | Patch template của Deployment thành cấu hình vi phạm | Cơ chế kiểm tra phù hợp phải nhận ra |
-| **Scope** | Pod thuộc namespace nằm ngoài phạm vi rule | Không bị policy áp nhầm |
-| **Exception positive** | Đúng workload/identity, ngoại lệ còn hạn | Chỉ control được duyệt được nới |
-| **Exception negative** | Workload khác, namespace khác, ngoại lệ hết hạn | Không được miễn |
-| **Engine failure** | Webhook/adapter không sẵn sàng | Hành vi fail-open/fail-closed theo quyết định rủi ro |
+| **Positive** | Non-root Pod, non-privileged, valid seccomp | Admitted |
+| **Negative** | Pod with `privileged: true` | Rejected under `enforce` |
+| **Boundary** | Two-container Pod with only one violating container | Rejected |
+| **Update** | Patch a Deployment template into a violating state | Appropriate check detects/blocks it |
+| **Scope** | Pod in a namespace outside rule scope | Policy is not misapplied |
+| **Exception positive** | Matching workload/identity, valid unexpired exception | Only the approved control is relaxed |
+| **Exception negative** | Different workload, different namespace, expired exception | Not exempted |
+| **Engine failure** | Webhook/adapter unreachable | Fail-open/fail-closed behavior per risk decision |
 
-Chỉ có test “Pod vi phạm bị từ chối” chưa đủ. **Test ngoại lệ không lan rộng** là điều bắt buộc khi vận hành bảo mật workload.
+Testing only "violating Pods get denied" is insufficient. **Testing that exceptions do not leak scope** is mandatory in workload security operations.
 
-### 4.3. Bản phát hành nên có bằng chứng đi kèm
+### 4.3. Attach Evidence to Every Release
 
 ~~~text
 Policy release: policy-pack-v2.4.0
@@ -392,87 +392,87 @@ Rollback:
   reviewed prior policy pack revision
 ~~~
 
-Đây là **mẫu ghi chép**, không phải API resource của Kubernetes. Nó gắn rules được phát hành với scope, trạng thái triển khai, bằng chứng và phê duyệt.
+This is a **record template**, not a Kubernetes API resource. It ties released rules to scope, deployment stage, test evidence, and approvals.
 
-### 4.4. Tương thích giữa policy, engine và workloads
+### 4.4. Compatibility Across Policies, Engines, and Workloads
 
-Một thay đổi policy code có thể pass staging nhưng fail production nếu:
+A policy code change can pass staging yet fail production if:
 
-- Engine admission khác version hoặc thiếu CRD/schema.
-- Pod Security Standards pinned version khác nhau.
-- Pod templates được render khác do Helm values/Kustomize overlay.
-- Policy dùng API mới chưa được cluster cũ hỗ trợ.
-- Webhook `failurePolicy` hoặc timeout khác.
-- Image mới dùng UID/capability/seccomp khác image cũ.
+- Admission engines differ in version or lack CRDs/schemas.
+- Pinned Pod Security Standards versions differ.
+- Pod templates render differently across Helm values/Kustomize overlays.
+- Policies use newer APIs unsupported by older clusters.
+- Webhook `failurePolicy` or timeouts differ.
+- Newer images alter UID/capability/seccomp needs compared to older ones.
 
-Nên có **ma trận tương thích policy pack ↔ Kubernetes version ↔ policy engine ↔ workload template versions**. Test đúng tổ hợp sẽ rollout, không chỉ một cluster tiện dụng.
+Maintain a **compatibility matrix: policy pack ↔ Kubernetes version ↔ policy engine ↔ workload template versions**. Test the exact target combination, not just whatever cluster is handy.
 
-### 4.5. Rollback một rule không có nghĩa tắt toàn bộ bảo mật
+### 4.5. Rolling Back One Rule Does Not Mean Turning Off All Security
 
-Ví dụ policy yêu cầu seccomp bị bật enforce quá sớm và chặn một Job quan trọng. Cách phản ứng chuẩn là:
+Suppose a rule requiring seccomp was enforced too early and blocked a critical Job. Proper response:
 
-1. Xác minh rule nào từ chối Pod và impact thực.
-2. Sửa Job hoặc chọn bản policy trước đã phê duyệt cho scope bị ảnh hưởng.
-3. Nếu cần ngoại lệ, chỉ cấp cho workload/control đó và có thời hạn.
-4. Đảm bảo mọi control khác vẫn được thực thi.
-5. Ghi incident/change record, kiểm thử lại sau rollback.
+1. Verify which rule rejected the Pod and measure real impact.
+2. Fix the Job or select the previously approved policy release for the affected scope.
+3. If an exception is needed, grant it strictly to that workload/control with an expiration date.
+4. Keep all other controls enforced.
+5. File an incident/change record and re-test after rollback.
 
-Không nên “chữa” bằng cách đổi tất cả production namespaces sang `privileged`. Cách ấy có thể mở rộng rủi ro vượt xa vấn đề seccomp ban đầu.
+Never "fix" this by flipping all production namespaces to `privileged`. That expands exposure far beyond the original seccomp issue.
 
-## 5. Ngoại lệ được kiểm soát là gì?
+## 5. What Is a Controlled Exception?
 
-### 5.1. Ngoại lệ khác bỏ qua quy định
+### 5.1. An Exception Is Not Skipping the Rules
 
-**Ngoại lệ chính sách** là quyết định tạm thời, được phê duyệt sau đánh giá rủi ro, cho phép một **đối tượng xác định** không phải tuân thủ **một phần control cụ thể** trong **thời hạn đã định**, với biện pháp bù trừ và kế hoạch khắc phục.
+A **policy exception** is a temporary, risk-reviewed approval allowing a **defined target** to deviate from a **specific subset of a control** for a **fixed duration**, backed by compensating controls and a remediation plan.
 
-Ngoại lệ **không** phải:
+An exception is **not**:
 
-- Một annotation bất kỳ mà ai tạo Pod cũng tự gắn.
-- Một namespace để mọi workload không đạt chuẩn vào chạy vô thời hạn.
-- Một wildcard exemption vì chưa biết workload nào sẽ lỗi.
-- Một lời hứa “sẽ sửa sau” không có owner/ticket/expiry.
-- Một rule `exclude: *` để dập toàn bộ cảnh báo.
-- Một tệp YAML có `expiresAt` nhưng **không có controller/CI nào kiểm tra hiệu lực hoặc thu hồi**.
+- An arbitrary annotation any Pod creator can attach themselves.
+- A catch-all namespace where non-compliant workloads live indefinitely.
+- A wildcard exemption added because owners don't know which workloads will fail yet.
+- A promise to "fix it later" lacking owner, ticket, or expiration.
+- An `exclude: *` rule to silence alerts.
+- A YAML file containing `expiresAt` where **no controller or CI check enforces expiration or revocation**.
 
-### 5.2. Năm chiều thu hẹp phạm vi
+### 5.2. Five Dimensions to Narrow Scope
 
 ~~~mermaid
 flowchart TD
-    E["Yêu cầu ngoại lệ"] --> W["Workload cụ thể\nDeployment/Job/SA/Image"]
-    E --> C["Control cụ thể\nWS-POD-002, không phải toàn policy pack"]
-    E --> N["Namespace/environment\nchỉ scope được phê duyệt"]
+    E["Exception Request"] --> W["Specific Workload\nDeployment/Job/SA/Image"]
+    E --> C["Specific Control\nWS-POD-002, not entire policy pack"]
+    E --> N["Namespace/Environment\napproved scope only"]
     E --> T["Timebox\nexpiresAt + automatic review"]
     E --> A["Authority\nowner, approver, ticket, risk acceptance"]
-    W --> G["Admission engine thực thi scope"]
+    W --> G["Admission engine enforces scope"]
     C --> G
     N --> G
     T --> G
     A --> G
 ~~~
 
-Một ngoại lệ tốt giảm thiểu đồng thời **ai, ở đâu, vi phạm gì, đến khi nào, được phê duyệt bởi ai**. Nếu một chiều quá rộng, blast radius sẽ lớn dù bốn chiều còn lại hẹp.
+A strong exception narrows **who, where, what rule, until when, and approved by whom** simultaneously. If any single dimension is wide open, blast radius remains large even when the other four are tight.
 
-### 5.3. Các trường dữ liệu tối thiểu nên quản lý
+### 5.3. Minimum Data Fields to Track
 
-| Trường | Ví dụ | Mục đích |
+| Field | Example | Purpose |
 | --- | --- | --- |
-| **exceptionId** | `EX-2026-042` | ID duy nhất, dễ audit |
-| **policyId/control** | `WS-POD-002 / require-seccomp` | Chỉ xác định control được nới |
-| **scope** | Namespace `telemetry-system`, Deployment `legacy-agent` | Không mở cho workload khác |
-| **identity** | ServiceAccount `telemetry-system/agent` | Chống dùng lại ngoại lệ bằng Pod bất kỳ |
-| **reason/risk** | Image vendor chưa hỗ trợ seccomp config mới | Phân tích rủi ro được chấp nhận |
-| **compensatingControls** | Node pool riêng, NetworkPolicy, giảm RBAC | Giảm rủi ro còn lại |
-| **requester/owner** | Chủ ứng dụng | Người chịu trách nhiệm sửa |
-| **approver** | Security owner + platform owner | Phê duyệt độc lập |
-| **createdAt/expiresAt** | ISO 8601 UTC | Cửa sổ hiệu lực rõ ràng |
-| **remediationPlan** | Nâng image/vendor version trong sprint X | Đường thoát khỏi ngoại lệ |
-| **ticket/PR/release** | Change request và Git commit | Dễ đối chiếu lịch sử |
-| **status** | Proposed/Approved/Active/Expired/Revoked | Không nhầm đã đề xuất với đang được phép |
+| **exceptionId** | `EX-2026-042` | Unique ID for auditing |
+| **policyId/control** | `WS-POD-002 / require-seccomp` | Identifies only the relaxed control |
+| **scope** | Namespace `telemetry-system`, Deployment `legacy-agent` | Prevents reuse by unrelated workloads |
+| **identity** | ServiceAccount `telemetry-system/agent` | Prevents arbitrary Pods reusing the exception |
+| **reason/risk** | Vendor image not updated for new seccomp config | Documents accepted risk rationale |
+| **compensatingControls** | Dedicated node pool, NetworkPolicy, reduced RBAC | Reduces residual risk |
+| **requester/owner** | Application owner | Accountable for remediation |
+| **approver** | Security owner + platform owner | Independent sign-off |
+| **createdAt/expiresAt** | ISO 8601 UTC | Clear validity window |
+| **remediationPlan** | Upgrade image/vendor version in sprint X | Exit path from the exception |
+| **ticket/PR/release** | Change request and Git commit | Traceable history |
+| **status** | Proposed/Approved/Active/Expired/Revoked | Separates proposed requests from active grants |
 
-### 5.4. Biểu mẫu ngoại lệ mang tính tài liệu, không phải Kubernetes CRD
+### 5.4. Documented Exception Form, Not a Kubernetes CRD
 
 ~~~yaml
-# TÀI LIỆU NGHIỆP VỤ — KHÔNG PHẢI KUBERNETES API RESOURCE.
+# PROCESS DOCUMENTATION — NOT A KUBERNETES API RESOURCE.
 exceptionId: EX-2026-042
 status: Approved
 policy:
@@ -485,174 +485,174 @@ scope:
   workloadName: legacy-agent
   serviceAccount: telemetry-system/legacy-agent
   imageDigest: sha256:PLACEHOLDER_APPROVED_DIGEST
-reason: "Image vendor cần nâng cấp để khai báo seccomp phù hợp"
-risk: "Giảm bảo vệ syscall cho một workload"
+reason: "Vendor image requires upgrade to declare compliant seccomp"
+risk: "Reduced syscall filtering for one workload"
 compensatingControls:
-  - "Node pool giới hạn"
-  - "NetworkPolicy egress tối thiểu"
-  - "ServiceAccount không có cluster-admin"
+  - "Restricted node pool"
+  - "Minimal egress NetworkPolicy"
+  - "ServiceAccount lacks cluster-admin"
 owner: telemetry-team
 approver:
   - platform-security
   - platform-operations
 createdAt: "2026-11-01T00:00:00Z"
 expiresAt: "2026-12-01T00:00:00Z"
-remediationPlan: "Nâng image và loại bỏ ngoại lệ trước expiry"
+remediationPlan: "Upgrade image and remove exception before expiry"
 trackingTicket: "SEC-EXAMPLE-042"
 ~~~
 
-**Định dạng này chỉ dùng để giải thích**. Không thể `kubectl apply` vì không có `apiVersion/kind` Kubernetes. Nếu dùng Kyverno, Gatekeeper, ValidatingAdmissionPolicy hoặc admission webhook custom, phải chuyển yêu cầu này sang schema thực **theo phiên bản của engine** và có controller xử lý expiry/scope; không copy một CRD tưởng tượng vào cluster.
+**This format is for explanation only.** You cannot `kubectl apply` it because it has no Kubernetes `apiVersion`/`kind`. When using Kyverno, Gatekeeper, `ValidatingAdmissionPolicy`, or a custom admission webhook, translate these requirements into the **real schema for your engine version** paired with a controller handling expiration and scoping—never apply an imaginary CRD to a cluster.
 
-### 5.5. Ngoại lệ phải thật sự có khả năng hết hạn
+### 5.5. Exceptions Must Truly Be Capable of Expiring
 
-Nếu chỉ ghi:
+Simply writing:
 
 ~~~yaml
 expiresAt: "2026-12-01T00:00:00Z"
 ~~~
 
-thì Kubernetes **không tự động thu hồi** tất cả ngoại lệ có trường đó. Cần một trong các cơ chế được kiểm thử:
+does **not make Kubernetes automatically revoke** every exception carrying that field. You need one of these tested mechanisms:
 
-- Admission rule kiểm tra timestamp/TTL theo dữ liệu tin cậy nếu engine hỗ trợ.
-- Controller/reconciler gỡ hoặc vô hiệu hóa ngoại lệ khi hết hạn.
-- CI/CD policy-as-code chặn merge/deploy nếu exception đã hết hạn, kết hợp reconciler với trạng thái cluster.
-- Automation tạo cảnh báo trước expiry, PR/approval để renew hoặc revoke, kèm kiểm tra thực sau thời điểm hạn.
+- Admission logic checking timestamps/TTLs against trusted data if supported by the engine.
+- A controller/reconciler removing or disabling expired exceptions.
+- Policy-as-code CI blocking merges/deploys when exceptions expire, paired with cluster reconciliation.
+- Automation generating pre-expiry alerts, PRs/approvals to renew or revoke, and post-expiry verification.
 
-**Chỉ gửi email nhắc không được coi là enforcement.** Nếu không có tự động gỡ, phải nêu rõ kiểm soát thủ công, owner trực chiến, lịch chạy và bằng chứng thu hồi; ghi nhận rủi ro “có thể quá hạn”.
+**Sending reminder emails alone is not enforcement.** Where auto-removal is absent, document manual controls, on-call owners, run schedules, and revocation evidence—and log the risk of "possible overdue expiry."
 
-### 5.6. Không dùng labels/annotations tự do như chứng nhận phê duyệt
+### 5.6. Never Treat Free-Form Labels/Annotations as Approval Proof
 
-Ví dụ một policy engine được thiết kế sai:
+Consider a poorly designed policy rule:
 
 ~~~text
 if Pod.metadata.annotations["security.example.com/exception"] == "yes":
     skip all security checks
 ~~~
 
-Nếu người dùng có quyền tạo Pod, họ có thể tự thêm annotation và bỏ kiểm tra. Kết quả là ngoại lệ trở thành **quyền tự khai báo**.
+Anyone with permission to create Pods can add that annotation and bypass checks. The exception becomes **self-declared privilege**.
 
-Để ngoại lệ đáng tin, admission engine cần kiểm tra ít nhất:
+For an exception to be trustworthy, the admission engine must verify at least:
 
-- Exception object/record được security workflow kiểm soát, **không do subject tạo Pod tự sửa**.
-- Object identity thực: namespace, serviceAccount, workload owner/UID hoặc dữ liệu không thể giả mạo dễ dàng.
-- Control ID được phép nới; các controls khác vẫn áp.
-- Expiry còn hiệu lực và status Approved/Active.
-- Chữ ký/approval/revision nếu workflow yêu cầu.
-- Quyền RBAC đối với resource ngoại lệ phải phân tách khỏi quyền deploy app.
+- An exception object/record governed by a security workflow **that Pod creators cannot edit**.
+- Real object identity: namespace, `serviceAccount`, workload owner/UID, or attributes not trivially spoofed.
+- Only the approved Control ID is relaxed; all other controls keep enforcing.
+- Valid expiration and `Approved`/`Active` state.
+- Approval signatures/revisions if required by workflow.
+- RBAC on exception resources separated from app deployment rights.
 
-**Không tin tuyệt đối vào Pod label có thể do developer tự đặt**. Workload name/labels có thể bị giả; thiết kế exception phải xét quyền create/patch workload của người gửi, Pod ownership và các trường có thể thay đổi.
+**Never trust Pod labels freely editable by developers.** Workload names/labels can be forged; exception design must account for who can create/patch workloads, Pod ownership, and mutable fields.
 
-### 5.7. Biện pháp bù trừ không biến rủi ro thành bằng không
+### 5.7. Compensating Controls Do Not Reduce Risk to Zero
 
-Một legacy agent cần host networking hoặc volume host đặc biệt. Có thể dùng:
+A legacy agent may need host networking or a special host volume. You can apply:
 
-- Node pool/taints dành riêng với Pod placement có kiểm soát.
-- SA ít quyền, token automount chỉ khi cần.
-- NetworkPolicy egress giới hạn và kiểm tra CNI hỗ trợ với loại Pod tương ứng.
-- Image digest/signature/vulnerability review, minimal filesystem permissions.
-- Runtime alerts, syscalls monitoring, resource limits, audit retention.
-- Kế hoạch nâng image và bỏ ngoại lệ.
+- Dedicated node pools/taints with controlled Pod placement.
+- Minimal-privilege SAs mounting tokens only when needed.
+- Restricted egress `NetworkPolicy` verified for compatibility with that Pod type.
+- Image digest/signature/vulnerability review and minimal filesystem rights.
+- Runtime alerts, syscall monitoring, resource limits, and audit retention.
+- A roadmap to upgrade the image and remove the exception.
 
-Tuy nhiên **NetworkPolicy có thể không bảo vệ hostNetwork Pods như Pods mạng thông thường**, tùy CNI; taints/tolerations cũng không phải cơ chế bảo mật tuyệt đối. Compensating controls phải được **kiểm thử thực trên kiến trúc đó**, không chỉ viết thành checklist.
+However, **`NetworkPolicy` may not protect `hostNetwork` Pods like standard CNI Pods**, depending on the CNI; taints/tolerations are also not a hard security boundary. Compensating controls must be **tested against that actual architecture**, not merely checked off on paper.
 
-## 6. Vòng đời ngoại lệ: đề xuất, phê duyệt, triển khai, giám sát, thu hồi
+## 6. Exception Lifecycle: Propose, Approve, Activate, Monitor, Revoke
 
-### 6.1. State machine của ngoại lệ
+### 6.1. Exception State Machine
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> Proposed
-    Proposed --> Rejected: Risk vượt mức / scope thiếu
-    Proposed --> Approved: Đủ bằng chứng và approvers
-    Approved --> Active: Reconciler áp vào đúng scope
-    Active --> ReviewDue: Gần tới ngày hết hạn
-    ReviewDue --> Active: Renewal được duyệt lại
-    ReviewDue --> Expired: Không renewal
-    Active --> Revoked: Phát hiện misuse / fix hoàn tất
-    Approved --> Revoked: Kế hoạch thay đổi hủy
-    Expired --> VerifiedClosed: Đã gỡ exception thực tế
-    Revoked --> VerifiedClosed: Đã gỡ exception thực tế
+    Proposed --> Rejected: Risk excessive / incomplete scope
+    Proposed --> Approved: Sufficient evidence and approvers
+    Approved --> Active: Reconciler applies to exact scope
+    Active --> ReviewDue: Approaching expiration date
+    ReviewDue --> Active: Renewal re-approved
+    ReviewDue --> Expired: Not renewed
+    Active --> Revoked: Misuse detected / fix completed
+    Approved --> Revoked: Change plan canceled
+    Expired --> VerifiedClosed: Exception verified removed live
+    Revoked --> VerifiedClosed: Exception verified removed live
     Rejected --> [*]
     VerifiedClosed --> [*]
 ~~~
 
-**Chú ý trạng thái `Expired` khác `VerifiedClosed`.** Một record hết hạn trên giấy chưa chứng minh admission engine đã thôi cho phép vi phạm. Quy trình phải có bước xác minh thực tế.
+**Note that `Expired` differs from `VerifiedClosed`.** An expired ticket on paper does not prove the admission engine stopped permitting violations. Processes must include live verification.
 
-### 6.2. Bước 1 — Người yêu cầu đưa bằng chứng
+### 6.2. Step 1 — Requester Provides Evidence
 
-Trước khi duyệt, yêu cầu:
+Before approval, require:
 
-1. **Manifest/rendered Pod template** nào vi phạm control?
-2. Policy ID và version nào đang enforce?
-3. Tác động nếu không cấp ngoại lệ là gì: Deployment không rollout, agent mất chức năng, SLO hay SLA nào bị ảnh hưởng?
-4. Tại sao sửa code/image ngay không khả thi?
-5. Có phương án kiến trúc ít rủi ro hơn: chạy non-root, dùng port cao, bỏ hostPath, dùng volume CSI, tách component?
-6. Scope tối thiểu: namespace, workload, image digest, serviceAccount, control, thời gian?
-7. Remediation owner và deadline nào?
-8. Compensating controls nào đã được test?
+1. Which **manifest/rendered Pod template** violates the control?
+2. Which Policy ID and version are currently enforced?
+3. What is the business/operational impact without the exception: Deployment stalled, agent broken, which SLO/SLA impacted?
+4. Why can't the code/image be fixed immediately?
+5. Are lower-risk architectural alternatives possible: non-root, unprivileged ports, dropping `hostPath`, CSI volumes, splitting components?
+6. What is the minimal scope: namespace, workload, image digest, `serviceAccount`, control, duration?
+7. Who is the remediation owner and what is the deadline?
+8. Which compensating controls have been tested?
 
-**Không nhận lý do “để CI xanh”, “không kịp thử”, “mọi workload đều cần”** nếu thiếu chứng cứ nghiệp vụ và đánh giá rủi ro.
+**Reject justifications like "to make CI green," "no time to test," or "all workloads need it"** when business evidence and risk analysis are absent.
 
-### 6.3. Bước 2 — Đánh giá mức rủi ro
+### 6.3. Step 2 — Assess Risk Level
 
-Một ma trận thực hành:
+A practical matrix:
 
-| Yêu cầu | Rủi ro sơ bộ | Hướng xử lý |
+| Request | Preliminary Risk | Handling Approach |
 | --- | --- | --- |
-| Image thiếu khai báo seccomp, vẫn chạy non-root và không có host access | Trung bình, tùy workload | Có thể ngoại lệ ngắn hạn kèm migration |
-| Container muốn `privileged: true` trên worker nodes dùng chung | Cao | Ưu tiên thay kiến trúc, nếu không cần isolated nodes và phê duyệt đặc biệt |
-| DaemonSet security agent cần đọc host logs có giới hạn | Cao/đặc thù | Đánh giá quyền hostPath cụ thể, read-only và runtime isolation |
-| Application muốn quyền `get/list secrets` toàn namespace | Cao | Xem xét Secret projection/identity; hạn chế quyền theo use case |
-| Pod yêu cầu hostNetwork chỉ để mở port HTTP thông thường | Không hợp lý | Dùng Service/Ingress/Gateway; từ chối ngoại lệ |
-| Workload muốn bỏ image signature verification vì không có provenance | Cao | Yêu cầu ký/verify image hoặc registry kiểm soát; exception chỉ khi có risk approval |
+| Image lacks seccomp yet runs non-root with no host access | Medium, workload-dependent | Short-term exception possible with migration plan |
+| Container wants `privileged: true` on shared worker nodes | High | Prefer redesign; otherwise isolated nodes + special approval |
+| DaemonSet security agent needs read-only host log access | High/specialized | Evaluate exact `hostPath` scope, read-only mount, runtime isolation |
+| Application wants cluster/namespace-wide `get/list secrets` | High | Use Secret projection/scoped identity; restrict by use case |
+| Pod asks for `hostNetwork` just to expose regular HTTP ports | Unjustified | Use Service/Ingress/Gateway; reject exception |
+| Workload wants to bypass image signature checks due to missing provenance | High | Require signed/verified images or curated registry; accept only with formal risk sign-off |
 
-Đây là **gợi ý đánh giá**, không phải thang severity cố định của Kubernetes. Quyết định cần bối cảnh threat model và policy tổ chức.
+These are **assessment guidelines**, not a fixed Kubernetes severity scale. Decisions require threat-model and organizational policy context.
 
-### 6.4. Bước 3 — Phê duyệt độc lập
+### 6.4. Step 3 — Independent Approval
 
-Người viết/triển khai workload không nên là người duy nhất phê duyệt ngoại lệ của chính mình. Pattern:
+The workload author/deployer should not be the sole approver of their own exception. Pattern:
 
 ~~~text
 Requester: Service owner
 Reviewer 1: Platform security
 Reviewer 2: Kubernetes platform operator
-Optional: Compliance/data owner cho dữ liệu nhạy cảm
-Implementation: GitOps/reconciler với service identity có quyền giới hạn
+Optional: Compliance/data owner for sensitive data
+Implementation: GitOps/reconciler with least-privilege service identity
 Evidence: PR, change ticket, risk record, automated tests
 ~~~
 
-**Đừng cấp cho developer quyền sửa toàn bộ admission exceptions CRD** chỉ để họ có thể tự mở khóa. RBAC, CODEOWNERS, branch protections và admission policy trên chính exception resources phải hạn chế đối tượng có thể activate.
+**Do not grant developers edit access over all admission exception CRDs** just so they can unblock themselves. RBAC, `CODEOWNERS`, branch protections, and admission policies on exception resources themselves must restrict who can activate them.
 
-### 6.5. Bước 4 — Kích hoạt có kiểm soát
+### 6.5. Step 4 — Controlled Activation
 
-Một ngoại lệ đã Approved chỉ thành Active khi:
+An `Approved` exception becomes `Active` only when:
 
-- Configuration được merge từ PR đã review.
-- Controller policy/exception tồn tại trong cluster đích và **được reconcile thành công**.
-- Phạm vi match đúng workload và control.
-- Có test **positive** (đúng workload được phép) và **negative** (Pod khác không được phép).
-- Có audit/metrics và owner biết thời điểm kích hoạt.
-- Có expiry thực được engine hoặc automation quản lý.
+- The config is merged from a reviewed PR.
+- The policy/exception object exists on the target cluster and **reconciled cleanly**.
+- The scope matches the intended workload and control accurately.
+- **Positive** tests (target workload allowed) and **negative** tests (other Pods blocked) pass.
+- Auditing/metrics are active and the owner knows the activation time.
+- Real expiration enforcement is managed by the engine or automation.
 
-Nếu record đã Approved nhưng controller chưa nhận object (schema lỗi, RBAC thiếu, reconcile fail), **không báo ngoại lệ Active**.
+If a record is `Approved` yet the controller failed to ingest it (schema error, missing RBAC, reconcile failure), **do not mark the exception Active**.
 
-### 6.6. Bước 5 — Rà soát trong thời hạn
+### 6.6. Step 5 — Review During Validity Window
 
-Ngoại lệ đang hoạt động phải được theo dõi:
+Active exceptions must be monitored for:
 
-- Policy violation volume theo ngày/namespace/control.
-- Pod/Deployment thực dùng ngoại lệ, image digest và ServiceAccount.
-- Các cập nhật image/Pod template có thể bỏ được ngoại lệ chưa.
-- Workload mới xuất hiện trong cùng namespace có lợi dụng scope rộng không.
-- Runtime alerts/Node security incidents liên quan.
-- Số ngày còn lại trước expiry.
-- Chủ sở hữu còn làm việc tại nhóm đó không.
+- Daily policy violation counts by namespace and control.
+- Which Pods/Deployments, image digests, and `ServiceAccount`s actually use the exception.
+- Whether new image/Pod template updates make removing the exception possible.
+- Whether new workloads in the same namespace abuse an overly broad scope.
+- Related runtime alerts or node security incidents.
+- Days remaining until expiration.
+- Whether the owner still belongs to that team.
 
-Không cần công bố dữ liệu Secret/credential để chứng minh một rule bị vi phạm; ghi metadata có kiểm soát và redaction.
+Never expose Secret values or credentials to prove a rule violation; log controlled, redacted metadata.
 
-### 6.7. Bước 6 — Gia hạn là một quyết định mới
+### 6.7. Step 6 — Renewal Is a Fresh Decision
 
-Đối với ngoại lệ còn 7 ngày:
+For an exception with 7 days left:
 
 ~~~text
 EX-2026-042
@@ -660,123 +660,123 @@ Status: ReviewDue
 Current expiry: 2026-12-01
 Requested renewal: +14 days
 Evidence:
-  vendor image release đã chậm
-  interim controls đã được kiểm chứng
+  vendor image release delayed
+  interim controls verified
 Approvers:
   security + platform
 Next review:
-  trước ngày hết hạn mới
+  before new expiration date
 ~~~
 
-**Không tự gia hạn vô hạn khi không có người phản đối.** Nếu chủ ứng dụng không nộp bằng chứng hoặc rủi ro không còn được chấp nhận, automation phải thu hồi/khóa ở thời điểm hạn theo thiết kế; nếu việc thu hồi có thể chặn workload quan trọng, phải có kế hoạch operational và escalation **trước khi expiry**, không âm thầm kéo dài ngoại lệ.
+**Never auto-renew indefinitely without objection.** If app owners fail to submit evidence or risk is no longer acceptable, automation should revoke/lock it on schedule; if revocation could impact critical workloads, execute an operational escalation plan **before expiration** rather than silently extending the exception.
 
-### 6.8. Bước 7 — Thu hồi, kiểm chứng âm tính, lưu hồ sơ
+### 6.8. Step 7 — Revoke, Run Negative Verification, Archive
 
-Khi ứng dụng đã đáp ứng policy:
+Once the app meets policy:
 
-1. Thay image/manifest loại bỏ cấu hình cần ngoại lệ.
-2. Kiểm tra manifest pass policy enforce **không còn exception**.
-3. Gỡ exception từ source of truth và cluster bằng reconciler có quyền.
-4. Test workload khác tiếp tục bị chặn nếu vi phạm control.
-5. Test workload từng ngoại lệ cũng bị chặn khi tái đưa manifest cũ vào **server-side dry-run**.
-6. Xác minh không có stale exception CRD/annotations/namespace labels.
-7. Archive risk record, commit, thời gian đóng và bằng chứng.
+1. Deploy the updated image/manifest removing the non-compliant config.
+2. Verify the manifest passes `enforce` **with no exception**.
+3. Remove the exception from source of truth and the cluster via an authorized reconciler.
+4. Confirm unrelated workloads remain blocked if violating the control.
+5. Confirm even the formerly exempted workload is rejected when feeding its legacy manifest into **server-side dry-run**.
+6. Verify no stale exception CRDs, annotations, or namespace labels linger.
+7. Archive the risk record, commit, closure timestamp, and evidence.
 
-**Chỉ xóa tệp exception trong Git chưa chứng minh ngoại lệ đã được gỡ trên cluster** nếu sync fail hoặc controller đang dừng.
+**Deleting an exception file in Git does not prove cluster removal** if sync failed or the controller is paused.
 
-## 7. Rollout chính sách theo giai đoạn: tránh “bật một lần cho tất cả”
+## 7. Phased Policy Rollout: Avoiding "Turn On Everywhere at Once"
 
-### 7.1. Chuỗi rollout khuyến nghị
+### 7.1. Recommended Rollout Sequence
 
 ~~~mermaid
 flowchart LR
-    INV["Inventory & threat model"] --> DRY["CI tests và server dry-run"]
-    DRY --> WARN["Warn/Audit ở môi trường mục tiêu"]
-    WARN --> FIX["Remediate workload và exceptions"]
-    FIX --> PILOT["Enforce một namespace canary"]
-    PILOT --> WAVES["Wave rollout theo mức rủi ro"]
+    INV["Inventory & threat model"] --> DRY["CI tests and server dry-run"]
+    DRY --> WARN["Warn/Audit in target environment"]
+    WARN --> FIX["Remediate workloads and exceptions"]
+    FIX --> PILOT["Enforce one canary namespace"]
+    PILOT --> WAVES["Wave rollout by risk tier"]
     WAVES --> VERIFY["SLO + admission metrics + audit"]
-    VERIFY -->|Ổn| RELEASE["Đóng release và lên kế hoạch version sau"]
-    VERIFY -->|Không ổn| BACK["Tạm dừng wave / rollback scope hẹp"]
+    VERIFY -->|Healthy| RELEASE["Close release and plan next version"]
+    VERIFY -->|Unhealthy| BACK["Pause wave / narrow-scope rollback"]
     BACK --> FIX
 ~~~
 
-### 7.2. Inventory trước thay đổi
+### 7.2. Pre-Change Inventory
 
-Lập danh sách:
+Catalog:
 
-- Namespaces và owner/team.
-- Workloads: Deployments, StatefulSets, DaemonSets, Jobs, CronJobs, operator Pods.
-- Images và securityContext của Pod + initContainers + ephemeralContainers nếu có.
-- ServiceAccount, RBAC, admission exemptions hiện hành.
-- Policy engines và phiên bản.
-- PSA enforce/warn/audit labels, version pin.
-- Pods có hostNetwork/hostPID/hostIPC/hostPath/privileged/capabilities đặc biệt.
-- Workloads cần node/system access có thật và lý do.
-- Cluster version, node runtime/CNI/CSI và Pod Security defaults.
+- Namespaces and owners/teams.
+- Workloads: Deployments, StatefulSets, DaemonSets, Jobs, CronJobs, operator-managed Pods.
+- Images and `securityContext` for Pods, `initContainers`, and `ephemeralContainers` where relevant.
+- `ServiceAccount`s, RBAC, and existing admission exemptions.
+- Active policy engines and versions.
+- PSA `enforce`/`warn`/`audit` labels and pinned versions.
+- Pods using `hostNetwork`/`hostPID`/`hostIPC`/`hostPath`/`privileged` or special capabilities.
+- Workloads legitimately requiring node/system access and why.
+- Cluster version, node runtime/CNI/CSI, and Pod Security defaults.
 
-Không cần **đọc Secret values** để kiểm kê Pod securityContext; tối thiểu chỉ đọc metadata/Pod specs trong phạm vi được phép.
+Reading **Secret values is unnecessary** to inventory Pod `securityContext`; limit reads to metadata/Pod specs within authorized scope.
 
-### 7.3. Phân nhóm theo rủi ro và hành vi deployment
+### 7.3. Grouping by Risk and Deployment Behavior
 
-| Nhóm | Ví dụ | Wave gợi ý |
+| Group | Example | Suggested Wave |
 | --- | --- | --- |
-| **Ứng dụng stateless chuẩn** | API non-root, no host access, seccomp mặc định | Pilot restricted sớm |
-| **Batch jobs** | CronJob chạy ít, không tái tạo liên tục | Test cả lịch chạy khi policy thay đổi |
-| **Stateful workloads** | Database PVC/RBAC/CSI, maintenance windows | Kiểm thử riêng, rollback nghiêm ngặt |
-| **DaemonSets/platform agents** | Logging, monitoring, CNI/CSI | Tách policy scope, security review đặc thù |
-| **Legacy image** | Chạy root, ghi vào rootfs, thêm capabilities | Remediation plan trước enforce |
-| **Third-party operators** | Tự tạo Pod/CRDs nhiều loại | Test manifests do controller sinh, không chỉ Operator Deployment |
+| **Standard stateless apps** | Non-root APIs, no host access, default seccomp | Early `restricted` pilot |
+| **Batch jobs** | Infrequent CronJobs not continuously recreated | Test full scheduled runs after policy change |
+| **Stateful workloads** | Databases with PVC/RBAC/CSI, maintenance windows | Test separately with strict rollback |
+| **DaemonSets/platform agents** | Logging, monitoring, CNI/CSI | Separate policy scope, specialized security review |
+| **Legacy images** | Running root, writing rootfs, extra capabilities | Remediation plan before `enforce` |
+| **Third-party operators** | Dynamically spawn Pods/diverse CRDs | Test controller-generated manifests, not just Operator Deployment |
 
-Một Deployment template pass policy chưa đủ nếu operator/Job runtime tự sinh Pod khác securityContext. Cần nhìn **đường sinh Pod thực tế**.
+Passing policy on a Deployment template is insufficient if an operator or Job runtime spawns child Pods with a different `securityContext`. Inspect the **actual Pod creation path**.
 
-### 7.4. Canary là kiểm thử ranh giới thật
+### 7.4. Canary as a Real Boundary Test
 
-Canary policy nên gồm:
+A canary policy test should include:
 
-- Một namespace thử thuộc owner rõ, đại diện workload đủ loại.
-- Policy release version cụ thể.
-- Positive/negative test cases.
-- Ứng dụng có health/SLO và metric admission denials.
-- Thời gian quan sát đủ bao phủ **rolling update, autoscaling, restart, Job schedules**, không chỉ một phút sau apply.
-- Khả năng rollback không ảnh hưởng toàn cluster.
+- A dedicated test namespace with a clear owner and representative workloads.
+- A pinned policy release version.
+- Positive and negative test cases.
+- Application health/SLOs alongside admission denial metrics.
+- An observation window covering **rolling updates, autoscaling, restarts, and Job schedules**—not just one minute post-apply.
+- Rollback capability that leaves the rest of the cluster unaffected.
 
-Chỉ thấy các Pod cũ Running không chứng minh rollout thành công; phải chủ động thử tạo Pod mới đáp ứng policy và Pod mới vi phạm trong phạm vi lab bằng dry-run.
+Old Pods staying `Running` does not prove rollout success; test creating valid new Pods and dry-running invalid new Pods in lab scope.
 
-### 7.5. “Freeze” đúng nghĩa
+### 7.5. Meaningful Change Freezes
 
-Trong một đợt policy rollout có nhiều applications, nên tránh đồng thời:
+During a multi-application policy rollout, avoid concurrently doing:
 
-- Nâng Kubernetes control plane.
-- Nâng CNI/CSI lớn.
-- Đổi toàn bộ images sang tag mới.
-- Đổi image registry/signing.
-- Triển khai bản policy engine mới.
-- Thêm nhiều ngoại lệ khẩn cấp không review.
+- Kubernetes control-plane upgrades.
+- Major CNI/CSI upgrades.
+- Switching all images to new tags.
+- Changing image registries or signing keys.
+- Deploying a new policy engine version.
+- Adding numerous unreviewed emergency exceptions.
 
-Không nhất thiết cấm mọi thay đổi; mục tiêu là **giảm biến số** để khi có failure có thể xác định do policy revision hay hạ tầng/ứng dụng.
+You do not need to halt every change forever; the goal is **reducing variables** so failures clearly trace to either the policy revision or infra/app changes.
 
-### 7.6. Đo đủ cả security và reliability
+### 7.6. Measure Both Security and Reliability
 
-Một policy release tốt cần đạt:
+A healthy policy release satisfies:
 
-| Trục | Bằng chứng |
+| Axis | Evidence |
 | --- | --- |
-| **Security** | Pod vi phạm bị từ chối tại enforce; tỷ lệ vi phạm giảm |
-| **Correctness** | Pod hợp lệ được nhận, không có false positives quan trọng |
-| **Operational** | Deployment/Job/DaemonSet tiếp tục reconcile |
-| **Availability** | Ready/Available replicas, SLO latency/error không xuống quá ngưỡng |
-| **Change control** | GitOps revision khớp cluster, approvals đầy đủ |
-| **Exception hygiene** | Ngoại lệ active đều còn hạn, scoped đúng, có owner |
-| **Rollback** | Có thể quay về release trước mà không làm mất kiểm soát khác |
+| **Security** | Non-compliant Pods rejected under `enforce`; violation rate trends down |
+| **Correctness** | Valid Pods admitted without major false positives |
+| **Operational** | Deployments/Jobs/DaemonSets reconcile cleanly |
+| **Availability** | Ready/Available replicas and latency/error SLOs stay within budget |
+| **Change control** | GitOps revision matches cluster with full approvals |
+| **Exception hygiene** | Active exceptions remain valid, scoped, and owned |
+| **Rollback** | Prior release can be restored without dropping unrelated controls |
 
-Policy đã chặn được Pod không an toàn nhưng **làm hệ thống liên tục mất khả năng tạo Pod thay thế** cần xử lý như sự cố availability, không tuyên bố thành công chỉ vì quy tắc chặn đang hoạt động.
+A policy that successfully blocks unsafe Pods while **silently breaking Pod replacement cluster-wide** is an availability incident—never declare victory merely because the deny rule fired.
 
-## 8. GitOps, drift và bảo vệ nguồn chân lý chính sách
+## 8. GitOps, Drift, and Protecting Policy Source of Truth
 
-### 8.1. Desired vs actual policy
+### 8.1. Desired vs. Actual Policy
 
-Trong Kubernetes, nguyên tắc trạng thái mong muốn cũng áp dụng cho cấu hình bảo mật:
+In Kubernetes, desired-state reconciliation applies to security config too:
 
 ~~~text
 Git source:
@@ -788,118 +788,118 @@ Rendered manifests:
 Live cluster:
   namespace app-prod enforce=baseline, version=latest
 
-→ Drift: cluster đang bảo vệ yếu hơn cấu hình đã được review.
+→ Drift: live cluster protection is weaker than reviewed config.
 ~~~
 
-GitOps/controller có thể phát hiện hoặc reconcile drift tùy cài đặt. Nhưng người vận hành cũng cần:
+GitOps/controllers can detect or reconcile drift depending on setup. Operators still need to:
 
-- Quan sát trạng thái sync/health của ứng dụng GitOps.
-- Tìm modifications trực tiếp qua API audit.
-- So sánh resource YAML thực với rendered manifests.
-- Xác định ai có quyền patch Namespace labels/ValidatingAdmissionPolicy/engine CRDs.
-- Tách quyền deploy workload khỏi quyền sửa admission policies.
+- Monitor GitOps app sync/health status.
+- Audit direct out-of-band API modifications.
+- Diff live YAML against rendered manifests.
+- Know who holds permissions to patch Namespace labels, `ValidatingAdmissionPolicy`, or engine CRDs.
+- Separate app deployment permissions from admission policy administration.
 
-**Không chỉ tin Git đang có `enforce: restricted`** nếu API server thực vẫn áp `baseline` hoặc policy engine đang lỗi.
+**Never blindly trust that Git says `enforce: restricted`** if the live cluster still applies `baseline` or the policy engine is unhealthy.
 
-### 8.2. Policy lifecycle không nên dựa vào cluster-admin của mọi developer
+### 8.2. Policy Lifecycle Should Not Rely on cluster-admin for Every Developer
 
-Một mô hình quyền:
+A clean permission model:
 
 ~~~text
 Developer:
-  - Đề xuất policy change/exception bằng PR
-  - Deploy workload trong namespace được phép
-  - Không được tự sửa enforce labels hoặc exception bindings
+  - Proposes policy changes/exceptions via PR
+  - Deploys workloads in permitted namespaces
+  - Cannot directly edit enforce labels or exception bindings
 
 Security reviewer:
-  - Review control, risk, exception scope, expiry
+  - Reviews controls, risk, exception scope, expiration
 
 Platform operator/GitOps identity:
-  - Reconcile policy bundle và admission resources theo quyền tối thiểu
-  - Có thể sửa namespace policy labels thuộc phạm vi quản trị
+  - Reconciles policy bundles and admission resources with least privilege
+  - May update managed namespace policy labels
 
 Audit automation:
-  - Read-only inventory, báo drift và exception expiry
+  - Read-only inventory reporting drift and exception expiration
 ~~~
 
-Nếu mọi developer có quyền `patch namespaces` hoặc modify các exception policies, việc review trên Git có thể bị bypass. **Bảo vệ đường triển khai policy là một phần của policy**.
+If every developer can run `patch namespaces` or modify exception objects directly, Git reviews can be bypassed. **Protecting the policy delivery pipeline is part of the policy itself.**
 
-### 8.3. Source of truth cho ngoại lệ
+### 8.3. Source of Truth for Exceptions
 
-Ngoại lệ cần nằm trong cùng quy trình code review với policy, hoặc trong hệ quản lý rủi ro có linkage được kiểm chứng:
+Exceptions belong in the same code-review workflow as policies, or in a linked, verifiable risk system:
 
 ~~~text
 Exception request EX-2026-042
   ↓ approved
-PR thay exception registry
-  ↓ CI kiểm tra scope/TTL/approvers
-GitOps apply exception resource hợp lệ
+PR updating exception registry
+  ↓ CI validates scope/TTL/approvers
+GitOps applies valid exception resource
   ↓ reconcile
-Cluster admission áp ngoại lệ đúng scope
+Cluster admission applies scoped exception
   ↓ telemetry
-Expiry automation remove
+Expiry automation removes it
   ↓ verification
-Policy test xác minh deny trở lại
+Policy test confirms deny behavior returns
 ~~~
 
-Không đặt ngoại lệ ở một wiki riêng rồi kỳ vọng policy engine tự biết. Không sửa trực tiếp CRD live nếu source Git sẽ overwrite hoặc không có lịch sử phê duyệt.
+Never record an exception only in a standalone wiki expecting the policy engine to know about it. Never patch live CRDs if Git will revert them or leave approvals unrecorded.
 
-### 8.4. Dùng commit hash và release tag để điều tra
+### 8.4. Use Commit Hashes and Release Tags in Investigations
 
-Khi một Pod bị từ chối đột ngột, cần trả lời:
+When a Pod is unexpectedly rejected, answer:
 
-1. Policy release nào đang active tại thời điểm request?
-2. Commit/review nào đổi rule hoặc scope?
-3. Controller/CRD version hiện tại?
-4. Pod template image digest/Helm values nào đã được render?
-5. Có ngoại lệ nào vừa hết hạn hoặc bị revoke?
-6. Cấu hình live có drift so với release không?
+1. Which policy release was active at request time?
+2. Which commit/review altered the rule or scope?
+3. Which controller/CRD version is running?
+4. Which Pod template image digest/Helm values were rendered?
+5. Did an exception just expire or get revoked?
+6. Has live config drifted from the release?
 
-Thông tin này thường quan trọng hơn việc một file có tên `policy-final-v3-new.yaml`. **Tên file không phải định danh phiên bản đáng tin cậy**.
+These facts matter far more than a filename like `policy-final-v3-new.yaml`. **Filenames are not reliable version identifiers.**
 
-### 8.5. Chống thay đổi ngoài luồng
+### 8.5. Preventing Out-of-Band Changes
 
-Kiểm soát bổ sung:
+Additional safeguards:
 
-- Branch protections/CODEOWNERS cho thư mục policy/exception.
-- Required CI policy tests trước merge.
-- Chữ ký commit/release hoặc provenance theo khả năng tổ chức.
-- RBAC giới hạn patch/delete các admission resources và namespace labels.
-- API audit cho thay đổi policies, bindings, exception resources.
-- Drift alert, không chỉ sync một lần sau deploy.
-- Thủ tục emergency change có owner, TTL và post-incident review.
+- Branch protections and `CODEOWNERS` on policy/exception directories.
+- Required CI policy tests before merge.
+- Commit/release signing or provenance where supported.
+- RBAC restricting patch/delete on admission resources and namespace labels.
+- API auditing on policy, binding, and exception changes.
+- Continuous drift alerting rather than one-time post-deploy sync checks.
+- Break-glass procedures requiring an owner, TTL, and post-incident review.
 
-Một break-glass action hợp lệ vẫn phải được audit và **reconcile thành thay đổi được phê duyệt hoặc revert** sau khi xử lý sự cố.
+Even legitimate break-glass changes must be audited and **reconciled into an approved commit or reverted** once the incident closes.
 
-## 9. CI/CD kiểm thử policy và ngoại lệ
+## 9. CI/CD Testing of Policies and Exceptions
 
-### 9.1. Những bước tối thiểu của pipeline
+### 9.1. Minimum Pipeline Stages
 
 ~~~mermaid
 flowchart TD
-    PR["Pull request policy hoặc exception"] --> SCHEMA["Schema/YAML validation"]
+    PR["Policy or exception Pull Request"] --> SCHEMA["Schema/YAML validation"]
     SCHEMA --> UNIT["Policy unit tests: allow/deny"]
     UNIT --> SCOPE["Exception scope + TTL + ownership tests"]
     SCOPE --> RENDER["Render Helm/Kustomize manifests"]
-    RENDER --> SIM["Policy evaluation với manifests thực"]
+    RENDER --> SIM["Evaluate policy on rendered manifests"]
     SIM --> APPROVAL["Code review + security sign-off"]
     APPROVAL --> CANARY["GitOps canary rollout"]
-    CANARY --> VERIFY["Live policy/admission kiểm chứng"]
+    CANARY --> VERIFY["Live policy/admission verification"]
 ~~~
 
-Không có một CLI universal cho mọi engine. Kyverno CLI, Gatekeeper/OPA `conftest`, CEL/unit test tooling và server-side admission dry-run có **cú pháp, coverage, phiên bản và giới hạn riêng**. Thiết kế pipeline từ engine thực tế, không copy lệnh chưa xác minh.
+No single CLI fits every engine. Kyverno CLI, Gatekeeper/OPA `conftest`, CEL unit test tooling, and server-side admission dry-run each have **distinct syntax, coverage, versioning, and limits**. Build pipelines around your real engine rather than copying unverified commands.
 
-### 9.2. Test manifest sau khi render
+### 9.2. Test Rendered Manifests
 
-Helm/Kustomize có thể tạo securityContext khác với template trong repository vì:
+Helm/Kustomize output can diverge in `securityContext` from base templates because:
 
-- Values theo environment làm `privileged` bật ở production.
-- Chart dependency/sidecar injector thêm container thiếu `allowPrivilegeEscalation: false`.
-- Kustomize patch bỏ `seccompProfile` ở một overlay.
-- Job hooks và CronJob Pod templates không được test cùng Deployment.
-- Init containers/ephemeral containers có controls riêng bị quên.
+- Environment values toggle `privileged` on in production.
+- Chart dependencies or sidecar injectors add containers missing `allowPrivilegeEscalation: false`.
+- A Kustomize overlay strips `seccompProfile`.
+- Helm Job hooks and CronJob templates aren't tested alongside Deployments.
+- Init containers or ephemeral containers with distinct rules are overlooked.
 
-Nên test **rendered Pod template** của:
+Validate **rendered Pod templates** across:
 
 ~~~text
 Deployment
@@ -908,147 +908,147 @@ DaemonSet
 Job
 CronJob
 Pod
-Helm hooks / operator-generated workloads khi có thể
+Helm hooks / operator-generated workloads where possible
 ~~~
 
-Đừng chỉ scan một tệp Deployment mẫu rồi coi toàn namespace tuân thủ.
+Never scan only one sample Deployment file and declare an entire namespace compliant.
 
-### 9.3. Test âm tính phát hiện lỗi policy bị vô hiệu hóa
+### 9.3. Negative Tests Detect Silently Disabled Policies
 
-Khi policy engine/cluster nâng phiên bản, test positive có thể vẫn pass dù rule **không còn được áp**. Ví dụ:
+During engine/cluster upgrades, positive tests can keep passing even when a rule **stopped being enforced**:
 
 ~~~text
 Valid Pod → admitted
-Invalid privileged Pod → admitted  ← REGRESSION nghiêm trọng
+Invalid privileged Pod → admitted  ← CRITICAL REGRESSION
 ~~~
 
-Negative tests phải giữ những manifest vi phạm đã biết và xác minh **deny** khi scope enforce. Với scope warn/audit, kỳ vọng warning/audit evidence thay vì deny. Điều này giúp phân biệt “policy không còn thực thi” với “tất cả workload giờ đều an toàn”.
+Negative tests must retain known-bad manifests and verify **deny** under `enforce` (or expected warning/audit records under `warn`/`audit`). This separates "policy enforcement broke" from "every workload is now secure."
 
-### 9.4. Test ngoại lệ ngoài phạm vi
+### 9.4. Out-of-Scope Exception Tests
 
-Một ngoại lệ đúng cho `namespace A / Deployment X / control C` cần test:
+An exception meant solely for `namespace A / Deployment X / control C` should be tested for:
 
-| Test | Ngoại lệ có hiệu lực? |
+| Test Case | Should Exception Apply? |
 | --- | --- |
-| Namespace A, đúng workload X, đúng control C, còn hạn | **Có** nếu engine thực hiện đúng |
-| Namespace B, cùng tên X, control C | **Không** |
-| Namespace A, workload Y, control C | **Không** |
-| Namespace A, workload X, control D khác | **Không** |
-| Namespace A, workload X, control C, hết hạn | **Không** |
-| Namespace A, copy annotation từ X sang Pod bất kỳ | **Không** |
-| Exception đã bị revoke nhưng cache chưa đồng bộ | Phải phát hiện, không coi success |
+| Namespace A, exact workload X, control C, unexpired | **Yes** when enforced correctly |
+| Namespace B, same name X, control C | **No** |
+| Namespace A, workload Y, control C | **No** |
+| Namespace A, workload X, different control D | **No** |
+| Namespace A, workload X, control C, expired | **No** |
+| Namespace A, annotation copied from X to another Pod | **No** |
+| Exception revoked yet cached | Must be detected, never treated as success |
 
-Với mỗi hàng, cần xác định **identity/ownership** và cách engine match. Dựa riêng vào tên Pod hoặc label do user tự đặt có thể tạo lỗ hổng mạo danh.
+For every row, verify **identity/ownership** and engine matching logic. Relying solely on Pod names or user-editable labels creates spoofing flaws.
 
-### 9.5. Điều kiện từ chối CI theo exception governance
+### 9.5. CI Rejection Criteria for Exception Governance
 
-Những kiểm tra hữu ích:
+Useful pipeline checks:
 
 ~~~text
 Reject if:
-  policyId không tồn tại
-  namespace/workload scope dùng wildcard không được phép
-  approver trùng requester trong nhóm rủi ro cao
-  expiresAt đã ở quá khứ
-  thời hạn vượt giới hạn quy định mà không có approval
-  không có owner hoặc remediationPlan
-  exception không gắn ticket/PR đã review
-  imageDigest hoặc ServiceAccount scope bị bỏ trống khi bắt buộc
-  control "all" thay vì control ID cụ thể
-  ngoại lệ vào production nhưng chỉ có staging approval
+  policyId does not exist
+  namespace/workload scope uses disallowed wildcards
+  approver equals requester for high-risk groups
+  expiresAt is in the past
+  duration exceeds policy maximum without special sign-off
+  owner or remediationPlan is missing
+  exception lacks a reviewed ticket/PR link
+  imageDigest or ServiceAccount scope omitted when required
+  control set to "all" instead of a specific control ID
+  production exception only has staging approval
 ~~~
 
-Đây là **quy tắc policy-as-code đề xuất**, không phải default validators của Kubernetes. Phải triển khai chúng bằng CI/controller thực và test chặn đúng.
+These are **recommended policy-as-code checks**, not built-in Kubernetes validators. Implement them in real CI/controllers and verify rejection behavior.
 
-### 9.6. Không biến CI log thành đường lộ dữ liệu
+### 9.6. Keep CI Logs from Leaking Sensitive Data
 
-CI có thể render Kubernetes manifests chứa:
+Rendered Kubernetes manifests in CI may contain:
 
-- Image pull credentials hoặc Secret references.
-- Environment variables/ConfigMaps có dữ liệu nhạy cảm.
-- Private registry locations, hostname nội bộ, cert information.
-- ServiceAccount token nếu triển khai sai.
+- Image pull credentials or Secret references.
+- Sensitive environment variables/ConfigMaps.
+- Private registry URLs, internal hostnames, or certificate details.
+- `ServiceAccount` tokens if misconfigured.
 
-Khi chạy policy tests:
+When running policy tests:
 
-- Dùng dummy fixtures thay vì credentials thật.
-- Không in toàn bộ Secret YAML hoặc Helm `--debug` output vào logs công khai.
-- Redact request payload có token, authorization headers.
-- Giới hạn retention và access đối với policy test artifacts.
-- Không lưu admission audit response bodies có Secret data khi không cần.
+- Use dummy fixtures instead of real credentials.
+- Never dump full Secret YAML or `helm --debug` output into public logs.
+- Redact tokens and authorization headers from request payloads.
+- Restrict retention and access on policy test artifacts.
+- Do not persist admission audit payloads holding Secret data unnecessarily.
 
-Policy compliance không được xây dựng bằng cách **làm rò dữ liệu nhạy cảm trong pipeline compliance**.
+Policy compliance must never be built by **exposing secrets in compliance pipelines**.
 
-### 9.7. Server-side dry-run có ích nhưng không phải bản sao production
+### 9.7. Server-Side Dry-Run Is Useful, Not a Production Replica
 
 ~~~bash
 kubectl apply --dry-run=server -f pod-example.yaml
 ~~~
 
-Server-side dry-run hỏi API server kiểm tra request mà **không lưu đối tượng**. Nó có thể chạy admission checks phù hợp và trả lỗi vi phạm. Nhưng:
+Server-side dry-run asks the API server to evaluate the request **without persisting the object**. It runs supported admission checks and reports violations. Still:
 
-- Phụ thuộc API version, scope, namespace labels và admission configuration hiện tại.
-- Một số webhooks có `sideEffects` không tương thích dry-run sẽ khiến request dry-run không được xử lý như apply thật.
-- Không tạo Pod, nên không phát hiện được lỗi image pull, scheduling, CSI mount hoặc app readiness.
-- Không thay thế kiểm thử policy engine CLI và GitOps rendered manifests.
-- Không dự đoán chính xác mọi thao tác do controller thực hiện về sau.
+- Behavior depends on current API version, scope, namespace labels, and admission config.
+- Webhooks whose `sideEffects` disallow dry-run may behave differently than on live `apply`.
+- It creates no Pod, so it catches no image pull, scheduling, CSI mount, or app readiness bugs.
+- It does not replace policy engine CLI tests or GitOps rendered-manifest validation.
+- It cannot predict every action controllers perform asynchronously later.
 
-**Dry-run an toàn hơn apply trực tiếp Pod vi phạm**, nhưng nếu bạn kiểm thử trên namespace production, vẫn cần quyền và quy trình được phê duyệt; không dùng lab để dò quy tắc bảo mật trên cluster người khác.
+**Dry-run is safer than applying a violating Pod directly**, yet testing against production namespaces still requires authorization and change control—never probe policy boundaries on clusters you do not own.
 
-## 10. Quan sát chính sách, vi phạm và trạng thái ngoại lệ
+## 10. Observing Policies, Violations, and Exception State
 
-### 10.1. Tối thiểu cần ba lớp tín hiệu
+### 10.1. Three Minimum Signal Layers
 
-| Lớp | Tín hiệu | Câu hỏi |
+| Layer | Signals | Question Answered |
 | --- | --- | --- |
-| **Desired** | Git revision, policy pack version, exception registry | Ta đã phê duyệt policy gì? |
-| **Actual admission** | Namespace labels, policy resources, controller health, admission result | Cluster đang thực thi cái gì? |
-| **Outcome** | Denied requests, warnings, audit annotations, Deployment Available, incidents | Policy có ngăn vi phạm và giữ workload khỏe? |
+| **Desired** | Git revision, policy pack version, exception registry | Which policy did we approve? |
+| **Actual admission** | Namespace labels, policy resources, controller health, admission outcomes | What is the cluster enforcing? |
+| **Outcome** | Denied requests, warnings, audit annotations, Deployment Available, incidents | Is policy stopping violations while keeping workloads healthy? |
 
-Chỉ đếm denials không đủ: số denials về 0 có thể vì mọi workload đã sửa, **hoặc** policy engine đã tắt. Cần kết hợp canary negative test để biết engine vẫn hoạt động.
+Counting denials alone is insufficient: zero denials might mean all workloads comply **or** the policy engine crashed. Pair denial counts with canary negative checks to prove enforcement works.
 
-### 10.2. Dashboard vận hành
+### 10.2. Operational Dashboards
 
-Các chỉ số nên theo dõi:
+Metrics to monitor:
 
-- Tổng policy violations theo policy ID/severity/namespace/owner.
-- Admission deny count và tỉ lệ false positive sau release.
-- Số namespace ở `warn/audit/enforce` theo PSS version.
-- Policy engine/webhook availability, latency, timeouts và failurePolicy.
-- Số exceptions đang Active, sắp hết hạn trong 7/14/30 ngày, quá hạn.
-- Exceptions được gia hạn nhiều lần hoặc thiếu remediation owner.
-- Policy drift giữa GitOps và cluster.
-- Deployment/StatefulSet/DaemonSet/Job failures do admission.
-- SLO/latency/5xx sau mỗi policy wave.
+- Total policy violations by policy ID, severity, namespace, and owner.
+- Admission deny rate and false-positive rate post-release.
+- Count of namespaces at `warn`/`audit`/`enforce` per PSS version.
+- Policy engine/webhook availability, latency, timeouts, and `failurePolicy`.
+- Active exceptions, exceptions expiring in 7/14/30 days, and overdue exceptions.
+- Exceptions renewed repeatedly or missing remediation owners.
+- Policy drift between GitOps and live cluster.
+- Deployment/StatefulSet/DaemonSet/Job failures caused by admission.
+- Service SLOs/latency/5xx rates after each rollout wave.
 
-Metric names chính xác phụ thuộc admission provider, kube-state-metrics, API audit pipeline và policy engine. **Không giả định một Prometheus metric có ở mọi cluster**; cần tra exporter/version đang dùng.
+Exact Prometheus metric names vary by admission provider, `kube-state-metrics`, audit pipeline, and engine. **Never assume a metric name exists identically on every cluster**; check the active exporter/version.
 
-### 10.3. Báo động quan trọng
+### 10.3. Critical Alerts
 
-Ví dụ các sự kiện cần cảnh báo:
+Examples of events to alert on:
 
 ~~~text
 CRITICAL:
-  Policy engine unavailable và configured fail-open
-  Namespace production bị đổi enforce=restricted → privileged
-  ClusterRoleBinding mới cho policy exception editors quá rộng
+  Policy engine unavailable while configured fail-open
+  Production namespace changed enforce=restricted → privileged
+  Overly broad ClusterRoleBinding created for policy exception editors
 
 HIGH:
-  Exception quá hạn nhưng vẫn match workload
-  Policy pack drift so với Git sau hơn một chu kỳ reconcile
-  Tỷ lệ admission deny tăng đột biến sau policy rollout
+  Expired exception still matching workloads
+  Policy pack drifted from Git for over one reconcile cycle
+  Sudden spike in admission denials after policy rollout
 
 WARNING:
-  Ngoại lệ sắp hết hạn trong 7 ngày
-  Có manifest mới cảnh báo restricted tại staging
-  Workload tự tăng các flags host access/capabilities
+  Exception expiring within 7 days
+  New manifest triggering restricted warnings in staging
+  Workload raising host-access flags or capabilities
 ~~~
 
-Severity và ngưỡng phải được tổ chức hiệu chỉnh. **Một lượng cảnh báo lớn không tự bảo đảm policy nghiêm ngặt**; cần kiểm tra signal-to-noise và false negatives.
+Tune severities and thresholds for your organization. **High alert volume alone does not mean strong enforcement**; check signal-to-noise and false negatives.
 
-### 10.4. Audit log ghi gì và không nên ghi gì?
+### 10.4. What Audit Logs Should and Should Not Capture
 
-Metadata hữu ích:
+Useful metadata:
 
 ~~~text
 timestamp
@@ -1057,67 +1057,67 @@ authenticated user / groups / ServiceAccount
 verb, API group, resource, name
 policy ID, policy version
 decision (allowed / warning / audit / denied)
-exception ID nếu áp dụng
-GitOps revision và rollout wave
+exception ID if applied
+GitOps revision and rollout wave
 ~~~
 
-Tránh lưu plaintext Secret values, full request bodies chứa credentials, private keys, tokens hoặc payload người dùng khi không cần. Kubernetes audit levels như `RequestResponse` có thể ghi dữ liệu nhạy cảm nếu cấu hình quá rộng. Security telemetry phải có **least privilege, retention và redaction**.
+Avoid storing plaintext Secret values, full request bodies containing credentials, private keys, tokens, or user payloads unless required. Kubernetes audit levels like `RequestResponse` can record secrets if overly broad. Security telemetry requires **least privilege, retention caps, and redaction**.
 
-### 10.5. Admission webhook lỗi: fail-open hay fail-closed?
+### 10.5. Admission Webhook Errors: Fail-Open or Fail-Closed?
 
-Một validating webhook có thể có `failurePolicy` quyết định hành vi khi webhook **không thể được gọi hoặc trả lỗi thuộc nhóm failure**. Hai lựa chọn thường gặp:
+A validating webhook defines `failurePolicy` to govern behavior when the webhook **cannot be reached or returns a failure-class error**. Common options:
 
-- `Fail`: request phù hợp có thể bị từ chối khi webhook không đánh giá được, ưu tiên không để lọt vi phạm nhưng ảnh hưởng availability.
-- `Ignore`: một số failure được bỏ qua, giảm nguy cơ outage do webhook nhưng có thể mất enforcement tạm thời.
+- `Fail`: matching requests can be rejected when the webhook cannot evaluate them, prioritizing zero bypassed violations at the cost of availability impact.
+- `Ignore`: certain failures are ignored, reducing outage risk from webhook downtime at the cost of temporary enforcement gaps.
 
-**Đây không phải chế độ warn/audit/enforce của PSA**. Chúng thuộc các cơ chế/cấu hình khác nhau. Đánh giá theo criticality, availability của webhook, timeout, HA, phạm vi match và cơ chế phát hiện bypass. Không chuyển toàn bộ webhook production sang `Ignore` chỉ để làm deploy xanh.
+**These are not PSA's `warn`/`audit`/`enforce` modes.** They belong to different mechanisms/configurations. Choose based on criticality, webhook HA, timeouts, match scope, and bypass detection. Never switch all production webhooks to `Ignore` just to turn deploys green.
 
-### 10.6. Khi policy engine chết, phải biết còn gì đang chặn
+### 10.6. Know What Still Blocks When a Policy Engine Dies
 
-Ví dụ:
+Example:
 
 ~~~text
-PSA restricted vẫn chạy ở API server
-Kyverno image provenance policy webhook mất kết nối
+PSA restricted still running inside API server
+Kyverno image provenance webhook loses connectivity
 
-→ PSA có thể vẫn chặn privileged Pods,
-  nhưng image provenance checks có thể không còn hiệu lực
-  tùy failurePolicy và engine health.
+→ PSA can still block privileged Pods,
+  but image provenance checks may stop enforcing
+  depending on failurePolicy and engine health.
 ~~~
 
-**Đừng đánh đồng “có PSA” với “mọi admission security controls còn hoạt động”**. Kiểm tra từng policy type và cơ chế enforcement thực.
+**Never equate "PSA is enabled" with "all admission security controls are active."** Inspect each policy type and enforcement layer separately.
 
-## 11. Lab an toàn: ghim phiên bản PSS và chuyển từ cảnh báo sang từ chối
+## 11. Safe Lab: Pinning PSS Versions and Moving from Warn to Enforce
 
-### 11.1. Mục tiêu lab
+### 11.1. Lab Objectives
 
-Bạn sẽ thực hiện **trên namespace lab thuộc quyền sở hữu**:
+Execute **inside an owned lab namespace**:
 
-1. Xác nhận Kubernetes version, quyền tạo/đọc namespace và PSA đã được bật.
-2. Chọn một **PSS version đã được API server hỗ trợ** và ghim vào nhãn namespace thử.
-3. Dùng `enforce=baseline`, `warn/audit=restricted` để nhận biết vi phạm mà **không tạo Pod vi phạm**.
-4. Dùng `kubectl apply --dry-run=server` kiểm tra hai manifest: một Pod đạt restricted và một Pod không đạt restricted.
-5. Nâng `enforce=restricted` cho namespace lab, chạy lại test âm tính và quan sát admission deny.
-6. Ghi lại evidence gồm namespace labels, policy version, command, status/reason và kết quả dự kiến.
-7. Dọn đúng tài nguyên tự tạo; không chạm tới namespace ứng dụng thật.
+1. Verify Kubernetes version, namespace create/read permissions, and active PSA.
+2. Pick a **PSS version supported by the API server** and pin it on the test namespace labels.
+3. Use `enforce=baseline` and `warn/audit=restricted` to spot violations **without creating violating Pods**.
+4. Use `kubectl apply --dry-run=server` on two manifests: one compliant Pod and one non-compliant Pod.
+5. Raise `enforce=restricted` on the lab namespace, re-run the negative test, and observe admission denial.
+6. Record evidence: namespace labels, policy version, commands, status/reason, and expected vs. observed outcomes.
+7. Clean up only self-created resources; never touch real application namespaces.
 
-**Tất cả manifest cố ý vi phạm đều chỉ được server-side dry-run.** Không triển khai privileged Pod, hostPath Pod, hostNetwork Pod hoặc bất kỳ container có quyền host đặc biệt để “chứng minh” policy.
+**All intentionally violating manifests run via server-side dry-run only.** Never deploy real privileged Pods, `hostPath` Pods, `hostNetwork` Pods, or host-privileged containers just to "prove" policy.
 
-### 11.2. Điều kiện và cảnh báo
+### 11.2. Prerequisites and Warnings
 
-- Cluster sandbox/staging được tổ chức cho phép; không sử dụng production.
-- Có quyền tạo namespace riêng hoặc namespace lab được cấp, và quyền cập nhật nhãn Pod Security của **chính namespace đó**.
-- PSA đã được bật và không có cấu hình exemptions làm mất hiệu lực với danh tính/namespace lab.
-- Kubernetes version hỗ trợ PSS version dự định pin; ví dụ bên dưới dùng `v1.30` **chỉ nếu cluster phù hợp**. Cluster cũ hơn phải dùng bản được hỗ trợ và kiểm tra policy semantics.
-- Có quyền tạo/check Pod trong lab, không cần quyền sửa kube-apiserver admission configuration.
-- Admission policies khác của tổ chức có thể từ chối manifest vì lý do khác PSS; cần đọc message, không quy mọi failure về PSA.
-- Không thay labels ở namespace không thuộc quyền sở hữu hoặc namespace có workloads người khác.
+- An organization-approved sandbox/staging cluster; never production.
+- Rights to create your own namespace or an assigned lab namespace, plus permission to label **that specific namespace**.
+- PSA enabled with no exemptions nullifying checks for your user or lab namespace.
+- Kubernetes version supports the PSS version you plan to pin; examples below use `v1.30` **only if compatible with your cluster**. Older clusters must use a supported version and verify policy semantics.
+- Rights to create/dry-run Pods in the lab; no `kube-apiserver` admission config access required.
+- Other org admission policies may reject manifests for non-PSS reasons; read exact messages rather than blaming PSA for everything.
+- Never alter labels on unowned namespaces or namespaces running others' workloads.
 
-**Lab này không chạy Kubernetes cluster thật trong phạm vi soạn tài liệu.** Đây là các bước được người học thực hiện sau khi có phê duyệt môi trường.
+**This lab does not run against a live cluster during authoring.** Learners run these steps only after environment approval.
 
-### 11.3. Kiểm tra trước khi thay namespace
+### 11.3. Pre-Change Namespace Checks
 
-Các lệnh chỉ đọc:
+Read-only commands:
 
 ~~~bash
 kubectl config current-context
@@ -1129,24 +1129,24 @@ kubectl auth can-i update namespaces
 kubectl auth can-i create pods -n pss-policy-lab
 ~~~
 
-`kubectl version` cho biết client/server khi kết nối được, nhưng không tự chứng minh toàn bộ cơ chế policy đã bật. `get namespaces --show-labels` có thể hiển thị metadata namespace; chỉ dùng khi được phép và không công bố tên/môi trường nội bộ.
+`kubectl version` shows client/server versions when connected, without proving every policy mechanism is active. `get namespaces --show-labels` exposes namespace metadata; run only where allowed and keep internal names/environments private.
 
-Nếu không có quyền tạo/label namespace, **dừng lab thay đổi**. Có thể thực hiện phần phân tích YAML và nhờ platform owner cung cấp kết quả trên sandbox. Không cần xin cluster-admin.
+If you lack namespace creation/labeling permissions, **stop before making cluster changes**. Complete the YAML analysis steps and ask a platform owner to share sandbox outputs rather than requesting `cluster-admin`.
 
-### 11.4. Tạo namespace thực hành
+### 11.4. Create the Lab Namespace
 
-Chỉ khi namespace chưa tồn tại, quyền tạo đã có và tên này thuộc sở hữu riêng của bạn:
+Only if the namespace does not already exist, you hold create rights, and the name is dedicated to you:
 
 ~~~bash
 kubectl create namespace pss-policy-lab
 kubectl get namespace pss-policy-lab --show-labels
 ~~~
 
-Đừng tạo lại nếu tên đã tồn tại do người khác quản lý. Phải kiểm tra namespace rỗng hoặc được cấp chỉ dành cho bài; nếu không, chọn tên riêng và thay đồng bộ trong lệnh/manifests.
+Do not overwrite an existing namespace owned by someone else. Verify the namespace is empty or dedicated solely to this lab; otherwise pick a unique name and update all commands/manifests accordingly.
 
-### 11.5. Bắt đầu `baseline enforce`, `restricted warn/audit`
+### 11.5. Start with baseline enforce, restricted warn/audit
 
-Ví dụ sau **giả định cluster hỗ trợ PSS v1.30**; trong môi trường khác hãy thay tất cả `v1.30` bằng version đã được phê duyệt, và kiểm tra compatibility:
+The following **assumes the cluster supports PSS `v1.30`**; elsewhere substitute an approved version and verify compatibility:
 
 ~~~bash
 kubectl label namespace pss-policy-lab \
@@ -1162,11 +1162,11 @@ kubectl get namespace pss-policy-lab --show-labels
 kubectl get namespace pss-policy-lab -o yaml
 ~~~
 
-**Scope:** các labels ở trên áp cho **namespace `pss-policy-lab`**, không phải một Pod. Với Pod vi phạm restricted nhưng vẫn thỏa baseline, request có thể được chấp nhận theo enforce và kèm warning; audit có thể ghi violation khi audit pipeline phù hợp.
+**Scope:** these labels apply to **namespace `pss-policy-lab`**, not a single Pod. Pods failing `restricted` yet passing `baseline` can be admitted under `enforce` with warnings; audit logs violations when an audit pipeline is configured.
 
-### 11.6. Manifest Pod đạt restricted
+### 11.6. Restricted-Compliant Pod Manifest
 
-Lưu thành `pod-compliant.yaml`:
+Save as `pod-compliant.yaml`:
 
 ~~~yaml
 apiVersion: v1
@@ -1203,19 +1203,19 @@ spec:
           drop: ["ALL"]
 ~~~
 
-Phân tích:
+Breakdown:
 
-- Chạy `runAsNonRoot` và UID/GID không phải root.
-- Seccomp `RuntimeDefault` được khai báo ở Pod.
-- Container không được privilege escalation, bỏ toàn bộ Linux capabilities theo yêu cầu restricted liên quan.
-- Không dùng host namespaces, hostPath, privileged container hoặc mount credentials mặc định.
-- CPU/memory requests/limits nhỏ, không có Service/Ingress/public port.
+- Runs with `runAsNonRoot` and non-root UID/GID.
+- Declares `RuntimeDefault` seccomp at Pod level.
+- Disallows privilege escalation and drops all Linux capabilities per `restricted` requirements.
+- Uses no host namespaces, `hostPath`, privileged mode, or default token automounting.
+- Small CPU/memory requests/limits with no Service/Ingress/public ports.
 
-**Đây là mẫu phù hợp với các yêu cầu PSS restricted liên quan được mô tả**, nhưng admission khác vẫn có thể yêu cầu image signature, registry allowlist, label, scan status hoặc các trường bổ sung. Không bảo đảm pass mọi cluster.
+**This sample satisfies the `restricted` PSS checks described**, though other admission engines may still require image signatures, registry allowlists, labels, scan status, or extra fields. Passing every cluster is not guaranteed.
 
-### 11.7. Manifest Pod cố tình không đạt restricted, nhưng không chạy thật
+### 11.7. Intentionally Non-Compliant Manifest (Dry-Run Only)
 
-Lưu thành `pod-noncompliant.yaml`:
+Save as `pod-noncompliant.yaml`:
 
 ~~~yaml
 apiVersion: v1
@@ -1245,37 +1245,37 @@ spec:
           drop: ["ALL"]
 ~~~
 
-Manifest này **cố ý thiếu** `runAsNonRoot` và `seccompProfile`, đồng thời bật `allowPrivilegeEscalation: true`. Nó không đáp ứng một số kiểm soát restricted; điều đó **không đồng nghĩa nó là Pod exploit**. Mục tiêu chỉ là tạo điều kiện test admission mà **không lưu object hay chạy container**.
+This manifest **intentionally omits** `runAsNonRoot` and `seccompProfile`, while setting `allowPrivilegeEscalation: true`. It fails several `restricted` checks—which **does not make it an exploit Pod**. Its sole purpose is triggering admission checks **without persisting objects or running containers**.
 
-**Chỉ chạy với `--dry-run=server`. Không `kubectl apply` thông thường manifest này ngay cả khi namespace đang `enforce=baseline`.**
+**Run with `--dry-run=server` only. Do not run regular `kubectl apply` on this manifest even while the namespace is `enforce=baseline`.**
 
-### 11.8. Kiểm thử với baseline enforce
+### 11.8. Test Under baseline enforce
 
 ~~~bash
 kubectl config current-context
 kubectl get namespace pss-policy-lab --show-labels
 
-# Pod compliant, chỉ hỏi admission, không tạo resource:
+# Compliant Pod, queries admission only without creating resource:
 kubectl apply --dry-run=server -f pod-compliant.yaml
 
-# Pod cố tình không restricted, vẫn chỉ dry-run:
+# Intentionally non-restricted Pod, dry-run only:
 kubectl apply --dry-run=server -f pod-noncompliant.yaml
 
-# Xác minh không có Pod nào được tạo bởi dry-run:
+# Confirm no Pods were created by dry-run:
 kubectl -n pss-policy-lab get pods
 ~~~
 
-Kết quả có thể:
+Expected outcomes:
 
-- `compliant-sample` được đánh giá hợp lệ.
-- `noncompliant-dryrun-only` qua `baseline` nhưng có **warnings** về `restricted`, nếu PSA warn được cấu hình và không bị admission policy khác chặn.
-- `kubectl get pods` không có những Pod thử trên, vì server-side dry-run không persist object.
+- `compliant-sample` evaluates cleanly.
+- `noncompliant-dryrun-only` passes `baseline` with **warnings** for `restricted`, assuming PSA warn is active and no other policy blocks it.
+- `kubectl get pods` shows none of these test Pods because server-side dry-run persists nothing.
 
-**Không khẳng định message cụ thể tuyệt đối**: version PSS, client, API server và các admission webhooks khác có thể ảnh hưởng warning/deny. Nếu có lỗi `Forbidden` do RBAC hoặc engine policy khác, ghi đúng nguyên nhân.
+**Do not expect verbatim identical output strings**: PSS version, client, API server, and other webhooks alter warning/denial wording. If a `Forbidden` stems from RBAC or another engine, record the actual cause.
 
-### 11.9. Nâng riêng namespace lab lên restricted enforce
+### 11.9. Raise Only the Lab Namespace to restricted enforce
 
-Sau khi xác nhận đúng namespace và chỉ có tài nguyên lab:
+After confirming you are targeting your lab namespace with only lab resources:
 
 ~~~bash
 kubectl label namespace pss-policy-lab \
@@ -1287,40 +1287,40 @@ kubectl get namespace pss-policy-lab --show-labels
 # Positive test:
 kubectl apply --dry-run=server -f pod-compliant.yaml
 
-# Negative test: kỳ vọng PSA từ chối do restricted:
+# Negative test: expect PSA rejection under restricted:
 kubectl apply --dry-run=server -f pod-noncompliant.yaml
 ~~~
 
-Với PSA restricted được bật đúng và manifest vi phạm, request thứ hai **được kỳ vọng bị từ chối**, thường báo rằng Pod vi phạm PodSecurity standard. **Exit code khác 0 ở negative test là kết quả mong đợi** nếu reason đúng; không “sửa cho xanh” bằng cách tắt enforce.
+When PSA `restricted` is properly enabled, the second request **is expected to fail**, typically reporting a PodSecurity violation. **A non-zero exit code on the negative test is success** when the denial reason matches—never "make it green" by disabling `enforce`.
 
-Nếu Pod vi phạm vẫn được admit trong dry-run:
+If the violating Pod is still admitted on dry-run:
 
-1. Kiểm tra namespace của request có đúng `pss-policy-lab` không.
-2. Kiểm tra namespace labels và pinned version.
-3. Kiểm tra PSA admission có bật/exemptions tương ứng không.
-4. Kiểm tra manifest thực gửi lên API và lỗi có bị bỏ qua bởi tool wrapper không.
-5. Nhờ platform owner kiểm tra cấu hình nếu có khác biệt.
+1. Confirm the request targeted `pss-policy-lab`.
+2. Check namespace labels and pinned version.
+3. Verify PSA is enabled and no exemption applies.
+4. Check the exact manifest sent and ensure no wrapper swallowed errors.
+5. Ask the platform owner to inspect cluster admission configuration.
 
-**Đây là tín hiệu cần điều tra policy enforcement, không phải lý do thử chạy Pod nguy hiểm thật.**
+**This signals an enforcement gap to investigate, not a reason to deploy a real dangerous Pod.**
 
-### 11.10. Ghi bảng kết quả và phiên bản
+### 11.10. Record Results and Versions
 
-| Trường | Giá trị cần ghi |
+| Field | Value to Record |
 | --- | --- |
-| Cluster/context | Sandbox context đã được phê duyệt |
-| Kubernetes server version | Kết quả `kubectl version` |
-| PSS pinned version | Version thực trên namespace, ví dụ `v1.30` |
-| Test 1 | Compliant Pod dry-run pass/fail và reason |
-| Test 2 | Noncompliant Pod ở baseline enforce + restricted warn |
-| Test 3 | Noncompliant Pod ở restricted enforce |
-| Admission alternatives | Có webhooks/constraints khác ảnh hưởng không |
-| Evidence | Command, timestamp, redacted output, owner |
+| Cluster/context | Approved sandbox context |
+| Kubernetes server version | Output of `kubectl version` |
+| PSS pinned version | Actual namespace version, e.g., `v1.30` |
+| Test 1 | Compliant Pod dry-run pass/fail and reason |
+| Test 2 | Non-compliant Pod under `baseline` enforce + `restricted` warn |
+| Test 3 | Non-compliant Pod under `restricted` enforce |
+| Alternative admission | Whether other webhooks/constraints affected outcomes |
+| Evidence | Commands, timestamps, redacted outputs, owner |
 
-Ghi kết quả cụ thể thay vì chỉ chép “PASS”. Negative test chỉ pass khi failure **đến từ chính control cần kiểm tra** hoặc lý do được phân tích rõ.
+Record concrete observations rather than simply writing "PASS." A negative test passes only when rejection **comes from the target control** or the exact reason is verified.
 
-### 11.11. Dọn lab
+### 11.11. Clean Up the Lab
 
-Nếu chỉ dùng dry-run, không có Pod nào do lab tạo. Xác minh:
+Using dry-run only creates no Pods. Verify:
 
 ~~~bash
 kubectl config current-context
@@ -1328,33 +1328,33 @@ kubectl -n pss-policy-lab get pods
 kubectl get namespace pss-policy-lab --show-labels
 ~~~
 
-Nếu **chính bạn tạo** namespace chỉ cho lab, được phép xóa và đã xác minh không có resources ngoài phạm vi:
+If **you created** the namespace solely for this lab, are authorized to delete it, and verified no out-of-scope resources exist:
 
 ~~~bash
 kubectl delete namespace pss-policy-lab
 ~~~
 
-**Lệnh xóa namespace có thể xóa mọi resource bên trong và gây mất dữ liệu.** Không chạy nếu namespace thuộc người khác, có PVC/Secret/workload thật hoặc không có approval. Nếu một namespace riêng đã được platform cấp để tái sử dụng, để platform owner quản lý labels/cleanup thay vì xóa.
+**Deleting a namespace destroys every resource inside it and can cause data loss.** Never run this on shared namespaces, namespaces holding real PVCs/Secrets/workloads, or without approval. If the platform provisioned a reusable namespace for you, let the platform owner manage cleanup/labels instead of deleting it.
 
-### 11.12. Nếu không có quyền namespace update: bài đọc hiểu thay thế
+### 11.12. If You Lack Namespace Update Rights: Desk Exercise Alternative
 
-Trên giấy, phân tích bảng:
+Analyze this matrix on paper:
 
-| Namespace labels | Pod compliant | Pod không restricted nhưng đạt baseline |
+| Namespace Labels | Compliant Pod | Baseline-Compliant Pod Failing Restricted |
 | --- | --- | --- |
-| `enforce=baseline, warn=restricted` | Thường được admit | Có thể admit + warning restricted |
-| `enforce=restricted, warn=restricted` | Thường được admit | Bị deny khi vi phạm restricted |
-| `enforce=privileged, audit=restricted` | Thường được admit | Không bị PSA enforce chặn; violation có thể audit |
+| `enforce=baseline, warn=restricted` | Usually admitted | Can be admitted + `restricted` warnings |
+| `enforce=restricted, warn=restricted` | Usually admitted | Denied on `restricted` violations |
+| `enforce=privileged, audit=restricted` | Usually admitted | Not blocked by PSA `enforce`; violation may be audited |
 
-Giả định PSA được bật, không có exemption, không có admission policy khác và version phù hợp. **Bài toán lý thuyết không thay bằng chứng đã test trên cluster thực**.
+Assumes PSA is active, no exemptions apply, no extra admission policies interfere, and versions match. **Paper analysis does not replace real test evidence on a live cluster.**
 
-## 12. Lab tư duy: kiểm chứng ngoại lệ đúng scope và hết hạn
+## 12. Thought Lab: Verifying Scoped, Expiring Exceptions
 
-**Không triển khai một exception CRD giả** vì schema thực phụ thuộc engine. Lab này là bộ kiểm thử tư duy mà người học có thể đưa vào CI khi sử dụng engine đã được phê duyệt.
+**Do not deploy an invented exception CRD**, since real schemas depend on the engine. This lab provides thought-experiment CI boundary tests to adopt once your team selects an approved engine.
 
-### 12.1. Đề bài
+### 12.1. Scenario
 
-Giả sử policy `WS-POD-002` yêu cầu `seccompProfile: RuntimeDefault`. Một vendor agent chưa nâng image, được phê duyệt ngoại lệ:
+Suppose policy `WS-POD-002` requires `seccompProfile: RuntimeDefault`. A vendor agent awaiting an image upgrade gets an approved exception:
 
 ~~~text
 Exception ID: EX-2026-042
@@ -1363,152 +1363,152 @@ Scope:
   namespace: telemetry-system
   workload: Deployment/legacy-agent
   serviceAccount: telemetry-system/legacy-agent
-  imageDigest: digest được phê duyệt
+  imageDigest: approved digest
 Control:
-  chỉ require-seccomp
+  require-seccomp only
 Validity:
-  01/11/2026 00:00 UTC → 01/12/2026 00:00 UTC
+  2026-11-01 00:00 UTC → 2026-12-01 00:00 UTC
 Approvers:
   platform-security + platform-operations
 ~~~
 
-### 12.2. Ma trận kiểm thử
+### 12.2. Test Matrix
 
-| Request | Kỳ vọng |
+| Request | Expected Result |
 | --- | --- |
-| Legacy agent đúng image/SA/namespace, trong hạn, thiếu seccomp | Được miễn **duy nhất** kiểm tra seccomp nếu engine thực thi đúng |
-| Legacy agent đồng thời `privileged: true` | Vẫn bị từ chối bởi rule cấm privileged |
-| Pod `another-app` cùng namespace, thiếu seccomp | Bị từ chối |
-| Pod có cùng tên ở namespace khác, thiếu seccomp | Bị từ chối |
-| Pod copy annotation exception nhưng sai ServiceAccount | Bị từ chối |
-| Legacy agent đổi image digest không được duyệt | Ngoại lệ không khớp, bị từ chối |
-| Request vào ngày hết hạn hoặc sau hạn theo quy ước | Bị từ chối, ngoại lệ không còn Active |
-| Ngoại lệ bị revoke trước hạn | Bị từ chối sau khi controller xác nhận gỡ |
-| Engine không reachable | Theo failurePolicy được phê duyệt, có alert tương ứng |
+| Legacy agent matching image/SA/namespace, unexpired, missing seccomp | Exempted **only** from seccomp check if engine enforces correctly |
+| Same legacy agent also requesting `privileged: true` | Still rejected by privileged ban |
+| Pod `another-app` in same namespace, missing seccomp | Rejected |
+| Pod with same name in a different namespace, missing seccomp | Rejected |
+| Pod copying exception annotation with a different `ServiceAccount` | Rejected |
+| Legacy agent switching to an unapproved image digest | Exception fails to match; rejected |
+| Request at or past expiration per TTL rule | Rejected; exception no longer Active |
+| Exception revoked early | Rejected once controller confirms removal |
+| Engine unreachable | Handled per approved `failurePolicy` with alerts |
 
-### 12.3. Những lỗi test dễ mắc
+### 12.3. Common Testing Mistakes
 
-- Chỉ test “đúng Pod được admit”, không thử Pod khác.
-- Không kiểm tra rằng control **khác** vẫn được enforce.
-- Dùng namespace label do app tự đặt làm căn cứ duy nhất.
-- Test trong CI nhưng bỏ qua actual engine/controller behavior.
-- Không test expiry sau thời điểm timeout, chỉ test trước hạn.
-- Không test khi có một RoleBinding/deployment permission khác có thể impersonate workload.
-- Không kiểm tra GitOps thực đã gỡ exception sau revoke.
+- Testing only "target Pod is admitted" without testing unrelated Pods.
+- Skipping checks verifying **other** controls still enforce.
+- Treating app-editable namespace labels as sole match criteria.
+- Testing in CI while ignoring actual engine/controller behavior.
+- Never testing after the expiration timestamp, only before it.
+- Ignoring whether another RoleBinding/deployment identity can impersonate the workload.
+- Skipping live verification that GitOps actually removed a revoked exception.
 
-### 12.4. Nếu exception không có TTL enforcement thực
+### 12.4. If Exceptions Lack True TTL Enforcement
 
-Kết quả phải ghi **“chưa đạt yêu cầu quản trị ngoại lệ”**, dù YAML có `expiresAt`. Kế hoạch khắc phục:
+Mark the status **"fails exception governance requirements,"** even if the YAML contains `expiresAt`. Remediation steps:
 
-1. Xác định controller/CI/reconciler nào chịu trách nhiệm expiry.
-2. Thiết kế cách fail-safe khi control không thể biết thời gian.
-3. Test expiry bằng thời gian giả lập trong test harness, không thay clock cluster.
-4. Kiểm tra quyền sửa exception resources và scope matching.
-5. Chứng minh sau expiry, negative test thực **bị deny**.
+1. Identify which controller, CI check, or reconciler enforces expiration.
+2. Design fail-safe behavior if time cannot be verified.
+3. Test expiration using simulated clocks in a test harness—never alter cluster clocks.
+4. Audit edit rights on exception objects and scope matching.
+5. Prove negative tests **actually get denied** post-expiration.
 
-Không tự chỉnh đồng hồ hệ thống hay dừng admission webhook trên cluster dùng chung để test TTL.
+Never alter system clocks or stop admission webhooks on shared clusters to test TTLs.
 
-## 13. Chọn nơi triển khai ngoại lệ theo engine mà không mở quyền quá rộng
+## 13. Choosing Where Exceptions Live Without Over-Permissive Scope
 
-### 13.1. Pod Security Admission: thuận tiện cho baseline nhưng scope ngoại lệ thô
+### 13.1. Pod Security Admission: Convenient Baseline, Coarse Exception Scope
 
-Với PSA, quản trị viên có thể:
+With PSA, administrators can:
 
-- Đặt mức `enforce/warn/audit` của từng namespace.
-- Pin PSS version qua namespace labels.
-- Cấu hình admission exemptions ở control plane theo các thuộc tính được hỗ trợ như username, namespace, runtimeClass.
+- Set per-namespace `enforce/warn/audit` levels.
+- Pin PSS versions via namespace labels.
+- Configure control-plane admission exemptions by supported fields (`usernames`, `namespaces`, `runtimeClasses`).
 
-PSA **không có trường Pod annotation chuẩn** cho phép miễn một rule restricted duy nhất trong một Deployment theo thời hạn. Nếu cần chính xác “workload X được thiếu seccomp tới ngày Y”, một giải pháp PSA-only thường không diễn đạt hết yêu cầu. Có thể cần:
+PSA **has no standard Pod annotation** granting a temporary single-rule exemption for one Deployment. If you strictly need "workload X may omit seccomp until date Y," PSA alone usually cannot express it cleanly. Options:
 
-1. **Sửa workload** để đáp ứng PSS và không cần ngoại lệ — phương án ưu tiên.
-2. **Tách namespace riêng** với PSS mức khác nếu có approval, kiểm soát tenancy và nhận thức được phạm vi ngoại lệ rộng hơn.
-3. **Dùng admission engine/policy bổ sung** có scoping và governance đúng, hiểu rằng engine bổ sung **không tự vô hiệu hóa PSA enforce restricted**. Nếu PSA vẫn deny, một engine khác “allow” không thể override được deny này.
-4. Thay đổi PSA control-plane exemptions **chỉ bởi platform owner**, khi blast radius và khả năng audit cho phép.
+1. **Fix the workload** to satisfy PSS without an exception—always first choice.
+2. **Isolate into a dedicated namespace** with a looser PSS level if approved, enforcing strict tenancy controls and acknowledging the wider namespace boundary.
+3. **Use a complementary admission policy engine** with finer scoping and governance, understanding it **cannot override PSA `enforce=restricted`**. If PSA denies a Pod, another engine returning "allow" does not override PSA's denial.
+4. Modify PSA control-plane exemptions **only via platform owners** when blast radius and auditing justify it.
 
-Điểm cuối rất quan trọng: **một ngoại lệ được thêm vào Kyverno/Gatekeeper không giúp Pod vượt qua PSA restricted nếu PSA vẫn từ chối cùng Pod**. Phải thiết kế các lớp admission đồng bộ, không coi exception engine này là quyền vượt mọi engine khác.
+That third point is critical: **adding an exception in Kyverno/Gatekeeper will not let a Pod bypass PSA `restricted` if PSA rejects the same Pod**. Design admission layers cohesively rather than expecting one engine's exception to overrule another engine.
 
-### 13.2. ValidatingAdmissionPolicy và binding
+### 13.2. ValidatingAdmissionPolicy and Bindings
 
-Trong các Kubernetes version hỗ trợ, `ValidatingAdmissionPolicy` dùng CEL để diễn đạt điều kiện validation trên Kubernetes objects; một `ValidatingAdmissionPolicyBinding` nối policy với phạm vi/đối tượng và cấu hình cách áp dụng. Một số hành vi hỗ trợ các action như `Deny`, `Warn`, `Audit` theo API version.
+On supported Kubernetes versions, `ValidatingAdmissionPolicy` expresses validation rules in CEL on Kubernetes objects, while `ValidatingAdmissionPolicyBinding` binds policies to target scopes and actions such as `Deny`, `Warn`, and `Audit` per API version.
 
-Ví dụ **minh họa ý tưởng, không phải tài nguyên đủ để apply**:
+Conceptual **illustration only—not a deployable manifest**:
 
 ~~~text
 Policy:
-  Rule: yêu cầu Pod có annotation owner được chấp nhận
+  Rule: require Pods to carry an approved owner annotation
 
-Binding cho staging:
+Binding for staging:
   validationActions = [Warn, Audit]
 
-Binding cho production canary:
+Binding for production canary:
   validationActions = [Deny, Audit]
 
 Exception:
-  cần logic/scoping có chứng cứ và controller quản lý
-  không phải thêm skip=true do app owner tự đặt
+  requires evidence-backed scoping logic and controller governance,
+  never developer-editable skip=true annotations
 ~~~
 
-**Không nhầm các action của ValidatingAdmissionPolicy với nhãn PSA**: cùng từ Warn/Audit/Deny nhưng API/schema/scope/semantics thuộc các cơ chế khác nhau. Khả năng ngoại lệ qua CEL params, bindings hoặc match conditions cần được thiết kế theo phiên bản Kubernetes cụ thể.
+**Never confuse `ValidatingAdmissionPolicy` actions with PSA labels**: both use words like Warn/Audit/Deny, yet their APIs, schemas, scopes, and semantics are entirely separate. Exception logic using CEL parameters, bindings, or match conditions must align with your exact Kubernetes version.
 
-### 13.3. Kyverno: policy/exception phải theo version thực
+### 13.3. Kyverno: Match Policies and Exceptions to Your Live Version
 
-Kyverno là một policy engine cho Kubernetes có khả năng validate/mutate/generate theo phiên bản và cấu hình. Một số phiên bản cung cấp cơ chế exception riêng như `PolicyException` và các lựa chọn scope/match. Nhưng:
+Kyverno is a Kubernetes policy engine supporting validate/mutate/generate rules depending on version and configuration. Certain versions provide dedicated exception mechanisms such as `PolicyException` and scoping selectors. However:
 
-- CRD/schema/feature flags và tên trường thay đổi giữa versions.
-- Tác động của exception lên rules/phạm vi admission phải được test.
-- Quyền tạo/sửa exception là quyền nhạy cảm.
-- Không nên cho exception match toàn cluster khi chỉ cần một Pod/Deployment.
-- Không giả định field `expiresAt` tự được thực thi nếu controller không hỗ trợ hoặc không có automation.
+- CRDs, schemas, feature flags, and field names change across versions.
+- Exception effects across rules and admission scopes must be tested.
+- Rights to create/edit exceptions are sensitive.
+- Never let an exception match cluster-wide when only one Pod/Deployment needs it.
+- Never assume an `expiresAt` field is enforced unless the controller or automation actively implements it.
 
-**Không copy từ một blog YAML PolicyException của version khác vào production**. Pin engine version, đọc schema CRD tại cluster được phê duyệt và có tests đã review. Bài này cố ý **không cung cấp một exception CRD giả có thể vô tình bị apply**.
+**Never copy a blog `PolicyException` YAML from another version straight into production.** Pin the engine version, inspect live CRD schemas on an approved cluster, and run reviewed tests. This lesson intentionally **omits speculative CRD snippets that could be applied by mistake**.
 
-### 13.4. Gatekeeper/OPA: constraint scope và exception riêng
+### 13.4. Gatekeeper/OPA: Constraint Scope and Custom Exceptions
 
-Gatekeeper cho phép định nghĩa constraints/policy logic dựa trên OPA/Rego với CRDs/templates. Có thể kiểm soát namespace selectors, excluded namespaces hoặc logic exclusion tùy version/implementation.
+Gatekeeper defines OPA/Rego-based constraints and templates via CRDs. Depending on version/implementation, you can configure namespace selectors, excluded namespaces, or Rego exclusion logic.
 
-Nhưng:
+Keep in mind:
 
-- Không phải mọi “exclude namespace” là một exception có owner/TTL.
-- Nếu người triển khai có thể tự chỉnh labels dùng cho exclusion, scope có thể bị bypass.
-- Một constraint nới cho namespace có thể ảnh hưởng tất cả workloads của namespace.
-- Audit và admission có thể chạy theo lịch/bối cảnh khác nhau; cần kiểm chứng cả hai.
-- Rego/unit tests và version controller/CRD phải được pin/test như policy code.
+- Not every "exclude namespace" setting is an owned, time-boxed exception.
+- If deployers can freely edit labels used for exclusions, scope controls can be bypassed.
+- Relaxing a constraint for a namespace impacts all workloads in that namespace.
+- Audit and admission evaluation can run on different schedules/contexts; verify both.
+- Pin and test Rego logic, unit tests, and controller/CRD versions as policy code.
 
-**Bỏ một namespace khỏi webhook thông qua match/exclude quá rộng** có thể khiến các controls khác cùng engine không được áp. Phải xét ngoại lệ ở cấp rule/policy đúng thay vì vô hiệu hóa toàn bộ admission.
+**Excluding an entire namespace from a webhook via broad match/exclude settings** can silently disable unrelated controls sharing that engine. Scope exceptions at the exact rule/policy level instead of turning off whole-namespace validation.
 
-### 13.5. Policy engines chồng lắp: quy tắc “cho phép” không phủ quyết “từ chối”
+### 13.5. Overlapping Policy Engines: One "Allow" Cannot Veto a "Deny"
 
 ~~~text
-Pod legacy không đạt restricted
+Legacy Pod failing restricted
     │
     ├─ PSA enforce=restricted → DENY
     │
-    └─ Policy engine X có exception → ALLOW riêng rule X
+    └─ Policy engine X exception → ALLOW for rule X only
 
-Kết quả request vẫn bị DENY do PSA.
+Final request outcome remains DENY from PSA.
 ~~~
 
-Các validating admission mechanisms có thể cùng tham gia. Một rule không từ chối không cho quyền vượt qua rule khác đang từ chối. Nên có **bản đồ policy coverage** để biết control nào chạy ở PSA, CEL, webhook, runtime; giải quyết ngoại lệ tại đúng lớp hoặc thay workload.
+Multiple validating admission layers run in the chain. One rule opting not to reject cannot override another layer actively rejecting. Maintain a **policy coverage map** showing which controls live in PSA, CEL, webhooks, or runtime, and handle exceptions in the matching layer or remediate the workload.
 
-### 13.6. Đặt failure policy theo mức rủi ro và khả năng hồi phục
+### 13.6. Set Failure Policies by Risk and Resilience
 
-Khi policy engine là webhook:
+For webhook-based policy engines:
 
-| Yếu tố | Câu hỏi |
+| Factor | Question |
 | --- | --- |
-| **Criticality** | Control bắt buộc không được fail-open hay có thể tạm audit? |
-| **Availability** | Webhook có HA, request timeout, node placement và PDB phù hợp? |
-| **Scope** | Webhook có match đúng loại resource/namespace hay tất cả API calls? |
-| **FailurePolicy** | `Fail` hay `Ignore` trong trường hợp webhook gọi lỗi? |
-| **Audit** | Khi không đánh giá được, có cảnh báo thiếu enforcement không? |
-| **Rollback** | Có thể revert policy bundle mà không disable mọi webhook? |
-| **Bootstrap** | Webhook có tự chặn Pod/controller cần để nó hồi phục không? |
+| **Criticality** | Must the control fail-closed, or can it fall back to audit briefly? |
+| **Availability** | Does the webhook have HA, tuned timeouts, node placement, and PDBs? |
+| **Scope** | Does the webhook match only relevant resources/namespaces or all API traffic? |
+| **FailurePolicy** | Should unreachable errors trigger `Fail` or `Ignore`? |
+| **Audit** | Are operators alerted whenever evaluation gaps occur? |
+| **Rollback** | Can a bad policy bundle revert without deleting every webhook? |
+| **Bootstrap** | Could the webhook block its own controller/recovery Pods? |
 
-Đây là quyết định platform-level cần thay đổi có kiểm soát. Một webhook `Fail` match mọi resource mà không có HA có thể gây outage lớn; một webhook `Ignore` cho control bảo mật quan trọng có thể tạo bypass không được phát hiện.
+These are platform-level decisions requiring controlled change management. A `Fail` webhook matching all resources without HA can cause a wide outage; an `Ignore` webhook on a critical security control creates silent bypasses.
 
-### 13.7. Một ngoại lệ tốt ở tầng policy engine phải có kiểm chứng bên ngoài YAML
+### 13.7. Valid Engine-Layer Exceptions Require Verification Beyond YAML
 
-Đừng kết luận ngoại lệ hoạt động chỉ vì:
+Never assume an exception works simply because:
 
 ~~~text
 kubectl get policyexceptions
@@ -1516,101 +1516,101 @@ NAME           STATUS
 legacy-agent   Active
 ~~~
 
-Kết quả trên có thể đến từ CRD/engine cụ thể và chỉ nói object tồn tại. Cần chứng minh:
+That output comes from engine-specific CRDs and merely confirms the object exists. Still verify:
 
-- Pod đúng match ngoại lệ nhưng vẫn bị kiểm tra các controls khác.
-- Pod khác không match.
-- Source Git và live object không drift.
-- Expiry được thực thi.
-- Audit record ghi nhận exception ID khi Pod được admit.
-- Reconcile và policy engine health tốt.
+- The target Pod matches the exception yet remains checked by other rules.
+- Unrelated Pods do not match.
+- Git source matches live objects with zero drift.
+- Expiration actually triggers denial.
+- Audit logs record the exception ID when the Pod is admitted.
+- Reconcilers and the policy engine stay healthy.
 
-**Ngoại lệ có status Active nhưng hiệu lực quá rộng hoặc quá hạn vẫn là vi phạm bảo mật.**
+**An `Active` exception whose effective scope is overly broad or expired remains a security flaw.**
 
-## 14. Runbook xử lý sự cố policy và ngoại lệ
+## 14. Troubleshooting Runbook for Policies and Exceptions
 
-### 14.1. Sơ đồ phân loại sự cố
+### 14.1. Incident Triage Flow
 
 ~~~mermaid
 flowchart TD
-    A["Workload không tạo được Pod / policy không như kỳ vọng"] --> B{"API request bị từ chối?"}
-    B -->|Có| C{"Có chỉ ra PSA hoặc admission policy?"}
-    C -->|Có| D["Tìm policy ID/version, namespace labels, violation fields"]
-    C -->|Không| E["RBAC 403, quota, API validation, webhook failure, image/other"]
-    D --> F{"Workload có thể sửa manifest ngay?"}
-    F -->|Có| G["Remediate + dry-run + rollout"]
-    F -->|Không| H["Risk review + exception hẹp + owner/TTL/approval"]
-    B -->|Không| I{"Manifest vi phạm đáng lẽ phải bị deny?"}
-    I -->|Có| J["Kiểm tra enforce mode, policy scope, engine health, exemptions"]
-    I -->|Không| K["Quan sát warnings/audit + performance/SLO"]
+    A["Workload fails to spawn Pods / unexpected policy behavior"] --> B{"Was the API request rejected?"}
+    B -->|Yes| C{"Mentions PSA or admission policy?"}
+    C -->|Yes| D["Find policy ID/version, namespace labels, violated fields"]
+    C -->|No| E["RBAC 403, quota, API validation, webhook outage, image/other"]
+    D --> F{"Can workload manifest be fixed immediately?"}
+    F -->|Yes| G["Remediate + dry-run + rollout"]
+    F -->|No| H["Risk review + narrow exception + owner/TTL/approval"]
+    B -->|No| I{"Should the violating manifest have been denied?"}
+    I -->|Yes| J["Check enforce mode, policy scope, engine health, exemptions"]
+    I -->|No| K["Monitor warnings/audit + performance/SLOs"]
     H --> L["CI boundary tests + canary + live verification"]
     J --> L
     L --> M["GitOps reconcile + audit + remediation deadline"]
 ~~~
 
-### 14.2. Trường hợp A — Pod bị từ chối sau rollout
+### 14.2. Scenario A — Pods Rejected After Rollout
 
-Triệu chứng:
+Symptoms:
 
 ~~~text
-ReplicaSet/Job controller không tạo được Pod mới.
-Status/Events có thể chứa "violates PodSecurity" hoặc
-thông điệp từ validating webhook/policy engine.
+ReplicaSet/Job controller fails to create new Pods.
+Status/Events contain "violates PodSecurity" or
+messages from a validating webhook/policy engine.
 ~~~
 
-Lệnh kiểm tra trong phạm vi quyền:
+Authorized inspection commands:
 
 ~~~bash
 kubectl config current-context
-kubectl -n TEN_NAMESPACE get deploy,statefulset,daemonset,job,cronjob
-kubectl -n TEN_NAMESPACE get pods -o wide
-kubectl -n TEN_NAMESPACE get events --sort-by=.metadata.creationTimestamp
-kubectl -n TEN_NAMESPACE describe deployment TEN_DEPLOYMENT
+kubectl -n YOUR_NAMESPACE get deploy,statefulset,daemonset,job,cronjob
+kubectl -n YOUR_NAMESPACE get pods -o wide
+kubectl -n YOUR_NAMESPACE get events --sort-by=.metadata.creationTimestamp
+kubectl -n YOUR_NAMESPACE describe deployment YOUR_DEPLOYMENT
 
-# Namespace labels có thể cho thấy PSA enforce/warn/audit/version:
-kubectl get namespace TEN_NAMESPACE --show-labels
-kubectl get namespace TEN_NAMESPACE -o yaml
+# Namespace labels showing PSA enforce/warn/audit/version:
+kubectl get namespace YOUR_NAMESPACE --show-labels
+kubectl get namespace YOUR_NAMESPACE -o yaml
 ~~~
 
-Không phải Pod bị từ chối sẽ tồn tại để bạn `kubectl describe pod`: admission deny có thể xảy ra **trước khi object được persist**. Vì vậy cần xem ReplicaSet/Job events, controller logs khi được phép và output lệnh apply/CI.
+Rejected Pods may not exist for `kubectl describe pod`: admission denial happens **before object persistence**. Inspect ReplicaSet/Job events, authorized controller logs, and apply/CI outputs.
 
-Quy trình:
+Resolution steps:
 
-1. Ghi chính xác policy ID/condition/reason.
-2. Xác định source manifest và rendered Pod template, kể cả sidecars/init containers.
-3. So sánh policy version thực trên cluster với release Git.
-4. Sửa securityContext/image/template nếu khả thi.
-5. Test positive và negative bằng dry-run/policy CLI.
-6. Chỉ nếu không thể sửa, mở request ngoại lệ có owner/TTL và phê duyệt.
-7. Rollout lại có kiểm soát, kiểm tra Pods Ready và SLO.
+1. Record the exact policy ID, condition, and reason.
+2. Inspect source manifests and rendered Pod templates, including sidecars and init containers.
+3. Compare live cluster policy versions against Git releases.
+4. Remediate `securityContext`/image/template where feasible.
+5. Run positive and negative tests via dry-run/policy CLI.
+6. Only if immediate remediation is impossible, request an exception with owner, TTL, and approvals.
+7. Roll out cleanly and verify Ready Pods and SLOs.
 
-**Không hạ toàn namespace xuống privileged như bước debug mặc định.**
+**Never downgrade an entire namespace to `privileged` as a default debugging step.**
 
-### 14.3. Trường hợp B — YAML hợp lệ nhưng admission vẫn từ chối
+### 14.3. Scenario B — YAML Looks Valid Yet Admission Still Rejects
 
-Có thể do:
+Possible reasons:
 
-- Chính sách image signature/registry ngoài PSA.
-- Sidecar injector thêm container không đạt restricted.
-- Một init container không khai báo capabilities drop.
-- Pod Security rule thay đổi theo pinned PSS version.
-- RuntimeClass/OS-specific policy hoặc một rule khác trong engine.
-- ValidatingAdmissionPolicy/custom webhook áp dụng rules riêng.
-- Webhook timeout/failurePolicy=Fail, không phải manifest vi phạm.
-- RBAC, quota hoặc schema validation trước/sau admission.
+- Image signature/registry policy outside PSA.
+- Sidecar injector inserting a non-`restricted` container.
+- An init container omitting dropped capabilities.
+- Pod Security rules updated under the pinned PSS version.
+- `RuntimeClass` or OS-specific policies, or a separate engine rule.
+- `ValidatingAdmissionPolicy` or custom webhooks enforcing extra rules.
+- Webhook timeout or `failurePolicy: Fail`, unrelated to manifest content.
+- RBAC, quotas, or schema validation before/after admission.
 
-**Đọc message từ source thực**, không đoán chỉ vì Pod có `runAsNonRoot: true`. Restricted còn nhiều điều kiện khác như seccomp, capabilities, privilege escalation, host access.
+**Read the real error message** rather than assuming `runAsNonRoot: true` suffices. `Restricted` enforces seccomp, capabilities, privilege escalation, and host access too.
 
-### 14.4. Trường hợp C — Policy báo Audit nhưng không chặn Pod
+### 14.4. Scenario C — Policy Logs Audit Violations Without Blocking Pods
 
-Đây có thể là **đúng thiết kế** nếu policy đang ở warn/audit. Kiểm tra:
+This may be **working as designed** under `warn`/`audit`. Check:
 
 ~~~bash
-kubectl get namespace TEN_NAMESPACE -o yaml
-kubectl get namespace TEN_NAMESPACE --show-labels
+kubectl get namespace YOUR_NAMESPACE -o yaml
+kubectl get namespace YOUR_NAMESPACE --show-labels
 ~~~
 
-Với PSA:
+With PSA:
 
 ~~~text
 enforce=baseline
@@ -1618,136 +1618,136 @@ warn=restricted
 audit=restricted
 ~~~
 
-Pod đạt baseline nhưng không restricted **có thể được admit**. Nếu chương trình bảo mật yêu cầu chặn restricted, cần lên kế hoạch **chuyển enforce=restricted**, sau khi test và sửa workload, không chỉ tăng audit level.
+Pods passing `baseline` yet failing `restricted` **are allowed**. If security policy mandates blocking `restricted` violations, schedule moving **`enforce=restricted`** after testing and remediation rather than only raising audit levels.
 
-Nếu thiếu warning trong terminal, đừng kết luận audit không hoạt động; cảnh báo và audit annotations được phát qua các đường khác nhau, client/CI và audit pipeline có thể không hiển thị giống nhau.
+If terminals show no warnings, do not assume audit is broken; client warnings and audit annotations travel separate channels across clients, CI, and audit pipelines.
 
-### 14.5. Trường hợp D — Pod vi phạm vẫn được admit ngoài dự kiến
+### 14.5. Scenario D — Violating Pod Unexpectedly Admitted
 
-Đây là dấu hiệu có thể nghiêm trọng. Câu hỏi:
+Potentially serious. Check:
 
-1. Namespace đúng không, hay workload chạy ở namespace policy thấp hơn?
-2. PSA có enforce đúng level, version và không exemption quá rộng không?
-3. Engine có bị lỗi hoặc có `failurePolicy: Ignore` không?
-4. Policy đang ở warn/audit thay vì enforce không?
-5. Policy match có lọt ra namespace/label/owner khiến Pod không được kiểm tra không?
-6. Có GitOps drift/override trực tiếp không?
-7. Ngoại lệ đã hết hạn nhưng còn live, hay exception scope quá rộng?
-8. Có admission webhook khác mutate Pod trước khi validate, làm kết quả khác kỳ vọng?
+1. Was the Pod created in the intended namespace or a looser one?
+2. Does PSA enforce the right level and version without broad exemptions?
+3. Is a policy engine down or configured with `failurePolicy: Ignore`?
+4. Is the policy still in `warn`/`audit` mode rather than `enforce`?
+5. Did match selectors skip that namespace/label/owner?
+6. Is there GitOps drift or a manual override on cluster?
+7. Is an expired exception still live, or overly broad in scope?
+8. Did another mutating webhook alter the Pod before validation?
 
-Chạy negative test **qua server-side dry-run trong sandbox có policy tương đương**; không thử tạo Pod privileged thật trong production để chứng minh.
+Verify with **server-side dry-run in a policy-matched sandbox**—never spawn a real privileged Pod in production to prove a gap.
 
-### 14.6. Trường hợp E — Ngoại lệ quá hạn nhưng Pod mới vẫn qua
+### 14.6. Scenario E — Exception Expired Yet New Pods Still Pass
 
-Các bước:
-
-~~~text
-1. Đọc record exception: ID, expiresAt, status, owner.
-2. Xác định thời gian UTC hiện tại và timezone của hệ thống.
-3. Xem object exception live và controller reconcile health.
-4. Kiểm tra Git source và bản deploy có trùng không.
-5. Kiểm tra có exception khác phủ cùng policy/scope không.
-6. Chạy negative policy test đúng workload/control trên môi trường được phép.
-7. Tạm dừng policy wave nếu expiry enforcement chưa tin cậy.
-8. Thu hồi exception qua owner/change process, audit impact.
-9. Xác minh request sau expiry bị từ chối khi vi phạm.
-~~~
-
-**Không sửa đồng hồ node/control plane để ép expired.** Nếu TTL tính theo thời gian UTC nhưng business workflow ghi giờ địa phương, cần thống nhất ISO 8601/timezone rõ ràng.
-
-### 14.7. Trường hợp F — App được cấp ngoại lệ nhưng vẫn bị chặn
-
-Khả năng:
-
-- Exception được Approved nhưng chưa Active/reconcile.
-- Engine-specific schema/CRD không hợp version.
-- PSA enforce restricted vẫn deny dù engine khác đã cho ngoại lệ.
-- Workload image digest, SA, namespace, owner hoặc policy ID không match.
-- Exception đã hết hạn hoặc revoke.
-- Pod vi phạm thêm **control khác** không nằm trong ngoại lệ.
-- Admission webhook fail-closed do outage.
-- GitOps overwrite exception object.
-
-**Không nới wildcard scope để “cho đúng Pod qua”** trước khi phân tích mismatch. Giữ ngoại lệ hẹp và sửa record theo yêu cầu thật cùng approval.
-
-### 14.8. Trường hợp G — GitOps liên tục sửa namespace labels
-
-Triệu chứng:
+Steps:
 
 ~~~text
-Admin gắn enforce=restricted thủ công.
-GitOps vài phút sau reconcile về enforce=baseline.
-Admin lại gắn restricted.
-→ Drift và chiến tranh giữa hai nguồn cấu hình.
+1. Read exception record: ID, expiresAt, status, owner.
+2. Check current UTC time and system timezone assumptions.
+3. Inspect live exception object and controller reconcile health.
+4. Compare Git source against live deployed object.
+5. Check for overlapping exceptions covering the same policy/scope.
+6. Run a negative test for that workload/control in an authorized environment.
+7. Pause policy rollout waves if TTL enforcement is unreliable.
+8. Revoke the exception via owner/change process and audit impact.
+9. Verify post-expiry requests fail when non-compliant.
 ~~~
 
-Hướng xử lý:
+**Never skew node/control-plane clocks to force expiration.** Standardize on ISO 8601 UTC/offsets if workflows mix local timezones.
 
-1. Xác định source of truth đã được phê duyệt.
-2. Kiểm tra GitOps application/revision và namespace manifest/overlay.
-3. Tạo PR sửa đúng source, có security approval.
-4. Dừng thao tác patch tay không kiểm soát.
-5. Khi GitOps reconcile, xác nhận labels live và negative tests.
-6. Audit ai đã sửa trực tiếp và vì sao.
+### 14.7. Scenario F — Approved Exception Still Results in Blocked App
 
-Không cố disable GitOps controller toàn cluster để giữ một patch cục bộ nếu không có change authorization.
+Possible causes:
 
-### 14.9. Trường hợp H — Policy engine mất kết nối trong lúc deploy
+- Exception is `Approved` yet not `Active`/reconciled.
+- Engine CRD/schema version mismatch.
+- PSA `enforce=restricted` rejects independently of another engine's exception.
+- Image digest, SA, namespace, owner, or policy ID fails to match.
+- Exception already expired or was revoked.
+- Pod violates **another control** outside the exception.
+- Admission webhook failed closed during an outage.
+- GitOps overwrote the exception resource.
 
-Nếu policy webhook bị outage, trước hết kiểm tra **khả năng hoạt động của API server và các workloads cần thiết**, không restart bừa:
+**Never add wildcard scopes to "let the Pod pass"** before diagnosing the mismatch. Keep scope narrow and fix the exact record with approval.
 
-- Webhook Service/Endpoints có healthy và có certificate hợp lệ không?
-- Policy controller Pods/replicas/PDB/tolerations có Ready không?
-- NetworkPolicy, DNS, node placement có chặn API server gọi webhook không?
-- `failurePolicy`/timeout/match scope đang có behavior gì?
-- Có policy dependency circular: admission chặn Pod phục hồi chính engine?
-- Có release vừa thay webhook configuration/CA bundle không?
+### 14.8. Scenario G — GitOps Keeps Overwriting Namespace Labels
 
-Phải phân biệt **lỗi policy đánh giá “deny”** và **lỗi không gọi được engine**. Rollback thay policy engine cần platform owner, plan và bảo vệ security controls còn lại.
+Symptoms:
 
-### 14.10. Trường hợp I — HPA scale nhưng Pod mới bị policy chặn
+~~~text
+Admin manually labels enforce=restricted.
+Minutes later GitOps reconciles back to enforce=baseline.
+Admin reapplies restricted.
+→ Configuration drift and tug-of-war.
+~~~
 
-Ví dụ HPA yêu cầu Deployment từ 3 lên 8 replicas, ReplicaSet muốn tạo Pod mới. Sau khi namespace chuyển sang enforce restricted, template cũ bị từ chối:
+Remediation:
+
+1. Identify the approved source of truth.
+2. Inspect GitOps app revision and namespace manifest/overlays.
+3. Submit a security-approved PR updating the Git source.
+4. Stop manual out-of-band patching.
+5. Once GitOps reconciles, verify live labels and run negative tests.
+6. Audit who patched directly and why.
+
+Never disable GitOps cluster-wide to preserve a local manual patch without proper change authorization.
+
+### 14.9. Scenario H — Policy Engine Unreachable During Deploys
+
+During a policy webhook outage, verify **API server stability and critical workloads** first rather than blindly restarting components:
+
+- Are webhook Service/Endpoints healthy with valid TLS certificates?
+- Are policy controller Pods/replicas/PDBs/tolerations Ready?
+- Are NetworkPolicies, DNS, or node rules blocking API-to-webhook calls?
+- How are `failurePolicy`, timeouts, and match scopes behaving?
+- Is there a bootstrap deadlock where admission blocks recovery of the engine's own Pods?
+- Did a recent release modify webhook configs or CA bundles?
+
+Distinguish **"policy evaluated and denied"** from **"API server could not reach engine."** Rolling back the policy engine needs platform-owner coordination to keep other security controls intact.
+
+### 14.10. Scenario I — HPA Scales Up Yet New Pods Are Blocked by Policy
+
+Suppose HPA scales a Deployment from 3 to 8 replicas and the ReplicaSet requests new Pods. After the namespace switches to `enforce=restricted`, the old template fails admission:
 
 ~~~text
 HPA desiredReplicas = 8
 Deployment spec.replicas = 8
-Pods Ready vẫn = 3
-ReplicaSet Events = FailedCreate do policy violation
+Ready Pods stay = 3
+ReplicaSet Events = FailedCreate due to policy violation
 ~~~
 
-**Đây không phải lỗi tính HPA**. Cần sửa Pod template hoặc ngoại lệ có kiểm soát; tăng `maxReplicas` không giúp. Tương tự với DaemonSet khi node mới xuất hiện, Job/CronJob khi đến lịch và Pod restart sau node failure.
+**This is not an HPA tuning flaw.** Remediate the Pod template or apply a controlled exception; raising `maxReplicas` does nothing. The same applies when DaemonSets respond to new nodes, Jobs/CronJobs hit schedules, or Pods recreate after node failure.
 
-### 14.11. Trường hợp J — Policy mới làm operator không tạo được Pod
+### 14.11. Scenario J — New Policy Breaks Operator Child Pods
 
-Operator Deployment có thể chạy tốt nhưng **custom resources mà operator xử lý** lại sinh Pods thiếu securityContext. Vì vậy:
+An Operator Deployment may pass `restricted`, yet **custom resources reconciled by the operator** generate child Pods lacking `securityContext`. Therefore:
 
-- Kiểm tra cả operator Pod và **workload Pods do operator tạo**.
-- Nắm API/operator version và khả năng cấu hình securityContext cho children.
-- Nếu third-party chart không hỗ trợ, liên hệ vendor/maintainer, không patch live Pods do controller liên tục thay.
-- Test upgrades/rollouts theo operator reconciliation, không chỉ `helm lint`.
-- Ngoại lệ nếu có phải scoped đúng generated workload và có remediation deadline.
+- Inspect both the operator Pod and **operator-generated workload Pods**.
+- Check operator API/version options for injecting child `securityContext`.
+- If a third-party chart lacks support, engage the vendor/maintainer instead of patching live Pods that controllers overwrite.
+- Test upgrades/rollouts through full operator reconciliation, not just `helm lint`.
+- Any necessary exception must scope strictly to generated workloads with a remediation deadline.
 
-### 14.12. Incident response khi phát hiện ngoại lệ bị lạm dụng
+### 14.12. Incident Response When Exception Abuse Is Suspected
 
-Nếu có dấu hiệu bất kỳ workload nào đang lợi dụng exemption rộng:
+If signs suggest a workload is exploiting an overly broad exemption:
 
-1. Ghi nhận incident, policy/exception ID, scope, owner, thời gian, live revisions.
-2. Giới hạn quyền sửa exception resources, giữ audit evidence.
-3. Xác minh Pods nào đã được admit nhờ ngoại lệ; kiểm tra logs/runtime/SA/Secrets theo quyền hợp lệ.
-4. Thu hẹp hoặc revoke exception theo change/incident process; tránh làm mất ngay khả năng vận hành hệ thống quan trọng mà không có kế hoạch.
-5. Nếu credential/Secret có nguy cơ bị lộ, phối hợp revoke/rotate; không chỉ sửa policy.
-6. Khắc phục root cause ở quy trình approvals, match scope, automated expiry tests.
-7. Chạy lại negative tests và xác minh policy đang enforce thực.
-8. Viết postmortem tập trung vào cách ngăn tái diễn, không chỉ lỗi của một cá nhân.
+1. Open an incident recording policy/exception IDs, scope, owners, timestamps, and live revisions.
+2. Restrict edit rights on exception objects and preserve audit evidence.
+3. Identify which Pods were admitted under the exception; inspect logs/runtime/SA/Secrets within authorized scope.
+4. Narrow or revoke the exception through change/incident workflows without causing unplanned outage to critical systems.
+5. If Secrets/credentials may be exposed, coordinate revocation/rotation rather than only patching policy.
+6. Fix root causes in approvals, scope matching, and automated expiry checks.
+7. Re-run negative tests and confirm live enforcement.
+8. Conduct a blameless postmortem focused on systemic safeguards.
 
-Không gửi full Secret hoặc private registry credentials vào ticket/chat, kể cả để chứng minh phạm vi vi phạm.
+Never paste full Secrets or private registry credentials into tickets or chat, even when documenting abuse scope.
 
-## 15. Case study: ngoại lệ legacy agent vô tình làm yếu cả namespace
+## 15. Case Study: How a Legacy Agent Exception Weakened an Entire Namespace
 
-### 15.1. Kiến trúc ban đầu
+### 15.1. Initial Architecture
 
-Một đội vận hành có ba nhóm workload:
+An operations team runs three workload groups:
 
 ~~~text
 Namespace payments:
@@ -1755,52 +1755,52 @@ Namespace payments:
   payment-worker (Deployment, non-root)
 
 Namespace telemetry-system:
-  telemetry-agent (DaemonSet, image vendor cũ)
+  telemetry-agent (DaemonSet, older vendor image)
   telemetry-collector (Deployment, non-root)
 
 Namespace platform-system:
-  CSI/CNI/system controllers theo phân quyền riêng
+  CSI/CNI/system controllers under separate permissions
 ~~~
 
-Security team chuẩn bị policy release `policy-pack-v2.4.0`:
+Security prepares `policy-pack-v2.4.0`:
 
 ~~~text
 Target:
   application namespaces enforce=restricted
-  warn/audit=restricted trước khi enforce
+  warn/audit=restricted prior to enforce
 
 Goal:
-  chặn hostPath không được duyệt,
-  privilege escalation, thiếu seccomp và capabilities dư thừa
+  block unapproved hostPath,
+  privilege escalation, missing seccomp, and excessive capabilities
 ~~~
 
-`telemetry-agent` của vendor phải đọc host logs bằng `hostPath` read-only. **PSS restricted không cho hostPath**, nên Pod mới sẽ bị admission từ chối khi namespace enforce restricted. Đây có thể là nhu cầu ngoại lệ hợp lý, **không** có nghĩa mọi Pod trong namespace cần privileged.
+The vendor `telemetry-agent` reads host logs via read-only `hostPath`. **PSS `restricted` forbids `hostPath`**, so new Pods fail admission once `enforce=restricted` takes effect. While an exception may be justified here, it does **not** mean every Pod in the namespace should run `privileged`.
 
-### 15.2. Thay đổi sai
+### 15.2. The Mistake
 
-Một kỹ sư muốn “đừng cản rollout” và đổi nhãn namespace:
+To "unblock rollout," an engineer alters namespace labels:
 
 ~~~yaml
-# MẪU PHÂN TÍCH RỦI RO — KHÔNG ÁP DỤNG.
+# RISK ANALYSIS EXAMPLE — DO NOT APPLY.
 metadata:
   name: telemetry-system
   labels:
     pod-security.kubernetes.io/enforce: privileged
 ~~~
 
-Hậu quả:
+Consequences:
 
-- `telemetry-agent` có thể qua PSA, nhưng **mọi Pod trong telemetry-system** cũng chịu enforce privileged.
-- Workload mới có thể dùng securityContext yếu hơn mà PSA không ngăn.
-- Policy engines khác có thể chặn một số vi phạm, nhưng **không được giả định** chúng phủ hết PSS.
-- User có quyền tạo Pod có thể tận dụng scope nới lỏng.
-- Không có expiry tự động; label có thể bị quên sau khi vendor nâng image.
+- `telemetry-agent` passes PSA, but **every Pod in `telemetry-system`** now falls under `enforce=privileged`.
+- Other workloads like `telemetry-collector` or future deployments lose PSA guardrails.
+- External policy engines might block some issues, yet **never assume** full overlap with PSS.
+- Any actor with Pod create rights in that namespace can exploit the relaxed tier.
+- No automatic expiration exists; the label lingers long after the vendor fixes its image.
 
-Sai lầm là **đổi phạm vi toàn namespace để giải quyết nhu cầu một workload** mà không đánh giá blast radius.
+The mistake was **loosening an entire namespace to solve one workload's requirement** without evaluating blast radius.
 
-### 15.3. Phương án nửa đúng: exception trong engine khác
+### 15.3. Half-Measure: Adding an Exception Only in Another Engine
 
-Đội thử tạo exception `EX-2026-042` trong một policy engine:
+The team tries defining `EX-2026-042` in a separate policy engine:
 
 ~~~text
 policy engine exemption:
@@ -1809,31 +1809,31 @@ policy engine exemption:
   expiry=2026-12-01
 ~~~
 
-Nhưng PSA ở namespace vẫn `enforce=restricted`. Admission outcome vẫn **DENY** do PSA cấm hostPath độc lập với engine kia. Đây không nhất thiết là bug của exception engine: **hai lớp admission phải được thiết kế đồng bộ**.
+Yet PSA on the namespace still enforces `restricted`. Admission stays **DENY** because PSA rejects `hostPath` independently of that engine. This is not an exception bug: **overlapping admission layers must align**.
 
-### 15.4. Khắc phục theo hai hướng
+### 15.4. Proper Two-Path Remediation
 
-**Hướng A — Ưu tiên loại bỏ ngoại lệ:**
+**Path A — Preferred: Eliminate the Exception:**
 
-1. Kiểm tra vendor có API logs, CSI mount hoặc phương án thu logs không cần hostPath.
-2. Nâng image/agent đáp ứng restricted nếu khả thi.
-3. Test DaemonSet ở node pool canary và kiểm tra logging coverage.
-4. Giữ PSA restricted, đóng exception request khi không còn lý do.
+1. Check whether the vendor supports log APIs, CSI mounts, or hostPath-free collection.
+2. Upgrade the agent/image to satisfy `restricted` if feasible.
+3. Test the DaemonSet on a canary node pool and verify log completeness.
+4. Keep PSA `restricted` and close the exception request once unnecessary.
 
-**Hướng B — Ngoại lệ có kiểm soát khi chưa sửa được ngay:**
+**Path B — Controlled Exception When Immediate Fixes Aren't Possible:**
 
-1. Tách `telemetry-agent` vào **namespace riêng** do platform quản lý nếu kiến trúc cho phép; không trộn app thông thường.
-2. Chọn cấp PSS hẹp nhất đáp ứng tính năng. Với hostPath read-only và không có yêu cầu đặc biệt khác, đánh giá **baseline thay vì privileged** nếu rules/backend thực cho phép.
-3. Giữ `warn/audit=restricted` để tiếp tục có tín hiệu và remediation roadmap.
-4. Hạn chế **ai có thể tạo Pods/DaemonSets** trong namespace ngoại lệ qua RBAC/admission.
-5. Giới hạn ServiceAccount permissions, node placement và runtime/network exposure; kiểm tra CNI/hostNetwork behavior.
-6. Tạo record có ID, owner, approval, expiry, image digest và ticket.
-7. Cảnh báo khi scope vẫn nới lỏng gần expiry; có automation/owner chịu trách nhiệm thu hồi.
-8. Test workload legacy được phép và workload không thuộc ngoại lệ **không lợi dụng được scope quá rộng** theo cơ chế admission/tenancy thực.
+1. Isolate `telemetry-agent` into a **dedicated platform-managed namespace** if architecture permits, separate from normal apps.
+2. Pick the tightest PSS tier supporting the requirement—with read-only `hostPath` and no privileged flag, evaluate **`baseline` instead of `privileged`** if supported by rules and backend behavior.
+3. Retain **`warn/audit=restricted`** to preserve visibility and remediation tracking.
+4. Restrict **who can create Pods/DaemonSets** in that namespace via RBAC/admission.
+5. Minimize `ServiceAccount` rights, constrain node placement, tighten network/runtime exposure, and verify CNI/`hostNetwork` behavior.
+6. Record ID, owner, approvals, expiry, approved image digest, and ticket.
+7. Alert before expiration and ensure automation/owners handle revocation.
+8. Verify both allowed legacy Pods and that unrelated Pods **cannot abuse the wider namespace boundary** under actual tenancy/admission rules.
 
-**Với PSA baseline ở namespace riêng, mức bảo vệ vẫn nới cho mọi Pod trong namespace ấy**. Không mô tả đây là “ngoại lệ một Pod” nếu thực tế namespace là đơn vị bảo vệ; phải ghi residual risk và controls bổ sung.
+**Even with PSA `baseline` in a dedicated namespace, protection relaxes for every Pod inside that namespace.** Never call it a "single-Pod exception" when namespace is the enforcement boundary; document residual risk and compensating controls.
 
-### 15.5. Một bản release sửa lỗi có thể được ghi như sau
+### 15.5. How the Corrected Release Can Be Recorded
 
 ~~~text
 Policy pack v2.4.0:
@@ -1842,132 +1842,132 @@ Policy pack v2.4.0:
   temporary exception record EX-2026-042
 
 Controls:
-  namespace RBAC giới hạn
-  ServiceAccount riêng
-  image digest được duyệt
-  logging/network controls đã test
-  dedicated node pool nếu cần
+  tight namespace RBAC
+  dedicated ServiceAccount
+  approved image digest
+  tested logging/network controls
+  dedicated node pool if required
 
 Review:
   vendor remediation deadline
   expiry at 2026-12-01 UTC
-  weekly metrics + alert before expiry
-  verify removal from Git and live after fix
+  weekly metrics + pre-expiry alerts
+  verify live and Git removal post-fix
 ~~~
 
-Khi vendor nâng agent và bỏ hostPath:
+Once the vendor removes `hostPath` in a newer agent:
 
-1. Deploy image mới ở staging/canary với restricted.
-2. Kiểm tra telemetry đầy đủ và performance ổn định.
-3. Rollout, xóa ngoại lệ khỏi Git và xác minh gỡ khỏi cluster.
-4. Đưa namespace về mức enforce phù hợp hoặc di chuyển workload sang namespace chuẩn.
-5. Test Pod hostPath mới lại **bị deny** ở scope restricted.
-6. Archive risk record với bằng chứng, audit và commit.
+1. Deploy the new image to staging/canary under `restricted`.
+2. Verify complete telemetry and stable performance.
+3. Roll out, delete the exception from Git, and verify live cluster removal.
+4. Return the namespace to `restricted` or migrate the workload to a standard namespace.
+5. Verify a dry-run `hostPath` Pod is once again **denied** under `restricted`.
+6. Archive the risk record with test evidence, audit logs, and commit hash.
 
-### 15.6. Nếu không kịp sửa trước expiry
+### 15.6. Missing the Deadline
 
-Không được lén gia hạn chỉ vì ứng dụng còn chạy. Các lựa chọn phải có trách nhiệm:
+Never secretly renew an exception just because the app works. Responsible choices:
 
-- Sửa image/thiết kế theo kế hoạch.
-- Gia hạn có approval mới và đánh giá compensating controls, thời hạn ngắn.
-- Nếu rủi ro không được chấp nhận, lên kế hoạch ngừng/di chuyển workload theo incident/change process.
-- Đảm bảo TTL thực sự được enforce hoặc quy trình kiểm soát thủ công có bằng chứng.
+- Complete the planned image/design remediation.
+- Obtain fresh approval for a short extension after re-evaluating compensating controls.
+- If risk becomes unacceptable, plan workload retirement or migration through incident/change channels.
+- Enforce real TTLs or auditable manual revocation controls.
 
-**Availability và security đều cần owner**. Ngoại lệ hết hạn làm Pod quan trọng không được tạo có thể là sự cố vận hành; âm thầm nới toàn cluster vì sợ outage cũng là sự cố an ninh tiềm tàng.
+**Both availability and security require accountable owners.** Let an unmonitored expiry break critical Pod creation and you trigger an outage; silently relax cluster-wide policy out of fear of outages and you create latent security exposure.
 
-### 15.7. Bài học
+### 15.7. Lessons Learned
 
-- Enforce của namespace là **phạm vi bảo vệ** chứ không phải cờ cho riêng một DaemonSet.
-- Một engine allow không phủ quyết PSA deny ở lớp khác.
-- Vị trí ngoại lệ và cách match scope quan trọng ngang nội dung.
-- Thời hạn trên giấy chỉ có ý nghĩa nếu có enforcement và owner.
-- Khôi phục bảo mật cần xác minh **deny tests** sau thu hồi, không chỉ đóng ticket.
+- Namespace `enforce` is a **shared security boundary**, not a per-DaemonSet toggle.
+- An allow/exception in one engine cannot override a PSA `deny` in another layer.
+- Where an exception is enforced and how scope matches matter as much as its text.
+- Paper deadlines mean nothing without technical enforcement and ownership.
+- Restoring posture requires running **negative deny tests** after revocation—not merely closing a ticket.
 
-## 16. Những hiểu nhầm phổ biến về phiên bản chính sách và ngoại lệ
+## 16. Common Misconceptions About Policy Versioning and Exceptions
 
-**“Policy ở Git có nghĩa cluster đã enforce.”** Không. Phải kiểm tra GitOps sync, live resources/labels và admission result.
+**"Policy in Git means the cluster enforces it."** False. Verify GitOps sync, live labels/objects, and admission behavior.
 
-**“Có version trong tên file là đủ để audit.”** Không. Cần commit/tag, stable rule ID, change approval, engine compatibility và deployment revision.
+**"Putting a version in the filename suffices for auditing."** False. You need commits/tags, stable rule IDs, change approvals, engine compatibility, and deployment revisions.
 
-**“PSS version luôn giống Kubernetes version.”** Không. PSA có thể pin PSS version được hỗ trợ để tránh thay đổi bất ngờ.
+**"PSS version always equals Kubernetes cluster version."** False. PSA can pin older supported PSS versions to avoid unexpected shifts.
 
-**“Dùng latest luôn an toàn nhất.”** Không. Cluster upgrade có thể đổi semantics chuẩn; cần compatibility test và rollout.
+**"Using `latest` is always safest."** False. Cluster upgrades can shift standard rules; test compatibility and roll out intentionally.
 
-**“Pin PSS mãi mãi là an toàn tuyệt đối.”** Không. Chuẩn cũ có thể bỏ lỡ controls mới; cần roadmap nâng policy version.
+**"Pinning PSS forever is safest."** False. Old standards miss newer hardening controls; plan scheduled version bumps.
 
-**“PSA warn chặn Pod không đạt restricted.”** Không. Warn chỉ cảnh báo; enforce mới xác định hành vi chặn.
+**"PSA `warn` blocks non-restricted Pods."** False. `warn` only emits warnings; `enforce` determines rejection.
 
-**“PSA audit làm Pod bị reject.”** Không. Audit chỉ ghi nhận violation, không tự deny.
+**"PSA `audit` rejects Pods."** False. `audit` only records violations without denying requests.
 
-**“Đã bật restricted, các Pod cũ không đạt sẽ tự bị xóa.”** Không. PSA kiểm soát admission; Pod cũ có thể tiếp tục chạy.
+**"Turning on `restricted` deletes existing non-compliant Pods."** False. PSA acts at admission; running Pods can stay up.
 
-**“Chỉ cần annotation skip-psa trên một Pod.”** Không. PSA không có annotation ngoại lệ tùy ý như vậy.
+**"A Pod just needs a `skip-psa` annotation."** False. PSA recognizes no such ad-hoc Pod annotation.
 
-**“Ngoại lệ của một engine có thể vượt mọi deny từ PSA.”** Không. Các admission controls cùng có thể từ chối request.
+**"One engine's exception overrides all PSA denials."** False. Independent admission layers can still deny the request.
 
-**“enforce=privileged chỉ miễn cho legacy Pod.”** Không. Nó nới scope của cả namespace.
+**"`enforce=privileged` exempts only the legacy Pod."** False. It lowers protection across the entire namespace.
 
-**“Một namespace ngoại lệ nghĩa là ngoại lệ chính xác một Pod.”** Không. Phải kiểm soát ai khác có thể deploy ở đó.
+**"A dedicated exception namespace equals a single-Pod exception."** False. You must control who else can deploy there.
 
-**“Annotation do developer tự đặt chứng minh ngoại lệ được phê duyệt.”** Không. Dữ liệu do actor không tin cậy tự ghi không phải authorization.
+**"Developer-added annotations prove an exception was approved."** False. Untrusted actor metadata is not authorization.
 
-**“Ghi expiresAt thì Kubernetes tự thu hồi.”** Không. Phải có controller, admission logic hoặc automation thực thi.
+**"Writing `expiresAt` makes Kubernetes auto-revoke the exception."** False. A controller, admission check, or automation must enforce it.
 
-**“Ticket đã Expired nghĩa exception không còn active trên cluster.”** Không chắc. Cần xác minh live state và deny tests.
+**"Ticket status `Expired` proves the exception is inactive live."** Uncertain. Verify live cluster state and run negative tests.
 
-**“Gia hạn mặc định không cần review vì chưa sửa kịp.”** Sai. Cần risk acceptance và remediation deadline mới.
+**"Auto-renew without review if remediation slipped."** False. Fresh risk acceptance and a new deadline are required.
 
-**“Positive policy test pass chứng minh engine đang enforce.”** Không. Một engine bị tắt cũng có thể cho Pod hợp lệ qua; cần negative tests.
+**"Passing positive policy tests proves enforcement works."** False. A disabled engine also admits valid Pods; run negative tests.
 
-**“Tất cả warnings đều lưu thành Kubernetes Events.”** Không. Client warnings, audit annotations và events đi theo cơ chế khác nhau.
+**"All warnings become Kubernetes Event objects."** False. Client warnings, audit annotations, and Events operate separately.
 
-**“Webhook failurePolicy=Ignore giống PSA warn.”** Không. Một cái xử lý lỗi gọi webhook, cái kia là chế độ PSS.
+**"Webhook `failurePolicy: Ignore` is the same as PSA `warn`."** False. One handles webhook reachability errors; the other is a PSS mode.
 
-**“failurePolicy=Fail luôn tốt trong mọi tình huống.”** Không. Phải cân đối availability, scope, HA và recovery.
+**"`failurePolicy: Fail` is always best everywhere."** False. Balance availability, scope, HA, and recovery deadlocks.
 
-**“Test Deployment là đủ cho workload security.”** Không. Jobs, CronJobs, DaemonSets, init/ephemeral containers và operator-generated Pods cũng cần kiểm thử.
+**"Testing Deployments covers workload security."** False. Jobs, CronJobs, DaemonSets, init/ephemeral containers, and operator child Pods need coverage too.
 
-**“Phải đọc Secret values để audit securityContext.”** Không. Kiểm tra Pod specs/metadata với quyền tối thiểu, bảo vệ credentials.
+**"Reading Secret values is needed to audit `securityContext`."** False. Audit Pod specs/metadata with least privilege and protect credentials.
 
-**“Rollback policy có nghĩa mọi Pods đang vi phạm được sửa.”** Không. Cần kiểm tra live objects, scope, exceptions và SLO.
+**"Policy rollback means all violating Pods are fixed."** False. Re-verify live objects, scopes, exceptions, and SLOs.
 
-**“Bật enforce toàn cluster ngay giúp policy nhanh hoàn thành.”** Có thể gây outage khi replacement Pods/scale-up bị từ chối.
+**"Flipping `enforce` cluster-wide finishes rollout faster."** Often causes outages when replacements or scale-ups fail.
 
-**“Ngoại lệ không liên quan RBAC.”** Sai. Ai được sửa admission policies/namespace labels/exception objects là vấn đề bảo mật cốt lõi.
+**"Exceptions have nothing to do with RBAC."** False. Who can modify admission policies, namespace labels, or exceptions is core security.
 
-**“Policy code không cần test theo engine version.”** Sai. CRD/API/semantics có thể thay đổi sau upgrade.
+**"Policy code doesn't need testing per engine version."** False. CRDs/APIs/semantics can break across upgrades.
 
-**“Pod đạt restricted nghĩa image không có vulnerability.”** Sai. PSS không thay image scanning, signing, runtime protection.
+**"Restricted Pods have zero image vulnerabilities."** False. PSS never replaces image scanning, signing, or runtime protection.
 
-**“HPA đã tăng desired nhưng Pods Pending chắc do thiếu node.”** Không chắc. ReplicaSet có thể bị admission từ chối Pod mới.
+**"HPA raised desired replicas and Pods aren't spawning—must be out of nodes."** Not necessarily. ReplicaSet Pod creation may be failing admission.
 
-**“Taints và NetworkPolicy bảo vệ hoàn toàn hostNetwork/privileged Pod.”** Không. Cần test CNI/runtime/host access và defense-in-depth.
+**"Taints and NetworkPolicy fully contain `hostNetwork`/privileged Pods."** False. Verify CNI/runtime/host boundaries and apply defense in depth.
 
-**“Xóa exception khỏi Git chắc cluster thu hồi ngay.”** Không. Nếu sync/controller lỗi hoặc có grant khác, exception có thể còn hiệu lực.
+**"Removing the exception from Git immediately revokes it live."** False if sync/controllers failed or another grant remains active.
 
-**“Thêm một policy deny-all sẽ xóa cần ngoại lệ.”** Không nên. Có thể làm vỡ workload, hơn nữa policy engines có semantics khác nhau; cần thiết kế đúng thứ tự và scope.
+**"Adding a deny-all policy eliminates the need for exceptions."** Unhelpful. Breaks workloads, while cross-engine semantics vary; design order and scope carefully.
 
-**“Một ngoại lệ có chữ Approved là đủ để app chạy.”** Không. Controller chưa reconcile, PSA khác còn deny, hoặc app vẫn lỗi startup.
+**"An `Approved` label guarantees the app runs."** False. Reconciliation may fail, PSA may still deny, or the app may crash at startup.
 
-**“Security compliance bằng số lượng deny càng nhiều càng tốt.”** Không. Mục tiêu là giảm rủi ro, tránh false positives, giữ SLO và chứng minh controls đang hiệu lực.
+**"More denials equals higher security compliance."** False. Goal is risk reduction, low false positives, healthy SLOs, and proven active controls.
 
-## 17. Bài tập tự kiểm tra có đáp án gợi ý
+## 17. Self-Check Exercises with Suggested Answers
 
-### Bài tập 1 — Policy source version khác PSS version
+### Exercise 1 — Policy Source Version vs. PSS Version
 
-Policy pack trong Git gắn tag `v2.4.0`, namespace PSA có `enforce-version: v1.30`. Hai con số này có phải cùng hệ phiên bản?
+Git policy pack carries tag `v2.4.0`, while namespace PSA sets `enforce-version: v1.30`. Do these numbers share the same versioning system?
 
-**Gợi ý đáp án:** Không. `v2.4.0` là revision gói chính sách tổ chức, `v1.30` là phiên bản PSS mà PSA dùng. Engine/controller và Kubernetes server có versions riêng.
+**Suggested Answer:** No. `v2.4.0` is the organization's policy bundle revision; `v1.30` is the PSS version evaluated by PSA. Engine controllers and the Kubernetes server also carry separate versions.
 
-### Bài tập 2 — Tại sao cần pin PSS?
+### Exercise 2 — Why Pin PSS?
 
-Cluster được nâng Kubernetes version. Namespace dùng `enforce-version: latest`. Vì sao behavior có thể khác sau upgrade dù YAML không đổi?
+A cluster upgrades Kubernetes versions while a namespace uses `enforce-version: latest`. Why can behavior shift even with unchanged YAML?
 
-**Gợi ý đáp án:** `latest` lấy phiên bản PSS mới hơn theo server; controls có thể tiến hóa. Pin version được hỗ trợ giúp kiểm soát rollout, nhưng cần roadmap nâng pin sau tests.
+**Suggested Answer:** `latest` pulls the server's newest PSS specification, whose checks evolve across releases. Pinning a supported version controls rollout behavior, paired with a planned schedule to test and bump pins.
 
-### Bài tập 3 — Cách đọc ba labels
+### Exercise 3 — Reading Three Labels
 
-Namespace có:
+A namespace has:
 
 ~~~yaml
 pod-security.kubernetes.io/enforce: baseline
@@ -1975,389 +1975,377 @@ pod-security.kubernetes.io/warn: restricted
 pod-security.kubernetes.io/audit: restricted
 ~~~
 
-Pod đạt baseline nhưng vi phạm restricted có chắc bị deny không?
+Will a Pod passing `baseline` yet violating `restricted` definitely be denied?
 
-**Gợi ý đáp án:** Không do PSA enforce này. Có thể được admit, kèm warning/audit evidence. Admission khác vẫn có thể deny.
+**Suggested Answer:** Not by this PSA `enforce` setting. It can be admitted with warnings/audit logs, though other admission rules might still deny it.
 
-### Bài tập 4 — Enforce restricted
+### Exercise 4 — Enforce Restricted
 
-Namespace lab đổi `enforce=restricted`; Pod cố ý bật `allowPrivilegeEscalation: true` và không khai báo seccomp. Kỳ vọng?
+The lab namespace switches to `enforce=restricted`; a Pod sets `allowPrivilegeEscalation: true` and omits seccomp. Expected outcome?
 
-**Gợi ý đáp án:** Bị PSA deny nếu cluster/version/exemptions phù hợp, vì vi phạm restricted. Test an toàn bằng `kubectl apply --dry-run=server`.
+**Suggested Answer:** Denied by PSA if cluster/version/exemptions align, because it violates `restricted`. Test safely using `kubectl apply --dry-run=server`.
 
-### Bài tập 5 — Pod cũ vẫn Running
+### Exercise 5 — Old Pods Still Running
 
-Sau khi chuyển namespace sang restricted, Pod cũ chạy root vẫn Running. Có phải PSA bị vô hiệu hóa?
+After moving a namespace to `restricted`, an old root Pod remains `Running`. Is PSA broken?
 
-**Gợi ý đáp án:** Không đủ kết luận. PSA là admission control, không tự xóa mọi Pod cũ. Kiểm thử Pod mới bị từ chối và xem rollout behavior.
+**Suggested Answer:** Insufficient to conclude that. PSA works at admission and does not kill existing Pods. Dry-run a new violating Pod and monitor rollout replacements.
 
-### Bài tập 6 — Exception annotation tự chế
+### Exercise 6 — Homegrown Exception Annotation
 
-Developer thêm `security.example.com/skip-psa: "true"` vào Pod. Điều đó có làm PSA bỏ restricted không?
+A developer adds `security.example.com/skip-psa: "true"` to a Pod. Does PSA skip `restricted` checks?
 
-**Gợi ý đáp án:** Không. PSA không nhận annotation đặc biệt này. Một cơ chế ngoại lệ tùy chỉnh cần admission engine có logic đáng tin và policy ownership.
+**Suggested Answer:** No. PSA ignores arbitrary custom annotations. Custom exceptions require a trusted admission engine with verified ownership rules.
 
-### Bài tập 7 — Ai quản ngoại lệ?
+### Exercise 7 — Who Manages Exceptions?
 
-Nhóm phát triển được phép tạo Deployment nhưng cũng có quyền sửa tất cả exception objects. Điểm yếu là gì?
+A dev team can deploy Deployments and also edit all exception objects. What is the weakness?
 
-**Gợi ý đáp án:** Người cần vượt policy có thể tự phê duyệt/bypass bằng chỉnh exception. Phân tách requester và security/platform approver; RBAC hạn chế quyền activate exception.
+**Suggested Answer:** Actors needing to bypass policy can self-approve exceptions. Separate requesters from security/platform approvers and lock down exception RBAC.
 
-### Bài tập 8 — Ngoại lệ đã ghi ngày hết hạn
+### Exercise 8 — Written Expiry Unchecked
 
-YAML có `expiresAt: 2026-12-01`, nhưng controller không đọc field đó. Ngày 2/12 ngoại lệ còn tác dụng. Đánh giá?
+YAML states `expiresAt: 2026-12-01`, yet no controller reads that field. On Dec 2 the exception still works. Assessment?
 
-**Gợi ý đáp án:** Ngoại lệ **chưa được kiểm soát hết hạn thực**. Cần admission/controller/CI+reconciler kiểm tra TTL và test deny sau expiry.
+**Suggested Answer:** The exception **lacks genuine expiration enforcement**. Implement admission/controller/CI+reconciler TTL checks and verify post-expiry denial.
 
-### Bài tập 9 — Hai lớp admission
+### Exercise 9 — Two Admission Layers
 
-Kyverno (ví dụ) có exception cho Pod thiếu seccomp nhưng PSA `enforce=restricted` vẫn áp. Pod có được admit không?
+Kyverno grants an exception for a missing seccomp Pod while PSA `enforce=restricted` remains active. Is the Pod admitted?
 
-**Gợi ý đáp án:** Có thể vẫn bị PSA deny; allow/exception của engine kia không phủ quyết PSA. Phải sửa Pod hoặc thiết kế scope của cả hai lớp chính sách hợp lệ.
+**Suggested Answer:** PSA can still deny it; an allowance/exception in another engine cannot override PSA. Either fix the Pod or align scopes validly across both layers.
 
-### Bài tập 10 — Ngoại lệ theo namespace
+### Exercise 10 — Namespace-Level Exception
 
-Một DaemonSet cần hostPath nên nhóm đổi cả namespace sang `enforce=privileged`. Nêu ba rủi ro.
+One DaemonSet needs `hostPath`, so the team sets the whole namespace to `enforce=privileged`. Name three risks.
 
-**Gợi ý đáp án:** Mọi Pod trong namespace được nới PSA; user được create Pod có thể lợi dụng; không có TTL/owner kiểm soát; các security controls khác có thể không phủ hết. Ưu tiên loại bỏ hostPath hoặc namespace/cơ chế ngoại lệ hẹp hơn.
+**Suggested Answer:** Every Pod in the namespace loses PSA constraints; anyone with Pod create access can abuse it; no TTL/ownership limits apply; other engines might not fill every gap. Prefer eliminating `hostPath` or tightening exception scope.
 
-### Bài tập 11 — Negative test
+### Exercise 11 — Negative Testing
 
-Policy không cho `privileged: true`. Test một Pod thường được admit. Có chứng minh policy đang hoạt động không?
+A policy forbids `privileged: true`. Testing a normal Pod shows it gets admitted. Does that prove the policy enforces?
 
-**Gợi ý đáp án:** Không. Cần Pod intentionally invalid được **deny** khi enforce, cộng với test scope/engine health.
+**Suggested Answer:** No. You need an intentionally invalid manifest **denied** under `enforce`, alongside scope and engine-health checks.
 
-### Bài tập 12 — CI test exception boundaries
+### Exercise 12 — CI Exception Boundary Tests
 
-Ngoại lệ áp cho Deployment X trong namespace A. Hãy liệt kê ba negative tests.
+An exception targets Deployment X in namespace A. List three negative tests.
 
-**Gợi ý đáp án:** Workload Y ở A bị deny; cùng tên X ở namespace B bị deny; Pod X với control khác không được miễn; kiểm tra expiry và annotation giả mạo.
+**Suggested Answer:** Workload Y in A is denied; Deployment X in namespace B is denied; Pod X violating a different control is denied; also check expired TTLs and spoofed annotations.
 
-### Bài tập 13 — Role của GitOps
+### Exercise 13 — Role of GitOps
 
-Git chứa `enforce=restricted` nhưng namespace live là baseline. Chỉ xem PR merged có đủ xác nhận enforcement không?
+Git specifies `enforce=restricted` while the live namespace shows `baseline`. Is a merged PR enough to confirm enforcement?
 
-**Gợi ý đáp án:** Không. Kiểm tra GitOps sync/health, revision, live labels, API audit và negative admission test; đây là drift.
+**Suggested Answer:** No. Inspect GitOps sync/health, revision, live labels, API audits, and run a negative admission test—this indicates drift.
 
-### Bài tập 14 — Kỳ vọng sau khi xóa exception khỏi Git
+### Exercise 14 — Deleting an Exception in Git
 
-Xóa file exception, GitOps controller đã dừng. Có thể báo “revoked” không?
+You delete an exception file in Git while the GitOps controller is paused. Can you mark it "revoked"?
 
-**Gợi ý đáp án:** Không. Cluster vẫn có thể giữ resource exception. Cần reconcile/thu hồi live rồi verify negative test và audit.
+**Suggested Answer:** No. The live cluster may still retain the exception resource. Reconcile/remove it live, then confirm via negative tests and audits.
 
-### Bài tập 15 — Pin phiên bản không hỗ trợ
+### Exercise 15 — Pinning an Unsupported Version
 
-Lab chạy Kubernetes cũ hơn PSS version được copy `v1.30`. Nên làm gì?
+A lab runs a Kubernetes release older than the copied `v1.30` PSS version. What should you do?
 
-**Gợi ý đáp án:** Xác minh server version, chọn PSS version thực được hỗ trợ và được owner phê duyệt; không ép nhãn invalid hoặc suy policy test thành công.
+**Suggested Answer:** Check server version, pick an actually supported and owner-approved PSS version, and avoid forcing invalid labels or faking test results.
 
-### Bài tập 16 — Dry-run có giới hạn gì?
+### Exercise 16 — Dry-Run Limits
 
-`kubectl apply --dry-run=server` Pod pass admission. Có thể kết luận Pod sẽ Ready trên node không?
+A Pod passes `kubectl apply --dry-run=server`. Can you conclude it will reach `Ready` on a node?
 
-**Gợi ý đáp án:** Không. Dry-run không chạy image pull, scheduling, CSI mount, network init hoặc readiness. Cần lab/workload test riêng trên cluster được phép.
+**Suggested Answer:** No. Dry-run skips image pull, scheduling, CSI mounts, networking init, and readiness probes. Run safe lab/workload tests on an authorized cluster.
 
-### Bài tập 17 — Admission mode trong rollout
+### Exercise 17 — Admission Modes During Rollout
 
-Một namespace legacy hiện `warn/audit=restricted`, người vận hành thấy nhiều vi phạm. Có nên bật enforce ngay không?
+A legacy namespace currently runs `warn/audit=restricted` and shows many violations. Should `enforce=restricted` be turned on immediately?
 
-**Gợi ý đáp án:** Phải inventory, sửa Pod templates, test operator-generated Pods, pilot canary, đo SLO và ngoại lệ được duyệt. Bật enforce rộng có thể làm Pod replacement/Jobs bị chặn.
+**Suggested Answer:** First inventory workloads, remediate Pod templates, check operator-generated Pods, pilot a canary, monitor SLOs, and handle approved exceptions. Flipping `enforce` immediately risks stalling replacements and Jobs.
 
-### Bài tập 18 — Khi tăng HPA replicas
+### Exercise 18 — HPA Scaling Failures
 
-HPA desired=10, Deployment Available=4; ReplicaSet Events báo PodSecurity violation. Nên tăng maxReplicas thêm không?
+HPA `desired=10`, Deployment `Available=4`; ReplicaSet Events show PodSecurity violations. Should you raise `maxReplicas`?
 
-**Gợi ý đáp án:** Không xử lý nguyên nhân. HPA đã yêu cầu scale; admission deny Pod mới. Sửa securityContext hoặc ngoại lệ hẹp có review, rồi quan sát Available.
+**Suggested Answer:** That does not fix the cause. HPA already asked to scale; admission blocks new Pods. Fix `securityContext` or issue a reviewed narrow exception, then monitor `Available`.
 
-### Bài tập 19 — Workload tạo Pod không trực tiếp
+### Exercise 19 — Indirect Pod Creation
 
-Operator Deployment pass restricted nhưng Pods do operator sinh lại bị deny. Vì sao CI có thể bỏ sót?
+An Operator Deployment passes `restricted`, yet child Pods it spawns get denied. Why did CI miss this?
 
-**Gợi ý đáp án:** Chỉ test manifest Operator Deployment, không test generated Pod templates hoặc CRD-driven workloads. Cần test trong sandbox và đối chiếu operator version/values.
+**Suggested Answer:** CI tested only the Operator Deployment manifest, not generated child Pod templates or CRD-driven workloads. Test full reconciliation in a sandbox across operator versions/values.
 
-### Bài tập 20 — Cấp độ PSS
+### Exercise 20 — PSS Tiers
 
-Một team nói `baseline` nghĩa ứng dụng đã đạt toàn bộ nguyên tắc bảo mật tối thiểu của tổ chức. Có chắc không?
+A team claims passing `baseline` means an app meets all minimum org security standards. Can you trust that claim?
 
-**Gợi ý đáp án:** Không. Baseline có phạm vi riêng; security policy có thể cần restricted, image signatures, RBAC, NetworkPolicy, runtime logging và application controls bổ sung.
+**Suggested Answer:** No. `Baseline` covers limited Pod fields; org policies may require `restricted`, image signatures, RBAC, NetworkPolicy, runtime logging, and app controls.
 
-### Bài tập 21 — Policy scope bị mở do label
+### Exercise 21 — Label-Based Policy Bypass
 
-Một admission engine bỏ qua Pods có label `security-reviewed=true`, nhưng mọi developer có quyền set label. Vì sao đây không phải ngoại lệ an toàn?
+An admission engine skips Pods carrying `security-reviewed=true`, while all developers can set labels. Why is this unsafe?
 
-**Gợi ý đáp án:** Người deploy có thể tự cấp nhãn và bypass. Match scope phải dựa identity/ownership/exception object được bảo vệ và approval không tự sửa được.
+**Suggested Answer:** Deployers can attach that label themselves to bypass checks. Matching must rely on protected identities, ownership, or tamper-resistant exception records.
 
-### Bài tập 22 — Ngoại lệ chỉ một control
+### Exercise 22 — Single-Control Exception
 
-Pod được miễn yêu cầu seccomp trong 14 ngày nhưng đồng thời yêu cầu `privileged: true`. Nên cho qua vì exception đã Approved không?
+A Pod holds a 14-day exemption for seccomp yet simultaneously sets `privileged: true`. Should it pass because its exception is `Approved`?
 
-**Gợi ý đáp án:** Không. Ngoại lệ chỉ áp vào seccomp, control cấm privileged vẫn phải enforce; test âm tính giúp xác minh.
+**Suggested Answer:** No. The exception applies only to seccomp; the `privileged` prohibition remains enforced—negative tests confirm this boundary.
 
-### Bài tập 23 — Chọn format thời gian
+### Exercise 23 — Timestamp Format
 
-Ngoại lệ ghi `expiresAt: 2026-12-01 09:00` không timezone. Rủi ro?
+An exception sets `expiresAt: 2026-12-01 09:00` with no timezone. What is the risk?
 
-**Gợi ý đáp án:** Dễ hiểu khác nhau giữa UTC và giờ địa phương; dùng ISO 8601 với offset/Z và xác định quy tắc thời điểm hết hạn, không đổi node clock để test.
+**Suggested Answer:** Ambiguity between UTC and local timezones; standardize on ISO 8601 with `Z`/offset, define cutoff semantics, and test without altering node clocks.
 
-### Bài tập 24 — Phê duyệt ngoại lệ
+### Exercise 24 — Exception Approvals
 
-Service owner tự mở PR, tự approve và tự sửa exception CRD production. Có điểm kiểm soát nào thiếu?
+A service owner opens a PR, self-approves it, and edits the production exception CRD directly. Which controls failed?
 
-**Gợi ý đáp án:** Thiếu phê duyệt độc lập, phân tách trách nhiệm, giới hạn RBAC trên exception resources, kiểm chứng scope/TTL và audit.
+**Suggested Answer:** Independent review, separation of duties, RBAC limits on exception resources, scope/TTL validation, and auditing.
 
-### Bài tập 25 — Hết hạn nhưng app quan trọng
+### Exercise 25 — Expiring Critical Exceptions
 
-Ngoại lệ sắp hết hạn, workload vẫn chưa sửa kịp và sẽ không tạo được Pod thay thế nếu exception thu hồi. Hành động đúng?
+An exception is about to expire, remediation slipped, and revoking it will halt Pod replacement for a critical app. Correct action?
 
-**Gợi ý đáp án:** Escalate trước hạn; risk re-review, remediation hoặc gia hạn ngắn có approval, kế hoạch availability/rollback. Không tự renew vô hạn hoặc tắt enforce toàn cluster.
+**Suggested Answer:** Escalate before expiry; perform a risk re-review, accelerate remediation or issue a short approved renewal, and establish availability/rollback plans. Never silently renew forever or disable cluster enforcement.
 
-### Bài tập 26 — Rollback policy release
+### Exercise 26 — Policy Release Rollback
 
-Policy release mới chặn nhầm Job production. Có nên hạ mọi namespace thành privileged?
+A new policy release accidentally blocks a production Job. Should you drop every namespace to `privileged`?
 
-**Gợi ý đáp án:** Không. Xác định rule/version/scope, revert release hẹp đã phê duyệt hoặc sửa Job; giữ các controls còn lại, kiểm tra SLO và tests.
+**Suggested Answer:** No. Identify the exact rule/version/scope, roll back the scoped policy release with approval or fix the Job, keep unrelated controls intact, and verify SLOs and tests.
 
-### Bài tập 27 — Webhook Fail vs Ignore
+### Exercise 27 — Webhook Fail vs. Ignore
 
-Policy webhook không reachable. `failurePolicy: Ignore` bảo đảm bảo mật không giảm không?
+A policy webhook goes unreachable. Does `failurePolicy: Ignore` guarantee zero security regression?
 
-**Gợi ý đáp án:** Không. Một số failures có thể bị bỏ qua, giảm enforcement; cần cảnh báo, HA/recovery và risk decision phù hợp. `Fail` ưu tiên chặn nhưng có nguy cơ availability.
+**Suggested Answer:** No. Failures are bypassed, weakening enforcement; configure alerts, HA/recovery, and deliberate risk choices. `Fail` prioritizes blocking at the expense of availability risk.
 
-### Bài tập 28 — PSA audit không có log
+### Exercise 28 — Missing PSA Audit Terminal Output
 
-Namespace có `audit=restricted` nhưng người dùng không thấy warning trong terminal. Có thể kết luận audit không hoạt động?
+A namespace sets `audit=restricted`, yet deployers see no terminal warnings. Is audit broken?
 
-**Gợi ý đáp án:** Không. Audit evidence và client warnings là hai kênh khác; cần xem cấu hình audit pipeline và sự kiện kiểm thử phù hợp.
+**Suggested Answer:** Not necessarily. Audit logs and client warnings follow different paths; inspect the audit pipeline and relevant test events.
 
-### Bài tập 29 — Engine controller upgrade
+### Exercise 29 — Policy Engine Upgrades
 
-Nâng policy engine, một số exception CRDs không còn match như cũ. Vì sao cần pin versions trong test matrix?
+After upgrading the policy engine, some exception CRDs stop matching. Why pin versions in a compatibility matrix?
 
-**Gợi ý đáp án:** Schema/behavior/feature gates thay đổi; cần test policy pack + engine/CRD + Kubernetes + workload versions trước rollout.
+**Suggested Answer:** Schemas, behaviors, and feature gates evolve; test policy pack + engine/CRD + Kubernetes + workload versions together before rollout.
 
-### Bài tập 30 — Pod template render khác Helm values
+### Exercise 30 — Helm Value Differences
 
-Staging Pod đã đạt restricted, production vẫn bị deny sau render. Nêu hai nguyên nhân.
+Staging Pods pass `restricted`, yet production Pods get denied post-render. Name two causes.
 
-**Gợi ý đáp án:** Values khác khiến securityContext thiếu; sidecar/init container khác; version PSS/engine khác; Helm hooks/operator-generated workloads chưa được test.
+**Suggested Answer:** Different values omit `securityContext`; different sidecars/init containers are injected; PSS/engine versions differ; Helm hooks or operator-generated workloads weren't tested with prod values.
 
-### Bài tập 31 — Security telemetry
+### Exercise 31 — Security Telemetry
 
-Denial count giảm về 0 sau policy deploy. Có chắc an toàn hơn không?
+Denial counts drop to zero after deployment. Does that guarantee stronger security?
 
-**Gợi ý đáp án:** Không. Có thể mọi workloads đã tuân thủ, nhưng cũng có thể engine fail-open/tắt/không match scope. Cần negative tests, live policy health và drift detection.
+**Suggested Answer:** No. Either all workloads comply or the engine failed open, crashed, or stopped matching. Run negative tests, check live engine health, and detect drift.
 
-### Bài tập 32 — Audit nhạy cảm
+### Exercise 32 — Sensitive Audit Logs
 
-Người kiểm thử bật audit `RequestResponse` trên tất cả Secrets để ghi bằng chứng policy. Tại sao rủi ro?
+A tester enables `RequestResponse` auditing across all Secrets to log policy evidence. Why is this risky?
 
-**Gợi ý đáp án:** Request/response bodies có thể chứa Secret values hoặc tokens. Cần audit metadata tối thiểu, redaction, RBAC và retention phù hợp.
+**Suggested Answer:** Request/response bodies can expose plaintext Secret values or tokens. Audit minimal metadata, enforce redaction, restrict RBAC, and bound retention.
 
-### Bài tập 33 — Ngoại lệ của một namespace và quyền tạo Pod
+### Exercise 33 — Shared Exception Namespaces
 
-Legacy component được tách vào namespace baseline; group dev khác cũng được create Pods trong namespace này. Vì sao exception vẫn chưa hẹp?
+A legacy app gets its own `baseline` namespace, yet another dev team also gets `create pods` there. Why isn't the exception narrow?
 
-**Gợi ý đáp án:** Toàn namespace ở baseline cho tất cả Pods, group khác có thể lợi dụng. Cần hạn chế tenancy/permissions, admission bổ sung và documented residual risk.
+**Suggested Answer:** `baseline` covers all Pods in the namespace, letting the second team deploy looser workloads. Restrict tenancy/RBAC, add layered admission rules, and document residual risk.
 
-### Bài tập 34 — Cần bảo vệ policy controller
+### Exercise 34 — Protecting Policy Controllers
 
-Webhook cấu hình Fail, Pod của webhook cũng bị chính policy mới deny lúc restart. Hệ quả và cách phòng?
+A `Fail` webhook's own Pod gets denied during restart by a newly tightened policy. Consequence and prevention?
 
-**Gợi ý đáp án:** Có thể bootstrap deadlock/outage admission. Cần test recovery path, controller HA và scope chính sách, không tự disable toàn bộ validation trong production.
+**Suggested Answer:** Bootstrap deadlock causing admission outage. Test controller recovery paths, run HA replicas, and scope exemptions carefully without stripping production validation.
 
-### Bài tập 35 — Phân tích chuỗi thay đổi
+### Exercise 35 — Change-Chain Investigation
 
-Ngày 1 merge policy pack mới; ngày 2 GitOps sync fail; ngày 3 một engineer patch namespace trực tiếp thành privileged; ngày 4 Pod privileged được admit. Những bằng chứng nào cần tập hợp?
+Day 1 merges a new policy pack; Day 2 GitOps sync fails; Day 3 an engineer manually switches a namespace to `privileged`; Day 4 a privileged Pod enters. What evidence should you gather?
 
-**Gợi ý đáp án:** Git commit/tag và approvals; GitOps sync/reconcile logs; namespace labels live/history; API audit actor/timestamp; policy engine/PSA health; workloads được admit và risk assessment. Cần khôi phục source of truth và test deny.
+**Suggested Answer:** Git commits/tags/approvals; GitOps sync logs; namespace label history; API audit actor/timestamps; policy engine/PSA health; admitted workloads and risk impact. Restore source of truth and re-verify denial.
 
-### Bài tập 36 — Test thu hồi ngoại lệ
+### Exercise 36 — Verifying Revocation
 
-Đội xóa exception CRD và xác nhận object không còn. Có thể bỏ negative test không?
+After deleting an exception CRD and verifying it is gone, can you skip negative tests?
 
-**Gợi ý đáp án:** Không. Có thể còn exception khác, namespace nới lỏng hoặc engine fail-open. Cần test Pod cũ vi phạm bị deny và workload hợp lệ vẫn được admit.
+**Suggested Answer:** No. Overlapping exceptions, loose namespace policies, or fail-open engines could persist. Verify legacy violating Pods now fail and valid Pods still pass.
 
-### Bài tập 37 — Warnings không phải compliance score
+### Exercise 37 — Warnings Are Not a Score
 
-Một namespace warn restricted có 100 warnings do một Job lặp, namespace khác có 1 warning privileged workload. Ưu tiên theo số lượng warnings tuyệt đối có hợp lý không?
+Namespace A emits 100 `restricted` warnings from a looping Job; Namespace B has 1 warning on a privileged workload. Should remediation prioritize strictly by count?
 
-**Gợi ý đáp án:** Không. Phải xét severity, blast radius, dữ liệu nhạy cảm, workload type, actual exposure và remediation feasibility.
+**Suggested Answer:** No. Prioritize by severity, blast radius, data sensitivity, workload type, real exposure, and remediation feasibility.
 
-### Bài tập 38 — Có thể bỏ admission khi đã có runtime?
+### Exercise 38 — Dropping Admission Because Runtime Exists
 
-Một cluster có runtime detection rất tốt, nhóm vận hành định tắt PSA. Có hợp lý không?
+A cluster runs strong runtime threat detection, so ops plans to disable PSA. Wise move?
 
-**Gợi ý đáp án:** Runtime detection và admission là các lớp bổ sung. Admission ngăn cấu hình nguy hiểm trước khi chạy; runtime phát hiện hành vi. Không thay thế nhau.
+**Suggested Answer:** Runtime detection and admission are complementary layers. Admission prevents risky configs up front; runtime catches live behavior. Neither replaces the other.
 
-### Bài tập 39 — Source ký số nhưng rule mở rộng
+### Exercise 39 — Signed Policy Source with Expanded Scope
 
-Policy pack được ký hợp lệ, nhưng người sửa đã thay scope từ namespace A thành tất cả namespaces và PR được merge. Signature có chứng minh policy an toàn không?
+A policy pack is validly signed, yet a merged PR broadened scope from namespace A to all namespaces. Does the signature prove the policy is safe?
 
-**Gợi ý đáp án:** Không. Chữ ký xác nhận provenance/integrity theo trust model, không chứng minh logic phù hợp. Cần semantic diff, tests, security review và approval.
+**Suggested Answer:** No. Signatures verify origin/integrity under a trust model, not policy appropriateness. Semantic diffs, tests, security review, and approvals remain essential.
 
-### Bài tập 40 — Tình huống tổng hợp
+### Exercise 40 — Capstone Scenario
 
-Cluster A đang PSA restricted v1.30; cluster B mới hơn dùng latest; policy pack v2.4.0 phát hành cùng ngoại lệ legacy agent. Ở cluster A test positive pass, ở B operator tạo Pod bị deny, trong khi exception registry ghi Active. Bạn xử lý theo thứ tự nào?
+Cluster A runs PSA `restricted` `v1.30`; newer Cluster B uses `latest`; `policy-pack-v2.4.0` shipped with a legacy-agent exception. On Cluster A positive tests pass; on B operator-spawned Pods get denied even though the exception registry says `Active`. In what order do you investigate?
 
-**Gợi ý đáp án:** Xác định manifest và policy/engine/PSS versions thực từng cluster; đọc deny reason; kiểm tra PSA có deny độc lập exception engine không; xem Pod do operator sinh khác template không; kiểm tra GitOps drift/exception scope/expiry; sửa workload hoặc policy scope đã được phê duyệt; test positive/negative ở staging tương đương trước production rollout. Không hạ privileged hoặc cấp exception wildcard để vượt lỗi.
+**Suggested Answer:** Confirm live manifests and actual policy/engine/PSS versions per cluster; read the exact deny reason; check whether PSA denies independently of the exception engine; inspect operator-generated child Pods vs. base templates; check GitOps drift, exception scope, and expiry; remediate workloads or apply an approved scoped adjustment; verify positive/negative tests in matching staging before production rollout. Never drop to `privileged` or add wildcard exceptions.
 
-## 18. Checklist phát hành chính sách và quản lý ngoại lệ
+## 18. Policy Release and Exception Governance Checklist
 
-### 18.1. Trước khi sửa policy
+### 18.1. Before Changing Policy
 
-- [ ] Policy có ID, control description, severity, owner và business rationale rõ.
-- [ ] Đã xác định phạm vi API/admission: Pod Security Standards, CEL policy, engine riêng hay RBAC/NetworkPolicy.
-- [ ] Có inventory workloads/Pod templates bị ảnh hưởng theo namespace và owner.
-- [ ] Đã rà soát Pod, Deployment, StatefulSet, DaemonSet, Job, CronJob, operator-generated Pod và init/ephemeral containers nếu liên quan.
-- [ ] Biết những namespaces nào đang ở `enforce`, `warn` và `audit`, PSS version pinned là gì.
-- [ ] Xác định cluster/Kubernetes version, policy engine/API/CRD version và workload image versions.
-- [ ] Có kế hoạch upgrade version PSS, không tự để `latest` gây drift ngoài ý định.
-- [ ] Không dùng wildcard scope hoặc privileged nếu không có lý do và approval đặc biệt.
-- [ ] Chỉ đọc metadata cần thiết, không dump Secret values khi audit.
+- [ ] Policy has a clear ID, control description, severity, owner, and business rationale.
+- [ ] API/admission domain identified: Pod Security Standards, CEL policy, policy engine, or RBAC/NetworkPolicy.
+- [ ] Affected workloads/Pod templates inventoried by namespace and owner.
+- [ ] Pods, Deployments, StatefulSets, DaemonSets, Jobs, CronJobs, operator child Pods, and init/ephemeral containers reviewed where applicable.
+- [ ] Current namespace `enforce`, `warn`, `audit` levels and pinned PSS versions documented.
+- [ ] Cluster/Kubernetes version, policy engine/API/CRD versions, and workload image versions identified.
+- [ ] Planned PSS version upgrade path exists rather than letting `latest` cause unexpected drift.
+- [ ] Wildcard scopes or `privileged` avoided without strong justification and special sign-off.
+- [ ] Least-privilege metadata audited without dumping Secret values.
 
-### 18.2. Khi sửa policy-as-code
+### 18.2. Authoring Policy-as-Code
 
-- [ ] Mã nguồn chính sách ở source of truth, có Git revision/tag rõ ràng.
-- [ ] PR có security/platform review, change description và linked risk/ticket.
-- [ ] Rule tests gồm positive, negative và boundary cases.
-- [ ] CI kiểm tra Helm/Kustomize rendered manifests, không chỉ template đầu vào.
-- [ ] Test đúng Kubernetes + engine + CRD + policy pack versions sẽ rollout.
-- [ ] Chứng minh negative test vẫn bị deny khi enforce, tránh engine tắt mà không biết.
-- [ ] Kiểm tra update/patch paths và workload controller behavior tương ứng.
-- [ ] Có release notes, changelog, migration notes và rollback target.
-- [ ] Không có credential/Secret/token thật trong test fixtures, CI logs và artifacts.
-- [ ] Có bản đồ controls nào do PSA và controls nào do engine khác thực thi.
+- [ ] Policy source stored in Git source of truth with clear revisions/tags.
+- [ ] PR includes security/platform review, change summary, and linked risk/ticket.
+- [ ] Test suite includes positive, negative, and boundary cases.
+- [ ] CI evaluates Helm/Kustomize rendered manifests rather than base inputs alone.
+- [ ] Tested against the exact Kubernetes + engine + CRD + policy pack version matrix slated for rollout.
+- [ ] Negative tests verify denials under `enforce`, preventing silent engine disablement.
+- [ ] Relevant update/patch paths and workload controller behaviors tested.
+- [ ] Release notes, changelog, migration guide, and rollback target prepared.
+- [ ] Test fixtures, CI logs, and artifacts contain zero real credentials/Secrets/tokens.
+- [ ] Ownership matrix maps which controls belong to PSA vs. other engines.
 
-### 18.3. Trước khi chuyển warn/audit sang enforce
+### 18.3. Before Moving Warn/Audit to Enforce
 
-- [ ] Cảnh báo và audit violations đã được inventory, phân loại severity.
-- [ ] Các Pod templates phổ biến đã sửa để đáp ứng policy.
-- [ ] Có canary namespace/wave thực để thử new Pod admission và SLO.
-- [ ] Đã test khi rolling update, autoscaling, Pod restart, node failure, Job schedule.
-- [ ] Có kế hoạch với legacy agents/third-party operators và các exceptions được phê duyệt.
-- [ ] Không có rủi ro policy webhook tự chặn Pod hồi phục của chính engine.
-- [ ] Webhook HA, failurePolicy, timeout và audit monitoring đã được đánh giá.
-- [ ] Owner biết thời điểm chuyển enforce và có on-call contact.
-- [ ] Có khả năng revert scope hẹp, không phải tắt security toàn cluster.
-- [ ] Quá trình áp dụng live được xác minh bằng namespace labels, policy resources và dry-run negative tests.
+- [ ] Warnings and audit violations inventoried and triaged by severity.
+- [ ] Common Pod templates remediated for compliance.
+- [ ] Canary namespace/wave validated live Pod admission and SLOs.
+- [ ] Tested across rolling updates, autoscaling, Pod restarts, node failures, and Job schedules.
+- [ ] Plans and approved exceptions established for legacy agents/third-party operators.
+- [ ] Verified policy webhooks cannot deadlock their own recovery Pods.
+- [ ] Webhook HA, `failurePolicy`, timeouts, and audit alerting reviewed.
+- [ ] Service owners notified of switch timing with on-call contacts ready.
+- [ ] Narrow-scope rollback ready without disabling cluster security broadly.
+- [ ] Live enforcement verified via namespace labels, policy resources, and dry-run negative tests.
 
-### 18.4. Trước khi duyệt ngoại lệ
+### 18.4. Before Approving an Exception
 
-- [ ] Yêu cầu chỉ rõ policy ID/control cụ thể, không miễn toàn bộ gói chính sách.
-- [ ] Chứng minh không thể sửa workload/image ngay bằng giải pháp ít rủi ro hơn.
-- [ ] Scope giới hạn cluster/namespace/workload/image/ServiceAccount theo thiết kế engine.
-- [ ] Không dùng label/annotation do actor tạo Pod tự chỉnh làm bằng chứng approval duy nhất.
-- [ ] Owner, risk acceptance, người phê duyệt độc lập và ticket rõ ràng.
-- [ ] Có expiry ISO 8601 UTC/offset, thời hạn ngắn và remediation deadline.
-- [ ] Có compensating controls đã được kiểm thử, không chỉ mô tả.
-- [ ] RBAC trên exception resources chỉ cho identity được ủy quyền.
-- [ ] Có automation/controller thực sự **enforce expiry**, không chỉ gửi email nhắc.
-- [ ] Có lịch review trước hạn và quy trình emergency renewal.
-- [ ] Đã kiểm tra PSA/engine khác không tiếp tục deny một control cần ngoại lệ.
-- [ ] Không dùng namespace privileged chung khi chỉ một workload cần nới.
+- [ ] Request specifies an exact policy ID/control rather than exempting an entire bundle.
+- [ ] Demonstrates why immediate workload/image remediation via lower-risk design isn't feasible.
+- [ ] Scope constrained to cluster/namespace/workload/image/`ServiceAccount` as supported by the engine.
+- [ ] Developer-editable Pod labels/annotations are not accepted as sole authorization proof.
+- [ ] Owner, risk acceptance, independent approvers, and tracking ticket clearly recorded.
+- [ ] Short ISO 8601 UTC/offset expiration and remediation deadline defined.
+- [ ] Compensating controls tested rather than merely listed.
+- [ ] RBAC on exception objects locked down to authorized actors.
+- [ ] Automation/controller **enforces actual expiry** rather than just sending reminder emails.
+- [ ] Pre-expiry review calendar and emergency renewal rules established.
+- [ ] Confirmed PSA/other engines won't keep blocking the exempted control unintentionally.
+- [ ] Shared `privileged` namespaces avoided when only one workload needs relaxation.
 
-### 18.5. Khi ngoại lệ đang Active
+### 18.5. While an Exception Is Active
 
-- [ ] Exception record ở Git/registry khớp live resource và policy engine đã reconcile.
-- [ ] Test workload đúng scope được phép **chỉ control đã phê duyệt**.
-- [ ] Test workload khác/namespace khác/image khác/control khác **không được miễn**.
-- [ ] Có audit về policy ID + exception ID, thời điểm và scope áp dụng.
-- [ ] Monitoring có alert nearing expiry, orphan owner, repeated renewals.
-- [ ] Có kiểm tra policy engine health và fail-open conditions.
-- [ ] Workload replacement/rollout đã được thử, không chỉ Pod cũ Running.
-- [ ] Mọi thay đổi ngoại lệ qua PR/approval, không patch live ngoài quy trình.
-- [ ] Nếu incident, có cách thu hồi ngoại lệ mà vẫn quản lý availability impact.
+- [ ] Git/registry exception record matches live resource reconciled by the policy engine.
+- [ ] Target workload passes **only the approved control**.
+- [ ] Unrelated workloads/namespaces/images/controls **are not exempted**.
+- [ ] Logs audit policy ID + exception ID, timestamps, and applied scope.
+- [ ] Alerts watch for upcoming expirations, orphaned owners, and repeated renewals.
+- [ ] Policy engine health and fail-open conditions monitored.
+- [ ] Workload replacement/rollouts tested rather than assuming existing `Running` Pods suffice.
+- [ ] All exception edits go through reviewed PRs, never ad-hoc live patches.
+- [ ] Incident revocation plan accounts for operational availability impact.
 
-### 18.6. Khi thu hồi hoặc hết hạn
+### 18.6. Upon Revocation or Expiration
 
-- [ ] Workload đã sửa để pass policy enforce mà không cần exception.
-- [ ] Đã gỡ record khỏi source of truth qua PR đã duyệt.
-- [ ] Reconciler đã gỡ/disable exception live; không chỉ đổi status ticket.
-- [ ] Có negative test: manifest cũ vi phạm bị deny sau expiry/revoke.
-- [ ] Có positive test: manifest mới hợp lệ vẫn được admit.
-- [ ] Không còn grant/exception chồng lắp đang cho phép vi phạm.
-- [ ] Namespace labels đã trả về policy level/version được phê duyệt.
-- [ ] Không còn Pod mới được tạo theo cấu hình cũ ngoài ý định.
-- [ ] Audit trail có thời điểm closure, approver và bằng chứng.
-- [ ] Có xử lý chi phí/rủi ro tài nguyên tồn dư nếu tạo namespace/node pool ngoại lệ.
+- [ ] Workload updated to pass enforced policy without an exception.
+- [ ] Record removed from source of truth via approved PR.
+- [ ] Reconciler verified to have removed/disabled the live exception, not just closed the ticket.
+- [ ] Negative test run: old violating manifest is rejected post-expiry/revocation.
+- [ ] Positive test run: compliant manifest remains admitted.
+- [ ] No overlapping grants/exceptions remain allowing the deviation.
+- [ ] Namespace labels restored to approved policy level/version.
+- [ ] No unintended legacy Pods continue spawning.
+- [ ] Audit trail captures closure time, approver, and verification evidence.
+- [ ] Residual dedicated namespaces/node pools cleaned up for cost and risk hygiene.
 
-### 18.7. Khi có sự cố do policy
+### 18.7. During a Policy Incident
 
-- [ ] Xác nhận context/namespace chính xác trước khi chỉnh.
-- [ ] Đọc output admission, events của ReplicaSet/Job/controller, không chỉ tìm Pod đã bị deny.
-- [ ] Phân biệt PSA deny, webhook deny, webhook outage, RBAC Forbidden, quota và validation.
-- [ ] Xác định policy pack, PSS pinned version, engine version, GitOps revision.
-- [ ] Không tự hạ enforce thành privileged toàn cluster để xử lý nhanh.
-- [ ] Không xóa admission webhooks hoặc control-plane settings khi không được phê duyệt.
-- [ ] Chọn sửa Pod template hoặc rollback scoped policy release có review.
-- [ ] Nếu cần ngoại lệ, tạo timebox/owner/approval và positive/negative tests.
-- [ ] Sau khắc phục, kiểm tra Deployment Available, HPA behavior và request SLO.
-- [ ] Postmortem gồm root cause về release/test/exception governance, không chỉ symptom.
+- [ ] Confirm exact kubeconfig context and namespace before making changes.
+- [ ] Read admission outputs and ReplicaSet/Job/controller events rather than searching only for rejected Pods.
+- [ ] Distinguish PSA denial, webhook denial, webhook outage, RBAC Forbidden, quotas, and API validation.
+- [ ] Check active policy pack, pinned PSS version, engine version, and GitOps revision.
+- [ ] Never drop cluster-wide `enforce` to `privileged` as a hasty fix.
+- [ ] Never delete admission webhooks or control-plane settings without approval.
+- [ ] Choose template remediation or an approved scoped policy rollback.
+- [ ] If an emergency exception is required, enforce timebox, owner, approval, and positive/negative tests.
+- [ ] Post-recovery, verify Deployment `Available`, HPA behavior, and request SLOs.
+- [ ] Postmortem targets systemic release/test/exception governance fixes, not just surface symptoms.
 
-## 19. Tổng kết và mô hình vận hành bền vững
+## 19. Summary and Sustainable Operations Model
 
-### 19.1. Bốn câu hỏi phải trả lời ở mọi policy release
+### 19.1. Four Questions Every Policy Release Must Answer
 
-| Câu hỏi | Bằng chứng tối thiểu |
+| Question | Minimum Evidence |
 | --- | --- |
-| **Chính sách nào?** | Policy ID, Git commit/tag, PSS/engine/API version |
-| **Áp ở đâu và ở chế độ nào?** | Namespace/cluster scope, enforce/warn/audit, live resources |
-| **Ai được miễn, miễn điều gì, đến khi nào?** | Exception ID, workload/SA/control scope, owner, approvers, expiry enforcement |
-| **Làm sao biết đang hoạt động đúng?** | Positive/negative tests, GitOps sync, admission telemetry, application SLO |
+| **Which policy?** | Policy ID, Git commit/tag, PSS/engine/API versions |
+| **Where and in which mode?** | Namespace/cluster scope, `enforce`/`warn`/`audit`, live resources |
+| **Who is exempt, from what, until when?** | Exception ID, workload/SA/control scope, owner, approvers, enforced expiry |
+| **How do we know it works?** | Positive/negative tests, GitOps sync, admission telemetry, app SLOs |
 
-Thiếu một câu trả lời khiến thay đổi khó audit, khó rollback và dễ gây bất ngờ trong rolling update hoặc node failure.
+Missing any one of these leaves changes hard to audit, hard to roll back, and prone to surprising teams during rolling updates or node failures.
 
-### 19.2. Công thức suy nghĩ về ngoại lệ
+### 19.2. Mental Formula for Exceptions
 
-Một ngoại lệ không nên được đánh giá bằng số lượng trường có trong YAML mà bằng:
+Measure an exception not by how many YAML fields it contains, but by:
 
 ~~~text
-Ngoại lệ được kiểm soát =
-  scope nhỏ nhất khả thi
-  + control cụ thể
-  + nguồn phê duyệt đáng tin
-  + thời gian hữu hạn
-  + compensating controls đã test
-  + enforcement thật tại admission/engine
-  + evidence sau khi thu hồi
+Controlled Exception =
+  narrowest feasible scope
+  + specific control
+  + trusted approval authority
+  + finite time window
+  + tested compensating controls
+  + live admission/engine enforcement
+  + post-revocation verification evidence
 ~~~
 
-Nếu chỉ có ID/approval/expiry text nhưng **không có enforcement**, đó vẫn là một hồ sơ quản trị chưa hoàn chỉnh; nếu exception match mọi Pod, nó không có scope nhỏ nhất dù thời gian chỉ một ngày.
+Having ID/approval/expiry text without **real enforcement** leaves governance incomplete; matching every Pod lacks minimal scope even if the window is one day.
 
-### 19.3. Mối liên hệ với mô hình trạng thái mong muốn Kubernetes
+### 19.3. Connection to Kubernetes Desired-State Model
 
-Policy-as-code và ngoại lệ phải có chu trình reconcile giống các tài nguyên ứng dụng:
+Policy-as-code and exceptions require the same reconciliation loop as app workloads:
 
 ~~~mermaid
 flowchart TD
     SOURCE["Git: reviewed policy + exceptions"] --> CI["Tests, risk approvals, version"]
     CI --> RELEASE["Policy release"]
     RELEASE --> RECON["GitOps / controller reconcile"]
-    RECON --> LIVE["Admission live state"]
+    RECON --> LIVE["Live admission state"]
     LIVE --> WORKLOAD["Pod/Deployment/Job lifecycle"]
     WORKLOAD --> SIGNAL["Policy violations + SLO + audit"]
     SIGNAL --> REV["Review / remediation / expiry"]
     REV --> SOURCE
 ~~~
 
-**Desired policy** chỉ có giá trị nếu **actual admission** hội tụ, không drift, và **outcomes** được quan sát. Một exception có ngày kết thúc phải được thu hồi khỏi actual cluster, không chỉ đóng ticket.
+**Desired policy** matters only when **actual admission** converges without drift and **outcomes** are observed. An expiring exception must be revoked from the live cluster, not just closed in a ticket.
 
-### 19.4. Kết luận
+### 19.4. Conclusion
 
-Quản lý phiên bản chính sách và ngoại lệ có kiểm soát là **quản trị thay đổi bảo mật**, không chỉ viết các rules trong YAML. Kubernetes cung cấp Pod Security Standards/Admission với cấp độ `privileged`, `baseline`, `restricted` cùng các chế độ `enforce`, `warn`, `audit`; các engine khác có thể bổ sung các quy tắc đặc thù. Mỗi cơ chế có **phạm vi, version, cách thực thi và giới hạn riêng**, nên một ngoại lệ được một engine chấp nhận **không tự vượt qua** policy deny từ engine khác.
+Policy versioning and controlled exceptions are **security change governance**, not just authoring rules in YAML. Kubernetes provides Pod Security Standards/Admission (`privileged`, `baseline`, `restricted` paired with `enforce`, `warn`, `audit`), while external engines add custom constraints. Every mechanism carries its own **scope, versioning, execution path, and limits**, so an exception approved in one engine **never overrides** a denial from another layer.
 
-Một chính sách vận hành tốt được **version hóa trong Git**, kiểm thử với manifest đã render, triển khai qua canary/waves, quan sát policy denials lẫn SLO, có rollback và kiểm soát drift. Ngoại lệ chỉ đáng tin khi **đúng workload, đúng control, đúng namespace, được phê duyệt độc lập, có expiry thực thi và có kiểm chứng thu hồi**. Không dùng annotation tự khai, wildcard, namespace privileged hoặc xóa webhook để xử lý nhanh một Pod legacy.
+Well-run policy is **versioned in Git**, validated on rendered manifests, rolled out through canaries/waves, observed across both denials and SLOs, paired with rollback paths, and guarded against drift. Exceptions are credible only when scoped to **the right workload, right control, right namespace, backed by independent approval, enforced expiry, and verified revocation**. Never rely on self-declared annotations, wildcards, `privileged` namespaces, or deleted webhooks to hurry past a legacy Pod.
 
-Trong hệ thống Kubernetes nơi Pod liên tục được thay do Deployment rollout, HPA, scheduling, node failure và Job controllers, thay đổi policy có thể tác động đến **khả năng phục hồi ứng dụng** vào thời điểm không ngờ tới. Kết hợp policy-as-code, RBAC, admission, networking, storage, Secret management, audit và vận hành theo trạng thái mong muốn sẽ giúp bảo vệ workloads mà vẫn giữ **khả năng triển khai, giám sát, khắc phục sự cố và thu hồi ngoại lệ một cách an toàn, có thể kiểm chứng**.
-
-
-
-
-
-
-
-
-
-
-
-
+In Kubernetes environments where Pods continuously churn through Deployment rollouts, HPA, scheduling, node failures, and Job controllers, policy shifts can impact **application resilience** unexpectedly. Uniting policy-as-code, RBAC, admission, networking, storage, Secret governance, auditing, and desired-state operations safeguards workloads while keeping **deployment, observability, incident recovery, and exception revocation safe and verifiable**.

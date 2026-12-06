@@ -1,22 +1,22 @@
-# Phép nối $lookup và đánh đổi so với tài liệu đã nhúng
+# `$lookup` Joins and Trade-Offs vs. Embedded Documents
 
-Một API Java cần trả danh sách đơn hàng kèm tên khách hàng. MongoDB cho phép lưu tên khách hàng ngay trong document đơn hàng (**embedding**) hoặc chỉ lưu tham chiếu rồi dùng aggregation stage `$lookup` để lấy thông tin từ collection `customers` (**referencing + join**). Phương án thứ nhất có thể đọc nhanh hơn và giữ một snapshot tại thời điểm đặt hàng nhưng cần xử lý dữ liệu lặp; phương án thứ hai giảm trùng lặp dữ liệu gốc và tiện cập nhật hồ sơ khách hàng, song có thêm chi phí join, chỉ mục và quản lý tính nhất quán.
+A Java API needs to return a list of orders alongside customer names. MongoDB allows storing the customer's name directly inside the order document (**embedding**) or storing only a reference and using the aggregation `$lookup` stage to fetch details from the `customers` collection (**referencing + join**). The first option can read faster and preserve a purchase-time snapshot while requiring duplicate-data management; the second avoids duplicating master data and makes customer profile updates straightforward, while introducing join cost, indexing, and consistency considerations.
 
-Bài học thuộc chương **Truy vấn MongoDB** của module `DATA_PERSISTENCE_NON_RELATIONAL_ACCESS`. Module khảo sát cách ứng dụng Java truy cập NoSQL dạng document, key–value, wide-column và graph, đồng thời đánh giá đọc/ghi, chỉ mục, nhất quán, giao dịch, mở rộng và xử lý lỗi. Nội dung này tập trung sâu vào **MongoDB `$lookup` so với tài liệu đã nhúng**; Redis, Cassandra và Neo4j chỉ đóng vai trò bối cảnh kiến trúc nếu ứng dụng cần những mô hình truy cập khác, không được xem là nơi MongoDB tự động “join xuyên hệ”.
+This lesson belongs to the **MongoDB Queries** chapter of the `DATA_PERSISTENCE_NON_RELATIONAL_ACCESS` module. The module explores how Java applications access document, key–value, wide-column, and graph NoSQL stores while evaluating reads/writes, indexes, consistency, transactions, scaling, and error handling. This content focuses deeply on **MongoDB `$lookup` vs. embedded documents**; Redis, Cassandra, and Neo4j serve strictly as architectural context when workloads demand different access models, never implying MongoDB automatically joins across disparate systems.
 
-Sau bài học, người học có thể:
+After this lesson, you will be able to:
 
-- Giải thích `$lookup` là phép nối kiểu **left outer join** trong aggregation pipeline, trả về **mảng kết quả**, và biết khi nào cần `$unwind`.
-- Viết `$lookup` theo equality và theo pipeline có `let`, `$expr`, bộ lọc tenant, sort và limit.
-- Phân tích **độ lớn dữ liệu, cardinality, tần suất cập nhật, vòng đời dữ liệu, chỉ mục, phân trang và tính nhất quán** để chọn embedding, referencing hoặc mô hình lai.
-- Viết MongoDB Java Driver query với `Aggregates.lookup` và `Document`/`Bson`, đồng thời kiểm tra `explain` và lỗi dữ liệu.
-- Thiết kế bài thử đo hiệu năng, phát hiện bản ghi mồ côi, chống lộ dữ liệu đa tenant và đánh giá hành vi khi cập nhật đồng thời.
+- Explain `$lookup` as a **left outer join** in an aggregation pipeline returning an **array of matches**, and know when `$unwind` is required.
+- Write equality `$lookup` and pipeline `$lookup` using `let`, `$expr`, tenant filters, sorts, and limits.
+- Weigh **data size, cardinality, update frequency, data lifecycle, indexing, pagination, and consistency** when choosing embedding, referencing, or a hybrid model.
+- Write MongoDB Java Driver queries with `Aggregates.lookup` and `Document`/`Bson`, while inspecting `explain` and handling data anomalies.
+- Design benchmarks, detect orphan records, prevent cross-tenant leaks, and evaluate behavior under concurrent updates.
 
-## 1. Bài toán: cùng một nghiệp vụ có nhiều cách biểu diễn
+## 1. The Problem: One Business Domain Has Multiple Representations
 
-Giả sử hệ thống bán hàng có đơn hàng, khách hàng và các dòng hàng. Tối thiểu có ba cách tổ chức:
+Suppose a sales system models orders, customers, and line items. At least three layouts exist:
 
-### 1.1. Nhúng snapshot khách hàng ngay trong đơn
+### 1.1. Embedding a Customer Snapshot Inside the Order
 
 ```json
 {
@@ -34,13 +34,13 @@ Giả sử hệ thống bán hàng có đơn hàng, khách hàng và các dòng 
 }
 ```
 
-Một lần đọc document `orders` đã có đủ thông tin để hiển thị hóa đơn. Tên, hạng thành viên tại thời điểm mua có thể là **dữ liệu lịch sử có chủ đích**: khi khách đổi tên hoặc hạng, hóa đơn không nhất thiết phải thay đổi.
+A single read from `orders` retrieves everything needed to render an invoice. Name and tier at purchase time can be **deliberate historical facts**: when the customer later changes name or tier, past invoices should not necessarily rewrite themselves.
 
-Tuy nhiên, nếu yêu cầu là “luôn hiển thị tên hiện tại của khách hàng”, nhúng bản copy khiến ứng dụng phải cập nhật nhiều đơn hàng, hoặc chấp nhận dữ liệu cũ. Đó là quyết định nghiệp vụ, không chỉ quyết định tối ưu query.
+However, if the requirement is "always show the customer's current name", embedding copies forces updating many orders or tolerating stale names. That is a business semantics choice, not purely a query-tuning decision.
 
-### 1.2. Lưu tham chiếu rồi nối khi đọc
+### 1.2. Storing a Reference and Joining on Read
 
-Collection `orders`:
+`orders` collection:
 
 ```json
 {
@@ -54,7 +54,7 @@ Collection `orders`:
 }
 ```
 
-Collection `customers`:
+`customers` collection:
 
 ```json
 {
@@ -67,9 +67,9 @@ Collection `customers`:
 }
 ```
 
-Lúc đọc đơn, aggregation có thể kết hợp `orders.customerRef` với `customers._id`. Trong ví dụ, khóa tham chiếu là `tenantId:customerId` được **server tạo từ ngữ cảnh đã xác thực**, để tránh nhầm khách hàng cùng ID ở các tenant khác nhau. Không được dựa vào việc client tự khai `tenantId` rồi tin một khóa ghép bất kỳ.
+When reading orders, an aggregation can join `orders.customerRef` with `customers._id`. Here, the reference key `tenantId:customerId` is **server-constructed from the authenticated context** to prevent colliding with customers sharing the same ID in other tenants. Never rely on a client-declared `tenantId` or trust an unverified composite key.
 
-### 1.3. Mô hình lai: snapshot + tham chiếu
+### 1.3. Hybrid Model: Snapshot + Reference
 
 ```json
 {
@@ -86,11 +86,11 @@ Lúc đọc đơn, aggregation có thể kết hợp `orders.customerRef` với 
 }
 ```
 
-Mô hình lai thường thích hợp khi **hóa đơn cần snapshot bất biến**, nhưng chức năng hỗ trợ khách hàng muốn hiện thông tin liên hệ mới nhất. API hóa đơn đọc snapshot; API quản trị có thể nối sang `customers` khi thực sự cần. Dữ liệu sao chép phải được xác định **là snapshot lịch sử hay cache dẫn xuất**, tránh người lập trình sau này cập nhật “nhất quán” nhầm làm mất ý nghĩa lịch sử.
+A hybrid model fits well when **invoices need an immutable snapshot**, while customer support views need up-to-date contact details. Invoice APIs read the snapshot; admin APIs join `customers` when truly needed. Clearly distinguish whether copied fields are a **historical snapshot or a derived cache**, preventing future developers from mistakenly synchronizing historical snapshots.
 
-## 2. $lookup hoạt động như thế nào?
+## 2. How Does `$lookup` Work?
 
-`$lookup` là một stage của **aggregation pipeline** để nối document từ một collection nguồn với document ở một collection khác trong **cùng database MongoDB** theo các cú pháp được hỗ trợ. Một dạng thông dụng:
+`$lookup` is an **aggregation pipeline** stage joining documents from a source collection with documents from another collection in the **same MongoDB database** using supported syntax. Common equality form:
 
 ```javascript
 {
@@ -103,15 +103,15 @@ Mô hình lai thường thích hợp khi **hóa đơn cần snapshot bất biế
 }
 ```
 
-Ý nghĩa:
+Meaning:
 
-- Với **mỗi document** đang đi qua pipeline, lấy giá trị trường `customerRef`.
-- Tìm document của `customers` có `_id` khớp theo quy tắc equality của MongoDB.
-- Gắn mảng kết quả vào trường `customer` của document đầu ra; nếu không tìm thấy thì mảng rỗng.
-- Document bên trái vẫn được giữ lại: đây là **left outer join**, không phải inner join mặc định.
-- Nếu trường `customer` đã tồn tại trên document nguồn, `as: "customer"` sẽ **ghi đè** trường đó trong kết quả aggregation. Chọn tên output không làm mất trường cần thiết.
+- For **each document** flowing through the pipeline, read `customerRef`.
+- Find `customers` documents whose `_id` matches under MongoDB equality rules.
+- Attach the array of matches to the `customer` field on the output document; empty array if none match.
+- The left-side document is preserved: this is a **left outer join**, not an inner join by default.
+- If `customer` already existed on the source document, `as: "customer"` **overwrites** it in the aggregation output. Pick output names carefully so needed fields are not clobbered.
 
-Ví dụ đầy đủ:
+Full example:
 
 ```javascript
 db.orders.aggregate([
@@ -139,7 +139,7 @@ db.orders.aggregate([
 ]);
 ```
 
-Kết quả điển hình:
+Typical result:
 
 ```json
 {
@@ -156,13 +156,13 @@ Kết quả điển hình:
 }
 ```
 
-`$lookup` **không phải khóa ngoại**. MongoDB không tự ngăn một đơn lưu `customerRef` đến khách hàng không tồn tại; không tự cascade delete/soft delete; không tự bảo đảm dữ liệu hai collection cập nhật cùng transaction. Các bất biến tham chiếu phải được application, chỉ mục duy nhất và/hoặc transaction thích hợp quản lý.
+`$lookup` **is not a foreign key constraint**. MongoDB does not prevent an order from storing a `customerRef` pointing to a nonexistent customer; it does not cascade deletes/soft deletes; and it does not wrap writes across two collections in a transaction automatically. Referential invariants must be managed via application logic, unique indexes, and/or transactions as appropriate.
 
-### 2.1. Không match, null và missing field
+### 2.1. Non-Matches, Null, and Missing Fields
 
-Với equality `$lookup`, MongoDB có những quy tắc đặc biệt cho field **thiếu** và giá trị `null`. Một trường local bị thiếu có thể được coi như `null` khi so khớp, và foreign field bị thiếu có thể cũng tham gia so khớp theo quy tắc đó. Vì thế, nếu dữ liệu có null/missing, không nên mặc định rằng “không có customerRef” luôn dẫn đến mảng rỗng.
+In equality `$lookup`, MongoDB has special rules for **missing** fields and `null` values. A missing local field can be treated like `null` when matching, and missing foreign fields can participate under the same rules. Therefore, with nulls or missing fields present, do not assume "no `customerRef`" always yields an empty array.
 
-Có thể áp dụng validation để `customerRef` luôn là chuỗi hợp lệ hoặc lọc riêng document chưa có tham chiếu:
+You can validate that `customerRef` is always a valid string or filter out unreferenced documents explicitly:
 
 ```javascript
 db.orders.aggregate([
@@ -179,17 +179,17 @@ db.orders.aggregate([
 ]);
 ```
 
-Nhưng lọc như vậy cũng **loại những đơn không có customerRef**, nên chỉ áp dụng nếu phù hợp hợp đồng API. Nếu cần giữ lại đơn guest checkout không có khách hàng, có thể sử dụng nhánh logic khác hoặc thiết kế schema cho trường guest rõ ràng. Test riêng null, missing và kiểu dữ liệu không khớp.
+However, filtering this way **excludes orders without `customerRef`**, so apply it only if the API contract permits. To retain guest-checkout orders lacking a customer, handle guest branches explicitly or model a dedicated guest schema. Test null, missing, and mismatched types separately.
 
-### 2.2. Một local field có thể nối tới nhiều document
+### 2.2. One Local Field Can Match Multiple Documents
 
-Equality lookup không cam kết `1:1` trừ khi foreign key có ràng buộc duy nhất, ví dụ `_id`. Nếu nối theo `customerId` mà collection `customers` có nhiều bản ghi trùng, mảng `customer` sẽ có nhiều phần tử. Trong mô hình nhiều tenant, nếu foreign key chỉ là `"C-9"` mà không kèm tenant, rất dễ nối nhầm dữ liệu tenant khác.
+An equality lookup does not guarantee `1:1` cardinality unless the foreign key is uniquely constrained, such as `_id`. Joining on `customerId` when `customers` holds duplicate records produces multiple elements in `customer`. In multi-tenant systems, a foreign key holding just `"C-9"` without tenant scope risks joining another tenant's records.
 
-Số kết quả trả về của stage lookup có thể làm một document trung gian phình to. Nếu một đơn liên kết hàng chục nghìn bản ghi, cần cân nhắc query riêng, giới hạn fan-out hoặc thay đổi mô hình.
+Large join result arrays can bloat intermediate documents. If one order links to tens of thousands of records, query separately, bound fan-out, or remodel the schema.
 
-## 3. $unwind: từ mảng kết quả nối thành các dòng
+## 3. `$unwind`: Turning a Joined Array into Rows
 
-`$lookup` luôn tạo một **mảng**, ngay cả khi khách hàng là quan hệ một-một. `$unwind` có thể biến mỗi phần tử của mảng thành một document pipeline, hữu ích cho DTO phẳng, group/sort hoặc filter sau join.
+`$lookup` always produces an **array**, even for one-to-one customer relationships. `$unwind` flattens each array element into a separate pipeline document, useful for flat DTOs, post-join grouping/sorting, or filtering.
 
 ```javascript
 db.orders.aggregate([
@@ -212,13 +212,13 @@ db.orders.aggregate([
 ]);
 ```
 
-- `preserveNullAndEmptyArrays: true` giữ đơn **không tìm được customer**, phù hợp khi muốn phát hiện orphan hoặc vẫn hiển thị đơn guest.
-- Nếu bỏ tùy chọn đó hoặc đặt `false`, những đơn có mảng kết quả rỗng có thể biến mất khỏi pipeline, khiến phép nối **hành xử gần với inner join**.
-- Nếu `customer` chứa nhiều document, `$unwind` tạo nhiều document đầu ra cho **cùng một đơn**. Đây là nguồn lỗi đếm sai và phân trang sai.
+- `preserveNullAndEmptyArrays: true` keeps orders **that matched no customer**, useful for orphan detection or guest orders.
+- Omitting that option or setting `false` drops orders with empty match arrays, making the join **behave like an inner join**.
+- If `customer` holds multiple documents, `$unwind` emits multiple output documents for **the same order**—a frequent source of wrong counts and broken pagination.
 
-Ví dụ, nếu một đơn nối ba shipment, `count(*)` sau `$unwind` sẽ đếm ba dòng pipeline, **không phải ba đơn hàng**. Khi cần đếm đơn duy nhất, đếm trước unwind hoặc `$group` theo khóa đơn/`$addToSet` tùy tình huống.
+For instance, if one order joins three shipments, counting rows after `$unwind` counts three pipeline rows, **not three orders**. To count unique orders, count prior to `$unwind` or `$group` by order key / `$addToSet` as appropriate.
 
-### Anti-join: tìm đơn có tham chiếu không hợp lệ
+### Anti-Join: Finding Orders with Invalid References
 
 ```javascript
 db.orders.aggregate([
@@ -240,13 +240,13 @@ db.orders.aggregate([
 ]);
 ```
 
-Truy vấn này là một ví dụ kiểm tra **orphan references**. Với dữ liệu lớn, nên chạy ở job kiểm tra có giới hạn/tối ưu index và theo dõi biến động trong lúc đối soát; không mặc định chạy toàn collection trong đường request trực tuyến.
+This query illustrates auditing **orphan references**. On large datasets, run it in bounded/indexed audit jobs accounting for concurrent mutations rather than running collection-wide checks on online request paths.
 
-## 4. Pipeline $lookup: nối có điều kiện theo tenant và thuộc tính
+## 4. Pipeline `$lookup`: Conditional Joins by Tenant and Attributes
 
-Dạng equality đơn giản phù hợp khi khóa ngoại đã được mã hóa đầy đủ và duy nhất. Khi cần nối nhiều điều kiện hoặc chỉ lấy một tập con, dùng `let` kết hợp pipeline của collection được nối.
+Simple equality fits when the foreign key is self-contained and unique. When joining on multiple conditions or retrieving a filtered subset, use `let` with a foreign `pipeline`.
 
-Ví dụ muốn lấy khách còn hoạt động, kiểm tra **cùng tenant**, đồng thời chỉ trả các field cần thiết:
+For example, fetching active customers, verifying **same tenant**, and projecting only needed fields:
 
 ```javascript
 db.orders.aggregate([
@@ -284,13 +284,13 @@ db.orders.aggregate([
 ]);
 ```
 
-Trong `let`, `$customerRef` và `$tenantId` được lấy từ **document nguồn đang xử lý**. Bên trong foreign pipeline, biến được tham chiếu bằng `$$customerKey` và `$$sourceTenant`. `$expr` cho phép so sánh field của foreign document với biến được truyền từ source document.
+In `let`, `$customerRef` and `$tenantId` read from the **current source document**. Inside the foreign pipeline, `$$customerKey` and `$$sourceTenant` reference those variables. `$expr` compares foreign document fields against variables passed from the source document.
 
-**Lưu ý quyền:** điều kiện tenant trong `$lookup` là một phần bảo vệ **trên dữ liệu đã cho phép truy cập**, không thay thế authentication/authorization ở application. Phải xác nhận caller được đọc đơn của tenant đó và những trường nhạy cảm nào trong `customers` được phép công bố. Tránh trường hợp local document lưu `customerRef` do client tự nhập trỏ sang tenant khác; kiểm tra cả lúc ghi và lúc nối.
+**Security note:** the tenant check inside `$lookup` only guards **data already authorized for processing**; it does not replace authentication/authorization in the application. Verify the caller may read that tenant's orders and which `customers` fields may be exposed. Prevent client-supplied `customerRef` values from pointing into another tenant by validating both on write and on join.
 
-### 4.1. Điều kiện nào tận dụng index?
+### 4.1. Which Conditions Can Leverage Indexes?
 
-Có thể tạo index trên foreign collection:
+You can create indexes on the foreign collection:
 
 ```javascript
 db.customers.createIndex(
@@ -303,15 +303,15 @@ db.orders.createIndex(
 );
 ```
 
-Nếu nối bằng `_id`, MongoDB thường đã có index đặc biệt trên `_id`. Composite index `(tenantId, customerId)` trong ví dụ phù hợp những truy vấn thực sự dùng **hai field này**, không nên nghĩ nó tự động cải thiện equality lookup đang so `_id`. Cần kiểm tra query shape bằng `explain`.
+When joining on `_id`, MongoDB already maintains the default `_id` index. The composite index `(tenantId, customerId)` helps queries matching **those two fields**—do not assume it automatically improves equality lookups comparing `_id`. Verify query shapes with `explain`.
 
-Trong `$lookup` pipeline, một số so sánh `$expr` giữa **field** và một **hằng số được xác định cho từng lần lookup** có thể tận dụng index của foreign collection, với các giới hạn quan trọng về operand trống/missing, loại biểu thức, multikey và phiên bản MongoDB. So sánh giữa **hai field động** không có cùng khả năng sử dụng index. Vì thế, không đoán chắc một pipeline phức tạp sẽ đi qua index chỉ vì đã tạo index.
+In pipeline `$lookup`, `$expr` comparisons between an **indexed field** and a **constant variable bound per lookup** can leverage foreign collection indexes, subject to important caveats around empty/missing operands, expression shape, multikey indexes, and MongoDB version. Comparing **two dynamic fields** does not share the same indexability. Never assume a complex pipeline uses an index solely because an index exists.
 
-Đối với dữ liệu nhiều tenant, một pattern ổn định hơn có thể là tạo khóa định danh ghép được server xác thực như `tenantId:customerId` và lookup đơn giản theo `_id`, rồi vẫn kiểm tra tenant trong application/query theo yêu cầu bảo mật. Đây là một **trade-off về schema**, không phải thủ thuật xóa bỏ nhu cầu phân quyền.
+For multi-tenant systems, a more predictable pattern is constructing a server-validated composite identifier like `tenantId:customerId`, running a simple equality lookup on `_id`, and still enforcing tenant checks in the application/query per security requirements. That is a **schema trade-off**, not a shortcut to bypass authorization.
 
-### 4.2. Có thể dùng pipeline để lấy số mục gần nhất
+### 4.2. Using a Pipeline to Fetch Bounded Recent Items
 
-Giả sử có collection `order_items`:
+Suppose `order_items` stores:
 
 ```json
 {
@@ -324,7 +324,7 @@ Giả sử có collection `order_items`:
 }
 ```
 
-Trên trang danh sách đơn, chỉ hiển thị tối đa ba dòng hàng gần nhất:
+On the order list page, show at most the three most recent lines:
 
 ```javascript
 db.orders.aggregate([
@@ -352,9 +352,9 @@ db.orders.aggregate([
 ]);
 ```
 
-`$limit: 20` bên ngoài chọn **20 đơn** trước khi join. `$limit: 3` bên trong lookup giới hạn **tối đa ba item cho mỗi đơn**. Cách này thường hợp lý hơn nối mọi item rồi cắt bớt trong application, **nếu** đường đọc thực sự chỉ cần ba item.
+The outer `$limit: 20` picks **20 orders** before joining. The inner `$limit: 3` caps **at most three items per order**. This generally outperforms joining every item and slicing in application code **when** the read path truly wants only three items.
 
-Để kiểm tra hiệu năng, thử index foreign:
+To test performance, try a foreign index:
 
 ```javascript
 db.order_items.createIndex(
@@ -362,77 +362,77 @@ db.order_items.createIndex(
 );
 ```
 
-Cần xác nhận query planner có dùng được index này với `$expr`/sort tương ứng; có thể cân nhắc schema/nối theo khóa đơn giản để cải thiện. Index không bảo đảm tự động loại bỏ chi phí join hoặc tránh mọi in-memory sort.
+Verify with `explain` whether the query planner exploits this index for `$expr`/sort; you might still consider normalizing join keys for simple equality lookup or reshaping the query. An index never automatically eliminates join overhead or all in-memory sorts.
 
-## 5. Embedding và referencing khác nhau trên những trục nào?
+## 5. How Embedding and Referencing Differ Across Key Axes
 
-| Tiêu chí | Nhúng document/subdocument | Lưu tham chiếu + `$lookup` |
+| Criterion | Embedded documents / subdocuments | Referencing + `$lookup` |
 | --- | --- | --- |
-| **Đọc một aggregate** | Thường một lần đọc lấy đủ dữ liệu đã nhúng | Phải kết hợp nhiều collection khi cần dữ liệu liên quan |
-| **Độ mới của trường phụ thuộc** | Bản copy có thể cũ; cũng có thể là snapshot lịch sử mong muốn | Có thể lấy thông tin hiện hành từ collection gốc tại thời điểm đọc |
-| **Tính nguyên tử** | Thay đổi trong **một document** có tính nguyên tử phù hợp với MongoDB | Thay đổi nhiều document có thể cần transaction hoặc eventual consistency |
-| **Cập nhật một thực thể dùng chung** | Cần cập nhật nhiều bản sao, có chi phí fan-out | Sửa một document khách hàng; đơn tham chiếu không cần sửa |
-| **Dung lượng** | Dữ liệu lặp trên nhiều document | Ít copy dữ liệu, nhưng phát sinh khóa tham chiếu/index |
-| **Kích thước document** | Mảng nhúng lớn có nguy cơ vượt giới hạn BSON document | Các document nhỏ hơn, nhưng kết quả join có thể vẫn rất lớn |
-| **Đọc phân trang/lọc liên quan** | Dữ liệu cục bộ dễ trả theo aggregate; lọc theo embedded array cần chú ý chỉ mục/multikey | Có thêm độ phức tạp join và sort/filter sau join |
-| **Ràng buộc tham chiếu** | Quan hệ nội bộ một document dễ giữ nhất quán hơn | Cần quản lý orphan, cascade/soft delete và key duy nhất |
-| **Đánh đổi hệ thống** | Tăng khối lượng ghi/cập nhật nhiều bản sao | Tăng độ phức tạp/trễ trên đường đọc có join |
-| **Thay đổi schema** | Migration có thể cần cập nhật nhiều bản copy | Migration ở collection nguồn độc lập hơn, nhưng DTO/join contract có thể đổi |
+| **Single-aggregate read** | Usually one read fetches all embedded data | Must combine collections when related data is needed |
+| **Freshness of dependent fields** | Copy can go stale; also works well for deliberate historical snapshots | Can read current values from source collection at query time |
+| **Atomicity** | Updates within **one document** are atomic in MongoDB | Cross-document edits may need transactions or eventual consistency |
+| **Updating a shared entity** | Must update many copies (fan-out write cost) | Edit one customer document; referencing orders stay untouched |
+| **Storage space** | Repeated data across many documents | Less data duplication, though extra reference keys/indexes |
+| **Document size** | Large embedded arrays risk hitting the BSON size limit | Smaller individual documents, though join outputs can still bloat |
+| **Paginated / filtered related reads** | Local data returned with aggregate; filtering embedded arrays requires multikey awareness | Adds join complexity and post-join sort/filter constraints |
+| **Referential integrity** | Intra-document consistency is straightforward | Must manage orphans, cascade/soft delete, and unique keys |
+| **System trade-off** | Higher write/update fan-out across copies | Higher read complexity and latency on joined paths |
+| **Schema evolution** | Migrations may need to rewrite many copies | Source migrations stay decoupled, yet DTO/join contracts can shift |
 
-**Không có quy tắc “nhúng luôn nhanh” hoặc “join luôn chậm”**. Một embedding lớn khiến document bị viết lại thường xuyên hoặc mảng tăng không giới hạn có thể đắt hơn tham chiếu. Ngược lại, một `$lookup` 1:1 theo `_id` trên tập 20 đơn với index tốt có thể hoàn toàn đáp ứng SLO. Quyết định phải dựa trên **workload và dữ liệu thật**.
+**There is no rule that "embedding is always fast" or "joins are always slow".** Heavy embedding causing frequent rewrites or unbounded arrays can cost far more than referencing. Conversely, a 1:1 `$lookup` by `_id` over 20 orders with proper indexes can easily meet SLOs. Decide from **real workloads and data**.
 
-### 5.1. Giới hạn kích thước document
+### 5.1. Document Size Limits
 
-MongoDB có giới hạn kích thước BSON document thông thường **16 MiB**. Embedding các sự kiện hoặc item tăng không giới hạn có thể khiến document nguồn chạm giới hạn. `$lookup` cũng có thể tạo một **document kết quả** chứa mảng join lớn đến mức vượt giới hạn áp dụng cho kết quả/giữa các stage; không dùng referencing rồi tự động nối hết hàng triệu document vào một mảng để né giới hạn.
+MongoDB enforces a standard **16 MiB** BSON document size limit. Embedding unbounded events or line items eventually drives documents into that ceiling. `$lookup` can also produce an **output document** whose joined array exceeds size limits between stages; do not reference only to blindly stuff millions of child documents into one joined array.
 
-Giải pháp thường gặp:
+Common strategies:
 
-- Nhúng tập **nhỏ, có giới hạn**, thường được đọc cùng document.
-- Lưu **collection riêng** cho phần tăng không giới hạn; truy vấn phân trang theo khóa liên kết.
-- Giữ **summary/bounded preview** trong document chính, dữ liệu đầy đủ ở collection khác.
-- Tránh lưu mọi revision, event và activity log vào một mảng nhúng duy nhất.
+- Embed **small, bounded** sets usually read together with the parent document.
+- Store **separate collections** for unbounded child sets, queried with pagination on the link key.
+- Keep a **summary or bounded preview** in the parent document and full history in another collection.
+- Never dump all revisions, events, and activity logs into one embedded array.
 
-### 5.2. One-to-one, one-to-few, one-to-many
+### 5.2. One-to-One, One-to-Few, One-to-Many
 
-- **1:1** (địa chỉ cấu hình của một đơn tại thời điểm mua): embedding thường đơn giản nếu dữ liệu là một phần aggregate và cùng vòng đời.
-- **1:vài phần tử có giới hạn** (ba ảnh thu nhỏ của sản phẩm): có thể nhúng nếu đọc cùng thường xuyên và cập nhật ít.
-- **1:nhiều hoặc không giới hạn** (lịch sử đăng nhập, hàng triệu bình luận): thường nên tách collection và phân trang.
-- **N:N** (sản phẩm thuộc nhiều chiến dịch, người dùng có nhiều role): referencing thường giúp tránh lặp không kiểm soát, nhưng vẫn phải thiết kế index/truy vấn cho các chiều cần đọc.
+- **1:1** (a shipping address snapshot at purchase time): embedding is simple when data belongs to the aggregate and shares its lifecycle.
+- **1:few bounded** (three product thumbnails): embedding works well when read together and updated rarely.
+- **1:many or unbounded** (login history, millions of comments): split into a separate collection and paginate.
+- **N:N** (products in many campaigns, users with many roles): referencing avoids uncontrolled duplication while requiring indexes and queries for each read direction.
 
-Không dùng số lượng phần tử hiện tại của dữ liệu demo làm tiêu chuẩn. Cần ước lượng tăng trưởng, giới hạn nghiệp vụ, số lần cập nhật/ngày, tỉ lệ read/write và kích thước BSON khi dữ liệu tăng.
+Never judge by demo item counts. Estimate growth, business caps, daily update rates, read/write ratios, and BSON footprint at scale.
 
-## 6. Quyết định theo vòng đời và tính nhất quán của dữ liệu
+## 6. Deciding by Data Lifecycle and Consistency
 
-Một câu hỏi quan trọng là **dữ liệu đang biểu diễn sự thật ở thời điểm nào**.
+A pivotal question is **what point in time the data represents**.
 
-### 6.1. Snapshot lịch sử khác dữ liệu hồ sơ hiện tại
+### 6.1. Historical Snapshot vs. Current Profile Data
 
-Với hóa đơn, `customerSnapshot.displayNameAtPurchase` và `unitPriceMinorAtPurchase` nên phản ánh thông tin lúc giao dịch. Nếu nối với hồ sơ khách và bảng giá hiện tại, hóa đơn cũ có thể “đổi nội dung” ngoài ý muốn khi khách sửa tên hoặc sản phẩm đổi giá.
+On invoices, `customerSnapshot.displayNameAtPurchase` and `unitPriceMinorAtPurchase` should reflect facts at transaction time. Joining live customer profiles and current price lists would retroactively mutate old invoices when customers rename themselves or prices change.
 
-Ngược lại, API “khách hàng hiện có bao nhiêu đơn” hoặc màn hình chăm sóc khách cần dữ liệu mới nhất ở `customers`, nên referencing/lookup là lựa chọn hợp lý. Mô hình lai có thể lưu **snapshot bất biến** và **foreign key chuẩn** trong một đơn.
+Conversely, APIs asking "how many orders does this customer currently have" or customer-support screens need live `customers` data, making referencing/`$lookup` natural. Hybrid models store both an **immutable snapshot** and a **canonical foreign key** on the order.
 
-### 6.2. Không tồn tại foreign key tự động
+### 6.2. No Automatic Foreign Keys
 
-Nếu một khách hàng bị xóa:
+When a customer is deleted:
 
-- Các đơn còn giữ `customerRef`, dù không còn customer tương ứng.
-- `$lookup` trả mảng rỗng, hoặc nhiều logic phía application có thể diễn giải là guest/anonymous.
-- Nếu bị **xóa mềm** (`deletedAt`), simple lookup vẫn trả customer nếu không có filter loại bỏ.
-- Việc xóa khách có thể không được phép vì ràng buộc pháp lý/nghiệp vụ, hoặc cần ẩn thông tin cá nhân nhưng vẫn giữ số liệu hóa đơn.
+- Orders retain `customerRef`, even with no matching customer left.
+- `$lookup` returns an empty array, which careless application logic might misinterpret as guest/anonymous.
+- With **soft delete** (`deletedAt`), a bare lookup still returns the customer unless filtered out.
+- Hard deletion may be prohibited by legal/compliance rules, or PII may need anonymization while retaining invoice totals.
 
-Phải định nghĩa chính sách: **restrict, anonymize, soft delete, detach reference, archive**, hay cascade có kiểm soát. MongoDB không tự quyết định policy nghiệp vụ này thay cho application.
+Define an explicit policy: **restrict, anonymize, soft delete, detach reference, archive**, or controlled cascade. MongoDB will not decide this business policy for you.
 
-### 6.3. Thay đổi hai collection có cần transaction?
+### 6.3. Do Updates Across Two Collections Require a Transaction?
 
-Giả sử tạo đơn đồng thời cập nhật bộ đếm `totalOrders` của khách hàng, hoặc chuyển trạng thái đơn kèm ghi outbox event. Hai write sang hai document/collection khác nhau **không nằm trong một atomic single-document update**. Nếu bất biến yêu cầu tất cả hoặc không cái nào, cân nhắc MongoDB transaction theo khả năng server và chi phí thực tế.
+Suppose creating an order also updates a customer's `totalOrders` counter, or transitioning order status writes an outbox event. Two writes to two different documents/collections **do not form a single atomic document update**. When invariants require all-or-nothing, evaluate MongoDB transactions against server support and real cost.
 
-`$lookup` giúp **đọc liên kết**, không tự tạo transaction ghi hay snapshot nhiều collection. Một aggregation không có read concern/transaction phù hợp không được hứa “toàn bộ dữ liệu từ các collection được quan sát tại cùng một thời điểm giao dịch”. Khi cần snapshot nhất quán cho nhiều lần đọc hoặc nhiều collection, xem `readConcern: "snapshot"` và transaction/session theo yêu cầu, với write concern phù hợp khi commit.
+`$lookup` performs a **joined read**, not a write transaction or multi-collection snapshot. An aggregation without suitable read concern/transactions cannot promise "all collections observed at one exact transactional instant". When cross-collection read snapshots are required, evaluate `readConcern: "snapshot"` and sessions/transactions alongside commit write concerns.
 
-Nếu một collection là read model/cache dẫn xuất, có thể chấp nhận eventual consistency: lưu nguồn + outbox trong transaction phù hợp, rồi consumer cập nhật bản chiếu với `eventId`/`version`. Đây là một trade-off khác với join trực tiếp trong cùng database.
+If one collection is a derived read model/cache, eventual consistency may suffice: write the source + outbox inside a transaction, then let consumers update the projection idempotently using `eventId`/`version`. That is a distinct trade-off from synchronous in-database joins.
 
-## 7. Chỉ mục: tối ưu đường match cả hai phía của phép nối
+## 7. Indexing: Optimizing Both Sides of the Join
 
-Trong một aggregation như:
+In an aggregation such as:
 
 ```javascript
 db.orders.aggregate([
@@ -448,29 +448,29 @@ db.orders.aggregate([
 ]);
 ```
 
-Có hai nhóm truy cập khác nhau:
+There are two distinct access paths:
 
-1. **Đường source**: tìm 20 đơn đúng tenant, status và thứ tự. Index ví dụ `{tenantId:1,status:1,createdAt:-1,_id:-1}` có thể giúp lọc/sort/limit.
-2. **Đường foreign**: tìm customer theo `_id`. Index mặc định trên `_id` thường là đường truy cập có lợi.
+1. **Source path**: locate 20 orders matching tenant, status, and order. An index like `{tenantId:1,status:1,createdAt:-1,_id:-1}` can assist filter, sort, and limit.
+2. **Foreign path**: look up customers by `_id`. The default `_id` index usually handles this efficiently.
 
-Đo index theo **điều kiện lọc thực sự**: nếu source còn `deletedAt:null`, index cho số lượng dữ liệu sống/deleted và distribution cũng cần được đánh giá. Chỉ mục có chi phí bộ nhớ/đĩa và làm chậm ghi, nên không tạo mọi tổ hợp chỉ để thử cho có.
+Size and select indexes based on **real predicates**: if source queries also filter `deletedAt:null`, evaluate live/deleted skew too. Indexes cost RAM/disk and slow writes, so never blindly create permutations.
 
-### Thứ tự stage có ý nghĩa
+### Stage Ordering Matters
 
-- Nếu chỉ cần 20 **đơn mới nhất** và hiển thị thông tin khách, thường đặt `$match → $sort → $limit` trước `$lookup`.
-- Nếu yêu cầu là “20 đơn mới nhất của khách đang GOLD”, **phải xác định GOLD theo khách hiện tại hay snapshot**, và có thể phải lọc sau `$lookup` để đúng tập kết quả. Đẩy `$limit` trước join khi filter phụ thuộc foreign collection sẽ thay đổi nghĩa: có thể trả thiếu đơn đúng điều kiện.
-- `$project` giúp giảm kích thước document đầu ra, nhưng query optimizer có thể đã tự tối ưu field dependency; không giả định thêm một stage `$project` đầu pipeline luôn làm nhanh hơn.
-- `$unwind` trước `$limit` có thể thay đổi đối tượng phân trang từ “đơn hàng” sang “dòng kết quả đã join”. Cần đặc biệt chú ý khi foreign quan hệ 1:N.
+- To return the 20 **newest orders** enriched with customer info, keep `$match → $sort → $limit` before `$lookup`.
+- If the requirement is "20 newest orders of customers currently in tier GOLD", **decide whether GOLD means current tier or purchase-time snapshot**; current tier may require filtering after `$lookup`. Pushing `$limit` ahead of a join when filters depend on the foreign collection breaks correctness by returning fewer than 20 qualifying orders.
+- `$project` shrinks outputs, yet the optimizer often prunes unused fields automatically; never assume adding an early `$project` automatically speeds up execution.
+- `$unwind` before `$limit` shifts pagination granularity from "orders" to "joined rows"—watch out on 1:N joins.
 
-### Index và sorting trên foreign collection
+### Indexing and Sorting on the Foreign Collection
 
-Nếu cần item mới nhất theo từng đơn, index `{tenantId:1,orderRef:1,createdAt:-1,_id:-1}` đáng để thử. Nhưng khi `$lookup` dùng `$expr`, khả năng tận dụng index và sort **có giới hạn**. Nên kiểm tra thực tế với `explain`; có thể dùng equality lookup theo một khóa foreign đơn giản đã chuẩn hóa nếu phù hợp, hoặc thay thiết kế truy vấn.
+To fetch the newest items per order, `{tenantId:1,orderRef:1,createdAt:-1,_id:-1}` is worth testing. Yet inside pipeline `$lookup` using `$expr`, index and sort exploitation **has limits**. Verify via `explain`; sometimes switching to a normalized composite key with equality lookup or rethinking the query shape helps.
 
-**Đừng nhầm index source với index foreign:** tạo `{customerRef:1}` trên `orders` không tự giúp MongoDB tìm `customers` nhanh hơn theo `_id`; nó có ích cho truy vấn ngược “tìm tất cả đơn của customer” hoặc những filter source dùng `customerRef`.
+**Never confuse source indexes with foreign indexes:** creating `{customerRef:1}` on `orders` does not speed up looking up `customers` by `_id`; it serves reverse queries like "find all orders of a customer" or source filters on `customerRef`.
 
-## 8. Đo hiệu năng $lookup bằng explain và benchmark
+## 8. Measuring `$lookup` Performance with `explain` and Benchmarks
 
-Một truy vấn đúng cú pháp chưa đủ để kết luận phù hợp production. MongoDB cung cấp `explain` để khảo sát kế hoạch truy vấn và thống kê thực thi:
+Syntactic validity never proves production readiness. Use `explain` to inspect the query plan and execution stats:
 
 ```javascript
 db.orders.explain("executionStats").aggregate([
@@ -486,33 +486,33 @@ db.orders.explain("executionStats").aggregate([
 ]);
 ```
 
-Những thứ cần kiểm tra (field hiển thị và dạng plan có thể khác theo phiên bản/engine):
+Check (exact fields and plan structures vary by version and engine):
 
-| Dữ liệu quan sát | Câu hỏi |
+| Observed data | Question |
 | --- | --- |
-| `totalDocsExamined`, `totalKeysExamined` hoặc metric tương ứng | Có đang quét quá nhiều so với số đơn cần trả không? |
-| Các stage index scan / collection scan | Source và foreign có dùng đường truy cập phù hợp không? |
-| Số document đầu vào/đầu ra `$lookup` | Độ lớn fan-out có vượt dự kiến không? |
-| Thông số foreign collection/index trong explain nếu được hiển thị | Join có phải tìm đi tìm lại trên tập lớn không? |
-| Memory/sort, thời gian thực thi, spill nếu có | Query có nguy cơ tốn RAM/đĩa khi dữ liệu tăng không? |
-| Latency P50/P95/P99 đo từ Java | Có đáp ứng SLO dưới tải đồng thời, không chỉ trên shell không? |
+| `totalDocsExamined`, `totalKeysExamined`, or equivalents | Is it scanning far more than the number of orders returned? |
+| Index scan / collection scan stages | Do both source and foreign collections use proper access paths? |
+| Document counts entering/leaving `$lookup` | Is fan-out larger than expected? |
+| Foreign collection/index stats in explain if shown | Is the join scanning large foreign sets repeatedly? |
+| Memory, sort, execution time, spill if reported | Risk of heavy RAM or disk usage as data grows? |
+| P50/P95/P99 latency measured from Java | Does it meet SLOs under concurrent load, not just in shell? |
 
-Các phiên bản MongoDB có những tối ưu và biểu diễn plan khác nhau, gồm khả năng thực thi `$lookup` bằng **slot-based execution engine** trong các điều kiện phù hợp. Không suy ra mọi `$lookup` luôn chạy theo cùng một thuật toán hoặc mọi pipeline có `let` đều được tối ưu như equality join. Dùng `explain` trên server/version thật và giám sát sau nâng cấp.
+MongoDB releases introduce varying optimizations and plan shapes, including executing eligible `$lookup` stages on the **slot-based execution engine**. Never assume every `$lookup` uses one fixed algorithm or that `let` pipelines optimize identically to equality joins. Inspect `explain` on your target server version and re-verify after upgrades.
 
-### Benchmark phải so cùng nghiệp vụ
+### Benchmarks Must Compare Equivalent Business Semantics
 
-So sánh hai phương án:
+Comparing two approaches:
 
-- **Embedding**: đọc 20 đơn có customer snapshot ngay trong `orders`.
-- **Referencing**: đọc 20 đơn rồi lookup current customer từ `customers`.
+- **Embedding**: read 20 orders already containing customer snapshots in `orders`.
+- **Referencing**: read 20 orders then look up current customers from `customers`.
 
-Nhưng nếu embedded version dùng snapshot ở thời điểm mua và reference version dùng current name, hai truy vấn **không trả cùng dữ liệu nghiệp vụ**. Trước khi so latency, phải chọn cùng semantics (ví dụ luôn hiển thị current customer name, hoặc luôn hiển thị snapshot), sau đó thiết kế hai phương án thực sự trả dữ liệu tương đương.
+If the embedded version holds purchase-time snapshots while the referenced version returns live names, the two queries **do not return the same business data**. Before comparing latency, lock down identical semantics (either both live names or both historical snapshots) and implement two semantically equivalent variants.
 
-Phải đo cả **đường ghi**: khi khách sửa tên, embedding cần sửa bao nhiêu đơn? Nếu không cần sửa vì đó là snapshot bất biến, không nên tính công việc cập nhật thừa. Với referencing, đọc có join đắt hơn nhưng cập nhật hồ sơ ở một nơi có thể rẻ hơn.
+Measure **write paths** too: when a customer changes their name, how many orders must embedding rewrite? If none (because snapshots are immutable), don't penalize embedding with unnecessary updates. With referencing, reads pay join overhead while profile edits touch one document.
 
-## 9. Java Driver: equality lookup, unwind, sort và phân trang
+## 9. Java Driver: Equality Lookup, Unwind, Sort, and Pagination
 
-MongoDB Java Sync Driver có các builder trong `com.mongodb.client.model.Aggregates` và các kiểu `Bson`. Ví dụ lấy tối đa 20 đơn hoạt động gần nhất của một tenant, kèm thông tin khách nếu còn tồn tại:
+The MongoDB Java Sync Driver exposes builders in `com.mongodb.client.model.Aggregates` and `Bson` types. Example reading up to 20 recent active orders for a tenant, joined with customer info if present:
 
 ```java
 import java.util.ArrayList;
@@ -568,17 +568,17 @@ public final class MongoOrdersWithCustomers {
 }
 ```
 
-Các lưu ý quan trọng:
+Key considerations:
 
-- `eq("deletedAt", null)` của MongoDB còn match khi field không tồn tại; cần xác định hợp đồng giữa missing và null.
-- `customerRef` được ví dụ coi là khóa duy nhất theo tenant do server cấp. Nếu schema đang dùng `ObjectId` hay khóa khác, truyền đúng **kiểu BSON**; một chuỗi giống ObjectId không tự tương đương ObjectId.
-- `$unwind` không nhân dòng khi foreign `_id` duy nhất; nếu đổi field nối sang non-unique, cách phân trang từ “20 đơn” có thể tạo hơn 20 row.
-- Method chưa thêm authorization; application phải cung cấp tenant được xác thực. Không nối/trả thông tin khách nhạy cảm chỉ vì client gửi một tenant ID.
-- Đây là dữ liệu thô `Document`; production thường ánh xạ sang DTO để kiểm soát null, kiểu số và danh sách trường được công bố.
+- MongoDB's `eq("deletedAt", null)` also matches missing fields; define the contract between missing and explicit null.
+- `customerRef` is treated as a server-issued per-tenant unique key. If the schema uses `ObjectId` or another type, pass the exact **BSON type**; a hex string does not match an `ObjectId`.
+- `$unwind` does not multiply rows when foreign `_id` is unique; joining on a non-unique field can turn "20 orders" into more than 20 rows.
+- This method omits authorization; the application must supply the authenticated tenant. Never join or leak sensitive customer data based on a client-supplied tenant ID.
+- This returns raw `Document`s; production code usually maps to DTOs to control nulls, numeric types, and exposed fields.
 
-### 9.1. Java với pipeline lookup dùng let/$expr
+### 9.1. Java with Pipeline Lookup Using `let`/`$expr`
 
-Khi không thể dùng equality đơn giản, có thể xây stage bằng `Document` để biểu diễn đúng cú pháp MongoDB. Ví dụ lấy ba item mới nhất cho mỗi đơn, cần giữ tenant và order key:
+When simple equality does not suffice, construct the stage with `Document` to express MongoDB syntax directly. Example fetching up to three newest items per order while enforcing tenant and order keys:
 
 ```java
 import java.util.ArrayList;
@@ -633,13 +633,13 @@ public final class MongoRecentItemsQuery {
 }
 ```
 
-Mã này minh họa API `Bson/Document`; `limit(20)` ở source **chưa có `sort` ổn định**, nên **không** dùng nguyên xi cho API “20 đơn mới nhất”. Nếu triển khai endpoint phân trang/thứ tự, thêm `sort(createdAt,-1,_id,-1)` trước `limit` và thử index tương ứng. Điểm được minh họa là **phạm vi của `$limit` trong foreign pipeline** và cách truyền biến `let` vào `$expr`.
+This illustrates the `Bson/Document` API; the outer `limit(20)` here **lacks a deterministic `sort`**, so do **not** use it verbatim for a "20 newest orders" endpoint. For paginated/ordered endpoints, add `sort(createdAt,-1,_id,-1)` before `limit` and test matching indexes. What this demonstrates is **scoping `$limit` inside the foreign pipeline** and passing `let` variables into `$expr`.
 
-Khi dựng query từ input bên ngoài, chỉ đưa giá trị vào vị trí dữ liệu theo API phù hợp, whitelist các trường được phép sort/filter và tránh tùy tiện ghép tên field/operator từ chuỗi client. Quy tắc này đặc biệt quan trọng với pipeline động.
+When building queries from external inputs, pass values strictly as data via safe APIs, allowlist sortable/filterable fields, and never concatenate client strings as field names or operators—especially inside dynamic pipelines.
 
-## 10. Phân trang và join 1:N: tránh nhân số dòng
+## 10. Pagination and 1:N Joins: Avoiding Row Multiplication
 
-Giả sử một đơn có 200 item. Nếu API chỉ trả 20 đơn, pipeline sau có vấn đề:
+Suppose an order has 200 items. If an API wants 20 orders, this pipeline is broken:
 
 ```javascript
 db.orders.aggregate([
@@ -654,9 +654,9 @@ db.orders.aggregate([
 ]);
 ```
 
-`$limit:20` áp dụng cho **các dòng đã unwind**, không phải 20 đơn; có thể chỉ lấy item của **đơn đầu tiên**. Thứ tự chưa rõ cũng khiến kết quả thiếu ổn định.
+`$limit: 20` caps **unwound item rows**, not 20 orders; it might return items from **just the first order**. Undefined ordering also makes results unstable.
 
-Nếu UI cần 20 đơn kèm ba item preview, có thể dùng pipeline kiểu ở phần 4:
+If the UI wants 20 orders with three preview items each, use the Section 4 pattern:
 
 ```javascript
 db.orders.aggregate([
@@ -680,29 +680,29 @@ db.orders.aggregate([
 ]);
 ```
 
-Còn nếu UI yêu cầu tất cả item của **một đơn**, thường đọc collection `order_items` riêng theo `orderRef` và phân trang có chỉ mục. Có thể dùng keyset pagination theo `(createdAt,_id)` thay vì `skip` lớn nếu dữ liệu/thứ tự phù hợp. Khi cần total count, tránh đếm số dòng sau unwind thay vì số đơn; cân nhắc query `countDocuments` ở source theo filter tương ứng.
+When the UI needs all items of **one order**, query `order_items` directly by `orderRef` with indexed pagination—using keyset pagination on `(createdAt, _id)` instead of large `skip` where applicable. For total order counts, never count post-unwind rows; use `countDocuments` on the source collection with the matching filter.
 
-### Có phải $lookup giải quyết N+1 query?
+### Does `$lookup` Solve N+1 Queries?
 
-Một `$lookup` hợp lý có thể thay nhiều request application `findCustomer(id)` trong vòng lặp bằng một aggregation, giảm round-trip. Nhưng nếu mỗi document source gây một foreign lookup có chi phí lớn và fan-out cao, tổng công việc tại database vẫn đáng kể; giảm round-trip không đồng nghĩa giảm toàn bộ CPU/IO. Một phương án khác là **batch fetch**: lấy 20 customer ID khác nhau, truy vấn `$in` một lần rồi ghép trong Java. Cả hai cần đo hiệu năng và xem tính nhất quán với yêu cầu API.
+A well-indexed `$lookup` can replace N application-side `findCustomer(id)` calls in a loop with a single aggregation, cutting round-trips. Yet if each source document triggers costly foreign lookups or high fan-out, total database work remains heavy; fewer round-trips do not equal zero CPU/I/O. An alternative is **batch fetching**: collect the 20 distinct customer IDs, run one `$in` query, and merge in Java. Benchmark both and weigh consistency requirements.
 
-## 11. Tính nhất quán và lỗi dữ liệu trong phép nối
+## 11. Consistency and Data Errors in Joins
 
-### 11.1. Khi customer thay đổi đồng thời với lúc đọc đơn
+### 11.1. When Customers Change Concurrently with Order Reads
 
-Đường đọc join có thể gặp:
+Joined reads can encounter:
 
-- Đơn tham chiếu customer vừa bị soft delete; foreign pipeline lọc customer nên trả mảng rỗng.
-- Customer đổi tên giữa các thao tác; dữ liệu current display name không còn giống snapshot hóa đơn.
-- Tên khách được copy vào `orders` nhưng job đồng bộ chưa chạy; embedded copy lệch nguồn.
-- Một transaction sửa nhiều document chưa commit; ứng dụng yêu cầu snapshot báo cáo nhưng đọc theo policy không phù hợp.
-- Read preference đưa truy vấn tới node/replica đang chậm, khiến thấy phiên bản khác mong đợi.
+- An order references a recently soft-deleted customer; the filtered foreign pipeline returns an empty array.
+- A customer updates their name between operations; live display name diverges from invoice snapshots.
+- Copied names in `orders` lag behind an async sync job; embedded copies diverge from source.
+- An uncommitted multi-document transaction or an unsuitable read policy causes reporting inconsistencies.
+- Read preference routes queries to a lagging secondary, returning older state than expected.
 
-**Không hứa rằng `$lookup` tự cấp một snapshot nhất quán xuyên nhiều collection theo mọi cấu hình.** Nếu hợp đồng đòi đọc nhiều collection ở một mốc thống nhất, thiết kế session/transaction với read concern được hỗ trợ, kiểm tra topology và chi phí; nếu chỉ cần dữ liệu hiện tại “đủ mới” cho catalogue, có thể công bố mức stale cho phép.
+**Never promise that `$lookup` automatically delivers a consistent cross-collection snapshot under all configurations.** If the contract demands reading multiple collections at a single consistent point, design sessions/transactions with supported read concerns and evaluate topology and cost; if catalogs tolerate slight staleness, state acceptable staleness bounds explicitly.
 
-### 11.2. Chỉ mục duy nhất và integrity
+### 11.2. Unique Indexes and Integrity
 
-Với foreign key không phải `_id`, cần đặt ràng buộc đúng ngữ nghĩa:
+For non-`_id` foreign keys, enforce matching uniqueness rules:
 
 ```javascript
 db.customers.createIndex(
@@ -711,91 +711,90 @@ db.customers.createIndex(
 );
 ```
 
-Index unique ngăn hai khách cùng `customerId` trong tenant ở collection đó, nhưng **không** bảo đảm mọi `orders.customerRef` đều có customer tương ứng. Phải có check lúc ghi, transaction nếu các điều kiện nghiệp vụ cần, và job audit orphan theo chu kỳ.
+This unique index prevents two customers from sharing `customerId` within a tenant, yet **does not** guarantee every `orders.customerRef` points to an existing customer. Enforce write-time checks, use transactions where invariants demand them, and run periodic orphan audits.
 
-### 11.3. Kích thước kết quả và xử lý dữ liệu thiếu
+### 11.3. Result Sizing and Handling Missing Data
 
-Khi `$lookup` không có kết quả, ứng dụng phải phân biệt:
+When `$lookup` returns empty, distinguish:
 
-- Guest checkout được phép không có customer.
-- Customer đã xóa mềm và cố tình ẩn danh.
-- Tham chiếu sai hoặc record ngoại bị xóa ngoài policy.
-- Read concern/replica hoặc pipeline filter khiến dữ liệu chưa thấy.
+- Guest checkout legitimately having no customer.
+- Soft-deleted or deliberately anonymized customer.
+- Corrupted reference or out-of-policy deletion.
+- Read concern/replica lag or pipeline filter hiding the record.
 
-Không tự mặc định `customerName = ""` rồi coi đó là dữ liệu hợp lệ. DTO có thể biểu diễn `Optional<CustomerSummary>` và mã trạng thái liên kết riêng khi cần. Log cảnh báo orphan theo cách không lộ PII, và tránh phát sinh hàng triệu log trùng cho cùng dữ liệu trong mỗi request.
+Never silently default `customerName = ""` as valid data. DTOs can expose `Optional<CustomerSummary>` and an explicit link status code. Log orphan warnings without exposing PII, and avoid spamming millions of duplicate log lines on every request.
 
-## 12. MongoDB sharding, giới hạn truy vấn và tác động mở rộng
+## 12. MongoDB Sharding, Query Limits, and Scaling Impact
 
-Khi scale theo sharded cluster, join có thể phát sinh thêm chi phí tùy cách định vị dữ liệu, shard key của source/foreign và việc dữ liệu phải được xử lý giữa các shard. MongoDB hỗ trợ `$lookup` với sharded `from` collection ở các phiên bản server đủ mới (từ MongoDB 5.1); **không được giả định mọi phiên bản đều có khả năng/giới hạn giống nhau**.
+In sharded clusters, joins incur extra cost depending on data locality, source/foreign shard keys, and cross-shard coordination. MongoDB supports `$lookup` against sharded `from` collections starting in newer server releases (MongoDB 5.1+); **never assume identical capabilities or limits across all versions**.
 
-### Điều cần ghi vào kế hoạch thiết kế
+### Checklist for Your Architecture Plan
 
-- **Phiên bản MongoDB:** khả năng join, `$lookup` pipeline, sharded source/foreign, index và giới hạn stage có thể khác nhau.
-- **Shard key và tenant scope:** equality filter có đủ thông tin để khoanh vùng shard hay phải tìm trên nhiều shard?
-- **Dữ liệu hot:** một tenant/customer có quá nhiều đơn hay không; những truy vấn nào tạo fan-out lớn?
-- **Read/write concern và routing:** API có chịu stale read không; mức xác nhận ghi phù hợp không?
-- **Bộ nhớ/đĩa:** stage sort/group/lookup có khả năng tiêu thụ tài nguyên cao; đánh giá khả năng/giới hạn spill và những stage không được spill theo phiên bản.
-- **Giới hạn BSON và document size:** tránh mảng join hoặc mảng nhúng không giới hạn.
-- **Nâng cấp/migration:** xác nhận query plan và kết quả sau nâng cấp, không áp đặt giả định từ một môi trường standalone sang sharded cluster.
+- **MongoDB version:** join features, pipeline `$lookup`, sharded source/foreign support, indexability, and stage limits vary by version.
+- **Shard key and tenant scope:** do equality filters isolate a single shard or scatter across shards?
+- **Hot data:** does one tenant or customer own huge order volumes, creating massive fan-out?
+- **Read/write concern and routing:** can the API tolerate stale reads; is write acknowledgment strong enough?
+- **Memory/disk:** sort, group, and lookup stages consume heavy resources; know spill rules and non-spillable stages per version.
+- **BSON and document size limits:** avoid unbounded joined arrays or embedded arrays.
+- **Upgrades/migrations:** re-verify plans and outputs after upgrades rather than carrying over standalone assumptions to sharded clusters.
 
-Đừng dùng `allowDiskUse: true` như giải pháp vạn năng cho mọi phép join. Tùy stage và phiên bản, có giới hạn không thể giải quyết chỉ bằng spill; việc viết ra đĩa cũng tăng latency/IO. Đôi khi giải pháp đúng là **giới hạn fan-out, thay query shape, bổ sung chỉ mục hoặc thay data model**.
+Never treat `allowDiskUse: true` as a cure-all for expensive joins. Depending on stage and version, some limits cannot be bypassed via spilling, and disk writes hurt latency and I/O. Often the right fix is **bounding fan-out, reshaping queries, adding indexes, or changing the data model**.
 
-### MongoDB và các kiểu NoSQL khác
+### MongoDB vs. Other NoSQL Models
 
-Nếu nghiệp vụ chủ yếu truy vấn **quan hệ sâu và nhiều bước**, graph database như Neo4j có thể là hướng xem xét theo workload; nếu cần key lookup/cache nhanh, Redis có vai trò khác; Cassandra tối ưu các đường đọc theo partition đã thiết kế. Tuy nhiên, thay engine không làm phép nối giữa các sản phẩm tự động trở thành giao dịch nguyên tử. Trong module này, trước khi thêm kho mới, hãy đo nhu cầu thực tế và đánh giá gánh nặng vận hành, dữ liệu dẫn xuất và độ trễ đồng bộ.
+If the domain revolves around **deep, multi-hop relationship traversals**, a graph database like Neo4j fits evaluating; for fast key lookups/caches, Redis serves a distinct role; Cassandra optimizes partition-keyed access paths. Still, changing datastores never turns cross-product operations into atomic transactions. Before introducing another store, measure real needs and weigh operational complexity, derived data, and synchronization lag.
 
-## 13. Khung quyết định và kiểm thử trước khi chọn embedding hay $lookup
+## 13. Decision Framework and Testing Before Choosing Embedding vs. `$lookup`
 
-Một quy trình chọn lựa thực dụng:
+A practical selection process:
 
-1. **Viết query contract**: API cần những field gì, snapshot hay dữ liệu hiện tại, tenant nào và có được stale không?
-2. **Đo cardinality và tăng trưởng**: một đơn có bao nhiêu item hôm nay và sau một năm; một customer có bao nhiêu đơn?
-3. **Xác định bounded/unbounded**: tập liên quan có giới hạn nghiệp vụ cứng không?
-4. **Tính read/write amplification**: số request join trong một giờ so với số lần thay đổi customer/đơn cần cập nhật bản copy.
-5. **Chọn schema**: embed cho phần cùng vòng đời và đọc chung thường xuyên; reference cho phần dùng chung/không giới hạn; hybrid cho snapshot + current state.
-6. **Chọn index và query shape**: source filter/sort/limit, foreign join key, sort trong foreign pipeline, phân trang.
-7. **Xác định consistency**: một document update, transaction nhiều document hay eventual propagation; hành vi khi xóa/khôi phục.
-8. **Kiểm thử trên dữ liệu và topology đại diện**: correctness, tốc độ, fan-out, replica lag, malformed data và quyền tenant.
-9. **Đo/đối soát sau triển khai**: P95/P99, documents examined, number of returned joined rows, orphan rate và kích thước document.
+1. **Write the query contract**: which fields does the API need, historical snapshot or live data, which tenant, is staleness allowed?
+2. **Measure cardinality and growth**: items per order today and in a year; orders per customer?
+3. **Determine bounded vs. unbounded**: are child counts hard-capped by business rules?
+4. **Calculate read/write amplification**: hourly join reads vs. customer/order updates requiring copy fan-out.
+5. **Choose schema**: embed for shared-lifecycle, frequently co-read bounded parts; reference for shared/unbounded parts; hybrid for snapshot + live state.
+6. **Choose indexes and query shapes**: source filter/sort/limit, foreign join key, foreign pipeline sort, pagination.
+7. **Specify consistency**: single-document atomicity, multi-document transactions, or eventual propagation; deletion/restoration policies.
+8. **Test on representative data and topology**: correctness, speed, fan-out, replica lag, malformed records, and tenant isolation.
+9. **Monitor post-deploy**: P95/P99, documents examined, returned joined row counts, orphan rates, and document sizes.
 
-### Ma trận kiểm thử
+### Test Matrix
 
-| Kịch bản | Dữ liệu tạo thử | Kỳ vọng |
+| Scenario | Test setup | Expected |
 | --- | --- | --- |
-| Lookup 1:1 | Một đơn trỏ tới một khách đúng tenant | Mảng join một phần tử |
-| Customer không tồn tại | Một đơn có `customerRef` mồ côi | Mảng rỗng; `$unwind` có preserve giữ đơn |
-| Missing/null reference | `customerRef` thiếu hoặc null | Kết quả theo semantics MongoDB đã kiểm tra; không nối nhầm |
-| Multi-tenant collision | Hai tenant có cùng `customerId` | Không lộ thông tin tenant khác |
-| Foreign duplicates | Nối theo field không unique | Phát hiện mảng nhiều phần tử; tránh nhân dòng khi unwind |
-| Soft-deleted customer | `customers.deletedAt` có giá trị | Pipeline filtered lookup không trả khách đã xóa |
-| One-to-many lớn | Đơn có hàng nghìn item | Giới hạn preview/đọc phân trang, không vượt giới hạn |
-| Pagination | 20 đơn, mỗi đơn nhiều item | Trả 20 đơn theo thứ tự, không phải 20 dòng item |
-| Snapshot thay đổi | Customer đổi tên sau khi đặt hàng | Hóa đơn giữ snapshot; view hiện tại theo hợp đồng riêng |
-| Concurrent writes | Đơn và customer đổi khi đọc | Mức nhất quán phù hợp với read concern/session/transaction |
-| Index absent | Bỏ index foreign trong môi trường test | `explain` và latency cho thấy chi phí, không giấu collection scan |
-| Sharding/failover | Sharded foreign/replica delay theo topology được cấp quyền | Đúng semantics, log rõ đường đọc và lỗi |
-| Data compatibility | Kiểu khóa khác nhau, field schema cũ | Mapper phát hiện và migration có kế hoạch |
+| 1:1 lookup | Order pointing to valid same-tenant customer | Single-element join array |
+| Nonexistent customer | Order with orphan `customerRef` | Empty array; `$unwind` with preserve keeps order |
+| Missing/null reference | Missing or null `customerRef` | Matches tested MongoDB semantics; no accidental cross-joins |
+| Multi-tenant collision | Two tenants sharing `customerId` | Zero leakage of other tenant's data |
+| Foreign duplicates | Joining on non-unique field | Multi-element array detected; prevent row multiplication |
+| Soft-deleted customer | `customers.deletedAt` populated | Filtered pipeline lookup excludes deleted customer |
+| Large one-to-many | Order with thousands of items | Preview/paginated reads bounded within limits |
+| Pagination | 20 orders, many items each | Returns 20 orders in order, not 20 item rows |
+| Snapshot mutation | Customer renames after purchase | Invoices keep snapshot; live views follow contract |
+| Concurrent writes | Order and customer mutated during read | Consistency matches read concern/session/transaction |
+| Missing index | Drop foreign index in test env | `explain` and latency expose cost instead of hiding scans |
+| Sharding/failover | Sharded foreign / replica lag in authorized topology | Correct semantics, clear read-path and error logging |
+| Data compatibility | Mixed key types, legacy schema fields | Mapper detects and planned migration addresses |
 
-### Bài tập: thiết kế trang lịch sử đơn và hóa đơn
+### Exercise: Designing Order History and Invoice Pages
 
-Một ứng dụng Java có:
+A Java application has:
 
-- `customers` chứa một triệu khách hàng, mỗi khách có thể có vài đơn hoặc hàng nghìn đơn.
-- `orders` chứa lịch sử đơn nhiều năm; hóa đơn cần giữ **tên và hạng khách tại thời điểm mua**.
-- `order_items` có thể chứa hàng trăm item cho một đơn lớn; trang danh sách chỉ cần ba dòng item preview.
-- Màn hình hỗ trợ cần hiển thị **tên khách hiện tại**, nhưng không được đọc khách thuộc tenant khác.
-- API `GET /orders` hiển thị tối đa 20 đơn/trang, sắp xếp mới nhất; có thể có xóa mềm và dữ liệu khách mồ côi.
+- `customers` with one million customers, each having a few or thousands of orders.
+- `orders` with multi-year order history; invoices must keep **customer name and tier at purchase time**.
+- `order_items` can contain hundreds of items on large orders; list views show only three preview lines.
+- Support screens must show the **current customer name**, while never reading customers from other tenants.
+- `GET /orders` returns up to 20 orders per page, newest first; soft deletes and orphaned customer references can occur.
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Đề xuất document schema embedding, referencing hoặc hybrid cho `orders`, giải thích trường nào là snapshot và trường nào là current data.
-2. Viết aggregation lấy 20 đơn mới nhất theo tenant, nối customer hiện tại và giới hạn ba item cho mỗi đơn. Dự đoán kết quả khi customer không tồn tại hoặc bị soft delete.
-3. Chọn index ở `orders`, `customers` và `order_items`; giải thích chỉ mục nào phục vụ source filter, chỉ mục nào phục vụ foreign lookup.
-4. Giải thích vì sao `$unwind: "$items"` rồi `$limit:20` không trả đúng 20 đơn; đưa ra pipeline đúng.
-5. Thiết kế test để tránh lộ dữ liệu đa tenant, duplicate foreign key, null/missing, một đơn có 50.000 item và cập nhật khách đồng thời.
-6. Dùng `explain("executionStats")` và benchmark Java đo P95/P99 cho embedding và referencing với **cùng semantics**; kết luận dựa trên kết quả, không dựa vào định kiến “join lúc nào cũng chậm”.
+1. Propose an embedded, referenced, or hybrid schema for `orders`, identifying snapshot fields vs. live fields.
+2. Write an aggregation fetching the 20 newest orders for a tenant, joining live customer details and capping items at three per order. Predict behavior when a customer is missing or soft-deleted.
+3. Choose indexes on `orders`, `customers`, and `order_items`, distinguishing source-filter indexes from foreign-lookup indexes.
+4. Explain why `$unwind: "$items"` followed by `$limit: 20` fails to return 20 orders, and give the corrected pipeline.
+5. Design tests guarding against multi-tenant leaks, duplicate foreign keys, null/missing refs, a 50,000-item order, and concurrent customer updates.
+6. Run `explain("executionStats")` and Java benchmarks measuring P95/P99 for embedding vs. referencing under **identical semantics**, basing conclusions on data rather than the prejudice that "joins are always slow".
 
-**Gợi ý đối chiếu:** mô hình lai có thể giữ `customerSnapshot` trong `orders` và `customerRef` để nối khách hiện tại. Hóa đơn không phụ thuộc `customers` còn tồn tại; màn hình hỗ trợ dùng `$lookup` lọc cùng tenant và `deletedAt:null`. Truy vấn source nên `$match` theo tenant/trạng thái, `$sort` ổn định theo `createdAt,_id` rồi `$limit:20` trước khi join nếu filter không phụ thuộc foreign data. Foreign `order_items` dùng pipeline `$match` theo order/tenant, `$sort` và `$limit:3`; danh sách đầy đủ đọc phân trang riêng. Các chỉ mục phải được kiểm nghiệm với `explain`, nhất là khi `$expr` và sharding tác động optimizer. Lỗi orphan, dữ liệu xóa mềm, biến động version và quyền tenant phải có quy tắc xử lý tường minh.
+**Reference guidance:** A hybrid schema keeps `customerSnapshot` in `orders` plus `customerRef` for live joins. Invoices never depend on `customers` still existing; support screens use `$lookup` filtering by tenant and `deletedAt:null`. Source queries `$match` tenant/status, `$sort` deterministically on `createdAt,_id`, and `$limit:20` before joining whenever filters don't depend on foreign fields. Foreign `order_items` uses a pipeline `$match` on order/tenant, `$sort`, and `$limit:3`; full item lists paginate separately. Verify all indexes with `explain`, especially when `$expr` and sharding affect the optimizer. Specify explicit rules for orphans, soft deletes, version drift, and tenant authorization.
 
-**Điểm cần nhớ:** `$lookup` là công cụ **kết hợp document tại thời điểm truy vấn**, còn embedding là quyết định **đồng lưu dữ liệu theo ranh giới aggregate/vòng đời**. Chọn đúng dựa trên hình dạng dữ liệu, độ lớn fan-out, tần suất đọc/ghi, snapshot so với hiện tại, index và tính nhất quán. Trong ứng dụng Java, một phép join hiệu quả phải đúng **ngữ nghĩa, phạm vi tenant, cardinality và thứ tự phân trang** trước khi tối ưu độ trễ.
-
+**Key takeaway:** `$lookup` **assembles documents at query time**, whereas embedding **co-locates data along aggregate/lifecycle boundaries**. Choose based on data shape, fan-out, read/write ratios, snapshot vs. live semantics, indexing, and consistency. In Java applications, an effective join gets **semantics, tenant scope, cardinality, and pagination order** right before optimizing latency.

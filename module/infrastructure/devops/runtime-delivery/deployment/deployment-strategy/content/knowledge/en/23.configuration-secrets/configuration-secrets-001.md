@@ -1,84 +1,84 @@
-# Phân biệt thay đổi artifact với thay đổi cấu hình khi triển khai
+# Distinguishing Artifact Changes from Configuration Changes During Deployment
 
-> **Chương: Cấu hình và bí mật.** Trong module DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY, người học so sánh Recreate, Rolling Update, Blue-Green và Canary theo yêu cầu downtime, tài nguyên và mức rủi ro; thực hành chuyển lưu lượng, kiểm tra sức khỏe, quan sát bản phát hành, bảo đảm tương thích dữ liệu và rollback trên Kubernetes hoặc cloud. Bài này phân biệt **thay đổi artifact (mã/image/package)** với **thay đổi cấu hình runtime và secret**, giải thích cách quản lý version, đưa cấu hình vào workload, rollout và rollback an toàn.
+> **Chapter: Configuration and Secrets.** In the `DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY` module, learners compare Recreate, Rolling Update, Blue-Green, and Canary based on downtime, resource, and risk requirements; and practice traffic shifting, health checks, release observability, data compatibility assurance, and rollback on Kubernetes or cloud platforms. This lesson distinguishes **artifact changes (code/image/package)** from **runtime configuration and secret changes**, explaining how to version them, inject configuration into workloads, and roll out and roll back safely.
 
-## 1. Artifact và configuration là hai đầu vào khác nhau của một lần chạy
+## 1. Artifacts and configuration are two different inputs of a run
 
-Một ứng dụng production thường được tạo từ nhiều thành phần:
+A production application is typically composed of multiple components:
 
-- **Artifact:** binary, package, container image, static assets hoặc chart được build và phát hành.
-- **Configuration:** các giá trị quyết định ứng dụng hoạt động như thế nào trong một môi trường, ví dụ endpoint, timeout, feature setting, giới hạn concurrency và tên queue.
-- **Secret:** thông tin xác thực hoặc dữ liệu nhạy cảm cần bảo vệ, ví dụ password, API token, private key, certificate và database credential.
+- **Artifact:** binary, package, container image, static assets, or chart that is built and released.
+- **Configuration:** values that determine how the application behaves in an environment, such as endpoints, timeouts, feature settings, concurrency limits, and queue names.
+- **Secret:** credentials or sensitive data that must be protected, such as passwords, API tokens, private keys, certificates, and database credentials.
 
-Artifact trả lời câu hỏi “chạy phần mềm nào?”. Configuration trả lời “phần mềm đó hoạt động với tham số nào?”. Secret trả lời “phần mềm được phép xác thực và truy cập bằng thông tin bảo mật nào?”.
+The artifact answers the question "what software is running?". Configuration answers "with what parameters does that software operate?". Secret answers "with what protected credentials is the software allowed to authenticate and access resources?".
 
-Ví dụ cùng một image \`orders-api\` có thể chạy ở staging và production:
+For example, the same `orders-api` image can run in staging and production:
 
-| Thành phần | Staging | Production |
+| Component | Staging | Production |
 | --- | --- | --- |
-| Image | \`orders-api@sha256:abc...\` | Cùng image digest |
-| Database endpoint | \`orders-staging.internal\` | \`orders-prod.internal\` |
-| Log level | \`debug\` | \`info\` |
+| Image | `orders-api@sha256:abc...` | Same image digest |
+| Database endpoint | `orders-staging.internal` | `orders-prod.internal` |
+| Log level | `debug` | `info` |
 | Payment mode | Sandbox | Live |
-| DB credential | Credential staging | Credential production |
+| DB credential | Staging credential | Production credential |
 | Replica count | 1 | 6 |
 
-Build một image riêng cho mỗi môi trường chỉ để thay endpoint hoặc log level sẽ làm giảm tính tái lập. Một mô hình phổ biến là build artifact bất biến một lần, sau đó cung cấp configuration và secret riêng cho môi trường khi deploy.
+Building a separate image for each environment just to change an endpoint or log level reduces reproducibility. A common pattern is to build an immutable artifact once, then provide environment-specific configuration and secrets at deploy time.
 
-## 2. Phân biệt build-time configuration và runtime configuration
+## 2. Distinguishing build-time configuration and runtime configuration
 
-Không phải mọi giá trị cấu hình đều có thể thay đổi sau khi build.
+Not every configuration value can be changed after the build.
 
 ### 2.1. Build-time configuration
 
-Build-time configuration được đưa vào artifact trong quá trình compile hoặc bundle:
+Build-time configuration is baked into the artifact during compilation or bundling:
 
-- Feature được loại bỏ bằng compiler flag.
-- URL/API endpoint được bake vào static frontend bundle.
-- Phiên bản dependency hoặc schema code generation.
-- Giá trị tối ưu hóa, target architecture hoặc build profile.
+- Features stripped out by compiler flags.
+- URLs/API endpoints baked into a static frontend bundle.
+- Dependency versions or schema code generation.
+- Optimization settings, target architecture, or build profiles.
 
-Thay đổi các giá trị này thường cần build artifact mới. Nếu frontend bundle chứa endpoint production, không thể chỉ đổi ConfigMap ở backend rồi kỳ vọng bundle tự đổi theo.
+Changing these values usually requires building a new artifact. If a frontend bundle contains the production endpoint, you cannot simply change a backend ConfigMap and expect the bundle to change automatically.
 
 ### 2.2. Runtime configuration
 
-Runtime configuration được cung cấp khi process khởi động hoặc trong lúc process chạy:
+Runtime configuration is supplied when the process starts or while the process is running:
 
-- Database/Redis/broker endpoint.
-- Timeout, retry, concurrency và batch size.
-- Log level và sampling rate.
-- Feature flag hoặc giới hạn nghiệp vụ.
-- Region, tenant policy hoặc integration mode.
+- Database/Redis/broker endpoints.
+- Timeouts, retries, concurrency, and batch sizes.
+- Log levels and sampling rates.
+- Feature flags or business limits.
+- Regions, tenant policies, or integration modes.
 
-Runtime config có thể được cung cấp qua environment variable, file mount, configuration service hoặc feature flag service. Việc thay đổi có cần restart hay không phụ thuộc cách ứng dụng đọc và reload giá trị.
+Runtime config can be supplied via environment variables, mounted files, a configuration service, or a feature flag service. Whether a change requires a restart depends on how the application reads and reloads values.
 
-### 2.3. Bảng phân biệt
+### 2.3. Comparison table
 
-| Đặc điểm | Artifact change | Runtime config change |
+| Characteristic | Artifact change | Runtime config change |
 | --- | --- | --- |
-| Nội dung | Code, binary, dependency, asset | Tham số vận hành và policy |
-| Tạo ra bằng | Build/package pipeline | Config management/deployment pipeline |
-| Nhận dạng | Version, tag bất biến, digest | Config revision/version/checksum |
-| Thay đổi thường cần | Build và deploy artifact mới | Cập nhật config, reload hoặc restart |
-| Kiểm thử | Unit, integration, compatibility, security | Schema validation, policy validation, runtime smoke test |
-| Rollback | Chạy artifact revision trước | Khôi phục config revision trước |
-| Rủi ro | Code behavior, dependency, schema/API | Giá trị sai, thiếu key, sai môi trường, secret hết hạn |
+| Content | Code, binary, dependencies, assets | Operational parameters and policies |
+| Produced by | Build/package pipeline | Config management/deployment pipeline |
+| Identification | Version, immutable tag, digest | Config revision/version/checksum |
+| Change usually requires | Building and deploying a new artifact | Updating config, reloading, or restarting |
+| Testing | Unit, integration, compatibility, security | Schema validation, policy validation, runtime smoke test |
+| Rollback | Run the previous artifact revision | Restore the previous config revision |
+| Risk | Code behavior, dependencies, schema/API | Incorrect values, missing keys, wrong environment, expired secrets |
 
-Một release thực tế có thể thay cả artifact và config. Cần ghi lại cả hai revision để biết chính xác tổ hợp nào đang chạy.
+An actual release may change both the artifact and the config. Both revisions must be recorded so you know the exact combination currently running.
 
-## 3. Artifact bất biến và khả năng tái lập
+## 3. Immutable artifacts and reproducibility
 
-Artifact nên được xem là một đầu ra bất biến của build:
+An artifact should be treated as an immutable build output:
 
-- Build từ source commit đã xác định.
-- Gắn version và build metadata.
-- Lưu checksum/digest.
-- Scan dependency và image.
-- Ký artifact nếu pipeline hỗ trợ.
-- Promote cùng artifact qua staging và production.
-- Không sửa nội dung image sau khi đã promote.
+- Built from a specific source commit.
+- Tagged with version and build metadata.
+- Stored with checksum/digest.
+- Dependency- and image-scanned.
+- Signed if the pipeline supports artifact signing.
+- Promoted as the same artifact across staging and production.
+- Image contents are never modified after promotion.
 
-Ví dụ Kubernetes Deployment dùng digest:
+Example Kubernetes Deployment using a digest:
 
 ~~~yaml
 containers:
@@ -86,22 +86,22 @@ containers:
     image: registry.example.com/team/orders-api@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
 ~~~
 
-Digest xác định nội dung image cụ thể. Tag như \`latest\` có thể trỏ tới nội dung khác ở thời điểm sau, vì vậy không nên dùng tag mutable làm bằng chứng duy nhất về artifact đang chạy.
+A digest identifies the exact image content. A tag like `latest` can point to different content later, so mutable tags should not be used as the sole proof of the running artifact.
 
-### 3.1. Release identity gồm artifact và config
+### 3.1. Release identity includes both artifact and config
 
-Để tái dựng một lần phát hành, cần lưu tối thiểu:
+To reconstruct a release, store at minimum:
 
 - Source commit/build ID.
-- Artifact version và image digest.
+- Artifact version and image digest.
 - Helm chart/manifests revision.
 - Config revision/checksum.
-- Secret reference/version hoặc rotation generation, không ghi secret value.
+- Secret reference/version or rotation generation, without recording secret values.
 - Feature flag state/targeting revision.
-- Database schema version và migration ID.
-- Environment, region và deployment timestamp.
+- Database schema version and migration ID.
+- Environment, region, and deployment timestamp.
 
-Ví dụ release record:
+Example release record:
 
 ~~~yaml
 release:
@@ -121,38 +121,38 @@ release:
     current: 19
 ~~~
 
-Đây là ví dụ metadata. Release record không được chứa password, token hoặc private key; chỉ lưu reference/version đủ để truy vết quyền truy cập và rotation.
+This is example metadata. The release record must not contain passwords, tokens, or private keys; only store references/versions sufficient to trace access permissions and rotation.
 
-## 4. Những loại cấu hình thường gặp
+## 4. Common types of configuration
 
-| Nhóm | Ví dụ | Cách quản lý |
+| Category | Examples | How to manage |
 | --- | --- | --- |
-| Environment | Region, environment name, tenant scope | Config theo môi trường, kiểm tra giá trị hợp lệ |
+| Environment | Region, environment name, tenant scope | Environment-specific config, valid value checks |
 | Endpoint | Database, cache, broker, downstream URL | Allowlist, TLS, network policy |
-| Timeout/retry | Request timeout, retry count, backoff | Có giới hạn và tổng deadline |
-| Capacity | Worker concurrency, pool size, batch size | Tính theo resource/downstream capacity |
-| Feature/policy | Feature flag, rate limit, business rule | Version, owner, rollout và audit |
-| Observability | Log level, sampling, metric toggle | Kiểm soát chi phí và tránh lộ dữ liệu |
+| Timeout/retry | Request timeout, retry count, backoff | Bounded limits and overall deadline |
+| Capacity | Worker concurrency, pool size, batch size | Sized according to resources/downstream capacity |
+| Feature/policy | Feature flag, rate limit, business rule | Version, owner, rollout, and audit |
+| Observability | Log level, sampling, metric toggle | Cost control and avoiding data exposure |
 | Secret | Password, API key, signing key, certificate | Secret manager, rotation, least privilege |
 | Trust material | CA bundle, public certificate | Versioning, expiry monitoring, trust chain |
 
-Không phải giá trị nào cũng nên để trong một file config duy nhất. Tách nhóm theo độ nhạy, quyền sở hữu, tốc độ thay đổi và blast radius.
+Not every value belongs in a single config file. Separate groups by sensitivity, ownership, rate of change, and blast radius.
 
-## 5. Configuration source và thứ tự ưu tiên
+## 5. Configuration sources and precedence order
 
-Ứng dụng có thể nhận config từ nhiều nguồn:
+An application can receive config from multiple sources:
 
-- Giá trị mặc định trong code.
-- File cấu hình đóng gói cùng artifact.
-- Config file được mount.
+- Default values in code.
+- Configuration files packaged with the artifact.
+- Mounted config files.
 - Environment variables.
 - Command-line arguments.
 - Configuration service/feature flag service.
-- Secret manager cho giá trị nhạy cảm.
+- Secret manager for sensitive values.
 
-Thứ tự ưu tiên phải được quy định rõ. Nếu hai nguồn cùng khai báo một key, ứng dụng cần có quy tắc xác định nguồn thắng và log ra nguồn/revision mà không log giá trị secret.
+The precedence order must be clearly defined. If two sources declare the same key, the application needs a rule to determine which source wins and log the source/revision without logging secret values.
 
-Ví dụ:
+Example:
 
 ~~~text
 Code defaults
@@ -170,23 +170,23 @@ Environment variables / explicit overrides
 Validated effective configuration
 ~~~
 
-Đây chỉ là một thứ tự ví dụ; framework có thể dùng precedence khác. Tài liệu triển khai cần nêu chính xác thứ tự thực tế, cách xử lý key trùng, giá trị rỗng và biến không được khai báo.
+This is only an example order; frameworks may use a different precedence. Deployment documentation must state the exact actual order, how duplicate keys, empty values, and undeclared variables are handled.
 
-### 5.1. Fail fast khi config không hợp lệ
+### 5.1. Fail fast on invalid config
 
-Ứng dụng nên kiểm tra cấu hình ngay khi khởi động:
+An application should validate configuration right at startup:
 
-- Key bắt buộc có mặt.
-- Kiểu dữ liệu đúng.
-- URL có scheme/host hợp lệ.
-- Timeout/concurrency nằm trong giới hạn.
-- Các giá trị liên quan không mâu thuẫn.
-- Environment không dùng nhầm endpoint hoặc credential.
-- Feature dependency được bật theo thứ tự hợp lệ.
+- Required keys are present.
+- Data types are correct.
+- URLs have valid schemes/hosts.
+- Timeouts/concurrency are within bounds.
+- Related values do not conflict.
+- The environment does not mistakenly use another environment's endpoint or credential.
+- Feature dependencies are enabled in a valid order.
 
-Không tự động thay một giá trị quan trọng bằng default nguy hiểm. Ví dụ thiếu payment mode mà mặc định sang live có thể gây giao dịch thật ngoài ý muốn. Với config bắt buộc, nên từ chối startup và báo lỗi rõ mà không tiết lộ secret.
+Do not automatically substitute an important value with a dangerous default. For example, a missing payment mode defaulting to live could cause unintended real transactions. For required config, refuse startup and report a clear error without exposing secrets.
 
-### 5.2. Ví dụ schema validation
+### 5.2. Schema validation example
 
 ~~~typescript
 type RuntimeConfig = {
@@ -213,23 +213,23 @@ function validateConfig(config: RuntimeConfig) {
 }
 ~~~
 
-Đây là pseudocode minh họa. Kiểm tra production payment mode chỉ phù hợp với hệ thống có chính sách như ví dụ; một môi trường production có thể chủ động chạy read-only hoặc sandbox trong một workflow riêng. Không in toàn bộ config object khi validation thất bại vì có thể làm lộ credential.
+This is illustrative pseudocode. Checking production payment mode is only appropriate for systems with a policy like the example; a production environment may intentionally run read-only or sandbox in a separate workflow. Do not print the entire config object when validation fails because it can expose credentials.
 
-## 6. Configuration trong Kubernetes
+## 6. Configuration in Kubernetes
 
-Kubernetes có các cơ chế phổ biến để truyền config vào Pod:
+Kubernetes has common mechanisms to pass config into a Pod:
 
-- ConfigMap cho cấu hình không bí mật.
-- Secret cho dữ liệu nhạy cảm ở cấp Kubernetes API.
+- ConfigMap for non-secret configuration.
+- Secret for sensitive data at the Kubernetes API level.
 - Environment variables.
-- Volume mount.
-- External Secrets Operator hoặc CSI driver kết nối secret manager bên ngoài.
+- Volume mounts.
+- External Secrets Operator or CSI driver connecting to an external secret manager.
 
-ConfigMap và Secret chỉ là cơ chế phân phối dữ liệu tới workload. Chúng không tự xác thực semantics của ứng dụng, không tự bảo đảm rotation an toàn và không thay thế quy trình quản lý quyền.
+ConfigMap and Secret are only mechanisms for distributing data to workloads. They do not automatically validate application semantics, guarantee safe rotation, or replace permission management processes.
 
-### 6.1. ConfigMap và environment variables
+### 6.1. ConfigMap and environment variables
 
-Ví dụ:
+Example:
 
 ~~~yaml
 apiVersion: v1
@@ -270,9 +270,9 @@ spec:
                 name: orders-api-config-v42
 ~~~
 
-Environment variables được đưa vào process khi container khởi chạy. Nếu ConfigMap thay đổi sau đó, environment variables trong process đang chạy không tự thay đổi. Cần tạo Pod mới/restart rollout để process nhận giá trị mới.
+Environment variables are injected into the process when the container starts. If the ConfigMap changes afterward, environment variables in running processes do not change automatically. New Pods must be created / a restart rollout must occur for processes to pick up the new values.
 
-### 6.2. Mount ConfigMap dưới dạng file
+### 6.2. Mounting a ConfigMap as a file
 
 ~~~yaml
 volumes:
@@ -287,13 +287,13 @@ containers:
         readOnly: true
 ~~~
 
-Kubernetes cập nhật projected ConfigMap volume theo cơ chế eventual propagation. Ứng dụng chỉ dùng config mới nếu nó đọc lại file hoặc có cơ chế reload. Mount bằng subPath không nhận cập nhật tự động theo cách volume projection thông thường; cần kiểm tra hành vi của cấu hình cụ thể.
+Kubernetes updates projected ConfigMap volumes via eventual propagation. The application will only use the new config if it re-reads the file or has a reload mechanism. Mounting via `subPath` does not receive automatic updates in the way standard volume projection does; verify the behavior of your specific configuration.
 
-Ngay cả khi file đã được cập nhật, ứng dụng có thể vẫn giữ config cũ trong memory. Cần có signal/reload endpoint hoặc restart Pod theo thiết kế.
+Even after the file is updated, the application may still hold the old config in memory. A signal/reload endpoint or Pod restart is needed as designed.
 
-### 6.3. Immutable ConfigMap và versioned name
+### 6.3. Immutable ConfigMap and versioned names
 
-Một cách giảm config drift là tạo ConfigMap mới cho mỗi revision thay vì sửa tại chỗ:
+One way to reduce config drift is to create a new ConfigMap for each revision instead of modifying it in place:
 
 ~~~yaml
 apiVersion: v1
@@ -309,30 +309,30 @@ data:
   PAYMENT_MODE: "live"
 ~~~
 
-Deployment đổi tham chiếu từ \`orders-api-config-v42\` sang \`orders-api-config-v43\`, tạo một Pod template revision mới. Có thể giữ revision trước trong thời gian rollback và xóa sau khi hết retention. Immutable/versioned config giúp biết chính xác Pod nào dùng revision nào.
+The Deployment changes its reference from `orders-api-config-v42` to `orders-api-config-v43`, creating a new Pod template revision. You can keep the previous revision during the rollback window and delete it after retention expires. Immutable/versioned config makes it clear exactly which Pod uses which revision.
 
-## 7. Secret khác ConfigMap như thế nào?
+## 7. How are Secrets different from ConfigMaps?
 
-Secret chứa dữ liệu cần bảo vệ:
+Secrets hold data that requires protection:
 
 - Database username/password.
-- API token và webhook signing secret.
-- Private key và certificate.
-- OAuth client secret.
-- Credential truy cập broker hoặc object storage.
+- API tokens and webhook signing secrets.
+- Private keys and certificates.
+- OAuth client secrets.
+- Credentials for accessing brokers or object storage.
 
-Không đưa secret vào:
+Do not put secrets into:
 
-- Source code hoặc Git repository.
-- Dockerfile build argument hoặc image layer.
-- Container image.
-- ConfigMap.
-- Log, trace, metric label hoặc error message.
-- CI output/artifact không được bảo vệ.
+- Source code or Git repositories.
+- Dockerfile build arguments or image layers.
+- Container images.
+- ConfigMaps.
+- Logs, traces, metric labels, or error messages.
+- Unprotected CI outputs/artifacts.
 
-Kubernetes Secret mặc định là đối tượng API được mã hóa base64 khi biểu diễn trong manifest, nhưng base64 không phải encryption. Cần bật encryption at rest cho etcd, RBAC least privilege, bảo vệ backup và kiểm soát ai có thể đọc Secret.
+By default, a Kubernetes Secret is an API object base64-encoded when represented in a manifest, but base64 is not encryption. Enable encryption at rest for etcd, enforce least-privilege RBAC, protect backups, and control who can read Secrets.
 
-### 7.1. Dùng Secret qua environment hoặc volume
+### 7.1. Using Secrets via environment or volume
 
 ~~~yaml
 apiVersion: v1
@@ -346,9 +346,9 @@ stringData:
   password: REPLACE_WITH_SECRET_MANAGER_INJECTION
 ~~~
 
-Ví dụ manifest chỉ minh họa cấu trúc. Không commit password thật vào Git. Production nên đồng bộ từ secret manager hoặc inject qua pipeline/CSI/External Secrets với quyền tối thiểu.
+The example manifest only illustrates the structure. Do not commit real passwords to Git. Production should sync from a secret manager or inject via pipeline/CSI/External Secrets with least privilege.
 
-Deployment tham chiếu key:
+Deployment referencing keys:
 
 ~~~yaml
 env:
@@ -364,68 +364,68 @@ env:
         key: password
 ~~~
 
-Giống ConfigMap environment variables, secret được đưa vào process lúc container start. Thay Secret object không tự thay giá trị environment variable của process đang chạy; cần restart/reload theo thiết kế. Tránh để secret xuất hiện trong diagnostic dump hoặc crash report.
+Like ConfigMap environment variables, secrets are injected into the process at container start. Changing the Secret object does not automatically update environment variables in a running process; a restart/reload is required as designed. Avoid letting secrets appear in diagnostic dumps or crash reports.
 
 ### 7.2. External secret manager
 
-Một secret manager chuyên dụng có thể cung cấp:
+A dedicated secret manager can provide:
 
-- Centralized access policy và audit.
+- Centralized access policy and audit.
 - Secret versioning.
-- Rotation và expiry.
-- Dynamic credential có thời hạn.
+- Rotation and expiry.
+- Time-limited dynamic credentials.
 - KMS-backed encryption.
-- Integration với workload identity.
+- Integration with workload identity.
 
-Ví dụ nguồn có thể là cloud secret manager hoặc Vault. Pod nên dùng workload identity/service account được cấp đúng quyền, không nhúng credential dài hạn của secret manager vào image.
+Examples of sources include a cloud secret manager or Vault. Pods should use a workload identity/service account granted the appropriate permissions, rather than embedding long-lived secret manager credentials in the image.
 
-## 8. Rotation secret không giống đổi config thông thường
+## 8. Secret rotation is not the same as a normal config change
 
-Thay password/token có thể làm gián đoạn kết nối nếu credential cũ bị thu hồi trước khi tất cả instance chuyển sang credential mới.
+Changing a password/token can disrupt connections if the old credential is revoked before all instances switch to the new credential.
 
-Một quy trình rotation an toàn thường có các bước:
+A safe rotation procedure typically has these steps:
 
-1. Tạo credential mới trong hệ thống đích, tạm thời cho phép cả credential cũ và mới.
-2. Cấp secret version mới cho workload.
-3. Reload hoặc rollout Pod để process dùng credential mới.
-4. Xác minh connection mới, request thành công và không còn instance dùng credential cũ.
-5. Thu hồi credential cũ.
-6. Theo dõi lỗi authentication và đóng rotation record.
+1. Create the new credential in the target system, temporarily allowing both old and new credentials.
+2. Provide the new secret version to the workload.
+3. Reload or roll out Pods so processes use the new credential.
+4. Verify new connections, successful requests, and that no instances are still using the old credential.
+5. Revoke the old credential.
+6. Monitor authentication errors and close the rotation record.
 
-Với database, có thể cần hai user/credential riêng hoặc cơ chế password overlap. Với certificate, phải kiểm tra trust chain, SAN, expiry và client reload. Không thu hồi credential cũ ngay khi secret store đã cập nhật nếu process vẫn đang giữ connection pool được xác thực bằng credential cũ.
+For databases, two separate users/credentials or a password overlap mechanism may be needed. For certificates, verify trust chain, SAN, expiry, and client reload. Do not revoke the old credential immediately once the secret store is updated if processes still hold connection pools authenticated with the old credential.
 
-### 8.1. Secret rotation và connection pool
+### 8.1. Secret rotation and connection pools
 
-Ứng dụng có thể đọc password mới nhưng connection pool hiện tại vẫn giữ kết nối đã mở bằng credential cũ. Cần biết:
+An application may read the new password while the existing connection pool still holds connections opened with the old credential. You need to know:
 
-- Connection mới được tạo bằng credential nào?
-- Pool có thể recycle connection không?
-- Credential cũ còn hiệu lực bao lâu?
-- Có thể drain pool mà không làm mất request không?
-- Có cần rollout từng Pod để giữ capacity?
+- Which credential are new connections created with?
+- Can the pool recycle connections?
+- How long does the old credential remain valid?
+- Can the pool be drained without dropping requests?
+- Is a Pod-by-Pod rollout needed to preserve capacity?
 
-## 9. Configuration drift và quản lý desired state
+## 9. Configuration drift and desired state management
 
-Configuration drift xảy ra khi cấu hình thực tế khác với cấu hình được phê duyệt hoặc lưu trong source of truth:
+Configuration drift occurs when the actual configuration differs from the approved configuration or the one stored in the source of truth:
 
-- Người vận hành sửa ConfigMap trực tiếp trong production.
-- Console cloud thay đổi timeout nhưng IaC không cập nhật.
-- Một Pod nhận secret version mới, Pod khác vẫn dùng version cũ.
-- Feature flag thay đổi nhưng không ghi release record.
-- Helm values và manifest đang chạy không còn đồng bộ.
+- An operator edits a ConfigMap directly in production.
+- A timeout is changed in the cloud console without updating IaC.
+- One Pod receives a new secret version while another Pod still uses the old version.
+- A feature flag changes without being logged in a release record.
+- Helm values and running manifests fall out of sync.
 
-Drift gây khó tái lập, audit và rollback. Cách giảm:
+Drift makes reproduction, auditing, and rollback difficult. Ways to reduce it:
 
-- Quản lý desired config bằng GitOps/IaC hoặc config registry có version.
-- Dùng immutable/versioned ConfigMap/Secret reference khi phù hợp.
-- Gắn revision/checksum vào Pod template.
-- Theo dõi effective config version theo Pod.
-- Hạn chế quyền sửa trực tiếp production.
-- Có quy trình emergency change và reconcile về source of truth.
+- Manage desired config via GitOps/IaC or a versioned config registry.
+- Use immutable/versioned ConfigMap/Secret references where appropriate.
+- Attach revision/checksum to the Pod template.
+- Track the effective config version per Pod.
+- Restrict direct edit permissions in production.
+- Have an emergency change process and reconcile back to the source of truth.
 
-### 9.1. Config checksum trigger rollout
+### 9.1. Config checksum triggering rollout
 
-Một cách phổ biến là thêm checksum của config vào Pod template annotation. Khi nội dung config thay đổi, checksum thay đổi và tạo Pod template revision mới:
+A common approach is to add a config checksum to the Pod template annotation. When config content changes, the checksum changes and creates a new Pod template revision:
 
 ~~~yaml
 spec:
@@ -435,115 +435,115 @@ spec:
         checksum/config: "sha256:89abcdef0123456789abcdef0123456789abcdef0123456789abcdef01234567"
 ~~~
 
-Annotation chỉ là metadata; pipeline/Helm/Kustomize phải tính và cập nhật checksum chính xác. Không đặt secret value vào annotation. Với secret, dùng secret version/reference hoặc checksum an toàn không tiết lộ nội dung; tránh hash trực tiếp secret có entropy thấp vì có thể hỗ trợ đoán giá trị.
+The annotation is only metadata; the pipeline/Helm/Kustomize must compute and update the checksum accurately. Do not put secret values in annotations. For secrets, use a secret version/reference or a safe checksum that does not reveal content; avoid directly hashing low-entropy secrets because it can aid guessing the value.
 
-## 10. Thay đổi artifact và config theo các chiến lược triển khai
+## 10. Artifact and config changes across deployment strategies
 
-Artifact và config có thể rollout cùng lúc hoặc tách riêng. Cách chọn ảnh hưởng tới việc xác định nguyên nhân và rollback.
+Artifacts and config can be rolled out together or separately. The choice affects root cause identification and rollback.
 
-| Chiến lược | Artifact rollout | Config rollout | Rủi ro cần kiểm soát |
+| Strategy | Artifact rollout | Config rollout | Risks to control |
 | --- | --- | --- | --- |
-| Recreate | Dừng Pod cũ, chạy image mới | Cấu hình mới được nạp khi process mới start | Downtime; config sai có thể khiến toàn bộ instance không Ready |
-| Rolling Update | Thay Pod từng bước | Pod mới có thể dùng config revision mới trong lúc Pod cũ vẫn dùng revision trước | Mixed config/version; hai nhóm có thể ghi dữ liệu khác semantics |
-| Blue-Green | Hai pool image cùng tồn tại | Có thể mỗi pool có config revision riêng hoặc cùng dùng một config | Green có thể ghi state mà Blue không hiểu khi rollback |
-| Canary | Một cohort chạy artifact mới | Có thể bật config/flag mới cho cùng cohort | Khó xác định lỗi do code hay config nếu đổi cả hai mà không gắn revision |
+| Recreate | Stop old Pods, run new image | New config is loaded when new process starts | Downtime; invalid config can prevent all instances from becoming Ready |
+| Rolling Update | Replace Pods incrementally | New Pods may use the new config revision while old Pods still use the previous revision | Mixed config/version; the two groups may write data with different semantics |
+| Blue-Green | Two image pools coexist | Each pool can have its own config revision or share one config | Green may write state that Blue does not understand on rollback |
+| Canary | One cohort runs the new artifact | New config/flag may be enabled for the same cohort | Hard to tell if an error comes from code or config if both change without revision tagging |
 
-### 10.1. Thay config có cần rollout không?
+### 10.1. Does changing config require a rollout?
 
-Tùy cách ứng dụng đọc config:
+It depends on how the application reads config:
 
-- Environment variable: thường cần tạo process/container mới.
-- Mounted config file: file có thể được cập nhật; ứng dụng cần đọc lại/reload.
-- Config service/feature flag: có thể cập nhật động nếu client hỗ trợ.
-- Secret: có thể cần reload credential và recycle connection.
-- Build-time config: cần build artifact mới.
+- Environment variable: usually requires creating a new process/container.
+- Mounted config file: the file may be updated; the application must re-read/reload it.
+- Config service/feature flag: can update dynamically if the client supports it.
+- Secret: may require credential reload and connection recycling.
+- Build-time config: requires building a new artifact.
 
-Không giả định “đã sửa ConfigMap” nghĩa là mọi Pod đang chạy đã dùng config mới. Phải xác minh effective config version trên từng instance.
+Do not assume "edited the ConfigMap" means all running Pods are already using the new config. You must verify the effective config version on each instance.
 
-### 10.2. Tách thay đổi code và config để điều tra
+### 10.2. Separating code and config changes for investigation
 
-Nếu thay image và 20 config key cùng lúc, khi metric xấu đi sẽ khó biết nguyên nhân. Khi rủi ro cho phép, nên:
+If you change the image and 20 config keys at the same time, it is hard to find the cause when metrics degrade. When risk permits, you should:
 
-1. Chuẩn hóa config và xác minh baseline.
-2. Triển khai artifact mới với config tương thích/giữ nguyên.
-3. Đánh giá release health.
-4. Thay đổi config theo revision riêng hoặc từng nhóm nhỏ.
-5. Theo dõi và lưu mối liên hệ giữa config revision với outcome.
+1. Standardize config and verify the baseline.
+2. Deploy the new artifact with compatible/unchanged config.
+3. Evaluate release health.
+4. Change config in a separate revision or small batches.
+5. Monitor and record the link between config revision and outcome.
 
-Với một thay đổi cần code và config cùng tồn tại, hãy phát hành theo thứ tự có compatibility window, không tách một cách máy móc.
+For a change where code and config must coexist, release in a sequence with a compatibility window rather than splitting them mechanically.
 
-## 11. Config compatibility giữa phiên bản cũ và mới
+## 11. Config compatibility between old and new versions
 
-Trong Rolling Update hoặc Blue-Green, hai phiên bản có thể cùng đọc config. Vì vậy config cũng là một hợp đồng có version.
+During Rolling Update or Blue-Green, two versions may read the same config simultaneously. Therefore, config is also a versioned contract.
 
-Ví dụ:
+Example:
 
-- v3.1 đọc key \`PAYMENT_TIMEOUT_MS\`.
-- v3.2 đọc \`PAYMENT_REQUEST_TIMEOUT_MS\`.
-- Nếu config mới xóa key cũ ngay, Pod v3.1 còn chạy có thể fail startup.
+- v3.1 reads the key `PAYMENT_TIMEOUT_MS`.
+- v3.2 reads `PAYMENT_REQUEST_TIMEOUT_MS`.
+- If the new config removes the old key immediately, still-running v3.1 Pods may fail startup.
 
-Quy trình tương thích:
+Compatibility procedure:
 
-1. Thêm key mới, giữ key cũ.
-2. Deploy code có thể đọc cả hai, ưu tiên key mới nếu có.
-3. Cập nhật config để cung cấp key mới.
-4. Xác minh mọi Pod/worker đã dùng code mới.
-5. Chờ rollback window kết thúc.
-6. Xóa key cũ trong revision config riêng.
+1. Add the new key, keep the old key.
+2. Deploy code that can read both, preferring the new key if present.
+3. Update config to provide the new key.
+4. Verify all Pods/workers are running the new code.
+5. Wait for the rollback window to close.
+6. Remove the old key in a separate config revision.
 
-### 11.1. Deprecation cho config key
+### 11.1. Deprecation for config keys
 
-Mỗi key quan trọng nên có:
+Each important key should have:
 
-- Owner và mô tả.
-- Kiểu dữ liệu, range và default.
-- Môi trường/region được phép dùng.
-- Phiên bản bắt đầu hỗ trợ.
-- Phiên bản deprecated và ngày loại bỏ dự kiến.
-- Metric/log cho biết còn instance nào đọc key cũ.
-- Hướng dẫn migration.
+- Owner and description.
+- Data type, range, and default.
+- Allowed environments/regions.
+- Version where support began.
+- Deprecated version and planned removal date.
+- Metrics/logs showing if any instances still read the old key.
+- Migration guide.
 
-Không log secret value khi theo dõi config usage. Có thể log tên key, source và revision.
+Do not log secret values when tracking config usage. You can log key name, source, and revision.
 
-## 12. Feature flag không đồng nghĩa configuration thông thường
+## 12. Feature flags are not synonymous with ordinary configuration
 
-Feature flag điều khiển việc bật/tắt một hành vi hoặc giới hạn cohort. Nó có thể thay đổi mà không deploy artifact, nhưng vẫn có thể tạo thay đổi nghiệp vụ và dữ liệu.
+A feature flag controls enabling/disabling a behavior or limiting a cohort. It can change without deploying an artifact, yet it can still cause business and data changes.
 
-Phân biệt:
+Distinction:
 
-- **Operational flag:** kill switch, tắt một dependency path hoặc giới hạn tải.
-- **Release flag:** bật tính năng mới theo cohort.
-- **Experiment flag:** phân chia variant để đo tác động.
-- **Permission flag:** quyết định user/tenant có được sử dụng chức năng.
+- **Operational flag:** kill switch, disabling a dependency path, or limiting load.
+- **Release flag:** enabling a new feature by cohort.
+- **Experiment flag:** splitting variants to measure impact.
+- **Permission flag:** determining whether a user/tenant may use a capability.
 
-Feature flag cần owner, default an toàn, expiry/cleanup, audit và targeting rõ. Flag không thay thế authorization; quyền truy cập phải được kiểm tra phía server.
+Feature flags need an owner, safe default, expiry/cleanup, audit, and clear targeting. Flags do not replace authorization; access permissions must be checked server-side.
 
-### 12.1. Flag có thể tạo state không tương thích
+### 12.1. Flags can create incompatible state
 
-Nếu flag mới khiến ứng dụng ghi schema v2, tắt flag không tự chuyển dữ liệu v2 về v1. Trước khi dùng flag như rollback mechanism, xác minh:
+If a new flag causes the application to write schema v2, turning the flag off does not automatically convert v2 data back to v1. Before using a flag as a rollback mechanism, verify:
 
-- Hành vi mới có side effect không?
-- Có thể tắt flag khi request đang chạy không?
-- Dữ liệu đã ghi có đọc được khi flag tắt không?
-- Có cần data repair/forward-fix không?
-- Các phiên bản cũ có hiểu state hiện tại không?
+- Does the new behavior have side effects?
+- Can the flag be turned off while requests are in flight?
+- Is data already written readable when the flag is off?
+- Is data repair/forward-fix needed?
+- Do older versions understand the current state?
 
-## 13. Rollback artifact và rollback configuration
+## 13. Artifact rollback and configuration rollback
 
-Artifact và config cần được rollback độc lập nhưng phải kiểm tra tương thích theo cặp.
+Artifacts and config need independent rollback capability, but compatibility must be verified as a pair.
 
-| Tình huống | Hành động |
+| Scenario | Action |
 | --- | --- |
-| Image lỗi, config hiện tại tương thích với image cũ | Đưa image về digest trước |
-| Config timeout sai, image không lỗi | Khôi phục config revision trước hoặc chỉnh giá trị đã xác minh |
-| Secret mới không xác thực được | Chuyển sang credential hợp lệ theo rotation plan; kiểm tra connection pool |
-| Image mới yêu cầu config key mới | Khôi phục cả image/config theo một cặp tương thích |
-| Config mới đã tạo dữ liệu hoặc side effect | Đánh giá state/data trước khi rollback config |
-| Feature flag gây lỗi nhưng không thay schema | Tắt flag nếu kill switch đã được kiểm chứng |
+| Buggy image, current config is compatible with old image | Revert image to the previous digest |
+| Wrong timeout config, image has no bug | Restore previous config revision or set a verified value |
+| New secret fails authentication | Switch to a valid credential per rotation plan; check connection pools |
+| New image requires a new config key | Restore both image/config as a compatible pair |
+| New config has created data or side effects | Evaluate state/data before rolling back config |
+| Feature flag causes errors without changing schema | Turn off flag if the kill switch has been verified |
 
-Không khôi phục config cũ một cách máy móc nếu code mới đã phụ thuộc vào key mới hoặc dữ liệu đã được ghi theo semantics mới. Một release cần lưu cặp artifact/config đã biết là hoạt động tốt, cùng secret reference version và schema compatibility.
+Do not mechanically restore old config if new code already depends on a new key or data has been written with new semantics. A release should record a known-good artifact/config pair, along with secret reference versions and schema compatibility.
 
-### 13.1. Release manifest có thể tái dựng
+### 13.1. Reproducible release manifest
 
 ~~~yaml
 service: orders-api
@@ -566,125 +566,125 @@ rollbackTarget:
   configRevision: "41"
 ~~~
 
-Ví dụ chỉ lưu reference và trạng thái flag đã được phê duyệt, không chứa secret. Rollback target phải được kiểm tra với schema/state hiện tại trước khi sử dụng.
+The example only stores references and approved flag states, containing no secrets. The rollback target must be checked against the current schema/state before use.
 
-## 14. Bảo mật và least privilege
+## 14. Security and least privilege
 
-Quản lý config và secret cần phân quyền theo workload:
+Config and secret management requires per-workload access control:
 
-- Service chỉ đọc secret nó cần.
-- Không dùng chung một credential production cho mọi service.
-- Tách quyền đọc Secret khỏi quyền sửa Deployment/Pod nếu có thể.
-- Hạn chế quyền exec vào container vì process environment có thể chứa secret.
-- Không đưa secret vào command line hoặc log.
-- Dùng workload identity thay cho long-lived cloud key khi hỗ trợ.
-- Mã hóa in transit và at rest.
-- Audit read/write/rotation.
-- Có quy trình revoke khi credential bị lộ.
-- Giới hạn secret tồn tại trong process memory và crash dump theo khả năng runtime.
+- A service only reads the secrets it needs.
+- Do not share one production credential across all services.
+- Separate Secret read permissions from Deployment/Pod edit permissions if possible.
+- Restrict exec access into containers because process environments may contain secrets.
+- Do not put secrets in command lines or logs.
+- Use workload identity instead of long-lived cloud keys where supported.
+- Encrypt in transit and at rest.
+- Audit reads, writes, and rotations.
+- Have a revocation procedure when a credential is exposed.
+- Limit secret lifetime in process memory and crash dumps as supported by the runtime.
 
-Config không bí mật vẫn có thể nhạy cảm. Internal hostname, tenant routing, security policy hoặc feature targeting có thể tiết lộ cấu trúc hệ thống; kiểm soát quyền truy cập theo phân loại dữ liệu.
+Non-secret config can still be sensitive. Internal hostnames, tenant routing, security policies, or feature targeting can reveal system structure; control access according to data classification.
 
-## 15. Quan sát config và secret trong production
+## 15. Observing config and secrets in production
 
-Dashboard/release record nên theo dõi:
+Dashboards/release records should track:
 
-- Artifact version/digest theo Pod.
-- Config revision/checksum theo Pod.
-- Secret reference/version hoặc rotation generation.
-- Startup validation failure theo key name.
+- Artifact version/digest per Pod.
+- Config revision/checksum per Pod.
+- Secret reference/version or rotation generation.
+- Startup validation failures by key name.
 - Config reload success/failure.
-- Credential authentication error và expiry.
+- Credential authentication errors and expiry.
 - Feature flag revision/cohort.
-- Pod restart và readiness sau config rollout.
-- Drift giữa desired state và actual state.
+- Pod restarts and readiness after config rollout.
+- Drift between desired state and actual state.
 
-Không đưa secret value vào metric, log hoặc annotation. Có thể ghi metadata không nhạy cảm như secret version ID, expiry timestamp hoặc rotation generation.
+Do not put secret values into metrics, logs, or annotations. You may record non-sensitive metadata such as secret version ID, expiry timestamp, or rotation generation.
 
-### 15.1. Phân biệt lỗi artifact và lỗi config
+### 15.1. Distinguishing artifact bugs from config errors
 
-Khi release lỗi, đối chiếu:
+When a release fails, compare:
 
-1. Pod lỗi có cùng image digest không?
-2. Pod lỗi có cùng config revision không?
-3. Lỗi có bắt đầu sau khi secret rotation không?
-4. Có region/tenant nào dùng config khác không?
-5. Lỗi có xuất hiện ở image cũ với config mới không?
-6. Lỗi có xuất hiện ở image mới với config cũ không?
+1. Do the failing Pods share the same image digest?
+2. Do the failing Pods share the same config revision?
+3. Did errors start after secret rotation?
+4. Is a specific region/tenant using a different config?
+5. Does the error appear on the old image with the new config?
+6. Does the error appear on the new image with the old config?
 
-Nếu an toàn, có thể dùng staging/canary matrix để kiểm tra hai chiều. Không thử ghép tổ hợp không tương thích trực tiếp trên production.
+If safe, a staging/canary matrix can be used to test both directions. Do not test incompatible combinations directly in production.
 
-## 16. Bài thực hành: tách image release và config change
+## 16. Practical exercise: separating image release and config change
 
-### Bối cảnh
+### Context
 
-Một dịch vụ \`orders-api\` đang chạy image v3.1 với ConfigMap revision 41. Nhóm chuẩn bị:
+An `orders-api` service is running image v3.1 with ConfigMap revision 41. The team is preparing to:
 
-- Nâng image lên v3.2.
-- Đổi database endpoint sang read replica mới.
-- Tăng request timeout từ 2 giây lên 3 giây.
-- Rotate database password.
-- Bật feature flag checkout v2 cho 10% user.
+- Upgrade the image to v3.2.
+- Change the database endpoint to a new read replica.
+- Increase request timeout from 2 seconds to 3 seconds.
+- Rotate the database password.
+- Enable the checkout v2 feature flag for 10% of users.
 
-Sau khi triển khai, một số Pod không kết nối database và checkout completion giảm.
+After deployment, some Pods fail to connect to the database and checkout completion drops.
 
-### Nhiệm vụ
+### Tasks
 
-1. Phân loại thay đổi nào thuộc artifact, config, secret và feature flag.
-2. Thiết kế release record để truy vết image/config/secret/flag revision.
-3. Đề xuất thứ tự rollout giảm khó khăn khi tìm nguyên nhân.
-4. Xác định cách kiểm tra Pod đang dùng credential mới hay cũ.
-5. Quyết định khi nào rollback image, config, secret hoặc tắt flag.
-6. Nêu các điều kiện phải kiểm tra trước khi đưa về image v3.1.
+1. Classify which changes belong to artifact, config, secret, and feature flag.
+2. Design a release record to trace image/config/secret/flag revisions.
+3. Propose a rollout order that reduces difficulty in finding the root cause.
+4. Determine how to verify whether Pods are using the new or old credential.
+5. Decide when to roll back the image, config, secret, or disable the flag.
+6. List the conditions that must be verified before reverting to image v3.1.
 
-### Gợi ý lời giải
+### Suggested solution
 
-Image v3.2 là artifact change; database endpoint và timeout là runtime config; password là secret rotation; checkout v2 là feature flag. Nên lưu từng revision riêng và kiểm tra tương thích. Nếu cần thay đổi đồng thời, chia thành các bước có thể quan sát: xác minh endpoint read replica và quyền truy cập; thực hiện credential overlap/rotation; triển khai code tương thích; sau đó bật flag theo cohort. Thứ tự cụ thể phụ thuộc v3.2 có bắt buộc endpoint mới hoặc credential format mới hay không.
+Image v3.2 is an artifact change; the database endpoint and timeout are runtime config; the password is a secret rotation; checkout v2 is a feature flag. Each revision should be stored separately and checked for compatibility. If simultaneous changes are needed, break them into observable steps: verify the read replica endpoint and access permissions; perform credential overlap/rotation; deploy compatible code; then enable the flag by cohort. The exact order depends on whether v3.2 requires the new endpoint or new credential format.
 
-Đối chiếu image digest, config revision và secret version theo từng Pod. Không in password để xác định credential; dùng secret reference/version và kết quả xác thực. Nếu image v3.2 lỗi nhưng config/secret mới tương thích v3.1, có thể rollback image. Nếu config endpoint sai, khôi phục config revision sau khi xác minh database role. Nếu credential mới không hoạt động, dùng rotation procedure để khôi phục credential hợp lệ, bảo đảm connection pool được làm mới. Nếu checkout v2 gây lỗi nhưng không có side effect không tương thích, tắt flag và reconcile giao dịch đã phát sinh.
+Cross-check image digest, config revision, and secret version per Pod. Do not print passwords to identify credentials; use secret references/versions and authentication outcomes. If image v3.2 is buggy while the new config/secret is compatible with v3.1, the image can be rolled back. If the endpoint config is wrong, restore the config revision after verifying the database role. If the new credential does not work, use the rotation procedure to restore a valid credential, ensuring connection pools are refreshed. If checkout v2 causes errors without incompatible side effects, disable the flag and reconcile any transactions that occurred.
 
-Trước khi đưa v3.1 trở lại, xác minh nó đọc được schema/data hiện tại, hiểu config revision được chọn và có thể xác thực bằng credential đang active. Không thu hồi credential cũ trước khi tất cả Pod đã chuyển và xác minh thành công.
+Before bringing v3.1 back, verify it can read the current schema/data, understands the selected config revision, and can authenticate with the currently active credential. Do not revoke the old credential before all Pods have switched over and been successfully verified.
 
-## 17. Checklist trước khi phát hành artifact/config/secret
+## 17. Pre-release checklist for artifacts/config/secrets
 
 ### Artifact
 
-- [ ] Artifact được build từ source commit xác định.
-- [ ] Image/package có version và digest bất biến.
-- [ ] Artifact đã được scan/test và promote nhất quán qua môi trường.
-- [ ] Release record lưu source commit, image digest và chart revision.
+- [ ] Artifact is built from a specific source commit.
+- [ ] Image/package has an immutable version and digest.
+- [ ] Artifact has been scanned/tested and promoted consistently across environments.
+- [ ] Release record stores source commit, image digest, and chart revision.
 
 ### Configuration
 
-- [ ] Phân biệt build-time và runtime config.
-- [ ] Có schema/type/range/default và validation.
-- [ ] Thứ tự ưu tiên config source được tài liệu hóa.
-- [ ] Config revision/checksum được gắn với Pod/release.
-- [ ] Biết config change cần reload hay restart.
-- [ ] Không có config drift chưa được giải thích.
-- [ ] Phiên bản cũ/mới đọc được config trong compatibility window.
+- [ ] Build-time and runtime config are distinguished.
+- [ ] Schema/types/ranges/defaults and validation are present.
+- [ ] Config source precedence order is documented.
+- [ ] Config revision/checksum is attached to the Pod/release.
+- [ ] It is known whether config changes require a reload or restart.
+- [ ] No unexplained config drift exists.
+- [ ] Old/new versions can read config during the compatibility window.
 
 ### Secret
 
-- [ ] Không có secret trong Git, image, ConfigMap, log hoặc CI output.
-- [ ] Secret được cấp từ nguồn được quản lý và có least privilege.
-- [ ] Encryption at rest/in transit và RBAC đã cấu hình.
-- [ ] Rotation có overlap, xác minh và thu hồi theo trình tự.
-- [ ] Connection pool/process đã nhận credential mới.
-- [ ] Có expiry monitoring và audit.
+- [ ] No secrets in Git, images, ConfigMaps, logs, or CI output.
+- [ ] Secrets are provisioned from a managed source with least privilege.
+- [ ] Encryption at rest/in transit and RBAC are configured.
+- [ ] Rotation includes overlap, verification, and ordered revocation.
+- [ ] Connection pools/processes have picked up the new credential.
+- [ ] Expiry monitoring and auditing are in place.
 
-### Deployment và recovery
+### Deployment and recovery
 
-- [ ] Artifact/config/secret/flag revision được ghi riêng.
-- [ ] Rolling/Blue-Green/Canary có cách quan sát từng revision.
-- [ ] Rollback target là một cặp artifact/config đã kiểm thử.
-- [ ] Secret rollback tuân thủ rotation/revocation policy.
-- [ ] Feature flag không được xem là data rollback.
-- [ ] Có metric theo Pod/version/config revision và business outcome.
-- [ ] Sau rollback đã xác minh readiness, authentication và nghiệp vụ.
+- [ ] Artifact/config/secret/flag revisions are recorded separately.
+- [ ] Rolling/Blue-Green/Canary has a way to observe each revision.
+- [ ] Rollback target is a tested artifact/config pair.
+- [ ] Secret rollback complies with rotation/revocation policy.
+- [ ] Feature flags are not treated as data rollback.
+- [ ] Metrics exist per Pod/version/config revision and business outcome.
+- [ ] After rollback, readiness, authentication, and business behavior are verified.
 
-## Ghi nhớ
+## Key takeaways
 
-Artifact, configuration và secret là ba đầu vào khác nhau của một workload. Artifact xác định phần mềm; runtime configuration xác định cách phần mềm vận hành; secret cung cấp thông tin xác thực cần được bảo vệ. Build artifact bất biến giúp tái lập, còn config/secret cần version, quyền truy cập, validation và rotation riêng.
+Artifacts, configuration, and secrets are three distinct inputs to a workload. The artifact defines the software; runtime configuration defines how the software operates; secrets provide credentials that must be protected. Building immutable artifacts aids reproducibility, while config and secrets require separate versioning, access control, validation, and rotation.
 
-Thay ConfigMap không tự cập nhật environment variable trong process; mounted file chỉ có tác dụng khi ứng dụng đọc lại; secret rotation phải tính tới connection pool và thời điểm thu hồi credential cũ. Trong Rolling Update, Blue-Green và Canary, nhiều revision có thể cùng tồn tại nên config schema phải tương thích. Ghi lại image digest, config revision, secret reference và feature flag state để phân tích sự cố và chọn rollback đúng. Không rollback image/config/secret một cách độc lập nếu tổ hợp mới không còn tương thích với dữ liệu và hệ thống đang chạy.
+Changing a ConfigMap does not automatically update environment variables in a process; mounted files only take effect when the application re-reads them; secret rotation must account for connection pools and when to revoke old credentials. In Rolling Update, Blue-Green, and Canary, multiple revisions may coexist, so the config schema must be compatible. Record the image digest, config revision, secret reference, and feature flag state to analyze incidents and choose the right rollback. Do not roll back image, config, or secret independently if the resulting combination is no longer compatible with the running data and system.

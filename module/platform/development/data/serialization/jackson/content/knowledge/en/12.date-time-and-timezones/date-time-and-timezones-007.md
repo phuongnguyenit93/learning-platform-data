@@ -1,50 +1,50 @@
-# Phân biệt cấu hình múi giờ của mapper và thông tin trong giá trị
+# Distinguishing Mapper Timezone Configuration from Value Information
 
-Khi Jackson đọc hoặc ghi ngày giờ, cần phân biệt **múi giờ ngữ cảnh của `ObjectMapper`** với **offset hoặc múi giờ được mang trực tiếp trong giá trị Java**. Hai thông tin này có thể tương tác, nhưng không giống nhau.
+When Jackson reads or writes dates and times, you must distinguish **the context timezone of `ObjectMapper`** from **the offset or timezone carried directly in the Java value**. These two pieces of information can interact, yet they are not the same.
 
-Ví dụ, `ObjectMapper` có thể được cấu hình dùng `UTC` làm timezone mặc định. Điều đó không có nghĩa mọi giá trị `LocalDateTime` trong chương trình tự động trở thành UTC. `LocalDateTime` không chứa timezone hay offset. Ngược lại, `OffsetDateTime` mang offset như `+07:00`, còn `ZonedDateTime` mang cả thời điểm địa phương và `ZoneId` như `Asia/Ho_Chi_Minh` hoặc `America/New_York`.
+For example, `ObjectMapper` may be configured to use `UTC` as its default timezone. That does not mean every `LocalDateTime` value in the program automatically becomes UTC. `LocalDateTime` contains no timezone or offset. Conversely, `OffsetDateTime` carries an offset like `+07:00`, while `ZonedDateTime` carries both the local date-time and a `ZoneId` such as `Asia/Ho_Chi_Minh` or `America/New_York`.
 
-Jackson có các feature điều khiển việc điều chỉnh giá trị ngày giờ theo timezone ngữ cảnh khi đọc và ghi. Nếu không phân biệt rõ các feature này với thông tin nằm trong chính giá trị, ứng dụng có thể vô tình đổi offset, đổi vùng timezone hoặc làm mất thông tin cần thiết khi round-trip JSON.
+Jackson provides features controlling whether date-time values are adjusted to the context timezone during reading and writing. Failing to distinguish these features from the information inside the value itself can cause an application to unintentionally change offsets, change timezone regions, or lose necessary information during a JSON round-trip.
 
-## 1. Hai nguồn thông tin thời gian khác nhau
+## 1. Two Different Sources of Temporal Information
 
-Trong một ứng dụng dùng Jackson, thông tin liên quan đến múi giờ có thể đến từ hai nơi:
+In an application using Jackson, timezone-related information can come from two places:
 
-- **Cấu hình mapper:** timezone ngữ cảnh, ví dụ `UTC` hoặc `Asia/Ho_Chi_Minh`. Nó là chính sách mặc định/điều chỉnh mà Jackson sử dụng cho các kiểu ngày giờ có hỗ trợ timezone.
-- **Giá trị Java:** thông tin thời gian cụ thể đã được lưu trong đối tượng, ví dụ một `Instant`, một `OffsetDateTime` với offset `+07:00`, hoặc một `ZonedDateTime` với zone `Asia/Ho_Chi_Minh`.
+- **Mapper configuration:** the context timezone, e.g., `UTC` or `Asia/Ho_Chi_Minh`. It is the default/adjustment policy Jackson uses for date-time types that support timezones.
+- **Java value:** specific temporal information already stored inside the object, such as an `Instant`, an `OffsetDateTime` with offset `+07:00`, or a `ZonedDateTime` with zone `Asia/Ho_Chi_Minh`.
 
-Sơ đồ sau minh họa hai nguồn thông tin:
+The following diagram illustrates the two sources of information:
 
 ```mermaid
 flowchart TD
-    A[ObjectMapper] --> B[Timezone ngữ cảnh]
-    C[Giá trị Java] --> D[Instant / OffsetDateTime / ZonedDateTime / LocalDateTime]
-    B --> E[Quy tắc đọc và ghi theo cấu hình]
+    A[ObjectMapper] --> B[Context timezone]
+    C[Java value] --> D[Instant / OffsetDateTime / ZonedDateTime / LocalDateTime]
+    B --> E[Configured read and write rules]
     D --> E
-    E --> F[JSON đầu ra hoặc đối tượng sau khi đọc]
+    E --> F[Output JSON or deserialized object]
 ```
 
-Timezone của mapper không phải một thuộc tính được tự động gắn vào mọi object ngày giờ. Nó chỉ tham gia vào những thao tác và kiểu dữ liệu mà Jackson quy định có sử dụng timezone ngữ cảnh.
+The mapper's timezone is not an attribute automatically attached to every date-time object. It only participates in operations and data types where Jackson specifies that the context timezone is used.
 
-## 2. Phân biệt các kiểu ngày giờ của Java
+## 2. Distinguishing Java Date-Time Types
 
-Trước khi cấu hình Jackson, cần chọn đúng kiểu Java theo ý nghĩa dữ liệu.
+Before configuring Jackson, pick the right Java type for the data's meaning.
 
-| Kiểu Java | Có ngày? | Có giờ? | Mang offset/zone? | Ý nghĩa chính |
+| Java Type | Has date? | Has time? | Carries offset/zone? | Primary Meaning |
 |---|---:|---:|---:|---|
-| `Instant` | Có, trên trục thời gian | Có | Không lưu zone địa phương | Một thời điểm tuyệt đối trên timeline, chuẩn hóa theo UTC. |
-| `LocalDate` | Có | Không | Không | Một ngày trên lịch, ví dụ ngày sinh. |
-| `LocalTime` | Không | Có | Không | Giờ trên đồng hồ, không gắn với ngày hoặc múi giờ. |
-| `LocalDateTime` | Có | Có | Không | Ngày giờ địa phương, chưa xác định được thời điểm tuyệt đối. |
-| `OffsetTime` | Không | Có | Có offset | Giờ địa phương cùng độ lệch UTC. |
-| `OffsetDateTime` | Có | Có | Có offset | Ngày giờ cùng độ lệch UTC, ví dụ `+07:00`. |
-| `ZonedDateTime` | Có | Có | Có `ZoneId` | Ngày giờ gắn với vùng timezone và quy tắc lịch sử/DST của vùng đó. |
-| `java.util.Date` | Có, dưới dạng thời điểm | Có | Không lưu zone | Một thời điểm tính bằng milliseconds kể từ epoch; timezone chỉ tham gia khi hiển thị hoặc phân tích văn bản. |
-| `Calendar` | Có | Có | Có timezone | Một thời điểm cùng timezone/lịch được cấu hình trong đối tượng. |
+| `Instant` | Yes, on timeline | Yes | Does not store local zone | An absolute point on the timeline, normalized to UTC. |
+| `LocalDate` | Yes | No | No | A calendar date, e.g., birth date. |
+| `LocalTime` | No | Yes | No | Wall-clock time, not tied to a date or timezone. |
+| `LocalDateTime` | Yes | Yes | No | Local date and time; does not yet identify an absolute point in time. |
+| `OffsetTime` | No | Yes | Has offset | Local time together with a UTC offset. |
+| `OffsetDateTime` | Yes | Yes | Has offset | Date and time together with a UTC offset, e.g., `+07:00`. |
+| `ZonedDateTime` | Yes | Yes | Has `ZoneId` | Date and time tied to a timezone region and its historical/DST rules. |
+| `java.util.Date` | Yes, as instant | Yes | Does not store zone | A point in time in milliseconds since epoch; timezone participates only when displaying or parsing text. |
+| `Calendar` | Yes | Yes | Has timezone | A point in time along with the timezone/calendar configured in the object. |
 
-Một offset như `+07:00` chỉ cho biết độ lệch so với UTC tại giá trị đó. Một `ZoneId` như `Asia/Ho_Chi_Minh` hoặc `Europe/Paris` còn đại diện cho quy tắc của một vùng, bao gồm các thay đổi lịch sử và quy tắc daylight saving time nếu có.
+An offset like `+07:00` only indicates the difference from UTC for that value. A `ZoneId` like `Asia/Ho_Chi_Minh` or `Europe/Paris` also represents a region's rules, including historical changes and daylight saving time rules if applicable.
 
-Ví dụ:
+Example:
 
 ```java
 Instant instant = Instant.parse("2026-11-12T09:00:00Z");
@@ -62,11 +62,11 @@ LocalDateTime localDateTime = LocalDateTime.parse(
 );
 ```
 
-`instant`, `offsetDateTime` và `zonedDateTime` trong ví dụ mô tả cùng một thời điểm. `localDateTime` chỉ là các thành phần ngày và giờ; nó chưa nói thời điểm đó thuộc UTC+7, UTC hay một vùng timezone nào.
+`instant`, `offsetDateTime`, and `zonedDateTime` in the example describe the same point in time. `localDateTime` is only the date and time components; it does not say whether that time belongs to UTC+7, UTC, or any timezone region.
 
-## 3. Cấu hình timezone ngữ cảnh của ObjectMapper
+## 3. Configuring ObjectMapper's Context Timezone
 
-Với Jackson Databind, có thể thiết lập timezone ngữ cảnh bằng `ObjectMapper.setTimeZone()`:
+With Jackson Databind, you can set the context timezone via `ObjectMapper.setTimeZone()`:
 
 ```java
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -77,9 +77,9 @@ ObjectMapper mapper = new ObjectMapper();
 mapper.setTimeZone(TimeZone.getTimeZone("Asia/Ho_Chi_Minh"));
 ```
 
-Timezone này được sử dụng làm ngữ cảnh cho những serializer/deserializer ngày giờ có hỗ trợ. Nó đặc biệt quan trọng với các kiểu legacy như `Date` và `Calendar`, cũng như những kiểu `java.time` có offset/zone khi các feature điều chỉnh theo context được bật.
+This timezone is used as the context for date-time serializers/deserializers that support it. It is particularly important for legacy types such as `Date` and `Calendar`, as well as `java.time` types with offsets/zones when context-adjustment features are enabled.
 
-Với ứng dụng dùng Java Time API, cần có module `jackson-datatype-jsr310` cùng phiên bản phù hợp với các artifact Jackson khác và đăng ký `JavaTimeModule`:
+For applications using the Java Time API, you need the `jackson-datatype-jsr310` module matching the version of other Jackson artifacts and must register `JavaTimeModule`:
 
 ```java
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -93,30 +93,30 @@ mapper.setTimeZone(TimeZone.getTimeZone("Asia/Ho_Chi_Minh"));
 mapper.disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);
 ```
 
-Tắt `WRITE_DATES_AS_TIMESTAMPS` thường giúp ngày giờ được ghi dưới dạng chuỗi ISO thay vì timestamp hoặc cấu trúc số/array. Feature này quyết định hình thức đầu ra; nó không tự quyết định có bảo toàn zone gốc hay điều chỉnh theo timezone ngữ cảnh.
+Disabling `WRITE_DATES_AS_TIMESTAMPS` generally causes dates and times to be written as ISO strings instead of timestamps or numeric/array structures. This feature determines the output form; it does not determine whether the original zone is preserved or adjusted to the context timezone.
 
-### 3.1. Mapper timezone không thay đổi mọi kiểu theo cùng một cách
+### 3.1. Mapper Timezone Does Not Affect All Types the Same Way
 
-`setTimeZone()` không có nghĩa mọi giá trị ngày giờ được cộng hoặc trừ một số giờ ngay khi gán vào object. Tác động phụ thuộc kiểu dữ liệu và feature:
+`setTimeZone()` does not mean hours are automatically added to or subtracted from every date-time value as soon as it is assigned to an object. Its impact depends on the data type and features:
 
-- Với `Instant`, bản thân giá trị đã là thời điểm tuyệt đối trên timeline. Serializer Java Time thường ghi nó theo biểu diễn ISO UTC; mapper timezone không làm thay đổi thời điểm đó.
-- Với `Date`, giá trị cũng là một thời điểm tuyệt đối. Timezone ảnh hưởng cách biểu diễn thành chuỗi, không thay đổi số milliseconds mà `Date` đang lưu.
-- Với `LocalDateTime`, không có offset hay zone để điều chỉnh. Mapper không thể tự biết giờ địa phương đó thuộc múi giờ nào.
-- Với `OffsetDateTime` và `ZonedDateTime`, Jackson có thể điều chỉnh offset/zone theo timezone ngữ cảnh khi feature tương ứng được bật.
+- For `Instant`, the value itself is already an absolute point on the timeline. The Java Time serializer typically writes it in UTC ISO representation; the mapper timezone does not alter that point in time.
+- For `Date`, the value is also an absolute point in time. Timezone affects how it is formatted into a string, without changing the milliseconds stored inside `Date`.
+- For `LocalDateTime`, there is no offset or zone to adjust. The mapper cannot know which timezone that local time belongs to.
+- For `OffsetDateTime` and `ZonedDateTime`, Jackson can adjust the offset/zone to the context timezone when the corresponding features are enabled.
 
-Vì vậy, khi gặp một thời điểm bị đổi giờ sau khi đọc hoặc ghi, hãy xác định kiểu Java và feature điều chỉnh đang hoạt động thay vì chỉ nhìn vào `setTimeZone()`.
+Therefore, when a time shifts after reading or writing, check the Java type and active adjustment features rather than looking only at `setTimeZone()`.
 
-## 4. Điều chỉnh theo timezone ngữ cảnh khi giải tuần tự hóa
+## 4. Context Timezone Adjustment During Deserialization
 
-Jackson có feature:
+Jackson provides the feature:
 
 ```java
 DeserializationFeature.ADJUST_DATES_TO_CONTEXT_TIME_ZONE
 ```
 
-Feature này điều khiển việc điều chỉnh giá trị ngày giờ về timezone ngữ cảnh của mapper trong quá trình deserialization, đối với những kiểu và deserializer hỗ trợ hành vi đó. Trong Jackson Databind, feature này thường được bật mặc định.
+This feature controls adjusting date-time values to the mapper's context timezone during deserialization, for types and deserializers that support this behavior. In Jackson Databind, this feature is typically enabled by default.
 
-Ví dụ, mapper có context timezone `UTC` và nhận JSON:
+For example, suppose a mapper has context timezone `UTC` and receives JSON:
 
 ```json
 {
@@ -124,47 +124,47 @@ Ví dụ, mapper có context timezone `UTC` và nhận JSON:
 }
 ```
 
-Nếu `scheduledAt` là `OffsetDateTime` và việc điều chỉnh theo context được bật, Jackson có thể chuyển giá trị sang offset của context, tức cùng thời điểm nhưng biểu diễn theo UTC (`2026-11-12T09:00:00Z`). Thời điểm trên timeline không đổi; phần offset và giờ địa phương của biểu diễn có thể đổi.
+If `scheduledAt` is `OffsetDateTime` and context adjustment is enabled, Jackson can shift the value to the context's offset—the same point on the timeline, represented in UTC (`2026-11-12T09:00:00Z`). The point on the timeline does not change; the offset and local time representation can change.
 
-Nếu cần giữ nguyên offset có trong JSON, có thể tắt feature:
+If you need to keep the offset present in the JSON, disable the feature:
 
 ```java
 mapper.disable(DeserializationFeature.ADJUST_DATES_TO_CONTEXT_TIME_ZONE);
 ```
 
-Khi đó, deserializer Java Time có thể giữ offset ban đầu của `OffsetDateTime`, thay vì chuẩn hóa nó theo context timezone. Với `ZonedDateTime`, việc giữ zone gốc còn phụ thuộc JSON có chứa zone ID và cách serializer/deserializer được cấu hình.
+The Java Time deserializer can then preserve `OffsetDateTime`'s original offset instead of normalizing it to the context timezone. For `ZonedDateTime`, preserving the original zone also depends on whether the JSON contains a zone ID and how the serializer/deserializer is configured.
 
-### 4.1. Cùng thời điểm nhưng khác biểu diễn
+### 4.1. Same Point in Time, Different Representations
 
-Hai giá trị sau biểu diễn cùng một thời điểm:
+The following two values represent the same point in time:
 
 ```java
 OffsetDateTime a = OffsetDateTime.parse("2026-11-12T16:00:00+07:00");
 OffsetDateTime b = OffsetDateTime.parse("2026-11-12T09:00:00Z");
 
 System.out.println(a.toInstant().equals(b.toInstant())); // true
-System.out.println(a.equals(b)); // false: offset và local representation khác nhau
+System.out.println(a.equals(b)); // false: offset and local representation differ
 ```
 
-Đây là khác biệt quan trọng khi so sánh dữ liệu. Nếu nghiệp vụ chỉ quan tâm thời điểm, hãy so sánh `toInstant()`. Nếu offset ban đầu là một phần của hợp đồng hoặc cần hiển thị đúng như người dùng nhập, phải giữ thông tin offset và không chuẩn hóa một cách vô tình.
+This is an important distinction when comparing data. If business logic cares only about the point in time, compare `toInstant()`. If the original offset is part of the contract or needs to be displayed exactly as entered by the user, preserve the offset information and do not normalize unintentionally.
 
-## 5. Điều chỉnh theo timezone ngữ cảnh khi tuần tự hóa
+## 5. Context Timezone Adjustment During Serialization
 
-Ở chiều ghi, Jackson 2.13 trở lên có feature:
+On the write side, Jackson 2.13 and later provide the feature:
 
 ```java
 SerializationFeature.WRITE_DATES_WITH_CONTEXT_TIME_ZONE
 ```
 
-Feature này điều khiển việc điều chỉnh các giá trị ngày giờ `java.time` có hỗ trợ theo timezone ngữ cảnh của mapper trước khi ghi. Mặc định của feature này thường là bật. Khi bật, một `OffsetDateTime` hoặc `ZonedDateTime` có thể được biểu diễn theo context timezone thay vì offset/zone đang mang trong giá trị.
+This feature controls adjusting supported `java.time` values to the mapper's context timezone before writing. Its default is typically enabled. When enabled, an `OffsetDateTime` or `ZonedDateTime` may be represented in the context timezone rather than the offset/zone carried inside the value.
 
-Nếu muốn serializer giữ thông tin offset/zone nằm trong giá trị Java, có thể tắt feature:
+If you want the serializer to retain the offset/zone inside the Java value, disable the feature:
 
 ```java
 mapper.disable(SerializationFeature.WRITE_DATES_WITH_CONTEXT_TIME_ZONE);
 ```
 
-Ví dụ với `OffsetDateTime`:
+Example with `OffsetDateTime`:
 
 ```java
 OffsetDateTime appointment = OffsetDateTime.parse(
@@ -178,66 +178,66 @@ String json = mapper.writeValueAsString(appointment);
 System.out.println(json);
 ```
 
-Với cấu hình không điều chỉnh theo context, đầu ra giữ offset `+07:00` trong giá trị. Nếu bật điều chỉnh theo context timezone `UTC`, đầu ra có thể biểu diễn cùng thời điểm bằng `Z`.
+With context adjustment disabled, the output preserves the `+07:00` offset from the value. If adjustment to context timezone `UTC` is enabled, the output may represent the same point in time using `Z`.
 
-`WRITE_DATES_WITH_CONTEXT_TIME_ZONE` không giống `WRITE_DATES_AS_TIMESTAMPS`: một feature quyết định điều chỉnh theo context timezone; feature còn lại quyết định dạng biểu diễn timestamp hay chuỗi/cấu trúc ngày giờ.
+`WRITE_DATES_WITH_CONTEXT_TIME_ZONE` is not the same as `WRITE_DATES_AS_TIMESTAMPS`: one controls adjustment to the context timezone; the other controls whether the output format is a timestamp or a date-time string/structure.
 
-## 6. Bảo toàn ZoneId của ZonedDateTime
+## 6. Preserving ZoneId of ZonedDateTime
 
-`ZonedDateTime` có thể chứa zone vùng như `Asia/Ho_Chi_Minh`, trong khi `OffsetDateTime` chỉ giữ offset tại thời điểm cụ thể. Nếu cần bảo toàn chính vùng timezone, không chỉ offset, cần quan tâm đến feature:
+`ZonedDateTime` can hold a regional zone such as `Asia/Ho_Chi_Minh`, whereas `OffsetDateTime` keeps only the offset at a specific point in time. If you need to preserve the timezone region itself, not just the offset, pay attention to the feature:
 
 ```java
 SerializationFeature.WRITE_DATES_WITH_ZONE_ID
 ```
 
-Khi được bật cùng chế độ ghi ngày giờ dạng chuỗi, Jackson Java Time serializer có thể ghi zone ID của `ZonedDateTime` trong biểu diễn ISO, ví dụ:
+When enabled alongside string date-time output, the Jackson Java Time serializer can write the `ZonedDateTime`'s zone ID inside the ISO representation, for example:
 
 ```text
 2026-11-12T16:00:00+07:00[Asia/Ho_Chi_Minh]
 ```
 
-Nếu chỉ ghi:
+If it writes only:
 
 ```text
 2026-11-12T16:00:00+07:00
 ```
 
-thì bên nhận biết offset `+07:00`, nhưng không thể suy ra chắc chắn zone gốc là `Asia/Ho_Chi_Minh`. Nhiều vùng timezone có thể có cùng offset tại một thời điểm, và quy tắc lịch sử/DST của chúng có thể khác nhau.
+the receiver knows the `+07:00` offset, but cannot deduce with certainty that the original zone was `Asia/Ho_Chi_Minh`. Multiple timezone regions can share the same offset at a given time, and their historical/DST rules may differ.
 
-Ví dụ cấu hình hướng tới việc giữ zone gốc của `ZonedDateTime`:
+Example configuration aimed at preserving the original zone of `ZonedDateTime`:
 
 ```java
 ObjectMapper mapper = new ObjectMapper();
 mapper.registerModule(new JavaTimeModule());
 mapper.disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);
 
-// Không chuẩn hóa giá trị theo timezone ngữ cảnh khi đọc/ghi.
+// Do not normalize values to context timezone when reading/writing.
 mapper.disable(DeserializationFeature.ADJUST_DATES_TO_CONTEXT_TIME_ZONE);
 mapper.disable(SerializationFeature.WRITE_DATES_WITH_CONTEXT_TIME_ZONE);
 
-// Ghi zone ID vùng trong biểu diễn ZonedDateTime.
+// Write regional zone ID in ZonedDateTime representation.
 mapper.enable(SerializationFeature.WRITE_DATES_WITH_ZONE_ID);
 ```
 
-Các feature trên áp dụng cho những kiểu Java Time tương ứng. Cần dùng phiên bản Jackson có hỗ trợ feature được nêu và bảo đảm `jackson-databind`, `jackson-core` và `jackson-datatype-jsr310` tương thích cùng phiên bản.
+These features apply to their corresponding Java Time types. Use a Jackson version that supports the stated features and ensure `jackson-databind`, `jackson-core`, and `jackson-datatype-jsr310` are aligned on compatible versions.
 
-### 6.1. Zone ID có ý nghĩa với quy tắc tương lai
+### 6.1. Zone ID Matters for Future Rules
 
-Giả sử một cuộc hẹn được lưu lúc 09:00 theo `Europe/Paris`. Nếu chỉ lưu offset hiện tại, ứng dụng không có đủ thông tin để áp dụng quy tắc của Paris khi luật timezone thay đổi trong tương lai. Nếu nghiệp vụ cần giữ ý định “09:00 giờ Paris”, hãy lưu `LocalDateTime` cùng `ZoneId` hoặc dùng `ZonedDateTime` và bảo toàn zone ID.
+Suppose an appointment is saved at 09:00 in `Europe/Paris`. If only the current offset is saved, the application lacks enough information to apply Paris rules if timezone laws change in the future. If business logic needs to preserve the intent "09:00 Paris time", store `LocalDateTime` together with `ZoneId` or use `ZonedDateTime` and preserve the zone ID.
 
-Ngược lại, nếu chỉ cần ghi lại một sự kiện đã xảy ra tại một thời điểm tuyệt đối, `Instant` thường là mô hình đơn giản và ổn định hơn. Có thể chuyển `Instant` sang timezone của người xem khi hiển thị.
+Conversely, if you only need to record an event that already happened at an absolute point in time, `Instant` is usually the simpler and more stable model. You can convert `Instant` to the viewer's timezone when displaying it.
 
-## 7. LocalDateTime không tự mang múi giờ
+## 7. LocalDateTime Does Not Carry a Timezone on Its Own
 
-Một lỗi thiết kế thường gặp là cho rằng cấu hình mapper timezone sẽ biến `LocalDateTime` thành giờ của timezone đó. Điều này không đúng vì `LocalDateTime` không chứa thông tin offset hoặc zone.
+A common design mistake is assuming that configuring a mapper timezone turns `LocalDateTime` into a time in that timezone. This is false because `LocalDateTime` contains no offset or zone information.
 
-Ví dụ:
+Example:
 
 ```java
 LocalDateTime local = LocalDateTime.parse("2026-11-12T16:00:00");
 ```
 
-Giá trị trên chỉ có nghĩa ngày 12/11/2026 lúc 16:00 trên một đồng hồ địa phương chưa xác định vùng. Muốn diễn giải nó là 16:00 tại Thành phố Hồ Chí Minh, cần gắn zone rõ ràng:
+This value means only November 12, 2026 at 16:00 on an unspecified local clock. To interpret it as 16:00 in Ho Chi Minh City, attach a zone explicitly:
 
 ```java
 ZonedDateTime hoChiMinhTime = local.atZone(
@@ -245,17 +245,17 @@ ZonedDateTime hoChiMinhTime = local.atZone(
 );
 ```
 
-Muốn lấy thời điểm tuyệt đối:
+To obtain the absolute point in time:
 
 ```java
 Instant instant = hoChiMinhTime.toInstant();
 ```
 
-Đừng dùng `LocalDateTime` cho một sự kiện cần xác định chính xác thời điểm toàn cầu nếu ứng dụng không lưu kèm zone/offset ở nơi khác. Với ngày sinh, ngày nghỉ hoặc ngày thanh toán theo lịch địa phương, `LocalDate` có thể phù hợp hơn vì các dữ liệu đó không nhất thiết cần thời điểm UTC.
+Do not use `LocalDateTime` for an event that requires an exact global timestamp unless the application stores the zone/offset alongside it elsewhere. For birth dates, holidays, or calendar payment dates, `LocalDate` may fit better because such data does not necessarily require a UTC point in time.
 
-## 8. Phân biệt timezone của mapper với `@JsonFormat`
+## 8. Distinguishing Mapper Timezone from `@JsonFormat`
 
-`ObjectMapper` đặt chính sách ở phạm vi mapper. `@JsonFormat` có thể khai báo định dạng và một số thuộc tính như timezone ở phạm vi property:
+`ObjectMapper` sets policy at the mapper level. `@JsonFormat` can declare formats and certain attributes like timezone at the property level:
 
 ```java
 public class EventDto {
@@ -276,20 +276,20 @@ public class EventDto {
 }
 ```
 
-Với `Date`, timezone trong annotation có thể điều khiển cách parse/format giá trị theo property đó, tùy serializer/deserializer được sử dụng. Nó không thay đổi bản chất `Date` là một thời điểm epoch.
+For `Date`, timezone in the annotation can control how the value is parsed/formatted for that property, depending on the serializer/deserializer used. It does not change `Date`'s nature as an epoch point in time.
 
-Không nên mặc định rằng `timezone` trong `@JsonFormat` có thể gắn zone cho mọi kiểu `java.time`. `LocalDateTime` vẫn không chứa timezone; annotation không thể làm cho một giá trị local trở thành một thời điểm tuyệt đối nếu JSON không cung cấp offset/zone và hợp đồng không quy định cách diễn giải.
+Do not assume `timezone` in `@JsonFormat` can attach a zone to every `java.time` type. `LocalDateTime` still contains no timezone; an annotation cannot turn a local value into a fully specified absolute point in time if the JSON provides no offset/zone and the contract defines no interpretation rule.
 
-Hãy dùng annotation ở cấp property khi một field có định dạng riêng biệt được xác định rõ. Nếu mọi ngày giờ của một tích hợp cần cùng chính sách, cấu hình mapper chuyên biệt thường dễ quản lý hơn. Tránh để `@JsonFormat`, timezone của mapper và feature điều chỉnh context tạo ra những quy tắc chồng chéo khó dự đoán.
+Use property-level annotations when a specific field has a well-defined distinct format. If every date-time in an integration shares the same policy, a dedicated mapper configuration is usually easier to manage. Avoid letting `@JsonFormat`, mapper timezone, and context adjustment features create overlapping rules that are hard to predict.
 
-## 9. Ví dụ hai chính sách mapper khác nhau
+## 9. Example of Two Different Mapper Policies
 
-Một hệ thống có thể cần hai chính sách:
+A system may need two policies:
 
-1. **Chuẩn hóa về UTC:** thích hợp khi hợp đồng trao đổi chỉ quan tâm thời điểm tuyệt đối.
-2. **Giữ offset/zone của giá trị:** thích hợp khi offset hoặc vùng timezone gốc là một phần của dữ liệu nghiệp vụ.
+1. **Normalize to UTC:** suitable when the exchange contract cares only about absolute points in time.
+2. **Preserve the value's offset/zone:** suitable when the original offset or timezone region is part of the business data.
 
-### 9.1. Mapper chuẩn hóa về UTC
+### 9.1. Mapper Normalizing to UTC
 
 ```java
 ObjectMapper utcMapper = new ObjectMapper();
@@ -297,14 +297,14 @@ utcMapper.registerModule(new JavaTimeModule());
 utcMapper.setTimeZone(TimeZone.getTimeZone("UTC"));
 utcMapper.disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);
 
-// Điều chỉnh kiểu ngày giờ có offset/zone theo timezone ngữ cảnh.
+// Adjust date-time types with offset/zone to context timezone.
 utcMapper.enable(DeserializationFeature.ADJUST_DATES_TO_CONTEXT_TIME_ZONE);
 utcMapper.enable(SerializationFeature.WRITE_DATES_WITH_CONTEXT_TIME_ZONE);
 ```
 
-Với `OffsetDateTime` hoặc `ZonedDateTime` mà deserializer/serializer hỗ trợ context adjustment, giá trị có thể được chuẩn hóa về UTC khi đọc/ghi. Đối với `Instant`, thời điểm vẫn là một điểm trên timeline; khi ghi dạng ISO, biểu diễn thông thường dùng `Z`.
+For `OffsetDateTime` or `ZonedDateTime` where the deserializer/serializer supports context adjustment, values can be normalized to UTC when reading/writing. For `Instant`, the point in time remains a point on the timeline; when written in ISO form, the representation normally uses `Z`.
 
-### 9.2. Mapper giữ thông tin trong giá trị
+### 9.2. Mapper Preserving Information in the Value
 
 ```java
 ObjectMapper preserveMapper = new ObjectMapper();
@@ -317,35 +317,35 @@ preserveMapper.disable(SerializationFeature.WRITE_DATES_WITH_CONTEXT_TIME_ZONE);
 preserveMapper.enable(SerializationFeature.WRITE_DATES_WITH_ZONE_ID);
 ```
 
-Ở đây, context timezone vẫn được đặt cho các kiểu cần nó, nhưng các feature điều chỉnh Java Time theo context được tắt. `OffsetDateTime` có thể giữ offset ban đầu; `ZonedDateTime` có thể giữ zone ID khi JSON chứa zone ID và serializer ghi nó.
+Here, the context timezone is still set for types that need it, but Java Time context-adjustment features are disabled. `OffsetDateTime` can keep its original offset; `ZonedDateTime` can keep its zone ID when JSON contains the zone ID and the serializer writes it.
 
-Hai mapper có hợp đồng khác nhau nên cần được đặt tên và inject theo mục đích. Không thay đổi timezone hoặc feature của mapper dùng chung trong lúc các request khác đang xử lý.
+Two mappers with different contracts should be named and injected according to purpose. Do not mutate the timezone or features of a shared mapper while other requests are being processed.
 
-## 10. Những lỗi thường gặp khi cấu hình timezone
+## 10. Common Mistakes When Configuring Timezones
 
-### 10.1. Nghĩ rằng `setTimeZone()` thay đổi giá trị Java
+### 10.1. Thinking `setTimeZone()` Modifies Java Values
 
-`setTimeZone()` cấu hình context của mapper. Nó không trực tiếp sửa object đã tồn tại trong bộ nhớ. Việc chuyển đổi xảy ra trong serializer/deserializer theo kiểu và feature tương ứng.
+`setTimeZone()` configures the mapper's context. It does not directly modify objects already in memory. Conversion occurs inside serializers/deserializers depending on the type and corresponding features.
 
-### 10.2. Nhầm offset với ZoneId
+### 10.2. Confusing Offset with ZoneId
 
-`+07:00` không tương đương với tên vùng `Asia/Ho_Chi_Minh`. Offset không chứa quy tắc lịch sử hoặc DST. Nếu cần giữ vùng timezone, dùng `ZonedDateTime` và cấu hình ghi zone ID phù hợp.
+`+07:00` is not equivalent to the region name `Asia/Ho_Chi_Minh`. An offset contains no historical or DST rules. If you need to keep the timezone region, use `ZonedDateTime` and configure zone ID serialization appropriately.
 
-### 10.3. Dùng LocalDateTime cho thời điểm toàn cầu
+### 10.3. Using LocalDateTime for Global Points in Time
 
-`LocalDateTime` không xác định được một thời điểm duy nhất nếu thiếu zone/offset. Khi chuyển giữa các hệ thống ở nhiều vùng, dữ liệu có thể bị diễn giải khác nhau.
+`LocalDateTime` does not uniquely identify a point in time without a zone/offset. When transferred across systems in multiple regions, the data can be interpreted differently.
 
-### 10.4. Chỉ tắt `WRITE_DATES_AS_TIMESTAMPS` rồi cho rằng đã giữ zone
+### 10.4. Disabling Only `WRITE_DATES_AS_TIMESTAMPS` and Assuming the Zone Is Preserved
 
-Feature này chỉ thay đổi dạng đầu ra. Muốn giữ offset/zone gốc, còn phải xem `WRITE_DATES_WITH_CONTEXT_TIME_ZONE`, `ADJUST_DATES_TO_CONTEXT_TIME_ZONE` và `WRITE_DATES_WITH_ZONE_ID`.
+This feature changes only the output form. To preserve the original offset/zone, you must also check `WRITE_DATES_WITH_CONTEXT_TIME_ZONE`, `ADJUST_DATES_TO_CONTEXT_TIME_ZONE`, and `WRITE_DATES_WITH_ZONE_ID`.
 
-### 10.5. Không đồng bộ phiên bản Jackson
+### 10.5. Misaligned Jackson Versions
 
-Các feature và hành vi Java Time có thể khác giữa các phiên bản. Hãy quản lý `jackson-core`, `jackson-databind` và `jackson-datatype-jsr310` theo cùng một phiên bản/BOM. Không sao chép cấu hình từ tài liệu phiên bản mới vào dự án đang dùng phiên bản cũ mà chưa kiểm tra API.
+Java Time features and behaviors can differ across versions. Manage `jackson-core`, `jackson-databind`, and `jackson-datatype-jsr310` under the same version/BOM. Do not copy configuration from newer documentation into a project running an older version without checking the API.
 
-## 11. Kiểm tra round-trip để hiểu chính sách timezone
+## 11. Round-Trip Testing to Understand Timezone Policy
 
-Khi cấu hình ngày giờ, nên kiểm tra cả JSON và giá trị sau khi đọc lại. Ví dụ với `ZonedDateTime`:
+When configuring dates and times, inspect both the JSON and the deserialized value. Example with `ZonedDateTime`:
 
 ```java
 ZonedDateTime original = ZonedDateTime.of(
@@ -366,23 +366,23 @@ System.out.println(restored.getZone());
 System.out.println(original.toInstant().equals(restored.toInstant()));
 ```
 
-Với mapper giữ zone, mục tiêu là kiểm tra cả hai điều:
+With a zone-preserving mapper, the goal is to verify two things:
 
-- Thời điểm tuyệt đối có còn giống nhau không (`toInstant()`).
-- Zone ID hoặc offset có được giữ theo hợp đồng không (`getZone()` hoặc `getOffset()`).
+- Is the absolute point in time still identical (`toInstant()`)?
+- Is the zone ID or offset preserved per contract (`getZone()` or `getOffset()`)?
 
-Nếu ứng dụng chỉ quan tâm thời điểm tuyệt đối, kiểm tra `Instant` có thể là đủ. Nếu cần tái hiện giờ địa phương theo vùng, phải kiểm tra zone ID. Chỉ so sánh chuỗi JSON đôi khi không đủ vì hai chuỗi khác nhau vẫn có thể biểu diễn cùng một thời điểm.
+If the application cares only about the absolute point in time, checking `Instant` may suffice. If it needs to reproduce local time by region, you must check the zone ID. Comparing only JSON strings is sometimes insufficient because two different strings can still represent the same point in time.
 
-## 12. Chọn mô hình và cấu hình theo yêu cầu
+## 12. Choosing Model and Configuration by Requirement
 
-| Yêu cầu dữ liệu | Kiểu Java nên cân nhắc | Chính sách Jackson |
+| Data Requirement | Java Type to Consider | Jackson Policy |
 |---|---|---|
-| Ghi lại thời điểm sự kiện đã xảy ra | `Instant` | Chuỗi ISO UTC hoặc quy ước timestamp thống nhất. |
-| Ngày sinh hoặc ngày trên lịch | `LocalDate` | Chuỗi ngày, không gắn timezone. |
-| Giờ địa phương chưa gắn vùng | `LocalDateTime` | Không tự thêm timezone; quy định zone ở tầng nghiệp vụ nếu cần. |
-| Thời điểm cùng offset do client gửi | `OffsetDateTime` | Tắt adjustment nếu cần giữ offset gốc. |
-| Lịch hẹn theo vùng timezone cụ thể | `ZonedDateTime` | Bảo toàn zone ID, tắt context adjustment và bật ghi zone ID khi phù hợp. |
-| Dữ liệu legacy `Date`/`Calendar` | `Date` hoặc `Calendar` | Cấu hình context timezone và định dạng rõ ràng. |
-| Mọi tích hợp phải chuẩn hóa theo UTC | `Instant` hoặc kiểu có offset/zone được chuẩn hóa | Đặt context UTC và bật các feature điều chỉnh tương ứng. |
+| Record when an event occurred | `Instant` | UTC ISO string or agreed timestamp convention. |
+| Birth date or calendar date | `LocalDate` | Date string, with no timezone attached. |
+| Local time not yet tied to a region | `LocalDateTime` | Do not add a timezone automatically; define zone in business layer if needed. |
+| Point in time with client-sent offset | `OffsetDateTime` | Disable adjustment if original offset must be preserved. |
+| Appointment in a specific timezone region | `ZonedDateTime` | Preserve zone ID, disable context adjustment, and enable writing zone ID when appropriate. |
+| Legacy `Date`/`Calendar` data | `Date` or `Calendar` | Configure context timezone and format explicitly. |
+| All integrations must normalize to UTC | `Instant` or normalized offset/zoned type | Set UTC context and enable corresponding adjustment features. |
 
-Timezone của mapper là chính sách ngữ cảnh; offset hoặc zone trong giá trị Java là dữ liệu cụ thể. `Instant` biểu diễn thời điểm tuyệt đối, `OffsetDateTime` giữ độ lệch UTC, `ZonedDateTime` giữ vùng timezone, còn `LocalDateTime` không mang thông tin nào trong số đó. Khi cấu hình Jackson, hãy quyết định rõ muốn chuẩn hóa mọi biểu diễn về một timezone hay giữ thông tin gốc trong giá trị. Kết hợp đúng `setTimeZone()`, `ADJUST_DATES_TO_CONTEXT_TIME_ZONE`, `WRITE_DATES_WITH_CONTEXT_TIME_ZONE`, `WRITE_DATES_WITH_ZONE_ID` và kiểu Java phù hợp sẽ giúp dữ liệu ngày giờ nhất quán khi trao đổi giữa các hệ thống.
+The mapper's timezone is a context policy; the offset or zone inside a Java value is concrete data. `Instant` represents an absolute point in time, `OffsetDateTime` preserves a UTC offset, `ZonedDateTime` preserves a timezone region, and `LocalDateTime` carries none of these. When configuring Jackson, explicitly decide whether to normalize all representations to one timezone or preserve the original information in the value. Properly combining `setTimeZone()`, `ADJUST_DATES_TO_CONTEXT_TIME_ZONE`, `WRITE_DATES_WITH_CONTEXT_TIME_ZONE`, `WRITE_DATES_WITH_ZONE_ID`, and the right Java type keeps date-time data consistent when exchanged between systems.

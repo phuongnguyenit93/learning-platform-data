@@ -1,149 +1,149 @@
-# Kiểm tra TypeScript, lint và hợp đồng cấu hình
+# Checking TypeScript, Lint, and Configuration Contracts
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học thuộc chương **Kiểm thử**, bạn có thể:
+After completing this lesson in the **Testing** chapter, you will be able to:
 
-1. Phân biệt vai trò của TypeScript type checking, linting, formatting, build và test.
-2. Chọn lệnh kiểm tra phù hợp cho một package hoặc toàn bộ Backstage monorepo.
-3. Giải thích sự khác nhau giữa `yarn tsc` và `yarn tsc:full`.
-4. Dùng Backstage CLI để lint package, lint workspace và xem các API đã deprecated.
-5. Định nghĩa configuration schema cho plugin bằng TypeScript hoặc JSON Schema.
-6. Dùng `config:check`, `config:print`, `config:schema` và `config:docs` để kiểm tra hợp đồng cấu hình.
-7. Kiểm tra cấu hình theo từng môi trường mà không làm lộ secret trong CI log.
-8. Xây dựng pipeline CI có thể phát hiện lỗi type, lint, cấu hình sai và package build hỏng trước khi deploy.
+1. Distinguish the roles of TypeScript type checking, linting, formatting, building, and testing.
+2. Choose the right verification command for a single package or the entire Backstage monorepo.
+3. Explain the difference between `yarn tsc` and `yarn tsc:full`.
+4. Use Backstage CLI to lint packages, lint the workspace, and inspect deprecated APIs.
+5. Define a configuration schema for a plugin using TypeScript or JSON Schema.
+6. Use `config:check`, `config:print`, `config:schema`, and `config:docs` to validate configuration contracts.
+7. Validate per-environment configurations without exposing secrets in CI logs.
+8. Build a CI pipeline that catches type errors, lint violations, misconfigurations, and broken package builds before deployment.
 
-Trong mô-đun **DEVOPS_BACKSTAGE**, portal kết hợp Software Catalog, Software Templates, TechDocs, plugin frontend/backend và các tích hợp DevOps. Khi thêm một plugin hoặc thay đổi `app-config.yaml`, lỗi có thể xuất hiện ở nhiều nơi: TypeScript không còn khớp contract, import sai package, lint phát hiện dependency không phù hợp, hoặc cấu hình runtime chứa key không được schema hỗ trợ. Bài học này trình bày cách kiểm tra các hợp đồng đó bằng công cụ của Backstage trước khi thay đổi được đưa vào môi trường dùng chung.
+In the **DEVOPS_BACKSTAGE** module, the portal combines Software Catalog, Software Templates, TechDocs, frontend/backend plugins, and DevOps integrations. When adding a plugin or updating `app-config.yaml`, errors can appear in multiple places: TypeScript no longer matches the contract, wrong package imports, lint catching inappropriate dependencies, or runtime configs containing keys unsupported by the schema. This lesson demonstrates how to validate those contracts with Backstage tools before changes enter shared environments.
 
-## 1. Các lớp kiểm tra có trách nhiệm khác nhau
+## 1. Different Verification Layers Have Different Responsibilities
 
-Backstage build system tách formatting, linting, type checking, testing, building và bundling thành các bước độc lập. Một bước thành công không chứng minh các bước còn lại đều đúng. Tài liệu [Backstage Build System](https://backstage.io/docs/tooling/cli/build-system/) mô tả các bước này và cách CLI hỗ trợ từng phần.
+The Backstage build system separates formatting, linting, type checking, testing, building, and bundling into independent steps. One passing step does not prove the remaining steps are correct. The [Backstage Build System](https://backstage.io/docs/tooling/cli/build-system/) documentation describes these steps and how the CLI supports each part.
 
-| Lớp kiểm tra | Phát hiện loại vấn đề | Công cụ thường dùng | Không chứng minh được |
+| Verification Layer | Issues Detected | Common Tools | Does Not Prove |
 | --- | --- | --- | --- |
-| Formatting | Khoảng trắng, xuống dòng và định dạng không nhất quán | Prettier hoặc formatter của repository | Code đúng logic hoặc đúng kiểu |
-| Lint | Quy tắc code, import sai, biến không dùng, pattern nguy hiểm | ESLint, `backstage-cli package lint`, `repo lint` | Hợp đồng TypeScript và runtime config đều hợp lệ |
-| Type checking | TypeScript type mismatch, thiếu property, sai signature, import/type incompatibility | `tsc`, `yarn tsc:full` | API bên ngoài hoạt động hoặc cấu hình production có đủ secret |
-| Config schema validation | Key sai, kiểu dữ liệu sai, field bắt buộc thiếu, cấu hình không thuộc schema | `backstage-cli config:check` | Database/API bên ngoài có thể kết nối hoặc user có quyền |
-| Unit/integration tests | Hành vi nghiệp vụ, component, service và API theo test case | `backstage-cli repo test`, Jest | Mọi tổ hợp config hoặc mọi deployment environment đều đúng |
-| Build/bundle | Package compile, dependency resolution, assets và output production | `yarn build:all`, `package build` | Runtime có thể khởi động và tích hợp bên ngoài thành công |
+| Formatting | Inconsistent whitespace, line breaks, and styling | Prettier or repository formatter | Code logic or types are correct |
+| Lint | Code rules, wrong imports, unused variables, risky patterns | ESLint, `backstage-cli package lint`, `repo lint` | TypeScript contracts and runtime config are valid |
+| Type checking | TypeScript type mismatches, missing properties, wrong signatures, import/type incompatibilities | `tsc`, `yarn tsc:full` | External APIs work or production config has all secrets |
+| Config schema validation | Wrong keys, wrong data types, missing required fields, config outside schema | `backstage-cli config:check` | External databases/APIs are reachable or users have permissions |
+| Unit/integration tests | Business behavior, components, services, and APIs per test cases | `backstage-cli repo test`, Jest | Every config combination or every deployment environment works |
+| Build/bundle | Package compilation, dependency resolution, assets, and production output | `yarn build:all`, `package build` | Runtime can start up and external integrations succeed |
 
-Vì các bước kiểm tra độc lập, một pipeline đáng tin cậy cần chạy nhiều bước phù hợp. Không dùng lint thay type check, không dùng build thay config validation và không dùng config validation thay integration test.
+Because these checks are independent, a reliable pipeline needs to run multiple appropriate steps. Do not use lint instead of type checking, do not use build instead of config validation, and do not use config validation instead of integration tests.
 
-## 2. Kiểm tra TypeScript trong Backstage monorepo
+## 2. TypeScript Checking in a Backstage Monorepo
 
-Backstage dùng TypeScript trên nhiều package trong cùng workspace. Build system mặc định tổ chức project thành một compilation unit lớn để tối ưu việc quản lý dependency và type checking. TypeScript có thể chạy incremental trong quá trình phát triển để tái sử dụng cache. Xem [Build System: Type Checking](https://backstage.io/docs/tooling/cli/build-system/).
+Backstage uses TypeScript across multiple packages in the same workspace. By default, the build system organizes the project into one large compilation unit to optimize dependency management and type checking. TypeScript can run incrementally during development to reuse caches. See [Build System: Type Checking](https://backstage.io/docs/tooling/cli/build-system/).
 
-### Chạy type check khi phát triển
+### Running Type Check During Development
 
-Từ root của Backstage workspace:
+From the root of the Backstage workspace:
 
 ```bash
 yarn tsc
 ```
 
-`yarn tsc` dùng cấu hình TypeScript của repository. Incremental compilation giúp các lần chạy sau nhanh hơn khi chỉ có một phần source thay đổi. Đây là lệnh phù hợp để kiểm tra thường xuyên trong lúc phát triển.
+`yarn tsc` uses the repository's TypeScript configuration. Incremental compilation makes subsequent runs faster when only part of the source changes. This is the right command for frequent checks during development.
 
-### Chạy full type check trong CI
+### Running Full Type Check in CI
 
 ```bash
 yarn tsc:full
 ```
 
-Trong Backstage app tiêu chuẩn, `tsc:full` chạy type checking toàn workspace với `--skipLibCheck false` và `--incremental false`. Điều này kiểm tra cả declaration types từ dependencies và không dựa vào incremental cache cũ. Backstage khuyến nghị dùng lệnh này trong CI. Xem [Setting up CI](https://backstage.io/docs/getting-started/ci/).
+In a standard Backstage app, `tsc:full` runs workspace-wide type checking with `--skipLibCheck false` and `--incremental false`. This checks declaration types from dependencies as well and does not rely on stale incremental caches. Backstage recommends using this command in CI. See [Setting up CI](https://backstage.io/docs/getting-started/ci/).
 
-| Lệnh | Mục đích | Khi nào dùng |
+| Command | Purpose | When to Use |
 | --- | --- | --- |
-| `yarn tsc` | Type check theo cấu hình phát triển, có thể dùng incremental cache | Lặp nhanh trong local development |
-| `yarn tsc:full` | Full check, không incremental và không skip library type checks | CI, trước merge hoặc release |
+| `yarn tsc` | Type check using development config, may use incremental cache | Fast iteration during local development |
+| `yarn tsc:full` | Full check, no incremental cache and no skipping library type checks | CI, prior to merge or release |
 
-Không thêm các option tùy ý vào `tsc:full` nếu repository đã định nghĩa script chuẩn. Nếu một workspace tùy chỉnh script, hãy đọc script trong `package.json` của chính workspace đó và thống nhất lại CI.
+Do not add arbitrary flags to `tsc:full` if the repository already defines a standard script. If a workspace customizes the script, read that workspace's `package.json` script and align CI accordingly.
 
-### Đọc và phân loại lỗi TypeScript
+### Reading and Classifying TypeScript Errors
 
-Các lỗi thường gặp:
+Common errors:
 
-| Diagnostic | Nguyên nhân thường gặp | Hướng xử lý |
+| Diagnostic | Common Cause | Resolution |
 | --- | --- | --- |
-| `TS2339 Property ... does not exist` | Dùng field không có trong interface hoặc sai API version | Kiểm tra type thực tế, schema và phiên bản package |
-| `TS2322 Type ... is not assignable` | Giá trị truyền vào không tương thích kiểu đích | Sửa contract hoặc chuyển đổi dữ liệu có kiểm soát |
-| `TS2345 Argument ... is not assignable` | Sai kiểu tham số khi gọi function/API | Kiểm tra signature và generic type |
-| `TS2307 Cannot find module` | Dependency thiếu, sai export path hoặc package chưa cài | Kiểm tra dependency, workspace link và `exports` |
-| `TS2741 Property ... is missing` | Object thiếu field bắt buộc | Bổ sung field hoặc điều chỉnh interface nếu field thực sự optional |
-| `TS18048 possibly undefined` | Giá trị có thể undefined/null | Kiểm tra guard, optional chaining hoặc fallback |
+| `TS2339 Property ... does not exist` | Accessing a field not in the interface or wrong API version | Check actual types, schemas, and package versions |
+| `TS2322 Type ... is not assignable` | Passed value is incompatible with target type | Fix contract or convert data safely |
+| `TS2345 Argument ... is not assignable` | Wrong parameter type in function/API call | Check signature and generic types |
+| `TS2307 Cannot find module` | Missing dependency, wrong export path, or uninstalled package | Check dependencies, workspace links, and `exports` |
+| `TS2741 Property ... is missing` | Object missing a required field | Supply field or adjust interface if field is truly optional |
+| `TS18048 possibly undefined` | Value may be undefined/null | Add guards, optional chaining, or fallbacks |
 
-Khi nhận lỗi từ package khác, lần theo nơi khai báo type trước khi dùng type assertion. Ép kiểu bằng `as unknown as ...` có thể làm compiler im lặng nhưng che giấu contract sai giữa plugin.
+When encountering an error from another package, trace back to its type declaration before reaching for type assertions. Casting via `as unknown as ...` may silence the compiler but hides broken contracts between plugins.
 
-### Kiểm tra package vừa thêm
+### Checking Newly Added Packages
 
-Nếu một thay đổi thêm frontend plugin, backend plugin hoặc node library, type check phải chạy ở root workspace để compiler nhìn thấy quan hệ giữa package. Ví dụ:
+If a change adds a frontend plugin, backend plugin, or node library, type checking must run at the workspace root so the compiler sees cross-package relationships. For example:
 
 ```bash
 yarn tsc:full
 yarn backstage-cli repo build --since origin/main
 ```
 
-`repo build --since` là bước build các package thay đổi theo Git ref. Build bổ sung giúp phát hiện lỗi import, dependency hoặc output mà type check có thể không phát hiện. Chọn ref phù hợp với CI, chẳng hạn branch base của pull request; nếu shallow clone không có ref đó, fetch ref trước.
+`repo build --since` builds packages changed relative to a Git ref. Adding a build step helps uncover import, dependency, or output issues that type checking alone might miss. Choose a ref appropriate for CI, such as the pull request base branch; if a shallow clone lacks that ref, fetch it first.
 
-## 3. Kiểm tra lint
+## 3. Linting
 
-Backstage CLI cung cấp lint command dựa trên ESLint và cấu hình lint mặc định cho frontend/backend package. Lint có thể chạy trên một package hoặc toàn workspace. Xem [Backstage Lint Module](https://backstage.io/docs/tooling/cli/module-lint/).
+The Backstage CLI provides lint commands backed by ESLint and default lint configs for frontend/backend packages. Linting can run on a single package or across the entire workspace. See [Backstage Lint Module](https://backstage.io/docs/tooling/cli/module-lint/).
 
-### Lint một package
+### Lint a Single Package
 
-Chạy từ thư mục package hoặc dùng script lint của workspace:
+Run from the package directory or via a workspace lint script:
 
 ```bash
 yarn backstage-cli package lint
 ```
 
-`package lint` lint toàn thư mục package nếu không truyền danh sách file cụ thể. Lệnh này bao gồm TypeScript files. Nếu chỉ muốn kiểm tra một package trong monorepo, đây là lựa chọn phù hợp.
+`package lint` lints the entire package directory if no specific file list is passed. This includes TypeScript files. If you only want to check one package in the monorepo, this is the right option.
 
-### Lint toàn workspace
+### Lint the Whole Workspace
 
 ```bash
 yarn backstage-cli repo lint
 ```
 
-Lệnh này chạy lint trên các package trong repository. Trong CI có thể chỉ lint các package thay đổi:
+This command lints packages across the repository. In CI, you can limit linting to changed packages:
 
 ```bash
 yarn backstage-cli repo lint --since origin/main
 ```
 
-`--since` nhận Git ref để giới hạn package cần lint. Khi kiểm tra trước release hoặc thay đổi cấu hình lint dùng chung, chạy toàn workspace để không bỏ sót package phụ thuộc.
+`--since` takes a Git ref to scope which packages are linted. Prior to release or when changing shared lint configuration, run across the entire workspace so dependent packages are not missed.
 
-### Không tự động sửa trong bước kiểm tra CI
+### Do Not Auto-Fix During CI Checks
 
-`--fix` cho phép ESLint tự sửa một số lỗi. Dùng khi chủ động thực hiện cleanup ở local:
+`--fix` allows ESLint to automatically fix certain issues. Use it when intentionally cleaning up locally:
 
 ```bash
 yarn backstage-cli package lint --fix
 ```
 
-Trong CI, thường chỉ chạy lint ở chế độ kiểm tra để pipeline báo lỗi mà không sửa file trong working directory. Nếu cần fail khi có warning, đặt `--max-warnings 0` theo chính sách repository:
+In CI, typically run lint in check-only mode so the pipeline fails without mutating files in the working directory. To fail on warnings as well, pass `--max-warnings 0` according to repository policy:
 
 ```bash
 yarn backstage-cli package lint --max-warnings 0
 ```
 
-### Formatting là bước riêng
+### Formatting Is a Separate Step
 
-Backstage CLI không sở hữu formatter chung cho mọi ứng dụng; app được tạo bằng `@backstage/create-app` thường dùng Prettier và có thể cấu hình formatter khác. Vì vậy, hãy dùng script formatter đã khai báo ở root/package, ví dụ:
+The Backstage CLI does not own a universal formatter for all apps; apps scaffolded with `@backstage/create-app` commonly use Prettier and may configure different formatters. Therefore, use the formatter script declared at root/package level, for example:
 
 ```bash
 yarn prettier --check packages/plugins/release-backend/src
 ```
 
-Đây là ví dụ nếu workspace có script `prettier`. Kiểm tra script thực tế của repository trước khi dùng; không giả định mọi Backstage app đều có cùng alias. Lint pass không có nghĩa formatting pass và ngược lại.
+This is an example if the workspace defines a `prettier` script. Check the repository's actual scripts before using it; do not assume every Backstage app shares the same alias. Passing lint does not mean formatting passes, and vice versa.
 
-## 4. Định nghĩa configuration schema cho plugin
+## 4. Defining a Configuration Schema for a Plugin
 
-Backstage ghép configuration schema từ các package và dependency trong workspace. Schema là superset của JSON Schema Draft-07, có thêm keyword `visibility` và `deepVisibility` để xác định cấu hình được phép xuất hiện ở frontend hay chỉ ở backend. Mỗi package công bố schema qua field `configSchema` trong `package.json`. Xem [Defining Configuration for your Plugin](https://backstage.io/docs/conf/defining/).
+Backstage composes its configuration schema from packages and dependencies in the workspace. The schema is a superset of JSON Schema Draft-07, adding `visibility` and `deepVisibility` keywords to determine whether config values may appear in the frontend or only in the backend. Each package publishes its schema via the `configSchema` field in `package.json`. See [Defining Configuration for your Plugin](https://backstage.io/docs/conf/defining/).
 
-### Dùng TypeScript declaration làm schema
+### Using TypeScript Declarations as a Schema
 
-Ví dụ plugin Release cần base URL, timeout và token:
+Suppose the Release plugin requires a base URL, timeout, and token:
 
 File `plugins/release-backend/config.d.ts`:
 
@@ -153,7 +153,7 @@ export interface Config {
     baseUrl: string;
     timeoutSeconds?: number;
     /**
-     * Token chỉ được đọc ở backend.
+     * Token is read only on the backend.
      * @visibility secret
      */
     token: string;
@@ -161,9 +161,9 @@ export interface Config {
 }
 ```
 
-Field `baseUrl` và `token` là bắt buộc; `timeoutSeconds` là optional. `@visibility secret` giữ token ở backend và cho phép framework xử lý giá trị này cẩn trọng hơn trong một số ngữ cảnh.
+`baseUrl` and `token` are required; `timeoutSeconds` is optional. `@visibility secret` keeps the token on the backend and instructs the framework to handle this value carefully in certain contexts.
 
-Khai báo schema trong `package.json`:
+Declare the schema in `package.json`:
 
 ```json
 {
@@ -179,11 +179,11 @@ Khai báo schema trong `package.json`:
 }
 ```
 
-Khi package được publish, schema file phải được đưa vào `files` để ứng dụng cài plugin vẫn thu thập được schema. Nếu package chỉ hoạt động trong monorepo nhưng quên publish `config.d.ts`, app tiêu thụ package có thể không nhìn thấy hợp đồng cấu hình.
+When the package is published, the schema file must be included in `files` so apps installing the plugin can still collect the schema. If a package works only inside the monorepo and forgets to publish `config.d.ts`, consuming apps may fail to see the config contract.
 
-### Dùng JSON Schema
+### Using JSON Schema
 
-Nếu muốn viết schema dưới dạng JSON, file có thể khai báo meta schema của Backstage:
+If you prefer writing the schema in JSON, the file can declare Backstage's meta-schema:
 
 ```json
 {
@@ -214,89 +214,89 @@ Nếu muốn viết schema dưới dạng JSON, file có thể khai báo meta sc
 }
 ```
 
-Trong `package.json`, trỏ `configSchema` tới file JSON này và bảo đảm file được đóng gói. JSON Schema cho phép dùng `required`, `type`, `enum`, `minimum`, `pattern`, `additionalProperties` và các ràng buộc khác để xác định cấu trúc hợp lệ.
+In `package.json`, point `configSchema` to this JSON file and ensure it is packaged. JSON Schema allows `required`, `type`, `enum`, `minimum`, `pattern`, `additionalProperties`, and other constraints to enforce valid structure.
 
-### Quy tắc thiết kế schema
+### Schema Design Guidelines
 
-- Dùng camelCase cho key cấu hình, ví dụ `baseUrl`, `timeoutSeconds`.
-- Ưu tiên object thay vì array nếu người vận hành cần override từng phần tử.
-- Chỉ tạo top-level key mới khi cần; nếu phù hợp, đặt config dưới namespace sản phẩm/plugin hiện có.
-- Đánh dấu rõ `frontend`, `backend` hoặc `secret`.
-- Không đánh dấu token, password, private key là `frontend`.
-- Chỉ khai báo field bắt buộc khi plugin thực sự không thể hoạt động thiếu field đó.
-- Viết mô tả và giới hạn cho field có ảnh hưởng đến bảo mật, chi phí hoặc hiệu năng.
-- Giữ schema đồng bộ với cách plugin đọc config; schema không thay thế runtime validation cho dữ liệu động.
+- Use camelCase for config keys, such as `baseUrl`, `timeoutSeconds`.
+- Prefer objects over arrays if operators need to override individual entries.
+- Create new top-level keys only when needed; otherwise place config under an existing product/plugin namespace.
+- Clearly mark `frontend`, `backend`, or `secret`.
+- Never mark tokens, passwords, or private keys as `frontend`.
+- Mark fields as required only when the plugin truly cannot operate without them.
+- Write descriptions and constraints for fields affecting security, cost, or performance.
+- Keep the schema aligned with how the plugin reads config; schemas do not replace runtime validation for dynamic data.
 
-## 5. Kiểm tra hợp đồng cấu hình bằng Backstage CLI
+## 5. Checking Configuration Contracts with Backstage CLI
 
-Backstage CLI có các lệnh `config:check`, `config:print`, `config:schema` và `config:docs` để kiểm tra và khám phá schema/config đã được thu thập từ các package. Xem [Backstage Config Module](https://backstage.io/docs/tooling/cli/module-config/).
+The Backstage CLI includes `config:check`, `config:print`, `config:schema`, and `config:docs` to validate and inspect schemas/configs collected across packages. See [Backstage Config Module](https://backstage.io/docs/tooling/cli/module-config/).
 
 ### config:check
 
-Lệnh này đọc cấu hình và xác thực cấu trúc theo schema của các package trong repository:
+This command reads configurations and validates their structure against schemas from packages in the repository:
 
 ```bash
 yarn backstage-cli config:check
 ```
 
-Trong CI, có thể bật chế độ strict và truyền tất cả file config cần kiểm tra:
+In CI, enable strict mode and pass all config files to validate:
 
 ```bash
 yarn backstage-cli config:check --lax --strict --config app-config.yaml --config app-config.production.yaml
 ```
 
-Ý nghĩa:
+Options:
 
-| Option | Tác dụng |
+| Option | Effect |
 | --- | --- |
-| `--config <path>` | Chọn file cấu hình; truyền nhiều lần để kiểm tra nhiều file cùng nhau |
-| `--strict` | Bảo đảm cấu hình không có lỗi và không chứa key không thuộc schema |
-| `--lax` | Không bắt buộc các environment variable phải được resolve tại thời điểm kiểm tra |
-| `--frontend` | Chỉ kiểm tra phần cấu hình được phép dùng ở frontend |
-| `--deprecated` | In ra các cấu hình đã deprecated |
-| `--package <name>` | Chỉ dùng schema áp dụng cho package được chỉ định |
+| `--config <path>` | Select a config file; pass multiple times to validate merged files together |
+| `--strict` | Ensure configuration has no errors and contains no keys outside the schema |
+| `--lax` | Do not require environment variables to resolve at check time |
+| `--frontend` | Check only config sections permitted on the frontend |
+| `--deprecated` | Print deprecated configuration keys |
+| `--package <name>` | Use only schemas applicable to the specified package |
 
-`--lax` hữu ích trong CI không có production secret. Tuy nhiên, nó có thể cho phép biến môi trường chưa được resolve đi qua bước kiểm tra. Vì vậy, phải có một bước validation/runtime ở môi trường triển khai với secret và environment variable thật; không coi `--lax` là bằng chứng mọi biến đã được cấp.
+`--lax` is useful in CI environments without production secrets. However, it lets unresolved environment variables pass validation. Therefore, there must still be a deployment-time validation/runtime check with real secrets and environment variables; do not treat `--lax` as proof every variable is populated.
 
-`--strict` đặc biệt hữu ích để bắt lỗi đánh máy như `backstage.baseUrll` hoặc key plugin không còn tồn tại. Khi schema cho phép `additionalProperties`, key lạ có thể được chấp nhận theo thiết kế; hãy cân nhắc ràng buộc schema chặt ở những object cần contract rõ ràng.
+`--strict` is especially effective at catching typos like `backstage.baseUrll` or stale plugin keys. When a schema permits `additionalProperties`, unknown keys may be accepted by design; consider locking down schemas strictly for objects needing explicit contracts.
 
 ### config:print
 
-Lệnh này in cấu hình đã load và merge theo schema:
+This command prints the loaded and schema-merged configuration:
 
 ```bash
 yarn backstage-cli config:print --config app-config.yaml --config app-config.production.yaml
 ```
 
-Để kiểm tra phần frontend được phép nhìn thấy:
+To inspect what the frontend is allowed to see:
 
 ```bash
 yarn backstage-cli config:print --frontend --package app
 ```
 
-Thay `app` bằng package name thực tế của frontend app trong workspace.
+Replace `app` with the actual package name of the frontend app in the workspace.
 
-Không bật `--with-secrets` trong CI log hoặc khi chia sẻ output. Cấu hình đã resolve có thể chứa URL nội bộ, token hoặc thông tin nhạy cảm. Hãy giới hạn output, redact trước khi lưu artifact và chỉ in phần cần điều tra.
+Do not enable `--with-secrets` in CI logs or when sharing output. Resolved configurations can contain internal URLs, tokens, or sensitive details. Restrict output, redact before storing artifacts, and print only the sections needed for investigation.
 
-### config:schema và config:docs
+### config:schema and config:docs
 
-In schema mà workspace đã thu thập:
+Print the schema collected by the workspace:
 
 ```bash
 yarn backstage-cli config:schema --package @internal/plugin-release-backend
 ```
 
-Mở tài liệu tham chiếu cấu hình được tạo từ schema:
+Display generated configuration reference docs from the schema:
 
 ```bash
 yarn backstage-cli config:docs --package @internal/plugin-release-backend
 ```
 
-Hai lệnh này giúp xác minh package schema có được CLI nhận diện hay không. Nếu schema thiếu, kiểm tra `configSchema` trong `package.json`, file path, `files` khi publish và dependency graph của app.
+These two commands verify whether a package's schema is recognized by the CLI. If the schema is missing, check `configSchema` in `package.json`, file paths, `files` for publishing, and the app's dependency graph.
 
-## 6. Kiểm tra cấu hình nhiều môi trường
+## 6. Checking Multi-Environment Configurations
 
-Một Backstage deployment thường có base config và các file override theo môi trường. Ví dụ:
+A Backstage deployment typically has a base config and per-environment override files. For example:
 
 ```yaml
 # app-config.yaml
@@ -325,32 +325,32 @@ release:
   baseUrl: https://release-api.example.com
 ```
 
-Kiểm tra cả hai file trong một lần:
+Check both files in one pass:
 
 ```bash
 yarn backstage-cli config:check --lax --strict --config app-config.yaml --config app-config.production.yaml
 ```
 
-Truyền tất cả file liên quan là cần thiết để CLI kiểm tra cấu hình đã được ghép theo đúng deployment. Nếu chỉ truyền file production override, những key kế thừa từ base config có thể không được xét trong cùng context.
+Passing all relevant files is required so the CLI validates the merged configuration matching actual deployment. If you pass only the production override file, keys inherited from the base config will not be evaluated in the same context.
 
-### Kiểm tra frontend visibility
+### Checking Frontend Visibility
 
-Backstage mặc định giữ config ở backend. Field muốn dùng ở frontend phải được đánh dấu `@visibility frontend` hoặc `visibility: frontend`. Secret phải giữ `secret` và không được đưa vào frontend bundle.
+Backstage keeps config on the backend by default. Fields needed in the frontend must be marked `@visibility frontend` or `visibility: frontend`. Secrets must stay `secret` and never enter the frontend bundle.
 
-Ví dụ:
+Example:
 
 ```ts
 export interface Config {
   app: {
     /**
-     * Public base URL, frontend có thể đọc.
+     * Public base URL, readable by the frontend.
      * @visibility frontend
      */
     baseUrl: string;
   };
   release: {
     /**
-     * Token chỉ backend được phép đọc.
+     * Token only the backend is allowed to read.
      * @visibility secret
      */
     token: string;
@@ -358,17 +358,17 @@ export interface Config {
 }
 ```
 
-Dùng `config:check --frontend` và `config:print --frontend` để xác minh frontend chỉ nhận các trường được schema cho phép. Không dùng visibility để thay thế authorization; visibility chỉ điều khiển phạm vi config được expose.
+Use `config:check --frontend` and `config:print --frontend` to confirm the frontend receives only schema-allowed fields. Never use visibility as a substitute for authorization; visibility only controls which config values are exposed.
 
-## 7. Ví dụ quy trình kiểm tra plugin Release
+## 7. Example Verification Workflow for the Release Plugin
 
-Giả sử nhóm Platform thêm `@internal/plugin-release-backend` với config schema:
+Suppose the Platform team adds `@internal/plugin-release-backend` with config schema:
 
-- `release.baseUrl`: bắt buộc, string.
-- `release.token`: bắt buộc, secret.
-- `release.timeoutSeconds`: optional, number lớn hơn 0.
+- `release.baseUrl`: required, string.
+- `release.token`: required, secret.
+- `release.timeoutSeconds`: optional, number greater than 0.
 
-### Trường hợp hợp lệ
+### Valid Case
 
 ```yaml
 release:
@@ -377,9 +377,9 @@ release:
   timeoutSeconds: 15
 ```
 
-Kết quả mong đợi: config schema chấp nhận cấu trúc, `token` không xuất hiện trong frontend config, plugin có thể đọc được config sau khi environment variable được cấp.
+Expected result: config schema accepts the structure, `token` does not appear in frontend config, and the plugin can read the config once the environment variable is supplied.
 
-### Trường hợp sai kiểu
+### Wrong Type Case
 
 ```yaml
 release:
@@ -388,18 +388,18 @@ release:
   timeoutSeconds: "fifteen"
 ```
 
-Kết quả mong đợi: `config:check` báo `baseUrl` không phải string và `timeoutSeconds` không phải number.
+Expected result: `config:check` reports that `baseUrl` is not a string and `timeoutSeconds` is not a number.
 
-### Trường hợp thiếu field bắt buộc
+### Missing Required Field Case
 
 ```yaml
 release:
   baseUrl: https://release-api.example.com
 ```
 
-Kết quả mong đợi: schema báo thiếu `token` nếu field được khai báo required.
+Expected result: schema reports missing `token` if the field is declared required.
 
-### Trường hợp key bị đánh máy
+### Typo Key Case
 
 ```yaml
 release:
@@ -408,21 +408,21 @@ release:
   timeOutSeconds: 15
 ```
 
-Kết quả mong đợi: `config:check --strict` báo key `timeOutSeconds` không có trong schema nếu object không cho phép additional properties.
+Expected result: `config:check --strict` reports that key `timeOutSeconds` is not in the schema if the object disallows additional properties.
 
-### Trường hợp environment variable chưa có trong CI
+### Unset Environment Variable in CI Case
 
 ```bash
 yarn backstage-cli config:check --lax --strict --config app-config.yaml
 ```
 
-Lệnh có thể xác thực cấu trúc dù `RELEASE_TOKEN` chưa được cấp. Khi deploy, cần kiểm tra lại với secret thật và xác nhận backend khởi động được. Không in token vào log để chứng minh nó tồn tại; chỉ kiểm tra trạng thái resolve và kết quả khởi động bằng cơ chế an toàn.
+The command validates structure even when `RELEASE_TOKEN` is unset. At deployment time, re-validate with real secrets and confirm the backend starts up. Never print the token to logs to prove it exists; check resolution status and startup outcome safely.
 
-## 8. Chạy các bước kiểm tra trong CI
+## 8. Running Checks in CI
 
-Backstage CI guide khuyến nghị kiểm tra lint, full TypeScript, tests, deprecated API, config schema và build. Ví dụ lệnh chuẩn từ tài liệu: `repo lint`, `tsc:full`, `repo test`, `repo list-deprecations`, `build:all` và `config:check --lax --strict`. Xem [Setting up CI](https://backstage.io/docs/getting-started/ci/).
+The Backstage CI guide recommends checking lint, full TypeScript, tests, deprecated APIs, config schemas, and builds. Standard commands from the docs include: `repo lint`, `tsc:full`, `repo test`, `repo list-deprecations`, `build:all`, and `config:check --lax --strict`. See [Setting up CI](https://backstage.io/docs/getting-started/ci/).
 
-Một pipeline tổng quát:
+A general pipeline:
 
 ```mermaid
 flowchart TD
@@ -437,7 +437,7 @@ flowchart TD
   A --> B --> C --> D --> E --> F --> G --> H
 ```
 
-Ví dụ các command có thể đặt trong CI job:
+Example commands for a CI job:
 
 ```bash
 yarn install --immutable
@@ -448,109 +448,109 @@ yarn backstage-cli repo test
 yarn build:all
 ```
 
-Có thể chạy lint và type check song song nếu CI runner đủ tài nguyên. Trong monorepo lớn, dùng `--since` và success cache để giảm thời gian cho pull request; trước release hoặc khi thay đổi config/schema dùng chung, chạy full checks.
+Lint and type checks can run in parallel if CI runners have enough capacity. In large monorepos, use `--since` and success caching to shorten PR turnaround; before releases or when modifying shared configs/schemas, run full checks.
 
-### Những kiểm tra bổ sung trước release
+### Additional Pre-Release Checks
 
 ```bash
 yarn backstage-cli repo list-deprecations
 yarn backstage-cli config:check --strict --config app-config.yaml --config app-config.production.yaml
 ```
 
-`repo list-deprecations` giúp phát hiện usage của API Backstage đã deprecated. Config check không dùng `--lax` trong môi trường có đầy đủ environment variable/secret nếu mục tiêu là kiểm tra cả quá trình resolve.
+`repo list-deprecations` detects usage of deprecated Backstage APIs. Omit `--lax` in config checks inside environments with full environment variables/secrets when the goal is verifying resolution too.
 
-## 9. Đọc kết quả CI và xử lý lỗi
+## 9. Reading CI Results and Handling Failures
 
-Khi một job thất bại, phân loại lỗi trước khi sửa:
+When a job fails, classify the error before fixing it:
 
-| Job thất bại | Bằng chứng cần xem | Hướng xử lý |
+| Failed Job | Evidence to Inspect | Remediation |
 | --- | --- | --- |
-| Install | Lockfile, registry, patch và workspace dependency | Kiểm tra `yarn.lock`, package registry và patch health |
-| Lint | File, line, rule và package | Sửa code hoặc điều chỉnh rule có chủ đích; không tắt rule toàn cục để né lỗi |
-| TypeScript | Diagnostic code, import path và type declaration | Sửa type contract, version mismatch hoặc package exports |
-| Config check | Config path, key, expected type, required field | Sửa YAML hoặc schema; kiểm tra file override và environment variable |
-| Tests | Assertion, fixture, mock và test setup | Sửa hành vi hoặc test expectation dựa trên contract |
-| Build | Missing dependency, output path, assets và bundler diagnostics | Sửa dependency/build configuration; không coi type check pass là đủ |
-| Deprecated API | API symbol và package version | Dùng API thay thế hoặc ghi nhận migration plan |
+| Install | Lockfile, registry, patches, and workspace dependencies | Inspect `yarn.lock`, package registry, and patch health |
+| Lint | File, line, rule, and package | Fix code or intentionally adjust rules; do not disable rules globally to hide errors |
+| TypeScript | Diagnostic code, import path, and type declarations | Fix type contracts, version mismatches, or package exports |
+| Config check | Config path, key, expected type, required field | Fix YAML or schema; check override files and environment variables |
+| Tests | Assertions, fixtures, mocks, and test setup | Fix behavior or test expectations based on the contract |
+| Build | Missing dependencies, output paths, assets, and bundler diagnostics | Fix dependency/build configuration; do not treat passing type checks as sufficient |
+| Deprecated API | API symbol and package version | Migrate to replacement APIs or record a migration plan |
 
-Giữ nguyên log có ích nhưng redact secret, internal token và credential. Một pipeline có thể upload report dạng artifact; giới hạn quyền đọc artifact và retention.
+Preserve helpful logs while redacting secrets, internal tokens, and credentials. If a pipeline uploads reports as artifacts, restrict artifact read permissions and retention.
 
-## 10. Những lỗi kiểm tra không thể phát hiện
+## 10. Errors Static Checks Cannot Catch
 
-TypeScript, lint và config schema là các kiểm tra tĩnh. Chúng không thay thế kiểm tra khi hệ thống chạy:
+TypeScript, lint, and config schemas are static checks. They do not replace runtime verification:
 
-- Schema có thể chấp nhận URL đúng kiểu string nhưng host không tồn tại.
-- `token` có thể là string nhưng hết hạn hoặc thiếu scope.
-- Plugin có thể compile nhưng API bên ngoài trả 401/403.
-- Cấu hình có thể hợp lệ nhưng database không reachable.
-- Frontend visibility có thể đúng nhưng backend authorization vẫn cấu hình sai.
-- Build thành công nhưng Docker image thiếu runtime dependency hoặc file cấu hình.
-- `config:check --lax` có thể pass dù secret chưa được cấp trong CI.
+- A schema may accept a string URL whose host does not exist.
+- `token` may be a string yet be expired or missing scopes.
+- A plugin may compile yet external APIs return 401/403.
+- Configuration may be valid yet the database is unreachable.
+- Frontend visibility may be right yet backend authorization is misconfigured.
+- A build may succeed yet the Docker image is missing runtime dependencies or config files.
+- `config:check --lax` may pass even when secrets are not supplied in CI.
 
-Vì vậy, sau các bước tĩnh cần có startup smoke test, integration test với dependency giả lập hoặc staging, health check và kiểm tra quyền theo user. Không đưa secret production vào pull request pipeline chỉ để chứng minh cấu hình có thể resolve.
+Therefore, static checks must be followed by startup smoke tests, integration tests against mocked dependencies or staging, health checks, and user-level permission checks. Never put production secrets into pull request pipelines just to prove config resolution works.
 
-## 11. Checklist nghiệm thu
+## 11. Acceptance Checklist
 
-- [ ] `yarn tsc` pass trong local development.
-- [ ] `yarn tsc:full` pass trong CI.
-- [ ] Lint package thay đổi pass.
-- [ ] `repo lint` pass theo phạm vi pipeline.
-- [ ] Formatting check pass theo formatter của repository.
-- [ ] Plugin config schema được khai báo trong `package.json`.
-- [ ] Schema file được đưa vào package publish files.
-- [ ] Field bắt buộc/optional, type và giới hạn được định nghĩa rõ.
-- [ ] Secret có visibility `secret`; không có secret ở frontend config.
-- [ ] `config:check --strict` pass với tất cả config files liên quan.
-- [ ] CI xử lý environment variable theo cách không làm lộ secret.
-- [ ] `config:print --frontend` không chứa giá trị backend-only/secret.
-- [ ] Positive và negative config fixtures đã được kiểm tra.
+- [ ] `yarn tsc` passes in local development.
+- [ ] `yarn tsc:full` passes in CI.
+- [ ] Changed packages pass lint.
+- [ ] `repo lint` passes per pipeline scope.
+- [ ] Formatting check passes using the repository formatter.
+- [ ] Plugin config schema is declared in `package.json`.
+- [ ] Schema file is included in package publish `files`.
+- [ ] Required/optional fields, types, and constraints are clearly defined.
+- [ ] Secrets have `secret` visibility; no secrets exist in frontend config.
+- [ ] `config:check --strict` passes for all relevant config files.
+- [ ] CI handles environment variables without leaking secrets.
+- [ ] `config:print --frontend` contains no backend-only/secret values.
+- [ ] Positive and negative config fixtures have been tested.
 - [ ] Unit/integration tests pass.
-- [ ] Package/backend build pass.
-- [ ] Deprecated API scan được xem xét trước release.
-- [ ] Có smoke test cho startup, database và external API trong staging.
+- [ ] Package/backend build passes.
+- [ ] Deprecated API scan reviewed prior to release.
+- [ ] Smoke tests cover startup, database, and external APIs in staging.
 
-## 12. Bài thực hành
+## 12. Hands-On Exercise
 
-**Bối cảnh:** nhóm Platform thêm Release backend plugin vào Backstage. Plugin nhận `release.baseUrl`, `release.token` và `release.timeoutSeconds`. Cấu hình production được tách thành `app-config.production.yaml`; CI không được truy cập secret production.
+**Context:** The Platform team adds the Release backend plugin to Backstage. The plugin accepts `release.baseUrl`, `release.token`, and `release.timeoutSeconds`. Production configuration is split into `app-config.production.yaml`; CI must not have access to production secrets.
 
-**Yêu cầu:**
+**Requirements:**
 
-1. Tạo `config.d.ts` định nghĩa schema `release` với baseUrl, token và timeoutSeconds.
-2. Khai báo `configSchema` trong `package.json` và thêm schema file vào `files`.
-3. Đánh dấu token bằng `@visibility secret`.
-4. Tạo config hợp lệ và ba config sai: sai kiểu, thiếu required field, key đánh máy.
-5. Chạy `config:check --strict` cho base config và production override.
-6. Chạy `config:check --lax --strict` trong CI không có production secrets.
-7. Dùng `config:print --frontend` để xác nhận token không được expose.
-8. Chạy `yarn tsc:full`, `repo lint`, `repo test` và `build:all`.
-9. Cố ý tạo lỗi type và lint trong branch thực hành, ghi lại diagnostic và sửa.
-10. Ghi kết quả vào CI report, phân biệt kiểm tra tĩnh với startup/integration test cần chạy ở staging.
+1. Create `config.d.ts` defining the `release` schema with `baseUrl`, `token`, and `timeoutSeconds`.
+2. Declare `configSchema` in `package.json` and include the schema file in `files`.
+3. Mark `token` with `@visibility secret`.
+4. Create one valid config and three invalid configs: wrong type, missing required field, typo key.
+5. Run `config:check --strict` on the base config and production override.
+6. Run `config:check --lax --strict` in CI without production secrets.
+7. Use `config:print --frontend` to confirm `token` is not exposed.
+8. Run `yarn tsc:full`, `repo lint`, `repo test`, and `build:all`.
+9. Intentionally introduce a type error and a lint error on a practice branch, record the diagnostics, and fix them.
+10. Document results in a CI report, distinguishing static checks from startup/integration tests required in staging.
 
-**Tiêu chí hoàn thành:** type check và lint pass; config schema được CLI thu thập; config hợp lệ được chấp nhận; config sai bị từ chối; secret không xuất hiện ở frontend config/log; CI pass mà không cần secret production; build và tests pass.
+**Completion criteria:** type check and lint pass; config schema is collected by the CLI; valid config is accepted; invalid configs are rejected; secrets do not appear in frontend config/logs; CI passes without production secrets; build and tests pass.
 
-## 13. Câu hỏi tự kiểm tra
+## 13. Self-Check Questions
 
-1. Vì sao lint pass không chứng minh TypeScript contract đúng?
-2. `yarn tsc` khác `yarn tsc:full` ở điểm nào?
-3. Khi nào dùng `package lint` và khi nào dùng `repo lint`?
-4. Vì sao formatter là bước riêng với lint?
-5. Backstage thu thập plugin config schema từ đâu?
-6. `configSchema` trong `package.json` có vai trò gì?
-7. Vì sao schema file phải nằm trong `package.json.files` khi publish?
-8. `config:check --strict` và `--lax` giải quyết hai vấn đề nào?
-9. Khi nào cần truyền nhiều `--config`?
-10. Vì sao `config:check` pass vẫn cần startup/integration test?
+1. Why does passing lint not prove TypeScript contracts are valid?
+2. How does `yarn tsc` differ from `yarn tsc:full`?
+3. When should you use `package lint` vs. `repo lint`?
+4. Why is formatting a separate step from linting?
+5. Where does Backstage collect plugin config schemas from?
+6. What is the role of `configSchema` in `package.json`?
+7. Why must schema files be listed in `package.json.files` when publishing?
+8. What distinct problems do `config:check --strict` and `--lax` solve?
+9. When do you need to pass multiple `--config` flags?
+10. Why are startup/integration tests still needed after `config:check` passes?
 
-**Gợi ý:** lint kiểm tra pattern code, TypeScript kiểm tra type contract; `tsc:full` tắt incremental và không skip library types; package lint giới hạn một package, repo lint chạy nhiều package; formatter xử lý trình bày; schema được thu thập từ packages/dependencies; `configSchema` công bố schema; schema phải được đóng gói; strict từ chối key không có trong schema, lax cho phép environment variable chưa resolve; truyền tất cả file overlay; schema không kiểm tra kết nối và quyền của dịch vụ bên ngoài.
+**Hints:** lint checks code patterns, TypeScript checks type contracts; `tsc:full` disables incremental mode and does not skip library types; `package lint` scopes to one package while `repo lint` checks multiple packages; formatter handles presentation; schemas are collected from packages/dependencies; `configSchema` publishes the schema; schema files must be packaged; strict rejects keys outside the schema while lax permits unresolved environment variables; pass all overlay files; schemas do not check external service connectivity or permissions.
 
-## Tài liệu tham khảo
+## References
 
-- [Backstage – Setting up CI](https://backstage.io/docs/getting-started/ci/) — lệnh lint, full type check, tests, config validation và build.
-- [Backstage – Build System](https://backstage.io/docs/tooling/cli/build-system/) — phân biệt formatting, linting, type checking, testing và building.
-- [Backstage – Lint Module](https://backstage.io/docs/tooling/cli/module-lint/) — `package lint`, `repo lint`, `--since` và `--fix`.
-- [Backstage – Config Module](https://backstage.io/docs/tooling/cli/module-config/) — `config:check`, `config:print`, `config:schema` và `config:docs`.
-- [Backstage – Defining Configuration for your Plugin](https://backstage.io/docs/conf/defining/) — schema TypeScript/JSON, `configSchema`, visibility và validation.
-- [Backstage – Static Configuration](https://backstage.io/docs/conf/) — cách tổ chức và đọc cấu hình trong Backstage.
-- [Backstage – Test Module](https://backstage.io/docs/tooling/cli/module-test/) — chạy test theo package và toàn monorepo.
+- [Backstage – Setting up CI](https://backstage.io/docs/getting-started/ci/) — lint commands, full type check, tests, config validation, and builds.
+- [Backstage – Build System](https://backstage.io/docs/tooling/cli/build-system/) — distinguishing formatting, linting, type checking, testing, and building.
+- [Backstage – Lint Module](https://backstage.io/docs/tooling/cli/module-lint/) — `package lint`, `repo lint`, `--since`, and `--fix`.
+- [Backstage – Config Module](https://backstage.io/docs/tooling/cli/module-config/) — `config:check`, `config:print`, `config:schema`, and `config:docs`.
+- [Backstage – Defining Configuration for your Plugin](https://backstage.io/docs/conf/defining/) — TypeScript/JSON schemas, `configSchema`, visibility, and validation.
+- [Backstage – Static Configuration](https://backstage.io/docs/conf/) — how Backstage organizes and reads configuration.
+- [Backstage – Test Module](https://backstage.io/docs/tooling/cli/module-test/) — running tests per package and across the monorepo.
 
-Lệnh và tùy chọn CLI có thể thay đổi theo phiên bản Backstage. Hãy dùng `yarn backstage-cli --help` và help của từng command trong workspace đang triển khai để xác nhận option hiện có trước khi cập nhật CI.
+CLI commands and flags may change across Backstage versions. Run `yarn backstage-cli --help` and each command's help in the target workspace to verify available options before updating CI.

@@ -1,14 +1,14 @@
-# Sử dụng count để tạo nhiều instance của resource hoặc module
+# Using count to Create Multiple Instances of a Resource or Module
 
-Terraform có thể tạo nhiều instance từ cùng một khai báo bằng meta-argument `count`. Thay vì viết lặp nhiều resource block hoặc module block, người dùng đặt số lượng cần tạo và dùng `count.index` để phân biệt từng instance. Cách này hữu ích khi một thành phần hạ tầng có nhiều máy chủ hoặc khi cần gọi cùng một module nhiều lần với tham số khác nhau.
+Terraform can create multiple instances from a single declaration using the `count` meta-argument. Instead of writing repetitive resource blocks or module blocks, you specify the number of instances to create and use `count.index` to distinguish each instance. This approach is useful when an infrastructure component has multiple servers or when you need to call the same module multiple times with different parameters.
 
-Trong module **DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM**, `count` hỗ trợ cấu hình động và giúp mã nguồn ngắn gọn hơn. Tuy nhiên, mỗi instance vẫn có địa chỉ riêng trong state. Hiểu cách đánh chỉ số, tham chiếu kết quả và tác động khi thay đổi số lượng là điều cần thiết để tránh thay thế hoặc xóa tài nguyên ngoài dự kiến.
+In the **DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM** module, `count` supports dynamic configuration and helps keep source code more concise. However, each instance still has its own address in state. Understanding how indexing works, how to reference results, and the impact of changing the count is essential to avoid unexpected resource replacements or deletions.
 
-## 1. count là gì?
+## 1. What is count?
 
-`count` là meta-argument nhận một số nguyên không âm và yêu cầu Terraform tạo số instance tương ứng từ một resource block hoặc module block.
+`count` is a meta-argument that accepts a non-negative integer and instructs Terraform to create that many instances from a resource block or module block.
 
-Ví dụ đơn giản:
+Simple example:
 
 ```hcl
 resource "aws_instance" "web" {
@@ -18,24 +18,24 @@ resource "aws_instance" "web" {
 }
 ```
 
-Terraform tạo ba instance từ cùng một khai báo. Địa chỉ của chúng lần lượt là:
+Terraform creates three instances from the same declaration. Their addresses are:
 
 - `aws_instance.web[0]`
 - `aws_instance.web[1]`
 - `aws_instance.web[2]`
 
-Chỉ số bắt đầu từ `0`. Vì vậy, khi `count = 3`, các chỉ số hợp lệ là `0`, `1` và `2`. `count` không tạo một tài nguyên duy nhất có số lượng bên trong; nó tạo nhiều instance được Terraform quản lý riêng biệt dưới cùng một địa chỉ cơ sở.
+Indexing starts at `0`. Therefore, when `count = 3`, the valid indices are `0`, `1`, and `2`. `count` does not create a single resource with an internal quantity; it creates multiple instances managed separately by Terraform under the same base address.
 
-`count` thường được dùng cho hai trường hợp:
+`count` is commonly used in two scenarios:
 
-- Tạo một số lượng resource cùng loại, có cấu trúc gần giống nhau.
-- Gọi cùng một module nhiều lần, mỗi lần truyền một giá trị khác nhau dựa trên chỉ số.
+- Creating a number of resources of the same type with nearly identical structure.
+- Calling the same module multiple times, passing a different value based on the index each time.
 
-## 2. Dùng count.index để cấu hình từng instance
+## 2. Using count.index to Configure Each Instance
 
-Trong block có khai báo `count`, Terraform cung cấp đối tượng `count` với thuộc tính `count.index`. Thuộc tính này là chỉ số của instance đang được đánh giá.
+Inside a block where `count` is declared, Terraform provides the `count` object with the `count.index` attribute. This attribute is the index of the instance currently being evaluated.
 
-Ví dụ, tạo nhiều máy chủ và đặt tên theo danh sách đầu vào:
+For example, creating multiple servers and naming them from an input list:
 
 ```hcl
 variable "instance_names" {
@@ -66,22 +66,22 @@ resource "aws_instance" "app" {
 }
 ```
 
-Trong ví dụ:
+In this example:
 
-- `length(var.instance_names)` tính số phần tử của danh sách tên.
-- `count` tạo một instance cho mỗi phần tử.
-- `count.index` lần lượt nhận các giá trị từ `0` đến `length(var.instance_names) - 1`.
-- `var.instance_names[count.index]` lấy tên tương ứng cho từng instance.
+- `length(var.instance_names)` calculates the number of elements in the list of names.
+- `count` creates one instance for each element.
+- `count.index` takes values from `0` to `length(var.instance_names) - 1`.
+- `var.instance_names[count.index]` retrieves the corresponding name for each instance.
 
-Khi danh sách có ba phần tử, Terraform tạo ba máy chủ với tên `web-a`, `web-b` và `web-c`. Nếu danh sách có năm phần tử, số instance được tạo sẽ là năm mà không cần thêm resource block.
+When the list has three elements, Terraform creates three servers named `web-a`, `web-b`, and `web-c`. If the list has five elements, five instances are created without needing to add more resource blocks.
 
-`count.index` chỉ có ý nghĩa trong block có meta-argument `count`. Không thể dùng nó như một biến toàn cục ở một resource hoặc module block không khai báo `count`.
+`count.index` only has meaning inside a block that declares the `count` meta-argument. It cannot be used as a global variable in a resource or module block that does not declare `count`.
 
-## 3. count phải xác định được trong giai đoạn plan
+## 3. count Must Be Known During the Plan Phase
 
-Terraform cần biết số instance cần quản lý khi xây dựng kế hoạch. Vì vậy, giá trị của `count` phải được xác định trước khi Terraform thực hiện các thao tác tạo hoặc thay đổi tài nguyên từ xa.
+Terraform needs to know the number of instances to manage when building the plan. Therefore, the value of `count` must be determined before Terraform performs any remote resource creation or modification operations.
 
-Các biểu thức dựa trên input variable, local value hoặc phép tính tĩnh thường phù hợp:
+Expressions based on input variables, local values, or static calculations are generally suitable:
 
 ```hcl
 variable "worker_count" {
@@ -106,9 +106,9 @@ resource "aws_instance" "worker" {
 }
 ```
 
-Terraform biết số worker từ input variable trước khi thực hiện thao tác trên AWS. Validation yêu cầu số lượng là số nguyên và không âm; dự án có thể bổ sung giới hạn trên để kiểm soát chi phí hoặc hạn mức tài nguyên.
+Terraform knows the number of workers from the input variable before performing operations on AWS. The validation requires the count to be a non-negative integer; the project can add an upper bound to control costs or resource quotas.
 
-Các biến `ami_id` và `instance_type` được dùng trong resource bên dưới; có thể khai báo chúng như sau:
+The variables `ami_id` and `instance_type` are used in the resource below; they can be declared as follows:
 
 ```hcl
 variable "ami_id" {
@@ -123,10 +123,10 @@ variable "instance_type" {
 }
 ```
 
-Ngược lại, một biểu thức count phụ thuộc vào giá trị chỉ được provider trả về sau khi tạo tài nguyên có thể chưa xác định được trong plan:
+Conversely, a count expression that depends on a value only returned by the provider after creating a resource may not be determinable during plan:
 
 ```hcl
-# Ví dụ không phù hợp nếu số subnet chỉ biết sau khi apply
+# Inappropriate example if the number of subnets is only known after apply
 resource "aws_instance" "app" {
   count = length(aws_subnet.generated[*].id)
 
@@ -134,13 +134,13 @@ resource "aws_instance" "app" {
 }
 ```
 
-Nếu Terraform chưa biết số phần tử của biểu thức trong lúc lập kế hoạch, nó có thể báo lỗi rằng giá trị `count` phụ thuộc vào các thuộc tính chưa biết. Hãy xác định số lượng bằng input variable hoặc dữ liệu đã có thể tính toán trong plan.
+If Terraform does not yet know the number of elements in the expression during planning, it may report an error stating that the `count` value depends on unknown attributes. Determine the count using input variables or data that can already be computed during plan.
 
-`count` phải là số nguyên không âm. Giá trị âm hoặc giá trị không thể chuyển thành số nguyên hợp lệ sẽ khiến cấu hình không hợp lệ. Nếu số lượng đến từ người dùng, nên đặt validation để giới hạn miền giá trị.
+`count` must be a non-negative integer. A negative value or a value that cannot be converted into a valid integer will make the configuration invalid. If the count comes from user input, you should add validation to constrain the value range.
 
-## 4. Dùng count để bật hoặc tắt một resource
+## 4. Using count to Enable or Disable a Resource
 
-Một mẫu phổ biến là dùng biểu thức điều kiện để tạo một hoặc không tạo instance:
+A common pattern is using a conditional expression to create either one instance or none:
 
 ```hcl
 variable "ami_id" {
@@ -165,14 +165,14 @@ resource "aws_instance" "monitoring" {
 }
 ```
 
-Biểu thức điều kiện `var.enable_monitoring ? 1 : 0` có nghĩa:
+The conditional expression `var.enable_monitoring ? 1 : 0` means:
 
-- Nếu `enable_monitoring` là `true`, Terraform quản lý một instance tại `aws_instance.monitoring[0]`.
-- Nếu `enable_monitoring` là `false`, Terraform quản lý không có instance nào tại địa chỉ đó.
+- If `enable_monitoring` is `true`, Terraform manages one instance at `aws_instance.monitoring[0]`.
+- If `enable_monitoring` is `false`, Terraform manages zero instances at that address.
 
-Khi một resource đã tồn tại trong state và cấu hình đổi từ `count = 1` sang `count = 0`, plan sẽ đề xuất xóa instance do cấu hình không còn yêu cầu nó. Vì vậy, bật/tắt bằng count là một thay đổi vòng đời thật sự, không đơn thuần ẩn resource khỏi giao diện.
+When a resource already exists in state and the configuration changes from `count = 1` to `count = 0`, the plan will propose deleting the instance because the configuration no longer requires it. Therefore, toggling with count is a real lifecycle change, not simply hiding the resource from a dashboard.
 
-Nếu cần lấy public IP của resource tùy chọn, có thể trả về danh sách rỗng hoặc một phần tử:
+If you need to retrieve the public IP of an optional resource, you can return an empty list or a single-element list:
 
 ```hcl
 output "monitoring_public_ips" {
@@ -181,20 +181,20 @@ output "monitoring_public_ips" {
 }
 ```
 
-Khi `count = 0`, output trên là danh sách rỗng. Khi `count = 1`, danh sách có một phần tử. Dùng splat expression như `resource_type.name[*].attribute` giúp tham chiếu tất cả instance mà không truy cập một chỉ số có thể không tồn tại.
+When `count = 0`, the output above is an empty list. When `count = 1`, the list has one element. Using a splat expression such as `resource_type.name[*].attribute` lets you reference all instances without accessing an index that might not exist.
 
-## 5. Địa chỉ resource có count và cách tham chiếu kết quả
+## 5. Resource Addresses with count and How to Reference Results
 
-Khi resource có `count`, địa chỉ của nó là một tập hợp các instance được đánh chỉ số. Vì vậy, cách tham chiếu khác với resource chỉ có một instance.
+When a resource uses `count`, its address refers to a collection of indexed instances. Therefore, referencing it differs from a single-instance resource.
 
-| Nhu cầu | Cú pháp | Ý nghĩa |
+| Requirement | Syntax | Meaning |
 |---|---|---|
-| Lấy instance đầu tiên | `aws_instance.app[0]` | Truy cập instance có chỉ số 0 |
-| Lấy ID của instance thứ hai | `aws_instance.app[1].id` | Truy cập thuộc tính ID của instance thứ hai |
-| Lấy ID của tất cả instance | `aws_instance.app[*].id` | Trả về danh sách ID |
-| Lấy public IP của tất cả instance | `aws_instance.app[*].public_ip` | Trả về danh sách địa chỉ IP |
+| Get the first instance | `aws_instance.app[0]` | Accesses the instance at index 0 |
+| Get the ID of the second instance | `aws_instance.app[1].id` | Accesses the ID attribute of the second instance |
+| Get the IDs of all instances | `aws_instance.app[*].id` | Returns a list of IDs |
+| Get the public IPs of all instances | `aws_instance.app[*].public_ip` | Returns a list of IP addresses |
 
-Ví dụ output danh sách ID:
+Example of outputting a list of IDs:
 
 ```hcl
 output "application_instance_ids" {
@@ -203,15 +203,15 @@ output "application_instance_ids" {
 }
 ```
 
-Có thể dùng kết quả này để truyền sang một resource hoặc module khác cần danh sách ID. Khi dùng chỉ số cụ thể như `aws_instance.app[0]`, hãy bảo đảm count luôn lớn hơn 0 ở mọi tình huống có thể đánh giá biểu thức đó.
+You can pass this result to another resource or module that expects a list of IDs. When using a specific index such as `aws_instance.app[0]`, ensure that count is always greater than 0 in every scenario where that expression may be evaluated.
 
-Không nên giả định resource có count là một object đơn. Khi có nhiều instance, Terraform xử lý nó như một tập hợp có thể được truy cập bằng chỉ số hoặc splat expression.
+Do not assume a resource with count is a single object. When there are multiple instances, Terraform treats it as a collection that can be accessed by index or splat expression.
 
-## 6. Dùng count để gọi nhiều instance của một module
+## 6. Using count to Call Multiple Instances of a Module
 
-`count` cũng áp dụng được cho module block. Điều này cho phép gọi cùng một module nhiều lần với đầu vào khác nhau. Cách này phù hợp khi nhiều thành phần được xây dựng theo cùng một cấu trúc và chỉ khác một vài tham số.
+`count` also applies to module blocks. This allows calling the same module multiple times with different inputs. This approach is suitable when multiple components share the same structure and differ only by a few parameters.
 
-Ví dụ, root module gọi module con `worker` nhiều lần:
+For example, a root module calls the child module `worker` multiple times:
 
 ```hcl
 variable "worker_count" {
@@ -246,14 +246,14 @@ module "worker" {
 }
 ```
 
-Trong block module:
+In the module block:
 
-- `source` chỉ tới module con được gọi.
-- `count` xác định số lần gọi module.
-- `count.index` tạo tên khác nhau cho từng lần gọi.
-- Các đối số còn lại được truyền vào input variable của module con.
+- `source` points to the child module being called.
+- `count` specifies how many times the module is called.
+- `count.index` generates a different name for each call.
+- The remaining arguments are passed into the child module's input variables.
 
-Bên trong thư mục `modules/worker`, module con có thể khai báo input và resource như sau:
+Inside the `modules/worker` directory, the child module can declare its inputs and resource as follows:
 
 ```hcl
 variable "name" {
@@ -286,7 +286,7 @@ output "instance_id" {
 }
 ```
 
-Root module có thể lấy output của tất cả module instance bằng splat expression:
+The root module can retrieve the outputs of all module instances using a splat expression:
 
 ```hcl
 output "worker_instance_ids" {
@@ -295,15 +295,15 @@ output "worker_instance_ids" {
 }
 ```
 
-Nếu cần truy cập riêng module instance đầu tiên, dùng `module.worker[0].instance_id`. Nếu `worker_count` bằng 0, danh sách output là rỗng và không có phần tử chỉ số 0.
+If you need to access only the first module instance, use `module.worker[0].instance_id`. If `worker_count` is 0, the output list is empty and there is no element at index 0.
 
-`count` trên module block được hỗ trợ trong các phiên bản Terraform hiện đại (từ Terraform 0.13). Khi làm việc với dự án cũ, cần kiểm tra phiên bản Terraform được khai báo trong `required_version`.
+`count` on module blocks is supported in modern Terraform versions (since Terraform 0.13). When working with legacy projects, check the Terraform version declared in `required_version`.
 
-## 7. Điều gì xảy ra khi thay đổi count?
+## 7. What Happens When Changing count?
 
-Thay đổi count làm thay đổi tập địa chỉ instance trong state. Terraform so sánh cấu hình mới với state hiện tại để xác định instance nào được giữ, thêm hoặc loại bỏ.
+Changing `count` changes the set of instance addresses in state. Terraform compares the new configuration with the current state to determine which instances to keep, add, or remove.
 
-Giả sử cấu hình ban đầu có:
+Suppose the initial configuration has:
 
 ```hcl
 resource "aws_instance" "app" {
@@ -312,7 +312,7 @@ resource "aws_instance" "app" {
 }
 ```
 
-Terraform quản lý các địa chỉ:
+Terraform manages the addresses:
 
 ```text
 aws_instance.app[0]
@@ -320,55 +320,55 @@ aws_instance.app[1]
 aws_instance.app[2]
 ```
 
-Nếu đổi `count` từ 3 xuống 2, Terraform thường giữ lại hai instance có chỉ số 0 và 1, đồng thời đề xuất xóa instance có chỉ số 2.
+If `count` is reduced from 3 to 2, Terraform typically keeps the two instances at indices 0 and 1 and proposes deleting the instance at index 2.
 
-Nếu đổi từ 3 lên 4, Terraform giữ ba instance hiện có và tạo thêm instance có chỉ số 3.
+If `count` is increased from 3 to 4, Terraform keeps the three existing instances and creates an additional instance at index 3.
 
-Điểm cần chú ý là chỉ số đại diện cho vị trí, không phải định danh nghiệp vụ bền vững. Nếu danh sách đầu vào thay đổi thứ tự hoặc xóa một phần tử ở giữa, một instance có thể nhận giá trị của phần tử khác tại cùng chỉ số.
+The key point to note is that an index represents a position, not a durable business identifier. If the input list changes order or an element is removed from the middle, an instance may receive the values of a different element at the same index.
 
-Ví dụ danh sách ban đầu:
+For example, the initial list:
 
 ```hcl
 instance_names = ["web-a", "web-b", "web-c"]
 ```
 
-Sau đó xóa phần tử ở giữa:
+Then the middle element is removed:
 
 ```hcl
 instance_names = ["web-a", "web-c"]
 ```
 
-Với cấu hình `count = length(var.instance_names)`, chỉ số 0 vẫn tương ứng `web-a`, nhưng chỉ số 1 giờ tương ứng `web-c`. Terraform có thể cập nhật hoặc thay thế instance ở chỉ số 1 tùy thuộc thuộc tính và quy tắc của provider; instance ở chỉ số 2 bị loại khỏi cấu hình và sẽ được đề xuất xóa.
+With `count = length(var.instance_names)`, index 0 still corresponds to `web-a`, but index 1 now corresponds to `web-c`. Terraform may update or replace the instance at index 1 depending on the attributes and provider rules; the instance at index 2 is removed from the configuration and will be proposed for deletion.
 
-Điều này có thể gây thay đổi ngoài dự kiến nếu mỗi phần tử đại diện cho một máy chủ có danh tính riêng. Vì vậy, `count` phù hợp nhất khi các instance gần như đồng nhất hoặc khi thứ tự danh sách ổn định và có ý nghĩa.
+This can cause unexpected changes if each element represents a server with its own identity. Therefore, `count` is best suited when instances are nearly identical or when the list order is stable and meaningful.
 
-## 8. Khi nào nên dùng count và khi nào nên dùng for_each?
+## 8. When to Use count vs. for_each?
 
-`count` và `for_each` đều giúp tạo nhiều instance từ một block. Điểm khác biệt quan trọng là cách Terraform nhận diện từng instance.
+Both `count` and `for_each` help create multiple instances from a single block. The key difference is how Terraform identifies each instance.
 
-| Tiêu chí | count | for_each |
+| Criterion | count | for_each |
 |---|---|---|
-| Định danh instance | Chỉ số nguyên từ 0 | Khóa map hoặc giá trị set |
-| Truy cập bên trong block | `count.index` | `each.key` và `each.value` |
-| Phù hợp | Các instance gần giống nhau, vị trí ổn định | Các đối tượng có tên hoặc khóa riêng |
-| Khi xóa phần tử giữa | Có thể làm các instance sau đổi ý nghĩa theo chỉ số | Các khóa còn lại giữ nguyên địa chỉ |
-| Địa chỉ ví dụ | `aws_instance.app[0]` | `aws_instance.app["web-a"]` |
+| Instance identifier | Integer index starting at 0 | Map key or set value |
+| Access inside block | `count.index` | `each.key` and `each.value` |
+| Best suited for | Nearly identical instances, stable positions | Objects with distinct names or keys |
+| When a middle element is removed | May shift the meaning of subsequent instances by index | Remaining keys keep their addresses |
+| Example address | `aws_instance.app[0]` | `aws_instance.app["web-a"]` |
 
-Dùng `count` khi:
+Use `count` when:
 
-- Cần tạo một số lượng instance tương tự nhau.
-- Chỉ cần bật/tắt một resource hoặc module bằng 0 và 1.
-- Số lượng được xác định từ một danh sách có thứ tự ổn định.
-- Chỉ số có thể đại diện tự nhiên cho từng instance.
+- You need to create a number of similar instances.
+- You only need to toggle a resource or module on/off using 0 and 1.
+- The quantity is determined from a list with a stable order.
+- An index naturally represents each instance.
 
-Dùng `for_each` khi:
+Use `for_each` when:
 
-- Mỗi tài nguyên có tên hoặc định danh ổn định.
-- Cần thêm hoặc xóa một phần tử mà không làm đổi địa chỉ các phần tử còn lại.
-- Các instance có cấu hình khác nhau theo từng khóa.
-- Danh sách có thể thay đổi thứ tự thường xuyên.
+- Each resource has a stable name or identifier.
+- You need to add or remove an element without shifting the addresses of remaining elements.
+- Instances have different configurations per key.
+- The list may be reordered frequently.
 
-Ví dụ dùng `for_each` cho các máy chủ có tên ổn định:
+Example using `for_each` for servers with stable names:
 
 ```hcl
 variable "instances" {
@@ -392,27 +392,27 @@ resource "aws_instance" "app" {
 }
 ```
 
-Trong trường hợp này, địa chỉ resource có dạng `aws_instance.app["web-a"]`. Việc xóa khóa `web-b` không làm thay đổi địa chỉ của `web-a` hoặc `web-c`.
+In this case, the resource address has the form `aws_instance.app["web-a"]`. Removing the `web-b` key does not change the addresses of `web-a` or `web-c`.
 
-Không thể khai báo đồng thời `count` và `for_each` trên cùng một resource hoặc module block. Hãy chọn một cơ chế phù hợp với cách định danh và vòng đời của các instance.
+You cannot declare both `count` and `for_each` on the same resource or module block. Choose one mechanism that matches the identity and lifecycle of the instances.
 
-## 9. Lỗi thường gặp khi dùng count
+## 9. Common Errors When Using count
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 |---|---|---|
-| Terraform báo count chưa xác định | Biểu thức count phụ thuộc dữ liệu chỉ có sau apply | Dùng input variable hoặc biểu thức đã biết trong plan |
-| Lỗi chỉ số ngoài phạm vi | Tham chiếu [0] khi count bằng 0 hoặc chỉ số lớn hơn số phần tử | Dùng điều kiện phù hợp hoặc splat expression |
-| Sai tên hoặc cấu hình sau khi xóa phần tử giữa | Danh sách đầu vào thay đổi thứ tự nhưng count dùng chỉ số làm định danh | Dùng for_each với khóa ổn định |
-| Terraform đề xuất xóa nhiều instance | Giảm count hoặc thay đổi danh sách làm một số chỉ số không còn tồn tại | Review địa chỉ và hành động destroy trong plan |
-| count nhận số âm hoặc số thập phân | Giá trị đầu vào không phải số nguyên không âm | Thêm validation cho input variable |
-| Module không nhận đúng số instance | Thiếu count trên module block hoặc truyền sai biến | Kiểm tra module block và input variable |
-| Tham chiếu output module bị lỗi | Dùng module có count như một object đơn | Dùng chỉ số hoặc splat expression của module |
+| Terraform reports count cannot be determined | The count expression depends on data only available after apply | Use an input variable or an expression known during plan |
+| Index out of range error | Referencing `[0]` when count is 0 or index exceeds element count | Use an appropriate condition or splat expression |
+| Wrong name or configuration after removing a middle element | The input list changed order while count used index as identity | Use `for_each` with stable keys |
+| Terraform proposes deleting multiple instances | Reducing count or changing the list caused some indices to disappear | Review addresses and destroy actions in the plan |
+| count receives a negative number or decimal | Input value is not a non-negative integer | Add validation to the input variable |
+| Module does not receive the right number of instances | Missing `count` on module block or passing wrong variable | Check the module block and input variables |
+| Referencing module output fails | Treating a module with count as a single object | Use an index or splat expression on the module |
 
-Khi gặp lỗi, kiểm tra biểu thức count, số phần tử đầu vào và địa chỉ instance trong plan. Không áp dụng thay đổi nếu chưa hiểu rõ instance nào sẽ được tạo, cập nhật, thay thế hoặc xóa.
+When an error occurs, check the count expression, the number of input elements, and the instance addresses in the plan. Do not apply changes until you clearly understand which instances will be created, updated, replaced, or deleted.
 
-## 10. Quy trình kiểm tra trước khi áp dụng
+## 10. Pre-Apply Verification Workflow
 
-Một quy trình cơ bản khi làm việc với count:
+A basic workflow when working with `count`:
 
 ```shell
 terraform fmt -recursive
@@ -421,40 +421,40 @@ terraform validate
 terraform plan
 ```
 
-Sau đó kiểm tra:
+Then verify:
 
-1. Số lượng instance dự kiến có đúng với input variable không.
-2. Mỗi instance có đúng giá trị theo `count.index` không.
-3. Địa chỉ instance có ổn định khi danh sách thay đổi không.
-4. Có instance nào bị thay thế hoặc xóa do thay đổi count không.
-5. Output có xử lý được trường hợp danh sách rỗng không.
-6. Với module có count, các input và output có được truyền, tham chiếu đúng không.
+1. Whether the planned number of instances matches the input variable.
+2. Whether each instance receives the expected values for its `count.index`.
+3. Whether instance addresses remain stable when the list changes.
+4. Whether any instance is replaced or deleted due to a count change.
+5. Whether outputs handle the empty-list case properly.
+6. For modules with `count`, whether inputs and outputs are passed and referenced correctly.
 
-Có thể dùng lệnh sau để xem các địa chỉ resource hiện được quản lý trong state:
+You can use the following command to view the resource addresses currently managed in state:
 
 ```shell
 terraform state list
 ```
 
-Lệnh này giúp đối chiếu các địa chỉ có chỉ số, ví dụ `aws_instance.app[0]`, với kế hoạch mới. Không chỉnh sửa state thủ công chỉ để làm cho plan trông đúng; nếu cần thay đổi địa chỉ quản lý, hãy dùng quy trình refactor hoặc state migration phù hợp.
+This command helps compare indexed addresses, such as `aws_instance.app[0]`, against the new plan. Do not manually edit state just to make the plan look right; if managed addresses need to change, use an appropriate refactoring or state migration workflow.
 
-Chỉ chạy `terraform apply` sau khi plan đã được review và xác nhận đúng với ý định triển khai. Trong môi trường CI/CD, nên truyền số lượng bằng biến được kiểm soát, lưu lại plan và áp dụng đúng kế hoạch đã được phê duyệt.
+Only run `terraform apply` after the plan has been reviewed and confirmed to match your deployment intent. In CI/CD environments, pass counts via controlled variables, save the plan, and apply the exact approved plan.
 
 ## Checklist
 
-- [ ] `count` nhận một số nguyên không âm và xác định được trong giai đoạn plan.
-- [ ] `count.index` được dùng đúng trong block có khai báo count.
-- [ ] Số lượng instance phù hợp với input variable hoặc điều kiện mong muốn.
-- [ ] Các danh sách truy cập bằng `count.index` có đủ phần tử tương ứng.
-- [ ] Resource có count được tham chiếu bằng chỉ số hoặc splat expression.
-- [ ] Module có count được tham chiếu bằng chỉ số hoặc splat expression của module.
-- [ ] Trường hợp `count = 0` được xử lý mà không truy cập phần tử không tồn tại.
-- [ ] Đã đánh giá tác động khi tăng, giảm hoặc thay đổi thứ tự danh sách.
-- [ ] Đã cân nhắc for_each nếu mỗi đối tượng có định danh riêng ổn định.
-- [ ] Không khai báo đồng thời count và for_each trên cùng block.
-- [ ] Đã review plan và các thao tác tạo, thay thế, xóa trước khi apply.
+- [ ] `count` receives a non-negative integer that can be determined during the plan phase.
+- [ ] `count.index` is used properly inside a block where `count` is declared.
+- [ ] The number of instances matches the input variable or desired condition.
+- [ ] Lists accessed by `count.index` have enough corresponding elements.
+- [ ] Resources with `count` are referenced using an index or splat expression.
+- [ ] Modules with `count` are referenced using a module index or splat expression.
+- [ ] The `count = 0` case is handled without accessing non-existent elements.
+- [ ] Impact of increasing, decreasing, or reordering the list has been evaluated.
+- [ ] `for_each` has been considered if each object has its own stable identifier.
+- [ ] `count` and `for_each` are not declared together on the same block.
+- [ ] The plan and all create, replace, and delete operations were reviewed before applying.
 
-## Tài liệu tham khảo
+## References
 
 - [Terraform Language: count Meta-Argument](https://developer.hashicorp.com/terraform/language/meta-arguments/count)
 - [Terraform Language: for_each Meta-Argument](https://developer.hashicorp.com/terraform/language/meta-arguments/for_each)

@@ -1,16 +1,16 @@
-# Bind mount trong bước dựng và phạm vi tồn tại
+# Bind Mounts During Build and Their Lifetime Scope
 
-Khi đóng gói ứng dụng bằng Dockerfile, không phải file nào cần **đọc lúc build** cũng phải được **sao chép vào image**. Mã nguồn, bộ kiểm thử, schema hay tài nguyên đầu vào đôi khi chỉ phục vụ việc biên dịch hoặc tạo artifact. BuildKit cho phép đưa những file đó vào **một lệnh `RUN`** dưới dạng **bind mount tạm thời**, sau đó chỉ giữ lại kết quả được ghi **ngoài** vùng mount.
+When packaging an application with a Dockerfile, not every file that needs to be **read at build time** must be **copied into the image**. Source code, test suites, schemas, or input assets sometimes only serve compilation or artifact generation. BuildKit lets you bring those files into **a single `RUN` instruction** as a **temporary bind mount**, then keep only the results written **outside** the mount.
 
-Kỹ thuật này khác với bind mount khi chạy container bằng `docker run -v` hoặc `docker compose up`. Nó cũng khác cache mount dùng để tái sử dụng dữ liệu qua nhiều lần build. Hiểu rõ **nguồn dữ liệu, nơi được mount, quyền ghi và thời điểm mount bị tháo** giúp tránh Dockerfile tạo image thiếu file, build không tái lập hoặc làm lộ dữ liệu không cần thiết.
+This technique differs from runtime bind mounts when starting a container with `docker run -v` or `docker compose up`. It also differs from cache mounts used to reuse data across builds. Understanding **the data source, mount destination, write permissions, and when the mount is unmounted** helps avoid Dockerfiles that produce images missing files, non-reproducible builds, or unintended data leaks.
 
-Bài này thuộc chương **BuildKit và Buildx** của mô-đun Docker. Sau khi học, bạn có thể sử dụng `RUN --mount=type=bind`, phân biệt `source`/`target`/`from`/`rw`, giải thích vì sao dữ liệu trong bind mount không tồn tại ở bước `RUN` kế tiếp, kết hợp cache mount khi cần, và chẩn đoán lỗi khi build trên máy cá nhân hoặc CI.
+This lesson belongs to the **BuildKit and Buildx** chapter of the Docker module. After studying it, you will be able to use `RUN --mount=type=bind`, distinguish `source`/`target`/`from`/`rw`, explain why data inside a bind mount is unavailable in the next `RUN` step, combine cache mounts when needed, and diagnose errors on local machines or CI.
 
-## 1. Bind mount trong bước dựng là gì?
+## 1. What Is a Build-Time Bind Mount?
 
-**Bind mount trong build** là cách BuildKit đưa một file hoặc thư mục từ **build context**, **build stage**, **image** hoặc **named build context** vào filesystem của môi trường đang thực hiện một lệnh `RUN`. Tiến trình chạy lệnh đó có thể đọc dữ liệu tại đường dẫn đã mount mà không phải tạo một lớp `COPY` chứa toàn bộ dữ liệu nguồn.
+A **build-time bind mount** is how BuildKit exposes a file or directory from the **build context**, a **build stage**, an **image**, or a **named build context** into the filesystem of the environment executing a `RUN` instruction. The process running that command can read data from the mounted path without creating a `COPY` layer containing the entire source tree.
 
-Ví dụ tối giản:
+Minimal example:
 
 ```dockerfile
 # syntax=docker/dockerfile:1
@@ -21,119 +21,119 @@ RUN --mount=type=bind,source=input.txt,target=/input.txt,readonly \
 CMD ["cat", "/out/result.txt"]
 ```
 
-Ở ví dụ này:
+In this example:
 
-- `input.txt` là file trong **build context** được cung cấp cho lệnh build.
-- `/input.txt` là nơi file xuất hiện **bên trong môi trường thực thi của lệnh `RUN`**.
-- `readonly` xác nhận chỉ đọc, cũng là chế độ mặc định của bind mount khi build.
-- `/out/result.txt` nằm **ngoài mount**, vì vậy file được tạo có thể trở thành một phần của kết quả build.
-- Sau khi lệnh `RUN` kết thúc, `/input.txt` **không còn được mount** ở bước kế tiếp và không tự xuất hiện trong image cuối cùng.
+- `input.txt` is a file in the **build context** supplied to the build command.
+- `/input.txt` is where the file appears **inside the execution environment of the `RUN` instruction**.
+- `readonly` explicitly confirms read-only access, which is also the default mode for build bind mounts.
+- `/out/result.txt` lies **outside the mount**, so the created file becomes part of the build output.
+- After `RUN` finishes, `/input.txt` **is no longer mounted** in subsequent steps and does not automatically appear in the final image.
 
-Để build thành công, bạn phải có file `input.txt` trong thư mục build context, ví dụ cùng thư mục với Dockerfile, rồi chạy:
+For the build to succeed, `input.txt` must exist in the build context directory (for example, alongside the Dockerfile); then run:
 
 ```bash
 docker buildx build --load -t bind-hello:1.0 .
 docker run --rm bind-hello:1.0
 ```
 
-Lệnh `--load` phù hợp cho ví dụ **một nền tảng** để đưa image vào image store của Docker Engine đang sử dụng. Kết quả chạy sẽ in nội dung `input.txt` đã được sao chép sang `/out/result.txt`; bản thân mount `/input.txt` không được lưu trong image.
+`--load` is suited for a **single-platform** example to load the image into the active Docker Engine image store. Running it prints the contents of `input.txt` that were copied to `/out/result.txt`; the `/input.txt` mount itself is not stored in the image.
 
-### Mô hình các vùng dữ liệu
+### Data Region Model
 
 ```mermaid
 flowchart TB
-    CTX["Build context: input.txt, src/"] --> BM["Bind mount tạm vào /inputs"]
-    STG["Filesystem của build stage"] --> RUN["RUN: đọc /inputs, tạo /out/app"]
+    CTX["Build context: input.txt, src/"] --> BM["Temporary bind mount at /inputs"]
+    STG["Build stage filesystem"] --> RUN["RUN: read /inputs, create /out/app"]
     BM --> RUN
-    RUN --> LAYER["Kết quả layer: /out/app"]
-    LAYER --> NEXT["RUN tiếp theo hoặc COPY --from"]
-    BM -.->|Tháo khi RUN kết thúc| X["Không còn hiện diện"]
+    RUN --> LAYER["Layer result: /out/app"]
+    LAYER --> NEXT["Next RUN or COPY --from"]
+    BM -.->|Unmounted when RUN finishes| X["No longer present"]
 ```
 
-**Điểm phân biệt:** filesystem của build stage và các thay đổi được ghi vào layer của nó **không cùng phạm vi tồn tại** với nội dung mount tạm. Mặc dù trong một lệnh `RUN` chúng cùng xuất hiện dưới một cây đường dẫn, BuildKit quản lý chúng khác nhau.
+**Key distinction:** the build stage's filesystem and changes written to its layer **do not share the same lifetime scope** as temporary mount contents. Although during a single `RUN` instruction they appear under one directory tree, BuildKit manages them separately.
 
-## 2. Cú pháp `RUN --mount=type=bind` và ý nghĩa từng tùy chọn
+## 2. Syntax of `RUN --mount=type=bind` and Meaning of Each Option
 
-Cú pháp thường dùng:
+Common syntax:
 
 ```dockerfile
 RUN --mount=type=bind,source=<source-path>,target=<destination-path>,readonly \
     <command>
 ```
 
-| Tùy chọn | Ý nghĩa | Giá trị điển hình |
+| Option | Meaning | Typical values |
 | --- | --- | --- |
-| `type=bind` | Chọn bind mount cho lệnh `RUN`; với `RUN --mount`, `bind` là loại mặc định nếu không nêu `type` | `type=bind` |
-| `target`, `dst`, `destination` | Đường dẫn **trong môi trường build** nơi dữ liệu được mount | `target=/src`, `target=/tmp/input.json` |
-| `source` | File/thư mục nguồn **bên trong nguồn được chỉ bởi `from`** | `source=.`, `source=src`, `source=/artifacts` |
-| `from` | Build context, stage, image hoặc named context được lấy làm gốc nguồn; bỏ trống thì mặc định là **build context hiện tại** | `from=builder`, `from=assets` |
-| `readonly` hoặc `ro` | Chỉ cho phép đọc trong mount | `readonly` |
-| `rw` hoặc `readwrite` | Cho phép ghi **tạm trong lệnh `RUN`**, nhưng nội dung được ghi không được lưu vào layer/image | `rw` |
+| `type=bind` | Selects bind mount for `RUN`; for `RUN --mount`, `bind` is the default type if omitted | `type=bind` |
+| `target`, `dst`, `destination` | Path **inside the build environment** where data is mounted | `target=/src`, `target=/tmp/input.json` |
+| `source` | Source file/directory **within the source identified by `from`** | `source=.`, `source=src`, `source=/artifacts` |
+| `from` | Build context, stage, image, or named context used as the source root; defaults to the **current build context** if omitted | `from=builder`, `from=assets` |
+| `readonly` or `ro` | Permits reading only inside the mount | `readonly` |
+| `rw` or `readwrite` | Permits **temporary writes during `RUN`**, though written contents are not persisted into the layer/image | `rw` |
 
-Một số quy tắc thực hành:
+Practical rules:
 
-1. `target` là **đường dẫn bên trong build container**, không phải đường dẫn trên máy phát triển.
-2. Khi không có `from`, `source` được hiểu trong **build context**, không phải đường dẫn host tùy ý bên ngoài context.
-3. Khi có `from=builder`, `source` được lấy từ filesystem của build stage `builder`, không còn mặc định là context.
-4. Một lệnh `RUN` có thể có **nhiều `--mount`**, chẳng hạn một bind mount chỉ đọc cho mã nguồn và hai cache mount cho compiler.
-5. Không nên dùng `rw` chỉ vì lệnh báo lỗi ghi file. Hãy cân nhắc để artifact cần giữ ở đường dẫn **ngoài mount**.
+1. `target` is a **path inside the build container**, not a path on the developer's workstation.
+2. When `from` is omitted, `source` resolves inside the **build context**, not an arbitrary host path outside the context.
+3. When `from=builder` is set, `source` is taken from the filesystem of build stage `builder`, no longer defaulting to the context.
+4. One `RUN` instruction can specify **multiple `--mount` flags**, such as a read-only bind mount for source code and two cache mounts for the compiler.
+5. Do not reach for `rw` merely because a command errors on writing a file. Prefer directing artifacts you want to keep to a path **outside the mount**.
 
-### Build context không nhất thiết là thư mục chứa Dockerfile
+### Build Context Is Not Necessarily the Dockerfile's Directory
 
-Ví dụ:
+Example:
 
 ```bash
-# Dockerfile ở docker/Dockerfile; dấu chấm cuối là context gốc của dự án.
+# Dockerfile is in docker/Dockerfile; the trailing dot is the project root context.
 docker buildx build -f docker/Dockerfile --load -t sample:1.0 .
 ```
 
-Nếu Dockerfile có `source=src`, nó đọc từ `src/` của **build context `.`**, không mặc nhiên từ `docker/src/`. Việc thay đổi `-f` chỉ thay file định nghĩa build, không tự thay đổi đường dẫn gốc của context.
+If the Dockerfile uses `source=src`, it reads from `src/` of **build context `.`**, not automatically from `docker/src/`. Changing `-f` only changes the build definition file, not the context root.
 
-Nếu muốn cung cấp một nguồn bên ngoài context mặc định, hãy khai báo **named build context** bằng cơ chế Buildx hỗ trợ, thay vì giả định `source=C:\somewhere` hay `source=/home/me/secret` sẽ mount tùy ý từ host.
+To supply a source outside the default context, declare a **named build context** via Buildx's supported mechanism instead of assuming `source=C:\somewhere` or `source=/home/me/secret` will arbitrarily mount from the host.
 
-## 3. Phạm vi tồn tại: chỉ trong đúng một lệnh `RUN`
+## 3. Lifetime Scope: Strictly One `RUN` Instruction
 
-Đây là đặc tính quan trọng nhất của build-time bind mount:
+This is the most important property of a build-time bind mount:
 
-| Thời điểm | File nguồn trong bind mount | File output ghi ngoài mount |
+| Point in time | Source files in the bind mount | Output files written outside the mount |
 | --- | --- | --- |
-| Trước lệnh `RUN --mount` | Chưa được mount vào stage tại `target` | Chưa có nếu chưa tạo |
-| Trong lệnh `RUN --mount` | Đọc được; có thể ghi tạm nếu khai báo `rw` | Được tạo/sửa như file bình thường của build stage |
-| Ngay khi `RUN` kết thúc | **Mount bị tháo**; dữ liệu nguồn không tự được commit vào layer | Kết quả có thể được lưu trong layer của stage |
-| Lệnh `RUN` kế tiếp | Không còn mount cũ trừ khi khai báo mount mới | Có thể dùng output từ lệnh trước |
-| Image cuối cùng / khi `docker run` | Không có mount build-time | Có output nếu nằm trong final stage hoặc được `COPY --from` |
+| Before `RUN --mount` | Not yet mounted at `target` in the stage | Absent unless created earlier |
+| During `RUN --mount` | Readable; temporarily writable if `rw` is set | Created/modified like normal files in the build stage |
+| Immediately after `RUN` ends | **Mount is removed**; source data is not auto-committed into the layer | Results can be persisted in the stage's layer |
+| Next `RUN` instruction | Old mount is gone unless declared again | Can read outputs created by the previous step |
+| Final image / `docker run` | No build-time mount present | Outputs exist if in the final stage or copied via `COPY --from` |
 
-Hình dung mỗi lệnh `RUN --mount` như một **phiên mượn dữ liệu đầu vào**, không phải thao tác “thêm ổ đĩa vào image vĩnh viễn”.
+Think of each `RUN --mount` as a **single-step input borrow**, not "attaching a permanent disk to the image."
 
-### 3.1. Ghi ở trong mount và ghi ở ngoài mount
+### 3.1. Writing Inside vs. Outside the Mount
 
 ```dockerfile
 RUN --mount=type=bind,source=.,target=/src,readonly \
     sh -c 'cat /src/message.txt > /out/result.txt'
 ```
 
-Lệnh đọc `/src/message.txt` và tạo `/out/result.txt` **ngoài mount**. Nếu `/out` đã tồn tại và có quyền ghi, file kết quả được lưu trong layer.
+The command reads `/src/message.txt` and creates `/out/result.txt` **outside the mount**. Assuming `/out` exists and is writable, the output file is saved in the layer.
 
-Ngược lại:
+Conversely:
 
 ```dockerfile
 RUN --mount=type=bind,source=.,target=/src,readonly \
     sh -c 'echo generated > /src/generated.txt'
 ```
 
-Lệnh này sẽ thất bại do bind mount mặc định **chỉ đọc**. Nếu chuyển thành `rw`, lệnh có thể ghi tạm, nhưng file `/src/generated.txt` **không trở thành output bền vững**. Không thể dùng lệnh `RUN` kế tiếp để đọc file vừa tạo trong mount nếu chưa sao chép nó ra ngoài.
+This fails because bind mounts default to **read-only**. Even if changed to `rw`, the command can write temporarily, yet `/src/generated.txt` **does not become persistent output**. A subsequent `RUN` cannot read files created inside the mount unless copied outside first.
 
-### 3.2. Mount có thể che nội dung thư mục đích
+### 3.2. A Mount Can Shadow Existing Target Directory Contents
 
-Giả sử build stage đã có file `/workspace/original.txt`. Nếu một lệnh `RUN` mount build context vào `/workspace`, file `original.txt` có thể **tạm thời không nhìn thấy** vì mount che nội dung thư mục đích. Khi lệnh kết thúc và mount bị tháo, nội dung stage ban đầu lại xuất hiện.
+Suppose a build stage already contains `/workspace/original.txt`. If a `RUN` step mounts the build context onto `/workspace`, `original.txt` becomes **temporarily invisible** because the mount shadows the target directory contents. Once the step ends and the mount is detached, the original stage contents reappear.
 
-Đây không phải lỗi `COPY` hay dữ liệu bị xóa. Nó là hành vi mount thường gặp ở Linux. Khi chọn `target`, nên dùng đường dẫn riêng như `/src` hoặc `/inputs` để tránh che file của build stage ngoài ý muốn.
+This is not a `COPY` bug or deleted data. It is standard Linux mount shadowing behavior. When choosing `target`, use a dedicated directory such as `/src` or `/inputs` to avoid unintentionally hiding existing stage files.
 
-## 4. Lab 1 — Kiểm chứng mount tạm, thư mục bị che và output được giữ
+## 4. Lab 1 — Verifying Temporary Mounts, Shadowed Directories, and Retained Outputs
 
-Phòng lab dùng `alpine:3.23` và chỉ cần Docker Engine/Buildx có khả năng chạy Linux image, tải image cơ sở và thực thi BuildKit. Các lệnh nhiều dòng được viết theo cú pháp shell POSIX/Bash; nếu dùng PowerShell, hãy đổi cú pháp nối dòng hoặc viết lệnh trên một dòng.
+This lab uses `alpine:3.23` and requires only Docker Engine/Buildx capable of running Linux images, pulling base images, and executing BuildKit. Multi-line commands use POSIX/Bash shell syntax; on PowerShell, adjust line continuations or put commands on one line.
 
-### Bước 1. Tạo thư mục dự án
+### Step 1. Create the Project Directory
 
 ```text
 bind-mount-lab/
@@ -142,13 +142,13 @@ bind-mount-lab/
 └── message.txt
 ```
 
-Nội dung `message.txt`:
+Contents of `message.txt`:
 
 ```text
 Xin chao tu build context!
 ```
 
-Nội dung `.dockerignore`:
+Contents of `.dockerignore`:
 
 ```dockerignore
 .git
@@ -158,19 +158,19 @@ tmp/
 .env.*
 ```
 
-Các quy tắc trên chỉ là mẫu cho bài lab; dự án thực cần giữ lại những file thực sự phục vụ build. Không ignore `message.txt` vì ví dụ cần bind mount file đó.
+These rules are templates for the lab; real projects must keep files required for the build. Do not ignore `message.txt`, as this example bind-mounts it.
 
-### Bước 2. Viết Dockerfile
+### Step 2. Write the Dockerfile
 
 ```dockerfile
 # syntax=docker/dockerfile:1
 FROM alpine:3.23
 
-# Dữ liệu có sẵn trong filesystem của stage:
+# Data already present in the stage's filesystem:
 RUN mkdir -p /inputs /out \
     && printf 'original stage file\n' > /inputs/original.txt
 
-# Khi mount context lên /inputs, original.txt bị che trong RUN này.
+# Mounting context at /inputs shadows original.txt during this RUN.
 RUN --mount=type=bind,source=.,target=/inputs,readonly \
     sh -eu -c '\
       test -f /inputs/message.txt; \
@@ -178,7 +178,7 @@ RUN --mount=type=bind,source=.,target=/inputs,readonly \
       cp /inputs/message.txt /out/copied-message.txt; \
       printf "inside mount: "; cat /inputs/message.txt'
 
-# Mount đã biến mất; nội dung stage ban đầu được nhìn thấy lại.
+# Mount is gone; original stage contents are visible again.
 RUN test -f /inputs/original.txt \
     && test ! -e /inputs/message.txt \
     && test -f /out/copied-message.txt
@@ -186,16 +186,16 @@ RUN test -f /inputs/original.txt \
 CMD ["cat", "/out/copied-message.txt"]
 ```
 
-**Giải thích từng bước:**
+**Step-by-step explanation:**
 
-- `RUN` thứ nhất tạo `/inputs/original.txt` và thư mục `/out` trong layer của stage.
-- `RUN --mount` gắn **build context** vào `/inputs`. Trong bước này, `message.txt` có sẵn; `original.txt` bị che tạm.
-- `cp` đưa file cần giữ từ `/inputs` sang `/out`, tức đường dẫn **ngoài** mount.
-- `RUN` tiếp theo xác nhận mount đã tháo, `original.txt` trở lại, `message.txt` không còn tại `/inputs`, nhưng `/out/copied-message.txt` vẫn tồn tại.
+- The first `RUN` creates `/inputs/original.txt` and `/out` inside the stage's layer.
+- `RUN --mount` attaches the **build context** at `/inputs`. Within this step, `message.txt` is visible while `original.txt` is temporarily shadowed.
+- `cp` copies the file to keep from `/inputs` to `/out`, a path **outside** the mount.
+- The next `RUN` asserts that the mount is gone, `original.txt` is back, `message.txt` is no longer in `/inputs`, and `/out/copied-message.txt` persists.
 
-### Bước 3. Build và chạy
+### Step 3. Build and Run
 
-Từ thư mục `bind-mount-lab`:
+From `bind-mount-lab`:
 
 ```bash
 docker buildx build --progress=plain --load \
@@ -204,30 +204,30 @@ docker buildx build --progress=plain --load \
 docker run --rm bind-mount-lab:1.0
 ```
 
-Kết quả cuối cùng dự kiến:
+Expected final output:
 
 ```text
 Xin chao tu build context!
 ```
 
-Nếu điều kiện kiểm thử ở `RUN` thứ ba không đúng, quá trình build thất bại ngay tại bước đó. Đây là một **assertion có chủ đích** để chứng minh phạm vi mount.
+If any test assertion in the third `RUN` fails, the build fails immediately at that step. That is an **intentional assertion** proving mount scope.
 
-### Bước 4. Kiểm tra image sau build
+### Step 4. Inspect the Image After Building
 
 ```bash
 docker run --rm bind-mount-lab:1.0 \
   sh -c 'ls -la /inputs /out; cat /out/copied-message.txt'
 ```
 
-Trong image cuối, `/inputs` chỉ còn dữ liệu của stage, còn file `message.txt` từ context không nằm trực tiếp tại đó. File `/out/copied-message.txt` có mặt vì đã được **chủ động sao chép ra ngoài mount**.
+In the final image, `/inputs` holds only the stage's own files, not `message.txt` from the context directly. `/out/copied-message.txt` exists because it was **actively copied outside the mount**.
 
-**Rút ra:** “Bind mount không tồn tại trong image” **không có nghĩa** ứng dụng không thể đưa nội dung từ mount vào image. Nếu lệnh `RUN` sao chép, giải nén, biên dịch hoặc ghi dữ liệu ra ngoài mount, **output đó vẫn được lưu**. Vì vậy vẫn cần đánh giá nguy cơ lộ dữ liệu trong output build.
+**Takeaway:** "A bind mount does not persist into the image" **does not mean** a step cannot transfer mounted contents into the image. If `RUN` copies, extracts, compiles, or writes data outside the mount, **that output is stored**. Therefore, still assess data-leakage risks in build outputs.
 
-## 5. Lab 2 — `rw` cho phép ghi tạm, không tạo output bền
+## 5. Lab 2 — `rw` Allows Temporary Writes Without Creating Persistent Output
 
-Một số công cụ build cố ghi file tạm ngay vào cây mã nguồn. BuildKit hỗ trợ `rw` hoặc `readwrite` trên bind mount, nhưng các thay đổi bên trong mount **được loại bỏ sau lệnh `RUN`** và **không ghi ngược về build context gốc**.
+Some build tools insist on writing temporary files inside the source tree. BuildKit supports `rw` or `readwrite` on bind mounts, yet modifications inside the mount **are discarded when `RUN` ends** and **are never written back to the host build context**.
 
-Trong thư mục Lab 1, tạo thêm file `Dockerfile.rw`:
+Inside the Lab 1 directory, create `Dockerfile.rw`:
 
 ```dockerfile
 # syntax=docker/dockerfile:1
@@ -241,7 +241,7 @@ RUN --mount=type=bind,source=.,target=/source,rw \
       test -f /source/generated.txt; \
       cp /source/message.txt /export/kept.txt'
 
-# File tạm trong mount không còn ở RUN tiếp theo.
+# Temporary file in mount is gone in the next RUN.
 RUN test ! -e /source/generated.txt \
     && test -s /export/kept.txt
 
@@ -257,22 +257,22 @@ docker buildx build --progress=plain --load \
 docker run --rm bind-mount-rw-lab:1.0
 ```
 
-Quan sát:
+Observations:
 
-- Trong `RUN --mount`, file `/source/generated.txt` tồn tại vì mount khai báo `rw`.
-- Ở `RUN` tiếp theo, file đó **không tồn tại**. Việc tạo file `/source/generated.txt` không biến nó thành layer của image.
-- `/export/kept.txt` **tồn tại**, vì được ghi ngoài mount.
-- Trong thư mục dự án trên host, bạn không nên thấy file `generated.txt` mới do BuildKit phản hồi ngược từ `rw`. Đây không phải runtime bind mount hai chiều tới host.
+- Inside `RUN --mount`, `/source/generated.txt` exists because the mount specifies `rw`.
+- In the next `RUN`, that file **does not exist**. Creating `/source/generated.txt` does not turn it into an image layer.
+- `/export/kept.txt` **exists**, because it was written outside the mount.
+- In the host project directory, you will not see a new `generated.txt` written back by BuildKit from `rw`. This is not a bidirectional runtime bind mount to the host.
 
-Khi sử dụng `rw`, cần phân biệt **đã ghi được file trong lúc lệnh thực thi** với **file được giữ làm output**. Với compiler có tùy chọn thư mục output, thường an toàn và rõ ràng hơn nếu giữ mã nguồn chỉ đọc và cấu hình output sang `/out`.
+When using `rw`, distinguish **successfully writing a file while the command runs** from **retaining a file as build output**. For compilers with an output directory flag, it is usually cleaner and safer to keep the source read-only and direct output to `/out`.
 
-**Không dùng `rw` để lưu dependency, cache package hay artifact cần tái sử dụng.** Những nhu cầu đó thuộc về layer output, cache mount hoặc nơi xuất artifact được thiết kế riêng.
+**Do not use `rw` to store dependencies, package caches, or reusable artifacts.** Those belong in layer outputs, cache mounts, or dedicated artifact exporters.
 
-## 6. Lab 3 — Dùng source mount để biên dịch Go mà không COPY cả project
+## 6. Lab 3 — Using a Source Mount to Compile Go Without COPYing the Whole Project
 
-Kịch bản thực tế điển hình là dùng mã nguồn làm **đầu vào tạm** cho compiler, sau đó chỉ đưa binary vào runtime image. Phòng lab này sử dụng Go vì có thể biên dịch một chương trình nhỏ thành executable dễ kiểm chứng.
+A classic real-world use case is providing source code as a **temporary input** to a compiler, then putting only the compiled binary into the runtime image. This lab uses Go because it compiles a small standalone executable easily.
 
-### Bước 1. Chuẩn bị dự án Go
+### Step 1. Prepare the Go Project
 
 ```text
 go-bind-demo/
@@ -313,7 +313,7 @@ bin/
 .env.*
 ```
 
-### Bước 2. Tạo Dockerfile dùng bind mount
+### Step 2. Create the Dockerfile Using a Bind Mount
 
 ```dockerfile
 # syntax=docker/dockerfile:1
@@ -322,28 +322,28 @@ FROM golang:1.25-alpine AS build
 WORKDIR /work
 RUN mkdir -p /out
 
-# Mã nguồn chỉ có mặt trong RUN này.
+# Source code is present only during this RUN.
 RUN --mount=type=bind,source=.,target=/src,readonly \
     --mount=type=cache,target=/root/.cache/go-build \
     sh -eu -c 'cd /src && CGO_ENABLED=0 go build -trimpath -o /out/hello .'
 
-# Stage cuối không mang Go toolchain hoặc cây mã nguồn.
+# Final stage carries neither Go toolchain nor source tree.
 FROM scratch
 COPY --from=build /out/hello /hello
 ENTRYPOINT ["/hello"]
 ```
 
-**Vì sao cách này hoạt động?**
+**Why does this work?**
 
-1. BuildKit tạm đưa `main.go` và `go.mod` từ context vào `/src` của stage `build`.
-2. Compiler làm việc trong `/src` nhưng đặt binary tại `/out/hello`, **ngoài bind mount**.
-3. `/out/hello` tồn tại trong filesystem của build stage sau khi `RUN` hoàn thành.
-4. `COPY --from=build` mang **binary đã biên dịch** vào image `scratch` cuối cùng.
-5. Runtime image **không chứa toàn bộ mã nguồn** chỉ vì compiler từng đọc nó qua bind mount.
+1. BuildKit temporarily exposes `main.go` and `go.mod` from the context at `/src` in stage `build`.
+2. The compiler runs inside `/src` but writes the binary to `/out/hello`, **outside the bind mount**.
+3. `/out/hello` remains in the build stage filesystem after `RUN` completes.
+4. `COPY --from=build` copies **the compiled binary** into the final `scratch` image.
+5. The runtime image **does not contain the full source tree** simply because the compiler read it via a bind mount.
 
-Ở đây `--mount=type=cache,target=/root/.cache/go-build` là **cache mount khác loại**, hỗ trợ compiler cache qua các lần build; nó **không làm thay đổi vòng đời** của source bind mount. Chương trình không có dependency ngoài nên không cần mount module cache trong ví dụ cơ bản.
+Here `--mount=type=cache,target=/root/.cache/go-build` is a **different mount type**, preserving compiler cache across builds; it **does not alter the lifetime** of the source bind mount. This program has no external dependencies, so a Go module cache mount is unnecessary in the basic example.
 
-### Bước 3. Build và chạy
+### Step 3. Build and Run
 
 ```bash
 docker buildx build --progress=plain --load \
@@ -352,15 +352,15 @@ docker buildx build --progress=plain --load \
 docker run --rm go-bind-demo:1.0
 ```
 
-Đầu ra dự kiến:
+Expected output:
 
 ```text
 BuildKit bind mount: hello
 ```
 
-### Bước 4. Tìm hiểu image cuối
+### Step 4. Inspecting the Final Image
 
-Image `scratch` không có shell, nên lệnh như `docker run go-bind-demo:1.0 sh` hoặc `docker exec ... ls` **không phải cách kiểm tra phù hợp**. Có thể xem metadata và lịch sử:
+A `scratch` image has no shell, so `docker run go-bind-demo:1.0 sh` or `docker exec ... ls` **is not a valid inspection method**. Instead inspect metadata and history:
 
 ```bash
 docker image inspect \
@@ -370,25 +370,25 @@ docker image inspect \
 docker image history go-bind-demo:1.0
 ```
 
-Các lệnh này chỉ cho thông tin metadata/hình thức build; muốn xác minh chính xác nội dung image có thể dùng công cụ inspect filesystem chuyên dụng hoặc tạo test phù hợp trong pipeline. Với chương trình minh họa, việc chạy thành công và Dockerfile `COPY --from=build /out/hello` cho thấy binary đã được đưa sang final stage.
+These commands show metadata and build history; to inspect exact filesystem contents, use a dedicated image inspection tool or pipeline tests. For this demo program, running it successfully and having `COPY --from=build /out/hello` in the Dockerfile shows the binary reached the final stage.
 
-**Lưu ý về đa kiến trúc:** ví dụ build mặc định cho platform mà builder đang dùng. Nếu muốn publish cả `linux/amd64` và `linux/arm64`, cần cấu hình Buildx và cách biên dịch Go theo `TARGETOS`/`TARGETARCH`, rồi kiểm thử các biến thể. Bind mount **không tự giải quyết** bài toán kiến trúc CPU.
+**Multi-architecture note:** the example builds for the builder's default platform. To publish both `linux/amd64` and `linux/arm64`, configure Buildx and Go compilation using `TARGETOS`/`TARGETARCH`, then test each variant. Bind mounts **do not automatically solve** CPU architecture differences.
 
-## 7. Bind mount so với `COPY`: nên chọn cách nào?
+## 7. Bind Mount vs. `COPY`: Which Should You Choose?
 
-`COPY` và bind mount phục vụ hai ý định khác nhau:
+`COPY` and bind mounts express two different intents:
 
-| Tiêu chí | `COPY`/`ADD` trong Dockerfile | `RUN --mount=type=bind` |
+| Criterion | `COPY`/`ADD` in Dockerfile | `RUN --mount=type=bind` |
 | --- | --- | --- |
-| Mục đích | **Thêm dữ liệu vào filesystem của stage** | **Đọc dữ liệu tạm trong một RUN** |
-| Phạm vi tồn tại | File được sao chép có thể có mặt ở các bước sau và layer tương ứng | Mount biến mất ngay sau RUN |
-| Dữ liệu trong cache/layer | Đầu vào được đưa vào kết quả snapshot/layer theo thiết kế build | Nội dung mount **không tự trở thành layer**, chỉ output ngoài mount được lưu |
-| Dùng khi | File cần hiện diện ở runtime hoặc ở nhiều bước build | File chỉ cần làm đầu vào cho một thao tác |
-| Thay đổi file nguồn | Có thể làm invalidation của bước COPY và bước phụ thuộc | Có thể làm invalidation của RUN dùng mount |
-| Rủi ro | COPY rộng dễ đưa file dư thừa/secret vào image | RUN vẫn có thể **cố ý hoặc vô tình** sao chép secret ra ngoài mount |
-| Có tự đưa dữ liệu về host không? | Không | Không, kể cả `rw` trong build-time bind mount |
+| Purpose | **Add data into the stage's filesystem** | **Temporarily read data inside one `RUN`** |
+| Lifetime scope | Copied files remain in later steps and corresponding layers | Mount vanishes immediately after `RUN` |
+| Data in cache/layers | Inputs enter snapshots/layers per build design | Mount contents **do not auto-become layers**; only outputs outside the mount persist |
+| Use when | Files are needed at runtime or across multiple build steps | Files are only input to a single operation |
+| Source file changes | Can invalidate the `COPY` step and downstream steps | Can invalidate the `RUN` step using the mount |
+| Risks | Broad `COPY` easily pulls extra files/secrets into image | `RUN` can still **intentionally or accidentally** copy secrets outside the mount |
+| Writes back to host? | No | No, not even with `rw` in a build-time bind mount |
 
-### Khi `COPY` phù hợp hơn
+### When `COPY` Fits Better
 
 ```dockerfile
 FROM alpine:3.23
@@ -397,9 +397,9 @@ COPY config.yml ./config.yml
 CMD ["cat", "/app/config.yml"]
 ```
 
-Nếu ứng dụng thực sự cần `config.yml` khi chạy, file phải có mặt trong image hoặc được cấp qua mount/config lúc chạy. Bind mount chỉ dùng trong `RUN` **không đáp ứng** nhu cầu đọc file tại runtime.
+If the application actually needs `config.yml` when running, the file must exist in the image or be supplied via a runtime mount/config. A build-time-only bind mount in `RUN` **does not satisfy** runtime file reads.
 
-### Khi bind mount phù hợp hơn
+### When a Bind Mount Fits Better
 
 ```dockerfile
 FROM alpine:3.23
@@ -409,57 +409,57 @@ RUN --mount=type=bind,source=source.txt,target=/tmp/source.txt,readonly \
 CMD ["cat", "/out/upper.txt"]
 ```
 
-File `source.txt` chỉ phục vụ chuyển đổi. Image chỉ cần `/out/upper.txt`. Dùng bind mount giúp không phải sao chép file nguồn vào layer chỉ để chạy một lệnh xử lý.
+`source.txt` is only needed for transformation. The image only needs `/out/upper.txt`. Using a bind mount avoids copying the source file into a layer merely to run a single processing step.
 
-### Không có bảo đảm “bind mount luôn nhanh hơn”
+### No Guarantee That "Bind Mount Is Always Faster"
 
-Bind mount có thể **giảm dữ liệu trung gian trong layer/cache** và hữu ích với source tree lớn, nhưng thời gian build còn phụ thuộc tải context, mạng tới remote builder, hiệu năng filesystem, compiler và cache của các bước khác. Nếu chỉ mount một file nhỏ hoặc build rất đơn giản, khác biệt có thể không đáng kể.
+Bind mounts can **reduce intermediate data in layers/caches** and help with large source trees, yet build time still depends on context transfer, network to a remote builder, filesystem performance, the compiler, and caching in other steps. When mounting a tiny file or doing a trivial build, the difference may be negligible.
 
-Tối ưu nên dựa trên mục tiêu: **giữ image/cache không chứa source không cần thiết**, giảm work lặp và tăng khả năng tái lập, chứ không phải thay mọi `COPY` bằng bind mount.
+Optimize around clear goals: **keep unnecessary sources out of images/caches**, avoid redundant work, and improve reproducibility—not blindly replacing every `COPY` with a bind mount.
 
-## 8. Tác động đến cache khi file trong mount thay đổi
+## 8. Cache Impact When Mounted Files Change
 
-Một hiểu nhầm phổ biến là vì file được mount tạm và không nằm trong layer nên **thay đổi file đó không ảnh hưởng cache**. Trên thực tế, BuildKit xem các đầu vào của lệnh `RUN --mount=type=bind` khi quyết định có tái sử dụng cache kết quả hay không.
+A common misconception is that because bind-mounted files are temporary and excluded from layers, **modifying them does not affect caching**. In reality, BuildKit evaluates inputs of `RUN --mount=type=bind` when deciding whether cached results can be reused.
 
-Ví dụ:
+Example:
 
 ```dockerfile
 RUN --mount=type=bind,source=src,target=/src,readonly \
     sh -c 'my-compiler /src/main.src -o /out/app'
 ```
 
-Nếu file đầu vào có liên quan thay đổi, kết quả cũ có thể không còn phù hợp và bước build phải chạy lại. Đây là hành vi **đúng**: nếu không, image có nguy cơ chứa binary không phản ánh mã nguồn mới.
+If relevant input files change, old results are stale and the build step must re-run. This is **correct** behavior: otherwise the image would risk shipping a binary out of sync with the updated source.
 
-| Tình huống | Kỳ vọng hợp lý | Lưu ý |
+| Situation | Reasonable expectation | Note |
 | --- | --- | --- |
-| Build lại cùng Dockerfile và input, cache còn tồn tại | `RUN` có thể được báo `CACHED` | Không nhất thiết mount/compile lại khi đã có kết quả cache phù hợp |
-| Sửa nội dung file được dùng bởi bind mount | Bước phụ thuộc cần được tính lại | Kiểm tra bằng `--progress=plain` |
-| Sửa file nằm ngoài context hoặc bị `.dockerignore` loại trừ | Không trở thành đầu vào của mount context thông thường | Nếu build phụ thuộc file đó, cần cung cấp qua context thích hợp |
-| Đổi build argument ảnh hưởng compiler | Có thể làm cache miss ở bước sử dụng argument | Cần khai báo biến và dependency rõ ràng |
-| Đổi builder hoặc CI runner mới không có cache | Có thể chạy lại dù không đổi file | Cache là tối ưu hóa, không phải một phần logic bắt buộc |
-| Dùng `--no-cache` | Buộc bỏ qua instruction cache thông thường | Hữu ích khi điều tra nhưng không phải giải pháp tối ưu hằng ngày |
+| Rebuild with identical Dockerfile and inputs while cache exists | `RUN` can report `CACHED` | No need to re-mount/recompile when a valid cache result exists |
+| Modify content of a file used by the bind mount | Dependent step must recompute | Verify with `--progress=plain` |
+| Modify a file outside context or excluded by `.dockerignore` | Does not enter normal context mount | If build depends on it, provide via an appropriate context |
+| Change build argument affecting compiler | May cause cache miss on steps using the arg | Declare variables and dependencies explicitly |
+| Switch builder or fresh CI runner without cache | Re-runs even with unchanged files | Cache is an optimization, not mandatory logic |
+| Pass `--no-cache` | Forces bypassing normal instruction cache | Useful when investigating, not for routine optimization |
 
-Đối với `RUN` có bind mount, Docker tính checksum dựa trên metadata liên quan của các file tham gia. **Thay đổi chỉ riêng mtime không nhất thiết làm mất cache**; nên sửa nội dung có chủ đích khi muốn kiểm chứng việc invalidation.
+For `RUN` with bind mounts, Docker calculates checksums over relevant metadata of participating files. **Changing mtime alone does not necessarily bust cache**; change actual file contents when testing invalidation.
 
-### Dùng Buildx để quan sát
+### Observing with Buildx
 
 ```bash
 docker buildx build --progress=plain --load -t bind-mount-lab:1.0 .
 ```
 
-Chạy lệnh lần hai với đầu vào giữ nguyên, rồi sửa nội dung `message.txt` và chạy lại. Theo dõi:
+Run it a second time with unchanged inputs, then edit `message.txt` and rebuild. Observe:
 
-- Lần hai có thể hiển thị `CACHED` cho bước `RUN --mount`.
-- Sau khi sửa `message.txt`, bước dùng source có thể chạy lại và output `/out/copied-message.txt` được cập nhật.
-- Các bước không phụ thuộc vào thay đổi có thể tiếp tục dùng cache.
+- The second run can display `CACHED` for the `RUN --mount` step.
+- After editing `message.txt`, the step reading the source re-executes and `/out/copied-message.txt` updates.
+- Steps independent of the change can continue hitting cache.
 
-**Đừng xem một dòng `CACHED` là bằng chứng rằng compiler đã chạy lại.** Cache hit nghĩa là BuildKit đã dùng kết quả có sẵn; muốn kiểm tra artifact, chạy image hoặc so sánh nội dung output.
+**Do not treat a `CACHED` line as proof that the compiler re-ran.** A cache hit means BuildKit reused an existing result; to check artifacts, run the image or compare output contents.
 
-## 9. `.dockerignore` và đường biên của build context
+## 9. `.dockerignore` and Build Context Boundaries
 
-Bind mount từ build context chỉ nhìn thấy dữ liệu mà BuildKit nhận qua cơ chế context. File bị loại bằng `.dockerignore` **không tự xuất hiện** trong mount chỉ vì file đó đang có trên máy phát triển.
+A bind mount from the build context sees only what BuildKit receives through the context mechanism. A file excluded by `.dockerignore` **will not appear** in the mount simply because it exists on the developer's disk.
 
-Ví dụ:
+Example:
 
 ```dockerignore
 .git
@@ -470,34 +470,34 @@ node_modules
 tmp/
 ```
 
-Nếu Dockerfile yêu cầu:
+If a Dockerfile asks for:
 
 ```dockerfile
 RUN --mount=type=bind,source=.env,target=/run/input.env,readonly \
     cat /run/input.env
 ```
 
-Lệnh có thể thất bại vì `.env` **không nằm trong build context**, do đã bị ignore. Nhưng **đừng bỏ ignore và mount bí mật bằng `type=bind` chỉ để chữa lỗi**. Nếu file là secret, dùng `type=secret` với cơ chế cung cấp secret của Buildx.
+The command will fail because `.env` **is not in the build context**, having been ignored. Still, **never remove the ignore rule and bind-mount a secret with `type=bind` just to fix the error**. If the file holds secrets, use `type=secret` with Buildx's secret mechanism.
 
-### Build context khác đường dẫn tùy ý trên host
+### Build Context vs. Arbitrary Host Paths
 
-Lệnh:
+The command:
 
 ```bash
 docker buildx build -f docker/Dockerfile .
 ```
 
-chỉ định context gốc là `.`. Ngay cả khi Dockerfile ở `docker/`, `source=src` vẫn giải quyết từ **context gốc**, không phải thư mục chứa Dockerfile. Với remote builder, context có thể được chuyển tới builder qua một kênh khác; mount trong build **không đơn giản là mở trực tiếp thư mục tuyệt đối của host chạy CLI**.
+sets the root context to `.`. Even though the Dockerfile lives in `docker/`, `source=src` still resolves from the **context root**, not the Dockerfile's directory. With a remote builder, the context is transmitted to the builder over a separate channel; a build mount **is not simply opening an arbitrary absolute directory on the CLI host**.
 
-Một số nguồn có thể là Git context, named context hay image/stage. Vì vậy, khi điều tra đường dẫn nguồn, phải xác nhận **loại context** và quyền truy cập thực tế của builder.
+Some sources can be Git contexts, named contexts, or images/stages. When debugging source paths, confirm the **context type** and what the builder can actually access.
 
-## 10. Mount từ build stage và named build context
+## 10. Mounting from a Build Stage and Named Build Context
 
-`from` mở rộng kỹ thuật này ngoài context mặc định. Nó cho phép dùng **artifact của một stage trước** hoặc một **context được đặt tên** như đầu vào tạm.
+`from` extends this technique beyond the default context. It lets you mount **artifacts from an earlier stage** or a **named context** as temporary inputs.
 
-### 10.1. Mount từ một stage đã tạo artifact
+### 10.1. Mounting from a Stage That Produced Artifacts
 
-Ví dụ độc lập:
+Self-contained example:
 
 ```dockerfile
 # syntax=docker/dockerfile:1
@@ -512,13 +512,13 @@ RUN --mount=type=bind,from=generator,source=/artifacts,target=/inputs,readonly \
 CMD ["cat", "/result/build-info.txt"]
 ```
 
-Ở đây `source=/artifacts` được lấy từ stage `generator`. Trong stage `final`, các file chỉ có mặt tại `/inputs` **khi lệnh `RUN` chạy**; file `/result/build-info.txt` được giữ lại vì đã sao chép ra ngoài mount.
+Here `source=/artifacts` comes from stage `generator`. In stage `final`, files appear at `/inputs` **only while `RUN` executes**; `/result/build-info.txt` persists because it was copied outside the mount.
 
-**So sánh `COPY --from=generator`:** nếu mục tiêu chỉ là lấy `build-info.txt` vào final image, `COPY --from=generator /artifacts/build-info.txt /result/build-info.txt` thường đơn giản hơn. Bind mount có ích khi chỉ cần đọc nhiều dữ liệu từ stage trước để **tạo ra một artifact khác**, không muốn đưa toàn bộ input đó vào filesystem layer.
+**Comparing with `COPY --from=generator`:** if the goal is simply copying `build-info.txt` into the final image, `COPY --from=generator /artifacts/build-info.txt /result/build-info.txt` is simpler. Bind mounts shine when you need to read lots of data from an earlier stage to **produce another artifact** without baking all those inputs into a filesystem layer.
 
-### 10.2. Mount từ named build context
+### 10.2. Mounting from a Named Build Context
 
-Giả sử dự án có hai thư mục:
+Suppose a project has two directories:
 
 ```text
 project/
@@ -528,7 +528,7 @@ project/
     └── settings.txt
 ```
 
-File `Dockerfile`:
+`Dockerfile`:
 
 ```dockerfile
 # syntax=docker/dockerfile:1
@@ -539,7 +539,7 @@ RUN --mount=type=bind,from=resources,source=.,target=/resources,readonly \
 CMD ["cat", "/out/settings.txt"]
 ```
 
-Gọi Buildx từ `project/`:
+Invoke Buildx from `project/`:
 
 ```bash
 docker buildx build \
@@ -550,23 +550,23 @@ docker buildx build \
 docker run --rm named-context-demo:1.0
 ```
 
-`resources` là **tên context Buildx được khai báo**, không phải Docker volume hay Docker Compose service. Cách này giúp chỉ định rõ nguồn bổ sung thay vì phụ thuộc vào một đường dẫn ngoài build context không khai báo.
+`resources` is a **declared Buildx context name**, not a Docker volume or Docker Compose service. This explicitly passes additional sources rather than relying on undeclared paths outside the build context.
 
-**Lưu ý:** khi đã có named context `resources`, `source=.` trong ví dụ được giải quyết **bên trong context đó**. Nếu không truyền `--build-context resources=...`, Docker không biết nguồn `resources` mà Dockerfile cần và build có thể thất bại hoặc thử giải quyết tên theo một cơ chế khác; phải khai báo nguồn rõ ràng.
+**Note:** once named context `resources` is passed, `source=.` in the example resolves **inside that context**. Without `--build-context resources=...`, Docker will not recognize `resources` as a named context and the build may fail or try resolving the name via another mechanism; declare sources explicitly.
 
-## 11. So sánh các loại `RUN --mount` của BuildKit
+## 11. Comparing BuildKit `RUN --mount` Types
 
-Tên `mount` có thể gây nhầm lẫn vì BuildKit hỗ trợ nhiều loại khác nhau.
+The name `mount` can be confusing because BuildKit supports several distinct types.
 
-| Loại | Mục đích chính | Phạm vi dữ liệu | Có mặc định ghi được không? |
+| Type | Primary purpose | Data lifetime | Writable by default? |
 | --- | --- | --- | --- |
-| `type=bind` | Cho lệnh `RUN` đọc file từ context/stage/image | Chỉ hiện diện trong một `RUN`; dữ liệu nguồn **không được commit** | **Không**, mặc định chỉ đọc; `rw` chỉ ghi tạm |
-| `type=cache` | Lưu cache package/compiler giữa các lần build | Dữ liệu cache có thể được builder giữ và chia sẻ qua các lần build; có thể bị dọn | **Có**, tùy cấu hình `sharing`/quyền |
-| `type=tmpfs` | Vùng tạm trong bộ nhớ cho một `RUN` | Biến mất sau bước, không thành layer | Thường có thể ghi, phụ thuộc cấu hình/quyền |
-| `type=secret` | Cấp file/biến môi trường chứa secret cho build step | Tạm thời trong bước, không tự đưa secret vào image | Thường là nguồn đọc bí mật |
-| `type=ssh` | Cho build step dùng SSH agent/key theo cơ chế an toàn hơn | Kết nối/khả năng xác thực trong bước | Phụ thuộc cơ chế SSH mount |
+| `type=bind` | Let `RUN` read files from context/stage/image | Present only for one `RUN`; source data **not committed** | **No**, read-only by default; `rw` writes temporarily only |
+| `type=cache` | Store package/compiler cache across builds | Cache retained and shared across builds by builder; can be evicted | **Yes**, subject to `sharing`/permissions |
+| `type=tmpfs` | Temporary in-memory area for one `RUN` | Vanishes after step, not in layer | Typically writable, subject to config/permissions |
+| `type=secret` | Supply secret file/env var to a build step | Temporary for step, not auto-baked into image | Usually a read source for secrets |
+| `type=ssh` | Let build step use SSH agent/keys more safely | Auth socket/connectivity during step | Depends on SSH mount mechanism |
 
-### Bind mount khác cache mount ở đâu?
+### How Does a Bind Mount Differ from a Cache Mount?
 
 ```dockerfile
 RUN --mount=type=bind,source=.,target=/src,readonly \
@@ -574,25 +574,25 @@ RUN --mount=type=bind,source=.,target=/src,readonly \
     sh -c 'cd /src && go build -o /out/app .'
 ```
 
-Trong cùng lệnh:
+In the same command:
 
-- `/src` là **đầu vào mã nguồn tạm** từ context.
-- `/root/.cache/go-build` là vùng **cache compiler** mà builder có thể dùng lại, không phải nơi phát hành artifact cuối.
-- `/out/app` là **output thực tế** cần giữ trong filesystem stage.
+- `/src` is **temporary source input** from the context.
+- `/root/.cache/go-build` is the **compiler cache** reusable by the builder, not final artifact release storage.
+- `/out/app` is the **actual output** to persist in the stage filesystem.
 
-Nếu cache compiler bị dọn, build phải vẫn có khả năng tạo đúng kết quả từ source và dependency hợp lệ. Không được coi dữ liệu cache là đầu vào bắt buộc để chương trình hoạt động.
+If the compiler cache is pruned, the build must still succeed cleanly from valid source and dependencies. Never treat cached data as a mandatory input for correctness.
 
-### Bind mount khác secret mount ở đâu?
+### How Does a Bind Mount Differ from a Secret Mount?
 
-Không nên dùng:
+Avoid:
 
 ```dockerfile
-# KHÔNG khuyến nghị cho file chứa token:
+# NOT recommended for files containing tokens:
 RUN --mount=type=bind,source=.npmrc,target=/root/.npmrc,readonly \
     npm ci
 ```
 
-Để lệnh trên đọc được file, người viết thường phải đưa `.npmrc` vào build context; điều đó tăng nguy cơ file bí mật bị xử lý ngoài ý muốn. Hãy dùng BuildKit secret:
+To read that file, authors often have to include `.npmrc` in the build context, increasing the risk of accidental exposure. Use BuildKit secrets instead:
 
 ```dockerfile
 # syntax=docker/dockerfile:1
@@ -604,7 +604,7 @@ RUN --mount=type=secret,id=npmrc,target=/root/.npmrc \
     npm ci --omit=dev
 ```
 
-Ví dụ build khi có file secret trên máy chạy CLI:
+Build example when a secret file exists on the CLI host:
 
 ```bash
 docker buildx build \
@@ -612,36 +612,36 @@ docker buildx build \
   --progress=plain --load -t app-with-private-deps:1.0 .
 ```
 
-Vẫn phải có `package.json`/`package-lock.json` hợp lệ trong context cho ví dụ. Secret mount làm secret **không tự được lưu** vào layer; tuy nhiên một lệnh `RUN` không an toàn vẫn có thể cố tình in secret ra log hoặc ghi nó ra ngoài mount. Cần bảo vệ logging, đầu ra và quyền truy cập builder.
+You still need valid `package.json`/`package-lock.json` in the context for the example. Secret mounts prevent secrets from **being auto-saved** into layers; however, an unsafe `RUN` command can still deliberately print a secret to logs or write it outside the mount. Protect logging, outputs, and builder access.
 
-## 12. Build-time bind mount khác bind mount khi container chạy
+## 12. Build-Time Bind Mount vs. Container Runtime Bind Mount
 
-Hai cú pháp có chữ `bind` nhưng **không cùng vòng đời**:
+Both syntaxes contain `bind`, yet **do not share the same lifecycle**:
 
 ```dockerfile
-# Bind mount trong quá trình BUILD:
+# Bind mount during BUILD:
 RUN --mount=type=bind,source=.,target=/src,readonly \
     sh -c 'ls -la /src'
 ```
 
 ```bash
-# Bind mount khi container đã được TẠO và CHẠY (ví dụ Linux host):
+# Bind mount when container is CREATED and RUNNING (e.g., Linux host):
 docker run --rm \
   --mount type=bind,src=/absolute/path/on/host,dst=/workspace \
   alpine:3.23 sh -c 'ls -la /workspace'
 ```
 
-| Khía cạnh | Bind mount trong `RUN` của Dockerfile | Bind mount trong `docker run`/Compose |
+| Aspect | Bind mount in Dockerfile `RUN` | Bind mount in `docker run`/Compose |
 | --- | --- | --- |
-| Thời điểm | **Build image** | **Tạo và chạy container** |
-| Nguồn | Context/stage/image/named context của BuildKit | Đường dẫn host được runtime/daemon mount hoặc cơ chế tương ứng |
-| Vòng đời | **Một lệnh `RUN`** | Gắn theo cấu hình container khi container tồn tại/chạy |
-| Quyền ghi mặc định | **Chỉ đọc** | Bind mount runtime thường **đọc/ghi** nếu không khai báo `readonly` |
-| Dữ liệu ghi trong mount | `rw` cho phép ghi tạm, nhưng ghi bị bỏ sau `RUN` | Ghi lên bind mount có thể thay đổi file host và còn sau khi container bị xóa |
-| Có trong image sau build không? | **Không** nếu chưa đưa dữ liệu ra ngoài mount | Runtime mount không sửa image gốc |
-| Cấu hình ở đâu? | Dockerfile `RUN --mount` và tham số Buildx/context | `docker run --mount`, `-v` hoặc Compose `services.*.volumes` |
+| Timing | **Image build** | **Container creation and runtime** |
+| Source | BuildKit context/stage/image/named context | Host path mounted by runtime/daemon or equivalent mechanism |
+| Lifetime | **One `RUN` instruction** | Attached per container config while container exists/runs |
+| Default write mode | **Read-only** | Runtime bind mounts are typically **read/write** unless `readonly` is set |
+| Data written in mount | `rw` permits temporary writes, discarded after `RUN` | Writing to bind mount can alter host files and persist after container removal |
+| Present in image after build? | **No** unless data was written outside mount | Runtime mounts do not modify the base image |
+| Where configured? | Dockerfile `RUN --mount` and Buildx/context flags | `docker run --mount`, `-v`, or Compose `services.*.volumes` |
 
-### Compose: `build.context` khác `services.*.volumes`
+### Compose: `build.context` Is Not `services.*.volumes`
 
 ```yaml
 services:
@@ -654,47 +654,47 @@ services:
       - ./runtime-data:/data
 ```
 
-`build.context` quy định **dữ liệu đầu vào cho quá trình build**; lệnh `RUN --mount=type=bind` trong Dockerfile sử dụng context đó. `volumes` ở service lại là **runtime mount**, chỉ được gắn khi container service được tạo và chạy, không tự xuất hiện khi `docker compose build` thực thi Dockerfile.
+`build.context` defines **build-time inputs**; `RUN --mount=type=bind` inside the Dockerfile reads from that context. Service `volumes` are **runtime mounts**, attached only when the service container is created and started, and do not appear when `docker compose build` runs the Dockerfile.
 
-Lệnh minh họa:
+Illustrative commands:
 
 ```bash
 docker compose build
 docker compose run --rm app
 ```
 
-Nếu Dockerfile cần `/data/config.json` ở bước build, không thể mặc định đọc từ `services.app.volumes`. Phải cung cấp thông tin cần thiết dưới dạng build context/named context hoặc secret phù hợp. Không nên dùng runtime volume như cơ chế lách phạm vi build.
+If the Dockerfile needs `/data/config.json` during the build step, it cannot read it from `services.app.volumes`. Supply the needed data via build context, named context, or an appropriate secret. Do not expect runtime volumes to bypass build scope.
 
-## 13. Những lỗi thường gặp khi dùng build bind mount
+## 13. Common Errors When Using Build Bind Mounts
 
-### Quy trình kiểm tra nhanh
+### Quick Inspection Procedure
 
-1. Xác định **lệnh build** và context cuối câu lệnh; kiểm tra `docker buildx build ... .` đang dùng thư mục nào làm context.
-2. Kiểm tra `source` nằm trong nguồn nào: mặc định build context, hay `from=stage/named-context`.
-3. Kiểm tra `.dockerignore` có loại file cần mount không.
-4. Kiểm tra `target` là đường dẫn bên trong stage, có che thư mục sẵn có hay không.
-5. Kiểm tra lệnh cần **đọc** hay cần **ghi**; bind mặc định chỉ đọc.
-6. Kiểm tra output có được tạo **ngoài mount** để dùng cho bước sau không.
-7. Build với `--progress=plain` để xem bước lỗi; nếu bị cache bỏ qua, điều tra bằng build có chủ đích thay vì sửa ngẫu nhiên.
+1. Identify the **build command** and trailing context; check which directory `docker buildx build ... .` uses as context.
+2. Check which source `source` resolves against: default build context or `from=stage/named-context`.
+3. Check whether `.dockerignore` excludes the file to mount.
+4. Check `target` as a path inside the stage and whether it shadows an existing directory.
+5. Check whether the command needs **read** or **write** access; bind mounts default to read-only.
+6. Verify outputs are written **outside the mount** for subsequent steps.
+7. Build with `--progress=plain` to view failing steps; if skipped by cache, investigate deliberately instead of making random edits.
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Likely cause | How to resolve |
 | --- | --- | --- |
-| Build báo không thấy `source` | File nằm ngoài context, sai đường dẫn hoặc bị `.dockerignore` loại | Xác nhận context, đường dẫn tương đối và ignore rules |
-| `/src/file.go` thấy ở một `RUN`, bước sau báo không có | Mount chỉ tồn tại **trong một RUN** | Khai báo mount lại hoặc lưu **output cần thiết** ra ngoài mount |
-| `Read-only file system` khi compiler tạo file dưới `/src` | Bind mount mặc định `ro` | Chuyển output sang `/out`; chỉ dùng `rw` khi hiểu tính tạm thời |
-| Đã dùng `rw` nhưng generated file mất | Ghi nằm trong mount nên bị bỏ khi RUN kết thúc | Sao chép artifact ra thư mục ngoài mount **ngay trong RUN đó** |
-| File có sẵn ở `target` đột nhiên “mất” | Bind mount tạm **che nội dung thư mục đích** | Dùng đích mount riêng; kiểm tra lại sau RUN |
-| Không có file nguồn trong runtime image | Bind mount không phải `COPY` | `COPY` file cần runtime hoặc copy output từ build stage |
-| Có source mount nhưng vẫn build sai phiên bản | Cấu hình cache, ARG hoặc compiler dùng artifact cũ | Kiểm tra `--progress=plain`, input, cache key và output thực tế |
-| Build trên local được nhưng CI không thấy file | CI có context, ignore rules hoặc named context khác | Khai báo đúng `--build-context`, xác định nguồn trong runner |
-| File ở `services.*.volumes` không thấy trong Dockerfile | Nhầm runtime bind mount với build context | Dùng build context hoặc BuildKit mount thích hợp |
-| Muốn đọc file host ngoài context bằng `source=/host/path` | `source` không tự cấp quyền truy cập host bất kỳ | Dùng named build context/secret có chủ đích |
-| Dùng bind mount để cấp token | Dữ liệu nhạy cảm bị đưa vào context/đầu ra không kiểm soát | Dùng `type=secret` hoặc `type=ssh` |
-| Build có `CACHED` dù mong compiler chạy lại | Cache kết quả RUN được tái sử dụng | Xác định input thực sự đổi chưa; dùng `--no-cache` có chủ đích khi kiểm thử |
+| Build reports `source` not found | File outside context, wrong relative path, or excluded by `.dockerignore` | Verify context, relative path, and ignore rules |
+| `/src/file.go` visible in one `RUN`, missing in next | Mount lives only **for a single `RUN`** | Re-declare the mount or write **required output** outside the mount |
+| `Read-only file system` when compiler writes under `/src` | Bind mount defaults to `ro` | Direct output to `/out`; use `rw` only if temporary writes are intended |
+| Used `rw` yet generated file disappeared | Writes inside mount are discarded when `RUN` ends | Copy artifacts outside the mount **within that same `RUN`** |
+| Pre-existing file at `target` suddenly "disappeared" | Bind mount temporarily **shadowed target directory contents** | Use a separate mount destination; re-check after `RUN` |
+| Source files missing in runtime image | Bind mount is not `COPY` | `COPY` runtime-needed files or copy outputs from the build stage |
+| Source mounted yet wrong version built | Cache, `ARG`, or compiler used stale artifacts | Check `--progress=plain`, inputs, cache keys, and actual outputs |
+| Works locally but CI misses files | CI has different context, ignore rules, or named contexts | Pass `--build-context` properly, verify runner sources |
+| Files in `services.*.volumes` invisible in Dockerfile | Confused runtime bind mount with build context | Use build context or appropriate BuildKit mounts |
+| Trying to read arbitrary host path via `source=/host/path` | `source` does not grant arbitrary host filesystem access | Use named build context or secret intentionally |
+| Using bind mount to pass tokens | Sensitive data enters context/outputs uncontrollably | Switch to `type=secret` or `type=ssh` |
+| Build shows `CACHED` when expecting recompile | Cached `RUN` result was reused | Verify inputs actually changed; use `--no-cache` purposefully when testing |
 
-### Cách đọc lỗi “không có file sau build”
+### Diagnosing "File Missing After Build"
 
-Ví dụ sai:
+Incorrect example:
 
 ```dockerfile
 FROM alpine:3.23
@@ -703,125 +703,125 @@ RUN --mount=type=bind,source=src,target=/src,readonly \
 CMD ["cat", "/src/config.txt"]
 ```
 
-`RUN` đọc được `/src` nên build có thể thành công; nhưng khi container chạy, `/src/config.txt` có thể không tồn tại vì mount đã tháo. Cách sửa phụ thuộc mục tiêu:
+`RUN` sees `/src` so the build succeeds; at container runtime, `/src/config.txt` may be absent because the mount detached. Fixes depend on intent:
 
-- Nếu ứng dụng **cần file khi chạy**, dùng `COPY src/config.txt /app/config.txt` hoặc mount runtime đúng cách.
-- Nếu chỉ cần **artifact sinh từ file**, trong `RUN` hãy tạo output ngoài mount và dùng output đó.
-- Nếu là **secret runtime**, không đưa vào image; dùng secret manager/secret mount phù hợp khi triển khai.
+- If the app **needs the file at runtime**, use `COPY src/config.txt /app/config.txt` or an appropriate runtime mount.
+- If only **a derived artifact** is needed, create the output outside the mount in `RUN` and keep that output.
+- For **runtime secrets**, never bake them into the image; use a secret manager or appropriate secret mount at deployment.
 
-### Lỗi do giả định `rw` phản ánh ngược file vào máy phát triển
+### Error from Assuming `rw` Writes Back to the Developer Machine
 
-`RUN --mount=type=bind,...,rw` khác với `docker run -v path:path`. Đừng xây pipeline với kỳ vọng compiler bên trong build sẽ tạo file `dist/` trực tiếp trên máy phát triển qua `rw`. Để **xuất artifact về host** từ Buildx, dùng cơ chế output thích hợp:
+`RUN --mount=type=bind,...,rw` is not `docker run -v path:path`. Never build pipelines expecting the in-build compiler to populate `dist/` directly on the developer's machine via `rw`. To **export artifacts back to the host** from Buildx, use the appropriate output exporter:
 
 ```bash
-# Ví dụ Buildx xuất filesystem của final stage ra thư mục host.
-# Chỉ dùng nếu Dockerfile/final stage có artifact cần export.
+# Example Buildx exporting final stage filesystem to a host directory.
+# Use only if the Dockerfile/final stage contains artifacts meant for export.
 docker buildx build --output type=local,dest=./exported .
 ```
 
-`--output type=local` đưa nội dung filesystem của kết quả build tới thư mục đích do CLI/builder hỗ trợ; đây là **chức năng export**, không phải tác dụng phụ của bind mount. Với Dockerfile multi-stage, nên tạo stage xuất artifact riêng và chọn `--target` để tránh xuất cả runtime filesystem ngoài ý muốn.
+`--output type=local` writes the build result filesystem to the target directory supported by the CLI/builder; that is an **export feature**, not a side effect of bind mounts. In multi-stage Dockerfiles, create a dedicated export stage and pass `--target` to avoid exporting an entire runtime OS filesystem unnecessarily.
 
-## 14. Tính tái lập, bảo mật và hiệu năng trong CI/CD
+## 14. Reproducibility, Security, and Performance in CI/CD
 
-### 14.1. Đầu vào phải được khai báo rõ
+### 14.1. Declare All Inputs Explicitly
 
-Để build tái lập, nên xác định rõ **context**, **file nguồn**, **base image**, **cấu hình công cụ** và **platform**. Nếu dùng named context, thông tin về đường dẫn/repository/commit phải được ghi trong pipeline hoặc cấu hình build để người khác tái chạy được.
+For reproducible builds, specify **context**, **source files**, **base images**, **tool configurations**, and **platforms**. When using named contexts, record paths/repositories/commits in the pipeline or build config so others can rerun reliably.
 
-BuildKit không thể bảo đảm đầu ra giống nhau nếu compiler tải dữ liệu không ghim phiên bản từ Internet, nếu dependency thay đổi ngoài kiểm soát hoặc nếu build phụ thuộc môi trường bên ngoài không được khai báo.
+BuildKit cannot guarantee identical output if a compiler downloads unpinned data from the Internet, if dependencies shift unpredictably, or if the build depends on undeclared external state.
 
-### 14.2. Không xem bind mount là cơ chế bảo vệ bí mật
+### 14.2. Do Not Treat Bind Mounts as Secret Protection
 
-Việc file chỉ hiện diện trong một `RUN` không tự bảo đảm an toàn. Lệnh build có thể:
+Having a file present for only one `RUN` does not guarantee safety. A build command can:
 
-- Đọc nội dung file và ghi trực tiếp vào output ngoài mount.
-- In nội dung ra stdout/stderr trong log build.
-- Ghi dữ liệu vào artifact, cache hoặc báo cáo nếu thiết kế không cẩn thận.
+- Read file contents and write them directly into outputs outside the mount.
+- Print contents to stdout/stderr in build logs.
+- Persist data into artifacts, caches, or reports if carelessly designed.
 
-Do đó, dùng `type=secret`, `type=ssh`, phân quyền CI và chính sách logging tương ứng khi làm việc với credential. Tránh đưa secret vào build context hoặc đặt token trong Dockerfile/`ARG`.
+Therefore, use `type=secret`, `type=ssh`, CI access controls, and proper log policies when handling credentials. Avoid putting secrets into the build context or placing tokens in Dockerfiles/`ARG`.
 
-### 14.3. Đo hiệu quả bằng cache hit/miss và artifact
+### 14.3. Measuring Effectiveness via Cache Hit/Miss and Artifacts
 
-Một phép kiểm tra khả thi:
+A practical verification check:
 
-1. Build lần đầu với `docker buildx build --progress=plain --load ...` và ghi nhận các bước thực sự chạy.
-2. Build lại không sửa đầu vào; quan sát cache hit.
-3. Sửa file **được bind mount** và build lại; xác minh output thay đổi tương ứng.
-4. So sánh image/builder cache khi dùng `COPY . .` và `RUN --mount`, chú ý dữ liệu source không còn trong artifact cuối.
-5. Chạy smoke test của image để tránh tối ưu cache nhưng làm thiếu file runtime.
+1. Run an initial build with `docker buildx build --progress=plain --load ...` and record executed steps.
+2. Rebuild with unchanged inputs; observe cache hits.
+3. Modify a **bind-mounted** file and rebuild; verify outputs update accordingly.
+4. Compare image/builder cache between `COPY . .` and `RUN --mount`, confirming source files do not remain in the final artifact.
+5. Run image smoke tests to ensure cache optimizations did not drop required runtime files.
 
-**Không nên xóa cache của mọi builder để thử nghiệm khi không cần.** Build cache là tài nguyên dùng chung và có thể ảnh hưởng pipeline khác. Nếu phải kiểm tra cold build, hãy dùng builder hoặc môi trường thử nghiệm riêng được phép.
+**Avoid clearing all builder caches unnecessarily during testing.** Build cache is a shared resource and wiping it affects other pipelines. To test cold builds, use a dedicated test builder or authorized sandbox.
 
-### 14.4. Không hứa hẹn “mount không truyền dữ liệu”
+### 14.4. Never Claim "Mount Transfers Zero Data"
 
-Source từ context vẫn phải được builder truy cập/cung cấp theo cơ chế build context và giao thức của BuildKit. Dùng bind mount có thể tránh tạo layer snapshot chứa source, nhưng **không đồng nghĩa** không cần đưa hoặc truy cập dữ liệu đầu vào trong quá trình build.
+Context sources still must be accessed/transmitted to the builder via BuildKit's build context protocol. Using a bind mount avoids creating a layer snapshot containing the source, yet **it does not eliminate** transferring or accessing input data during the build.
 
-`.dockerignore`, lựa chọn context hẹp và hạn chế quyền truy cập builder vẫn quan trọng để giảm dữ liệu ngoài ý muốn, thời gian truyền và bề mặt rủi ro.
+`.dockerignore`, narrow build contexts, and restricting builder permissions remain essential for minimizing unwanted files, transfer times, and attack surfaces.
 
-## 15. Checklist chọn bind mount trong một bước build
+## 15. Checklist Before Choosing a Bind Mount in a Build Step
 
-Trước khi quyết định dùng `RUN --mount=type=bind`, tự trả lời:
+Before deciding to use `RUN --mount=type=bind`, answer:
 
-- **File chỉ cần trong một bước xử lý?** Nếu đúng, bind mount thường phù hợp.
-- **Bước sau hoặc runtime có cần file gốc?** Nếu có, hãy dùng `COPY` hoặc tạo artifact bền trong stage.
-- **Compiler ghi output vào đâu?** Ưu tiên **ngoài** `target` của bind mount.
-- **File nằm ở nguồn nào?** Context gốc, stage, image hay named context; kiểm tra `from`/`source`.
-- **File có bị `.dockerignore` loại không?** Nếu có, chọn nguồn hợp lệ thay vì bỏ ignore bí mật.
-- **Đường dẫn `target` có che dữ liệu có sẵn không?** Dùng thư mục riêng khi có thể.
-- **Có đang nhầm `rw` với persistent write?** Ghi vào bind mount lúc build chỉ tạm thời.
-- **Có chứa credential?** Chuyển sang secret/SSH mount và bảo vệ log.
-- **Cache có được kiểm tra đúng không?** Sửa đầu vào và đo output thực tế, không dựa vào cảm giác.
-- **Build chạy ở CI/remote builder không?** Khai báo context và đường dẫn độc lập với giả định host cá nhân.
+- **Is the file needed in only one processing step?** If yes, a bind mount usually fits well.
+- **Do later steps or runtime need the original file?** If yes, use `COPY` or generate a persistent artifact in the stage.
+- **Where does the compiler write output?** Prefer **outside** the bind mount's `target`.
+- **Which source holds the file?** Root context, stage, image, or named context; verify `from`/`source`.
+- **Does `.dockerignore` exclude the file?** If so, fix the source legitimately rather than un-ignoring secrets.
+- **Does `target` shadow existing data?** Use a dedicated directory wherever possible.
+- **Am I confusing `rw` with persistent writes?** Writing to a build-time bind mount is strictly temporary.
+- **Does it contain credentials?** Switch to secret/SSH mounts and protect logs.
+- **Was caching verified properly?** Edit inputs and inspect real outputs instead of guessing.
+- **Does the build run on CI/remote builders?** Declare contexts and paths independently of local workstation assumptions.
 
-## 16. Câu hỏi và bài tập tự kiểm tra
+## 16. Self-Check Questions and Exercises
 
-**Câu 1.** `RUN --mount=type=bind` khác `COPY` như thế nào về phạm vi tồn tại của dữ liệu?
+**Question 1.** How does `RUN --mount=type=bind` differ from `COPY` in terms of data lifetime scope?
 
-**Câu 2.** Trong Dockerfile có `RUN --mount=type=bind,source=src,target=/src ls /src`. Lệnh `RUN` kế tiếp có mặc nhiên đọc được `/src` không? Vì sao?
+**Question 2.** A Dockerfile has `RUN --mount=type=bind,source=src,target=/src ls /src`. Can the very next `RUN` instruction read `/src` by default? Why or why not?
 
-**Câu 3.** Compiler đọc `/src/main.go` qua bind mount, ghi binary vào `/src/bin/app` rồi build xong. Binary có xuất hiện trong image không? Cần sửa gì?
+**Question 3.** A compiler reads `/src/main.go` via a bind mount, writes the binary to `/src/bin/app`, and the build finishes. Will the binary appear in the image? What needs to change?
 
-**Câu 4.** `rw` trên build bind mount cho phép điều gì? Vì sao nó không giống runtime bind mount `docker run -v`?
+**Question 4.** What does `rw` on a build bind mount permit? Why is it different from a runtime bind mount `docker run -v`?
 
-**Câu 5.** Stage có `/workspace/old.txt`. Trong một `RUN`, bạn mount context lên `/workspace` và không còn thấy `old.txt`. File có bị xóa khỏi layer không?
+**Question 5.** A stage contains `/workspace/old.txt`. Inside one `RUN`, you mount the context onto `/workspace` and `old.txt` disappears from view. Was the file deleted from the layer?
 
-**Câu 6.** Một dự án có Dockerfile ở `docker/Dockerfile`, được build với `-f docker/Dockerfile .`. `source=src` lấy dữ liệu từ đâu?
+**Question 6.** A project has its Dockerfile at `docker/Dockerfile` and builds with `-f docker/Dockerfile .`. Where does `source=src` pull data from?
 
-**Câu 7.** Tại sao dùng bind mount không làm compiler cache và package cache tự động tồn tại giữa các lần build? Loại mount nào phục vụ mục tiêu này?
+**Question 7.** Why does using a bind mount not automatically persist compiler and package caches across builds? Which mount type serves that goal?
 
-**Câu 8.** File `.env` bị ignore. Có nên bỏ ignore rồi dùng `RUN --mount=type=bind,source=.env,...` để tải package private không?
+**Question 8.** `.env` is ignored. Should you un-ignore it and use `RUN --mount=type=bind,source=.env,...` to install private packages?
 
-**Câu 9.** Một file nguồn được bind mount thay đổi nội dung. BuildKit có thể tiếp tục dùng cache result cũ mà không quan tâm thay đổi không? Cách kiểm tra?
+**Question 9.** A bind-mounted source file changes contents. Will BuildKit keep reusing the old cached result regardless? How do you verify?
 
-**Câu 10.** Trong Compose, `services.app.volumes` trỏ tới `./code:/app`. Lệnh `docker compose build` có tự dùng mount đó trong `RUN` không?
+**Question 10.** In Compose, `services.app.volumes` maps `./code:/app`. Does `docker compose build` automatically mount it inside `RUN`?
 
-**Câu 11.** Làm sao mount tạm một file từ **stage `generator`** vào stage `final` mà không COPY toàn bộ stage?
+**Question 11.** How can you temporarily mount a file from **stage `generator`** into stage `final` without `COPY`ing the whole stage?
 
-**Câu 12.** Nêu cách build image từ mã nguồn Go qua bind mount nhưng final image chỉ có executable, và giải thích tại sao artifact còn lại sau khi mount đã biến mất.
+**Question 12.** Explain how to build an image from Go source via a bind mount while keeping only the executable in the final image, and explain why that artifact survives after the mount disappears.
 
-### Gợi ý đáp án
+### Answer Hints
 
-1. `COPY` lưu file vào filesystem của stage; build bind mount chỉ cung cấp file trong **một lệnh `RUN`**, không tự tạo layer chứa nguồn.
-2. **Không.** Mount được tháo khi `RUN` kết thúc. Phải khai báo mount lại hoặc dùng file output đã được ghi ngoài mount.
-3. **Không nên kỳ vọng.** Output nằm trong bind mount và sẽ mất. Ghi binary vào `/out/app` nằm ngoài mount, rồi `COPY --from` sang final stage.
-4. `rw` cho phép ghi **tạm trong RUN**; thay đổi bị loại sau bước và không phản hồi về context host. Runtime bind mount có thể sửa dữ liệu host bền vững.
-5. **Không.** Mount đang che nội dung stage; sau khi tháo, file gốc lại được nhìn thấy nếu không có thay đổi khác.
-6. Từ `src/` của **build context `.`**, thường là thư mục dự án nơi đặt context, không tự lấy từ `docker/src/`.
-7. Source bind mount không phải cache mount. Sử dụng `type=cache` cho cache compiler/package, với lưu ý cache có thể bị dọn.
-8. **Không.** Dùng `type=secret` hoặc `type=ssh`, giữ dữ liệu nhạy cảm ngoài context và kiểm soát log.
-9. Thay đổi đầu vào có liên quan có thể làm cache của bước sử dụng mount **mất hiệu lực**. Dùng `--progress=plain`, sửa nội dung thực và kiểm tra output.
-10. **Không.** `volumes` ở service áp dụng khi chạy container; build phải dùng `build.context`, named context hoặc loại mount BuildKit thích hợp.
-11. Dùng `RUN --mount=type=bind,from=generator,source=/path,target=/input,readonly ...` và tạo output ngoài `/input`.
-12. Dùng stage Go chạy compiler với source bind mount tại `/src` và output `/out/app`; final stage `COPY --from=build /out/app /app`. Output ngoài mount được commit vào stage, còn source không.
+1. `COPY` stores files into the stage's filesystem; a build bind mount only exposes files for **one `RUN` instruction** without creating a source-containing layer.
+2. **No.** The mount is removed when `RUN` finishes. Re-declare the mount or use an output written outside the mount.
+3. **You should not expect it to.** Output lives inside the bind mount and is discarded. Write the binary to `/out/app` outside the mount, then `COPY --from` into the final stage.
+4. `rw` allows **temporary writes during `RUN`**; changes are discarded afterward and do not write back to the host context. Runtime bind mounts can persistently modify host files.
+5. **No.** The mount temporarily shadows stage contents; once detached, the original file reappears if unchanged.
+6. From `src/` inside **build context `.`**, usually the project root where the context resides, not automatically `docker/src/`.
+7. Source bind mounts are not cache mounts. Use `type=cache` for compiler/package caches, keeping in mind caches may be evicted.
+8. **No.** Use `type=secret` or `type=ssh`, keep sensitive data out of context, and protect logs.
+9. Changes to relevant inputs can **invalidate** the cached step using the mount. Use `--progress=plain`, edit real file contents, and verify output.
+10. **No.** Service `volumes` apply when running containers; builds must use `build.context`, named contexts, or appropriate BuildKit mounts.
+11. Use `RUN --mount=type=bind,from=generator,source=/path,target=/input,readonly ...` and write outputs outside `/input`.
+12. Use a Go builder stage running the compiler with a source bind mount at `/src` and output at `/out/app`; the final stage does `COPY --from=build /out/app /app`. Outputs outside the mount are committed to the stage, whereas the source is not.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-- [Docker Docs — Dockerfile reference, RUN --mount=type=bind](https://docs.docker.com/reference/dockerfile/#run---mounttypebind): cú pháp, `source`/`target`/`from` và `rw`.
-- [Docker Docs — Optimize cache usage in builds](https://docs.docker.com/build/cache/optimize/): cơ chế bind mount tạm, tác động tới layer/cache và so sánh với cache mount.
-- [Docker Docs — Build cache invalidation](https://docs.docker.com/build/cache/invalidation/): cách tính cache key cho `COPY` và `RUN` có bind mount.
-- [Docker Docs — Build context](https://docs.docker.com/build/concepts/context/): context gốc, named contexts và cách cung cấp dữ liệu cho builder.
-- [Docker Docs — Multi-stage builds](https://docs.docker.com/build/building/multi-stage/): tách stage biên dịch khỏi image runtime.
-- [Docker Docs — Build secrets](https://docs.docker.com/build/building/secrets/): dùng `type=secret` hoặc `type=ssh` thay cho bind mount chứa credential.
-- [Docker Docs — Bind mounts at runtime](https://docs.docker.com/engine/storage/bind-mounts/): phân biệt mount khi chạy container và quyền đọc/ghi đối với filesystem host.
-- [Docker Docs — docker buildx build](https://docs.docker.com/reference/cli/docker/buildx/build/): `--build-context`, `--progress`, `--output` và `--load`.
+- [Docker Docs — Dockerfile reference, RUN --mount=type=bind](https://docs.docker.com/reference/dockerfile/#run---mounttypebind): syntax, `source`/`target`/`from`, and `rw`.
+- [Docker Docs — Optimize cache usage in builds](https://docs.docker.com/build/cache/optimize/): temporary bind mounts, layer/cache effects, and comparison with cache mounts.
+- [Docker Docs — Build cache invalidation](https://docs.docker.com/build/cache/invalidation/): cache key computation for `COPY` and `RUN` with bind mounts.
+- [Docker Docs — Build context](https://docs.docker.com/build/concepts/context/): root context, named contexts, and supplying data to builders.
+- [Docker Docs — Multi-stage builds](https://docs.docker.com/build/building/multi-stage/): separating compile stages from runtime images.
+- [Docker Docs — Build secrets](https://docs.docker.com/build/building/secrets/): using `type=secret` or `type=ssh` instead of bind-mounting credentials.
+- [Docker Docs — Bind mounts at runtime](https://docs.docker.com/engine/storage/bind-mounts/): distinguishing runtime mounts and host filesystem read/write permissions.
+- [Docker Docs — docker buildx build](https://docs.docker.com/reference/cli/docker/buildx/build/): `--build-context`, `--progress`, `--output`, and `--load`.
 
-**Điểm cần ghi nhớ:** `RUN --mount=type=bind` là cách **mượn file nguồn đúng trong một bước build**, mặc định **chỉ đọc**. Mount không được giữ trong image hay bước tiếp theo; `rw` cũng chỉ ghi tạm. Muốn giữ artifact, ghi nó **ngoài đường dẫn mount**, rồi đưa qua các stage bằng `COPY --from` khi cần. Tách bạch bind mount lúc build với cache mount, secret mount và runtime bind mount là nền tảng để viết Dockerfile đúng, tối ưu BuildKit và vận hành đáng tin cậy.
+**Key takeaway:** `RUN --mount=type=bind` is a way to **borrow source files for exactly one build step**, **read-only** by default. The mount is not retained in the image or subsequent steps; even `rw` writes are temporary. To keep an artifact, write it **outside the mount path**, then transfer it across stages with `COPY --from` as needed. Separating build-time bind mounts from cache mounts, secret mounts, and runtime bind mounts is essential for writing correct Dockerfiles, optimizing BuildKit, and operating reliably.

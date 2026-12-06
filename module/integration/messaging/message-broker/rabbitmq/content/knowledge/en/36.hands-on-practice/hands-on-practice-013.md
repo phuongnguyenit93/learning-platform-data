@@ -1,47 +1,47 @@
-# Rà soát thiết kế theo độ an toàn dữ liệu, bảo mật và chi phí vận hành
+# Design Review for Data Safety, Security, and Operating Cost
 
-## 1. Mục tiêu của bài thực hành
+## 1. Objective of This Hands-On Practice
 
-Một hệ thống dùng RabbitMQ có thể chạy đúng trong bài demo nhưng vẫn gặp sự cố nghiêm trọng khi vận hành: thông điệp bị mất lúc service khởi động lại, một đơn hàng bị xử lý hai lần, dữ liệu nhạy cảm bị đọc bởi ứng dụng không liên quan, hoặc chi phí cluster tăng mạnh khi tồn đọng queue. Bài thực hành này đưa người học vào vai **người phản biện kiến trúc (design reviewer)** trước khi một hệ thống nhắn tin bất đồng bộ được đưa vào production.
+A RabbitMQ-based system can work cleanly in a demo and still suffer severe production incidents: messages lost during a service restart, an order processed twice, sensitive data consumed by an unrelated application, or cluster costs spiking when queues accumulate a backlog. This hands-on practice puts you in the role of an **architecture design reviewer** before an asynchronous messaging system enters production.
 
-Sau khi hoàn thành, bạn sẽ biết cách:
+After completing it, you will know how to:
 
-1. Vẽ lại luồng **publisher → exchange → binding → queue → consumer** và xác định ranh giới cam kết dữ liệu của RabbitMQ, ứng dụng Java/Spring AMQP và cơ sở dữ liệu.
-2. Phát hiện lỗ hổng về **publisher confirms, consumer acknowledgements, idempotency, retry, dead-letter queue, quorum queue** và khôi phục sự cố.
-3. Đánh giá cách quản lý tài khoản, vhost, phân quyền, TLS, bí mật và mặt phẳng quản trị RabbitMQ.
-4. Ước lượng tài nguyên broker từ thông lượng, kích thước payload, mức tồn đọng, số bản sao và mức dự phòng; liên hệ với chi phí compute, storage, network, giám sát và nhân sự vận hành.
-5. Lập **risk register**, xác định kiểm thử cần thực hiện, chấm kết quả nghiệm thu và ra quyết định **GO / GO WITH CONDITIONS / NO-GO** có bằng chứng.
+1. Trace the **publisher → exchange → binding → queue → consumer** flow and define the data-durability boundaries across RabbitMQ, Java/Spring AMQP apps, and databases.
+2. Spot gaps in **publisher confirms, consumer acknowledgements, idempotency, retries, dead-letter queues, quorum queues**, and incident recovery.
+3. Evaluate account management, vhosts, permissions, TLS, secrets, and the RabbitMQ management plane.
+4. Size broker resources from throughput, payload size, backlog depth, replica count, and headroom; connect sizing to compute, storage, network, monitoring, and staffing costs.
+5. Produce a **risk register**, define required tests, score acceptance criteria, and issue an evidence-backed **GO / GO WITH CONDITIONS / NO-GO** decision.
 
-> Đây là bài thực hành rà soát thiết kế của module **INTEGRATION_MESSAGING_MESSAGE_BROKER_RABBITMQ**, tập trung vào hệ thống tích hợp bất đồng bộ với RabbitMQ, routing, độ tin cậy, bảo mật và vận hành cụm. Các tên service, số liệu, chi phí và kết quả đánh giá bên dưới là **giả định phục vụ bài tập**; không coi chúng là thông số của hệ thống đang chạy thật.
+> This is a design-review practice for module **INTEGRATION_MESSAGING_MESSAGE_BROKER_RABBITMQ**, focusing on asynchronous integration with RabbitMQ, routing, reliability, security, and cluster operations. All service names, numbers, costs, and review findings below are **synthetic exercise assumptions**; do not treat them as live production parameters.
 
-## 2. Tình huống: luồng xử lý đơn hàng
+## 2. Scenario: Order Processing Flow
 
-Một cửa hàng trực tuyến có ba service:
+An online store has three services:
 
-- **Order Service** (Java/Spring Boot) lưu đơn hàng trong PostgreSQL, sau đó phát sự kiện `order.created.v1`.
-- **Billing Service** nhận sự kiện, khởi tạo hóa đơn và lưu trạng thái thanh toán. Nếu một event đến lặp lại, hệ thống **không được tạo thêm hóa đơn hoặc thu tiền lần hai**.
-- **Notification Service** nhận cùng event để gửi thông báo. Thông báo chậm vài phút có thể chấp nhận được, nhưng không được làm gián đoạn luồng lập hóa đơn.
+- **Order Service** (Java/Spring Boot) persists orders in PostgreSQL, then publishes an `order.created.v1` event.
+- **Billing Service** consumes the event, creates an invoice, and records payment state. If an event arrives repeatedly, the system **must not create a second invoice or charge twice**.
+- **Notification Service** receives the same event to send notifications. A few minutes of notification delay is acceptable, provided it never disrupts the billing flow.
 
-Nhu cầu do nhóm sản phẩm đưa ra:
+Requirements stated by the product team:
 
-| Tiêu chí | Yêu cầu cần thẩm định |
+| Criterion | Requirement to validate |
 | --- | --- |
-| Tải thường ngày | Trung bình **100 event/giây**, payload trung bình **2 KiB/event**. |
-| Mất dữ liệu | Không được đánh mất event đã được broker xác nhận trong sự cố mất một node đơn lẻ, nếu đa số bản sao queue còn an toàn. |
-| Xử lý lặp | Tác động nghiệp vụ của Billing phải **idempotent** theo `eventId`. |
-| Khả dụng | Khi một node RabbitMQ dừng, luồng quan trọng được phục hồi trong mục tiêu **2 phút**; cần kiểm thử để chứng minh. |
-| Consumer outage | Có thể gặp sự cố Billing ngừng tiêu thụ tới **24 giờ**; hệ thống phải dự trù backlog và kế hoạch thoát tồn đọng. |
-| Khả năng phục hồi | Khi Billing phục hồi, mục tiêu xử lý hết backlog 24 giờ trong **1 giờ**, đồng thời theo kịp luồng mới. |
-| Bảo mật | Mọi kết nối production dùng TLS, phân quyền theo service/vhost, không để tài khoản quản trị trong cấu hình ứng dụng. |
-| Kiểm soát chi phí | Phải giải thích được chi phí của từng bản sao, mức backlog, đường truyền liên vùng và dự phòng dung lượng. |
+| Normal traffic | Average **100 events/second**, average payload **2 KiB/event**. |
+| Data loss | Must not lose broker-confirmed events on a single-node failure, assuming a majority of queue replicas remain safe. |
+| Duplicate processing | Billing's business side effects must be **idempotent** by `eventId`. |
+| Availability | When one RabbitMQ node stops, the critical path recovers within a **2-minute** target; must be proven by testing. |
+| Consumer outage | Billing may experience up to a **24-hour** consumption outage; the system must provision backlog storage and a drain plan. |
+| Recovery throughput | Once Billing recovers, drain the 24-hour backlog within **1 hour** while keeping pace with incoming traffic. |
+| Security | All production connections use TLS, permissions scoped per service/vhost, and no admin credentials inside app configs. |
+| Cost control | Must account for the cost of replicas, backlog sizing, cross-zone transfer, and capacity headroom. |
 
-### Thiết kế ban đầu cần phản biện
+### Initial Design Under Review
 
-Nhóm phát triển đang đề xuất: một broker RabbitMQ; Order Service ghi DB rồi `basicPublish` trực tiếp; exchange `ex.orders.events` kiểu `topic`; hai queue không khai báo durable; consumer chạy `autoAck=true`; nếu xử lý lỗi thì gửi lại vào queue ngay và thử vô hạn; mọi service dùng chung tài khoản quản trị `admin`; AMQP sử dụng cổng `5672` không TLS. Chưa có giới hạn backlog, DLQ, giám sát xác nhận publish hoặc dự báo chi phí.
+The development team proposes: a single RabbitMQ broker; Order Service writes to the DB then calls `basicPublish` directly; a `topic` exchange `ex.orders.events`; two non-durable queues; consumers using `autoAck=true`; on processing error, immediately requeue infinitely; every service shares an `admin` account; AMQP uses port `5672` without TLS. There are no backlog limits, no DLQ, no publish-confirm monitoring, and no cost forecast.
 
-Thiết kế này giúp tạo được luồng sự kiện, nhưng **chưa đáp ứng các yêu cầu ở bảng trên**. Nhiệm vụ của bạn là đề xuất thay đổi có lý do, kiểm chứng bằng bằng chứng và nêu tác động vận hành của các thay đổi đó.
+This design gets events flowing, yet **fails the requirements above**. Your task is to propose justified changes, verify them with evidence, and state the operational impact of those changes.
 
-## 3. Sơ đồ kiến trúc được đề xuất để đánh giá
+## 3. Proposed Architecture for Evaluation
 
 ```mermaid
 flowchart LR
@@ -52,293 +52,293 @@ flowchart LR
     end
     PUB -->|"order.created.v1"| EX["topic exchange: ex.orders.events"]
     EX -->|"binding"| QB["q.billing.orders · quorum (3 members)"]
-    EX -->|"binding"| QN["q.notify.orders · queue theo SLO"]
+    EX -->|"binding"| QN["q.notify.orders · queue per SLO"]
     QB --> BC["Billing consumer · manual ack"]
     BC --> ID[("Idempotency + Billing DB")]
-    BC -->|"lỗi tạm thời, retry có giới hạn"| R["Retry delay / backoff"]
+    BC -->|"transient error, bounded retry"| R["Retry delay / backoff"]
     R --> QB
-    BC -->|"hết lượt thử hoặc lỗi không khắc phục được"| DLQ["q.billing.dlq"]
+    BC -->|"retries exhausted or permanent error"| DLQ["q.billing.dlq"]
     QN --> NC["Notification consumer"]
 ```
 
-Sơ đồ trên mô tả **mục đích thiết kế**, không ngầm khẳng định mọi mũi tên đều được RabbitMQ cấu hình tự động. Cần kiểm tra queue, exchange, binding, DLX, retry policy và consumer code thực tế trước khi duyệt.
+The diagram shows **design intent**; it does not imply RabbitMQ configures every arrow automatically. Inspect actual queues, exchanges, bindings, DLX rules, retry policies, and consumer code before approving.
 
-**Luồng đáng tin cậy cho Order → Billing:**
+**Reliable Order → Billing flow:**
 
-1. Order Service lưu bản ghi đơn hàng và bản ghi **outbox** trong **cùng giao dịch database**. Nếu transaction rollback, không phát một event không có đơn hàng tương ứng.
-2. Outbox publisher đọc bản ghi chưa gửi, publish với `messageId/eventId` ổn định, `deliveryMode=2` và `mandatory=true`, đồng thời đợi **publisher confirm** và xử lý `basic.return` nếu không route được. Chỉ sau xác nhận thành công mới đánh dấu outbox là đã gửi.
-3. Exchange `topic` định tuyến `order.created.v1` tới queue của Billing và Notification bằng các binding phù hợp; tên/routing key được quản lý bằng cấu hình có phiên bản.
-4. Billing consumer nhận event với **manual ack**. Nó kiểm tra `eventId` trong bảng idempotency có ràng buộc **unique** rồi commit việc tạo hóa đơn và dấu vết xử lý trong **cùng transaction DB**. Chỉ sau commit thành công mới `basicAck`.
-5. Nếu consumer dừng sau DB commit nhưng trước `basicAck`, broker có thể **redeliver**. Kiểm tra idempotency giúp không lặp tác động nghiệp vụ, sau đó vẫn ack thông điệp.
-6. Khi xử lý lỗi tạm thời, consumer đưa event vào cơ chế retry có backoff và giới hạn số lần; trường hợp lỗi cố định hoặc quá số lần sẽ đi DLQ để phân loại, xử lý và replay có kiểm soát.
+1. Order Service persists the order record and an **outbox** record in the **same database transaction**. If the transaction rolls back, no event is emitted for a non-existent order.
+2. The outbox publisher polls unsent records, publishes with a stable `messageId/eventId`, `deliveryMode=2`, and `mandatory=true`, waits for **publisher confirms**, and handles `basic.return` if unroutable. Only after positive confirmation does it mark the outbox record sent.
+3. The `topic` exchange routes `order.created.v1` to the Billing and Notification queues via appropriate bindings; names/routing keys are managed under versioned config.
+4. The Billing consumer receives events with **manual ack**. It checks `eventId` in an idempotency table backed by a **unique** constraint and commits invoice creation plus the processed marker in the **same DB transaction**. Only after the commit succeeds does it issue `basicAck`.
+5. If the consumer stops after DB commit and before `basicAck`, the broker can **redeliver**. The idempotency check prevents repeating business side effects while still ACKing the message.
+6. On transient errors, the consumer routes the event into a backoff-and-bounded-retry flow; permanent errors or exhausted retries go to a DLQ for triage, repair, and controlled replay.
 
-**Ranh giới cần ghi nhớ:** publisher confirm xác nhận broker đã chấp nhận thông điệp theo cơ chế của queue; nó **không** chứng minh consumer đã xử lý xong. Consumer ack xác nhận với broker rằng delivery được xử lý; nó **không** thay thế transaction/idempotency của nghiệp vụ. Thiết kế này hướng tới **at-least-once delivery + idempotent processing**, không hứa exactly-once xuyên suốt nhiều hệ thống.
+**Boundary to remember:** a publisher confirm verifies the broker accepted the message under the queue's durability semantics; it does **not** prove the consumer processed it. Consumer ack tells the broker a delivery was handled; it does **not** replace business transactions/idempotency. This design provides **at-least-once delivery + idempotent processing**, never promising cross-system exactly-once delivery.
 
-## 4. Phần A — Rà soát an toàn dữ liệu
+## 4. Part A — Data Safety Review
 
-### A1. Tìm điểm mất dữ liệu theo từng chặng
+### A1. Locating Data-Loss Points Along Each Hop
 
-Điền cột *Bằng chứng cần lấy* sau khi khảo sát hệ thống thật. Dùng bảng sau làm checklist khi review mã Java/Spring AMQP và cấu hình RabbitMQ:
+Fill in *Evidence required* after inspecting the actual system. Use this table as a checklist when reviewing Java/Spring AMQP code and RabbitMQ configuration:
 
-| Chặng / tình huống | Rủi ro nếu thiếu kiểm soát | Kiểm soát đề xuất | Bằng chứng cần lấy |
+| Hop / scenario | Risk without controls | Proposed control | Evidence required |
 | --- | --- | --- | --- |
-| DB commit thành công, app chết trước publish | Đơn hàng tồn tại nhưng event không được gửi | Transactional outbox, job quét và retry | Transaction DB chứa cả order + outbox; test crash |
-| Publisher gửi nhưng không nhận confirm | Không biết event có được broker lưu hay chưa | Publisher confirms + lưu trạng thái chưa biết + retry cùng `eventId` | Log confirm/return/timeout; bản ghi outbox |
-| Exchange không route đến queue | `basicPublish` có thể thành công trên đường truyền nhưng không đến consumer | `mandatory=true`, `basic.return`, kiểm tra binding/topology | Test sai routing key; quan sát `basic.return` |
-| Node đang giữ leader dừng | Gián đoạn bầu lại leader, client mất connection | Quorum queue 3 member trên 3 node, đa số còn sống; kết nối lại qua node sống | `quorum_status`, outage duration, confirm sau failover |
-| Mất 2/3 quorum member | Không còn đa số để commit các thay đổi mới | Alert theo quorum health; khôi phục node cũ; runbook | Publisher không được confirm thành công trong tình huống mất quorum |
-| Consumer chết trước ack | Thông điệp sẽ được redeliver | `autoAck=false`; chỉ ack sau business transaction | Test dừng consumer và quan sát redelivery |
-| Consumer chết sau commit, trước ack | Tác động nghiệp vụ có thể lặp lại | `eventId` + unique constraint + idempotent logic | Hai lần delivery nhưng chỉ một hóa đơn |
-| Lỗi tạm thời bị requeue ngay vô hạn | Retry storm, CPU/network tăng, queue bị nghẽn | Retry có delay/backoff và giới hạn; DLQ | Đo retry count, DLQ count, tải broker |
-| DLQ không xử lý | Message tích tụ hoặc bị xóa sai | Owner, retention, cảnh báo, quy trình redrive | Runbook và diễn tập replay từng lô |
-| Người dùng xóa nhầm queue | Replication cũng sao chép trạng thái xóa | IaC/definitions, RBAC, thay đổi có kiểm soát, phương án replay/DR | Diễn tập khôi phục topology và nguồn sự kiện |
+| DB commit succeeds, app crashes before publish | Order exists yet event never leaves | Transactional outbox, polling & retry job | DB tx includes order + outbox; crash test |
+| Publisher sends yet gets no confirm | Unknown whether broker persisted event | Publisher confirms + track unknown state + retry same `eventId` | Confirm/return/timeout logs; outbox row |
+| Exchange fails to route to queue | `basicPublish` succeeds over wire yet never reaches consumer | `mandatory=true`, `basic.return`, topology/binding checks | Bad routing-key test; observe `basic.return` |
+| Leader node stops | Leader election pause, clients lose connection | 3-member quorum queue on 3 nodes, majority alive; reconnect to surviving node | `quorum_status`, outage duration, confirm after failover |
+| 2/3 quorum members lost | No majority to commit new writes | Quorum health alerts; recover old nodes; runbook | Confirm cannot succeed while quorum lost |
+| Consumer crashes before ack | Message will be redelivered | `autoAck=false`; ack only after business tx | Kill consumer and observe redelivery |
+| Consumer crashes after commit, before ack | Business side effect could repeat | `eventId` + unique constraint + idempotent logic | Two deliveries produce only one invoice |
+| Transient failure requeued immediately forever | Retry storm, CPU/network spike, blocked queue | Delayed backoff retries with limit; DLQ | Retry count, DLQ count, broker load |
+| Unmanaged DLQ | Messages pile up or get deleted improperly | Owner, retention, alerts, redrive process | Runbook and batch replay drill |
+| User accidentally deletes queue | Replication replicates the deletion too | IaC/definitions, RBAC, change control, replay/DR plan | Topology + event source recovery drill |
 
-**Bài tập A1:** Chọn tối thiểu **sáu** dòng ở bảng trên. Với mỗi dòng, ghi `PASS`, `FAIL` hoặc `NOT VERIFIED` cho thiết kế ban đầu. Mỗi `FAIL` phải có một thay đổi kiến trúc và một phép thử để chứng minh thay đổi hoạt động. Không được xem `NOT VERIFIED` là `PASS`.
+**Exercise A1:** Pick at least **six** rows from the table above. For each row, mark `PASS`, `FAIL`, or `NOT VERIFIED` against the initial design. Every `FAIL` must include one architecture change and one test proving the fix works. Never treat `NOT VERIFIED` as `PASS`.
 
-### A2. Chọn queue, độ bền và topology phù hợp
+### A2. Choosing Suitable Queue Types, Durability, and Topology
 
-| Thành phần | Đề xuất trong tình huống này | Lý do / lưu ý |
+| Component | Recommendation in this scenario | Rationale / notes |
 | --- | --- | --- |
-| `ex.orders.events` | Topic exchange **durable** | Tách producer khỏi queue đích; route theo routing key có version. |
-| `q.billing.orders` | **Quorum queue**, 3 member đặt trên 3 RabbitMQ node có failure domain độc lập | Cần đa số `2/3`; phù hợp dữ liệu nghiệp vụ quan trọng. Quorum queue phải được lập đúng membership và theo dõi leader. |
-| `q.notify.orders` | Đánh giá theo SLO và khả năng phát lại thông báo | Nếu mất thông báo là không chấp nhận được, cần mức an toàn tương ứng; không mặc định mọi queue đều cần 3 bản sao. |
-| `q.billing.retry` | Hàng đợi/luồng trì hoãn có TTL hoặc scheduler, với retry có giới hạn | Tránh vòng lặp `requeue` liên tục; xác nhận rõ lúc nào event từ retry trở về queue chính. |
-| `q.billing.dlq` | Queue bền vững, có chủ sở hữu và cảnh báo | DLQ cũng có thể mất dữ liệu; chọn loại queue và chiến lược dead-letter phù hợp yêu cầu. |
-| Producers | Persistent message, publisher confirms, `mandatory`, timeout và idempotent retry | Kiểm tra cả phản hồi `basic.return` và publisher confirm. |
-| Consumers | Manual ack, prefetch hữu hạn, transaction nghiệp vụ, idempotency | Tránh ack sớm, bảo vệ DB khi backlog lớn, chặn duplicate business effect. |
+| `ex.orders.events` | **Durable** topic exchange | Decouples producers from target queues; routes by versioned routing key. |
+| `q.billing.orders` | **Quorum queue**, 3 members across 3 RabbitMQ nodes in independent failure domains | Needs `2/3` majority; suited for critical business state. Membership and leader must be verified. |
+| `q.notify.orders` | Size per SLO and notification replayability | If dropping notifications is unacceptable, provide matching durability; do not blindly replicate every queue 3x. |
+| `q.billing.retry` | Delayed retry queue/pipeline via TTL or scheduler with bounded retries | Prevents tight `requeue` loops; track clearly when retries re-enter the main queue. |
+| `q.billing.dlq` | Durable queue with clear ownership and alerting | DLQs can also lose data; choose queue type and dead-letter strategy matching requirements. |
+| Producers | Persistent messages, publisher confirms, `mandatory`, timeouts, idempotent retries | Monitor both `basic.return` and publisher confirms. |
+| Consumers | Manual ack, bounded prefetch, business transaction, idempotency | Avoid premature ack, protect DB under heavy backlog, block duplicate business effects. |
 
-Với **quorum queue 3 thành viên**, `2/3` cho phép tiếp tục commit; `1/3` không đủ majority. Cần phân biệt **quorum queue replication** với **backup**: bản sao giúp chịu được lỗi node, nhưng không tự khôi phục logic sai, event đã bị xóa, mất toàn bộ failure domain hoặc xóa queue có quyền. Cần có phương án phát lại từ outbox/event store và khôi phục definitions, credentials, policies theo quy trình riêng.
+With a **3-member quorum queue**, `2/3` allows writes to commit; `1/3` lacks majority. Distinguish **quorum queue replication** from **backups**: replicas tolerate node loss, yet do not undo buggy logic, deleted events, total failure-domain loss, or authorized queue deletion. Maintain replay capability from an outbox/event store plus separate recovery procedures for definitions, credentials, and policies.
 
-Không tăng số replica theo cảm tính. Với `N` thành viên, ngưỡng đa số là `floor(N/2) + 1`. Cluster 3 member có thể chịu hỏng 1; 5 member chịu hỏng 2, nhưng phải trả thêm disk, network, I/O, chi phí đồng thuận và thao tác vận hành. Việc một cluster có 3 RabbitMQ node **không tự động đảm bảo mọi quorum queue có đủ 3 member**; phải kiểm tra từng queue.
+Never bump replica counts arbitrarily. With `N` members, majority is `floor(N/2) + 1`. A 3-member group tolerates 1 failure; 5 members tolerate 2, at higher disk, network, I/O, consensus, and operational cost. Having 3 nodes in a RabbitMQ cluster **does not automatically ensure every quorum queue has 3 members**; check every queue individually.
 
-### A3. Thiết kế retry/dead-letter tránh mất hoặc nhân bản dữ liệu
+### A3. Designing Retry/Dead-Letter Flows Without Losing or Duplicating Data
 
-**Phân loại lỗi trước khi retry:**
+**Classify errors before retrying:**
 
-| Loại lỗi | Ví dụ | Xử lý phù hợp |
+| Error type | Examples | Appropriate handling |
 | --- | --- | --- |
-| Tạm thời | DB timeout, dịch vụ phụ thuộc trả `503`, network ngắt ngắn | Backoff tăng dần có jitter, giới hạn số lần và tổng thời gian thử. |
-| Không thể tự phục hồi | JSON sai schema, business rule bị vi phạm, ID không hợp lệ | Chuyển sang DLQ để điều tra; đừng lặp vô hạn. |
-| Không rõ kết quả | Producer mất kết nối trong lúc chờ confirm; consumer chết giữa commit và ack | Dùng `eventId`, trạng thái bền vững, xử lý idempotent; điều tra trước khi replay. |
+| Transient | DB timeout, downstream dependency returning `503`, brief network blip | Exponential backoff with jitter, capped retry count and total duration. |
+| Non-recoverable | Invalid JSON schema, violated business rule, invalid ID | Route to DLQ for investigation; do not loop endlessly. |
+| Uncertain outcome | Producer disconnected waiting for confirm; consumer died between commit and ack | Stable `eventId`, durable state, idempotent handling; reconcile before replay. |
 
-Một phương án minh họa: thử lại sau **10 giây, 1 phút, 5 phút**; sau ba lần lỗi đưa vào DLQ. Đây chỉ là chính sách bài tập: hãy điều chỉnh theo thời gian hết hạn nghiệp vụ, tỷ lệ phục hồi và dung lượng dự phòng thực tế. Cần xác định event **đang nằm ở đâu trong mỗi giai đoạn**, ai ack bản gốc và khi nào. Nếu ứng dụng tự publish bản retry, phải kiểm soát confirm của bản mới **trước khi ack bản cũ**; khoảng đứt giữa hai thao tác vẫn cần khả năng xử lý trùng.
+An illustrative schedule: retry after **10 seconds, 1 minute, 5 minutes**, then move to the DLQ after three failures. That policy is solely for this exercise; tune it to business expiration windows, recovery rates, and available headroom. Track explicitly **where an event lives at every stage**, who ACKs the original delivery, and when. If the application republishes a retry copy itself, wait for confirm on the new copy **before ACKing the old one**; the crash window between those two steps still requires duplicate tolerance.
 
-Đối với dead-lettering từ quorum queue, reviewer phải kiểm tra **chiến lược an toàn khi dead-letter** theo phiên bản RabbitMQ. Cơ chế mặc định và cơ chế **at-least-once dead-lettering** không có cùng bảo đảm; muốn tránh làm mất event khi chuyển sang DLQ, cần cấu hình đúng các điều kiện hỗ trợ và kiểm thử ngay cả khi queue đích tạm ngừng. Không mặc định rằng việc khai báo `x-dead-letter-exchange` là đủ để có end-to-end at-least-once khi chuyển DLQ.
+For dead-lettering from quorum queues, reviewers must verify the **safe dead-letter strategy** for their RabbitMQ release. The default mechanism and **at-least-once dead-lettering** do not offer identical guarantees; preventing drops during DLQ transitions requires enabling the proper features and testing behavior even when the target queue is temporarily unavailable. Never assume declaring `x-dead-letter-exchange` alone provides end-to-end at-least-once DLQ transfer.
 
-### A4. Thực nghiệm bắt buộc trước nghiệm thu
+### A4. Mandatory Acceptance Experiments
 
-| Mã | Tác động cần tạo trong môi trường test | Bằng chứng để PASS |
+| ID | Fault/condition injected in test environment | Evidence for PASS |
 | --- | --- | --- |
-| D-01 | Dừng publisher ngay sau DB commit, trước publish | Khi publisher phục hồi, outbox được gửi và Billing nhận event. |
-| D-02 | Chặn/gián đoạn kết nối khi đang chờ confirm | Không đánh dấu `SENT` khi chưa có confirm; retry cùng ID và không tạo tác động lặp. |
-| D-03 | Publish routing key không có binding | Quan sát `basic.return` hoặc cơ chế xử lý unroutable rõ ràng. |
-| D-04 | Dừng leader của quorum queue 3 member | Queue bầu leader mới khi 2/3 còn sống; publisher phục hồi xác nhận sau failover. |
-| D-05 | Dừng thêm node để chỉ còn 1/3 | Không có publisher confirm thành công cho thay đổi mới; phục hồi node cũ để quay về 2/3. |
-| D-06 | Kill Billing consumer sau transaction DB nhưng trước ack | Event redeliver; DB có duy nhất một business effect cho `eventId`. |
-| D-07 | Gửi một event lỗi schema hoặc lỗi tạm thời lặp lại | Retry hữu hạn, cuối cùng vào DLQ; có cảnh báo và cách redrive kiểm soát được. |
-| D-08 | Dừng Billing 24 giờ bằng dữ liệu test có kích thước/tốc độ đại diện | Không chạm disk alarm ngoài dự kiến; đo tốc độ thoát backlog sau phục hồi. |
+| D-01 | Kill publisher right after DB commit, before publish | When publisher recovers, outbox dispatches and Billing receives event. |
+| D-02 | Block/drop connection while awaiting confirm | Outbox does not mark `SENT` without confirm; retry preserves ID with zero duplicate effect. |
+| D-03 | Publish routing key with no binding | Observe `basic.return` or explicit unroutable handling. |
+| D-04 | Stop leader of 3-member quorum queue | Queue elects new leader with 2/3 alive; publisher confirms recover after failover. |
+| D-05 | Stop one more node leaving 1/3 | No new writes receive confirm ACK; old node recovery restores 2/3. |
+| D-06 | Kill Billing consumer after DB transaction, before ack | Event redelivers; DB holds exactly one business effect for `eventId`. |
+| D-07 | Send schema-invalid or repeatedly failing event | Bounded retries exhaust and event moves to DLQ; alerts fire and controlled redrive works. |
+| D-08 | Pause Billing for 24 hours with representative rate/size test data | Does not hit unexpected disk alarms; measure backlog drain rate on recovery. |
 
-> **Yêu cầu an toàn của lab:** dùng môi trường test cô lập, dữ liệu giả và không làm gián đoạn một broker chia sẻ với production. Ghi thời gian bắt đầu/kết thúc, phiên bản RabbitMQ, tên queue, `eventId`, kết quả confirm/ack và số bản ghi nghiệp vụ sau mỗi phép thử.
+> **Lab safety rule:** use an isolated test environment with synthetic data, never disrupting a production-shared broker. Log start/end timestamps, RabbitMQ version, queue names, `eventId`, confirm/ack results, and business row counts after every test.
 
-## 5. Phần B — Rà soát bảo mật
+## 5. Part B — Security Review
 
-### B1. Mô hình đe dọa đơn giản
+### B1. Lightweight Threat Model
 
-Đặt giả định rằng một service bị lộ mật khẩu hoặc có một ứng dụng khác cùng kết nối vào broker. Hãy trả lời: **kẻ tấn công có thể publish vào exchange nào, consume queue nào, xóa queue nào, đọc được dữ liệu gì và quản trị được gì?**
+Assume a service leaks its password or another application shares access to the broker. Answer: **which exchanges can an attacker publish to, which queues can they consume, which queues can they delete, what data can they read, and what can they administer?**
 
-| Tài sản cần bảo vệ | Đe dọa | Kiểm soát kiến trúc | Bằng chứng kiểm tra |
+| Asset to protect | Threat | Architectural control | Verification evidence |
 | --- | --- | --- | --- |
-| Event đơn hàng | Bị nghe lén hoặc sửa trên đường truyền | AMQPS/TLS giữa client và broker, xác minh chứng chỉ/hostname | Kết nối TLS hợp lệ thành công; plaintext bị chặn theo policy môi trường. |
-| Dữ liệu Billing | Service khác consume queue Billing | Vhost tách biệt, user riêng và quyền `read` tối thiểu | Test truy cập queue bằng user Notification bị từ chối. |
-| Exchange/events | Tài khoản lạ publish sự kiện giả | Quyền `write` theo exchange, kiểm tra nguồn gửi và business validation | Test user chỉ có quyền đọc không publish được. |
-| Topology | Xóa/đổi queue, exchange, binding | Hạn chế quyền `configure`; triển khai bằng tài khoản/IaC riêng | Tài khoản ứng dụng không xóa hoặc tạo lại topology. |
-| Management UI/API | Chiếm quyền điều khiển broker | Mạng quản trị riêng, SSO/VPN/ACL thích hợp, RBAC, audit | Quét các cổng public; test account không có quyền quản trị. |
-| Thông tin xác thực | Lộ qua source, log, container image | Secret manager, rotation, không ghi log password; tài khoản riêng | Kiểm tra repo/config và diễn tập thay vòng khóa. |
-| Broker cluster | Đọc/sửa lưu lượng internode, lộ Erlang cookie | Bảo vệ mạng cluster, cookie và TLS nội bộ nếu yêu cầu | Kiểm tra port internode, secret scope, chính sách firewall. |
-| Sự kiện trong DLQ | Lưu payload nhạy cảm lâu hơn dự kiến | Data minimization, retention và ACL của DLQ | Kiểm tra payload, lịch xóa hợp lệ, audit quyền truy cập. |
+| Order events | Eavesdropping or tampering in transit | AMQPS/TLS between client and broker, certificate/hostname check | Valid TLS succeeds; plaintext blocked by env policy. |
+| Billing data | Another service consumes Billing queue | Dedicated vhost, per-service user, minimal `read` permission | Notification user denied access to Billing queue. |
+| Exchanges/events | Unauthorized account publishes fake events | Exchange-scoped `write` permission, source validation, business checks | Read-only test user fails to publish. |
+| Topology | Deleting/modifying queues, exchanges, bindings | Restrict `configure`; deploy via dedicated account/IaC | Runtime app account cannot delete or recreate topology. |
+| Management UI/API | Broker takeover | Isolated admin network, SSO/VPN/ACLs, RBAC, audit logs | Port scan shows no public exposure; app user denied admin APIs. |
+| Credentials | Leaked via source, logs, container images | Secret manager, rotation, never log passwords; per-service accounts | Repo/config scan + key rotation drill. |
+| Broker cluster | Reading/tampering internode traffic, leaked Erlang cookie | Cluster network isolation, protected cookie, internode TLS if required | Check internode ports, secret scope, firewall policy. |
+| Events in DLQ | Sensitive payloads stored longer than expected | Data minimization, retention, DLQ ACLs | Inspect payloads, valid purge/expiry schedule, access audit. |
 
-RabbitMQ phân quyền bằng **user, vhost và quyền `configure` / `write` / `read` với biểu thức chính quy**. Vhost giúp cô lập tên và quyền nhưng **không** thay thế cô lập tài nguyên vật lý hoặc quota toàn cluster. Không dùng chung một tài khoản quản trị cho producer và consumers. Một ví dụ phân quyền tối thiểu:
+RabbitMQ enforces authorization using **users, vhosts, and regex-based `configure` / `write` / `read` permissions**. Vhosts isolate naming and permissions, though they do **not** isolate physical compute/disk or cluster-wide quotas. Never share a single admin credential across producers and consumers. Example least-privilege matrix:
 
-| Tài khoản giả định | Phạm vi | `configure` | `write` | `read` |
+| Hypothetical account | Scope | `configure` | `write` | `read` |
 | --- | --- | --- | --- | --- |
-| `orders-publisher` | Vhost `orders` | Không | Exchange `ex.orders.events` | Không |
-| `billing-consumer` | Vhost `orders` | Không | Exchange retry/DLX được cho phép **nếu consumer trực tiếp republish** | Queue `q.billing.orders` |
-| `notification-consumer` | Vhost `orders` | Không | Không | Queue `q.notify.orders` |
-| `topology-deployer` | Vhost `orders` | Chỉ tên topology thuộc ứng dụng | Theo nhu cầu khai báo/binding | Theo nhu cầu khai báo/binding |
-| `broker-operator` | Management | Theo nhiệm vụ quản trị | Theo nhiệm vụ quản trị | Theo nhiệm vụ quản trị |
+| `orders-publisher` | Vhost `orders` | None | Exchange `ex.orders.events` | None |
+| `billing-consumer` | Vhost `orders` | None | Permitted retry/DLX exchange **only if consumer republishes directly** | Queue `q.billing.orders` |
+| `notification-consumer` | Vhost `orders` | None | None | Queue `q.notify.orders` |
+| `topology-deployer` | Vhost `orders` | App-owned topology names only | As required for declare/bind | As required for declare/bind |
+| `broker-operator` | Management | Per operator duties | Per operator duties | Per operator duties |
 
-Tên quyền trong bảng là **quyền nghiệp vụ mong muốn**, không phải đoạn lệnh cấu hình trực tiếp. Khi triển khai phải chuyển thành regex đúng với các exchange/queue hiện có và kiểm thử bằng tài khoản thực. Quá trình khai báo queue cũng cần quyền cấu hình thích hợp; nếu giao topology cho `topology-deployer`, ứng dụng không nên tự tạo/sửa lại queue lúc runtime.
+Entries in this table represent **intended logical permissions**, not verbatim CLI strings. When implementing, translate them into exact regexes matching your exchanges/queues and verify with real test accounts. Queue declaration itself also needs `configure`; if `topology-deployer` owns topology, runtime apps should not auto-create/alter queues.
 
-### B2. Checklist cấu hình và quản lý bí mật
+### B2. Configuration and Secret Management Checklist
 
-**TLS và mạng:** production sử dụng TLS cho AMQP (thông thường cổng `5671`), xác minh CA và hostname máy chủ, chính sách phiên bản TLS/cipher được cập nhật; cân nhắc mTLS nếu mô hình tin cậy yêu cầu. TLS cho AMQP **không tự động mã hóa** management API, các kết nối giữa cluster nodes hoặc lưu trữ trên đĩa. Rà soát từng luồng riêng: kết nối từ service, giao diện quản trị, Erlang distribution/internode, monitoring và backup. Giới hạn cổng AMQP/management vào đúng mạng có quyền; không để management UI công khai Internet.
+**TLS and network:** production uses TLS for AMQP (commonly port `5671`), verifies CA and server hostname, keeps TLS versions/ciphers updated, and considers mTLS where trust boundaries require it. TLS on AMQP **does not automatically encrypt** the management API, internode cluster links, or data at rest. Review each path separately: service clients, management interface, Erlang distribution/internode links, monitoring, and backups. Restrict AMQP/management ports to authorized networks; never expose the management UI to the public Internet.
 
-**Identity:** cấp user riêng cho từng nhóm consumer và publisher, tách tài khoản triển khai topology khỏi runtime, không dùng `guest`/mật khẩu mặc định trên môi trường thật, xoay vòng secret, vô hiệu hóa tài khoản không dùng và kiểm tra danh sách role quản trị.
+**Identity:** provision separate users per publisher/consumer group, separate topology deployment accounts from runtime accounts, eliminate `guest`/default passwords in real environments, rotate secrets, disable unused accounts, and audit admin roles.
 
-**Data handling:** payload chỉ chứa dữ liệu tối thiểu (ví dụ `orderId` và `eventId` thay vì thông tin thẻ thanh toán); không log toàn bộ payload hoặc credentials, đặt giới hạn kích thước message, chính sách retention/erasure cho queue/DLQ và mã hóa đĩa theo mức nhạy cảm của dữ liệu.
+**Data handling:** payloads carry minimal fields (e.g., `orderId` and `eventId` rather than payment card numbers); never log full payloads or credentials; enforce message size limits, queue/DLQ retention/erasure policies, and disk encryption per data sensitivity.
 
-**Patch & audit:** lưu phiên bản RabbitMQ/Erlang, plugin, Java client, Spring AMQP; có lịch nâng cấp vá lỗi, theo dõi CVE, thử tương thích trong staging; kiểm soát việc thay đổi definitions/policies và nhật ký các thao tác quản trị.
+**Patching & auditing:** inventory RabbitMQ/Erlang, plugin, Java client, and Spring AMQP versions; maintain a patch schedule, track CVEs, test compatibility in staging; control changes to definitions/policies and retain administrative audit logs.
 
-### B3. Ba phép thử phân quyền
+### B3. Three Authorization Tests
 
-1. Đăng nhập bằng `notification-consumer` và thử **consume** `q.billing.orders`: kết quả mong đợi là bị RabbitMQ từ chối do thiếu quyền `read`.
-2. Đăng nhập bằng `orders-publisher` và thử **declare/delete** exchange hoặc queue: kết quả mong đợi là bị từ chối do thiếu `configure`.
-3. Đăng nhập bằng `billing-consumer` và thử **publish** vào `ex.orders.events`: kết quả mong đợi là bị từ chối nếu quyền `write` chỉ dành cho exchange retry được cho phép.
+1. Log in as `notification-consumer` and try to **consume** `q.billing.orders`: expected result is rejection by RabbitMQ due to missing `read` permission.
+2. Log in as `orders-publisher` and try to **declare/delete** an exchange or queue: expected result is rejection due to missing `configure`.
+3. Log in as `billing-consumer` and try to **publish** to `ex.orders.events`: expected result is rejection if `write` is scoped solely to the allowed retry exchange.
 
-Ghi cả **thao tác được chấp nhận hợp lệ** để tránh cấu hình chặn nhầm luồng nghiệp vụ. Dùng tài khoản test giả lập đúng chính sách nhưng không đưa mật khẩu vào log nộp bài. Với Java, lỗi quyền thường thể hiện qua AMQP channel exception; kết quả cần được nhận diện rõ thay vì âm thầm retry vô hạn.
+Also record **legitimate allowed actions** to confirm overly strict rules do not break business traffic. Use test accounts mirroring policy without pasting passwords into reports. In Java, permission errors typically surface as AMQP channel exceptions; recognize them explicitly instead of silently retrying forever.
 
-## 6. Phần C — Ước lượng tải, backlog và chi phí vận hành
+## 6. Part C — Load, Backlog, and Operating Cost Estimation
 
-### C1. Mô hình công suất cơ bản
+### C1. Basic Capacity Model
 
-Đặt:
+Let:
 
-- `R`: số message publish mỗi giây.
-- `S`: số byte **payload trung bình** mỗi message; metadata, log và overhead khác phải được đo thêm hoặc dự phòng qua `H`.
-- `T`: thời gian backlog tích tụ, tính theo giây.
-- `N`: số member của quorum queue.
-- `H`: hệ số dự phòng (headroom) cho indexing, log, disk compaction, burst, retry và sai số ước lượng.
+- `R`: messages published per second.
+- `S`: **average payload bytes** per message; metadata, logs, and overhead must be measured separately or covered via `H`.
+- `T`: backlog accumulation duration in seconds.
+- `N`: number of quorum queue members.
+- `H`: headroom multiplier for indexing, Raft logs, disk compaction, bursts, retries, and estimation error.
 
-Tính mức tải thô của **một queue** (chưa tính các queue khác):
+Rough sizing for **one queue** (excluding other queues):
 
 ```text
-messages_backlog    = R × T                       (message)
-logical_backlog     = R × S × T                   (byte)
-replicated_backlog  ≈ logical_backlog × N        (byte trên toàn bộ N member)
-capacity_target    ≈ replicated_backlog × H     (byte trên toàn bộ N member)
+messages_backlog    = R × T                       (messages)
+logical_backlog     = R × S × T                   (bytes)
+replicated_backlog  ≈ logical_backlog × N        (bytes across all N members)
+capacity_target    ≈ replicated_backlog × H     (bytes across all N members)
 drain_rate_needed  = messages_backlog / recovery_time + R
 ```
 
-Trong đó `replicated_backlog` chỉ là **ước tính bậc lớn** cho số byte dữ liệu trên replicas. Quorum queue dùng Raft log, có metadata và cơ chế cleanup riêng; **không thể lấy công thức này làm số đo chính xác về disk usage**. Nếu consumer vẫn đang xử lý với tốc độ `C` message/giây trong thời gian backlog, tốc độ tích lũy đúng hơn là `max(R − C, 0)` chứ không luôn bằng `R`.
+Here `replicated_backlog` is only an **order-of-magnitude estimate** for payload bytes across replicas. Quorum queues use Raft logs with extra metadata and segment cleanup behavior; **never treat this formula as an exact disk-usage measurement**. If consumers remain partially active at rate `C` msg/s during an outage, net accumulation rate is closer to `max(R − C, 0)` rather than `R`.
 
-Với case study: `R = 100 msg/s`, `S = 2 KiB = 2.048 byte`, `T = 24 giờ = 86.400 giây`, `N = 3` và `H = 2`:
+For this case study: `R = 100 msg/s`, `S = 2 KiB = 2,048 bytes`, `T = 24 hours = 86,400 seconds`, `N = 3`, and `H = 2`:
 
-| Đại lượng | Phép tính | Kết quả xấp xỉ |
+| Quantity | Calculation | Approximate result |
 | --- | --- | --- |
-| Message tồn sau 24 giờ nếu Billing dừng hoàn toàn | `100 × 86.400` | **8.640.000 message** |
-| Payload một bản logic | `8.640.000 × 2.048` | **16,48 GiB** |
-| Dữ liệu payload ở 3 replicas | `16,48 × 3` | **49,44 GiB** trên toàn cluster |
-| Headroom minh họa gấp 2 | `49,44 × 2` | **98,88 GiB** dung lượng dự trù trên cluster, tức khoảng **32,96 GiB/member** chỉ cho backlog này |
-| Consumer throughput để xóa backlog trong 1 giờ và theo kịp event mới | `8.640.000 / 3.600 + 100` | **2.500 message/giây** |
+| Queued messages after 24h if Billing stops completely | `100 × 86,400` | **8,640,000 messages** |
+| One logical payload copy | `8,640,000 × 2,048` | **16.48 GiB** |
+| Payload across 3 replicas | `16.48 × 3` | **49.44 GiB** cluster-wide |
+| Illustrative 2x headroom | `49.44 × 2` | **98.88 GiB** provisioned cluster capacity (~**32.96 GiB/member** for this backlog alone) |
+| Consumer throughput to drain in 1h while keeping up with new traffic | `8,640,000 / 3,600 + 100` | **2,500 messages/second** |
 
-**Điểm cần phản biện:** năng lực consumer cần đạt **25 lần tốc độ luồng vào thông thường** để xử lý hết 24 giờ tồn đọng trong 1 giờ, nếu mọi điều kiện khác giữ nguyên. Nếu Billing DB chỉ commit được 400 giao dịch/giây, mục tiêu phục hồi 1 giờ không khả thi dù broker có đủ đĩa. Phải kiểm tra cả worker concurrency, DB, network và giới hạn prefetch để tính lại SLO.
+**Review critique:** consumer capacity needs to reach **25x normal steady-state rate** to drain a 24-hour backlog in 1 hour, all else being equal. If Billing's database tops out at 400 transactions/second, a 1-hour drain target is impossible regardless of how much disk the broker has. Validate worker concurrency, DB throughput, network bandwidth, and prefetch bounds before committing to the SLO.
 
-Với một queue riêng, phương án thử nghiệm có thể cấp **60 GiB dung lượng đĩa/member** cho 3 member để có thêm chỗ cho log/metadata/alarm margin. Đây **không** phải khuyến nghị chung cho mọi hệ thống. Nếu cùng node còn giữ queue khác, retry queue, DLQ, log broker hoặc backup cục bộ, cần cộng tất cả tải và giới hạn theo disk alarm trước khi chốt dung lượng.
+For this single queue, an initial test setup might allocate **60 GiB disk/member** across 3 members to leave margin for logs/metadata/alarms. That is **not** a universal recommendation. If the same nodes host other queues, retry queues, DLQs, broker logs, or local backups, add every workload and account for disk alarm thresholds before locking storage sizes.
 
-### C2. Network và quorum replication
+### C2. Network and Quorum Replication
 
-Với 3 replicas, leader truyền dữ liệu tới tối đa 2 follower. Một ước tính sơ bộ về payload nhân bản nội bộ khi mỗi event đi vào queue một lần là:
+With 3 replicas, the leader replicates entries to up to 2 followers. A rough baseline of internal replication payload assuming each event enters the queue once:
 
 ```text
-replication_payload_per_day ≈ R × S × 86.400 × (N − 1)
-                            = 100 × 2.048 × 86.400 × 2
-                            ≈ 32,96 GiB/ngày
-                            ≈ 989 GiB/30 ngày
+replication_payload_per_day ≈ R × S × 86,400 × (N − 1)
+                            = 100 × 2,048 × 86,400 × 2
+                            ≈ 32.96 GiB/day
+                            ≈ 989 GiB/30 days
 ```
 
-Con số này là **payload replication lý thuyết**, chưa bao gồm protocol overhead, network của client, redelivery, retry, DLQ, recovery catch-up và routing tới nhiều queue. Nó cũng **không có nghĩa tất cả lưu lượng đó đều bị tính phí liên vùng**: hóa đơn phụ thuộc cách đặt nodes, đường đi thực tế và giá của nhà cung cấp. Đặt 3 replicas ở 3 availability zones tăng khả năng chịu lỗi vùng nhưng có thể làm tăng latency và phí liên vùng.
+This figure covers **theoretical payload replication** only, excluding protocol framing, client traffic, redeliveries, retries, DLQs, replica catch-up, and fanout to other queues. Nor does it mean **all such traffic incurs cross-zone billing**: actual bills depend on node placement, routing topology, and cloud pricing. Spreading 3 replicas across 3 availability zones improves zone resilience while increasing latency and cross-AZ data transfer fees.
 
-### C3. Ví dụ tính tổng chi phí tháng
+### C3. Illustrative Monthly Cost Estimate
 
-Giá dưới đây là **giả định để thực hành tính toán**, không phải báo giá cloud và không khẳng định đã sizing đủ CPU/RAM/IOPS.
+Prices below are **synthetic exercise assumptions**, not real cloud quotes and not proof that CPU/RAM/IOPS sizing is sufficient.
 
-| Hạng mục | Giả định đơn giá | Số lượng/công thức | Thành tiền giả định |
+| Line item | Assumed unit price | Quantity / formula | Illustrative monthly total |
 | --- | ---: | --- | ---: |
-| Compute cho RabbitMQ | 120 USD/node/tháng | 3 node | **360 USD** |
-| Storage | 0,10 USD/GiB/tháng | 3 × 60 GiB | **18 USD** |
-| Data transfer bị tính phí | 0,02 USD/GiB | Tạm giả định 989 GiB/tháng có tính phí | **19,78 USD** |
-| Monitoring/logging | 40 USD/tháng | Dashboard, metric, log | **40 USD** |
-| Backup/DR tools | 20 USD/tháng | Definitions, cấu hình, diễn tập/phương tiện lưu trữ | **20 USD** |
-| **Tổng ví dụ** | | | **457,78 USD/tháng** |
+| RabbitMQ compute | \$120 / node / month | 3 nodes | **\$360** |
+| Storage | \$0.10 / GiB / month | 3 × 60 GiB | **\$18** |
+| Billable data transfer | \$0.02 / GiB | Assumed 989 GiB/month billable | **\$19.78** |
+| Monitoring / logging | \$40 / month | Dashboards, metrics, logs | **\$40** |
+| Backup / DR tooling | \$20 / month | Definitions, configs, drills/storage | **\$20** |
+| **Example total** | | | **\$457.78 / month** |
 
-Chi phí thực tế có thể khác nhiều vì giá compute, storage IOPS, retention, egress, khối lượng retry, replication placement, số queue, hỗ trợ quản trị, labor on-call và khả năng dự phòng. Đặc biệt **backup/DR tools không có nghĩa bản thân quorum queue đã được backup đầy đủ**; phải chứng minh được khả năng khôi phục hoặc phát lại dữ liệu theo cam kết nghiệp vụ.
+Actual expenses can vary sharply with compute tiers, storage IOPS, retention, egress, retry amplification, replica placement, queue count, managed support, on-call staffing, and spare capacity. In particular, **having backup/DR tools does not mean quorum queues themselves are backed up**; you must prove message recovery or replay per business commitments.
 
-### C4. Ba phương án để so sánh
+### C4. Comparing Three Architectural Options
 
-| Phương án | An toàn dữ liệu | Bảo mật | Chi phí/tác động vận hành | Đề xuất |
+| Option | Data safety | Security | Cost / operational impact | Recommendation |
 | --- | --- | --- | --- | --- |
-| A. Single node, non-durable, auto-ack | Không đạt yêu cầu chống lỗi node và xử lý lại | Thiết kế ban đầu dùng shared admin và plaintext | Chi phí hạ tầng thấp hơn nhưng rủi ro downtime và khắc phục sự cố cao | **NO-GO** cho Billing |
-| B. 3-node quorum cho Billing, confirms/outbox/idempotency | Có cơ sở đạt mục tiêu sau khi kiểm thử failover và replay | RBAC, TLS, secrets và audit riêng theo service | Tăng tài nguyên và độ phức tạp giám sát; đo theo công suất thực | **Ưu tiên đem đi kiểm thử nghiệm thu** |
-| C. 5-node quorum cho mọi queue | Chịu được thêm lỗi member cho queue có đủ 5 replicas | Không tự tăng bảo mật nếu IAM/TLS yếu | Thêm compute/storage/network; có thể vượt nhu cầu của Notification | Chỉ cân nhắc khi SLO và failure model chứng minh cần |
+| A. Single node, non-durable, auto-ack | Fails single-node resilience and retry durability | Initial draft uses shared admin and plaintext | Lower infra spend yet high downtime and incident cost | **NO-GO** for Billing |
+| B. 3-node quorum for Billing, confirms/outbox/idempotency | Credible path to requirements once failover & replay tests pass | Per-service RBAC, TLS, secrets, auditing | Higher resources and monitoring complexity; size to tested capacity | **Preferred candidate for acceptance testing** |
+| C. 5-node quorum for every queue | Tolerates one extra member failure where 5 replicas apply | No security gain if IAM/TLS are weak | Extra compute/storage/network; likely overkill for Notification | Consider only if SLO & failure model justify it |
 
-Không phê duyệt chỉ dựa trên **chi phí cloud hằng tháng**. Khi so sánh phương án, đưa thêm chi phí của mất đơn hàng, thời gian gián đoạn, xử lý sự cố thủ công và yêu cầu nhân lực vận hành. Những chi phí này khó đo chính xác nhưng phải được nêu thành rủi ro và giới hạn của mô hình.
+Never approve based solely on **monthly cloud spend**. Include the business cost of lost orders, downtime, manual incident recovery, and operational staffing. Even when hard to quantify precisely, state those costs explicitly as risks and model limits.
 
-## 7. Phần D — Thu thập bằng chứng vận hành
+## 7. Part D — Collecting Operational Evidence
 
-Khi được cấp quyền đọc trên **staging/lab**, reviewer có thể dùng các lệnh sau để ghi nhận hiện trạng RabbitMQ. Những lệnh này chỉ đọc thông tin, không thay đổi queue hoặc cluster. Đổi vhost `orders` và tên queue theo môi trường thực; không dán credentials vào biên bản.
+Once granted read-only access on **staging/lab**, a reviewer can run the commands below to inspect RabbitMQ state. They are read-only and do not alter queues or the cluster. Substitute your actual vhost and queue names; never paste credentials into reports.
 
 ```bash
 # Cluster nodes, running state, alarms
 rabbitmqctl cluster_status
 rabbitmq-diagnostics alarms
 
-# Danh sách queue, trạng thái backlog và consumer
+# Queue list, backlog depth, and consumer counts
 rabbitmqctl list_queues -p orders name type durable messages_ready messages_unacknowledged consumers
 
-# Exchange / binding dùng để đối chiếu routing
+# Exchanges / bindings to verify routing
 rabbitmqctl list_exchanges -p orders name type durable
 rabbitmqctl list_bindings -p orders source_name destination_name routing_key
 
-# Quorum membership và leader của queue quan trọng
+# Quorum membership and leader of critical queues
 rabbitmq-queues quorum_status --vhost orders q.billing.orders
 
-# Runtime policies và permissions (chỉ dùng quyền kiểm tra phù hợp)
+# Runtime policies and permissions (only with authorized inspection permissions)
 rabbitmqctl list_policies -p orders
 rabbitmqctl list_permissions -p orders
 ```
 
-Nếu dùng Docker, Kubernetes hoặc broker quản lý, thực hiện các lệnh thông qua cơ chế truy cập được cấp phép của môi trường đó. Quorum status chỉ hữu ích nếu queue thực sự là quorum; lệnh không thành công có thể do quyền, phiên bản, vhost hoặc trạng thái cluster. Không tự đổi cấu hình để “làm cho checklist PASS”.
+In Docker, Kubernetes, or managed brokers, execute equivalent inspections through authorized access paths. `quorum_status` only applies when the queue is genuinely a quorum queue; command failures can stem from permissions, version differences, wrong vhost, or cluster health. Never alter configuration ad-hoc just to "make the checklist PASS".
 
-Ngoài dữ liệu ở CLI, nên thu thập các biểu đồ trong **ít nhất một chu kỳ tải đại diện**:
+Beyond CLI snapshots, collect time-series charts over **at least one representative load cycle**:
 
-| Nhóm metric | Quan sát | Ngưỡng/diễn giải cần thiết |
+| Metric group | Observations | Thresholds / interpretation needed |
 | --- | --- | --- |
-| Producer | Publish rate, confirm ACK/NACK, confirm latency p95/p99, unroutable returns | Nhận biết broker không xác nhận, sai routing hoặc độ trễ tăng. |
-| Queue | `messages_ready`, `messages_unacknowledged`, total depth, message age | Backlog tăng liên tục, consumer chậm, event có nguy cơ vượt SLA. |
-| Consumer | Ack rate, consumer count, redelivery, processing error/latency | Đánh giá throughput thực và duplicate/retry. |
-| Quorum/cluster | Leader, số member online, node restarts, replication health | Mất majority và gián đoạn election. |
-| Tài nguyên | Memory/disk alarms, CPU, RAM, disk free, IOPS, network | Quyết định ngưỡng scaling và headroom; disk alarms có thể chặn publish. |
-| An toàn/bảo mật | Login failed, quyền bị từ chối, thay đổi topology, audit trail | Phát hiện credentials lỗi, thay đổi trái phép, vận hành sai. |
-| Kinh tế | Compute hours, disk provisioned, cross-zone transfer, metric/log retention | Đối chiếu công thức chi phí với hóa đơn thực tế. |
+| Producer | Publish rate, confirm ACK/NACK, confirm latency p95/p99, unroutable returns | Detects missing confirms, routing mistakes, or latency spikes. |
+| Queue | `messages_ready`, `messages_unacknowledged`, total depth, message age | Growing backlog, slow consumers, events nearing SLA breach. |
+| Consumer | Ack rate, consumer count, redeliveries, processing errors/latency | Measures real throughput and duplicates/retries. |
+| Quorum / cluster | Leader, online members, node restarts, replication health | Loss of majority and election pauses. |
+| Resources | Memory/disk alarms, CPU, RAM, disk free, IOPS, network | Guides scaling thresholds and headroom; disk alarms block publishes. |
+| Security | Failed logins, permission denials, topology changes, audit trail | Detects bad credentials, unauthorized edits, misoperations. |
+| Cost drivers | Compute hours, provisioned disk, cross-zone transfer, metric/log retention | Reconciles capacity formulas against real billing. |
 
-Một dashboard hiển thị `queue_depth = 0` **không đủ** để kết luận an toàn dữ liệu: queue có thể không nhận được publish, producer có thể đang lỗi hoặc consumer auto-ack quá sớm. Luôn đối chiếu publish/confirm, routing, consume/ack và trạng thái nghiệp vụ.
+A dashboard showing `queue_depth = 0` is **never sufficient** to declare data safe: producers may be failing, routing may be dropping messages, or consumers may be auto-acking prematurely. Always correlate publish/confirm, routing, consume/ack, and business state.
 
-## 8. Phần E — Lập risk register và quyết định nghiệm thu
+## 8. Part E — Building the Risk Register and Acceptance Decision
 
-### E1. Cách chấm điểm
+### E1. Scoring Method
 
-Với từng rủi ro, chấm **Impact (I)** và **Likelihood (L)** từ 1 đến 5. Điểm ưu tiên `Risk = I × L` dùng để sắp thứ tự xử lý; đây là công cụ trao đổi trong bài học, **không phải công thức dự đoán xác suất sự cố**.
+Rate each risk on **Impact (I)** and **Likelihood (L)** from 1 to 5. Priority score `Risk = I × L` orders remediation work; it is a communication tool for review, **not a statistical probability forecast**.
 
-| Điểm | Impact (mức ảnh hưởng) | Likelihood (mức khả năng) |
+| Score | Impact | Likelihood |
 | --- | --- | --- |
-| 1 | Ảnh hưởng nhỏ, dễ sửa | Hiếm, có bảo vệ/kiểm thử thường xuyên |
-| 2 | Chậm trễ nhỏ, ít người dùng | Thỉnh thoảng, ít điều kiện kích hoạt |
-| 3 | Vi phạm SLA, cần khắc phục thủ công | Có thể xảy ra khi tải hoặc phụ thuộc lỗi |
-| 4 | Mất hoặc xử lý sai nhiều đơn hàng | Đã thấy trong test/lịch sử một số lần |
-| 5 | Mất dữ liệu nghiêm trọng, rò rỉ dữ liệu/thu tiền trùng | Lặp lại thường xuyên hoặc dễ kích hoạt |
+| 1 | Minor, trivial to repair | Rare, protected by frequent checks/tests |
+| 2 | Small delay, few users affected | Occasional, few triggers |
+| 3 | SLA breach requiring manual recovery | Possible under load or dependency failure |
+| 4 | Multiple orders lost or misprocessed | Observed in testing or historical incidents |
+| 5 | Severe data loss, data breach, or duplicate charges | Recurring or trivially triggered |
 
-Quy ước ưu tiên: `1–5 = thấp`, `6–11 = trung bình`, `12–19 = cao`, `20–25 = rất cao`. Rủi ro ảnh hưởng trực tiếp **mất event đã xác nhận, xử lý tài chính trùng, lộ dữ liệu nhạy cảm hoặc thiếu majority mà không có runbook** là **điểm chặn nghiệm thu** dù tổng điểm checklist trông tốt.
+Priority bands: `1–5 = low`, `6–11 = medium`, `12–19 = high`, `20–25 = critical`. Any risk directly causing **confirmed-event loss, duplicate financial charges, sensitive data exposure, or loss of majority without a runbook** is a **release blocker** even if the overall checklist score looks good.
 
-### E2. Risk register mẫu (tình huống giả định)
+### E2. Sample Risk Register (Synthetic Scenario)
 
-| ID | Phát hiện và bằng chứng | I | L | Điểm | Phương án sửa | Owner | Điều kiện đóng |
+| ID | Finding and evidence | I | L | Score | Mitigation | Owner | Exit criterion |
 | --- | --- | ---: | ---: | ---: | --- | --- | --- |
-| R-01 | Order Service commit DB rồi publish không có outbox; crash có thể mất event | 5 | 4 | **20** | Transactional outbox + publisher confirm | Order Team | D-01 và D-02 PASS |
-| R-02 | Billing consumer `autoAck=true`; crash mất cơ hội xử lý lại | 5 | 4 | **20** | Manual ack sau transaction + idempotency | Billing Team | D-06 PASS, không có double charge |
-| R-03 | Broker một node, queue non-durable | 5 | 3 | **15** | 3-node quorum, durable topology, reconnect strategy | Platform Team | D-04/D-05 PASS và RTO được đo |
-| R-04 | Shared admin password, AMQP plaintext | 5 | 4 | **20** | User riêng, RBAC, TLS, secret rotation | Security/Platform | B3 PASS, chứng cứ TLS và IAM |
-| R-05 | Retry vô hạn không backoff, chưa có DLQ | 4 | 4 | **16** | Bounded retry/backoff/DLQ + alert | Billing Team | D-07 PASS |
-| R-06 | Chưa tính backlog 24h, ước lượng disk chỉ theo bình quân | 4 | 3 | **12** | Sizing, cảnh báo, load test + thử drain | SRE/Platform | D-08 PASS, lưu đồ thị và dự báo |
+| R-01 | Order Service commits DB then publishes without outbox; crashes lose events | 5 | 4 | **20** | Transactional outbox + publisher confirms | Order Team | D-01 and D-02 PASS |
+| R-02 | Billing consumer uses `autoAck=true`; crash drops retries | 5 | 4 | **20** | Manual ack after tx + idempotency | Billing Team | D-06 PASS, zero double charges |
+| R-03 | Single-node broker, non-durable queues | 5 | 3 | **15** | 3-node quorum, durable topology, reconnect strategy | Platform Team | D-04/D-05 PASS and RTO measured |
+| R-04 | Shared admin password, plaintext AMQP | 5 | 4 | **20** | Dedicated users, RBAC, TLS, secret rotation | Security/Platform | B3 PASS, TLS and IAM evidence |
+| R-05 | Infinite requeue without backoff or DLQ | 4 | 4 | **16** | Bounded retry/backoff/DLQ + alert | Billing Team | D-07 PASS |
+| R-06 | No 24h backlog sizing; disk estimated from average only | 4 | 3 | **12** | Sizing, alerts, load test + drain drill | SRE/Platform | D-08 PASS, graphs & forecast saved |
 
-**Bài tập E2:** cập nhật các điểm `I` và `L` theo **bằng chứng thực tế** của môi trường bạn khảo sát. Ví dụ, nếu hệ thống có idempotency ở database đã kiểm chứng, `R-02` sẽ có điểm residual risk thấp hơn; vẫn cần kiểm tra `autoAck` và chính sách requeue. Thêm ít nhất một rủi ro của **management API** và một rủi ro của **dead-lettering**.
+**Exercise E2:** update `I` and `L` scores using **real evidence** from the environment you inspect. For instance, if verified DB idempotency already exists, `R-02` has lower residual risk, though `autoAck` and requeue policy still require review. Add at least one risk covering the **management API** and one covering **dead-lettering**.
 
-### E3. Phiếu quyết định kiến trúc
+### E3. Architecture Decision Form
 
-Sao chép mẫu sau vào biên bản review. Mỗi kết luận cần một liên kết tới log, ảnh dashboard, cấu hình được review hoặc báo cáo thử nghiệm; không chỉ ghi “đã kiểm tra”.
+Copy this template into the review record. Every finding needs a link to logs, dashboard screenshots, reviewed config, or test reports—never write merely "checked".
 
 ```text
 DESIGN REVIEW — RabbitMQ / Order Events
-Ngay review: ______________    RabbitMQ version: __________
+Review date: ______________    RabbitMQ version: __________
 Reviewer: _________________   Team owners: ______________
 Topology: vhost / exchange / queue / membership: __________
 
@@ -371,57 +371,57 @@ Residual risks accepted by: ___________________________
 Re-review date: _______________________________________
 ```
 
-**Quy tắc ra quyết định:**
+**Decision rules:**
 
-- **GO:** tất cả yêu cầu bắt buộc đã được chứng minh bằng cấu hình, code và test; các rủi ro còn lại đã được owner chấp nhận ở mức phù hợp.
-- **GO WITH CONDITIONS:** không còn rủi ro chặn nghiệp vụ/bảo mật, nhưng có hạng mục vận hành hoặc đo đạc còn hạn xử lý và có cơ chế theo dõi rõ ràng.
-- **NO-GO:** còn thiếu bằng chứng hoặc kiểm soát cho một điểm chặn như mất event khi DB commit, thu tiền trùng, lộ quyền quản trị, không có quorum phù hợp hoặc không đáp ứng khả năng phục hồi.
+- **GO:** all mandatory requirements are verified via config, code, and test evidence; remaining residual risks are formally accepted by owners at acceptable levels.
+- **GO WITH CONDITIONS:** no business/security blockers remain, while minor operational/measurement items have clear due dates and tracking mechanisms.
+- **NO-GO:** missing evidence or controls on a blocker such as event loss after DB commit, duplicate charging, exposed admin credentials, inadequate quorum safety, or inability to meet recovery targets.
 
-Trong **thiết kế ban đầu của tình huống**, kết luận hợp lý là **NO-GO** vì có nhiều rủi ro chặn: không có outbox, queue không bền vững, auto-ack, shared admin và kết nối không TLS. Với phương án B, quyết định chỉ có thể đổi thành GO sau khi **D-01 đến D-08**, các phép thử quyền ở B3 và kiểm thử throughput/backlog cung cấp bằng chứng đạt SLO.
+For the **initial scenario design**, the only sound decision is **NO-GO** due to multiple blockers: no outbox, non-durable queues, auto-ack, shared admin credentials, and unencrypted AMQP. Under Option B, the decision can only flip to GO once **D-01 through D-08**, the B3 authorization tests, and throughput/backlog drain tests supply proof that SLOs are achievable.
 
-## 9. Bài thực hành nộp kết quả
+## 9. Deliverable Exercise
 
-Hãy tự đóng vai hội đồng review trong một buổi thảo luận 45–90 phút. Đầu vào là tình huống ở Mục 2; nếu có staging thật, thay các giả định bằng dữ liệu đo được. Kết quả nộp gồm:
+Role-play a 45–90 minute architecture review board. Take Section 2 as input; if you have a real staging environment, substitute measured figures for assumptions. Deliverables:
 
-1. **Sơ đồ đề xuất**: node, vhost, exchange, binding, queue types, số member, consumer, retry và DLQ; ghi rõ nơi đặt transactional outbox và idempotency.
-2. **Bảng an toàn dữ liệu**: ít nhất 6 failure paths ở A1, kết quả test D-01 đến D-08 hoặc lý do vì sao chưa thực hiện.
-3. **Bảng bảo mật**: tài khoản/vhost/quyền, các luồng TLS, quản lý secrets, ba phép thử truy cập không hợp lệ.
-4. **Bảng chi phí**: công thức backlog, dung lượng cho từng node, tốc độ drain cần thiết và bảng USD/tháng với giả định rõ ràng.
-5. **Risk register và decision**: tối thiểu 8 rủi ro, điểm Impact/Likelihood, owner, mitigation, bằng chứng và kết luận nghiệm thu.
+1. **Proposed diagram:** nodes, vhosts, exchanges, bindings, queue types, member counts, consumers, retry flows, and DLQs; explicitly mark transactional outbox and idempotency locations.
+2. **Data safety matrix:** at least 6 failure paths from A1, plus test outcomes for D-01 through D-08 or justification for any untested item.
+3. **Security matrix:** accounts/vhosts/permissions, TLS boundaries, secret lifecycle, and three unauthorized-access test outcomes.
+4. **Cost worksheet:** backlog formulas, per-node disk sizing, required drain throughput, and a USD/month table with explicit assumptions.
+5. **Risk register and decision:** at least 8 risks with Impact/Likelihood scores, owners, mitigations, evidence links, and formal acceptance decision.
 
-### Thang đánh giá gợi ý (100 điểm)
+### Suggested Scoring Rubric (100 Points)
 
-| Nhóm | Điểm | Đạt mức đầy đủ khi |
+| Category | Points | Full credit criteria |
 | --- | ---: | --- |
-| An toàn dữ liệu | **45** | Phân biệt confirm/ack/business commit; outbox + idempotency; queue/quorum; retry/DLQ; test failover và duplicate. |
-| Bảo mật | **25** | Threat model, tài khoản/vhost/RBAC, TLS, secrets, quản trị và kiểm thử quyền. |
-| Tài nguyên và chi phí | **20** | Công thức đúng, đơn vị nhất quán, tính backlog/replication/drain, giải thích chi phí và headroom. |
-| Bằng chứng và quyết định | **10** | Risk register rõ owner, log/metric/test, quyết định GO/NO-GO có cơ sở. |
+| Data safety | **45** | Separates confirm/ack/business commit; outbox + idempotency; queue/quorum design; retry/DLQ; failover and duplicate tests. |
+| Security | **25** | Threat model, accounts/vhosts/RBAC, TLS coverage, secrets, management isolation, and authorization tests. |
+| Capacity and cost | **20** | Correct formulas, consistent units, backlog/replication/drain calculations, cost and headroom rationale. |
+| Evidence and decision | **10** | Risk register with owners, log/metric/test links, well-justified GO/NO-GO decision. |
 
-Điểm số hỗ trợ đánh giá chất lượng bài làm; nó **không thay thế điều kiện chặn** khi triển khai thật. Một bài đạt 90/100 nhưng bỏ qua nguy cơ thu tiền lặp hoặc lộ quyền quản trị vẫn chưa đủ điều kiện đưa vào production.
+Point scores evaluate work quality; they **never override release blockers** in real deployments. Scoring 90/100 while missing duplicate billing risk or exposed admin privileges is still unfit for production.
 
-## 10. Câu hỏi thảo luận và mở rộng
+## 10. Discussion and Extension Questions
 
-1. Vì sao `publisher confirm = ACK` không có nghĩa `Billing` đã ghi hóa đơn? Còn thiếu tín hiệu nào để xác nhận nghiệp vụ đã hoàn thành?
-2. Nếu producer bị timeout sau publish, nó có thể retry an toàn ra sao? Vì sao phải giữ nguyên `eventId` và consumer phải có unique constraint?
-3. Quorum queue 3 member có thể hoạt động khi 1 node dừng, vậy vì sao vẫn phải thiết kế khả năng reconnect của Java/Spring AMQP client?
-4. Khi một số queue quan trọng dùng quorum còn các queue khác dùng phương án rẻ hơn, cần những tiêu chí nào để phân loại?
-5. Nếu dữ liệu nhạy cảm xuất hiện trong DLQ, quy trình giữ lại/replay/xóa nên khác message thông thường thế nào?
-6. Nếu DB xử lý tối đa 400 event/giây nhưng muốn drain 24h backlog trong 1 giờ, bài toán còn lại nằm ở broker hay ở kiến trúc xử lý của consumer?
-7. Có nên tăng `prefetch` và số consumer vô hạn để thoát backlog nhanh hơn không? Hãy phân tích DB contention, memory, ordering và redelivery.
-8. Tại sao sao chép quorum không thể thay thế backup, audit và kế hoạch phát lại sự kiện sau thao tác xóa nhầm?
-9. Khi giá mạng liên availability zones tăng, có thể gộp 3 nodes vào cùng một zone để tiết kiệm không? Hãy trình bày đánh đổi với khả năng chịu lỗi của SLO.
-10. Khi nào cần cân nhắc hệ thống streaming/event log khác RabbitMQ, thay vì mở rộng quorum queue để giữ backlog rất dài? Nêu yêu cầu đọc lại lịch sử và mô hình consumer của hệ thống.
+1. Why does `publisher confirm = ACK` not mean `Billing` wrote an invoice? What additional signal confirms business completion?
+2. If a producer hits a timeout after publish, how can it retry safely? Why must `eventId` stay constant and the consumer hold a unique constraint?
+3. A 3-member quorum queue survives 1 node stopping, so why must Java/Spring AMQP clients still implement reconnection logic?
+4. When critical queues use quorum while others use cheaper options, what criteria determine queue classification?
+5. If sensitive data lands in a DLQ, how should retention/replay/deletion differ from normal messages?
+6. If the DB handles at most 400 events/s while the target is draining a 24h backlog in 1 hour, does the bottleneck sit in the broker or in the consumer architecture?
+7. Should you raise `prefetch` and consumer count indefinitely to drain faster? Analyze DB contention, memory, ordering, and redeliveries.
+8. Why can quorum replication never replace backups, auditing, or event-replay plans after accidental queue deletion?
+9. When cross-AZ network charges climb, can you pack all 3 nodes into one zone to save money? Explain the trade-off against fault-tolerance SLOs.
+10. When should you consider a streaming/event-log system instead of expanding quorum queues for massive backlogs? Cite history replay and consumer-model needs.
 
-## 11. Tài liệu tham khảo để đối chiếu khi triển khai
+## 11. Reference Documentation for Implementation Checks
 
-- [RabbitMQ — Publisher Confirms and Consumer Acknowledgements](https://www.rabbitmq.com/docs/confirms): phạm vi cam kết, manual acknowledgements và redelivery.
-- [RabbitMQ — Quorum Queues](https://www.rabbitmq.com/docs/quorum-queues): majority, replication, leader election, delivery limit và dead-lettering.
-- [RabbitMQ — Reliability Guide](https://www.rabbitmq.com/docs/reliability): publisher/consumer failure, message durability và recovery.
-- [RabbitMQ — Dead Letter Exchanges](https://www.rabbitmq.com/docs/dlx): DLX, dead-letter routing và chính sách cấu hình.
-- [RabbitMQ — Access Control](https://www.rabbitmq.com/docs/access-control): users, vhosts và quyền configure/write/read.
-- [RabbitMQ — TLS Support](https://www.rabbitmq.com/docs/ssl): AMQPS, certificates và xác thực kênh truyền.
-- [RabbitMQ — Monitoring](https://www.rabbitmq.com/docs/monitoring): metrics, alarms, thông lượng và health checks.
-- [RabbitMQ — Production Checklist](https://www.rabbitmq.com/docs/production-checklist): cấu hình và điều kiện vận hành cần xác minh.
+- [RabbitMQ — Publisher Confirms and Consumer Acknowledgements](https://www.rabbitmq.com/docs/confirms): guarantee scope, manual acknowledgements, and redelivery.
+- [RabbitMQ — Quorum Queues](https://www.rabbitmq.com/docs/quorum-queues): majority, replication, leader election, delivery limits, and dead-lettering.
+- [RabbitMQ — Reliability Guide](https://www.rabbitmq.com/docs/reliability): publisher/consumer failures, message durability, and recovery.
+- [RabbitMQ — Dead Letter Exchanges](https://www.rabbitmq.com/docs/dlx): DLX, dead-letter routing, and policy configuration.
+- [RabbitMQ — Access Control](https://www.rabbitmq.com/docs/access-control): users, vhosts, and configure/write/read permissions.
+- [RabbitMQ — TLS Support](https://www.rabbitmq.com/docs/ssl): AMQPS, certificates, and transport security.
+- [RabbitMQ — Monitoring](https://www.rabbitmq.com/docs/monitoring): metrics, alarms, throughput, and health checks.
+- [RabbitMQ — Production Checklist](https://www.rabbitmq.com/docs/production-checklist): configuration and operational conditions to verify.
 
-**Kết quả mong đợi sau bài học:** người học không chỉ nêu “dùng quorum queue là an toàn”, mà phải chứng minh được đường đi của một event từ giao dịch Order tới kết quả Billing, quyền truy cập của từng service, giới hạn xử lý khi sự cố và mức tài nguyên/chi phí mà thiết kế buộc phải trả.
+**Expected learning outcome:** learners should not merely state "using quorum queues is safe"—they must demonstrate an event's end-to-end path from the Order transaction to the Billing outcome, per-service access boundaries, failure limits, and the resource/cost footprint the architecture demands.

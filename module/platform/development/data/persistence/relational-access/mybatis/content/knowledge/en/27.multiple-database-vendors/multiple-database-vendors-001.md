@@ -1,57 +1,57 @@
-# Vai trò của databaseIdProvider
+# Role of databaseIdProvider
 
-`databaseIdProvider` giúp MyBatis xác định một ID đại diện cho cơ sở dữ liệu mà `SqlSessionFactory` đang sử dụng. ID này cho phép cấu hình chọn mapped statement phù hợp khi các hệ quản trị cần cú pháp SQL khác nhau.
+`databaseIdProvider` helps MyBatis determine an ID representing the database that `SqlSessionFactory` is using. This ID allows the configuration to select the appropriate mapped statement when different database management systems require different SQL syntax.
 
-Cơ chế này hữu ích khi ứng dụng giữ cùng Mapper interface nhưng hỗ trợ nhiều dialect. Nó không tự chuyển đổi SQL và không tự định tuyến mỗi request sang một cơ sở dữ liệu khác; lập trình viên vẫn phải viết các biến thể SQL và cấu hình nguồn dữ liệu đúng.
+This mechanism is useful when an application keeps the same Mapper interface while supporting multiple dialects. It does not automatically convert SQL and does not route each request to a different database; developers still must write the SQL variants and configure the data sources properly.
 
-## 1. Bài toán mà provider giải quyết
+## 1. The Problem the Provider Solves
 
-Giả sử cùng một chức năng đọc trang sản phẩm nhưng hai cơ sở dữ liệu dùng cú pháp khác nhau:
+Suppose the same product page reading feature is needed, but two databases use different syntax:
 
 ```sql
--- Một dạng LIMIT/OFFSET.
+-- A LIMIT/OFFSET form.
 ORDER BY id
 LIMIT :limit OFFSET :offset;
 ```
 
 ```sql
--- Một dạng OFFSET/FETCH.
+-- An OFFSET/FETCH form.
 ORDER BY id
 OFFSET :offset ROWS FETCH NEXT :limit ROWS ONLY;
 ```
 
-Service không nhất thiết cần hai interface như `MySqlProductMapper` và `SqlServerProductMapper` chỉ vì chi tiết cú pháp này khác nhau. Có thể giữ một phương thức `findPage` và để cấu hình MyBatis chọn statement theo database ID của factory.
+The service does not necessarily need two interfaces like `MySqlProductMapper` and `SqlServerProductMapper` just because this syntax detail differs. It can keep a single `findPage` method and let the MyBatis configuration select the statement according to the factory's database ID.
 
 ```text
 Mapper interface: ProductMapper.findPage(...)
     |
-    +-- factory có databaseId=mysql     --> SQL dành cho mysql
-    +-- factory dùng một ID khác        --> biến thể phù hợp hoặc SQL mặc định
+    +-- factory has databaseId=mysql     --> SQL for mysql
+    +-- factory uses another ID          --> matching variant or default SQL
 ```
 
-Provider cung cấp căn cứ lựa chọn. Nó không biết nghiệp vụ phân trang hoặc tự thêm mệnh đề đúng vào một SQL chưa được viết.
+The provider supplies the basis for selection. It does not understand pagination business logic or automatically append the right clause to unwritten SQL.
 
-## 2. Thời điểm xác định database ID
+## 2. When the Database ID Is Determined
 
-Trong cấu hình tích hợp thông thường, database ID được xác định khi xây dựng `SqlSessionFactory`, trước hoặc trong quá trình nạp các statement liên quan.
+In a typical integration setup, the database ID is determined when building `SqlSessionFactory`, before or during the loading of the related statements.
 
 ```text
-DataSource đã chọn
-    --> databaseIdProvider đọc thông tin DB
-    --> đặt databaseId trong Configuration
-    --> nạp Mapper XML và chọn biến thể statement
-    --> factory phục vụ các lời gọi Mapper
+Selected DataSource
+    --> databaseIdProvider reads DB info
+    --> sets databaseId in Configuration
+    --> loads Mapper XML and selects statement variant
+    --> factory serves Mapper calls
 ```
 
-Provider tích hợp theo vendor sử dụng metadata JDBC của kết nối, đặc biệt tên sản phẩm cơ sở dữ liệu. Vì vậy, quá trình tạo factory có thể cần lấy một kết nối hợp lệ ngay lúc khởi tạo.
+The built-in vendor provider uses JDBC metadata from the connection, specifically the database product name. Therefore, creating the factory may require obtaining a valid connection right at initialization time.
 
-Đây là một quyết định của cấu hình factory, không phải một tham số được suy lại tùy tiện cho từng lần gọi Mapper. Nếu backend thay đổi, không nên mặc định factory hiện có sẽ tự nạp lại toàn bộ biến thể SQL.
+This is a factory configuration decision, not a parameter arbitrarily re-inferred per Mapper call. If the backend changes, you should not assume an existing factory will automatically reload all SQL variants.
 
-## 3. VendorDatabaseIdProvider và tên rút gọn
+## 3. VendorDatabaseIdProvider and Short Names
 
-MyBatis có `VendorDatabaseIdProvider`. Trong XML cấu hình MyBatis, bí danh `DB_VENDOR` dùng cho provider này.
+MyBatis provides `VendorDatabaseIdProvider`. In MyBatis XML configuration, the alias `DB_VENDOR` refers to this provider.
 
-Ví dụ fragment cấu hình:
+Example configuration fragment:
 
 ```xml
 <databaseIdProvider type="DB_VENDOR">
@@ -62,28 +62,28 @@ Ví dụ fragment cấu hình:
 </databaseIdProvider>
 ```
 
-Fragment cần đặt ở vị trí hợp lệ trong file cấu hình MyBatis, cùng phần môi trường và Mapper của ứng dụng. Các khóa `name` được so với tên sản phẩm JDBC phù hợp; các giá trị `value` là ID ngắn mà dự án muốn dùng trong statement.
+The fragment needs to be placed in a valid position in the MyBatis configuration file, alongside the application's environments and mappers sections. The `name` keys are matched against the corresponding JDBC product name; the `value` attributes are the short IDs the project wants to use in statements.
 
-| Tên sản phẩm được nhận diện | Database ID của ví dụ |
+| Recognized Product Name | Example Database ID |
 |---|---|
 | PostgreSQL | `postgres` |
 | MySQL | `mysql` |
 | Oracle | `oracle` |
 | Microsoft SQL Server | `sqlserver` |
 
-Những ID ngắn này là quy ước của ứng dụng, không phải các từ bắt buộc của MyBatis. Nếu chọn `postgresql` thay vì `postgres`, mọi `databaseId` và điều kiện liên quan phải dùng cùng giá trị.
+These short IDs are application conventions, not mandatory MyBatis keywords. If you choose `postgresql` instead of `postgres`, every `databaseId` and related condition must use the same value.
 
-### 3.1. Khi có hoặc không có bảng ánh xạ
+### 3.1. With or Without a Mapping Table
 
-Nếu không khai báo bảng chuyển tên, provider có thể dùng trực tiếp tên sản phẩm do metadata trả về. Khi có properties ánh xạ, provider chuyển tên được nhận diện sang ID đã cấu hình; trường hợp không khớp có thể dẫn đến database ID bằng `null`.
+If no name-mapping table is declared, the provider can use the product name returned by metadata directly. When mapping properties are provided, the provider translates the recognized name to the configured ID; an unmatched case can result in a `null` database ID.
 
-Provider vendor dùng việc khớp tên sản phẩm theo cơ chế của nó, không phải một bộ phân tích dialect đầy đủ. Tránh tạo các khóa chồng lấn như một tên quá rộng cùng tên cụ thể hơn rồi dựa vào thứ tự properties để chọn ý nghĩa.
+The vendor provider performs product-name matching according to its own mechanism, not as a full dialect analyzer. Avoid creating overlapping keys such as an overly broad name alongside a more specific name and relying on property order to determine the meaning.
 
-Đừng suy luận mọi driver của một họ cơ sở dữ liệu đều trả chính xác cùng chuỗi product name. Kiểm tra metadata và giá trị thực tế của factory trong môi trường được hỗ trợ.
+Do not assume every driver in a database family returns the exact same product name string. Verify the metadata and actual factory value in supported environments.
 
-## 4. Đăng ký provider trong Spring Boot
+## 4. Registering the Provider in Spring Boot
 
-Với cơ chế tích hợp tương ứng của MyBatis Spring Boot starter, có thể cung cấp provider dưới dạng bean:
+With the corresponding integration mechanism of the MyBatis Spring Boot starter, you can provide the provider as a bean:
 
 ```java
 package example.config;
@@ -114,20 +114,20 @@ public class DatabaseVendorConfig {
 }
 ```
 
-Starter có thể đưa bean này vào factory tự cấu hình. Nếu ứng dụng tự tạo `SqlSessionFactoryBean`, cần liên kết provider trong chính mã tạo factory:
+The starter can inject this bean into the auto-configured factory. If the application creates `SqlSessionFactoryBean` manually, you need to wire the provider in the factory creation code itself:
 
 ```java
 factoryBean.setDataSource(dataSource);
 factoryBean.setDatabaseIdProvider(databaseIdProvider);
 ```
 
-Có bean provider trong Spring context không tự chứng minh mọi factory thủ công đều sử dụng nó. Trong ứng dụng nhiều nguồn dữ liệu, kiểm tra từng factory riêng.
+Having a provider bean in the Spring context does not automatically prove every manual factory uses it. In an application with multiple data sources, check each factory individually.
 
-Không khai báo lặp cùng một chính sách ở nhiều nơi mà chưa xác định nguồn cấu hình nào được dùng. Cấu hình XML, bean provider và factory thủ công cần tạo thành một đường liên kết rõ ràng.
+Do not declare the same policy redundantly in multiple places without knowing which configuration source is active. XML configuration, provider beans, and manual factories should form a clear wiring path.
 
-## 5. Chọn statement bằng thuộc tính databaseId
+## 5. Selecting Statements with the databaseId Attribute
 
-Mapper có thể giữ một API:
+The Mapper can keep a single API:
 
 ```java
 package example.catalog;
@@ -141,7 +141,7 @@ public interface ProductMapper {
 }
 ```
 
-XML có hai biến thể với cùng ID:
+The XML has variants with the same ID:
 
 ```xml
 <mapper namespace="example.catalog.ProductMapper">
@@ -174,37 +174,37 @@ XML có hai biến thể với cùng ID:
 </mapper>
 ```
 
-`ProductRow` là model có `id` và `name` tương ứng. XML thực tế cần khai báo đầy đủ theo định dạng MyBatis mà dự án sử dụng.
+`ProductRow` is a model with corresponding `id` and `name`. Real XML must be declared completely according to the MyBatis format the project uses.
 
-Ví dụ dùng các biến thể cụ thể cho MySQL/PostgreSQL và một biến thể mặc định theo cú pháp OFFSET/FETCH. Biến thể mặc định chỉ thích hợp với những hệ quản trị và phiên bản mà cú pháp đó thực sự được hỗ trợ, chẳng hạn các môi trường SQL Server/Oracle tương ứng.
+The example uses specific variants for MySQL/PostgreSQL and a default variant using OFFSET/FETCH syntax. The default variant is only suitable for database engines and versions where that syntax is actually supported, such as the corresponding SQL Server/Oracle environments.
 
-Không có `databaseId` không có nghĩa “SQL này chạy được ở mọi cơ sở dữ liệu”. Nó chỉ có nghĩa đây là statement mặc định theo quy tắc lựa chọn của MyBatis.
+Not having a `databaseId` does not mean "this SQL runs on every database." It only means this is the default statement according to MyBatis selection rules.
 
-## 6. Quy tắc ưu tiên giữa statement riêng và mặc định
+## 6. Precedence Rules Between Specific and Default Statements
 
-Với cùng namespace và statement ID:
+For the same namespace and statement ID:
 
-1. Biến thể có `databaseId` khớp database ID hiện tại được ưu tiên.
-2. Biến thể không có `databaseId` có thể làm mặc định khi không có biến thể riêng phù hợp.
-3. Biến thể gắn một database ID khác không được xem là statement hiện tại chỉ vì nó có cùng tên phương thức.
+1. A variant whose `databaseId` matches the current database ID takes precedence.
+2. A variant without `databaseId` can serve as the default when no specific matching variant exists.
+3. A variant tagged with a different database ID is not treated as the current statement just because it has the same method name.
 
-Áp dụng cho ví dụ:
+Applied to the example:
 
-| Database ID của factory | Statement được dùng |
+| Factory Database ID | Statement Used |
 |---|---|
-| `mysql` | Biến thể `databaseId="mysql"` |
-| `postgres` | Biến thể `databaseId="postgres"` |
-| `sqlserver` | Statement mặc định, nếu không có biến thể `sqlserver` riêng |
-| `oracle` | Statement mặc định, nếu không có biến thể `oracle` riêng |
-| `null` hoặc một ID chưa có biến thể | Có thể dùng mặc định; tính hợp lệ SQL vẫn do ứng dụng chịu trách nhiệm |
+| `mysql` | The `databaseId="mysql"` variant |
+| `postgres` | The `databaseId="postgres"` variant |
+| `sqlserver` | The default statement, if there is no separate `sqlserver` variant |
+| `oracle` | The default statement, if there is no separate `oracle` variant |
+| `null` or an ID without a variant | Can use the default; SQL validity remains the application's responsibility |
 
-Nếu chỉ khai báo các statement chuyên biệt và không có biến thể khớp hoặc mặc định, mapped statement cần gọi có thể không được nạp. Khi gọi Mapper, ứng dụng có thể gặp lỗi không tìm thấy statement.
+If only specialized statements are declared and there is no matching or default variant, the mapped statement to call may not be loaded. When calling the Mapper, the application may encounter a statement-not-found error.
 
-Hai khai báo cùng một ID không phải lúc nào cũng là lỗi trùng: biến thể theo database ID là một cơ chế được hỗ trợ. Nhưng hai khai báo trùng cho cùng trường hợp lựa chọn vẫn có thể gây lỗi cấu hình, đặc biệt khi nhiều file XML bị nạp lặp.
+Two declarations with the same ID are not always a duplicate error: variants by database ID are a supported mechanism. However, two duplicate declarations for the same selection case can still cause a configuration error, especially when multiple XML files are loaded repeatedly.
 
-## 7. _databaseId trong SQL động
+## 7. _databaseId in Dynamic SQL
 
-Khi có database ID trong cấu hình, SQL động có thể dùng biến `_databaseId` để chọn một phần cú pháp:
+When a database ID is present in the configuration, dynamic SQL can use the `_databaseId` variable to select a syntax fragment:
 
 ```xml
 <select id="findPage" resultType="example.catalog.ProductRow">
@@ -222,57 +222,57 @@ Khi có database ID trong cấu hình, SQL động có thể dùng biến `_data
 </select>
 ```
 
-Đây là cách viết thay thế cho ví dụ nhiều statement cùng ID, không phải yêu cầu thêm cả hai thiết kế vào cùng namespace.
+This is an alternative way of writing the multi-statement same-ID example, not a requirement to add both designs to the same namespace.
 
-SQL động phù hợp khi khác biệt nhỏ và phần chung còn dễ đọc. Nếu mỗi vendor cần cấu trúc truy vấn khác đáng kể, các statement riêng thường dễ xem xét và kiểm thử hơn một khối `<choose>` quá lớn.
+Dynamic SQL fits when the difference is small and the shared part remains readable. If each vendor requires a significantly different query structure, separate statements are usually easier to review and test than an oversized `<choose>` block.
 
-`_databaseId` là ngữ cảnh của cấu hình, không phải một tham số do người gọi tùy ý truyền để đổi nguồn dữ liệu của statement đang thực thi.
+`_databaseId` is configuration context, not a parameter callers pass arbitrarily to switch the data source of an executing statement.
 
-## 8. Provider không phải bộ chuyển đổi dialect
+## 8. The Provider Is Not a Dialect Converter
 
-Sau khi biết `databaseId=mysql`, MyBatis không tự làm những việc như:
+After knowing `databaseId=mysql`, MyBatis does not automatically do things like:
 
-- Chuyển `LIMIT` sang `OFFSET/FETCH` hoặc ngược lại.
-- Thay cú pháp sequence, identity hoặc generated keys cho đúng vendor.
-- Viết lại upsert, hàm thời gian, kiểu JSON hoặc cách khóa hàng.
-- Làm mọi kiểu dữ liệu và quy tắc null/boolean giống nhau giữa các hệ quản trị.
+- Convert `LIMIT` to `OFFSET/FETCH` or vice versa.
+- Replace sequence, identity, or generated-key syntax for the right vendor.
+- Rewrite upserts, time functions, JSON types, or row-locking syntax.
+- Make all data types and null/boolean rules identical across database engines.
 
-Những khác biệt này cần được thể hiện trong SQL, mapping, TypeHandler hoặc cấu hình phù hợp. Provider chỉ tạo một khóa chọn để cấu hình phân nhánh có chủ đích.
+These differences must be expressed in SQL, mappings, TypeHandlers, or appropriate configuration. The provider only creates a selection key so the configuration can branch intentionally.
 
-Các biến thể phải giữ cùng hợp đồng nghiệp vụ khi đó là mục tiêu. Ví dụ phương thức `findPage` cần cùng thứ tự, cùng ý nghĩa offset/limit và cùng trường kết quả ở mọi hệ được hỗ trợ.
+Variants must preserve the same business contract when that is the goal. For example, `findPage` needs the same ordering, the same offset/limit semantics, and the same result fields across all supported engines.
 
-Nếu một vendor trả thêm dữ liệu hoặc có cách hiểu thời gian khác, việc cùng dùng một tên phương thức chưa làm các kết quả tương đương.
+If one vendor returns extra data or interprets time differently, simply sharing a method name does not make the results equivalent.
 
-## 9. Product name không mô tả mọi khả năng phiên bản
+## 9. Product Name Does Not Describe Every Version Capability
 
-Hai máy chủ cùng product name có thể khác phiên bản hoặc khả năng được bật. Một ID `oracle` không tự cho biết máy chủ có hỗ trợ mọi cú pháp Oracle mà dự án muốn dùng.
+Two servers with the same product name can differ in version or enabled capabilities. An `oracle` ID does not by itself tell you whether the server supports every Oracle syntax the project wants to use.
 
-Nếu thật sự cần lựa chọn theo phiên bản hoặc một đặc tính khác, có thể viết một `DatabaseIdProvider` phù hợp với hợp đồng API để đọc metadata cần thiết và trả ID được thiết kế rõ ràng.
+If you genuinely need to select by version or another trait, you can write a custom `DatabaseIdProvider` conforming to the API contract to read the needed metadata and return a clearly designed ID.
 
-Không nên chia quá nhiều ID chỉ để che việc chưa xác định các phiên bản cơ sở dữ liệu được hỗ trợ. Trước hết đặt phạm vi hỗ trợ của ứng dụng, sau đó chỉ tách biến thể khi có một khác biệt cần thiết.
+Do not split into too many IDs just to hide the fact that supported database versions have not been defined. First define the application's support scope, and then split variants only when there is a necessary difference.
 
-Khi không nhận diện được hệ quản trị mong đợi, cân nhắc phát hiện sớm thay vì âm thầm dùng mặc định có thể sai cú pháp. Chính sách fail-fast cần được thiết kế cùng cấu hình và phép kiểm tra khởi tạo.
+When the expected database engine is not recognized, consider failing fast instead of silently using a default that may have invalid syntax. A fail-fast policy should be designed alongside configuration and startup checks.
 
-## 10. Quan hệ với nhiều DataSource và routing
+## 10. Relationship to Multiple DataSources and Routing
 
-Với hai factory cố định:
+With two fixed factories:
 
 ```text
 factory A --> PostgreSQL --> databaseId=postgres
 factory B --> MySQL      --> databaseId=mysql
 ```
 
-Mỗi factory giữ cấu hình và các statement phù hợp của nó. Mapper phải được liên kết với đúng factory/template; provider không làm thay việc `@MapperScan` hoặc qualifier chọn nguồn.
+Each factory maintains its own configuration and matching statements. Mappers must be bound to the right factory/template; the provider does not replace `@MapperScan` or source-selection qualifiers.
 
-Với một routing datasource có thể đi đến nhiều vendor phía sau, không nên giả định một provider được gọi lúc tạo factory sẽ chọn lại dialect cho từng request. Kết nối dùng để nhận diện lúc khởi tạo có thể chỉ phản ánh một tuyến tại thời điểm đó.
+With a routing data source that can point to multiple vendors behind it, do not assume a provider invoked at factory creation will re-select the dialect per request. The connection used for detection at startup may only reflect one route at that moment.
 
-Nếu các tuyến thực sự có dialect khác nhau, cần một kiến trúc factory/statement phù hợp và được kiểm chứng. Đổi một biến routing sau khi mapped statement đã được nạp không tự khiến SQL bên trong được biên dịch lại theo vendor mới.
+If routes genuinely have different dialects, an appropriate and verified factory/statement architecture is needed. Changing a routing variable after mapped statements have been loaded does not automatically recompile the SQL inside for the new vendor.
 
-Provider cũng không định nghĩa giao dịch xuyên nguồn. Việc một factory biết vendor nào đang dùng không tạo một cơ chế commit chung cho nhiều cơ sở dữ liệu.
+The provider also does not define cross-source transactions. Having a factory know which vendor it uses does not create a shared commit mechanism across multiple databases.
 
-## 11. Quan sát cấu hình đã được chọn
+## 11. Observing the Selected Configuration
 
-Có thể kiểm tra database ID sau khi factory hoàn tất:
+You can inspect the database ID after the factory is built:
 
 ```java
 org.apache.ibatis.session.Configuration configuration =
@@ -286,31 +286,31 @@ MappedStatement statement = configuration.getMappedStatement(
 System.out.println(statement.getDatabaseId());
 ```
 
-`MappedStatement` thuộc `org.apache.ibatis.mapping`. Giá trị ID của statement bằng `null` có thể có nghĩa biến thể mặc định đã được chọn; nó không tự đồng nghĩa statement bị thiếu.
+`MappedStatement` belongs to `org.apache.ibatis.mapping`. A statement ID value of `null` can mean the default variant was selected; it does not automatically mean the statement is missing.
 
-Nếu ID của factory không như mong đợi, kiểm tra provider có được liên kết không, factory thực sự dùng nguồn dữ liệu nào và metadata tên sản phẩm mà driver trả về.
+If the factory's ID is not as expected, check whether the provider is wired, which data source the factory actually uses, and what product name metadata the driver returns.
 
-Nếu ID đúng nhưng SQL sai, kiểm tra giá trị `databaseId` trong XML, namespace/ID, fallback mặc định và tài nguyên đã được nạp. Hai vấn đề này nằm ở hai bước khác nhau của chuỗi cấu hình.
+If the ID is right but the SQL is wrong, check the `databaseId` value in XML, namespace/ID, default fallback, and loaded resources. These two issues sit at different steps of the configuration pipeline.
 
-## 12. Kiểm chứng trên từng hệ quản trị được hỗ trợ
+## 12. Verifying Against Every Supported Database
 
-Một bộ kiểm thử nên xác nhận cả lựa chọn và hành vi:
+A test suite should verify both selection and behavior:
 
-| Phép kiểm | Mục đích |
+| Check | Purpose |
 |---|---|
-| Database ID của factory | Provider nhận diện đúng nguồn dữ liệu thực tế |
-| Biến thể statement được nạp | Quy tắc ưu tiên và fallback đúng thiết kế |
-| Gọi Mapper thật | SQL hợp lệ với driver, schema và phiên bản đích |
-| So sánh kết quả nghiệp vụ | Các biến thể trả cùng ý nghĩa, thứ tự và kiểu dữ liệu mong muốn |
-| Vendor không được hỗ trợ | Có hành vi phát hiện hoặc fallback rõ ràng |
-| Nhiều factory | Mỗi factory giữ ID và registry riêng phù hợp |
+| Factory database ID | Provider accurately detects the actual data source |
+| Loaded statement variant | Precedence and fallback rules match design |
+| Real Mapper call | SQL is valid for the target driver, schema, and version |
+| Business result comparison | Variants return the same meaning, ordering, and expected data types |
+| Unsupported vendor | Clear detection or fallback behavior exists |
+| Multiple factories | Each factory maintains its own appropriate ID and registry |
 
-Không chỉ chạy trên một cơ sở dữ liệu thử rồi coi tất cả nhánh XML đã được kiểm chứng. Các statement của vendor khác có thể không được lựa chọn trong factory của bài thử đó.
+Do not just run against one test database and consider all XML branches verified. Statements for other vendors might never be selected in that test's factory.
 
-Một phép thử chỉ nhìn chuỗi SQL cũng chưa xác nhận được kiểu JDBC, cách bind tham số hoặc cú pháp theo phiên bản máy chủ. Với những biến thể quan trọng, cần truy vấn tích hợp trên hệ đại diện phù hợp.
+A test that only inspects the SQL string also cannot verify JDBC types, parameter binding, or server-version syntax. For important variants, integration queries on appropriate representative systems are needed.
 
-## 13. Nguyên tắc sử dụng
+## 13. Usage Principles
 
-Dùng `databaseIdProvider` để nhận diện rõ ngữ cảnh vendor của factory, đặt ID ổn định và viết các biến thể giữ cùng hợp đồng Mapper. Chọn fallback có chủ đích thay vì xem statement mặc định là SQL phổ quát.
+Use `databaseIdProvider` to clearly identify a factory's vendor context, assign stable IDs, and write variants that uphold the same Mapper contract. Choose fallbacks deliberately instead of treating the default statement as universal SQL.
 
-Khi kết hợp provider với nguồn dữ liệu, Mapper scan và kiểm thử từng dialect, ứng dụng có thể giữ API Java nhất quán mà vẫn thể hiện chính xác những khác biệt SQL cần thiết của từng hệ quản trị.
+When combining the provider with data sources, Mapper scanning, and per-dialect testing, the application can keep a consistent Java API while accurately expressing the SQL differences required by each database management system.

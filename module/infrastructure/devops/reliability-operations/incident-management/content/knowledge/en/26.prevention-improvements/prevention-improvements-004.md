@@ -1,169 +1,169 @@
-# Đặt tiêu chí nghiệm thu kiểm chứng được cho hành động khắc phục
+# Setting Verifiable Acceptance Criteria for Corrective Actions
 
-Sau một sự cố thanh toán, đội kỹ thuật tạo action: “Sửa retry để tránh giao dịch trùng”. Ticket được giao, code được merge, unit tests pass và trạng thái chuyển Done. Nhưng khi provider trả timeout sau khi đã capture tiền, service vẫn không biết giao dịch thành công hay thất bại. Client retry bằng request mới, tạo một payment effect thứ hai. Nhóm đã hoàn thành phần code được mô tả, nhưng **rủi ro mà action được tạo ra để xử lý vẫn còn**.
+After a payment incident, an engineering team creates an action item: "Fix retries to prevent duplicate transactions." The ticket is assigned, code merges, unit tests pass, and status moves to `Done`. Yet when the provider times out after already capturing funds, the service still does not know whether the transaction succeeded or failed. The client retries with a fresh request, creating a second payment effect. The team completed the coded change described, yet **the risk the action was meant to eliminate remains**.
 
-Vấn đề nằm ở tiêu chí nghiệm thu. “Sửa retry” không định nghĩa trạng thái nào phải được bảo vệ, điều kiện lỗi nào cần thử, side effect nào không được phép xảy ra và bằng chứng nào chứng minh hành vi đúng. Một action chỉ có thể được nghiệm thu đáng tin cậy khi tiêu chí trả lời được:
+The flaw lies in the acceptance criteria. "Fix retries" fails to specify which state must be protected, which fault conditions must be tested, which side effects are forbidden, and what evidence proves correct behavior. An action can be reliably verified only when its criteria answer:
 
-1. **Hành vi hoặc trạng thái nào phải đúng sau thay đổi?**
-2. **Trong điều kiện nào và trên phạm vi nào?**
-3. **Ngưỡng, deadline hoặc invariant nào phải được giữ?**
-4. **Điều gì tuyệt đối không được xảy ra?**
-5. **Bằng chứng nào chứng minh điều đó?**
-6. **Ai xác nhận và phần rủi ro nào còn lại?**
+1. **Which behavior or state must hold true after the change?**
+2. **Under what conditions and across what scope?**
+3. **Which thresholds, deadlines, or invariants must be maintained?**
+4. **What must never happen?**
+5. **What evidence proves it?**
+6. **Who confirms it, and what residual risk remains?**
 
-Tiêu chí nghiệm thu tốt biến một đề xuất khắc phục thành một **hợp đồng có thể kiểm tra giữa người thực hiện, người dùng hệ thống và người xác nhận**. Nó giúp tránh tình trạng code đã merge nhưng user journey vẫn lỗi, dashboard xanh vì không có dữ liệu, hoặc một mitigation làm giảm tải nhưng phá tính đúng của giao dịch.
+Strong acceptance criteria turn a corrective proposal into a **testable contract among implementer, system users, and verifier**. They prevent situations where code merges while user journeys still fail, dashboards look green because telemetry is missing, or a mitigation lowers load while breaking transaction correctness.
 
-Bài học thuộc chương **Cải tiến phòng ngừa** của module **DEVOPS_INCIDENT_MANAGEMENT**. Module xây dựng năng lực quản lý sự cố dịch vụ từ phát hiện, phân cấp mức độ ảnh hưởng và tổ chức Incident Command đến điều tra, giảm thiểu, xác nhận khôi phục, truyền thông khẩn cấp, postmortem không đổ lỗi, cải tiến runbook và diễn tập ứng phó.
+This lesson belongs to the **Prevention and Improvements** chapter of the **DEVOPS_INCIDENT_MANAGEMENT** module. The module builds service incident management capabilities from detection, impact classification, and Incident Command through investigation, mitigation, recovery verification, emergency communication, blameless postmortems, runbook improvements, and response drills.
 
-**Sau bài học, bạn có thể:**
+**After this lesson, you can:**
 
-- Chuyển risk statement thành outcome, invariant và acceptance criteria.
-- Viết tiêu chí có trigger, scope, điều kiện, ngưỡng và kết quả quan sát được.
-- Phân biệt implementation checklist, functional acceptance và effectiveness evidence.
-- Thiết kế test matrix gồm happy path, negative path, boundary, concurrency và partial failure.
-- Chọn metric, denominator, cohort, time window và no-data behavior phù hợp.
-- Nghiệm thu thay đổi về correctness, performance, security, operations và rollout.
-- Thu thập evidence, ghi residual risk và quyết định Done/Not Done minh bạch.
+- Turn a risk statement into outcomes, invariants, and acceptance criteria.
+- Write criteria with triggers, scopes, conditions, thresholds, and observable results.
+- Separate implementation checklists, functional acceptance, and effectiveness evidence.
+- Design test matrices covering happy paths, negative paths, boundaries, concurrency, and partial failures.
+- Select appropriate metrics, denominators, cohorts, time windows, and no-data behavior.
+- Verify changes across correctness, performance, security, operations, and rollout.
+- Gather evidence, record residual risk, and make transparent `Done`/`Not Done` decisions.
 
-## 1. Nghiệm thu action là kiểm tra outcome, không kiểm tra số bước đã làm
+## 1. Action Acceptance Checks Outcomes, Not Steps Completed
 
-Một action có thể gồm nhiều deliverables: code, config, dashboard, alert, runbook và training. Các deliverables cho biết nhóm đã tạo ra gì; acceptance criteria xác định **những deliverables đó có đạt mục tiêu khắc phục hay không**.
+An action can produce multiple deliverables: code, configs, dashboards, alerts, runbooks, and training. Deliverables show what the team built; acceptance criteria determine **whether those deliverables achieve the corrective objective**.
 
-| Khái niệm | Câu hỏi | Ví dụ |
+| Concept | Question | Example |
 |---|---|---|
-| **Task/checklist** | Nhóm đã thực hiện bước nào? | Thêm metric, viết alert rule, merge PR. |
-| **Implementation complete** | Thay đổi đã được triển khai ở đâu? | Alert được deploy ở region A/B. |
-| **Acceptance criteria** | Hành vi/kết quả cần đúng là gì? | Alert phát khi logical payment vượt deadline và không phát khi chỉ có request retry nhưng operation vẫn hoàn tất đúng hạn. |
-| **Effectiveness evidence** | Rủi ro thực tế đã giảm chưa? | Game day timeout-after-capture không tạo duplicate effect; overdue unknown được phát hiện trong mục tiêu. |
-| **Residual risk** | Điều gì vẫn có thể xảy ra? | Provider outage kéo dài có thể giữ operation pending, cần reconciliation. |
+| **Task/checklist** | Which steps did the team execute? | Added metric, wrote alert rule, merged PR. |
+| **Implementation complete** | Where was the change deployed? | Alert deployed in regions A and B. |
+| **Acceptance criteria** | What behavior/outcome must be true? | Alert fires when a logical payment breaches its deadline, and stays silent on request retries if the operation finishes on time. |
+| **Effectiveness evidence** | Did actual risk drop? | Timeout-after-capture game day creates zero duplicate effects; overdue unknowns are detected within target. |
+| **Residual risk** | What can still happen? | Prolonged provider outages can keep operations pending, requiring reconciliation. |
 
-### 1.1. Ví dụ: “thêm alert” chưa phải acceptance
+### 1.1. Example: "Add Alert" Is Not Acceptance
 
 Checklist:
 
-- [ ] Tạo Prometheus rule.
-- [ ] Thêm dashboard.
-- [ ] Gửi thông báo tới on-call.
+- [ ] Create Prometheus rule.
+- [ ] Add dashboard.
+- [ ] Notify on-call.
 
 Acceptance:
 
-- Khi một logical operation ở trạng thái pending vượt deadline nghiệp vụ đã định nghĩa, alert phát trong ngưỡng phát hiện đã duyệt.
-- Alert có service, provider, region, operation class và runbook link; không chứa dữ liệu nhạy cảm.
-- Khi operation đã hoàn tất đúng hạn, alert không phát.
-- Khi telemetry không có sample, hệ thống báo no-data/coverage gap thay vì coi là healthy.
-- Alert test xác nhận routing tới đúng rotation và người trực có thể tìm được evidence.
+- When a logical operation remains pending past the defined business deadline, the alert fires within the approved detection target.
+- The alert includes service, provider, region, operation class, and runbook link without sensitive data.
+- When operations complete on time, the alert does not fire.
+- When telemetry lacks samples, the system flags no-data/coverage gap rather than reporting healthy.
+- Alert tests verify routing to the right rotation and confirm responders can locate evidence.
 
-### 1.2. Tiêu chí phải gắn với risk được xử lý
+### 1.2. Criteria Must Tie Directly to the Targeted Risk
 
-Nếu risk là duplicate payment, acceptance cần kiểm tra **side effect duy nhất** qua retries, timeout và duplicate callbacks. Chỉ kiểm tra HTTP response 200 là không đủ. Nếu risk là tenant starvation, acceptance phải đo fairness theo tenant; tổng queue throughput tăng không chứng minh starvation đã hết.
+If the risk is duplicate payments, acceptance must check **at-most-one side effect** across retries, timeouts, and duplicate callbacks—checking HTTP 200 alone is insufficient. If the risk is tenant starvation, acceptance must measure per-tenant fairness—higher total queue throughput does not prove starvation ended.
 
-## 2. Bắt đầu từ risk statement và outcome
+## 2. Start from the Risk Statement and Outcome
 
-Trước khi viết tiêu chí, đọc lại risk statement:
+Before writing criteria, revisit the risk statement:
 
-> Khi **[trigger]**, do **[weakness]**, hệ thống có thể **[failure/propagation]**, dẫn đến **[user/business impact]** trên **[scope]**.
+> When **[trigger]**, due to **[weakness]**, the system can **[failure/propagation]**, causing **[user/business impact]** across **[scope]**.
 
-Sau đó chuyển thành outcome:
+Then translate it into an outcome:
 
-> Sau thay đổi, khi **[điều kiện liên quan]**, hệ thống phải **[hành vi an toàn mong muốn]** trong **[scope/giới hạn]**, giữ **[invariant]**, và cung cấp **[evidence]** để xác nhận.
+> After the change, when **[relevant condition]** occurs, the system must **[desired safe behavior]** within **[scope/bounds]**, preserving **[invariant]**, and producing **[evidence]** for verification.
 
-### 2.1. Ví dụ chuyển risk thành outcome
+### 2.1. Example: Turning Risk into Outcome
 
-**Risk:** Khi provider timeout sau capture, payment service có thể không biết trạng thái cuối và người dùng có thể retry, gây duplicate charge.
+**Risk:** When the provider times out after capture, the payment service may not know the final state and users may retry, causing duplicate charges.
 
-**Outcome mong muốn:**
+**Desired outcomes:**
 
-- Mỗi logical payment operation có stable reference xuyên suốt retries.
-- Timeout sau submit không bị coi là thất bại chắc chắn.
-- Operation chuyển sang pending/unknown và được reconciliation.
-- Một logical operation không tạo quá một payment effect.
-- Người dùng nhìn thấy trạng thái phù hợp, không bị hướng dẫn submit lại khi outcome chưa rõ.
+- Every logical payment operation keeps a stable reference across retries.
+- Timeouts after submission are never treated as certain failure.
+- Operations move to pending/unknown and enter reconciliation.
+- One logical operation creates at most one payment effect.
+- Users see accurate status without prompts to resubmit while outcome is unclear.
 
-### 2.2. Outcome phải quan sát được
+### 2.2. Outcomes Must Be Observable
 
-Tránh các outcome:
+Avoid vague outcomes:
 
-- “Hệ thống ổn định hơn.”
-- “Retry an toàn.”
-- “Monitoring đầy đủ.”
-- “Runbook tốt hơn.”
+- "System is more stable."
+- "Safe retries."
+- "Sufficient monitoring."
+- "Better runbook."
 
-Thay bằng điều quan sát được:
+Replace with observable ones:
 
-- Attempts trên mỗi logical operation không vượt budget.
-- Duplicate payment effects bằng 0 trong test scenarios đã định nghĩa.
-- Pending operations vượt deadline được phát hiện và có reconciliation owner.
-- Alert route đúng rotation trong thời gian mục tiêu.
-- Người trực hoàn thành các bước runbook trong game day và không thực hiện hành động nguy hiểm.
+- Attempts per logical operation never exceed budget.
+- Duplicate payment effects equal zero across defined test scenarios.
+- Pending operations past deadline are detected and assigned a reconciliation owner.
+- Alerts route to the right rotation within the target time.
+- Responders complete runbook steps in a game day without performing unsafe actions.
 
-## 3. Phân biệt acceptance criteria và effectiveness measures
+## 3. Distinguishing Acceptance Criteria from Effectiveness Measures
 
-Hai lớp tiêu chí bổ sung nhau:
+These two layers complement each other:
 
-| | Acceptance criteria | Effectiveness measure |
+| | Acceptance Criteria | Effectiveness Measure |
 |---|---|---|
-| **Mục tiêu** | Xác nhận thay đổi đáp ứng yêu cầu đã định nghĩa. | Xác nhận control làm giảm risk trong điều kiện thực tế/đại diện. |
-| **Thời điểm** | Trước/đến lúc release và nghiệm thu. | Sau rollout, game day và trong thời gian vận hành. |
-| **Ví dụ** | Retry policy tuân thủ deadline và idempotency. | Provider latency tăng nhưng duplicate effect không xuất hiện, checkout giữ SLO. |
-| **Bằng chứng** | Unit/integration/contract test, review, deployment. | Game day, production metrics, audit, recurrence/impact trends. |
+| **Goal** | Verify the change meets defined requirements. | Verify the control reduces risk under real/representative conditions. |
+| **Timing** | Prior to / at release and acceptance. | Post-rollout, during game days, and in ongoing operations. |
+| **Example** | Retry policy honors deadlines and idempotency. | Provider latency spikes while zero duplicates appear and checkout keeps SLO. |
+| **Evidence** | Unit/integration/contract tests, reviews, deployments. | Game days, production metrics, audits, recurrence/impact trends. |
 
-### 3.1. Acceptance có thể pass nhưng effectiveness vẫn cần theo dõi
+### 3.1. Acceptance Can Pass While Effectiveness Still Needs Observation
 
-Integration test có thể chứng minh một code path không tạo duplicate. Nhưng traffic thực tế có client version cũ, nhiều region và provider behavior khác nhau. Vì vậy:
+Integration tests may prove a code path creates no duplicates. Yet real traffic brings older client versions, multiple regions, and varying provider behavior. Therefore:
 
-- Acceptance xác nhận scope test đã định nghĩa.
-- Rollout validation xác nhận deployment đúng scope.
-- Effectiveness review xác nhận control tiếp tục hoạt động trong workload thật.
+- Acceptance verifies the defined test scope.
+- Rollout validation verifies deployment across target scope.
+- Effectiveness review confirms the control continues working under real load.
 
-Không kéo dài ticket vô hạn để đợi một incident hiếm tái diễn. Dùng test/leading indicators để nghiệm thu, rồi theo dõi lagging outcomes theo chu kỳ.
+Do not hold tickets open indefinitely waiting for a rare incident to recur. Accept using tests and leading indicators, then track lagging outcomes periodically.
 
-### 3.2. Không đánh tráo acceptance sau khi test fail
+### 3.2. Never Swap Out Acceptance Criteria After a Test Fails
 
-Nếu tiêu chí ban đầu không thể đáp ứng, dừng và ghi decision:
+If initial criteria cannot be met, stop and record a decision:
 
-- Điều kiện nào không đạt?
-- Risk statement có cần cập nhật?
-- Giải pháp hiện tại có giới hạn gì?
-- Có cần đổi scope/approach?
-- Ai có thẩm quyền duyệt thay đổi?
-- Residual risk được quản lý thế nào?
+- Which condition failed?
+- Must the risk statement be updated?
+- What limits does the current approach have?
+- Must scope or design change?
+- Who holds authority to approve changes?
+- How is residual risk managed?
 
-Không giảm ngưỡng hoặc xóa negative test chỉ để đóng ticket.
+Never lower thresholds or delete negative tests merely to close a ticket.
 
-## 4. Anatomy của một acceptance criterion tốt
+## 4. Anatomy of a Strong Acceptance Criterion
 
-Một tiêu chí có thể kiểm tra thường gồm:
+A testable criterion usually includes:
 
-1. **Trigger/precondition:** điều kiện bắt đầu.
-2. **Scope:** service, route, tenant, region, version hoặc cohort.
-3. **Action/behavior:** hệ thống/người vận hành phải làm gì.
-4. **Expected result:** trạng thái hoặc outcome cần đạt.
-5. **Threshold/time bound:** ngưỡng, deadline, latency hoặc thời gian phát hiện.
-6. **Guardrail/invariant:** điều không được vi phạm.
-7. **Evidence method:** test/metric/log/audit/exercise.
-8. **Pass/fail rule:** điều kiện rõ để verifier quyết định.
+1. **Trigger/precondition:** starting condition.
+2. **Scope:** service, route, tenant, region, version, or cohort.
+3. **Action/behavior:** what the system or operator must do.
+4. **Expected result:** target state or outcome.
+5. **Threshold/time bound:** limit, deadline, latency, or detection window.
+6. **Guardrail/invariant:** what must never be violated.
+7. **Evidence method:** test, metric, log, audit, or exercise.
+8. **Pass/fail rule:** clear rule for the verifier.
 
-### 4.1. Mẫu câu
+### 4.1. Sentence Template
 
-> **Khi** [trigger] trên [scope], hệ thống phải [behavior] trong [time/threshold], đồng thời giữ [invariant/guardrail]. Tiêu chí đạt khi [measurable result] được xác nhận bằng [evidence] trong [environment/window].
+> **When** [trigger] on [scope], the system must [behavior] within [time/threshold], while preserving [invariant/guardrail]. Criterion passes when [measurable result] is confirmed via [evidence] in [environment/window].
 
-### 4.2. Ví dụ cụ thể
+### 4.2. Concrete Example
 
-> Khi provider trả 429 hoặc timeout cho payment request, service chỉ retry các lỗi được phân loại transient, không vượt retry budget của logical operation và giữ nguyên idempotency reference. Khi provider có thể đã capture nhưng response timeout, operation chuyển pending/unknown và được reconciliation; test phải chứng minh một logical operation không tạo duplicate effect.
+> When the provider returns 429 or times out on a payment request, the service retries only classified transient errors, never exceeds the logical operation's retry budget, and keeps the same idempotency reference. When the provider may have captured funds before the response timed out, the operation enters pending/unknown and undergoes reconciliation; tests must prove one logical operation creates zero duplicate effects.
 
-### 4.3. Một criterion không nên gộp nhiều pass/fail độc lập
+### 4.3. Do Not Pack Multiple Independent Pass/Fail Checks into One Criterion
 
-Nếu một câu chứa retry budget, dashboard, alert, runbook, training và rollback, verifier khó chỉ ra phần nào fail. Chia thành criteria riêng theo outcome, nhưng giữ chung action nếu chúng là các điều kiện cần thiết cho một deliverable.
+If one sentence bundles retry budget, dashboard, alert, runbook, training, and rollback, verifiers struggle to pinpoint what failed. Split into distinct outcome criteria, while keeping them under the same action when all are required for the deliverable.
 
-## 5. Viết Given–When–Then để giảm mơ hồ
+## 5. Writing Given–When–Then to Eliminate Ambiguity
 
-Given–When–Then giúp mô tả behavior theo ngữ cảnh:
+`Given–When–Then` specifies behavior in context:
 
-- **Given:** trạng thái ban đầu và preconditions.
-- **When:** event/trigger xảy ra.
-- **Then:** outcome quan sát được.
+- **Given:** initial state and preconditions.
+- **When:** event/trigger occurs.
+- **Then:** observable outcome.
 
-Ví dụ:
+Example:
 
 ~~~gherkin
 Feature: Idempotent payment submission
@@ -178,20 +178,20 @@ Scenario: Provider captures payment but response times out
   And no second payment effect is created for the same operation
 ~~~
 
-### 5.1. Viết scenario theo điều kiện, không theo implementation
+### 5.1. Write Scenarios Around Behavior, Not Implementation
 
-Scenario không nên buộc phải dùng một class, method hoặc database table cụ thể nếu đó không phải contract cần bảo vệ. Acceptance nên nói về behavior có ý nghĩa với người dùng/hệ thống. Design review và implementation tests kiểm tra chi tiết nội bộ.
+Scenarios should not force specific classes, methods, or database tables unless those are part of an external contract. Acceptance should describe behavior meaningful to users and the system. Design reviews and implementation tests verify internal structure.
 
-### 5.2. Mỗi Then cần evidence
+### 5.2. Every `Then` Needs Evidence
 
-| Then | Evidence gợi ý |
+| `Then` | Suggested Evidence |
 |---|---|
 | Operation recorded as pending/unknown | Integration test + durable state query. |
 | No new logical operation | Trace/reference assertion. |
 | Reconciliation can query outcome | Provider sandbox contract test. |
-| No second payment effect | Provider ledger/mock ledger + idempotency assertion. |
+| No second payment effect | Provider/mock ledger + idempotency assertion. |
 
-### 5.3. Scenario Outline cho nhiều biến thể
+### 5.3. Scenario Outlines for Multiple Variants
 
 ~~~gherkin
 Scenario Outline: Retry policy respects provider response
@@ -208,70 +208,70 @@ Examples:
   | HTTP 503        | bounded backoff       | retryable   |
 ~~~
 
-Các giá trị và mapping trong ví dụ phải theo provider contract thực tế. Không mặc định mọi 503 đều an toàn để retry hoặc mọi timeout đều có nghĩa request chưa được commit.
+Values and mappings in examples must reflect real provider contracts. Never assume every 503 is safe to retry or every timeout means the request never committed.
 
-## 6. Định nghĩa scope và cohort trước khi chọn ngưỡng
+## 6. Defining Scope and Cohorts Before Picking Thresholds
 
-Một ngưỡng không có scope sẽ dễ bị diễn giải sai. Ghi rõ:
+A threshold without scope invites misinterpretation. Specify:
 
-- Service/API/route hoặc user journey.
+- Service, API, route, or user journey.
 - Region/zone.
-- Tenant tier hoặc customer cohort.
+- Tenant tier or customer cohort.
 - Client/app version.
 - Dependency/provider.
 - Environment (unit, staging, sandbox, canary, production).
-- Workload mix và traffic level.
+- Workload mix and traffic level.
 - Data state/transaction type.
 
-### 6.1. Ví dụ
+### 6.1. Example
 
-Không đủ:
+Insufficient:
 
-> Payment success rate phải trên 99%.
+> Payment success rate must exceed 99%.
 
-Rõ hơn:
+Clearer:
 
-> Với logical payment operations thuộc checkout journey, phân đoạn theo provider và region, tỷ lệ operation đạt final successful outcome trong deadline nghiệp vụ phải đáp ứng SLO đã duyệt trong cửa sổ đo có sample coverage tối thiểu. Pending/unknown không được tính là success; no-data phải được báo riêng.
+> For logical payment operations in the checkout journey, segmented by provider and region, the share reaching final successful outcome within the business deadline must meet the approved SLO across measurement windows with minimum sample coverage. Pending/unknown never counts as success; no-data must be reported separately.
 
-### 6.2. Không để aggregate che cohort lỗi
+### 6.2. Do Not Let Aggregates Mask Broken Cohorts
 
-Nếu 99% traffic ở region A khỏe và 1% ở region B lỗi hoàn toàn, aggregate success vẫn có thể gần 99%. Acceptance cần kiểm tra những cohort mà risk statement nhắm tới.
+If 99% of traffic in region A succeeds while 1% in region B fails 100%, aggregate success still hovers near 99%. Acceptance must inspect the cohorts targeted by the risk statement.
 
-### 6.3. Cohort phải đủ sample
+### 6.3. Cohorts Need Enough Samples
 
-Với tenant ít traffic, một lỗi đơn lẻ có thể làm tỷ lệ dao động mạnh. Ghi:
+For low-traffic tenants, a single error swings percentages wildly. Define:
 
 - Minimum sample count.
 - Minimum observation window.
-- Confidence interval hoặc cách xử lý low-volume.
-- Fallback từ tỷ lệ sang count/oldest age khi sample thấp.
+- Confidence intervals or low-volume handling.
+- Fallback from ratios to counts/oldest age under low samples.
 - No-data state.
 
-Không kết luận “100% success” từ một sample.
+Never declare "100% success" from a single sample.
 
-## 7. Chọn metric và denominator đúng
+## 7. Choosing the Right Metrics and Denominators
 
-Metric phải phản ánh đối tượng rủi ro. Với các workflow nghiệp vụ, thường cần phân biệt **request, attempt và logical operation**.
+Metrics must match the entity at risk. In business workflows, distinguish **request, attempt, and logical operation**.
 
-### 7.1. Request success khác logical operation success
+### 7.1. Request Success Differs from Logical Operation Success
 
-Một logical payment operation có thể có ba HTTP attempts. Hai attempts timeout, attempt thứ ba trả response thành công. Request-level error rate là 2/3; logical operation cuối cùng có thể thành công đúng hạn. Ngược lại, HTTP 200 có thể chỉ xác nhận request được nhận, chưa chứng minh payment đã capture.
+One logical payment operation may involve three HTTP attempts. Two attempts time out, and the third succeeds. The request-level error rate is 2/3, yet the logical operation may succeed on time. Conversely, HTTP 200 might only confirm request receipt, not payment capture.
 
-### 7.2. Denominator phải cùng đơn vị với numerator
+### 7.2. Denominators Must Match Numerator Units
 
-Ví dụ:
+Example:
 
 \[
 \text{Logical success ratio}=
-\frac{\text{Logical operations đạt final success trong deadline}}
-{\text{Logical operations đủ điều kiện trong cohort}}
+\frac{\text{Logical operations reaching final success within deadline}}
+{\text{Eligible logical operations in cohort}}
 \]
 
-Không chia successful attempts cho logical operations. Không đếm một operation nhiều lần vì retries.
+Never divide successful attempts by logical operations. Never count one operation multiple times because of retries.
 
-### 7.3. Pending/unknown không phải success
+### 7.3. Pending/Unknown Is Not Success
 
-Định nghĩa rõ trạng thái:
+Define states explicitly:
 
 - Accepted/received.
 - In progress.
@@ -281,611 +281,611 @@ Không chia successful attempts cho logical operations. Không đếm một oper
 - Rejected before processing.
 - Cancelled/expired.
 
-Đối với metric user outcome, pending/unknown phải được xử lý theo contract: có thể là not-yet-final, overdue failure hoặc một bucket riêng. Không tự coi HTTP 202/accepted là business success.
+For user-outcome metrics, handle pending/unknown per contract: as not-yet-final, overdue failure, or a dedicated bucket. Never treat HTTP 202/accepted as business success.
 
-### 7.4. Denominator exclusions
+### 7.4. Denominator Exclusions
 
-Ghi rõ:
+Document:
 
-- Requests/operations bị loại do invalid input?
-- Internal health checks có tính không?
-- Synthetic probes có nằm chung production user metric?
-- Cancelled operations do user có loại không?
-- Duplicate events được deduplicate bằng key nào?
-- Late-arriving outcomes cập nhật cửa sổ đo ra sao?
+- Requests/operations excluded for invalid input?
+- Are internal health checks included?
+- Are synthetic probes mixed into production user metrics?
+- Are user-cancelled operations excluded?
+- Which key deduplicates duplicate events?
+- How do late-arriving outcomes update measurement windows?
 
-Mọi exclusion phải có lý do, không thay đổi tùy tiện để làm tỷ lệ đẹp hơn.
+Every exclusion needs justification—never tweak exclusions arbitrarily to inflate ratios.
 
-## 8. Chọn threshold và time window có căn cứ
+## 8. Selecting Justified Thresholds and Time Windows
 
-Một criterion như “latency dưới 500 ms” cần có cơ sở: SLO, business deadline, baseline, capacity test hoặc contract. Ngưỡng không nên được chọn chỉ vì dễ pass.
+A criterion like "latency under 500 ms" needs a basis: SLO, business deadline, baseline, capacity test, or contract. Thresholds should never be chosen merely to pass easily.
 
-### 8.1. Nguồn xác định threshold
+### 8.1. Sources for Thresholds
 
-- SLO/SLI đã được service owner và business thống nhất.
-- Contract/SLA với khách hàng hoặc provider.
-- Deadline nghiệp vụ (payment, order, settlement, notification).
-- Capacity/load test trên workload đại diện.
-- Baseline production và mức biến động bình thường.
-- Security/privacy/data integrity policy.
-- Recovery time/data objectives đã được phê duyệt.
+- SLOs/SLIs agreed upon by service owners and business.
+- Customer or provider contracts/SLAs.
+- Business deadlines (payments, orders, settlements, notifications).
+- Capacity/load tests on representative workloads.
+- Production baselines and normal variance.
+- Security, privacy, and data-integrity policies.
+- Approved recovery time/point objectives.
 
-### 8.2. Percentile và aggregate
+### 8.2. Percentiles vs. Aggregates
 
-Với latency, p95/p99 thường cho thấy tail behavior tốt hơn mean. Nhưng percentile cần đủ sample và cùng cohort/time window. Nếu sample quá thấp, báo count/range/no-data; không diễn giải p99 từ vài request.
+For latency, p95/p99 reveal tail behavior better than means. Still, percentiles need adequate samples within the same cohort and window. Under very low volume, report counts, ranges, or no-data rather than interpreting p99 from a handful of requests.
 
-### 8.3. Time window
+### 8.3. Time Windows
 
-Chọn cửa sổ phù hợp với failure mode:
+Match windows to the failure mode:
 
-| Failure mode | Window/observation phù hợp |
+| Failure Mode | Suitable Window / Observation |
 |---|---|
-| Burst/queue spike | Seconds/minutes, oldest age và rate of growth. |
-| Payment/order deadline | Theo business deadline và logical operation lifecycle. |
-| Memory leak | Nhiều giờ/ngày, có workload ổn định và peak cycle. |
-| Cache stampede | TTL expiry/burst window, origin requests và cache state. |
+| Burst / queue spike | Seconds/minutes, oldest age, growth rate. |
+| Payment/order deadline | Aligned with business deadline and logical lifecycle. |
+| Memory leak | Hours/days under steady load and peak cycles. |
+| Cache stampede | TTL expiry/burst window, origin requests, cache state. |
 | Data reconciliation | Settlement/business cycle, late-arriving records. |
-| Failover | Time to detect/switch, stabilization và data consistency window. |
+| Failover | Time to detect/switch, stabilization, consistency window. |
 
-### 8.4. Không lấy time window quá ngắn để che regression
+### 8.4. Avoid Short Windows That Hide Regressions
 
-Một test 30 giây có thể pass trước khi memory leak hoặc backlog accumulation xuất hiện. Dùng soak/load test hoặc repeated cycles nếu risk tích lũy theo thời gian.
+A 30-second test can pass before memory leaks or backlog growth appear. Run soak/load tests or repeated cycles when risk accumulates over time.
 
-### 8.5. Hysteresis và alert recovery
+### 8.5. Hysteresis and Alert Recovery
 
-Nếu acceptance có alert threshold, định nghĩa cả:
+When acceptance includes alert thresholds, specify:
 
 - Trigger threshold.
 - Evaluation window.
-- Persistence/for duration.
+- Persistence/`for` duration.
 - Clear/recovery threshold.
 - Cooldown/suppression.
-- Behavior khi no-data.
+- No-data behavior.
 
-Không chỉ kiểm tra alert firing; cần kiểm tra alert clear đúng và không flap liên tục.
+Test both alert firing and clean resolution without endless flapping.
 
-## 9. No-data, telemetry coverage và unknown states
+## 9. No-Data, Telemetry Coverage, and Unknown States
 
-Không có dữ liệu không đồng nghĩa hệ thống khỏe. Một metric có thể biến mất vì service ngừng phát, collector lỗi hoặc label thay đổi.
+Missing data does not mean a healthy system. A metric can vanish because a service stopped emitting, a collector broke, or a label changed.
 
-### 9.1. Acceptance cho telemetry
+### 9.1. Telemetry Acceptance
 
-- Metric có sample khi expected workload tồn tại.
-- Label dimensions ổn định và không làm cardinality tăng không kiểm soát.
-- Collector/exporter failure có signal riêng.
-- No-data được biểu diễn là unknown/coverage gap.
-- Dashboard hiển thị sample count và last-seen time.
-- Alert test bao gồm cả metric absent/stale.
+- Metrics emit samples whenever expected workload exists.
+- Label dimensions stay stable without unbounded cardinality.
+- Collector/exporter failures emit dedicated signals.
+- No-data renders as `unknown`/coverage gap.
+- Dashboards display sample counts and last-seen timestamps.
+- Alert tests cover absent and stale metrics.
 
-### 9.2. Ví dụ
+### 9.2. Example
 
-Không đủ:
+Insufficient:
 
-> Alert nếu payment failure rate lớn hơn 2%.
+> Alert if payment failure rate exceeds 2%.
 
-Rõ hơn:
+Clearer:
 
-> Trong cohort provider/region có đủ sample, nếu logical payment failure/overdue ratio vượt threshold đã duyệt trong evaluation window, alert phải phát. Nếu sample count thấp hoặc metric không được cập nhật trong freshness window, hệ thống phát coverage/no-data warning; không hiển thị success 100%.
+> Within provider/region cohorts having sufficient samples, if the logical payment failure/overdue ratio exceeds the approved threshold over the evaluation window, the alert must fire. If sample counts fall below floor or metrics stop updating within the freshness window, emit a coverage/no-data warning rather than showing 100% success.
 
-### 9.3. Unknown không được ép thành fail hoặc success tùy tiện
+### 9.3. Never Coerce Unknown into Pass or Fail Arbitrarily
 
-Unknown là một trạng thái có ý nghĩa. Với payment, order hoặc data pipeline, cần quy định:
+`Unknown` is a meaningful state. For payments, orders, or data pipelines, define:
 
-- Ai sở hữu unknown state?
-- Bao lâu thì overdue?
-- Cơ chế reconciliation/query là gì?
-- Khi nào chuyển sang final failure/success?
-- Có cần manual review không?
-- Người dùng nhìn thấy thông tin nào?
+- Who owns `unknown` states?
+- When does it become overdue?
+- What is the reconciliation/inquiry mechanism?
+- When does it transition to final failure or success?
+- Is manual review needed?
+- What do users see?
 
-Acceptance cần kiểm tra state transitions và audit trail, không chỉ tổng số lỗi.
+Acceptance must verify state transitions and audit trails, not just error totals.
 
-## 10. Test matrix: happy path, negative path và failure boundaries
+## 10. Test Matrix: Happy Paths, Negative Paths, and Failure Boundaries
 
-Một test duy nhất thường không đủ để chứng minh action khắc phục. Dùng test matrix để bao phủ điều kiện tạo ra incident và các biến thể có thể làm control thất bại.
+A single test rarely proves a corrective action. Use a test matrix covering the conditions that caused the incident plus variants that could defeat the control.
 
-### 10.1. Các nhóm test
+### 10.1. Test Categories
 
-| Nhóm | Mục đích | Ví dụ |
+| Category | Purpose | Example |
 |---|---|---|
-| **Happy path** | Hành vi bình thường vẫn đúng. | Payment success một lần. |
-| **Negative path** | Từ chối input/behavior không hợp lệ. | Invalid payment request không retry. |
-| **Boundary** | Kiểm tra giới hạn. | Attempts đúng bằng budget, deadline sát ngưỡng. |
-| **Concurrency** | Kiểm tra tranh chấp/đồng thời. | Hai requests cùng idempotency key. |
-| **Retry/replay** | Kiểm tra lặp và delivery semantics. | Duplicate callback, retry sau timeout. |
-| **Partial failure** | Một phần hệ thống thành công, phần khác không. | Provider capture nhưng response mất. |
-| **Dependency failure** | Thành phần ngoài lỗi/slow/unavailable. | 429, 503, connection reset, DNS failure. |
-| **Recovery** | Khôi phục và reconcile. | Provider phục hồi, pending operation được giải quyết. |
-| **Regression** | Hành vi cũ không bị phá. | Checkout latency và other providers giữ SLO. |
-| **No-data/observability** | Kiểm tra telemetry gap. | Metric stale, exporter down. |
+| **Happy path** | Normal behavior still works. | Single successful payment. |
+| **Negative path** | Reject invalid inputs/behaviors. | Invalid payment request does not retry. |
+| **Boundary** | Test limits. | Attempts exactly equal to budget; deadline at edge. |
+| **Concurrency** | Test contention/parallelism. | Two requests with same idempotency key. |
+| **Retry/replay** | Test repetition and delivery semantics. | Duplicate callbacks; retry after timeout. |
+| **Partial failure** | Part succeeds while part fails. | Provider captures yet response drops. |
+| **Dependency failure** | External component fails/slows/drops. | 429, 503, connection reset, DNS failure. |
+| **Recovery** | Restoration and reconciliation. | Provider recovers; pending operation resolves. |
+| **Regression** | Existing behavior stays unbroken. | Checkout latency and other providers keep SLO. |
+| **No-data/observability** | Check telemetry gaps. | Stale metrics, exporter down. |
 
-### 10.2. Ma trận phải bắt nguồn từ failure timeline
+### 10.2. Matrices Must Trace to the Failure Timeline
 
-Lấy các bước của incident:
+Follow the incident sequence:
 
-1. Client gửi payment request.
-2. Gateway forward request.
-3. Provider nhận và capture.
-4. Response bị timeout.
-5. Client/gateway retry.
-6. Service ghi state không chắc chắn.
-7. Callback hoặc status inquiry đến muộn.
-8. Reconciliation cập nhật final state.
+1. Client sends payment request.
+2. Gateway forwards request.
+3. Provider receives and captures.
+4. Response times out.
+5. Client/gateway retries.
+6. Service records uncertain state.
+7. Callback or status inquiry arrives late.
+8. Reconciliation writes final state.
 
-Với từng bước, hỏi: điều gì có thể fail trước/sau commit? Request có bị gửi lại? Side effect có lặp? State có durable? Evidence có đủ để xác nhận?
+At each step ask: what can fail before/after commit? Could the request resend? Could side effects repeat? Is state durable? Is evidence sufficient?
 
-### 10.3. Đừng chỉ test lỗi giống hệt incident
+### 10.3. Do Not Test Only the Exact Incident Error
 
-Incident có thể được kích hoạt bởi provider timeout, nhưng action sửa retry policy cần test cả 429, 503, connection reset, slow response, duplicate callback và partial commit. Test đúng một symptom có thể bỏ sót failure mechanism.
+Even if the incident started with a provider timeout, retry-policy fixes must test 429, 503, connection reset, slow responses, duplicate callbacks, and partial commits. Testing one symptom misses the failure mechanism.
 
-## 11. Acceptance cho prevention actions
+## 11. Acceptance for Prevention Actions
 
-Prevention actions làm giảm likelihood hoặc loại bỏ weakness. Acceptance phải chứng minh trigger/vulnerability đã được xử lý trong scope.
+Prevention actions cut likelihood or eliminate weaknesses. Acceptance must prove the trigger/vulnerability is controlled within scope.
 
-| Action | Acceptance gợi ý |
+| Action | Suggested Acceptance |
 |---|---|
-| Retry budget | Attempts/logical operation không vượt budget trong mọi test response classes; deadline propagation giữ nguyên. |
-| Idempotency | Same logical key qua retries/duplicates tạo tối đa một side effect; replay không làm sai state. |
-| Config validation | Cấu hình ngoài policy bị chặn trước deploy; lỗi có message và owner rõ. |
-| Schema compatibility | Old/new clients chạy trong rollout window mà không mất field/state. |
-| Query/index fix | Execution plan và latency trên workload/data volume đại diện đạt guard; correctness không đổi. |
-| Bounded queue | Producer không thể tạo backlog vượt bound; admission response có semantics rõ. |
-| Tenant fairness | Một tenant burst không làm tenant khác vượt fairness/deadline criteria. |
+| Retry budget | Attempts/logical op stay within budget across all test response classes; deadline propagation preserved. |
+| Idempotency | Same logical key across retries/duplicates produces at most one side effect; replays keep state valid. |
+| Config validation | Out-of-policy configs blocked pre-deploy with clear errors and owners. |
+| Schema compatibility | Old/new clients run concurrently during rollout without losing fields/state. |
+| Query/index fix | Execution plans and latency on representative load/data meet guards; correctness unchanged. |
+| Bounded queue | Producers cannot build backlogs past bound; admission responses have explicit semantics. |
+| Tenant fairness | One tenant's burst never pushes other tenants past fairness/deadline criteria. |
 
-### 11.1. Test invariants, không chỉ test implementation
+### 11.1. Test Invariants, Not Just Implementation
 
-Ví dụ invariant:
+Example invariants:
 
-- Một logical payment operation không tạo hai capture effects.
-- Một order chỉ có một final state hợp lệ.
-- Tenant A không thể chiếm worker capacity dành cho tenant B.
-- Một event replay không làm tăng số lần side effect.
-- Config production luôn nằm trong policy đã duyệt.
+- One logical payment operation never produces two capture effects.
+- An order has only one valid final state.
+- Tenant A cannot consume worker capacity reserved for Tenant B.
+- Event replays never multiply side effects.
+- Production configs always conform to approved policy.
 
-Invariant nên được kiểm tra ở nhiều lớp: unit, integration, contract, concurrency, migration và end-to-end.
+Test invariants across layers: unit, integration, contract, concurrency, migration, and end-to-end.
 
-### 11.2. Prevention có thể cần rollout guard
+### 11.2. Prevention Can Still Need Rollout Guards
 
-Acceptance trước deploy có thể pass, nhưng rollout vẫn có thể làm phát sinh regression. Thêm:
+Pre-deploy acceptance can pass while production rollout triggers regressions. Add:
 
-- Canary scope và sample requirement.
-- Stop/rollback threshold.
+- Canary scope and sample requirements.
+- Stop/rollback thresholds.
 - Compatibility checks.
-- Config snapshot và rollback procedure.
-- Owner trực trong rollout.
+- Config snapshots and rollback steps.
+- Designated rollout owner.
 
-## 12. Acceptance cho mitigation và containment actions
+## 12. Acceptance for Mitigation and Containment Actions
 
-Mitigation giảm blast radius hoặc hậu quả khi lỗi xảy ra. Tiêu chí phải chứng minh **failure vẫn có thể xảy ra nhưng được giới hạn**.
+Mitigation cuts blast radius or consequences when faults happen. Criteria must prove **failures can still occur while remaining bounded**.
 
-| Action | Acceptance gợi ý |
+| Action | Suggested Acceptance |
 |---|---|
-| Bulkhead | Dependency A saturation không chiếm pool/worker budget của dependency B. |
-| Circuit breaker | Sau điều kiện trip, calls bị giới hạn; half-open probe an toàn; recovery không gây thundering herd. |
-| Rate/concurrency limit | Tải vượt budget bị reject/defer theo policy; accepted core workload vẫn đạt SLO. |
-| Bounded queue | Queue size/age không vượt bound; backpressure và DLQ behavior rõ. |
-| Graceful degradation | Feature phụ bị giảm; core journey và data correctness giữ invariant. |
-| Failover | Traffic chuyển trong ngưỡng; target có capacity; dữ liệu nhất quán theo RPO/RTO đã duyệt. |
-| Rollback | Version/config cũ được khôi phục; schema/data compatibility không gây mất dữ liệu. |
+| Bulkhead | Saturation of dependency A never exhausts pool/worker budget for dependency B. |
+| Circuit breaker | Past trip threshold, calls are throttled; half-open probes run safely; recovery avoids thundering herds. |
+| Rate/concurrency limit | Excess load is rejected/deferred per policy; accepted core load stays within SLO. |
+| Bounded queue | Queue size/age stays bounded; backpressure and DLQ behavior are clear. |
+| Graceful degradation | Secondary features degrade while core journeys and data invariants hold. |
+| Failover | Traffic shifts within threshold; target has capacity; data consistency meets approved RPO/RTO. |
+| Rollback | Previous version/config restores cleanly; schema/data compatibility prevents data loss. |
 
-### 12.1. Đo cả phần bị từ chối/deferred
+### 12.1. Measure Rejected and Deferred Demand Too
 
-Một rate limiter có thể làm accepted requests latency đẹp hơn bằng cách từ chối nhiều requests. Acceptance phải xem:
+A rate limiter can make accepted-request latency look great by rejecting half the users. Acceptance must check:
 
 - Goodput.
 - Rejected/deferred demand.
 - Queue age.
-- User journey outcome.
-- Fairness theo tenant/priority.
+- User journey outcomes.
+- Fairness by tenant/priority.
 - Data correctness.
 
-### 12.2. Mitigation không được phá core invariant
+### 12.2. Mitigations Must Not Break Core Invariants
 
-Ví dụ stale cache có thể giảm latency nhưng không được phục vụ trạng thái payment/order cũ nếu contract yêu cầu freshness. Degraded mode phải có policy rõ cho từng data class.
+Stale caches cut latency yet must not serve outdated payment/order state where contracts require freshness. Degraded modes need explicit rules per data class.
 
-## 13. Acceptance cho detection và alerting actions
+## 13. Acceptance for Detection and Alerting Actions
 
-Detection actions cần kiểm tra cả **signal correctness và operational actionability**.
+Detection actions must verify both **signal correctness and operational actionability**.
 
-### 13.1. Signal correctness
+### 13.1. Signal Correctness
 
-- Metric đo đúng entity (request/attempt/logical operation).
-- Numerator/denominator cùng scope.
-- Label theo service, region, provider, tenant class phù hợp.
-- Late/duplicate events không làm double count.
-- Threshold có nguồn và time window.
-- No-data/stale samples được phát hiện.
+- Metrics count the intended entity (request, attempt, or logical operation).
+- Numerators and denominators match scope.
+- Labels cover service, region, provider, and tenant class appropriately.
+- Late/duplicate events do not double count.
+- Thresholds cite sources and time windows.
+- No-data/stale samples are detected.
 
-### 13.2. Alert actionability
+### 13.2. Alert Actionability
 
-- Có severity và owner/rotation.
-- Có context đủ để triage.
-- Có runbook link và first checks.
-- Không chứa PII/secrets.
-- Có deduplication/grouping hợp lý.
-- Có clear condition và recovery behavior.
-- Alert test chứng minh notification route.
+- Severity and owner/rotation assigned.
+- Context sufficient for triage.
+- Runbook link and first checks attached.
+- Zero PII or secrets in payloads.
+- Sensible deduplication/grouping.
+- Explicit clear conditions and recovery behavior.
+- Alert tests verify notification routing.
 
-### 13.3. Precision và coverage
+### 13.3. Precision and Coverage
 
-Một alert có thể quá nhạy, gây false positives; hoặc quá lỏng, bỏ lỡ impact. Acceptance nên có:
+Alerts can be overly noisy (false positives) or overly loose (missing impact). Include:
 
-- Test positive cases phải phát.
-- Test negative cases không phát.
-- Test no-data/stale.
-- Sample coverage.
-- Paging policy/notification target.
-- Tuning/rollback plan.
+- Positive cases that must fire.
+- Negative cases that must stay silent.
+- No-data/stale tests.
+- Sample coverage checks.
+- Paging policies/notification targets.
+- Tuning/rollback plans.
 
-Không hứa một tỷ lệ false positive tuyệt đối nếu chưa có dữ liệu; có thể định nghĩa target trong time window và cách review.
+Never promise an absolute zero false-positive rate without data; define review targets and windows instead.
 
-## 14. Acceptance cho recovery và data correctness
+## 14. Acceptance for Recovery and Data Correctness
 
-Recovery actions cần chứng minh trạng thái cuối đúng, không chỉ service đã trả lời request.
+Recovery actions must prove accurate final state, not just that services respond.
 
-### 14.1. Data invariants
+### 14.1. Data Invariants
 
-Ví dụ:
+Examples:
 
-- Không duplicate transaction/charge.
-- Không mất accepted operation.
-- Order state transition hợp lệ.
-- Ledger và provider record reconcile được.
-- Tenant isolation không bị vi phạm.
-- Replay/reprocess không tạo side effect trùng.
+- Zero duplicate transactions/charges.
+- Zero lost accepted operations.
+- Valid order state transitions.
+- Ledger reconciles with provider records.
+- Tenant isolation preserved.
+- Replay/reprocessing creates no duplicate side effects.
 
-### 14.2. Reconciliation acceptance
+### 14.2. Reconciliation Acceptance
 
-- Mỗi unknown operation có stable reference.
-- Query/status lookup có timeout/retry budget.
-- Final state cập nhật idempotently.
-- Mismatch được quarantine/escalate.
-- Audit trail giữ source, timestamp và decision.
-- Backlog có oldest age/owner.
-- Manual intervention có approval và evidence.
+- Every unknown operation has a stable reference.
+- Status inquiries enforce timeout/retry budgets.
+- Final states update idempotently.
+- Mismatches are quarantined/escalated.
+- Audit trails capture source, timestamp, and decision.
+- Backlogs track oldest age and owner.
+- Manual interventions carry approval and evidence.
 
-### 14.3. Recovery completion khác service health
+### 14.3. Recovery Completion Differs from Service Health
 
-Database CPU trở lại bình thường không chứng minh mọi order/payment đã được giải quyết. Acceptance cần kiểm tra:
+Database CPU returning to normal does not prove all orders/payments resolved. Check:
 
-- User-facing journey.
-- Logical operations còn pending/unknown.
+- User-facing journeys.
+- Remaining pending/unknown logical operations.
 - Data reconciliation.
-- Backlog/queue drain.
+- Backlog/queue draining.
 - Cohort/region/version coverage.
-- Side effects và downstream consistency.
+- Downstream consistency and side effects.
 
-## 15. Acceptance cho runbook, training và operational readiness
+## 15. Acceptance for Runbooks, Training, and Operational Readiness
 
-Một runbook có thể tồn tại nhưng người trực không tìm thấy hoặc không thực hiện an toàn. Một buổi training có thể diễn ra nhưng chưa chứng minh năng lực.
+A runbook may exist yet remain unfindable or unsafe to run. Training may occur without proving competence.
 
-### 15.1. Runbook acceptance
+### 15.1. Runbook Acceptance
 
-- Trigger và scope rõ.
-- Preconditions/permissions được liệt kê.
-- Lệnh có expected output và side effects.
-- Có abort/rollback conditions.
-- Có escalation owner.
-- Có bước xác minh user/data recovery.
-- Links tới dashboard/alerts còn hoạt động.
-- Người trực thực hiện được trong exercise.
+- Clear trigger and scope.
+- Preconditions/permissions listed.
+- Commands state expected outputs and side effects.
+- Abort/rollback conditions included.
+- Escalation owner listed.
+- User/data recovery verification steps included.
+- Links to dashboards/alerts work.
+- Responders execute it successfully in exercises.
 
-### 15.2. Training/exercise acceptance
+### 15.2. Training / Exercise Acceptance
 
-- Scenario mô phỏng failure mechanism có liên quan.
-- Người tham gia có role và decision authority rõ.
-- Rubric chấm được triage, communication, containment và verification.
-- Các bước nguy hiểm được thực hiện trong sandbox/safe environment.
-- Gaps tạo thành actions mới có owner.
-- Retest xác nhận năng lực cải thiện.
+- Scenario simulates a relevant failure mechanism.
+- Participants have explicit roles and decision authority.
+- Rubric grades triage, communication, containment, and verification.
+- Hazardous steps run in sandboxes/safe environments.
+- Gaps spawn new owned actions.
+- Retests verify improved capability.
 
-### 15.3. Không nghiệm thu bằng attendance
+### 15.3. Do Not Verify Competence via Attendance
 
-Số người tham dự là output, không phải bằng chứng competence. Cần quan sát:
+Headcount is an output, not proof of capability. Observe that responders:
 
-- Người trực nhận biết impact.
-- Chọn đúng escalation/IC.
-- Không retry/rollback mù.
-- Giữ data invariants.
-- Xác nhận recovery.
-- Ghi timeline và communicate theo policy.
+- Recognize impact.
+- Pick the right escalation/IC.
+- Avoid blind retries/rollbacks.
+- Preserve data invariants.
+- Verify recovery.
+- Log timelines and communicate per policy.
 
-## 16. Acceptance cho rollout, canary và rollback
+## 16. Acceptance for Rollout, Canary, and Rollback
 
-Một action có thể pass test nhưng thất bại khi triển khai do config drift, traffic mix, data volume hoặc client version khác môi trường test.
+An action can pass tests yet fail in rollout due to config drift, traffic mix, data volume, or client versions differing from test environments.
 
-### 16.1. Rollout acceptance
+### 16.1. Rollout Acceptance
 
-- Canary scope được xác định theo region/tenant/percentage.
-- Sample size đủ để đánh giá.
-- User/business SLI được quan sát cùng dependency/resource signals.
-- Stop conditions và rollback threshold rõ.
-- Có người trực/decision owner trong rollout.
-- Không mở rộng khi telemetry coverage không đủ.
-- Có kế hoạch rollback và kiểm tra data/schema compatibility.
+- Canary scope defined by region, tenant, or percentage.
+- Sample size sufficient to judge.
+- User/business SLIs watched alongside dependency/resource signals.
+- Stop conditions and rollback thresholds clear.
+- Designated on-call/decision owner during rollout.
+- No expansion when telemetry coverage is insufficient.
+- Rollback plan and data/schema compatibility verified.
 
-### 16.2. Stop/rollback conditions
+### 16.2. Stop / Rollback Conditions
 
-Ví dụ:
+Examples:
 
-| Signal | Hành động |
+| Signal | Action |
 |---|---|
-| Logical success SLI vượt error budget guard | Dừng rollout, đánh giá rollback. |
-| Duplicate effect hoặc data invariant violation | Dừng ngay, kích hoạt incident/data safety procedure. |
-| Pool saturation hoặc queue oldest age tăng vượt guard | Không mở rộng cohort; kiểm tra capacity/mitigation. |
-| Canary telemetry no-data | Dừng mở rộng vì không đủ bằng chứng. |
-| Error/latency tăng nhưng sample thấp | Giữ canary, thu thập thêm evidence theo policy. |
+| Logical success SLI breaches error-budget guard | Pause rollout, evaluate rollback. |
+| Duplicate effect or data invariant violation | Stop immediately, trigger incident/data-safety procedure. |
+| Pool saturation or queue oldest age crosses guard | Do not expand cohort; inspect capacity/mitigation. |
+| Canary telemetry no-data | Halt expansion due to insufficient evidence. |
+| Error/latency spike with low samples | Hold canary, gather more evidence per policy. |
 
-Ngưỡng phải được service/business owner duyệt theo SLO và risk. Ví dụ trên không phải con số mặc định.
+Thresholds require service/business owner approval per SLO and risk. Examples above are not universal defaults.
 
-### 16.3. Rollback acceptance
+### 16.3. Rollback Acceptance
 
-Không chỉ kiểm tra nút rollback:
+Do not test only the rollback button:
 
-- Version/config trước đó còn deployable?
-- Schema có tương thích ngược?
-- Event/message đã ghi có đọc được bởi version cũ?
-- In-flight operations được xử lý ra sao?
-- Feature flag có thể disable đúng scope?
-- Rollback có tạo data loss hoặc duplicate?
-- Sau rollback, user journey và data state được xác minh?
+- Are prior versions/configs still deployable?
+- Are schemas backward-compatible?
+- Can old versions read newly written events/messages?
+- How are in-flight operations handled?
+- Can feature flags disable at the exact scope?
+- Does rollback risk data loss or duplicates?
+- Post-rollback, are user journeys and data state verified?
 
-### 16.4. Khi rollback không an toàn
+### 16.4. When Rollback Is Unsafe
 
-Nếu migration irreversible hoặc data format không tương thích, acceptance phải định nghĩa forward-fix, restore/reconcile và decision authority. Không ghi “rollback supported” nếu chưa có test.
+If migrations are irreversible or data formats incompatible, acceptance must define forward-fix, restore/reconcile, and decision authority. Never mark "rollback supported" without testing it.
 
-## 17. Acceptance cho security, privacy và access control
+## 17. Acceptance for Security, Privacy, and Access Control
 
-Action khắc phục có thể làm thay đổi telemetry, log, runbook, automation hoặc quyền vận hành. Acceptance cần kiểm tra rủi ro mới.
+Corrective actions can touch telemetry, logs, runbooks, automation, or permissions. Verify no new risks appear.
 
-### 17.1. Security acceptance
+### 17.1. Security Acceptance
 
-- Chỉ service/role được phép mới truy cập dữ liệu và thao tác.
-- Least privilege được giữ.
-- Secret/token không xuất hiện trong logs, metrics labels, traces hoặc ticket.
-- Audit events ghi actor, action, timestamp và result.
-- Automation không thể thực hiện destructive command ngoài scope.
-- Break-glass access có expiry và review.
+- Only authorized services/roles access data and operations.
+- Least privilege preserved.
+- Zero secrets/tokens in logs, metric labels, traces, or tickets.
+- Audit events record actor, action, timestamp, and result.
+- Automation cannot run destructive commands out of scope.
+- Break-glass access carries expiry and review.
 
-### 17.2. Privacy/data minimization
+### 17.2. Privacy / Data Minimization
 
-- Không đưa raw PII vào metric labels.
-- Log/trace chỉ giữ dữ liệu cần thiết.
-- Retention phù hợp policy.
-- Dashboard theo tenant dùng access control.
-- Evidence link không mở rộng quyền xem dữ liệu.
+- Zero raw PII in metric labels.
+- Logs/traces keep only necessary fields.
+- Retention aligns with policy.
+- Per-tenant dashboards enforce access control.
+- Evidence links do not widen viewing permissions.
 
-### 17.3. Automation acceptance
+### 17.3. Automation Acceptance
 
-Với runbook automation hoặc remediation bot:
+For runbook automation or remediation bots:
 
-- Dry-run/preview hiển thị target và impact.
-- Scope allowlist được kiểm tra.
-- Có confirmation/approval theo mức nguy hiểm.
-- Retry/idempotency của automation được xác định.
-- Timeout/partial execution có recovery path.
-- Audit trail đầy đủ.
-- Abort/kill switch hoạt động.
+- Dry-run/preview displays targets and impact.
+- Scope allowlists enforced.
+- Confirmation/approval matches hazard level.
+- Automation retries/idempotency defined.
+- Recovery paths exist for timeouts/partial execution.
+- Complete audit trails.
+- Working abort/kill switches.
 
-## 18. Test data và môi trường kiểm chứng
+## 18. Test Data and Verification Environments
 
-Acceptance chỉ đáng tin nếu dữ liệu và môi trường đủ đại diện cho failure mechanism.
+Acceptance is credible only when data and environments represent the failure mechanism adequately.
 
-### 18.1. Test data
+### 18.1. Test Data
 
-- Đại diện cho volume/cardinality production.
-- Có edge cases và malformed records.
-- Có tenant skew/hot key nếu liên quan.
-- Có dữ liệu late/duplicate/out-of-order.
-- Có state pending/unknown/partial commit.
-- Được anonymize/synthetic theo policy.
+- Reflects production volume/cardinality.
+- Includes edge cases and malformed records.
+- Includes tenant skew/hot keys where relevant.
+- Includes late, duplicate, and out-of-order events.
+- Includes pending, unknown, and partial-commit states.
+- Anonymized or synthetic per policy.
 
-### 18.2. Environment parity
+### 18.2. Environment Parity
 
-Ghi rõ khác biệt giữa:
+Document differences among:
 
 - Unit/local.
-- Integration test.
-- Contract sandbox.
+- Integration tests.
+- Contract sandboxes.
 - Staging/pre-production.
 - Canary.
 - Production observation.
 
-Một test pass ở staging với 100 operations không chứng minh queue fairness ở 10 triệu events hoặc provider quota ở production. Nếu không thể tái tạo production, ghi limitation và bổ sung canary/guarded rollout.
+Passing staging with 100 operations does not prove queue fairness at 10 million events or production provider quotas. When production cannot be mirrored, document limitations and add canary/guarded rollouts.
 
-### 18.3. Không dùng production data tùy tiện
+### 18.3. Do Not Use Production Data Recklessly
 
-Test cần bảo vệ dữ liệu thật:
+Protect live data:
 
-- Không chạy destructive test trên live customer records.
-- Dùng sandbox/synthetic accounts cho payment.
-- Mask/tokenize dữ liệu khi cần.
-- Có approval và blast-radius guard cho production experiments.
-- Lưu test evidence mà không sao chép secrets/PII.
+- Never run destructive tests against live customer records.
+- Use sandbox/synthetic accounts for payments.
+- Mask/tokenize data where needed.
+- Require approvals and blast-radius guards for production experiments.
+- Archive test evidence without copying secrets or PII.
 
-## 19. Flaky tests, test quality và false confidence
+## 19. Flaky Tests, Test Quality, and False Confidence
 
-Một test pass một lần không luôn là bằng chứng đủ. Flaky tests có thể che lỗi hoặc khiến đội bỏ qua test.
+A single passing run is not always sufficient evidence. Flaky tests mask defects or train teams to ignore failures.
 
-### 19.1. Tiêu chí cho test đáng tin
+### 19.1. Criteria for Trustworthy Tests
 
-- Deterministic hoặc có variance được kiểm soát.
-- Có setup/teardown và isolation.
-- Không phụ thuộc thứ tự test.
-- Timeout/retry của test không che lỗi hệ thống.
-- Assertions kiểm tra outcome/invariant.
-- Failure output đủ context để triage.
-- Có ownership và cadence bảo trì.
+- Deterministic or bounded variance.
+- Proper setup/teardown and isolation.
+- Independent of test execution order.
+- Test timeouts/retries do not hide system bugs.
+- Assertions check outcomes/invariants.
+- Failure outputs supply enough context for triage.
+- Clear ownership and maintenance cadence.
 
-### 19.2. Khi test flaky
+### 19.2. When a Test Is Flaky
 
-- Ghi flaky rate và failure pattern.
-- Không đơn giản tăng retry count để làm pipeline xanh.
-- Phân loại environment instability và product defect.
-- Có quarantine policy với owner và expiry.
-- Không bỏ qua test bảo vệ data/security invariant.
-- Tạo action sửa nguyên nhân flaky.
+- Record flaky rate and failure patterns.
+- Never just bump retries to turn CI green.
+- Separate environment instability from product defects.
+- Enforce a quarantine policy with owner and expiry.
+- Never skip tests protecting data or security invariants.
+- Open an action to fix the root cause of flakiness.
 
-### 19.3. Acceptance cho test suite
+### 19.3. Acceptance for Test Suites
 
-Một action thêm test nên xác định:
+An action adding tests should specify:
 
-- Scenario nào được bao phủ?
-- Assertion nào chứng minh invariant?
-- Test chạy ở pipeline/stage nào?
-- Có thể tái hiện regression cũ không?
-- Test có chạy khi code path/config liên quan thay đổi?
-- Failure có chặn release theo policy không?
+- Which scenarios are covered?
+- Which assertions prove invariants?
+- Which pipeline stage runs the tests?
+- Can they reproduce the historical regression?
+- Do they trigger whenever relevant code/configs change?
+- Do failures block releases per policy?
 
-### 19.4. Không nhầm code coverage với risk coverage
+### 19.4. Do Not Confuse Code Coverage with Risk Coverage
 
-Line/branch coverage cao không chứng minh các failure modes quan trọng đã được test. Đo coverage theo **risk scenario và invariant**:
+High line/branch coverage does not prove critical failure modes were tested. Track coverage by **risk scenarios and invariants**:
 
 - Retry after timeout.
-- Duplicate callback.
-- Partial commit.
+- Duplicate callbacks.
+- Partial commits.
 - Queue saturation.
 - Tenant starvation.
-- No-data/collector outage.
-- Rollback sau schema migration.
+- No-data/collector outages.
+- Rollbacks after schema migrations.
 
-## 20. Test matrix cho action payment timeout
+## 20. Test Matrix for Payment Timeout Actions
 
-Giả sử action khắc phục là stable idempotency reference + durable pending state + reconciliation.
+Assume the corrective action implements stable idempotency references + durable pending state + reconciliation.
 
-| Scenario | Expected behavior | Invariant/evidence |
+| Scenario | Expected Behavior | Invariant / Evidence |
 |---|---|---|
-| Provider success response | Operation final success. | Một logical operation, một effect. |
-| Provider 429 | Tôn trọng Retry-After/budget. | Không retry storm. |
-| Connect timeout trước khi request tới provider | Retry theo policy. | Stable reference giữ nguyên. |
-| Response timeout sau capture | State pending/unknown. | Không tạo operation mới. |
-| Duplicate callback | Callback xử lý idempotently. | Final state không đổi sai; effect không lặp. |
-| Callback đến trước response | State machine xử lý out-of-order. | Không regression final state. |
-| Provider status lookup unavailable | Retry inquiry có budget, giữ unknown. | Không tự kết luận failed/success. |
-| Reconciliation replay | Cập nhật state an toàn nhiều lần. | Idempotent update. |
-| DB write fail sau provider capture | Recovery path giữ reference và reconcile. | Không mất dấu transaction. |
-| Duplicate client submit | Cùng logical key được deduplicate. | Không duplicate charge. |
-| Region failover | Operation có thể tra cứu ở vùng khác theo contract. | Consistency/audit invariant. |
-| Telemetry absent | No-data/coverage alert. | Không báo healthy giả. |
+| Provider success response | Operation final success. | One logical operation, one effect. |
+| Provider 429 | Honor `Retry-After`/budget. | No retry storm. |
+| Connect timeout before reaching provider | Retry per policy. | Stable reference unchanged. |
+| Response timeout after capture | State pending/unknown. | No new operation created. |
+| Duplicate callback | Callback handled idempotently. | Final state intact; no duplicate effects. |
+| Callback arrives before response | State machine handles out-of-order. | No regression of final state. |
+| Provider status lookup unavailable | Bounded inquiry retry; stay unknown. | Never guess failed/success. |
+| Reconciliation replay | Safe repeated state updates. | Idempotent updates. |
+| DB write fails after provider capture | Recovery path keeps reference and reconciles. | Transaction never lost. |
+| Duplicate client submit | Same logical key deduplicated. | Zero duplicate charges. |
+| Region failover | Operation queryable in other region per contract. | Consistency/audit invariants. |
+| Telemetry absent | No-data/coverage alert. | Never show false healthy. |
 
-### 20.1. Acceptance criteria minh họa cho matrix
+### 20.1. Illustrative Acceptance Criteria for the Matrix
 
-1. Stable reference giữ nguyên xuyên retries, callbacks và reconciliation.
-2. Mọi timeout có thể xảy ra sau provider commit được lưu pending/unknown.
-3. Một logical operation tạo tối đa một payment effect trong các scenarios đã xác định.
-4. Final state không bị callback cũ ghi đè.
-5. Reconciliation có bounded retry, owner và audit trail.
-6. Unknown operation quá deadline được phát hiện theo provider/region.
-7. No-data của telemetry không bị tính là success.
+1. Stable reference persists across retries, callbacks, and reconciliation.
+2. Every timeout possible after provider commit records pending/unknown.
+3. One logical operation creates at most one payment effect across defined scenarios.
+4. Final states cannot be overwritten by stale callbacks.
+5. Reconciliation enforces bounded retries, an owner, and an audit trail.
+6. Unknown operations past deadline are detected by provider/region.
+7. Missing telemetry never counts as success.
 
-## 21. Thu thập evidence và lưu traceability
+## 21. Collecting Evidence and Preserving Traceability
 
-Evidence cần cho phép reviewer tái dựng vì sao tiêu chí được đánh dấu pass.
+Evidence should allow reviewers to reconstruct why each criterion passed.
 
-### 21.1. Evidence package
+### 21.1. Evidence Package
 
-Một package có thể gồm:
+A package can contain:
 
-- Action ID và source finding.
+- Action ID and source finding.
 - Acceptance criteria version.
 - Test plan/scenario IDs.
-- Environment, build/config version và test data reference.
-- Expected/actual results.
-- Logs/trace/dashboard links đã được phân quyền.
-- Test output và failure/exception list.
-- Rollout/rollback record.
-- Game day report.
-- Verifier/approver và timestamp.
-- Residual risk/limitations.
+- Environment, build/config version, and test data references.
+- Expected vs. actual results.
+- Access-controlled logs, traces, and dashboard links.
+- Test outputs and failure/exception lists.
+- Rollout/rollback records.
+- Game day reports.
+- Verifier/approver and timestamps.
+- Residual risks and limitations.
 
-### 21.2. Traceability matrix
+### 21.2. Traceability Matrix
 
-| Risk/finding | Acceptance criterion | Test/evidence | Result | Verifier |
+| Risk / Finding | Acceptance Criterion | Test / Evidence | Result | Verifier |
 |---|---|---|---|---|
-| Retry amplification | Attempts/op trong budget | Retry matrix test | Pass/Fail | Payment owner |
-| Duplicate effect | Một logical op tối đa một effect | Timeout-after-capture test | Pass/Fail | Data owner |
-| Unknown state | Pending/unknown được lưu durable | DB/integration assertion | Pass/Fail | Payment reviewer |
-| Delayed detection | Overdue alert phát đúng route | Alert test/game day | Pass/Fail | SRE |
-| Recovery gap | Reconciliation xác định final state | Replay/reconcile test | Pass/Fail | Reliability lead |
+| Retry amplification | Attempts/op within budget | Retry matrix test | Pass/Fail | Payment owner |
+| Duplicate effect | One logical op, at most one effect | Timeout-after-capture test | Pass/Fail | Data owner |
+| Unknown state | Pending/unknown persisted durably | DB/integration assertions | Pass/Fail | Payment reviewer |
+| Delayed detection | Overdue alert routes accurately | Alert test / game day | Pass/Fail | SRE |
+| Recovery gap | Reconciliation resolves final state | Replay/reconcile test | Pass/Fail | Reliability lead |
 
-### 21.3. Evidence phải có version
+### 21.3. Version Your Evidence
 
-Khi acceptance criteria hoặc implementation thay đổi, lưu version/revision để biết test nào xác nhận revision nào. Không gắn một screenshot cũ vào ticket mới mà không rõ config/build.
+When acceptance criteria or implementations change, record versions/revisions so everyone knows which test validated which revision. Never attach an old screenshot to a new ticket without noting build and config versions.
 
-### 21.4. Evidence retention
+### 21.4. Evidence Retention
 
-Theo policy của tổ chức:
+Per organizational policy:
 
-- Lưu link bền vững.
-- Giữ access controls.
-- Không đính kèm secret/PII.
-- Ghi thời điểm và người xác nhận.
-- Có thể truy xuất khi audit hoặc incident tái diễn.
+- Store durable links.
+- Maintain access controls.
+- Never attach secrets or PII.
+- Record timestamps and verifiers.
+- Keep retrievable for audits or repeat incidents.
 
-## 22. Pass, fail, blocked và not applicable
+## 22. Pass, Fail, Blocked, and Not Applicable
 
-Không phải tiêu chí nào cũng chỉ có pass/fail. Cần phân biệt kết quả.
+Not every check yields a binary pass/fail. Distinguish results cleanly:
 
-| Kết quả | Ý nghĩa | Xử lý |
+| Result | Meaning | Handling |
 |---|---|---|
-| **Pass** | Bằng chứng đáp ứng đầy đủ criterion. | Verifier xác nhận. |
-| **Fail** | Kết quả không đáp ứng hoặc invariant bị vi phạm. | Giữ action mở, sửa và test lại; có thể cần incident. |
-| **Blocked** | Không thể kiểm tra do dependency/environment/approval. | Ghi blocker, owner, next review và risk. |
-| **Not applicable** | Criterion không áp dụng cho scope được duyệt. | Ghi rationale và approver; không tự bỏ. |
-| **Inconclusive** | Evidence/sample chưa đủ kết luận. | Thu thập thêm dữ liệu hoặc mở rộng test. |
-| **Waived/accepted risk** | Có thẩm quyền chấp nhận không đạt/không thực hiện. | Risk record có expiry/review và residual impact. |
+| **Pass** | Evidence fully meets the criterion. | Verifier confirms. |
+| **Fail** | Result fails requirements or violates invariants. | Keep action open, fix, retest; may need an incident. |
+| **Blocked** | Cannot test due to dependency/environment/approval. | Log blocker, owner, next review, and risk. |
+| **Not applicable** | Criterion does not apply to approved scope. | Log rationale and approver; never skip unilaterally. |
+| **Inconclusive** | Insufficient evidence/samples to conclude. | Gather more data or expand tests. |
+| **Waived/accepted risk** | Authorized decision to accept unmet/skipped criterion. | Risk record with expiry/review and residual impact. |
 
-### 22.1. Inconclusive không phải pass
+### 22.1. Inconclusive Is Not Pass
 
-Nếu sample count thấp, telemetry mất hoặc test environment không đại diện, kết quả là inconclusive. Không dùng “không thấy lỗi” làm bằng chứng nếu test không có khả năng phát hiện lỗi.
+With low sample counts, dropped telemetry, or unrepresentative test environments, the result is `inconclusive`. Never use "saw no errors" as proof if the test could not detect errors.
 
-### 22.2. N/A cần có lý do
+### 22.2. N/A Requires Justification
 
-Một criterion có thể N/A khi scope được thay đổi có phê duyệt. Ví dụ region không dùng provider đó. Ghi phạm vi và lý do; không đánh dấu N/A chỉ vì chưa có môi trường test.
+A criterion can be `N/A` when approved scope excludes it—for instance, a region not using that provider. Log scope and rationale; never mark `N/A` merely because no test environment exists yet.
 
-### 22.3. Waiver không thay đổi sự thật kỹ thuật
+### 22.3. Waivers Do Not Alter Technical Facts
 
-Nếu business chấp nhận risk, criterion vẫn chưa đạt. Ghi waiver/accepted risk riêng, người duyệt và thời hạn. Không đổi kết quả test thành Pass.
+If business accepts a risk, the criterion still did not pass. Record the waiver/accepted risk, approver, and expiry separately. Never flip the test result to `Pass`.
 
-## 23. Sign-off và quyền xác nhận
+## 23. Sign-Off and Verification Authority
 
-Người thực hiện, reviewer, verifier và risk approver có thể là các vai trò khác nhau. Sign-off phải phản ánh đúng quyền hạn.
+Implementers, reviewers, verifiers, and risk approvers can be distinct roles. Sign-offs must match real authority.
 
-### 23.1. Ai xác nhận điều gì?
+### 23.1. Who Confirms What?
 
-| Sign-off | Nội dung xác nhận |
+| Sign-Off | What It Confirms |
 |---|---|
-| **Implementer** | Thay đổi đã được thực hiện và evidence được cung cấp. |
-| **Technical reviewer** | Thiết kế/code/config phù hợp contract và engineering standards. |
-| **Test verifier** | Test cases và kết quả đáp ứng acceptance. |
-| **Service owner** | Thay đổi phù hợp scope vận hành và service SLO. |
-| **Business owner** | User/business behavior và trade-off được chấp thuận. |
-| **Data owner** | Data invariants, reconciliation, retention và audit đạt. |
-| **Security/privacy** | Access, secret, privacy và audit controls đạt. |
-| **Risk owner** | Residual risk được ghi và chấp nhận theo policy. |
+| **Implementer** | Change executed and evidence supplied. |
+| **Technical reviewer** | Design/code/config meets contracts and engineering standards. |
+| **Test verifier** | Test cases and outputs meet acceptance. |
+| **Service owner** | Change fits operational scope and service SLOs. |
+| **Business owner** | User/business behavior and trade-offs approved. |
+| **Data owner** | Data invariants, reconciliation, retention, and audits pass. |
+| **Security/privacy** | Access, secrets, privacy, and audit controls pass. |
+| **Risk owner** | Residual risk recorded and accepted per policy. |
 
-### 23.2. Sign-off không phải hình thức
+### 23.2. Sign-Offs Are Not Rubber Stamps
 
-Mỗi sign-off phải gắn với:
+Every sign-off attaches to:
 
-- Criterion/decision được duyệt.
+- Approved criterion or decision.
 - Evidence link/version.
 - Scope/environment.
-- Người xác nhận.
+- Signer.
 - Timestamp.
-- Limitation hoặc exception.
+- Limitations or exceptions.
 
-“Approved” mà không có nội dung và evidence không đủ để audit.
+"Approved" without scope and evidence is insufficient for audits.
 
-### 23.3. Tách verifier với implementer khi rủi ro cao
+### 23.3. Separate Verifier from Implementer on High-Risk Actions
 
-Với data integrity, payment, security hoặc destructive automation, nên có verifier độc lập phù hợp. Không phải mọi unit test cần hội đồng; mức độc lập phải tương ứng mức hậu quả nếu acceptance sai.
+For data integrity, payments, security, or destructive automation, assign an appropriately independent verifier. Not every unit test needs a board; independence should match the consequence of flawed acceptance.
 
-## 24. PromQL minh họa cho acceptance và effectiveness
+## 24. Illustrative PromQL for Acceptance and Effectiveness
 
-Metric bên dưới là **tên giả định**. Cần xác minh instrumentation, counter semantics, label cardinality, sample coverage và denominator trước khi dùng.
+Metric names below are **hypothetical**. Verify instrumentation, counter semantics, label cardinality, sample coverage, and denominators before use.
 
-### 24.1. Logical payment success trong deadline
+### 24.1. On-Time Logical Payment Success
 
 ~~~promql
 sum by (provider, region) (
@@ -903,9 +903,9 @@ clamp_min(
 )
 ~~~
 
-Numerator/denominator phải cùng logical operation cohort và event-time semantics. Không dùng attempt counter ở numerator và operation counter ở denominator.
+Numerators and denominators must share logical-operation cohorts and event-time semantics. Never put attempt counters in the numerator and operation counters in the denominator.
 
-### 24.2. Duplicate effects
+### 24.2. Duplicate Effects
 
 ~~~promql
 sum by (provider, region) (
@@ -917,9 +917,9 @@ sum by (provider, region) (
 )
 ~~~
 
-Acceptance có thể yêu cầu duplicate effect bằng 0 trong test cohort. Production alerting cần xem data completeness và reconciliation lag; absence of duplicate samples không chứng minh instrumentation đầy đủ.
+Acceptance may require zero duplicate effects in test cohorts. Production alerting must factor in data completeness and reconciliation lag; zero duplicate samples does not prove instrumentation is complete.
 
-### 24.3. Pending/unknown overdue
+### 24.3. Overdue Pending / Unknown
 
 ~~~promql
 sum by (provider, region) (
@@ -931,9 +931,9 @@ max by (provider, region) (
 )
 ~~~
 
-Phân biệt current gauge với cumulative counter. Oldest age phải được reset/update đúng khi operation được reconcile.
+Separate current gauges from cumulative counters. Oldest age must reset/update accurately as operations reconcile.
 
-### 24.4. Alert coverage và no-data
+### 24.4. Alert Coverage and No-Data
 
 ~~~promql
 max by (service, region) (
@@ -952,9 +952,9 @@ clamp_min(
 )
 ~~~
 
-Query đầu minh họa ingestion freshness; query thứ hai chỉ meaningful khi có samples. Cần rule riêng cho missing series và schedule/collector failures. clamp_min tránh chia cho zero nhưng không thay thế no-data handling.
+The first query illustrates ingestion freshness; the second is meaningful only when samples exist. Add dedicated rules for missing series and schedule/collector failures. `clamp_min` avoids division by zero yet does not replace no-data handling.
 
-### 24.5. Queue fairness
+### 24.5. Queue Fairness
 
 ~~~promql
 max by (tenant_tier) (
@@ -970,17 +970,17 @@ sum by (tenant_tier) (
 )
 ~~~
 
-Fairness acceptance cần kết hợp oldest age, throughput, rejected demand và workload mix. Một tenant ít jobs có oldest age cao vẫn có thể bị starvation dù tổng throughput tốt.
+Fairness acceptance must pair oldest age, throughput, rejected demand, and workload mix. A low-volume tenant with high oldest age can still starve even when aggregate throughput looks strong.
 
-## 25. SQL kiểm tra acceptance và evidence
+## 25. SQL for Auditing Acceptance and Evidence
 
-Các truy vấn dùng **schema PostgreSQL giả định**:
+Queries use a **hypothetical PostgreSQL schema**:
 
-- acceptance_criteria: criterion_id, action_id, criterion_text, scope, threshold, required, status, approved_by.
-- acceptance_runs: run_id, criterion_id, environment, build_version, started_at, finished_at, result, sample_count, evidence_uri, verifier, verified_at.
-- action_items: action_id, title, state, due_at, completed_at.
+- `acceptance_criteria`: `criterion_id, action_id, criterion_text, scope, threshold, required, status, approved_by`.
+- `acceptance_runs`: `run_id, criterion_id, environment, build_version, started_at, finished_at, result, sample_count, evidence_uri, verifier, verified_at`.
+- `action_items`: `action_id, title, state, due_at, completed_at`.
 
-### 25.1. Criteria chưa có kết quả nghiệm thu
+### 25.1. Criteria Without Acceptance Results
 
 ~~~sql
 SELECT
@@ -996,9 +996,9 @@ WHERE c.required = TRUE
 ORDER BY c.action_id, c.criterion_id;
 ~~~
 
-Waived cần có record risk acceptance riêng và approver hợp lệ; không coi waiver là kỹ thuật đã pass.
+`waived` requires a separate risk-acceptance record and valid approver; never treat waivers as technically passed.
 
-### 25.2. Criteria pass nhưng thiếu evidence/verifier
+### 25.2. Passing Criteria Missing Evidence or Verifier
 
 ~~~sql
 SELECT
@@ -1020,9 +1020,9 @@ WHERE r.result = 'pass'
   );
 ~~~
 
-Đây là exception report. Có thể evidence được lưu ở hệ thống khác, nhưng phải có URI/reference truy xuất và quyền phù hợp.
+This is an exception report. Evidence may reside in an external system, yet must carry a retrievable URI/reference and appropriate permissions.
 
-### 25.3. Actions Done khi required criteria chưa pass
+### 25.3. Actions Marked Done with Unpassed Required Criteria
 
 ~~~sql
 SELECT
@@ -1044,9 +1044,9 @@ HAVING COUNT(*) FILTER (
 ) > 0;
 ~~~
 
-Waived criteria cần được báo riêng và không được ẩn dưới trạng thái pass. Truy vấn cần bổ sung logic waiver/approval theo schema thực tế.
+Waived criteria must be reported separately rather than hidden under `pass`. Extend real queries with waiver/approval logic matching your schema.
 
-### 25.4. Test evidence thiếu sample hoặc nằm ngoài scope
+### 25.4. Test Evidence Lacking Samples or Scope
 
 ~~~sql
 SELECT
@@ -1065,20 +1065,20 @@ WHERE r.sample_count IS NULL
    OR r.environment IS NULL;
 ~~~
 
-Đây là kiểm tra sơ bộ. Để so sánh scope chính xác, schema cần lưu scope dimensions có cấu trúc (region, provider, tenant cohort, version) thay vì chỉ text.
+This is a preliminary check. Accurate scope matching requires structured scope columns (region, provider, tenant cohort, version) rather than plain text.
 
-## 26. Mẫu acceptance plan
+## 26. Acceptance Plan Template
 
 ~~~yaml
 action_id: ACT-PAY-042
-title: 'Đảm bảo payment timeout không tạo duplicate effect'
+title: 'Ensure payment timeouts do not create duplicate effects'
 source:
   incident_id: INC-PAY-184
   finding_id: FIND-07
 risk:
   statement: >-
-    Timeout sau provider capture có thể để operation ở trạng thái unknown;
-    retry mới có thể tạo payment effect trùng.
+    Timeout after provider capture can leave operations in unknown state;
+    fresh retries can create duplicate payment effects.
   scope:
     service: payment
     journey: checkout
@@ -1087,45 +1087,45 @@ risk:
     regions:
       - region-a
 outcome:
-  - 'Stable reference xuyên retries và callbacks'
-  - 'Pending/unknown được reconcile tới final state'
-  - 'Một logical operation tối đa một payment effect'
+  - 'Stable reference across retries and callbacks'
+  - 'Pending/unknown reconciled to final state'
+  - 'At most one payment effect per logical operation'
 criteria:
   - id: AC-01
     name: 'Stable reference'
-    when: 'Retry hoặc callback lặp'
-    expected: 'Reference không đổi theo logical operation'
+    when: 'Retry or repeated callback'
+    expected: 'Reference remains unchanged per logical operation'
     test:
       - 'Duplicate client submit'
       - 'Retry after timeout'
     required: true
   - id: AC-02
     name: 'Timeout after capture'
-    when: 'Provider đã capture nhưng response timeout'
-    expected: 'Operation chuyển pending/unknown'
+    when: 'Provider captured yet response timed out'
+    expected: 'Operation transitions to pending/unknown'
     test:
       - 'Fault injection after provider commit'
     required: true
   - id: AC-03
     name: 'No duplicate effect'
-    when: 'Retry, replay hoặc duplicate callback'
-    expected: 'Một logical operation không tạo effect thứ hai'
+    when: 'Retry, replay, or duplicate callback'
+    expected: 'One logical operation creates no second effect'
     test:
       - 'Concurrency test'
       - 'Duplicate callback replay'
     required: true
   - id: AC-04
     name: 'Overdue detection'
-    when: 'Unknown operation vượt deadline'
-    expected: 'Alert đúng provider/region và route'
+    when: 'Unknown operation breaches deadline'
+    expected: 'Alert fires for right provider/region and routes accurately'
     test:
       - 'Alert rule test'
       - 'On-call notification exercise'
     required: true
 guardrails:
-  - 'Không log payment token hoặc raw PII'
-  - 'Reconciliation retry có budget'
-  - 'No-data không được tính là success'
+  - 'Never log payment tokens or raw PII'
+  - 'Reconciliation retries enforce a budget'
+  - 'No-data never counts as success'
 environment:
   - 'Integration test'
   - 'Provider sandbox'
@@ -1142,14 +1142,14 @@ signoff:
   service_owner: ''
   verifier: ''
 residual_risk:
-  description: 'Provider outage kéo dài có thể giữ operation pending'
+  description: 'Prolonged provider outages can still keep operations pending'
   owner: 'Payment risk owner'
   review_at: ''
 ~~~
 
-Đây là mẫu acceptance plan để tham khảo, không phải runtime config. Ngưỡng, scope, environment và test data phải được xác nhận theo provider contract và policy thực tế.
+This is a reference acceptance plan template, not a runtime config. Thresholds, scopes, environments, and test data must match real provider contracts and policies.
 
-## 27. Quy trình thiết kế acceptance từ finding tới sign-off
+## 27. Process for Designing Acceptance from Finding to Sign-Off
 
 ~~~mermaid
 flowchart TD
@@ -1168,131 +1168,131 @@ flowchart TD
     L --> M["Monitor effectiveness after rollout"]
 ~~~
 
-### 27.1. Các bước
+### 27.1. Steps
 
-1. Đọc incident/finding và kiểm tra evidence.
-2. Viết risk statement và outcome.
-3. Chọn scope/cohort, environment và invariants.
-4. Viết criteria có trigger, behavior, threshold, guardrail.
-5. Xây test matrix và chỉ định evidence owner.
-6. Chạy test trong môi trường đại diện.
-7. Ghi Pass/Fail/Blocked/Inconclusive/N/A/Waived cho từng criterion.
-8. Sửa và chạy lại nếu không đạt; thay đổi tiêu chí phải có decision trail.
-9. Kiểm tra rollout, rollback, security và operational readiness.
-10. Verifier/approver ký xác nhận.
-11. Ghi residual risk, handoff và effectiveness review.
+1. Review incident/finding and inspect evidence.
+2. Write risk statement and intended outcome.
+3. Choose scope/cohorts, environments, and invariants.
+4. Write criteria with triggers, behaviors, thresholds, and guardrails.
+5. Build a test matrix and assign evidence owners.
+6. Run tests in a representative environment.
+7. Record `Pass`/`Fail`/`Blocked`/`Inconclusive`/`N/A`/`Waived` per criterion.
+8. Fix and retest on failure; any criterion changes need a decision trail.
+9. Check rollout, rollback, security, and operational readiness.
+10. Collect verifier/approver sign-offs.
+11. Record residual risk, handover, and effectiveness review.
 
-### 27.2. Không đợi cuối dự án mới nghĩ đến test
+### 27.2. Do Not Wait Until the End to Plan Testing
 
-Acceptance criteria nên được viết trước khi implement. Test data, sandbox, telemetry và verifier cần được chuẩn bị sớm. Nếu chờ tới lúc code xong mới tìm provider sandbox hoặc người duyệt data, action có thể nằm ở Verifying nhiều tuần.
+Write acceptance criteria before implementing. Prepare test data, sandboxes, telemetry, and verifiers early. Waiting until code is done to hunt for provider sandboxes or data approvers traps actions in `Verifying` for weeks.
 
-## 28. Case study: nghiệm thu action xử lý payment timeout
+## 28. Case Study: Verifying a Payment Timeout Action
 
-### 28.1. Bối cảnh incident
+### 28.1. Incident Context
 
-Payment provider chậm trong 12 phút. Gateway và worker retry nhiều tầng; pool outbound cạn. Một số giao dịch đã capture nhưng response timeout. On-call giảm concurrency và rollback một config, nhưng còn 640 logical operations ở trạng thái unknown.
+The payment provider slowed for 12 minutes. Gateway and workers retried across layers; outbound pools saturated. Some transactions captured yet responses timed out. On-call cut concurrency and rolled back a config, leaving 640 logical operations `unknown`.
 
-**Tín hiệu giả định:**
+**Hypothetical signals:**
 
 | Metric | Baseline | Incident |
 |---|---:|---:|
 | Logical payment operations/s | 250 | 270 |
-| Provider attempts/s | 260 | 1.080 |
-| Attempts/logical operation | 1,04 | 4,0 |
-| Checkout on-time success | 99,7% | 82% |
+| Provider attempts/s | 260 | 1,080 |
+| Attempts/logical operation | 1.04 | 4.0 |
+| Checkout on-time success | 99.7% | 82% |
 | Unknown outcomes | 3 | 640 |
 | Outbound pool pending | 2 | 180 |
 
 ### 28.2. Action
 
-**ACT-PAY-042:** Đảm bảo payment timeout không tạo duplicate effect và unknown outcomes có thể reconciliation.
+**ACT-PAY-042:** Ensure payment timeouts create no duplicate effects and unknown outcomes can reconcile.
 
-**Risk:** Timeout sau provider capture có thể để operation unknown; client retry mới tạo payment effect thứ hai.
+**Risk:** Timeout after provider capture leaves operations `unknown`; fresh client retries create a second payment effect.
 
-**Outcome:** Stable reference, durable pending/unknown state, idempotent reconciliation, overdue detection và runbook.
+**Outcome:** Stable reference, durable pending/unknown state, idempotent reconciliation, overdue detection, and runbook.
 
-### 28.3. Acceptance matrix
+### 28.3. Acceptance Matrix
 
-| Criterion | Test | Expected result | Evidence |
+| Criterion | Test | Expected Result | Evidence |
 |---|---|---|---|
-| Stable reference | Duplicate client submit | Same logical key/reference | Integration trace |
-| Timeout before provider commit | Connection timeout | Bounded retry theo policy | Test report |
-| Timeout after capture | Drop response after commit | Pending/unknown, không submit operation mới | Provider sandbox ledger |
-| Duplicate callback | Replay callback nhiều lần | Final state không đổi sai | Event replay assertion |
-| Callback out of order | Callback đến trước response | State machine giữ final state hợp lệ | State transition audit |
-| Reconciliation retry | Provider lookup tạm unavailable | Retry budget, giữ unknown | Worker metrics/log |
-| No duplicate effect | Combined retry/replay scenarios | Một logical operation tối đa một effect | Ledger comparison |
-| Overdue alert | Unknown vượt deadline | Alert đúng provider/region/rotation | Alert test |
-| No-data | Exporter/collector ngừng gửi | Coverage warning, không success giả | Telemetry test |
-| Operational readiness | On-call xử lý scenario | Đúng runbook, không yêu cầu user retry mù | Game day report |
+| Stable reference | Duplicate client submit | Same logical key/reference | Integration traces |
+| Timeout before provider commit | Connection timeout | Bounded retry per policy | Test report |
+| Timeout after capture | Drop response post-commit | Pending/unknown, no new operation submitted | Provider sandbox ledger |
+| Duplicate callback | Replay callback repeatedly | Final state stays intact | Event replay assertions |
+| Callback out of order | Callback arrives before response | State machine keeps valid final state | State transition audit |
+| Reconciliation retry | Provider lookup briefly unavailable | Retry budget, stays unknown | Worker metrics/logs |
+| No duplicate effect | Combined retry/replay scenarios | At most one effect per logical op | Ledger comparison |
+| Overdue alert | Unknown breaches deadline | Alert hits right provider/region/rotation | Alert test |
+| No-data | Exporter/collector stops sending | Coverage warning, no false success | Telemetry test |
+| Operational readiness | On-call runs scenario | Follows runbook, no blind user retries | Game day report |
 
-### 28.4. Test result minh họa
+### 28.4. Illustrative Test Results
 
-| Criterion | Result | Ghi chú |
+| Criterion | Result | Notes |
 |---|---|---|
-| Stable reference | Pass | Same key qua 3 retries. |
-| Timeout before commit | Pass | Retry trong budget. |
-| Timeout after capture | Pass | Pending/unknown được lưu durable. |
+| Stable reference | Pass | Same key across 3 retries. |
+| Timeout before commit | Pass | Retries within budget. |
+| Timeout after capture | Pass | Pending/unknown persisted durably. |
 | Duplicate callback | Pass | Callback replay idempotent. |
-| Callback out of order | Fail | Callback cũ có thể ghi đè final state. |
-| Reconciliation retry | Pass | Bounded retry và audit trail. |
-| No duplicate effect | Inconclusive | Ledger sandbox chưa cover mọi race condition. |
-| Overdue alert | Pass | Route đúng rotation trong test. |
-| No-data | Pass | Collector absence tạo coverage warning. |
-| Operational readiness | Blocked | Runbook exercise chưa có ca trực tham gia. |
+| Callback out of order | Fail | Old callback could overwrite final state. |
+| Reconciliation retry | Pass | Bounded retries and audit trail. |
+| No duplicate effect | Inconclusive | Sandbox ledger missed several race conditions. |
+| Overdue alert | Pass | Routed to right rotation in test. |
+| No-data | Pass | Missing collector produced coverage warning. |
+| Operational readiness | Blocked | Runbook exercise had no on-call shift participation yet. |
 
-### 28.5. Quyết định nghiệm thu
+### 28.5. Acceptance Decision
 
-Action **chưa đủ điều kiện Done** vì:
+The action is **not eligible for Done** because:
 
-- Callback out of order còn fail.
-- Duplicate-effect evidence chưa đủ sample/race coverage.
-- Runbook exercise chưa hoàn thành.
+- Out-of-order callbacks still fail.
+- Duplicate-effect evidence lacks sufficient race/sample coverage.
+- The runbook exercise is incomplete.
 
-Nhóm cần:
+Next steps for the team:
 
-1. Sửa state transition để callback cũ không ghi đè final state.
-2. Mở rộng concurrency/duplicate callback tests.
-3. Chạy ledger reconciliation trong sandbox đủ điều kiện.
-4. Tổ chức on-call exercise.
-5. Verifier xác nhận lại criteria.
+1. Fix state transitions so stale callbacks cannot overwrite final state.
+2. Expand concurrency and duplicate-callback tests.
+3. Run ledger reconciliation in a qualifying sandbox.
+4. Hold the on-call exercise.
+5. Have the verifier re-confirm criteria.
 
-Không đổi Fail thành Pass vì phần lớn test đã xanh. Nếu business cần rollout giới hạn trước, phải có decision/risk acceptance riêng, scope, guard, approver và expiry.
+Never flip `Fail` to `Pass` just because most tests are green. If business needs a limited rollout first, obtain a separate decision/risk acceptance with scope, guards, approver, and expiry.
 
-### 28.6. Sau rollout
+### 28.6. Post-Rollout
 
-Theo dõi:
+Monitor:
 
-- Attempts/logical operation.
-- Duplicate effect/reconciliation mismatch.
+- Attempts per logical operation.
+- Duplicate effects / reconciliation mismatches.
 - Unknown oldest age.
 - On-time checkout success.
-- Alert coverage/no-data.
-- Provider/region/client cohort.
+- Alert coverage / no-data.
+- Provider, region, and client cohorts.
 
-Production trend bổ sung bằng chứng effectiveness; nó không thay thế các acceptance tests bắt buộc trước release.
+Production trends supplement effectiveness evidence; they do not replace mandatory pre-release acceptance tests.
 
-## 29. Lỗi thường gặp khi viết acceptance criteria
+## 29. Common Mistakes When Writing Acceptance Criteria
 
-| Lỗi | Vì sao không đủ | Cách sửa |
+| Mistake | Why Insufficient | Fix |
 |---|---|---|
-| **“Đã merge code.”** | Chỉ chứng minh implementation. | Thêm behavior assertions và evidence. |
-| **“Latency tốt hơn.”** | Không có metric, scope, threshold, sample. | Chọn SLI/percentile/window theo SLO. |
-| **Chỉ test happy path.** | Không cover incident trigger/partial failure. | Thêm negative, boundary, concurrency và replay. |
-| **Dùng request success thay logical success.** | Retry/202 có thể che business failure. | Định nghĩa logical operation và final outcome. |
-| **Không định nghĩa denominator.** | Tỷ lệ có thể bị double count hoặc exclude sai. | Ghi numerator, denominator, exclusions. |
-| **No-data thành healthy.** | Telemetry mất có thể che outage. | No-data/coverage state riêng. |
-| **Không phân đoạn cohort.** | Aggregate che region/tenant/client lỗi. | Scope theo risk statement. |
-| **Ngưỡng tùy ý.** | Test pass nhưng không bảo vệ user/SLO. | Nguồn ngưỡng từ SLO/contract/baseline/capacity. |
-| **Chỉ đo resource.** | CPU xanh không chứng minh user journey/data đúng. | Thêm business/data outcome. |
-| **Không kiểm tra side effects.** | Mitigation có thể tạo duplicate, stale hoặc rejected demand. | Guardrail và negative assertions. |
-| **Test flaky nhưng vẫn retry tới khi xanh.** | Che product defect. | Quản lý flaky rate, quarantine có expiry và owner. |
-| **Coverage được coi là risk coverage.** | Nhiều dòng code được test nhưng failure mode chưa. | Matrix theo failure mechanisms/invariants. |
-| **Không có verifier.** | Người thực hiện tự đánh giá mọi tiêu chí. | Chỉ định verifier phù hợp rủi ro. |
-| **Waiver được ghi Pass.** | Làm sai sự thật nghiệm thu. | Ghi Waived/Accepted Risk riêng. |
-| **Không ghi residual risk.** | Ticket Done tạo cảm giác mọi rủi ro đã hết. | Risk register, owner và review date. |
+| **"Code merged."** | Proves implementation only. | Add behavior assertions and evidence. |
+| **"Better latency."** | Lacks metric, scope, threshold, samples. | Choose SLI/percentile/window per SLO. |
+| **Testing happy paths only.** | Misses incident triggers and partial failures. | Add negative, boundary, concurrency, replay cases. |
+| **Using request success for logical success.** | Retries/202 can mask business failures. | Define logical operations and final outcomes. |
+| **Undefined denominator.** | Ratios suffer double counting or bad exclusions. | Define numerator, denominator, exclusions. |
+| **No-data treated as healthy.** | Telemetry loss hides outages. | Dedicated no-data/coverage states. |
+| **Unsegmented cohorts.** | Aggregates mask broken regions/tenants/clients. | Scope per risk statement. |
+| **Arbitrary thresholds.** | Passing tests fail to protect users/SLOs. | Anchor in SLOs, contracts, baselines, capacity. |
+| **Measuring resources only.** | Green CPU never proves user journeys/data work. | Add business/data outcomes. |
+| **Ignoring side effects.** | Mitigations can cause duplicates, staleness, rejections. | Guardrails and negative assertions. |
+| **Retrying flaky tests until green.** | Hides product defects. | Track flaky rate; quarantine with owner and expiry. |
+| **Equating code coverage with risk coverage.** | High line coverage misses key failure modes. | Build matrix by failure mechanisms/invariants. |
+| **Missing verifier.** | Implementer grades all own criteria. | Assign risk-appropriate verifier. |
+| **Recording waivers as Pass.** | Falsifies acceptance state. | Track `Waived`/`Accepted Risk` separately. |
+| **Omitting residual risk.** | `Done` creates illusion all risk vanished. | Risk register, owner, review date. |
 
-## 30. Runbook nhanh cho người viết acceptance criteria
+## 30. Quick Runbook for Acceptance Criteria Authors
 
 ~~~text
 1. SOURCE
@@ -1337,149 +1337,149 @@ Production trend bổ sung bằng chứng effectiveness; nó không thay thế c
     Review production outcomes and control drift after release.
 ~~~
 
-### Checklist nghiệm thu
+### Acceptance Checklist
 
-- [ ] Criterion liên kết với risk/finding cụ thể?
-- [ ] Outcome mô tả behavior có thể quan sát?
-- [ ] Trigger/precondition và scope rõ?
-- [ ] Threshold/time window có nguồn?
-- [ ] Numerator/denominator và exclusions nhất quán?
-- [ ] Pending/unknown/no-data được định nghĩa?
-- [ ] Invariants và side effects cần tránh đã nêu?
-- [ ] Test matrix có negative/boundary/concurrency/partial failure?
-- [ ] Test data/environment đủ đại diện?
-- [ ] Rollout/rollback và security guard được kiểm tra?
-- [ ] Evidence có version, link và verifier?
-- [ ] Pass/Fail/Blocked/Inconclusive/N/A/Waived được phân biệt?
-- [ ] Residual risk và ongoing owner được ghi?
-- [ ] Sign-off đúng quyền hạn?
+- [ ] Criterion links to a specific risk/finding?
+- [ ] Outcome describes observable behavior?
+- [ ] Triggers, preconditions, and scope are clear?
+- [ ] Thresholds and time windows cite sources?
+- [ ] Numerators, denominators, and exclusions are consistent?
+- [ ] Pending, unknown, and no-data states are defined?
+- [ ] Invariants and forbidden side effects are listed?
+- [ ] Test matrix covers negative, boundary, concurrency, and partial-failure cases?
+- [ ] Test data and environments are sufficiently representative?
+- [ ] Rollout, rollback, and security guards are tested?
+- [ ] Evidence includes versions, links, and verifiers?
+- [ ] `Pass`, `Fail`, `Blocked`, `Inconclusive`, `N/A`, and `Waived` are distinguished?
+- [ ] Residual risk and ongoing owner are recorded?
+- [ ] Sign-offs match decision authority?
 
-## 31. Bài tập tự kiểm tra và đáp án
+## 31. Self-Check Exercises and Answers
 
-### Bài 1 — Checklist hay acceptance?
+### Exercise 1 — Checklist or Acceptance?
 
-“Tạo dashboard và merge alert rule” có phải acceptance criteria không?
+Are "create dashboard and merge alert rule" acceptance criteria?
 
-**Đáp án:** Không. Đây là deliverables/checklist. Acceptance phải xác định signal đúng, threshold, route, no-data behavior và test result.
+**Answer:** No. Those are deliverables/checklist items. Acceptance must define accurate signals, thresholds, routing, no-data behavior, and test outcomes.
 
-### Bài 2 — Viết lại tiêu chí mơ hồ
+### Exercise 2 — Rewriting Vague Criteria
 
-“Retry an toàn hơn” cần được viết lại thế nào?
+How should "safer retries" be rewritten?
 
-**Đáp án mẫu:** Với mỗi logical operation, retry chỉ áp dụng lỗi transient được duyệt, không vượt attempt/time budget, giữ stable idempotency key; timeout-after-commit chuyển pending/unknown và reconciliation xác định final outcome.
+**Sample answer:** Per logical operation, retries apply only to approved transient errors, stay within attempt/time budgets, and preserve a stable idempotency key; timeout-after-commit transitions to pending/unknown and reconciliation determines final outcome.
 
-### Bài 3 — Request hay logical operation?
+### Exercise 3 — Request vs. Logical Operation
 
-Payment có ba attempts, một success cuối cùng. Denominator business success nên đếm gì?
+A payment takes three attempts and finally succeeds. What should the business-success denominator count?
 
-**Đáp án:** Logical operations đủ điều kiện, mỗi operation một lần. Attempt counters được dùng riêng để đo retry amplification.
+**Answer:** Eligible logical operations, counted once each. Attempt counters track retry amplification separately.
 
-### Bài 4 — HTTP 202
+### Exercise 4 — HTTP 202
 
-HTTP 202 được trả về. Có thể tính payment là success không?
+HTTP 202 is returned. Can the payment count as successful?
 
-**Đáp án:** Không mặc định. 202 thường chỉ biểu thị accepted/queued; cần final business outcome theo contract.
+**Answer:** Not by default. 202 typically means accepted/queued; final business outcome depends on contract.
 
-### Bài 5 — No-data
+### Exercise 5 — No-Data
 
-Metric failure biến mất và dashboard hiển thị 0%. Acceptance có đạt không?
+Failure metrics vanish and the dashboard displays 0%. Does acceptance pass?
 
-**Đáp án:** Không. Metric absent/stale phải được biểu diễn no-data/coverage gap, không success giả.
+**Answer:** No. Missing/stale metrics must appear as no-data/coverage gaps, never false success.
 
-### Bài 6 — Aggregate masking
+### Exercise 6 — Aggregate Masking
 
-99% traffic region A khỏe, region B 1% traffic lỗi toàn bộ. Aggregate gần 99%. Cần bổ sung gì?
+99% of region A traffic is healthy while 1% in region B fails completely. Aggregate stays near 99%. What is missing?
 
-**Đáp án:** Acceptance theo region/cohort của risk statement, sample count và no-data handling; aggregate chỉ là một view.
+**Answer:** Acceptance segmented by the risk statement's region/cohort, minimum sample counts, and no-data handling; aggregates are just one view.
 
-### Bài 7 — Threshold
+### Exercise 7 — Thresholds
 
-Đội chọn latency dưới 500 ms vì “nghe hợp lý”. Thiếu gì?
+The team picks latency under 500 ms because it "sounds reasonable." What is missing?
 
-**Đáp án:** Nguồn threshold: SLO, business deadline, contract, baseline hoặc capacity test; thêm percentile, scope và sample window.
+**Answer:** A grounded threshold source (SLO, business deadline, contract, baseline, or capacity test), plus percentile, scope, and sample window.
 
-### Bài 8 — Happy path
+### Exercise 8 — Happy Path
 
-Retry test chỉ thử HTTP 503 thành công. Đủ không?
+A retry test checks only a successful HTTP 503 recovery. Is that enough?
 
-**Đáp án:** Chưa. Cần 429/Retry-After, connect timeout, timeout-after-commit, duplicate callback, replay và partial failures.
+**Answer:** No. Test `429`/`Retry-After`, connect timeouts, timeout-after-commit, duplicate callbacks, replays, and partial failures too.
 
-### Bài 9 — Idempotency invariant
+### Exercise 9 — Idempotency Invariant
 
-Acceptance nào chứng minh duplicate protection?
+What acceptance proves duplicate protection?
 
-**Đáp án mẫu:** Cùng logical idempotency key qua concurrent submits/retries/callback replay tạo tối đa một payment effect; state transitions giữ final outcome.
+**Sample answer:** The same logical idempotency key across concurrent submits, retries, and callback replays produces at most one payment effect; state transitions preserve final outcomes.
 
-### Bài 10 — Mitigation side effect
+### Exercise 10 — Mitigation Side Effects
 
-Rate limit làm CPU giảm nhưng rejected checkout tăng mạnh. Có thể pass?
+A rate limit lowers CPU yet spikes rejected checkouts. Can it pass?
 
-**Đáp án:** Không nếu user/business guardrail bị vi phạm. Cần đo goodput, rejected demand, fairness và logical journey SLI.
+**Answer:** Not if user/business guardrails break. Measure goodput, rejected demand, fairness, and logical journey SLIs.
 
-### Bài 11 — Runbook acceptance
+### Exercise 11 — Runbook Acceptance
 
-Runbook được publish nhưng chưa ai exercise. Đã nghiệm thu operational readiness chưa?
+A runbook is published yet nobody exercised it. Is operational readiness verified?
 
-**Đáp án:** Chưa. Cần người trực thực hiện scenario theo rubric, kiểm tra permissions, commands, escalation và recovery verification.
+**Answer:** No. Responders must execute scenarios against a rubric, verifying permissions, commands, escalation, and recovery checks.
 
-### Bài 12 — Attendance
+### Exercise 12 — Attendance
 
-100% on-call tham dự training. Có đủ bằng chứng năng lực?
+100% of on-call attended training. Is that sufficient proof of competence?
 
-**Đáp án:** Không. Cần observed performance trong exercise và rubric, không chỉ attendance.
+**Answer:** No. Observed performance in exercises graded against a rubric is needed, not attendance alone.
 
-### Bài 13 — Flaky test
+### Exercise 13 — Flaky Tests
 
-Test fail ngẫu nhiên, nhóm tăng retries tới khi pass. Có nên chấp nhận?
+A test fails intermittently, so the team bumps retries until green. Should that be accepted?
 
-**Đáp án:** Không. Cần điều tra flakiness, xác định environment/product cause, owner và expiry cho quarantine nếu được phép.
+**Answer:** No. Investigate flakiness, identify environmental or product causes, and enforce owner/expiry on any permitted quarantine.
 
-### Bài 14 — Code coverage
+### Exercise 14 — Code Coverage
 
-Branch coverage 95% nhưng không test timeout-after-capture. Có đủ risk coverage không?
+Branch coverage is 95%, yet timeout-after-capture is untested. Is risk coverage sufficient?
 
-**Đáp án:** Không. Coverage code không chứng minh failure mechanism quan trọng đã được kiểm tra.
+**Answer:** No. Code coverage never proves critical failure mechanisms were tested.
 
-### Bài 15 — Waiver
+### Exercise 15 — Waivers
 
-Một required criterion fail nhưng product owner chấp nhận risk. Có thể đổi result thành Pass?
+A required criterion fails, yet the product owner accepts the risk. Can the result become `Pass`?
 
-**Đáp án:** Không. Ghi Fail và waiver/accepted risk riêng, approver, rationale, scope và expiry.
+**Answer:** No. Record `Fail` alongside a separate waiver/accepted risk with approver, rationale, scope, and expiry.
 
-### Bài 16 — Evidence
+### Exercise 16 — Evidence
 
-Screenshot dashboard không có build version hoặc time range. Có đủ audit evidence không?
+A dashboard screenshot lacks build version and time range. Is it adequate audit evidence?
 
-**Đáp án:** Chưa. Cần version, scope, time range, sample, source và người xác nhận; link phải truy cập được.
+**Answer:** No. Record version, scope, time range, samples, source, and verifier; links must remain accessible.
 
-### Bài 17 — Sample size
+### Exercise 17 — Sample Size
 
-Một synthetic check pass duy nhất. Có thể kết luận success rate 100%?
+A single synthetic check passes. Can we conclude a 100% success rate?
 
-**Đáp án:** Không có ý nghĩa thống kê đáng tin. Ghi sample count, window, low-volume handling và tiếp tục thu thập.
+**Answer:** Not statistically meaningful. Report sample count, window, low-volume handling, and continue collecting data.
 
-### Bài 18 — Callback out of order
+### Exercise 18 — Out-of-Order Callbacks
 
-Callback cũ đến sau final success và ghi đè state. Criterion nào bị fail?
+An old callback arrives after final success and overwrites state. Which criterion fails?
 
-**Đáp án:** State machine/final-state invariant và out-of-order callback handling. Cần version/monotonic transition hoặc cơ chế chống stale update.
+**Answer:** State-machine/final-state invariant and out-of-order callback handling. Require versioning/monotonic transitions or stale-update protection.
 
-### Bài 19 — Rollback
+### Exercise 19 — Rollback
 
-Code rollback pass nhưng schema đã migrate không tương thích version cũ. Rollback acceptance đạt không?
+Code rollback passes, yet the migrated schema is incompatible with the old version. Does rollback acceptance pass?
 
-**Đáp án:** Không. Cần kiểm tra schema/data compatibility, in-flight operations, restore/reconcile và rollback end-to-end.
+**Answer:** No. Verify schema/data compatibility, in-flight operations, restore/reconcile, and end-to-end rollback.
 
-### Bài 20 — Done hay chưa?
+### Exercise 20 — Done or Not?
 
-Integration tests pass, alert route pass, nhưng game day chưa thử timeout-after-capture và ledger sample chưa đủ. Có thể Done không?
+Integration tests and alert routing pass, yet the game day skipped timeout-after-capture and ledger sample size is insufficient. Can it mark `Done`?
 
-**Đáp án:** Không nếu game day/ledger validation là required criteria. Trạng thái Inconclusive/Verifying; bổ sung test và evidence, hoặc tạo waiver có thẩm quyền mà vẫn ghi rõ risk.
+**Answer:** No, if game day/ledger validation are required criteria. Keep `Inconclusive`/`Verifying`, add tests and evidence, or obtain an authorized waiver while documenting risk clearly.
 
-## 32. Kết luận
+## 32. Conclusion
 
-**Tiêu chí nghiệm thu phải chứng minh hành động khắc phục đã thay đổi đúng hành vi tạo ra rủi ro.** Bắt đầu từ finding và risk statement, xác định outcome/invariant, scope/cohort, trigger, threshold, time window và no-data behavior. Viết criteria theo hành vi có thể quan sát; xây test matrix bao gồm happy path, negative, boundary, concurrency, replay, partial failure và recovery.
+**Acceptance criteria must prove a corrective action altered the exact behavior creating risk.** Start from findings and risk statements; define outcomes/invariants, scope/cohorts, triggers, thresholds, time windows, and no-data handling. Write criteria around observable behavior and build a test matrix spanning happy paths, negative paths, boundaries, concurrency, replays, partial failures, and recovery.
 
-Đánh giá theo đúng đơn vị: request khác logical operation; accepted khác final success; resource health khác user/data correctness. Với prevention, kiểm tra trigger và invariant; với mitigation, kiểm tra blast radius cùng rejected/deferred demand; với detection, kiểm tra signal, routing và coverage; với recovery, kiểm tra final state, reconciliation và audit. Runbook/training phải được exercise, rollout phải có stop/rollback conditions, và security/privacy phải được giữ trong toàn bộ evidence chain.
+Measure in the right units: requests differ from logical operations; accepted differs from final success; resource health differs from user/data correctness. For prevention, test triggers and invariants; for mitigation, check blast radius alongside rejected/deferred demand; for detection, verify signals, routing, and coverage; for recovery, verify final states, reconciliation, and audits. Exercise runbooks and training, guard rollouts with stop/rollback conditions, and protect security/privacy throughout the evidence chain.
 
-Một criterion chỉ Pass khi có bằng chứng phù hợp, đúng scope và người xác nhận có thẩm quyền. Fail, Blocked, Inconclusive, N/A và Waived phải được ghi đúng bản chất. **Implementation complete không tự động là Done; waiver không phải Pass; không có dữ liệu không phải healthy.** Khi acceptance được định nghĩa và kiểm chứng như vậy, action item mới chứng minh được rằng thay đổi đã hoạt động và phần rủi ro còn lại được quản lý minh bạch.
+A criterion passes only with proper evidence in scope confirmed by an authorized verifier. `Fail`, `Blocked`, `Inconclusive`, `N/A`, and `Waived` must be recorded honestly. **Implementation complete is not Done; waivers are not Pass; missing data is not healthy.** Only when acceptance is defined and verified this way does an action item prove the change worked and remaining risk is governed transparently.

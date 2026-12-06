@@ -1,10 +1,10 @@
-# Khởi tạo MongoClient, lấy MongoDatabase và MongoCollection
+# Initializing `MongoClient` and Obtaining `MongoDatabase` and `MongoCollection`
 
-## 1. Bối cảnh: ba đối tượng Java, ba vai trò khác nhau
+## 1. Context: Three Java Objects, Three Distinct Roles
 
-Trong module **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS**, Java học cách truy cập các mô hình lưu trữ NoSQL như document, key-value, wide-column và graph; trong đó **MongoDB** đại diện cho document database. Chương **MongoDB căn bản** bắt đầu từ thao tác tưởng như đơn giản: **khởi tạo <code>MongoClient</code>, lấy <code>MongoDatabase</code> và <code>MongoCollection</code>**.
+In the **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS** module, Java applications learn to access NoSQL storage models including document, key-value, wide-column, and graph; **MongoDB** represents the document database model. The **MongoDB Foundations** chapter starts with an operation that looks deceptively simple: **initializing <code>MongoClient</code>, obtaining <code>MongoDatabase</code>, and obtaining <code>MongoCollection</code>**.
 
-Đây là đoạn code cơ bản nhất với **MongoDB Java Sync Driver**:
+Here is the most basic snippet using the **MongoDB Java Sync Driver**:
 
 ~~~java
 import com.mongodb.client.MongoClient;
@@ -26,31 +26,31 @@ try (MongoClient client =
 }
 ~~~
 
-Chương trình này có ba đối tượng quan trọng:
+This program involves three key objects:
 
-| Đối tượng | Vai trò | Có nên tạo lại cho từng request HTTP? |
+| Object | Role | Should it be recreated per HTTP request? |
 |---|---|---|
-| <code>MongoClient</code> | Điểm vào tới MongoDB deployment, quản lý cấu hình, topology monitoring và connection pool | **Không**; thường tạo một lần cho vòng đời ứng dụng |
-| <code>MongoDatabase</code> | Handle đại diện cho database theo tên, dùng để lấy collection hoặc thực hiện database command | Thường tái sử dụng hoặc lấy từ client; không phải connection mới |
-| <code>MongoCollection&lt;T&gt;</code> | Handle đại diện cho collection, kiểu document và các tùy chọn truy cập | Thường tái sử dụng; không tạo một pool riêng |
+| <code>MongoClient</code> | Entry point to a MongoDB deployment; manages configuration, topology monitoring, and connection pools | **No**; typically created once for the application lifecycle |
+| <code>MongoDatabase</code> | Handle representing a database by name, used to obtain collections or execute database commands | Typically reused or obtained from the client; not a new connection |
+| <code>MongoCollection&lt;T&gt;</code> | Handle representing a collection, document type, and access options | Typically reused; does not create a separate pool |
 
-Đoạn code dùng <code>try-with-resources</code> để đóng client trong một chương trình ngắn. Trong HTTP server, thay vì đóng client sau mỗi thao tác, ứng dụng thường **giữ một client duy nhất và đóng khi shutdown**.
+The snippet uses <code>try-with-resources</code> to close the client in a short-lived program. In an HTTP server, rather than closing the client after every operation, the application typically **retains a single client and closes it on shutdown**.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, you will be able to:
 
-1. Cài và import đúng Java Sync Driver thay vì trộn sync, reactive hoặc API phiên bản cũ.
-2. Hiểu URI MongoDB, tài khoản xác thực, TLS, tên database và việc tạo client.
-3. Phân biệt **handle** với **kết nối mạng đã thiết lập**.
-4. Tổ chức vòng đời client và connection pool cho ứng dụng nhiều request.
-5. Lấy <code>MongoDatabase</code> và <code>MongoCollection&lt;Document&gt;</code> đúng kiểu.
-6. Biết khi nào nên dùng <code>Document</code> và khi nào nên đăng ký POJO codec.
-7. Kiểm tra kết nối bằng thao tác thực sự như <code>ping</code>, không dùng việc gọi <code>getDatabase()</code> như health check.
-8. Thiết lập timeout, quyền truy cập và xử lý lỗi cơ bản.
-9. Viết integration test kiểm chứng đọc/ghi thật với MongoDB.
+1. Install and import the correct Java Sync Driver instead of mixing sync, reactive, or legacy APIs.
+2. Understand MongoDB URIs, authentication credentials, TLS, database names, and client creation.
+3. Distinguish a **handle** from an **established network connection**.
+4. Structure client lifecycle and connection pooling for multi-request applications.
+5. Obtain <code>MongoDatabase</code> and <code>MongoCollection&lt;Document&gt;</code> with the right types.
+6. Know when to use <code>Document</code> and when to register a POJO codec.
+7. Verify connectivity with an actual operation such as <code>ping</code> rather than treating <code>getDatabase()</code> as a health check.
+8. Configure timeouts, permissions, and basic error handling.
+9. Write integration tests verifying real reads and writes against MongoDB.
 
-## 2. Mô hình quan hệ giữa client, database và collection
+## 2. Relationship Model Among Client, Database, and Collection
 
 ~~~mermaid
 flowchart TD
@@ -63,17 +63,17 @@ flowchart TD
     B -.-> H["MongoDB deployment<br/>standalone / replica set / sharded cluster"]
 ~~~
 
-<code>MongoClient</code> đại diện cho một **MongoDB deployment**, không phải một TCP socket duy nhất. Trong triển khai thực, driver có thể duy trì kết nối theo server/topology để đáp ứng lệnh, đồng thời quản lý một hoặc nhiều connection pool tùy cấu hình.
+<code>MongoClient</code> represents a **MongoDB deployment**, not a single TCP socket. In practice, the driver maintains connections per server/topology to serve commands while managing one or more connection pools according to configuration.
 
-Một client có thể cung cấp nhiều database handle. Mỗi database lại cung cấp nhiều collection handle. Những handle này lưu **ngữ cảnh cấu hình và tên đích** chứ không tương đương với việc đã mở một database trên server.
+One client can provide many database handles. Each database handle can provide many collection handles. These handles carry **configuration context and target names**—they do not mean a database has already been opened on the server.
 
-### 2.1. Một mô hình tư duy hữu ích
+### 2.1. A Useful Mental Model
 
 ~~~text
 MongoClient
   ├── Connection settings
   ├── Authentication / TLS / topology
-  ├── Monitoring và connection pools
+  ├── Monitoring and connection pools
   ├── MongoDatabase("shop")
   │     ├── MongoCollection<Document>("orders")
   │     └── MongoCollection<Document>("customers")
@@ -81,32 +81,32 @@ MongoClient
         └── MongoCollection<Document>("events")
 ~~~
 
-Lỗi thiết kế thường gặp là tạo mỗi đối tượng như một kết nối vật lý:
+A common design mistake is treating each object as a physical connection:
 
 ~~~java
-// Sai về tư duy: gọi getDatabase không phải "mở socket mới".
+// Wrong mental model: calling getDatabase does not "open a new socket".
 MongoDatabase shop = client.getDatabase("shop");
 MongoCollection<Document> orders = shop.getCollection("orders");
 ~~~
 
-Đây chỉ là thao tác lấy handle. Connection thực được driver quản lý khi một operation cần giao tiếp với server.
+These calls only obtain handles. Actual connections are managed by the driver when an operation needs to communicate with the server.
 
-### 2.2. Client không phải phiên giao dịch
+### 2.2. A Client Is Not a Transaction Session
 
-Một <code>MongoClient</code> dùng chung **không làm mọi truy vấn tự trở thành một transaction**. Nếu cần transaction, phải tạo <code>ClientSession</code> và sử dụng session đó đúng cách trong các lệnh thuộc transaction. Bài này tập trung xây dựng đường truy cập ban đầu; transaction là cơ chế bổ sung với điều kiện deployment riêng.
+A shared <code>MongoClient</code> **does not automatically turn all queries into a single transaction**. If you need transactions, you must create a <code>ClientSession</code> and pass that session properly to the operations in the transaction. This lesson focuses on establishing the initial access path; transactions are an additional mechanism with specific deployment requirements.
 
-## 3. Chọn đúng MongoDB Java driver và dependency
+## 3. Choosing the Right MongoDB Java Driver and Dependency
 
-MongoDB có nhiều lựa chọn Java API. Trong bài này, các ví dụ dùng **MongoDB Java Sync Driver dòng 5.x**, với package <code>com.mongodb.client</code>.
+MongoDB offers several Java API options. Throughout this lesson, examples use the **MongoDB Java Sync Driver 5.x series** in the <code>com.mongodb.client</code> package.
 
-| Lựa chọn | Đặc tính | Khi dùng |
+| Option | Characteristics | When to Use |
 |---|---|---|
-| **Sync Driver** | Các lệnh như <code>find()</code>, <code>insertOne()</code> chờ kết quả theo API đồng bộ | Service Java đồng bộ, batch, công cụ CLI, luồng worker truyền thống |
-| Reactive Streams Driver | Publisher và execution phi đồng bộ theo Reactive Streams | Ứng dụng dùng pipeline/reactive với backpressure |
-| Spring Data MongoDB | Abstraction repository/template, quản lý bean và nhiều tiện ích tích hợp | Dự án Spring chọn abstraction này |
-| Driver MongoDB API đời cũ | Tên class/method có thể khác | Chỉ dùng khi bảo trì hệ thống legacy có kế hoạch nâng cấp |
+| **Sync Driver** | Operations like <code>find()</code> and <code>insertOne()</code> block for results via synchronous API | Synchronous Java services, batch jobs, CLI tools, traditional worker threads |
+| Reactive Streams Driver | Publishers and asynchronous execution following Reactive Streams | Applications using reactive pipelines with backpressure |
+| Spring Data MongoDB | Repository/template abstraction, bean management, and integrated utilities | Spring projects adopting this abstraction |
+| Legacy MongoDB Java API | Older class/method names | Only when maintaining legacy systems with an upgrade plan |
 
-Không trộn một <code>com.mongodb.client.MongoClient</code> với <code>com.mongodb.reactivestreams.client.MongoCollection</code>. Hai API có kiểu kết quả và mô hình thực thi khác nhau.
+Do not mix a <code>com.mongodb.client.MongoClient</code> with a <code>com.mongodb.reactivestreams.client.MongoCollection</code>. The two APIs have different return types and execution models.
 
 ### 3.1. Maven
 
@@ -120,9 +120,9 @@ Không trộn một <code>com.mongodb.client.MongoClient</code> với <code>com.
 </dependencies>
 ~~~
 
-Phiên bản trên là **ví dụ minh họa một phiên bản thuộc dòng 5.x**, không phải khẳng định phiên bản mới nhất. Trong dự án thật, chọn phiên bản còn được hỗ trợ, đồng bộ với dependency management/BOM của dự án và kiểm tra compatibility với MongoDB server/JDK đang triển khai.
+The version above is an **illustrative example from the 5.x line**, not a claim of the latest release. In real projects, choose a supported version aligned with your project's dependency management/BOM and verify compatibility with your MongoDB server and JDK.
 
-Nếu dùng Spring Boot, kiểm tra dependency transitively managed trước khi tự pin version để tránh nhiều phiên bản BSON/driver xung đột.
+If using Spring Boot, check transitively managed dependencies before pinning versions manually to avoid conflicting BSON/driver versions on the classpath.
 
 ### 3.2. Gradle
 
@@ -132,9 +132,9 @@ dependencies {
 }
 ~~~
 
-Chỉ cần một trong hai công cụ build. Một số project dùng dependency catalog hoặc dependency management thay vì khai báo trực tiếp version.
+You only need one build tool. Some projects use a version catalog or dependency management instead of declaring versions directly.
 
-### 3.3. Các import chuẩn
+### 3.3. Standard Imports
 
 ~~~java
 import com.mongodb.client.MongoClient;
@@ -144,46 +144,46 @@ import com.mongodb.client.MongoCollection;
 import org.bson.Document;
 ~~~
 
-Đặc biệt, <code>MongoClients</code> (số nhiều) là **factory** với phương thức <code>create(...)</code>; <code>MongoClient</code> (số ít) là interface/handle ứng dụng giữ để dùng và đóng.
+Specifically, <code>MongoClients</code> (plural) is the **factory** with <code>create(...)</code> methods; <code>MongoClient</code> (singular) is the interface/handle that the application holds, uses, and closes.
 
-## 4. Chuẩn bị MongoDB trước khi chạy Java
+## 4. Preparing MongoDB Before Running Java
 
-Cần một MongoDB deployment có thể truy cập được, ví dụ:
+You need an accessible MongoDB deployment, such as:
 
-- MongoDB trên máy phát triển, listen tại <code>localhost:27017</code>.
-- MongoDB trong Docker hoặc Kubernetes, với địa chỉ phù hợp mạng của ứng dụng.
-- MongoDB replica set/sharded deployment.
-- MongoDB Atlas hoặc dịch vụ quản lý tương thích driver.
+- MongoDB on a development machine listening on <code>localhost:27017</code>.
+- MongoDB in Docker or Kubernetes, at an address reachable from the application's network.
+- A MongoDB replica set or sharded deployment.
+- MongoDB Atlas or a driver-compatible managed service.
 
-Không giả định mọi deployment đều dùng cùng host, port, authentication database hoặc TLS. Một URI chạy được từ terminal trên host có thể **không chạy được từ container ứng dụng** vì <code>localhost</code> trong container trỏ tới chính container đó.
+Never assume every deployment uses the same host, port, authentication database, or TLS configuration. A URI that works from the host terminal may **fail from inside an application container** because <code>localhost</code> inside the container points to the container itself.
 
-### 4.1. Connection string cơ bản
+### 4.1. Basic Connection String
 
 ~~~text
 mongodb://localhost:27017
 ~~~
 
-URI này phù hợp với **môi trường học tập** có MongoDB chạy local và cho phép kết nối tương ứng. Nó không tự bật xác thực, TLS hoặc kết nối tới một cluster từ xa.
+This URI suits a **learning environment** with local MongoDB allowing such connections. It does not automatically enable authentication, TLS, or remote cluster discovery.
 
-Ví dụ URI với thông tin kết nối đầy đủ hơn:
+Example URI with fuller connection details:
 
 ~~~text
 mongodb://app_reader:REDACTED@mongo.example.internal:27017/shop?authSource=admin&tls=true
 ~~~
 
-Trong ví dụ, <code>REDACTED</code> chỉ là placeholder; không dùng làm mật khẩu thật. <code>shop</code> trong đường dẫn URI có vai trò trong database mặc định/thiết lập xác thực theo ngữ nghĩa connection string; <code>authSource=admin</code> chỉ rõ database lưu credential, **không bắt buộc truy vấn dữ liệu ở admin**.
+In this example, <code>REDACTED</code> is only a placeholder; never use it as a real password. <code>shop</code> in the URI path plays a role in the default database / authentication setup per connection string semantics; <code>authSource=admin</code> specifies the database storing credentials, **not that data queries must target admin**.
 
-Với triển khai dùng DNS SRV:
+For deployments using DNS SRV:
 
 ~~~text
 mongodb+srv://app_user:REDACTED@cluster.example.mongodb.net/shop
 ~~~
 
-Cú pháp <code>mongodb+srv</code> dùng tra cứu DNS SRV/TXT và có mặc định TLS phù hợp với loại URI, trừ khi bị ghi đè hợp lệ. Cần kiểm tra DNS, network allowlist, CA trust, xác thực và bảo mật phù hợp hạ tầng.
+The <code>mongodb+srv</code> syntax performs DNS SRV/TXT lookups and enables TLS defaults appropriate for that URI scheme unless explicitly overridden. Verify DNS, network allowlists, CA trust, authentication, and infrastructure security.
 
-### 4.2. Đừng đưa mật khẩu vào mã nguồn
+### 4.2. Never Hardcode Passwords in Source Code
 
-Một cách thiết kế là đọc URI từ biến môi trường:
+One design approach is reading the URI from an environment variable:
 
 ~~~java
 String uri = System.getenv("MONGODB_URI");
@@ -195,20 +195,20 @@ if (uri == null || uri.isBlank()) {
 MongoClient client = MongoClients.create(uri);
 ~~~
 
-Trong production, có thể dùng secret manager hoặc cơ chế cấu hình an toàn tương đương; tuyệt đối không in nguyên connection string chứa credentials trong log/exception không được kiểm soát. Nếu username/password có ký tự đặc biệt trong URI, cần percent-encode đúng theo quy tắc URI. Không thử nối chuỗi username/password thủ công khi không rõ escaping.
+In production, use a secret manager or equivalent secure configuration mechanism; never print full connection strings containing credentials in uncontrolled logs or exception messages. If a username or password contains special URI characters, percent-encode them according to URI rules. Avoid manual string concatenation of usernames/passwords without proper escaping.
 
-## 5. Cách đơn giản nhất để tạo MongoClient
+## 5. Simplest Way to Create `MongoClient`
 
-API factory cơ bản:
+Basic factory API:
 
 ~~~java
 MongoClient client = MongoClients.create(
         "mongodb://localhost:27017");
 ~~~
 
-Với connection string, driver phân tích seed hosts, phương thức xác thực, tùy chọn TLS, replica-set discovery và các cấu hình liên quan để tạo client phù hợp. Việc khởi tạo object không đồng nghĩa driver đã có một cuộc trao đổi command thành công với server.
+From the connection string, the driver parses seed hosts, authentication method, TLS options, replica-set discovery, and related settings to create the client. Constructing the object does not mean the driver has already completed a successful command exchange with the server.
 
-### 5.1. Dùng MongoClientSettings khi cần kiểm soát cấu hình
+### 5.1. Use `MongoClientSettings` When Fine-Grained Control Is Needed
 
 ~~~java
 import com.mongodb.ConnectionString;
@@ -226,75 +226,75 @@ MongoClientSettings settings = MongoClientSettings.builder()
 MongoClient client = MongoClients.create(settings);
 ~~~
 
-<code>MongoClientSettings</code> thích hợp khi cần tùy chỉnh timeout, pool, codec registry, retry policy hoặc listener một cách có kiểm soát.
+<code>MongoClientSettings</code> is appropriate when you need controlled customization of timeouts, pools, codec registries, retry policies, or listeners.
 
-### 5.2. Không tạo client cho mỗi request
+### 5.2. Do Not Create a Client Per Request
 
-Phản ví dụ:
+Anti-pattern:
 
 ~~~java
-// ANTI-PATTERN: kết nối mới/pool mới theo từng request.
+// ANTI-PATTERN: new connections/pool created on every request.
 OrderView findOrder(String id) {
     try (MongoClient client =
             MongoClients.create(System.getenv("MONGODB_URI"))) {
         MongoDatabase db = client.getDatabase("shop");
-        // Đọc dữ liệu rồi trả.
+        // Read data and return.
         // ...
     }
 }
 ~~~
 
-Cách này gây chi phí khám phá topology, xác thực, tạo pool và socket lặp lại khi tải tăng. Nhiều request đồng thời cũng dễ tạo số lượng kết nối vượt khả năng server.
+This incurs repeated topology discovery, authentication, pool creation, and socket setup costs as load increases. High concurrency can also open more connections than the server can handle.
 
-Thiết kế đúng hơn là dùng client **singleton theo lifecycle của ứng dụng**, inject vào repository và đóng khi application shutdown.
+The proper design is to use a **singleton client tied to the application lifecycle**, inject handles into repositories, and close the client on application shutdown.
 
-## 6. Khởi tạo MongoDatabase
+## 6. Obtaining `MongoDatabase`
 
-Sau khi có <code>MongoClient</code>:
+Once you have a <code>MongoClient</code>:
 
 ~~~java
 MongoDatabase shopDb = client.getDatabase("shop");
 ~~~
 
-Đây là một handle có tên database. Có thể gọi:
+This returns a named database handle. You can inspect it:
 
 ~~~java
 String databaseName = shopDb.getName();
 System.out.println(databaseName); // shop
 ~~~
 
-### 6.1. getDatabase không phải CREATE DATABASE
+### 6.1. `getDatabase` Is Not `CREATE DATABASE`
 
-Trong MongoDB, database/collection thường được tạo vật lý khi có thao tác ghi thích hợp hoặc khi gọi lệnh tạo tương ứng. <code>client.getDatabase("shop")</code> **không khẳng định database shop đã tồn tại trên server**.
+In MongoDB, databases and collections are typically created physically upon a qualifying write operation or an explicit creation command. <code>client.getDatabase("shop")</code> **does not prove that the `shop` database exists on the server**.
 
-Cũng vậy, MongoDB sẽ không yêu cầu driver Java giữ một “connection chuyên dụng cho shop”. Client dùng topology/pool chung để chạy các operation trên database handle.
+Likewise, MongoDB does not require the Java driver to hold a "dedicated connection for shop." The client uses its shared topology/pools to execute operations on database handles.
 
-### 6.2. Không tự coi URI path và getDatabase là cùng một thao tác
+### 6.2. Do Not Treat the URI Path and `getDatabase` as the Same Action
 
-Có thể đọc database được khai báo trong connection string:
+You can read the database declared in the connection string:
 
 ~~~java
 ConnectionString cs =
         new ConnectionString(System.getenv("MONGODB_URI"));
 
 String databaseFromUri = cs.getDatabase();
-// Giá trị có thể null nếu URI không chỉ rõ database.
+// May be null if the URI does not specify a database.
 ~~~
 
-Ứng dụng vẫn thường cấu hình **database dữ liệu đích** tường minh bằng <code>getDatabase("shop")</code> hoặc một giá trị cấu hình <code>MONGODB_DATABASE</code>. Việc chỉ rõ <code>authSource</code> không tự làm thay đổi đối tượng <code>MongoDatabase</code> đã chọn.
+Applications still typically specify the **target data database** explicitly via <code>getDatabase("shop")</code> or a configuration setting like <code>MONGODB_DATABASE</code>. Specifying <code>authSource</code> does not alter the chosen <code>MongoDatabase</code> object.
 
-### 6.3. Tên database là dữ liệu cấu hình
+### 6.3. Database Names Are Configuration Data
 
-Không nhận tên database tùy ý từ HTTP request rồi gọi <code>getDatabase(requestParameter)</code> nếu kiến trúc không có cơ chế multi-tenant và authorization phù hợp. Việc tạo handle theo tên là dễ, nhưng kiểm soát quyền, cách ly tenant, quota, dữ liệu backup và metadata là các trách nhiệm khác.
+Do not accept an arbitrary database name from an HTTP request and pass it directly to <code>getDatabase(requestParameter)</code> unless your architecture includes strict multi-tenancy and authorization controls. Creating a handle by name is easy, but enforcing permissions, tenant isolation, quotas, backups, and metadata management are separate responsibilities.
 
-## 7. Khởi tạo MongoCollection<Document>
+## 7. Obtaining `MongoCollection<Document>`
 
 ~~~java
 MongoCollection<Document> orders =
         shopDb.getCollection("orders");
 ~~~
 
-Khi dùng <code>Document</code>, một document là cấu trúc BSON/JSON-like với các field có kiểu. Ví dụ:
+When using <code>Document</code>, each document is a BSON/JSON-like structure with typed fields. For example:
 
 ~~~java
 Document order = new Document("_id", "ord-1001")
@@ -303,9 +303,9 @@ Document order = new Document("_id", "ord-1001")
         .append("totalCents", 259000L);
 ~~~
 
-<code>MongoCollection&lt;Document&gt;</code> cho phép những thao tác như <code>insertOne</code>, <code>find</code>, <code>updateOne</code>, <code>deleteOne</code> trên collection đích.
+<code>MongoCollection&lt;Document&gt;</code> provides operations such as <code>insertOne</code>, <code>find</code>, <code>updateOne</code>, and <code>deleteOne</code> against the target collection.
 
-### 7.1. getCollection cũng không tự tạo collection trên server
+### 7.1. `getCollection` Also Does Not Create the Collection on the Server
 
 ~~~java
 MongoCollection<Document> events =
@@ -315,11 +315,11 @@ System.out.println(events.getNamespace().getFullName());
 // shop.events
 ~~~
 
-<code>getNamespace()</code> hiển thị tên đích trong handle. Không có thao tác network cần thiết để kết luận collection có tồn tại hoặc quyền user có cho phép truy cập không. Muốn chắc chắn database đang phục vụ đúng hoạt động, phải gửi command hoặc query.
+<code>getNamespace()</code> returns the target name configured in the handle. No network call occurs, so it cannot verify whether the collection exists or whether the user has access privileges. To confirm the database can serve operations, you must send a command or query.
 
-### 7.2. Collection handle mang cấu hình riêng của operation
+### 7.2. Collection Handles Carry Operation-Level Settings
 
-Có thể tạo một biến thể handle:
+You can derive a differently configured handle:
 
 ~~~java
 import com.mongodb.ReadConcern;
@@ -333,13 +333,13 @@ MongoCollection<Document> importantOrders = shopDb
         .withWriteConcern(WriteConcern.MAJORITY);
 ~~~
 
-Các phương thức <code>withReadPreference</code>, <code>withReadConcern</code>, <code>withWriteConcern</code> trả **handle được cấu hình lại**; không phải lệnh mở transaction hay thay đổi write concern trên server cho mọi người dùng.
+<code>withReadPreference</code>, <code>withReadConcern</code>, and <code>withWriteConcern</code> return a **reconfigured handle**; they do not open a transaction or change server-wide settings for other users.
 
-Không chọn những mức consistency cao hoặc thấp chỉ vì ví dụ trên: hãy phân tích khả năng chịu lỗi, latency, replication và yêu cầu nghiệp vụ của từng use case.
+Do not pick stricter or weaker consistency levels merely from the example above: analyze fault tolerance, latency, replication, and business requirements per use case.
 
-## 8. Khi nào driver thực sự mở kết nối và gửi command?
+## 8. When Does the Driver Actually Open Connections and Send Commands?
 
-Sự khác biệt then chốt:
+The crucial distinction:
 
 ~~~text
 MongoClients.create(uri)
@@ -353,13 +353,13 @@ MongoClients.create(uri)
                                         -> MongoCollection handle
         |
         +-- runCommand({"ping": 1})
-              -> chọn server, lấy connection,
-                 giao tiếp mạng, nhận kết quả hoặc lỗi
+              -> select server, acquire connection,
+                 communicate over network, receive result or error
 ~~~
 
-Driver có thể khởi động topology monitoring và thiết lập một số connection nền sau khi client được tạo, nhưng **không được coi việc tạo client/handle là kết nối thành công**. Khi một operation thực tế chạy, driver phải chọn server phù hợp và trao đổi dữ liệu qua connection.
+The driver may start topology monitoring and background connections after the client is created, but **creating a client or handle must not be treated as a successful connection**. When a real operation runs, the driver selects an eligible server and exchanges data over a connection.
 
-### 8.1. Kiểm tra với ping
+### 8.1. Checking with `ping`
 
 ~~~java
 import org.bson.Document;
@@ -370,40 +370,40 @@ Document result = shopDb.runCommand(
 System.out.println(result.toJson());
 ~~~
 
-<code>ping</code> là bước kiểm tra kết nối/authentication/server availability cơ bản. Nó không chứng minh user có quyền ghi collection <code>orders</code>, index đã tồn tại, write concern mong muốn có thể được đáp ứng hay mọi replica đều khỏe.
+<code>ping</code> is a basic check for connectivity, authentication, and server availability. It does not prove the user has write permissions on <code>orders</code>, that indexes exist, that desired write concerns can be satisfied, or that all replicas are healthy.
 
-### 8.2. Lỗi có thể chỉ xuất hiện ở operation
+### 8.2. Errors That May Only Surface During Operations
 
-Ví dụ lỗi thực tế:
+Real-world failure modes include:
 
-- DNS/seed host sai, server không reachable.
-- TLS handshake thất bại hoặc CA không đáng tin.
-- Authentication sai hoặc thiếu quyền đọc/ghi.
-- Replica set name/topology không khớp.
-- Server selection timeout vì driver không chọn được server phù hợp.
-- Pool hết connection hoặc có quá nhiều request đồng thời.
-- Operation chậm do server, network, index hoặc lock/resource contention.
+- Invalid DNS/seed host; server unreachable.
+- TLS handshake failure or untrusted CA.
+- Bad authentication credentials or missing read/write privileges.
+- Replica set name/topology mismatch.
+- Server selection timeout because the driver cannot find an eligible server.
+- Exhausted connection pool or excessive concurrent requests.
+- Slow operations caused by server load, network issues, missing indexes, or lock/resource contention.
 
-Do đó, preflight bằng <code>ping</code> có ích nhưng không thay thế **functional health check** phù hợp với operation quan trọng.
+Therefore, a <code>ping</code> preflight check is useful but does not replace **functional health checks** aligned with critical operations.
 
-## 9. Cấu hình connection pool và timeout ở MongoClientSettings
+## 9. Configuring Connection Pools and Timeouts in `MongoClientSettings`
 
-MongoDB Java Driver quản lý connection pool; ứng dụng **không nên tự quản lý danh sách socket cho từng collection**. Những tham số phổ biến:
+The MongoDB Java Driver manages connection pooling; applications **should not manually manage per-collection sockets**. Common settings:
 
-| Nhóm | Tham số | Ý nghĩa |
+| Group | Parameter | Meaning |
 |---|---|---|
-| Pool | <code>maxSize</code> | Số connection tối đa trong pool của mỗi server theo cơ chế driver |
-| Pool | <code>minSize</code> | Mục tiêu số connection tối thiểu duy trì theo chính sách pool |
-| Pool | <code>maxWaitTime</code> | Khoảng đợi tối đa khi cần checkout connection nhưng pool chưa có connection sẵn |
-| Cluster | <code>serverSelectionTimeout</code> | Khoảng chờ tìm server thỏa điều kiện read/write |
-| Socket | <code>connectTimeout</code> | Giới hạn thiết lập kết nối mạng tới server |
-| Socket | <code>readTimeout</code> | Giới hạn chờ đọc dữ liệu ở socket trong các trường hợp áp dụng |
-| Operation | <code>maxTimeMS</code> | Giới hạn thời gian thực thi phía server cho operation hỗ trợ |
-| Request | End-to-end deadline | Ngân sách tổng do service tự thiết kế, không mặc nhiên bằng một tham số driver |
+| Pool | <code>maxSize</code> | Maximum connections in the pool per server per driver mechanics |
+| Pool | <code>minSize</code> | Target minimum connections maintained per pool policy |
+| Pool | <code>maxWaitTime</code> | Maximum wait when checking out a connection from an exhausted pool |
+| Cluster | <code>serverSelectionTimeout</code> | Maximum wait to find a server matching read/write criteria |
+| Socket | <code>connectTimeout</code> | Limit for establishing a network connection to a server |
+| Socket | <code>readTimeout</code> | Limit for waiting to read socket data where applicable |
+| Operation | <code>maxTimeMS</code> | Server-side execution time limit for supported operations |
+| Request | End-to-end deadline | Overall service budget managed by the application, not automatically equal to any single driver parameter |
 
-Các tham số có quan hệ nhưng **khác pha**. Ví dụ, server selection timeout không đồng nghĩa query phải trả kết quả trong ngần ấy thời gian; pool wait không phải thời gian TCP connect; server-side <code>maxTimeMS</code> không bao phủ toàn bộ công việc serialize HTTP của Java.
+These parameters interact across **different phases**. For instance, server selection timeout does not mean a query must return within that duration; pool wait is not TCP connect time; server-side <code>maxTimeMS</code> does not cover Java HTTP serialization work.
 
-### 9.1. Ví dụ cấu hình có giới hạn
+### 9.1. Bounded Configuration Example
 
 ~~~java
 import com.mongodb.ConnectionString;
@@ -431,25 +431,25 @@ MongoClientSettings settings = MongoClientSettings.builder()
 MongoClient client = MongoClients.create(settings);
 ~~~
 
-Đây là **giá trị minh họa**, không phải khuyến nghị chung cho production. Cần đo load, latency, số thread đồng thời, giới hạn connection ở MongoDB server, workload và số instance Java.
+These are **illustrative values**, not universal production recommendations. Measure load, latency, concurrency, MongoDB server connection limits, workload patterns, and the number of Java instances.
 
-Các setting được gọi **sau** <code>applyConnectionString</code> có thể ghi đè những giá trị cùng phạm vi được khai báo trong URI, theo builder semantics của driver. Nên có **một nguồn cấu hình có chủ đích**, tránh vừa nhét thông số vào URI vừa thay đổi chúng rải rác trong mã.
+Settings applied **after** <code>applyConnectionString</code> can override matching options declared in the URI per driver builder semantics. Maintain **a single intentional source of configuration** instead of scattering overrides across both URIs and code.
 
-### 9.2. Vì sao không nên maxSize cực lớn?
+### 9.2. Why `maxSize` Should Not Be Huge
 
-Nếu có 20 instance service, mỗi client tạo pool tối đa 100 connection cho mỗi server trong topology, tổng khả năng dùng connection rất lớn. Pool lớn làm tăng khả năng concurrency nhưng cũng có thể làm server nghẹt CPU/I/O, tăng queue phía database và giảm tail latency.
+If 20 service instances each maintain a pool of up to 100 connections per server in the topology, total connection demand becomes enormous. Large pools increase potential concurrency but can also saturate server CPU/I/O, lengthen database queues, and worsen tail latency.
 
-Bài toán là **công suất tổng thể**, không phải mỗi client càng nhiều connection càng tốt. Dùng metric checkout wait, pool saturation, query latency, server connection count và áp lực JVM để chọn giá trị.
+The goal is **overall system capacity**, not giving every client as many connections as possible. Use checkout wait metrics, pool saturation, query latency, server connection counts, and JVM pressure to tune sizes.
 
-### 9.3. Một MongoClient có thể có nhiều pool
+### 9.3. One `MongoClient` May Have Multiple Pools
 
-Ở replica set hoặc sharded deployment, driver quản lý kết nối tới nhiều server thích hợp. Do đó không diễn giải <code>maxSize(50)</code> là “toàn ứng dụng tuyệt đối tối đa 50 socket bất kể topology”. Cần xét số server, monitor connections, số client process và các loại connection khác.
+In a replica set or sharded deployment, the driver manages connections to multiple servers as needed. Therefore, never interpret <code>maxSize(50)</code> as "at most 50 sockets across the entire application regardless of topology." Account for the number of servers, monitoring connections, client processes, and other connection types.
 
-## 10. Thiết kế vòng đời MongoClient chuẩn cho ứng dụng Java
+## 10. Proper `MongoClient` Lifecycle Design for Java Applications
 
-Một nguyên tắc quan trọng: <code>MongoClient</code> được thiết kế để chia sẻ an toàn giữa nhiều thread. Tạo một lần, inject nhiều repository, đóng một lần khi ứng dụng dừng.
+A core rule: <code>MongoClient</code> is designed to be thread-safe and shared. Create it once, inject it or its handles into repositories, and close it once when the application shuts down.
 
-### 10.1. Composition root với AutoCloseable
+### 10.1. Composition Root with `AutoCloseable`
 
 ~~~java
 import com.mongodb.ConnectionString;
@@ -496,7 +496,7 @@ public final class MongoRuntime implements AutoCloseable {
             MongoDatabase database =
                     client.getDatabase(databaseName);
 
-            // Operation mạng thật: fail fast ở startup.
+            // Real network operation: fail fast on startup.
             database.runCommand(new Document("ping", 1));
 
             return new MongoRuntime(
@@ -532,9 +532,9 @@ public final class MongoRuntime implements AutoCloseable {
 }
 ~~~
 
-Trong ví dụ, <code>MongoRuntime</code> sở hữu client và được đóng ở **shutdown hook hoặc lifecycle của application**. Không tạo <code>MongoRuntime.fromEnvironment()</code> trong mỗi request. Trong Spring, có thể đăng ký <code>MongoClient</code> làm singleton bean và khai báo lifecycle/close thích hợp.
+In this example, <code>MongoRuntime</code> owns the client and is closed via a **shutdown hook or application lifecycle manager**. Never invoke <code>MongoRuntime.fromEnvironment()</code> per request. In Spring, register <code>MongoClient</code> as a singleton bean with proper lifecycle/close management.
 
-Một chương trình CLI ngắn có thể:
+A short CLI program could look like:
 
 ~~~java
 public class MongoCli {
@@ -547,9 +547,9 @@ public class MongoCli {
 }
 ~~~
 
-Việc <code>getNamespace()</code> in ra đúng tên chưa thay thế <code>ping</code>; ở đây <code>MongoRuntime.fromEnvironment()</code> đã thực hiện ping trước khi trả về.
+Seeing <code>getNamespace()</code> print the expected name does not replace <code>ping</code>; here <code>MongoRuntime.fromEnvironment()</code> already ran ping before returning.
 
-### 10.2. Tách cấu hình và repository
+### 10.2. Separating Configuration and Repositories
 
 ~~~mermaid
 flowchart TD
@@ -562,29 +562,29 @@ flowchart TD
     S --> H["HTTP handlers / jobs"]
 ~~~
 
-Repository chỉ nhận collection/database handle đã được cấu hình; không tự mở client, không đọc secret trực tiếp và không chịu trách nhiệm đóng pool. Cách tách này đơn giản hóa kiểm thử và quản lý connection.
+Repositories only receive pre-configured collection/database handles; they do not open clients, read secrets directly, or close pools. This separation simplifies testing and connection management.
 
-### 10.3. Khởi tạo lazy hay ping ngay lúc startup?
+### 10.3. Lazy Initialization or Ping at Startup?
 
-Có hai chính sách:
+There are two policies:
 
-| Chính sách | Lợi ích | Rủi ro / cần quyết định |
+| Policy | Benefits | Risks / Decisions Needed |
 |---|---|---|
-| **Fail fast**: ping ở startup | Phát hiện URI/auth/network sai trước khi nhận traffic | Nếu database tạm thời không sẵn sàng, service có thể không khởi động |
-| **Lazy operation**: không ping | Startup ít phụ thuộc vào trạng thái database tức thời | Lỗi đầu tiên xuất hiện khi người dùng gửi request |
+| **Fail fast**: ping at startup | Detects invalid URI/auth/network before serving traffic | If the database is temporarily unavailable, the service may fail to start |
+| **Lazy operation**: no ping | Startup is less coupled to immediate database availability | First failure surfaces when a user sends a request |
 
-Trong Kubernetes hoặc hệ thống có readiness probe, có thể tách liveness với readiness. Không nên để một database lỗi tạm thời gây vòng lặp restart liveness không cần thiết; readiness có thể báo chưa phục vụ được truy vấn phụ thuộc MongoDB. Hãy định nghĩa rõ behavior khi mất MongoDB sau startup, thay vì chỉ kiểm tra một lần.
+In Kubernetes or systems with readiness probes, separate liveness from readiness. Do not let a transient database outage cause unnecessary liveness restart loops; readiness can report that MongoDB-dependent queries cannot yet be served. Explicitly define behavior if MongoDB drops after startup rather than checking only once.
 
-## 11. Đọc/ghi tối thiểu để chứng minh collection handle dùng được
+## 11. Minimal Reads and Writes to Prove a Collection Handle Works
 
-Sau khi có collection:
+Once you have a collection handle:
 
 ~~~java
 MongoCollection<Document> orders =
         mongoRuntime.orders();
 ~~~
 
-### 11.1. Insert một document
+### 11.1. Inserting a Document
 
 ~~~java
 import org.bson.Document;
@@ -599,9 +599,9 @@ Document order = new Document("_id", "ord-1001")
 orders.insertOne(order);
 ~~~
 
-Trong MongoDB, <code>_id</code> phải duy nhất trong collection; chạy lại lệnh insert cùng ID không tự trở thành idempotent. Có thể nhận duplicate-key error. Khi API có retry, cần thiết kế operation ID hoặc upsert/update condition thích hợp thay vì nuốt exception rồi khẳng định đã hoàn thành.
+In MongoDB, <code>_id</code> must be unique in the collection; re-running the insert with the same ID does not automatically become idempotent. It may throw a duplicate-key error. When an API supports retries, design an operation ID or appropriate upsert/conditional update instead of swallowing exceptions and claiming success.
 
-### 11.2. Find theo _id
+### 11.2. Finding by `_id`
 
 ~~~java
 import com.mongodb.client.model.Filters;
@@ -617,9 +617,9 @@ if (found == null) {
 }
 ~~~
 
-<code>first()</code> trả <code>null</code> khi không có kết quả. Không nên xem <code>null</code> là lỗi network: nếu query thất bại, driver thường báo exception. Adapter cần phân biệt “không tìm thấy” với “đọc thất bại”, nhất là khi service quyết định retry.
+<code>first()</code> returns <code>null</code> when no document matches. Do not treat <code>null</code> as a network error: if a query fails, the driver typically throws an exception. Adapters must distinguish "not found" from "read failed," especially when deciding whether to retry.
 
-### 11.3. Update có điều kiện
+### 11.3. Conditional Update
 
 ~~~java
 import static com.mongodb.client.model.Filters.and;
@@ -637,9 +637,9 @@ if (result.getMatchedCount() == 0) {
 }
 ~~~
 
-Điều kiện nằm trong update trên một document thay vì “đọc trạng thái → kiểm tra Java → cập nhật không điều kiện”, nên giúp giảm rủi ro hai writer cùng ghi đè dựa trên dữ liệu cũ. Để ngăn lost update tổng quát hơn, có thể thêm field <code>version</code> và điều kiện expected version.
+Putting the condition in the single-document update—rather than "read status → check in Java → unconditional update"—reduces the risk of two writers overwriting each other based on stale reads. To prevent lost updates more generally, add a <code>version</code> field and an expected-version predicate.
 
-### 11.4. Projection để giảm dữ liệu đọc
+### 11.4. Projection to Reduce Returned Data
 
 ~~~java
 import com.mongodb.client.model.Filters;
@@ -652,26 +652,26 @@ Document view = orders
         .first();
 ~~~
 
-Projection chỉ trả những field cần cho use case, giảm chi phí truyền và deserialize. Nó không thay cho authorization: ứng dụng vẫn cần kiểm tra người dùng có quyền truy cập document hay không.
+Projection returns only the fields required by the use case, reducing network transfer and deserialization cost. It does not replace authorization: the application still needs to verify that the caller is permitted to access the document.
 
-### 11.5. Phân biệt query và collection handle
+### 11.5. Distinguishing a Query from a Collection Handle
 
 ~~~java
 MongoCollection<Document> orders =
-        db.getCollection("orders"); // Không thực thi truy vấn.
+        db.getCollection("orders"); // Does not execute a query.
 
 Document result =
         orders.find(Filters.eq("_id", "ord-1001")).first();
-// Lệnh này mới cần server thực thi.
+// This call requires server execution.
 ~~~
 
-Các lệnh khác có thể trả cursor/iterable lazy; cần hiểu thời điểm iteration và resource được cấp phát. Không tạo toàn bộ danh sách document lớn chỉ để đếm/lọc trong Java.
+Other methods may return lazy cursors/iterables; understand when iteration occurs and when resources are allocated. Do not materialize huge lists of documents solely to count or filter in Java.
 
-## 12. BSON Document và POJO: lựa chọn lớp biểu diễn
+## 12. BSON `Document` vs. POJO: Choosing the Representation Layer
 
-<code>MongoCollection&lt;Document&gt;</code> dễ học vì field linh hoạt. Tuy nhiên, khi hệ thống có schema nghiệp vụ rõ, POJO giúp tăng tính an toàn kiểu dữ liệu và tập trung mapping tại adapter.
+<code>MongoCollection&lt;Document&gt;</code> is easy to learn because fields are flexible. However, when a system has a well-defined domain schema, POJOs improve type safety and centralize mapping inside the adapter.
 
-### 12.1. Khi dùng Document
+### 12.1. When Using `Document`
 
 ~~~java
 Document raw = new Document("status", "CONFIRMED")
@@ -681,11 +681,11 @@ String status = raw.getString("status");
 Long total = raw.getLong("totalCents");
 ~~~
 
-Mặt trái là lỗi sai tên field, sai BSON type có thể chỉ xuất hiện ở runtime. MongoDB có sự phân biệt giữa <code>Integer</code>, <code>Long</code>, <code>Decimal128</code>, <code>Double</code>, <code>Date</code> và các kiểu BSON khác. Cần tài liệu hóa schema, validation và kiểm thử round-trip.
+The trade-off is that field name typos or BSON type mismatches may only surface at runtime. MongoDB distinguishes between <code>Integer</code>, <code>Long</code>, <code>Decimal128</code>, <code>Double</code>, <code>Date</code>, and other BSON types. Document the schema, enforce validation, and run round-trip tests.
 
-### 12.2. Đăng ký POJO codec
+### 12.2. Registering a POJO Codec
 
-Ví dụ class kiểu Java Bean:
+JavaBean-style class example:
 
 ~~~java
 import org.bson.codecs.pojo.annotations.BsonId;
@@ -724,9 +724,9 @@ public class OrderRecord {
 }
 ~~~
 
-Trong file Java thực tế, public class đặt trong file đúng tên, ví dụ <code>OrderRecord.java</code>.
+In real Java source files, a public class resides in a matching file name such as <code>OrderRecord.java</code>.
 
-Đăng ký codec registry:
+Registering the codec registry:
 
 ~~~java
 import com.mongodb.MongoClientSettings;
@@ -753,11 +753,11 @@ MongoCollection<OrderRecord> typedOrders =
         typedDb.getCollection("orders", OrderRecord.class);
 ~~~
 
-Đoạn code dùng cấu hình POJO codec tự động của dòng driver 5.x. Các quy tắc mapping class, constructor, getter/setter, annotation, generic type và các record Java cần kiểm tra theo phiên bản driver, vì không phải mọi dạng class Java đều được map tự động theo cách giống nhau.
+This snippet uses the automatic POJO codec configuration of the 5.x driver line. Class mapping rules, constructors, getters/setters, annotations, generic types, and Java records must be checked against your driver version, as not all Java class styles map identically out of the box.
 
-Một POJO có field <code>id</code> không tự nhiên tương đương <code>_id</code> nếu không có cấu hình/annotation mapping phù hợp; trong ví dụ dùng <code>@BsonId</code> để chỉ định rõ.
+A POJO with an <code>id</code> field does not inherently map to <code>_id</code> without proper configuration or annotations; this example uses <code>@BsonId</code> to specify it explicitly.
 
-### 12.3. MongoDatabase có codec registry và MongoCollection dùng class tùy chọn
+### 12.3. `MongoDatabase` Carries a Codec Registry and `MongoCollection` Selects the Target Class
 
 ~~~java
 MongoCollection<OrderRecord> typed =
@@ -767,120 +767,120 @@ MongoCollection<Document> dynamic =
         typedDb.getCollection("orders", Document.class);
 ~~~
 
-Đó là hai handle khác kiểu nhìn vào **cùng collection name**, không phải hai collection riêng. Kiểu được dùng quyết định cách codec serialize/deserialize. Cần tránh để POJO mapping và Document mapping bất đồng về kiểu tiền, ngày giờ, ID hoặc null.
+These are two differently typed handles pointing to the **same collection name**, not two separate collections. The class parameter determines how the codec serializes/deserializes data. Avoid letting POJO mappings and `Document` mappings disagree on money types, date/time types, IDs, or nulls.
 
-### 12.4. Một số điểm BSON cần lưu ý
+### 12.4. BSON Points to Watch
 
-| Kiểu nghiệp vụ | Cách biểu diễn cần cân nhắc | Rủi ro |
+| Business Type | Representation to Consider | Risk |
 |---|---|---|
-| Định danh | <code>ObjectId</code>, <code>String</code>, UUID theo codec rõ | Không nhất quán loại <code>_id</code> giữa bản ghi |
-| Tiền tệ | Integer cents hoặc <code>Decimal128</code> | Sai số với floating point |
-| Timestamp | BSON Date / Java <code>Date</code>, hoặc codec time phù hợp | BSON Date chỉ giữ độ chính xác milli giây, không giữ zone |
-| Trạng thái | String enum chuẩn hóa | Giá trị legacy/khác chữ hoa |
-| Trường tùy chọn | Missing/null theo schema | <code>getString()</code> có thể null, mapper lỗi |
-| Danh sách | BSON array | Document lớn, update và index multikey |
+| Identifier | <code>ObjectId</code>, <code>String</code>, UUID with explicit codec | Inconsistent <code>_id</code> types across records |
+| Currency | Integer cents or <code>Decimal128</code> | Rounding errors with floating point |
+| Timestamp | BSON Date / Java <code>Date</code>, or appropriate time codec | BSON Date preserves millisecond precision only and drops timezone |
+| Status | Standardized string enum | Legacy values or casing mismatches |
+| Optional fields | Missing/null per schema | <code>getString()</code> may return null, causing mapper failures |
+| Lists | BSON array | Large documents, updates, and multikey indexes |
 
-MongoDB là schemaless ở góc lưu trữ, nhưng ứng dụng nghiệp vụ **không nên không có schema**. Có thể áp dụng validator/schema validation và các test mapping rõ ràng.
+MongoDB is schemaless at the storage level, but business applications **should not be schemaless**. Apply validators/schema validation and explicit mapping tests.
 
-## 13. Cấu hình an toàn: credentials, TLS, quyền và bí mật
+## 13. Secure Configuration: Credentials, TLS, Permissions, and Secrets
 
-### 13.1. URI môi trường phát triển không phải production config
+### 13.1. Development URIs Are Not Production Config
 
-Ví dụ đơn giản <code>mongodb://localhost:27017</code> hợp với thử nghiệm local, nhưng production cần cân nhắc:
+A simple <code>mongodb://localhost:27017</code> URI works for local experimentation, whereas production requires considering:
 
-- User/service identity riêng.
-- Least privilege cho đúng database/collection/operation.
-- TLS và xác minh chứng chỉ server.
-- Quản lý bí mật, rotation, audit log.
-- Hạn chế network egress và danh sách IP được phép.
-- Quy tắc truy cập qua DNS SRV, replica set và failover.
-- Tách quyền tài khoản ứng dụng khỏi quyền quản trị tạo index/drop database.
+- Dedicated user/service identities.
+- Least-privilege roles scoped to exact databases, collections, and operations.
+- TLS and server certificate verification.
+- Secret management, rotation, and audit logging.
+- Network egress restrictions and IP allowlists.
+- Access patterns via DNS SRV, replica sets, and failover.
+- Separating application runtime accounts from administrative privileges such as index creation or dropping databases.
 
-Không dùng <code>tls=false</code> hay cho phép chứng chỉ không hợp lệ để “sửa nhanh” lỗi kết nối ở production. Nếu TLS handshake thất bại, xử lý CA, DNS hostname và cấu hình mạng đúng nguyên nhân.
+Never set <code>tls=false</code> or accept invalid certificates to "quickly fix" a production connection error. If a TLS handshake fails, fix the CA trust, DNS hostname, and network configuration at the root cause.
 
-### 13.2. Lưu ý về authSource
+### 13.2. Notes on `authSource`
 
-Một URI có thể chứa:
+A URI may look like:
 
 ~~~text
 mongodb://app_user:REDACTED@db.internal:27017/shop?authSource=admin
 ~~~
 
-<code>authSource=admin</code> cho biết database nơi credential được xác thực; <code>shop</code> là database dữ liệu dự định truy cập. Không nhầm rằng người dùng đã được cấp quyền ghi vào <code>shop</code> chỉ vì xác thực thành công ở <code>admin</code>. Authentication và authorization là hai bước khác nhau.
+<code>authSource=admin</code> specifies the database against which credentials are authenticated; <code>shop</code> is the intended data database. Never assume a user has write permissions on <code>shop</code> just because authentication succeeded against <code>admin</code>. Authentication and authorization are two separate steps.
 
-### 13.3. Tên collection không nên là đầu vào không được kiểm soát
+### 13.3. Collection Names Should Not Come from Uncontrolled Input
 
-Khi dùng multi-tenant hoặc collection-per-tenant, cần có mapping tenant → database/collection an toàn, kiểm soát quota và quyền truy cập. Không lấy tham số người dùng làm tên collection tùy ý để tránh truy cập nhầm dữ liệu hoặc làm phình số collection/index không kiểm soát.
+In multi-tenant or collection-per-tenant designs, maintain a safe tenant → database/collection mapping with quota and access controls. Never accept arbitrary user parameters as collection names to prevent unauthorized data access or unbounded collection/index proliferation.
 
-## 14. Xử lý lỗi khi kết nối và khi thao tác
+## 14. Error Handling During Connection and Operations
 
-### 14.1. Những lỗi thường gặp
+### 14.1. Common Errors
 
-| Dấu hiệu | Nguyên nhân có thể | Điều cần xác minh |
+| Symptom | Possible Cause | What to Verify |
 |---|---|---|
-| <code>MongoTimeoutException</code> khi chọn server | Server không reachable, topology hoặc replica set không phù hợp | URI, DNS, port, network, logs, server selection |
-| Authentication failed | Credential, authSource hoặc cơ chế auth sai | Account, secret, quyền; không log password |
-| TLS handshake failure | CA trust, chứng chỉ, hostname hoặc TLS config | Chuỗi chứng chỉ, DNS, config |
-| Authorization error | Đã xác thực nhưng không có quyền chạy command | Role trên database/collection |
-| Duplicate key | <code>_id</code> hoặc unique index đã tồn tại | Idempotency key, query trước/sau retry |
-| Pool checkout wait cao | Pool bão hòa, query chậm giữ connection lâu | Pool metrics, query latency, concurrency |
-| Write concern timeout | Không đạt mức xác nhận trong deadline | Replication health, write concern và trạng thái kết quả |
-| Codec error | Không có codec hoặc schema BSON không phù hợp | CodecRegistry, POJO mapping, field type |
-| Truy vấn trả null | Không có document phù hợp (nếu operation thành công) | Filter, database name, collection name, read preference |
+| <code>MongoTimeoutException</code> on server selection | Server unreachable, mismatched topology or replica set | URI, DNS, port, network, logs, server selection |
+| Authentication failed | Wrong credentials, authSource, or auth mechanism | Account, secret, permissions; do not log passwords |
+| TLS handshake failure | CA trust, certificate, hostname, or TLS config | Certificate chain, DNS, config |
+| Authorization error | Authenticated, but lacks permission for command | Database/collection roles |
+| Duplicate key | Existing <code>_id</code> or unique index value | Idempotency key, pre/post-retry queries |
+| High pool checkout wait | Saturated pool, slow queries holding connections | Pool metrics, query latency, concurrency |
+| Write concern timeout | Required acknowledgement not met within deadline | Replication health, write concern, result state |
+| Codec error | Missing codec or incompatible BSON schema | CodecRegistry, POJO mapping, field types |
+| Query returns null | No matching document (if operation succeeded) | Filter, database name, collection name, read preference |
 
-Các tên exception và thời điểm phát sinh tùy driver/version và phương thức được gọi. Đừng phân loại mọi <code>RuntimeException</code> là “MongoDB offline”.
+Exact exception classes and when they are thrown depend on the driver, version, and method invoked. Never classify every <code>RuntimeException</code> as "MongoDB offline."
 
-### 14.2. Kết quả ghi timeout có thể chưa xác định
+### 14.2. Write Timeout Outcomes Can Be Ambiguous
 
-Giả sử:
+Consider:
 
 ~~~text
-Client gửi INSERT
-  -> Server áp dụng ghi
-  -> Phản hồi server không đến client
-  -> Java thấy timeout
+Client sends INSERT
+  -> Server applies write
+  -> Server response never reaches client
+  -> Java sees timeout
 ~~~
 
-Từ timeout, caller không thể mặc định rằng insert **chưa từng xảy ra**. Nếu tự tạo ID mới mỗi lần retry, có thể tạo document duplicate về mặt nghiệp vụ dù <code>_id</code> khác nhau.
+On timeout, the caller cannot assume the insert **did not happen**. Generating a new ID on every retry can create business-level duplicate documents even though each has a different <code>_id</code>.
 
-Giải pháp: stable operation/document ID, unique index, conditional update, retry policy phù hợp và đối soát kết quả khi chưa rõ. Không mặc nhiên thực thi lại bất cứ write nào vì exception.
+Solution: stable operation/document IDs, unique indexes, conditional updates, appropriate retry policies, and outcome reconciliation when uncertain. Never blindly replay every write on exception.
 
-### 14.3. Nên retry ở tầng nào?
+### 14.3. Which Layer Should Retry?
 
-MongoDB driver có các cơ chế retry reads/writes cho những thao tác đủ điều kiện trên deployment hỗ trợ. Ứng dụng không nên thêm một lớp retry vô hạn phía ngoài. Nếu cần retry ở service:
+The MongoDB driver provides retryable reads/writes for eligible operations on supported deployments. Applications should not wrap them in an unbounded outer retry loop. If service-level retries are needed:
 
-1. Xác định thao tác có idempotent không.
-2. Tôn trọng deadline tổng và số lần thử giới hạn.
-3. Dùng exponential backoff có jitter khi phù hợp.
-4. Phân biệt transient error và validation/authorization/duplicate-key conflict.
-5. Theo dõi retry attempts và unknown outcome.
-6. Không thực hiện external side effect trong callback được driver/transaction manager tự retry.
+1. Determine whether the operation is idempotent.
+2. Respect an overall deadline and bounded attempt count.
+3. Use exponential backoff with jitter when appropriate.
+4. Distinguish transient errors from validation, authorization, or duplicate-key conflicts.
+5. Track retry attempts and unknown outcomes.
+6. Never perform external side effects inside callbacks retried automatically by the driver or transaction manager.
 
-## 15. Chọn MongoDB database/collection theo kiến trúc module
+## 15. Choosing MongoDB Databases/Collections by Module Architecture
 
-Việc dùng MongoDB trong **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS** phải phản ánh access pattern của document database, không chỉ là biết cú pháp <code>getCollection()</code>.
+Using MongoDB in **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS** must reflect document database access patterns, not merely knowing <code>getCollection()</code> syntax.
 
-### 15.1. Ranh giới collection theo aggregate
+### 15.1. Collection Boundaries Aligned to Aggregates
 
-Ví dụ hệ thống đặt hàng:
+Example ordering system:
 
 ~~~text
 MongoDB database: shop
 
 collections:
-  orders            -> trạng thái và chi tiết Order aggregate
-  customers         -> thông tin khách hàng cần quản lý riêng
-  outbox_events     -> sự kiện cùng Mongo transaction với Order
-  product_catalog   -> document sản phẩm cho truy vấn theo category
+  orders            -> state and details of the Order aggregate
+  customers         -> customer info managed independently
+  outbox_events     -> events committed in the same Mongo transaction as Order
+  product_catalog   -> product documents for category queries
 ~~~
 
-Không phải mọi tên table trong hệ quan hệ cần biến thành một collection MongoDB. Quyết định embedding vs referencing phụ thuộc đường đọc/ghi, kích thước document, đồng thời và các bất biến cần giữ.
+Not every relational table name needs to become a MongoDB collection. Embedding vs. referencing depends on read/write paths, document size, concurrency, and invariants to preserve.
 
-Nếu một dữ liệu thường được cập nhật nguyên tử cùng nhau và quy mô phù hợp, embedding vào cùng document có thể giúp giảm nhu cầu transaction đa document. Nếu dữ liệu phát triển không giới hạn hoặc có vòng đời độc lập, cần cân nhắc tách collection.
+If related data is regularly updated atomically together and remains bounded in size, embedding in the same document can reduce the need for multi-document transactions. If data grows without bound or has an independent lifecycle, consider splitting collections.
 
-### 15.2. Không dùng một MongoClient cho cả bốn công nghệ
+### 15.2. Do Not Share One `MongoClient` Across All Four Technologies
 
-<code>MongoClient</code> chỉ quản lý kết nối MongoDB. Redis có driver như Lettuce, Cassandra có <code>CqlSession</code>, Neo4j có <code>Driver</code> riêng. Những đối tượng này có lifecycle và connection pool khác nhau.
+<code>MongoClient</code> manages MongoDB connections only. Redis uses clients like Lettuce, Cassandra uses <code>CqlSession</code>, and Neo4j has its own <code>Driver</code>. Each has its own lifecycle and connection pool.
 
 ~~~text
 Java Service
@@ -890,11 +890,11 @@ Java Service
   └── Neo4j Driver / Session
 ~~~
 
-Mặc dù có thể đóng gói các adapter dưới một repository interface hoặc application service, điều này không tạo transaction chung xuyên bốn kho. Những dữ liệu ở Redis/Cassandra/Neo4j nếu là projection cần chiến lược đồng bộ, retry và reconciliation riêng.
+Even if you wrap adapters behind a unified repository interface or application service, that does not create a cross-store transaction across all four engines. Projections in Redis, Cassandra, or Neo4j require dedicated synchronization, retry, and reconciliation strategies.
 
-## 16. Java repository mẫu với collection được inject
+## 16. Sample Java Repository with an Injected Collection
 
-Một repository đơn giản không tạo client mới:
+A clean repository does not instantiate a new client:
 
 ~~~java
 import com.mongodb.client.MongoCollection;
@@ -928,9 +928,9 @@ public final class MongoOrderRepository {
 }
 ~~~
 
-Ví dụ trả <code>Optional&lt;Document&gt;</code> cho ngắn gọn. Với clean architecture, adapter có thể map <code>Document</code> sang <code>Order</code> hoặc DTO riêng để domain không phụ thuộc lớp BSON.
+This snippet returns <code>Optional&lt;Document&gt;</code> for brevity. In clean architecture, the adapter maps <code>Document</code> to an <code>Order</code> or dedicated DTO so the domain does not depend on BSON classes.
 
-### 16.1. Composition root tạo repository
+### 16.1. Composition Root Instantiating the Repository
 
 ~~~java
 try (MongoRuntime mongo = MongoRuntime.fromEnvironment()) {
@@ -943,36 +943,36 @@ try (MongoRuntime mongo = MongoRuntime.fromEnvironment()) {
 }
 ~~~
 
-Trong ứng dụng web, <code>MongoRuntime</code> phải sống xuyên các request; snippet ở đây chỉ minh họa app CLI.
+In a web application, <code>MongoRuntime</code> must live across requests; this snippet only demonstrates a CLI app.
 
-### 16.2. Vì sao inject handle tốt hơn inject connection string?
+### 16.2. Why Injecting a Handle Beats Injecting a Connection String
 
-Nếu repository tự đọc URI và tự tạo client, khó quản lý secrets, pool và lifecycle. Khi inject handle:
+If each repository reads URIs and creates clients itself, managing secrets, pools, and lifecycles becomes difficult. Injecting handles brings clear advantages:
 
-- Unit test có thể tách logic mapping ra khỏi việc tạo connection.
-- Integration test có thể đưa collection từ MongoDB test deployment.
-- Có thể cấu hình read/write concern cho nhóm thao tác tại composition root.
-- Nhiều repository dùng chung client, giảm số pool và hạn chế rò rỉ tài nguyên.
-- Shutdown gọi <code>MongoClient.close()</code> đúng một nơi.
+- Unit tests can isolate mapping logic from connection setup.
+- Integration tests can pass collections from a test MongoDB deployment.
+- Read/write concerns for groups of operations can be configured at the composition root.
+- Multiple repositories share one client, reducing pool counts and resource leaks.
+- Shutdown calls <code>MongoClient.close()</code> in exactly one place.
 
-Không biến một <code>MongoCollection</code> handle thành một global mutable object chứa state của request; các tham số filter/DTO nên thuộc từng lời gọi repository.
+Never turn a <code>MongoCollection</code> handle into a global mutable object holding per-request state; filters and DTOs belong to each individual repository call.
 
-## 17. Kiểm thử tích hợp với MongoDB thật
+## 17. Integration Testing Against a Real MongoDB
 
-### 17.1. Vì sao mock client là chưa đủ?
+### 17.1. Why Mocking the Client Is Not Enough
 
-Mock <code>MongoDatabase.getCollection()</code> có thể chứng minh repository gọi đúng method, nhưng không chứng minh:
+Mocking <code>MongoDatabase.getCollection()</code> can prove that a repository calls the right method, but it cannot prove:
 
-- URI có hoạt động không.
-- Codec chuyển đổi đúng BSON type hay không.
-- User có quyền đọc/ghi không.
-- Write concern có được server hỗ trợ không.
-- Document thật có được insert/đọc lại đúng không.
-- Collection/database thực tế có tồn tại sau operation hay không.
+- Whether the URI works.
+- Whether codecs serialize/deserialize BSON types properly.
+- Whether the user has read/write privileges.
+- Whether the server supports the configured write concern.
+- Whether real documents insert and read back accurately.
+- Whether collections and databases exist after operations.
 
-Do đó, cần một integration test chạy MongoDB thật. Có thể dùng Testcontainers trong dự án có Docker test environment hoặc một MongoDB instance được quản lý riêng cho CI.
+Therefore, you need integration tests running real MongoDB. Use Testcontainers in projects with a Docker test environment or a dedicated MongoDB instance managed for CI.
 
-### 17.2. Ví dụ JUnit 5 + Testcontainers
+### 17.2. JUnit 5 + Testcontainers Example
 
 ~~~java
 import com.mongodb.client.MongoClient;
@@ -1002,13 +1002,13 @@ class MongoClientIntegrationTest {
                 MongoCollection<Document> orders =
                         db.getCollection("orders");
 
-                // getDatabase/getCollection chỉ tạo handle.
+                // getDatabase/getCollection only create handles.
                 assertEquals("test_shop", db.getName());
                 assertEquals(
                         "test_shop.orders",
                         orders.getNamespace().getFullName());
 
-                // Các lệnh sau giao tiếp với MongoDB thật.
+                // Subsequent commands talk to real MongoDB.
                 db.runCommand(new Document("ping", 1));
 
                 orders.insertOne(
@@ -1028,155 +1028,155 @@ class MongoClientIntegrationTest {
 }
 ~~~
 
-Ví dụ yêu cầu các dependency JUnit 5, Testcontainers MongoDB và Docker runtime phù hợp; image tag nên được pin theo chính sách CI/security. Testcontainers tạo môi trường cô lập để tránh phụ thuộc database production, nhưng vẫn cần kiểm tra compatibility của version MongoDB với driver/JDK.
+This example requires JUnit 5, Testcontainers MongoDB dependencies, and a compatible Docker runtime; pin image tags per CI/security policy. Testcontainers provides an isolated environment to avoid hitting production databases, though you should still verify compatibility between the MongoDB version and your driver/JDK.
 
-### 17.3. Không để test sửa nhầm production
+### 17.3. Never Let Tests Modify Production by Mistake
 
-Một số nguyên tắc:
+Key safeguards:
 
-- Test URI và database name phải tách biệt production.
-- Dùng dữ liệu định danh rõ theo test hoặc database tự tạo.
-- Không viết test với lệnh <code>dropDatabase()</code> trên client lấy từ URI người dùng đang cấu hình trong môi trường thật.
-- Test quyền/role, TLS và replica-set behavior cần môi trường riêng với topology tương ứng.
-- Tắt/đóng client, container và cursor đúng lifecycle.
+- Test URIs and database names must be strictly isolated from production.
+- Use clearly scoped test data or dedicated test databases.
+- Never write tests calling <code>dropDatabase()</code> on a client built from a user-supplied URI pointing to a real environment.
+- Role/permission, TLS, and replica-set behavior tests require dedicated environments with matching topologies.
+- Close clients, containers, and cursors properly according to their lifecycles.
 
-## 18. Kiểm tra cấu hình và tình huống khởi tạo lỗi
+## 18. Testing Configuration and Initialization Failure Scenarios
 
-| Case | Thiết lập | Kỳ vọng |
+| Case | Setup | Expected Outcome |
 |---|---|---|
-| Thiếu <code>MONGODB_URI</code> | Biến môi trường rỗng | Fail fast với thông báo cấu hình, không log secret |
-| Thiếu <code>MONGODB_DATABASE</code> | Không chỉ định DB | Fail fast, không âm thầm chọn database sai |
-| URI sai cú pháp | ConnectionString invalid | Lỗi cấu hình có thể xảy ra khi tạo settings/client |
-| Host không reachable | URI trỏ vào địa chỉ không truy cập được | <code>ping</code> thất bại do server selection/connection |
-| Credential sai | Bật authentication, truyền secret sai | Operation báo lỗi xác thực, không xem như "không có đơn" |
-| User thiếu quyền ghi | User chỉ read collection | <code>ping</code> có thể pass nhưng <code>insertOne</code> thất bại |
-| Không có collection | Gọi <code>getCollection()</code> cho tên mới | Handle vẫn có thể lấy; lệnh ghi có thể tạo collection nếu đủ quyền |
-| BSON type khác schema | <code>totalCents</code> là string thay Long | Mapping/validation phát hiện sai |
-| Quá nhiều request đồng thời | Concurrency cao, pool nhỏ | Pool wait và latency tăng; không tạo client per request |
-| Shutdown | App dừng, gọi <code>client.close()</code> | Pool và resource driver được giải phóng |
-| Retry insert cùng ID | Insert đã thành công, client retry | Duplicate key được phân loại đúng |
-| Mất server sau startup | Ping startup pass, MongoDB mất sau đó | Runtime operation báo lỗi; readiness/monitoring phản ánh đúng |
+| Missing <code>MONGODB_URI</code> | Blank environment variable | Fail fast with a clear config error; do not log secrets |
+| Missing <code>MONGODB_DATABASE</code> | No DB specified | Fail fast; do not silently pick the wrong database |
+| Malformed URI | Invalid ConnectionString | Configuration error thrown when building settings/client |
+| Unreachable host | URI points to unreachable address | <code>ping</code> fails during server selection/connection |
+| Wrong credentials | Authentication enabled, bad secret passed | Operation throws auth error; do not report as "order missing" |
+| User lacks write permission | Read-only user on collection | <code>ping</code> may pass, while <code>insertOne</code> fails |
+| Non-existent collection | Calling <code>getCollection()</code> for a new name | Handle is still returned; write can create collection if permitted |
+| BSON type mismatch | <code>totalCents</code> is String instead of Long | Mapping/validation detects mismatch |
+| High concurrency | Many concurrent requests, small pool | Pool wait and latency rise; do not create client per request |
+| Shutdown | App stops, <code>client.close()</code> called | Driver pools and resources are released |
+| Retry insert with same ID | Insert succeeded, client retries | Duplicate key properly classified |
+| Server lost after startup | Startup ping passed, MongoDB later fails | Runtime operations fail; readiness/monitoring reflects outage |
 
-Có thể viết unit test cho <code>requireEnv()</code>/config parser bằng cách tách cấu hình thành đối tượng inject được; không buộc phải sửa biến môi trường process trong mỗi unit test.
+You can unit test <code>requireEnv()</code> and config parsers by extracting configuration into an injectable object rather than mutating process environment variables in every unit test.
 
-## 19. Troubleshooting: từ symptom đến lớp nguyên nhân
+## 19. Troubleshooting: From Symptoms to Root-Cause Layers
 
-### 19.1. “Tạo MongoClient thành công, nhưng query treo vài giây”
+### 19.1. "MongoClient Created Successfully, but Queries Hang for Seconds"
 
-Thường là do client khởi tạo được object Java nhưng không chọn được server hoặc chưa kết nối được khi query bắt đầu. Kiểm tra URI, DNS, firewall, replica set discovery, TLS, credentials và <code>serverSelectionTimeout</code>. Đừng sửa bằng cách mở nhiều MongoClient vì sẽ tạo thêm pool và áp lực connection.
+Usually the Java client constructed the object fine, but cannot select a server or connect when a query starts. Check URI, DNS, firewall, replica set discovery, TLS, credentials, and <code>serverSelectionTimeout</code>. Do not "fix" this by opening multiple `MongoClient` instances, which only multiplies pools and connection pressure.
 
-### 19.2. “Ping thành công nhưng insert lỗi unauthorized”
+### 19.2. "Ping Succeeds, but Insert Fails with Unauthorized"
 
-Ping chỉ xác minh được thao tác ping và những điều kiện tối thiểu tương ứng; nó không chứng minh user có quyền <code>insert</code> vào collection. Kiểm tra role của user, database thực sự đang được chọn và policy least privilege.
+Ping only checks the ping command and its minimal preconditions; it does not prove the user has <code>insert</code> permissions on the collection. Check user roles, the exact database targeted, and least-privilege policies.
 
-### 19.3. “Document đọc ra không có field mong muốn”
+### 19.3. "Read Document Is Missing Expected Fields"
 
-Kiểm tra database/collection name, field path, projection, BSON type, POJO codec, mapping của <code>_id</code>, read concern/read preference và dữ liệu legacy. Không mặc nhiên kết luận dữ liệu bị mất khi query trên sai collection.
+Check database/collection names, field paths, projections, BSON types, POJO codecs, <code>_id</code> mapping, read concern/read preference, and legacy data. Do not jump to concluding data was lost if you queried the wrong collection.
 
-### 19.4. “Đóng client sau request thì request khác lỗi”
+### 19.4. "Closing Client After One Request Breaks Other Requests"
 
-Đảm bảo owner của <code>MongoClient</code> là application lifecycle. Repository và từng request không gọi <code>close()</code> trên client chia sẻ. Trong Spring/container, để framework đóng bean đúng lúc application shutdown.
+Ensure the application lifecycle owns <code>MongoClient</code>. Repositories and individual requests must never call <code>close()</code> on the shared client. In Spring/containers, let the framework close the bean during application shutdown.
 
-### 19.5. “Pool size tăng nhưng latency không giảm”
+### 19.5. "Increasing Pool Size Does Not Reduce Latency"
 
-Đo timeouts, queueing, CPU, index/query plan, connection checkout wait và server overload. Nếu query đang collection scan, tăng connection có thể làm nhiều truy vấn scan đồng thời và khiến hệ thống chậm hơn.
+Measure timeouts, queueing, CPU, indexes/query plans, connection checkout wait, and server overload. If queries are doing collection scans, adding more connections simply runs more scans concurrently and makes the system slower.
 
-### 19.6. “Local chạy được, Docker/Kubernetes lỗi”
+### 19.6. "Works Locally, Fails in Docker/Kubernetes"
 
-<code>localhost</code> trong container không phải host MongoDB. Dùng service DNS, network policy, hostname được chứng chỉ TLS xác nhận và URI do môi trường cấp. Với replica set, các hostname được driver khám phá cũng phải reachable từ ứng dụng, không chỉ seed host.
+<code>localhost</code> inside a container is not the MongoDB host. Use service DNS, network policies, hostnames covered by TLS certificates, and environment-provided URIs. In replica sets, member hostnames discovered by the driver must also be reachable from the application, not just the seed host.
 
-## 20. Checklist chuẩn bị trước production
+## 20. Pre-Production Readiness Checklist
 
-### 20.1. Lifecycle và cấu hình
+### 20.1. Lifecycle and Configuration
 
-- [ ] Chọn chính xác MongoDB Java Sync Driver và pin version tương thích.
-- [ ] Một <code>MongoClient</code> dùng chung theo lifecycle ứng dụng; đóng khi shutdown.
-- [ ] URI/secret lấy từ cấu hình an toàn; không hard-code credential.
-- [ ] TLS và server identity được xác minh theo chính sách.
-- [ ] Database name được cấu hình rõ, không phụ thuộc giá trị mơ hồ.
-- [ ] <code>MongoDatabase</code>/<code>MongoCollection</code> được inject vào adapter/repository.
-- [ ] Pool sizing và các timeout có ngân sách theo SLA.
-- [ ] Retry policy, duplicate key và unknown write outcome được phân loại.
+- [ ] Select the right MongoDB Java Sync Driver and pin a compatible version.
+- [ ] Share a single <code>MongoClient</code> across the application lifecycle; close on shutdown.
+- [ ] Load URIs/secrets from secure configuration; never hardcode credentials.
+- [ ] Enable TLS and verify server identity per policy.
+- [ ] Configure the database name explicitly rather than relying on ambiguous defaults.
+- [ ] Inject <code>MongoDatabase</code>/<code>MongoCollection</code> into adapters/repositories.
+- [ ] Size pools and timeouts within SLA budgets.
+- [ ] Classify retry policies, duplicate keys, and unknown write outcomes.
 
-### 20.2. Tính đúng đắn và vận hành
+### 20.2. Correctness and Operations
 
-- [ ] Schema BSON/POJO, mapping của <code>_id</code> và field type có contract test.
-- [ ] Chỉ mục cơ bản dựa trên access pattern; có query plan cho endpoint quan trọng.
-- [ ] Read/write concern phù hợp dữ liệu nghiệp vụ.
-- [ ] Health check phân biệt liveness/readiness; ping không được coi là bài thử mọi quyền.
-- [ ] Metric cho pool checkout, server selection, query latency, retry và error.
-- [ ] Integration test dùng database thật, không sửa nhầm production.
-- [ ] Có runbook cho server unavailable, TLS/auth error, failover và write timeout.
-- [ ] Có backup/restore và retention tương ứng giá trị dữ liệu.
+- [ ] Maintain contract tests for BSON/POJO schemas, <code>_id</code> mapping, and field types.
+- [ ] Create essential indexes based on access patterns; verify query plans for key endpoints.
+- [ ] Choose read/write concerns suited to business data requirements.
+- [ ] Separate liveness and readiness in health checks; do not treat ping as a full permissions test.
+- [ ] Emit metrics for pool checkout, server selection, query latency, retries, and errors.
+- [ ] Run integration tests against real databases without risking production data.
+- [ ] Maintain runbooks for unreachable servers, TLS/auth errors, failovers, and write timeouts.
+- [ ] Configure backup/restore and retention aligned with data criticality.
 
-Checklist này không thay thế kiểm tra bảo mật, khả năng chịu lỗi hay kiến trúc phân tán chuyên sâu, nhưng giúp ngăn các lỗi khởi tạo MongoDB thường gặp nhất.
+This checklist does not replace thorough security, fault-tolerance, or distributed architecture reviews, but it prevents the most common MongoDB initialization mistakes.
 
-## 21. Bài thực hành tổng hợp: MongoDB Order Repository
+## 21. Capstone Lab: MongoDB Order Repository
 
-**Bối cảnh:** một service Java quản lý đơn hàng. MongoDB là nguồn lưu document; những tính năng đọc nhanh ở Redis, lịch sử trong Cassandra hoặc graph ở Neo4j sẽ được xây dựng ở các chủ đề tiếp theo. Ở đây, nhiệm vụ là tạo và quản lý đường truy cập MongoDB ổn định.
+**Scenario:** A Java service manages orders. MongoDB is the authoritative document store; fast reads in Redis, history in Cassandra, or graphs in Neo4j will be built in subsequent modules. Here, your task is to establish and manage a reliable MongoDB access path.
 
-### Phần A — Khởi tạo
+### Part A — Initialization
 
-1. Cài <code>mongodb-driver-sync</code> theo dependency management của dự án.
-2. Tạo MongoDB test deployment, cấu hình <code>MONGODB_URI</code> và <code>MONGODB_DATABASE=shop</code>.
-3. Viết <code>MongoRuntime</code> giữ một <code>MongoClient</code>, lấy <code>MongoDatabase</code> và <code>MongoCollection&lt;Document&gt;</code>.
-4. Chạy <code>ping</code> lúc startup, xử lý rõ trường hợp sai URI/auth.
-5. Đóng client một lần khi ứng dụng kết thúc.
+1. Add <code>mongodb-driver-sync</code> to your project's dependency management.
+2. Start a MongoDB test deployment and configure <code>MONGODB_URI</code> and <code>MONGODB_DATABASE=shop</code>.
+3. Implement <code>MongoRuntime</code> holding one <code>MongoClient</code>, obtaining <code>MongoDatabase</code> and <code>MongoCollection&lt;Document&gt;</code>.
+4. Execute <code>ping</code> on startup and cleanly handle bad URIs/auth failures.
+5. Close the client once when the application exits.
 
-### Phần B — Repository
+### Part B — Repository
 
-1. Tạo <code>MongoOrderRepository</code> inject collection <code>orders</code>.
-2. Implement <code>create</code> với một ID ổn định, <code>findById</code>, <code>confirmIfCreated</code> và <code>findRecentByCustomer</code>.
-3. Thử lọc <code>customerId</code>/<code>status</code> tại server và projection các field cần thiết.
-4. Tạo index phù hợp với truy vấn thường dùng và dùng <code>explain</code> để đánh giá.
-5. Thêm contract test mapping BSON String/Long/Date và kiểm tra duplicate key.
+1. Create <code>MongoOrderRepository</code> injecting the <code>orders</code> collection.
+2. Implement <code>create</code> with a stable ID, <code>findById</code>, <code>confirmIfCreated</code>, and <code>findRecentByCustomer</code>.
+3. Filter by <code>customerId</code>/<code>status</code> on the server and project only required fields.
+4. Create indexes tailored to common queries and evaluate them with <code>explain</code>.
+5. Add contract tests covering BSON String/Long/Date mapping and duplicate key behavior.
 
-### Phần C — Cấu hình và lỗi
+### Part C — Configuration and Failures
 
-1. Đo latency/pool behavior với một client dùng chung.
-2. Viết một phiên bản cố ý tạo client mỗi request trong môi trường test để so sánh; không dùng ở production.
-3. Giới hạn thời gian server selection, connect và pool wait; mô phỏng MongoDB không reachable.
-4. Kiểm tra ping thành công nhưng insert unauthorized bằng user chỉ có quyền đọc.
-5. Gây timeout ghi và xác minh logic không tự retry nghiệp vụ không idempotent.
-6. Xác minh <code>getDatabase</code>/<code>getCollection</code> không thay thế việc kiểm tra server.
+1. Measure latency/pool behavior with a single shared client.
+2. Write a test-only variant that intentionally creates a client per request to compare; never use it in production.
+3. Configure bounded server selection, connect, and pool wait timeouts; simulate an unreachable MongoDB.
+4. Verify that ping succeeds while an unauthorized insert fails using a read-only user.
+5. Trigger a write timeout and verify that non-idempotent business operations are not blindly retried.
+6. Verify that <code>getDatabase</code>/<code>getCollection</code> do not substitute for server health checks.
 
-### Phần D — Bằng chứng cần nộp
+### Part D — Deliverables
 
-| Bằng chứng | Tiêu chí |
+| Artifact | Criteria |
 |---|---|
-| Dependency | Đúng driver và import, không lẫn reactive API |
-| Cấu hình | URI/TLS/auth/database name được quản lý đúng |
-| Lifecycle | Một client dùng chung, đóng đúng thời điểm |
-| Handle | Lấy đúng <code>MongoDatabase</code>, <code>MongoCollection</code> |
-| Chạy thật | Ping, insert, find, conditional update thành công |
-| Mapping | Round-trip BSON/POJO và ID đúng kiểu |
-| Lỗi | Authentication/authorization/timeout/duplicate được phân loại |
-| Hiệu năng | Chứng minh server-side filter và connection reuse |
-| An toàn | Không hard-code secret hoặc chạy test phá dữ liệu production |
+| Dependencies | Correct driver and imports, no mixing with reactive API |
+| Configuration | URI/TLS/auth/database name managed properly |
+| Lifecycle | Single shared client, closed at the right time |
+| Handles | Properly obtained <code>MongoDatabase</code>, <code>MongoCollection</code> |
+| Live execution | Ping, insert, find, conditional update succeed |
+| Mapping | Round-trip BSON/POJO and properly typed IDs |
+| Errors | Auth/authorization/timeout/duplicate failures classified |
+| Performance | Proven server-side filtering and connection reuse |
+| Safety | No hardcoded secrets or tests corrupting production data |
 
-**Tiêu chí đạt:** chương trình Java tạo và sử dụng một MongoDB client đúng lifecycle, xử lý tên database/collection tường minh, không nhầm handle với kết nối vật lý, biết thời điểm command thực sự tới server và có integration test chứng minh hoạt động đọc/ghi cơ bản.
+**Pass Criteria:** Your Java program initializes and manages a MongoDB client with proper lifecycle handling, resolves database/collection names explicitly, never confuses handles with physical connections, knows when commands actually reach the server, and includes integration tests proving basic reads and writes.
 
-## 22. Câu hỏi tự đánh giá
+## 22. Self-Assessment Questions
 
-1. <code>MongoClients</code> khác <code>MongoClient</code> thế nào?
-2. Vì sao tạo <code>MongoClient</code> thành công chưa chứng minh host và credentials hoạt động?
-3. <code>MongoDatabase</code> và <code>MongoCollection</code> có sở hữu pool riêng không?
-4. Gọi <code>client.getDatabase("shop")</code> có tạo database trên server không?
-5. Gọi <code>database.getCollection("orders")</code> có tạo collection hay thực hiện query không?
-6. Khi nào nên dùng <code>try-with-resources</code> cho client, và vì sao khác giữa CLI và HTTP server?
-7. <code>MongoClientSettings</code> dùng làm gì so với <code>MongoClients.create(uri)</code>?
-8. Phân biệt <code>connectTimeout</code>, <code>serverSelectionTimeout</code> và <code>maxWaitTime</code>.
-9. Tại sao tăng pool <code>maxSize</code> vô hạn có thể làm server chậm hơn?
-10. <code>authSource=admin</code> có tự cấp quyền ghi vào database <code>shop</code> không?
-11. Ping thành công chứng minh những điều gì và không chứng minh những điều gì?
-12. <code>MongoCollection&lt;Document&gt;</code> và <code>MongoCollection&lt;OrderRecord&gt;</code> khác nhau ở khía cạnh nào?
-13. Nếu POJO thiếu codec hoặc không map đúng <code>_id</code>, lỗi có thể xuất hiện ở đâu?
-14. Vì sao không nên tạo <code>MongoClient</code> trong constructor của từng repository?
-15. Hai request insert cùng <code>_id</code> sẽ gặp điều kiện gì? Idempotency ở đâu?
-16. Tại sao write timeout không đồng nghĩa chắc chắn dữ liệu chưa được ghi?
-17. Nếu URL <code>mongodb://localhost:27017</code> chạy được trên host nhưng không chạy trong container, nên kiểm tra điều gì?
-18. Vì sao một client MongoDB dùng chung không tạo transaction chung với Redis, Cassandra và Neo4j?
-19. Một integration test với MongoDB thật kiểm tra được điều gì mà mock collection không chứng minh được?
-20. Với production, vì sao cần đặt rõ database/collection, write concern, schema và index theo access pattern thay vì chỉ gọi <code>getCollection()</code> rồi hoàn tất?
+1. How does <code>MongoClients</code> differ from <code>MongoClient</code>?
+2. Why does successfully creating a <code>MongoClient</code> not prove that the host and credentials work?
+3. Do <code>MongoDatabase</code> and <code>MongoCollection</code> own separate connection pools?
+4. Does calling <code>client.getDatabase("shop")</code> create the database on the server?
+5. Does calling <code>database.getCollection("orders")</code> create the collection or run a query?
+6. When should you use <code>try-with-resources</code> on a client, and why does this differ between a CLI tool and an HTTP server?
+7. What is <code>MongoClientSettings</code> used for compared to <code>MongoClients.create(uri)</code>?
+8. Distinguish <code>connectTimeout</code>, <code>serverSelectionTimeout</code>, and <code>maxWaitTime</code>.
+9. Why can raising pool <code>maxSize</code> unboundedly slow the server down?
+10. Does <code>authSource=admin</code> automatically grant write permissions on the <code>shop</code> database?
+11. What does a successful ping prove, and what does it not prove?
+12. How do <code>MongoCollection&lt;Document&gt;</code> and <code>MongoCollection&lt;OrderRecord&gt;</code> differ?
+13. If a POJO lacks a codec or fails to map <code>_id</code> properly, where might errors appear?
+14. Why should you not create a <code>MongoClient</code> inside each repository's constructor?
+15. What happens when two requests insert the same <code>_id</code>? Where does idempotency belong?
+16. Why does a write timeout not guarantee that data was not written?
+17. If <code>mongodb://localhost:27017</code> works on the host machine but fails inside a container, what should you check?
+18. Why does a shared MongoDB client not form a joint transaction with Redis, Cassandra, and Neo4j?
+19. What can an integration test against real MongoDB verify that a mocked collection cannot?
+20. For production, why must you explicitly define databases/collections, write concern, schemas, and indexes per access pattern instead of just calling <code>getCollection()</code> and stopping there?
 
-**Kết luận:** <code>MongoClient</code> là điểm vào và chủ sở hữu vòng đời kết nối/pool của Java MongoDB Sync Driver; <code>MongoDatabase</code> và <code>MongoCollection&lt;T&gt;</code> là các **handle nhẹ, có thể tái sử dụng** đại diện cho database/collection đích. Gọi <code>getDatabase()</code> hoặc <code>getCollection()</code> không chứng minh server đã kết nối thành công hoặc collection đã tồn tại. Muốn xây ứng dụng NoSQL bền vững, cần tạo client một lần, cấu hình URI/TLS/auth/timeouts/pool đúng, chọn kiểu BSON/codec có hợp đồng, thực hiện command thật để kiểm tra và đóng tài nguyên đúng lifecycle. Đây là nền tảng cho thiết kế truy vấn, chỉ mục, nhất quán, transaction và xử lý lỗi trong các phần MongoDB tiếp theo.
+**Conclusion:** <code>MongoClient</code> is the entry point and lifecycle/pool owner in the Java MongoDB Sync Driver; <code>MongoDatabase</code> and <code>MongoCollection&lt;T&gt;</code> are **lightweight, reusable handles** representing target databases and collections. Calling <code>getDatabase()</code> or <code>getCollection()</code> does not prove the server is reachable or that the collection exists. Building reliable NoSQL applications requires creating the client once, configuring URIs/TLS/auth/timeouts/pools properly, enforcing explicit BSON/codec type contracts, verifying connectivity with real commands, and closing resources at the proper lifecycle boundary. This establishes the foundation for query design, indexing, consistency, transactions, and error handling in subsequent MongoDB topics.

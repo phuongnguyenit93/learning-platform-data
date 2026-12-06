@@ -1,10 +1,10 @@
-# Khai báo backend và sử dụng partial configuration khi phù hợp
+# Declaring Backends and Using Partial Configuration Appropriately
 
-## Backend quyết định Terraform lưu state ở đâu
+## The Backend Determines Where Terraform Stores State
 
-Terraform cần state để liên kết địa chỉ resource trong cấu hình với đối tượng thực tế mà provider quản lý. Backend xác định nơi Terraform lưu state và cách Terraform truy cập state đó. Nếu không khai báo backend, Terraform sử dụng local backend và lưu state trong thư mục làm việc. Với nhóm phát triển hoặc pipeline CI/CD, remote backend thường phù hợp hơn vì state có thể được lưu tập trung, kiểm soát quyền truy cập và hỗ trợ khóa state khi nhiều người cùng thao tác.
+Terraform needs state to map resource addresses in configuration to real-world objects managed by providers. The backend determines where Terraform stores state and how Terraform accesses that state. If no backend is declared, Terraform uses the local backend and stores state in the working directory. For development teams or CI/CD pipelines, a remote backend is usually more appropriate because state can be stored centrally, access-controlled, and locked when multiple people operate concurrently.
 
-Backend được khai báo trong khối `terraform` của root module. Ví dụ dưới đây dùng Amazon S3 làm nơi lưu state:
+The backend is declared in the `terraform` block of the root module. The example below uses Amazon S3 as the state storage location:
 
 ```hcl
 terraform {
@@ -18,31 +18,31 @@ terraform {
 }
 ```
 
-Trong ví dụ, `bucket`, `key` và `region` xác định vị trí state; `encrypt` yêu cầu mã hóa phía server cho đối tượng S3; `use_lockfile` bật cơ chế khóa dựa trên file khóa của S3 (yêu cầu Terraform hỗ trợ tính năng này, từ phiên bản 1.10). Backend S3 cũng cần quyền phù hợp để đọc, ghi và xóa lock file khi khóa được sử dụng.
+In this example, `bucket`, `key`, and `region` identify the state location; `encrypt` requests server-side encryption for the S3 object; `use_lockfile` enables S3 lock-file-based locking (requiring Terraform support for this feature, from version 1.10). The S3 backend also needs appropriate permissions to read, write, and delete lock files when locking is used.
 
-Backend là một phần của cấu hình khởi tạo Terraform, không phải resource được tạo bởi provider trong cùng cấu hình. Terraform phải biết backend trước khi có thể đọc state để lập kế hoạch. Vì vậy, cấu hình backend có một số giới hạn khác với biểu thức HCL thông thường.
+A backend is part of Terraform's initialization configuration, not a resource created by a provider in the same configuration. Terraform must know the backend before it can read state to build a plan. Therefore, backend configuration has constraints that differ from ordinary HCL expressions.
 
-## Local backend và remote backend
+## Local Backend and Remote Backend
 
-**Local backend** lưu state trên filesystem của máy đang chạy Terraform. Đây là mặc định nếu root module không khai báo backend:
+The **local backend** stores state on the filesystem of the machine running Terraform. This is the default if the root module does not declare a backend:
 
 ```hcl
 terraform {
-  # Không khai báo backend: Terraform dùng local backend.
+  # No backend declared: Terraform uses the local backend.
 }
 ```
 
-Local backend thuận tiện cho thử nghiệm cá nhân và môi trường học tập. Tuy nhiên, nếu nhiều người cùng thao tác, state có thể bị phân tán trên các máy khác nhau; việc chia sẻ, sao lưu, phân quyền và phối hợp ghi state cần được tổ chức riêng.
+The local backend is convenient for personal testing and learning environments. However, if multiple people operate simultaneously, state can become scattered across different machines; sharing, backing up, restricting permissions, and coordinating state writes must be organized separately.
 
-**Remote backend** lưu state ở một dịch vụ hoặc hệ thống dùng chung. Tùy backend, nó có thể cung cấp lưu trữ bền vững, mã hóa, phân quyền, lịch sử phiên bản, workspace và state locking. Các ví dụ phổ biến gồm S3, Azure Blob Storage, Google Cloud Storage, Terraform Cloud và các dịch vụ backend khác được Terraform hỗ trợ.
+A **remote backend** stores state in a shared service or system. Depending on the backend, it can provide durable storage, encryption, access control, version history, workspaces, and state locking. Common examples include S3, Azure Blob Storage, Google Cloud Storage, Terraform Cloud, and other Terraform-supported backend services.
 
-Không phải mọi remote backend đều có cùng tính năng. Khi chọn backend, cần kiểm tra tài liệu backend cụ thể về mã hóa, locking, workspace, versioning, quyền truy cập và giới hạn vận hành. Remote backend không tự động bảo đảm an toàn nếu bucket/container công khai, quyền quá rộng hoặc credential bị lộ.
+Not all remote backends have the exact same features. When choosing a backend, inspect the specific backend documentation regarding encryption, locking, workspaces, versioning, access permissions, and operational limits. A remote backend does not automatically guarantee safety if a bucket/container is public, permissions are overly broad, or credentials are exposed.
 
-## Khai báo backend trong khối terraform
+## Declaring a Backend in the terraform Block
 
-Một root module chỉ khai báo một backend. Cấu hình backend thuộc về root module được chạy; child module không tự chọn backend riêng và sử dụng state của root module gọi nó.
+A root module declares only one backend. The backend configuration belongs to the root module being executed; child modules do not select their own backend and use the state of the calling root module.
 
-Ví dụ cấu hình backend AzureRM có thể có dạng:
+An AzureRM backend configuration example may look like:
 
 ```hcl
 terraform {
@@ -55,7 +55,7 @@ terraform {
 }
 ```
 
-Ví dụ GCS:
+GCS example:
 
 ```hcl
 terraform {
@@ -66,13 +66,13 @@ terraform {
 }
 ```
 
-Các thuộc tính và cơ chế xác thực khác nhau theo backend. Hãy dùng đúng tên tham số theo tài liệu của backend đang chọn; không sao chép thuộc tính của S3 sang AzureRM hoặc GCS vì Terraform sẽ không hiểu chúng như nhau.
+Attributes and authentication mechanisms vary by backend. Use the exact parameter names from the documentation of the selected backend; do not copy S3 attributes over to AzureRM or GCS, as Terraform will not interpret them identically.
 
-### Backend configuration phải là giá trị tĩnh
+### Backend Configuration Must Use Static Values
 
-Terraform khởi tạo backend trước khi đánh giá phần còn lại của cấu hình. Vì vậy, các thuộc tính trong backend block không thể tham chiếu `var.*`, `local.*`, `data.*`, resource attribute hoặc output của module.
+Terraform initializes the backend before evaluating the rest of the configuration. Therefore, attributes in the backend block cannot reference `var.*`, `local.*`, `data.*`, resource attributes, or module outputs.
 
-Ví dụ sau không hợp lệ:
+The following example is invalid:
 
 ```hcl
 variable "state_bucket" {
@@ -88,15 +88,15 @@ terraform {
 }
 ```
 
-Terraform không thể đọc `var.state_bucket` để xác định backend, bởi state cần được mở trước khi Terraform có thể đánh giá các biến và biểu thức cấu hình thông thường. Backend block phải dùng giá trị tĩnh, hoặc để trống một phần và cung cấp giá trị còn thiếu qua partial configuration khi chạy `terraform init`.
+Terraform cannot read `var.state_bucket` to determine the backend, because state must be opened before Terraform can evaluate variables and normal configuration expressions. The backend block must use static values, or be left partially blank with missing values supplied via partial configuration when running `terraform init`.
 
-## Partial configuration là gì?
+## What Is Partial Configuration?
 
-Partial configuration cho phép khai báo loại backend trong HCL nhưng chỉ điền một phần thuộc tính. Các giá trị còn lại được cung cấp lúc khởi tạo bằng một hoặc nhiều tùy chọn `-backend-config`.
+Partial configuration allows declaring the backend type in HCL while filling in only part of its attributes. Remaining values are provided at initialization time using one or more `-backend-config` options.
 
-Cách này hữu ích khi nhiều môi trường dùng cùng một root module nhưng có bucket, container, key hoặc prefix khác nhau. Mã HCL có thể giữ các thiết lập chung; thông tin định tuyến state theo môi trường được cấp riêng khi chạy init.
+This approach is useful when multiple environments use the same root module but have different buckets, containers, keys, or prefixes. HCL code can hold common settings; environment-specific state routing details are supplied separately when running init.
 
-Ví dụ root module chỉ khai báo những thiết lập chung:
+Example of a root module declaring only shared settings:
 
 ```hcl
 terraform {
@@ -107,7 +107,7 @@ terraform {
 }
 ```
 
-Tạo file cấu hình backend cho production, ví dụ `backend/production.s3.tfbackend`:
+Create a backend configuration file for production, such as `backend/production.s3.tfbackend`:
 
 ```hcl
 bucket = "company-terraform-state"
@@ -115,13 +115,13 @@ key    = "network/production/terraform.tfstate"
 region = "ap-southeast-1"
 ```
 
-Khởi tạo backend bằng file đó:
+Initialize the backend using that file:
 
 ```bash
 terraform init -backend-config="backend/production.s3.tfbackend"
 ```
 
-Đối với staging, có thể dùng file riêng với key khác:
+For staging, you can use a separate file with a different key:
 
 ```hcl
 bucket = "company-terraform-state"
@@ -133,13 +133,13 @@ region = "ap-southeast-1"
 terraform init -backend-config="backend/staging.s3.tfbackend"
 ```
 
-Hai file cấu hình trên minh họa cách chọn vị trí state cho từng môi trường. Cần bảo đảm mỗi môi trường có key hoặc workspace phù hợp và không vô tình trỏ nhiều môi trường độc lập vào cùng một state.
+These two configuration files illustrate how to select a state location for each environment. Ensure every environment has an appropriate key or workspace and does not accidentally point multiple independent environments to the same state.
 
-File có đuôi `.tfbackend` không được Terraform tự động nạp chỉ vì nằm trong thư mục dự án. Phải truyền rõ ràng qua `-backend-config` khi chạy `terraform init`. File này chỉ chứa các thuộc tính cấu hình backend, không phải một tệp HCL module thông thường và không được đặt trong khối `terraform` khác.
+Files ending in `.tfbackend` are not automatically loaded by Terraform merely for being in the project directory. They must be passed explicitly via `-backend-config` when running `terraform init`. This file contains only backend configuration attributes—not an ordinary module HCL file—and must not be wrapped inside another `terraform` block.
 
-## Cung cấp partial configuration qua dòng lệnh
+## Providing Partial Configuration via the Command Line
 
-Ngoài file cấu hình, có thể truyền từng thuộc tính trực tiếp:
+In addition to configuration files, individual attributes can be passed directly:
 
 ```bash
 terraform init \
@@ -148,125 +148,125 @@ terraform init \
   -backend-config="region=ap-southeast-1"
 ```
 
-Mỗi `-backend-config` bổ sung một giá trị cho cấu hình backend. Cách này phù hợp với một số pipeline tạo tham số theo môi trường, nhưng lệnh có thể dài và khó quản lý khi backend có nhiều thuộc tính. Một file `.tfbackend` thường dễ review hơn đối với các giá trị không bí mật và có cấu trúc.
+Each `-backend-config` adds one value to the backend configuration. This suits pipelines that generate parameters per environment, though commands can become long and hard to manage when a backend has many attributes. A `.tfbackend` file is usually easier to review for non-secret, structured values.
 
-Không nên truyền mật khẩu, access key hoặc token trực tiếp qua đối số dòng lệnh. Đối số có thể xuất hiện trong shell history, danh sách tiến trình, log pipeline hoặc thông tin chẩn đoán. Nếu backend hỗ trợ xác thực bằng environment variables, workload identity hoặc credential chain, hãy ưu tiên các cơ chế đó. Cách xác thực cụ thể phụ thuộc backend; không giả định mọi backend dùng cùng tên biến môi trường.
+Do not pass passwords, access keys, or tokens directly as command-line arguments. Arguments can appear in shell history, process lists, pipeline logs, or diagnostic data. If the backend supports authenticating via environment variables, workload identity, or a credential chain, prefer those mechanisms. Specific authentication methods depend on the backend; do not assume all backends use the same environment variable names.
 
-## Cách Terraform hợp nhất các nguồn cấu hình backend
+## How Terraform Merges Backend Configuration Sources
 
-Khi dùng partial configuration, Terraform hợp nhất các giá trị theo thứ tự từ cấu hình trong backend block đến các nguồn được truyền khi init. Các giá trị cung cấp sau có thể ghi đè giá trị cùng tên đã cung cấp trước đó.
+When using partial configuration, Terraform merges values in order from the backend block configuration to the sources passed at init. Values provided later can override values of the same name provided earlier.
 
-Thứ tự thực tế:
+Effective order:
 
-1. Các thuộc tính được khai báo tĩnh trong `backend` block.
-2. Các file được truyền theo thứ tự bằng `-backend-config=PATH`.
-3. Các cặp `-backend-config="KEY=VALUE"` được truyền sau đó.
+1. Attributes statically declared in the `backend` block.
+2. Files passed in order via `-backend-config=PATH`.
+3. Key-value pairs passed subsequently via `-backend-config="KEY=VALUE"`.
 
-Ví dụ, nếu backend block có `encrypt = true` và file `.tfbackend` cung cấp `bucket`, `key`, `region`, Terraform kết hợp chúng thành một cấu hình backend đầy đủ. Nếu một thuộc tính được khai báo lại ở nguồn sau, giá trị ở nguồn sau được dùng.
+For example, if the backend block has `encrypt = true` and a `.tfbackend` file supplies `bucket`, `key`, and `region`, Terraform combines them into a complete backend configuration. If an attribute is redeclared in a later source, the value from the later source is used.
 
-Việc ghi đè có thể hữu ích để pipeline dùng cùng file cơ sở nhưng thay một key hoặc thuộc tính theo môi trường. Tuy nhiên, quá nhiều lớp cấu hình dễ khiến người vận hành khó biết backend cuối cùng trỏ đến đâu. Nên giữ số nguồn cấu hình nhỏ, đặt tên file rõ ràng và review giá trị cuối cùng trước khi init.
+Overriding can be useful so pipelines can reuse a base file while swapping one key or attribute per environment. However, too many configuration layers make it hard for operators to know where the final backend points. Keep the number of configuration sources small, name files clearly, and review final values before running init.
 
-## Partial configuration và xác thực backend
+## Partial Configuration and Backend Authentication
 
-Partial configuration chỉ giải quyết cách cung cấp tham số backend; nó không tự cung cấp credential. Terraform vẫn cần xác thực với dịch vụ lưu state để đọc, ghi hoặc khóa state.
+Partial configuration only addresses how backend parameters are provided; it does not supply credentials by itself. Terraform still needs to authenticate with the state storage service to read, write, or lock state.
 
-Với S3, provider backend có thể dùng credential chain của AWS SDK, chẳng hạn profile đã cấu hình, biến môi trường hoặc IAM role gắn với máy/runner. Với AzureRM hoặc GCS, cần dùng cơ chế danh tính và xác thực phù hợp với nền tảng tương ứng. Nếu chạy trong CI/CD, nên ưu tiên danh tính tạm thời hoặc workload identity thay vì lưu access key dài hạn.
+With S3, the backend provider can use the AWS SDK credential chain, such as a configured profile, environment variables, or an IAM role attached to the machine/runner. With AzureRM or GCS, use identity and authentication mechanisms suited to those platforms. When running in CI/CD, prefer temporary identities or workload identity over storing long-lived access keys.
 
-Các giá trị như bucket, region, container hoặc key thường không phải secret, nhưng vẫn có thể tiết lộ tên tài khoản, dự án hoặc cấu trúc môi trường. Thông tin xác thực phải được bảo vệ riêng và cấp quyền tối thiểu. Không đặt secret trong file `.tfbackend` được commit.
+Values such as bucket, region, container, or key are generally not secrets, though they can reveal account names, projects, or environment structure. Credentials must be protected separately and granted least-privilege access. Do not put secrets in committed `.tfbackend` files.
 
-Terraform có thể lưu cấu hình backend đã khởi tạo trong metadata dưới thư mục `.terraform`. Một số giá trị được truyền qua `-backend-config` cũng có thể được lưu trong metadata này và trong saved plan. Do đó:
+Terraform may store initialized backend configuration in metadata under the `.terraform` directory. Some values passed via `-backend-config` may also be stored in this metadata and in saved plans. Therefore:
 
-- Không truyền bí mật trực tiếp qua `-backend-config` nếu backend có cách xác thực qua môi trường.
-- Không commit thư mục `.terraform` hoặc saved plan vào repository.
-- Bảo vệ artifact plan và thư mục làm việc của runner.
-- Giới hạn quyền đọc file metadata, log và artifact có thể chứa thông tin backend.
-- Dùng secret manager hoặc cơ chế danh tính của nền tảng để cấp credential cho tiến trình Terraform.
+- Do not pass secrets directly via `-backend-config` if the backend supports authenticating via the environment.
+- Do not commit the `.terraform` directory or saved plans to the repository.
+- Protect plan artifacts and runner working directories.
+- Restrict read permissions on metadata files, logs, and artifacts that may contain backend details.
+- Use a secret manager or platform identity mechanism to supply credentials to the Terraform process.
 
-## Khi nào cần terraform init -reconfigure hoặc -migrate-state?
+## When to Use terraform init -reconfigure vs. -migrate-state?
 
-`terraform init` khởi tạo backend, cài provider và chuẩn bị các module cần thiết. Khi backend block hoặc các tham số partial configuration thay đổi, Terraform có thể yêu cầu chạy init lại để cập nhật cấu hình backend.
+`terraform init` initializes the backend, installs providers, and prepares required modules. When the backend block or partial configuration parameters change, Terraform may ask you to re-run init to update the backend configuration.
 
-### Dùng -reconfigure khi muốn chọn lại backend mà không di chuyển state
+### Use -reconfigure When You Want to Reselect the Backend Without Migrating State
 
 ```bash
 terraform init -reconfigure \
   -backend-config="backend/staging.s3.tfbackend"
 ```
 
-`-reconfigure` yêu cầu Terraform bỏ qua cấu hình backend đã lưu trước đó trong thư mục làm việc và khởi tạo theo cấu hình hiện tại. Nó không sao chép state từ backend cũ sang backend mới. Chỉ dùng khi bạn chủ động muốn cấu hình lại nơi Terraform đọc state và đã xác nhận state đích đúng.
+`-reconfigure` instructs Terraform to ignore the previously saved backend configuration in the working directory and initialize according to the current configuration. It does not copy state from the old backend to the new backend. Use it only when you intentionally want to reconfigure where Terraform reads state and have confirmed the target state is right.
 
-Nếu backend đích chưa có state, Terraform có thể coi đó là một state mới. Điều này đặc biệt nguy hiểm nếu người vận hành nghĩ rằng state cũ đã được chuyển sang nhưng thực tế chỉ đổi cấu hình kết nối. Trước khi dùng `-reconfigure`, hãy xác minh backend đích có đúng state và đúng workspace cần làm việc.
+If the target backend does not yet have state, Terraform may treat it as a fresh state. This is especially dangerous if the operator thinks the old state was transferred when in fact only the connection configuration changed. Before using `-reconfigure`, verify that the target backend holds the right state and workspace you intend to work on.
 
-### Dùng -migrate-state khi muốn chuyển state sang backend mới
+### Use -migrate-state When You Want to Move State to a New Backend
 
 ```bash
 terraform init -migrate-state \
   -backend-config="backend/production.s3.tfbackend"
 ```
 
-`-migrate-state` yêu cầu Terraform di chuyển state hiện có từ backend cũ sang backend mới nếu quá trình migration được hỗ trợ. Terraform thường hiển thị yêu cầu xác nhận trước khi sao chép. Cần xác minh quyền đọc backend nguồn, quyền ghi backend đích, backup state và đúng workspace trước khi chấp nhận.
+`-migrate-state` instructs Terraform to migrate existing state from the old backend to the new backend if migration is supported. Terraform typically prompts for confirmation before copying. Verify read permissions on the source backend, write permissions on the target backend, state backups, and the right workspace before accepting.
 
-Không dùng `-force-copy` để tự động chấp thuận migration trong quy trình thông thường nếu chưa có hàng rào review riêng. Với state production, nên có kế hoạch bảo trì, backup và xác nhận rằng không có tiến trình Terraform khác đang thao tác.
+Do not use `-force-copy` to auto-approve migrations in routine workflows without dedicated review guardrails. For production state, plan a maintenance window, take backups, and confirm no other Terraform processes are active.
 
-### So sánh hai tùy chọn
+### Comparing the Two Options
 
-| Tùy chọn | Mục đích | Có di chuyển state? | Khi phù hợp |
+| Option | Purpose | Migrates State? | When Appropriate |
 |---|---|---|---|
-| `terraform init -reconfigure` | Khởi tạo lại với cấu hình backend mới, bỏ cấu hình backend đã cache | Không | Khi chủ động chọn backend/state đích đã tồn tại hoặc cần kết nối lại đúng cấu hình |
-| `terraform init -migrate-state` | Chuyển state từ backend hiện tại sang backend mới | Có, nếu migration thành công và được xác nhận | Khi chuyển nơi lưu state và muốn giữ nguyên binding tài nguyên |
+| `terraform init -reconfigure` | Reinitializes with the new backend configuration, discarding cached backend configuration | No | When intentionally selecting an existing target backend/state or reconnecting with corrected configuration |
+| `terraform init -migrate-state` | Moves state from the current backend to the new backend | Yes, if migration succeeds and is confirmed | When changing state storage location and wanting to preserve resource bindings |
 
-Không chọn hai tùy chọn này chỉ để xử lý một thông báo init mà chưa xác định nguyên nhân. Trước hết, đọc thông báo, xác định backend hiện tại và backend đích, sau đó chọn hành động phù hợp.
+Do not pick either option just to clear an init message without knowing the cause. First read the message, identify the current backend and target backend, and then choose the appropriate action.
 
-## Workspace và cách chọn state
+## Workspaces and How State Is Selected
 
-Một backend có thể hỗ trợ nhiều workspace hoặc cách phân vùng state khác nhau. Workspace cho phép một cấu hình root module làm việc với các state độc lập, nhưng không phải mọi backend đều hỗ trợ workspace giống nhau hoặc có cùng quy tắc lưu trữ.
+A backend may support multiple workspaces or state partitioning schemes. Workspaces allow a single root module configuration to work with independent states, though not all backends support workspaces identically or use the same storage conventions.
 
-Với S3 backend, có thể cấu hình `workspace_key_prefix` để xác định prefix lưu state của các workspace không mặc định. Terraform thường dùng key được khai báo cho workspace `default`; các workspace khác được đặt dưới prefix và tên workspace theo quy tắc của backend. Hãy kiểm tra tài liệu S3 backend và giá trị cấu hình thực tế trước khi suy luận đường dẫn object.
+With the S3 backend, you can configure `workspace_key_prefix` to specify the prefix storing state for non-default workspaces. Terraform typically uses the declared key for the `default` workspace; other workspaces are placed under the prefix and workspace name according to backend rules. Check the S3 backend documentation and actual configuration values before assuming object paths.
 
-Kiểm tra workspace đang chọn:
+Check the currently selected workspace:
 
 ```bash
 terraform workspace show
 ```
 
-Liệt kê workspace:
+List workspaces:
 
 ```bash
 terraform workspace list
 ```
 
-Workspace không thay thế hoàn toàn việc tách môi trường. Với hệ thống production có yêu cầu quyền, vòng đời hoặc lịch phát hành riêng, có thể cần root module, backend hoặc quy trình phê duyệt tách biệt. Cần chọn ranh giới state dựa trên quyền sở hữu và vòng đời hạ tầng, không chỉ dựa vào sự tiện lợi của tên workspace.
+Workspaces do not completely replace environment separation. For production systems with separate permissions, lifecycles, or release schedules, separate root modules, backends, or approval workflows may be required. Choose state boundaries based on ownership and infrastructure lifecycle rather than workspace naming convenience alone.
 
-## State locking và vai trò của backend
+## State Locking and the Backend's Role
 
-State locking ngăn nhiều tiến trình Terraform cùng lúc ghi state khi backend hỗ trợ khóa. Terraform tự yêu cầu khóa cho các thao tác có thể ghi state; nếu khóa đang được tiến trình khác giữ, thao tác mới thường phải chờ hoặc thất bại theo cấu hình timeout.
+State locking prevents multiple Terraform processes from writing state simultaneously when the backend supports locking. Terraform automatically requests a lock for operations that can write state; if the lock is held by another process, the new operation typically waits or fails per timeout settings.
 
-Ví dụ chờ tối đa năm phút để lấy khóa:
+Example waiting up to five minutes to acquire a lock:
 
 ```bash
 terraform plan -lock-timeout=5m
 ```
 
-Khóa giúp tránh ghi đè state do các thao tác đồng thời, nhưng không phải cơ chế phân quyền và không thay thế review. Không phải mọi backend đều hỗ trợ locking; cần xác minh tính năng và cấu hình của backend cụ thể.
+Locking prevents state overwrites from concurrent operations, but it is not an access control mechanism and does not replace review. Not every backend supports locking; verify the specific backend's features and configuration.
 
-Với S3 backend, `use_lockfile = true` bật cơ chế lock file. Danh tính Terraform cần quyền thích hợp đối với state object và lock object; đặc biệt phải có quyền tạo, đọc và xóa lock file theo hướng dẫn backend. Không xóa lock file bằng tay chỉ vì thấy nó tồn tại: trước hết xác minh có tiến trình đang chạy hay không và dùng quy trình xử lý lock được Terraform hỗ trợ.
+With the S3 backend, `use_lockfile = true` enables the lock file mechanism. The Terraform identity needs appropriate permissions on both the state object and the lock object; specifically, it must be able to create, read, and delete the lock file per backend instructions. Do not manually delete a lock file simply because you see it exists: first verify whether a process is running and use Terraform's supported lock-handling procedure.
 
-Lệnh `terraform force-unlock LOCK_ID` chỉ nên dùng khi đã xác minh khóa thuộc về một thao tác bị dừng bất thường và không còn tiến trình hợp lệ đang sử dụng state. Mở khóa sai có thể cho phép hai tiến trình cùng ghi state, gây hỏng hoặc mất cập nhật. Đây không phải cách khắc phục thường xuyên cho lỗi lấy khóa.
+The `terraform force-unlock LOCK_ID` command should only be used once you have verified the lock belongs to an abnormally terminated operation and no legitimate process is using the state. Unlocking improperly can allow two processes to write state concurrently, causing corruption or lost updates. It is not a routine fix for lock acquisition errors.
 
-## Quy trình khai báo backend với partial configuration
+## Workflow for Declaring a Backend with Partial Configuration
 
-Một quy trình thực tế có thể thực hiện theo các bước:
+A practical workflow can follow these steps:
 
-1. **Chọn backend:** xác định yêu cầu về lưu trữ, mã hóa, phân quyền, versioning, workspace và locking.
-2. **Khai báo backend block:** chọn đúng loại backend và đặt các thuộc tính tĩnh dùng chung.
-3. **Tạo file partial configuration:** đặt bucket/container, key/prefix, region hoặc tham số môi trường trong file riêng; không đưa credential vào file.
-4. **Cấp xác thực:** dùng credential chain, profile, workload identity hoặc secret manager theo backend.
-5. **Khởi tạo:** chạy `terraform init -backend-config=...` và xác nhận Terraform kết nối đúng backend.
-6. **Kiểm tra state:** xác minh workspace, liệt kê resource và output để chắc chắn đang đọc đúng state.
-7. **Review kế hoạch:** chạy validate và plan; kiểm tra Terraform có đề xuất tạo lại toàn bộ tài nguyên ngoài dự kiến hay không.
-8. **Quản lý thay đổi backend:** dùng `-migrate-state` khi cần chuyển state; dùng `-reconfigure` khi chỉ muốn kết nối lại theo cấu hình mới mà không copy state.
+1. **Choose a backend:** identify storage, encryption, permissions, versioning, workspace, and locking requirements.
+2. **Declare the backend block:** choose the right backend type and place shared static attributes.
+3. **Create partial configuration files:** place bucket/container, key/prefix, region, or environment parameters in separate files; omit credentials.
+4. **Provide authentication:** use credential chain, profile, workload identity, or secret manager per backend.
+5. **Initialize:** run `terraform init -backend-config=...` and confirm Terraform connects to the right backend.
+6. **Verify state:** confirm the workspace, list resources, and inspect outputs to be sure the right state is read.
+7. **Review the plan:** run validate and plan; check whether Terraform unexpectedly proposes recreating all resources.
+8. **Manage backend changes:** use `-migrate-state` when moving state; use `-reconfigure` when only reconnecting with a new configuration without copying state.
 
-Ví dụ chuỗi lệnh kiểm tra sau init:
+Example post-init verification command sequence:
 
 ```bash
 terraform init -backend-config="backend/production.s3.tfbackend"
@@ -276,24 +276,24 @@ terraform validate
 terraform plan
 ```
 
-Nếu `terraform state list` trả về rỗng trong khi môi trường đáng lẽ có tài nguyên, hãy dừng lại và xác minh backend, key, workspace và quyền truy cập. Không chạy apply chỉ để thử; Terraform có thể đề xuất tạo mới toàn bộ hạ tầng vì đang đọc một state trống hoặc sai môi trường.
+If `terraform state list` returns empty when the environment should have resources, stop and verify the backend, key, workspace, and access permissions. Do not run apply just to test; Terraform might propose creating the entire infrastructure anew because it is reading an empty state or the wrong environment.
 
-## Lỗi thường gặp và cách xử lý
+## Common Errors and Troubleshooting
 
-**Backend block tham chiếu biến Terraform.** Backend được khởi tạo trước khi Terraform đánh giá input variable, local hoặc data source. Chuyển các giá trị thay đổi theo môi trường sang partial configuration và truyền qua `-backend-config`.
+**Backend block references Terraform variables.** The backend is initialized before Terraform evaluates input variables, locals, or data sources. Move environment-varying values into partial configuration and pass them via `-backend-config`.
 
-**File `.tfbackend` không được nạp.** Terraform không tự động đọc file chỉ dựa vào phần mở rộng. Kiểm tra lệnh init có truyền đúng `-backend-config=PATH` và đường dẫn có đúng working directory không.
+**`.tfbackend` file is not loaded.** Terraform does not autoload files based on file extension. Verify the init command passes `-backend-config=PATH` and that the path is valid relative to the working directory.
 
-**Thiếu thuộc tính bắt buộc sau khi dùng partial configuration.** Kiểm tra backend block, các file được truyền và các cặp `KEY=VALUE`. Đảm bảo cấu hình hợp nhất cuối cùng có đủ thuộc tính bắt buộc theo tài liệu backend.
+**Missing required attributes after using partial configuration.** Inspect the backend block, passed files, and `KEY=VALUE` pairs. Ensure the final merged configuration includes all required attributes per backend documentation.
 
-**Backend trỏ nhầm state.** Kiểm tra bucket/container, key/prefix, region, workspace và metadata `.terraform`. Nếu state list rỗng hoặc khác môi trường dự kiến, dừng trước khi plan/apply và xác minh lại cấu hình.
+**Backend points to the wrong state.** Check bucket/container, key/prefix, region, workspace, and `.terraform` metadata. If `state list` is empty or differs from the expected environment, stop before plan/apply and re-verify the configuration.
 
-**Dùng nhầm -reconfigure thay cho -migrate-state.** `-reconfigure` không sao chép state. Nếu mục tiêu là chuyển state, dùng `-migrate-state` theo quy trình có backup và xác nhận.
+**Accidentally using -reconfigure instead of -migrate-state.** `-reconfigure` does not copy state. If the goal is to move state, use `-migrate-state` following a backed-up and confirmed workflow.
 
-**Credential bị lưu trong file cấu hình hoặc log.** Thu hồi/luân chuyển credential nếu đã lộ, chuyển sang cơ chế xác thực qua môi trường hoặc danh tính tạm thời, bảo vệ `.terraform` và saved plan, không commit bí mật vào Git.
+**Credentials saved in config files or logs.** Revoke/rotate credentials if exposed, switch to environment-based authentication or temporary identities, protect `.terraform` and saved plans, and never commit secrets to Git.
 
-**Không lấy được state lock.** Kiểm tra tiến trình Terraform khác, lock ID, quyền backend và timeout. Chỉ force-unlock sau khi xác minh chắc chắn không còn tiến trình đang giữ khóa hợp lệ.
+**Unable to acquire state lock.** Check other Terraform processes, lock ID, backend permissions, and timeout. Only force-unlock after verifying with certainty that no process holds a valid lock.
 
-## Kết luận
+## Conclusion
 
-Backend xác định nơi Terraform lưu state và cách truy cập state; remote backend có thể bổ sung chia sẻ tập trung, phân quyền và locking tùy dịch vụ. Backend block phải dùng cấu hình tĩnh vì Terraform cần khởi tạo backend trước khi đánh giá biến và biểu thức HCL thông thường. Partial configuration cho phép để trống một số thuộc tính rồi cung cấp chúng qua file `.tfbackend` hoặc `-backend-config` khi chạy init, phù hợp khi nhiều môi trường dùng chung cấu hình nhưng lưu state ở các vị trí khác nhau. Hãy phân biệt `-reconfigure` với `-migrate-state`, bảo vệ credential và metadata backend, xác minh workspace/state sau init, rồi review plan trước khi apply để tránh thao tác nhầm state hoặc tạo lại hạ tầng ngoài ý muốn.
+The backend determines where Terraform stores state and how state is accessed; remote backends can add centralized sharing, access control, and locking depending on the service. The backend block must use static configuration because Terraform needs to initialize the backend before evaluating ordinary HCL variables and expressions. Partial configuration lets you omit certain attributes and supply them via `.tfbackend` files or `-backend-config` when running init, which works well when multiple environments share configuration while storing state in separate locations. Distinguish `-reconfigure` from `-migrate-state`, protect credentials and backend metadata, verify the workspace/state after init, and review the plan before applying to avoid operating on the wrong state or unintentionally recreating infrastructure.

@@ -1,50 +1,50 @@
-# Khai báo subflow-state và tra cứu flow con
+# Declaring subflow-state and Looking Up Child Flows
 
-Trong **Spring Web Flow**, một hành trình web nhiều bước được mô tả bằng các **state**, **event** và **transition**. Khi một phần hành trình đủ độc lập để dùng lại, chẳng hạn xác minh địa chỉ, chọn phương thức giao hàng hoặc xác nhận danh tính, ta có thể tách phần đó thành một **flow con (subflow)**. Flow cha gọi flow con qua `subflow-state`; khi flow con kết thúc, flow cha nhận outcome và tiếp tục điều hướng.
+In **Spring Web Flow**, a multi-step web journey is described using **states**, **events**, and **transitions**. When a portion of a journey is self-contained enough to be reused—such as verifying an address, choosing a shipping method, or confirming identity—you can extract that part into a **child flow (subflow)**. The parent flow invokes the child flow via `subflow-state`; when the child flow ends, the parent receives the outcome and continues navigating.
 
-Bài học thuộc chương **Subflow và tái sử dụng**, tập trung vào hai câu hỏi: **khai báo `<subflow-state>` thế nào để truyền dữ liệu và nhận kết quả?** và **Spring Web Flow tìm flow con qua tên/ID nào, từ registry nào?** Những điểm này liên quan trực tiếp đến quản lý scope, phiên, binding, validation, tích hợp Spring MVC và khôi phục hành trình khi gặp lỗi.
+This lesson belongs to the **Subflows and Reuse** chapter and focuses on two questions: **how do you declare `<subflow-state>` to pass data and receive results?** and **by what name/ID and from which registry does Spring Web Flow look up a child flow?** These details connect directly to scope management, sessions, binding, validation, Spring MVC integration, and journey recovery on errors.
 
-## 1. Subflow-state là gì?
+## 1. What Is a subflow-state?
 
-`subflow-state` là **một trạng thái trong flow cha** dùng để bắt đầu một flow khác. Nó chứa tham chiếu tới định nghĩa flow con và những transition xử lý **outcome** khi flow con kết thúc.
+A `subflow-state` is **a state inside the parent flow** used to start another flow. It holds a reference to the child flow definition and transitions that handle **outcomes** when the child flow finishes.
 
-Ví dụ quy trình đặt hàng:
+Example checkout process:
 
 ```mermaid
 flowchart TD
-    A["Flow cha: checkout<br/>enterShipping"] -->|verify| B["subflow-state: verifyAddress"]
-    B --> C["Flow con: addressVerification"]
-    C --> D["Kiểm tra địa chỉ"]
-    D --> E{"Địa chỉ hợp lệ?"}
-    E -->|Có| F["end-state: verified"]
-    E -->|Không| G["end-state: rejected"]
-    F -->|"outcome verified"| H["Flow cha: reviewOrder"]
+    A["Parent flow: checkout<br/>enterShipping"] -->|verify| B["subflow-state: verifyAddress"]
+    B --> C["Child flow: addressVerification"]
+    C --> D["Verify address"]
+    D --> E{"Address valid?"}
+    E -->|Yes| F["end-state: verified"]
+    E -->|No| G["end-state: rejected"]
+    F -->|"outcome verified"| H["Parent flow: reviewOrder"]
     G -->|"outcome rejected"| A
 ```
 
-Trong sơ đồ, `verifyAddress` là ID của **state gọi** bên trong flow `checkout`, còn `addressVerification` là ID của **định nghĩa flow con** được đăng ký. Hai tên này có mục đích khác nhau và không bắt buộc trùng nhau.
+In the diagram, `verifyAddress` is the ID of the **calling state** inside the `checkout` flow, whereas `addressVerification` is the ID of the registered **child flow definition**. These two names serve different purposes and do not have to match.
 
-Khi flow cha vào `verifyAddress`, Web Flow khởi động flow con. Nếu flow con đang ở `view-state`, người dùng sẽ tương tác với view của flow con; nếu nó đi qua `action-state`, các action được thực thi theo định nghĩa. Khi flow con đến `end-state`, flow con kết thúc và outcome của end-state được flow cha dùng để chọn transition.
+When the parent flow enters `verifyAddress`, Web Flow launches the child flow. If the child flow enters a `view-state`, the user interacts with the child flow's view; if it moves through an `action-state`, the defined actions execute. When the child flow reaches an `end-state`, the child flow terminates and the end-state's outcome is used by the parent flow to select a transition.
 
-**Một `subflow-state` không phải lời gọi phương thức Java và cũng không phải đường dẫn tới trang HTML.** Nó là lời gọi đến một định nghĩa flow có state, event, transition và vòng đời thực thi riêng.
+**A `subflow-state` is neither a Java method call nor a path to an HTML page.** It is an invocation of a flow definition with its own states, events, transitions, and execution lifecycle.
 
-## 2. Khi nào nên tách một đoạn hành trình thành flow con?
+## 2. When Should You Extract a Journey Segment into a Child Flow?
 
-Giả sử ba quy trình `checkout`, `editProfile` và `registerAccount` đều cần xác minh địa chỉ. Nếu từng flow tự khai báo các state chọn địa chỉ, kiểm tra tính hợp lệ, cho sửa và xác nhận, mọi thay đổi quy tắc xác minh phải được cập nhật ba lần. Thay vào đó, mỗi flow cha có thể gọi cùng một flow con `addressVerification` và chỉ quyết định phải làm gì khi nhận kết quả.
+Suppose three processes—`checkout`, `editProfile`, and `registerAccount`—all need to verify an address. If each flow declares its own states for selecting an address, validating it, letting the user edit it, and confirming it, every change to verification rules must be updated three times. Instead, each parent flow can call the same `addressVerification` child flow and only decide what to do with the result.
 
-| Tình huống | Lựa chọn hợp lý | Lý do |
+| Scenario | Reasonable Choice | Reason |
 | --- | --- | --- |
-| Bước giao diện có nhiều state và được gọi từ nhiều hành trình | `subflow-state` | Tái sử dụng cả quy trình tương tác |
-| Một thao tác service không cần màn hình | `action-state` | Không cần tạo thêm một flow để gọi một method đơn giản |
-| Chỉ kiểm tra điều kiện và rẽ nhánh | `decision-state` | Diễn đạt phân nhánh ngắn gọn |
-| Màn hình nhập liệu và nhận event người dùng | `view-state` | Binding, validation và tương tác tại view |
-| Quy trình đã hoàn tất | `end-state` | Trả outcome hoặc kết thúc flow |
+| UI step with multiple states called from multiple journeys | `subflow-state` | Reuse the entire interactive process |
+| Service operation without a screen | `action-state` | No need to create another flow just to call a simple method |
+| Only checking a condition and branching | `decision-state` | Concise expression of branching |
+| Input screen receiving user events | `view-state` | Binding, validation, and interaction at the view |
+| Process is complete | `end-state` | Return an outcome or finish the flow |
 
-Một flow con hữu ích khi có **hợp đồng đầu vào, đầu ra và outcome rõ ràng**, quản lý được trạng thái riêng và có thể kiểm thử độc lập. Không nên chia một hành trình thành quá nhiều flow con chỉ vì mỗi bước có vài dòng XML: việc phân tách quá nhỏ làm khó theo dõi dữ liệu và đường đi.
+A child flow is useful when it has **clear input, output, and outcome contracts**, manages its own state, and can be tested independently. Do not split a journey into too many child flows just because each step has a few lines of XML: over-splitting makes data and control paths hard to follow.
 
-## 3. Cú pháp `subflow-state` trong flow cha
+## 3. `subflow-state` Syntax in the Parent Flow
 
-Hình thức cơ bản:
+Basic form:
 
 ```xml
 <subflow-state id="verifyAddress" subflow="addressVerification">
@@ -56,26 +56,26 @@ Hình thức cơ bản:
 </subflow-state>
 ```
 
-Ý nghĩa từng phần:
+Role of each part:
 
-| Thành phần | Vai trò |
+| Element | Role |
 | --- | --- |
-| `id="verifyAddress"` | Định danh state gọi flow con, duy nhất trong flow cha |
-| `subflow="addressVerification"` | Tham chiếu ID của flow con mà Web Flow cần tra cứu |
-| `<input name="address" ... />` | Truyền giá trị vào hợp đồng input của flow con |
-| `on="verified"` | Nhận outcome `verified` khi flow con kết thúc |
-| `to="reviewOrder"` | State tiếp theo của flow cha sau outcome đó |
-| `on="rejected"` | Xử lý kết quả từ chối do flow con trả về |
+| `id="verifyAddress"` | Identifier of the calling state, unique within the parent flow |
+| `subflow="addressVerification"` | References the ID of the child flow that Web Flow needs to look up |
+| `<input name="address" ... />` | Passes a value into the child flow's input contract |
+| `on="verified"` | Handles the `verified` outcome when the child flow ends |
+| `to="reviewOrder"` | Next state in the parent flow after that outcome |
+| `on="rejected"` | Handles the rejection result returned by the child flow |
 
-`<input>` ở đây dùng **biểu thức trong ngữ cảnh flow cha** để lấy giá trị, rồi truyền giá trị đó vào flow con dưới tên `address`. Flow con có thể khai báo chính input này bằng `<input name="address" ... />`.
+Here `<input>` uses an **expression in the parent flow's context** to obtain a value, then passes that value to the child flow under the name `address`. The child flow can declare this exact input with `<input name="address" ... />`.
 
-**Không dùng tên state kết thúc của flow con làm ID của flow con.** Chẳng hạn `verified` là outcome/end-state, trong khi `addressVerification` mới là định nghĩa được tra cứu qua thuộc tính `subflow`.
+**Do not use a child flow's end-state name as the child flow's ID.** For example, `verified` is an outcome/end-state, whereas `addressVerification` is the definition looked up via the `subflow` attribute.
 
-## 4. Flow con được tra cứu từ đâu?
+## 4. Where Is the Child Flow Looked Up From?
 
-Spring Web Flow quản lý các định nghĩa flow bằng **flow registry** (thường thông qua `FlowDefinitionRegistry`). Khi gặp `subflow="addressVerification"`, hạ tầng thực thi phải tìm được một định nghĩa flow với ID tương ứng thông qua cấu hình registry và các thành phần tạo flow được sử dụng.
+Spring Web Flow manages flow definitions through a **flow registry** (typically via `FlowDefinitionRegistry`). When it encounters `subflow="addressVerification"`, the execution infrastructure must locate a flow definition with the matching ID through the configured registry and flow builder components.
 
-Sơ đồ quan hệ:
+Relationship diagram:
 
 ```mermaid
 flowchart LR
@@ -84,19 +84,19 @@ flowchart LR
     C --> D["checkout"]
     C --> E["addressVerification"]
     D --> F["subflow-state<br/>subflow=addressVerification"]
-    F -->|tra cứu| E
+    F -->|lookup| E
 ```
 
-Có hai việc phải phân biệt:
+There are two separate things to distinguish:
 
-1. **Đăng ký định nghĩa flow:** registry biết ID `addressVerification` ứng với tệp XML nào.
-2. **Gọi flow từ flow cha:** `subflow-state` dùng ID đó để yêu cầu engine bắt đầu một execution của flow con.
+1. **Registering the flow definition:** the registry knows which XML file corresponds to ID `addressVerification`.
+2. **Invoking the flow from the parent:** `subflow-state` uses that ID to ask the engine to start an execution of the child flow.
 
-`subflow` **không mặc nhiên là URL trình duyệt**, đường dẫn vật lý đến tệp XML hay tên một Spring bean nghiệp vụ. Nếu flow con không được đăng ký hoặc không được registry mà runtime sử dụng nhìn thấy, việc gọi flow con sẽ không thể thực hiện đúng, dù tệp XML vẫn tồn tại trên ổ đĩa.
+`subflow` is **not by default a browser URL**, a physical file path to an XML file, or the name of a business Spring bean. If the child flow is not registered or is not visible to the registry used at runtime, invoking the child flow will fail even if the XML file exists on disk.
 
-### Ví dụ đăng ký tường minh bằng flow registry
+### Explicit Registration Example Using Flow Registry
 
-Trong cấu hình XML dự án sử dụng namespace `webflow-config`, có thể khai báo registry và hai flow như sau:
+In a project's XML configuration using the `webflow-config` namespace, you can declare the registry and both flows as follows:
 
 ```xml
 <beans xmlns="http://www.springframework.org/schema/beans"
@@ -121,26 +121,26 @@ Trong cấu hình XML dự án sử dụng namespace `webflow-config`, có thể
 </beans>
 ```
 
-Giả sử dự án thực sự chứa hai resource ở dưới `/WEB-INF/flows`. Khi đó registry ánh xạ:
+Assume the project actually contains both resources under `/WEB-INF/flows`. Then the registry maps:
 
-| Flow ID | Resource ví dụ | Được dùng ở đâu? |
+| Flow ID | Example Resource | Where Used? |
 | --- | --- | --- |
-| `checkout` | `checkout/checkout.xml` | Flow chính được yêu cầu khởi động |
-| `addressVerification` | `address-verification/verify.xml` | Được `subflow-state` của `checkout` tham chiếu |
+| `checkout` | `checkout/checkout.xml` | Main flow requested to launch |
+| `addressVerification` | `address-verification/verify.xml` | Referenced by `checkout`'s `subflow-state` |
 
-Ví dụ phù hợp cách cấu hình thường gặp của **Spring Web Flow 2.x**; cú pháp namespace, thuộc tính đường dẫn và nơi cấu hình registry phải được đối chiếu với phiên bản ứng dụng. Trong thực tế còn có thể đăng ký bằng **location pattern** để tự phát hiện nhiều flow. Khi sử dụng pattern, phải kiểm tra ID được suy ra từ resource có đúng với tên trong `subflow` hay không; tệp được phát hiện không đồng nghĩa nó có ID như ta dự đoán.
+This example matches the typical configuration style of **Spring Web Flow 2.x**; namespace syntax, path attributes, and registry configuration location must be checked against your application's version. In practice, you can also register using a **location pattern** to auto-discover multiple flows. When using patterns, verify that the ID derived from the resource matches the name in `subflow`; discovering a file does not automatically mean it receives the ID you expect.
 
-### Tra cứu flow theo ID hay theo đường dẫn?
+### Looking Up Flows by ID or by Path?
 
-ID là **hợp đồng truy cập** giữa flow cha và registry. Không nên lấy tên tệp hoặc tên folder làm bằng chứng rằng `subflow="addressVerification"` sẽ hoạt động. Nếu đăng ký tường minh ID là `addressVerification` thì chính tên đó cần được dùng để gọi; nếu project dùng quy tắc suy ID từ đường dẫn thì cần kiểm tra ID thực tế do registry công bố.
+The ID is the **access contract** between the parent flow and the registry. Do not treat a file name or folder name as proof that `subflow="addressVerification"` will work. If an ID is explicitly registered as `addressVerification`, that exact name must be used when calling it; if the project uses path-based ID derivation rules, check the actual ID exposed by the registry.
 
-Trong những ứng dụng có nhiều module/registry hoặc cùng tên flow, cần tránh xung đột ID và xác nhận registry/flow builder mà flow cha sử dụng có thể phân giải tham chiếu đến flow con. Khi có lỗi, nên kiểm tra **ID thực tế, registry thực tế và đường dẫn resource** trước khi nghi ngờ transition.
+In applications with multiple modules/registries or overlapping flow names, avoid ID collisions and verify that the registry/flow builder used by the parent flow can resolve references to the child flow. When troubleshooting errors, check **the actual ID, the actual registry, and the resource path** before suspecting transitions.
 
-## 5. Ví dụ hoàn chỉnh: flow cha gọi flow xác minh địa chỉ
+## 5. Complete Example: Parent Flow Calling Address Verification Flow
 
-Giả sử model `CheckoutForm` có property `shippingAddress` kiểu `String`. Flow cha `checkout` chứa trang nhập địa chỉ, state gọi subflow, trang xác nhận và hai kết quả kết thúc.
+Suppose model `CheckoutForm` has a `shippingAddress` property of type `String`. The parent flow `checkout` contains an address entry page, a subflow-calling state, a confirmation page, and two end outcomes.
 
-**Flow cha — `checkout.xml`:**
+**Parent flow — `checkout.xml`:**
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -185,11 +185,11 @@ Giả sử model `CheckoutForm` có property `shippingAddress` kiểu `String`. 
 </flow>
 ```
 
-Lưu ý rằng `normalizedAddress` chỉ được gán sau outcome `verified`. Màn hình xác nhận nên sử dụng địa chỉ đã chuẩn hóa khi có, đồng thời xóa/tính lại dữ liệu phụ thuộc nếu người dùng quay lại sửa địa chỉ. Mọi xử lý ghi đơn hàng thật hoặc kiểm tra quyền truy cập cần đặt ở bước nghiệp vụ phù hợp; transition `confirm` đi thẳng đến `completed` trong ví dụ chỉ để làm rõ luồng gọi subflow.
+Notice that `normalizedAddress` is only assigned after the `verified` outcome. The review screen should use the normalized address when available, and clear/recompute dependent data if the user goes back to edit the address. Actual order persistence or access checks belong in the appropriate business step; the `confirm` transition going straight to `completed` in this example is only to keep the subflow call clear.
 
-### Flow con — `verify.xml`:
+### Child flow — `verify.xml`:
 
-Flow con khai báo đầu vào `address`, gọi một dịch vụ để kiểm tra địa chỉ, cho người dùng xác nhận kết quả rồi kết thúc bằng một trong hai outcome:
+The child flow declares input `address`, calls a service to verify the address, lets the user confirm the result, and terminates with one of two outcomes:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -226,20 +226,20 @@ Flow con khai báo đầu vào `address`, gọi một dịch vụ để kiểm t
 </flow>
 ```
 
-Đoạn ví dụ giả định bean `addressService.verify(String)` trả về đối tượng có thuộc tính `valid` kiểu boolean và `normalizedAddress` kiểu `String`. Các lớp, bean và view tương ứng phải được ứng dụng cung cấp. Khi action kết thúc thành công, kết quả của `evaluate` được lưu vào `flowScope.verificationResult`; state `routeResult` chọn hiển thị màn hình xác nhận hay trả outcome `rejected`.
+This snippet assumes the `addressService.verify(String)` bean returns an object with a boolean `valid` property and a `String` `normalizedAddress` property. The corresponding classes, beans, and views must be provided by the application. When the action succeeds, the result of `evaluate` is stored in `flowScope.verificationResult`; `routeResult` chooses whether to display the confirmation screen or return the `rejected` outcome.
 
-Với nhánh `verified`, `<output>` trên `end-state` công bố dữ liệu ra cho bên gọi. Khi subflow kết thúc, outcome có thể được xử lý trong transition của `subflow-state`; ví dụ đọc `currentEvent.attributes.normalizedAddress` để đưa vào `flowScope.normalizedAddress` của flow cha. Cần kiểm thử cơ chế mapping và cú pháp biểu thức trên phiên bản Web Flow được dự án sử dụng, vì đây là ranh giới giữa hai scope của hai flow khác nhau.
+On the `verified` branch, `<output>` on the `end-state` exposes data to the caller. When the subflow ends, the outcome can be processed in the `subflow-state` transition; for example, reading `currentEvent.attributes.normalizedAddress` to place it into the parent flow's `flowScope.normalizedAddress`. Verify the mapping mechanism and expression syntax on the exact Web Flow version used by your project, as this sits at the boundary between two distinct flow scopes.
 
-## 6. Trình tự một lần gọi và trả kết quả
+## 6. Sequence of an Invocation and Return
 
-Sự phối hợp giữa flow cha và flow con có thể được đọc theo sáu bước:
+The coordination between parent and child flows can be read in six steps:
 
-1. Người dùng đang ở `editAddress` của flow `checkout` và gửi event `verify`.
-2. Binding/validation của `view-state` hoàn tất theo cấu hình, sau đó transition dẫn vào `verifyAddress`.
-3. Spring Web Flow tra cứu flow con `addressVerification` theo tham chiếu `subflow` trong cấu hình registry khả dụng.
-4. Input mapper lấy `flowScope.checkoutForm.shippingAddress` trong flow cha, truyền sang input `address` của flow con.
-5. Flow con chạy qua `checkAddress`, `routeResult` và có thể dừng ở `confirmAddress` để chờ người dùng. Khi đến `end-state`, nó trả outcome `verified` hoặc `rejected`; nếu là `verified`, dữ liệu `normalizedAddress` được xuất ra.
-6. Flow cha nhận outcome, thực hiện transition tương ứng và tiếp tục ở `reviewOrder` hoặc `editAddress`.
+1. The user is at `editAddress` in the `checkout` flow and submits the `verify` event.
+2. `view-state` binding/validation completes as configured, then the transition enters `verifyAddress`.
+3. Spring Web Flow looks up the child flow `addressVerification` via the `subflow` reference in the available registry configuration.
+4. The input mapper reads `flowScope.checkoutForm.shippingAddress` in the parent flow and passes it to the child flow's `address` input.
+5. The child flow runs through `checkAddress`, `routeResult`, and may pause at `confirmAddress` to wait for the user. When it reaches an `end-state`, it returns outcome `verified` or `rejected`; if `verified`, `normalizedAddress` is emitted.
+6. The parent flow receives the outcome, executes the matching transition, and continues at `reviewOrder` or `editAddress`.
 
 ```text
 checkout/editAddress
@@ -257,108 +257,108 @@ checkout/subflow transition on="verified"
 checkout/reviewOrder
 ```
 
-**Chuyển từ flow cha vào subflow không đồng nghĩa tạo một request HTTP mới.** Khi có state tự động, Web Flow có thể thực thi nhiều bước trong cùng một lượt xử lý. Khi gặp `view-state` của flow con, tương tác người dùng ở request sau tiếp tục execution phù hợp. Cơ chế lưu execution key và session phụ thuộc FlowExecutionRepository, không phải mỗi flow con có một URL bắt buộc riêng.
+**Transitioning from a parent flow into a subflow does not mean creating a new HTTP request.** With automatic states, Web Flow can execute multiple steps in a single request turn. When a child flow's `view-state` is reached, user interaction on the subsequent request resumes the appropriate execution. Execution keys and session storage depend on `FlowExecutionRepository`, not on every subflow having its own mandatory URL.
 
-## 7. Scope của flow cha và flow con
+## 7. Scopes of Parent and Child Flows
 
-Hai flow có thể có dữ liệu riêng trong `flowScope`. Đừng giả định `flowScope.checkoutForm` trong flow cha tự động xuất hiện dưới cùng tên bên trong flow con:
+Both flows maintain their own data in `flowScope`. Do not assume `flowScope.checkoutForm` in the parent flow automatically appears under the same name inside the child flow:
 
-| Dữ liệu | Nơi sinh ra | Cách truyền đúng ý nghĩa |
+| Data | Where Produced | Proper Way to Pass |
 | --- | --- | --- |
-| `checkoutForm.shippingAddress` | Flow cha | `<input name="address" value="..."/>` |
-| `address` | Input của flow con | Được flow con đọc qua `flowScope.address` theo khai báo |
-| `verificationResult` | Action của flow con | Giữ trong `flowScope` của flow con |
-| `normalizedAddress` | Output của `end-state verified` | Flow cha nhận và lưu bằng transition sau outcome |
-| Dữ liệu chung cả conversation | `conversationScope` | Chia sẻ có chủ đích nếu thực sự cần |
+| `checkoutForm.shippingAddress` | Parent flow | `<input name="address" value="..."/>` |
+| `address` | Child flow input | Read by child flow via `flowScope.address` as declared |
+| `verificationResult` | Child flow action | Kept in the child flow's `flowScope` |
+| `normalizedAddress` | Output of `end-state verified` | Parent receives and stores it via the outcome transition |
+| Conversation-wide shared data | `conversationScope` | Shared intentionally only when genuinely needed |
 
-**Ưu tiên hợp đồng input/output thay cho truy cập vòng qua scope khác.** Nhờ đó flow con có thể được gọi từ `checkout` hoặc `editProfile` mà không cần biết flow cha đặt tên biến thế nào.
+**Prefer input/output contracts over reaching across scopes.** That way, the child flow can be called from `checkout` or `editProfile` without knowing how the parent names its variables.
 
-Với các object Java có thể thay đổi (mutable), truyền một reference sang flow con không nhất thiết tạo bản sao độc lập. Nếu service hoặc màn hình của flow con thay đổi object đó, cần xem xét những tác dụng phụ đối với dữ liệu của flow cha và cơ chế lưu trạng thái. Những dữ liệu cần trả về rõ ràng nên được thể hiện bằng output, tránh dựa vào việc thay đổi ngầm trên object đầu vào.
+With mutable Java objects, passing a reference into a child flow does not necessarily create an independent copy. If a child flow's service or screen mutates that object, consider side effects on parent data and state snapshot/persistence mechanisms. Data meant to be returned explicitly should be modeled as outputs rather than relying on implicit mutation of an input object.
 
-`conversationScope` có thể hữu ích khi các flow trong cùng conversation phải chia sẻ dữ liệu, nhưng dễ làm tăng coupling nếu lạm dụng. Đối tượng được giữ qua các request còn phải phù hợp chiến lược lưu/khôi phục `FlowExecutionRepository`.
+`conversationScope` can be useful when flows in the same conversation must share data, but it increases coupling if overused. Objects kept across requests must also fit the `FlowExecutionRepository` save/restore strategy.
 
-## 8. Tính đúng đắn của input, output và outcome
+## 8. Correctness of Inputs, Outputs, and Outcomes
 
-Một `subflow-state` tạo ra ba hợp đồng cần đối chiếu độc lập:
+A `subflow-state` introduces three contracts that must align independently:
 
-| Hợp đồng | Phía flow cha | Phía flow con | Nếu không khớp |
+| Contract | Parent Side | Child Side | If Mismatched |
 | --- | --- | --- | --- |
-| Định nghĩa | `subflow="addressVerification"` | Registry có flow ID `addressVerification` | Không tìm được flow con |
-| Input | `<input name="address" .../>` | `<input name="address" ... required="true"/>` | Thiếu/sai kiểu input khi bắt đầu |
-| Outcome | `<transition on="verified".../>` | `<end-state id="verified">` | Không có transition đích cho outcome |
-| Output | Đọc `normalizedAddress` sau outcome | `<output name="normalizedAddress" .../>` | Flow cha không nhận được dữ liệu mong đợi |
+| Definition | `subflow="addressVerification"` | Registry has flow ID `addressVerification` | Cannot find child flow |
+| Input | `<input name="address" .../>` | `<input name="address" ... required="true"/>` | Missing or wrong input type on start |
+| Outcome | `<transition on="verified".../>` | `<end-state id="verified">` | No target transition for outcome |
+| Output | Reads `normalizedAddress` after outcome | `<output name="normalizedAddress" .../>` | Parent does not receive expected data |
 
-Khi thiết kế flow con có thể tái sử dụng, nên mô tả tên, kiểu và ý nghĩa của input/output, danh sách outcome hợp lệ và trường hợp lỗi. Ví dụ:
+When designing a reusable child flow, document the name, type, and semantics of inputs/outputs, the list of valid outcomes, and error cases. For example:
 
 ```text
 Flow: addressVerification
 Input:
-  address: String, bắt buộc
+  address: String, required
 Outcomes:
-  verified: địa chỉ đã được xác nhận
-  rejected: người dùng sửa hoặc địa chỉ không đạt điều kiện
-Output khi verified:
+  verified: address has been confirmed
+  rejected: user chose to edit or address failed criteria
+Output on verified:
   normalizedAddress: String
 ```
 
-Không nên dùng outcome `success` chung chung cho mọi hành vi nếu bên gọi cần phân biệt “người dùng đã xác minh”, “người dùng hủy” và “dịch vụ lỗi”. Tên outcome có ý nghĩa giúp flow cha dễ hiểu và dễ kiểm thử.
+Do not use a generic `success` outcome for every behavior if callers need to distinguish "user verified", "user cancelled", and "service failed". Meaningful outcome names make the parent flow easier to understand and test.
 
-## 9. Những lỗi thường gặp khi tra cứu flow con
+## 9. Common Errors When Looking Up Child Flows
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách kiểm tra |
+| Symptom | Common Cause | How to Check |
 | --- | --- | --- |
-| Flow cha chạy được nhưng gọi subflow thất bại | ID trong `subflow` không tồn tại trong registry | So khớp chính xác ID đã đăng ký |
-| Resource XML tồn tại nhưng vẫn không tìm được flow | Đường dẫn đúng nhưng resource chưa được đăng ký hoặc sai registry | Kiểm tra khai báo `flow-location` / `flow-location-pattern` và cấu hình executor |
-| Flow con được tìm thấy nhưng không khởi động | Thiếu input bắt buộc hoặc input sai kiểu | So sánh `<input>` ở cha và con, kiểm thử input mapping |
-| Flow con kết thúc nhưng cha không chuyển tiếp | Outcome end-state không khớp `on` ở cha | So sánh ID end-state và transition event |
-| Flow cha không có dữ liệu sau khi con kết thúc | Output không khai báo hoặc không mapping lại | Kiểm tra output của end-state và biểu thức đọc output ở cha |
-| Chỉ lỗi khi đi qua một nhánh hiếm | Expression, bean hoặc view trên nhánh đó không hợp lệ | Chạy từng nhánh trong flow-execution test |
-| Hai flow có ID gây nhầm lẫn | Đăng ký nhiều định nghĩa với tên trùng/không rõ | Đặt ID riêng biệt, kiểm tra danh sách flow IDs trong registry |
-| Quay lại flow cha làm mất dữ liệu | Dùng scope sai hoặc cập nhật object ngoài hợp đồng | Kiểm tra flowScope, input/output và vòng đời execution |
+| Parent flow runs, but calling subflow fails | ID in `subflow` does not exist in registry | Match against the exact registered ID |
+| XML resource exists, yet flow still cannot be found | Path is right, but resource isn't registered or wrong registry is used | Check `flow-location` / `flow-location-pattern` and executor configuration |
+| Child flow is found, but fails to start | Missing required input or wrong input type | Compare `<input>` in parent and child, test input mapping |
+| Child flow finishes, but parent does not transition | `end-state` outcome does not match `on` in parent | Compare `end-state` ID and transition event |
+| Parent has no data after child finishes | Output not declared or not mapped back | Check end-state output and parent's expression reading output |
+| Fails only on a rare branch | Invalid expression, bean, or view on that branch | Exercise every branch in flow-execution tests |
+| Two flows have confusing IDs | Multiple definitions registered with duplicate/unclear names | Assign distinct IDs, inspect list of flow IDs in registry |
+| Returning to parent loses data | Wrong scope used or object mutated outside contract | Check `flowScope`, input/output, and execution lifecycle |
 
-**Tìm flow con là một bước của cấu hình điều hướng, không phải truy vấn database để tìm entity nghiệp vụ.** Nếu định nghĩa `addressVerification` không được registry phân giải, việc sửa `addressService` sẽ không giải quyết được lỗi tra cứu ID.
+**Finding a child flow is a navigation configuration step, not a database query for a business entity.** If the `addressVerification` definition is not resolved by the registry, changing `addressService` will not fix the ID lookup error.
 
-### Thứ tự chẩn đoán hiệu quả
+### Effective Diagnostic Order
 
-1. Kiểm tra `subflow` của state gọi có đúng ID không.
-2. Kiểm tra resource XML và ID thực tế đã đăng ký trong flow registry.
-3. Kiểm tra registry đó có được `FlowExecutor` / flow builder sử dụng không.
-4. Kiểm tra input bắt buộc và kiểu của dữ liệu đầu vào.
-5. Kiểm tra end-state outcome và các transition xử lý outcome.
-6. Chỉ sau đó mới kiểm tra biểu thức, Spring bean, validation và nội dung view của flow con.
+1. Check whether the calling state's `subflow` attribute has the right ID.
+2. Check the XML resource and the actual ID registered in the flow registry.
+3. Check whether that registry is the one used by `FlowExecutor` / the flow builder.
+4. Check required inputs and input data types.
+5. Check `end-state` outcomes and transitions handling those outcomes.
+6. Only then inspect expressions, Spring beans, validation, and view content in the child flow.
 
-Việc tách từng lớp lỗi giúp tránh tình trạng thay đổi XML điều hướng khi nguyên nhân thật sự là resource chưa được đăng ký, hoặc ngược lại.
+Separating each error layer avoids editing navigation XML when the real cause is an unregistered resource, and vice versa.
 
-## 10. Binding, validation, quyền truy cập và lỗi trong subflow
+## 10. Binding, Validation, Access Control, and Errors in Subflows
 
-Flow con có thể chứa `view-state` của riêng nó, nên cũng có thể thực hiện form binding và validation khi người dùng tương tác. Đừng nhầm **input mapping** của subflow với **data binding từ HTTP form**:
+A child flow can contain its own `view-state`, so it can also perform form binding and validation during user interaction. Do not confuse subflow **input mapping** with **data binding from an HTTP form**:
 
-- `<input>` chuyển dữ liệu từ **flow cha sang flow con** khi khởi động subflow.
-- Binding trong `view-state` chuyển dữ liệu từ **request vào model** khi người dùng submit màn hình tương ứng.
-- Validation kiểm tra dữ liệu đã có kiểu và những quy tắc liên quan trước khi cho phép transition tiếp tục.
-- Kiểm tra nghiệp vụ và phân quyền vẫn phải được thực thi ở service, nhất là khi dữ liệu thay đổi giữa các request.
+- `<input>` transfers data from the **parent flow to the child flow** when starting the subflow.
+- Binding in a `view-state` transfers data from the **request into the model** when the user submits that screen.
+- Validation checks typed data and relevant rules before allowing the transition to proceed.
+- Business and authorization checks must still be enforced in services, especially when data changes across requests.
 
-Nếu flow cha truyền `customerId` cho flow con, bên flow con không nên tin rằng chỉ vì ID có kiểu `Long` thì người dùng hiện tại được phép truy cập khách hàng đó. Tương tự, subflow xác minh địa chỉ có thể báo `rejected` do input không phù hợp, còn lỗi hệ thống tạm thời nên được phân loại với thông báo, exception handler hoặc outcome riêng nếu có thể phục hồi.
+If a parent flow passes `customerId` to a child flow, the child flow should not trust that merely having a `Long` ID means the current user is allowed to access that customer. Similarly, an address verification subflow might report `rejected` for unsuitable input, while transient system failures should be categorized with messages, exception handlers, or dedicated outcomes if recoverable.
 
-Với nút **Hủy** hay **Quay lại** tại view của flow con, có thể cấu hình transition bỏ binding/validation khi mục đích là điều hướng mà không lưu dữ liệu chưa hoàn chỉnh:
+For **Cancel** or **Back** buttons in a child flow's view, you can configure transitions to skip binding/validation when the intent is to navigate without saving incomplete data:
 
 ```xml
 <transition on="cancel" to="cancelled"
             bind="false" validate="false" />
 ```
 
-Đoạn này chỉ áp dụng khi `cancelled` là state đích hợp lệ trong flow con và phần cha xử lý outcome `cancelled` nếu cần. Không sao chép nút hủy một cách máy móc: nếu parent chỉ xử lý `verified` và `rejected`, cần thêm transition cho `cancelled` trước khi cho flow con phát outcome đó.
+This only applies if `cancelled` is a valid target state in the child flow and the parent handles the `cancelled` outcome if needed. Do not copy cancel buttons mechanically: if the parent only handles `verified` and `rejected`, add a transition for `cancelled` before letting the child emit that outcome.
 
-## 11. Kiểm thử việc tìm flow con và trở về flow cha
+## 11. Testing Child Flow Lookup and Returning to Parent
 
-Cần có **kiểm thử độc lập flow con** và **kiểm thử tích hợp cha–con**. Unit test dịch vụ xác minh địa chỉ chưa chứng minh registry tìm được flow con, cũng chưa chứng minh outcome đưa flow cha tới đúng state.
+You need both **isolated child flow tests** and **parent–child integration tests**. Unit-testing the address verification service does not prove the registry can find the child flow, nor does it prove outcomes take the parent flow to the right state.
 
-### Kiểm thử đăng ký flow
+### Testing Flow Registration
 
-Ở mức cấu hình, cần xác nhận registry có ID dự kiến, ví dụ theo API tra cứu của phiên bản Spring Web Flow đang dùng:
+At the configuration level, verify that the registry contains the expected ID, e.g., using the lookup API of your Spring Web Flow version:
 
 ```java
-// Phác thảo test; flowRegistry lấy từ Spring test context.
+// Test outline; flowRegistry obtained from the Spring test context.
 FlowDefinition child = flowRegistry.getFlowDefinition(
     "addressVerification");
 
@@ -366,60 +366,60 @@ assertNotNull(child);
 assertEquals("addressVerification", child.getId());
 ```
 
-Đây là minh họa thao tác **lookup theo flow ID**. Khi code thật, cần import các kiểu tương ứng và chạy test trong context có chính registry của ứng dụng. Nếu dự án dùng location pattern, nên kiểm tra ID thực tế ở registry thay vì suy từ tên tệp.
+This illustrates a **lookup by flow ID**. In real code, import the corresponding types and run the test inside a context containing the application's actual registry. If the project uses location patterns, verify the actual IDs in the registry rather than guessing from file names.
 
-### Ma trận kiểm thử điều hướng
+### Navigation Test Matrix
 
-| Given / When | Then cần xác nhận |
+| Given / When | Then Verify |
 | --- | --- |
-| Flow cha ở `editAddress`, người dùng gửi `verify` với form hợp lệ | Engine vào `verifyAddress` và khởi động đúng `addressVerification` |
-| Địa chỉ được truyền từ cha | `flowScope.address` của con có đúng giá trị đầu vào |
-| Service trả địa chỉ không hợp lệ | Flow con kết thúc `rejected`, flow cha trở lại `editAddress` |
-| Service hợp lệ, người dùng gửi `accept` | Flow con kết thúc `verified`, flow cha vào `reviewOrder` |
-| Flow con xuất `normalizedAddress` | Flow cha nhận đúng output và lưu theo mapping |
-| Người dùng sửa địa chỉ rồi gọi lại flow con | Subflow nhận **giá trị mới**, không dùng kết quả chuẩn hóa cũ |
-| ID `subflow` cố tình sai trong cấu hình test riêng | Test phát hiện thiếu flow definition trước khi điều hướng |
-| Flow con phát một outcome cha chưa xử lý | Test bộc lộ khoảng trống transition |
-| Flow con có lỗi service được phân loại | Flow hiển thị hoặc xử lý lỗi theo hợp đồng phục hồi đã thiết kế |
-| Người dùng quay lại/refresh qua nhiều request | Dữ liệu, state và execution key nhất quán với repository |
+| Parent at `editAddress`, user submits `verify` with valid form | Engine enters `verifyAddress` and starts `addressVerification` |
+| Address passed from parent | Child's `flowScope.address` holds the exact input value |
+| Service returns invalid address | Child ends with `rejected`, parent returns to `editAddress` |
+| Service valid, user submits `accept` | Child ends with `verified`, parent enters `reviewOrder` |
+| Child exports `normalizedAddress` | Parent receives output and stores it per mapping |
+| User edits address and calls child again | Subflow receives the **new value**, not stale normalized results |
+| `subflow` ID intentionally wrong in a dedicated test config | Test catches the missing flow definition before navigating |
+| Child emits an outcome unhandled by parent | Test exposes the transition gap |
+| Child encounters a categorized service error | Flow displays or handles the error per the designed recovery contract |
+| User goes back/refreshes across multiple requests | Data, state, and execution key remain consistent with the repository |
 
-Tại cấp flow-execution test, có thể dùng **Spring Web Flow Test support** để khởi động flow, gửi event qua mock external context và kiểm tra active state. Các action phụ thuộc database hoặc API ngoài nên dùng fake/mock. Tuy nhiên không nên mock cả engine Web Flow nếu mục tiêu là kiểm chứng quá trình gọi subflow và transition trở về.
+At the flow-execution test level, you can use **Spring Web Flow Test support** to start the flow, send events via a mock external context, and assert the active state. Actions depending on databases or external APIs should use fakes/mocks. However, do not mock the Web Flow engine itself if your goal is to verify subflow invocation and return transitions.
 
-### Kiểm tra số lần gọi và tính nhất quán
+### Checking Invocation Count and Consistency
 
-Nếu trong subflow có thao tác ghi dữ liệu hoặc gọi thanh toán, test cần kiểm tra tác dụng phụ khi người dùng retry, back hoặc refresh. `subflow-state` tự nó không cung cấp idempotency: service vẫn cần cơ chế tránh tạo giao dịch trùng. Tình huống hợp lệ nhất là test toàn bộ chuỗi request và xác nhận dữ liệu được phục hồi đúng.
+If a subflow performs data writes or payment calls, tests should check side effects when the user retries, goes back, or refreshes. `subflow-state` alone does not provide idempotency: services still need safeguards against duplicate transactions. The strongest test exercises the full request sequence and confirms data is restored properly.
 
-## 12. Tổ chức subflow để tái sử dụng và bảo trì
+## 12. Organizing Subflows for Reuse and Maintainability
 
-Một flow con có thể tái sử dụng nên có ranh giới rõ:
+A reusable child flow should have clear boundaries:
 
-1. **Tên định danh ổn định:** flow ID là hợp đồng, không buộc caller biết vị trí vật lý của XML.
-2. **Input tối thiểu:** chỉ truyền giá trị cần thiết, thay vì chuyển toàn bộ object graph không liên quan.
-3. **Output công khai:** cung cấp dữ liệu mà caller cần dùng sau khi flow con kết thúc.
-4. **Outcome có nghĩa:** `verified`, `rejected`, `cancelled` diễn đạt kết quả tốt hơn một `done` không rõ ngữ cảnh.
-5. **Scope có chủ đích:** dữ liệu nội bộ trong flow con, dữ liệu cần trả đi qua output, dữ liệu chia sẻ conversation chỉ khi cần.
-6. **Xử lý lỗi có quy ước:** những lỗi có thể phục hồi được trình bày thành nhánh riêng; ngoại lệ chưa xử lý được quản lý qua cơ chế exception handling.
-7. **Test độc lập và tích hợp:** flow con đúng khi chạy riêng; flow cha đúng khi gọi qua registry và nhận outcome.
+1. **Stable identifier:** the flow ID is the contract, freeing callers from knowing physical XML locations.
+2. **Minimal input:** pass only needed values instead of entire unrelated object graphs.
+3. **Public output:** provide the data callers need after the child flow ends.
+4. **Meaningful outcomes:** `verified`, `rejected`, `cancelled` express results better than a contextless `done`.
+5. **Intentional scoping:** internal data in child flow scope, returned data via output, conversation-shared data only when necessary.
+6. **Conventional error handling:** recoverable errors modeled as explicit branches; unhandled exceptions managed via exception handling mechanisms.
+7. **Isolated and integration tests:** child works standalone; parent works when calling via registry and handling outcomes.
 
-Việc gọi subflow qua ID cũng giúp thay đổi cách tổ chức tệp. Chẳng hạn chuyển `verify.xml` sang vị trí mới chỉ cần điều chỉnh cấu hình registry tương ứng mà không phải sửa mọi caller, miễn flow ID và hợp đồng input/output/outcome được giữ ổn định.
+Calling subflows by ID also makes file reorganization easier. Moving `verify.xml` to a new location only requires updating the corresponding registry configuration without touching callers, as long as the flow ID and input/output/outcome contracts stay stable.
 
-Không nên lạm dụng `conversationScope` để “chia sẻ cho tiện” mọi thông tin giữa flow cha và flow con: mô hình như vậy làm các flow phụ thuộc ngầm vào nhau và khó kiểm thử độc lập.
+Do not abuse `conversationScope` to "conveniently share" everything between parent and child flows: such a design couples flows implicitly and makes them hard to test in isolation.
 
-## 13. Bài thực hành: tái sử dụng flow xác minh địa chỉ
+## 13. Practice Exercise: Reusing the Address Verification Flow
 
-Hãy tạo hai flow cha `checkout` và `editProfile`, cả hai đều gọi flow con `addressVerification`. Mỗi flow cha có cách dùng output khác nhau: `checkout` sử dụng địa chỉ đã chuẩn hóa cho giao hàng, `editProfile` dùng địa chỉ đó để cập nhật hồ sơ.
+Create two parent flows, `checkout` and `editProfile`, both calling the `addressVerification` child flow. Each parent uses the output differently: `checkout` uses the normalized address for shipping, while `editProfile` uses it to update the profile.
 
-Yêu cầu:
+Requirements:
 
-1. Đăng ký cả ba flow trong registry và xác nhận ID thật của từng flow.
-2. Tại mỗi flow cha, khai báo một `subflow-state` trỏ tới `addressVerification`, truyền input `address` từ scope thích hợp.
-3. Tại flow con, khai báo input bắt buộc, một bước kiểm tra dữ liệu và các end-state `verified` / `rejected`.
-4. Khi `verified`, xuất `normalizedAddress`; flow cha nhận output và tiếp tục điều hướng đến màn hình thích hợp.
-5. Khi `rejected`, mỗi flow cha quay về màn hình riêng của nó, giữ dữ liệu người dùng cần sửa.
-6. Thử đổi tên ID trong `subflow` thành một giá trị không được đăng ký để xác nhận test nhận diện được lỗi lookup.
-7. Gửi input thiếu hoặc sai kiểu để kiểm tra hợp đồng đầu vào và thông báo lỗi.
-8. Chạy test qua nhiều request, sửa địa chỉ rồi thử lại; bảo đảm sử dụng dữ liệu mới và không gây side effect trùng.
+1. Register all three flows in the registry and verify each flow's actual ID.
+2. In each parent flow, declare a `subflow-state` pointing to `addressVerification`, passing the `address` input from the appropriate scope.
+3. In the child flow, declare the required input, a data verification step, and the `verified` / `rejected` end-states.
+4. On `verified`, emit `normalizedAddress`; the parent receives the output and navigates to the appropriate next screen.
+5. On `rejected`, each parent returns to its own screen, preserving the user data that needs editing.
+6. Try changing the ID in `subflow` to an unregistered value to confirm tests detect the lookup failure.
+7. Send missing or wrong-typed inputs to test the input contract and error reporting.
+8. Run tests across multiple requests, edit the address, and retry; ensure the new value is used without duplicate side effects.
 
-Kết quả đạt yêu cầu khi **cùng một flow con** được tra cứu qua ID từ hai flow cha, xử lý dữ liệu theo hợp đồng chung và trả outcome/output để mỗi flow cha tự quyết định bước kế tiếp.
+Success means **the same child flow** is looked up by ID from both parent flows, processes data under a shared contract, and returns outcomes/outputs so each parent decides its own next step.
 
-Trong Spring Web Flow, `subflow-state` là ranh giới nối **điều hướng của flow cha** với **quy trình tái sử dụng của flow con**. Muốn ranh giới này hoạt động tin cậy, cần khai báo đúng `subflow`, bảo đảm flow registry tra cứu được ID, truyền input minh bạch và ánh xạ outcome/output khi flow con kết thúc. Khi bổ sung kiểm thử binding, validation, scope, session và các nhánh phục hồi, những hành trình web nhiều bước trở nên dễ bảo trì mà vẫn giữ trách nhiệm điều hướng tập trung trong định nghĩa flow.
+In Spring Web Flow, `subflow-state` is the boundary connecting **parent flow navigation** with **reusable child flow processes**. For this boundary to work reliably, declare `subflow` accurately, ensure the flow registry resolves the ID, pass inputs transparently, and map outcomes/outputs when the child flow ends. When combined with tests for binding, validation, scopes, sessions, and recovery branches, multi-step web journeys remain maintainable while keeping navigation responsibilities centralized in flow definitions.

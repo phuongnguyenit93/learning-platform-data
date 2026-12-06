@@ -1,12 +1,12 @@
-# Chọn thứ tự ổn định khi kết quả có giá trị trùng
+# Choosing a Stable Ordering When Results Have Tied Values
 
-Một truy vấn có `ORDER BY` vẫn có thể chưa xác định đầy đủ thứ tự của các hàng. Nếu nhiều hàng bằng nhau trên tất cả biểu thức sắp xếp, cơ sở dữ liệu không có nghĩa vụ trả chúng theo một thứ tự phụ mà ứng dụng tự suy đoán.
+A query with `ORDER BY` may still leave the order of rows under-specified. When multiple rows are equal across all sort expressions, the database has no obligation to return them in a secondary order inferred by the application.
 
-Trong MyBatis, điều này ảnh hưởng trực tiếp đến phân trang, cursor, xuất dữ liệu và thứ tự các phần tử được ánh xạ vào danh sách. Cách xử lý cơ bản là giữ các tiêu chí nghiệp vụ rồi bổ sung khóa phân xử để mỗi hàng kết quả có vị trí xác định trong một tập dữ liệu cố định.
+In MyBatis, this directly affects pagination, cursors, data exports, and the order of elements mapped into lists. The fundamental remedy is to keep the business criteria first and then append a tie-breaker key so every result row has a deterministic position within a fixed dataset.
 
-## 1. ORDER BY một cột không duy nhất chưa đủ
+## 1. ORDER BY on a single non-unique column is not enough
 
-Giả sử dữ liệu đơn hàng:
+Suppose we have order data:
 
 | id | created_at | total_amount |
 |---:|---|---:|
@@ -15,7 +15,7 @@ Giả sử dữ liệu đơn hàng:
 | 106 | 2026-01-10 09:00:00 | 500 |
 | 107 | 2026-01-10 09:01:00 | 100 |
 
-Truy vấn:
+Query:
 
 ```sql
 SELECT id, created_at, total_amount
@@ -23,20 +23,20 @@ FROM purchase_order
 ORDER BY created_at DESC;
 ```
 
-Đơn 107 đứng trước ba đơn có thời gian 09:00. Nhưng thứ tự giữa 104, 105 và 106 chưa được câu SQL xác định.
+Order 107 precedes the three orders timestamped 09:00. However, the order among 104, 105, and 106 is not specified by the SQL statement.
 
-Cả hai kết quả sau đều phù hợp với điều kiện sắp xếp:
+Both of the following results satisfy the sort clause:
 
 ```text
 107, 106, 105, 104
 107, 104, 106, 105
 ```
 
-Không nên dựa vào việc trong vài lần chạy, cơ sở dữ liệu tình cờ trả chúng theo `id`. Kế hoạch thực thi, cách dùng index hoặc quá trình xử lý có thể thay đổi mà không vi phạm hợp đồng SQL.
+Do not rely on the database happening to return them by `id` across a few runs. Execution plans, index usage, or internal processing can change without violating the SQL contract.
 
-## 2. Bổ sung khóa phân xử duy nhất
+## 2. Add a unique tie-breaker key
 
-Nếu `id` là khóa duy nhất của các hàng kết quả, có thể viết:
+If `id` is a unique key of the result rows, you can write:
 
 ```sql
 SELECT id, created_at, total_amount
@@ -44,42 +44,42 @@ FROM purchase_order
 ORDER BY created_at DESC, id DESC;
 ```
 
-Thứ tự lúc này là:
+The order is now:
 
 ```text
 107, 106, 105, 104
 ```
 
-Quy tắc được đọc từ trái sang phải:
+The rule is evaluated from left to right:
 
-1. So sánh `created_at`, thời gian lớn hơn đứng trước.
-2. Nếu `created_at` bằng nhau, so sánh `id`, ID lớn hơn đứng trước.
+1. Compare `created_at`; later timestamps come first.
+2. If `created_at` values are equal, compare `id`; larger IDs come first.
 
-Không bắt buộc tiêu chí phụ phải cùng chiều với tiêu chí chính. `created_at DESC, id ASC` cũng có thể xác định thứ tự nếu đó là quy tắc mong muốn. Điều quan trọng là ứng dụng chọn và áp dụng một quy tắc nhất quán.
+The secondary criterion does not have to share the same direction as the primary one. `created_at DESC, id ASC` can also define a deterministic order if that is the desired rule. What matters is that the application picks and applies a consistent rule.
 
-### 2.1. Giữ ý nghĩa nghiệp vụ trước, phân xử sau
+### 2.1. Keep business meaning first, tie-breaker second
 
-Nếu yêu cầu là “ưu tiên tổng tiền cao nhất”, thêm `id` không có nghĩa đổi thành sắp xếp chủ yếu theo ID:
+If the requirement is "highest total amount first", adding `id` does not mean switching to sorting primarily by ID:
 
 ```sql
 ORDER BY total_amount DESC, id ASC
 ```
 
-`total_amount` vẫn quyết định trước; `id` chỉ phân xử các đơn có cùng tổng tiền. Viết ngược thành `ORDER BY id ASC, total_amount DESC` sẽ tạo một ý nghĩa khác.
+`total_amount` still decides first; `id` only breaks ties among orders with the same total amount. Writing the reverse `ORDER BY id ASC, total_amount DESC` produces a different meaning.
 
-## 3. Khóa duy nhất phải xét trên tập kết quả
+## 3. Uniqueness must be evaluated on the result set
 
-Một cột là khóa chính của bảng chưa chắc duy nhất trong kết quả truy vấn sau JOIN hoặc biến đổi.
+A column that is a table's primary key is not guaranteed to be unique in query results after JOINs or transformations.
 
-| Dạng kết quả | Ví dụ khóa phân xử phù hợp cần xem xét |
+| Result shape | Example suitable tie-breaker keys to consider |
 |---|---|
-| Một hàng cho mỗi đơn hàng | `order.id` |
-| Khóa chính gồm nhiều cột | Toàn bộ tổ hợp khóa cần thiết |
-| Một hàng cho mỗi dòng hàng sau JOIN | `order.id` cùng `item.id` nếu tổ hợp đó xác định hàng |
-| Kết quả tổng hợp | Các khóa nhóm phân biệt từng hàng tổng hợp |
-| Hợp nhất nhiều nguồn có ID trùng | Thêm định danh nguồn cùng khóa trong nguồn |
+| One row per order | `order.id` |
+| Composite primary key | All required key components |
+| One row per line item after JOIN | `order.id` together with `item.id` if that combination identifies a row |
+| Aggregated results | The grouping keys distinguishing each aggregated row |
+| Union of multiple sources with overlapping IDs | Source identifier plus per-source key |
 
-Ví dụ JOIN một-nhiều:
+One-to-many JOIN example:
 
 ```sql
 SELECT o.id AS order_id, i.id AS item_id, o.created_at
@@ -88,9 +88,9 @@ JOIN order_item i ON i.order_id = o.id
 ORDER BY o.created_at DESC, o.id DESC, i.id ASC;
 ```
 
-`o.id` có thể lặp lại vì một đơn có nhiều item. Thêm `i.id` xác định thứ tự trong nhóm item theo giả định khóa của dữ liệu này.
+`o.id` can repeat because one order has multiple items. Adding `i.id` determines the order within the item group under the key assumptions of this dataset.
 
-Với kết quả tổng hợp:
+For aggregated results:
 
 ```sql
 SELECT category_id, status, COUNT(*) AS order_count
@@ -99,13 +99,13 @@ GROUP BY category_id, status
 ORDER BY order_count DESC, category_id ASC, status ASC;
 ```
 
-Tiêu chí phụ dựa trên khóa nhóm. Không tùy tiện thêm một `id` của hàng gốc vốn không phải dữ liệu hợp lệ của kết quả tổng hợp.
+The secondary criteria are based on the grouping keys. Do not arbitrarily add an underlying row `id` that is not a valid field of the aggregated result.
 
-Tương tự, thêm ID vào một truy vấn `DISTINCT` có thể làm thay đổi ý nghĩa loại trùng. Cần xác định đơn vị kết quả trước rồi mới chọn khóa phân xử.
+Similarly, adding an ID to a `DISTINCT` query can alter deduplication semantics. Determine the result unit first before selecting the tie-breaker key.
 
-## 4. Vì sao phân trang dễ lộ lỗi hơn?
+## 4. Why does pagination expose bugs faster?
 
-Giả sử kích thước trang là 2 và nhiều hàng có cùng `created_at`. Hai truy vấn độc lập:
+Suppose page size is 2 and several rows share the same `created_at`. Two independent queries:
 
 ```sql
 ORDER BY created_at DESC
@@ -117,20 +117,20 @@ ORDER BY created_at DESC
 LIMIT 2 OFFSET 2;
 ```
 
-Nếu thứ tự bên trong nhóm bằng nhau không được xác định, một hàng có thể xuất hiện ở cả hai trang hoặc một hàng không xuất hiện trong hai trang mà người gọi vừa đọc. Không cần có thêm dữ liệu mới thì điều này mới có thể xảy ra; bản thân hợp đồng thứ tự đã chưa đầy đủ.
+If the order within tied groups is undefined, a row can appear on both pages or be missing from both pages the caller just read. No new rows need to be inserted for this to happen; the ordering contract itself is incomplete.
 
-Thêm cùng khóa phân xử ở mọi trang:
+Add the same tie-breaker key on every page:
 
 ```sql
 ORDER BY created_at DESC, id DESC
 LIMIT :limit OFFSET :offset;
 ```
 
-Các ký hiệu `:limit` và `:offset` ở đây chỉ minh họa tham số. Trong XML MyBatis, dùng `#{limit}` và `#{offset}`.
+The `:limit` and `:offset` symbols here merely illustrate parameters. In MyBatis XML, use `#{limit}` and `#{offset}`.
 
-Thứ tự của trang đầu và các trang sau phải là cùng một quy tắc. Không để một nhánh SQL động vô tình bỏ `id` hoặc đổi chiều chỉ ở một nhóm request.
+The ordering for the first page and subsequent pages must follow the exact same rule. Do not let a dynamic SQL branch accidentally omit `id` or flip direction for only a subset of requests.
 
-## 5. Viết Mapper với hợp đồng thứ tự rõ ràng
+## 5. Writing a Mapper with an explicit ordering contract
 
 ```java
 public interface OrderMapper {
@@ -151,17 +151,17 @@ public interface OrderMapper {
 </select>
 ```
 
-Ví dụ giả định dialect hỗ trợ `LIMIT/OFFSET`, model có các thuộc tính phù hợp và statement nằm trong namespace đúng của interface. Các alias cột giúp thể hiện rõ thuộc tính kết quả trong ví dụ.
+The example assumes a dialect supporting `LIMIT/OFFSET`, a model with matching properties, and the statement residing in the interface's matching namespace. Column aliases help clarify result properties in the example.
 
-Danh sách MyBatis nhận được phản ánh thứ tự hàng của truy vấn theo cách ánh xạ được sử dụng. MyBatis không tự thêm `ORDER BY id` cho statement và không tự biết quy tắc phân xử của nghiệp vụ.
+The list MyBatis receives reflects the query's row order according to the mapping used. MyBatis does not automatically append `ORDER BY id` to a statement and has no built-in knowledge of business tie-breaking rules.
 
-Nếu hợp đồng service cam kết thứ tự, nên coi câu `ORDER BY` là một phần của API dữ liệu cần được bảo vệ khi sửa SQL.
+If the service contract commits to an ordering, treat the `ORDER BY` clause as part of the data API that must be protected when modifying SQL.
 
-## 6. Khi cho phép người dùng chọn kiểu sắp xếp
+## 6. When allowing users to choose sort options
 
-Không ghép trực tiếp một chuỗi do người gọi cung cấp vào `ORDER BY` bằng `${sort}`. Tên cột và hướng sắp xếp cần được ánh xạ qua danh sách lựa chọn được kiểm soát.
+Do not interpolate a caller-supplied string directly into `ORDER BY` using `${sort}`. Column names and sort directions must be mapped through a controlled list of options.
 
-Ví dụ SQL động với các nhánh cố định:
+Dynamic SQL example with fixed branches:
 
 ```xml
 <select id="findPage" resultType="example.order.OrderRow">
@@ -186,17 +186,17 @@ Ví dụ SQL động với các nhánh cố định:
 </select>
 ```
 
-Mapper tương ứng cần có tham số `@Param("sort") String sort` cùng limit và offset. Ứng dụng cũng nên kiểm tra lựa chọn hợp lệ ở đầu vào.
+The corresponding mapper needs the `@Param("sort") String sort` parameter alongside limit and offset. The application should also validate valid choices on input.
 
-Mọi nhánh đều có khóa phân xử. Việc chỉ thêm `id` vào nhánh mặc định nhưng quên ở nhánh “tổng tiền cao nhất” vẫn để lại hành vi phân trang chưa xác định trong nhánh đó.
+Every branch includes a tie-breaker key. Adding `id` only to the default branch while forgetting it in the "highest amount" branch still leaves non-deterministic pagination in that branch.
 
-Không dùng `ORDER BY #{columnName}` để kỳ vọng bind một tên cột động. Placeholder giá trị không có cùng vai trò với cú pháp định danh SQL; dùng các nhánh hoặc ánh xạ được kiểm soát.
+Do not write `ORDER BY #{columnName}` expecting to bind a dynamic column name. Value placeholders do not serve the same role as SQL identifier syntax; use controlled branches or mappings.
 
-## 7. Null là một phần của quy tắc thứ tự
+## 7. Nulls are part of the ordering rule
 
-Các cơ sở dữ liệu có thể xử lý vị trí null khác nhau trong thứ tự tăng hoặc giảm. Nếu nghiệp vụ yêu cầu “ngày chưa xác định luôn nằm cuối”, nên thể hiện rõ.
+Databases can handle null placement differently in ascending or descending order. If the business requires "undetermined dates always come last", state it explicitly.
 
-Một cách viết dùng `CASE`:
+One way using `CASE`:
 
 ```sql
 ORDER BY CASE WHEN published_at IS NULL THEN 1 ELSE 0 END ASC,
@@ -204,39 +204,39 @@ ORDER BY CASE WHEN published_at IS NULL THEN 1 ELSE 0 END ASC,
          id DESC
 ```
 
-Quy tắc gồm ba tầng:
+The rule consists of three tiers:
 
-1. Các hàng có `published_at` khác null đứng trước.
-2. Trong nhóm có thời gian, thời gian mới hơn đứng trước.
-3. Nếu vẫn bằng nhau, dùng ID để phân xử; nhóm null cũng được phân xử bằng ID.
+1. Rows with non-null `published_at` come first.
+2. Within the dated group, newer dates come first.
+3. Ties are broken by ID; the null group is also tie-broken by ID.
 
-Một số dialect hỗ trợ `NULLS FIRST` hoặc `NULLS LAST`, nhưng không nên giả định cú pháp đó có trên mọi hệ quản trị. Chọn cú pháp tương ứng và kiểm tra execution plan nếu biểu thức bổ sung ảnh hưởng cách dùng index.
+Some dialects support `NULLS FIRST` or `NULLS LAST`, though you should not assume that syntax exists on every database system. Choose syntax matching the target DBMS and check the execution plan if the extra expression affects index usage.
 
-Khi xây cursor, cũng cần mang theo ý nghĩa null của khóa sắp xếp. So sánh thông thường với null không tự tạo ra cùng điều kiện “sau hàng cuối trang” như với giá trị khác null.
+When building a cursor, carry the null semantics of the sort key as well. Standard comparisons against null do not automatically produce the same "after the last row of the page" condition as non-null values.
 
-## 8. Chuỗi ký tự và collation cũng có thể tạo nhóm bằng nhau
+## 8. Character strings and collations can also create ties
 
-Sắp xếp theo tên thường chịu quy tắc collation của cơ sở dữ liệu. Hai chuỗi khác nhau trong Java có thể được xem là bằng nhau ở mức so sánh dùng trong SQL, chẳng hạn khi collation không phân biệt hoa/thường hoặc một số dấu.
+Sorting by name normally follows database collation rules. Two distinct strings in Java can compare equal under the SQL comparison rules, such as when a collation is case-insensitive or ignores certain accents.
 
 ```sql
 ORDER BY customer_name ASC, id ASC
 ```
 
-ID vẫn giúp phân xử các hàng mà tên được so sánh bằng nhau. Nếu nghiệp vụ yêu cầu một quy tắc ngôn ngữ hoặc phân biệt ký tự cụ thể, cần chọn collation phù hợp, không chỉ thêm ID rồi coi yêu cầu ngôn ngữ đã được giải quyết.
+The ID still breaks ties among rows whose names compare equal. If the business requires a specific linguistic rule or character sensitivity, choose an appropriate collation rather than just adding an ID and assuming the linguistic requirement is solved.
 
-Đừng sắp xếp lại dữ liệu bằng một comparator Java khác quy tắc SQL sau khi đã phân trang. Comparator có thể nhìn thấy một thứ tự khác trong phạm vi trang, nhưng không có những hàng ở ngoài trang để dựng lại đúng toàn bộ thứ tự mong muốn.
+Do not re-sort data with a Java comparator using different rules from SQL after pagination. A comparator might impose a different order within the page, yet lacks the rows outside the page to reconstruct the full desired global order.
 
-Tương tự, nếu sắp theo một biểu thức như `LOWER(name)` hoặc một giá trị tính toán, khóa cursor và các giả định hiệu năng phải dựa trên biểu thức thực sự được dùng, không chỉ dựa trên cột gốc.
+Similarly, if sorting by an expression like `LOWER(name)` or a computed value, cursor keys and performance assumptions must be based on the expression actually used, not solely the raw column.
 
-## 9. Cursor phải dùng đủ các thành phần của thứ tự
+## 9. Cursors must carry all components of the order
 
-Với thứ tự:
+With the order:
 
 ```sql
 ORDER BY created_at DESC, id DESC
 ```
 
-chỉ giữ `lastCreatedAt` là chưa đủ khi nhiều hàng có cùng thời gian. Điều kiện trang tiếp theo có thể là:
+keeping only `lastCreatedAt` is insufficient when multiple rows share the same timestamp. The next-page predicate can be:
 
 ```sql
 WHERE created_at < :lastCreatedAt
@@ -245,81 +245,81 @@ ORDER BY created_at DESC, id DESC
 LIMIT :pageSize;
 ```
 
-Ví dụ giả định thời gian không null và khóa duy nhất theo ID. Trang tiếp theo gồm những hàng có thời gian nhỏ hơn, hoặc cùng thời gian nhưng ID nhỏ hơn hàng cuối đã đọc.
+The example assumes non-null timestamps and uniqueness by ID. The next page includes rows with earlier timestamps, or the same timestamp with an ID smaller than the last row read.
 
-Nếu dùng `<=` cho nhánh ID cuối, hàng cuối trang trước có thể bị đọc lại. Nếu bỏ nhánh bằng thời gian và chỉ dùng `created_at < ...`, những hàng còn lại cùng thời gian có thể bị bỏ qua.
+Using `<=` for the trailing ID branch can re-read the previous page's last row. Dropping the timestamp equality branch and using only `created_at < ...` can skip remaining rows with the same timestamp.
 
-Trong XML MyBatis, bind các giá trị bằng `#{...}` và escape toán tử `<` phù hợp, chẳng hạn `&lt;`. Khi có điều kiện lọc khác, đặt nhóm OR trong dấu ngoặc để không làm thay đổi logic lọc.
+In MyBatis XML, bind values with `#{...}` and escape `<` operators appropriately, such as `&lt;`. When combining with other filter conditions, wrap the OR group in parentheses so filtering logic is not altered.
 
-Với thứ tự trộn nhiều chiều tăng/giảm, điều kiện “đứng sau” phải tuân theo từng chiều. Không sao chép nguyên công thức của một thứ tự toàn giảm sang một thứ tự khác.
+For mixed ascending/descending orders, the "comes after" predicate must follow each column's direction. Do not copy the formula of an all-descending order verbatim to a different ordering.
 
-## 10. JOIN, resultMap và resultOrdered
+## 10. JOIN, resultMap, and resultOrdered
 
-Khi MyBatis ánh xạ nhiều hàng JOIN thành một đối tượng có collection, cần phân biệt:
+When MyBatis maps multiple JOIN rows into an object with a collection, distinguish between:
 
-- Thứ tự hàng SQL.
-- Khóa nhận diện đối tượng trong `resultMap`.
-- Thứ tự đối tượng gốc và các phần tử collection được dựng ra.
+- SQL row order.
+- Object identity keys in `resultMap`.
+- Order of root objects and assembled collection elements.
 
-Khai báo `<id>` trong `resultMap` giúp MyBatis nhận diện đối tượng để hợp nhất các hàng phù hợp. Nó không tự thêm một quy tắc sắp xếp vào SQL.
+Declaring `<id>` in `resultMap` helps MyBatis identify objects to merge matching rows. It does not automatically inject a sorting rule into SQL.
 
-Thuộc tính `resultOrdered="true"` cũng không yêu cầu cơ sở dữ liệu tự sắp xếp. Nó là thông tin cho MyBatis rằng dữ liệu đã được tổ chức theo cách phù hợp để xử lý các nhóm kết quả lồng nhau.
+The attribute `resultOrdered="true"` likewise does not ask the database to sort. It informs MyBatis that the data is already organized appropriately for processing nested result groups.
 
-Ví dụ truy vấn cần giữ các hàng của cùng một đơn liền nhau và item theo ID:
+Example query needing rows of the same order grouped contiguously and items ordered by ID:
 
 ```sql
 ORDER BY o.created_at DESC, o.id DESC, i.id ASC
 ```
 
-Nếu bật `resultOrdered` mà dữ liệu không có tính liên tục theo đối tượng gốc như đã cam kết, việc xử lý kết quả có thể không đúng mong muốn. Cần thiết kế SQL và `resultMap` cùng nhau.
+If `resultOrdered` is enabled while the data is not contiguous by root object as promised, result processing can behave incorrectly. Design SQL and `resultMap` together.
 
-Ngoài ra, phân trang trực tiếp hàng JOIN vẫn là phân trang hàng SQL, không tự thành phân trang số lượng đối tượng gốc. Thứ tự ổn định và đơn vị phân trang là hai yêu cầu khác nhau cần kiểm tra.
+Furthermore, paginating JOIN rows directly still paginates SQL rows, not root object counts. Stable ordering and pagination unit are two separate requirements to verify.
 
-## 11. Thứ tự ổn định không đóng băng dữ liệu
+## 11. Stable ordering does not freeze data
 
-Thêm khóa phân xử giúp xác định thứ tự trong một tập dữ liệu cố định. Nó không ngăn dữ liệu đổi giữa hai request.
+Adding a tie-breaker key makes ordering deterministic within a fixed dataset. It does not prevent data from changing between two requests.
 
-| Vấn đề | Khóa phân xử duy nhất có giải quyết không? |
+| Issue | Does a unique tie-breaker key solve it? |
 |---|---|
-| Nhiều hàng có cùng timestamp và chưa xác định vị trí tương đối | Có, khi khóa bổ sung đủ phân biệt hàng |
-| Một hàng mới được chèn trước ranh giới OFFSET | Không tự giải quyết |
-| Một hàng đổi giá trị sắp xếp giữa hai lần đọc | Không tự giải quyết |
-| Hai truy vấn đọc hai snapshot khác nhau | Không tự giải quyết |
-| SQL trả nhiều hàng cho một đối tượng sau JOIN | Cần xác định lại khóa và đơn vị kết quả |
+| Multiple rows with identical timestamps and undefined relative positions | Yes, when the extra key uniquely distinguishes rows |
+| A new row inserted before the OFFSET boundary | Does not solve on its own |
+| A row's sort value changing between two reads | Does not solve on its own |
+| Two queries reading two different snapshots | Does not solve on its own |
+| SQL returning multiple rows per object after JOIN | Requires redefining keys and result unit |
 
-Với giao diện danh sách cập nhật liên tục, một mức thay đổi giữa các lần chuyển trang có thể được chấp nhận. Với xuất dữ liệu cần một phạm vi ổn định, cần chiến lược snapshot, giới hạn phạm vi hoặc điều kiện lựa chọn phù hợp.
+For a continuously updated list UI, some drift across page transitions may be acceptable. For data exports needing a fixed scope, an appropriate snapshot strategy, range limit, or selection condition is required.
 
-Không xem việc thêm `id` vào `ORDER BY` như một thay thế cho thiết kế đồng thời và mức cô lập giao dịch.
+Do not treat adding `id` to `ORDER BY` as a substitute for concurrency design and transaction isolation levels.
 
-## 12. Index và hiệu năng của tiêu chí phụ
+## 12. Indexes and performance of secondary criteria
 
-Một thứ tự đầy đủ có thể cần index phù hợp với điều kiện lọc và các cột sắp xếp. Ví dụ truy vấn lọc một trạng thái rồi sắp theo `created_at DESC, id DESC` cần được đánh giá cùng những index hỗ trợ workload đó.
+A complete ordering may require an index aligned with filter predicates and sort columns. For example, a query filtering by a status and sorting by `created_at DESC, id DESC` should be evaluated alongside indexes supporting that workload.
 
-Không nên bỏ khóa phân xử chỉ vì kế hoạch hiện tại có thêm bước sort. Nếu hợp đồng cần thứ tự xác định, hãy tìm cách hỗ trợ nó bằng index, cấu trúc truy vấn hoặc chiến lược phân trang phù hợp.
+Do not drop the tie-breaker key merely because the current plan adds a sort step. If the contract requires deterministic ordering, support it with indexes, query structure, or a suitable pagination strategy.
 
-Cũng không giả định mọi index bắt đầu bằng các cột `ORDER BY` đều tối ưu. Các điều kiện lọc, chiều sắp xếp, biểu thức, kích thước trang và thống kê dữ liệu đều có thể ảnh hưởng kế hoạch.
+Also do not assume every index starting with the `ORDER BY` columns is optimal. Filter predicates, sort directions, expressions, page sizes, and data statistics can all influence the plan.
 
-Đo trên cả dữ liệu có nhiều giá trị trùng và những trang ở vị trí khác nhau. Một tập dữ liệu mà mọi timestamp đều khác nhau có thể che mất yêu cầu thực tế về tie-breaker.
+Measure on both data with many duplicate values and pages at various positions. A dataset where every timestamp is distinct can mask the real need for a tie-breaker.
 
-## 13. Thiết kế dữ liệu kiểm thử có chủ đích
+## 13. Designing intentional test data
 
-Tạo dữ liệu mà nhóm bằng nhau vượt qua ranh giới trang. Ví dụ có 7 hàng cùng `created_at` nhưng kích thước trang chỉ là 3.
+Create data where tied groups cross page boundaries. For example, 7 rows sharing the same `created_at` while the page size is 3.
 
-Kiểm tra những điều sau:
+Verify the following:
 
-1. Toàn bộ kết quả có đúng thứ tự chính và phụ đã cam kết.
-2. Ghép các trang trên dữ liệu cố định không thiếu hoặc lặp khóa kết quả.
-3. Mỗi lựa chọn sắp xếp của SQL động đều có khóa phân xử đủ dùng.
-4. Trường hợp null và chuỗi theo collation có hành vi đúng với yêu cầu.
-5. Cursor đi qua hết một nhóm cùng thời gian mà không bỏ các hàng còn lại.
-6. JOIN và `resultMap` giữ đúng nhóm đối tượng cùng thứ tự collection cần thiết.
+1. All results adhere to the committed primary and secondary order.
+2. Combining pages over static data neither misses nor duplicates result keys.
+3. Every sort option in dynamic SQL has an adequate tie-breaker key.
+4. Nulls and collation-dependent strings behave per requirements.
+5. Cursors traverse an entire same-timestamp group without skipping remaining rows.
+6. JOINs and `resultMap` preserve object groups and the required collection order.
 
-Việc chạy cùng câu SQL nhiều lần rồi thấy cùng thứ tự chưa đủ chứng minh nó có hợp đồng xác định. Cần đọc chính các biểu thức `ORDER BY` và xác nhận chúng đủ phân biệt các hàng kết quả.
+Running the same SQL multiple times and seeing the same order does not prove a deterministic contract. Inspect the `ORDER BY` expressions themselves and confirm they sufficiently distinguish result rows.
 
-Trong kiểm thử MyBatis, cache có thể trả lại danh sách đã đọc và làm các lần gọi trông ổn định hơn thực tế. Muốn kiểm chứng đường thực thi SQL, dùng các phiên/ràng buộc cache phù hợp và quan sát truy vấn thật.
+In MyBatis tests, caches can return previously read lists and make calls appear more stable than in reality. To verify the SQL execution path, use appropriate sessions/cache controls and inspect actual queries.
 
-## 14. Quy tắc áp dụng
+## 14. Application rule
 
-Xác định đơn vị kết quả, giữ tiêu chí sắp xếp nghiệp vụ ở phía trước rồi bổ sung khóa phân xử đủ duy nhất ở phía sau. Áp dụng cùng quy tắc trong mọi trang, mọi nhánh SQL động và mọi điều kiện cursor liên quan.
+Identify the result unit, place business sort criteria first, and append a uniquely distinguishing tie-breaker key afterward. Apply the same rule across all pages, dynamic SQL branches, and related cursor predicates.
 
-Sau đó kiểm tra null, collation, JOIN và thay đổi dữ liệu giữa các lần đọc theo yêu cầu cụ thể. MyBatis ánh xạ kết quả của SQL; thứ tự ổn định cần được thiết kế trong chính hợp đồng truy vấn.
+Then verify nulls, collations, JOINs, and inter-read data mutations according to specific requirements. MyBatis maps SQL results; stable ordering must be designed directly into the query contract.

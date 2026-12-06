@@ -1,21 +1,21 @@
-# Metadata định tuyến (routing metadata) và tên tuyến xử lý
+# Routing Metadata and Route Names
 
-Trong một ứng dụng RSocket, một connection có thể mang nhiều tương tác độc lập. Server cần biết mỗi request phải được chuyển tới handler nào, trong khi payload vẫn chứa dữ liệu nghiệp vụ cần xử lý. RSocket giải quyết việc định tuyến ở cấp message bằng routing metadata: client gửi một tên tuyến xử lý (route name) trong metadata, server dùng tên đó để tìm handler tương ứng.
+In an RSocket application, a single connection can carry many independent interactions. The server needs to know which handler each request should be routed to, while the payload still contains the business data to process. RSocket solves message-level routing using routing metadata: the client sends a route name in metadata, and the server uses that name to locate the matching handler.
 
-Routing metadata giúp tách thông tin điều khiển khỏi dữ liệu nghiệp vụ. Ví dụ, khi client gọi tuyến <code>orders.find</code>, route cho biết yêu cầu cần đi tới chức năng tìm đơn hàng; payload mang mã đơn hàng cần tìm. Hai phần có vai trò khác nhau và được giải mã theo cách khác nhau.
+Routing metadata separates control information from business data. For example, when a client invokes route <code>orders.find</code>, the route indicates that the request should go to the order-lookup feature; the payload carries the order ID to look up. The two parts serve different purposes and are decoded differently.
 
-## 1. Phân biệt data, metadata và route
+## 1. Distinguishing Data, Metadata, and Route
 
-Một RSocket Payload có thể chứa hai phần độc lập:
+An RSocket Payload can contain two independent parts:
 
-| Thành phần | Mục đích | Ví dụ |
+| Component | Purpose | Examples |
 | --- | --- | --- |
-| Data | Nội dung nghiệp vụ của message. | Mã đơn hàng, thông tin người dùng, dữ liệu cảm biến. |
-| Metadata | Thông tin mô tả hoặc điều khiển message. | Route, tenant, thông tin xác thực, correlation ID, tracing context. |
+| Data | Business content of the message. | Order ID, user details, sensor readings. |
+| Metadata | Information describing or controlling the message. | Route, tenant, authentication info, correlation ID, tracing context. |
 
-Data thường được serialize thành JSON, CBOR, Protobuf hoặc định dạng mà hai phía đã thống nhất. Metadata có MIME type riêng để receiver biết cách giải mã. Một message có thể không có data, không có metadata hoặc có cả hai, tùy interaction và hợp đồng ứng dụng.
+Data is typically serialized into JSON, CBOR, Protobuf, or a format agreed upon by both sides. Metadata has its own MIME type so the receiver knows how to decode it. A message can have no data, no metadata, or both, depending on the interaction and application contract.
 
-Route là một giá trị trong routing metadata. Nó trả lời câu hỏi “message này gọi chức năng nào?”. Data trả lời câu hỏi “chức năng đó cần xử lý dữ liệu gì?”. Ví dụ:
+A route is a value inside routing metadata. It answers the question "which feature does this message invoke?" Data answers the question "what data does that feature need to process?" For example:
 
 ~~~text
 RSocket request
@@ -31,15 +31,15 @@ RSocket request
         +-- { "orderId": "ORD-2026-018" }
 ~~~
 
-Tên route không phải địa chỉ IP, cổng TCP hay URL HTTP. Nó là định danh ở tầng ứng dụng được gửi trong metadata của một tương tác RSocket. Nhiều route khác nhau có thể được xử lý trên cùng một transport connection.
+A route name is not an IP address, TCP port, or HTTP URL. It is an application-layer identifier sent in the metadata of an RSocket interaction. Many different routes can be handled over the same transport connection.
 
-## 2. Routing metadata hoạt động như thế nào?
+## 2. How Routing Metadata Works
 
-RSocket định nghĩa MIME type dành cho routing metadata là <code>message/x.rsocket.routing.v0</code>. Nội dung routing metadata là một chuỗi tag. Mỗi tag được mã hóa bằng UTF-8 và có byte độ dài đứng trước; vì trường độ dài chiếm một byte, một tag riêng lẻ bị giới hạn tối đa 255 byte sau khi mã hóa.
+RSocket defines the MIME type for routing metadata as <code>message/x.rsocket.routing.v0</code>. The content of routing metadata is a sequence of tags. Each tag is UTF-8 encoded and prefixed with a length byte; because the length field occupies one byte, an individual tag is limited to at most 255 bytes after encoding.
 
-Ở mức ứng dụng, tag thường là tên tuyến như <code>orders.find</code> hoặc <code>inventory.stock.watch</code>. Framework phía server đọc routing metadata, lấy route name và so khớp với các handler đã đăng ký.
+At the application level, the tag is typically a route name such as <code>orders.find</code> or <code>inventory.stock.watch</code>. The server-side framework reads the routing metadata, extracts the route name, and matches it against registered handlers.
 
-Quá trình xử lý có thể hình dung như sau:
+The processing flow can be visualized as follows:
 
 ~~~text
 Client
@@ -58,8 +58,8 @@ RSocket Payload
   v
 RSocket Server
   |
-  |  đọc routing metadata
-  |  tìm handler khớp route
+  |  read routing metadata
+  |  find handler matching route
   v
 @MessageMapping("orders.find")
   |
@@ -67,40 +67,40 @@ RSocket Server
 OrderService.find(...)
 ~~~
 
-Khi metadata chỉ chứa một loại metadata, hai bên có thể dùng MIME type metadata đã thỏa thuận cho phiên. Trong ứng dụng cần mang nhiều loại metadata cùng lúc, RSocket thường dùng Composite Metadata với MIME type <code>message/x.rsocket.composite-metadata.v0</code>. Composite Metadata đóng gói nhiều entry, mỗi entry có MIME type và nội dung riêng. Nhờ vậy, routing metadata có thể cùng tồn tại với metadata xác thực, tracing hoặc metadata nghiệp vụ khác.
+When metadata contains only a single metadata type, both sides can use the metadata MIME type agreed upon for the session. In applications that need to carry multiple metadata types at once, RSocket commonly uses Composite Metadata with MIME type <code>message/x.rsocket.composite-metadata.v0</code>. Composite Metadata wraps multiple entries, each with its own MIME type and content. This allows routing metadata to coexist with authentication, tracing, or other business metadata.
 
-Routing metadata và Composite Metadata là hai khái niệm khác nhau: routing metadata là nội dung định tuyến; Composite Metadata là định dạng bao ngoài để mang nhiều entry metadata. Không nên nhầm MIME type của Composite Metadata với MIME type của route entry bên trong.
+Routing metadata and Composite Metadata are two distinct concepts: routing metadata is the routing content; Composite Metadata is the outer wrapper format used to carry multiple metadata entries. Do not confuse the MIME type of Composite Metadata with the MIME type of the route entry inside it.
 
-## 3. Đặt tên route rõ ràng và ổn định
+## 3. Naming Routes Clearly and Stably
 
-Route name là một phần của hợp đồng giao tiếp giữa client và server. Khi client và server được triển khai hoặc phát hành độc lập, việc đổi route có thể làm các client cũ không còn tìm được handler. Vì vậy, tên route cần có quy ước nhất quán và được quản lý như API.
+A route name is part of the communication contract between client and server. When client and server are deployed or released independently, changing a route can prevent older clients from finding the handler. Therefore, route names need consistent conventions and should be managed like APIs.
 
-Một quy ước dễ đọc là dùng các phần theo miền nghiệp vụ, tài nguyên và hành động:
+A readable convention is to use segments by business domain, resource, and action:
 
-| Route | Ý nghĩa |
+| Route | Meaning |
 | --- | --- |
-| <code>orders.find</code> | Tìm một đơn hàng. |
-| <code>orders.create</code> | Tạo đơn hàng. |
-| <code>orders.events.watch</code> | Theo dõi sự kiện của đơn hàng. |
-| <code>inventory.stock.get</code> | Đọc số lượng tồn kho. |
-| <code>inventory.stock.watch</code> | Theo dõi thay đổi tồn kho. |
-| <code>users.profile.update</code> | Cập nhật hồ sơ người dùng. |
+| <code>orders.find</code> | Find an order. |
+| <code>orders.create</code> | Create an order. |
+| <code>orders.events.watch</code> | Watch order events. |
+| <code>inventory.stock.get</code> | Read stock quantity. |
+| <code>inventory.stock.watch</code> | Watch stock changes. |
+| <code>users.profile.update</code> | Update user profile. |
 
-Một route tốt nên:
+A good route should:
 
-- Thể hiện chức năng hoặc tài nguyên nghiệp vụ, không phụ thuộc tên class Java hay tên method nội bộ.
-- Có quy tắc viết nhất quán, chẳng hạn chữ thường và dấu chấm phân cấp.
-- Đủ cụ thể để tránh hai handler cùng nhận một route ngoài ý muốn.
-- Ổn định qua các lần refactor nội bộ.
-- Có chiến lược tương thích khi cần thay đổi hợp đồng, ví dụ thêm phiên bản route hoặc duy trì route cũ trong giai đoạn chuyển đổi.
+- Express a business capability or resource, without depending on internal Java class names or method names.
+- Follow a consistent naming convention, such as lowercase with dot-separated hierarchy.
+- Be specific enough to prevent two handlers from unintentionally matching the same route.
+- Remain stable across internal refactorings.
+- Have a compatibility strategy when contract changes are needed, such as adding a versioned route or maintaining the old route during a transition period.
 
-Không nên đưa mã người dùng, mã đơn hàng hoặc giá trị thay đổi theo từng request vào route. Những giá trị đó thuộc payload hoặc metadata ngữ cảnh. Ví dụ, dùng <code>orders.find</code> làm route và truyền <code>orderId</code> trong data sẽ dễ kiểm thử, kiểm soát quyền và thống kê hơn route dạng <code>orders.find.ORD-2026-018</code>.
+Do not put user IDs, order IDs, or values that change per request into the route. Those values belong in the payload or contextual metadata. For example, using <code>orders.find</code> as the route and passing <code>orderId</code> in data is easier to test, authorize, and aggregate metrics on than a route like <code>orders.find.ORD-2026-018</code>.
 
-Tên route cũng không nên chứa bí mật, token truy cập hoặc thông tin cá nhân. Route thường xuất hiện trong log, metric và trace; hãy coi nó là định danh API có thể được quan sát bởi hạ tầng vận hành.
+Route names should also never contain secrets, access tokens, or personal data. Routes frequently appear in logs, metrics, and traces; treat them as API identifiers observable by operational infrastructure.
 
-## 4. Khai báo route ở phía server bằng Spring Boot
+## 4. Declaring Routes on the Server with Spring Boot
 
-Trong Spring Boot RSocket, handler có thể được khai báo bằng <code>@MessageMapping</code>. Giá trị annotation là route mà server dùng để ánh xạ request tới method.
+In Spring Boot RSocket, handlers can be declared with <code>@MessageMapping</code>. The annotation value is the route the server uses to map requests to the method.
 
 ~~~java
 @Controller
@@ -129,17 +129,17 @@ public class OrderRSocketController {
 }
 ~~~
 
-Ở đây, route được dùng để chọn method; các tham số method là data được giải mã thành kiểu Java tương ứng. <code>Mono&lt;OrderView&gt;</code> biểu diễn kết quả đơn lẻ hoặc rỗng, còn <code>Flux&lt;OrderEvent&gt;</code> biểu diễn luồng nhiều sự kiện. Kiểu trả về cũng tham gia xác định cách tương tác được xử lý.
+Here, the route is used to select the method; method parameters represent data decoded into the corresponding Java types. <code>Mono&lt;OrderView&gt;</code> represents a single or empty result, while <code>Flux&lt;OrderEvent&gt;</code> represents a stream of multiple events. The return type also participates in determining how the interaction is handled.
 
-Route là một phần của message mapping, không phải tên bean hoặc tên method. Có thể đổi tên method Java mà không phải đổi route nếu hợp đồng bên ngoài vẫn giữ nguyên. Ngược lại, đổi chuỗi trong <code>@MessageMapping</code> là thay đổi hợp đồng mà client cần biết.
+The route is part of the message mapping, not the bean name or method name. You can rename the Java method without changing the route if the external contract remains unchanged. Conversely, changing the string in <code>@MessageMapping</code> is a contract change that clients must know about.
 
-Spring cũng hỗ trợ các mẫu route và biến route theo cơ chế mapping của framework. Khi dùng mẫu động, cần thống nhất quy ước với client và kiểm tra rõ ràng các trường hợp trùng hoặc mơ hồ. Với API công khai hoặc được nhiều nhóm sử dụng, route tĩnh và cụ thể thường dễ quản lý hơn.
+Spring also supports route patterns and route variables via the framework's mapping mechanism. When using dynamic patterns, agree on conventions with clients and explicitly test for overlapping or ambiguous cases. For public APIs or routes shared across teams, static and explicit routes are usually easier to manage.
 
-## 5. Gọi route từ client bằng RSocketRequester
+## 5. Calling Routes from the Client with RSocketRequester
 
-<code>RSocketRequester</code> cung cấp API mức cao để tạo request. Phương thức <code>route(...)</code> chỉ định route name; <code>data(...)</code> gắn payload nghiệp vụ; phương thức <code>retrieve...</code> xác định kiểu phản hồi mong đợi.
+<code>RSocketRequester</code> provides a high-level API for building requests. The <code>route(...)</code> method specifies the route name; <code>data(...)</code> attaches the business payload; the <code>retrieve...</code> method specifies the expected response type.
 
-Ví dụ gọi request-response:
+Example request-response call:
 
 ~~~java
 Mono<OrderView> result = requester
@@ -148,9 +148,9 @@ Mono<OrderView> result = requester
     .retrieveMono(OrderView.class);
 ~~~
 
-Client gửi route <code>orders.find</code> trong routing metadata và gửi <code>OrderQuery</code> trong data. Server tìm method <code>@MessageMapping("orders.find")</code>, giải mã data thành <code>OrderQuery</code> rồi trả về <code>OrderView</code>.
+The client sends route <code>orders.find</code> in routing metadata and sends <code>OrderQuery</code> in data. The server finds the <code>@MessageMapping("orders.find")</code> method, decodes data into <code>OrderQuery</code>, and returns <code>OrderView</code>.
 
-Ví dụ đăng ký request-stream:
+Example request-stream subscription:
 
 ~~~java
 Flux<OrderEvent> events = requester
@@ -160,13 +160,13 @@ Flux<OrderEvent> events = requester
 
 events.subscribe(
     event -> log.info("Order event: {}", event),
-    error -> log.error("Không thể theo dõi đơn hàng", error)
+    error -> log.error("Unable to watch order", error)
 );
 ~~~
 
-Mỗi phần tử server phát ra trở thành một giá trị trong <code>Flux</code>. Client có thể kết hợp luồng này với các toán tử Reactor, áp dụng timeout, xử lý lỗi hoặc hủy subscription khi không còn cần theo dõi.
+Each element emitted by the server becomes a value in the <code>Flux</code>. The client can compose this stream with Reactor operators, apply timeouts, handle errors, or cancel the subscription when monitoring is no longer needed.
 
-Đối với fire-and-forget:
+For fire-and-forget:
 
 ~~~java
 Mono<Void> sent = requester
@@ -175,9 +175,9 @@ Mono<Void> sent = requester
     .send();
 ~~~
 
-<code>send()</code> không cung cấp một response nghiệp vụ từ handler. Việc Publisher hoàn tất cho biết thao tác gửi ở phía client đã hoàn thành theo ngữ nghĩa của API; nó không phải bằng chứng rằng nghiệp vụ phía server đã xử lý và lưu dữ liệu thành công. Nếu cần xác nhận kết quả xử lý, hãy dùng request-response hoặc một cơ chế xác nhận riêng.
+<code>send()</code> does not provide a business response from the handler. The Publisher completing indicates that the client-side send operation has completed per the API semantics; it is not proof that the server-side business logic has processed and persisted the data successfully. If confirmation of processing outcome is required, use request-response or a dedicated acknowledgment mechanism.
 
-Với request-channel, client có thể gửi một luồng data và nhận một luồng phản hồi:
+With request-channel, the client can send a data stream and receive a response stream:
 
 ~~~java
 Flux<StockUpdate> updates = requester
@@ -186,13 +186,13 @@ Flux<StockUpdate> updates = requester
     .retrieveFlux(StockUpdate.class);
 ~~~
 
-Trong trường hợp này, route vẫn xác định handler cho tương tác channel. Publisher truyền vào <code>data(...)</code> là luồng đầu vào của client; <code>retrieveFlux(...)</code> biểu diễn luồng đầu ra mà server trả về. Cả hai chiều có vòng đời và nhu cầu dữ liệu riêng.
+In this case, the route still identifies the handler for the channel interaction. The Publisher passed to <code>data(...)</code> is the client's input stream; <code>retrieveFlux(...)</code> represents the output stream returned by the server. Both directions have their own lifecycle and data demand.
 
-## 6. Kết hợp routing metadata với metadata khác
+## 6. Combining Routing Metadata with Other Metadata
 
-Một request có thể cần thêm tenant ID, thông tin xác thực, correlation ID hoặc tracing context. Những giá trị này không nên nhồi vào route name hay data nghiệp vụ nếu chúng có vai trò là ngữ cảnh của message.
+A request may also need a tenant ID, authentication info, correlation ID, or tracing context. These values should not be stuffed into the route name or business data if their role is message context.
 
-Khi sử dụng Spring RSocket, có thể gắn metadata tùy chỉnh với MIME type đã thống nhất giữa hai phía. Ví dụ sau minh họa ý tưởng truyền tenant metadata:
+When using Spring RSocket, custom metadata can be attached with a MIME type agreed upon by both sides. The following example illustrates passing tenant metadata:
 
 ~~~java
 MimeType tenantMimeType =
@@ -205,9 +205,9 @@ Mono<OrderView> result = requester
     .retrieveMono(OrderView.class);
 ~~~
 
-Để nhiều entry metadata cùng tồn tại, phiên cần sử dụng Composite Metadata làm metadata MIME type và hai phía phải đăng ký hoặc hỗ trợ các MIME type của từng entry. Spring RSocket có thể thực hiện việc mã hóa và giải mã thông qua metadata encoder/decoder được cấu hình trong <code>RSocketStrategies</code>.
+For multiple metadata entries to coexist, the session must use Composite Metadata as its metadata MIME type, and both sides must register or support the MIME types of each entry. Spring RSocket can perform encoding and decoding through metadata encoders/decoders configured in <code>RSocketStrategies</code>.
 
-Ở phía server, có thể trích xuất metadata bằng <code>@Header</code> nếu metadata đã được framework chuyển thành header tương ứng, hoặc dùng cơ chế metadata extraction phù hợp với phiên bản Spring đang dùng. Ví dụ về ý tưởng xử lý:
+On the server side, metadata can be extracted with <code>@Header</code> if the framework has converted it into a corresponding header, or using the metadata extraction mechanism suited to your Spring version. Example handling concept:
 
 ~~~java
 @MessageMapping("orders.find")
@@ -218,76 +218,76 @@ public Mono<OrderView> find(
 }
 ~~~
 
-Tên header cụ thể phụ thuộc vào cách cấu hình <code>MetadataExtractor</code> và metadata key được ánh xạ. Client và server phải thống nhất tên, MIME type, định dạng và quy tắc giải mã; chỉ gửi một object metadata mà không cấu hình decoder tương ứng sẽ không tự động biến nó thành header Java.
+The specific header name depends on how <code>MetadataExtractor</code> is configured and which metadata key is mapped. Client and server must agree on names, MIME types, formats, and decoding rules; simply sending a metadata object without configuring a matching decoder will not automatically turn it into a Java header.
 
-Composite Metadata hữu ích khi nhiều concern độc lập cần chia sẻ cùng một request:
+Composite Metadata is useful when multiple independent concerns share the same request:
 
-| Entry metadata | Vai trò |
+| Metadata Entry | Role |
 | --- | --- |
-| Routing metadata | Chọn handler hoặc route. |
-| Authentication metadata | Mang credential hoặc token theo cơ chế bảo mật đã thống nhất. |
-| Tenant metadata | Xác định tenant để áp dụng ranh giới dữ liệu. |
-| Tracing metadata | Truyền trace/span context qua các dịch vụ. |
-| Custom metadata | Mang ngữ cảnh nghiệp vụ bổ sung khi cần. |
+| Routing metadata | Select handler or route. |
+| Authentication metadata | Carry credentials or token per agreed security mechanism. |
+| Tenant metadata | Identify tenant to enforce data boundaries. |
+| Tracing metadata | Propagate trace/span context across services. |
+| Custom metadata | Carry additional business context when needed. |
 
-Mỗi entry nên có MIME type riêng và hợp đồng rõ ràng. Không nên dùng một entry tùy ý rồi để receiver đoán định dạng bằng cách phân tích chuỗi.
+Each entry should have its own MIME type and explicit contract. Do not use an arbitrary entry and leave the receiver guessing the format via string parsing.
 
-## 7. Route name và interaction model
+## 7. Route Names and Interaction Models
 
-Route chỉ định chức năng được gọi; interaction model xác định cách trao đổi dữ liệu. Cùng một quy ước route có thể được dùng cho các kiểu tương tác khác nhau, nhưng hợp đồng giữa client và server phải thống nhất kiểu phản hồi.
+The route specifies which capability is invoked; the interaction model defines how data is exchanged. The same route naming convention can be used across different interaction models, but the contract between client and server must agree on the response model.
 
-| Interaction model | API client thường dùng | Kiểu handler thường gặp | Ví dụ route |
+| Interaction Model | Typical Client API | Typical Handler Signature | Example Route |
 | --- | --- | --- | --- |
 | Request-response | <code>retrieveMono(T.class)</code> | <code>Mono&lt;T&gt;</code> | <code>orders.find</code> |
-| Fire-and-forget | <code>send()</code> | <code>Mono&lt;Void&gt;</code> hoặc handler không trả response nghiệp vụ | <code>orders.audit.record</code> |
+| Fire-and-forget | <code>send()</code> | <code>Mono&lt;Void&gt;</code> or handler returning no business response | <code>orders.audit.record</code> |
 | Request-stream | <code>retrieveFlux(T.class)</code> | <code>Flux&lt;T&gt;</code> | <code>orders.events.watch</code> |
-| Request-channel | <code>data(Publisher).retrieveFlux(T.class)</code> | Nhận <code>Flux&lt;I&gt;</code> và trả <code>Flux&lt;O&gt;</code> | <code>inventory.stock.sync</code> |
+| Request-channel | <code>data(Publisher).retrieveFlux(T.class)</code> | Accepts <code>Flux&lt;I&gt;</code> and returns <code>Flux&lt;O&gt;</code> | <code>inventory.stock.sync</code> |
 
-Không nên chọn interaction model chỉ dựa trên tên route. Một route tên <code>orders.events.watch</code> gợi ý stream nhưng chính kiểu API client và chữ ký handler mới xác định cách trao đổi. Nếu client gọi <code>retrieveMono</code> trong khi handler trả về một luồng không hoàn tất, request có thể không cho kết quả như mong đợi.
+Do not infer the interaction model solely from the route name. A route named <code>orders.events.watch</code> suggests a stream, but it is the client API call and handler signature that define how the exchange works. If the client calls <code>retrieveMono</code> while the handler returns a non-completing stream, the request may not yield the expected result.
 
-## 8. Xử lý route không hợp lệ và lỗi định tuyến
+## 8. Handling Invalid Routes and Routing Errors
 
-Một request có thể không tìm được handler vì nhiều lý do:
+A request may fail to find a handler for several reasons:
 
-- Client gửi route name sai chính tả hoặc dùng route cũ.
-- Server chưa triển khai handler tương ứng.
-- Route pattern không khớp với giá trị metadata thực tế.
-- Có nhiều mapping xung đột hoặc mơ hồ.
-- Client và server không thống nhất cách phân tách hoặc chuẩn hóa route.
+- The client sends a misspelled route name or uses an obsolete route.
+- The server has not yet implemented the corresponding handler.
+- The route pattern does not match the actual metadata value.
+- Multiple mappings conflict or are ambiguous.
+- Client and server do not agree on how routes are delimited or normalized.
 
-Khi không có handler phù hợp, server có thể kết thúc tương tác bằng lỗi. Client cần xử lý lỗi bất đồng bộ ở <code>Mono</code> hoặc <code>Flux</code>; không nên giả định mọi lỗi đều là lỗi mạng. Hãy phân loại lỗi định tuyến, lỗi xác thực, lỗi nghiệp vụ và lỗi transport để quyết định có nên retry hay không.
+When no matching handler exists, the server can terminate the interaction with an error. The client must handle errors asynchronously on the <code>Mono</code> or <code>Flux</code>; do not assume every error is a network error. Classify routing errors, authentication errors, business errors, and transport errors to decide whether to retry.
 
-Một số thực hành hữu ích:
+Useful practices:
 
-1. Khai báo route trong hằng số hoặc một lớp contract dùng chung khi client và server cùng nằm trong một hệ sinh thái build.
-2. Nếu hai bên phát hành độc lập, công bố danh mục route và phiên bản hợp đồng.
-3. Thêm kiểm thử contract xác nhận route quan trọng có handler và client có thể gọi được.
-4. Ghi log route name khi lỗi, nhưng tránh ghi data nhạy cảm hoặc toàn bộ metadata xác thực.
-5. Khi đổi route, duy trì route cũ trong thời gian chuyển tiếp nếu vẫn còn client phiên bản trước.
+1. Declare routes in constants or a shared contract class when client and server live in the same build ecosystem.
+2. If the two sides release independently, publish a route catalog and contract versions.
+3. Add contract tests verifying that critical routes have handlers and can be invoked by clients.
+4. Log the route name on errors, but avoid logging sensitive data or full authentication metadata.
+5. When changing a route, maintain the old route during a transition period if previous client versions are still active.
 
-## 9. Bảo mật khi dùng routing metadata
+## 9. Security When Using Routing Metadata
 
-Route name là dữ liệu do client gửi. Server không được coi việc client gọi được một route là bằng chứng client có quyền thực hiện nghiệp vụ đó. Việc định tuyến và việc cấp quyền là hai bước riêng biệt.
+A route name is client-supplied data. The server must never treat the fact that a client invoked a route as proof that the client is authorized to perform that operation. Routing and authorization are two separate steps.
 
-Ví dụ, <code>orders.find</code> có thể được gọi bởi nhiều tenant, nhưng server vẫn phải xác minh người dùng được phép xem đơn hàng cụ thể và đơn hàng thuộc tenant phù hợp. Không được chỉ dựa vào tenant ID do client gửi trong metadata để quyết định quyền truy cập; giá trị này phải được ràng buộc với danh tính đã xác thực.
+For example, <code>orders.find</code> may be callable by multiple tenants, yet the server must still verify that the user is allowed to view the specific order and that the order belongs to the appropriate tenant. Never rely solely on a client-sent tenant ID in metadata to decide access rights; that value must be bound to an authenticated principal.
 
-Các nguyên tắc cần tuân thủ:
+Principles to follow:
 
-- Xác thực connection hoặc request theo cơ chế bảo mật của hệ thống.
-- Kiểm tra quyền trên từng route và trên tài nguyên mà payload tham chiếu.
-- Xác minh tenant context với principal đã xác thực.
-- Giới hạn các route được phép gọi từ từng loại client.
-- Không đưa token, mật khẩu hoặc dữ liệu cá nhân vào route name.
-- Không ghi credential hoặc metadata nhạy cảm vào log, trace hay metric.
-- Giới hạn kích thước metadata và data để giảm nguy cơ tiêu thụ tài nguyên bất thường.
+- Authenticate the connection or request according to the system's security mechanism.
+- Check permissions per route and on the resources referenced by the payload.
+- Verify tenant context against the authenticated principal.
+- Restrict which routes each type of client is allowed to invoke.
+- Do not include tokens, passwords, or personal data in route names.
+- Do not log credentials or sensitive metadata in logs, traces, or metrics.
+- Limit metadata and data sizes to reduce the risk of abnormal resource consumption.
 
-Metadata là một phần của giao thức message, không mặc nhiên được mã hóa hoặc bảo vệ chỉ vì nó nằm ngoài data. Nếu cần bảo mật khi truyền qua mạng, hãy cấu hình TLS và cơ chế xác thực phù hợp cho transport/session.
+Metadata is part of the message protocol; it is not inherently encrypted or protected simply because it sits outside data. If network transit protection is required, configure TLS and appropriate authentication mechanisms for the transport/session.
 
-## 10. Kiểm thử routing metadata và route name
+## 10. Testing Routing Metadata and Route Names
 
-Nên kiểm tra cả hai phía của hợp đồng: client phát đúng route và server ánh xạ đúng handler. Với Spring, có thể viết integration test khởi chạy RSocket server trên transport thử nghiệm rồi dùng <code>RSocketRequester</code> gửi request tới route thực tế.
+Verify both sides of the contract: the client emits the right route and the server maps to the right handler. With Spring, you can write integration tests that start an RSocket server over a test transport and use <code>RSocketRequester</code> to send requests to actual routes.
 
-Ở mức kiểm thử pipeline Reactor, <code>StepVerifier</code> giúp xác nhận response và lỗi:
+At the Reactor pipeline testing level, <code>StepVerifier</code> helps verify responses and errors:
 
 ~~~java
 StepVerifier.create(
@@ -300,36 +300,36 @@ StepVerifier.create(
     .verifyComplete();
 ~~~
 
-Các trường hợp nên có:
+Test cases should include:
 
-- Route hợp lệ trả về đúng kiểu dữ liệu.
-- Route stream phát nhiều phần tử và hoàn tất đúng cách.
-- Route fire-and-forget không tạo response nghiệp vụ.
-- Route không tồn tại trả lỗi mà client có thể quan sát.
-- Metadata tenant được giải mã và áp dụng đúng ranh giới dữ liệu.
-- Thiếu hoặc sai metadata bắt buộc bị từ chối.
-- Client cũ gọi route cũ trong thời gian tương thích vẫn hoạt động nếu hệ thống cam kết hỗ trợ.
-- Các route nhạy cảm từ chối principal không đủ quyền.
+- Valid route returns the expected data type.
+- Stream route emits multiple items and completes properly.
+- Fire-and-forget route produces no business response.
+- Non-existent route returns an error observable by the client.
+- Tenant metadata is decoded and enforces data boundaries properly.
+- Missing or malformed required metadata is rejected.
+- Legacy clients calling old routes during compatibility windows continue to work if the system commits to supporting them.
+- Sensitive routes reject principals lacking sufficient permissions.
 
-Nếu tự kiểm thử encoding ở tầng thấp, cần xác nhận MIME type, tag UTF-8 và giới hạn độ dài theo định dạng RSocket. Trong đa số ứng dụng Spring, nên dùng API routing và metadata của framework thay vì tự ghép byte thủ công.
+If testing encoding directly at a low level, verify the MIME type, UTF-8 tags, and length limits according to the RSocket format. In most Spring applications, use the framework's routing and metadata APIs rather than assembling bytes manually.
 
-## 11. Những lỗi thường gặp
+## 11. Common Mistakes
 
-| Hiện tượng | Nguyên nhân có thể có | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| Server không tìm thấy handler | Route client và <code>@MessageMapping</code> không khớp. | So sánh route name chính xác và kiểm tra mapping đã được đăng ký. |
-| Data giải mã sai kiểu | Client và server không thống nhất data MIME type hoặc schema. | Đồng bộ serializer, MIME type và phiên bản DTO. |
-| Metadata tùy chỉnh không xuất hiện ở server | Chưa cấu hình Composite Metadata, MIME type hoặc extractor/decoder. | Kiểm tra metadata MIME type và <code>RSocketStrategies</code>. |
-| Route động khớp sai handler | Pattern bị chồng lấn hoặc quy ước phân cấp không rõ. | Làm rõ pattern và thêm kiểm thử cho trường hợp biên. |
-| Request bị từ chối dù route đúng | Lỗi xác thực, tenant hoặc quyền trên tài nguyên. | Kiểm tra principal và chính sách authorization riêng với định tuyến. |
-| Log và metric có quá nhiều nhãn | Dùng ID động làm route hoặc label. | Dùng route name ổn định; đưa ID động vào log có kiểm soát hoặc trace. |
+| Server cannot find handler | Client route and <code>@MessageMapping</code> do not match. | Compare exact route names and verify the mapping is registered. |
+| Data decodes to wrong type | Client and server disagree on data MIME type or schema. | Align serializers, MIME types, and DTO versions. |
+| Custom metadata does not appear on server | Composite Metadata, MIME type, or extractor/decoder not configured. | Check metadata MIME type and <code>RSocketStrategies</code>. |
+| Dynamic route matches wrong handler | Overlapping patterns or unclear hierarchy conventions. | Clarify patterns and add boundary test cases. |
+| Request rejected despite valid route | Authentication, tenant, or resource-permission failure. | Check principal and authorization policy separately from routing. |
+| Logs and metrics have too many labels | Using dynamic IDs as routes or labels. | Use stable route names; put dynamic IDs into controlled logs or traces. |
 
-## 12. Ghi nhớ
+## 12. Key Takeaways
 
-- Routing metadata mang route name để server tìm handler cho một message.
-- Data chứa nội dung nghiệp vụ; metadata chứa thông tin định tuyến và ngữ cảnh.
-- MIME type routing metadata là <code>message/x.rsocket.routing.v0</code>; Composite Metadata có thể đóng gói routing cùng các entry metadata khác.
-- Trong Spring RSocket, <code>RSocketRequester.route(...)</code> gửi route từ client và <code>@MessageMapping(...)</code> khai báo handler ở server.
-- Route name là hợp đồng API: cần ổn định, có quy ước và có chiến lược tương thích khi thay đổi.
-- Route không thay thế xác thực hoặc phân quyền. Server vẫn phải kiểm tra principal, tenant và quyền truy cập tài nguyên.
-- Hãy kiểm thử route hợp lệ, route không tồn tại, metadata tùy chỉnh, các interaction model và các trường hợp không đủ quyền.
+- Routing metadata carries the route name so the server can locate the handler for a message.
+- Data holds business content; metadata holds routing and contextual information.
+- The routing metadata MIME type is <code>message/x.rsocket.routing.v0</code>; Composite Metadata can wrap routing together with other metadata entries.
+- In Spring RSocket, <code>RSocketRequester.route(...)</code> sends the route from the client and <code>@MessageMapping(...)</code> declares the handler on the server.
+- Route names are API contracts: keep them stable, follow conventions, and plan compatibility strategies when changing them.
+- Routes do not replace authentication or authorization. The server must still verify the principal, tenant, and resource access permissions.
+- Test valid routes, non-existent routes, custom metadata, all interaction models, and unauthorized access cases.

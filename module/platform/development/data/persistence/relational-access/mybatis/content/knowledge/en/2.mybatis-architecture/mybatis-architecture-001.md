@@ -1,113 +1,113 @@
-# Vai trò của Configuration trong cấu hình lúc chạy
+# Role of Configuration in Runtime Settings
 
-## 1. Configuration nằm ở đâu trong kiến trúc MyBatis?
+## 1. Where Does Configuration Sit in the MyBatis Architecture?
 
-Khi ứng dụng Java gọi một phương thức Mapper, MyBatis cần biết SQL tương ứng, cách chuyển tham số sang JDBC, cách dựng đối tượng từ `ResultSet`, cơ chế giao dịch và các quy tắc cache. Những thông tin này được tập hợp trong đối tượng `org.apache.ibatis.session.Configuration`.
+When a Java application calls a Mapper method, MyBatis needs to know the corresponding SQL, how to pass parameters to JDBC, how to construct objects from a `ResultSet`, the transaction mechanism, and the caching rules. This information is gathered in the `org.apache.ibatis.session.Configuration` object.
 
-Trong chương **Kiến trúc** của module **MYBATIS**, có thể hiểu `Configuration` là trung tâm lưu giữ cấu hình và siêu dữ liệu mà MyBatis dùng khi thực thi. Nó giúp ứng dụng chủ động viết SQL nhưng vẫn áp dụng nhất quán các quy tắc ánh xạ, xử lý kiểu và tạo thành phần thực thi.
+In the **Architecture** chapter of the **MYBATIS** module, `Configuration` can be understood as the central store of settings and metadata that MyBatis uses during execution. It allows the application to write SQL explicitly while consistently applying mapping rules, type handling, and execution component creation.
 
-`Configuration` không phải kết nối cơ sở dữ liệu, không phải một phiên giao dịch và cũng không phải nơi lưu tham số riêng của từng lời gọi. Một cấu hình thường được xây dựng lúc ứng dụng khởi động, sau đó được nhiều phiên sử dụng chung trong suốt vòng đời của `SqlSessionFactory`.
+`Configuration` is not a database connection, not a transaction session, and not a place to store parameters specific to each individual call. A configuration is typically built at application startup and then shared by multiple sessions throughout the lifecycle of the `SqlSessionFactory`.
 
 ```mermaid
 flowchart TD
-    A[XML, Java và cấu hình tích hợp] --> B[Configuration]
+    A[XML, Java, and integration settings] --> B[Configuration]
     B --> C[SqlSessionFactory]
-    C --> D[SqlSession cho một đơn vị công việc]
+    C --> D[SqlSession for a unit of work]
     D --> E[Mapper proxy]
-    E --> F[Tra cứu MappedStatement]
-    F --> G[Executor và các bộ xử lý JDBC]
-    G --> H[Cơ sở dữ liệu]
-    B -. cung cấp thiết lập và registry .-> F
-    B -. tạo hoặc cấu hình thành phần .-> G
+    E --> F[Look up MappedStatement]
+    F --> G[Executor and JDBC handlers]
+    G --> H[Database]
+    B -. provides settings and registries .-> F
+    B -. creates or configures components .-> G
 ```
 
-Sơ đồ thể hiện quan hệ sử dụng; không có nghĩa mỗi lần mở `SqlSession` sẽ sao chép toàn bộ `Configuration`. Trong cách dùng thông thường, các phiên từ cùng factory tham chiếu cùng cấu hình.
+The diagram illustrates usage relationships; it does not mean that each time a `SqlSession` is opened, the entire `Configuration` is copied. In typical usage, sessions from the same factory reference the same configuration.
 
-## 2. Phân biệt các đối tượng có tên gần nhau
+## 2. Distinguishing Similarly Named Objects
 
-| Thành phần | Trách nhiệm chính | Vòng đời thông thường |
+| Component | Main Responsibility | Typical Lifecycle |
 | --- | --- | --- |
-| File `mybatis-config.xml` | Một nguồn khai báo cấu hình | Được đọc khi dựng factory |
-| `Configuration` | Giữ thiết lập, registry và siêu dữ liệu đã được nạp | Gắn với factory, thường tồn tại cùng ứng dụng |
-| `SqlSessionFactoryBuilder` | Đọc đầu vào và xây dựng factory | Dùng trong giai đoạn khởi tạo |
-| `SqlSessionFactory` | Mở phiên dựa trên cấu hình đã dựng | Dùng chung, thường có một instance cho mỗi cấu hình truy cập dữ liệu |
-| `SqlSession` | Thực hiện thao tác dữ liệu trong một phiên | Ngắn hạn; không chia sẻ đồng thời giữa các luồng |
-| `MappedStatement` | Mô tả một câu lệnh MyBatis đã đăng ký | Nằm trong cấu hình và được tái sử dụng |
-| `BoundSql` | SQL và thông tin liên kết tham số cho một lần chuẩn bị thực thi | Gắn với ngữ cảnh thực thi cụ thể |
+| `mybatis-config.xml` file | A configuration declaration source | Read when building the factory |
+| `Configuration` | Holds settings, registries, and loaded metadata | Bound to the factory, usually exists alongside the application |
+| `SqlSessionFactoryBuilder` | Reads input and builds the factory | Used during the initialization phase |
+| `SqlSessionFactory` | Opens sessions based on the built configuration | Shared, usually one instance per data access configuration |
+| `SqlSession` | Executes data operations within a session | Short-lived; not shared concurrently across threads |
+| `MappedStatement` | Describes a registered MyBatis statement | Resides in the configuration and is reused |
+| `BoundSql` | SQL and parameter binding metadata for a single execution preparation | Bound to a specific execution context |
 
-Điểm cần giữ rõ: `MappedStatement` mô tả câu lệnh, còn giá trị tham số và kết quả của một request không được ghi vào đó như trạng thái dùng chung. Với SQL động, `MappedStatement` có thể giữ một `SqlSource` để tạo `BoundSql` khác nhau theo tham số từng lần gọi.
+A key point to keep clear: `MappedStatement` describes the statement, while parameter values and results of a request are not written into it as shared state. For dynamic SQL, `MappedStatement` can hold a `SqlSource` to produce different `BoundSql` instances based on the parameters of each call.
 
-## 3. Configuration chứa những gì?
+## 3. What Does Configuration Contain?
 
-### 3.1. Thiết lập điều khiển hành vi
+### 3.1. Behavior-Controlling Settings
 
-Các thiết lập quyết định nhiều hành vi mặc định của MyBatis, chẳng hạn:
+Settings determine many default behaviors of MyBatis, for example:
 
-- `mapUnderscoreToCamelCase`: hỗ trợ ánh xạ tự động tên cột như `display_name` sang thuộc tính `displayName`.
-- `defaultStatementTimeout`: đặt thời gian chờ mặc định cho JDBC statement, tính bằng giây.
-- `defaultFetchSize`: cung cấp gợi ý fetch size cho driver.
-- `defaultExecutorType`: chọn loại executor mặc định như `SIMPLE`, `REUSE` hoặc `BATCH`.
-- `localCacheScope`: xác định phạm vi cache cục bộ của phiên, thường là `SESSION` hoặc `STATEMENT`.
-- `cacheEnabled`: bật hoặc tắt việc sử dụng cơ chế cache cấp hai đã được cấu hình.
+- `mapUnderscoreToCamelCase`: supports automatic mapping of column names such as `display_name` to the `displayName` property.
+- `defaultStatementTimeout`: sets the default timeout for JDBC statements, in seconds.
+- `defaultFetchSize`: provides a fetch size hint to the driver.
+- `defaultExecutorType`: selects the default executor type such as `SIMPLE`, `REUSE`, or `BATCH`.
+- `localCacheScope`: determines the session local cache scope, typically `SESSION` or `STATEMENT`.
+- `cacheEnabled`: enables or disables the use of configured second-level caching.
 
-Các thiết lập này có phạm vi và điều kiện áp dụng riêng. Ví dụ, `cacheEnabled=true` không tự tạo cache cấp hai cho mọi Mapper; namespace vẫn cần khai báo cache hoặc tham chiếu cache phù hợp. `defaultFetchSize` là gợi ý dành cho driver, không phải cam kết mỗi lần chỉ có đúng từng đó hàng trong bộ nhớ.
+These settings have their own scopes and application conditions. For example, `cacheEnabled=true` does not automatically create a second-level cache for every Mapper; a namespace still needs an appropriate cache or cache-reference declaration. `defaultFetchSize` is a hint for the driver, not a guarantee that only that exact number of rows is held in memory at a time.
 
-Giá trị mặc định cũng không phải lúc nào thắng. Một khai báo cụ thể trên câu lệnh có thể thay giá trị mặc định cho câu lệnh đó; khi mở phiên, ứng dụng cũng có thể chỉ định loại executor thay cho `defaultExecutorType`.
+Default values do not always win either. A specific declaration on a statement can override the default for that statement; when opening a session, the application can also specify an executor type instead of `defaultExecutorType`.
 
-### 3.2. Siêu dữ liệu về SQL và ánh xạ
+### 3.2. SQL and Mapping Metadata
 
-`Configuration` quản lý các cấu trúc đã được đọc từ Mapper XML hoặc annotation:
+`Configuration` manages structures read from Mapper XML or annotations:
 
-| Dữ liệu | Ý nghĩa |
+| Data | Meaning |
 | --- | --- |
-| `MappedStatement` | Câu lệnh được định danh, gồm loại lệnh, nguồn SQL, cấu hình tham số, kết quả và các thuộc tính thực thi |
-| `ResultMap` | Quy tắc ánh xạ kết quả về đối tượng, bao gồm ánh xạ tường minh và cấu trúc kết quả phức tạp |
-| SQL fragment | Các đoạn `<sql>` có thể dùng lại qua `<include>` khi xây dựng câu lệnh |
-| Cache và tham chiếu cache | Thông tin cache dùng chung theo namespace khi được khai báo |
+| `MappedStatement` | An identified statement, including command type, SQL source, parameter/result configuration, and execution attributes |
+| `ResultMap` | Rules for mapping results to objects, including explicit mappings and complex result structures |
+| SQL fragment | Reusable `<sql>` fragments via `<include>` when building statements |
+| Cache and cache references | Shared cache metadata per namespace when declared |
 
-Các cấu trúc này giúp MyBatis không phải đọc lại file Mapper XML cho từng lời gọi. Tuy nhiên, “đã nạp Mapper” không đồng nghĩa mọi chuỗi SQL động đều được cố định từ lúc khởi động: các nhánh `<if>`, `<choose>` hay `<foreach>` vẫn có thể được xử lý theo đầu vào lúc chạy.
+These structures prevent MyBatis from having to re-read Mapper XML files for every call. However, "Mapper loaded" does not mean every dynamic SQL string is fixed at startup: `<if>`, `<choose>`, or `<foreach>` branches can still be evaluated according to runtime input.
 
-### 3.3. Các registry mở rộng
+### 3.3. Extension Registries
 
-Một registry là nơi đăng ký và tra cứu thành phần theo kiểu hoặc định danh. Những registry quan trọng gồm:
+A registry is a place to register and look up components by type or identifier. Important registries include:
 
-- **MapperRegistry**: quản lý các interface Mapper đã đăng ký và hỗ trợ tạo proxy cho phiên hiện tại.
-- **TypeAliasRegistry**: ánh xạ tên rút gọn trong khai báo sang lớp Java.
-- **TypeHandlerRegistry**: chọn bộ xử lý chuyển đổi giữa kiểu Java và JDBC khi gán tham số hoặc đọc kết quả.
+- **MapperRegistry**: manages registered Mapper interfaces and supports creating proxies for the current session.
+- **TypeAliasRegistry**: maps shorthand names in declarations to Java classes.
+- **TypeHandlerRegistry**: selects the handler that converts between Java and JDBC types when setting parameters or reading results.
 
-Ví dụ, khai báo alias `Account` giúp XML ngắn hơn. Alias không tự quyết định một hàng dữ liệu phải ánh xạ vào thuộc tính nào. Nhiệm vụ đó thuộc về `resultMap`, ánh xạ tự động và cơ chế xử lý kết quả.
+For example, declaring the alias `Account` makes XML shorter. An alias does not by itself decide which property a data row must map to. That responsibility belongs to `resultMap`, auto-mapping, and the result-handling mechanism.
 
-Tương tự, đăng ký Mapper chỉ giải quyết phần nhận diện interface và tạo proxy. Phương thức Mapper vẫn cần có câu lệnh hợp lệ từ XML, annotation hoặc cơ chế cung cấp SQL tương ứng.
+Similarly, registering a Mapper only handles interface recognition and proxy creation. A Mapper method still needs a valid statement from XML, annotations, or a corresponding SQL provider mechanism.
 
-### 3.4. Environment và các thành phần hỗ trợ
+### 3.4. Environment and Supporting Components
 
-Trong cách tích hợp MyBatis thuần, `Configuration` giữ `Environment` được chọn. `Environment` kết hợp một `DataSource` và một `TransactionFactory`, cùng định danh môi trường.
+In standalone MyBatis integration, `Configuration` holds the selected `Environment`. `Environment` combines a `DataSource` and a `TransactionFactory`, along with an environment identifier.
 
-Các thành phần khác có thể được cấu hình gồm:
+Other configurable components include:
 
-- `ObjectFactory` để tạo đối tượng kết quả.
-- `ObjectWrapperFactory` và `ReflectorFactory` để hỗ trợ truy cập thuộc tính, phản chiếu.
-- Chuỗi interceptor để bổ sung hành vi tại các điểm mở rộng được MyBatis hỗ trợ.
-- `LanguageDriver` để xử lý cách biểu diễn và dựng SQL.
-- `databaseId` để hỗ trợ chọn câu lệnh theo hệ quản trị cơ sở dữ liệu khi có cấu hình phù hợp.
+- `ObjectFactory` to create result objects.
+- `ObjectWrapperFactory` and `ReflectorFactory` to support property access and reflection.
+- An interceptor chain to add behavior at extension points supported by MyBatis.
+- `LanguageDriver` to handle how SQL is represented and built.
+- `databaseId` to support selecting statements per database management system when appropriately configured.
 
-`Configuration` tập hợp các thành phần này để pipeline thực thi sử dụng. Nó không thay thế trách nhiệm của pool kết nối, JDBC driver hoặc transaction manager bên ngoài.
+`Configuration` gathers these components for the execution pipeline to use. It does not replace the responsibilities of a connection pool, JDBC driver, or external transaction manager.
 
-## 4. Từ khai báo đến cấu hình có thể sử dụng
+## 4. From Declaration to Usable Configuration
 
-Một luồng khởi tạo thông thường với XML gồm các bước:
+A typical initialization flow with XML consists of the following steps:
 
-1. Ứng dụng đọc `mybatis-config.xml` và có thể truyền thêm `Properties`.
-2. Bộ dựng cấu hình phân tích các thiết lập, môi trường, alias, TypeHandler, plugin và Mapper.
-3. Các Mapper được nạp; câu lệnh và ánh xạ được đăng ký vào `Configuration`.
-4. MyBatis xây dựng `SqlSessionFactory` từ cấu hình đó.
-5. Ứng dụng dùng factory để mở các phiên khi có công việc truy cập dữ liệu.
+1. The application reads `mybatis-config.xml` and may additionally pass `Properties`.
+2. The configuration builder parses settings, environments, aliases, TypeHandlers, plugins, and Mappers.
+3. Mappers are loaded; statements and mappings are registered into `Configuration`.
+4. MyBatis builds `SqlSessionFactory` from that configuration.
+5. The application uses the factory to open sessions when data access work occurs.
 
-Một số tham chiếu trong Mapper có thể cần được giải quyết sau khi các thành phần liên quan được nạp. Vì vậy, không nên coi riêng việc đọc xong một đoạn XML là bằng chứng rằng mọi phương thức Mapper đều đã sẵn sàng thực thi. Cũng không nên suy ra rằng factory dựng thành công nghĩa là SQL đã được chạy thử trên cơ sở dữ liệu: MyBatis không tự thực thi mọi câu lệnh nghiệp vụ ở bước khởi tạo.
+Some references in Mappers may need to be resolved after related components are loaded. Therefore, finishing reading an XML segment alone should not be treated as proof that every Mapper method is ready for execution. Nor should it be inferred that a successfully built factory means the SQL has been test-run against the database: MyBatis does not automatically execute all business statements during initialization.
 
-### Ví dụ cấu hình XML
+### XML Configuration Example
 
-Ví dụ sau giả định các lớp `com.example.persistence.AccountMapper` và `com.example.domain.Account` đã tồn tại. Thông tin kết nối được truyền từ môi trường chạy, không ghi mật khẩu thật vào bài học.
+The following example assumes the classes `com.example.persistence.AccountMapper` and `com.example.domain.Account` already exist. Connection details are passed from the runtime environment; real passwords are not written into the lesson.
 
 ```xml
 <?xml version="1.0" encoding="UTF-8" ?>
@@ -147,9 +147,9 @@ Ví dụ sau giả định các lớp `com.example.persistence.AccountMapper` v�
 </configuration>
 ```
 
-Thứ tự các nhóm phần tử trong XML cấu hình có ý nghĩa; ví dụ đặt `settings` trước `typeAliases` và `mappers` sau `environments`. Không nên tùy ý đảo vị trí theo sở thích trình bày.
+The order of element groups in the configuration XML matters; for example, placing `settings` before `typeAliases` and `mappers` after `environments`. Positions should not be rearranged arbitrarily based on formatting preference.
 
-Mã khởi tạo dưới đây là phần thân phương thức Java; các biến môi trường cần được kiểm tra đầy đủ trong mã khởi động của ứng dụng:
+The initialization code below is a Java method body; environment variables should be thoroughly validated in the application's startup code:
 
 ```java
 Properties variables = new Properties();
@@ -166,13 +166,13 @@ try (Reader reader = Resources.getResourceAsReader("mybatis-config.xml")) {
 Configuration configuration = factory.getConfiguration();
 ```
 
-Các lớp MyBatis trong đoạn mã thuộc `org.apache.ibatis.io.Resources` và `org.apache.ibatis.session.*`; `Reader` thuộc `java.io`, `Properties` thuộc `java.util`.
+The MyBatis classes in the snippet belong to `org.apache.ibatis.io.Resources` and `org.apache.ibatis.session.*`; `Reader` belongs to `java.io`, and `Properties` belongs to `java.util`.
 
-Nếu một property trùng tên xuất hiện ở nhiều nguồn của cơ chế `<properties>`, giá trị khai báo trực tiếp trong `<properties>` được đọc trước, nguồn `resource` hoặc `url` được áp dụng tiếp, và `Properties` truyền vào builder được áp dụng sau cùng. Quy tắc này giải thích cách thay giá trị theo môi trường ở giai đoạn dựng cấu hình; nó không có nghĩa sửa một biến môi trường sau khởi động sẽ tự cập nhật factory đang chạy.
+If a property with the same name appears in multiple sources of the `<properties>` mechanism, values declared directly inside `<properties>` are read first, `resource` or `url` sources are applied next, and `Properties` passed to the builder are applied last. This rule explains how environment-specific values are overridden during configuration building; it does not mean modifying an environment variable after startup automatically updates a running factory.
 
-## 5. Configuration tham gia một lời gọi Mapper như thế nào?
+## 5. How Does Configuration Participate in a Mapper Call?
 
-Giả sử ứng dụng có bảng:
+Suppose the application has a table:
 
 ```sql
 CREATE TABLE account (
@@ -181,7 +181,7 @@ CREATE TABLE account (
 );
 ```
 
-Đối tượng Java dùng trong ví dụ là một JavaBean có constructor không tham số, getter và setter cho hai thuộc tính:
+The Java object used in the example is a JavaBean with a no-arg constructor, getters, and setters for two properties:
 
 ```java
 package com.example.domain;
@@ -211,7 +211,7 @@ public class Account {
 }
 ```
 
-Interface Mapper:
+Mapper interface:
 
 ```java
 package com.example.persistence;
@@ -224,7 +224,7 @@ public interface AccountMapper {
 }
 ```
 
-File `mapper/AccountMapper.xml` tương ứng:
+Corresponding `mapper/AccountMapper.xml` file:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8" ?>
@@ -247,82 +247,82 @@ File `mapper/AccountMapper.xml` tương ứng:
 </mapper>
 ```
 
-Ở đây sử dụng `resultMap` tường minh để thấy rõ siêu dữ liệu ánh xạ. Quy tắc `display_name → displayName` trong ví dụ không phụ thuộc vào `mapUnderscoreToCamelCase`, vì đã có khai báo `<result>` cụ thể.
+Here an explicit `resultMap` is used to clearly show mapping metadata. The rule `display_name → displayName` in the example does not depend on `mapUnderscoreToCamelCase`, because an explicit `<result>` declaration is present.
 
-Khi mã ứng dụng gọi:
+When application code calls:
 
 ```java
 try (SqlSession session = factory.openSession()) {
     AccountMapper mapper = session.getMapper(AccountMapper.class);
     Account account = mapper.findById(42L);
-    System.out.println(account == null ? "Không tìm thấy" : account.getDisplayName());
+    System.out.println(account == null ? "Not found" : account.getDisplayName());
 }
 ```
 
-MyBatis xử lý theo những ý chính sau:
+MyBatis processes this along these main steps:
 
-1. `SqlSession` dùng registry trong cấu hình để lấy Mapper proxy cho interface đã đăng ký.
-2. Lời gọi `findById` được liên hệ với statement có định danh đầy đủ `com.example.persistence.AccountMapper.findById`.
-3. Statement cung cấp nguồn SQL và `resultMap`; tham số của lời gọi được dùng để dựng `BoundSql` và thông tin liên kết tham số.
-4. Executor và các handler phối hợp với JDBC để chuẩn bị, gán tham số, thực thi và đọc kết quả.
-5. `TypeHandler` phù hợp hỗ trợ chuyển dữ liệu JDBC; `ResultMap` hướng dẫn đưa các giá trị vào `Account`.
+1. `SqlSession` uses the registry in configuration to obtain a Mapper proxy for the registered interface.
+2. The `findById` call is associated with the statement having the full identifier `com.example.persistence.AccountMapper.findById`.
+3. The statement provides the SQL source and `resultMap`; the call's parameter is used to build `BoundSql` and parameter binding information.
+4. The Executor and handlers coordinate with JDBC to prepare, bind parameters, execute, and read results.
+5. Appropriate `TypeHandler`s assist in converting JDBC data; `ResultMap` guides populating values into `Account`.
 
-Trong câu lệnh này, `timeout="3"` là cấu hình cụ thể của statement và thay cho mặc định `5` giây. Việc dừng truy vấn trên thực tế vẫn phụ thuộc khả năng của JDBC driver và hệ quản trị; statement timeout không tương đương thời hạn tuyệt đối cho toàn bộ HTTP request.
+In this statement, `timeout="3"` is a statement-specific setting and overrides the default `5` seconds. Whether the query is actually canceled in practice still depends on the capabilities of the JDBC driver and database system; statement timeout is not equivalent to an absolute deadline for the entire HTTP request.
 
-Cú pháp `#{id}` tạo vị trí liên kết tham số. Nó khác với `${...}` trong cấu hình XML ở phần trước: ở đó `${jdbc.url}` là biến dùng khi đọc cấu hình. Không dùng phép chèn chuỗi `${...}` trong SQL để thay giá trị đầu vào tùy ý của người dùng.
+The `#{id}` syntax creates a parameter binding placeholder. It differs from `${...}` in the earlier XML configuration: there `${jdbc.url}` is a variable used when reading configuration. Do not use `${...}` string substitution in SQL to inject arbitrary user input values.
 
-## 6. Configuration tạo và kết nối các thành phần thực thi
+## 6. Configuration Creates and Connects Execution Components
 
-`Configuration` không chỉ là tập hợp các cặp khóa–giá trị. Nó còn cung cấp các phương thức tạo thành phần nội bộ dựa trên thiết lập đang giữ, chẳng hạn `newExecutor`, `newStatementHandler`, `newParameterHandler` và `newResultSetHandler`.
+`Configuration` is not just a collection of key–value pairs. It also provides factory methods for internal components based on the settings it holds, such as `newExecutor`, `newStatementHandler`, `newParameterHandler`, and `newResultSetHandler`.
 
-| Thành phần | Công việc tại thời điểm thực thi |
+| Component | Runtime Responsibility |
 | --- | --- |
-| `Executor` | Điều phối truy vấn, cập nhật và các công việc liên quan đến thực thi, cache, batch |
-| `StatementHandler` | Chuẩn bị và vận hành JDBC statement |
-| `ParameterHandler` | Gán giá trị tham số cho JDBC statement |
-| `ResultSetHandler` | Đọc kết quả JDBC và tạo kết quả Java |
+| `Executor` | Coordinates queries, updates, and execution-related tasks, caching, and batching |
+| `StatementHandler` | Prepares and operates the JDBC statement |
+| `ParameterHandler` | Binds parameter values to the JDBC statement |
+| `ResultSetHandler` | Reads JDBC results and produces Java results |
 
-Trong luồng mặc định, cấu hình loại executor quyết định chọn `SIMPLE`, `REUSE` hoặc `BATCH`. Các lớp bổ sung như cơ chế cache và plugin có thể tham gia theo cấu hình. Các interceptor được áp dụng tại những điểm mở rộng MyBatis hỗ trợ, không phải tùy ý chặn mọi lời gọi Java trong ứng dụng.
+In the default flow, the executor type setting determines choosing `SIMPLE`, `REUSE`, or `BATCH`. Additional layers such as caching mechanisms and plugins can participate according to configuration. Interceptors are applied at extension points supported by MyBatis, not arbitrarily intercepting any Java call in the application.
 
-Ví dụ, chọn executor `BATCH` thay đổi cách gom các thao tác cập nhật và thời điểm gửi chúng xuống JDBC. Nó không tự biến mọi truy vấn thành một câu SQL hàng loạt và cũng không tự xác lập ranh giới commit cho nghiệp vụ. Muốn dùng batch đúng vẫn phải hiểu vòng đời phiên, flush và giao dịch.
+For example, choosing the `BATCH` executor changes how update operations are grouped and when they are sent down to JDBC. It does not automatically turn every query into a bulk SQL statement, nor does it establish business commit boundaries on its own. Using batch properly still requires understanding session lifecycle, flushing, and transactions.
 
-Không nên tự gọi các phương thức tạo handler nói trên trong mã nghiệp vụ thông thường. Biết chúng tồn tại giúp giải thích vì sao một thay đổi tại `Configuration`, chẳng hạn thêm plugin trước khi dựng factory, có thể ảnh hưởng các thành phần thực thi được tạo về sau.
+You should not call the handler factory methods mentioned above directly in ordinary business code. Knowing they exist helps explain why a change in `Configuration`, such as adding a plugin before building the factory, can affect execution components created later.
 
-## 7. Những trạng thái không thuộc Configuration
+## 7. State That Does Not Belong to Configuration
 
-### 7.1. Kết nối và giao dịch của từng phiên
+### 7.1. Connections and Transactions of Individual Sessions
 
-`Environment` cung cấp cách lấy kết nối và tạo đối tượng giao dịch, nhưng không có nghĩa mọi phiên dùng chung một kết nối hoặc một giao dịch đang mở.
+`Environment` provides a way to obtain connections and create transaction objects, but that does not mean all sessions share one connection or one open transaction.
 
-Trong cách dùng MyBatis thuần:
+In standalone MyBatis usage:
 
 ```java
 try (SqlSession session = factory.openSession(false)) {
-    // Gọi các thao tác ghi thông qua Mapper của session này.
-    // Nếu đơn vị công việc thành công:
+    // Perform write operations through Mappers of this session.
+    // If the unit of work succeeds:
     session.commit();
 }
 ```
 
-`false` thể hiện không bật auto-commit cho phiên mở theo cách này. Khi thực tế có thao tác ghi, ứng dụng phải kiểm soát commit/rollback theo đơn vị công việc. Một cờ trong `Configuration` không thể thay thế quyết định “những thao tác nào phải thành công cùng nhau”.
+`false` indicates that auto-commit is not enabled for the session opened this way. When actual write operations occur, the application must control commit/rollback per unit of work. A flag in `Configuration` cannot replace the decision of "which operations must succeed together."
 
-Khi tích hợp Spring, transaction manager và phạm vi `@Transactional` của Spring chi phối giao dịch theo cấu hình tích hợp. Không đưa cách tự mở phiên và tự commit của MyBatis thuần vào service Spring một cách máy móc.
+When integrating with Spring, Spring's transaction manager and `@Transactional` scope govern transactions according to the integration configuration. Do not mechanically bring standalone MyBatis manual session opening and committing into a Spring service.
 
-### 7.2. Local cache và cache cấp hai
+### 7.2. Local Cache and Second-Level Cache
 
-`localCacheScope` nằm trong `Configuration`, còn dữ liệu local cache thuộc executor của phiên. Vì vậy, hai `SqlSession` có thể chia sẻ cấu hình nhưng không chia sẻ local cache như cùng một phiên.
+`localCacheScope` lives in `Configuration`, while local cache data belongs to the session's executor. Thus, two `SqlSession`s can share a configuration without sharing a local cache as if they were the same session.
 
-Cache cấp hai được cấu hình theo namespace có thể được nhiều phiên sử dụng theo cơ chế của MyBatis. Không nên diễn giải `cacheEnabled=true` thành “mọi kết quả luôn mới” hoặc “mọi truy vấn đều được cache”. Khả năng dùng cache còn phụ thuộc khai báo Mapper, thuộc tính statement, giao dịch và các điều kiện của cơ chế cache.
+A second-level cache configured per namespace can be used by multiple sessions according to MyBatis's mechanism. Do not interpret `cacheEnabled=true` as "every result is always fresh" or "every query is cached." Cacheability also depends on Mapper declarations, statement attributes, transactions, and cache mechanism conditions.
 
-### 7.3. Tham số, SQL động và kết quả của request
+### 7.3. Parameters, Dynamic SQL, and Request Results
 
-Các giá trị như `id=42`, danh sách điều kiện tìm kiếm hay đối tượng `Account` trả về thuộc lời gọi cụ thể. Không lưu chúng vào interceptor dùng chung hoặc thành phần nằm trong cấu hình dưới dạng trường mutable không được bảo vệ.
+Values such as `id=42`, a list of search criteria, or a returned `Account` object belong to a specific call. Do not store them in a shared interceptor or a component residing in configuration as unprotected mutable fields.
 
-Một plugin có thể được dùng bởi nhiều phiên. Nếu plugin lưu `currentUserId` vào biến instance để dùng cho một request, request khác có thể ghi đè giá trị đó. Thiết kế mở rộng phải tôn trọng phạm vi và tính đồng thời của đối tượng được dùng chung.
+A plugin can be used by multiple sessions. If a plugin stores `currentUserId` in an instance variable for use in one request, another request may overwrite that value. Extension design must respect the scope and concurrency of shared objects.
 
-## 8. Khởi tạo bằng Java khi không dùng XML cấu hình
+## 8. Java Initialization Without XML Configuration
 
-Có thể tạo `Configuration` bằng Java và đưa nó vào builder. Ví dụ dưới đây giả định `dataSource` đã được ứng dụng tạo và có vòng đời được quản lý:
+`Configuration` can be created in Java and passed into the builder. The example below assumes `dataSource` has already been created by the application and has a managed lifecycle:
 
 ```java
 import javax.sql.DataSource;
@@ -355,7 +355,7 @@ public final class MyBatisFactoryProvider {
 }
 ```
 
-Để ví dụ tự rõ về nguồn SQL, `HealthMapper` dùng annotation và đặt trong cùng package với lớp trên:
+To keep the SQL source self-explanatory in the example, `HealthMapper` uses an annotation and resides in the same package as the class above:
 
 ```java
 import org.apache.ibatis.annotations.Select;
@@ -366,47 +366,47 @@ public interface HealthMapper {
 }
 ```
 
-`SELECT 1` phù hợp với PostgreSQL trong ngữ cảnh ví dụ; nếu dùng hệ quản trị khác, cần chọn SQL kiểm tra kết nối phù hợp.
+`SELECT 1` suits PostgreSQL in the context of the example; if using another DBMS, choose an appropriate connection-check SQL.
 
-Với Mapper dùng XML thay vì annotation, cần bảo đảm tài nguyên XML tương ứng được nạp theo cách đăng ký đã chọn. Không nên cho rằng mọi đường dẫn XML tùy ý trong classpath đều được tự tìm thấy chỉ vì có lời gọi `addMapper`.
+For Mappers using XML instead of annotations, ensure the corresponding XML resource is loaded according to the chosen registration method. Do not assume arbitrary XML paths on the classpath are automatically discovered just because `addMapper` was called.
 
-Cách dựng bằng Java và cách dựng bằng XML cùng dẫn đến một mô hình cấu hình lúc chạy. Lựa chọn giữa chúng chủ yếu liên quan cách tổ chức và cung cấp khai báo, không tạo ra hai engine MyBatis khác nhau.
+Building via Java and building via XML both lead to the same runtime configuration model. Choosing between them mainly concerns how declarations are organized and provided, and does not create two different MyBatis engines.
 
-## 9. Dùng chung cấu hình nhưng tránh sửa tùy tiện lúc chạy
+## 9. Sharing Configuration While Avoiding Arbitrary Runtime Mutation
 
-Các API setter và phương thức đăng ký khiến `Configuration` có thể thay đổi về mặt kỹ thuật. Tuy nhiên, thực hành thông thường là hoàn tất cấu hình trong giai đoạn bootstrap, rồi sử dụng ổn định khi phục vụ request.
+Setter APIs and registration methods make `Configuration` technically mutable. However, standard practice is to finalize configuration during bootstrap and then use it stably when serving requests.
 
-Không có bảo đảm rằng thay một thiết lập trên đối tượng cấu hình đang được nhiều luồng dùng sẽ cập nhật đồng bộ mọi thành phần đã tạo. Ví dụ:
+There is no guarantee that changing a setting on a configuration object being used by multiple threads will synchronously update all already-created components. For example:
 
-- Một executor đã được tạo không tự biến từ `SIMPLE` thành `BATCH` vì giá trị mặc định bị đổi.
-- Statement, ánh xạ và tham chiếu cache đã nạp có quan hệ với nhau; thay một phần có thể để lại cấu trúc không nhất quán.
-- Thêm hoặc sửa registry trong lúc các luồng khác đang tra cứu có thể gây rủi ro về vòng đời và tính đồng thời.
-- Sửa file XML trên đĩa không mặc nhiên kích hoạt factory đọc lại tài nguyên.
+- An already-created executor does not automatically turn from `SIMPLE` into `BATCH` because the default value was changed.
+- Loaded statements, mappings, and cache references depend on one another; changing one part can leave inconsistent structures.
+- Adding or modifying registries while other threads are performing lookups can cause lifecycle and concurrency risks.
+- Editing an XML file on disk does not automatically trigger the factory to reload the resource.
 
-`factory.getConfiguration()` trả về cấu hình mà factory đang sử dụng, không phải một bản sao độc lập để thử nghiệm các setter.
+`factory.getConfiguration()` returns the configuration the factory is using, not an isolated copy for experimenting with setters.
 
-Nếu cần thay cấu hình ở mức lớn, cách dễ kiểm soát hơn thường là dựng một factory mới đã hoàn chỉnh, kiểm tra nó, rồi chuyển nơi sử dụng theo thiết kế vòng đời của ứng dụng. Khi thay cả `DataSource`, còn phải quản lý các phiên đang hoạt động và tài nguyên kết nối cũ. Đó là một quy trình vận hành riêng; `Configuration` không cung cấp sẵn cơ chế hot reload hoàn chỉnh.
+If large-scale configuration changes are needed, a more controllable approach is usually to build a complete new factory, verify it, and switch usage according to the application's lifecycle design. When also replacing the `DataSource`, active sessions and old connection resources must be managed as well. That is a separate operational process; `Configuration` does not provide a built-in complete hot-reload mechanism.
 
-Với nhiều cơ sở dữ liệu hoặc nhiều nhóm thiết lập độc lập, ứng dụng có thể có nhiều factory. Cần gắn đúng Mapper, data source và transaction manager cho từng nhóm để tránh chạy câu lệnh trên sai nơi.
+With multiple databases or multiple independent setting groups, an application may have multiple factories. Ensure Mappers, data sources, and transaction managers are wired properly for each group to avoid running statements against the wrong target.
 
-## 10. Liên hệ với tích hợp Spring Boot
+## 10. Relationship to Spring Boot Integration
 
-Trong ứng dụng Spring Boot dùng tích hợp MyBatis, framework thường tham gia dựng `SqlSessionFactory`, nạp Mapper và áp dụng các cấu hình của ứng dụng. Đối tượng MyBatis `Configuration` vẫn tồn tại bên dưới lớp tích hợp và vẫn đảm nhiệm vai trò đã mô tả.
+In a Spring Boot application using MyBatis integration, the framework typically participates in building `SqlSessionFactory`, loading Mappers, and applying application configurations. The MyBatis `Configuration` object still exists underneath the integration layer and still performs the role described.
 
-Có thể hình dung các nguồn đầu vào gồm properties của ứng dụng, XML cấu hình nếu sử dụng, và mã tùy chỉnh cấu hình. Tên property, điểm mở rộng và thứ tự áp dụng cụ thể phụ thuộc phiên bản tích hợp đang dùng; không nên suy ra thứ tự ưu tiên từ quy tắc `<properties>` của MyBatis thuần.
+Input sources can be envisioned as application properties, configuration XML if used, and configuration customization code. Specific property names, extension points, and application order depend on the integration version in use; do not infer precedence from standalone MyBatis's `<properties>` rules.
 
-Khi gặp một thuộc tính không có tác dụng, cần xác định:
+When encountering a property that has no effect, determine:
 
-1. Factory thực tế được Spring inject vào thành phần truy cập dữ liệu là factory nào.
-2. Thiết lập cuối cùng đã có trong `Configuration` của factory đó hay chưa.
-3. Statement có cấu hình cụ thể thay giá trị mặc định hay không.
-4. Hành vi quan sát có phụ thuộc driver, transaction manager hoặc cache của phiên hay không.
+1. Which factory is actually injected by Spring into the data access component.
+2. Whether the final setting is present in that factory's `Configuration`.
+3. Whether the statement has a specific setting overriding the default.
+4. Whether the observed behavior depends on the driver, transaction manager, or session cache.
 
-Đọc đúng cấu hình đang dùng giúp tránh việc sửa một bean cấu hình trong khi Mapper lại thuộc một factory khác.
+Inspecting the actual configuration in use helps avoid editing one configuration bean while the Mapper belongs to a different factory.
 
-## 11. Quan sát và kiểm tra cấu hình đã dựng
+## 11. Observing and Inspecting the Built Configuration
 
-Có thể kiểm tra một số điều kiện sau khi khởi tạo, trước khi nhận lưu lượng. Ví dụ dưới đây dùng cấu hình của factory XML có `AccountMapper` ở phần trước:
+Certain conditions can be checked after initialization, before receiving traffic. The example below uses the XML factory configuration with `AccountMapper` from earlier:
 
 ```java
 Configuration configuration = factory.getConfiguration();
@@ -414,15 +414,15 @@ String statementId =
     "com.example.persistence.AccountMapper.findById";
 
 if (!configuration.hasMapper(AccountMapper.class)) {
-    throw new IllegalStateException("AccountMapper chưa được đăng ký");
+    throw new IllegalStateException("AccountMapper is not registered yet");
 }
 
 if (!configuration.hasStatement(statementId)) {
-    throw new IllegalStateException("Thiếu statement: " + statementId);
+    throw new IllegalStateException("Missing statement: " + statementId);
 }
 
 if (!configuration.isMapUnderscoreToCamelCase()) {
-    throw new IllegalStateException("Thiếu thiết lập ánh xạ tên cột mong đợi");
+    throw new IllegalStateException("Missing expected column-name mapping setting");
 }
 
 Integer timeout = configuration
@@ -432,52 +432,52 @@ Integer timeout = configuration
 System.out.println("Statement timeout: " + timeout);
 ```
 
-Với XML mẫu, timeout của statement là `3`. Việc kiểm tra này xác nhận siêu dữ liệu đăng ký và giá trị cấu hình, không chứng minh câu SQL chạy đúng trên schema thật. Một số thao tác tra cứu statement còn có thể kích hoạt việc hoàn tất các định nghĩa đang chờ giải quyết, nên lỗi nạp Mapper có thể xuất hiện tại thời điểm này.
+With the sample XML, the statement timeout is `3`. This check confirms registration metadata and configuration values, not that the SQL runs properly against the real schema. Some statement lookup operations can also trigger finishing pending definitions, so Mapper loading errors may surface at this point.
 
-Kiểm tra tích hợp cần bổ sung dữ liệu và truy vấn thật khi muốn chứng minh:
+Integration checks should include real data and queries when wanting to prove:
 
-- Tên bảng, cột và cú pháp SQL tương thích cơ sở dữ liệu.
-- Tham số được gán đúng và kết quả được ánh xạ đúng.
-- TypeHandler tùy chỉnh xử lý được cả giá trị thông thường lẫn `NULL` theo yêu cầu.
-- Commit, rollback, cache và batch có hành vi mong đợi trong vòng đời thực tế.
+- Table names, column names, and SQL syntax are compatible with the database.
+- Parameters are bound properly and results are mapped properly.
+- Custom TypeHandlers handle both regular values and `NULL` as required.
+- Commit, rollback, cache, and batch behave as expected in a real lifecycle.
 
-Khi ghi log chẩn đoán, chỉ xuất những giá trị cần thiết như tên statement, loại executor hoặc timeout. Không dump toàn bộ biến cấu hình nếu có thể chứa mật khẩu hay thông tin kết nối nhạy cảm.
+When writing diagnostic logs, output only necessary values such as statement name, executor type, or timeout. Do not dump all configuration variables if they may contain passwords or sensitive connection details.
 
-## 12. Các nhầm lẫn thường gặp
+## 12. Common Misconceptions
 
-| Nhận định | Cách hiểu đúng |
+| Statement | Correct Understanding |
 | --- | --- |
-| “Mỗi request phải tạo một Configuration.” | Thường dựng một cấu hình cho factory rồi tái sử dụng; mỗi đơn vị công việc dùng phiên thích hợp. |
-| “Sửa XML là các request sau dùng ngay SQL mới.” | Factory đang chạy giữ cấu hình đã nạp; không có cơ chế đọc lại tự động trong mô hình thông thường. |
-| “Bật camel case sẽ sửa được mọi lỗi ánh xạ.” | Thiết lập này hỗ trợ ánh xạ tự động; vẫn phải kiểm tra tên cột, kiểu Java, resultMap và cấu trúc kết quả. |
-| “Đăng ký interface Mapper đồng nghĩa mọi phương thức có SQL.” | Mỗi phương thức cần câu lệnh tương ứng từ nguồn SQL hợp lệ. |
-| “Configuration dùng chung nên SqlSession cũng dùng chung được.” | Phiên chứa trạng thái thực thi và không được chia sẻ đồng thời giữa các luồng. |
-| “Bật cache là các truy vấn luôn dùng cache cấp hai.” | Cache cấp hai cần khai báo và còn phụ thuộc điều kiện thực thi của statement, phiên và giao dịch. |
-| “Timeout mặc định bảo đảm request kết thúc trong đúng số giây đó.” | Đây là cấu hình statement ở tầng JDBC; thời gian toàn request còn có nhiều thành phần khác. |
-| “Đổi defaultExecutorType sẽ đổi mọi phiên đang mở.” | Loại executor được chọn khi tạo thành phần thực thi; đối tượng đã tạo không tự đổi loại. |
+| "Every request must create a Configuration." | Typically one configuration is built for a factory and reused; each unit of work uses an appropriate session. |
+| "Editing XML makes subsequent requests use the new SQL immediately." | A running factory keeps the loaded configuration; there is no automatic reload mechanism in the standard model. |
+| "Enabling camel case fixes every mapping error." | This setting assists auto-mapping; column names, Java types, resultMaps, and result structures still must be verified. |
+| "Registering a Mapper interface means every method has SQL." | Each method needs a corresponding statement from a valid SQL source. |
+| "Configuration is shared, so SqlSession can be shared too." | A session holds execution state and must not be shared concurrently across threads. |
+| "Enabling cache means queries always use second-level cache." | Second-level cache requires declaration and also depends on execution conditions of the statement, session, and transaction. |
+| "Default timeout guarantees a request finishes in that exact number of seconds." | This is a JDBC-level statement setting; total request time includes many other components. |
+| "Changing defaultExecutorType changes every open session." | Executor type is chosen when creating execution components; already-created objects do not change type automatically. |
 
-## 13. Bài tập củng cố
+## 13. Reinforcement Exercises
 
-### Bài tập 1: Phân loại phạm vi trạng thái
+### Exercise 1: Classifying State Scope
 
-Xếp các mục sau vào nhóm cấu hình dùng chung hoặc trạng thái phiên/lời gọi: `ResultMap`, giá trị `id=42`, `TypeHandlerRegistry`, local cache, `Environment`, đối tượng `Account` vừa đọc.
+Classify the following items into shared configuration or session/call state: `ResultMap`, the value `id=42`, `TypeHandlerRegistry`, local cache, `Environment`, the newly read `Account` object.
 
-**Gợi ý trả lời:** `ResultMap`, `TypeHandlerRegistry` và `Environment` thuộc cấu hình dùng chung. Giá trị `id`, local cache và kết quả `Account` thuộc lời gọi hoặc phiên tương ứng. Một TypeHandler tùy chỉnh cũng cần được thiết kế phù hợp với việc tái sử dụng, không giữ dữ liệu request trong biến instance.
+**Answer hint:** `ResultMap`, `TypeHandlerRegistry`, and `Environment` belong to shared configuration. The `id` value, local cache, and `Account` result belong to the corresponding call or session. A custom TypeHandler must also be designed for reuse, not keeping request data in instance variables.
 
-### Bài tập 2: Giải thích timeout
+### Exercise 2: Explaining Timeout
 
-Cấu hình toàn cục đặt `defaultStatementTimeout=5`, còn statement `findById` đặt `timeout=3`. Hãy giải thích giá trị nào được dùng và vì sao điều này không bảo đảm một request HTTP luôn kết thúc sau ba giây.
+Global configuration sets `defaultStatementTimeout=5`, while the `findById` statement sets `timeout=3`. Explain which value is used and why this does not guarantee an HTTP request always finishes within three seconds.
 
-**Gợi ý trả lời:** statement có timeout riêng là ba giây. Request còn có thể mất thời gian chờ kết nối, xử lý trước/sau SQL hoặc gọi hệ thống khác; hiệu lực hủy truy vấn còn phụ thuộc tầng JDBC và cơ sở dữ liệu.
+**Answer hint:** The statement has its own timeout of three seconds. A request may also spend time waiting for a connection, pre/post-SQL processing, or calling other systems; actual query cancellation effectiveness also depends on the JDBC layer and the database.
 
-### Bài tập 3: Chẩn đoán Mapper bị thiếu
+### Exercise 3: Diagnosing a Missing Mapper
 
-Factory đã dựng thành công nhưng gọi một phương thức Mapper báo không tìm thấy statement. Hãy kiểm tra theo thứ tự: factory đang dùng, interface có được đăng ký, XML có được nạp, namespace có khớp tên đầy đủ của interface, và `id` có khớp tên phương thức.
+The factory built successfully, but calling a Mapper method reports that the statement was not found. Check in order: the factory in use, whether the interface is registered, whether XML was loaded, whether the namespace matches the interface's fully qualified name, and whether `id` matches the method name.
 
-Mục tiêu là nối đúng lời gọi Java với siêu dữ liệu trong `Configuration`, thay vì thêm ngẫu nhiên các thiết lập không liên quan.
+The goal is to properly connect the Java call to the metadata in `Configuration`, rather than randomly adding unrelated settings.
 
-## 14. Các điểm cần ghi nhớ
+## 14. Key Takeaways
 
-`Configuration` là đầu mối cấu hình lúc chạy của MyBatis: nó giữ thiết lập, Mapper, statement, ánh xạ, registry và các thành phần mở rộng. `SqlSessionFactory` dùng cấu hình này để mở phiên; trong phiên, các thành phần thực thi tiếp tục dựa vào cấu hình để xử lý SQL và kết quả.
+`Configuration` is MyBatis's runtime configuration hub: it holds settings, Mappers, statements, mappings, registries, and extension components. `SqlSessionFactory` uses this configuration to open sessions; within a session, execution components continue to rely on configuration to handle SQL and results.
 
-Một cấu hình ổn định giúp SQL do ứng dụng tự viết được thực thi với quy tắc ánh xạ và xử lý kiểu nhất quán. Cách sử dụng thông thường là cấu hình đầy đủ khi khởi động, dùng chung factory, quản lý phiên theo đơn vị công việc và kiểm tra riêng những hành vi cần cơ sở dữ liệu thật.
+A stable configuration allows application-authored SQL to execute with consistent mapping and type-handling rules. Standard usage is to configure thoroughly at startup, share the factory, manage sessions per unit of work, and separately verify behaviors that require a real database.

@@ -1,177 +1,177 @@
-# Vai trò của đánh giá sẵn sàng vận hành (Operational Readiness Review)
+# The role of an Operational Readiness Review (ORR)
 
-Operational Readiness Review (ORR) là hoạt động đánh giá có cấu trúc để xác định một dịch vụ đã đủ khả năng đi vào production và được đội ngũ vận hành hỗ trợ hay chưa. ORR xem xét bằng chứng về quyền sở hữu, độ tin cậy, năng lực hệ thống, khả năng quan sát, quy trình vận hành và ứng phó sự cố. Kết quả của nó giúp nhóm đưa ra quyết định triển khai có căn cứ, đồng thời làm rõ những rủi ro còn tồn tại và người chịu trách nhiệm xử lý.
+An Operational Readiness Review (ORR) is a structured evaluation activity to determine whether a service is sufficiently capable of entering production and being supported by operations teams. ORR examines evidence regarding ownership, reliability, system capacity, observability, operational procedures, and incident response. Its outcome helps teams make grounded deployment decisions while clarifying remaining risks and accountable remediation owners.
 
-Trong phạm vi **DevOps Reliability Operations – Operational Readiness**, ORR nối công việc phát triển với trách nhiệm vận hành lâu dài. Một dịch vụ chỉ thực sự sẵn sàng khi đội ngũ có thể hiểu nó phụ thuộc vào đâu, nhận biết khi nó gặp vấn đề, phản ứng đúng lúc và khôi phục dịch vụ theo mục tiêu đã thống nhất. Việc ứng dụng được chạy thành công trong môi trường kiểm thử là điều kiện cần, nhưng chưa đủ để chứng minh các khả năng đó.
+Within **DevOps Reliability Operations – Operational Readiness**, ORR bridges development work with long-term operational accountability. A service is truly ready only when the team understands what it depends on, recognizes when it degrades, responds promptly, and recovers the service according to agreed targets. Running the application successfully in a test environment is a necessary condition, yet insufficient to prove those capabilities.
 
-## ORR là gì và giữ vai trò nào?
+## What is ORR and what role does it play?
 
-ORR là cuộc rà soát trước khi đưa dịch vụ vào production, hoặc trước một thay đổi lớn làm thay đổi đáng kể rủi ro vận hành. Nhóm phát triển và các bên liên quan cùng kiểm tra xem mô hình hỗ trợ, mục tiêu độ tin cậy, hệ thống giám sát, quy trình xử lý và năng lực phục hồi đã được chuẩn bị hay chưa.
+ORR is a review conducted before bringing a service into production, or ahead of a major change that significantly alters operational risk. The development team and stakeholders jointly verify whether the support model, reliability targets, monitoring systems, handling procedures, and recovery capabilities have been prepared.
 
-ORR có ba vai trò chính:
+ORR serves three primary roles:
 
-1. **Xác nhận khả năng vận hành:** kiểm tra xem có đội ngũ chịu trách nhiệm, có tín hiệu để phát hiện vấn đề, có hướng dẫn để xử lý và có phương án khôi phục hay không.
-2. **Làm lộ rủi ro trước khi chúng ảnh hưởng người dùng:** tìm những khoảng trống như chưa kiểm thử khôi phục dữ liệu, cảnh báo không đến đúng người, phụ thuộc bên ngoài chưa có phương án dự phòng hoặc chưa xác định được giới hạn tải.
-3. **Tạo cơ sở cho quyết định triển khai:** ghi nhận bằng chứng, mức độ ảnh hưởng, biện pháp giảm thiểu và người chấp nhận rủi ro. Nhờ đó, quyết định Go, Conditional Go hoặc No-Go có thể được giải thích và truy lại.
+1. **Verify operability:** check whether an accountable team exists, signals detect issues, instructions guide remediation, and recovery plans exist.
+2. **Surface risks before they impact users:** uncover gaps such as untested data recovery, alerts not reaching the right people, external dependencies lacking fallback plans, or unidentified load limits.
+3. **Provide a basis for deployment decisions:** record evidence, impact severity, mitigations, and risk accepters. As a result, Go, Conditional Go, or No-Go decisions can be explained and traced.
 
-ORR không phải một buổi ký xác nhận hình thức hay một danh sách checkbox để hoàn thành cho đủ. Một mục được đánh dấu “đã có” chỉ có ý nghĩa khi nhóm đưa ra được bằng chứng phù hợp và bằng chứng đó phản ánh trạng thái hiện tại của dịch vụ. ORR cũng không thay thế kiểm thử phần mềm, đánh giá bảo mật, phê duyệt thay đổi hoặc kiểm thử hiệu năng chuyên sâu. Nó kiểm tra xem kết quả của các hoạt động đó đã tạo ra năng lực vận hành cần thiết hay chưa.
+ORR is not a rubber-stamp sign-off or a checkbox list to finish for form's sake. Marking an item "present" is meaningful only when the team provides appropriate evidence reflecting the service's current state. Nor does ORR replace software testing, security assessments, change approvals, or deep performance testing. It checks whether the outputs of those activities have established the necessary operational capability.
 
-## Những câu hỏi ORR cần trả lời
+## Questions ORR needs to answer
 
-Phạm vi cụ thể phụ thuộc vào mức độ quan trọng, kiến trúc và rủi ro của từng dịch vụ. Tuy vậy, một cuộc ORR hữu ích thường trả lời được các nhóm câu hỏi sau.
+Specific scope depends on each service's criticality, architecture, and risk. Still, a useful ORR typically answers the following groups of questions.
 
-| Lĩnh vực | Câu hỏi cần trả lời | Ví dụ bằng chứng |
+| Area | Questions to answer | Examples of evidence |
 |---|---|---|
-| Quyền sở hữu và hỗ trợ | Đội ngũ nào sở hữu dịch vụ? Ai trực, ai tiếp nhận và ai có quyền quyết định khi xảy ra sự cố? | Service catalog, owner, lịch on-call, danh sách liên hệ và tuyến escalation đã được xác nhận |
-| SLI, SLO và tác động người dùng | Điều gì thể hiện dịch vụ đang hoạt động tốt? Mức chất lượng nào đã cam kết? | SLI đo được, SLO có phạm vi và cửa sổ thời gian rõ ràng, dashboard theo hành trình người dùng, chính sách error budget |
-| Khả năng quan sát và cảnh báo | Nhóm có phát hiện được lỗi, độ trễ, suy giảm và cạn tài nguyên trước khi ảnh hưởng lan rộng không? | Metrics, logs, traces, dashboard, định nghĩa alert, kết quả kiểm thử tuyến gửi cảnh báo |
-| Năng lực và khả năng chịu lỗi | Dịch vụ đáp ứng tải dự kiến và xử lý được sự cố ở dependency hoặc hạ tầng như thế nào? | Kết quả load test, giới hạn tài nguyên, sơ đồ dependency, kiểm thử failover, kế hoạch capacity |
-| Sao lưu và khôi phục | Có thể khôi phục dữ liệu và dịch vụ trong thời gian chấp nhận được không? | Chính sách backup, kết quả restore test, RTO và RPO được thống nhất, quy trình disaster recovery |
-| Triển khai và thay đổi | Có thể phát hành an toàn, phát hiện lỗi sau phát hành và quay lui khi cần không? | Release plan, canary hoặc progressive delivery, feature flag, rollback/roll-forward procedure, kết quả diễn tập |
-| Runbook và công việc thường ngày | Người trực có thể thực hiện các thao tác thường gặp mà không phải dựa vào trí nhớ của tác giả hệ thống không? | Runbook, hướng dẫn bảo trì, xử lý job lỗi, quản lý dung lượng và quy trình thao tác có rủi ro |
-| Ứng phó sự cố | Khi có sự cố, ai điều phối, ai xử lý kỹ thuật và ai truyền thông tình hình? | Incident response plan, severity definition, escalation path, mẫu thông báo và kết quả tabletop exercise |
-| Bảo mật và dữ liệu | Quyền truy cập, bí mật, dữ liệu nhạy cảm và yêu cầu kiểm toán có được kiểm soát trong vận hành không? | Access review, secret management, audit log, chính sách lưu giữ và quy trình xử lý dữ liệu |
-| Phụ thuộc bên ngoài | Dịch vụ phụ thuộc vào hệ thống, nhà cung cấp hoặc nhóm nào? Khi họ gián đoạn thì điều gì xảy ra? | Dependency map, SLA hoặc cam kết hỗ trợ, giới hạn quota, thông tin liên hệ và phương án degraded mode |
+| Ownership and support | Which team owns the service? Who is on call, who receives alerts, and who holds decision authority during incidents? | Verified service catalog, owner, on-call schedule, contact list, and escalation path |
+| SLIs, SLOs, and user impact | What shows the service is working well? What level of quality is committed? | Measurable SLIs, SLOs with clear scope and time windows, user-journey dashboards, error budget policy |
+| Observability and alerting | Can the team detect errors, latency, degradation, and resource exhaustion before impact spreads? | Metrics, logs, traces, dashboards, alert definitions, alert routing test results |
+| Capacity and fault tolerance | How does the service handle expected load and cope with dependency or infrastructure failures? | Load test results, resource limits, dependency diagrams, failover tests, capacity plans |
+| Backup and recovery | Can data and the service be restored within an acceptable timeframe? | Backup policy, restore test results, agreed RTO and RPO, disaster recovery procedures |
+| Deployment and changes | Can releases be deployed safely, post-release errors detected, and rollbacks executed when needed? | Release plan, canary or progressive delivery, feature flags, rollback/roll-forward procedures, drill results |
+| Runbooks and routine tasks | Can on-call responders perform routine operations without relying on the system author's memory? | Runbooks, maintenance guides, failed-job handling, capacity management, and risky operation procedures |
+| Incident response | When an incident occurs, who coordinates, who handles technical work, and who communicates status? | Incident response plan, severity definitions, escalation paths, notification templates, tabletop exercise results |
+| Security and data | Are access permissions, secrets, sensitive data, and audit requirements controlled in operations? | Access reviews, secret management, audit logs, retention policies, and data handling procedures |
+| External dependencies | Which systems, providers, or teams does the service depend on? What happens when they go down? | Dependency map, SLAs or support commitments, quota limits, contact info, and degraded-mode plans |
 
-Không phải mọi dịch vụ đều cần cùng một mức kiểm soát. Một dịch vụ nội bộ ít quan trọng có thể có yêu cầu phục hồi đơn giản hơn một dịch vụ xử lý giao dịch cốt lõi. Nhóm cần điều chỉnh phạm vi theo mức độ ảnh hưởng, nghĩa vụ dữ liệu, kiến trúc và kỳ vọng của người dùng; các rủi ro nghiêm trọng vẫn phải được xử lý dù dịch vụ có quy mô nhỏ.
+Not every service requires the same level of control. A low-criticality internal service may have simpler recovery requirements than a core transaction-processing service. Teams should tailor scope to impact level, data obligations, architecture, and user expectations; severe risks must still be addressed regardless of how small the service is.
 
-## Bằng chứng quyết định chất lượng của ORR
+## Evidence determines the quality of an ORR
 
-ORR phải dựa trên bằng chứng có thể kiểm tra, có nguồn gốc và còn hiệu lực. Tài liệu thiết kế cho biết hệ thống được dự định hoạt động như thế nào; kết quả kiểm thử, dashboard và diễn tập cho biết hệ thống cùng đội ngũ thực sự hoạt động ra sao.
+ORR must rely on evidence that is verifiable, traceable to a source, and still valid. Design documents show how the system is intended to work; test results, dashboards, and drills show how the system and team actually work.
 
-Ví dụ, câu trả lời “đã cấu hình cảnh báo” chưa chứng minh người trực sẽ nhận được thông tin khi dịch vụ hỏng. Bằng chứng tốt hơn là định nghĩa cảnh báo, điều kiện kích hoạt, đích nhận, người chịu trách nhiệm và kết quả của một lần kiểm thử gửi cảnh báo. Tương tự, có lịch backup không chứng minh dữ liệu có thể khôi phục; nhóm cần kết quả restore test và thời gian thực tế để đối chiếu với RTO/RPO.
+For example, answering "alerts are configured" does not prove on-call engineers will receive notifications when the service breaks. Better evidence includes alert definitions, trigger conditions, routing targets, accountable owners, and the result of a test alert delivery. Similarly, having a backup schedule does not prove data can be restored; teams need restore test results and actual durations to compare against RTO/RPO.
 
-Một bằng chứng hữu ích thường có các đặc điểm:
+Useful evidence typically has these characteristics:
 
-- **Liên quan trực tiếp:** chứng minh một yêu cầu vận hành cụ thể, thay vì chỉ cho thấy nhóm đã tạo ra một tài liệu.
-- **Có thể xác minh:** người rà soát có thể mở dashboard, xem kết quả kiểm thử, kiểm tra cấu hình hoặc quan sát một lần diễn tập.
-- **Cập nhật:** phản ánh phiên bản, môi trường và cấu hình sắp triển khai. Bằng chứng cũ cần được đánh giá lại khi hệ thống đã thay đổi.
-- **Có ngữ cảnh:** nêu phạm vi, điều kiện thử nghiệm, kết quả và giới hạn. Một bài kiểm thử tải không có thông tin về mức tải hoặc cấu hình không đủ để kết luận về capacity.
-- **Có người sở hữu:** xác định ai duy trì bằng chứng và ai chịu trách nhiệm khi nó không còn đúng.
+- **Directly relevant:** proves a specific operational requirement rather than merely showing the team created a document.
+- **Verifiable:** reviewers can open dashboards, inspect test results, verify configurations, or observe a drill.
+- **Current:** reflects the version, environment, and configuration about to be deployed. Stale evidence must be re-evaluated when the system has changed.
+- **Contextualized:** states scope, test conditions, outcomes, and limits. A load test lacking load levels or configuration details is insufficient to draw capacity conclusions.
+- **Owned:** identifies who maintains the evidence and who is accountable when it becomes inaccurate.
 
-Khi chưa có bằng chứng, trạng thái phù hợp là “chưa xác minh” hoặc “còn thiếu”, không phải mặc định đạt. Nhóm có thể chấp nhận một rủi ro còn lại trong một số trường hợp, nhưng cần ghi rõ tác động, biện pháp giảm thiểu, thời hạn và người có thẩm quyền chấp nhận.
+When evidence is missing, the appropriate status is "unverified" or "incomplete," rather than defaulting to passed. Teams may accept a residual risk in certain cases, but must document impact, mitigations, expiration date, and the authorized accepter.
 
-## Thời điểm tổ chức ORR
+## When to hold an ORR
 
-Nên xem xét khả năng vận hành từ giai đoạn thiết kế, thay vì chờ đến sát ngày phát hành mới phát hiện thiếu runbook hoặc chưa có đội ngũ on-call. Các yêu cầu về SLI/SLO, logging, phân quyền, backup và rollback thường ảnh hưởng đến kiến trúc; xử lý chúng sớm sẽ ít tốn kém hơn.
+Operability should be considered from the design phase, rather than waiting until right before release day only to discover missing runbooks or no on-call team. Requirements for SLIs/SLOs, logging, authorization, backups, and rollback frequently affect architecture; addressing them early is far less costly.
 
-Một cuộc rà soát chính thức thường diễn ra trước lần triển khai production đầu tiên. Nhóm cũng nên đánh giá lại khi có thay đổi làm tăng hoặc thay đổi đáng kể rủi ro, chẳng hạn:
+A formal review usually takes place before the first production deployment. Teams should also re-evaluate when changes significantly increase or alter risk, such as:
 
-- Chuyển nền tảng, thay đổi kiến trúc hoặc thay một dependency quan trọng.
-- Tăng mạnh lưu lượng, mở rộng phạm vi người dùng hoặc đưa vào một luồng nghiệp vụ trọng yếu.
-- Thay đổi cách lưu trữ, xử lý hoặc khôi phục dữ liệu.
-- Thay đổi mô hình trực, quyền sở hữu, tuyến hỗ trợ hoặc nhà cung cấp vận hành.
-- Sau một sự cố nghiêm trọng cho thấy giả định về khả năng phát hiện, phản ứng hoặc phục hồi không còn đúng.
+- Migrating platforms, changing architecture, or replacing a critical dependency.
+- Sharply increasing traffic, expanding user scope, or introducing a critical business flow.
+- Changing how data is stored, processed, or recovered.
+- Changing on-call models, ownership, support paths, or operational vendors.
+- Following a severe incident that reveals assumptions about detection, response, or recovery no longer hold.
 
-ORR không nhất thiết phải là một cuộc họp lớn cho mọi lần phát hành. Với thay đổi nhỏ, nhóm có thể dùng quy trình rà soát nhẹ hơn nếu rủi ro thấp và bằng chứng hiện có vẫn phù hợp. Điều quan trọng là có lý do rõ ràng cho mức độ rà soát được chọn.
+An ORR does not have to be a large meeting for every release. For minor changes, teams can use a lighter review process if risk is low and existing evidence remains valid. What matters is having a clear rationale for the chosen depth of review.
 
-## Quy trình tổ chức một cuộc ORR
+## Process for running an ORR
 
-### 1. Xác định phạm vi và mức độ quan trọng
+### 1. Define scope and criticality
 
-Làm rõ dịch vụ nào được đánh giá, phiên bản hoặc thay đổi nào sắp triển khai, người dùng và dữ liệu nào bị ảnh hưởng, cùng các dependency quan trọng. Thống nhất mức độ quan trọng của dịch vụ và mục tiêu vận hành liên quan. Nếu ranh giới dịch vụ hoặc chủ sở hữu chưa rõ, đó đã là một phát hiện cần xử lý.
+Clarify which service is being evaluated, which version or change is about to deploy, which users and data are affected, and critical dependencies. Agree on service criticality and related operational targets. If service boundaries or owners are unclear, that is already a finding to resolve.
 
-### 2. Thu thập bằng chứng trước buổi rà soát
+### 2. Collect evidence prior to the review
 
-Service owner phối hợp với các nhóm phát triển, nền tảng, SRE/operations và bảo mật để tập hợp tài liệu và kết quả kiểm chứng. Nên cung cấp đường dẫn trực tiếp đến dashboard, runbook, kết quả kiểm thử và cấu hình liên quan. Người tham gia cần có thời gian xem trước để buổi ORR tập trung vào các câu hỏi, điểm thiếu và rủi ro thay vì đọc tài liệu lần đầu.
+The service owner coordinates with development, platform, SRE/operations, and security teams to gather relevant documentation and verification results. Direct links to dashboards, runbooks, test results, and configurations should be provided. Participants need time to review beforehand so the ORR session focuses on questions, gaps, and risks rather than reading documents for the first time.
 
-### 3. Đánh giá theo kịch bản vận hành
+### 3. Evaluate against operational scenarios
 
-Không chỉ hỏi “đã có chưa”, hãy đặt câu hỏi “điều gì xảy ra nếu…”. Ví dụ:
+Do not only ask "does it exist"; ask "what happens if...". For example:
 
-- Nếu tỷ lệ lỗi tăng đột ngột sau phát hành, ai nhận cảnh báo và dashboard nào giúp khoanh vùng?
-- Nếu database hết kết nối, dịch vụ suy giảm như thế nào và nhóm có thể giảm tác động ra sao?
-- Nếu một dependency bên ngoài ngừng hoạt động, có timeout, retry, circuit breaker hoặc degraded mode phù hợp không?
-- Nếu cần quay lui phiên bản, thay đổi schema dữ liệu có tương thích với phiên bản cũ không?
-- Nếu vùng triển khai chính gặp sự cố, quy trình khôi phục có đáp ứng RTO/RPO đã thống nhất không?
+- If error rates spike after release, who receives alerts and which dashboard helps isolate the cause?
+- If the database exhausts connections, how does the service degrade and how can the team mitigate impact?
+- If an external dependency goes down, are appropriate timeouts, retries, circuit breakers, or degraded modes in place?
+- If a version rollback is needed, are data schema changes compatible with the old version?
+- If the primary deployment region fails, does the recovery process meet agreed RTO/RPO?
 
-Với các kịch bản quan trọng, nhóm nên diễn tập hoặc kiểm thử trong môi trường phù hợp. Tabletop exercise giúp xác minh vai trò và luồng phối hợp; thử nghiệm kỹ thuật giúp kiểm chứng hành vi thực tế của hệ thống. Một buổi thảo luận không thể thay thế các kiểm thử cần thiết.
+For critical scenarios, teams should drill or test in an appropriate environment. Tabletop exercises verify roles and coordination flows; technical tests verify actual system behavior. A discussion cannot substitute for necessary testing.
 
-### 4. Ghi nhận phát hiện và kế hoạch xử lý
+### 4. Record findings and remediation plans
 
-Mỗi phát hiện nên mô tả điều kiện quan sát được, rủi ro đối với người dùng hoặc hoạt động vận hành, mức độ nghiêm trọng, biện pháp khắc phục, người phụ trách và thời hạn. Phân biệt lỗi chặn triển khai với vấn đề có thể chấp nhận tạm thời. Nếu có biện pháp giảm thiểu, cần nêu cách kiểm tra biện pháp đó có hiệu quả.
+Each finding should describe the observed condition, risk to users or operations, severity level, remediation action, accountable owner, and due date. Distinguish release-blocking issues from temporarily acceptable ones. If a mitigation exists, specify how to verify that mitigation works.
 
-Một bản ghi phát hiện ngắn gọn có thể theo mẫu:
+A concise finding record can follow this template:
 
-| Trường | Nội dung cần ghi |
+| Field | Content to record |
 |---|---|
-| Phát hiện | Điều gì chưa đạt hoặc chưa được xác minh? |
-| Bằng chứng | Liên kết, kết quả kiểm thử hoặc quan sát hỗ trợ nhận định |
-| Tác động | Người dùng, dữ liệu hoặc hoạt động nào có thể bị ảnh hưởng? |
-| Mức độ | Critical, High, Medium hoặc Low theo thang phân loại của tổ chức |
-| Hành động | Khắc phục hoặc biện pháp giảm thiểu cụ thể |
-| Chủ sở hữu và hạn xử lý | Một người/đội chịu trách nhiệm và thời điểm cần hoàn tất |
-| Trạng thái quyết định | Chặn triển khai, chấp nhận có điều kiện hoặc đã đóng |
+| Finding | What is unmet or unverified? |
+| Evidence | Links, test results, or observations supporting the assessment |
+| Impact | Which users, data, or operations could be affected? |
+| Severity | Critical, High, Medium, or Low per organizational scale |
+| Action | Concrete remediation or mitigation |
+| Owner and due date | A single accountable person/team and completion deadline |
+| Decision status | Release blocker, conditionally accepted, or closed |
 
-### 5. Đưa ra quyết định và theo dõi sau quyết định
+### 5. Make a decision and track post-decision actions
 
-Người có thẩm quyền cùng service owner xem xét bằng chứng và các rủi ro còn lại để quyết định. Quyết định cần được ghi lại cùng phạm vi, phiên bản, người tham gia, điều kiện và các ngoại lệ đã chấp nhận. Những điều kiện được chấp nhận phải có cơ chế theo dõi để không bị quên sau khi phát hành.
+Authorized decision-makers and the service owner review evidence and residual risks to reach a decision. The decision must be recorded alongside scope, version, participants, conditions, and accepted exceptions. Accepted conditions require a tracking mechanism so they are not forgotten after release.
 
-## Vai trò của các bên tham gia
+## Roles of participants
 
-ORR là trách nhiệm phối hợp. Một cá nhân hoặc một nhóm có thể điều phối cuộc rà soát, nhưng không thể thay mọi bên xác nhận các năng lực thuộc phạm vi của họ.
+ORR is a shared responsibility. One person or team may coordinate the review, yet cannot confirm capabilities belonging to other parties on their behalf.
 
-| Vai trò | Trách nhiệm trong ORR |
+| Role | Responsibility in ORR |
 |---|---|
-| Service owner | Chịu trách nhiệm tổng thể về mức sẵn sàng, phạm vi dịch vụ, rủi ro còn lại và kế hoạch xử lý |
-| Nhóm phát triển | Cung cấp hiểu biết về thiết kế, dependency, hành vi lỗi, kiểm thử, phát hành và rollback |
-| SRE / Platform / Operations | Rà soát SLI/SLO, observability, capacity, độ bền, cảnh báo, runbook và khả năng hỗ trợ |
-| On-call / Incident responder | Xác nhận tuyến nhận cảnh báo, quyền truy cập, quy trình escalation và khả năng thực thi hướng dẫn khi có sự cố |
-| Security / Privacy | Xem xét các kiểm soát bảo mật, quyền truy cập, bí mật và yêu cầu bảo vệ dữ liệu thuộc phạm vi liên quan |
-| Product / Business owner | Làm rõ mức ảnh hưởng đến người dùng, ưu tiên nghiệp vụ và mức rủi ro có thể chấp nhận |
-| Người phê duyệt triển khai | Đưa ra quyết định theo thẩm quyền và xác nhận việc chấp nhận rủi ro nếu có |
+| Service owner | Holds overall accountability for readiness, service scope, residual risks, and remediation plans |
+| Development team | Supplies knowledge of design, dependencies, failure behavior, testing, release, and rollback |
+| SRE / Platform / Operations | Reviews SLIs/SLOs, observability, capacity, resilience, alerts, runbooks, and supportability |
+| On-call / Incident responder | Verifies alert routing, access permissions, escalation procedures, and ability to execute instructions during incidents |
+| Security / Privacy | Reviews security controls, access permissions, secrets, and applicable data protection requirements |
+| Product / Business owner | Clarifies user impact, business priorities, and acceptable risk levels |
+| Deployment approver | Makes decisions within authority and confirms risk acceptance if applicable |
 
-Ở đội ngũ nhỏ, một người có thể đảm nhiệm nhiều vai trò. Dù vậy, trách nhiệm phải được nêu rõ để khi xảy ra sự cố không có khoảng trống giữa “người xây dựng” và “người vận hành”.
+In small teams, one person may hold multiple roles. Even so, responsibilities must be stated clearly so no gap emerges between "builders" and "operators" during an incident.
 
-## Ba kết quả quyết định thường gặp
+## Three common decision outcomes
 
-| Quyết định | Ý nghĩa | Điều kiện đi kèm |
+| Decision | Meaning | Accompanying conditions |
 |---|---|---|
-| **Go** | Bằng chứng cho thấy các yêu cầu vận hành quan trọng đã được đáp ứng; có thể triển khai trong phạm vi đã rà soát. | Các phát hiện quan trọng đã đóng hoặc được xử lý theo quy trình chấp nhận rủi ro của tổ chức. |
-| **Conditional Go** | Có thể triển khai khi một số điều kiện và biện pháp giảm thiểu cụ thể được đáp ứng. | Mỗi điều kiện có chủ sở hữu, thời hạn, cách xác minh, phương án giảm thiểu và người chấp nhận rủi ro. Cần nêu rõ điều kiện nào phải hoàn tất trước triển khai và điều kiện nào được theo dõi sau triển khai. |
-| **No-Go** | Rủi ro hiện tại vượt mức có thể chấp nhận hoặc thiếu năng lực thiết yếu để vận hành an toàn. | Dừng triển khai cho đến khi các vấn đề chặn được khắc phục và đánh giá lại bằng chứng. |
+| **Go** | Evidence shows critical operational requirements are met; deployment can proceed within reviewed scope. | Critical findings are closed or handled through the organization's risk acceptance process. |
+| **Conditional Go** | Can deploy once specific conditions and mitigations are satisfied. | Each condition has an owner, deadline, verification method, mitigation plan, and risk accepter. Clearly specify which conditions must finish pre-deploy and which are tracked post-deploy. |
+| **No-Go** | Current risk exceeds acceptable levels or essential capabilities for safe operations are missing. | Halt deployment until blocking issues are resolved and evidence is re-evaluated. |
 
-Các dấu hiệu thường dẫn đến No-Go gồm chưa xác định được chủ sở hữu hoặc tuyến trực, không có cách phát hiện sự cố ảnh hưởng nghiêm trọng đến người dùng, không thể quay lui một thay đổi nguy hiểm, chưa chứng minh được khả năng khôi phục dữ liệu quan trọng, hoặc còn rủi ro bảo mật nghiêm trọng chưa được xử lý. Ngưỡng quyết định cụ thể phải theo chính sách và mức độ quan trọng của tổ chức.
+Signs typically leading to No-Go include unidentified owners or on-call paths, inability to detect incidents severely impacting users, inability to roll back a risky change, unproven recovery capability for critical data, or unaddressed severe security risks. Specific decision thresholds must follow organizational policy and criticality levels.
 
-Conditional Go không nên trở thành cách hợp thức hóa mọi thiếu sót. Chỉ dùng khi rủi ro được hiểu rõ, có biện pháp giảm thiểu thực tế và người có thẩm quyền chấp nhận. Nếu điều kiện không có chủ sở hữu, không có hạn xử lý hoặc không thể xác minh, quyết định đó không tạo ra sự kiểm soát có ý nghĩa.
+Conditional Go must not become a way to legitimize every omission. Use it only when risk is clearly understood, practical mitigations exist, and an authorized person accepts it. If a condition lacks an owner, deadline, or verification method, that decision establishes no meaningful control.
 
-Không nên gộp mọi tiêu chí thành một điểm số duy nhất rồi coi điểm cao là đủ điều kiện triển khai. Một số thiếu sót có thể là rủi ro chặn tuyệt đối dù phần còn lại đạt tốt. Cần xem xét tính chất và tác động của từng phát hiện, đặc biệt với dữ liệu, bảo mật, khả năng phát hiện và phục hồi.
+Do not collapse all criteria into a single score and treat a high score as sufficient for deployment. Certain omissions can be absolute blockers even if everything else scores well. Consider the nature and impact of each finding, particularly regarding data, security, detectability, and recoverability.
 
-## Ví dụ: rà soát một dịch vụ xử lý đơn hàng
+## Example: reviewing an order-processing service
 
-Giả sử nhóm chuẩn bị đưa dịch vụ xử lý đơn hàng vào production. Nhóm không chỉ xác nhận API trả về kết quả đúng trong kiểm thử chức năng mà còn cần chứng minh cách dịch vụ được hỗ trợ khi lưu lượng tăng hoặc dependency gặp lỗi.
+Suppose a team is preparing to put an order-processing service into production. Not only must they confirm the API returns accurate results in functional tests, they must also prove how the service is supported when traffic rises or dependencies fail.
 
-Trong ORR, nhóm có thể đưa ra các bằng chứng sau:
+During the ORR, the team can present the following evidence:
 
-- **Quyền sở hữu:** service catalog ghi rõ đội ngũ phụ trách; lịch on-call và tuyến escalation đã được kiểm tra.
-- **Độ tin cậy:** SLI theo dõi tỷ lệ tạo đơn thành công và độ trễ của luồng xử lý; SLO được thống nhất với product owner.
-- **Quan sát:** dashboard hiển thị request rate, error rate, latency, saturation và lỗi từ các dependency quan trọng.
-- **Cảnh báo:** nhóm kích hoạt thử một điều kiện cảnh báo để xác nhận thông báo đến đúng kênh và người trực có thể tiếp nhận.
-- **Năng lực:** kết quả load test thể hiện hành vi ở mức tải dự kiến; giới hạn kết nối và tài nguyên của database đã được xem xét.
-- **Phục hồi:** nhóm thực hiện restore test và ghi nhận thời gian; quy trình failover hoặc khôi phục được kiểm tra theo mục tiêu đã thống nhất.
-- **Thay đổi:** nhóm thử quy trình rollback, bao gồm tính tương thích giữa phiên bản ứng dụng và schema dữ liệu.
-- **Ứng phó sự cố:** runbook mô tả cách xử lý khi database không nhận kết nối và cách chuyển cấp khi lỗi kéo dài.
+- **Ownership:** the service catalog identifies the owning team; on-call schedules and escalation paths have been tested.
+- **Reliability:** SLIs track order-creation success rate and processing flow latency; SLOs are agreed with the product owner.
+- **Observability:** dashboards display request rate, error rate, latency, saturation, and errors from critical dependencies.
+- **Alerting:** the team triggers a test alert condition to verify notifications reach the right channel and on-call responders can acknowledge.
+- **Capacity:** load test results demonstrate behavior at expected load; database connection limits and resources have been reviewed.
+- **Recovery:** the team runs a restore test and records duration; failover or recovery procedures are tested against agreed targets.
+- **Changes:** the team tests the rollback procedure, including compatibility between application versions and data schemas.
+- **Incident response:** runbooks explain how to handle the database rejecting connections and how to escalate when errors persist.
 
-Giả sử buổi rà soát phát hiện cảnh báo lỗi tạo đơn đã có nhưng chưa được thử nghiệm đầu-cuối. Nhóm cần xác minh điều kiện kích hoạt, tuyến gửi và khả năng người trực nhận biết mức độ ảnh hưởng. Nếu đây là tín hiệu thiết yếu để phát hiện gián đoạn luồng nghiệp vụ, phát hiện này có thể chặn triển khai cho đến khi được kiểm chứng. Sau khi nhóm hoàn tất kiểm thử và cập nhật bằng chứng, người phê duyệt có thể xem xét lại quyết định.
+Suppose the review discovers that an order-creation error alert exists yet has never been tested end-to-end. The team must verify trigger conditions, routing paths, and whether on-call engineers can recognize impact severity. If this is an essential signal for detecting business-flow disruption, this finding may block deployment until verified. Once the team completes testing and updates evidence, the approver can reconsider the decision.
 
-Ví dụ này cho thấy ORR đánh giá khả năng vận hành thực tế của toàn bộ dịch vụ và đội ngũ hỗ trợ. Nó không chỉ đánh giá một thành phần riêng lẻ hay sự tồn tại của tài liệu.
+This example shows ORR assesses the practical operability of the entire service and its support team. It does not assess merely a single isolated component or the existence of documentation.
 
-## Những sai lầm thường gặp
+## Common mistakes
 
-- **Biến ORR thành thủ tục checkbox:** các mục được đánh dấu hoàn thành mà không kiểm tra kết quả hoặc tính hiệu lực của bằng chứng.
-- **Tổ chức quá muộn:** những vấn đề kiến trúc như thiếu telemetry, không có khả năng rollback hoặc chưa thiết kế backup chỉ được phát hiện sát ngày phát hành.
-- **Không có người chịu trách nhiệm:** phát hiện được ghi lại nhưng không có owner hoặc hạn xử lý, khiến chúng biến mất sau cuộc họp.
-- **Nhầm lẫn giữa có tài liệu và có năng lực:** runbook chưa từng được thực hiện, backup chưa từng restore, cảnh báo chưa từng được kiểm tra.
-- **Bỏ qua dependency:** chỉ đánh giá ứng dụng chính mà không xem xét database, hàng đợi, dịch vụ định danh, nhà cung cấp hoặc quota.
-- **Dùng một điểm số tổng hợp để che rủi ro nghiêm trọng:** nhiều tiêu chí tốt không bù được một thiếu sót có thể gây mất dữ liệu hoặc không thể khôi phục.
-- **Không xem xét lại sau thay đổi:** bằng chứng từng đúng nhưng kiến trúc, lưu lượng, quyền sở hữu hoặc quy trình hỗ trợ đã thay đổi.
+- **Turning ORR into a checkbox exercise:** items are marked complete without inspecting results or evidence validity.
+- **Holding it too late:** architectural issues such as missing telemetry, lack of rollback capability, or un-designed backups surface right before release day.
+- **Lacking accountable owners:** findings are logged without an owner or deadline, causing them to vanish after the meeting.
+- **Confusing documentation with capability:** runbooks never executed, backups never restored, alerts never tested.
+- **Ignoring dependencies:** evaluating only the core application while overlooking databases, queues, identity services, providers, or quotas.
+- **Using an aggregate score to hide severe risk:** many passing criteria cannot offset an omission that causes data loss or unrecoverability.
+- **Failing to re-review after changes:** evidence was once valid, yet architecture, traffic, ownership, or support procedures have changed.
 
-## Duy trì giá trị của ORR sau khi triển khai
+## Sustaining ORR value after deployment
 
-Quyết định Go chỉ xác nhận mức sẵn sàng trong phạm vi và thời điểm đã đánh giá. Sau triển khai, nhóm vẫn cần theo dõi các SLI/SLO, kiểm tra cảnh báo, quan sát lỗi và xác minh các điều kiện Conditional Go đã được đóng. Các đợt phát hành lớn, thay đổi dependency và sự cố thực tế có thể làm thay đổi kết luận trước đó.
+A Go decision only confirms readiness for the reviewed scope and point in time. After deployment, teams must still monitor SLIs/SLOs, check alerts, watch errors, and verify Conditional Go conditions are closed. Major releases, dependency changes, and real incidents can alter prior conclusions.
 
-Tổ chức có thể đánh giá hiệu quả của ORR bằng những tín hiệu như tỷ lệ dịch vụ quan trọng có owner và tuyến trực rõ ràng, tỷ lệ phát hiện nghiêm trọng được đóng đúng hạn, tỷ lệ cảnh báo thiết yếu đã được kiểm thử, kết quả restore/rollback exercise và các sự cố sau triển khai có nguyên nhân từ thiếu chuẩn bị vận hành. Các chỉ số này giúp cải thiện quy trình, nhưng không nên trở thành mục tiêu hình thức để chạy theo số lượng cuộc rà soát.
+Organizations can evaluate ORR effectiveness using signals such as the percentage of critical services with clear owners and on-call paths, percentage of severe findings closed on time, percentage of essential alerts tested, restore/rollback exercise outcomes, and post-deployment incidents caused by lack of operational preparation. These metrics help improve the process, yet should not become hollow targets chasing review counts.
 
-Một hồ sơ ORR tối thiểu nên lưu lại tên dịch vụ và phiên bản được đánh giá, phạm vi, ngày rà soát, người tham gia, liên kết bằng chứng, các phát hiện, quyết định, người chấp nhận rủi ro và thời hạn xử lý. Hồ sơ cần được cập nhật khi điều kiện đã thay đổi để đội ngũ vận hành có thể dựa vào đó trong các lần phát hành và điều tra sự cố tiếp theo.
+A minimal ORR record should retain the evaluated service name and version, scope, review date, participants, evidence links, findings, decision, risk accepter, and remediation deadlines. Records should be updated when conditions change so operations teams can rely on them during subsequent releases and incident investigations.
 
-ORR có giá trị khi nó giúp tổ chức trả lời bằng bằng chứng rằng dịch vụ đã có người chịu trách nhiệm, có mục tiêu độ tin cậy rõ ràng, có thể phát hiện và ứng phó với vấn đề, đồng thời có phương án phục hồi phù hợp với tác động đối với người dùng. Khi những năng lực đó được xác minh và rủi ro còn lại được quản lý minh bạch, quyết định đưa dịch vụ vào production sẽ có cơ sở vững chắc hơn.
+An ORR is valuable when it helps the organization prove with evidence that a service has an accountable owner, clear reliability targets, the ability to detect and respond to issues, and a recovery plan aligned with user impact. When those capabilities are verified and residual risks are managed transparently, the decision to put a service into production rests on a far firmer foundation.

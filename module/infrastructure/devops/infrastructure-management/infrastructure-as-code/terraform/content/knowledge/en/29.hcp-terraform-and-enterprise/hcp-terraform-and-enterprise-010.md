@@ -1,557 +1,557 @@
-# Xác minh điều kiện gói dịch vụ, phạm vi tính năng và trách nhiệm vận hành
+# Verifying Service Plan Eligibility, Feature Scope, and Operational Responsibilities
 
-Khi chọn HCP Terraform hoặc Terraform Enterprise, cần xác minh ba điều trước khi thiết kế quy trình triển khai: **gói dịch vụ hoặc license có quyền sử dụng tính năng cần thiết không, tính năng đó áp dụng ở phạm vi nào, và bên nào chịu trách nhiệm vận hành từng thành phần**. Một tính năng xuất hiện trong tài liệu sản phẩm không có nghĩa mọi organization, workspace hoặc bản cài đặt đều đã được cấp quyền sử dụng. Tương tự, có quyền truy cập giao diện không đồng nghĩa người dùng có quyền cấu hình hoặc thực thi tính năng đó.
+When choosing HCP Terraform or Terraform Enterprise, three things must be verified before designing deployment workflows: **whether your service plan or license entitles you to the required features, at what scope each feature applies, and which party is responsible for operating each component**. Seeing a feature documented in product guides does not mean every organization, workspace, or installation is entitled to use it. Likewise, having UI access does not mean a user has permission to configure or execute that feature.
 
-Điều kiện sử dụng có thể phụ thuộc vào plan/edition, hợp đồng, phiên bản sản phẩm, cấu hình organization, quyền của team, execution mode và giới hạn tài nguyên. HCP Terraform là dịch vụ SaaS do HashiCorp vận hành; Terraform Enterprise là nền tảng self-managed mà tổ chức triển khai và vận hành. Hai mô hình có thể cung cấp nhiều khả năng tương tự, nhưng trách nhiệm, cách cấp phép, nhịp nâng cấp và cách kiểm soát hạ tầng khác nhau.
+Eligibility can depend on plan/edition, contracts, product versions, organization settings, team permissions, execution modes, and resource limits. HCP Terraform is a SaaS service operated by HashiCorp; Terraform Enterprise is a self-managed platform deployed and operated by the organization. Both models offer many similar capabilities, yet responsibilities, licensing models, upgrade cadences, and infrastructure controls differ.
 
-Trong module **DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM**, bài thuộc chương **HCP Terraform và Enterprise**. Nội dung hướng dẫn kiểm tra entitlement, xác định phạm vi tính năng, phân biệt feature với quota và usage, đánh giá trách nhiệm SaaS/self-managed, và lập quy trình xác minh trước khi cam kết kiến trúc hoặc chi phí.
+In the **DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM** module, this lesson belongs to the **HCP Terraform and Enterprise** chapter. It guides how to verify entitlements, determine feature scope, distinguish features from quotas and usage, evaluate SaaS vs. self-managed responsibilities, and establish a verification workflow before committing to an architecture or cost model.
 
-## 1. Vì sao phải xác minh gói dịch vụ và phạm vi tính năng?
+## 1. Why verify service plans and feature scopes?
 
-HCP Terraform và Terraform Enterprise cung cấp một nền tảng quản lý workspace, run, state, policy, quyền và thực thi Terraform. Tuy nhiên, các tính năng có thể khác nhau theo gói dịch vụ, license, phiên bản hoặc cấu hình đã bật.
+HCP Terraform and Terraform Enterprise provide a platform for managing workspaces, runs, state, policies, permissions, and Terraform execution. However, features can differ by service plan, license, version, or enabled configuration.
 
-Ví dụ, một nhóm có thể muốn:
+For example, a team might want to:
 
-- Kết nối VCS và tự động tạo plan khi pull request được mở.
-- Dùng remote execution hoặc agent pool trong private network.
-- Áp dụng policy-as-code trước khi apply.
-- Thực hiện run task để tích hợp kiểm tra bảo mật.
-- Dùng private module registry.
-- Cấp provider credential động qua workload identity/OIDC.
-- Áp dụng SSO, SCIM, audit log hoặc quyền truy cập chi tiết.
-- Quản lý chi phí, drift hoặc các giới hạn run/workspace.
+- Connect VCS and automatically generate plans when pull requests open.
+- Use remote execution or agent pools inside a private network.
+- Enforce policy-as-code prior to apply.
+- Run tasks to integrate security checks.
+- Use a private module registry.
+- Provision dynamic provider credentials via workload identity/OIDC.
+- Enforce SSO, SCIM, audit logs, or granular access permissions.
+- Manage costs, drift, or run/workspace limits.
 
-Trước khi đưa những khả năng này vào thiết kế, cần biết:
+Before incorporating these capabilities into a design, determine:
 
-1. Tính năng có thuộc gói hoặc license hiện tại không?
-2. Có cần bật ở cấp organization, project hay workspace không?
-3. Có yêu cầu role quản trị hoặc quyền đặc biệt không?
-4. Có giới hạn số lượng, dung lượng, concurrency hoặc usage không?
-5. Có yêu cầu phiên bản Terraform CLI, provider, agent hoặc nền tảng tối thiểu không?
-6. Có cần thành phần phụ trợ hoặc tích hợp bên ngoài không?
-7. Ai chịu trách nhiệm cấu hình, vận hành, giám sát và hỗ trợ?
+1. Is the feature included in the current plan or license?
+2. Does it need to be enabled at the organization, project, or workspace level?
+3. Does it require administrative roles or special permissions?
+4. Are there limits on count, capacity, concurrency, or usage?
+5. Are minimum Terraform CLI, provider, agent, or platform versions required?
+6. Are supporting components or external integrations required?
+7. Who is responsible for configuring, operating, monitoring, and supporting it?
 
-Nếu bỏ qua bước xác minh, tổ chức có thể thiết kế pipeline dựa trên tính năng chưa được cấp, đánh giá sai chi phí hoặc giao nhầm trách nhiệm vận hành.
+Skipping verification risks designing pipelines around unentitled features, miscalculating costs, or misassigning operational ownership.
 
-### 1.1. Phân biệt các khái niệm
+### 1.1. Distinguishing key concepts
 
-| Khái niệm | Ý nghĩa | Cần xác minh ở đâu |
+| Concept | Meaning | Where to verify |
 |---|---|---|
-| Plan hoặc subscription | Gói dịch vụ SaaS và các quyền lợi đi kèm | Subscription, order form, billing/admin portal |
-| Edition hoặc license | Quyền sử dụng bản self-managed và điều kiện hợp đồng | License agreement, license file/portal, hợp đồng |
-| Entitlement | Quyền sử dụng một capability hoặc nhóm tính năng | Feature matrix, contract, tenant/organization settings |
-| Feature availability | Tính năng có trong sản phẩm và phiên bản đang dùng | Product documentation và release notes |
-| Configuration | Tính năng đã được bật và cấu hình cho tenant/scope | Organization, project, workspace hoặc admin settings |
-| Permission | Người hoặc team có quyền sử dụng/cấu hình tính năng | RBAC, team permissions, workspace/project roles |
-| Quota hoặc limit | Giới hạn kỹ thuật hoặc mức sử dụng tối đa | Product limits, usage page, contract |
-| Billable usage | Đại lượng được dùng để tính phí theo điều khoản hiện hành | Billing/usage report và order form |
+| Plan or subscription | SaaS service tier and included benefits | Subscription, order form, billing/admin portal |
+| Edition or license | Right to use self-managed software and contract terms | License agreement, license file/portal, contract |
+| Entitlement | Right to use a capability or feature group | Feature matrix, contract, tenant/organization settings |
+| Feature availability | Feature exists in the product and version running | Product documentation and release notes |
+| Configuration | Feature is enabled and configured for a tenant/scope | Organization, project, workspace, or admin settings |
+| Permission | User or team authorized to use/configure the feature | RBAC, team permissions, workspace/project roles |
+| Quota or limit | Technical cap or maximum allowed usage | Product limits, usage page, contract |
+| Billable usage | Metric used for billing under current terms | Billing/usage reports and order form |
 
-Các khái niệm này không thay thế cho nhau. Một tính năng có thể tồn tại trong phiên bản đang chạy nhưng không nằm trong entitlement hiện tại; hoặc đã được cấp nhưng chưa bật, chưa cấu hình hay người dùng chưa có quyền truy cập.
+These concepts are not interchangeable. A feature may exist in the running version yet fall outside the current entitlement; or it may be entitled yet disabled, unconfigured, or inaccessible due to user permissions.
 
-### 1.2. Không suy luận entitlement từ tên gói hoặc ảnh chụp giao diện
+### 1.2. Do not infer entitlement from plan names or UI screenshots
 
-Tên plan, edition, feature bundle và cách tính usage có thể thay đổi theo thời gian. Một bài hướng dẫn cũ hoặc ảnh chụp màn hình của organization khác không chứng minh quyền hiện tại của tổ chức.
+Plan names, editions, feature bundles, and usage calculations can change over time. An old tutorial or screenshot from another organization does not prove your organization's current rights.
 
-Dùng nguồn theo thứ tự:
+Consult sources in this order:
 
-- Hợp đồng, order form, license và phụ lục hiện hành.
-- Subscription hoặc entitlement hiển thị trong trang quản trị của tenant.
-- Feature matrix và product documentation tương ứng với sản phẩm/phiên bản.
-- Release notes và tài liệu giới hạn sử dụng.
-- Xác nhận bằng văn bản từ account team hoặc support khi điều khoản chưa rõ.
+- Active contracts, order forms, licenses, and addenda.
+- Subscriptions or entitlements shown in your tenant's admin portal.
+- Feature matrices and product documentation matching your product/version.
+- Release notes and usage-limit documentation.
+- Written confirmation from your account team or support when terms are unclear.
 
-Trang pricing công khai hữu ích để định hướng, nhưng không thay thế điều khoản riêng, giá đã đàm phán, add-on hoặc quyền lợi theo hợp đồng.
+Public pricing pages are useful for orientation, but they do not override custom terms, negotiated pricing, add-ons, or contractual entitlements.
 
-## 2. Xác định đúng sản phẩm, phiên bản và môi trường
+## 2. Identifying the exact product, version, and environment
 
-Trước khi kiểm tra tính năng, phải xác định đang làm việc với HCP Terraform SaaS hay Terraform Enterprise self-managed.
+Before checking features, confirm whether you are working with HCP Terraform SaaS or self-managed Terraform Enterprise.
 
 ### 2.1. HCP Terraform
 
-HCP Terraform là dịch vụ SaaS. HashiCorp vận hành control plane và hạ tầng dịch vụ theo điều khoản, tài liệu vận hành và gói mà khách hàng sử dụng.
+HCP Terraform is a SaaS service. HashiCorp operates the control plane and service infrastructure under the contract, operational documentation, and customer subscription plan.
 
-Tổ chức vẫn phải quản lý:
+The organization must still manage:
 
-- Organization, project, workspace và team.
-- VCS connection, variables và credentials.
-- Policy, approval và quyền truy cập.
-- Provider permissions và cloud account.
-- Agent pool nếu dùng agent execution.
-- State access, state sharing và quy trình phục hồi theo khả năng dịch vụ.
-- Pipeline, repository và quy trình thay đổi.
+- Organizations, projects, workspaces, and teams.
+- VCS connections, variables, and credentials.
+- Policies, approvals, and access permissions.
+- Provider permissions and cloud accounts.
+- Agent pools if using agent execution.
+- State access, state sharing, and recovery workflows per service capabilities.
+- Pipelines, repositories, and change processes.
 
-Không nên hiểu SaaS là nhà cung cấp chịu trách nhiệm thay tổ chức về mọi cấu hình bảo mật, quyền IAM hoặc thay đổi hạ tầng.
+Do not assume SaaS means the vendor is responsible for every security configuration, IAM permission, or infrastructure change on the customer's behalf.
 
 ### 2.2. Terraform Enterprise
 
-Terraform Enterprise là sản phẩm self-managed. Tổ chức triển khai nền tảng trong hạ tầng do mình kiểm soát và chịu trách nhiệm cho nhiều thành phần vận hành hơn.
+Terraform Enterprise is a self-managed product. The organization deploys the platform inside infrastructure it controls and takes responsibility for far more operational components.
 
-Cần ghi nhận:
+Record:
 
-- Phiên bản TFE đang chạy và license tương ứng.
-- Kiến trúc triển khai và các thành phần phụ thuộc.
-- Hạ tầng compute, database, object storage hoặc storage backend.
-- TLS certificates, DNS, load balancer và network.
-- Backup, restore, disaster recovery và retention.
-- Monitoring, logging, capacity và upgrade.
-- Agent pools và execution environments nếu sử dụng.
-- Quy trình hỗ trợ, escalation và bảo trì.
+- Running TFE version and corresponding license.
+- Deployment architecture and dependent components.
+- Compute, database, object storage, or storage backend infrastructure.
+- TLS certificates, DNS, load balancers, and networking.
+- Backups, restores, disaster recovery, and retention.
+- Monitoring, logging, capacity, and upgrades.
+- Agent pools and execution environments if used.
+- Support, escalation, and maintenance procedures.
 
-Tính năng khả dụng có thể phụ thuộc đồng thời vào edition/license và phiên bản cài đặt. Không suy ra rằng mọi tính năng có trong HCP Terraform SaaS đều có cùng cách triển khai hoặc cùng điều kiện ở TFE.
+Available features can depend on both edition/license and installed version. Do not assume every feature in HCP Terraform SaaS works the same way or carries the same conditions in TFE.
 
-### 2.3. Ghi nhận thông tin môi trường
+### 2.3. Recording environment details
 
-Tạo một hồ sơ môi trường để người kiểm tra biết chính xác đang xác minh điều gì:
+Create an environment profile so reviewers know exactly what is being verified:
 
-| Trường | Ví dụ giá trị cần ghi |
+| Field | Example values to record |
 |---|---|
-| Sản phẩm | HCP Terraform hoặc Terraform Enterprise |
-| Organization/tenant | Tên organization hoặc tenant đang kiểm tra |
-| Project/workspace | Phạm vi workspace liên quan |
-| Plan/edition | Tên gói hoặc edition hiển thị trong nguồn có thẩm quyền |
-| License/subscription | Mã hoặc thời hạn theo hồ sơ nội bộ |
-| Product version | Phiên bản TFE nếu self-managed |
-| Terraform CLI | Phiên bản dùng trong run |
-| Agent version | Phiên bản agent nếu dùng |
-| Region/deployment | Region SaaS hoặc vị trí TFE |
-| Kiểm tra lúc | Thời điểm đối chiếu |
-| Người xác nhận | Admin, procurement, platform owner hoặc account team |
+| Product | HCP Terraform or Terraform Enterprise |
+| Organization/tenant | Name of the organization or tenant under review |
+| Project/workspace | Relevant workspace scope |
+| Plan/edition | Plan or edition name shown in an authoritative source |
+| License/subscription | Internal reference ID or term |
+| Product version | TFE version if self-managed |
+| Terraform CLI | Version used in runs |
+| Agent version | Agent version if used |
+| Region/deployment | SaaS region or TFE location |
+| Verified at | Verification timestamp |
+| Confirmed by | Admin, procurement, platform owner, or account team |
 
-Không ghi token, license secret hoặc credential vào tài liệu inventory. Chỉ lưu định danh và vị trí tham chiếu an toàn tới hồ sơ có quyền truy cập.
+Never write tokens, license secrets, or credentials into inventory docs. Store only identifiers and secure references to authorized records.
 
-## 3. Xác minh entitlement theo nguồn đáng tin cậy
+## 3. Verifying entitlements from authoritative sources
 
-Một quy trình xác minh cần đối chiếu cả quyền thương mại lẫn trạng thái kỹ thuật.
+A verification process must cross-check both commercial rights and technical readiness.
 
-### 3.1. Kiểm tra subscription hoặc license
+### 3.1. Checking subscriptions or licenses
 
-Với HCP Terraform:
+For HCP Terraform:
 
-- Xác nhận organization/tenant đang đăng nhập.
-- Kiểm tra subscription/plan hiển thị trong trang quản trị hoặc billing phù hợp.
-- Đối chiếu ngày hiệu lực, ngày gia hạn và add-on trong hợp đồng.
-- Xác nhận organization nào được bao phủ bởi subscription.
-- Kiểm tra có trial, evaluation hoặc feature preview đang được dùng không.
+- Confirm which organization/tenant you are logged into.
+- Check the subscription/plan shown in the appropriate admin or billing page.
+- Cross-check effective dates, renewal dates, and add-ons in the contract.
+- Confirm which organizations are covered by the subscription.
+- Check whether trials, evaluations, or feature previews are active.
 
-Với Terraform Enterprise:
+For Terraform Enterprise:
 
-- Xác nhận đúng deployment và phiên bản.
-- Kiểm tra license hiện hành và thời hạn.
-- Đối chiếu edition, entitlement và điều khoản hợp đồng.
-- Xác nhận deployment hoặc môi trường được license cho phép.
-- Kiểm tra tài liệu phát hành cho biết feature nào cần phiên bản hoặc license cụ thể.
+- Confirm the exact deployment and version.
+- Check the active license and expiration date.
+- Cross-check edition, entitlements, and contract terms.
+- Confirm which deployments or environments the license permits.
+- Check release documentation to see which features require specific versions or licenses.
 
-Nếu giao diện không hiển thị đủ thông tin, yêu cầu admin hoặc account team xác nhận. Không tự suy đoán từ việc một menu item xuất hiện hay biến mất.
+If the UI does not show sufficient detail, ask an admin or account team to confirm. Never guess from whether a menu item appears or disappears.
 
-### 3.2. Kiểm tra feature matrix và release notes
+### 3.2. Checking feature matrices and release notes
 
-Đối với từng capability, ghi nhận:
+For each capability, document:
 
-- Sản phẩm hỗ trợ: HCP Terraform, TFE hoặc cả hai.
-- Điều kiện plan/edition/license.
-- Phiên bản tối thiểu hoặc trạng thái preview/deprecated.
-- Scope áp dụng: organization, project, workspace, run hay agent pool.
-- Yêu cầu cấu hình hoặc tích hợp.
-- Quyền cần có để bật và sử dụng.
-- Giới hạn, dependency và điều kiện network.
-- Hành vi khi feature bị tắt hoặc entitlement hết hạn.
+- Supported products: HCP Terraform, TFE, or both.
+- Plan/edition/license requirements.
+- Minimum version or preview/deprecated status.
+- Scope of application: organization, project, workspace, run, or agent pool.
+- Configuration or integration prerequisites.
+- Permissions needed to enable and use.
+- Limits, dependencies, and network conditions.
+- Behavior when a feature is disabled or entitlement expires.
 
-Nếu tài liệu có nhiều phiên bản, dùng tài liệu tương ứng với phiên bản triển khai. Release notes có thể nêu tính năng mới, thay đổi mặc định hoặc giới hạn đã thay đổi.
+If documentation spans multiple versions, consult the version matching your deployment. Release notes may highlight new features, changed defaults, or updated limits.
 
-### 3.3. Kiểm tra bằng thử nghiệm không gây tác động
+### 3.3. Verifying with non-disruptive testing
 
-Sau khi có bằng chứng entitlement, thử nghiệm trong organization/project/workspace sandbox:
+After gathering entitlement evidence, test inside a sandbox organization/project/workspace:
 
-1. Dùng tài khoản có role phù hợp.
-2. Bật capability trong phạm vi test.
-3. Thực hiện một workflow tối thiểu.
-4. Xác nhận kết quả và log.
-5. Kiểm tra quota/usage nếu có.
-6. Ghi lại yêu cầu cấu hình và quyền.
-7. Tắt hoặc dọn cấu hình test theo quy trình.
+1. Use an account with an appropriate role.
+2. Enable the capability within test scope.
+3. Run a minimal workflow.
+4. Verify outputs and logs.
+5. Check quota/usage impact if applicable.
+6. Document configuration and permission requirements.
+7. Disable or clean up test configuration per process.
 
-Không thử tính năng bằng cách thay đổi workspace production hoặc bật một capability có thể phát sinh phí mà chưa có người chịu trách nhiệm xác nhận.
+Never test features by altering production workspaces or enabling capabilities that could incur charges without confirmation from an accountable owner.
 
-## 4. Phạm vi tính năng: organization, project, workspace, run và agent
+## 4. Feature scopes: organization, project, workspace, run, and agent
 
-Một capability có thể được cấp ở cấp subscription nhưng cấu hình và sử dụng tại một scope cụ thể. Cần biết phạm vi của từng cài đặt.
+A capability may be entitled at the subscription level yet configured and consumed at a specific scope. Know each setting's scope.
 
 ### 4.1. Organization scope
 
-Các cấu hình cấp organization thường ảnh hưởng tới nhiều project/workspace, ví dụ:
+Organization-level settings typically affect multiple projects/workspaces, such as:
 
-- Authentication và SSO.
-- Team membership hoặc SCIM provisioning.
-- Policy sets được chia sẻ.
-- Variable sets có phạm vi rộng.
-- Private registry hoặc cấu hình chung.
-- Audit và tích hợp quản trị.
-- Agent pools hoặc các thiết lập chung tùy sản phẩm.
+- Authentication and SSO.
+- Team memberships or SCIM provisioning.
+- Shared policy sets.
+- Broadly scoped variable sets.
+- Private registries or shared settings.
+- Auditing and governance integrations.
+- Agent pools or global settings depending on product.
 
-Thay đổi ở cấp organization có thể ảnh hưởng diện rộng. Chỉ cấp quyền quản trị cho nhóm platform/security có trách nhiệm và cần review trước khi thay đổi.
+Organization-level changes carry wide impact. Grant admin rights only to responsible platform/security teams and require reviews before making changes.
 
 ### 4.2. Project scope
 
-Project giúp nhóm workspace theo team, ứng dụng hoặc ranh giới quản trị. Tùy khả năng sản phẩm và entitlement, một số quyền, policy, variable set hoặc thiết lập có thể được gắn ở cấp project.
+Projects group workspaces by team, application, or administrative boundary. Depending on product capabilities and entitlements, certain permissions, policies, variable sets, or settings can be attached at the project level.
 
-Cần kiểm tra liệu setting được kế thừa xuống workspace hay chỉ áp dụng cho project. Không giả định mọi tính năng có cùng mô hình kế thừa.
+Verify whether a setting inherits down to workspaces or applies strictly to the project. Do not assume every feature shares the same inheritance model.
 
 ### 4.3. Workspace scope
 
-Workspace thường là nơi gắn một stack với state, run history, variables, VCS connection và execution settings.
+Workspaces typically bind a stack to its state, run history, variables, VCS connection, and execution settings.
 
-Khi xác minh feature ở workspace, kiểm tra:
+When verifying features at the workspace level, check:
 
-- Workspace có đúng organization/project không?
-- Workspace có đúng VCS repository, branch và working directory không?
-- Run mode là remote, local hay agent?
-- Workspace có được gán policy, variable set hoặc agent pool không?
-- Team nào được đọc state, xem plan, apply hoặc sửa setting?
-- Có quota hoặc giới hạn riêng cho workspace không?
+- Does the workspace belong to the right organization/project?
+- Does it point to the right VCS repository, branch, and working directory?
+- Is the run mode remote, local, or agent?
+- Are policies, variable sets, or agent pools assigned?
+- Which teams can read state, view plans, apply, or edit settings?
+- Are there workspace-specific quotas or limits?
 
-### 4.4. Run và agent pool scope
+### 4.4. Run and agent pool scope
 
-Một số tính năng chỉ được sử dụng khi run đáp ứng điều kiện cụ thể hoặc workspace được gán agent pool phù hợp. Ví dụ, remote execution, run tasks, policy checks hoặc dynamic credentials có thể có yêu cầu cấu hình theo run/workspace.
+Some features apply only when a run meets specific criteria or a workspace uses an appropriate agent pool. For instance, remote execution, run tasks, policy checks, or dynamic credentials can carry per-run/per-workspace configuration requirements.
 
-Agent pool có thể là ranh giới network và execution. Kiểm tra workspace nào được phép dùng pool, agent có healthy/capacity phù hợp không và ai có quyền sửa mapping.
+An agent pool can act as a network and execution boundary. Check which workspaces are allowed to use the pool, whether agents have adequate health/capacity, and who can edit the mapping.
 
-## 5. Xác minh capability theo nhóm
+## 5. Verifying capabilities by category
 
-Không nên kiểm tra một checkbox chung cho toàn sản phẩm. Hãy phân loại các nhu cầu thành nhóm và đối chiếu điều kiện từng nhóm.
+Do not rely on a single blanket checkbox for the whole product. Categorize needs and check requirements per category.
 
-| Nhóm capability | Câu hỏi cần xác minh |
+| Capability group | Questions to verify |
 |---|---|
-| Workspace và remote state | Có bao nhiêu workspace/stack được quản lý? Có giới hạn hoặc điều kiện state sharing nào? |
-| Remote execution | Có hỗ trợ remote runs và phiên bản CLI phù hợp không? |
-| Agent execution | Có quyền sử dụng agent pool, số agent hoặc tính năng liên quan không? |
-| VCS integration | Có hỗ trợ provider VCS, repository connection và trigger cần thiết không? |
-| Private registry | Có thể publish/consume private modules và providers theo nhu cầu không? |
-| Policy-as-code | Có hỗ trợ policy framework, policy sets và enforcement mode cần dùng không? |
-| Run tasks | Có tích hợp các bước kiểm tra bên ngoài trong lifecycle run không? |
-| Cost estimation | Có capability và dữ liệu provider cần thiết để ước tính chi phí không? |
-| Dynamic credentials | Có tích hợp OIDC/workload identity với cloud provider đang dùng không? |
-| SSO/SCIM/RBAC | Có hỗ trợ mô hình danh tính, nhóm và quyền mong muốn không? |
-| Audit và reporting | Có log, export hoặc retention đáp ứng yêu cầu kiểm toán không? |
-| Private networking | Có agent hoặc mô hình kết nối phù hợp private endpoint không? |
+| Workspaces and remote state | How many workspaces/stacks are managed? Are there state sharing limits or conditions? |
+| Remote execution | Are remote runs and compatible CLI versions supported? |
+| Agent execution | Are agent pools, agent counts, or related features entitled? |
+| VCS integration | Are the required VCS provider, repo connections, and triggers supported? |
+| Private registry | Can private modules and providers be published/consumed as needed? |
+| Policy-as-code | Are the required policy framework, policy sets, and enforcement modes supported? |
+| Run tasks | Can external checks be integrated into the run lifecycle? |
+| Cost estimation | Are the capability and provider pricing data needed for estimates supported? |
+| Dynamic credentials | Is OIDC/workload identity integration supported for your cloud providers? |
+| SSO/SCIM/RBAC | Are the desired identity provider, group sync, and permission models supported? |
+| Audit and reporting | Do logs, exports, or retention meet audit requirements? |
+| Private networking | Are agents or connectivity models suitable for private endpoints available? |
 
-Các nhóm trên là danh sách kiểm tra nhu cầu, không phải khẳng định tất cả đều thuộc một gói cụ thể. Feature matrix, hợp đồng và phiên bản triển khai mới là căn cứ xác nhận.
+These groups serve as a requirements checklist, not a claim that all belong to one plan. Feature matrices, contracts, and deployed versions remain the authoritative verification source.
 
-### 5.1. Policy-as-code và governance
+### 5.1. Policy-as-code and governance
 
-Nếu yêu cầu policy-as-code, cần xác minh:
+If policy-as-code is required, verify:
 
-- Policy framework được hỗ trợ và cách quản lý policy.
-- Có thể áp dụng policy ở organization/project/workspace nào.
-- Có chế độ advisory và enforcement phù hợp không.
-- Có thể tạo exception hoặc override không, và ai được quyền.
-- Policy evaluation có xuất hiện trong run history/audit không.
-- Có giới hạn số policy, thời gian chạy hoặc tích hợp nào không.
+- Which policy frameworks are supported and how policies are managed.
+- Which organizations/projects/workspaces policies can target.
+- Whether appropriate advisory and enforcement modes exist.
+- Whether exceptions or overrides are possible and who holds override rights.
+- Whether policy evaluations appear in run history/audits.
+- Whether limits exist on policy counts, execution duration, or integrations.
 
-Không chỉ xác minh policy engine tồn tại. Cần thử một policy cho phép và một policy từ chối trên workspace test để chứng minh enforcement hoạt động đúng.
+Do not merely check that a policy engine exists. Test both a passing policy and a failing policy in a test workspace to prove enforcement behaves properly.
 
-### 5.2. Run tasks và tích hợp bên ngoài
+### 5.2. Run tasks and external integrations
 
-Nếu pipeline cần quét bảo mật, kiểm tra chất lượng hoặc gọi dịch vụ ngoài trong run lifecycle, hãy kiểm tra:
+If pipelines need security scanning, quality checks, or external calls during the run lifecycle, verify:
 
-- Run task được gọi ở giai đoạn nào.
-- Có thể block run hay chỉ báo cáo kết quả.
-- Endpoint có truy cập được từ execution environment không.
-- Authentication và secret của tích hợp được lưu ở đâu.
-- Timeout, retry và failure behavior là gì.
-- Có giới hạn số lần gọi hoặc cấu hình theo workspace không.
+- At which stages run tasks are invoked.
+- Whether tasks can block runs or only report results.
+- Whether endpoints are reachable from the execution environment.
+- Where integration authentication and secrets are stored.
+- What timeouts, retries, and failure behaviors apply.
+- Whether invocation limits or per-workspace configuration limits exist.
 
-Một tích hợp có thể được cấp nhưng vẫn thất bại do network, TLS, token, timeout hoặc endpoint không tương thích.
+An integration can be entitled yet still fail due to networking, TLS, tokens, timeouts, or incompatible endpoints.
 
-### 5.3. SSO, SCIM, RBAC và audit
+### 5.3. SSO, SCIM, RBAC, and auditing
 
-Đối với yêu cầu enterprise governance, xác minh cụ thể:
+For enterprise governance requirements, verify specifically:
 
-- Identity provider và giao thức SSO được hỗ trợ.
-- SCIM có tự động tạo, cập nhật và thu hồi membership không.
-- Team mapping có thể ánh xạ tới organization/project/workspace không.
-- Quyền đọc state và quyền apply có tách được không.
-- Audit log bao phủ những loại sự kiện nào.
-- Log retention và export có đáp ứng yêu cầu nội bộ không.
-- Quyền admin và break-glass được kiểm soát ra sao.
+- Supported identity providers and SSO protocols.
+- Whether SCIM automatically creates, updates, and revokes memberships.
+- Whether team mappings attach to organizations/projects/workspaces.
+- Whether state read permissions can be separated from apply permissions.
+- Which event types audit logs cover.
+- Whether log retention and exports meet internal compliance needs.
+- How admin and break-glass access are controlled.
 
-Có SSO không tự động có nghĩa đã có SCIM, audit export hoặc RBAC chi tiết. Xác minh từng yêu cầu độc lập.
+Having SSO does not automatically mean SCIM, audit exports, or granular RBAC are included. Verify each requirement independently.
 
-## 6. Phân biệt feature availability, quota, limit và usage
+## 6. Distinguishing feature availability, quotas, limits, and usage
 
-Một tính năng được cấp không có nghĩa có thể sử dụng không giới hạn. Cần tách bốn khái niệm:
+An entitled feature does not mean unlimited usage. Separate four concepts:
 
-- **Availability:** capability có sẵn trong sản phẩm/gói.
-- **Quota:** lượng tài nguyên được cấp hoặc giới hạn theo hợp đồng/tài khoản.
-- **Technical limit:** giới hạn hệ thống như kích thước, concurrency, timeout hoặc rate limit.
-- **Usage/billing metric:** đại lượng được theo dõi hoặc dùng để tính phí.
+- **Availability:** capability exists in the product/tier.
+- **Quota:** allocated resource volume or cap per contract/account.
+- **Technical limit:** system limits such as sizes, concurrency, timeouts, or rate limits.
+- **Usage/billing metric:** quantity tracked or used for billing.
 
-Ví dụ, organization có thể được phép dùng agent execution nhưng vẫn cần kiểm soát capacity agent, concurrency hoặc tài nguyên runner. Tương tự, có quyền tạo workspace không có nghĩa mọi số lượng workspace đều nằm trong cùng mức phí.
+For example, an organization may be allowed agent execution while still needing to manage agent capacity, concurrency, or runner resources. Similarly, having permission to create workspaces does not mean any number of workspaces falls under the same fee.
 
-### 6.1. Xây dựng usage inventory
+### 6.1. Building a usage inventory
 
-Liệt kê các đại lượng thực sự có liên quan tới sản phẩm và hợp đồng hiện tại:
+List metrics actually relevant to the current product and contract:
 
-- Managed resources hoặc resource count nếu được dùng làm billing metric.
-- Số người dùng/seat nếu gói tính theo người dùng.
-- Workspace, project hoặc organization limits nếu có.
-- Concurrent runs hoặc execution capacity.
-- Agent pools và agent capacity.
-- Lưu trữ, state versions hoặc artifact retention nếu bị giới hạn.
-- API requests, run tasks hoặc các dịch vụ tích hợp nếu có quota.
-- Support tier, add-on và thời hạn license.
+- Managed resources or resource count if used as a billing metric.
+- User/seat count if billed per user.
+- Workspace, project, or organization limits if any.
+- Concurrent runs or execution capacity.
+- Agent pools and agent capacity.
+- Storage, state versions, or artifact retention if capped.
+- API requests, run tasks, or integrated services if subject to quotas.
+- Support tier, add-ons, and license term.
 
-Không giả định mọi đại lượng trên đều được tính phí. Một số chỉ là technical limit; một số chỉ áp dụng trong một plan; một số có thể không tồn tại trong hợp đồng của tổ chức.
+Do not assume every metric above is billable. Some are purely technical limits; some apply only to certain plans; some may not exist in your organization's contract.
 
-### 6.2. Theo dõi usage và cảnh báo
+### 6.2. Tracking usage and alerts
 
-Thiết lập owner và ngưỡng theo dữ liệu thực tế:
+Establish owners and thresholds using actual data:
 
-1. Xác định nguồn usage chính thức.
-2. Ghi lại kỳ đo và đơn vị.
-3. Theo dõi baseline và xu hướng.
-4. Đặt ngưỡng cảnh báo trước khi chạm quota hoặc giới hạn.
-5. Dự báo mức sử dụng khi onboarding workspace mới.
-6. Rà soát resource/workspace không còn dùng.
-7. Xác nhận chi phí với procurement/finance trước khi mở rộng.
+1. Identify the authoritative usage source.
+2. Record measurement periods and units.
+3. Track baselines and trends.
+4. Set alert thresholds before hitting quotas or limits.
+5. Forecast usage when onboarding new workspaces.
+6. Review unused resources/workspaces.
+7. Confirm costs with procurement/finance before scaling up.
 
-Không dùng số liệu ước tính từ một giao diện cũ hoặc một báo cáo khác organization làm số liệu cam kết.
+Do not rely on estimates from an outdated UI or reports from a different organization as committed numbers.
 
-## 7. Trách nhiệm vận hành với HCP Terraform SaaS
+## 7. Operational responsibilities with HCP Terraform SaaS
 
-Trong mô hình SaaS, HashiCorp vận hành nền tảng dịch vụ theo hợp đồng và tài liệu dịch vụ. Khách hàng vẫn chịu trách nhiệm về cách sử dụng nền tảng và hạ tầng được Terraform quản lý.
+In the SaaS model, HashiCorp operates the service platform according to the contract and service documentation. Customers remain responsible for how they use the platform and the infrastructure Terraform manages.
 
-### 7.1. Phần nhà cung cấp vận hành
+### 7.1. What the vendor operates
 
-Phạm vi cụ thể theo hợp đồng và dịch vụ hiện hành, thường bao gồm vận hành control plane và hạ tầng SaaS, bảo trì dịch vụ, cập nhật nền tảng và xử lý các vấn đề thuộc dịch vụ do nhà cung cấp quản lý.
+Exact scope follows the active contract and service terms, typically including operating the control plane and SaaS infrastructure, service maintenance, platform updates, and resolving issues within the vendor-managed service.
 
-Không suy ra rằng nhà cung cấp sẽ:
+Do not assume the vendor will:
 
-- Thiết kế IAM policy của cloud account cho tổ chức.
-- Bảo đảm HCL không gây xóa resource.
-- Quản lý VCS repository hoặc branch protection.
-- Quản lý credential của workload.
-- Sửa policy, module hoặc provider configuration của khách hàng.
-- Điều tra mọi lỗi ứng dụng hoặc API của cloud.
+- Design cloud account IAM policies for your organization.
+- Ensure your HCL will not delete resources.
+- Manage your VCS repositories or branch protections.
+- Manage your workload credentials.
+- Fix customer policies, modules, or provider configurations.
+- Investigate all application or cloud API errors.
 
-### 7.2. Phần khách hàng vận hành
+### 7.2. What the customer operates
 
-Tổ chức thường vẫn chịu trách nhiệm:
+Organizations typically remain responsible for:
 
-- Organization, project, workspace và team configuration.
-- VCS connection, branch protection và review.
-- Cloud IAM, provider credentials và dynamic credential trust.
-- Variables, secret handling và rotation.
-- Policy sets, approval và run tasks.
-- Agent pools nếu sử dụng.
-- Resource, state sharing và dependency giữa stack.
-- Quota/usage monitoring và cost management.
-- Incident response cho cấu hình và resource thuộc phạm vi mình quản lý.
+- Organization, project, workspace, and team configurations.
+- VCS connections, branch protections, and reviews.
+- Cloud IAM, provider credentials, and dynamic credential trusts.
+- Variables, secret handling, and rotation.
+- Policy sets, approvals, and run tasks.
+- Agent pools if used.
+- Resources, state sharing, and cross-stack dependencies.
+- Quota/usage monitoring and cost management.
+- Incident response for configurations and resources under their management.
 
-### 7.3. Kiểm tra SLA, support và data handling
+### 7.3. Checking SLA, support, and data handling
 
-Trước khi đưa nền tảng vào production, xác nhận:
+Before putting the platform into production, confirm:
 
-- SLA và định nghĩa availability.
-- Kênh support, severity và response target.
-- Lịch bảo trì và thông báo thay đổi.
-- Data residency hoặc vùng xử lý dữ liệu.
-- Encryption và key management theo dịch vụ.
-- Backup, retention và quy trình restore.
-- Security/compliance reports mà tổ chức cần.
-- Cách thông báo incident và xử lý dữ liệu sau khi chấm dứt dịch vụ.
+- SLA and availability definitions.
+- Support channels, severities, and response targets.
+- Maintenance windows and change notifications.
+- Data residency or data processing regions.
+- Encryption and key management provided by the service.
+- Backup, retention, and restore procedures.
+- Security/compliance reports required by the organization.
+- Incident notification procedures and post-termination data handling.
 
-Các cam kết cụ thể phải lấy từ hợp đồng và tài liệu dịch vụ hiện hành. Không tự suy diễn SLA hoặc thời gian hỗ trợ từ tên plan.
+Specific commitments must come from active contracts and service documentation. Never infer SLAs or support response times solely from a plan name.
 
-## 8. Trách nhiệm vận hành với Terraform Enterprise self-managed
+## 8. Operational responsibilities with self-managed Terraform Enterprise
 
-Với TFE self-managed, tổ chức chịu trách nhiệm vận hành ứng dụng nền tảng cùng các thành phần hạ tầng liên quan.
+With self-managed TFE, the organization is responsible for operating the platform application alongside its underlying infrastructure components.
 
-### 8.1. Hạ tầng và tính sẵn sàng
+### 8.1. Infrastructure and availability
 
-Platform team cần thiết kế và vận hành:
+The platform team must design and operate:
 
-- Compute và capacity cho application services.
-- Database và storage theo kiến trúc được hỗ trợ.
-- Object storage hoặc nơi lưu trữ state/artifact theo cấu hình.
-- Load balancer, DNS và TLS certificates.
-- Network, firewall, proxy và outbound access.
-- Backup, restore và disaster recovery.
-- Monitoring, log collection và alerting.
-- Scaling và capacity planning.
+- Compute and capacity for application services.
+- Databases and storage following supported architectures.
+- Object storage or configured storage locations for state/artifacts.
+- Load balancers, DNS, and TLS certificates.
+- Networks, firewalls, proxies, and outbound access.
+- Backups, restores, and disaster recovery.
+- Monitoring, log collection, and alerting.
+- Scaling and capacity planning.
 
-Kiến trúc cụ thể phụ thuộc phiên bản TFE và mô hình triển khai được hỗ trợ. Không tự thay đổi database, storage hoặc topology ngoài hướng dẫn sản phẩm.
+Exact architecture depends on the TFE version and supported deployment modes. Never alter databases, storage, or topology outside product guidance.
 
-### 8.2. Nâng cấp và tương thích
+### 8.2. Upgrades and compatibility
 
-Tổ chức cần lập lịch:
+The organization must schedule:
 
-- Đọc release notes và upgrade path.
-- Kiểm tra phiên bản Terraform CLI tương thích.
-- Kiểm tra agent version và provider/module behavior.
-- Thử upgrade trong môi trường staging.
-- Sao lưu và xác minh khả năng restore.
-- Đánh giá downtime hoặc run interruption.
-- Lên kế hoạch rollback/recovery nếu upgrade thất bại.
+- Reading release notes and upgrade paths.
+- Checking compatible Terraform CLI versions.
+- Checking agent versions and provider/module behavior.
+- Testing upgrades in a staging environment.
+- Backing up and verifying restore capability.
+- Assessing downtime or run interruptions.
+- Preparing rollback/recovery plans if an upgrade fails.
 
-Không nâng cấp production chỉ dựa trên việc có phiên bản mới. Xác định compatibility và quy trình chuyển đổi theo tài liệu chính thức của phiên bản.
+Do not upgrade production merely because a new version exists. Verify compatibility and transition steps from the version's official documentation.
 
-### 8.3. Bảo mật và vận hành hệ thống
+### 8.3. Security and system operations
 
-TFE operator cần quản lý:
+TFE operators must manage:
 
-- Admin access và break-glass.
-- TLS certificate, secret và encryption key.
-- Network segmentation và egress.
-- Host/container hardening theo mô hình triển khai.
-- Database credentials và backup access.
-- Agent token và execution isolation.
-- Audit logs và log retention.
+- Admin access and break-glass accounts.
+- TLS certificates, secrets, and encryption keys.
+- Network segmentation and egress.
+- Host/container hardening per deployment model.
+- Database credentials and backup access.
+- Agent tokens and execution isolation.
+- Audit logs and log retention.
 - Vulnerability/patch management.
-- Incident response và support escalation.
+- Incident response and support escalation.
 
-Việc TFE chạy trong mạng riêng không tự làm nó an toàn. Cần kiểm soát người có thể truy cập control plane, runner, state, logs và database.
+Running TFE inside a private network does not automatically make it secure. Control who can reach the control plane, runners, state, logs, and databases.
 
-## 9. Ma trận phân công trách nhiệm
+## 9. Responsibility assignment matrix
 
-Một ma trận RACI đơn giản giúp tránh việc một hạng mục không có owner. RACI cần được điều chỉnh theo tổ chức và hợp đồng.
+A simple RACI matrix helps prevent items from lacking an owner. Adapt the RACI to your organization and contract.
 
-| Hoạt động | Nhà cung cấp HCP Terraform | Platform team khách hàng | Cloud/app team | Security/procurement |
+| Activity | HCP Terraform vendor | Customer platform team | Cloud/app team | Security/procurement |
 |---|---|---|---|---|
-| Vận hành SaaS control plane | R/A theo dịch vụ | C | I | I |
-| Quản lý organization/workspace | I | R/A | C | C |
-| Cloud IAM và provider role | I | C | R/A | C |
-| HCL, module và resource design | I | C | R/A | C |
-| VCS và pipeline | I | R/A | R/C | C |
-| Policy và approval | I | R | R/C | A/C |
-| Agent host/network nếu có | I | R/A | C | C |
-| TFE infrastructure/DB/backup | Không áp dụng như SaaS | R/A | I | C |
-| License/subscription và renewal | C | C | I | R/A |
-| Support case thuộc nền tảng | R theo support agreement | R/C | C | I |
+| Operate SaaS control plane | R/A per service | C | I | I |
+| Manage organization/workspaces | I | R/A | C | C |
+| Cloud IAM and provider roles | I | C | R/A | C |
+| HCL, modules, and resource design | I | C | R/A | C |
+| VCS and pipelines | I | R/A | R/C | C |
+| Policies and approvals | I | R | R/C | A/C |
+| Agent hosts/networks if used | I | R/A | C | C |
+| TFE infrastructure/DB/backups | N/A for SaaS | R/A | I | C |
+| License/subscription and renewals | C | C | I | R/A |
+| Platform-related support cases | R per support agreement | R/C | C | I |
 
-Trong bảng, R là người thực hiện, A là người chịu trách nhiệm cuối cùng, C là bên tham vấn và I là bên được thông báo. Với HCP Terraform, nhà cung cấp chỉ chịu trách nhiệm trong phạm vi dịch vụ và hợp đồng. Với TFE, trách nhiệm vận hành nền tảng chủ yếu thuộc tổ chức triển khai.
+In the table, R is Responsible, A is Accountable, C is Consulted, and I is Informed. With HCP Terraform, the vendor is responsible only within the scope of the service and contract. With TFE, platform operational responsibility belongs primarily to the deploying organization.
 
-## 10. Đánh giá tính phù hợp theo tình huống
+## 10. Evaluating suitability by scenario
 
-Chọn sản phẩm và capability dựa trên yêu cầu thực tế, không dựa vào danh sách tính năng dài nhất.
+Select products and capabilities based on actual needs rather than the longest feature checklist.
 
-| Nhu cầu | Câu hỏi quyết định | Hướng đánh giá |
+| Need | Decision question | Evaluation direction |
 |---|---|---|
-| Muốn giảm vận hành control plane | Có chấp nhận SaaS và điều khoản data handling không? | Đánh giá HCP Terraform |
-| Cần control plane self-managed | Có đội ngũ vận hành DB, storage, backup, upgrade và HA không? | Đánh giá Terraform Enterprise |
-| Resource nằm trong private network | Worker SaaS có route phù hợp không? | Đánh giá agent execution hoặc TFE network placement |
-| Cần policy enforcement | Policy framework có entitlement, scope và enforcement mode cần thiết không? | Kiểm tra policy capability và test sandbox |
-| Cần SSO/SCIM | Identity provider và quy trình joiner/mover/leaver có được hỗ trợ không? | Kiểm tra entitlement, configuration và RBAC |
-| Cần audit export | Log bao phủ sự kiện và retention có đáp ứng kiểm toán không? | Đối chiếu gói, cấu hình và integration |
-| Cần dynamic credentials | Provider và identity provider có tương thích không? | Thử OIDC trên workspace test |
-| Muốn dùng private registry | Phạm vi module/provider và quyền consumer có đáp ứng không? | Kiểm tra registry entitlement và access |
-| Có giới hạn chi phí | Usage metric và quota có được xác định trong hợp đồng không? | Dùng usage report và procurement review |
+| Want to reduce control plane ops | Are SaaS and data handling terms acceptable? | Evaluate HCP Terraform |
+| Need a self-managed control plane | Is there a team to run DB, storage, backups, upgrades, and HA? | Evaluate Terraform Enterprise |
+| Resources reside in a private network | Do SaaS workers have appropriate routes? | Evaluate agent execution or TFE network placement |
+| Need policy enforcement | Does the policy framework have needed entitlements, scopes, and enforcement modes? | Verify policy capabilities and test in sandbox |
+| Need SSO/SCIM | Are identity provider and joiner/mover/leaver workflows supported? | Verify entitlements, configuration, and RBAC |
+| Need audit exports | Do log event coverage and retention satisfy audits? | Check plan, configuration, and integrations |
+| Need dynamic credentials | Are providers and identity provider compatible? | Test OIDC in a test workspace |
+| Want private registry | Do module/provider scope and consumer permissions fit? | Verify registry entitlement and access |
+| Have cost constraints | Are usage metrics and quotas defined in the contract? | Use usage reports and procurement review |
 
-Một quyết định tốt cần ghi cả lợi ích, chi phí, giới hạn, rủi ro, trách nhiệm vận hành và phương án thay thế.
+A solid decision records benefits, costs, limits, risks, operational responsibilities, and alternatives.
 
-## 11. Quy trình xác minh trước khi đưa vào production
+## 11. Pre-production verification workflow
 
-Có thể dùng quy trình sau cho mỗi capability hoặc yêu cầu nền tảng:
+Use the following workflow for each capability or platform requirement:
 
-1. **Mô tả nhu cầu:** viết rõ workflow hoặc control cần có và lý do.
-2. **Xác định sản phẩm:** HCP Terraform hay Terraform Enterprise; ghi organization hoặc deployment.
-3. **Xác minh hợp đồng:** đối chiếu plan/edition, entitlement, add-on, thời hạn và điều kiện.
-4. **Xác minh phiên bản:** kiểm tra product version, Terraform CLI, provider và agent.
-5. **Xác định scope:** organization, project, workspace, run hay agent pool.
-6. **Kiểm tra permission:** xác định ai có thể bật, cấu hình, sử dụng và xem dữ liệu.
-7. **Kiểm tra limit/usage:** xác định quota, technical limit và billable metric.
-8. **Kiểm tra dependency:** VCS, identity provider, network, private registry và dịch vụ ngoài.
-9. **Thử nghiệm sandbox:** chạy workflow tối thiểu, ghi log và kết quả.
-10. **Phân công vận hành:** ghi owner cho configuration, security, backup, upgrade, support và cost.
-11. **Phê duyệt production:** platform, security, procurement và application owner review theo phạm vi.
-12. **Lập lịch rà soát:** kiểm tra entitlement, usage, license expiry và feature changes định kỳ.
+1. **Describe the need:** state clearly what workflow or control is required and why.
+2. **Identify the product:** HCP Terraform or Terraform Enterprise; note the organization or deployment.
+3. **Verify the contract:** cross-check plan/edition, entitlements, add-ons, terms, and conditions.
+4. **Verify versions:** check product version, Terraform CLI, providers, and agents.
+5. **Define scope:** organization, project, workspace, run, or agent pool.
+6. **Check permissions:** identify who can enable, configure, use, and view data.
+7. **Check limits/usage:** identify quotas, technical limits, and billable metrics.
+8. **Check dependencies:** VCS, identity provider, networking, private registries, and external services.
+9. **Test in sandbox:** run a minimal workflow, capture logs and outcomes.
+10. **Assign operations:** record owners for configuration, security, backups, upgrades, support, and cost.
+11. **Production approval:** platform, security, procurement, and application owners review within scope.
+12. **Schedule reviews:** periodically inspect entitlements, usage, license expiry, and feature changes.
 
-### 11.1. Mẫu bảng xác minh capability
+### 11.1. Capability verification table template
 
-| Trường | Nội dung cần ghi |
+| Field | Information to record |
 |---|---|
-| Capability | Tên tính năng hoặc control |
-| Business requirement | Nhu cầu mà capability giải quyết |
-| Product | HCP Terraform hoặc Terraform Enterprise |
-| Plan/edition/license | Nguồn entitlement và thời hạn |
-| Product version | Phiên bản cần có |
+| Capability | Name of the feature or control |
+| Business requirement | Need the capability addresses |
+| Product | HCP Terraform or Terraform Enterprise |
+| Plan/edition/license | Entitlement source and term |
+| Product version | Required version |
 | Scope | Organization/project/workspace/run/agent |
-| Permission owner | Team/role có quyền cấu hình |
-| Dependency | VCS, identity, network, API hoặc add-on |
-| Limit/usage | Quota, technical limit, billable metric |
-| Test evidence | Run ID, log, ảnh chụp hoặc kết quả test |
-| Operational owner | Nhóm chịu trách nhiệm vận hành |
-| Support path | Kênh escalation và hợp đồng liên quan |
-| Review date | Ngày cần xác minh lại |
+| Permission owner | Team/role authorized to configure |
+| Dependencies | VCS, identity, networking, APIs, or add-ons |
+| Limits/usage | Quotas, technical limits, billable metrics |
+| Test evidence | Run ID, logs, screenshots, or test results |
+| Operational owner | Team responsible for operations |
+| Support path | Escalation channel and related contract |
+| Review date | Next verification date |
 
-### 11.2. Điều kiện để đánh dấu đã xác minh
+### 11.2. Criteria to mark as verified
 
-Chỉ đánh dấu capability là VERIFIED khi:
+Mark a capability as VERIFIED only when:
 
-- Có nguồn entitlement hoặc license đáng tin cậy.
-- Đã xác nhận sản phẩm và phiên bản.
-- Đã xác định scope và permission.
-- Đã xác minh limit/usage có liên quan.
-- Workflow sandbox đạt kết quả mong đợi.
-- Có owner vận hành và support path.
-- Không còn giả định chưa được kiểm chứng ảnh hưởng tới production.
+- An authoritative entitlement or license source exists.
+- Product and version are confirmed.
+- Scope and permissions are defined.
+- Relevant limits/usage are verified.
+- Sandbox workflow achieves expected results.
+- Operational owner and support path exist.
+- No unverified assumptions remain that affect production.
 
-Nếu một điều kiện chưa rõ, ghi trạng thái PENDING hoặc NEEDS-CONFIRMATION cùng người chịu trách nhiệm và ngày cần giải quyết. Không chuyển thành VERIFIED chỉ vì tính năng xuất hiện trong menu.
+If any condition is unclear, mark status as PENDING or NEEDS-CONFIRMATION with an accountable owner and due date. Never mark VERIFIED merely because a feature appears in a menu.
 
-## 12. Lỗi thường gặp khi đánh giá gói dịch vụ và trách nhiệm
+## 12. Common mistakes when assessing service plans and responsibilities
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 |---|---|---|
-| Thấy tính năng trong tài liệu nhưng không dùng được | Chưa có entitlement, chưa bật hoặc thiếu quyền | Đối chiếu contract, settings và RBAC |
-| Admin dùng được nhưng team không dùng được | Permission ở scope chưa được cấp | Kiểm tra team/project/workspace roles |
-| Sandbox chạy được nhưng production không chạy | Workspace, agent pool, network hoặc permission khác | So sánh cấu hình và scope giữa hai môi trường |
-| Có feature nhưng vượt quota | Availability bị nhầm với unlimited usage | Kiểm tra quota, usage report và hợp đồng |
-| Tính phí cao hơn dự kiến | Nhầm technical limit với billable metric | Đối chiếu usage definition và billing period |
-| HCP Terraform không truy cập private endpoint | Remote worker không có network route phù hợp | Xem agent execution hoặc kiến trúc network khác |
-| TFE thiếu tính năng trong tài liệu SaaS | Khác phiên bản, license hoặc mô hình triển khai | Kiểm tra TFE release notes và license |
-| SaaS provider bị giao vận hành IAM khách hàng | Nhầm trách nhiệm nhà cung cấp với customer | Phân công rõ cloud IAM owner |
-| TFE backup không khôi phục được | Chưa kiểm thử restore hoặc thiếu dependency | Diễn tập recovery theo kiến trúc được hỗ trợ |
-| License sắp hết hạn | Không có owner theo dõi renewal | Đặt lịch cảnh báo và procurement owner |
-| Feature preview bị dùng trong production | Không phân biệt preview với GA/contractual support | Kiểm tra trạng thái release và support terms |
-| Không biết ai chịu trách nhiệm khi run lỗi | Thiếu RACI và escalation path | Gán owner cho platform, cloud, app và vendor support |
+| Feature appears in docs but cannot be used | Lacks entitlement, disabled, or missing permissions | Cross-check contract, settings, and RBAC |
+| Admin can use it but teams cannot | Scope permissions not granted | Inspect team/project/workspace roles |
+| Works in sandbox but fails in production | Differing workspace, agent pool, network, or permissions | Compare settings and scope between environments |
+| Feature enabled yet exceeds quota | Confusing availability with unlimited usage | Check quotas, usage reports, and contract |
+| Billed higher than expected | Confusing technical limits with billable metrics | Cross-check usage definitions and billing periods |
+| HCP Terraform cannot reach private endpoints | Remote workers lack appropriate network routes | Consider agent execution or alternative network architecture |
+| TFE lacks a feature from SaaS docs | Different version, license, or deployment model | Check TFE release notes and license |
+| SaaS vendor expected to manage customer IAM | Confusing vendor responsibilities with customer duties | Assign a clear cloud IAM owner |
+| TFE backup fails to restore | Restores never tested or dependencies missing | Practice recovery per supported architecture |
+| License nearing expiration | No owner tracking renewals | Set renewal alerts and assign procurement owner |
+| Preview feature used in production | Failing to distinguish preview from GA/contractual support | Verify release status and support terms |
+| Unclear who owns a failed run | Missing RACI and escalation path | Assign owners across platform, cloud, app, and vendor support |
 
-## 13. Quản lý thay đổi entitlement và feature theo thời gian
+## 13. Managing entitlement and feature changes over time
 
-Entitlement và feature availability không phải dữ liệu cố định. Gói dịch vụ có thể được nâng cấp/hạ cấp, license có thể gia hạn, tính năng có thể đổi tên, thay điều kiện, bị deprecate hoặc chuyển sang mô hình tính phí khác.
+Entitlements and feature availability are not static. Plans can be upgraded or downgraded, licenses renewed, features renamed, terms modified, deprecated, or moved to new billing models.
 
-Thiết lập quy trình quản lý thay đổi:
+Establish a change management process:
 
-- Theo dõi thông báo sản phẩm và release notes.
-- Rà soát hợp đồng trước renewal hoặc thay đổi subscription.
-- Kiểm tra workspace và policy có phụ thuộc feature sắp thay đổi không.
-- Đánh giá impact lên VCS, agents, registry, dynamic credentials và pipeline.
-- Thử nghiệm trong sandbox trước khi nâng cấp TFE hoặc thay đổi cấu hình lớn.
-- Cập nhật RACI, runbook và usage forecast.
-- Lưu bằng chứng xác nhận entitlement mới.
-- Xác định cách xử lý nếu feature bị mất quyền hoặc license hết hạn.
+- Follow product announcements and release notes.
+- Review contracts before renewals or subscription changes.
+- Check whether workspaces and policies depend on changing features.
+- Assess impacts on VCS, agents, registries, dynamic credentials, and pipelines.
+- Test in sandbox before TFE upgrades or major configuration changes.
+- Update RACI, runbooks, and usage forecasts.
+- Archive evidence confirming new entitlements.
+- Define contingencies if a feature loses entitlement or a license expires.
 
-Không giả định hạ cấp gói chỉ làm mất một menu item. Có thể ảnh hưởng workflow, số lượng tài nguyên, quyền truy cập hoặc khả năng quản trị. Trước khi thay đổi subscription/license, cần xác nhận tác động và kế hoạch chuyển đổi.
+Never assume a plan downgrade merely hides a menu item. It can affect workflows, resource counts, access permissions, or governance capabilities. Before altering subscriptions/licenses, confirm impacts and transition plans.
 
-## 14. Checklist xác minh gói, tính năng và trách nhiệm
+## 14. Plan, feature, and responsibility verification checklist
 
-- [ ] Đã xác định rõ HCP Terraform SaaS hay Terraform Enterprise self-managed.
-- [ ] Đã xác nhận organization/tenant hoặc deployment chính xác.
-- [ ] Plan/edition/license được đối chiếu với hợp đồng hoặc nguồn quản trị chính thức.
-- [ ] Đã kiểm tra ngày hiệu lực, thời hạn và add-on.
-- [ ] Feature matrix phù hợp sản phẩm và phiên bản đang dùng.
-- [ ] Đã phân biệt entitlement, configuration, permission, quota và usage.
-- [ ] Đã xác định capability áp dụng ở organization, project, workspace, run hay agent scope.
-- [ ] Đã kiểm tra VCS, policy, run tasks, registry, agents, SSO/SCIM, audit và dynamic credentials theo nhu cầu.
-- [ ] Đã xác định technical limits và billable metrics thực tế.
-- [ ] Đã thử nghiệm capability trong sandbox.
-- [ ] HCP SaaS và TFE có RACI riêng cho trách nhiệm vận hành.
-- [ ] Có owner cho IAM, VCS, variables, policies, agents và state.
-- [ ] TFE có owner cho infrastructure, database, storage, backup, upgrade và monitoring.
-- [ ] SLA, support, data handling và escalation được xác nhận theo hợp đồng.
-- [ ] Có usage monitoring và lịch rà soát license/subscription.
-- [ ] Các capability chưa được xác minh được ghi PENDING/NEEDS-CONFIRMATION.
-- [ ] Có quy trình đánh giá impact khi entitlement, plan hoặc phiên bản thay đổi.
+- [ ] Clearly identified HCP Terraform SaaS vs. self-managed Terraform Enterprise.
+- [ ] Confirmed exact organization/tenant or deployment.
+- [ ] Plan/edition/license cross-checked against contract or official admin portal.
+- [ ] Effective dates, expiration, and add-ons verified.
+- [ ] Feature matrix matches active product and version.
+- [ ] Distinguished entitlement, configuration, permission, quota, and usage.
+- [ ] Identified whether capability applies at organization, project, workspace, run, or agent scope.
+- [ ] Verified VCS, policies, run tasks, registry, agents, SSO/SCIM, audit, and dynamic credentials per needs.
+- [ ] Identified actual technical limits and billable metrics.
+- [ ] Tested capabilities in a sandbox.
+- [ ] Separate RACI established for HCP SaaS vs. TFE operational responsibilities.
+- [ ] Owners assigned for IAM, VCS, variables, policies, agents, and state.
+- [ ] TFE has owners for infrastructure, database, storage, backups, upgrades, and monitoring.
+- [ ] SLA, support, data handling, and escalation verified against contract.
+- [ ] Usage monitoring and license/subscription review schedule in place.
+- [ ] Unverified capabilities marked PENDING/NEEDS-CONFIRMATION.
+- [ ] Process established to evaluate impacts when entitlements, plans, or versions change.
 
-## Tài liệu tham khảo
+## References
 
 - [HCP Terraform documentation](https://developer.hashicorp.com/terraform/cloud-docs)
 - [Terraform Enterprise documentation](https://developer.hashicorp.com/terraform/enterprise)

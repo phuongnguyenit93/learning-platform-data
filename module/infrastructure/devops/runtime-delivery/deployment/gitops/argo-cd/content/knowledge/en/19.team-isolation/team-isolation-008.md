@@ -1,131 +1,131 @@
-# Chuẩn hóa quy trình tự phục vụ với giới hạn và quyền phê duyệt rõ ràng
+# Standardizing Self-Service Workflows with Clear Boundaries and Approval Permissions
 
-Một đội có thể tự đăng ký ứng dụng, đề nghị bản phát hành và theo dõi kết quả mà không cần quyền quản trị Argo CD. Điều kiện là đường tự phục vụ phải có hợp đồng đầu vào, giới hạn được thực thi và người chịu trách nhiệm cho từng quyết định.
+A team can self-register applications, propose releases, and track results without needing Argo CD administrative permissions. The prerequisite is that the self-service path has an input contract, enforced boundaries, and designated decision owners for each approval.
 
-Nếu mỗi yêu cầu đều phải nhờ platform sửa YAML thủ công, quy trình khó mở rộng. Nếu chỉ trao quyền tạo Application hoặc sửa ApplicationSet rộng, đội có thể nhận khả năng vượt quá phạm vi đã thống nhất. Chuẩn hóa quy trình giúp các thao tác lặp lại đi theo một đường rõ ràng, còn thay đổi ranh giới được xử lý bởi đúng người có thẩm quyền.
+If every request requires the platform team to edit YAML manually, the workflow scales poorly. If broad Application creation or ApplicationSet edit permissions are simply handed out, teams may receive power exceeding agreed boundaries. Standardizing the workflow lets repetitive operations follow a clear path while boundary changes are handled by authorized principals.
 
-Bài thuộc chương **Phân tách nhóm** của module **DEVOPS_ARGO_CD**. Trọng tâm là thiết kế luồng GitOps tự phục vụ, nối quyền Git với AppProject, RBAC và chính sách Kubernetes, đồng thời lưu được bằng chứng phê duyệt và triển khai.
+This lesson belongs to the **Team Isolation** chapter of the **DEVOPS_ARGO_CD** module. Its focus is designing a self-service GitOps flow, linking Git permissions with AppProject, RBAC, and Kubernetes policies, and retaining approval and deployment evidence.
 
-## 1. Xác định đơn vị tự phục vụ và người sở hữu
+## 1. Define the self-service unit and its owners
 
-Trước khi chọn portal hoặc generator, mô tả thứ đội được yêu cầu. Ví dụ:
+Before choosing a portal or generator, describe what teams may request. Example:
 
 ```text
-Sản phẩm: đăng ký ứng dụng của Red trong môi trường dev
-Đầu vào: tên ứng dụng, commit workload đã kiểm tra
-Đầu ra: một Application theo mẫu chuẩn
-Phạm vi: repository workload Red, namespace team-red-dev
-Chủ sở hữu nghiệp vụ: đội Red
-Chủ sở hữu mẫu và giới hạn: platform
-Đường yêu cầu: pull request trong repository khai báo
+Product: registering Red's application in the dev environment
+Inputs: application name, verified workload commit
+Output: one Application from the standard template
+Scope: Red workload repository, namespace team-red-dev
+Business owner: team Red
+Template and boundary owner: platform
+Request path: pull request in the declarative repository
 ```
 
-Đơn vị tự phục vụ có thể là một Application, một môi trường tạm hoặc một lần promotion. Không nên gom tất cả vào một biểu mẫu tùy ý nhận nguyên manifest quản trị.
+The self-service unit may be an Application, an ephemeral environment, or a promotion. Do not bundle everything into a free-form intake accepting raw governance manifests.
 
-### Phân biệt thao tác trong phạm vi và thay đổi phạm vi
+### Distinguish in-scope operations from scope changes
 
-Đổi revision của ứng dụng Red trong namespace dev đã được cấp là thao tác trong phạm vi. Thêm cluster, cho phép CRD, đổi project hoặc cấp exec là thay đổi phạm vi.
+Changing the revision of Red's application in the provisioned dev namespace is an in-scope operation. Adding a cluster, permitting CRDs, switching projects, or granting `exec` is a scope change.
 
-Hai loại yêu cầu có thể dùng cùng hệ thống tiếp nhận, nhưng cần người phê duyệt và đường thực thi khác nhau. Người review bản phát hành không mặc nhiên được mở rộng quyền cho cả đội.
+Both request types can share an intake system, yet require different approvers and execution paths. Release reviewers are not automatically authorized to expand team-wide permissions.
 
-### Mỗi thứ cần một nguồn quản lý rõ ràng
+### Everything needs a clear management source
 
-Một thiết kế mẫu có thể giao:
+A sample design can assign:
 
-| Đối tượng | Nguồn quản lý | Owner |
+| Object | Management source | Owner |
 |---|---|---|
-| Workload, Helm values hoặc Kustomize overlay | Repository workload | Đội ứng dụng |
-| Yêu cầu đăng ký/promotion | Repository khai báo | Đội đề xuất, reviewer được giao |
-| ApplicationSet và template | Repository platform | Platform |
-| AppProject, RBAC, credential | Repository quản trị hoặc cơ chế quản trị tương ứng | Platform/quản trị danh tính |
-| Quota, admission, namespace nền tảng | Nguồn cấu hình cluster | Chủ quản cluster |
+| Workload, Helm values, or Kustomize overlays | Workload repository | Application team |
+| Registration/promotion requests | Declarative request repository | Proposing team, assigned reviewers |
+| ApplicationSets and templates | Platform repository | Platform |
+| AppProject, RBAC, credentials | Governance repository or corresponding governance mechanism | Platform/identity governance |
+| Quotas, admission, baseline namespaces | Cluster configuration source | Cluster owner |
 
-Application sinh từ ApplicationSet được thay đổi tại nguồn sinh. Sửa trực tiếp Application con rồi quên template có thể khiến thay đổi bị ghi lại ở vòng reconcile tiếp theo.
+Applications generated from an ApplicationSet are modified at their generating source. Editing a child Application directly while forgetting the template can cause changes to be overwritten on the next reconciliation cycle.
 
-## 2. Một luồng chuẩn có điểm quyết định nhìn thấy được
+## 2. A standard workflow with visible decision points
 
-Luồng minh họa:
+Illustrative flow:
 
 ```mermaid
 flowchart TD
-    A[Đội tạo yêu cầu trong Git] --> B[Kiểm tra schema và policy]
-    B --> C[Render tập Application dự kiến]
-    C --> D[Reviewer đúng phạm vi xem diff]
-    D --> E[Merge vào nhánh được bảo vệ]
-    E --> F[ApplicationSet tạo hoặc cập nhật Application]
-    F --> G[Argo CD đối soát workload]
-    G --> H[Đối chiếu revision, kết quả và owner]
-    B -->|Không đạt| R[Trả lỗi cụ thể cho người yêu cầu]
-    C -->|Vượt giới hạn| R
+    A[Team creates request in Git] --> B[Schema and policy validation]
+    B --> C[Render projected Application set]
+    C --> D[In-scope reviewer inspects diff]
+    D --> E[Merge into protected branch]
+    E --> F[ApplicationSet creates or updates Application]
+    F --> G[Argo CD reconciles workload]
+    G --> H[Verify revision, result, and owner]
+    B -->|Failed| R[Return specific error to requester]
+    C -->|Out of bounds| R
 ```
 
-Các mũi tên không tự xuất hiện chỉ vì đã cài Argo CD. Git provider, CI, generator và cấu hình đồng bộ phải được nối theo thiết kế.
+Arrows do not appear automatically just because Argo CD is installed. Git provider, CI, generators, and sync settings must be wired according to design.
 
-### Tự phục vụ không có nghĩa mọi yêu cầu đều chờ cùng một người
+### Self-service does not mean every request waits for the same person
 
-Một thay đổi dev đúng hợp đồng có thể cần reviewer của đội. Promotion production có thể cần người được giao trách nhiệm phát hành. Thêm destination mới cần chủ quản hạ tầng và platform.
+An in-contract dev change may require a team reviewer. A production promotion may require designated release owners. Adding a new destination requires infrastructure and platform owners.
 
-Chuẩn hóa nghĩa là biết trước yêu cầu thuộc loại nào, kiểm tra gì và ai được quyết định. Những yêu cầu thông thường không cần được platform diễn giải lại từ đầu.
+Standardization means knowing upfront which category a request belongs to, what gets checked, and who decides. Routine requests do not need to be re-interpreted from scratch by the platform team.
 
-### Không coi trạng thái biểu mẫu là quyền thực thi
+### Do not treat form state as execution authority
 
-Một field như `approved: true`, một nhãn `ready` hay annotation chứa số ticket có thể hỗ trợ theo dõi. Nếu người yêu cầu tự sửa được chúng, chúng không tự chứng minh đã có người có thẩm quyền phê duyệt.
+A field like `approved: true`, a `ready` label, or an annotation holding a ticket ID can aid tracking. If requesters can edit them themselves, they do not prove an authorized person approved the change.
 
-Quyết định thực thi phải dựa vào cơ chế có kiểm soát: required review, rule của repository, workflow tin cậy hoặc hệ thống phê duyệt đã tích hợp. Metadata chỉ trỏ tới bằng chứng tương ứng.
+Execution decisions must rely on controlled mechanisms: required reviews, repository rules, trusted workflows, or integrated approval systems. Metadata only points to corresponding evidence.
 
-## 3. Viết ma trận quyền trước khi cấp credential
+## 3. Write a permissions matrix before issuing credentials
 
-Ví dụ ma trận cho Red:
+Example matrix for Red:
 
-| Hành động | Người đề xuất | Người phê duyệt | Cơ chế thực thi |
+| Action | Proposer | Approver | Enforcement mechanism |
 |---|---|---|---|
-| Đăng ký app dev trong phạm vi đã cấp | Thành viên Red | Reviewer Red theo quy tắc nhóm | PR hợp lệ, ApplicationSet do platform quản lý |
-| Đổi revision dev | Thành viên Red/CI được giao | Theo chính sách dev | Merge rồi automated sync |
-| Promotion production | Thành viên Red | Reviewer phát hành được chỉ định | PR production, merge vào nguồn được theo dõi |
-| Mở repository hoặc namespace mới | Đội có nhu cầu | Platform và chủ quản đích | Thay policy ở nguồn quản trị |
-| Cấp log, exec, action hoặc token | Owner đề nghị | Người quản trị quyền tương ứng | Thay binding/policy có kiểm chứng |
-| Xóa ứng dụng có dữ liệu | Owner ứng dụng | Người chịu trách nhiệm dữ liệu và vận hành | Kế hoạch lifecycle riêng |
-| Xử lý khẩn cấp | Người trực được giao | Theo cơ chế khẩn cấp của tổ chức | Quyền có phạm vi, thời hạn và bằng chứng |
+| Register dev app within granted scope | Red member | Red reviewer per team rules | Valid PR, platform-managed ApplicationSet |
+| Change dev revision | Red member/assigned CI | Per dev policy | Merge followed by automated sync |
+| Production promotion | Red member | Designated release reviewer | Production PR, merge to tracked source |
+| Open new repository or namespace | Requesting team | Platform and target owner | Policy edit in governance source |
+| Grant logs, exec, actions, or tokens | Owner proposes | Corresponding permission admin | Verified binding/policy change |
+| Delete application with data | Application owner | Data and operations owner | Dedicated lifecycle plan |
+| Emergency handling | Assigned on-call | Per organization's emergency mechanism | Scoped, time-bound permission with evidence |
 
-Đây là chính sách mẫu để thiết kế, không phải một tập role mặc định của Argo CD.
+This is a sample design policy, not a default Argo CD role set.
 
-### Tách ba quyết định khác nhau
+### Separate three distinct decisions
 
-**Phê duyệt nội dung** trả lời bản thay đổi có phù hợp không. **Phê duyệt mở rộng quyền** trả lời đội được phép làm thêm điều gì. **Cho phép thực thi tại thời điểm hiện tại** trả lời bản đã duyệt có được triển khai ngay không.
+**Content approval** answers whether the change is suitable. **Scope-expansion approval** answers what extra actions a team is allowed to take. **Execution authorization at the present moment** answers whether an approved change may deploy now.
 
-Một nút Sync chỉ là thao tác thực thi với quyền tương ứng. Nó không tự yêu cầu một người khác review nội dung trước đó.
+A Sync button is only an execution action using corresponding permissions. It does not require another person to have reviewed the content beforehand.
 
-Nếu tổ chức yêu cầu người đề xuất và người phê duyệt khác nhau, quy tắc đó phải được thực thi ở hệ thống phê duyệt. Tên hai nhóm trong tài liệu chưa bảo đảm không có cùng một người ở cả hai vai trò.
+If organizational policy requires proposer and approver to be different people, that rule must be enforced in the approval system. Two group names in documentation do not guarantee the same person is not in both roles.
 
-## 4. Giới hạn phải được đặt ở đúng lớp
+## 4. Boundaries must be placed at the right layer
 
-Không có một field Argo CD duy nhất kiểm soát mọi phần của quy trình.
+No single Argo CD field controls every part of the workflow.
 
-| Điều cần giới hạn | Lớp phù hợp trong thiết kế |
+| What to restrict | Appropriate layer in design |
 |---|---|
-| Ai sửa yêu cầu, ai merge | Quyền repository, branch protection/ruleset |
-| Field đầu vào được phép | Schema và kiểm tra CI |
-| Project/repository/destination của Application được sinh | Template do platform sở hữu và AppProject |
-| Ai thao tác qua API/UI Argo CD | Argo CD RBAC |
-| Ai sửa Application/AppProject trực tiếp qua kubectl | Kubernetes RBAC và admission phù hợp |
-| CPU, RAM, số object trong namespace | ResourceQuota/LimitRange và chính sách cluster |
-| Số Application được sinh từ bộ yêu cầu | Kiểm tra toàn bộ tập đầu vào, giới hạn của dịch vụ tự phục vụ |
-| Hình thức workload được chấp nhận | Render checks và admission policy |
-| Thời điểm đồng bộ | Chính sách phát hành và sync windows nếu sử dụng |
+| Who edits requests, who merges | Repository permissions, branch protection/ruleset |
+| Permitted input fields | Schema and CI validation |
+| Project/repository/destination of generated Applications | Platform-owned templates and AppProject |
+| Who operates via Argo CD API/UI | Argo CD RBAC |
+| Who edits Applications/AppProjects directly via kubectl | Kubernetes RBAC and matching admission |
+| CPU, RAM, object count in namespace | ResourceQuota/LimitRange and cluster policies |
+| Number of Applications generated from request set | Full input-set checks, self-service limits |
+| Acceptable workload shape | Render checks and admission policies |
+| Sync timing | Release policies and sync windows if used |
 
-AppProject có thể giới hạn repository nguồn, destination và loại resource; đây là lớp chính sách ứng dụng, không thay toàn bộ quy trình review. [Argo CD Projects](https://argo-cd.readthedocs.io/en/stable/user-guide/projects/).
+AppProject can restrict source repositories, destinations, and resource kinds; this is an application policy layer, not a replacement for the entire review workflow. [Argo CD Projects](https://argo-cd.readthedocs.io/en/stable/user-guide/projects/).
 
-### Kiểm tra tại CI và tại API có mục đích khác nhau
+### Checks in CI and at the API serve different purposes
 
-CI cho lỗi sớm trên nội dung dự kiến merge. Admission kiểm tra request thực tế đi vào Kubernetes theo policy đang có hiệu lực.
+CI gives early errors on content proposed for merge. Admission inspects actual requests entering Kubernetes against active policies.
 
-Nếu có đường ghi trực tiếp được cấp hợp lệ, chỉ kiểm tra CI không tự phủ đường đó. Ngược lại, admission không biết mọi ý nghĩa nghiệp vụ như dịch vụ đã có owner trực hay chưa, trừ khi hệ thống được thiết kế để cung cấp và kiểm tra thông tin ấy.
+If a valid direct write path is granted, CI checks alone do not cover that path. Conversely, admission does not know all business semantics—such as whether a service has an on-call owner—unless the system is designed to supply and validate that information.
 
-Kubernetes hỗ trợ chính sách xác thực admission khai báo bằng CEL qua ValidatingAdmissionPolicy; policy và binding cần được cấu hình để có hiệu lực. [Validating Admission Policy](https://kubernetes.io/docs/reference/access-authn-authz/validating-admission-policy/).
+Kubernetes supports declarative admission validation in CEL via ValidatingAdmissionPolicy; policies and bindings must be configured to take effect. [Validating Admission Policy](https://kubernetes.io/docs/reference/access-authn-authz/validating-admission-policy/).
 
-## 5. Hợp đồng đầu vào nhỏ và có phiên bản
+## 5. Small, versioned input contracts
 
-Ví dụ dịch vụ tự phục vụ phiên bản `application-registration-v1` chỉ nhận hai field:
+Example self-service contract version `application-registration-v1` accepting only two fields:
 
 ```json
 {
@@ -134,37 +134,37 @@ Ví dụ dịch vụ tự phục vụ phiên bản `application-registration-v1`
 }
 ```
 
-SHA trên chỉ minh họa định dạng; thay bằng commit thật đã được kiểm tra trong repository workload.
+The SHA above only illustrates format; replace with a real verified commit in the workload repository.
 
-Hợp đồng mẫu:
+Sample contract:
 
-| Field/điều kiện | Quy tắc |
+| Field/condition | Rule |
 |---|---|
-| appName | Tên đã đăng ký cho đội, định dạng DNS đơn giản và độ dài giới hạn |
-| revision | Commit đầy đủ thuộc repository workload được cấp, có kết quả kiểm tra phù hợp |
-| Field lạ | Từ chối để tránh người dùng tưởng field đó có hiệu lực |
-| Một đăng ký | Một appName duy nhất trong phạm vi đội/môi trường |
-| Đường dẫn nguồn | Sinh từ template chuẩn và appName đã xác thực |
-| Số đăng ký dev | Ví dụ tối đa 20; kiểm tra trên toàn bộ tập dự kiến sau merge |
-| Owner | Lấy từ đăng ký quyền sở hữu được quản lý, không tự đổi tùy ý |
+| appName | Name registered to the team, simple DNS format and bounded length |
+| revision | Full commit in the granted workload repository with matching check results |
+| Unknown fields | Rejected so users do not assume uncontracted fields take effect |
+| Unique registration | One `appName` per team/environment scope |
+| Source path | Derived from standard template and validated `appName` |
+| Dev registration count | E.g., max 20; checked across the full projected post-merge set |
+| Owner | Pulled from managed ownership registry, not freely self-edited |
 
-Regex kiểm tra SHA không chứng minh commit tồn tại, thuộc nhánh phát hành hay đã qua kiểm tra. Regex tên không chứng minh đội có quyền dùng tên đó. Cần kiểm tra cả ý nghĩa của giá trị.
+A regex checking SHA format does not prove the commit exists, belongs to a release branch, or passed checks. A name regex does not prove the team holds rights to that name. Semantic validation is also required.
 
-### Field ranh giới không nằm trong form thông thường
+### Boundary fields stay out of ordinary forms
 
-Trong thiết kế này, người yêu cầu không chọn tự do `project`, `repoURL`, cluster server, destination namespace, plugin, credential hoặc sync options.
+In this design, requesters do not freely choose `project`, `repoURL`, cluster server, destination namespace, plugins, credentials, or sync options.
 
-Platform cố định các field đó trong template. Nếu cần thay chúng, người dùng đi theo loại yêu cầu mở rộng phạm vi, thay vì thêm một key vào JSON rồi chờ controller chấp nhận.
+Platform fixes those fields in templates. When needing to change them, users follow a scope-expansion request rather than adding a key to JSON and expecting the controller to accept it.
 
-### Tên và path cần được kiểm tra trước render
+### Names and paths must be validated before rendering
 
-Tên app được dùng để sinh tên Application và source path. Chỉ cho giá trị phù hợp hợp đồng; không nhận đường dẫn tùy ý hoặc dùng chuỗi chưa xác thực làm template.
+`appName` is used to derive the Application name and source path. Allow only values matching the contract; reject arbitrary paths or using unvalidated strings in templates.
 
-Sau render vẫn phải kiểm tra tên hợp lệ, không trùng Application khác và không tạo nhiều nguồn cùng quản lý một danh tính Kubernetes. Hai Application tên khác nhau có thể render cùng một ConfigMap hoặc Deployment.
+After rendering, still verify valid names, no collision with other Applications, and no multiple sources managing the same Kubernetes identity. Two differently named Applications can render the exact same ConfigMap or Deployment.
 
-## 6. Tổ chức repository và review theo quyền sở hữu
+## 6. Organizing repositories and reviews by ownership
 
-Repository khai báo minh họa:
+Illustrative declarative repository:
 
 ```text
 self-service-config/
@@ -183,9 +183,9 @@ self-service-config/
     workflows/
 ```
 
-Cùng repository chỉ là một lựa chọn minh họa. Nếu quyền ghi, rule và độ tin cậy khó tách, có thể dùng repository quản trị riêng.
+A single repository is only one illustrative choice. If write permissions, rules, and trust levels are hard to separate, use a dedicated governance repository.
 
-Với GitHub, một CODEOWNERS minh họa:
+On GitHub, an illustrative CODEOWNERS:
 
 ```text
 /requests/team-red/dev/  @example/red-reviewers
@@ -195,25 +195,25 @@ Với GitHub, một CODEOWNERS minh họa:
 /.github/               @example/platform-owners
 ```
 
-Những team này phải tồn tại và có quyền phù hợp. Đặt CODEOWNERS trên nhánh đích và bảo vệ chính các file quyết định review/CI.
+These teams must exist and hold appropriate permissions. Place CODEOWNERS on the target branch and protect the files governing reviews/CI themselves.
 
-### CODEOWNERS cần đi cùng quy tắc bắt buộc
+### CODEOWNERS must be paired with mandatory rules
 
-GitHub CODEOWNERS chỉ định người chịu trách nhiệm; required code-owner review phải được bật để việc review trở thành điều kiện merge. Trên một dòng có nhiều owner, một owner phê duyệt có thể đã thỏa điều kiện đó; không suy rằng ghi hai team tự yêu cầu cả hai team đồng ý. [About code owners](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/about-code-owners).
+GitHub CODEOWNERS designates responsible reviewers; required code-owner review must be enabled for reviews to become a merge condition. When multiple owners appear on one line, one owner's approval may satisfy that rule; do not assume listing two teams forces both teams to agree. [About code owners](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/about-code-owners).
 
-Nếu chính sách production đòi hai loại người phê duyệt độc lập, triển khai và kiểm chứng rule/workflow có khả năng thực thi đúng điều kiện ấy.
+If production policy demands two independent approver types, implement and verify rules/workflows capable of enforcing that exact condition.
 
-### Phê duyệt phải gắn với nội dung cuối cùng
+### Approvals must bind to the final content
 
-Yêu cầu status checks và review trên thay đổi cuối; cấu hình xử lý approval cũ khi diff thay đổi theo yêu cầu của tổ chức. Kiểm soát cả quyền bypass và direct push của người, bot và quản trị viên được giao.
+Require status checks and reviews on the final diff; configure stale-approval handling when diffs change per organizational requirements. Control bypass and direct-push rights for humans, bots, and delegated admins as well.
 
-GitHub branch protection có các lựa chọn required reviews, required checks và hạn chế bypass. Khả năng cụ thể phụ thuộc loại repository và gói dịch vụ đang dùng. [About protected branches](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/about-protected-branches).
+GitHub branch protection includes options for required reviews, required checks, and bypass restrictions. Exact capabilities depend on repository type and plan. [About protected branches](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/about-protected-branches).
 
-Một PR đã có comment “đồng ý” chưa chắc đã bị chặn merge khi thiếu điều kiện. Thử chính đường merge thực tế bằng danh tính phù hợp trong lab.
+A PR with an “approved” comment is not guaranteed to be blocked from merging when conditions are missing. Test the actual merge path with appropriate identities in a lab.
 
-## 7. AppProject cho phạm vi đã được cấp
+## 7. AppProject for the granted scope
 
-Ví dụ project Red dev dành cho một dịch vụ thực hành chỉ triển khai ConfigMap:
+Example Red dev project for a practice service deploying only ConfigMaps:
 
 ```yaml
 apiVersion: argoproj.io/v1alpha1
@@ -234,25 +234,25 @@ spec:
       kind: ConfigMap
 ```
 
-Namespace workload được platform cấp trước. Mẫu này không tạo Namespace, CRD, RoleBinding hoặc object quản trị Argo CD.
+The workload namespace is pre-provisioned by the platform. This template creates no Namespaces, CRDs, RoleBindings, or Argo CD governance objects.
 
-Khi phát triển dịch vụ cho Deployment/Service thật, platform phát hành phiên bản mẫu và mở loại resource có chủ đích, đi cùng policy workload. Không thêm wildcard chỉ để mọi loại manifest đều qua được.
+When evolving the service to real Deployments/Services, the platform releases a new template version and opens resource kinds intentionally, paired with workload policies. Do not add wildcards just so any manifest passes.
 
-### Repository được phép không đồng nghĩa mọi path đã được phân quyền
+### An allowed repository does not mean every path is authorized
 
-Một AppProject cho repository Red không tự tạo ACL Git theo thư mục. Trong thiết kế bài, source path bị cố định về cấu trúc và còn được kiểm tra ở CI.
+An AppProject allowing Red's repository does not create per-directory Git ACLs. In this lesson's design, source paths are structurally fixed and additionally validated in CI.
 
-Nếu nhiều nhóm có quyền khác nhau trên cùng repository, cần đánh giá toàn bộ nguồn mà từng nhóm có thể sửa và workload mà nguồn đó tạo. Quyền destination cũng cần khớp namespace thật của resource được render.
+If multiple teams hold different permissions in the same repository, evaluate every source each team can edit and the workloads those sources generate. Destination rights must also match actual rendered resource namespaces.
 
-### Không đặt tài nguyên governance trong nguồn workload của tenant
+### Do not place governance resources in tenant workload sources
 
-Quyền sửa workload không nên tự cho phép thay AppProject, RBAC, template hoặc credential đã định ra ranh giới. Các đối tượng này nằm ở nguồn quản trị với owner riêng.
+Workload edit rights should not automatically allow changing AppProjects, RBAC, templates, or boundary-defining credentials. Those objects belong in governance sources with separate owners.
 
-Đừng dùng một project có quyền ghi vào `argocd` như mặc định tiện lợi cho mọi đội. Thiết kế bài giữ namespace workload tách khỏi control plane.
+Do not use a project permitted to write into `argocd` as a convenient default for every team. This lesson keeps workload namespaces separate from the control plane.
 
-## 8. ApplicationSet do platform quản lý, đầu vào do đội đề xuất
+## 8. Platform-managed ApplicationSets, team-proposed inputs
 
-Git file generator có thể lấy tham số từ JSON/YAML để sinh Application. Ví dụ sau dùng Go template và báo lỗi khi thiếu key cần thiết. [Git Generator](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Generators-Git/).
+The Git file generator can read parameters from JSON/YAML to generate Applications. The following example uses Go templates and errors on missing required keys. [Git Generator](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Generators-Git/).
 
 ```yaml
 apiVersion: argoproj.io/v1alpha1
@@ -294,31 +294,31 @@ spec:
           allowEmpty: false
 ```
 
-Thay URL và revision đầu vào bằng nguồn thực tế; kiểm tra phiên bản/CRD hỗ trợ các field. Repository generator và repository workload có mục đích khác nhau. Credential đọc chúng do platform cấp theo cơ chế của bản cài, không lấy từ nội dung request.
+Replace input URLs and revisions with real sources; verify version/CRD support for fields. The generator repository and workload repository serve distinct roles. Credentials to read them are provisioned by the platform per installation mechanisms, never pulled from request contents.
 
-### Template này chưa phải bộ máy xác thực hoàn chỉnh
+### This template is not a complete validation engine
 
-`missingkey=error` giúp phát hiện thiếu tham số, không tự kiểm tra tên thuộc Red, SHA đã được duyệt, tổng số ứng dụng hoặc schema cấm field lạ. Những kiểm tra đó phải được triển khai tại đường nhận/merge request.
+`missingkey=error` catches missing parameters; it does not check whether the name belongs to Red, whether the SHA was approved, total app count, or schemas forbidding unknown fields. Those checks must run on the request intake/merge path.
 
-Project, repo và destination trong template là giá trị cố định. Đội không được sửa ApplicationSet hoặc nguồn chứa nó qua đường tự phục vụ thông thường.
+Project, repo, and destination in the template are fixed values. Teams cannot edit the ApplicationSet or its source via ordinary self-service paths.
 
-### Quyền sửa generator source cũng là quyền có tác động
+### Permission to edit generator sources also carries impact
 
-ApplicationSet có khả năng tạo/cập nhật/xóa nhiều Application. Nguồn đầu vào cần được kiểm soát ngay cả khi người dùng không có quyền sửa CR ApplicationSet; ví dụ thêm rất nhiều file có thể làm tăng lượng ứng dụng được sinh.
+ApplicationSet can create/update/delete many Applications. Input sources must be controlled even when users lack rights to edit the ApplicationSet CR; for instance, adding many files can multiply generated applications.
 
-Giữ quyền quản trị ApplicationSet ở platform và review nguồn sinh theo giới hạn dịch vụ. Đặc biệt tránh đưa project tùy ý từ request vào template. [ApplicationSet Security](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Security/).
+Keep ApplicationSet administration with the platform and review generator sources against service limits. In particular, avoid interpolating arbitrary projects from requests into templates. [ApplicationSet Security](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Security/).
 
-### Không dùng sửa Application con làm đường tùy biến
+### Do not use child Application edits as a customization path
 
-Nếu cần một field mới, phát hành phiên bản hợp đồng/template có kiểm tra và owner. Tránh tạo thói quen sửa con bằng UI rồi chờ controller giữ nguyên.
+If a new field is needed, release a contract/template version with checks and owners. Avoid establishing a habit of editing child Applications in the UI expecting the controller to preserve them.
 
-Với thao tác tạm thời như ngừng automated sync, tìm đúng nguồn thực sự điều khiển field đó. Chỉ thay Application con chưa chắc tạo ra trạng thái bền vững trong mô hình ApplicationSet.
+For temporary actions like pausing automated sync, find the exact source actually controlling that field. Editing only the child Application may not produce durable state in an ApplicationSet model.
 
-## 9. Quyền Argo CD theo nhu cầu quan sát và thao tác
+## 9. Argo CD permissions tailored to observation and operations
 
-Luồng chính của bài triển khai qua Git đã được phê duyệt và automated sync. Thành viên Red chỉ cần đọc Application để theo dõi; không cần token quản trị để portal gọi API Sync cho mọi yêu cầu.
+The lesson's primary flow deploys via approved Git changes and automated sync. Red members only need Application read access to monitor; portals do not need admin tokens to call the Sync API for every request.
 
-Ví dụ các dòng policy ghép vào nguồn RBAC đang được quản lý:
+Example policy lines added to the managed RBAC source:
 
 ```csv
 p, role:red-observer, applications, get, team-red-dev/red-*-dev, allow
@@ -326,53 +326,53 @@ p, role:red-observer, applications, get, team-red-prod/red-*-prod, allow
 g, org:red-members, role:red-observer
 ```
 
-Ví dụ giả định Application nằm ở namespace control plane và nhóm SSO đã được xác minh. Nếu đặt Application ở namespace khác, object RBAC còn có namespace Application; cần đổi định danh theo mô hình đó.
+The example assumes Applications reside in the control plane namespace and SSO groups are verified. If placing Applications in other namespaces, RBAC objects include the Application namespace; adjust identifiers accordingly.
 
-Giữ `policy.default` ở mức tối thiểu phù hợp. Quyền từ default role không bị thu lại chỉ bằng một deny trong policy riêng. Xem [RBAC Configuration](https://argo-cd.readthedocs.io/en/stable/operator-manual/rbac/).
+Keep `policy.default` appropriately minimal. Permissions from the default role are not revoked solely by a deny rule in another policy. See [RBAC Configuration](https://argo-cd.readthedocs.io/en/stable/operator-manual/rbac/).
 
-### Cấp thêm quyền theo thao tác cụ thể
+### Grant additional permissions per specific operation
 
-Đọc Application không tự có nghĩa được xem log, exec, restart, sửa field hoặc xóa tài nguyên. Nếu đội cần thao tác thêm, ghi rõ loại hành động, phạm vi app và người phê duyệt quyền đó.
+Reading an Application does not automatically grant viewing logs, exec, restart, editing fields, or deleting resources. If teams need further operations, specify the action type, app scope, and permission approver.
 
-Không cấp `applications, *` chỉ để người dùng xem trạng thái. Không dùng chung tài khoản quản trị cho người và portal; nếu dịch vụ cần API, nó dùng danh tính có phạm vi riêng và được quản lý lifecycle.
+Do not grant `applications, *` just for users to check status. Do not share admin accounts between humans and portals; if a service needs API access, it uses a dedicated scoped identity with managed lifecycle.
 
-### Đường Kubernetes phải khớp thiết kế Git
+### Kubernetes paths must align with the Git design
 
-Nếu thành viên vẫn có quyền patch Application hoặc AppProject trực tiếp bằng Kubernetes, họ có một đường khác với PR đang được mô tả. Kiểm tra các RoleBinding/ClusterRoleBinding thực tế và admission liên quan.
+If members still hold permission to patch Applications or AppProjects directly via Kubernetes, they have a path outside the described PR workflow. Check actual RoleBindings/ClusterRoleBindings and related admission policies.
 
-Trong mô hình Application ở `argocd`, đội không được giao quyền ghi trực tiếp vào namespace control plane. Nếu chọn Applications in any namespace, còn phải phối hợp global namespace scope, `sourceNamespaces` và Kubernetes RBAC theo tài liệu tính năng. [Applications in any namespace](https://argo-cd.readthedocs.io/en/stable/operator-manual/app-any-namespace/).
+In the model with Applications in `argocd`, teams are not given direct write permissions into the control plane namespace. If adopting Applications in any namespace, coordinate global namespace scope, `sourceNamespaces`, and Kubernetes RBAC per feature documentation. [Applications in any namespace](https://argo-cd.readthedocs.io/en/stable/operator-manual/app-any-namespace/).
 
-## 10. Phê duyệt promotion và thời điểm triển khai
+## 10. Promotion approvals and deployment timing
 
-Một thiết kế production có thể dùng ApplicationSet riêng, project riêng, destination riêng và nguồn request production được bảo vệ. Template cố định phạm vi production; request chỉ chọn revision đã đủ điều kiện.
+A production design can use a separate ApplicationSet, separate project, separate destination, and protected production request source. The template fixes production scope; requests select only qualified revisions.
 
-Nếu automated sync được bật, merge request production chính là hành động đưa desired state đã duyệt vào đường triển khai. Quy trình phải nói rõ điều này để reviewer biết phê duyệt của mình có thể dẫn đến triển khai tự động.
+If automated sync is enabled, merging a production request is the action moving approved desired state into deployment. Workflows must state this clearly so reviewers know their approval can trigger automatic deployment.
 
-Argo CD có thể đối soát tự động khi nhận thấy khác biệt giữa nguồn mong muốn và trạng thái live. Pipeline không nhất thiết phải gọi API Sync nếu dùng luồng này. [Automated Sync Policy](https://argo-cd.readthedocs.io/en/stable/user-guide/auto_sync/).
+Argo CD can reconcile automatically when detecting drift between desired source and live state. Pipelines do not necessarily need to call the Sync API under this flow. [Automated Sync Policy](https://argo-cd.readthedocs.io/en/stable/user-guide/auto_sync/).
 
-### Revision được duyệt cần khớp revision thực thi
+### Approved revisions must match executed revisions
 
-Pin commit đầy đủ giúp chỉ ra nguồn workload cụ thể. Với Helm/Kustomize hoặc nhiều nguồn, còn phải biết dependency, values, overlay và artifact thực tế đã được sử dụng; một trường SHA trong request không tự chứng minh toàn bộ đầu vào bên ngoài đều cố định.
+Full commit pinning identifies a concrete workload source. With Helm/Kustomize or multiple sources, actual dependencies, values, overlays, and artifacts used must also be known; a SHA field in a request does not prove all external inputs are fixed.
 
-Manifest dùng namespace cố định cho dev không tự trở thành manifest production khi chỉ đổi destination namespace. Chuẩn bị nguồn/overlay production và kiểm tra kết quả render theo môi trường.
+Manifests hardcoding a dev namespace do not become production manifests just by changing the destination namespace. Prepare production sources/overlays and inspect rendered outputs per environment.
 
-### Nếu cần bước thực thi thủ công sau phê duyệt
+### If a manual execution step is required after approval
 
-Có thể chọn automated sync tắt và một executor riêng thực hiện release sau khi kiểm tra điều kiện. Khi đó phải mô tả ai gọi executor, executor xác minh approval nào và revision nào được phép.
+Automated sync can be kept off with a separate executor performing releases after verifying conditions. In that case, document who invokes the executor, which approvals the executor verifies, and which revisions are permitted.
 
-Quyền `sync` của Argo CD không tự biểu diễn điều kiện “chỉ SHA trong ticket đã duyệt”. Lệnh sync có khả năng chọn revision; quyền API phải được đánh giá cùng đường gọi và chính sách của executor. [argocd app sync](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_sync/).
+Argo CD's `sync` permission does not express “only the SHA in the approved ticket.” The sync command can specify revisions; API permissions must be evaluated alongside the call path and executor policy. [argocd app sync](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_sync/).
 
-Nếu yêu cầu ràng buộc chặt revision, không chỉ phát quyền Sync rộng cho con người rồi dựa vào lời nhắc trong runbook. Executor là thành phần tin cậy phải giữ credential, kiểm tra đầu vào và lưu bằng chứng phù hợp.
+If strict revision binding is required, do not hand broad Sync permissions to humans and rely on runbook reminders. The executor is a trusted component that must hold credentials, validate inputs, and record appropriate evidence.
 
-### Sync windows là điều kiện thời gian
+### Sync windows are time conditions
 
-Sync windows có thể cho phép/chặn đồng bộ theo lịch và ảnh hưởng cả manual lẫn automated sync; cấu hình còn có lựa chọn cho manual. Chúng không tự xác minh reviewer đã duyệt bản thay đổi. [Sync Windows](https://argo-cd.readthedocs.io/en/stable/user-guide/sync_windows/).
+Sync windows can allow/deny syncs on schedule, affecting both manual and automated syncs; configuration also offers options for manual syncs. They do not verify that reviewers approved a change. [Sync Windows](https://argo-cd.readthedocs.io/en/stable/user-guide/sync_windows/).
 
-Một bản đã duyệt nhưng ngoài giờ có thể đang chờ window. Một window đang mở cũng không thay điều kiện nội dung phải được duyệt ở nguồn quản trị.
+An approved change outside hours may be waiting for a window. An open window also does not replace the requirement that content be approved in the governance source.
 
-## 11. Giới hạn tài nguyên và lượng công việc
+## 11. Resource and workload volume limits
 
-Giới hạn tổng số app cần đi cùng giới hạn workload. Ví dụ một namespace dev có quota do platform quản lý:
+Limiting total app count must pair with workload limits. Example of a platform-managed quota for a dev namespace:
 
 ```yaml
 apiVersion: v1
@@ -390,66 +390,66 @@ spec:
     configmaps: "40"
 ```
 
-Đây là ví dụ budget cần điều chỉnh theo nhu cầu thực tế. Khi dịch vụ cho phép Pod/Deployment, nguồn workload phải đáp ứng yêu cầu requests/limits và policy tương ứng.
+This is an example budget to tune to real needs. When the service permits Pods/Deployments, workload sources must satisfy requests/limits and corresponding policies.
 
-ResourceQuota giới hạn tổng tài nguyên hoặc số object theo namespace. Nó không tự là quota “20 Application của project Red” khi nhiều project đặt Application trong cùng `argocd`. [Resource Quotas](https://kubernetes.io/docs/concepts/policy/resource-quotas/).
+ResourceQuota caps total resources or object counts per namespace. It does not act as a quota of “20 Applications for project Red” when multiple projects store Applications inside the same `argocd` namespace. [Resource Quotas](https://kubernetes.io/docs/concepts/policy/resource-quotas/).
 
-### Kiểm tra tập kết quả thay vì từng file riêng lẻ
+### Validate the resulting set rather than individual files alone
 
-CI cần xem tập Application dự kiến sau thay đổi: tổng số, tên, owner, source, destination và những app bị loại khỏi tập sinh.
+CI should evaluate the projected post-change Application set: total count, names, owners, sources, destinations, and apps dropped from generation.
 
-Một file hợp lệ về schema vẫn có thể tạo xung đột với file khác. Nhiều PR cùng được kiểm tra trên base cũ cũng có thể cùng vượt hạn mức sau merge; lựa chọn cơ chế kiểm tra trạng thái merge cuối phù hợp với Git provider.
+A schema-valid file can still conflict with another file. Multiple PRs checked concurrently against an old base can also collectively exceed quotas after merge; pick merge-state checking mechanisms suited to your Git provider.
 
-### Cân đối cả năng lực phục vụ của control plane
+### Balance control plane serving capacity too
 
-Đừng chỉ tính CPU của workload. Số app, số object, tần suất thay đổi, render Helm/Kustomize và polling generator cũng tạo tải vận hành.
+Do not count workload CPU alone. App count, object count, change frequency, Helm/Kustomize rendering, and generator polling also create operational load.
 
-Đặt mức ban đầu theo năng lực đo được, theo dõi thời gian xử lý yêu cầu và queue/reconcile, rồi điều chỉnh bằng thay đổi policy có owner. Một con số tùy ý trong tài liệu chưa phải giới hạn được thực thi.
+Set initial limits based on measured capacity, monitor request latency and reconcile queues, and adjust via owned policy changes. An arbitrary number in documentation is not an enforced limit.
 
-## 12. Kiểm tra và thông báo lỗi trong đường tự phục vụ
+## 12. Checks and error messages in the self-service path
 
-Một pipeline trước merge có thể thực hiện theo thứ tự:
+A pre-merge pipeline can run in order:
 
-1. Xác thực quyền sửa các path và schema request; từ chối field không hỗ trợ.
-2. Kiểm tra tên đã được cấp, revision tồn tại và đủ điều kiện phát hành.
-3. Sinh tập Application dự kiến bằng công cụ phù hợp phiên bản đã chọn.
-4. Kiểm tra project, source, destination, policy và giới hạn số lượng.
-5. Render workload tại đúng revision bằng Helm/Kustomize tương ứng; kiểm tra loại resource, namespace và thay đổi lifecycle.
-6. Xuất diff và kết quả cho reviewer trên nội dung cuối cùng dự kiến merge.
+1. Validate edit permissions on paths and request schema; reject unsupported fields.
+2. Check that the name is allocated, revision exists, and release prerequisites are met.
+3. Generate the projected Application set using tools matching the chosen version.
+4. Check project, source, destination, policies, and count limits.
+5. Render workloads at the exact revision with matching Helm/Kustomize; inspect resource kinds, namespaces, and lifecycle changes.
+6. Output diffs and check results for reviewers on the final content slated for merge.
 
-Không coi việc parse JSON thành công là đã kiểm tra manifest, quyền đích và ảnh hưởng của thay đổi.
+Do not treat successful JSON parsing as having validated manifests, target permissions, and change impact.
 
-### Đầu vào chưa tin cậy không được tự sửa luật kiểm tra
+### Untrusted inputs must not alter validation rules
 
-Workflow, policy và template là phần của nguồn quản trị. Việc một PR thay chính rule để qua được check phải được review theo quyền quản trị tương ứng.
+Workflows, policies, and templates are part of the governance source. A PR altering rules to pass checks must be reviewed with corresponding governance authority.
 
-Thiết kế CI cho PR không chạy mã chưa tin cậy với credential triển khai đặc quyền. Credential dùng cho kiểm tra nguồn, nếu cần, có phạm vi phù hợp; secret không được in vào log hoặc đưa vào artifact diff.
+Design PR CI not to execute untrusted code with privileged deployment credentials. Credentials used for source checks, if needed, carry scoped permissions; secrets must never print to logs or enter diff artifacts.
 
-### Lỗi cần dẫn tới hành động cụ thể
+### Errors should lead to concrete actions
 
-Ví dụ thông báo tốt:
+Example good message:
 
 ```text
-Yêu cầu: team-red/dev/catalog
-Không đạt: revision không có kết quả kiểm tra phát hành bắt buộc
-Giá trị đã kiểm tra: <commit SHA>
-Cách xử lý: hoàn tất pipeline workload rồi gửi lại revision đủ điều kiện
-Owner hỗ trợ: nhóm quản lý pipeline workload
+Request: team-red/dev/catalog
+Failed: revision lacks required release check results
+Checked value: <commit SHA>
+Action: complete workload pipeline and resubmit an eligible revision
+Support owner: workload pipeline management team
 ```
 
-Thông báo “không đủ quyền” chung chung khó giúp đội tự phục vụ. Phân biệt lỗi hợp đồng, lỗi policy, lỗi nguồn không đọc được, app bị window chặn và lỗi workload sau triển khai.
+A generic “insufficient permissions” message makes self-service difficult. Distinguish contract errors, policy errors, unreadable source errors, window-blocked apps, and post-deployment workload errors.
 
-Không tự nới policy hoặc chuyển project khi gặp lỗi. Nếu cần mở rộng phạm vi, chuyển yêu cầu sang đúng loại thay đổi để được quyết định.
+Do not loosen policies or switch projects when hitting errors. If scope expansion is needed, route the request to the proper change type for decision.
 
-## 13. Lab nhỏ: đăng ký một app qua đường chuẩn
+## 13. Mini-lab: register an app through the standard path
 
-Lab dùng instance Argo CD riêng, một namespace `team-red-dev` đã được cấp và hai repository minh họa đã thay bằng URL thật. Chỉ triển khai ConfigMap để quan sát quy trình mà không cần ứng dụng ngoài.
+The lab uses a dedicated Argo CD instance, a pre-provisioned `team-red-dev` namespace, and the two illustrative repositories replaced with real URLs. Deploy only a ConfigMap to observe the workflow without external applications.
 
-### 13.1. Chuẩn bị nguồn và danh tính
+### 13.1. Prepare sources and identities
 
-Platform quản lý project/template ở các phần trước. Git provider có rule review và checks theo thiết kế. Người Red có quyền đề xuất tại request dev, quyền đọc Application và không có quyền sửa governance trực tiếp.
+Platform manages the projects/templates from earlier sections. The Git provider has review rules and checks per design. Red users can propose dev requests, read Applications, and cannot edit governance directly.
 
-Trong repository workload, path `apps/catalog` chứa manifest:
+In the workload repository, path `apps/catalog` contains the manifest:
 
 ```yaml
 apiVersion: v1
@@ -462,47 +462,47 @@ data:
   owner: red
 ```
 
-Commit manifest, lấy SHA thật và chạy những kiểm tra workload đã quy định. Request `requests/team-red/dev/catalog.json` dùng `appName: catalog` và SHA đó.
+Commit the manifest, obtain the real SHA, and run prescribed workload checks. Request `requests/team-red/dev/catalog.json` uses `appName: catalog` and that SHA.
 
-Nếu tạo lại lab, xác nhận ConfigMap cùng danh tính chưa thuộc app khác. Không dùng tài nguyên đang có owner khác làm vật thử tự phục vụ.
+If recreating the lab, confirm a ConfigMap with the same identity does not already belong to another app. Do not use a resource with another owner as a self-service test target.
 
-### 13.2. Đi qua yêu cầu, review và merge
+### 13.2. Walk through request, review, and merge
 
-Tạo PR request. Đối chiếu kết quả schema, revision, tập Application dự kiến và workload render. Reviewer đúng phạm vi xem diff rồi phê duyệt theo rule đã cài.
+Open the request PR. Inspect schema, revision, projected Application set, and workload render results. An in-scope reviewer inspects the diff and approves per configured rules.
 
-Sau merge, ApplicationSet dự kiến tạo `red-catalog-dev` trong `argocd`. Không tạo Application con thủ công để làm phép thử thành công.
+After merge, the ApplicationSet is expected to create `red-catalog-dev` in `argocd`. Do not manually create the child Application to simulate success.
 
-Với danh tính đã được cấp quyền quan sát:
+With an identity granted observation rights:
 
 ```bash
 argocd app get red-catalog-dev --refresh
 argocd app wait red-catalog-dev --sync --health --timeout 180
 ```
 
-Quản trị lab hoặc người có quyền Kubernetes đọc workload đối chiếu:
+A lab admin or user with Kubernetes permissions inspects the workload:
 
 ```bash
 kubectl get configmap catalog-settings -n team-red-dev -o yaml
 ```
 
-Kiểm tra desired revision, trạng thái sync, condition và giá trị `data.release`. Nếu wait hết thời gian, đọc lỗi thực tế thay vì coi timeout tự chứng minh policy đang chặn đúng.
+Check desired revision, sync status, conditions, and `data.release` value. If `wait` times out, read the actual error rather than assuming a timeout proves policies are blocking properly.
 
-### 13.3. Kiểm tra cả đường không được phép
+### 13.3. Test disallowed paths as well
 
-| Phép thử trong lab | Kết quả cần chứng minh |
+| Lab test | Result to prove |
 |---|---|
-| Thêm field project vào request | Schema từ chối field ngoài hợp đồng |
-| Dùng revision không tồn tại | Kiểm tra nguồn báo lỗi trước merge |
-| Đổi appName sang tên chưa được cấp | Kiểm tra ownership từ chối |
-| Vượt số đăng ký cho phép | Check toàn bộ tập sau thay đổi thất bại |
-| Sửa platform/template bằng danh tính Red | Không thể merge qua quyền review thường của đội |
-| Thiếu reviewer bắt buộc | Merge bị chặn trên Git provider |
-| Gọi API Sync bằng observer | RBAC từ chối theo thiết kế |
-| Ghi Application trực tiếp qua kubectl | Kubernetes authorization không cho đường ghi đó |
+| Add `project` field to request | Schema rejects uncontracted field |
+| Use nonexistent revision | Source check errors before merge |
+| Change `appName` to an unallocated name | Ownership check rejects |
+| Exceed allowed registration count | Post-change full-set check fails |
+| Edit platform/template as Red identity | Cannot merge via ordinary team review rights |
+| Missing mandatory reviewer | Merge blocked on Git provider |
+| Call Sync API as observer | RBAC denies per design |
+| Write Application directly via kubectl | Kubernetes authorization disallows that write path |
 
-Một số phép thử cần branch/request mới, không phá baseline đã triển khai. Phép thử policy nên dừng ở kiểm tra quyền hoặc merge gate khi đủ chứng minh; không cần sync chéo thật.
+Some tests need new branches/requests without breaking the deployed baseline. Policy tests should stop at permission checks or merge gates once proven; no real cross-sync is needed.
 
-Ví dụ kiểm tra Argo CD RBAC dưới danh tính observer:
+Example Argo CD RBAC check under an observer identity:
 
 ```bash
 argocd account can-i get applications team-red-dev/red-catalog-dev
@@ -510,75 +510,75 @@ argocd account can-i sync applications team-red-dev/red-catalog-dev
 argocd account can-i update projects team-red-dev
 ```
 
-Kỳ vọng get được phép, sync và update project bị từ chối. Kiểm tra đúng server/context, group và default role để giải thích kết quả.
+Expect `get` allowed, and `sync` and `update projects` denied. Verify exact server/context, groups, and default role to explain results.
 
-### 13.4. Thay revision qua cùng quy trình
+### 13.4. Change revision via the same workflow
 
-Commit workload mới với `data.release: lab-v2`, hoàn tất checks rồi đề xuất đổi request sang SHA mới. Sau review/merge, theo dõi Application cập nhật và đối chiếu ConfigMap.
+Commit a new workload with `data.release: lab-v2`, complete checks, and propose updating the request to the new SHA. After review/merge, watch the Application update and verify the ConfigMap.
 
-Không sửa ConfigMap live để đại diện cho lần phát hành. Với self-heal của mẫu, thay đổi live còn có thể bị đối soát về nguồn mong muốn.
+Do not edit the live ConfigMap to represent a release. With the template's `selfHeal`, live edits can also be reconciled back to the desired source.
 
-Lab hoàn tất khi có thể nối một thay đổi request đã được duyệt tới đúng Application và đúng ConfigMap live, đồng thời những đường vượt phạm vi bị chặn bởi lớp đã thiết kế.
+The lab is complete when an approved request change traces cleanly to the exact Application and live ConfigMap, while out-of-scope paths are blocked by their designed layers.
 
-## 14. Xóa, rollback và ngoại lệ là những luồng được định nghĩa riêng
+## 14. Deletion, rollback, and exceptions are separately defined flows
 
-### Xóa file đăng ký có thể có tác động lifecycle
+### Deleting a registration file can have lifecycle impact
 
-ApplicationSet có thể loại Application khỏi tập được sinh khi request biến mất. Tác động tiếp theo còn phụ thuộc policy controller, ownerReferences, finalizer và cách xóa thực tế.
+ApplicationSet can drop an Application from the generated set when a request disappears. Subsequent impact depends on controller policies, `ownerReferences`, finalizers, and actual deletion behavior.
 
-Không diễn giải `prune: false` trong Application là cam kết giữ mọi tài nguyên khi Application/ApplicationSet bị xóa. Policy `create-update` của ApplicationSet cũng không tự bảo vệ mọi đường xóa do quan hệ sở hữu. [Controlling Resource Modification](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Controlling-Resource-Modification/).
+Do not interpret `prune: false` on an Application as a guarantee that all resources remain when the Application/ApplicationSet is deleted. ApplicationSet's `create-update` policy also does not guard every deletion path arising from ownership relationships. [Controlling Resource Modification](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Controlling-Resource-Modification/).
 
-Với dịch vụ tự phục vụ, thay đổi xóa cần hiển thị rõ app bị loại, resource/data cần giữ, consumer, owner và cách xác nhận đã dọn xong. Lab cũng được thu hồi bằng kế hoạch này, không thử xóa ngẫu nhiên để suy ra hành vi production.
+For self-service, deletion changes must display dropped apps, resources/data to retain, consumers, owners, and how cleanup completion is verified. Retire the lab with this same plan rather than deleting randomly to infer production behavior.
 
-### Rollback cần quay lại trạng thái mong muốn đã chốt
+### Rollback must return to an agreed desired state
 
-Trong luồng request pin revision, một phương án là đề xuất lại revision đã biết tốt qua cùng đường phê duyệt phù hợp. Đánh giá khả năng tương thích dữ liệu và hiệu ứng đã xảy ra; quay về manifest cũ không tự hoàn tác migration hoặc side effect bên ngoài.
+In a revision-pinned request flow, one option is re-proposing a known-good revision through the matching approval path. Assess data compatibility and side effects that already occurred; returning to an old manifest does not undo migrations or external side effects.
 
-Nếu dùng thao tác khẩn cấp trên live, cần ghi lại và đưa nguồn Git về trạng thái vận hành mong muốn. Nếu nguồn vẫn chỉ bản lỗi, vòng đối soát tiếp theo có thể đưa ứng dụng về bản đó.
+If live emergency actions are taken, record them and bring Git sources back to the desired operational state. If Git still points to a faulty version, the next reconciliation cycle can push the application back to it.
 
-### Ngoại lệ có owner và điều kiện kết thúc
+### Exceptions have owners and termination conditions
 
-Ví dụ ngoại lệ cần ghi:
+Example exception record:
 
 ```text
-Yêu cầu/incident:
-Phạm vi app, môi trường và thao tác:
-Lý do đường chuẩn chưa đáp ứng:
-Người quyết định và người thực hiện:
-Thời hạn hoặc điều kiện thu hồi:
-Revision/trạng thái trước và sau:
-Cách quay về nguồn quản lý chuẩn:
-Bằng chứng thu hồi quyền và kiểm tra kết quả:
+Request/incident:
+App, environment, and operation scope:
+Why standard path did not suffice:
+Decision maker and executor:
+Expiration or revocation condition:
+Revision/state before and after:
+How to return to standard managed source:
+Evidence of permission revocation and result verification:
 ```
 
-Không biến credential khẩn cấp thành tài khoản mặc định của portal. Khi ngoại lệ lặp lại, xem lại sản phẩm tự phục vụ để bổ sung khả năng đúng phạm vi thay vì kéo dài quyền rộng vô thời hạn.
+Do not turn emergency credentials into the portal's default account. When exceptions repeat, revisit the self-service product to add properly scoped capabilities rather than extending broad permissions indefinitely.
 
-## 15. Bằng chứng và chỉ số cho một quy trình có thể vận hành
+## 15. Evidence and metrics for an operable workflow
 
-Mỗi lần thay đổi cần có đủ thông tin để nối các hệ thống:
+Every change needs enough information to link systems together:
 
-| Bằng chứng | Điều nó giúp trả lời |
+| Evidence | What it helps answer |
 |---|---|
-| PR, commit cuối và kết quả checks | Nội dung nào đã đi qua đường kiểm tra? |
-| Review/rule merge và người quyết định | Ai phê duyệt trong phạm vi nào? |
-| Phiên bản template/policy | Application được sinh bằng hợp đồng nào? |
-| Application namespace/name/project | Đối tượng Argo CD nào xử lý thay đổi? |
-| Workload revision và kết quả operation | Nguồn nào được đối soát, kết quả ra sao? |
-| Namespace/resource identity và trạng thái live | Ứng dụng thực tế nằm ở đâu? |
-| Incident/ngoại lệ nếu có | Điều gì đã đi ngoài đường thông thường? |
+| PR, final commit, and check results | Which content passed validation? |
+| Review/merge rules and decision makers | Who approved within which scope? |
+| Template/policy version | Under which contract was the Application generated? |
+| Application namespace/name/project | Which Argo CD object processed the change? |
+| Workload revision and operation result | Which source was reconciled, and how did it go? |
+| Namespace/resource identity and live state | Where does the application actually run? |
+| Incidents/exceptions if any | What went outside the normal path? |
 
-Git author không tự là người bấm Sync. Với automated sync, hành động API có thể do controller thực hiện; Kubernetes audit thường thấy danh tính của thành phần Argo CD. Cần nối bằng chứng thay vì suy một danh tính duy nhất đại diện cho mọi bước.
+The Git author is not automatically who clicked Sync. With automated sync, API actions can be performed by the controller; Kubernetes audit logs often see the Argo CD component's identity. Link evidence rather than assuming one identity represents every step.
 
-Không lưu bearer token hoặc Secret vào artifact bằng chứng. Chỉ lưu định danh và thông tin cần thiết theo quyền truy cập của hệ thống bằng chứng.
+Do not store bearer tokens or Secrets in evidence artifacts. Store only identifiers and details necessary under the evidence system's access controls.
 
-### Theo dõi chất lượng dịch vụ tự phục vụ
+### Monitoring self-service quality
 
-Có thể theo dõi thời gian từ yêu cầu tới merge, từ merge tới kết quả đối soát, tỷ lệ bị từ chối theo loại lỗi, yêu cầu phải escalated và số ngoại lệ đang mở.
+Track time from request to merge, merge to reconciliation result, rejection rates by error category, requests requiring escalation, and open exceptions.
 
-Phân biệt thời gian chờ reviewer, chờ window, lỗi nguồn và lỗi workload. Nếu mọi chậm trễ được gán cho Argo CD, đội sẽ khó sửa đúng điểm nghẽn.
+Distinguish time waiting for reviewers, waiting for windows, source errors, and workload errors. If every delay is blamed on Argo CD, teams will struggle to fix the real bottleneck.
 
-## 16. Kết quả cần đạt
+## 16. Expected outcomes
 
-Một quy trình tự phục vụ tốt giúp đội biết mình được yêu cầu gì, đầu vào nào hợp lệ, ai phê duyệt và kết quả sẽ xuất hiện ở đâu. Platform giữ quyền sở hữu giới hạn và template; đội thực hiện công việc thường ngày trong phạm vi đã cấp.
+A solid self-service workflow lets teams know what they may request, which inputs are valid, who approves, and where results appear. Platform retains ownership of boundaries and templates; teams carry out daily work within granted scopes.
 
-Khi triển khai thực tế, cần chứng minh được cả đường cho phép và đường từ chối, giữ phê duyệt gắn với nội dung cuối cùng, rồi nối được Git với Application và trạng thái cluster. Đó là nền tảng để tự phục vụ có thể mở rộng mà quyền quyết định vẫn rõ ràng.
+In actual implementation, prove both allow and deny paths, keep approvals bound to final content, and trace Git through to Applications and cluster state. That is the foundation for scaling self-service while keeping decision authority clear.

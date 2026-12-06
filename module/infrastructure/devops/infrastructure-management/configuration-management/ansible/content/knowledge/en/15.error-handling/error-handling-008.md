@@ -1,58 +1,58 @@
-# Chờ dịch vụ bằng wait_for hoặc kiểm tra HTTP bằng uri
+# Waiting for Services with wait_for or Checking HTTP with uri
 
-## 1. Vì sao phải chờ và kiểm tra readiness?
+## 1. Why wait and verify readiness?
 
-Trong vận hành hạ tầng bằng Ansible, nhiều tác vụ có tính bất đồng bộ về mặt thực tế. Playbook có thể cài package, ghi file cấu hình, khởi động service hoặc gọi API triển khai; nhưng task trả về thành công chưa có nghĩa dịch vụ đã sẵn sàng nhận yêu cầu tiếp theo.
+When operating infrastructure with Ansible, many tasks are asynchronous in practice. A playbook may install packages, write configuration files, start services, or call deployment APIs; however, a task returning success does not mean the service is ready to serve incoming requests.
 
-Ví dụ sau khi khởi động một web service:
+For example, after starting a web service:
 
-- Tiến trình đã được tạo nhưng socket chưa lắng nghe.
-- Cổng TCP đã mở nhưng ứng dụng còn khởi tạo cache hoặc kết nối database.
-- HTTP endpoint trả 503 trong lúc dependency chưa sẵn sàng.
-- Endpoint /health trả 200 nhưng payload lại báo degraded.
+- The process has spawned, yet the socket is not listening yet.
+- The TCP port is open, yet the application is still initializing caches or database connections.
+- The HTTP endpoint returns 503 while dependencies are not ready.
+- The `/health` endpoint returns 200, yet the payload reports degraded.
 
-Ansible có hai module thường dùng để xử lý các tình huống này:
+Ansible offers two modules commonly used for these situations:
 
-- **ansible.builtin.wait_for**: chờ một điều kiện kết nối hoặc tài nguyên, chẳng hạn cổng TCP mở/đóng, file xuất hiện hoặc socket path tồn tại.
-- **ansible.builtin.uri**: gửi HTTP/HTTPS request, kiểm tra status code, header, nội dung phản hồi hoặc dữ liệu JSON của API.
+- **ansible.builtin.wait_for**: waits for a connection or resource condition, such as a TCP port opening/closing, a file appearing, or a socket path existing.
+- **ansible.builtin.uri**: sends HTTP/HTTPS requests and inspects status codes, headers, response bodies, or API JSON data.
 
-wait_for xác nhận một điều kiện kỹ thuật nền tảng. uri xác nhận hành vi ở tầng HTTP. Hai module bổ sung cho nhau; không dùng “cổng mở” để đại diện cho “ứng dụng hoạt động đúng”.
+`wait_for` verifies a foundational technical condition. `uri` verifies behavior at the HTTP layer. The two modules complement each other; never treat "port open" as equivalent to "application works properly."
 
-## 2. Chọn wait_for hay uri?
+## 2. Choosing wait_for or uri?
 
-| Yêu cầu | Module phù hợp | Điều được chứng minh |
+| Requirement | Appropriate module | What it proves |
 |---|---|---|
-| TCP port bắt đầu lắng nghe | wait_for | Có thể kết nối TCP tới host/port từ vị trí probe |
-| TCP port đã đóng | wait_for, state stopped | Điều kiện cổng đóng được quan sát trong thời gian chờ |
-| File xuất hiện | wait_for với path | Đường dẫn/file tồn tại |
-| Unix socket xuất hiện | wait_for với path | Socket path đã xuất hiện |
-| HTTP endpoint trả status mong muốn | uri | Request nhận được mã trạng thái được chấp nhận |
-| API trả JSON có field cụ thể | uri + register + assert/until | Response đáp ứng hợp đồng nội dung đã khai báo |
-| HTTPS endpoint | uri | Có phản hồi HTTPS hợp lệ theo chính sách xác minh TLS |
-| Người dùng truy cập được dịch vụ | uri từ probe host/load balancer | Đường truy cập được kiểm tra tại vị trí thực thi request |
+| TCP port starts listening | `wait_for` | TCP connection to host/port succeeds from the probe location |
+| TCP port closed | `wait_for`, `state: stopped` | Port closure observed within timeout |
+| File appears | `wait_for` with `path` | Path/file exists |
+| Unix socket appears | `wait_for` with `path` | Socket path exists |
+| HTTP endpoint returns desired status | `uri` | Request received an accepted status code |
+| API returns JSON with specific fields | `uri` + `register` + `assert`/`until` | Response matches declared content contract |
+| HTTPS endpoint | `uri` | Valid HTTPS response per TLS verification policy |
+| Users can reach the service | `uri` from probe host/load balancer | Access path verified from where request executes |
 
 ~~~mermaid
 flowchart TD
-    A["Cần chờ điều kiện sau triển khai"] --> B{"Điều kiện TCP, file hoặc socket?"}
-    B -->|"Có"| C["ansible.builtin.wait_for"]
-    B -->|"Không"| D{"Cần xác minh HTTP/HTTPS/API?"}
-    D -->|"Có"| E["ansible.builtin.uri"]
-    D -->|"Không"| F["Chọn probe phù hợp giao thức"]
-    C --> G["Xác minh readiness theo yêu cầu"]
+    A["Need to wait for post-deploy condition"] --> B{"TCP, file, or socket condition?"}
+    B -->|"Yes"| C["ansible.builtin.wait_for"]
+    B -->|"No"| D{"Need to verify HTTP/HTTPS/API?"}
+    D -->|"Yes"| E["ansible.builtin.uri"]
+    D -->|"No"| F["Pick protocol-appropriate probe"]
+    C --> G["Verify readiness per requirements"]
     E --> G
     F --> G
 ~~~
 
-Ví dụ: chờ cổng 8080 mở là bước hợp lý sau khi process khởi động; tiếp theo gọi /health và yêu cầu JSON status=ok để xác nhận ứng dụng sẵn sàng. Nếu dịch vụ dùng giao thức khác HTTP, uri không phải công cụ phù hợp.
+For example, waiting for port 8080 to open is sensible right after process startup; next, call `/health` and require JSON `status=ok` to confirm readiness. If a service uses a non-HTTP protocol, `uri` is not the right tool.
 
-## 3. Chờ cổng TCP bằng wait_for
+## 3. Waiting for TCP ports with wait_for
 
-### 3.1. Chờ cổng bắt đầu lắng nghe
+### 3.1. Waiting for a port to start listening
 
-Giả sử ứng dụng lắng nghe TCP port 8080. Một task có thể chờ tối đa 60 giây:
+Suppose an application listens on TCP port 8080. A task can wait up to 60 seconds:
 
 ~~~yaml
-- name: Chờ ứng dụng mở cổng TCP 8080
+- name: Wait for application to open TCP port 8080
   ansible.builtin.wait_for:
     host: 127.0.0.1
     port: 8080
@@ -61,20 +61,20 @@ Giả sử ứng dụng lắng nghe TCP port 8080. Một task có thể chờ t�
     timeout: 60
 ~~~
 
-- host là địa chỉ module sẽ thử kết nối. 127.0.0.1 là loopback của máy nơi task thực sự chạy.
-- port là cổng TCP cần kiểm tra.
-- state: started chờ đến khi cổng bắt đầu lắng nghe/kết nối được.
-- delay đợi trước khi bắt đầu kiểm tra.
-- timeout là thời gian tối đa chờ điều kiện đạt.
+- `host` is the address the module attempts to connect to. `127.0.0.1` is loopback on the machine where the task actually runs.
+- `port` is the TCP port to inspect.
+- `state: started` waits until the port starts listening/accepting connections.
+- `delay` waits before starting checks.
+- `timeout` is the maximum wait duration for the condition.
 
-Module mặc định chạy trên managed node của task. Vì vậy, ví dụ trên probe từ chính máy ứng dụng, không phải máy người dùng cuối. Nếu cần kiểm tra từ load balancer hoặc máy giám sát, phải đặt task ở đúng host kiểm tra, ví dụ dùng delegate_to.
+By default, the module executes on the task's managed node. Therefore, the example probes from the application host itself, not from an end-user machine. To test from a load balancer or monitoring host, run the task on that host, for instance using `delegate_to`.
 
-### 3.2. Chờ cổng đóng
+### 3.2. Waiting for a port to close
 
-Một số thao tác yêu cầu chắc chắn listener cũ không còn hoạt động:
+Some operations require confirming the old listener is no longer active:
 
 ~~~yaml
-- name: Chờ ứng dụng cũ ngừng lắng nghe cổng 8080
+- name: Wait for old application to stop listening on port 8080
   ansible.builtin.wait_for:
     host: 127.0.0.1
     port: 8080
@@ -82,34 +82,34 @@ Một số thao tác yêu cầu chắc chắn listener cũ không còn hoạt đ
     timeout: 45
 ~~~
 
-state: stopped hữu ích trong quy trình dừng dịch vụ, nhưng port đóng không chứng minh process đã biến mất hoàn toàn. Tiến trình có thể vẫn tồn tại nhưng chưa bind socket. Nếu cần xác nhận process đã kết thúc, dùng module quản lý service/process hoặc một phép kiểm tra phù hợp khác.
+`state: stopped` is helpful when stopping services, though a closed port does not prove the process disappeared completely. A process might still exist without binding a socket. If you need to confirm process termination, use service/process management modules or an appropriate check.
 
-### 3.3. Chờ file hoặc socket xuất hiện
+### 3.3. Waiting for a file or socket to appear
 
 ~~~yaml
-- name: Chờ file báo hoàn tất xuất hiện
+- name: Wait for completion marker file to appear
   ansible.builtin.wait_for:
     path: /var/lib/myapp/ready.marker
     state: present
     timeout: 90
 
-- name: Chờ socket ứng dụng xuất hiện
+- name: Wait for application socket to appear
   ansible.builtin.wait_for:
     path: /run/myapp/myapp.sock
     state: present
     timeout: 30
 ~~~
 
-Đường dẫn xuất hiện chưa chứng minh nội dung file đúng, file được ghi hoàn chỉnh, socket nhận request hoặc quyền truy cập hợp lệ. Nếu cần kiểm tra sâu, dùng stat, slurp hoặc một client/probe chuyên dụng sau bước wait.
+A path appearing does not prove the file contents are correct, completely flushed, the socket accepts requests, or permissions are valid. If deeper verification is needed, use `stat`, `slurp`, or a dedicated client/probe after waiting.
 
-## 4. Kiểm tra HTTP bằng uri
+## 4. Checking HTTP with uri
 
-### 4.1. Kiểm tra status code
+### 4.1. Checking status codes
 
-Sau khi cổng mở, gọi health endpoint:
+After the port opens, call the health endpoint:
 
 ~~~yaml
-- name: Kiểm tra endpoint health trả HTTP 200
+- name: Verify health endpoint returns HTTP 200
   ansible.builtin.uri:
     url: http://127.0.0.1:8080/health
     method: GET
@@ -119,13 +119,13 @@ Sau khi cổng mở, gọi health endpoint:
   changed_when: false
 ~~~
 
-Nếu response status không nằm trong status_code, task thường được đánh dấu failed. return_content yêu cầu giữ nội dung phản hồi trong kết quả để task sau kiểm tra. changed_when: false phù hợp với request GET chỉ đọc.
+If the response status is not listed in `status_code`, the task normally fails. `return_content` retains the response body in the result for subsequent tasks to inspect. `changed_when: false` fits read-only GET requests.
 
-uri chạy trên host nơi task được thực thi. Nếu gọi 127.0.0.1, module truy cập loopback tại host đó. Muốn kiểm tra từ control node, dùng delegate_to: localhost; nếu kiểm tra từ probe host, delegate tới host ấy. Chọn vị trí probe theo câu hỏi cần trả lời: readiness local hay network reachability từ một vùng khác.
+`uri` executes on the task's target host. Calling `127.0.0.1` accesses that host's loopback. To check from the control node, use `delegate_to: localhost`; to check from a probe host, delegate there. Pick the probe location matching the question you want answered: local readiness vs network reachability from another zone.
 
-### 4.2. Kiểm tra nội dung JSON
+### 4.2. Checking JSON content
 
-Giả sử API trả:
+Suppose the API returns:
 
 ~~~json
 {
@@ -134,10 +134,10 @@ Giả sử API trả:
 }
 ~~~
 
-Có thể kiểm tra cấu trúc và giá trị:
+You can verify structure and values:
 
 ~~~yaml
-- name: Gọi health endpoint và lấy JSON
+- name: Call health endpoint and retrieve JSON
   ansible.builtin.uri:
     url: http://127.0.0.1:8080/health
     method: GET
@@ -146,21 +146,21 @@ Có thể kiểm tra cấu trúc và giá trị:
   register: app_health
   changed_when: false
 
-- name: Xác nhận ứng dụng và database sẵn sàng
+- name: Confirm application and database are ready
   ansible.builtin.assert:
     that:
       - app_health.json is defined
       - app_health.json.status | default('') == 'ok'
       - app_health.json.database | default('') == 'connected'
-    fail_msg: "Ứng dụng chưa đạt readiness contract"
+    fail_msg: "Application has not met readiness contract"
 ~~~
 
-Truy cập thuộc tính json phù hợp khi response có JSON hợp lệ để module parse. Nếu API trả văn bản, kiểm tra content hoặc header theo hợp đồng. Tránh truy cập sâu vào key chưa tồn tại; dùng default cho field tùy chọn hoặc assertion để báo lỗi rõ ràng.
+Accessing the `json` attribute works when the response contains valid JSON for the module to parse. If the API returns plain text, check `content` or headers per contract. Avoid indexing deeply into missing keys; use `default` for optional fields or assertions for clear error messages.
 
-### 4.3. Kiểm tra nội dung văn bản
+### 4.3. Checking text content
 
 ~~~yaml
-- name: Kiểm tra endpoint trả text readiness
+- name: Check endpoint returning text readiness
   ansible.builtin.uri:
     url: http://127.0.0.1:8080/ready
     method: GET
@@ -169,21 +169,21 @@ Truy cập thuộc tính json phù hợp khi response có JSON hợp lệ để 
   register: readiness
   changed_when: false
 
-- name: Yêu cầu nội dung phản hồi đúng
+- name: Require exact response content
   ansible.builtin.assert:
     that:
       - readiness.content | default('') == 'READY'
-    fail_msg: "Endpoint không trả READY"
+    fail_msg: "Endpoint did not return READY"
 ~~~
 
-So sánh chuỗi chính xác chỉ phù hợp nếu API cam kết không có newline hoặc whitespace thừa. Trong hệ thống thật, có thể cần chuẩn hóa có kiểm soát hoặc parse JSON thay vì so sánh chuỗi thô.
+Exact string comparison is suitable only if the API guarantees no trailing newlines or extra whitespace. In real systems, controlled normalization or JSON parsing is often preferable to raw string comparison.
 
-## 5. Retry, delay và until
+## 5. Retry, delay, and until
 
-Không phải dịch vụ nào cũng sẵn sàng ngay lần gọi đầu. Ansible cho phép kết hợp register, retries, delay và until:
+Not every service is ready on the first request. Ansible lets you combine `register`, `retries`, `delay`, and `until`:
 
 ~~~yaml
-- name: Chờ health endpoint sẵn sàng
+- name: Wait for health endpoint readiness
   ansible.builtin.uri:
     url: http://127.0.0.1:8080/health
     method: GET
@@ -200,16 +200,16 @@ Không phải dịch vụ nào cũng sẵn sàng ngay lần gọi đầu. Ansibl
     - health_response.json.status | default('') == 'ok'
 ~~~
 
-Ansible thử lại theo số lần retry và chờ delay giữa các lần. until đánh giá kết quả đã register; khi toàn bộ điều kiện trong danh sách đúng, task kết thúc thành công. Nếu hết số lần mà điều kiện còn sai, task thất bại.
+Ansible retries per the retry count and waits `delay` between attempts. `until` evaluates the registered result; when every condition in the list is true, the task succeeds. If attempts are exhausted while conditions remain false, the task fails.
 
-Thời gian thực tế còn phụ thuộc thời gian từng request. uri có timeout riêng cho request; wait_for có timeout cho toàn bộ quá trình chờ. Không đặt timeout từng request quá dài nếu còn nhiều retry, vì tổng thời gian có thể vượt cửa sổ triển khai.
+Actual total runtime also depends on each request's duration. `uri` has a per-request `timeout`; `wait_for` has a `timeout` for the entire wait. Avoid setting a large per-request timeout alongside many retries, as total duration could exceed your deployment window.
 
-### Cho phép trạng thái 503 tạm thời
+### Permitting temporary 503 status
 
-Nếu ứng dụng trả 503 trong lúc khởi tạo, có thể chấp nhận rõ cả 503 và 200 rồi dùng until để chờ 200:
+If an application returns 503 during initialization, you can explicitly permit both 503 and 200 and use `until` to wait for 200:
 
 ~~~yaml
-- name: Chờ API hết trạng thái khởi tạo
+- name: Wait for API to finish initializing
   ansible.builtin.uri:
     url: http://127.0.0.1:8080/health
     method: GET
@@ -225,25 +225,25 @@ Nếu ứng dụng trả 503 trong lúc khởi tạo, có thể chấp nhận r�
   until: api_health.status | default(0) == 200
 ~~~
 
-Cách này chỉ hợp lý khi 503 được xác định là trạng thái tạm trong lúc khởi động. Không chấp nhận mọi HTTP status để retry; 401, 404 hoặc lỗi TLS/DNS có thể là cấu hình sai cần dừng ngay.
+This makes sense only when 503 is a defined temporary startup state. Never accept all HTTP statuses just to keep retrying; 401, 404, or TLS/DNS errors indicate misconfigurations that should stop immediately.
 
-Không đặt failed_when: false trên diện rộng chỉ để retry mọi lỗi. Nó có thể biến lỗi DNS, TLS hoặc URL sai thành một vòng chờ dài và làm mờ nguyên nhân thật.
+Do not set `failed_when: false` broadly just to retry every error. Doing so turns DNS, TLS, or wrong-URL errors into long wait loops and obscures the real cause.
 
-## 6. Quy trình kết hợp: chờ cổng rồi kiểm tra HTTP
+## 6. Combined workflow: wait for port then check HTTP
 
 ~~~yaml
 ---
-- name: Triển khai và xác minh ứng dụng web
+- name: Deploy and verify web application
   hosts: app_servers
   become: true
   tasks:
-    - name: Khởi động dịch vụ ứng dụng
+    - name: Start application service
       ansible.builtin.service:
         name: myapp
         state: started
         enabled: true
 
-    - name: Chờ cổng TCP 8080 lắng nghe
+    - name: Wait for TCP port 8080 to listen
       ansible.builtin.wait_for:
         host: 127.0.0.1
         port: 8080
@@ -251,7 +251,7 @@ Không đặt failed_when: false trên diện rộng chỉ để retry mọi l�
         delay: 2
         timeout: 60
 
-    - name: Chờ API health trả trạng thái sẵn sàng
+    - name: Wait for API health ready status
       ansible.builtin.uri:
         url: http://127.0.0.1:8080/health
         method: GET
@@ -268,34 +268,34 @@ Không đặt failed_when: false trên diện rộng chỉ để retry mọi l�
         - app_health.json is defined
         - app_health.json.status | default('') == 'ok'
 
-    - name: Xác nhận database đã sẵn sàng
+    - name: Confirm database is ready
       ansible.builtin.assert:
         that:
           - app_health.json.database | default('') == 'connected'
-        fail_msg: "Ứng dụng mở cổng nhưng database chưa sẵn sàng"
+        fail_msg: "Application opened port but database is not ready"
 ~~~
 
-Trình tự:
+Sequence:
 
-1. service yêu cầu ứng dụng chạy.
-2. wait_for chờ TCP listener trên loopback.
-3. uri gửi HTTP request và chờ response đạt điều kiện.
-4. assert xác minh thêm dependency trong readiness contract.
+1. `service` ensures the application is started.
+2. `wait_for` waits for the TCP listener on loopback.
+3. `uri` sends HTTP requests and waits for a qualifying response.
+4. `assert` verifies additional dependencies in the readiness contract.
 
-Ví dụ giả định service tên myapp, ứng dụng nghe ở 8080, endpoint trả JSON và field database có giá trị connected. Điều chỉnh URL, cổng, user, quyền và hợp đồng response theo ứng dụng thực tế. Nếu service dùng systemd, có thể thay module service bằng systemd_service.
+This example assumes a service named `myapp`, listening on 8080, returning JSON with `database: connected`. Adjust URL, port, user, permissions, and response contract to your real application. On systemd systems, you can use `systemd_service` instead of `service`.
 
-become: false ở task uri cho phép probe bằng user thường nếu không cần quyền root. Quyền điều khiển service không nhất thiết là quyền cần để gọi health endpoint.
+`become: false` on the `uri` task runs the probe as a regular user when root privileges are unnecessary. Service management privileges are rarely needed to query a health endpoint.
 
-## 7. Probe từ host khác bằng delegate_to
+## 7. Probing from another host with delegate_to
 
 ### 7.1. Local readiness
 
-Nếu task không có delegate_to và dùng 127.0.0.1, từng managed node tự kiểm tra service của mình. Đây là cách phù hợp để xác minh từng instance sau deploy.
+Without `delegate_to` and using `127.0.0.1`, each managed node checks its own service. This fits verifying each individual instance after deployment.
 
-### 7.2. Probe từ control node
+### 7.2. Probing from the control node
 
 ~~~yaml
-- name: Kiểm tra endpoint từ control node
+- name: Check endpoint from control node
   ansible.builtin.uri:
     url: "http://{{ ansible_host }}:8080/health"
     method: GET
@@ -307,20 +307,20 @@ Nếu task không có delegate_to và dùng 127.0.0.1, từng managed node tự 
   become: false
 ~~~
 
-Task vẫn thuộc play host hiện tại nhưng module thực thi trên localhost của Ansible. ansible_host phải là địa chỉ mà control node truy cập được. DNS, firewall, route hoặc load balancer khác nhau có thể làm kết quả probe này khác kết quả local.
+The task still belongs to the current play host, yet the module executes on Ansible's `localhost`. `ansible_host` must be reachable from the control node. Differences in DNS, firewalls, routing, or load balancers can cause this probe to yield different results from a local probe.
 
-### 7.3. Probe qua load balancer
+### 7.3. Probing through a load balancer
 
-Muốn xác minh người dùng truy cập được, hãy gọi URL qua DNS/load balancer/ingress thay vì chỉ loopback backend. Một request công khai có thể được load balancer chuyển đến backend bất kỳ; vì vậy probe công khai không chứng minh từng backend đều khỏe.
+To verify end-user accessibility, call the URL through DNS/load balancer/ingress rather than only backend loopbacks. A single public request can be routed to any backend by the load balancer; hence a public probe alone does not prove every backend is healthy.
 
-Một quy trình đầy đủ thường có hai lớp: probe local trên từng host để tìm instance lỗi, và probe qua load balancer sau khi backend pool được cập nhật để xác minh đường truy cập tổng thể.
+A complete workflow often has two layers: local probes per host to catch broken instances, and a load balancer probe after updating the backend pool to confirm overall reachability.
 
-## 8. HTTPS, authentication và bảo mật
+## 8. HTTPS, authentication, and security
 
-### 8.1. HTTPS và xác minh chứng thư
+### 8.1. HTTPS and certificate verification
 
 ~~~yaml
-- name: Kiểm tra endpoint HTTPS
+- name: Check HTTPS endpoint
   ansible.builtin.uri:
     url: https://api.example.internal/health
     method: GET
@@ -331,12 +331,12 @@ Một quy trình đầy đủ thường có hai lớp: probe local trên từng 
   changed_when: false
 ~~~
 
-Giữ xác minh TLS khi kiểm tra dịch vụ thật. Với CA nội bộ, cài CA vào trust store đúng cách hoặc cấu hình trust phù hợp; không tắt xác minh chỉ để vượt qua lỗi chứng thư.
+Keep TLS verification enabled when checking real services. For internal CAs, install the CA into the trust store properly or configure trust settings; never disable verification merely to bypass certificate errors.
 
-### 8.2. API cần token
+### 8.2. Authenticated APIs
 
 ~~~yaml
-- name: Kiểm tra API có xác thực
+- name: Check authenticated API
   ansible.builtin.uri:
     url: https://api.example.internal/health
     method: GET
@@ -349,18 +349,18 @@ Giữ xác minh TLS khi kiểm tra dịch vụ thật. Với CA nội bộ, cài
   no_log: true
 ~~~
 
-health_api_token nên đến từ Ansible Vault hoặc secret manager. no_log hạn chế secret xuất hiện trong output của task nhưng không thay thế việc bảo vệ nguồn secret, file cache, controller và log của hệ thống bên ngoài.
+`health_api_token` should come from Ansible Vault or a secret manager. `no_log` limits secret exposure in task output but does not replace securing secret sources, cache files, controllers, and external logging systems.
 
-Health endpoint nên trả dữ liệu tối thiểu như status hoặc tên dependency. Tránh hiển thị token, connection string, query nhạy cảm hoặc stack trace ra endpoint không được bảo vệ. Không debug toàn bộ register result khi response có dữ liệu nhạy cảm.
+Health endpoints should return minimal data such as status or dependency names. Avoid exposing tokens, connection strings, sensitive queries, or stack traces on unprotected endpoints. Never debug full registered results when responses contain sensitive data.
 
-Module uri chạy tại host được chọn cho task. Proxy environment, DNS, CA trust và network route phải đúng tại nơi thực thi request. Cùng URL có thể cho kết quả khác nhau khi một task chạy trên localhost và task khác chạy trên managed node.
+The `uri` module executes on the selected task host. Proxy environment, DNS, CA trust, and network routes must be configured properly where the request runs. The same URL can behave differently when run on `localhost` versus a managed node.
 
-## 9. Một số tình huống chờ khác
+## 9. Other waiting scenarios
 
-### 9.1. Chờ database TCP
+### 9.1. Waiting for a database TCP port
 
 ~~~yaml
-- name: Chờ database lắng nghe TCP 5432
+- name: Wait for database to listen on TCP 5432
   ansible.builtin.wait_for:
     host: "{{ db_host }}"
     port: 5432
@@ -370,14 +370,14 @@ Module uri chạy tại host được chọn cho task. Proxy environment, DNS, C
   become: false
 ~~~
 
-Vì task được delegate tới control node, kết nối được thử từ control node tới db_host. Nếu control node không có tuyến mạng tới database nhưng app host có, hãy đặt probe từ app host hoặc một probe host phù hợp.
+Because the task is delegated to the control node, the connection is attempted from the control node to `db_host`. If the control node has no network path to the database while app hosts do, run the probe from an app host or an appropriate probe host.
 
-Cổng 5432 mở không chứng minh database chấp nhận tài khoản, schema tồn tại hoặc query nghiệp vụ thành công. Cần module/client hoặc health endpoint chuyên biệt nếu yêu cầu xác minh sâu hơn.
+Port 5432 being open does not prove the database accepts credentials, the schema exists, or business queries succeed. Use specialized modules/clients or health endpoints if deeper verification is required.
 
-### 9.2. Chờ SSH sau khi khởi tạo máy
+### 9.2. Waiting for SSH after provisioning a host
 
 ~~~yaml
-- name: Chờ SSH của máy mới sẵn sàng
+- name: Wait for new machine SSH readiness
   ansible.builtin.wait_for:
     host: "{{ ansible_host | default(inventory_hostname) }}"
     port: 22
@@ -388,12 +388,12 @@ Cổng 5432 mở không chứng minh database chấp nhận tài khoản, schema
   become: false
 ~~~
 
-Đây là probe từ control node. Cổng 22 mở chưa chứng minh SSH user, private key, host key hoặc quyền become đã đúng. Sau khi port sẵn sàng, vẫn phải thử Ansible connection và xác minh host key qua nguồn tin cậy.
+This probe runs from the control node. Port 22 being open does not prove SSH user, private key, host key, or `become` permissions are right. Once the port is open, still test the Ansible connection and verify host keys from a trusted source.
 
-### 9.3. Chờ listener cũ dừng trước restart
+### 9.3. Waiting for an old listener to stop before restarting
 
 ~~~yaml
-- name: Chờ listener cũ dừng trước khi thay phiên bản
+- name: Wait for old listener to stop before swapping version
   ansible.builtin.wait_for:
     host: 127.0.0.1
     port: 8080
@@ -401,33 +401,33 @@ Cổng 5432 mở không chứng minh database chấp nhận tài khoản, schema
     timeout: 45
 ~~~
 
-Sau khi port đóng, mới tiếp tục bước thay thế hoặc khởi động phiên bản mới. Không dùng điều kiện này để khẳng định process cũ đã dọn dữ liệu hoặc transaction; cần kiểm tra riêng nếu nghiệp vụ yêu cầu.
+Wait until the port closes before replacing binaries or starting the new version. Do not rely on this condition to assert the old process finished flushing data or transactions; add dedicated checks if required.
 
-## 10. Đặt timeout và ngân sách chờ
+## 10. Setting timeouts and wait budgets
 
-Đợi quá ngắn gây false negative; đợi quá dài giữ tài nguyên và trì hoãn khắc phục. Mỗi bước cần timeout theo đặc tính ứng dụng và SLA.
+Waiting too briefly causes false negatives; waiting too long ties up resources and delays remediation. Set timeouts per step based on application traits and SLAs.
 
-| Giai đoạn | Thời gian minh họa | Ý nghĩa |
-|---|---:|---|
-| Chờ process mở port | Tối đa 60 giây | Startup ở tầng TCP |
-| Mỗi HTTP request | 5 giây | Giới hạn thời gian một request |
-| Retry HTTP | 12 lần, delay 5 giây | Cho phép ứng dụng warm up |
-| Hậu kiểm dependency | Theo giới hạn riêng | Database/cache/queue |
+| Stage | Illustrative duration | Meaning |
+|---|---|---|
+| Wait for process to open port | Up to 60 seconds | TCP-layer startup |
+| Per HTTP request | 5 seconds | Timeout for one request |
+| HTTP retries | 12 attempts, 5-second delay | Allows application warm-up |
+| Dependency post-checks | Per separate bounds | Database/cache/queue |
 
-Các con số chỉ là ví dụ. Thời gian thực tế gồm DNS, TCP handshake, TLS handshake, thời gian xử lý request và khoảng delay giữa lần thử.
+Numbers are illustrative. Actual elapsed time includes DNS, TCP handshake, TLS handshake, request processing time, and retry delays.
 
-Ngân sách chờ nên dựa trên p95/p99 startup đã đo, cửa sổ triển khai, số host chạy đồng thời, ảnh hưởng đến dependency và ngưỡng cảnh báo. Timeout của một request và timeout tổng của bước chờ là hai khái niệm khác nhau.
+Base wait budgets on measured p95/p99 startup times, deployment windows, concurrent hosts, downstream dependency load, and alert thresholds. Single-request timeout and overall step timeout are two distinct concepts.
 
-## 11. Khi chờ thất bại: xử lý có chủ đích
+## 11. When waiting fails: intentional handling
 
-wait_for hoặc uri hết timeout thường làm play thất bại trên host liên quan. Đây là hành vi hợp lý nếu readiness là điều kiện bắt buộc để tiếp tục rollout.
+`wait_for` or `uri` timing out normally fails the play on affected hosts. That is the right behavior when readiness is mandatory for continuing the rollout.
 
-Ví dụ thu thập chẩn đoán khi probe lỗi:
+Example gathering diagnostics when a probe fails:
 
 ~~~yaml
-- name: Kiểm tra readiness và thu thập chẩn đoán
+- name: Check readiness and gather diagnostics
   block:
-    - name: Chờ API sẵn sàng
+    - name: Wait for API readiness
       ansible.builtin.uri:
         url: http://127.0.0.1:8080/health
         status_code: 200
@@ -440,7 +440,7 @@ Ví dụ thu thập chẩn đoán khi probe lỗi:
       until: health.status | default(0) == 200
 
   rescue:
-    - name: Thu thập trạng thái service
+    - name: Gather service status
       ansible.builtin.command:
         argv:
           - systemctl
@@ -451,42 +451,42 @@ Ví dụ thu thập chẩn đoán khi probe lỗi:
       changed_when: false
       failed_when: false
 
-    - name: Hiển thị thông tin chẩn đoán
+    - name: Display diagnostic info
       ansible.builtin.debug:
         var: service_diagnostics.stdout_lines
 ~~~
 
-Đây là ví dụ cho Linux dùng systemd. failed_when: false được dùng có chủ đích để giữ output ngay cả khi service lỗi; không dùng nó cho bước readiness bắt buộc. Nếu rescue hoàn tất, Ansible có thể xem lỗi đã được xử lý và tiếp tục. Cần quyết định rõ có dừng rollout hoặc phát sinh lỗi cuối cùng hay không; không để pipeline coi dịch vụ chưa sẵn sàng là thành công.
+This example targets Linux with systemd. `failed_when: false` is used intentionally to preserve output even when the service is down; never use it on mandatory readiness steps. If `rescue` completes, Ansible can treat the error as handled and continue. Decide explicitly whether to stop the rollout or trigger a final failure; never let the pipeline treat an unready service as a success.
 
-Có thể dùng always để thu thập dữ liệu cần thiết cả khi block thành công lẫn thất bại. Không in secrets hoặc toàn bộ environment của process vào log.
+Use `always` to gather needed data regardless of block success or failure. Never print secrets or full process environments into logs.
 
-Không retry vô hạn. Timeout hữu hạn giúp pipeline có điểm kết thúc, giữ log điều tra, cho orchestration quyết định retry/rollback và tránh giữ slot triển khai. Retry phù hợp với trạng thái tạm thời, không thay thế xử lý sai URL, chứng thư hết hạn, token sai hoặc firewall chặn.
+Never retry indefinitely. Finite timeouts ensure pipelines terminate, retain diagnostic logs, allow orchestration to trigger retries/rollbacks, and avoid holding deployment slots. Retries fit transient states, not broken URLs, expired certificates, invalid tokens, or blocked firewalls.
 
-## 12. Lỗi thường gặp
+## 12. Common pitfalls
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| wait_for hết timeout dù service chạy | Sai host/interface, app bind IP khác, namespace khác | Kiểm tra bind address, route và nơi task thực thi |
-| Cổng mở nhưng uri thất bại | App chưa ready, status/path sai | Kiểm tra readiness contract, log và response |
-| uri gọi 127.0.0.1 nhưng không thấy app | Task chạy trên host khác do delegate_to | Xác định execution host và URL |
-| HTTPS lỗi certificate | CA chưa tin cậy, hostname không khớp hoặc cert hết hạn | Cài CA/sửa cert, không tắt TLS verify |
-| API trả 401/403 | Token hoặc quyền sai | Kiểm tra secret source và scope |
-| API trả 503 liên tục | Dependency chưa sẵn sàng hoặc service lỗi | Kiểm tra database/cache/queue và log |
-| health.json undefined | Response không phải JSON hợp lệ | Kiểm tra content type/body và hợp đồng API |
-| Task chạy quá lâu | Request timeout lớn, retry/delay cộng dồn | Tính ngân sách tổng và timeout từng lớp |
-| Local probe đạt nhưng người dùng vẫn lỗi | DNS, LB, ingress, firewall hoặc TLS | Thêm probe từ đường truy cập người dùng |
-| failed=0 nhưng readiness chưa xác minh | Probe bị skipped hoặc lỗi bị ignore/rescue | Đối chiếu skipped/ignored/rescued và tiêu chí cuối |
+| `wait_for` times out though service runs | Wrong host/interface, app bound to different IP or namespace | Check bind address, routing, and task execution host |
+| Port opens yet `uri` fails | App not ready, wrong status or path | Inspect readiness contract, logs, and response |
+| `uri` calls `127.0.0.1` yet misses app | Task ran elsewhere due to `delegate_to` | Verify execution host and URL |
+| HTTPS certificate error | Untrusted CA, hostname mismatch, or expired cert | Install CA/fix cert; do not disable TLS verification |
+| API returns 401/403 | Wrong token or permissions | Check secret source and scope |
+| API repeatedly returns 503 | Dependencies unready or service error | Check database/cache/queue and logs |
+| `health.json` undefined | Response is not valid JSON | Check content type/body and API contract |
+| Task runs too long | High request timeout combined with retries/delays | Compute total budget and per-layer timeouts |
+| Local probe passes yet users still see errors | DNS, LB, ingress, firewall, or TLS issues | Add probes along the user traffic path |
+| `failed=0` yet readiness unverified | Probe skipped or failure ignored/rescued | Check `skipped`/`ignored`/`rescued` and final criteria |
 
-## 13. Bài tập và tự kiểm tra
+## 13. Exercises and self-check
 
-### Tình huống A — Chờ port
+### Scenario A — Waiting for a port
 
-Sau khi bật service catalog, cần chờ TCP 9090 lắng nghe tối đa 45 giây. Hãy viết task.
+After starting the `catalog` service, wait for TCP 9090 to listen for up to 45 seconds. Write the task.
 
-**Gợi ý:**
+**Hint:**
 
 ~~~yaml
-- name: Chờ catalog lắng nghe
+- name: Wait for catalog to listen
   ansible.builtin.wait_for:
     host: 127.0.0.1
     port: 9090
@@ -494,34 +494,34 @@ Sau khi bật service catalog, cần chờ TCP 9090 lắng nghe tối đa 45 gi�
     timeout: 45
 ~~~
 
-### Tình huống B — Chờ HTTP readiness
+### Scenario B — Waiting for HTTP readiness
 
-API http://127.0.0.1:9090/health phải trả status 200 và JSON field status bằng ok. API có thể mất 30 giây để warm up.
+The API `http://127.0.0.1:9090/health` must return status 200 and JSON field `status` equal to `ok`. The API can take 30 seconds to warm up.
 
-**Gợi ý:** Dùng uri, register, return_content, timeout request ngắn, retries, delay và until kiểm tra cả HTTP status lẫn JSON field. Ngân sách retry phải đủ cho startup nhưng có giới hạn.
+**Hint:** Use `uri`, `register`, `return_content`, short request timeout, `retries`, `delay`, and `until` checking both HTTP status and JSON field. The retry budget must cover startup while staying bounded.
 
-### Tình huống C — Probe từ đâu?
+### Scenario C — Probe from where?
 
-Bạn chạy play trên từng backend nhưng muốn xác minh load balancer truy cập được dịch vụ. Vì sao gọi 127.0.0.1 trên từng backend chưa đủ? Nên đặt probe ở đâu?
+You run the play on each backend, yet want to confirm the load balancer can reach the service. Why isn't calling `127.0.0.1` on each backend enough? Where should the probe run?
 
-**Gợi ý:** Loopback chỉ xác minh instance trên host. Cần gọi URL qua DNS/load balancer từ probe host có network path giống người dùng; vẫn giữ probe local để nhận diện backend lỗi.
+**Hint:** Loopback only checks the host's local instance. Call the URL through DNS/load balancer from a probe host sharing the user network path; retain local probes to isolate unhealthy backends.
 
-### Tình huống D — Xử lý 503
+### Scenario D — Handling 503
 
-Endpoint trả 503 trong lúc khởi động nhưng có thể đạt 200 sau 20 giây. Vì sao không nên đưa mọi HTTP status vào status_code rồi chỉ assert status cuối?
+An endpoint returns 503 during startup and reaches 200 after 20 seconds. Why shouldn't you put every HTTP status in `status_code` and only assert the final status?
 
-**Gợi ý:** Chỉ chấp nhận trạng thái tạm thời đã xác định, ví dụ 503 và 200. Các mã lỗi auth/config khác cần dừng. Retry không nên che lỗi DNS/TLS hoặc endpoint sai.
+**Hint:** Allow only known transient statuses, such as 503 and 200. Auth/config errors must stop execution. Retries must not hide DNS/TLS errors or wrong endpoints.
 
-### Câu hỏi tổng hợp
+### Review questions
 
-1. wait_for port mở chứng minh điều gì và không chứng minh điều gì?
-2. Khi nào nên dùng uri thay vì wait_for?
-3. uri với status_code 200 có đủ kết luận ứng dụng đúng nghiệp vụ không?
-4. Vì sao 127.0.0.1 cho kết quả khác khi task dùng delegate_to localhost?
-5. Retry/delay/until khác timeout tổng như thế nào?
-6. Vì sao không nên dùng failed_when: false cho mọi lỗi health check?
-7. Nếu probe task bị skipped, có thể kết luận readiness không?
+1. What does `wait_for` on an open port prove, and what does it not prove?
+2. When should you use `uri` instead of `wait_for`?
+3. Is `uri` returning `status_code` 200 enough to conclude the application works properly?
+4. Why does `127.0.0.1` behave differently when a task uses `delegate_to: localhost`?
+5. How do `retries`/`delay`/`until` differ from total timeout?
+6. Why shouldn't `failed_when: false` be used for all health check errors?
+7. If a probe task is `skipped`, can you conclude readiness passed?
 
-**Gợi ý trả lời:** (1) Chứng minh TCP port có trạng thái được yêu cầu tại vị trí probe, không chứng minh HTTP/API hay nghiệp vụ. (2) Khi cần status/header/body/API qua HTTP/HTTPS. (3) Không; cần kiểm tra response contract và hành vi nghiệp vụ. (4) Loopback là máy nơi module thực thi. (5) Retry điều khiển số lần và khoảng nghỉ; timeout giới hạn thời gian chờ, mỗi request có thể có timeout riêng. (6) Nó biến lỗi thật thành kết quả không fail và che nguyên nhân. (7) Không; phải xác định lý do skip và thực hiện probe bắt buộc.
+**Suggested answers:** (1) Proves the TCP port reached the requested state from the probe host, not HTTP/API or business health. (2) When checking HTTP/HTTPS status/headers/body/APIs. (3) No; verify response contract and business behavior. (4) Loopback refers to whichever host executes the module. (5) Retries control attempt count and wait interval; timeout caps wait time, and requests can have individual timeouts. (6) It turns real failures into non-failed results and masks causes. (7) No; identify why it skipped and execute mandatory probes.
 
-**Ghi nhớ:** Dùng wait_for để chờ điều kiện ở mức cổng/file/socket; dùng uri để kiểm tra HTTP/HTTPS và readiness contract. Đặt timeout hữu hạn, retry có mục tiêu, chạy probe từ đúng vị trí mạng, bảo vệ token và luôn hậu kiểm trạng thái dịch vụ thay vì chỉ dựa vào việc task khởi động đã thành công.
+**Key takeaway:** Use `wait_for` for port/file/socket-level conditions; use `uri` to verify HTTP/HTTPS and readiness contracts. Set finite timeouts, targeted retries, run probes from accurate network vantage points, protect tokens, and always verify service readiness rather than relying solely on service start success.

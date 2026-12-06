@@ -1,46 +1,46 @@
-# Phân biệt dữ liệu trong lớp ghi container với dữ liệu lưu bền vững
+# Distinguishing Container Writable Layer Data from Persistent Storage
 
-> **Chương:** Volume và dữ liệu  
-> **Module:** DEVOPS_DOCKER_COMPOSE — Sử dụng Docker Compose để khai báo và vận hành ứng dụng nhiều container cùng service, network, volume, biến môi trường và healthcheck; xây dựng stack phát triển hoặc kiểm thử tích hợp có thể tái tạo.
+> **Chapter:** Volumes and Data  
+> **Module:** DEVOPS_DOCKER_COMPOSE — Use Docker Compose to declare and operate multi-container applications with services, networks, volumes, environment variables, and healthchecks; build reproducible development or integration testing stacks.
 
-Một ứng dụng có thể ghi file thành công trong container, nhưng sau khi bạn chạy `docker compose up --force-recreate`, nâng cấp image hoặc thực hiện `docker compose down`, file đó bỗng biến mất. Ngược lại, xóa container PostgreSQL chưa chắc làm mất database vì dữ liệu có thể vẫn nằm trên **named volume**. Hai hiện tượng tưởng như trái ngược này chỉ là kết quả của việc dữ liệu được ghi vào **những lớp lưu trữ có vòng đời khác nhau**.
+An application may write files successfully inside a container, yet after you run `docker compose up --force-recreate`, upgrade an image, or run `docker compose down`, those files suddenly disappear. Conversely, removing a PostgreSQL container does not necessarily delete the database because the data may still reside in a **named volume**. These two seemingly opposite behaviors are simply the result of data being written to **storage layers with different lifecycles**.
 
-Docker Compose quản lý **container** và cách gắn **storage** vào container, nhưng không tự biến mọi đường dẫn trong filesystem thành nơi lưu dữ liệu bền vững. Để vận hành API, database, queue, worker, test runner và các job tích hợp một cách an toàn, cần phân biệt **writable layer** của container, **named volume**, **bind mount**, **anonymous volume** và **tmpfs**; đồng thời hiểu rõ hành vi của các lệnh `start`, `restart`, `up`, `down` và `down --volumes`.
+Docker Compose manages **containers** and how **storage** is attached to them, but it does not automatically turn every filesystem path into persistent storage. To operate APIs, databases, queues, workers, test runners, and integration jobs safely, you need to distinguish a container's **writable layer**, **named volumes**, **bind mounts**, **anonymous volumes**, and **tmpfs**; and understand the exact behavior of `start`, `restart`, `up`, `down`, and `down --volumes`.
 
-Bài học sử dụng một stack nhỏ có thể tự chạy để quan sát sự khác nhau này, rồi liên hệ tới backup, nâng cấp image, quyền truy cập file và rủi ro xóa dữ liệu.
+This lesson uses a small self-contained stack to observe these differences, then connects them to backups, image upgrades, file permissions, and data-deletion risks.
 
-## 1. Mục tiêu và yêu cầu chuẩn bị
+## 1. Objectives and Prerequisites
 
-Sau khi học xong, bạn có thể:
+After completing this lesson, you will be able to:
 
-1. Giải thích image có các lớp filesystem chỉ đọc còn container có **lớp ghi riêng** (container writable layer).
-2. Dự đoán dữ liệu nào còn sau **stop/start**, **restart**, **recreate**, **down** và **down -v**.
-3. Phân biệt named volume, anonymous volume, bind mount và tmpfs theo cách khai báo, phạm vi chia sẻ và vòng đời.
-4. Dùng Compose để mount dữ liệu đúng đường dẫn, hiểu hành vi khi mount che khuất nội dung đã có và khi một volume rỗng được khởi tạo.
-5. Kiểm tra container mount và volume bằng `docker inspect`, `docker volume inspect` mà không suy đoán nơi dữ liệu thật nằm.
-6. Xây một bài lab kiểm chứng mất dữ liệu trong writable layer và tính bền vững của named volume/bind mount.
-7. Lựa chọn phương án lưu trữ cho database, source code, cache, artifact và secret; biết lúc nào cần backup nhất quán.
+1. Explain that an image consists of read-only filesystem layers while a container has its own **writable layer** (container writable layer).
+2. Predict which data survives **stop/start**, **restart**, **recreate**, **down**, and **down -v**.
+3. Distinguish named volumes, anonymous volumes, bind mounts, and tmpfs by declaration syntax, sharing scope, and lifecycle.
+4. Use Compose to mount data at the right path, understanding what happens when a mount hides existing content and when an empty volume is populated.
+5. Inspect container mounts and volumes using `docker inspect` and `docker volume inspect` without guessing where the actual data lives.
+6. Build a lab to verify data loss in the writable layer and persistence in a named volume/bind mount.
+7. Choose storage options for databases, source code, caches, artifacts, and secrets; and know when a consistent backup is required.
 
-**Yêu cầu:** Docker Engine hoặc Docker Desktop đang chạy, Docker Compose V2 có sẵn:
+**Prerequisites:** Docker Engine or Docker Desktop running, with Docker Compose V2 available:
 
 ```bash
 docker compose version
 docker version
 ```
 
-`docker version` phải hiển thị cả Client và Server. Bài lab dùng Linux container `alpine:3.20` và không cần dữ liệu thật. Nếu chưa có image, lần chạy đầu có thể cần kết nối Internet để tải image.
+`docker version` must show both Client and Server. The lab uses the Linux container `alpine:3.20` and requires no real data. If the image is not cached locally, the first run may require Internet access to pull it.
 
-## 2. Mô hình filesystem: image, lớp ghi và điểm mount
+## 2. Filesystem Model: Images, Writable Layers, and Mount Points
 
-### 2.1. Image thường bất biến; container có writable layer riêng
+### 2.1. Images Are Typically Immutable; Containers Have Separate Writable Layers
 
-Một image được tạo từ Dockerfile và các bước build, mang các lớp filesystem cùng metadata về cách chạy. Khi Docker tạo một container từ image, Docker cung cấp một **lớp ghi riêng cho container** phía trên các lớp image chỉ đọc. Ứng dụng nhìn thấy một filesystem hợp nhất, nên có thể đọc file có trong image và tạo/sửa file ở những vị trí được phép.
+An image is built from a Dockerfile and build steps, carrying filesystem layers along with execution metadata. When Docker creates a container from an image, Docker provides a **dedicated writable layer for the container** on top of the read-only image layers. The application sees a unified filesystem, so it can read files from the image and create or modify files in permitted locations.
 
 ```text
-Image: các lớp chỉ đọc
+Image: read-only layers
   +-------------------------+
   | base OS, runtime        |
-  | thư viện, source build  |
+  | libraries, built source |
   +-------------------------+
               |
               v
@@ -49,20 +49,20 @@ Container A                            Container B
   | writable layer A        |            | writable layer B        |
   | /tmp/a.txt              |            | /tmp/b.txt              |
   +-------------------------+            +-------------------------+
-  | image layers (đọc)      |            | image layers (đọc)      |
+  | image layers (read)     |            | image layers (read)     |
   +-------------------------+            +-------------------------+
 
   /data ------> named volume X <------ /data
-                   (tài nguyên riêng)
+                   (separate resource)
 ```
 
-Hai container có thể dùng **cùng image** nhưng **không tự chia sẻ lớp ghi**. Nếu process trong Container A ghi `/tmp/a.txt` và không có mount ở `/tmp`, Container B sẽ không thấy file đó chỉ vì chúng dùng cùng image.
+Two containers can use the **same image** without **automatically sharing a writable layer**. If a process in Container A writes `/tmp/a.txt` and there is no mount at `/tmp`, Container B will not see that file just because they use the same image.
 
-Trên Linux, Docker thường dùng các cơ chế filesystem theo lớp (chẳng hạn overlay/copy-on-write), nhưng chi tiết driver có thể thay đổi theo Docker Engine và nền tảng. Điều cần nhớ là: **lớp ghi thuộc về một container cụ thể**.
+On Linux, Docker commonly uses layered filesystem mechanisms (such as overlay/copy-on-write), though driver details may vary by Docker Engine and platform. What matters is: **the writable layer belongs to one specific container**.
 
-### 2.2. Mount thay đổi nơi dữ liệu thực sự được lưu
+### 2.2. Mounts Change Where Data Is Actually Stored
 
-Giả sử service có:
+Suppose a service has:
 
 ```yaml
 services:
@@ -76,37 +76,37 @@ volumes:
   app_data: {}
 ```
 
-Nếu ứng dụng ghi `/var/lib/app/state.json`, dữ liệu nằm ở **volume `app_data`** thay vì writable layer của container, vì đường dẫn đó đã được mount. Cùng container có thể ghi `/tmp/request.log` vào writable layer nếu `/tmp` không có mount.
+If the application writes `/var/lib/app/state.json`, the data resides in **volume `app_data`** rather than the container's writable layer, because that path is mounted. The same container can write `/tmp/request.log` into the writable layer if `/tmp` has no mount.
 
-Không thể kết luận “đường dẫn trong container” là dữ liệu tạm hay bền chỉ từ tên đường dẫn. **Cần xem mount hiệu dụng của container.**
+You cannot conclude whether an "in-container path" is temporary or persistent purely from the path name. **You must inspect the container's effective mounts.**
 
-### 2.3. Lưu bền vững không đồng nghĩa an toàn tuyệt đối
+### 2.3. Persistence Does Not Mean Complete Safety
 
-Named volume và bind mount có vòng đời **tách khỏi container**, nên giúp dữ liệu tồn tại sau khi container bị thay thế. Nhưng chúng không bảo đảm:
+Named volumes and bind mounts have lifecycles **decoupled from the container**, allowing data to survive container replacement. However, they do not guarantee:
 
-- Dữ liệu được backup, mã hóa hoặc có thể phục hồi sau hỏng ổ đĩa.
-- Dữ liệu nhất quán khi ứng dụng đang ghi liên tục.
-- Quyền truy cập file đã đúng giữa host và container.
-- Dữ liệu tự chuyển sang host khác khi bạn dùng một daemon khác.
-- Dữ liệu không thể bị xóa; `docker compose down -v` và những lệnh xóa thủ công vẫn có thể phá hủy chúng.
+- That data is backed up, encrypted, or recoverable after disk failure.
+- That data is consistent while the application is writing continuously.
+- That file permissions are already aligned between the host and the container.
+- That data automatically moves to another host when you switch to a different daemon.
+- That data cannot be deleted; `docker compose down -v` and manual removal commands can still destroy it.
 
-**Persistence** trả lời “dữ liệu còn sau thay container không?”; **backup/restore** trả lời “có khôi phục được khi dữ liệu hoặc hạ tầng bị lỗi không?”. Đây là hai yêu cầu khác nhau.
+**Persistence** answers "does data survive container replacement?"; **backup/restore** answers "can we recover when data or infrastructure fails?". These are two distinct requirements.
 
-## 3. Năm loại lưu trữ cần phân biệt
+## 3. Five Storage Types to Distinguish
 
-| Cách lưu | Vị trí/quyền quản lý | Khi container bị xóa | Trường hợp sử dụng |
+| Storage type | Location/management | When container is removed | Use cases |
 |---|---|---|---|
-| **Writable layer** | Thuộc một container, Docker quản lý cùng container | **Mất** khi xóa/recreate container | File tạm trong vòng đời container, thay đổi không cần giữ |
-| **Named volume** | Docker quản lý, có tên logic ổn định | **Còn** trừ khi xóa volume tường minh | Dữ liệu DB, state ứng dụng, dữ liệu dùng chung |
-| **Anonymous volume** | Docker quản lý, tự gán tên ngẫu nhiên/ID | Có thể vẫn tồn tại, nhưng khó tham chiếu lại; vòng đời cần xem thao tác cụ thể | Mount tạm không cần tên, tình huống image khai báo `VOLUME` |
-| **Bind mount** | Đường dẫn trên máy chạy Docker/daemon hoặc cơ chế chia sẻ host tương ứng | **Còn** tại đường dẫn nguồn host | Source code phát triển, file cấu hình và artifact cần lấy ra host |
-| **tmpfs** | Mount tạm trong bộ nhớ/kernel của runtime Linux được hỗ trợ | **Mất** khi mount/container dừng | Dữ liệu rất tạm, không cần ghi vào lớp ghi trên đĩa |
+| **Writable layer** | Belongs to one container, managed by Docker with the container | **Lost** when container is removed/recreated | Temporary files within container lifecycle, changes not meant to be kept |
+| **Named volume** | Managed by Docker, has a stable logical name | **Retained** unless volume is explicitly removed | Database data, application state, shared data |
+| **Anonymous volume** | Managed by Docker, assigned a random name/ID | May still exist, but hard to reference again; lifecycle depends on specific operation | Unnamed temporary mounts, cases where image declares `VOLUME` |
+| **Bind mount** | Path on the Docker/daemon host or corresponding host-sharing mechanism | **Retained** at the host source path | Development source code, config files, and artifacts needed on the host |
+| **tmpfs** | Temporary in-memory/kernel mount on supported Linux runtimes | **Lost** when mount/container stops | Very ephemeral data that should not be written to the on-disk writable layer |
 
-Các khái niệm này không tự quyết định **quyền truy cập**. Một volume có thể chỉ được một container mount, nhiều container cùng mount, hoặc được mount read-only. Bind mount có thể bị chỉnh sửa từ host lẫn container. tmpfs cũng không tự trở thành kho secret an toàn tuyệt đối; môi trường có swap hoặc chính sách kernel riêng cần được đánh giá.
+These concepts do not by themselves dictate **access permissions**. A volume may be mounted by one container, multiple containers, or mounted read-only. A bind mount can be modified from both the host and the container. Nor does tmpfs automatically become a completely secure secret store; environments with swap or specific kernel policies must be evaluated.
 
-### 3.1. Writable layer
+### 3.1. Writable Layer
 
-Không cần thêm cấu hình Compose:
+Requires no extra Compose configuration:
 
 ```yaml
 services:
@@ -115,16 +115,16 @@ services:
     command: ["sleep", "3600"]
 ```
 
-Một lệnh `docker compose exec worker sh -c 'echo sample > /tmp/job.txt'` ghi vào filesystem thuộc container, miễn là `/tmp` không bị mount riêng. File đó **còn sau stop/start của cùng container**, nhưng **mất khi container bị xóa**.
+Running `docker compose exec worker sh -c 'echo sample > /tmp/job.txt'` writes to the container's filesystem, provided `/tmp` is not separately mounted. That file **survives stop/start of the same container**, but is **lost when the container is removed**.
 
-Vì sao không lưu database trong writable layer?
+Why not store a database in the writable layer?
 
-- Thay image hoặc recreate service có thể làm mất mọi thay đổi không được mount.
-- Dữ liệu bị gắn với danh tính container cụ thể, khó vận chuyển và khôi phục.
-- Write-heavy workload ở writable layer có thể kém phù hợp về I/O hoặc quản trị so với volume, tùy storage driver.
-- Việc backup từ một container cụ thể dễ bị bỏ sót khi container được thay thế.
+- Changing the image or recreating the service can lose all unmounted changes.
+- Data is tied to a specific container identity, making it hard to move and recover.
+- Write-heavy workloads in the writable layer may be less suitable in terms of I/O or management than a volume, depending on the storage driver.
+- Backups from a specific container are easily missed when the container is replaced.
 
-### 3.2. Named volume
+### 3.2. Named Volume
 
 ```yaml
 services:
@@ -139,11 +139,11 @@ volumes:
   db_data: {}
 ```
 
-Đây là ví dụ về cú pháp volume của một image PostgreSQL cụ thể, **không phải cấu hình database production hoàn chỉnh**. Không sử dụng password minh họa trong môi trường thật; ưu tiên secret management phù hợp.
+This is an example of volume syntax for a specific PostgreSQL image, **not a complete production database configuration**. Do not use illustrative passwords in real environments; prefer appropriate secret management.
 
-Compose tạo/định vị volume mang tên logic `db_data`. Trên project bình thường, tên tài nguyên thực tế thường được **ghép với project name** (ví dụ `myproject_db_data`) để tránh xung đột giữa các project. Container khác có thể được mount volume đó theo cấu hình phù hợp. Khi container database được recreate, dữ liệu trong volume vẫn có thể được gắn trở lại.
+Compose creates/locates a volume with the logical name `db_data`. In a typical project, the actual resource name is usually **prefixed with the project name** (for example `myproject_db_data`) to avoid collisions across projects. Other containers can mount that volume with appropriate configuration. When the database container is recreated, the data in the volume can still be reattached.
 
-### 3.3. Bind mount
+### 3.3. Bind Mount
 
 ```yaml
 services:
@@ -154,16 +154,16 @@ services:
       - ./source:/workspace
 ```
 
-`./source` là thư mục **nguồn trên host/bối cảnh daemon**, còn `/workspace` là đường dẫn trong container. Trên Docker Desktop, đường dẫn host được cung cấp qua cơ chế chia sẻ file với Linux VM; trên remote Docker context, bạn phải xem nơi Docker daemon chạy và các giới hạn truy cập đường dẫn.
+`./source` is the **source directory on the host/daemon context**, while `/workspace` is the path inside the container. On Docker Desktop, host paths are provided via the file-sharing layer with the Linux VM; on a remote Docker context, you must check where the Docker daemon runs and its path-access constraints.
 
-Bind mount thường phù hợp khi muốn chỉnh source ở host và quan sát ngay trong container. Nhưng:
+Bind mounts are typically well suited when you want to edit source code on the host and observe changes immediately in the container. However:
 
-- Container có thể sửa hoặc xóa file host nếu mount có quyền ghi.
-- Quyền sở hữu/UID/GID và cơ chế chia sẻ file trên macOS/Windows có thể khác Linux native.
-- File thay đổi trên host không phải là “được đóng gói vào image”.
-- Dùng bind mount dữ liệu database cần đánh giá rõ permissions, filesystem và hiệu năng của nền tảng; không mặc nhiên tốt hơn named volume.
+- The container can modify or delete host files if the mount is writable.
+- Ownership/UID/GID and file-sharing behavior on macOS/Windows may differ from native Linux.
+- Files changed on the host are not "packaged into the image".
+- Using a bind mount for database data requires carefully evaluating permissions, filesystem behavior, and platform performance; it is not inherently better than a named volume.
 
-### 3.4. Anonymous volume
+### 3.4. Anonymous Volume
 
 ```yaml
 services:
@@ -174,15 +174,15 @@ services:
       - /cache
 ```
 
-Chỉ có đường dẫn **đích** `/cache`, không có tên nguồn: Docker tạo một **anonymous volume**. Volume không thuộc writable layer, nhưng vì không có tên logic ổn định trong Compose, việc quản lý/tái sử dụng khó hơn named volume.
+Only the **target** path `/cache` is specified, with no source name: Docker creates an **anonymous volume**. The volume is not part of the writable layer, but because it has no stable logical name in Compose, managing and reusing it is harder than with a named volume.
 
-Anonymous volume thường **còn sau stop/start** của container. Trong một số quy trình recreate do `docker compose up` điều phối, Compose có thể tái dùng anonymous volume của container trước; `docker compose up -V` hoặc `--renew-anon-volumes` yêu cầu tạo anonymous volume mới. Sau `docker compose down`, các anonymous volume cũ có thể còn trên host nhưng **không tự được gắn lại** khi bạn chạy `up` lần sau vì không có tên logic ổn định.
+An anonymous volume usually **survives stop/start** of the container. During some recreate workflows orchestrated by `docker compose up`, Compose may reuse the previous container's anonymous volume; `docker compose up -V` or `--renew-anon-volumes` requests creating a fresh anonymous volume. After `docker compose down`, old anonymous volumes may remain on the host, **but are not automatically reattached** on the next `up` because they lack a stable logical name.
 
-Một số image còn khai báo `VOLUME` trong Dockerfile, có thể khiến Docker tự tạo mount khi container được tạo. Vì vậy hãy xem `docker inspect` để biết mount thực tế, không chỉ xem file Compose.
+Some images also declare `VOLUME` in their Dockerfile, which can cause Docker to create a mount automatically when a container is created. Therefore, inspect `docker inspect` to see actual mounts rather than looking only at the Compose file.
 
 ### 3.5. tmpfs
 
-Ví dụ trên môi trường hỗ trợ **Linux containers**:
+Example on environments supporting **Linux containers**:
 
 ```yaml
 services:
@@ -193,48 +193,48 @@ services:
       - /scratch
 ```
 
-`tmpfs` là lưu trữ tạm, không thích hợp để giữ dữ liệu sau khi container dừng. Nó có thể hữu ích cho file tạm nhạy cảm hoặc dữ liệu ghi nhanh khi được cấu hình đúng, nhưng không phải giải pháp backup và không bảo đảm dữ liệu không bao giờ tới swap trên mọi hệ thống.
+`tmpfs` is temporary storage, unsuitable for retaining data after a container stops. It can be useful for sensitive temporary files or fast scratch writes when configured properly, but it is not a backup solution and does not guarantee data never touches swap on every system.
 
-Tính năng và cú pháp tmpfs phụ thuộc nền tảng/container OS. Trên Windows containers hoặc môi trường đặc thù, hãy kiểm tra hỗ trợ trước khi dùng.
+`tmpfs` capabilities and syntax depend on the platform/container OS. On Windows containers or specialized environments, verify support before using it.
 
-## 4. Ma trận vòng đời: cái gì còn sau lệnh nào?
+## 4. Lifecycle Matrix: What Survives Which Command?
 
-Giả sử một container đang có ba file: `/tmp/layer.txt` trong writable layer, `/data/volume.txt` trên named volume, và `/host-data/bind.txt` trên bind mount.
+Suppose a container holds three files: `/tmp/layer.txt` in the writable layer, `/data/volume.txt` on a named volume, and `/host-data/bind.txt` on a bind mount.
 
-| Hành động | Writable layer của container | Named volume | Bind mount |
+| Action | Container writable layer | Named volume | Bind mount |
 |---|---|---|---|
-| `docker compose stop` rồi `start` cùng container | **Còn** | **Còn** | **Còn** |
-| `docker compose restart` cùng container | **Còn** | **Còn** | **Còn** |
-| `docker compose up -d --force-recreate` | **Mất** lớp ghi container cũ | **Còn**, được mount lại | **Còn**, cùng host path |
-| `docker compose down` rồi `up` | **Mất** vì container bị xóa | **Còn** theo mặc định | **Còn** |
-| `docker compose down --volumes` / `down -v` | **Mất** | **Bị xóa** nếu là volume của project thuộc phạm vi lệnh; volume external không bị xóa | **Không xóa nội dung host path** |
-| Host/ổ đĩa chứa dữ liệu bị hỏng hoặc người dùng xóa file | Không có bảo đảm phục hồi | Không có bảo đảm phục hồi | Không có bảo đảm phục hồi |
+| `docker compose stop` then `start` same container | **Retained** | **Retained** | **Retained** |
+| `docker compose restart` same container | **Retained** | **Retained** | **Retained** |
+| `docker compose up -d --force-recreate` | **Lost** old container writable layer | **Retained**, remounted | **Retained**, same host path |
+| `docker compose down` then `up` | **Lost** because container is removed | **Retained** by default | **Retained** |
+| `docker compose down --volumes` / `down -v` | **Lost** | **Removed** if it is a project volume within command scope; external volumes are not removed | **Does not delete host path contents** |
+| Host/disk holding data fails or user deletes file | No recovery guarantee | No recovery guarantee | No recovery guarantee |
 
-**Lưu ý về bảng:**
+**Notes on the table:**
 
-- `start`/`restart` dùng lại **container hiện có**; `recreate` tạo **container mới**, có writable layer mới.
-- `up -d` không phải lúc nào cũng recreate. Compose thường giữ container hiện hữu nếu không phát hiện thay đổi cần tạo lại; khi sửa cấu hình/image, Compose có thể recreate.
-- `down -v` có thể xóa **named volumes được khai báo trong phần `volumes` của project** và **anonymous volumes được gắn vào container mà Compose xóa**. Volume có `external: true` không bị Compose xóa theo cách này. Những dữ liệu này có thể không phục hồi được nếu không có backup.
-- Một bind mount vẫn có thể thay đổi nội dung khi container đang chạy; `down` không phải cơ chế khôi phục file host.
-- tmpfs không xuất hiện trong ba cột trên vì dữ liệu của nó **không bền khi container dừng**, ngay cả khi stop/start cùng container.
+- `start`/`restart` reuses the **existing container**; `recreate` creates a **new container** with a new writable layer.
+- `up -d` does not always recreate. Compose usually keeps an existing container if it detects no changes requiring recreation; when config or image changes, Compose may recreate it.
+- `down -v` can remove **named volumes declared in the project's `volumes` section** and **anonymous volumes attached to containers removed by Compose**. Volumes with `external: true` are not removed by Compose this way. This data may be unrecoverable without a backup.
+- A bind mount can still have its contents modified while the container is running; `down` is not a mechanism for restoring host files.
+- `tmpfs` does not appear in the three columns above because its data **does not persist when the container stops**, even across `stop`/`start` of the same container.
 
-### 4.1. Tại sao dữ liệu trong lớp ghi vẫn còn sau `restart`?
+### 4.1. Why Does Data in the Writable Layer Survive `restart`?
 
-`docker compose restart` dừng rồi khởi động lại **cùng container**; các thay đổi trên writable layer chưa bị xóa. Đây là lý do thử restart có thể làm bạn **tin nhầm** dữ liệu “đã bền vững”. Phải kiểm tra thêm trường hợp container bị **recreate**.
+`docker compose restart` stops and restarts the **same container**; changes in the writable layer are not cleared. This is why testing only with `restart` can **mislead** you into thinking data is "persistent". You must also test when the container is **recreated**.
 
-### 4.2. Tại sao đổi image có thể làm mất dữ liệu?
+### 4.2. Why Can Changing the Image Cause Data Loss?
 
-Khi một service được tạo lại từ image mới, container mới có các lớp image mới và writable layer mới. Nội dung ghi trong writable layer cũ **không tự được chuyển sang container mới**. Các mount được khai báo đúng (ví dụ named volume ở đường dẫn database thực sự dùng) mới giúp giữ dữ liệu qua lần tạo lại này.
+When a service is recreated from a new image, the new container gets new image layers and a new writable layer. Content written to the old writable layer **is not automatically transferred to the new container**. Only properly declared mounts (such as a named volume at the path the database actually uses) preserve data across this recreation.
 
-### 4.3. `run --rm` cũng có cùng nguyên tắc
+### 4.3. `run --rm` Follows the Same Principle
 
-`docker compose run --rm SERVICE COMMAND` tạo container one-off, rồi xóa container khi command hoàn thành. File tạo trong writable layer one-off thường mất; file ghi lên named volume/bind mount dùng chung **vẫn còn**. Vì vậy `--rm` không có nghĩa “mọi thay đổi được rollback”.
+`docker compose run --rm SERVICE COMMAND` creates a one-off container and removes it once the command finishes. Files created in the one-off writable layer are normally lost; files written to a shared named volume/bind mount **remain**. Therefore, `--rm` does not mean "all changes are rolled back".
 
-Trong stack có PostgreSQL, một job migration chạy bằng `run --rm` vẫn có thể thay đổi schema/dữ liệu của DB thật, dù container migration được xóa sau đó.
+In a stack with PostgreSQL, a migration job executed via `run --rm` can still modify the real DB's schema and data, even though the migration container is removed afterward.
 
-## 5. Cú pháp mount trong Compose: short và long syntax
+## 5. Mount Syntax in Compose: Short and Long Syntax
 
-### 5.1. Short syntax
+### 5.1. Short Syntax
 
 ```yaml
 services:
@@ -249,16 +249,16 @@ volumes:
   app_data: {}
 ```
 
-Diễn giải:
+Explanation:
 
-- `app_data:/data`: named volume với tên nguồn logic `app_data`, đích `/data`.
-- `./config:/config:ro`: bind mount đường dẫn host tương đối, mount **read-only** trong container.
-- `:ro` làm container không được sửa nội dung qua mount đó theo cơ chế filesystem thông thường, nhưng không phải cách mã hóa, xóa quyền đọc hay che secret.
-- `/cache` đứng một mình trong danh sách `volumes` có thể chỉ anonymous volume.
+- `app_data:/data`: named volume with logical source name `app_data`, target `/data`.
+- `./config:/config:ro`: relative host-path bind mount, mounted **read-only** inside the container.
+- `:ro` prevents the container from modifying contents through that mount via normal filesystem operations, but it is not encryption, read restriction, or secret masking.
+- `/cache` alone in the `volumes` list can specify an anonymous volume.
 
-Đối với bind mount, đường dẫn host tương đối như `./config` được giải quyết theo quy tắc Compose (thường từ thư mục chứa Compose file hoặc base file trong trường hợp nhiều `-f`), **khác với đường dẫn trong container**. Khi chạy Docker Compose từ nơi khác hoặc với remote daemon, cần xác minh đường dẫn được hỗ trợ.
+For bind mounts, a relative host path such as `./config` is resolved according to Compose rules (typically relative to the directory containing the Compose file or base file when multiple `-f` files are used), **which is distinct from paths inside the container**. When running Docker Compose from elsewhere or against a remote daemon, verify that the path is supported.
 
-### 5.2. Long syntax
+### 5.2. Long Syntax
 
 ```yaml
 services:
@@ -281,20 +281,20 @@ volumes:
   app_data: {}
 ```
 
-Long syntax giúp chỉ rõ `type`, `source`, `target` và tùy chọn. `bind.create_host_path: false` yêu cầu nguồn bind mount phải tồn tại thay vì để Compose tạo thư mục mới do gõ sai đường dẫn. Đối với cấu hình production, đây là một biện pháp tốt để phát hiện sai host path sớm.
+Long syntax explicitly specifies `type`, `source`, `target`, and options. `bind.create_host_path: false` requires the bind-mount source to already exist instead of letting Compose create a new directory on a typo. For production configurations, this is a good safeguard to catch wrong host paths early.
 
-Nếu ứng dụng cần ghi vào một mount, `read_only: true` ở mount đó sẽ chặn ghi thông thường; phải thiết kế đường dẫn ghi riêng. Không gắn toàn bộ thư mục dữ liệu DB read-only khi database cần ghi.
+If an application needs to write to a mount, `read_only: true` on that mount blocks normal writes; you must design a separate writable path. Do not mount the entire DB data directory read-only when the database needs to write.
 
-### 5.3. Định danh volume và khả năng dùng chung
+### 5.3. Volume Identification and Sharing
 
 ```yaml
 volumes:
   app_data: {}
 ```
 
-Tạo một volume do project quản lý. Nếu nhiều service có `- app_data:/data`, chúng có thể **đọc/ghi cùng dữ liệu**, nhưng chia sẻ file không đồng nghĩa ứng dụng an toàn khi nhiều process cùng sửa một database hoặc một file. Cần cơ chế khóa, transaction hoặc mô hình reader/writer phù hợp.
+Creates a project-managed volume. If multiple services specify `- app_data:/data`, they can **read/write the same data**, but sharing files does not mean the application is safe when multiple processes concurrently modify a database or file. Proper locking, transactions, or a reader/writer model is required.
 
-Nếu dùng volume đã tồn tại, được tạo và quản lý bên ngoài Compose:
+To use an existing volume created and managed outside Compose:
 
 ```yaml
 volumes:
@@ -302,13 +302,13 @@ volumes:
     external: true
 ```
 
-Compose kỳ vọng tài nguyên đó **đã tồn tại**, không tự tạo và không xóa nó khi `down -v`. Cần quản lý tên volume, quyền truy cập và vòng đời bên ngoài project. Không thêm `external: true` cho một volume chưa có rồi kỳ vọng Compose tự khởi tạo.
+Compose expects that resource to **already exist**, will not create it, and will not remove it on `down -v`. Volume names, permissions, and lifecycle must be managed outside the project. Do not add `external: true` for a volume that does not exist yet and expect Compose to initialize it.
 
-## 6. Mount có thể che khuất nội dung sẵn có trong image
+## 6. Mounts Can Hide Existing Content in the Image
 
-### 6.1. Bind mount che nội dung dưới mount point
+### 6.1. Bind Mounts Hide Content Under the Mount Point
 
-Giả sử image có file `/app/default.conf`, sau đó bạn mount một thư mục host rỗng vào `/app`:
+Suppose an image contains `/app/default.conf`, and you mount an empty host directory onto `/app`:
 
 ```yaml
 services:
@@ -318,22 +318,22 @@ services:
       - ./empty-dir:/app
 ```
 
-File `/app/default.conf` trong image có thể **không còn nhìn thấy** từ container đang chạy, vì mount `/app` che thư mục đó. Nó không nhất thiết đã bị xóa khỏi image; bạn đang quan sát filesystem tại đường dẫn đã được mount chồng lên.
+`/app/default.conf` from the image may **no longer be visible** inside the running container because the `/app` mount hides that directory. It has not necessarily been deleted from the image; you are observing the filesystem mounted over that path.
 
-Đây là lỗi rất thường gặp khi mount `./source:/app` trong development: image đã cài dependency tại `/app/node_modules`, nhưng bind mount từ host che thư mục đó, khiến app báo thiếu package.
+This is a very common pitfall when mounting `./source:/app` in development: the image already installed dependencies under `/app/node_modules`, yet the host bind mount masks that directory, causing the app to report missing packages.
 
-**Cách xử lý:** Chỉ mount đúng thư mục source cần live-edit, thay đổi đường dẫn cài dependency, hoặc dùng volume riêng cho dữ liệu cần giữ tùy cấu trúc ứng dụng. Không xóa dữ liệu trên host để “thử cho hết lỗi”.
+**How to handle it:** Only mount the exact source subdirectory needed for live editing, change where dependencies are installed, or use a separate volume for data that should be preserved depending on the application structure. Do not delete host data to "try to clear the error".
 
-### 6.2. Named volume rỗng có thể được khởi tạo từ image
+### 6.2. An Empty Named Volume Can Be Populated from the Image
 
-Với một **volume mới, rỗng** được mount vào đường dẫn có dữ liệu trong image, Docker thường **sao chép nội dung sẵn có** từ đường dẫn trong image vào volume khi mount lần đầu (mặc định đối với volume). Sau đó, dữ liệu trong volume tồn tại độc lập và sẽ che nội dung cùng đường dẫn trong image.
+With a **new, empty volume** mounted to a path that already has data in the image, Docker normally **copies existing content** from that image path into the volume on first mount (the default behavior for volumes). Afterward, the data in the volume exists independently and will mask the image's content at the same path.
 
-Điều này có hai hệ quả:
+This has two consequences:
 
-1. Một số ứng dụng được thiết kế để seed dữ liệu mặc định vào volume trong lần chạy đầu.
-2. Khi nâng cấp image, file mặc định mới ở đường dẫn đã mount **không tự thay thế** nội dung cũ của volume đã có dữ liệu.
+1. Some applications are designed to seed default data into a volume on the first run.
+2. When upgrading the image, new default files at the mounted path **do not automatically replace** old content in a volume that already holds data.
 
-Khi cần tắt hành vi copy-up cho một volume, Compose có tùy chọn:
+When you need to disable copy-up behavior for a volume, Compose provides an option:
 
 ```yaml
 services:
@@ -351,33 +351,33 @@ volumes:
   app_data: {}
 ```
 
-`nocopy: true` phù hợp khi muốn volume ban đầu rỗng và ứng dụng chủ động khởi tạo dữ liệu. Không bật/tắt `nocopy` tùy tiện trên database đã có dữ liệu mà chưa hiểu đường dẫn dữ liệu thực tế.
+`nocopy: true` is appropriate when you want the volume to start empty and have the application initialize its data explicitly. Do not toggle `nocopy` casually on a database that already has data without understanding its actual data paths.
 
-### 6.3. Đừng nhầm image update với database migration
+### 6.3. Do Not Confuse Image Updates with Database Migrations
 
-Container mới từ image mới không tự di chuyển schema hoặc chuyển đổi dữ liệu của named volume. Với PostgreSQL, MySQL, Redis và các engine stateful khác, **nâng cấp phiên bản** có thể yêu cầu quy trình backup/migration riêng. Việc volume vẫn còn không đồng nghĩa phiên bản database mới sẽ đọc được dữ liệu cũ.
+A new container from a new image does not automatically migrate schemas or convert data in a named volume. For PostgreSQL, MySQL, Redis, and other stateful engines, **version upgrades** may require a dedicated backup/migration procedure. The fact that the volume still exists does not guarantee the new database version can read the old data.
 
-## 7. Bài thực hành: chứng minh lớp ghi mất sau recreate
+## 7. Hands-On Lab: Proving the Writable Layer Is Lost After Recreate
 
-Bài lab chỉ dùng file text minh họa, không có database, secrets hoặc dữ liệu cần giữ. Bạn sẽ thấy sự khác nhau giữa:
+This lab uses only illustrative text files—no databases, secrets, or real data to keep. You will observe the difference between:
 
-- `/tmp/layer.txt` — **writable layer** của container.
-- `/data/named.txt` — **named volume** do Compose quản lý.
-- `/host-data/bind.txt` — **bind mount** từ thư mục trên host.
-- `/scratch/tmpfs.txt` — **tmpfs**, chỉ dùng trên Linux containers có hỗ trợ.
+- `/tmp/layer.txt` — the container's **writable layer**.
+- `/data/named.txt` — a **named volume** managed by Compose.
+- `/host-data/bind.txt` — a **bind mount** from a host directory.
+- `/scratch/tmpfs.txt` — **tmpfs**, only on Linux containers where supported.
 
-### 7.1. Chuẩn bị thư mục
+### 7.1. Prepare the Directory
 
-Tạo thư mục riêng `compose-persistence-lab`, bên trong có `host-data`. Trên Bash:
+Create a dedicated directory `compose-persistence-lab`, containing `host-data`. On Bash:
 
 ```bash
 mkdir -p compose-persistence-lab/host-data
 cd compose-persistence-lab
 ```
 
-Trên PowerShell có thể tạo thư mục tương đương bằng `New-Item -ItemType Directory -Force compose-persistence-lab/host-data`, rồi `Set-Location compose-persistence-lab`.
+On PowerShell, you can create the equivalent directory with `New-Item -ItemType Directory -Force compose-persistence-lab/host-data`, then `Set-Location compose-persistence-lab`.
 
-Kết quả:
+Result:
 
 ```text
 compose-persistence-lab/
@@ -385,9 +385,9 @@ compose-persistence-lab/
   host-data/
 ```
 
-Thư mục `host-data` ban đầu rỗng. Không tạo bài lab trong thư mục chứa dữ liệu production.
+The `host-data` directory is initially empty. Do not create the lab inside a directory containing production data.
 
-### 7.2. Tạo `compose.yaml`
+### 7.2. Create `compose.yaml`
 
 ```yaml
 name: compose-persistence-lab
@@ -406,14 +406,14 @@ volumes:
   lab_data: {}
 ```
 
-Trong cấu hình:
+In this configuration:
 
-- `sleep 3600` giữ container hoạt động đủ lâu để thực thi các lệnh `exec`; sau khoảng một giờ process có thể thoát, hãy `up -d` lại nếu cần.
-- `lab_data` là named volume **không phụ thuộc** vòng đời writable layer.
-- `./host-data` là bind mount, dữ liệu có thể quan sát trực tiếp trên máy host.
-- `/scratch` là tmpfs dành cho Linux containers có hỗ trợ. Nếu daemon báo chế độ tmpfs không được hỗ trợ, bỏ trường `tmpfs` và chỉ thực hiện phần ba đường dẫn còn lại.
+- `sleep 3600` keeps the container running long enough to execute `exec` commands; after about an hour the process may exit—run `up -d` again if needed.
+- `lab_data` is a named volume **independent** of the writable layer lifecycle.
+- `./host-data` is a bind mount whose data can be observed directly on the host machine.
+- `/scratch` is a tmpfs mount for Linux containers where supported. If the daemon reports that tmpfs mode is unsupported, remove the `tmpfs` field and perform the lab using the remaining three paths.
 
-### 7.3. Khởi động và xem container
+### 7.3. Start and Inspect the Container
 
 ```bash
 docker compose config --quiet
@@ -422,9 +422,9 @@ docker compose ps
 docker compose ps -q app
 ```
 
-Ghi lại container ID do `docker compose ps -q app` trả về. Khi recreate, ID sẽ đổi. Các lệnh sau dùng `sh`/`printf` có sẵn trong Alpine và được gọi bằng `docker compose exec -T` để chạy không cần TTY tương tác.
+Note the container ID returned by `docker compose ps -q app`. When recreated, the ID will change. The following commands use `sh`/`printf` built into Alpine and invoke `docker compose exec -T` to run without an interactive TTY.
 
-### 7.4. Ghi cùng một lúc vào bốn vị trí
+### 7.4. Write to All Four Locations at Once
 
 ```bash
 docker compose exec -T app sh -c '
@@ -435,7 +435,7 @@ docker compose exec -T app sh -c '
 '
 ```
 
-Đây là nội dung giả, không chứa password hay thông tin nhạy cảm. Kiểm tra file tồn tại:
+This is dummy content containing no passwords or sensitive information. Verify the files exist:
 
 ```bash
 docker compose exec -T app sh -c '
@@ -445,9 +445,9 @@ docker compose exec -T app sh -c '
 '
 ```
 
-Kỳ vọng cả bốn hiện `present`. Trên host, mở `host-data/bind.txt` để xác nhận bind mount đã ghi file ra host; không cần chạy `docker cp`.
+Expected: all four report `present`. On the host, open `host-data/bind.txt` to confirm the bind mount wrote the file to the host; there is no need to run `docker cp`.
 
-### 7.5. Dừng rồi khởi động **cùng container**
+### 7.5. Stop and Start the **Same Container**
 
 ```bash
 docker compose stop app
@@ -460,18 +460,18 @@ docker compose exec -T app sh -c '
 '
 ```
 
-Kỳ vọng:
+Expected:
 
-| Đường dẫn | Sau stop/start cùng container | Giải thích |
+| Path | After stop/start of same container | Explanation |
 |---|---|---|
-| `/tmp/layer.txt` | **present** | Writable layer thuộc container cũ còn nguyên |
-| `/data/named.txt` | **present** | Named volume được gắn lại |
-| `/host-data/bind.txt` | **present** | File vẫn nằm trên host |
-| `/scratch/tmpfs.txt` | **missing** | Nội dung tmpfs không bền qua stop/start |
+| `/tmp/layer.txt` | **present** | Writable layer of the old container remains intact |
+| `/data/named.txt` | **present** | Named volume is reattached |
+| `/host-data/bind.txt` | **present** | File still resides on the host |
+| `/scratch/tmpfs.txt` | **missing** | tmpfs contents do not survive stop/start |
 
-Container ID dự kiến vẫn là ID ở bước 7.3, vì không có recreate. Nếu đang dùng môi trường khác Linux containers hoặc tmpfs bị loại khỏi cấu hình, bỏ phép kiểm tra `/scratch`.
+The container ID is expected to remain the same as in step 7.3, since no recreation occurred. If using a non-Linux container environment or if tmpfs was removed from the config, skip checking `/scratch`.
 
-### 7.6. Cố ý **recreate** container, không xóa volume
+### 7.6. Intentionally **Recreate** the Container Without Removing Volumes
 
 ```bash
 docker compose up -d --force-recreate app
@@ -483,18 +483,18 @@ docker compose exec -T app sh -c '
 '
 ```
 
-Lần này container ID đổi. Kỳ vọng:
+This time the container ID changes. Expected:
 
-| Đường dẫn | Sau recreate | Vì sao |
+| Path | After recreate | Why |
 |---|---|---|
-| `/tmp/layer.txt` | **missing** | Container mới có writable layer mới |
-| `/data/named.txt` | **present** | Named volume cũ được tái sử dụng |
-| `/host-data/bind.txt` | **present** | Bind mount vẫn trỏ tới thư mục host |
-| `/scratch/tmpfs.txt` | **missing** | tmpfs mới, không có file cũ |
+| `/tmp/layer.txt` | **missing** | New container has a new writable layer |
+| `/data/named.txt` | **present** | Old named volume is reused |
+| `/host-data/bind.txt` | **present** | Bind mount still points to the host directory |
+| `/scratch/tmpfs.txt` | **missing** | Fresh tmpfs without old files |
 
-Đây là **thí nghiệm cốt lõi** của bài: stop/start không làm mất lớp ghi, nhưng **recreate thì có**. Một phép thử chỉ restart container là chưa đủ để xác minh dữ liệu có lưu bền vững hay không.
+This is the **core experiment** of the lesson: stop/start does not lose the writable layer, whereas **recreate does**. Testing only with container restarts is insufficient to verify whether data is persisted.
 
-### 7.7. `down` rồi `up` lại: volume vẫn còn
+### 7.7. `down` Then `up` Again: Volume Still Remains
 
 ```bash
 docker compose down
@@ -506,120 +506,120 @@ docker compose exec -T app sh -c '
 '
 ```
 
-Sau `down`, container cũ bị xóa; `up` tạo container mới. Named volume và bind mount vẫn giữ file. Không được nhầm `down` với `down -v`.
+After `down`, the old container is removed; `up` creates a new container. The named volume and bind mount still keep their files. Do not confuse `down` with `down -v`.
 
-### 7.8. Dọn tài nguyên mà không xóa nhầm dữ liệu
+### 7.8. Clean Up Resources Without Accidentally Deleting Data
 
 ```bash
 docker compose down
 ```
 
-Lệnh này dừng/xóa container và network do project quản lý; named volume của bài lab vẫn tồn tại. File `host-data/bind.txt` trên host cũng vẫn có. Image Alpine đã pull có thể vẫn được Docker cache.
+This command stops and removes project-managed containers and networks; the lab's named volume still exists. The host file `host-data/bind.txt` also remains. The pulled Alpine image may remain cached by Docker.
 
-**Không tự động chạy `docker compose down -v`** trong ví dụ nếu bạn muốn giữ volume để kiểm tra thêm. Nếu mục tiêu là dọn sạch volume bài lab, chỉ thực hiện khi đã xác minh đúng project, dữ liệu đã được sao lưu hoặc không cần giữ, và hiểu rõ tác dụng xóa của `-v`. Không áp dụng thói quen xóa volume này cho stack có database.
+**Do not automatically run `docker compose down -v`** in this example if you want to keep the volume for further inspection. If your goal is to clean up the lab volume, only do so after verifying the exact project, confirming data is backed up or disposable, and understanding the deletion effect of `-v`. Never make this volume-deletion habit a reflex on stacks with databases.
 
-## 8. Kiểm tra mount và volume hiệu dụng
+## 8. Inspecting Effective Mounts and Volumes
 
-Tệp Compose thể hiện **ý định cấu hình**. Để biết container thực sự có mount nào, hãy kiểm tra container sau khi đã tạo. Khi thực hiện bài lab, chạy:
+The Compose file expresses **configuration intent**. To know which mounts a container actually has, inspect the container after creation. During the lab, run:
 
 ```bash
 docker compose ps -q app
 ```
 
-Thay `CONTAINER_ID` trong lệnh tiếp theo bằng ID có thật vừa nhận:
+Replace `CONTAINER_ID` in the next command with the actual ID returned:
 
 ```bash
 docker inspect --format '{{json .Mounts}}' CONTAINER_ID
 ```
 
-Đầu ra JSON có thể dài; tập trung vào các thuộc tính:
+The JSON output can be long; focus on these attributes:
 
-| Thuộc tính mount | Ý nghĩa |
+| Mount attribute | Meaning |
 |---|---|
-| `Type` | `volume`, `bind` hoặc `tmpfs` tùy loại mount |
-| `Name` | Tên volume do Docker quản lý (nếu là volume) |
-| `Source` | Vị trí nguồn mà daemon biết; với bind mount thường là host path |
-| `Destination` | Đường dẫn mount trong container |
-| `RW` | Mount có quyền ghi thông qua cơ chế mount hay không |
+| `Type` | `volume`, `bind`, or `tmpfs` depending on mount type |
+| `Name` | Docker-managed volume name (if it is a volume) |
+| `Source` | Source location known to the daemon; for bind mounts, typically the host path |
+| `Destination` | Mount path inside the container |
+| `RW` | Whether the mount is writable through the mount mechanism |
 
-Để xem các volume:
+To list volumes:
 
 ```bash
 docker volume ls
 docker compose config --volumes
 ```
 
-`docker compose config --volumes` liệt kê **tên logical volumes trong mô hình Compose**, còn `docker volume ls` liệt kê volume trên Docker Engine. Trong nhiều trường hợp, volume do Compose tạo có tên thực tế kèm tiền tố project như `compose-persistence-lab_lab_data`.
+`docker compose config --volumes` lists the **logical volume names in the Compose model**, whereas `docker volume ls` lists volumes on the Docker Engine. In many cases, Compose-created volumes have actual names prefixed with the project name, such as `compose-persistence-lab_lab_data`.
 
-Có thể inspect volume bằng tên thực tế từ `docker volume ls`:
+You can inspect a volume using its actual name from `docker volume ls`:
 
 ```bash
 docker volume inspect VOLUME_NAME
 ```
 
-`Mountpoint` là vị trí dữ liệu theo quan điểm Docker daemon. **Đừng tự chỉnh sửa trực tiếp thư mục Mountpoint** khi engine/database còn hoạt động. Trên Docker Desktop, Mountpoint có thể nằm trong Linux VM; đường dẫn đó **không nhất thiết** truy cập trực tiếp được từ file manager trên Windows/macOS.
+`Mountpoint` is the data location from the Docker daemon's perspective. **Do not manually edit the Mountpoint directory directly** while the engine or database is running. On Docker Desktop, `Mountpoint` may reside inside the Linux VM; that path is **not necessarily** directly accessible from the Windows/macOS file manager.
 
-### 8.1. Hỏi đúng câu: “Dữ liệu đang ở đâu?”
+### 8.1. Ask the Right Question: "Where Is the Data Located?"
 
 ```text
-File ứng dụng ghi: /var/lib/app/state.db
+File written by application: /var/lib/app/state.db
                |
                v
-Có mount nào bao phủ đường dẫn đó?
+Is any mount covering that path?
    |
-   +-- Không --> writable layer container (không bền khi recreate)
+   +-- No --> container writable layer (not persistent on recreate)
    |
-   +-- Có
+   +-- Yes
          |
-         +-- Type=volume --> dữ liệu trên Docker-managed volume
+         +-- Type=volume --> data on Docker-managed volume
          |
-         +-- Type=bind   --> dữ liệu trên host path
+         +-- Type=bind   --> data on host path
          |
-         +-- Type=tmpfs  --> dữ liệu tạm theo vòng đời mount
+         +-- Type=tmpfs  --> temporary data scoped to mount lifecycle
 ```
 
-Một mount tại `/var/lib/app` cũng bao phủ các đường dẫn con như `/var/lib/app/data/file.db`. Khi chẩn đoán, xét **đường dẫn mount gần nhất bao phủ file cần kiểm tra**, không chỉ tìm mount có cùng chuỗi đường dẫn đầy đủ.
+A mount at `/var/lib/app` also covers subpaths such as `/var/lib/app/data/file.db`. When diagnosing, examine **the nearest mount path covering the file in question**, rather than only looking for a mount matching the exact full path string.
 
-## 9. Dữ liệu của database và những hiểu lầm tai hại
+## 9. Database Data and Dangerous Misconceptions
 
-### 9.1. “Container chạy lại bình thường, nên dữ liệu đã bền”
+### 9.1. "The Container Restarted Fine, So the Data Is Persistent"
 
-Không đúng. Restart **cùng container** giữ writable layer. Một API lưu upload vào `/app/uploads` mà không mount có thể hoạt động qua hàng trăm lần restart nhưng mất dữ liệu khi recreate từ image mới.
+False. Restarting the **same container** preserves the writable layer. An API storing uploads in `/app/uploads` without a mount can survive hundreds of restarts and still lose all data when recreated from a new image.
 
-Giải pháp là xác định **đường dẫn ghi thật** của ứng dụng và mount volume/bind ở vị trí phù hợp, sau đó thử recreate. Không mount một đường dẫn ngẫu nhiên như `/data` nếu ứng dụng thực tế ghi vào `/var/lib/postgresql/data`.
+The solution is to identify the application's **actual write path** and mount a volume or bind mount there, then test recreating the container. Do not mount an arbitrary path like `/data` if the application actually writes to `/var/lib/postgresql/data`.
 
-### 9.2. “Có volume là database không cần backup”
+### 9.2. "Having a Volume Means the Database Needs No Backup"
 
-Không đúng. Named volume giúp giữ data khi container thay đổi, nhưng database vẫn có thể bị hỏng, ứng dụng xóa nhầm bảng hoặc host mất ổ đĩa. Đối với PostgreSQL/MySQL hoặc hệ quản trị dữ liệu tương tự:
+False. Named volumes preserve data across container replacements, yet a database can still get corrupted, an application can accidentally drop tables, or the host can lose a disk. For PostgreSQL/MySQL or similar database engines:
 
-- Sử dụng cơ chế **backup logic/physical** được engine hỗ trợ và kiểm tra tính nhất quán.
-- Không giả định việc copy sống nguyên thư mục database khi DB đang ghi liên tục sẽ tạo backup nhất quán.
-- Định kỳ **thử restore** backup vào môi trường tách biệt, thay vì chỉ kiểm tra file backup có tồn tại.
-- Đặt backup ở nơi có chính sách lưu giữ/quyền truy cập phù hợp, không chỉ giữ trong cùng một volume với dữ liệu gốc.
+- Use engine-supported **logical/physical backup** mechanisms and verify consistency.
+- Do not assume live-copying the database directory while the DB is actively writing yields a consistent backup.
+- Periodically **test restoring** backups into an isolated environment instead of merely checking that a backup file exists.
+- Store backups with proper retention and access policies, not solely inside the same volume as the live data.
 
-**Volume không thay thế tính nhất quán giao dịch, replication, backup hay disaster recovery.**
+**Volumes do not replace transactional consistency, replication, backups, or disaster recovery.**
 
-### 9.3. “Bind mount luôn tiện hơn volume”
+### 9.3. "Bind Mounts Are Always More Convenient Than Volumes"
 
-Không hẳn. Bind mount rất tiện cho source code live-edit, nhưng có rủi ro quyền truy cập, phụ thuộc host path và khác biệt hiệu năng/file sharing giữa Linux với Docker Desktop. Named volume thường phù hợp hơn cho dữ liệu ứng dụng hoặc database do Docker quản lý trên một host, còn bind mount phù hợp khi cần tương tác rõ ràng với file host.
+Not necessarily. Bind mounts are great for live-editing source code, but carry permission risks, host-path dependencies, and performance/file-sharing differences between Linux and Docker Desktop. Named volumes are usually better suited for application data or databases managed by Docker on a single host, whereas bind mounts fit cases needing explicit interaction with host files.
 
-Đối với hệ thống triển khai trên nhiều host, cả named volume local lẫn bind mount host-local **không tự chia sẻ dữ liệu liên host**. Nếu cần di chuyển workload, phải thiết kế storage driver, volume backend, backup/restore hoặc giải pháp dữ liệu phân tán phù hợp.
+For multi-host deployments, neither local named volumes nor host-local bind mounts **automatically share data across hosts**. If workloads must move between hosts, you must design an appropriate storage driver, volume backend, backup/restore workflow, or distributed data solution.
 
-### 9.4. “Mount read-only là không thể mất dữ liệu”
+### 9.4. "A Read-Only Mount Cannot Lose Data"
 
-`:ro` ngăn container ghi qua mount đó bằng đường truy cập thông thường, nhưng user trên host hoặc container/service khác có quyền ghi vẫn có thể sửa dữ liệu. Thậm chí xóa volume vẫn có thể phá dữ liệu nếu có quyền quản trị Docker. Cần kết hợp permissions, phân quyền daemon, backup và giám sát.
+`:ro` prevents the container from writing through that mount via normal access paths, yet a user on the host or another container/service with write access can still modify the data. Even deleting the volume can still destroy data if someone holds Docker administrative privileges. Combine permissions, daemon access control, backups, and monitoring.
 
-### 9.5. “Anonymous volume là dữ liệu tạm nên down sẽ xóa sạch”
+### 9.5. "Anonymous Volumes Are Temporary, So `down` Cleans Them Up Completely"
 
-Không chắc. Anonymous volume có thể vẫn tồn tại sau `down` và chiếm dung lượng, dù container mới không tự tái gắn lại. `docker volume ls` có thể xuất hiện nhiều volume không rõ tên. Đừng chạy prune trên host dùng chung khi chưa kiểm tra volume nào đang được dự án khác sử dụng.
+Not guaranteed. Anonymous volumes can remain after `down` and consume disk space, even though new containers will not automatically reattach them. `docker volume ls` may accumulate many unnamed/random-ID volumes. Do not run prune on a shared host without checking which volumes other projects are using.
 
-## 10. Dữ liệu, bảo mật và quyền truy cập file
+## 10. Data, Security, and File Permissions
 
-### 10.1. UID/GID và mount permissions
+### 10.1. UID/GID and Mount Permissions
 
-Một container chạy với user không phải root có thể không ghi được vào bind mount hoặc named volume nếu chủ sở hữu/quyền file không phù hợp. Trong Linux container, số **UID/GID** thường quan trọng hơn tên user.
+A container running as a non-root user may fail to write to a bind mount or named volume if ownership or file permissions do not match. In Linux containers, numeric **UID/GID** usually matters more than user names.
 
-Ví dụ service chạy bằng UID/GID cụ thể:
+Example of a service running with a specific UID/GID:
 
 ```yaml
 services:
@@ -634,117 +634,117 @@ volumes:
   worker_data: {}
 ```
 
-Nếu mount có owner/quyền không cho UID 1000 ghi, app có thể báo `permission denied`. Không khắc phục bằng `chmod -R 777` hoặc chạy toàn bộ production container bằng root mà chưa đánh giá hậu quả. Xem owner, nhóm, user của process và cơ chế Docker Desktop/rootless tương ứng.
+If the mount has an owner or permissions that deny writes to UID 1000, the app may fail with `permission denied`. Do not fix this with `chmod -R 777` or by running all production containers as root without assessing the consequences. Check the owner, group, process user, and the corresponding Docker Desktop/rootless behavior.
 
-### 10.2. Volume và bind mount không mặc nhiên che secrets
+### 10.2. Volumes and Bind Mounts Do Not Automatically Hide Secrets
 
-Nếu bind mount một thư mục host chứa `.env`, SSH key hoặc credentials vào container, process có quyền đọc có thể truy cập chúng. Không mount toàn bộ home directory hoặc thư mục chứa secrets chỉ vì muốn đơn giản hóa development. Với thông tin nhạy cảm runtime, cân nhắc Compose secrets và cơ chế secret store phù hợp thay vì lưu trong source/bind mount rộng.
+If you bind-mount a host directory containing `.env`, SSH keys, or credentials into a container, processes with read permissions can access them. Do not mount an entire home directory or secret-containing folder just to simplify development. For runtime sensitive data, consider Compose secrets and an appropriate secret store instead of storing them in source or broad bind mounts.
 
-### 10.3. Nhiều container cùng dùng một volume
+### 10.3. Multiple Containers Sharing One Volume
 
-Ví dụ API và worker cùng mount `uploads:/uploads` có thể cùng thấy file. Nhưng nếu cả hai cùng cập nhật một file JSON hoặc SQLite database, cần hiểu khóa file, transaction và concurrency. **Volume chỉ chia sẻ bytes, không tự cung cấp đồng bộ hóa ở tầng ứng dụng.**
+For example, an API and a worker both mounting `uploads:/uploads` can see the same files. However, if both update the same JSON file or SQLite database concurrently, you must understand file locking, transactions, and concurrency. **Volumes only share bytes; they do not automatically provide application-level synchronization.**
 
-## 11. Phân loại nơi lưu theo loại dữ liệu
+## 11. Storage Selection by Data Type
 
-| Loại dữ liệu | Lựa chọn thường phù hợp | Lưu ý vận hành |
+| Data type | Typical suitable choice | Operational notes |
 |---|---|---|
-| Source code cần live-edit trong development | Bind mount từ host | Quản lý UID/GID và việc mount che dependency/image file |
-| Dữ liệu PostgreSQL/MySQL trong Compose single-host | Named volume hoặc backend lưu trữ được thiết kế rõ | Đúng path, backup/restore nhất quán, khả năng nâng cấp engine |
-| File upload phải tồn tại sau deploy | Named volume hoặc storage bên ngoài (object storage) | Không lưu vào writable layer của API |
-| Log/trace gửi tới hệ thống quan sát | STDOUT/STDERR và log collector; volume khi có yêu cầu cụ thể | Không để log nhạy cảm hoặc log vô hạn |
-| Cache có thể tính toán lại | Writable layer, tmpfs hoặc volume tùy độ lớn/vòng đời | Nếu mất cache không gây mất dữ liệu nghiệp vụ; tránh đầy disk |
-| File tạm khi xử lý request | Writable layer hoặc tmpfs | Giới hạn kích thước; biết lúc nào file bị dọn |
-| Artifact cần lấy về host/CI | Bind mount hoặc xuất artifact riêng | Quyền ghi và đường dẫn output rõ ràng |
-| Secret runtime | Compose secrets/secret store nếu hỗ trợ | Tránh đóng vào image và mount rộng |
-| Dữ liệu cần chia sẻ giữa nhiều host | Storage/data service được thiết kế cho đa host | Named volume local không tự chuyển host |
+| Source code for live editing in development | Host bind mount | Manage UID/GID and avoid masking image dependencies/files |
+| PostgreSQL/MySQL data in single-host Compose | Named volume or well-designed storage backend | Exact path, consistent backup/restore, engine upgrade path |
+| Uploaded files that must survive deployments | Named volume or external storage (object storage) | Never store in the API container's writable layer |
+| Logs/traces sent to observability systems | STDOUT/STDERR and log collector; volume only for specific needs | Avoid sensitive logs or unbounded disk growth |
+| Recomputable cache | Writable layer, tmpfs, or volume depending on size/lifecycle | Losing cache must not lose business data; avoid filling disk |
+| Temporary request-processing files | Writable layer or tmpfs | Bound size; know when files are cleaned up |
+| Artifacts needed back on host/CI | Bind mount or explicit artifact export | Clear write permissions and output path |
+| Runtime secrets | Compose secrets/secret store where supported | Avoid baking into images and broad mounts |
+| Data shared across multiple hosts | Storage/data service designed for multi-host | Local named volumes do not move across hosts automatically |
 
-**Mô hình thực tế:** Một stack phát triển có thể dùng bind mount cho source của API, named volume cho database, tmpfs cho file tạm và network mặc định cho kết nối giữa service. Healthcheck và `depends_on` hỗ trợ sẵn sàng dịch vụ, nhưng không quyết định dữ liệu lưu ở đâu.
+**Practical pattern:** A development stack might use a bind mount for API source code, a named volume for the database, tmpfs for temporary files, and the default network for service-to-service communication. Healthchecks and `depends_on` help coordinate service readiness, but they do not determine where data is stored.
 
-## 12. Xử lý sự cố theo triệu chứng
+## 12. Symptom-Based Troubleshooting
 
-| Triệu chứng | Nguyên nhân khả dĩ | Cách kiểm tra/sửa |
+| Symptom | Likely cause | How to check/fix |
 |---|---|---|
-| File còn sau `restart` nhưng mất sau `up --force-recreate` | File trong writable layer, không có mount bao phủ | Xem `docker inspect .Mounts`, mount đúng đường dẫn dữ liệu |
-| `down` rồi `up` mất DB | DB ghi vào lớp ghi hoặc anonymous volume không được gắn lại | Kiểm tra data path, `volumes` khai báo và volume thực |
-| `down -v` làm mất dữ liệu | Volume thuộc project bị xóa có chủ đích | Dừng thao tác, thực hiện quy trình restore nếu có backup |
-| File image biến mất sau khi mount `./source:/app` | Bind mount che directory trong image | Xem đường dẫn và nội dung mount, điều chỉnh path |
-| Image mới nhưng file mặc định vẫn cũ | Named volume cũ che file của image mới | Lập kế hoạch migration/upgrade, không xóa volume tùy tiện |
-| Container báo `permission denied` khi ghi `/data` | UID/GID/mount owner hoặc read-only | Xem user chạy app, `RW` và permissions |
-| File từ container không thấy trên host | Đó là named volume/writable layer, hoặc bind host path khác | Xem `docker inspect` `Type`/`Source`/`Destination` |
-| `docker volume ls` nhiều ID không rõ | Anonymous volumes tích lũy | Xem volume còn được mount không, quản lý dọn có kiểm soát |
-| DB đã backup file nhưng restore lỗi | Backup sống không nhất quán, sai version hoặc thiếu thành phần | Dùng công cụ backup hỗ trợ DB và thử restore |
-| I/O chậm khi bind mount source trên Desktop | Cơ chế chia sẻ host/VM hoặc số lượng file lớn | Thử named volume cho dependency/cache, tối ưu mount |
-| Docker daemon khác không thấy data cũ | Named volume local thuộc daemon/host cũ | Kiểm tra Docker context, backup/restore hoặc backend storage |
-| `tmpfs` không dùng được | Container OS/daemon không hỗ trợ cấu hình | Kiểm tra nền tảng, bỏ tmpfs hoặc chọn cơ chế thay thế |
+| File survives `restart` but disappears after `up --force-recreate` | File is in the writable layer with no covering mount | Check `docker inspect .Mounts`, mount the correct data path |
+| `down` then `up` loses DB | DB wrote to writable layer or an anonymous volume was not reattached | Verify data path, declared `volumes`, and actual volume |
+| `down -v` lost data | Project volumes were intentionally removed | Stop further writes, execute restore procedure if backups exist |
+| Image files vanish after mounting `./source:/app` | Bind mount hides directory inside image | Inspect mount path and contents, adjust mount paths |
+| New image still shows old default files | Old named volume masks files from new image | Plan migration/upgrade, do not delete volumes arbitrarily |
+| Container reports `permission denied` writing `/data` | UID/GID/mount owner or read-only mount | Check app user, `RW`, and permissions |
+| Container files not visible on host | Stored in named volume/writable layer, or bound to a different host path | Check `docker inspect` `Type`/`Source`/`Destination` |
+| `docker volume ls` shows many unknown IDs | Accumulated anonymous volumes | Check whether volumes are still mounted, clean up in a controlled manner |
+| DB backup file exists but restore fails | Inconsistent live copy, wrong version, or missing components | Use DB-supported backup tools and test restore |
+| Slow I/O when bind-mounting source on Desktop | Host/VM file-sharing overhead or large file count | Try a named volume for dependencies/caches, optimize mounts |
+| Different Docker daemon does not see old data | Local named volume belongs to old daemon/host | Check Docker context, backup/restore, or storage backend |
+| `tmpfs` cannot be used | Container OS/daemon does not support configuration | Check platform support, remove tmpfs or choose alternative |
 
-### Quy trình điều tra nhanh
+### Quick Investigation Flow
 
 ```text
-Ứng dụng báo thiếu dữ liệu?
+Application reports missing data?
   |
-  +-- Container có bị recreate/down/remove không?
+  +-- Was the container recreated/downed/removed?
   |      |
-  |      +-- Có --> writable layer cũ có thể đã mất
+  |      +-- Yes --> old writable layer may have been lost
   |      |
-  |      +-- Không --> kiểm tra app path/quyền/logic ứng dụng
+  |      +-- No --> check app path/permissions/application logic
   |
-  +-- File nằm dưới đường dẫn mount nào?
+  +-- Which mount path covers the file?
          |
-         +-- Không có mount --> writable layer
+         +-- No mount --> writable layer
          |
-         +-- Volume --> xác định tên, daemon và việc mount lại
+         +-- Volume --> identify name, daemon, and remounting
          |
-         +-- Bind --> xác định host path, permissions và dữ liệu host
+         +-- Bind --> identify host path, permissions, and host data
          |
-         +-- tmpfs --> dữ liệu không tồn tại qua stop
+         +-- tmpfs --> data does not survive stop
   |
-  +-- Dữ liệu là DB/state quan trọng?
+  +-- Is the data critical DB/state?
          |
-         +-- Kiểm tra backup và restore trước khi thử xóa/chuyển volume
+         +-- Verify backups and restores before attempting to delete/move volumes
 ```
 
-## 13. Checklist trước khi dùng Compose với dữ liệu thật
+## 13. Checklist Before Using Compose with Real Data
 
-- [ ] Tôi biết ứng dụng ghi **đúng đường dẫn nào** trong container, không chỉ biết tên volume.
-- [ ] Tôi phân biệt writable layer, named volume, anonymous volume, bind mount và tmpfs.
-- [ ] Tôi đã xem `docker compose config` và mount thực tế của container, không suy từ tên file.
-- [ ] Tôi đã kiểm chứng dữ liệu còn sau **recreate**, không chỉ sau restart.
-- [ ] Với named volume, tôi biết project name, volume name thực tế và daemon đang quản lý.
-- [ ] Với bind mount, tôi biết host path nào và user/process nào có quyền ghi.
-- [ ] Tôi hiểu volume rỗng có thể được populate từ image và mount có thể che file image.
-- [ ] Tôi không xem `down` và `down -v` là một; chỉ chạy lệnh xóa volume sau khi xác nhận đúng project và có phương án phục hồi.
-- [ ] Anonymous volumes có vòng đời và cách tái sử dụng khác named volumes; tôi không dựa vào chúng cho dữ liệu quan trọng.
-- [ ] Database có **backup nhất quán và restore đã được thử**, không chỉ có volume.
-- [ ] Tôi đã tính đến storage của Docker Desktop, Windows/Linux, rootless hoặc remote daemon khi triển khai.
-- [ ] Việc chia sẻ volume giữa nhiều service được ứng dụng hỗ trợ về concurrency và permissions.
-- [ ] Secrets không bị mount/commit rộng hơn cần thiết; phân quyền Docker daemon phù hợp.
-- [ ] Tôi có kế hoạch nâng cấp image/database mà không xóa nhầm data volume.
+- [ ] I know **the exact path** the application writes to inside the container, not just the volume name.
+- [ ] I distinguish writable layer, named volume, anonymous volume, bind mount, and tmpfs.
+- [ ] I checked `docker compose config` and the container's actual mounts, rather than guessing from filenames.
+- [ ] I verified data survives **recreate**, not merely restart.
+- [ ] For named volumes, I know the project name, actual volume name, and managing daemon.
+- [ ] For bind mounts, I know which host path is used and which user/process has write access.
+- [ ] I understand empty volumes can be populated from the image and mounts can mask image files.
+- [ ] I do not treat `down` and `down -v` as identical; I only run volume-deletion commands after verifying the right project and having a recovery plan.
+- [ ] Anonymous volumes have a different lifecycle and reuse behavior from named volumes; I do not rely on them for critical data.
+- [ ] Databases have **consistent backups and tested restores**, not just a volume.
+- [ ] I have accounted for Docker Desktop, Windows/Linux, rootless, or remote daemon storage when deploying.
+- [ ] Sharing a volume across multiple services is supported by the application for concurrency and permissions.
+- [ ] Secrets are not mounted or committed more broadly than needed; Docker daemon permissions are properly restricted.
+- [ ] I have an image/database upgrade plan that avoids accidentally deleting the data volume.
 
-**Câu hỏi tự kiểm tra**
+**Self-Check Questions**
 
-1. Tại sao một file ghi vào `/tmp/file.txt` có thể còn sau `docker compose restart` nhưng mất sau `docker compose up -d --force-recreate`?
-2. Một service có `volumes: ["db_data:/var/lib/postgresql/data"]`. Điều gì xảy ra với dữ liệu khi container bị xóa nhưng named volume vẫn còn?
-3. Nếu `docker compose down` không xóa named volume, vì sao `down --volumes` lại nguy hiểm?
-4. Vì sao mount `./source:/app` có thể khiến file hoặc dependency trong image tại `/app` bị “biến mất”?
-5. Khi nào Docker có thể copy nội dung ban đầu từ image vào named volume rỗng và `nocopy` thay đổi điều gì?
-6. Vì sao anonymous volume không nên được coi là nơi lưu bền ổn định qua mọi chu kỳ `down`/`up`?
-7. Sự khác nhau giữa dữ liệu ở bind mount và dữ liệu trong writable layer khi container bị recreate là gì?
-8. Vì sao named volume tồn tại không đồng nghĩa đã có backup an toàn cho PostgreSQL?
-9. Điều gì cần kiểm tra khi một container chạy với UID 1000 không ghi được vào volume?
-10. Khi chạy Compose trên remote Docker context, việc một bind mount dùng đường dẫn tương đối có thể gây ra vấn đề gì?
+1. Why can a file written to `/tmp/file.txt` survive `docker compose restart` yet disappear after `docker compose up -d --force-recreate`?
+2. A service has `volumes: ["db_data:/var/lib/postgresql/data"]`. What happens to the data when the container is removed while the named volume remains?
+3. If `docker compose down` does not delete named volumes, why is `down --volumes` dangerous?
+4. Why can mounting `./source:/app` cause files or dependencies in the image under `/app` to "disappear"?
+5. When can Docker copy initial contents from an image into an empty named volume, and what does `nocopy` change?
+6. Why should an anonymous volume not be treated as stable persistent storage across all `down`/`up` cycles?
+7. What is the difference between data on a bind mount and data in the writable layer when a container is recreated?
+8. Why does the existence of a named volume not mean you have a safe backup for PostgreSQL?
+9. What should you inspect when a container running with UID 1000 cannot write to a volume?
+10. When running Compose against a remote Docker context, what issue can a relative bind mount path cause?
 
-## Tài liệu tham khảo chính thức
+## Official References
 
 - [Docker — Storage overview](https://docs.docker.com/engine/storage/)
 - [Docker — Volumes](https://docs.docker.com/engine/storage/volumes/)
 - [Docker — Bind mounts](https://docs.docker.com/engine/storage/bind-mounts/)
 - [Docker — tmpfs mounts](https://docs.docker.com/engine/storage/tmpfs/)
-- [Compose file reference — volumes của service](https://docs.docker.com/reference/compose-file/services/#volumes)
+- [Compose file reference — service volumes](https://docs.docker.com/reference/compose-file/services/#volumes)
 - [Compose file reference — top-level volumes](https://docs.docker.com/reference/compose-file/volumes/)
 - [Docker Compose CLI — up](https://docs.docker.com/reference/cli/docker/compose/up/)
 - [Docker Compose CLI — down](https://docs.docker.com/reference/cli/docker/compose/down/)
-- [Docker Compose CLI — volumes](https://docs.docker.com/reference/cli/docker/compose/config/)
+- [Docker Compose CLI — config](https://docs.docker.com/reference/cli/docker/compose/config/)
 - [Docker CLI — docker container inspect](https://docs.docker.com/reference/cli/docker/container/inspect/)
 - [Docker CLI — docker volume inspect](https://docs.docker.com/reference/cli/docker/volume/inspect/)
 
-**Ghi nhớ:** **Lớp ghi container gắn với vòng đời của một container**; named volume và bind mount tồn tại độc lập với container, còn tmpfs chỉ là dữ liệu tạm. Hãy kiểm tra chính xác đường dẫn dữ liệu được mount, thử **recreate** để xác minh persistence, và luôn có backup/restore phù hợp trước khi thay đổi hoặc xóa dữ liệu thật.
+**Key Takeaway:** **A container's writable layer is tied to that single container's lifecycle**; named volumes and bind mounts exist independently of the container, while tmpfs is strictly temporary. Always verify the exact mounted data path, test **recreate** to verify persistence, and keep proper backups and tested restores before modifying or deleting real data.

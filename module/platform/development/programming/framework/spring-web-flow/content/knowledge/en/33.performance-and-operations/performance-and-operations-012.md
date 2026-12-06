@@ -1,45 +1,45 @@
-# Cấu hình phát triển, tải lại định nghĩa và chính sách khi vận hành
+# Development Configuration, Definition Reloading, and Operational Policies
 
-Trong môi trường phát triển, sửa một transition rồi kiểm tra ngay trên trình duyệt giúp rút ngắn vòng lặp học Spring Web Flow. Trong môi trường vận hành, cùng một thay đổi có thể khiến người đang ở bước xác nhận không tiếp tục được, dù một hành trình mới vẫn chạy tốt.
+In development environments, editing a transition and testing it immediately in the browser shortens the Spring Web Flow learning loop. In production operations, that same change can prevent a user sitting at the confirmation step from continuing, even while brand-new journeys work fine.
 
-Bài thuộc chương **Hiệu năng và vận hành** của module **SPRING_WEB_FLOW**. Mục tiêu là cấu hình chế độ phát triển đúng chỗ, hiểu cơ chế tải lại định nghĩa flow và xây dựng chính sách triển khai cho các hành trình nhiều bước có state, event, subflow, dữ liệu trong scope và phiên thực thi đang tồn tại.
+This lesson belongs to the **Performance and Operations** chapter of the **SPRING_WEB_FLOW** module. Its goal is to configure development mode in the right places, understand flow definition reloading mechanics, and establish deployment policies for multi-step journeys with states, events, subflows, scoped data, and active executions.
 
-Các ví dụ API lấy **Spring Web Flow 3.0.1** làm mốc cụ thể. Những phần về triển khai, định tuyến phiên và quan sát hệ thống là chính sách thiết kế được đề xuất cho ứng dụng; chúng không phải các tính năng tự động có được chỉ bằng việc bật một cờ của Web Flow.
+API examples use **Spring Web Flow 3.0.1** as a concrete baseline. Sections on deployment, session routing, and system observability represent recommended application design policies; they are not automatic features obtained merely by flipping a Web Flow flag.
 
-## 1. Phân biệt bốn loại thay đổi
+## 1. Distinguishing Four Types of Changes
 
-Trước khi bật hot reload, cần xác định thứ gì cần được cập nhật:
+Before enabling hot reload, identify what actually needs to be updated:
 
-| Thay đổi | Thành phần liên quan | Điều không nên mặc định suy ra |
+| Change | Components Involved | What Must Not Be Assumed |
 | --- | --- | --- |
-| Sửa XML định nghĩa state/transition | Flow model, flow builder và registry | Mọi execution đang chạy đều được chuyển đổi an toàn |
-| Sửa template hoặc nội dung thông báo | View resolver, template engine, message source | Bật development của flow sẽ vô hiệu hóa mọi cache giao diện |
-| Sửa Java service, validator hoặc DTO | Classloader, bean/application context, quy trình build/deploy | Tải lại XML sẽ nạp lại mọi lớp Java |
-| Đổi giới hạn phiên, repository hoặc routing | Flow executor, nơi lưu session và hạ tầng | Tải lại định nghĩa sẽ đồng bộ hoặc di chuyển session giữa node |
+| Editing XML state/transition definitions | Flow model, flow builder, and registry | All active executions migrate safely |
+| Editing templates or message contents | View resolver, template engine, message source | Enabling flow development mode disables all UI caches |
+| Editing Java services, validators, or DTOs | Classloader, bean/application context, build/deploy pipeline | Reloading XML reloads all Java classes |
+| Changing session limits, repository, or routing | Flow executor, session store, and infrastructure | Reloading definitions syncs or migrates sessions across nodes |
 
-**Flow definition** là mô hình có thể dùng lại để tạo các lần thực thi. **Flow execution** là một lần người dùng đang thực hiện hành trình, với state và dữ liệu riêng. Tải lại định nghĩa không đồng nghĩa tải lại trang, làm sạch scope hay chuyển đổi execution cũ thành cấu trúc mới.
+A **flow definition** is the reusable blueprint for creating runs. A **flow execution** is a specific user's in-progress journey with its own state and data. Reloading a definition does not equal refreshing the page, clearing scopes, or converting old executions into the new structure.
 
-Ví dụ, đổi tên một state từ `review` thành `confirmDetails` là thay đổi cấu trúc điều khiển. Thay một đoạn văn trên trang review thường là thay đổi trình bày. Cả hai đều có thể nhìn giống nhau trên màn hình, nhưng rủi ro đối với phiên đang chạy khác nhau.
+For instance, renaming a state from `review` to `confirmDetails` is a control-flow structural change. Changing a paragraph on the review page is typically a presentation change. Both may look minor on screen, yet their risk to active sessions differs completely.
 
-## 2. Cấu hình development tại FlowBuilderServices
+## 2. Configuring Development Mode on `FlowBuilderServices`
 
-Web Flow cung cấp cấu hình development cho bộ dịch vụ dựng flow. Với Java builder, phương thức là `setDevelopmentMode(boolean)`; mặc định giá trị là `false`. [API FlowBuilderServicesBuilder 3.0.1](https://docs.spring.io/spring-webflow/docs/3.0.1/api/org/springframework/webflow/config/FlowBuilderServicesBuilder.html)
+Web Flow provides development configuration on the flow builder services. With the Java builder, the method is `setDevelopmentMode(boolean)`; the default is `false`. [FlowBuilderServicesBuilder 3.0.1 API](https://docs.spring.io/spring-webflow/docs/3.0.1/api/org/springframework/webflow/config/FlowBuilderServicesBuilder.html)
 
-Cấu hình cần được nối theo đúng chuỗi:
+Configuration must be wired along the proper chain:
 
 ```text
-Cấu hình môi trường
+Environment configuration
     -> FlowBuilderServices
     -> FlowDefinitionRegistry
     -> FlowExecutor
-    -> Hạ tầng tích hợp Spring MVC
+    -> Spring MVC integration infrastructure
 ```
 
-Tạo một bean services mới nhưng để registry sử dụng bean khác sẽ không mang lại hành vi mong đợi.
+Creating a new services bean while leaving the registry pointing to another bean will not produce the expected behavior.
 
-### Ví dụ Java với chính sách chỉ bật tại local
+### Java Example with a Local-Only Policy
 
-Cờ `app.webflow.development` dưới đây là tên cấu hình **do ứng dụng tự quy định**. Nó không phải property tiêu chuẩn mà mọi ứng dụng Spring hoặc Spring Boot tự hiểu là cấu hình Web Flow.
+The `app.webflow.development` flag below is an **application-defined** property name. It is not a standard property that every Spring or Spring Boot application automatically treats as Web Flow config.
 
 ```java
 package example.webflow;
@@ -65,7 +65,7 @@ public class WebFlowConfiguration extends AbstractFlowConfiguration {
 
         if (development && !localOnly) {
             throw new IllegalStateException(
-                    "Web Flow development chỉ được bật khi profile duy nhất là local");
+                    "Web Flow development mode may only be enabled when the sole active profile is local");
         }
 
         return getFlowBuilderServicesBuilder()
@@ -90,31 +90,31 @@ public class WebFlowConfiguration extends AbstractFlowConfiguration {
 }
 ```
 
-Hai flow id được đăng ký tường minh để tránh phụ thuộc quy ước suy id từ đường dẫn. `FlowDefinitionRegistryBuilder` hỗ trợ kết nối services và đăng ký resource cùng id. [API FlowDefinitionRegistryBuilder](https://docs.spring.io/spring-webflow/docs/3.0.1/api/org/springframework/webflow/config/FlowDefinitionRegistryBuilder.html)
+Both flow IDs are registered explicitly to avoid relying on path-based ID derivation conventions. `FlowDefinitionRegistryBuilder` wires services and registers resources alongside IDs. [FlowDefinitionRegistryBuilder API](https://docs.spring.io/spring-webflow/docs/3.0.1/api/org/springframework/webflow/config/FlowDefinitionRegistryBuilder.html)
 
-Đoạn trên minh họa phần cấu hình Web Flow; ứng dụng vẫn cần `DispatcherServlet`, handler mapping/adapter, view technology và các dependency phù hợp. Nếu dự án đã có conversion service, validator hoặc `ViewFactoryCreator` riêng, giữ các cấu hình đó trong cùng bộ services.
+The snippet shows Web Flow configuration; the app still needs `DispatcherServlet`, handler mapping/adapter, view technology, and appropriate dependencies. If your project already defines a custom conversion service, validator, or `ViewFactoryCreator`, attach them to the same services configuration.
 
-Quy tắc “profile duy nhất là local” là lựa chọn của ví dụ để từ chối cả trường hợp trộn `local` với `prod`. Nhóm có thể thiết kế tập môi trường được phép khác, nhưng phải diễn đạt và kiểm tra rõ điều kiện đó.
+The "sole active profile is local" rule is a policy choice in this example to reject even mixing `local` with `prod`. Teams may permit a different set of environments, but must express and test that guard explicitly.
 
-Ví dụ giá trị đưa vào Spring `Environment` khi chạy local:
+Example Spring `Environment` values when running locally:
 
 ```properties
 spring.profiles.active=local
 app.webflow.development=true
 ```
 
-Trong production:
+In production:
 
 ```properties
 spring.profiles.active=prod
 app.webflow.development=false
 ```
 
-Các dòng trên là nội dung cấu hình minh họa, không tự xác định cơ chế nạp file. Với Spring thuần, ứng dụng phải nạp property source thích hợp hoặc cung cấp system properties; với một nền tảng cấu hình khác, dùng cơ chế nạp của nền tảng đó. Không chỉ tạo một file `.properties` bất kỳ rồi giả định nó đã được đọc.
+These lines show illustrative settings, not an automatic file-loading mechanism. In plain Spring, the application must register an appropriate property source or supply system properties; on another config platform, use its loading mechanism. Never create an arbitrary `.properties` file and assume it was read.
 
-### XML và tên phương thức trực tiếp trên services
+### XML and Direct Method Names on Services
 
-Nếu dùng XML namespace `webflow-config`, phần fragment tương ứng là:
+When using the `webflow-config` XML namespace, the corresponding fragment is:
 
 ```xml
 <webflow:flow-builder-services id="flowBuilderServices" development="true"/>
@@ -126,62 +126,62 @@ Nếu dùng XML namespace `webflow-config`, phần fragment tương ứng là:
 </webflow:flow-registry>
 ```
 
-Fragment giả định namespace/schema đã được khai báo ở file cấu hình đầy đủ. Khi tạo `FlowBuilderServices` trực tiếp thay vì qua builder, tên setter là `setDevelopment(true)`. Tài liệu cũng mô tả development mode cho thay đổi định nghĩa và tài nguyên phụ thuộc như message bundle. [Tài liệu system setup](https://docs.spring.io/spring-webflow/docs/2.5.1.RELEASE/reference/html/system-setup.html)
+This fragment assumes namespaces/schemas are declared in a complete config file. When instantiating `FlowBuilderServices` directly rather than via the builder, the setter is `setDevelopment(true)`. Documentation also describes development mode for definition changes and dependent resources like message bundles. [System Setup Documentation](https://docs.spring.io/spring-webflow/docs/2.5.1.RELEASE/reference/html/system-setup.html)
 
-Không dùng đồng thời các biến thể Java/XML chỉ để bật cùng một dịch vụ. Đặc biệt, đoạn XML bật `true` không tự có guard profile của ví dụ Java; ứng dụng dùng XML phải thực hiện chính sách môi trường tương ứng của nó.
+Do not mix both Java and XML variants just to enable the same service. Specifically, XML setting `true` lacks the Java example's profile guard; XML-based apps must enforce their own environment policy.
 
-## 3. Hiểu đúng thời điểm phát hiện và tải lại
+## 3. Understanding When Detection and Reloading Happen
 
-Trong triển khai `DefaultFlowHolder` của mốc 3.0.1, việc lấy định nghĩa có thể dựng flow lần đầu. Với định nghĩa đã có, holder kiểm tra development mode và việc resource thay đổi trước khi dựng lại. Các phương thức lấy/refresh của holder này được đồng bộ hóa trong cùng object. [Mã nguồn DefaultFlowHolder](https://raw.githubusercontent.com/spring-projects/spring-webflow/v3.0.1/spring-webflow/src/main/java/org/springframework/webflow/engine/builder/DefaultFlowHolder.java)
+In the 3.0.1 `DefaultFlowHolder` implementation, fetching a definition may build the flow the first time. For an already-built definition, the holder checks development mode and whether watched resources changed before rebuilding. Get/refresh methods on this holder are synchronized on the same object. [DefaultFlowHolder Source](https://raw.githubusercontent.com/spring-projects/spring-webflow/v3.0.1/spring-webflow/src/main/java/org/springframework/webflow/engine/builder/DefaultFlowHolder.java)
 
-Mô hình khái niệm:
+Conceptual model:
 
 ```text
-Lấy một flow definition
-    Nếu chưa dựng: dựng định nghĩa
-    Nếu đã dựng và đang development:
-        Kiểm tra resource mà builder theo dõi
-        Nếu có thay đổi: dựng lại định nghĩa
-    Trả định nghĩa cho bên gọi
+Fetch a flow definition
+    If not yet built: build the definition
+    If already built and in development mode:
+        Check resources watched by the builder
+        If changed: rebuild the definition
+    Return definition to caller
 ```
 
-Điều này dẫn đến ba hệ quả thực hành:
+This leads to three practical consequences:
 
-- Không coi development mode là một file watcher nền bảo đảm cập nhật ngay sau mỗi lần lưu trong IDE.
-- Request hoặc lần lookup kích hoạt việc dựng lại có thể chịu thêm độ trễ.
-- Một holder an toàn với nhiều thread trong cùng JVM không đồng nghĩa cả cụm node được đổi phiên bản nguyên tử.
+- Do not treat development mode as a background file watcher guaranteeing instant updates on every IDE save.
+- The request or lookup that triggers a rebuild incurs extra latency.
+- A holder being thread-safe within one JVM does not mean a whole cluster of nodes switches versions atomically.
 
-### Tệp source có thể khác resource mà ứng dụng đang đọc
+### Source Files May Differ from Runtime Resources
 
-Giả sử bạn sửa:
+Suppose you edit:
 
 ```text
 src/main/resources/flows/booking/booking-flow.xml
 ```
 
-Nhưng ứng dụng đang chạy đọc một bản được copy vào thư mục output của build. Nếu IDE chưa copy resource mới, Web Flow vẫn thấy bản cũ. Với artifact đóng gói, việc sửa một file ngoài source tree càng không bảo đảm resource bên trong JAR/WAR đã đổi.
+Yet the running application reads a copy in the build output directory. If your IDE hasn't copied the updated resource yet, Web Flow still sees the old copy. With packaged artifacts, editing a file outside the source tree certainly won't update resources inside a JAR/WAR.
 
-Khi reload không xuất hiện, hãy xác nhận đường dẫn resource runtime trước khi tăng log hoặc restart liên tục.
+When reloads do not appear, verify the runtime resource path before cranking up logs or restarting repeatedly.
 
-Trong `XmlFlowModelBuilder` 3.0.1, phát hiện thay đổi XML có liên quan tới timestamp của resource; nếu không lấy được timestamp, không nên kỳ vọng builder phát hiện mọi lần sửa. [Mã nguồn XmlFlowModelBuilder](https://raw.githubusercontent.com/spring-projects/spring-webflow/v3.0.1/spring-webflow/src/main/java/org/springframework/webflow/engine/model/builder/xml/XmlFlowModelBuilder.java)
+In `XmlFlowModelBuilder` 3.0.1, XML change detection relies on resource timestamps; if timestamps are unavailable, do not expect the builder to detect every edit. [XmlFlowModelBuilder Source](https://raw.githubusercontent.com/spring-projects/spring-webflow/v3.0.1/spring-webflow/src/main/java/org/springframework/webflow/engine/model/builder/xml/XmlFlowModelBuilder.java)
 
-### Sửa flow đã đăng ký khác với thêm flow mới
+### Editing a Registered Flow vs. Adding a New Flow
 
-Theo triển khai builder registry được dùng ở đây, các resource khớp pattern được đăng ký khi dựng registry. Bật development không có nghĩa thư mục luôn được quét lại để tự đăng ký mọi flow mới tạo sau đó. [Mã nguồn FlowDefinitionRegistryBuilder](https://raw.githubusercontent.com/spring-projects/spring-webflow/v3.0.1/spring-webflow/src/main/java/org/springframework/webflow/config/FlowDefinitionRegistryBuilder.java)
+In the registry builder implementation used here, pattern-matched resources are registered when the registry is built. Enabling development mode does not mean directories are continuously rescanned to auto-register newly created flows. [FlowDefinitionRegistryBuilder Source](https://raw.githubusercontent.com/spring-projects/spring-webflow/v3.0.1/spring-webflow/src/main/java/org/springframework/webflow/config/FlowDefinitionRegistryBuilder.java)
 
-Nếu thêm flow hoặc đổi quy tắc suy id, kiểm tra lại danh sách đăng ký và quy trình khởi tạo registry. Nếu sửa một subflow, kiểm tra cả đường gọi tới subflow đó thay vì chỉ mở flow cha rồi quan sát trang đầu.
+If adding flows or changing ID derivation rules, inspect registration lists and registry initialization. If editing a subflow, exercise the call path into that subflow rather than just opening the parent flow and checking its first page.
 
-### Refresh tường minh là một SPI, không phải endpoint quản trị mặc định
+### Explicit Refresh Is an SPI, Not a Default Admin Endpoint
 
-`FlowDefinitionHolder` có phương thức `refresh()` và có thể ném lỗi xây dựng định nghĩa. [API FlowDefinitionHolder](https://docs.spring.io/spring-webflow/docs/3.0.1/api/org/springframework/webflow/definition/registry/FlowDefinitionHolder.html)
+`FlowDefinitionHolder` exposes a `refresh()` method and can throw definition-building errors. [FlowDefinitionHolder API](https://docs.spring.io/spring-webflow/docs/3.0.1/api/org/springframework/webflow/definition/registry/FlowDefinitionHolder.html)
 
-Tuy nhiên, interface `FlowDefinitionRegistry` ở phiên bản này không cung cấp một lệnh tổng quát `registry.refreshAll()` hoặc endpoint HTTP reload sẵn có. Không tự suy ra các API như vậy từ việc holder hỗ trợ refresh. [Mã nguồn FlowDefinitionRegistry](https://raw.githubusercontent.com/spring-projects/spring-webflow/v3.0.1/spring-webflow/src/main/java/org/springframework/webflow/definition/registry/FlowDefinitionRegistry.java)
+However, `FlowDefinitionRegistry` in this version does not expose a blanket `registry.refreshAll()` method or built-in HTTP reload endpoint. Do not invent or infer such APIs just because holders support refresh. [FlowDefinitionRegistry Source](https://raw.githubusercontent.com/spring-projects/spring-webflow/v3.0.1/spring-webflow/src/main/java/org/springframework/webflow/definition/registry/FlowDefinitionRegistry.java)
 
-Nếu ứng dụng xây dựng cơ chế quản trị riêng, đó là một phần thiết kế cần có hợp đồng cập nhật, phân quyền và chính sách execution cũ. Không gọi `refresh()` trên đường xử lý mọi request để thay thế cơ chế triển khai.
+If an application builds its own admin mechanism, that design requires an explicit update contract, authorization, and legacy-execution policy. Never call `refresh()` on the hot path of every request as a substitute for deployment.
 
-## 4. Thực hành reload trong môi trường local
+## 4. Practicing Reloads Locally
 
-Một bài thực hành ngắn nên dùng thay đổi không gọi service có tác dụng phụ, chẳng hạn thêm metadata nhận diện bản định nghĩa:
+A quick local exercise should use a change that triggers no side-effecting services, such as adding identifying metadata to the definition:
 
 ```xml
 <flow xmlns="http://www.springframework.org/schema/webflow"
@@ -202,117 +202,117 @@ Một bài thực hành ngắn nên dùng thay đổi không gọi service có t
 </flow>
 ```
 
-Đây là định nghĩa flow tối giản; công nghệ view được ứng dụng cấu hình riêng. Metadata `revision` là nhãn tự quy định, không phải tính năng versioning tự động của Web Flow.
+This is a minimal flow definition; view technology is configured separately by the application. The `revision` metadata is a custom label, not an automatic Web Flow versioning feature.
 
-Các bước thực hành:
+Practice steps:
 
-1. Khởi động local với development bật và xác nhận registry dùng đúng services.
-2. Lấy định nghĩa `booking` và đọc attribute `revision` để biết runtime đang dùng `local-r1`.
-3. Đổi attribute thành `local-r2`, bảo đảm resource runtime được cập nhật.
-4. Thực hiện lần lookup hoặc mở hành trình mới theo cách ứng dụng dùng registry.
-5. Xác nhận revision mới và đi qua transition đã quan tâm.
-6. Thử một lỗi XML trong local, quan sát lỗi xây dựng, sửa lại và xác nhận phục hồi.
+1. Start locally with development enabled and confirm the registry uses the right services bean.
+2. Fetch the `booking` definition and read the `revision` attribute to confirm runtime uses `local-r1`.
+3. Change the attribute to `local-r2`, ensuring the runtime resource is updated.
+4. Perform a lookup or start a new journey using the application's normal registry path.
+5. Verify the new revision and step through the target transition.
+6. Introduce an XML syntax error locally, observe the build error, fix it, and verify recovery.
 
-Có thể đọc metadata trong mã chẩn đoán nội bộ:
+You can read metadata in internal diagnostic code:
 
 ```java
 Object revision = flowRegistry.getFlowDefinition("booking")
         .getAttributes().get("revision");
 ```
 
-Không cần đưa màn hình debug hoặc revision nội bộ vào hành trình của người dùng. Log/chẩn đoán phục vụ người phát triển là đủ.
+Never put debug screens or internal revisions into end-user journeys. Developer logs/diagnostics are enough.
 
-Sau đó lặp lại với một execution đã dừng ở `review` trước lúc sửa. So sánh hành vi của execution cũ với hành trình mới, đặc biệt khi đổi state id, event hoặc model. Mục tiêu là nhận diện giới hạn của reload, không mặc định yêu cầu mọi thay đổi đều tương thích.
+Then repeat with an execution already paused at `review` before the edit. Compare the old execution's behavior against a fresh journey, especially when changing state IDs, events, or models. The goal is recognizing reload limitations, not assuming every edit is automatically compatible.
 
-## 5. Tại sao reload có thể ảnh hưởng execution đang chạy?
+## 5. Why Can Reloading Affect Running Executions?
 
-Một người dùng mở trang review ở bản R1. Trong lúc họ suy nghĩ, hệ thống chuyển sang R2:
+A user opens the review page on version R1. While they think, the system switches to R2:
 
 ```text
 R1: details -> review -> completed
 R2: details -> confirmDetails -> completed
 ```
 
-Execution cũ vẫn có thể chứa state id `review`, dữ liệu model và thông tin subflow theo R1. Khi phục hồi execution từ nơi lưu, runtime cần gắn lại các tham chiếu định nghĩa/state.
+The old execution may still hold state ID `review`, model data, and subflow info per R1. When restoring the execution from storage, the runtime must rebind definition/state references.
 
-Trong `FlowExecutionImplFactory` 3.0.1, bước restore lấy state của root và subflow theo state id đã lưu từ các định nghĩa được cung cấp/tra cứu. Vì vậy, xóa hoặc đổi tên state có thể khiến execution cũ không được phục hồi như trước. [Mã nguồn FlowExecutionImplFactory](https://raw.githubusercontent.com/spring-projects/spring-webflow/v3.0.1/spring-webflow/src/main/java/org/springframework/webflow/engine/impl/FlowExecutionImplFactory.java)
+In `FlowExecutionImplFactory` 3.0.1, restoration resolves root and subflow states by saved state ID against the supplied/looked-up definitions. Hence, deleting or renaming a state can prevent the old execution from restoring as before. [FlowExecutionImplFactory Source](https://raw.githubusercontent.com/spring-projects/spring-webflow/v3.0.1/spring-webflow/src/main/java/org/springframework/webflow/engine/impl/FlowExecutionImplFactory.java)
 
-Đây là suy luận về rủi ro tương thích từ cơ chế phục hồi, không phải khẳng định mọi repository và mọi request đều chọn R2 theo cùng một cách. Repository, locator và chiến lược triển khai quyết định định nghĩa nào được cấp cho restore.
+This is an inference of compatibility risk from the restoration mechanics, not a claim that every repository and request selects R2 identically. Repositories, locators, and deployment strategies govern which definition is supplied during restoration.
 
-| Loại thay đổi | Ví dụ rủi ro đối với execution R1 |
+| Change Type | Example Risk to R1 Executions |
 | --- | --- |
-| Đổi/xóa state id | State đã lưu không còn tồn tại |
-| Đổi event mà form phát | Trang R1 gửi `confirm`, R2 chỉ xử lý `submit` |
-| Đổi kiểu hoặc cấu trúc DTO | Không deserialize được hoặc thiếu dữ liệu mà action mới yêu cầu |
-| Đổi tên input/output subflow | Cha và con không còn thống nhất hợp đồng |
-| Thay validator hoặc binder | Dữ liệu cũ không đáp ứng điều kiện xử lý mới |
-| Đổi service/bean hoặc template | Định nghĩa vẫn dựng được nhưng bước thực thi/render bị lỗi |
+| Rename/remove state ID | Saved state no longer exists |
+| Change event fired by form | R1 page sends `confirm`, R2 only handles `submit` |
+| Change DTO type or structure | Fails to deserialize or lacks fields required by new actions |
+| Rename subflow inputs/outputs | Parent and child no longer share a matching contract |
+| Change validators or binders | Legacy data fails new processing rules |
+| Change services/beans or templates | Definition builds fine, yet execution/rendering fails |
 
-Giữ nguyên state id cũng chưa đủ để chứng minh tương thích: action của state đó có thể đã đòi một thuộc tính không có trong scope cũ. Giữ nguyên `serialVersionUID` cũng không tự giải quyết thay đổi ý nghĩa dữ liệu.
+Keeping the same state ID still does not guarantee compatibility: that state's action may now require an attribute missing from legacy scopes. Keeping `serialVersionUID` also does not resolve changes in data semantics.
 
-Hot reload không tự cung cấp migration cho `flowScope`, `conversationScope` hoặc trạng thái subflow. Nếu cần tiếp tục execution cũ trên bản mới, ứng dụng phải có chính sách tương thích được kiểm thử bằng dữ liệu thực sự tạo từ bản cũ.
+Hot reload does not automatically migrate `flowScope`, `conversationScope`, or subflow state. To resume legacy executions on a new build, the app needs an explicit compatibility policy tested with data genuinely produced by the old build.
 
-## 6. Chọn chính sách cho từng môi trường và từng loại phát hành
+## 6. Choosing Policies by Environment and Release Type
 
-Một chính sách mặc định phù hợp cho nhiều ứng dụng là cho phép reload ở local và dùng artifact bất biến trong production. Cần ghi rõ các ngoại lệ thay vì để việc sửa file trực tiếp trở thành cách triển khai thường xuyên.
+A sensible default policy for many apps is allowing reloads locally while using immutable artifacts in production. Document exceptions explicitly instead of letting direct file edits become a routine deployment habit.
 
-| Môi trường | Development | Định nghĩa flow | Mục đích |
+| Environment | Development | Flow Definitions | Purpose |
 | --- | --- | --- | --- |
-| Local | Có thể bật | Resource có thể sửa và xác định được bản runtime | Rút ngắn vòng lặp phát triển |
-| CI kiểm thử thông thường | Tắt | Artifact cố định | Chứng minh cùng một đầu vào chạy trên cùng định nghĩa |
-| CI chuyên kiểm tra reload | Bật có chủ đích | Fixture thay đổi có kiểm soát | Kiểm tra riêng cơ chế reload và xử lý lỗi |
-| Staging diễn tập release | Tắt, giống production | Đúng artifact dự kiến phát hành | Kiểm tra deploy và resume execution qua phiên bản |
-| Production | Tắt theo chính sách mặc định | Artifact có revision xác định | Giữ hành vi có thể tái lập và rollback |
+| Local | Can be enabled | Editable resources with identifiable runtime build | Shorten development feedback loop |
+| Standard CI tests | Disabled | Fixed artifact | Prove identical inputs run against identical definitions |
+| Reload-specific CI tests | Intentionally enabled | Controlled changing fixtures | Specifically verify reload mechanics and error handling |
+| Release-rehearsal staging | Disabled, mirrors production | Exact candidate release artifact | Verify deploys and cross-version execution resumption |
+| Production | Disabled by default policy | Artifact with pinned revision | Maintain reproducible behavior and rollbacks |
 
-Tắt development chỉ tắt hành vi kiểm tra thay đổi tương ứng; nó không tự ngăn mã ứng dụng gọi API quản trị riêng hoặc thay thế registry. Tính bất biến còn phụ thuộc cách đóng gói và triển khai.
+Disabling development mode only turns off resource-change checking; it does not block application code from calling custom admin APIs or replacing registries. Immutability also depends on packaging and deployment practices.
 
-### Cách A: phát hành tương thích và tiếp tục execution cũ
+### Option A: Compatible Release Resuming Old Executions
 
-Có thể dùng khi đã chứng minh R2 đọc và xử lý được trạng thái tạo từ R1. Cần kiểm tra cả state, event, scope, DTO, subflow và lớp persistence.
+Usable when R2 is proven to read and process state created by R1. Verify states, events, scopes, DTOs, subflows, and persistence layers.
 
-Ví dụ, thay thông báo hướng dẫn có thể có phạm vi nhỏ hơn việc thêm một trường bắt buộc ngay trước bước confirm. Tuy nhiên, vẫn phải xác minh template mới đọc được model cũ và người dùng hiểu đúng thông tin được xác nhận.
+For example, updating guidance copy has a smaller blast radius than adding a required field right before confirmation. Even so, confirm new templates read old models and users understand what they are confirming.
 
-### Cách B: cho execution cũ hoàn tất trên bản cũ
+### Option B: Let Old Executions Finish on the Old Version
 
-Giữ nhóm node hoặc định nghĩa phục vụ R1 cho các hành trình đã bắt đầu, còn hành trình mới đi vào R2. Chính sách phải xử lý hai đường khác nhau:
+Keep an instance pool or definition serving R1 for started journeys while routing new journeys to R2. The policy must handle two paths:
 
-- **Admission:** có cho bắt đầu một root flow mới trên R1 nữa hay không?
-- **Resume:** request tiếp tục của execution R1 sẽ được đưa đến runtime nào còn đọc được nó?
+- **Admission:** are new root flows still allowed to start on R1?
+- **Resume:** which runtime still able to read R1 executions receives their continuation requests?
 
-Chỉ loại node R1 khỏi load balancer có thể làm mất cả đường resume. Muốn drain hành trình, cần giữ định tuyến phù hợp cho phiên cũ trong thời gian đã cam kết, đồng thời ngừng cấp hành trình mới cho nhóm cũ.
+Simply removing R1 nodes from the load balancer can sever resume paths. To drain journeys, preserve proper routing for legacy sessions during an agreed window while halting new journey launches on the legacy pool.
 
-Graceful shutdown chờ các HTTP request đang xử lý không đồng nghĩa chờ một người dùng hoàn thành form trong nhiều phút. Phải xác định riêng thời gian giữ execution, tiêu chí dừng phục vụ bản cũ và cách giải quyết những hành trình vượt giới hạn.
+Graceful shutdown waiting for in-flight HTTP requests does not mean waiting minutes for users to complete open forms. Separately define execution retention windows, cutoff criteria for retiring the old version, and handling for journeys exceeding the deadline.
 
-Sticky session có thể giúp định tuyến về node cũ khi node còn sống. Nó không thay thế session storage, failover, tương thích serializer hoặc kế hoạch khi node đó bị mất.
+Sticky sessions can route back to an old node while it stays alive. They do not replace session storage, failover, serializer compatibility, or plans for when that node dies.
 
-### Cách C: duy trì các flow id có phiên bản
+### Option C: Maintain Versioned Flow IDs
 
-Ứng dụng có thể đăng ký các tên như:
+Applications can register names such as:
 
 ```text
 booking-v1 -> address-v1
 booking-v2 -> address-v2
 ```
 
-Root flow cũ gọi subflow cũ tường minh; root mới gọi subflow mới. Điểm vào cho người dùng mới chọn phiên bản hiện hành theo chính sách của ứng dụng.
+The old root flow explicitly invokes the old subflow; the new root invokes the new subflow. Entry points for new users select the current version per application policy.
 
-Không chỉ đổi root thành `booking-v2` nhưng vẫn để nó và `booking-v1` cùng gọi một `address` có hợp đồng thay đổi tùy thời điểm. Cần kiểm soát toàn bộ đồ thị phụ thuộc liên quan.
+Do not rename only the root to `booking-v2` while letting both it and `booking-v1` call a shared `address` whose contract shifts over time. Control the entire dependency graph involved.
 
-Flow id có phiên bản không tự đóng gói độc lập mọi Java class, service hay schema database. Hai bản cùng chạy vẫn phải dùng được những tài nguyên chung của chúng. Cũng cần kiểm soát việc bắt đầu trực tiếp flow id cũ nếu sản phẩm không còn cho phép tạo hành trình mới ở bản đó.
+Versioned flow IDs do not automatically isolate Java classes, services, or database schemas. Both coexisting versions still share underlying resources. Also restrict direct launches of legacy flow IDs once the product forbids new journeys on the old version.
 
-### Cách D: kết thúc khả năng tiếp tục và cho bắt đầu lại có kiểm soát
+### Option D: Terminate Continuation and Offer Controlled Restart
 
-Với thay đổi không tương thích và hành trình ngắn, có thể chọn ngừng tiếp tục execution cũ, hiển thị thông tin phù hợp và tạo hành trình mới. Đây là quyết định sản phẩm/vận hành, cần xác định phần dữ liệu nào có thể khôi phục từ draft bền vững và phần nào phải nhập lại.
+For incompatible changes and short journeys, you may stop resuming legacy executions, show clear messaging, and start a fresh journey. This is a product/operations decision requiring clarity on which data recovers from durable drafts and which must be re-entered.
 
-Không tự gửi lại một event xác nhận của execution cũ vào flow mới. Nếu thao tác lần trước có thể đã ghi nhận thanh toán hoặc đặt chỗ, phải đối soát kết quả nghiệp vụ trước khi cho thử lại.
+Never automatically replay an old execution's confirmation event into a new flow. If the prior attempt might already have recorded a payment or booking, reconcile business state before allowing retries.
 
-## 7. Dựng trước các định nghĩa quan trọng trước khi nhận traffic
+## 7. Pre-Building Critical Definitions Before Serving Traffic
 
-Đăng ký resource không đồng nghĩa mọi định nghĩa đã được dựng và mọi đường thực thi đều hoạt động. Một lỗi có thể chỉ xuất hiện ở lần đầu người dùng chạm vào flow ít được dùng.
+Registering resources does not mean every definition has been built and every execution path works. A defect may surface only when a user first touches a rarely used flow.
 
-Có thể buộc lookup các flow quan trọng trong giai đoạn khởi động production và kiểm tra cờ hiệu lực của từng định nghĩa. `FlowDefinition.inDevelopment()` cho biết định nghĩa đang ở chế độ development hay không. [API FlowDefinition](https://docs.spring.io/spring-webflow/docs/3.0.1/api/org/springframework/webflow/definition/FlowDefinition.html)
+You can force lookups of critical flows during production startup and verify each definition's effective mode. `FlowDefinition.inDevelopment()` indicates whether a definition is in development mode. [FlowDefinition API](https://docs.spring.io/spring-webflow/docs/3.0.1/api/org/springframework/webflow/definition/FlowDefinition.html)
 
-Ví dụ cấu hình bổ sung, dùng cùng registry ở mục 2:
+Additional configuration example reusing the registry from Section 2:
 
 ```java
 package example.webflow;
@@ -336,7 +336,7 @@ public class ProductionFlowVerification {
                 FlowDefinition definition = registry.getFlowDefinition(flowId);
                 if (definition.inDevelopment()) {
                     throw new IllegalStateException(
-                            "Flow không được chạy development tại production: "
+                            "Flow must not run in development mode in production: "
                                     + flowId);
                 }
             }
@@ -345,156 +345,156 @@ public class ProductionFlowVerification {
 }
 ```
 
-`SmartInitializingSingleton` cung cấp callback sau giai đoạn tạo các singleton thông thường. Bean kiểm tra này cần được đăng ký và khởi tạo bình thường, không đặt lazy khiến nó chỉ chạy sau khi ứng dụng đã phục vụ người dùng. [API SmartInitializingSingleton](https://docs.spring.io/spring-framework/docs/6.0.23/javadoc-api/org/springframework/beans/factory/SmartInitializingSingleton.html)
+`SmartInitializingSingleton` provides a callback after normal singleton instantiation finishes. Register and initialize this verification bean eagerly—never mark it lazy so it only runs after serving user traffic. [SmartInitializingSingleton API](https://docs.spring.io/spring-framework/docs/6.0.23/javadoc-api/org/springframework/beans/factory/SmartInitializingSingleton.html)
 
-Danh sách `booking`, `address` là hợp đồng của ví dụ. Ứng dụng thực tế phải xác định các root flow và subflow bắt buộc, kể cả flow được chọn động không thể biết chỉ từ trang đầu.
+The list `booking`, `address` is this example's contract. Real applications must enumerate all mandatory root flows and subflows, including dynamically selected flows not visible from the landing page.
 
-Giới hạn của bước này:
+Limitations of this step:
 
-- Nó giúp phát hiện lỗi dựng các định nghĩa được liệt kê và cờ development không đúng.
-- Nó không chạy mọi transition, không render mọi template và không xác minh đủ dữ liệu input cho mọi nhánh.
-- Nó không chứng minh R2 phục hồi được snapshot R1.
-- Nó không chứng minh service bên ngoài hoặc database luôn sẵn sàng sau thời điểm kiểm tra.
+- It catches build errors on listed definitions and misconfigured development flags.
+- It does not execute every transition, render every template, or validate input data across every branch.
+- It does not prove R2 can restore R1 snapshots.
+- It does not prove external services or databases stay healthy after startup checks.
 
-Kết hợp bước dựng trước với test chức năng và readiness phù hợp. Không để liveness probe liên tục khởi tạo hành trình hoặc dựng lại định nghĩa; điều đó có thể tạo tác dụng phụ và làm tải hệ thống khó giải thích.
+Combine pre-building with functional tests and proper readiness checks. Never configure liveness probes to launch journeys or rebuild definitions repeatedly; doing so creates side effects and distorts system load.
 
-## 8. Hiệu năng: đo riêng lookup, kiểm tra thay đổi và dựng lại
+## 8. Performance: Measuring Lookup, Change Checks, and Rebuilds Separately
 
-Một mô hình đơn giản để suy nghĩ về độ trễ lấy định nghĩa:
+A simple model for reasoning about definition lookup latency:
 
 ```text
-Thời gian lookup
-    = chi phí lấy định nghĩa đã có
-    + chi phí kiểm tra resource nếu đường development thực hiện kiểm tra
-    + chi phí dựng lại nếu cần dựng mới hoặc refresh
-    + thời gian chờ các tác vụ đang tranh chấp tài nguyên liên quan
+Lookup time
+    = cost to fetch existing definition
+    + cost to check resources if development path performs checks
+    + cost to rebuild if initial build or refresh is needed
+    + wait time for tasks contending on related resources
 ```
 
-Đây là mô hình phân tích, không phải công thức đo cố định cho mọi ứng dụng. Chi phí phụ thuộc số định nghĩa, số dependency, loại resource, I/O, parser, việc tạo context của flow và mức đồng thời.
+This is an analytical model, not a universal timing formula for every app. Costs depend on definition count, dependencies, resource types, I/O, parsers, flow context creation, and concurrency.
 
-Cần so sánh tối thiểu ba nhóm request:
+Compare at least three request groups:
 
-| Nhóm | Câu hỏi đo lường |
+| Group | Measurement Question |
 | --- | --- |
-| Lookup sau khi đã dựng và không thay đổi | Đường ổn định tốn bao nhiêu thời gian? |
-| Lần đầu dùng một flow | Chi phí dựng có tạo đỉnh độ trễ không? |
-| Request sau thay đổi tại local | Kiểm tra và dựng lại ảnh hưởng request nào? |
+| Lookup after build with no changes | How much does the steady-state path cost? |
+| First use of a flow | Does build cost create a latency spike? |
+| Requests after local edits | Which requests suffer check and rebuild overhead? |
 
-Không suy ra “development luôn làm chậm X%” nếu chưa có phép đo trên cấu hình cụ thể. Nếu p99 tăng sau release, cần phân biệt thời gian dựng flow với thời gian service, database, khóa execution hoặc render template.
+Never claim "development mode always slows things down by X%" without measuring your exact setup. If p99 rises after a release, separate flow-building time from service calls, database queries, execution locks, and template rendering.
 
-Các chỉ số có thể thiết kế cho ứng dụng:
+Application metrics you can design:
 
-| Tín hiệu | Ý nghĩa vận hành |
+| Signal | Operational Meaning |
 | --- | --- |
-| Thời gian dựng định nghĩa theo flow/release | Phát hiện flow dựng quá chậm hoặc bị dựng lại ngoài ý muốn |
-| Số lỗi xây dựng/lookup định nghĩa | Phát hiện resource thiếu, XML hoặc dependency không hợp lệ |
-| Số lỗi phục hồi/deserialize execution | Phát hiện khả năng không tương thích hoặc vấn đề session/repository |
-| Số hành trình bắt đầu, hoàn tất, hủy và hết hạn | Đánh giá ảnh hưởng người dùng và kế hoạch drain |
-| Tuổi và số execution còn cần phục vụ | Quyết định khi nào có thể dừng hỗ trợ bản cũ |
-| Revision ứng dụng và cấu hình development hiệu lực | Liên hệ triệu chứng với rollout cụ thể |
+| Definition build time by flow/release | Spots overly slow builds or unexpected rebuilds |
+| Definition build/lookup error counts | Spots missing resources, invalid XML, or broken dependencies |
+| Execution restore/deserialization error counts | Spots incompatibilities or session/repository issues |
+| Journey starts, completions, cancellations, and expirations | Assesses user impact and drain plans |
+| Age and count of executions still needing service | Decides when legacy support can retire |
+| App revision and active development config | Correlates symptoms to specific rollouts |
 
-Đây là đề xuất instrumentation, không phải danh sách metric có sẵn mặc định của Web Flow. Khi gắn nhãn, ưu tiên flow id và release có số lượng được kiểm soát. Không dùng execution key hoặc user id làm nhãn metric vì chúng tạo quá nhiều giá trị và có thể làm lộ thông tin phiên.
+These are instrumentation suggestions, not built-in default Web Flow metrics. For labels, stick to bounded-cardinality values like flow ID and release. Never use execution keys or user IDs as metric labels, as they explode cardinality and risk leaking session details.
 
-Metric đếm session cũng không tự động bằng số hành trình chưa kết thúc: một HTTP session có thể có nhiều execution; một số execution có thể bị loại do giới hạn lưu trữ. Phải định nghĩa rõ cách đo và giới hạn của số liệu dùng cho quyết định vận hành.
+Session counters also do not automatically equal unfinished journeys: one HTTP session may hold multiple executions, and executions may be evicted by storage limits. Explicitly define measurement semantics and limits for operational decisions.
 
-## 9. Nếu bắt buộc phải cập nhật định nghĩa khi runtime đang chạy
+## 9. When Definitions Must Be Updated at Runtime
 
-Một số hệ thống có yêu cầu cập nhật ngoài chu kỳ deploy thông thường. Khi đó, cần một cơ chế do ứng dụng thiết kế; development mode không tự giải quyết quy trình vận hành.
+Some systems require updates outside normal deploy cycles. In those cases, you need a custom application-designed mechanism; development mode does not solve operational workflows on its own.
 
-Một thiết kế có thể đánh giá theo chuỗi:
+A design evaluable along this chain:
 
 ```mermaid
 flowchart TD
-    A[Gói định nghĩa có revision] --> B[Kiểm tra XML và dependency]
-    B --> C[Dựng và kiểm thử ngoài traffic người dùng]
-    C --> D[Chọn chính sách cho execution cũ]
-    D --> E[Công bố revision mới có kiểm soát]
-    E --> F[Theo dõi node và hành trình mới]
-    F --> G{Kết quả đạt yêu cầu?}
-    G -->|Có| H[Tiếp tục rollout]
-    G -->|Không| I[Dừng nhận hành trình mới vào revision lỗi]
-    I --> J[Đối soát và áp dụng kế hoạch rollback]
+    A[Versioned definition bundle] --> B[Validate XML and dependencies]
+    B --> C[Build and test isolated from user traffic]
+    C --> D[Select policy for legacy executions]
+    D --> E[Publish new revision with control]
+    E --> F[Monitor nodes and new journeys]
+    F --> G{Results meet requirements?}
+    G -->|Yes| H[Continue rollout]
+    G -->|No| I[Stop routing new journeys to faulty revision]
+    I --> J[Reconcile and execute rollback plan]
 ```
 
-Các quyết định phải làm rõ:
+Decisions to clarify explicitly:
 
-1. Gói định nghĩa được định danh bằng revision/digest nào, và đi cùng Java code/schema nào?
-2. Node lấy gói đó ở đâu, xác nhận đã dựng đúng bản bằng cách nào?
-3. Ai có quyền cập nhật và thao tác được ghi nhận ra sao?
-4. Request mới được chuyển sang revision mới lúc nào?
-5. Execution cũ tiếp tục dùng định nghĩa nào và trong bao lâu?
-6. Nếu một node cập nhật thất bại, routing và trạng thái rollout sẽ xử lý thế nào?
-7. Điều kiện rollback có bao gồm execution đã được tạo dưới bản mới hay không?
+1. Which revision/digest identifies the definition bundle, and which Java code/schema accompanies it?
+2. Where do nodes fetch the bundle, and how do they verify the active revision?
+3. Who is authorized to trigger updates, and how are operations audited?
+4. When do new requests switch to the new revision?
+5. Which definitions do legacy executions keep using, and for how long?
+6. If one node fails to update, how do routing and rollout state react?
+7. Do rollback conditions cover executions created under the new revision?
 
-Nếu định nghĩa đặt ở tài nguyên có thể sửa, tránh công bố một tệp đang ghi dở hoặc một tập dependency nửa cũ nửa mới. Cách công bố nguyên tử phải phù hợp storage thực tế. Đổi tên nguyên tử một file trên một máy cũng không tự làm cả cụm dùng chung một phiên bản tại cùng thời điểm.
+If definitions reside in mutable storage, avoid publishing half-written files or mismatched old/new dependencies. Atomic publication must match actual storage semantics. An atomic file rename on one host does not atomically switch an entire cluster simultaneously.
 
-Không cam kết “nếu XML mới lỗi thì mọi request tự tiếp tục bản cũ” chỉ vì một biến holder có thể còn giữ tham chiếu cũ. Cần kiểm thử lỗi dựng, dependency phụ và đường lookup sau lỗi trong cơ chế cập nhật cụ thể. Một chính sách giữ bản tốt gần nhất phải là hành vi được thiết kế và chứng minh.
+Never promise "if the new XML fails, all requests automatically fall back to the old version" solely because a holder variable might retain an old reference. Test build failures, secondary dependencies, and post-failure lookup paths in your exact update mechanism. Last-known-good fallback must be explicitly designed and proven.
 
-Đừng thêm một endpoint reload công khai chỉ để thao tác tiện hơn. Một cơ chế quản trị thực tế phải nằm trong phạm vi được phân quyền và có thông tin revision, kết quả cùng khả năng điều tra; nó không thuộc luồng điều hướng của người dùng cuối.
+Never expose a public reload endpoint merely for operational convenience. Real admin mechanisms must be authenticated/authorized and record revisions, outcomes, and audit trails—never part of end-user navigation.
 
-## 10. Rollback phải tính cả session, dữ liệu và subflow
+## 10. Rollbacks Must Account for Sessions, Data, and Subflows
 
-Khôi phục artifact R1 sau khi R2 gặp lỗi không tự đưa mọi người dùng về trạng thái R1. Có thể đã tồn tại:
+Restoring the R1 artifact after R2 fails does not automatically revert all users to R1 state. The cluster may already contain:
 
-- Execution R1 vẫn đang chờ người dùng.
-- Execution R2 với state hoặc DTO mới.
-- Dữ liệu nghiệp vụ do action R2 đã ghi.
-- Một subflow được bắt đầu ở bản khác với root nếu chính sách định nghĩa không nhất quán.
+- R1 executions still waiting on users.
+- R2 executions holding new states or DTOs.
+- Business records written by R2 actions.
+- Subflows started under a different version than their root if definition policies were inconsistent.
 
-Vì vậy, kế hoạch rollback cần xử lý cả chiều đọc R1 bởi R2 lẫn chiều đọc R2 bởi R1 nếu dự kiến quay về bản cũ. Nếu không hỗ trợ chiều ngược, phải có cách phục vụ riêng hoặc kết thúc có kiểm soát những execution R2 đã tạo.
+Consequently, rollback plans must address both R2 reading R1 and R1 reading R2 if reverting to the older build is expected. If backward reads are unsupported, provide isolated handling or controlled termination for R2-created executions.
 
-Repository phục hồi execution cần liên hệ lại với định nghĩa và trạng thái runtime; không nên coi bản snapshot là một ứng dụng hoàn chỉnh độc lập với mã đang triển khai. [Hợp đồng FlowExecutionStateRestorer](https://raw.githubusercontent.com/spring-projects/spring-webflow/v3.0.1/spring-webflow/src/main/java/org/springframework/webflow/execution/repository/support/FlowExecutionStateRestorer.java)
+Repositories restoring executions must rebind to runtime definitions and state; never treat snapshots as self-contained applications independent of deployed code. [FlowExecutionStateRestorer Contract](https://raw.githubusercontent.com/spring-projects/spring-webflow/v3.0.1/spring-webflow/src/main/java/org/springframework/webflow/execution/repository/support/FlowExecutionStateRestorer.java)
 
-Ví dụ, nếu R2 thêm dữ liệu yêu cầu một cột database mới, rollback Java code có thể vẫn cần giữ cột đó trong giai đoạn chuyển tiếp. Chính sách schema tương thích phải được thiết kế cùng release; không dùng việc tắt development mode để thay thế quyết định này.
+For example, if R2 adds data requiring a new database column, rolled-back Java code may still need to tolerate that column during transition. Schema compatibility policies belong with the release plan; disabling development mode is no substitute.
 
-Đối với action có tác dụng phụ, xác định kết quả theo định danh nghiệp vụ bền vững. Execution key là thông tin tiếp tục hành trình, không nên trở thành cơ chế duy nhất để chống tạo trùng đơn hoặc chống thực hiện thanh toán hai lần.
+For side-effecting actions, track results via durable business identifiers. Execution keys are journey continuation tokens, never the sole defense against duplicate orders or double payments.
 
-## 11. Runbook khi người dùng không tiếp tục được sau thay đổi
+## 11. Runbook When Users Cannot Continue After a Change
 
-Đầu tiên phân loại lỗi thay vì restart tất cả node ngay:
+First classify the failure instead of immediately restarting every node:
 
-| Nhóm lỗi | Bằng chứng cần đối chiếu | Hướng xử lý |
+| Error Category | Evidence to Check | Action Path |
 | --- | --- | --- |
-| Không tìm thấy flow id | Registry hiệu lực, revision, đường đăng ký | Sửa deployment/registration và routing |
-| Lỗi dựng định nghĩa | XML/runtime resource, dependency, stack trace | Ngừng mở rộng rollout; phục hồi artifact đã kiểm chứng |
-| Không tìm thấy state khi restore | State id đã lưu và định nghĩa được dùng | Áp dụng chính sách tương thích/version hoặc phục hồi có kiểm soát |
-| Không deserialize được model | Phiên bản DTO/classloader và dữ liệu đã lưu | Kiểm tra tương thích serializer; không sửa ngẫu nhiên UID để bỏ lỗi |
-| Trang cũ phát event không còn hỗ trợ | Form đang mở, event và phiên bản flow | Giữ tương thích event hoặc hướng dẫn bắt đầu lại theo chính sách |
-| Không tìm thấy execution | Session, repository, timeout/eviction và route | Phân biệt hết hạn dự kiến với mất phiên do deploy |
-| Resume được nhưng action lỗi | Scope, dữ liệu bắt buộc và service | Điều tra hợp đồng dữ liệu, không chỉ cấu hình reload |
+| Flow ID not found | Active registry, revision, registration path | Fix deployment/registration and routing |
+| Definition build error | XML/runtime resources, dependencies, stack trace | Halt rollout expansion; restore verified artifact |
+| State not found on restore | Saved state ID and active definition | Apply compatibility/versioning policy or controlled recovery |
+| Model deserialization error | DTO/classloader version and stored payload | Check serializer compatibility; never tweak UIDs blindly to silence errors |
+| Old page sends unsupported event | Open form, event, and flow version | Maintain event compatibility or guide restart per policy |
+| Execution not found | Session, repository, timeout/eviction, and routing | Distinguish expected expiration from deploy-induced session loss |
+| Resumes, yet action fails | Scopes, required fields, and services | Investigate data contracts, not just reload config |
 
-Một trình tự xử lý có thể áp dụng:
+An actionable response sequence:
 
-1. Xác định flow id, state hoặc bước người dùng đang thấy, revision node và thời điểm release.
-2. So sánh lỗi của hành trình mới với hành trình đã bắt đầu trước release.
-3. Dừng đưa hành trình mới vào revision lỗi nếu rollout đang gây ảnh hưởng.
-4. Kiểm tra kết quả nghiệp vụ đã được tạo hay chưa trước khi khuyến nghị thử lại.
-5. Chọn tiếp tục trên bản phù hợp, đọc lại draft bền vững hoặc bắt đầu lại theo chính sách đã công bố.
-6. Theo dõi tỷ lệ phục hồi, lỗi tiếp diễn và kết quả trùng sau xử lý.
+1. Identify flow ID, state or user-visible step, node revision, and release timestamp.
+2. Compare error rates between new journeys and journeys started prior to the release.
+3. Stop routing new journeys to the faulty revision if the rollout is causing impact.
+4. Check whether business outcomes were already created before advising retries.
+5. Choose resuming on the compatible build, reloading a durable draft, or restarting per published policy.
+6. Monitor recovery rates, recurring errors, and duplicate outcomes afterward.
 
-Log chẩn đoán nên có flow id, revision, node và correlation id. Tránh đưa toàn bộ form, cookie hoặc execution URL vào thông báo lỗi cho người dùng. Thông điệp phục hồi cần nói rõ bước tiếp theo có thể thực hiện, nhưng không được hứa rằng dữ liệu đã được lưu nếu chưa đối soát.
+Diagnostic logs should capture flow ID, revision, node, and correlation ID. Avoid exposing full forms, cookies, or execution URLs in user error messages. Recovery prompts must clarify actionable next steps without promising data was saved unless verified.
 
-Không phát lại tự động event `confirm` sau một lỗi timeout không rõ kết quả. Bước xác nhận có thể đã thành công ở service dù browser chưa nhận phản hồi.
+Never automatically replay a `confirm` event after an ambiguous timeout error. Confirmation may have succeeded in the service even though the browser never received the response.
 
-## 12. Kiểm thử chính sách trước khi đưa vào vận hành
+## 12. Testing Policies Before Going to Production
 
-Một test reload local và một test deploy qua phiên bản trả lời hai câu hỏi khác nhau. Cần có expectation riêng cho từng nhóm:
+A local reload test and a cross-version deployment test answer two different questions. Define separate expectations for each:
 
-| Kịch bản | Kết quả mong đợi cần định nghĩa trước |
+| Scenario | Predefined Expected Outcome |
 | --- | --- |
-| Local bật development và sửa resource runtime | Lookup/hành trình mới nhìn thấy thay đổi theo cơ chế đã chọn |
-| Local sửa source nhưng chưa copy resource | Chẩn đoán được runtime vẫn dùng bản cũ |
-| Production vô tình bật development | Cấu hình bị từ chối hoặc kiểm tra hiệu lực phát hiện trước khi nhận traffic |
-| Thiếu một subflow quan trọng | Khởi động/test chức năng phát hiện, không chờ người dùng gặp |
-| Dựng một định nghĩa mới bị lỗi | Rollout/cập nhật báo lỗi rõ, không âm thầm công bố thành công |
-| Execution R1 ở review, runtime chuyển R2 | Tiếp tục, phục vụ R1 riêng hoặc bắt đầu lại đúng chính sách |
-| Execution R1 đang ở subflow | Root/subflow và dữ liệu input/output vẫn nhất quán |
-| Định tuyến request resume sang node khác | Đọc được phiên theo thiết kế hoặc phục hồi đúng thông điệp |
-| Rollback sau khi đã tạo execution R2 | Những execution R2 được xử lý theo kế hoạch đã kiểm chứng |
-| Timeout ở bước xác nhận | Đối soát được kết quả, không tạo tác dụng phụ trùng |
+| Local development enabled and runtime resource edited | New lookups/journeys observe changes per chosen mechanism |
+| Local source edited without copying resource | Diagnose that runtime still uses old copy |
+| Development accidentally enabled in production | Config rejected or startup verification catches it before serving traffic |
+| Critical subflow missing | Startup/functional tests catch it before users hit it |
+| Faulty new definition built | Rollout/update reports failure clearly without silently claiming success |
+| R1 execution at review while runtime switches to R2 | Resumes cleanly, routes to isolated R1, or restarts per policy |
+| R1 execution inside a subflow | Root/subflow and input/output data stay consistent |
+| Resume request routed to another node | Session reads cleanly per design or recovers with proper notice |
+| Rollback after R2 executions exist | R2 executions handled per verified plan |
+| Timeout at confirmation step | Outcome reconciled with zero duplicate side effects |
 
-Để kiểm tra tương thích thật, tạo execution bằng **artifact R1**, lưu nó bằng cấu hình repository/session sử dụng thực tế, rồi tiếp tục bằng cấu hình được chọn cho R2. Tạo lại một map “giống dữ liệu cũ” ngay trong test của R2 có ích cho unit test nhưng chưa chứng minh được khả năng deserialize và restore từ R1.
+For true compatibility tests, create the execution with **artifact R1**, persist it with the real session/repository configuration, and resume using the configuration chosen for R2. Constructing a "legacy-like map" inside R2 unit tests is helpful at the unit level, yet never proves R1 deserialization and restoration work.
 
-Kịch bản trình duyệt cũng cần giữ trang R1 đang mở trong lúc đổi bản, vì trang đó có thể chứa event, hidden field và execution URL cũ. Một test chỉ bắt đầu flow mới sau deploy sẽ không phát hiện lớp lỗi này.
+Browser scenarios should also keep an R1 page open across the version switch, because that page still carries old events, hidden fields, and execution URLs. Tests that only launch fresh flows post-deploy miss this entire class of bugs.
 
-Bài thực hành đề xuất: bật development chỉ ở local, dùng attribute revision để quan sát định nghĩa runtime, rồi mô phỏng việc đổi tên state khi một execution đang dừng ở đó. Sau khi nhận diện lỗi, chọn một trong các chính sách ở mục 6 và viết expectation cụ thể cho hành trình mới, hành trình cũ, subflow và rollback. Kết quả cần đạt là biết chính xác khi nào hệ thống tải lại định nghĩa và hệ thống sẽ đối xử ra sao với người dùng đang đi dở hành trình.
+Suggested practice exercise: enable development mode locally only, use a `revision` attribute to observe runtime definitions, and then simulate renaming a state while an execution is paused there. After observing the error, pick one of the policies in Section 6 and write concrete expectations for new journeys, legacy journeys, subflows, and rollbacks. The goal is knowing precisely when the system reloads definitions and how it treats users mid-journey.

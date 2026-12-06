@@ -1,417 +1,417 @@
-# Giới hạn phạm vi và điều kiện dừng của hành động tự phục hồi
+# Scope Limits and Stop Conditions for Self-Healing Actions
 
-> **Mô-đun:** DEVOPS_INCIDENT_MANAGEMENT  
-> **Chương:** Công cụ và tự động hóa
+> **Module:** DEVOPS_INCIDENT_MANAGEMENT  
+> **Chapter:** Tools and Automation
 
-Tự phục hồi (self-healing) giúp hệ thống tự phát hiện một số trạng thái bất thường và thực hiện hành động khôi phục đã được định nghĩa trước, chẳng hạn thay thế một replica lỗi, chuyển traffic khỏi một instance không khỏe hoặc điều chỉnh số worker trong giới hạn an toàn. Tự động hóa có thể rút ngắn thời gian phản ứng và giảm tải cho người trực, nhưng một hành động tự phục hồi không có giới hạn rõ ràng có thể khuếch đại sự cố: restart đồng loạt, tạo retry storm, làm cạn capacity còn lại hoặc thay đổi dữ liệu ngoài phạm vi dự kiến.
+Self-healing allows a system to detect specific abnormal states automatically and execute predefined recovery actions, such as replacing a failing replica, shifting traffic away from an unhealthy instance, or adjusting worker counts within safe bounds. Automation can shorten reaction times and reduce on-call toil, yet a self-healing action lacking clear limits can amplify an incident: restarting everything simultaneously, causing retry storms, exhausting remaining capacity, or modifying data outside expected boundaries.
 
-Vì vậy, mỗi hành động tự phục hồi phải có **phạm vi được phép, điều kiện bắt đầu, giới hạn tác động, tiêu chí thành công và điều kiện dừng**. Hệ thống phải biết khi nào được tự hành động, hành động tối đa tới đâu, khi nào phải dừng và chuyển quyền quyết định cho con người. Mục tiêu là phục hồi có kiểm soát, giữ an toàn cho người dùng và bảo vệ phần hệ thống còn hoạt động.
+Therefore, every self-healing action must have **an allowed scope, start preconditions, impact limits, success criteria, and stop conditions**. The system must know when it is permitted to act autonomously, how far it may go, when it must stop, and when to hand decision-making back to humans. The goal is controlled recovery that keeps users safe and protects the remaining healthy parts of the system.
 
-Bài học này thuộc năng lực quản lý sự cố dịch vụ: phát hiện, phân cấp ảnh hưởng, tổ chức Incident Command, điều tra, giảm thiểu, xác nhận khôi phục, truyền thông khẩn cấp, postmortem, cải tiến runbook và diễn tập. Tự động hóa tự phục hồi cần được thiết kế như một phần của cơ chế ứng phó, có quan sát, kiểm toán và quyền can thiệp rõ ràng.
+This lesson belongs to service incident management capabilities: detection, impact classification, Incident Command organization, investigation, mitigation, recovery verification, emergency communications, postmortems, runbook improvement, and drills. Self-healing automation must be designed as part of the response mechanism, with clear observability, auditing, and intervention authority.
 
-## 1. Kết quả học tập
+## 1. Learning Outcomes
 
-Sau bài học, người học có thể:
+After completing this lesson, learners can:
 
-1. Giải thích lợi ích và rủi ro của hành động tự phục hồi trong môi trường dịch vụ.
-2. Xác định phạm vi mục tiêu, blast radius và các tài nguyên không được phép tác động.
-3. Thiết kế preconditions, invariants, giới hạn số lần thử, tốc độ và thời gian chạy.
-4. Định nghĩa stop conditions dựa trên thành công, thất bại, tác động phụ và chất lượng telemetry.
-5. Sử dụng circuit breaker, cooldown, deduplication, idempotency và concurrency limit để tránh khuếch đại lỗi.
-6. Phân biệt hành động tự động được phép với hành động cần phê duyệt hoặc điều phối của Incident Commander.
-7. Ghi log, metric, quyết định và kết quả để có thể kiểm toán và cải tiến.
-8. Kiểm thử hành động trong điều kiện bình thường, lỗi một phần, telemetry thiếu và tình huống vượt giới hạn.
+1. Explain the benefits and risks of self-healing actions in service environments.
+2. Define target scopes, blast radius, and resources prohibited from modification.
+3. Design preconditions, invariants, attempt limits, rate caps, and execution durations.
+4. Define stop conditions based on success, failure, side effects, and telemetry quality.
+5. Apply circuit breakers, cooldowns, deduplication, idempotency, and concurrency limits to prevent error amplification.
+6. Distinguish permitted autonomous actions from actions requiring approval or Incident Commander coordination.
+7. Log events, metrics, decisions, and outcomes for auditing and continuous improvement.
+8. Test actions under normal conditions, partial failures, missing telemetry, and limit-breach scenarios.
 
-## 2. Hành động tự phục hồi là gì?
+## 2. What Is a Self-Healing Action?
 
-Hành động tự phục hồi là một thao tác tự động được kích hoạt khi hệ thống phát hiện điều kiện đã định nghĩa và thực hiện một thay đổi nhằm khôi phục hoặc duy trì dịch vụ. Ví dụ:
+A self-healing action is an automated operation triggered when the system detects a defined condition and performs a change intended to restore or maintain service health. Examples:
 
-- Thay thế một pod không vượt qua readiness/liveness policy.
-- Chuyển traffic khỏi một instance có lỗi health check.
-- Tăng số worker trong giới hạn capacity đã phê duyệt.
-- Mở circuit breaker để ngăn request tiếp tục tới dependency đang lỗi.
-- Tạm ngừng consumer hoặc giảm tốc độ xử lý khi downstream không đáp ứng.
-- Rollback một rollout khi canary gate phát hiện SLI vượt ngưỡng.
-- Chuyển sang replica hoặc region dự phòng theo quy trình đã diễn tập.
+- Replacing a pod that fails readiness/liveness policies.
+- Shifting traffic away from an instance failing health checks.
+- Scaling up workers within approved capacity limits.
+- Opening a circuit breaker to stop requests from hitting a failing dependency.
+- Pausing consumers or throttling processing rates when downstream is unresponsive.
+- Rolling back a rollout when a canary gate detects an SLI breach.
+- Failing over to a standby replica or region following a rehearsed procedure.
 
-Không phải mọi automation đều là self-healing. Một tác vụ gửi thông báo, tạo ticket hoặc thu thập snapshot chủ yếu hỗ trợ người vận hành. Một tác vụ thay đổi trạng thái production cần được xem là hành động có tác động và phải có guardrail tương xứng.
+Not every automation is self-healing. Tasks that send notifications, create tickets, or gather snapshots mainly assist human operators. Tasks that mutate production state must be treated as impactful actions with matching guardrails.
 
-### Phân loại theo mức độ tác động
+### Classification by Impact Level
 
-| Mức | Ví dụ | Cách kiểm soát gợi ý |
+| Level | Examples | Suggested controls |
 |---|---|---|
-| **Read-only / observe** | Thu thập metrics, mở trace, chụp trạng thái | Quyền đọc, time limit và bảo vệ dữ liệu |
-| **Low-impact reversible** | Đánh dấu instance unhealthy, ngừng nhận traffic mới trên một instance | Allowlist, health verification và rollback |
-| **Bounded state change** | Restart một replica, tăng worker trong giới hạn | Giới hạn target, concurrency, retry và cooldown |
-| **High-impact change** | Rollback diện rộng, failover region, thay đổi routing toàn dịch vụ | Phê duyệt, canary, điều phối incident và kế hoạch hoàn tác |
-| **Data-affecting / hard to reverse** | Replay giao dịch, sửa dữ liệu, xóa queue hoặc thay schema | Quy trình riêng, phê duyệt có thẩm quyền và kiểm soát nhiều lớp; không tự động hóa tùy tiện |
+| **Read-only / observe** | Collect metrics, open traces, capture state | Read permissions, time limits, and data protection |
+| **Low-impact reversible** | Mark instance unhealthy, drain new traffic from one instance | Allowlist, health verification, and rollback |
+| **Bounded state change** | Restart one replica, scale workers within bounds | Target limits, concurrency, retries, and cooldowns |
+| **High-impact change** | Broad rollback, regional failover, service-wide routing shift | Approval, canary, incident coordination, and reversal plan |
+| **Data-affecting / hard to reverse** | Replay transactions, repair data, purge queues, alter schemas | Dedicated process, authorized approvals, multi-layer controls; never automate casually |
 
-Mức tác động phụ thuộc kiến trúc và workload. Restart một worker stateless có thể ít rủi ro; restart một tiến trình giữ state hoặc đang xử lý giao dịch có thể gây hậu quả lớn.
+Impact depends on architecture and workload. Restarting a stateless worker may carry low risk; restarting a stateful process or one mid-transaction can cause severe consequences.
 
-## 3. Nguyên tắc thiết kế guardrail
+## 3. Guardrail Design Principles
 
-### 3.1. Giới hạn blast radius trước khi tối ưu tốc độ
+### 3.1. Limit Blast Radius Before Optimizing Speed
 
-Xác định chính xác automation được tác động tới service, cluster, namespace, region, tenant hoặc nhóm instance nào. Bắt đầu với phạm vi nhỏ nhất đủ giải quyết triệu chứng. Mở rộng phạm vi chỉ khi kết quả và điều kiện an toàn cho phép.
+Specify precisely which service, cluster, namespace, region, tenant, or instance group the automation may touch. Start with the smallest scope sufficient to address the symptom. Expand scope only when outcomes and safety conditions permit.
 
-Không dùng wildcard rộng hoặc selector không được kiểm chứng cho thao tác có tác động. Một nhãn sai có thể khiến automation chạm vào hệ thống ngoài dự kiến.
+Never use broad wildcards or unverified selectors for impactful actions. One wrong label can cause automation to touch unintended systems.
 
-### 3.2. Fail safe khi không đủ dữ liệu
+### 3.2. Fail Safe When Data Is Insufficient
 
-Nếu telemetry cần thiết bị stale, mất kết nối hoặc không thể xác định target, automation nên dừng hoặc chuyển sang trạng thái an toàn theo thiết kế. Không giả định missing là healthy hoặc coi dữ liệu cũ là trạng thái hiện tại.
+If required telemetry is stale, disconnected, or cannot resolve the target, automation should stop or move to a safe state by design. Never assume missing means healthy or treat stale data as current state.
 
-### 3.3. Một lần hành động phải có giới hạn
+### 3.3. Every Action Execution Must Be Bounded
 
-Mỗi lần chạy cần giới hạn số target, concurrency, số lần retry, tổng thời gian và mức thay đổi tối đa. Không để một controller lặp vô hạn hoặc liên tục mở rộng phạm vi vì điều kiện kích hoạt vẫn còn.
+Each run must cap target count, concurrency, retry attempts, total duration, and maximum delta. Never let a controller loop infinitely or keep expanding scope simply because the trigger condition persists.
 
-### 3.4. Có đường dừng và quyền can thiệp
+### 3.4. Provide a Stop Path and Intervention Authority
 
-Phải có cách dừng tự động hóa, vô hiệu hóa rule hoặc chuyển sang manual mode. Người trực và Incident Commander cần biết automation đang chạy, tác động tới đâu và cách dừng theo policy.
+There must be ways to halt automation, disable rules, or switch to manual mode. On-call responders and the Incident Commander must know what automation is running, what it affects, and how to stop it per policy.
 
-### 3.5. Tách phát hiện khỏi quyết định hành động
+### 3.5. Separate Detection from Action Decisions
 
-Một alert có thể kích hoạt việc thu thập dữ liệu, nhưng không phải mọi alert đều đủ điều kiện cho thay đổi production. Giữa trigger và action cần có bước xác minh preconditions, policy và phạm vi.
+An alert can trigger data collection, yet not every alert qualifies for a production change. Between trigger and action, verify preconditions, policies, and scope.
 
-### 3.6. Không để automation tự mở rộng quyền
+### 3.6. Never Let Automation Self-Escalate Permissions
 
-Hành động chỉ được thực hiện trong quyền đã cấp. Không tự lấy credential rộng hơn, vượt namespace/region allowlist hoặc bỏ qua approval vì đang có incident.
+Actions must run strictly within granted permissions. Never fetch broader credentials, cross namespace/region allowlists, or bypass approvals just because an incident is active.
 
-## 4. Xác định phạm vi hành động
+## 4. Defining Action Scope
 
-Trước khi bật automation, ghi rõ target và ranh giới.
+Before enabling automation, explicitly document targets and boundaries.
 
-| Chiều phạm vi | Câu hỏi cần trả lời | Ví dụ giới hạn |
+| Scope dimension | Question to answer | Example limit |
 |---|---|---|
-| **Service** | Service nào được phép tác động? | Chỉ checkout-api |
-| **Environment** | Có áp dụng production, staging hay development? | Chỉ production cluster đã đăng ký |
-| **Cluster / namespace** | Automation được phép thay đổi ở đâu? | Namespace commerce, cluster được allowlist |
-| **Region / zone** | Có được tác động nhiều vùng cùng lúc? | Một region tại một thời điểm |
-| **Instance / replica** | Tối đa bao nhiêu target mỗi lần? | Một replica trong một pool |
-| **Tenant / customer segment** | Có thể ảnh hưởng nhóm khách nào? | Chỉ tenant thử nghiệm hoặc canary cohort |
-| **Traffic share** | Tối đa bao nhiêu lưu lượng bị chuyển? | Một phần traffic theo rollout policy |
-| **Time window** | Khi nào automation được phép chạy? | Trong thời gian policy còn hiệu lực |
-| **Action class** | Loại thao tác nào được cho phép? | Restart bounded; không sửa dữ liệu |
-| **Owner / approver** | Ai sở hữu và ai phê duyệt? | Service owner và duty approver theo policy |
+| **Service** | Which service may be affected? | Only `checkout-api` |
+| **Environment** | Does it apply to production, staging, or development? | Only registered production clusters |
+| **Cluster / namespace** | Where is automation allowed to mutate? | Namespace `commerce`, allowlisted clusters |
+| **Region / zone** | May multiple regions be altered at once? | One region at a time |
+| **Instance / replica** | At most how many targets per run? | One replica within one pool |
+| **Tenant / customer segment** | Which customer groups may be affected? | Only test tenants or canary cohorts |
+| **Traffic share** | At most how much traffic may shift? | A bounded share per rollout policy |
+| **Time window** | When is automation allowed to run? | While policy remains active |
+| **Action class** | Which types of operations are permitted? | Bounded restarts; no data edits |
+| **Owner / approver** | Who owns and who approves? | Service owner and duty approver per policy |
 
-### Blast radius và thứ tự mở rộng
+### Blast Radius and Progressive Expansion
 
-Một chiến lược an toàn thường bắt đầu từ một target hoặc một phần traffic nhỏ, quan sát kết quả, rồi mới cân nhắc bước tiếp theo. Ví dụ:
+A safe strategy typically starts with one target or a small slice of traffic, observes the result, and only then considers the next step. For example:
 
-1. Tác động một replica đã được xác định không khỏe.
-2. Chờ readiness và request metrics ổn định.
-3. Kiểm tra capacity còn lại và error rate của pool.
-4. Chỉ tiếp tục với target tiếp theo nếu mọi guardrail vẫn đạt.
-5. Dừng và escalates nếu lỗi lan rộng hoặc capacity giảm dưới ngưỡng.
+1. Act on one replica confirmed unhealthy.
+2. Wait for readiness and request metrics to stabilize.
+3. Verify remaining capacity and pool error rate.
+4. Proceed to the next target only if all guardrails remain satisfied.
+5. Stop and escalate if errors spread or capacity drops below threshold.
 
-Không được hiểu “từng bước” là luôn an toàn. Nếu một replica là thành phần duy nhất còn phục vụ một partition, ngay cả thao tác đơn lẻ cũng có thể gây outage. Phải hiểu topology, redundancy và workload trước khi đặt giới hạn.
+Never assume "one at a time" is always safe. If one replica is the sole node serving a partition, even a single-target action can cause an outage. Understand topology, redundancy, and workload before setting limits.
 
-## 5. Preconditions: điều kiện bắt buộc trước khi chạy
+## 5. Preconditions: Mandatory Checks Before Execution
 
-Precondition là điều kiện phải đúng trước khi action được phép bắt đầu. Nếu bất kỳ điều kiện quan trọng nào không đạt hoặc không thể xác minh, automation không được tự ý tiếp tục.
+A precondition is a requirement that must hold true before an action is allowed to start. If any critical condition fails or cannot be verified, automation must not proceed on its own.
 
-### Các nhóm preconditions
+### Precondition Categories
 
-**Danh tính và phạm vi**
+**Identity and scope**
 
-- Target thuộc allowlist và đúng environment.
-- Service/namespace/region được xác định rõ.
-- Action đang được phép theo policy hiện hành.
-- Không có maintenance lock hoặc freeze cấm thay đổi.
+- Target is on the allowlist and in the right environment.
+- Service/namespace/region are clearly resolved.
+- Action is currently permitted under active policy.
+- No maintenance lock or change freeze blocks modifications.
 
-**Chất lượng tín hiệu**
+**Signal quality**
 
-- Trigger được xác nhận qua nguồn dữ liệu đủ mới.
-- Triệu chứng tồn tại đủ lâu hoặc có nhiều tín hiệu độc lập theo policy.
-- Không phải lỗi của monitoring pipeline hoặc một mẫu đơn lẻ.
-- Query và labels có dữ liệu đầy đủ cho target.
+- Trigger is confirmed via sufficiently fresh data sources.
+- Symptom has persisted long enough or is backed by multiple independent signals per policy.
+- Not a monitoring pipeline glitch or single isolated sample.
+- Queries and labels return complete data for the target.
 
-**Sức khỏe và capacity**
+**Health and capacity**
 
-- Hệ thống còn đủ replica/capacity sau hành động dự kiến.
-- Dependency thiết yếu đang ở trạng thái cho phép.
-- Không có rollout, migration hoặc thao tác xung đột.
-- Không vượt giới hạn error budget hoặc protection policy.
+- System retains sufficient healthy replicas/capacity after the planned action.
+- Essential dependencies are in an acceptable state.
+- No conflicting rollout, migration, or operation is running.
+- Error budget or protection policy limits are not breached.
 
-**Quyền và phê duyệt**
+**Permissions and approvals**
 
-- Service account chỉ có quyền tối thiểu cần thiết.
-- Approval có hiệu lực nếu action thuộc loại cần phê duyệt.
-- Người chịu trách nhiệm và escalation path đang xác định được.
-- Automation chưa bị disable hoặc kill switch kích hoạt.
+- Service account holds only least-privilege permissions.
+- Valid approval exists if the action requires human sign-off.
+- Accountable owner and escalation path are resolvable.
+- Automation is not disabled and the kill switch is not engaged.
 
-### Ví dụ precondition
+### Example Preconditions
 
-Trước khi tự động thay thế một replica, hệ thống có thể yêu cầu:
+Before automatically replacing a replica, the system may require:
 
-- Replica thuộc đúng deployment được quản lý.
-- Replica đã fail health check liên tiếp theo policy.
-- Pool còn đủ số replica healthy để phục vụ tải.
-- Không có migration hoặc rollout khác đang chiếm quyền thay đổi.
-- Action chưa chạy cho cùng target trong cooldown window.
-- Telemetry và control plane còn hoạt động bình thường.
+- Replica belongs to the targeted managed deployment.
+- Replica failed consecutive health checks per policy.
+- Pool retains enough healthy replicas to serve load.
+- No other migration or rollout holds a change lock.
+- Action has not run on the same target within the cooldown window.
+- Telemetry and control plane are operating normally.
 
-Các con số cụ thể phải được service owner xác định dựa trên capacity, SLO, failure mode và diễn tập; không sao chép ngưỡng chung từ ví dụ.
+Concrete numbers must be set by service owners based on capacity, SLOs, failure modes, and drills; never copy generic thresholds from examples.
 
-## 6. Invariants: điều kiện phải luôn được giữ
+## 6. Invariants: Conditions That Must Always Hold
 
-Preconditions kiểm tra trước khi chạy; invariants là các thuộc tính phải được duy trì trong suốt quá trình. Nếu invariant bị vi phạm, automation cần dừng hoặc chuyển sang trạng thái an toàn.
+Preconditions are checked prior to running; invariants are properties that must remain true throughout execution. If an invariant is violated, automation must stop or transition to a safe state.
 
-Ví dụ:
+Examples:
 
-- Không giảm số replica healthy dưới mức tối thiểu đã phê duyệt.
-- Không chuyển toàn bộ traffic khỏi một region nếu region đích chưa có capacity.
-- Không thực hiện hai thay đổi cùng lúc trên cùng failure domain.
-- Không làm mất dữ liệu đang xử lý hoặc phá vỡ thứ tự giao dịch.
-- Không restart đồng loạt các consumer trong cùng một partition group.
-- Không vượt mức concurrency hoặc rate limit của dependency.
-- Không thay đổi resource ngoài allowlist.
-- Không xóa hoặc ghi đè evidence cần cho điều tra incident.
+- Never drop healthy replicas below the approved minimum.
+- Never shift all traffic out of a region if the destination region lacks capacity.
+- Never execute two concurrent changes on the same failure domain.
+- Never lose in-flight data or break transaction ordering.
+- Never restart all consumers in the same partition group simultaneously.
+- Never exceed dependency concurrency or rate limits.
+- Never alter resources outside the allowlist.
+- Never delete or overwrite evidence needed for incident investigation.
 
-### Invariant cần đo được
+### Invariants Must Be Measurable
 
-Một câu như “không làm dịch vụ xấu đi” quá mơ hồ. Hãy chuyển thành điều kiện đo được, ví dụ:
+A phrase like "do not degrade the service" is too vague. Translate it into measurable conditions, such as:
 
-- Số replica healthy luôn lớn hơn hoặc bằng mức tối thiểu đã xác định.
-- Queue oldest-message age không vượt ngưỡng bảo vệ.
-- Error rate không vượt stop threshold trong cửa sổ đánh giá.
-- Tỷ lệ traffic chuyển đi không vượt giới hạn rollout.
-- Không có dấu hiệu tăng duplicate transaction hoặc failed commit.
+- Healthy replica count stays greater than or equal to the defined minimum.
+- Queue oldest-message age does not exceed the protective threshold.
+- Error rate stays below the stop threshold during the evaluation window.
+- Shifted traffic percentage does not exceed the rollout limit.
+- No signs of rising duplicate transactions or failed commits.
 
-Mỗi invariant cần có nguồn dữ liệu, độ mới, cửa sổ đánh giá và hành vi khi không thể đo.
+Each invariant needs a data source, freshness requirement, evaluation window, and behavior when unmeasurable.
 
-## 7. Stop conditions: khi nào phải dừng?
+## 7. Stop Conditions: When Must It Stop?
 
-Stop condition là điều kiện làm automation ngừng thực hiện thêm hành động. Nó cần được định nghĩa trước khi bật automation, không đợi đến khi incident xảy ra mới nghĩ ra.
+A stop condition halts automation from taking further actions. It must be defined before enabling automation—not invented mid-incident.
 
-### 7.1. Điều kiện dừng vì đã đạt mục tiêu
+### 7.1. Stopping Because the Goal Was Achieved
 
-- Triệu chứng đã được cải thiện theo tiêu chí đã định.
-- Health check và SLI đã ổn định trong cửa sổ quan sát cần thiết.
-- Số lần hành động cần thiết đã hoàn thành.
-- Target đã đạt trạng thái mong muốn.
+- Symptoms improved per defined criteria.
+- Health checks and SLIs stayed stable over the required observation window.
+- Required actions completed.
+- Target reached desired state.
 
-Khi thành công, dừng automation và chuyển sang monitoring/verification. Không tiếp tục restart hoặc scale chỉ vì trigger cũ chưa kịp clear.
+Upon success, stop automation and enter monitoring/verification. Never keep restarting or scaling simply because an old trigger has not cleared yet.
 
-### 7.2. Điều kiện dừng vì không hiệu quả
+### 7.2. Stopping Due to Ineffectiveness
 
-- Hành động không cải thiện metric mục tiêu sau số lần thử tối đa.
-- Cùng một target liên tục quay lại trạng thái lỗi.
-- Kết quả không nhất quán hoặc không thể xác minh.
-- Dependency vẫn lỗi dù local service đã được phục hồi.
-- Action lặp lại mà không thay đổi trạng thái thực tế.
+- Action failed to improve target metrics after max attempts.
+- The same target repeatedly reverts to an error state.
+- Outcomes are inconsistent or unverifiable.
+- Dependency remains down despite local service recovery.
+- Repeated actions produce no actual state change.
 
-Khi đó, chuyển sang điều tra hoặc gọi owner. Không tăng số lần retry vô hạn.
+When this occurs, switch to investigation or page the owner. Never raise retry counts indefinitely.
 
-### 7.3. Điều kiện dừng vì tác động phụ
+### 7.3. Stopping Due to Side Effects
 
-- Error rate hoặc latency của pool tăng sau action.
-- Capacity healthy giảm dưới ngưỡng.
-- Queue backlog hoặc oldest-message age tăng nhanh.
-- Dependency bị quá tải hoặc rate limit.
-- Có dấu hiệu duplicate processing, data loss hoặc trạng thái giao dịch không nhất quán.
-- Một failure domain khác bắt đầu suy giảm.
+- Pool error rate or latency worsens after the action.
+- Healthy capacity drops below threshold.
+- Queue backlog or oldest-message age spikes.
+- Dependency becomes overloaded or rate-limited.
+- Signs of duplicate processing, data loss, or inconsistent transaction state appear.
+- Another failure domain begins degrading.
 
-### 7.4. Điều kiện dừng vì mất khả năng kiểm soát
+### 7.4. Stopping Due to Loss of Control
 
-- Telemetry, control plane hoặc quyền xác minh target không khả dụng.
-- Target không còn thuộc allowlist hoặc cấu hình đã drift.
-- Lock/concurrency lease bị mất.
-- Có rollout, migration hoặc operator action xung đột.
-- Incident Commander hoặc người có thẩm quyền yêu cầu dừng.
-- Kill switch được kích hoạt.
-- Hết thời gian tối đa của action hoặc policy không còn hiệu lực.
+- Telemetry, control plane, or target verification permissions become unavailable.
+- Target drops off the allowlist or configuration drifted.
+- Lock/concurrency lease is lost.
+- Conflicting rollout, migration, or operator action is detected.
+- Incident Commander or authorized person orders a halt.
+- Kill switch is activated.
+- Maximum action duration expires or policy ceases to be valid.
 
-### 7.5. Dừng không có nghĩa là bỏ mặc dịch vụ
+### 7.5. Stopping Does Not Mean Abandoning the Service
 
-Sau khi dừng automation, hệ thống cần ghi lý do, giữ trạng thái an toàn và thông báo cho owner/on-call. Runbook phải chỉ rõ bước thủ công tiếp theo hoặc escalation path. Không tự chuyển sang một action khác có tác động lớn hơn khi chưa có quyền.
+After halting automation, the system must record the reason, maintain a safe state, and notify the owner/on-call responder. Runbooks must specify the manual next steps or escalation path. Never automatically pivot to a higher-impact action without authorization.
 
-## 8. Giới hạn số lần thử, tốc độ và concurrency
+## 8. Bounding Attempts, Rate, and Concurrency
 
-Automation có thể khuếch đại sự cố khi nhiều controller cùng phản ứng với một triệu chứng.
+Automation can amplify incidents when multiple controllers react to the same symptom.
 
-Các giới hạn cần xem xét:
+Limits to consider:
 
-- **Max attempts:** số lần thử tối đa cho cùng target trong một incident hoặc cửa sổ.
-- **Cooldown:** khoảng nghỉ tối thiểu giữa hai lần action.
-- **Rate limit:** số action tối đa trong một đơn vị thời gian.
-- **Concurrency limit:** số action chạy đồng thời.
-- **Global budget:** tổng thay đổi tối đa cho một service hoặc failure domain.
-- **Deadline / TTL:** thời gian tối đa một action được phép chạy.
-- **Backoff:** thời gian chờ tăng dần giữa các lần retry, nếu retry phù hợp.
+- **Max attempts:** maximum tries for the same target within an incident or window.
+- **Cooldown:** minimum quiet period between consecutive actions.
+- **Rate limit:** maximum actions per unit of time.
+- **Concurrency limit:** maximum actions running simultaneously.
+- **Global budget:** total maximum changes for a service or failure domain.
+- **Deadline / TTL:** maximum allowed runtime for an action.
+- **Backoff:** increasing wait intervals between retries, where retries make sense.
 
-Các giới hạn phải phối hợp với nhau. Ví dụ, giới hạn một action mỗi phút vẫn có thể tạo ra nhiều thay đổi nếu có hàng chục controller độc lập. Cần giới hạn cả theo target, service và failure domain.
+Limits must work together. For example, a limit of one action per minute can still cause rapid churn if dozens of independent controllers operate concurrently. Enforce limits per target, per service, and per failure domain.
 
-### Tránh retry storm
+### Preventing Retry Storms
 
-- Dùng exponential backoff có jitter khi phù hợp.
-- Deduplicate các trigger cùng nguyên nhân.
-- Gắn idempotency key hoặc operation ID để tránh chạy lặp.
-- Không retry lỗi không thể khắc phục bằng retry.
-- Tách retry cho thao tác điều khiển khỏi retry của request nghiệp vụ.
-- Dùng circuit breaker cho dependency không đáp ứng.
-- Đặt giới hạn tổng thời gian và số lần retry.
+- Use exponential backoff with jitter where appropriate.
+- Deduplicate triggers sharing the same cause.
+- Attach idempotency keys or operation IDs to avoid repeat execution.
+- Never retry errors that cannot be fixed by retrying.
+- Separate control-plane action retries from business request retries.
+- Put circuit breakers in front of unresponsive dependencies.
+- Cap total duration and retry counts.
 
-Một action bị timeout ở phía gọi không có nghĩa action chưa xảy ra ở phía đích. Trước khi retry, kiểm tra operation status hoặc idempotency key để tránh thực hiện trùng.
+A client-side timeout does not mean the action failed on the target. Before retrying, check operation status or idempotency keys to avoid duplicate execution.
 
-## 9. Circuit breaker, cooldown và kill switch
+## 9. Circuit Breakers, Cooldowns, and Kill Switches
 
-Ba cơ chế này giải quyết các vấn đề khác nhau.
+These three mechanisms solve different problems.
 
-| Cơ chế | Mục đích | Khi kích hoạt |
+| Mechanism | Purpose | When activated |
 |---|---|---|
-| **Circuit breaker** | Ngăn tiếp tục gọi một hành động hoặc dependency đang thất bại | Tỷ lệ lỗi hoặc timeout vượt điều kiện policy |
-| **Cooldown** | Ngăn action lặp quá nhanh sau một lần chạy | Sau khi action kết thúc hoặc trạng thái target vừa thay đổi |
-| **Kill switch** | Tắt khả năng tự động thực hiện action ngay lập tức | Operator/IC phát hiện rủi ro hoặc automation hoạt động sai |
+| **Circuit breaker** | Stop invoking a failing action or dependency | Error rate or timeouts exceed policy criteria |
+| **Cooldown** | Prevent actions repeating too quickly after a run | After an action finishes or target state just changed |
+| **Kill switch** | Immediately disable automated action execution | Operator/IC spots risk or misbehaving automation |
 
-Circuit breaker cần có trạng thái rõ, ví dụ closed (cho phép), open (chặn) và half-open (thử có kiểm soát). Thời gian chuyển trạng thái và số phép thử phải dựa trên failure mode, không chọn tùy ý.
+Circuit breakers require clear states: closed (allowing), open (blocking), and half-open (controlled probing). Transition intervals and probe counts should reflect actual failure modes, not arbitrary numbers.
 
-Kill switch cần:
+A kill switch must:
 
-- Có thể kích hoạt bởi người được phân quyền.
-- Được kiểm tra trong mọi đường thực thi action.
-- Có audit log và thông báo.
-- Không phụ thuộc duy nhất vào chính automation đang gặp lỗi.
-- Có cách xác nhận đã dừng tất cả action đang chờ hoặc đang chạy.
-- Có quy trình bật lại với review và điều kiện rõ.
+- Be activatable by authorized personnel.
+- Be checked along every action execution path.
+- Emit audit logs and notifications.
+- Not depend solely on the failing automation itself.
+- Verify that all queued or in-flight actions have halted.
+- Have a documented re-enable procedure with review and clear criteria.
 
-Cooldown không thay thế stop condition; circuit breaker không thay thế kiểm tra blast radius; kill switch không thay thế kế hoạch vận hành thủ công.
+Cooldowns do not replace stop conditions; circuit breakers do not replace blast-radius checks; kill switches do not replace manual operational plans.
 
-## 10. Phân biệt tự động hoàn toàn và human-in-the-loop
+## 10. Distinguishing Fully Automatic vs. Human-in-the-Loop
 
-Không phải action nào cũng nên tự động thực hiện.
+Not every action should run automatically.
 
-| Cách vận hành | Mô tả | Phù hợp với |
+| Operating mode | Description | Suited for |
 |---|---|---|
-| **Automatic** | Hệ thống tự xác minh preconditions và chạy action trong giới hạn | Thao tác lặp lại, ít rủi ro, có thể đảo ngược và đã diễn tập |
-| **Human approval** | Automation đề xuất action và chờ người có thẩm quyền xác nhận | Thay đổi có tác động đáng kể hoặc cần ngữ cảnh vận hành |
-| **Human initiated** | Người trực chọn action từ runbook, automation thực hiện có guardrail | Tình huống cần phán đoán nhưng thao tác có thể chuẩn hóa |
-| **Manual only** | Người có chuyên môn thực hiện theo quy trình riêng | Thao tác dữ liệu, khó đảo ngược hoặc có rủi ro cao |
+| **Automatic** | System verifies preconditions and runs within limits | Repetitive, low-risk, reversible, and rehearsed actions |
+| **Human approval** | Automation proposes action and waits for authorized confirmation | Significant changes or ones needing operational context |
+| **Human initiated** | Responder picks runbook action; automation executes with guardrails | Situations needing human judgment with standardized execution |
+| **Manual only** | Specialists execute via dedicated procedures | Data-affecting, hard-to-reverse, or high-risk operations |
 
-Approval cần có context: target, phạm vi, lý do, dự kiến tác động, stop condition, rollback và thời hạn phê duyệt. Một nút approve không có thông tin sẽ biến human-in-the-loop thành thao tác hình thức.
+Approval requires context: target, scope, rationale, expected impact, stop conditions, rollback, and approval expiry. A bare approve button without context turns human-in-the-loop into rubber-stamping.
 
-Nếu người phê duyệt không phản hồi hoặc approval hết hạn, automation phải dừng ở trạng thái chờ hoặc escalates theo policy. Không tự hiểu im lặng là đồng ý.
+If the approver does not respond or approval expires, automation must remain paused or escalate per policy. Never treat silence as consent.
 
-## 11. Trình tự thực thi an toàn
+## 11. Safe Execution Sequence
 
-Một action tự phục hồi có thể dùng trình tự sau:
+A self-healing action can follow this sequence:
 
-1. Nhận trigger và gắn incident/event ID.
-2. Deduplicate để tránh nhiều trigger cùng khởi động một action.
-3. Xác minh telemetry mới, target và environment.
-4. Kiểm tra preconditions, allowlist, invariants và maintenance lock.
-5. Tính blast radius và giới hạn số target.
-6. Yêu cầu approval nếu action cần con người xác nhận.
-7. Ghi operation ID, owner và trạng thái trước khi thay đổi.
-8. Thực hiện một bước bounded.
-9. Quan sát kết quả và tác động phụ trong cửa sổ đã định.
-10. Dừng khi thành công, stop condition xảy ra hoặc hết budget.
-11. Ghi kết quả, thông báo và chuyển người nếu cần.
+1. Receive trigger and attach incident/event ID.
+2. Deduplicate so multiple triggers do not start the same action.
+3. Verify fresh telemetry, target, and environment.
+4. Check preconditions, allowlist, invariants, and maintenance locks.
+5. Calculate blast radius and cap target count.
+6. Request approval if the action requires human confirmation.
+7. Record operation ID, owner, and pre-change state.
+8. Execute one bounded step.
+9. Observe outcomes and side effects over the defined window.
+10. Stop upon success, stop condition, or budget exhaustion.
+11. Record outcomes, notify, and hand off if needed.
 
 ~~~mermaid
 flowchart TD
-    A["Trigger / alert"] --> B["Deduplicate và xác minh telemetry"]
-    B --> C{"Target và preconditions hợp lệ?"}
-    C -- "Không" --> X["Không thực hiện; ghi lý do và notify"]
-    C -- "Có" --> D["Kiểm tra blast radius, invariants và budget"]
-    D --> E{"Cần human approval?"}
-    E -- "Có" --> F{"Đã được phê duyệt còn hiệu lực?"}
-    F -- "Không" --> X
-    F -- "Có" --> G["Thực hiện bounded action"]
-    E -- "Không" --> G
-    G --> H["Quan sát SLI, health và tác động phụ"]
-    H --> I{"Stop condition hoặc mục tiêu đạt?"}
-    I -- "Thành công" --> J["Dừng; xác minh và ghi kết quả"]
-    I -- "Rủi ro / không hiệu quả" --> K["Dừng; circuit break và escalate"]
-    I -- "Còn trong giới hạn" --> L{"Còn action budget?"}
-    L -- "Có" --> G
-    L -- "Không" --> K
+    A["Trigger / alert"] --> B["Deduplicate and verify telemetry"]
+    B --> C{"Valid target and preconditions?"}
+    C -- "No" --> X["Do not execute; log reason and notify"]
+    C -- "Yes" --> D["Check blast radius, invariants, and budget"]
+    D --> E{"Human approval required?"}
+    E -- "Yes" --> F{"Valid approval exists?"}
+    F -- "No" --> X
+    F -- "Yes" --> G["Execute bounded action"]
+    E -- "No" --> G
+    G --> H["Observe SLI, health, and side effects"]
+    H --> I{"Stop condition or goal met?"}
+    I -- "Success" --> J["Stop; verify and record result"]
+    I -- "Risk / ineffective" --> K["Stop; trip circuit breaker and escalate"]
+    I -- "Within limits" --> L{"Action budget remaining?"}
+    L -- "Yes" --> G
+    L -- "No" --> K
 ~~~
 
-Trình tự này cần được triển khai trong control plane hoặc automation framework phù hợp. Không dựa vào một script đơn lẻ thiếu cơ chế lock, audit, retry budget và kill switch cho hành động có tác động lớn.
+This sequence must run inside a proper control plane or automation framework. Never rely on a standalone script lacking locking, auditing, retry budgets, and a kill switch for high-impact actions.
 
-## 12. Ví dụ: tự phục hồi một replica Kubernetes
+## 12. Example: Self-Healing a Kubernetes Replica
 
-Giả sử một service có nhiều replica và một pod không vượt qua health check. Automation có thể thay thế replica đó nếu policy cho phép.
+Suppose a service has multiple replicas and one pod fails health checks. Automation may replace that replica if policy allows.
 
 ### Preconditions
 
-- Pod thuộc deployment và namespace đã allowlist.
-- Pod không healthy qua nhiều lần kiểm tra theo policy.
-- Deployment còn đủ replica healthy và capacity.
-- Không có rollout hoặc migration xung đột.
-- Control plane và telemetry đang hoạt động.
-- Action cho target này chưa chạy trong cooldown.
+- Pod belongs to an allowlisted deployment and namespace.
+- Pod failed consecutive health checks per policy.
+- Deployment retains sufficient healthy replicas and capacity.
+- No conflicting rollout or migration is active.
+- Control plane and telemetry are healthy.
+- Action for this target has not run within cooldown.
 
-### Giới hạn
+### Limits
 
-- Chỉ một pod trong một failure domain tại một thời điểm.
-- Không tác động pod đang giữ state hoặc xử lý công việc không thể retry an toàn.
-- Không giảm replica healthy dưới mức tối thiểu.
-- Không chạy lặp quá max attempts.
-- Có operation ID và audit record.
+- Only one pod per failure domain at a time.
+- Never touch stateful pods or pods processing non-idempotent work.
+- Never drop healthy replicas below minimum.
+- Never exceed max attempts.
+- Maintain operation ID and audit record.
 
-### Stop conditions
+### Stop Conditions
 
-- Pod thay thế không trở nên Ready trong thời gian cho phép.
-- Error rate của service tăng hoặc capacity giảm dưới ngưỡng.
-- Nhiều pod cùng chuyển unhealthy.
-- Cluster API không phản hồi hoặc trạng thái target không xác định.
-- Có yêu cầu dừng từ operator/IC.
+- Replacement pod does not become Ready within allowed time.
+- Service error rate rises or capacity drops below threshold.
+- Multiple pods turn unhealthy together.
+- Cluster API stops responding or target state is unknown.
+- Operator/IC issues a stop command.
 
-Nếu action dừng, ghi trạng thái và chuyển cho on-call kiểm tra node, image, resource pressure hoặc dependency. Không tiếp tục xóa/recreate nhiều pod để “thử cho đến khi chạy”.
+If stopped, record the state and hand off to on-call to inspect nodes, images, resource pressure, or dependencies. Never keep deleting/recreating pods to "try until it works."
 
-## 13. Ví dụ: tự động chuyển traffic khỏi một region
+## 13. Example: Automated Traffic Shifting Out of a Region
 
-Đây là action có blast radius lớn hơn vì ảnh hưởng nhiều người dùng và phụ thuộc vào capacity region đích.
+This action carries a larger blast radius because it affects many users and depends on destination region capacity.
 
-Trước khi thực hiện, cần xác minh:
+Before executing, verify:
 
-- Region nguồn có triệu chứng thật và nguồn dữ liệu độc lập hỗ trợ.
-- Region đích khỏe, có đủ capacity và dependency tương ứng.
-- DNS, routing, session, data replication và consistency đáp ứng điều kiện failover.
-- Traffic shift có thể thực hiện theo từng bước.
-- Có giới hạn phần trăm traffic và concurrency.
-- Có người phê duyệt nếu policy yêu cầu.
+- Source region has real symptoms confirmed by independent data sources.
+- Destination region is healthy with sufficient capacity and matching dependencies.
+- DNS, routing, sessions, data replication, and consistency satisfy failover criteria.
+- Traffic shifts can occur incrementally.
+- Percentage and concurrency limits exist.
+- Approvers sign off if required by policy.
 
-Sau mỗi bước chuyển, kiểm tra error rate, latency, saturation, business success và trạng thái dữ liệu. Dừng nếu region đích suy giảm, error rate tổng tăng, replication lag vượt ngưỡng hoặc phát hiện rủi ro consistency.
+After each shift step, verify error rates, latency, saturation, business success, and data state. Stop if the destination region degrades, aggregate error rates rise, replication lag breaches thresholds, or consistency risks appear.
 
-Không tự động failback ngay khi region nguồn báo healthy. Failback có thể gây dao động traffic và tạo thêm sự cố. Chỉ thực hiện theo điều kiện ổn định, kiểm tra dữ liệu và quy trình phê duyệt đã diễn tập.
+Never fail back automatically the moment the source region reports healthy. Failback can oscillate traffic and trigger secondary incidents. Execute failback only under stability criteria, data checks, and rehearsed approval procedures.
 
-## 14. Ví dụ: tự động scale worker khi backlog tăng
+## 14. Example: Auto-Scaling Workers When Backlog Grows
 
-Scale worker có thể giảm backlog, nhưng nếu downstream đang quá tải, tăng consumer có thể làm tình hình xấu hơn.
+Scaling workers can drain a backlog, yet if downstream is overloaded, adding consumers can make things worse.
 
-### Điều kiện bắt đầu
+### Start Conditions
 
-- Backlog và oldest-message age tăng theo ngưỡng đã xác định.
-- Consumer healthy và xử lý được message.
-- Downstream dependency còn capacity.
-- Có thể tăng worker trong giới hạn resource quota.
-- Không có maintenance hoặc scaling action xung đột.
+- Backlog and oldest-message age exceed defined thresholds.
+- Consumers are healthy and successfully processing messages.
+- Downstream dependencies have spare capacity.
+- Scaling stays within resource quotas.
+- No conflicting maintenance or scaling action is active.
 
-### Guardrail
+### Guardrails
 
-- Min/max replica.
+- Min/max replicas.
 - Max scale step.
-- Cooldown giữa các bước.
-- Giới hạn concurrent consumer theo partition.
-- Dependency rate limit.
-- Error rate và retry rate của consumer.
-- Queue age và duplicate processing signal.
+- Cooldown between steps.
+- Concurrent consumer limits per partition.
+- Dependency rate limits.
+- Consumer error and retry rates.
+- Queue age and duplicate processing signals.
 
-### Điều kiện dừng
+### Stop Conditions
 
-- Downstream latency/error vượt ngưỡng.
-- Retry hoặc dead-letter rate tăng mạnh.
-- Backlog không giảm sau số bước tối đa.
-- Capacity node hoặc quota không còn đủ.
-- Có dấu hiệu message được xử lý lặp hoặc mất thứ tự.
+- Downstream latency/errors exceed thresholds.
+- Retry or dead-letter rates spike.
+- Backlog fails to shrink after max steps.
+- Node capacity or quota is exhausted.
+- Signs of duplicate processing or ordering loss appear.
 
-Nếu backlog vẫn tăng sau khi đạt max worker, cần điều tra throughput, lock, downstream hoặc message poison. Không tiếp tục tăng replica ngoài giới hạn để che giấu bottleneck.
+If the backlog keeps growing at max workers, investigate throughput, locks, downstream bottlenecks, or poison messages. Never keep raising replica caps to mask a bottleneck.
 
-## 15. Mẫu policy cho một hành động tự phục hồi
+## 15. Sample Policy for a Self-Healing Action
 
-Mẫu YAML dưới đây minh họa cấu trúc policy, không phải cấu hình sẵn để áp dụng production. Tên metric, ngưỡng, target, quyền và action phải được service owner xác nhận và kiểm thử.
+The YAML below illustrates policy structure, not a production-ready config. Metric names, thresholds, targets, permissions, and actions must be verified and tested by the service owner.
 
 ~~~yaml
 automation_id: self-heal-checkout-replica
@@ -459,144 +459,144 @@ recovery:
   manual_runbook: "approved-runbook-reference"
 ~~~
 
-Không sao chép trực tiếp các giá trị minh họa. Policy thực cần schema validation, owner, version, review và test trong môi trường phù hợp.
+Never copy illustrative values directly. Real policies require schema validation, owners, versions, reviews, and environment-appropriate testing.
 
-## 16. Audit trail và khả năng quan sát automation
+## 16. Audit Trails and Automation Observability
 
-Mọi action có tác động cần để lại dấu vết đủ để người vận hành biết automation đã làm gì và vì sao.
+Every impactful action must leave sufficient traces for operators to understand what automation did and why.
 
-### Thông tin cần ghi
+### Information to Record
 
-- Automation ID, version và policy revision.
-- Trigger/event ID và nguồn dữ liệu.
-- Thời gian bắt đầu/kết thúc, event time và execution time.
-- Target chính xác và blast radius dự kiến/thực tế.
-- Preconditions và invariants đã kiểm tra.
-- Approval, người phê duyệt và thời hạn.
-- Operation ID, attempt count và trạng thái từng bước.
-- Metric trước/sau và kết quả health check.
-- Stop condition nào đã xảy ra.
-- Lý do dừng, action tiếp theo và người được thông báo.
+- Automation ID, version, and policy revision.
+- Trigger/event ID and data source.
+- Start/end times, event time, and execution time.
+- Exact targets and expected/actual blast radius.
+- Checked preconditions and invariants.
+- Approval, approver, and expiry.
+- Operation ID, attempt count, and per-step states.
+- Before/after metrics and health check results.
+- Which stop condition fired.
+- Stop rationale, next action, and notified contacts.
 
-Không ghi secret, token hoặc payload nhạy cảm vào audit log. Dùng identity và reference có kiểm soát quyền.
+Never write secrets, tokens, or sensitive payloads into audit logs. Use access-controlled identities and references.
 
-### Metrics cho automation
+### Metrics for Automation
 
-Theo dõi:
+Track:
 
-- Số lần action được trigger, chạy, thành công, thất bại và bị dừng.
-- Tỷ lệ action dừng do precondition hoặc stop condition.
-- Số lần retry và action deduplicated.
-- Thời gian từ trigger tới action và từ action tới kết quả.
-- Số lần vượt budget hoặc cần human escalation.
-- Tỷ lệ action có tác động phụ.
-- Tỷ lệ tự phục hồi thành công được xác nhận bởi SLI.
-- Số lần automation bị disable hoặc kill switch kích hoạt.
+- Triggered, executed, succeeded, failed, and stopped action counts.
+- Rate of actions halted by preconditions or stop conditions.
+- Retry counts and deduplicated actions.
+- Latency from trigger to action and action to outcome.
+- Budget breaches or human escalation counts.
+- Rate of actions causing side effects.
+- Self-healing success rate confirmed by SLIs.
+- Times automation was disabled or kill switch activated.
 
-Không tối ưu chỉ theo số action tự động thành công. Một automation có tỷ lệ chạy cao nhưng gây thêm sự cố hoặc che giấu lỗi gốc là automation kém an toàn.
+Do not optimize solely for high autonomous execution counts. An automation that runs frequently while causing secondary incidents or hiding root bugs is unsafe.
 
-## 17. Kiểm thử guardrail trước khi bật production
+## 17. Testing Guardrails Before Enabling in Production
 
-### Các cấp kiểm thử
+### Testing Tiers
 
-1. **Unit test:** kiểm tra logic precondition, scope selector, retry budget và stop condition.
-2. **Simulation:** chạy trên dữ liệu giả lập để xem action sẽ chọn target nào và dừng ở đâu.
-3. **Staging test:** kiểm tra quyền, API, telemetry và hành vi thực tế trong môi trường không ảnh hưởng người dùng.
-4. **Failure injection / game day:** mô phỏng lỗi một phần, dependency chậm, telemetry mất, control plane gián đoạn và action lặp.
-5. **Canary enablement:** bật cho một phạm vi nhỏ, có người giám sát và tiêu chí rollback.
-6. **Post-enable review:** kiểm tra audit, metrics, false trigger, stop behavior và tác động thực.
+1. **Unit tests:** validate precondition logic, scope selectors, retry budgets, and stop conditions.
+2. **Simulation:** replay synthetic data to inspect target selection and stop behavior.
+3. **Staging tests:** verify permissions, APIs, telemetry, and live behavior in non-user-facing environments.
+4. **Failure injection / game days:** simulate partial failures, slow dependencies, missing telemetry, control-plane outages, and repeated actions.
+5. **Canary enablement:** enable on a narrow scope with human monitoring and rollback criteria.
+6. **Post-enable review:** audit logs, metrics, false triggers, stop behaviors, and real impact.
 
-### Các tình huống cần thử
+### Scenarios to Test
 
-| Tình huống | Hành vi mong đợi |
+| Scenario | Expected behavior |
 |---|---|
-| Trigger bình thường và target hợp lệ | Chạy bounded action |
-| Target ngoài allowlist | Từ chối, ghi lý do |
-| Telemetry stale hoặc missing | Không chạy action; báo observability gap |
-| Nhiều trigger cùng lúc | Deduplicate và giới hạn concurrency |
-| Action không cải thiện triệu chứng | Dừng khi hết attempt budget |
-| Dependency suy giảm trong lúc chạy | Stop theo invariant và escalate |
-| Operator kích hoạt kill switch | Ngừng action mới và xử lý action đang chạy theo safe stop |
-| Approval hết hạn | Không thực hiện |
-| Control plane mất kết nối | Chuyển trạng thái an toàn, không giả định action thành công |
-| Target thay đổi giữa pre-check và execution | Revalidate trước khi thay đổi |
+| Normal trigger and valid target | Execute bounded action |
+| Target outside allowlist | Reject and log reason |
+| Stale or missing telemetry | Do not run; report observability gap |
+| Concurrent triggers | Deduplicate and enforce concurrency limits |
+| Action fails to improve symptom | Stop upon exhausting attempt budget |
+| Dependency degrades mid-run | Stop per invariant and escalate |
+| Operator activates kill switch | Halt new actions and safely stop in-flight ones |
+| Approval expired | Do not execute |
+| Control plane disconnects | Enter safe state; never assume action succeeded |
+| Target changes between pre-check and execution | Revalidate before mutating |
 
-### Kiểm thử đường dừng quan trọng như kiểm thử đường thành công
+### Testing Stop Paths Is as Critical as Testing Success Paths
 
-Một automation chỉ được coi là sẵn sàng khi chứng minh được nó dừng đúng lúc. Cần kiểm tra stop condition không bị bỏ qua do exception, timeout, retry hoặc đường thực thi phụ. Kill switch phải được thử độc lập với logic trigger.
+An automation is ready only when proven to stop on time. Verify stop conditions cannot be bypassed by exceptions, timeouts, retries, or secondary execution paths. Test the kill switch independently of trigger logic.
 
-## 18. Tích hợp với Incident Command và runbook
+## 18. Integrating with Incident Command and Runbooks
 
-Automation không tự thay thế Incident Commander. IC cần biết:
+Automation never replaces the Incident Commander. The IC needs visibility into:
 
-- Automation nào đang được bật và version policy nào có hiệu lực.
-- Trigger nào đã kích hoạt và target nào đã bị tác động.
-- Action đang chạy, đã hoàn thành hay đã dừng.
-- Stop condition và invariant nào đã bị chạm tới.
-- Có cần người phê duyệt, owner kỹ thuật hoặc escalation không.
-- Cách tắt automation và cách tiếp tục thủ công.
+- Which automations are active and which policy versions apply.
+- Which triggers fired and which targets were touched.
+- Whether actions are running, completed, or stopped.
+- Which stop conditions and invariants were reached.
+- Whether approvals, technical owners, or escalations are needed.
+- How to turn off automation and continue manually.
 
-Runbook cần có mục “Automation behavior” với tên automation, phạm vi, trigger, giới hạn, stop conditions, link dashboard/audit, kill switch procedure và manual fallback. Nếu automation không thể chạy do precondition fail, runbook phải chỉ cách kiểm tra và chuyển cấp.
+Runbooks need an "Automation behavior" section listing automation name, scope, triggers, limits, stop conditions, dashboard/audit links, kill switch procedure, and manual fallback. If automation cannot run due to precondition failure, the runbook must explain how to verify and escalate.
 
-Trong incident đang được điều phối, thay đổi policy hoặc mở rộng blast radius cần theo change/approval process. Không sửa guardrail trực tiếp giữa incident nếu không có người chịu trách nhiệm và ghi nhận quyết định.
+During an active coordinated incident, modifying policies or widening blast radius must go through change/approval processes. Never tweak guardrails directly mid-incident without an accountable owner and recorded decision.
 
-## 19. Những lỗi thiết kế thường gặp
+## 19. Common Design Mistakes
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Trigger một lần là restart mọi replica | Mất capacity và tạo outage thứ cấp | Giới hạn target, concurrency và progressive action |
-| Không có max attempts | Retry loop hoặc restart loop | Attempt budget, cooldown và circuit breaker |
-| Coi telemetry missing là healthy | Hành động dựa trên trạng thái không biết | Fail safe và dùng nguồn thay thế |
-| Không kiểm tra dependency | Tăng tải lên dependency đang suy giảm | Preconditions và dependency stop threshold |
-| Không có kill switch | Khó ngăn automation sai đang tiếp diễn | Kill switch độc lập, được test |
-| Retry khi timeout mà không kiểm tra operation status | Thực hiện trùng hành động | Idempotency key và operation lookup |
-| Không ghi target thực tế | Không biết blast radius sau sự cố | Audit target và before/after state |
-| Scale vô hạn khi backlog tăng | Cạn quota, làm downstream quá tải | Max replicas, rate limit và dependency guardrail |
-| Tự động failback ngay khi source healthy | Traffic dao động, data inconsistency | Stability window và approval |
-| Không có manual fallback | Khi automation dừng, người trực không biết làm gì | Runbook và escalation path |
-| Chỉ test happy path | Stop condition có thể không hoạt động | Failure injection và test từng đường dừng |
-| Tự động sửa dữ liệu khó đảo ngược | Mở rộng tác động và mất khả năng phục hồi | Quy trình riêng, human approval và kiểm soát nhiều lớp |
+| One trigger restarts every replica | Lost capacity and secondary outage | Bound targets, concurrency, and progressive steps |
+| No max attempts | Retry loops or restart loops | Attempt budgets, cooldowns, and circuit breakers |
+| Treating missing telemetry as healthy | Acting on unknown state | Fail safe and check alternate sources |
+| Not checking dependencies | Piling load onto degraded dependencies | Preconditions and dependency stop thresholds |
+| No kill switch | Hard to halt runaway automation | Independent, tested kill switch |
+| Retrying timeouts without checking operation status | Duplicate execution | Idempotency keys and operation lookups |
+| Not logging actual targets | Unknown blast radius post-incident | Audit targets and before/after states |
+| Unbounded scaling on backlog growth | Exhausted quotas, overloaded downstream | Max replicas, rate limits, and dependency guardrails |
+| Immediate auto-failback on source healthy | Traffic oscillation, data inconsistency | Stability windows and approvals |
+| No manual fallback | Responders stuck when automation stops | Runbooks and escalation paths |
+| Testing only happy paths | Stop conditions may fail silently | Failure injection and testing every stop path |
+| Automating hard-to-reverse data edits | Amplified impact and lost recovery | Dedicated processes, human approvals, layered controls |
 
-## 20. Bài tập tự kiểm tra
+## 20. Self-Check Exercises
 
-**Câu 1.** Một pod liên tục fail health check. Automation có thể restart tất cả pod của deployment cùng lúc không?
+**Question 1.** A pod keeps failing health checks. Can automation restart all pods in the deployment simultaneously?
 
-**Gợi ý:** Không nên nếu chưa chứng minh capacity và topology cho phép. Giới hạn target/concurrency, kiểm tra replica healthy tối thiểu, progressive action và stop condition.
+**Hint:** Not without proving capacity and topology allow it. Bound target/concurrency, verify minimum healthy replicas, use progressive action, and enforce stop conditions.
 
-**Câu 2.** Automation không nhận được metrics mới nhưng trigger cũ vẫn firing. Có nên tiếp tục action dựa trên giá trị cuối cùng không?
+**Question 2.** Automation stops receiving fresh metrics while an old trigger remains firing. Should it keep acting on the last known value?
 
-**Gợi ý:** Không. Dữ liệu stale không chứng minh trạng thái hiện tại. Dừng action, ghi observability gap và chuyển sang nguồn xác minh khác hoặc người trực.
+**Hint:** No. Stale data does not reflect current state. Stop actions, log an observability gap, and switch to another verification source or human on-call.
 
-**Câu 3.** Scale worker làm backlog giảm nhưng downstream error tăng. Tiếp tục scale có hợp lý không?
+**Question 3.** Scaling workers reduces backlog yet increases downstream errors. Does continuing to scale make sense?
 
-**Gợi ý:** Không nếu dependency invariant hoặc stop threshold đã bị vi phạm. Dừng scale, bảo vệ downstream, kiểm tra throughput và phối hợp owner.
+**Hint:** Not if dependency invariants or stop thresholds are breached. Stop scaling, protect downstream, inspect throughput, and coordinate with the owner.
 
-**Câu 4.** Action timeout ở client nhưng server có thể đã thực hiện thành công. Có nên retry ngay?
+**Question 4.** An action times out on the client, yet the server might have succeeded. Should it retry immediately?
 
-**Gợi ý:** Trước tiên kiểm tra operation status hoặc idempotency key. Timeout không chứng minh action chưa xảy ra; retry mù có thể gây thay đổi trùng lặp.
+**Hint:** First check operation status or the idempotency key. A timeout does not prove the action did not happen; blind retries can duplicate mutations.
 
-**Câu 5.** Một automation đã chạy ổn định nhiều tháng. Có cần test kill switch và stop conditions sau khi đổi metric hoặc policy không?
+**Question 5.** An automation ran reliably for months. Do we need to retest the kill switch and stop conditions after changing metrics or policies?
 
-**Gợi ý:** Có. Thay đổi metric, selector, dependency, quyền hoặc policy có thể làm guardrail mất hiệu lực. Cần regression test và review trước khi phát hành version mới.
+**Hint:** Yes. Changes to metrics, selectors, dependencies, permissions, or policies can invalidate guardrails. Run regression tests and reviews before releasing the new version.
 
-## 21. Checklist thiết kế và vận hành self-healing
+## 21. Self-Healing Design and Operations Checklist
 
-- [ ] Mục tiêu phục hồi và failure mode được mô tả rõ.
-- [ ] Service, environment, target và allowlist được xác định.
-- [ ] Blast radius tối đa được giới hạn và có cơ sở capacity.
-- [ ] Preconditions kiểm tra trigger, telemetry, quyền và trạng thái xung đột.
-- [ ] Invariants đo được và có nguồn dữ liệu.
-- [ ] Stop conditions bao gồm thành công, không hiệu quả, tác động phụ và mất khả năng kiểm soát.
-- [ ] Có max attempts, cooldown, rate limit, concurrency và execution TTL.
-- [ ] Có deduplication và idempotency phù hợp.
-- [ ] Circuit breaker và kill switch được triển khai, kiểm thử.
-- [ ] Human approval được yêu cầu với action có rủi ro tương ứng.
-- [ ] Quyền automation tuân theo least privilege.
-- [ ] Audit trail ghi policy, target, operation, kết quả và lý do dừng.
-- [ ] Có dashboard theo dõi action và tác động lên SLI.
-- [ ] Đã test stale telemetry, dependency failure, duplicate trigger và control plane loss.
-- [ ] Runbook có manual fallback và escalation path.
-- [ ] Incident Commander biết cách theo dõi và yêu cầu dừng automation.
-- [ ] Policy có owner, version, review date và quy trình thay đổi.
+- [ ] Recovery objective and failure modes are clearly documented.
+- [ ] Service, environment, targets, and allowlists are defined.
+- [ ] Maximum blast radius is bounded and justified by capacity.
+- [ ] Preconditions validate triggers, telemetry, permissions, and conflicting states.
+- [ ] Invariants are measurable and backed by data sources.
+- [ ] Stop conditions cover success, ineffectiveness, side effects, and loss of control.
+- [ ] Max attempts, cooldowns, rate limits, concurrency, and execution TTLs exist.
+- [ ] Appropriate deduplication and idempotency are implemented.
+- [ ] Circuit breakers and kill switches are implemented and tested.
+- [ ] Human approvals are required for corresponding risk levels.
+- [ ] Automation permissions follow least privilege.
+- [ ] Audit trails capture policy, targets, operations, results, and stop reasons.
+- [ ] Dashboards monitor actions and their impact on SLIs.
+- [ ] Stale telemetry, dependency failures, duplicate triggers, and control-plane loss are tested.
+- [ ] Runbooks include manual fallbacks and escalation paths.
+- [ ] Incident Commanders know how to monitor and halt automation.
+- [ ] Policies have owners, versions, review dates, and change procedures.
 
-**Đầu ra của một hành động tự phục hồi an toàn** không chỉ là hệ thống tự chạy được khi có lỗi. Nó phải biết mình được phép làm gì, tác động tối đa tới đâu, điều kiện nào phải luôn được giữ, khi nào phải dừng và ai sẽ tiếp nhận sau khi dừng. Guardrail tốt giúp automation giảm thời gian phục hồi mà không biến một lỗi cục bộ thành sự cố diện rộng.
+**The output of a safe self-healing action** is not merely that a system can act on its own during a failure. It must know what it is allowed to do, its maximum impact boundary, which invariants must always hold, when to stop, and who takes over afterward. Well-designed guardrails let automation cut recovery times without turning a local glitch into a widespread outage.

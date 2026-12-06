@@ -1,21 +1,21 @@
-# Xác minh định dạng đầu ra và khả năng đọc của bên nhận sau nâng cấp
+# Verifying Output Format and Consumer Readability After Upgrades
 
-Nâng cấp Jackson có thể thay đổi cách ứng dụng ghi dữ liệu ra wire format, cách ứng dụng đọc dữ liệu cũ và cách Spring cấu hình message converter. Producer có thể serialize thành công nhưng consumer vẫn không đọc được output mới. Ngược lại, consumer mới có thể đọc fixture cũ nhưng producer mới lại phát ra field, kiểu dữ liệu hoặc cấu trúc mà consumer đang chạy chưa hỗ trợ.
+Upgrading Jackson can alter how an application writes data to wire formats, how it reads historical data, and how Spring configures message converters. A producer may serialize without error while consumers fail to read the new output. Conversely, a new consumer may read old fixtures while a new producer emits fields, data types, or structures that currently deployed consumers do not support yet.
 
-Vì vậy, xác minh sau nâng cấp phải kiểm tra cả hai chiều của hợp đồng:
+Therefore, post-upgrade verification must test both directions of the contract:
 
-- Định dạng mà ứng dụng thực sự phát ra có đúng contract đã công bố không?
-- Những bên nhận đang triển khai có thể đọc định dạng mới không?
-- Bên nhận mới có tiếp tục đọc được dữ liệu do producer cũ phát ra không?
-- Khác biệt về cấu hình, module, default value hoặc phiên bản có làm thay đổi ý nghĩa dữ liệu không?
+- Does the format actually emitted by the application match the published contract?
+- Can currently deployed consumers read the new format?
+- Can upgraded consumers continue reading data emitted by older producers?
+- Do differences in configuration, modules, default values, or versions alter data meaning?
 
-Một bài test round-trip bằng cùng một ObjectMapper chưa đủ. Producer và consumer có thể cùng thay đổi theo một cách khiến chúng vẫn hiểu nhau trong test, trong khi hệ thống bên ngoài bị hỏng. Cần dùng fixture đại diện, reader thật của bên nhận, contract tests và ma trận phiên bản trước khi phát hành.
+A round-trip test using a single `ObjectMapper` is insufficient. Producer and consumer logic in that test may shift in tandem so they still understand each other while external systems break. Use representative fixtures, real consumer readers, contract tests, and version matrices before releasing.
 
-## 1. Phân biệt serialization thành công với compatibility
+## 1. Distinguishing Serialization Success from Compatibility
 
-Serialization thành công chỉ chứng minh Jackson có thể ghi object thành chuỗi hoặc stream. Nó không chứng minh output phù hợp với hợp đồng mà consumer mong đợi.
+Successful serialization proves only that Jackson can write an object to a string or stream. It does not prove the output matches the contract consumers expect.
 
-Ví dụ producer mới ghi:
+For example, a new producer writes:
 
 ~~~json
 {
@@ -26,7 +26,7 @@ Ví dụ producer mới ghi:
 }
 ~~~
 
-Consumer cũ có thể mong đợi:
+An older consumer may expect:
 
 ~~~json
 {
@@ -37,90 +37,90 @@ Consumer cũ có thể mong đợi:
 }
 ~~~
 
-Cả hai tài liệu đều là JSON hợp lệ, nhưng khác tên property, kiểu dữ liệu thời gian, kiểu số và enum wire value. JSON parser chung có thể đọc được cả hai; DTO và logic nghiệp vụ của consumer có thể không.
+Both documents are valid JSON, yet they differ in property names, timestamp types, numeric types, and enum wire values. Generic JSON parsers can read both; consumer DTOs and business logic may not.
 
-Cần phân biệt ba lớp:
+Distinguish three layers:
 
-| Lớp | Câu hỏi xác minh |
+| Layer | Verification Question |
 |---|---|
-| Syntax | Output có phải JSON/XML/YAML/CSV hợp lệ theo định dạng không? |
-| Structural contract | Tên field, kiểu, nesting, required/optional và collection có đúng schema không? |
-| Semantic compatibility | Consumer có hiểu đúng ý nghĩa giá trị và xử lý đúng nghiệp vụ không? |
+| Syntax | Is output valid JSON/XML/YAML/CSV per format rules? |
+| Structural contract | Do field names, types, nesting, required/optional flags, and collections match the schema? |
+| Semantic compatibility | Does the consumer interpret values accurately and execute the right business logic? |
 
-Một file có thể qua syntax check nhưng thất bại ở binding. Nó cũng có thể bind thành DTO mà sai ý nghĩa, ví dụ thời điểm bị đổi timezone hoặc enum không còn biểu diễn cùng trạng thái.
+A file can pass syntax checks yet fail binding. It can also bind to a DTO with altered semantics—such as shifted timezones or enums representing different states.
 
-## 2. Xác định producer và consumer của từng luồng
+## 2. Identifying Producers and Consumers for Each Flow
 
-Trước khi chạy test, lập danh sách các hệ thống gửi và nhận dữ liệu:
+Before running tests, list every system sending and receiving data:
 
-- REST API client và server.
-- Service gửi message lên Kafka, RabbitMQ hoặc queue khác.
-- Batch job xuất file cho hệ thống đối tác.
-- Webhook producer và webhook receiver.
-- Cache hoặc object storage lưu JSON để đọc lại sau nhiều ngày.
-- Mobile app hoặc desktop client có vòng đời phát hành riêng.
-- Hệ thống cũ chỉ nâng cấp theo lịch riêng.
+- REST API clients and servers.
+- Services publishing messages to Kafka, RabbitMQ, or other queues.
+- Batch jobs exporting files to partner systems.
+- Webhook producers and webhook receivers.
+- Caches or object storage persisting JSON to be read days later.
+- Mobile apps or desktop clients with independent release cycles.
+- Legacy systems upgrading on separate schedules.
 
-Một endpoint nội bộ vẫn có thể có consumer độc lập. Mobile app, partner integration hoặc job cũ có thể không được deploy cùng backend.
+Even an internal endpoint can have independent consumers. Mobile apps, partner integrations, or legacy jobs are often not deployed alongside the backend.
 
-Ghi rõ contract theo từng luồng:
+Document the contract per flow:
 
-| Thuộc tính | Ví dụ cần ghi nhận |
+| Attribute | Example Record |
 |---|---|
-| Producer | Order service v4 |
-| Consumer | Billing adapter v2 |
-| Format | JSON UTF-8 |
-| Schema/version | order-event v3 |
-| Jackson version | Version được đóng gói trong từng ứng dụng |
-| Required fields | orderId, status, total |
-| Optional fields | note, discount |
-| Unknown fields | Ignore hoặc reject |
-| Date/time | ISO-8601 UTC |
-| Enum | Wire code viết thường |
-| Compatibility window | Consumer cũ còn được hỗ trợ đến ngày xác định |
+| Producer | `Order service v4` |
+| Consumer | `Billing adapter v2` |
+| Format | `JSON UTF-8` |
+| Schema/version | `order-event v3` |
+| Jackson version | Version packaged in each application |
+| Required fields | `orderId`, `status`, `total` |
+| Optional fields | `note`, `discount` |
+| Unknown fields | Ignore or reject |
+| Date/time | `ISO-8601 UTC` |
+| Enum | Lowercase wire code |
+| Compatibility window | Old consumers supported until a specified date |
 
-Không nên giả định hai service dùng cùng version Jackson chỉ vì cùng tổ chức. Mỗi ứng dụng có thể có dependency tree, Spring Boot BOM và thời điểm release khác nhau.
+Do not assume two services run the same Jackson version just because they belong to the same organization. Each application may have its own dependency tree, Spring Boot BOM, and release cadence.
 
-## 3. Lập ma trận đọc/ghi giữa các phiên bản
+## 3. Building a Cross-Version Read/Write Matrix
 
-Một cách xác minh hữu ích là kiểm tra writer cũ/mới và reader cũ/mới:
+A useful verification matrix checks old/new writers against old/new readers:
 
-| Writer | Reader | Câu hỏi |
+| Writer | Reader | Question |
 |---|---|---|
-| Cũ | Cũ | Baseline hiện tại có hoạt động không? |
-| Mới | Cũ | Output mới có tương thích với consumer đang chạy không? |
-| Cũ | Mới | Consumer sau nâng cấp có đọc được dữ liệu đã lưu hoặc đang tồn tại không? |
-| Mới | Mới | Hai phía mới có hoạt động theo contract dự kiến không? |
+| Old | Old | Does the current baseline work? |
+| New | Old | Is new output compatible with currently running consumers? |
+| Old | New | Can the upgraded consumer read persisted or in-flight data? |
+| New | New | Do both upgraded sides work according to the target contract? |
 
-Ma trận này đặc biệt quan trọng khi triển khai rolling deployment. Trong một khoảng thời gian, instance cũ và mới có thể cùng tồn tại.
+This matrix is especially important during rolling deployments, where old and new instances temporarily coexist.
 
-Nếu chỉ chạy new writer với new reader, test có thể bỏ qua lỗi mà consumer cũ gặp phải. Nếu chỉ chạy new reader với fixture mới, test có thể bỏ qua dữ liệu cũ còn nằm trong queue, database hoặc object storage.
+Testing only new writer with new reader misses failures experienced by old consumers. Testing only new reader with new fixtures misses legacy payloads sitting in queues, databases, or object storage.
 
-Hãy xác định hướng tương thích theo luồng:
-- Backward compatibility: consumer mới đọc dữ liệu do producer cũ ghi.
-- Forward compatibility: consumer cũ đọc dữ liệu do producer mới ghi.
-- Rolling compatibility: hai hướng đều hoạt động trong giai đoạn deploy đồng thời.
+Define compatibility directions per flow:
+- Backward compatibility: new consumers read data written by old producers.
+- Forward compatibility: old consumers read data written by new producers.
+- Rolling compatibility: both directions succeed during concurrent deployment.
 
-Không phải hệ thống nào cũng cần full compatibility. Nhưng quyết định phải được ghi rõ trước khi đổi format.
+Not every system requires full bidirectional compatibility. However, the decision must be explicit before changing formats.
 
-## 4. Lưu fixture trước nâng cấp làm baseline
+## 4. Saving Pre-Upgrade Fixtures as a Baseline
 
-Trước khi thay dependency hoặc cấu hình mapper, lưu một bộ fixture được tạo bởi phiên bản production hiện tại.
+Before changing dependencies or mapper configurations, capture a fixture set generated by the current production version.
 
-Fixture nên bao gồm:
-- Object đơn giản và object lồng nhau.
-- Property null, missing và empty.
-- String có Unicode, quote, backslash và newline.
-- Số nguyên ở biên và BigDecimal có scale khác nhau.
-- Ngày giờ, offset và timezone.
-- Enum ở mọi trạng thái đang được sử dụng.
-- Collection rỗng, một phần tử và nhiều phần tử.
-- Polymorphic subtype nếu có.
-- Map có key đặc biệt.
-- Payload lớn nhưng vẫn hợp lệ theo contract.
-- Message cũ được lưu trong queue hoặc file archive.
+Fixtures should include:
+- Simple objects and nested objects.
+- `null`, missing, and empty properties.
+- Strings with Unicode, quotes, backslashes, and newlines.
+- Boundary integers and `BigDecimal`s with varying scales.
+- Dates/times, offsets, and timezones.
+- Enums across every active state.
+- Empty, single-element, and multi-element collections.
+- Polymorphic subtypes if used.
+- Maps with special keys.
+- Large payloads still valid under the contract.
+- Old messages sitting in queues or archive files.
 
-Đặt fixture theo luồng và phiên bản contract, ví dụ:
+Organize fixtures by flow and contract version, for example:
 
 ~~~text
 src/test/resources/contracts/order-event/
@@ -135,13 +135,13 @@ src/test/resources/contracts/order-event/
     timezone-edge.json
 ~~~
 
-Không dùng dữ liệu production chứa thông tin cá nhân hoặc bí mật làm fixture. Tạo dữ liệu synthetic có cùng cấu trúc và đặc điểm biên.
+Do not use production data containing personal information or secrets as fixtures. Construct synthetic data matching the same structure and edge cases.
 
-Mỗi fixture cần ghi chú nguồn tạo, contract version, writer version và ý nghĩa các giá trị quan trọng. Nếu không biết fixture được tạo bởi mapper nào, khó xác định nó đại diện cho producer nào.
+Annotate each fixture with its origin, contract version, writer version, and meaning of important values. Without knowing which mapper generated a fixture, it is hard to know which producer it represents.
 
-## 5. So sánh output theo semantic JSON khi byte không phải contract
+## 5. Comparing Output by JSON Semantics When Exact Bytes Are Not Contractual
 
-JSON object không yêu cầu thứ tự property có ý nghĩa. Hai output sau thường tương đương về cấu trúc:
+JSON objects do not require meaningful property ordering. The two outputs below are normally structurally equivalent:
 
 ~~~json
 {"id":"A-1","status":"NEW"}
@@ -151,7 +151,7 @@ JSON object không yêu cầu thứ tự property có ý nghĩa. Hai output sau 
 {"status":"NEW","id":"A-1"}
 ~~~
 
-Nếu consumer parse JSON thông thường, test nên so sánh tree hoặc object đã deserialize thay vì so sánh raw string:
+When consumers parse standard JSON, tests should compare trees or deserialized objects rather than raw strings:
 
 ~~~java
 JsonNode expected = mapper.readTree(expectedJson);
@@ -160,22 +160,22 @@ JsonNode actual = mapper.readTree(actualJson);
 assertEquals(expected, actual);
 ~~~
 
-Cách này bỏ qua whitespace và thứ tự field object, nhưng vẫn kiểm tra kiểu node và giá trị. Array order vẫn có ý nghĩa và được giữ trong phép so sánh tree.
+This ignores whitespace and object field order while verifying node types and values. Array order remains significant and is preserved in tree comparison.
 
-Không dùng semantic comparison nếu byte output thực sự là contract, ví dụ:
-- Payload được ký trên raw bytes.
-- Hash được tính trên chuỗi JSON chính xác.
-- Consumer dùng canonical JSON theo một chuẩn đã thống nhất.
-- File snapshot hoặc downstream tool phụ thuộc format chính xác.
-- CSV/XML output phải tuân thủ quy ước byte hoặc line ending cụ thể.
+Do not use semantic comparison if byte output itself is contractual, such as:
+- Payloads signed over raw bytes.
+- Hashes computed over exact JSON strings.
+- Consumers requiring canonical JSON under an agreed standard.
+- Snapshot files or downstream tools sensitive to exact formatting.
+- CSV/XML outputs subject to specific byte or line-ending conventions.
 
-Trong các trường hợp đó, cần canonicalization hoặc byte-level test được định nghĩa rõ. Đừng thêm property order chỉ để làm snapshot xanh nếu thứ tự property không phải yêu cầu của wire contract.
+In those cases, define explicit canonicalization or byte-level tests. Never enforce property ordering just to make snapshots pass if ordering is not a wire-contract requirement.
 
-## 6. Golden-file test với ObjectMapper
+## 6. Golden-File Tests with `ObjectMapper`
 
-Golden-file test so sánh output mới với fixture được chấp nhận. Nó hữu ích để phát hiện thay đổi vô tình trong serialization.
+Golden-file tests compare new output against an approved fixture. They help catch unintended serialization changes.
 
-Ví dụ:
+Example:
 
 ~~~java
 class OrderSerializationContractTest {
@@ -198,31 +198,31 @@ class OrderSerializationContractTest {
 }
 ~~~
 
-Fixture cần được review khi thay đổi có chủ đích. Không tự động ghi đè expected file mỗi khi test thất bại, vì điều đó biến test thành công cụ chấp nhận mọi thay đổi.
+Fixtures must be reviewed when intentional changes occur. Never automatically overwrite expected files whenever tests fail, as that turns tests into rubber stamps for any change.
 
-Khi diff xuất hiện, phân loại:
-- Thay đổi chỉ về whitespace hoặc property order.
-- Thay đổi tên field.
-- Thay đổi JSON node type.
-- Thay đổi null inclusion.
-- Thay đổi date/time format.
-- Thay đổi enum hoặc polymorphic metadata.
-- Thay đổi giá trị mặc định hoặc custom serializer.
+When a diff appears, classify it:
+- Whitespace or property-order differences only.
+- Field name changes.
+- JSON node type changes.
+- Null inclusion changes.
+- Date/time format changes.
+- Enum or polymorphic metadata changes.
+- Default value or custom serializer changes.
 
-Golden test phát hiện khác biệt; người sở hữu contract quyết định khác biệt đó có được phép hay không.
+Golden tests detect differences; contract owners decide whether a difference is permissible.
 
-## 7. Kiểm tra reader thật của bên nhận
+## 7. Testing with the Consumer's Real Reader
 
-Producer test không thể thay thế consumer test. Hãy lấy output mới từ producer rồi đưa vào deserializer và DTO của consumer.
+Producer tests cannot replace consumer tests. Feed new output from the producer into the consumer's deserializer and DTOs.
 
-Nếu consumer là một ứng dụng Java riêng:
-1. Dùng dependency/configuration thực tế của consumer.
-2. Load fixture output mới.
-3. Deserialize vào DTO consumer.
-4. Chạy validation và bước chuyển đổi tiếp theo.
-5. Assert các giá trị nghiệp vụ quan trọng.
+If the consumer is a separate Java application:
+1. Use the consumer's real dependencies and configuration.
+2. Load the new output fixture.
+3. Deserialize into the consumer DTO.
+4. Run validation and subsequent conversion steps.
+5. Assert critical business values.
 
-Ví dụ:
+Example:
 
 ~~~java
 String producerJson = producerMapper.writeValueAsString(event);
@@ -235,23 +235,23 @@ assertEquals(event.total(), received.total());
 assertEquals(ConsumerStatus.PAID, received.status());
 ~~~
 
-Trong integration test thực tế, producerMapper và consumerMapper phải được tạo từ cấu hình độc lập tương ứng với từng ứng dụng. Không chia sẻ cùng một ObjectMapper hoặc DTO chỉ để test dễ hơn nếu production có hai codebase khác nhau.
+In real integration tests, `producerMapper` and `consumerMapper` must come from each application's independent configuration. Do not share one `ObjectMapper` or DTO for test convenience when production uses two separate codebases.
 
-Nếu consumer không phải Java, chạy contract test qua parser/schema hoặc test harness của chính consumer. Việc một ObjectMapper khác đọc được JSON không chứng minh Go, Python, JavaScript hoặc hệ thống đối tác đọc được cùng contract.
+If the consumer is non-Java, run contract tests through the consumer's own parser/schema or test harness. Another `ObjectMapper` successfully reading JSON does not prove Go, Python, JavaScript, or partner systems can read the same contract.
 
-## 8. Kiểm tra schema và required/optional fields
+## 8. Checking Schemas and Required/Optional Fields
 
-JSON Schema hoặc OpenAPI có thể mô tả:
-- Tên property.
-- Kiểu dữ liệu.
+JSON Schema or OpenAPI can describe:
+- Property names.
+- Data types.
 - Required fields.
 - Nullable fields.
 - Enum values.
-- Format của date/time.
-- Min/max, pattern và collection constraints.
-- Chính sách property bổ sung.
+- Date/time formats.
+- Min/max, pattern, and collection constraints.
+- Additional-property policies.
 
-Ví dụ schema rút gọn:
+Condensed schema example:
 
 ~~~json
 {
@@ -273,26 +273,26 @@ Ví dụ schema rút gọn:
 }
 ~~~
 
-Schema là một phần của contract, không phải bảo đảm toàn bộ semantics. Ví dụ schema có thể chấp nhận chuỗi date-time nhưng không kiểm tra timezone có được business yêu cầu hay không.
+A schema is part of a contract, not a guarantee of full semantics. For instance, a schema may accept a `date-time` string without verifying business-required timezone rules.
 
-Cần xác định additionalProperties:
-- false: consumer reject field mới.
-- true hoặc không khai báo: consumer có thể chấp nhận field lạ tùy parser.
-- Schema mở có thể hỗ trợ producer thêm field mà consumer cũ không cần hiểu.
+Specify `additionalProperties`:
+- `false`: consumer rejects new fields.
+- `true` or omitted: consumer may accept unfamiliar fields depending on parser settings.
+- Open schemas let producers add fields that older consumers do not need to understand.
 
-Không bật strict unknown-property policy một cách tùy tiện nếu producer và consumer deploy độc lập. Ngược lại, nếu typo field phải bị từ chối, strictness có thể là một phần quan trọng của contract.
+Do not enable strict unknown-property rejection casually when producers and consumers deploy independently. Conversely, if misspelled fields must be rejected, strictness may be a critical contract rule.
 
-## 9. Kiểm tra thay đổi tên property và naming strategy
+## 9. Checking Property Renames and Naming Strategies
 
-Nâng cấp hoặc đổi cấu hình có thể thay đổi tên wire:
-- orderId thành order_id.
-- createdAt thành created_at.
-- Field được rename trong DTO.
-- @JsonProperty hoặc mix-in thay đổi.
-- Property naming strategy được áp dụng khác.
-- Alias chỉ hỗ trợ đọc nhưng writer phát tên canonical mới.
+Upgrades or config changes can alter wire names:
+- `orderId` becoming `order_id`.
+- `createdAt` becoming `created_at`.
+- Fields renamed inside DTOs.
+- Changed `@JsonProperty` or mix-ins.
+- Differently applied property naming strategies.
+- Aliases supporting reads while writers emit new canonical names.
 
-Hãy test tên JSON thực tế, không chỉ kiểm tra field Java:
+Test actual JSON field names, not just Java fields:
 
 ~~~java
 JsonNode tree = mapper.readTree(mapper.writeValueAsString(response));
@@ -301,7 +301,7 @@ assertTrue(tree.has("order_id"));
 assertFalse(tree.has("orderId"));
 ~~~
 
-Đối với rename có kế hoạch, consumer có thể cần đọc cả tên cũ và tên mới trong một giai đoạn:
+For planned renames, consumers may need to read both old and new names temporarily:
 
 ~~~java
 public record OrderRequest(
@@ -311,13 +311,13 @@ public record OrderRequest(
 ) {}
 ~~~
 
-@JsonAlias hỗ trợ tên đầu vào thay thế; nó không khiến serializer phát đồng thời cả hai tên. Nếu writer mới chỉ phát tên mới, consumer cũ vẫn cần được nâng cấp trước hoặc producer phải giữ wire format cũ cho đến khi hết thời gian tương thích.
+`@JsonAlias` supports alternative input names; it does not make the serializer emit both names simultaneously. If the new writer emits only the new name, old consumers must still be upgraded first or the producer must retain the legacy wire format until the compatibility window closes.
 
-Không xem việc Java field vẫn giữ tên cũ là bằng chứng wire name không đổi.
+Never treat an unchanged Java field name as proof that the wire name stayed the same.
 
-## 10. Kiểm tra null, missing và inclusion policy
+## 10. Checking Null, Missing, and Inclusion Policies
 
-Các cấu hình như @JsonInclude hoặc global inclusion policy có thể làm thay đổi output:
+Settings such as `@JsonInclude` or global inclusion policies can alter output:
 
 ~~~java
 @JsonInclude(JsonInclude.Include.NON_NULL)
@@ -328,51 +328,51 @@ public record CustomerResponse(
 ) {}
 ~~~
 
-Nếu nickname null, writer có thể bỏ property. Consumer cũ có thể phân biệt:
-- Property không xuất hiện.
-- Property xuất hiện với null.
-- Property xuất hiện với chuỗi rỗng.
+If `nickname` is `null`, the writer may omit the property. Older consumers may distinguish:
+- Property absent.
+- Property present with `null`.
+- Property present with an empty string.
 
-Một số consumer dùng missing để giữ giá trị cũ khi patch; explicit null để xóa giá trị. Nếu writer đổi từ explicit null sang omit, ý nghĩa nghiệp vụ có thể thay đổi dù cả hai JSON đều hợp lệ.
+Some consumers use missing fields to preserve existing values during PATCHes and explicit `null` to clear values. If a writer switches from explicit `null` to omission, business meaning changes even though both JSON payloads are valid.
 
-Tạo fixture cho từng trạng thái và chạy qua reader thật. Đừng chỉ test object có tất cả field khác null.
+Create fixtures for every state and run them through the real reader. Do not test only objects where every field is non-null.
 
-Với primitive như int hoặc boolean, missing/null có thể dẫn đến default value hoặc lỗi tùy constructor và feature. Nếu cần phân biệt missing với zero/false, dùng wrapper, tri-state model hoặc DTO riêng cho patch semantics.
+For primitives like `int` or `boolean`, missing/`null` can yield default values or errors depending on constructors and features. When distinguishing missing from zero/`false` matters, use wrappers, tri-state models, or dedicated PATCH DTOs.
 
-## 11. Kiểm tra date/time và timezone
+## 11. Checking Dates/Times and Timezones
 
-Date/time là nguồn incompatibility phổ biến vì cùng một thời điểm có thể được biểu diễn theo nhiều dạng.
+Date/time is a frequent source of incompatibility because the same instant can take many forms.
 
-Ví dụ:
+For example:
 
 ~~~json
 {"createdAt":"2026-11-12T10:30:00Z"}
 ~~~
 
-và:
+versus:
 
 ~~~json
 {"createdAt":1794489000}
 ~~~
 
-Một dạng là chuỗi ISO-8601; dạng kia là số timestamp. Nếu consumer mong string mà producer chuyển sang timestamp, binding có thể thất bại hoặc bị hiểu sai đơn vị.
+One is an ISO-8601 string; the other is a numeric timestamp. If a consumer expects a string and the producer switches to a timestamp, binding may fail or misinterpret units.
 
-Với Java Time, kiểm tra:
-- JavaTimeModule có được đăng ký trong mapper thực tế không.
-- WRITE_DATES_AS_TIMESTAMPS có bật không.
-- Precision có bị làm tròn đến milliseconds không.
-- Offset có được giữ hay chuyển sang UTC.
-- LocalDateTime có bị hiểu nhầm thành instant không.
-- ZonedDateTime có giữ ZoneId nếu contract yêu cầu không.
-- Consumer hỗ trợ format và độ chính xác đó không.
+With Java Time, check:
+- Whether `JavaTimeModule` is registered in the actual mapper.
+- Whether `WRITE_DATES_AS_TIMESTAMPS` is enabled.
+- Whether precision is rounded to milliseconds.
+- Whether offsets are preserved or normalized to UTC.
+- Whether `LocalDateTime` is misinterpreted as an instant.
+- Whether `ZonedDateTime` preserves `ZoneId` if required by contract.
+- Whether consumers support that exact format and precision.
 
-Test các giá trị ở biên ngày, leap day, offset khác UTC và fractional seconds. Nếu business chỉ cần instant, so sánh instant. Nếu zone name là dữ liệu nghiệp vụ, kiểm tra ZoneId riêng.
+Test boundary dates, leap days, non-UTC offsets, and fractional seconds. If business logic cares only about the instant, compare instants. If the zone name is business data, assert `ZoneId` separately.
 
-Không dùng thời gian hiện tại trong fixture vì output sẽ thay đổi theo lần chạy. Dùng giá trị cố định và timezone rõ ràng.
+Do not use current time in fixtures because outputs change across runs. Use fixed timestamps and explicit timezones.
 
-## 12. Kiểm tra number, BigDecimal và precision
+## 12. Checking Numbers, `BigDecimal`, and Precision
 
-Producer có thể ghi số theo dạng JSON number hoặc string. Hai kiểu không tương đương với mọi consumer:
+Producers may write numbers as JSON numbers or strings. The two types are not interchangeable for all consumers:
 
 ~~~json
 {"total":1250.50}
@@ -382,30 +382,30 @@ Producer có thể ghi số theo dạng JSON number hoặc string. Hai kiểu kh
 {"total":"1250.50"}
 ~~~
 
-Một số JavaScript consumer dùng number IEEE-754 và có thể mất precision với integer lớn hoặc decimal nhạy cảm. Consumer Java có thể dùng BigDecimal. Nếu tiền cần chính xác, contract phải quy định kiểu biểu diễn và cách consumer parse.
+Some JavaScript consumers use IEEE-754 numbers and lose precision on large 64-bit integers or sensitive decimals. Java consumers may use `BigDecimal`. When money requires exactness, the contract must specify representation and consumer parsing rules.
 
-Kiểm tra:
-- JSON node type vẫn là number/string theo contract.
-- Integer vượt giới hạn an toàn của consumer.
-- BigDecimal precision và scale.
-- Scientific notation có được chấp nhận không.
-- Zero và negative zero nếu liên quan.
-- Giá trị sát min/max.
-- Làm tròn có xảy ra ở serializer/deserializer hay không.
+Verify:
+- JSON node type remains number or string per contract.
+- Integers exceeding consumer safe limits.
+- `BigDecimal` precision and scale.
+- Whether scientific notation is accepted.
+- Zero and negative zero if relevant.
+- Values near min/max bounds.
+- Whether rounding occurs in serializers/deserializers.
 
-Không chỉ so sánh double. Với tiền và số chính xác, dùng BigDecimal và assert theo invariant đã thống nhất. Nếu output được ký hoặc so sánh byte, định dạng số và canonicalization cần được xác định riêng.
+Do not compare using `double` alone. For money and exact numbers, use `BigDecimal` and assert agreed invariants. If output is signed or compared byte-for-byte, define number formatting and canonicalization separately.
 
-## 13. Kiểm tra enum và giá trị trạng thái
+## 13. Checking Enums and Status Values
 
-Enum có thể được ghi theo:
-- Tên constant, ví dụ PAID.
-- Wire value riêng, ví dụ paid.
-- Ordinal number, nếu cấu hình không phù hợp.
-- @JsonValue hoặc custom serializer.
+Enums can be written as:
+- Constant names, e.g., `PAID`.
+- Dedicated wire values, e.g., `paid`.
+- Ordinal numbers, if misconfigured.
+- `@JsonValue` or custom serializers.
 
-Ordinal rất nguy hiểm cho contract bền vững: thêm hoặc sắp xếp lại enum constant có thể làm cùng số biểu diễn trạng thái khác. Với integration lâu dài, dùng wire string ổn định.
+Ordinals are dangerous for durable contracts: adding or reordering enum constants changes what state a number represents. For long-lived integrations, use stable wire strings.
 
-Ví dụ:
+Example:
 
 ~~~java
 public enum OrderStatus {
@@ -426,17 +426,17 @@ public enum OrderStatus {
 }
 ~~~
 
-Consumer cũ có thể reject một enum value mới. Trước khi thêm trạng thái, xác minh mọi consumer có thể:
-- Nhận giá trị mới.
-- Lưu hoặc chuyển tiếp giá trị mà không làm mất.
-- Có fallback hợp lý nếu không thực hiện logic riêng.
-- Không ánh xạ unknown value thành một trạng thái nghiệp vụ sai.
+Old consumers may reject a new enum value. Before adding a status, confirm every consumer can:
+- Accept the new value.
+- Store or forward the value without dropping it.
+- Fall back safely when it has no special logic for it.
+- Avoid mapping unknown values into an incorrect business status.
 
-Nếu forward compatibility cần thiết, cân nhắc model giữ raw string hoặc UNKNOWN state có semantics rõ. Không tự ánh xạ mọi giá trị lạ thành một trạng thái hợp lệ như NEW.
+If forward compatibility is required, consider models retaining raw strings or an explicit `UNKNOWN` state with clear semantics. Never map arbitrary unknown values silently into a valid status like `NEW`.
 
-## 14. Kiểm tra polymorphic type metadata
+## 14. Checking Polymorphic Type Metadata
 
-Với object có nhiều subtype, Jackson có thể ghi type discriminator:
+For objects with multiple subtypes, Jackson can emit a type discriminator:
 
 ~~~json
 {
@@ -445,42 +445,42 @@ Với object có nhiều subtype, Jackson có thể ghi type discriminator:
 }
 ~~~
 
-Thay đổi @JsonTypeInfo, @JsonSubTypes, property discriminator hoặc Id strategy có thể làm consumer không tạo đúng subtype.
+Changing `@JsonTypeInfo`, `@JsonSubTypes`, discriminator property names, or `Id` strategies can keep consumers from instantiating the right subtype.
 
-Cần test:
-- Mỗi subtype được phát đúng discriminator.
-- Consumer cũ nhận được subtype đang hỗ trợ.
-- Consumer mới đọc được discriminator cũ.
-- Unknown subtype được xử lý theo policy rõ ràng.
-- Metadata không bị đổi tên hoặc chuyển vị trí theo cách consumer không hiểu.
+Test:
+- Every subtype emits the expected discriminator.
+- Old consumers accept supported subtypes.
+- New consumers read legacy discriminators.
+- Unknown subtypes follow explicit policy.
+- Metadata is not renamed or relocated in ways consumers cannot parse.
 
-Không bật default typing không giới hạn để giải quyết vấn đề compatibility. Dùng subtype allowlist và type ID ổn định, không phụ thuộc tên class Java hoặc package.
+Never enable unrestricted default typing to solve compatibility issues. Use subtype allowlists and stable type IDs independent of Java class or package names.
 
-Nếu producer thêm subtype mới mà consumer cũ không biết, đây thường là breaking change nếu consumer phải deserialize vào sealed hierarchy. Có thể cần versioned event, fallback model hoặc triển khai consumer trước producer.
+If a producer introduces a new subtype unknown to older consumers, that is typically a breaking change when consumers deserialize into sealed hierarchies. You may need versioned events, fallback models, or consumer-first deployment.
 
-## 15. Kiểm tra unknown fields và trailing content ở consumer
+## 15. Checking Unknown Fields and Trailing Content on Consumers
 
-Khả năng đọc của bên nhận còn phụ thuộc vào deserialization features.
+Consumer readability also depends on deserialization features.
 
-Các câu hỏi cần kiểm tra:
-- Consumer bật hay tắt FAIL_ON_UNKNOWN_PROPERTIES?
-- Unknown fields được bỏ qua hay giữ trong extension map?
-- Duplicate JSON keys bị reject hay key sau ghi đè key trước?
-- Có chấp nhận scalar coercion như chuỗi "42" thành integer không?
-- Có chấp nhận null cho primitive không?
-- Có yêu cầu token root đúng shape không?
-- Có reject trailing tokens sau một JSON value không?
-- Có giới hạn nesting, string và number riêng không?
+Checkpoints:
+- Does the consumer enable or disable `FAIL_ON_UNKNOWN_PROPERTIES`?
+- Are unknown fields ignored or captured in an extension map?
+- Are duplicate JSON keys rejected, or does the last key overwrite earlier ones?
+- Is scalar coercion such as `"42"` to integer permitted?
+- Is `null` accepted for primitives?
+- Is a specific root token shape required?
+- Are trailing tokens after a JSON value rejected?
+- Are custom nesting, string, and number limits applied?
 
-Một producer có thể phát JSON hợp lệ nhưng consumer reject vì strict unknown property. Hoặc consumer đọc được nhưng coercion khiến dữ liệu bị đổi kiểu.
+A producer may emit valid JSON that the consumer rejects due to strict unknown-property handling, or the consumer may read it while coercion alters types.
 
-Không dựa vào default feature của Jackson. Hãy ghi rõ cấu hình reader và kiểm tra nó bằng test. Default có thể thay đổi theo Spring Boot/Jackson version hoặc customizer của ứng dụng.
+Do not rely on Jackson defaults. Explicitly declare reader configuration and verify it with tests. Defaults can shift across Spring Boot/Jackson versions or application customizers.
 
-## 16. Kiểm tra mapper thực sự được Spring sử dụng
+## 16. Checking the Actual Mapper Used by Spring
 
-Một test tạo new ObjectMapper có thể khác mapper mà Spring MVC dùng trong production. Spring Boot có thể đăng ký module, naming strategy, customizer, mix-in, inclusion policy và message converter qua auto-configuration.
+A test creating `new ObjectMapper()` can differ from the mapper Spring MVC uses in production. Spring Boot may register modules, naming strategies, customizers, mix-ins, inclusion policies, and message converters via auto-configuration.
 
-Vì vậy, test nên lấy mapper từ application context hoặc cấu hình builder dùng chung:
+Therefore, obtain the mapper from the application context or a shared builder configuration in tests:
 
 ~~~java
 @SpringBootTest
@@ -499,90 +499,90 @@ class OrderJsonContractTest {
 }
 ~~~
 
-Nếu ứng dụng có nhiều mapper hoặc converter theo media type, test từng mapper liên quan. Một endpoint XML có thể dùng XmlMapper, trong khi JSON endpoint dùng ObjectMapper.
+If the application has multiple mappers or media-type converters, test every relevant mapper. An XML endpoint may use `XmlMapper`, while JSON endpoints use `ObjectMapper`.
 
-Không tạo mapper test riêng rồi kết luận production output tương thích. Hãy kiểm tra đúng bean, converter và configuration path đang phục vụ request/message thật.
+Never build a separate test mapper and conclude production output is compatible. Verify the exact bean, converter, and configuration path serving real requests/messages.
 
-## 17. Consumer-driven contract testing
+## 17. Consumer-Driven Contract Testing
 
-Consumer-driven contract testing bắt đầu từ nhu cầu thực tế của bên nhận. Consumer mô tả request/response hoặc event shape mà nó cần; producer chạy verification để chứng minh output đáp ứng các kỳ vọng đó.
+Consumer-driven contract testing starts from the receiver's actual needs. Consumers specify required request/response or event shapes; producers run verification proving their output meets those expectations.
 
-Một contract nên nêu:
-- Required property và kiểu.
-- Optional property.
-- Enum values được chấp nhận.
-- Date/time format và timezone semantics.
-- Quy tắc null/missing.
+A contract should state:
+- Required properties and types.
+- Optional properties.
+- Accepted enum values.
+- Date/time formats and timezone semantics.
+- Null/missing rules.
 - Unknown property behavior.
-- Polymorphic subtype.
-- Ví dụ payload thành công và lỗi.
-- Version contract và compatibility window.
+- Polymorphic subtypes.
+- Success and error payload examples.
+- Contract version and compatibility window.
 
-Contract tests giúp phát hiện producer vô tình đổi tên field hoặc kiểu dữ liệu trước khi deploy. Tuy nhiên, chúng chỉ bao phủ interaction mà consumer đã khai báo. Vẫn cần fixture và test nghiệp vụ cho những semantics không thể biểu đạt trong schema.
+Contract tests catch accidental field renames or type shifts before deployment. However, they cover only interactions declared by consumers. Maintain fixtures and business tests for semantics schemas cannot express.
 
-Nếu dùng công cụ contract như Pact hoặc OpenAPI-based validation, hãy đặt contract artifact trong pipeline và version hóa nó. Không xem việc build thành công là bằng chứng contract đã được verify nếu bước verification chưa chạy.
+If using contract tools such as Pact or OpenAPI-based validation, place contract artifacts in CI pipelines and version them. Never treat a passing build as proof of contract compliance if verification steps were skipped.
 
-## 18. Kiểm tra khả năng đọc ở nhiều ngôn ngữ
+## 18. Verifying Readability Across Multiple Languages
 
-Nếu consumer không phải Java, test bằng ObjectMapper thứ hai vẫn không đủ.
+When consumers are not written in Java, testing with a second `ObjectMapper` is insufficient.
 
-Các khác biệt thường gặp:
-- JavaScript number không biểu diễn chính xác mọi integer 64-bit.
-- Python có thể phân biệt int/float theo cách khác.
-- Go cần struct tags và có thể xử lý unknown fields theo cấu hình decoder.
-- Một số parser phân biệt null, missing và zero value khác nhau.
-- Date/time library có thể yêu cầu RFC 3339 hoặc timezone rõ.
-- Enum parser có thể phân biệt chữ hoa/chữ thường.
-- Unicode normalization có thể khác ở tầng ứng dụng.
+Common cross-language differences:
+- JavaScript numbers cannot accurately represent all 64-bit integers.
+- Python may distinguish `int`/`float` differently.
+- Go relies on struct tags and handles unknown fields per decoder settings.
+- Parsers differ in handling `null`, missing fields, and zero values.
+- Date/time libraries may require strict RFC 3339 or explicit timezones.
+- Enum parsers may be case-sensitive.
+- Unicode normalization may differ at the application layer.
 
-Dùng parser hoặc DTO thật của consumer trong contract test. Nếu không thể chạy consumer trong CI producer, có thể dùng test harness hoặc schema validator tương ứng và giữ consumer integration suite chạy trong pipeline riêng.
+Use the consumer's real parser or DTOs in contract tests. When consumer code cannot run inside the producer's CI, use an equivalent test harness or schema validator and keep consumer integration suites running in their own pipeline.
 
-Đừng chỉ kiểm tra JSON parse thành generic map. Generic parser không xác nhận field type, required semantics hay domain conversion của consumer.
+Do not verify only that JSON parses into a generic map. Generic parsers do not validate field types, required semantics, or consumer domain conversions.
 
-## 19. Nâng cấp Jackson và Spring Boot theo dependency alignment
+## 19. Upgrading Jackson and Spring Boot with Aligned Dependencies
 
-Spring Boot quản lý nhiều dependency qua BOM. Nâng cấp Jackson độc lập có thể tạo ra một tập artifact không đồng nhất nếu một số module vẫn ở version khác.
+Spring Boot manages many dependencies via its BOM. Upgrading Jackson independently can produce an inconsistent artifact set if some modules remain on different versions.
 
-Trước khi phát hành:
-- Kiểm tra dependency tree thực tế.
-- Xác nhận jackson-core, jackson-annotations, jackson-databind và các dataformat modules tương thích.
-- Kiểm tra module Java Time, parameter names, Kotlin hoặc module custom.
-- Kiểm tra Spring Boot và Spring Framework version hỗ trợ cấu hình đang dùng.
-- Kiểm tra test runtime và packaged runtime có cùng dependency set.
-- Xem release notes cho thay đổi behavior và API deprecation.
+Before releasing:
+- Inspect the actual dependency tree.
+- Confirm `jackson-core`, `jackson-annotations`, `jackson-databind`, and dataformat modules are mutually compatible.
+- Check Java Time, parameter-names, Kotlin, or custom modules.
+- Confirm Spring Boot and Spring Framework versions support the configuration in use.
+- Confirm test runtime and packaged runtime contain the same dependency set.
+- Read release notes for behavioral changes and API deprecations.
 
-Nếu Spring Boot BOM quản lý Jackson, ưu tiên nâng Boot theo lộ trình được hỗ trợ hoặc override có chủ đích theo hướng dẫn tương thích. Tránh pin một artifact riêng lẻ khiến dependency graph bị trộn version.
+When the Spring Boot BOM manages Jackson, prefer upgrading Boot along a supported path or applying deliberate overrides per compatibility guidance. Avoid pinning a single artifact so the dependency graph mixes versions.
 
-Một build dependency resolution thành công không chứng minh wire output không đổi. Dependency alignment là điều kiện nền; contract tests mới kiểm tra hành vi.
+A passing dependency resolution does not guarantee unchanged wire output. Dependency alignment is the baseline; contract tests verify behavior.
 
-## 20. Kiểm tra dataformat modules ngoài JSON
+## 20. Checking Dataformat Modules Beyond JSON
 
-Nếu ứng dụng dùng XML, YAML hoặc CSV, mỗi module có contract riêng.
+If the application uses XML, YAML, or CSV, each module carries its own contract.
 
-| Định dạng | Các thay đổi cần xác minh |
+| Format | Changes to Verify |
 |---|---|
-| JSON | Property name, null, date, number, enum, type metadata |
-| XML | Root, element/attribute, namespace URI, wrapper, text, nil |
-| YAML | Scalar typing, quote/block style, null, document markers |
-| CSV | Delimiter, quote/escape, header, column order, line ending, null marker |
+| JSON | Property names, nulls, dates, numbers, enums, type metadata |
+| XML | Root, element/attribute, namespace URI, wrappers, text, nil |
+| YAML | Scalar typing, quote/block style, nulls, document markers |
+| CSV | Delimiters, quoting/escaping, headers, column order, line endings, null markers |
 
-Với XML, không so sánh prefix namespace như thể nó luôn có ý nghĩa. Kiểm tra namespace URI và local name. Với CSV, dùng parser CSV thật để kiểm tra số cột và giá trị field, bao gồm quoted multiline. Với YAML, kiểm tra giá trị semantic sau parse thay vì giả định writer giữ nguyên quote style.
+For XML, do not compare namespace prefixes as if they are always significant. Check namespace URIs and local names. For CSV, use a real CSV parser to verify column counts and field values, including quoted multilines. For YAML, verify semantic values after parsing rather than assuming the writer preserves quote styles.
 
-Nếu output được tiêu thụ bởi tool nhạy với formatting, line ending hoặc prefix, hãy ghi rõ đó là yêu cầu thực tế và thêm byte/text-level test tương ứng.
+If outputs feed tools sensitive to formatting, line endings, or prefixes, document those as explicit requirements and add corresponding byte/text-level tests.
 
-## 21. Kiểm tra dữ liệu tồn tại lâu dài
+## 21. Checking Long-Lived Persisted Data
 
-Compatibility không chỉ áp dụng cho request mới. Dữ liệu được ghi bởi phiên bản cũ có thể còn được đọc sau nhiều tháng hoặc nhiều năm:
-- JSON lưu trong database column.
-- Event nằm trong queue hoặc dead-letter queue.
-- File export trong object storage.
-- Cache snapshot.
-- Audit log hoặc archive.
-- Job retry đọc lại payload cũ.
+Compatibility applies not only to new requests. Data written by older versions may still be read months or years later:
+- JSON stored in database columns.
+- Events sitting in queues or dead-letter queues.
+- Export files in object storage.
+- Cache snapshots.
+- Audit logs or archives.
+- Retry jobs re-reading old payloads.
 
-Nâng cấp reader cần thử với fixture đại diện cho mọi schema version còn được hỗ trợ. Nếu consumer mới chỉ đọc dữ liệu mới, job retry hoặc replay có thể thất bại.
+Upgraded readers must be tested against fixtures representing every supported schema version. If new consumers read only new shapes, retry or replay jobs will fail.
 
-Có thể thêm trường schema version hoặc event version trong payload/envelope:
+You can include a `schemaVersion` or `eventVersion` field inside the payload/envelope:
 
 ~~~json
 {
@@ -595,11 +595,11 @@ Có thể thêm trường schema version hoặc event version trong payload/enve
 }
 ~~~
 
-Version giúp chọn deserializer hoặc migration path. Không nên thêm version field tùy tiện nếu contract hiện tại chưa có cơ chế tương thích; cần có chiến lược cho dữ liệu không chứa version.
+Versions guide deserializer or migration-path selection. Avoid adding version fields ad hoc if the current contract lacks compatibility support; prepare a strategy for unversioned historical data.
 
-## 22. Dùng migration adapter khi wire format thay đổi có chủ đích
+## 22. Using Migration Adapters When Wire Formats Intentionally Change
 
-Nếu cấu trúc cũ và mới khác nhau, adapter có thể tách legacy wire DTO khỏi domain model:
+When old and new structures differ, an adapter isolates legacy wire DTOs from domain models:
 
 ~~~java
 record LegacyOrderPayload(
@@ -623,99 +623,99 @@ Order toDomain(LegacyOrderPayload legacy) {
 }
 ~~~
 
-Adapter làm rõ chuyển đổi và cho phép giữ hỗ trợ payload cũ trong một thời gian. Tránh nhồi nhiều nhánh legacy vào một DTO nếu nó khiến null/default semantics khó hiểu.
+Adapters clarify conversions and let you maintain temporary support for legacy payloads. Avoid cramming multiple legacy branches into one DTO if that muddies null/default semantics.
 
-Có thể chọn adapter dựa trên schema version hoặc endpoint version. Với message queue, version có thể nằm trong envelope. Với API, version có thể nằm trong URL/header hoặc content type theo contract.
+Select adapters based on schema version or endpoint version. In message queues, versions can sit in envelopes. In APIs, versions can sit in URLs, headers, or content types per contract.
 
-Đừng tự đoán phiên bản từ việc field nào đang xuất hiện nếu hai schema có thể giao nhau hoặc tạo ambiguity.
+Never guess versions based on which fields appear if two schemas overlap or introduce ambiguity.
 
-## 23. Rolling deployment và thứ tự nâng cấp
+## 23. Rolling Deployments and Upgrade Order
 
-Nếu producer và consumer deploy độc lập, thứ tự phát hành quyết định compatibility.
+When producers and consumers deploy independently, release order determines compatibility.
 
-Một chiến lược thường dùng khi thêm field:
-1. Nâng consumer để chấp nhận field mới hoặc bỏ qua unknown field.
-2. Xác nhận tất cả instance consumer đã cập nhật.
-3. Nâng producer để phát field mới.
-4. Theo dõi lỗi deserialize và business metrics.
-5. Chỉ bỏ field cũ sau khi không còn consumer cần nó.
+Common strategy when adding fields:
+1. Upgrade consumers to accept the new field or ignore unknown fields.
+2. Confirm all consumer instances are updated.
+3. Upgrade producers to emit the new field.
+4. Monitor deserialization errors and business metrics.
+5. Remove legacy fields only when no consumers need them.
 
-Với rename field:
-1. Consumer mới đọc cả tên cũ và tên mới.
-2. Deploy consumer mới trước.
-3. Producer chuyển sang tên mới hoặc phát cả hai trong giai đoạn chuyển tiếp nếu contract cho phép.
-4. Theo dõi reader usage.
-5. Gỡ alias cũ trong release sau khi hết thời gian tương thích.
+For renaming fields:
+1. New consumers read both old and new names.
+2. Deploy new consumers first.
+3. Producers switch to the new name or emit both during transition if the contract permits.
+4. Monitor reader usage.
+5. Remove old aliases in a subsequent release after the compatibility window expires.
 
-Với breaking change, cân nhắc versioned endpoint/topic/schema thay vì thay đổi đột ngột trên một channel đang có consumer cũ.
+For breaking changes, consider versioned endpoints/topics/schemas rather than changing an active channel carrying old consumers abruptly.
 
-## 24. Quan sát lỗi sau khi phát hành
+## 24. Observing Errors After Release
 
-Contract test giảm rủi ro nhưng không thay thế monitoring production.
+Contract tests reduce risk, yet do not replace production monitoring.
 
-Theo dõi:
-- Tỷ lệ deserialize failure theo consumer và schema version.
-- HTTP 4xx do invalid request.
-- Message retry, dead-letter queue và poison message.
-- Error rate theo Jackson exception category.
-- Tỷ lệ unknown enum/type discriminator.
-- Thời gian parse và allocation/GC nếu payload thay đổi lớn.
-- Consumer lag và retry count.
-- Số payload được xử lý bởi legacy adapter.
+Track:
+- Deserialization failure rates by consumer and schema version.
+- HTTP `4xx` counts from invalid requests.
+- Message retries, dead-letter queues, and poison messages.
+- Error rates by Jackson exception category.
+- Unknown enum/type discriminator rates.
+- Parse times and allocation/GC if payload shapes shift significantly.
+- Consumer lag and retry counts.
+- Count of payloads handled by legacy adapters.
 
-Không log raw payload hoặc rejected value chỉ để debug. Gắn request ID/message ID, producer version, schema version và error code đã chuẩn hóa. ID không nên làm metric label có cardinality cao; có thể lưu trong log/trace.
+Never log raw payloads or rejected values just to debug. Attach normalized request/message IDs, producer versions, schema versions, and error codes. Keep IDs out of high-cardinality metric labels; store them in logs/traces.
 
-Thiết lập ngưỡng cảnh báo cho regression sau deploy, ví dụ tăng đột biến mapping failure hoặc dead-letter count. Nếu lỗi chỉ xuất hiện ở một consumer version, dữ liệu đó giúp xác định compatibility direction bị phá vỡ.
+Set alert thresholds for post-deploy regressions such as sharp spikes in mapping failures or dead-letter counts. When errors appear only on one consumer version, that signal pinpoints which compatibility direction broke.
 
-## 25. Quy trình rollback cần được kiểm chứng
+## 25. Rollback Procedures Must Be Verified
 
-Rollback binary không nhất thiết khôi phục compatibility nếu producer mới đã ghi payload theo schema mới vào queue hoặc database. Consumer cũ có thể tiếp tục gặp payload mới sau rollback.
+Rolling back a binary does not restore compatibility if the new producer already wrote new-schema payloads into queues or databases. Old consumers may keep encountering new payloads after rollback.
 
-Trước khi phát hành, hỏi:
-- Producer mới có phát field/enum/type mới mà consumer cũ không hiểu không?
-- Payload mới có được lưu lâu dài không?
-- Consumer cũ có thể đọc dữ liệu mới trong queue sau rollback không?
-- Có thể tạm dừng producer hoặc route về schema cũ không?
-- Có adapter để đọc cả hai schema không?
-- Có cần drain queue trước khi rollback không?
+Before releasing, ask:
+- Does the new producer emit fields/enums/types old consumers cannot parse?
+- Are new payloads persisted long-term?
+- Can old consumers read new queue messages after rollback?
+- Can producers be paused or routed back to the old schema?
+- Are dual-schema reader adapters available?
+- Must queues be drained prior to rollback?
 
-Nếu thay đổi chỉ là internal mapper performance và wire contract không đổi, rollback đơn giản hơn. Nếu wire format thay đổi, cần kế hoạch dữ liệu và consumer tương ứng.
+If the change is strictly internal mapper performance with unchanged wire contracts, rollback is straightforward. If wire formats changed, prepare matching data and consumer plans.
 
-Không triển khai một thay đổi phá compatibility với giả định chỉ cần rollback service mà chưa kiểm tra dữ liệu đã được phát ra.
+Never deploy a compatibility-breaking change assuming a simple service rollback suffices without checking already-emitted data.
 
-## 26. Checklist kiểm chứng trước khi nâng cấp
+## 26. Pre-Upgrade Verification Checklist
 
 **Baseline**
-- [ ] Lưu fixture được tạo bởi phiên bản production hiện tại.
-- [ ] Ghi rõ writer/reader version và contract version.
-- [ ] Liệt kê mọi consumer đang hoạt động.
-- [ ] Xác định thời gian dữ liệu cũ còn có thể được replay.
+- [ ] Capture fixtures produced by the current production version.
+- [ ] Record writer/reader versions and contract versions.
+- [ ] List all active consumers.
+- [ ] Identify how long legacy data may still be replayed.
 
 **Output**
-- [ ] Serialize bằng ObjectMapper và converter thực tế.
-- [ ] So sánh output theo semantic JSON nếu byte không phải contract.
-- [ ] Kiểm tra property name, type, null và collection.
-- [ ] Kiểm tra date/time, number precision và enum wire values.
-- [ ] Kiểm tra polymorphic discriminator.
-- [ ] Kiểm tra XML/YAML/CSV nếu có sử dụng.
+- [ ] Serialize using the real `ObjectMapper` and converters.
+- [ ] Compare outputs by semantic JSON when exact bytes are not contractual.
+- [ ] Verify property names, types, nulls, and collections.
+- [ ] Verify dates/times, numeric precision, and enum wire values.
+- [ ] Verify polymorphic discriminators.
+- [ ] Verify XML/YAML/CSV if used.
 
 **Consumer**
-- [ ] Đọc output mới bằng reader thật của consumer.
-- [ ] Đọc fixture cũ bằng reader mới.
-- [ ] Chạy matrix old/new writer và old/new reader.
-- [ ] Xác nhận unknown-field, coercion và strictness policy.
-- [ ] Kiểm tra domain conversion, không chỉ parse thành công.
+- [ ] Read new output with the consumer's real reader.
+- [ ] Read legacy fixtures with the new reader.
+- [ ] Run the old/new writer against old/new reader matrix.
+- [ ] Verify unknown-field, coercion, and strictness policies.
+- [ ] Verify domain conversion, not just parse success.
 
 **Release**
-- [ ] Contract tests chạy trong CI.
-- [ ] Dependency versions được alignment.
-- [ ] Rolling deployment có thứ tự rõ.
-- [ ] Monitoring và alert được chuẩn bị.
-- [ ] Rollback plan xét đến payload đã phát ra và đang lưu.
+- [ ] Contract tests run in CI.
+- [ ] Dependency versions are aligned.
+- [ ] Rolling deployment order is explicit.
+- [ ] Monitoring and alerts are prepared.
+- [ ] Rollback plan accounts for already-emitted and persisted payloads.
 
-## 27. Ví dụ pipeline contract test
+## 27. Example Contract Test Pipeline
 
-Một pipeline kiểm tra có thể được tổ chức như sau:
+A verification pipeline can be organized as follows:
 
 ~~~text
 Fixture corpus
@@ -743,7 +743,7 @@ Compatibility report
 Release gate
 ~~~
 
-Test code có thể gom fixture và reader theo version:
+Test code can group fixtures and readers by version:
 
 ~~~java
 @ParameterizedTest
@@ -760,7 +760,7 @@ void newReaderAcceptsSupportedLegacyPayload(
 }
 ~~~
 
-Một test khác dùng new producer output với old reader:
+Another test pairs new producer output with the old reader:
 
 ~~~java
 @Test
@@ -774,27 +774,26 @@ void newProducerRemainsReadableByOldConsumer() throws Exception {
 }
 ~~~
 
-Đây chỉ là cấu trúc minh họa. Trong project thực tế, reader cũ nên được đóng gói từ artifact/version tương ứng hoặc chạy trong consumer test harness riêng. Không sao chép DTO cũ vào module test rồi gọi đó là consumer thật nếu DTO/configuration có thể lệch với binary production.
+This illustrates structure only. In real projects, the old reader should be packaged from the matching artifact/version or executed inside a separate consumer test harness. Do not copy old DTOs into a test module and call that a real consumer if DTOs or configuration can diverge from production binaries.
 
-## 28. Khi nào cần version hóa contract?
+## 28. When Should a Contract Be Versioned?
 
-Không phải mọi thay đổi output đều cần tăng schema version. Thay đổi không ảnh hưởng semantic contract như whitespace thường không cần. Nhưng cần cân nhắc version khi:
-- Đổi tên field mà consumer cũ không có alias.
-- Đổi node type, ví dụ number thành string.
-- Đổi date format hoặc timezone semantics.
-- Đổi enum wire values hoặc thêm subtype mà reader cũ reject.
-- Đổi nesting hoặc collection representation.
-- Thay đổi null/missing semantics.
-- Xóa field bắt buộc.
-- Đổi cách giải thích một giá trị hiện có.
+Not every output change warrants incrementing a schema version. Changes with no semantic contract impact—such as whitespace—usually do not. Consider versioning when:
+- Renaming fields when old consumers lack aliases.
+- Changing node types, e.g., number to string.
+- Changing date formats or timezone semantics.
+- Changing enum wire values or adding subtypes old readers reject.
+- Changing nesting or collection representation.
+- Altering null/missing semantics.
+- Removing required fields.
+- Changing how an existing value is interpreted.
 
-Nếu chỉ thêm optional field và mọi consumer chấp nhận unknown property, có thể không cần version mới. Nhưng điều này phải được xác minh bằng reader thật, không dựa trên giả định.
+Adding only optional fields when all consumers ignore unknown properties may not require a new version. Still, verify this with real readers rather than assuming.
 
-Schema version nên đại diện cho contract của payload, không phải version của Jackson library. Nâng Jackson từ một bản patch sang bản khác mà không đổi wire contract không tự động yêu cầu tăng schema version.
+Schema versions should represent the payload contract, not the Jackson library version. Upgrading Jackson from one patch to another without altering wire contracts does not automatically require bumping schema versions.
 
-## Kết luận
+## Conclusion
 
-Xác minh sau nâng cấp phải chứng minh định dạng output vẫn đúng hợp đồng và các bên nhận thực sự đọc được nó. Round-trip với cùng ObjectMapper chỉ kiểm tra tính đối xứng của một mapper; nó không đại diện cho consumer độc lập hoặc dữ liệu cũ đang tồn tại. Hãy lưu fixture baseline, so sánh output theo semantics phù hợp, chạy reader thật của consumer và kiểm tra ma trận old/new writer với old/new reader.
+Post-upgrade verification must prove that output formats still adhere to contracts and that consumers can genuinely read them. Round-tripping with a single `ObjectMapper` checks only symmetry of one mapper; it does not represent independent consumers or existing persisted data. Save baseline fixtures, compare outputs under appropriate semantics, run real consumer readers, and evaluate the old/new writer against old/new reader matrix.
 
-Đặc biệt chú ý tên property, null/missing, date/time, precision số, enum, polymorphic metadata, unknown fields và cấu hình mapper do Spring Boot cung cấp. Với triển khai rolling, nâng consumer trước khi producer phát format mới; theo dõi deserialize failure và chuẩn bị rollback có xét đến payload đã được ghi. Khi những kiểm tra này trở thành release gate, nâng cấp Jackson sẽ có bằng chứng compatibility cụ thể thay vì chỉ dựa vào việc ứng dụng khởi động và serialize thành công.
-
+Pay close attention to property names, null/missing handling, dates/times, numeric precision, enums, polymorphic metadata, unknown fields, and Spring Boot-provided mapper settings. For rolling deployments, upgrade consumers before producers emit new formats; watch deserialization failures and prepare rollbacks accounting for already-written payloads. When these checks become release gates, Jackson upgrades rest on concrete compatibility evidence rather than assuming everything works just because the app starts and serializes without exceptions.

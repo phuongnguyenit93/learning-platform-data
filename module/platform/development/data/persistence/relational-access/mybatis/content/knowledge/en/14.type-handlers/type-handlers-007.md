@@ -1,14 +1,14 @@
-# Thiết kế TypeHandler cho enum có mã nghiệp vụ
+# Designing a TypeHandler for Business-Code Enums
 
-Một enum trong Java có thể được lưu bằng tên hằng, thứ tự khai báo hoặc một mã riêng. Với dữ liệu nghiệp vụ, mã riêng thường là một phần hợp đồng lưu trữ: `"N10"` biểu diễn đơn mới, `"P20"` biểu diễn đã thanh toán và `"C90"` biểu diễn đã hủy.
+A Java enum can be stored by constant name, declaration order, or a dedicated code. For business data, a dedicated code is often part of the storage contract: `"N10"` represents a new order, `"P20"` represents paid, and `"C90"` represents cancelled.
 
-MyBatis không tự suy luận mối quan hệ giữa mã đó và enum. Cần một TypeHandler quy định cả hai chiều: enum thành giá trị JDBC khi ghi tham số và giá trị cột thành enum khi đọc kết quả.
+MyBatis does not automatically infer the relationship between that code and the enum. You need a TypeHandler defining both directions: enum to JDBC value when writing parameters, and column value to enum when reading results.
 
-Trong chương **TypeHandler** của module **MYBATIS**, bài này tập trung vào thiết kế một phép chuyển đổi rõ ràng, có chính sách null và dữ liệu lạ, đồng thời giữ phạm vi áp dụng nhất quán giữa các Mapper.
+In the **TypeHandler** chapter of the **MYBATIS** module, this lesson focuses on designing an explicit conversion with policies for null and unknown data while keeping the application scope consistent across Mappers.
 
-## 1. Phân biệt tên, ordinal và mã nghiệp vụ
+## 1. Distinguishing Name, Ordinal, and Business Code
 
-Giả sử enum có:
+Suppose the enum has:
 
 ```java
 NEW
@@ -16,57 +16,57 @@ PAID
 CANCELLED
 ```
 
-Ba cách biểu diễn là:
+The three representations are:
 
-| Cách lưu | Ví dụ cho PAID | Đặc điểm |
+| Storage Approach | Example for PAID | Characteristics |
 | --- | --- | --- |
-| Tên enum | `PAID` | Gắn dữ liệu với tên hằng Java. |
-| Ordinal | `1` | Gắn dữ liệu với vị trí khai báo bắt đầu từ 0. |
-| Mã nghiệp vụ | `P20` | Gắn dữ liệu với một giá trị được quy định riêng. |
+| Enum name | `PAID` | Couples stored data to the Java constant name. |
+| Ordinal | `1` | Couples stored data to zero-based declaration order. |
+| Business code | `P20` | Couples stored data to a separately defined value. |
 
-Nếu lưu ordinal, chèn hoặc sắp lại các hằng có thể làm dữ liệu cũ mang nghĩa khác.
+If storing ordinals, inserting or reordering constants can give old data a different meaning.
 
-Nếu lưu tên, đổi tên hằng có thể đòi hỏi xử lý tương thích dữ liệu.
+If storing names, renaming constants can require data-compatibility handling.
 
-Mã riêng giúp tách hợp đồng lưu trữ khỏi tên và vị trí của hằng. Điều đó chỉ có giá trị khi mã được quản lý ổn định: không đổi mã hoặc tái sử dụng mã cũ cho một ý nghĩa mới một cách tùy tiện.
+A dedicated code decouples the storage contract from constant names and positions. That value holds only when codes are managed stably: do not change codes or arbitrarily reuse an old code for a new meaning.
 
-Tên hiển thị cho người dùng cũng nên tách riêng. Nhãn có thể được dịch hoặc đổi cách diễn đạt mà không làm thay đổi mã lưu trữ.
+User-facing display labels should also be kept separate. Labels can be translated or rephrased without changing the storage code.
 
-## 2. Xác định hợp đồng trước khi viết handler
+## 2. Define the Contract Before Writing the Handler
 
-Ví dụ dùng bảng mã:
+Example code table:
 
-| Enum Java | Mã VARCHAR |
+| Java Enum | VARCHAR Code |
 | --- | --- |
 | `NEW` | `N10` |
 | `PAID` | `P20` |
 | `CANCELLED` | `C90` |
 
-Những quyết định cần rõ:
+Decisions to make clear:
 
-- Mỗi mã thuộc đúng một hằng enum.
-- Mã phân biệt hoa thường hay không?
-- Khoảng trắng có được phép không?
-- SQL NULL có nghĩa gì?
-- Mã không được hỗ trợ phải gây lỗi hay trở thành giá trị dự phòng?
-- Khi ghi, có chỉ một mã chuẩn cho mỗi hằng không?
-- Tất cả cột dùng kiểu enum này có cùng hợp đồng không?
+- Each code belongs to exactly one enum constant.
+- Are codes case-sensitive?
+- Is whitespace allowed?
+- What does SQL NULL mean?
+- Should an unsupported code raise an error or become a fallback value?
+- On write, is there only one canonical code per constant?
+- Do all columns using this enum type share the same contract?
 
-Trong bài, chọn chính sách:
+In this lesson, choose the policy:
 
 ```text
-Mã chuẩn: N10, P20, C90
-So sánh chính xác chuỗi
-Không tự trim hoặc đổi hoa thường
-SQL NULL <-> Java null ở lớp chuyển đổi
-Mã không được hỗ trợ -> lỗi
+Canonical codes: N10, P20, C90
+Exact string match
+Do not auto-trim or change case
+SQL NULL <-> Java null at the conversion layer
+Unsupported code -> error
 ```
 
-Việc cột có cho phép NULL hay không được xác định riêng ở schema và nghiệp vụ. Handler có thể định nghĩa cách chuyển null dù một cột cụ thể là NOT NULL.
+Whether a column permits NULL is decided separately in the schema and business rules. A handler can define how null converts even if a specific column is `NOT NULL`.
 
-## 3. Thiết kế enum với phép tra cứu ngược
+## 3. Designing the Enum with Reverse Lookup
 
-Enum giữ mã trong field bất biến và có bảng tra cứu từ mã về hằng.
+The enum holds the code in an immutable field and provides a lookup table from code to constant.
 
 ```java
 package com.example.order;
@@ -133,27 +133,27 @@ public enum OrderStatus {
 }
 ```
 
-### Vì sao kiểm tra mã trùng?
+### Why check for duplicate codes?
 
-Nếu hai hằng cùng có mã `"P20"`, chiều ghi có thể hoạt động nhưng chiều đọc không có cách xác định duy nhất hằng nào được lưu.
+If two constants both share `"P20"`, writing can run yet reading has no unique way to identify which constant was stored.
 
-Bảng tra cứu không nên âm thầm giữ phần tử cuối. Ví dụ trên báo lỗi khi enum được khởi tạo, giúp phát hiện một khai báo không hợp lệ.
+The lookup table should not silently keep the last entry. The example fails when the enum initializes, catching invalid declarations early.
 
-### Vì sao không dùng toString?
+### Why not use toString?
 
-`toString()` thường phục vụ biểu diễn đọc được hoặc được tùy chỉnh để log. Nếu dùng nó làm mã lưu trữ, một thay đổi trình bày có thể trở thành thay đổi dữ liệu.
+`toString()` often serves human-readable display or gets customized for logging. Using it as the storage code turns presentation changes into data changes.
 
-Phương thức riêng như `getCode()` thể hiện rõ đây là giá trị của hợp đồng lưu trữ.
+A dedicated method such as `getCode()` makes clear this is the storage contract value.
 
-### Vì sao không tự chuẩn hóa mọi đầu vào?
+### Why not auto-normalize every input?
 
-Tự gọi `trim()` hoặc đổi hoa thường có thể che dữ liệu không tuân thủ hợp đồng. Nó cũng có thể gộp những mã vốn phải được phân biệt.
+Automatically calling `trim()` or changing case can hide non-compliant data. It can also collapse codes meant to be kept distinct.
 
-Nếu schema cũ dùng CHAR có padding hoặc hệ thống quy định mã không phân biệt hoa thường, hãy thiết kế chuẩn hóa như một chính sách rõ ràng và kiểm chứng trên driver thực tế. Không thêm nó chỉ để một dữ liệu lạ “đọc được”.
+If a legacy schema uses padded `CHAR` or the system specifies case-insensitive codes, design normalization as an explicit policy and test against the real driver. Do not add it merely to make unfamiliar data "readable."
 
-## 4. Viết handler hai chiều
+## 4. Writing the Bidirectional Handler
 
-Với cột VARCHAR, handler dùng `setString` khi ghi và `getString` khi đọc.
+For a `VARCHAR` column, the handler uses `setString` when writing and `getString` when reading.
 
 ```java
 package com.example.persistence.type;
@@ -219,53 +219,53 @@ public final class OrderStatusCodeTypeHandler
 }
 ```
 
-Ba phương thức đọc cùng dùng một helper để tránh khác biệt chính sách giữa đọc theo nhãn cột, chỉ số cột và tham số OUT.
+All three read methods share one helper to avoid policy drift across column-label reads, column-index reads, and `OUT` parameters.
 
-Lỗi mã không hợp lệ được đưa về lỗi đọc dữ liệu có nguyên nhân gốc. MyBatis có thể tiếp tục bọc nó trong exception của tầng ánh xạ, nhưng thông tin chuyển đổi vẫn được giữ lại.
+Invalid-code errors become read errors preserving the root cause. MyBatis may wrap them further in mapping exceptions, while retaining the conversion context.
 
-Handler không có field thay đổi theo lần gọi. Bảng tra cứu trong enum là bất biến. Thiết kế này phù hợp với việc handler được dùng lại cho nhiều statement và nhiều luồng.
+The handler has no per-call mutable fields. The lookup map in the enum is immutable. This design suits handlers reused across multiple statements and threads.
 
-## 5. Null trong BaseTypeHandler
+## 5. Null in BaseTypeHandler
 
-`setNonNullParameter` chỉ xử lý tham số không null.
+`setNonNullParameter` handles non-null parameters only.
 
-Khi tham số là Java `null`, `BaseTypeHandler` xử lý việc đặt SQL NULL thông qua JDBC. Vì vậy, một nhánh kiểm tra null bên trong `setNonNullParameter` không phải nơi quyết định chính sách null cho mọi trường hợp.
+When the parameter is Java `null`, `BaseTypeHandler` handles setting SQL NULL through JDBC. Therefore, putting a null check inside `setNonNullParameter` is not where null policy is decided for all cases.
 
-Khi dùng:
+When using:
 
 ```xml
 #{status,jdbcType=VARCHAR,typeHandler=com.example.persistence.type.OrderStatusCodeTypeHandler}
 ```
 
-JDBC type được nêu rõ, hữu ích khi cần bind SQL NULL.
+the JDBC type is explicitly stated, which is useful when binding SQL NULL.
 
-Ở chiều đọc, `getString` trả `null` cho SQL NULL, rồi `fromCode(null)` trả Java `null`.
+In the read direction, `getString` returns `null` for SQL NULL, and `fromCode(null)` returns Java `null`.
 
-Điều đó không có nghĩa ứng dụng phải cho phép thiếu trạng thái. Nếu trạng thái bắt buộc:
+That does not mean the application must allow missing statuses. If status is required:
 
-- Service từ chối đầu vào thiếu.
-- Schema có thể khai báo NOT NULL.
-- Handler vẫn giữ hợp đồng chuyển đổi null rõ ràng.
+- The service rejects missing input.
+- The schema can declare `NOT NULL`.
+- The handler still maintains a clean null conversion contract.
 
-Không nên đổi SQL NULL thành `NEW` chỉ để đối tượng luôn có enum. Việc đó biến dữ liệu vắng thành một trạng thái nghiệp vụ có nghĩa.
+Do not convert SQL NULL into `NEW` just so objects always have an enum. That turns absent data into a meaningful business state.
 
-## 6. Áp dụng tường minh ở cả tham số và kết quả
+## 6. Applying Explicitly on Both Parameters and Results
 
-Giả sử bảng có cột:
+Suppose the table has column:
 
 ```sql
 status_code VARCHAR(3) NOT NULL
 ```
 
-và có thể có ràng buộc phù hợp:
+and optionally an appropriate constraint:
 
 ```sql
 CHECK (status_code IN ('N10', 'P20', 'C90'))
 ```
 
-Cú pháp cùng cách thực thi ràng buộc cần theo cơ sở dữ liệu thực tế. Quy tắc collation và so sánh chuỗi cũng cần phù hợp với hợp đồng mã của ứng dụng.
+Syntax and constraint enforcement follow the actual database. Collation and string comparison rules must also align with the application's code contract.
 
-### Mapper Java
+### Java Mapper
 
 ```java
 public interface OrderMapper {
@@ -282,7 +282,7 @@ public interface OrderMapper {
 }
 ```
 
-`OrderRecord` là JavaBean có `Long id` và `OrderStatus status`.
+`OrderRecord` is a JavaBean with `Long id` and `OrderStatus status`.
 
 ### Mapper XML
 
@@ -327,21 +327,21 @@ public interface OrderMapper {
 </mapper>
 ```
 
-Lưu ý handler được dùng cả trong điều kiện SELECT. Nếu chỉ cấu hình khi INSERT, truy vấn theo `PAID` có thể không bind `"P20"` như schema yêu cầu.
+Notice the handler is used in the `SELECT` condition as well. If configured only on `INSERT`, querying by `PAID` might fail to bind `"P20"` as the schema requires.
 
-### Một chiều không tự cấu hình chiều khác
+### One direction does not configure the other
 
-Chỉ định handler trong `<result>` không tự thay đổi mọi `#{status}` của ứng dụng.
+Specifying a handler in `<result>` does not automatically change every `#{status}` across the application.
 
-Tương tự, chỉ định handler trong một placeholder không tự làm các resultMap khác đọc mã bằng cùng quy tắc.
+Likewise, specifying a handler in a placeholder does not make other `resultMap`s read codes with the same rule.
 
-Nếu chọn cấu hình tường minh, cần kiểm tra mọi đường ghi, điều kiện tìm kiếm và đường đọc có liên quan.
+When using explicit configuration, inspect every relevant write path, search predicate, and read path.
 
-## 7. Đăng ký vào registry khi hợp đồng thật sự thống nhất
+## 7. Registering in the Registry When the Contract Is Truly Unified
 
-Khi toàn bộ giá trị `OrderStatus` trong một Configuration dùng cùng biểu diễn, có thể đăng ký handler để giảm lặp cấu hình.
+When every `OrderStatus` value within a `Configuration` uses the same representation, you can register the handler to reduce repetition.
 
-Một cách là cung cấp metadata trên lớp handler:
+One way is providing metadata on the handler class:
 
 ```java
 @MappedTypes(OrderStatus.class)
@@ -351,13 +351,13 @@ Một cách là cung cấp metadata trên lớp handler:
 )
 public final class OrderStatusCodeTypeHandler
         extends BaseTypeHandler<OrderStatus> {
-    // Giữ các phương thức chuyển đổi như đã trình bày.
+    // Keep conversion methods as shown.
 }
 ```
 
-Các annotation thuộc package `org.apache.ibatis.type`.
+The annotations belong to package `org.apache.ibatis.type`.
 
-Sau đó đăng ký qua cơ chế của dự án, ví dụ quét package handler trong cấu hình MyBatis:
+Then register through the project's mechanism, such as scanning the handler package in MyBatis configuration:
 
 ```xml
 <typeHandlers>
@@ -365,93 +365,93 @@ Sau đó đăng ký qua cơ chế của dự án, ví dụ quét package handler
 </typeHandlers>
 ```
 
-Annotation không tự làm lớp xuất hiện trong registry nếu ứng dụng chưa đăng ký hoặc quét nó.
+Annotations do not automatically place the class in the registry if the application never registers or scans it.
 
-`includeNullJdbcType=true` giúp metadata đăng ký bao phủ cả trường hợp lựa chọn handler không có JDBC type tường minh phù hợp trong ngữ cảnh ánh xạ. Vẫn cần kiểm tra lựa chọn thực tế ở các statement của ứng dụng.
+`includeNullJdbcType=true` ensures registration metadata also covers handler lookups lacking a specific JDBC type in the mapping context. Still verify actual selection across the application's statements.
 
-### Khoanh phạm vi đăng ký
+### Scope the registration
 
-Không đăng ký một handler mã nghiệp vụ riêng cho mọi String hoặc mọi Enum chỉ để giảm cấu hình. Nó có thể làm những cột không liên quan bị chuyển đổi sai.
+Never register a custom business-code handler for all `String` or all `Enum` types just to save configuration. That can corrupt unrelated columns.
 
-Nếu một cột lưu `OrderStatus` bằng `N10/P20/C90`, còn một cột khác lưu tên enum, cần:
+If one column stores `OrderStatus` as `N10/P20/C90` while another column stores enum names, you need to:
 
-- Chỉ định handler tường minh theo cột, hoặc
-- Tách mô hình kiểu nếu chúng đại diện những hợp đồng khác nhau.
+- Specify handlers explicitly per column, or
+- Separate type models if they represent distinct contracts.
 
-Một lớp enum giống nhau ở Java không tự chứng minh mọi cột sử dụng cùng biểu diễn lưu trữ.
+Having the same Java enum class does not prove every column uses the same storage representation.
 
-## 8. Xử lý mã không được hỗ trợ
+## 8. Handling Unsupported Codes
 
-Giả sử cơ sở dữ liệu có:
+Suppose the database contains:
 
 ```text
 X99
 ```
 
-Có ba nhóm chính sách thường gặp.
+Three common policy groups exist.
 
-### Báo lỗi
+### Raise an error
 
-Handler ở bài này chọn báo lỗi. Phù hợp khi mã không hợp lệ cho thấy dữ liệu hỏng hoặc phiên bản ứng dụng không hiểu một trạng thái cần xử lý chính xác.
+This lesson's handler chooses to raise an error. This fits when an invalid code indicates corrupt data or an app version unable to interpret a status that needs accurate handling.
 
-Điểm mạnh là không che lỗi. Đổi lại, một hàng có mã lạ có thể làm cả truy vấn không hoàn tất.
+The strength is not hiding errors. The trade-off is that one row with an unknown code can prevent an entire query from completing.
 
-### Trả một hằng UNKNOWN
+### Return an UNKNOWN constant
 
-Một số màn hình đọc có thể cần tiếp tục hiển thị dữ liệu với trạng thái không nhận biết.
+Some read screens may need to keep displaying data with an unrecognized status.
 
-Tuy nhiên, enum `UNKNOWN` tự nó không giữ được mã gốc `X99`. Nếu đối tượng sau đó được ghi lại, mã lạ có thể bị thay bằng mã của UNKNOWN.
+However, an `UNKNOWN` constant by itself does not retain the original code `X99`. If the object is later written back, the unfamiliar code could be overwritten by `UNKNOWN`'s code.
 
-Không dùng chính sách đó mà bỏ qua nhu cầu bảo toàn dữ liệu hoặc kiểm soát quyền thực hiện nghiệp vụ.
+Do not adopt that policy while overlooking data-preservation needs or business action permissions.
 
-### Giữ mã thô cùng giá trị đã biết
+### Retain raw code alongside recognized value
 
-Nếu phải tương thích với mã tương lai và không được mất mã gốc, một value object chứa mã thô cùng trạng thái nhận biết có thể phù hợp hơn một enum thuần.
+If forward compatibility with future codes is required without losing the original code, a value object holding the raw code plus a known status may fit better than a pure enum.
 
-Đó là thay đổi mô hình dữ liệu cần được thiết kế ở tầng ứng dụng, không phải một nhánh mặc định nhỏ trong handler.
+That is a data-model decision to design at the application layer, not a small fallback branch tucked inside a handler.
 
-Dù chọn cách nào, không tự đổi mã lạ thành một trạng thái thông thường như NEW hoặc PAID.
+Whichever option you pick, never silently turn an unknown code into a normal status like `NEW` or `PAID`.
 
-## 9. Khi bổ sung hoặc thay đổi mã
+## 9. When Adding or Changing Codes
 
-Thêm hằng enum mới có thể ảnh hưởng:
+Adding a new enum constant can affect:
 
-- Dữ liệu lưu trong bảng.
-- Ràng buộc CHECK hoặc bảng tham chiếu.
-- Các phiên bản ứng dụng cùng truy cập dữ liệu.
-- Tác vụ nền và báo cáo.
-- API hoặc sự kiện có hợp đồng liên quan.
+- Data stored in the table.
+- `CHECK` constraints or reference tables.
+- Application versions accessing data concurrently.
+- Background jobs and reports.
+- Related API or event contracts.
 
-Nếu phiên bản mới bắt đầu ghi mã mới trước khi phiên bản cũ có thể đọc, phiên bản cũ có thể lỗi.
+If a new version begins writing a new code before older versions can read it, older versions may fail.
 
-Một quá trình tương thích cần xem xét thứ tự:
+A compatible rollout must consider ordering:
 
-1. Cho phép các thành phần đọc hiểu dữ liệu mới khi cần.
-2. Chuẩn bị schema hoặc ràng buộc tương ứng.
-3. Cho phép đường ghi phát sinh mã mới.
-4. Theo dõi và xử lý những thành phần còn dùng hợp đồng cũ.
+1. Enable readers to understand new data when needed.
+2. Prepare schema or constraints accordingly.
+3. Allow write paths to emit the new code.
+4. Monitor and retire components still on the old contract.
 
-Thứ tự cụ thể phụ thuộc cách triển khai, nhưng không nên coi thêm một hằng là thay đổi chỉ nằm trong Java.
+Exact ordering depends on deployment strategy, yet adding a constant should never be treated as a Java-only edit.
 
-### Chấp nhận mã cũ nhưng ghi mã chuẩn
+### Accepting old codes while writing the canonical code
 
-Trong một đợt chuyển đổi, có thể cần đọc cả mã cũ và mã mới về cùng enum, trong khi chiều ghi luôn dùng mã chuẩn.
+During a transition, you may need to decode both old and new codes to the same enum, while writes always emit the canonical code.
 
-Đó là một ánh xạ nhiều-một có chủ định, khác với việc hai hằng dùng trùng một mã. Nên khai báo alias chuyển đổi rõ ràng và có kế hoạch xử lý dữ liệu cũ.
+That is an intentional many-to-one mapping, distinct from two constants accidentally sharing one code. Declare conversion aliases clearly and plan legacy data cleanup.
 
-Không tái sử dụng mã đã bỏ cho một ý nghĩa khác nếu dữ liệu lịch sử vẫn còn mang mã đó.
+Never reuse a retired code for another meaning while historical data still carries that code.
 
-## 10. Mã số cần chính sách JDBC khác
+## 10. Numeric Codes Need a Different JDBC Policy
 
-Nếu mã nghiệp vụ là số nguyên, có thể dùng:
+If business codes are integers, you can use:
 
 ```java
 ps.setInt(index, parameter.getCode());
 ```
 
-và đọc bằng getter phù hợp.
+and read via the matching getter.
 
-Khi dùng `getInt`, phải phân biệt SQL NULL với số 0:
+When using `getInt`, distinguish SQL NULL from 0:
 
 ```java
 int code = rs.getInt(columnName);
@@ -463,91 +463,91 @@ if (rs.wasNull()) {
 return decode(code);
 ```
 
-Không bỏ qua `wasNull()` rồi coi 0 là mã của dữ liệu vắng.
+Do not skip `wasNull()` and treat 0 as absent data.
 
-Cũng cần xác định mã thực sự là số hay là định danh dạng chuỗi. Mã `"010"` có thể cần giữ số 0 đầu. Đổi nó thành số 10 làm mất biểu diễn có ý nghĩa.
+Also confirm whether the code is truly numeric or a string identifier. Code `"010"` may need leading zeros preserved. Converting it to integer `10` loses a meaningful representation.
 
-Chọn kiểu Java, JDBC và cột theo hợp đồng mã, không chỉ theo việc các ký tự hiện tại đều là chữ số.
+Choose Java, JDBC, and column types according to the code contract, not merely because current characters happen to be digits.
 
-## 11. Handler không xác thực chuyển trạng thái nghiệp vụ
+## 11. Handlers Do Not Validate Business State Transitions
 
-Handler chỉ biết:
+The handler only knows:
 
 ```text
 PAID <-> P20
 ```
 
-Nó không tự biết một đơn CANCELLED có được phép chuyển sang PAID hay không, người dùng có quyền sửa không hoặc version của hàng còn hợp lệ không.
+It does not know whether a `CANCELLED` order may transition to `PAID`, whether the user has edit permission, or whether the row version is still valid.
 
-Những quy tắc đó thuộc service và SQL có điều kiện phù hợp.
+Those rules belong in the service and conditional SQL.
 
-Không thêm truy vấn hoặc gọi service trong handler để kiểm tra chuyển trạng thái. Việc đó làm bước bind hoặc đọc cột phát sinh I/O ngoài dự kiến và gây phụ thuộc khó kiểm soát.
+Do not add queries or service calls inside a handler to validate state transitions. That triggers unexpected I/O during parameter binding or column reading and creates hard-to-control dependencies.
 
-Handler cũng không commit, rollback hoặc đóng các JDBC resource được MyBatis truyền vào.
+Nor does the handler commit, roll back, or close JDBC resources passed in by MyBatis.
 
-## 12. Cân nhắc handler riêng và handler tổng quát
+## 12. Weighing Specific vs. Generic Handlers
 
-Khi nhiều enum có mã, có thể muốn viết một handler tổng quát. Ý tưởng này cần xử lý những khác biệt thật sự:
+When multiple enums have codes, it can be tempting to write one generic handler. That idea must address real differences:
 
-- Enum nào đang được chuyển đổi?
-- Kiểu mã là String hay số?
-- Phương thức lấy mã và tra cứu ngược là gì?
-- Chính sách null và mã lạ có giống nhau không?
-- Registry cung cấp thông tin kiểu cụ thể ra sao?
+- Which enum is being converted?
+- Is the code type `String` or numeric?
+- What are the code-getter and reverse-lookup methods?
+- Are null and unknown-code policies identical?
+- How does the registry supply concrete type information?
 
-Một handler không có thông tin về enum đích không thể chỉ dựa vào mã `"A"` để biết phải tạo hằng nào của enum nào.
+A handler without knowledge of the target enum cannot look at code `"A"` alone and know which enum's constant to construct.
 
-Có thể dùng một interface chung cùng một lớp cơ sở được thiết kế rõ, hoặc những handler mỏng riêng cho từng enum. Không cần tổng quát hóa trước khi các hợp đồng thực sự thống nhất.
+You can use a common interface with a well-designed base class, or thin dedicated handlers per enum. Do not generalize prematurely before contracts are genuinely uniform.
 
-Handler riêng như `OrderStatusCodeTypeHandler` có lợi thế là phạm vi và metadata rõ, dễ kiểm tra và không phải suy đoán kiểu đích từ một giá trị Object.
+Dedicated handlers like `OrderStatusCodeTypeHandler` benefit from explicit scope and metadata, easy testing, and no need to guess target types from an `Object`.
 
-## 13. Kiểm chứng hợp đồng hai chiều
+## 13. Verifying the Bidirectional Contract
 
-Những kiểm chứng nền tảng:
+Baseline verifications:
 
-| Trường hợp | Kỳ vọng |
+| Case | Expectation |
 | --- | --- |
-| Ghi từng hằng enum | Đúng mã chuẩn tương ứng. |
-| Đọc từng mã chuẩn | Đúng hằng enum. |
-| Mã không được hỗ trợ | Chính sách lỗi hoặc dự phòng đã chọn. |
-| SQL NULL | Không biến thành mã mặc định ngoài chủ định. |
-| Mã trùng trong khai báo | Bị phát hiện khi enum được khởi tạo. |
-| Chuỗi rỗng, khác hoa thường, có khoảng trắng | Được xử lý đúng hợp đồng. |
-| SELECT theo trạng thái | Tham số lọc dùng cùng quy tắc mã hóa. |
-| Mapping khác có cùng enum | Không bị chọn nhầm handler. |
+| Write each enum constant | Exact matching canonical code. |
+| Read each canonical code | Exact matching enum constant. |
+| Unsupported code | Chosen error or fallback policy. |
+| SQL NULL | Does not turn into an unintended default code. |
+| Duplicate code in declaration | Detected when the enum initializes. |
+| Empty string, different case, whitespace | Handled strictly per contract. |
+| `SELECT` by status | Filter parameter uses the same encoding rule. |
+| Other mappings sharing the enum | Do not pick the wrong handler. |
 
-Đừng chỉ kiểm tra round trip:
+Do not test only a round trip:
 
 ```text
-PAID -> ghi -> đọc -> PAID
+PAID -> write -> read -> PAID
 ```
 
-Nếu cả chiều ghi và đọc cùng dùng một mã sai, round trip vẫn có thể thành công.
+If both write and read use the same wrong code, a round trip can still pass.
 
-Cần kiểm chứng độc lập:
+Verify independently:
 
-1. Ghi PAID rồi đọc cột trực tiếp bằng JDBC để xác nhận có `P20`.
-2. Chuẩn bị hàng có mã `C90` rồi đọc qua Mapper để xác nhận CANCELLED.
-3. Chuẩn bị mã lạ để xác nhận chính sách lỗi.
-4. Kiểm tra bind SQL NULL ở lớp chuyển đổi và ràng buộc NOT NULL của cột theo đúng phạm vi.
+1. Write `PAID`, then read the column directly via JDBC to confirm `P20`.
+2. Prepare a row with code `C90`, then read via Mapper to confirm `CANCELLED`.
+3. Prepare an unfamiliar code to confirm the error policy.
+4. Check SQL NULL binding in the conversion layer and `NOT NULL` constraints on the column within their proper scope.
 
-Các phương thức đọc theo tên cột, chỉ số cột và CallableStatement cần dùng cùng quy tắc. Nếu ứng dụng có thủ tục với tham số OUT, kiểm thử tích hợp nên bao phủ đường đó.
+Reads by column name, column index, and `CallableStatement` must follow the same rule. If the application uses stored procedures with `OUT` parameters, integration tests should cover that path.
 
-Khi mục tiêu là kiểm tra đọc từ ResultSet, cần bảo đảm kết quả không chỉ được lấy từ cache.
+When aiming to test `ResultSet` reading, make sure results are not merely served from cache.
 
-## 14. Chẩn đoán lỗi lựa chọn và chuyển đổi
+## 14. Diagnosing Selection and Conversion Errors
 
-| Triệu chứng | Nguyên nhân cần kiểm tra |
+| Symptom | Cause to Check |
 | --- | --- |
-| Ghi ra PAID thay vì P20 | Tham số chưa dùng handler mã nghiệp vụ. |
-| Ghi ra số ordinal | Đang chọn handler theo thứ tự enum. |
-| Đọc lỗi với P20 | Đường đọc dùng quy tắc tên enum hoặc chưa đăng ký handler. |
-| Insert đúng nhưng SELECT theo status không có kết quả | Tham số WHERE chưa được mã hóa cùng cách. |
-| SQL NULL thành trạng thái khác | Chính sách null hoặc getter kiểu nguyên thủy sai. |
-| Chỉ một resultMap đọc đúng | Cấu hình handler giữa các mapping không nhất quán. |
-| Dữ liệu mã mới làm phiên bản cũ lỗi | Chưa thiết kế tương thích triển khai. |
-| Handler đúng nhưng không được dùng | Kiểm tra registry, JDBC type và cấu hình tại vị trí ánh xạ. |
+| Writes `PAID` instead of `P20` | Parameter is not using the business-code handler. |
+| Writes ordinal numbers | Selecting the ordinal-based enum handler. |
+| Read fails on `P20` | Read path uses enum-name rule or handler is unregistered. |
+| Insert works yet `SELECT` by status finds nothing | `WHERE` parameter is not encoded the same way. |
+| SQL NULL becomes another status | Wrong null policy or primitive getter mistake. |
+| Only one `resultMap` reads properly | Inconsistent handler configuration across mappings. |
+| New code data breaks old versions | Deployment compatibility not designed. |
+| Right handler exists yet goes unused | Check registry, JDBC type, and mapping configuration. |
 
-Một TypeHandler cho enum có mã nghiệp vụ cần thể hiện một hợp đồng lưu trữ ổn định: mã duy nhất, chiều ghi rõ, chiều đọc rõ và dữ liệu ngoài hợp đồng có cách xử lý chủ định.
+A TypeHandler for business-code enums must express a stable storage contract: unique codes, clear writes, clear reads, and deliberate handling for out-of-contract data.
 
-Khi enum, schema, metadata MyBatis và các Mapper cùng tuân thủ hợp đồng đó, ứng dụng có thể thay đổi tổ chức code mà vẫn giữ nguyên ý nghĩa dữ liệu đã lưu.
+When the enum, schema, MyBatis metadata, and Mappers all follow that contract, the application can evolve code structure while preserving stored data meaning.

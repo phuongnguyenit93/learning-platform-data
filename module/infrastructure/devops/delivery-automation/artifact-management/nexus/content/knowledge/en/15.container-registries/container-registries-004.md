@@ -1,33 +1,33 @@
-# Cấu hình xác thực registry và kiểm tra Docker Bearer Token Realm trong Nexus Repository
+# Configuring Registry Authentication and Verifying Docker Bearer Token Realm in Nexus Repository
 
-## 1. Bài toán: Docker login thành công chưa chắc pull/push đã đúng
+## 1. Problem Statement: Successful Docker Login Does Not Guarantee Pull/Push Works
 
-Một nhóm vận hành **Sonatype Nexus Repository** để lưu và phân phối container image cho CI/CD. Pipeline build image **billing-api:2.4.0**, publish vào Docker hosted repository; Kubernetes node và developer pull image qua một endpoint đọc. Khi chạy:
+An operations team runs **Sonatype Nexus Repository** to store and distribute container images for CI/CD. A pipeline builds **billing-api:2.4.0** and publishes it to a Docker hosted repository; Kubernetes nodes and developers pull images through a read endpoint. When running:
 
 ~~~bash
 docker login docker.example.internal
 docker pull docker.example.internal/platform/billing-api:2.4.0
 ~~~
 
-Docker client có thể nhận phản hồi **401 Unauthorized** ngay ở request đầu tới registry. Điều đó không nhất thiết là lỗi: với Docker Registry HTTP API V2, registry thường dùng **Bearer Token authentication challenge** để chỉ dẫn client lấy token có scope phù hợp. Nếu Nexus chưa bật realm cần thiết, token service không truy cập được, role thiếu privilege hoặc reverse proxy làm sai URL challenge, client không thể hoàn tất quy trình.
+The Docker client may receive a **401 Unauthorized** response on the very first request to the registry. That is not necessarily an error: with Docker Registry HTTP API V2, the registry typically uses a **Bearer Token authentication challenge** to direct the client to fetch a token with the appropriate scope. If Nexus does not have the required realm enabled, the token service is unreachable, the role lacks privileges, or a reverse proxy alters the challenge URL, the client cannot complete the workflow.
 
-Bài thuộc chương **Container** trong module vận hành **Sonatype Nexus Repository** để quản lý, phân phối và kiểm soát artifact trong chuỗi build/phát hành. Chủ đề trực tiếp là **cấu hình xác thực registry và kiểm tra Docker Bearer Token Realm**. Nội dung kết nối Docker hosted/proxy/group, quyền truy cập, TLS, connector, CI/CD và xử lý sự cố.
+This lesson belongs to the **Container** chapter in the **Sonatype Nexus Repository** operations module for managing, distributing, and controlling artifacts across build/release pipelines. Its direct topic is **configuring registry authentication and verifying the Docker Bearer Token Realm**. The content connects Docker hosted/proxy/group repositories, access permissions, TLS, connectors, CI/CD, and troubleshooting.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vai trò của Docker Bearer Token Realm trong xác thực Docker Registry V2 trên Nexus.
-2. Phân tích luồng challenge 401, WWW-Authenticate: Bearer, token và request có Authorization: Bearer.
-3. Bật/kiểm tra realm trong cấu hình bảo mật Nexus và nhận diện khi Docker CLI không lấy được token.
-4. Phân biệt xác thực Docker client → Nexus với xác thực Nexus proxy → upstream registry.
-5. Phân quyền pull/push theo repository và service account thay vì cấp quyền admin rộng.
-6. Kiểm tra HTTPS, registry connector, reverse proxy, hostname, Docker CLI và credential store.
-7. Khoanh vùng các lỗi 401, 403, 404, TLS, token scope và sai endpoint bằng bằng chứng.
+1. Explain the role of the Docker Bearer Token Realm in Docker Registry V2 authentication on Nexus.
+2. Analyze the 401 challenge, `WWW-Authenticate: Bearer`, token issuance, and `Authorization: Bearer` request flow.
+3. Enable/verify the realm in Nexus security configuration and recognize when the Docker CLI fails to obtain a token.
+4. Distinguish Docker client → Nexus authentication from Nexus proxy → upstream registry authentication.
+5. Assign pull/push permissions by repository and service account rather than granting broad admin rights.
+6. Verify HTTPS, registry connectors, reverse proxies, hostnames, Docker CLI, and credential stores.
+7. Isolate 401, 403, 404, TLS, token scope, and wrong endpoint errors using concrete evidence.
 
-> Hostname, repository name, port và image trong bài là ví dụ. Vị trí UI, tên privilege chi tiết, token service URL và cách công bố connector phụ thuộc phiên bản Nexus Repository 3, cấu hình security realm và kiến trúc reverse proxy. Hãy quan sát challenge thực tế từ chính registry thay vì đoán token endpoint cố định. Các thao tác thay đổi realm hoặc connector trên dịch vụ dùng chung cần theo quy trình vận hành của tổ chức.
+> Hostnames, repository names, ports, and images in this lesson are examples. UI locations, exact privilege names, token service URLs, and how connectors are exposed depend on the Nexus Repository 3 version, security realm configuration, and reverse proxy architecture. Observe the actual challenge returned by the registry instead of guessing a fixed token endpoint. Changes to realms or connectors on shared services must follow the organization's change control process.
 
-## 2. Docker Registry V2 và Bearer Token là gì?
+## 2. What Are Docker Registry V2 and Bearer Tokens?
 
-Docker Registry HTTP API V2 định nghĩa giao thức client dùng để kiểm tra registry, tra cứu manifest và truyền các layer. Khi registry cần xác thực, nó có thể trả về challenge trong header:
+Docker Registry HTTP API V2 defines the protocol clients use to inspect the registry, look up manifests, and transfer layers. When the registry requires authentication, it can return a challenge in the response header:
 
 ~~~http
 HTTP/1.1 401 Unauthorized
@@ -36,72 +36,72 @@ WWW-Authenticate: Bearer realm="https://docker.example.internal/token",
                   scope="repository:platform/billing-api:pull"
 ~~~
 
-Đây là ví dụ rút gọn để giải thích cấu trúc. Giá trị realm, service và scope thực tế do registry trả về; Nexus có thể công bố token service URL theo cấu hình và phiên bản.
+This is an abbreviated example to illustrate the structure. Actual `realm`, `service`, and `scope` values are returned by the registry; Nexus may advertise a token service URL depending on configuration and version.
 
-| Thành phần | Ý nghĩa |
+| Component | Meaning |
 | --- | --- |
-| 401 Unauthorized | Registry yêu cầu client xác thực hoặc token phù hợp |
-| WWW-Authenticate | Header challenge mô tả authentication scheme và endpoint liên quan |
-| Bearer | Kiểu token client dùng trong request tới registry |
-| realm | URL mà client liên hệ để lấy token |
-| service | Định danh dịch vụ registry mà token dành cho |
-| scope | Quyền cần cho tài nguyên, ví dụ repository và hành động pull/push |
-| Authorization: Bearer | Header client gửi khi tiếp tục request sau khi lấy token |
+| 401 Unauthorized | Registry requires client authentication or an appropriate token |
+| WWW-Authenticate | Challenge header describing the authentication scheme and related endpoint |
+| Bearer | Token type the client presents in requests to the registry |
+| realm | URL the client contacts to obtain a token |
+| service | Identifier of the registry service the token is issued for |
+| scope | Permissions required for the resource, e.g., repository and pull/push actions |
+| Authorization: Bearer | Header sent by the client when continuing requests after obtaining a token |
 
-**Docker Bearer Token Realm** trong Nexus cung cấp cơ chế tích hợp để registry và token service của Nexus thực hiện luồng xác thực này. Đây là **security realm của Nexus**, không phải tên repository, Docker connector hay một Docker Registry khác.
+The **Docker Bearer Token Realm** in Nexus provides the built-in mechanism for Nexus's registry and token service to perform this authentication flow. It is a **Nexus security realm**, not a repository name, a Docker connector, or a separate Docker Registry.
 
-### 2.1. Vì sao request đầu tiên có thể là 401 bình thường?
+### 2.1. Why Can the First Request Normally Be a 401?
 
-Một client chưa có token có thể gửi:
+A client without a token yet may send:
 
 ~~~http
 GET /v2/ HTTP/1.1
 Host: docker.example.internal
 ~~~
 
-Registry phản hồi challenge để client biết cách lấy token. Nếu client tiếp tục đúng flow, nó sẽ lấy token rồi thử lại. Vì vậy, chỉ thấy 401 ở request đầu tiên không đủ kết luận đăng nhập thất bại.
+The registry responds with a challenge so the client knows how to obtain a token. If the client follows the flow properly, it obtains the token and retries. Therefore, seeing a 401 on the first request alone is not sufficient to conclude login failed.
 
-Cần phân biệt:
+Distinguish between:
 
-- **Challenge hợp lệ:** header WWW-Authenticate có Bearer realm/service phù hợp và client có thể tiếp tục lấy token.
-- **Credential sai:** token service từ chối thông tin xác thực hoặc cấp token không có scope cần thiết.
-- **Thiếu quyền:** token không cấp action pull/push trên repository đích.
-- **Challenge sai URL:** realm trỏ hostname/path không truy cập được từ client.
-- **Proxy làm sai header:** reverse proxy xóa hoặc viết lại header/URL khiến client không hoàn tất được flow.
+- **Valid challenge:** the `WWW-Authenticate` header has an appropriate Bearer `realm`/`service` and the client can proceed to fetch a token.
+- **Invalid credentials:** the token service rejects the credentials or issues a token lacking the needed scope.
+- **Insufficient permissions:** the token does not grant pull/push actions on the target repository.
+- **Wrong challenge URL:** `realm` points to a hostname/path unreachable by the client.
+- **Proxy alters headers:** the reverse proxy strips or rewrites headers/URLs, preventing the client from completing the flow.
 
-### 2.2. Bearer token không giống password
+### 2.2. A Bearer Token Is Not the Same as a Password
 
-Password/token đầu vào từ docker login là thông tin xác thực của người dùng. Token Bearer được cấp sau challenge là credential dùng trong một request hoặc nhóm thao tác với scope nhất định, thời hạn nhất định theo cơ chế token service.
+The password/token provided to `docker login` is the user's authentication credential. The Bearer token issued after the challenge is a credential used for a specific request or set of operations with a defined scope and lifetime per the token service mechanism.
 
-Không nên coi token Bearer lấy được là password vĩnh viễn, cũng không ghi token ra log. Docker CLI thường lưu credential qua credential helper/store; không nên tự copy token từ debug output để dùng lại.
+Do not treat an issued Bearer token as a permanent password, and never log tokens. The Docker CLI typically stores credentials via a credential helper/store; do not manually copy tokens from debug output for reuse.
 
-## 3. Ba endpoint trong kiến trúc Docker/Nexus
+## 3. Three Endpoints in a Docker/Nexus Architecture
 
-Một hệ thống có thể công bố:
+A system might expose:
 
 ~~~text
 Docker hosted (push):
 docker-push.example.internal
 
-Docker group (pull nội bộ):
+Docker group (internal pull):
 docker-read.example.internal
 
-Docker proxy (pull upstream/cache):
+Docker proxy (upstream/cache pull):
 docker-proxy.example.internal
 ~~~
 
-Các hostname trên là **endpoint registry công khai** được reverse proxy hoặc Docker connector định tuyến tới repository tương ứng. Trong Nexus, repository vẫn có tên nội bộ ví dụ docker-hosted, docker-group, docker-hub-proxy.
+These hostnames are **public registry endpoints** routed by a reverse proxy or Docker connector to the corresponding repositories. Inside Nexus, repositories still have internal names such as `docker-hosted`, `docker-group`, and `docker-hub-proxy`.
 
-| Lớp | Vai trò | Ví dụ |
+| Layer | Role | Example |
 | --- | --- | --- |
-| Docker Registry endpoint | Hostname/cổng mà Docker CLI kết nối | docker-push.example.internal |
-| Nexus repository | Hosted/proxy/group bên trong Nexus | docker-hosted |
-| Docker Bearer Token Realm | Cơ chế security/token challenge | Bật trong Security Realms theo bản Nexus |
-| Nexus role/privilege | Quyết định pull/push tới repository | Role publisher hoặc consumer |
-| Upstream registry | Nguồn ngoài cho Docker proxy | Docker Hub hoặc private registry |
-| Reverse proxy/ingress | Định tuyến TLS tới Docker connector/Nexus | Host-based routing hoặc cấu hình được hỗ trợ |
+| Docker Registry endpoint | Hostname/port the Docker CLI connects to | docker-push.example.internal |
+| Nexus repository | Hosted/proxy/group inside Nexus | docker-hosted |
+| Docker Bearer Token Realm | Security/token challenge mechanism | Enabled in Security Realms per Nexus version |
+| Nexus role/privilege | Governs pull/push to repositories | Publisher or consumer role |
+| Upstream registry | External source for Docker proxy | Docker Hub or private registry |
+| Reverse proxy/ingress | Routes TLS traffic to Docker connectors/Nexus | Host-based routing or supported config |
 
-### 3.1. Hosted, proxy và group
+### 3.1. Hosted, Proxy, and Group
 
 ~~~mermaid
 flowchart LR
@@ -112,64 +112,64 @@ flowchart LR
   P --> U["Upstream Registry"]
 ~~~
 
-- **Hosted:** nhận image nội bộ do CI push.
-- **Proxy:** lấy và cache image từ upstream.
-- **Group:** tập hợp các repository Docker cùng định dạng để cung cấp một endpoint pull.
-- **Publisher** push vào hosted cụ thể.
-- **Consumer** pull qua group hoặc endpoint đọc được công bố.
+- **Hosted:** receives internal images pushed by CI.
+- **Proxy:** fetches and caches images from upstream.
+- **Group:** aggregates same-format Docker repositories to provide a single pull endpoint.
+- **Publishers** push to a specific hosted repository.
+- **Consumers** pull via the group or published read endpoint.
 
-Không publish vào group. Group là luồng đọc; việc hỗ trợ push và member routing phải theo loại repository và tính năng phiên bản. Thiết kế an toàn tách endpoint publish và pull để quyền của consumer không có khả năng upload.
+Do not publish to a group. A group is a read path; push support and member routing must align with repository types and version features. A safe design separates publish and pull endpoints so consumer credentials cannot upload.
 
-### 3.2. Docker connector và đường dẫn Registry V2
+### 3.2. Docker Connectors and Registry V2 Paths
 
-Docker client sử dụng API Registry V2, thường kiểm tra:
+Docker clients use the Registry V2 API, typically probing:
 
 ~~~text
 https://docker-read.example.internal/v2/
 ~~~
 
-Không lấy URL Maven/npm kiểu /repository/name rồi đặt thành Docker image hostname. Nexus Docker connector có thể sử dụng port riêng; reverse proxy có thể công bố hostname ở HTTPS 443 và chuyển request tới connector backend. Cách ánh xạ chính xác phải theo cấu hình Docker repository và hướng dẫn reverse proxy cho bản Nexus triển khai.
+Do not take a Maven/npm URL like `/repository/name` and use it as a Docker image hostname. Nexus Docker connectors can use dedicated ports; a reverse proxy can expose hostnames on HTTPS 443 and forward requests to backend connectors. The exact mapping must follow the Docker repository configuration and reverse proxy guidance for the deployed Nexus version.
 
-## 4. Cấu hình Docker Bearer Token Realm trong Nexus
+## 4. Configuring Docker Bearer Token Realm in Nexus
 
-### 4.1. Kiểm tra realm hiện tại
+### 4.1. Checking Current Realms
 
-Trong Nexus Repository 3, tài khoản được ủy quyền có thể kiểm tra khu vực quản trị bảo mật, thường nằm dưới **Administration → Security → Realms** hoặc mục tương ứng của phiên bản.
+In Nexus Repository 3, an authorized account can inspect the security administration area, typically under **Administration → Security → Realms** or the version-equivalent menu.
 
-Quy trình:
+Procedure:
 
-1. Đăng nhập bằng tài khoản quản trị được cấp quyền.
-2. Mở phần cấu hình **Security Realms**.
-3. Tìm realm có tên **Docker Bearer Token Realm**.
-4. Xác nhận realm này được đưa vào danh sách **Active/Selected Realms** theo thứ tự và cách cấu hình được bản Nexus hỗ trợ.
-5. Lưu thay đổi nếu cần, theo change control.
-6. Kiểm tra endpoint Docker Registry V2 từ client sau khi cấu hình.
-7. Ghi lại thời điểm, người thao tác và kết quả kiểm thử.
+1. Log in with an authorized administrator account.
+2. Open the **Security Realms** configuration.
+3. Locate the realm named **Docker Bearer Token Realm**.
+4. Confirm this realm is placed in the **Active/Selected Realms** list in the order and manner supported by the Nexus version.
+5. Save changes if needed, following change control.
+6. Test the Docker Registry V2 endpoint from a client after configuration.
+7. Record the timestamp, operator, and test results.
 
-Một số phiên bản Nexus có thể hiển thị realm ở danh sách Available/Active; chỉ việc thấy tên trong danh sách có sẵn **không chứng minh realm đang hoạt động**. Cần kiểm tra cấu hình đã lưu và challenge thực tế.
+Some Nexus versions show realms in Available/Active lists; merely seeing the name in the available list **does not prove the realm is active**. Check the saved configuration and the actual challenge response.
 
-### 4.2. Bật realm có ảnh hưởng gì?
+### 4.2. What Does Enabling the Realm Affect?
 
-Realm này giúp Nexus tham gia quá trình cấp/kiểm tra Bearer token dành cho Docker Registry API. Khi thay đổi active realms, cần hiểu tác động tới các luồng authentication khác trên Nexus. Không bật/tắt hàng loạt realm theo hướng dẫn chung mà chưa xem những cơ chế xác thực đang dùng trong instance.
+This realm enables Nexus to participate in issuing/validating Bearer tokens for the Docker Registry API. When changing active realms, understand the impact on other authentication flows in Nexus. Do not toggle realms in bulk based on generic guides without reviewing the authentication mechanisms currently in use on the instance.
 
-Sau khi bật, kiểm tra:
+After enabling, verify:
 
-- Challenge có WWW-Authenticate: Bearer hay không.
-- realm URL có hostname/path đúng và truy cập được từ Docker client.
-- Token service phản hồi phù hợp cho user thử nghiệm.
-- Scope pull/push được giới hạn đúng repository/action.
-- Client có thể thực hiện docker login, docker pull hoặc docker push tùy role.
-- Các luồng Maven/npm và đăng nhập UI/API không bị ảnh hưởng ngoài dự kiến.
+- Whether the challenge includes `WWW-Authenticate: Bearer`.
+- Whether the `realm` URL has the right hostname/path and is reachable from Docker clients.
+- Whether the token service responds properly for a test user.
+- Whether pull/push scopes are restricted to the right repositories/actions.
+- Whether clients can run `docker login`, `docker pull`, or `docker push` according to their roles.
+- That Maven/npm flows and UI/API logins are not unexpectedly affected.
 
-### 4.3. Thứ tự realm và xác thực chung
+### 4.3. Realm Order and General Authentication
 
-Nexus có nhiều security realms phục vụ các kiểu xác thực khác nhau. Cấu hình active realm là cấu hình cấp hệ thống, nên phải xem xét ảnh hưởng tổng thể và hướng dẫn phiên bản. Docker Bearer Token Realm không thay thế user database/LDAP/SSO; nó phối hợp với hệ thống xác thực/ủy quyền của Nexus để cấp quyền Docker phù hợp.
+Nexus has multiple security realms for different authentication mechanisms. Active realm settings are system-wide, so evaluate overall impact and version-specific guidance. Docker Bearer Token Realm does not replace user databases/LDAP/SSO; it works alongside Nexus's authentication/authorization system to grant appropriate Docker permissions.
 
-Nếu người dùng có thể đăng nhập UI bằng LDAP nhưng Docker CLI không lấy được token, điều đó không tự chứng minh realm LDAP lỗi. Cần xem challenge, token service, danh tính được xác thực và quyền repository riêng.
+If a user can log into the UI via LDAP but the Docker CLI fails to obtain a token, that alone does not prove the LDAP realm is broken. Separately inspect the challenge, token service, authenticated identity, and repository permissions.
 
-## 5. Luồng xác thực end-to-end
+## 5. End-to-End Authentication Flow
 
-### 5.1. Challenge và token
+### 5.1. Challenge and Token
 
 ~~~mermaid
 sequenceDiagram
@@ -179,119 +179,119 @@ sequenceDiagram
   participant A as Nexus Authentication/RBAC
   D->>R: GET /v2/
   R-->>D: 401 + WWW-Authenticate: Bearer realm/service
-  D->>T: Yêu cầu token theo challenge
-  Note over D,T: Credential được cung cấp theo cơ chế login/config
-  T->>A: Xác thực identity và kiểm tra scope
-  A-->>T: Kết quả identity/permissions
-  T-->>D: Token Bearer có scope được cấp
-  D->>R: Request manifest/layer + Authorization: Bearer
-  R->>A: Xác minh token và quyền
-  A-->>R: Cho phép hoặc từ chối
-  R-->>D: Manifest/layer hoặc lỗi
+  D->>T: Request token per challenge
+  Note over D,T: Credentials supplied per login/config mechanism
+  T->>A: Authenticate identity and check scope
+  A-->>T: Identity/permissions result
+  T-->>D: Bearer token with granted scope
+  D->>R: Manifest/layer request + Authorization: Bearer
+  R->>A: Verify token and permissions
+  A-->>R: Allow or deny
+  R-->>D: Manifest/layer or error
 ~~~
 
-Đây là mô hình khái niệm. Chi tiết endpoint, header, caching token và request có thể khác tùy client/phiên bản; luôn đọc challenge thực tế.
+This is a conceptual model. Exact endpoints, headers, token caching, and requests may vary by client/version; always inspect the live challenge.
 
-### 5.2. Phân tích các bước
+### 5.2. Step-by-Step Analysis
 
-**Bước 1: Docker client kết nối registry.** Client truy cập /v2/ hoặc endpoint manifest. Nếu chưa có token phù hợp, registry yêu cầu xác thực.
+**Step 1: Docker client connects to the registry.** The client hits `/v2/` or a manifest endpoint. Without a valid token, the registry requires authentication.
 
-**Bước 2: Registry gửi challenge.** Header WWW-Authenticate cho client biết scheme, realm, service và scope theo tài nguyên được yêu cầu.
+**Step 2: Registry sends a challenge.** The `WWW-Authenticate` header tells the client the scheme, realm, service, and scope for the requested resource.
 
-**Bước 3: Client yêu cầu token.** Client giao tiếp với token service theo URL realm và cung cấp credential theo cơ chế client hỗ trợ. Nếu login chưa được thực hiện, client có thể yêu cầu người dùng đăng nhập hoặc nhận lỗi.
+**Step 3: Client requests a token.** The client contacts the token service at the `realm` URL and supplies credentials per client support. If not logged in, the client may prompt the user or error out.
 
-**Bước 4: Nexus xác thực identity.** Nexus xác định user/service account qua realm và credential phù hợp.
+**Step 4: Nexus authenticates the identity.** Nexus identifies the user/service account via the appropriate realm and credentials.
 
-**Bước 5: Nexus đánh giá quyền.** Token service kiểm tra quyền pull/push cho repository/action. User có quyền pull không mặc nhiên có quyền push.
+**Step 5: Nexus evaluates permissions.** The token service checks pull/push permissions for the repository/action. A user with pull permission does not automatically have push permission.
 
-**Bước 6: Token được cấp.** Token chỉ mang các scope được phép theo cơ chế token service, thường có thời hạn.
+**Step 6: Token is issued.** The token only carries permitted scopes per the token service mechanism and typically has an expiration.
 
-**Bước 7: Client gửi request có Bearer token.** Registry xác minh token và quyền trước khi trả manifest/layer hoặc nhận upload.
+**Step 7: Client sends requests with the Bearer token.** The registry validates the token and permissions before returning manifests/layers or accepting uploads.
 
-Nếu token bị từ chối, hãy xác định lỗi nằm ở token endpoint hay registry resource endpoint. Hai endpoint có thể có hostname/path khác nhau trong kiến trúc reverse proxy.
+If the token is rejected, determine whether the failure is at the token endpoint or the registry resource endpoint. Those two endpoints may have different hostnames/paths in a reverse proxy setup.
 
-### 5.3. Pull và push yêu cầu action khác nhau
+### 5.3. Pull and Push Require Different Actions
 
-Ví dụ scope theo kiểu Registry V2:
+Example Registry V2 style scopes:
 
 ~~~text
 repository:platform/billing-api:pull
 repository:platform/billing-api:pull,push
 ~~~
 
-Đây là ví dụ biểu diễn scope, không phải giá trị cần tự nhập vào Nexus. Client/registry tạo scope trong challenge; token service cấp action theo privilege thực tế của user.
+These are illustrative scope representations, not values to manually enter into Nexus. Clients/registries construct scopes in challenges; the token service grants actions based on the user's actual privileges.
 
-| Thao tác | Action thường liên quan | Yêu cầu |
+| Operation | Typical Action Involved | Requirement |
 | --- | --- | --- |
-| Pull image | pull | Read/pull privilege trên repository |
-| Push image | push, thường cần đọc/kiểm tra metadata liên quan | Upload/push privilege theo cấu hình Nexus |
-| Xem manifest | Pull/read | Quyền đọc image path |
-| Upload layer/manifest | Push/write | Đúng hosted endpoint và quyền ghi |
-| Xóa image | Delete | Quyền riêng, không cấp mặc định cho publisher |
+| Pull image | pull | Read/pull privilege on repository |
+| Push image | push, often requires related read/metadata checks | Upload/push privilege per Nexus config |
+| Inspect manifest | Pull/read | Read permission on image path |
+| Upload layer/manifest | Push/write | Exact hosted endpoint and write permission |
+| Delete image | Delete | Dedicated privilege, not granted to publishers by default |
 
-Tên privilege chính xác có thể thay đổi theo phiên bản và format. Kiểm tra danh mục privilege trong Nexus thay vì suy ra từ scope string hoặc tự tạo tên role không tồn tại.
+Exact privilege names can vary by version and format. Check the privilege list inside Nexus instead of guessing from scope strings or inventing non-existent role names.
 
-## 6. Tạo role và cấp quyền tối thiểu
+## 6. Creating Roles and Assigning Least Privilege
 
-### 6.1. Tách consumer và publisher
+### 6.1. Separating Consumers and Publishers
 
-| Identity/role | Endpoint | Quyền |
+| Identity/Role | Endpoint | Permissions |
 | --- | --- | --- |
 | docker-consumer | Docker group/read | Pull |
-| ci-billing-publisher | Docker hosted/push | Push vào image namespace được giao |
-| ci-platform-publisher | Docker hosted/push | Push vào namespace Platform tương ứng |
-| nexus-operator | Nexus Administration | Quản trị connector, realm, repository và xử lý sự cố theo trách nhiệm |
-| docker-auditor | Endpoint/log/report | Read-only hoặc quyền audit được duyệt |
+| ci-billing-publisher | Docker hosted/push | Push to assigned image namespace |
+| ci-platform-publisher | Docker hosted/push | Push to corresponding Platform namespace |
+| nexus-operator | Nexus Administration | Administer connectors, realms, repositories, and troubleshoot per duties |
+| docker-auditor | Endpoint/logs/reports | Read-only or approved audit permissions |
 
-Không dùng tài khoản admin cho Docker CLI trong CI. Một pipeline build billing-api không cần quyền xóa image của team khác hoặc thay Docker Bearer Token Realm.
+Do not use an admin account for Docker CLI in CI. A pipeline building `billing-api` does not need permissions to delete another team's images or modify the Docker Bearer Token Realm.
 
-### 6.2. Quy trình cấu hình user/role
+### 6.2. User/Role Configuration Workflow
 
-Tùy hệ thống quản lý danh tính (Nexus local user, LDAP, SSO hoặc service account), quy trình tổng quát:
+Depending on the identity system (Nexus local users, LDAP, SSO, or service accounts), the general workflow is:
 
-1. Xác định user hoặc service account cho consumer/publisher.
-2. Tạo role hoặc nhóm gắn với privilege Docker phù hợp.
-3. Giới hạn privilege theo repository/format và phạm vi được hỗ trợ.
-4. Gán role cho identity.
-5. Xác minh account consumer pull được image đã được phép.
-6. Xác minh consumer không push được.
-7. Xác minh publisher push được vào hosted được giao.
-8. Xác minh publisher không được quyền delete/admin nếu không cần.
-9. Lưu owner và ngày review.
+1. Identify the user or service account for the consumer/publisher.
+2. Create a role or group bound to the appropriate Docker privileges.
+3. Scope privileges by repository/format and supported boundaries.
+4. Assign the role to the identity.
+5. Verify the consumer account can pull permitted images.
+6. Verify the consumer cannot push.
+7. Verify the publisher can push to the assigned hosted repository.
+8. Verify the publisher lacks delete/admin permissions if unnecessary.
+9. Document the owner and review date.
 
-Một role có tên docker-pull-platform hoặc docker-push-billing chỉ là quy ước đặt tên nội bộ. Tạo role cần gắn những privilege thực tế của Nexus.
+Role names like `docker-pull-platform` or `docker-push-billing` are purely internal naming conventions. Creating a role requires attaching actual Nexus privileges.
 
-### 6.3. Anonymous access
+### 6.3. Anonymous Access
 
-Nếu anonymous access được bật, một số request pull có thể không cần docker login. Điều này có thể phù hợp với registry chỉ chứa artifact công khai, nhưng rủi ro cao nếu group chứa image nội bộ.
+If anonymous access is enabled, some pull requests may work without `docker login`. This may suit registries containing only public artifacts, but poses high risk if a group contains internal images.
 
-Khi kiểm thử, phân biệt:
+When testing, distinguish between:
 
-- Pull thành công không cần login vì endpoint cho anonymous read.
-- Pull thành công vì Docker credential store có sẵn identity.
-- Push bị từ chối vì user chỉ có read.
-- Token challenge vẫn xuất hiện nhưng anonymous scope được cấp theo policy.
+- Pull succeeds without login because the endpoint allows anonymous read.
+- Pull succeeds because the Docker credential store already holds an identity.
+- Push is denied because the user only has read permissions.
+- Token challenge still appears, but an anonymous scope is granted per policy.
 
-Nếu cần image nội bộ private, kiểm tra quyền anonymous trên repository/group. Không mặc định docker login thành công nghĩa là endpoint private: image có thể vẫn được pull ẩn danh.
+If internal images must be private, check anonymous permissions on the repository/group. Do not assume `docker login` succeeding means the endpoint is private: the image might still be pullable anonymously.
 
-## 7. Kiểm tra challenge bằng curl
+## 7. Inspecting the Challenge with curl
 
-### 7.1. Gửi request tới /v2/
+### 7.1. Sending a Request to /v2/
 
-Với registry HTTPS công khai trong ví dụ:
+For the illustrative HTTPS registry:
 
 ~~~bash
 curl -sS -D - -o /dev/null https://docker-read.example.internal/v2/
 ~~~
 
-Xem các trường:
+Inspect these fields:
 
-- HTTP status, thường có thể là 200 khi anonymous access được cho phép hoặc 401 khi cần challenge.
-- WWW-Authenticate: scheme và tham số Bearer.
-- Docker-Distribution-Api-Version nếu registry công bố.
-- Location nếu có redirect; đích redirect có thể ảnh hưởng TLS/auth.
+- HTTP status, commonly `200` if anonymous access is permitted or `401` when a challenge is required.
+- `WWW-Authenticate`: scheme and Bearer parameters.
+- `Docker-Distribution-Api-Version` if advertised by the registry.
+- `Location` if redirected; redirect targets can affect TLS/auth.
 
-Challenge mẫu:
+Sample challenge:
 
 ~~~http
 HTTP/1.1 401 Unauthorized
@@ -301,53 +301,53 @@ WWW-Authenticate: Bearer realm="https://docker-read.example.internal/service/tok
 Docker-Distribution-Api-Version: registry/2.0
 ~~~
 
-Giá trị trên chỉ minh họa. **Không copy URL realm/service này vào cấu hình cố định**. Hãy lấy header response thực tế; token endpoint có thể được Nexus công bố dưới path khác.
+The values above are illustrative only. **Do not hardcode this realm/service URL into static configurations**. Read the actual response headers; the token endpoint may be exposed by Nexus under a different path.
 
-### 7.2. Đọc header an toàn
+### 7.2. Reading Headers Safely
 
-Lệnh trên không gửi password/token. Tuy vậy, khi chia sẻ output, hãy xem có thông tin nội bộ nhạy cảm trong hostname hoặc header hay không. Không dùng curl -v với credential thật trong log công khai.
+The command above sends no password/token. However, when sharing output, check whether sensitive internal information appears in hostnames or headers. Never run `curl -v` with real credentials in public logs.
 
-Không dùng một lệnh curl GET /v2/ trả 401 làm tiêu chí thất bại duy nhất. Nếu header challenge hợp lệ, đó có thể là bước đầu của authentication flow.
+Do not use a `curl GET /v2/` returning `401` as the sole failure criterion. If the challenge header is valid, it may simply be the initial step of the authentication flow.
 
-### 7.3. Theo dõi token realm có truy cập được không
+### 7.3. Checking Token Realm Reachability
 
-Sau khi đọc challenge, xác nhận hostname trong realm phân giải và truy cập HTTPS từ môi trường Docker client. Nếu là URL nội bộ sau reverse proxy, DNS và TLS certificate phải đúng với hostname được công bố.
+After reading the challenge, confirm the hostname in `realm` resolves and is reachable over HTTPS from the Docker client environment. If it is an internal URL behind a reverse proxy, DNS and TLS certificates must match the advertised hostname.
 
-Không tự thêm credential vào URL token endpoint hoặc phát lại token từ debug output. Hãy để Docker CLI thực hiện flow bằng docker login với credential store được bảo vệ.
+Do not manually append credentials to the token endpoint URL or replay tokens from debug output. Let the Docker CLI execute the flow via `docker login` with a protected credential store.
 
-## 8. Kiểm chứng bằng Docker CLI
+## 8. Verifying with Docker CLI
 
-### 8.1. Đăng nhập registry
+### 8.1. Logging into the Registry
 
-Dùng tài khoản thử đã được cấp quyền:
+Use a test account granted appropriate permissions:
 
 ~~~bash
 docker login docker-read.example.internal
 ~~~
 
-Docker CLI sẽ yêu cầu username/password hoặc token theo cách client đang dùng. Với CI, cung cấp secret qua secret store và cơ chế non-interactive thích hợp, tránh để password xuất hiện trong process arguments, shell history hoặc build log.
+Docker CLI prompts for username/password or token per client setup. In CI, supply secrets from a secret store via non-interactive mechanisms, ensuring passwords never appear in process arguments, shell history, or build logs.
 
-Nếu hệ thống hỗ trợ Docker credential helper, cấu hình helper để Docker không ghi credential dạng rõ vào tệp cấu hình. Không commit ~/.docker/config.json có thông tin xác thực vào Git.
+If the system supports a Docker credential helper, configure the helper so Docker does not write plaintext credentials to config files. Never commit `~/.docker/config.json` containing credentials to Git.
 
-### 8.2. Pull image được phép
+### 8.2. Pulling a Permitted Image
 
 ~~~bash
 docker pull docker-read.example.internal/platform/billing-api:2.4.0
 ~~~
 
-Nếu image private và consumer được phép pull, lệnh phải hoàn tất sau challenge/token. Ghi image reference, identity thử, thời điểm và kết quả.
+If the image is private and the consumer is permitted to pull, the command should complete after the challenge/token exchange. Record the image reference, test identity, timestamp, and result.
 
-Có thể xem thông tin image:
+You can inspect image metadata:
 
 ~~~bash
 docker image inspect docker-read.example.internal/platform/billing-api:2.4.0
 ~~~
 
-Image inspect cho biết metadata tại client, không phải bằng chứng đầy đủ về member Nexus đã phục vụ image. Cần đối chiếu log Nexus/group và digest/manifest.
+`image inspect` shows client-side metadata, not full proof of which Nexus member served the image. Cross-check Nexus/group logs and digests/manifests.
 
-### 8.3. Push từ publisher
+### 8.3. Pushing from a Publisher
 
-Đăng nhập vào endpoint hosted/push được công bố:
+Log into the published hosted/push endpoint:
 
 ~~~bash
 docker login docker-push.example.internal
@@ -355,240 +355,240 @@ docker tag billing-api:2.4.0 docker-push.example.internal/platform/billing-api:2
 docker push docker-push.example.internal/platform/billing-api:2.4.0
 ~~~
 
-Không push vào hostname group/read. Nếu cùng một registry hostname phục vụ nhiều repository theo port/path, hãy dùng chính xác endpoint mà operator cung cấp.
+Do not push to the group/read hostname. If a single registry hostname serves multiple repositories via ports/paths, use the exact endpoint provided by the operator.
 
-Sau push, xác minh image có thể pull qua endpoint đọc:
+After pushing, verify the image can be pulled via the read endpoint:
 
 ~~~bash
 docker pull docker-read.example.internal/platform/billing-api:2.4.0
 ~~~
 
-Consumer chỉ được pull khi group chứa member hosted và quyền read cho phép.
+Consumers can pull only when the group contains the hosted member and read permissions allow it.
 
-### 8.4. Kiểm thử âm tính
+### 8.4. Negative Testing
 
-Để chứng minh phân quyền:
+To prove access segregation:
 
-| Test | Identity | Hành động | Kỳ vọng |
+| Test | Identity | Action | Expected |
 | --- | --- | --- | --- |
-| A | Consumer | Pull image được phép | Thành công |
-| B | Consumer | Push lên hosted | Bị từ chối |
-| C | Publisher Billing | Push image thuộc namespace được giao | Thành công |
-| D | Publisher Billing | Push vào repository/namespace ngoài phạm vi | Bị từ chối nếu quyền đã được giới hạn |
-| E | Anonymous | Pull image private | Bị từ chối |
-| F | Không login | GET /v2/ | Challenge hoặc phản hồi theo anonymous policy |
+| A | Consumer | Pull permitted image | Succeeds |
+| B | Consumer | Push to hosted | Denied |
+| C | Publisher Billing | Push image in assigned namespace | Succeeds |
+| D | Publisher Billing | Push to out-of-scope repository/namespace | Denied if permissions are scoped |
+| E | Anonymous | Pull private image | Denied |
+| F | Not logged in | GET /v2/ | Challenge or response per anonymous policy |
 
-Chạy các test với account lab được cấp phép; không dùng tài khoản admin để thử quyền của consumer.
+Run tests with authorized lab accounts; never use an admin account to test consumer permissions.
 
-## 9. TLS, Docker daemon và reverse proxy
+## 9. TLS, Docker Daemon, and Reverse Proxies
 
-### 9.1. HTTPS là điều kiện quan trọng
+### 9.1. HTTPS Is Essential
 
-Registry endpoint nên sử dụng HTTPS với certificate mà Docker daemon tin cậy. Docker CLI kết nối tới Docker daemon, và daemon là thành phần thực hiện network operations. Cài CA ở shell client nhưng daemon chạy trên host/VM/container khác có thể không giải quyết được trust.
+Registry endpoints should use HTTPS with certificates trusted by the Docker daemon. The Docker CLI talks to the Docker daemon, and the daemon performs the network operations. Installing a CA in a client shell while the daemon runs on another host/VM/container may fail to establish trust.
 
-Kiểm tra certificate bao phủ hostname registry; full chain có CA phù hợp; hostname trong Docker image reference khớp certificate; đồng hồ máy/runner không sai đáng kể; token realm hostname cũng có certificate được tin cậy; reverse proxy không trả certificate của một virtual host khác.
+Verify the certificate covers the registry hostname; the full chain includes the appropriate CA; the hostname in the Docker image reference matches the certificate; machine/runner clocks are accurate; the token realm hostname also has a trusted certificate; and the reverse proxy does not serve a certificate from another virtual host.
 
-### 9.2. Docker daemon certificate trust
+### 9.2. Docker Daemon Certificate Trust
 
-Trên Linux Docker Engine, CA cho registry nội bộ thường được cấu hình theo thư mục certificate dành riêng cho registry hostname/port, tùy cách cài Docker. Sau khi cài CA, kiểm tra Docker daemon đã nhận cấu hình mới theo quy trình vận hành nền tảng.
+On Linux Docker Engine, CAs for internal registries are typically configured in a certificate directory named for the registry hostname/port, depending on the Docker installation. After installing the CA, verify the Docker daemon picked up the new configuration per platform operational procedures.
 
-Không bật insecure-registries như một cách khắc phục mặc định. Nó làm suy yếu bảo vệ TLS và có thể khiến thông tin xác thực/image truyền qua kết nối không được xác minh. Nếu lab cô lập cần thử HTTP, phải giới hạn vào môi trường không chứa secret và không áp dụng cho production.
+Do not enable `insecure-registries` as a default fix. It weakens TLS protection and can expose credentials/images over unverified connections. If an isolated lab requires testing HTTP, restrict it to environments with no secrets and never apply it to production.
 
-### 9.3. Reverse proxy phải giữ challenge và header
+### 9.3. Reverse Proxies Must Preserve Challenges and Headers
 
-Nếu Nexus nằm sau Nginx/ingress/load balancer, proxy cần:
+If Nexus sits behind Nginx/ingress/load balancer, the proxy must:
 
-- Chuyển đúng Docker Registry API path tới đúng connector.
-- Giữ các header authentication quan trọng như WWW-Authenticate và Authorization theo cấu hình an toàn.
-- Không viết lại realm thành hostname nội bộ mà Docker client không truy cập được.
-- Giữ scheme HTTPS đúng trong URL được Nexus công bố.
-- Cho phép request body và upload lớn, timeout phù hợp với layer.
-- Chuyển tiếp host/proto theo hướng dẫn Nexus và cấu hình ứng dụng.
+- Forward the exact Docker Registry API paths to the right connector.
+- Preserve key authentication headers such as `WWW-Authenticate` and `Authorization` securely.
+- Not rewrite `realm` to an internal hostname unreachable by Docker clients.
+- Preserve the proper HTTPS scheme in URLs advertised by Nexus.
+- Allow large request bodies and uploads, with timeouts suited to layers.
+- Forward host/proto per Nexus guidance and application config.
 
-Một lỗi thường gặp: UI Nexus chạy ở https://nexus.example.internal, nhưng challenge đưa client tới http://nexus-node:8081/... Docker client từ bên ngoài không truy cập được hostname/backend đó. Cần kiểm tra public base URL, connector/reverse proxy và thông tin host/proto được Nexus dùng để tạo challenge.
+A common error: Nexus UI runs at `https://nexus.example.internal`, while the challenge sends clients to `http://nexus-node:8081/...` External Docker clients cannot reach that backend hostname. Check the public base URL, connector/reverse proxy, and host/proto headers Nexus uses to construct challenges.
 
-### 9.4. Port connector và hostname
+### 9.4. Port Connectors and Hostnames
 
-Nexus Docker connector có thể gắn với port riêng cho từng repository. Reverse proxy có thể ánh xạ hostnames:
+Nexus Docker connectors can bind to dedicated ports per repository. A reverse proxy can map hostnames:
 
 ~~~text
 docker-push.example.internal:443 -> Nexus Docker hosted connector
 docker-read.example.internal:443 -> Nexus Docker group connector
 ~~~
 
-Cổng backend là ví dụ; không coi 5001/5002 hoặc một port bất kỳ là mặc định. Operator cần cung cấp rõ external endpoint, mapping và certificate. Nếu Docker CLI dùng hostname có port khác 443, image reference và certificate phải phù hợp chính xác với hostname:port đó.
+Backend ports are examples; do not assume `5001`/`5002` or any specific port is the default. Operators must clearly provide external endpoints, mappings, and certificates. If the Docker CLI uses a hostname with a non-443 port, image references and certificates must match that exact `hostname:port`.
 
-## 10. Token scope và quyền theo image namespace
+## 10. Token Scope and Permissions by Image Namespace
 
-### 10.1. Scope giới hạn repository/action
+### 10.1. Repository/Action Scoped Tokens
 
-Ví dụ:
+Example:
 
 ~~~text
 repository:platform/billing-api:pull
 repository:platform/billing-api:pull,push
 ~~~
 
-Scope thực tế được tạo từ request và policy. Không yêu cầu publisher token với quyền rộng nếu CI chỉ publish một namespace. Việc giới hạn đến mức path cụ thể phụ thuộc khả năng privilege/repository của Nexus; nếu không hỗ trợ phân tách theo image path trong cùng repository như mong muốn, hãy tạo ranh giới repository hoặc danh tính phù hợp.
+Actual scopes are constructed from requests and policies. Do not request broad publisher tokens if CI only publishes to one namespace. Restricting to specific paths depends on Nexus privilege/repository capabilities; if path-level separation within one repository is not supported as desired, establish appropriate repository or identity boundaries.
 
-### 10.2. Docker image path khác Nexus repository name
+### 10.2. Docker Image Path Differs from Nexus Repository Name
 
-Một Docker image reference:
+A Docker image reference:
 
 ~~~text
 docker-push.example.internal/platform/billing-api:2.4.0
 ~~~
 
-Trong đó hostname là registry endpoint; platform/billing-api là image repository path; 2.4.0 là tag. Nexus repository có thể tên docker-hosted. Ba khái niệm này không được nhập nhằng khi tạo role hoặc xem scope.
+Here, the hostname is the registry endpoint; `platform/billing-api` is the image repository path; `2.4.0` is the tag. The Nexus repository might be named `docker-hosted`. These three concepts must not be conflated when creating roles or reading scopes.
 
-### 10.3. Tách quyền xóa
+### 10.3. Separating Delete Permissions
 
-Xóa manifest/tag/image có thể ảnh hưởng các deployment đang tham chiếu. Không cấp quyền delete cho publisher chỉ vì cần push. Tách vai trò pull-only consumer, push-limited publisher, cleanup/operator được duyệt và Nexus administrator. Nếu tổ chức dùng cleanup task, kiểm tra task có thể xóa dữ liệu theo tag/tuổi/dung lượng thế nào. Quyền publish không đồng nghĩa quyền dọn repository.
+Deleting manifests/tags/images can break running deployments referencing them. Do not grant delete permissions to publishers just because they need push. Separate pull-only consumers, push-limited publishers, authorized cleanup/operators, and Nexus administrators. If the organization uses cleanup tasks, verify how tasks delete data by tag/age/size. Publish permission does not equate to repository cleanup permission.
 
-## 11. Phân biệt Nexus Bearer Realm với upstream registry authentication
+## 11. Distinguishing Nexus Bearer Realm from Upstream Registry Authentication
 
-Một Docker proxy có thể lấy image từ Docker Hub hoặc private registry. Có hai luồng xác thực khác nhau:
+A Docker proxy may fetch images from Docker Hub or private registries. There are two distinct authentication flows:
 
 ~~~mermaid
 flowchart LR
-  D["Docker client"] -->|"Bearer token từ Nexus"| N["Nexus Docker proxy"]
-  N -->|"Upstream token/auth nếu cần"| U["Docker Hub / private registry"]
+  D["Docker client"] -->|"Bearer token from Nexus"| N["Nexus Docker proxy"]
+  N -->|"Upstream token/auth if needed"| U["Docker Hub / private registry"]
 ~~~
 
-**Luồng 1 — Client → Nexus:** Docker Bearer Token Realm giúp Nexus thực hiện challenge/token với Docker client. Tài khoản consumer/publisher được đánh giá qua Nexus security và privileges.
+**Flow 1 — Client → Nexus:** Docker Bearer Token Realm enables Nexus to perform challenge/token authentication with Docker clients. Consumer/publisher accounts are evaluated via Nexus security and privileges.
 
-**Luồng 2 — Nexus → Upstream:** proxy có thể cần cấu hình upstream credentials, Docker Hub index hoặc xử lý token challenge của registry ngoài. Cấu hình này thuộc repository proxy/HTTP client theo format và phiên bản.
+**Flow 2 — Nexus → Upstream:** The proxy may require upstream credentials, Docker Hub index settings, or handling external registry token challenges. These settings belong to the proxy repository/HTTP client per format and version.
 
-Bật Docker Bearer Token Realm **không tự cấp credential Docker Hub cho Nexus proxy**. Ngược lại, cấu hình upstream account đúng cũng không tự cho consumer đăng nhập được vào Docker endpoint Nexus.
+Enabling Docker Bearer Token Realm **does not automatically provide Docker Hub credentials to Nexus proxies**. Conversely, valid upstream account settings do not automatically allow consumers to log into the Nexus Docker endpoint.
 
-### 11.1. Ví dụ Docker Hub proxy
+### 11.1. Docker Hub Proxy Example
 
 ~~~text
 Nexus repository: docker-hub-proxy
 Type:             docker / proxy
-Upstream:         Docker Hub (cấu hình đúng theo mẫu Nexus version)
+Upstream:         Docker Hub (configured per Nexus version template)
 Consumer:         docker-read.example.internal
 ~~~
 
-Docker Hub có cơ chế token, giới hạn pull và cấu hình index đặc thù. Hãy theo cấu hình Docker Hub proxy được phiên bản Nexus hỗ trợ, đo cache miss với image chưa có trong cache và kiểm tra quota/429. Không dùng request pull từ cache để kết luận upstream credential vẫn hợp lệ.
+Docker Hub has specific token mechanisms, pull limits, and index configurations. Follow the Docker Hub proxy setup supported by the Nexus version, test cache misses with uncached images, and monitor quotas/429s. Do not use a cached pull request to conclude upstream credentials are still valid.
 
-## 12. Troubleshooting: từ challenge đến manifest/layer
+## 12. Troubleshooting: From Challenge to Manifest/Layer
 
-| Triệu chứng | Nguyên nhân cần kiểm tra | Bằng chứng |
+| Symptom | Causes to Check | Evidence |
 | --- | --- | --- |
-| GET /v2/ trả 401 + Bearer challenge | Có thể là challenge bình thường | WWW-Authenticate, realm/service/scope |
-| Không có WWW-Authenticate phù hợp | Realm chưa active, proxy làm mất header hoặc sai endpoint | Security Realms, response trực tiếp và qua ingress |
-| Token realm URL không truy cập được | Host/proto/path công bố sai, DNS/TLS hoặc reverse proxy | URL trong challenge, status/token-service log |
-| docker login thất bại | Credential sai, realm/token service hoặc endpoint sai | Client output, challenge và Nexus auth log |
-| Login được nhưng pull 403 | Identity thiếu pull privilege hoặc scope bị giới hạn | Role, repository privilege, token scope |
-| Login được nhưng push 403 | Thiếu push privilege hoặc đang dùng endpoint/group sai | Hosted endpoint, publisher role |
-| Pull 404 | Image path/tag sai, group thiếu member hoặc manifest không tồn tại | Browse, group members, manifest request |
-| Push trả 404/405 | Sai Docker connector hoặc host route | Repository connector, proxy mapping |
-| TLS certificate error | Docker daemon không trust CA hoặc hostname mismatch | Certificate chain, daemon trust config |
-| /v2/ trả HTML/UI page | Trỏ hostname tới Nexus UI thay vì Docker connector | Reverse proxy route và connector |
-| Token có nhưng request tiếp theo vẫn 401 | Token service/scope/service mismatch hoặc header không tới registry | Challenge và Authorization forwarding (không log token) |
-| Upload layer timeout/413/502 | Body limit, buffering hoặc timeout proxy/backend | Ingress logs, request size, Nexus log |
-| Cache hit pull được, cache miss thất bại | Nexus outbound/upstream auth, DNS/TLS hoặc rate limit | Proxy remote config và upstream response |
-| Docker Hub 429 | Upstream rate limit/quota | Response header, tải đồng thời và upstream account |
-| Consumer không login vẫn pull được image private | Anonymous read đang rộng hoặc endpoint khác | Anonymous role, test từ client sạch |
-| Token realm hoạt động với hosted nhưng fail ở group | Scope/repository path hoặc endpoint group chưa đúng | Challenge theo từng hostname/repository |
+| GET /v2/ returns 401 + Bearer challenge | May be normal challenge | `WWW-Authenticate`, realm/service/scope |
+| No proper WWW-Authenticate | Realm inactive, proxy stripped header, or wrong endpoint | Security Realms, direct vs. ingress response |
+| Token realm URL unreachable | Wrong advertised host/proto/path, DNS/TLS, or reverse proxy | URL in challenge, status/token-service logs |
+| `docker login` fails | Wrong credentials, realm/token service, or endpoint | Client output, challenge, and Nexus auth logs |
+| Login works but pull 403 | Identity lacks pull privilege or scope restricted | Roles, repository privileges, token scope |
+| Login works but push 403 | Lacks push privilege or using wrong endpoint/group | Hosted endpoint, publisher role |
+| Pull 404 | Wrong image path/tag, group missing member, or manifest missing | Browse, group members, manifest requests |
+| Push returns 404/405 | Wrong Docker connector or host route | Repository connector, proxy mapping |
+| TLS certificate error | Docker daemon does not trust CA or hostname mismatch | Certificate chain, daemon trust config |
+| /v2/ returns HTML/UI page | Hostname points to Nexus UI instead of Docker connector | Reverse proxy route and connector |
+| Have token but next request still 401 | Token service/scope/service mismatch or header not reaching registry | Challenge and `Authorization` forwarding (do not log token) |
+| Layer upload timeout/413/502 | Body limit, buffering, or proxy/backend timeout | Ingress logs, request size, Nexus logs |
+| Cache hit pulls, cache miss fails | Nexus outbound/upstream auth, DNS/TLS, or rate limit | Proxy remote config and upstream response |
+| Docker Hub 429 | Upstream rate limit/quota | Response headers, concurrency, and upstream account |
+| Consumer pulls private image without login | Anonymous read too broad or different endpoint | Anonymous role, test from clean client |
+| Token realm works on hosted but fails on group | Scope/repository path or group endpoint misconfigured | Challenge per hostname/repository |
 
-Không dùng một mã HTTP để kết luận nguyên nhân. Một 401 tại registry có thể là challenge hợp lệ; một 403 ở token service khác với 403 khi tải manifest; một 404 có thể là sai tag hoặc group không chứa member.
+Do not use a single HTTP status code to conclude root cause. A 401 at the registry may be a valid challenge; a 403 at the token service differs from a 403 when fetching a manifest; a 404 may be a wrong tag or missing group member.
 
-### 12.1. Checklist điều tra theo lớp
+### 12.1. Layered Investigation Checklist
 
-1. **Endpoint:** hostname/port có trỏ Docker connector không?
-2. **TLS:** Docker daemon và token realm có trust certificate không?
-3. **Challenge:** response /v2/ có WWW-Authenticate hợp lệ không?
-4. **Realm:** Docker Bearer Token Realm đã active và cấu hình đã lưu chưa?
-5. **Token service:** URL realm có truy cập được và trả token cho identity thử không?
-6. **Identity:** người dùng/service account được xác thực như mong đợi không?
-7. **Scope:** token yêu cầu pull hay push trên đúng image repository?
-8. **RBAC:** role có privilege phù hợp không?
-9. **Repository:** hosted/proxy/group đang ở trạng thái Online, đúng members và connector không?
-10. **Upstream:** nếu proxy cache miss, Nexus có kết nối được upstream không?
-11. **Proxy:** reverse/forward proxy có giữ header, host/proto, body size và timeout phù hợp không?
-12. **Client state:** Docker credential store có đang dùng account/token cũ không?
+1. **Endpoint:** Does the hostname/port point to the Docker connector?
+2. **TLS:** Do the Docker daemon and token realm trust the certificates?
+3. **Challenge:** Does the `/v2/` response contain a valid `WWW-Authenticate`?
+4. **Realm:** Is the Docker Bearer Token Realm active and saved?
+5. **Token service:** Is the `realm` URL reachable and returning tokens for the test identity?
+6. **Identity:** Is the user/service account authenticated as expected?
+7. **Scope:** Is the token requesting pull or push on the right image repository?
+8. **RBAC:** Does the role have the appropriate privileges?
+9. **Repository:** Is hosted/proxy/group Online, with the right members and connectors?
+10. **Upstream:** On a proxy cache miss, can Nexus reach the upstream?
+11. **Proxy:** Does the reverse/forward proxy preserve headers, host/proto, body size, and timeouts?
+12. **Client state:** Is the Docker credential store using stale accounts/tokens?
 
-## 13. Quan sát log và bảo vệ dữ liệu xác thực
+## 13. Observing Logs and Protecting Authentication Data
 
-Khi điều tra authentication, log rất hữu ích nhưng có thể chứa dữ liệu nhạy cảm.
+When investigating authentication, logs are very useful but can contain sensitive data.
 
-### 13.1. Dữ liệu nên ghi
+### 13.1. Data to Record
 
-| Dữ liệu | Có nên lưu? | Ghi chú |
+| Data | Should Store? | Notes |
 | --- | --- | --- |
-| Timestamp và request path | Có | Xác định thứ tự challenge/token/manifest |
-| Repository/image path | Có theo chính sách | Phục vụ định tuyến và owner |
-| HTTP status | Có | Phân loại lỗi |
-| Username/service account identifier | Theo chính sách | Không ghi password |
-| Token scope/action | Có thể ghi nếu không chứa token | Xác định pull/push |
-| Bearer token đầy đủ | **Không** | Secret có thể bị dùng lại trong thời hạn |
-| Password hoặc Authorization Basic header | **Không** | Bí mật xác thực |
-| Certificate/host/proxy mapping | Có | Hữu ích điều tra TLS và route |
-| Image digest/tag | Có | Truy vết artifact |
+| Timestamp and request path | Yes | Establishes challenge/token/manifest sequence |
+| Repository/image path | Yes per policy | Aids routing and ownership |
+| HTTP status | Yes | Classifies errors |
+| Username/service account identifier | Per policy | Do not record passwords |
+| Token scope/action | Can record if no token included | Identifies pull/push |
+| Full Bearer token | **No** | Secret could be replayed during lifetime |
+| Password or Authorization Basic header | **No** | Authentication secret |
+| Certificate/host/proxy mapping | Yes | Useful for investigating TLS and routing |
+| Image digest/tag | Yes | Artifact traceability |
 
-Không bật debug logging rộng trên production nếu chưa đánh giá rủi ro token/header bị ghi. Khi chia sẻ log, làm sạch giá trị Authorization, token, cookie và thông tin nhạy cảm.
+Do not enable broad debug logging in production without assessing the risk of logging tokens/headers. When sharing logs, redact `Authorization` values, tokens, cookies, and sensitive info.
 
-### 13.2. Kiểm tra token mà không làm lộ token
+### 13.2. Testing Tokens Without Exposing Tokens
 
-Docker CLI là cách kiểm thử ưu tiên vì nó thực hiện challenge/token flow. Dùng docker login, docker pull, docker push và log đã được lọc. Nếu cần quan sát token endpoint, xem status, header không nhạy cảm và scope; không in response body hoặc token ra báo cáo nếu có nguy cơ lộ.
+Docker CLI is the preferred test method because it executes the challenge/token flow. Use `docker login`, `docker pull`, `docker push`, and redacted logs. If inspecting the token endpoint, look at status, non-sensitive headers, and scope; do not print response bodies or tokens into reports if exposure is possible.
 
-### 13.3. Credential rotation và thu hồi
+### 13.3. Credential Rotation and Revocation
 
-Khi token hoặc account bị lộ:
+When a token or account is compromised:
 
-1. Thu hồi hoặc đổi credential theo hệ thống danh tính/Nexus.
-2. Xác định CI runners, developer machines và registry hosts bị ảnh hưởng.
-3. Kiểm tra access logs với các request đáng ngờ.
-4. Tạo lại secret ở secret manager và cập nhật pipeline.
-5. Test pull/push với credential mới, xác nhận quyền đúng.
-6. Xóa credential cũ khỏi Docker credential store theo quy trình được hỗ trợ.
-7. Theo dõi lỗi 401/403 sau rotation để phát hiện client còn dùng credential cũ.
+1. Revoke or rotate the credential in the identity system/Nexus.
+2. Identify affected CI runners, developer machines, and registry hosts.
+3. Audit access logs for suspicious requests.
+4. Recreate the secret in the secret manager and update pipelines.
+5. Test pull/push with the new credential and confirm proper permissions.
+6. Remove old credentials from Docker credential stores per supported procedures.
+7. Monitor 401/403 errors after rotation to detect clients still using old credentials.
 
-Token Bearer thường có thời hạn, nhưng thu hồi tài khoản hoặc đổi credential không nhất thiết vô hiệu hóa tức thời mọi token đang phát hành nếu cơ chế token còn hiệu lực theo TTL. Phải đánh giá thời hạn token và khả năng revoke/rotation của phiên bản Nexus, không giả định logout từ một máy đã xóa mọi token.
+Bearer tokens typically have a lifetime, and revoking an account or rotating credentials does not necessarily invalidate all already-issued tokens immediately if the token mechanism honors TTL. Evaluate token lifetimes and revocation/rotation behavior on the Nexus version; do not assume logging out on one machine clears all tokens.
 
-## 14. Vận hành production: backup, retention và availability
+## 14. Production Operations: Backup, Retention, and Availability
 
-### 14.1. Docker endpoint là hợp đồng với workload
+### 14.1. Docker Endpoints Are a Contract with Workloads
 
-Hostname registry có thể xuất hiện trong Docker build/tag/push của CI; Kubernetes Deployment/StatefulSet image references; Kubernetes imagePullSecrets; Helm values, Kustomize manifests và GitOps repositories; Docker daemon trust configuration và allowlist mạng; secret store của runner/cluster.
+Registry hostnames may appear in CI Docker build/tag/push steps; Kubernetes Deployment/StatefulSet image references; Kubernetes `imagePullSecrets`; Helm values, Kustomize manifests, and GitOps repositories; Docker daemon trust configs and network allowlists; and runner/cluster secret stores.
 
-Đổi hostname, port hoặc route token realm cần migration có kiểm soát. Nếu token challenge công bố hostname cũ, chỉ cập nhật image reference mà không sửa reverse proxy/base URL vẫn có thể làm login/pull thất bại.
+Changing a hostname, port, or token realm route requires a controlled migration. If the token challenge advertises an old hostname, updating image references alone without fixing the reverse proxy/base URL can still break login/pull.
 
-### 14.2. Retention và manifest digest
+### 14.2. Retention and Manifest Digests
 
-Tag như 2.4.0 có thể được tham chiếu bởi deployment. Không dọn image/tag chỉ vì không có pull gần đây; cân nhắc workload còn chạy, rollback, release support và yêu cầu audit.
+A tag like `2.4.0` may be referenced by deployments. Do not purge images/tags simply due to lack of recent pulls; account for running workloads, rollbacks, release support, and audit requirements.
 
-Đối với môi trường production, pin image digest có thể giúp chỉ định manifest cụ thể:
+For production environments, pinning image digests ensures targeting a specific manifest:
 
 ~~~text
 docker-read.example.internal/platform/billing-api@sha256:<manifest-digest>
 ~~~
 
-<manifest-digest> là placeholder cần thay bằng giá trị đã xác minh. Cần giữ retention cho digest được tham chiếu và đảm bảo consumer vẫn có quyền kéo image đó.
+`<manifest-digest>` is a placeholder to replace with a verified value. Retain referenced digests and ensure consumers still have permission to pull that image.
 
-### 14.3. Backup và restore
+### 14.3. Backup and Restore
 
-Kế hoạch backup Nexus cần xét tính nhất quán giữa **database/metadata, blob store và cấu hình repository/security** theo phiên bản và mô hình triển khai. Docker image cần kiểm tra manifest và layer, không chỉ tên/tag trên UI.
+Nexus backup plans must ensure consistency across **database/metadata, blob store, and repository/security configuration** per version and deployment model. Docker images require verifying manifests and layers, not just names/tags in the UI.
 
-Sau restore:
+After restore:
 
-- Docker hosted/group/proxy và connector được cấu hình đúng.
-- Security Realm và identity integration được khôi phục theo kế hoạch.
-- Challenge realm/service trỏ hostname có thể truy cập từ client.
-- TLS certificate hợp lệ cho registry và token service.
-- Consumer có thể pull digest thử nghiệm.
-- Publisher có thể push image lab đúng hosted nếu đó là phạm vi kiểm thử.
-- Quyền anonymous, pull, push và delete đúng như chính sách.
+- Docker hosted/group/proxy and connectors are properly configured.
+- Security Realms and identity integrations are restored per plan.
+- Challenge realm/service points to hostnames reachable from clients.
+- TLS certificates are valid for the registry and token service.
+- Consumers can pull a test digest.
+- Publishers can push a lab image to the right hosted repo if within test scope.
+- Anonymous, pull, push, and delete permissions match policy.
 
-Restore test không cần thực hiện bằng cách publish image production mới; dùng image thử nghiệm và account có phạm vi rõ.
+Restore testing does not require publishing a new production image; use a test image and a clearly scoped account.
 
-## 15. Bài thực hành: kiểm tra Docker Bearer Token Realm end-to-end
+## 15. Practical Exercise: End-to-End Docker Bearer Token Realm Verification
 
-### 15.1. Bối cảnh lab
+### 15.1. Lab Context
 
-Một Nexus lab có:
+A Nexus lab has:
 
 ~~~text
 docker-hosted : Docker / hosted
@@ -596,48 +596,48 @@ docker-proxy  : Docker / proxy
 docker-group  : Docker / group
 ~~~
 
-Endpoint được công bố:
+Published endpoints:
 
 ~~~text
 docker-push.example.internal -> docker-hosted connector
 docker-read.example.internal -> docker-group connector
 ~~~
 
-Có hai identity:
+Two identities exist:
 
 ~~~text
-ci-billing-publisher : push vào hosted được giao
-billing-consumer     : pull từ group
+ci-billing-publisher : push to assigned hosted
+billing-consumer     : pull from group
 ~~~
 
-Hãy xác nhận Docker Bearer Token Realm đã được cấu hình active theo hướng dẫn phiên bản Nexus và certificate của registry/token realm được Docker daemon tin cậy.
+Confirm that Docker Bearer Token Realm is configured as active per the Nexus version's guide and that certificates for the registry/token realm are trusted by the Docker daemon.
 
-### 15.2. Phần A — Quan sát challenge
+### 15.2. Part A — Observe the Challenge
 
-Từ môi trường client được cấp quyền:
+From an authorized client environment:
 
 ~~~bash
 curl -sS -D - -o /dev/null https://docker-read.example.internal/v2/
 ~~~
 
-Ghi HTTP status; có hay không WWW-Authenticate; scheme Bearer nếu có; host/path của realm; service và scope (không ghi token/secret); TLS certificate và hostname.
+Record HTTP status; presence of `WWW-Authenticate`; Bearer scheme if present; `realm` host/path; `service` and `scope` (do not record tokens/secrets); TLS certificate and hostname.
 
-Giải thích vì sao 401 ban đầu có thể là challenge bình thường.
+Explain why an initial 401 can be a normal challenge.
 
-### 15.3. Phần B — Kiểm thử pull
+### 15.3. Part B — Test Pull
 
-Với consumer:
+With consumer:
 
 ~~~bash
 docker login docker-read.example.internal
 docker pull docker-read.example.internal/platform/billing-api:2.4.0
 ~~~
 
-Kiểm tra image được pull từ endpoint đúng. Nếu anonymous access được bật, thực hiện thêm phép thử từ Docker credential store sạch để xác định endpoint có thực sự yêu cầu login hay không.
+Verify the image is pulled from the right endpoint. If anonymous access is enabled, run an additional test from a clean Docker credential store to determine whether the endpoint actually requires login.
 
-### 15.4. Phần C — Kiểm thử push và negative test
+### 15.4. Part C — Test Push and Negative Cases
 
-Với publisher:
+With publisher:
 
 ~~~bash
 docker login docker-push.example.internal
@@ -645,34 +645,34 @@ docker tag billing-api:2.4.0 docker-push.example.internal/platform/billing-api:2
 docker push docker-push.example.internal/platform/billing-api:2.4.0
 ~~~
 
-Sau đó thử theo ma trận:
+Then test per matrix:
 
-| Identity | Pull từ group | Push hosted |
+| Identity | Pull from Group | Push Hosted |
 | --- | --- | --- |
-| billing-consumer | Thành công | Bị từ chối |
-| ci-billing-publisher | Theo quyền đã cấp | Thành công trong namespace được giao |
-| Anonymous | Theo anonymous policy | Bị từ chối |
-| Publisher không liên quan | Theo read policy | Không được push ra ngoài phạm vi |
+| billing-consumer | Succeeds | Denied |
+| ci-billing-publisher | Per granted permissions | Succeeds in assigned namespace |
+| Anonymous | Per anonymous policy | Denied |
+| Unrelated publisher | Per read policy | Cannot push out of scope |
 
-Không cấp quyền cao để làm cho test chạy. Nếu một negative test thành công ngoài ý muốn, sửa role/privilege trong lab và lặp lại.
+Do not grant elevated privileges just to make a test pass. If a negative test succeeds unexpectedly, fix the role/privileges in the lab and repeat.
 
-### 15.5. Phần D — Mô phỏng lỗi an toàn
+### 15.5. Part D — Safe Failure Simulation
 
-Trong lab, phân tích từng trường hợp:
+In the lab, analyze each case:
 
-1. Realm chưa active: quan sát challenge khác kỳ vọng hoặc flow token thất bại.
-2. Token realm hostname sai: client nhận URL không truy cập được.
-3. TLS CA chưa trust: Docker daemon từ chối HTTPS tới registry hoặc token service.
-4. Consumer thiếu pull privilege: token/scope hoặc manifest request bị từ chối.
-5. Publisher thiếu push privilege: login có thể thành công nhưng upload bị từ chối.
-6. Reverse proxy mất header: challenge/token flow không hoàn tất.
-7. Hosted/group connector nhầm: /v2/ trả HTML UI hoặc route sai.
-8. Anonymous read quá rộng: pull image private không cần login.
-9. Upstream Docker proxy lỗi: cached image pull thành công nhưng image chưa cache thất bại.
+1. Realm not active: observe a challenge differing from expectations or token flow failure.
+2. Wrong token realm hostname: client receives an unreachable URL.
+3. TLS CA untrusted: Docker daemon rejects HTTPS to registry or token service.
+4. Consumer lacks pull privilege: token/scope or manifest request denied.
+5. Publisher lacks push privilege: login may succeed, but upload is denied.
+6. Reverse proxy drops headers: challenge/token flow cannot complete.
+7. Hosted/group connector mixed up: `/v2/` returns HTML UI or wrong route.
+8. Anonymous read too broad: private image pulled without login.
+9. Upstream Docker proxy error: cached image pull succeeds, uncached image fails.
 
-Không tắt TLS, mở anonymous read hoặc bật admin để khắc phục thử trên production.
+Never disable TLS, open anonymous read, or enable admin as a troubleshooting workaround in production.
 
-### 15.6. Mẫu phiếu bằng chứng
+### 15.6. Evidence Form Template
 
 ~~~text
 Nexus version:
@@ -683,52 +683,52 @@ Connector or reverse-proxy route:
 Docker Bearer Token Realm active:
 GET /v2/ status:
 WWW-Authenticate scheme:
-Token realm hostname/path (không ghi token):
+Token realm hostname/path (do not record token):
 TLS issuer/hostname verification:
 Test identity/role:
 Requested action/scope:
 docker login result:
 docker pull/push result:
 Manifest digest:
-Nexus/auth log evidence (đã lọc secret):
+Nexus/auth log evidence (secrets redacted):
 Root cause:
 Corrective change:
 Retest result:
 Reviewer/owner:
 ~~~
 
-### 15.7. Checklist nghiệm thu
+### 15.7. Acceptance Checklist
 
-| Hạng mục | Bằng chứng đạt |
+| Item | Pass Evidence |
 | --- | --- |
-| Đúng Docker endpoint | Registry V2 /v2/ tới connector/group đã công bố |
-| Realm đã active | Security Realms và challenge thực tế |
-| Bearer challenge hợp lệ | WWW-Authenticate có realm/service/scope phù hợp |
-| Token service truy cập được | DNS, TLS và phản hồi auth hợp lệ |
-| Identity được nhận diện | Consumer/publisher login theo chính sách |
-| Scope đúng | Pull và push chỉ cấp action cần thiết |
-| RBAC đúng | Consumer không push, publisher không admin/delete tùy tiện |
-| HTTPS hợp lệ | Docker daemon tin certificate của registry/token realm |
-| Reverse proxy đúng | Giữ host/proto/header và route API V2 |
-| Hosted/group tách rõ | Push vào hosted, pull qua endpoint đọc |
-| Upstream auth tách biệt | Client→Nexus và Nexus→upstream không dùng nhầm credential |
-| Log không lộ secret | Không ghi Bearer token/password/Authorization |
-| Có phương án rotation | Owner, secret manager và thu hồi credential |
-| Restore test | Realm/connector/certificate/image digest hoạt động sau khôi phục |
+| Correct Docker endpoint | Registry V2 `/v2/` reaches published connector/group |
+| Realm active | Security Realms and live challenge |
+| Valid Bearer challenge | `WWW-Authenticate` has appropriate realm/service/scope |
+| Token service reachable | DNS, TLS, and valid auth response |
+| Identity recognized | Consumer/publisher login per policy |
+| Proper scope | Pull and push grant only required actions |
+| Proper RBAC | Consumer cannot push; publisher lacks arbitrary admin/delete |
+| Valid HTTPS | Docker daemon trusts registry/token realm certificates |
+| Proper reverse proxy | Preserves host/proto/headers and V2 API routes |
+| Hosted/group separated | Push to hosted, pull via read endpoint |
+| Upstream auth separated | Client→Nexus and Nexus→upstream do not mix credentials |
+| Logs leak no secrets | No Bearer tokens/passwords/`Authorization` recorded |
+| Rotation plan exists | Owner, secret manager, and credential revocation |
+| Restore tested | Realm/connector/certificates/image digests work after restore |
 
-## 16. Câu hỏi tự đánh giá
+## 16. Self-Assessment Questions
 
-1. Vì sao Docker Registry có thể trả 401 ở request GET /v2/ mà chưa chắc đó là lỗi?
-2. WWW-Authenticate: Bearer cho client những thông tin nào?
-3. Docker Bearer Token Realm trong Nexus có vai trò gì so với LDAP hoặc user database?
-4. Sự khác nhau giữa credential dùng ở docker login và Bearer token cấp sau challenge là gì?
-5. Vì sao user có thể pull image nhưng không push được dù docker login thành công?
-6. Tại sao token scope phải giới hạn repository và action?
-7. Nếu UI Nexus mở được nhưng Docker /v2/ trả HTML, cần kiểm tra thành phần nào?
-8. Vì sao Docker daemon có thể không trust CA dù trình duyệt trên máy developer mở HTTPS bình thường?
-9. Docker Bearer Token Realm có tự cấp credential cho Nexus Docker proxy truy cập Docker Hub không?
-10. Làm thế nào nhận ra anonymous read đang cho phép pull một image vốn được coi là private?
-11. Nếu reverse proxy viết lại realm thành hostname backend nội bộ, client bên ngoài sẽ gặp vấn đề gì?
-12. Sau khi thay đổi security realm, những luồng nào cần kiểm chứng để tránh ảnh hưởng Maven/npm hoặc user authentication?
+1. Why might Docker Registry return 401 on a `GET /v2/` request without necessarily being an error?
+2. What information does `WWW-Authenticate: Bearer` provide to the client?
+3. What role does the Docker Bearer Token Realm in Nexus play compared to LDAP or a user database?
+4. What is the difference between the credentials used in `docker login` and the Bearer token issued after a challenge?
+5. Why might a user be able to pull an image but fail to push even though `docker login` succeeded?
+6. Why must token scopes be restricted by repository and action?
+7. If the Nexus UI loads fine but Docker `/v2/` returns HTML, which component needs inspection?
+8. Why might the Docker daemon fail to trust a CA even though a browser on the developer's machine opens HTTPS normally?
+9. Does the Docker Bearer Token Realm automatically provide credentials for a Nexus Docker proxy to access Docker Hub?
+10. How do you detect that anonymous read is allowing pulls of an image intended to be private?
+11. If a reverse proxy rewrites `realm` to an internal backend hostname, what issue will external clients encounter?
+12. After modifying security realms, which flows must be verified to avoid impacting Maven/npm or user authentication?
 
-**Tiêu chí hoàn thành:** người học giải thích được Docker Registry V2 Bearer challenge, kiểm tra và cấu hình Docker Bearer Token Realm theo phiên bản Nexus, phân quyền pull/push tối thiểu, xác minh TLS/connector/reverse proxy, và chứng minh end-to-end bằng Docker CLI cùng bằng chứng challenge/log mà không làm lộ token.
+**Completion criteria:** learners can explain the Docker Registry V2 Bearer challenge, verify and configure the Docker Bearer Token Realm per Nexus version, assign least-privilege pull/push permissions, validate TLS/connectors/reverse proxies, and demonstrate end-to-end verification with Docker CLI along with challenge/log evidence without exposing tokens.

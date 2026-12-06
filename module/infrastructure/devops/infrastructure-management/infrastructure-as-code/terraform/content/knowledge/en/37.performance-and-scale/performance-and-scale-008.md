@@ -1,35 +1,35 @@
-# Quản lý timeout, retry và hạn mức dịch vụ theo tài liệu provider
+# Managing timeouts, retries, and service quotas per provider documentation
 
-Terraform giao tiếp với cloud API thông qua provider để tạo, đọc, cập nhật và xóa resource. Những thao tác này có thể kéo dài, bị giới hạn tốc độ, gặp lỗi tạm thời hoặc thất bại vì quota của dịch vụ. Một cluster có thể mất nhiều phút để sẵn sàng; API có thể trả về throttling khi nhiều resource được xử lý đồng thời; một lần tạo resource có thể đã thành công trên cloud nhưng provider chưa kịp nhận kết quả trước khi timeout.
+Terraform communicates with cloud APIs through providers to create, read, update, and delete resources. These operations can take a long time, hit rate limits, encounter transient errors, or fail due to service quotas. A cluster may take many minutes to become ready; an API may return throttling when multiple resources run concurrently; a resource creation might succeed in the cloud even if the provider misses the response before timing out.
 
-Để pipeline ổn định, cần phân biệt timeout của từng thao tác resource, timeout của request HTTP, thời gian chờ state lock và giới hạn thời gian của job CI. Retry cũng cần được hiểu đúng: chỉ lỗi có khả năng hồi phục mới nên thử lại, với số lần và khoảng chờ có giới hạn. Hạn mức API và quota tạo resource phải được kiểm tra theo tài liệu của đúng provider, đúng phiên bản và đúng dịch vụ.
+For reliable pipelines, distinguish individual resource operation timeouts, HTTP request timeouts, state lock wait times, and CI job limits. Retries must also be applied properly: only recoverable errors should be retried, bounded by attempt limits and backoff intervals. API rate limits and resource quotas must be checked in the documentation for the exact provider, version, and service.
 
-Không có một cấu hình timeout hoặc retry áp dụng cho mọi resource. Provider có thể cung cấp timeout block, tham số retry riêng, polling behavior hoặc giá trị mặc định khác nhau. Tài liệu provider và schema của resource là căn cứ để chọn cấu hình.
+No single timeout or retry setting fits every resource. Providers expose different timeout blocks, retry arguments, polling behaviors, and defaults. Provider documentation and resource schemas are the authoritative reference for configuration.
 
-## 1. Phân biệt các loại timeout
+## 1. Distinguishing types of timeouts
 
-Từ “timeout” thường được dùng cho nhiều giới hạn thời gian khác nhau:
+The word "timeout" covers several distinct time limits:
 
-| Loại timeout | Phạm vi | Ví dụ khi hết thời gian |
+| Timeout type | Scope | Example on expiration |
 |---|---|---|
-| Resource operation timeout | Một thao tác create/read/update/delete của resource | Provider ngừng chờ resource chuyển sang trạng thái mong đợi |
-| HTTP/API request timeout | Một request cụ thể giữa provider và API | Request không nhận phản hồi trong thời hạn |
-| Polling timeout | Khoảng thời gian provider theo dõi một long-running operation | Resource chưa đạt trạng thái ready trước deadline |
-| State lock timeout | Thời gian chờ lấy khóa state từ backend | Terraform dừng vì state đang bị process khác giữ khóa |
-| CI job timeout | Toàn bộ job hoặc pipeline stage | Runner kết thúc job dù provider vẫn đang chờ |
-| Application/service timeout | Thời gian chờ của workload hoặc health check | Request của ứng dụng không hoàn tất đúng hạn |
+| Resource operation timeout | A resource create/read/update/delete operation | Provider stops waiting for the resource to reach the expected state |
+| HTTP/API request timeout | A single request between provider and API | Request receives no response within deadline |
+| Polling timeout | Duration the provider tracks a long-running operation | Resource has not reached ready state before deadline |
+| State lock timeout | Wait time to acquire backend state lock | Terraform aborts because another process holds the lock |
+| CI job timeout | Entire job or pipeline stage | Runner kills the job while the provider is still waiting |
+| Application/service timeout | Workload or health check wait time | Application request fails to finish on time |
 
-Các timeout này không thay thế nhau. Tăng resource operation timeout không nhất thiết tăng HTTP request timeout. Tăng state lock timeout không làm cloud API có quota cao hơn. Tăng CI job timeout cũng không sửa được một request bị từ chối do quyền hoặc cấu hình sai.
+These timeouts are not interchangeable. Raising a resource operation timeout does not necessarily raise HTTP request timeouts. Raising state lock timeout does not expand cloud API quotas. Raising CI job timeout cannot fix a request rejected due to permissions or invalid config.
 
-## 2. Resource operation timeout trong Terraform
+## 2. Resource operation timeouts in Terraform
 
-Một số resource của provider hỗ trợ block tên là timeouts để điều chỉnh thời gian chờ cho các thao tác được tài liệu liệt kê. Resource khác có thể không hỗ trợ block này hoặc chỉ hỗ trợ một số thao tác.
+Some provider resources support a `timeouts` block to tune wait durations for documented operations. Other resources may not support this block or may support only a subset of operations.
 
-Ví dụ cú pháp minh họa:
+Illustrative syntax example:
 
 ~~~hcl
 resource "example_service" "main" {
-  # Các thuộc tính resource do provider định nghĩa.
+  # Provider-defined resource attributes.
 
   timeouts {
     create = "45m"
@@ -39,25 +39,25 @@ resource "example_service" "main" {
 }
 ~~~
 
-Đây là ví dụ cấu trúc, không phải resource có thật để sao chép trực tiếp. Chỉ dùng block và các thuộc tính timeout mà tài liệu của resource cụ thể xác nhận. Một resource có thể hỗ trợ create/delete nhưng không hỗ trợ update hoặc read.
+This is a structural example, not a real resource to copy verbatim. Only use `timeouts` blocks and attributes confirmed in the documentation for that specific resource. A resource may support `create`/`delete` without supporting `update` or `read`.
 
-Timeout thường điều khiển thời gian provider chờ operation hoàn tất, chẳng hạn cloud API trả operation ID rồi provider polling tới khi resource chuyển sang trạng thái active. Nó không nhất thiết là thời gian tối đa cho từng HTTP request bên trong operation.
+Timeouts usually govern how long the provider waits for an operation to complete—such as polling an operation ID returned by the cloud API until the resource turns active. They do not necessarily bound each individual HTTP request inside that loop.
 
-## 3. Đọc tài liệu đúng phiên bản provider
+## 3. Reading documentation for the exact provider version
 
-Khi tra cứu timeout, retry hoặc quota, kiểm tra đồng thời:
+When checking timeouts, retries, or quotas, verify all of the following together:
 
-- Tên provider và source address.
-- Phiên bản provider được chọn trong dependency lock file.
-- Phiên bản Terraform CLI mà pipeline sử dụng.
-- Tên resource/data source và thao tác đang thực hiện.
-- Phiên bản API hoặc loại dịch vụ cloud liên quan.
-- Mặc định, giá trị tối thiểu/tối đa và đơn vị thời gian.
-- Hành vi khi hết timeout và khả năng retry của provider.
+- Provider name and source address.
+- Provider version pinned in the dependency lock file.
+- Terraform CLI version used by the pipeline.
+- Specific resource/data source name and operation.
+- Relevant cloud API version or service tier.
+- Defaults, min/max bounds, and time units.
+- Behavior upon timeout and built-in provider retry logic.
 
-Ví dụ, tài liệu của một phiên bản provider mới có thể mô tả thêm timeout hoặc thay đổi mặc định so với phiên bản đang pin trong repository. Không sao chép cấu hình từ tài liệu phiên bản khác mà không kiểm tra tính tương thích.
+For example, a newer provider release may add timeout attributes or change defaults compared to the version pinned in your repository. Never copy settings from documentation for another version without verifying compatibility.
 
-Khai báo version constraint trong cấu hình và commit file dependency lock để các môi trường chọn cùng provider version theo quy trình:
+Declare version constraints in configuration and commit the dependency lock file so environments resolve the exact same provider version:
 
 ~~~hcl
 terraform {
@@ -70,69 +70,69 @@ terraform {
 }
 ~~~
 
-Tên provider và version trong ví dụ chỉ minh họa. Dùng source address và constraint thực tế của dự án. Khi nâng version, review changelog, migration notes, resource schema và thay đổi về retry/timeout trước khi rollout.
+The provider name and version above are illustrative. Use your project's actual source address and constraint. When upgrading versions, review changelogs, migration notes, resource schemas, and timeout/retry changes before rollout.
 
-## 4. Chọn timeout dựa trên thời gian provisioning thực tế
+## 4. Choosing timeouts from real provisioning timings
 
-Không chọn timeout chỉ bằng cách tăng thật lớn để làm pipeline hết lỗi. Cần hiểu thời gian bình thường và thời gian bất thường của dịch vụ:
+Do not set timeouts by picking arbitrarily huge numbers just to silence pipeline failures. Understand normal and abnormal service behavior:
 
-- Thời gian API chấp nhận yêu cầu.
-- Thời gian resource được provision.
-- Thời gian network, identity hoặc policy hội tụ.
-- Thời gian provider polling và kiểm tra trạng thái.
-- Thời gian health check hoặc readiness đạt.
-- Độ biến động giữa region, account và kích thước workload.
+- Time for the API to accept the request.
+- Resource provisioning time.
+- Network, identity, or policy convergence time.
+- Provider polling and status-check intervals.
+- Health check or readiness stabilization time.
+- Variance across regions, accounts, and workload sizes.
 
-Thu thập thời gian từ nhiều lần triển khai thành công. Dùng percentile như p50, p95 và p99 để hiểu phân phối; chọn deadline có khoảng dự phòng hợp lý theo mức độ quan trọng và giới hạn của pipeline. Nếu p99 tăng liên tục, cần điều tra capacity, quota hoặc dependency thay vì chỉ kéo dài timeout.
+Collect timings from multiple successful deployments. Use percentiles such as p50, p95, and p99 to understand the distribution; choose deadlines with reasonable headroom based on criticality and pipeline limits. If p99 climbs steadily, investigate capacity, quotas, or dependencies rather than just extending timeouts.
 
-Timeout quá ngắn tạo false failure khi resource đang provisioning bình thường. Timeout quá dài làm feedback chậm, giữ state lock lâu và khiến lỗi cấu hình mất nhiều thời gian mới được phát hiện.
+Too-short timeouts cause false failures during normal provisioning. Too-long timeouts delay feedback, hold state locks longer, and mask configuration errors for extended periods.
 
-## 5. Phân biệt request timeout với polling timeout
+## 5. Distinguishing request timeouts from polling timeouts
 
-Một số cloud API trả về ngay operation handle rồi xử lý resource bất đồng bộ. Provider có thể:
+Many cloud APIs immediately return an operation handle and process the resource asynchronously. A provider may:
 
-1. Gửi request tạo hoặc cập nhật resource.
-2. Nhận operation ID hoặc resource ID.
-3. Poll API trạng thái theo chu kỳ.
-4. Kiểm tra trạng thái terminal như ready, failed hoặc deleted.
-5. Đưa resource vào state khi thao tác được xác nhận theo logic của provider.
+1. Send a create or update request.
+2. Receive an operation ID or resource ID.
+3. Poll a status API periodically.
+4. Check for terminal states such as ready, failed, or deleted.
+5. Record the resource in state once confirmed per provider logic.
 
-HTTP request ở bước đầu có thể chỉ mất vài giây, trong khi provisioning kéo dài nhiều phút. Request timeout giới hạn một lần gọi; polling/operation timeout giới hạn tổng thời gian chờ. Đọc tài liệu để biết timeout block áp dụng cho phần nào.
+The initial HTTP call may take seconds while provisioning takes many minutes. Request timeout caps a single call; polling/operation timeout caps the overall wait. Read the docs to see which part a timeout block governs.
 
-Nếu request timeout xảy ra sau khi cloud đã nhận yêu cầu, kết quả có thể không rõ ràng. Kiểm tra resource ID, operation status và cloud inventory trước khi gửi lại yêu cầu tạo, để tránh tạo resource trùng hoặc phát sinh chi phí ngoài dự kiến.
+If a request timeout occurs after the cloud accepted the request, the outcome may be ambiguous. Check the resource ID, operation status, and cloud inventory before retrying creation to avoid duplicate resources or unexpected costs.
 
-## 6. Retry dành cho lỗi tạm thời
+## 6. Retries for transient errors
 
-Retry có ích khi lỗi có khả năng tự hết sau một khoảng ngắn, ví dụ:
+Retries help when failures are likely to self-resolve after a brief pause, such as:
 
-- HTTP 429 hoặc thông báo throttling/rate limit.
-- HTTP 500, 502, 503 hoặc 504 trong một số trường hợp.
-- Connection reset hoặc lỗi mạng tạm thời.
-- Resource chưa xuất hiện ngay do eventual consistency.
-- Một operation đang ở trạng thái pending và provider cần polling tiếp.
+- HTTP 429 or throttling/rate-limit responses.
+- HTTP 500, 502, 503, or 504 in certain scenarios.
+- Connection resets or transient network glitches.
+- Resources not yet visible due to eventual consistency.
+- Operations still pending while the provider continues polling.
 
-Khả năng retry phụ thuộc provider, SDK, loại request và trạng thái operation. Không phải mọi mã 5xx đều an toàn để retry, và không phải mọi lỗi mạng đều có nghĩa request chưa được thực thi.
+Retryability depends on the provider, SDK, request type, and operation state. Not all 5xx codes are safe to retry, and not all network errors mean the request never executed.
 
-## 7. Lỗi không nên retry mù quáng
+## 7. Errors that should not be retried blindly
 
-Các lỗi sau thường cần sửa nguyên nhân trước khi thử lại:
+The following errors typically require fixing the root cause before trying again:
 
-- Cấu hình HCL không hợp lệ hoặc thiếu thuộc tính bắt buộc.
-- Authentication thất bại hoặc credential hết hạn.
-- Authorization denied hoặc thiếu IAM/RBAC permission.
-- Resource name, region hoặc identifier không hợp lệ.
-- Quota cứng đã hết và cần giải phóng tài nguyên hoặc xin tăng quota.
-- Policy hoặc validation của dịch vụ từ chối yêu cầu.
-- CIDR, SKU, machine type hoặc cấu hình không được hỗ trợ.
-- Resource đang ở trạng thái không cho phép thao tác.
+- Invalid HCL configuration or missing required attributes.
+- Authentication failure or expired credentials.
+- Authorization denied or missing IAM/RBAC permissions.
+- Invalid resource name, region, or identifier.
+- Hard quota exhausted requiring resource cleanup or a quota increase.
+- Service policy or validation rejecting the request.
+- Unsupported CIDR, SKU, machine type, or configuration.
+- Resource currently in a state that forbids the operation.
 
-Retry liên tục một lỗi 403 hoặc lỗi validation chỉ làm pipeline chậm và có thể tạo thêm log, request hoặc lock contention. Hãy phân loại lỗi trước khi quyết định retry.
+Repeatedly retrying a 403 or validation error only slows pipelines and adds log noise, requests, or lock contention. Classify errors before deciding to retry.
 
-## 8. Exponential backoff và jitter
+## 8. Exponential backoff and jitter
 
-Khi API trả throttling hoặc lỗi transient, các lần thử nên cách nhau lâu dần. Exponential backoff tăng khoảng chờ theo cấp số nhân; jitter thêm độ ngẫu nhiên để nhiều client không đồng loạt retry cùng thời điểm.
+When an API returns throttling or transient errors, retries should space out progressively. Exponential backoff increases wait intervals exponentially; jitter adds randomness so multiple clients do not retry in lockstep.
 
-Ví dụ chính sách minh họa:
+Illustrative policy example:
 
 ~~~text
 attempt = 1
@@ -151,127 +151,127 @@ while attempt <= max_attempts:
     attempt = attempt + 1
 ~~~
 
-Đây là mô hình giải thích, không phải cấu hình có thể đặt trực tiếp vào mọi provider. Provider có thể đã triển khai retry và backoff bên trong SDK. Tránh bọc thêm vòng retry ở shell hoặc CI nếu chưa hiểu retry tích hợp, vì nhiều lớp retry có thể nhân số request và kéo dài thời gian vượt dự kiến.
+This is an explanatory model, not a universal setting you can paste into any provider. Providers often implement retry and backoff inside their SDK. Avoid wrapping Terraform in outer shell or CI retry loops without understanding built-in retries, because layered retries multiply requests and stretch runtimes unpredictably.
 
-## 9. Giới hạn retry và retry budget
+## 9. Retry limits and retry budgets
 
-Retry cần có giới hạn:
+Retries need firm bounds:
 
-- Số lần thử tối đa.
-- Deadline tổng thể.
-- Khoảng chờ tối đa.
-- Danh sách lỗi được retry.
-- Điều kiện dừng ngay khi lỗi không thể hồi phục.
-- Log số lần thử và nguyên nhân.
+- Maximum attempt count.
+- Overall deadline.
+- Maximum backoff delay.
+- Allowlist of retryable errors.
+- Immediate abort on non-recoverable errors.
+- Logging of attempt counts and reasons.
 
-Retry budget giúp tránh một sự cố API nhỏ biến thành đợt request dồn dập. Khi dịch vụ đang quá tải, giảm tốc độ và cho hệ thống phục hồi thường hiệu quả hơn việc tăng số lần retry không giới hạn.
+Retry budgets prevent a minor API hiccup from turning into a retry storm. When a service is overloaded, slowing down and letting it recover works better than unbounded retries.
 
-Nếu provider có tôn trọng header Retry-After hoặc cơ chế backoff riêng, ưu tiên hành vi được tài liệu mô tả. Không giả định mọi provider đều xử lý header hoặc dùng cùng thuật toán.
+If a provider honors `Retry-After` headers or uses custom backoff logic, rely on its documented behavior. Do not assume every provider honors headers or shares identical algorithms.
 
-## 10. Idempotency và nguy cơ tạo resource trùng
+## 10. Idempotency and duplicate resource risks
 
-Retry một thao tác create cần cẩn trọng. Nếu request đầu đã được cloud chấp nhận nhưng response bị mất, lần retry có thể:
+Retrying a create operation requires care. If the initial request succeeded on the cloud side but the response was lost, a retry might:
 
-- Nhận lỗi resource already exists.
-- Tạo resource thứ hai nếu tên hoặc API cho phép.
-- Tạo operation mới trong khi operation cũ vẫn chạy.
-- Gây xung đột với state vì Terraform chưa ghi nhận ID.
+- Fail with a resource-already-exists error.
+- Create a second duplicate resource if names or APIs permit.
+- Start a new operation while the old one continues running.
+- Conflict with state because Terraform never recorded the ID.
 
-Provider có thể dùng client token hoặc API idempotency key để nhận diện request lặp, nhưng điều này phụ thuộc dịch vụ. Không tự thêm idempotency token nếu provider schema không hỗ trợ.
+Providers may use client tokens or idempotency keys to deduplicate repeated requests, depending on the service. Never invent or inject idempotency attributes unsupported by the provider schema.
 
-Sau timeout không rõ kết quả, kiểm tra resource ID, operation ID, tag và audit event. Nếu resource đã tồn tại nhưng chưa được state quản lý, xác định quy trình import hoặc refresh phù hợp trước khi chạy lại apply.
+After an ambiguous timeout, inspect resource IDs, operation IDs, tags, and audit logs. If the resource exists outside state, follow an import or refresh workflow before re-running apply.
 
-## 11. Phân biệt API rate limit và service quota
+## 11. Distinguishing API rate limits from service quotas
 
-Hai loại giới hạn thường bị nhầm lẫn:
+Two limits commonly confused:
 
-| Giới hạn | Ý nghĩa | Ví dụ |
+| Limit | Meaning | Example |
 |---|---|---|
-| API rate limit | Giới hạn số request trong một khoảng thời gian | Số lần gọi API create/list/describe mỗi giây |
-| Concurrent operation limit | Giới hạn số operation đang chạy đồng thời | Số tác vụ tạo cluster hoặc snapshot đang pending |
-| Resource/service quota | Giới hạn số lượng hoặc dung lượng resource được cấp | Số VM, IP, volume hoặc cluster trong một region |
-| Capacity limit | Khả năng cung cấp tài nguyên thực tế tại thời điểm yêu cầu | SKU hoặc instance capacity không sẵn có ở zone |
-| Account/project limit | Giới hạn áp dụng cho account hoặc project | Tổng vCPU hoặc tổng số load balancer |
+| API rate limit | Request rate cap over a time window | Create/list/describe API calls per second |
+| Concurrent operation limit | Cap on simultaneous in-flight operations | Pending cluster creations or snapshot tasks |
+| Resource/service quota | Total cap on provisioned resources or capacity | VMs, IPs, volumes, or clusters per region |
+| Capacity limit | Physical/real-time availability at request time | SKU or instance capacity unavailable in a zone |
+| Account/project limit | Aggregate cap for an account or project | Total vCPUs or total load balancers |
 
-Giảm request rate có thể giải quyết throttling nhưng không giải phóng quota resource đã sử dụng. Xin tăng quota không nhất thiết làm API rate limit cao hơn. Cần xác định chính xác loại limit trong error message và tài liệu dịch vụ.
+Slowing request rates mitigates throttling but cannot free consumed resource quotas. Increasing resource quotas does not automatically raise API rate limits. Identify the exact limit type from error messages and service docs.
 
-## 12. Tìm hiểu quota theo scope
+## 12. Investigating quotas by scope
 
-Quota có thể áp dụng theo:
+Quotas may apply per:
 
-- Account, subscription hoặc project.
-- Region hoặc availability zone.
-- Resource type hoặc SKU.
+- Account, subscription, or project.
+- Region or availability zone.
+- Resource type or SKU.
 - API method/action.
-- User, service principal hoặc credential.
-- Thời điểm hoặc cửa sổ thời gian.
-- Tổng dung lượng, số lượng hoặc số operation đang chạy.
+- User, service principal, or credential.
+- Time of day or rolling window.
+- Total capacity, object count, or concurrent operations.
 
-Một pipeline có thể chạy thành công ở staging nhưng bị throttling ở production vì production có nhiều resource và nhiều team dùng chung quota. Một region khác có thể có capacity khác dù quota account vẫn còn.
+A pipeline can pass in staging yet throttle in production because production runs more resources and teams share the same quota. Another region may lack capacity even when account quotas show headroom.
 
-Khi điều tra, ghi lại account/project, region, resource type, API operation, request ID và quota dimension được nhắc trong thông báo lỗi.
+When investigating, capture the account/project, region, resource type, API operation, request ID, and quota dimension cited in the error.
 
-## 13. Giảm song song bằng Terraform
+## 13. Reducing concurrency in Terraform
 
-Terraform có tùy chọn parallelism để giới hạn số graph operation được thực hiện đồng thời trong một lần plan/apply:
+Terraform provides `-parallelism` to limit concurrent graph operations during plan/apply:
 
 ~~~bash
 terraform plan -parallelism=5
 terraform apply -parallelism=5
 ~~~
 
-Giá trị mặc định thường là 10. Giảm parallelism có thể giảm áp lực đồng thời lên provider và API, nhất là khi một root module quản lý nhiều resource cùng loại.
+The default is typically 10. Lowering parallelism eases concurrent load on providers and APIs, especially when a root module manages many resources of the same type.
 
-Parallelism không phải rate limiter chính xác theo số request mỗi giây. Một graph operation có thể tạo nhiều API request; provider có thể polling hoặc retry bên trong operation. Vì vậy, giảm parallelism có thể giúp nhưng không bảo đảm nằm dưới quota API.
+Parallelism is not an exact requests-per-second rate limiter. One graph operation can issue multiple API calls; providers may poll or retry internally. Lowering parallelism helps, though it does not guarantee staying under API rate limits.
 
-Tăng parallelism có thể rút ngắn thời gian triển khai khi API còn capacity, nhưng có thể làm tăng throttling và retry. Chọn giá trị dựa trên quan sát và thử nghiệm có kiểm soát.
+Raising parallelism can shorten deployments when APIs have headroom, but can increase throttling and retries. Choose values based on observation and controlled tests.
 
-## 14. Điều phối nhiều pipeline cùng dùng quota
+## 14. Coordinating multiple pipelines sharing quotas
 
-Tùy chọn parallelism chỉ kiểm soát một lần chạy Terraform. Nhiều pipeline độc lập, nhiều root module hoặc nhiều repository vẫn có thể đồng thời gọi cùng API trong một account/region.
+`-parallelism` only governs a single Terraform run. Independent pipelines, root modules, or repositories can still hammer the same API simultaneously within an account/region.
 
-Các biện pháp điều phối:
+Coordination measures:
 
-- Dùng CI concurrency group hoặc semaphore theo account/region/service.
-- Giới hạn số pipeline có thể apply cùng lúc.
-- Xếp lịch cho các đợt tạo resource lớn.
-- Phân tách account/project khi cần isolation.
-- Tránh chạy refresh, plan và apply hàng loạt không cần thiết.
-- Theo dõi throttling theo API operation và workload.
+- Use CI concurrency groups or semaphores scoped by account/region/service.
+- Limit how many pipelines apply concurrently.
+- Schedule large resource rollouts.
+- Isolate accounts/projects where isolation is needed.
+- Avoid unnecessary bulk refresh, plan, and apply runs.
+- Track throttling by API operation and workload.
 
-State lock chỉ bảo vệ state cụ thể theo backend. Hai state khác nhau vẫn có thể cùng tiêu thụ một API quota; backend lock không phải quota coordinator.
+State locks protect specific backend states only. Two separate states can still exhaust the same API quota; backend locks are not quota coordinators.
 
-## 15. Provider retry và cấu hình provider-specific
+## 15. Provider retries and provider-specific configuration
 
-Một số provider cho phép điều chỉnh retry count, request timeout, polling interval hoặc behavior khi gặp throttling thông qua provider configuration hay biến môi trường. Tên tham số và semantics khác nhau giữa provider và phiên bản.
+Some providers expose retry counts, request timeouts, polling intervals, or throttling behavior via provider blocks or environment variables. Parameter names and semantics vary across providers and versions.
 
-Trước khi cấu hình:
+Before configuring:
 
-1. Mở tài liệu provider version đang pin.
-2. Tìm phần provider configuration và resource timeout.
-3. Xác định giá trị mặc định và giới hạn được hỗ trợ.
-4. Kiểm tra biến môi trường, nếu có, và thứ tự ưu tiên cấu hình.
-5. Xác định tham số áp dụng cho mọi request hay chỉ một loại operation.
-6. Thử trên môi trường ít rủi ro và quan sát request volume.
+1. Open documentation for the pinned provider version.
+2. Check provider configuration and resource timeout sections.
+3. Note defaults and supported bounds.
+4. Check environment variables, if any, and precedence rules.
+5. Determine whether settings apply globally or only to specific operations.
+6. Test in a low-risk environment and observe request volume.
 
-Không đoán tên thuộc tính như max_retries, request_timeout hoặc polling_interval rồi thêm vào provider block. Nếu provider không hỗ trợ tham số đó, Terraform sẽ báo schema/configuration error hoặc giá trị không có tác dụng như mong muốn.
+Never guess attribute names like `max_retries`, `request_timeout`, or `polling_interval` and add them to a provider block. Unsupported attributes cause schema/configuration errors or fail silently.
 
-## 16. State lock timeout là một vấn đề khác
+## 16. State lock timeout is a separate concern
 
-Khi dùng remote backend, Terraform có thể phải chờ state lock trước khi đọc/ghi state. Có thể đặt thời gian chờ khóa bằng tùy chọn CLI phù hợp:
+With remote backends, Terraform may wait to acquire the state lock before reading/writing state. You can set the wait limit via the CLI flag:
 
 ~~~bash
 terraform plan -lock-timeout=5m
 terraform apply -lock-timeout=5m
 ~~~
 
-Lock timeout chỉ quy định Terraform chờ bao lâu để lấy state lock. Nó không tăng timeout tạo resource, không thay đổi retry API và không mở rộng quota cloud.
+Lock timeout only governs how long Terraform waits for the state lock. It does not extend resource creation timeouts, change API retries, or expand cloud quotas.
 
-Nếu lock thường xuyên bị giữ lâu, tìm nguyên nhân: apply chạy lâu, pipeline bị treo, thao tác thủ công đồng thời hoặc lock chưa được giải phóng sau sự cố. Không dùng force-unlock nếu chưa xác minh process giữ lock đã dừng và không có operation đang ghi state.
+If locks are frequently held too long, find the cause: slow applies, hung pipelines, concurrent manual runs, or stale locks left by crashes. Never run force-unlock before confirming the lock-holding process has exited and no state write is active.
 
-## 17. Thiết kế timeout theo tầng
+## 17. Designing layered timeouts
 
-Một pipeline nên có deadline phù hợp theo thứ tự:
+A pipeline should align deadlines hierarchically:
 
 ~~~text
 CI job deadline
@@ -280,143 +280,143 @@ CI job deadline
               └── Individual network request timeout
 ~~~
 
-CI job cần đủ thời gian cho init, plan, policy, approval và apply. Resource operation timeout phải nhỏ hơn hoặc bằng phần thời gian còn lại của job. Request timeout cần phù hợp với một lần gọi; polling deadline bao phủ nhiều lần gọi.
+The CI job needs enough time for init, plan, policy checks, approvals, and apply. Resource operation timeouts must fit within remaining job time. Request timeouts cover single calls; polling deadlines cover the sequence of calls.
 
-Nếu CI job kết thúc trước provider timeout, runner có thể bị dừng giữa operation và kết quả cloud không rõ ràng. Nếu provider timeout quá ngắn, job còn thời gian nhưng resource vẫn bị đánh dấu thất bại. Hãy thiết kế deadline theo toàn bộ chuỗi thay vì chỉnh từng giá trị riêng lẻ.
+If a CI job times out before the provider timeout, the runner may be killed mid-operation, leaving cloud state ambiguous. If the provider timeout is too short, the job aborts prematurely and marks healthy provisioning as failed. Design deadlines across the whole chain rather than tweaking values in isolation.
 
-## 18. Eventual consistency và thời gian hội tụ
+## 18. Eventual consistency and convergence time
 
-Một số API cập nhật resource không đồng bộ giữa các thành phần control plane. Sau khi tạo resource, request đọc ngay có thể trả not found hoặc trạng thái cũ trong một khoảng thời gian.
+Some APIs update resources asynchronously across control-plane components. Immediately reading a newly created resource may return not-found or stale state briefly.
 
-Provider có thể xử lý bằng retry có giới hạn khi gặp trạng thái tạm thời. Khi tài liệu mô tả eventual consistency:
+Providers may handle this via bounded retries for transient states. When docs note eventual consistency:
 
-- Xác định API nào có độ trễ.
-- Phân biệt not found tạm thời với identifier sai.
-- Chờ theo polling/backoff mà provider hỗ trợ.
-- Kiểm tra trạng thái terminal và deadline.
-- Không tạo resource khác chỉ vì lần đọc đầu tiên chưa thấy resource.
+- Identify which APIs exhibit propagation lag.
+- Distinguish transient not-found from an invalid identifier.
+- Wait using provider-supported polling/backoff.
+- Check terminal states and deadlines.
+- Avoid creating duplicate resources just because the first read missed.
 
-Không dùng sleep cố định dài trong provisioner để thay thế cơ chế polling của provider. Sleep không kiểm tra trạng thái và có thể làm pipeline chậm mà vẫn không bảo đảm resource đã sẵn sàng.
+Do not insert long fixed `sleep` provisioners to replace provider polling. Fixed sleeps ignore actual status, slow pipelines down, and still fail to guarantee readiness.
 
-## 19. Phân loại lỗi từ log và request ID
+## 19. Classifying errors from logs and request IDs
 
-Khi operation thất bại, thu thập:
+When an operation fails, capture:
 
-- Resource address và operation đang chạy.
+- Resource address and active operation.
 - Provider name/version.
-- Account/project và region.
-- API method hoặc service operation.
-- HTTP status và provider error code.
+- Account/project and region.
+- API method or service operation.
+- HTTP status and provider error code.
 - Request ID/correlation ID.
-- Số lần retry và khoảng chờ nếu log có cung cấp.
-- Thời điểm bắt đầu, thời điểm timeout và trạng thái resource trên cloud.
+- Retry count and wait durations if logged.
+- Start time, timeout timestamp, and live cloud resource state.
 
-Request ID giúp đội cloud/platform tra cứu log phía dịch vụ. Không gửi credential, token, state JSON hoặc toàn bộ debug log vào ticket công khai.
+Request IDs let cloud/platform teams trace service-side logs. Never paste credentials, tokens, state JSON, or raw debug logs into public tickets.
 
-Terraform có thể bật log debug bằng biến môi trường như TF_LOG và ghi ra file bằng TF_LOG_PATH. Chỉ bật trong thời gian điều tra, giới hạn quyền đọc file và rà soát dữ liệu nhạy cảm trước khi chia sẻ; debug log có thể chứa request detail hoặc giá trị cấu hình.
+Terraform debug logging can be enabled via `TF_LOG` and written to disk via `TF_LOG_PATH`. Enable only during active investigation, restrict file permissions, and scrub sensitive values before sharing, as debug logs can expose request details and configuration values.
 
-## 20. Hành động theo nhóm lỗi
+## 20. Actions by error category
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible cause | Action |
 |---|---|---|
-| Operation timeout khi create | Provisioning chậm, dependency chưa sẵn sàng hoặc quota/capacity | Kiểm tra operation status, resource inventory và timeout docs |
-| HTTP 429/throttling | Request rate vượt hạn mức | Giảm concurrency, backoff và điều phối pipeline |
-| Quota exceeded | Hết quota resource hoặc dung lượng | Kiểm tra quota dimension, giải phóng hoặc xin tăng quota |
-| 403/AccessDenied | Thiếu quyền hoặc policy chặn | Sửa IAM/RBAC/policy; không retry liên tục |
-| Resource already exists sau timeout | Request trước có thể đã thành công | Xác minh ID, state và import path trước khi thử lại |
-| Read trả not found ngay sau create | Eventual consistency hoặc sai identifier | Kiểm tra operation và retry theo tài liệu |
-| State lock timeout | Một process khác đang giữ lock | Xác minh process và backend lock |
-| CI job timeout | Deadline job ngắn hơn chuỗi operation | Điều chỉnh pipeline sau khi đo thời gian thực tế |
-| Capacity unavailable | Dịch vụ không có capacity tại zone/SKU | Kiểm tra region/SKU và phương án được phê duyệt |
+| Operation timeout on create | Slow provisioning, unready dependency, or quota/capacity | Check operation status, resource inventory, and timeout docs |
+| HTTP 429/throttling | Request rate exceeds limit | Lower concurrency, use backoff, and coordinate pipelines |
+| Quota exceeded | Resource or capacity quota exhausted | Check quota dimension, free resources, or request increase |
+| 403/AccessDenied | Missing permission or blocking policy | Fix IAM/RBAC/policy; do not retry repeatedly |
+| Resource already exists after timeout | Previous request likely succeeded | Verify ID, state, and import path before retrying |
+| Read returns not-found right after create | Eventual consistency or wrong identifier | Check operation status and retry per docs |
+| State lock timeout | Another process holds the lock | Verify active process and backend lock |
+| CI job timeout | Job deadline shorter than operation chain | Adjust pipeline deadline after measuring real timings |
+| Capacity unavailable | Service lacks capacity in zone/SKU | Check approved regions/SKUs and fallback options |
 
-Không xử lý mọi lỗi bằng cách tăng timeout và retry count. Xác định đúng lớp lỗi trước khi thay đổi cấu hình.
+Do not treat every error by raising timeouts and retry counts. Diagnose the exact error class before changing settings.
 
-## 21. Ví dụ điều chỉnh an toàn khi gặp throttling
+## 21. Safe throttling remediation example
 
-Giả sử một root module tạo nhiều node pool và network resource trong cùng region. Pipeline gặp HTTP 429 trong lúc apply:
+Suppose a root module provisions multiple node pools and network resources in one region, and the pipeline hits HTTP 429 during apply:
 
-1. Ghi lại API operation, request ID, region và thời điểm.
-2. Kiểm tra provider version và tài liệu về throttling/retry.
-3. Xem provider đã tự retry hay chưa.
-4. Giảm Terraform parallelism trong lần chạy tiếp theo nếu graph concurrency là nguyên nhân.
-5. Giới hạn số pipeline khác cùng apply vào account/region.
-6. Chạy plan mới để kiểm tra trạng thái sau lần apply trước.
-7. Tiếp tục apply saved plan mới sau review theo quy trình.
+1. Record the API operation, request ID, region, and timestamp.
+2. Check provider version and throttling/retry documentation.
+3. Verify whether the provider already retried internally.
+4. Lower Terraform parallelism on the next run if graph concurrency is driving load.
+5. Limit concurrent pipelines applying to the same account/region.
+6. Run a fresh plan to inspect state after the partial run.
+7. Apply the newly reviewed saved plan per standard workflow.
 
-Không tự động chạy lại apply liên tục trong vòng lặp shell. Apply trước có thể đã tạo một phần resource và state có thể đã cập nhật một phần; cần plan lại và xác minh resource thực tế.
+Do not wrap apply in a blind shell retry loop. The prior apply may have created partial resources and updated state; re-plan and verify live resources first.
 
-## 22. Ví dụ chọn timeout cho resource provisioning lâu
+## 22. Example timeout selection for slow provisioning
 
-Giả sử tài liệu resource xác nhận có timeout create và delete. Dữ liệu triển khai cho thấy create thường hoàn tất trong 12 phút, p95 là 24 phút và p99 là 38 phút. Nhóm có thể cân nhắc deadline create khoảng 50 phút, nếu CI job và giới hạn provider cho phép; delete có phân phối khác nên cần đo và chọn riêng.
+Suppose resource docs confirm `create` and `delete` timeout attributes. Deployment logs show `create` typically finishes in 12 minutes, with p95 at 24 minutes and p99 at 38 minutes. The team might set a 50-minute `create` deadline if CI job limits and provider bounds permit; `delete` follows a different distribution and must be measured and tuned separately.
 
-Không lấy timeout create để áp dụng cho delete hoặc update. Mỗi operation có hành vi và thời gian riêng. Nếu p99 đột ngột tăng từ 38 lên 70 phút, điều tra API latency, quota, dependency và capacity trước khi nâng timeout.
+Never reuse a `create` timeout for `delete` or `update`. Each operation has distinct behavior and timing. If p99 suddenly jumps from 38 to 70 minutes, investigate API latency, quotas, dependencies, and capacity before bumping the timeout.
 
-Các con số trên chỉ minh họa cách ra quyết định; không phải khuyến nghị chung cho mọi dịch vụ.
+These numbers illustrate decision methodology, not universal defaults for any service.
 
-## 23. Hạn mức dịch vụ và quy trình xin tăng quota
+## 23. Service quotas and quota increase workflow
 
-Khi resource quota đã hết, cần:
+When a resource quota is exhausted:
 
-1. Xác định quota name và scope chính xác.
-2. Đọc giới hạn hiện tại, usage và mức tăng còn cần.
-3. Kiểm tra quota có thể tự phục vụ hay cần support request.
-4. Ước lượng nhu cầu peak, growth và môi trường dự phòng.
-5. Gửi yêu cầu qua quy trình cloud account owner.
-6. Chờ xác nhận quota mới có hiệu lực.
-7. Điều chỉnh rollout/concurrency và kiểm tra lại.
+1. Identify the exact quota name and scope.
+2. Read the current limit, usage, and required headroom.
+3. Check whether the quota supports self-service adjustment or requires a support ticket.
+4. Estimate peak, growth, and standby environment demand.
+5. Submit the request through the cloud account owner's process.
+6. Wait for confirmation that the new quota is active.
+7. Adjust rollouts/concurrency and re-test.
 
-Không giả định quota tăng ngay khi ticket được chấp thuận. Một số quota có hiệu lực theo region hoặc loại resource cụ thể; một số capacity limit không thể giải quyết chỉ bằng quota request.
+Do not assume a quota takes effect instantly upon ticket approval. Some quotas activate per region or resource type; capacity shortages cannot be solved through quota requests alone.
 
-## 24. Theo dõi và đo lường hiệu quả
+## 24. Monitoring and measuring effectiveness
 
-Để tinh chỉnh timeout và retry, theo dõi:
+To refine timeouts and retries, monitor:
 
-- Tỷ lệ operation thành công ở lần đầu.
-- Tỷ lệ retry theo provider, API và resource type.
-- Số lần HTTP 429/5xx.
-- Thời gian create/update/delete p50, p95 và p99.
-- Thời gian polling và số lần poll.
-- Số lần state lock wait/timeout.
-- CI job duration và tỷ lệ job timeout.
-- Quota utilization và số lần quota exceeded.
-- Số pipeline đồng thời theo account/region.
+- First-attempt operation success rate.
+- Retry rate by provider, API, and resource type.
+- HTTP 429/5xx counts.
+- Create/update/delete p50, p95, and p99 durations.
+- Polling duration and poll counts.
+- State lock wait/timeout frequency.
+- CI job duration and job timeout rate.
+- Quota utilization and quota-exceeded counts.
+- Concurrent pipelines per account/region.
 
-Nếu retry tăng nhưng success rate không cải thiện, có thể retry policy không phù hợp hoặc lỗi không phải transient. Nếu operation timeout tăng cùng lúc với p99 provisioning, xem xét capacity/quota và dependency. Nếu chỉ CI timeout tăng, kiểm tra deadline job và queue time.
+If retries climb without lifting success rates, either the retry policy is mismatched or errors are non-transient. If operation timeouts rise alongside p99 provisioning times, inspect capacity/quotas and dependencies. If only CI timeouts rise, inspect job deadlines and queue times.
 
-## 25. Thực hành tốt trong repository Terraform
+## 25. Best practices in Terraform repositories
 
-- Pin provider version và commit dependency lock file.
-- Ghi lại nguồn tài liệu provider version dùng để chọn timeout/retry.
-- Chỉ cấu hình timeout block khi resource schema hỗ trợ.
-- Đặt timeout riêng theo operation và theo số liệu thực tế.
-- Ưu tiên retry tích hợp của provider/SDK đã được tài liệu xác nhận.
-- Giới hạn retry bằng attempt count, backoff, jitter và deadline.
-- Không retry lỗi validation, permission hoặc quota cứng mà chưa xử lý nguyên nhân.
-- Dùng parallelism để giảm concurrency khi có bằng chứng throttling.
-- Điều phối các pipeline cùng tiêu thụ quota chung.
-- Tách state lock timeout khỏi resource timeout và CI job timeout.
-- Bảo vệ debug log và request metadata.
-- Sau timeout không rõ kết quả, xác minh resource/state trước khi apply lại.
+- Pin provider versions and commit the dependency lock file.
+- Document which provider version docs informed timeout/retry choices.
+- Configure `timeouts` blocks only where confirmed by the resource schema.
+- Set per-operation timeouts grounded in real measurements.
+- Prefer documented built-in provider/SDK retries.
+- Bound retries by attempt count, backoff, jitter, and deadline.
+- Never retry validation, permission, or hard-quota errors without fixing the root cause.
+- Lower `-parallelism` when evidence shows throttling.
+- Coordinate pipelines sharing common quotas.
+- Keep state lock timeouts distinct from resource timeouts and CI job timeouts.
+- Protect debug logs and request metadata.
+- Verify live resources/state after ambiguous timeouts before re-applying.
 
-## 26. Checklist review trước khi tăng timeout hoặc retry
+## 26. Review checklist before raising timeouts or retries
 
-- [ ] Đã xác định đúng provider version và resource operation.
-- [ ] Tài liệu xác nhận resource hỗ trợ timeout block và thuộc tính đang dùng.
-- [ ] Đã phân biệt request timeout, polling timeout, operation timeout và CI timeout.
-- [ ] Đã đo thời gian provisioning thực tế theo percentile.
-- [ ] Đã phân loại lỗi là transient hay non-retryable.
-- [ ] Đã kiểm tra provider có retry tích hợp hay chưa.
-- [ ] Backoff, jitter, retry count và deadline có giới hạn.
-- [ ] Đã phân biệt API rate limit với resource/service quota.
-- [ ] Đã xem xét parallelism và các pipeline chạy đồng thời.
-- [ ] Đã xác minh resource thực tế khi lần apply trước timeout.
-- [ ] Có request ID/log đủ để điều tra mà không lộ secret.
-- [ ] CI job có đủ thời gian cho toàn bộ operation và bước hậu kiểm.
+- [ ] Confirmed exact provider version and resource operation.
+- [ ] Verified in docs that the resource supports `timeouts` blocks and chosen attributes.
+- [ ] Separated request timeout, polling timeout, operation timeout, and CI timeout.
+- [ ] Measured actual provisioning times using percentiles.
+- [ ] Classified errors as transient vs. non-retryable.
+- [ ] Checked whether the provider already performs built-in retries.
+- [ ] Bounded backoff, jitter, retry count, and overall deadline.
+- [ ] Distinguished API rate limits from resource/service quotas.
+- [ ] Reviewed `-parallelism` and concurrently running pipelines.
+- [ ] Verified live resource state when a previous apply timed out.
+- [ ] Captured request IDs/logs needed for investigation without exposing secrets.
+- [ ] Ensured CI job time covers the full operation and post-checks.
 
-## 27. Thực hành tốt
+## 27. Best practices
 
-Đọc tài liệu của đúng provider version và resource trước khi cấu hình timeout, retry hoặc quota. Chọn operation timeout từ số liệu provisioning thực tế; phân biệt nó với HTTP request timeout, polling deadline, state lock timeout và CI job timeout. Dùng retry có giới hạn cho lỗi transient, kết hợp backoff và jitter; sửa lỗi validation, quyền hoặc quota trước khi thử lại.
+Consult documentation for the exact provider version and resource before configuring timeouts, retries, or quotas. Derive operation timeouts from observed provisioning metrics; distinguish them from HTTP request timeouts, polling deadlines, state lock timeouts, and CI job timeouts. Apply bounded retries with backoff and jitter for transient errors; resolve validation, permission, or quota failures before retrying.
 
-Khi gặp throttling, xem provider retry behavior, giảm concurrency có kiểm soát và điều phối các pipeline cùng dùng quota. Khi gặp timeout không rõ kết quả, kiểm tra operation, cloud inventory và Terraform state trước khi gửi lại thao tác create. Sau mỗi thay đổi, đo tỷ lệ thành công, retry, thời gian operation và quota utilization để điều chỉnh có bằng chứng.
+When throttling strikes, inspect provider retry behavior, lower concurrency thoughtfully, and coordinate quota-sharing pipelines. After an ambiguous timeout, check operations, cloud inventory, and Terraform state before re-issuing creates. Measure success rates, retries, operation durations, and quota usage after every change so adjustments remain evidence-driven.
 
-Quản lý timeout, retry và hạn mức theo tài liệu provider giúp pipeline Terraform ổn định hơn mà vẫn phát hiện lỗi thật sớm. Cấu hình đúng không phải là kéo dài mọi deadline, mà là chọn giới hạn phù hợp với semantics của API, vòng đời resource và khả năng vận hành của hệ thống.
+Managing timeouts, retries, and quotas per provider documentation keeps Terraform pipelines reliable while surfacing genuine errors early. Proper configuration does not mean stretching every deadline—it means matching limits to API semantics, resource lifecycles, and operational realities.

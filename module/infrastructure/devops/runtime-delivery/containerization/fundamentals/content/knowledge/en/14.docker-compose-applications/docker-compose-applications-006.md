@@ -1,14 +1,14 @@
-# Giao tiếp giữa service bằng tên DNS và cổng nội bộ
+# Service-to-Service Communication via DNS Names and Internal Ports
 
-Trong chương **Chạy ứng dụng nhiều container bằng Docker Compose**, các thành phần của một ứng dụng thường chạy ở những container riêng: frontend, API, database, cache và message broker. Docker Compose tạo mạng cho các service và cung cấp DNS nội bộ để chúng tìm nhau bằng tên ổn định. Nhờ đó, ứng dụng có thể kết nối tới service khác bằng tên service và cổng mà tiến trình bên trong container đang lắng nghe.
+In the **Running Multi-Container Applications with Docker Compose** chapter, components of an application typically run in separate containers: frontend, API, database, cache, and message broker. Docker Compose creates networks for services and provides internal DNS so they can locate one another using stable names. This allows an application to connect to another service using the service name and the port on which the process inside that container is listening.
 
-Với **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**, cần hiểu ranh giới giữa image, container, network namespace và cổng dịch vụ để tổ chức ứng dụng nhiều container có thể triển khai và thay thế độc lập. Một service trong Compose thường gọi service khác qua tên DNS trên network chung, chẳng hạn API kết nối database bằng database:5432. Cổng publish như 15432:5432 dành cho client bên ngoài Docker truy cập qua host; nó không phải cổng mà API cần dùng khi giao tiếp nội bộ.
+For **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**, it is essential to understand the boundary between images, containers, network namespaces, and service ports so multi-container applications can be deployed and replaced independently. A service in Compose typically calls another service via its DNS name on a shared network—for example, an API connecting to a database at `database:5432`. A published port such as `15432:5432` is for clients outside Docker accessing through the host; it is not the port the API uses for internal communication.
 
-## 1. Compose network tạo nền tảng giao tiếp giữa service
+## 1. Compose Networks Form the Foundation for Service Communication
 
-Khi chạy một project Docker Compose, Compose thường tạo một network mặc định cho project. Các service trong project được kết nối vào network đó nếu không khai báo network riêng. Trên network này, Docker cung cấp DNS nội bộ để service có thể phân giải tên service thành địa chỉ IP của container tương ứng.
+When running a Docker Compose project, Compose typically creates a default network for the project. Services in the project attach to that network if no custom network is declared. On this network, Docker provides internal DNS so a service can resolve another service's name to the corresponding container IP address.
 
-Ví dụ một project có ba service:
+Example of a project with three services:
 
 ~~~yaml
 services:
@@ -22,31 +22,31 @@ services:
     image: postgres:17
 ~~~
 
-Compose tạo network mặc định của project và kết nối cả ba service vào đó. Trong network này:
+Compose creates the project's default network and attaches all three services to it. On this network:
 
-- frontend có thể kết nối tới api bằng hostname api.
-- api có thể kết nối tới database bằng hostname database.
-- database có thể được truy cập từ api qua cổng PostgreSQL bên trong container.
-- Các service không cần biết IP container được cấp cụ thể.
+- `frontend` can connect to `api` using the hostname `api`.
+- `api` can connect to `database` using the hostname `database`.
+- `database` can be reached from `api` on the PostgreSQL port inside the container.
+- Services do not need to know the exact container IP addresses assigned.
 
-Ứng dụng API có thể cấu hình:
+The API application can be configured with:
 
 ~~~text
 DB_HOST=database
 DB_PORT=5432
 ~~~
 
-hoặc dùng URL:
+or using a URL:
 
 ~~~text
 jdbc:postgresql://database:5432/catalog
 ~~~
 
-Tên service được Compose đăng ký trong DNS nội bộ của Docker network. Khi container được tạo lại và nhận IP mới, service name vẫn là tên dùng để tìm service. Điều này giúp cấu hình không phụ thuộc vào IP tạm thời.
+The service name is registered by Compose in the Docker network's internal DNS. When a container is recreated and receives a new IP, the service name remains the name used to locate the service. This keeps configuration free from ephemeral IP dependencies.
 
-### 1.1. Service name là địa chỉ logic
+### 1.1. Service Name Is a Logical Address
 
-Tên service trong file Compose là tên logic để các service khác tìm nhau. Ví dụ:
+The service name in the Compose file is the logical name other services use to find each other. Example:
 
 ~~~yaml
 services:
@@ -57,15 +57,15 @@ services:
     image: postgres:17
 ~~~
 
-Service order-api kết nối database qua hostname order-db. Tên này không phải tên image, tên container đầy đủ hay địa chỉ IP.
+The `order-api` service connects to the database via hostname `order-db`. This name is not the image name, the full container name, or an IP address.
 
-Nên đặt service name ngắn, dễ hiểu, dùng chữ thường, chữ số và dấu gạch ngang. Tên ổn định giúp cấu hình dễ đọc và giảm phụ thuộc vào chi tiết runtime.
+Choose short, clear service names using lowercase letters, digits, and hyphens. Stable names keep configuration readable and reduce reliance on runtime details.
 
-### 1.2. DNS chỉ hoạt động trong network chung
+### 1.2. DNS Works Only Within a Shared Network
 
-Một service chỉ phân giải và kết nối được tới service khác qua DNS của Docker khi chúng có một network chung. Nếu hai service nằm trên hai network tách biệt, tên service của bên kia không tự động khả dụng.
+A service can resolve and connect to another service via Docker DNS only when they share a common network. If two services reside on separate networks, the other's service name is not automatically available.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 services:
@@ -84,29 +84,29 @@ networks:
   backend-net:
 ~~~
 
-frontend và database không có network chung. frontend không thể dùng hostname database để kết nối trực tiếp. Nếu cần API làm trung gian, hãy đặt API vào cả frontend-net và backend-net.
+`frontend` and `database` share no common network. `frontend` cannot use the hostname `database` to connect directly. If an API needs to sit in between, place the API on both `frontend-net` and `backend-net`.
 
-## 2. Tên DNS và cổng nội bộ
+## 2. DNS Names and Internal Ports
 
-Khi một service gọi service khác, địa chỉ kết nối thường có dạng:
+When one service calls another, the connection address typically takes the form:
 
 ~~~text
 <service-name>:<container-port>
 ~~~
 
-Ví dụ:
+Examples:
 
-| Client service | Service đích | Hostname | Cổng nội bộ |
+| Client Service | Target Service | Hostname | Internal Port |
 |---|---|---|---:|
-| frontend | api | api | 8080 |
-| api | database | database | 5432 |
-| api | redis | redis | 6379 |
-| worker | rabbitmq | rabbitmq | 5672 |
-| api | object-store | object-store | 9000 |
+| `frontend` | `api` | `api` | `8080` |
+| `api` | `database` | `database` | `5432` |
+| `api` | `redis` | `redis` | `6379` |
+| `worker` | `rabbitmq` | `rabbitmq` | `5672` |
+| `api` | `object-store` | `object-store` | `9000` |
 
-Địa chỉ được dùng là tên DNS của service đích và cổng mà ứng dụng trong container đích đang lắng nghe.
+The address used is the target service's DNS name and the port on which the application inside the target container is listening.
 
-Ví dụ:
+Examples:
 
 ~~~text
 http://api:8080
@@ -115,11 +115,11 @@ redis:6379
 rabbitmq:5672
 ~~~
 
-Không thêm localhost vào hostname khi kết nối tới service khác. localhost trong container client trỏ tới chính container client, không phải service đích.
+Do not substitute `localhost` for the hostname when connecting to another service. Inside the client container, `localhost` points to the client container itself, not the target service.
 
-### 2.1. Cổng nội bộ khác cổng host
+### 2.1. Internal Ports Differ from Host Ports
 
-Giả sử API trong container lắng nghe cổng 8080 và được publish ra host bằng:
+Suppose the API listens on port `8080` inside its container and is published to the host via:
 
 ~~~yaml
 services:
@@ -129,17 +129,17 @@ services:
       - "18080:8080"
 ~~~
 
-Có hai đường truy cập:
+There are two access paths:
 
-- Client chạy trên host gọi localhost:18080.
-- Service khác cùng network gọi api:8080.
+- Clients running on the host call `localhost:18080`.
+- Other services on the same network call `api:8080`.
 
-Cổng 18080 là cổng host. Cổng 8080 là cổng container. API không cần gọi cổng host 18080 để giao tiếp nội bộ.
+Port `18080` is the host port. Port `8080` is the container port. The frontend or other services do not call host port `18080` for internal communication.
 
-Sơ đồ:
+Diagram:
 
 ~~~text
-Client trên host
+Client on host
       |
       v
 localhost:18080
@@ -151,14 +151,14 @@ Docker port publishing
 api container :8080
       ^
       |
-      | api:8080 qua Compose network
+      | api:8080 via Compose network
       |
 frontend container
 ~~~
 
-Nếu frontend chạy trong container và gọi api:18080, kết nối có thể thất bại vì 18080 thuộc host. Dùng api:8080 để đi trực tiếp qua network nội bộ.
+If `frontend` runs in a container and calls `api:18080`, the connection can fail because `18080` belongs to the host. Use `api:8080` to route directly over the internal network.
 
-### 2.2. Ví dụ database có host port riêng
+### 2.2. Example Database with a Separate Host Port
 
 ~~~yaml
 services:
@@ -174,17 +174,17 @@ services:
       - "127.0.0.1:15432:5432"
 ~~~
 
-API kết nối database qua database:5432. Người phát triển trên host có thể dùng localhost:15432 để kết nối bằng công cụ database client.
+The API connects to the database at `database:5432`. Developers on the host can use `localhost:15432` to connect with a database client tool.
 
-Không dùng database:15432 từ API, vì 15432 là cổng host. Cũng không dùng localhost:15432 từ API, vì localhost là loopback của container API.
+Do not use `database:15432` from the API, because `15432` is the host port. And do not use `localhost:15432` from the API, because `localhost` is the API container's own loopback.
 
-Nếu không cần truy cập PostgreSQL từ host, có thể bỏ phần ports của database. Các service cùng network vẫn giao tiếp được qua cổng 5432 của container database.
+If PostgreSQL does not need to be accessed from the host, omit the `ports` section on the database. Services on the same network can still communicate via port `5432` of the database container.
 
-## 3. Publish port không cần thiết cho giao tiếp nội bộ
+## 3. Port Publishing Is Unnecessary for Internal Communication
 
-Một service có thể nhận kết nối từ các service khác trên cùng network mà không khai báo ports.
+A service can accept connections from other services on the same network without declaring `ports`.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 services:
@@ -197,19 +197,19 @@ services:
     image: postgres:17
 ~~~
 
-api có thể nhận kết nối từ service khác trên network chung ở cổng 8080, ngay cả khi không có ports. Trong Docker, các container trên cùng network có thể kết nối tới cổng mà tiến trình bên kia đang lắng nghe; không cần publish cổng ra host.
+`api` can accept connections from other services on the shared network at port `8080`, even without `ports`. In Docker, containers on the same network can connect to any port the peer process is listening on; publishing ports to the host is unnecessary.
 
-### 3.1. EXPOSE và expose trong Compose
+### 3.1. `EXPOSE` vs. `expose` in Compose
 
-Dockerfile có thể ghi:
+A Dockerfile may state:
 
 ~~~dockerfile
 EXPOSE 8080
 ~~~
 
-EXPOSE là metadata mô tả cổng dự kiến của ứng dụng trong image. Nó không tự tạo port mapping trên host và không phải firewall rule.
+`EXPOSE` is metadata documenting the expected port of the application inside the image. It does not create host port mappings and is not a firewall rule.
 
-Compose có thể khai báo:
+Compose can declare:
 
 ~~~yaml
 services:
@@ -218,9 +218,9 @@ services:
       - "8080"
 ~~~
 
-expose ghi nhận các cổng nội bộ mà service dự kiến cung cấp. Nó không publish cổng ra host. Trên network Docker, expose không phải điều kiện bắt buộc để service khác kết nối tới cổng ứng dụng đang lắng nghe.
+`expose` documents internal ports a service is expected to provide. It does not publish ports to the host. On a Docker network, `expose` is not a prerequisite for another service to connect to a listening port.
 
-Muốn host truy cập, dùng ports:
+To enable host access, use `ports`:
 
 ~~~yaml
 services:
@@ -229,17 +229,17 @@ services:
       - "127.0.0.1:8080:8080"
 ~~~
 
-### 3.2. Không publish mọi service
+### 3.2. Do Not Publish Every Service
 
-Chỉ publish những service cần client bên ngoài Docker truy cập, ví dụ web frontend hoặc API gateway. Database, cache và message broker thường chỉ cần giao tiếp nội bộ.
+Publish only services that clients outside Docker must access, such as a web frontend or API gateway. Databases, caches, and message brokers typically only need internal communication.
 
-Việc không publish port giúp giảm các đường truy cập từ host và mạng bên ngoài. Tuy nhiên, nó không thay thế xác thực, phân quyền hoặc network segmentation giữa các service.
+Omitting published ports reduces exposure from the host and external networks. However, it does not replace authentication, authorization, or network segmentation between services.
 
-## 4. Cấu hình network tường minh trong Compose
+## 4. Explicit Network Configuration in Compose
 
-Với ứng dụng nhỏ, network mặc định của project thường đủ. Khi ứng dụng có nhiều tầng hoặc cần giới hạn service nào được giao tiếp, hãy khai báo network riêng.
+For small applications, the project's default network is often enough. When an application has multiple tiers or you need to restrict which services can communicate, declare dedicated networks.
 
-Ví dụ tách frontend và backend:
+Example separating frontend and backend:
 
 ~~~yaml
 services:
@@ -269,7 +269,7 @@ networks:
   backend-net:
 ~~~
 
-Mô hình kết nối:
+Connectivity model:
 
 ~~~text
 Host browser
@@ -298,18 +298,18 @@ Host browser
 +------------------+
 ~~~
 
-Trong thiết kế này:
+In this design:
 
-- frontend và api cùng frontend-net nên frontend phân giải được api.
-- api và database cùng backend-net nên api phân giải được database.
-- frontend không tham gia backend-net nên không thể trực tiếp dùng DNS nội bộ của backend-net để tới database.
-- api là thành phần nối giữa hai tầng.
+- `frontend` and `api` share `frontend-net`, so `frontend` can resolve `api`.
+- `api` and `database` share `backend-net`, so `api` can resolve `database`.
+- `frontend` is not on `backend-net`, so it cannot directly use `backend-net` internal DNS to reach `database`.
+- `api` bridges the two tiers.
 
-Đây là cách tổ chức network theo vai trò. Cần nhớ một service gắn vào nhiều network có thể giao tiếp qua từng network mà nó tham gia; việc gắn API vào cả hai network có chủ đích tạo đường nối giữa các tầng.
+This is role-based network organization. Keep in mind that a service attached to multiple networks can communicate over every network it joins; placing the API on both networks intentionally creates a bridge between tiers.
 
-### 4.1. Network internal
+### 4.1. Internal Networks
 
-Có thể khai báo network backend không có đường ra ngoài:
+You can declare a backend network with no outbound connectivity:
 
 ~~~yaml
 networks:
@@ -317,21 +317,21 @@ networks:
     internal: true
 ~~~
 
-Network internal hữu ích cho database hoặc service chỉ cần giao tiếp trong phạm vi network đó. Nó hạn chế kết nối bên ngoài theo đặc tính network của Docker.
+An internal network is useful for databases or services that only need to communicate within that network. It restricts external connectivity according to Docker's network properties.
 
-Nếu một container đồng thời tham gia network khác có đường ra ngoài, container đó vẫn có thể giao tiếp qua network còn lại. Vì vậy, internal: true không phải chính sách firewall toàn diện cho mọi đường mạng của container.
+If a container simultaneously participates in another network with external connectivity, that container can still communicate through the other network. Therefore, `internal: true` is not a comprehensive firewall policy for all network paths of a container.
 
-### 4.2. Network external dùng chung giữa nhiều project
+### 4.2. Shared External Networks Across Multiple Projects
 
-Mặc định, Compose tạo network theo phạm vi project. Hai project Compose riêng biệt thường có các default network riêng và không tự phân giải service name của nhau.
+By default, each Compose project's networks are project-scoped. Two separate Compose projects usually have separate default networks and cannot automatically resolve each other's service names.
 
-Nếu cần chia sẻ một network, có thể tạo network trước:
+To share a network, you can create the network beforehand:
 
 ~~~bash
 docker network create shared-services
 ~~~
 
-Sau đó khai báo external network trong các file Compose:
+Then declare the external network in the Compose files:
 
 ~~~yaml
 networks:
@@ -340,15 +340,15 @@ networks:
     name: shared-services
 ~~~
 
-Các service được gắn vào shared-services có thể giao tiếp qua DNS nội bộ của network chung. Cần đặt tên service hoặc alias không xung đột và kiểm soát rõ project nào được tham gia network này.
+Services attached to `shared-services` can communicate via the shared network's internal DNS. Ensure service names or aliases do not collide and explicitly control which projects join this network.
 
-Không nên đưa mọi service của mọi project vào một network dùng chung nếu không cần. Network chung làm tăng phạm vi có thể phân giải và kết nối giữa các workload.
+Avoid placing every service from every project on one shared network unnecessarily. Shared networks broaden the set of reachable endpoints across workloads.
 
-## 5. Network alias và tên thay thế
+## 5. Network Aliases and Alternative Names
 
-Một service có thể có alias trên network. Alias cho phép các client dùng tên logic khác với service name.
+A service can have aliases on a network. Aliases allow clients to use a logical name different from the service name.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 services:
@@ -371,79 +371,79 @@ networks:
   backend-net:
 ~~~
 
-Trên backend-net, API có thể phân giải catalog-db hoặc primary-database để tìm service database.
+On `backend-net`, the API can resolve `catalog-db` or `primary-database` to reach the `database` service.
 
-Alias có phạm vi theo network. Một service có thể có alias khác nhau trên các network khác nhau. Không nên dùng alias trùng nhau cho các service không liên quan trên cùng network vì kết quả phân giải có thể không rõ ràng.
+Aliases are scoped per network. A service can have different aliases on different networks. Avoid assigning identical aliases to unrelated services on the same network because resolution results may become ambiguous.
 
-### 5.1. Alias ổn định cho endpoint logic
+### 5.1. Stable Aliases for Logical Endpoints
 
-Alias hữu ích khi client cần một tên logic như primary-database hoặc payments-api. Khi backend được thay thế, có thể duy trì alias cho service mới trong cùng network.
+Aliases are useful when clients expect a logical name such as `primary-database` or `payments-api`. When a backend is replaced, the alias can be maintained on the replacement service within the same network.
 
-Tuy nhiên, alias không tự thực hiện failover có trạng thái hay đồng bộ dữ liệu. Nếu chuyển database primary, cần có quy trình promotion, đảm bảo tính nhất quán và cập nhật endpoint logic theo kiến trúc database.
+However, aliases do not perform stateful failover or data synchronization. If promoting a database replica to primary, you must have proper promotion procedures, consistency guarantees, and logical endpoint updates matching your database architecture.
 
-## 6. DNS thay đổi khi container được tạo lại
+## 6. DNS Changes When Containers Are Recreated
 
-Container thường nhận địa chỉ IP từ Docker network khi được tạo. IP này có thể thay đổi sau khi container bị xóa và tạo lại. Vì vậy, không nên lưu IP container cố định trong file cấu hình.
+Containers typically receive IP addresses from the Docker network at creation time. Those IPs can change after a container is removed and recreated. Therefore, never store fixed container IPs in configuration files.
 
-Dùng:
+Use:
 
 ~~~text
 http://api:8080
 database:5432
 ~~~
 
-thay vì:
+instead of:
 
 ~~~text
 http://172.20.0.5:8080
 172.20.0.6:5432
 ~~~
 
-Khi container được tạo lại, Docker DNS có thể trả về địa chỉ mới cho tên service. Ứng dụng nên dùng DNS service name và có khả năng kết nối lại khi backend thay đổi.
+When a container is recreated, Docker DNS can return the new address for the service name. Applications should use DNS service names and be able to reconnect when a backend changes.
 
-### 6.1. Connection pool và DNS cache
+### 6.1. Connection Pools and DNS Caching
 
-Một ứng dụng có thể phân giải DNS một lần rồi giữ kết nối TCP trong connection pool. Nếu container đích được thay thế, kết nối cũ có thể bị đóng hoặc trở nên không sử dụng được. Việc tên DNS ổn định không có nghĩa kết nối TCP cũ tự chuyển sang container mới.
+An application may resolve DNS once and keep TCP connections open in a connection pool. If the target container is replaced, existing connections may close or become unusable. Having a stable DNS name does not automatically migrate old TCP connections to the new container.
 
-Client nên có:
+Clients should have:
 
-- Timeout kết nối và đọc.
-- Retry có giới hạn với backoff.
-- Khả năng tạo lại connection khi kết nối cũ bị đóng.
-- Chính sách DNS cache phù hợp với runtime.
-- Health check hoặc readiness phản ánh khả năng kết nối dependency.
+- Connect and read timeouts.
+- Bounded retries with backoff.
+- Ability to recreate connections when existing ones close.
+- DNS cache policies appropriate for the runtime.
+- Health checks or readiness reflecting dependency connectivity.
 
-Không retry vô hạn và không retry mọi thao tác ghi nếu chưa biết thao tác có idempotent hay không. Với giao dịch có thể đã được server xử lý trước khi kết nối đứt, cần cơ chế idempotency hoặc đối soát.
+Do not retry indefinitely, and do not retry write operations without knowing whether they are idempotent. For transactions the server might have processed before the connection dropped, use idempotency keys or reconciliation checks.
 
-### 6.2. Scaling một service
+### 6.2. Scaling a Service
 
-Compose có thể chạy nhiều replica của một service:
+Compose can run multiple replicas of a service:
 
 ~~~bash
 docker compose up -d --scale api=3
 ~~~
 
-Tên service api là endpoint logic của nhóm replica. DNS trên network có thể trả các địa chỉ của các container thuộc service đó. Client phải xử lý việc kết nối tới các địa chỉ và trường hợp một replica bị thay thế.
+The service name `api` acts as the logical endpoint for the replica group. DNS on the network can return the addresses of the containers belonging to that service. Clients must handle connecting to multiple addresses and cases where a replica is replaced.
 
-Không nên giả định DNS round-robin luôn tạo cân bằng tải hoàn hảo hoặc giữ session. Nếu cần cân bằng tải, health-aware routing, sticky session hoặc circuit breaking, hãy dùng reverse proxy/load balancer phù hợp.
+Do not assume DNS round-robin guarantees perfect load balancing or session persistence. When you need load balancing, health-aware routing, sticky sessions, or circuit breaking, place an appropriate reverse proxy/load balancer in front.
 
-Tránh khai báo container_name cố định cho service cần scale. container_name yêu cầu tên container cụ thể và không phù hợp với nhiều replica cùng một service.
+Avoid declaring a fixed `container_name` on services that need scaling. `container_name` enforces a specific container name and prevents running multiple replicas of one service.
 
-## 7. Service phải lắng nghe đúng interface và cổng
+## 7. Services Must Listen on the Right Interface and Port
 
-DNS phân giải đúng không đồng nghĩa ứng dụng đã sẵn sàng nhận kết nối. Service đích phải có tiến trình đang lắng nghe ở cổng nội bộ và interface phù hợp.
+Successful DNS resolution does not mean the application is ready to accept connections. The target service must have a process listening on the internal port and appropriate interface.
 
-Giả sử API lắng nghe trên 127.0.0.1:8080 bên trong container. Một container khác kết nối tới api:8080 qua IP của container API, không đi qua loopback của API. Nếu server chỉ bind loopback, kết nối từ container khác sẽ thất bại.
+Suppose the API listens on `127.0.0.1:8080` inside the container. Another container connects to `api:8080` via the API container's IP, not via the API container's loopback. If the server binds only to loopback, connections from other containers will fail.
 
-Với service cần nhận kết nối từ network, thường phải bind vào:
+Services receiving connections from the network usually must bind to:
 
 ~~~text
 0.0.0.0:8080
 ~~~
 
-0.0.0.0 là địa chỉ wildcard IPv4 trong network namespace của container. Nó cho phép tiến trình lắng nghe trên các interface IPv4 phù hợp. Quyền truy cập vẫn được kiểm soát bởi network, firewall và các chính sách khác.
+`0.0.0.0` is the wildcard IPv4 address within the container's network namespace. It allows the process to listen on the appropriate IPv4 interfaces. Access is still governed by networks, firewalls, and other policies.
 
-### 7.1. Ví dụ cấu hình server
+### 7.1. Server Configuration Examples
 
 Node.js:
 
@@ -451,31 +451,31 @@ Node.js:
 server.listen(8080, "0.0.0.0");
 ~~~
 
-Spring Boot có thể dùng:
+Spring Boot can use:
 
 ~~~properties
 server.address=0.0.0.0
 server.port=8080
 ~~~
 
-Nếu framework mặc định bind mọi interface thì không cần đặt lại. Hãy kiểm tra cấu hình cụ thể và trạng thái listener thực tế.
+If the framework already binds to all interfaces by default, no override is needed. Verify your specific configuration and actual listener state.
 
-### 7.2. Cổng service phải khớp
+### 7.2. Service Ports Must Match
 
-Nếu API lắng nghe 8080 nhưng client gọi api:80, DNS vẫn đúng nhưng kết nối tới sai cổng. Kiểm tra đồng thời:
+If the API listens on `8080` but the client calls `api:80`, DNS resolves properly yet the connection hits the wrong port. Check all of the following together:
 
-- Cổng tiến trình server đang lắng nghe.
-- Cổng container mà client cần gọi.
-- Cổng host được publish nếu có client bên ngoài.
-- Biến môi trường hoặc file cấu hình đã thực nhận.
+- The port the server process is actually listening on.
+- The container port the client should call.
+- The host port published if external clients exist.
+- The environment variables or config files actually loaded.
 
-Không lấy cổng host trong phần ports rồi dùng làm cổng nội bộ một cách máy móc.
+Do not mechanically copy the host port from `ports` and use it as the internal port.
 
-## 8. Khởi động theo thứ tự và readiness của dependency
+## 8. Startup Ordering and Dependency Readiness
 
-Các service thường có quan hệ phụ thuộc. API cần database; worker cần message broker; frontend cần API. Compose có thể điều khiển thứ tự khởi động bằng depends_on.
+Services often depend on one another. The API needs the database; the worker needs the message broker; the frontend needs the API. Compose can control startup order with `depends_on`.
 
-Ví dụ dạng ngắn:
+Short-form example:
 
 ~~~yaml
 services:
@@ -488,11 +488,11 @@ services:
     image: postgres:17
 ~~~
 
-Dạng ngắn giúp Compose khởi động database trước api theo thứ tự phụ thuộc. Tuy nhiên, database có thể đã tạo process nhưng chưa sẵn sàng nhận truy vấn. depends_on dạng ngắn không bảo đảm database đã healthy trước khi API thực hiện kết nối.
+The short form instructs Compose to start `database` before `api` per dependency order. However, the database process may have started without being ready to accept queries. Short-form `depends_on` does not guarantee the database is healthy before the API attempts to connect.
 
-### 8.1. Chờ health check
+### 8.1. Waiting for a Health Check
 
-Khai báo health check cho database và dùng điều kiện service_healthy:
+Declare a healthcheck for the database and use `condition: service_healthy`:
 
 ~~~yaml
 services:
@@ -516,31 +516,31 @@ services:
       start_period: 10s
 ~~~
 
-Compose chờ database đạt trạng thái healthy trước khi khởi động api theo điều kiện này. Ví dụ chỉ dùng password minh họa cho môi trường lab; môi trường thật cần secret mechanism phù hợp.
+Under this condition, Compose waits for `database` to report healthy before starting `api`. The example uses an illustrative lab password; real environments require proper secret mechanisms.
 
-### 8.2. Readiness không thay thế retry trong ứng dụng
+### 8.2. Readiness Does Not Replace Application Retries
 
-depends_on giải quyết một phần thứ tự khởi động của project. Nó không bảo đảm dependency sẽ luôn sẵn sàng trong toàn bộ vòng đời container.
+`depends_on` solves part of initial project startup ordering. It does not guarantee a dependency will remain available throughout the container's entire lifecycle.
 
-Database có thể restart, network có thể gián đoạn hoặc connection pool có thể mất kết nối. Ứng dụng vẫn cần:
+The database can restart, the network can blip, or a connection pool can drop connections. Applications still need:
 
-- Timeout cho connect và query.
-- Retry có giới hạn khi lỗi có thể phục hồi.
-- Backoff và jitter khi nhiều client cùng reconnect.
-- Health/readiness state phù hợp.
-- Xử lý lỗi khi dependency không khả dụng.
-- Không làm mất dữ liệu khi request được gửi lại.
+- Connect and query timeouts.
+- Bounded retries for recoverable errors.
+- Backoff and jitter when multiple clients reconnect simultaneously.
+- Appropriate health/readiness reporting.
+- Graceful error handling when a dependency is unavailable.
+- Protection against data loss or duplication when requests are retried.
 
-Không dùng liveness check phụ thuộc database để tự restart mọi API khi database đang gặp sự cố. Readiness và dependency monitoring thường phù hợp hơn cho tình huống này.
+Do not tie a liveness check directly to database availability in a way that restarts every API instance whenever the database experiences an outage. Readiness checks and dependency monitoring are generally better suited for this.
 
-## 9. Ví dụ hoàn chỉnh: frontend, API, PostgreSQL và Redis
+## 9. Complete Example: Frontend, API, PostgreSQL, and Redis
 
-Một ứng dụng catalog có bốn service:
+A catalog application has four services:
 
-- frontend phục vụ giao diện web.
-- api xử lý nghiệp vụ.
-- database lưu dữ liệu chính.
-- redis làm cache.
+- `frontend` serves the web UI.
+- `api` handles business logic.
+- `database` stores primary data.
+- `redis` serves as a cache.
 
 Compose:
 
@@ -606,29 +606,29 @@ networks:
     internal: true
 ~~~
 
-Có một điểm cần chú ý trong ví dụ frontend: API_BASE_URL=http://localhost:18080 dành cho JavaScript chạy trong trình duyệt trên host, vì API được publish ở cổng 18080 của host. Biến này chỉ có tác dụng nếu image frontend có cơ chế đưa cấu hình runtime vào ứng dụng phía trình duyệt; nhiều ứng dụng frontend tĩnh cần tạo file cấu hình runtime hoặc cấu hình URL trong lúc build. Nếu frontend là server-side application chạy bên trong container và chính tiến trình đó gọi API, phải dùng http://api:8080. URL được dùng ở đâu phụ thuộc vị trí tiến trình client.
+There is an important detail in the `frontend` example: `API_BASE_URL=http://localhost:18080` is intended for JavaScript running inside a browser on the host, since the API is published on host port `18080`. This variable only has effect if the frontend image includes a mechanism to inject runtime configuration into the browser app; many static frontend apps require generating a runtime config file or baking the URL at build time. If `frontend` is a server-side application running inside the container and that process itself calls the API, it must use `http://api:8080`. Which URL applies depends on where the client process executes.
 
-Đường kết nối nội bộ:
+Internal connection paths:
 
-- API gọi database:5432.
-- API gọi redis:6379.
-- Frontend container gọi api:8080 nếu request được thực hiện từ tiến trình frontend trong container.
-- Browser trên host gọi localhost:8080 theo port mapping frontend; nếu browser gọi API trực tiếp, dùng localhost:18080 theo port mapping của API.
+- API calls `database:5432`.
+- API calls `redis:6379`.
+- The frontend container calls `api:8080` when requests originate from a frontend process inside the container.
+- The browser on the host calls `localhost:8080` via the frontend port mapping; if the browser calls the API directly, it uses `localhost:18080` via the API port mapping.
 
-Database và Redis chỉ nằm trên backend-net, không được publish port ra host trong ví dụ. API tham gia cả hai network để nhận request từ frontend và truy cập backend services.
+Database and Redis are solely on `backend-net` and publish no host ports in this example. The API joins both networks to accept requests from `frontend` and reach backend services.
 
-Trong môi trường thật, thay password minh họa bằng secret phù hợp, cấu hình health check cho Redis nếu phụ thuộc trạng thái sẵn sàng và kiểm tra các biến runtime của frontend/API.
+In a real environment, replace illustrative passwords with proper secrets, add a healthcheck for Redis if startup readiness matters, and verify runtime variables for frontend/API.
 
-## 10. Giao tiếp giữa các project Compose
+## 10. Communication Between Compose Projects
 
-Mặc định, network của mỗi Compose project được đặt trong phạm vi project. Nếu project A có service api và project B có service database, hai service không tự động phân giải tên nhau chỉ vì chúng cùng chạy trên một Docker host.
+By default, each Compose project's networks are project-scoped. If project A has an `api` service and project B has a `database` service, the two do not automatically resolve each other's names merely because they share a Docker host.
 
-Có hai cách phổ biến:
+Two common options:
 
-1. Đưa các service cần giao tiếp vào cùng một external network được quản lý rõ ràng.
-2. Đưa các thành phần cần liên kết vào cùng một Compose project nếu chúng thuộc cùng vòng đời triển khai.
+1. Attach the communicating services to a shared, explicitly managed external network.
+2. Place tightly coupled components in the same Compose project if they share a deployment lifecycle.
 
-Ví dụ tạo network dùng chung:
+Example creating a shared network:
 
 ~~~bash
 docker network create platform-net
@@ -666,40 +666,40 @@ networks:
     name: platform-net
 ~~~
 
-API có thể dùng hostname shared-database nếu cả hai project cùng tham gia platform-net.
+The API can use the hostname `shared-database` if both projects attach to `platform-net`.
 
-Network external có vòng đời độc lập với project Compose. Compose không tạo hoặc xóa network này khi chạy up/down như network do project quản lý. Quản trị viên cần tạo, phân quyền và dọn dẹp nó theo quy trình riêng.
+An external network has an independent lifecycle from the Compose projects. Compose does not create or remove it on `up`/`down` like project-managed networks. Administrators must create, authorize, and clean it up through a separate workflow.
 
-## 11. DNS service và bảo mật mạng
+## 11. Service DNS and Network Security
 
-Service name giúp tìm endpoint, nhưng DNS không phải cơ chế xác thực. Biết tên database không đồng nghĩa client được phép đọc dữ liệu; tuy nhiên, nếu hai service cùng network và port đang mở, chúng thường có đường kết nối mạng tới nhau.
+Service names help locate endpoints, but DNS is not an authentication mechanism. Knowing the database name does not mean a client is authorized to read data; however, if two services share a network and a port is open, they usually have network reachability to each other.
 
-Một số nguyên tắc:
+Key principles:
 
-- Chỉ gắn service vào network mà nó cần.
-- Tách network frontend và backend khi có lợi cho ranh giới truy cập.
-- Không publish database, cache hoặc broker ra host nếu không cần.
-- Bật authentication và authorization ở tầng ứng dụng/protocol.
-- Dùng TLS khi yêu cầu bảo mật đường truyền, kể cả trong network nội bộ nếu threat model cần.
-- Giới hạn quyền của container và tránh chạy tiến trình bằng root nếu không cần.
-- Không coi tên DNS hoặc network alias là bí mật.
-- Kiểm tra service đa network vì nó có thể làm cầu nối giữa các vùng mạng.
+- Attach services only to networks they actually need.
+- Separate frontend and backend networks when beneficial for access boundaries.
+- Do not publish databases, caches, or brokers to the host unnecessarily.
+- Enable application/protocol-level authentication and authorization.
+- Use TLS when transport security is required, including on internal networks if the threat model calls for it.
+- Limit container privileges and avoid running processes as root unnecessarily.
+- Do not treat DNS names or network aliases as secrets.
+- Audit multi-network services carefully since they act as bridges between network zones.
 
-Nếu một service bị xâm nhập, network segmentation có thể hạn chế số endpoint mà kẻ tấn công tiếp cận được. Tuy nhiên, một service được gắn nhiều network vẫn có thể giao tiếp trên từng mạng đó; cần thiết kế topology có chủ đích.
+If a service is compromised, network segmentation limits how many endpoints an attacker can reach. Still, a service attached to multiple networks can communicate on each of them; design topology intentionally.
 
-## 12. Các lệnh kiểm tra DNS và kết nối
+## 12. Commands to Test DNS and Connectivity
 
-Khi một service không kết nối được service khác, kiểm tra từ đúng container client.
+When one service cannot reach another, test from inside the client container itself.
 
-### 12.1. Xem service và trạng thái container
+### 12.1. Inspect Services and Container Status
 
 ~~~bash
 docker compose ps
 ~~~
 
-Xem service nào đang chạy, exited hoặc unhealthy. Một service chưa khởi động không thể nhận kết nối dù DNS có thể đã được cấu hình.
+Check which services are running, exited, or unhealthy. A service that is not running cannot accept connections even if DNS is configured.
 
-### 12.2. Kiểm tra network
+### 12.2. Inspect Networks
 
 ~~~bash
 docker compose config
@@ -707,104 +707,104 @@ docker network ls
 docker network inspect project_backend-net
 ~~~
 
-Tên network thực tế thường được Compose gắn project prefix, trừ khi dùng name hoặc external name. Dùng docker network ls để xác định đúng tên trước khi inspect.
+Actual network names typically carry Compose's project prefix unless `name` or an external name is used. Use `docker network ls` to find the exact name before inspecting.
 
-Kiểm tra hai container có tham gia network chung hay không. Nếu không có network chung, service name không tạo đường kết nối giữa chúng.
+Verify that both containers belong to a common network. Without a shared network, service names do not establish connectivity between them.
 
-### 12.3. Kiểm tra DNS từ container client
+### 12.3. Test DNS from the Client Container
 
-Nếu image có getent:
+If the image includes `getent`:
 
 ~~~bash
 docker compose exec api getent hosts database
 ~~~
 
-Hoặc dùng công cụ DNS trong container chẩn đoán cùng network:
+Or use a DNS utility inside a diagnostic container on the same network:
 
 ~~~bash
 docker run --rm --network project_backend-net busybox:1.36 nslookup database
 ~~~
 
-Nếu tên không phân giải được, kiểm tra service name, network membership và alias. Image production tối giản có thể không cài nslookup, curl hoặc getent; không cần cài chúng chỉ để chạy trong production. Có thể dùng một container debug tạm thời với quyền và network phù hợp.
+If the name fails to resolve, check service names, network membership, and aliases. Minimal production images may omit `nslookup`, `curl`, or `getent`; do not install them solely to run in production. You can run a temporary debug container with appropriate permissions and network attachment.
 
-### 12.4. Kiểm tra cổng đích
+### 12.4. Test the Target Port
 
 ~~~bash
 docker compose exec api sh
 ~~~
 
-Từ shell của api, thử kết nối database:5432 hoặc redis:6379 bằng client có sẵn. Nếu image không có shell, dùng công cụ chẩn đoán tạm trong network.
+From the API shell, try connecting to `database:5432` or `redis:6379` using an available client. If the image lacks a shell, use a temporary diagnostic tool on the network.
 
-Phân biệt lỗi:
+Distinguish errors:
 
-| Kết quả | Nguyên nhân có thể |
+| Result | Possible Cause |
 |---|---|
-| DNS name not found | Service không cùng network, sai tên hoặc alias |
-| Connection refused | Địa chỉ tới được nhưng không có tiến trình lắng nghe ở cổng đó |
-| Timeout | Firewall, route, service quá tải hoặc gói tin không nhận phản hồi |
-| Authentication failed | Network đã kết nối; credential hoặc quyền ứng dụng sai |
-| HTTP 404/500 | Kết nối đã tới HTTP server; lỗi ở route hoặc xử lý ứng dụng |
+| DNS name not found | Services are not on the same network, or wrong name/alias |
+| Connection refused | Address is reachable, but no process is listening on that port |
+| Timeout | Firewall, routing, overloaded service, or packets receive no reply |
+| Authentication failed | Network connected; wrong credentials or application permissions |
+| HTTP 404/500 | Connection reached HTTP server; error in route or application handling |
 
-### 12.5. Kiểm tra port publishing
+### 12.5. Inspect Port Publishing
 
 ~~~bash
 docker compose port api 8080
 ~~~
 
-Lệnh này cho biết host port được ánh xạ cho cổng container đã chỉ định. Nó hữu ích khi client trên host cần truy cập service.
+This command shows the host port mapped to the specified container port. It is useful when host clients need to reach a service.
 
-Đối với giao tiếp service-to-service, vẫn dùng tên service và container port. Không dùng kết quả host port làm địa chỉ nội bộ.
+For service-to-service communication, continue using service names and container ports. Never use the published host port as the internal address.
 
-## 13. Lỗi cấu hình thường gặp
+## 13. Common Configuration Mistakes
 
-**Dùng localhost để gọi service khác.** localhost trỏ tới chính container client. Dùng service name trên network chung.
+**Using `localhost` to call another service.** `localhost` points to the client container itself. Use the service name on a shared network.
 
-**Dùng host port thay cho container port.** Service nội bộ gọi api:8080 nếu API lắng nghe 8080 trong container, không gọi api:18080 khi 18080 là host port.
+**Using host port instead of container port.** Internal services call `api:8080` when the API listens on `8080` inside its container, not `api:18080` when `18080` is the host port.
 
-**Hai service không có network chung.** DNS service không khả dụng giữa hai network tách biệt. Gắn chúng vào một network chung có chủ đích.
+**Two services share no network.** Service DNS does not work across isolated networks. Attach them intentionally to a shared network.
 
-**DNS phân giải đúng nhưng connection refused.** Tiến trình có thể chưa chạy, bind sai interface hoặc cổng không đúng. Kiểm tra listener và log.
+**DNS resolves properly yet connection refused.** The process may not be running yet, may be bound to the wrong interface, or may listen on a different port. Inspect listeners and logs.
 
-**Ứng dụng bind 127.0.0.1 trong container.** Service khác không thể kết nối qua IP container. Bind vào interface phù hợp như 0.0.0.0 nếu ứng dụng cần nhận kết nối từ network.
+**Application binds `127.0.0.1` inside container.** Other services cannot reach it via the container IP. Bind to a suitable interface such as `0.0.0.0` if accepting network connections.
 
-**Dùng IP container cố định.** IP có thể thay đổi sau recreate. Dùng DNS service name hoặc network alias.
+**Hardcoding container IPs.** IPs can change upon recreation. Use DNS service names or network aliases.
 
-**depends_on được xem là readiness.** Dạng ngắn chủ yếu sắp thứ tự khởi động. Dùng healthcheck và condition phù hợp, đồng thời triển khai retry trong ứng dụng.
+**Treating `depends_on` as readiness.** Short form primarily orders startup. Use healthchecks with suitable conditions and implement retries in the application.
 
-**Publish database để API truy cập.** API cùng network có thể gọi database:5432 mà không cần publish cổng ra host.
+**Publishing the database just so the API can reach it.** An API on the same network can call `database:5432` without publishing any port to the host.
 
-**Dùng container_name cho service cần scale.** Tên cố định cản trở việc chạy nhiều replica. Dùng service name và DNS.
+**Using `container_name` on scalable services.** Fixed names prevent running multiple replicas. Use service names and DNS.
 
-**Hai project Compose không thấy nhau.** Mỗi project có network riêng theo mặc định. Tạo external network chung nếu cần giao tiếp.
+**Two Compose projects cannot reach each other.** Each project has a separate network by default. Create a shared external network if communication is required.
 
-**DNS cache giữ IP cũ sau recreate.** Client hoặc connection pool có thể giữ kết quả cũ. Xử lý reconnect và DNS cache phù hợp.
+**DNS cache retains old IP after recreation.** Clients or connection pools may hold stale entries. Handle reconnection and DNS caching appropriately.
 
-**Cho rằng expose là firewall.** expose không thay thế firewall hoặc network policy. Cần kiểm soát network membership và xác thực ứng dụng.
+**Assuming `expose` acts as a firewall.** `expose` does not replace firewalls or network policies. Control network membership and application authentication.
 
-## 14. Quy trình thiết kế giao tiếp service
+## 14. Workflow for Designing Service Communication
 
-Khi thêm một service vào ứng dụng Compose, thực hiện theo trình tự:
+When adding a service to a Compose application, follow this order:
 
-1. Xác định service nào là client và service nào là server.
-2. Xác định cổng tiến trình server thực sự lắng nghe bên trong container.
-3. Đặt hai service vào cùng network nếu cần giao tiếp.
-4. Chọn service name hoặc network alias ổn định.
-5. Cấu hình client dùng hostname và container port.
-6. Chỉ publish port nếu client bên ngoài Docker cần truy cập.
-7. Kiểm tra server bind vào interface có thể nhận kết nối từ network.
-8. Khai báo healthcheck và dependency startup nếu cần.
-9. Bổ sung timeout, retry và reconnect trong ứng dụng.
-10. Giới hạn network membership theo nguyên tắc tối thiểu.
-11. Kiểm tra DNS, route, port và authentication từ đúng client container.
-12. Thử nghiệm khi service được recreate hoặc scale.
+1. Identify which service is the client and which is the server.
+2. Identify the port the server process actually listens on inside the container.
+3. Place both services on the same network if communication is needed.
+4. Choose a stable service name or network alias.
+5. Configure the client with the hostname and container port.
+6. Publish ports only if clients outside Docker require access.
+7. Verify the server binds to an interface reachable from the network.
+8. Declare healthchecks and startup dependencies if needed.
+9. Add timeouts, retries, and reconnect logic in the application.
+10. Restrict network membership according to least privilege.
+11. Test DNS, routing, ports, and authentication from the client container itself.
+12. Test behavior when services are recreated or scaled.
 
-Không hard-code IP runtime vào file cấu hình. Không dùng host port cho kết nối nội bộ. Hãy ghi rõ service name, container port và network mà client cần tham gia.
+Do not hardcode runtime IPs into configuration files. Do not use host ports for internal connections. Explicitly document the service name, container port, and network each client must join.
 
-## 15. Bài thực hành: kiểm tra DNS giữa các service và API gọi database
+## 15. Hands-On Lab: Testing Inter-Service DNS and API-to-Database Calls
 
-Bài lab dùng Docker Compose để tạo ba service trên một network chung. Cần có Docker Engine hoặc Docker Desktop và một image API có endpoint phù hợp. Phần cấu hình minh họa có thể điều chỉnh theo ứng dụng thực tế.
+This lab uses Docker Compose to create three services on a shared network. You need Docker Engine or Docker Desktop and an API image with an appropriate endpoint. Illustrative configurations can be adapted to your actual application.
 
-### 15.1. Tạo file Compose
+### 15.1. Create the Compose File
 
 ~~~yaml
 services:
@@ -849,85 +849,85 @@ volumes:
   db-data:
 ~~~
 
-Mật khẩu lab chỉ dùng trong môi trường thực hành cục bộ. Trong môi trường thật, dùng secret mechanism và không commit credential vào repository.
+The lab password is for local lab use only. In real environments, use a secret mechanism and never commit credentials to a repository.
 
-### 15.2. Khởi động ứng dụng
+### 15.2. Start the Application
 
 ~~~bash
 docker compose up -d
 docker compose ps
 ~~~
 
-Compose tạo network và khởi động service theo dependency đã khai báo.
+Compose creates the network and starts services according to the declared dependencies.
 
-### 15.3. Kiểm tra DNS database từ API
+### 15.3. Test Database DNS from the API
 
-Nếu API image có getent:
+If the API image has `getent`:
 
 ~~~bash
 docker compose exec api getent hosts database
 ~~~
 
-Nếu không có, chạy container debug:
+Otherwise, run a debug container:
 
 ~~~bash
 docker run --rm --network <project>_app-net busybox:1.36 nslookup database
 ~~~
 
-Thay tên network bằng tên thực tế lấy từ docker network ls.
+Replace the network name with the actual name from `docker network ls`.
 
-### 15.4. Kiểm tra kết nối database
+### 15.4. Test Database Connectivity
 
-Từ API container, dùng database client hoặc công cụ kiểm tra TCP có sẵn để kết nối database:5432. Không dùng localhost:5432 hoặc cổng host đã publish.
+From the API container, use a database client or available TCP check tool to connect to `database:5432`. Do not use `localhost:5432` or a published host port.
 
-### 15.5. Kiểm tra host access
+### 15.5. Test Host Access
 
-Từ host, truy cập:
+From the host, request:
 
 ~~~bash
 curl http://127.0.0.1:8080
 ~~~
 
-Đây là cổng frontend được publish. Database không publish port nên client host không thể dùng localhost để truy cập database qua mapping chưa được khai báo.
+This is the published frontend port. The database publishes no port, so host clients cannot use `localhost` to access the database through an undeclared mapping.
 
-### 15.6. Thử recreate database
+### 15.6. Test Recreating the Database
 
 ~~~bash
 docker compose up -d --force-recreate database
 ~~~
 
-Quan sát API reconnect tới database qua tên service. IP container có thể thay đổi; hostname database vẫn ổn định. Kiểm tra log API và xác nhận connection pool phục hồi.
+Observe the API reconnecting to the database by service name. The container IP may change, while the `database` hostname remains stable. Inspect API logs and confirm the connection pool recovers.
 
-### 15.7. Dọn môi trường lab
+### 15.7. Clean Up the Lab Environment
 
 ~~~bash
 docker compose down
 ~~~
 
-Named volume db-data được giữ mặc định. Chỉ dùng docker compose down -v khi muốn xóa dữ liệu lab và đã xác nhận không cần giữ lại.
+The named volume `db-data` is preserved by default. Run `docker compose down -v` only when you want to delete lab data and have confirmed nothing needs to be kept.
 
-## 16. Checklist giao tiếp giữa service
+## 16. Service Communication Checklist
 
-- [ ] Các service cần giao tiếp có ít nhất một network chung.
-- [ ] Client dùng service name hoặc network alias làm hostname.
-- [ ] Client dùng cổng container mà tiến trình server đang lắng nghe.
-- [ ] Không dùng localhost để gọi service khác.
-- [ ] Không dùng host port cho giao tiếp nội bộ.
-- [ ] Server bind vào interface phù hợp trong network namespace.
-- [ ] Chỉ publish port cho service cần truy cập từ host hoặc bên ngoài.
-- [ ] Đã hiểu EXPOSE và expose không thay thế ports.
-- [ ] Network được tách theo tầng và nguyên tắc tối thiểu.
-- [ ] External network chỉ được dùng khi cần chia sẻ giữa project.
-- [ ] Alias không trùng và có phạm vi network rõ ràng.
-- [ ] Ứng dụng xử lý reconnect khi container đích được thay thế.
-- [ ] depends_on không bị nhầm với bảo đảm dependency luôn sẵn sàng.
-- [ ] Có timeout, retry và health/readiness phù hợp.
-- [ ] Không dùng container_name cố định cho service cần scale.
-- [ ] Đã kiểm tra DNS, port, route và authentication từ đúng client.
-- [ ] Database/cache không bị publish ra host ngoài nhu cầu.
+- [ ] Services that need to communicate share at least one network.
+- [ ] Clients use service names or network aliases as hostnames.
+- [ ] Clients use the container port the server process listens on.
+- [ ] `localhost` is not used to call other services.
+- [ ] Host ports are not used for internal communication.
+- [ ] Servers bind to an appropriate interface inside their network namespace.
+- [ ] Ports are published only for services requiring host or external access.
+- [ ] It is understood that `EXPOSE` and `expose` do not replace `ports`.
+- [ ] Networks are segmented by tier and least privilege.
+- [ ] External networks are used only when cross-project sharing is needed.
+- [ ] Aliases do not collide and have clear network scope.
+- [ ] Applications handle reconnection when target containers are replaced.
+- [ ] `depends_on` is not mistaken for a guarantee of continuous dependency readiness.
+- [ ] Appropriate timeouts, retries, and health/readiness checks exist.
+- [ ] Fixed `container_name` is not used on scalable services.
+- [ ] DNS, ports, routing, and authentication have been verified from the client container.
+- [ ] Databases and caches are not published to the host unnecessarily.
 
-## 17. Kết luận
+## 17. Conclusion
 
-Docker Compose tạo DNS nội bộ cho các service cùng tham gia một network. Client có thể dùng service name hoặc network alias làm hostname và kết nối tới cổng mà ứng dụng đích lắng nghe bên trong container, chẳng hạn api:8080 hoặc database:5432. Cơ chế này giữ cấu hình ổn định khi container được tạo lại và IP thay đổi.
+Docker Compose provides internal DNS for services sharing a network. Clients can use service names or network aliases as hostnames and connect to the port on which the target application listens inside its container, such as `api:8080` or `database:5432`. This mechanism keeps configuration stable across container recreations and IP changes.
 
-Cần phân biệt cổng container với cổng host được publish. Giao tiếp nội bộ thường không cần ports; chỉ publish khi client ngoài Docker cần truy cập. Network riêng giúp giới hạn service nào có thể tìm và kết nối nhau, còn health check, timeout, retry và reconnect giúp ứng dụng chịu được vòng đời thay đổi của container. Khi thiết kế theo service name, container port và network membership rõ ràng, ứng dụng nhiều container dễ triển khai, mở rộng và chẩn đoán hơn.
+Always distinguish container ports from published host ports. Internal communication normally needs no `ports`; publish ports only when clients outside Docker need access. Dedicated networks restrict which services can discover and connect to one another, while health checks, timeouts, retries, and reconnection handling enable applications to withstand container lifecycle changes. Designing explicitly around service names, container ports, and network membership makes multi-container applications easier to deploy, scale, and troubleshoot.

@@ -1,27 +1,27 @@
-# Xử lý ngoại lệ ở ranh giới MVC–Web Flow
+# Exception Handling at the MVC–Web Flow Boundary
 
-*Chương: Tích hợp Spring MVC · Module: SPRING_WEB_FLOW*
+*Chapter: Spring MVC Integration · Module: SPRING_WEB_FLOW*
 
-Khi Spring Web Flow chạy bên trong Spring MVC, một request đi qua nhiều lớp: servlet container, DispatcherServlet, handler mapping, FlowHandlerAdapter, FlowExecutor, flow execution và cuối cùng là view. Ngoại lệ có thể phát sinh ở bất kỳ lớp nào. Nếu mọi lỗi đều được xử lý như lỗi của controller, ứng dụng có thể bỏ qua trạng thái của flow, làm mất dữ liệu người dùng đang nhập hoặc hiển thị một trang lỗi không phù hợp với bước hiện tại.
+When Spring Web Flow runs inside Spring MVC, a request traverses multiple layers: servlet container, `DispatcherServlet`, handler mappings, `FlowHandlerAdapter`, `FlowExecutor`, the flow execution, and finally the view. Exceptions can occur in any layer. If every error is treated like a regular controller error, the application can bypass flow state, lose user-entered data, or render an error page that makes no sense for the active step.
 
-Xử lý ngoại lệ ở ranh giới MVC–Web Flow cần phân biệt lỗi thuộc hành trình của flow với lỗi thuộc tầng web chung. Lỗi nghiệp vụ có thể được chuyển thành một nhánh trong flow; lỗi execution cần được xử lý trong ngữ cảnh flow; lỗi còn thoát ra khỏi adapter mới được xử lý bởi cơ chế exception resolution của Spring MVC. Những lỗi xảy ra trước DispatcherServlet, chẳng hạn một số lỗi xác thực hoặc phân quyền ở filter chain, cần được xử lý ở tầng bảo mật tương ứng.
+Exception handling at the MVC–Web Flow boundary must distinguish flow-journey errors from general web-layer errors. Business exceptions can branch inside the flow; execution errors should be handled in flow context; only exceptions that actually escape the adapter reach Spring MVC's exception resolution mechanism. Failures occurring before `DispatcherServlet`, such as certain authentication or authorization errors in the filter chain, must be handled at the security layer.
 
-Module SPRING_WEB_FLOW tập trung mô hình hóa hành trình web nhiều bước bằng state, event, transition và subflow, kết hợp form binding, validation, quản lý scope và phiên, tích hợp Spring MVC, kiểm thử và phục hồi luồng. Bài học này giúp bạn đặt đúng nơi xử lý lỗi, bảo toàn dữ liệu cần thiết và đưa người dùng tới một kết quả có thể hiểu được khi flow hoặc tầng MVC gặp sự cố.
+The `SPRING_WEB_FLOW` module focuses on modeling multi-step web journeys using states, events, transitions, and subflows, combined with form binding, validation, scope and session management, Spring MVC integration, testing, and flow recovery. This lesson helps you place error handling in the right layer, preserve needed data, and guide users to an understandable outcome when the flow or MVC tier encounters trouble.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Mô tả đường đi của request flow qua DispatcherServlet và FlowHandlerAdapter.
-- Phân biệt lỗi binding, lỗi nghiệp vụ, FlowExecutionException và lỗi MVC.
-- Chọn giữa transition theo exception, FlowExecutionExceptionHandler và HandlerExceptionResolver.
-- Hiểu vai trò của FlowHandler khi flow kết thúc hoặc phát sinh FlowException.
-- Thiết kế phản hồi lỗi an toàn, có log và không làm lộ chi tiết nội bộ.
-- Kiểm thử lỗi trong flow execution và lỗi thoát ra ranh giới MVC.
+- Describe the path of a flow request through `DispatcherServlet` and `FlowHandlerAdapter`.
+- Distinguish binding errors, business errors, `FlowExecutionException`, and MVC errors.
+- Choose between exception-based transitions, `FlowExecutionExceptionHandler`, and `HandlerExceptionResolver`.
+- Understand `FlowHandler`'s role when a flow finishes or raises a `FlowException`.
+- Design safe error responses with proper logging that do not leak internal details.
+- Test errors inside flow executions and errors escaping to the MVC boundary.
 
-## 1. Đường đi của request và vị trí phát sinh lỗi
+## 1. Request Path and Where Exceptions Occur
 
-Spring Web Flow tích hợp vào Spring MVC thông qua các thành phần mapping và adapter. FlowHandlerMapping nhận diện URL thuộc một flow và chọn handler tương ứng. FlowHandlerAdapter nhận request, gọi FlowExecutor để khởi chạy hoặc tiếp tục execution. Executor làm việc với flow definition, state hiện tại, dữ liệu scope và event được gửi lên.
+Spring Web Flow integrates into Spring MVC through mapping and adapter components. `FlowHandlerMapping` identifies a URL as belonging to a flow and picks the corresponding handler. `FlowHandlerAdapter` accepts the request and calls `FlowExecutor` to launch or resume an execution. The executor works with the flow definition, active state, scoped data, and submitted event.
 
-Sơ đồ rút gọn:
+Simplified diagram:
 
 ~~~mermaid
 flowchart TD
@@ -30,54 +30,54 @@ flowchart TD
     C --> D[FlowHandlerMapping]
     D --> E[FlowHandlerAdapter]
     E --> F[FlowExecutor]
-    F --> G[Flow execution và state]
+    F --> G[Flow execution and state]
     G --> H[Action, service, binding]
     G --> I[View]
-    H --> J{Có ngoại lệ?}
-    J -->|Có| K[Flow-level exception handling]
-    J -->|Không| I
-    K --> L{Đã xử lý?}
-    L -->|Có| I
-    L -->|Không| M[FlowHandler hoặc lỗi thoát ra adapter]
+    H --> J{Exception?}
+    J -->|Yes| K[Flow-level exception handling]
+    J -->|No| I
+    K --> L{Handled?}
+    L -->|Yes| I
+    L -->|No| M[FlowHandler or exception escapes adapter]
     M --> N[Spring MVC HandlerExceptionResolver]
     N --> O[HTTP error response]
 ~~~
 
-Các lớp không có cùng ngữ cảnh:
+Not all layers share the same context:
 
-| Vị trí | Ngữ cảnh sẵn có | Ví dụ lỗi |
+| Location | Available context | Example error |
 |---|---|---|
-| Servlet filter | Request, response, security context | Chưa đăng nhập, không đủ quyền |
-| DispatcherServlet và handler mapping | URL, handler và cấu hình MVC | Không tìm thấy handler, mapping không đúng |
-| Flow view binding | State hiện tại, model và binding result | Chuỗi không chuyển được thành LocalDate |
-| Action hoặc service trong flow | Flow scope, input và nghiệp vụ hiện tại | Hết hàng, dữ liệu không còn hợp lệ, lỗi database |
-| Flow execution engine | Flow definition và execution context | State không tồn tại, event không được hỗ trợ, execution lỗi |
-| MVC view rendering | Model và view được chọn | Không tìm thấy template, lỗi render |
+| Servlet filter | Request, response, security context | Unauthenticated, access denied |
+| `DispatcherServlet` and handler mapping | URL, handler, and MVC config | No handler found, mapping mismatch |
+| Flow view binding | Current state, model, and binding result | String fails to parse into `LocalDate` |
+| Action or service inside flow | Flow scope, inputs, and business state | Out of stock, stale data, database error |
+| Flow execution engine | Flow definition and execution context | Missing state, unsupported event, execution error |
+| MVC view rendering | Selected model and view | Missing template, render failure |
 
-Điểm quan trọng là ngoại lệ phát sinh trong một action không nhất thiết đi thẳng tới @ControllerAdvice. Flow engine hoặc FlowHandlerAdapter có thể xử lý lỗi trước khi nó thoát ra khỏi handler. Ngược lại, lỗi không được flow xử lý và được ném ra ngoài adapter có thể tiếp tục đi qua chuỗi HandlerExceptionResolver của DispatcherServlet.
+Crucially, an exception thrown in an action does not automatically go straight to `@ControllerAdvice`. The flow engine or `FlowHandlerAdapter` may handle it before it ever leaves the handler. Conversely, errors unhandled by the flow that propagate out of the adapter pass through `DispatcherServlet`'s `HandlerExceptionResolver` chain.
 
-## 2. Phân loại lỗi trước khi chọn cơ chế xử lý
+## 2. Classifying Errors Before Picking a Mechanism
 
-Không nên dùng một trang lỗi duy nhất cho mọi ngoại lệ. Hãy phân loại theo ý nghĩa và khả năng phục hồi:
+Do not route every exception to one generic error page. Classify failures by meaning and recoverability:
 
-| Loại lỗi | Ví dụ | Cách xử lý thường phù hợp |
+| Error category | Examples | Typical appropriate handling |
 |---|---|---|
-| Binding/conversion | Ngày nhập sai định dạng, số tiền không parse được | Giữ người dùng ở view state, hiển thị lỗi theo trường |
-| Validation/nghiệp vụ có thể sửa | Thiếu địa chỉ, số lượng vượt giới hạn | Thêm message và yêu cầu sửa dữ liệu |
-| Điều kiện nghiệp vụ thay đổi | Hết hàng, báo giá hết hạn | Chuyển tới state thông báo hoặc chọn lại |
-| Lỗi hạ tầng tạm thời | Timeout dịch vụ ngoài, database tạm ngừng | Ghi log, bảo toàn dữ liệu cần thiết, cân nhắc retry |
-| Lỗi execution | Flow definition lỗi, state/event không hợp lệ | Flow-level handler hoặc cơ chế lỗi phù hợp |
-| Execution hết hạn/không còn tồn tại | Người dùng mở tab cũ sau thời gian dài | Khởi tạo hành trình mới hoặc trang phục hồi |
-| Lỗi MVC ngoài flow | Controller thông thường lỗi, không tìm thấy view | HandlerExceptionResolver hoặc @ControllerAdvice |
-| Lỗi bảo mật | Chưa xác thực hoặc truy cập trái quyền | Security entry point/access-denied handler |
+| Binding/conversion | Malformed date, unparseable amount | Keep user on view state, show field-level errors |
+| Correctable validation/business error | Missing address, quantity exceeds limit | Add message and ask user to fix input |
+| Changed business condition | Out of stock, expired quote | Transition to notice state or re-selection |
+| Transient infrastructure failure | External service timeout, brief DB outage | Log, preserve needed data, consider safe retry |
+| Execution error | Broken flow definition, invalid state/event | Flow-level handler or appropriate error policy |
+| Expired/missing execution | User reopens old tab after long pause | Start new journey or route to recovery page |
+| Non-flow MVC error | Regular controller error, missing view | `HandlerExceptionResolver` or `@ControllerAdvice` |
+| Security error | Unauthenticated or unauthorized access | Security entry point / access-denied handler |
 
-Một lỗi dữ liệu người dùng nhập sai thường không phải lỗi hệ thống. Nó nên được biểu diễn thành binding error hoặc validation message để người dùng sửa ngay tại bước hiện tại. Một lỗi hệ thống nghiêm trọng không nên bị biến thành thông báo “Dữ liệu không hợp lệ”, vì người dùng sẽ không biết thao tác cần thử lại hay liên hệ hỗ trợ.
+A user input mistake is usually not a system failure. It should surface as a binding error or validation message so the user can correct it on the spot. Conversely, a serious system failure should never turn into "Invalid data", leaving users unsure whether to retry or contact support.
 
-## 3. Lỗi binding và validation trong flow view
+## 3. Binding and Validation Errors in Flow Views
 
-Khi người dùng gửi form, Spring Web Flow bind dữ liệu vào model trước khi flow tiếp tục theo event. Nếu conversion thất bại, binding ghi nhận lỗi cho thuộc tính. Validation có thể bổ sung lỗi nghiệp vụ cho giá trị đã chuyển đổi. Với các lỗi này, hành vi thường là giữ người dùng ở view state hiện tại và hiển thị message phù hợp.
+When a user submits a form, Spring Web Flow binds data into the model before advancing on the event. If conversion fails, binding records an error on that property. Validation can add business errors for converted values. For these errors, standard behavior keeps the user on the current view state and renders appropriate messages.
 
-Ví dụ, một view state nhập ngày đặt lịch:
+For example, a view state capturing a booking date:
 
 ~~~xml
 <view-state id="bookingDetails" view="booking/details">
@@ -93,15 +93,15 @@ Ví dụ, một view state nhập ngày đặt lịch:
 </view-state>
 ~~~
 
-Validator có thể thêm lỗi vào MessageContext. Nếu ngày không parse được, binding đã có lỗi trước khi validation nghiệp vụ được thực hiện. Không nên bắt lỗi parse rồi gán một giá trị mặc định như ngày hiện tại, vì như vậy flow có thể tiếp tục với dữ liệu người dùng chưa hề nhập.
+The validator can add messages to `MessageContext`. If the date fails to parse, binding already registers an error before business validation runs. Never catch a parse error and silently substitute a default like today's date, which would advance the flow with data the user never entered.
 
-Thông báo nên gắn với mã trường và message code có thể dịch. Không hiển thị stack trace hoặc tên class exception cho người dùng. Khi có lỗi, view cần render lại dữ liệu đã nhập hợp lệ và chỉ rõ trường nào cần sửa.
+Messages should use field codes and localizable message keys. Never display stack traces or exception class names to users. On error, re-render valid entered inputs and clearly mark which field needs correction.
 
-## 4. Xử lý ngoại lệ nghiệp vụ bằng transition
+## 4. Handling Business Exceptions with Transitions
 
-Một số ngoại lệ là kết quả nghiệp vụ có thể dự đoán. Ví dụ, service kiểm tra tồn kho có thể ném InventoryUnavailableException khi sản phẩm vừa hết hàng. Trong trường hợp này, flow có thể định nghĩa một nhánh lỗi ngay tại action state thay vì để lỗi đi tới trang lỗi chung.
+Some exceptions represent predictable business outcomes. For example, an inventory service might throw `InventoryUnavailableException` when an item just went out of stock. Here, the flow can define an error branch directly on the action state rather than falling through to a global error page.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <action-state id="reserveInventory">
@@ -120,29 +120,29 @@ Ví dụ:
 </view-state>
 ~~~
 
-Transition có thuộc tính on-exception dùng để chọn nhánh khi action phát sinh loại exception được chỉ định. Cách này phù hợp với một ngoại lệ cụ thể có ý nghĩa nghiệp vụ và có state đích rõ ràng. Cần xác nhận cú pháp và hành vi theo phiên bản Spring Web Flow đang dùng, đặc biệt khi action được gọi từ một loại state khác.
+A transition with `on-exception` selects that branch when the action throws the specified exception type. This works well for specific, meaningful business exceptions with a clear destination state. Verify exact syntax and behavior for your Spring Web Flow version, especially when calling actions from other state types.
 
-Không nên khai báo một transition bắt mọi Exception rồi chuyển tới state thành công. Làm vậy có thể che lỗi lập trình, lỗi cấu hình hoặc lỗi dữ liệu nghiêm trọng. Chỉ bắt loại lỗi mà flow thực sự có thể xử lý và tiếp tục một cách an toàn.
+Never declare a catch-all transition for `Exception` that routes to a success state. That masks programming bugs, misconfigurations, or serious data errors. Only catch exception types the flow can genuinely handle and recover from safely.
 
-Nếu action thực hiện ghi dữ liệu, hãy xác định ranh giới transaction. Khi exception xảy ra, transaction cần rollback theo chính sách phù hợp trước khi flow chuyển tới state thông báo. Đừng để state tiếp theo hiển thị “đã hủy” trong khi một phần thao tác ghi dữ liệu vẫn được commit.
+If the action performs writes, define transaction boundaries carefully. When an exception occurs, the transaction must roll back per policy before transitioning to a notice state. Never let a follow-up screen say "cancelled" while part of the write actually committed.
 
-## 5. FlowExecutionExceptionHandler cho lỗi của execution
+## 5. FlowExecutionExceptionHandler for Execution Errors
 
-Khi một lỗi cần được xử lý trong ngữ cảnh của flow execution, Spring Web Flow cung cấp abstraction FlowExecutionExceptionHandler. Handler có thể xác định exception nào nó xử lý và thực hiện hành động phục hồi trong RequestControlContext.
+When an error must be handled in the context of a flow execution, Spring Web Flow provides `FlowExecutionExceptionHandler`. A handler decides which exceptions it supports and performs recovery actions using `RequestControlContext`.
 
-Một flow có thể đăng ký handler trong định nghĩa:
+A flow can register a handler in its definition:
 
 ~~~xml
 <flow>
     <exception-handler bean="checkoutFlowExceptionHandler"/>
 
-    <!-- Các state và transition của checkout -->
+    <!-- Checkout states and transitions -->
 </flow>
 ~~~
 
-Tên phần tử và cách đăng ký cần khớp schema cùng phiên bản Spring Web Flow của ứng dụng. Bean handler phải nằm trong Spring application context được flow sử dụng.
+Element names and registration must match your Spring Web Flow schema and version. The handler bean must live in the Spring application context visible to the flow.
 
-Ví dụ cấu trúc handler:
+Example handler structure:
 
 ~~~java
 public class CheckoutFlowExceptionHandler
@@ -162,9 +162,9 @@ public class CheckoutFlowExceptionHandler
 
         context.getFlashScope().put(
                 "flowError",
-                "Không thể giữ hàng ở thời điểm hiện tại.");
+                "Unable to reserve inventory at this moment.");
 
-        // Chuyển tới phản hồi phục hồi phù hợp với ứng dụng.
+        // Redirect to a recovery response suited to the application.
         context.getExternalContext()
                 .requestExternalRedirect("/checkout/problem");
     }
@@ -187,39 +187,39 @@ public class CheckoutFlowExceptionHandler
 }
 ~~~
 
-Đây là cấu trúc minh họa; cách điều hướng cuối cùng phải phù hợp với URL mapping, FlowHandler và phiên bản API đang dùng. Handler nên chỉ nhận các lỗi mà nó hiểu. Nếu không thể xử lý, cần để lỗi tiếp tục tới cơ chế xử lý cấp cao hơn thay vì đánh dấu đã xử lý một cách giả tạo.
+This is an illustrative structure; final navigation must match your URL mappings, `FlowHandler`, and active API version. A handler should claim only errors it understands. If it cannot handle an error, let it propagate to higher layers instead of pretending it was handled.
 
-Một số nguyên tắc khi viết handler:
+Guidelines when writing handlers:
 
-- Kiểm tra cause chain vì flow engine có thể bọc exception gốc trong FlowExecutionException.
-- Chỉ đưa thông báo an toàn vào flash hoặc model; giữ chi tiết kỹ thuật trong log.
-- Không lưu Throwable, request hoặc đối tượng tài nguyên vào flowScope.
-- Bảo toàn dữ liệu nháp cần thiết nếu người dùng có thể tiếp tục.
-- Không tự động retry một thao tác có side effect nếu chưa bảo đảm tính idempotent.
-- Nếu handler thực hiện redirect, bảo đảm URL đích không tạo vòng lặp quay lại flow đang lỗi.
+- Walk the cause chain because the flow engine may wrap the original exception in `FlowExecutionException`.
+- Put only safe user-facing messages into flash or model scope; keep technical details in logs.
+- Never store `Throwable`, request objects, or resource handles in `flowScope`.
+- Preserve required draft data when the user can continue.
+- Never automatically retry an operation with side effects without ensuring idempotency.
+- If the handler redirects, ensure the destination URL cannot loop back into the failing flow.
 
-FlowExecutionExceptionHandler xử lý lỗi trong ngữ cảnh execution. Nó không phải là cơ chế thay thế toàn bộ exception resolver của Spring MVC.
+`FlowExecutionExceptionHandler` handles errors in execution context. It does not replace Spring MVC's entire exception resolver chain.
 
-## 6. FlowHandler và FlowHandlerAdapter ở ranh giới web
+## 6. FlowHandler and FlowHandlerAdapter at the Web Boundary
 
-FlowHandlerAdapter là adapter của Spring MVC dành cho flow. Nó nhận request đã được FlowHandlerMapping ánh xạ và gọi FlowExecutor để khởi chạy hoặc tiếp tục flow. Khi flow kết thúc, adapter phối hợp với FlowHandler để xác định phản hồi HTTP hoặc view tiếp theo. Khi phát sinh FlowException ở ranh giới này, FlowHandler có thể cung cấp cách xử lý riêng.
+`FlowHandlerAdapter` is Spring MVC's adapter for flows. It receives requests mapped by `FlowHandlerMapping` and calls `FlowExecutor` to launch or resume the flow. When the flow ends, the adapter coordinates with `FlowHandler` to determine the next HTTP response or view. When a `FlowException` occurs at this boundary, `FlowHandler` can provide custom handling.
 
-FlowHandler hữu ích khi một flow cần hành vi web đặc thù:
+`FlowHandler` is useful when a single flow needs specialized web behavior:
 
-- Xác định flow ID cho URL.
-- Tạo input map từ request khi khởi chạy flow.
-- Chọn URL hoặc view sau khi flow kết thúc.
-- Tùy biến phản hồi khi flow phát sinh FlowException.
+- Determining the flow ID for a URL.
+- Building an input map from the launch request.
+- Choosing the redirect URL or view after flow completion.
+- Customizing the response when the flow throws a `FlowException`.
 
-Ví dụ, một flow đặt lịch có thể chuyển tới trang chi tiết lịch hẹn khi kết thúc thành công. Nếu execution hết hạn, handler có thể điều hướng người dùng về trang bắt đầu đặt lịch với thông báo phù hợp. Không nên cố tiếp tục một execution đã không còn trong repository bằng cách tự tạo lại execution key cũ.
+For instance, an appointment flow can redirect to the appointment details page upon successful completion. If the execution expired, the handler can guide the user back to the booking start page with a clear notice. Never try to resume an execution missing from the repository by reconstructing an old execution key.
 
-Không phải ứng dụng nào cũng cần custom FlowHandler. Cấu hình mặc định có thể đủ nếu các flow có hành vi outcome thống nhất. Chỉ tạo handler riêng khi có nhu cầu định tuyến hoặc phản hồi thực sự khác nhau.
+Not every application needs a custom `FlowHandler`. Defaults suffice when flows share uniform outcome behavior. Create a custom handler only when routing or error responses genuinely differ.
 
-## 7. Spring MVC HandlerExceptionResolver và @ControllerAdvice
+## 7. Spring MVC HandlerExceptionResolver and @ControllerAdvice
 
-Spring MVC dùng chuỗi HandlerExceptionResolver để xử lý ngoại lệ thoát ra từ handler. @ExceptionHandler trong @ControllerAdvice là cách phổ biến để định nghĩa phản hồi tập trung cho controller. Các cơ chế này vẫn hữu ích trong ứng dụng có Spring Web Flow, đặc biệt với controller thông thường, lỗi render view hoặc exception không được flow/FlowHandler xử lý và thực sự thoát ra DispatcherServlet.
+Spring MVC uses a chain of `HandlerExceptionResolver` beans to handle exceptions escaping from handlers. `@ExceptionHandler` inside `@ControllerAdvice` is a common way to centralize controller error responses. These remain valuable in Spring Web Flow apps, especially for regular controllers, view rendering failures, or exceptions unhandled by the flow/`FlowHandler` that actually escape to `DispatcherServlet`.
 
-Ví dụ:
+Example:
 
 ~~~java
 @ControllerAdvice
@@ -232,14 +232,14 @@ public class WebExceptionAdvice {
         ModelAndView model = new ModelAndView("errors/not-found");
         model.addObject(
                 "message",
-                "Không tìm thấy thông tin khách hàng.");
+                "Customer information could not be found.");
         return model;
     }
 
     @ExceptionHandler(Exception.class)
     public ModelAndView handleUnexpected(Exception exception) {
         String referenceId = UUID.randomUUID().toString();
-        // Ghi exception cùng referenceId vào logger tại đây.
+        // Log exception along with referenceId here.
 
         ModelAndView model = new ModelAndView("errors/unexpected");
         model.addObject("referenceId", referenceId);
@@ -248,117 +248,117 @@ public class WebExceptionAdvice {
 }
 ~~~
 
-Ví dụ minh họa một handler cho controller thông thường và một fallback cho lỗi ngoài dự kiến. Trong ứng dụng thực tế, logger cần ghi stack trace, correlation ID, request path và thông tin chẩn đoán cần thiết theo chính sách bảo mật. Không đưa exception.getMessage() trực tiếp vào view vì thông điệp có thể chứa SQL, đường dẫn nội bộ hoặc dữ liệu nhạy cảm.
+This illustrates a handler for normal controllers and a fallback for unexpected errors. In production apps, log stack traces, correlation IDs, request paths, and diagnostic context per security policy. Never pass `exception.getMessage()` directly into views, as messages can leak SQL, internal paths, or sensitive data.
 
-Một lưu ý quan trọng: @ControllerAdvice không bảo đảm sẽ nhận mọi exception phát sinh bên trong flow. FlowExecutionExceptionHandler hoặc FlowHandler có thể đã xử lý lỗi trước đó. MVC resolver chỉ xử lý exception mà DispatcherServlet nhận được sau khi handler adapter trả lỗi ra ngoài. Vì vậy, hãy kiểm thử đường đi thực tế của từng nhóm lỗi thay vì giả định annotation sẽ bắt tất cả.
+Important caveat: `@ControllerAdvice` is not guaranteed to intercept every exception raised inside a flow. `FlowExecutionExceptionHandler` or `FlowHandler` may handle it earlier. MVC resolvers only see exceptions delivered to `DispatcherServlet` after the handler adapter rethrows them. Always test the actual exception path for each error group rather than assuming annotations catch everything.
 
-Nếu cần cấu hình resolver tùy chỉnh, hãy kiểm tra thứ tự trong chuỗi HandlerExceptionResolver. Resolver trả về null thường có nghĩa là nó không xử lý exception và cho phép resolver tiếp theo thử. Resolver trả về một ModelAndView hoặc một phản hồi đã xử lý sẽ kết thúc quá trình resolution tương ứng.
+If configuring custom resolvers, check their order in the `HandlerExceptionResolver` chain. Returning `null` usually means the resolver declined the exception so the next resolver can try. Returning a `ModelAndView` or handled response concludes resolution.
 
-## 8. Lỗi bảo mật và lỗi xảy ra trước DispatcherServlet
+## 8. Security Errors and Pre-DispatcherServlet Failures
 
-Một số request bị từ chối ngay trong servlet filter chain trước khi tới DispatcherServlet. Ví dụ, Spring Security có thể yêu cầu đăng nhập hoặc từ chối quyền truy cập. Những lỗi này cần được xử lý bằng AuthenticationEntryPoint hoặc AccessDeniedHandler theo loại lỗi, thay vì trông đợi flow exception handler hoặc @ControllerAdvice.
+Some requests are rejected in the servlet filter chain before ever reaching `DispatcherServlet`. For instance, Spring Security may require login or deny access. Handle those through `AuthenticationEntryPoint` or `AccessDeniedHandler` per error type instead of expecting flow exception handlers or `@ControllerAdvice` to catch them.
 
-Với request flow:
+For flow requests:
 
-- Chưa xác thực: chuyển tới trang đăng nhập hoặc cơ chế xác thực được cấu hình.
-- Đã xác thực nhưng không đủ quyền: trả 403 hoặc trang từ chối truy cập phù hợp.
-- Execution key thuộc flow khác hoặc không hợp lệ: không tiết lộ dữ liệu của execution đó.
-- Người dùng quay lại URL cũ sau khi phiên hết hạn: cung cấp đường bắt đầu lại rõ ràng.
+- Unauthenticated: redirect to the login page or configured authentication mechanism.
+- Authenticated but unauthorized: return 403 or an appropriate access-denied page.
+- Execution key belonging to another flow or invalid: never disclose details of that execution.
+- User returns to an old URL after session timeout: offer a clear restart path.
 
-Không hiển thị flow ID, execution key, token bảo mật hoặc stack trace trong trang lỗi. Không dùng exception handler để bỏ qua kiểm tra authorization hoặc tự động khởi tạo một flow mới với dữ liệu nhạy cảm lấy từ request cũ.
+Never render flow IDs, execution keys, security tokens, or stack traces on error pages. Never use an exception handler to bypass authorization checks or automatically start a new flow populated with sensitive data from a stale request.
 
-## 9. Phục hồi khi execution hết hạn hoặc không còn tồn tại
+## 9. Recovering When an Execution Expires or Disappears
 
-Flow execution có vòng đời và được lưu/khôi phục thông qua FlowExecutionRepository. Khi người dùng mở lại một tab cũ, gửi lại request hoặc tiếp tục sau khi session hết hạn, execution key có thể không còn hợp lệ. Đây là tình huống phục hồi phiên, không phải lỗi validation và cũng không nhất thiết là lỗi nghiệp vụ.
+Flow executions have a lifecycle and are persisted/restored via `FlowExecutionRepository`. When a user reopens an old tab, resubmits, or resumes after session timeout, the execution key may no longer be valid. This is a session recovery scenario—not a validation error and not necessarily a business error.
 
-Ứng dụng nên:
+The application should:
 
-1. Nhận diện trường hợp execution không còn tồn tại hoặc đã hết hạn.
-2. Ghi log thông tin chẩn đoán cần thiết mà không ghi token nhạy cảm ở dạng có thể bị lạm dụng.
-3. Hiển thị thông báo rằng quy trình cũ không còn hoạt động.
-4. Cung cấp đường bắt đầu lại hoặc tải lại dữ liệu nháp nếu nghiệp vụ cho phép.
-5. Kiểm tra quyền truy cập và trạng thái dữ liệu khi người dùng bắt đầu execution mới.
+1. Detect when the execution no longer exists or has expired.
+2. Log necessary diagnostics without logging sensitive tokens in usable form.
+3. Inform the user that the previous session is no longer active.
+4. Offer a path to restart or reload saved drafts if business rules permit.
+5. Re-verify access rights and data state when the user starts a new execution.
 
-Nếu dữ liệu nháp phải tồn tại lâu hơn session, hãy lưu draft vào kho dữ liệu riêng với TTL và chỉ giữ draft ID trong flow. Khi bắt đầu lại, service tải draft theo ID, kiểm tra chủ sở hữu và trạng thái trước khi cho phép tiếp tục.
+If draft data must outlive the HTTP session, persist drafts in a dedicated store with a TTL and keep only the draft ID inside the flow. On restart, a service loads the draft by ID and verifies ownership and status before allowing continuation.
 
-Không nên cố tái sử dụng execution key cũ hoặc tạo một flow execution mới mà không kiểm tra dữ liệu. Làm vậy có thể tạo đơn hàng trùng, giữ chỗ trùng hoặc cho phép truy cập một draft không thuộc người dùng hiện tại.
+Never reuse old execution keys or spin up a new flow execution blindly without validating data. Doing so can create duplicate orders, double reservations, or expose a draft belonging to someone else.
 
-## 10. Ghi log và phản hồi lỗi an toàn
+## 10. Logging and Safe Error Responses
 
-Người dùng cần một thông báo ngắn gọn và bước tiếp theo có thể thực hiện. Nhóm vận hành cần đủ thông tin để tìm nguyên nhân. Hai mục tiêu này nên được đáp ứng bằng hai kênh riêng:
+Users need a concise message and an actionable next step. Operations teams need enough context to pinpoint root causes. Serve these two audiences via separate channels:
 
-| Đối tượng | Nội dung nên nhận |
+| Audience | What they should receive |
 |---|---|
-| Người dùng | Mô tả dễ hiểu, mã tham chiếu, cách thử lại hoặc liên hệ hỗ trợ |
-| Log ứng dụng | Exception gốc, stack trace, flow ID, state ID, correlation ID và thời điểm |
-| Monitoring | Tỷ lệ lỗi theo flow, loại exception, thời gian xử lý và số execution bị ảnh hưởng |
+| End user | Clear explanation, reference ID, how to retry or contact support |
+| Application logs | Root exception, stack trace, flow ID, state ID, correlation ID, and timestamp |
+| Monitoring | Error rate per flow, exception type, latency, and impacted executions |
 
-Không ghi password, access token, session ID, dữ liệu thanh toán hoặc toàn bộ nội dung form vào log. Nếu cần ghi định danh execution để điều tra, hãy tuân theo chính sách bảo mật và che hoặc băm các giá trị có thể dùng để tiếp tục phiên.
+Never log passwords, access tokens, session IDs, payment details, or raw form payloads. If logging execution identifiers for investigation, follow security policy and mask or hash values that could resume sessions.
 
-Một lỗi nên có correlation ID để nối log từ MVC, FlowHandlerAdapter, flow service và hệ thống bên ngoài. Nếu request được gửi qua nhiều service, truyền trace context theo cơ chế tracing của ứng dụng.
+Each failure should carry a correlation ID linking logs across MVC, `FlowHandlerAdapter`, flow services, and external systems. When requests span multiple services, propagate trace context via your application's tracing setup.
 
-## 11. Retry, transaction và tính idempotent
+## 11. Retries, Transactions, and Idempotency
 
-Không phải ngoại lệ nào cũng nên cho người dùng bấm “Thử lại”. Retry có thể an toàn với thao tác đọc, nhưng thao tác ghi hoặc gọi hệ thống thanh toán có thể đã thành công ở phía ngoài dù response bị timeout.
+Not every exception should offer a "Retry" button. Retrying is safe for reads, whereas writes or payment calls might have succeeded externally even if the response timed out.
 
-Trước khi thiết kế retry, hãy xác định:
+Before designing retries, determine:
 
-- Thao tác có side effect hay không.
-- Transaction đã commit hay rollback.
-- Hệ thống ngoài có hỗ trợ idempotency key hay không.
-- Có thể truy vấn trạng thái thao tác trước khi gửi lại không.
-- Dữ liệu trong flow còn mới và còn quyền sử dụng không.
+- Whether the operation has side effects.
+- Whether the transaction committed or rolled back.
+- Whether downstream systems support idempotency keys.
+- Whether status can be queried before resubmitting.
+- Whether flow data is still fresh and authorized.
 
-Ví dụ, khi xác nhận đơn hàng, service nên dùng mã yêu cầu duy nhất hoặc khóa idempotency để tránh tạo hai đơn khi request được gửi lại. Flow chỉ chuyển tới state hoàn tất sau khi service xác nhận kết quả cuối cùng. Nếu timeout khiến trạng thái chưa rõ, đưa người dùng tới màn hình kiểm tra trạng thái thay vì lập tức gửi lại lệnh tạo đơn.
+For example, when confirming an order, the service should use a unique request ID or idempotency key to prevent duplicate orders on resubmission. The flow transitions to the completed state only after the service confirms the final outcome. If a timeout leaves status uncertain, direct the user to an order-status check screen rather than immediately reissuing the create command.
 
-## 12. Kiểm thử exception ở từng ranh giới
+## 12. Testing Exceptions at Each Boundary
 
-Một bộ test tốt cần xác minh không chỉ trang lỗi mà cả nơi đã xử lý exception và trạng thái flow sau đó.
+A solid test suite verifies not only the error page, but also which layer handled the exception and the resulting flow state.
 
-| Kịch bản | Cấp kiểm thử | Điều cần xác minh |
+| Scenario | Test layer | What to verify |
 |---|---|---|
-| Chuỗi ngày sai định dạng | Flow view binding | Người dùng ở lại view, lỗi gắn đúng trường |
-| Validation nghiệp vụ thất bại | Flow test | Không chuyển tới state tiếp theo |
-| InventoryUnavailableException trong action | Flow test | Chọn đúng transition hoặc flow exception handler |
-| FlowExecutionException được handler nhận | Flow integration test | Handler nhận đúng loại lỗi, thông báo an toàn được đặt |
-| Handler không nhận exception | Integration test | Lỗi tiếp tục tới lớp xử lý phù hợp |
-| Exception thoát khỏi FlowHandlerAdapter | MVC integration test | HandlerExceptionResolver hoặc @ControllerAdvice tạo phản hồi |
-| Flow execution hết hạn | Web integration test | Người dùng được hướng dẫn bắt đầu lại |
-| Chưa đăng nhập hoặc không đủ quyền | Security integration test | Entry point/access-denied handler hoạt động |
-| Timeout sau thao tác ghi | Service và flow test | Retry không tạo side effect trùng |
-| Lỗi render view | MVC integration test | Có phản hồi lỗi phù hợp và log chứa correlation ID |
+| Malformed date string | Flow view binding | User stays on view; error binds to the field |
+| Business validation failure | Flow test | Does not advance to the next state |
+| `InventoryUnavailableException` in action | Flow test | Picks matching transition or flow exception handler |
+| `FlowExecutionException` handled by handler | Flow integration test | Handler accepts error type and sets safe message |
+| Handler declines exception | Integration test | Exception propagates to the next appropriate layer |
+| Exception escapes `FlowHandlerAdapter` | MVC integration test | `HandlerExceptionResolver` or `@ControllerAdvice` builds response |
+| Flow execution expired | Web integration test | User is guided to restart safely |
+| Unauthenticated or unauthorized | Security integration test | Entry point / access-denied handler triggers |
+| Timeout after write operation | Service and flow test | Retry causes no duplicate side effects |
+| View rendering failure | MVC integration test | Proper error response returned and correlation ID logged |
 
-Ở cấp flow, kiểm tra state hiện tại trước và sau khi gửi event hoặc kích hoạt action lỗi. Ở cấp MVC, gửi request thật qua DispatcherServlet để xác minh adapter và exception resolver được gọi theo đúng thứ tự. Test trực tiếp phương thức @ExceptionHandler không đủ để chứng minh toàn bộ chuỗi MVC hoạt động.
+At the flow level, assert the active state before and after sending events or triggering failing actions. At the MVC level, send real requests through `DispatcherServlet` to confirm adapters and exception resolvers execute in the expected order. Calling `@ExceptionHandler` methods directly does not prove the full MVC pipeline works.
 
-## 13. Lỗi thiết kế thường gặp
+## 13. Common Design Pitfalls
 
-| Cách làm | Rủi ro | Cách điều chỉnh |
+| Practice | Risk | Adjustment |
 |---|---|---|
-| Dùng @ControllerAdvice để xử lý mọi lỗi flow | Flow có thể đã xử lý exception trước khi MVC resolver nhận được | Đặt handler theo đúng tầng và kiểm thử đường exception thực tế |
-| Bắt mọi Exception trong flow | Che lỗi lập trình và làm flow tiếp tục với trạng thái không an toàn | Chỉ bắt loại exception có ý nghĩa và nhánh phục hồi rõ ràng |
-| Hiển thị exception.getMessage() | Rò rỉ SQL, đường dẫn, tên class hoặc dữ liệu nhạy cảm | Dùng message an toàn và mã tham chiếu |
-| Retry mọi timeout | Có thể tạo thao tác ghi trùng | Kiểm tra trạng thái và dùng idempotency |
-| Coi execution hết hạn là lỗi validation | Người dùng không thể tiếp tục và không hiểu phải làm gì | Cung cấp đường bắt đầu lại hoặc khôi phục draft |
-| Bỏ qua rollback khi chuyển state lỗi | Dữ liệu có thể được ghi một phần | Thiết kế transaction và kiểm tra kết quả commit/rollback |
-| Ghi toàn bộ request vào log | Lộ dữ liệu cá nhân hoặc token | Chỉ ghi metadata cần thiết và che dữ liệu nhạy cảm |
+| Relying on `@ControllerAdvice` for all flow errors | Flow may handle exceptions before MVC resolvers ever see them | Place handlers at the right layer and test real exception paths |
+| Catching every `Exception` inside the flow | Hides programming bugs and continues in an unsafe state | Catch only meaningful exceptions with explicit recovery branches |
+| Displaying `exception.getMessage()` | Leaks SQL, file paths, class names, or sensitive details | Show safe user messages and reference IDs |
+| Retrying every timeout | Can cause duplicate writes | Query status and enforce idempotency |
+| Treating expired execution as validation error | Users are stuck and do not know what to do | Provide a restart path or durable draft recovery |
+| Skipping rollback when transitioning to error state | Data may remain partially committed | Define transaction boundaries and verify commit/rollback |
+| Logging full request payloads | Exposes personal data or tokens | Log only necessary metadata and redact sensitive values |
 
-## 14. Quy trình thiết kế xử lý ngoại lệ
+## 14. Exception-Handling Design Workflow
 
-Khi thêm một thao tác có thể phát sinh lỗi vào flow, hãy thực hiện theo thứ tự:
+When adding an error-prone operation to a flow, follow this sequence:
 
-1. Liệt kê các lỗi dự kiến từ binding, validation, nghiệp vụ, hệ thống ngoài và execution.
-2. Phân loại lỗi nào người dùng có thể sửa, lỗi nào cần nhánh nghiệp vụ, lỗi nào phải thoát khỏi flow.
-3. Với lỗi nghiệp vụ dự kiến, định nghĩa transition hoặc state phục hồi cụ thể.
-4. Với lỗi execution, cân nhắc FlowExecutionExceptionHandler và chỉ nhận các loại lỗi mà handler hiểu.
-5. Với lỗi thoát ra adapter, dùng FlowHandler hoặc Spring MVC exception resolution theo trách nhiệm của ứng dụng.
-6. Với lỗi filter/security, cấu hình entry point và access-denied handler tương ứng.
-7. Xác định transaction, rollback, retry và idempotency cho mọi thao tác có side effect.
-8. Viết test ở đúng tầng để chứng minh exception được xử lý một lần và người dùng nhận được phản hồi phù hợp.
+1. List expected failures from binding, validation, business rules, external systems, and execution management.
+2. Classify which errors users can fix, which require business branches, and which must exit the flow.
+3. For expected business errors, define explicit transitions or recovery states.
+4. For execution errors, consider `FlowExecutionExceptionHandler` handling only exceptions it understands.
+5. For errors escaping the adapter, use `FlowHandler` or Spring MVC exception resolution per app responsibilities.
+6. For filter/security errors, configure matching entry points and access-denied handlers.
+7. Define transactions, rollbacks, retries, and idempotency for every operation with side effects.
+8. Write tests at the right layers proving exceptions are handled once and users get clear responses.
 
-Khi review, cần trả lời được ba câu hỏi: lỗi phát sinh ở lớp nào, lớp nào chịu trách nhiệm xử lý cuối cùng, và flow/session còn ở trạng thái nào sau khi xử lý. Nếu không trả lời được, ranh giới exception handling chưa đủ rõ.
+During code reviews, answer three questions: which layer raised the error, which layer handles it last, and what state are the flow and session left in afterward? If you cannot answer those, the exception-handling boundaries are not clear enough.
 
-## Kết luận
+## Conclusion
 
-Ở ranh giới MVC–Web Flow, xử lý ngoại lệ cần tôn trọng ngữ cảnh của từng lớp. Binding và validation lỗi nên quay về view state; lỗi nghiệp vụ dự kiến có thể đi qua transition; lỗi execution có thể cần FlowExecutionExceptionHandler; lỗi FlowException ở tích hợp web có thể cần FlowHandler; exception thực sự thoát khỏi adapter mới đi qua HandlerExceptionResolver hoặc @ControllerAdvice. Lỗi bảo mật xảy ra ở filter chain cần được xử lý bằng cơ chế bảo mật tương ứng.
+At the MVC–Web Flow boundary, exception handling must respect each layer's context. Binding and validation errors should return to the view state; expected business errors can route via transitions; execution errors may need `FlowExecutionExceptionHandler`; web-integration `FlowException` cases may use `FlowHandler`; and only exceptions truly escaping the adapter reach `HandlerExceptionResolver` or `@ControllerAdvice`. Security errors in the filter chain belong to security handlers.
 
-Khi phân loại lỗi rõ ràng, bảo toàn dữ liệu cần thiết, quản lý transaction và retry đúng cách, đồng thời tách thông báo người dùng khỏi chi tiết log, ứng dụng có thể phục hồi flow một cách dễ hiểu mà vẫn giữ được tính an toàn và khả năng chẩn đoán.
+By classifying errors clearly, preserving needed data, managing transactions and retries carefully, and separating user messages from diagnostic logs, applications can recover flows predictably while staying secure and diagnosable.

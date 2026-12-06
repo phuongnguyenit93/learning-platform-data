@@ -1,21 +1,21 @@
-# KafkaTemplate, CompletableFuture và xử lý kết quả gửi
+# KafkaTemplate, CompletableFuture, and Handling Send Results
 
-Trong Spring Kafka, KafkaTemplate là API thường dùng để gửi record mà không phải tự quản lý KafkaProducer. Lệnh gửi trả về ngay một CompletableFuture để ứng dụng tiếp tục xử lý công việc khác; khi producer nhận được kết quả từ broker, Future hoàn tất với SendResult hoặc lỗi. Cách dùng này giúp service không phải chặn thread chỉ để chờ mỗi lần gửi, đồng thời vẫn có thể kiểm tra metadata, ghi nhận lỗi và phối hợp kết quả gửi với nghiệp vụ.
+In Spring Kafka, KafkaTemplate is the standard API for sending records without managing KafkaProducer directly. Calling send returns a CompletableFuture immediately so the application can continue other work; when the producer receives a result from the broker, the Future completes with a SendResult or an error. This avoids blocking a thread while waiting on every send, while still letting you inspect metadata, record failures, and coordinate send outcomes with business logic.
 
-Tuy nhiên, gửi bất đồng bộ không có nghĩa là bỏ qua kết quả. Một service cần xác định rõ khi nào record được xem là gửi thành công, xử lý exception ở cả thời điểm gọi send và lúc Future hoàn tất, và phân biệt timeout chờ ở ứng dụng với timeout giao nhận do Kafka producer quản lý.
+However, asynchronous sending does not mean ignoring the result. A service must clearly define when a record is considered sent, handle exceptions both at send invocation time and when the Future completes, and distinguish application-level wait timeouts from delivery timeouts managed by the Kafka producer.
 
-## 1. KafkaTemplate nằm ở đâu trong Spring Kafka?
+## 1. Where Does KafkaTemplate Sit in Spring Kafka?
 
-KafkaTemplate là abstraction gửi message của Spring Kafka. Nó sử dụng ProducerFactory để tạo và quản lý Kafka producer, áp dụng serializer, transaction và các cấu hình producer đã khai báo. Ứng dụng thường inject KafkaTemplate vào service rồi tái sử dụng bean đó.
+KafkaTemplate is Spring Kafka's message-sending abstraction. It uses ProducerFactory to create and manage Kafka producers and applies the declared serializers, transactions, and producer settings. Applications typically inject KafkaTemplate into services and reuse that bean.
 
-Luồng gửi cơ bản:
+Basic send flow:
 
-1. Service tạo ProducerRecord hoặc gọi một overload của KafkaTemplate.send().
-2. KafkaTemplate lấy producer từ ProducerFactory và gửi record.
-3. Kafka producer serialize key/value, lấy metadata nếu cần, đưa record vào accumulator và gửi Produce request.
-4. Broker xử lý record rồi trả acknowledgement theo cấu hình acks.
-5. Callback của producer hoàn tất CompletableFuture.
-6. Ứng dụng nhận SendResult hoặc exception và thực hiện bước tiếp theo.
+1. The service constructs a ProducerRecord or calls an overload of KafkaTemplate.send().
+2. KafkaTemplate obtains a producer from ProducerFactory and sends the record.
+3. The Kafka producer serializes key/value, fetches metadata if needed, places the record into the accumulator, and sends a Produce request.
+4. The broker processes the record and returns an acknowledgement according to the acks configuration.
+5. The producer callback completes the CompletableFuture.
+6. The application receives SendResult or an exception and performs the next step.
 
 ~~~mermaid
 sequenceDiagram
@@ -34,61 +34,61 @@ sequenceDiagram
     T-->>S: Complete SendResult / exception
 ~~~
 
-Trong phần lớn trường hợp, ứng dụng không cần tự tạo hoặc đóng KafkaProducer. ProducerFactory và Spring ApplicationContext quản lý vòng đời producer. Không gọi close() trên producer nội bộ lấy từ KafkaTemplate trong một service nghiệp vụ.
+In most cases, the application does not need to create or close KafkaProducer itself. ProducerFactory and the Spring ApplicationContext manage producer lifecycles. Do not call close() on an internal producer obtained from KafkaTemplate inside a business service.
 
-## 2. KafkaTemplate.send() trả về gì?
+## 2. What Does KafkaTemplate.send() Return?
 
-Trong Spring Kafka 3.x, các phương thức send() trả về CompletableFuture<SendResult<K,V>>. Trước Spring Kafka 3.0, API thường trả về ListenableFuture; khi nâng cấp từ 2.x lên 3.x, cần chuyển callback theo CompletableFuture.
+In Spring Kafka 3.x, send() methods return CompletableFuture<SendResult<K,V>>. Prior to Spring Kafka 3.0, the API commonly returned ListenableFuture; when upgrading from 2.x to 3.x, migrate callbacks to CompletableFuture.
 
-Một số overload thường dùng:
+Commonly used overloads:
 
 ~~~java
-// Gửi value, không chỉ định key.
+// Send value without specifying a key.
 kafkaTemplate.send("orders", orderEvent);
 
-// Gửi key và value.
+// Send key and value.
 kafkaTemplate.send("orders", orderId, orderEvent);
 
-// Chỉ định partition.
+// Specify partition.
 kafkaTemplate.send("orders", 2, orderId, orderEvent);
 
-// Chỉ định partition và timestamp.
+// Specify partition and timestamp.
 kafkaTemplate.send("orders", 2, timestamp, orderId, orderEvent);
 
-// Tự tạo ProducerRecord để kiểm soát headers và các thuộc tính khác.
+// Build ProducerRecord manually to control headers and other attributes.
 ProducerRecord<String, OrderEvent> record =
         new ProducerRecord<>("orders", orderId, orderEvent);
 kafkaTemplate.send(record);
 ~~~
 
-Chọn overload theo nhu cầu:
+Choose the overload based on your requirements:
 
-| Cách gửi | Khi phù hợp |
+| Send Method | When Appropriate |
 |---|---|
-| Topic + value | Không cần key rõ ràng; partitioner quyết định partition |
-| Topic + key + value | Muốn các record cùng key đi theo partition tương ứng để giữ ordering theo key |
-| Topic + partition + key + value | Cần chỉ định partition theo logic đã thiết kế |
-| ProducerRecord | Cần timestamp, headers, partition hoặc kiểm soát đầy đủ record |
-| Message<?> | Tích hợp với Spring Messaging và mapping header/payload |
+| Topic + value | No explicit key needed; the partitioner chooses the partition |
+| Topic + key + value | Want records with the same key routed to the same partition to preserve per-key ordering |
+| Topic + partition + key + value | Need to specify a partition according to designed logic |
+| ProducerRecord | Need timestamp, headers, partition, or full control over the record |
+| Message<?> | Integrating with Spring Messaging and header/payload mapping |
 
-Chỉ định partition thủ công làm ứng dụng chịu trách nhiệm nhiều hơn về phân phối tải và ordering. Không gán partition cố định nếu chưa hiểu tác động tới throughput, số partition và khả năng mở rộng.
+Manually specifying a partition shifts more responsibility for load distribution and ordering onto the application. Do not assign fixed partitions without understanding the impact on throughput, partition count, and scalability.
 
-## 3. SendResult và RecordMetadata
+## 3. SendResult and RecordMetadata
 
-Khi Future hoàn tất thành công, kết quả có kiểu SendResult<K,V>. Nó chứa ProducerRecord đã gửi và RecordMetadata broker trả về.
+When the Future completes successfully, the result has type SendResult<K,V>. It contains the sent ProducerRecord and the RecordMetadata returned by the broker.
 
-Các thông tin thường cần:
+Commonly needed information:
 
-| Metadata | Ý nghĩa |
+| Metadata | Meaning |
 |---|---|
-| topic() | Topic nhận record |
-| partition() | Partition broker đã ghi record |
-| offset() | Offset của record trong partition |
-| timestamp() | Timestamp được broker/client ghi nhận theo cấu hình topic |
-| serializedKeySize() | Kích thước key sau serialize |
-| serializedValueSize() | Kích thước value sau serialize |
+| topic() | Target topic that received the record |
+| partition() | Partition where the broker wrote the record |
+| offset() | Offset of the record within the partition |
+| timestamp() | Timestamp recorded by the broker/client per topic config |
+| serializedKeySize() | Key size after serialization |
+| serializedValueSize() | Value size after serialization |
 
-Ví dụ đọc metadata:
+Example reading metadata:
 
 ~~~java
 kafkaTemplate.send("orders", orderId, event)
@@ -108,15 +108,15 @@ kafkaTemplate.send("orders", orderId, event)
         });
 ~~~
 
-Offset cho biết vị trí record trong một partition, không phải số thứ tự toàn cục của topic. Hai record ở hai partition có thể có cùng offset. Nếu cần trace một event, nên ghi cả topic, partition, offset và event ID.
+An offset indicates the record's position within a single partition, not a global sequence number across the topic. Two records in different partitions can have the same offset. To trace an event, log the topic, partition, offset, and event ID.
 
-Timestamp cần được diễn giải theo cấu hình topic. Với message timestamp type là CreateTime, metadata thường phản ánh timestamp do producer gửi; với LogAppendTime, broker thay bằng thời điểm append. Không dùng timestamp này như thời điểm nghiệp vụ nếu contract không định nghĩa rõ nguồn thời gian.
+Timestamp should be interpreted according to topic configuration. With message timestamp type CreateTime, metadata usually reflects the timestamp sent by the producer; with LogAppendTime, the broker replaces it with the append time. Do not treat this timestamp as a business timestamp unless the contract explicitly defines the time source.
 
-Future hoàn tất thành công có nghĩa producer nhận acknowledgement theo cấu hình acks. Nó không có nghĩa consumer downstream đã xử lý record hoặc database của consumer đã commit nghiệp vụ.
+A successfully completed Future means the producer received acknowledgement per the acks configuration. It does not mean downstream consumers have processed the record or that a consumer's database has committed business state.
 
-## 4. Xử lý kết quả với whenComplete()
+## 4. Handling Results with whenComplete()
 
-whenComplete() chạy một action khi Future thành công hoặc thất bại. Nó phù hợp để ghi log, metric hoặc phát tín hiệu quan sát mà không thay đổi kết quả chính.
+whenComplete() runs an action whether the Future succeeds or fails. It is suitable for logging, emitting metrics, or observability signals without altering the primary result.
 
 ~~~java
 CompletableFuture<SendResult<String, OrderEvent>> future =
@@ -134,24 +134,24 @@ future.whenComplete((result, error) -> {
 });
 ~~~
 
-whenComplete() trả về một stage mới. Nếu callback ném exception, stage được trả về có thể hoàn tất exceptional; vì vậy callback quan sát nên ngắn và không ném lỗi ngoài ý muốn. Nếu cần biến đổi kết quả, dùng thenApply(); nếu cần chuyển lỗi thành kết quả dự phòng, cân nhắc exceptionally() hoặc handle().
+whenComplete() returns a new stage. If the callback throws an exception, the returned stage can complete exceptionally; therefore observation callbacks should be short and avoid throwing unexpected exceptions. To transform a result, use thenApply(); to turn an error into a fallback value, consider exceptionally() or handle().
 
-Không nên dùng callback để thực hiện công việc nặng như gọi nhiều HTTP API, truy vấn database chậm hoặc xử lý một batch lớn. Callback thường được thực thi trên thread hoàn tất send của producer. Một callback block có thể làm chậm việc xử lý callback khác.
+Do not use callbacks for heavy work such as calling multiple HTTP APIs, running slow database queries, or processing a large batch. Callbacks typically execute on the producer's send-completion thread. A blocking callback can delay processing of other callbacks.
 
-## 5. thenApply(), thenAccept(), handle() và exceptionally()
+## 5. thenApply(), thenAccept(), handle(), and exceptionally()
 
-CompletableFuture cung cấp nhiều cách nối tiếp công việc. Hãy chọn theo việc cần quan sát, biến đổi hay phục hồi kết quả.
+CompletableFuture offers several ways to chain work. Choose according to whether you need to observe, transform, or recover the result.
 
-| Method | Chạy khi nào | Mục đích |
+| Method | Runs When | Purpose |
 |---|---|---|
-| whenComplete() | Thành công hoặc thất bại | Quan sát kết quả, thường dùng log/metric |
-| thenApply() | Thành công | Biến đổi SendResult thành giá trị khác |
-| thenAccept() | Thành công | Tiêu thụ kết quả, không trả giá trị |
-| thenCompose() | Thành công | Nối một thao tác bất đồng bộ khác trả về CompletionStage |
-| exceptionally() | Khi stage trước thất bại | Chuyển lỗi thành giá trị dự phòng hoặc lỗi khác |
-| handle() | Thành công hoặc thất bại | Xử lý cả hai nhánh và tạo kết quả mới |
+| whenComplete() | Success or failure | Observe result, usually for logging/metrics |
+| thenApply() | Success | Transform SendResult into another value |
+| thenAccept() | Success | Consume result, returning no value |
+| thenCompose() | Success | Chain another asynchronous operation returning CompletionStage |
+| exceptionally() | Previous stage failed | Convert an error into a fallback value or another error |
+| handle() | Success or failure | Handle both branches and produce a new result |
 
-### thenApply() để biến đổi metadata
+### thenApply() to Transform Metadata
 
 ~~~java
 CompletableFuture<String> location =
@@ -164,7 +164,7 @@ CompletableFuture<String> location =
                 });
 ~~~
 
-### exceptionally() để phục hồi có kiểm soát
+### exceptionally() for Controlled Recovery
 
 ~~~java
 CompletableFuture<SendResult<String, OrderEvent>> recovered =
@@ -175,9 +175,9 @@ CompletableFuture<SendResult<String, OrderEvent>> recovered =
                 });
 ~~~
 
-Ví dụ trên chỉ minh họa cách phục hồi Future; trả về null không nên được xem là gửi thành công. Trong ứng dụng thật, hãy trả về một kiểu kết quả thể hiện rõ SUCCESS/FAILED hoặc ném lại exception để tầng gọi biết việc gửi thất bại.
+This snippet only demonstrates Future recovery; returning null should not be treated as a successful send. In real applications, return a result type that clearly distinguishes SUCCESS/FAILED or rethrow the exception so the caller knows the send failed.
 
-### handle() để tạo kết quả thống nhất
+### handle() to Produce a Unified Outcome
 
 ~~~java
 CompletableFuture<PublishOutcome> outcome =
@@ -196,13 +196,13 @@ CompletableFuture<PublishOutcome> outcome =
                 });
 ~~~
 
-handle() hữu ích khi service muốn chuyển cả thành công và thất bại thành một mô hình kết quả thống nhất. Cần giữ thông tin lỗi gốc để log, retry hoặc đưa vào quy trình phục hồi.
+handle() is useful when a service wants to map both success and failure into a unified outcome model. Retain the original error details for logging, retries, or recovery workflows.
 
-## 6. whenComplete() và whenCompleteAsync()
+## 6. whenComplete() and whenCompleteAsync()
 
-Các method không có hậu tố Async thường chạy action trên thread hoàn tất stage trước đó hoặc ngay trên thread đăng ký nếu stage đã hoàn tất. Với callback của Kafka send, hãy giả định callback có thể chạy trên thread producer và giữ nó ngắn.
+Methods without the Async suffix typically run the action on the thread that completed the previous stage, or immediately on the registering thread if the stage is already complete. For Kafka send callbacks, assume the callback may run on a producer thread and keep it brief.
 
-Khi cần thực hiện tác vụ tốn thời gian, dùng whenCompleteAsync() với executor riêng:
+When time-consuming work is needed, use whenCompleteAsync() with a dedicated executor:
 
 ~~~java
 @Configuration
@@ -224,27 +224,27 @@ future.whenCompleteAsync((result, error) -> {
 }, kafkaResultExecutor);
 ~~~
 
-Executor cần có giới hạn thread và queue phù hợp. Nếu queue đầy, ứng dụng phải có chính sách backpressure hoặc từ chối công việc; không tạo thread vô hạn. Khi shutdown, executor phải được dừng theo lifecycle và dành đủ thời gian cho task cần hoàn tất.
+The executor should have bounded threads and queue capacity. If the queue fills up, the application must apply backpressure or reject work; do not create unbounded threads. On shutdown, stop the executor cleanly per its lifecycle and allow sufficient time for pending tasks to complete.
 
-Không dùng chung một executor nhỏ cho callback cần giải phóng producer và tác vụ có thể block lâu. Nếu mọi thread đều bị chiếm bởi I/O chậm, callback mới có thể bị xếp hàng và gây tích tụ.
+Do not share a small executor between callbacks that free producer resources and tasks that may block for long periods. If all threads are occupied by slow I/O, new callbacks queue up and accumulate.
 
-## 7. Không block thread bằng get() hoặc join() nếu không cần
+## 7. Do Not Block Threads with get() or join() Unnecessarily
 
-CompletableFuture có thể được chờ đồng bộ:
+A CompletableFuture can be awaited synchronously:
 
 ~~~java
 SendResult<String, OrderEvent> result = future.get();
 SendResult<String, OrderEvent> result2 = future.join();
 ~~~
 
-Hai cách này block thread cho đến khi Future hoàn tất:
+Both block the thread until the Future completes:
 
-- get() ném InterruptedException và ExecutionException; overload có timeout còn ném TimeoutException.
-- join() ném CompletionException khi stage thất bại và không có overload timeout trực tiếp.
+- get() throws InterruptedException and ExecutionException; the timeout overload also throws TimeoutException.
+- join() throws CompletionException on failure and has no direct timeout overload.
 
-Trong web request thread hoặc listener thread, gọi get()/join() cho mọi lần gửi có thể làm giảm concurrency, tăng latency và giữ thread trong lúc broker chậm. Ưu tiên nối tiếp bằng whenComplete(), thenApply() hoặc trả CompletableFuture lên tầng gọi nếu framework hỗ trợ.
+On web request threads or listener threads, calling get()/join() on every send reduces concurrency, increases latency, and holds threads while the broker is slow. Prefer chaining with whenComplete(), thenApply(), or returning CompletableFuture to the caller if the framework supports it.
 
-Blocking có thể chấp nhận trong batch job nhỏ, command-line tool hoặc một ranh giới nghiệp vụ thực sự cần chờ acknowledgement trước khi tiếp tục. Khi dùng, phải đặt timeout và xử lý interruption đúng cách.
+Blocking may be acceptable in small batch jobs, command-line tools, or a business boundary that genuinely requires acknowledgement before continuing. When used, set a timeout and handle interruption properly.
 
 ~~~java
 try {
@@ -259,38 +259,38 @@ try {
 } catch (ExecutionException e) {
     throw new KafkaPublishException("Kafka send failed", e.getCause());
 } catch (TimeoutException e) {
-    // Hết thời gian chờ của thread này; chưa đủ căn cứ kết luận record không được ghi.
+    // Wait timeout expired for this thread; not enough evidence to conclude the record was not written.
     throw new KafkaPublishOutcomeUnknownException(event.eventId(), e);
 }
 ~~~
 
-## 8. Phân biệt các loại timeout
+## 8. Distinguishing Timeout Types
 
-Có nhiều timeout ở những lớp khác nhau. Nhầm chúng có thể dẫn tới retry sai và duplicate event.
+Timeouts exist at multiple layers. Confusing them can cause improper retries and duplicate events.
 
-| Timeout | Lớp | Ý nghĩa |
+| Timeout | Layer | Meaning |
 |---|---|---|
-| max.block.ms | Kafka producer API | Giới hạn thời gian một số thao tác gọi send chờ metadata hoặc buffer; send() có thể block trước khi trả Future |
-| request.timeout.ms | Kafka protocol/client | Giới hạn thời gian chờ phản hồi cho một request |
-| delivery.timeout.ms | Kafka producer | Tổng thời gian producer cho phép giao một record, gồm batching, request và retry |
-| Future.get(timeout) | Thread ứng dụng | Chỉ giới hạn thời gian thread gọi get() chờ kết quả |
-| Timeout HTTP/web request | Application boundary | Giới hạn thời gian client hoặc gateway chờ request của ứng dụng |
+| max.block.ms | Kafka producer API | Bounds how long some send calls wait for metadata or buffer space; send() may block before returning a Future |
+| request.timeout.ms | Kafka protocol/client | Bounds how long to wait for a response to a single request |
+| delivery.timeout.ms | Kafka producer | Total time the producer allows for delivering a record, including batching, requests, and retries |
+| Future.get(timeout) | Application thread | Only bounds how long the thread calling get() waits for the result |
+| HTTP/web request timeout | Application boundary | Bounds how long a client or gateway waits for the application's request |
 
-Nếu get(timeout) ném TimeoutException, nó không hủy Kafka send và không chứng minh broker chưa ghi record. Future gốc vẫn có thể hoàn tất sau đó. Không gửi lại một event mới ngay lập tức chỉ vì thread chờ hết thời gian.
+If get(timeout) throws TimeoutException, it does not cancel the Kafka send and does not prove the broker failed to write the record. The underlying Future can still complete afterward. Do not immediately send a new event solely because the waiting thread timed out.
 
-CompletableFuture.orTimeout() có thể hoàn tất Future bằng TimeoutException sau thời gian chỉ định, nhưng nó không hủy request Produce đang chạy ở Kafka client. Nếu cần giới hạn thời gian chờ ở tầng gọi, hãy tách timeout của waiter khỏi Future gốc và tiếp tục quan sát kết quả gửi thực tế.
+CompletableFuture.orTimeout() can complete a Future with TimeoutException after the specified duration, but it does not cancel the in-flight Produce request in the Kafka client. If you need to bound caller wait time, separate the waiter's timeout from the original Future and continue observing the actual send outcome.
 
-Khi producer hết delivery.timeout.ms và Future hoàn tất lỗi, ứng dụng biết producer không xác nhận giao record trong delivery budget. Với lỗi mạng/timeout, kết quả phía broker có thể không rõ ràng trong một số cửa sổ lỗi. Dùng event ID ổn định, idempotent producer và dedup ở consumer để bảo vệ việc retry ở cấp ứng dụng.
+When the producer exhausts delivery.timeout.ms and the Future completes exceptionally, the application knows the producer failed to confirm delivery within the delivery budget. With network/timeout errors, broker-side state can be ambiguous during certain failure windows. Use stable event IDs, idempotent producers, and consumer-side deduplication to protect application-level retries.
 
-## 9. Phân biệt lỗi đồng bộ và lỗi bất đồng bộ
+## 9. Distinguishing Synchronous and Asynchronous Errors
 
-Không phải mọi lỗi gửi đều xuất hiện trong whenComplete().
+Not all send errors surface inside whenComplete().
 
-**Lỗi đồng bộ** có thể xảy ra ngay trong lời gọi send(), trước khi Future được trả về. Ví dụ cấu hình template/producer không hợp lệ, producer đã đóng, hoặc lỗi phát sinh ngay khi chuẩn bị/serialize record.
+**Synchronous errors** can occur directly inside the send() call before a Future is returned. Examples include invalid template/producer configuration, a closed producer, or errors thrown immediately while preparing/serializing the record.
 
-**Lỗi bất đồng bộ** xảy ra trong quá trình gửi sau khi lời gọi đã trả Future, chẳng hạn broker unavailable, authorization failure, record quá lớn, timeout hoặc lỗi request. Những lỗi này làm Future hoàn tất exceptional.
+**Asynchronous errors** occur during sending after the call has returned a Future, such as broker unavailable, authorization failure, record too large, timeout, or request failure. These cause the Future to complete exceptionally.
 
-Vì vậy, nếu muốn bắt cả hai loại lỗi, đặt try/catch quanh lời gọi send() và đăng ký xử lý Future:
+Therefore, to catch both kinds of errors, wrap the send() call in try/catch and register handlers on the Future:
 
 ~~~java
 public CompletableFuture<SendResult<String, OrderEvent>> publish(
@@ -313,28 +313,28 @@ public CompletableFuture<SendResult<String, OrderEvent>> publish(
 }
 ~~~
 
-CompletableFuture.failedFuture() có từ Java 9. Với Java 8, tạo một CompletableFuture mới rồi gọi completeExceptionally(). Việc trả Future thất bại giúp caller dùng một cách xử lý thống nhất, nhưng vẫn cần phân biệt log/metric nguồn lỗi nếu muốn chẩn đoán.
+CompletableFuture.failedFuture() was added in Java 9. On Java 8, create a new CompletableFuture and call completeExceptionally(). Returning a failed Future gives callers a uniform handling path, though you should still distinguish the error source in logs/metrics for diagnostics.
 
-Khi xử lý lỗi từ stage phụ thuộc, exception có thể được bọc trong CompletionException hoặc ExecutionException. Nếu cần phân loại lỗi Kafka cụ thể, hãy lần theo getCause() đến nguyên nhân gốc trước khi quyết định retry; không phân loại chỉ dựa vào lớp wrapper.
+When handling errors from dependent stages, exceptions may be wrapped in CompletionException or ExecutionException. To classify specific Kafka errors, unwrap getCause() down to the root cause before deciding on retries; do not classify solely by the wrapper class.
 
-## 10. Phân loại lỗi và quyết định retry
+## 10. Error Classification and Retry Decisions
 
-Không nên retry mọi lỗi giống nhau. Producer Kafka đã có retry nội bộ cho lỗi retriable theo cấu hình; ứng dụng chỉ nên retry ở tầng nghiệp vụ khi đã hiểu delivery outcome và giới hạn retry.
+Do not retry all errors the same way. The Kafka producer already retries retriable errors internally per configuration; the application should only retry at the business layer after understanding the delivery outcome and bounding retries.
 
-| Nhóm lỗi | Ví dụ | Hướng xử lý |
+| Error Category | Example | Handling Approach |
 |---|---|---|
-| Lỗi cấu hình/serialization | Serializer sai, payload không hợp lệ | Sửa contract/config; không retry nguyên trạng vô hạn |
-| Authorization | Không có quyền ghi topic | Sửa ACL/credential; retry dồn dập không giúp ích |
-| Record quá lớn | RecordTooLargeException | Giảm payload hoặc điều chỉnh giới hạn có kiểm soát |
-| Broker tạm unavailable | NotEnoughReplicas, network interruption | Producer có thể retry nội bộ; quan sát Future và delivery timeout |
-| Lỗi ứng dụng đồng bộ | Template chưa sẵn sàng hoặc producer lifecycle sai | Sửa lifecycle/cấu hình; không coi là broker retry |
-| Timeout không rõ kết quả | Response bị mất hoặc hết thời gian chờ | Không tạo event mới; dùng event ID ổn định và dedup |
+| Configuration/serialization error | Wrong serializer, invalid payload | Fix contract/config; do not retry unchanged indefinitely |
+| Authorization | No write permission on topic | Fix ACLs/credentials; rapid retries do not help |
+| Record too large | RecordTooLargeException | Reduce payload or adjust limits intentionally |
+| Broker temporarily unavailable | NotEnoughReplicas, network interruption | Producer can retry internally; monitor Future and delivery timeout |
+| Synchronous application error | Template not ready or bad producer lifecycle | Fix lifecycle/config; do not treat as broker retry |
+| Ambiguous timeout | Lost response or wait timeout expired | Do not generate a new event; use stable event ID and dedup |
 
-Producer idempotence bảo vệ retry Produce request do Kafka client thực hiện trong phạm vi producer protocol. Nó không deduplicate hai lần gọi send() riêng biệt từ ứng dụng với cùng payload, đặc biệt sau khi process restart hoặc một producer instance mới được tạo. Nếu ứng dụng retry một nghiệp vụ, cần giữ event ID/command ID ổn định và thiết kế consumer idempotent.
+Producer idempotence protects Produce request retries performed by the Kafka client within producer protocol scope. It does not deduplicate two separate send() calls from the application with the same payload, especially across process restarts or newly created producer instances. If the application retries a business operation, keep the event ID/command ID stable and design idempotent consumers.
 
-## 11. Cấu hình Producer trong Spring Boot
+## 11. Producer Configuration in Spring Boot
 
-Một cấu hình minh họa cho producer gửi JSON:
+Illustrative configuration for a producer sending JSON:
 
 ~~~yaml
 spring:
@@ -353,25 +353,25 @@ spring:
         linger.ms: 5
 ~~~
 
-Tên property và khả năng bind cần được kiểm tra theo Spring Boot/Spring Kafka version của dự án. Với Schema Registry hoặc serializer chuyên biệt, thay serializer và cấu hình tương ứng; JSON serializer không tự thay thế một data contract có schema governance.
+Property names and binding support must be verified against your project's Spring Boot/Spring Kafka version. With Schema Registry or specialized serializers, substitute the corresponding serializer and config; a JSON serializer does not by itself replace a schema-governed data contract.
 
-Một số cấu hình quan trọng:
+Key properties:
 
-| Property | Vai trò |
+| Property | Role |
 |---|---|
-| acks | Điều kiện broker acknowledgement; all chờ ISR theo semantics Kafka |
-| enable.idempotence | Giúp producer xử lý retry mà không tạo duplicate do retry protocol trong phạm vi hỗ trợ |
-| delivery.timeout.ms | Tổng deadline giao record ở producer |
-| request.timeout.ms | Deadline cho một request broker |
-| linger.ms | Thời gian gom batch trước khi gửi khi batch chưa đầy |
-| batch.size | Kích thước batch mục tiêu theo partition |
-| max.block.ms | Giới hạn chờ metadata/buffer trong một số thao tác đồng bộ của producer |
+| acks | Broker acknowledgement condition; all waits for ISR per Kafka semantics |
+| enable.idempotence | Helps the producer handle retries without creating duplicates from protocol retries within supported scope |
+| delivery.timeout.ms | Total producer deadline for delivering a record |
+| request.timeout.ms | Deadline for a single broker request |
+| linger.ms | Time to accumulate batches before sending when a batch is not yet full |
+| batch.size | Target batch size per partition |
+| max.block.ms | Wait limit for metadata/buffer in certain synchronous producer operations |
 
-Không đặt timeout tùy ý mà không xem latency, throughput, replication và SLA. delivery.timeout.ms phải tương thích với request.timeout.ms và linger.ms theo yêu cầu của Kafka client version.
+Do not set timeouts arbitrarily without checking latency, throughput, replication, and SLAs. delivery.timeout.ms must be compatible with request.timeout.ms and linger.ms according to the Kafka client version's requirements.
 
-## 12. Một service gửi event có xử lý kết quả rõ ràng
+## 12. An Event-Publishing Service with Clear Result Handling
 
-Ví dụ service dưới đây trả Future cho tầng gọi, ghi nhận metadata khi thành công và giữ lỗi để tầng gọi quyết định retry hoặc báo thất bại:
+The service below returns a Future to the caller, logs metadata on success, and preserves errors so the caller can decide on retries or failure reporting:
 
 ~~~java
 @Service
@@ -417,9 +417,9 @@ public class OrderEventPublisher {
 }
 ~~~
 
-Ví dụ giả định OrderEvent có orderId() và eventId(), còn PublishReceipt là DTO do ứng dụng định nghĩa. Trong dự án Java 8, thay failedFuture() bằng cách tạo Future và completeExceptionally().
+This example assumes OrderEvent has orderId() and eventId(), and PublishReceipt is an application-defined DTO. In Java 8 projects, replace failedFuture() by creating a Future and calling completeExceptionally().
 
-Tầng gọi có thể nối tiếp mà không block:
+Callers can chain without blocking:
 
 ~~~java
 publisher.publish(event)
@@ -430,74 +430,74 @@ publisher.publish(event)
         });
 ~~~
 
-Nếu service chỉ cần ghi metric, callback nên ngắn. Nếu cần ghi audit vào database, hãy xác định rõ semantics khi database write thất bại sau khi Kafka đã ack; việc ghi audit không nên làm ứng dụng phát lại event như thể Kafka chưa nhận record nếu điều đó tạo duplicate nghiệp vụ.
+If the service only records metrics, keep the callback brief. If it needs to write an audit log to a database, define clear semantics for what happens when the database write fails after Kafka has acked; audit logging failures should not cause the application to re-publish the event as if Kafka had not received it if that would create business duplicates.
 
-## 13. Không xem Future success là hoàn tất nghiệp vụ đầu-cuối
+## 13. Do Not Treat Future Success as End-to-End Business Completion
 
-Future thành công xác nhận producer nhận acknowledgement theo cấu hình Kafka. Nó không chứng minh:
+A successful Future confirms the producer received an acknowledgement according to Kafka settings. It does not prove:
 
-- Consumer group đã nhận record.
-- Consumer đã deserialize và xử lý thành công.
-- Database hoặc HTTP side effect downstream đã commit.
-- Event đã được xử lý đúng thứ tự nghiệp vụ.
-- Một workflow nhiều dịch vụ đã hoàn tất.
+- The consumer group has received the record.
+- The consumer has deserialized and processed it successfully.
+- Downstream database or HTTP side effects have committed.
+- The event was processed in business order.
+- A multi-service workflow has completed.
 
-Nếu API HTTP trả thành công sau khi Kafka ack, không có transaction mặc định bao trùm cả hai. Nếu yêu cầu nghiệp vụ là chỉ trả thành công sau khi hệ thống downstream xử lý, cần thiết kế acknowledgement event, request/reply hoặc workflow status riêng; đừng diễn giải RecordMetadata như kết quả nghiệp vụ cuối cùng.
+If an HTTP API returns success after a Kafka ack, there is no default transaction spanning both. If business requirements demand returning success only after downstream processing, design acknowledgement events, request/reply, or dedicated workflow state; do not interpret RecordMetadata as the final business outcome.
 
-Với nghiệp vụ cần không mất event giữa database và Kafka, cân nhắc transactional outbox. Với consumer cần chống duplicate khi replay, dùng inbox/idempotency key. KafkaTemplate và CompletableFuture chỉ quản lý kết quả gửi ở phía producer.
+When events must not be lost between a database and Kafka, consider transactional outbox. When consumers must resist duplicates on replay, use an inbox/idempotency key. KafkaTemplate and CompletableFuture only manage send outcomes on the producer side.
 
-## 14. Ordering, batching và flush
+## 14. Ordering, Batching, and Flushing
 
-KafkaTemplate sử dụng producer batching và accumulator của KafkaProducer. Gửi bất đồng bộ giúp producer gom nhiều record theo partition, cải thiện throughput. Gọi flush() sau từng send() thường phá batching và làm tăng số request nhỏ.
+KafkaTemplate relies on KafkaProducer's producer batching and accumulator. Sending asynchronously allows the producer to batch multiple records per partition, improving throughput. Calling flush() after every send() generally defeats batching and increases small requests.
 
-Ordering được bảo đảm trong phạm vi một partition theo thứ tự record được broker append. Nếu cần ordering theo orderId, dùng orderId làm key và bảo đảm partitioning strategy ổn định. Không suy ra ordering toàn cục từ thứ tự Future hoàn tất: callback của các partition khác nhau có thể hoàn tất theo thứ tự khác nhau.
+Ordering is guaranteed within a single partition by the order records are appended by the broker. If ordering by orderId is needed, use orderId as the key and ensure a stable partitioning strategy. Do not infer global ordering from Future completion order: callbacks from different partitions may complete in different orders.
 
-Chỉ gọi flush() khi có ranh giới cần chờ các send đã được đưa vào producer hoàn tất, ví dụ trước khi kết thúc một batch job. Trong service dài hạn, để ProducerFactory quản lý producer và batching; khi shutdown, Spring lifecycle đóng producer theo cấu hình.
+Only call flush() at boundaries where all enqueued sends must finish, such as before a batch job exits. In long-running services, let ProducerFactory manage the producer and batching; on shutdown, Spring's lifecycle closes the producer according to configuration.
 
-## 15. Observability cho kết quả gửi
+## 15. Observability for Send Results
 
-Để điều tra lỗi gửi, nên theo dõi:
+To diagnose send failures, monitor:
 
-| Metric/log | Mục đích |
+| Metric/Log | Purpose |
 |---|---|
-| Send success/failure count | Tỷ lệ gửi thành công và lỗi |
-| Send latency | Thời gian từ lúc gọi send tới lúc Future hoàn tất |
-| Timeout và retriable error rate | Phân biệt broker/network issue với lỗi dữ liệu |
-| Topic/partition/offset | Truy vết vị trí record đã được ack |
-| Event ID/correlation ID | Đối chiếu producer với consumer và hệ thống ngoài |
-| Buffer pool wait / producer metrics | Phát hiện producer bị backpressure |
-| Record size | Phát hiện payload quá lớn hoặc tăng bất thường |
+| Send success/failure count | Success and failure rates |
+| Send latency | Time from send call until Future completion |
+| Timeout and retriable error rate | Distinguish broker/network issues from data errors |
+| Topic/partition/offset | Trace exact location of acknowledged records |
+| Event ID/correlation ID | Correlate producer with consumers and external systems |
+| Buffer pool wait / producer metrics | Detect producer backpressure |
+| Record size | Detect oversized payloads or abnormal growth |
 
-Không log toàn bộ payload nếu có PII, token hoặc dữ liệu thanh toán. Dùng event ID và correlation ID để trace; metadata Kafka đủ để xác định vị trí record mà không cần ghi nội dung nhạy cảm.
+Do not log full payloads if they contain PII, tokens, or payment data. Use event IDs and correlation IDs for tracing; Kafka metadata is sufficient to locate the record without logging sensitive content.
 
-## 16. Những lỗi thường gặp
+## 16. Common Mistakes
 
-- **Bỏ qua Future:** lỗi bất đồng bộ không được quan sát và event có thể không được broker xác nhận.
-- **Chỉ bắt exception quanh callback:** lỗi đồng bộ ngay lúc gọi send() có thể thoát ra trước khi Future được trả về.
-- **Gọi get() trong mọi request:** thread web bị block, giảm throughput và tăng tail latency.
-- **Retry ngay khi get(timeout) hết hạn:** Future gốc có thể vẫn hoàn tất; request thứ hai có thể tạo duplicate application-level send.
-- **Cho rằng Future success nghĩa là consumer xử lý xong:** metadata chỉ phản ánh acknowledgement của producer.
-- **Callback làm việc nặng:** có thể block thread hoàn tất send và làm chậm callback khác.
-- **Dùng exceptionally() trả null rồi báo thành công:** che giấu lỗi gửi và làm mất khả năng retry/alert.
-- **Gọi flush sau mỗi record:** làm giảm batching và throughput.
-- **Đóng producer nội bộ của KafkaTemplate:** phá vòng đời producer do ProducerFactory quản lý.
-- **Nhầm producer idempotence với business deduplication:** hai lần gọi send() từ ứng dụng vẫn có thể tạo hai record riêng biệt.
+- **Ignoring the Future:** asynchronous errors go unobserved and events may never be confirmed by the broker.
+- **Catching exceptions only around the callback:** synchronous errors thrown inside send() can escape before a Future is returned.
+- **Calling get() on every request:** web threads block, reducing throughput and inflating tail latency.
+- **Retrying immediately when get(timeout) expires:** the original Future may still succeed; a second request can produce an application-level duplicate send.
+- **Assuming Future success means the consumer finished processing:** metadata only reflects producer acknowledgement.
+- **Doing heavy work in callbacks:** can block the send-completion thread and delay other callbacks.
+- **Using exceptionally() to return null and report success:** masks send failures and prevents retries/alerts.
+- **Calling flush after every record:** undermines batching and throughput.
+- **Closing KafkaTemplate's internal producer:** breaks the producer lifecycle managed by ProducerFactory.
+- **Confusing producer idempotence with business deduplication:** two application send() calls can still produce two distinct records.
 
-## 17. Checklist triển khai
+## 17. Implementation Checklist
 
-- [ ] Dùng KafkaTemplate được Spring quản lý và tái sử dụng.
-- [ ] Chọn overload send() phù hợp với key, partition, timestamp và headers.
-- [ ] Quan sát CompletableFuture; không bỏ qua kết quả gửi.
-- [ ] Bắt cả lỗi đồng bộ quanh send() và lỗi bất đồng bộ trong Future.
-- [ ] Đọc RecordMetadata để trace topic, partition, offset và timestamp.
-- [ ] Giữ callback ngắn; dùng whenCompleteAsync() với bounded executor cho tác vụ nặng.
-- [ ] Tránh get()/join() trên request thread nếu không thực sự cần chờ.
-- [ ] Phân biệt max.block.ms, request.timeout.ms, delivery.timeout.ms và timeout của Future waiter.
-- [ ] Không coi TimeoutException từ get(timeout) là bằng chứng record chưa được ghi.
-- [ ] Retry có phân loại, backoff và event ID ổn định; không tạo key mới cho cùng nghiệp vụ.
-- [ ] Cấu hình acks, idempotence, batch và timeout theo SLA.
-- [ ] Không đóng producer nội bộ; để ProducerFactory/Spring quản lý lifecycle.
-- [ ] Theo dõi send latency, failure rate, retry, producer buffer và record size.
-- [ ] Kiểm thử broker unavailable, serialization error, timeout và shutdown.
+- [ ] Use a Spring-managed KafkaTemplate and reuse it.
+- [ ] Choose a send() overload suited to key, partition, timestamp, and headers.
+- [ ] Observe CompletableFuture; never ignore send outcomes.
+- [ ] Catch both synchronous errors around send() and asynchronous errors in the Future.
+- [ ] Read RecordMetadata to trace topic, partition, offset, and timestamp.
+- [ ] Keep callbacks short; use whenCompleteAsync() with a bounded executor for heavy work.
+- [ ] Avoid get()/join() on request threads unless waiting is genuinely required.
+- [ ] Distinguish max.block.ms, request.timeout.ms, delivery.timeout.ms, and Future waiter timeouts.
+- [ ] Do not treat TimeoutException from get(timeout) as proof the record was not written.
+- [ ] Retry with error classification, backoff, and stable event IDs; do not mint new keys for the same operation.
+- [ ] Configure acks, idempotence, batching, and timeouts per SLA.
+- [ ] Do not close the internal producer; let ProducerFactory/Spring manage lifecycle.
+- [ ] Monitor send latency, failure rate, retries, producer buffers, and record sizes.
+- [ ] Test broker unavailable, serialization errors, timeouts, and shutdown.
 
-KafkaTemplate cung cấp API gửi phù hợp với ứng dụng Spring; CompletableFuture cho phép xử lý kết quả mà không phải block thread. Khi kết hợp đúng callback, metadata, error handling và timeout semantics, service có thể biết record nào đã được broker xác nhận và phản ứng phù hợp khi gửi lỗi. Hãy nhớ rằng Future success là acknowledgement ở phía producer; các cam kết nghiệp vụ sau Kafka cần được thiết kế và theo dõi riêng.
+KafkaTemplate provides a send API suited to Spring applications, while CompletableFuture lets you handle results without blocking threads. Combining proper callbacks, metadata logging, error handling, and timeout semantics allows a service to know which records the broker acknowledged and react appropriately on send failures. Remember that Future success is a producer-side acknowledgement; downstream business guarantees beyond Kafka must be designed and monitored separately.

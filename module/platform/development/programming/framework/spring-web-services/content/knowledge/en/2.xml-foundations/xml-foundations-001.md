@@ -1,215 +1,215 @@
-# Tài liệu XML, phần tử, thuộc tính, nội dung văn bản và tính hợp lệ cú pháp
+# XML Documents, Elements, Attributes, Text Content, and Well-Formedness
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Nhận diện cấu trúc một tài liệu XML và phân biệt phần tử gốc, phần tử con, thuộc tính, nội dung văn bản.
-- Tạo XML đúng cú pháp: đóng thẻ, lồng thẻ, đặt tên, dùng dấu nháy và mã hóa ký tự đặc biệt.
-- Hiểu cách namespace xác định phần tử trong bản tin SOAP, đặc biệt khi hai hệ thống dùng cùng tên phần tử.
-- Phân biệt XML **well-formed** (đúng cấu trúc cú pháp) với XML **valid** (tuân thủ DTD hoặc XSD).
-- Đọc và tự kiểm tra một payload XML trước khi đưa vào hợp đồng XSD/WSDL, ánh xạ JAXB hay endpoint Spring Web Services.
+- Identify the structure of an XML document and distinguish the root element, child elements, attributes, and text content.
+- Write syntactically valid XML: closing tags, tag nesting, naming rules, attribute quoting, and escaping special characters.
+- Understand how namespaces identify elements in a SOAP message, especially when two systems use the same element name.
+- Distinguish **well-formed** XML (syntactically valid structure) from **valid** XML (compliant with a DTD or XSD).
+- Read and verify an XML payload before bringing it into an XSD/WSDL contract, JAXB mapping, or Spring Web Services endpoint.
 
-## 1. XML là gì và có vai trò gì trong Spring Web Services?
+## 1. What Is XML and What Role Does It Play in Spring Web Services?
 
-**XML (Extensible Markup Language)** là định dạng văn bản có cấu trúc phân cấp, trong đó các thẻ mô tả ý nghĩa dữ liệu. XML không quy định sẵn các thẻ nghiệp vụ như `orderId` hay `customer`; ứng dụng và hợp đồng dữ liệu quyết định chúng.
+**XML (Extensible Markup Language)** is a hierarchical text format in which tags describe the meaning of data. XML does not predefine business tags such as `orderId` or `customer`; the application and data contract decide them.
 
-Trong **Spring Web Services (Spring-WS)**, bản tin SOAP là XML. Khi phát triển dịch vụ SOAP theo hướng **contract-first**, nhóm thường thiết kế cấu trúc dữ liệu bằng **XSD**, đưa nó vào hợp đồng **WSDL**, sinh hoặc sử dụng lớp **JAXB** để ánh xạ XML với đối tượng Java, rồi xử lý payload trong endpoint hay SOAP client. Nếu XML bị sai cú pháp, quá trình đọc bản tin có thể thất bại trước khi logic nghiệp vụ được chạy. Nếu XML đúng cú pháp nhưng không khớp XSD, việc xác thực hợp đồng cũng có thể thất bại.
+In **Spring Web Services (Spring-WS)**, SOAP messages are XML. When developing SOAP services following the **contract-first** approach, teams typically design the data structure with **XSD**, include it in the **WSDL** contract, generate or write **JAXB** classes to map XML to Java objects, and process the payload in an endpoint or SOAP client. If the XML has syntax errors, parsing the message may fail before business logic ever runs. If the XML is syntactically valid but does not match the XSD, contract validation may also fail.
 
-Ví dụ một tài liệu XML biểu diễn đơn hàng:
+Example of an XML document representing an order:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
 <order id="ORD-001" priority="high">
-    <customer>Nguyễn An</customer>
-    <item sku="BK-100" quantity="2">Sách XML</item>
-    <note>Giao trước 17:00 &amp; gọi trước khi đến</note>
+    <customer>John Doe</customer>
+    <item sku="BK-100" quantity="2">XML Book</item>
+    <note>Deliver before 17:00 &amp; call before arrival</note>
 </order>
 ```
 
-Tài liệu này có khai báo XML ở đầu, một phần tử gốc `order`, hai thuộc tính của `order`, các phần tử con và nội dung văn bản. Dấu `&` trong lời nhắn được ghi thành `&amp;` để không bị hiểu là điểm bắt đầu của tham chiếu thực thể XML.
+This document has an XML declaration at the top, a root element `order`, two attributes on `order`, child elements, and text content. The `&` character in the note is written as `&amp;` so it is not interpreted as the start of an XML entity reference.
 
-## 2. Cấu trúc của một tài liệu XML
+## 2. Structure of an XML Document
 
-Một tài liệu XML thường gồm **khai báo XML tùy chọn**, có thể kèm chú thích hoặc chỉ thị xử lý, và **đúng một phần tử gốc** bao bọc nội dung tài liệu.
+An XML document typically consists of an **optional XML declaration**, optionally accompanied by comments or processing instructions, and **exactly one root element** wrapping the document content.
 
 ```text
-Tài liệu XML
-├── Khai báo <?xml ... ?> (tùy chọn)
-└── Phần tử gốc: <order> ... </order>
-    ├── Thuộc tính: id="ORD-001"
-    ├── Phần tử con: <customer> ... </customer>
-    └── Phần tử con: <item ...> ... </item>
+XML Document
+├── Declaration <?xml ... ?> (optional)
+└── Root element: <order> ... </order>
+    ├── Attribute: id="ORD-001"
+    ├── Child element: <customer> ... </customer>
+    └── Child element: <item ...> ... </item>
 ```
 
-### 2.1. Khai báo XML
+### 2.1. XML Declaration
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
 ```
 
-- `version="1.0"` cho biết phiên bản XML; XML 1.0 là phiên bản phổ biến trong tích hợp SOAP.
-- `encoding="UTF-8"` mô tả cách mã hóa byte của tài liệu; nội dung byte thực tế phải phù hợp với khai báo và cách truyền tải.
-- Đây là **khai báo**, không phải phần tử dữ liệu và không có thẻ đóng.
-- Nếu sử dụng, khai báo phải nằm ngay đầu tài liệu (ngoại trừ dấu BOM nếu có); XML vẫn có thể hợp lệ về cú pháp khi không có khai báo.
+- `version="1.0"` indicates the XML version; XML 1.0 is the standard version used in SOAP integrations.
+- `encoding="UTF-8"` describes the byte encoding of the document; the actual byte content must match this declaration and the transport encoding.
+- This is a **declaration**, not a data element, and it has no closing tag.
+- If used, the declaration must appear at the very beginning of the document (except for a BOM, if present); XML can still be syntactically valid without a declaration.
 
-### 2.2. Phần tử gốc và cây phần tử
+### 2.2. Root Element and Element Tree
 
-Trong ví dụ, `order` là **root element**. `customer`, `item` và `note` là các phần tử con. Một phần tử con cũng có thể chứa các phần tử cháu:
+In the example, `order` is the **root element**. `customer`, `item`, and `note` are child elements. A child element can also contain descendant elements:
 
 ```xml
 <order>
     <shippingAddress>
-        <city>Đà Nẵng</city>
-        <country>VN</country>
+        <city>Seattle</city>
+        <country>US</country>
     </shippingAddress>
 </order>
 ```
 
-XML mô tả cây có thứ bậc. **Không thể** có hai phần tử gốc đứng cạnh nhau trong cùng một tài liệu XML:
+XML describes a hierarchical tree. There **cannot** be two sibling root elements at the top level of the same XML document:
 
 ```xml
-<!-- Sai: hai phần tử gốc -->
+<!-- Invalid: two root elements -->
 <order>...</order>
 <customer>...</customer>
 ```
 
-Trong một hệ thống SOAP, phần tử gốc của **toàn bản tin** thường là `Envelope`; phần tử gốc của **payload nghiệp vụ** nằm bên trong `Body`. Cần phân biệt hai cấp này khi đọc XML hoặc kiểm thử hợp đồng.
+In a SOAP system, the root element of the **entire message** is usually `Envelope`; the root element of the **business payload** sits inside `Body`. You should distinguish these two levels when reading XML or testing a contract.
 
-## 3. Phần tử XML: thẻ mở, thẻ đóng và lồng nhau
+## 3. XML Elements: Opening Tags, Closing Tags, and Nesting
 
-Phần tử thông thường có dạng:
+A regular element has the form:
 
 ```xml
-<customer>Nguyễn An</customer>
+<customer>John Doe</customer>
 ```
 
-Trong đó `<customer>` là **thẻ mở**, `</customer>` là **thẻ đóng**, và `Nguyễn An` là **nội dung văn bản**. Phần tử rỗng có thể dùng cú pháp tự đóng:
+Here `<customer>` is the **opening tag**, `</customer>` is the **closing tag**, and `John Doe` is the **text content**. An empty element can use self-closing syntax:
 
 ```xml
 <remark/>
 ```
 
-`<remark/>` tương đương `<remark></remark>` xét về cấu trúc phần tử rỗng. Phần tử rỗng có thể được phép hoặc bị cấm bởi XSD tùy kiểu dữ liệu và ràng buộc của hợp đồng.
+`<remark/>` is equivalent to `<remark></remark>` in terms of empty element structure. An empty element may be allowed or disallowed by an XSD depending on the data type and contract constraints.
 
-Các quy tắc quan trọng:
+Important rules:
 
-1. **Mỗi thẻ mở phải được đóng đúng tên**; trừ khi đã dùng dạng tự đóng `/>`.
-2. **Các thẻ phải lồng đúng thứ tự**: phần tử được mở sau cùng phải được đóng trước.
-3. **Tên thẻ phân biệt chữ hoa và chữ thường**: `Order`, `order` là hai tên khác nhau.
-4. **Tên phần tử không được chứa khoảng trắng**; không bắt đầu bằng chữ số. Chữ cái, dấu gạch dưới và nhiều ký tự Unicode được phép theo quy tắc tên XML; dấu hai chấm được dành cho namespace.
-5. XML không tự quy định thứ tự của các phần tử con, nhưng **XSD có thể quy định** thứ tự, chẳng hạn qua `xs:sequence`.
+1. **Every opening tag must be closed with the exact matching name**, unless the self-closing form `/>` is used.
+2. **Tags must be nested in proper order**: the element opened last must be closed first.
+3. **Tag names are case-sensitive**: `Order` and `order` are two different names.
+4. **Element names must not contain spaces** and must not start with a digit. Letters, underscores, and many Unicode characters are permitted under XML naming rules; the colon is reserved for namespaces.
+5. XML itself does not enforce the order of child elements, but an **XSD can enforce** order, for example through `xs:sequence`.
 
-Ví dụ lồng thẻ sai:
+Example of improper tag nesting:
 
 ```xml
-<!-- Sai: item chưa đóng nhưng order đã đóng -->
+<!-- Invalid: item is not closed before order closes -->
 <order>
-    <item>Sách</order>
+    <item>Book</order>
 </item>
 ```
 
-Sửa lại:
+Corrected:
 
 ```xml
 <order>
-    <item>Sách</item>
+    <item>Book</item>
 </order>
 ```
 
-Một phần tử cũng có thể có **nội dung hỗn hợp** (văn bản xen với phần tử con):
+An element can also have **mixed content** (text interspersed with child elements):
 
 ```xml
-<message>Đơn hàng <strong>ưu tiên</strong> cần xử lý sớm.</message>
+<message>Order <strong>priority</strong> needs early processing.</message>
 ```
 
-Tuy nhiên, payload SOAP theo hợp đồng XSD thường dùng cấu trúc dữ liệu rõ ràng thay cho nội dung hỗn hợp, để ánh xạ JAXB ổn định và dễ kiểm tra.
+However, SOAP payloads governed by an XSD contract usually use explicit data structures rather than mixed content so that JAXB mapping remains stable and easy to validate.
 
-## 4. Thuộc tính XML: dữ liệu đi kèm phần tử
+## 4. XML Attributes: Metadata Attached to Elements
 
-**Attribute** nằm trong thẻ mở, có dạng `tên="giá trị"` hoặc `tên='giá trị'`:
+An **attribute** sits inside the opening tag and has the form `name="value"` or `name='value'`:
 
 ```xml
-<item sku="BK-100" quantity="2" available='true'>Sách XML</item>
+<item sku="BK-100" quantity="2" available='true'>XML Book</item>
 ```
 
-Ở đây `sku`, `quantity`, `available` là thuộc tính; `Sách XML` là văn bản nằm trong phần tử `item`.
+Here `sku`, `quantity`, and `available` are attributes; `XML Book` is the text inside the `item` element.
 
-| Thuộc tính | Phần tử con |
+| Attribute | Child Element |
 | --- | --- |
-| Viết ngay trong thẻ mở, ví dụ `sku="BK-100"`. | Có thẻ riêng, ví dụ `<sku>BK-100</sku>`. |
-| Giá trị được viết dưới dạng chuỗi trong tài liệu XML; XSD có thể quy định kiểu số, boolean, ngày, v.v. | Có thể chứa văn bản, phần tử con hoặc nội dung hỗn hợp. |
-| Không có cấu trúc phần tử con bên trong giá trị thuộc tính. | Dùng được cho dữ liệu nghiệp vụ có cấu trúc hoặc cần mở rộng. |
-| Các thuộc tính trên cùng một phần tử không có thứ tự mang ý nghĩa. | Thứ tự phần tử con có thể mang ý nghĩa theo XSD. |
+| Written directly inside the opening tag, e.g., `sku="BK-100"`. | Has its own tags, e.g., `<sku>BK-100</sku>`. |
+| The value is written as a string in the XML document; XSD can specify number, boolean, date, etc. | Can contain text, child elements, or mixed content. |
+| Cannot contain child element structure inside the attribute value. | Suitable for structured or extensible business data. |
+| Attributes on the same element have no meaningful order. | Child element order can be meaningful under XSD. |
 
-Chọn thuộc tính hay phần tử phải dựa vào **hợp đồng XSD và yêu cầu nghiệp vụ**. Ví dụ `orderId` có thể là thuộc tính hoặc phần tử tùy hợp đồng; client và server không thể tự thay đổi qua lại. Trong SOAP contract-first, các dữ liệu nghiệp vụ có cấu trúc thường được mô tả bằng phần tử con.
+Choosing between an attribute and an element must be based on the **XSD contract and business requirements**. For example, `orderId` may be an attribute or an element depending on the contract; client and server cannot swap them unilaterally. In contract-first SOAP, structured business data is usually modeled with child elements.
 
-Các lỗi thuộc tính thường gặp:
+Common attribute errors:
 
 ```xml
-<!-- Sai: giá trị thiếu dấu nháy -->
+<!-- Invalid: attribute value missing quotes -->
 <item quantity=2/>
 
-<!-- Sai: trùng tên thuộc tính trên cùng phần tử -->
+<!-- Invalid: duplicate attribute name on the same element -->
 <item sku="BK-100" sku="BK-200"/>
 
-<!-- Đúng -->
+<!-- Valid -->
 <item quantity="2" sku="BK-100"/>
 ```
 
-**Lưu ý:** Một thuộc tính ghi `quantity="2"` không tự động trở thành số nguyên trong XML thuần; XSD/JAXB hoặc ứng dụng sẽ quyết định kiểu và xử lý giá trị đó.
+**Note:** Writing an attribute as `quantity="2"` does not automatically make it an integer in plain XML; XSD/JAXB or the application determines the type and processes the value.
 
-## 5. Nội dung văn bản, ký tự đặc biệt và CDATA
+## 5. Text Content, Special Characters, and CDATA
 
-Text content là các ký tự nằm giữa thẻ mở và thẻ đóng. XML coi một số ký tự là cú pháp đánh dấu, nên khi muốn lưu chúng như dữ liệu, phải dùng **tham chiếu thực thể** thích hợp.
+Text content consists of the characters between the opening tag and closing tag. XML treats certain characters as markup syntax, so when you want to store them as literal data, you must use the appropriate **entity references**.
 
-| Ký tự muốn biểu diễn | Cách viết trong XML | Ghi chú |
+| Character to Represent | How to Write in XML | Notes |
 | --- | --- | --- |
-| `&` | `&amp;` | Phải escape trong nội dung văn bản và giá trị thuộc tính. |
-| `<` | `&lt;` | Phải escape khi là dữ liệu, để không bị hiểu là mở thẻ. |
-| `>` | `&gt;` | Thường được phép ghi trực tiếp; cần escape để tránh chuỗi cấm `]]>`. |
-| `"` | `&quot;` | Cần escape khi nằm trong thuộc tính được bao bằng `"`. |
-| `'` | `&apos;` | Cần escape khi nằm trong thuộc tính được bao bằng `'`. |
+| `&` | `&amp;` | Must be escaped in text content and attribute values. |
+| `<` | `&lt;` | Must be escaped when used as data, so it is not parsed as an opening tag. |
+| `>` | `&gt;` | Usually allowed directly; must be escaped to avoid the forbidden `]]>` sequence. |
+| `"` | `&quot;` | Must be escaped when inside an attribute delimited by `"`. |
+| `'` | `&apos;` | Must be escaped when inside an attribute delimited by `'`. |
 
-Ví dụ:
+Example:
 
 ```xml
-<note>Giá trị A &lt; B &amp; B &gt; 0</note>
+<note>Value A &lt; B &amp; B &gt; 0</note>
 <customer name="Lan &quot;QA&quot;"/>
 ```
 
-Khi parser XML đọc nội dung này, ứng dụng nhận văn bản `Giá trị A < B & B > 0` và giá trị thuộc tính `Lan "QA"`. Không được viết trực tiếp `A & B` vào text XML vì `&` bắt đầu một tham chiếu thực thể.
+When an XML parser reads this content, the application receives the text `Value A < B & B > 0` and the attribute value `Lan "QA"`. You must not write `A & B` directly in XML text because `&` begins an entity reference.
 
 ### 5.1. CDATA
 
-**CDATA section** cho phép đưa phần văn bản có chứa `<` hoặc `&` mà không cần escape từng ký tự:
+A **CDATA section** lets you include text containing `<` or `&` without escaping each character individually:
 
 ```xml
-<note><![CDATA[Điều kiện: amount < 100 & status = NEW]]></note>
+<note><![CDATA[Condition: amount < 100 & status = NEW]]></note>
 ```
 
-Về dữ liệu ký tự, đoạn trên tương đương:
+In terms of character data, the snippet above is equivalent to:
 
 ```xml
-<note>Điều kiện: amount &lt; 100 &amp; status = NEW</note>
+<note>Condition: amount &lt; 100 &amp; status = NEW</note>
 ```
 
-CDATA **không biến nội dung thành các phần tử XML con**; parser vẫn cung cấp nó như dữ liệu ký tự. CDATA không được chứa chuỗi kết thúc `]]>` bên trong. Không dùng CDATA để bỏ qua cấu trúc do XSD quy định.
+CDATA **does not turn its contents into child XML elements**; the parser still delivers it as character data. CDATA cannot contain the closing sequence `]]>` inside it. Do not use CDATA to bypass structure required by an XSD.
 
-### 5.2. Chú thích và khoảng trắng
+### 5.2. Comments and Whitespace
 
 ```xml
 <order>
-    <!-- Thông tin hiển thị cho người xử lý -->
-    <note>Giao buổi sáng</note>
+    <!-- Display information for the handler -->
+    <note>Morning delivery</note>
 </order>
 ```
 
-Chú thích có dạng `<!-- ... -->`, không được chứa chuỗi `--` ở bên trong. Khoảng trắng trong nội dung văn bản có thể là dữ liệu có ý nghĩa; không nên mặc định rằng mọi khoảng trắng hoặc dấu xuống dòng đều bị loại bỏ bởi XML parser/JAXB. Quy tắc xử lý còn phụ thuộc schema và ứng dụng.
+Comments have the form `<!-- ... -->` and cannot contain the `--` sequence inside them. Whitespace in text content can be significant data; do not assume all whitespace or newlines are stripped by the XML parser/JAXB. Handling rules also depend on the schema and application.
 
-## 6. Namespace: xác định chính xác phần tử trong SOAP
+## 6. Namespaces: Unambiguously Identifying Elements in SOAP
 
-Hai hệ thống có thể cùng đặt tên phần tử `Request` nhưng biểu diễn hai loại dữ liệu khác nhau. **XML namespace** cung cấp định danh cho tên phần tử. Tên đầy đủ về mặt ngữ nghĩa được xác định bởi cặp **namespace URI + local name**.
+Two systems might both name an element `Request` while representing two different kinds of data. An **XML namespace** provides a unique qualifier for element names. The semantically complete name is defined by the pair **namespace URI + local name**.
 
 ```xml
 <ord:GetOrderRequest xmlns:ord="urn:example:orders:v1">
@@ -217,12 +217,12 @@ Hai hệ thống có thể cùng đặt tên phần tử `Request` nhưng biểu
 </ord:GetOrderRequest>
 ```
 
-- `xmlns:ord="urn:example:orders:v1"` khai báo namespace cho tiền tố `ord`.
-- `ord:GetOrderRequest` có **local name** là `GetOrderRequest`, namespace URI là `urn:example:orders:v1`.
-- `ord` chỉ là tên tiền tố do người viết chọn; thay `ord` bằng `o` mà vẫn trỏ cùng URI thì phần tử vẫn có cùng tên mở rộng.
-- URI namespace đóng vai trò **định danh**; không cần là một địa chỉ web có thể truy cập.
+- `xmlns:ord="urn:example:orders:v1"` declares a namespace for the prefix `ord`.
+- `ord:GetOrderRequest` has the **local name** `GetOrderRequest` and the namespace URI `urn:example:orders:v1`.
+- `ord` is just a prefix chosen by the author; changing `ord` to `o` while pointing to the same URI still yields the same expanded element name.
+- A namespace URI serves as an **identifier**; it does not need to be a reachable web address.
 
-Có thể sử dụng **namespace mặc định** cho phần tử:
+You can use a **default namespace** for elements:
 
 ```xml
 <GetOrderRequest xmlns="urn:example:orders:v1">
@@ -230,15 +230,15 @@ Có thể sử dụng **namespace mặc định** cho phần tử:
 </GetOrderRequest>
 ```
 
-Trong đoạn trên, cả `GetOrderRequest` và `orderId` đều thuộc namespace mặc định. Nhưng namespace mặc định **không tự áp dụng cho thuộc tính không có tiền tố**:
+In the snippet above, both `GetOrderRequest` and `orderId` belong to the default namespace. However, a default namespace **does not automatically apply to unprefixed attributes**:
 
 ```xml
 <GetOrderRequest xmlns="urn:example:orders:v1" requestId="REQ-1"/>
 ```
 
-Thuộc tính `requestId` ở đây không thuộc namespace mặc định. Đây là điểm dễ gây nhầm lẫn khi đọc hợp đồng XSD hoặc viết thông điệp SOAP thủ công.
+Here the `requestId` attribute does not belong to the default namespace. This is a common point of confusion when reading XSD contracts or writing SOAP messages manually.
 
-### 6.1. Ví dụ một bản tin SOAP 1.1
+### 6.1. Example of a SOAP 1.1 Message
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -254,20 +254,20 @@ Thuộc tính `requestId` ở đây không thuộc namespace mặc định. Đâ
 </soap:Envelope>
 ```
 
-Đọc bản tin theo thứ tự: `soap:Envelope` là gốc XML của bản tin; `soap:Header` là phần header rỗng; `soap:Body` chứa **payload** `ord:GetOrderRequest`, với dữ liệu `ord:orderId`.
+Reading the message in order: `soap:Envelope` is the XML root of the message; `soap:Header` is an empty header section; `soap:Body` contains the **payload** `ord:GetOrderRequest` with the data `ord:orderId`.
 
-Ví dụ này dùng namespace **SOAP 1.1**. SOAP 1.2 sử dụng namespace Envelope khác (`http://www.w3.org/2003/05/soap-envelope`); chúng không thể tráo đổi tùy ý. Ở phía Spring-WS, một endpoint dùng `@PayloadRoot(namespace = "urn:example:orders:v1", localPart = "GetOrderRequest")` sẽ phân biệt payload dựa trên namespace và tên phần tử, chứ không dựa trên tiền tố `ord`.
+This example uses the **SOAP 1.1** namespace. SOAP 1.2 uses a different Envelope namespace (`http://www.w3.org/2003/05/soap-envelope`); they cannot be swapped arbitrarily. On the Spring-WS side, an endpoint using `@PayloadRoot(namespace = "urn:example:orders:v1", localPart = "GetOrderRequest")` matches the payload based on namespace and local name, not on the prefix `ord`.
 
-## 7. Well-formed khác gì valid?
+## 7. What Is the Difference Between Well-Formed and Valid?
 
-Trong ngữ cảnh XML, cần phân biệt hai câu hỏi:
+In XML contexts, you must distinguish two questions:
 
-1. **Well-formed (đúng cấu trúc cú pháp):** Tài liệu có tuân thủ quy tắc XML về thẻ, lồng nhau, dấu nháy, tham chiếu thực thể, ký tự hợp lệ, phần tử gốc, v.v. không?
-2. **Valid (hợp lệ theo hợp đồng):** Tài liệu đã well-formed có tuân thủ các khai báo/ràng buộc trong **DTD hoặc XSD** tương ứng không?
+1. **Well-formed (syntactically correct structure):** Does the document obey XML rules for tags, nesting, quotes, entity references, valid characters, single root element, etc.?
+2. **Valid (compliant with a contract):** Does a well-formed document conform to the declarations and constraints in the corresponding **DTD or XSD**?
 
-Một tài liệu có thể well-formed nhưng **không valid**. XSD cho phép quy định tên, namespace, thứ tự và số lần xuất hiện phần tử, kiểu dữ liệu, các ràng buộc về giá trị, thuộc tính bắt buộc, v.v.
+A document can be well-formed yet **not valid**. XSD lets you specify names, namespaces, element order and occurrence counts, data types, value constraints, required attributes, and more.
 
-Ví dụ hợp đồng XSD cho payload `GetOrderRequest`:
+Example XSD contract for the `GetOrderRequest` payload:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -284,7 +284,7 @@ Ví dụ hợp đồng XSD cho payload `GetOrderRequest`:
 </xs:schema>
 ```
 
-Payload phù hợp với XSD trên:
+A payload conforming to the XSD above:
 
 ```xml
 <ord:GetOrderRequest xmlns:ord="urn:example:orders:v1">
@@ -292,7 +292,7 @@ Payload phù hợp với XSD trên:
 </ord:GetOrderRequest>
 ```
 
-Payload dưới đây **vẫn well-formed** nhưng **không valid theo XSD trên**, vì `abc` không phải số nguyên dương:
+The payload below is **still well-formed** but **not valid against the XSD above**, because `abc` is not a positive integer:
 
 ```xml
 <ord:GetOrderRequest xmlns:ord="urn:example:orders:v1">
@@ -300,52 +300,52 @@ Payload dưới đây **vẫn well-formed** nhưng **không valid theo XSD trên
 </ord:GetOrderRequest>
 ```
 
-Ngoài kiểu dữ liệu, việc đổi tên `ord:orderId` thành `ord:id`, thay namespace URI, thêm phần tử không được phép hoặc đảo thứ tự phần tử trong `xs:sequence` (nếu có nhiều phần tử) đều có thể khiến payload sai hợp đồng. **Well-formedness không bảo đảm tương thích SOAP contract-first.**
+Beyond data types, renaming `ord:orderId` to `ord:id`, changing the namespace URI, adding an unpermitted element, or reversing element order inside `xs:sequence` (when there are multiple elements) will all make the payload violate the contract. **Well-formedness does not guarantee contract-first SOAP compatibility.**
 
-Lưu ý: XSD mẫu trên mô tả **payload nghiệp vụ**, không mô tả toàn bộ `soap:Envelope`. Khi xác thực bản tin SOAP, cần dùng cơ chế xác thực thích hợp cho payload và/hoặc cấu trúc SOAP.
+Note: The sample XSD above describes the **business payload**, not the entire `soap:Envelope`. When validating a SOAP message, you must use an appropriate validation mechanism for the payload and/or SOAP structure.
 
-## 8. Các lỗi cú pháp phổ biến và cách sửa
+## 8. Common Syntax Errors and How to Fix Them
 
-| XML lỗi | Vấn đề | Cách sửa |
+| Broken XML | Problem | Fix |
 | --- | --- | --- |
-| `<Order></order>` | Tên thẻ phân biệt hoa/thường. | `<Order></Order>` |
-| `<a><b></a></b>` | Thẻ lồng sai thứ tự. | `<a><b></b></a>` |
-| `<a/><b/>` | Có hai phần tử gốc. | Dùng một phần tử bao ngoài, ví dụ `<root><a/><b/></root>`. |
-| `<item qty=2/>` | Thiếu dấu nháy cho giá trị thuộc tính. | `<item qty="2"/>` |
-| `<item id="1" id="2"/>` | Trùng tên thuộc tính. | Chỉ giữ một `id`. |
-| `<note>A & B</note>` | Dấu `&` chưa escape. | `<note>A &amp; B</note>` |
-| `<note>1 < 2</note>` | Dấu `<` bị hiểu là mở thẻ. | `<note>1 &lt; 2</note>` |
-| `<p:Request/>` | Tiền tố `p` chưa được khai báo namespace. | Khai báo `xmlns:p="urn:example:orders:v1"` trong phạm vi sử dụng. |
+| `<Order></order>` | Tag names are case-sensitive. | `<Order></Order>` |
+| `<a><b></a></b>` | Tags are nested in the wrong order. | `<a><b></b></a>` |
+| `<a/><b/>` | There are two root elements. | Use a single wrapper element, e.g., `<root><a/><b/></root>`. |
+| `<item qty=2/>` | Missing quotes around attribute value. | `<item qty="2"/>` |
+| `<item id="1" id="2"/>` | Duplicate attribute name. | Keep only one `id`. |
+| `<note>A & B</note>` | Unescaped `&` character. | `<note>A &amp; B</note>` |
+| `<note>1 < 2</note>` | `<` is interpreted as opening a tag. | `<note>1 &lt; 2</note>` |
+| `<p:Request/>` | Prefix `p` has no declared namespace. | Declare `xmlns:p="urn:example:orders:v1"` within scope. |
 
-Một lỗi khác ít nhìn thấy hơn là **khai báo encoding không khớp với byte thực tế**. Hãy lưu và truyền XML với mã hóa thống nhất (thường là UTF-8); khi dùng HTTP/SOAP, kiểm tra thêm thông tin mã hóa của tầng truyền tải.
+Another less visible error is an **encoding declaration that does not match the actual bytes**. Save and transmit XML with a consistent encoding (usually UTF-8); when using HTTP/SOAP, also check the transport-layer encoding information.
 
-Với dữ liệu XML nhận từ nguồn không tin cậy, cần cấu hình parser an toàn, đặc biệt quanh DTD và external entities để tránh **XML External Entity (XXE)**. Đây là vấn đề cấu hình bảo mật parser, khác với việc tài liệu có well-formed hay không.
+When receiving XML data from untrusted sources, configure the parser securely, especially around DTDs and external entities to prevent **XML External Entity (XXE)** attacks. This is a parser security configuration issue, distinct from whether a document is well-formed.
 
-## 9. Cách kiểm tra XML trước khi tích hợp SOAP
+## 9. How to Verify XML Before SOAP Integration
 
-Một quy trình kiểm tra thực tế:
+A practical verification workflow:
 
-1. **Kiểm tra cú pháp:** tài liệu có đúng một root, các thẻ đóng khớp, mọi thuộc tính có dấu nháy và các ký tự đặc biệt được escape đúng không?
-2. **Kiểm tra namespace:** namespace URI, local name và phiên bản SOAP có trùng hợp đồng không? Đừng chỉ so sánh tiền tố hiển thị.
-3. **Kiểm tra XSD:** xác thực payload theo schema đã thỏa thuận; lưu ý thứ tự phần tử, kiểu dữ liệu và ràng buộc bắt buộc.
-4. **Kiểm tra ánh xạ:** với JAXB, thử chuyển XML thành đối tượng Java và ngược lại theo cấu hình dự án.
-5. **Kiểm tra tích hợp:** gửi bản tin qua SOAP client/endpoint và quan sát lỗi parse, validation hoặc SOAP Fault nếu có.
+1. **Check syntax:** Does the document have exactly one root, matching closing tags, quoted attributes, and properly escaped special characters?
+2. **Check namespaces:** Do the namespace URI, local name, and SOAP version match the contract? Do not compare only the visible prefixes.
+3. **Check XSD:** Validate the payload against the agreed schema; pay attention to element order, data types, and required constraints.
+4. **Check mapping:** With JAXB, test marshalling and unmarshalling between XML and Java objects using the project's configuration.
+5. **Check integration:** Send the message through the SOAP client/endpoint and inspect any parse errors, validation errors, or SOAP Faults.
 
-Nếu môi trường đã cài `xmllint` (thuộc libxml2), bạn có thể thử với một **payload XML độc lập** lưu trong `request.xml` và XSD tương ứng lưu trong `order.xsd`:
+If your environment has `xmllint` (part of libxml2) installed, you can test a **standalone XML payload** saved in `request.xml` against the corresponding XSD saved in `order.xsd`:
 
 ```bash
-# Chỉ kiểm tra XML well-formed
+# Check XML well-formedness only
 xmllint --noout request.xml
 
-# Kiểm tra thêm hợp đồng XSD
+# Also validate against the XSD contract
 xmllint --noout --schema order.xsd request.xml
 ```
 
-Hai thao tác trả lời **hai câu hỏi khác nhau**: đọc được XML không, và dữ liệu có tuân thủ schema không. Đối với SOAP Envelope hoàn chỉnh, không dùng trực tiếp XSD chỉ mô tả `GetOrderRequest` để xác thực cả tài liệu; cần trích payload hoặc dùng công cụ có hỗ trợ SOAP.
+These two commands answer **two different questions**: whether the XML can be parsed, and whether the data conforms to the schema. For a complete SOAP Envelope, do not validate the entire document directly against an XSD that only describes `GetOrderRequest`; extract the payload or use a SOAP-aware tool.
 
-## 10. Bài tập tự kiểm tra
+## 10. Self-Check Exercises
 
-**Bài 1 — Sửa tài liệu sai cú pháp.** Tìm tất cả lỗi trong đoạn sau:
+**Exercise 1 — Fix a syntactically broken document.** Find all errors in the following snippet:
 
 ```xml
 <GetOrderRequest>
@@ -354,20 +354,20 @@ Hai thao tác trả lời **hai câu hỏi khác nhau**: đọc được XML kh�
 </GetOrderResponse>
 ```
 
-**Đáp án:** Đổi thẻ đóng cuối thành `</GetOrderRequest>` và đổi `A & B` thành `A &amp; B`.
+**Answer:** Change the final closing tag to `</GetOrderRequest>` and change `A & B` to `A &amp; B`.
 
-**Bài 2 — Phân loại lỗi.** Giả sử hợp đồng XSD yêu cầu `orderId` kiểu `xs:positiveInteger`. `<orderId>0</orderId>` có đúng cú pháp XML không, và có đúng XSD không?
+**Exercise 2 — Classify the error.** Suppose the XSD contract requires `orderId` to have type `xs:positiveInteger`. Is `<orderId>0</orderId>` syntactically valid XML, and is it XSD-valid?
 
-**Đáp án:** XML này well-formed nếu được dùng như một tài liệu độc lập; nhưng giá trị `0` không hợp lệ đối với `xs:positiveInteger`, nên không valid theo ràng buộc XSD đã nêu.
+**Answer:** This XML is well-formed if used as a standalone document; however, the value `0` is not valid for `xs:positiveInteger`, so it is not valid against the stated XSD constraint.
 
-**Bài 3 — Hiểu namespace.** Hai payload dùng tiền tố `ord:GetOrderRequest` và `o:GetOrderRequest`, cùng khai báo tiền tố về `urn:example:orders:v1`. Chúng có cùng tên phần tử không?
+**Exercise 3 — Understand namespaces.** Two payloads use prefixes `ord:GetOrderRequest` and `o:GetOrderRequest`, both binding their prefixes to `urn:example:orders:v1`. Do they refer to the same element name?
 
-**Đáp án:** Có. Cả hai cùng namespace URI và local name `GetOrderRequest`. Ngược lại, cùng tiền tố `ord` nhưng trỏ đến namespace URI khác sẽ là các phần tử khác nhau.
+**Answer:** Yes. Both share the same namespace URI and local name `GetOrderRequest`. Conversely, the same prefix `ord` pointing to different namespace URIs represents different elements.
 
-**Bài 4 — Gắn với Spring-WS.** Vì sao XML well-formed vẫn có thể bị endpoint hoặc tầng validation từ chối?
+**Exercise 4 — Connect to Spring-WS.** Why can well-formed XML still be rejected by an endpoint or validation layer?
 
-**Đáp án:** Payload có thể sai namespace, local name, cấu trúc hoặc kiểu dữ liệu so với XSD; endpoint có thể không khớp `@PayloadRoot`, hoặc bộ xác thực schema có thể báo lỗi. Khả năng đọc XML đúng cú pháp chỉ là điều kiện đầu tiên của một bản tin SOAP tương thích.
+**Answer:** The payload might have the wrong namespace, local name, structure, or data types compared to the XSD; the endpoint might not match `@PayloadRoot`, or the schema validator might raise an error. Being syntactically parseable is only the first requirement for a compatible SOAP message.
 
-## Ghi nhớ
+## Key Takeaways
 
-XML được đọc như **cây phần tử có đúng một root**, trong đó thuộc tính nằm ở thẻ mở và nội dung văn bản nằm trong phần tử. Đóng thẻ đúng, lồng đúng, escape ký tự đặc biệt và khai báo namespace chính xác giúp tài liệu **well-formed**. Muốn dịch vụ SOAP Spring-WS hoạt động đúng theo thiết kế **contract-first**, payload còn phải **valid theo XSD** và khớp tên phần tử/namespace mà hợp đồng cùng endpoint mong đợi.
+XML is read as a **tree of elements with exactly one root**, where attributes live in opening tags and text content lives inside elements. Proper tag closing, correct nesting, escaping special characters, and accurate namespace declarations make a document **well-formed**. For a Spring-WS SOAP service to work properly under a **contract-first** design, the payload must also be **valid against the XSD** and match the element name and namespace expected by both the contract and the endpoint.

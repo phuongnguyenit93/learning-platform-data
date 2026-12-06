@@ -1,10 +1,10 @@
-# Lỗi theo trường, theo phần tử và đường dẫn dữ liệu
+# Field-Level, Element-Level, and Data Path Errors
 
-## 1. Vì sao một thông báo "Dữ liệu không hợp lệ" là chưa đủ?
+## 1. Why Is a Generic "Invalid Data" Message Not Enough?
 
-Khi client gửi dữ liệu đến REST API, lỗi không chỉ xảy ra ở toàn bộ request. Một thuộc tính đơn lẻ có thể sai định dạng, một phần tử trong danh sách có thể thiếu dữ liệu, hoặc hai trường vốn hợp lệ riêng lẻ lại mâu thuẫn với nhau. Nếu server chỉ trả "Validation failed", client rất khó chỉ đúng ô nhập liệu cần sửa, đặc biệt với form lồng nhau, danh sách dòng hàng hoặc thao tác nhập hàng loạt.
+When a client sends data to a REST API, errors do not always apply only to the request as a whole. A single property may be badly formatted, an item in a list may be missing data, or two individually valid fields may contradict each other. If the server only returns "Validation failed", the client struggles to highlight the exact input field to fix—especially in nested forms, line-item lists, or bulk imports.
 
-Ví dụ một yêu cầu tạo đơn:
+Consider an order creation request:
 
 ~~~http
 POST /api/orders HTTP/1.1
@@ -25,44 +25,44 @@ Accept: application/problem+json
 }
 ~~~
 
-Ở đây có hai lỗi cụ thể:
+There are two specific errors here:
 
-- Giá trị email không hợp lệ tại đường dẫn **/customer/email**.
-- Số lượng bằng 0 tại đường dẫn **/items/0/quantity**, tức phần tử đầu tiên của mảng items.
+- An invalid email value at path **/customer/email**.
+- A quantity of 0 at path **/items/0/quantity**, meaning the first element of the items array.
 
-Một phản hồi hữu ích cần giúp client trả lời **điều gì sai, sai ở vị trí nào, cần sửa theo quy tắc nào**, đồng thời không tiết lộ dữ liệu nhạy cảm hoặc chi tiết triển khai nội bộ.
+A useful response must help the client answer **what went wrong, where it went wrong, and which rule needs to be satisfied**, without disclosing sensitive data or internal implementation details.
 
-Trong module thiết kế REST API, việc mô tả lỗi theo trường, phần tử và đường dẫn phải gắn với **HTTP status**, **hợp đồng JSON**, **schema/OpenAPI**, **validation**, **phân quyền** và **kiểm thử client–server**. Một error format tốt là một phần của hợp đồng công khai, không phải chỉ là nội dung log.
+In the REST API design module, describing errors by field, element, and path ties directly into **HTTP statuses**, **JSON contracts**, **schemas/OpenAPI**, **validation**, **authorization**, and **client–server testing**. A good error format is part of the public contract, not merely log output.
 
-> **Nguyên tắc:** Status HTTP mô tả kết quả ở cấp request; chi tiết có cấu trúc chỉ ra các vị trí sai bên trong request. Hai lớp thông tin bổ sung cho nhau, không thay thế nhau.
+> **Principle:** The HTTP status describes the request-level outcome; structured details pinpoint faulty locations inside the request. The two information layers complement—never replace—each other.
 
-## 2. Phân biệt ba mức lỗi
+## 2. Distinguishing Three Error Granularities
 
-| Mức lỗi | Câu hỏi trả lời | Ví dụ | Vị trí minh họa |
+| Error granularity | Question answered | Example | Illustrative location |
 |---|---|---|---|
-| **Theo trường (field-level)** | Thuộc tính nào không đúng quy tắc? | email sai định dạng, quantity nhỏ hơn 1 | /customer/email, /items/0/quantity |
-| **Theo phần tử (element-level)** | Phần tử nào trong array/list/map có vấn đề? | Dòng hàng thứ ba có SKU trùng, phần tử thứ hai không hợp lệ | /items/2, /items/1 |
-| **Theo đường dẫn dữ liệu (path-level)** | Vị trí trong cây JSON hoặc vị trí đầu vào ở đâu? | nested object, array nhiều cấp, query param | /addresses/1/postalCode; query.page |
+| **Field-level** | Which property violates a rule? | Invalid email format, quantity below 1 | /customer/email, /items/0/quantity |
+| **Element-level** | Which item in an array/list/map has an issue? | Third line item has duplicate SKU, second element is invalid | /items/2, /items/1 |
+| **Path-level** | Where in the JSON tree or input source is the location? | Nested objects, multi-level arrays, query params | /addresses/1/postalCode; query.page |
 
-Ba mức này không đối lập. Một lỗi theo trường có thể nằm **bên trong một phần tử của mảng**, vì vậy đường dẫn kết hợp cả tên trường lẫn chỉ số phần tử.
+These three granularities are not mutually exclusive. A field-level error can live **inside an array element**, so the path combines both field names and element indices.
 
-Cũng cần phân biệt vị trí lỗi với loại quy tắc:
+Also distinguish the error location from the rule category:
 
-- **Syntactic error:** JSON không phân tích cú pháp được, sai content type hoặc sai kiểu tại một vị trí.
-- **Constraint violation:** JSON hợp lệ nhưng vi phạm quy tắc trường, ví dụ số lượng phải lớn hơn 0.
-- **Cross-field invariant:** hai hay nhiều trường cần được kiểm tra cùng nhau, ví dụ endAt phải sau startAt.
-- **Cross-element invariant:** hai phần tử cùng danh sách bị trùng SKU hoặc tổng tỷ lệ phân bổ vượt 100%.
-- **Resource/business conflict:** trạng thái hiện có trong hệ thống xung đột với yêu cầu, ví dụ mã đơn đã được sử dụng.
+- **Syntactic error:** unparseable JSON, wrong content type, or type mismatch at a location.
+- **Constraint violation:** valid JSON violating a field rule, such as quantity must be greater than 0.
+- **Cross-field invariant:** two or more fields must be validated together, such as endAt must be after startAt.
+- **Cross-element invariant:** two elements in the same list share a duplicate SKU, or allocation percentages exceed 100%.
+- **Resource/business conflict:** existing system state conflicts with the request, such as an already-used order key.
 
-**Không gán mọi lỗi vào một trường tùy ý** nếu bản chất là ràng buộc toàn request. Client cần biết lỗi thuộc một ô nhập, một dòng dữ liệu hay toàn bộ biểu mẫu.
+**Do not assign every error to an arbitrary field** when the nature of the constraint spans the entire request. Clients need to know whether an error belongs to one input box, one row, or the entire form.
 
-## 3. Hợp đồng lỗi nên gồm những gì?
+## 3. What Should the Error Contract Contain?
 
-Một API có thể sử dụng định dạng **Problem Details for HTTP APIs** theo RFC 9457 với media type **application/problem+json**. Chuẩn định nghĩa các trường như type, title, status, detail và instance; các trường mở rộng giúp biểu diễn chi tiết validation.
+An API can use the **Problem Details for HTTP APIs** format per RFC 9457 with media type **application/problem+json**. The standard defines fields like type, title, status, detail, and instance; extension fields express structured validation details.
 
-**Quan trọng:** RFC 9457 **không chuẩn hóa sẵn** một mảng tên invalid-params với cấu trúc cố định. Nếu API dùng invalid-params, đó là một **extension do API định nghĩa và tài liệu hóa**; client không nên mặc định mọi API Problem Details đều có trường này.
+**Important:** RFC 9457 **does not standardize** an invalid-params array with a fixed schema. If an API uses invalid-params, it is an **API-defined and documented extension**; clients must not assume every Problem Details API includes this field.
 
-Ví dụ phản hồi theo hợp đồng được chọn cho bài học:
+Example response matching the contract chosen for this lesson:
 
 ~~~http
 HTTP/1.1 422 Unprocessable Content
@@ -74,13 +74,13 @@ X-Request-Id: req-7c91
   "type": "https://api.example.test/problems/validation-failed",
   "title": "Validation failed",
   "status": 422,
-  "detail": "Yêu cầu có 2 lỗi cần sửa",
+  "detail": "The request has 2 errors that need fixing",
   "instance": "/api/orders",
   "requestId": "req-7c91",
   "invalid-params": [
     {
       "code": "EMAIL_INVALID",
-      "message": "Email không đúng định dạng",
+      "message": "Email format is invalid",
       "source": {
         "in": "body",
         "path": "/customer/email"
@@ -88,7 +88,7 @@ X-Request-Id: req-7c91
     },
     {
       "code": "QUANTITY_MIN",
-      "message": "Số lượng phải lớn hơn hoặc bằng 1",
+      "message": "Quantity must be at least 1",
       "source": {
         "in": "body",
         "path": "/items/0/quantity"
@@ -101,44 +101,44 @@ X-Request-Id: req-7c91
 }
 ~~~
 
-Ví dụ chọn 422 vì server đọc được JSON, hiểu kiểu nội dung nhưng không thể xử lý các yêu cầu ngữ nghĩa đã nhận. Một số API sử dụng 400 cho validation; điều quan trọng là **định nghĩa chính sách nhất quán**, không phải mặc định 422 là bắt buộc cho mọi lỗi trường.
+The example chooses 422 because the server read the JSON and understood the content type, yet could not process the semantic instructions received. Some APIs use 400 for validation; what matters is **defining a consistent policy**, not assuming 422 is mandatory for every field error.
 
-### 3.1. Các trường ở mức Problem Details
+### 3.1. Problem Details top-level fields
 
-| Trường | Ngữ nghĩa | Khuyến nghị |
+| Field | Semantics | Recommendation |
 |---|---|---|
-| **type** | URI định danh loại vấn đề | Dùng URI ổn định, có thể dẫn đến tài liệu của loại lỗi |
-| **title** | Tiêu đề ngắn của loại vấn đề | Ổn định theo type, không chứa dữ liệu bí mật |
-| **status** | Mã HTTP của lỗi | Phải khớp status line của phản hồi |
-| **detail** | Mô tả lỗi của lần xử lý cụ thể | Hữu ích nhưng không làm hợp đồng máy phụ thuộc vào câu văn |
-| **instance** | Tham chiếu lần xảy ra vấn đề | Có thể là URI; không đưa dữ liệu nhạy cảm vào path/query |
-| **requestId** | Extension phục vụ đối chiếu log/trace | ID không được xem là bằng chứng quyền truy cập |
-| **invalid-params** | Extension danh sách lỗi chi tiết | Phải có schema, quy tắc định vị và giới hạn kích thước rõ |
+| **type** | URI identifying the problem type | Use a stable URI, optionally linking to docs for that error type |
+| **title** | Short title of the problem type | Stable per type, contains no secret data |
+| **status** | HTTP status code of the error | Must match the response status line |
+| **detail** | Description for the specific processing failure | Helpful, but never make machine contracts depend on prose |
+| **instance** | Reference to the problem occurrence | May be a URI; avoid putting sensitive data in path/query |
+| **requestId** | Extension for log/trace correlation | ID must not be treated as proof of access permission |
+| **invalid-params** | Extension listing detailed errors | Must have a clear schema, locating rules, and size limits |
 
-Trong ứng dụng thực tế, requestId còn có thể được đưa vào header hoặc correlation context. Nếu ID xuất hiện ở nhiều nơi, các giá trị cần nhất quán.
+In real applications, requestId can also appear in headers or correlation contexts. When an ID appears in multiple places, keep the values consistent.
 
-### 3.2. Các trường của từng lỗi chi tiết
+### 3.2. Fields of each detailed error
 
-| Trường | Ví dụ | Vai trò |
+| Field | Example | Role |
 |---|---|---|
-| **code** | QUANTITY_MIN | Mã ổn định để client xử lý theo quy tắc |
-| **message** | Số lượng phải lớn hơn hoặc bằng 1 | Thông điệp dễ hiểu, có thể bản địa hóa |
-| **source.in** | body, query, path, header | Nơi lấy dữ liệu đầu vào |
-| **source.path** | /items/0/quantity | Vị trí trong cây body theo quy ước của API |
-| **source.name** | page, X-Correlation-Id | Tên tham số khi nguồn không phải JSON body |
-| **constraint** | {"min":1} | Metadata an toàn giúp client hướng dẫn sửa |
-| **relatedPaths** | ["/startAt", "/endAt"] | Những trường liên quan trong lỗi ràng buộc chéo |
-| **itemId** | item-client-42 | Định danh phần tử ổn định nếu client đã cung cấp và được phép trả |
+| **code** | QUANTITY_MIN | Stable code for clients to handle by rule |
+| **message** | Quantity must be at least 1 | Readable message, localizable |
+| **source.in** | body, query, path, header | Where the input data came from |
+| **source.path** | /items/0/quantity | Location in the body tree per API convention |
+| **source.name** | page, X-Correlation-Id | Parameter name when source is not the JSON body |
+| **constraint** | {"min":1} | Safe metadata helping clients guide fixes |
+| **relatedPaths** | ["/startAt", "/endAt"] | Related fields in cross-field constraint errors |
+| **itemId** | item-client-42 | Stable element identifier if supplied by client and safe to return |
 
-Không bắt buộc phải có tất cả trường cho mỗi lỗi. Ví dụ request body sai cú pháp có thể không xác định được một trường hợp lệ; lỗi liên quan quy tắc toàn bộ order có thể **không có source.path**.
+Not every field is required on every error. For instance, a syntactically invalid request body cannot identify a valid field; an error tied to a whole-order business rule may **omit source.path**.
 
-**Mã code là hợp đồng máy; message là thông điệp dành cho người đọc.** Client nên ưu tiên code và source để xử lý, thay vì so khớp chính xác chuỗi thông báo vốn có thể thay đổi theo ngôn ngữ.
+**`code` is the machine contract; `message` is human-readable prose.** Clients should prioritize code and source for handling rather than exact-matching message strings that can vary by language.
 
-## 4. Đường dẫn dữ liệu: JSON Pointer và quy ước path
+## 4. Data Paths: JSON Pointer and Path Conventions
 
-Một cách mô tả vị trí trong JSON là **JSON Pointer** theo RFC 6901. Cú pháp của nó dùng các đoạn bắt đầu bằng dấu gạch chéo và ngăn nhau bằng ký tự /.
+One way to describe a location in JSON is **JSON Pointer** per RFC 6901. Its syntax uses segments starting with a forward slash and separated by `/`.
 
-Với JSON:
+Given JSON:
 
 ~~~json
 {
@@ -152,32 +152,32 @@ Với JSON:
 }
 ~~~
 
-Các JSON Pointer hợp lệ tới giá trị đang tồn tại:
+Valid JSON Pointers to existing values:
 
-| Pointer | Vị trí | Giá trị |
+| Pointer | Location | Value |
 |---|---|---|
-| /customer | Object customer | Object chứa email |
-| /customer/email | Trường email | "bad-email" |
-| /items | Cả mảng items | Array |
-| /items/0 | Phần tử đầu tiên | Object SKU A |
-| /items/1/quantity | Trường quantity của phần tử thứ hai | 0 |
-| Chuỗi rỗng | Toàn bộ tài liệu JSON | Root object |
+| /customer | customer object | Object containing email |
+| /customer/email | email field | "bad-email" |
+| /items | Entire items array | Array |
+| /items/0 | First element | SKU A object |
+| /items/1/quantity | quantity field of second element | 0 |
+| Empty string | Entire JSON document | Root object |
 
-**Chỉ số mảng bắt đầu từ 0**: /items/0 là phần tử thứ nhất, /items/1 là phần tử thứ hai. Không dùng /items/1 để chỉ dòng đầu tiên theo cách đánh số trên UI.
+**Array indices are 0-based**: /items/0 is the first element, /items/1 is the second. Never use /items/1 to mean the first row following 1-based UI numbering.
 
-### 4.1. Quy tắc escape ký tự
+### 4.1. Character escaping rules
 
-Trong **tên thành phần** của JSON Pointer:
+Inside a JSON Pointer **reference token (segment name)**:
 
-- Ký tự dấu ngã **~** được escape thành **~0**.
-- Ký tự dấu gạch chéo **/** được escape thành **~1**.
+- Tilde **~** is escaped as **~0**.
+- Forward slash **/** is escaped as **~1**.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
   "tax/rate": 10,
-  "display~name": "Sổ tay",
+  "display~name": "Notebook",
   "items": [
     {
       "a/b~c": "x"
@@ -186,28 +186,28 @@ Ví dụ:
 }
 ~~~
 
-| Tên hoặc vị trí thực | JSON Pointer |
+| Actual name or location | JSON Pointer |
 |---|---|
-| Thuộc tính tax/rate | /tax~1rate |
-| Thuộc tính display~name | /display~0name |
-| Thuộc tính a/b~c ở phần tử đầu | /items/0/a~1b~0c |
+| Property tax/rate | /tax~1rate |
+| Property display~name | /display~0name |
+| Property a/b~c in first element | /items/0/a~1b~0c |
 
-Khi giải mã, thứ tự đúng là **~1 → /** rồi **~0 → ~**, để tránh diễn giải sai chuỗi như ~01. Khi mã hóa, thay **~ → ~0** trước rồi **/ → ~1**.
+When decoding, the right order is **~1 → /** followed by **~0 → ~**, avoiding misinterpreting strings like ~01. When encoding, replace **~ → ~0** first, then **/ → ~1**.
 
-### 4.2. Pointer và các dạng đường dẫn khác không giống nhau
+### 4.2. Pointers and other path syntaxes are not the same
 
-| Dạng | Ví dụ | Lưu ý |
+| Format | Example | Notes |
 |---|---|---|
-| JSON Pointer | /items/1/quantity | RFC 6901; dùng dấu / và escape ~0, ~1 |
-| Bean Validation / Spring field path | items[1].quantity | Thường xuất hiện trong lỗi binding của Java |
-| JSONPath | $.items[1].quantity | Ngôn ngữ truy vấn khác; cú pháp/khả năng biểu đạt khác |
-| Đường dẫn tham số HTTP | query.page hoặc header.X-Request-Id | Không phải node trong JSON body |
+| JSON Pointer | /items/1/quantity | RFC 6901; uses / and ~0, ~1 escaping |
+| Bean Validation / Spring field path | items[1].quantity | Commonly seen in Java binding errors |
+| JSONPath | $.items[1].quantity | Different query language; different syntax and expressiveness |
+| HTTP parameter path | query.page or header.X-Request-Id | Not a node in a JSON body |
 
-Không đưa field path của framework vào hợp đồng công khai mà không quy định cú pháp. Client JavaScript, iOS hoặc hệ thống đối tác có thể không hiểu biểu thức kiểu items[1].quantity.
+Do not leak framework field paths into a public contract without specifying the syntax. JavaScript, iOS, or partner clients may not understand expressions like items[1].quantity.
 
-### 4.3. Trường thiếu không tạo ra JSON Pointer tới giá trị tồn tại
+### 4.3. Missing fields do not create a JSON Pointer to an existing value
 
-Giả sử body là:
+Suppose the body is:
 
 ~~~json
 {
@@ -217,17 +217,17 @@ Giả sử body là:
 }
 ~~~
 
-Trường customer.email **không có**. Chuỗi /customer/email trông giống JSON Pointer nhưng **không resolve được tới giá trị đang tồn tại**. Đây là khác biệt quan trọng:
+The field customer.email **does not exist**. The string /customer/email looks like a JSON Pointer, yet **does not resolve to an existing value**. This is an important distinction:
 
-- **Con trỏ tới dữ liệu thực tế:** /customer/name hoặc /customer.
-- **Đường dẫn của trường mà schema mong đợi:** /customer/email, kể cả khi chưa có.
+- **Pointer to actual data:** /customer/name or /customer.
+- **Path of the schema-expected field:** /customer/email, even when absent.
 
-Nếu API tuyên bố source.pointer là **JSON Pointer chuẩn trỏ đến giá trị trong body**, không được đưa /customer/email rồi giả định nó hợp lệ. Cách diễn đạt an toàn:
+If an API declares source.pointer as a **standard JSON Pointer pointing to a value in the body**, do not emit /customer/email assuming it resolves. A safe way to express it:
 
 ~~~json
 {
   "code": "REQUIRED",
-  "message": "Thiếu trường email",
+  "message": "Missing email field",
   "source": {
     "in": "body",
     "pointer": "/customer"
@@ -236,13 +236,13 @@ Nếu API tuyên bố source.pointer là **JSON Pointer chuẩn trỏ đến gi�
 }
 ~~~
 
-Một thiết kế khác là **định nghĩa source.path như đường dẫn đến vị trí mong đợi**, cho phép path chưa tồn tại, và ghi rõ đây là **quy ước ứng dụng dùng cú pháp JSON Pointer**, không bảo đảm một JSON Pointer có thể resolve được. Ví dụ của bài học dùng source.path theo quy ước này, còn source.pointer chỉ dùng khi muốn khẳng định con trỏ trỏ đến giá trị tồn tại.
+Another design is **defining source.path as the path to the expected location**, allowing paths that do not yet exist, and documenting clearly that this is an **application convention using JSON Pointer syntax**, without guaranteeing a resolvable JSON Pointer. This lesson's examples follow this source.path convention, reserving source.pointer only when guaranteeing the pointer resolves to an existing value.
 
-Với lỗi phần tử mảng thiếu trường, có thể dùng pointer tới parent /items/1 và missingProperty = "quantity". Cách này đặc biệt cần lưu ý nếu tích hợp với chuẩn **JSON:API**, vì đối tượng source.pointer của JSON:API được kỳ vọng chỉ đến một giá trị **tồn tại** trong request.
+For an array element missing a field, you can point to the parent /items/1 and set missingProperty = "quantity". This is especially important when integrating with the **JSON:API** specification, where source.pointer is expected to point to an **existing** value in the request.
 
-### 4.4. Trường không có giá trị và trường có null
+### 4.4. Missing field vs. field with null
 
-Đây là hai tình huống khác nhau:
+These are two different situations:
 
 ~~~json
 {"quantity": null}
@@ -252,13 +252,13 @@ Với lỗi phần tử mảng thiếu trường, có thể dùng pointer tới 
 {}
 ~~~
 
-Đối với null, /quantity có thể trỏ đến một giá trị tồn tại là null. Đối với trường bị thiếu, /quantity không trỏ được tới giá trị. Hợp đồng có thể quy định cả hai đều vi phạm REQUIRED, nhưng thông điệp, mã lỗi và vị trí cần được thiết kế rõ.
+With null, /quantity resolves to an existing value of null. With a missing field, /quantity does not resolve to any value. A contract may specify that both violate REQUIRED, yet messages, codes, and locations must be designed explicitly.
 
-### 4.5. Định danh phần tử: index hay ID?
+### 4.5. Element identity: index or ID?
 
-Trong array, index là cách định vị phù hợp với **request đã được gửi**. Nhưng nếu client tự sắp xếp lại các dòng hàng trước khi hiển thị lỗi, /items/2 sẽ không còn chỉ đúng dòng cũ.
+In an array, index accurately locates elements within the **submitted request**. However, if the client reorders rows before displaying errors, /items/2 will no longer point to the original row.
 
-Có thể hỗ trợ định danh client cung cấp:
+You can support a client-provided identifier:
 
 ~~~json
 {
@@ -269,32 +269,32 @@ Có thể hỗ trợ định danh client cung cấp:
 }
 ~~~
 
-Phản hồi lỗi có thể thêm itemId = "line-b", cùng source.path = "/items/1/quantity". Client nên map lại lỗi **theo phiên bản form đã gửi**, không sử dụng một index cũ để đánh dấu nhầm dữ liệu đã reorder. Chỉ trả itemId nếu nó xuất phát từ nguồn đáng tin trong phạm vi request hoặc được phép tiết lộ.
+The error response can add itemId = "line-b" alongside source.path = "/items/1/quantity". Clients should map errors **against the submitted form snapshot**, rather than applying an old index to highlight reordered data incorrectly. Only echo itemId if it came from a trusted request-scoped source or is safe to disclose.
 
-## 5. Chọn mã HTTP cho loại lỗi phù hợp
+## 5. Choosing the Right HTTP Status for the Error Type
 
-| Tình huống | Mã thường phù hợp | Vì sao |
+| Scenario | Usually appropriate code | Why |
 |---|---|---|
-| JSON sai cú pháp, không parse được | **400 Bad Request** | Server không đọc được cấu trúc request đúng yêu cầu |
-| Query param page không parse được thành số | **400 Bad Request** | Tham số đầu vào không hợp lệ |
-| JSON parse được nhưng email/quantity không đạt ràng buộc | **400 hoặc 422 Unprocessable Content** theo hợp đồng | Cả hai lựa chọn xuất hiện trong API thực; cần chính sách nhất quán |
-| Đơn tạo mới mâu thuẫn trạng thái tài nguyên hiện hữu, như key đã chiếm dụng | **409 Conflict** nếu phản ánh xung đột trạng thái | Lỗi gắn với trạng thái hệ thống, không chỉ cú pháp |
-| Precondition If-Match không đạt | **412 Precondition Failed** | Đừng thay bằng lỗi field chung |
-| Không có thông tin xác thực hợp lệ | **401 Unauthorized** | Cần challenge WWW-Authenticate phù hợp |
-| Đã xác thực nhưng không đủ quyền | **403 Forbidden**, hoặc 404 nếu chủ đích che giấu | Không trả tên trường hoặc trạng thái tài nguyên nhạy cảm |
-| Đường dẫn tài nguyên không tồn tại | **404 Not Found** | Không có tài nguyên được phục vụ/được phép thấy |
-| Body quá lớn so với giới hạn server | **413 Content Too Large** | Không diễn đạt như sai trường quantity |
-| Content-Type request không được hỗ trợ | **415 Unsupported Media Type** | Khác với JSON hợp lệ nhưng nội dung sai |
-| Rate limit vượt ngưỡng | **429 Too Many Requests** | Có thể dùng Retry-After theo chính sách |
-| DB timeout hay lỗi lập trình | **5xx thích hợp** | Không biến lỗi server thành validation error của client |
+| Malformed JSON, unparseable | **400 Bad Request** | Server cannot read the request structure as required |
+| Query param page cannot parse as a number | **400 Bad Request** | Invalid input parameter |
+| JSON parsed, but email/quantity fails constraints | **400 or 422 Unprocessable Content** per contract | Both appear in real APIs; keep a consistent policy |
+| New order conflicts with existing resource state, such as an already-claimed key | **409 Conflict** if reflecting a state conflict | Error tied to system state, not merely syntax |
+| Precondition If-Match fails | **412 Precondition Failed** | Do not replace with a generic field error |
+| Missing valid authentication | **401 Unauthorized** | Requires appropriate WWW-Authenticate challenge |
+| Authenticated but lacks permission | **403 Forbidden**, or 404 if deliberately hiding | Never reveal sensitive field names or resource state |
+| Resource path does not exist | **404 Not Found** | No resource served / permitted to be seen |
+| Body exceeds server size limit | **413 Content Too Large** | Do not report as an invalid quantity field |
+| Request Content-Type not supported | **415 Unsupported Media Type** | Different from valid JSON with invalid values |
+| Rate limit exceeded | **429 Too Many Requests** | May use Retry-After per policy |
+| DB timeout or programming bug | **Appropriate 5xx** | Never disguise server failures as client validation errors |
 
-Theo RFC 9110, **422 Unprocessable Content** áp dụng khi server hiểu loại nội dung, cú pháp request đúng nhưng không thể xử lý các chỉ dẫn chứa trong nội dung đó. API có thể chọn 422 cho lỗi validation ngữ nghĩa; không bắt buộc tách từng kiểu lỗi ra mã khác nhau.
+Per RFC 9110, **422 Unprocessable Content** applies when the server understands the content type and request syntax is valid, yet it cannot process the contained instructions. An API can use 422 for semantic validation errors without needing distinct status codes for every rule kind.
 
-**Quy ước dùng xuyên suốt ví dụ của bài:** 400 cho JSON/parameter không hợp lệ ở tầng cú pháp; 422 cho constraint của body đã parse; 409 cho xung đột trạng thái tài nguyên. Đây là **quy ước minh họa của một API**, không phải yêu cầu bắt buộc của HTTP hoặc Spring.
+**Convention used throughout this lesson's examples:** 400 for syntax/parameter-level invalid input; 422 for constraints on a parsed body; 409 for resource state conflicts. This is an **illustrative convention for one API**, not an HTTP or Spring requirement.
 
-### 5.1. Vì sao không trả HTTP 200 kèm success=false?
+### 5.1. Why not return HTTP 200 with success=false?
 
-Ví dụ không nên dùng:
+Example to avoid:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -303,17 +303,17 @@ Content-Type: application/json
 {"success":false,"message":"Invalid email"}
 ~~~
 
-Nếu không có lý do hợp đồng đặc biệt, 200 làm sai tín hiệu cho gateway, monitoring, retry policy, SDK và client. Với yêu cầu không thể xử lý do lỗi đầu vào, cần dùng **4xx phù hợp** và body lỗi chuẩn hóa. HTTP status phải nhất quán với Problem Details status.
+Without an extraordinary contract reason, 200 sends the wrong signal to gateways, monitoring, retry policies, SDKs, and clients. For requests rejected due to invalid input, return an **appropriate 4xx** and a standardized error body. The HTTP status must match the Problem Details status.
 
-### 5.2. Không gắn validation detail vào lỗi xác thực
+### 5.2. Do not attach validation details to authentication failures
 
-Không nên trả danh sách trường thiếu cho một request **chưa có quyền truy cập** nếu làm như vậy tiết lộ schema, định danh hoặc trạng thái dữ liệu ngoài phạm vi được phép. Tùy thiết kế, authentication và authorization cần được đánh giá trước khi đưa ra thông tin chi tiết.
+Never return a list of missing fields for an **unauthorized** request if doing so reveals schemas, identifiers, or data states outside the caller's scope. Depending on design, authentication and authorization should be evaluated before disclosing detailed validation feedback.
 
-Ngoài ra, một số lỗi có thể được phát hiện sớm ở gateway trước khi request đến ứng dụng, như 413 hoặc 415. Hợp đồng lỗi nên xác định mức nhất quán kỳ vọng giữa gateway và ứng dụng, nhưng không hứa mọi 4xx đều có cùng danh sách field errors.
+Additionally, some errors can be rejected early at the gateway before reaching the application, such as 413 or 415. The error contract should specify expected consistency between gateway and application without promising every 4xx carries the same field-error array.
 
-## 6. Lỗi theo trường: validation đơn giản nhưng phải đủ ngữ nghĩa
+## 6. Field-Level Errors: Simple Validation with Sufficient Semantics
 
-### 6.1. Trường bắt buộc, định dạng và miền giá trị
+### 6.1. Required fields, formats, and value ranges
 
 ~~~json
 {
@@ -323,37 +323,37 @@ Ngoài ra, một số lỗi có thể được phát hiện sớm ở gateway tr
 }
 ~~~
 
-Các loại lỗi:
+Error kinds:
 
-| Code ví dụ | Vị trí | Ý nghĩa |
+| Example code | Location | Meaning |
 |---|---|---|
-| REQUIRED | /customer/email nếu thiếu | Trường bắt buộc không được cung cấp |
-| EMAIL_INVALID | /customer/email nếu hiện có nhưng sai định dạng | Không tuân thủ định dạng email |
-| QUANTITY_MIN | /items/0/quantity | Giá trị nhỏ hơn giới hạn |
-| ENUM_UNSUPPORTED | /currency | Mã tiền tệ không được hỗ trợ trong hợp đồng |
-| TYPE_MISMATCH | /items/0/quantity | Kiểu dữ liệu không phù hợp schema |
-| STRING_LENGTH_MAX | /customer/name | Chuỗi vượt độ dài giới hạn |
+| REQUIRED | /customer/email if missing | Mandatory field was not supplied |
+| EMAIL_INVALID | /customer/email if present but malformed | Does not follow email format |
+| QUANTITY_MIN | /items/0/quantity | Value below lower bound |
+| ENUM_UNSUPPORTED | /currency | Currency code unsupported by contract |
+| TYPE_MISMATCH | /items/0/quantity | Data type incompatible with schema |
+| STRING_LENGTH_MAX | /customer/name | String exceeds maximum length |
 
-**Không nên dùng một code duy nhất INVALID cho mọi loại lỗi** nếu client cần xử lý khác nhau. Tuy nhiên, tránh thiết kế hàng trăm code phụ thuộc sát vào implementation của Bean Validation. Mỗi mã công khai cần rõ ý nghĩa, ổn định và được tài liệu hóa.
+**Do not reuse a single code INVALID for every error type** when clients must act differently. Yet avoid inventing hundreds of codes tightly coupled to Bean Validation internals. Every public code must be clear, stable, and documented.
 
-### 6.2. Một trường có thể có nhiều ràng buộc
+### 6.2. One field can have multiple constraints
 
-Ví dụ tên người dùng phải không rỗng, có độ dài tối thiểu và không chứa ký tự bị cấm. Có hai chính sách hợp lệ:
+For example, a username must be non-empty, meet a minimum length, and exclude forbidden characters. Two valid policies exist:
 
-- Trả **tất cả lỗi có thể xác định** cho một trường trong một lần validation.
-- Trả **một lỗi ưu tiên** cho mỗi trường, giúp UI ít bị ngập thông báo.
+- Return **all detectable errors** for a field in one validation pass.
+- Return **one prioritized error** per field to avoid flooding the UI with messages.
 
-Nếu API có thứ tự ưu tiên, cần công bố/kiểm thử tính ổn định, chẳng hạn REQUIRED trước FORMAT rồi RANGE. Không phụ thuộc vào thứ tự phát hiện của framework hoặc thứ tự iteration của tập kết quả vốn có thể thay đổi.
+If an API applies priority ordering, publish/test its stability—for example REQUIRED before FORMAT, then RANGE. Do not rely on framework discovery order or set iteration order, which can fluctuate.
 
-### 6.3. Không trả rejectedValue tùy tiện
+### 6.3. Do not arbitrarily return rejectedValue
 
-Giá trị bị từ chối đôi khi là token, số thẻ, mật khẩu, dữ liệu sức khỏe hoặc thông tin cá nhân. Phản hồi và log validation **không nên echo nguyên giá trị** trừ khi có lý do đã đánh giá bảo mật. Một message như "Giá trị không được chấp nhận" thường an toàn hơn "Số thẻ 4111... không hợp lệ".
+Rejected values are sometimes tokens, card numbers, passwords, health data, or personal details. Validation responses and logs **should not echo raw values** unless there is a security-reviewed justification. A message like “Value is not accepted” is much safer than “Card number 4111... is invalid”.
 
-## 7. Lỗi theo phần tử trong collection
+## 7. Element-Level Errors in Collections
 
-Lỗi phần tử xuất hiện ở mảng đơn giản, danh sách object hoặc dữ liệu nhập hàng loạt.
+Element errors occur in primitive arrays, object lists, and bulk imports.
 
-### 7.1. Mảng giá trị đơn giản
+### 7.1. Arrays of simple values
 
 ~~~json
 {
@@ -361,17 +361,17 @@ Lỗi phần tử xuất hiện ở mảng đơn giản, danh sách object hoặ
 }
 ~~~
 
-Nếu tag không được rỗng, vị trí của lỗi là **/tags/1**. Đây là lỗi theo **phần tử**, không có trường con.
+If tags cannot be blank, the error location is **/tags/1**. This is an **element-level** error with no child field.
 
 ~~~json
 {
   "code": "TAG_BLANK",
-  "message": "Tag không được rỗng",
+  "message": "Tag must not be blank",
   "source": {"in": "body", "path": "/tags/1"}
 }
 ~~~
 
-### 7.2. Mảng object lồng nhau
+### 7.2. Arrays of nested objects
 
 ~~~json
 {
@@ -382,9 +382,9 @@ Nếu tag không được rỗng, vị trí của lỗi là **/tags/1**. Đây l
 }
 ~~~
 
-Đường dẫn lỗi là **/items/1/quantity**. Nó xác định cả **phần tử thứ hai** lẫn **thuộc tính quantity**. Trả mỗi lỗi chung tại /items sẽ khiến client không biết dòng nào cần sửa.
+The error path is **/items/1/quantity**. It identifies both the **second element** and the **quantity property**. Returning only a generic error at /items leaves the client unsure which row needs fixing.
 
-### 7.3. Ràng buộc giữa các phần tử
+### 7.3. Cross-element constraints
 
 ~~~json
 {
@@ -396,20 +396,20 @@ Nếu tag không được rỗng, vị trí của lỗi là **/tags/1**. Đây l
 }
 ~~~
 
-Nếu API không chấp nhận cùng SKU xuất hiện hai lần, có thể trả:
+If the API disallows the same SKU appearing twice, it can return:
 
 ~~~json
 {
   "code": "SKU_DUPLICATED",
-  "message": "SKU trùng với một dòng hàng khác",
+  "message": "SKU duplicates another line item",
   "source": {"in": "body", "path": "/items/2/sku"},
   "relatedPaths": ["/items/0/sku"]
 }
 ~~~
 
-Tùy UX, có thể đánh dấu cả hai dòng. Nhưng **relatedPaths phải dẫn tới những chỗ có liên quan thực tế**, không tạo cặp lỗi ngẫu nhiên. Nếu kiểm tra trùng dựa trên dữ liệu DB thay vì chỉ trong request, chỉ tiết lộ chi tiết mà caller có quyền biết.
+Depending on UX, both rows can be highlighted. However, **relatedPaths must point to genuinely related locations**, never arbitrary error pairs. When uniqueness is checked against database records rather than solely inside the request, reveal only details the caller is permitted to know.
 
-### 7.4. Phần tử không tồn tại và phần tử sai kiểu
+### 7.4. Missing elements and mistyped elements
 
 ~~~json
 {
@@ -420,9 +420,9 @@ Tùy UX, có thể đánh dấu cả hai dòng. Nhưng **relatedPaths phải d�
 }
 ~~~
 
-Nếu phần tử thứ hai phải là object, lỗi trỏ tới **/items/1**, vì vị trí có giá trị null thực tế. Ngược lại nếu một item object có sku nhưng **thiếu quantity**, pointer tới /items/1/quantity sẽ không resolve được; có thể trỏ tới parent /items/1 và thêm missingProperty = "quantity" như đã phân tích.
+If the second element must be an object, the error points to **/items/1**, because that position actually holds null. Conversely, if an item object has sku but **is missing quantity**, a pointer to /items/1/quantity will not resolve; point to parent /items/1 and add missingProperty = "quantity" as discussed earlier.
 
-### 7.5. Danh sách nhiều tầng
+### 7.5. Deeply nested lists
 
 ~~~json
 {
@@ -436,13 +436,13 @@ Nếu phần tử thứ hai phải là object, lỗi trỏ tới **/items/1**, v
 }
 ~~~
 
-Lỗi width tại **/shipments/0/packages/0/dimensions/width**. Với dữ liệu nhiều tầng, một định dạng path thống nhất quan trọng hơn diễn đạt bằng câu như "Chiều rộng kiện hàng đầu tiên không hợp lệ".
+The width error is at **/shipments/0/packages/0/dimensions/width**. With multi-level structures, a uniform path syntax matters far more than prose like “The width of the first package in the first shipment is invalid”.
 
-## 8. Lỗi ràng buộc chéo và lỗi toàn request
+## 8. Cross-Field Constraints and Request-Wide Errors
 
-Không phải lỗi nào cũng có một trường làm nguồn duy nhất.
+Not every error has a single field as its sole origin.
 
-### 8.1. So sánh ngày bắt đầu và ngày kết thúc
+### 8.1. Comparing start date and end date
 
 ~~~json
 {
@@ -451,53 +451,53 @@ Không phải lỗi nào cũng có một trường làm nguồn duy nhất.
 }
 ~~~
 
-Ràng buộc **endAt phải sau startAt** liên quan hai trường:
+The constraint **endAt must be after startAt** spans two fields:
 
 ~~~json
 {
   "code": "DATE_RANGE_INVALID",
-  "message": "Thời điểm kết thúc phải sau thời điểm bắt đầu",
+  "message": "End time must be after start time",
   "source": {"in": "body", "path": "/endAt"},
   "relatedPaths": ["/startAt"]
 }
 ~~~
 
-Việc gắn lỗi chính vào /endAt là **quy ước UI**; API có thể trả lỗi ở root và liệt kê cả hai relatedPaths nếu không có trường chính hợp lý.
+Attaching the primary error to /endAt is a **UI convention**; the API can place the error at the root and list both in relatedPaths when no primary field makes sense.
 
-### 8.2. Tổng tỉ lệ phân bổ
+### 8.2. Allocation percentage sum
 
-Nếu tổng các phần tử allocations phải bằng 100%, một lỗi có thể thuộc **toàn danh sách** thay vì phần tử cụ thể:
+If allocation percentages must sum to 100%, an error may belong to **the whole list** rather than a specific element:
 
 ~~~json
 {
   "code": "ALLOCATION_SUM_INVALID",
-  "message": "Tổng tỉ lệ phân bổ phải bằng 100%",
+  "message": "Total allocation must equal 100%",
   "source": {"in": "body", "path": "/allocations"},
   "constraint": {"expectedTotal": 100}
 }
 ~~~
 
-Chỉ gắn lỗi vào một phần tử khi có căn cứ xác định phần tử đó sai. Nếu tất cả giá trị đều hợp lệ riêng lẻ nhưng tổng sai, client thường nên hiện thông báo ở cấp collection.
+Only attach an error to a single element when there is justification that element is wrong. If every individual value is valid on its own while the sum fails, clients should usually display the message at the collection level.
 
-### 8.3. Lỗi toàn request không có đường dẫn trường
+### 8.3. Request-wide errors without a field path
 
-Ví dụ một request vi phạm quy tắc nghiệp vụ "giỏ hàng phải thuộc cùng địa chỉ giao" mà không thể quy về một trường duy nhất. Có thể bỏ source.path:
+For example, a request violates the business rule “items in the cart must share one shipping address” that cannot be pinned to one field. Omit source.path:
 
 ~~~json
 {
   "code": "CART_RULE_VIOLATION",
-  "message": "Các mục trong giỏ không thể được đặt cùng một đơn",
+  "message": "Cart items cannot be placed in a single order",
   "source": {"in": "body"}
 }
 ~~~
 
-Không sử dụng chuỗi "/" để biểu diễn root nếu đang dùng JSON Pointer chuẩn: **chuỗi rỗng** mới chỉ toàn bộ document, còn "/" chỉ thuộc tính có tên rỗng của object. Trong API dùng source.path như quy ước riêng, có thể quy định cách đánh dấu lỗi global rõ ràng, chẳng hạn không có path hoặc dùng scope = "request".
+Do not use `"/"` to represent the root when using standard JSON Pointer: **the empty string** addresses the whole document, whereas `"/"` addresses a property whose name is an empty string. In APIs using source.path as a custom convention, define clearly how global errors are marked—such as omitting path or setting scope = "request".
 
-## 9. Lỗi trong path parameter, query parameter và header
+## 9. Errors in Path Parameters, Query Parameters, and Headers
 
-Không phải mọi tham số REST nằm trong JSON body. Một URI có thể chứa tham số định danh tài nguyên, query phân trang hoặc header điều kiện.
+Not all REST parameters live in a JSON body. A URI can carry resource identifiers, pagination queries, or conditional headers.
 
-### 9.1. Lỗi query parameter
+### 9.1. Query parameter errors
 
 Request:
 
@@ -506,7 +506,7 @@ GET /api/orders?page=-1&size=5000 HTTP/1.1
 Host: api.example.test
 ~~~
 
-Phản hồi minh họa:
+Illustrative response:
 
 ~~~json
 {
@@ -516,12 +516,12 @@ Phản hồi minh họa:
   "invalid-params": [
     {
       "code": "PAGE_MIN",
-      "message": "page phải từ 0 trở lên",
+      "message": "page must be 0 or greater",
       "source": {"in": "query", "name": "page"}
     },
     {
       "code": "PAGE_SIZE_MAX",
-      "message": "size không vượt 100",
+      "message": "size must not exceed 100",
       "source": {"in": "query", "name": "size"},
       "constraint": {"max": 100}
     }
@@ -529,81 +529,81 @@ Phản hồi minh họa:
 }
 ~~~
 
-Không ép source.path thành /page vì "/page" có thể bị hiểu nhầm là trường trong JSON body. Thuộc tính source.in giúp client biết phải sửa **query** chứ không phải payload.
+Do not force source.path to /page because `"/page"` could be mistaken for a JSON body field. `source.in` tells the client to fix the **query**, not the payload.
 
-### 9.2. Lỗi path parameter
+### 9.2. Path parameter errors
 
-URI /api/orders/not-a-uuid có thể vi phạm định dạng UUID mà endpoint công bố. Nếu route vẫn match và converter/validator xác định tham số sai, API có thể trả **400** với:
+The URI /api/orders/not-a-uuid may violate the UUID format published by the endpoint. If the route matches and the converter/validator flags the parameter, the API can return **400** with:
 
 ~~~json
 {
   "code": "ORDER_ID_FORMAT",
-  "message": "id phải là UUID hợp lệ",
+  "message": "id must be a valid UUID",
   "source": {"in": "path", "name": "id"}
 }
 ~~~
 
-Lưu ý framework có thể trả 404 khi không match route hoặc 400 khi conversion thất bại; cần định nghĩa và thử nghiệm **hành vi thực**. Không đưa giá trị định danh của tài nguyên thuộc người khác vào detail khi không có quyền.
+Note that frameworks may return 404 when a route does not match or 400 when conversion fails; define and test **actual behavior**. Never echo resource identifiers belonging to someone else in detail when unauthorized.
 
-### 9.3. Lỗi header
+### 9.3. Header errors
 
-Nếu endpoint yêu cầu Idempotency-Key theo hợp đồng:
+If an endpoint requires Idempotency-Key per contract:
 
 ~~~json
 {
   "code": "IDEMPOTENCY_KEY_REQUIRED",
-  "message": "Thiếu Idempotency-Key",
+  "message": "Missing Idempotency-Key",
   "source": {"in": "header", "name": "Idempotency-Key"}
 }
 ~~~
 
-Không echo giá trị header Authorization hoặc API key trong body lỗi. Với lỗi liên quan HTTP conditional request như If-Match, cần dùng **412 Precondition Failed** khi precondition không đạt, thay vì biến thành lỗi field vô nghĩa.
+Never echo Authorization header or API key values in error bodies. For HTTP conditional request failures like If-Match, return **412 Precondition Failed** when the precondition fails rather than turning it into a nonsensical field error.
 
-### 9.4. Field name trùng ở nhiều nguồn
+### 9.4. Same field name across multiple sources
 
-Body có trường page và query cũng có tham số page. Nếu chỉ trả name = "page", client khó biết phải sửa nơi nào. Mỗi lỗi cần định vị nguồn **body/query/path/header** riêng. Với multipart form-data, file upload hoặc body dạng khác JSON, hợp đồng phải quy định locator tương ứng; JSON Pointer không thể mô tả mọi dạng body.
+The body has a page field and the query also has a page parameter. Returning only name = "page" leaves the client unsure where to fix it. Each error must distinguish **body/query/path/header** sources. For multipart form-data, file uploads, or non-JSON bodies, the contract must specify corresponding locators; JSON Pointer cannot represent every body format.
 
-## 10. Lỗi trong yêu cầu batch: toàn bộ thất bại hay từng phần tử thất bại?
+## 10. Batch Request Errors: Whole Batch Fails or Per-Element Failures?
 
-Trong REST API, endpoint nhận một mảng không mặc nhiên có cùng ngữ nghĩa với nhiều request đơn lẻ. Hãy phân biệt **validation của cả batch** với **kết quả xử lý từng phần tử**.
+In REST APIs, an endpoint accepting an array does not automatically share the semantics of multiple single requests. Distinguish **batch-wide validation** from **per-element execution outcomes**.
 
-### 10.1. Batch nguyên tử: tất cả thành công hoặc tất cả bị từ chối
+### 10.1. Atomic batch: all succeed or all rejected
 
-Ví dụ POST /api/orders/batch nhận 50 dòng, server kiểm tra toàn bộ trước khi ghi. Nếu ba dòng vi phạm schema, hợp đồng quy định **không tạo bất kỳ đơn nào** và trả lỗi 422 với các path:
+For example, POST /api/orders/batch accepts 50 lines, and the server validates all of them before writing. If three lines violate schema, the contract specifies **creating zero orders** and returning 422 with the paths:
 
 ~~~json
 {
   "type": "https://api.example.test/problems/batch-validation-failed",
   "title": "Batch validation failed",
   "status": 422,
-  "detail": "Không có phần tử nào được ghi",
+  "detail": "No elements were saved",
   "invalid-params": [
     {
       "code": "QUANTITY_MIN",
-      "message": "Số lượng tối thiểu là 1",
+      "message": "Minimum quantity is 1",
       "source": {"in": "body", "path": "/items/3/quantity"}
     },
     {
       "code": "SKU_REQUIRED",
-      "message": "SKU là bắt buộc",
+      "message": "SKU is required",
       "source": {"in": "body", "path": "/items/11/sku"}
     },
     {
       "code": "PRICE_INVALID",
-      "message": "Giá không hợp lệ",
+      "message": "Price is invalid",
       "source": {"in": "body", "path": "/items/42/price"}
     }
   ]
 }
 ~~~
 
-Đối với batch nguyên tử, số lượng phần tử lỗi chỉ ảnh hưởng chi tiết trả về. **Một lần POST thất bại không được âm thầm ghi 47 dòng còn lại** nếu hợp đồng đã hứa all-or-nothing. Cần kiểm soát transaction boundary, lỗi ngoài validation và tình huống mạng timeout khiến client không nhận được kết quả cuối.
+For atomic batches, the count of failing elements only changes the returned details. **A failed POST must never silently persist the other 47 rows** if the contract promised all-or-nothing. Guard transaction boundaries, non-validation errors, and network timeouts where the client misses the final outcome.
 
-### 10.2. Batch chấp nhận thành công một phần
+### 10.2. Batch accepting partial success
 
-Một API nhập dữ liệu có thể cho phép xử lý độc lập từng phần tử. Khi đó việc dùng một Problem Details 422 cấp request có thể gây hiểu nhầm rằng **không phần tử nào được xử lý**.
+An import API may permit independent per-element processing. In that case, a single request-level 422 Problem Details can mislead clients into thinking **no element was processed**.
 
-Một hợp đồng khác có thể trả **200** với tài liệu kết quả batch:
+Another contract can return **200** with a batch result document:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -623,7 +623,7 @@ Content-Type: application/json
       "errors": [
         {
           "code": "QUANTITY_MIN",
-          "message": "Số lượng tối thiểu là 1",
+          "message": "Minimum quantity is 1",
           "source": {"in": "body", "path": "/items/1/quantity"}
         }
       ]
@@ -632,37 +632,37 @@ Content-Type: application/json
 }
 ~~~
 
-Trong ví dụ này, **200 mô tả việc yêu cầu xử lý batch đã được trả kết quả**, không có nghĩa mọi item thành công. Mã status bên trong results là phần **hợp đồng ứng dụng**. Một số API có thể dùng 207 Multi-Status (xuất phát từ WebDAV), nhưng không nên mặc định 207 là chuẩn chung cho mọi REST batch.
+In this example, **200 states that the batch request was processed and results are returned**, not that every item succeeded. Status codes inside results belong to the **application contract**. Some APIs use 207 Multi-Status (from WebDAV), though 207 should not be assumed as a universal REST batch standard.
 
-Nếu batch chạy bất đồng bộ, có thể trả **202 Accepted** cùng URI kiểm tra trạng thái; kết quả của từng phần tử được lấy khi job hoàn tất. Phải phân biệt rõ *request được chấp nhận* với *dữ liệu đã ghi thành công*.
+If the batch runs asynchronously, return **202 Accepted** with a status URI; per-element results are fetched once the job completes. Clearly separate *request accepted* from *data successfully written*.
 
-### 10.3. Tránh lẫn lộn index và định danh nghiệp vụ
+### 10.3. Avoid mixing indices and business identifiers
 
-Đối với batch:
+For batches:
 
-- **source.path** phản ánh vị trí phần tử trong **body gốc**.
-- **clientItemId** có thể giúp client cập nhật một dòng sau khi người dùng sắp xếp lại danh sách.
-- **resourceId** chỉ xuất hiện nếu một resource đã được tạo hoặc được phép tiết lộ.
-- Khi server sắp xếp dữ liệu để tối ưu xử lý, **không dùng vị trí trong danh sách đã sắp xếp** làm path của request gốc.
+- **source.path** reflects the element's position in the **original request body**.
+- **clientItemId** helps clients update a line after the user reorders the list.
+- **resourceId** appears only if a resource was created and is permitted to be disclosed.
+- When the server sorts data internally for efficiency, **never use the sorted list position** as the path in the original request.
 
-### 10.4. Giới hạn số lỗi trả về
+### 10.4. Capping the number of returned errors
 
-Với request hàng nghìn item, trả mọi lỗi có thể tạo response rất lớn, chậm và gây rủi ro từ input ác ý. API nên công bố:
+For requests with thousands of items, returning every error creates huge responses, degrades latency, and opens abuse vectors from malicious input. APIs should publish:
 
-1. Kích thước body, số item và độ sâu JSON tối đa.
-2. Số invalid-params tối đa được trả, ví dụ 100 lỗi đầu tiên theo thứ tự ổn định.
-3. Cách báo rằng danh sách lỗi đã bị cắt ngắn, chẳng hạn **errorsTruncated: true**.
-4. Cách tiếp tục sửa: client gửi lại toàn bộ batch hoặc lấy báo cáo đầy đủ theo một job hợp lệ nếu có hỗ trợ.
+1. Maximum body size, item count, and JSON nesting depth.
+2. Maximum number of invalid-params returned, such as the first 100 errors in a stable order.
+3. How truncation is signaled, such as **errorsTruncated: true**.
+4. How to continue fixing: the client resubmits the whole batch or retrieves a full report from a valid job if supported.
 
-Không bắt buộc tính tổng lỗi khi phải scan toàn bộ dữ liệu rất đắt đỏ. Có thể công bố giới hạn và dừng validation sớm một cách nhất quán.
+Counting total errors when scanning massive payloads is expensive is not required. You can publish a cap and fail-fast validation consistently.
 
-## 11. Java/Spring: validation dữ liệu lồng nhau
+## 11. Java/Spring: Validating Nested Data
 
-Spring Boot hiện đại thường dùng **Jakarta Bean Validation** kết hợp Spring MVC và Jackson để đọc JSON, chuyển thành DTO rồi kiểm tra các constraint.
+Modern Spring Boot commonly uses **Jakarta Bean Validation** with Spring MVC and Jackson to read JSON, bind DTOs, and check constraints.
 
-### 11.1. Khai báo request DTO theo contract
+### 11.1. Declaring request DTOs per contract
 
-Ví dụ một endpoint tạo đơn bằng Java:
+Example order creation endpoint in Java:
 
 ~~~java
 import jakarta.validation.Valid;
@@ -689,16 +689,16 @@ public record OrderItemInput(
 ) {}
 ~~~
 
-Các record minh họa nên đặt ở file Java phù hợp hoặc trong một lớp chứa chúng vì Java thông thường chỉ cho phép một top-level public type trên mỗi source file. Chú ý:
+Illustrative records should live in their proper Java files or inside an enclosing class since Java normally permits one top-level public type per source file. Note:
 
-- **@Valid** ở customer cho phép kiểm tra nested object.
-- **List<@NotNull @Valid OrderItemInput>** kiểm tra từng phần tử và từ chối phần tử null khi validator hỗ trợ container element validation theo Jakarta Validation.
-- **@NotEmpty** kiểm tra danh sách không null và không rỗng, nhưng không thay thế validation từng item.
-- **@NotBlank @Email** ngăn email rỗng và sai định dạng; **@NotNull @Min(1)** chặn quantity null và giá trị nhỏ hơn 1.
+- **@Valid** on customer enables nested object validation.
+- **List<@NotNull @Valid OrderItemInput>** validates each element and rejects null elements when the validator supports Jakarta Validation container element validation.
+- **@NotEmpty** verifies the list is non-null and non-empty, but does not replace per-item validation.
+- **@NotBlank @Email** blocks blank/malformed emails; **@NotNull @Min(1)** blocks null quantities and values under 1.
 
-Với sản phẩm thực, có thể cần kiểm tra currency thuộc danh mục cho phép, độ dài SKU, số lượng item tối đa và các quy tắc nghiệp vụ không thể mô tả bằng annotation đơn giản.
+In real products, you may also need to verify currency belongs to an allowed catalog, SKU length, maximum item count, and business rules not expressible via simple annotations.
 
-Controller sử dụng @Valid:
+Controller using @Valid:
 
 ~~~java
 import jakarta.validation.Valid;
@@ -727,23 +727,23 @@ class OrderCommandController {
 }
 ~~~
 
-OrderService và OrderView là kiểu của ứng dụng minh họa. Controller không tự thay thế xác thực, phân quyền, idempotency và transaction trong use case tạo đơn.
+OrderService and OrderView are illustrative application types. The controller does not replace authentication, authorization, idempotency, or transactions in the order creation use case.
 
-### 11.2. Chuyển field path của Spring thành path công khai
+### 11.2. Converting Spring field paths to public paths
 
-Với lỗi quantity trong phần tử thứ hai, Spring BindingResult có thể cung cấp field dạng:
+For a quantity error in the second element, Spring BindingResult may yield a field string like:
 
 ~~~text
 items[1].quantity
 ~~~
 
-Hợp đồng REST của bài dùng đường dẫn theo **cú pháp JSON Pointer**:
+This lesson's REST contract uses **JSON Pointer syntax**:
 
 ~~~text
 /items/1/quantity
 ~~~
 
-Một hàm chuyển đổi đơn giản cho **các field name thông dụng và index số**:
+A simple conversion helper for **common field names and numeric indices**:
 
 ~~~java
 import java.util.regex.Matcher;
@@ -771,21 +771,21 @@ final class FieldPaths {
 }
 ~~~
 
-Ví dụ:
+Examples:
 
-| Input | Kết quả |
+| Input | Result |
 |---|---|
 | customer.email | /customer/email |
 | items[0].quantity | /items/0/quantity |
 | shipments[2].packages[1].weight | /shipments/2/packages/1/weight |
 
-**Giới hạn quan trọng của helper:** đây không phải parser hoàn chỉnh của mọi Spring property path. Nó không xử lý chính xác map keys chứa chấm, dấu ngoặc vuông, trường dùng tên JSON khác tên Java qua @JsonProperty, và mọi trường hợp deserialization phức tạp. Trong production cần map theo **wire contract của Jackson/OpenAPI** và/hoặc duyệt metadata path có cấu trúc, thay vì áp dụng regex đơn giản cho mọi dữ liệu đầu vào.
+**Important limitation of this helper:** it is not a complete parser for all Spring property paths. It does not properly handle map keys containing dots or brackets, fields whose JSON name differs from Java via @JsonProperty, or complex deserialization failures. In production, map using the **Jackson/OpenAPI wire contract** and/or walk structured path metadata rather than applying a simple regex to all inputs.
 
-Hơn nữa, source.path ở đây là **đường dẫn mong đợi theo quy ước API**, có thể không resolve được nếu field bắt buộc bị thiếu; do đó không gọi nó là source.pointer chuẩn với bảo đảm trỏ tới giá trị tồn tại.
+Moreover, source.path here is an **expected path per API convention**, which may not resolve if a required field is missing; hence do not label it a standard source.pointer guaranteed to point to an existing value.
 
-### 11.3. Tạo Problem Details từ MethodArgumentNotValidException
+### 11.3. Building Problem Details from MethodArgumentNotValidException
 
-Spring có thể phát sinh **MethodArgumentNotValidException** khi @Valid @RequestBody phát hiện lỗi binding/validation đối với DTO. Ta có thể chuyển FieldError sang extension invalid-params và trả status 422 theo chính sách API.
+Spring can throw **MethodArgumentNotValidException** when @Valid @RequestBody detects DTO binding/validation errors. We can translate FieldError instances into the invalid-params extension and return status 422 per API policy.
 
 ~~~java
 import java.net.URI;
@@ -833,7 +833,7 @@ class ApiValidationAdvice {
         problem.setType(URI.create(
                 "https://api.example.test/problems/validation-failed"));
         problem.setTitle("Validation failed");
-        problem.setDetail("Dữ liệu trong yêu cầu chưa hợp lệ");
+        problem.setDetail("Request data is invalid");
         problem.setProperty("invalid-params", invalidParams);
 
         return ResponseEntity
@@ -861,26 +861,26 @@ class ApiValidationAdvice {
 
     private String publicMessage(FieldError error) {
         return switch (publicCode(error)) {
-            case "REQUIRED" -> "Trường bắt buộc";
-            case "VALUE_TOO_SMALL" -> "Giá trị nhỏ hơn giới hạn";
-            case "EMAIL_INVALID" -> "Email không đúng định dạng";
-            default -> "Giá trị không hợp lệ";
+            case "REQUIRED" -> "Field is required";
+            case "VALUE_TOO_SMALL" -> "Value is below minimum";
+            case "EMAIL_INVALID" -> "Email format is invalid";
+            default -> "Invalid value";
         };
     }
 }
 ~~~
 
-Điểm cần hiểu:
+Points to understand:
 
-- **422 không phải phản hồi mặc định bắt buộc của Spring**. Handler trên chủ động đổi từ validation error thành 422 theo hợp đồng ứng dụng.
-- **getFieldErrors() chỉ bao phủ lỗi gắn field**. Nếu có global/object-level error hoặc ràng buộc chéo, phải xử lý thêm getGlobalErrors() và biểu diễn không có path hoặc relatedPaths.
-- **publicCode()** là phép ánh xạ minh họa. Trong production hãy thiết kế bảng ánh xạ đầy đủ theo quy tắc nghiệp vụ, không để client phụ thuộc tên constraint như NotBlank/Min của Java.
-- **publicMessage()** cố ý không echo rejectedValue hoặc exception message từ parser. Có thể bản địa hóa qua message catalog nhưng giữ code ổn định.
-- Danh sách được sắp theo path và code để giảm kết quả dao động. Cần thêm **giới hạn số lỗi** trước khi trả cho client khi dữ liệu lớn.
-- Ở nhiều ứng dụng, các ngoại lệ validation khác xảy ra ở query/path/header hoặc method-level validation. Chúng cần handler riêng để trả đúng source.in và không bị nhầm là body.
-- Mã ví dụ chỉ minh họa đường xử lý @RequestBody DTO thông thường; khi áp dụng cần kiểm tra phiên bản Spring, cấu hình Jackson, exception mapping và test thực tế.
+- **422 is not a mandatory default response in Spring.** The handler above deliberately maps validation errors to 422 per application contract.
+- **getFieldErrors() covers only field-bound errors.** For global/object-level errors or cross-field constraints, also handle getGlobalErrors() and represent them without a path or using relatedPaths.
+- **publicCode()** is an illustrative mapping. In production, build a comprehensive mapping table aligned with business rules rather than exposing Java constraint names like NotBlank/Min.
+- **publicMessage()** intentionally does not echo rejectedValue or parser exception messages. It can be localized via a message catalog while keeping codes stable.
+- The list is sorted by path and code to reduce nondeterministic output. Add a **cap on error count** before returning to clients for large payloads.
+- In many applications, other validation exceptions occur on query/path/header or method-level validation. Those need dedicated handlers to emit accurate source.in values instead of mislabeling them as body.
+- The snippet only covers standard @RequestBody DTO paths; check your Spring version, Jackson config, exception mapping, and real tests before adopting.
 
-### 11.4. JSON sai cú pháp và sai kiểu không luôn tạo FieldError
+### 11.4. Malformed JSON and type mismatches do not always produce FieldError
 
 Request:
 
@@ -891,21 +891,21 @@ Content-Type: application/json
 {"items":[{"sku":"A","quantity":1}
 ~~~
 
-Body thiếu dấu đóng mảng/object nên **không parse được**. Trong Spring MVC, lỗi có thể phát sinh dưới dạng HttpMessageNotReadableException, trước khi Bean Validation chạy. Trả **400 Bad Request** với thông điệp tổng quát thay vì khẳng định có FieldError chính xác.
+The body is missing closing array/object delimiters and **cannot be parsed**. In Spring MVC, this typically raises HttpMessageNotReadableException before Bean Validation runs. Return **400 Bad Request** with a generic message rather than claiming exact FieldErrors exist.
 
-Tương tự:
+Similarly:
 
 ~~~json
 {"items":[{"sku":"A","quantity":"abc"}]}
 ~~~
 
-Jackson có thể cung cấp path từ exception tới thuộc tính sai kiểu, nhưng cần **lọc, chuẩn hóa và đánh giá bảo mật** trước khi công bố. Không trả stack trace, tên class Java hoặc nội dung raw JSON từ exception ra ngoài.
+Jackson may provide a path inside the exception to the mistyped property, yet it must be **filtered, normalized, and security-reviewed** before publication. Never return stack traces, Java class names, or raw JSON fragments from exceptions.
 
-Đặc biệt, không dựa vào thứ tự do framework phát sinh nhiều lỗi để cam kết một form luôn nhận lỗi theo thứ tự mong muốn; định nghĩa quy tắc sort và kiểm thử.
+In particular, never depend on framework discovery order across multiple errors to promise a form always receives errors in a desired sequence; define explicit sorting rules and test them.
 
-### 11.5. Validation cho query và path trong Spring
+### 11.5. Query and path validation in Spring
 
-Một controller có thể kiểm tra page và size:
+A controller can validate page and size:
 
 ~~~java
 import jakarta.validation.constraints.Max;
@@ -934,15 +934,15 @@ class OrderSearchController {
 }
 ~~~
 
-Các kiểu OrderSearchService và OrderPage là kiểu của ứng dụng. Cơ chế method validation và ngoại lệ có thể thay đổi theo cấu hình/phiên bản Spring; ví dụ Spring Framework 6.1 có **HandlerMethodValidationException** trong một số trường hợp, còn conversion có thể tạo ngoại lệ khác. Handler cần map tham số nguồn query thay vì biến nó thành /page của JSON body.
+OrderSearchService and OrderPage are application types. Method validation mechanisms and exceptions can vary by Spring config/version; for example, Spring Framework 6.1 introduces **HandlerMethodValidationException** in several cases, whereas type conversion throws different exceptions. Handlers must map query parameters as query sources instead of turning them into /page in the JSON body.
 
-Ngoài mã trạng thái, hãy kiểm tra Spring Security và permission cho collection. Nếu người gọi chưa được phép biết dữ liệu, không ưu tiên trả hàng loạt chi tiết validation làm lộ cấu trúc/giá trị nhạy cảm.
+Alongside status codes, check Spring Security and collection permissions. If the caller is unauthorized to view data, do not expose detailed validation errors that reveal sensitive structure or values.
 
-## 12. Thiết kế schema OpenAPI cho lỗi chi tiết
+## 12. Designing OpenAPI Schemas for Detailed Errors
 
-Để SDK và client không phải đoán tên field, error extension cần được định nghĩa trong **OpenAPI** giống các response thành công.
+So SDKs and clients do not have to guess field names, error extensions must be defined in **OpenAPI** just like success responses.
 
-Ví dụ OpenAPI 3.x rút gọn:
+Condensed OpenAPI 3.x example:
 
 ~~~yaml
 paths:
@@ -1042,114 +1042,114 @@ components:
           description: Query, path or header parameter name.
 ~~~
 
-Đây là **đoạn schema minh họa**, chưa thay thế một tài liệu OpenAPI hoàn chỉnh. Trong production cần hoàn thiện CreateOrderRequest, securitySchemes, các status như 401/403/409/415, ví dụ và quy tắc tương thích. Chú ý tên **invalid-params** có dấu gạch nối, nên các client có thể cần truy cập theo key chứ không dùng property notation trực tiếp ở một số ngôn ngữ.
+This is an **illustrative schema excerpt**, not a substitute for a complete OpenAPI specification. In production, complete CreateOrderRequest, securitySchemes, statuses such as 401/403/409/415, examples, and compatibility rules. Note that **invalid-params** contains a hyphen, so clients in some languages must access it by key lookup rather than dot property notation.
 
-### 12.1. Hợp đồng cần ghi thêm các quy ước
+### 12.1. Conventions the contract must document explicitly
 
-Một schema đơn thuần không đủ. Tài liệu phải nói:
+A schema alone is not enough. Documentation must clarify:
 
-1. Mã HTTP nào dành cho lỗi cú pháp, lỗi validation và xung đột trạng thái?
-2. Mã code nào ổn định và được version như thế nào?
-3. source.path theo cú pháp nào? Có cho phép chỉ vị trí **chưa tồn tại** không?
-4. Index mảng bắt đầu từ 0 hay 1? Có sử dụng clientItemId không?
-5. Phân biệt source.in cho body/query/path/header ra sao?
-6. Có trả nhiều lỗi cho cùng một trường? Thứ tự lỗi có ổn định không?
-7. Có giới hạn số lượng lỗi? Client biết kết quả bị cắt bằng trường nào?
-8. Lỗi nghiệp vụ liên quan nhiều trường hoặc nhiều phần tử được biểu diễn thế nào?
-9. Thông điệp có dịch theo Accept-Language không? Code có giữ nguyên không?
-10. Có những trường nào bị cấm xuất ra vì bảo mật và riêng tư?
+1. Which HTTP codes cover syntax errors, validation errors, and state conflicts?
+2. Which error codes are stable and how are they versioned?
+3. What syntax does source.path use? Can it point to **nonexistent** locations?
+4. Are array indices 0-based or 1-based? Is clientItemId supported?
+5. How does source.in distinguish body/query/path/header?
+6. Can multiple errors be returned for the same field? Is ordering stable?
+7. Is there a cap on error count? Which field tells the client the list was truncated?
+8. How are business errors spanning multiple fields or elements represented?
+9. Are messages translated per Accept-Language? Do codes remain unchanged?
+10. Which fields are forbidden from output for security and privacy?
 
-### 12.2. Tính tương thích khi thay đổi API
+### 12.2. Compatibility when evolving the API
 
-Đổi tên source.path thành field hoặc thay index 0-based bằng 1-based là **thay đổi hợp đồng có khả năng phá client**, dù status HTTP không thay. Cần versioning hoặc thay đổi có tương thích; cập nhật OpenAPI, SDK, UI và consumer contract tests.
+Renaming source.path to field or switching 0-based indices to 1-based is a **potentially client-breaking contract change**, even if the HTTP status stays identical. Require versioning or compatible transitions; update OpenAPI, SDKs, UI, and consumer contract tests.
 
-Client nên chịu được các **extension field** mới không ảnh hưởng ý nghĩa cũ, nhưng không nên bị buộc phụ thuộc vào detail hoặc message có thể bản địa hóa. Đối với error code mới, UI cần hành vi fallback an toàn.
+Clients should tolerate new **extension fields** that do not alter old semantics, and must not depend on localizable detail or message prose. For new error codes, the UI needs safe fallback behavior.
 
-## 13. Bảo mật, riêng tư và chống lạm dụng
+## 13. Security, Privacy, and Abuse Prevention
 
-Thông báo validation càng chi tiết càng hữu ích cho client, nhưng cũng có thể tiết lộ nội bộ hoặc giúp người không có quyền dò dữ liệu.
+The more detailed validation messages are, the more helpful they are to clients—yet they can also expose internals or help unauthorized callers probe data.
 
-### 13.1. Không công bố dữ liệu bị từ chối
+### 13.1. Never expose rejected sensitive data
 
-Tránh:
+Avoid:
 
 ~~~json
 {
   "code": "CARD_NUMBER_INVALID",
-  "message": "Số thẻ 4111111111111111 không hợp lệ",
+  "message": "Card number 4111111111111111 is invalid",
   "rejectedValue": "4111111111111111"
 }
 ~~~
 
-Thay vào đó:
+Instead:
 
 ~~~json
 {
   "code": "PAYMENT_INPUT_INVALID",
-  "message": "Thông tin thanh toán không hợp lệ",
+  "message": "Payment information is invalid",
   "source": {"in": "body", "path": "/payment"}
 }
 ~~~
 
-Nếu cần chi tiết hơn, hãy trả chỉ những metadata đã được đánh giá an toàn, không ghi secret trong URL, log, trace hoặc exception message. Ngay cả tên field cũng có thể tiết lộ một tính năng nội bộ mà người gọi không được phép biết; authorization policy quyết định mức chi tiết có thể công bố.
+If more detail is needed, return only security-reviewed metadata, never logging secrets in URLs, logs, traces, or exception messages. Even a field name can reveal an internal feature the caller is unauthorized to see; authorization policy determines how much detail can be disclosed.
 
-### 13.2. Không để lỗi validation tiết lộ tài nguyên của người khác
+### 13.2. Never let validation errors leak another user's resources
 
-Ví dụ API đặt hàng thuộc tenant A nhưng client gửi productId của tenant B. Thay vì trả:
+For example, an ordering API for tenant A receives a productId belonging to tenant B. Instead of returning:
 
 ~~~text
-Product 987 tồn tại nhưng thuộc tenant B.
+Product 987 exists but belongs to tenant B.
 ~~~
 
-hãy dùng thông điệp theo chính sách:
+use a policy-compliant message:
 
 ~~~json
 {
   "code": "PRODUCT_NOT_AVAILABLE",
-  "message": "Mặt hàng không khả dụng",
+  "message": "Item is unavailable",
   "source": {"in": "body", "path": "/items/0/productId"}
 }
 ~~~
 
-Mã HTTP có thể là 404, 422 hoặc 403 theo contract/resource model và yêu cầu che giấu, không áp đặt 422 nếu nghiệp vụ cần tránh lộ sự tồn tại. Áp dụng kiểm tra quyền ở truy vấn hoặc tầng domain, không chỉ sửa câu chữ.
+The HTTP code may be 404, 422, or 403 depending on contract/resource model and hiding requirements; never force 422 if business policy requires concealing existence. Enforce authorization checks at the query or domain layer, not merely by editing prose.
 
-### 13.3. Ngăn validation trở thành điểm tiêu thụ tài nguyên vô hạn
+### 13.3. Prevent validation from becoming an unbounded resource sink
 
-Các rủi ro:
+Risks:
 
-- Body cực lớn, mảng hàng triệu phần tử hoặc JSON lồng quá sâu.
-- Regex validation gây xử lý lâu trên chuỗi bất thường.
-- Trả hàng nghìn lỗi chi tiết, chiếm CPU/băng thông.
-- Log toàn bộ payload lỗi và tạo chi phí observability quá lớn.
-- Nhiều request thử từng giá trị để dò tài nguyên hoặc quy tắc bảo mật.
+- Huge bodies, arrays with millions of items, or deeply nested JSON.
+- Regex validation causing catastrophic backtracking on adversarial strings.
+- Returning thousands of detailed errors, consuming CPU/bandwidth.
+- Logging entire failing payloads, inflating observability costs.
+- High-rate requests probing single values to enumerate resources or security rules.
 
-Giảm rủi ro bằng body size limit, giới hạn collection/depth, validation có thời gian phù hợp, cap số lỗi, rate limiting, metrics và logging có phân loại. Với API public, cân nhắc chống enumeration và không tiết lộ constraint nhạy cảm khi chưa xác thực.
+Mitigate risks with body size limits, collection/depth caps, bounded validation times, max error caps, rate limiting, metrics, and classified logging. On public APIs, guard against enumeration and avoid revealing sensitive constraints prior to authentication.
 
-### 13.4. Request ID phục vụ điều tra, không phải credential
+### 13.4. Request ID aids investigation, not credentials
 
-RequestId/correlationId giúp liên hệ phản hồi với trace nội bộ:
+RequestId/correlationId links responses to internal traces:
 
 ~~~http
 X-Request-Id: req-7c91
 ~~~
 
-Giá trị này **không thay thế authentication hay authorization**. Không để người dùng dùng requestId để truy vấn log của người khác nếu không có quyền. Trên log nội bộ, có thể ghi field path, code, status, route và latency; tránh ghi nguyên rejectedValue hoặc body nhạy cảm.
+This value **never replaces authentication or authorization**. Never let users query another user's logs just by presenting a requestId without authorization. In internal logs, you can record field path, code, status, route, and latency; avoid logging raw rejectedValue or sensitive bodies.
 
-## 14. Client sử dụng lỗi chi tiết như thế nào?
+## 14. How Do Clients Consume Detailed Errors?
 
-Giả sử một form có các trường email và mảng items; client nhận response 422.
+Suppose a form has an email field and an items array; the client receives a 422 response.
 
-Quy trình hiển thị gợi ý:
+Suggested display workflow:
 
-1. Kiểm tra **HTTP status**, Content-Type và loại Problem Details.
-2. Đọc extension invalid-params nếu có, không mặc định mọi lỗi đều chứa mảng.
-3. Dựa vào **code** và source.in/path để phân loại lỗi cho form, dòng dữ liệu hoặc thông báo toàn trang.
-4. Ánh xạ path vào **snapshot dữ liệu của request đã gửi**, không map mù vào trạng thái form vừa bị thay đổi hoặc reorder.
-5. Bản địa hóa message nếu client có bảng dịch theo code; dùng message của server làm fallback an toàn.
-6. Với lỗi không có path hoặc không nhận diện được code, hiển thị thông báo tổng quát thay vì bỏ qua.
-7. Nếu lỗi xảy ra do timeout hoặc 5xx, không hiển thị như lỗi người dùng nhập sai; áp dụng retry/backoff theo hợp đồng.
+1. Check the **HTTP status**, Content-Type, and Problem Details type.
+2. Read the invalid-params extension if present; do not assume every error contains the array.
+3. Use **code** and source.in/path to route errors to the form field, line item, or page-level alert.
+4. Map paths against the **data snapshot of the submitted request**, never blindly against form state that was just edited or reordered.
+5. Localize messages if the client maintains a translation table by code; use the server message as a safe fallback.
+6. For errors without a path or with an unrecognized code, show a general notice rather than dropping the error.
+7. If the error came from a timeout or 5xx, do not present it as invalid user input; apply retry/backoff per contract.
 
-### 14.1. Pseudocode ánh xạ lỗi vào UI
+### 14.1. Pseudocode mapping errors into the UI
 
 ~~~text
 handleResponse(response, submittedFormSnapshot):
@@ -1183,36 +1183,36 @@ handleResponse(response, submittedFormSnapshot):
         showGeneralFailure(problem.title, problem.detail)
 ~~~
 
-Đây là pseudocode, không phải thư viện chạy trực tiếp. Client không nên tự parse một đường dẫn không tin cậy thành code có thể thực thi, không truy cập prototype/dynamic property theo cách thiếu kiểm soát và không để message server trở thành HTML chưa escape.
+This is pseudocode, not a runnable library. Clients must never evaluate an untrusted path string as executable code, perform unsafe dynamic prototype property lookups, or inject unescaped server messages into HTML.
 
-### 14.2. Trường hợp nhiều request kiểm tra đồng thời
+### 14.2. Concurrent validation requests
 
-Trong ứng dụng web, người dùng có thể gửi bản form A rồi sửa thành B trước khi phản hồi A tới. Nếu gắn lỗi từ A trực tiếp lên B, UI có thể hiển thị sai trường hoặc sai nội dung. Nên gắn phản hồi với **submission ID** hoặc snapshot của request, bỏ qua phản hồi cũ không còn liên quan hoặc hiển thị rõ lỗi của phiên gửi trước.
+In web apps, a user might submit form version A and then edit it to B before A's response returns. Attaching errors from A directly onto B can highlight the wrong field or show stale text. Tie responses to a **submission ID** or request snapshot, ignoring stale responses or clearly marking them as belonging to the earlier submission.
 
-## 15. Kiểm thử lỗi theo trường và đường dẫn
+## 15. Testing Field-Level and Path-Level Errors
 
-### 15.1. Ma trận test tối thiểu
+### 15.1. Minimum test matrix
 
-| Test | Dữ liệu gửi | Status kỳ vọng trong ví dụ | Điều cần xác minh |
+| Test | Payload sent | Expected status in examples | What to verify |
 |---|---|---|---|
-| JSON thiếu dấu đóng | JSON malformed | 400 | Không trả stack trace, không gán path bịa |
-| email sai định dạng | customer.email = invalid | 422 | EMAIL_INVALID và /customer/email |
-| quantity = 0 | items[0].quantity = 0 | 422 | VALUE_TOO_SMALL và /items/0/quantity |
-| quantity = null | items[0].quantity = null | 422 | REQUIRED; path chỉ đúng vị trí |
-| quantity bị bỏ qua | items[0] không có quantity | 422 | Không gọi path thiếu là pointer resolve được |
-| Item null | items[1] = null | 422 | Lỗi phần tử /items/1 |
-| Hai SKU trùng | items[2].sku trùng items[0].sku | 422 | primary path và relatedPaths hợp lệ |
-| endAt trước startAt | Hai trường hợp lệ riêng | 422 | Lỗi cross-field |
-| page âm | GET ?page=-1 | 400 | source.in=query, name=page |
-| Token thiếu | Không có Authorization | 401 | Không lộ dữ liệu hoặc cấu trúc nhạy cảm |
-| Scope không đủ | Token hợp lệ nhưng bị cấm | 403 hoặc 404 theo policy | Không để lộ field/rejectedValue |
-| Body cực lớn | Vượt cấu hình giới hạn | 413 | Không xử lý tiếp batch |
-| Batch atomic lỗi một item | Một phần tử sai | 422 | Không có record nào được ghi |
-| Batch partial | Một item hợp lệ, một item sai | 200/202 theo contract | Kết quả từng item, không nói tất cả thành công |
+| JSON missing closing brace | Malformed JSON | 400 | No stack trace, no fabricated path |
+| Invalid email format | customer.email = invalid | 422 | EMAIL_INVALID and /customer/email |
+| quantity = 0 | items[0].quantity = 0 | 422 | VALUE_TOO_SMALL and /items/0/quantity |
+| quantity = null | items[0].quantity = null | 422 | REQUIRED; path points accurately |
+| quantity omitted | items[0] lacks quantity | 422 | Missing path is not claimed as a resolvable pointer |
+| Null item | items[1] = null | 422 | Element error /items/1 |
+| Duplicate SKUs | items[2].sku equals items[0].sku | 422 | Valid primary path and relatedPaths |
+| endAt before startAt | Two individually valid fields | 422 | Cross-field error |
+| Negative page | GET ?page=-1 | 400 | source.in=query, name=page |
+| Missing token | No Authorization header | 401 | Leaks no sensitive data or structure |
+| Insufficient scope | Valid token but forbidden | 403 or 404 per policy | Never leaks fields/rejectedValue |
+| Huge body | Exceeds configured limit | 413 | Batch not processed |
+| Atomic batch one item bad | One element invalid | 422 | Zero records persisted |
+| Partial batch | One valid item, one invalid item | 200/202 per contract | Per-item results, never claims all succeeded |
 
-### 15.2. Ví dụ test hợp đồng với MockMvc
+### 15.2. MockMvc contract test example
 
-Test fragment dưới đây giả định đã khởi tạo MockMvc, controller và validator phù hợp; cần cấu hình authentication hợp lệ hoặc môi trường test đúng với endpoint thực.
+The test fragment below assumes MockMvc, controllers, and validators are initialized; configure valid authentication or a test environment matching the real endpoint.
 
 ~~~java
 import static org.springframework.test.web.servlet.request
@@ -1226,7 +1226,7 @@ import static org.springframework.test.web.servlet.result
 
 import org.junit.jupiter.api.Test;
 
-// Đặt trong class test có trường mockMvc:
+// Place inside a test class having field mockMvc:
 @Test
 void invalidNestedFieldsReturnLocations() throws Exception {
     mockMvc.perform(post("/api/orders")
@@ -1253,11 +1253,11 @@ void invalidNestedFieldsReturnLocations() throws Exception {
 }
 ~~~
 
-Thứ tự hai lỗi trong test dựa trên **quy tắc sort theo path** của handler minh họa. Nếu API không cam kết thứ tự, test nên tìm theo code/path thay vì yêu cầu index cố định. Text block Java yêu cầu phiên bản Java hỗ trợ cú pháp đó; có thể dùng String thông thường trong dự án cũ.
+The order of the two errors in the test relies on the **path-sorting rule** in the illustrative handler. If the API does not guarantee order, tests should match by code/path rather than asserting fixed array indices. Java text blocks require a Java version supporting that syntax; plain Strings work in older projects.
 
-Ngoài response, cần kiểm tra **không có side effect** khi validation thất bại: không tạo order, không phát event thanh toán, không ghi dữ liệu nhạy cảm vào log.
+Beyond the response, verify **no side effects occur** when validation fails: no order created, no payment events emitted, and no sensitive data written to logs.
 
-### 15.3. Kiểm thử với curl
+### 15.3. Testing with curl
 
 ~~~bash
 curl -i \
@@ -1269,28 +1269,28 @@ curl -i \
   https://api.example.test/api/orders
 ~~~
 
-Chỉ sử dụng môi trường, token và dữ liệu thử nghiệm được phép. Nếu dùng flag verbose hoặc ghi lại response/log, cần bảo vệ credential và thông tin nhạy cảm.
+Use only authorized test environments, tokens, and test data. If enabling verbose flags or capturing responses/logs, protect credentials and sensitive details.
 
-### 15.4. Contract testing và compatibility
+### 15.4. Contract testing and compatibility
 
-Consumer contract tests nên xác minh:
+Consumer contract tests should verify:
 
-- Status và media type đúng.
-- Field type/title/status của Problem Details nhất quán.
-- invalid-params có schema và source đúng.
-- Mã code không bị đổi tùy tiện.
-- JSON Pointer escape chính xác với tên có "/" và "~".
-- Index array theo request gốc, kể cả khi server xử lý/sort lại.
-- Missing field được diễn đạt theo đúng quy ước, không gán pointer sai.
-- Client xử lý được lỗi global, lỗi không có path và code chưa biết.
-- Không lộ rejectedValue, class name, stack trace hay dữ liệu khác tenant.
-- Bounded response khi một request chứa nhiều lỗi.
+- Correct status and media type.
+- Consistent Problem Details type/title/status fields.
+- Valid invalid-params schema and source structure.
+- Error codes not renamed arbitrarily.
+- Accurate JSON Pointer escaping for names with `/` and `~`.
+- Array indices reflecting the original request, even if the server re-sorts internally.
+- Missing fields represented per convention without claiming invalid resolvable pointers.
+- Clients handling global errors, pathless errors, and unknown codes.
+- No leakage of rejectedValue, class names, stack traces, or cross-tenant data.
+- Bounded responses when a single request contains many errors.
 
-## 16. Bài tập thực hành
+## 16. Practice Exercises
 
-### Bài 1 — Xác định đường dẫn JSON
+### Exercise 1 — Determining JSON paths
 
-Cho payload:
+Given payload:
 
 ~~~json
 {
@@ -1310,13 +1310,13 @@ Cho payload:
 }
 ~~~
 
-**Câu hỏi:** Viết đường dẫn cho email của phần tử thứ hai trong nhóm đầu và email của phần tử đầu tiên trong nhóm thứ hai.
+**Question:** Write the paths for the email of the second element in the first group and the email of the first element in the second group.
 
-**Đáp án:** /groups/0/members/1/email và /groups/1/members/0/email. Chỉ số mảng bắt đầu từ 0.
+**Answer:** /groups/0/members/1/email and /groups/1/members/0/email. Array indices start at 0.
 
-### Bài 2 — Escape JSON Pointer
+### Exercise 2 — JSON Pointer escaping
 
-Cho object:
+Given object:
 
 ~~~json
 {
@@ -1326,31 +1326,31 @@ Cho object:
 }
 ~~~
 
-**Câu hỏi:** Pointer tới giá trị VAT là gì? Nếu client gửi field thiếu label~vi thì có thể gọi pointer đó là pointer tới giá trị đang tồn tại không?
+**Question:** What is the pointer to the value VAT? If the client omits the field label~vi, can that path be called a pointer to an existing value?
 
-**Đáp án:** /rate~1standard/label~0en. Với label~vi chưa tồn tại, /rate~1standard/label~0vi là **đường dẫn mong đợi**, không resolve được tới một giá trị hiện hữu; nếu hợp đồng yêu cầu pointer hiện hữu, dùng parent /rate~1standard kèm missingProperty = "label~vi".
+**Answer:** /rate~1standard/label~0en. Since label~vi does not exist, /rate~1standard/label~0vi is an **expected path**, not resolvable to an existing value; if the contract requires pointers to existing values, point to parent /rate~1standard alongside missingProperty = "label~vi".
 
-### Bài 3 — Chọn status và locator
+### Exercise 3 — Choosing status and locator
 
-Phân loại những yêu cầu:
+Classify these requests:
 
-1. POST body không parse được vì dấu ngoặc JSON không khớp.
-2. POST body parse được nhưng items[2].quantity = -3.
+1. POST body cannot parse due to mismatched JSON braces.
+2. POST body parses, but items[2].quantity = -3.
 3. GET /api/orders?page=abc.
-4. PUT /api/orders/42 với If-Match sai.
-5. POST tạo đơn có externalId đã tồn tại và bất biến uniqueness không cho ghi đè.
+4. PUT /api/orders/42 with wrong If-Match.
+5. POST creating an order with an externalId that already exists while uniqueness invariant disallows overwriting.
 
-**Gợi ý:** (1) 400, không nhất thiết có field path; (2) 422 theo hợp đồng minh họa, /items/2/quantity; (3) 400, source.in=query, name=page; (4) 412; (5) 409 nếu là xung đột trạng thái resource. Các mã cần khớp hợp đồng thực tế.
+**Hints:** (1) 400, does not require a field path; (2) 422 per illustrative contract, /items/2/quantity; (3) 400, source.in=query, name=page; (4) 412; (5) 409 if representing a resource state conflict. Codes must match the real contract.
 
-### Bài 4 — Phân biệt lỗi từng trường và toàn request
+### Exercise 4 — Field-level vs. request-wide errors
 
-Một booking có startAt và endAt đều là timestamp hợp lệ, nhưng endAt trước startAt. Một danh sách allocations có ba phần tử 60%, 30%, 30%, tổng 120%.
+A booking has startAt and endAt that are both valid timestamps, yet endAt is before startAt. An allocations list has three elements 60%, 30%, 30%, totaling 120%.
 
-**Câu hỏi:** Nên đặt lỗi ở đâu?
+**Question:** Where should the errors be placed?
 
-**Gợi ý:** Booking có thể dùng /endAt và relatedPaths /startAt; tổng allocation nên thuộc /allocations hoặc lỗi cấp request vì không thể kết luận một phần tử cụ thể sai. Không buộc một lỗi global vào phần tử cuối chỉ vì dễ hiển thị.
+**Hints:** Booking can use /endAt with relatedPaths /startAt; allocation sum should belong to /allocations or a request-level error because no single element can be blamed. Never force a global error onto the last element merely for display convenience.
 
-### Bài 5 — Chỉ ra lỗi trong handler
+### Exercise 5 — Spot the flaws in the handler
 
 ~~~java
 problem.setProperty("invalid-params",
@@ -1361,45 +1361,45 @@ problem.setProperty("invalid-params",
     )).toList());
 ~~~
 
-**Câu hỏi:** Vì sao đoạn này chưa đủ an toàn/ổn định cho hợp đồng API?
+**Question:** Why is this snippet neither safe nor stable enough for an API contract?
 
-**Gợi ý:** dùng field path nội bộ của Spring; có thể lộ rejectedValue nhạy cảm; message phụ thuộc ngôn ngữ và framework; thiếu code, source.in, quy tắc sort, giới hạn số lỗi; chưa xử lý global errors. Cần ánh xạ sang contract đã định nghĩa, đặc biệt việc bảo mật rejectedValue.
+**Hints:** uses internal Spring field paths; risks leaking sensitive rejectedValue; messages depend on framework and language; lacks code, source.in, sorting rules, and error count limits; does not handle global errors. Must map to the defined contract, especially protecting rejectedValue.
 
-### Bài 6 — Batch partial success
+### Exercise 6 — Partial success batch
 
-Một batch có 100 dòng; 95 dòng đã ghi và 5 dòng sai. Server trả:
+A batch has 100 lines; 95 succeeded and 5 failed. The server returns:
 
 ~~~json
 {"status":"FAILED","errors":[{"message":"Invalid data"}]}
 ~~~
 
-**Câu hỏi:** Client có biết dòng nào đã ghi và nên retry toàn bộ không?
+**Question:** Does the client know which rows succeeded and should it retry the entire batch?
 
-**Gợi ý:** Không. Cần công bố atomic hay partial; nếu partial, trả kết quả từng item, mapping với clientItemId hoặc index, trạng thái đã ghi và lỗi cụ thể. Retry toàn bộ có thể tạo duplicate nếu không có idempotency. Với batch all-or-nothing phải đảm bảo thực sự rollback tất cả.
+**Hints:** No. Must declare atomic vs. partial; if partial, return per-item results mapped via clientItemId or index, persisted status, and specific errors. Retrying the entire batch can create duplicates without idempotency. Atomic all-or-nothing batches must guarantee every change actually rolls back.
 
-## 17. Checklist thiết kế lỗi theo trường, phần tử và đường dẫn
+## 17. Checklist for Designing Field, Element, and Path Errors
 
-- [ ] Status HTTP và body Problem Details mô tả nhất quán kết quả yêu cầu?
-- [ ] Đã định nghĩa khi nào dùng 400, 422, 409 và các mã như 401/403/412/413/415?
-- [ ] Có extension invalid-params được tài liệu hóa đầy đủ, không ngầm coi là trường chuẩn của RFC 9457?
-- [ ] Mỗi lỗi có code ổn định, message an toàn và source đủ chính xác?
-- [ ] Đã phân biệt field, element, ràng buộc chéo và lỗi toàn request?
-- [ ] Body/query/path/header có locator khác nhau; không dùng body path cho query parameter?
-- [ ] Đường dẫn JSON dùng chỉ số 0-based và escape ~, / chính xác?
-- [ ] Với trường bị thiếu, đã phân biệt **đường dẫn mong đợi** và **JSON Pointer tới giá trị tồn tại**?
-- [ ] Đã xử lý mảng nhiều tầng, map keys đặc biệt, field mapping @JsonProperty và phần tử bị sắp xếp lại?
-- [ ] Có thể trả lỗi ở collection/root và relatedPaths khi quy tắc không thuộc một field duy nhất?
-- [ ] Hợp đồng batch nói rõ all-or-nothing, partial success hay bất đồng bộ?
-- [ ] Có giới hạn kích thước payload, độ sâu JSON, số phần tử và số lỗi công bố?
-- [ ] Đã không echo rejectedValue, secret, stack trace, tên class, dữ liệu tenant khác?
-- [ ] Code lỗi ổn định khi ngôn ngữ message thay đổi, có fallback cho client không nhận diện code?
-- [ ] Spring validation handler xử lý đúng lỗi @RequestBody, query/path và global errors theo use case?
-- [ ] OpenAPI mô tả 4xx, application/problem+json, invalid-params và các quy ước định vị?
-- [ ] Có unit/MockMvc/integration/consumer contract tests cho nested field, array, escape, missing, batch và bảo mật?
-- [ ] Client ánh xạ lỗi vào đúng snapshot của request, không nhầm index sau reorder hoặc phản hồi đến trễ?
+- [ ] HTTP status and Problem Details body consistently describe the request outcome?
+- [ ] Defined when to use 400, 422, 409, and codes like 401/403/412/413/415?
+- [ ] invalid-params extension fully documented without mistaking it for a mandatory RFC 9457 field?
+- [ ] Every error has a stable code, safe message, and sufficiently accurate source?
+- [ ] Distinguished field, element, cross-field, and request-wide errors?
+- [ ] Body/query/path/header use distinct locators; never use body paths for query parameters?
+- [ ] JSON paths use 0-based indices and escape `~` and `/` properly?
+- [ ] For missing fields, distinguished **expected paths** from **JSON Pointers to existing values**?
+- [ ] Handled nested arrays, special map keys, @JsonProperty field mappings, and reordered elements?
+- [ ] Can return collection/root errors and relatedPaths when rules do not belong to a single field?
+- [ ] Batch contract specifies all-or-nothing, partial success, or asynchronous handling?
+- [ ] Enforced limits on payload size, JSON depth, element count, and disclosed error count?
+- [ ] Avoided echoing rejectedValue, secrets, stack traces, class names, or cross-tenant data?
+- [ ] Error codes remain stable when message languages change, with client fallbacks for unknown codes?
+- [ ] Spring validation handlers handle @RequestBody, query/path, and global errors properly per use case?
+- [ ] OpenAPI documents 4xx, application/problem+json, invalid-params, and locating conventions?
+- [ ] Unit/MockMvc/integration/consumer contract tests cover nested fields, arrays, escaping, missing fields, batches, and security?
+- [ ] Clients map errors against the exact request snapshot, avoiding index mix-ups after reordering or late responses?
 
-## 18. Kết luận
+## 18. Conclusion
 
-**Lỗi theo trường** giúp người dùng biết thuộc tính nào cần sửa; **lỗi theo phần tử** chỉ rõ dòng hay phần tử nào sai; **đường dẫn dữ liệu** là cách kết nối hai mức đó trong một cây JSON hoặc một nguồn tham số HTTP cụ thể. Một API tốt phải thể hiện được cả lỗi cục bộ và ràng buộc toàn request mà không đánh mất ngữ nghĩa.
+**Field-level errors** tell users which property needs fixing; **element-level errors** pinpoint which row or item failed; **data paths** connect both levels inside a JSON tree or an HTTP parameter source. A well-designed API expresses both localized field issues and request-wide invariants without losing semantic clarity.
 
-Để xây dựng hợp đồng lỗi REST đáng tin cậy, hãy kết hợp **HTTP status phù hợp**, **Problem Details RFC 9457 với extension có schema rõ**, **quy ước đường dẫn chính xác**, **mã lỗi ổn định**, **validation Java/Spring**, **OpenAPI** và **kiểm thử cả server lẫn client**. Đặc biệt, phân biệt JSON Pointer tới giá trị tồn tại với đường dẫn của trường bị thiếu, kiểm soát việc tiết lộ dữ liệu và xác định rõ cách xử lý batch. Những lựa chọn này giúp API dễ tích hợp, sửa lỗi nhanh và an toàn hơn khi dữ liệu phức tạp hoặc nhiều đội phát triển cùng sử dụng.
+To build reliable REST error contracts, combine **appropriate HTTP statuses**, **RFC 9457 Problem Details with clearly schema-defined extensions**, **accurate path conventions**, **stable error codes**, **Java/Spring validation**, **OpenAPI**, and **both server and client testing**. In particular, distinguish JSON Pointers to existing values from expected paths for missing fields, guard data disclosure, and specify batch semantics clearly. These choices make APIs easier to integrate, faster to debug, and safer when payloads grow complex or multiple teams share them.

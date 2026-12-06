@@ -1,12 +1,12 @@
-# Đọc biến route bằng `@DestinationVariable`
+# Reading Route Variables with `@DestinationVariable`
 
-Trong Spring RSocket, một route xác định handler sẽ nhận tương tác. Route có thể chứa các biến nằm trong dấu ngoặc nhọn, chẳng hạn `orders.{orderId}.events`. Annotation `@DestinationVariable` cho phép handler lấy giá trị của những biến này thành tham số Java có kiểu rõ ràng.
+In Spring RSocket, a route identifies the handler that will receive an interaction. A route can contain variables enclosed in curly braces, such as `orders.{orderId}.events`. The `@DestinationVariable` annotation allows a handler to capture the values of these variables as strongly typed Java parameters.
 
-Biến route hữu ích khi một tương tác nhắm đến một tài nguyên hoặc một nhóm dữ liệu cụ thể: mã đơn hàng, mã thiết bị, tenant hoặc người dùng. Chúng nằm trong metadata định tuyến của RSocket, tách biệt với phần data chứa nội dung nghiệp vụ và metadata tùy chỉnh khác.
+Route variables are useful when an interaction targets a specific resource or group of data: an order ID, device ID, tenant, or user. They reside in the RSocket routing metadata, separate from the data portion containing business content and other custom metadata.
 
-## 1. Route template và biến route
+## 1. Route Templates and Route Variables
 
-Trong Spring Messaging, `@MessageMapping` khai báo mẫu đích mà handler xử lý. Với RSocket, giá trị route được truyền trong routing metadata của request. Mẫu route có thể chứa các phần cố định và biến:
+In Spring Messaging, `@MessageMapping` declares the destination pattern that a handler processes. With RSocket, the route value is transmitted in the request's routing metadata. A route pattern can contain fixed parts and variables:
 
 ```java
 @Controller
@@ -20,18 +20,18 @@ public class OrderController {
 }
 ```
 
-Trong mẫu trên:
+In the pattern above:
 
-- `orders` là phần cố định của route.
-- `{orderId}` là biến route.
-- `summary` là phần cố định cuối cùng.
-- `@DestinationVariable("orderId")` yêu cầu Spring lấy giá trị đã khớp với `{orderId}` và truyền vào tham số `UUID`.
+- `orders` is a fixed part of the route.
+- `{orderId}` is a route variable.
+- `summary` is the final fixed part.
+- `@DestinationVariable("orderId")` instructs Spring to extract the value matched by `{orderId}` and pass it into the `UUID` parameter.
 
-Route template giúp một handler phục vụ nhiều giá trị khác nhau. Thay vì tạo một handler riêng cho từng đơn hàng, cùng một mapping có thể xử lý `orders.100.summary`, `orders.200.summary` và những route hợp lệ khác.
+Route templates allow a single handler to serve many different values. Instead of creating a separate handler for each order, the same mapping can handle `orders.100.summary`, `orders.200.summary`, and other valid routes.
 
-## 2. Gửi route variable từ RSocketRequester
+## 2. Sending Route Variables from RSocketRequester
 
-Ở phía requester, dùng `RSocketRequester.route(...)` để chọn route. Các giá trị biến được truyền theo thứ tự xuất hiện trong template:
+On the requester side, use `RSocketRequester.route(...)` to select the route. Variable values are passed in the order they appear in the template:
 
 ```java
 Mono<OrderSummary> summary = requester
@@ -40,9 +40,9 @@ Mono<OrderSummary> summary = requester
     .retrieveMono(OrderSummary.class);
 ```
 
-`route(...)` tạo routing metadata cho request. `data(...)` cung cấp payload nghiệp vụ; `retrieveMono(...)` cho biết caller mong đợi tối đa một response. Spring xử lý việc định dạng route và mã hóa metadata, vì vậy ứng dụng không cần tự xây dựng Composite Metadata chỉ để truyền biến route.
+`route(...)` creates the routing metadata for the request. `data(...)` provides the business payload; `retrieveMono(...)` indicates that the caller expects at most one response. Spring handles route formatting and metadata encoding, so the application does not need to manually build Composite Metadata just to pass route variables.
 
-Nếu route có nhiều biến, truyền các giá trị theo đúng thứ tự:
+If the route has multiple variables, pass the values in the exact order:
 
 ```java
 Flux<DeviceEvent> events = requester
@@ -52,11 +52,11 @@ Flux<DeviceEvent> events = requester
     .retrieveFlux(DeviceEvent.class);
 ```
 
-Template có hai biến nên `tenantId` là giá trị thứ nhất và `deviceId` là giá trị thứ hai. Giữ thứ tự này nhất quán giữa template và các đối số giúp tránh định tuyến nhầm tài nguyên.
+The template has two variables, so `tenantId` is the first value and `deviceId` is the second. Keeping this order consistent between the template and the arguments prevents routing to the wrong resource.
 
-## 3. Bind biến route trong handler
+## 3. Binding Route Variables in the Handler
 
-`@DestinationVariable` nằm trong package `org.springframework.messaging.handler.annotation`. Có thể khai báo tên biến rõ ràng:
+`@DestinationVariable` resides in the `org.springframework.messaging.handler.annotation` package. You can declare the variable name explicitly:
 
 ```java
 import org.springframework.messaging.handler.annotation.DestinationVariable;
@@ -81,13 +81,13 @@ public class DeviceController {
 }
 ```
 
-Khi request có route `devices.8a2...status`, Spring tìm handler có mẫu tương ứng, lấy phần khớp với `{deviceId}` rồi bind vào tham số. Nếu chuyển đổi sang `UUID` thành công, handler nhận một `UUID` thay vì phải tự cắt chuỗi route.
+When a request arrives with the route `devices.8a2...status`, Spring finds the handler with the matching pattern, extracts the portion matching `{deviceId}`, and binds it to the parameter. If conversion to `UUID` succeeds, the handler receives a `UUID` without having to split the route string manually.
 
-Tên trong annotation phải khớp với tên biến trong template. Ví dụ `{deviceId}` đi với `@DestinationVariable("deviceId")`. Nếu tên không khớp, Spring không thể lấy đúng giá trị đã khớp.
+The name in the annotation must match the variable name in the template. For example, `{deviceId}` pairs with `@DestinationVariable("deviceId")`. If the names do not match, Spring cannot retrieve the matched value.
 
-### Có thể bỏ tên trong annotation không?
+### Can the Name in the Annotation Be Omitted?
 
-Có thể viết `@DestinationVariable UUID deviceId` khi Spring có thể khám phá tên tham số Java từ metadata biên dịch. Tuy nhiên, tên tham số có thể không được giữ lại nếu project không biên dịch với tùy chọn lưu parameter names. Ghi rõ tên trong annotation giúp mapping ổn định và dễ đọc hơn:
+You can write `@DestinationVariable UUID deviceId` when Spring can discover Java parameter names from compilation metadata. However, parameter names may not be preserved if the project is not compiled with the option to retain parameter names. Specifying the name explicitly in the annotation makes the mapping more stable and readable:
 
 ```java
 public Mono<DeviceStatus> status(
@@ -96,23 +96,23 @@ public Mono<DeviceStatus> status(
 }
 ```
 
-Tên biến Java có thể là `id`; giá trị trong annotation vẫn phải là `deviceId` theo template route.
+The Java parameter name can be `id`; the value in the annotation must still be `deviceId` to match the route template.
 
-## 4. Biến route có kiểu dữ liệu
+## 4. Typed Route Variables
 
-Giá trị trong route được truyền qua metadata dưới dạng dữ liệu định tuyến dạng chuỗi. Spring dùng cơ chế chuyển đổi tham số để bind vào kiểu Java mà handler khai báo, nếu có converter phù hợp.
+Values in a route are transmitted in metadata as string routing data. Spring uses its parameter conversion mechanism to bind them into the Java type declared by the handler, provided a matching converter exists.
 
-Các kiểu thường dùng:
+Commonly used types:
 
-| Kiểu tham số | Ví dụ giá trị route | Lưu ý |
+| Parameter type | Example route value | Notes |
 |---|---|---|
-| `String` | `devices.sensor-17.status` | Phù hợp với mã định danh dạng chuỗi. |
-| `Long` hoặc `long` | `orders.1024.summary` | Giá trị phải chuyển đổi được thành số nguyên dài. |
-| `Integer` hoặc `int` | `zones.12.readings` | Phù hợp với mã số trong phạm vi `int`. |
-| `UUID` | `users.550e8400-e29b-41d4-a716-446655440000.profile` | Giá trị phải đúng định dạng UUID. |
-| `Enum` | `devices.sensor-17.mode.AUTO` | Cần converter/format phù hợp với cách biểu diễn enum trong route. |
+| `String` | `devices.sensor-17.status` | Suitable for string-based identifiers. |
+| `Long` or `long` | `orders.1024.summary` | Value must be convertible to a long integer. |
+| `Integer` or `int` | `zones.12.readings` | Suitable for numeric IDs within `int` range. |
+| `UUID` | `users.550e8400-e29b-41d4-a716-446655440000.profile` | Value must be in valid UUID format. |
+| `Enum` | `devices.sensor-17.mode.AUTO` | Requires a converter/format compatible with how enums are represented in the route. |
 
-Ví dụ với nhiều kiểu:
+Example with multiple types:
 
 ```java
 @MessageMapping("tenants.{tenantId}.orders.{orderId}")
@@ -123,18 +123,18 @@ public Mono<Order> getOrder(
 }
 ```
 
-Nếu route chứa `tenants.not-a-uuid.orders.abc`, việc chuyển đổi có thể thất bại trước khi method được gọi. Hãy xác định rõ định dạng route mà requester phải gửi và xử lý lỗi chuyển đổi ở ranh giới message handling.
+If the route contains `tenants.not-a-uuid.orders.abc`, conversion may fail before the method is invoked. Clearly define the route format that the requester must send and handle conversion errors at the message-handling boundary.
 
-Với kiểu miền riêng, có thể đăng ký `Converter<String, T>` hoặc `ConverterFactory` trong conversion service phù hợp của ứng dụng. Không nên parse thủ công cùng một loại identifier ở nhiều handler khác nhau.
+For custom domain types, register a `Converter<String, T>` or `ConverterFactory` in the application's conversion service. Avoid manually parsing the same kind of identifier across multiple handlers.
 
-## 5. Kết hợp route variable với payload
+## 5. Combining Route Variables with Payloads
 
-Route variable và payload giải quyết hai mục đích khác nhau:
+Route variables and payloads serve two different purposes:
 
-- Route variable chọn đích hoặc tài nguyên mà request hướng tới.
-- Payload chứa nội dung nghiệp vụ cần xử lý tại đích đó.
+- Route variables select the destination or resource that the request targets.
+- Payloads carry the business content to be processed at that destination.
 
-Ví dụ client yêu cầu danh sách sự kiện của một thiết bị từ một thời điểm:
+For example, a client requests a list of events for a device starting from a point in time:
 
 ```java
 Flux<DeviceEvent> events = requester
@@ -143,7 +143,7 @@ Flux<DeviceEvent> events = requester
     .retrieveFlux(DeviceEvent.class);
 ```
 
-Handler nhận hai nguồn dữ liệu riêng:
+The handler receives the two separate data sources:
 
 ```java
 @MessageMapping("devices.{deviceId}.events")
@@ -154,11 +154,11 @@ public Flux<DeviceEvent> events(
 }
 ```
 
-`deviceId` đến từ route; `EventQuery` đến từ data payload và được Spring chuyển đổi qua message codec. Không cần đưa `deviceId` lặp lại trong body nếu route đã là nguồn định danh chính của request, trừ khi hợp đồng nghiệp vụ yêu cầu kiểm tra hai giá trị nhất quán.
+`deviceId` comes from the route; `EventQuery` comes from the data payload and is converted by Spring through a message codec. There is no need to repeat `deviceId` in the body when the route is already the primary identifier source for the request, unless the business contract requires checking that the two values match.
 
-## 6. Nhiều biến route trong một handler
+## 6. Multiple Route Variables in One Handler
 
-Một route có thể chứa nhiều biến ở các vị trí khác nhau. Mỗi biến được bind bằng một tham số `@DestinationVariable` riêng:
+A route can contain multiple variables in different positions. Each variable is bound by its own `@DestinationVariable` parameter:
 
 ```java
 @MessageMapping("tenants.{tenantId}.devices.{deviceId}.commands")
@@ -171,7 +171,7 @@ public Mono<CommandResult> sendCommand(
 }
 ```
 
-Requester tương ứng:
+Corresponding requester:
 
 ```java
 Mono<CommandResult> result = requester
@@ -181,20 +181,20 @@ Mono<CommandResult> result = requester
     .retrieveMono(CommandResult.class);
 ```
 
-Giữ template route ở một nơi dùng chung nếu client và server cùng project hoặc cùng chia sẻ hợp đồng API. Điều này giảm lỗi sai tên biến, sai thứ tự tham số và sai chính tả route khi refactor.
+Keep route templates in a shared location if the client and server are in the same project or share an API contract. This reduces mistakes such as wrong variable names, swapped parameter orders, or route typos during refactoring.
 
-## 7. Dùng biến route với các kiểu tương tác RSocket
+## 7. Using Route Variables with RSocket Interaction Models
 
-`@DestinationVariable` chỉ làm nhiệm vụ bind biến từ route; nó không giới hạn handler vào một kiểu tương tác cụ thể. Kiểu trả về của handler biểu diễn response:
+`@DestinationVariable` is solely responsible for binding variables from the route; it does not restrict a handler to a specific interaction model. The handler's return type represents the response:
 
-| Kiểu handler | Tương tác thường dùng | Ví dụ |
+| Handler type | Typical interaction | Example |
 |---|---|---|
-| `Mono<T>` | Request-response | Lấy trạng thái một thiết bị. |
-| `Flux<T>` | Request-stream | Theo dõi sự kiện của một thiết bị. |
-| `Mono<Void>` | Fire-and-forget | Gửi lệnh không cần response payload. |
-| `Flux<T>` nhận một `Flux<Command>` | Request-channel | Nhận chuỗi lệnh và trả chuỗi cập nhật. |
+| `Mono<T>` | Request-response | Fetch the status of a device. |
+| `Flux<T>` | Request-stream | Watch events of a device. |
+| `Mono<Void>` | Fire-and-forget | Send a command without needing a response payload. |
+| `Flux<T>` accepting a `Flux<Command>` | Request-channel | Receive a stream of commands and return a stream of updates. |
 
-Ví dụ request-stream:
+Request-stream example:
 
 ```java
 @MessageMapping("devices.{deviceId}.telemetry")
@@ -205,7 +205,7 @@ public Flux<Telemetry> telemetry(
 }
 ```
 
-Ví dụ request-channel:
+Request-channel example:
 
 ```java
 @MessageMapping("devices.{deviceId}.control")
@@ -216,20 +216,20 @@ public Flux<ControlUpdate> control(
 }
 ```
 
-Trong cả hai trường hợp, route variable được xác định khi tương tác được mở. Các payload tiếp theo của stream/channel thuộc cùng tương tác; client không gửi lại route cho từng phần tử.
+In both cases, route variables are resolved when the interaction is opened. Subsequent payloads of the stream/channel belong to the same interaction; the client does not resend the route for each element.
 
-## 8. Khác biệt giữa DestinationVariable, Payload và Header
+## 8. Differences Between DestinationVariable, Payload, and Header
 
-Spring có các annotation cho những nguồn dữ liệu khác nhau trong message:
+Spring provides annotations for different data sources in a message:
 
-| Annotation/Tham số | Nguồn dữ liệu | Dùng khi |
+| Annotation/Parameter | Data source | When to use |
 |---|---|---|
-| `@DestinationVariable` | Biến được trích từ route template | Chọn tài nguyên/đích như `deviceId`, `tenantId`. |
-| `@Payload` | Data payload sau khi message codec chuyển đổi | Nhận DTO hoặc nội dung nghiệp vụ. |
-| `@Header` | Một header/metadata đã được extractor ánh xạ | Nhận trace ID, correlation ID hoặc metadata tùy chỉnh. |
-| `@Headers` | Tập hợp message headers | Cần đọc nhiều header đã được ánh xạ. |
+| `@DestinationVariable` | Variable extracted from the route template | Select a resource/destination such as `deviceId`, `tenantId`. |
+| `@Payload` | Data payload after message codec conversion | Receive a DTO or business content. |
+| `@Header` | A header/metadata entry mapped by an extractor | Receive trace ID, correlation ID, or custom metadata. |
+| `@Headers` | Collection of message headers | Need to read multiple mapped headers. |
 
-Ví dụ kết hợp:
+Combined example:
 
 ```java
 @MessageMapping("tenants.{tenantId}.orders.{orderId}.events")
@@ -243,35 +243,35 @@ public Flux<OrderEvent> events(
 }
 ```
 
-`@Header` chỉ hoạt động khi metadata tương ứng đã được giải mã/ánh xạ vào message headers, ví dụ qua cấu hình metadata extractor. Không nhầm một biến route với custom metadata: route thuộc routing metadata, còn metadata tùy chỉnh cần MIME type và decoder/extractor tương ứng.
+`@Header` only works when the corresponding metadata has been decoded/mapped into message headers, for example via metadata extractor configuration. Do not confuse a route variable with custom metadata: routes belong to routing metadata, while custom metadata requires its own MIME type and decoder/extractor.
 
-## 9. Route không khớp và lỗi chuyển đổi
+## 9. Unmatched Routes and Conversion Errors
 
-Có hai nhóm lỗi cần phân biệt:
+Distinguish between two groups of errors:
 
-**Không tìm được handler phù hợp:** route gửi lên không khớp mapping hoặc thiếu/thừa segment cần thiết. Khi đó method có `@DestinationVariable` không được gọi. Cần kiểm tra route template, separator, wildcard và route thực tế mà requester tạo.
+**No matching handler found:** the sent route does not match any mapping or is missing/has extra segments. In this case, the method with `@DestinationVariable` is not invoked. Check the route template, separator, wildcards, and the actual route produced by the requester.
 
-**Route khớp nhưng bind tham số thất bại:** route được chọn nhưng giá trị không chuyển đổi được sang kiểu tham số. Ví dụ `{orderId}` nhận chuỗi `abc` trong khi handler yêu cầu `long`. Method có thể không được gọi vì lỗi xảy ra trong bước resolve argument.
+**Route matched but parameter binding failed:** the route was selected, but the value could not be converted to the parameter type. For example, `{orderId}` receives the string `abc` when the handler expects `long`. The method may not be called because the failure happens during argument resolution.
 
-Ví dụ route hợp lệ:
+Example of a valid route:
 
 ```text
 orders.1024.summary
 ```
 
-Ví dụ route không hợp lệ với kiểu `long`:
+Example of an invalid route for type `long`:
 
 ```text
 orders.not-a-number.summary
 ```
 
-Nên kiểm thử hai trường hợp riêng. Lỗi không khớp route thường liên quan đến mapping; lỗi chuyển đổi liên quan đến dữ liệu biến và conversion service.
+Test both cases separately. Route-mismatch errors usually relate to mapping; conversion errors relate to variable data and the conversion service.
 
-## 10. Validation và kiểm soát truy cập
+## 10. Validation and Access Control
 
-Bind thành công chỉ có nghĩa giá trị chuyển đổi được sang kiểu Java. Nó không chứng minh rằng giá trị hợp lệ về nghiệp vụ hoặc caller có quyền truy cập tài nguyên đó.
+Successful binding only means the value could be converted to the Java type. It does not prove that the value is business-valid or that the caller has permission to access that resource.
 
-Ví dụ kiểm tra quyền truy cập:
+Example of an access control check:
 
 ```java
 @MessageMapping("tenants.{tenantId}.devices.{deviceId}.status")
@@ -288,21 +288,21 @@ public Mono<DeviceStatus> status(
 }
 ```
 
-Đây là ví dụ minh họa luồng kiểm tra; kiểu `Principal` và cách cung cấp identity phụ thuộc cấu hình xác thực của ứng dụng. Hãy bảo đảm thông tin principal đến từ cơ chế bảo mật đáng tin cậy, không lấy quyền từ một route variable do client tự chọn.
+This is an example illustrating the authorization flow; the `Principal` type and how identity is supplied depend on the application's authentication configuration. Ensure the principal information comes from a trusted security mechanism, and do not derive permissions from a route variable chosen by the client.
 
-Các nguyên tắc cần giữ:
+Principles to maintain:
 
-1. Xác thực caller độc lập với giá trị route.
-2. Kiểm tra caller có quyền trên đúng tenant và tài nguyên đã bind.
-3. Không coi UUID khó đoán là cơ chế phân quyền.
-4. Giới hạn độ dài và định dạng của các segment route nếu ứng dụng có yêu cầu.
-5. Không đưa token hoặc dữ liệu cá nhân nhạy cảm vào route vì route có thể xuất hiện trong log và trace.
+1. Authenticate the caller independently of route values.
+2. Verify the caller has permission on the exact bound tenant and resource.
+3. Do not treat unpredictable UUIDs as an authorization mechanism.
+4. Limit the length and format of route segments if required by the application.
+5. Do not put tokens or sensitive personal data into routes because routes may appear in logs and traces.
 
-Nếu dùng Bean Validation cho tham số handler, cấu hình method validation theo phiên bản Spring và ứng dụng đang dùng. Dù có validation annotation, vẫn cần kiểm tra quyền truy cập ở tầng service hoặc security phù hợp.
+If using Bean Validation for handler parameters, configure method validation according to your Spring version and application setup. Even with validation annotations, access control checks are still required at the service or security layer.
 
-## 11. Quy tắc thiết kế route template
+## 11. Rules for Designing Route Templates
 
-Một route dễ bảo trì nên có cấu trúc ổn định, thể hiện rõ tài nguyên và hành động:
+A maintainable route should have a stable structure that clearly expresses the resource and action:
 
 ```text
 devices.{deviceId}.status
@@ -311,30 +311,30 @@ tenants.{tenantId}.orders.{orderId}.summary
 tenants.{tenantId}.devices.{deviceId}.commands
 ```
 
-Một số khuyến nghị:
+Some recommendations:
 
-- Dùng tên biến mô tả vai trò, như `{deviceId}` thay vì `{id}` nếu route có nhiều định danh.
-- Giữ cùng một thứ tự biến ở client và server.
-- Chọn kiểu dữ liệu ổn định cho identifier; UUID hoặc số nguyên thường dễ kiểm tra hơn chuỗi tự do.
-- Tránh nhúng nội dung tùy ý hoặc dữ liệu lớn vào route; dùng payload cho dữ liệu đó.
-- Tránh đặt route variable chứa separator của route matcher nếu không có quy tắc escape rõ ràng.
-- Quản lý route template như hợp đồng API và kiểm thử khi đổi tên hoặc cấu trúc segment.
+- Use descriptive variable names reflecting their role, such as `{deviceId}` instead of `{id}` when a route has multiple identifiers.
+- Keep the same variable order on both client and server.
+- Choose stable data types for identifiers; UUIDs or integers are usually easier to validate than free-form strings.
+- Avoid embedding arbitrary content or large data in the route; use the payload for that data.
+- Avoid placing route variables containing the route matcher's separator unless explicit escaping rules exist.
+- Manage route templates as an API contract and test whenever renaming or changing segment structure.
 
-Route matcher và separator có thể được cấu hình trong ứng dụng. Hãy dùng cùng quy ước giữa requester và responder; không giả định mọi ứng dụng Spring RSocket đều dùng dấu chấm hoặc dấu gạch chéo theo cùng cách nếu đã tùy chỉnh matcher.
+The route matcher and separator can be configured in the application. Use the same convention between requester and responder; do not assume every Spring RSocket application uses dots or slashes in the same way if a custom matcher has been configured.
 
-## 12. Kiểm thử @DestinationVariable
+## 12. Testing @DestinationVariable
 
-Nên có kiểm thử tích hợp với requester và responder để xác minh cả việc tạo route lẫn bind tham số:
+Integration tests with a requester and responder should verify both route construction and parameter binding:
 
-1. Gửi route với một biến hợp lệ và xác minh handler nhận đúng giá trị.
-2. Gửi route với nhiều biến và xác minh từng giá trị không bị đảo thứ tự.
-3. Gửi giá trị chuyển đổi được sang `UUID` hoặc số nguyên.
-4. Gửi giá trị sai định dạng và xác minh lỗi binding được truyền về requester.
-5. Gửi route không khớp template và xác minh handler không bị gọi nhầm.
-6. Gửi route đúng nhưng caller không có quyền; xác minh bị từ chối ở bước authorization.
-7. Kết hợp route variable với payload DTO và metadata header để xác minh ba nguồn được bind độc lập.
+1. Send a route with one valid variable and verify the handler receives the exact value.
+2. Send a route with multiple variables and verify none of the values are swapped in order.
+3. Send values convertible to `UUID` or integers.
+4. Send malformed values and verify binding errors are propagated to the requester.
+5. Send a route that does not match the template and verify the handler is not called mistakenly.
+6. Send a valid route where the caller lacks permission; verify rejection at the authorization step.
+7. Combine route variables with a DTO payload and metadata header to verify all three sources bind independently.
 
-Ví dụ kiểm thử publisher bằng StepVerifier:
+Example of testing a publisher with StepVerifier:
 
 ```java
 StepVerifier.create(
@@ -345,21 +345,21 @@ StepVerifier.create(
     .verifyComplete();
 ```
 
-Test cần khởi tạo server test với mapping `devices.{deviceId}.status` và một fixture có trạng thái xác định. Nếu test chỉ kiểm tra method Java trực tiếp, nó không xác minh được route matcher hoặc argument resolver đã bind biến đúng.
+The test must initialize a test server with the `devices.{deviceId}.status` mapping and a fixture with deterministic state. If a test only invokes the Java method directly, it does not verify that the route matcher or argument resolver binds the variable properly.
 
-## 13. Lỗi thường gặp
+## 13. Common Errors
 
-| Lỗi | Nguyên nhân | Cách xử lý |
+| Error | Cause | How to fix |
 |---|---|---|
-| Tên trong `@DestinationVariable` khác template | Spring không lấy đúng biến route. | Đồng bộ tên `{variable}` và annotation. |
-| Thứ tự đối số `route(...)` bị đảo | Giá trị được gắn vào segment không như mong đợi. | Đối chiếu thứ tự biến trong template. |
-| Không giữ tên tham số khi biên dịch nhưng bỏ tên annotation | Spring có thể không khám phá được tên tham số. | Ghi rõ `@DestinationVariable("name")`. |
-| Dùng kiểu `UUID`/`long` nhưng gửi chuỗi sai định dạng | Conversion thất bại trước khi gọi handler. | Validate format ở client và xử lý lỗi binding. |
-| Đưa DTO lớn vào route | Route metadata trở nên khó quản lý và không đúng mục đích. | Đưa nội dung nghiệp vụ vào payload. |
-| Dùng route variable như cơ chế phân quyền | Caller có thể tự chọn ID tài nguyên khác. | Kiểm tra authorization với principal đã xác thực. |
-| Nhầm route variable với custom metadata | Đọc sai nguồn dữ liệu và cấu hình decoder. | Dùng `@DestinationVariable` cho route, `@Header` cho metadata đã extract. |
-| Test handler trực tiếp rồi kết luận route binding đúng | Bỏ qua route matcher và argument resolver. | Bổ sung kiểm thử requester-responder tích hợp. |
+| Name in `@DestinationVariable` differs from template | Spring cannot extract the right route variable. | Synchronize `{variable}` and annotation names. |
+| Argument order in `route(...)` is swapped | Values are bound to unexpected segments. | Match the variable order in the template. |
+| Parameter names not retained at compile time while omitting annotation name | Spring may fail to discover the parameter name. | Specify `@DestinationVariable("name")` explicitly. |
+| Using `UUID`/`long` type but sending malformed string | Conversion fails before calling the handler. | Validate format on the client and handle binding errors. |
+| Putting large DTOs in the route | Route metadata becomes unwieldy and misused. | Move business content into the payload. |
+| Using route variables as authorization | Callers can pick another resource ID. | Check authorization against the authenticated principal. |
+| Confusing route variables with custom metadata | Reading the wrong data source and decoder setup. | Use `@DestinationVariable` for routes, `@Header` for extracted metadata. |
+| Testing handlers directly and assuming route binding works | Bypasses route matcher and argument resolver. | Add integrated requester-responder tests. |
 
-## Kết luận
+## Conclusion
 
-`@DestinationVariable` liên kết một biến trong route template của `@MessageMapping` với tham số Java của handler. Requester truyền các giá trị theo thứ tự template qua `RSocketRequester.route(...)`; Spring khớp route, trích biến và chuyển đổi sang kiểu tham số nếu có converter phù hợp. Hãy dùng route variable cho định danh và lựa chọn đích, payload cho nội dung nghiệp vụ, header cho metadata đã được ánh xạ. Ghi rõ tên biến, kiểm tra lỗi chuyển đổi, xác thực quyền truy cập tài nguyên và kiểm thử qua kết nối RSocket thật để bảo đảm việc định tuyến hoạt động đúng.
+`@DestinationVariable` binds a variable in an `@MessageMapping` route template to a Java handler parameter. The requester passes values in template order via `RSocketRequester.route(...)`; Spring matches the route, extracts variables, and converts them to the parameter types if suitable converters exist. Use route variables for identifiers and target selection, payloads for business content, and headers for mapped metadata. Specify variable names explicitly, handle conversion errors, verify resource access permissions, and test over real RSocket connections to ensure routing works properly.

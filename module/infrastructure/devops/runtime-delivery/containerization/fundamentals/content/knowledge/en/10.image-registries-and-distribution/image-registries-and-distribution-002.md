@@ -1,33 +1,33 @@
-# Phân biệt registry công khai, registry riêng và registry chạy cục bộ
+# Distinguishing Public, Private, and Local Registries
 
-Trong chương **Registry và phân phối image có kiểm soát**, bài học này phân biệt ba cách cung cấp container image: registry công khai, registry riêng và registry chạy cục bộ. Cả ba đều có thể lưu trữ và phân phối image theo giao thức tương thích OCI/Docker, nhưng khác nhau về quyền truy cập, vị trí triển khai, trách nhiệm vận hành và cách kiểm soát dữ liệu.
+In the **Controlled Image Registries and Distribution** chapter, this lesson distinguishes three ways of providing container images: public registries, private registries, and local registries. All three can store and distribute images over OCI/Docker-compatible protocols, but they differ in access permissions, deployment location, operational responsibility, and data control.
 
-Trong module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**, người học tìm hiểu cách container đóng gói và cô lập ứng dụng thông qua image, layers, runtime, namespaces và cgroups; phân biệt container với máy ảo; đồng thời thực hành xây dựng, phân phối và chạy image, quản lý mạng, lưu trữ, tài nguyên, bảo mật và vòng đời triển khai. Chọn đúng loại registry giúp image đến được đúng môi trường, đúng người dùng và đúng phiên bản, đồng thời kiểm soát được quyền push/pull và nguồn gốc artifact.
+In the **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module, learners study how containers package and isolate applications via images, layers, runtimes, namespaces, and cgroups; distinguish containers from virtual machines; and practice building, distributing, and running images while managing networking, storage, resources, security, and deployment lifecycles. Choosing the right type of registry ensures images reach the right environment, the right users, and the right version while controlling push/pull permissions and artifact provenance.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Giải thích registry, repository, image tag, manifest, blob và digest.
-- Phân biệt registry công khai với registry riêng theo chính sách truy cập.
-- Nhận diện registry chạy cục bộ và phân biệt nó với local image store của Docker hoặc Podman.
-- Chọn loại registry phù hợp cho phát triển, kiểm thử, CI/CD và phát hành production.
-- Tag, push và pull image qua registry bằng Docker CLI.
-- Thiết lập một registry cục bộ phục vụ thử nghiệm và lưu trữ dữ liệu bền vững.
-- Hiểu vai trò của authentication, authorization, TLS, secret và credential helper.
-- Đánh giá các yếu tố vận hành như tính sẵn sàng, backup, retention, scanning, signing và replication.
+- Explain registry, repository, image tag, manifest, blob, and digest.
+- Distinguish a public registry from a private registry based on access policies.
+- Identify a locally run registry and distinguish it from the local image store of Docker or Podman.
+- Choose the appropriate registry type for development, testing, CI/CD, and production releases.
+- Tag, push, and pull images through a registry using the Docker CLI.
+- Set up a local registry for experimentation with persistent data storage.
+- Understand the roles of authentication, authorization, TLS, secrets, and credential helpers.
+- Evaluate operational factors such as availability, backup, retention, scanning, signing, and replication.
 
-## 1. Registry là gì?
+## 1. What Is a Registry?
 
-Container registry là dịch vụ lưu trữ, tra cứu và phân phối container image. Registry nhận image từ quy trình build hoặc client qua thao tác push, sau đó cung cấp image cho máy khác qua thao tác pull. Registry thường hỗ trợ manifest, image index, metadata và các blob chứa filesystem layer.
+A container registry is a service that stores, indexes, and distributes container images. A registry receives images from a build process or client via a push operation, and then provides images to other machines via a pull operation. Registries typically support manifests, image indexes, metadata, and blobs containing filesystem layers.
 
-Một image reference thường có cấu trúc:
+An image reference typically has the structure:
 
 ~~~text
 [REGISTRY_HOST[:PORT]/]NAMESPACE/REPOSITORY[:TAG]
 ~~~
 
-Ví dụ:
+Examples:
 
 ~~~text
 docker.io/library/nginx:1.27
@@ -36,74 +36,74 @@ registry.example.com/platform/orders-api:2.4.1
 localhost:5000/dev/orders-api:2.4.1
 ~~~
 
-Các phần có ý nghĩa:
+Meaning of each component:
 
-- **Registry host:** địa chỉ dịch vụ registry, ví dụ docker.io, ghcr.io, registry.example.com hoặc localhost:5000.
-- **Namespace:** nhóm, tổ chức hoặc tài khoản sở hữu repository. Một số registry có quy ước namespace riêng.
-- **Repository:** tên tập hợp các image liên quan, thường đại diện cho một ứng dụng hoặc thành phần.
-- **Tag:** nhãn dễ đọc trỏ đến một image hoặc manifest, ví dụ 2.4.1, staging hoặc latest.
+- **Registry host:** address of the registry service, such as `docker.io`, `ghcr.io`, `registry.example.com`, or `localhost:5000`.
+- **Namespace:** group, organization, or account owning the repository. Some registries have their own namespace conventions.
+- **Repository:** name of a collection of related images, typically representing an application or component.
+- **Tag:** human-readable label pointing to an image or manifest, such as `2.4.1`, `staging`, or `latest`.
 
-Nếu không ghi registry host, Docker CLI thường áp dụng registry mặc định là Docker Hub. Ví dụ nginx:1.27 được hiểu theo repository trên Docker Hub.
+If the registry host is omitted, the Docker CLI usually defaults to Docker Hub. For example, `nginx:1.27` is interpreted as a repository on Docker Hub.
 
-### Registry, repository và image khác nhau thế nào?
+### How Do Registry, Repository, and Image Differ?
 
-| Khái niệm | Vai trò | Ví dụ |
+| Concept | Role | Example |
 |---|---|---|
-| Registry | Dịch vụ cung cấp API lưu trữ và phân phối | Docker Hub, GHCR, registry nội bộ |
-| Repository | Không gian lưu các phiên bản image cùng tên | platform/orders-api |
-| Image manifest | Mô tả config và các layer của một image | Manifest cho linux/amd64 |
-| Image index | Tập hợp manifest theo platform | Image đa nền tảng amd64 và arm64 |
-| Blob | Dữ liệu nội dung như layer hoặc config | Layer nén và config JSON |
-| Tag | Tên tham chiếu có thể thay đổi | 2.4.1, stable |
-| Digest | Định danh dựa trên nội dung | sha256:... |
+| Registry | Service providing storage and distribution APIs | Docker Hub, GHCR, internal registry |
+| Repository | Space storing versions of an image with the same name | platform/orders-api |
+| Image manifest | Describes the config and layers of an image | Manifest for linux/amd64 |
+| Image index | Collection of manifests by platform | Multi-platform image for amd64 and arm64 |
+| Blob | Content data such as layers or config | Compressed layers and config JSON |
+| Tag | Mutable reference name | 2.4.1, stable |
+| Digest | Content-based identifier | sha256:... |
 
-Registry không nhất thiết lưu một file image đơn lẻ. Nó lưu các thành phần theo cấu trúc manifest và blob. Khi client pull image, engine lấy manifest phù hợp rồi tải các blob cần thiết; những layer đã có cục bộ có thể được tái sử dụng.
+A registry does not necessarily store a single monolithic image file. It stores components using a manifest and blob structure. When a client pulls an image, the engine retrieves the matching manifest and downloads the required blobs; layers already present locally can be reused.
 
-## 2. Ba khái niệm cần tách biệt: công khai, riêng và cục bộ
+## 2. Three Concepts to Separate: Public, Private, and Local
 
-Ba thuật ngữ trong bài mô tả các khía cạnh khác nhau:
+The three terms in this lesson describe different dimensions:
 
-- **Công khai (public):** nhấn mạnh chính sách hiển thị và quyền truy cập. Người dùng có thể pull image công khai theo điều kiện của dịch vụ; push thường vẫn cần xác thực và quyền ghi.
-- **Riêng (private):** nhấn mạnh quyền truy cập bị giới hạn cho tài khoản, nhóm hoặc hệ thống được cấp quyền. Registry private có thể do nhà cung cấp cloud vận hành hoặc do tổ chức tự host.
-- **Cục bộ (local):** nhấn mạnh vị trí triển khai hoặc phạm vi mạng. Registry chạy trên máy developer, máy trong LAN hoặc server nội bộ. Nó có thể yêu cầu đăng nhập hoặc chỉ cho phép truy cập trong mạng riêng.
+- **Public:** emphasizes visibility and access policy. Users can pull public images under the service's terms; pushing usually still requires authentication and write permissions.
+- **Private:** emphasizes access restricted to authorized accounts, groups, or systems. A private registry can be cloud-hosted by a provider or self-hosted by an organization.
+- **Local:** emphasizes deployment location or network scope. The registry runs on a developer machine, a LAN host, or an internal server. It may still require login or allow access only within a private network.
 
-Vì vậy, ba loại này không phải lúc nào cũng loại trừ nhau. Một registry chạy cục bộ có thể là private vì chỉ mở trong LAN và yêu cầu xác thực. Một dịch vụ registry do cloud cung cấp có thể có repository public lẫn private.
+Therefore, these three categories are not always mutually exclusive. A locally run registry can be private because it is only exposed on a LAN and requires authentication. A cloud-hosted registry service can contain both public and private repositories.
 
-## 3. Registry công khai
+## 3. Public Registries
 
-Registry công khai cho phép cộng đồng hoặc người dùng bên ngoài tổ chức truy cập image theo chính sách public của repository. Đây là nơi phổ biến để phân phối image nền, image mã nguồn mở, công cụ phát triển và artifact được công bố rộng rãi.
+A public registry allows the community or users outside the organization to access images under the repository's public policy. It is commonly used to distribute base images, open-source images, developer tools, and publicly released artifacts.
 
-Ví dụ dịch vụ có thể cung cấp repository public:
+Examples of services that can provide public repositories:
 
-- **Docker Hub:** registry phổ biến, có repository public và private.
-- **GitHub Container Registry (GHCR):** registry tích hợp với hệ sinh thái GitHub, hỗ trợ package public hoặc private.
-- **Quay.io:** dịch vụ registry có thể dùng cho repository công khai và riêng.
-- **Các registry public khác:** do dự án hoặc nhà cung cấp xây dựng theo OCI Distribution.
+- **Docker Hub:** widely used registry offering public and private repositories.
+- **GitHub Container Registry (GHCR):** registry integrated with the GitHub ecosystem, supporting public or private packages.
+- **Quay.io:** registry service usable for public and private repositories.
+- **Other public registries:** operated by projects or providers compliant with OCI Distribution.
 
-### Đặc điểm
+### Characteristics
 
-- Người dùng có thể pull image mà không cần được cấp quyền riêng nếu repository được công khai và dịch vụ cho phép anonymous pull.
-- Push thường cần đăng nhập và quyền ghi vào namespace/repository.
-- Image public có thể được dùng làm base image hoặc dependency trong Dockerfile.
-- Dịch vụ có thể áp dụng rate limit, quota, giới hạn dung lượng hoặc điều khoản sử dụng.
-- Người phát hành cần quan tâm đến tên repository, tag, digest, giấy phép và thông tin nguồn gốc.
+- Users can pull images without explicit permissions if the repository is public and the service permits anonymous pulls.
+- Pushing generally requires logging in and having write access to the namespace/repository.
+- Public images can be used as base images or dependencies in a Dockerfile.
+- Services may enforce rate limits, quotas, storage caps, or terms of service.
+- Publishers must pay attention to repository naming, tags, digests, licenses, and provenance details.
 
-### Ví dụ pull image công khai
+### Example: Pulling a Public Image
 
 ~~~bash
 docker pull nginx:1.27
 docker pull alpine:3.20
 ~~~
 
-Docker hiểu hai tham chiếu trên thuộc registry mặc định. Có thể ghi đầy đủ host:
+Docker interprets these two references as belonging to the default registry. You can also write the full host:
 
 ~~~bash
 docker pull docker.io/library/nginx:1.27
 ~~~
 
-### Push image lên repository public
+### Pushing an Image to a Public Repository
 
-Giả sử có quyền ghi vào namespace example-team:
+Assuming you have write permission to the `example-team` namespace:
 
 ~~~bash
 docker login
@@ -111,43 +111,43 @@ docker tag orders-api:2.4.1 example-team/orders-api:2.4.1
 docker push example-team/orders-api:2.4.1
 ~~~
 
-Lệnh docker login xác thực với registry mặc định. Repository phải thuộc namespace mà tài khoản được phép push. Một repository public không có nghĩa mọi người đều được quyền ghi image vào đó.
+The `docker login` command authenticates with the default registry. The repository must belong to a namespace the account is permitted to push to. A public repository does not mean everyone has permission to write images to it.
 
-### Khi nào nên dùng public registry?
+### When Should You Use a Public Registry?
 
-- Phân phối image nền hoặc công cụ mã nguồn mở.
-- Chia sẻ image demo, workshop hoặc bài thực hành.
-- Phát hành sản phẩm container cho khách hàng hoặc cộng đồng.
-- Công bố image cần được nhiều môi trường độc lập pull.
+- Distributing base images or open-source tools.
+- Sharing demo, workshop, or lab exercise images.
+- Publishing container products for customers or the community.
+- Publishing images that need to be pulled by many independent environments.
 
-Không nên đẩy image chứa source nội bộ, secret, dữ liệu khách hàng hoặc cấu hình riêng lên repository public. Trước khi công bố, cần kiểm tra layer và metadata vì xóa file ở layer sau không loại bỏ nội dung nhạy cảm đã được ghi ở layer trước.
+Never push images containing internal source code, secrets, customer data, or private configuration to a public repository. Before publishing, inspect layers and metadata because deleting a file in a later layer does not remove sensitive content written in an earlier layer.
 
-## 4. Registry riêng (private registry)
+## 4. Private Registries
 
-Private registry giới hạn quyền truy cập theo danh tính hoặc policy. Dịch vụ có thể được nhà cung cấp cloud vận hành hoặc do tổ chức tự triển khai. Ví dụ gồm Amazon Elastic Container Registry (ECR), Azure Container Registry (ACR), Google Artifact Registry, GitLab Container Registry và các triển khai tương thích OCI như Harbor.
+A private registry restricts access based on identity or policy. The service may be operated by a cloud provider or self-hosted by an organization. Examples include Amazon Elastic Container Registry (ECR), Azure Container Registry (ACR), Google Artifact Registry, GitLab Container Registry, and OCI-compliant deployments such as Harbor.
 
-### Đặc điểm
+### Characteristics
 
-- Người dùng hoặc workload cần được xác thực trước khi pull hoặc push theo policy.
-- Quyền đọc và ghi có thể được cấp riêng theo repository, project, namespace hoặc nhóm.
-- Có thể tích hợp với IAM, SSO, service account, token hoặc cơ chế xác thực của nền tảng.
-- Tổ chức kiểm soát khả năng hiển thị, retention, audit, vulnerability scanning và replication theo tính năng dịch vụ.
-- Registry private phù hợp để lưu image ứng dụng nội bộ, image đã kiểm thử và artifact phát hành.
+- Users or workloads must authenticate before pulling or pushing according to policy.
+- Read and write permissions can be granted separately per repository, project, namespace, or group.
+- Can integrate with IAM, SSO, service accounts, tokens, or the platform's authentication mechanism.
+- Organizations control visibility, retention, auditing, vulnerability scanning, and replication depending on service features.
+- Private registries are suited for storing internal application images, tested images, and release artifacts.
 
-Private không đồng nghĩa registry phải nằm trong datacenter của tổ chức. Một registry cloud-hosted vẫn là private nếu repository chỉ dành cho danh tính được cấp quyền.
+Private does not mean the registry must reside in the organization's own data center. A cloud-hosted registry is still private if its repositories are restricted to authorized identities.
 
-### Đăng nhập và pull image private
+### Logging In and Pulling a Private Image
 
-Ví dụ với registry có host riêng:
+Example with a custom-hosted registry:
 
 ~~~bash
 docker login registry.example.com
 docker pull registry.example.com/platform/orders-api:2.4.1
 ~~~
 
-Docker CLI lưu thông tin xác thực theo cơ chế credential store/helper được cấu hình. Không nên chia sẻ file cấu hình Docker có credential hoặc token cho người khác.
+The Docker CLI stores authentication info according to the configured credential store/helper. Do not share Docker config files containing credentials or tokens with others.
 
-### Tag và push image private
+### Tagging and Pushing a Private Image
 
 ~~~bash
 docker tag orders-api:2.4.1 \
@@ -156,39 +156,39 @@ docker tag orders-api:2.4.1 \
 docker push registry.example.com/platform/orders-api:2.4.1
 ~~~
 
-Tên image phải chứa đúng registry host và repository path. Nếu tag chỉ là orders-api:2.4.1, Docker sẽ hiểu đây là image thuộc registry mặc định, không phải registry riêng.
+The image name must include the exact registry host and repository path. If the tag is simply `orders-api:2.4.1`, Docker treats it as belonging to the default registry rather than the private registry.
 
-### Quyền đọc và quyền ghi
+### Read and Write Permissions
 
-Một mô hình quyền thường gặp:
+A typical permission model:
 
-| Danh tính | Quyền phù hợp |
+| Identity | Appropriate permissions |
 |---|---|
-| Developer | Pull image nền và push image vào repository phát triển được cấp |
-| CI build identity | Push vào repository của ứng dụng, đọc base image cần thiết |
-| Runtime node | Chỉ pull image được phép triển khai |
-| Release manager | Quản lý tag phát hành hoặc promotion theo quy trình |
-| Registry administrator | Quản lý cấu hình, policy, storage và người dùng |
+| Developer | Pull base images and push images to assigned development repositories |
+| CI build identity | Push to the application's repository, read required base images |
+| Runtime node | Pull only approved deployable images |
+| Release manager | Manage release tags or promotions according to workflow |
+| Registry administrator | Manage configuration, policies, storage, and users |
 
-Không cấp quyền administrator cho mọi pipeline hoặc runtime node. CI thường chỉ cần quyền push vào một số repository; node chạy ứng dụng thường chỉ cần pull.
+Do not grant administrator permissions to every pipeline or runtime node. CI typically only needs push access to specific repositories; nodes running applications typically only need pull access.
 
-## 5. Registry chạy cục bộ (local registry)
+## 5. Local Registries
 
-Local registry là một registry service được triển khai trên máy cá nhân, máy chủ trong LAN hoặc môi trường phát triển nội bộ. Nó cung cấp endpoint registry thật, cho phép Docker/Podman push và pull image qua giao thức registry.
+A local registry is a registry service deployed on a personal workstation, a LAN server, or an internal development environment. It exposes a real registry endpoint, allowing Docker/Podman to push and pull images over the registry protocol.
 
-Một local registry hữu ích khi:
+A local registry is useful when:
 
-- Thực hành push/pull mà không cần công bố image ra Internet.
-- Kiểm thử pipeline build và deploy.
-- Chia sẻ image giữa các máy trong mạng phát triển.
-- Thử nghiệm cấu hình registry, TLS và authentication.
-- Làm registry cache hoặc mirror trong môi trường lab.
+- Practicing push/pull workflows without publishing images to the Internet.
+- Testing build and deploy pipelines.
+- Sharing images among machines on a development network.
+- Experimenting with registry configuration, TLS, and authentication.
+- Acting as a registry cache or mirror in a lab environment.
 
-Local registry có thể chỉ lắng nghe trên loopback, ví dụ localhost:5000, hoặc mở trong mạng nội bộ bằng hostname/IP của server. Nếu nhiều máy cần truy cập, cần cấu hình DNS hoặc địa chỉ mạng, firewall, TLS và xác thực phù hợp.
+A local registry can listen solely on loopback, such as `localhost:5000`, or be exposed on an internal network via a server hostname/IP. If multiple machines need access, configure DNS or network addressing, firewall rules, TLS, and appropriate authentication.
 
-### Khởi chạy registry cục bộ để thử nghiệm
+### Starting a Local Registry for Testing
 
-Docker Distribution cung cấp image registry. Có thể chạy một registry lab:
+Docker Distribution provides the `registry` image. You can run a lab registry:
 
 ~~~bash
 docker volume create registry-data
@@ -201,161 +201,161 @@ docker run -d \
   registry:2
 ~~~
 
-Lệnh này:
+This command:
 
-- Tạo named volume registry-data để dữ liệu registry tồn tại sau khi container registry được thay thế.
-- Chạy dịch vụ registry trên cổng 5000 trong container.
-- Publish cổng 5000 ra host.
-- Đặt restart policy để registry được khởi động lại theo quy tắc Docker.
+- Creates the named volume `registry-data` so registry data persists if the registry container is replaced.
+- Runs the registry service on port 5000 inside the container.
+- Publishes port 5000 to the host.
+- Sets a restart policy so the registry restarts according to Docker rules.
 
-Đây là cấu hình thực hành trên máy local. Khi mở registry cho máy khác hoặc dùng trong môi trường dùng chung, cần cấu hình TLS, authentication, network access và backup theo yêu cầu vận hành.
+This is a local lab configuration. When exposing a registry to other machines or using it in shared environments, configure TLS, authentication, network access, and backups per operational requirements.
 
-Kiểm tra container:
+Inspect the container:
 
 ~~~bash
 docker ps --filter name=local-registry
 docker logs local-registry
 ~~~
 
-Có thể kiểm tra endpoint API phiên bản:
+You can check the API version endpoint:
 
 ~~~bash
 curl http://localhost:5000/v2/
 ~~~
 
-Với registry hoạt động và chưa yêu cầu xác thực, endpoint thường trả về một JSON object rỗng hoặc phản hồi tương thích API. Mã HTTP và nội dung phản hồi cần được kiểm tra theo cấu hình registry.
+For a running registry without authentication required, the endpoint typically returns an empty JSON object or an API-compatible response. HTTP status codes and response bodies should be verified against the registry configuration.
 
-### Tag và push image vào local registry
+### Tagging and Pushing an Image to a Local Registry
 
-Giả sử image orders-api:2.4.1 đã có trong local image store:
+Assuming the image `orders-api:2.4.1` is already in the local image store:
 
 ~~~bash
 docker tag orders-api:2.4.1 localhost:5000/dev/orders-api:2.4.1
 docker push localhost:5000/dev/orders-api:2.4.1
 ~~~
 
-Sau đó pull lại bằng reference registry:
+Then pull it back using the registry reference:
 
 ~~~bash
 docker pull localhost:5000/dev/orders-api:2.4.1
 ~~~
 
-Kiểm tra tag cục bộ:
+Inspect local tags:
 
 ~~~bash
 docker image ls localhost:5000/dev/orders-api
 ~~~
 
-Địa chỉ localhost:5000 được hiểu theo góc nhìn của Docker daemon đang xử lý lệnh. Nếu CLI kết nối đến daemon từ xa, localhost có thể là máy chạy daemon chứ không phải máy đang mở terminal. Đây là nguyên nhân thường gặp khi push/pull local registry qua remote context.
+The address `localhost:5000` is resolved from the perspective of the Docker daemon processing the command. If the CLI connects to a remote daemon, `localhost` refers to the machine running the daemon rather than the machine where the terminal is open. This is a common cause of issues when pushing/pulling a local registry over a remote context.
 
-### Dừng và khởi động lại local registry
+### Stopping and Restarting the Local Registry
 
 ~~~bash
 docker stop local-registry
 docker start local-registry
 ~~~
 
-Named volume giữ dữ liệu registry độc lập với vòng đời container. Nếu xóa container nhưng vẫn giữ volume, có thể tạo lại registry container và gắn volume đó. Không xóa volume khi còn cần các image đã push.
+The named volume preserves registry data independently of the container lifecycle. If you remove the container while keeping the volume, you can recreate the registry container and attach that volume. Do not delete the volume while pushed images are still needed.
 
-## 6. Local registry khác local image store như thế nào?
+## 6. How Does a Local Registry Differ from a Local Image Store?
 
-Đây là điểm rất dễ nhầm:
+This is a very common point of confusion:
 
-- **Local image store:** nơi Docker Engine hoặc Podman lưu image trên máy để chạy container. Image có thể được build hoặc pull về mà không cần push lên registry.
-- **Local registry:** một dịch vụ registry có endpoint và API để client push/pull image. Dịch vụ có thể chạy ngay trên máy đó hoặc trên một server nội bộ.
+- **Local image store:** where Docker Engine or Podman stores images on the machine to run containers. Images can be built or pulled without pushing to a registry.
+- **Local registry:** a registry service with an endpoint and API for clients to push/pull images. The service can run on that same machine or on an internal server.
 
-Ví dụ build image:
+Example of building an image:
 
 ~~~bash
 docker build -t orders-api:2.4.1 .
 ~~~
 
-Image được tạo trong local image store. Lệnh này chưa đẩy image lên registry.
+The resulting image is created in the local image store. This command has not pushed the image to any registry.
 
-Gắn tag registry và push:
+Tagging with a registry and pushing:
 
 ~~~bash
 docker tag orders-api:2.4.1 localhost:5000/dev/orders-api:2.4.1
 docker push localhost:5000/dev/orders-api:2.4.1
 ~~~
 
-Lúc này image được truyền từ local image store lên registry service. Một máy khác có thể pull image từ registry nếu truy cập được endpoint và có quyền.
+Now the image is transferred from the local image store to the registry service. Another machine can pull the image from the registry if it can reach the endpoint and has permissions.
 
-| Hoạt động | Local image store | Local registry |
+| Operation | Local image store | Local registry |
 |---|---|---|
-| docker build | Lưu image đầu ra vào store theo output mặc định | Không tự nhận image |
-| docker run image:tag | Dùng image local nếu đã có hoặc pull từ registry theo quy tắc | Không được truy cập chỉ vì registry đang chạy |
-| docker tag | Tạo thêm local reference | Chưa gửi dữ liệu lên registry |
-| docker push | Đọc image từ store để gửi đi | Nhận manifest và blobs |
-| docker pull | Nhận image và lưu vào store | Cung cấp manifest và blobs |
-| Chia sẻ image cho máy khác | Không tự chia sẻ | Có thể chia sẻ qua endpoint mạng |
+| `docker build` | Stores output image in the store per default output | Does not automatically receive the image |
+| `docker run image:tag` | Uses local image if present or pulls from registry per rules | Not accessed merely because the registry is running |
+| `docker tag` | Adds another local reference | Does not send data to the registry |
+| `docker push` | Reads image from the store to send out | Receives manifests and blobs |
+| `docker pull` | Receives image and stores it in the store | Serves manifests and blobs |
+| Sharing images to other machines | Not shared automatically | Can be shared over a network endpoint |
 
-Nếu chỉ cần chạy container trên cùng một máy, local image store có thể đã đủ. Nếu cần một máy khác pull image hoặc cần kiểm thử luồng phân phối thực tế, cần registry service.
+If you only need to run containers on the same machine, the local image store may suffice. If another machine needs to pull the image or you need to test realistic distribution flows, a registry service is required.
 
-## 7. So sánh public, private và local registry
+## 7. Comparing Public, Private, and Local Registries
 
-| Tiêu chí | Registry công khai | Registry riêng | Registry chạy cục bộ |
+| Criterion | Public registry | Private registry | Local registry |
 |---|---|---|---|
-| Trọng tâm | Khả năng công bố và truy cập rộng | Kiểm soát danh tính và quyền | Vị trí triển khai gần môi trường phát triển |
-| Phạm vi truy cập | Internet hoặc mạng có thể truy cập dịch vụ | Người dùng/workload được cấp quyền | Loopback, LAN hoặc mạng nội bộ |
-| Authentication | Có thể cho anonymous pull; push thường cần login | Thường yêu cầu xác thực | Tùy cấu hình; có thể lab không auth hoặc private có auth |
-| Vận hành | Thường do nhà cung cấp quản lý | Cloud-hosted hoặc self-hosted | Thường do nhóm phát triển/vận hành quản lý |
-| Dữ liệu phù hợp | Image công bố, open source, base image | Image nội bộ và release artifact | Image thử nghiệm, pipeline lab, cache nội bộ |
-| Rủi ro chính | Lộ image ngoài ý muốn, rate limit, tag thay đổi | Quản lý quyền, secret, chi phí và retention | TLS/auth yếu, thiếu backup, single point of failure |
-| Chia sẻ giữa nhiều tổ chức | Thuận tiện nếu public | Theo quyền được cấp | Cần kết nối mạng và policy cụ thể |
-| Dùng production | Có thể dùng nếu phù hợp policy | Rất phổ biến | Chỉ phù hợp nếu được vận hành như dịch vụ production có kiểm soát |
+| Primary focus | Broad publication and accessibility | Identity and permission control | Deployment location close to development environment |
+| Access scope | Internet or networks able to reach the service | Authorized users/workloads | Loopback, LAN, or internal network |
+| Authentication | May allow anonymous pull; push usually requires login | Generally requires authentication | Depends on configuration; unauthenticated lab or authenticated private |
+| Operations | Typically provider-managed | Cloud-hosted or self-hosted | Typically managed by dev/ops teams |
+| Suitable data | Public images, open source, base images | Internal images and release artifacts | Test images, lab pipelines, internal cache |
+| Key risks | Unintended image exposure, rate limits, mutable tags | Permission/secret management, cost, and retention | Weak TLS/auth, lack of backup, single point of failure |
+| Cross-organization sharing | Convenient if public | Based on granted permissions | Requires network connectivity and specific policies |
+| Production use | Usable if compliant with policy | Very common | Suitable only if operated as a controlled production service |
 
-Một registry private có thể được host cục bộ; do đó khi lựa chọn, hãy xem xét hai câu hỏi riêng: image có được công khai không và registry nằm ở đâu/ai vận hành nó?
+A private registry can be hosted locally; therefore, when choosing, consider two separate questions: should the image be public, and where does the registry reside / who operates it?
 
-## 8. Authentication, authorization và TLS
+## 8. Authentication, Authorization, and TLS
 
-Registry lưu image có thể chứa mã ứng dụng, thư viện nội bộ và thông tin cấu hình. Bảo vệ registry cần nhiều lớp:
+A registry stores images that may contain application code, internal libraries, and configuration details. Protecting a registry requires multiple layers:
 
-### Authentication: xác định danh tính
+### Authentication: Verifying Identity
 
-Authentication trả lời câu hỏi “ai đang truy cập?”. Các cơ chế thường gặp:
+Authentication answers the question "who is accessing?". Common mechanisms:
 
 - Username/password.
-- Access token hoặc personal access token.
-- Service account cho CI/CD.
-- IAM identity hoặc workload identity của cloud.
-- SSO/OIDC thông qua nền tảng registry hoặc identity provider.
+- Access tokens or personal access tokens.
+- Service accounts for CI/CD.
+- Cloud IAM identities or workload identities.
+- SSO/OIDC through the registry platform or an identity provider.
 
-### Authorization: giới hạn hành động
+### Authorization: Restricting Actions
 
-Authorization trả lời câu hỏi “danh tính này được phép làm gì?”. Ví dụ:
+Authorization answers the question "what is this identity allowed to do?". Examples:
 
-- Pull repository A nhưng không được pull repository B.
-- Push vào repository phát triển nhưng không được ghi đè release.
-- Quản lý project nhưng không được thay đổi cấu hình registry toàn hệ thống.
+- Pull from repository A but not from repository B.
+- Push to a development repository but not overwrite releases.
+- Manage a project without modifying system-wide registry settings.
 
-Tách quyền pull và push giúp giảm tác động khi credential của runtime node bị lộ.
+Separating pull and push permissions limits blast radius if a runtime node's credentials are compromised.
 
-### TLS: bảo vệ kết nối
+### TLS: Protecting Connections
 
-TLS mã hóa lưu lượng và giúp client xác minh endpoint registry. Với registry truy cập qua mạng, nên dùng HTTPS với chứng chỉ được client tin cậy. Tránh gửi credential qua kết nối HTTP không được bảo vệ.
+TLS encrypts traffic and allows clients to verify the registry endpoint. For registries accessed over a network, use HTTPS with certificates trusted by clients. Avoid sending credentials over unprotected HTTP connections.
 
-Một số Docker Engine có cơ chế cấu hình insecure registry cho môi trường lab. Đây là ngoại lệ làm giảm bảo vệ kết nối; không nên áp dụng cho registry production hoặc mạng dùng chung. Cách đúng là cấu hình chứng chỉ TLS phù hợp và cài CA tin cậy cho client.
+Some Docker Engines allow configuring insecure registries for lab environments. This exception weakens connection security and should not be used for production registries or shared networks. The proper approach is to configure valid TLS certificates and install trusted CAs on clients.
 
-### Credential trong Docker CLI
+### Credentials in the Docker CLI
 
-Đăng nhập:
+Log in:
 
 ~~~bash
 docker login registry.example.com
 ~~~
 
-Đăng xuất:
+Log out:
 
 ~~~bash
 docker logout registry.example.com
 ~~~
 
-Trong môi trường tương tác, nên dùng credential helper hoặc secret store để bảo vệ thông tin xác thực. Trong CI/CD, lấy token từ secret manager hoặc cơ chế cấp credential ngắn hạn của nền tảng. Không commit credential vào repository, Dockerfile, build argument hoặc script được lưu trong source.
+In interactive environments, use a credential helper or secret store to protect credentials. In CI/CD, retrieve tokens from a secret manager or the platform's short-lived credential mechanism. Never commit credentials into repositories, Dockerfiles, build arguments, or scripts stored in source control.
 
-## 9. Phân phối image giữa các môi trường
+## 9. Distributing Images Across Environments
 
-Một luồng phân phối thường có các giai đoạn:
+A distribution flow typically includes these stages:
 
 ~~~mermaid
 flowchart LR
@@ -368,41 +368,41 @@ flowchart LR
     G --> H[Production nodes pull]
 ~~~
 
-Ví dụ:
+Example:
 
-1. CI build image từ commit đã xác định.
-2. Gắn tag commit và version.
-3. Push vào registry private.
-4. Môi trường test pull image theo tag hoặc digest.
-5. Sau khi kiểm thử và phê duyệt, release được triển khai bằng digest đã xác minh.
-6. Production node pull cùng artifact đã được kiểm thử.
+1. CI builds the image from a specific commit.
+2. Attach commit and version tags.
+3. Push to a private registry.
+4. The test environment pulls the image by tag or digest.
+5. After testing and approval, the release is deployed using the verified digest.
+6. Production nodes pull the exact same tested artifact.
 
-Không nên build lại image riêng cho production nếu mục tiêu là triển khai đúng artifact đã kiểm thử. Nên promote cùng image giữa các môi trường và thay đổi cấu hình runtime qua cơ chế triển khai.
+Do not rebuild a separate image for production if the goal is to deploy the exact artifact that was tested. Promote the same image across environments and vary runtime configuration through deployment mechanisms.
 
-### Push và pull
+### Push and Pull
 
 ~~~bash
-# Gắn tag đầy đủ registry
+# Tag with full registry reference
 docker tag orders-api:2.4.1 \
   registry.example.com/platform/orders-api:2.4.1
 
-# Push image lên registry
+# Push image to registry
 docker push registry.example.com/platform/orders-api:2.4.1
 
-# Pull image về máy khác
+# Pull image on another machine
 docker pull registry.example.com/platform/orders-api:2.4.1
 
-# Chạy container từ image đã pull
+# Run container from pulled image
 docker run --rm registry.example.com/platform/orders-api:2.4.1
 ~~~
 
-Máy pull cần DNS, network route, TLS trust và quyền truy cập phù hợp. Nếu repository private, client phải xác thực trước khi pull.
+The pulling machine needs DNS, network routing, TLS trust, and appropriate permissions. If the repository is private, the client must authenticate before pulling.
 
-## 10. Tag có thể thay đổi, digest xác định nội dung
+## 10. Tags Can Change, Digests Identify Content
 
-Registry thường cho phép nhiều tag tham chiếu đến cùng image. Tag như stable, staging hoặc latest có thể được cập nhật để trỏ tới artifact khác.
+Registries typically allow multiple tags to reference the same image. Tags like `stable`, `staging`, or `latest` can be updated to point to different artifacts.
 
-Ví dụ:
+Examples:
 
 ~~~text
 registry.example.com/platform/orders-api:2.4.1
@@ -410,134 +410,134 @@ registry.example.com/platform/orders-api:stable
 registry.example.com/platform/orders-api@sha256:...
 ~~~
 
-Tag phù hợp để tìm image theo quy ước phát hành. Digest phù hợp để xác định chính xác nội dung manifest. Trong triển khai production cần tính tái lập, nên lưu digest trong release record hoặc manifest triển khai.
+Tags are suitable for locating images by release convention. Digests are suitable for pinning the exact manifest content. In production deployments requiring reproducibility, record the digest in release records or deployment manifests.
 
-Kiểm tra manifest:
+Inspect a manifest:
 
 ~~~bash
 docker buildx imagetools inspect \
   registry.example.com/platform/orders-api:2.4.1
 ~~~
 
-Với image đa nền tảng, registry có thể lưu OCI image index trỏ đến manifest riêng cho từng platform. Digest của index và digest của manifest platform có thể khác nhau. Cần chọn đúng loại digest theo mục tiêu triển khai.
+For multi-platform images, a registry may store an OCI image index pointing to separate manifests per platform. The index digest and individual platform manifest digests can differ. Choose the right digest type according to deployment objectives.
 
-## 11. Registry mirror và pull-through cache
+## 11. Registry Mirrors and Pull-Through Caches
 
-Registry mirror hoặc pull-through cache giúp giảm tải đường truyền và tăng tốc pull image. Khi client yêu cầu image, mirror có thể lấy nội dung từ upstream registry và lưu cache để các lần pull sau không phải tải lại toàn bộ.
+A registry mirror or pull-through cache reduces external bandwidth usage and speeds up image pulls. When a client requests an image, the mirror fetches content from the upstream registry and caches it so subsequent pulls do not re-download everything.
 
-Lợi ích:
+Benefits:
 
-- Giảm độ trễ khi nhiều node dùng cùng base image.
-- Tiết kiệm băng thông ra Internet.
-- Giảm phụ thuộc trực tiếp vào upstream registry trong một số tình huống.
-- Có thể tập trung policy truy cập hoặc quan sát lưu lượng pull.
+- Reduced latency when multiple nodes use the same base images.
+- Saves outbound Internet bandwidth.
+- Reduces direct dependency on upstream registries in certain scenarios.
+- Centralizes access policies or observability over pull traffic.
 
-Giới hạn:
+Limitations:
 
-- Cache không nhất thiết chứa mọi image hoặc mọi tag.
-- Tag mutable có thể tạo vấn đề về freshness và cache invalidation.
-- Mirror không tự động trở thành nguồn phát hành chính thức.
-- Cần xác định hành vi khi upstream không truy cập được hoặc image chưa từng được cache.
-- Cần quản lý TLS, xác thực và retention cho cache.
+- The cache does not necessarily contain every image or every tag.
+- Mutable tags can introduce freshness and cache invalidation issues.
+- A mirror does not automatically become an official publishing source.
+- Behavior when upstream is unreachable or an image has never been cached must be defined.
+- TLS, authentication, and cache retention still require management.
 
-Không nên nhầm mirror với private registry chứa image do tổ chức build và phát hành. Mirror thường phục vụ truy xuất nội dung từ upstream; private registry nội bộ thường là nơi lưu artifact của tổ chức.
+Do not confuse a mirror with a private registry holding images built and published by the organization. Mirrors typically serve upstream content; internal private registries typically store organizational artifacts.
 
-## 12. Lưu trữ, retention và backup
+## 12. Storage, Retention, and Backup
 
-Registry là một phần của chuỗi cung ứng phần mềm. Khi registry mất dữ liệu hoặc hết dung lượng, pipeline build/push và môi trường triển khai có thể bị ảnh hưởng.
+A registry is part of the software supply chain. If a registry loses data or runs out of storage, build/push pipelines and deployment environments can be disrupted.
 
-Các khía cạnh vận hành cần xem xét:
+Operational aspects to consider:
 
-- **Storage backend:** filesystem, object storage hoặc backend được nhà cung cấp quản lý.
-- **Retention policy:** giữ lại tag release, image đang triển khai và các artifact cần rollback; dọn image tạm theo chính sách.
-- **Garbage collection:** xóa dữ liệu không còn được tham chiếu theo quy trình của registry. Không xóa blob thủ công khi chưa hiểu cơ chế tham chiếu.
-- **Backup:** bảo vệ dữ liệu registry, metadata, cấu hình và thông tin cần thiết để khôi phục.
-- **Replication:** sao chép artifact giữa region hoặc datacenter khi cần độ sẵn sàng.
-- **Monitoring:** theo dõi dung lượng, lỗi push/pull, latency, số request và trạng thái backend.
-- **Audit:** ghi nhận danh tính push, pull, delete và thay đổi quyền khi dịch vụ hỗ trợ.
+- **Storage backend:** filesystem, object storage, or provider-managed backend.
+- **Retention policy:** keep release tags, currently deployed images, and rollback artifacts; clean up temporary images per policy.
+- **Garbage collection:** remove unreferenced data following the registry's procedure. Never delete blobs manually without understanding reference mechanics.
+- **Backup:** protect registry data, metadata, configuration, and details required for recovery.
+- **Replication:** replicate artifacts across regions or data centers when high availability is needed.
+- **Monitoring:** track disk usage, push/pull errors, latency, request rates, and backend health.
+- **Audit:** log push, pull, delete, and permission change identities where supported by the service.
 
-Retention không nên chỉ xóa image cũ theo tuổi. Cần giữ các version đang được triển khai, artifact cần cho rollback và image có yêu cầu lưu trữ theo chính sách tổ chức.
+Retention should not delete old images solely by age. Keep versions currently deployed, artifacts needed for rollback, and images subject to organizational retention requirements.
 
-## 13. Kiểm tra bảo mật và nguồn gốc image
+## 13. Security Verification and Image Provenance
 
-Registry có thể tích hợp hoặc kết nối với công cụ scanning, signing và provenance:
+Registries can integrate with or connect to scanning, signing, and provenance tools:
 
-- **Vulnerability scanning:** kiểm tra package trong image và báo cáo lỗ hổng đã biết.
-- **Image signing:** xác minh artifact đến từ pipeline hoặc danh tính phát hành được tin cậy.
-- **Provenance/attestation:** mô tả source, builder và quy trình tạo image.
-- **Policy enforcement:** chặn hoặc cảnh báo image không đáp ứng policy.
-- **SBOM:** liệt kê thành phần phần mềm trong image.
+- **Vulnerability scanning:** inspects packages inside images and reports known vulnerabilities.
+- **Image signing:** verifies an artifact originated from a trusted pipeline or publishing identity.
+- **Provenance/attestation:** describes the source, builder, and process that produced the image.
+- **Policy enforcement:** blocks or warns on images that fail policy checks.
+- **SBOM:** lists software components inside the image.
 
-Một image nằm trong private registry không tự động an toàn. Quyền push cần được giới hạn, credential cần được bảo vệ, image cần được scan và artifact cần được xác minh theo mức độ rủi ro.
+An image inside a private registry is not automatically safe. Push permissions must be restricted, credentials must be protected, images must be scanned, and artifacts must be verified proportionally to risk.
 
-Khi pull image public, không chỉ dựa vào tên repository hoặc tag. Hãy xác minh nguồn, digest, chữ ký và chính sách của tổ chức trước khi dùng làm base image hoặc triển khai.
+When pulling public images, do not rely solely on repository name or tag. Verify the source, digest, signature, and organizational policy before using one as a base image or deploying it.
 
-## 14. Chọn registry theo từng giai đoạn
+## 14. Choosing a Registry by Stage
 
-| Tình huống | Lựa chọn thường phù hợp | Lý do |
+| Scenario | Usually appropriate choice | Reason |
 |---|---|---|
-| Học Docker, thử push/pull trên một máy | Local registry | Thực hành luồng registry mà không cần công bố image |
-| Dùng base image mã nguồn mở | Public registry đáng tin cậy | Dễ truy cập và chia sẻ |
-| Build ứng dụng nội bộ | Private registry | Kiểm soát quyền và artifact nội bộ |
-| CI/CD cho nhiều nhóm | Private registry có IAM/SSO và audit | Quản lý quyền theo nhóm và pipeline |
-| Mạng nội bộ hạn chế Internet | Private registry nội bộ hoặc mirror | Giảm phụ thuộc upstream |
-| Phát hành image cho cộng đồng | Public registry | Người dùng bên ngoài có thể pull |
-| Production nhiều node | Registry có độ sẵn sàng, backup và policy rõ ràng | Phục vụ triển khai ổn định |
-| Thử nghiệm cấu hình registry | Local registry | Dễ tạo, xóa và kiểm tra trong lab |
+| Learning Docker, practicing push/pull on one machine | Local registry | Practice registry workflows without publishing images |
+| Using open-source base images | Trusted public registry | Easy access and sharing |
+| Building internal applications | Private registry | Control permissions and internal artifacts |
+| CI/CD for multiple teams | Private registry with IAM/SSO and auditing | Manage permissions by team and pipeline |
+| Internal network with limited Internet | Internal private registry or mirror | Reduce upstream dependency |
+| Publishing images for the community | Public registry | External users can pull |
+| Multi-node production | Registry with availability, backups, and clear policies | Support stable deployments |
+| Testing registry configurations | Local registry | Easy to create, destroy, and test in a lab |
 
-Việc chọn registry cần dựa trên tính nhạy cảm của image, số lượng người dùng, môi trường triển khai, yêu cầu kiểm toán, chi phí, hiệu năng và khả năng vận hành. Không có một lựa chọn tối ưu cho mọi trường hợp.
+Registry selection should consider image sensitivity, user count, deployment environment, audit requirements, cost, performance, and operational capability. No single option is optimal for every case.
 
-## 15. Những lỗi thường gặp
+## 15. Common Errors
 
-### Push nhầm lên Docker Hub thay vì registry riêng
+### Accidentally Pushing to Docker Hub Instead of a Private Registry
 
-Nếu image reference không có registry host, Docker thường dùng registry mặc định. Hãy kiểm tra tag đầy đủ trước khi push:
+If an image reference lacks a registry host, Docker usually uses the default registry. Verify the full tag before pushing:
 
 ~~~bash
 docker image ls
 docker image inspect orders-api:2.4.1
 ~~~
 
-Sau đó tag lại với host đúng:
+Then re-tag with the correct host:
 
 ~~~bash
 docker tag orders-api:2.4.1 \
   registry.example.com/platform/orders-api:2.4.1
 ~~~
 
-### Bị từ chối khi push
+### Push Denied
 
-Nguyên nhân có thể là chưa login, token hết hạn, thiếu quyền ghi, sai namespace hoặc repository path. Kiểm tra endpoint và danh tính đang dùng; cấp đúng quyền push cho repository mục tiêu.
+Possible causes include not being logged in, expired token, missing write permissions, wrong namespace, or wrong repository path. Check the endpoint and current identity; grant proper push permissions on the target repository.
 
-### Pull private image bị lỗi unauthorized
+### Pulling a Private Image Fails with `unauthorized`
 
-Xác thực với đúng registry host và xác minh danh tính có quyền đọc repository. Login vào một registry host không tự cấp quyền cho registry khác.
+Authenticate with the correct registry host and verify the identity has read permissions on the repository. Logging into one registry host does not grant access to another.
 
-### Local registry không truy cập được từ máy khác
+### Local Registry Unreachable from Another Machine
 
-localhost chỉ trỏ về chính máy mà client hoặc daemon đang nhìn thấy. Máy khác cần dùng hostname/IP có thể truy cập, mở firewall đúng cổng, cấu hình DNS và TLS. Nếu Docker CLI dùng remote context, cần xác định localhost đang thuộc host nào.
+`localhost` points only to the machine as seen by the client or daemon. Other machines need a reachable hostname/IP, open firewall port, DNS, and TLS configuration. If the Docker CLI uses a remote context, determine which host `localhost` refers to.
 
-### Registry container bị xóa làm mất image
+### Removing the Registry Container Loses Images
 
-Nếu dữ liệu registry chỉ nằm trong writable layer của container, xóa container có thể làm mất dữ liệu. Dùng volume hoặc storage backend bền vững và kiểm tra backup.
+If registry data lived only inside the container's writable layer, removing the container can lose all data. Use a volume or persistent storage backend and verify backups.
 
-### Registry HTTP bị Docker từ chối
+### HTTP Registry Rejected by Docker
 
-Docker Engine có policy bảo vệ registry không dùng TLS. Với môi trường dùng chung, cấu hình HTTPS và CA trust. Chỉ dùng insecure registry trong lab cô lập khi đã hiểu rủi ro và không truyền dữ liệu nhạy cảm.
+Docker Engine enforces policies protecting against registries without TLS. For shared environments, configure HTTPS and CA trust. Only use `insecure-registries` in an isolated lab when you understand the risks and transmit no sensitive data.
 
-### Tag trỏ đến image khác với kỳ vọng
+### Tag Points to an Unexpected Image
 
-Tag có thể bị ghi đè hoặc cập nhật. Dùng digest để triển khai chính xác, bật immutable tag policy nếu registry hỗ trợ và lưu release metadata.
+Tags can be overwritten or updated. Use digests for exact deployments, enable immutable tag policies if the registry supports them, and save release metadata.
 
-### Registry hết dung lượng
+### Registry Runs Out of Space
 
-Kiểm tra dung lượng backend, retention, image cũ và quy trình garbage collection. Không xóa trực tiếp blob đang được manifest tham chiếu.
+Check backend capacity, retention rules, old images, and garbage collection procedures. Never delete blobs directly while they are still referenced by manifests.
 
-## 16. Thực hành: chạy local registry và phân phối một image
+## 16. Lab: Running a Local Registry and Distributing an Image
 
-Bài thực hành sau giúp quan sát luồng từ local image store đến registry service.
+The following exercise demonstrates the flow from local image store to registry service.
 
-### Bước 1: tạo registry và volume
+### Step 1: Create the Registry and Volume
 
 ~~~bash
 docker volume create registry-data
@@ -550,41 +550,41 @@ docker run -d \
   registry:2
 ~~~
 
-### Bước 2: tạo image thử nghiệm
+### Step 2: Create a Test Image
 
 ~~~bash
 mkdir registry-lab
 cd registry-lab
 ~~~
 
-Tạo Dockerfile:
+Create a Dockerfile:
 
 ~~~dockerfile
 FROM alpine:3.20
 CMD ["sh", "-c", "echo image-from-local-registry"]
 ~~~
 
-Build image:
+Build the image:
 
 ~~~bash
 docker build -t registry-demo:1.0 .
 ~~~
 
-### Bước 3: tag theo endpoint local registry
+### Step 3: Tag for the Local Registry Endpoint
 
 ~~~bash
 docker tag registry-demo:1.0 localhost:5000/lab/registry-demo:1.0
 ~~~
 
-### Bước 4: push image
+### Step 4: Push the Image
 
 ~~~bash
 docker push localhost:5000/lab/registry-demo:1.0
 ~~~
 
-### Bước 5: pull image và chạy thử
+### Step 5: Pull the Image and Run a Test
 
-Để mô phỏng client chưa có image, có thể xóa local reference thử nghiệm sau khi đã xác nhận image đã được push. Không xóa image khác đang được sử dụng:
+To simulate a client without the image, remove the test local references after confirming the push succeeded. Do not delete other images in use:
 
 ~~~bash
 docker image rm registry-demo:1.0
@@ -594,20 +594,20 @@ docker pull localhost:5000/lab/registry-demo:1.0
 docker run --rm localhost:5000/lab/registry-demo:1.0
 ~~~
 
-Kết quả mong đợi là container in ra:
+The expected output is:
 
 ~~~text
 image-from-local-registry
 ~~~
 
-### Bước 6: kiểm tra registry và dữ liệu
+### Step 6: Inspect the Registry and Data
 
 ~~~bash
 docker logs local-registry
 docker volume inspect registry-data
 ~~~
 
-Có thể dừng rồi khởi động lại registry và pull lại image để kiểm tra dữ liệu đã được lưu trong volume:
+You can stop and restart the registry and pull the image again to verify data persisted in the volume:
 
 ~~~bash
 docker stop local-registry
@@ -615,59 +615,58 @@ docker start local-registry
 docker pull localhost:5000/lab/registry-demo:1.0
 ~~~
 
-### Bước 7: dọn môi trường lab
+### Step 7: Clean Up the Lab Environment
 
 ~~~bash
 docker rm -f local-registry
 docker volume rm registry-data
 ~~~
 
-Chỉ xóa volume sau khi đã hoàn tất kiểm tra và không còn cần image trong registry lab. Việc xóa volume sẽ xóa dữ liệu registry đã lưu.
+Only remove the volume after finishing verification and when pushed images in the lab registry are no longer needed. Deleting the volume permanently removes stored registry data.
 
-## Những nhầm lẫn thường gặp
+## Common Misconceptions
 
-### Public registry cho phép mọi người push
+### Public Registries Allow Anyone to Push
 
-Public thường mô tả khả năng đọc hoặc hiển thị repository. Push vẫn cần xác thực và quyền ghi.
+Public usually describes repository readability or visibility. Pushing still requires authentication and write permission.
 
-### Private registry bắt buộc phải tự host
+### Private Registries Must Be Self-Hosted
 
-Private registry có thể do cloud provider vận hành. Điều quan trọng là policy truy cập, không phải nơi đặt máy chủ.
+A private registry can be operated by a cloud provider. What matters is the access policy, not where the server resides.
 
-### Local registry chính là image store trên máy
+### A Local Registry Is the Machine's Image Store
 
-Local image store là nơi engine lưu image để chạy. Local registry là dịch vụ có API mà client có thể push/pull.
+The local image store is where the engine keeps images to run containers. A local registry is an API service that clients can push to and pull from.
 
-### Local registry luôn chỉ dành cho một máy
+### A Local Registry Is Always Single-Machine Only
 
-Registry chạy local có thể mở cho LAN hoặc mạng nội bộ. Khi nhiều máy truy cập, cần hostname/IP, firewall, TLS và authentication phù hợp.
+A locally run registry can be exposed to a LAN or internal network. When accessed by multiple machines, proper hostname/IP, firewall, TLS, and authentication are required.
 
-### Push image chỉ là đổi tên image
+### Pushing an Image Only Renames It
 
-docker tag đổi hoặc thêm local reference. docker push mới truyền manifest và blobs lên registry.
+`docker tag` changes or adds a local reference. `docker push` actually transfers manifests and blobs to the registry.
 
-### Tag xác định nội dung bất biến
+### Tags Identify Immutable Content
 
-Tag có thể được cập nhật. Digest mới định danh nội dung cụ thể và phù hợp hơn cho triển khai cần tính tái lập.
+Tags can be updated. Digests identify specific content and are better suited for reproducible deployments.
 
-### Image trong private registry mặc nhiên an toàn
+### Images in a Private Registry Are Inherently Safe
 
-Private registry giảm khả năng truy cập công khai nhưng vẫn cần bảo vệ credential, quyền push, TLS, scan, signing, audit và backup.
+A private registry reduces public exposure, but you still must protect credentials, push permissions, TLS, scanning, signing, auditing, and backups.
 
-## Tự kiểm tra
+## Self-Check
 
-1. Registry, repository, manifest, blob, tag và digest có vai trò gì?
-2. Vì sao public registry vẫn thường yêu cầu xác thực khi push?
-3. Một registry private có thể được nhà cung cấp cloud vận hành hay không? Giải thích.
-4. Local registry khác local image store ở điểm nào?
-5. Viết các lệnh tag, push và pull một image vào localhost:5000.
-6. Vì sao localhost:5000 có thể không trỏ đến máy đang mở terminal khi Docker daemon chạy từ xa?
-7. Authentication và authorization bảo vệ registry theo hai cách nào?
-8. Vì sao registry chạy qua mạng cần TLS và credential được quản lý an toàn?
-9. Registry mirror khác private registry phát hành artifact nội bộ như thế nào?
-10. Cần lưu trữ, backup và retention những thành phần nào để registry có thể phục hồi?
-11. Khi triển khai production, vì sao nên ghi nhận digest thay vì chỉ lưu tag?
-12. Hãy đề xuất loại registry cho một nhóm phát triển nội bộ, một dự án open source và một môi trường lab trên máy cá nhân.
+1. What roles do registry, repository, manifest, blob, tag, and digest play?
+2. Why do public registries still generally require authentication for pushes?
+3. Can a private registry be operated by a cloud provider? Explain.
+4. How does a local registry differ from a local image store?
+5. Write the commands to tag, push, and pull an image using `localhost:5000`.
+6. Why might `localhost:5000` not point to the machine running the terminal when the Docker daemon runs remotely?
+7. In what two distinct ways do authentication and authorization protect a registry?
+8. Why does a network-accessible registry require TLS and securely managed credentials?
+9. How does a registry mirror differ from a private registry publishing internal artifacts?
+10. Which components need storage, backup, and retention so a registry can recover?
+11. For production deployments, why should you record the digest rather than saving only the tag?
+12. Propose a registry type for an internal development team, an open-source project, and a personal workstation lab environment.
 
-Khi phân biệt được chính sách truy cập với vị trí triển khai, đồng thời hiểu rõ registry service và local image store, người học có thể chọn đúng nơi lưu image và thiết kế luồng phân phối phù hợp từ máy phát triển đến môi trường chạy.
-
+By distinguishing access policy from deployment location, and understanding the difference between a registry service and a local image store, learners can choose the right place to store images and design appropriate distribution pipelines from developer workstations to runtime environments.

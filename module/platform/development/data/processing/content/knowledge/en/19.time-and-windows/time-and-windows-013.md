@@ -1,55 +1,55 @@
-# Kiểm thử biên cửa sổ, sai thứ tự và dữ liệu đến rất muộn
+# Testing Window Boundaries, Out-of-Order Events, and Very Late Data
 
-Một hệ thống bán hàng tổng hợp doanh thu theo cửa sổ năm phút. Sự kiện xảy ra lúc **10:04:59,999** phải thuộc cửa sổ nào? Sự kiện đúng **10:05:00,000** có bị tính hai lần ở hai cửa sổ liền kề không? Nếu người mua thanh toán lúc 10:03 nhưng bản ghi chỉ đến hệ thống lúc 10:08, báo cáo đã công bố có được cập nhật? Và nếu một giao dịch tháng trước bất ngờ xuất hiện hôm nay, có nên mở lại toàn bộ trạng thái cũ trong bộ nhớ?
+A sales system aggregates revenue in five-minute windows. Which window should an event at **10:04:59.999** belong to? Is an event at exact **10:05:00.000** counted twice across two adjacent windows? If a customer pays at 10:03 yet the record only arrives at 10:08, should the published report update? And if a transaction from last month suddenly appears today, should all old state reopen in memory?
 
-Đây không chỉ là những câu hỏi về phép chia timestamp. Chúng liên quan đến **hợp đồng thời gian**, thứ tự sự kiện, watermark, chính sách dữ liệu đến muộn, khả năng cập nhật kết quả đã phát, giới hạn trạng thái và kiểm chứng sau khi khôi phục. Một pipeline có thể chạy nhanh, không ném exception, nhưng vẫn cộng sai tiền vì phân loại nhầm đúng một mili-giây ở ranh giới.
+These are not merely timestamp-division questions. They concern **time contracts**, event ordering, watermarks, late-data policies, updatability of emitted outputs, state bounds, and post-recovery verification. A pipeline can run fast without throwing exceptions and still miscount money by misclassifying a single millisecond at a boundary.
 
-Bài học thuộc chương **Thời gian và cửa sổ** của module **DATA_PROCESSING**. Chúng ta sẽ thiết kế và kiểm thử các phép xử lý dữ liệu từ chuẩn hóa, lọc, biến đổi, gom nhóm, join đến tổng hợp bằng Java Collections và Stream API; phân biệt batch, streaming, xử lý phân tán, và kiểm soát state, backpressure, lỗi cùng kết quả cuối.
+This lesson belongs to the **Time and Windows** chapter of the **DATA_PROCESSING** module. We design and test data operations from normalization, filtering, transformation, grouping, and joining to aggregation using Java Collections and the Stream API—contrasting batch, streaming, and distributed execution while controlling state, backpressure, failures, and final outputs.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Xác định chính xác cửa sổ **nửa mở** `[start, end)`, kiểm thử sự kiện nằm ngay đầu và cuối cửa sổ.
-2. Phân biệt **event time**, **ingestion time**, **processing time** và ảnh hưởng của sai thứ tự dữ liệu đến kết quả.
-3. Thiết kế ca kiểm thử cho **tumbling**, **sliding/hopping** và **session window**, kể cả ranh giới sát nhau và phiên tăng/giảm khoảng nghỉ.
-4. Giải thích watermark, trigger phát kết quả, allowed lateness và khi nào state được giải phóng.
-5. Phân biệt sự kiện **đến muộn còn chấp nhận**, **đến rất muộn phải xử lý ngoài luồng chính** và sự kiện bị gửi lại do retry.
-6. Viết bộ xử lý Java 17 có **watermark thủ công**, thực hiện upsert khi cửa sổ thay đổi và kiểm thử với kết quả kỳ vọng tường minh.
-7. Xây dựng kiểm thử hoán vị thứ tự, kiểm thử tính chất (*property-based/metamorphic*), checkpoint/replay, đa partition và mốc giờ có DST.
-8. Đối soát số bản ghi, tổng tiền, các lần cập nhật/retraction, state và các metric liên quan đến watermark/late data.
+1. Define **half-open** `[start, end)` windows precisely and test events right at window start and end.
+2. Distinguish **event time**, **ingestion time**, and **processing time**, plus how out-of-order arrivals affect results.
+3. Design test cases for **tumbling**, **sliding/hopping**, and **session windows**, including adjacent boundaries and expanding/shrinking gaps.
+4. Explain watermarks, emission triggers, allowed lateness, and when state is freed.
+5. Distinguish **acceptable late events**, **very late events needing out-of-band handling**, and **retried redeliveries**.
+6. Implement a Java 17 processor with **controllable watermarks**, emit upserts when windows change, and verify against explicit expected outcomes.
+7. Build arrival-permutation tests, property-based/metamorphic tests, checkpoint/replay tests, multi-partition tests, and DST-transition tests.
+8. Reconcile record counts, monetary sums, updates/retractions, state, and metrics tied to watermarks and late data.
 
-## 2. Hợp đồng kiểm thử phải được chốt trước
+## 2. Lock Down the Test Contract First
 
-Không thể nói “sự kiện đến muộn được xử lý đúng” nếu chưa định nghĩa *đúng* nghĩa là gì. Một hợp đồng mẫu:
+You cannot claim "late events are handled correctly" without defining what *correct* means. A sample contract:
 
-| Thành phần | Lựa chọn minh họa trong bài | Câu hỏi cần làm rõ khi triển khai |
+| Component | Illustrative choice in this lesson | Questions to clarify in production |
 |---|---|---|
-| Trục thời gian | `eventTime` từ sự kiện, kiểu `Instant` | Timestamp do hệ nào phát, có đáng tin không? |
-| Phép tổng hợp | `SUM(amountCents)` và `COUNT(*)` | Có điều chỉnh/hoàn tiền hay đếm distinct không? |
-| Kiểu cửa sổ | Tumbling 5 phút theo mốc UTC epoch | Căn theo UTC hay giờ địa phương nghiệp vụ? |
-| Miền cửa sổ | Nửa mở `[start, end)` | Mốc cuối có được tính vào cửa sổ trước không? |
-| Watermark | Giá trị đơn điệu do nguồn/framework truyền | Nó phản ánh partition nào, có idle partition không? |
-| Phát kết quả ban đầu | Khi `watermark >= windowEnd` | Trigger có phát sớm theo count/processing time không? |
-| Cho phép sửa kết quả | Tối đa 2 phút sau `windowEnd` theo watermark | Sink có upsert/retraction và version không? |
-| Kết thúc cửa sổ | Khi `watermark >= windowEnd + 2 phút` | Ở đúng ngưỡng có còn nhận late event không? |
-| Quá muộn | Ghi nhận `TOO_LATE` và gửi đường xử lý riêng | Bỏ có thống kê, quarantine hay backfill? |
-| Bản ghi trùng | Demo yêu cầu nguồn đã dedup | ID nào là khóa dedup và giữ bao lâu? |
-| Bản ghi sai | Báo lỗi/quarantine theo quy tắc | Có được tự dùng thời gian máy thay cho `eventTime`? |
+| Time axis | `eventTime` from event, type `Instant` | Which system emits the timestamp, and is it trustworthy? |
+| Aggregation | `SUM(amountCents)` and `COUNT(*)` | Are there adjustments/refunds or distinct counts? |
+| Window type | 5-minute tumbling aligned to UTC epoch | Aligned to UTC or local business hours? |
+| Window interval | Half-open `[start, end)` | Does the exact end mark count toward the prior window? |
+| Watermark | Monotonic value passed by source/framework | Which partitions does it reflect; are any idle? |
+| Initial emission | When `watermark >= windowEnd` | Are there early count or processing-time triggers? |
+| Result updates | Up to 2 minutes past `windowEnd` by watermark | Does sink support upsert/retraction and versions? |
+| Window closure | When `watermark >= windowEnd + 2 minutes` | Are late events at the exact boundary still accepted? |
+| Too late | Record `TOO_LATE` and route separately | Drop with stats, quarantine, or backfill? |
+| Duplicates | Demo assumes source already deduplicated | What is the dedup key and retention duration? |
+| Invalid records | Error/quarantine per rule | Can host clock ever silently replace `eventTime`? |
 
-**Quan trọng:** Các ngưỡng ở bảng trên là **quy ước của mô hình kiểm thử trong bài**, không phải hành vi mặc định của mọi hệ streaming. Ví dụ, một số framework định nghĩa allowed lateness với timer, trigger và ranh giới nghiêm ngặt khác nhau. Khi dùng công cụ thật, phải viết test theo chính xác API và cấu hình của nó.
+**Important:** the thresholds above are **this lesson's test-model conventions**, not universal defaults across streaming engines. Frameworks differ in timers, triggers, and strict inequalities for allowed lateness. With real tools, write tests matching your exact API and configuration.
 
-### Chốt đơn vị thời gian và số tiền
+### Lock Down Time and Money Units
 
-- Dùng `Instant` cho mốc tuyệt đối; đừng nhầm `LocalDateTime` với một thời điểm duy nhất nếu thiếu `ZoneId`/offset.
-- Dùng `Duration` cho khoảng năm phút, hai phút; tránh cộng số mili-giây rải rác trong code.
-- Dùng `long amountCents` hoặc kiểu tiền chính xác, không dùng `double` cho tổng doanh thu.
-- Mỗi event phải có ID và hợp đồng dedup rõ; một phép `SUM` không tự chống ghi trùng.
-- Nếu có nhiều currency, phải nhóm riêng theo currency hoặc quy đổi theo hợp đồng tỷ giá trước khi cộng.
+- Use `Instant` for absolute moments; never confuse `LocalDateTime` with a unique timestamp when `ZoneId`/offset is missing.
+- Use `Duration` for five-minute or two-minute spans; avoid scattered raw millisecond constants.
+- Use `long amountCents` or an exact decimal type; never use `double` for revenue totals.
+- Every event needs an ID and dedup contract; `SUM` alone does not prevent duplicate writes.
+- With multiple currencies, group separately per currency or convert under a contracted FX rate before summing.
 
-## 3. Biên cửa sổ tumbling: chính xác tại `start` và `end`
+## 3. Tumbling Window Boundaries: Exact Behavior at `start` and `end`
 
-**Tumbling window** chia trục thời gian thành các khoảng không chồng lấn có kích thước cố định. Với kích thước năm phút, các cửa sổ:
+**Tumbling windows** partition time into non-overlapping fixed-width intervals. For a five-minute window:
 
 ```text
 W0 = [10:00:00.000, 10:05:00.000)
@@ -57,22 +57,22 @@ W1 = [10:05:00.000, 10:10:00.000)
 W2 = [10:10:00.000, 10:15:00.000)
 ```
 
-Ký hiệu `[` nghĩa là **gồm mốc đầu**, `)` nghĩa là **không gồm mốc cuối**. Do đó:
+Bracket `[` means **inclusive of start**; parenthesis `)` means **exclusive of end**. Therefore:
 
-| `eventTime` | Cửa sổ được gán | Lý do |
+| `eventTime` | Assigned window | Reason |
 |---|---|---|
-| `09:59:59.999` | `[09:55, 10:00)` | Trước mốc 10:00 |
-| `10:00:00.000` | `[10:00, 10:05)` | Bằng mốc đầu: được nhận |
-| `10:04:59.999` | `[10:00, 10:05)` | Vẫn nhỏ hơn 10:05 |
-| `10:05:00.000` | `[10:05, 10:10)` | Bằng mốc cuối W0, không thuộc W0 |
-| `10:09:59.999` | `[10:05, 10:10)` | Trước mốc 10:10 |
-| `10:10:00.000` | `[10:10, 10:15)` | Bắt đầu W2 |
+| `09:59:59.999` | `[09:55, 10:00)` | Before 10:00 |
+| `10:00:00.000` | `[10:00, 10:05)` | Equals start: included |
+| `10:04:59.999` | `[10:00, 10:05)` | Still less than 10:05 |
+| `10:05:00.000` | `[10:05, 10:10)` | Equals W0's end; excluded from W0 |
+| `10:09:59.999` | `[10:05, 10:10)` | Before 10:10 |
+| `10:10:00.000` | `[10:10, 10:15)` | Starts W2 |
 
-Một sự kiện **không được tính đồng thời ở W0 và W1** trong tumbling window có phân hoạch đúng. Ranh giới nửa mở giúp hai cửa sổ liền kề phủ thời gian liên tục mà không chồng nhau tại điểm tiếp giáp.
+One event **must never count in both W0 and W1** under properly partitioned tumbling windows. Half-open intervals tile time continuously without overlapping at shared edges.
 
-### 3.1. Tính điểm bắt đầu cửa sổ
+### 3.1. Computing Window Start
 
-Khi các cửa sổ được căn theo mốc epoch:
+When windows align to the epoch:
 
 ```text
 startEpochMillis =
@@ -81,28 +81,28 @@ startEpochMillis =
 end = start + windowSize
 ```
 
-**Phải dùng phép chia lấy sàn** `floorDiv` chứ không mặc định lấy phép chia nguyên cắt về 0 khi timestamp có thể âm (trước epoch 1970-01-01T00:00:00Z). Ví dụ epoch `-1 ms` thuộc cửa sổ kết thúc tại epoch, không phải cửa sổ bắt đầu tại epoch.
+**Always use floor division** `floorDiv` rather than integer division truncating toward zero when timestamps can be negative (before 1970-01-01T00:00:00Z). Epoch `-1 ms` belongs to the window ending at epoch, not the window starting at epoch.
 
-Nếu đầu vào cần chính xác đến nano-giây, hãy xác định độ phân giải ngay từ đầu. Dùng `toEpochMilli()` nghĩa là đang làm việc ở độ chính xác mili-giây; khi hệ thống ghi sự kiện ở nano-giây, cần bảo đảm không vô tình làm mất thông tin quan trọng ở ranh giới. Với cửa sổ căn theo giây/phút nguyên, việc đổi đơn vị phải được kiểm chứng trên miền thời gian cho phép.
+If inputs need nanosecond precision, lock down resolution upfront. Calling `toEpochMilli()` operates at millisecond precision; when sources record nanoseconds, verify you aren't silently losing boundary precision. For whole-second/minute aligned windows, test unit conversions across valid ranges.
 
-### 3.2. Kiểm thử ranh giới ±ε
+### 3.2. Boundary Tests at ±ε
 
-Với mỗi cửa sổ và độ phân giải timestamp đã chọn, tối thiểu kiểm tra:
+For each window and chosen timestamp resolution, test at least:
 
 ```text
-start - ε    -> cửa sổ trước
-start        -> cửa sổ hiện tại
-start + ε    -> cửa sổ hiện tại
-end - ε      -> cửa sổ hiện tại
-end          -> cửa sổ sau
-end + ε      -> cửa sổ sau
+start - ε    -> previous window
+start        -> current window
+start + ε    -> current window
+end - ε      -> current window
+end          -> next window
+end + ε      -> next window
 ```
 
-`ε` có thể là 1 ms hoặc 1 ns **theo độ chính xác thực tế** của dữ liệu. Không viết bài test dùng 1 ns rồi lặng lẽ truncate xuống mili-giây khiến test vô nghĩa.
+`ε` can be 1 ms or 1 ns **matching the data's real resolution**. Never write a test passing 1 ns if the code silently truncates to milliseconds, making the test meaningless.
 
-## 4. Sliding/hopping window: một sự kiện có thể thuộc nhiều cửa sổ
+## 4. Sliding/Hopping Windows: One Event Can Belong to Multiple Windows
 
-Khác tumbling, **sliding/hopping window** thường có kích thước `size` lớn hơn bước trượt `slide`. Ví dụ size 10 phút, slide 5 phút:
+Unlike tumbling, **sliding/hopping windows** typically have `size > slide`. For `size=10 minutes`, `slide=5 minutes`:
 
 ```text
 W0: [10:00, 10:10)
@@ -110,9 +110,9 @@ W1:       [10:05, 10:15)
 W2:              [10:10, 10:20)
 ```
 
-Một event ở 10:07 có thể nằm trong **W0 và W1**, đây là **đúng hợp đồng**, không phải dữ liệu trùng. Một event đúng 10:10 thuộc W1 và W2, không còn thuộc W0.
+An event at 10:07 belongs to **both W0 and W1**—**by contract**, not as a duplicate. An event at exact 10:10 belongs to W1 and W2, no longer W0.
 
-| `eventTime` | Cửa sổ chứa event |
+| `eventTime` | Containing windows |
 |---|---|
 | 10:04:59.999 | W0 |
 | 10:05:00.000 | W0, W1 |
@@ -120,117 +120,117 @@ Một event ở 10:07 có thể nằm trong **W0 và W1**, đây là **đúng h�
 | 10:10:00.000 | W1, W2 |
 | 10:14:59.999 | W1, W2 |
 
-**Bất biến:** mỗi kết quả cửa sổ là phép tổng hợp các event nằm trong **cửa sổ đó**. Không được so tổng mọi cửa sổ sliding với tổng input như thể mỗi event chỉ được đếm một lần; các cửa sổ chồng lấn cố ý tạo nhiều đóng góp.
+**Invariant:** each window's result aggregates the events falling inside **that window**. Never compare the sum of all sliding windows against the input sum as if each event counted once; overlapping windows intentionally produce multiple contributions.
 
-Kiểm thử cần xác nhận **tập cửa sổ** mà mỗi event thuộc về, không chỉ một `windowStart`. Khi size không chia hết cho slide hoặc có offset căn chỉnh, phải dùng thuật toán gán cửa sổ đúng hợp đồng và thử cả các mốc âm/trước epoch.
+Tests must verify the **full set of windows** an event joins, not just one `windowStart`. When `size` is not divisible by `slide` or an alignment offset exists, use the exact contracted assignment algorithm and test negative/pre-epoch instants too.
 
-## 5. Session window: biên có thể thay đổi khi event đến muộn
+## 5. Session Windows: Boundaries Can Shift on Late Events
 
-**Session window** thường nhóm các sự kiện cùng khóa có khoảng nghỉ không vượt quá một ngưỡng `gap`; cửa sổ có thể được mở rộng hoặc **ghép hai phiên** khi xuất hiện event nằm giữa.
+**Session windows** group keyed events separated by gaps not exceeding `gap`; windows can extend or **merge two sessions** when an intervening event arrives.
 
-Ví dụ với `gap = 10 phút` cho một khách hàng, nếu quy tắc là hai event liền kề có khoảng cách **nhỏ hơn 10 phút** thì thuộc cùng session:
+With `gap = 10 minutes` for a customer, if the rule keeps adjacent events within the same session when spacing is **strictly less than 10 minutes**:
 
 ```text
-10:00, 10:08                   -> cùng session
-10:00, 10:10                   -> hai session theo quy tắc < 10 phút
-10:00, 10:08, 10:16            -> một session
-10:00, 10:16, rồi đến 10:08    -> có thể phải merge hai session trước đó
+10:00, 10:08                     -> one session
+10:00, 10:10                     -> two sessions under < 10 minutes
+10:00, 10:08, 10:16              -> one session
+10:00, 10:16, then 10:08 arrives -> must merge the two earlier sessions
 ```
 
-Với một engine dùng điều kiện `<= gap`, trường hợp **đúng 10 phút** có thể được xử lý khác. Vì vậy **biên gap** là yêu cầu kiểm thử bắt buộc, không được dựa trên trực giác về từ “trong vòng 10 phút”.
+In an engine using `<= gap`, **exact 10 minutes** behaves differently. Testing **gap boundaries** is therefore mandatory rather than relying on intuition about "within 10 minutes."
 
-### Tình huống cần kiểm thử
+### Scenarios to Test
 
-- Event đúng `gap - ε`, đúng `gap` và `gap + ε`.
-- Event đến muộn nối hai session trước đó; tổng, start/end và số lần phát kết quả phải được cập nhật.
-- Một user có nhiều session sát nhau hoặc trùng timestamp.
-- Một session đã có kết quả tạm nhưng sau đó được merge; sink có hỗ trợ **retraction/xóa khóa cũ** rồi upsert session mới không?
-- Late event chỉ xuất hiện sau khi state session đã dọn; kết quả phải theo chính sách rất muộn, không tự tạo một session sai lịch sử.
+- Events at `gap - ε`, exact `gap`, and `gap + ε`.
+- Late event bridging two earlier sessions; sums, start/end, and emission count must update.
+- Multiple tight sessions or identical timestamps for one user.
+- Session already emitted provisionally then merged; does the sink support **retracting/deleting old keys** and upserting the new session?
+- Late event arriving after session state purged; result must follow the very-late policy rather than inventing a historically wrong session.
 
-Session không luôn có `windowEnd` cố định từ đầu. Khi đến event mới hoặc event muộn, **ranh giới có thể thay đổi**, nên các bài test chỉ kiểm tra một công thức chia timestamp là chưa đủ.
+Sessions do not always have fixed `windowEnd` upfront. As new or late events arrive, **boundaries move**, so tests checking only timestamp division are insufficient.
 
-## 6. Sai thứ tự: đừng biến arrival order thành event order
+## 6. Out-of-Order Arrivals: Never Turn Arrival Order into Event Order
 
-Xét bốn sự kiện:
+Consider four events:
 
-| `eventId` | `eventTime` | Số tiền (cent) |
+| `eventId` | `eventTime` | Amount (cents) |
 |---|---|---:|
 | E-01 | 10:01 | 100 |
 | E-02 | 10:04 | 200 |
 | E-03 | 10:06 | 300 |
 | E-04 | 10:03 | 50 |
 
-Thứ tự worker nhận có thể là `E-03 → E-01 → E-02 → E-04`. Nếu cả bốn đều được chấp nhận:
+Worker arrival order might be `E-03 → E-01 → E-02 → E-04`. If all four are accepted:
 
 ```text
-W0 [10:00, 10:05): E-01 + E-02 + E-04 = 350 cent
-W1 [10:05, 10:10): E-03                 = 300 cent
+W0 [10:00, 10:05): E-01 + E-02 + E-04 = 350 cents
+W1 [10:05, 10:10): E-03                 = 300 cents
 ```
 
-Với `SUM` và `COUNT`, **thứ tự nhận không được làm thay đổi tổng cuối**, miễn là:
+For `SUM` and `COUNT`, **arrival order must not alter the final totals**, provided:
 
-1. Cùng tập sự kiện hợp lệ, cùng phiên bản chuẩn hóa/dedup;
-2. Chưa loại sự kiện nào theo watermark/late policy;
-3. Dùng phép tổng hợp phù hợp, không overflow hay làm tròn khác nhau;
-4. Không có hành vi phụ thuộc thứ tự ngoài hợp đồng.
+1. Same valid event set and normalization/dedup version;
+2. No event was dropped by watermark/late policies;
+3. Appropriate arithmetic without overflow or order-sensitive rounding;
+4. No unintended order-dependent behavior.
 
-Ngược lại, nếu watermark đã chốt W0 trước khi E-04 đến, event có thể bị loại là **quá muộn**, và tổng W0 trong đường chính sẽ khác 350. Sự khác biệt này là **hệ quả của chính sách chốt dữ liệu**, không phải bằng chứng phép cộng bị lỗi. Bài test phải đưa **thứ tự event và lịch tiến watermark** làm đầu vào, không chỉ danh sách event.
+Conversely, if the watermark closed W0 before E-04 arrived, E-04 is routed as **too late**, so main-path W0 totals differently from 350. That difference reflects **the data-closing policy**, not a broken `SUM`. Tests must specify **event order AND watermark schedule** as inputs, not just a flat event list.
 
-### Thứ tự có thể ảnh hưởng những phép toán nào?
+### Which Operations Are Order-Sensitive?
 
-| Phép toán | Khi nào cần kiểm tra thứ tự |
+| Operation | When to verify ordering |
 |---|---|
-| `SUM` / `COUNT` | Thường bất biến với hoán vị của cùng tập dữ liệu được chấp nhận |
-| `MIN` / `MAX` | Bất biến với hoán vị khi quy tắc tie/null rõ |
-| `FIRST` / `LAST` | Phải chốt theo event time, processing time hay sequence |
-| Top-k với tie | Cần comparator/tie-break để kết quả ổn định |
-| Session | Event muộn có thể mở rộng/merge session |
-| CEP liên tiếp | Thứ tự và các event xen giữa là bản chất của mẫu |
-| Stream–stream join | Match phụ thuộc cả hai luồng, interval và thời điểm dọn state |
-| Median/percentile xấp xỉ | Một số sketch có thể nhạy với thứ tự cập nhật/merge |
-| Tiền tính bằng `double` | Sai số dấu phẩy động có thể phụ thuộc thứ tự cộng |
+| `SUM` / `COUNT` | Usually permutation-invariant over the same accepted set |
+| `MIN` / `MAX` | Permutation-invariant when tie/null rules are clear |
+| `FIRST` / `LAST` | Must specify event time, processing time, or sequence |
+| Top-k with ties | Needs deterministic comparator/tie-breaker |
+| Session | Late events can extend/merge sessions |
+| Sequential CEP | Order and intervening events define the pattern |
+| Stream–stream join | Matches depend on both streams, intervals, and state eviction |
+| Approximate median/percentile | Sketches can be sensitive to update/merge order |
+| Money using `double` | Floating-point rounding error depends on addition order |
 
-Đặc biệt, `Stream.sorted()` trên một `List` hữu hạn **không thay thế** xử lý out-of-order trong một stream vô hạn. Streaming thật cần buffer có giới hạn, watermark/timer và chính sách late event.
+Notably, `Stream.sorted()` over a finite `List` **does not substitute** for out-of-order handling on an unbounded stream. Real streaming requires bounded buffers, watermarks/timers, and late-event policies.
 
-## 7. Watermark, kết quả tạm và ngưỡng quá muộn
+## 7. Watermarks, Provisional Results, and Too-Late Thresholds
 
-Với W0 = `[10:00, 10:05)` và allowed lateness **hai phút tính theo watermark sau khi kết thúc cửa sổ**, mô hình bài học chọn:
+With `W0 = [10:00, 10:05)` and **two-minute allowed lateness by watermark after window end**, this lesson's model sets:
 
 ```text
 Watermark < 10:05:
-  W0 còn đang thu sự kiện; chưa phát kết quả ON_TIME.
+  W0 is still collecting events; no ON_TIME emitted yet.
 
 Watermark = 10:05:
-  Phát kết quả ON_TIME hiện có cho W0.
+  Emit current ON_TIME result for W0.
 
 10:05 <= watermark < 10:07:
-  W0 đã phát, nhưng vẫn nhận sự kiện W0 đến muộn;
-  phát UPSERT/CORRECTION khi tổng thay đổi.
+  W0 emitted, yet still accepts late W0 events;
+  emit UPSERT/CORRECTION when total changes.
 
 Watermark = 10:07:
-  Phát trạng thái FINAL, dọn state W0.
-  Event thuộc W0 đến sau đó -> TOO_LATE.
+  Emit FINAL state, purge W0 state.
+  W0 events arriving afterward -> TOO_LATE.
 ```
 
-Ở đây, **allowed lateness không có nghĩa mỗi event được đến trễ tối đa hai phút so với `eventTime` của chính nó**. Đó là khoảng mở rộng vòng đời **của cửa sổ** sau `windowEnd` theo tiến độ watermark trong mô hình này.
+Here, **allowed lateness does not mean each event can arrive at most two minutes behind its own `eventTime`**. It extends **the window's lifetime** past `windowEnd` along watermark progression in this model.
 
-Ví dụ W0 có event lúc 10:00:00 và được nhận khi watermark là 10:06:30: nó vẫn được nhận vào W0 dù chênh lệch giữa timestamp và watermark hơn sáu phút, vì **cửa sổ chưa final**. Khi watermark đạt 10:07:00, một event có timestamp 10:04:59 bị xem là quá muộn theo hợp đồng.
+For example, a W0 event at 10:00:00 arriving at watermark 10:06:30 still enters W0 despite a >6-minute gap between its timestamp and watermark, because **the window is not yet final**. At watermark 10:07:00, an event at 10:04:59 is overdue per contract.
 
-### 7.1. Ranh giới trigger cũng cần kiểm thử
+### 7.1. Trigger Boundaries Also Need Testing
 
-| Watermark | Trạng thái W0 | Event mới của W0 được phép xử lý? |
+| Watermark | W0 state | Are new W0 events accepted? |
 |---|---|---|
-| 10:04:59.999 | Chưa phát ON_TIME | Có |
-| 10:05:00.000 | Đã đủ điều kiện ON_TIME | Có, dưới dạng cập nhật muộn |
-| 10:06:59.999 | ON_TIME đã phát, chưa final | Có, dưới dạng cập nhật |
-| 10:07:00.000 | FINAL, state được dọn | **Không** |
-| 10:07:00.001 | Đã final | **Không** |
+| 10:04:59.999 | Before `ON_TIME` | Yes |
+| 10:05:00.000 | Eligible for `ON_TIME` | Yes, as late updates |
+| 10:06:59.999 | `ON_TIME` emitted, not yet final | Yes, as updates |
+| 10:07:00.000 | `FINAL`, state purged | **No** |
+| 10:07:00.001 | Already final | **No** |
 
-Nếu framework quy định timer bằng bất đẳng thức khác hoặc watermark là **lower bound trên timestamp của event tương lai**, hãy điều chỉnh bài test theo chính sách của framework. Đừng trộn ranh giới `>` và `>=` giữa code, test và tài liệu.
+If your framework uses different timer inequalities or defines watermarks as a **lower bound on future event timestamps**, adapt tests to match your framework. Never mix `>` and `>=` across code, tests, and docs.
 
-### 7.2. Kết quả “đã phát” có thể chưa phải “cuối cùng”
+### 7.2. "Emitted" May Not Mean "Final"
 
-Giả sử báo cáo đã gửi:
+Suppose a report emitted:
 
 ```text
 10:05:00  W0 ON_TIME  total=300, count=2
@@ -238,75 +238,75 @@ Giả sử báo cáo đã gửi:
 10:07:00  W0 FINAL    total=350, count=3
 ```
 
-Nếu downstream **append cả ba dòng rồi SUM** thì sẽ tính sai thành 1.000 cent. Chúng là **ba phiên bản của cùng một kết quả cửa sổ**, không phải ba giao dịch mới. Sink nên nhận dạng kết quả theo `(windowStart, groupKey, logicVersion)`, sử dụng **version/upsert** hoặc retraction phù hợp.
+If downstream **appends all three rows and calls `SUM`**, it reports 1,000 cents erroneously. These are **three versions of one window result**, not three transactions. Sinks must key by `(windowStart, groupKey, logicVersion)` using **versioned upserts** or retractions.
 
-Trong hệ thống chỉ phát kết quả sau khi final, không có chuỗi ON_TIME/UPSERT như ví dụ, nhưng độ trễ báo cáo sẽ lớn hơn. Chọn ngữ nghĩa công bố theo SLA và yêu cầu nghiệp vụ.
+Systems emitting only after finalization avoid this `ON_TIME`/`UPSERT` sequence at the cost of higher reporting latency. Choose emission semantics based on SLAs and business needs.
 
-## 8. Dữ liệu đến rất muộn: không thể xử lý giống event vừa đến chậm
+## 8. Very Late Data: Cannot Be Treated Like Slightly Delayed Events
 
-**Late** và **very late** không chỉ phân biệt bằng bao nhiêu phút trôi qua trên đồng hồ máy. Định nghĩa phải gắn với trạng thái cửa sổ và chính sách chấp nhận:
+**Late** and **very late** are not distinguished solely by elapsed wall-clock minutes. Definitions bind to window state and acceptance policies:
 
-- **Out-of-order nhưng còn hợp lệ:** event đến không theo thứ tự, cửa sổ chưa bị final.
-- **Late được chấp nhận:** kết quả ban đầu đã phát, state còn mở, có thể phát cập nhật.
-- **Very late/too late:** event thuộc cửa sổ đã final hoặc vượt ngưỡng không còn được xử lý trong đường chính.
-- **Replay/trùng:** một event đã tính bị gửi lại; dù nằm trong cửa sổ mở, không được tự cộng lần hai nếu nghiệp vụ yêu cầu duy nhất.
-- **Correction lịch sử:** bản ghi cũ thay đổi, có thể cần trừ đóng góp cũ/cộng mới hoặc dựng lại partition; không đơn giản là một late insert.
+- **Out-of-order yet valid:** arrived out of order while window is not finalized.
+- **Accepted late:** initial result emitted, state still open, revision emits.
+- **Very late / too late:** event targets an already-finalized window or exceeds main-path limits.
+- **Replay/duplicate:** already-counted event resent; even inside open windows, never recount if uniqueness is contracted.
+- **Historical correction:** old record changed; requires retracting old contribution / adding new or rebuilding partitions, not a plain late insert.
 
-### 8.1. Những lựa chọn khi quá muộn
+### 8.1. Options When Very Late
 
-| Chính sách | Tác dụng | Cần ghi rõ |
+| Policy | Effect | Must specify |
 |---|---|---|
-| Drop có kiểm soát | Không đổi kết quả đã final | Metric số lượng, lý do, dấu vết kiểm toán nếu cần |
-| Side output / dead-letter | Lưu event riêng để phân tích | Retention, quyền truy cập, xử lý lặp |
-| Quarantine | Chờ con người hoặc quy trình tự động phân loại | SLA và điều kiện phát lại |
-| Backfill/recompute | Tính lại partition/cửa sổ quá khứ | Dữ liệu nguồn, version logic, mapping/FX, publish mới |
-| Correction/upsert có phiên bản | Sửa kết quả cũ | Sink và downstream phải hỗ trợ revision/retraction |
+| Controlled drop | Leaves final output unchanged | Count metrics, reasons, audit trail if needed |
+| Side output / dead-letter | Saves event separately for analysis | Retention, access control, retry handling |
+| Quarantine | Awaits human or automated triage | SLA and replay criteria |
+| Backfill/recompute | Recomputes historical partitions/windows | Source data, logic version, mappings/FX, new publication |
+| Versioned correction/upsert | Revises old outputs | Sink/downstream support for revisions/retractions |
 
-Không nên **mở lại state đã bị dọn** chỉ bằng cách tạo một `HashMap` mới cho timestamp quá khứ rồi phát bản “final” khác: điều đó có thể làm mất các bản ghi cũ từng được tính. Nếu cần sửa lịch sử, hãy dùng nguồn sự thật đầy đủ hoặc cơ chế correction có giữ đóng góp trước.
+Never **reopen purged state** by instantiating an empty `HashMap` for an old timestamp and emitting another "final": that erases previously counted records. To fix history, use full authoritative sources or correction mechanisms preserving prior contributions.
 
-### 8.2. Một số nguồn tạo dữ liệu rất muộn
+### 8.2. Common Causes of Very Late Data
 
-- Thiết bị offline nhiều ngày rồi gửi backlog.
-- Message broker/connector bị ngắt và phát lại dữ liệu cũ.
-- Timestamp sai múi giờ hoặc format khiến thời điểm bị dịch nhiều giờ.
-- Clock drift, đồng hồ máy phát sai hoặc trường timestamp được parse nhầm đơn vị giây–mili-giây.
-- Bản ghi từ nguồn phụ chỉ được đồng bộ theo batch hàng ngày.
-- CDC backfill bổ sung event time của các tháng trước.
+- Devices offline for days syncing backlogs.
+- Message brokers/connectors reconnecting and replaying old data.
+- Wrong timestamp timezone or format shifting times by hours.
+- Clock drift, misconfigured producer clocks, or parsing seconds as milliseconds.
+- Auxiliary sources synced only in daily batches.
+- CDC backfills supplying event times from prior months.
 
-Một event quá muộn có thể là **dữ liệu hợp lệ về nghiệp vụ**. Đưa nó sang side output không có nghĩa tự động loại khỏi mọi báo cáo tài chính; quyết định cuối phải theo hợp đồng công bố và đối soát.
+A very late event can still be **valid business data**. Routing it to a side output does not automatically exclude it from all financial reports; final accounting obeys publication and reconciliation contracts.
 
-## 9. Ma trận kiểm thử biên và sai thứ tự
+## 9. Boundary and Out-of-Order Test Matrix
 
-Tối thiểu, một bộ test nên bao phủ các chiều độc lập:
+At minimum, a test suite should span these independent dimensions:
 
-| Nhóm test | Input/điều kiện | Điều cần khẳng định |
+| Test group | Input / condition | Assertion |
 |---|---|---|
-| Đúng `start` | 10:00:00.000 | Thuộc W0 |
-| Trước `start` một tick | 09:59:59.999 | Thuộc cửa sổ trước |
-| Đúng `end` | 10:05:00.000 | Thuộc W1, không thuộc W0 |
-| Trước `end` một tick | 10:04:59.999 | Thuộc W0 |
-| Watermark đúng end | 10:05:00.000 | Phát ON_TIME của W0 |
-| Watermark trước final một tick | 10:06:59.999 | W0 còn nhận late |
-| Watermark đúng final | 10:07:00.000 | W0 final và dọn state |
-| Event sau khi final | eventTime thuộc W0, nhận sau wm 10:07 | TOO_LATE |
-| Hoán vị arrival | Cùng tập event, cùng policy nhận | Final aggregate bất biến nếu tất cả được nhận |
-| Watermark đi lùi | wm mới nhỏ hơn wm cũ | Báo lỗi, không áp |
-| Watermark nhảy qua hai ngưỡng | Từ 10:00 tới 10:08 | Theo quy ước, ON_TIME/FINAL phải nhất quán |
-| Cửa sổ trống | Không có event trong W1 | Không tự tạo dòng 0 nếu policy không yêu cầu |
-| Duplicate input | Cùng `eventId` được đọc lại | Dedup/idempotency theo hợp đồng |
-| Sự kiện sửa/xóa | Event đã tính có phiên bản mới | Trừ bản cũ/cộng mới hoặc rebuild |
-| Sai thời gian | Null, parse lỗi, timestamp tương lai bất thường | Reject/quarantine, không lấy giờ máy thay |
-| Sai đơn vị | Epoch giây bị đọc như millis | Test phát hiện sai lệch cửa sổ lớn |
-| Tràn số | `SUM(long)` vượt giới hạn | Báo lỗi, không silent wrap |
-| Nhiều currency | USD và VND cùng cửa sổ | Không cộng nếu chưa đồng nhất tiền |
+| Exact `start` | 10:00:00.000 | Belongs to W0 |
+| One tick before `start` | 09:59:59.999 | Belongs to prior window |
+| Exact `end` | 10:05:00.000 | Belongs to W1, not W0 |
+| One tick before `end` | 10:04:59.999 | Belongs to W0 |
+| Watermark at exact `end` | 10:05:00.000 | Emits W0 `ON_TIME` |
+| Watermark one tick before final | 10:06:59.999 | W0 still accepts late |
+| Watermark at exact final | 10:07:00.000 | W0 finalizes and purges state |
+| Event after final | `eventTime` in W0, arrives past wm 10:07 | `TOO_LATE` |
+| Arrival permutation | Same event set, same acceptance policy | Final aggregate invariant if all accepted |
+| Regressing watermark | New `wm` smaller than old `wm` | Throws error, never applied |
+| Watermark jumps two thresholds | From 10:00 straight to 10:08 | Under convention, `ON_TIME`/`FINAL` consistent |
+| Empty window | No events in W1 | No phantom zero row unless policy requests |
+| Duplicate input | Same `eventId` read again | Dedup/idempotency per contract |
+| Edited/deleted event | Counted event gets new version | Subtract old / add new or rebuild |
+| Invalid timestamp | Null, parse failure, extreme future | Reject/quarantine, never fallback to wall clock |
+| Wrong unit | Epoch seconds read as millis | Test catches massive window offset |
+| Arithmetic overflow | `SUM(long)` exceeds limit | Throws error, no silent wrap |
+| Multi-currency | USD and VND in same window | Never summed without currency conversion |
 
-Đừng chỉ viết kiểm thử “có một kết quả”. Hãy kiểm tra **khóa cửa sổ**, số tiền, số bản ghi, thứ tự version, loại phát (ON_TIME/UPSERT/FINAL), số late event bị chuyển riêng và trạng thái được dọn.
+Never just assert "some output appeared." Verify **window keys**, amounts, counts, version ordering, emission types (`ON_TIME`/`UPSERT`/`FINAL`), diverted late-event counts, and state cleanup.
 
-## 10. Java 17: bộ xử lý tumbling window với watermark điều khiển được
+## 10. Java 17: Tumbling Window Processor with Controllable Watermarks
 
-Để kiểm thử có tính lặp lại, ví dụ sau **không gọi `Instant.now()`**. Một đối tượng nhận các `Sale` và nhận watermark do test truyền vào. Kích thước cửa sổ là 5 phút, allowed lateness 2 phút. Khi một cửa sổ đã ON_TIME, event mới được chấp nhận sẽ phát **UPSERT**. Khi watermark đạt `end + 2 phút`, phát **FINAL** rồi xóa state.
+For repeatable tests, the example below **never calls `Instant.now()`**. A processor receives `Sale` records alongside test-supplied watermarks. Window size is 5 minutes; allowed lateness is 2 minutes. Once `ON_TIME` has emitted, accepted new events emit **`UPSERT`**. When watermark reaches `end + 2 minutes`, it emits **`FINAL`** and deletes state.
 
-Đây là mô hình minh họa theo đúng hợp đồng mục 2, **không phải engine streaming production**. Nó giữ state trong `TreeMap` để thứ tự output ổn định khi test; yêu cầu dữ liệu nguồn đã được validate và dedup trước.
+This illustrates Section 2's contract, **not a production streaming engine**. It holds state in a `TreeMap` for deterministic test output order and expects inputs to be pre-validated and deduplicated.
 
 ```java
 import java.time.Duration;
@@ -358,7 +358,7 @@ public class WindowBoundaryDemo {
         private Instant watermark = Instant.MIN;
 
         static Instant startFor(Instant time) {
-            // Demo giới hạn ở Instant biểu diễn được theo epoch ms.
+            // Demo limited to Instants representable in epoch ms.
             long sizeMs = SIZE.toMillis();
             long startMs = Math.floorDiv(
                     time.toEpochMilli(), sizeMs) * sizeMs;
@@ -388,14 +388,14 @@ public class WindowBoundaryDemo {
                     || sale.eventId().isBlank()
                     || sale.eventTime() == null) {
                 throw new IllegalArgumentException(
-                        "Event thiếu ID hoặc eventTime");
+                        "Event missing ID or eventTime");
             }
 
             Instant start = startFor(sale.eventTime());
             Instant end = endFor(start);
             Instant finalThreshold = end.plus(ALLOWED_LATENESS);
 
-            // Ở đúng watermark final, cửa sổ đã đóng.
+            // At exact final watermark, window is already closed.
             if (!watermark.isBefore(finalThreshold)) {
                 veryLate.add(sale);
                 return Decision.TOO_LATE;
@@ -403,7 +403,7 @@ public class WindowBoundaryDemo {
 
             Accumulator state = windows.computeIfAbsent(
                     start, k -> new Accumulator());
-            // Tính trước để tràn số không làm cập nhật nửa chừng.
+            // Compute first so overflow never leaves half-updated state.
             long nextCount = Math.addExact(state.count, 1L);
             long nextSum = Math.addExact(
                     state.totalCents, sale.amountCents());
@@ -420,7 +420,7 @@ public class WindowBoundaryDemo {
         void advanceWatermark(Instant next) {
             if (next == null || next.isBefore(watermark)) {
                 throw new IllegalArgumentException(
-                        "Watermark không được đi lùi");
+                        "Watermark must not regress");
             }
             watermark = next;
 
@@ -438,8 +438,8 @@ public class WindowBoundaryDemo {
 
                 Instant finalThreshold = end.plus(ALLOWED_LATENESS);
                 if (!watermark.isBefore(finalThreshold)) {
-                    // Ngay cả khi watermark nhảy qua cả hai
-                    // ngưỡng, demo vẫn phát ON_TIME rồi FINAL.
+                    // Even if watermark jumps past both thresholds,
+                    // demo emits ON_TIME then FINAL.
                     emit(start, state, Kind.FINAL);
                     iterator.remove();
                 }
@@ -473,15 +473,15 @@ public class WindowBoundaryDemo {
         processor.onEvent(
                 sale("E3", "2026-11-29T10:05:00Z", 300));
 
-        // W0 đạt điều kiện phát ban đầu.
+        // W0 reaches initial emission condition.
         processor.advanceWatermark(
                 Instant.parse("2026-11-29T10:05:00Z"));
 
-        // E4 xảy ra trong W0 nhưng chỉ nhận sau ON_TIME.
+        // E4 occurred in W0 but arrived after ON_TIME.
         Decision late = processor.onEvent(
                 sale("E4", "2026-11-29T10:03:00Z", 50));
 
-        // W0 đạt ngưỡng final; sau đó E5 bị loại.
+        // W0 reaches final threshold; E5 afterward is dropped.
         processor.advanceWatermark(
                 Instant.parse("2026-11-29T10:07:00Z"));
         Decision tooLate = processor.onEvent(
@@ -501,7 +501,7 @@ public class WindowBoundaryDemo {
 }
 ```
 
-Kết quả mong đợi (định dạng thời gian của `Instant.toString()`):
+Expected output (`Instant.toString()` formatting):
 
 ```text
 ON_TIME start=2026-11-29T10:00:00Z count=2 cents=300
@@ -512,24 +512,24 @@ tooLate=TOO_LATE
 veryLateCount=1
 ```
 
-E3 ở đúng 10:05 thuộc **W1**, nên không xuất hiện trong ba cập nhật trên của W0. Khi watermark mới đạt 10:07, W1 vẫn chưa đến `end = 10:10` nên còn ở trạng thái mở. Nếu tiếp tục đưa watermark đến 10:10, mô hình sẽ phát ON_TIME của W1 với tổng 300 cent.
+E3 at exact 10:05 enters **W1**, so it does not appear in W0's three updates above. At watermark 10:07, W1 has not reached `end = 10:10`, so it stays open. Advancing the watermark further to 10:10 emits `ON_TIME` for W1 totaling 300 cents.
 
-### Giới hạn quan trọng của demo
+### Important Demo Limitations
 
-- Không có **dedup**, correction/update/delete, đơn vị tiền tệ, join hay state ngoài JVM; những bước này phải có hợp đồng riêng trước khi đưa event vào `onEvent`.
-- Bộ xử lý dùng `long` và `Math.addExact` để phát hiện overflow, nhưng giả định nguồn tiền đã đúng đơn vị và cùng currency.
-- `startFor` dùng độ phân giải mili-giây và mốc epoch; không minh họa mọi `Instant` cực trị hoặc window theo local timezone/DST.
-- `updates` và `veryLate` là `List` giữ toàn bộ kết quả trong RAM để tiện test. Trong stream vô hạn, chúng phải được thay bằng **sink/side output** có backpressure, idempotency, retention và checkpoint.
-- `TreeMap` cho phép duyệt cửa sổ ổn định, nhưng tiến watermark quét mọi cửa sổ mở; engine thật thường dùng **event-time timers** và state backend.
-- Mô hình phát **ON_TIME và FINAL** kể cả khi watermark nhảy một bước qua cả hai ngưỡng. Framework thật có thể có chính sách chỉ phát kết quả cuối hoặc nhiều trigger khác.
-- Nếu event tới khi watermark đã qua `windowEnd` nhưng state chưa từng được tạo, mô hình vẫn có thể tạo window, nhận event và phát ON_TIME/FINAL khi watermark tiến lần nữa. Đây là đơn giản hóa; production cần xác định **trigger ngay lập tức** cho sự kiện thuộc cửa sổ đã qua end nhưng chưa final.
-- Mỗi kết quả update có version trong phạm vi state còn mở; sink production cần khóa idempotency và quy tắc revision có thể phục hồi qua checkpoint. Không được dùng version cục bộ của demo làm cam kết exactly-once end-to-end.
+- Lacks **deduplication**, corrections/updates/deletes, currency units, joins, or out-of-JVM state; those steps need separate contracts before passing events to `onEvent`.
+- Uses `long` and `Math.addExact` to catch overflow, assuming amounts already share units and currency.
+- `startFor` uses millisecond precision and epoch alignment; it does not cover extreme `Instant` bounds or local timezone/DST windows.
+- `updates` and `veryLate` accumulate in RAM `List`s for testing. In unbounded streams, replace with **sinks/side outputs** providing backpressure, idempotency, retention, and checkpoints.
+- `TreeMap` gives deterministic window iteration, yet advancing watermarks scans every open window; real engines use **event-time timers** and state backends.
+- The model emits **`ON_TIME` and `FINAL`** even when the watermark leaps past both thresholds in one step. Real frameworks may emit final-only or trigger differently.
+- If an event arrives past `windowEnd` before any state was created for that window, the model creates state, accepts it, and emits `ON_TIME`/`FINAL` on the next watermark advance. That is a simplification; production needs **immediate triggers** for windows already past end yet before final.
+- Each update gets an in-memory version; production sinks need durable idempotency keys and revision rules recoverable across checkpoints. Never treat the demo's local version as an end-to-end exactly-once guarantee.
 
-## 11. Java 17: bộ kiểm thử không phụ thuộc đồng hồ máy
+## 11. Java 17: Clock-Independent Verification Suite
 
-Ta có thể viết bộ assertion độc lập, gọi trực tiếp API của `WindowBoundaryDemo`. Ý tưởng: **time và watermark là đầu vào do test điều khiển**, không dùng `Thread.sleep()` để chờ thời gian trôi.
+You can write standalone assertions calling `WindowBoundaryDemo` directly. Idea: **time and watermarks are test-controlled inputs**, avoiding `Thread.sleep()`.
 
-Ví dụ dưới đây đặt trong cùng package với `WindowBoundaryDemo`, hoặc hai lớp cùng thư mục khi dùng default package.
+Place the class below in the same package as `WindowBoundaryDemo`, or in the same directory if using the default package.
 
 ```java
 import java.time.Instant;
@@ -552,18 +552,18 @@ public class WindowBoundaryChecks {
 
         check(WindowBoundaryDemo.Processor.startFor(
                 at("2026-11-29T10:00:00Z")).equals(w0Start),
-                "Sai start");
+                "Wrong start");
         check(WindowBoundaryDemo.Processor.startFor(
                 at("2026-11-29T10:04:59.999Z")).equals(w0Start),
-                "Sai end-epsilon");
+                "Wrong end-epsilon");
         check(WindowBoundaryDemo.Processor.startFor(
                 at("2026-11-29T10:05:00Z")).equals(w1Start),
-                "Đúng end phải sang cửa sổ mới");
+                "Exact end must enter next window");
 
         Instant epochBefore = Instant.ofEpochMilli(-1L);
         check(WindowBoundaryDemo.Processor.startFor(epochBefore)
                 .equals(Instant.ofEpochMilli(-300000L)),
-                "Chia lấy sàn với timestamp âm");
+                "Floor division failed on negative timestamp");
     }
 
     static void testOnTimeLateFinal() {
@@ -572,32 +572,32 @@ public class WindowBoundaryChecks {
                 "A", "2026-11-29T10:01:00Z", 100));
         p.advanceWatermark(at("2026-11-29T10:05:00Z"));
 
-        check(p.updates().size() == 1, "Cần một ON_TIME");
+        check(p.updates().size() == 1, "Expected one ON_TIME");
         check(p.updates().get(0).kind()
                 == WindowBoundaryDemo.Kind.ON_TIME,
-                "Không phải ON_TIME");
+                "Expected ON_TIME");
 
         var late = p.onEvent(WindowBoundaryDemo.sale(
                 "B", "2026-11-29T10:04:59.999Z", 200));
         check(late == WindowBoundaryDemo.Decision.ACCEPTED_LATE,
-                "Late được chấp nhận trước ngưỡng final");
-        check(p.updates().size() == 2, "Cần UPSERT");
+                "Late event should be accepted before final");
+        check(p.updates().size() == 2, "Expected UPSERT");
         check(p.updates().get(1).totalCents() == 300,
-                "Sai tổng sau UPSERT");
+                "Wrong sum after UPSERT");
 
         p.advanceWatermark(at("2026-11-29T10:06:59.999Z"));
         check(p.openWindowCount() == 1,
-                "Không được dọn trước ngưỡng final");
+                "Must not clean up before final threshold");
         p.advanceWatermark(at("2026-11-29T10:07:00Z"));
         check(p.openWindowCount() == 0,
-                "Phải dọn tại ngưỡng final");
+                "Must clean up at final threshold");
 
         var dropped = p.onEvent(WindowBoundaryDemo.sale(
                 "C", "2026-11-29T10:03:00Z", 400));
         check(dropped == WindowBoundaryDemo.Decision.TOO_LATE,
-                "Very late phải đi side output");
+                "Very late must route to side output");
         check(p.veryLateEvents().size() == 1,
-                "Sai số very late");
+                "Wrong very-late count");
     }
 
     static void testReorderBeforeWatermark() {
@@ -624,13 +624,13 @@ public class WindowBoundaryChecks {
         var u1 = p1.updates().get(p1.updates().size() - 1);
         var u2 = p2.updates().get(p2.updates().size() - 1);
         check(u1.kind() == WindowBoundaryDemo.Kind.FINAL,
-                "P1 cần FINAL");
+                "P1 needs FINAL");
         check(u2.kind() == WindowBoundaryDemo.Kind.FINAL,
-                "P2 cần FINAL");
+                "P2 needs FINAL");
         check(u1.totalCents() == 350 && u2.totalCents() == 350,
-                "Tổng phụ thuộc thứ tự arrival");
+                "Total depended on arrival order");
         check(u1.count() == 3 && u2.count() == 3,
-                "Count phụ thuộc thứ tự arrival");
+                "Count depended on arrival order");
     }
 
     public static void main(String[] args) {
@@ -642,19 +642,19 @@ public class WindowBoundaryChecks {
 }
 ```
 
-Kết quả kỳ vọng:
+Expected output:
 
 ```text
 ALL WINDOW CHECKS PASSED
 ```
 
-Đoạn kiểm thử minh họa ý tưởng **assertion có kết quả mong đợi**, không phải tuyên bố rằng toàn bộ engine streaming đã được QA. Cần thêm các trường hợp watermark nhảy qua nhiều cửa sổ, thay đổi partition, restart, duplicate, late event ngay sát ngưỡng và session window.
+These checks demonstrate **deterministic assertions**, not full production streaming QA. Add tests for watermarks jumping across multiple windows, partition changes, restarts, duplicates, late events right at thresholds, and session windows.
 
-## 12. Kiểm thử hoán vị và tính chất thay vì chỉ một timeline
+## 12. Permutation and Property Testing Instead of Single Timelines
 
-### 12.1. Tính chất của tumbling window
+### 12.1. Properties of Tumbling Windows
 
-Với một timestamp hợp lệ và cấu hình cố định:
+For a valid timestamp and fixed configuration:
 
 ```text
 start(eventTime) <= eventTime < end(eventTime)
@@ -663,134 +663,134 @@ start(eventTime + windowSize)
   = start(eventTime) + windowSize
 ```
 
-Tính chất cuối áp dụng cho cửa sổ cố định, căn theo cùng epoch, trên miền timestamp không overflow. Tạo hàng nghìn timestamp ngẫu nhiên nằm trước/sau mỗi ranh giới để tìm lỗi chia lấy sàn, precision và phép cộng.
+The last property applies to fixed-duration, epoch-aligned windows over non-overflowing timestamp ranges. Generate thousands of random timestamps right before/after boundaries to expose floor-division, precision, and addition bugs.
 
-### 12.2. Tính bất biến với hoán vị
+### 12.2. Permutation Invariance
 
-Với tập `S` có event ID duy nhất, cùng điều kiện lọc và **watermark chưa loại bất kỳ event nào**:
+Given set `S` with unique event IDs, identical filtering, and **no events dropped by watermarks/lateness**:
 
 ```text
 Aggregate(S)
   = Aggregate(permutation(S))
 ```
 
-Không nhất thiết yêu cầu **chuỗi update tạm** giống nhau giữa hai lần chạy nếu event được nhận xen với watermark khác nhau. Hãy so **trạng thái final theo từng khóa cửa sổ** hoặc so một canonical multiset của output theo hợp đồng.
+Do not insist on **identical intermediate update sequences** across runs if events interleave with watermarks differently. Compare **final state per window key** or a canonical multiset of outputs per contract.
 
-### 12.3. Hoán vị cùng lịch watermark
+### 12.3. Permuting Events Against a Fixed Watermark Schedule
 
-Khi test cấp streaming, việc thay thứ tự event nhưng **giữ cùng lịch watermark** có thể khiến một số event từ được nhận trở thành TOO_LATE. Do đó, nếu test đòi kết quả bất biến, cần bảo đảm mọi hoán vị đều thuộc miền **được chấp nhận**. Với kịch bản cố tình vượt watermark, điều đúng phải là **sự khác biệt được giải thích bởi late policy** và các metric tương ứng, không phải ép hai kết quả luôn bằng nhau.
+In streaming tests, reordering events while **keeping the same watermark schedule** can push some previously accepted events into `TOO_LATE`. Hence, if a test requires invariant results, ensure all permutations stay inside the **accepted** domain. When intentionally crossing watermarks, verify that **differences match the late policy** and corresponding metrics rather than forcing outputs to stay equal.
 
-### 12.4. Thay đổi partition
+### 12.4. Repartitioning
 
-Chia cùng tập dữ liệu thành hai hoặc nhiều partition rồi chạy lại với số worker khác nhau. Với tổng hợp `SUM/COUNT`:
+Split the same dataset across two or more partitions and rerun with varied worker counts. For `SUM/COUNT`:
 
-- Tập event hợp lệ cuối phải giữ nguyên.
-- Một event không được xuất hiện hai lần vì replay hoặc fan-out ngoài hợp đồng.
-- Tổng theo cửa sổ và khóa nhóm phải tương đương.
-- Watermark tổng hợp từ nhiều partition phải tuân theo cách engine kết hợp watermark, thường bị giới hạn bởi partition chậm; chính sách **idle partition** cần được kiểm thử.
+- The final valid event set stays identical.
+- No event is counted twice due to replay or uncontracted fan-out.
+- Totals per window and grouping key match.
+- Multi-partition watermarks follow engine combination rules, usually constrained by slow partitions; **idle partition** policies must also be tested.
 
-## 13. Timezone, DST và precision: các biên dễ bị bỏ sót
+## 13. Timezones, DST, and Precision: Easily Missed Edges
 
-### 13.1. `Instant` và ngày giờ địa phương
+### 13.1. `Instant` vs. Local Date-Time
 
-`Instant` biểu diễn một thời điểm tuyệt đối. `LocalDateTime` chỉ là ngày giờ hiển thị **không kèm múi giờ**, nên `2026-11-01 01:30` có thể là thời điểm **không duy nhất** ở vùng chuyển đổi daylight-saving time. Ngược lại, có những giờ địa phương không tồn tại khi đồng hồ nhảy tiến.
+`Instant` represents an absolute instant. `LocalDateTime` is merely a wall-clock date/time **without timezone**, so `2026-11-01 01:30` can be **non-unique** during a DST fall-back transition. Conversely, spring-forward jumps create local times that never exist.
 
-Nếu báo cáo yêu cầu **mỗi ngày theo giờ địa phương**, cửa sổ phải được xây theo `ZoneId` nghiệp vụ, không đơn giản lấy `Instant` cộng 24 giờ kể từ UTC midnight. Một ngày có đổi DST có thể dài 23 hoặc 25 giờ.
+If reports require **daily totals in local time**, build windows using the business `ZoneId` rather than adding 24 hours from UTC midnight. DST transition days span 23 or 25 hours.
 
-**Kiểm thử cần có:**
+**Tests to include:**
 
-1. Hai thời điểm khác nhau có cùng giờ địa phương trong ngày “fall back”.
-2. Giờ địa phương không tồn tại trong ngày “spring forward”.
-3. Cửa sổ đúng giao điểm nửa đêm và ngày/tháng/năm.
-4. Dữ liệu có nhiều timezone hoặc offset nhưng cùng một `Instant`.
-5. Chuyển `ZonedDateTime` sang `Instant` và ngược lại, với cùng phiên bản quy tắc timezone của môi trường.
+1. Two distinct instants sharing the same local wall-clock time on "fall back" day.
+2. Nonexistent local time on "spring forward" day.
+3. Windows crossing exact midnight and day/month/year boundaries.
+4. Inputs carrying mixed timezones/offsets resolving to the same `Instant`.
+5. Conversions between `ZonedDateTime` and `Instant` under the environment's timezone database version.
 
-### 13.2. Giây, mili-giây và nano-giây
+### 13.2. Seconds, Milliseconds, and Nanoseconds
 
-Một timestamp epoch có thể được lưu theo `seconds` hoặc `milliseconds`. Đọc `1_700_000_000` như milli-giây thay vì giây làm thời điểm lệch hàng chục năm; các bản ghi có thể đột ngột thành “rất muộn”.
+Epoch timestamps may be stored in `seconds` or `milliseconds`. Parsing `1_700_000_000` as milliseconds instead of seconds shifts timestamps by decades; records suddenly appear "very late."
 
-Kiểm thử parse nên có trường:
+Parsing tests should cover:
 
-| Input | Hợp đồng | Kiểm tra |
+| Input | Contract | Check |
 |---|---|---|
-| ISO-8601 có `Z` | UTC instant | Parse thành `Instant` |
-| ISO-8601 có offset `+07:00` | Cùng thời điểm tuyệt đối sau đổi offset | So epoch |
-| Epoch seconds | Số giây từ epoch | Dùng `Instant.ofEpochSecond` |
-| Epoch milliseconds | Số mili-giây từ epoch | Dùng `Instant.ofEpochMilli` |
-| Local date/time thiếu zone | Chưa đủ để suy một instant | Từ chối hoặc bổ sung zone theo contract |
-| Giá trị leap-second/định dạng bất thường | Phụ thuộc thư viện/nguồn | Không tự sửa timestamp không có quy tắc |
+| ISO-8601 with `Z` | UTC instant | Parse to `Instant` |
+| ISO-8601 with `+07:00` | Same absolute instant after offset conversion | Compare epoch |
+| Epoch seconds | Seconds since epoch | Use `Instant.ofEpochSecond` |
+| Epoch milliseconds | Milliseconds since epoch | Use `Instant.ofEpochMilli` |
+| Local date/time missing zone | Cannot infer unique instant | Reject or apply contracted zone |
+| Leap seconds / unusual formats | Library/source-dependent | Never silently invent uncontracted rules |
 
-**Chọn độ phân giải dữ liệu và cửa sổ trước khi viết test ±ε.** Không trộn mili-giây của nguồn A với nano-giây của nguồn B mà không định nghĩa canonical precision.
+**Choose data and window precision before writing ±ε tests.** Never mix milliseconds from source A with nanoseconds from source B without defining a canonical precision.
 
-## 14. Join, CEP và cửa sổ có state: test thêm các đường phụ thuộc thời gian
+## 14. Joins, CEP, and Stateful Windows: Testing Other Time-Dependent Paths
 
-Một pipeline thường không chỉ có `groupBy(window)`. Join và CEP cũng phụ thuộc biên:
+Pipelines rarely do only `groupBy(window)`. Joins and CEP also depend on boundaries:
 
-### Interval join
+### Interval Joins
 
-Nếu điều kiện thanh toán hợp lệ `orderTime <= paymentTime <= orderTime + 5 phút`:
+If valid payment requires `orderTime <= paymentTime <= orderTime + 5 minutes`:
 
 ```text
-payment = orderTime - ε       -> KHÔNG ghép
-payment = orderTime           -> GHÉP
-payment = orderTime + 5m      -> GHÉP
-payment = orderTime + 5m + ε  -> KHÔNG ghép
+payment = orderTime - ε       -> DO NOT MATCH
+payment = orderTime           -> MATCH
+payment = orderTime + 5m      -> MATCH
+payment = orderTime + 5m + ε  -> DO NOT MATCH
 ```
 
-Ngoài ra, khi dọn state order, phải dựa trên **watermark của luồng payment**; khi dọn payment đang chờ, phải xét **watermark của luồng order**. Test payment đến trước order, watermark đứng yên và trùng khóa nhiều-nhiều để tránh bỏ sót hoặc nhân đôi cặp khớp.
+Moreover, purging pending order state depends on **the payment stream's watermark**, and purging pending payment state depends on **the order stream's watermark**. Test payments arriving before orders, stalled watermarks, and many-to-many key collisions to prevent drops or double-counted pairs.
 
-### CEP liên tiếp
+### Sequential CEP
 
-Với mẫu ba FAILED liên tiếp trong mười phút:
+For a pattern of three consecutive `FAILED` events within ten minutes:
 
-- FAILED–FAILED–FAILED trong giới hạn: phát cảnh báo.
-- FAILED–SUCCESS–FAILED–FAILED: **không** có ba lần liên tiếp sau SUCCESS.
-- Event đến muộn có SUCCESS nằm giữa ba FAILED đã cảnh báo: tùy hợp đồng, cần sửa/retract cảnh báo hoặc chuyển side output.
-- Ba FAILED đúng biên mười phút: phải kiểm tra quy tắc `<` hay `<=`.
-- Hai event cùng timestamp: có sequence/tie-break để phân biệt thứ tự logic.
+- `FAILED–FAILED–FAILED` within limit: emit alert.
+- `FAILED–SUCCESS–FAILED–FAILED`: **no** three consecutive failures after `SUCCESS`.
+- Late `SUCCESS` arriving between three already-alerted `FAILED`s: per contract, revise/retract alert or route to side output.
+- Three `FAILED`s at exact ten-minute boundary: verify `<` vs `<=`.
+- Two events sharing timestamp: require sequence/tie-breaker for deterministic order.
 
-Các mẫu CEP có thể có nhiều partial matches; không thể chỉ sửa tổng tiền một cửa sổ bằng `UPSERT` nếu cần thay đổi cả tập match và cảnh báo.
+CEP patterns can hold many partial matches; you cannot fix a window total with `UPSERT` if the entire match set and emitted alerts changed.
 
-## 15. Checkpoint, retry và lỗi: những test cần chủ động gây sự cố
+## 15. Checkpoints, Retries, and Failures: Tests That Actively Inject Faults
 
-Sự kiện có thể được đọc và xử lý lại khi job chết trước khi commit/checkpoint. Một kết quả đã phát cũng có thể được gửi lại nếu sink không tham gia transaction hoặc không có khóa idempotency.
+Events can be reread and reprocessed when jobs crash before committing checkpoints. Emitted outputs can also be resent if sinks do not participate in transactions or lack idempotency keys.
 
-**Một bài test khôi phục chuẩn nên:**
+**A solid recovery test should:**
 
-1. Chạy bộ dữ liệu kiểm chứng không có lỗi, lưu output tham chiếu.
-2. Chạy cùng dữ liệu, cố ý dừng sau khi đã nhận một số event nhưng trước checkpoint.
-3. Khôi phục **state cửa sổ, source positions, watermark/timer và dedup state** từ mốc hợp lệ.
-4. Replay những event thuộc đoạn chưa commit.
-5. So trạng thái final, số bản ghi và kết quả upsert/retraction ở sink với chạy tham chiếu.
-6. Lặp lại tại các điểm crash khác nhau: ngay trước ON_TIME, sau UPSERT nhưng trước checkpoint, và ngay khi FINAL/dọn state.
+1. Run the verification dataset without faults and save reference outputs.
+2. Re-run the same data, deliberately killing the worker after processing some events yet before checkpointing.
+3. Restore **window state, source positions, watermarks/timers, and dedup state** from the last valid mark.
+4. Replay uncommitted events.
+5. Compare final state, record counts, and sink upsert/retraction outcomes against the reference run.
+6. Repeat at different crash points: right before `ON_TIME`, after `UPSERT` before checkpoint, and right during `FINAL`/state cleanup.
 
-Nếu chỉ so `sum` trong RAM, vẫn chưa chứng minh đúng ở **sink**: một lần UPSERT đã gửi có thể bị gửi lại, một FINAL có thể bị mất, hoặc một record đã được đọc lại nhưng không còn trong dedup state.
+Comparing only in-RAM `sum` leaves **sink** paths untested: a sent `UPSERT` could replay, a `FINAL` could vanish, or a replayed record could bypass expired dedup state.
 
-### Khóa kết quả và revision
+### Result Keys and Revisions
 
-Một bản tổng hợp có thể được định danh:
+An aggregate may be identified by:
 
 ```text
 (logicVersion, windowStart, windowEnd, groupKey)
 ```
 
-Mỗi cập nhật mang revision hoặc transaction ID theo cơ chế của hệ thống. Sink phải biết **cập nhật nào thắng** và tránh áp một revision cũ đè lên revision mới khi output được gửi không theo thứ tự. Không giả định mọi sink tự tạo exactly-once chỉ vì worker có checkpoint.
+Each update carries a revision or transaction ID per system design. The sink must enforce **which update wins** and prevent an older revision from overwriting a newer one when outputs arrive out of order. Never assume every sink gives exactly-once automatically just because workers checkpoint.
 
-### Kiểm thử rất muộn sau khi đã dọn state
+### Testing Very Late Arrivals After State Cleanup
 
-Kịch bản:
+Scenario:
 
 ```text
 10:05  W0 ON_TIME
 10:07  W0 FINAL, state removed
-10:20  E-old(eventTime=10:03) đến
+10:20  E-old(eventTime=10:03) arrives
 ```
 
-Đường chính phải thực hiện **đúng chính sách TOO_LATE**, không tái tạo một W0 rỗng rồi phát một tổng mới đè lên 350 cent. Nếu nghiệp vụ yêu cầu sửa kết quả lịch sử, sự kiện này phải đi qua pipeline correction/backfill có dữ liệu và phiên bản đầy đủ.
+The main path must enforce **the exact `TOO_LATE` policy**, never recreating an empty W0 and emitting a brand-new sum overwriting 350 cents. If business rules demand historical edits, route the event through a versioned correction/backfill pipeline with full data.
 
-## 16. Kiểm thử hệ phân tán và watermark nhiều nguồn
+## 16. Testing Distributed Systems and Multi-Input Watermarks
 
-Trong hệ nhiều partition, watermark toàn job thường bị ảnh hưởng bởi tiến độ chậm nhất trong các input liên quan. Ví dụ:
+In multi-partition jobs, job-wide watermarks usually track the slowest relevant input. Example:
 
 ```text
 Partition A watermark = 10:15
@@ -798,116 +798,116 @@ Partition B watermark = 10:03
 Window W0 end        = 10:05
 ```
 
-Nếu engine sử dụng min watermark để bảo đảm không bỏ sự kiện hợp lệ từ B, thì W0 **chưa thể final theo tiến độ chung** chỉ vì A đã đạt 10:15. Một partition mất kết nối hoặc không có event có thể giữ watermark ở giá trị cũ, khiến state không dọn được.
+If the engine uses min watermark to avoid dropping valid events from B, W0 **must not finalize globally** merely because A hit 10:15. A disconnected or empty partition can freeze watermarks and stall state cleanup.
 
-Cơ chế **idleness** có thể cho phép một partition thật sự nhàn rỗi không chặn tiến độ, nhưng phải có quy tắc và kiểm thử:
+**Idleness** mechanisms allow genuinely idle partitions not to block progress, yet require strict rules and tests:
 
-- Nếu partition B được đánh dấu idle quá sớm, dữ liệu B đến sau có bị chuyển thành quá muộn không?
-- Nếu B quay lại sau khoảng im lặng, watermark có thể đi lùi không, và engine sẽ xử lý thế nào?
-- Khi scale từ 4 lên 8 worker, keyed state và timer có được khôi phục đúng owner mới?
-- Khi một worker replay dữ liệu cũ, sink có nhận trùng bản tổng hợp hoặc phiên bản cũ không?
-- Khi key skew khiến một worker tụt lag, watermark có phản ánh đúng tiến độ partition ấy không?
+- If Partition B is marked idle too early, does B's subsequent data get falsely classified very late?
+- When B resumes after silence, can the watermark regress, and how does the engine handle it?
+- Scaling from 4 to 8 workers: do keyed state and timers restore onto the right new owners?
+- When a worker replays old data, does the sink receive duplicate aggregates or stale versions?
+- When key skew lags one worker, does the watermark reflect that partition's true progress?
 
-**Không lấy timestamp lớn nhất từng thấy toàn hệ thống làm watermark rồi mặc định mọi nguồn đã đến kịp.** Outlier timestamp tương lai hoặc một partition nhanh có thể khiến hệ thống chốt sai dữ liệu của partition chậm.
+**Never use the system-wide maximum timestamp as watermark assuming all sources caught up.** Future outlier timestamps or one fast partition cause premature closure of slow partitions' windows.
 
-## 17. Đo và quan sát kết quả kiểm thử
+## 17. Measuring and Observing Test Outcomes
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| `events_ingested` / `events_accepted` | Tổng đầu vào và số event thuộc đường chính |
-| `events_too_late` | Số event bị phân loại rất muộn |
-| `event_time_lag` | Khoảng cách giữa thời điểm nguồn và tiến độ xử lý |
-| `watermark_lag_by_partition` | Partition nào giữ watermark |
-| `on_time_emissions` | Số lần phát kết quả ban đầu |
-| `upsert_emissions` / `retractions` | Số lần kết quả đã phát bị sửa |
-| `final_emissions` | Số cửa sổ được chốt |
-| `open_windows` / `state_bytes` | Áp lực state và khả năng dọn |
-| `checkpoint_duration` / `restore_duration` | Chi phí phục hồi |
-| `duplicate_rejections` | Bản gửi lại được xử lý theo dedup |
-| `reconciliation_diff` | Chênh lệch với nguồn/snapshot kiểm chứng |
-| `sink_conflict_revision` | Cập nhật cũ ghi sau cập nhật mới |
+| `events_ingested` / `events_accepted` | Total inputs vs. main-path accepted events |
+| `events_too_late` | Events classified very late |
+| `event_time_lag` | Gap between source time and processing progress |
+| `watermark_lag_by_partition` | Which partition holds back the watermark |
+| `on_time_emissions` | Initial emissions |
+| `upsert_emissions` / `retractions` | Revisions to previously emitted outputs |
+| `final_emissions` | Finalized windows |
+| `open_windows` / `state_bytes` | State pressure and cleanup progress |
+| `checkpoint_duration` / `restore_duration` | Recovery overhead |
+| `duplicate_rejections` | Redeliveries caught by dedup |
+| `reconciliation_diff` | Discrepancy vs. reference source/snapshot |
+| `sink_conflict_revision` | Older update arriving after newer update |
 
-Nếu chỉ theo dõi số event bị drop, bạn có thể bỏ sót lỗi quan trọng hơn: **sự kiện vẫn được nhận nhưng vào sai cửa sổ**, hoặc một UPSERT bị downstream đọc như append tạo số tiền gấp nhiều lần.
+Monitoring only dropped events misses worse bugs: **events accepted into the wrong window**, or an `UPSERT` misread by downstream as an append multiplying totals.
 
-Nên kiểm thử thêm khi có **backpressure**: downstream chậm, checkpoint kéo dài, watermark đứng yên và queue tăng. Khi đó xử lý event time đúng có thể vẫn cần nhiều state hơn dự kiến; không được “giải quyết” bằng cách tự động nâng watermark và bỏ dữ liệu hợp lệ.
+Also test under **backpressure**: slow sinks, prolonged checkpoints, frozen watermarks, and growing queues. Correct event-time processing may require more state than planned; never "solve" memory pressure by artificially advancing watermarks and dropping valid data.
 
-### Bất biến đối soát
+### Reconciliation Invariant
 
-Với **tumbling window**, dữ liệu đầu vào đã chuẩn hóa và mỗi ID hợp lệ chỉ góp một lần:
-
-```text
-SUM(final totals của các cửa sổ không chồng lấn)
-  = SUM(amountCents của các event được chấp nhận)
-```
-
-Điều kiện là phạm vi cửa sổ bao phủ đúng các event được xét và không có correction chưa áp; nếu quá muộn bị loại khỏi đường chính, chúng phải được **đối soát riêng**, không giả vờ tổng cuối bằng tổng mọi input bất kể late policy. Với sliding window, cùng event có thể thuộc nhiều cửa sổ nên bất biến dạng tổng đơn giản trên toàn bộ output không còn áp dụng.
-
-## 18. Những sai lầm thường gặp
-
-1. **Đặt `end` là inclusive trong cửa sổ liền kề.** Một event ở ranh giới bị tính hai lần.
-2. **Dùng phép chia nguyên cắt về 0 cho timestamp âm.** Phân loại sai cửa sổ trước epoch.
-3. **Nhầm event time với processing time.** Backlog hoặc replay làm kết quả đổi.
-4. **Dùng `Instant.now()` trong test.** Test khó lặp lại và phụ thuộc tốc độ máy.
-5. **Chỉ kiểm thử dữ liệu đến đúng thứ tự.** Bỏ các ca arrival order đảo lộn.
-6. **Coi watermark là timestamp lớn nhất đã thấy.** Bỏ dữ liệu của partition chậm.
-7. **Nhầm allowed lateness với độ trễ của từng event.** Sai chính sách đóng cửa sổ.
-8. **Dọn state ngay khi phát ON_TIME.** Không còn khả năng áp late event được phép.
-9. **Nhận event sau FINAL rồi tạo lại cửa sổ rỗng.** Có nguy cơ ghi đè báo cáo lịch sử.
-10. **Append các bản ON_TIME/UPSERT/FINAL rồi cộng.** Đếm lại cùng một kết quả cửa sổ.
-11. **Cộng tổng mọi sliding window rồi so với tổng input.** Quên overlap hợp lệ.
-12. **Cho rằng session gap đúng ngưỡng luôn được merge.** Ngữ nghĩa `<`/`<=` tùy policy.
-13. **Bỏ qua DST/timezone và precision.** Sự kiện lệch ngày hoặc cửa sổ.
-14. **Gộp dữ liệu đa currency bằng cùng một `sum`.** Đúng timestamp nhưng sai đơn vị tiền.
-15. **Không test checkpoint, replay và sink idempotency.** Kết quả trong RAM đúng nhưng kết quả công bố trùng hoặc thiếu.
-16. **Chỉ so số dòng mà không so khóa, tổng và revision.** Hai kết quả sai có thể cùng count.
-17. **Đẩy watermark thủ công khi state lớn để giảm RAM.** Làm sự kiện hợp lệ thành rất muộn.
-18. **Không lưu vết very-late đủ để đối soát/backfill.** Sai số lịch sử bị che giấu.
-
-## 19. Bài tập vận dụng
-
-**Bài 1 — Biên tumbling.** Với cửa sổ năm phút `[10:00,10:05)`, phân loại các event 09:59:59.999, 10:00:00, 10:04:59.999 và 10:05:00. Giải thích vì sao dùng khoảng nửa mở.
-
-**Bài 2 — Timestamp trước epoch.** Với cửa sổ năm phút theo epoch UTC, `eventTime = 1969-12-31T23:59:59.999Z` nằm trong cửa sổ nào? Vì sao dùng phép chia số nguyên thông thường có thể sai?
-
-**Bài 3 — Sliding window.** Size 10 phút, slide 5 phút. Liệt kê các cửa sổ chứa event đúng 10:05 và 10:10. Có được cộng tổng của các cửa sổ rồi so với tổng input không?
-
-**Bài 4 — Session gap.** Một user có event 10:00 và 10:16. Sau đó nhận event 10:08. Nếu gap 10 phút với quy tắc `< gap`, hai session có cần merge không? Nếu event giữa đến sau khi một session đã final, cần thêm chính sách nào?
-
-**Bài 5 — Watermark ở đúng ngưỡng.** Với W0 end 10:05, allowed lateness 2 phút theo mô hình bài, lần lượt đưa watermark đến 10:04:59.999, 10:05:00, 10:06:59.999 và 10:07:00. Nêu trạng thái và khả năng nhận late event ở từng mốc.
-
-**Bài 6 — Sai thứ tự.** Các event 10:01/100, 10:04/200 và 10:03/50 đến theo thứ tự 10:04, 10:01, 10:03 trước khi watermark tiến qua 10:05. Hãy tính tổng cuối và viết kiểm thử với ít nhất hai hoán vị đầu vào.
-
-**Bài 7 — Very late.** W0 đã final tại watermark 10:07. Một event có event time 10:02 được ingest lúc 11:00. Nêu ba cách xử lý và cách đối soát nếu báo cáo tài chính yêu cầu tính lại lịch sử.
-
-**Bài 8 — Upsert.** Một cửa sổ đã công bố `count=2,sum=300`. Late event làm kết quả thành `count=3,sum=350`. Thiết kế schema/khóa result và hành vi sink để tổng chỉ được tính là 350, không phải 650.
-
-**Bài 9 — Recovery.** Kill job sau khi đã phát UPSERT nhưng trước checkpoint. Sau khôi phục event được replay. Hãy xác định cần lưu state, source position và thông tin sink/idempotency nào để kết quả final đúng một lần theo hiệu lực.
-
-**Bài 10 — Partition chậm.** Partition A watermark 10:15, B watermark 10:03. Nếu min watermark được dùng, W0 end 10:05 đã chốt chưa? Khi nào có thể đánh dấu B idle, và cần test gì khi B quay lại?
-
-**Bài 11 — Timezone.** Một bảng báo cáo “doanh thu theo ngày địa phương” chạy ở múi giờ có DST. Vì sao không thể luôn dùng cửa sổ 86.400 giây cho mỗi ngày? Thiết kế hai ca kiểm thử ở ngày chuyển DST.
-
-**Bài 12 — Độ chính xác timestamp.** Một nguồn phát giây, nguồn khác phát nano-giây. Nêu canonical representation và các test tránh đưa event đúng biên sang cửa sổ khác do truncate/round.
-
-**Bài 13 — Test tính chất.** Viết generator timestamp quanh ranh giới tumbling, kiểm tra `start <= t < end` và `start(t+size)=start(t)+size`. Thêm trường hợp thời gian âm trước epoch.
-
-**Bài 14 — Sai đơn vị số học.** Trong cùng cửa sổ có `100 USD` và `200 VND`. Vì sao `SUM(amount)=300` là sai về nghiệp vụ dù window được gán đúng? Đề xuất khóa nhóm và quy tắc xử lý.
-
-**Bài 15 — Window và join.** Một order ở 10:00 có payment ở 10:05 và 10:05:00.001, điều kiện join bao gồm mốc +5 phút. Nêu cặp nào hợp lệ và watermark của phía nào quyết định dọn order đang chờ.
-
-### Gợi ý bài 5
+For **tumbling windows**, normalized inputs where each valid ID contributes once satisfy:
 
 ```text
-W0 = [10:00, 10:05), allowed lateness 2 phút
-
-watermark 10:04:59.999 -> chưa ON_TIME, còn nhận W0
-watermark 10:05:00.000 -> ON_TIME, vẫn nhận W0 và UPSERT
-watermark 10:06:59.999 -> chưa FINAL, vẫn nhận late
-watermark 10:07:00.000 -> FINAL, dọn state, sự kiện W0 mới là TOO_LATE
+SUM(final totals across non-overlapping windows)
+  = SUM(amountCents of accepted events)
 ```
 
-## 20. Ghi nhớ
+assuming windows cover all evaluated events without unapplied corrections; if overdue records were excluded from the main path, **reconcile them separately** rather than pretending final totals match all inputs regardless of late policy. For sliding windows, one event enters multiple windows, so simple global output summing no longer equals input sum.
 
-**Kiểm thử cửa sổ không chỉ là thử một phép `groupBy`.** Cần kiểm tra ranh giới `[start,end)`, độ phân giải timestamp, múi giờ, hoán vị thứ tự đến, lịch watermark, ngưỡng allowed lateness và hành vi sau khi dữ liệu đã final. Với sliding window, một event có thể thuộc nhiều cửa sổ một cách hợp lệ; với session, event muộn có thể làm thay đổi ranh giới; với join/CEP, việc dọn state và thứ tự sự kiện ảnh hưởng trực tiếp đến kết quả.
+## 18. Common Mistakes
 
-Trong **DATA_PROCESSING**, hãy viết hợp đồng thời gian trước, dùng `Instant`/`Duration` và phép tổng hợp chính xác, xây test có **watermark điều khiển được**, so kết quả final theo khóa và version, gây crash/replay để kiểm tra idempotency, và đo luồng dữ liệu đến rất muộn riêng. Đừng giảm bộ nhớ bằng cách chốt cửa sổ sớm ngoài hợp đồng; thay vào đó dùng state backend, backpressure, retention và quy trình backfill/đối soát. Một pipeline xử lý thời gian đáng tin cậy phải **giữ đúng biên, đúng dữ liệu được chấp nhận và đúng kết quả cuối**, dù sự kiện đến sai thứ tự hoặc xuất hiện rất lâu sau thời điểm nghiệp vụ.
+1. **Making `end` inclusive across adjacent windows.** Boundary events count twice.
+2. **Using truncation-toward-zero integer division for negative timestamps.** Misbuckets pre-epoch timestamps.
+3. **Confusing event time with processing time.** Backlogs or replays alter results.
+4. **Calling `Instant.now()` inside tests.** Tests become flaky and host-speed-dependent.
+5. **Testing only in-order arrivals.** Misses out-of-order bugs.
+6. **Treating watermark as max observed timestamp.** Drops slow-partition data.
+7. **Confusing allowed lateness with per-event delay.** Breaks window closing rules.
+8. **Deleting state right at `ON_TIME`.** Loses ability to absorb permitted late events.
+9. **Recreating an empty window when an event arrives past `FINAL`.** Risks overwriting historical reports.
+10. **Appending `ON_TIME`/`UPSERT`/`FINAL` rows and summing them.** Multiplies the same window total.
+11. **Summing all sliding windows and comparing to input totals.** Ignores intentional overlap.
+12. **Assuming exact-gap session boundaries always merge.** `<` vs `<=` depends on policy.
+13. **Ignoring DST/timezones and precision.** Shifts events across dates or windows.
+14. **Summing multi-currency amounts together.** Timestamps may be right while money is meaningless.
+15. **Skipping checkpoint, replay, and sink idempotency tests.** In-RAM logic passes while published outputs duplicate or lose data.
+16. **Checking only row counts without checking keys, totals, and revisions.** Two broken outputs can share identical counts.
+17. **Manually pushing watermarks ahead to save RAM.** Forces valid events into very-late drops.
+18. **Failing to persist very-late traces for reconciliation/backfill.** Hides historical errors.
+
+## 19. Practice Exercises
+
+**Exercise 1 — Tumbling boundaries.** For 5-minute window `[10:00,10:05)`, classify `09:59:59.999`, `10:00:00`, `10:04:59.999`, and `10:05:00`. Explain why half-open intervals are used.
+
+**Exercise 2 — Pre-epoch timestamps.** With 5-minute UTC epoch windows, which window does `eventTime = 1969-12-31T23:59:59.999Z` enter? Why can ordinary integer division fail?
+
+**Exercise 3 — Sliding windows.** Size 10 minutes, slide 5 minutes. List windows containing events at exact `10:05` and `10:10`. Should you sum all window totals and compare against input totals?
+
+**Exercise 4 — Session gaps.** A user has events at 10:00 and 10:16, then receives 10:08. With a 10-minute gap under `< gap`, must the two sessions merge? If the middle event arrives after one session finalized, what extra policy is needed?
+
+**Exercise 5 — Watermark at exact thresholds.** With W0 end 10:05 and 2-minute allowed lateness under this lesson's model, advance the watermark to `10:04:59.999`, `10:05:00`, `10:06:59.999`, and `10:07:00`. State status and late-event acceptance at each point.
+
+**Exercise 6 — Out-of-order arrivals.** Events `10:01/100`, `10:04/200`, and `10:03/50` arrive in order `10:04`, `10:01`, `10:03` before watermark passes 10:05. Compute the final sum and write tests with at least two input permutations.
+
+**Exercise 7 — Very late data.** W0 finalized at watermark 10:07. An event with event time 10:02 is ingested at 11:00. Name three handling approaches and how to reconcile if financial reports demand full history.
+
+**Exercise 8 — Upserts.** A window emitted `count=2,sum=300`. A late event revises it to `count=3,sum=350`. Design the result key/schema and sink behavior so totals count as 350, not 650.
+
+**Exercise 9 — Recovery.** Kill a job after emitting `UPSERT` yet before checkpointing. On recovery, the event replays. Identify which state, source positions, and sink/idempotency data must persist so the final result reflects it once.
+
+**Exercise 10 — Slow partition.** Partition A has watermark 10:15; B has 10:03. Using min watermark, has W0 ending 10:05 finalized? When can B be marked idle, and what must be tested when B resumes?
+
+**Exercise 11 — Timezones.** A "daily local revenue" report runs in a DST-observing timezone. Why can't every day be a fixed 86,400-second window? Design two tests on DST transition days.
+
+**Exercise 12 — Timestamp precision.** One source emits seconds; another emits nanoseconds. Specify a canonical representation and tests preventing boundary events from jumping windows due to truncation/rounding.
+
+**Exercise 13 — Property testing.** Write a timestamp generator around tumbling boundaries verifying `start <= t < end` and `start(t+size)=start(t)+size`. Include negative pre-epoch timestamps.
+
+**Exercise 14 — Arithmetic unit mismatches.** One window receives `100 USD` and `200 VND`. Why is `SUM(amount)=300` wrong in business terms despite correct windowing? Propose grouping keys and handling rules.
+
+**Exercise 15 — Windows and joins.** An order at 10:00 has payments at 10:05 and 10:05:00.001 under a join rule inclusive of `+5 minutes`. Which pair matches, and which stream's watermark governs purging pending orders?
+
+### Hint for Exercise 5
+
+```text
+W0 = [10:00, 10:05), allowed lateness 2 minutes
+
+watermark 10:04:59.999 -> not yet ON_TIME, accepts W0
+watermark 10:05:00.000 -> ON_TIME, still accepts W0 and UPSERTs
+watermark 10:06:59.999 -> not yet FINAL, still accepts late
+watermark 10:07:00.000 -> FINAL, purges state, new W0 events are TOO_LATE
+```
+
+## 20. Takeaway
+
+**Testing windows is far more than testing a `groupBy`.** Verify `[start,end)` boundaries, timestamp precision, timezones, arrival permutations, watermark schedules, allowed-lateness thresholds, and post-finalization behavior. For sliding windows, one event legitimately belongs to multiple windows; for sessions, late events can move boundaries; for joins/CEP, state eviction and event ordering directly govern outcomes.
+
+In **DATA_PROCESSING**, write the time contract first, use `Instant`/`Duration` and exact arithmetic, build tests with **controllable watermarks**, compare final results by key and version, inject crashes/replays to verify idempotency, and measure very-late streams separately. Never reduce memory by prematurely closing windows outside contract; instead use state backends, backpressure, retention policies, and backfill/reconciliation workflows. A reliable time-processing pipeline **preserves exact boundaries, accepted records, and final outputs**, even when events arrive out of order or long after occurrence.

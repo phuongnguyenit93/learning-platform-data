@@ -1,84 +1,84 @@
-# Quản lý executor và tránh chia sẻ channel không an toàn
+# Managing Executors and Avoiding Unsafe Channel Sharing
 
-## 1. Mục tiêu và tình huống thực tế
+## 1. Objectives and Real-World Context
 
-Trong hệ thống nhắn tin bất đồng bộ dùng RabbitMQ, ứng dụng Java thường có nhiều luồng gửi sự kiện, nhiều consumer xử lý công việc và một hoặc nhiều `ExecutorService` quản lý các tác vụ chạy song song. Nếu hiểu sai phạm vi sử dụng `Channel`, ứng dụng có thể gửi thông điệp lỗi, mất kết nối hoặc gặp các lỗi khó tái hiện khi tăng tải.
+In asynchronous messaging systems using RabbitMQ, a Java application often has multiple threads sending events, multiple consumers processing work, and one or more `ExecutorService` instances managing concurrent tasks. Misunderstanding the usage scope of `Channel` can cause applications to send corrupted messages, lose connections, or encounter hard-to-reproduce bugs under higher load.
 
-Bài này thuộc chương **RabbitMQ Java Client** của module `INTEGRATION_MESSAGING_MESSAGE_BROKER_RABBITMQ`. Kiến thức ở đây hỗ trợ các bài thực hành exchange, queue, binding, routing, publisher confirm, consumer acknowledgement, retry, dead-letter, quorum queue, bảo mật, giới hạn tải và vận hành cụm. Các ví dụ tập trung vào **Java Client thuần** (`com.rabbitmq:amqp-client`, giao thức AMQP 0-9-1); Spring AMQP có thêm cơ chế quản lý và cache channel riêng.
+This lesson belongs to the **RabbitMQ Java Client** chapter of the `INTEGRATION_MESSAGING_MESSAGE_BROKER_RABBITMQ` module. The knowledge here supports hands-on lessons on exchanges, queues, bindings, routing, publisher confirms, consumer acknowledgements, retries, dead-lettering, quorum queues, security, load limits, and cluster operations. Examples focus on the **plain Java Client** (`com.rabbitmq:amqp-client`, AMQP 0-9-1 protocol); Spring AMQP provides its own channel caching and management mechanisms.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **thread I/O của client**, **executor chạy consumer callback** và **executor thực hiện nghiệp vụ**.
-2. Giải thích vì sao không nên để nhiều thread cùng publish trên một `Channel`.
-3. Thiết kế một `Connection` dùng lâu dài kết hợp các `Channel` độc lập cho publisher và consumer.
-4. Cấu hình executor có kiểm soát tài nguyên, shutdown đúng thứ tự và điều chỉnh `prefetch` để hạn chế công việc tồn đọng.
-5. Nhận diện rủi ro khi chuyển việc xử lý consumer sang worker thread rồi gửi `basicAck`/`basicNack`.
+1. Distinguish between **client I/O threads**, the **executor running consumer callbacks**, and **executors running business logic**.
+2. Explain why multiple threads should not concurrently publish on a single `Channel`.
+3. Design a long-lived `Connection` paired with independent `Channel` instances for publishers and consumers.
+4. Configure bounded executors, shut them down in the right order, and tune `prefetch` to limit backlog.
+5. Identify risks when offloading consumer processing to worker threads and then calling `basicAck`/`basicNack`.
 
-## 2. Phân biệt connection, channel và executor
+## 2. Distinguishing Connection, Channel, and Executor
 
-`ConnectionFactory` chứa thông tin kết nối; `Connection` là một kết nối AMQP/TCP đến broker; `Channel` là một kênh logic để khai báo tài nguyên, publish, consume hoặc acknowledgement. Một `Connection` có thể mở nhiều `Channel`.
+`ConnectionFactory` holds connection settings; `Connection` is an AMQP/TCP connection to the broker; `Channel` is a logical channel for declaring resources, publishing, consuming, or acknowledging. One `Connection` can open multiple `Channel` instances.
 
-Trong một tiến trình Java, có thể đồng thời tồn tại các nhóm thread sau:
+Within a Java process, the following thread groups can coexist:
 
-| Nhóm thực thi | Nhiệm vụ | Ai quản lý? |
+| Execution Group | Responsibility | Who Manages It? |
 | --- | --- | --- |
-| Thread I/O của RabbitMQ Java Client | Đọc/ghi dữ liệu AMQP qua socket, điều phối các sự kiện kết nối. | Java Client quản lý; không nên chạy nghiệp vụ chặn lâu ở tầng này. |
-| Executor dispatch consumer callback | Chạy các callback được đăng ký qua `basicConsume`, chẳng hạn `DeliverCallback`. | Java Client tạo mặc định, hoặc ứng dụng truyền một executor phù hợp. |
-| Executor xử lý nghiệp vụ | Xử lý đơn hàng, gọi API, ghi database, tính toán hoặc publish công việc từ các worker. | Ứng dụng tự tạo, giới hạn và đóng. |
+| RabbitMQ Java Client I/O Thread | Reads/writes AMQP data over the socket and coordinates connection events. | Managed by the Java Client; never run long blocking business logic at this layer. |
+| Consumer Callback Dispatch Executor | Executes callbacks registered via `basicConsume`, such as `DeliverCallback`. | Created by the Java Client by default, or supplied by the application. |
+| Business Processing Executor | Processes orders, calls APIs, writes to databases, computes, or publishes work from workers. | Created, bounded, and shut down by the application itself. |
 
 ```mermaid
 flowchart TB
-    A[Ứng dụng Java] --> E[Executor của ứng dụng]
+    A[Java Application] --> E[Application Executor]
     E --> W1[Worker 1]
     E --> W2[Worker 2]
     W1 --> C1[Channel 1]
     W2 --> C2[Channel 2]
-    C1 --> CONN[Connection dùng chung]
+    C1 --> CONN[Shared Connection]
     C2 --> CONN
     CONN <--> BROKER[(RabbitMQ broker)]
-    BROKER --> IO[Thread I/O của Java Client]
-    IO --> CB[Executor dispatch callback]
-    CB --> K[Consumer callback]
+    BROKER --> IO[Java Client I/O Thread]
+    IO --> CB[Callback Dispatch Executor]
+    CB --> K[Consumer Callback]
 ```
 
-Sơ đồ mô tả **vai trò** của các thread, không phải đường đi nguyên trạng của từng frame mạng. Java Client tự điều phối nhận dữ liệu và dispatch callback. **Dùng chung `Connection` là mô hình phổ biến; dùng chung `Channel` để publish đồng thời từ nhiều thread là một rủi ro cần tránh.**
+The diagram illustrates thread **roles**, not the literal path of each network frame. The Java Client coordinates receiving data and dispatching callbacks. **Sharing a `Connection` is a common pattern; sharing a `Channel` for concurrent publishing from multiple threads is a hazard to avoid.**
 
-## 3. Vì sao chia sẻ channel giữa các publisher thread nguy hiểm?
+## 3. Why Is Sharing a Channel Across Publisher Threads Dangerous?
 
-Một channel có trạng thái giao thức riêng: sequence number của publisher confirm, consumer tag, delivery tag, các giao dịch và luồng frame publish. Một lần `basicPublish` có thể gồm nhiều frame AMQP (method, header, body). Nếu hai thread gọi `basicPublish` trên cùng một channel mà không có cơ chế đồng bộ phù hợp, các thao tác có thể xen kẽ và gây lỗi frame/protocol hoặc kết quả khó dự đoán.
+A channel holds protocol state: publisher confirm sequence numbers, consumer tags, delivery tags, transactions, and publish frame streams. A single `basicPublish` can consist of multiple AMQP frames (method, header, body). If two threads call `basicPublish` on the same channel without proper synchronization, frames can interleave and cause frame/protocol errors or unpredictable results.
 
-### Mẫu code cần tránh
+### Code Pattern to Avoid
 
 ```java
-// Ví dụ minh họa lỗi thiết kế: hai thread cùng dùng một channel để publish.
+// Illustrating a design flaw: two threads sharing one channel to publish.
 Channel sharedChannel = connection.createChannel();
 
 ExecutorService workers = Executors.newFixedThreadPool(2);
 workers.submit(() -> {
-    // Thread A sử dụng sharedChannel.
+    // Thread A uses sharedChannel.
     publishOrder(sharedChannel, "order-A");
 });
 workers.submit(() -> {
-    // Thread B cũng sử dụng sharedChannel ở cùng thời điểm.
+    // Thread B also uses sharedChannel concurrently.
     publishOrder(sharedChannel, "order-B");
 });
 ```
 
-Hàm `publishOrder(...)` ở đây chỉ tượng trưng cho thao tác publish. Đoạn code có ý nghĩa **chỉ ra anti-pattern**, không phải chương trình hoàn chỉnh để chạy. Sự cố có thể không xuất hiện khi lưu lượng thấp nhưng xảy ra khi hai worker publish gần như đồng thời.
+Here `publishOrder(...)` merely symbolizes a publish operation. This snippet **demonstrates an anti-pattern**, not a complete runnable program. Failures may not appear under low traffic yet occur when two workers publish nearly simultaneously.
 
-Tác động có thể gặp:
+Possible impacts:
 
-- Lỗi giao thức dẫn tới RabbitMQ đóng connection hoặc channel; những publisher khác dùng connection đó cũng bị ảnh hưởng.
-- Kết quả publisher confirm khó ghép với nghiệp vụ nếu chương trình quản lý sequence number thiếu đồng bộ.
-- Lỗi phát sinh không ổn định theo thời gian chạy và tải, khiến việc kiểm tra bằng thử nghiệm tuần tự không phát hiện ra.
+- Protocol errors causing RabbitMQ to close the connection or channel; other publishers sharing that connection are affected too.
+- Publisher confirm outcomes become hard to correlate with business operations if sequence number management lacks synchronization.
+- Intermittent failures depending on runtime timing and load, escaping sequential testing.
 
-**Nguyên tắc thực hành:** một luồng publisher sở hữu riêng một `Channel` trong khoảng thời gian làm việc của nó; các luồng có thể dùng chung một `Connection` nếu quy mô và yêu cầu cách ly phù hợp. Không tạo `Connection` mới cho từng message.
+**Practical rule:** each publisher thread owns a dedicated `Channel` during its working lifetime; threads may share a `Connection` when scale and isolation requirements allow. Never create a new `Connection` per message.
 
-> `Channel` không được xem là một đối tượng thread-safe tổng quát. Dù có thể đồng bộ hóa riêng thao tác publish bằng `synchronized` hoặc cơ chế khóa tương đương, cách này làm giảm song song hóa và dễ bỏ sót những thao tác khác phụ thuộc cùng trạng thái channel. Với nhiều publisher thread, phương án đơn giản hơn là cấp channel độc lập cho mỗi worker.
+> `Channel` is not considered a general-purpose thread-safe object. Although publishing alone can be guarded with `synchronized` or equivalent locks, doing so reduces parallelism and easily misses other operations sharing the same channel state. With multiple publisher threads, giving each worker an independent channel is simpler.
 
-## 4. Publisher an toàn: mỗi worker có channel riêng
+## 4. Safe Publisher: One Channel per Worker
 
-Ví dụ dùng Java 17+, thư viện `com.rabbitmq:amqp-client` phiên bản 5.x tương thích, một broker đã chạy và một tài khoản có quyền khai báo/gửi tới vhost. Dependency Maven:
+The example uses Java 17+, a compatible `com.rabbitmq:amqp-client` 5.x library, a running broker, and an account with declare/publish permissions on the vhost. Maven dependency:
 
 ```xml
 <dependency>
@@ -88,9 +88,9 @@ Ví dụ dùng Java 17+, thư viện `com.rabbitmq:amqp-client` phiên bản 5.x
 </dependency>
 ```
 
-Phiên bản `5.22.0` chỉ dùng để minh họa, không biểu thị phiên bản mới nhất. Chọn version theo chính sách dependency của dự án.
+Version `5.22.0` is for illustration only and does not imply the latest version. Choose a version according to your project's dependency policy.
 
-Lưu file `src/main/java/example/ChannelPerWorkerDemo.java`:
+Save the file `src/main/java/example/ChannelPerWorkerDemo.java`:
 
 ```java
 package example;
@@ -125,7 +125,7 @@ public final class ChannelPerWorkerDemo {
         ExecutorService publisherPool = Executors.newFixedThreadPool(WORKERS);
 
         try (Connection connection = factory.newConnection("publisher-workers-demo")) {
-            // Khai báo queue một lần bằng channel dùng cho khởi tạo.
+            // Declare the queue once using a setup channel.
             try (Channel setupChannel = connection.createChannel()) {
                 setupChannel.queueDeclare(QUEUE, true, false, false, null);
             }
@@ -135,7 +135,7 @@ public final class ChannelPerWorkerDemo {
             for (int workerId = 0; workerId < WORKERS; workerId++) {
                 final int id = workerId;
                 futures.add(publisherPool.submit(() -> {
-                    // Mỗi task giữ channel riêng trong toàn bộ vòng publish.
+                    // Each task keeps its own channel throughout the publish loop.
                     try (Channel channel = connection.createChannel()) {
                         channel.confirmSelect();
 
@@ -148,7 +148,7 @@ public final class ChannelPerWorkerDemo {
                             );
                         }
 
-                        // Chờ broker xác nhận batch do channel này publish.
+                        // Wait for broker confirmation of the batch published on this channel.
                         channel.waitForConfirmsOrDie(10_000);
                         System.out.println("Worker " + id + ": 10 publishes confirmed");
                     } catch (Exception e) {
@@ -157,9 +157,9 @@ public final class ChannelPerWorkerDemo {
                 }));
             }
 
-            // Chỉ kết thúc connection sau khi tất cả worker hoàn tất.
+            // Close connection only after all workers finish.
             for (Future<?> future : futures) {
-                future.get(); // Phản ánh exception trong worker về main.
+                future.get(); // Propagate worker exceptions back to main.
             }
         } finally {
             publisherPool.shutdown();
@@ -184,23 +184,23 @@ public final class ChannelPerWorkerDemo {
 }
 ```
 
-Đặt các biến môi trường `RABBITMQ_HOST`, `RABBITMQ_PORT`, `RABBITMQ_VHOST`, `RABBITMQ_USERNAME`, `RABBITMQ_PASSWORD` trong cấu hình chạy IDE hoặc môi trường thực thi. Mật khẩu phải đến từ secret/biến môi trường, không commit vào repository. Với broker cục bộ, các giá trị thông thường là `localhost`, `5672`, `/`; tài khoản phải có quyền phù hợp.
+Set `RABBITMQ_HOST`, `RABBITMQ_PORT`, `RABBITMQ_VHOST`, `RABBITMQ_USERNAME`, and `RABBITMQ_PASSWORD` in your IDE run configuration or execution environment. Passwords must come from secrets/environment variables and never be committed to a repository. For a local broker, typical values are `localhost`, `5672`, and `/`; the account must have appropriate permissions.
 
-### Tại sao ví dụ trên an toàn hơn?
+### Why Is This Example Safer?
 
-- `publisherPool` có đúng **4 worker thread**; mỗi task tự gọi `connection.createChannel()`. Không có `Channel` nào được chia sẻ qua các task.
-- Tất cả publisher có thể dùng chung `Connection`, giảm overhead so với tạo kết nối TCP/AMQP mới cho mỗi message.
-- Queue được khai báo trước khi publish. Dùng default exchange (`""`) và routing key bằng tên queue, nên thông điệp được định tuyến vào queue đã khai báo.
-- `confirmSelect()` cùng `waitForConfirmsOrDie(...)` xác nhận batch publish trên **chính channel của worker**. Cơ chế confirm giúp phát hiện những lần publish không được broker xác nhận; confirm không thay thế việc xử lý lỗi và chống trùng nghiệp vụ.
-- `Future.get()` đợi task kết thúc và làm lộ lỗi trong worker. `shutdown()`/`awaitTermination()` giải phóng thread pool.
+- `publisherPool` has **4 worker threads**; each task calls `connection.createChannel()` for itself. No `Channel` is shared across tasks.
+- All publishers can share the `Connection`, reducing overhead compared to creating a new TCP/AMQP connection per message.
+- The queue is declared before publishing. Using the default exchange (`""`) and the queue name as routing key routes messages to the declared queue.
+- `confirmSelect()` with `waitForConfirmsOrDie(...)` confirms the publish batch on **the worker's own channel**. Confirms detect publishes unconfirmed by the broker; confirms do not replace error handling and business deduplication.
+- `Future.get()` waits for tasks to finish and surfaces worker errors. `shutdown()`/`awaitTermination()` releases the thread pool.
 
-**Giới hạn của ví dụ:** Mỗi task chỉ publish 10 message rồi đóng channel. Với publisher chạy liên tục, nên cấp một channel sống lâu hơn cho từng worker hoặc sử dụng pool/channel manager có cơ chế mượn-trả và đảm bảo **một channel không được dùng đồng thời**. Ví dụ tập trung minh họa tính sở hữu channel, chưa cài đặt đầy đủ shutdown khi bị interrupt, retry lỗi publish hoặc chính sách gửi lại thông điệp chưa được xác nhận. Nếu một `Future` lỗi khiến luồng main thoát sớm, ứng dụng production cần hủy/đợi các worker còn lại trước khi đóng connection.
+**Limitations of the example:** Each task publishes only 10 messages and closes its channel. For continuously running publishers, assign a longer-lived channel per worker or use a pool/channel manager with borrow-return semantics ensuring **a channel is never used concurrently**. This example focuses on channel ownership and does not fully implement interrupt handling on shutdown, publish failure retries, or resending unconfirmed messages. If one `Future` fails and causes the main thread to exit early, production applications must cancel/await remaining workers before closing the connection.
 
-## 5. Executor cho consumer callback khác executor nghiệp vụ
+## 5. Consumer Callback Executor vs. Business Executor
 
-RabbitMQ Java Client dispatch các consumer callback qua một executor tách khỏi luồng đọc socket. Điều này cho phép callback thực hiện các lệnh AMQP thích hợp, nhưng callback **chạy quá lâu** vẫn khiến việc xử lý các delivery tiếp theo trên channel bị chậm. Tùy trường hợp, có thể tăng số consumer/channel hoặc chuyển nghiệp vụ nặng sang worker pool riêng.
+The RabbitMQ Java Client dispatches consumer callbacks on an executor separate from the socket-reading thread. This allows callbacks to issue appropriate AMQP commands, yet a **slow callback** still delays subsequent deliveries on that channel. Depending on the workload, increase the number of consumers/channels or offload heavy business logic to a dedicated worker pool.
 
-### Cấu hình callback executor dùng chung
+### Configuring a Shared Callback Executor
 
 ```java
 ExecutorService callbackExecutor = Executors.newFixedThreadPool(8);
@@ -212,21 +212,21 @@ factory.setPassword(System.getenv("RABBITMQ_PASSWORD"));
 factory.setSharedExecutor(callbackExecutor);
 
 try (Connection connection = factory.newConnection("consumer-service")) {
-    // Đăng ký consumer trên các channel và giữ service hoạt động.
-    // Phần thiết lập consumer được mô tả bên dưới.
+    // Register consumers on channels and keep the service running.
+    // Consumer setup is shown below.
 } finally {
-    // Executor do ứng dụng cấp phải được ứng dụng đóng sau khi connection dừng.
+    // An application-supplied executor must be shut down by the application after connections stop.
     callbackExecutor.shutdown();
 }
 ```
 
-`setSharedExecutor(...)` yêu cầu client dùng executor được cung cấp cho việc dispatch callback. Khi nhiều connection chia sẻ executor này, **không đóng pool khi connection khác vẫn cần callback**. Trong thực tế còn phải đợi task kết thúc và xử lý interrupt theo chính sách shutdown của service. Đây là executor dành cho callback, **không phải** cách khiến một `Channel` trở nên an toàn nếu được nhiều publisher thread sử dụng đồng thời.
+`setSharedExecutor(...)` instructs the client to use the provided executor for dispatching callbacks. When multiple connections share this executor, **do not shut down the pool while another connection still needs callbacks**. In practice, also await task termination and handle interrupts according to your service's shutdown policy. This executor is for callbacks, **not** a way to make a single `Channel` safe for concurrent use by multiple publisher threads.
 
-Một callback pool quá nhỏ có thể làm các consumer chờ nhau; một pool quá lớn có thể tăng số thread, bộ nhớ và khả năng gây áp lực lên dịch vụ phía sau. Không mặc định dùng cùng một pool vừa dispatch callback vừa chạy nghiệp vụ chặn lâu (database, HTTP, xử lý CPU nặng): các task dài có thể chiếm hết thread và làm delivery/ack chậm lại.
+A callback pool that is too small can make consumers wait on one another; one that is too large increases thread count, memory usage, and pressure on downstream services. Avoid using the same pool for both callback dispatch and long-blocking business tasks (database, HTTP, heavy CPU): long tasks can starve threads and delay deliveries/acks.
 
-## 6. Consumer: một channel cho mỗi consumer worker
+## 6. Consumer: One Channel per Consumer Worker
 
-Với nhiều consumer cần xử lý song song, mô hình dễ kiểm soát là mở **mỗi consumer một channel riêng**, dùng chung connection khi phù hợp. Ví dụ sau minh họa phần đăng ký consumer sau khi đã có một `Connection` đang hoạt động:
+When multiple consumers need parallel processing, an easy-to-control model is opening **one separate channel per consumer**, sharing a connection when appropriate. The snippet below illustrates registering consumers once an active `Connection` exists:
 
 ```java
 List<Channel> consumerChannels = new ArrayList<>();
@@ -235,7 +235,7 @@ for (int workerId = 0; workerId < 4; workerId++) {
     Channel channel = connection.createChannel();
     consumerChannels.add(channel);
 
-    // Giới hạn số message chưa ack được giao cho consumer.
+    // Limit unacknowledged messages delivered to the consumer.
     channel.basicQos(10);
 
     channel.basicConsume("demo.java.executor.jobs", false,
@@ -245,8 +245,8 @@ for (int workerId = 0; workerId < 4; workerId++) {
                 processBusinessMessage(delivery.getBody());
                 channel.basicAck(deliveryTag, false);
             } catch (Exception businessError) {
-                // Ví dụ: chuyển đến DLX nếu queue đã được cấu hình DLX.
-                // Không requeue vô hạn message luôn luôn gây lỗi.
+                // Example: route to DLX if the queue has a DLX configured.
+                // Never infinitely requeue messages that always fail.
                 channel.basicNack(deliveryTag, false, false);
             }
         },
@@ -254,51 +254,51 @@ for (int workerId = 0; workerId < 4; workerId++) {
     );
 }
 
-// Khi service dừng: ngừng nhận, đợi callback đang xử lý rồi đóng channel.
-// processBusinessMessage(...) là hàm nghiệp vụ do ứng dụng triển khai.
+// On service shutdown: stop receiving, wait for active callbacks, then close channels.
+// processBusinessMessage(...) is implemented by the application.
 ```
 
-Các callback trên **cùng một channel** thường được client dispatch tuần tự; các callback trên **những channel khác nhau** có thể chạy song song tùy executor. `basicQos(10)` giới hạn số delivery chưa ack theo phạm vi áp dụng prefetch của RabbitMQ, tránh ứng dụng nhận quá nhiều message chưa xử lý. Đặt nhiều consumer với prefetch phù hợp thường hiệu quả hơn chia sẻ channel cho nhiều thread.
+Callbacks on the **same channel** are normally dispatched sequentially by the client; callbacks on **different channels** can run concurrently depending on the executor. `basicQos(10)` limits unacknowledged deliveries per RabbitMQ's prefetch scope, preventing the application from buffering excessive unprocessed messages. Using multiple consumers with suitable prefetch is usually more effective than sharing a channel across threads.
 
-**Quan trọng về vòng đời:** Các `Channel` ở ví dụ này cần được giữ sống trong suốt thời gian consumer hoạt động. Tránh đóng channel ngay sau `basicConsume()` như cách viết `try-with-resources` cho một tác vụ publisher ngắn. Trong shutdown, ngừng nhận thêm công việc, chờ xử lý đang chạy, sau đó đóng channel/connection; nếu đóng sớm, message chưa ack sẽ trở lại trạng thái cần giao lại khi broker phát hiện channel bị đóng.
+**Important lifecycle note:** The `Channel` instances in this example must stay open for the entire consumer lifetime. Avoid closing the channel right after `basicConsume()` as you might with `try-with-resources` in a short-lived publisher task. During shutdown, stop accepting new work, wait for in-flight handlers, and then close channels and connections; closing too early causes unacknowledged messages to return for redelivery once the broker detects channel closure.
 
-## 7. Chuyển consumer xử lý sang worker pool: các bẫy phổ biến
+## 7. Offloading Consumer Work to a Worker Pool: Common Pitfalls
 
-Giả sử callback nhận delivery rồi đẩy ngay công việc sang `ExecutorService`:
+Suppose a callback receives a delivery and immediately submits work to an `ExecutorService`:
 
 ```java
-// Minh họa ý tưởng offload: còn thiếu quản lý lỗi và lifecycle.
+// Illustrating the offload concept: missing error handling and lifecycle management.
 deliverCallback = (consumerTag, delivery) -> {
     businessPool.submit(() -> processBusinessMessage(delivery.getBody()));
     channel.basicAck(delivery.getEnvelope().getDeliveryTag(), false);
 };
 ```
 
-Mẫu này **sai về nghiệp vụ**: broker được báo thành công **ngay khi job vừa được đưa vào executor**, dù công việc có thể đang chờ trong queue của pool, bị reject hoặc chạy thất bại. Khi quy trình cần xử lý đáng tin cậy, chỉ ack **sau khi xử lý thành công**.
+This pattern is **business-incorrect**: the broker is told the message succeeded **the moment the job enters the executor**, even though the task may sit in the pool's queue, get rejected, or fail during execution. For reliable processing, ack **only after processing succeeds**.
 
-Khi thiết kế offload, cần giải quyết đồng thời:
+When designing offloading, you must solve all of the following together:
 
-1. **Ack sau xử lý:** `basicAck(deliveryTag, false)` chỉ khi kết quả xử lý đã hoàn tất. Nếu lỗi, quyết định `basicNack`/`basicReject` với `requeue` theo chính sách retry, dead-letter và idempotency của hệ thống.
-2. **Không dùng `multiple=true` tùy tiện:** Những job xử lý song song có thể kết thúc khác thứ tự nhận. `basicAck(tag, true)` có thể xác nhận cả những delivery có tag nhỏ hơn **chưa xử lý xong**, hoặc gây xác nhận trùng khi worker khác ack riêng.
-3. **Quản lý truy cập channel:** Ack từ luồng khác với callback có những khác biệt so với publish đồng thời; tuy nhiên vẫn phải kiểm soát vòng đời, các phương thức đồng thời, delivery tag và trường hợp channel được khôi phục sau mất kết nối. Khi cần bảo đảm một chủ sở hữu rõ ràng, trả kết quả worker về một luồng chuyên thực hiện ack cho channel đó.
-4. **Giới hạn backlog:** Pool hữu hạn thread nhưng queue công việc không giới hạn vẫn có thể làm đầy bộ nhớ. Kết hợp `basicQos(prefetch)` với bounded queue và chính sách `RejectedExecutionException` có xử lý, thay vì bỏ qua lỗi submit.
-5. **Shutdown và khôi phục:** Khi stop/reconnect, tránh ack trên channel đã đóng; message chưa ack có thể bị giao lại. Handler phải an toàn khi xử lý trùng (idempotent), kể cả khi consumer đã hoàn thành công việc nhưng mất kết nối trước lúc ack đến broker.
+1. **Ack after processing:** call `basicAck(deliveryTag, false)` only when processing completes. On failure, decide `basicNack`/`basicReject` with `requeue` according to your retry, dead-letter, and idempotency policies.
+2. **Do not use `multiple=true` carelessly:** concurrent jobs may finish out of delivery order. `basicAck(tag, true)` can acknowledge lower-tag deliveries that are **still unfinished**, or cause duplicate acks when another worker acks separately.
+3. **Manage channel access:** acking from another thread differs from concurrent publishing, yet you must still control lifecycle, concurrent method calls, delivery tags, and channel recovery after disconnects. To preserve clear single ownership, return worker outcomes to a dedicated ack coordinator for that channel.
+4. **Bound backlogs:** a fixed thread pool with an unbounded work queue can still exhaust memory. Combine `basicQos(prefetch)` with a bounded queue and explicit handling for `RejectedExecutionException` rather than ignoring submission failures.
+5. **Shutdown and recovery:** on stop/reconnect, avoid acking on closed channels; unacknowledged messages may be redelivered. Handlers must be idempotent even when a consumer finished work but lost connection before the ack reached the broker.
 
-Nếu lượng công việc cho phép, xử lý và ack ngay trong callback của từng channel riêng có ít trạng thái đồng thời hơn. Khi xử lý lâu hoặc cần tăng throughput, chỉ offload sau khi thiết kế rõ cơ chế ack, giới hạn hàng đợi và shutdown.
+If workload allows, processing and acking directly in the callback of each dedicated channel keeps concurrency state much simpler. When processing is long or higher throughput is required, offload only after clearly designing acking, queue bounds, and shutdown.
 
-## 8. Chọn kích thước pool, prefetch và cách giới hạn tải
+## 8. Choosing Pool Sizes, Prefetch, and Load Limits
 
-| Thành phần | Gợi ý xuất phát | Theo dõi và điều chỉnh |
+| Component | Starting Guideline | Monitor and Tune |
 | --- | --- | --- |
-| Publisher worker pool | Số worker cố định, mỗi worker/channel sở hữu độc lập. | Tốc độ publish, thời gian confirm, độ dài hàng đợi tác vụ, số channel. |
-| Consumer callback executor | Đủ thread cho số consumer hoạt động, hạn chế callback chặn lâu. | Latency callback, thread bận, thời gian chờ dispatch. |
-| Business worker pool | Kích thước dựa vào CPU/I/O và năng lực hệ thống phía sau. | CPU, độ trễ database/API, queue depth, task reject. |
-| `basicQos(prefetch)` | Bắt đầu nhỏ (ví dụ 5–20 message/consumer), rồi thử tải. | Unacked, throughput, thời gian xử lý, phân phối giữa consumer. |
-| Số connection/channel | Dùng lại connection; phân bổ channel theo worker/consumer. | Channel/connection count, memory, network, chi phí reconnect. |
+| Publisher worker pool | Fixed worker count, each worker/channel independently owned. | Publish rate, confirm latency, task queue depth, channel count. |
+| Consumer callback executor | Enough threads for active consumers; avoid long-blocking callbacks. | Callback latency, busy threads, dispatch wait time. |
+| Business worker pool | Sized according to CPU/I/O and downstream system capacity. | CPU, database/API latency, queue depth, task rejections. |
+| `basicQos(prefetch)` | Start small (e.g., 5–20 messages/consumer), then load-test. | Unacked count, throughput, processing duration, balance across consumers. |
+| Connection/channel count | Reuse connections; allocate channels per worker/consumer. | Channel/connection count, memory, network, reconnect overhead. |
 
-Các con số là **điểm bắt đầu cho đo đạc**, không phải thiết lập tối ưu cho mọi hệ thống. Ví dụ 4 consumer với prefetch 10 có thể nhận tối đa khoảng 40 delivery chưa ack theo cấu hình prefetch riêng cho mỗi consumer của RabbitMQ. Tăng prefetch không tạo thêm CPU; nếu consumer xử lý chậm và không đủ thread, số message chưa ack chỉ tăng mà throughput có thể không cải thiện.
+Numbers are **starting points for measurement**, not optimal settings for every system. For example, 4 consumers with prefetch 10 can receive up to about 40 unacknowledged deliveries under RabbitMQ's per-consumer prefetch settings. Increasing prefetch does not create more CPU; if consumers process slowly without enough threads, unacked messages only pile up without improving throughput.
 
-### Pool nghiệp vụ có queue hữu hạn
+### Business Pool with a Bounded Queue
 
 ```java
 ThreadPoolExecutor businessPool = new ThreadPoolExecutor(
@@ -309,35 +309,35 @@ ThreadPoolExecutor businessPool = new ThreadPoolExecutor(
 );
 ```
 
-Để dùng đoạn trên, import `java.util.concurrent.ThreadPoolExecutor`, `ArrayBlockingQueue` và `TimeUnit`. `AbortPolicy` ném `RejectedExecutionException` khi pool đã đầy hoặc đang shutdown; tầng nhận delivery phải bắt trường hợp này, không ack như đã xử lý thành công. Nếu chọn `CallerRunsPolicy`, callback thread sẽ trực tiếp chạy công việc khi pool đầy; cách đó tạo backpressure nhưng cũng có thể làm callback bị chặn lâu. Việc dùng loại queue/rejection nào phải dựa trên yêu cầu độ trễ và khả năng khôi phục của dịch vụ.
+To use the snippet above, import `java.util.concurrent.ThreadPoolExecutor`, `ArrayBlockingQueue`, and `TimeUnit`. `AbortPolicy` throws `RejectedExecutionException` when the pool is full or shutting down; the delivery-receiving layer must catch this and never ack it as successful. Choosing `CallerRunsPolicy` makes the callback thread execute the task directly when the pool is full; that creates backpressure but can also block the callback for a long time. Which queue and rejection policy to use depends on your service's latency and recovery requirements.
 
-## 9. Xử lý sự cố và kiểm tra vận hành
+## 9. Troubleshooting and Operational Checks
 
-| Triệu chứng | Khả năng cần kiểm tra | Hướng xử lý |
+| Symptom | What to Investigate | How to Fix |
 | --- | --- | --- |
-| Kết nối/channel bị đóng khi nhiều publisher cùng chạy | Nhiều thread publish trên một channel, lỗi giao thức hoặc ngoại lệ không được ghi nhận. | Cấp channel riêng theo worker, kiểm tra stack trace và log RabbitMQ. |
-| Message đã ack nhưng công việc thất bại | Ack ngay sau khi `submit()` vào pool. | Ack sau khi nghiệp vụ thành công, có đường xử lý thất bại và chống trùng. |
-| Unacked tăng cao, tốc độ xử lý thấp | Prefetch quá cao, callback chặn lâu, pool thiếu worker hoặc backend chậm. | Giảm prefetch, giới hạn backlog, quan sát các bottleneck và đo tải. |
-| Nhiều thread nhưng không tăng throughput | Thread context switching, contention, channel sharing, dịch vụ phía sau đã bão hòa. | Đo từng tầng, tăng số channel/consumer hợp lý, không chỉ tăng thread. |
-| Deadlock hoặc shutdown treo | Callback/worker chờ nhau, đóng executor trước khi dừng consumer, task chặn vô hạn. | Định nghĩa rõ thứ tự shutdown, timeout chờ và xử lý interrupt. |
-| Message bị xử lý lại sau reconnect | Broker giao lại message chưa ack; ack cũ chưa được xác nhận. | Idempotency theo message/business key; đừng giả định exactly-once chỉ vì bật automatic recovery. |
+| Connection/channel closes when multiple publishers run | Multiple threads publishing on one channel, protocol error, or uncaught exception. | Give each worker its own channel; check stack traces and RabbitMQ logs. |
+| Message acked yet job failed | Acked immediately after `submit()` to pool. | Ack after business logic succeeds, with failure paths and deduplication. |
+| High unacked count, low processing rate | Prefetch too high, callback blocking, pool starved, or slow backend. | Lower prefetch, bound backlog, identify bottlenecks, and load-test. |
+| Many threads yet throughput does not improve | Thread context switching, contention, channel sharing, saturated downstream services. | Profile each layer; increase channels/consumers sensibly instead of just adding threads. |
+| Deadlock or hung shutdown | Callbacks/workers waiting on each other, closing executor before stopping consumers, unbounded blocking tasks. | Define clear shutdown ordering, wait timeouts, and interrupt handling. |
+| Message reprocessed after reconnect | Broker redelivered unacked messages; previous ack was not confirmed. | Idempotency by message/business key; do not assume exactly-once just from automatic recovery. |
 
-Nên log các thông tin hữu ích: tên connection, channel/consumer ID, routing key, message ID, thời gian xử lý, số việc đang chờ, lỗi publish/ack. Tránh log credential hoặc payload nhạy cảm. Trên broker, theo dõi số connection/channel, số message `ready` và `unacked`, consumer utilisation/capacity, alarm tài nguyên và tốc độ publish/deliver/ack.
+Log useful diagnostics: connection name, channel/consumer ID, routing key, message ID, processing duration, pending task count, and publish/ack errors. Avoid logging credentials or sensitive payloads. On the broker, monitor connection/channel counts, `ready` and `unacked` message counts, consumer utilization/capacity, resource alarms, and publish/deliver/ack rates.
 
-## 10. Bài tập thực hành và tự đánh giá
+## 10. Exercises and Self-Assessment
 
-**Bài tập 1 — Kiểm chứng channel ownership:** Chạy `ChannelPerWorkerDemo` với 4 worker, mỗi worker gửi 10 message. Xác nhận queue nhận đủ số message khi broker hoạt động ổn định, inspect publisher confirms và tăng số worker theo các bước nhỏ. Không thực hiện gửi lặp vô hạn vào broker chia sẻ.
+**Exercise 1 — Verifying Channel Ownership:** Run `ChannelPerWorkerDemo` with 4 workers, each sending 10 messages. Verify the queue receives all messages when the broker is healthy, inspect publisher confirms, and increase worker count in small increments. Never run infinite send loops against a shared broker.
 
-**Bài tập 2 — Xử lý song song:** Tạo 4 consumer với các channel khác nhau, `basicQos(5)` và manual ack. Cho mỗi message mất một khoảng thời gian xử lý giả lập; đo throughput, `unacked` và ảnh hưởng của prefetch khi thay 5 thành 10.
+**Exercise 2 — Concurrent Processing:** Create 4 consumers on separate channels with `basicQos(5)` and manual ack. Add a simulated processing delay per message; measure throughput, `unacked`, and the effect of changing prefetch from 5 to 10.
 
-**Bài tập 3 — Mô phỏng lỗi:** Cho một message xử lý thất bại; chứng minh rằng ack ngay sau `submit()` là sai. Thay bằng ack sau khi xử lý thành công, xử lý `nack` theo chính sách retry hoặc dead-letter; đảm bảo không sinh requeue loop vô hạn.
+**Exercise 3 — Failure Simulation:** Make a message fail processing; demonstrate why acking immediately after `submit()` is wrong. Replace it with acking after success and handle `nack` via a retry or dead-letter policy, ensuring no infinite requeue loop occurs.
 
-**Câu hỏi tự kiểm tra:**
+**Self-Check Questions:**
 
-1. Vì sao nhiều thread dùng chung `Connection` có thể chấp nhận được nhưng chia sẻ `Channel` để publish đồng thời lại nguy hiểm?
-2. `factory.setSharedExecutor(...)` có biến `Channel` thành thread-safe không? Executor đó phục vụ nhóm việc nào?
-3. Với 8 consumer, mỗi consumer prefetch 10, điều gì có thể xảy ra nếu database xử lý rất chậm?
-4. Tại sao `basicAck(deliveryTag, true)` có rủi ro khi nhiều worker xử lý delivery ngoài thứ tự?
-5. Sau khi app gọi `basicAck` nhưng connection mất ngay lập tức, vì sao vẫn cần xử lý message idempotent?
+1. Why is sharing a `Connection` across threads acceptable, whereas sharing a `Channel` for concurrent publishing is dangerous?
+2. Does `factory.setSharedExecutor(...)` make `Channel` thread-safe? What work does that executor serve?
+3. With 8 consumers each having prefetch 10, what can happen if the database becomes very slow?
+4. Why is `basicAck(deliveryTag, true)` risky when multiple workers finish deliveries out of order?
+5. If an app calls `basicAck` and the connection immediately drops, why is idempotent message processing still required?
 
-**Tiêu chí hoàn thành:** giải thích được ba loại executor, thiết kế publisher mỗi worker một channel, dùng `Future` quan sát lỗi, tách executor callback/nghiệp vụ khi cần, xử lý manual ack đúng thời điểm và có kế hoạch giới hạn tải/shutdown. Những nguyên tắc này là nền tảng để triển khai publisher confirm, consumer acknowledgement, retry và quorum queue an toàn hơn với RabbitMQ Java Client.
+**Completion criteria:** You can explain the three types of executors, design a publisher with one channel per worker, observe errors with `Future`, separate callback/business executors when needed, perform manual ack at the right time, and plan load limits and shutdown ordering. These principles form the foundation for safer publisher confirms, consumer acknowledgements, retries, and quorum queues with the RabbitMQ Java Client.

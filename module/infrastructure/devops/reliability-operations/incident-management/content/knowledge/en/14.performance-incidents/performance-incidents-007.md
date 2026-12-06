@@ -1,33 +1,33 @@
-# Đánh giá cache miss, cache stampede và điểm nóng
+# Evaluating Cache Misses, Cache Stampedes, and Hot Spots
 
-Trong một đợt mở bán, một trang sản phẩm nổi bật nhận **12.000 yêu cầu/giây**. Trước giờ cao điểm, tầng cache đáp ứng khoảng **99,5%** lượt tra cứu. Nhưng khi nhiều bản ghi phổ biến cùng hết hạn, tỷ lệ hit giảm còn **75%**: số lượt miss tương ứng tăng từ khoảng **60 lên 3.000/giây** nếu mỗi request thực hiện đúng một lookup tại tầng được đo. Database và dịch vụ xây dựng nội dung sản phẩm vốn chỉ chịu được vài trăm lần đọc đắt tiền mỗi giây bắt đầu timeout. Người dùng thấy trang tải chậm, thao tác mua hàng lỗi; đội trực lại thấy CPU của frontend vẫn bình thường.
+During a flash sale, a featured product page receives **12,000 requests/second**. Prior to peak hours, the cache layer served roughly **99.5%** of lookups. When many popular entries expire simultaneously, the hit ratio drops to **75%**: misses jump from ~**60 to 3,000/second** if each request executes one lookup at that tier. The database and product-rendering service—sized for only a few hundred expensive reads per second—begin timing out. Users see slow pages and failing purchases, while on-call sees frontend CPU looking completely normal.
 
-Một mặt khác, một khóa cache phục vụ 70% lưu lượng có thể làm **một shard Redis bị nóng ngay cả khi hit ratio toàn hệ thống rất cao**. Và khi cùng một khóa bị miss, hàng nghìn request đồng thời tự đi tới origin để tái tạo cùng một giá trị, xảy ra **cache stampede**: cache được thiết kế nhằm giảm tải bỗng trở thành bộ khuếch đại tải.
+On the flip side, a single cache key receiving 70% of traffic can **saturate one Redis shard even while cluster-wide hit ratio stays very high**. And when one key misses, thousands of concurrent requests race to the origin to rebuild the exact same value—a **cache stampede**, turning a cache designed to shield load into a load amplifier.
 
-Ba hiện tượng **cache miss, cache stampede và điểm nóng (hot key/hot partition)** thường xuất hiện cùng nhau nhưng không đồng nghĩa. Muốn khắc phục, đội vận hành phải tìm **tầng cache nào, loại miss nào, khóa/nhóm dữ liệu nào, đường fallback nào, tác động người dùng gì và mức an toàn dữ liệu ra sao**.
+Although **cache misses, cache stampedes, and hot spots (hot keys / hot partitions)** often appear together, they are not identical. To resolve them, operations must pinpoint **which cache layer, which miss class, which key/data family, which fallback path, what user impact, and what data-safety rules apply**.
 
-Bài học thuộc chương **Sự cố hiệu năng** của module **DEVOPS_INCIDENT_MANAGEMENT**, nhằm xây dựng năng lực quản lý sự cố từ phát hiện, phân loại ảnh hưởng, Incident Command, điều tra, giảm thiểu và xác nhận phục hồi đến truyền thông khẩn cấp, postmortem không đổ lỗi, cải tiến runbook và game day.
+This lesson belongs to the **Performance Incidents** chapter in **DEVOPS_INCIDENT_MANAGEMENT**, building incident management capability from detection, impact classification, Incident Command, investigation, mitigation, and recovery verification through emergency communication, blameless postmortems, runbook improvements, and game days.
 
-**Kết quả học tập:** Sau bài này, bạn có thể:
+**Learning outcomes:** After this lesson, you will be able to:
 
-1. Phân biệt **hit, miss, expiration, eviction, bypass, revalidation, stale hit**, stampede và hot key theo từng tầng.
-2. Ước lượng **miss traffic, origin amplification, concurrent fetches và hậu quả đối với DB/vendor** với giả định đo rõ ràng.
-3. Khoanh vùng nguyên nhân từ **TTL đồng bộ, invalidate hàng loạt, cache cold, memory pressure, thay đổi key, traffic mix hoặc một khóa nóng**.
-4. Đánh giá biện pháp **request coalescing/single-flight, TTL jitter, background refresh, stale-while-revalidate, negative caching, admission và capacity guard**.
-5. Chỉ tuyên bố phục hồi sau khi kiểm chứng **user journey, độ mới/đúng của dữ liệu, origin saturation và nguy cơ stampede tái phát**, không chỉ cache hit ratio.
+1. Distinguish **hits, misses, expirations, evictions, bypasses, revalidations, stale hits**, stampedes, and hot keys per layer.
+2. Estimate **miss traffic, origin amplification, concurrent fetches, and DB/vendor fallout** under explicit measurement assumptions.
+3. Isolate causes across **synchronized TTLs, mass invalidations, cold caches, memory pressure, key changes, traffic mix shifts, or hot keys**.
+4. Evaluate **request coalescing/singleflight, TTL jitter, background refresh, stale-while-revalidate, negative caching, admission, and capacity guards**.
+5. Declare recovery only after verifying **user journeys, data freshness/correctness, origin saturation, and stampede recurrence risk**—never cache hit ratio alone.
 
-## 1. Cache nằm ở đâu trong hành trình người dùng?
+## 1. Where Do Caches Sit in the User Journey?
 
-Một request có thể đi qua **nhiều lớp cache** trước khi tới dữ liệu gốc. Ví dụ:
+A request can traverse **multiple cache layers** before reaching authoritative data. Example:
 
 ~~~mermaid
 flowchart LR
-    U["Người dùng / client"] --> C["Browser / CDN edge"]
+    U["User / client"] --> C["Browser / CDN edge"]
     C --> G["Gateway / reverse proxy cache"]
     G --> L["Application L1 cache"]
     L --> R["Shared L2 cache: Redis/Memcached"]
     R --> O["Origin service / database"]
-    O --> E["Dependency hoặc storage"]
+    O --> E["Dependency or storage"]
     E --> O
     O --> R
     R --> L
@@ -35,62 +35,62 @@ flowchart LR
     G --> C
 ~~~
 
-Đường mũi tên là **mô hình đơn giản**; hệ thống thật có thể không đi qua tất cả các tầng hoặc đi qua những dependency khác. Một **CDN HIT** giúp request không tới ứng dụng. Một **L1 HIT** tiết kiệm lần gọi Redis. Một **Redis HIT** vẫn tiêu thụ network/CPU Redis nhưng có thể tránh truy vấn DB.
+The arrows represent a **simplified model**; real stacks may skip layers or touch additional dependencies. A **CDN HIT** keeps the request away from the app. An **L1 HIT** saves a Redis call. A **Redis HIT** still uses Redis CPU/network yet avoids a DB query.
 
-| Tầng | Ví dụ dữ liệu thường cache | Tài nguyên được bảo vệ | Điểm cần quan sát |
+| Layer | Commonly Cached Data | Protected Resource | What to Monitor |
 |---|---|---|---|
-| **Browser/client** | Static assets, dữ liệu offline được phép. | Mạng, edge, thời gian tải lại. | Client timing, freshness, version, cache policy. |
-| **CDN/edge** | Ảnh, CSS, JS, nội dung công khai, API response cho phép cache. | App/gateway và egress. | Edge HIT/MISS, origin fetch, POP, TTL, revalidation, 4xx/5xx. |
-| **Gateway/reverse proxy** | Public reads hoặc response cache theo chính sách. | App servers. | Cache status, key/vary, stale serving, upstream timing. |
-| **Application L1** | Hot reference data, configuration đã kiểm soát, đối tượng đọc lặp. | Cache L2, network, serialization. | Per-instance HIT/MISS, memory, eviction, reload. |
-| **Shared L2** | Product catalog/lookup đã có TTL và invalidation đúng. | Database và service tạo dữ liệu. | Redis hits/misses, per-node ops, evictions, memory, network. |
-| **Query/result/materialized cache** | Result set/aggregate đọc nhiều. | DB CPU, IO, query planning. | Query cache coverage, invalidations, locks, refresh age. |
+| **Browser/client** | Static assets, permitted offline data. | Network, edge, reload latency. | Client timing, freshness, versions, cache policy. |
+| **CDN/edge** | Images, CSS, JS, public content, cacheable API replies. | App/gateway and egress. | Edge HIT/MISS, origin fetches, POPs, TTLs, revalidation, 4xx/5xx. |
+| **Gateway/reverse proxy** | Public reads or policy-approved response caches. | App servers. | Cache status, key/Vary rules, stale serving, upstream timing. |
+| **Application L1** | Hot reference data, controlled configs, frequently read objects. | L2 cache, network, serialization. | Per-instance HIT/MISS, memory, evictions, reloads. |
+| **Shared L2** | Product catalogs/lookups with proper TTL and invalidation. | Databases and data builders. | Redis hits/misses, per-node ops, evictions, memory, network. |
+| **Query/result/materialized cache** | Frequently read result sets/aggregates. | DB CPU, IO, query planning. | Query cache coverage, invalidations, locks, refresh age. |
 
-**Một hit ratio toàn cục không đủ để giải thích tác động.** CDN có thể hit 98% còn app L1 chỉ hit 40%, nhưng điều đó chỉ áp dụng cho **2% requests đã qua CDN**. Ngược lại, Redis hit 99% nhưng 1% misses đủ làm DB quá tải nếu lưu lượng cực lớn hoặc mỗi miss cần truy vấn nặng.
+**One global hit ratio cannot explain impact.** A CDN might hit 98% while app L1 hits only 40%, yet L1 sees only **the 2% of requests passing the CDN**. Conversely, Redis hitting 99% still leaves 1% misses—enough to swamp a DB if traffic is huge or each miss triggers an expensive query.
 
-### Không đồng nhất cache với source of truth
+### Do Not Confuse Caches with Sources of Truth
 
-Cache thường lưu dữ liệu **dẫn xuất**, có thể thiếu hoặc cũ so với nguồn chính. Trong một số hệ thống, cấu trúc “cache” còn chứa trạng thái thiết yếu hoặc được dùng như store chính; khi đó **rủi ro mất dữ liệu và chính sách phục hồi khác hẳn**. Bài học tập trung vào cache đọc/đệm và nhấn mạnh phải xác minh **semantics thực tế** trước khi xóa, flush hoặc đổi TTL.
+Caches typically hold **derived** data that may lag or omit updates from the authoritative store. Occasionally a “cache” holds primary session or state data; in those cases **data-loss risks and recovery rules differ sharply**. This lesson focuses on read/buffer caches while emphasizing verifying **true data semantics** before deleting, flushing, or changing TTLs.
 
-## 2. Hit, miss, bypass, stale và revalidation không giống nhau
+## 2. Hits, Misses, Bypasses, Stale Hits, and Revalidations Differ
 
-| Trạng thái | Điều đã xảy ra | Có cần origin không? | Rủi ro hiểu sai |
+| State | What Happened | Calls Origin? | Misinterpretation Risk |
 |---|---|---|---|
-| **Fresh HIT** | Có giá trị còn hợp lệ theo freshness policy, đọc từ cache. | Thông thường không cho request hiện tại. | Giá trị hợp lệ theo TTL **chưa chắc đúng quyền truy cập**. |
-| **MISS** | Không có entry dùng được theo lookup policy. | Thường cần fetch/fill hoặc fallback. | Có thể được coalesced, từ chối hoặc lấy từ tầng cache tiếp theo. |
-| **EXPIRED** | Có entry nhưng hết thời gian dùng fresh. | Phụ thuộc policy refresh/stale. | Hết TTL không tự xóa vật lý ngay ở mọi hệ thống. |
-| **EVICTED** | Entry bị loại để nhường chỗ hay theo cơ chế quản lý. | Request tiếp theo có thể miss. | Không đồng nghĩa expired; cần xem nguyên nhân memory/key churn. |
-| **BYPASS** | Policy cố tình không tra/dùng cache. | Thường đi origin, nhưng có thể đi tầng khác. | Không được lẫn với miss khi tính denominator nếu schema không tính bypass. |
-| **REVALIDATED** | Entry cũ được kiểm tra lại với nguồn, ví dụ điều kiện cache validator. | Có round-trip hoặc validation request. | Có thể tiết kiệm payload nhưng vẫn tạo origin work. |
-| **STALE SERVED** | Trả dữ liệu cũ theo quy tắc cho phép. | Có thể refresh nền, không bắt request chờ. | Latency khỏe nhưng freshness/correctness có thể sai. |
-| **NEGATIVE HIT** | Cache lưu “không tồn tại” hoặc một lỗi được phép cache theo policy. | Thường tránh gọi origin tạm thời. | Giá trị mới có thể xuất hiện nhưng bị 404 cũ che; không cache lỗi tùy tiện. |
-| **REFRESH IN PROGRESS** | Một actor đang xây lại entry. | Một hoặc nhiều origin fetch đang diễn ra. | Các request khác có chờ, dùng stale hay cùng đi origin? |
+| **Fresh HIT** | Valid entry per freshness policy served from cache. | Normally no for this request. | TTL-fresh values are **not automatically authorized** for every caller. |
+| **MISS** | No usable entry per lookup policy. | Usually fetches/fills or falls back. | May be coalesced, rejected, or served from the next cache tier. |
+| **EXPIRED** | Entry exists past fresh lifetime. | Depends on refresh/stale policy. | TTL expiry does not always physically delete immediately. |
+| **EVICTED** | Entry removed to free space or by cache policy. | Next request may miss. | Not identical to expiration; check memory pressure and key churn. |
+| **BYPASS** | Policy intentionally skips cache lookup/use. | Often hits origin, or another path. | Must not mix into miss denominators if schemas exclude bypasses. |
+| **REVALIDATED** | Aged entry verified against origin (e.g., conditional validator). | Sends round-trip or validation call. | Saves payload bytes yet still creates origin work. |
+| **STALE SERVED** | Aged data returned under permitted rules. | May refresh asynchronously without blocking caller. | Latency looks great while freshness/correctness may suffer. |
+| **NEGATIVE HIT** | Cache stores “does not exist” or a policy-permitted error. | Temporarily avoids origin calls. | Newly created items get masked by cached 404s; never cache errors blindly. |
+| **REFRESH IN PROGRESS** | One actor is rebuilding the entry. | One or more origin fetches running. | Do peer requests wait, receive stale, or stampede origin? |
 
-**Hit ratio** chỉ có nghĩa khi biết **cache boundary, loại lookup và những trạng thái nào được tính là hit/miss**. Một exporter có thể đếm revalidated là hit, nơi khác tính miss; việc so trước/sau khi đổi instrumentation có thể tạo regression giả.
+**Hit ratios** hold meaning only alongside **cache boundary, lookup type, and which outcomes count as hits/misses**. One exporter counts revalidations as hits while another counts misses; changing instrumentation creates phantom regressions.
 
-### Dữ liệu không có trong cache không nhất thiết là lỗi
+### Missing Data in Cache Is Not Automatically a Bug
 
-Đối tượng mới lần đầu được tra cứu thường **compulsory/cold miss**. Nếu origin còn capacity và latency đáp ứng SLO, đó là hoạt động bình thường. Incident xảy ra khi cache miss làm **không đạt trải nghiệm/dữ liệu hoặc làm cạn công suất**. Không cố nâng hit ratio lên 100% bất kể tính đúng và chi phí.
+Newly queried items naturally incur **compulsory/cold misses**. When origin retains capacity and SLO latency holds, that is normal operation. An incident occurs when cache misses **break user experience/correctness or exhaust capacity**. Never chase 100% hit ratio regardless of correctness and cost.
 
-## 3. Ba vấn đề trọng tâm: miss, stampede và hot spot
+## 3. Three Core Issues: Misses, Stampedes, and Hot Spots
 
-| Vấn đề | Bản chất | Dấu hiệu đặc trưng | Ví dụ |
+| Issue | Core Nature | Characteristic Signs | Example |
 |---|---|---|---|
-| **Cache miss tăng** | Tỷ lệ/số tra cứu không được cache phục vụ tăng. | Hit ratio giảm, miss/s tăng, origin fetch/DB QPS tăng nếu không có collapsing. | TTL ngắn, eviction, key version đổi. |
-| **Cache stampede** | Nhiều request cùng tái tạo một/vài giá trị sau khi chúng không còn fresh. | Miss burst đồng thời cho cùng key, nhiều origin calls trùng, latency/locks tăng. | Khóa sản phẩm hot hết TTL lúc flash sale. |
-| **Hot key/hot partition** | Lưu lượng phân bố lệch mạnh vào một key/shard/partition/POP. | Một node/core/network channel bị bão hòa trong khi tổng cluster còn rảnh. | 70% requests đọc product:flash-sale trên một shard. |
+| **Rising cache misses** | Share/count of lookups unserved by cache climbs. | Hit ratio drops, misses/s rise, origin/DB QPS climbs without collapsing. | Short TTL, evictions, key version bump. |
+| **Cache stampede** | Many requests concurrently rebuild one/few entries once un-fresh. | Concurrent miss bursts for identical keys, duplicate origin calls, latency/locks spike. | Hot product key expires mid-flash-sale. |
+| **Hot key / hot partition** | Traffic skews heavily onto one key/shard/partition/POP. | One node/core/link saturates while cluster totals stay idle. | 70% of traffic reads `product:flash-sale` on one shard. |
 
-Một **hot key vẫn có thể gây lỗi khi tất cả requests đều HIT**, do node Redis hay network xử lý cùng một key quá nhiều lần. **Stampede có thể xảy ra khi key hot bị MISS**, làm tải chuyển từ cache sang DB; nhưng không phải mọi miss cao đều là stampede. Ví dụ triển khai phiên bản mới làm hàng triệu keys khác nhau cùng miss là **cold-cache/namespace churn**, dù không có hàng nghìn request cùng rebuild một key.
+A **hot key can still cause outages at 100% HIT**, overwhelming one Redis shard or NIC. A **stampede happens when a hot key MISSes**, dumping load from cache onto DB—yet not every high-miss wave is a stampede. Deploying a new key prefix misses millions of distinct keys via **cold-cache/namespace churn** even without thousands rebuilding a single key.
 
-### Phân biệt “thundering herd”
+### Distinguishing “Thundering Herd”
 
-**Thundering herd** là nhiều tác vụ đồng thời cùng thức dậy/cạnh tranh một tài nguyên hoặc thử lại vào một thời điểm; stampede là một trường hợp cụ thể quanh cache entry/fill. Herd còn có thể đến từ **autoscaling, reconnect, lock release, deploy hay retry-After đồng pha**. Tên gọi hữu ích để mô tả cơ chế đồng thời, nhưng không thay bằng chứng **cùng key, mốc expire, fetch fan-out**.
+A **thundering herd** is many concurrent tasks waking up or competing for a resource simultaneously; stampedes are one specific case around cache entries/fills. Herds also arise from **autoscaling, reconnects, lock releases, deploys, or synchronized `Retry-After` timers**. The label helps describe concurrency yet never replaces proof of **shared keys, expiration timing, and fetch fan-out**.
 
-## 4. Tính hit ratio, miss rate và tải origin
+## 4. Calculating Hit Ratio, Miss Rate, and Origin Load
 
-### 4.1. Tỷ lệ HIT/MISS tại một tầng
+### 4.1. HIT/MISS Ratios at One Layer
 
-Giả sử instrument mỗi lượt lookup vào đúng tầng cache, chỉ gồm hai outcome fresh_hit và miss:
+Assume instrumentation records every lookup at one cache tier with outcomes `fresh_hit` and `miss` only:
 
 \[
 \text{Hit ratio}=\frac{H}{H+M}
@@ -100,27 +100,27 @@ Giả sử instrument mỗi lượt lookup vào đúng tầng cache, chỉ gồm
 \text{Miss ratio}=\frac{M}{H+M}=1-\text{Hit ratio}
 \]
 
-Trong đó \(H\) là số fresh hits, \(M\) là số misses theo **cùng cửa sổ và cùng định nghĩa**. Nếu có bypass, stale, revalidate, lỗi cache hoặc negative hits, phải **quy định rõ** chúng được đếm như thế nào trước khi tính; không tự cộng vào một mẫu số không tương thích.
+Where \(H\) is fresh hits and \(M\) is misses over **identical windows and definitions**. With bypasses, stale hits, revalidations, cache errors, or negative hits, **define explicitly** how each counts before combining into denominators.
 
-### 4.2. Ví dụ miss tăng mạnh dù hit ratio giảm không quá lớn
+### 4.2. Example: Huge Miss Growth from a Modest Hit-Ratio Drop
 
-Giả sử 12.000 requests/s, mỗi request thực hiện **đúng một lookup** tại tầng đang xét, không có bypass:
+Assume 12,000 requests/s, **one lookup per request** at the measured tier, zero bypasses:
 
-| Thời điểm | Hit ratio | Miss ratio | Miss lookups/s |
+| Moment | Hit Ratio | Miss Ratio | Miss Lookups/s |
 |---|---:|---:|---:|
-| **Trước lỗi** | 99,5% | 0,5% | 60 |
-| **Bắt đầu suy giảm** | 98% | 2% | 240 |
-| **Stampede lan rộng** | 75% | 25% | 3.000 |
-| **Sau mitigation một phần** | 90% | 10% | 1.200 |
-| **Ổn định hơn** | 99,2% | 0,8% | 96 |
+| **Pre-incident** | 99.5% | 0.5% | 60 |
+| **Early degradation** | 98% | 2% | 240 |
+| **Widespread stampede** | 75% | 25% | 3,000 |
+| **Partial mitigation** | 90% | 10% | 1,200 |
+| **Stabilizing** | 99.2% | 0.8% | 96 |
 
-Miss lookups/s = **lookup rate × miss ratio** trong giả định này. Chuyển từ 99,5% HIT sang 75% HIT làm miss lookups **tăng 50 lần** (3.000/60), không chỉ “giảm 24,5 điểm phần trăm hit”.
+Here `miss lookups/s = lookup rate × miss ratio`. Dropping from 99.5% HIT to 75% HIT multiplies miss lookups **50-fold** (3,000/60)—far more dramatic than “down 24.5 percentage points.”
 
-**Miss lookup không mặc nhiên bằng một origin fetch.** Request coalescing có thể gộp nhiều miss thành một fetch; cache stale có thể phục vụ tạm mà không bắt request đợi; retries hoặc fan-out lại có thể biến một miss thành nhiều calls origin. Phải đo riêng **origin requests/s, successful fills/s và backend query cost**.
+**One miss lookup does not automatically equal one origin fetch.** Request coalescing collapses many misses into one fetch; stale serving avoids blocking callers; retries or fan-out can turn one miss into multiple origin calls. Measure **origin requests/s, successful fills/s, and backend query cost** separately.
 
-### 4.3. Khuếch đại origin và hiệu quả coalescing
+### 4.3. Origin Amplification and Coalescing Efficiency
 
-Với cùng phạm vi, trong một cửa sổ ổn định đủ đại diện:
+Over a consistent, representative steady window:
 
 \[
 \text{Forwarding ratio}=
@@ -128,314 +128,314 @@ Với cùng phạm vi, trong một cửa sổ ổn định đủ đại diện:
 {N_{\text{cache misses}}}
 \]
 
-Nếu 1.200 misses/s nhưng chỉ 120 origin fetches/s nhờ **single-flight/stale fallback**, forwarding ratio xấp xỉ **0,10**, với điều kiện counter origin chỉ đếm fetch được kích hoạt bởi những misses đó. **Không dùng phép chia** nếu origin counter gồm prefetch, background refresh, traffic từ cache khác hoặc retries của cửa sổ trước.
+If 1,200 misses/s emit only 120 origin fetches/s via **singleflight/stale fallback**, forwarding ratio is ~**0.10**, provided the origin counter counts only fetches triggered by those misses. **Never divide** if origin counters include prefetches, background refreshes, peer caches, or retries from prior windows.
 
-Một tỷ số nhỏ **chưa đủ chứng minh khỏe**: nếu 1.080 requests/s đang chờ lock 30 giây và timeout, coalescing đã giảm origin traffic nhưng vẫn gây tác động. Cần xem **coalesced wait latency, stale served, failures và user E2E outcome**.
+A low ratio **never proves health on its own**: if 1,080 requests/s stall on a 30-second lock and time out, coalescing cut origin traffic while still harming users. Check **coalesced wait latency, stale served, failures, and E2E user outcomes**.
 
-### 4.4. Latency trung bình có thể đổi rất mạnh
+### 4.4. Average Latency Can Swing Sharply
 
-Với một mô hình có **hit latency 5 ms** và **miss latency 250 ms**, mỗi request một lookup:
+In a model with **5 ms hit latency** and **250 ms miss latency**, one lookup per request:
 
 ~~~text
-Ở 99% HIT:
-mean ≈ 0,99×5 + 0,01×250 = 7,45 ms
+At 99% HIT:
+mean ≈ 0.99×5 + 0.01×250 = 7.45 ms
 
-Ở 95% HIT:
-mean ≈ 0,95×5 + 0,05×250 = 17,25 ms
+At 95% HIT:
+mean ≈ 0.95×5 + 0.05×250 = 17.25 ms
 ~~~
 
-Như vậy chỉ giảm từ 99% xuống 95% có thể làm latency trung bình **tăng hơn hai lần** trong mô hình. Tuy nhiên:
+Dropping just from 99% to 95% **more than doubles** modeled mean latency. Still:
 
-- Đây là **trung bình lý tưởng**, không phải p95/p99; phân vị không tính bằng trung bình trọng số của các phân vị con.
-- Khi miss tăng, origin latency thường **không còn cố định** mà có thể tăng do queue/locks, tạo phản hồi phi tuyến.
-- Nếu 95% requests đều hit ở 5 ms và 5% miss ở 250 ms, theo **nearest-rank**, p95 tổng có thể vẫn **5 ms**, dù toàn bộ nhóm miss trải nghiệm 250 ms.
+- This is an **idealized mean**, not p95/p99; percentiles cannot be computed as weighted averages of sub-percentiles.
+- As misses rise, origin latency **stops staying constant**, climbing from queues/locks into nonlinear feedback.
+- If 95% hit at 5 ms and 5% miss at 250 ms, **nearest-rank** overall p95 can stay **5 ms** even while every miss hits 250 ms.
 
-Do đó luôn xem **p95/p99 của hits, misses, origin và user journey**, kèm sample counts, không chỉ một percentile tổng.
+Always inspect **p95/p99 across hits, misses, origin, and user journeys** with sample counts—never a single aggregate percentile.
 
-## 5. Cache miss có những nguyên nhân gì?
+## 5. What Causes Cache Misses?
 
-### 5.1. Cache lạnh, lần truy cập đầu
+### 5.1. Cold Caches and First Accesses
 
-Khi vừa deploy/scale, app L1 cache trên pod mới trống. Cache L2 hoặc CDN POP mới cũng có thể chưa có dữ liệu. **Cold miss** là bình thường, nhưng một đợt deploy đồng thời nhiều pods có thể tạo **warm-up storm** khi tất cả tải cùng tập keys nóng.
+Post-deploy or scale-out, new pods start with empty L1 caches. New L2 nodes or CDN POPs also start cold. **Cold misses** are normal, yet deploying many pods simultaneously triggers **warm-up storms** as every pod fetches hot keys together.
 
-**Bằng chứng:** hit ratio L1 thấp trên pods mới, L2 vẫn hit tốt; misses giảm khi traffic và cache ấm dần. Điều tra **pod age, cache warm events, rollout time, CDN POP** trước khi chỉnh TTL hoặc xóa cache khác.
+**Evidence:** low L1 hit ratio on fresh pods while L2 stays warm; misses subside as traffic warms pods. Check **pod age, warm events, rollout times, and CDN POPs** before tweaking TTLs or flushing other caches.
 
-### 5.2. TTL hết hạn đồng loạt
+### 5.2. Synchronized TTL Expirations
 
-Các keys được fill gần cùng lúc với TTL bằng nhau có thể **hết hạn cùng lúc**. Một chiến dịch pre-warm 50.000 keys với TTL 5 phút có thể tạo đợt origin load sau đúng 5 phút. Dấu hiệu: **spikes theo chu kỳ TTL**, expire counts tăng, hit ratio giảm đột ngột và nhiều refills trùng.
+Keys populated together with identical TTLs **expire together**. Pre-warming 50,000 keys with a 5-minute TTL can trigger an origin wave exactly 5 minutes later. Signs: **periodic spikes at TTL intervals**, rising expiration counts, sharp hit drops, and duplicate refills.
 
-**Bằng chứng:** phân bố thời điểm tạo/expire, cache fill timestamps, policy TTL của nhóm keys, nhịp lặp của miss bursts.
+**Evidence:** distribution of creation/expiry timestamps, fill logs, key-group TTL policies, periodic miss bursts.
 
-### 5.3. Eviction vì capacity hoặc key churn
+### 5.3. Capacity Evictions or Key Churn
 
-Memory budget, max entries, eviction policy hay workload mới có thể đẩy các key quan trọng ra khỏi cache trước TTL. Lúc đó hit ratio giảm **ngay cả khi TTL chưa hết**.
+Memory budgets, `maxentries`, eviction policies, or new workloads can evict hot keys prior to TTL expiration. Hit ratios fall **even with long TTLs**.
 
-**Bằng chứng:** evictions/s, used memory, bytes/entry, working set, key churn, per-instance pressure, policy LFU/LRU/TTL nếu có. Đừng kết luận “cần TTL dài hơn” khi thực ra cache **không đủ capacity**.
+**Evidence:** evictions/s, used memory, bytes/entry, working set size, key churn, per-instance memory pressure, LFU/LRU/TTL settings. Never assume “we need longer TTL” when the cache **lacks memory capacity**.
 
-### 5.4. Invalidation quá rộng hoặc deploy thay đổi key namespace
+### 5.4. Overly Broad Invalidation or Key Namespace Changes
 
-Một thay đổi cập nhật giá/stock có thể invalidate nhiều keys, hoặc deploy đổi key prefix/version khiến toàn bộ dữ liệu cũ **không còn truy cập được bằng key mới**. Một số ứng dụng còn quên giữ backward compatibility giữa pods của hai versions.
+Price/stock updates may invalidate too many keys, or a deployment changes key prefixes/versions so existing data **becomes unreachable under new keys**. Mixed-version rollouts can also break key compatibility across pods.
 
-**Bằng chứng:** invalidate events, key namespace/version, rollout, invalidation fan-out, thời điểm miss tăng. Không giả định tự động là lỗi nếu cache cần bị vô hiệu vì **tính đúng nghiệp vụ**.
+**Evidence:** invalidation events, key namespaces/versions, rollouts, invalidation fan-out, miss onset timing. Never automatically assume a bug if invalidation was required for **business correctness**.
 
-### 5.5. Key mismatch, Vary và tính nhất quán chuẩn hóa
+### 5.5. Key Mismatches, `Vary`, and Normalization Consistency
 
-Hai requests logic giống nhau nhưng khác **thứ tự query parameters, encoding, locale, Authorization, currency, device flags, headers Vary** có thể tạo nhiều cache keys ngoài ý muốn. Key cardinality tăng, hit ratio giảm và memory eviction tăng.
+Logically identical requests differing in **query parameter order, encoding, locale, `Authorization`, currency, device flags, or `Vary` headers** fragment into countless redundant keys—exploding key cardinality, lowering hit ratios, and driving evictions.
 
-**Bằng chứng:** key schema, canonicalization, số lượng distinct normalized keys, top route/query patterns, cùng payload response hay không. **Không gộp key của hai người dùng/tenant chỉ để tăng HIT** nếu điều đó phá quyền truy cập hoặc tính đúng dữ liệu.
+**Evidence:** key schemas, canonicalization rules, distinct normalized key counts, top route/query patterns, response payload equivalence. **Never merge keys across users/tenants solely to boost HIT** if doing so breaks authorization or data accuracy.
 
-### 5.6. Bypass hoặc lỗi kết nối cache
+### 5.6. Cache Bypasses or Connection Failures
 
-Khi Redis timeout, SDK có thể **fallback đọc DB trực tiếp**, làm origin QPS tăng dù cache metric từ exporter **không ghi MISS**; một gateway có thể bypass do Cache-Control hoặc auth headers. Đó là **cache availability/bypass incident**, không thuần túy “TTL miss”.
+When Redis times out, SDKs often **fall back directly to the database**, spiking origin QPS while cache exporters **log zero MISSes**; gateways may bypass caches due to `Cache-Control` or auth headers. That is a **cache availability/bypass incident**, not a “TTL miss.”
 
-**Bằng chứng:** cache client timeout, connect errors, bypass reason, origin QPS, Redis node health, CDN cache status. Nếu cache mất hoàn toàn, mở thêm app pods có thể càng đổ nhiều load trực tiếp vào DB.
+**Evidence:** cache client timeouts, connect errors, bypass reasons, origin QPS, Redis node health, CDN cache status. When shared caches fail completely, scaling app pods dumps even more raw load onto the DB.
 
-### 5.7. Dữ liệu không được phép cache
+### 5.7. Data Prohibited from Caching
 
-Giá/ tồn kho/ quyền truy cập/ số dư và kết quả thanh toán có thể cần độ mới hoặc tính nhất quán cao. **Miss hoặc bypass chủ động** đôi khi là hành vi đúng. Tối ưu HIT mà trả dữ liệu sai có thể nghiêm trọng hơn một sự cố latency. Trước khi đổi TTL/stale policy, xác định **data classification, maximum tolerated staleness và business owner**.
+Prices, inventory, access permissions, balances, and payment outcomes demand high freshness or strong consistency. **Intentional misses or bypasses** are sometimes mandatory. Optimizing HIT at the expense of wrong data can outweigh a latency outage. Verify **data classification, max tolerated staleness, and business owners** before touching TTLs or stale rules.
 
-## 6. TTL, freshness và eviction: hai cơ chế khác nhau
+## 6. TTLs, Freshness, and Eviction: Two Distinct Mechanisms
 
-**TTL** là giới hạn thời gian một entry được coi là còn hiệu lực theo chính sách; **eviction** là việc cache chủ động loại entry theo thuật toán/capacity hoặc sự kiện. Một entry có thể bị evict **trước TTL**, hoặc còn ở memory sau TTL nhưng không được phục vụ như fresh.
+**TTL** sets how long an entry counts as fresh per policy; **eviction** actively removes entries due to capacity, algorithms, or events. An entry can be evicted **before TTL**, or sit in memory post-TTL without serving as fresh.
 
-| Đặc điểm | TTL/expiration | Capacity eviction |
+| Aspect | TTL / Expiration | Capacity Eviction |
 |---|---|---|
-| **Tín hiệu** | Hết hạn theo thời điểm/freshness rule. | Cache không giữ được entry vì giới hạn/ưu tiên. |
-| **Cách nghi ngờ** | Miss spikes sau khoảng TTL đồng bộ, fill/expire lặp chu kỳ. | Evictions và used memory/key churn tăng; hot keys bị đẩy ra. |
-| **Biện pháp khả dĩ** | TTL jitter, refresh-ahead, soft/hard TTL, coalescing. | Sizing theo working set, cache admission, key partitioning, tối ưu entry size. |
-| **Rủi ro nếu “tăng TTL”** | Trả dữ liệu cũ không phù hợp, giảm invalidation responsiveness. | Có thể không sửa eviction nếu memory vẫn thiếu. |
-| **Rủi ro nếu “tăng memory”** | Không xử lý expire đồng bộ. | Có thể chuyển pressure sang node/chi phí khác. |
+| **Signal** | Expires per age/freshness rule. | Cache cannot retain entry under size/priority limits. |
+| **When to suspect** | Periodic miss spikes matching TTL, cyclic fills/expirations. | Rising evictions, memory pressure, key churn; hot keys displaced. |
+| **Candidate fixes** | TTL jitter, refresh-ahead, soft/hard TTLs, coalescing. | Size to working set, cache admission, key partitioning, shrink entry size. |
+| **Risk of “raising TTL”** | Serves inappropriate stale data; slows invalidations. | Fails to cure evictions if memory remains tight. |
+| **Risk of “adding memory”** | Does not fix synchronized expiration waves. | Shifts pressure to node memory or cost. |
 
-### Soft TTL và hard TTL
+### Soft TTL vs Hard TTL
 
-Một mô hình phổ biến phân biệt:
+A common pattern separates:
 
-- **Soft TTL:** qua mốc này entry cần refresh nhưng **có thể phục vụ stale** nếu business policy cho phép, trong khoảng giới hạn.
-- **Hard TTL:** sau mốc này dữ liệu **không còn được phép phục vụ** dù origin đang lỗi.
+- **Soft TTL:** past this point the entry needs refresh yet **may serve stale** if business policy permits within bounds.
+- **Hard TTL:** past this point data **must never be served**, even if origin is down.
 
-Ví dụ thông tin mô tả sản phẩm công khai có thể chấp nhận stale 60 giây; **số dư thanh toán, phân quyền hoặc trạng thái mua hàng** thường cần tiêu chí chặt hơn nhiều. Soft TTL/hard TTL là **cách thiết kế**, không phải hai tham số chuẩn có sẵn trong mọi cache provider.
+Public product descriptions might allow 60 seconds of stale serving; **payment balances, permissions, or checkout state** demand far tighter rules. Soft/hard TTLs are **design patterns**, not universal built-in switches across every cache product.
 
-### TTL jitter không thay thế invalidation đúng
+### TTL Jitter Never Replaces Proper Invalidation
 
-Thêm độ lệch ngẫu nhiên vào TTL giảm khả năng hàng nghìn keys hết hạn cùng lúc. Nhưng nếu chính sách buộc giá mới phải cập nhật ngay, **không được tăng TTL hoặc stale mà trì hoãn cập nhật giá sai**. Cần phân biệt **cache stampede về hiệu năng** với **yêu cầu invalidation do dữ liệu đã thay đổi**.
+Adding random jitter to TTLs spreads expirations across time. Yet if policy mandates immediate price updates, **never extend TTL or serve stale while delaying price invalidation**. Separate **performance stampedes** from **data-change invalidation rules**.
 
-## 7. Cache stampede: hàng nghìn request cùng xây lại một giá trị
+## 7. Cache Stampedes: Thousands Rebuilding One Value
 
-Cache stampede xảy ra khi nhiều request **đồng thời** thấy cùng entry không còn fresh và **cùng gọi origin/fill**, thay vì chia sẻ kết quả một lần tái tạo.
+Cache stampedes happen when many requests **simultaneously** find an entry un-fresh and **call origin/fill independently** instead of sharing one rebuild.
 
 ~~~mermaid
 flowchart TD
-    K["Hot key hết hạn / vừa bị invalidated"] --> M["Nhiều request MISS cùng thời điểm"]
+    K["Hot key expires / just invalidated"] --> M["Many requests MISS at once"]
     M --> F1["Origin fetch 1"]
     M --> F2["Origin fetch 2"]
     M --> FN["Origin fetch N"]
-    F1 --> D["DB/API origin bị nhân tải"]
+    F1 --> D["Origin DB/API overloaded"]
     F2 --> D
     FN --> D
-    D --> S["Pool / locks / workers / latency bão hòa"]
-    S --> T["Timeout, retry, queue, MISS kéo dài"]
+    D --> S["Pools / locks / workers / latency saturate"]
+    S --> T["Timeouts, retries, queues, prolonged MISS"]
     T --> M
-    C["Coalescing / single-flight / refresh ownership"] -.-> M
+    C["Coalescing / singleflight / refresh ownership"] -.-> M
     J["TTL jitter / soft TTL / bounded stale"] -.-> K
 ~~~
 
-### 7.1. Ví dụ đồng thời
+### 7.1. Concurrency Example
 
-Một hot key nhận **12.000 requests/s**. Tại thời điểm TTL hết, origin mất **1,5 giây** để xây lại giá trị. Nếu **mọi request trong 1,5 giây đều bypass cache đi origin**, không có coalescing hoặc giới hạn, hệ thống có thể khởi tạo khoảng:
+A hot key receives **12,000 requests/s**. At TTL expiration, origin takes **1.5 seconds** to rebuild the value. If **every request in those 1.5 seconds bypasses cache to origin** without coalescing or limits, the system can launch roughly:
 
 \[
-12\,000\;\text{requests/s}\times1{,}5\;\text{s}
+12\,000\;\text{requests/s}\times1.5\;\text{s}
 =18\,000\;\text{origin attempts}
 \]
 
-Con số **18.000** là mức trực quan trong giả định rất đơn giản, **không phải một dự báo chắc chắn**. Concurrency thực bị ảnh hưởng bởi request deadlines, network, queue, pool limits, early failures, backoff, throttling và thời điểm fill. Nhưng chỉ cần **một tỷ lệ nhỏ của 18.000** cũng có thể vượt công suất origin.
+**18,000** is an intuitive bound under very simple assumptions, **not a guaranteed live count**. Real concurrency depends on deadlines, networks, queues, pool caps, early failures, backoffs, throttling, and fill timing. Even **a small fraction of 18,000** can overwhelm origin capacity.
 
-### 7.2. Chỉ dấu cần xác minh
+### 7.2. Signals to Verify
 
-- Nhiều traces cùng **cache key class/hot object** đi vào origin gần như đồng thời sau một expire/invalidate.
-- **Fetches per cache-miss** hoặc origin queries/s tăng vọt, không tương ứng số logical objects thực sự cần refresh.
-- Origin latency tăng, **pool pending/lock waits** tăng, timeout/retry làm vòng lặp tệ hơn.
-- Cache fill attempts **thất bại hoặc bị overwrite liên tục**, khiến key chậm được lấp đầy.
-- Một số request nhận stale/hit tốt, nhưng nhóm miss có **tail latency rất cao**.
+- Many traces sharing one **cache key class/hot object** hit origin concurrently after an expiration/invalidation.
+- **Fetches per cache miss** or origin queries/s spike out of proportion to unique objects needing refresh.
+- Origin latency, **pool pending/lock waits**, timeouts, and retries spiral together.
+- Cache fill writes **fail or overwrite each other repeatedly**, delaying refill completion.
+- Some callers get stale/hit responses while miss callers suffer **extreme tail latency**.
 
-Đừng xuất **raw cache keys chứa user ID/token** lên metric labels. Có thể dùng **key family/key class** có cardinality hữu hạn, hoặc log mẫu đã băm trong hệ thống có phân quyền để điều tra một hot key cụ thể.
+Never export **raw cache keys containing user IDs or tokens** into metric labels. Use bounded **key family/class** labels, or hashed samples in access-controlled logs/traces when hunting specific hot keys.
 
-## 8. Điểm nóng: hot key, hot shard và hot origin không đồng nhất
+## 8. Hot Spots: Hot Keys, Hot Shards, and Hot Origins Differ
 
-Một **hot key** là key được truy cập với tần suất cao vượt kỳ vọng cho đường phân phối thông thường. **Hot shard/partition** là điểm tập trung tài nguyên do nhiều keys hoặc một key cùng ánh xạ vào một node/shard. **Hot origin** là backend bị tập trung bởi nhiều misses hoặc quá trình refresh.
+A **hot key** receives traffic far exceeding normal distribution expectations. A **hot shard/partition** concentrates resource load because one or more keys map to one node/shard. A **hot origin** is a backend overloaded by concentrated misses or refreshes.
 
-| Hiện tượng | Tín hiệu | Sai lầm dễ gặp |
+| Phenomenon | Signal | Common Mistake |
 |---|---|---|
-| **Một key cực nóng, HIT liên tục** | Một Redis shard/network link/CPU core cao, origin đọc thấp. | Coi hit ratio cao là chắc chắn cache không có vấn đề. |
-| **Hot key vừa EXPIRE** | Origin fetches/s bùng nổ, key refill tranh nhau. | Gọi đó là tăng nhu cầu thật thay vì stampede. |
-| **Nhiều keys khác nhau trên một shard nóng** | Per-shard ops/CPU, hash distribution lệch. | Chỉ tối ưu một key mà bỏ partitioning. |
-| **Hot CDN POP/region** | Một POP có cache miss/latency cao, vùng khác ổn. | Nhìn hit ratio toàn CDN rồi bỏ qua region. |
-| **Hot DB query từ cache MISS** | Query count/locks tăng khi hit ratio giảm. | Tăng app pods khiến DB nhận thêm queries. |
-| **Hot invalidation/write key** | Nhiều invalidation/fill conflicts, version churn. | Chỉ kéo TTL dài mà không xử lý update logic. |
+| **Extreme hot key, continuous HITs** | One Redis shard CPU/network/link pegged while origin reads stay low. | Assuming high HIT ratio means the cache is trouble-free. |
+| **Hot key just EXPIRED** | Origin fetches/s explode; competing refills. | Calling it genuine demand growth instead of stampede. |
+| **Many distinct keys on one hot shard** | Skewed per-shard ops/CPU or hash distribution. | Optimizing one key while ignoring partitioning. |
+| **Hot CDN POP/region** | Elevated misses/latency at one POP while others stay healthy. | Checking global CDN HIT and missing the region. |
+| **Hot DB query from cache MISS** | Query counts/locks climb as HIT drops. | Scaling app pods drives even more DB queries. |
+| **Hot invalidation/write key** | Heavy invalidation/fill races and version churn. | Stretching TTL without fixing update patterns. |
 
-### 8.1. Vì sao một shard có thể nghẽn dù cluster rảnh?
+### 8.1. Why Can One Shard Saturate While the Cluster Looks Idle?
 
-Giả sử một cụm cache có 8 shards và một key phổ biến chiếm 60% operations, tất cả truy cập key ấy được định tuyến tới **cùng shard**. Tổng cluster CPU có thể mới 25%, nhưng shard mang key đó bị quá tải do **single-threaded execution path, network I/O, bandwidth hoặc memory access hot**.
+Suppose an 8-shard cache routes 60% of operations for one popular key onto **the exact same shard**. Cluster-wide CPU may sit at 25%, yet that shard saturates from **single-threaded execution, network I/O, bandwidth, or hot memory access**.
 
-Tăng thêm shards **không chắc sửa được một key** nếu partitioning vẫn đặt key vào đúng một shard. Cần xem **top-key rate, per-node ops, latency, CPU, network, client concurrency**, và lựa chọn phù hợp như L1 locality, request batching, local replication/replicated reads nếu semantics/kiến trúc cho phép, hoặc thiết kế lại key distribution.
+Adding more shards **rarely fixes a single hot key** if hashing still pins that key to one shard. Inspect **top-key rates, per-node ops, latency, CPU, network, and client concurrency**, choosing appropriate fixes such as L1 locality, request batching, read replication where architecture/semantics allow, or key-distribution redesign.
 
-### 8.2. Hot key amplification xảy ra ở tầng nào?
+### 8.2. Which Layer Amplifies Hot Keys?
 
-- **L1 HIT** có thể giảm Redis calls cho key nóng.
-- **Shared L2 HIT** vẫn làm Redis phục vụ rất nhiều GET, có thể khiến Redis shard nghẽn dù DB không bị tải.
-- **L2 MISS/stampede** làm DB/ origin chịu duplicate requests.
-- **CDN MISS** trên một POP có thể đổ tải vào gateway ngay cả khi cache ứng dụng chưa gặp vấn đề.
+- **L1 HITs** shield Redis from hot-key reads.
+- **Shared L2 HITs** still slam Redis with GETs, potentially saturating a Redis shard even with zero DB load.
+- **L2 MISS/stampede** slams DB/origin with duplicate rebuilds.
+- **CDN MISS** at one POP dumps load onto the gateway even before app caches engage.
 
-Do đó biện pháp “tăng Redis memory” có thể sai khi vấn đề là **per-shard network hot key**, còn “tăng database connections” sai nếu vấn đề chỉ là một POP edge cache bypass.
+Thus, “add Redis memory” fails when the issue is a **per-shard network hot key**, and “add DB connections” fails when the problem is a single edge POP bypassing cache.
 
-## 9. Cache nhiều tầng: tính đúng mẫu số trước khi kết luận
+## 9. Multi-Tier Caching: Compute the Right Denominator Before Concluding
 
-Xét 10.000 yêu cầu vào CDN trong một cửa sổ:
+Consider 10,000 requests entering a CDN in one window:
 
-- CDN có **9.000 HIT**, **1.000 MISS** chuyển vào ứng dụng.
-- Tại ứng dụng, L1 có **700 HIT**, **300 MISS** xuống Redis.
-- Redis trả **250 HIT**, còn **50 MISS** cần xử lý tại origin (giả sử không có retries, background refresh, fallback khác).
+- CDN serves **9,000 HITs** and forwards **1,000 MISSes** to the app.
+- App L1 serves **700 HITs** and forwards **300 MISSes** to Redis.
+- Redis serves **250 HITs**, leaving **50 MISSes** for origin (assuming no retries, background refreshes, or other fallbacks).
 
-Theo từng tầng:
+Layer by layer:
 
-| Tầng | Số lookup tại tầng | HIT | MISS | Hit ratio riêng tầng |
+| Layer | Lookups at Tier | HIT | MISS | Per-Tier Hit Ratio |
 |---|---:|---:|---:|---:|
-| **CDN** | 10.000 | 9.000 | 1.000 | 90% |
-| **App L1** | 1.000 | 700 | 300 | 70% |
-| **Shared L2** | 300 | 250 | 50 | ~83,3% |
-| **Origin fetch** | Không phải cache lookup cùng loại | — | 50 | Không áp dụng |
+| **CDN** | 10,000 | 9,000 | 1,000 | 90% |
+| **App L1** | 1,000 | 700 | 300 | 70% |
+| **Shared L2** | 300 | 250 | 50 | ~83.3% |
+| **Origin fetch** | Different lookup boundary | — | 50 | Not applicable |
 
-Trong mô hình tuần tự lý tưởng, chỉ **50/10.000 = 0,5%** yêu cầu ban đầu cần fetch origin. **Không lấy trung bình (90%+70%+83,3%)/3** để suy ra hiệu quả toàn bộ đường đi; mỗi tầng có mẫu số khác nhau.
+In this idealized sequential path, only **50/10,000 = 0.5%** of incoming requests hit origin. **Never average `(90% + 70% + 83.3%)/3`** to summarize path efficiency; each tier has a different denominator.
 
-Nếu CDN bật **stale-while-revalidate**, nó có thể trả stale đồng thời gửi refresh nền; khi đó origin requests **không còn bằng 50** theo cách tính đường đi đơn giản. Nếu app có retry hoặc một request tạo nhiều cache lookups, càng cần đo và mô hình hóa riêng.
+If the CDN enables **stale-while-revalidate**, it serves stale while triggering background refreshes, so origin requests **no longer equal 50** under simple sequential subtraction. Retries or multi-key lookups per request complicate the math further and require direct measurement.
 
-### Những câu hỏi giúp chọn đúng nơi can thiệp
+### Questions to Pinpoint Where to Intervene
 
-1. Hit/miss tăng ở **CDN POP**, ở **L1 pods mới** hay **Redis cluster**?
-2. Bước chuyển xuống tầng sau có thực xảy ra cho tất cả misses?
-3. Có **coalescing, retries, refresh-ahead, stale fallback, invalidation** và **cache errors**?
-4. Request đắt nhất ở **DB query**, **serialization**, **network**, hay **một Redis shard**?
-5. Những nhóm user nào nhận dữ liệu **cũ hoặc sai**, kể cả response trả rất nhanh?
+1. Did misses spike at a **CDN POP**, **fresh L1 pods**, or the **Redis cluster**?
+2. Does every miss actually propagate down to the next tier?
+3. Are **coalescing, retries, refresh-ahead, stale fallback, invalidations, or cache errors** active?
+4. Where is the heaviest cost: **DB queries**, **serialization**, **network**, or **one Redis shard**?
+5. Are any cohorts receiving **stale or wrong data**, even with fast responses?
 
-## 10. Xây dashboard để thấy cache và origin cùng lúc
+## 10. Building Dashboards Linking Caches, Origins, and User Impact
 
-Một dashboard phục vụ incident nên nối **cache → origin → user impact** chứ không chỉ hiển thị tỷ lệ hit:
+Incident dashboards should connect **cache → origin → user impact**, not merely display hit ratios:
 
-| Nhóm | Số liệu chính | Tác dụng trong triage |
+| Group | Key Metrics | Value During Triage |
 |---|---|---|
-| **User-facing** | Logical success, client p50/p95/p99, 5xx/429/timeout, deadline misses. | Xác định tác động thực và severity. |
-| **Cache lookups** | HIT/MISS/BYPASS/STALE/REVALIDATE theo cache layer, region, route/key family; sample count. | Không nhầm miss với bypass hoặc sai mẫu số. |
-| **Miss load** | Miss lookups/s, unique key families, misses per hot-key class, TTL expiration counts. | Tìm miss burst, key churn, invalidation. |
-| **Origin load** | Forwarded fetches/s, duplicated fetches, DB query rate, vendor calls, miss-to-origin fan-out. | Thấy cache stampede và giá thực của misses. |
-| **Refresh control** | Single-flight followers/waiters, leader fetch latency, lock contentions, refresh failures, stale served/age. | Biết coalescing có giảm tải nhưng gây chờ/timeout không. |
-| **Cache resources** | Redis per-node CPU/network/ops, memory/evictions, connection errors, L1 cache size. | Phân biệt cache capacity vs hot shard vs origin overload. |
-| **Origin resources** | DB pool pending, locks, CPU/IO, query p95/p99, max connections, queue age. | Khoanh vùng bottleneck downstream. |
-| **Correctness** | Freshness age, version mismatch, invalidation lag, permission/tenant isolation tests, data reconciliation. | Không chọn stale/cross-tenant cache chỉ vì latency. |
-| **Changes** | Deploy, key schema version, TTL/invalidation changes, cache flush, failover, CDN purge. | Đối chiếu mốc nhưng không tự kết luận nhân quả. |
-| **Monitoring coverage** | Cache exporter health, scrape gaps, sample counts, synthetic by region. | Không coi không có MISS là hệ thống khỏe khi cache đã chết. |
+| **User-facing** | Logical success, client p50/p95/p99, 5xx/429/timeouts, deadline misses. | Establishes real impact and severity. |
+| **Cache lookups** | HIT/MISS/BYPASS/STALE/REVALIDATE by layer, region, route/key family; sample counts. | Avoids confusing misses with bypasses or mismatched denominators. |
+| **Miss load** | Miss lookups/s, unique key families, misses per hot-key class, TTL expirations. | Exposes miss bursts, key churn, invalidations. |
+| **Origin load** | Forwarded fetches/s, duplicate fetches, DB query rate, vendor calls, miss-to-origin fan-out. | Exposes stampedes and real miss cost. |
+| **Refresh control** | Singleflight followers/waiters, leader fetch latency, lock contention, refresh failures, stale served/age. | Shows whether coalescing cuts load yet stalls callers. |
+| **Cache resources** | Redis per-node CPU/network/ops, memory/evictions, connect errors, L1 size. | Separates cache capacity vs hot shards vs origin overload. |
+| **Origin resources** | DB pool pending, locks, CPU/IO, query p95/p99, max connections, queue age. | Isolates downstream bottlenecks. |
+| **Correctness** | Freshness age, version mismatches, invalidation lag, permission/tenant isolation tests, reconciliation. | Prevents picking unsafe stale/cross-tenant caching for speed. |
+| **Changes** | Deploys, key schema versions, TTL/invalidation edits, cache flushes, failovers, CDN purges. | Aligns timelines without asserting automatic causality. |
+| **Monitoring coverage** | Cache exporter health, scrape gaps, sample counts, regional synthetics. | Prevents reading dead caches as zero-miss health. |
 
-**Chỉ số nào đỏ trước không nhất thiết là nguyên nhân.** Alert DB CPU có thể phát sớm hơn cache miss alert vì cửa sổ khác nhau. Giữ timeline **event time, detected time, change time** và tìm đường nhân quả bằng traces/số liệu từng tầng.
+**Whichever metric turns red first is not necessarily the cause.** DB CPU alerts may fire ahead of cache-miss alerts due to shorter windows. Maintain **event time, detected time, and change time** timelines, proving causal chains across layers via traces and numbers.
 
-## 11. Vì sao hit ratio toàn cục có thể đánh lừa?
+## 11. Why Global Hit Ratio Misleads
 
-### 11.1. Trọng số lưu lượng thay đổi
+### 11.1. Shifting Traffic Weights
 
-Xét hai nhóm dữ liệu:
+Consider two data groups:
 
-- **Nhóm A:** nội dung công khai, cache rất hiệu quả.
-- **Nhóm B:** dữ liệu theo phương thức thanh toán, nhiều miss hơn và có thời hạn xử lý khác.
+- **Group A:** public content, highly cacheable.
+- **Group B:** payment-method data, lower cacheability and strict deadlines.
 
-| Giai đoạn | Nhóm A | Nhóm B | Hit ratio tổng theo số lookups |
+| Period | Group A | Group B | Aggregate Hit Ratio by Lookups |
 |---|---|---|---:|
-| **Trước** | 90% lookups, HIT 99% | 10% lookups, HIT 50% | \(0{,}90\times0{,}99+0{,}10\times0{,}50=\) **94,1%** |
-| **Sau** | 98% lookups, HIT 99% | 2% lookups, HIT 20% | \(0{,}98\times0{,}99+0{,}02\times0{,}20=\) **97,42%** |
+| **Before** | 90% lookups, 99% HIT | 10% lookups, 50% HIT | \(0.90\times0.99+0.10\times0.50=\) **94.1%** |
+| **After** | 98% lookups, 99% HIT | 2% lookups, 20% HIT | \(0.98\times0.99+0.02\times0.20=\) **97.42%** |
 
-Hit ratio toàn hệ thống **tăng từ 94,1% lên 97,42%**, trong khi nhóm B **xấu đi từ 50% xuống 20% HIT**. Số lookups thuộc B ít đi do thay đổi traffic mix; B có thể chỉ phục vụ một nhóm ít người dùng nhưng giao dịch rất quan trọng.
+Global hit ratio **climbed from 94.1% to 97.42%**, even as Group B **degraded from 50% to 20% HIT**. Group B's lookup share fell due to traffic mix shifts; B may serve fewer requests yet critical transactions.
 
-Không được kết luận “cache đã phục hồi” từ aggregate. Cần xem **tỷ trọng lookups, sample count và hit/miss theo cùng nhóm trước/sau**, kết hợp **latency và correctness** của nhóm đó.
+Never declare “cache recovered” from aggregates. Compare **lookup shares, sample counts, and hit/miss per identical cohort**, paired with **latency and correctness**.
 
-### 11.2. Những kiểu “xanh giả” khác
+### 11.2. Other “False Greens”
 
-1. **Cache bị bypass nhưng metric HIT/MISS không tăng:** exporter chỉ ghi những request có gọi cache, làm hit ratio của số còn lại vẫn đẹp.
-2. **Stale HIT tăng:** latency giảm nhờ trả dữ liệu cũ; freshness/business correctness có thể vi phạm.
-3. **Request bị 429/503 trước lookup:** cache chỉ phục vụ số requests còn vào, hit ratio tăng nhưng nhiều khách bị từ chối.
-4. **Một shard nóng bị tách khỏi metric tổng:** số yêu cầu thành công ở shard khác chiếm đa số; nhóm nóng có timeout.
-5. **Cache cold pods không nhận traffic sau failover:** hit ratio của pods còn lại tốt lên vì traffic chuyển đi, không chứng minh vùng cũ hồi phục.
-6. **Negative caching quá rộng:** 404 được trả nhanh, tạo HIT cao trong khi sản phẩm mới không xuất hiện.
-7. **Tính cached response nhưng không kiểm tra quyền:** cache cross-tenant trả rất nhanh nhưng là lỗi bảo mật/dữ liệu.
+1. **Cache bypassed without counting MISS:** exporters log only calls hitting cache, keeping hit ratios rosy on remaining calls.
+2. **Rising STALE HITs:** latency drops by serving old values while freshness/correctness breaks.
+3. **Requests hit 429/503 pre-lookup:** caches serve only surviving traffic; hit ratios climb while users fail.
+4. **One hot shard masked by peers:** healthy shards dominate cluster totals while the hot shard times out.
+5. **Cold pods drained post-failover:** surviving pods look healthier because traffic moved away—not because the old region recovered.
+6. **Overbroad negative caching:** fast cached 404s lift HITs while hiding newly added products.
+7. **Fast cached replies skipping auth checks:** cross-tenant cached hits look fast yet leak data.
 
-**Không bao giờ dùng hit ratio như SLO duy nhất của trải nghiệm.** Nó là tín hiệu vận hành giúp giải thích hiệu năng trong phạm vi một tầng cache.
+**Never treat hit ratio as the sole UX SLO.** It is a diagnostic metric explaining performance inside a single cache layer.
 
-## 12. Ma trận nguyên nhân: nhìn cùng lúc TTL, miss, shard và origin
+## 12. Root-Cause Matrix: Inspecting TTLs, Misses, Shards, and Origin Together
 
-| Quan sát | Giả thuyết ưu tiên | Bằng chứng bổ sung | Không nên làm vội |
+| Observation | Priority Hypothesis | Additional Evidence | Do Not Do Hastily |
 |---|---|---|---|
-| Miss spikes đúng mỗi 300 giây, nhiều keys expire cùng mốc. | TTL đồng bộ, stampede theo đợt. | TTL distribution, expiration events, fill concurrency. | Flush toàn cache hoặc chỉ tăng DB pool. |
-| Miss tăng sau deploy, pods mới chiếm nhiều request. | L1 cold start hoặc key namespace mới. | Pod age, version, key prefixes, L2 HIT và warm-up. | Nới TTL tùy tiện cho dữ liệu nhạy cảm. |
-| Memory gần trần, evictions/s tăng, keys phổ biến liên tục miss. | Capacity/key churn, eviction trước TTL. | Bytes/key, memory policy, working set, key cardinality. | Tăng TTL mà không xem giới hạn memory. |
-| HIT vẫn 99% nhưng một Redis node CPU/network rất cao. | Hot key hoặc shard imbalance. | Per-shard ops, hot-key sampling, network bytes, latency. | Tăng DB connections hoặc đọc ratio toàn cluster. |
-| Cache MISS tăng và DB queries tăng gấp nhiều lần hơn MISS. | Duplicate origin fetch/retries, fan-out, stampede. | Span counts, origin calls/miss, single-flight leaders. | Scale app vào DB đang nghẽn. |
-| CDN MISS tăng chỉ ở một POP. | POP cold, purge/routing hoặc key variance theo vùng. | Edge cache status, POP ID, origin shield, config. | Thay global TTL trước khi xác nhận phạm vi. |
-| HIT giảm nhưng origin QPS không tăng. | Coalescing, stale response, upstream limit hoặc telemetry không đồng bộ. | Followers/waiters, revalidation, rejected requests, scrape health. | Gọi ngay là origin overload. |
-| Cache timeout tăng nhưng miss counter không đổi. | Cache outage và fallback bypass. | Cache client errors, bypass metrics, origin rate. | Nghĩ cache còn khỏe do hit ratio. |
-| Key không còn sau update hàng loạt, invalidate events cao. | Invalidation fan-out quá rộng hoặc cần thiết cho correctness. | Data change log, invalidation scope, versioning. | Tắt invalidation bất kể tính đúng dữ liệu. |
-| Một key vừa fill xong vẫn bị miss. | Key schema mismatch, race, invalidation-after-fill, TTL quá ngắn. | Key derivation/TTL/version, log fill/invalidate sequence. | Tăng số refresh workers vô hạn. |
-| Response rất nhanh nhưng sản phẩm hiển thị sai giá/tồn. | Stale data hoặc key thiếu thông tin phân biệt. | Business comparison với source of truth, version và policy. | Chỉ tối ưu latency/hit. |
-| Sau bật single-flight, origin QPS thấp nhưng client p99 cao. | Followers bị chờ leader lâu, lock/lease contention. | Leader duration, follower wait, timeout, fallback. | Gọi stampede đã hết là incident resolved. |
+| Miss spikes every 300s precisely; keys expire together. | Synchronized TTLs; periodic stampedes. | TTL distribution, expiration events, fill concurrency. | Flush whole cache or blindly bump DB pool. |
+| Misses jump post-deploy; new pods handle heavy load. | L1 cold start or changed key namespace. | Pod age, versions, key prefixes, L2 HITs, warm-up. | Arbitrarily extend TTLs on sensitive data. |
+| Memory near ceiling, rising evictions/s, popular keys miss repeatedly. | Capacity/key churn; premature eviction. | Bytes/key, memory policy, working set, key cardinality. | Raise TTL without checking memory caps. |
+| HIT stays 99% yet one Redis node CPU/network spikes. | Hot key or shard imbalance. | Per-shard ops, hot-key sampling, network bytes, latency. | Raise DB connections or trust cluster average. |
+| Cache MISSes rise and DB queries multiply far faster than MISSes. | Duplicate origin fetches/retries, fan-out, stampede. | Span counts, origin calls/miss, singleflight leaders. | Scale app pods against congested DB. |
+| CDN MISSes spike in one POP only. | Cold POP, purge/routing shift, or regional key variance. | Edge cache status, POP ID, origin shield, configs. | Change global TTLs before confirming scope. |
+| HIT drops yet origin QPS stays flat. | Coalescing, stale replies, upstream caps, or desynced telemetry. | Followers/waiters, revalidations, rejections, scrape health. | Declare origin overload immediately. |
+| Cache timeouts jump while miss counters stay flat. | Cache outage triggering fallback bypass. | Cache client errors, bypass metrics, origin rate. | Assume cache is healthy from hit ratio. |
+| Keys vanish post-bulk-update; high invalidation events. | Overbroad invalidation fan-out—or required for correctness. | Data change logs, invalidation scope, versioning. | Disable invalidation disregarding correctness. |
+| Freshly filled key immediately misses again. | Key mismatch, race, invalidation-after-fill, ultra-short TTL. | Key derivation/TTL/version, fill/invalidate logs. | Spawn unbounded refresh workers. |
+| Fast responses yet wrong prices/stock shown. | Stale data or missing key discriminators. | Comparison against source of truth, versions, policies. | Optimize only latency/hits. |
+| Post-singleflight, origin QPS falls yet client p99 climbs. | Followers stall behind slow leader; lock/lease contention. | Leader duration, follower waits, timeouts, fallbacks. | Declare stampede resolved prematurely. |
 
-### Cần ưu tiên kiểm tra một **phép phản chứng**
+### Prioritize Checking Counter-Evidence
 
-Nếu nghi TTL đồng bộ, hỏi: **có thật nhiều keys cùng expire gần mốc lỗi không?** Nếu nghi hot key, hỏi: **per-shard ops có lệch và trace có cùng key class chiếm đa số không?** Nếu nghi eviction, hỏi: **eviction tăng trước miss burst không?** Việc này giúp phân biệt **trigger** với **hậu quả**, tránh biến tương quan thành RCA quá sớm.
+If suspecting synchronized TTLs, ask: **did many keys truly expire around the fault onset?** If suspecting a hot key, ask: **are per-shard ops skewed and do traces share one dominant key class?** If suspecting evictions, ask: **did evictions climb before the miss burst?** This separates **triggers** from **consequences**, avoiding premature RCA from correlation.
 
-## 13. Đánh giá capacity và mức headroom của cache/origin
+## 13. Assessing Cache/Origin Capacity and Headroom
 
-### 13.1. Origin chịu **chi phí mỗi miss**, không chỉ số misses
+### 13.1. Origin Bears the **Cost per Miss**, Not Just Miss Count
 
-Một miss của sản phẩm đơn giản có thể là một query 5 ms; miss của trang có tồn kho/đề xuất có thể fan-out thành nhiều queries, aggregate hoặc gọi vendor 300 ms. Vì vậy phải đo **request mix và chi phí miss theo loại dữ liệu**.
+A miss for a simple product costs one 5 ms query; a miss for a page combining inventory and recommendations fans out into multiple queries, aggregations, and 300 ms vendor calls. Measure **request mix and miss cost per data type**.
 
-| Chỉ số | Điều cần biết |
+| Metric | What You Need to Know |
 |---|---|
-| **Miss lookups/s** | Bao nhiêu tra cứu cache không được phục vụ theo policy? |
-| **Origin calls/s** | Bao nhiêu lần thực sự gọi backend do miss, refresh hoặc retry? |
-| **Origin CPU/IO/DB locks/pool pending** | Backend có chịu được tải hay đang chờ/bão hòa? |
-| **Origin request service time** | Thời gian tái tạo một entry, không chỉ cache lookup latency. |
-| **Single-flight leader/follower counts** | Nhiều misses có thực bị gộp thành một origin fetch? |
-| **Cache per-shard operations/network** | Có hot shard dù origin chưa chịu tải? |
-| **Eviction/key churn và memory headroom** | Dữ liệu hot có giữ được qua TTL/working set? |
-| **Origin retry attempts** | Một miss có thể tạo nhiều query/calls nếu fetch lỗi và retry. |
+| **Miss lookups/s** | How many cache lookups went unserved per policy? |
+| **Origin calls/s** | How many backend calls actually fired from misses, refreshes, or retries? |
+| **Origin CPU/IO/DB locks/pool pending** | Can the backend absorb load or is it stalling/saturating? |
+| **Origin request service time** | Time to rebuild one entry—not cache lookup latency. |
+| **Singleflight leader/follower counts** | Did misses truly collapse into one origin fetch? |
+| **Cache per-shard operations/network** | Is a shard saturating even while origin idles? |
+| **Evictions/key churn & memory headroom** | Do hot entries survive across TTLs/working set? |
+| **Origin retry attempts** | Can one failed miss fill trigger multiple backend retries? |
 
-### 13.2. Ước lượng concurrency của origin
+### 13.2. Estimating Origin Concurrency
 
-Với workload đủ ổn định và ranh giới đo đúng, quan hệ Little:
+Under steady workload and clean boundaries, Little's Law states:
 
 \[
 L\approx\lambda W
 \]
 
-Nếu origin thực sự xử lý trung bình **500 fetches/s** với thời gian ở trong hệ thống **0,2 giây**, concurrency trung bình xấp xỉ **100**. Khi thời gian tăng lên 2 giây mà 500 fetches/s vẫn **thực sự hoàn tất trong trạng thái ổn định**, concurrency tương ứng xấp xỉ **1.000**.
+If origin genuinely completes **500 fetches/s** with **0.2 s** average sojourn time, average concurrency is ~**100**. If sojourn climbs to 2 seconds while 500 fetches/s **still complete in steady state**, concurrency approaches **1,000**.
 
-**Không áp công thức trạng thái ổn định cho lúc backlog đang tăng dữ dội.** Và không được nhầm **offered origin attempts** với throughput hoàn tất khi phần lớn requests bị từ chối/timeout. Với cache stampede, in-flight concurrency còn có thể bị giới hạn bởi pool/queue, làm nhiều yêu cầu mới chờ trước khi tới origin.
+**Never apply steady-state formulas during exploding backlogs.** Never confuse **offered origin attempts** with completion throughput when requests reject or time out. In stampedes, pools/queues also cap in-flight concurrency, forcing callers to wait upstream.
 
-### 13.3. Capacity theo phân đoạn
+### 13.3. Segmented Capacity
 
-Không có một con số “Redis chịu 50.000 QPS” dùng chung cho mọi key pattern và payload. Một key 5 MB, pipeline nhiều lệnh, key scan hoặc Lua script nặng có chi phí khác một GET nhỏ. Tương tự DB cache miss trên query join nhiều bảng khác một lookup index đơn giản.
+No single number like “Redis handles 50,000 QPS” fits every key pattern and payload. A 5 MB value, multi-command pipeline, key scan, or heavy Lua script costs far more than a tiny GET. Likewise, a multi-join DB cache miss differs vastly from a primary-key lookup.
 
-Khi định capacity/alert, phải biết:
+When setting capacity/alerts, account for:
 
-- **Per-node/shard throughput và tail latency**, không chỉ tổng cluster.
-- **Phân bố kích thước value** và key popularity, chi phí serialization/compression.
-- **Client connection pool, pipelining/batching** và giới hạn network.
-- **Tốc độ fill/eviction/invalidation** trong các đợt cập nhật.
-- **Quota DB/vendor** khi cache cold hoàn toàn hoặc mất một shard/vùng.
-- **Khả năng chuyển vùng và cold restart**, không giả định traffic failover luôn có cache warm.
+- **Per-node/shard throughput and tail latency**, not just cluster totals.
+- **Value-size distributions**, key popularity, serialization/compression overhead.
+- **Client connection pools, pipelining/batching**, network limits.
+- **Fill/eviction/invalidation churn** during update bursts.
+- **DB/vendor quotas** if caches go completely cold or lose a shard/region.
+- **Region failover and cold restarts**, never assuming failover traffic lands on warm caches.
 
-### 13.4. Headroom không tự giải quyết bằng thêm replicas
+### 13.4. Headroom Does Not Fix Itself by Adding Replicas
 
-Nếu một hot key ánh xạ về một Redis primary bị saturate, thêm app replicas có thể làm **nhiều GET hơn** từ primary. Nếu database bị quá tải do stampede, tăng pool connections có thể tăng lock contention. Biện pháp mở rộng phải nhắm đúng **tầng có headroom** và có giới hạn tổng concurrency từ upstream.
+If a hot key maps to a saturated Redis primary, adding app replicas generates **even more GETs** against that primary. If stampedes overload the DB, raising pool connections worsens lock contention. Scale only **tiers with headroom** while capping aggregate upstream concurrency.
 
-## 14. Thiết kế telemetry để điều tra mà không làm nổ cardinality
+## 14. Designing Telemetry Without Exploding Cardinality
 
-### 14.1. Sự kiện một cache lookup
+### 14.1. Single Cache Lookup Event
 
 ~~~yaml
 event_at: '2026-12-01T09:06:12+07:00'
@@ -445,7 +445,7 @@ request_path_class: /product/detail
 region: region-a
 cache_layer: app_l1
 key_family: product_public_detail
-key_reference: 'Băm một chiều, chỉ trong trace có phân quyền'
+key_reference: 'One-way hash, only inside access-controlled traces'
 outcome: miss
 miss_reason: ttl_expired
 lookup_duration_ms: 1.2
@@ -454,44 +454,44 @@ freshness_policy: stale_allowed_within_60s
 origin_fetch_triggered: false
 origin_fetch_associated: true
 single_flight_role: follower
-origin_fetch_reference: 'Ref đã bảo vệ'
+origin_fetch_reference: 'Protected reference'
 user_result: pending
-trace_reference: 'Trace có phân quyền'
+trace_reference: 'Access-controlled trace'
 ~~~
 
-Đây là **schema minh họa**, không phải định dạng chuẩn của Redis, CDN hoặc OpenTelemetry. Tên fields, ý nghĩa timestamp và outcome phải được xác định theo thực tế. Trong ví dụ, **follower không tự khởi tạo origin fetch**, mà chỉ liên kết tới fetch chung do leader sở hữu; vì vậy trường origin_fetch_triggered là false, còn origin_fetch_associated là true. Không dùng một trường mơ hồ để tính số lần fetch thực hay fan-out.
+This is an **illustrative schema**, not a standard Redis, CDN, or OpenTelemetry format. Define real field names, timestamps, and outcomes per stack. Here, the **follower did not trigger an origin fetch** itself, yet linked to the leader's shared fetch (`origin_fetch_triggered: false`, `origin_fetch_associated: true`). Avoid ambiguous booleans that double-count real fetches or fan-out.
 
-### 14.2. Chọn labels cho metrics
+### 14.2. Choosing Metric Labels
 
-**Phù hợp khi cardinality được kiểm soát:** service, environment, cache_layer, region, cache_name, key_family, route template, outcome, error class, build cohort.
+**Safe under controlled cardinality:** `service`, `environment`, `cache_layer`, `region`, `cache_name`, `key_family`, `route` template, `outcome`, `error_class`, `build_cohort`.
 
-**Không phù hợp làm label time-series:** raw user_id, session_id, order_id, email, access token, đầy đủ URL query, nguyên chuỗi cache key hoặc trace_id. Một hot key cụ thể có thể được tìm qua **sampled logs/traces có phân quyền, thống kê heavy hitters hoặc công cụ chuyên biệt**, không đưa vào hàng triệu time-series.
+**Unsuitable for time-series labels:** raw `user_id`, `session_id`, `order_id`, email, access tokens, full query strings, full cache keys, or `trace_id`. Hunt specific hot keys via **access-controlled sampled logs/traces, heavy-hitter trackers, or dedicated tooling** rather than millions of time series.
 
-### 14.3. Cùng một từ, khác instrumentation
+### 14.3. Same Word, Different Instrumentation
 
-- **CDN HIT** thường mô tả response ở edge; một CDN cache status có thể có các trạng thái MISS, BYPASS, REVALIDATED, STALE khác nhau.
-- **Application L1 HIT** có thể đếm mỗi lần gọi get, kể cả một request get 5 keys.
-- **Redis keyspace_hits/keyspace_misses** phản ánh những lệnh/loại lookup được tính theo cơ chế của Redis, không tự bằng **HTTP cache hit ratio**.
-- **Origin fetch** có thể do request foreground, background refresh, prewarm hoặc retry; phải tách nguồn.
+- **CDN HIT** describes edge responses; statuses often split across `MISS`, `BYPASS`, `REVALIDATED`, `STALE`.
+- **Application L1 HIT** may count every `get` call, even when one request fetches 5 keys.
+- **Redis `keyspace_hits`/`keyspace_misses`** reflect Redis-internal command accounting, not directly **HTTP cache hit ratio**.
+- **Origin fetches** can stem from foreground requests, background refreshes, prewarming, or retries; separate by source.
 
-Muốn so trước/sau, ghi **metric definition, unit, labels, denominator và thay đổi schema/rollout**.
+Before comparing before/after, record **metric definitions, units, labels, denominators, and schema/rollout changes**.
 
-## 15. PromQL minh họa giám sát cache
+## 15. Illustrative PromQL for Cache Monitoring
 
-Giả sử service tự instrument counter **cache_lookups_total** với nhãn cache_layer, region, key_family, outcome nhận một trong **fresh_hit**, **miss**, **bypass**, **stale_served**. Bên cạnh đó có counters/gauges **cache_origin_fetches_total**, **cache_evictions_total**, **cache_refresh_failures_total**, **cache_refresh_waiters**, và histogram **cache_lookup_duration_seconds_bucket**. Tất cả tên này là **giả định minh họa**, không phải metric chuẩn có sẵn ở mọi exporter.
+Assume the service instruments `cache_lookups_total` with `cache_layer`, `region`, `key_family`, and `outcome` (`fresh_hit`, `miss`, `bypass`, `stale_served`), plus `cache_origin_fetches_total`, `cache_evictions_total`, `cache_refresh_failures_total`, `cache_refresh_waiters`, and `cache_lookup_duration_seconds_bucket`. All names are **illustrative hypotheses**, not guaranteed defaults across exporters.
 
-### 15.1. Miss rate tuyệt đối và tỷ lệ MISS đúng mẫu số
+### 15.1. Absolute Miss Rate and Clean-Denominator Miss Ratio
 
 ~~~promql
-# Miss lookups/s theo cache layer và region:
+# Miss lookups/s by cache layer and region:
 sum by (cache_layer, region, key_family) (
   rate(cache_lookups_total{
     service="product-catalog",outcome="miss"
   }[5m])
 )
 
-# Miss ratio trong các lookups chỉ gồm fresh_hit và miss.
-# Bypass/stale/revalidate phải hiển thị riêng nếu cần đánh giá:
+# Miss ratio strictly over fresh_hit and miss lookups.
+# Display bypass/stale/revalidate separately when evaluating:
 sum by (cache_layer, region, key_family) (
   rate(cache_lookups_total{
     service="product-catalog",outcome="miss"
@@ -506,33 +506,33 @@ sum by (cache_layer, region, key_family) (
 )
 ~~~
 
-Không diễn giải **mẫu số bằng 0** thành miss ratio 0 hoặc cache khỏe. Đó là **no-data/insufficient-traffic** theo định nghĩa metric, cần kiểm tra service health, CDN traffic shift, bypass và telemetry.
+Never treat a **zero denominator** as 0 miss ratio or healthy cache; mark **no-data/insufficient-traffic** and check service health, CDN traffic shifts, bypasses, and telemetry.
 
-### 15.2. Origin fetch, eviction và refresh failure
+### 15.2. Origin Fetches, Evictions, and Refresh Failures
 
 ~~~promql
-# Origin fetches/s; bộ đếm cần phân biệt foreground và background:
+# Origin fetches/s; counter must separate foreground vs background:
 sum by (region, key_family, fetch_reason) (
   rate(cache_origin_fetches_total{
     service="product-catalog"
   }[5m])
 )
 
-# Evictions tăng trong cửa sổ 5 phút:
+# Evictions over a 5-minute window:
 sum by (cache_layer, region) (
   increase(cache_evictions_total{
     service="product-catalog"
   }[5m])
 )
 
-# Refresh failures/s, theo lớp và nguyên nhân:
+# Refresh failures/s by region and error class:
 sum by (region, error_class) (
   rate(cache_refresh_failures_total{
     service="product-catalog"
   }[5m])
 )
 
-# Số requests đang chờ một refresh chung:
+# Requests currently waiting on a shared refresh:
 sum by (region, key_family) (
   cache_refresh_waiters{
     service="product-catalog"
@@ -540,9 +540,9 @@ sum by (region, key_family) (
 )
 ~~~
 
-**Lưu ý:** Gauge cache_refresh_waiters không nên được đưa qua **rate()** như counter. Nếu chỉ có counter số followers từng chờ thì dùng rate(counter), nhưng nó không cho biết **số đang chờ hiện tại**. Eviction counter cũng khác TTL expiration counter: cần theo dõi hai loại sự kiện khi exporter hỗ trợ.
+**Note:** Never pass gauge `cache_refresh_waiters` through `rate()` like a counter. If only a counter of past waiting followers exists, `rate(counter)` shows arrival rate of waiters rather than **current waiters**. Eviction counters also differ from TTL expiration counters; track both when exporters support them.
 
-### 15.3. p95 lookup latency theo outcome
+### 15.3. Lookup Latency p95 by Outcome
 
 ~~~promql
 histogram_quantile(
@@ -555,11 +555,11 @@ histogram_quantile(
 )
 ~~~
 
-Chỉ số trên đo latency **trong phạm vi mà cache client instrument**, không tự bao gồm thời gian xây lại response ở origin hoặc E2E phía người dùng. Nếu histogram chỉ ghi những lookups **đã hoàn tất**, các requests vẫn đang chờ refresh/lock có thể chưa xuất hiện. Cần đo **coalesced follower wait, origin span latency, in-flight và user E2E**.
+This measures latency **strictly inside the instrumented cache client**, excluding origin rebuild time or user E2E. If histograms record only **finished** lookups, callers still blocked on refreshes/locks drop out. Track **coalesced follower wait, origin span latency, in-flight, and user E2E** too.
 
-### 15.4. Tỷ lệ fetch/miss cho cùng đường đi
+### 15.4. Same-Path Fetch-to-Miss Ratio
 
-Giả sử counter chỉ đếm **foreground origin fetches được khởi tạo do cache miss** và không gồm refresh nền/retry:
+Assuming the counter tracks only **foreground origin fetches triggered by cache misses** without background refreshes or retries:
 
 ~~~promql
 sum by (cache_layer, region, key_family) (
@@ -575,17 +575,17 @@ sum by (cache_layer, region, key_family) (
 )
 ~~~
 
-Chỉ dùng khi nhãn cache_layer/region/key_family **thực sự cùng phạm vi**, có bộ đếm nguyên nhân rõ và mẫu số đủ đại diện. Nếu một origin fetch có thể được khởi tạo do nhiều MISS ở các tầng, hoặc cache miss ở một request không nhất thiết tới origin, phải thiết kế telemetry phù hợp, không tin tỷ số một cách mù quáng.
+Use only when `cache_layer`/`region`/`key_family` **share exact scope**, fetch reasons are isolated, and samples suffice. If misses span multiple tiers or skip origin, adapt instrumentation rather than trusting the ratio blindly.
 
-### 15.5. Redis/cdn exporter khác nhau
+### 15.5. Redis / CDN Exporters Vary
 
-Trong hệ thống thật, có thể dùng **INFO stats/memory, keyspace hits/misses, evictions, commands, memory policies**, metric từ Redis exporter hoặc dữ liệu **CDN cache status**. Tên series Prometheus tùy exporter/version; hãy **kiểm tra metric schema hiện có** trước khi viết alert. Không giả định một metric của Redis phản ánh business cache key family hoặc hit ratio của CDN.
+Production stacks expose **`INFO` stats/memory, keyspace hits/misses, evictions, commands, memory policies**, Redis exporters, or **CDN cache statuses**. Metric names vary by exporter/version; **inspect live schemas** before alerting. Never assume a single Redis counter maps directly to business key families or CDN hit ratios.
 
-## 16. SQL phân tích miss theo cohort và dấu hiệu hot key
+## 16. SQL Analysis for Per-Cohort Misses and Hot-Key Signals
 
-Đôi khi cần phân tích từ log/cache events trong kho dữ liệu có quyền thay vì tạo hàng triệu Prometheus labels. Ví dụ cú pháp **PostgreSQL** với bảng giả định **cache_lookup_events**, các cột event_at, cache_layer, region, key_family, key_hash, outcome, user_request_id_protected và origin_fetch_count.
+Warehouse queries over access-controlled logs/events prevent adding millions of Prometheus labels. **PostgreSQL** example on hypothetical `cache_lookup_events` (`event_at`, `cache_layer`, `region`, `key_family`, `key_hash`, `outcome`, `user_request_id_protected`, `origin_fetch_count`).
 
-### 16.1. Tỷ lệ MISS theo tầng và nhóm
+### 16.1. Miss Rate by Layer and Cohort
 
 ~~~sql
 SELECT
@@ -616,9 +616,9 @@ GROUP BY cache_layer, region, key_family
 ORDER BY misses DESC;
 ~~~
 
-Khi so trước/sau, giữ **cùng event semantics, sampling, route/key family và cache layer**. Nếu một CDN thay cách gán status, phải chuẩn hóa dữ liệu trước. Kết quả có thể bị lệch nếu logs chỉ sampling một nhóm requests; cần biết sampling rate và cơ chế chọn mẫu.
+Keep **identical event semantics, sampling, route/key family, and cache layer** across comparisons. Normalize data if a CDN changes status definitions. Sampling can skew totals; note sampling rates and selection logic.
 
-### 16.2. Tìm key được truy cập nhiều trong một dataset đã bảo vệ
+### 16.2. Finding Heavy-Hitter Keys in a Protected Dataset
 
 ~~~sql
 SELECT
@@ -638,82 +638,82 @@ ORDER BY lookup_events DESC
 LIMIT 20;
 ~~~
 
-**Chú ý:** Đây là truy vấn phân tích **trên kho dữ liệu có quyền**, không phải câu lệnh chạy trực tiếp trên Redis đang bão hòa. **key_hash** phải được thiết kế để không đảo ngược hoặc rò dữ liệu cá nhân; kể cả hash có thể nhạy cảm nếu cho phép liên kết hành vi. **origin_fetch_count** có thể là 0/1 hoặc số cao hơn tùy instrumentation; cần tránh đếm đôi origin fetch cùng shared refresh. Trong dữ liệu thực, một số keys hiếm cần được gộp hoặc ẩn khi báo cáo ra ngoài.
+**Caution:** Run this against an **access-controlled warehouse**, never directly against a saturated Redis node. `key_hash` must be non-reversible without leaking PII; even hashes can leak behavioral links. `origin_fetch_count` varies by instrumentation—avoid double-counting shared refreshes. Aggregate or mask rare keys before sharing outside.
 
-### 16.3. Phân biệt hot key với hot shard
+### 16.3. Separating Hot Keys from Hot Shards
 
-Truy vấn top keys gợi ý **key popularity**; để khẳng định hotspot ở Redis shard hoặc CDN POP, cần **mapping key→shard/POP tại thời điểm request** cùng per-node CPU/ops/network và client latency. Không suy “top key = bottleneck” chỉ từ một bảng thống kê.
+Top-key queries reveal **key popularity**; confirming a Redis shard or CDN POP bottleneck requires **request-time `key → shard/POP` mapping** paired with per-node CPU/ops/network and client latency. Never conclude “top key = bottleneck” from one summary table.
 
-## 17. Cây quyết định triage cache miss/stampede/hot spot
+## 17. Triage Decision Tree for Cache Misses, Stampedes, and Hot Spots
 
 ~~~mermaid
 flowchart TD
-    A["Client latency / errors hoặc origin load tăng"] --> B["Xác định cache layer và user cohort"]
-    B --> C{"Hit/miss/bypass có thay đổi?"}
-    C -->|"Miss tăng"| D{"Nhiều requests cùng miss một key/class?"}
-    D -->|"Có"| E["Stampede? TTL/invalidation/fill race/coalescing"]
-    D -->|"Không"| F["Cold cache, eviction, namespace churn, traffic mix"]
-    C -->|"HIT cao nhưng cache latency tăng"| G["Hot key/shard, per-node ops/CPU/network"]
-    C -->|"Bypass/error tăng"| H["Cache outage, policy bypass hoặc routing"]
-    C -->|"Metric không rõ"| I["Kiểm tra telemetry, traffic, definitions, no-data"]
-    E --> J["So origin fetch, pool, timeout, stale và business outcome"]
+    A["Client latency / errors or origin load rising"] --> B["Identify cache layer and user cohort"]
+    B --> C{"Did hit/miss/bypass change?"}
+    C -->|"Misses rising"| D{"Many requests missing one key/class concurrently?"}
+    D -->|"Yes"| E["Stampede? TTL/invalidation/fill race/coalescing"]
+    D -->|"No"| F["Cold cache, eviction, namespace churn, traffic mix"]
+    C -->|"HIT high yet cache latency climbs"| G["Hot key/shard, per-node ops/CPU/network"]
+    C -->|"Bypass/errors rising"| H["Cache outage, policy bypass, or routing"]
+    C -->|"Metrics unclear"| I["Verify telemetry, traffic, definitions, no-data"]
+    E --> J["Check origin fetches, pools, timeouts, stale, business outcomes"]
     F --> J
     G --> J
     H --> J
     I --> J
-    J --> K["Severity theo impact; mitigation theo bottleneck và freshness"]
-    K --> L["Đo hồi phục theo cohort + data correctness + TTL cycle"]
+    J --> K["Severity by impact; mitigate by bottleneck and freshness"]
+    K --> L["Verify recovery by cohort + data correctness + TTL cycle"]
 ~~~
 
-### Quy trình thực hành
+### Practical Workflow
 
-1. **Định nghĩa tác động:** trang/route nào, người dùng/vùng/tenant nào, latency p95/p99, timeout, tỷ lệ lỗi, doanh thu hoặc tính đúng dữ liệu.
-2. **Kiểm tra cache boundary:** CDN, gateway, L1, L2 hay database query/result cache; metric đang đo cái gì?
-3. **So traffic và mix:** user demand, request attempts, bypass, lookups/s; có chiến dịch, deploy hay failover?
-4. **Đo MISS và origin:** miss/s, origin fetches/s, duplicate fetch, query cost, per-shard saturation.
-5. **Tìm trigger:** TTL/expiry, eviction, invalidation, key schema/version, cold pods, cache errors, policy bypass.
-6. **Phân biệt hot key/partition:** top key class, per-node/POP ops, CPU/network, latency, hash distribution.
-7. **Đánh dữ liệu:** có entry nhạy cảm, quyền theo user/tenant, freshness, thay đổi giá/tồn kho/đơn hàng không?
-8. **Phân công và declare theo severity:** nếu tác động/đe dọa đủ ngưỡng, tổ chức IC, Technical Lead, cache/DB SMEs, data owner, Comms, Scribe.
-9. **Mitigate có kiểm chứng:** coalescing, giới hạn origin concurrency, TTL jitter/refresh, cache warming có budget, rollback key change hoặc capacity theo nút nghẽn.
-10. **Kiểm tra sau thay đổi:** latency E2E, miss/origin, backend health, stale age, data correctness, DLQ/queue và nhóm từng bị ảnh hưởng.
-11. **Monitoring và Resolved:** đủ cửa sổ/chu kỳ TTL đại diện, có người theo dõi, không đóng chỉ vì hit ratio đã tăng.
+1. **Define impact:** which pages/routes, users/regions/tenants, p95/p99 latency, timeouts, errors, revenue, or data accuracy.
+2. **Verify cache boundary:** CDN, gateway, L1, L2, or DB query/result cache; what exact metric is measured?
+3. **Compare traffic and mix:** user demand, request attempts, bypasses, lookups/s; any campaign, deploy, or failover?
+4. **Measure MISS and origin:** misses/s, origin fetches/s, duplicate fetches, query cost, per-shard saturation.
+5. **Find the trigger:** TTL/expiry, evictions, invalidations, key schema/version, cold pods, cache errors, policy bypasses.
+6. **Separate hot keys/partitions:** top key classes, per-node/POP ops, CPU/network, latency, hash distribution.
+7. **Assess data sensitivity:** sensitive entries, user/tenant permissions, freshness, price/stock/order impacts?
+8. **Assign roles and declare per severity:** if impact/risk warrants, mobilize IC, Technical Lead, cache/DB SMEs, data owner, Comms, Scribe.
+9. **Mitigate with verification:** coalescing, origin concurrency caps, TTL jitter/refresh, budgeted warming, key-change rollbacks, or scaling non-bottleneck tiers.
+10. **Verify post-change:** E2E latency, misses/origin, backend health, stale age, data correctness, DLQs/queues, previously affected cohorts.
+11. **Monitoring and Resolved:** sufficient representative window/TTL cycle, assigned watcher; never close merely because hit ratio climbed.
 
-### Các câu hỏi để tránh lạc hướng
+### Questions to Stay on Track
 
-**Nếu origin QPS tăng:** đó là do nhiều unique keys thật sự cần fetch hay do nhiều requests tranh rebuild **một key**? Nếu nhiều keys mới, coalescing theo key **ít cải thiện**; cần xử lý cold cache, key churn, capacity hoặc admission.
+**If origin QPS jumped:** are many unique keys genuinely missing, or are thousands of requests racing to rebuild **one key**? Across many fresh keys, per-key coalescing **helps little**; address cold caches, key churn, capacity, or admission instead.
 
-**Nếu Redis CPU cao:** hit ratio tăng hay giảm? Hot key HIT có thể làm Redis nghẽn, trong khi origin gần như không có tải. Đừng chỉ tối ưu DB.
+**If Redis CPU spiked:** did hit ratio climb or drop? A high-HIT hot key saturates Redis while origin sits idle. Don't tune the DB first.
 
-**Nếu app CPU giảm sau bật stale:** người dùng có đang thấy **giá/tồn kho cũ** hoặc thông tin không được phép cache? Latency tốt nhưng correctness vi phạm vẫn là incident.
+**If app CPU dropped after enabling stale:** are customers seeing **wrong prices/stock** or restricted data? Fast latency violating correctness remains an incident.
 
-## 18. Biện pháp giảm thiểu: chọn đúng trường hợp
+## 18. Selecting Mitigations for the Exact Scenario
 
-| Biện pháp | Khi phù hợp | Điều kiện và rủi ro | Bằng chứng hiệu quả |
+| Mitigation | Fits When | Conditions & Risks | Proof of Effectiveness |
 |---|---|---|---|
-| **Request coalescing/single-flight** | Nhiều MISS đồng thời cùng một key/cùng phép tính. | Leader timeout, followers chờ lâu, multi-instance scope. | Origin fetch/key giảm; follower E2E latency và error vẫn đạt. |
-| **TTL jitter** | Nhiều keys hết hạn đồng bộ do fill cùng mốc. | Không sửa hotspot một key, không được kéo dài staleness quá hợp đồng. | Miss spikes phân tán, origin peak giảm qua nhiều TTL cycles. |
-| **Refresh ahead/background refresh** | Keys quan trọng, dự đoán được traffic và nguồn cho phép làm mới trước hạn. | Extra background load, sai dữ liệu/capacity khi refresh hàng loạt. | Fresh HIT tăng, origin load ổn, refresh failures theo dõi. |
-| **Stale-while-revalidate** | Đọc nội dung chấp nhận stale ngắn. | Độ cũ/dữ liệu sai; quyền và invalidation bắt buộc. | User latency giảm, stale age dưới guard, refresh thành công. |
-| **Stale-if-error/fallback** | Origin lỗi tạm nhưng dữ liệu được phép dùng cũ có giới hạn. | Dễ che outage kéo dài; dữ liệu critical có thể không được phép stale. | Error impact giảm có giới hạn, health alert vẫn phát. |
-| **Negative caching** | Nhiều request cho cùng ID không tồn tại được xác minh. | 404 stale che object mới; cache 403/500 có thể lộ rủi ro. | Origin load giảm, invalidation và TTL ngắn đúng contract. |
-| **Hot-key protection/L1 replication** | Một key HIT quá nhiều trên một shard. | Cache duplication, memory, cập nhật không đồng nhất. | Per-shard CPU/latency giảm, data consistency pass. |
-| **Origin concurrency limit/admission** | Backend đang quá tải vì MISS hoặc refresh. | Một số người dùng phải chờ/bị từ chối; queue có deadline. | Backend tốt hơn, rejected/timeout và logical outcomes minh bạch. |
-| **Rate limit retry to origin** | Miss fill failure gây nhiều retry/fetch. | Cache có thể stale hoặc trả lỗi sớm; cần policy. | Retries/fetches giảm, goodput tăng, không thổi phồng errors. |
-| **Tăng cache capacity đúng nơi** | Eviction vì working set không đủ, node có headroom. | Memory pressure, chi phí, shard skew không tự sửa. | Eviction giảm, hot keys được giữ, E2E latency tốt lên. |
-| **Rollback key/invalidation regression** | Deploy đổi key namespace hoặc invalidate phạm vi quá rộng. | Compatibility đa version, freshness và auth. | MISS giảm mà dữ liệu vẫn đúng theo phiên bản. |
-| **Prewarm theo ngân sách** | Cold cache trước sự kiện đã biết. | Thổi tải origin, ghi đè hot keys, giá/tồn kho stale. | Warm-up được throttle, HIT tăng, origin không vượt capacity. |
-| **Failover cache có kiểm soát** | Node/POP hỏng, có vùng dự phòng. | Cache dự phòng lạnh, mất data session/routing; stampede sau chuyển. | Cohort nguồn/đích đều đạt guard, không chuyển lỗi. |
+| **Request coalescing / singleflight** | Concurrent MISSes hit one key/computation. | Leader timeouts, stalled followers, multi-instance scope. | Origin fetches/key drop; follower E2E latency and errors meet bounds. |
+| **TTL jitter** | Synchronized keys expire together from batch fills. | Won't fix single-key hotspots; never stretch staleness past contract. | Miss spikes flatten; origin peaks drop across TTL cycles. |
+| **Refresh-ahead / background refresh** | Critical predictable keys where source permits pre-expiry refresh. | Extra background load; bad data/capacity spikes on bulk refresh. | Fresh HITs rise, origin stays smooth, refresh failures tracked. |
+| **Stale-while-revalidate** | Reads tolerating brief staleness. | Data age/accuracy; mandatory authz and invalidations. | User latency drops, stale age within guard, background refreshes pass. |
+| **Stale-if-error / fallback** | Temporary origin errors where bounded stale is permitted. | Masks prolonged outages; critical data may forbid stale. | Bounded error reduction while health alerts still fire. |
+| **Negative caching** | Verified high-volume lookups for missing IDs. | Stale 404s hide new objects; caching 403/500 risks leaks/errors. | Origin load drops; short TTL and invalidation honor contract. |
+| **Hot-key protection / L1 replication** | One high-HIT key saturates one shard. | Memory duplication, inconsistent updates. | Per-shard CPU/latency fall; data consistency passes. |
+| **Origin concurrency cap / admission** | Backend saturates from MISSes or refreshes. | Users wait or get rejected; queues need deadlines. | Backend recovers; rejections/timeouts and logical outcomes stay transparent. |
+| **Rate-limit origin retries** | Failed miss fills trigger retry waves. | Cache stays stale or fails fast; requires policy. | Retries/fetches fall, goodput rises, errors not inflated. |
+| **Expand cache capacity properly** | Working-set evictions on nodes with headroom. | Memory pressure, cost, shard skew unaddressed. | Evictions drop, hot keys stay resident, E2E latency improves. |
+| **Roll back key/invalidation regression** | Deploy altered key namespaces or over-invalidated. | Multi-version compatibility, freshness, authz. | MISSes drop while per-version data stays accurate. |
+| **Budgeted prewarming** | Cold caches ahead of known traffic events. | Can slam origin, overwrite hot keys, warm stale prices/stock. | Throttled warm-up lifts HIT without exceeding origin capacity. |
+| **Controlled cache failover** | Node/POP failure with standby region available. | Cold standby cache, lost session/routing data, post-shift stampede. | Source and target cohorts pass guards without migrating errors. |
 
-### Không có một phương án mặc định cho mọi dữ liệu
+### No Single Default Policy Fits All Data
 
-Với **trang giới thiệu sản phẩm**, có thể chấp nhận stale nhỏ. Với **giá chốt đơn, tồn kho khả dụng, quyền truy cập hoặc số dư**, việc trả cũ/cross-tenant có thể gây sai dữ liệu, vi phạm chính sách hoặc mất tiền. IC phải có **data/business owner** chấp thuận nếu biện pháp thay đổi freshness hoặc consistency.
+**Product descriptions** may tolerate brief staleness. **Checkout prices, available stock, access permissions, and balances** risk data corruption, policy breaches, or financial loss if stale or cross-tenant. The IC requires **data/business owner** approval for any freshness or consistency change.
 
-## 19. Single-flight và distributed refresh ownership
+## 19. Singleflight and Distributed Refresh Ownership
 
-### 19.1. Single-flight cùng tiến trình
+### 19.1. In-Process Singleflight
 
-Một thuật toán phổ biến: khi nhiều threads cùng miss key K, **một leader fetch origin**, các followers chờ kết quả của leader; khi fill thành công, tất cả dùng chung kết quả đã được kiểm tra.
+Common pattern: when multiple threads miss key K concurrently, **one leader fetches from origin** while followers await its result; once filled and validated, all share the outcome.
 
 ~~~text
 lookup(K):
@@ -721,7 +721,7 @@ lookup(K):
         return fresh_value(K)
 
     result = single_flight_by_key(K, function():
-        # Bên trong vùng leader, kiểm tra lại cache để tránh race:
+        # Inside leader scope, re-check cache to avoid races:
         if cache_has_fresh(K):
             return fresh_value(K)
 
@@ -740,287 +740,287 @@ lookup(K):
     return permitted_stale_or_explicit_unavailable(K)
 ~~~
 
-Pseudocode này **không chạy được nguyên xi**; nó mô tả nguyên tắc. Với cache key có dữ liệu nhạy cảm, phép kiểm tra authorization phải được thực hiện **trong cả cache hit/follower path**, không chỉ leader. Cache key/namespace phải phân tách quyền từ đầu; không thể thay thế bằng một kiểm tra rời rạc không đúng vị trí.
+This pseudocode **is non-runnable** and illustrates principles only. For sensitive keys, enforce authorization **on cache hits and follower paths too**, not just the leader. Separate permissions in key/namespace structure from the start rather than patching checks downstream.
 
-### 19.2. Multi-instance: single-flight cục bộ chưa đủ
+### 19.2. Multi-Instance: Local Singleflight Is Insufficient
 
-Nếu có **100 pods**, mỗi pod thực hiện single-flight cục bộ, vẫn có thể có **100 leaders cùng fetch một key**. Có thể cần:
+Across **100 pods**, local singleflight still permits **100 leaders fetching the same key**. Options include:
 
-- **Shared refresh lock/lease** với TTL hữu hạn, phân quyền và quan sát waiters.
-- **Origin request coalescing** ở gateway/shared cache.
-- **Stale serving** có giới hạn để followers không phải chờ.
-- **Admission budget** để tối đa N refreshes toàn hệ thống theo key family/dependency.
+- **Shared refresh locks/leases** with finite TTLs, authorization, and waiter tracking.
+- **Origin request coalescing** at the gateway/shared cache tier.
+- **Bounded stale serving** so followers avoid blocking.
+- **Admission budgets** capping global refreshes per key family/dependency.
 
-Đây là đánh đổi thiết kế: shared lock có độ trễ/chi phí/điểm lỗi riêng. Nếu distributed lock store lại đang suy giảm, một cơ chế chống stampede không được phép trở thành nút nghẽn mới khiến mọi request treo.
+These introduce tradeoffs: distributed locks carry latency, cost, and failure modes of their own. If a distributed lock store degrades, anti-stampede logic must never become a new hang bottleneck.
 
-### 19.3. Các race nguy hiểm
+### 19.3. Dangerous Races
 
-| Race | Nguy cơ | Guard |
+| Race | Risk | Guard |
 |---|---|---|
-| Leader chết khi đang fetch. | Followers chờ vô hạn. | Lease timeout, cancellation, retry có budget, fallback an toàn. |
-| Lease hết, leader cũ vẫn chạy. | Hai leaders fill, bản cũ overwrite dữ liệu mới. | Version/CAS, fencing hoặc validation theo nguồn có thứ tự thích hợp. |
-| Invalidation diễn ra giữa fetch và fill. | Dữ liệu cũ được đưa lại vào cache sau khi update. | Versioned keys, compare-version, invalidation epoch và commit ordering. |
-| Followers không có deadline riêng. | Origin QPS giảm nhưng user requests treo đến timeout. | Follower wait deadline, stale/error outcome rõ. |
-| Lock key quá rộng. | Nhiều keys không liên quan bị serialize vào một lock. | Scope theo key/group đúng, tính fairness. |
-| Lock key quá hẹp/khác giữa pods. | Duplicate leaders không được gộp. | Canonical key format và ownership thống nhất. |
-| Retry khi leader thất bại không có jitter. | Herd thứ hai sau lock release. | Backoff, budget và điều kiện failure handling. |
+| Leader dies mid-fetch. | Followers hang indefinitely. | Lease timeouts, cancellation, budgeted retries, safe fallbacks. |
+| Lease expires while old leader runs. | Two leaders race; stale data overwrites fresh. | Versioning/CAS, fencing tokens, monotonic source checks. |
+| Invalidation lands between fetch and fill. | Old data gets written back post-update. | Versioned keys, version comparisons, invalidation epochs, commit ordering. |
+| Followers lack independent deadlines. | Origin QPS falls yet user calls hang to timeout. | Follower wait deadlines, explicit stale/error outcomes. |
+| Overbroad lock key. | Unrelated keys serialize behind one lock. | Scope tightly to exact key/group; maintain fairness. |
+| Inconsistent/narrow lock keys across pods. | Duplicate leaders fail to coalesce. | Canonical key formats and unified ownership. |
+| Unjittered retries on leader failure. | Second herd on lock release. | Backoff, budgets, structured failure handling. |
 
-**Không dùng distributed lock để hứa exactly-once side effects.** Chống stampede là giảm duplicate fetch; tính đúng nguồn dữ liệu cần versioning/transactions/authorization phù hợp.
+**Never use distributed locks to promise exactly-once side effects.** Stampede guards cut duplicate fetches; authoritative correctness requires proper versioning, transactions, and authorization.
 
-### 19.4. Đo hiệu quả thật
+### 19.4. Measuring True Effectiveness
 
-Coalescing hiệu quả khi đồng thời:
+Coalescing succeeds only when all hold:
 
-- **Origin fetches/s giảm** so với miss lookups/s cùng scope.
-- **Leader fetch latency và failures** không tăng quá mức.
-- **Follower wait p95/p99** và user E2E trong deadline.
-- Không có **refresh lock contention** kéo dài hoặc thắt nút tại một service.
-- Khi leader thất bại hoặc pod restart, không tạo **recovery herd**.
+- **Origin fetches/s drop** relative to miss lookups/s in the same scope.
+- **Leader fetch latency and failures** remain bounded.
+- **Follower wait p95/p99** and user E2E stay within deadlines.
+- Zero prolonged **refresh lock contention** or single-service bottlenecks.
+- Leader failures or pod restarts trigger zero **recovery herds**.
 
-## 20. TTL jitter, refresh-ahead và phục vụ stale có ranh giới
+## 20. TTL Jitter, Refresh-Ahead, and Bounded Stale Serving
 
-### 20.1. TTL jitter
+### 20.1. TTL Jitter
 
-Giả sử TTL cơ sở \(T=300\) giây và policy cho phép lệch \(\pm10\%\):
+Suppose base TTL \(T=300\) seconds and policy permits \(\pm10\%\) variance:
 
 \[
-T_{\text{actual}}=T\times U(0{,}9,\;1{,}1)
+T_{\text{actual}}=T\times U(0.9,\;1.1)
 \]
 
-Các entries sẽ có TTL khoảng **270–330 giây** nếu không bị invalidate/evict sớm. Phân bố đồng đều là **ví dụ**, có thể chọn thuật toán khác. Với dữ liệu có **hard max freshness**, jitter **không được** kéo TTL vượt giới hạn cho phép; có thể chỉ jitter theo hướng làm hết hạn sớm hơn.
+Entries carry TTLs between **270 and 330 seconds** barring early invalidation/eviction. Uniform distribution is **one example**. Where data enforces a **hard max freshness**, jitter **must never** push TTL past that cap—jitter only downward toward earlier expiry.
 
-**TTL jitter giúp phân tán expire của nhiều keys**, không chắc ngăn được stampede cho **một hot key duy nhất**: nhiều requests vẫn có thể cùng miss tại thời điểm key đó hết hạn. Khi đó cần coalescing/refresh/stale/admission theo key.
+**TTL jitter spreads multi-key expirations**, yet does not stop stampedes on **one single hot key**: thousands still hit its single expiry instant unless protected by coalescing/refresh/stale/admission.
 
-### 20.2. Refresh-ahead và probabilistic early expiration
+### 20.2. Refresh-Ahead and Probabilistic Early Expiration
 
-**Refresh-ahead:** chủ động làm mới một key trước khi TTL hết, thường dựa vào truy cập gần đây, độ quan trọng và ngân sách origin. Tránh refresh toàn bộ keyspace cùng lúc; nếu lịch refresh có cùng giờ, bạn lại tự tạo một burst mới.
+**Refresh-ahead:** proactively refreshes keys pre-TTL based on recent hits, criticality, and origin budgets. Avoid refreshing the entire keyspace on a shared schedule, which recreates bursts.
 
-**Probabilistic early expiration:** một số requests bắt đầu refresh sớm với xác suất thay đổi theo thời điểm gần hết TTL, để key có cơ hội được fill trước hạn. Phải có **refresh ownership/coalescing và budget**, nếu không nhiều requests đồng loạt “được chọn” lại tạo stampede.
+**Probabilistic early expiration:** lets requests trigger early refreshes with probability rising near TTL expiry so keys refill ahead of expiration. Requires **refresh ownership/coalescing and budgets**, otherwise multiple “selected” requests stampede together.
 
-### 20.3. Stale-while-revalidate
+### 20.3. Stale-While-Revalidate
 
-Khi entry qua soft TTL nhưng chưa qua hard TTL:
+Once past soft TTL yet before hard TTL:
 
-1. Có thể **trả stale** nếu dữ liệu thuộc loại được phép.
-2. Một leader được phép refresh **không làm nhiều requests cùng đợi**.
-3. Giữ metrics **stale_served_count, data age, background refresh success/failures**.
-4. Nếu refresh liên tục lỗi đến hard TTL, quyết định **explicit error/fallback khác** theo policy; không kéo stale vô hạn.
+1. Serve **stale** if permitted for that data class.
+2. One leader refreshes **without blocking concurrent callers**.
+3. Track `stale_served_count`, data age, and background refresh success/failures.
+4. If refreshes keep failing past hard TTL, enforce **explicit error/alternate fallback** per policy—never extend staleness infinitely.
 
-Nếu dữ liệu **bảo mật, quyền truy cập hoặc tài chính** cần độ mới mạnh, không được tự bật stale để làm latency xanh. Một thay đổi freshness trong incident cần **đánh giá người chịu trách nhiệm dữ liệu**.
+For **security, authorization, or financial** data demanding strict freshness, never turn on stale serving just to turn latency green. Freshness changes mid-incident require **data-owner review**.
 
-### 20.4. Negative caching
+### 20.4. Negative Caching
 
-Khi rất nhiều requests tra cùng một object chắc chắn **không tồn tại**, caching kết quả 404 ngắn có thể giảm origin load. Nhưng cần:
+When heavy traffic queries definitively **non-existent** objects, short 404 caching cuts origin load—provided:
 
-- Khóa cache phải chứa đúng **tenant, scope và đối tượng** để tránh lộ thông tin.
-- TTL đủ ngắn và có invalidation khi object mới được tạo.
-- Không cache lỗi authorization/permission tùy tiện, vì một policy change có thể không được phản ánh.
-- Không cache **transient 500/timeout** như “not found” làm người dùng nhận kết quả sai.
-- Đo riêng **negative hits, stale negative outcomes** và tỷ lệ truy vấn mới xuất hiện.
+- Keys incorporate **tenant, scope, and target** to prevent information leaks.
+- Short TTLs pair with invalidation upon object creation.
+- Never blindly cache authorization/permission denials that lag policy updates.
+- Never cache **transient 500s/timeouts** as “not found,” breaking valid items.
+- Track **negative hits, stale negative outcomes**, and newly created-object visibility separately.
 
-### 20.5. Mẫu quyết định theo tính chất dữ liệu
+### 20.5. Decision Matrix by Data Classification
 
-| Loại dữ liệu | Stale có thể chấp nhận? | Chú ý |
+| Data Type | Stale Tolerable? | Notes |
 |---|---|---|
-| **Ảnh/tài nguyên tĩnh có version** | Thường có, nếu URL/cache key đã bất biến hợp lệ. | Không cache nhầm asset private/public; purge/versioning đúng. |
-| **Mô tả sản phẩm công khai** | Có thể trong khoảng được product owner duyệt. | Nội dung pháp lý/giá có thể yêu cầu cập nhật ngay. |
-| **Giá bán và khuyến mãi** | Phụ thuộc chính sách sản phẩm và điểm chốt giá. | Giá hiển thị cũ có thể gây khiếu nại hoặc xử lý sai. |
-| **Tồn kho/giữ chỗ** | Thường cần ranh giới consistency chặt. | Không dựa vào cached stock để cam kết một đơn đã giữ hàng. |
-| **Quyền truy cập/tenant ACL** | Thường không chấp nhận stale vượt policy bảo mật. | Nguy cơ lộ dữ liệu cross-tenant; invalidation phải đáng tin. |
-| **Số dư/charge/payment status** | Cần xác minh nguồn và hợp đồng mạnh. | Không dùng stale để báo “đã thanh toán” hoặc “chưa trừ tiền” thiếu căn cứ. |
-| **Gợi ý/nội dung không thiết yếu** | Thường linh hoạt hơn nếu được cho phép. | Stale vẫn phải có thời hạn và quan sát. |
+| **Versioned static assets/images** | Usually yes, with immutable URLs/keys. | Never mix private/public assets; version/purge cleanly. |
+| **Public product descriptions** | Often within product-owner bounds. | Legal/price text may still require fast updates. |
+| **Prices & promotions** | Depends on product policy and price-lock point. | Stale displayed prices spark disputes or mischarging. |
+| **Inventory / reservations** | Typically demands tight consistency. | Never commit stock reservations solely from cached stock. |
+| **Permissions / tenant ACLs** | Rarely tolerates staleness beyond security policy. | Cross-tenant leak risk; invalidation must be reliable. |
+| **Balances / charges / payment state** | Requires authoritative verification and strong contracts. | Never report paid/unpaid from unverified stale caches. |
+| **Recommendations / optional extras** | Usually flexible when permitted. | Still bound stale age and monitor. |
 
-**Nguyên tắc:** Giảm stampede bằng **cách giảm origin fan-out**, nhưng không đánh đổi tính đúng dữ liệu một cách âm thầm.
+**Principle:** Cut stampedes by **cutting origin fan-out**, never by silently trading away data correctness.
 
-## 21. Tính đúng dữ liệu, phân quyền và an toàn khi cache bị lỗi
+## 21. Data Correctness, Authorization, and Cache Failure Safety
 
-Một cache incident đôi khi trông như sự cố hiệu năng nhưng có thể tạo **rủi ro bảo mật hoặc mất tính đúng nghiệp vụ**. Ví dụ, để tăng hit ratio, một thay đổi bỏ tenant ID khỏi cache key có thể làm khách hàng A thấy dữ liệu B. Hoặc một stale price đã hết hiệu lực được dùng để tính tiền trong checkout.
+Cache incidents can look purely performance-related while hiding **security or business-integrity flaws**. Dropping `tenant_id` from a cache key to lift hit ratio leaks Customer B's data to Customer A; serving expired promotional prices mischarges checkouts.
 
-### 21.1. Checklist correctness trước khi đổi policy
+### 21.1. Pre-Policy Correctness Checklist
 
-1. **Source of truth:** dữ liệu chuẩn nằm ở đâu; cache chỉ là bản sao hay có vai trò lưu trạng thái chính?
-2. **Định danh và namespace:** key có phân biệt tenant, vùng, locale, permission, variant, version và đối tượng đúng không?
-3. **Freshness contract:** có hard maximum age, invalidation trên cập nhật và fail-closed rule không?
-4. **Authorization:** kiểm tra quyền ở request và cache layer có còn đúng khi serving stale hoặc coalesced?
-5. **Write/read consistency:** sau khi cập nhật giá/tồn kho, entry cũ có thể phục vụ trong bao lâu và tại điểm chốt đơn thế nào?
-6. **Race invalidate–refresh:** fetch bắt đầu trước khi update có thể ghi đè phiên bản mới không?
-7. **Cache key collision:** key normalization, encoding, hash version, đặc biệt khi deploy hai versions cùng lúc.
-8. **Error caching:** negative cache và transient error có bị nhầm, có ẩn object mới hoặc trạng thái quyền vừa thay đổi không?
-9. **Dữ liệu nhạy cảm:** cache logs, key/value và debug dumps có lộ PII/token không; quyền đọc trace được kiểm soát?
-10. **Hành vi failover:** vùng dự phòng, CDN POP hoặc Redis replica có cùng mức freshness và authorization policy không?
+1. **Source of truth:** where does canonical data live; is cache purely derived or primary state?
+2. **Identifiers and namespaces:** do keys isolate tenant, region, locale, permissions, variants, versions, and objects?
+3. **Freshness contract:** are hard max ages, update invalidations, and fail-closed rules defined?
+4. **Authorization:** do permissions remain enforced on cache hits, stale replies, and coalesced followers?
+5. **Write/read consistency:** post-price/stock update, how long can stale entries serve, and how does checkout verify?
+6. **Invalidate–refresh races:** can pre-update fetches overwrite post-update versions?
+7. **Key collisions:** canonical normalization, encoding, hash versions—especially during mixed-version deploys.
+8. **Error caching:** can negative caches or transient errors hide newly created items or permission grants?
+9. **Sensitive data:** do cache logs, keys/values, or debug dumps leak PII/tokens; are traces access-controlled?
+10. **Failover consistency:** do standby regions, CDN POPs, and Redis replicas match freshness and authz policies?
 
-### 21.2. Tách đường đọc an toàn với đường ghi/giao dịch
+### 21.2. Separating Safe Read Paths from Write/Transaction Paths
 
-Trong tình huống e-commerce, có thể:
+In e-commerce, you can safely:
 
-- Cho phép **mô tả sản phẩm** dùng stale 30–60 giây khi origin chậm, nếu product owner đã duyệt.
-- Bắt buộc **giá cuối, khả năng giữ chỗ và trạng thái thanh toán** được xác minh tại nguồn đáng tin khi thực hiện giao dịch, bất kể trang danh mục trước đó dùng cache.
-- Nếu nguồn để xác nhận giá/tồn kho đang không khả dụng, **không giả vờ thanh toán thành công** chỉ vì trang chi tiết được cache.
-- Giữ **idempotency và đối soát** cho thao tác ghi khi người dùng retry do trang/checkout chậm.
+- Allow **product descriptions** 30–60s staleness during slow origin if product-owner approved.
+- Require **final prices, reservations, and payment state** to validate against authoritative sources at transaction time regardless of cached catalog pages.
+- Refuse to fake checkout success if authoritative price/stock validation is unavailable.
+- Preserve **idempotency and reconciliation** on writes when users retry slow pages/checkouts.
 
-Một biện pháp giúp p95 xuống nhưng khiến **khách nhìn nhầm giá hoặc bị lộ thông tin tenant khác** không phải mitigation thành công. Nếu có rủi ro bảo mật/dữ liệu, cần kích hoạt quy trình phù hợp và đánh severity theo rủi ro, kể cả chỉ một nhóm nhỏ bị ảnh hưởng.
+An intervention lowering p95 while showing **wrong prices or cross-tenant data** fails mitigation. Any security/data risk triggers dedicated workflows and risk-based severity, even for tiny cohorts.
 
-### 21.3. Tránh “flush toàn cache”
+### 21.3. Avoid “Flushing the Whole Cache”
 
-Lệnh xóa toàn bộ dữ liệu cache có thể:
+Wiping an entire cache can:
 
-- Biến **mọi request tiếp theo** thành miss, gây **cold-cache stampede** toàn hệ thống.
-- Tạo DB CPU, lock, connection pool và vendor calls vượt công suất.
-- Làm mất trạng thái nếu một phần cache đang được dùng như store chính/phiên.
-- Phá thời hạn dữ liệu cần giữ hoặc làm lệch các phiên ứng dụng cũ.
+- Turn **every subsequent request** into a miss, causing a fleet-wide **cold-cache stampede**.
+- Push DB CPU, locks, pools, and vendor calls past capacity.
+- Destroy primary/session state if any cache slice stores non-derived data.
+- Break data retention or disrupt older app versions.
 
-Chỉ xem xét invalidation **có phạm vi, có chủ sở hữu và có kế hoạch warm-up/admission** khi cần sửa dữ liệu sai; không dùng flush như phản xạ mặc định đối với hit ratio thấp.
+Use **scoped, owned invalidation with warm-up/admission plans** only to purge bad data—never flush as a reflex to low hit ratios.
 
-## 22. Phân cấp severity và tổ chức Incident Command
+## 22. Severity Classification and Incident Command
 
-### 22.1. Tác động quan trọng hơn tỷ lệ MISS
+### 22.1. Impact Matters More Than MISS Percentage
 
-Không có ngưỡng chung “HIT dưới 90% là SEV2”. Mức severity phải dựa trên:
+There is no universal “HIT below 90% = SEV2.” Base severity on:
 
-| Yếu tố | Câu hỏi |
+| Factor | Question |
 |---|---|
-| **User impact** | Bao nhiêu người dùng, request hay logical transactions bị chậm, lỗi hoặc vượt deadline? |
-| **Business criticality** | Trang tĩnh chậm hay checkout/tính giá/truy cập dữ liệu nhạy cảm bị ảnh hưởng? |
-| **Phạm vi** | Một POP, region, shard, tenant, key family hay toàn hệ thống? |
-| **Xu hướng và blast radius** | Miss/s, origin fetch, backend queue, pool wait đang tăng nhanh hoặc lan sang service khác? |
-| **Dữ liệu/bảo mật** | Có stale sai giá/tồn, cross-tenant leak, auth mismatch hoặc tác dụng phụ giao dịch không? |
-| **Khả năng xử lý** | Có coalescing, safe stale, origin capacity, failover, rollback và người phê duyệt không? |
-| **Thời gian** | Deadline bị vượt bao lâu, cache expire chu kỳ tiếp theo có nguy cơ kích hoạt lại không? |
+| **User impact** | How many users, requests, or logical transactions slow down, fail, or miss deadlines? |
+| **Business criticality** | Are static pages slow or are checkout/pricing/sensitive permissions broken? |
+| **Scope** | One POP, region, shard, tenant, key family, or system-wide? |
+| **Trajectory & blast radius** | Are misses/s, origin fetches, backend queues, or pool waits accelerating or spreading? |
+| **Data/security** | Wrong stale prices/stock, cross-tenant leaks, auth mismatches, or transaction side effects? |
+| **Mitigation options** | Are coalescing, safe stale, origin capacity, failovers, rollbacks, and approvers ready? |
+| **Duration** | How long have deadlines slipped; will the next TTL expiry cycle re-trigger? |
 
-Ví dụ hit ratio giảm 20 điểm phần trăm trên một cache không trọng yếu chưa chắc là incident nghiêm trọng. Ngược lại **một key quyền truy cập bị cache sai** có thể cần xử lý bảo mật khẩn cấp dù tỷ lệ MISS và latency vẫn bình thường.
+A 20-point HIT drop on a non-critical cache may be minor; **one mis-cached permission key** can demand urgent security escalation even with normal MISS and latency charts.
 
-### 22.2. Phân vai
+### 22.2. Role Assignments
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibility |
 |---|---|
-| **Incident Commander (IC)** | Xác định phạm vi/tác động, severity, ưu tiên phục hồi, điều phối thay đổi, nhịp cập nhật và quyết định state. |
-| **Technical Lead** | Vẽ request/cache/origin path, phân tích miss/eviction/stampede/hot shard, giả thuyết và phản chứng, kế hoạch mitigation. |
-| **CDN/gateway owner** | POP, purge, cache status, stale/revalidation, edge-to-origin routing, WAF/limits. |
-| **Application/cache owner** | L1/L2 key schema, TTL, coalescing, refresh, cache client errors, rollout config. |
-| **Redis/infra/platform SME** | Node/shard ops, CPU/network/memory/evictions, replication, quotas, failover và capacity. |
-| **Database/origin SME** | Origin query cost, locks, pool pending, downstream capacity, correctness khi refill. |
-| **Data/security/product owner** | Tính đúng của stale/negative cache, quyền truy cập, giá/tồn kho, dữ liệu nhạy cảm, mức chấp nhận. |
-| **Communications Lead** | Thông báo user journey bị chậm/sai, workaround an toàn, phạm vi và mốc cập nhật. |
-| **Scribe** | Timeline, metrics, thay đổi, actor, giả thuyết, bằng chứng, approval và handoff. |
+| **Incident Commander (IC)** | Scope/impact, severity, recovery priorities, change coordination, comms cadence, state calls. |
+| **Technical Lead** | Maps request/cache/origin paths, analyzes misses/evictions/stampedes/hot shards, tests hypotheses, designs mitigations. |
+| **CDN/gateway owner** | POPs, purges, cache statuses, stale/revalidation, edge-to-origin routing, WAF/limits. |
+| **Application/cache owner** | L1/L2 key schemas, TTLs, coalescing, refreshes, client errors, rollout configs. |
+| **Redis/infra/platform SME** | Node/shard ops, CPU/network/memory/evictions, replication, quotas, failovers, capacity. |
+| **Database/origin SME** | Origin query cost, locks, pool pending, downstream headroom, refill correctness. |
+| **Data/security/product owner** | Stale/negative-cache correctness, authz, prices/stock, sensitive data, risk acceptance. |
+| **Communications Lead** | Updates on degraded journeys, safe workarounds, scope, next update times. |
+| **Scribe** | Timeline, metrics, changes, actors, hypotheses, evidence, approvals, handoffs. |
 
-Một đội nhỏ có thể kiêm nhiều vai trò. Tuy nhiên, **thay đổi freshness/authorization hoặc dữ liệu giao dịch cần phê duyệt theo policy**; IC không được tự bỏ qua guard chỉ vì origin đang bão hòa.
+Small teams combine roles. However, **changes to freshness, authorization, or transactional data require policy approvals**; ICs never bypass data guards merely because origin is saturated.
 
-### 22.3. Một incident hay nhiều incident?
+### 22.3. One Incident or Multiple Incidents?
 
-Một TTL stampede có thể đồng thời phát cảnh báo **CDN MISS, Redis latency, DB connection pool, 5xx và checkout latency**. Nếu cùng nguồn và đợt ảnh hưởng, nên **liên kết các alert vào một incident** và tạo workstream theo dependency. Nếu phát hiện một sự cố khác **độc lập hoặc tác động thứ cấp cần phục hồi riêng**, áp dụng chính sách incident liên quan và liên kết causal evidence; không gộp vô điều kiện để che scope.
+One TTL stampede can fire **CDN MISS, Redis latency, DB connection pool, 5xx, and checkout latency** alerts simultaneously. When sharing one source and wave, **link alerts into one incident** with per-dependency workstreams. Only split if **an independent fault or secondary impact requires separate recovery**—linking causal proof rather than hiding scope.
 
-### 22.4. Mẫu thông tin khi declare
+### 22.4. Declaration Summary Template
 
 ~~~text
 Incident: INC-CACHE-271
-State: RESPONDING; Severity: SEV2 tạm theo impact policy
-Tác động: trang sản phẩm và một phần checkout chậm/lỗi tại vùng A
-Impact start: 09:02, ước lượng từ client RUM và origin metrics
+State: RESPONDING; Severity: provisional SEV2 per impact policy
+Impact: product pages and partial checkout slow/failing in region A
+Impact start: 09:02, estimated from client RUM and origin metrics
 Cache scope: CDN → app L1 → shared L2, key family product_public_detail
-Evidence: HIT giảm 99,5%→75%, miss/s ~60→3.000, DB pool wait tăng
-Giả thuyết: TTL/invalidation burst và nhiều origin fills cùng key
-Chưa biết: giá/tồn kho có chịu ảnh hưởng correctness không
-IC: ca trực; TL: Product service; SMEs: cache/DB/data
-Hành động tiếp: trace sampled hot key, giới hạn origin concurrency
-Next update: 09:20; Comms theo phạm vi đã xác minh
+Evidence: HIT fell 99.5%→75%, misses/s ~60→3,000, DB pool wait rising
+Hypothesis: TTL/invalidation burst and concurrent origin fills on same key
+Unknown: whether pricing/inventory correctness is impacted
+IC: on-call; TL: Product service; SMEs: cache/DB/data
+Next action: trace sampled hot key, cap origin concurrency
+Next update: 09:20; Comms aligned to verified scope
 ~~~
 
-Trong thực tế phải ghi **ngày, múi giờ, actor và nguồn dữ liệu**, không chỉ giờ phút. Nhiều đội cùng phát hiện với độ trễ metrics khác nhau, nên “alert xuất hiện đầu” không đồng nghĩa “impact bắt đầu ở đó”.
+Production records need **dates, timezones, actors, and data sources**, not just `HH:MM`. Teams detect faults at different metric lags, so “first alert fired” never proves “impact began there.”
 
-## 23. Tình huống xuyên suốt: flash sale, hot key và stampede
+## 23. End-to-End Scenario: Flash Sale, Hot Key, and Stampede
 
-**Bối cảnh giả định:** Một trang sản phẩm nổi bật nhận tổng **12.000 requests/s**; nhóm dữ liệu **product_public_detail** chiếm phần lớn traffic. Bản ghi sản phẩm công khai được cache tại edge, app và Redis; phần dữ liệu mô tả cho phép **stale tối đa 60 giây** nếu product owner đã phê duyệt, nhưng **giá cuối/tồn kho** phải được kiểm tra qua đường nghiệp vụ riêng trước khi xác nhận đơn.
+**Hypothetical scenario:** A featured product page receives **12,000 requests/s**; `product_public_detail` dominates traffic. Public product records cache at edge, app, and Redis; descriptions permit **up to 60s staleness** with product-owner sign-off, yet **final prices/stock** must validate via a separate business path before order confirmation.
 
-Trước sự kiện, cache layer được theo dõi có HIT **99,5%**, tương ứng khoảng **60 misses/s** khi mỗi request thực hiện một lookup. Một key sản phẩm nổi bật chiếm **70% traffic** tại tầng này (~8.400 lookups/s). Nhiều keys được warm cùng thời điểm với TTL giống nhau; một đợt invalidation do cập nhật catalog làm nhiều entry hết fresh đúng lúc origin chậm.
+Pre-event, the tracked cache layer runs at **99.5% HIT** (~**60 misses/s** at one lookup per request). One hot product key drives **70% of traffic** (~8,400 lookups/s). Many keys warmed together with identical TTLs; a catalog-update invalidation expires entries right as origin slows.
 
-### 23.1. Dữ liệu ở từng giai đoạn
+### 23.1. Metrics Across Phases
 
-| Tín hiệu | 08:55 — baseline | 09:06 — incident | 09:19 — giảm tác động | 09:33 — ổn định hơn |
+| Signal | 08:55 — Baseline | 09:06 — Incident | 09:19 — Mitigating | 09:33 — Stabilizing |
 |---|---:|---:|---:|---:|
-| **Lookup requests/s ở tầng theo dõi** | 12.000 | 12.000 | 12.000 | 12.000 |
-| **Fresh HIT ratio** | 99,5% | 75% | 90% | 99,2% |
-| **Miss lookups/s** | 60 | 3.000 | 1.200 | 96 |
-| **Origin fetches/s do misses** | ~55 | ~2.600 | ~120 | ~75 |
-| **Origin capacity an toàn cho request mix** | ~500 fetches/s | ~500 fetches/s, đang quá tải | ~500 fetches/s | ~500 fetches/s |
-| **p95 user-facing product page** | ~170 ms | ~4.500 ms | ~350 ms | ~190 ms |
-| **Client timeout/5xx** | Thấp | Tăng mạnh | Giảm nhưng vẫn còn | Về dải chấp nhận theo policy |
-| **DB pool wait / query latency** | Thấp | Cao | Giảm | Ổn định |
-| **Refresh waiters / stale served** | Thấp | Không kiểm soát tốt | Có coalescing và stale có giới hạn | Thấp và được quan sát |
-| **Dữ liệu giá/tồn tại checkout** | Đúng theo nguồn | Phải kiểm tra riêng | Vẫn bắt buộc xác minh riêng | Đối soát và E2E pass |
+| **Lookups/s at tracked tier** | 12,000 | 12,000 | 12,000 | 12,000 |
+| **Fresh HIT ratio** | 99.5% | 75% | 90% | 99.2% |
+| **Miss lookups/s** | 60 | 3,000 | 1,200 | 96 |
+| **Miss-driven origin fetches/s** | ~55 | ~2,600 | ~120 | ~75 |
+| **Safe origin capacity for mix** | ~500 fetches/s | ~500 fetches/s, overloaded | ~500 fetches/s | ~500 fetches/s |
+| **User-facing product p95** | ~170 ms | ~4,500 ms | ~350 ms | ~190 ms |
+| **Client timeouts / 5xx** | Low | Spiking sharply | Down, still present | Back in policy band |
+| **DB pool wait / query latency** | Low | High | Falling | Steady |
+| **Refresh waiters / stale served** | Low | Uncontrolled | Coalescing + bounded stale | Low and monitored |
+| **Checkout price/stock data** | Accurate per source | Needs separate check | Mandatory separate check | Reconciled & E2E pass |
 
-**Cách đọc:**
+**How to read:**
 
-- Lúc 09:06, **3.000 misses/s** không đồng nghĩa **3.000 origin fetches/s**. Dashboard riêng ghi khoảng **2.600 forwarded fetches/s**; phần còn lại có thể coalesced, từ chối, phục vụ stale hoặc khác semantics, phải đo từng nhóm.
-- Origin có capacity đã kiểm chứng **~500 fetches/s** với request mix này, nên offered **~2.600** tạo nguy cơ quá tải rõ. Không suy chính xác bao nhiêu requests nằm trong DB queue bằng phép trừ 2.600−500 vì còn timeout/drop/in-flight.
-- Lúc 09:19, HIT mới đạt **90%** nhưng origin fetches chỉ **~120/s** nhờ coalescing/stale với guard. Đó là dấu hiệu giảm tải kỹ thuật; vẫn có khách bị lỗi và phải kiểm tra stale correctness.
-- Lúc 09:33, origin fetches giảm, user latency phục hồi; **chưa tự Resolved** vì cần xác minh chu kỳ TTL tiếp theo, đường checkout và dữ liệu.
+- At 09:06, **3,000 misses/s** does not equal **3,000 origin fetches/s**. Separate metrics show ~**2,600 forwarded fetches/s**; the gap reflects coalescing, rejections, stale serving, or semantic differences requiring explicit tracking.
+- Origin's verified capacity is ~**500 fetches/s**, so **~2,600** offered calls cause clear overload. Never subtract `2,600 − 500` to claim exact DB queue counts because timeouts, drops, and in-flight work vary.
+- At 09:19, HIT is only **90%** yet origin fetches fall to ~**120/s** thanks to guarded coalescing/stale. Technical load dropped, while errors and stale correctness still require verification.
+- At 09:33, origin fetches drop and user latency recovers—**not yet Resolved** until the next TTL cycle, checkout paths, and data pass checks.
 
-### 23.2. Chuỗi nguyên nhân giả định để điều tra
+### 23.2. Hypothesized Causal Chain to Investigate
 
 ~~~mermaid
 flowchart TD
-    A["Warm nhiều keys cùng giờ / invalidation catalog"] --> B["TTL expire nhiều entry; hot key trở thành MISS"]
-    B --> C["Nhiều pods đồng thời rebuild / origin fetch"]
-    C --> D["DB query và connection pool quá tải"]
-    D --> E["Origin latency tăng / refresh fail"]
-    E --> F["MISS kéo dài; client retries và timeout"]
+    A["Keys warmed together / catalog invalidation"] --> B["TTLs expire together; hot key MISSes"]
+    B --> C["Multiple pods rebuild / fetch origin concurrently"]
+    C --> D["DB queries and connection pool overload"]
+    D --> E["Origin latency climbs / refreshes fail"]
+    E --> F["Prolonged MISSes; client retries and timeouts"]
     F --> C
-    G["Single-flight + bounded stale + origin budget"] -.-> C
+    G["Singleflight + bounded stale + origin budget"] -.-> C
     H["TTL jitter + targeted refresh + version guard"] -.-> B
 ~~~
 
-**Đây là giả thuyết điều tra**, không phải kết luận chỉ vì deploy và miss tăng cùng thời điểm. Cần trace, cache fill/invalidation events và DB query timing để phân biệt trigger TTL, invalidation hoặc vấn đề origin có trước.
+**This is an investigation hypothesis**, never proven solely because a deploy coincided with misses. Inspect traces, cache fill/invalidation logs, and DB query timings to separate TTLs, invalidation, or pre-existing origin lag.
 
-### 23.3. Timeline Incident Command
+### 23.3. Incident Command Timeline
 
-| Giờ (UTC+07:00) | Quan sát/quyết định | Bằng chứng/owner |
+| Time (UTC+07:00) | Observation / Decision | Evidence / Owner |
 |---|---|---|
-| **08:55** | Baseline cache và origin ổn, chiến dịch sắp bắt đầu. | On-call kiểm tra prewarm, cache hit/miss, DB quota, synthetic. |
-| **09:00** | Mở bán, demand ổn định ở khoảng 12.000 lookups/s tầng theo dõi. | Ghi mốc marketing/traffic; chưa tự declare. |
-| **09:02** | Product page p95 và một phần checkout deadline misses bắt đầu tăng. | **Impact start ước lượng**, RUM và synthetic. |
-| **09:05** | Alert origin pool wait/miss burst và user SLI phát. | **DETECTED**, kiểm tra sample/telemetry. |
-| **09:06** | HIT 75%, ~3.000 misses/s, ~2.600 origin fetches/s, DB quá tải. | On-call nghi stampede; xác minh layer và hot key. |
-| **09:08** | IC declare SEV2 tạm theo impact, mở bridge và phân vai. | IC, Product TL, CDN/Redis/DB SME, data owner, Comms, Scribe. |
-| **09:11** | Traces cho thấy nhiều requests cùng refill một key; expire/invalidation cùng thời điểm. | Giả thuyết TTL + refill race có bằng chứng, chưa biết đúng root cause duy nhất. |
-| **09:15** | IC duyệt giới hạn origin fetch, bật coalescing theo key và stale tối đa 60 giây **chỉ cho mô tả công khai**; không cho giá/tồn kho dùng stale. | Change owner, data approval, rollback plan và success metrics. |
-| **09:19** | Origin fetches ~120/s, p95 trang cải thiện ~350 ms; HIT 90%, còn một số lỗi. | **Mitigating**, không tuyên bố Resolved. |
-| **09:24** | Đội kiểm tra invalidation ordering, cache version và checkout E2E, phát hiện một POP còn MISS cao. | Mở workstream POP, giữ scope user rõ ràng. |
-| **09:29** | POP còn lỗi được xử lý có kiểm soát; DB pool và cache refresh stable, không xóa cache toàn cục. | Technical Lead xác nhận scope mở rộng đã được xử lý. |
-| **09:33** | HIT 99,2%, miss ~96/s, origin fetch ~75/s; user latency/timeout đạt guard bước đầu. | IC chuyển **MONITORING**, cửa sổ minh họa 20 phút, theo dõi TTL cycle. |
-| **09:43** | Một chu kỳ expire/refresh có tính đại diện không tạo spike thứ hai; giá/tồn kho checkout vẫn đúng. | Data owner + Cache owner kiểm tra, tiếp tục Monitoring. |
-| **09:53** | Đủ cửa sổ ổn định, các cohort từng lỗi và E2E/dữ liệu đạt tiêu chí. | IC xác nhận **RESOLVED**, source và rủi ro còn lại. |
-| **09:58** | Communications Lead cập nhật khách hàng đã phục hồi. | Mốc thông báo khác recovered_at. |
-| **10:10** | Đóng bridge, bàn giao thử nghiệm TTL jitter/prewarm/alert. | CLOSED; postmortem và action items có owner. |
+| **08:55** | Cache and origin baselines steady; campaign launch approaching. | On-call checks prewarm, hit/miss, DB quotas, synthetics. |
+| **09:00** | Launch opens; demand steady ~12,000 lookups/s at tracked tier. | Log campaign/traffic marker; do not auto-declare. |
+| **09:02** | Product-page p95 and partial checkout deadline misses climb. | **Estimated impact start**, RUM and synthetics. |
+| **09:05** | Origin pool wait, miss burst, and user SLI alerts fire. | **DETECTED**; verify samples/telemetry. |
+| **09:06** | HIT 75%, ~3,000 misses/s, ~2,600 origin fetches/s, DB overloaded. | On-call suspects stampede; checks layer and hot key. |
+| **09:08** | IC declares provisional SEV2 by impact, opens bridge, assigns roles. | IC, Product TL, CDN/Redis/DB SMEs, data owner, Comms, Scribe. |
+| **09:11** | Traces show concurrent refills on same key; aligned expiries/invalidations. | Strong evidence for TTL + refill race hypothesis; single root cause open. |
+| **09:15** | IC approves origin fetch cap, per-key coalescing, max 60s stale **strictly for public descriptions**; prices/stock excluded. | Change owner, data approval, rollback plan, success metrics. |
+| **09:19** | Origin fetches ~120/s, page p95 ~350 ms; HIT 90%, residual errors remain. | **Mitigating**, never declare Resolved. |
+| **09:24** | Team checks invalidation ordering, cache versions, checkout E2E; catches one POP with high MISSes. | Opens POP workstream while keeping clear user scope. |
+| **09:29** | Affected POP handled safely; DB pools and refreshes steady with zero global flush. | Technical Lead confirms extended scope handled. |
+| **09:33** | HIT 99.2%, misses ~96/s, origin ~75/s; latency/timeouts pass initial guards. | IC enters **MONITORING**, 20-minute window watching TTL cycle. |
+| **09:43** | Representative expire/refresh cycle produces zero secondary spike; checkout prices/stock accurate. | Data + Cache owners verify; Monitoring continues. |
+| **09:53** | Stability window met; previously failing cohorts, E2E, and data pass criteria. | IC confirms **RESOLVED**, logs sources and residual risks. |
+| **09:58** | Communications Lead updates customers on recovery. | Notification timestamp distinct from `recovered_at`. |
+| **10:10** | Bridge closes; hands off TTL jitter, prewarm, and alert tests. | CLOSED; postmortem and owned action items proceed. |
 
-### 23.4. Đọc thời gian đúng
+### 23.4. Reading Timestamps Accurately
 
-- **Impact start:** 09:02, **detected:** 09:05 → detection delay **3 phút**.
-- **Declared:** 09:08 → từ detected đến declare **3 phút**.
-- **Mitigation action:** 09:15; **hiệu quả ban đầu:** 09:19, không đồng nhất hai mốc.
-- **Monitoring:** 09:33–09:53 → **20 phút liên tục** theo tiêu chí minh họa.
-- **Impact start đến recovered decision:** 09:02–09:53 = **51 phút** theo quy ước ghi nhận.
-- **Public update:** 09:58, **Closed:** 10:10; không tự cộng chúng vào downtime nếu tác động đã được chứng minh kết thúc trước đó.
+- **Impact start:** 09:02, **detected:** 09:05 → **3-minute** detection delay.
+- **Declared:** 09:08 → detection to declare **3 minutes**.
+- **Mitigation action:** 09:15; **initial improvement:** 09:19 (kept distinct).
+- **Monitoring:** 09:33–09:53 → **20 continuous minutes** per illustrative criteria.
+- **Impact start to recovered decision:** 09:02–09:53 = **51 minutes** per convention.
+- **Public update:** 09:58, **Closed:** 10:10; neither adds to downtime once impact ended earlier.
 
-Đây là thời lượng của **một incident**, không tự gọi là MTTD/MTTR trung bình trên nhiều vụ. Nếu về sau phát hiện impact end khác thời điểm IC ghi recovered, lưu **actual impact end dựa trên evidence** và **decision timestamp** tách biệt, có correction/audit thay vì sửa lặng lẽ lịch sử.
+This reflects **one incident**, not multi-incident MTTD/MTTR averages. If later evidence shifts `impact_end`, log **evidence-backed `impact_end`** and **decision timestamp** separately via audited correction rather than silent edits.
 
-### 23.5. Tại sao không flush cache hoặc tăng DB pool?
+### 23.5. Why Not Flush the Cache or Widen the DB Pool?
 
-**Flush cache:** làm tất cả keys thành miss, đẩy nhiều traffic vào DB cùng lúc. Nếu chỉ một hot key/nhóm keys gặp stampede, flush toàn hệ thống sẽ mở rộng blast radius rất lớn.
+**Flushing the cache:** turns every key into a miss, slamming the DB. When one hot key or group stampedes, global flushes explode the blast radius.
 
-**Tăng DB pool:** có thể tăng số queries cạnh tranh trên DB đang quá tải; connection quota không phải throughput capacity. Cần xác minh query/lock/IO và ưu tiên **coalescing + admission theo origin budget**.
+**Widening the DB pool:** adds competing queries onto an already-overloaded DB; connection limits are not throughput capacity. Address queries/locks/IO and prioritize **coalescing + origin-budget admission**.
 
-**Bật stale cho mọi dữ liệu:** có thể giúp trang nhanh nhưng làm **giá chốt đơn/stock/auth sai**. Chỉ stale loại dữ liệu được phép, có hard bound, phiên bản và dữ liệu giao dịch vẫn xác minh nguồn tin cậy.
+**Enabling stale for all data:** speeds up pages while **corrupting checkout prices, stock, or auth**. Allow bounded stale strictly on approved data classes with versioned authoritative checks at transaction time.
 
-**Nới TTL vô hạn:** che đợt expiry tiếp theo nhưng tạo nợ correctness; cũng không sửa hot shard bị quá tải do nhiều HIT.
+**Extending TTLs infinitely:** hides the next expiration wave while creating correctness debt—and never helps a hot shard overloaded by HITs.
 
-## 24. Mẫu action card và phê duyệt thay đổi
+## 24. Sample Action Card and Change Approval
 
 ~~~yaml
 incident_id: INC-CACHE-271
 severity: SEV2
 state: RESPONDING
 action_id: MIT-03
-reason: 'Product detail MISS burst; nhiều origin fetches cùng hot key'
+reason: 'Product detail MISS burst; concurrent origin fetches on same hot key'
 hypothesis_confidence: probable_not_confirmed
 scope:
   cache_layer: app_l1_and_shared_l2
@@ -1030,393 +1030,393 @@ owner: 'Product Technical Lead'
 decision_owner: 'Incident Commander'
 approval:
   change_policy: required
-  data_owner: 'Cho phép stale mô tả công khai tối đa 60 giây'
+  data_owner: 'Permits max 60s stale on public descriptions only'
 action:
   single_flight: enabled_for_public_product_details
   max_stale_age_seconds: 60
-  origin_concurrency_budget: 'Giới hạn theo capacity đã kiểm chứng'
+  origin_concurrency_budget: 'Bounded to verified capacity'
 excluded_from_stale:
   - final_checkout_price
   - inventory_reservation
   - authorization_and_tenant_acl
 risks:
-  - 'Followers có thể timeout nếu leader fetch quá chậm'
-  - 'Invalidation race có thể phục vụ version cũ'
-  - 'Cache L1 mỗi pod không gộp được toàn bộ traffic nếu không có shared guard'
-rollback: 'Khôi phục config theo change policy, không xóa toàn cache'
+  - 'Followers may time out if leader fetch stalls'
+  - 'Invalidation race could serve prior version'
+  - 'Per-pod L1 cannot coalesce fleet-wide without shared guard'
+rollback: 'Restore config per change policy; never flush entire cache'
 verify:
-  - 'Origin fetch/s và DB pool wait giảm'
-  - 'Client p95/p99, errors, deadline miss giảm'
-  - 'Stale age dưới hard limit, giá/tồn kho đúng'
-  - 'Không có stampede lặp ở chu kỳ TTL'
+  - 'Origin fetches/s and DB pool waits fall'
+  - 'Client p95/p99, errors, and deadline misses fall'
+  - 'Stale age stays under hard cap; prices/stock stay accurate'
+  - 'No stampede recurrence across TTL cycle'
 next_check_at: '2026-12-01T09:19:00+07:00'
 ~~~
 
-**Schema chỉ minh họa** để ghi quyết định điều phối, không phải file cấu hình dùng trực tiếp cho Redis, CDN hoặc Kubernetes. Số giới hạn concurrency cần xác định theo **năng lực origin thực tế**, và phải ghi cách fallback khi limit được sử dụng hết. Mọi hành động có **người thực hiện, người duyệt, mốc kiểm tra và đường hoàn nguyên**, giữ audit.
+**Purely an illustrative coordination record**, not a runnable config for Redis, CDNs, or Kubernetes. Size concurrency caps from **verified origin capacity** and specify fallback behavior when budgets exhaust. Maintain full audits with actors, approvers, checkpoints, and rollback paths.
 
-## 25. Truyền thông trong sự cố cache và trang sản phẩm
+## 25. Communicating During Cache and Product-Page Incidents
 
-Từ góc nhìn khách hàng, “cache stampede” chỉ là một cơ chế nội bộ. Thông báo công khai nên nói **tính năng nào chậm/lỗi, nhóm nào bị ảnh hưởng, có rủi ro dữ liệu cần lưu ý và khi nào cập nhật tiếp**. Không công bố key nhạy cảm, cấu hình shard, endpoint nội bộ hoặc root cause chưa xác nhận.
+To customers, “cache stampede” is internal jargon. Public updates should explain **which features are slow/broken, which cohorts are impacted, any data caveats, and when the next update arrives**. Never expose sensitive keys, shard layouts, internal endpoints, or unverified root causes.
 
-### Mẫu ban đầu
+### Initial Update Template
 
-> **09:10 — Đang điều tra.** Một phần người dùng tại vùng A đang gặp tình trạng tải trang sản phẩm chậm hoặc không truy cập được một số nội dung. Chúng tôi đang kiểm tra hệ thống phục vụ dữ liệu sản phẩm và ảnh hưởng liên quan đến thao tác mua hàng. Cập nhật tiếp lúc 09:25.
+> **09:10 — Investigating.** Some users in region A are experiencing slow product-page loads or missing content. We are inspecting product data serving and related checkout impacts. Next update at 09:25.
 
-### Mẫu đang giảm tác động
+### Mitigating Update Template
 
-> **09:20 — Đang giảm tác động.** Chúng tôi đã điều chỉnh cơ chế phục vụ và làm mới nội dung sản phẩm. Thời gian tải trang đã cải thiện, nhưng một số yêu cầu vẫn có thể chậm. Những thông tin cần xác nhận tại bước đặt hàng tiếp tục được kiểm tra bằng luồng nghiệp vụ thích hợp. Cập nhật tiếp lúc 09:35.
+> **09:20 — Mitigating.** We adjusted product-content serving and refresh behavior. Page load times have improved, though some requests may still run slow. Details required at order placement continue to be validated through authoritative transaction checks. Next update at 09:35.
 
-### Mẫu Monitoring
+### Monitoring Update Template
 
-> **09:35 — Đang theo dõi.** Các trang sản phẩm đang hoạt động ổn định hơn, và đội kỹ thuật tiếp tục kiểm tra các vùng từng bị ảnh hưởng, dữ liệu hiển thị và khả năng duy trì ổn định qua các đợt làm mới nội dung. Chúng tôi sẽ cập nhật khi hoàn tất xác minh.
+> **09:35 — Monitoring.** Product pages are operating more steadily while engineering verifies previously affected regions, displayed data accuracy, and stability across content refresh cycles. We will update once verification completes.
 
-### Mẫu Resolved
+### Resolved Update Template
 
-> **09:58 — Đã xác nhận phục hồi.** Dịch vụ hiển thị nội dung sản phẩm được xác minh hoạt động ổn định trở lại lúc 09:53. Đội kỹ thuật đã kiểm tra trải nghiệm trang sản phẩm, kết quả giao dịch liên quan và độ chính xác dữ liệu theo tiêu chí phục hồi. Chúng tôi tiếp tục cải tiến khả năng phục vụ khi lưu lượng tăng cao.
+> **09:58 — Resolved.** Product-content serving was verified stable at 09:53. Engineering verified product-page experience, related transaction outcomes, and data accuracy against recovery criteria. We continue improving serving resilience during high traffic.
 
-**Nếu có bằng chứng sai giá, sai tồn hoặc lộ dữ liệu**, không dùng mẫu “chỉ chậm” ở trên. Phải cập nhật impact statement và phối hợp chủ sở hữu nghiệp vụ/bảo mật cùng Communications Lead theo quy trình phù hợp.
+**If evidence shows wrong prices, wrong stock, or data leaks**, never use the “slowness only” template above. Update the impact statement immediately with business/security owners and the Communications Lead per policy.
 
-## 26. Tiêu chí Monitoring và Resolved: không chỉ HIT xanh
+## 26. Monitoring and Resolved Criteria: Beyond Green HITs
 
-### 26.1. Điều kiện vào Monitoring
+### 26.1. Entry Criteria for Monitoring
 
-- **User p95/p99, logical success và deadline misses** đã cải thiện về dải dự kiến cho các nhóm bị ảnh hưởng.
-- **Miss/s, origin fetches/s, refresh duplicates và backend queue/pool** không còn tăng mất kiểm soát.
-- Cache layer lỗi/POP/hot shard đã có owner, không còn một vùng bị che trong aggregate.
-- Biện pháp stale, negative caching, TTL và coalescing đang chạy **trong giới hạn correctness** và được data owner chấp nhận.
-- Nếu còn backlog/refresh failures hoặc một nhóm chưa đủ mẫu, đã có **phương án, người theo dõi và cách kiểm chứng chủ động**.
-- Có kế hoạch quan sát qua **chu kỳ TTL/expire hoặc thay đổi dữ liệu có ý nghĩa**, không chỉ chờ 2 phút đầu sau warm-up.
+- **User p95/p99, logical success, and deadline misses** return to expected ranges across affected cohorts.
+- **Misses/s, origin fetches/s, duplicate refreshes, and backend queues/pools** stop growing uncontrollably.
+- Degraded cache layers, POPs, and hot shards have owners, with no cohort hidden in aggregates.
+- Stale, negative-caching, TTL, and coalescing policies operate **within correctness bounds** approved by data owners.
+- Residual backlogs, refresh failures, or low-sample groups carry **plans, watchers, and active verification**.
+- Plans include observing across a **meaningful TTL/expiration cycle or data-change window**, never just 2 minutes post-warm-up.
 
-### 26.2. Recovery evidence pack
+### 26.2. Recovery Evidence Pack
 
-| Nhóm điều kiện | Bằng chứng bắt buộc theo phạm vi | Bẫy cần tránh |
+| Criteria Group | Mandatory Scoped Evidence | Traps to Avoid |
 |---|---|---|
-| **User journey** | E2E product page/checkout, latency, errors và deadline theo cohort. | Cache hit ratio đẹp nhưng client timeout. |
-| **Cache semantics** | HIT/MISS/BYPASS/STALE/REVALIDATE và sample count đúng tầng. | Nhầm bypass/no-data với miss thấp. |
-| **Origin capacity** | Origin fetches, pool pending, DB query p95/locks/IO ổn và có headroom. | Chỉ xem app CPU hoặc Redis HIT. |
-| **Stampede guard** | Duplicated fills/leader/follower, lock wait và refresh failures trong ngưỡng; không lặp qua chu kỳ expire. | Single-flight giảm origin QPS nhưng followers vẫn timeout. |
-| **Hot spot** | Per-shard/per-POP ops, latency và CPU/network đã được xác minh. | Cluster CPU trung bình thấp che một shard bão hòa. |
-| **Freshness** | Stale age/hard TTL, invalidation lag và dữ liệu đúng theo source of truth. | Latency giảm nhưng giá/tồn kho/ACL stale sai. |
-| **Privacy/security** | Không lộ cross-tenant, cache key/headers tách đúng quyền; data owner duyệt. | Gộp keys để tăng HIT bất chấp permission. |
-| **Cohort coverage** | Vùng, tenant, route, version và key family từng lỗi có phép đo/synthetic đại diện. | Một POP không traffic được coi đã khỏe. |
-| **Backlog/secondary impact** | Queue pending, retry/DLQ, giao dịch liên quan được kiểm tra/đối soát. | Đóng khi cache khỏe nhưng order pipeline còn lỗi. |
-| **Độ ổn định** | Monitoring window hoặc chu kỳ nghiệp vụ đủ đại diện và không có tái phát. | Một datapoint xanh ngay sau fill. |
-| **Quyết định** | Technical Lead/cache+origin SMEs và data owner khi cần xác nhận; IC phê duyệt, ghi nguồn/mốc. | Bot tự Resolved khi HIT vượt ngưỡng. |
+| **User journey** | E2E product page/checkout, latency, errors, deadlines per cohort. | Great cache HIT alongside client timeouts. |
+| **Cache semantics** | HIT/MISS/BYPASS/STALE/REVALIDATE and sample counts at exact tier. | Confusing bypass/no-data with low misses. |
+| **Origin capacity** | Origin fetches, pool pending, DB query p95/locks/IO healthy with headroom. | Watching only app CPU or Redis HIT. |
+| **Stampede guard** | Duplicate fills/leaders/followers, lock waits, refresh failures bounded; holds across expiry cycle. | Singleflight lowers origin QPS while followers time out. |
+| **Hot spots** | Per-shard/POP ops, latency, CPU/network verified. | Low cluster average hiding one saturated shard. |
+| **Freshness** | Stale age/hard TTL, invalidation lag, data matches source of truth. | Faster pages showing wrong prices/stock/ACLs. |
+| **Privacy/security** | Zero cross-tenant leaks; keys/headers isolate permissions; data-owner sign-off. | Merging keys to lift HIT across tenants. |
+| **Cohort coverage** | Impacted regions, tenants, routes, versions, key families measured or synthetically probed. | Zero-traffic POP assumed healthy. |
+| **Backlog/secondary impact** | Pending queues, retries/DLQs, related transactions reconciled. | Closing when cache recovers while order pipelines lag. |
+| **Stability** | Representative Monitoring window or business cycle without recurrence. | One green point immediately post-fill. |
+| **Decision** | Technical Lead/cache+origin SMEs and data owner confirm; IC logs sources/timestamps. | Bot auto-resolving when HIT crosses threshold. |
 
-### 26.3. Recovery phải bao gồm đợt TTL tiếp theo
+### 26.3. Recovery Must Survive the Next TTL Cycle
 
-Một biện pháp chỉ **prewarm lại toàn bộ keyset** sẽ làm hit ratio tăng ngay. Nếu keys vẫn có TTL 300 giây cùng thời điểm fill, **5 phút sau stampede có thể tái phát**. Vì vậy recovery validation nên có **chu kỳ expire/refresh đại diện** hoặc game day/synthetic có kiểm soát chứng minh guard chịu được chu kỳ đó. Cửa sổ 20 phút trong case chỉ là **ví dụ**, không phải ngưỡng áp dụng mọi service.
+Merely **re-warming the entire keyset** pushes hit ratio up right away. If keys still share a 300-second TTL from that warm-up, **stampedes can return 5 minutes later**. Recovery checks must span a **representative expire/refresh cycle** or approved controlled test proving guards withstand expiration. The 20-minute window in the scenario is **illustrative**, not universal.
 
-Nếu tốc độ traffic thấp khiến không có key expire trong cửa sổ theo dõi, cần phép đo chủ động và ghi **giới hạn bằng chứng**; không coi im lặng là kết luận mọi nhóm khỏe.
+If low traffic prevents key expirations during Monitoring, run active probes and document **evidence bounds** rather than mistaking quiet charts for proof.
 
-### 26.4. Khi mitigation chỉ bảo vệ một phần
+### 26.4. When Mitigations Only Protect Partially
 
-Một origin concurrency cap có thể giúp DB ổn nhưng **15% người dùng nhận 503**. Một stale mode có thể phục vụ trang sản phẩm nhưng **không phục vụ được giá/tồn kho để chốt đơn**. Trong các tình huống đó, trạng thái phù hợp có thể là **MITIGATING/RESPONDING hoặc MONITORING có điều kiện theo policy**, nhưng **chưa thể xác nhận toàn bộ phạm vi đã Resolved** nếu tác động khách hàng còn nghiêm trọng.
+Origin concurrency caps may stabilize the DB while **15% of users hit 503**. Bounded stale may keep product pages up while **checkout pricing/stock paths fail**. Here, state remains **MITIGATING/RESPONDING or conditional MONITORING per policy**, never full-scope **RESOLVED** while serious customer impact persists.
 
-### 26.5. Tái phát
+### 26.5. Recurrence
 
-Nếu miss/origin burst quay lại trong Monitoring, IC đánh giá severity lại, cập nhật workstreams và quay **RESPONDING** theo policy; nếu cửa sổ phải liên tục thì **reset** khi tái phát. Sau Resolved, tạo event và quyết định **reopen hoặc linked incident** theo chính sách, giữ lịch sử và thời điểm tác động thật.
+If miss/origin bursts return during Monitoring, the IC re-evaluates severity, updates workstreams, and returns to **RESPONDING** per policy—**resetting** continuous stability windows. Post-Resolved recurrences create new events under **reopen or linked-incident** policies while keeping historical timestamps intact.
 
-## 27. Postmortem không đổ lỗi và action items có nghiệm thu
+## 27. Blameless Postmortems and Verifiable Action Items
 
-### 27.1. Câu hỏi hậu kiểm
+### 27.1. Post-Incident Questions
 
-1. **Ai bị ảnh hưởng?** Bao nhiêu users/operations, vùng/POP/tenant, latency, errors, giá/tồn kho/correctness?
-2. **Trigger ban đầu?** TTL expire đồng bộ, invalidation change, Redis outage, L1 cold start, deploy key schema hay traffic flash crowd?
-3. **Đường khuếch đại?** Có bao nhiêu cache lookups, misses, origin fetches, retries và duplicate fills cùng key?
-4. **Tầng nào nghẽn?** Edge, L1, L2 shard, DB pool, query/locks, vendor quota, network hay coalescing leader wait?
-5. **Khả năng quan sát:** tại sao dashboard chỉ có hit ratio tổng; có metrics per-region, expired, evicted, stale, bypass và hot shard không?
-6. **Định nghĩa dữ liệu:** freshness contract, permission và invalidation ordering có được biết/truy cập trong incident không?
-7. **Mitigation:** vì sao chọn stale/coalescing/admission hay rollback; có tác động cho user bị từ chối hoặc dữ liệu cũ không?
-8. **Hệ quả thứ cấp:** DB queue, payment/order retry, DLQ, client timeout hay một POP/vùng nhận tải có ảnh hưởng kéo dài?
-9. **Recovery:** guard có thử chu kỳ TTL sau warm-up, hot key và nhóm ít traffic không?
-10. **Prevention:** cache capacity, key partitioning, TTL jitter, prewarm budget, test data correctness và fault injection thiếu gì?
-11. **Vai trò/quyền:** IC, technical owners, security/data owner và approval có đủ rõ để hành động an toàn không?
-12. **Bài học:** action item có owner, deadline và test chứng minh hiệu quả hay chỉ mô tả ý định?
+1. **Who was impacted?** Users/operations, regions/POPs/tenants, latency, errors, price/stock/correctness?
+2. **Initial trigger?** Synchronized TTL expiry, invalidation change, Redis outage, cold L1, key-schema deploy, or flash crowd?
+3. **Amplification path?** Lookups, misses, origin fetches, retries, and duplicate same-key fills?
+4. **Choke layer?** Edge, L1, L2 shard, DB pool, queries/locks, vendor quota, network, or coalescing leader waits?
+5. **Observability:** why did dashboards show only global HIT; were per-region, expired, evicted, stale, bypass, and hot-shard metrics missing?
+6. **Data contracts:** were freshness rules, permissions, and invalidation ordering known and accessible mid-incident?
+7. **Mitigations:** why pick stale/coalescing/admission vs rollback; did rejections or stale data harm users?
+8. **Secondary fallout:** DB queues, payment/order retries, DLQs, client timeouts, or receiving POPs/regions?
+9. **Recovery:** did checks span post-warm-up TTL cycles, hot keys, and low-traffic cohorts?
+10. **Prevention:** missing cache capacity, key partitioning, TTL jitter, prewarm budgets, correctness tests, or fault injection?
+11. **Roles/authority:** were IC, technical owners, security/data owners, and approvals clear for safe action?
+12. **Lessons:** do action items carry owners, deadlines, and acceptance tests rather than vague wishes?
 
-### 27.2. Phân tích hệ thống thay vì trách cá nhân
+### 27.2. Systemic Analysis Over Blaming Individuals
 
-Một kết luận yếu là **“on-call quên warm cache”**. Phân tích hữu ích hơn:
+Weak conclusion: **“On-call forgot to warm the cache.”** More useful analysis:
 
-> “Công cụ warm-up đặt TTL cùng một giá trị và khởi chạy toàn bộ keys trong một phút; hệ thống không có jitter hay refresh ownership trên nhiều pods. Dashboard chỉ theo dõi HIT tổng, không có duplicate origin fetches và per-key-family miss, nên tín hiệu stampede ban đầu bị phát hiện qua DB pool wait. Runbook không nêu hard freshness guard cho dữ liệu giá.”
+> “The warm-up tool assigned an identical TTL to all keys within one minute; the app lacked jitter or cross-pod refresh ownership. Dashboards showed only aggregate HIT without duplicate origin fetches or per-key-family misses, so stampede impact surfaced late via DB pool waits. Runbooks lacked hard freshness guards for pricing data.”
 
-Phân tích này nêu **điều kiện thiết kế và quan sát** có thể sửa, thay vì chỉ đòi người trực “cẩn thận hơn”.
+This pinpoints **fixable design and observability conditions** instead of demanding responders “be more careful.”
 
-### 27.3. Action items minh họa
+### 27.3. Illustrative Action Items
 
-| Phát hiện | Hành động | Owner minh họa | Tiêu chí nghiệm thu |
+| Finding | Action | Illustrative Owner | Acceptance Criteria |
 |---|---|---|---|
-| TTL 300s của nhiều keys hết hạn cùng lúc. | Áp TTL jitter hợp lệ và targeted refresh-ahead có budget. | Cache/platform owner | Game day expire 50.000 keys: origin peak trong guard, freshness đúng. |
-| Nhiều pods cùng fetch một hot key. | Thêm coalescing/shared refresh ownership, timeout và version guard. | Application owner | Load test một key 10k QPS: origin calls và follower p99 đạt chỉ tiêu. |
-| Redis shard nóng dù hit ratio tốt. | Thêm per-shard ops/latency, phân tích hot key, tối ưu L1/read distribution. | Redis/platform owner | Inject hot key, cảnh báo đúng shard, không tạo dữ liệu stale sai. |
-| Cache evictions không được theo dõi. | Thêm working-set/key churn/eviction counters và capacity sizing. | Observability owner | Test memory pressure: phân biệt eviction với TTL expiry. |
-| Origin tự nhân fetches khi cache miss. | Thêm origin concurrency budget và metric fetch/miss đúng scope. | Backend owner | Simulate cold cache, backend không vượt capacity, rejection được ghi. |
-| HIT tổng che nhóm vùng A. | Dashboard cache layer × POP/region × key family kèm sample count. | Monitoring owner | Inject một POP miss tăng, alert phát dù aggregate xanh. |
-| Stale có thể che giá sai. | Phân loại dữ liệu theo freshness và test checkout price/inventory source checks. | Data/product owner | Game day stale catalog: chốt đơn vẫn lấy giá/tồn đúng. |
-| Cache key thiếu tenant hoặc quyền. | Review canonical key, Vary/auth policy và kiểm thử cross-tenant. | Security/backend owner | Test tenant A/B không đọc chéo dù cache warm/cold. |
-| Recovery chưa thử TTL cycle. | Bổ sung guard quan sát expire/refresh representative, synthetic. | Reliability owner | Game day key expire lại sau refill: không tái phát. |
-| Runbook đề xuất flush rộng. | Sửa runbook targeted invalidation, prewarm/admission và approval. | Incident program owner | Diễn tập on-call không flush global và phục hồi an toàn. |
+| Identical 300s TTLs expired together. | Apply bounded TTL jitter and budgeted refresh-ahead. | Cache/platform owners | 50,000-key expiry drill keeps origin within guards and freshness valid. |
+| Many pods fetched one hot key simultaneously. | Add coalescing/shared refresh ownership, timeouts, version guards. | Application owner | 10k-QPS single-key load test meets origin-call and follower-p99 targets. |
+| Hot Redis shard saturated despite good HIT. | Add per-shard ops/latency, hot-key analytics, L1/read distribution. | Redis/platform owners | Hot-key injection alerts exact shard with zero wrong stale data. |
+| Cache evictions unmonitored. | Add working-set, key-churn, eviction counters, capacity sizing. | Observability owner | Memory-pressure test cleanly separates evictions from TTL expiry. |
+| Origin fetches multiplied on cache miss. | Add origin concurrency budgets and scoped fetch/miss metrics. | Backend owner | Cold-cache simulation stays within DB capacity and logs rejections. |
+| Global HIT hid region A misses. | Dashboard of `cache_layer × POP/region × key_family` with sample counts. | Monitoring owner | Single-POP miss injection fires alert even with green aggregate. |
+| Stale risk could mask wrong prices. | Classify data freshness and test checkout authoritative price/stock checks. | Data/product owners | Stale-catalog game day still validates accurate prices/stock at checkout. |
+| Keys lacked tenant/auth isolation. | Audit canonical keys, Vary/auth rules, cross-tenant tests. | Security/backend owners | Cross-tenant tests never leak across warm or cold caches. |
+| Recovery skipped TTL cycle validation. | Require representative expire/refresh and synthetic checks. | Reliability owner | Post-refill expiry game day passes without recurrence. |
+| Runbook suggested broad flushes. | Revise runbook for scoped invalidation, budgeted prewarm/admission, approvals. | Incident program owner | Drill confirms on-call avoids global flushes and recovers safely. |
 
-Mỗi item trong hệ thống thật phải có **owner, deadline, mức ưu tiên, ticket và phép kiểm nghiệm thu được lưu**. Không đánh dấu hoàn thành chỉ vì đã thêm Redis memory hoặc đổi TTL mà chưa chứng minh **trải nghiệm và dữ liệu** tốt hơn.
+Production items require **owners, deadlines, priorities, tickets, and recorded acceptance test evidence**. Never close items after merely adding Redis RAM or changing TTLs without proving **better UX and correctness**.
 
-## 28. Game day: tái hiện cache miss, stampede và hot key
+## 28. Game Day: Reproducing Cache Misses, Stampedes, and Hot Keys
 
-### 28.1. Mục tiêu
+### 28.1. Goals
 
-Diễn tập phải kiểm tra ba loại sự cố **khác nhau nhưng liên quan**: nhiều misses vì working set/TTL, nhiều origin fetches trùng do stampede, và một shard nóng ngay khi hit ratio còn cao. Chạy trong **môi trường được phê duyệt**, có capacity guard, dữ liệu giả/sandbox, kế hoạch dừng và rollback.
+Drills must test three **distinct yet related** failures: broad misses from working set/TTLs, duplicate origin fetches from stampedes, and a hot shard even at high HIT. Run inside **approved environments** with capacity guards, sandbox data, halt triggers, and rollbacks.
 
-| Bài diễn tập | Fault injection an toàn | Cần chứng minh |
+| Drill Round | Safe Fault Injection | What Must Be Proven |
 |---|---|---|
-| **Cold L1 pods** | Rollout canary với cache trống trên vài pods. | Thấy HIT L1 giảm nhưng L2/origin có thể vẫn ổn; prewarm theo budget. |
-| **TTL synchronized** | Fill nhiều test keys cùng TTL và tăng traffic ở mốc expire. | Miss burst được nhận diện; jitter/refresh giảm peak. |
-| **Một hot key hết TTL** | Một key công khai nhận traffic cao và origin test chậm. | Single-flight/coalescing giới hạn duplicate fetch, follower latency đạt guard. |
-| **Hot Redis shard nhưng HIT cao** | Synthetic read skew vào một shard test. | Per-shard metric phát hiện, không suy từ cluster average. |
-| **Capacity eviction** | Giảm cache memory sandbox hoặc thêm key churn có giới hạn. | Phân biệt eviction với expiration, tránh giải pháp TTL sai. |
-| **Invalidation-after-fill race** | Thay dữ liệu test trong lúc refresh đang chạy. | Version/CAS ngăn ghi đè stale lên mới. |
-| **CDN POP cold hoặc failover** | Routing một cohort test sang POP/vùng chưa warm. | Region/POP dashboard và origin budget nhận biết đúng. |
-| **Cache outage → bypass** | Cho test cache client timeout trong giới hạn. | Origin admission bảo vệ backend; metric BYPASS/no-data đúng. |
-| **Stale catalog vs price** | Catalog test stale, checkout dùng nguồn giá/tồn riêng. | Trang có thể nhanh nhưng giao dịch vẫn đúng. |
-| **Recovery herd** | Đồng thời nới giới hạn sau khi origin test hồi phục. | Coalescing, jitter và rate-control không gây đỉnh thứ hai. |
+| **Cold L1 pods** | Canary rollout with empty caches on a few pods. | Sees L1 HIT drop while L2/origin hold; budgeted prewarm. |
+| **Synchronized TTLs** | Fill test keys with identical TTLs and spike traffic at expiry. | Identifies miss burst; jitter/refresh trims peak. |
+| **Hot key TTL expiry** | High-traffic public key hits slow test origin. | Singleflight/coalescing limits duplicates; followers meet latency guards. |
+| **Hot Redis shard at high HIT** | Skew synthetic reads onto one test shard. | Per-shard metrics catch it instead of trusting cluster average. |
+| **Capacity eviction** | Shrink sandbox cache memory or inject bounded key churn. | Separates eviction from expiry; avoids bad TTL fixes. |
+| **Invalidation-after-fill race** | Mutate test data mid-refresh. | Versioning/CAS blocks stale overwrites of newer data. |
+| **Cold CDN POP or failover** | Route test cohort to unwarmed POP/region. | Regional/POP dashboards and origin budgets respond cleanly. |
+| **Cache outage → bypass** | Inject bounded cache client timeouts. | Origin admission protects backend; BYPASS/no-data metrics stay accurate. |
+| **Stale catalog vs prices** | Stale test catalog paired with authoritative checkout checks. | Pages load fast while transactions stay accurate. |
+| **Recovery herd** | Relax limits simultaneously after test origin recovers. | Coalescing, jitter, and pacing prevent secondary peaks. |
 
-### 28.2. Trình tự game day
+### 28.2. Game-Day Flow
 
-1. **Baseline:** công bố expected HIT/MISS/origin fetches, user p95, correctness và cache resources.
-2. **Tạo fault giới hạn:** chọn một trong các nhánh TTL/cold/hot shard/invalidation.
-3. **Quan sát mốc:** đội xác minh event start, detect và phạm vi cohort; so MISS/s với origin/s.
-4. **Declare giả lập và phân vai:** IC, Technical Lead, CDN/cache/DB owners, data/security, Comms và Scribe.
-5. **Chọn mitigation:** giả thuyết, phản chứng, owner, approval, scope, rollback, expected metrics.
-6. **Kiểm chứng tác động:** người dùng còn bị từ chối/timeout không; stale có hợp lệ không; origin có khỏe thật không?
-7. **Thử chu kỳ TTL tiếp:** không chỉ warm cache một lần rồi kết thúc.
-8. **Bàn giao và postmortem:** timeline, guard thiếu, owner và acceptance tests.
+1. **Baseline:** state expected HIT/MISS/origin fetches, user p95, correctness, cache resources.
+2. **Bounded fault:** trigger one branch (TTL, cold cache, hot shard, or invalidation).
+3. **Track timestamps:** verify event start, detection, cohort scope; compare MISS/s vs origin/s.
+4. **Simulated declaration & roles:** IC, Technical Lead, CDN/cache/DB owners, data/security, Comms, Scribe.
+5. **Select mitigation:** hypothesis, counter-evidence, owner, approval, scope, rollback, expected metrics.
+6. **Verify impact:** are users still rejected/timing out; is stale valid; is origin genuinely healthy?
+7. **Test next TTL cycle:** never stop right after a single warm-up.
+8. **Handoff and postmortem:** timeline, missing guards, owners, acceptance tests.
 
-### 28.3. Tiêu chí đạt
+### 28.3. Passing Criteria
 
-- Đội phân biệt được **miss nhiều keys, stampede một key và hot shard HIT cao**.
-- Đo cùng lúc **cache hit/miss, origin fetch, duplicate fills, backend saturation và user E2E**.
-- Không **flush toàn cache** hoặc tăng DB pool vô điều kiện.
-- Các biện pháp stale/TTL/negative cache được **data owner phê duyệt**, không lộ cross-tenant.
-- Hành động có **rollback, origin concurrency budget và monitoring owner**.
-- Recovery validation đi qua **TTL/refresh cycle**, có synthetic theo cohort.
-- Postmortem có **action items và test nghiệm thu** cụ thể.
+- Team distinguishes **broad key misses, single-key stampedes, and high-HIT hot shards**.
+- Tracks **cache hit/miss, origin fetches, duplicate fills, backend saturation, and user E2E** together.
+- Avoids **global cache flushes** or blindly widening DB pools.
+- Gains **data-owner sign-off** for stale/TTL/negative-cache edits with zero cross-tenant leaks.
+- Backs actions with **rollbacks, origin concurrency budgets, and monitoring owners**.
+- Validates recovery across a **TTL/refresh cycle** with per-cohort synthetics.
+- Outputs postmortem **action items and acceptance tests**.
 
-Không gây traffic spike, keyspace flush, mass invalidation hoặc lỗi dữ liệu thử nghiệm trên production đang phục vụ thật nếu chưa có phê duyệt, phạm vi cô lập, kiểm soát tác động và phương án khôi phục.
+Never trigger production traffic spikes, keyspace flushes, mass invalidations, or test data corruption in live customer environments without approvals, isolation, impact limits, and recovery plans.
 
-## 29. Runbook ứng phó: từ miss burst đến phục hồi
+## 29. Response Runbook: From Miss Burst to Recovery
 
 ~~~text
-1. XÁC NHẬN USER IMPACT
+1. CONFIRM USER IMPACT
    Client p95/p99, errors/timeouts, logical outcomes, data correctness.
 
-2. XÁC ĐỊNH CACHE BOUNDARY
+2. IDENTIFY CACHE BOUNDARY
    Browser/CDN/POP, gateway, L1 pods, Redis L2, DB/result cache.
 
-3. ĐỌC TRẠNG THÁI VÀ DENOMINATOR
+3. READ STATES AND DENOMINATORS
    Fresh HIT, MISS, BYPASS, STALE, REVALIDATE, sample counts.
 
-4. SO LƯU LƯỢNG
+4. COMPARE RATES
    User requests, cache lookups/s, MISS/s, origin fetches/s, retries.
 
-5. TÌM TRIGGER
+5. FIND TRIGGER
    TTL expiry, eviction, invalidate/purge, key version, cold start, outage.
 
-6. TÌM HOT SPOT
-   Hot key class, per-shard/POP ops, CPU/network, origin query hot path.
+6. FIND HOT SPOTS
+   Hot key class, per-shard/POP ops, CPU/network, hot origin query path.
 
-7. KIỂM TRA ĐƯỜNG CHẬM
-   Single-flight leader/followers, refresh locks, pool waits, DB latency.
+7. INSPECT SLOW PATHS
+   Singleflight leader/followers, refresh locks, pool waits, DB latency.
 
-8. ĐÁNH GIÁ FRESHNESS VÀ QUYỀN
-   Tenant isolation, auth/ACL, giá/tồn kho, negative/stale policy.
+8. ASSESS FRESHNESS AND AUTHZ
+   Tenant isolation, auth/ACL, prices/stock, negative/stale policies.
 
-9. DECLARE VÀ PHÂN VAI
-   Severity theo impact, IC, TL, CDN/cache/DB/data SMEs, Comms/Scribe.
+9. DECLARE AND DELEGATE
+   Impact-based severity, IC, TL, CDN/cache/DB/data SMEs, Comms/Scribe.
 
-10. MITIGATE AN TOÀN
-    Coalescing, origin budget, targeted TTL/refresh, rollback đúng scope.
+10. MITIGATE SAFELY
+    Coalescing, origin budget, targeted TTL/refresh, scoped rollback.
 
-11. KIỂM CHỨNG BẰNG USER + ORIGIN
-    Không chỉ HIT tăng: p95, goodput, 429/5xx, pool, stale age, correctness.
+11. VERIFY BY USERS + ORIGIN
+    Not just higher HIT: p95, goodput, 429/5xx, pools, stale age, correctness.
 
-12. THEO DÕI CHU KỲ TÁI PHÁT
-    Expire/refresh, origin warm, vùng/POP từng lỗi, owner và window.
+12. WATCH RECURRENCE CYCLE
+    Expire/refresh, warm origin, previously failing regions/POPs, owner, window.
 
 13. RESOLVE / COMMUNICATE
-    IC ghi evidence/timestamp, Communications thông báo đúng phạm vi.
+    IC logs evidence/timestamps; Comms states exact scope.
 
 14. LEARN
-    Blameless postmortem, sizing, alerts, runbook và game day.
+    Blameless postmortem, sizing, alerts, runbook, game day.
 ~~~
 
-### Checklist cho Incident Commander
+### Incident Commander Checklist
 
-- [ ] Đã xác nhận **tác động người dùng và dữ liệu**, không chỉ HIT/MISS ratio?
-- [ ] Đã biết **cache layer và denominator** của mọi chỉ số quan trọng?
-- [ ] Đã phân biệt **MISS, BYPASS, STALE và REVALIDATION**, cùng số mẫu?
-- [ ] Đã tính **MISS lookups/s và origin fetches/s** ở cùng phạm vi?
-- [ ] Có xem **triggers TTL/expiry, eviction, invalidation, key namespace, cold pods**?
-- [ ] Có xem **per-shard/POP/key-family hot spots** thay vì trung bình cluster?
-- [ ] Có biết **một hot key HIT cao** vẫn có thể làm Redis shard nghẽn?
-- [ ] Đã kiểm tra **follower wait, leader fetch, refresh failure và retry fan-out**?
-- [ ] Có đối chiếu **origin DB pool/locks/IO và overall logical goodput**?
-- [ ] Mọi biện pháp stale/TTL/cache key có **data/security owner và freshness guard**?
-- [ ] Không thay đổi quyền truy cập/tenant isolation chỉ vì muốn tăng HIT?
-- [ ] Mọi mitigation có **actor, người duyệt, scope, rollback, mốc kiểm chứng**?
-- [ ] Nếu dùng admission/load shedding, có tính **người dùng bị từ chối**?
-- [ ] Có thử **chu kỳ TTL tiếp theo hoặc synthetic tương đương**, tránh warm cache xanh giả?
-- [ ] Các **cohort/POP/vùng từng lỗi** đã có bằng chứng phục hồi, không no-data giả?
-- [ ] Hậu quả ở **DB, queue, checkout và dữ liệu giá/tồn** đã kiểm tra?
-- [ ] IC quyết định Resolved dựa trên **evidence**, Communications ghi giờ thông báo riêng?
-- [ ] Postmortem có **owner/acceptance test** kiểm chứng guard bị thiếu?
+- [ ] Verified **user and data impact**, not merely HIT/MISS ratios?
+- [ ] Confirmed **cache layer and denominator** for every key metric?
+- [ ] Separated **MISS, BYPASS, STALE, and REVALIDATION** with sample counts?
+- [ ] Calculated **MISS lookups/s and origin fetches/s** over identical scope?
+- [ ] Checked **TTL/expiry, eviction, invalidation, key namespace, cold pods**?
+- [ ] Inspected **per-shard/POP/key-family hot spots** rather than cluster averages?
+- [ ] Recognized that **one high-HIT hot key** can still saturate a Redis shard?
+- [ ] Checked **follower waits, leader fetches, refresh failures, and retry fan-out**?
+- [ ] Cross-checked **origin DB pools/locks/IO and overall logical goodput**?
+- [ ] Obtained **data/security owner sign-off and freshness guards** for stale/TTL/key changes?
+- [ ] Refused to weaken access control or tenant isolation to raise HIT?
+- [ ] Backed every mitigation with **actor, approver, scope, rollback, and checkpoint**?
+- [ ] Accounted for **rejected users** when applying admission/load shedding?
+- [ ] Verified across the **next TTL cycle or representative synthetic**, avoiding fake warm-cache greens?
+- [ ] Verified previously failing **cohorts/POPs/regions**, rejecting false no-data greens?
+- [ ] Checked **DB, queues, checkout, and price/stock correctness** fallout?
+- [ ] Confirmed Resolved from **evidence**, keeping public notice timestamp separate?
+- [ ] Assigned **owners/acceptance tests** in the postmortem for missing guards?
 
-## 30. Sai lầm thường gặp
+## 30. Common Mistakes
 
-| Sai lầm | Vì sao sai | Cách tránh |
+| Mistake | Why Wrong | How to Avoid |
 |---|---|---|
-| **HIT ratio 99% nghĩa là không thể có vấn đề cache.** | Một hot key/shard có thể nghẽn dù HIT cao. | Per-shard ops/latency, hot keys và user E2E. |
-| **HIT giảm 2% là tác động nhỏ.** | Miss/s có thể tăng nhiều lần khi baseline rất cao. | Tính MISS/s, origin fetch và capacity. |
-| **MISS bằng origin request.** | Coalescing, stale, bypass, refresh, retries thay đổi quan hệ. | Tách counters cùng scope và fetch reasons. |
-| **Cache miss là do TTL.** | Có thể eviction, cold, key churn, bypass hoặc cache errors. | Kiểm tra expiration/eviction/invalidation và layer. |
-| **Tất cả misses là stampede.** | Nhiều unique keys cold không có duplicate same-key fills. | Traces theo key class/hash có quyền và fetch duplication. |
-| **Bật single-flight cục bộ đủ toàn hệ thống.** | N pods vẫn có thể có N leaders. | Shared refresh ownership/budget khi cần. |
-| **Thêm Redis shards luôn sửa hot key.** | Cùng key vẫn có thể nằm trên một shard. | L1, read distribution, replication/fan-out đúng semantics. |
-| **Tăng TTL vô hạn.** | Data stale và invalidation chậm, rủi ro giá/quyền. | Freshness contract, soft/hard TTL, data approval. |
-| **Cache negative mọi lỗi.** | 500/403 có thể bị phục vụ sai hoặc lộ thông tin. | Chỉ negative caching theo hợp đồng và TTL/invalidations. |
-| **Flush cache để làm sạch.** | Tạo cold-cache stampede và origin overload. | Targeted invalidation/warm-up có giới hạn. |
-| **Tăng DB pool khi DB đang chậm.** | Lock/IO và concurrency có thể tệ hơn. | Origin budget, query analysis, coalescing. |
-| **p95 thấp sau stale nghĩa là đã phục hồi.** | Có thể trả dữ liệu cũ/sai hoặc còn nhiều 429. | Business correctness, age, errors, user deadline. |
-| **Origin QPS thấp nghĩa là mọi requests tốt.** | Followers có thể chờ lâu hoặc bị reject. | Coalesced wait, timeouts, logical goodput. |
-| **Một POP khỏe nghĩa là toàn CDN khỏe.** | Vùng khác có cache cold/miss cao. | Recovery theo POP/region/cohort. |
-| **Không có metrics nghĩa là không có MISS.** | Cache exporter lỗi hoặc traffic bypass cache. | Coverage, origin/edge/client observations, synthetic. |
-| **Sửa invalidation bằng bỏ tenant khỏi cache key.** | Có nguy cơ leak cross-tenant. | Key schema đúng scope, authorization và test bảo mật. |
-| **Resolved ngay sau prewarm.** | TTL chu kỳ tiếp có thể stampede lại. | Giám sát refresh/expiration cycle và guard. |
-| **Đổ lỗi người trực “không tăng cache memory”.** | Che nguyên nhân concurrency, key skew hoặc change design. | Blameless analysis về capacity, guard và observability. |
+| **99% HIT means zero cache problems.** | One hot key/shard can saturate despite high HIT. | Per-shard ops/latency, hot keys, user E2E. |
+| **A 2% HIT drop is tiny impact.** | Misses/s multiply sharply from high-HIT baselines. | Calculate MISS/s, origin fetches, and capacity. |
+| **MISS equals origin request.** | Coalescing, stale, bypass, refreshes, retries alter ratios. | Separate scoped counters and fetch reasons. |
+| **Cache misses are always TTL.** | Could be evictions, cold caches, key churn, bypass, or cache errors. | Inspect expirations/evictions/invalidations and layers. |
+| **All misses are stampedes.** | Many cold unique keys lack duplicate same-key fills. | Access-controlled key-class traces and fetch duplication. |
+| **Local singleflight covers the whole fleet.** | N pods still launch N leaders. | Shared refresh ownership/budgets where needed. |
+| **Adding Redis shards always fixes hot keys.** | The hot key still pins one shard. | L1 caching, read distribution, semantics-safe replication/fan-out. |
+| **Raising TTLs indefinitely.** | Stale data, slow invalidations, price/auth risks. | Freshness contracts, soft/hard TTLs, data approvals. |
+| **Negative-caching every error.** | 500/403s get served wrongly or leak access states. | Negative-cache strictly by error contract with TTL/invalidations. |
+| **Flushing caches to clean up.** | Triggers cold-cache stampedes and origin overload. | Scoped invalidation and budgeted warm-up. |
+| **Widening DB pools when DB slows.** | Worsens lock/IO contention and concurrency. | Origin budgets, query analysis, coalescing. |
+| **Low p95 after stale means recovered.** | May serve old/wrong data or keep returning 429s. | Business correctness, age, errors, user deadlines. |
+| **Low origin QPS means every request is fine.** | Followers may stall or reject. | Coalesced waits, timeouts, logical goodput. |
+| **One healthy POP means whole CDN is fine.** | Other regions suffer cold caches/high misses. | Per-POP/region/cohort recovery checks. |
+| **Zero cache metrics means zero MISSes.** | Exporter broken or traffic bypassing cache. | Coverage checks, origin/edge/client observations, synthetics. |
+| **Fixing invalidation by dropping tenant from key.** | Risks cross-tenant data leaks. | Properly scoped key schemas, authz, security tests. |
+| **Resolving immediately after prewarm.** | Next TTL cycle can re-trigger stampede. | Observe refresh/expiration cycles and guards. |
+| **Blaming on-call for “not adding cache RAM.”** | Hides concurrency, key skew, or design flaws. | Blameless analysis of capacity, guards, and observability. |
 
-## 31. Bài tập tự kiểm tra và đáp án
+## 31. Self-Check Exercises and Answers
 
-### Bài 1 — Tính số MISS
+### Exercise 1 — Computing MISSes
 
-Một tầng cache nhận 12.000 lookups/s, mỗi request chỉ lookup một lần, có 99,5% fresh HIT. Số miss/s là bao nhiêu?
+A cache layer receives 12,000 lookups/s (one lookup per request) at 99.5% fresh HIT. How many misses/s occur?
 
-**Đáp án:** \(12.000\times0{,}005=60\) misses/s. Kết quả chỉ đúng với **cùng cache boundary** và denominator như giả định.
+**Answer:** \(12{,}000\times0.005=60\) misses/s, assuming identical **cache boundary** and denominator.
 
-### Bài 2 — MISS tăng bao nhiêu lần?
+### Exercise 2 — By What Factor Did MISSes Jump?
 
-Vẫn 12.000 lookups/s nhưng HIT giảm từ 99,5% xuống 75%. Số misses/s mới và hệ số tăng?
+At the same 12,000 lookups/s, HIT falls from 99.5% to 75%. Find the new misses/s and multiplier.
 
-**Đáp án:** Miss ratio mới 25%, tức **3.000 misses/s**. Hệ số tăng từ 60 lên 3.000 là **50 lần**. Không được kết luận origin cũng tăng đúng 50 lần nếu có coalescing/fallback.
+**Answer:** New miss ratio 25% → **3,000 misses/s**. Jumping from 60 to 3,000 is a **50x increase**. Never conclude origin load also grew exactly 50x if coalescing or fallbacks exist.
 
-### Bài 3 — Origin fetch khác MISS
+### Exercise 3 — Origin Fetches vs MISSes
 
-Hệ thống đo 1.200 miss lookups/s và 120 foreground origin fetches/s do những misses đó; các counters cùng phạm vi, không có background/retry. Forwarding ratio là bao nhiêu?
+A system observes 1,200 miss lookups/s and 120 miss-triggered foreground origin fetches/s with matching scope and no background/retry calls. What is the forwarding ratio?
 
-**Đáp án:** \(120/1.200=0{,}10\) hay **10%**. Có thể có collapsing/stale, nhưng cần kiểm tra **follower latency, rejected demand và correctness** trước khi nói phục hồi.
+**Answer:** \(120/1{,}200=0.10\), or **10%**. Coalescing/stale may be working, yet verify **follower latency, rejected demand, and correctness** before declaring recovery.
 
-### Bài 4 — Stampede một key
+### Exercise 4 — Single-Key Stampede
 
-Một key nhận 12.000 requests/s, cache entry vừa expire, origin cần 1,5 giây để fill, không có coalescing và mọi request đi origin. Xấp xỉ bao nhiêu origin attempts có thể được tạo trong 1,5 giây?
+A key sees 12,000 requests/s, expires, and origin takes 1.5 seconds to rebuild with no coalescing so every request hits origin. Roughly how many origin attempts can fire in 1.5 seconds?
 
-**Đáp án:** \(12.000\times1{,}5=18.000\) attempts theo mô hình lý tưởng. Thực tế còn pool/timeouts/admission/network nên có thể khác; đó là **cảnh báo về duplicate fan-out**, không dự báo tuyệt đối.
+**Answer:** \(12{,}000\times1.5=18{,}000\) attempts in the idealized model. Real counts differ due to pools/timeouts/admission/networks; treat as a **duplicate fan-out warning**, not an exact prediction.
 
-### Bài 5 — HIT 99% nhưng Redis chậm
+### Exercise 5 — 99% HIT Yet Redis Is Slow
 
-Cluster Redis trung bình CPU 25%, HIT 99%, nhưng một shard 100% CPU và phần lớn traffic vào một hot key. Có thể loại trừ cache bottleneck không?
+A Redis cluster averages 25% CPU and 99% HIT, yet one shard hits 100% CPU while most traffic targets one hot key. Can cache bottlenecks be ruled out?
 
-**Đáp án:** **Không.** Hot shard có thể nghẽn ngay khi dữ liệu luôn HIT. Cần per-node/shard ops, network, latency và key popularity; thêm DB pool không phù hợp.
+**Answer:** **No.** A hot shard can saturate even on pure HITs. Inspect per-node/shard ops, network, latency, and key popularity; widening DB pools will not help.
 
-### Bài 6 — TTL hay eviction?
+### Exercise 6 — TTL or Eviction?
 
-Cache có TTL 10 phút nhưng hot keys bị mất sau 40 giây, evictions/s tăng cùng memory usage chạm limit. Nguyên nhân nào đáng xem trước?
+A cache has a 10-minute TTL, yet hot keys disappear after 40 seconds alongside rising evictions/s and memory hitting limit. What should be checked first?
 
-**Đáp án:** **Capacity eviction/key churn**, không phải TTL đến hạn. Kiểm tra working set, entry size, policy, churn và memory/sharding; tăng TTL có thể không giúp.
+**Answer:** **Capacity eviction / key churn**, not TTL expiration. Inspect working set, entry sizes, policies, churn, and memory/sharding; raising TTLs may do nothing.
 
-### Bài 7 — Cold cache sau deploy
+### Exercise 7 — Cold Cache Post-Deploy
 
-Một rollout tạo 20 pods mới. HIT L1 giảm đột ngột, Redis L2 HIT vẫn cao và DB QPS không đổi. Có thể kết luận stampede origin không?
+A rollout boots 20 new pods. L1 HIT plunges suddenly while Redis L2 HIT stays high and DB QPS holds flat. Can we conclude an origin stampede?
 
-**Đáp án:** **Chưa.** Có thể chỉ là L1 cold start, L2 đang hấp thụ misses. Kiểm tra pod age/rollout, L2 requests/latency và origin fetches; không coi mọi L1 miss là DB miss.
+**Answer:** **Not yet.** It may simply be L1 cold start absorbed by L2. Inspect pod age/rollout, L2 load/latency, and origin fetches; never equate every L1 miss with a DB miss.
 
-### Bài 8 — Cùng tỷ lệ HIT nhưng traffic thay đổi
+### Exercise 8 — Same HIT Per Group Yet Shifted Traffic
 
-Trước: A chiếm 90% lookups và hit 99%; B chiếm 10%, hit 50%. Sau: A chiếm 98%, vẫn hit 99%; B còn 2%, hit 20%. Hit ratio tổng trước/sau?
+Before: Group A is 90% of lookups at 99% HIT; Group B is 10% at 50% HIT. After: Group A is 98% at 99% HIT; Group B is 2% at 20% HIT. Find aggregate HIT before and after.
 
-**Đáp án:** Trước **94,1%**; sau **97,42%**. Dù tổng đẹp hơn, nhóm B suy giảm nghiêm trọng. Phải so theo **cohort và traffic mix**.
+**Answer:** Before **94.1%**; after **97.42%**. Despite a prettier aggregate, Group B degraded severely. Compare by **cohort and traffic mix**.
 
-### Bài 9 — Hai tầng cache
+### Exercise 9 — Two Cache Tiers
 
-CDN có 10.000 requests, 9.000 hits. 1.000 đi tiếp vào L1, L1 hit 700, 300 đi Redis; Redis hit 250, còn 50 misses tới origin. Tỷ lệ yêu cầu đầu vào cần origin fetch trong giả định tuần tự này?
+CDN sees 10,000 requests with 9,000 HITs. 1,000 reach L1, which hits 700 and sends 300 to Redis; Redis hits 250, leaving 50 misses for origin. In this sequential model, what fraction of incoming requests fetch origin?
 
-**Đáp án:** **50/10.000 = 0,5%**. Không lấy trung bình ba hit ratios vì mẫu số khác nhau. Nếu có refresh nền/retry, phép tính cần điều chỉnh.
+**Answer:** **50/10,000 = 0.5%**. Never average the three hit ratios because their denominators differ. Adjust math if background refreshes or retries exist.
 
-### Bài 10 — Coalescing trong 100 pods
+### Exercise 10 — Coalescing Across 100 Pods
 
-Mỗi pod dùng single-flight cục bộ, 100 pods cùng gặp MISS trên một key. Tối đa có thể còn bao nhiêu leaders nếu mỗi pod có ít nhất một request đúng lúc?
+Each pod runs local singleflight while 100 pods simultaneously miss one key. At most how many leaders can run if each pod gets at least one concurrent request?
 
-**Đáp án:** Có thể **100 leaders**, mỗi pod một leader. Muốn giảm sâu hơn cần shared refresh ownership, origin budget hoặc cơ chế coalescing ở tầng dùng chung, và follower deadlines.
+**Answer:** Up to **100 leaders**, one per pod. Reducing further requires shared refresh ownership, origin budgets, or shared-tier coalescing plus follower deadlines.
 
-### Bài 11 — Trả stale cho giá chốt đơn
+### Exercise 11 — Stale Serving for Checkout Prices
 
-Origin giá chốt đơn bị chậm; on-call đề xuất stale-while-revalidate tối đa 5 phút cho toàn bộ API checkout để hạ latency. Có hợp lý không?
+The checkout-pricing origin slows down; on-call suggests 5-minute stale-while-revalidate across the entire checkout API to cut latency. Reasonable?
 
-**Đáp án:** **Không mặc định.** Giá cuối/tồn kho và điều kiện thanh toán có rủi ro correctness, phải theo hợp đồng và data owner. Có thể chỉ cho **nội dung giới thiệu sản phẩm** stale trong giới hạn được duyệt, còn checkout xác minh nguồn đáng tin.
+**Answer:** **Not by default.** Final prices, stock, and payment terms carry correctness risks governed by contracts and data owners. Bound staleness strictly to **approved product-description content** while validating checkout against authoritative sources.
 
-### Bài 12 — Negative caching sai loại lỗi
+### Exercise 12 — Negative Caching the Wrong Error
 
-Catalog origin trả 500 do DB timeout; một thay đổi định cache kết quả này như “product not found” trong 30 phút. Rủi ro?
+The catalog origin returns 500 due to a DB timeout; a change proposes caching it as “product not found” for 30 minutes. What is the risk?
 
-**Đáp án:** **Sai semantics.** Transient 500 không phải 404; cache “not found” có thể làm sản phẩm hợp lệ biến mất dù DB đã hồi phục. Phải phân loại lỗi, TTL/invalidations theo contract, không cache sai kết quả.
+**Answer:** **Broken semantics.** Transient 500 is not 404; caching “not found” hides valid products long after the DB recovers. Classify errors and honor TTL/invalidation contracts without mis-caching faults.
 
-### Bài 13 — TTL jitter
+### Exercise 13 — TTL Jitter
 
-TTL 300 giây với jitter đều từ 90% tới 110% của TTL. Khoảng TTL có thể là bao nhiêu?
+TTL is 300 seconds with uniform jitter from 90% to 110% of TTL. What is the resulting TTL range?
 
-**Đáp án:** **270–330 giây**, nếu freshness policy cho phép kéo dài tới 330 giây. Với hard maximum 300 giây, không được chọn mô hình có thể vượt hard limit; chỉ jitter trong giới hạn an toàn.
+**Answer:** **270–330 seconds**, assuming freshness policy allows up to 330 seconds. Under a strict 300-second hard ceiling, never pick parameters exceeding the limit; jitter strictly inside safe bounds.
 
-### Bài 14 — Leader refresh thất bại
+### Exercise 14 — Leader Refresh Stalls
 
-Single-flight giúp origin QPS giảm từ 2.000 còn 10/s, nhưng followers chờ 20 giây rồi timeout vì leader bị kẹt. Có thể tuyên bố mitigation thành công không?
+Singleflight drops origin QPS from 2,000 to 10/s, yet followers wait 20 seconds and time out because the leader hangs. Can mitigation be declared successful?
 
-**Đáp án:** **Chưa.** Origin load giảm nhưng người dùng vẫn không hoàn tất. Cần leader lease/deadline, follower timeout, stale/error fallback có policy và đo E2E/outcomes.
+**Answer:** **No.** Origin load fell while users still fail. Enforce leader leases/deadlines, follower timeouts, policy-compliant stale/error fallbacks, and measure E2E outcomes.
 
-### Bài 15 — Invalidation race
+### Exercise 15 — Invalidation Race
 
-Worker A fetch version cũ, worker B cập nhật dữ liệu và invalidate key, sau đó A fill bản cũ lại. Vấn đề và hướng guard?
+Worker A fetches an old version, Worker B updates data and invalidates the key, and Worker A then writes the old version back. Name the issue and guard.
 
-**Đáp án:** **Stale overwrite sau invalidation**. Cần version/CAS, invalidation epoch hoặc cách kiểm soát commit/fill ordering để cache không phục hồi giá trị cũ khi nguồn đã đổi.
+**Answer:** **Stale overwrite after invalidation.** Enforce versioning/CAS, invalidation epochs, or commit/fill ordering controls so caches never resurrect stale values post-update.
 
-### Bài 16 — Cache hit cao có chứng minh quyền đúng?
+### Exercise 16 — Does High Cache HIT Prove Proper Authorization?
 
-Một trang trả rất nhanh nhưng cache key không chứa tenant ID và có thể dùng lại dữ liệu từ tenant khác. Đây là performance improvement chấp nhận được?
+A page responds quickly, yet its cache key omits `tenant_id` and serves another tenant's data. Is this an acceptable performance win?
 
-**Đáp án:** **Không.** Có rủi ro lộ dữ liệu cross-tenant, phải xử lý theo bảo mật/tính đúng, sửa key scope/authorization và kiểm tra dữ liệu. Hit ratio không được ưu tiên hơn quyền truy cập.
+**Answer:** **No.** It risks cross-tenant data leakage; treat as a security/correctness incident, fix key scoping/authz, and audit exposed data. Hit ratio never outranks access control.
 
-### Bài 17 — Queue origin sau stampede
+### Exercise 17 — Origin Queue Post-Stampede
 
-Sau coalescing, cache HIT tăng và Redis ổn nhưng DB vẫn có nhiều pending queries, checkout timeout tăng. Có thể Resolved toàn bộ incident?
+After coalescing, cache HIT climbs and Redis stabilizes, yet the DB still holds heavy pending queries and checkout timeouts climb. Can the whole incident be Resolved?
 
-**Đáp án:** **Không.** Cần đánh giá backlog/DB queue, client outcomes, origin retries và các nhóm bị ảnh hưởng. Cache layer cải thiện không đồng nghĩa business journey đã hồi phục.
+**Answer:** **No.** Inspect DB backlog/queues, client outcomes, origin retries, and impacted cohorts. Cache-tier improvement does not prove business journeys recovered.
 
-### Bài 18 — Mốc thời gian
+### Exercise 18 — Timestamps
 
-Ảnh hưởng bắt đầu 09:02, detected 09:05, declare 09:08, mitigation 09:15, Monitoring 09:33, Resolved 09:53, public update 09:58 và Closed 10:10. Detection delay và khoảng impact start đến recovered decision?
+Impact begins 09:02, detected 09:05, declared 09:08, mitigation 09:15, Monitoring 09:33, Resolved 09:53, public update 09:58, Closed 10:10. Find detection delay and impact-to-recovered duration.
 
-**Đáp án:** Detection delay **3 phút**; từ 09:02 đến 09:53 là **51 phút** theo quy ước tình huống. Giờ gửi thông báo và Closed không tự là thời gian hết tác động.
+**Answer:** Detection delay **3 minutes**; 09:02 to 09:53 is **51 minutes** per scenario convention. Notice and Closed times do not define impact end.
 
-### Bài 19 — Không có traffic sau chuyển POP
+### Exercise 19 — Zero Traffic After POP Shift
 
-Sau failover, cache hit ratio tại POP vùng A không còn metric và error rate được hiển thị 0; các yêu cầu đã chuyển sang POP B. Đủ bằng chứng POP A phục hồi chưa?
+Post-failover, region A's POP shows blank cache hit ratios and 0 errors because traffic shifted to POP B. Does that prove POP A recovered?
 
-**Đáp án:** **Chưa.** Không có request tại A là no-data, không chứng minh POP A healthy. Cần kiểm tra routing/POP B, synthetic hợp lệ hoặc chu kỳ traffic đại diện và xác minh A nếu còn thuộc scope.
+**Answer:** **Not yet.** Zero requests in A means no-data, not healthy POP A. Check routing/POP B, valid synthetics or representative traffic, and verify A directly if within scope.
 
-### Bài 20 — Kiểm tra chu kỳ TTL sau prewarm
+### Exercise 20 — Testing the TTL Cycle Post-Prewarm
 
-Đội warm toàn bộ 100.000 keys với TTL đồng nhất 5 phút. Sau warm-up HIT 99,9%, user latency tốt, nhưng chưa thử thời điểm expire tiếp. Có nên Resolved ngay?
+A team warms 100,000 keys with a uniform 5-minute TTL. Post-warm-up, HIT hits 99.9% and latency looks great, before the next expiry hits. Resolve right away?
 
-**Đáp án:** **Chưa đủ bằng chứng chống tái phát stampede.** TTL đồng nhất có thể làm 100.000 keys hết hạn gần nhau 5 phút sau. Cần quan sát/diễn tập chu kỳ expire với origin budget, jitter/coalescing và xác nhận correctness.
+**Answer:** **Insufficient proof against stampede recurrence.** Uniform TTLs can expire 100,000 keys together 5 minutes later. Observe or drill across an expiration cycle with origin budgets, jitter/coalescing, and correctness checks.
 
-## 32. Kết luận
+## 32. Conclusion
 
-**Cache miss, cache stampede và điểm nóng là ba vấn đề có liên quan nhưng có cơ chế và biện pháp xử lý khác nhau.** Miss ratio nói về xác suất không được cache phục vụ tại một tầng; stampede nói về **nhiều attempts tái tạo trùng nhau** khi entry không còn fresh; hot key/shard nói về **phân bố tải lệch**, có thể gây nghẽn ngay cả lúc HIT rất cao.
+**Cache misses, cache stampedes, and hot spots are related yet distinct problems requiring different remedies.** Miss ratio reflects lookup-miss probability at one tier; stampedes reflect **concurrent duplicate rebuild attempts** upon losing freshness; hot keys/shards reflect **skewed load distribution** capable of saturating nodes even at near-100% HIT.
 
-Muốn đánh giá đúng, hãy đọc **cache layer, định nghĩa HIT/MISS/BYPASS/STALE, số lookups, miss/s, origin fetches, key/shard/POP distribution, TTL/evictions và user E2E outcomes** trên cùng thời gian. Một giảm nhỏ trong hit ratio khi tải lớn có thể nhân số misses nhiều lần; một coalescing tốt có thể giảm origin fetches nhưng vẫn làm followers chờ; và một stale policy không an toàn có thể biến lỗi latency thành lỗi dữ liệu nghiêm trọng.
+To diagnose accurately, examine **cache layers, HIT/MISS/BYPASS/STALE definitions, lookups, misses/s, origin fetches, key/shard/POP distributions, TTLs/evictions, and E2E user outcomes** within identical windows. A tiny hit-ratio dip at high traffic can multiply misses dramatically; effective coalescing can drop origin fetches while still stalling followers; unsafe stale policies can turn latency bugs into severe data breaches.
 
-Trong sự cố, Incident Commander cần điều phối các biện pháp **TTL jitter, coalescing, bounded refresh/stale, hot-key protection, admission và capacity guard** với người duyệt và đường lui. **Không Resolved chỉ vì cache HIT xanh**: phải xác minh hậu quả ở origin, từng nhóm người dùng, tính đúng dữ liệu và khả năng không tái phát qua chu kỳ TTL/refresh đại diện. Postmortem không đổ lỗi, runbook và game day giúp biến những bài học ấy thành **khả năng phòng ngừa và phục hồi đáng tin cậy cho hệ thống vận hành thực**.
+During incidents, the Incident Commander coordinates **TTL jitter, coalescing, bounded refresh/stale, hot-key defenses, admission, and capacity guards** with approvers and rollbacks. **Never resolve solely on green cache HITs**: confirm origin recovery, all affected user cohorts, data correctness, and survival across a representative TTL/refresh cycle. Blameless postmortems, runbooks, and game days turn those lessons into **durable prevention and trustworthy recovery for live operations**.

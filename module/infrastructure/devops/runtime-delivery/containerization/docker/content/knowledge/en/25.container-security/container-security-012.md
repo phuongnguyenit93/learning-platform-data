@@ -1,101 +1,101 @@
-# Cập nhật hệ điều hành, daemon và image nền theo kế hoạch
+# Planned Updates for Host OS, Daemon, and Base Images
 
-Một nhóm phát hiện lỗ hổng bảo mật đã có bản vá trong thư viện hệ điều hành. Họ chạy `apt upgrade` trên máy Docker host, thấy gói host được cập nhật và đánh dấu tác vụ “đã xử lý”. Nhưng ứng dụng vẫn chạy trong image được build ba tháng trước, chứa bản thư viện cũ. Ở tình huống khác, nhóm build lại image từ base image đã vá nhưng trì hoãn cập nhật Docker Engine; lỗ hổng ở runtime/daemon trên host vẫn chưa được giải quyết. Có nơi nâng cấp daemon trực tiếp trên server đang chạy database, không có kế hoạch gián đoạn, rồi ngạc nhiên khi container bị ảnh hưởng.
+A team discovers a security vulnerability patched in an OS library. They run `apt upgrade` on the Docker host, see the host package update, and mark the ticket “resolved.” Yet the application continues running inside an image built three months earlier containing the old library version. Elsewhere, a team rebuilds their image from a patched base image while delaying Docker Engine updates; a host runtime/daemon vulnerability remains unpatched. Another organization upgrades the daemon directly on a server running a database with no outage plan, and is surprised when containers are disrupted.
 
-Ba tình huống cho thấy **vá host OS, vá nền tảng Docker và vá nội dung image là ba chu kỳ thay đổi liên quan nhưng độc lập**. Không có lệnh `docker pull` hoặc `apt upgrade` đơn lẻ nào bảo đảm toàn bộ ngăn xếp đã an toàn. Các thay đổi còn phải được lên lịch, kiểm chứng tương thích, triển khai, quan sát và có phương án khôi phục.
+These three scenarios show that **patching the host OS, patching the Docker platform, and patching image contents are three interconnected yet independent change lifecycles**. No single `docker pull` or `apt upgrade` command secures the entire stack. Every update must also be scheduled, compatibility-tested, rolled out, monitored, and backed by a recovery plan.
 
-Bài thuộc chương **Bảo mật container** của module Docker. Mục tiêu là biết tổ chức một chương trình cập nhật liên tục cho Linux/Windows/macOS host, Docker Engine/daemon, runtime, BuildKit/Compose/Docker Desktop và base images; áp dụng quản lý rủi ro, kiểm tra có bằng chứng, giảm thời gian phơi nhiễm và tránh cập nhật thiếu kiểm soát làm hỏng ứng dụng hoặc dữ liệu.
+This lesson belongs to the **Container Security** chapter of the Docker module. Its goal is establishing a continuous update program across Linux/Windows/macOS hosts, Docker Engine/daemon, runtimes, BuildKit/Compose/Docker Desktop, and base images—applying risk-based prioritization, evidence-backed verification, reduced exposure windows, and avoiding reckless updates that break apps or corrupt data.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt các lớp **host OS/kernel**, **Docker daemon/runtime**, **Docker Desktop**, **base image**, **application dependencies** và **container đang chạy**.
-2. Giải thích tại sao cập nhật hệ điều hành host **không tự sửa package trong image cũ**, và build image mới **không tự vá kernel/daemon**.
-3. Thu thập inventory phiên bản, nguồn package, base image digest, container image ID, SBOM và mức phơi nhiễm để chọn việc cần vá.
-4. Xây lịch cập nhật thường kỳ và cơ chế **vá khẩn cấp theo rủi ro**, có owner, deadline, chấp thuận ngoại lệ và bằng chứng kiểm chứng.
-5. Hiểu tác động của cập nhật kernel, Docker Engine, `containerd`, `runc`, Buildx/BuildKit, Compose và Docker Desktop; không dựa vào `live-restore` như cam kết zero downtime.
-6. Dùng `docker build --pull --no-cache` đúng phạm vi, quản lý base digest và phát hành **container mới** từ image đã cập nhật.
-7. Thiết kế quy trình staging/canary/maintenance window, healthcheck/readiness, sao lưu dữ liệu, rollback và giám sát sau cập nhật.
-8. Thực hành một bản dựng thử nghiệm riêng biệt, kiểm tra base image, container runtime không đặc quyền và khả năng chạy mà không can thiệp daemon/host thật.
+1. Distinguish the layers: **host OS/kernel**, **Docker daemon/runtime**, **Docker Desktop**, **base image**, **application dependencies**, and **running containers**.
+2. Explain why updating the host OS **does not patch packages inside existing images**, and rebuilding an image **does not patch the host kernel/daemon**.
+3. Collect version inventories, package sources, base image digests, container image IDs, SBOMs, and exposure scope to prioritize patching.
+4. Design a regular update cadence alongside a **risk-based emergency patching** path with owners, deadlines, exception approvals, and verification evidence.
+5. Understand the operational impact of updating the kernel, Docker Engine, `containerd`, `runc`, Buildx/BuildKit, Compose, and Docker Desktop—without mistaking `live-restore` for a zero-downtime guarantee.
+6. Use `docker build --pull --no-cache` properly, manage base digests, and roll out **new containers** from updated images.
+7. Design staging/canary/maintenance-window workflows, healthchecks/readiness, data backups, rollbacks, and post-update monitoring.
+8. Build a safe, isolated candidate image, inspect its base image, and run it unprivileged without touching the real daemon/host.
 
-## 1. Bản đồ các lớp cần cập nhật
+## 1. Map of Layers Requiring Updates
 
-Một ứng dụng trong container chịu tác động của nhiều lớp phần mềm. Một lỗ hổng ở mỗi lớp có cách xử lý khác nhau:
+A containerized application depends on multiple software layers. Vulnerabilities at each layer require different remediation paths:
 
 ```mermaid
 flowchart TB
     H["Host OS + kernel + firmware / hypervisor"] --> D["Docker Engine / dockerd + containerd + runc"]
-    D --> B["Buildx / BuildKit, Compose và image store"]
+    D --> B["Buildx / BuildKit, Compose, and image store"]
     B --> I["Image: base OS userspace + language runtime"]
-    I --> A["Thư viện ứng dụng + source + config"]
-    A --> C["Container đang chạy: image ID + mounts + privileges"]
-    C --> S["DB/volumes/secrets + dịch vụ bên ngoài"]
+    I --> A["Application libraries + source + config"]
+    A --> C["Running container: image ID + mounts + privileges"]
+    C --> S["DB/volumes/secrets + external services"]
 ```
 
-Sơ đồ là **mô hình trách nhiệm**, không khẳng định mỗi thành phần đều chạy bên trong thành phần ngay trên nó. Ví dụ CLI Compose thường là công cụ điều khiển từ bên ngoài, còn BuildKit có thể có builder riêng.
+This diagram shows **responsibility boundaries**, not necessarily strict nesting. For instance, the Compose CLI runs externally, and BuildKit may run as a separate builder.
 
-| Lớp | Ví dụ thành phần | Cập nhật ở đâu? | Dấu hiệu cần xác minh |
+| Layer | Example Components | Where to Update? | Evidence to Verify |
 | --- | --- | --- | --- |
-| **Host OS/kernel** | Kernel Linux, networking, filesystem driver, cgroup, OpenSSL của host, systemd | Package manager/OS image và reboot khi cần | `uname -r`, OS package inventory, booted kernel, host tests |
-| **Docker Engine** | `dockerd`, API/daemon, networking/storage integration | Package/release Docker Engine trên daemon host | `docker version`, daemon logs, service health |
-| **Container runtime** | `containerd`, `runc`/OCI runtime, shim | Theo cách đóng gói của distro/Docker và dependency support | Package/runtime versions, runtime start/stop tests |
-| **Tooling build/deploy** | Buildx, BuildKit, Docker Compose plugin | Plugin packages, builder image/container, CI image | `docker buildx version`, `docker compose version`, build/deploy tests |
-| **Docker Desktop** | Desktop app/backend VM, embedded Engine, WSL integration | Cơ chế cập nhật Desktop được nhà cung cấp hỗ trợ | Desktop release notes, diagnostics, test file sharing/network |
-| **Base image** | Alpine/Debian/Ubuntu userspace, Python/Node/JRE | Đổi tag/digest trong Dockerfile và rebuild | Base digest, OS/package versions, scan/SBOM |
-| **App dependencies** | npm, pip, Maven, Go module, native libraries | Lockfile/manifest, rebuild/test | Dependency inventory, CI tests, scan |
-| **Running containers** | Container đã được tạo từ image ID cũ | Recreate/rollout bằng image mới | Container `.Image`/image digest, health/smoke tests |
-| **State và dịch vụ ngoài** | Database, proxy, object storage, secret manager | Quy trình riêng của sản phẩm/backend | Backup/restore, schema, compatibility, auth/TLS |
+| **Host OS/kernel** | Linux kernel, networking, filesystem drivers, cgroups, host OpenSSL, systemd | OS package manager/image + reboot when needed | `uname -r`, OS package inventory, booted kernel, host tests |
+| **Docker Engine** | `dockerd`, API/daemon, networking/storage integration | Docker Engine packages/releases on daemon host | `docker version`, daemon logs, service health |
+| **Container runtime** | `containerd`, `runc`/OCI runtime, shims | Per distro/Docker packaging and dependency support | Package/runtime versions, container lifecycle tests |
+| **Build/deploy tooling** | Buildx, BuildKit, Docker Compose plugin | Plugin packages, builder images/containers, CI images | `docker buildx version`, `docker compose version`, build/deploy tests |
+| **Docker Desktop** | Desktop app/backend VM, embedded Engine, WSL integration | Vendor-supported Desktop update channels | Desktop release notes, diagnostics, file sharing/network tests |
+| **Base image** | Alpine/Debian/Ubuntu userspace, Python/Node/JRE | Update tag/digest in Dockerfile and rebuild | Base digest, OS/package versions, scan/SBOM |
+| **App dependencies** | npm, pip, Maven, Go modules, native libs | Lockfiles/manifests, rebuild/test | Dependency inventory, CI tests, scans |
+| **Running containers** | Containers spawned from old image IDs | Recreate/roll out with new image | Container `.Image`/image digest, health/smoke tests |
+| **State and external services** | Databases, proxies, object storage, secret managers | Product/backend-specific upgrade workflows | Backup/restore, schema, compatibility, auth/TLS |
 
-**Nguyên tắc:** mỗi lỗ hổng phải được đối chiếu với **thành phần thực sự chứa lỗi**. Một CVE của kernel không được sửa bằng việc cập nhật Alpine package trong container; một CVE của thư viện trong image không biến mất chỉ vì Linux host đã được reboot.
+**Principle:** match every vulnerability to the **component that actually contains it**. A kernel CVE is not fixed by upgrading Alpine packages inside a container; an image library CVE does not vanish merely because the Linux host rebooted.
 
-## 2. Linux container không mang một kernel độc lập
+## 2. Linux Containers Do Not Carry an Independent Kernel
 
-Trên Docker Engine Linux thông thường, các Linux containers dùng chung **kernel của host** thông qua namespaces, cgroups và cơ chế cách ly liên quan. Image Linux thường chứa **userspace** như shell, libc, ngôn ngữ runtime và các thư viện; nó không đóng gói một kernel riêng đang được chạy cho mỗi container.
+On standard Linux Docker Engine, Linux containers share the **host's kernel** via namespaces, cgroups, and related isolation layers. Linux images typically package **userspace** components—shells, libc, language runtimes, and libraries—not a separate running kernel per container.
 
-Điều đó có nghĩa:
+Implications:
 
-- Lỗi ở **kernel/driver** có thể ảnh hưởng nhiều container trên cùng host, kể cả image đã cập nhật.
-- Bản vá kernel đã được cài trên đĩa nhưng hệ thống vẫn boot kernel cũ có thể **chưa có hiệu lực**; cần xác định cơ chế live patch hoặc reboot do nền tảng hỗ trợ.
-- Cập nhật package như `openssl` hoặc `libc` **trong host** không làm thay package cùng tên **bên trong image bất biến**.
-- Container đang chạy một process với thư viện đã được load có thể cần restart/recreate để sử dụng phiên bản đã cập nhật, tùy cách phần mềm được đóng gói.
+- **Kernel/driver** bugs can impact multiple containers on the same host, even with freshly updated images.
+- A kernel patch installed on disk while the host still runs the older booted kernel **is not yet active**; verify platform-supported live patching or schedule a reboot.
+- Updating packages like `openssl` or `libc` **on the host** does not touch same-named packages **inside immutable images**.
+- A running container holding libraries already loaded in memory may need restart/recreation to pick up updated artifacts, depending on packaging.
 
-### Docker Desktop là trường hợp có thêm lớp VM
+### Docker Desktop Adds a VM Layer
 
-Trên macOS/Windows, Linux containers thường chạy thông qua Linux backend/VM của Docker Desktop. Khi đó phải cân nhắc **OS máy người dùng**, **Desktop/VM/WSL backend**, **Engine bên trong** và **image container**. Vá Windows/macOS không đồng nghĩa mọi thành phần Linux backend hoặc base image trong container đã cập nhật.
+On macOS/Windows, Linux containers run inside Docker Desktop's Linux backend/VM. You must track the **user machine OS**, **Desktop/VM/WSL backend**, **Engine inside**, and **container images**. Patching Windows/macOS does not automatically update the Linux backend or container base images.
 
-Với Windows containers, kernel và tương thích host/image còn phụ thuộc cơ chế cách ly Windows và phiên bản Windows; không áp dụng nguyên xi ví dụ Linux package manager của bài này.
+For Windows containers, kernel and host/image compatibility follow Windows isolation modes and Windows versions; do not apply Linux package-manager recipes verbatim there.
 
-## 3. Một bản cập nhật chỉ được xem là hoàn tất khi có bằng chứng
+## 3. An Update Is Complete Only with Evidence
 
-“Đã nâng cấp” có thể mang ít nhất bốn nghĩa khác nhau:
+“Upgraded” can mean at least four different states:
 
-1. **Bản vá có sẵn:** vendor đã công bố fix.
-2. **Bản vá đã được tải/cài:** package hoặc image mới tồn tại ở host/registry.
-3. **Workload đang dùng bản mới:** daemon đã chạy phiên bản mới, host đã boot kernel phù hợp, containers đã được recreate bằng image đã phê duyệt.
-4. **Đã xác minh an toàn vận hành:** kiểm thử chức năng, bảo mật, dữ liệu, logging và traffic pass sau rollout.
+1. **Patch available:** vendor published a fix.
+2. **Patch downloaded/installed:** new package or image exists on host/registry.
+3. **Workload running new version:** daemon runs the new version, host booted the patched kernel, containers recreated with the approved image.
+4. **Operational safety verified:** functional, security, data, logging, and traffic checks pass post-rollout.
 
-Không nên đóng ticket chỉ vì một lệnh trả exit code 0. Có thể image mới đã được pull nhưng service đang chạy image ID cũ; hoặc Docker Engine package đã nâng cấp nhưng daemon không khởi động đúng.
+Never close a ticket simply because one command returned exit code 0. A new image might sit pulled while the service still runs the old image ID, or the Engine package upgraded while the daemon failed to restart properly.
 
-### Bảng bằng chứng
+### Evidence Table
 
-| Câu hỏi | Bằng chứng khả dụng |
+| Question | Available Evidence |
 | --- | --- |
-| Máy nào được vá? | Host/VM inventory, environment, Docker context |
-| Trước/sau OS/kernel là gì? | `/etc/os-release`, `uname -r`, package inventory, reboot record |
-| Daemon/runtime nào đang hoạt động? | `docker version`, `docker info`, package/version metadata |
-| Build nào đã tạo image? | Commit, Dockerfile, lockfiles, base digest, CI/build provenance |
-| Image nào ở registry? | Repository + **manifest digest** của artifact đã đẩy |
-| Container đang dùng image nào? | `docker inspect CONTAINER --format '{{.Image}}'`; đối chiếu image/digest đã phê duyệt |
-| Vulnerability đã được xử lý? | Scan sau build + advisory + package version/fix state |
-| Release hoạt động? | Healthcheck, API smoke test, latency/error rate, data checks |
-| Có thể khôi phục? | Bản sao dữ liệu, artifact cũ, rollback procedure và restore test |
+| Which host was patched? | Host/VM inventory, environment, Docker context |
+| Before/after OS/kernel? | `/etc/os-release`, `uname -r`, package inventory, reboot record |
+| Which daemon/runtime is live? | `docker version`, `docker info`, package/version metadata |
+| Which build produced the image? | Commit, Dockerfile, lockfiles, base digest, CI/build provenance |
+| Which image sits in the registry? | Repository + **manifest digest** of pushed artifact |
+| Which image is the container running? | `docker inspect CONTAINER --format '{{.Image}}'`; match against approved image/digest |
+| Was the vulnerability resolved? | Post-build scan + advisory + package version/fix state |
+| Does the release work? | Healthcheck, API smoke tests, latency/error rates, data checks |
+| Can we recover? | Data backups, old artifacts, rollback steps, restore tests |
 
-**Đừng dùng chỉ tên tag** làm bằng chứng phiên bản: `latest` và nhiều tag phiên bản có thể thay đổi. Digest cho phép chỉ đúng nội dung artifact, nhưng digest **không tự chứng minh** nhà phát hành đáng tin, source sạch hay image không còn lỗ hổng.
+**Never rely solely on tag names** as version proof: `latest` and even version tags can be overwritten. Digests uniquely identify artifact content, yet a digest **does not prove** publisher trustworthiness, clean source, or zero vulnerabilities.
 
-## 4. Inventory: bắt đầu bằng quan sát, không phải sửa hệ thống
+## 4. Inventory: Start by Observing, Not Modifying the System
 
-Trên **Linux Docker Engine host** mà bạn được phép quản trị, các lệnh **đọc-only** sau giúp xác định bối cảnh:
+On a **Linux Docker Engine host** you are authorized to administer, these **read-only** commands establish baseline context:
 
 ```bash
 cat /etc/os-release
@@ -110,11 +110,11 @@ docker ps --format 'container={{.Names}} image={{.Image}} status={{.Status}}'
 docker image ls --digests
 ```
 
-Ở hệ thống có nhiều contexts, `docker version` có thể hiển thị **CLI version ở máy local** và **server/daemon version trên host khác**. Ghi lại cả hai; không suy rằng kết quả `uname -r` tại laptop CLI là kernel của **remote Docker daemon**.
+In multi-context setups, `docker version` displays the **local CLI version** alongside the **remote server/daemon version**. Record both; never assume `uname -r` on a laptop CLI matches the **remote Docker daemon's** kernel.
 
-### Đọc package inventory theo cách đã cài Engine
+### Check Package Inventory Based on How Engine Was Installed
 
-Ví dụ với Ubuntu/Debian host cài Docker từ kho chính thức của Docker:
+For example, on Ubuntu/Debian hosts installed from Docker's official repository:
 
 ```bash
 dpkg-query -W \
@@ -124,9 +124,9 @@ dpkg-query -W \
 apt-cache policy docker-ce containerd.io
 ```
 
-Không chạy mẫu trên mọi distro và không coi tên packages là phổ quát. Một máy dùng `docker.io` của distro, rootless installation, binary tarball, Docker Desktop hoặc package management khác sẽ có danh sách/gốc cập nhật khác.
+Do not assume these exact package names across every distro. Hosts using distro `docker.io`, rootless installs, binary tarballs, Docker Desktop, or other package managers have different package lists and update channels.
 
-### Với containers, ghi lại cấu hình quan trọng
+### Record Key Configuration for Running Containers
 
 ```bash
 docker inspect CONTAINER \
@@ -137,163 +137,163 @@ docker inspect CONTAINER \
   --format '{{json .State.Health}}'
 ```
 
-Một số trường như `.State.Health` không tồn tại nếu image/container không có HEALTHCHECK. Lệnh inspect cũng có thể lộ metadata hoặc environment nhạy cảm khi in toàn bộ JSON; chỉ trích xuất các trường cần thiết.
+Fields like `.State.Health` are absent if the image/container defines no HEALTHCHECK. Full inspect outputs can also reveal sensitive metadata or env vars; extract only needed fields.
 
-**Không ghi toàn bộ secrets hoặc output chứa token vào hệ thống ticket công khai.** Inventory nên có owner, asset, release version, fix deadline và bằng chứng vừa đủ.
+**Never paste full secrets or token-bearing outputs into public tickets.** Inventories need owners, assets, release versions, fix deadlines, and sufficient evidence.
 
-## 5. Phân loại rủi ro trước khi chọn bản vá
+## 5. Triage Risk Before Selecting Patches
 
-Không phải mọi CVE được trình quét báo cáo đều có cùng mức ưu tiên hoặc cùng hướng xử lý.
+Not every scanner-reported CVE carries identical priority or remediation paths.
 
-Một kế hoạch triage nên xét:
+Triage should weigh:
 
-- **Mức độ tác động:** host escape, chiếm quyền daemon, RCE trong service, leo thang quyền, rò rỉ dữ liệu, denial-of-service.
-- **Khả năng khai thác thực tế:** có khai thác công khai/đang bị khai thác, yêu cầu xác thực, cần quyền local hay có thể đi từ Internet?
-- **Phạm vi phơi nhiễm:** internet-facing ingress, privileged container, shared host, registry/build runner, node production.
-- **Package có thực sự được sử dụng?** Package tồn tại trong image không đồng nghĩa code path bị gọi. Đánh giá bằng SBOM, VEX/ảnh hưởng ứng dụng và evidence phù hợp.
-- **Bản vá có sẵn?** Package version đã sửa, base image mới, runtime release, distro security backport hay biện pháp giảm thiểu tạm.
-- **Rủi ro thay đổi:** kernel reboot, thay đổi daemon/storage driver, ABI/binary compatibility, migration database, khả năng rollback.
-- **Mức độ quan trọng nghiệp vụ và SLA/SLO:** số lượng người dùng, dữ liệu, môi trường và khả năng giảm gián đoạn.
+- **Impact:** host escape, daemon compromise, service RCE, privilege escalation, data leakage, denial-of-service.
+- **Exploitability:** public/active exploitation, authentication required, local access vs. Internet reachability.
+- **Exposure scope:** Internet-facing ingress, privileged containers, shared hosts, registries/build runners, production nodes.
+- **Is the package actually invoked?** Presence in an image does not mean reachable code paths. Assess via SBOM, VEX/reachability, and supporting evidence.
+- **Fix availability:** patched package version, updated base image, runtime release, distro security backport, or interim mitigations.
+- **Change risk:** kernel reboot, daemon/storage driver changes, ABI/binary compatibility, database migrations, rollback feasibility.
+- **Business criticality and SLA/SLO:** user count, data sensitivity, environment, outage tolerance.
 
-### Một ma trận ưu tiên thực hành
+### Practical Priority Matrix
 
-| Tình huống | Hướng xử lý thường hợp lý |
+| Scenario | Typically Appropriate Action |
 | --- | --- |
-| Lỗi host/kernel hoặc runtime có khả năng container escape, đang bị khai thác | **Ưu tiên khẩn cấp**, giảm phơi nhiễm, lên lịch maintenance/canary sớm |
-| RCE trong package runtime của API public, có fixed version | Nâng dependency/base, test và deploy thay container ngay theo ngưỡng rủi ro |
-| Lỗ hổng chỉ nằm trong tool build ở CI nhưng build runner có quyền cao | Không bỏ qua: đánh giá quyền runner, access token, nguồn input và cập nhật builder |
-| Package trong stage build không đi vào runtime image | Đánh giá riêng bề mặt build/CI, không tính như runtime finding nếu đã chứng minh không xuất hiện |
-| CVE có patch backport từ distro nhưng scanner dựa vào version upstream | Kiểm tra advisory/vendor package revision và evidence trước khi coi còn lỗi |
-| Chưa có fix được hỗ trợ | Áp dụng mitigation, hạn chế quyền/network, theo dõi advisory, đặt ngày xem xét lại |
-| OS/base image hết hỗ trợ | Lên kế hoạch **chuyển sang dòng còn hỗ trợ**, không chỉ chạy upgrade cùng tag mãi |
+| Host/kernel or runtime container-escape bug under active exploitation | **Emergency priority**; reduce exposure, schedule immediate maintenance/canary |
+| RCE in runtime package of public API with fixed version | Upgrade dependency/base, test, and roll out replacement containers per risk SLA |
+| Vulnerability solely in CI build tools where runner holds high rights | Do not ignore: audit runner privileges, access tokens, inputs, and update builder |
+| Package in build stage absent from final runtime image | Assess build/CI surface separately; exclude from runtime findings once proven absent |
+| CVE fixed via distro backport while scanner checks upstream version | Verify vendor advisory/package revision and document evidence before marking open |
+| No supported fix available yet | Apply mitigations, restrict privileges/networking, monitor advisories, set review date |
+| End-of-life (EOL) OS/base image | Plan **migration to a supported branch** instead of endlessly rebuilding the dead tag |
 
-**Không đánh đồng “số CVE giảm” với “rủi ro đã giảm đủ”.** Một container đặc quyền chứa một lỗ hổng nghiêm trọng có thể rủi ro hơn một ứng dụng chỉ có các findings ít khả năng khai thác.
+**Never equate “fewer CVEs” with “sufficient risk reduction.”** One privileged container holding a single critical flaw can outweigh an app carrying lower-exploitability findings.
 
-## 6. Tổ chức cadence: định kỳ nhưng có đường xử lý khẩn cấp
+## 6. Organizing Cadence: Regular Cycles Plus an Emergency Fast Track
 
-Một chương trình patch management thực tế có hai vòng:
+Practical patch management uses two loops:
 
-1. **Chu kỳ thường kỳ:** rà soát advisory, cập nhật base/dependencies, build lại, scan, test và triển khai vào cửa sổ bảo trì có dự báo.
-2. **Chu kỳ khẩn:** phát hiện lỗ hổng đang bị khai thác hoặc tác động nghiêm trọng, kích hoạt nhóm xử lý, giảm phơi nhiễm ngay nếu cần, chuẩn bị fix và rollout có kiểm soát.
+1. **Routine cycle:** review advisories, bump bases/dependencies, rebuild, scan, test, and deploy in predictable maintenance windows.
+2. **Emergency cycle:** detect actively exploited or severe vulnerabilities, activate responders, shrink exposure immediately if needed, prepare fixes, and roll out cleanly.
 
-Ví dụ về **quy định nội bộ minh họa**, không phải SLA pháp lý hay con số bắt buộc:
+**Illustrative internal guidelines** (not legal SLAs or mandatory targets):
 
-| Loại thay đổi | Cadence minh họa | Điều kiện thay đổi ưu tiên |
+| Change Type | Illustrative Cadence | Trigger for Escalating Priority |
 | --- | --- | --- |
-| OS packages có bản vá bảo mật | Rà soát hàng tuần, triển khai trong kỳ bảo trì | Host/kernel có khai thác thực tế → khẩn |
-| Docker Engine/containerd/runc | Theo advisory/release notes và lịch maintenance | Daemon/runtime escape hoặc bypass isolation → khẩn |
-| Docker Desktop dev fleet | Theo chính sách IT và release channel đã duyệt | Lỗ hổng nghiêm trọng tác động máy dev/CI |
-| Base image và thư viện ứng dụng | Build/scan thường xuyên theo release, kiểm tra EOL | Fixed critical vulnerability trên service exposed |
-| Buildx/BuildKit/Compose/CI runner | Theo release compatibility matrix | Build/release pipeline bị khai thác hoặc supply-chain advisory |
-| EOL base OS/language runtime | Kế hoạch migration trước ngày ngừng hỗ trợ | Không còn fix cho rủi ro đang tồn tại |
+| Host OS security packages | Weekly review, deploy in maintenance window | Active host/kernel exploitation → emergency |
+| Docker Engine/containerd/runc | Per advisories/release notes and maintenance schedule | Daemon/runtime escape or isolation bypass → emergency |
+| Docker Desktop dev fleet | Per IT policy and approved release channel | Critical flaw affecting dev/CI machines |
+| Base images & app libraries | Routine release build/scan, track EOL | Fixed critical flaw on exposed service |
+| Buildx/BuildKit/Compose/CI runners | Per release compatibility matrix | Compromised build/release pipeline or supply-chain advisory |
+| EOL base OS/language runtime | Migrate ahead of end-of-support date | Existing risk with no upcoming fixes |
 
-Mỗi tổ chức cần xác định deadline theo rủi ro của mình. Đừng chuyển ví dụ “hàng tuần” thành cam kết vô điều kiện cho mọi hệ thống.
+Each organization must set deadlines matching its risk tolerance—never turn an example like “weekly” into an unconditional promise across all systems.
 
-### Ticket cập nhật nên chứa gì?
+### What Should an Update Ticket Include?
 
 ```text
 Change ID:
 Asset/host/service owner:
-Environment và failure domain:
-CVE/advisory/release note liên quan:
-Phiên bản hiện tại / phiên bản mục tiêu:
-Image/OS/runtime digest hoặc package revision:
-Phạm vi người dùng bị ảnh hưởng:
-Data backup và rollback constraints:
-Staging test và canary results:
-Maintenance window, người trực, go/no-go:
+Environment and failure domain:
+Related CVE/advisory/release note:
+Current version / target version:
+Image/OS/runtime digest or package revision:
+Affected user scope:
+Data backup and rollback constraints:
+Staging test and canary results:
+Maintenance window, on-call engineer, go/no-go:
 Post-change verification:
-Ngày đóng và bằng chứng:
+Closure date and evidence:
 ```
 
-Thiếu owner và bằng chứng sau deploy, một lịch patch dễ biến thành danh sách “đã tải về” chứ không phải chương trình giảm rủi ro.
+Without explicit owners and post-deploy evidence, patch schedules degrade into lists of “downloaded updates” instead of real risk reduction.
 
-## 7. Cập nhật hệ điều hành host: package và kernel
+## 7. Updating the Host OS: Packages and Kernel
 
-Với Linux host, cập nhật OS thường gồm bảo trì hệ thống, security packages, kernel, firmware và những thành phần host quan trọng đối với network/storage/container isolation.
+On Linux hosts, OS updates cover system maintenance, security packages, kernel, firmware, and host components critical to networking/storage/container isolation.
 
-### Trước khi cập nhật
+### Before Updating
 
-1. Ghi **OS version, kernel đang boot, filesystem/storage driver, Docker Engine version**.
-2. Đọc security advisories của distro/kernel/vendor và release notes.
-3. Xác nhận storage capacity, backup và khả năng restore.
-4. Đánh giá host là single node hay thành viên cluster; có đường rút traffic khỏi node không?
-5. Kiểm tra tính tương thích giữa kernel mới với overlay filesystem, cgroup, iptables/nftables, network driver và kernel modules.
-6. Chốt maintenance window, phương án console/SSH recovery và kỹ sư trực.
-7. Kiểm chứng staging hoặc node canary tương đương trước production.
+1. Record **OS version, currently booted kernel, filesystem/storage driver, Docker Engine version**.
+2. Read distro/kernel/vendor security advisories and release notes.
+3. Confirm free storage capacity, backups, and restore readiness.
+4. Identify whether the host is standalone or a cluster node; can traffic drain cleanly?
+5. Check compatibility of the new kernel with overlayfs, cgroups, iptables/nftables, network drivers, and kernel modules.
+6. Confirm maintenance window, console/SSH recovery access, and on-call owner.
+7. Verify on staging or a matching canary node before production.
 
-### Ví dụ quan sát gói trên Ubuntu/Debian
+### Package Inspection Example on Ubuntu/Debian
 
 ```bash
-# LỆNH QUAN SÁT, không tự nâng cấp hệ thống:
+# OBSERVATION COMMANDS, do not upgrade the system directly:
 cat /etc/os-release
 uname -r
 apt list --upgradable
 ```
 
-Một quy trình cập nhật **được quản trị viên cấp quyền** có thể dùng package manager theo tài liệu của distro, nhưng không tự chọn lệnh nâng cấp toàn bộ kernel/daemon trên host đang chạy. Cụ thể, `apt update` chỉ cập nhật danh sách package metadata, **không cài** các bản vá. Lệnh cài/nâng cấp phải được lập kế hoạch và kiểm tra dependency/impact.
+An **administrator-authorized** update follows distro package workflows rather than blindly running full upgrades on live hosts. Specifically, `apt update` refreshes package metadata **without installing** patches. Install/upgrade steps must be planned and checked for dependency impact.
 
-### Kernel cập nhật khi nào mới có hiệu lực?
+### When Does a Kernel Update Take Effect?
 
-Thông thường, cài một kernel package mới **không làm kernel đang chạy thay ngay**. So sánh package được cài với:
+Installing a new kernel package **does not immediately switch the running kernel**. Compare installed packages against:
 
 ```bash
 uname -r
 ```
 
-Sau maintenance reboot được phê duyệt, kiểm tra phiên bản **đang boot** và hoạt động của container, network, volumes, storage. Nếu nền tảng hỗ trợ **kernel live patching**, hãy xác minh bản vá cụ thể có được áp dụng và liệu vẫn cần reboot ở kỳ maintenance hay không.
+After an approved maintenance reboot, confirm the **booted kernel** version and verify containers, networking, volumes, and storage. If the platform uses **kernel live patching**, confirm the exact CVE patch is applied and whether a reboot is still required next maintenance cycle.
 
-**Không dùng việc build image mới để “vá” host kernel.** Các Linux containers trên daemon chịu tác động của kernel host.
+**Never try to “patch” the host kernel by rebuilding container images.** Linux containers share the host kernel.
 
-## 8. Nâng Docker Engine, containerd và runc theo hệ thống package
+## 8. Upgrading Docker Engine, `containerd`, and `runc` via Packages
 
-Docker Engine không chỉ có một executable `docker`. Một bộ cài đặt thường có:
+Docker Engine is more than a single `docker` executable. An installation typically comprises:
 
-- Docker CLI: gửi yêu cầu từ người dùng.
-- `dockerd`: daemon quản lý images, containers, networks, volumes và API.
-- `containerd`, `runc` và các runtime/shim: tham gia tạo, quản lý và chạy containers.
-- Buildx/BuildKit, Compose plugins: build/deploy workflow, có thể cần cập nhật riêng.
-- Storage/image store, network components và daemon configuration tương ứng.
+- Docker CLI: sends user requests.
+- `dockerd`: daemon managing images, containers, networks, volumes, and API.
+- `containerd`, `runc`, and shims: create, manage, and execute containers.
+- Buildx/BuildKit, Compose plugins: build/deploy workflows, often updated as separate packages.
+- Storage/image store, networking components, and daemon configuration.
 
-### Đọc release notes và kiểm tra tương thích
+### Read Release Notes and Check Compatibility
 
-Trước khi nâng:
+Before upgrading:
 
-- Kiểm tra OS support, kiến trúc CPU và kernel minimums của phiên bản mục tiêu.
-- Xem release notes về **API/version compatibility**, storage/image store, networking, rootless, daemon config và các deprecations.
-- Xác nhận bản vá `containerd`/`runc` được cung cấp qua package nào trên **cách cài đặt hiện tại**.
-- Xác định CLI và daemon có thể khác phiên bản trong một khoảng chuyển tiếp hay không; không mặc định mọi cặp đều tương thích vô hạn.
-- Đối chiếu Buildx/Compose plugin và CI jobs sử dụng các APIs/flags mới.
-- Kiểm tra khả năng rollback theo vendor; **downgrade sau khi metadata/storage thay đổi có thể không được hỗ trợ**.
+- Check OS support, CPU architecture, and minimum kernel requirements of the target release.
+- Review release notes for **API/version compatibility**, storage/image stores, networking, rootless mode, daemon config changes, and deprecations.
+- Confirm which package supplies `containerd`/`runc` patches in your **current installation method**.
+- Verify whether CLI and daemon versions can differ temporarily; never assume arbitrary version pairs stay compatible indefinitely.
+- Check Buildx/Compose plugins and CI jobs using newer APIs/flags.
+- Verify vendor-supported rollback paths; **downgrading after metadata/storage format upgrades may be unsupported**.
 
-### Ví dụ quy trình **được phê duyệt** trên Ubuntu cài Docker CE từ repo Docker
+### Example **Approved** Workflow on Ubuntu Using Docker's CE Repo
 
 ```bash
-# READ-ONLY: xem các phiên bản có sẵn.
+# READ-ONLY: inspect available package versions.
 apt-cache policy docker-ce docker-ce-cli containerd.io
 apt-cache policy docker-buildx-plugin docker-compose-plugin
 ```
 
-Trong một maintenance window **do quản trị viên điều khiển**, tài liệu Docker Ubuntu mô tả việc nâng cấp theo gói:
+During an **administrator-controlled** maintenance window, Docker's Ubuntu documentation describes upgrading via:
 
 ```bash
-# MINH HỌA BƯỚC THAY ĐỔI HỆ THỐNG; KHÔNG CHẠY TRÊN HOST
-# ĐANG PHỤC VỤ TRAFFIC NẾU CHƯA CÓ KẾ HOẠCH VÀ CHẤP THUẬN.
+# ILLUSTRATIVE SYSTEM CHANGE; DO NOT RUN ON LIVE TRAFFIC HOSTS
+# WITHOUT A PLAN AND APPROVAL.
 sudo apt update
 sudo apt install \
   docker-ce docker-ce-cli containerd.io \
   docker-buildx-plugin docker-compose-plugin
 ```
 
-Lệnh trên có thể chọn **phiên bản mới nhất** từ repository cấu hình hiện tại và gây restart/gián đoạn. Với production, có thể cần **pin đúng version package** được duyệt thay vì nâng không giới hạn. Nó không phù hợp nếu máy dùng gói `docker.io` của distro, Docker Desktop, môi trường rootless khác hoặc hình thức cài đặt không dùng APT.
+This pulls the **latest version** from the configured repository and restarts services, causing disruption. In production, **pin exact approved package versions** instead of floating upgrades. This recipe does not apply to distro `docker.io` packages, Docker Desktop, rootless setups, or non-APT installs.
 
-**Không sử dụng lệnh xóa cài đặt, dọn `/var/lib/docker` hay reset image store để “hoàn tất cập nhật”.** Dữ liệu container/volume cần được bảo vệ và giữ nguyên nếu kế hoạch không cho phép xóa.
+**Never purge installs, wipe `/var/lib/docker`, or reset image stores to “finish an upgrade.”** Preserve container/volume data unless an approved migration explicitly removes it.
 
-## 9. Docker daemon restart và `live-restore`: hiểu giới hạn
+## 9. Docker Daemon Restarts and `live-restore`: Know the Limits
 
-Cập nhật daemon/host có thể làm gián đoạn quản trị containers hoặc ứng dụng. Docker cung cấp cơ chế **live restore** cho một số trường hợp để giữ containers standalone còn chạy khi daemon không sẵn sàng.
+Daemon/host upgrades can interrupt container management or running apps. Docker offers **live restore** in certain scenarios to keep standalone containers running while the daemon restarts.
 
-Ví dụ cấu hình daemon:
+Daemon config example:
 
 ```json
 {
@@ -301,58 +301,58 @@ Ví dụ cấu hình daemon:
 }
 ```
 
-Đây chỉ là **nội dung cấu hình minh họa**, không phải lời khuyên ghi đè `daemon.json` hiện tại. Một số môi trường cho phép reload daemon configuration; việc bật cơ chế này phải được kiểm tra trước và triển khai theo change management.
+This is an **illustrative config snippet**, not advice to overwrite an existing `daemon.json`. Some environments support daemon config reloads; test and roll out live-restore under change management first.
 
-### Những giới hạn bắt buộc ghi nhớ
+### Mandatory Limitations to Remember
 
-- **Không áp dụng cho mọi loại nâng cấp:** tài liệu Docker giới hạn khả năng live-restore qua upgrade daemon ở những **patch releases tương thích**, không cam kết hoạt động khi nhảy major release.
-- **Không cứu được host reboot/kernel reboot:** host dừng thì tiến trình container cũng dừng.
-- **Không thay thế scheduler/HA:** container vẫn ở cùng host, không tự chuyển sang máy khác.
-- **Daemon config có thay đổi nền tảng:** thay bridge IP, graph/storage driver hoặc những cấu hình quan trọng có thể làm daemon không kết nối lại được tới containers cũ.
-- **Log pipe có giới hạn:** nếu daemon vắng mặt lâu và buffer ghi log đầy, app có thể bị chặn khi ghi stdout/stderr.
-- **Không giống restart policy:** restart policy xử lý container/process theo chính sách; live-restore là cơ chế liên quan daemon availability, có điều kiện hỗ trợ riêng.
-- **Swarm services không dùng live-restore theo cùng cách standalone containers**; điều phối phụ thuộc Swarm control plane.
+- **Does not cover every upgrade type:** Docker documentation limits live-restore across daemon upgrades to **compatible patch releases**, without guaranteeing major version jumps.
+- **Does not survive host/kernel reboots:** if the host shuts down, container processes stop too.
+- **Does not replace schedulers/HA:** containers stay pinned to that single host rather than migrating elsewhere.
+- **Substantial daemon config changes:** changing bridge IPs, storage drivers, or core flags can prevent the daemon from reattaching to running containers.
+- **Bounded log pipes:** if the daemon stays down too long and pipe buffers fill, apps writing stdout/stderr can block.
+- **Differs from restart policies:** restart policies restart crashed containers/processes; live-restore keeps containers alive during daemon unavailability with specific caveats.
+- **Swarm services do not use live-restore the same way as standalone containers**; Swarm orchestration depends on the Swarm control plane.
 
-Vì vậy, câu “đã bật live-restore thì nâng Docker Engine không downtime” là **khẳng định quá mức**. Hãy thử trên staging cùng loại daemon/Engine/storage và thiết kế maintenance plan cho trường hợp không giữ được container.
+Therefore, saying “we enabled live-restore so Docker Engine upgrades have zero downtime” is an **overstatement**. Test on matching staging setups and keep maintenance plans ready in case containers still restart.
 
-### Khi host phải reboot
+### When the Host Must Reboot
 
-Nếu service có yêu cầu availability, cần **rút traffic, drain, cập nhật từng node**, bảo đảm đủ replicas ở node khác và quan sát readiness. Với Compose trên **một host**, không có multi-host scheduler tự động; maintenance reboot sẽ ảnh hưởng các containers trên host đó.
+For high-availability services, **drain traffic, upgrade node by node**, verify sufficient replicas remain healthy elsewhere, and monitor readiness. Single-host Compose provides no automatic multi-host scheduling; maintenance reboots disrupt containers on that host.
 
-## 10. Docker Desktop, Windows/macOS và WSL: đừng áp dụng recipe Linux native
+## 10. Docker Desktop, Windows/macOS, and WSL: Never Copy Native Linux Recipes
 
-Trong môi trường phát triển, Docker Desktop có hệ thống cập nhật của chính nó, bao gồm Desktop application, backend/Engine, các thành phần VM/integration và CLI plugins được đóng gói theo phiên bản.
+In development, Docker Desktop manages its own update package covering the Desktop app, backend/Engine, VM/WSL integrations, and bundled CLI plugins.
 
-Các bước hợp lý:
+Proper steps:
 
-1. Xác định **Docker Desktop version**, host OS version, backend type và context.
-2. Đọc Docker Desktop **release notes** và security advisories.
-3. Kiểm tra Docker Desktop **Software updates/Check for updates** theo giao diện và policy IT hiện hành.
-4. Backup dữ liệu quan trọng/volumes theo cách được hỗ trợ, đóng workloads cần bảo vệ trước khi ứng dụng/backend restart.
-5. Cập nhật Desktop theo nguồn phân phối chính thức và yêu cầu quản trị tổ chức.
-6. Kiểm tra Linux containers chạy được, port publishing, file sharing, WSL integration, proxy, VPN, certs và Buildx/Compose.
-7. Đối chiếu base images của các ứng dụng: Desktop cập nhật **không tự rebuild** mọi image bạn đã tạo.
+1. Identify **Docker Desktop version**, host OS version, backend type, and active context.
+2. Read Docker Desktop **release notes** and security advisories.
+3. Check **Software updates / Check for updates** in Desktop UI per IT policy.
+4. Back up critical data/volumes via supported methods and gracefully stop protected workloads before Desktop/backend restarts.
+5. Update Desktop from official vendor distribution channels per organizational governance.
+6. Re-verify Linux containers run, port publishing, file sharing, WSL integration, proxies, VPNs, certs, and Buildx/Compose.
+7. Check application base images: updating Desktop **does not rebuild** images you built earlier.
 
-**Windows host và Linux VM có thể có nhịp cập nhật khác nhau.** Một lỗ hổng trong image Python/Alpine không được sửa chỉ vì Docker Desktop hiển thị bản mới.
+**Windows/macOS hosts and the Linux VM can patch on different schedules.** A vulnerability in a Python/Alpine image is not fixed simply because Docker Desktop shows a new version.
 
-### Remote daemon và Docker CLI
+### Remote Daemons and Docker CLI
 
-Khi CLI trên laptop trỏ đến server từ xa:
+When a laptop CLI targets a remote server:
 
 ```bash
 docker context show
 docker version
 ```
 
-Phiên bản **Client** thuộc máy dùng CLI, còn **Server** phản ánh Engine ở daemon endpoint. Đừng nâng cấp Docker Desktop trên laptop rồi kết luận daemon production ở server đã được vá.
+The **Client** version reflects your CLI machine, while **Server** reflects the remote Engine endpoint. Never upgrade Docker Desktop on a laptop and assume a production server daemon is patched.
 
-Không mở Docker TCP API không xác thực để thực hiện patch automation. Docker daemon có quyền rất cao trên host; ưu tiên phương thức quản trị có xác thực, phân quyền, audit và network restriction.
+Never expose an unauthenticated Docker TCP API for patch automation. The daemon holds immense host authority; enforce authenticated, authorized, audited, network-restricted management channels.
 
-## 11. Base image: bản vá mới chỉ xuất hiện khi rebuild image ứng dụng
+## 11. Base Images: Patches Take Effect Only After Rebuilding App Images
 
-Docker images bất biến ở mức artifact nội dung. Một image ứng dụng đã build từ base image cũ không tự biến đổi khi registry cập nhật tag của base.
+Docker images are immutable content artifacts. An application image built from an old base does not change automatically when a registry pushes a newer base tag.
 
-Giả sử Dockerfile:
+Consider a Dockerfile:
 
 ```dockerfile
 FROM python:3.13-alpine
@@ -360,73 +360,73 @@ COPY app.py /app/app.py
 CMD ["python", "/app/app.py"]
 ```
 
-Khi publisher cập nhật tag `python:3.13-alpine` để chứa các package đã vá, image ứng dụng đang chạy **vẫn dùng các layers của lần build trước** cho tới khi bạn:
+When the publisher updates `python:3.13-alpine` with patched packages, running app containers **still execute layers from the previous build** until you:
 
-1. Pull/lấy base mới theo chính sách.
-2. **Rebuild** image ứng dụng.
-3. Scan/test image kết quả.
-4. Push vào registry với reference/version được quản lý.
-5. **Recreate/rollout** containers để dùng image mới.
-6. Verify artifact thật đang chạy và quan sát sau triển khai.
+1. Pull/fetch the updated base per policy.
+2. **Rebuild** the application image.
+3. Scan/test the resulting image.
+4. Push to the registry with governed references/versions.
+5. **Recreate/roll out** containers onto the new image.
+6. Verify the live running artifact and monitor post-deploy.
 
-### `docker pull` không cập nhật container đang chạy
+### `docker pull` Does Not Update Running Containers
 
 ```bash
 docker pull python:3.13-alpine
 ```
 
-Lệnh trên chỉ cập nhật image reference trong local image store. Nó **không** tự patch filesystem đang chạy của container app, không rebuild image app và không chuyển container cũ sang image ID mới.
+This updates only the image reference in the local image store. It **does not** patch filesystems of running app containers, does not rebuild app images, and does not swap old containers to new image IDs.
 
-Tương tự, `docker compose pull` tải service images nhưng **không tự deploy** container mới. Sau khi đã phê duyệt image, cần `docker compose up -d` hoặc workflow rollout khác để recreate theo image/config mục tiêu.
+Similarly, `docker compose pull` downloads service images without **deploying** new containers. After approving the image, run `docker compose up -d` or your rollout workflow to recreate containers against the target image/config.
 
-### Không “vá” production bằng `docker exec apt upgrade`
+### Never “Patch” Production via `docker exec apt upgrade`
 
-Việc chạy package manager **bên trong một container đang chạy** sửa writable layer riêng của container, dễ mất khi recreate và không thay artifact gốc trong registry. Nó còn có thể phá tính tái lập, audit và rollback.
+Running a package manager **inside a running container** mutates only its ephemeral writable layer, disappears on recreate, leaves registry artifacts unpatched, and breaks reproducibility, auditing, and rollback.
 
-Cách duy trì hợp đồng immutable infrastructure là **sửa Dockerfile/dependencies, rebuild, test, phát hành image mới, replace container**. Nếu có biện pháp khẩn tạm trong container, phải được ghi là ngoại lệ có thời hạn và được thay bằng image chính thức sớm; không coi đó là kết quả chuẩn.
+Honor immutable infrastructure: **update Dockerfile/dependencies, rebuild, test, release a new image, and replace containers**. Any emergency in-container hotfix must be logged as a short-lived exception and replaced immediately by a proper image release.
 
-## 12. `--pull` và `--no-cache` làm gì, không làm gì?
+## 12. What `--pull` and `--no-cache` Do—and Do Not Do
 
-Docker phân biệt hai loại dữ liệu:
+Docker distinguishes two caches:
 
-- **Base image cache:** một bản base image đã có trong local store.
-- **Build instruction cache:** kết quả trung gian của các bước Dockerfile đã thực thi.
+- **Base image cache:** previously pulled base images in the local store.
+- **Build instruction cache:** intermediate layer outputs from past Dockerfile steps.
 
-Thử với image lab:
+Test with a lab image:
 
 ```bash
 docker build --pull --no-cache -t patch-lab:candidate .
 ```
 
-Ý nghĩa:
+Effects:
 
-| Tùy chọn | Tác động chính | Không được bảo đảm |
+| Option | Primary Effect | What Is Not Guaranteed |
 | --- | --- | --- |
-| `--pull` | Kiểm tra/lấy phiên bản base image mới của tag đang tham chiếu | Không pin tag, không tự fix dependencies khác |
-| `--no-cache` | Không dùng cache của các build steps theo cơ chế builder | Không bắt buộc base mới, không xóa mọi cache mounts và runtime volumes |
-| Kết hợp hai tùy chọn | Rebuild toàn bộ steps với base được kiểm tra mới | Không chứng minh artifact byte-for-byte giống, không có CVE, không deploy |
-| `--platform` | Chọn target platform khi build được hỗ trợ | Không kiểm thử thực tế trên mọi nền tảng |
-| Pin `FROM ...@sha256:...` | Chọn đúng base artifact đã kiểm chứng | Không tự nhận bản vá nếu digest không được cập nhật |
+| `--pull` | Checks/fetches newer base image for referenced tag | Does not pin tags, does not fix other dependencies |
+| `--no-cache` | Ignores cached build-step layers per builder rules | Does not force newer base images, nor clear all cache mounts/volumes |
+| Combined | Rebuilds all steps against freshly checked base | Does not guarantee byte-for-byte reproducibility, zero CVEs, or deployment |
+| `--platform` | Targets specific architecture where supported | Does not functionally test all platforms |
+| Pin `FROM ...@sha256:...` | Locks exact verified base artifact | Does not receive patches until digest is updated |
 
-**Có thể build nhiều lần mà image ID khác nhau vì metadata/timestamp/toolchain dù base digest không thay đổi.** Muốn biết base đã đổi, kiểm tra **digest/base metadata và dependency versions**, không chỉ so image ID của hai build ngẫu nhiên.
+**Two builds can produce different image IDs due to metadata/timestamps/toolchains even when the base digest hasn't changed.** To verify the base changed, inspect **base manifest digests and package versions**, not merely comparing random image IDs.
 
-### Tag và digest cần quản lý cùng nhau
+### Manage Tags and Digests Together
 
 ```dockerfile
-# Ví dụ cú pháp, thay bằng digest thực sau khi xác minh:
+# Syntax template; replace with real verified digest:
 FROM python:3.13-alpine@sha256:<DIGEST_DA_KIEM_CHUNG>
 ```
 
-Digest giúp tránh thay đổi ngầm; nhược điểm là **bản vá mới không tự được kéo vào**. Cần automation như dependency update PRs, Docker Scout recommendations hoặc quy trình CI định kỳ để nâng digest có review, scan và test.
+Digests prevent silent upstream drift; the trade-off is **new patches do not pull automatically**. Pair digest pinning with automated dependency-update PRs, Docker Scout recommendations, or scheduled CI bumps reviewed, scanned, and tested.
 
-Không lấy chuỗi digest trong tài liệu mẫu làm đầu vào build thật. Digest có thể là index đa kiến trúc hoặc platform manifest; phải xác nhận target platforms phù hợp.
+Never paste sample digests from documentation into real builds. Digests can reference multi-arch indexes or single-platform manifests; confirm target platforms match.
 
-## 13. Cập nhật OS packages **bên trong image** đúng cách
+## 13. Updating OS Packages **Inside an Image** Properly
 
-Một Dockerfile dùng base Debian/Ubuntu có thể cài thêm packages bằng APT. Để tránh metadata apt cũ được tái sử dụng trong một layer riêng:
+A Debian/Ubuntu-based Dockerfile installing APT packages must avoid reusing stale package indexes cached in an earlier layer:
 
 ```dockerfile
-# Minh họa cho image Debian/Ubuntu có apt; không dùng với Alpine.
+# Illustrative for Debian/Ubuntu images with apt; do not use on Alpine.
 FROM debian:stable-slim
 
 RUN apt-get update \
@@ -434,37 +434,37 @@ RUN apt-get update \
  && rm -rf /var/lib/apt/lists/*
 ```
 
-Nguyên tắc:
+Principles:
 
-- Kết hợp `apt-get update` và `apt-get install` trong cùng `RUN` khi dùng apt để tránh một lớp install dùng package indexes cũ do cache.
-- Xóa apt package lists không cần dùng khi runtime để giảm image size.
-- Tối thiểu hóa packages, bỏ compiler/debug tools khỏi runtime khi không cần.
-- **Không cố nâng toàn bộ distro một cách mù quáng** trong Dockerfile production; lựa chọn base được hỗ trợ và chính sách package phải có review.
-- Cập nhật base OS **không tự nâng** dependency của pip/npm/JAR được ghim ở lockfile.
+- Combine `apt-get update` and `apt-get install` in the **same `RUN`** so cached layers never install against stale indexes.
+- Clean up `/var/lib/apt/lists/*` unneeded at runtime to shrink image size.
+- Minimize installed packages; omit compilers/debuggers from runtime stages.
+- **Avoid blindly running full distro upgrades** in production Dockerfiles; govern base OS selection and package policies via review.
+- Updating base OS packages **does not automatically upgrade** pinned pip/npm/JAR lockfile dependencies.
 
-Một Alpine base dùng `apk`, không dùng `apt-get`; distroless và scratch có thể **không chứa package manager**. Khi đó cách cập nhật chính thường là lấy một **base mới đã vá và rebuild** từ pipeline.
+Alpine bases use `apk` rather than `apt-get`; distroless and `scratch` images typically **omit package managers entirely**, relying on rebuilding from patched base images in CI.
 
-### Tránh “install latest” không kiểm soát
+### Avoid Uncontrolled “Install Latest”
 
-`RUN apk add some-package` hoặc `RUN apt-get install some-package` có thể chọn patch version mới theo thời gian. Điều đó có ích cho security patching nhưng làm kết quả build kém tái lập nếu không khóa repository snapshot/package version.
+`RUN apk add some-package` or `RUN apt-get install some-package` pulls shifting patch versions over time. That picks up fixes yet hurts build reproducibility unless repository snapshots or package versions are pinned.
 
-Lựa chọn giữa **tính mới** và **tính tái lập** không nhất thiết là hai cực đối lập: có thể khóa base và dependencies theo digest/version, rồi nâng chúng **có kế hoạch qua PR và CI**, giữ cả lịch sử thay đổi.
+**Freshness** and **reproducibility** do not conflict when managed cleanly: pin bases and dependencies by digest/version, and bump them **deliberately via PRs and CI**, preserving full audit history.
 
-## 14. Base image, application runtime và multi-stage build
+## 14. Base Image, App Runtime, and Multi-Stage Builds
 
-Nhiều lỗ hổng đến từ hơn một cấp:
+Vulnerabilities span multiple layers:
 
-- OS package như `libc`, `openssl`, `zlib`, CA bundle.
-- Ngôn ngữ/runtime như Python, Node.js, JRE, .NET.
-- Thư viện ứng dụng như npm, pip, Maven, Go modules.
-- Build tools/compilers như GCC, Maven plugin hoặc các binary CI.
+- OS packages: `libc`, `openssl`, `zlib`, CA bundles.
+- Language runtimes: Python, Node.js, JRE, .NET.
+- Application libraries: npm, pip, Maven, Go modules.
+- Build tools/compilers: GCC, Maven plugins, CI binaries.
 
-Một image ứng dụng có thể đã vá OS packages nhưng vẫn dùng thư viện ứng dụng có lỗ hổng; ngược lại lockfile mới không chữa được một CVE ở base OS.
+An image can have patched OS packages while running vulnerable app libraries; conversely, fresh lockfiles cannot patch an OS CVE.
 
-### Multi-stage: quan sát stage nào mang lỗ hổng
+### Multi-Stage: Track Which Stage Holds Which Vulnerabilities
 
 ```dockerfile
-# Ví dụ ý tưởng, không dùng làm Dockerfile production nguyên xi.
+# Conceptual example; not ready verbatim for production.
 FROM golang:1.27 AS build
 WORKDIR /src
 COPY go.mod go.sum ./
@@ -477,117 +477,117 @@ COPY --from=build /out/server /usr/local/bin/server
 ENTRYPOINT ["/usr/local/bin/server"]
 ```
 
-Build stage có Go toolchain và các công cụ, runtime stage chỉ có artifact và runtime OS. Việc thay base ở **build stage** và **runtime stage** có tác động khác nhau. Scanner của image runtime không nhất thiết báo mọi package tồn tại trong môi trường builder; nhưng builder vẫn là **bề mặt tấn công của chuỗi cung ứng** và cần cập nhật/hardening.
+The build stage carries the Go toolchain; the runtime stage holds only the compiled binary and runtime OS. Updating the **build stage** vs. **runtime stage** base impacts different layers. Runtime image scanners may not report tools living strictly in the builder stage, yet the builder remains a **supply-chain attack surface** needing patching and hardening too.
 
-**Lưu ý:** ví dụ dùng tag ngôn ngữ/distro minh họa; phiên bản có thực, tình trạng hỗ trợ và tương thích với source phải được xác minh khi triển khai. Không giả định mọi binary CGO-disabled chạy được trên mọi kiến trúc/OS chỉ vì Dockerfile build được.
+**Note:** language/distro tags above are illustrative; verify real releases, support status, and compatibility when deploying. Never assume every CGO-disabled binary runs identically across all architectures/OSes just because it compiled.
 
-## 15. SBOM, quét lỗ hổng, provenance và chữ ký là bốn loại bằng chứng khác nhau
+## 15. SBOMs, Vulnerability Scanning, Provenance, and Signatures Are Four Distinct Evidence Types
 
-Một pipeline cập nhật đáng tin cậy nên có những dữ liệu sau:
+A reliable update pipeline tracks:
 
-| Bằng chứng | Trả lời điều gì? | Giới hạn |
+| Evidence | Question Answered | Limitation |
 | --- | --- | --- |
-| **SBOM** | Image có những packages/components nào? | Không tự chứng minh package an toàn hay artifact được build đúng |
-| **Vulnerability scan** | Thành phần nào khớp security advisories/CVEs được nhận biết? | Có false positives, advisory lag, fix/backport nuance |
-| **Provenance/build attestation** | Image được build từ nguồn, builder và quy trình nào theo dữ liệu được khai báo? | Phải đánh giá độ tin cậy của identity và quy trình build |
-| **Signature/verification** | Artifact/digest có được ký bởi danh tính được tin cậy theo policy? | Chữ ký không khẳng định image không lỗi |
-| **Runtime inventory** | Containers đang chạy artifact nào? | Không tự xác định tất cả CVEs/khả năng khai thác |
-| **Smoke/security tests** | Ứng dụng hoạt động và controls quan trọng còn đúng? | Không thể bảo đảm không còn lỗ hổng chưa biết |
+| **SBOM** | Which packages/components are inside the image? | Does not prove packages are safe or builds untampered |
+| **Vulnerability scan** | Which components match known advisories/CVEs? | False positives, advisory lag, backport nuances |
+| **Provenance/build attestation** | Which source, builder, and workflow built the image per recorded claims? | Requires evaluating trust in builder identity and process |
+| **Signature/verification** | Was the artifact/digest signed by a trusted identity per policy? | A signature does not prove zero vulnerabilities |
+| **Runtime inventory** | Which artifacts are containers currently executing? | Does not enumerate all CVEs or exploitability |
+| **Smoke/security tests** | Does the app still work with key controls enforced? | Cannot guarantee zero unknown vulnerabilities |
 
-### Công cụ quét: tùy môi trường và quyền
+### Scanners: Dependent on Environment and Permissions
 
-Ví dụ nếu Docker Scout plugin/entitlement được cài và chính sách tổ chức cho phép:
+For instance, if Docker Scout plugin/entitlements are available and allowed by organizational policy:
 
 ```bash
-# Đánh giá image được chọn; yêu cầu Docker Scout phù hợp.
+# Assess target image; requires compatible Docker Scout setup.
 docker scout cves patch-lab:candidate
 docker scout recommendations patch-lab:candidate
 ```
 
-Các công cụ khác như Trivy, Grype/Syft có thể dùng theo policy doanh nghiệp; không mặc định chúng đã được cài.
+Alternatives such as Trivy or Grype/Syft may be standard in your organization; never assume any specific scanner is pre-installed.
 
-**Cảnh báo dữ liệu:** công cụ quét cloud/SaaS có thể thu thập và gửi image metadata, bao gồm môi trường/labels hoặc thành phần của image, đến dịch vụ ngoài. Với image nội bộ, kiểm tra data governance, access và retention của công cụ trước khi quét.
+**Data governance warning:** cloud/SaaS scanners may upload image metadata—including env vars, labels, or component lists—to external services. For internal images, review data governance, access controls, and retention before scanning.
 
-### Vulnerability gating có phương pháp
+### Methodical Vulnerability Gating
 
-Không nên dùng “mọi CVE ở mức High đều chặn mãi” như một quy tắc thiếu ngữ cảnh. Có thể kết hợp:
+Avoid rigid rules like “block every High CVE unconditionally forever.” Better gating combines:
 
-1. Chặn findings vượt ngưỡng rủi ro đã duyệt và **có fix khả dụng**.
-2. Ưu tiên những lỗi đang được khai thác, đường truy cập internet, host escape và quyền cao.
-3. Cho phép **ngoại lệ có owner, thời hạn, mitigation và bằng chứng** khi chưa có fix.
-4. Rà soát lại ngoại lệ khi advisory/patch thay đổi.
-5. Kiểm tra image thật trong registry **bằng digest** trước deploy.
+1. Block findings above approved risk thresholds **that have available fixes**.
+2. Prioritize actively exploited flaws, Internet exposure, host escapes, and high privileges.
+3. Support **documented exceptions with owners, expiration, mitigations, and evidence** when no fix exists.
+4. Re-evaluate exceptions whenever advisories/patches change.
+5. Verify the exact registry artifact **by digest** before deployment.
 
-Tổng số CVEs không phải một thước đo duy nhất cho an toàn.
+Raw CVE counts alone are a poor measure of security.
 
-## 16. Quy trình thay base image theo nhịp phát hành
+## 16. Release-Cadenced Base Image Update Workflow
 
-Một chu kỳ cập nhật image điển hình:
+A typical image-update lifecycle:
 
 ```mermaid
 flowchart TD
-    A["Advisory / base image update"] --> B["Tạo change ticket + đánh giá mức độ"]
-    B --> C["Chọn base tag/digest + dependency changes"]
-    C --> D["Build trên CI/builder sạch"]
+    A["Advisory / base image update"] --> B["Create change ticket + assess severity"]
+    B --> C["Select base tag/digest + dependency updates"]
+    C --> D["Build on clean CI/builder"]
     D --> E["SBOM + vulnerability/policy + tests"]
-    E --> F{"Policy đạt?"}
-    F -->|"Không"| G["Sửa hoặc exception có owner"]
+    E --> F{"Policy passes?"}
+    F -->|"No"| G["Fix or log owner-approved exception"]
     G --> C
-    F -->|"Có"| H["Push image + xác minh registry digest"]
+    F -->|"Yes"| H["Push image + verify registry digest"]
     H --> I["Staging smoke/data/security tests"]
-    I --> J{"Đủ điều kiện rollout?"}
-    J -->|"Không"| K["Rollback candidate / sửa và build lại"]
+    I --> J{"Ready to roll out?"}
+    J -->|"No"| K["Roll back candidate / fix and rebuild"]
     K --> C
-    J -->|"Có"| L["Canary/rolling deployment theo khả năng nền tảng"]
-    L --> M["Xác minh runtime digest, health, SLO"]
+    J -->|"Yes"| L["Canary/rolling deployment per platform"]
+    L --> M["Verify live digest, health, SLOs"]
 ```
 
-Quy trình có thể khác giữa Compose single-host và orchestrator. Những bước **registry digest verification**, tests và runtime validation vẫn quan trọng trong cả hai.
+Implementation details vary between single-host Compose and orchestrators, yet **registry digest verification**, testing, and runtime checks remain essential everywhere.
 
-### Pin digest và tự động nâng digest không mâu thuẫn
+### Digest Pinning and Automated Digest Bumps Work Together
 
-- Digest pinning giúp **biết chính xác build dùng nội dung gì**.
-- Automation tạo pull request khi nhà phát hành cập nhật base/tag.
-- CI xây image với digest mới, scan/test và tạo artifact mới.
-- Release/owner phê duyệt và rollout theo policy.
+- Digest pinning guarantees **you know exact build inputs**.
+- Automation opens pull requests whenever publishers update base tags.
+- CI rebuilds against the new digest, scans, tests, and produces a new artifact.
+- Owners review, approve, and roll out per policy.
 
-Nhờ vậy có tính tái lập và **vẫn có đường nhận security fixes** mà không phụ thuộc tag tự trôi một cách khó kiểm soát.
+You get full reproducibility **plus reliable security updates** without uncontrolled floating tags.
 
-## 17. Staging, canary và rollout: thay đổi nhỏ trước, mở rộng sau
+## 17. Staging, Canary, and Rollout: Change Small First, Expand Later
 
-Đối với service quan trọng, không nên cập nhật đồng loạt mọi node/container từ image cũ sang image mới khi chưa có bằng chứng.
+For critical services, never roll out new images across every node/container simultaneously without prior evidence.
 
-### Trước rollout
+### Pre-Rollout Checks
 
-- Thử image mới trên architecture/OS/kernel tương tự production.
-- Kiểm tra port, DNS, TLS, CA, filesystem permissions và read-only rootfs nếu áp dụng.
-- Dùng dữ liệu test hoặc bản sao đã được bảo vệ để kiểm tra schema compatibility.
-- Xác nhận hệ thống logging/metrics có thể thu nhận lỗi sau upgrade.
-- Đảm bảo đủ dung lượng image layers, cache, volume và băng thông pull.
-- Tạo backup dữ liệu bền vững và thử restore theo yêu cầu.
-- Ghi phiên bản/digest **đang chạy** để rollback khi cần.
-- Có tiêu chí go/no-go, thời gian quan sát và người trực.
+- Test the new image on matching architecture/OS/kernel.
+- Verify ports, DNS, TLS, CAs, filesystem permissions, and read-only rootfs if used.
+- Validate schema compatibility against test data or safe copies.
+- Confirm logging/metrics pipelines capture post-upgrade errors.
+- Confirm sufficient disk space for layers/caches/volumes and pull bandwidth.
+- Take persistent data backups and verify restore readiness.
+- Record **currently running** versions/digests for rollback.
+- Define go/no-go criteria, soak time, and on-call ownership.
 
-### Rollout theo failure domain
+### Rollout by Failure Domain
 
-Với nhiều hosts và ingress/orchestrator được quản lý:
+Across multiple hosts with managed ingress/orchestration:
 
-1. Rút một instance/node khỏi luồng nhận request mới.
-2. Cho hoàn tất requests đang xử lý khi hỗ trợ.
-3. Cập nhật host hoặc triển khai container/image mới.
-4. Đợi readiness/smoke tests đạt.
-5. Đưa instance trở lại pool, theo dõi error/latency.
-6. Lặp lại với phần còn lại; dừng nếu metrics vượt ngưỡng.
+1. Drain one instance/node from new traffic.
+2. Allow in-flight requests to finish where supported.
+3. Patch the host or deploy the new container/image.
+4. Wait for readiness/smoke tests to pass.
+5. Return the instance to the pool; watch error rates/latency.
+6. Repeat across remaining units; halt if metrics breach thresholds.
 
-**Cần thiết kế thật:** bản thân Docker Compose trên một daemon không tự phân bố workloads qua nhiều hosts hoặc cung cấp đầy đủ rolling update controller. `docker compose up -d` có thể recreate containers, nhưng không cam kết zero downtime cho một service single-host.
+**Stay realistic:** standalone Docker Compose on a single daemon does not schedule across multiple hosts or provide full rolling-update orchestration. `docker compose up -d` recreates containers without promising zero downtime on a single host.
 
-### Khi chỉ có một host
+### Single-Host Environments
 
-Thường cần maintenance window hoặc một cơ chế chuyển tải sang host khác **đã triển khai trước**. Nếu cả API và DB đều chạy trên một host, reboot kernel có thể gây downtime dù ứng dụng có nhiều replicas trên chính host đó.
+Usually require a scheduled maintenance window or **pre-provisioned** failover onto another host. If API and DB share one host, a kernel reboot causes downtime regardless of replica count on that host.
 
-## 18. Cập nhật bằng Compose: image mới không tự có hiệu lực
+## 18. Updating with Compose: New Images Do Not Apply Automatically
 
-Với service trỏ đến image từ registry:
+For a service referencing a registry image:
 
 ```yaml
 services:
@@ -596,77 +596,77 @@ services:
     restart: unless-stopped
 ```
 
-Đây là **mẫu cú pháp**; thay host/repository/digest bằng giá trị release thật. Không chạy nguyên văn placeholder.
+This is a **syntax template**; substitute real host/repository/digest values rather than literal placeholders.
 
-Một workflow minh họa:
+Illustrative workflow:
 
 ```bash
-# Quan sát trước thay đổi.
+# Observe before changing.
 docker compose config
 docker compose ps --all
 docker compose images
 
-# Sau khi artifact đã được phê duyệt:
+# Once the new artifact is approved:
 docker compose pull app
 docker compose up -d --no-build --wait app
 
-# Quan sát sau rollout.
+# Observe post-rollout.
 docker compose ps
 docker compose logs --tail 100 app
 ```
 
-**Điều kiện:** lệnh `up --wait` cần phiên bản Compose hỗ trợ; nếu image không có healthcheck, trạng thái running có thể chưa chứng minh readiness nghiệp vụ. Cần smoke tests qua đường truy cập thật.
+**Caveat:** `up --wait` requires a supporting Compose version; without a container healthcheck, `running` does not prove business readiness. Run smoke tests through real endpoints.
 
-### `restart` không triển khai base image mới
+### `restart` Does Not Deploy a New Base Image
 
-Lệnh `docker compose restart app` stop/start **container hiện tại**, không thay image ID đã gắn lúc tạo. Nếu bạn sửa Dockerfile hoặc đổi image digest trong Compose, hãy **build/pull image, rồi recreate qua `up`** theo kế hoạch.
+`docker compose restart app` stops and restarts the **existing container**, preserving the old image ID bound at creation. After editing a Dockerfile or updating an image digest in Compose, **build/pull the image, then recreate via `up`** per plan.
 
-### `up --build` và `build --pull --no-cache` khác nhau
+### `up --build` Differs from `build --pull --no-cache`
 
-Với service có `build:`:
+For services using `build:`:
 
 ```bash
-# Build image mới từ base được cập nhật.
+# Build fresh image from updated base.
 docker compose build --pull --no-cache app
 
-# Deploy từ image vừa build.
+# Deploy from freshly built image.
 docker compose up -d --no-build --wait app
 ```
 
-Không có nghĩa Compose đã kiểm tra vulnerability/attestation hoặc image được ký. Build, scan, registry verification và deployment là các bước riêng.
+This does not mean Compose automatically verified vulnerabilities, attestations, or signatures—building, scanning, registry checks, and deployment remain distinct stages.
 
-**Không dùng `docker compose down -v` để cập nhật image.** Tùy chọn `-v` có thể xóa dữ liệu volumes; cập nhật phần mềm và xóa dữ liệu là hai loại thay đổi khác nhau.
+**Never run `docker compose down -v` to update an image.** `-v` deletes named volumes; software upgrades and data destruction are separate operations.
 
-## 19. Backup, migration và rollback phải nằm trong cùng change plan
+## 19. Backups, Migrations, and Rollback Belong in the Same Change Plan
 
-Một đợt cập nhật có thể tác động đến **schema dữ liệu, filesystem hoặc khả năng quay lại bản cũ**:
+Updates can impact **data schemas, filesystems, or backward compatibility**:
 
-| Đối tượng | Cần backup/snapshot gì? | Giới hạn rollback |
+| Asset | Backup/Snapshot Needed | Rollback Limitation |
 | --- | --- | --- |
-| Host OS/kernel | Snapshot/backup theo nhà cung cấp, config, boot entry | Downgrade kernel/OS cần quy trình OS, có thể phải reboot |
-| Docker Engine/runtime | Daemon config, package inventory và **backup dữ liệu** theo policy | Downgrade có thể không hỗ trợ nếu storage metadata đã thay |
-| Image ứng dụng | Digest/image cũ được giữ trong registry, release manifest | Rollback image không rollback schema/data |
-| Database/volume | Backup nhất quán, restore test, migration/replication state | Dữ liệu có thể không tương thích với binary cũ |
-| CI/build tooling | Builder config, policies, versions và cache strategy | Build cũ có thể phụ thuộc repo/registry không còn tồn tại |
-| TLS/secret/config | Versioned config/secret references và quyền | Phải bảo đảm không khôi phục secret đã bị thu hồi hoặc lộ |
+| Host OS/kernel | Vendor snapshot/backup, configs, boot entries | OS/kernel downgrades follow OS workflows and likely reboot |
+| Docker Engine/runtime | Daemon config, package inventory, and **data backups** per policy | Downgrades may fail if storage metadata changed |
+| Application image | Retain old digests in registry, release manifests | Rolling back an image does not roll back DB schemas/data |
+| Database/volumes | Consistent backups, restore tests, migration/replication state | Data written under new schema may break older binaries |
+| CI/build tooling | Builder configs, policies, versions, cache strategy | Old builds may fail if upstream repos/registries changed |
+| TLS/secrets/configs | Versioned config/secret refs and permissions | Never restore revoked or leaked secrets during rollback |
 
-### Không coi downgrade là kế hoạch duy nhất
+### Never Rely on Downgrades as the Sole Recovery Plan
 
-Nếu daemon nâng cấp làm thay đổi metadata nội bộ hoặc storage/image store, việc cài lại package version cũ **không nhất thiết khôi phục được hệ thống**. Recovery có thể phải dùng snapshot host hợp lệ, đưa workload sang node khác hoặc restore dữ liệu vào môi trường hỗ trợ.
+If a daemon upgrade alters internal storage/image-store metadata, reinstalling the older package **may fail to restore service**. Recovery may require valid host snapshots, shifting workloads to another node, or restoring data into a compatible environment.
 
-Với database, một schema migration không backward-compatible có thể khiến ứng dụng cũ không đọc được dữ liệu. Do đó thay đổi image phải có kế hoạch **expand/contract migration**, compatibility window hoặc bản sao dữ liệu có thể phục hồi.
+For databases, a non-backward-compatible schema migration stops old app binaries from working. Design **expand/contract migrations**, compatibility windows, or restorable backups beforehand.
 
-### Nhớ sự khác nhau giữa persistence và backup
+### Persistence Is Not Backup
 
-Named volume giúp dữ liệu sống qua việc recreate container trên cùng backend. Nó **không tự bảo vệ** trước lỗi disk/host, ransomware, thao tác `down -v` hoặc migration gây hỏng dữ liệu.
+Named volumes let data survive container recreates on the same backend, **yet offer zero protection** against host disk failures, ransomware, `down -v`, or buggy migrations.
 
-## 20. Lab an toàn: dựng candidate mới, không nâng cấp máy thật
+## 20. Safe Lab: Building a Fresh Candidate Without Modifying Your Real Machine
 
-Bài thực hành này chỉ làm việc với **một image thử nghiệm và container ngắn hạn**. Không gọi package upgrade cho Docker host, không sửa `daemon.json`, không restart `dockerd`, không dùng `--privileged`, không mount Docker socket và không xóa volumes của project khác.
+This exercise works strictly with a **short-lived test image and container**. Never run OS package upgrades on the Docker host, edit `daemon.json`, restart `dockerd`, use `--privileged`, mount the Docker socket, or touch other projects' volumes.
 
-**Yêu cầu:** Docker Engine hoặc Docker Desktop đang chạy Linux containers; quyền pull image `alpine:3.23`; một thư mục lab trống; tên image `patch-lab:candidate` chưa được dùng cho công việc khác. Nếu trùng tên, đổi tag **chỉ trong các lệnh lab**. Với remote Docker context, image được build/run trên daemon đã chọn.
+**Requirements:** Docker Engine or Docker Desktop running Linux containers; ability to pull `alpine:3.23`; an empty lab directory; unused tag `patch-lab:candidate` (rename **across all lab commands** if taken). With a remote Docker context, build/run occur on the selected daemon.
 
-### 20.1. Kiểm tra phiên bản đang dùng
+### 20.1. Check Active Versions
 
 ```bash
 docker context show
@@ -676,11 +676,11 @@ docker compose version
 docker info --format 'daemon={{.Name}} os={{.OperatingSystem}}'
 ```
 
-Ghi lại thông tin phục vụ lab. Không cần quyền root trên host chỉ để đọc những kết quả này nếu tài khoản Docker đã được cấp quyền.
+Record outputs for your lab notes. Reading these requires no host root privileges once your account can invoke Docker.
 
-### 20.2. Tạo `probe.sh`
+### 20.2. Create `probe.sh`
 
-Trong thư mục lab trống, tạo:
+Inside the empty lab directory:
 
 ```sh
 #!/bin/sh
@@ -699,9 +699,9 @@ test -r /etc/os-release
 echo "SMOKE_TEST=PASS"
 ```
 
-Script chỉ đọc metadata OS và in UID/GID. Không truy cập mạng, không ghi dữ liệu bền vững, không chạy database.
+The script only reads OS metadata and prints UID/GID—zero networking, zero persistent writes, zero databases.
 
-### 20.3. Tạo Dockerfile
+### 20.3. Create Dockerfile
 
 ```dockerfile
 # syntax=docker/dockerfile:1
@@ -715,16 +715,16 @@ USER 10001:10001
 ENTRYPOINT ["/bin/sh", "/usr/local/bin/probe.sh"]
 ```
 
-Ý nghĩa:
+Design notes:
 
-- `ARG BASE_IMAGE` cho phép đổi candidate base image có kiểm soát.
-- `COPY` chỉ sao chép file `probe.sh`, không kéo toàn bộ thư mục local vào image.
-- `USER 10001:10001` dùng numeric UID/GID không đặc quyền.
-- `ENTRYPOINT` chạy một phép thử đơn giản; image không có shell server cần expose port.
+- `ARG BASE_IMAGE` allows swapping candidate base images cleanly.
+- `COPY` copies only `probe.sh`, keeping unrelated local files out.
+- `USER 10001:10001` sets an unprivileged numeric UID/GID.
+- `ENTRYPOINT` runs a simple verification; no listening server or exposed port.
 
-Không dùng base image `latest` tùy ý khi phát hành thật. Lab dùng tag một dòng được hỗ trợ để dễ minh họa; production nên có digest policy.
+Never rely on floating `latest` base tags in real releases. The lab uses a supported branch tag for clarity; production requires digest policies.
 
-### 20.4. Thêm `.dockerignore`
+### 20.4. Add `.dockerignore`
 
 ```dockerignore
 .git
@@ -736,9 +736,9 @@ secrets/
 tmp/
 ```
 
-Mục đích là loại file ngoài ý định khỏi build context, không để secret/log/dev state lọt vào image.
+Prevents unintended files from entering the build context so secrets, logs, or dev state never leak into images.
 
-### 20.5. Build candidate với base được kiểm tra mới
+### 20.5. Build Candidate Against Freshly Checked Base
 
 ```bash
 docker build \
@@ -748,7 +748,7 @@ docker build \
   -t patch-lab:candidate .
 ```
 
-Quan sát image:
+Inspect the image:
 
 ```bash
 docker image inspect patch-lab:candidate \
@@ -759,9 +759,9 @@ docker history patch-lab:candidate
 docker buildx imagetools inspect alpine:3.23
 ```
 
-`imagetools inspect` hiển thị metadata manifest/index của image trên registry khi có kết nối/khả năng truy cập. Image tag và digest thực tế có thể thay đổi; **ghi nhận digest do registry trả về**, không copy một digest cố định từ ví dụ. `docker history` cho biết các bước image nhưng không phải chứng thực nguồn gốc.
+`imagetools inspect` displays registry manifest/index metadata when network/registry access allows. Tags and digests evolve; **record the live registry digest**, never copy fixed example strings. `docker history` lists build steps without proving provenance.
 
-### 20.6. Chạy thử dưới quyền hạn chế
+### 20.6. Test Under Restricted Privileges
 
 ```bash
 docker run --rm \
@@ -772,30 +772,30 @@ docker run --rm \
   patch-lab:candidate
 ```
 
-Kỳ vọng output mang tính minh họa:
+Illustrative expected output:
 
 ```text
-base_os=<phiên bản Alpine đang có trong image>
+base_os=<Alpine version inside image>
 uid=10001
 gid=10001
 SMOKE_TEST=PASS
 ```
 
-Tại sao các tùy chọn này phù hợp lab?
+Why these constraints fit the lab:
 
-- `--network none`: không cấp đường truy cập network cho smoke test.
-- `--read-only`: thử image không cần ghi vào root filesystem.
-- `--cap-drop ALL`: bỏ capabilities Linux không cần cho tác vụ đọc file.
-- `no-new-privileges`: chặn việc cấp đặc quyền mới qua một số cơ chế thực thi.
-- `--rm`: xóa container khi kết thúc, **không xóa image**.
+- `--network none`: removes network access for an offline smoke test.
+- `--read-only`: confirms the image needs zero writes to its rootfs.
+- `--cap-drop ALL`: drops Linux capabilities unneeded for file reads.
+- `no-new-privileges`: blocks privilege gains via exec.
+- `--rm`: removes the container upon exit **without deleting the image**.
 
-**Không kết luận “an toàn tuyệt đối” chỉ từ việc test này pass.** Đây là smoke test về tương thích với privilege restrictions, không phải quét CVE, fuzzing, kiểm tra kernel hoặc chứng minh runtime không thể bị khai thác.
+**Never conclude “completely secure” from this pass alone.** It checks compatibility with runtime privilege restrictions—not CVE scanning, fuzzing, kernel checks, or exploit immunity.
 
-### 20.7. Tùy chọn: đối chiếu image nền trước/sau bản vá
+### 20.7. Optional: Compare Before/After Base Digests
 
-Nếu nhóm đã có **digest cũ đã được phê duyệt và đang sử dụng** ở môi trường lab, có thể lưu thông tin của nó, rồi so với digest ứng viên mới. Không cần cố tình kéo một image đã biết có lỗ hổng nghiêm trọng chỉ để làm demo.
+If your team maintains an **approved baseline digest** in the lab environment, compare it against the new candidate digest. Never intentionally pull known critically vulnerable images just for a demo.
 
-Các trường cần so:
+Fields to compare:
 
 ```text
 Base repository/tag:
@@ -808,23 +808,23 @@ App smoke/integration results:
 Decision: approve / reject / exception
 ```
 
-Chỉ image ID khác nhau không phải bằng chứng mọi package đã được vá; việc xác minh cần dựa vào base digest, package inventory và security advisories tương ứng.
+Merely seeing a different image ID does not prove packages were patched; confirm base digests, package inventories, and security advisories.
 
-### 20.8. Cleanup có phạm vi
+### 20.8. Scoped Cleanup
 
-Sau khi xác minh tag `patch-lab:candidate` thuộc đúng bài lab và không còn container nào dùng nó:
+Once certain `patch-lab:candidate` belongs strictly to this lab and no container uses it:
 
 ```bash
 docker image rm patch-lab:candidate
 ```
 
-Không chạy `docker system prune -a --volumes`, không dọn builder cache chung và không gỡ base image được ứng dụng khác sử dụng. Docker có thể giữ các layers còn được image khác tham chiếu; đó là behavior bình thường của image store.
+Never run `docker system prune -a --volumes`, wipe shared builder caches, or remove base images needed by other workloads. Docker may retain layers referenced by other images—normal image-store behavior.
 
-## 21. Kiểm chứng sau khi nâng host/daemon ở môi trường staging
+## 21. Verification After Upgrading Host/Daemon in Staging
 
-Lab trên chỉ kiểm tra image candidate. Nếu thực sự cập nhật host OS hoặc Docker Engine trên môi trường **được phê duyệt**, cần một danh sách kiểm chứng khác:
+The lab above verified an image candidate. When actually updating host OS or Docker Engine in an **approved environment**, follow a distinct verification checklist:
 
-### Trước bảo trì
+### Pre-Maintenance
 
 ```bash
 docker context show
@@ -835,16 +835,16 @@ docker compose ls
 docker system df -v
 ```
 
-Lưu inventory ở nơi được bảo vệ và xem xét dữ liệu nhạy cảm. Lệnh `docker info` có thể hiển thị cấu hình/đường dẫn của daemon; không công bố nguyên output không kiểm soát.
+Store inventories securely and scrub sensitive data. `docker info` can expose daemon configs/paths; never publish raw output uncontrolled.
 
-### Sau bảo trì
+### Post-Maintenance
 
 ```bash
-# Trên chính Linux daemon host:
+# On the Linux daemon host itself:
 uname -r
 cat /etc/os-release
 
-# Từ CLI có context đúng:
+# From CLI with matching context:
 docker version
 docker info --format 'name={{.Name}} driver={{.Driver}}'
 docker compose version
@@ -852,90 +852,90 @@ docker buildx version
 docker ps --format 'name={{.Names}} image={{.Image}} status={{.Status}}'
 ```
 
-Ngoài command-level verification, kiểm tra:
+Beyond CLI checks, verify:
 
-- Daemon start/stop containers, network DNS và published ports.
-- Pull/build image qua registry, proxy/TLS và CA trust.
-- Mounts/volumes, read/write permissions và rootless/user namespaces.
-- Healthcheck/readiness, logs và metrics/alerts.
-- App business smoke tests qua đúng ingress, bao gồm auth và database.
-- Tính nhất quán dữ liệu và kết nối với các dịch vụ phụ thuộc.
-- Phiên bản runtime/library patch thực sự được sử dụng.
-- Không có lỗi kernel, storage driver, firewall hoặc containerd/runc bất thường.
+- Starting/stopping containers, network DNS, and published ports.
+- Pulling/building through registries, proxies/TLS, and CA trust.
+- Mounts/volumes, read/write permissions, and rootless/user namespaces.
+- Healthchecks/readiness, logs, and metrics/alerts.
+- App business smoke tests through real ingress, including auth and DB.
+- Data consistency and downstream service connectivity.
+- Actual patched runtime/library versions in use.
+- No unexpected kernel, storage driver, firewall, or `containerd`/`runc` errors.
 
-Nếu sau cập nhật daemon mà `docker version` không kết nối server được, **không tự xóa image store/volumes**. Thu log service và kernel, kiểm tra config/version compatibility rồi dùng runbook phục hồi.
+If `docker version` fails to connect after a daemon upgrade, **never delete image stores or volumes**. Pull service and kernel logs, check config/version compatibility, and follow your recovery runbook.
 
-## 22. Phân biệt hai loại rollout cần lịch riêng
+## 22. Distinguishing Rollout Types Requiring Separate Schedules
 
-| Loại thay đổi | Đối tượng trực tiếp | Có thể cần restart/reboot gì? | Kết quả cần thấy |
+| Change Type | Direct Target | Potential Restart/Reboot Needed | Verification Outcome |
 | --- | --- | --- | --- |
-| **Host OS userspace patch** | Packages trên daemon host | Process sử dụng package có thể phải restart; tùy bản vá | Host package/version đã đổi và process liên quan dùng bản mới |
-| **Kernel/security module patch** | Kernel/driver/kernel modules | Thường cần reboot hoặc live patch hợp lệ | Host đang dùng kernel/fix đã xác minh |
-| **Docker Engine/containerd/runc patch** | Daemon/runtime | Có thể restart daemon/process liên quan; downtime tùy cấu hình | Daemon version và container lifecycle tests pass |
-| **Docker Desktop update** | Desktop app/backend VM/tooling | Có thể restart Desktop/VM; tác động file sharing/network | Desktop + engine/tool versions đúng, dev workloads pass |
-| **Base image OS patch** | Image userspace layers | **Rebuild + redeploy/recreate container** | Container image digest và packages đã đổi |
-| **Application dependency patch** | Dependency graph/source | Rebuild + redeploy/recreate | Dependency/lockfile versions và tests đạt |
-| **CI builder/tooling patch** | Buildx/BuildKit/runner plugins | Có thể recreate builder hoặc job runner | Build output/policies/provenance còn đúng |
+| **Host OS userspace patch** | Daemon host packages | Processes using patched libs may need restarts | Host package/version updated and active in processes |
+| **Kernel/security module patch** | Kernel/drivers/modules | Typically reboot or valid live patch | Host runs verified patched kernel/fix |
+| **Docker Engine/containerd/runc patch** | Daemon/runtime | Daemon/runtime restarts; downtime depends on config | Daemon version and container lifecycle tests pass |
+| **Docker Desktop update** | Desktop app/VM/tooling | Desktop/VM restarts; affects file sharing/network | Desktop + Engine/tool versions updated; dev workloads pass |
+| **Base image OS patch** | Image userspace layers | **Rebuild + redeploy/recreate container** | Running container digest and packages updated |
+| **App dependency patch** | Dependency graph/source | Rebuild + redeploy/recreate | Dependency/lockfile versions updated and tests pass |
+| **CI builder/tooling patch** | Buildx/BuildKit/runner plugins | Recreate builders or job runners | Build outputs/policies/provenance remain valid |
 
-Một đợt “patch Tuesday” có thể bao gồm nhiều hàng trong bảng, nhưng **bằng chứng của hàng này không được dùng thay cho hàng khác**.
+A single “patch Tuesday” may span multiple rows, yet **evidence from one row never substitutes for another**.
 
-## 23. Khi có lỗ hổng đang bị khai thác: xử lý khẩn có kỷ luật
+## 23. Disciplined Emergency Response for Actively Exploited Vulnerabilities
 
-Nếu có advisory nghiêm trọng với bằng chứng đang bị khai thác:
+When facing a severe advisory with active exploitation:
 
-1. **Xác định tài sản bị ảnh hưởng thực sự:** host kernel, daemon/runtime, image dependency, registry hay builder? Liệt kê owners.
-2. **Giảm phơi nhiễm nếu chưa thể vá ngay:** tắt tính năng dễ bị khai thác, hạn chế ingress/egress, bỏ privileges dư thừa, cô lập runner hoặc node theo quy trình tổ chức.
-3. **Xác minh bản vá:** vendor advisory, fixed versions, package revisions và tính tương thích của môi trường mục tiêu.
-4. **Ưu tiên node canary/staging** với các test cần thiết, rút ngắn nhưng không bỏ các kiểm tra bảo vệ dữ liệu.
-5. **Tổ chức rollout khẩn:** kế hoạch downtime/traffic drain, backup, người trực, phê duyệt change nếu bắt buộc, khả năng rollback.
-6. **Ghi nhận runtime evidence:** host/daemon version, image digest, app health, scan kết quả, số máy đã và chưa vá.
-7. **Đóng ngoại lệ có thời hạn:** nếu không thể vá một hệ thống, cần mitigation, owner, expiry và giám sát đặc biệt.
-8. **Post-incident review:** tìm nguyên nhân chậm phát hiện, chậm rebuild hoặc deployment drift.
+1. **Identify actually affected assets:** host kernel, daemon/runtime, image dependency, registry, or builder? List owners.
+2. **Shrink exposure while patches build:** disable vulnerable features, tighten ingress/egress, drop unneeded privileges, isolate runners/nodes per policy.
+3. **Verify the fix:** vendor advisories, fixed versions, package revisions, target compatibility.
+4. **Prioritize canary/staging** with essential tests—accelerate without skipping data-safety checks.
+5. **Coordinate emergency rollout:** downtime/drain plan, backups, on-call staff, emergency change approvals, rollback readiness.
+6. **Capture live runtime evidence:** host/daemon versions, image digests, app health, scan results, patched vs. pending hosts.
+7. **Bound unpatched exceptions:** assign mitigations, owners, expiry dates, and heightened monitoring.
+8. **Post-incident review:** diagnose slow detection, slow rebuilds, or deployment drift.
 
-Không nên thực hiện một “fix nhanh” không rõ hậu quả như mở Docker daemon TCP không xác thực, thêm `--privileged` cho container hoặc xóa volumes chỉ để updater chạy thành công. Những thay đổi này có thể tăng rủi ro vượt lợi ích của bản vá.
+Never apply reckless “quick fixes” like opening unauthenticated Docker TCP endpoints, adding `--privileged`, or wiping volumes just to force an updater through. Those raise risk higher than the vulnerability itself.
 
-## 24. Troubleshooting thường gặp
+## 24. Common Troubleshooting
 
 ```mermaid
 flowchart TD
-    A["Sau patch vẫn có CVE / runtime lỗi"] --> B{"CVE thuộc lớp nào?"}
-    B -->|"Host/kernel"| C["Kiểm tra OS package, booted kernel, advisory"]
-    B -->|"Daemon/runtime"| D["Kiểm tra dockerd/containerd/runc package và service"]
-    B -->|"Image/dependency"| E["Kiểm tra build inputs, base digest, scan và running image ID"]
-    C --> F{"Bản vá đã có hiệu lực?"}
+    A["Post-patch CVE still reported / runtime error"] --> B{"Which layer holds CVE?"}
+    B -->|"Host/kernel"| C["Check OS packages, booted kernel, advisory"]
+    B -->|"Daemon/runtime"| D["Check dockerd/containerd/runc packages & services"]
+    B -->|"Image/dependency"| E["Check build inputs, base digest, scan, running image ID"]
+    C --> F{"Patch actually live?"}
     D --> F
     E --> F
-    F -->|"Không"| G["Hoàn tất update/reboot/recreate theo plan"]
-    F -->|"Có"| H["Đối chiếu scanner, backport, package path, residual risk"]
-    G --> I["Test health/data/security trên staging"]
+    F -->|"No"| G["Finish update/reboot/recreate per plan"]
+    F -->|"Yes"| H["Check scanner, backports, package paths, residual risk"]
+    G --> I["Run staging health/data/security tests"]
     H --> I
-    I --> J["Ghi bằng chứng/exception hoặc rollback"]
+    I --> J["Record evidence/exception or roll back"]
 ```
 
-| Triệu chứng | Nguyên nhân có thể | Điều cần kiểm tra |
+| Symptom | Possible Cause | What to Check |
 | --- | --- | --- |
-| Host đã `apt upgrade` nhưng scanner image vẫn báo CVE | Host packages khác image userspace | Rebuild image từ base/dependency đã vá, scan artifact mới |
-| `docker pull` base xong nhưng app vẫn dùng bản cũ | App image chưa rebuild, container chưa recreate | Dockerfile, image ID/digest của running container |
-| `--no-cache` rồi base digest vẫn cũ | Base tag pin digest cũ, không dùng `--pull`, registry chưa có bản mới | Dockerfile `FROM`, registry manifest, advisory |
-| Base digest đổi nhưng CVE vẫn còn | Thư viện app/transitive dependency chưa đổi hoặc fix chưa được phát hành | SBOM, package graph, scanner database/advisory |
-| Scanner vẫn báo lỗi dù distro đã backport fix | Phiên bản upstream không phản ánh distro revision | Vendor advisory/security tracker và package release |
-| `docker version` client mới nhưng daemon cũ | CLI và server ở hai máy/context khác nhau | `docker context show`, Client/Server versions |
-| Docker Engine nâng xong không start | Daemon config cũ, dependencies, storage/network compatibility | Logs, release notes, package versions, rollback plan |
-| Containers dừng khi nâng daemon | Live-restore không bật/không hỗ trợ tình huống đó | Daemon restart mode, policy, platform support |
-| Container còn chạy nhưng logs bị chặn khi daemon lâu không có | Live-restore logging pipe có giới hạn | Daemon recovery/logging behavior; không coi zero downtime |
-| Kernel package mới nhưng `uname -r` cũ | Chưa reboot hoặc live patch chưa có hiệu lực | Booted kernel, reboot plan, live patch status |
-| Desktop đã cập nhật nhưng volume không thấy | Backend/VM/context hoặc data location đổi | Context, volumes metadata, Docker Desktop recovery/backup |
-| Base nâng minor rồi app crash | ABI/runtime, native dependency, CA/path khác | Staging smoke, architecture, package/OS release notes |
-| Nâng image nhưng DB schema lỗi | Migration thiếu hoặc không tương thích | Schema version, backup, migration/rollback |
-| `docker compose restart` không dùng image mới | Restart container cũ | `docker compose up` sau build/pull theo kế hoạch |
-| CI pass nhưng production lỗi | Network/secrets/cgroup/volume/kernel hoặc architecture khác | Runtime contract và staging tương đương |
-| Mất kết nối tới registry khi update | Proxy/DNS/TLS/CA/firewall sai | Kiểm tra context, certificate, auth, mirror |
-| Package update làm hết disk | Cache/layers mới, filesystem gần đầy | `df -h`/`df -i` trên host; `docker system df -v`; dọn có chọn lọc |
-| Rollback image không khôi phục data | Schema/data migration không đảo ngược | Database backup/restore và compatibility policy |
-| Scan có findings nhưng image runtime chưa có package | Package chỉ có ở build stage hoặc metadata khác | Scan đúng artifact/platform, SBOM, stage analysis |
-| Hai nodes cùng tag nhưng image khác | Mutable tag, pull timing, registry mirror khác | Digest thực ở từng node và release manifest |
+| Host ran `apt upgrade` yet image scanner still reports CVE | Host packages differ from image userspace | Rebuild image from patched base/deps; scan new artifact |
+| Pulled new base yet app runs old version | App image un-rebuilt; container un-recreated | Dockerfile, running container's image ID/digest |
+| `--no-cache` built with old base digest | Base pinned old digest, omitted `--pull`, registry un-updated | Dockerfile `FROM`, registry manifest, advisory |
+| Base digest changed yet CVE persists | App/transitive dependency unchanged or fix unreleased | SBOM, package graph, scanner DB/advisory |
+| Scanner flags CVE despite distro backport | Upstream version ignores distro revision | Vendor security tracker and package release |
+| `docker version` shows new client yet old daemon | CLI and server on different machines/contexts | `docker context show`, Client/Server versions |
+| Docker Engine fails to start post-upgrade | Stale daemon config, dependencies, storage/network compatibility | Logs, release notes, package versions, rollback plan |
+| Containers stop during daemon upgrade | Live-restore off or scenario unsupported | Daemon restart mode, policy, platform support |
+| Running container logs block while daemon down | Live-restore log pipe buffer filled | Daemon recovery/logging behavior; never assume zero downtime |
+| New kernel package installed yet `uname -r` unchanged | Pending reboot or inactive live patch | Booted kernel, reboot schedule, live patch status |
+| Desktop updated yet volumes missing | Switched backend/VM/context or data path | Context, volume metadata, Desktop backups/recovery |
+| Minor base upgrade crashes app | ABI/runtime, native libs, CA/path differences | Staging smoke tests, architecture, release notes |
+| Upgraded image fails DB schema | Missing or incompatible migration | Schema version, backups, migration/rollback |
+| `docker compose restart` skips new image | Restarted existing container | Run `docker compose up` after planned build/pull |
+| CI passes yet prod fails | Different network/secrets/cgroups/volumes/kernel/arch | Runtime contract and prod-parity staging |
+| Registry unreachable during update | Wrong proxy/DNS/TLS/CA/firewall | Context, certificates, auth, mirrors |
+| Updates exhaust disk | New caches/layers, nearly full filesystem | Host `df -h`/`df -i`, `docker system df -v`, selective cleanup |
+| Image rollback fails to restore data | Irreversible schema/data migration | DB backups/restore and compatibility policies |
+| Scan flags package absent from runtime image | Package existed only in build stage or stale metadata | Scan exact runtime artifact/platform, SBOM, stage analysis |
+| Two nodes running same tag behave differently | Mutable tag, pull timing, divergent mirrors | Live digests on each node and release manifest |
 
-### Điều tra không phá dữ liệu
+### Non-Destructive Diagnostics
 
 ```bash
 docker context show
@@ -948,181 +948,181 @@ docker image ls --digests
 docker system df -v
 ```
 
-Các lệnh này chỉ giúp thu thập trạng thái; chọn đúng project/context và lọc secrets trước khi chia sẻ. **Không dùng `docker system prune --volumes` như phản xạ đầu tiên khi nâng cấp lỗi.**
+These commands only gather state; target the right project/context and redact secrets before sharing. **Never run `docker system prune --volumes` reflexively when an upgrade fails.**
 
-## 25. Mẫu runbook cho một đợt cập nhật có kiểm soát
+## 25. Controlled Update Runbook Template
 
 ```text
 CHANGE: SECURITY_PATCH_<RELEASE_ID>
 
 1. DISCOVER
-   - Host/service owners, OS/kernel/daemon/build tool versions
+   - Host/service owners; OS/kernel/daemon/build tool versions
    - Image base digest, app dependencies, SBOM, running image ID
-   - Vulnerability/advisory và mức phơi nhiễm
+   - Vulnerability/advisory and exposure scope
 
 2. DECIDE
    - Fix target (host / daemon / runtime / base / app)
-   - Version/digest đã chọn, support matrix
-   - Deadline theo rủi ro và maintenance window
-   - Thời gian gián đoạn dự kiến, người phê duyệt, người trực
+   - Chosen version/digest, support matrix
+   - Risk-based deadline and maintenance window
+   - Expected outage window, approver, on-call engineer
 
 3. PROTECT
-   - Backup + restore test cho dữ liệu quan trọng
-   - Giữ release artifact cũ; xác định rollback limitations
-   - Xác nhận đủ capacity, network và đường quản trị thay thế
+   - Backups + restore tests for critical data
+   - Retain old release artifacts; note rollback constraints
+   - Confirm capacity, network, and alternate management paths
 
 4. BUILD & TEST
-   - Clean/reproducible build inputs, base update
-   - SBOM/CVE/provenance/signature policy
-   - Unit/integration/security tests, staging smoke
+   - Clean/reproducible build inputs, base bump
+   - SBOM/CVE/provenance/signature policy gates
+   - Unit/integration/security tests, staging smoke tests
    - DB migration/backward compatibility
 
 5. ROLL OUT
-   - Canary hoặc maintenance theo failure domains
-   - Drain traffic và apply update/recreate
+   - Canary or maintenance by failure domain
+   - Drain traffic and apply update/recreate
    - Verify host kernel / daemon version / image digest
 
 6. OBSERVE
    - Readiness, error rates, latency, logs, security alerts
-   - Data consistency, storage và resource pressure
-   - Quyết định go/no-go, rollback theo tiêu chí
+   - Data consistency, storage, resource pressure
+   - Go/no-go decision; roll back per criteria
 
 7. CLOSE
-   - Ghi bằng chứng trạng thái thực, exception có owner/expiry
-   - Hẹn kiểm tra lại base/dependencies theo chu kỳ
+   - Record live evidence; log exceptions with owner/expiry
+   - Schedule next base/dependency review cycle
 ```
 
-Mẫu này áp dụng được cho quy mô nhỏ với Compose (có phần thủ công) hoặc cluster có automation. **Không có bước “nâng tất cả bất kể tình trạng”**. Đối tượng được vá, phạm vi ảnh hưởng và bằng chứng sau rollout phải rõ ràng.
+This scales from small Compose setups (partially manual) to automated clusters. **There is no step saying “upgrade everything blindly.”** Target assets, blast radius, and post-rollout evidence must stay explicit.
 
-## 26. Checklist nhanh trước, trong và sau bảo trì
+## 26. Quick Pre-, During-, and Post-Maintenance Checklists
 
-### Trước khi đổi phiên bản
+### Before Version Changes
 
-- [ ] Đã xác nhận host/daemon/Compose context **đúng môi trường**.
-- [ ] Đã ghi OS/kernel, Engine/containerd/runc và plugins đang dùng.
-- [ ] Đã biết image digest/base digest/lockfile và các CVEs liên quan.
-- [ ] Đã kiểm tra ngày hết hỗ trợ của OS/base/runtime.
-- [ ] Đã đọc advisories/release notes và compatibility/deprecation notes.
-- [ ] Đã phân loại dữ liệu: named volumes, bind mounts, external DB, backup.
-- [ ] Đã có backup **kiểm tra khôi phục được** khi thay đổi rủi ro.
-- [ ] Đã có staging/canary và runbook maintenance/rollback.
-- [ ] Đã xác định maintenance owner, thời gian, cảnh báo và người xác nhận.
-- [ ] Đã kiểm tra capacity/disk/CPU/RAM/network và kế hoạch traffic drain.
+- [ ] Confirmed target host/daemon/Compose context **matches the right environment**.
+- [ ] Recorded current OS/kernel, Engine/`containerd`/`runc`, and plugins.
+- [ ] Identified image digests/base digests/lockfiles and relevant CVEs.
+- [ ] Checked OS/base/runtime end-of-support dates.
+- [ ] Read advisories, release notes, compatibility/deprecation notices.
+- [ ] Classified data: named volumes, bind mounts, external DBs, backups.
+- [ ] Verified backups **are restorable** ahead of risky changes.
+- [ ] Prepared staging/canary validation and maintenance/rollback runbooks.
+- [ ] Assigned maintenance owner, window, alert silencing/monitoring, and approver.
+- [ ] Checked disk/CPU/RAM/network capacity and traffic-drain plans.
 
-### Trong triển khai
+### During Rollout
 
-- [ ] Đã cập nhật **đúng lớp** bị ảnh hưởng: host, daemon/runtime, image/dependency.
-- [ ] Base/digest và artifact được build từ nguồn đã review.
-- [ ] Test/scan/policy đã chạy trên **artifact sẽ triển khai**.
-- [ ] Dữ liệu nghiệp vụ không bị xóa khi recreate hoặc upgrade.
-- [ ] Containers được recreate khi image/config thực sự đổi.
-- [ ] Có cơ chế dừng rollout nếu health/SLO xấu đi.
+- [ ] Patched the **exact affected layer**: host, daemon/runtime, image/dependencies.
+- [ ] Built bases/digests and artifacts from reviewed sources.
+- [ ] Ran tests/scans/policies on the **actual deployed artifact**.
+- [ ] Preserved business data during recreates and upgrades.
+- [ ] Recreated containers whenever images/configs changed.
+- [ ] Maintained halt triggers if health/SLOs degrade.
 
-### Sau triển khai
+### After Rollout
 
-- [ ] Host đã boot kernel/fix mong đợi hoặc live patch được chứng minh.
-- [ ] Docker daemon/runtime/tool version phản ánh bản đã nâng.
-- [ ] Running container thực sự tham chiếu image mới đã phê duyệt.
-- [ ] Healthcheck, ingress, TLS, DNS, volumes và app smoke tests pass.
-- [ ] Scanner/SBOM/advisory xác nhận lỗi mục tiêu đã xử lý hoặc được chấp nhận rủi ro có hồ sơ.
-- [ ] Logs/metrics/alerts không phát hiện regression.
-- [ ] Change ticket có evidence, owner, date và lịch rà soát tiếp theo.
+- [ ] Host booted expected kernel or verified live patch active.
+- [ ] Docker daemon/runtime/tool versions reflect upgraded release.
+- [ ] Running containers reference the approved new image.
+- [ ] Healthchecks, ingress, TLS, DNS, volumes, and app smoke tests pass.
+- [ ] Scanners/SBOMs/advisories confirm target flaw fixed or documented as accepted risk.
+- [ ] Logs/metrics/alerts show no regressions.
+- [ ] Change ticket closed with evidence, owner, date, and next review schedule.
 
-## 27. Những hiểu nhầm phổ biến
+## 27. Common Misconceptions
 
-| Nhận định | Đúng hay sai? | Giải thích |
+| Statement | True or False? | Explanation |
 | --- | --- | --- |
-| “Update Linux host thì packages trong image cũ tự được vá.” | **Sai** | Host OS và image userspace là hai lớp khác nhau |
-| “Đổi base image là đã patch kernel.” | **Sai** | Linux containers dùng kernel host |
-| “Pull image mới là container đang chạy tự nâng version.” | **Sai** | Phải recreate/rollout |
-| “`docker compose restart` triển khai image mới.” | **Sai** | Restart container cũ, không đổi image ID |
-| “`docker build --no-cache` luôn kéo base mới nhất.” | **Sai** | Cần `--pull` nếu dùng mutable base tag |
-| “`--pull --no-cache` đảm bảo image byte-for-byte reproducible.” | **Sai** | Còn tag/dependencies/platform/timestamp/toolchain |
-| “Pin digest là sẽ tự nhận security updates.” | **Sai** | Digest không đổi, phải nâng có kiểm soát |
-| “Digest xác minh được nghĩa image sạch và được tin cậy.” | **Sai** | Digest chỉ xác định nội dung; cần trust/provenance/policy |
-| “CVE High luôn đồng nghĩa có thể khai thác trực tiếp.” | **Sai** | Cần đánh giá context, reachability, fixed version, backport |
-| “Không có CVE scan result nghĩa không có lỗ hổng.” | **Sai** | Có giới hạn tri thức/phạm vi scanner |
-| “Bật `live-restore` thì mọi nâng cấp Docker không downtime.” | **Sai** | Có giới hạn release/config/logging, không bảo vệ reboot host |
-| “Cập nhật Docker Desktop vá mọi Linux image trong máy.” | **Sai** | Image phải rebuild riêng |
-| “Cập nhật Docker CLI là cập nhật remote daemon.” | **Sai** | CLI và daemon có thể ở hai máy |
-| “Chạy `apt upgrade` trong running container là patch bền vững.” | **Sai** | Chỉ sửa writable layer riêng, mất tính tái lập |
-| “Đã có named volume thì không cần backup trước upgrade.” | **Sai** | Volume không bảo vệ khỏi lỗi host/data/migration |
-| “Rollback container cũng rollback database schema.” | **Sai** | Dữ liệu có vòng đời riêng |
-| “Có ba replicas cùng host thì có HA khi reboot host.” | **Sai** | Cùng failure domain |
-| “Một lệnh package update thành công là đã hoàn tất change.” | **Sai** | Cần running version, health, security và data verification |
-| “Build stage không nằm trong runtime image nên không cần vá.” | **Sai** | Build pipeline vẫn là bề mặt supply chain |
-| “Lệnh prune là bước bắt buộc khi update Docker Engine.” | **Sai** | Có thể phá dữ liệu/images cần giữ |
+| “Updating the Linux host automatically patches packages inside old images.” | **False** | Host OS and image userspace are separate layers |
+| “Changing the base image patches the kernel.” | **False** | Linux containers share the host kernel |
+| “Pulling a new image automatically upgrades running containers.” | **False** | Must recreate/roll out |
+| “`docker compose restart` deploys the new image.” | **False** | Restarts the old container without changing its image ID |
+| “`docker build --no-cache` always pulls the latest base.” | **False** | Need `--pull` when using mutable base tags |
+| “`--pull --no-cache` guarantees byte-for-byte reproducible images.” | **False** | Mutable tags, dependencies, platforms, timestamps, and toolchains vary |
+| “Pinning a digest automatically fetches security updates.” | **False** | Digests never move; bump intentionally |
+| “A verified digest proves the image is clean and trustworthy.” | **False** | Digests only identify content; trust/provenance/policy still apply |
+| “Every High CVE is immediately remotely exploitable.” | **False** | Must evaluate context, reachability, fixed versions, backports |
+| “Zero CVE scan findings means zero vulnerabilities.” | **False** | Scanners have knowledge and scope limits |
+| “Enabling `live-restore` gives zero-downtime for every Docker upgrade.” | **False** | Limited by release jumps, config changes, log pipes, and host reboots |
+| “Updating Docker Desktop patches every local Linux image.” | **False** | Images must be rebuilt separately |
+| “Updating Docker CLI upgrades the remote daemon.” | **False** | CLI and daemon can reside on separate hosts |
+| “Running `apt upgrade` inside a running container is a lasting patch.” | **False** | Mutates only a disposable writable layer; breaks reproducibility |
+| “Using named volumes removes the need for backups before upgrades.” | **False** | Volumes do not protect against host faults, human error, or bad migrations |
+| “Rolling back the container image rolls back database schemas.” | **False** | Data has its own lifecycle |
+| “Three replicas on one host provide HA across host reboots.” | **False** | Single failure domain |
+| “A successful package install command closes the change.” | **False** | Needs live version, health, security, and data verification |
+| “Build stages aren't in runtime images so they never need patching.” | **False** | Build pipelines remain a supply-chain attack surface |
+| “Running prune is mandatory when upgrading Docker Engine.” | **False** | Can wipe data/images you wanted to keep |
 
-## 28. Câu hỏi và bài tập tự kiểm tra
+## 28. Self-Check Questions and Exercises
 
-**Bài 1 – Xác định lớp.** Linux host có kernel CVE nghiêm trọng; ứng dụng dùng `alpine:3.23` mới nhất. Vì sao base image mới không đủ để kết luận lỗ hổng đã được sửa?
+**Exercise 1 – Layer Identification.** A Linux host has a critical kernel CVE; the app uses the newest `alpine:3.23`. Why is the fresh base image insufficient to mark the flaw resolved?
 
-**Bài 2 – Image cũ.** Distro của host đã cập nhật OpenSSL, nhưng scan image API vẫn phát hiện OpenSSL có CVE. Bạn sẽ kiểm tra và cập nhật ở đâu?
+**Exercise 2 – Stale Image.** The host distro updated OpenSSL, yet scanning the API image still detects a vulnerable OpenSSL CVE. Where should you inspect and update?
 
-**Bài 3 – CLI/daemon.** `docker version` hiển thị Client 29.x nhưng Server 28.x qua remote context. Có thể khẳng định daemon đã nâng lên 29.x không? Cần xem thêm điều gì?
+**Exercise 3 – CLI vs. Daemon.** `docker version` shows Client 29.x and Server 28.x over a remote context. Has the daemon upgraded to 29.x? What else should you check?
 
-**Bài 4 – Mutable tag.** `FROM python:3.13-alpine` được build hai lần cách nhau một tháng với `--pull --no-cache`. Image IDs khác nhau. Liệt kê ít nhất bốn nguyên nhân có thể và cách thu bằng chứng.
+**Exercise 4 – Mutable Tags.** `FROM python:3.13-alpine` builds twice a month apart using `--pull --no-cache` and yields different image IDs. List at least four reasons and how to capture evidence.
 
-**Bài 5 – Digest pinning.** Team pin base bằng digest để bảo đảm tái lập nhưng suốt một năm không đổi digest. Rủi ro gì xảy ra? Hãy đề xuất một quy trình nhận bản vá mà vẫn review được thay đổi.
+**Exercise 5 – Digest Pinning.** A team pins a base by digest for reproducibility and leaves it untouched for a year. What risk accumulates? Propose a workflow receiving patches with change review.
 
-**Bài 6 – Docker daemon maintenance.** Production chạy Compose trên một Linux host; admin dự định nâng Engine và reboot kernel ngay giữa giờ cao điểm. Vì sao `live-restore` không phải giải pháp đủ? Cần tổ chức thế nào?
+**Exercise 6 – Daemon Maintenance.** Production runs Compose on one Linux host; an admin plans to upgrade Engine and reboot the kernel mid-peak. Why is `live-restore` insufficient, and how should this be run?
 
-**Bài 7 – Application vulnerability.** Trình quét báo CVE trong dependency pip; `docker build --pull --no-cache` xong vẫn còn. Bạn sẽ kiểm tra điều gì trong lockfile và dependency graph?
+**Exercise 7 – App Vulnerabilities.** A scanner flags a pip CVE; rebuilding with `docker build --pull --no-cache` leaves it present. What should you inspect in lockfiles and the dependency graph?
 
-**Bài 8 – Backport.** Scanner so package version upstream rồi báo CVE, nhưng distro advisory nói bản package đã được backport fix. Làm sao phân biệt false positive với rủi ro chưa xử lý?
+**Exercise 8 – Backports.** A scanner compares upstream versions and flags a CVE, yet the distro advisory states a backport patch is included. How do you distinguish a false positive from real exposure?
 
-**Bài 9 – Docker Desktop.** Người dùng Windows đã cập nhật Docker Desktop. Có thể tuyên bố containers Node đang dùng image cũ đã được vá dependency không? Vì sao?
+**Exercise 9 – Docker Desktop.** A Windows user updated Docker Desktop. Can you claim Node containers running old images now have patched dependencies? Why?
 
-**Bài 10 – Image deploy.** CI đã đẩy image có digest mới lên registry nhưng `docker compose restart api` trên server vẫn chạy image ID cũ. Lệnh/kiểm tra nào cần dùng?
+**Exercise 10 – Image Rollout.** CI pushed a new digest to the registry, yet `docker compose restart api` on the server still runs the old image ID. Which commands/checks fix and confirm?
 
-**Bài 11 – Data/rollback.** App mới có DB migration chỉ hỗ trợ schema mới. Vì sao rollback image về digest cũ có thể không khôi phục service?
+**Exercise 11 – Data & Rollback.** A new release ran a forward-only DB migration. Why can rolling back the image digest fail to restore service?
 
-**Bài 12 – Risk priority.** Một lỗ hổng container escape trên shared host đang có exploit và một CVE thư viện chỉ trong build stage không thể truy cập network. Bạn ưu tiên điều gì và dựa trên bằng chứng nào?
+**Exercise 12 – Risk Prioritization.** Compare an actively exploited container-escape flaw on a shared host against a library CVE confined to an offline build stage. How do you prioritize and with what evidence?
 
-**Bài 13 – Lab.** Lệnh `docker run --network none --read-only --cap-drop ALL --security-opt no-new-privileges ...` trả `SMOKE_TEST=PASS`. Điều này chứng minh gì? Không chứng minh gì?
+**Exercise 13 – Lab.** `docker run --network none --read-only --cap-drop ALL --security-opt no-new-privileges ...` prints `SMOKE_TEST=PASS`. What does this prove and what does it not prove?
 
-**Bài 14 – Multi-host.** Dịch vụ có ba replicas trong Compose nhưng tất cả trên một node. Nếu phải reboot node để vá kernel, có thể cam kết không downtime không? Phương án kiến trúc nào cần thêm?
+**Exercise 14 – Multi-Host.** A Compose service runs three replicas, all on one node. When rebooting that node for a kernel patch, can you promise zero downtime? What architecture is missing?
 
-**Bài 15 – Quy trình.** Một đội đóng ticket ngay khi `apt install docker-ce` thành công. Hãy liệt kê tối thiểu sáu bằng chứng nên kiểm tra trước khi đóng.
+**Exercise 15 – Process.** A team closes a patch ticket as soon as `apt install docker-ce` succeeds. List at least six pieces of evidence required before closing.
 
-**Bài 16 – Emergency patch.** Lỗ hổng OS runtime chưa có fix, nhưng service đang internet-facing. Nêu các biện pháp giảm phơi nhiễm và cách quản lý ngoại lệ tạm thời.
+**Exercise 16 – Emergency Patching.** An OS runtime flaw lacks a patch yet affects an Internet-facing service. List exposure-reduction measures and how to govern a temporary exception.
 
-### Đáp án định hướng
+### Answer Guide
 
-1. CVE thuộc host kernel mà Linux container dùng chung. Phải cập nhật/fix kernel host, xác minh booted kernel/live patch và kiểm tra vận hành.
-2. Kiểm tra SBOM/package và Dockerfile base image của API; rebuild base/app từ bản đã vá, scan lại và recreate containers.
-3. Không. Client và Server độc lập; kiểm tra Docker context, daemon/server version, package origin và host được quản lý.
-4. Mutable base tag/digest, dependency repo, build args, timestamp/toolchain, architecture hoặc builder khác. Ghi base manifest digest, lockfiles, platform và build provenance.
-5. Pinned base không nhận fix mới. Dùng dependency update PR, security advisories/Scout, CI rebuild/scan/test và rollout digest mới.
-6. Live-restore không bảo vệ kernel reboot, không bảo đảm qua mọi loại daemon upgrades. Cần maintenance, backup, traffic drain/host redundancy, compatibility test và recovery plan.
-7. Pip lockfile có thể giữ vulnerable version; upgrade dependency và transitive graph, rebuild/test/scan, đối chiếu khả năng import/runtime.
-8. Đọc distro security tracker/package revision và advisory fixed version, xác nhận scanner có nhận diện backport không, ghi evidence/exception đúng.
-9. Không. Desktop update khác với immutable application images; phải cập nhật Node/base/dependencies, rebuild/redeploy và xác minh.
-10. Pull/kiểm chứng registry digest, cập nhật Compose reference nếu cần, dùng `docker compose up -d` để recreate; inspect image ID/digest đang chạy.
-11. Binary cũ có thể không tương thích schema mới; rollback cần kế hoạch migration backward-compatible hoặc restore data phù hợp.
-12. Ưu tiên host escape có bằng chứng khai thác, mức phơi nhiễm và tác động lớn; build-stage finding vẫn cần đánh giá quyền/chuỗi cung ứng nhưng scope khác.
-13. Chứng minh image chạy được với những runtime restrictions trong phép thử đơn giản, không chứng minh mọi CVE đã sửa, app production đúng hoặc kernel an toàn.
-14. Không; cả ba cùng mất khi reboot. Cần replicas trên failure domains khác, ingress/load balancing và data strategy phù hợp.
-15. Xác minh daemon đang chạy đúng version, kernel/OS fix nếu liên quan, container image version, health/ports/storage, logs, smoke tests, security scan và backup/rollback.
-16. Hạn chế ingress/egress, tắt feature, giảm quyền, cô lập workload, giám sát; exception có owner, deadline, mitigation và rà soát khi có fix.
+1. The CVE lies in the shared host kernel. Patch/update the host kernel, verify booted kernel/live patch, and test operations.
+2. Inspect the API's SBOM/packages and Dockerfile base image; rebuild base/app from patched versions, re-scan, and recreate containers.
+3. No. Client and Server are independent; verify Docker context, daemon/server version, package source, and target host.
+4. Mutable base tags/digests, upstream dependency repos, build args, timestamps/toolchains, architecture, or builder differences. Record base manifest digests, lockfiles, platforms, and build provenance.
+5. Pinned bases receive no automatic fixes. Use dependency-update PRs, advisories/Scout, CI rebuild/scan/tests, and controlled digest bumps.
+6. Live-restore does not protect kernel reboots or arbitrary daemon upgrades. Schedule maintenance, take backups, drain/use multi-host redundancy, compatibility-test, and prepare recovery.
+7. Lockfiles pin vulnerable versions; upgrade dependencies/transitive graph, rebuild/test/scan, and evaluate runtime reachability.
+8. Check distro security trackers/package revisions and advisory fixed versions, confirm whether the scanner parses backports, and record evidence/exceptions cleanly.
+9. No. Desktop updates do not mutate existing app images; update Node/base/deps, rebuild/redeploy, and verify.
+10. Pull/verify registry digest, update Compose ref if needed, run `docker compose up -d` to recreate, and inspect live image ID/digest.
+11. Older binaries can break against newer schemas; plan backward-compatible migrations or matching data restores.
+12. Prioritize the actively exploited host escape due to exposure and blast radius; still assess build-stage supply-chain/runner privileges separately.
+13. Proves compatibility with simple runtime restrictions in a basic probe; does not prove zero CVEs, production readiness, or kernel safety.
+14. No; all three stop on reboot. Distribute replicas across failure domains with load balancing and matching data strategies.
+15. Verify daemon running target version, active OS/kernel fix, live container image versions, health/ports/storage, logs, smoke tests, scans, and backup/rollback readiness.
+16. Restrict ingress/egress, disable risky features, drop privileges, isolate workloads, monitor closely; track exception with owner, deadline, mitigations, and re-review once patched.
 
-## Tài liệu tham khảo
+## References
 
-- [Docker Docs – Building best practices](https://docs.docker.com/build/building/best-practices/): rebuild thường xuyên, `--pull`, `--no-cache` và pin base digest.
-- [Docker Docs – Install/upgrade Docker Engine on Ubuntu](https://docs.docker.com/engine/install/ubuntu/): nguồn packages và quy trình nâng Engine theo repo được hỗ trợ.
-- [Docker Docs – Live restore](https://docs.docker.com/engine/daemon/live-restore/): điều kiện, giới hạn khi nâng daemon, logging và Swarm.
-- [Docker Docs – Restart policies](https://docs.docker.com/engine/containers/start-containers-automatically/): phân biệt restart policy và live restore.
-- [Docker Docs – Docker Desktop release notes](https://docs.docker.com/desktop/release-notes/): thay đổi và security fixes theo Desktop releases.
-- [Docker Docs – Docker Desktop settings and maintenance](https://docs.docker.com/desktop/settings-and-maintenance/settings/): cập nhật Desktop qua giao diện/cấu hình.
-- [Docker Docs – Compose CLI](https://docs.docker.com/reference/cli/docker/compose/): triển khai image/config và xem containers.
-- [Docker Docs – Docker Scout](https://docs.docker.com/scout/): SBOM, CVE evaluation, base image recommendations và policy.
-- [Docker Docs – Docker Rootless mode](https://docs.docker.com/engine/security/rootless/): giảm đặc quyền daemon/containers và giới hạn hỗ trợ.
-- [Docker Docs – Dockerfile best practices](https://docs.docker.com/build/building/best-practices/): build context, dependency, multi-stage và image tối giản.
+- [Docker Docs – Building best practices](https://docs.docker.com/build/building/best-practices/): frequent rebuilds, `--pull`, `--no-cache`, and base digest pinning.
+- [Docker Docs – Install/upgrade Docker Engine on Ubuntu](https://docs.docker.com/engine/install/ubuntu/): package sources and supported Engine upgrade workflows.
+- [Docker Docs – Live restore](https://docs.docker.com/engine/daemon/live-restore/): prerequisites, upgrade caveats, logging limits, and Swarm behavior.
+- [Docker Docs – Restart policies](https://docs.docker.com/engine/containers/start-containers-automatically/): distinguishing restart policies from live restore.
+- [Docker Docs – Docker Desktop release notes](https://docs.docker.com/desktop/release-notes/): Desktop changes and security fixes per release.
+- [Docker Docs – Docker Desktop settings and maintenance](https://docs.docker.com/desktop/settings-and-maintenance/settings/): updating Desktop via UI and settings.
+- [Docker Docs – Compose CLI](https://docs.docker.com/reference/cli/docker/compose/): deploying images/configs and inspecting containers.
+- [Docker Docs – Docker Scout](https://docs.docker.com/scout/): SBOMs, CVE evaluation, base image recommendations, and policies.
+- [Docker Docs – Docker Rootless mode](https://docs.docker.com/engine/security/rootless/): reducing daemon/container privileges and support boundaries.
+- [Docker Docs – Dockerfile best practices](https://docs.docker.com/build/building/best-practices/): build contexts, dependencies, multi-stage builds, and minimal images.
 
-## Kết luận
+## Conclusion
 
-**Cập nhật an toàn cho Docker là một chương trình thay đổi liên tục, không phải một lệnh nâng cấp.** Host OS/kernel, Docker Engine/containerd/runc, Desktop/BuildKit/Compose, base image và thư viện ứng dụng có vòng đời khác nhau. Bản vá chỉ có hiệu lực khi đúng thành phần đã thay, daemon/kernel hoặc container thật sự dùng phiên bản mới và ứng dụng vẫn đạt yêu cầu về sức khỏe, bảo mật và tính nhất quán dữ liệu.
+**Safe Docker patching is a continuous change program, never a single upgrade command.** Host OS/kernels, Docker Engine/`containerd`/`runc`, Desktop/BuildKit/Compose, base images, and app libraries each follow separate lifecycles. Patches take effect only when the exact vulnerable component is updated, the daemon/kernel/container actually executes the new release, and health, security, and data integrity remain verified.
 
-Cần tổ chức inventory, vulnerability triage theo rủi ro, lịch thường kỳ và kênh vá khẩn; sau đó build từ đầu vào được kiểm soát, pin và nâng base digests qua quy trình review, scan/SBOM/test, staging/canary, rollout theo failure domain và kiểm chứng trạng thái runtime. Đặc biệt, **`--pull` không tự sửa container**, **`--no-cache` không vá kernel**, **`live-restore` không bảo đảm qua reboot**, và **rollback image không đồng nghĩa rollback dữ liệu**.
+Maintain inventories, risk-based triage, regular cycles plus emergency fast tracks, controlled build inputs, digest pinning with reviewed bumps, SBOM/scan/test gates, staging/canary rollouts by failure domain, and live runtime checks. Remember: **`--pull` does not update running containers**, **`--no-cache` does not patch the kernel**, **`live-restore` does not survive reboots**, and **image rollbacks do not roll back data**.
 
-Khi mỗi change có owner, thời hạn, phiên bản mục tiêu, dữ liệu được bảo vệ, kế hoạch gián đoạn/khôi phục và bằng chứng sau triển khai, bạn có thể rút ngắn thời gian phơi nhiễm lỗ hổng mà vẫn kiểm soát chất lượng dịch vụ và an toàn chuỗi cung ứng.
+When every change carries an owner, deadline, target version, protected data plan, outage/recovery strategy, and post-deploy evidence, you shrink vulnerability exposure windows while safeguarding service quality and supply-chain integrity.

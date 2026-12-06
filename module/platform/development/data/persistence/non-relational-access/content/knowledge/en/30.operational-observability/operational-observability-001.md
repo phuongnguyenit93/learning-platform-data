@@ -1,76 +1,76 @@
-# Ghi nhận thời gian kết nối, chờ tài nguyên và thực thi thao tác
+# Recording Connection Time, Resource Wait Time, and Operation Execution Time
 
-Một yêu cầu đọc dữ liệu bị chậm không nhất thiết do cơ sở dữ liệu xử lý câu truy vấn chậm. Ứng dụng Java có thể đang chờ lấy kết nối từ pool, chờ thread xử lý, tạo kết nối mới qua mạng, thực hiện xác thực, chờ trả lời từ database hoặc giải mã kết quả. Nếu chỉ đo tổng thời gian gọi repository, đội vận hành biết thao tác chậm nhưng khó xác định cần sửa ở đâu.
+A slow data read request is not necessarily caused by the database executing the query slowly. A Java application may be waiting to acquire a connection from the pool, waiting for a worker thread, opening a new network connection, performing authentication, waiting for a response from the database, or decoding the result. If you only measure the total repository call duration, the operations team knows the operation is slow but struggles to identify where to fix it.
 
-Trong chương **Quan sát vận hành**, bài học này tập trung vào cách **ghi nhận thời gian kết nối, chờ tài nguyên và thực thi thao tác** cho module **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS**. Các kỹ thuật được áp dụng khi ứng dụng Java làm việc với **MongoDB** (document), **Redis** (key-value), **Cassandra** (wide-column) và **Neo4j** (graph). Ngoài phép đo, bài học giải thích mốc đo chính xác, cách liên kết metric với trace/log và cách tránh kết luận sai từ dữ liệu quan sát.
+In the **Operational Observability** chapter, this lesson focuses on how to **record connection time, resource wait time, and operation execution time** for the **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS** module. The techniques apply when a Java application works with **MongoDB** (document), **Redis** (key-value), **Cassandra** (wide-column), and **Neo4j** (graph). Beyond the measurements themselves, the lesson explains the exact measurement boundaries, how to correlate metrics with traces/logs, and how to avoid drawing wrong conclusions from observability data.
 
-## 1. Chia một thao tác thành các mốc thời gian
+## 1. Breaking an Operation into Time Checkpoints
 
-Xét API đọc hồ sơ sản phẩm từ MongoDB, hoặc đọc một key từ Redis. Trong thực tế, mỗi yêu cầu có thể đi qua nhiều giai đoạn:
+Consider an API reading a product profile from MongoDB, or reading a key from Redis. In practice, each request can pass through several stages:
 
 ~~~text
-  Người dùng          Ứng dụng Java                Driver / Pool           Database
+  User                Java Application             Driver / Pool           Database
        │                     │                            │                    │
   t0 ──┼──► HTTP request ────►│                            │                    │
-       │                     ├─ nhận request, kiểm tra ───┐ │                    │
-  t1   │                     ├─ bắt đầu gọi repository   │ │                    │
-       │                     ├─ có thể chờ executor      │ │                    │
-  t2   │                     ├─ checkout connection ─────┼►│                    │
-       │                     │                            ├─ chờ pool / tạo mới │
-  t3   │                     │                            ├─ connection sẵn sàng
-  t4   │                     │                            ├─ gửi command ──────►│
-  t5   │                     │                            │       server nhận   │
-  t6   │                     │                            │       server xong   │
-  t7   │                     │                            │◄──── phản hồi ─────┤
-  t8   │                     │◄─ decode / xử lý kết quả ──┤                    │
+       │                     ├─ receive request, validate ─┐ │                    │
+  t1   │                     ├─ start repository call      │ │                    │
+       │                     ├─ may wait for executor      │ │                    │
+  t2   │                     ├─ checkout connection ──────┼►│                    │
+       │                     │                            ├─ wait pool / create │
+  t3   │                     │                            ├─ connection ready
+  t4   │                     │                            ├─ send command ──────►│
+  t5   │                     │                            │       server receives│
+  t6   │                     │                            │       server finishes│
+  t7   │                     │                            │◄──── response ───────┤
+  t8   │                     │◄─ decode / process result ──┤                    │
   t9 ◄─┼── HTTP response ────┤                            │                    │
 ~~~
 
-Các mốc trên là **mô hình lý tưởng để phân tích**, không phải mọi driver đều phát sự kiện tương ứng. Ví dụ, driver có thể ghép nhiều request trên một kết nối, tạo kết nối trước khi có yêu cầu mới hoặc tự gửi thêm lệnh nội bộ để duy trì topology. Cần chỉ rõ mỗi metric được lấy từ **đâu**, cho **đối tượng nào** và bắt đầu/kết thúc ở **sự kiện nào**.
+The checkpoints above are an **idealized model for analysis**; not every driver emits corresponding events. For example, a driver may multiplex multiple requests over a single connection, create connections before new requests arrive, or send internal commands on its own to maintain topology. You need to specify clearly **where** each metric is captured, **for which target/entity**, and at **which events** it starts and ends.
 
-| Đại lượng | Mốc bắt đầu → kết thúc | Phản ánh điều gì? |
+| Quantity | Start → End Checkpoints | What Does It Reflect? |
 | --- | --- | --- |
-| **API end-to-end** | t0 → t9 | Trải nghiệm của client, gồm network, middleware, business logic và NoSQL |
-| **Repository/driver call** | t1 → t8 | Thời gian chờ và thực thi mà lời gọi Java quan sát được |
-| **Chờ lấy connection (pool acquisition)** | t2 → t3 | Thời gian xin một connection đủ điều kiện để dùng, có thể gồm chờ và tạo mới |
-| **Command round-trip phía client** | t4 → t7 | Gửi lệnh, network, xử lý server và nhận phản hồi |
-| **Server execution** | t5 → t6 | Phần thực thi mà server thực sự ghi nhận, nếu engine hỗ trợ |
-| **Tạo kết nối vật lý** | bắt đầu connect → connection sẵn sàng | DNS, TCP, TLS, xác thực/handshake... tùy driver và cách đặt mốc |
+| **API end-to-end** | t0 → t9 | Client experience, including network, middleware, business logic, and NoSQL |
+| **Repository/driver call** | t1 → t8 | Wait and execution time observed by the Java call |
+| **Connection acquisition (pool acquisition)** | t2 → t3 | Time spent requesting an eligible connection to use, which may include waiting and creating a new one |
+| **Client-side command round-trip** | t4 → t7 | Sending the command, network, server processing, and receiving the response |
+| **Server execution** | t5 → t6 | The execution portion actually recorded by the server, if the engine supports it |
+| **Physical connection establishment** | connect start → connection ready | DNS, TCP, TLS, auth/handshake, etc., depending on the driver and checkpoint placement |
 
-**Không cộng trực tiếp các giá trị trên để tính tổng:** repository call có thể bao gồm pool acquisition và command round-trip; quá trình tạo connection vật lý có thể nằm trong pool acquisition; một request có thể phát nhiều command. Các khoảng có thể chồng lấn, và percentile như p95 của từng khoảng cũng không cộng được thành p95 của thao tác tổng.
+**Do not directly sum the values above to compute a total:** a repository call may include pool acquisition and command round-trip; physical connection establishment may occur inside pool acquisition; a single request may issue multiple commands. Intervals can overlap, and percentiles such as p95 of individual intervals cannot be summed to obtain the p95 of the overall operation.
 
-Để biết **tổng thời gian** của một request, đo từ đầu đến cuối request. Để biết **chậm ở đâu**, bổ sung các mốc phía trong và đối chiếu trên cùng trace hoặc cùng cửa sổ thời gian.
+To know the **total duration** of a request, measure from the beginning to the end of the request. To know **where it is slow**, add inner checkpoints and correlate them on the same trace or within the same time window.
 
-## 2. Ghi nhận thời gian kết nối: phân biệt tạo mới và tái sử dụng
+## 2. Recording Connection Time: Distinguishing New Creation from Reuse
 
-Một kết nối mạng mới thường phải qua một số bước, tùy giao thức:
+A new network connection typically goes through several steps, depending on the protocol:
 
-1. Phân giải tên miền hoặc chọn địa chỉ máy chủ (DNS, service discovery, topology discovery).
-2. Thiết lập TCP hoặc transport tương đương.
-3. Thỏa thuận TLS nếu bật mã hóa.
-4. Xác thực, handshake và thương lượng phiên bản giao thức.
-5. Đưa connection vào trạng thái có thể xử lý lệnh; một số driver kiểm tra trạng thái máy chủ hoặc chọn node trước đó.
+1. Domain name resolution or server address selection (DNS, service discovery, topology discovery).
+2. Establishing TCP or an equivalent transport.
+3. TLS negotiation if encryption is enabled.
+4. Authentication, handshake, and protocol version negotiation.
+5. Bringing the connection into a state ready to handle commands; some drivers check server status or select a node beforehand.
 
-Thời gian **connect** cần được định nghĩa rõ: bắt đầu từ lúc ứng dụng yêu cầu tạo connection, hay chỉ tính TCP handshake? Nếu chỉ ghi vòng quanh constructor của client, kết quả thường sai vì nhiều Java driver **khởi tạo kết nối lười (lazy)** hoặc tự mở kết nối nền sau khi object client được tạo.
+The **connect** duration must be clearly defined: does it start when the application requests connection creation, or does it only count the TCP handshake? Wrapping only the client constructor usually produces wrong results because many Java drivers **initialize connections lazily** or open connections in the background after the client object is constructed.
 
-Những metric nên theo dõi:
+Recommended metrics to track:
 
-| Metric gợi ý | Loại | Cách giải thích |
+| Suggested Metric | Type | Explanation |
 | --- | --- | --- |
-| **connection.establish.duration** | Histogram/Timer | Phân bố thời gian tạo kết nối mới đến khi có thể dùng |
-| **connection.establish.attempts** | Counter | Số lần thử tạo mới, phân loại thành công/thất bại |
-| **connection.active / idle / in_use** | Gauge | Kết nối đang hoạt động, nhàn rỗi, đang được giữ |
-| **connection.reconnects** | Counter | Số lần phải nối lại sau gián đoạn |
-| **connection.failures** | Counter | Kết nối bị từ chối, hết thời gian chờ, lỗi TLS/authentication |
-| **pool.acquire.duration** | Histogram/Timer | Thời gian một operation chờ lấy kết nối phù hợp để dùng |
+| **connection.establish.duration** | Histogram/Timer | Distribution of time to create a new connection until it is usable |
+| **connection.establish.attempts** | Counter | Number of new connection attempts, classified by success/failure |
+| **connection.active / idle / in_use** | Gauge | Active, idle, and currently held connections |
+| **connection.reconnects** | Counter | Number of reconnections after disruption |
+| **connection.failures** | Counter | Connection refused, timed out, TLS/authentication errors |
+| **pool.acquire.duration** | Histogram/Timer | Time an operation waits to acquire a suitable connection for use |
 
-**Điểm cần chú ý:** thời gian **lấy connection từ pool** không đồng nhất với thời gian **tạo kết nối mạng mới**. Pool có sẵn kết nối nhàn rỗi thường cho thời gian acquisition rất ngắn; khi pool cạn, acquisition tăng dù không có kết nối mới nào được tạo. Ngược lại, một connection được tạo lại sau network failure có thể tốn nhiều thời gian ngay cả khi không có nhiều yêu cầu đồng thời.
+**Key point:** the time to **acquire a connection from the pool** is not the same as the time to **create a new network connection**. A pool with idle connections available typically yields very short acquisition times; when the pool is exhausted, acquisition increases even though no new connections are created. Conversely, a connection recreated after a network failure can take a long time even when concurrency is low.
 
-Với Redis, nhiều ứng dụng dùng Lettuce thông qua một kết nối được chia sẻ và có thể multiplex nhiều command, không có bước checkout cho mỗi lệnh. Khi đó, chỉ gắn nhãn **pool wait** nếu ứng dụng thực sự cấu hình pool và driver/ứng dụng phát sự kiện chờ pool. Với Cassandra, các kết nối driver thường phục vụ nhiều request đồng thời; cần quan sát in-flight requests và giới hạn kênh thay vì giả định mỗi request phải mượn riêng một connection. Neo4j và MongoDB có cơ chế quản lý kết nối riêng, nhưng tên metric/sự kiện cụ thể còn phụ thuộc phiên bản driver.
+With Redis, many applications use Lettuce through a shared connection that can multiplex multiple commands, without a checkout step per command. In that case, only label **pool wait** if the application actually configures a pool and the driver/application emits pool wait events. With Cassandra, driver connections usually serve multiple concurrent requests; observe in-flight requests and channel limits instead of assuming each request borrows an exclusive connection. Neo4j and MongoDB have their own connection management mechanisms, and specific metric/event names depend on the driver version.
 
-### Ví dụ đo lần tạo kết nối Redis với Lettuce
+### Example: Measuring Redis Connection Establishment with Lettuce
 
-Đo trực tiếp lời gọi thiết lập kết nối thực tế, thay vì đo thời gian tạo object client:
+Measure the actual connection-establishing call directly, rather than measuring client object creation:
 
 ~~~java
 import io.lettuce.core.RedisClient;
@@ -101,92 +101,92 @@ public final class RedisConnectionExample {
 }
 ~~~
 
-Hàm này đo **thời gian trả về của lời gọi connect đồng bộ**, bao gồm các bước mà Lettuce thực hiện trong lời gọi đó. Nó không tách riêng DNS, TCP và TLS; nếu cần phân rã, dùng sự kiện kết nối, tracing mạng hoặc metric do thư viện cung cấp. Sau khi tạo, nên **tái sử dụng và đóng connection theo vòng đời ứng dụng**, tránh mở một connection cho mỗi request chỉ để lấy số liệu. Code minh họa không thể hiện cấu hình retry, timeout, TLS hoặc cách quản lý vòng đời toàn bộ client.
+This method measures **the return time of the synchronous connect call**, including the steps Lettuce performs inside that call. It does not separate DNS, TCP, and TLS; if decomposition is needed, use connection events, network tracing, or library-provided metrics. Once created, you should **reuse and close the connection according to the application lifecycle**, avoiding opening a connection per request just to gather metrics. This illustrative code does not show retry configuration, timeouts, TLS, or full client lifecycle management.
 
-## 3. Đo thời gian chờ tài nguyên
+## 3. Measuring Resource Wait Time
 
-Thời gian chờ không chỉ nằm ở connection pool. Một operation có thể bị xếp hàng tại nhiều điểm:
+Wait time does not occur only in the connection pool. An operation can be queued at several points:
 
-- **HTTP worker / event loop:** request đã vào ứng dụng nhưng chưa được xử lý hoặc bị block event loop.
-- **Executor/task queue:** một tác vụ đọc/ghi chờ thread Java hoặc giới hạn concurrency.
-- **Connection pool:** driver đang đợi một connection khả dụng, hoặc đợi tạo kết nối mới.
-- **In-flight limit / request throttler:** driver giới hạn số command đồng thời theo node/kênh.
-- **Rate limiter và backpressure:** ứng dụng chủ động chờ để tránh quá tải.
-- **Server side:** lệnh có thể đợi CPU, disk I/O, lock, scheduler, memory hoặc quorum/replica.
+- **HTTP worker / event loop:** the request has entered the application but has not been processed yet, or the event loop is blocked.
+- **Executor/task queue:** a read/write task waits for a Java thread or a concurrency limit.
+- **Connection pool:** the driver is waiting for an available connection, or waiting for a new connection to be created.
+- **In-flight limit / request throttler:** the driver limits concurrent commands per node/channel.
+- **Rate limiter and backpressure:** the application actively waits to prevent overload.
+- **Server side:** the command may wait on CPU, disk I/O, locks, scheduler, memory, or quorum/replicas.
 
-Mỗi điểm đợi cần có **hai mốc sự kiện**, chẳng hạn “checkout started” và “checkout completed/failed”. Lấy chênh lệch bằng đồng hồ monotonic như **System.nanoTime()** trong cùng tiến trình. Thời gian lấy resource phải ghi cả trường hợp timeout/thất bại; nếu chỉ ghi lần lấy thành công, biểu đồ p95 có thể trông tốt hơn thực tế đúng lúc pool bị nghẽn.
+Each wait point needs **two event checkpoints**, such as "checkout started" and "checkout completed/failed". Take the difference using a monotonic clock like **System.nanoTime()** within the same process. Resource acquisition time must record timeout/failure cases as well; if only successful acquisitions are recorded, the p95 chart can look better than reality precisely when the pool is congested.
 
-| Chỉ số nên có | Ý nghĩa khi đọc cùng nhau |
+| Recommended Indicator | Meaning When Read Together |
 | --- | --- |
-| **wait.duration** theo resource | p50/p95/p99 của thời gian chờ, tách kết quả |
-| **waiters** | Số operation hiện đang chờ ở thời điểm lấy mẫu |
-| **active/in_use và idle** | Mức sử dụng pool; pool hết idle cùng số waiters tăng là tín hiệu đáng chú ý |
-| **configured.max / queue.capacity** | Giới hạn đặt ra, cần gắn cùng dashboard để biết đã chạm ngưỡng chưa |
-| **timeout / reject / throttled rate** | Bao nhiêu yêu cầu không lấy được tài nguyên kịp thời |
-| **in_flight** | Số command đang thực thi hoặc chờ phản hồi phía driver |
+| **wait.duration** by resource | p50/p95/p99 of wait time, split by outcome |
+| **waiters** | Number of operations currently waiting at sample time |
+| **active/in_use and idle** | Pool utilization; zero idle alongside rising waiters is a notable signal |
+| **configured.max / queue.capacity** | Configured limit, which should be shown on the dashboard to see whether thresholds are reached |
+| **timeout / reject / throttled rate** | How many requests failed to acquire the resource in time |
+| **in_flight** | Number of commands currently executing or awaiting a response on the driver side |
 
-Ví dụ: active connections đạt tối đa, idle = 0, pool acquisition p95 tăng từ 2 ms lên 180 ms nhưng command round-trip vẫn ở mức 20 ms. Dữ liệu chỉ ra nghẽn chủ yếu ở **phía chờ connection**. Khi đó, phải kiểm tra số thao tác đồng thời, thời gian giữ connection, giới hạn pool và rò rỉ tài nguyên; thêm index vào database khó xử lý trực tiếp điểm nghẽn này.
+For example: active connections hit maximum, idle = 0, pool acquisition p95 increases from 2 ms to 180 ms, while command round-trip remains at 20 ms. The data indicates the bottleneck is primarily on the **connection wait side**. In this case, inspect concurrency, connection hold times, pool limits, and resource leaks; adding a database index is unlikely to directly fix this bottleneck.
 
-Không nên mặc định tăng pool size. Nếu server đã bão hòa, nhiều connection hơn có thể làm tăng contention và p99. Cần kiểm chứng bottleneck bằng biểu đồ concurrency, queue, thời gian command và tài nguyên database.
+Do not increase pool size by default. If the server is already saturated, more connections can increase contention and p99. Verify the bottleneck using concurrency charts, queues, command durations, and database resources.
 
-### Với API bất đồng bộ (async/reactive)
+### For Asynchronous APIs (async/reactive)
 
-Vòng đời đo phải bám theo **kết quả hoàn tất**, không chỉ đo thời gian tạo Future/Publisher:
+The measurement lifecycle must track **completion**, not just the creation of a Future/Publisher:
 
 ~~~text
-Sai:   start → gọi repository.findAsync() → nhận Future → stop
-Đúng:  start → gọi repository.findAsync() → Future hoàn tất/lỗi → stop
+Wrong:   start → call repository.findAsync() → receive Future → stop
+Right:   start → call repository.findAsync() → Future completes/fails → stop
 
-Sai:   start → tạo Publisher → stop
-Đúng:  start khi subscribe → stream nhận kết quả cuối/error/cancel → stop
+Wrong:   start → create Publisher → stop
+Right:   start on subscribe → stream receives final result/error/cancel → stop
 ~~~
 
-Hãy thống nhất quy ước: với dữ liệu streaming, đo **time to first item** và **time to completion** riêng. Việc hủy subscribe cần phân loại riêng với lỗi. Ngoài ra, một request có thể hoàn tất sau nhiều lần retry; cần đo tổng thời gian **logical request** và số lần **attempt** để phát hiện tải khuếch đại.
+Keep conventions consistent: for streaming data, measure **time to first item** and **time to completion** separately. Subscription cancellation should be classified separately from errors. In addition, a single request may complete after multiple retries; measure both total **logical request** duration and **attempt** count to detect load amplification.
 
-## 4. Ghi nhận thời gian thực thi thao tác: client nhìn thấy gì, server nhìn thấy gì?
+## 4. Recording Operation Execution Time: What Does the Client See vs. What Does the Server See?
 
-Trong mọi hệ quản trị NoSQL, độ trễ phía client thường dài hơn hoặc khác độ trễ server vì còn network, serialization, queue, backpressure, xử lý kết quả và retry. Cần chỉ rõ metric nào là **command RTT**, metric nào là **server execution**.
+In every NoSQL system, client-side latency is typically longer than or different from server latency because of network, serialization, queuing, backpressure, result processing, and retries. Always specify which metric is **command RTT** and which is **server execution**.
 
-| Nguồn tín hiệu | Phạm vi quan sát | Cách dùng đúng |
+| Signal Source | Observation Scope | Proper Usage |
 | --- | --- | --- |
-| **Timer quanh lời gọi Java** | Tổng thời gian lời gọi driver đã bọc, thường gồm acquisition, network, decode | Đo trải nghiệm từ repository; tách từng thao tác nghiệp vụ |
-| **Driver command/request listener hoặc metric** | Thời gian một command/attempt hoặc chờ pool, tùy API driver | Xem chi tiết driver; kiểm tra mốc bắt đầu/kết thúc của thư viện |
-| **Server metric/profiler/log** | Thực thi trong engine, CPU/I/O/lock/index/replication | Phân biệt chậm do database với chờ bên client |
-| **Distributed tracing** | Quan hệ nhân quả giữa HTTP, repository, cache, DB và retry | Truy vết request chậm, với chú ý clock và sampling |
+| **Timer around Java call** | Total duration of the wrapped driver call, usually including acquisition, network, and decoding | Measure repository-level experience; separate business operations |
+| **Driver command/request listener or metric** | Duration of a single command/attempt or pool wait, depending on the driver API | Inspect driver details; verify the library's start/end boundaries |
+| **Server metrics/profiler/logs** | In-engine execution, CPU/I/O/locks/indexes/replication | Distinguish slow database execution from client-side waiting |
+| **Distributed tracing** | Causal relationship across HTTP, repository, cache, DB, and retries | Trace slow requests, paying attention to clocks and sampling |
 
-Một số điểm riêng cho từng engine:
+Engine-specific notes:
 
 **MongoDB**
 
-- Driver Java có **command monitoring** và **connection pool monitoring** để theo dõi lệnh và sự kiện checkout. Chú ý event command có thể không bao quát thời gian chờ trong pool.
-- Metric server như số connection, số operation, ticket/queue, I/O; profiler và explain giúp điều tra truy vấn chậm, nhưng profiler có chi phí nên phải chọn lọc khi dùng ở production.
-- Độ trễ với read preference, read/write concern, retry và việc chọn node trong replica set cần phân tích theo cấu hình thực tế. Không đánh đồng thời gian thực thi trên primary với tổng thời gian client chờ đủ điều kiện write concern.
+- The Java Driver provides **command monitoring** and **connection pool monitoring** to track commands and checkout events. Note that command events may not cover pool wait time.
+- Server metrics such as connection count, operation count, tickets/queues, and I/O, along with profiler and explain, help investigate slow queries, but the profiler has overhead and must be used selectively in production.
+- Latency under read preference, read/write concern, retries, and node selection in a replica set must be analyzed according to actual configuration. Do not equate execution time on the primary with the total time the client waits to satisfy a write concern.
 
 **Redis**
 
-- Quan sát thời gian trả lời command từ Lettuce/Jedis (nếu driver phát metric), event loop, reconnect, pool (nếu bật) và độ trễ network.
-- Đọc thêm CPU, memory, eviction, expired keys, blocked clients, slow commands và latency events phía Redis. Redis server báo command nhanh không có nghĩa Java không chờ event loop hoặc network.
-- Với pipeline/batch, phân biệt thời gian **cả batch** và thời gian từng command; tổng latency batch không bằng tổng RTT của từng lệnh do các lệnh có thể gửi nối tiếp mà không chờ từng phản hồi.
+- Observe command response time from Lettuce/Jedis (if the driver emits metrics), event loop, reconnects, pool (if enabled), and network latency.
+- Also inspect CPU, memory, eviction, expired keys, blocked clients, slow commands, and latency events on the Redis side. A fast command reported by the Redis server does not mean Java is not waiting on the event loop or network.
+- For pipelines/batches, distinguish **whole-batch** duration from individual command duration; total batch latency does not equal the sum of individual command RTTs because commands can be sent sequentially without waiting for each response.
 
 **Cassandra**
 
-- Driver Java thường có metric theo request/node, in-flight requests, connection và lỗi; kiểm tra request throttler, timeout, speculative execution và số lần retry.
-- Kết quả còn chịu ảnh hưởng consistency level, coordinator, phân bố partition, compaction, tombstone và repair. Không quy thời gian chờ nhiều replica thành chi phí của riêng một node.
-- Khi có speculative execution, một logical read có thể tạo nhiều attempt; phải liên hệ attempt với cùng request logic để tính đúng tỷ lệ lỗi và thời gian quan sát được.
+- The Java Driver typically provides per-request/per-node metrics, in-flight requests, connections, and errors; check the request throttler, timeouts, speculative execution, and retry counts.
+- Results are also affected by consistency level, coordinator, partition distribution, compaction, tombstones, and repair. Do not attribute the time spent waiting on multiple replicas to a single node's cost.
+- When speculative execution is enabled, one logical read can generate multiple attempts; link attempts to the same logical request to accurately compute error rates and observed latency.
 
 **Neo4j**
 
-- Đo acquisition của connection trong Bolt driver, thời gian bắt đầu session/transaction và thời gian query đến khi tiêu thụ kết quả.
-- Với kết quả dạng stream, **thời gian lấy record đầu tiên** khác **thời gian consume hết records**. Chỉ gọi run() nhưng chưa consume result có thể bỏ sót phần lớn thời gian truy xuất.
-- Dùng query log, execution plan hoặc PROFILE trong môi trường thích hợp để xem scan, traversal, index và db hits. Kế hoạch truy vấn phải được xem cùng kích thước graph và độ phân nhánh.
+- Measure connection acquisition in the Bolt driver, session/transaction start time, and query duration through result consumption.
+- With streaming results, **time to first record** differs from **time to consume all records**. Calling only `run()` without consuming the result can miss most of the retrieval time.
+- Use query logs, execution plans, or `PROFILE` in an appropriate environment to inspect scans, traversals, indexes, and db hits. Query plans must be interpreted alongside graph size and branching factor.
 
-Không coi tên metric ở bảng này là một API chung cho cả bốn driver: từng thư viện và phiên bản có callback, tên và phạm vi timing riêng. Khi thiết kế adapter quan sát, ghi kèm **nguồn và định nghĩa của từng metric** để đội vận hành biết chính xác nó chứa những pha nào.
+Do not treat the metric names in this table as a common API across all four drivers: each library and version has its own callbacks, names, and timing scopes. When designing an observability adapter, document the **source and definition of each metric** so the operations team knows exactly which phases it includes.
 
-## 5. Thiết kế metric theo nguyên tắc đo có thể đối chiếu
+## 5. Designing Metrics for Comparable Measurements
 
-Một bộ metric tối thiểu có thể chuẩn hóa tại lớp quan sát của ứng dụng:
+A minimal metric set can be standardized at the application's observability layer:
 
-| Metric nội bộ gợi ý | Type | Tag nên dùng (giá trị hữu hạn) |
+| Suggested Internal Metric | Type | Recommended Tags (bounded values) |
 | --- | --- | --- |
 | **nosql.phase.duration** | Histogram/Timer | engine, operation, phase, outcome |
 | **nosql.operations.total** | Counter | engine, operation, outcome |
@@ -197,20 +197,20 @@ Một bộ metric tối thiểu có thể chuẩn hóa tại lớp quan sát c�
 | **nosql.connection.reconnects** | Counter | engine, reason |
 | **nosql.operation.in_flight** | Gauge | engine, operation |
 
-Ví dụ danh sách phase ổn định: **connection_establish**, **pool_acquire**, **driver_call**, **command_roundtrip**, **server_execution**. Chỉ phát phase có ranh giới quan sát được; **server_execution** không được suy ra bằng cách lấy driver_call trừ pool_acquire vì còn nhiều thành phần và khả năng chồng lấn.
+Example of a stable phase list: **connection_establish**, **pool_acquire**, **driver_call**, **command_roundtrip**, **server_execution**. Only emit phases with observable boundaries; **server_execution** must not be inferred by subtracting `pool_acquire` from `driver_call` because there are other components and possible overlaps.
 
-Nên giữ tối thiểu các quy ước sau:
+Follow at least these conventions:
 
-1. **Đơn vị:** Timer đo bằng nano/giây và exporter quy đổi nhất quán; dashboard hiển thị ms, không cộng lẫn đơn vị.
-2. **Outcome:** success, failure, timeout, cancel nếu API phân biệt được; xem timeout là một kết quả đo, không âm thầm bỏ khỏi histogram.
-3. **Phân loại operation:** chọn các nhãn có hạn như find_by_id, upsert_item, get_cache, traverse_2_hops thay vì dùng text query đầy đủ.
-4. **Histogram:** bật bucket phù hợp với mục tiêu p95/p99/SLO để tổng hợp theo instance. Muốn p99 chung, gộp histogram cùng loại trước khi tính; không lấy trung bình p99 riêng lẻ.
-5. **Cardinality và bảo mật:** không đưa user ID, khóa Redis, product ID, token, raw SQL/Cypher/JSON payload hay chi tiết dữ liệu nhạy cảm vào nhãn metric. Trace/log chỉ giữ dữ liệu cần thiết và áp dụng redaction.
-6. **Đo đối xứng:** cùng định nghĩa mốc thời gian trên các môi trường; theo dõi phiên bản driver, cấu hình pool, retry và concurrency khi so sánh giữa các lần triển khai.
+1. **Units:** Timers measure in nanoseconds/seconds and exporters convert consistently; dashboards display ms without mixing units.
+2. **Outcome:** `success`, `failure`, `timeout`, `cancel` if the API can distinguish them; treat timeout as a measured outcome rather than silently dropping it from the histogram.
+3. **Operation classification:** choose bounded labels like `find_by_id`, `upsert_item`, `get_cache`, `traverse_2_hops` instead of full query text.
+4. **Histograms:** enable buckets suitable for p95/p99/SLO targets to aggregate across instances. To obtain overall p99, merge histograms of the same type before computing; do not average individual p99 values.
+5. **Cardinality and security:** do not place user IDs, Redis keys, product IDs, tokens, raw SQL/Cypher/JSON payloads, or sensitive data details into metric labels. Traces/logs should retain only necessary data and apply redaction.
+6. **Symmetric measurement:** use the same checkpoint definitions across environments; track driver versions, pool configurations, retries, and concurrency when comparing across deployments.
 
-### Ví dụ đo lời gọi driver bằng Micrometer
+### Example: Measuring Driver Calls with Micrometer
 
-Lớp hỗ trợ sau ghi thời gian **lời gọi driver đồng bộ** (driver_call); nó không tự khẳng định đây là thời gian thực thi database:
+The helper class below records the duration of a **synchronous driver call** (`driver_call`); it does not claim this is database execution time:
 
 ~~~java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -251,7 +251,7 @@ public final class NoSqlPhaseProbe {
 }
 ~~~
 
-Gọi tại repository MongoDB:
+Calling it from a MongoDB repository:
 
 ~~~java
 Document doc = probe.timeDriverCall(
@@ -261,16 +261,16 @@ Document doc = probe.timeDriverCall(
 );
 ~~~
 
-Chú ý việc **truy cập first()** mới khiến lệnh tìm kiếm đồng bộ thực thi. Với thao tác trả về nhiều bản ghi qua cursor, nếu muốn đo **thời gian đọc hết**, phải đặt mốc kết thúc sau khi đã consume cursor và đóng tài nguyên. Với CompletableFuture hoặc reactive publisher, cần ghi khi terminal signal/future hoàn tất; chỉ dùng Supplier như trên cho lời gọi đồng bộ.
+Note that **invoking `first()`** is what triggers execution of the synchronous find command. For operations returning multiple records via a cursor, if you want to measure **full read time**, place the end checkpoint after consuming the cursor and closing resources. For `CompletableFuture` or reactive publishers, record when the terminal signal/future completes; only use `Supplier` as above for synchronous calls.
 
-Để đo riêng pool_acquire, hãy bổ sung listener/hook đúng API của driver tại sự kiện **checkout bắt đầu** và **checkout hoàn thành/thất bại**, lưu mốc bằng nanoTime và ghi histogram khi kết thúc. Không suy ra pool wait bằng cách đo hết lời gọi repository. Nếu driver không cung cấp hook cần thiết, ghi rõ **chưa đo trực tiếp được** và dùng các tín hiệu gián tiếp (waiters, số connection, timeout) thay vì đặt nhãn sai.
+To measure `pool_acquire` separately, add a listener/hook using the driver's proper API on **checkout started** and **checkout completed/failed** events, save the timestamp with `nanoTime`, and record the histogram upon completion. Do not infer pool wait by timing the entire repository call. If the driver does not provide the necessary hook, document clearly that it **cannot be measured directly yet** and use indirect signals (waiters, connection counts, timeouts) rather than mislabeling.
 
-### Query Prometheus tham khảo
+### Reference Prometheus Queries
 
-Giả sử metric **nosql.phase.duration** được Micrometer export thành histogram Prometheus **nosql_phase_duration_seconds_bucket** cùng các tag trên:
+Assuming the **nosql.phase.duration** metric is exported by Micrometer as a Prometheus histogram **nosql_phase_duration_seconds_bucket** with the tags above:
 
 ~~~promql
-# p95 thời gian lời gọi driver theo engine/operation (đơn vị giây).
+# p95 driver call duration by engine/operation (in seconds).
 histogram_quantile(
   0.95,
   sum by (le, engine, operation) (
@@ -280,7 +280,7 @@ histogram_quantile(
   )
 )
 
-# p99 thời gian chờ lấy kết nối, chỉ khi có instrumentation phase này.
+# p99 connection acquisition wait time, only when this phase is instrumented.
 histogram_quantile(
   0.99,
   sum by (le, engine, operation) (
@@ -290,7 +290,7 @@ histogram_quantile(
   )
 )
 
-# Tần suất lỗi của driver_call mỗi giây.
+# Error rate of driver_call per second.
 sum by (engine, operation) (
   rate(nosql_phase_duration_seconds_count{
     phase="driver_call",outcome="failure"
@@ -298,11 +298,11 @@ sum by (engine, operation) (
 )
 ~~~
 
-Khi muốn theo dõi tỷ lệ lỗi, lấy số lần lỗi chia tổng số lần có kết quả trong cùng loại operation và cùng cửa sổ. Nếu timeout/cancel được tách thành outcome riêng thì đưa chúng vào tử số theo định nghĩa SLO. Tránh dùng số lượng lệnh retry phía database làm mẫu số cho tỷ lệ lỗi của một HTTP request.
+When tracking error rate, divide the failure count by the total count of completed outcomes for the same operation type over the same window. If timeout/cancel are separated into distinct outcomes, include them in the numerator according to the SLO definition. Avoid using the database-side retry command count as the denominator for an HTTP request's error rate.
 
-## 6. Kết hợp metric, trace và log để tìm đúng điểm chờ
+## 6. Combining Metrics, Traces, and Logs to Pinpoint Wait Points
 
-Metric cho biết **xu hướng và phân bố**; trace trả lời **request cụ thể đã đi qua bước nào**; log giải thích lỗi hoặc thay đổi cấu hình. Một trace minh họa:
+Metrics show **trends and distributions**; traces answer **which steps a specific request went through**; logs explain errors or configuration changes. An illustrative trace:
 
 ~~~text
 trace_id=abc...   HTTP GET /products/{id}         410 ms
@@ -313,91 +313,91 @@ trace_id=abc...   HTTP GET /products/{id}         410 ms
                   serialize/response                21 ms
 ~~~
 
-Đây là những span minh họa có thứ tự tuần tự; tổng thời gian của span cha có thể khác tổng span con vì còn công việc không được gắn span. Trong ứng dụng async, các span có thể chạy song song hoặc chồng lấn. Trace ID giúp liên kết thay vì lấy các p95 trên dashboard cộng lại.
+These are illustrative sequential spans; a parent span's total duration may differ from the sum of child spans because of uninstrumented work. In async applications, spans may execute concurrently or overlap. The Trace ID links them together instead of summing p95s from a dashboard.
 
-Một quy trình điều tra khả thi:
+A practical investigation workflow:
 
-1. Bắt đầu từ API SLO và tỷ lệ lỗi: request nào bị ảnh hưởng, trong khoảng thời gian nào?
-2. Tách operation (GET cache, find MongoDB, update Cassandra, traversal Neo4j...), node và kết quả; so p50/p95/p99 qua cùng cửa sổ.
-3. Kiểm tra pool_acquire, queue depth, active/idle/in-flight, retry và timeout cùng thời điểm. Sử dụng trace chậm để xác định giai đoạn nào kéo dài.
-4. Đối chiếu command RTT với server-side execution, CPU/IOPS, cache hit, GC, network và tác vụ nền (compaction, snapshot, checkpoint...).
-5. Đặt giả thuyết, thay **một yếu tố**, đo lại bằng workload tương đương rồi xác nhận hoặc bác bỏ giả thuyết.
+1. Start from the API SLO and error rate: which requests are affected, and during what time window?
+2. Break down by operation (GET cache, MongoDB find, Cassandra update, Neo4j traversal...), node, and outcome; compare p50/p95/p99 over the same window.
+3. Check `pool_acquire`, queue depth, active/idle/in-flight, retries, and timeouts at the same timestamp. Use slow traces to identify which stage is stretched.
+4. Correlate command RTT with server-side execution, CPU/IOPS, cache hits, GC, network, and background tasks (compaction, snapshot, checkpoint...).
+5. Form a hypothesis, change **one factor**, re-measure under an equivalent workload, and confirm or refute the hypothesis.
 
-**Không dùng timestamp tuyệt đối giữa hai máy làm phép đo latency chính xác** nếu chưa kiểm soát đồng bộ đồng hồ. Tốt nhất đo duration bằng đồng hồ monotonic trong cùng tiến trình; khi so trace trên nhiều host, sử dụng đồng bộ thời gian và hiểu khả năng sai lệch clock.
+**Do not use absolute timestamps across two machines as an exact latency measurement** if clock synchronization is not controlled. It is best to measure durations using a monotonic clock within the same process; when comparing traces across multiple hosts, use time synchronization and account for potential clock skew.
 
-### Quy định log để có bằng chứng điều tra
+### Logging Guidelines for Investigation Evidence
 
-Một bản ghi sự kiện nên chứa: timestamp, service, environment, trace_id/span_id, engine, operation, outcome/error category, duration_ms và một ID cấu hình phiên bản nếu phù hợp. Ghi ngắn gọn lý do failure như pool_timeout, query_timeout, network_reset, authentication_failed; ưu tiên mã lỗi ổn định để có thể thống kê.
+An event log entry should include: `timestamp`, `service`, `environment`, `trace_id`/`span_id`, `engine`, `operation`, `outcome`/error category, `duration_ms`, and a version/config ID if applicable. Record concise failure reasons such as `pool_timeout`, `query_timeout`, `network_reset`, `authentication_failed`; prefer stable error codes so they can be aggregated.
 
-Chỉ nên log chi tiết ở các request chậm hoặc khi có lỗi theo ngưỡng/sampling, bởi log mỗi command ở tải lớn tạo thêm I/O và có thể khiến số đo bị chính hệ thống quan sát ảnh hưởng. Không log credential, token, giá trị dữ liệu nhạy cảm, raw document hoặc toàn bộ nội dung query không được kiểm soát.
+Detailed logging should only be enabled for slow requests or errors based on thresholds/sampling, because logging every command under high load adds I/O and can cause measurements to be distorted by the observability system itself. Do not log credentials, tokens, sensitive data values, raw documents, or full uncontrolled query contents.
 
-## 7. Phân tích các tình huống vận hành
+## 7. Analyzing Operational Scenarios
 
-| Triệu chứng | Cách kiểm tra | Hướng xử lý có cơ sở |
+| Symptom | How to Check | Evidence-Based Remediation |
 | --- | --- | --- |
-| pool_acquire p95 tăng, command RTT ổn định | Pool in_use gần max, waiters/timeout tăng | Kiểm tra khả năng trả connection, concurrency, timeout và số connection phù hợp |
-| connection_establish p99 tăng đột biến | Reconnect, DNS, TLS, handshake/auth failures, network loss | So event kết nối với thay đổi DNS, chứng chỉ, firewall, node restart |
-| driver_call chậm nhưng server execution thấp | Pool wait, request queue, client GC/event loop, network, decode | So trace và metric tại client; kiểm tra saturation ở app |
-| server execution và command RTT cùng tăng | CPU, cache miss, disk I/O, lock, index, query plan, compaction | Phân tích metric/truy vấn của engine và dữ liệu đang truy cập |
-| logical request chậm, attempt count tăng | Retry, failover, speculative execution | Xem retry budget, idempotency, topology và phân biệt attempt với logical operation |
-| p99 tăng nhưng p50 gần như không đổi | Chỉ một phần key/partition/traversal bị nóng; GC/tác vụ nền | Phân nhóm workload, xem hot key, phân bố partition và đồ thị thời gian |
-| throughput giảm dù pool còn rảnh | Server hoặc network giới hạn; client throttler, event loop nghẽn | So offered rate, completed rate, in-flight, reject, CPU/I/O, network |
+| `pool_acquire` p95 rises, command RTT stable | Pool `in_use` near max, waiters/timeouts rising | Check connection release behavior, concurrency, timeouts, and appropriate pool sizing |
+| `connection_establish` p99 spikes | Reconnects, DNS, TLS, handshake/auth failures, network loss | Correlate connection events with DNS, certificate, firewall, or node restart changes |
+| `driver_call` slow while server execution is low | Pool wait, request queue, client GC/event loop, network, decoding | Compare client traces and metrics; check application saturation |
+| Server execution and command RTT rise together | CPU, cache misses, disk I/O, locks, indexes, query plans, compaction | Analyze engine metrics/queries and the accessed data |
+| Logical request slow, attempt count increases | Retries, failover, speculative execution | Inspect retry budget, idempotency, topology, and distinguish attempts from logical operations |
+| p99 increases while p50 is nearly unchanged | Only a subset of keys/partitions/traversals is hot; GC/background tasks | Group workload, check hot keys, partition distribution, and time-series graphs |
+| Throughput drops even though pool has idle capacity | Server or network limits; client throttler, blocked event loop | Compare offered rate, completed rate, in-flight, rejections, CPU/I/O, network |
 
-Ví dụ vận hành: sau khi triển khai bản Java mới, API GET có p95 tăng từ 90 ms lên 360 ms. Dashboard cho thấy pool_acquire p95 tăng từ 4 ms lên 210 ms, trong khi MongoDB command RTT p95 chỉ tăng từ 30 ms lên 35 ms. Nhóm có thể khoanh vùng việc dùng pool hoặc cách giữ connection/cursor; kiểm tra thay đổi mã truy cập và số request đồng thời. Nếu chỉ nhìn thời gian query server 35 ms, nhóm sẽ bỏ sót nguyên nhân quan trọng.
+Operational example: after deploying a new Java release, a GET API's p95 jumps from 90 ms to 360 ms. The dashboard shows `pool_acquire` p95 jumped from 4 ms to 210 ms, while MongoDB command RTT p95 only rose from 30 ms to 35 ms. The team can isolate pool usage or how connections/cursors are held; check recent access code changes and concurrent request counts. Looking only at the 35 ms server query time would cause the team to miss the primary cause.
 
-Một ví dụ khác: Redis báo xử lý lệnh nhanh nhưng client command latency tăng sau khi event loop bị chặn bởi tác vụ CPU. Cần quan sát độ trễ event loop, saturation ở ứng dụng và network trước khi kết luận Redis thiếu tài nguyên.
+Another example: Redis reports fast command execution, yet client command latency increases after the event loop is blocked by a CPU-bound task. Observe event-loop latency, application saturation, and network before concluding Redis lacks resources.
 
-## 8. Thiết lập dashboard và cảnh báo khả dụng
+## 8. Setting Up Dashboards and Actionable Alerts
 
-Để vận hành được, không nên hiển thị mỗi một biểu đồ latency tổng. Một dashboard gọn có thể chia làm bốn nhóm tín hiệu:
+To be operationally effective, do not display just a single total latency chart. A concise dashboard can be organized into four signal groups:
 
-1. **Kết quả người dùng:** API requests/s, latency p50/p95/p99, error/timeout rate, lượng request đang xử lý.
-2. **Chờ trong ứng dụng:** executor queue wait, số task chờ, pool acquisition p95/p99, in_use/idle/waiters, throttling/rejection.
-3. **Lệnh tới NoSQL:** driver_call và command RTT theo engine/operation, success/failure, attempts per logical operation.
-4. **Tài nguyên và độ khỏe engine:** CPU/RAM, GC, network, disk I/O, hit/miss, connection count, topology/replica status và các chỉ số chuyên biệt từng engine.
+1. **User-facing results:** API requests/s, latency p50/p95/p99, error/timeout rate, active in-flight request count.
+2. **Application-side waiting:** executor queue wait, waiting task count, pool acquisition p95/p99, in_use/idle/waiters, throttling/rejection.
+3. **Commands to NoSQL:** `driver_call` and command RTT by engine/operation, success/failure, attempts per logical operation.
+4. **Engine resources and health:** CPU/RAM, GC, network, disk I/O, hit/miss, connection count, topology/replica status, and engine-specific metrics.
 
-Đặt cùng trục thời gian và cùng cửa sổ tính (ví dụ rolling 5 phút) để so sánh. Cảnh báo tốt nên gắn với **ngưỡng có ý nghĩa vận hành**, không chọn một con số chung cho tất cả kho dữ liệu:
+Use the same time axis and calculation window (e.g., rolling 5 minutes) for comparison. Good alerts should be tied to **operationally meaningful thresholds**, rather than picking one universal number for all datastores:
 
-- **Ảnh hưởng người dùng:** p95/p99 vượt SLO, error budget bị tiêu hao nhanh hoặc timeout rate tăng.
-- **Nguy cơ nghẽn:** pool waiters tăng bền vững cùng pool acquisition p95 tăng; timeout/rejection xảy ra.
-- **Rủi ro mất kết nối:** reconnect/failures vượt baseline, tỷ lệ tạo connection mới tăng bất thường.
-- **Nguy cơ khuếch đại tải:** attempts/logical request tăng và throughput thành công giảm.
+- **User impact:** p95/p99 breaching SLO, rapid error budget burn, or rising timeout rate.
+- **Saturation risk:** sustained increase in pool waiters alongside rising pool acquisition p95; timeouts/rejections occurring.
+- **Disconnection risk:** reconnects/failures exceeding baseline, abnormal spike in new connection creation rate.
+- **Load amplification risk:** attempts/logical request increasing while successful throughput drops.
 
-Ví dụ minh họa: cảnh báo khi p95 pool_acquire lớn hơn 80 ms liên tục 5 phút **và** waiters lớn hơn 0 trong cùng thời gian. Ngưỡng 80 ms chỉ phù hợp nếu ngân sách latency thực sự dành cho pool cho phép; cần hiệu chỉnh theo SLO và số liệu baseline của từng hệ thống. Đối với retry, cần theo dõi cả tốc độ thành công và lỗi để tránh việc retry che lấp sự cố.
+Illustrative example: alert when p95 `pool_acquire` exceeds 80 ms continuously for 5 minutes **and** waiters > 0 over the same window. An 80 ms threshold is only appropriate if the latency budget allocated to the pool actually allows it; calibrate against each system's SLO and baseline metrics. For retries, monitor both success and failure rates to prevent retries from masking incidents.
 
-## 9. Bài thực hành: xác định giai đoạn gây chậm cho ứng dụng Java
+## 9. Hands-On Exercise: Identifying the Stage Causing Latency in a Java Application
 
-**Bối cảnh:** dịch vụ Java truy cập Redis để đọc cache, truy vấn MongoDB khi cache miss và cập nhật một document khi ghi. Mục tiêu là phân biệt **chờ lấy tài nguyên**, **tạo connection mới** và **thời gian thực hiện lệnh** khi tải tăng.
+**Context:** a Java service accesses Redis to read cache, queries MongoDB on cache miss, and updates a document on write. The goal is to distinguish **resource wait time**, **new connection creation**, and **command execution time** as load increases.
 
-**Chuẩn bị:** một bộ dữ liệu mẫu có phân bố hot/cold, số key và kích cỡ document rõ ràng; pool/timeout cố định; dashboard Micrometer–Prometheus hoặc hệ thống metric tương đương; tracing có lấy mẫu; công cụ tạo tải đặt riêng. Không đưa dữ liệu sản xuất nhạy cảm vào phép thử.
+**Preparation:** a sample dataset with a known hot/cold distribution, clear key counts and document sizes; fixed pool/timeout settings; a Micrometer–Prometheus dashboard or equivalent metric system; sampled tracing; and a dedicated load generator. Do not use sensitive production data in the test.
 
-**Tiến hành:**
+**Procedure:**
 
-1. Vẽ đường đi của một request GET và một request UPDATE. Định nghĩa rõ mốc bắt đầu/kết thúc của HTTP, driver_call, pool_acquire, command RTT và connection_establish. Đánh dấu metric nào **chưa có hook đo trực tiếp**.
-2. Gắn Timer quanh lời gọi đồng bộ và listener của driver cho các sự kiện connection/pool/command mà thư viện hỗ trợ. Với Redis dùng connection chia sẻ, không tự gán một bước pool checkout cho mỗi GET.
-3. Tạo tải theo từng nấc, mỗi nấc đủ thời gian quan sát; thu offered/completed rate, p50/p95/p99, timeout, pool in_use/waiters, CPU, I/O và reconnect. Lưu cùng mã phiên bản ứng dụng và cấu hình.
-4. Tăng concurrency hoặc giới hạn pool **trong môi trường thử nghiệm** để tạo tình huống acquisition chậm. Sau đó kiểm tra một tình huống network hoặc DB xử lý chậm bằng kịch bản phù hợp. Quan sát xem metric nào biến đổi.
-5. Lấy ít nhất một trace chậm và phân tích: thời gian nằm ở giai đoạn nào, sự kiện client/server có khớp nhau không, retry có xảy ra không? Đưa ra thay đổi kỹ thuật và đo lại dưới cùng workload.
+1. Diagram the path of one GET request and one UPDATE request. Clearly define start/end checkpoints for HTTP, `driver_call`, `pool_acquire`, command RTT, and `connection_establish`. Mark which metrics **lack a direct measurement hook**.
+2. Attach a `Timer` around synchronous calls and driver listeners for the connection/pool/command events supported by the library. For Redis using a shared connection, do not artificially label a pool checkout step per GET.
+3. Apply load in steps, holding each step long enough to observe; collect offered/completed rate, p50/p95/p99, timeouts, pool in_use/waiters, CPU, I/O, and reconnects. Record alongside the application version and configuration.
+4. Increase concurrency or restrict the pool **in the test environment** to induce slow acquisition. Then test a slow network or slow DB processing scenario using an appropriate fault setup. Observe which metrics change.
+5. Capture at least one slow trace and analyze it: which stage holds the time, do client/server events align, and did retries occur? Propose a technical change and re-measure under the same workload.
 
-Ví dụ bảng ghi kết quả cho một lượt thực hành:
+Example result table for a practice run:
 
-| Điều kiện | API p95 | Pool acquire p95 | Command RTT p95 | Tỷ lệ timeout | Kết luận |
+| Condition | API p95 | Pool acquire p95 | Command RTT p95 | Timeout Rate | Conclusion |
 | --- | ---: | ---: | ---: | ---: | --- |
-| Tải nền | 85 ms | 3 ms | 28 ms | 0,0% | Chưa có dấu hiệu nghẽn |
-| Tải cao, pool thiếu | 310 ms | 190 ms | 31 ms | 0,8% | Chờ connection là nghi vấn chính |
-| Query chậm theo dữ liệu | 420 ms | 4 ms | 340 ms | 0,6% | Điều tra index/engine/network |
+| Baseline load | 85 ms | 3 ms | 28 ms | 0.0% | No signs of saturation |
+| High load, undersized pool | 310 ms | 190 ms | 31 ms | 0.8% | Connection waiting is the primary suspect |
+| Data-dependent slow query | 420 ms | 4 ms | 340 ms | 0.6% | Investigate index/engine/network |
 
-**Các số trên hoàn toàn minh họa.** Không cộng ba cột p95 để suy ra p95 API. Kết quả thật phải có biểu đồ theo thời gian, định nghĩa từng mốc và bằng chứng chỉ ra vì sao một giả thuyết có thể được chấp nhận.
+**The numbers above are purely illustrative.** Do not sum the three p95 columns to deduce the API p95. Real results must include time-series charts, definitions for each checkpoint, and evidence explaining why a hypothesis can be accepted.
 
-**Sản phẩm đầu ra:** một sơ đồ các mốc timing, bảng metric có tên/đơn vị/tags/nguồn, dashboard đo được cả success lẫn timeout, một trace minh họa và biên bản phân tích điểm nghẽn với kết quả trước/sau.
+**Deliverables:** a timing checkpoint diagram, a metric table with names/units/tags/sources, a dashboard measuring both successes and timeouts, a sample trace, and a bottleneck analysis report with before/after results.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Vì sao đo thời gian constructor của MongoClient/RedisClient không đủ để kết luận thời gian TCP connect?
-2. Khi pool acquisition p95 tăng mạnh mà command RTT không đổi, bạn kiểm tra thêm những metric nào?
-3. Trên một kết nối Lettuce multiplexed, tại sao không nên gắn nhãn pool wait cho mỗi Redis GET?
-4. Vì sao một câu query server thực thi 10 ms vẫn có thể khiến HTTP request mất 400 ms?
-5. Khi xử lý Neo4j Result hoặc Cassandra/Reactive stream, cần đặt mốc hoàn tất ở đâu?
-6. Vì sao không thể cộng p99 pool_acquire và p99 command RTT để suy ra p99 của lời gọi repository?
+1. Why is timing the `MongoClient`/`RedisClient` constructor insufficient to determine TCP connect time?
+2. When pool acquisition p95 spikes while command RTT stays constant, which additional metrics do you inspect?
+3. On a multiplexed Lettuce connection, why should you not label a pool wait for every Redis GET?
+4. Why can a server query taking 10 ms still cause an HTTP request to take 400 ms?
+5. When consuming a Neo4j `Result` or a Cassandra/Reactive stream, where should the completion checkpoint be placed?
+6. Why can't you add `pool_acquire` p99 and command RTT p99 to derive the repository call's p99?
 
-Khả năng quan sát vận hành có giá trị khi mỗi số đo trả lời được câu hỏi **thời gian bắt đầu ở đâu, kết thúc ở đâu, thuộc request/attempt nào và ghi nhận tại lớp nào**. Giữ những ranh giới này rõ ràng giúp kỹ sư Java phân biệt nghẽn ở ứng dụng, connection pool, network hay chính MongoDB, Redis, Cassandra và Neo4j, từ đó sửa đúng thành phần và xác minh hiệu quả bằng phép đo lặp lại.
+Operational observability is valuable when each measurement answers **where the timing starts, where it ends, which request/attempt it belongs to, and at which layer it is recorded**. Keeping these boundaries clear helps Java engineers distinguish bottlenecks in the application, connection pool, network, or MongoDB, Redis, Cassandra, and Neo4j themselves—allowing them to fix the right component and verify improvements through repeatable measurements.

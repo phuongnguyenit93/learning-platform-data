@@ -1,10 +1,10 @@
-# SecretId được response-wrap và bước unwrap
+# Response-Wrapped SecretId and the Unwrap Step
 
-## 1. Mục tiêu và tình huống sử dụng
+## 1. Objectives and Use Case
 
-Trong chương **Xác thực AppRole** của **SPRING_VAULT**, ứng dụng Java thường cần hai thông tin để đăng nhập HashiCorp Vault: `RoleID` và `SecretID`. Chuyển SecretID thô qua CI/CD, hệ thống triển khai hoặc secret broker làm tăng nguy cơ vô tình để lộ credential trong log, output, backup và các tầng trung gian. **Response wrapping** là cơ chế Vault cho phép bên cấp phát chuyển **wrapping token** có thời hạn ngắn và dùng một lần thay cho chuyển trực tiếp SecretID.
+In the **AppRole Authentication** chapter of **SPRING_VAULT**, a Java application typically needs two credentials to log in to HashiCorp Vault: `RoleID` and `SecretID`. Passing a raw SecretID through CI/CD, deployment tooling, or a secret broker increases the risk of accidentally exposing the credential in logs, outputs, backups, and intermediate layers. **Response wrapping** is Vault's mechanism allowing a provisioner to pass a short-lived, single-use **wrapping token** instead of transmitting the raw SecretID directly.
 
-Bài này tập trung vào việc tạo một **SecretID response-wrap**, kiểm tra và **unwrap** đúng cách, rồi dùng Spring Vault để tự unwrap khi xác thực:
+This lesson focuses on creating a **response-wrapped SecretID**, inspecting and **unwrapping** it properly, and configuring Spring Vault to unwrap it automatically during authentication:
 
 ~~~java
 AppRoleAuthenticationOptions options = AppRoleAuthenticationOptions.builder()
@@ -13,85 +13,85 @@ AppRoleAuthenticationOptions options = AppRoleAuthenticationOptions.builder()
         .build();
 ~~~
 
-Mục tiêu học tập:
+Learning objectives:
 
-- Phân biệt **RoleID**, **SecretID**, **wrapping token** và **AppRole client token**.
-- Giải thích thứ tự: provisioner xin SecretID có response wrapping → workload nhận token bọc → kiểm tra nguồn gốc → unwrap → AppRole login → dùng `VaultTemplate`.
-- Biết cách tạo wrapping token bằng Vault CLI hoặc yêu cầu HTTP với header `X-Vault-Wrap-TTL`.
-- Biết kiểm tra `creation_path`, TTL, trạng thái token rồi unwrap qua `sys/wrapping/unwrap`.
-- Cấu hình đúng `SecretId.wrapped(VaultToken)`, phân biệt với `SecretId.provided(String)` và `SecretId.pull(VaultToken)`.
-- Hiểu vì sao wrapping token **không thể tái sử dụng**, cách cấp token mới cho restart/re-authentication và chẩn đoán lỗi.
-- Thực hành đọc KV v2 qua `VaultTemplate` bằng token mang policy tối thiểu.
+- Distinguish **RoleID**, **SecretID**, **wrapping token**, and **AppRole client token**.
+- Explain the sequence: provisioner requests a response-wrapped SecretID → workload receives the wrapping token → verifies provenance → unwraps → AppRole login → uses `VaultTemplate`.
+- Know how to generate a wrapping token via the Vault CLI or an HTTP request with the `X-Vault-Wrap-TTL` header.
+- Know how to inspect `creation_path`, TTL, and token status before unwrapping via `sys/wrapping/unwrap`.
+- Configure `SecretId.wrapped(VaultToken)` properly, distinguishing it from `SecretId.provided(String)` and `SecretId.pull(VaultToken)`.
+- Understand why a wrapping token **cannot be reused**, how new tokens are issued for restarts/re-authentication, and how to diagnose errors.
+- Practice reading KV v2 through `VaultTemplate` using a token with a minimal policy.
 
-**Phạm vi:** Spring Vault Core phiên bản 4.1.x là tham chiếu cho ví dụ Java. Các lệnh Vault sử dụng môi trường **lab** được quản trị riêng. Production cần TLS được xác minh, kênh phân phối bảo vệ và chính sách riêng cho provisioner.
+**Scope:** Spring Vault Core version 4.1.x is the reference for Java examples. Vault commands use an isolated **lab** environment. Production requires verified TLS, a protected distribution channel, and a dedicated policy for the provisioner.
 
-## 2. Response wrapping giải quyết vấn đề gì?
+## 2. What Problem Does Response Wrapping Solve?
 
-### 2.1. Không đưa SecretID thô qua các tầng trung gian
+### 2.1. Keeping Raw SecretIDs Out of Intermediate Layers
 
-AppRole thường sử dụng `role_id` và `secret_id` ở endpoint `POST /v1/auth/approle/login`. RoleID là định danh role; SecretID là credential cần được bảo vệ. Khi provisioner xin SecretID theo cách thông thường, Vault trả `secret_id` trực tiếp trong response. Nếu provisioner chép dữ liệu đó vào CI output, biến môi trường dùng chung hoặc file build, một người ngoài ý muốn có thể nhìn thấy SecretID.
+AppRole normally uses `role_id` and `secret_id` at `POST /v1/auth/approle/login`. RoleID is the role identifier; SecretID is the credential that must be protected. When a provisioner requests a SecretID normally, Vault returns `secret_id` directly in the response. If the provisioner copies that data into CI output, shared environment variables, or build files, an unintended party may see the SecretID.
 
-Với response wrapping, provisioner yêu cầu Vault **đóng gói response**. Vault lưu response ban đầu ở vùng riêng gắn với một token dùng một lần, rồi chỉ trả về **wrapping token** cùng metadata. Người nhận token có thể gọi unwrap để lấy response thật. Nhờ vậy, các tầng trung gian chỉ mang một credential có thời hạn ngắn và có thể phát hiện việc token bị tiêu thụ trước khi tới tay người nhận.
+With response wrapping, the provisioner asks Vault to **wrap the response**. Vault stores the original response in a dedicated area tied to a single-use token and returns only the **wrapping token** plus metadata. The intended recipient calls unwrap to retrieve the actual response. As a result, intermediate layers only carry a short-lived credential, and you can detect if the token was consumed before reaching the recipient.
 
 ~~~mermaid
 sequenceDiagram
     autonumber
     participant P as Provisioner
     participant V as Vault
-    participant D as Kênh triển khai
+    participant D as Deployment channel
     participant J as Java Spring Vault
     participant K as KV v2
     P->>V: POST auth/approle/role/billing-worker/secret-id
     Note over P,V: X-Vault-Wrap-TTL: 60s
     V-->>P: wrap_info.token, ttl, creation_path
-    P->>D: Chuyển wrapping token
+    P->>D: Pass wrapping token
     D-->>J: Wrapping token + RoleID
     J->>V: POST sys/wrapping/unwrap
     Note over J,V: X-Vault-Token: wrapping token
-    V-->>J: data.secret_id (token bọc bị tiêu thụ)
+    V-->>J: data.secret_id (wrapping token is consumed)
     J->>V: POST auth/approle/login (role_id, secret_id)
     V-->>J: AppRole client token + TTL + policies
-    J->>K: Đọc secret bằng client token
-    K-->>J: Dữ liệu nếu policy cho phép
+    J->>K: Read secret using client token
+    K-->>J: Data if policy allows
 ~~~
 
-Spring Vault có thể tự thực hiện bước unwrap khi bạn cấu hình `SecretId.wrapped(...)`. Nếu hệ thống cần **kiểm tra nguồn gốc trước khi unwrap**, nên kiểm tra wrapping token ở một lớp bootstrap/provisioning riêng, vì `SecretId.wrapped(...)` trực tiếp không thay thế toàn bộ quy trình kiểm chứng chính sách phát credential.
+Spring Vault can perform the unwrap step itself when you configure `SecretId.wrapped(...)`. If your system requires **verifying provenance before unwrapping**, perform the wrapping-token check in a separate bootstrap/provisioning layer, because `SecretId.wrapped(...)` alone does not replace an entire credential-issuance verification workflow.
 
-### 2.2. Bốn loại thông tin khác nhau
+### 2.2. Four Distinct Pieces of Information
 
-| Thứ được cấp | Ai nhận? | Được dùng làm gì? | Điều kiện hết hiệu lực |
+| Issued Item | Who Receives It? | What Is It Used For? | Expiration / Invalidation Conditions |
 | --- | --- | --- | --- |
-| **RoleID** | Workload | Chọn AppRole khi login | Khi role/RoleID bị đổi hoặc xóa |
-| **SecretID** | Workload sau unwrap | Đăng nhập AppRole cùng RoleID | TTL SecretID, số lần dùng, revoke, CIDR |
-| **Wrapping token** | Workload trước unwrap | Đọc **một response** đã được Vault bọc | TTL wrapping token, unwrap một lần, revoke |
-| **AppRole client token** | Workload sau login thành công | Đọc KV hoặc thao tác Transit/PKI theo policy | TTL token, giới hạn renewal, revoke, ACL/CIDR |
+| **RoleID** | Workload | Selects the AppRole at login | When role/RoleID is changed or deleted |
+| **SecretID** | Workload after unwrap | Logs in to AppRole together with RoleID | SecretID TTL, num_uses, revocation, CIDR |
+| **Wrapping token** | Workload before unwrap | Reads **one response** wrapped by Vault | Wrapping token TTL, single unwrap, revocation |
+| **AppRole client token** | Workload after login succeeds | Reads KV or performs Transit/PKI operations per policy | Token TTL, renewal limit, revocation, ACL/CIDR |
 
-**Wrapping token không phải SecretID.** Truyền wrapping token vào `SecretId.provided(...)` sẽ khiến Vault coi nó là một SecretID sai khi login. Ngược lại, `SecretId.wrapped(...)` trông đợi một **wrapping token**, không phải chuỗi SecretID thô.
+**A wrapping token is not a SecretID.** Passing a wrapping token into `SecretId.provided(...)` causes Vault to treat it as an invalid SecretID at login. Conversely, `SecretId.wrapped(...)` expects a **wrapping token**, not a raw SecretID string.
 
-**Wrapping token cũng không phải client token của workload.** Sau unwrap, Spring Vault còn phải gọi AppRole login để nhận token riêng cho `VaultTemplate`.
+**A wrapping token is also not the workload's client token.** After unwrapping, Spring Vault must still call AppRole login to obtain a dedicated token for `VaultTemplate`.
 
-### 2.3. Response wrapping không thay thế những gì?
+### 2.3. What Does Response Wrapping Not Replace?
 
-Response wrapping **không** thay thế:
+Response wrapping **does not** replace:
 
-- TLS giữa client và Vault; nếu kết nối bị chuyển tới Vault giả, kiểm tra token cũng có thể bị đánh lừa.
-- Policy cho quyền tạo SecretID: provisioner vẫn cần quyền `update` đúng endpoint AppRole.
-- Policy cho token sau login: đọc KV v2 cần ACL trên đường dẫn dữ liệu.
-- TTL, số lần dùng và rotation của chính SecretID: thời hạn wrapping token hoàn toàn độc lập.
-- Kiểm soát đầu cuối về **ai nhận token bọc**: bất kỳ bên nào chiếm token còn hợp lệ có thể thử unwrap trước người nhận.
+- TLS between client and Vault; if a connection is redirected to a rogue Vault, token checks can also be fooled.
+- Policy for creating SecretIDs: the provisioner still needs `update` permission on the target AppRole endpoint.
+- Policy for the post-login token: reading KV v2 requires an ACL on the data path.
+- TTL, use limits, and rotation of the SecretID itself: the wrapping token's lifetime is completely independent.
+- End-to-end control over **who receives the wrapping token**: anyone who intercepts a valid token can try to unwrap it before the intended recipient.
 
-Cơ chế wrapping giúp hạn chế thời gian/phạm vi lộ credential và hỗ trợ **phát hiện dấu hiệu token bị dùng trước**, nhưng một lỗi unwrap không tự chứng minh rằng đã có hành vi tấn công; cũng có thể do TTL hết, mạng lỗi hoặc hệ thống khởi động chậm.
+Wrapping limits the exposure window and scope of credentials and helps **detect signs of premature token consumption**, though an unwrap failure does not by itself prove an attack; it can also be caused by TTL expiration, network errors, or slow startup.
 
-## 3. Bên trong wrapping token: TTL, Cubbyhole và creation_path
+## 3. Inside a Wrapping Token: TTL, Cubbyhole, and `creation_path`
 
-Khi request có header `X-Vault-Wrap-TTL`, Vault thực hiện về mặt logic:
+When a request includes the `X-Vault-Wrap-TTL` header, Vault logically performs the following:
 
-1. Tạo response gốc (ở đây chứa `secret_id`).
-2. Lưu response gốc trong Cubbyhole của một wrapping token mới có quyền dùng một lần.
-3. Trả về metadata `wrap_info` chứa wrapping token, TTL, thời điểm phát và `creation_path`.
-4. Khi người nhận unwrap, Vault đọc response được bọc, trả về dữ liệu gốc và khiến wrapping token không thể sử dụng lại.
+1. Generates the original response (here containing `secret_id`).
+2. Stores the original response in the Cubbyhole of a newly minted single-use wrapping token.
+3. Returns `wrap_info` metadata containing the wrapping token, TTL, creation timestamp, and `creation_path`.
+4. When the recipient unwraps, Vault reads the wrapped response, returns the original payload, and renders the wrapping token unusable again.
 
-Ví dụ metadata minh họa (không phải credential thật):
+Illustrative metadata example (not real credentials):
 
 ~~~json
 {
@@ -104,70 +104,70 @@ Ví dụ metadata minh họa (không phải credential thật):
 }
 ~~~
 
-Giải thích:
+Explanation:
 
-| Trường | Ý nghĩa thực tế |
+| Field | Practical Meaning |
 | --- | --- |
-| `wrap_info.token` | Token phải chuyển đến **duy nhất bên nhận**; cần bảo mật như credential ngắn hạn |
-| `wrap_info.ttl` | Số giây token bọc còn hiệu lực tính từ lúc tạo |
-| `wrap_info.creation_time` | Thời điểm phát wrapping token |
-| `wrap_info.creation_path` | Endpoint gốc đã phát **response được bọc**, có thể dùng để xác minh nguồn |
-| `wrapping_accessor` (CLI, nếu có) | Accessor của wrapping token, **không phải** SecretID accessor |
-| `data.secret_id_accessor` (sau unwrap) | Accessor của SecretID thật, phục vụ các thao tác quản trị/thu hồi theo quyền |
+| `wrap_info.token` | Token that must be delivered to **the sole intended recipient**; protect it like a short-lived credential |
+| `wrap_info.ttl` | Number of seconds the wrapping token stays valid from creation |
+| `wrap_info.creation_time` | Timestamp when the wrapping token was issued |
+| `wrap_info.creation_path` | Original endpoint that produced the **wrapped response**, usable for provenance verification |
+| `wrapping_accessor` (CLI, if present) | Accessor of the wrapping token, **not** the SecretID accessor |
+| `data.secret_id_accessor` (after unwrap) | Accessor of the actual SecretID, used for authorized administrative/revocation actions |
 
-**Điểm bảo mật quan trọng:** cần xác minh `creation_path` **khớp chính xác** `auth/approle/role/billing-worker/secret-id`. Nếu nhận wrapping token bọc dữ liệu từ `sys/wrapping/wrap` hay role khác, không coi đó là SecretID đúng chỉ vì token còn hiệu lực.
+**Key security point:** verify that `creation_path` **matches `auth/approle/role/billing-worker/secret-id` exactly**. If you receive a wrapping token containing data from `sys/wrapping/wrap` or a different role, do not accept it as a valid SecretID merely because the token is still active.
 
-Vault không phát một chữ ký độc lập lên wrapping token để bạn xác minh offline. Tính xác thực của metadata đến từ việc trao đổi với **đúng Vault server qua TLS tin cậy**.
+Vault does not attach an independent signature to a wrapping token for offline verification. Metadata authenticity comes from communicating with the **legitimate Vault server over trusted TLS**.
 
-## 4. Ba TTL không được nhầm
+## 4. Three TTLs Not to Confuse
 
-Ví dụ AppRole được cấu hình:
+Suppose an AppRole is configured with:
 
 ~~~text
-wrap-ttl                = 60s    # yêu cầu riêng của request phát SecretID
-secret_id_ttl           = 10m    # giới hạn trên AppRole
-secret_id_num_uses      = 1      # mỗi SecretID chỉ login được một lần
-token_ttl               = 30m    # TTL khởi tạo client token
-token_max_ttl           = 2h     # giới hạn gia hạn tùy cấu hình Vault
+wrap-ttl                = 60s    # per-request setting on SecretID issuance
+secret_id_ttl           = 10m    # AppRole-level limit
+secret_id_num_uses      = 1      # each SecretID allows only one login
+token_ttl               = 30m    # initial client token TTL
+token_max_ttl           = 2h     # renewal cap per Vault configuration
 ~~~
 
-| Thời hạn | Bắt đầu từ đâu? | Hết hạn sẽ gây lỗi gì? |
+| Lifetime | Starts When? | What Fails on Expiration? |
 | --- | --- | --- |
-| **Wrapping TTL (60 giây)** | Khi response được wrap | Không thể unwrap response sau thời hạn/đã dùng |
-| **SecretID TTL (10 phút)** | Khi Vault **tạo SecretID**, không chờ unwrap | Dù đã unwrap thành công, SecretID hết hạn vẫn không login được |
-| **Client token TTL (30 phút)** | Khi AppRole login thành công | Request đọc KV thất bại nếu token hết hạn và không được gia hạn/tạo phiên mới |
+| **Wrapping TTL (60 seconds)** | When the response is wrapped | Cannot unwrap the response once expired or already used |
+| **SecretID TTL (10 minutes)** | When Vault **creates the SecretID**, not waiting for unwrap | Even after a successful unwrap, an expired SecretID cannot log in |
+| **Client token TTL (30 minutes)** | When AppRole login succeeds | KV read requests fail if the token expires without renewal or a new session |
 
-Hai tình huống đáng nhớ:
+Two important scenarios to remember:
 
-- Wrapping token có thể hết hạn **trước khi** ứng dụng nhận được nó. SecretID phía Vault vẫn có thể đang tồn tại, nhưng người nhận không thể mở response đã bị mất quyền truy cập. Hãy **cấp mới một SecretID và bọc lại response mới**, không kéo dài hoặc tái sử dụng token bọc hết hạn.
-- Wrapping token có thể được unwrap thành công nhưng SecretID đã bị thu hồi hoặc quá TTL. Unwrap chỉ chứng minh bạn truy xuất response được bọc; **không bảo đảm AppRole login thành công**.
+- The wrapping token can expire **before** the application receives it. The SecretID inside Vault may still exist, yet the recipient has lost access to open the wrapped response. Always **issue a new SecretID and wrap a fresh response**, rather than trying to extend or reuse an expired wrapping token.
+- The wrapping token can unwrap successfully, yet the SecretID may already be revoked or past its TTL. Unwrapping only proves you retrieved the wrapped response; **it does not guarantee AppRole login will succeed**.
 
-Cũng có thể wrapping token còn TTL nhưng đã bị unwrap một lần; nó không hợp lệ ngay sau khi bị tiêu thụ. Đừng tăng `wrap-ttl` để giải quyết lỗi `secret_id_num_uses`: đây là hai giới hạn riêng.
+A wrapping token can also still have remaining TTL yet fail because it was already unwrapped once; it becomes invalid immediately upon consumption. Do not increase `wrap-ttl` to work around `secret_id_num_uses` errors: those are two separate limits.
 
-## 5. Thực hành Vault: cấp SecretID có response wrapping
+## 5. Vault Practice: Issuing a Response-Wrapped SecretID
 
-### 5.1. Chuẩn bị Vault và KV v2 trong môi trường lab
+### 5.1. Prepare Vault and KV v2 in the Lab Environment
 
-Giả sử có token quản trị đủ quyền cấu hình Vault, CLI được đăng nhập và Vault chạy local.
+Assume you have an admin token with sufficient privileges to configure Vault, an authenticated CLI, and a local Vault instance.
 
 ~~~bash
 export VAULT_ADDR="http://127.0.0.1:8200"
 
-# Chỉ chạy nếu auth method chưa có ở mount auth/approle.
+# Run only if the auth method is not yet mounted at auth/approle.
 vault auth enable approle
 
-# Chỉ chạy nếu mount secret/ chưa tồn tại.
+# Run only if the secret/ mount does not exist yet.
 vault secrets enable -path=secret -version=2 kv
 
-# Dữ liệu giả cho bài tập.
+# Dummy data for the exercise.
 vault kv put secret/apps/billing-worker feature="ready"
 ~~~
 
-Nếu mount đã tồn tại, bỏ qua lệnh enable tương ứng; không tạo thêm mount trùng hoặc ghi đè cấu hình đang dùng. HTTP chỉ dành cho lab local; production dùng HTTPS/TLS với CA tin cậy.
+If a mount already exists, skip the corresponding enable command; do not create duplicate mounts or overwrite active configurations. HTTP is strictly for a local lab; production uses HTTPS/TLS with a trusted CA.
 
-### 5.2. Policy nghiệp vụ và AppRole
+### 5.2. Business Policy and AppRole
 
-Tạo file `billing-worker-read.hcl` trên máy quản trị:
+Create `billing-worker-read.hcl` on the admin machine:
 
 ~~~hcl
 path "secret/data/apps/billing-worker" {
@@ -175,7 +175,7 @@ path "secret/data/apps/billing-worker" {
 }
 ~~~
 
-Cấu hình:
+Configure it:
 
 ~~~bash
 vault policy write billing-worker-read billing-worker-read.hcl
@@ -193,13 +193,13 @@ vault write auth/approle/role/billing-worker \
 vault read auth/approle/role/billing-worker
 ~~~
 
-`secret_id_num_uses=1` phù hợp cho minh họa cấp một credential theo từng lần login. Với service cần tự login lại, bên triển khai phải cấp **SecretID mới và wrapping token mới**, bởi SecretID cũ không còn lượt đăng nhập.
+`secret_id_num_uses=1` is well suited for demonstrating one credential per login. For a service that must re-authenticate on its own, the deployment system must issue a **new SecretID and new wrapping token**, since the old SecretID has no login uses remaining.
 
-`token_num_uses=0` là số lượt của **client token** được cấp sau login; không đồng nghĩa SecretID không giới hạn lượt.
+`token_num_uses=0` applies to the **client token** issued after login; it does not mean the SecretID has unlimited uses.
 
-### 5.3. Policy riêng cho provisioner
+### 5.3. Dedicated Policy for the Provisioner
 
-Một thành phần cấp credential chỉ cần quyền tạo SecretID ở đúng AppRole; nếu cũng phải chuyển RoleID thì thêm quyền đọc RoleID:
+A credential-issuing component only needs permission to create SecretIDs on the target AppRole; if it must also forward the RoleID, add permission to read RoleID:
 
 ~~~hcl
 # billing-worker-provisioner.hcl
@@ -212,28 +212,28 @@ path "auth/approle/role/billing-worker/role-id" {
 }
 ~~~
 
-Nạp policy:
+Load the policy:
 
 ~~~bash
 vault policy write billing-worker-provisioner \
     billing-worker-provisioner.hcl
 ~~~
 
-**Workload Java không cần các quyền trên.** Nó nhận RoleID và wrapping token rồi unwrap, login. Provisioner nên có token chỉ mang policy này và không đọc KV nghiệp vụ.
+**The Java workload does not need these permissions.** It receives the RoleID and wrapping token, then unwraps and logs in. The provisioner should hold a token carrying only this policy and should not read business KV data.
 
-Ở môi trường có yêu cầu kiểm soát chặt việc wrapping, quản trị viên có thể dùng ràng buộc `min_wrapping_ttl`/`max_wrapping_ttl` của Vault policy để buộc hoặc giới hạn TTL wrapping trên endpoint cấp SecretID. Việc áp dụng tùy vào chính sách tổ chức; không đặt các giới hạn không tương thích với thời gian triển khai.
+In environments requiring strict wrapping controls, administrators can use Vault policy constraints `min_wrapping_ttl`/`max_wrapping_ttl` to enforce or cap wrapping TTLs on the SecretID issuance endpoint. Enforcement depends on organizational policy; avoid setting bounds incompatible with deployment timing.
 
-### 5.4. Sinh SecretID và yêu cầu Vault wrap response
+### 5.4. Generate a SecretID and Request a Wrapped Response
 
-Trong phiên của provisioner:
+In the provisioner session:
 
 ~~~bash
-# Vault trả về wrapping token, không in SecretID trực tiếp.
+# Vault returns a wrapping token rather than printing the SecretID directly.
 vault write -wrap-ttl=60s -f \
     auth/approle/role/billing-worker/secret-id
 ~~~
 
-CLI sẽ hiển thị các trường tương tự:
+The CLI displays fields similar to:
 
 ~~~text
 wrapping_token:               <WRAPPING_TOKEN>
@@ -242,9 +242,9 @@ wrapping_token_ttl:           1m
 wrapping_token_creation_path: auth/approle/role/billing-worker/secret-id
 ~~~
 
-Provisioner **chuyển `wrapping_token`**, không chuyển `wrapping_accessor`, cho một instance của ứng dụng. Vai trò của accessor là hỗ trợ quản trị wrapper, không phải để unwrap.
+The provisioner **passes `wrapping_token`**, not `wrapping_accessor`, to a single application instance. The accessor exists for administrative wrapper management, not for unwrapping.
 
-Để hiểu cơ chế HTTP, yêu cầu tương đương về ý tưởng:
+To understand the HTTP mechanism, the conceptual equivalent request is:
 
 ~~~http
 POST /v1/auth/approle/role/billing-worker/secret-id HTTP/1.1
@@ -255,28 +255,28 @@ Content-Type: application/json
 {}
 ~~~
 
-Phía provisioner phải gọi đúng auth mount và đúng role; wrapping token mới tồn tại từ **thời điểm Vault xử lý request**, không tính từ lúc CI bắt đầu triển khai ứng dụng.
+The provisioner must target the right auth mount and role; the wrapping token begins counting down from **when Vault processes the request**, not when the CI job starts deploying the application.
 
-**Không ghi wrapping token thật vào CI console, artifact, ticket hoặc command line**. Ví dụ terminal ở đây chỉ để quan sát luồng trong môi trường lab được kiểm soát; trong production, hệ thống triển khai nên truyền credential qua secret injection hoặc một kênh bảo vệ khác.
+**Never log real wrapping tokens into CI consoles, artifacts, tickets, or command lines**. The terminal example here is solely for observing the flow in a controlled lab; in production, deployment tooling should pass credentials through secret injection or another protected channel.
 
-### 5.5. RoleID được lấy và phân phối riêng
+### 5.5. RoleID Is Retrieved and Distributed Separately
 
-RoleID có thể được provisioner đọc từ endpoint:
+The RoleID can be read by the provisioner from:
 
 ~~~bash
 vault read -field=role_id \
     auth/approle/role/billing-worker/role-id
 ~~~
 
-Ứng dụng cần **RoleID** và **wrapping token cho SecretID**. RoleID thường tồn tại ổn định cho role, nhưng vẫn cần được kiểm soát truy cập. Không nhầm RoleID, tên role `billing-worker` và wrapping token. Trong cách cấu hình này, Java không cần `appRole("billing-worker")` chỉ để login vì RoleID đã có và SecretID được unwrap trực tiếp từ token bọc.
+The application needs the **RoleID** and the **wrapping token for the SecretID**. RoleID is typically stable for the role, yet still requires access control. Do not confuse the RoleID, the role name `billing-worker`, and the wrapping token. In this configuration, Java does not need `appRole("billing-worker")` solely to log in because RoleID is already provided and SecretID is unwrapped directly from the wrapping token.
 
-## 6. Kiểm tra token trước khi unwrap
+## 6. Inspecting the Token Before Unwrapping
 
-HashiCorp khuyến nghị người nhận xác thực nguồn gốc response bọc, nhất là trong luồng có nhiều bên trung gian.
+HashiCorp recommends that recipients verify the provenance of a wrapped response, especially in flows involving multiple intermediaries.
 
-### 6.1. Tra cứu metadata mà không làm mất lượt unwrap
+### 6.1. Looking Up Metadata Without Consuming the Unwrap
 
-Vault có endpoint `POST /v1/sys/wrapping/lookup`. Ví dụ request logic:
+Vault provides `POST /v1/sys/wrapping/lookup`. Logical example request:
 
 ~~~http
 POST /v1/sys/wrapping/lookup HTTP/1.1
@@ -287,28 +287,28 @@ Content-Type: application/json
 }
 ~~~
 
-Theo đặc tả HTTP API, trường `token` trong request body xác định wrapping token cần tra cứu; endpoint trả metadata của token mà không trả SecretID. Đây là một request minh họa, không đưa token thật vào tài liệu/log. Khi kiểm tra cần:
+Per the HTTP API specification, the `token` field in the request body identifies the wrapping token to inspect; the endpoint returns token metadata without returning the SecretID. This is an illustrative request; never place real tokens in documentation or logs. When verifying, check that:
 
-1. Metadata lookup **còn hợp lệ**; không bị báo không tìm thấy, đã hết TTL hay đã bị tiêu thụ.
-2. `creation_path` bằng chính xác `auth/approle/role/billing-worker/secret-id`.
-3. TTL còn đủ cho thao tác unwrap ngay sau đó.
-4. Vault server và TLS certificate đúng endpoint mà workload tin cậy.
+1. Lookup metadata is **valid**; not reported missing, TTL-expired, or already consumed.
+2. `creation_path` equals `auth/approle/role/billing-worker/secret-id` exactly.
+3. Remaining TTL is sufficient for the immediate unwrap operation.
+4. The Vault server and TLS certificate match the endpoint trusted by the workload.
 
-`lookup` tự nó **không tiêu thụ** wrapping token. Đây là bước thích hợp để kiểm tra đường dẫn và tuổi token trước khi giao việc unwrap cho Spring Vault.
+`lookup` itself **does not consume** the wrapping token. It is the right step for checking the path and age of the token before handing unwrapping off to Spring Vault.
 
-Nếu có thể, provisioner/ứng dụng cũng kiểm tra **token đã được phát như dự kiến vào thời điểm phù hợp**. Token còn hợp lệ không tự chứng minh nó đến từ bên triển khai đúng: kiểm tra `creation_path` và kênh trao đổi vẫn là yêu cầu quan trọng.
+Where possible, the provisioner/application should also confirm that **the token was issued as expected at the expected time**. A valid token alone does not prove it came from the legitimate deployer: checking `creation_path` and delivery channel security remains essential.
 
-### 6.2. Khi lookup không hợp lệ
+### 6.2. When Lookup Fails Validation
 
-Token không tìm thấy có thể do TTL đã hết, token bị revoke, token đã được unwrap bởi tiến trình khác hoặc do nhầm Vault namespace/server. Không thử bỏ kiểm tra rồi gọi login bằng chuỗi wrapping token như SecretID. Nên **dừng bootstrap, cảnh báo và điều tra audit logs**. Bên phát có thể thu hồi credential liên quan nếu có dấu hiệu lộ và cấp mới credential cho lần triển khai khác.
+A missing token may be caused by TTL expiration, revocation, prior unwrapping by another process, or targeting the wrong Vault namespace/server. Do not bypass validation and attempt to log in using the wrapping token string as a SecretID. Instead, **halt bootstrapping, alert, and inspect audit logs**. The issuer can revoke related credentials if compromise is suspected and issue fresh credentials for a subsequent deployment.
 
-Lỗi lookup **không đủ** để kết luận có kẻ tấn công; cần xem lại latency của pipeline, thời điểm tạo token, mạng, Vault namespace và audit events.
+A lookup failure **alone is not enough** to conclude an attacker was involved; also review pipeline latency, token creation timestamps, networking, Vault namespaces, and audit events.
 
-## 7. Unwrap: lấy response gốc đúng một lần
+## 7. Unwrap: Retrieving the Original Response Exactly Once
 
-### 7.1. Endpoint `sys/wrapping/unwrap`
+### 7.1. The `sys/wrapping/unwrap` Endpoint
 
-Sau khi xác minh metadata, người nhận gọi:
+After validating metadata, the recipient calls:
 
 ~~~http
 POST /v1/sys/wrapping/unwrap HTTP/1.1
@@ -318,14 +318,14 @@ Content-Type: application/json
 {}
 ~~~
 
-Đây là cách dùng **wrapping token làm token xác thực của request**. Vault còn hỗ trợ trường hợp client dùng một token khác có quyền unwrap và cung cấp wrapping token trong body. **Không đặt cùng một wrapping token ở cả header và body**: điều đó có thể khiến token bị tính là dùng hai lần, không lấy được response.
+This uses the **wrapping token as the request's authentication token**. Vault also supports a client using another token with unwrap permission and passing the wrapping token in the request body. **Never put the same wrapping token in both the header and the body**: doing so can cause the token to be counted twice and fail to return the response.
 
-Response thành công có cấu trúc chứa SecretID, ví dụ:
+A successful response contains the SecretID structure, for example:
 
 ~~~json
 {
   "data": {
-    "secret_id": "<SECRET_ID_THAT>",
+    "secret_id": "<ACTUAL_SECRET_ID>",
     "secret_id_accessor": "<SECRET_ID_ACCESSOR>",
     "secret_id_ttl": 600,
     "secret_id_num_uses": 1
@@ -333,32 +333,32 @@ Response thành công có cấu trúc chứa SecretID, ví dụ:
 }
 ~~~
 
-Dữ liệu SecretID thô chỉ xuất hiện ở **bên nhận** sau khi unwrap. Không ghi response thật vào log. Lưu ý `secret_id_accessor` khác hoàn toàn `wrapping_accessor`.
+The raw SecretID appears only at the **recipient** after unwrapping. Never log real responses. Note that `secret_id_accessor` is completely different from `wrapping_accessor`.
 
-Endpoint `sys/wrapping/unwrap` là cách làm hiện đại được Vault khuyến nghị; cách đọc trực tiếp `cubbyhole/response` là legacy và không cung cấp cùng mức kiểm tra, audit như endpoint unwrap mới.
+The `sys/wrapping/unwrap` endpoint is Vault's modern recommended approach; reading `cubbyhole/response` directly is legacy and lacks the same checks and auditing as the newer unwrap endpoint.
 
-### 7.2. Thử unwrap bằng Vault CLI trong lab
+### 7.2. Testing Unwrap with the Vault CLI in the Lab
 
-Chỉ dùng token thử nghiệm trong một phiên shell kín:
+Use only test tokens in a private shell session:
 
 ~~~bash
-# Dùng wrapping token được provisioner phát trong lab.
-# Người thực hành thiết lập VAULT_TOKEN trong session bảo vệ trước khi chạy.
+# Use the wrapping token issued by the provisioner in the lab.
+# Set VAULT_TOKEN in a protected session before running.
 vault unwrap
 ~~~
 
-Nếu CLI đang dùng `VAULT_TOKEN` là wrapping token, `vault unwrap` sẽ lấy dữ liệu và tiêu thụ token đó. Một lần `vault unwrap` nữa với chính token ấy **phải thất bại**; muốn thử lại phải **tạo SecretID mới kèm wrapping token mới**.
+When the CLI uses the wrapping token as `VAULT_TOKEN`, `vault unwrap` retrieves the payload and consumes that token. A second `vault unwrap` with the same token **must fail**; to test again, you must **generate a new SecretID with a new wrapping token**.
 
-> **Quan trọng:** bài này có hai cách thực hành loại trừ nhau trên cùng wrapping token:
+> **Important:** this lesson has two mutually exclusive ways to test a single wrapping token:
 >
-> - **Thử CLI thủ công:** người học unwrap và quan sát phản hồi trong lab. Token đó **không được đưa lại cho Spring Vault**.
-> - **Thử Java tự động:** người học đưa wrapping token còn nguyên vẹn vào `SecretId.wrapped(...)`, để **Spring Vault unwrap lần đầu**. Không chạy CLI unwrap trước khi Java khởi động.
+> - **Manual CLI test:** you unwrap and inspect the response in the lab. That token **must not be passed to Spring Vault**.
+> - **Automated Java test:** you pass an untouched wrapping token into `SecretId.wrapped(...)` so **Spring Vault performs the first unwrap**. Do not run CLI unwrap before Java starts.
 
-Dùng chung một wrapping token cho cả bài test CLI và Java sẽ khiến một trong hai phía thất bại do token đã được dùng.
+Reusing one wrapping token across both the CLI test and Java will cause one side to fail because the token has already been consumed.
 
-### 7.3. Unwrap khác với AppRole login
+### 7.3. Unwrap vs. AppRole Login
 
-Sau khi unwrap, Spring Vault phải gửi:
+After unwrapping, Spring Vault must send:
 
 ~~~http
 POST /v1/auth/approle/login HTTP/1.1
@@ -366,19 +366,19 @@ Content-Type: application/json
 
 {
   "role_id": "<ROLE_ID>",
-  "secret_id": "<SECRET_ID_THAT>"
+  "secret_id": "<ACTUAL_SECRET_ID>"
 }
 ~~~
 
-Vault kiểm tra SecretID còn TTL/lượt dùng, có thuộc đúng RoleID/role, và các ràng buộc role (ví dụ CIDR). Chỉ sau khi login thành công Vault mới trả `auth.client_token`. Token này có policy/TTL dành cho các lệnh đọc KV hoặc gọi Transit/PKI.
+Vault verifies that the SecretID still has TTL and uses remaining, belongs to the right RoleID/role, and satisfies role constraints (such as CIDRs). Only after login succeeds does Vault return `auth.client_token`. That token carries the policies and TTL used for KV reads or Transit/PKI calls.
 
-Do đó **unwrap thành công ≠ AppRole login thành công ≠ đọc KV được phép**. Đây là ba lần kiểm tra khác nhau.
+Therefore, **unwrap succeeded ≠ AppRole login succeeded ≠ KV read permitted**. These are three separate checks.
 
-## 8. Spring Vault: tự unwrap bằng `SecretId.wrapped`
+## 8. Spring Vault: Automatic Unwrapping with `SecretId.wrapped`
 
-### 8.1. Cấu hình `ClientAuthentication`
+### 8.1. Configuring `ClientAuthentication`
 
-Ví dụ với **Spring Vault 4.1.x** dùng `AbstractVaultConfiguration`. Runtime cần cung cấp `VAULT_ADDR`, `VAULT_ROLE_ID` và `VAULT_SECRET_ID_WRAPPING_TOKEN` trước khi Spring tạo bean.
+Example for **Spring Vault 4.1.x** using `AbstractVaultConfiguration`. Runtime must provide `VAULT_ADDR`, `VAULT_ROLE_ID`, and `VAULT_SECRET_ID_WRAPPING_TOKEN` before Spring creates beans.
 
 ~~~java
 package example.vault;
@@ -433,38 +433,38 @@ public class WrappedSecretIdVaultConfiguration
 }
 ~~~
 
-Các điểm cần hiểu:
+Key points to understand:
 
-- `RoleId.provided(roleId)` dùng RoleID đã được provisioner cấp, không có request pull RoleID.
-- `SecretId.wrapped(VaultToken.of(wrappingToken))` chỉ định **nguồn SecretID là một response đang được wrap**. Spring Vault dùng wrapping token để gọi endpoint unwrap, trích `data.secret_id` rồi login AppRole.
-- `UnwrappingEndpoints.SysWrapping` sử dụng `sys/wrapping/unwrap` của Vault hiện đại. Không cần tùy chỉnh nếu cấu hình phiên bản Spring Vault đã chọn sẵn endpoint phù hợp, nhưng khai báo tường minh giúp minh họa cơ chế. `UnwrappingEndpoints.Cubbyhole` chỉ dành cho tương thích rất cũ.
-- `path("approle")` là auth **mount path** cho AppRole login, không phải đường dẫn endpoint unwrap. Nếu auth mount khác, sửa mount path; endpoint unwrap vẫn là `sys/wrapping/unwrap`.
-- `AppRoleAuthentication` implement `ClientAuthentication`. Spring Vault `SessionManager` quản lý token cho các lệnh gọi của `VaultTemplate`.
-- Trong bản tham chiếu 4.1.x, constructor nhận `vaultClient()`. Với một số phiên bản cũ, `AppRoleAuthentication` có constructor nhận `RestOperations`; cần kiểm tra API dự án.
+- `RoleId.provided(roleId)` uses the RoleID supplied by the provisioner without issuing a RoleID pull request.
+- `SecretId.wrapped(VaultToken.of(wrappingToken))` specifies that **the SecretID source is a wrapped response**. Spring Vault uses the wrapping token to call the unwrap endpoint, extracts `data.secret_id`, and then logs in via AppRole.
+- `UnwrappingEndpoints.SysWrapping` uses Vault's modern `sys/wrapping/unwrap`. You do not need to customize it when your Spring Vault version already defaults appropriately, though setting it explicitly illustrates the mechanism. `UnwrappingEndpoints.Cubbyhole` is only for legacy compatibility.
+- `path("approle")` is the auth **mount path** for AppRole login, not the unwrap endpoint path. If your auth mount differs, change the mount path; the unwrap endpoint remains `sys/wrapping/unwrap`.
+- `AppRoleAuthentication` implements `ClientAuthentication`. Spring Vault's `SessionManager` manages the token for `VaultTemplate` calls.
+- In the 4.1.x reference version, the constructor takes `vaultClient()`. In some older versions, `AppRoleAuthentication` takes `RestOperations`; check your project's API.
 
-**Đừng truyền SecretID thô vào `VaultToken.of(...)` ở cấu hình này.** Nó phải là wrapping token được Vault phát cho response của SecretID. Nếu đã unwrap thủ công thì phải chuyển sang `SecretId.provided(secretId)`, đồng thời chịu trách nhiệm bảo vệ chuỗi SecretID thô.
+**Never pass a raw SecretID into `VaultToken.of(...)` in this configuration.** It must be the wrapping token Vault issued for the SecretID response. If you unwrapped manually beforehand, switch to `SecretId.provided(secretId)` and take responsibility for protecting the raw SecretID string.
 
-### 8.2. Điều gì xảy ra ở lần đăng nhập?
+### 8.2. What Happens at Login Time?
 
-Phần xử lý của Spring Vault về mặt ý tưởng:
+Conceptually, Spring Vault handles it as follows:
 
 ~~~mermaid
 flowchart TD
-    A["VaultTemplate cần token"] --> B["SessionManager gọi ClientAuthentication"]
+    A["VaultTemplate needs a token"] --> B["SessionManager invokes ClientAuthentication"]
     B --> C["Spring Vault POST sys/wrapping/unwrap"]
-    C --> D{"Wrapping token hợp lệ?"}
-    D -- "Không" --> E["VaultLoginException / lỗi unwrap"]
-    D -- "Có" --> F["Lấy SecretID từ response"]
+    C --> D{"Wrapping token valid?"}
+    D -- "No" --> E["VaultLoginException / unwrap error"]
+    D -- "Yes" --> F["Extract SecretID from response"]
     F --> G["POST auth/approle/login"]
-    G --> H{"RoleID + SecretID hợp lệ?"}
-    H -- "Không" --> I["Lỗi AppRole login"]
-    H -- "Có" --> J["Nhận client token và policy"]
-    J --> K["VaultTemplate dùng token để đọc KV"]
+    G --> H{"RoleID + SecretID valid?"}
+    H -- "No" --> I["AppRole login error"]
+    H -- "Yes" --> J["Receive client token and policies"]
+    J --> K["VaultTemplate uses token to read KV"]
 ~~~
 
-Bước unwrap là thao tác thật tới Vault, **không diễn ra tại thời điểm `.build()` chỉ tạo options**. Tùy phiên bản/cách khởi tạo session manager, nó có thể diễn ra lúc lấy token lần đầu. Nếu mạng mất kết nối ở giai đoạn bất kỳ, cần xác định token bọc đã được Vault tiêu thụ hay chưa **trước khi retry**.
+The unwrap step is an actual call to Vault; it **does not happen when `.build()` constructs options**. Depending on version and session manager initialization, it may happen when acquiring a token for the first time. If the network disconnects at any stage, determine whether Vault already consumed the wrapping token **before retrying**.
 
-### 8.3. Dùng `VaultTemplate` truy cập KV v2
+### 8.3. Accessing KV v2 with `VaultTemplate`
 
 ~~~java
 package example.vault;
@@ -506,127 +506,127 @@ public class BillingWorkerSecrets {
 }
 ~~~
 
-Dữ liệu lab `feature="ready"` sẽ trả `ready` nếu token mới có quyền đọc `secret/data/apps/billing-worker`. Không đưa secret thật vào log hoặc HTTP response của service production.
+With the lab entry `feature="ready"`, this returns `ready` if the new token has read permission on `secret/data/apps/billing-worker`. Never put real secrets into logs or HTTP responses in production services.
 
-**Chú ý KV v2:** logical path của `VaultTemplate` là `apps/billing-worker` dưới mount `secret`; ACL thực phải cấp `read` trên `secret/data/apps/billing-worker`.
+**KV v2 note:** `VaultTemplate`'s logical path is `apps/billing-worker` under mount `secret`; the actual ACL must grant `read` on `secret/data/apps/billing-worker`.
 
-## 9. Vòng đời token và vấn đề restart/re-authentication
+## 9. Token Lifecycle and Restart / Re-Authentication Issues
 
-### 9.1. Wrapping token đã unwrap không dùng lại được
+### 9.1. An Unwrapped Wrapping Token Cannot Be Reused
 
-Giả sử wrapping token `W1` có TTL 60 giây, chứa SecretID `S1` có TTL 10 phút, số lượt dùng 1. Một quy trình hợp lệ:
+Suppose wrapping token `W1` has a 60-second TTL and wraps SecretID `S1` with a 10-minute TTL and 1 use. A valid sequence is:
 
-1. Provisioner tạo `S1` và nhận wrapping token `W1`.
-2. Workload nhận `W1` trước khi hết hạn.
-3. Spring Vault unwrap `W1`, nhận `S1`; ngay lúc này `W1` **không còn hợp lệ**.
-4. Spring Vault login bằng `S1`, Vault cấp client token `T1`. `S1` cũng hết lượt login nếu `secret_id_num_uses=1`.
-5. `T1` vẫn có thể đọc KV khi còn hiệu lực và đủ policy; việc `W1`/`S1` hết lượt **không làm `T1` hết hạn ngay**.
-6. Khi `T1` không thể gia hạn và cần login lại, Spring Vault sẽ không thể unwrap lại `W1`. Instance cần **credential bootstrap mới**, thường là một `S2` được response-wrap thành `W2`.
+1. Provisioner creates `S1` and receives wrapping token `W1`.
+2. Workload receives `W1` before it expires.
+3. Spring Vault unwraps `W1` and receives `S1`; immediately `W1` **is no longer valid**.
+4. Spring Vault logs in with `S1`, and Vault issues client token `T1`. `S1` also runs out of login uses if `secret_id_num_uses=1`.
+5. `T1` can keep reading KV while valid and authorized; `W1`/`S1` having no remaining uses **does not immediately expire `T1`**.
+6. Once `T1` can no longer be renewed and a fresh login is needed, Spring Vault cannot unwrap `W1` again. The instance needs **fresh bootstrap credentials**, typically a new `S2` response-wrapped into `W2`.
 
-Vì vậy cách cấu hình tĩnh `SecretId.wrapped(VaultToken.of(requiredEnv(...)))` rất phù hợp cho **bootstrap lần đầu**, nhưng **không tự giải quyết toàn bộ bài toán re-authentication dài hạn**.
+Therefore, a static configuration like `SecretId.wrapped(VaultToken.of(requiredEnv(...)))` works well for **initial bootstrapping**, but **does not by itself solve long-term re-authentication**.
 
-### 9.2. SessionManager gia hạn cái gì?
+### 9.2. What Does `SessionManager` Renew?
 
-`LifecycleAwareSessionManager` của Spring Vault có thể quản lý gia hạn **client token** nếu Vault phát token renewable và còn nằm trong giới hạn. Nó không gia hạn wrapping token và không tạo SecretID mới. Token không renewable hoặc vượt trần TTL cần một phiên xác thực mới.
+Spring Vault's `LifecycleAwareSessionManager` can manage **client token** renewal if Vault issues a renewable token within limits. It does not renew wrapping tokens and does not generate new SecretIDs. Non-renewable tokens or tokens hitting their max TTL require a fresh authentication session.
 
-Thay biến môi trường bên ngoài sau khi Spring đã tạo `AppRoleAuthenticationOptions` cũng **không tự đổi** wrapping token đã lưu trong object. Muốn cấp lại token bọc tại runtime phải thiết kế quy trình mới: khởi tạo lại client/session với credential mới, dùng một provider có cơ chế refresh, hoặc cho instance restart theo cách có điều phối. Không ép gọi `login()` mỗi request vì sẽ tiêu thụ wrapping token ở lần đầu rồi thất bại ngay sau đó.
+Changing an external environment variable after Spring creates `AppRoleAuthenticationOptions` also **does not automatically replace** the wrapping token stored in the object. To deliver a new wrapping token at runtime, you must design an appropriate workflow: re-initialize the client/session with new credentials, use a refreshable provider, or perform coordinated instance restarts. Never force `login()` on every request because that consumes the wrapping token on the first call and fails immediately thereafter.
 
-### 9.3. Quy trình rotation phù hợp cho autoscaling
+### 9.3. Rotation Workflow Suitable for Autoscaling
 
-Với CI job hoặc instance container ngắn hạn:
+For CI jobs or short-lived container instances:
 
-- Provisioner phát **một SecretID mới** cho mỗi instance/job.
-- Mỗi SecretID được wrap thành **một wrapping token mới** với TTL đủ cho độ trễ startup có kiểm soát.
-- Inject RoleID và wrapping token vào đúng instance; không chia sẻ wrapping token cho nhiều replica.
-- Workload kiểm tra nguồn gốc token trước khi unwrap, sau đó login và thực hiện công việc.
-- Khi instance bị thay thế hoặc cần re-login, provisioner cấp cặp credential mới; token cũ được thu hồi/đánh giá theo chính sách sự cố.
+- The provisioner issues **one fresh SecretID** per instance/job.
+- Each SecretID is wrapped into **one fresh wrapping token** with a TTL covering controlled startup latency.
+- Inject RoleID and the wrapping token into that specific instance; never share a wrapping token across replicas.
+- The workload verifies token provenance before unwrapping, then logs in and performs its work.
+- When an instance is replaced or needs re-login, the provisioner issues a fresh credential pair; old tokens are revoked or evaluated under incident policies.
 
-Với service dài hạn, nên thiết kế vòng đời client token và quy trình bổ sung credential **trước khi** chọn TTL quá ngắn. Nếu nền tảng có Kubernetes Auth hoặc cloud IAM Auth đáng tin cậy, cân nhắc dùng trực tiếp danh tính workload thay vì tự tạo vòng phân phối wrapping token cho AppRole.
+For long-running services, design client token lifecycles and credential replenishment **before** choosing overly short TTLs. If your platform offers reliable Kubernetes Auth or cloud IAM Auth, consider using platform workload identity directly instead of building a wrapping-token distribution loop for AppRole.
 
-## 10. Bảng lỗi thường gặp
+## 10. Common Errors Table
 
-| Triệu chứng | Tầng phát sinh | Nguyên nhân có khả năng | Cách xử lý |
+| Symptom | Layer Where It Occurs | Likely Cause | Resolution |
 | --- | --- | --- | --- |
-| Provisioner không lấy được wrapping token | Phát SecretID | Sai auth mount, thiếu ACL `update`, policy TTL wrapping không phù hợp | Kiểm tra đúng role/path và quyền provisioner |
-| Wrapping token không đến được instance trước TTL | Phân phối | CI queue lâu, orchestration delay, lỗi mạng | Giảm độ trễ hoặc phát token mới đúng thời điểm triển khai |
-| `sys/wrapping/lookup` báo invalid | Kiểm tra trước unwrap | Hết TTL, đã unwrap, đã revoke, khác Vault namespace | Dừng bootstrap, xem audit logs, cấp credential mới khi phù hợp |
-| `creation_path` không trùng endpoint SecretID dự kiến | Kiểm tra nguồn gốc | Sai role hoặc response bị thay bằng dữ liệu bọc từ path khác | Từ chối token, báo sự cố nguồn cung cấp |
-| `sys/wrapping/unwrap` thất bại ở lần gọi thứ hai | Unwrap | Token bọc đã dùng một lần | Cấp SecretID + wrapping token mới; không retry cùng token |
-| Spring Vault báo không thấy `secret_id` trong data | Unwrap response | Bọc nhầm payload, sai endpoint hoặc format dữ liệu | Đảm bảo wrap **response của endpoint phát SecretID** |
-| Unwrap được nhưng login trả 400/403 | AppRole login | SecretID không thuộc role, hết TTL/lượt dùng hoặc sai CIDR | Kiểm tra role constraints và vòng đời SecretID |
-| Login thành công nhưng KV trả 403 | Authorization | Client token thiếu policy/path, hết hạn hoặc bound CIDR sai | Kiểm tra `token_policies` và KV v2 ACL path |
-| Ứng dụng restart rồi không login được | Re-authentication | JVM nhận lại wrapping token cũ đã dùng | Mỗi restart phải có token bọc mới hoặc cơ chế cấp credential tương ứng |
-| Nhiều replica, một replica thành công và phần còn lại thất bại | Phân phối | Các replica dùng chung một wrapping token | Phát token bọc riêng cho mỗi replica |
-| Unwrap trả lỗi nhưng không rõ đã dùng token chưa | Mạng/timeout | Vault có thể đã xử lý request trước khi client timeout | Kiểm tra lookup/audit; không tự động unwrap lần nữa với cùng token |
+| Provisioner fails to obtain wrapping token | SecretID issuance | Wrong auth mount, missing `update` ACL, incompatible wrapping TTL policy | Verify target role/path and provisioner permissions |
+| Wrapping token fails to reach instance before TTL | Distribution | Long CI queue, orchestration delay, network failure | Reduce latency or issue fresh token just-in-time at deploy |
+| `sys/wrapping/lookup` reports invalid | Pre-unwrap check | TTL expired, already unwrapped, revoked, wrong Vault namespace | Halt bootstrap, inspect audit logs, issue fresh credentials as needed |
+| `creation_path` does not match expected SecretID endpoint | Provenance check | Wrong role or response swapped with wrapped data from another path | Reject token and report provisioning anomaly |
+| `sys/wrapping/unwrap` fails on second call | Unwrap | Wrapping token is single-use | Issue a new SecretID + wrapping token; never retry the same token |
+| Spring Vault reports missing `secret_id` in data | Unwrap response | Wrong payload wrapped, wrong endpoint, or wrong data format | Ensure the **SecretID issuance endpoint's response** is wrapped |
+| Unwrap succeeds, but login returns 400/403 | AppRole login | SecretID belongs to wrong role, TTL/uses exhausted, or CIDR mismatch | Check role constraints and SecretID lifecycle |
+| Login succeeds, but KV returns 403 | Authorization | Client token lacks policy/path, expired, or bound CIDR mismatch | Check `token_policies` and KV v2 ACL paths |
+| Application restarts and cannot log in | Re-authentication | JVM receives the old already-used wrapping token | Each restart needs a fresh wrapping token or matching provisioning flow |
+| Multiple replicas: one succeeds and others fail | Distribution | Replicas share a single wrapping token | Issue a dedicated wrapping token per replica |
+| Unwrap returns an error and token consumption is uncertain | Network/timeout | Vault may have processed the request before the client timed out | Check lookup/audit logs; do not blindly unwrap again with the same token |
 
-Đừng nhầm lỗi `VaultLoginException` tại bước unwrap với lỗi phân quyền khi `VaultTemplate` truy cập KV. Mã `403` có thể xuất hiện ở cả hai tầng; cần xem request nào bị từ chối.
+Do not confuse a `VaultLoginException` during unwrapping with an authorization failure when `VaultTemplate` accesses KV. Status `403` can occur at both layers; inspect which request was denied.
 
-## 11. Giám sát và ứng phó khi nghi token bị lấy cắp
+## 11. Monitoring and Responding to Suspected Token Theft
 
-### 11.1. Chỉ ghi metadata vận hành
+### 11.1. Log Operational Metadata Only
 
-Một hệ thống production có thể theo dõi:
+A production system can monitor:
 
-- Số wrapping token được phát, số token được unwrap thành công/thất bại, và độ trễ phát → unwrap.
-- Tần suất token hết TTL trước khi đến ứng dụng; cảnh báo nếu vượt ngưỡng.
-- `creation_path` không đúng kỳ vọng hoặc token không hợp lệ khi vừa giao cho instance.
-- Số lần AppRole login thất bại theo role/môi trường, lỗi gia hạn client token và lỗi ACL đọc KV.
-- Vault audit events cho endpoint `secret-id`, `sys/wrapping/lookup`, `sys/wrapping/unwrap` và `auth/approle/login`.
+- Count of wrapping tokens issued, successful/failed unwraps, and issue-to-unwrap latency.
+- Rate of tokens expiring before reaching the application; alert if thresholds are exceeded.
+- Unexpected `creation_path` values or invalid tokens upon delivery to an instance.
+- Failed AppRole logins by role/environment, client token renewal failures, and KV ACL errors.
+- Vault audit events for `secret-id`, `sys/wrapping/lookup`, `sys/wrapping/unwrap`, and `auth/approle/login`.
 
-Không gắn `wrapping_token`, `secret_id`, `role_id` hoặc `client_token` vào metric label, exception, log payload hay trace attributes. Dùng request ID hoặc correlation ID không nhạy cảm để liên kết sự kiện. Audit log cũng cần giới hạn quyền truy cập và chính sách lưu giữ.
+Never put `wrapping_token`, `secret_id`, `role_id`, or `client_token` into metric labels, exceptions, log payloads, or trace attributes. Use non-sensitive request IDs or correlation IDs to link events. Audit logs also require strict access control and retention policies.
 
-### 11.2. Nếu unwrap nghi có người thực hiện trước
+### 11.2. If Premature Unwrapping Is Suspected
 
-Một quy trình phản ứng phù hợp:
+An appropriate response procedure:
 
-1. **Dừng** instance dùng token đang nghi ngờ; tránh thử lại bằng cùng token.
-2. Kiểm tra Vault audit logs, thời gian tạo wrapping token, `creation_path` và sự kiện unwrap thực tế.
-3. Thu hồi SecretID tương ứng qua accessor nếu có khả năng truy vết/đã thu thập ở kênh cấp phát; hoặc áp dụng quy trình hủy/rotation role khi cần.
-4. Xem xét **AppRole client token đã được cấp**, vì thu hồi SecretID **không tự thu hồi token** phát hành trước đó. Nếu có nguy cơ lộ token đã login, cần thu hồi phiên liên quan theo quy trình sự cố.
-5. Phát **SecretID mới và wrapping token mới**, xác minh kênh phân phối rồi mới cho triển khai lại.
+1. **Stop** the instance holding the suspected token; do not retry with the same token.
+2. Inspect Vault audit logs, wrapping token creation time, `creation_path`, and actual unwrap events.
+3. Revoke the corresponding SecretID via its accessor if tracked/collected on the provisioning channel, or follow role revocation/rotation procedures as needed.
+4. Review **issued AppRole client tokens**, because revoking a SecretID **does not automatically revoke tokens** already minted. If a logged-in token may have been exposed, revoke affected sessions per incident procedures.
+5. Issue a **new SecretID and new wrapping token**, verify the distribution channel, and only then redeploy.
 
-Bản thân wrapping token bị dùng trước là tín hiệu đáng điều tra, không đủ để khẳng định đã có truy cập dữ liệu nghiệp vụ. Cần phân biệt response đã bị unwrap với bước AppRole login và quyền mà token sau login thực sự có.
+A prematurely consumed wrapping token is a signal worth investigating, not by itself proof that business data was accessed. Distinguish an unwrapped response from the AppRole login step and the permissions the post-login token actually holds.
 
-## 12. Kiểm thử tích hợp
+## 12. Integration Testing
 
-Thực hành trên Vault dev/test cô lập với dữ liệu giả. Có thể dùng Testcontainers Vault hoặc một Vault instance test riêng để khởi tạo auth mount, policy và AppRole trước mỗi nhóm test.
+Practice on an isolated dev/test Vault with dummy data. You can use Testcontainers Vault or a dedicated test Vault instance to initialize the auth mount, policies, and AppRole before each test group.
 
-| Tình huống | Cách chuẩn bị | Kỳ vọng kiểm chứng |
+| Scenario | Setup | Verification Expectation |
 | --- | --- | --- |
-| **Happy path** | Provisioner tạo SecretID có `-wrap-ttl=60s`, Java nhận RoleID + token bọc | Spring Vault unwrap, login, đọc KV giá trị `ready` |
-| **Lookup hợp lệ** | Tra cứu wrapping token chưa dùng | `creation_path` đúng, token còn TTL; tra cứu không làm mất lượt |
-| **Creation path sai** | Bọc response từ endpoint khác | Phần kiểm tra nguồn gốc từ chối, chưa unwrap |
-| **Token hết TTL** | Đặt TTL ngắn và chờ quá hạn trong test cô lập | Unwrap bị từ chối; phải cấp token mới |
-| **Token đã unwrap** | Unwrap thủ công trước khi Java sử dụng | `SecretId.wrapped` không thể unwrap lần nữa |
-| **SecretID sai/hết lượt** | Cấp SecretID bị hủy hoặc giới hạn lượt cạn | Unwrap response thành công nếu còn, nhưng login thất bại |
-| **Đọc KV thiếu ACL** | Bỏ `read` trên `secret/data/apps/billing-worker` | Login thành công, KV bị `403` |
-| **Replica dùng chung wrapper** | Hai instance cùng nhận một token bọc | Chỉ một instance có thể unwrap thành công |
-| **Re-authentication** | Login lần đầu rồi yêu cầu login mới bằng options giữ token bọc cũ | Lần sau thất bại; cấp token bọc mới để khôi phục |
-| **Mất response unwrap** | Tạo timeout sau khi Vault có thể đã xử lý unwrap | Không retry vô điều kiện; kiểm tra audit và cấp lại nếu cần |
+| **Happy path** | Provisioner creates SecretID with `-wrap-ttl=60s`; Java receives RoleID + wrapping token | Spring Vault unwraps, logs in, and reads KV value `ready` |
+| **Valid lookup** | Look up an unused wrapping token | `creation_path` matches, token has TTL left; lookup does not consume a use |
+| **Wrong creation path** | Wrap a response from a different endpoint | Provenance check rejects it before unwrapping |
+| **Expired token** | Set a short TTL and wait past expiration in an isolated test | Unwrap is rejected; new token must be issued |
+| **Already-unwrapped token** | Unwrap manually before Java uses it | `SecretId.wrapped` cannot unwrap it again |
+| **Invalid/exhausted SecretID** | Issue a SecretID that gets destroyed or runs out of uses | Response unwrap succeeds if intact, but login fails |
+| **KV read missing ACL** | Remove `read` on `secret/data/apps/billing-worker` | Login succeeds; KV returns `403` |
+| **Replicas sharing a wrapper** | Two instances receive the same wrapping token | Only one instance can unwrap successfully |
+| **Re-authentication** | Log in once, then force a new login using options holding the old wrapping token | Subsequent login fails; issue a new wrapping token to recover |
+| **Lost unwrap response** | Simulate timeout after Vault may have processed unwrap | Do not retry unconditionally; check audit and re-issue if needed |
 
-Có thể dùng lớp service `BillingWorkerSecrets` để kiểm tra kết quả đọc KV v2. Trọng tâm của test **không phải** việc `AppRoleAuthenticationOptions.builder().build()` trả object khác null, mà là **tích hợp thật với Vault** và phân loại đúng lỗi tại từng giai đoạn.
+You can use the `BillingWorkerSecrets` service class to verify KV v2 read results. The focus of testing **is not** asserting that `AppRoleAuthenticationOptions.builder().build()` returns a non-null object, but **real integration with Vault** and properly classifying errors at each stage.
 
-Trong bài lab, **không sử dụng wrapping token của test này cho test khác**. Mỗi case phải được provisioner cấp token mới để kết quả không phụ thuộc thứ tự chạy test.
+In the lab, **never reuse one test's wrapping token in another test**. Each case must receive a fresh token from the provisioner so results do not depend on test execution order.
 
-## 13. Câu hỏi ôn tập và nhiệm vụ thực hành
+## 13. Review Questions and Practice Tasks
 
-**Câu hỏi 1.** Provisioner phát token bọc 60 giây chứa SecretID TTL 10 phút. 70 giây sau, ứng dụng chưa unwrap lần nào. Nó có thể đăng nhập bằng SecretID bên trong không? Vì sao?
+**Question 1.** The provisioner issues a 60-second wrapping token containing a SecretID with a 10-minute TTL. After 70 seconds, the application has not unwrapped it yet. Can it log in using the SecretID inside? Why or why not?
 
-**Câu hỏi 2.** Bạn đã chạy `vault unwrap` để kiểm chứng token, sau đó chạy Java với `SecretId.wrapped(VaultToken.of(sameToken))`. Tại sao Java thất bại?
+**Question 2.** You ran `vault unwrap` to verify the token, then ran Java with `SecretId.wrapped(VaultToken.of(sameToken))`. Why does Java fail?
 
-**Câu hỏi 3.** `sys/wrapping/lookup` báo token hợp lệ nhưng `creation_path=sys/wrapping/wrap`. Vì sao ứng dụng nên từ chối token nếu đang chờ SecretID được phát từ `auth/approle/role/billing-worker/secret-id`?
+**Question 3.** `sys/wrapping/lookup` reports the token is valid, but `creation_path=sys/wrapping/wrap`. Why should the application reject the token if it expects a SecretID issued from `auth/approle/role/billing-worker/secret-id`?
 
-**Câu hỏi 4.** Spring Vault unwrap được SecretID và login thành công. Tại sao request đọc KV vẫn có thể nhận `403`?
+**Question 4.** Spring Vault unwraps the SecretID and logs in successfully. Why might a KV read request still receive `403`?
 
-**Câu hỏi 5.** Một service có client token renewable chạy lâu hơn TTL wrapping token. Điều này có bắt buộc service phải unwrap lại liên tục không? Chuyện gì xảy ra khi cần AppRole login lại?
+**Question 5.** A service has a renewable client token that stays alive longer than the wrapping token's TTL. Does this force the service to unwrap repeatedly? What happens when a new AppRole login is eventually required?
 
-**Bài tập cuối:** tạo AppRole `billing-worker`, policy chỉ đọc một KV v2 secret, phát SecretID dưới dạng response-wrap và inject **một wrapping token mới** cho một instance Spring Vault. Thực hiện lookup kiểm tra `creation_path`, để Spring Vault tự unwrap và login, sau đó gọi `VaultTemplate` đọc dữ liệu. Chứng minh token bọc cũ không thể tái sử dụng và policy chặn thao tác ghi.
+**Final exercise:** create the `billing-worker` AppRole, a policy allowing reads on only one KV v2 secret, issue a response-wrapped SecretID, and inject **a fresh wrapping token** into one Spring Vault instance. Perform a lookup to verify `creation_path`, let Spring Vault unwrap and log in automatically, and call `VaultTemplate` to read the data. Prove that the old wrapping token cannot be reused and that the policy blocks write operations.
 
-**Tiêu chí đạt:** người học phân biệt rõ bốn loại credential/token; hiểu TTL của mỗi loại; kiểm tra được nguồn gốc response qua metadata; cấu hình đúng `SecretId.wrapped`; xác định được lỗi unwrap, login hoặc authorization; và mô tả được quy trình cấp lại credential khi restart.
+**Completion criteria:** the learner clearly distinguishes all four credential/token types; understands each TTL; verifies response provenance via metadata; configures `SecretId.wrapped` correctly; identifies unwrap, login, or authorization errors; and describes how credentials are re-issued on restart.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Vault — Authentication Methods, mục AppRole](https://docs.spring.io/spring-vault/reference/vault/authentication.html)
+- [Spring Vault — Authentication Methods, AppRole section](https://docs.spring.io/spring-vault/reference/vault/authentication.html)
 - [Spring Vault — AppRoleAuthenticationOptions.SecretId](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/authentication/AppRoleAuthenticationOptions.SecretId.html)
 - [Spring Vault — AppRoleAuthenticationOptions.Builder](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/authentication/AppRoleAuthenticationOptions.AppRoleAuthenticationOptionsBuilder.html)
 - [Spring Vault — UnwrappingEndpoints](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/authentication/UnwrappingEndpoints.html)

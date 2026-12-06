@@ -1,61 +1,61 @@
-# Offset, khả năng phục hồi và bảo đảm xử lý phụ thuộc connector
+# Offsets, Recovery, and Connector-Dependent Processing Guarantees
 
-Kafka Connect đưa dữ liệu giữa Kafka và các hệ thống bên ngoài thông qua connector và task. Khi worker hoặc task dừng, Connect cần biết phải tiếp tục đọc từ đâu ở nguồn hoặc tiếp tục tiêu thụ từ đâu trong Kafka. Thông tin vị trí đó được gọi là **offset**. Cách lưu, commit và khôi phục offset quyết định liệu dữ liệu có thể bị đọc lại, bị bỏ sót hay được xử lý đúng một lần trong một phạm vi nhất định.
+Kafka Connect moves data between Kafka and external systems via connectors and tasks. When a worker or task stops, Connect needs to know where to resume reading from the source or consuming from Kafka. That position information is called an **offset**. How offsets are stored, committed, and recovered determines whether data can be re-read, skipped, or processed once within a defined scope.
 
-Không có một cơ chế offset duy nhất áp dụng giống nhau cho mọi connector. Source connector lấy dữ liệu từ hệ thống bên ngoài và ghi vào Kafka; sink connector đọc dữ liệu từ Kafka và ghi sang hệ thống đích. Hai hướng này sử dụng hai loại offset khác nhau, và bảo đảm xử lý còn phụ thuộc cách connector tương tác với nguồn/đích, khả năng giao dịch và tính idempotent của hệ thống liên quan.
+There is no single offset mechanism that works identically for every connector. Source connectors pull data from external systems and write into Kafka; sink connectors read data from Kafka and write to destination systems. These two directions use two different kinds of offsets, and processing guarantees also depend on how each connector interacts with sources/destinations, transaction support, and system idempotency.
 
-## 1. Connector, task và vị trí cần ghi nhớ
+## 1. Connector, task, and positions to remember
 
-Kafka Connect có các thành phần chính:
+Kafka Connect's core components are:
 
-- **Worker** là tiến trình chạy runtime Kafka Connect, quản lý connector, task, chuyển đổi dữ liệu và giao tiếp với Kafka.
-- **Connector** là plugin định nghĩa cách kết nối đến một hệ thống, chia công việc thành task và cung cấp cấu hình.
-- **Task** thực hiện công việc đọc từ nguồn (source task) hoặc ghi vào đích (sink task).
-- **Offset** là thông tin vị trí mà connector/runtime dùng để tiếp tục sau khi task dừng hoặc được chuyển sang worker khác.
+- **Worker** is the process running the Kafka Connect runtime, managing connectors, tasks, data conversion, and communication with Kafka.
+- **Connector** is a plugin defining how to connect to a system, split work into tasks, and provide configuration.
+- **Task** performs the work of reading from a source (source task) or writing to a destination (sink task).
+- **Offset** is the position information used by the connector/runtime to resume after a task stops or moves to another worker.
 
-Một connector có thể tạo nhiều task để xử lý song song. `tasks.max` đặt giới hạn số task tối đa mà connector có thể sử dụng; số task thực tế còn tùy connector và khả năng chia nguồn/đích. Tăng số task không tự động tăng song song nếu hệ thống nguồn không thể chia thành nhiều partition hoặc hệ thống đích không chịu được tải.
+A connector can create multiple tasks to process in parallel. `tasks.max` caps the maximum number of tasks a connector may use; the actual task count depends on the connector and source/destination splittability. Increasing tasks does not automatically increase parallelism if the source system cannot be partitioned or the destination system cannot handle the load.
 
 ```mermaid
 flowchart LR
-    S[Hệ thống nguồn] --> ST[Source task]
+    S[Source system] --> ST[Source task]
     ST --> K[Kafka topic]
     K --> KT[Sink task]
-    KT --> D[Hệ thống đích]
+    KT --> D[Destination system]
     ST -. source offset .-> O[Offset storage]
     K -. consumer group offset .-> G[Kafka __consumer_offsets]
 ```
 
-Hình trên nhấn mạnh hai đường đi độc lập: source task ghi vị trí đọc ở hệ thống nguồn vào offset storage của Connect; sink task dùng consumer group offset để nhớ vị trí đã tiêu thụ trong Kafka.
+The diagram emphasizes two independent paths: source tasks write source read positions to Connect's offset storage; sink tasks use consumer group offsets to track their consumption position in Kafka.
 
-## 2. Phân biệt source offset và sink offset
+## 2. Distinguishing source offsets and sink offsets
 
-Đây là điểm quan trọng nhất khi vận hành Kafka Connect.
+This is the single most important distinction when operating Kafka Connect.
 
-| Thuộc tính | Source connector | Sink connector |
+| Property | Source connector | Sink connector |
 | --- | --- | --- |
-| Hướng dữ liệu | Hệ thống ngoài → Kafka | Kafka → hệ thống ngoài |
-| Offset biểu thị | Vị trí đã đọc ở nguồn ngoài | Vị trí consumer đã xử lý trong Kafka topic-partition |
-| Ai định nghĩa ý nghĩa? | Connector định nghĩa source partition và source offset | Kafka consumer quản lý offset theo topic-partition và consumer group |
-| Nơi lưu trong distributed mode | Kafka Connect `offset.storage.topic` | Kafka internal topic `__consumer_offsets` qua consumer group |
-| Khi khôi phục | Source task tiếp tục từ source offset đã lưu | Sink task tiếp tục từ committed consumer offset |
-| Rủi ro phổ biến | Đọc lại dữ liệu nếu record đã ghi vào Kafka nhưng source offset chưa được lưu | Ghi lại dữ liệu vào hệ thống đích nếu đã ghi thành công nhưng Kafka offset chưa commit |
+| Data direction | External system → Kafka | Kafka → external system |
+| Offset represents | Position read in external source | Position processed by consumer in Kafka topic-partition |
+| Who defines its meaning? | Connector defines source partition and source offset | Kafka consumer manages offsets per topic-partition and consumer group |
+| Storage in distributed mode | Kafka Connect `offset.storage.topic` | Kafka internal topic `__consumer_offsets` via consumer group |
+| On recovery | Source task resumes from saved source offset | Sink task resumes from committed consumer offset |
+| Common risk | Re-reading data if records were written to Kafka before source offset was saved | Rewriting data to destination if destination write succeeded before Kafka offset committed |
 
-**Source partition** không phải Kafka partition. Đây là định danh do connector tạo để chia không gian dữ liệu nguồn. Ví dụ connector CDC có thể dùng database/server và partition log; connector đọc file có thể dùng đường dẫn file; connector đọc bảng có thể dùng tên bảng hoặc khóa phân vùng.
+A **source partition** is not a Kafka partition. It is an identifier created by the connector to subdivide the source data space. For example, a CDC connector may use database/server and log partition; a file reader connector may use the file path; a table reader connector may use table name or partition key.
 
-**Source offset** cũng không phải Kafka offset. Nó là vị trí trong nguồn như LSN/binlog position, sequence ID, timestamp kết hợp khóa tăng dần hoặc vị trí byte trong file. Connector phải hiểu cách diễn giải và sử dụng lại giá trị này để tiếp tục đọc đúng vị trí.
+A **source offset** is not a Kafka offset either. It is a position in the source such as an LSN/binlog position, sequence ID, timestamp paired with an incrementing key, or byte offset in a file. The connector must know how to interpret and reuse this value to resume reading at the right point.
 
-Sink offset lại là offset Kafka của một topic-partition. Ví dụ `orders-2 @ 105` có nghĩa sink consumer group đã commit vị trí tiếp theo tương ứng với offset 105 của partition 2 theo quy ước commit của Kafka.
+A sink offset, by contrast, is a Kafka offset for a topic-partition. For example, `orders-2 @ 105` means the sink consumer group has committed the next position corresponding to offset 105 of partition 2 per Kafka's commit convention.
 
-## 3. Source connector lưu offset như thế nào?
+## 3. How does a source connector store offsets?
 
-Source connector đọc dữ liệu từ một hệ thống khác. Khi tạo `SourceRecord`, connector cung cấp hai map:
+A source connector reads data from another system. When creating a `SourceRecord`, the connector provides two maps:
 
-- `sourcePartition`: định danh phần nguồn mà record thuộc về.
-- `sourceOffset`: vị trí của record trong phần nguồn đó.
+- `sourcePartition`: identifies the portion of the source the record belongs to.
+- `sourceOffset`: position of the record within that source portion.
 
-Kafka Connect dùng cặp thông tin này để lưu tiến độ. Connector không nên tự ý dùng Kafka offset làm source offset, vì hai hệ thống có thể có cách đánh số và thứ tự hoàn toàn khác nhau.
+Kafka Connect uses this pair to store progress. Connectors should not arbitrarily use Kafka offsets as source offsets, because the two systems can have completely different numbering and ordering.
 
-Ví dụ minh họa một connector đọc thay đổi từ database:
+Illustrative example of a connector reading database changes:
 
 ```java
 Map<String, Object> sourcePartition = Map.of(
@@ -78,37 +78,37 @@ SourceRecord record = new SourceRecord(
 );
 ```
 
-Đây là ví dụ rút gọn để minh họa hợp đồng API; connector CDC thực tế cần dùng schema và kiểu dữ liệu đúng với plugin, đồng thời xác định chính xác vị trí log mà record đại diện.
+This is a simplified snippet illustrating the API contract; real CDC connectors must use schemas and types matching the plugin and accurately record the log position the record represents.
 
-Connect runtime ghi record vào Kafka và quản lý source offset theo cơ chế của worker. Connector phải đảm bảo source offset mô tả một vị trí có thể khôi phục: khi task được khởi tạo lại với offset đã lưu, nó phải tiếp tục sau dữ liệu đã được xử lý theo đúng semantics mà connector công bố.
+The Connect runtime writes records to Kafka and manages source offsets via the worker mechanism. The connector must ensure the source offset describes a recoverable position: when the task restarts with the saved offset, it must continue after previously processed data per the connector's documented semantics.
 
-### Offset của nguồn cần ổn định
+### Source offsets must be stable
 
-Một source offset tốt cần:
+A sound source offset should:
 
-1. Xác định được vị trí duy nhất hoặc đủ rõ trong một source partition.
-2. Có thể được lưu và đọc lại qua thời gian.
-3. Cho phép connector tiếp tục từ vị trí đó sau restart.
-4. Có quy tắc rõ ràng khi nguồn xóa/rotate log hoặc thay đổi schema.
-5. Không tiến lên trước dữ liệu mà connector chưa bảo đảm đã được ghi thành công vào Kafka.
+1. Uniquely or clearly identify a position within a source partition.
+2. Be serializable and readable across time.
+3. Let the connector resume from that position after a restart.
+4. Have clear rules when the source purges/rotates logs or alters schemas.
+5. Never advance ahead of data the connector has not ensured was successfully written to Kafka.
 
-Ví dụ, CDC connector có thể lưu LSN/binlog position. Nếu database đã purge đoạn log mà connector cần để khôi phục, task có thể không tiếp tục được từ offset cũ; connector có thể yêu cầu snapshot/rebootstrap hoặc thao tác khôi phục theo tài liệu plugin. Với connector đọc file, nếu file bị thay thế hoặc truncate, offset byte cũ có thể không còn chỉ đúng dữ liệu ban đầu.
+For instance, a CDC connector may store an LSN/binlog position. If the database purges the log segment the connector needs to resume, the task may fail to continue from the old offset; the connector may require a snapshot/rebootstrap or recovery procedure per plugin docs. For file-reading connectors, if a file is replaced or truncated, old byte offsets may no longer point to the original data.
 
-## 4. Offset storage của Kafka Connect
+## 4. Kafka Connect offset storage
 
 ### Distributed mode
 
-Trong distributed mode, nhiều worker cùng tham gia một Connect cluster. Các worker dùng một số internal topic để lưu trạng thái:
+In distributed mode, multiple workers join a Connect cluster. Workers use internal topics to store state:
 
-| Topic | Vai trò |
+| Topic | Role |
 | --- | --- |
-| `config.storage.topic` | Lưu cấu hình connector và task. |
-| `offset.storage.topic` | Lưu source offsets của connector. |
-| `status.storage.topic` | Lưu trạng thái connector và task. |
+| `config.storage.topic` | Stores connector and task configurations. |
+| `offset.storage.topic` | Stores connector source offsets. |
+| `status.storage.topic` | Stores connector and task statuses. |
 
-`offset.storage.topic` thường được cấu hình với log compaction để giữ giá trị offset mới nhất cho từng khóa source partition/connector. Topic này phải tồn tại ổn định và được bảo vệ như dữ liệu vận hành quan trọng: nếu mất source offsets, source connector có thể đọc lại từ vị trí mặc định hoặc yêu cầu khôi phục thủ công.
+`offset.storage.topic` is typically configured with log compaction to retain the latest offset value per source partition/connector key. This topic must remain stable and protected like critical operational data: losing source offsets can cause source connectors to re-read from default positions or require manual recovery.
 
-Ví dụ cấu hình worker distributed:
+Example distributed worker configuration:
 
 ```properties
 bootstrap.servers=kafka-1:9092,kafka-2:9092,kafka-3:9092
@@ -126,13 +126,13 @@ offset.flush.interval.ms=10000
 offset.flush.timeout.ms=5000
 ```
 
-Các worker trong cùng Connect cluster phải dùng cùng `group.id` và cùng bộ internal topic. Plugin connector và phiên bản phụ thuộc cũng cần đồng nhất giữa các worker có thể nhận task. Với cluster production, nên tạo trước internal topic với replication factor, số partition và cleanup policy phù hợp theo yêu cầu của phiên bản Kafka Connect. Cả ba internal topic đều cần log compaction; topic cấu hình phải có đúng một partition, còn offset và status topic có nhiều partition. Giữ nguyên số partition của offset topic sau khi Connect bắt đầu sử dụng, vì thay đổi số partition có thể làm việc tra cứu khóa offset cũ không còn đúng.
+Workers in the same Connect cluster must share `group.id` and the same set of internal topics. Connector plugins and dependency versions must also be uniform across workers eligible to run tasks. For production clusters, pre-create internal topics with appropriate replication factor, partition count, and cleanup policy per your Kafka Connect version's requirements. All three internal topics require log compaction; the config topic must have exactly one partition, while offset and status topics have multiple partitions. Keep the offset topic's partition count unchanged once Connect begins using it, because changing partition count can break lookups for older offset keys.
 
-Không xóa hoặc đổi tên internal topic khi Connect cluster đang chạy. Việc mất config topic, offset topic hoặc status topic có thể khiến cluster không khôi phục được trạng thái connector như dự kiến.
+Never delete or rename internal topics while the Connect cluster is running. Losing the config topic, offset topic, or status topic can prevent the cluster from recovering connector state as expected.
 
 ### Standalone mode
 
-Standalone mode chạy connector trong một worker đơn. Source offsets có thể được lưu vào file cục bộ bằng `offset.storage.file.filename`:
+Standalone mode runs connectors in a single worker. Source offsets can be stored in a local file via `offset.storage.file.filename`:
 
 ```properties
 bootstrap.servers=localhost:9092
@@ -141,120 +141,120 @@ offset.storage.file.filename=/var/lib/kafka-connect/offsets.dat
 offset.flush.interval.ms=10000
 ```
 
-Nếu file offset nằm trên ổ đĩa cục bộ của máy bị mất, source connector có thể không còn vị trí để tiếp tục. Cần đưa file vào chiến lược backup/restore phù hợp và hiểu rằng standalone không có cơ chế tự chuyển task sang worker khác như distributed mode.
+If the offset file resides on local disk and the machine is lost, the source connector loses its resume position. Include the file in an appropriate backup/restore strategy and remember that standalone lacks distributed mode's automatic task failover to another worker.
 
-## 5. Khi nào source offset được flush?
+## 5. When are source offsets flushed?
 
-Source task tạo record và runtime gửi record đến Kafka. Connect định kỳ flush source offsets theo `offset.flush.interval.ms`; thời gian chờ cho lần flush được điều khiển bởi `offset.flush.timeout.ms`. Các giá trị này ảnh hưởng đến cửa sổ có thể đọc lại sau sự cố. Đây là cơ chế flush source offsets; sink connector dùng consumer group offset và quy trình commit của sink task.
+Source tasks create records and the runtime sends them to Kafka. Connect periodically flushes source offsets per `offset.flush.interval.ms`; the wait timeout for each flush is controlled by `offset.flush.timeout.ms`. These settings affect the replay window after a failure. This is the source offset flushing mechanism; sink connectors use consumer group offsets and the sink task commit workflow.
 
-Ví dụ cấu hình `offset.flush.interval.ms=10000` có nghĩa worker cố gắng flush source offsets theo chu kỳ 10 giây. Nếu worker hoặc task dừng sau khi record đã được ghi vào Kafka nhưng trước khi offset tương ứng được lưu bền vững, khi khởi động lại connector có thể đọc lại một phần dữ liệu đã gửi.
+For example, `offset.flush.interval.ms=10000` means the worker attempts to flush source offsets every 10 seconds. If a worker or task stops after records have been written to Kafka but before the corresponding offsets are durably persisted, the connector may re-read part of the already-sent data upon restart.
 
-Đây là nguyên nhân phổ biến khiến source connector có semantics **at-least-once**: dữ liệu không bị bỏ qua do offset tiến quá sớm, nhưng một số record có thể xuất hiện nhiều lần.
+This is a common reason source connectors have **at-least-once** semantics: data is not skipped by advancing offsets prematurely, though some records may appear more than once.
 
-Không nên giảm flush interval một cách máy móc. Flush thường xuyên hơn có thể thu nhỏ cửa sổ replay, nhưng tăng số lần ghi metadata và tải lên Kafka. Hãy chọn dựa trên khả năng chịu duplicate, throughput nguồn, tải internal topic và thời gian khôi phục.
+Do not lower the flush interval mechanically. More frequent flushes shrink the replay window, yet increase metadata writes and load on Kafka. Tune based on duplicate tolerance, source throughput, internal topic load, and recovery time.
 
-## 6. Sink connector lưu tiến độ ở đâu?
+## 6. Where do sink connectors store progress?
 
-Sink connector dùng Kafka consumer để đọc topic. Mỗi task nhận các record của một tập topic-partition, chuyển đổi rồi ghi đến hệ thống đích. Tiến độ tiêu thụ được quản lý bằng consumer group offset trong Kafka, không phải source offset trong `offset.storage.topic`.
+Sink connectors use a Kafka consumer to read topics. Each task receives records for a set of topic-partitions, transforms them, and writes to the destination system. Consumption progress is managed using consumer group offsets in Kafka, not source offsets in `offset.storage.topic`.
 
-Trong quá trình commit, Connect phối hợp flush dữ liệu sink và commit offset consumer. Sink task có thể cung cấp offset đã xử lý an toàn thông qua `preCommit`; framework dùng thông tin này cùng cơ chế consumer để quản lý commit.
+During commits, Connect coordinates flushing sink data and committing consumer offsets. A sink task can report safely processed offsets via `preCommit`; the framework uses this together with the consumer mechanism to manage commits.
 
-Một chuỗi xử lý điển hình:
+A typical processing sequence:
 
-1. Sink task poll record từ Kafka.
-2. Connector chuyển đổi record và ghi sang database, object store hoặc hệ thống đích.
-3. Task flush dữ liệu đích để đảm bảo các ghi đã được chấp nhận theo semantics của connector.
-4. Connect commit consumer offsets tương ứng.
-5. Khi task restart, consumer group tiếp tục từ offset đã commit.
+1. Sink task polls records from Kafka.
+2. Connector converts records and writes to database, object store, or destination system.
+3. Task flushes destination data to ensure writes are accepted per connector semantics.
+4. Connect commits corresponding consumer offsets.
+5. On task restart, the consumer group resumes from committed offsets.
 
-Nếu hệ thống đích đã ghi thành công nhưng worker dừng trước khi Kafka offset được commit, record có thể được gửi lại. Nếu sink ghi dữ liệu theo thao tác append không idempotent, lần gửi lại có thể tạo dòng trùng. Nếu connector dùng upsert theo khóa ổn định hoặc hệ thống đích có idempotency key, lần xử lý lại có thể không làm thay đổi kết quả cuối.
+If the destination write succeeds but the worker stops before Kafka offsets are committed, records may be redelivered. If the sink performs non-idempotent append writes, redelivery creates duplicate rows. If the connector uses upserts by stable key or the destination API supports idempotency keys, reprocessing may leave the final result unchanged.
 
 ```mermaid
 sequenceDiagram
     participant K as Kafka
     participant C as Sink task
-    participant D as Hệ thống đích
+    participant D as Destination system
     C->>K: poll records
-    C->>D: ghi dữ liệu
-    D-->>C: xác nhận/flush
+    C->>D: write data
+    D-->>C: ack/flush
     C->>K: commit consumer offsets
-    Note over C,D: Nếu lỗi sau khi ghi đích nhưng trước commit,<br/>record có thể được phát lại
+    Note over C,D: If failure occurs after destination write<br/>but before commit, records may be replayed
 ```
 
-### Vì sao sink offset không đảm bảo hệ thống đích chỉ ghi một lần?
+### Why do sink offsets not guarantee a single write to the destination system?
 
-Kafka consumer offset chỉ mô tả tiến độ đọc trong Kafka. Nó không tự động tham gia transaction của database, REST API hoặc object storage. Nếu hai hệ thống không có một giao thức giao dịch chung, không thể mặc định một lần ghi đích và một lần commit Kafka luôn xảy ra như một thao tác nguyên tử.
+A Kafka consumer offset only describes reading progress inside Kafka. It does not automatically participate in a database transaction, REST API call, or object storage write. Without a shared transaction protocol between the two systems, you cannot assume a destination write and a Kafka commit happen atomically.
 
-Do đó, sink connector cần có chiến lược cụ thể:
+Therefore, sink connectors need an explicit strategy:
 
-- Upsert theo primary key hoặc khóa nghiệp vụ.
-- Dùng idempotency key để nhận diện thao tác đã xử lý.
-- Dùng transaction của hệ thống đích nếu connector hỗ trợ.
-- Lưu dấu vết xử lý cùng dữ liệu đích trong một transaction cục bộ.
-- Thiết kế consumer downstream chấp nhận xử lý lại.
+- Upsert by primary key or business key.
+- Use an idempotency key to detect already-processed operations.
+- Use destination-system transactions if supported by the connector.
+- Store a processing marker alongside destination data in a local transaction.
+- Design downstream consumers to tolerate reprocessing.
 
-## 7. Khả năng phục hồi khi worker hoặc task gặp sự cố
+## 7. Recovery when a worker or task fails
 
-### Worker trong distributed mode bị dừng
+### A worker stops in distributed mode
 
-Các worker trong một Connect cluster tham gia cùng group. Khi một worker rời group, các connector/task được phân phối lại cho những worker còn hoạt động theo thuật toán của Connect.
+Workers in a Connect cluster join the same group. When a worker leaves the group, connectors/tasks are redistributed to surviving workers according to Connect's assignment algorithm.
 
-Quá trình thường gồm:
+The process typically involves:
 
-1. Worker lỗi hoặc mất heartbeat.
-2. Connect group phát hiện thành viên rời khỏi cluster.
-3. Cluster thực hiện rebalance và tính toán lại assignment.
-4. Task được dừng ở worker cũ và khởi chạy ở worker mới.
-5. Source task đọc source offset đã lưu; sink task đọc committed offset của consumer group.
-6. Task tiếp tục xử lý, có thể replay một phần dữ liệu tùy thời điểm flush/commit.
+1. A worker fails or loses heartbeats.
+2. The Connect group detects the member leaving the cluster.
+3. The cluster rebalances and recomputes assignments.
+4. Tasks stop on the old worker and start on new workers.
+5. Source tasks read saved source offsets; sink tasks read committed consumer group offsets.
+6. Tasks resume processing, potentially replaying a slice of data depending on flush/commit timing.
 
-Worker mới cần có plugin tương thích, quyền truy cập hệ thống nguồn/đích, network, credentials và cấu hình giống worker cũ. Nếu chỉ một worker có connector plugin, task có thể không khởi động được sau khi assignment chuyển sang worker khác.
+New workers must have compatible plugins, access permissions to source/destination systems, networking, credentials, and matching worker configs. If only one worker had the connector plugin, tasks reassigned elsewhere will fail to start.
 
-### Một task bị lỗi
+### A single task fails
 
-Một connector có thể có nhiều task. Khi một task lỗi, Connect có thể restart task theo chính sách và giới hạn retry của worker/connector. Các task khác có thể tiếp tục chạy nếu không phụ thuộc task lỗi.
+A connector can have multiple tasks. When one task fails, Connect can restart it per worker/connector retry policies and limits. Other tasks can continue running if independent of the failed task.
 
-Với source connector, task restart từ source offsets đã được lưu. Với sink connector, task restart và consumer group tiếp tục từ offset đã commit. Dữ liệu đang nằm trong bộ nhớ task hoặc chưa commit có thể bị xử lý lại.
+For source connectors, the task restarts from saved source offsets. For sink connectors, the task restarts and the consumer group resumes from committed offsets. Data buffered in task memory or uncommitted may be reprocessed.
 
-### Rebalance và thay đổi số worker
+### Rebalances and changing worker counts
 
-Thêm hoặc bớt worker có thể kích hoạt rebalance. Trong khoảng chuyển giao, task có thể bị pause, stop và start trên worker khác. Một số connector cần thời gian đóng kết nối, flush buffer hoặc giải phóng lease trên hệ thống ngoài. Connector implementation phải xử lý lifecycle `start()`, `stop()` và khôi phục state an toàn.
+Adding or removing workers can trigger rebalances. During handoff, tasks may be paused, stopped, and restarted on different workers. Some connectors need time to close connections, flush buffers, or release leases on external systems. Connector implementations must handle `start()`, `stop()`, and safe state recovery.
 
-Không nên liên tục thêm/bớt worker trong lúc hệ thống đang bất ổn. Rebalance lặp lại có thể làm task khởi động lại nhiều lần và tăng replay hoặc áp lực lên nguồn/đích.
+Avoid constantly adding/removing workers while the system is unstable. Repeated rebalances cause frequent task restarts and increase replay or pressure on sources/destinations.
 
-## 8. Delivery semantics: at-least-once, at-most-once và exactly-once
+## 8. Delivery semantics: at-least-once, at-most-once, and exactly-once
 
-Delivery semantics cần được xét riêng cho source và sink.
+Delivery semantics must be evaluated separately for sources and sinks.
 
-| Semantics | Ý nghĩa | Rủi ro |
+| Semantics | Meaning | Risk |
 | --- | --- | --- |
-| At-most-once | Mỗi record được chuyển tối đa một lần; có thể mất dữ liệu khi lỗi. | Có thể bỏ qua dữ liệu chưa được ghi bền vững. |
-| At-least-once | Không bỏ qua dữ liệu theo quy trình commit, nhưng có thể gửi lại. | Có duplicate khi phục hồi sau lỗi. |
-| Exactly-once | Một record chỉ có hiệu lực một lần trong phạm vi bảo đảm đã định nghĩa. | Cần hỗ trợ từ framework, connector, Kafka và/hoặc hệ thống đích. |
+| At-most-once | Each record is delivered at most once; data may be lost on failure. | May skip data not yet durably written. |
+| At-least-once | Data is not skipped under the commit protocol, though it may be redelivered. | Duplicates on failure recovery. |
+| Exactly-once | A record takes effect once within a defined guarantee boundary. | Requires support from framework, connector, Kafka, and/or destination. |
 
-### Source: at-least-once là hành vi phổ biến
+### Source: at-least-once is the common behavior
 
-Trong cấu hình thông thường, Connect ghi source records vào Kafka và flush source offsets riêng theo cơ chế worker. Nếu crash ở khoảng giữa hai thao tác, record có thể được ghi lại khi source task đọc lại từ offset cũ. Đây là at-least-once.
+In standard configurations, Connect writes source records to Kafka and flushes source offsets separately via the worker mechanism. If a crash happens between those two steps, records can be rewritten when the source task re-reads from the older offset. That is at-least-once.
 
-Để source exactly-once, Kafka Connect có hỗ trợ transaction cho source connector trong các phiên bản triển khai KIP-618. Cần bật cấu hình worker `exactly.once.source.support=enabled` ở distributed mode trên các worker trong cluster và connector phải khai báo/hỗ trợ cơ chế exactly-once theo yêu cầu của phiên bản đó. Khi được hỗ trợ, source records và source offsets có thể được ghi trong Kafka transaction; consumer dùng `isolation.level=read_committed` chỉ đọc dữ liệu đã commit.
+For source exactly-once, Kafka Connect supports transactions for source connectors in versions implementing KIP-618. Distributed workers in the cluster must enable `exactly.once.source.support=enabled`, and the connector must declare/support exactly-once per that version's requirements. When supported, source records and source offsets can be written inside a Kafka transaction; consumers configured with `isolation.level=read_committed` read only committed data.
 
-Exactly-once source chỉ bảo đảm trong phạm vi Kafka Connect ghi dữ liệu và offset vào Kafka. Nó không tự biến thao tác đọc nguồn thành một transaction phân tán với database hoặc hệ thống ngoài. Connector vẫn phải có semantics đọc nguồn phù hợp và phục hồi được từ source offset.
+Source exactly-once guarantees only the boundary where Kafka Connect writes data and offsets into Kafka. It does not turn reading the source into a distributed transaction with a database or external system. Connectors still require proper source reading semantics and reliable recovery from source offsets.
 
-### Sink: exactly-once phụ thuộc connector và hệ thống đích
+### Sink: exactly-once depends on the connector and destination system
 
-Kafka Connect không thể tự đảm bảo một lần ghi duy nhất cho mọi hệ thống đích. Một sink connector có thể đạt kết quả idempotent bằng upsert, khóa duy nhất, transaction của database hoặc cơ chế deduplication. Một số connector có hỗ trợ transaction/Exactly-once riêng, nhưng phải xác minh theo tài liệu và phiên bản cụ thể.
+Kafka Connect cannot guarantee a single write for every destination system on its own. A sink connector can achieve idempotent outcomes using upserts, unique keys, database transactions, or deduplication. Some connectors offer custom transaction/exactly-once features, which must be verified against specific docs and versions.
 
-Ví dụ, sink ghi đơn hàng bằng `INSERT` thuần có thể tạo duplicate khi record được replay. Nếu dùng `UPSERT` theo `order_id`, lần replay có thể cập nhật cùng một hàng và tạo kết quả cuối idempotent. Tuy nhiên, nếu thao tác còn gửi email hoặc gọi API thanh toán, side effect đó cần idempotency riêng.
+For example, a sink writing orders with plain `INSERT` can create duplicates on replay. Using `UPSERT` on `order_id` lets replays update the same row for an idempotent final state. However, if the operation also triggers emails or payment API calls, those side effects require separate idempotency.
 
-## 9. Retry, lỗi record và Dead Letter Queue
+## 9. Retries, record errors, and Dead Letter Queue
 
-Không phải mọi lỗi đều nên làm task dừng ngay. Cần phân biệt:
+Not every error should immediately halt a task. Distinguish:
 
-- Lỗi tạm thời: timeout mạng, rate limit, database failover, broker unavailable.
-- Lỗi dữ liệu: schema sai, field bắt buộc thiếu, kiểu dữ liệu không hợp lệ.
-- Lỗi cấu hình/triển khai: credentials sai, connector plugin thiếu, topic không tồn tại hoặc quyền ACL không đủ.
+- Transient errors: network timeouts, rate limits, database failovers, broker unavailability.
+- Data errors: bad schemas, missing required fields, invalid data types.
+- Configuration/deployment errors: bad credentials, missing connector plugins, missing topics, or insufficient ACLs.
 
-Retry hữu ích cho lỗi tạm thời. Retry vô hạn với lỗi dữ liệu cố định có thể khiến task liên tục thất bại và chặn các record phía sau. Kafka Connect hỗ trợ cấu hình error handling cho một số lỗi trong quá trình xử lý record. Với sink pipeline, các lỗi record đủ điều kiện có thể được bỏ qua hoặc chuyển vào Dead Letter Queue (DLQ). Ví dụ:
+Retries help transient errors. Infinite retries on permanent data errors keep tasks failing and block subsequent records. Kafka Connect supports error-handling settings for certain errors during record processing. In sink pipelines, eligible record errors can be skipped or routed to a Dead Letter Queue (DLQ). Example:
 
 ```properties
 errors.retry.timeout=60000
@@ -264,24 +264,24 @@ errors.deadletterqueue.topic.name=connect-errors
 errors.deadletterqueue.context.headers.enable=true
 ```
 
-Các cấu hình trên là ví dụ cần điều chỉnh theo worker/connector và phiên bản. DLQ không phải nơi tự động chuyển mọi lỗi của hệ thống ngoài, và thường được dùng cho lỗi record trong sink pipeline. Một lỗi ghi database có thể được connector xử lý theo retry policy riêng; lỗi source connector, lỗi task/fatal hoặc lỗi không thể gắn với một record sink sẽ vẫn làm task thất bại hoặc được xử lý theo cơ chế riêng của plugin.
+These settings are examples to adjust per worker/connector and version. A DLQ does not automatically capture every external system failure and is primarily used for record errors in sink pipelines. Database write errors may be handled by the connector's own retry policy; source connector errors, task/fatal errors, or failures not tied to a single sink record will still fail the task or follow plugin-specific behavior.
 
-Khi dùng `errors.tolerance=all`, một số lỗi record đủ điều kiện có thể bị bỏ qua hoặc chuyển DLQ. Điều này giúp pipeline tiếp tục nhưng có nguy cơ dữ liệu không đến hệ thống đích. Cần giám sát DLQ, đặt cảnh báo, xác định người xử lý và có quy trình replay record sau khi sửa dữ liệu.
+When using `errors.tolerance=all`, eligible record errors may be skipped or sent to the DLQ. This keeps the pipeline moving at the risk of data not reaching the destination. Monitor the DLQ, set alerts, assign ownership, and maintain a replay procedure after fixing data.
 
-## 10. Thay đổi hoặc reset offset có kiểm soát
+## 10. Changing or resetting offsets under control
 
-Reset offset có thể hữu ích khi cần replay dữ liệu, sửa source position hoặc chuyển connector sang một điểm bắt đầu mới. Nhưng reset sai có thể tạo duplicate lớn hoặc bỏ qua dữ liệu.
+Resetting offsets can help when replaying data, fixing a source position, or moving a connector to a new starting point. Yet improper resets can cause massive duplicates or skipped data.
 
-Trước khi reset:
+Before resetting:
 
-1. Dừng connector theo cách được hỗ trợ để tránh task tiếp tục ghi offset trong lúc thay đổi.
-2. Sao lưu source offsets hoặc consumer group offsets liên quan.
-3. Xác định chính xác muốn replay từ đâu và phạm vi dữ liệu sẽ bị đọc lại.
-4. Kiểm tra connector có hỗ trợ thay đổi offset và ý nghĩa của offset mới.
-5. Xác nhận hệ thống đích chịu được replay hoặc có deduplication.
-6. Sau khi thay đổi, theo dõi task state, record rate, lag và kết quả đầu ra.
+1. Stop the connector in a supported way so tasks do not keep writing offsets during changes.
+2. Back up relevant source offsets or consumer group offsets.
+3. Determine precisely where to replay from and which data range will be re-read.
+4. Check whether the connector supports altering offsets and what the new offset means.
+5. Confirm the destination system tolerates replay or has deduplication.
+6. Afterward, monitor task state, record rates, lag, and outputs.
 
-Với sink connector, offset Kafka thuộc consumer group. Có thể dùng công cụ consumer group để xem trạng thái:
+For sink connectors, Kafka offsets belong to a consumer group. You can inspect status with the consumer group tool:
 
 ```bash
 kafka-consumer-groups.sh \
@@ -290,13 +290,13 @@ kafka-consumer-groups.sh \
   --group connect-orders-sink
 ```
 
-Lệnh trên chỉ áp dụng khi biết đúng group ID mà sink connector sử dụng. Không dùng lệnh consumer group để reset source offsets của source connector, vì source offsets được lưu trong Connect offset storage và có định dạng do connector định nghĩa.
+This command applies only when you know the exact group ID used by the sink connector. Never use consumer group tools to reset source offsets of a source connector, because source offsets are stored in Connect offset storage in a connector-defined format.
 
-Các phiên bản Kafka Connect hỗ trợ connector offsets REST API có thể cung cấp thao tác đọc, sửa hoặc xóa offset của connector. Endpoint và điều kiện sử dụng phụ thuộc phiên bản; thường cần dừng connector trước khi thay đổi offset. Hãy kiểm tra API docs đúng phiên bản và tài liệu connector trước khi thực hiện. Không chỉnh sửa trực tiếp record trong internal offset topic bằng cách thao tác byte hoặc producer tùy ý.
+Kafka Connect versions supporting the connector offsets REST API provide operations to read, alter, or delete connector offsets. Endpoints and preconditions depend on version; typically the connector must be stopped before modifying offsets. Check API docs for your exact version and connector docs before proceeding. Never edit records directly inside the internal offset topic via raw bytes or ad-hoc producers.
 
-## 11. Cấu hình và ví dụ vận hành
+## 11. Configuration and operational examples
 
-Một distributed worker cluster có thể sử dụng cấu hình minh họa:
+An illustrative distributed worker cluster config:
 
 ```properties
 bootstrap.servers=kafka-1:9092,kafka-2:9092,kafka-3:9092
@@ -316,9 +316,9 @@ offset.flush.timeout.ms=5000
 plugin.path=/opt/kafka/plugins
 ```
 
-Worker cần dùng cùng cấu hình cluster và cùng plugin tương thích. Các internal topic phải có replication và compaction phù hợp. Với production, không nên đặt replication factor của internal topic thấp hơn yêu cầu chịu lỗi của cluster.
+Workers must share cluster configuration and compatible plugins. Internal topics need proper replication and compaction. For production, never set internal topic replication factors below cluster fault-tolerance requirements.
 
-Source connector config là cấu hình riêng của plugin, ví dụ:
+Source connector config is plugin-specific, for example:
 
 ```json
 {
@@ -335,9 +335,9 @@ Source connector config là cấu hình riêng của plugin, ví dụ:
 }
 ```
 
-Đây là JSON minh họa cho một connector giả định, không phải cấu hình có thể chạy trực tiếp. Tên thuộc tính kết nối, cách lưu credentials, cách tạo task và source offset phụ thuộc plugin thực tế. Không đưa mật khẩu thật vào file cấu hình hoặc Git; dùng secret provider hoặc cơ chế quản lý bí mật phù hợp môi trường.
+This JSON illustrates a hypothetical connector, not a runnable configuration out of the box. Connection properties, credential storage, task creation, and source offsets depend on the real plugin. Never put real passwords in config files or Git; use a secret provider or environment-appropriate secret management.
 
-Sink connector cũng có cấu hình riêng. Ví dụ giả định sink ghi vào database:
+Sink connector configs are also plugin-specific. Hypothetical database sink example:
 
 ```json
 {
@@ -354,87 +354,86 @@ Sink connector cũng có cấu hình riêng. Ví dụ giả định sink ghi và
 }
 ```
 
-Các thuộc tính `insert.mode`, `pk.mode` và `pk.fields` là ví dụ thường gặp ở một số JDBC sink plugin; connector khác có thể dùng tên và semantics khác. Hãy xác minh plugin có hỗ trợ upsert và khóa primary key đúng với schema thực tế.
+`insert.mode`, `pk.mode`, and `pk.fields` are common examples in several JDBC sink plugins; other connectors use different names and semantics. Verify the plugin supports upserts and that primary keys align with your actual schema.
 
-## 12. Giám sát offset và khả năng phục hồi
+## 12. Monitoring offsets and recovery
 
-Để biết Connect đang tiến triển hay bị kẹt, nên theo dõi cả trạng thái task, throughput, lag và lỗi.
+To tell whether Connect is progressing or stuck, monitor task states, throughput, lag, and errors.
 
-| Nhóm theo dõi | Ví dụ chỉ số/thông tin | Ý nghĩa |
+| Monitoring group | Example metrics/info | Meaning |
 | --- | --- | --- |
-| Connector/task state | RUNNING, PAUSED, FAILED, task assignment | Phát hiện task dừng hoặc liên tục restart. |
-| Source throughput | Số record poll và write theo thời gian | Source đọc được nhưng không ghi được hay đang chậm ở nguồn. |
-| Source offset | Source partition/offset và thời điểm flush | Xác định connector có tiến triển và khả năng replay. |
-| Sink throughput | Record đọc, gửi và lỗi ghi | Phân biệt Kafka đọc nhanh với hệ thống đích ghi chậm. |
-| Sink consumer lag | Lag theo topic-partition của sink group | Xác định backlog đang tăng hay giảm. |
-| Worker health | JVM, CPU, heap, GC, network, thread | Phát hiện worker quá tải. |
-| Internal topics | ISR, under-replicated partitions, produce/fetch errors | Đảm bảo Connect có thể lưu cấu hình và offset bền vững. |
-| DLQ | Số record vào DLQ và tuổi record | Phát hiện lỗi dữ liệu đang bị tách khỏi luồng chính. |
+| Connector/task state | `RUNNING`, `PAUSED`, `FAILED`, task assignment | Detect stopped or repeatedly restarting tasks. |
+| Source throughput | Records polled and written over time | Whether source reads fine but fails to write, or source itself is slow. |
+| Source offset | Source partition/offset and flush timestamp | Determine whether connector progresses and replay exposure. |
+| Sink throughput | Records read, sent, and write errors | Distinguish fast Kafka reads from slow destination writes. |
+| Sink consumer lag | Per topic-partition lag for sink group | Determine whether backlog is growing or shrinking. |
+| Worker health | JVM, CPU, heap, GC, network, threads | Detect overloaded workers. |
+| Internal topics | ISR, under-replicated partitions, produce/fetch errors | Ensure Connect can durably store configs and offsets. |
+| DLQ | Records routed to DLQ and record age | Spot data errors separated from the main flow. |
 
-Có thể xem trạng thái connector qua REST API:
+Connector status can be viewed via the REST API:
 
 ```bash
 curl http://connect-worker:8083/connectors/orders-source/status
 curl http://connect-worker:8083/connectors/orders-sink/status
 ```
 
-Trong distributed mode, REST request đến worker có thể được chuyển tiếp đến worker đang giữ connector/task tương ứng. Kết quả status giúp xác định connector và từng task đang RUNNING hay FAILED; nó không thay thế việc kiểm tra offset và đầu ra thực tế.
+In distributed mode, REST requests to a worker can be forwarded to whichever worker hosts that connector/task. Status output confirms whether the connector and tasks are `RUNNING` or `FAILED`; it does not replace checking offsets and actual outputs.
 
-Khi điều tra một connector không tiến triển:
+When investigating a stalled connector:
 
-1. Xác định connector hay task nào bị lỗi.
-2. Đọc worker log theo connector name và task ID.
-3. Kiểm tra source offset hoặc sink consumer group offset phù hợp.
-4. Kiểm tra throughput ở nguồn, Kafka và đích.
-5. Xác minh network, credentials, ACL và quota.
-6. Kiểm tra internal topics và tình trạng ISR.
-7. Khôi phục task, rồi xác minh dữ liệu không bị bỏ qua và duplicate nằm trong mức có thể xử lý.
+1. Identify which connector or task is failing.
+2. Read worker logs filtered by connector name and task ID.
+3. Inspect source offsets or sink consumer group offsets accordingly.
+4. Check throughput at source, Kafka, and destination.
+5. Verify network, credentials, ACLs, and quotas.
+6. Check internal topics and ISR health.
+7. Recover the task, then verify no data was skipped and duplicates stay within tolerable bounds.
 
-## 13. Bài thực hành: kiểm tra replay sau khi worker restart
+## 13. Lab: testing replay after worker restart
 
-Thực hiện trên môi trường lab có một Connect distributed cluster, một source connector thử nghiệm và một sink connector ghi vào hệ thống đích có thể truy vấn.
+Run in a lab environment with a distributed Connect cluster, a test source connector, and a sink connector writing to a queryable destination system.
 
-### Phần A: quan sát source offset
+### Part A: observing source offsets
 
-1. Tạo source connector đọc một tập dữ liệu có ID tăng dần hoặc vị trí nguồn có thể quan sát.
-2. Gửi dữ liệu mới và xác nhận record xuất hiện trong Kafka topic.
-3. Quan sát source offsets của connector bằng REST API nếu phiên bản hỗ trợ; nếu không, dùng công cụ/connector API phù hợp.
-4. Ghi nhận vị trí offset đã lưu và thời điểm flush.
-5. Dừng worker đang chạy source task trong môi trường lab, để Connect phân phối lại task.
-6. Quan sát task khởi động lại và kiểm tra xem có record nào bị replay.
+1. Create a source connector reading a dataset with an incrementing ID or observable source position.
+2. Push new data and confirm records appear in the Kafka topic.
+3. Inspect connector source offsets via the REST API if supported by your version; otherwise use an appropriate tool/connector API.
+4. Record the saved offset position and flush timestamp.
+5. Stop the worker running the source task in the lab so Connect redistributes the task.
+6. Observe the task restarting and check whether any records were replayed.
 
-### Phần B: quan sát sink consumer offset
+### Part B: observing sink consumer offsets
 
-1. Tạo sink connector đọc topic thử nghiệm và ghi record vào bảng đích.
-2. Ghi nhận consumer group offset và số hàng trong bảng.
-3. Dừng worker sau khi một số record đã được ghi nhưng trước lần commit tiếp theo nếu có thể tái hiện an toàn.
-4. Khởi động lại worker và quan sát sink task tiếp tục từ committed offset.
-5. Kiểm tra xem có hàng trùng hay không; thử cấu hình upsert/deduplication nếu connector hỗ trợ.
-6. So sánh kết quả với cách ghi append không idempotent.
+1. Create a sink connector reading a test topic and writing records into a destination table.
+2. Record the consumer group offset and row count in the table.
+3. Stop the worker after some records are written but before the next commit if safely reproducible.
+4. Restart the worker and observe the sink task resuming from the committed offset.
+5. Check whether duplicate rows exist; test upsert/deduplication configuration if supported by the connector.
+6. Compare outcomes against non-idempotent append writes.
 
-### Phần C: ghi nhận kết quả
+### Part C: recording results
 
-| Tình huống | Source connector | Sink connector |
+| Scenario | Source connector | Sink connector |
 | --- | --- | --- |
-| Restart sau khi dữ liệu đã được ghi nhưng offset chưa lưu/commit | Có thể replay source record | Có thể ghi lại record vào đích |
-| Restart sau khi offset đã lưu/commit | Tiếp tục từ source offset đã lưu | Tiếp tục từ Kafka committed offset |
-| Hệ thống nguồn/đích không truy cập được | Source task có thể retry hoặc fail theo connector | Sink task có thể retry hoặc fail theo connector |
-| Offset nguồn không còn hợp lệ | Có thể cần snapshot/rebootstrap theo plugin | Không áp dụng trực tiếp; kiểm tra Kafka retention và group offset |
-| Đích hỗ trợ upsert/deduplication | Không áp dụng trực tiếp cho source | Có thể làm lần replay không tạo kết quả trùng |
+| Restart after data written but before offset saved/committed | May replay source records | May rewrite records to destination |
+| Restart after offset saved/committed | Resumes from saved source offset | Resumes from Kafka committed offset |
+| Source/destination system unreachable | Source task may retry or fail per connector | Sink task may retry or fail per connector |
+| Source offset no longer valid | May require snapshot/rebootstrap per plugin | Not directly applicable; check Kafka retention and group offsets |
+| Destination supports upsert/deduplication | Not directly applicable to sources | Can prevent replays from creating duplicate results |
 
-Điền số liệu và log thực tế từ lab. Không kết luận exactly-once chỉ vì số hàng cuối cùng không trùng; cần xác định cơ chế transaction/idempotence và phạm vi bảo đảm của connector.
+Fill in actual numbers and logs from the lab. Never conclude exactly-once merely because final row counts lack duplicates; verify transaction/idempotence mechanisms and the connector's guarantee scope.
 
-## 14. Những điểm cần nhớ
+## 14. Key takeaways
 
-- Source offset mô tả vị trí trong hệ thống ngoài và do connector định nghĩa; sink offset là Kafka consumer group offset theo topic-partition.
-- Distributed Connect lưu source offsets trong `offset.storage.topic`; sink consumer offsets nằm trong Kafka `__consumer_offsets`.
-- Source offset flush có thể tạo cửa sổ replay nếu worker dừng sau khi record đã được ghi nhưng trước khi offset được lưu.
-- Sink có thể ghi lại record nếu hệ thống đích đã nhận dữ liệu nhưng consumer offset chưa commit.
-- Distributed mode có thể chuyển task sang worker khác; worker mới cần plugin, cấu hình, quyền và kết nối tương thích.
-- At-least-once là semantics phổ biến; source exactly-once cần hỗ trợ transaction của Connect và connector, còn sink exactly-once phụ thuộc connector/hệ thống đích.
-- Idempotent upsert, transaction và deduplication giúp xử lý replay an toàn hơn.
-- Retry và DLQ phải được cấu hình theo loại lỗi; DLQ không tự xử lý mọi lỗi connector hoặc lỗi hệ thống đích.
-- Reset offset có thể gây replay hoặc bỏ qua dữ liệu; cần backup, dừng connector và xác minh semantics trước khi thay đổi.
+- Source offsets describe positions in external systems and are defined by connectors; sink offsets are Kafka consumer group offsets per topic-partition.
+- Distributed Connect stores source offsets in `offset.storage.topic`; sink consumer offsets reside in Kafka `__consumer_offsets`.
+- Source offset flushing can create a replay window if a worker stops after records are written but before offsets are persisted.
+- Sinks can rewrite records if the destination accepted data before the consumer offset committed.
+- Distributed mode can move tasks to another worker; the new worker needs compatible plugins, configs, permissions, and connectivity.
+- At-least-once is the common semantics; source exactly-once requires Connect and connector transaction support, while sink exactly-once depends on the connector and destination system.
+- Idempotent upserts, transactions, and deduplication make replays safer to handle.
+- Retries and DLQs must be configured by error type; a DLQ does not automatically handle every connector or destination system error.
+- Offset resets can cause replays or skipped data; back up, stop the connector, and verify semantics before making changes.
 
-Kafka Connect chỉ có thể phục hồi đúng khi offset phản ánh chính xác tiến độ mà connector đã xử lý và hệ thống nguồn/đích có cách tiếp tục phù hợp. Người vận hành cần hiểu offset nào đang được dùng, offset được lưu ở đâu và điều gì xảy ra nếu task lỗi giữa hai bước ghi dữ liệu và commit. Từ đó mới có thể chọn retry, idempotency, transaction hoặc replay để đạt mức bảo đảm phù hợp với từng connector.
-
+Kafka Connect can recover cleanly only when offsets accurately reflect processed progress and source/destination systems support resuming appropriately. Operators need to know which offset is in use, where it lives, and what happens if a task fails between writing data and committing. Only then can you pick retries, idempotency, transactions, or replays to meet each connector's required guarantees.

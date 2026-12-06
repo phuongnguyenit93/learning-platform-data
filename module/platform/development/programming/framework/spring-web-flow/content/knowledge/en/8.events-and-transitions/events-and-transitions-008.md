@@ -1,36 +1,36 @@
-# Hành động trả kết quả để cho phép hoặc chặn chuyển bước
+# Actions Returning Results to Allow or Block Step Transitions
 
-Trong chương **Event và transition**, một flow không chỉ chuyển bước theo nút người dùng bấm. Có những bước cần gọi nghiệp vụ để kiểm tra điều kiện trước khi cho phép hành trình tiếp tục: xác minh đặt chỗ, kiểm tra hạn mức, xác nhận hồ sơ còn hợp lệ hoặc kiểm tra một yêu cầu có đủ điều kiện xử lý hay không.
+In the **Events and Transitions** chapter, a flow does not transition solely based on buttons clicked by users. Some steps must invoke business logic to verify preconditions before allowing the journey to continue: verifying a booking, checking a quota, confirming an application is still valid, or checking whether a request qualifies for processing.
 
-Spring Web Flow hỗ trợ mô hình này bằng **action-state**. State này thực thi một hành động, nhận kết quả dưới dạng event rồi chọn transition tương ứng. Hành động có thể trả kết quả cho phép, từ chối hoặc báo dữ liệu đầu vào không hợp lệ. Nhờ vậy, quy tắc nghiệp vụ quyết định hướng đi của flow tại một điểm rõ ràng, thay vì để controller tự điều hướng qua nhiều màn hình.
+Spring Web Flow supports this model with an **action-state**. This state executes an action, receives the result as an event, and picks the corresponding transition. The action can return an outcome that allows, denies, or reports invalid input data. As a result, business rules decide the flow's route at a clear checkpoint rather than letting controllers handle navigation across multiple screens.
 
-Bài học thuộc module **SPRING_WEB_FLOW**, nơi ta dùng state, event, transition và subflow để mô hình hóa hành trình web nhiều bước. Trọng tâm ở đây là cách một hành động trả kết quả để cho phép hoặc chặn chuyển bước, cách nối kết quả đó với transition, và cách kiểm thử cả hai nhánh.
+This lesson belongs to the **SPRING_WEB_FLOW** module, where we use states, events, transitions, and subflows to model multi-step web journeys. The focus here is how an action returns a result to allow or block a step transition, how that result connects to transitions, and how to test both branches.
 
-## 1. Hai loại event trong cùng một hành trình
+## 1. Two Kinds of Events in the Same Journey
 
-Hãy hình dung người dùng gửi biểu mẫu đặt chỗ. Sau khi nhận biểu mẫu, hệ thống phải kiểm tra chính sách đặt chỗ trước khi cho người dùng đến màn hình xác nhận.
+Imagine a user submitting a booking form. Upon receiving the form, the system must check booking policies before letting the user reach the confirmation screen.
 
-Trong tình huống này có hai event khác nhau:
+In this situation there are two distinct events:
 
-1. **Event từ người dùng**: người dùng bấm nút Gửi. Ví dụ event có ID là `submit`.
-2. **Event từ hành động nghiệp vụ**: hệ thống kiểm tra dữ liệu và trả về kết quả. Ví dụ `allowed`, `blocked` hoặc `invalid`.
+1. **Event from the user**: the user clicks Submit. For example, an event with ID `submit`.
+2. **Event from the business action**: the system inspects the data and returns a result. For example, `allowed`, `blocked`, or `invalid`.
 
-Event đầu tiên đưa flow từ view-state sang action-state. Event thứ hai quyết định action-state sẽ chuyển đến state nào.
+The first event moves the flow from the `view-state` into the `action-state`. The second event decides which state the `action-state` transitions to next.
 
-| Thành phần | Nguồn phát sinh | Vai trò |
+| Component | Origin | Role |
 |---|---|---|
-| `submit` | Người dùng gửi form | Yêu cầu flow chạy bước kiểm tra |
-| `allowed` | Hành động nghiệp vụ | Cho phép đi đến bước xác nhận |
-| `blocked` | Hành động nghiệp vụ | Chuyển đến màn hình giải thích lý do từ chối |
-| `invalid` | Hành động nghiệp vụ | Chuyển đến bước xử lý dữ liệu đầu vào không hợp lệ |
+| `submit` | User submitting form | Asks the flow to run the verification step |
+| `allowed` | Business action | Permits advancing to the confirmation step |
+| `blocked` | Business action | Routes to a screen explaining the rejection reason |
+| `invalid` | Business action | Routes to a step handling invalid input data |
 
-Không nên coi event `submit` là kết quả kiểm tra. Việc người dùng gửi form chỉ thể hiện ý định tiếp tục; nó chưa chứng minh yêu cầu đã đáp ứng điều kiện nghiệp vụ.
+Do not treat the `submit` event as a verification outcome. Submitting the form only expresses intent to continue; it does not prove the request satisfies business conditions.
 
-## 2. Action-state thực thi hành động và chọn transition theo kết quả
+## 2. `action-state` Executes an Action and Selects a Transition by Result
 
-Một `action-state` là state dùng để thực thi một hoặc nhiều action mà không cần hiển thị view tại chính state đó. Sau khi action chạy, kết quả của nó được biểu diễn bằng một event. Spring Web Flow so khớp ID của event với thuộc tính `on` của các transition được khai báo trong action-state.
+An `action-state` is a state used to execute one or more actions without rendering a view at that state itself. After the action runs, its result is represented as an event. Spring Web Flow matches the event's ID against the `on` attribute of transitions declared in the `action-state`.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <action-state id="checkEligibility">
@@ -42,21 +42,21 @@ Ví dụ:
 </action-state>
 ~~~
 
-Trong ví dụ này:
+In this example:
 
-- Flow gọi phương thức `check` của bean `eligibilityAction`.
-- Đối tượng đặt chỗ được lấy từ `flowScope.booking`.
-- Nếu kết quả có event ID là `allowed`, flow chuyển sang `reviewBooking`.
-- Nếu kết quả có event ID là `blocked`, flow chuyển sang `notEligible`.
-- Nếu kết quả có event ID là `invalid`, flow chuyển sang `inputProblem`.
+- The flow calls the `check` method of the `eligibilityAction` bean.
+- The booking object is retrieved from `flowScope.booking`.
+- If the outcome has event ID `allowed`, the flow transitions to `reviewBooking`.
+- If the outcome has event ID `blocked`, the flow transitions to `notEligible`.
+- If the outcome has event ID `invalid`, the flow transitions to `inputProblem`.
 
-Giá trị `on` phải khớp chính xác với event ID mà action trả về. Ví dụ, action trả `blocked` nhưng flow chỉ khai báo `on="denied"` thì không có transition tương ứng để xử lý kết quả đó. Khi thiết kế flow, nên liệt kê trước các kết quả hợp lệ của action rồi khai báo đầy đủ đường đi cho từng kết quả.
+The `on` value must match the exact event ID returned by the action. For example, if the action returns `blocked` while the flow only declares `on="denied"`, there is no matching transition to handle that outcome. When designing a flow, list the valid outcomes of an action upfront and declare complete paths for every outcome.
 
-## 3. Viết action trả về Event
+## 3. Writing an Action That Returns an `Event`
 
-Trong Spring Web Flow, một action có thể trả về đối tượng `Event`. Event có nguồn phát sinh và một ID. Flow dùng ID để chọn transition.
+In Spring Web Flow, an action can return an `Event` object. An `Event` carries a source and an ID. The flow uses the ID to pick a transition.
 
-Ví dụ, hành động kiểm tra điều kiện đặt chỗ có thể được viết như sau:
+For example, an eligibility-checking action can be written as follows:
 
 ~~~java
 import org.springframework.webflow.execution.Event;
@@ -83,14 +83,14 @@ public class EligibilityAction {
 }
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- `BookingPolicy` chứa quy tắc nghiệp vụ để xác định một đặt chỗ có đủ điều kiện hay không.
-- `booking == null` là trường hợp đầu vào không hợp lệ.
-- `isEligible` trả về `true` thì action phát event `allowed`.
-- Nếu chính sách không chấp nhận đặt chỗ, action phát event `blocked`.
+- `BookingPolicy` holds the business rules determining whether a booking is eligible.
+- `booking == null` represents invalid input.
+- If `isEligible` returns `true`, the action fires the `allowed` event.
+- If the policy rejects the booking, the action fires the `blocked` event.
 
-Bean có thể được khai báo trong cấu hình Spring:
+The bean can be declared in Spring configuration:
 
 ~~~xml
 <bean id="eligibilityAction"
@@ -99,9 +99,9 @@ Bean có thể được khai báo trong cấu hình Spring:
 </bean>
 ~~~
 
-Tên package, lớp và bean trong ví dụ cần được thay bằng các thành phần thực tế của ứng dụng. Điểm quan trọng là phương thức được gọi trong biểu thức `evaluate` trả về một Event có ID tương ứng với các transition.
+The package, class, and bean names in the example should be replaced with your application's actual components. What matters is that the method invoked in the `evaluate` expression returns an `Event` whose ID corresponds to the transitions.
 
-Một action có thể triển khai trực tiếp interface `org.springframework.webflow.execution.Action` và nhận `RequestContext` trong phương thức `execute`. Cách này hữu ích khi hành động cần đọc hoặc ghi dữ liệu trong flow scope, request scope hay message context:
+An action can also directly implement `org.springframework.webflow.execution.Action` and receive `RequestContext` in its `execute` method. This approach is helpful when the action needs to read or write data in flow scope, request scope, or message context:
 
 ~~~java
 import org.springframework.webflow.execution.Action;
@@ -127,19 +127,19 @@ public class EligibilityFlowAction implements Action {
     }
 
     private boolean checkPolicy(Booking booking) {
-        // Gọi dịch vụ hoặc chính sách nghiệp vụ phù hợp.
+        // Call the appropriate business service or policy.
         return booking.getAge() >= 18;
     }
 }
 ~~~
 
-Khi triển khai `Action`, có thể gọi action qua flow executor hoặc đăng ký bean để biểu thức trong flow gọi nó. Cần bảo đảm bean được Spring quản lý và có sẵn trong context mà flow sử dụng.
+When implementing `Action`, the action can be invoked via the flow executor or registered as a bean so a flow expression calls it. Ensure the bean is managed by Spring and available in the context used by the flow.
 
-Với cả hai cách, hãy trả về một kết quả tường minh cho mọi trường hợp nghiệp vụ dự kiến. Không nên trả `null` khi không đủ điều kiện, vì flow sẽ không có event ID rõ ràng để chọn transition.
+In either approach, return an explicit outcome for every anticipated business case. Never return `null` when ineligible, because the flow will lack a clear event ID to pick a transition.
 
-## 4. Nối event từ form với kết quả của action
+## 4. Connecting a Form Event to an Action Outcome
 
-Ta xây dựng flow đặt chỗ gồm form, bước kiểm tra, màn hình xác nhận và các màn hình phản hồi khi không được phép tiếp tục.
+Let us build a booking flow with a form, a check step, a confirmation screen, and feedback screens when continuation is not permitted.
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -180,54 +180,54 @@ Ta xây dựng flow đặt chỗ gồm form, bước kiểm tra, màn hình xác
 </flow>
 ~~~
 
-Để dễ theo dõi, ví dụ giả định view `bookingForm` đã bind dữ liệu người dùng nhập vào đối tượng `booking` trong flow scope. Cấu hình binder, validator và view resolver cần được bổ sung theo công nghệ giao diện mà ứng dụng đang sử dụng.
+To keep it easy to follow, this example assumes `bookingForm` binds user input into the `booking` object in flow scope. Binder, validator, and view resolver configurations should be added according to your application's view technology.
 
-Khi người dùng gửi form, view có thể phát event `submit` bằng một nút như sau:
+When the user submits the form, the view can fire the `submit` event with a button such as:
 
 ~~~html
 <form method="post">
-    <!-- Các trường dữ liệu đã bind vào booking -->
+    <!-- Fields bound to booking -->
     <button type="submit" name="_eventId_submit">
-        Kiểm tra điều kiện
+        Check Eligibility
     </button>
 </form>
 ~~~
 
-Tên trường `_eventId_submit` phát event `submit`. Flow rời `bookingForm` và đi vào `checkEligibility`. Tại action-state, biểu thức `evaluate` gọi action. Event do action trả về sau đó chọn một trong ba transition.
+The field name `_eventId_submit` fires the `submit` event. The flow leaves `bookingForm` and enters `checkEligibility`. At the action-state, the `evaluate` expression invokes the action. The event returned by the action then chooses one of the three transitions.
 
-### Luồng xử lý tổng thể
+### Overall Processing Flow
 
 ~~~mermaid
 flowchart TD
-    A["bookingForm<br/>Người dùng gửi form"] -->|"submit"| B["checkEligibility<br/>Chạy action"]
-    B -->|"allowed"| C["reviewBooking<br/>Cho phép xác nhận"]
-    B -->|"blocked"| D["notEligible<br/>Từ chối theo chính sách"]
-    B -->|"invalid"| E["inputProblem<br/>Dữ liệu không hợp lệ"]
-    C -->|"confirm"| F["complete<br/>Kết thúc"]
+    A["bookingForm<br/>User submits form"] -->|"submit"| B["checkEligibility<br/>Run action"]
+    B -->|"allowed"| C["reviewBooking<br/>Allow confirmation"]
+    B -->|"blocked"| D["notEligible<br/>Denied per policy"]
+    B -->|"invalid"| E["inputProblem<br/>Invalid data"]
+    C -->|"confirm"| F["complete<br/>Finish"]
     C -->|"edit"| A
     D -->|"edit"| A
     E -->|"edit"| A
 ~~~
 
-Sơ đồ cho thấy action-state là điểm kiểm tra tập trung. Người dùng không thể đi thẳng từ form đến bước xác nhận chỉ bằng cách gửi event `submit`; flow phải chạy action và nhận kết quả `allowed` mới đi đến `reviewBooking`.
+The diagram highlights that the action-state acts as a centralized checkpoint. A user cannot jump straight from the form to the confirmation step merely by sending `submit`; the flow must execute the action and receive `allowed` before entering `reviewBooking`.
 
-## 5. Phân biệt kết quả nghiệp vụ và lỗi kỹ thuật
+## 5. Distinguishing Business Outcomes from Technical Errors
 
-Không phải mọi trường hợp action không thể tiếp tục đều có cùng ý nghĩa. Cần phân biệt kết quả nghiệp vụ bình thường với lỗi khi thực thi.
+Not every situation where an action cannot proceed means the same thing. Separate normal business outcomes from execution errors.
 
-| Tình huống | Cách biểu diễn phù hợp | Hướng xử lý |
+| Situation | Appropriate Representation | Handling Approach |
 |---|---|---|
-| Đặt chỗ đáp ứng chính sách | Event `allowed` | Chuyển đến bước xác nhận |
-| Đặt chỗ không đáp ứng chính sách | Event `blocked` | Hiển thị lý do hoặc hướng dẫn phù hợp |
-| Thiếu đối tượng hoặc dữ liệu không hợp lệ | Event `invalid` | Quay lại bước nhập hoặc sửa dữ liệu |
-| Dịch vụ nghiệp vụ không truy cập được | Exception phù hợp | Xử lý theo nhánh lỗi kỹ thuật hoặc cơ chế xử lý exception |
-| Lỗi lập trình không dự kiến | Exception | Ghi log và để cơ chế xử lý lỗi của ứng dụng tiếp nhận |
+| Booking meets policy | Event `allowed` | Proceed to confirmation step |
+| Booking fails policy | Event `blocked` | Display reason or appropriate guidance |
+| Missing object or invalid data | Event `invalid` | Return to entry or fix data |
+| Business service unreachable | Appropriate exception | Route to technical error branch or exception handler |
+| Unexpected programming bug | Exception | Log and hand over to application error handler |
 
-Từ chối nghiệp vụ không nhất thiết là exception. Ví dụ, khách hàng chưa đủ điều kiện đặt chỗ là một kết quả hợp lệ của việc kiểm tra chính sách. Action nên trả event `blocked` để flow chuyển đến màn hình giải thích.
+A business rejection is not necessarily an exception. For example, a customer not meeting booking criteria is a normal outcome of checking policy. The action should return `blocked` so the flow routes to an explanatory screen.
 
-Ngược lại, nếu dịch vụ chính sách không thể kết nối cơ sở dữ liệu, đó là lỗi kỹ thuật. Không nên biến mọi exception thành kết quả `blocked`, vì người dùng có thể hiểu nhầm rằng yêu cầu của họ vi phạm chính sách trong khi hệ thống thực tế chưa kiểm tra được.
+Conversely, if the policy service cannot reach the database, that is a technical error. Never turn every exception into `blocked`, because users would be misled into thinking their request violated business policy when the system never actually checked it.
 
-Với exception có thể dự đoán, flow có thể khai báo transition xử lý exception phù hợp:
+For anticipated exceptions, a flow can declare an appropriate exception transition:
 
 ~~~xml
 <action-state id="checkEligibility">
@@ -242,18 +242,18 @@ Với exception có thể dự đoán, flow có thể khai báo transition xử 
 </action-state>
 ~~~
 
-State `serviceUnavailable` cần được định nghĩa trong flow, thường là một view-state hiển thị thông báo và hướng dẫn người dùng thử lại sau. Chỉ khai báo các loại exception mà ứng dụng thực sự muốn xử lý tại flow này. Các lỗi không dự kiến vẫn cần được xử lý bởi cơ chế lỗi chung phù hợp.
+The `serviceUnavailable` state must be defined in the flow—typically a `view-state` displaying a message and advising the user to retry later. Only declare exception types that this flow genuinely intends to handle. Unexpected failures should still be caught by the application's general error-handling mechanism.
 
-Nếu action chủ động bắt một exception có thể phục hồi và muốn trả kết quả cho flow, hãy chuyển exception đó thành một event có ý nghĩa rõ ràng, chẳng hạn `temporarilyUnavailable`. Không nên bắt mọi exception rồi trả cùng một event chung, vì cách đó che mất nguyên nhân và làm khó việc theo dõi lỗi.
+If an action intentionally catches a recoverable exception and wants to return an outcome to the flow, translate that exception into a clearly meaningful event such as `temporarilyUnavailable`. Never catch all exceptions and return one generic event, as that hides root causes and complicates debugging.
 
-## 6. Khi nào dùng action-state, khi nào dùng decision-state?
+## 6. When to Use `action-state` vs. `decision-state`?
 
-Cả `action-state` và `decision-state` đều có thể dẫn flow đến nhiều nhánh, nhưng chúng giải quyết hai nhu cầu khác nhau.
+Both `action-state` and `decision-state` can branch a flow down multiple paths, yet they address two different needs.
 
-- Dùng **action-state** khi cần thực thi hành động: gọi service, kiểm tra chính sách qua một thành phần nghiệp vụ, tra cứu dữ liệu hoặc thực hiện một bước xử lý rồi nhận event kết quả.
-- Dùng **decision-state** khi chỉ cần đánh giá một điều kiện đã có trong context của flow để chọn nhánh tiếp theo.
+- Use **action-state** when you need to execute an action: call a service, check policy through a domain component, look up data, or run a processing step and receive an outcome event.
+- Use **decision-state** when you only need to evaluate a condition already present in the flow context to pick the next branch.
 
-Ví dụ decision-state:
+Example of `decision-state`:
 
 ~~~xml
 <decision-state id="routeByAmount">
@@ -263,32 +263,32 @@ Ví dụ decision-state:
 </decision-state>
 ~~~
 
-Decision-state đánh giá biểu thức điều kiện và chọn state theo kết quả. Nó phù hợp với điều kiện đơn giản, dễ đọc và không cần gọi một hành động nghiệp vụ riêng.
+`decision-state` evaluates a conditional expression and picks a state based on the result. It fits simple, readable conditions that do not require invoking a separate business action.
 
-Nếu điều kiện cần truy cập nhiều nguồn dữ liệu, áp dụng chính sách phức tạp hoặc cần ghi nhận kết quả kiểm tra, hãy đóng gói logic trong service/action rồi dùng action-state. Không nên nhồi một biểu thức dài vào thuộc tính `test` chỉ để tránh tạo action.
+If the condition needs to query multiple data sources, apply complex policies, or record verification results, encapsulate the logic inside a service/action and use an `action-state`. Do not cram a long expression into `test` solely to avoid creating an action.
 
-| Tiêu chí | Action-state | Decision-state |
+| Criterion | `action-state` | `decision-state` |
 |---|---|---|
-| Mục đích | Thực thi hành động và nhận event kết quả | Đánh giá điều kiện để chọn nhánh |
-| Đầu vào | Dữ liệu flow và dịch vụ được gọi | Biểu thức điều kiện |
-| Kết quả | Event ID như `allowed`, `blocked` | Nhánh `then` hoặc `else` |
-| Ví dụ | Kiểm tra chính sách đặt chỗ qua service | So sánh tổng tiền với ngưỡng có sẵn |
+| Purpose | Execute an action and receive an outcome event | Evaluate a condition to pick a branch |
+| Inputs | Flow data and invoked services | Conditional expression |
+| Output | Event ID such as `allowed`, `blocked` | `then` or `else` branch |
+| Example | Check booking policy via a service | Compare total amount against an existing threshold |
 
-## 7. Kết quả action không thay thế validation và phân quyền
+## 7. Action Results Do Not Replace Validation and Authorization
 
-Action-state là nơi điều phối kết quả nghiệp vụ trong flow. Tuy nhiên, cần đặt từng loại kiểm tra vào đúng lớp.
+An `action-state` orchestrates business outcomes inside a flow. Still, each kind of check belongs in its proper layer.
 
-**Validation dữ liệu biểu mẫu** kiểm tra dữ liệu người dùng gửi lên có đúng định dạng và thỏa ràng buộc dữ liệu hay không. Ví dụ, trường tuổi phải là số hợp lệ hoặc ngày kết thúc không được trước ngày bắt đầu. Validation thường gắn với quá trình binding và submit của view-state.
+**Form data validation** verifies that user-submitted values have valid formats and meet field constraints—for example, age must be a valid number or end date cannot precede start date. Validation is normally tied to `view-state` binding and submission.
 
-**Kiểm tra điều kiện nghiệp vụ** quyết định yêu cầu có được phép đi tiếp theo chính sách hiện hành hay không. Ví dụ, đặt chỗ có nằm trong thời hạn nhận đăng ký hoặc tài khoản có đủ hạn mức hay không. Đây là loại kiểm tra phù hợp với action-state khi cần gọi service và trả kết quả để chọn transition.
+**Business rule checks** determine whether the request is permitted to proceed under current policies—for instance, whether the booking falls within the open window or the account has sufficient quota. This belongs in an `action-state` when calling a service and returning an outcome to select a transition.
 
-**Phân quyền truy cập** xác định người dùng hiện tại có quyền thực hiện thao tác hoặc truy cập tài nguyên hay không. Không được xem event `allowed` là bằng chứng xác thực người dùng hoặc quyền truy cập dữ liệu. Service nghiệp vụ và các lớp bảo mật vẫn phải kiểm tra quyền ở nơi thích hợp, kể cả khi người dùng gọi endpoint ngoài flow hoặc gửi lại request cũ.
+**Access control (authorization)** determines whether the current user has permission to perform the operation or access the resource. Never treat an `allowed` event as proof of authentication or data authorization. Business services and security layers must still enforce permissions at the proper boundaries, even if a user invokes endpoints outside the flow or replays an older request.
 
-Việc chia rõ ba lớp giúp flow dễ hiểu: view-state nhận dữ liệu, validation kiểm tra hình thức dữ liệu, action-state đánh giá điều kiện nghiệp vụ và hệ thống bảo mật thực thi quyền truy cập.
+Separating these three layers keeps the flow clear: `view-state` collects input, validation checks data shape, `action-state` evaluates business eligibility, and the security layer enforces access control.
 
-## 8. Quản lý dữ liệu và tác động phụ của action
+## 8. Managing Data and Action Side Effects
 
-Action có thể đọc dữ liệu từ flow scope, gọi service và ghi kết quả trở lại context. Ví dụ, action có thể lưu lý do từ chối để view `notEligible` hiển thị:
+An action can read from flow scope, call services, and write results back into the context. For instance, it can store a rejection reason for the `notEligible` view to display:
 
 ~~~java
 public Event check(RequestContext context) {
@@ -298,7 +298,7 @@ public Event check(RequestContext context) {
     if (booking == null) {
         context.getFlowScope().put(
             "eligibilityMessage",
-            "Không tìm thấy thông tin đặt chỗ."
+            "Booking details could not be found."
         );
         return new Event(this, "invalid");
     }
@@ -316,73 +316,73 @@ public Event check(RequestContext context) {
 }
 ~~~
 
-Ví dụ này minh họa việc dùng `RequestContext` để truy cập flow scope. Nếu triển khai theo interface `Action`, phương thức `execute` nhận context trực tiếp. Khi gọi một bean method bằng biểu thức EL, hãy chọn chữ ký phương thức phù hợp với đối số mà flow truyền vào.
+This example illustrates using `RequestContext` to access flow scope. When implementing the `Action` interface, `execute` receives the context directly. When invoking a bean method via an EL expression, match the method signature to the arguments passed by the flow.
 
-Dữ liệu cần tồn tại trong suốt hành trình nhiều bước thường được đặt trong flow scope. Dữ liệu chỉ phục vụ một request có thể thuộc request scope. Không nên lưu toàn bộ đối tượng lớn hoặc dữ liệu nhạy cảm vào scope chỉ vì action cần đọc nó; hãy giữ dữ liệu cần thiết và tuân theo chính sách bảo vệ dữ liệu của ứng dụng.
+Data needed across the multi-step journey is typically placed in flow scope. Data needed for a single request belongs in request scope. Avoid storing huge objects or sensitive information in scope solely because an action reads them; keep only necessary data and follow the application's data protection policies.
 
-Nếu action chỉ đọc và đánh giá chính sách, việc chạy lại thường ít rủi ro hơn. Nếu action thực hiện tác động phụ như giữ chỗ, trừ tiền, gửi thông báo hoặc tạo đơn hàng, cần xem xét các tình huống người dùng bấm gửi nhiều lần, refresh trang hoặc gửi lại request. Dùng giao dịch ở tầng nghiệp vụ và cơ chế chống xử lý trùng phù hợp, chẳng hạn mã yêu cầu duy nhất hoặc thao tác idempotent. Flow execution không tự bảo đảm một tác động nghiệp vụ chỉ xảy ra đúng một lần.
+If an action only reads and evaluates policy, re-running it is generally low-risk. If an action causes side effects—such as reserving inventory, charging money, sending notifications, or creating orders—consider double clicks, page refreshes, and replayed requests. Use business-layer transactions and duplicate-prevention mechanisms such as unique request keys or idempotent operations. Flow execution alone does not guarantee a business side effect runs only once.
 
-## 9. Kiểm thử kết quả và transition
+## 9. Testing Outcomes and Transitions
 
-Nên kiểm thử cả action riêng lẻ lẫn flow tích hợp. Kiểm thử action xác nhận từng tình huống nghiệp vụ trả đúng event ID. Kiểm thử flow xác nhận event đó dẫn đến đúng state.
+Test both the standalone action and the integrated flow. Action tests verify each business scenario returns the right event ID. Flow tests verify each event leads to the right state.
 
-Với `EligibilityAction`, các trường hợp tối thiểu gồm:
+For `EligibilityAction`, minimum test cases include:
 
-| Dữ liệu đầu vào | Kết quả mong đợi từ action |
+| Input Data | Expected Action Result |
 |---|---|
-| Đặt chỗ hợp lệ theo chính sách | Event `allowed` |
-| Đặt chỗ không đạt chính sách | Event `blocked` |
-| Đối tượng đặt chỗ là `null` | Event `invalid` |
-| Service chính sách phát sinh lỗi dịch vụ đã dự kiến | Exception hoặc event lỗi đã được thiết kế rõ ràng |
+| Booking satisfies policy | Event `allowed` |
+| Booking violates policy | Event `blocked` |
+| Booking object is `null` | Event `invalid` |
+| Policy service throws anticipated service error | Well-defined exception or error event |
 
-Ở mức flow, cần kiểm tra các đường đi sau:
+At the flow level, verify these paths:
 
-1. Gửi event `submit` từ `bookingForm`, action trả `allowed`, flow phải đến `reviewBooking`.
-2. Gửi event `submit`, action trả `blocked`, flow phải đến `notEligible`.
-3. Gửi event `submit`, action trả `invalid`, flow phải đến `inputProblem`.
-4. Action phát sinh exception dịch vụ đã khai báo, flow phải đến state xử lý lỗi tương ứng.
-5. Từ màn hình từ chối, event `edit` phải đưa người dùng về form theo transition đã định nghĩa.
+1. Submit `submit` from `bookingForm`; action returns `allowed`; flow must reach `reviewBooking`.
+2. Submit `submit`; action returns `blocked`; flow must reach `notEligible`.
+3. Submit `submit`; action returns `invalid`; flow must reach `inputProblem`.
+4. Action throws the declared service exception; flow must reach the corresponding error-handling state.
+5. From the rejection screen, event `edit` returns the user to the form per the defined transition.
 
-Trong kiểm thử flow, hãy kiểm tra state hiện tại sau mỗi event thay vì chỉ xác nhận action đã được gọi. Mục tiêu là chứng minh kết quả nghiệp vụ thực sự điều khiển hành trình.
+In flow tests, assert the current state after each event rather than merely confirming the action was called. The goal is proving that business outcomes genuinely drive navigation.
 
-## 10. Những lỗi thiết kế thường gặp
+## 10. Common Design Mistakes
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Event ID action trả về không khớp thuộc tính `on` | Flow không tìm được transition phù hợp | Thống nhất danh sách event ID giữa Java và flow XML |
-| Chỉ xử lý nhánh thành công | Kết quả từ chối hoặc dữ liệu lỗi không có đường đi rõ ràng | Khai báo transition cho mọi kết quả nghiệp vụ dự kiến |
-| Dùng exception cho mọi trường hợp từ chối | Log có nhiều lỗi giả và luồng xử lý khó đọc | Trả event cho kết quả nghiệp vụ bình thường |
-| Bắt mọi exception và trả `blocked` | Che giấu lỗi hệ thống, người dùng nhận thông báo sai | Phân biệt từ chối nghiệp vụ với lỗi kỹ thuật |
-| Đưa toàn bộ chính sách vào biểu thức EL | Flow XML khó đọc và khó kiểm thử | Đóng gói quy tắc trong service/action |
-| Xem event `allowed` là kiểm tra bảo mật | Có thể bỏ sót kiểm tra quyền khi service được gọi từ đường khác | Kiểm tra xác thực và phân quyền tại tầng bảo mật/nghiệp vụ |
-| Action có tác động phụ nhưng không chống xử lý trùng | Refresh hoặc gửi lại request có thể tạo thao tác lặp | Dùng giao dịch và cơ chế idempotency ở tầng nghiệp vụ |
+| Event ID returned by action does not match `on` | Flow cannot find a matching transition | Align event ID lists between Java and flow XML |
+| Handling only the happy path | Rejections or invalid data lack clear routes | Declare transitions for every expected business outcome |
+| Using exceptions for every rejection case | Logs fill with false errors and flow becomes hard to follow | Return events for normal business outcomes |
+| Catching all exceptions and returning `blocked` | Hides system failures; users see misleading policy messages | Separate business rejections from technical failures |
+| Putting entire policies inside EL expressions | Flow XML becomes hard to read and test | Encapsulate rules in services/actions |
+| Treating the `allowed` event as a security check | Authorization gaps if services are invoked via another path | Enforce authentication and authorization at security/business layers |
+| Action with side effects lacks duplicate protection | Refresh or request replay triggers repeated operations | Use transactions and idempotency at the business layer |
 
-Khi gặp lỗi không chuyển state, hãy kiểm tra lần lượt: action có thực sự được gọi không, kết quả trả về có phải Event hợp lệ không, event ID là gì, transition có `on` khớp không, và state đích đã được định nghĩa chưa. Nếu action phát sinh exception, kiểm tra loại exception và đường xử lý lỗi.
+When a state fails to transition, check in order: was the action actually called, did it return a valid `Event`, what was the event ID, does a transition have a matching `on`, and is the target state defined? If the action threw an exception, inspect the exception type and error path.
 
-## 11. Thực hành: chặn một yêu cầu không đủ điều kiện
+## 11. Practice: Blocking an Ineligible Request
 
-Tạo flow kiểm tra đặt chỗ với ba kết quả `allowed`, `blocked` và `invalid`.
+Create a booking-check flow with three outcomes: `allowed`, `blocked`, and `invalid`.
 
-1. Khai báo đối tượng `booking` trong flow scope.
-2. Tạo bean `eligibilityAction` nhận một `Booking` và trả về Event.
-3. Khai báo action-state `checkEligibility` với ba transition tương ứng.
-4. Tạo view-state `reviewBooking`, `notEligible` và `inputProblem`.
-5. Từ form, phát event `submit` để đi vào action-state.
-6. Thử một đối tượng thỏa chính sách và xác nhận flow đến `reviewBooking`.
-7. Thử một đối tượng không thỏa chính sách và xác nhận flow đến `notEligible`.
-8. Thử trường hợp không có đối tượng và xác nhận flow đến `inputProblem`.
-9. Đổi tạm event ID trong action thành một giá trị không được khai báo, quan sát lỗi không có transition phù hợp rồi khôi phục giá trị đúng.
+1. Declare a `booking` object in flow scope.
+2. Create an `eligibilityAction` bean taking a `Booking` and returning an `Event`.
+3. Declare an `action-state` `checkEligibility` with the three corresponding transitions.
+4. Create `view-state`s `reviewBooking`, `notEligible`, and `inputProblem`.
+5. From the form, fire the `submit` event to enter the `action-state`.
+6. Test a booking that satisfies policy and confirm the flow reaches `reviewBooking`.
+7. Test a booking that violates policy and confirm the flow reaches `notEligible`.
+8. Test a missing object (`null`) and confirm the flow reaches `inputProblem`.
+9. Temporarily change the action's event ID to an undeclared value, observe the no-matching-transition error, and then restore the proper value.
 
-Sau khi thực hành, hãy tự trả lời:
+After practicing, answer these questions for yourself:
 
-- Event `submit` khác event `allowed` ở điểm nào?
-- Thành phần nào quyết định transition sau khi action hoàn thành?
-- Vì sao từ chối nghiệp vụ thường nên là một Event thay vì exception?
-- Khi nào nên dùng decision-state thay cho action-state?
-- Vì sao action-state không thay thế kiểm tra phân quyền?
+- How does the `submit` event differ from the `allowed` event?
+- Which component decides the transition after the action finishes?
+- Why should a business rejection usually be an `Event` rather than an exception?
+- When should you use `decision-state` instead of `action-state`?
+- Why does an `action-state` not replace authorization checks?
 
-## 12. Ghi nhớ
+## 12. Takeaways
 
-Action-state cho phép Spring Web Flow thực thi một hành động rồi chọn transition theo event kết quả. Event từ người dùng như `submit` đưa flow đến bước xử lý; event do action trả về như `allowed`, `blocked` hoặc `invalid` quyết định state tiếp theo. Mỗi event ID cần có transition tương ứng và mọi kết quả nghiệp vụ dự kiến cần có đường đi rõ ràng.
+An `action-state` lets Spring Web Flow run an action and pick a transition based on the resulting event. User events like `submit` bring the flow to the processing step; action-returned events like `allowed`, `blocked`, or `invalid` decide the next state. Every event ID needs a matching transition, and every anticipated business outcome needs a clear route.
 
-Hãy dùng action-state khi cần gọi service hoặc thực hiện một bước nghiệp vụ có kết quả. Dùng decision-state cho điều kiện rẽ nhánh đơn giản đã có trong context. Tách kết quả nghiệp vụ khỏi exception kỹ thuật, giữ validation và phân quyền ở đúng lớp, đồng thời kiểm thử cả event trả về lẫn state đích. Cách tổ chức này giúp hành trình nhiều bước trong **SPRING_WEB_FLOW** rõ ràng, có thể kiểm thử và dễ phục hồi khi một bước không được phép tiếp tục.
+Use `action-state` when you need to invoke a service or perform a business step that yields an outcome. Use `decision-state` for simple branching conditions already present in context. Keep business outcomes separate from technical exceptions, keep validation and authorization in their proper layers, and test both returned events and destination states. This structure keeps multi-step journeys in **SPRING_WEB_FLOW** clear, testable, and resilient when a step is not allowed to proceed.

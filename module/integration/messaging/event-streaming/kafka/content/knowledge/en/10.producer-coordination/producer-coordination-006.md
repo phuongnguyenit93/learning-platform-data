@@ -1,107 +1,107 @@
-# retries, retry.backoff.ms và lỗi có thể thử lại
+# retries, retry.backoff.ms, and retriable errors
 
-Khi producer gửi record đến Kafka, một số lỗi chỉ mang tính tạm thời: leader của partition vừa thay đổi, mạng chập chờn hoặc broker chưa có đủ replica trong ISR để xác nhận ghi. Kafka producer có thể tự gửi lại request khi gặp lỗi được đánh dấu là có thể thử lại. Các cấu hình **retries**, **retry.backoff.ms**, **retry.backoff.max.ms**, **request.timeout.ms** và **delivery.timeout.ms** phối hợp để kiểm soát hành vi này.
+When a producer sends records to Kafka, some errors are only transient: a partition leader just changed, the network is flaky, or the broker does not yet have enough replicas in ISR to acknowledge the write. The Kafka producer can automatically resend requests when encountering errors marked as retriable. The settings **retries**, **retry.backoff.ms**, **retry.backoff.max.ms**, **request.timeout.ms**, and **delivery.timeout.ms** work together to control this behavior.
 
-Retry giúp luồng gửi chịu được sự cố ngắn, nhưng không làm mọi lỗi tự biến mất và cũng không bảo đảm ứng dụng không bao giờ nhận record trùng. Cần phân biệt lỗi tạm thời với lỗi cấu hình/dữ liệu, hiểu giới hạn thời gian gửi, bật idempotence khi phù hợp và tránh tạo thêm một vòng retry không kiểm soát ở tầng nghiệp vụ.
+Retries help the send pipeline survive short disruptions, but they do not make all errors disappear and do not guarantee the application will never produce duplicate records. You must distinguish transient errors from configuration/data errors, understand delivery time bounds, enable idempotence when appropriate, and avoid creating an uncontrolled retry loop at the business layer.
 
-## 1. Vì sao producer cần retry?
+## 1. Why does the producer need retries?
 
-Producer gửi record đến broker leader của partition. Trong quá trình đó có thể xảy ra:
+The producer sends records to the partition leader broker. Along the way, several issues can occur:
 
-- Broker leader dừng hoặc partition vừa bầu leader mới.
-- Kết nối mạng bị reset hoặc response bị mất.
-- Broker xử lý request chậm hơn request.timeout.ms.
-- ISR giảm xuống dưới min.insync.replicas, khiến broker tạm thời từ chối ghi với acks=all.
-- Cluster đang quá tải và không thể phản hồi trong thời gian mong muốn.
+- The leader broker stops or the partition just elected a new leader.
+- The network connection resets or the response is lost.
+- The broker processes the request slower than request.timeout.ms.
+- ISR drops below min.insync.replicas, causing the broker to temporarily reject writes with acks=all.
+- The cluster is overloaded and cannot respond within the expected time.
 
-Một số tình huống có thể tự hồi phục sau vài mili giây hoặc vài giây. Producer retry giúp client tiếp tục gửi mà không bắt ứng dụng phải tự phát hiện từng lần leader election hoặc lỗi mạng.
+Some situations self-recover within milliseconds or seconds. Producer retries let the client continue sending without forcing the application to detect every leader election or transient network error itself.
 
 ~~~mermaid
 sequenceDiagram
-    participant App as Ứng dụng
+    participant App as Application
     participant P as Kafka Producer
     participant L as Broker leader
     participant F as Follower
     App->>P: send(record)
     P->>L: ProduceRequest
-    L-->>P: Lỗi tạm thời / timeout
-    Note over P: Chờ retry.backoff
-    P->>L: Gửi lại request
+    L-->>P: Transient error / timeout
+    Note over P: Wait retry.backoff
+    P->>L: Resend request
     L->>F: Replication
-    F-->>L: Replica bắt kịp
-    L-->>P: ProduceResponse thành công
-    P-->>App: Callback / Future thành công
+    F-->>L: Replica catches up
+    L-->>P: Successful ProduceResponse
+    P-->>App: Callback / Future succeeds
 ~~~
 
-Producer quản lý retry nội bộ cho những lỗi được client xem là có thể thử lại. Ứng dụng thường chỉ nhận kết quả cuối cùng: gửi thành công hoặc gửi thất bại sau khi hết giới hạn retry/thời gian.
+The producer manages retries internally for errors the client considers retriable. The application normally only receives the final outcome: send succeeded, or send failed after exhausting retry/time limits.
 
-## 2. Phân biệt lỗi có thể thử lại và lỗi không thể tự khắc phục bằng retry
+## 2. Distinguishing retriable errors from errors retries cannot fix
 
-Không phải mọi exception đều nên retry. Có thể chia lỗi theo nguyên nhân:
+Not every exception should be retried. Errors can be grouped by cause:
 
-| Nhóm lỗi | Ví dụ | Hướng xử lý |
+| Error group | Examples | Action |
 |---|---|---|
-| Lỗi leader/metadata tạm thời | NOT_LEADER_OR_FOLLOWER, UNKNOWN_TOPIC_OR_PARTITION trong lúc metadata thay đổi | Client refresh metadata và retry theo cơ chế Kafka |
-| Lỗi mạng hoặc timeout | NetworkException, RequestTimedOutException | Retry có backoff; đồng thời kiểm tra broker và mạng nếu kéo dài |
-| Replica chưa đủ điều kiện ghi | NOT_ENOUGH_REPLICAS, NOT_ENOUGH_REPLICAS_AFTER_APPEND | Có thể retry khi ISR phục hồi; kiểm tra replication và min.insync.replicas |
-| Dữ liệu không hợp lệ | SerializationException, RecordTooLargeException | Sửa dữ liệu, serializer hoặc giới hạn kích thước; retry nguyên trạng không giải quyết được |
-| Quyền truy cập/cấu hình | TopicAuthorizationException, ClusterAuthorizationException, topic name không hợp lệ | Sửa ACL, cấu hình hoặc tên topic |
-| Lỗi phiên bản/giao thức | API hoặc version không được hỗ trợ | Đồng bộ phiên bản client/broker và cấu hình tương thích |
+| Transient leader/metadata errors | NOT_LEADER_OR_FOLLOWER, UNKNOWN_TOPIC_OR_PARTITION during metadata changes | Client refreshes metadata and retries via Kafka's mechanism |
+| Network or timeout errors | NetworkException, RequestTimedOutException | Retry with backoff; also check broker and network if prolonged |
+| Replicas not yet meeting write conditions | NOT_ENOUGH_REPLICAS, NOT_ENOUGH_REPLICAS_AFTER_APPEND | Can retry as ISR recovers; check replication and min.insync.replicas |
+| Invalid data | SerializationException, RecordTooLargeException | Fix data, serializer, or size limits; retrying unchanged will not resolve it |
+| Authorization/configuration errors | TopicAuthorizationException, ClusterAuthorizationException, invalid topic name | Fix ACLs, configuration, or topic name |
+| Version/protocol errors | Unsupported API or version | Align client/broker versions and compatible settings |
 
-Tên exception và khả năng retry cụ thể phụ thuộc Kafka client/broker version và trạng thái request. Kafka client có cơ chế phân loại lỗi qua các exception có thể retry; không nên tự coi mọi KafkaException là retriable.
+Exact exception names and retriability depend on Kafka client/broker versions and request state. The Kafka client classifies errors using retriable exception types; do not assume every KafkaException is retriable.
 
-### Lỗi có thể retry không đồng nghĩa lần gửi trước chắc chắn chưa ghi
+### A retriable error does not mean the previous attempt definitely did not write
 
-Một tình huống quan trọng: leader đã append record nhưng response không đến được producer. Producer chỉ nhìn thấy timeout và không biết chắc record đã được ghi hay chưa. Nếu gửi lại như một record mới, có thể xuất hiện hai bản ghi cùng nội dung.
+An important scenario: the leader appended the record, but the response did not reach the producer. The producer only sees a timeout and cannot be sure whether the record was written. If resent as a new record, two records with the same content could appear.
 
-NOT_ENOUGH_REPLICAS_AFTER_APPEND cũng cần được hiểu cẩn thận: record có thể đã được append ở leader trước khi điều kiện ISR không còn đáp ứng mức xác nhận. Không nên suy luận rằng nhận lỗi đồng nghĩa record chưa tồn tại trong log.
+NOT_ENOUGH_REPLICAS_AFTER_APPEND must also be understood carefully: the record may already have been appended at the leader before ISR conditions ceased to satisfy the acknowledgement level. Do not infer that receiving an error means the record does not exist in the log.
 
-## 3. Các cấu hình điều khiển retry
+## 3. Configurations controlling retries
 
-| Cấu hình | Vai trò |
+| Configuration | Role |
 |---|---|
-| retries | Số lần producer được phép thử lại request thất bại do lỗi có thể retry |
-| retry.backoff.ms | Khoảng chờ ban đầu giữa các lần retry |
-| retry.backoff.max.ms | Giới hạn trên của khoảng backoff khi client hỗ trợ backoff tăng dần |
-| request.timeout.ms | Thời gian tối đa producer chờ phản hồi cho một request |
-| delivery.timeout.ms | Tổng giới hạn thời gian từ lúc send() trả về đến khi record được xác nhận hoặc thất bại |
-| linger.ms | Thời gian producer có thể chờ gom thêm record vào batch trước khi gửi |
-| enable.idempotence | Bật cơ chế chống ghi trùng do retry ở cấp producer protocol |
-| acks | Mức xác nhận producer yêu cầu từ broker |
+| retries | Number of times the producer may retry a failed request due to a retriable error |
+| retry.backoff.ms | Initial wait interval between retries |
+| retry.backoff.max.ms | Upper bound on the backoff interval when the client supports exponential backoff |
+| request.timeout.ms | Maximum time the producer waits for a response to a single request |
+| delivery.timeout.ms | Total time limit from when send() returns until the record is acknowledged or fails |
+| linger.ms | Time the producer may wait to accumulate more records into a batch before sending |
+| enable.idempotence | Enables duplicate protection for retries at the producer protocol level |
+| acks | Level of acknowledgement the producer requires from the broker |
 
 ### retries
 
-retries giới hạn số lần thử lại khi gặp lỗi có thể retry. Tăng giá trị này không đồng nghĩa record chắc chắn được gửi thành công: thời gian giao record vẫn bị giới hạn bởi delivery.timeout.ms.
+retries limits the number of retry attempts on retriable errors. Increasing this value does not guarantee a record will eventually succeed: delivery time is still bounded by delivery.timeout.ms.
 
-Ở các Kafka client hiện đại, giá trị mặc định có thể rất lớn để retry trong giới hạn thời gian giao record. Giá trị mặc định thay đổi theo phiên bản, vì vậy hãy kiểm tra cấu hình của đúng Kafka client đang dùng thay vì sao chép một con số từ môi trường khác.
+In modern Kafka clients, the default value can be very large so retries continue within the delivery time bound. Defaults vary by version, so check the configuration of the exact Kafka client in use instead of copying numbers from another environment.
 
-### retry.backoff.ms và retry.backoff.max.ms
+### retry.backoff.ms and retry.backoff.max.ms
 
-retry.backoff.ms giúp producer không gửi request lặp liên tục khi broker đang lỗi. Một số phiên bản client hỗ trợ tăng backoff dần sau các lần thất bại, tối đa đến retry.backoff.max.ms.
+retry.backoff.ms prevents the producer from hammering the broker with continuous requests while the broker is failing. Some client versions support increasing backoff progressively after failures, up to retry.backoff.max.ms.
 
-Ví dụ cấu hình:
+Configuration example:
 
 ~~~properties
 retry.backoff.ms=100
 retry.backoff.max.ms=1000
 ~~~
 
-Đây là ví dụ giá trị, không phải khuyến nghị cố định cho mọi hệ thống. Nếu backoff quá thấp, producer có thể tạo thêm tải trong lúc cluster đang phục hồi. Nếu quá cao, record phải chờ lâu dù lỗi đã hết. Hãy chọn dựa trên độ dài sự cố cần chịu đựng và yêu cầu latency của nghiệp vụ.
+These are example values, not fixed recommendations for every system. If backoff is too low, the producer may add load while the cluster is recovering. If too high, records wait longer even after the error clears. Choose values based on expected outage duration and business latency requirements.
 
-### request.timeout.ms và delivery.timeout.ms
+### request.timeout.ms and delivery.timeout.ms
 
-Hai cấu hình có phạm vi khác nhau:
+These two settings cover different scopes:
 
-- request.timeout.ms giới hạn thời gian chờ phản hồi của một request.
-- delivery.timeout.ms giới hạn tổng thời gian giao một record, bao gồm thời gian chờ batch, các lần request và backoff retry.
+- request.timeout.ms limits how long to wait for a response to a single request.
+- delivery.timeout.ms limits the total time to deliver a record, including batch waiting, request attempts, and retry backoffs.
 
-delivery.timeout.ms là giới hạn cuối cùng của lần gửi. Khi hết thời gian này, producer hoàn tất record với lỗi timeout ngay cả khi retries vẫn còn. Vì vậy, chỉ tăng retries mà không xem xét delivery timeout có thể không thay đổi kết quả.
+delivery.timeout.ms is the final bound of a send attempt. When this time expires, the producer completes the record with a timeout error even if retries remain. Thus, increasing retries alone without checking the delivery timeout may not change the outcome.
 
-Kafka yêu cầu delivery.timeout.ms không nhỏ hơn tổng request.timeout.ms và linger.ms. Hãy kiểm tra ràng buộc cấu hình của phiên bản client đang sử dụng.
+Kafka requires delivery.timeout.ms to be no smaller than the sum of request.timeout.ms and linger.ms. Verify the configuration constraints of the client version you are using.
 
-## 4. Quan hệ giữa retry, acks và replication
+## 4. Relationship among retries, acks, and replication
 
-Retry chỉ có ý nghĩa khi broker có khả năng phục hồi và điều kiện ghi có thể trở lại hợp lệ. Với dữ liệu quan trọng, producer thường kết hợp:
+Retries only help when the broker can recover and write conditions can become valid again. For important data, producers often combine:
 
 ~~~properties
 acks=all
@@ -114,49 +114,49 @@ retry.backoff.ms=100
 retry.backoff.max.ms=1000
 ~~~
 
-Các giá trị trên chỉ là ví dụ minh họa. Hãy xác nhận chúng tương thích với phiên bản client, SLA latency, replication factor và min.insync.replicas của cluster.
+The values above are illustrative examples. Verify compatibility with your client version, latency SLA, replication factor, and cluster min.insync.replicas.
 
-acks=all yêu cầu leader chờ các replica trong ISR xác nhận theo cơ chế Kafka. Nếu ISR thấp hơn min.insync.replicas, broker có thể từ chối ghi. Retry chỉ thành công khi ISR phục hồi trong giới hạn delivery timeout. Nếu broker không thể phục hồi kịp, producer vẫn trả lỗi.
+acks=all requires the leader to wait for replicas in ISR to acknowledge according to Kafka's mechanism. If ISR falls below min.insync.replicas, the broker can reject writes. Retries only succeed if ISR recovers within the delivery timeout. If the broker cannot recover in time, the producer still returns an error.
 
-Không nên chỉ tăng retry để che giấu tình trạng replica liên tục mất đồng bộ. Cần theo dõi ISR shrink/expand, replication lag, broker availability và lỗi ghi.
+Do not simply increase retries to mask replicas repeatedly losing sync. Monitor ISR shrink/expand, replication lag, broker availability, and write errors.
 
-## 5. Idempotent producer giúp retry an toàn hơn
+## 5. Idempotent producer makes retries safer
 
-Khi producer bật enable.idempotence=true, Kafka cấp producer ID và client gửi sequence number cho từng partition. Broker dùng thông tin này để nhận diện batch retry, tránh append lại một batch đã được chấp nhận trước đó.
+When the producer enables enable.idempotence=true, Kafka assigns a producer ID and the client sends sequence numbers per partition. The broker uses this information to recognize retried batches and avoid re-appending a batch that was already accepted.
 
-Idempotence giải quyết tình huống producer không nhận được response và phải gửi lại cùng batch trong cơ chế retry của Kafka. Nó không tự loại bỏ:
+Idempotence solves the case where the producer does not receive a response and has to resend the same batch via Kafka's retry mechanism. It does not automatically eliminate:
 
-- Ứng dụng gọi publish hai lần cho cùng một sự kiện.
-- Hai producer độc lập cùng phát một sự kiện nghiệp vụ.
-- Consumer xử lý lại record sau khi restart hoặc rebalance.
-- Việc ứng dụng tự tạo một ProducerRecord mới để retry sau khi lần gửi cũ đã hết delivery timeout.
+- The application calling publish twice for the same event.
+- Two independent producers emitting the same business event.
+- A consumer reprocessing a record after a restart or rebalance.
+- The application creating a new ProducerRecord to retry after the previous send exceeded delivery timeout.
 
-Với Kafka client hiện đại, idempotence tương thích với tối đa 5 request đang bay trên mỗi connection. Nếu tắt idempotence, retry kết hợp với nhiều request in-flight có thể làm thay đổi thứ tự: batch sau được ghi trước trong khi batch trước thất bại rồi mới retry.
+In modern Kafka clients, idempotence is compatible with up to 5 in-flight requests per connection. With idempotence disabled, retries combined with multiple in-flight requests can alter order: a later batch is written first while an earlier batch fails and is then retried.
 
-Nếu nghiệp vụ cần tránh trùng ở cấp business, hãy dùng event ID ổn định và thiết kế consumer idempotent. Idempotence của producer là bảo đảm ở giao thức gửi, không thay thế khóa duy nhất hoặc transaction ở hệ thống đích.
+If the business requires deduplication at the business level, use a stable event ID and design an idempotent consumer. Producer idempotence is a delivery-protocol guarantee, not a substitute for unique keys or transactions in the target system.
 
-## 6. Ordering khi producer retry
+## 6. Ordering when the producer retries
 
-Giả sử producer gửi hai batch A rồi B vào cùng partition:
+Suppose a producer sends two batches, A then B, to the same partition:
 
-1. A gặp lỗi tạm thời.
-2. B được broker ghi thành công.
-3. A được retry và ghi sau B.
+1. A encounters a transient error.
+2. B is successfully written by the broker.
+3. A is retried and written after B.
 
-Nếu producer không bật idempotence và cho phép nhiều request in-flight, thứ tự ghi có thể khác thứ tự ứng dụng gửi. Điều này đặc biệt nguy hiểm khi hai record là các trạng thái liên tiếp của cùng một thực thể.
+If the producer does not have idempotence enabled and allows multiple in-flight requests, the written order may differ from the order the application sent. This is especially dangerous when two records represent consecutive state transitions of the same entity.
 
-Để giảm nguy cơ:
+To reduce this risk:
 
-- Bật idempotent producer với cấu hình tương thích.
-- Dùng key ổn định để các sự kiện của cùng thực thể đi cùng partition.
-- Không tạo thêm retry ở tầng ứng dụng khi producer vẫn đang quản lý lần gửi cũ.
-- Nếu phải retry nghiệp vụ sau khi lần gửi cuối cùng thất bại, dùng event ID/version và kiểm soát thứ tự phát lại.
+- Enable the idempotent producer with compatible settings.
+- Use a stable key so events for the same entity go to the same partition.
+- Do not add application-layer retries while the producer is still managing the original send.
+- If a business retry is needed after a final send failure, use an event ID/version and control replay order.
 
-Idempotence giúp giữ thứ tự trong các retry của một producer session theo cơ chế Kafka. Nó không thiết lập thứ tự giữa nhiều producer độc lập hoặc giữa nhiều topic.
+Idempotence helps preserve ordering during retries within a single producer session under Kafka's mechanism. It does not establish ordering across multiple independent producers or across multiple topics.
 
-## 7. Cấu hình retry trong Java Kafka Producer
+## 7. Configuring retries in Java Kafka Producer
 
-Ví dụ tạo producer với String key và String value:
+Example creating a producer with String key and String value:
 
 ~~~java
 import java.util.Properties;
@@ -185,11 +185,11 @@ KafkaProducer<String, String> producer =
     new KafkaProducer<>(properties);
 ~~~
 
-Trong ứng dụng thật, quản lý vòng đời producer bằng dependency injection hoặc một bean dùng chung thay vì tạo producer mới cho từng record. Producer cần được đóng đúng cách khi ứng dụng dừng để flush các record đang chờ trong giới hạn thời gian phù hợp.
+In a real application, manage the producer lifecycle via dependency injection or a shared bean rather than creating a new producer for every record. The producer must be closed properly on application shutdown to flush pending records within an appropriate timeout.
 
-## 8. Cấu hình trong Spring Boot và Spring Kafka
+## 8. Configuring in Spring Boot and Spring Kafka
 
-Các thuộc tính producer được cấu hình qua spring.kafka.producer.properties:
+Producer properties are configured through `spring.kafka.producer.properties`:
 
 ~~~yaml
 spring:
@@ -209,7 +209,7 @@ spring:
       value-serializer: org.springframework.kafka.support.serializer.JsonSerializer
 ~~~
 
-Ví dụ gửi record bằng KafkaTemplate:
+Example sending records with `KafkaTemplate`:
 
 ~~~java
 import lombok.RequiredArgsConstructor;
@@ -227,113 +227,113 @@ public class OrderEventPublisher {
             .send("orders.events", event.orderId(), event)
             .whenComplete((result, exception) -> {
                 if (exception != null) {
-                    // Producer đã áp dụng retry nội bộ trước khi hoàn tất future.
-                    // Ghi nhận lỗi cuối cùng và phân loại nguyên nhân.
+                    // The producer has already applied internal retries before completing the future.
+                    // Record the final error and classify the cause.
                     return;
                 }
 
                 var metadata = result.getRecordMetadata();
-                // Ghi nhận topic, partition và offset khi gửi thành công.
+                // Record topic, partition, and offset on successful send.
             });
     }
 }
 ~~~
 
-Trong các phiên bản Spring Kafka hiện đại, KafkaTemplate.send trả về CompletableFuture. Các phiên bản cũ có thể dùng ListenableFuture. Future hoàn tất sau khi producer client kết thúc lần gửi, bao gồm các lần retry nội bộ; callback không phải nơi để tự động retry vô hạn.
+In modern Spring Kafka versions, `KafkaTemplate.send` returns a `CompletableFuture`. Older versions may use `ListenableFuture`. The future completes after the producer client finishes the send attempt, including internal retries; callbacks are not the place for unbounded automatic retries.
 
-## 9. Khi nào cần retry ở tầng ứng dụng?
+## 9. When are application-layer retries needed?
 
-Thông thường, hãy để Kafka producer xử lý retry cho lỗi request tạm thời. Retry ở tầng ứng dụng chỉ nên dùng khi có lý do nghiệp vụ rõ ràng, ví dụ:
+Usually, let the Kafka producer handle retries for transient request errors. Application-layer retries should only be used when there is a clear business reason, for example:
 
-- Cần chờ một dependency ngoài Kafka phục hồi trước khi tạo lại event.
-- Lần gửi đã kết thúc với lỗi cuối cùng và ứng dụng có cơ chế lưu bền vững event để phát lại.
-- Có quy trình sửa dữ liệu hoặc schema trước khi thử lại.
+- Needing to wait for a dependency outside Kafka to recover before recreating an event.
+- The send ended with a final error and the application has durable event storage for replay.
+- There is a workflow to fix data or schema before trying again.
 
-Nếu dùng application retry, cần:
+If using application retries, you must:
 
-1. Giới hạn số lần và tổng thời gian retry.
-2. Dùng exponential backoff có jitter để tránh nhiều instance cùng retry một lúc.
-3. Dùng event ID ổn định để nhận diện lần phát lại.
-4. Ghi nhận trạng thái gửi bền vững, chẳng hạn bằng Transactional Outbox.
-5. Bảo đảm consumer có thể xử lý idempotent khi cùng event được phát lại.
-6. Phân biệt lỗi tạm thời với lỗi vĩnh viễn; không retry serialization, authorization hoặc record vượt kích thước mãi mãi.
+1. Limit the number of retries and total retry duration.
+2. Use exponential backoff with jitter to avoid many instances retrying simultaneously.
+3. Use a stable event ID to identify replay attempts.
+4. Persist send state durably, such as via a Transactional Outbox.
+5. Ensure consumers can process idempotently when the same event is replayed.
+6. Distinguish transient errors from permanent errors; do not retry serialization, authorization, or oversized-record errors forever.
 
-Không gọi KafkaTemplate.send đệ quy ngay trong callback mà không có giới hạn. Khi cluster đang lỗi, cách này có thể tạo vòng lặp retry ở nhiều tầng, làm tăng tải và khiến ứng dụng cạn thread hoặc bộ nhớ.
+Do not call `KafkaTemplate.send` recursively inside a callback without limits. When the cluster is failing, this can create multi-layer retry loops, increasing load and exhausting application threads or memory.
 
-## 10. Transactional Outbox và phát lại an toàn
+## 10. Transactional Outbox and safe replay
 
-Nếu ứng dụng cần lưu nghiệp vụ vào database rồi phát sự kiện Kafka, có thể xảy ra tình huống database commit thành công nhưng Kafka gửi thất bại. Nếu chỉ retry trong bộ nhớ, ứng dụng restart có thể mất event cần phát.
+If an application must persist business changes to a database and publish a Kafka event, the database commit can succeed while the Kafka send fails. If retries only live in memory, an application restart can lose events that still need to be published.
 
-Transactional Outbox giải quyết khoảng trống này:
+Transactional Outbox closes this gap:
 
-1. Trong cùng transaction database, lưu thay đổi nghiệp vụ và một outbox record.
-2. Một relay đọc các outbox record chưa gửi và publish đến Kafka.
-3. Khi Kafka xác nhận thành công, relay đánh dấu outbox record đã gửi.
-4. Nếu relay dừng trước khi đánh dấu, record có thể được gửi lại; consumer cần idempotent theo event ID.
+1. Within the same database transaction, save the business change and an outbox record.
+2. A relay reads unpublished outbox records and publishes them to Kafka.
+3. When Kafka acknowledges success, the relay marks the outbox record as sent.
+4. If the relay stops before marking it, the record may be resent; consumers must be idempotent by event ID.
 
-Outbox không làm Kafka và database thành một distributed transaction tự động. Nó bảo đảm event cần phát được lưu bền vững cùng thay đổi nghiệp vụ và cho phép retry có kiểm soát sau restart.
+Outbox does not turn Kafka and the database into an automatic distributed transaction. It ensures events to be published are persisted durably alongside business changes and enables controlled retries across restarts.
 
-## 11. Lỗi nào nên retry và lỗi nào nên dừng?
+## 11. Which errors to retry and which to stop?
 
-| Tình huống | Retry nội bộ producer | Hành động ứng dụng |
+| Situation | Producer internal retry | Application action |
 |---|---|---|
-| Leader vừa thay đổi | Client thường tự refresh metadata và retry | Theo dõi nếu lỗi kéo dài |
-| Network timeout ngắn | Client retry theo cấu hình | Kiểm tra kết nối nếu vượt delivery timeout |
-| ISR tạm thời thiếu replica | Có thể retry | Điều tra replication nếu tái diễn |
-| SerializationException | Không thể sửa bằng retry cùng dữ liệu | Sửa serializer hoặc payload; lưu lỗi để xử lý |
-| Authorization failure | Retry không sửa được quyền | Cấp quyền đúng và kiểm tra principal |
-| RecordTooLargeException | Retry không làm record nhỏ hơn | Giảm payload hoặc điều chỉnh giới hạn có kiểm soát |
-| Topic/partition cấu hình sai | Không nên retry vô hạn | Sửa topic hoặc metadata/config |
-| Delivery timeout hết hạn | Lần gửi đã kết thúc thất bại ở phía client | Ghi nhận event chưa được xác nhận; replay theo cơ chế có ID/idempotence |
+| Leader just changed | Client usually refreshes metadata and retries | Monitor if error persists |
+| Short network timeout | Client retries per configuration | Check connectivity if delivery timeout expires |
+| ISR temporarily short of replicas | Can retry | Investigate replication if recurring |
+| SerializationException | Cannot be fixed by retrying the same data | Fix serializer or payload; record error for handling |
+| Authorization failure | Retrying will not fix permissions | Grant proper permissions and check principal |
+| RecordTooLargeException | Retrying does not make the record smaller | Reduce payload or adjust limits in a controlled manner |
+| Misconfigured topic/partition | Should not retry forever | Fix topic or metadata/config |
+| Delivery timeout expired | Send attempt failed on the client | Record unacknowledged event; replay using ID/idempotence mechanism |
 
-Khi nhận lỗi cuối cùng, producer không thể luôn chứng minh record chưa từng được append. Nếu response bị mất sau khi broker ghi thành công, kết quả ở phía client có thể không chắc chắn. Vì vậy, replay cần được thiết kế để chịu được khả năng trùng.
+Upon receiving a final error, the producer cannot always prove the record was never appended. If the response was lost after the broker wrote successfully, the client-side outcome may be uncertain. Therefore, replay must be designed to tolerate potential duplicates.
 
-## 12. Kiểm thử hành vi retry
+## 12. Testing retry behavior
 
-Không chỉ kiểm tra trường hợp broker hoạt động bình thường. Hãy kiểm thử các tình huống lỗi có kiểm soát:
+Do not test only when brokers are healthy. Test controlled failure scenarios:
 
-- Tắt broker leader trong lúc gửi và khởi động lại broker.
-- Làm gián đoạn kết nối client đến broker trong thời gian ngắn.
-- Tạm thời giảm ISR dưới min.insync.replicas rồi khôi phục follower.
-- Gửi record lớn hơn giới hạn để xác nhận lỗi không bị retry vô ích.
-- Dùng dữ liệu không serialize được để xác nhận lỗi xảy ra ở phía client.
-- Quan sát callback/future chỉ hoàn tất sau khi producer kết thúc retry.
-- Kiểm tra thứ tự record cùng key khi producer retry.
-- Xác minh event ID giúp consumer loại bỏ bản phát lại ở tầng nghiệp vụ.
+- Shut down the leader broker during sending and restart it.
+- Briefly disrupt the client-to-broker network connection.
+- Temporarily drop ISR below min.insync.replicas and then restore the follower.
+- Send a record larger than the limit to confirm errors are not retried pointlessly.
+- Send unserializable data to confirm the error occurs on the client side.
+- Observe that callbacks/futures only complete after the producer finishes retrying.
+- Check ordering of records with the same key when the producer retries.
+- Verify that event IDs allow consumers to deduplicate replays at the business layer.
 
-Trong môi trường test, có thể dùng broker/container riêng và fault injection ở network. Không tạo lỗi bằng cách dừng broker dùng chung hoặc production cluster.
+In test environments, use dedicated brokers/containers and network fault injection. Do not induce failures by stopping shared or production cluster brokers.
 
-## 13. Theo dõi retry trong vận hành
+## 13. Monitoring retries in operations
 
-Các tín hiệu hữu ích:
+Useful signals:
 
-- Record send rate và record error rate.
-- Request latency, request timeout và delivery timeout.
-- Số lần retry hoặc tỷ lệ request retry nếu client expose metric tương ứng.
-- Batch size, request queue time, buffer available bytes và producer throttle time.
-- ISR shrink/expand, replication lag và broker availability.
-- Tỷ lệ event được phát lại từ outbox và số event trùng bị consumer loại bỏ.
+- Record send rate and record error rate.
+- Request latency, request timeouts, and delivery timeouts.
+- Retry count or request retry rate if the client exposes corresponding metrics.
+- Batch size, request queue time, buffer available bytes, and producer throttle time.
+- ISR shrink/expand, replication lag, and broker availability.
+- Rate of events replayed from the outbox and duplicate events skipped by consumers.
 
-Tên metric cụ thể thay đổi theo phiên bản Kafka client và hệ thống metrics exporter. Hãy kiểm tra metric thực tế của client đang chạy, sau đó xây dashboard theo các nhóm send, request, retry, buffer và broker health.
+Exact metric names vary by Kafka client version and metrics exporter. Check the actual metrics of your running client, then build dashboards covering send, request, retry, buffer, and broker health groups.
 
-Nếu retry tăng đột biến, hãy tìm nguyên nhân gốc ở broker, network hoặc replication. Tăng retries/backoff chỉ thay đổi cách client phản ứng; nó không sửa được cluster đang mất khả năng phục vụ.
+If retries spike suddenly, look for the root cause at the broker, network, or replication layer. Increasing retries/backoff only changes how the client reacts; it does not fix a cluster losing serving capacity.
 
-## 14. Checklist cấu hình và xử lý lỗi
+## 14. Configuration and error-handling checklist
 
-- retries đủ cho số lần thử lại dự kiến nhưng vẫn nằm trong giới hạn delivery.timeout.ms.
-- retry.backoff.ms không quá thấp gây request dồn dập khi broker lỗi.
-- retry.backoff.max.ms phù hợp với phiên bản client và thời gian phục hồi mong muốn.
-- request.timeout.ms phù hợp với latency của cluster.
-- delivery.timeout.ms đáp ứng SLA và lớn hơn ràng buộc request.timeout.ms + linger.ms.
-- enable.idempotence=true khi cần chống trùng do retry của producer.
-- acks và min.insync.replicas được chọn theo yêu cầu durability.
-- max.in.flight.requests.per.connection tương thích với idempotence và yêu cầu ordering.
-- Lỗi serialize, authorization và dữ liệu không hợp lệ không bị retry vô hạn.
-- Retry ở tầng ứng dụng có giới hạn, backoff, event ID và cơ chế lưu bền vững.
-- Có metric và log để phân biệt retry tạm thời với lỗi cuối cùng.
+- retries is large enough for expected retry attempts while still bounded by delivery.timeout.ms.
+- retry.backoff.ms is not so low that it floods a failing broker with requests.
+- retry.backoff.max.ms fits the client version and desired recovery window.
+- request.timeout.ms fits cluster latency.
+- delivery.timeout.ms meets SLAs and satisfies the request.timeout.ms + linger.ms constraint.
+- enable.idempotence=true when duplicate protection against producer retries is needed.
+- acks and min.insync.replicas are chosen according to durability requirements.
+- max.in.flight.requests.per.connection is compatible with idempotence and ordering requirements.
+- Serialization, authorization, and invalid-data errors are not retried indefinitely.
+- Application-layer retries have limits, backoff, event IDs, and durable persistence.
+- Metrics and logs exist to distinguish transient retries from final failures.
 
-## Kết luận
+## Conclusion
 
-retries quy định số lần thử lại, retry.backoff.ms đặt khoảng chờ ban đầu và retry.backoff.max.ms giới hạn backoff tăng dần ở các client hỗ trợ. request.timeout.ms giới hạn một request, còn delivery.timeout.ms giới hạn toàn bộ thời gian producer cố gắng giao record. Khi delivery timeout hết hạn, producer trả lỗi dù vẫn còn số lần retry.
+retries sets the number of retry attempts, retry.backoff.ms sets the initial wait interval, and retry.backoff.max.ms caps progressive backoff on clients that support it. request.timeout.ms bounds a single request, whereas delivery.timeout.ms bounds the entire duration the producer attempts to deliver a record. When the delivery timeout expires, the producer returns an error even if retry attempts remain.
 
-Retry hiệu quả nhất khi kết hợp với idempotent producer, acks và replication phù hợp. Hãy để producer xử lý lỗi request tạm thời, phân loại lỗi vĩnh viễn và chỉ thêm retry nghiệp vụ khi có event ID, lưu bền vững và cơ chế chống xử lý trùng. Theo dõi retry cùng broker/ISR health giúp phân biệt sự cố ngắn có thể tự hồi phục với vấn đề cần xử lý ở cluster.
+Retries work best when combined with an idempotent producer, appropriate acks, and proper replication. Let the producer handle transient request errors, classify permanent errors, and only add business retries when you have event IDs, durable storage, and duplicate-handling mechanisms. Monitoring retries alongside broker/ISR health helps distinguish brief self-healing disruptions from cluster issues requiring intervention.

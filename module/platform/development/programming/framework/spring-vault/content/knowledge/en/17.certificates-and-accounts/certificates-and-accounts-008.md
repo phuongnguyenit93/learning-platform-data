@@ -1,73 +1,73 @@
-# CubbyholeAuthentication và token khởi tạo dùng cho việc nhận token khác
+# CubbyholeAuthentication and Initial Tokens Used to Obtain Another Token
 
-Một ứng dụng Java chạy với **Spring Vault** cần có cách lấy **Vault token đầu tiên** để gọi `VaultTemplate`. Khi không muốn cấp thẳng token vận hành cho máy chủ ứng dụng, một hệ thống triển khai có thể chỉ chuyển giao **token khởi tạo ngắn hạn**. Ứng dụng dùng token này nhận **token thứ hai** từ HashiCorp Vault rồi dùng token thứ hai để đọc KV secrets, gọi Transit encryption hoặc phát hành chứng thư PKI theo quyền được cấp.
+A Java application running with **Spring Vault** needs a way to obtain its **first Vault token** in order to call `VaultTemplate`. When you do not want to hand an operational token directly to an application server, a deployment system can deliver only a **short-lived initial token**. The application uses this token to retrieve a **second token** from HashiCorp Vault and then uses the second token to read KV secrets, invoke Transit encryption, or issue PKI certificates according to granted permissions.
 
-Spring Vault cung cấp `CubbyholeAuthentication` cho kiểu chuyển giao này. Đây là một triển khai `ClientAuthentication` dựa trên Vault token và **cubbyhole**, vùng lưu trữ riêng gắn với từng Vault token. Có **hai cách** nhận token đích:
+Spring Vault provides `CubbyholeAuthentication` for this kind of handoff. It is a `ClientAuthentication` implementation built around Vault tokens and **cubbyhole**, a private storage area attached to each Vault token. There are **two ways** to obtain the target token:
 
-1. Dùng **response-wrapping token** một lần để **unwrap** phản hồi chứa token đích.
-2. Dùng **bootstrap token** truy cập một path trong cubbyhole của chính token đó, nơi đã lưu sẵn token đích.
+1. Use a single-use **response-wrapping token** to **unwrap** a response containing the target token.
+2. Use a **bootstrap token** to read a path inside that token's own cubbyhole where the target token has been stored.
 
-Điểm quan trọng của chương **Chứng thư và tài khoản** là hiểu **token nào dùng để khởi tạo, token nào dùng để vận hành, token nào hết hạn trước**, và vì sao cơ chế cấp token ảnh hưởng đến khởi động lại, renew/re-login và ứng phó khi lộ thông tin. Đây cũng là một phần trong toàn bộ chủ đề **SPRING_VAULT**: xác thực workload, chính sách phân quyền, vòng đời token/lease, xử lý lỗi, giám sát và kiểm thử tích hợp.
+The key takeaway for the **Certificates and Accounts** chapter is understanding **which token is used for initialization, which token is used at runtime, which expires first**, and how the token issuance mechanism affects restarts, renewal/re-login, and incident response when credentials are leaked. This also connects across the full **SPRING_VAULT** curriculum: workload authentication, authorization policies, token/lease lifecycles, error handling, monitoring, and integration testing.
 
-## 1. Mục tiêu
+## 1. Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Giải thích vai trò của `CubbyholeAuthentication`, `CubbyholeAuthenticationOptions`, `VaultToken` và `SessionManager`.
-- Phân biệt **bootstrap token**, **wrapping token**, **runtime/login token** và **token accessor**.
-- Tạo một phản hồi cấp token có response wrapping, truyền wrapping token đến Spring Vault và dùng nó đúng một lần.
-- Hiểu chế độ token được lưu tại `cubbyhole/token`, khác với cơ chế response wrapping.
-- Cấu hình token lifecycle, nhận diện tình huống không thể re-login sau khi bootstrap token bị tiêu thụ.
-- Xây dựng policy quyền tối thiểu, quy trình kiểm thử, giám sát và xử lý sự cố.
+- Explain the roles of `CubbyholeAuthentication`, `CubbyholeAuthenticationOptions`, `VaultToken`, and `SessionManager`.
+- Distinguish **bootstrap tokens**, **wrapping tokens**, **runtime/login tokens**, and **token accessors**.
+- Generate a response-wrapped token issuance payload, deliver the wrapping token to Spring Vault, and consume it exactly once.
+- Understand stored-token mode at `cubbyhole/token`, as opposed to response wrapping.
+- Configure token lifecycles and identify situations where re-login is impossible after the bootstrap token is consumed.
+- Build least-privilege policies, testing workflows, monitoring, and troubleshooting procedures.
 
-## 2. Các khái niệm nền tảng
+## 2. Foundational Concepts
 
-### 2.1. Vault token và cubbyhole
+### 2.1. Vault Tokens and Cubbyhole
 
-Vault token là credential cho phép gọi các endpoint mà **ACL policies** của token cấp quyền. Nó có thể có TTL, khả năng renew, quan hệ parent–child, số lượt sử dụng giới hạn hoặc bị thu hồi.
+A Vault token is a credential that authorizes calls to endpoints permitted by the token's **ACL policies**. It may have a TTL, renewability, parent–child relationships, a usage limit, or be revoked.
 
-**Cubbyhole secrets engine** là vùng lưu trữ riêng cho **từng token**. Hai token khác nhau không tự động nhìn thấy dữ liệu của nhau trong cubbyhole. Dữ liệu trong cubbyhole gắn với vòng đời token sở hữu; khi token bị thu hồi hoặc hết hiệu lực, dữ liệu đó không còn truy cập được. Không dùng cubbyhole như một KV database chia sẻ giữa các workload.
+The **Cubbyhole secrets engine** is a private storage space scoped to **each individual token**. Two different tokens cannot automatically see each other's data in cubbyhole. Data in cubbyhole is tied to the owning token's lifecycle; when that token is revoked or expires, its data becomes inaccessible. Never use cubbyhole as a shared KV database across workloads.
 
-**Response wrapping** là cơ chế Vault chuyển một phản hồi nhạy cảm vào cubbyhole của **wrapping token ngắn hạn, dùng một lần**, rồi chỉ trả wrapping token cho phía tạo request. Bên nhận phải **unwrap** để lấy phản hồi thực.
+**Response wrapping** is a mechanism where Vault places a sensitive response inside the cubbyhole of a **short-lived, single-use wrapping token**, returning only the wrapping token to the requester. The recipient must **unwrap** it to retrieve the actual response.
 
-### 2.2. Những tên gọi dễ nhầm
+### 2.2. Commonly Confused Terms
 
-| Thuật ngữ | Ai có? | Dùng khi nào? | Quyền hoặc tuổi thọ |
+| Term | Who Holds It? | When Is It Used? | Permissions or Lifetime |
 | --- | --- | --- | --- |
-| **Bootstrap token** | Client lúc khởi tạo | Chỉ để tìm và nhận token đích từ Vault | Nên ít quyền, ngắn hạn |
-| **Response-wrapping token** | Hệ thống phân phối gửi cho client | Một lần gọi `sys/wrapping/unwrap` | Token bọc đặc biệt, TTL riêng, **single-use** |
-| **Runtime/login token** | Spring Vault sau khi hoàn thành `login()` | Gọi KV, Transit, PKI và các API được phân quyền | TTL, renewability và ACL theo token thực |
-| **Token accessor** | Hệ thống vận hành có quyền phù hợp | Lookup hoặc revoke gián tiếp theo accessor | **Không** phải bearer token dùng trực tiếp để đọc secrets |
-| **Secret lease** | Vault cấp cùng dynamic secret | Gia hạn/thu hồi secret động | Khác vòng đời Vault login token |
+| **Bootstrap token** | Client at startup | Only to locate and retrieve the target token from Vault | Should have minimal permissions and short lifetime |
+| **Response-wrapping token** | Delivery system passes to client | One call to `sys/wrapping/unwrap` | Special wrapping token, separate TTL, **single-use** |
+| **Runtime/login token** | Spring Vault after completing `login()` | Calling KV, Transit, PKI, and authorized APIs | TTL, renewability, and ACLs of the actual token |
+| **Token accessor** | Operations tooling with proper permissions | Indirect lookup or revocation via accessor | **Not** a bearer token for directly reading secrets |
+| **Secret lease** | Issued by Vault with dynamic secrets | Renewing/revoking dynamic secrets | Separate lifecycle from the Vault login token |
 
-Một bootstrap token trong chế độ **wrapped** chính là **wrapping token**. Trong chế độ **stored-token**, bootstrap token là một Vault token thông thường được cấp quyền truy cập **cubbyhole riêng của nó**. Cả hai cùng cho kết quả là token thứ hai, nhưng cơ chế đọc và tính một lần **không giống nhau**.
+A bootstrap token in **wrapped** mode is a **wrapping token**. In **stored-token** mode, the bootstrap token is a regular Vault token granted access to **its own cubbyhole**. Both produce a second token, but their read mechanics and single-use semantics are **not the same**.
 
-## 3. Tổng quan kiến trúc bootstrap hai token
+## 3. Two-Token Bootstrap Architecture Overview
 
 ```mermaid
 flowchart LR
-    O["Provisioner đáng tin cậy"] -->|"Tạo runtime token R"| V["HashiCorp Vault"]
-    V -->|"Đóng gói R, cấp wrapping token W"| O
-    O -->|"Gửi W qua kênh an toàn"| A["Ứng dụng Java"]
-    A -->|"CubbyholeAuthentication: unwrap W"| V
-    V -->|"Trả runtime token R"| A
-    A -->|"VaultTemplate dùng R"| S["KV / Transit / PKI"]
+    O["Trusted provisioner"] -->|"Creates runtime token R"| V["HashiCorp Vault"]
+    V -->|"Wraps R, issues wrapping token W"| O
+    O -->|"Sends W over secure channel"| A["Java application"]
+    A -->|"CubbyholeAuthentication: unwraps W"| V
+    V -->|"Returns runtime token R"| A
+    A -->|"VaultTemplate uses R"| S["KV / Transit / PKI"]
 ```
 
-Trong mô hình này:
+In this model:
 
-- **Provisioner** có quyền phát hành token cho workload theo policy được thiết kế trước. Provisioner không cần chuyển token đích trực tiếp qua hệ thống giao nhận.
-- **Ứng dụng** được đưa cho một token ngắn hạn `W`, bắt buộc dùng ngay trước khi hết TTL.
-- **Vault** xác nhận wrapping token chưa bị tiêu thụ, giải bọc đúng một lần và trả phản hồi chứa runtime token `R`.
-- **Spring Vault** dùng `R` để khởi tạo session; `VaultTemplate` nhận `R` thông qua session manager.
+- The **provisioner** has permission to issue tokens for workloads according to pre-designed policies. The provisioner does not need to pass the target token directly through the delivery pipeline.
+- The **application** is handed a short-lived token `W` that must be consumed promptly before its TTL expires.
+- **Vault** verifies the wrapping token has not been consumed, unwraps it exactly once, and returns the response containing runtime token `R`.
+- **Spring Vault** uses `R` to establish its session; `VaultTemplate` receives `R` through the session manager.
 
-Đây là một **cách chuyển giao token an toàn hơn trong một số kiến trúc**, chứ không phải auth method kiểm tra AWS IAM, Kubernetes ServiceAccount hoặc certificate của client. Vault vẫn yêu cầu một bên có thẩm quyền cấp và phân phối bootstrap token đầu tiên.
+This is a **safer token handoff pattern in certain architectures**, not an auth method that verifies AWS IAM, Kubernetes ServiceAccounts, or client certificates. Vault still requires an authorized party to mint and distribute the initial bootstrap token.
 
-## 4. Cách 1: nhận token bằng response wrapping
+## 4. Approach 1: Obtaining a Token via Response Wrapping
 
-### 4.1. Provisioner tạo runtime token đã được wrap
+### 4.1. Provisioner Creates a Wrapped Runtime Token
 
-Giả sử hệ thống ứng dụng `payment-service` cần đọc secret ở `secret/data/payment/runtime`. Quản trị viên chuẩn bị policy:
+Suppose `payment-service` needs to read a secret at `secret/data/payment/runtime`. An administrator prepares the policy:
 
 ```hcl
 # payment-runtime.hcl
@@ -76,12 +76,12 @@ path "secret/data/payment/runtime" {
 }
 ```
 
-Trong môi trường thử nghiệm, provisioner có quyền tạo token chạy:
+In a test environment, a provisioner authorized to create tokens runs:
 
 ```bash
 vault policy write payment-runtime payment-runtime.hcl
 
-# Chỉ trả về wrapping token W; token vận hành R nằm trong response bị wrap.
+# Returns only wrapping token W; operational token R is inside the wrapped response.
 vault token create \
   -policy=payment-runtime \
   -ttl=1h \
@@ -90,7 +90,7 @@ vault token create \
   -format=json
 ```
 
-Đầu ra minh họa đã lược bỏ token thật:
+Illustrative output with real token redacted:
 
 ```json
 {
@@ -103,18 +103,18 @@ vault token create \
 }
 ```
 
-Trong trường hợp này:
+In this case:
 
-- `-ttl=1h` thuộc **runtime token R** (giới hạn thực tế có thể bị policy/mount/max TTL điều chỉnh).
-- `-wrap-ttl=5m` thuộc **wrapping token W**: ứng dụng phải nhận và unwrap trong thời gian ngắn này.
-- Mỗi lần unwrap `W` thành công trả **phản hồi tạo token R**; `W` bị tiêu thụ và không thể sử dụng lần thứ hai.
-- TTL của `R` bắt đầu theo thời điểm token được **tạo ở Vault**, không phải lúc Java process gọi `login()`.
+- `-ttl=1h` belongs to **runtime token R** (actual limits may be bounded by policy/mount/max TTL).
+- `-wrap-ttl=5m` belongs to **wrapping token W**: the application must receive and unwrap it within this short window.
+- A successful unwrap of `W` returns the **token-creation response for R**; `W` is consumed and cannot be used a second time.
+- `R`'s TTL starts when the token is **created in Vault**, not when the Java process calls `login()`.
 
-**Tách trách nhiệm:** đầu ra chứa `W` chỉ được chuyển qua kênh đã xác thực và bảo vệ, có giới hạn người đọc. Không lưu vào Git, Docker image, ticket, log CI hoặc biến môi trường dùng chung nhiều workload.
+**Separation of duties:** output containing `W` must travel only over an authenticated, protected channel with restricted readership. Never store it in Git, Docker images, tickets, CI logs, or environment variables shared across multiple workloads.
 
-### 4.2. Spring Vault dùng W để lấy R
+### 4.2. Spring Vault Uses W to Obtain R
 
-Trong cấu hình Spring Vault, `CubbyholeAuthenticationOptions` nhận `initialToken` là `W` và gọi `wrapped()` để chọn cơ chế giải bọc.
+In Spring Vault configuration, `CubbyholeAuthenticationOptions` accepts `W` as `initialToken` and calls `wrapped()` to select the unwrapping mechanism.
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -124,8 +124,8 @@ import org.springframework.vault.authentication.CubbyholeAuthenticationOptions;
 import org.springframework.vault.support.VaultToken;
 import org.springframework.vault.config.AbstractVaultConfiguration;
 
-// Đoạn minh họa nằm trong cấu hình đã triển khai các method kết nối Vault
-// (ví dụ vaultEndpoint()) theo AbstractVaultConfiguration.
+// Illustrative snippet inside a configuration class implementing Vault connection methods
+// (such as vaultEndpoint()) per AbstractVaultConfiguration.
 @Configuration
 class VaultBootstrapAuthenticationConfig extends AbstractVaultConfiguration {
 
@@ -133,7 +133,7 @@ class VaultBootstrapAuthenticationConfig extends AbstractVaultConfiguration {
     public ClientAuthentication clientAuthentication() {
         String wrappingToken = System.getenv("VAULT_WRAPPING_TOKEN");
         if (wrappingToken == null || wrappingToken.isBlank()) {
-            throw new IllegalStateException("Thiếu VAULT_WRAPPING_TOKEN");
+            throw new IllegalStateException("Missing VAULT_WRAPPING_TOKEN");
         }
 
         CubbyholeAuthenticationOptions options =
@@ -145,90 +145,90 @@ class VaultBootstrapAuthenticationConfig extends AbstractVaultConfiguration {
         return new CubbyholeAuthentication(options, vaultClient());
     }
 
-    // Các method cấu hình Vault endpoint/TLS cần được dự án bổ sung.
+    // Vault endpoint/TLS configuration methods must be added by the project.
 }
 ```
 
-`CubbyholeAuthentication` triển khai `ClientAuthentication`. Khi `login()` được thực thi, thành phần này sử dụng token khởi tạo để **unwrap** và trả token đích cho cơ chế quản lý session của Spring Vault. Spring Vault hỗ trợ builder `wrapped()`, `initialToken(...)` và constructor `CubbyholeAuthentication(options, vaultClient())` theo tài liệu chính thức; hãy kiểm tra chữ ký của phiên bản dependency đang dùng.
+`CubbyholeAuthentication` implements `ClientAuthentication`. When `login()` executes, it uses the initial token to **unwrap** and return the target token to Spring Vault's session manager. Spring Vault supports `wrapped()`, `initialToken(...)`, and the `CubbyholeAuthentication(options, vaultClient())` constructor per official documentation; verify signatures for your exact dependency version.
 
-**Lưu ý thiết kế:** đoạn class minh họa chưa phải ứng dụng có thể chạy độc lập; nó cần cấu hình Vault endpoint, TLS và các dependency `spring-vault-core`/Spring tương ứng. Không đưa token thật vào `VaultToken.of("...")` trong source.
+**Design note:** this illustrative class is not a standalone runnable app; it requires Vault endpoint configuration, TLS setup, and matching `spring-vault-core`/Spring dependencies. Never place real tokens inside `VaultToken.of("...")` in source code.
 
-### 4.3. API Vault phía dưới
+### 4.3. Underlying Vault API
 
-Phép unwrap nên dùng endpoint được Vault hỗ trợ:
+Unwrapping should use the Vault-supported endpoint:
 
 ```http
 POST /v1/sys/wrapping/unwrap
 X-Vault-Token: <wrapping-token-W>
 ```
 
-Vault dùng `W` để lấy response từ cubbyhole và tiêu thụ wrapping token. **Không dùng trực tiếp `GET /v1/cubbyhole/response`** cho response wrapping vì đây là cách cũ đã bị khuyến cáo thay thế bởi `sys/wrapping/unwrap`, vốn có kiểm tra/ghi audit phù hợp.
+Vault uses `W` to fetch the response from cubbyhole and consumes the wrapping token. **Do not call `GET /v1/cubbyhole/response` directly** for response wrapping, as that legacy approach is discouraged in favor of `sys/wrapping/unwrap`, which performs proper validation and auditing.
 
-Không truyền `W` **đồng thời** vào `X-Vault-Token` và trường JSON `token` của cùng request unwrap: Vault cảnh báo rằng cách làm đó có thể khiến wrapping token bị tiêu thụ nhưng dữ liệu không được trả đúng.
+Never pass `W` **simultaneously** in `X-Vault-Token` and in the JSON `token` field of the same unwrap request: Vault warns that doing so can consume the wrapping token without properly returning the data.
 
-### 4.4. Kiểm tra nguồn gốc trước khi unwrap
+### 4.4. Checking Provenance Before Unwrapping
 
-Response wrapping cung cấp thêm cơ chế phát hiện can thiệp:
+Response wrapping provides an additional tamper-detection mechanism:
 
-1. Nếu chờ nhận `W` mà hệ thống phân phối không gửi, coi đây là bất thường cần điều tra.
-2. Có thể gọi `sys/wrapping/lookup` để xem thời điểm tạo, TTL còn lại và **`creation_path`** mà không unwrap.
-3. So sánh `creation_path` với endpoint được phép, ví dụ `auth/token/create`, để tránh nhận nhầm một response do nguồn khác tạo.
-4. Chỉ sau khi kiểm tra nguồn gốc, mới unwrap một lần; nếu token đã bị dùng hoặc hết hạn, không bỏ qua lỗi.
+1. If you expect `W` and the delivery pipeline fails to deliver it, treat it as an anomaly requiring investigation.
+2. You can call `sys/wrapping/lookup` to inspect creation time, remaining TTL, and **`creation_path`** without unwrapping.
+3. Compare `creation_path` against the expected endpoint—for example `auth/token/create`—to avoid accepting a response wrapped by an unexpected source.
+4. Only after verifying provenance should you unwrap once; if the token is already consumed or expired, never ignore the error.
 
-Ví dụ:
+Example:
 
 ```bash
-# Không ghi wrapping token thật vào lệnh shell history.
-# VAULT_WRAPPING_TOKEN được hệ thống phân phối qua kênh tin cậy.
+# Do not record real wrapping tokens in shell command history.
+# VAULT_WRAPPING_TOKEN is delivered by the distribution system over a trusted channel.
 VAULT_TOKEN="$VAULT_WRAPPING_TOKEN" vault write -force sys/wrapping/lookup
 ```
 
-Ví dụ CLI lookup trên chỉ minh họa thao tác với token đã có; cú pháp request có thể thay đổi theo CLI/Vault version. **Không dùng lệnh `unwrap` ở ngoài ứng dụng rồi lại đưa cùng `W` cho Spring Vault**: wrapping token chỉ dùng một lần.
+The CLI lookup example above only illustrates inspecting an existing token; request syntax may vary by CLI/Vault version. **Do not run `unwrap` outside the application and then pass the same `W` to Spring Vault**: a wrapping token is single-use.
 
-## 5. Cách 2: bootstrap token đọc token đã lưu ở cubbyhole
+## 5. Approach 2: Bootstrap Token Reads a Token Stored in Cubbyhole
 
-`CubbyholeAuthentication` cũng có chế độ **stored-token**. Provisioner tạo:
+`CubbyholeAuthentication` also has a **stored-token** mode. The provisioner creates:
 
-- Token **B**: bootstrap token thông thường, ngắn hạn/giới hạn lượt sử dụng.
-- Token **R**: runtime token có policy cần thiết.
-- Ghi một bản ghi `{"token":"<runtime-token-R>"}` vào **cubbyhole của B** tại `cubbyhole/token`.
+- Token **B**: a regular, short-lived/use-limited bootstrap token.
+- Token **R**: a runtime token with the required policies.
+- Writes a record `{"token":"<runtime-token-R>"}` into **B's cubbyhole** at `cubbyhole/token`.
 
-Khi Java process có `B`, nó có thể đọc `cubbyhole/token` bằng `B` để lấy `R`:
+Once the Java process holds `B`, it can read `cubbyhole/token` using `B` to retrieve `R`:
 
 ```mermaid
 sequenceDiagram
     participant P as Provisioner
     participant V as Vault
     participant A as Spring Vault
-    P->>V: Tạo runtime token R
-    P->>V: Tạo bootstrap token B
-    P->>V: Ghi token=R tại cubbyhole/token bằng B
-    P-->>A: Chuyển B qua kênh an toàn
+    P->>V: Create runtime token R
+    P->>V: Create bootstrap token B
+    P->>V: Write token=R at cubbyhole/token using B
+    P-->>A: Deliver B over secure channel
     A->>V: GET cubbyhole/token (X-Vault-Token: B)
     V-->>A: data.token = R
-    A->>V: Dùng R đọc secrets
+    A->>V: Use R to read secrets
 ```
 
-Điểm then chốt: **cubbyhole thuộc token B**, nên provisioner phải ghi bằng chính `B` (hoặc quy trình Vault cho phép thực hiện tương đương). Không thể tạo bản ghi bằng token quản trị `P` rồi mặc nhiên cho `B` nhìn thấy vì mỗi token có cubbyhole riêng.
+Key point: **the cubbyhole belongs to token B**, so the provisioner must write using `B` itself (or an equivalent Vault workflow). You cannot write the record with an admin token `P` and expect `B` to see it automatically because every token has an isolated cubbyhole.
 
-### 5.1. Ví dụ lệnh thử nghiệm
+### 5.1. Lab Command Example
 
-Tài liệu chính thức minh họa một bootstrap token orphan, không default policy, ít lượt sử dụng và một runtime token được tạo trước:
+Official documentation illustrates an orphan bootstrap token with no default policy, a small use limit, and a pre-created runtime token:
 
 ```bash
-# Thực hiện trong môi trường thử nghiệm bằng tài khoản cấp token.
+# Run in a test environment using a token-issuing account.
 vault token create -policy=payment-runtime -ttl=1h
 vault token create -orphan -no-default-policy -policy=none -ttl=10m -use-limit=3
 
-# Sau khi cấp phát B và R, chuyển sang ngữ cảnh token B để ghi:
+# After issuing B and R, switch to token B's context to write:
 # VAULT_TOKEN=<bootstrap-token-B> vault write cubbyhole/token token=<runtime-token-R>
 ```
 
-**Đây là mô tả thao tác cấp phát, không phải script production**: dòng cuối có placeholder, và giá trị token không được đưa vào command-line arguments vì có thể lộ qua history hoặc process inspection. Provisioner thực tế nên dùng client API/secret channel an toàn, giới hạn TTL/use-limit và ghi nhận audit. Lượt sử dụng `B` phải đủ cho **ghi chuẩn bị** và **đọc nhận token** (cũng như lookup nếu có), không được đặt quá thấp khiến ứng dụng hết lượt trước khi nhận `R`.
+**This describes the provisioning workflow, not a production script**: the last line uses placeholders, and real token values must never be passed as command-line arguments where history or process inspection can expose them. A real provisioner should use a secure client API/secret channel, bound TTL/use-limit, and record audit events. The use limit on `B` must cover both the **setup write** and the **token read** (plus any lookup), never set so low that the application exhausts uses before retrieving `R`.
 
-### 5.2. Spring Vault đọc path cubbyhole
+### 5.2. Spring Vault Reading the Cubbyhole Path
 
-Khi `B` đã được cấp:
+Once `B` has been issued:
 
 ```java
 CubbyholeAuthenticationOptions options =
@@ -241,25 +241,25 @@ ClientAuthentication authentication =
         new CubbyholeAuthentication(options, vaultClient);
 ```
 
-Trong đó `bootstrapToken` và `vaultClient` là các biến ứng dụng đã cấp qua cấu hình/DI, không phải tên API toàn cục. **Không gọi `wrapped()`** trong chế độ này; Spring Vault nhận token từ trường `data.token` của response thay vì tự unwrap một response đặc biệt.
+Here `bootstrapToken` and `vaultClient` are application variables supplied via configuration/DI, not global API names. **Do not call `wrapped()`** in this mode; Spring Vault extracts the token from the `data.token` response field rather than unwrapping a wrapped response.
 
-### 5.3. So sánh hai cách nhận token
+### 5.3. Comparing the Two Token Retrieval Approaches
 
-| Thuộc tính | **Response wrapping** | **Stored token trong cubbyhole** |
+| Attribute | **Response wrapping** | **Stored token in cubbyhole** |
 | --- | --- | --- |
-| Initial token | `W`: wrapping token single-use | `B`: Vault token sở hữu cubbyhole |
+| Initial token | `W`: single-use wrapping token | `B`: Vault token owning its cubbyhole |
 | Spring options | `.initialToken(W).wrapped()` | `.initialToken(B).path("cubbyhole/token")` |
-| Đường API | `POST sys/wrapping/unwrap` | Đọc `cubbyhole/token` |
-| Dữ liệu lấy về | Phản hồi gốc của thao tác tạo token, có token R | Field `token` do provisioner lưu, chứa R |
-| Sử dụng lại initial token | Không: unwrap thành công **tiêu thụ W** | Phụ thuộc TTL, use-limit, quyền và vòng đời của B |
-| Tính chất bảo vệ | Một lần, TTL ngắn, kiểm tra `creation_path` | Cubbyhole riêng theo token B; provisioner quản lý dữ liệu trong đó |
-| Trường hợp phù hợp | Phân phối token một lần cho app boot | Bootstrap token có quy trình nạp dữ liệu riêng và kiểm soát số lượt đọc |
+| API route | `POST sys/wrapping/unwrap` | Read `cubbyhole/token` |
+| Retrieved data | Original response of token creation, containing R | `token` field stored by provisioner, containing R |
+| Reusing initial token | No: successful unwrap **consumes W** | Depends on B's TTL, use-limit, permissions, and lifecycle |
+| Security properties | Single-use, short TTL, `creation_path` check | Cubbyhole isolated to token B; provisioner manages data inside |
+| Best fit | Single-use token distribution for app boot | Bootstrap token with custom storage flow and read-count control |
 
-Hai kiểu này **không nên trộn lẫn**. Một wrapping token do `vault token create -wrap-ttl=...` sinh ra không phải bootstrap token chứa sẵn một field `cubbyhole/token` tùy ý.
+These two styles **should not be mixed**. A wrapping token produced by `vault token create -wrap-ttl=...` is not a bootstrap token pre-populated with an arbitrary `cubbyhole/token` field.
 
-## 6. Spring Cloud Vault Config: chế độ CUBBYHOLE
+## 6. Spring Cloud Vault Config: CUBBYHOLE Mode
 
-Khi dự án dùng **Spring Cloud Vault**, có thể chọn chế độ xác thực bằng cấu hình:
+When a project uses **Spring Cloud Vault**, you can select this authentication mode via configuration:
 
 ```yaml
 spring:
@@ -267,18 +267,18 @@ spring:
     vault:
       uri: https://vault.example.internal:8200
       authentication: CUBBYHOLE
-      token: "<wrapping-token-W-duoc-inject-an-toan>"
+      token: "<securely-injected-wrapping-token-W>"
 ```
 
-Đây là **ví dụ cấu trúc**, token là placeholder và phải được inject tại runtime từ hệ thống phân phối tin cậy. Spring Cloud Vault sử dụng chế độ **response wrapping** cho `CUBBYHOLE`. Nếu cần **stored-token** với path tùy chỉnh, hãy dùng cấu hình `ClientAuthentication` của Spring Vault theo `CubbyholeAuthenticationOptions.path(...)`.
+This is a **structural example**; the token is a placeholder and must be injected at runtime from a trusted distribution system. Spring Cloud Vault uses **response wrapping** mode for `CUBBYHOLE`. If you need **stored-token** mode with a custom path, configure Spring Vault's `ClientAuthentication` using `CubbyholeAuthenticationOptions.path(...)`.
 
-Giá trị `spring.cloud.vault.token` trong trường hợp này là **token khởi tạo W**, **không phải** token vận hành R; sau khi Spring Cloud Vault unwrap thành công, các request Vault tiếp theo sử dụng R.
+The `spring.cloud.vault.token` value here is the **initial token W**, **not** the operational token R; once Spring Cloud Vault unwraps successfully, subsequent Vault requests use R.
 
-Đừng nhầm `authentication: TOKEN` (dùng một token có sẵn trực tiếp) với `authentication: CUBBYHOLE` (đổi token khởi tạo lấy một token khác).
+Do not confuse `authentication: TOKEN` (using an existing token directly) with `authentication: CUBBYHOLE` (exchanging an initial token for another token).
 
-## 7. Tích hợp với VaultTemplate và chính sách tối thiểu
+## 7. Integrating with VaultTemplate and Least-Privilege Policies
 
-`CubbyholeAuthentication` chỉ giải quyết cách lấy **token vận hành R**; quyền gọi secrets engines phụ thuộc chính sách của R:
+`CubbyholeAuthentication` only solves how to obtain **operational token R**; permission to call secrets engines depends on R's policies:
 
 ```hcl
 path "secret/data/payment/runtime" {
@@ -289,13 +289,13 @@ path "transit/encrypt/payment-key" {
   capabilities = ["update"]
 }
 
-# Nếu workload còn phải xin chứng thư PKI, cấp riêng đúng issue role:
+# If the workload must also request PKI certs, grant only the specific issue role:
 # path "pki/issue/payment-service" { capabilities = ["update"] }
 ```
 
-Đừng cấp quyền `root` hoặc `sudo` cho runtime token chỉ để đọc một secret. Cũng không cần cấp cho wrapping token những quyền `secret/data/...`, `transit/...` hoặc `pki/...`: vai trò của wrapping token là **unwrap**, không thực thi nghiệp vụ.
+Never grant `root` or `sudo` to a runtime token just to read one secret. Likewise, there is no need to grant the wrapping token permissions on `secret/data/...`, `transit/...`, or `pki/...`: the wrapping token's job is **unwrapping**, not business operations.
 
-Ví dụ service Java sau khi Spring Vault đã được cấu hình session:
+Example Java service once Spring Vault has configured its session:
 
 ```java
 import org.springframework.vault.core.VaultOperations;
@@ -318,140 +318,140 @@ public final class PaymentSecrets {
 }
 ```
 
-`VaultTemplate`/`VaultOperations` thực hiện request với **token R do session manager đang giữ**, không trực tiếp gửi W hoặc B đi đọc KV. Kết quả `VaultResponse` có thể chứa secret; tránh in response ở log.
+`VaultTemplate`/`VaultOperations` executes requests with **token R held by the session manager**, never sending W or B directly to read KV. The `VaultResponse` result may contain secrets; avoid printing the response in logs.
 
-## 8. TTL, self-lookup, renew và re-login
+## 8. TTL, Self-Lookup, Renewal, and Re-Login
 
-### 8.1. Hai đồng hồ TTL độc lập
+### 8.1. Two Independent TTL Clocks
 
-Giả sử provisioner tạo token R lúc 09:00 với TTL 60 phút, bọc phản hồi bằng W có TTL 5 phút:
+Suppose the provisioner creates token R at 09:00 with a 60-minute TTL and wraps the response in W with a 5-minute TTL:
 
-| Thời điểm | W | R |
+| Time | W | R |
 | --- | --- | --- |
-| 09:00 | Mới tạo, còn 5 phút | Mới tạo, còn khoảng 60 phút |
-| 09:04 | Gần hết TTL, vẫn chưa unwrap | Đã trôi qua 4 phút TTL của R |
-| 09:04:30 | Unwrap thành công, W bị tiêu thụ | Còn khoảng 55 phút 30 giây, nếu không bị giới hạn khác |
-| 09:05 | W không còn hợp lệ | R vẫn có thể dùng theo TTL/policy riêng |
+| 09:00 | Newly created, 5 minutes left | Newly created, ~60 minutes left |
+| 09:04 | Nearly expired, not yet unwrapped | 4 minutes of R's TTL already elapsed |
+| 09:04:30 | Unwrap succeeds, W consumed | ~55 minutes 30 seconds left, barring other limits |
+| 09:05 | W no longer valid | R remains usable per its own TTL/policies |
 
-**Unwrap không đặt lại TTL cho token R.** Nếu application khởi động sát khi W hết hạn, unwrap có thể thất bại dù R còn TTL. Nếu R đã hết hạn trước khi được unwrap, chỉ unwrap thành công cũng không làm R có hiệu lực trở lại.
+**Unwrapping does not reset token R's TTL.** If the application starts just as W expires, unwrapping may fail even though R still had TTL left. If R already expired before being unwrapped, a successful unwrap alone does not make R valid again.
 
-### 8.2. Spring Vault cần biết TTL còn lại của R
+### 8.2. Spring Vault Needs to Know R's Remaining TTL
 
-Token lấy từ cubbyhole không nhất thiết kèm đủ thông tin `ttl`/`renewable`. `CubbyholeAuthentication` hỗ trợ **self-lookup** cho token đích để xác định thời gian còn lại và khả năng gia hạn (builder `selfLookup(boolean)`, mặc định bật). Các token có TTL bắt đầu đếm **khi tạo** nên self-lookup giúp tránh đánh giá sai vì thời gian nằm trong wrapping hoặc thời gian vận chuyển.
+A token retrieved from cubbyhole does not necessarily include complete `ttl`/`renewable` metadata. `CubbyholeAuthentication` supports **self-lookup** on the target token to determine remaining lifetime and renewability (`selfLookup(boolean)` builder option, enabled by default). Because token TTLs start counting **at creation time**, self-lookup avoids miscalculating remaining time spent inside wrapping or transit.
 
-Không tùy ý tắt `selfLookup` chỉ để tránh một lỗi quyền, bởi session manager có thể thiếu thông tin để renew đúng cách. Với trường hợp token không có TTL, Spring Vault có hành vi riêng khi lookup; cần kiểm tra loại token và thông tin Vault trả về.
+Do not arbitrarily disable `selfLookup` just to silence a permission error, as the session manager may then lack the information needed to renew properly. For tokens without a TTL, Spring Vault follows specific lookup behavior; verify the token type and metadata returned by Vault.
 
-### 8.3. LifecycleAwareSessionManager và bootstrap một lần
+### 8.3. LifecycleAwareSessionManager and One-Time Bootstrapping
 
-Spring Vault `LifecycleAwareSessionManager` có thể **renew R** nếu R là token renewable và chính sách/giới hạn cho phép. Khi R đã hết hạn hoặc không thể renew nữa, session manager có thể gọi lại `ClientAuthentication.login()`.
+Spring Vault's `LifecycleAwareSessionManager` can **renew R** if R is renewable and policies/limits allow it. When R expires or can no longer be renewed, the session manager may call `ClientAuthentication.login()` again.
 
-Đây là rủi ro chính của **wrapped-token mode**: nếu gọi lại `CubbyholeAuthentication.login()` bằng W đã unwrap lần trước, Vault sẽ từ chối vì **W là single-use**. Vì vậy:
+Here lies the main risk of **wrapped-token mode**: if `CubbyholeAuthentication.login()` is called again with the previously unwrapped W, Vault rejects it because **W is single-use**. Therefore:
 
-- Thiết kế cấp **W mới** kịp thời khi cần bootstrap lại; điều đó có thể yêu cầu app restart hoặc một cơ chế nạp credential bootstrap mới có chủ đích.
-- Chọn TTL/max TTL/renewability của R đủ cho vòng đời workload, nhưng không biến R thành token dài hạn vô hạn chỉ để né re-login.
-- Hoặc chọn auth method phù hợp hơn với workload chạy dài hạn (Kubernetes, AppRole, AWS IAM, certificate...) có thể **tự tạo token mới bằng credential có vòng đời quản lý riêng**.
-- Không lặp vô hạn yêu cầu unwrap cùng W khi nó đã dùng hoặc hết hạn.
+- Design timely delivery of a **fresh W** when re-bootstrapping is required; this may entail an app restart or a deliberate mechanism to reload a new bootstrap credential.
+- Choose TTL/max TTL/renewability for R suited to the workload lifetime, without turning R into an infinitely lived token just to avoid re-login.
+- Or choose an auth method better suited to long-lived workloads (Kubernetes, AppRole, AWS IAM, certificate...) that can **mint fresh tokens using a credential with its own managed lifecycle**.
+- Never retry unwrapping the same W indefinitely once it is consumed or expired.
 
 ```mermaid
 flowchart TD
-    A["Spring Vault đang dùng token R"] --> B{"R còn hợp lệ?"}
-    B -- Có --> C["VaultTemplate tiếp tục hoạt động"]
-    B -- Hết hạn gần đến --> D{"R có thể renew?"}
-    D -- Có --> E["Renew R theo chính sách"] --> C
-    D -- Không --> F["Cần login lại"]
-    F --> G{"Có bootstrap token mới hợp lệ?"}
-    G -- Có --> H["Unwrap W mới, nhận R mới"] --> C
-    G -- Không --> I["Cảnh báo; cấp lại W qua kênh an toàn"]
+    A["Spring Vault is using token R"] --> B{"Is R still valid?"}
+    B -- Yes --> C["VaultTemplate continues working"]
+    B -- Nearing expiry --> D{"Is R renewable?"}
+    D -- Yes --> E["Renew R per policy"] --> C
+    D -- No --> F["Re-login required"]
+    F --> G{"Valid new bootstrap token available?"}
+    G -- Yes --> H["Unwrap new W, obtain new R"] --> C
+    G -- No --> I["Alert; reissue W via secure channel"]
 ```
 
-Lưu ý: sơ đồ trên là **chiến lược vận hành**. Việc đổi W mới ở runtime phụ thuộc cách ứng dụng cấu hình `ClientAuthentication`; không mặc định Spring Vault tự gọi provisioner tạo wrapping token mới.
+Note: the diagram above is an **operational strategy**. Replacing W at runtime depends on how the application configures `ClientAuthentication`; Spring Vault does not automatically call a provisioner to create a new wrapping token.
 
-### 8.4. Độc lập với secret lease
+### 8.4. Independence from Secret Leases
 
-Runtime token R dùng để gọi Vault. Khi Vault phát hành **dynamic database credentials** hoặc **PKI certificate**, response có thể có **lease riêng** (với TTL/renew/revoke theo secrets engine). Gia hạn **R** không tự động gia hạn mọi **lease** của secrets động. Đây là hai vòng đời cần theo dõi riêng.
+Runtime token R is used to call Vault. When Vault issues **dynamic database credentials** or a **PKI certificate**, the response may carry its **own lease** (with TTL/renew/revoke governed by the secrets engine). Renewing **R** does not automatically renew every **lease** for dynamic secrets. These are two separate lifecycles to track independently.
 
-## 9. Quy trình cấp phát và kiểm tra nguồn gốc
+## 9. Provisioning Workflow and Provenance Verification
 
-Một quy trình triển khai hợp lý:
+A sound deployment workflow:
 
-1. **Provisioner** xác định đúng workload, policy, token TTL và danh tính/môi trường nhận credential.
-2. Tạo runtime token R theo ACL tối thiểu, wrap phản hồi ngay tại Vault và chỉ chuyển **W**.
-3. Gắn W với **một lần boot** cụ thể; đặt TTL đủ cho thời gian vận chuyển nhưng ngắn hơn thời hạn thông thường của R.
-4. Bên nhận xác minh **có W, chưa hết hạn, creation_path đúng dự kiến**. Một wrapper từ `sys/wrapping/wrap` hay path không mong muốn phải được kiểm tra kỹ.
-5. Spring Vault dùng W để unwrap, nhận R và lập session, không phát tán R ra log.
-6. Thu hồi token theo quy trình khi deployment kết thúc hoặc sự cố xảy ra. Nếu hệ thống giữ `wrapped_accessor`, nó có thể hữu ích cho quản trị mà không phải tiết lộ token ID của R.
+1. The **provisioner** identifies the exact workload, policy, token TTL, and target identity/environment.
+2. Create runtime token R with least-privilege ACLs, wrap the response immediately at Vault, and transfer only **W**.
+3. Bind W to a single specific **boot event**; set its TTL long enough for delivery transit yet shorter than R's normal lifetime.
+4. The recipient verifies **W is present, unexpired, and has the expected `creation_path`**. Any wrapper from `sys/wrapping/wrap` or an unexpected path must be scrutinized.
+5. Spring Vault unwraps W, receives R, and establishes the session without leaking R into logs.
+6. Revoke tokens per procedure when a deployment ends or an incident occurs. Retaining `wrapped_accessor` can help operations without exposing R's token ID.
 
-Không chỉ dựa vào việc W là single-use để bảo đảm nguồn phân phối đáng tin cậy: kẻ tấn công có W trước ứng dụng có thể unwrap trước; ứng dụng sau đó sẽ gặp lỗi. Việc **phát hiện lỗi unwrap đã bị dùng** là một tín hiệu cần điều tra.
+Do not rely solely on W being single-use to guarantee delivery integrity: an attacker who intercepts W before the application can unwrap it first, causing the application to fail afterward. **Detecting an already-consumed unwrap error** is a signal requiring investigation.
 
-## 10. Lỗi thường gặp và hướng xử lý
+## 10. Common Errors and Remediation
 
-| Dấu hiệu | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Remediation |
 | --- | --- | --- |
-| `login()` báo unwrap token không hợp lệ | W đã dùng một lần hoặc đã hết TTL | Kiểm tra `sys/wrapping/lookup`, thời điểm cấp, audit; yêu cầu W mới, điều tra nếu bị dùng trước |
-| App khởi động lại với cùng W thất bại | W single-use đã được tiêu thụ ở lần boot trước | Cấp bootstrap token **mới** cho lần boot mới |
-| W còn hạn nhưng response không như kỳ vọng | Provisioner wrap nhầm endpoint hoặc payload | Xác minh `creation_path` trước unwrap, cấu hình provisioner |
-| Self-lookup R thất bại | R bị thu hồi/hết hạn hoặc thiếu điều kiện để lookup | Kiểm tra TTL/revocation, cách cấp token, cấu hình `selfLookup` |
-| Token R đọc KV bị 403 | Policy R không có `read` trên KV v2 `data/` đúng path | Kiểm tra ACL của R; không mở rộng quyền W |
-| `VaultTemplate` thất bại sau vài giờ | R chạm max TTL, không thể renew và không có W mới | Thiết kế rotate/bootstrapping, cải thiện session monitoring |
-| Stored mode không đọc được `cubbyhole/token` | Dữ liệu được ghi bằng token khác hoặc B hết TTL/use-limit | Kiểm tra token **sở hữu** cubbyhole và lượt sử dụng còn lại |
-| Stored mode nhận response nhưng thiếu `token` | Provisioner ghi sai schema/path | Ghi lại đúng field `token` trong cubbyhole của B |
-| Khác biệt giữa local và production | Vault URL/TLS, namespace, policy hoặc Spring Vault version khác | Kiểm tra config môi trường, request path và phiên bản thư viện |
-| Lộ W trong log CI | Bootstrap token được in từ job cấp phát | Dừng phân phối, thu hồi/đổi token và điều tra audit, xoá nguồn lộ |
+| `login()` reports invalid unwrap token | W was already used once or its TTL expired | Check `sys/wrapping/lookup`, creation time, and audits; request new W, investigate if pre-consumed |
+| App restart with same W fails | Single-use W was consumed during the previous boot | Provision a **new** bootstrap token for the new boot |
+| W is unexpired, but response is unexpected | Provisioner wrapped the wrong endpoint or payload | Check `creation_path` before unwrapping and fix provisioner config |
+| Self-lookup of R fails | R was revoked/expired or lacks lookup permission | Check TTL/revocation, token creation method, and `selfLookup` config |
+| Token R gets 403 reading KV | R's policy lacks `read` on the exact KV v2 `data/` path | Fix R's ACLs; do not expand W's permissions |
+| `VaultTemplate` fails after several hours | R hit max TTL, cannot renew, and no new W exists | Design rotation/re-bootstrapping and improve session monitoring |
+| Stored mode fails to read `cubbyhole/token` | Written by a different token, or B hit TTL/use-limit | Verify the token **owning** the cubbyhole and remaining use count |
+| Stored mode receives response missing `token` | Provisioner wrote wrong schema/path | Rewrite the `token` field accurately in B's cubbyhole |
+| Differences between local and production | Different Vault URL/TLS, namespace, policy, or Spring Vault version | Check environment config, request path, and library versions |
+| W leaked in CI logs | Bootstrap token printed by provisioning job | Halt rollout, revoke/rotate tokens, audit logs, and remove leak source |
 
-### Kiểm tra mà không làm lộ token
+### Inspecting Without Exposing Tokens
 
-- Dùng log ở mức **loại lỗi, endpoint, request ID, timestamp, trạng thái**; không log giá trị `X-Vault-Token` hay JSON chứa secret.
-- Theo dõi số lần **unwrap thành công/thất bại**, **token renew thất bại**, TTL còn lại, số lần **bootstrap lại** và số request KV bị 403.
-- Phân biệt HTTP lỗi của **unwrap**, lỗi **self-lookup R** và lỗi **ACL của R**; ba vấn đề có nguyên nhân và quyền khác nhau.
-- Vault audit log rất hữu ích để tìm token accessor, creation path và thời điểm thao tác nhưng bản thân audit cũng cần kiểm soát truy cập.
+- Log at the level of **error type, endpoint, request ID, timestamp, and status**; never log `X-Vault-Token` values or JSON containing secrets.
+- Track counts of **unwrap successes/failures**, **token renewal failures**, remaining TTL, **re-bootstrap** events, and KV 403 errors.
+- Distinguish HTTP errors on **unwrap**, **self-lookup of R**, and **R's ACLs**; all three have different root causes and permissions.
+- Vault audit logs are valuable for finding token accessors, creation paths, and operation timestamps, though audit logs themselves require access control.
 
-## 11. Kiểm thử tích hợp
+## 11. Integration Testing
 
-Chạy các kịch bản sau trong **Vault test environment** với các token thử nghiệm, policy tối thiểu và secret không nhạy cảm. Có thể dùng Vault dev mode để học API, nhưng không dùng dev mode cho production.
+Run the following scenarios in a **Vault test environment** with test tokens, least-privilege policies, and non-sensitive secrets. You can use Vault dev mode to learn the API, but never use dev mode for production.
 
-| Ca | Chuẩn bị/thao tác | Kỳ vọng |
+| Case | Setup / Action | Expected Outcome |
 | --- | --- | --- |
-| 1. Wrapped boot thành công | Tạo R, wrap lấy W, khởi động Spring Vault với W | `login()` lấy R, `VaultTemplate` đọc đúng KV |
-| 2. Wrapped token single-use | Unwrap W thành công rồi thử lại W | Yêu cầu thứ hai bị từ chối |
-| 3. Wrapped TTL hết hạn | Giữ W đến sau TTL | Không unwrap được, cần W mới |
-| 4. creation_path bất thường | Dùng W từ endpoint khác | Lookup phát hiện path ngoài danh sách được phép trước unwrap |
-| 5. Runtime token thiếu ACL | R không có `read` trên KV v2 | Login vẫn có thể thành công, KV request bị từ chối |
-| 6. TTL của R chạy từ lúc cấp | Đợi vài phút rồi unwrap | Remaining TTL của R thấp hơn TTL ban đầu |
-| 7. Renew R | R renewable và đủ điều kiện | Session renew thành công, không cần W mới |
-| 8. Re-login sau max TTL | R không renew nữa, chỉ còn W đã dùng | Login mới thất bại, cần bootstrap mới |
-| 9. Restart cùng W | Boot app lần nữa bằng W cũ | Không thể unwrap lại |
-| 10. Stored-token boot | B sở hữu `cubbyhole/token` chứa R | `path("cubbyhole/token")` đọc R thành công |
-| 11. Stored-token sai owner | Ghi token bằng cubbyhole của B1, đọc bằng B2 | B2 không thấy dữ liệu của B1 |
-| 12. Stored-token giới hạn lượt dùng | B có TTL/use-limit chặt | Khi vượt giới hạn, đọc không thành công; không dùng lại B đã hết hiệu lực |
-| 13. Token R bị revoke | Thu hồi R sau login | Request bằng R thất bại dù W trước đó hợp lệ |
+| 1. Successful wrapped boot | Create R, wrap to get W, start Spring Vault with W | `login()` retrieves R, `VaultTemplate` reads expected KV |
+| 2. Single-use wrapped token | Unwrap W successfully, then retry W | Second request is rejected |
+| 3. Wrapped TTL expired | Hold W past its TTL | Cannot unwrap; new W required |
+| 4. Unexpected `creation_path` | Use W from another endpoint | Lookup detects out-of-policy path before unwrap |
+| 5. Runtime token lacks ACL | R lacks `read` on KV v2 | Login may still succeed, KV request is denied |
+| 6. R's TTL runs from creation | Wait a few minutes before unwrapping | R's remaining TTL is lower than initial TTL |
+| 7. Renew R | R is renewable and eligible | Session renews successfully without needing new W |
+| 8. Re-login after max TTL | R can no longer renew, only consumed W remains | New login fails; fresh bootstrap required |
+| 9. Restart with same W | Boot app again using old W | Cannot unwrap again |
+| 10. Stored-token boot | B owns `cubbyhole/token` containing R | `path("cubbyhole/token")` reads R successfully |
+| 11. Stored-token wrong owner | Write token via B1's cubbyhole, read via B2 | B2 cannot see B1's data |
+| 12. Stored-token use limit | B has tight TTL/use-limit | Once limit is exceeded, read fails; do not reuse exhausted B |
+| 13. Token R revoked | Revoke R after login | Requests using R fail even though W was previously valid |
 
-Trong mỗi test, xác minh **token được dùng trên mỗi request**, trạng thái TTL/renewability, quyền và số lần unwrap. Test về replay và token hết hạn phải độc lập để không làm tiêu thụ token dùng cho ca khác.
+In every test, verify **which token is used on each request**, TTL/renewability status, permissions, and unwrap counts. Tests for replay and expired tokens must be isolated so they do not consume tokens needed by other test cases.
 
-## 12. Những lựa chọn kiến trúc nên cân nhắc
+## 12. Architectural Choices to Consider
 
-| Trường hợp | Cách phù hợp | Điều kiện đi kèm |
+| Scenario | Suitable Approach | Accompanying Conditions |
 | --- | --- | --- |
-| Cấp token cho một deployment mới, boot một lần | `CubbyholeAuthentication` với W từ response wrapping | Có provisioner và kênh giao token tin cậy |
-| Đọc token R từ kho cubbyhole riêng của B | Stored-token mode | Provisioner ghi bằng B, quản lý TTL/use-limit |
-| Ứng dụng sống dài, cần re-login tự động nhiều lần | Kubernetes/AppRole/IAM/cert auth tùy môi trường | Cơ chế xác thực có thể cấp token mới khi token cũ hết hạn |
-| Đã có token vận hành từ cơ chế ngoài và có thể renew | `TokenAuthentication` | Không cần bootstrap hai token |
-| Cấp một secret khác qua response wrapping | HTTP `sys/wrapping/unwrap` hoặc API phù hợp | `CubbyholeAuthentication` dành cho **nhận login token**, không xử lý mọi payload tùy ý |
+| Deliver token to a new deployment, single boot | `CubbyholeAuthentication` with W from response wrapping | Requires a provisioner and trusted token delivery channel |
+| Read token R from B's private cubbyhole | Stored-token mode | Provisioner writes using B and manages TTL/use-limit |
+| Long-lived application needing repeated automatic re-logins | Kubernetes/AppRole/IAM/cert auth per environment | Auth mechanism can mint fresh tokens when old ones expire |
+| Operational token already available externally and renewable | `TokenAuthentication` | No two-token bootstrap needed |
+| Deliver another secret via response wrapping | HTTP `sys/wrapping/unwrap` or suitable API | `CubbyholeAuthentication` is for **obtaining a login token**, not arbitrary payloads |
 
-Không nhầm **chuyển giao token bằng cubbyhole** với **xác thực tài khoản người dùng**: `CubbyholeAuthentication` là một kiểu **secure introduction** dựa trên token có sẵn. Chất lượng bảo vệ cuối cùng phụ thuộc vào bên cấp token, kênh giao W/B, policy của R và xử lý vòng đời session.
+Do not confuse **token handoff via cubbyhole** with **user account authentication**: `CubbyholeAuthentication` is a **secure introduction** pattern built on an existing token. Final security depends on the token issuer, the W/B delivery channel, R's policies, and session lifecycle handling.
 
-## 13. Câu hỏi tự kiểm tra
+## 13. Self-Check Questions
 
-1. Nếu client chỉ nhận W, token nào được dùng trong lời gọi `VaultTemplate.opsForKeyValue(...)` sau login?
-2. Vì sao không thể dùng W lần hai sau khi ứng dụng restart?
-3. Trong stored-token mode, vì sao B2 không tự đọc được `cubbyhole/token` mà provisioner đã ghi bằng B1?
-4. Với W TTL 5 phút và R TTL 1 giờ, unwrap ở phút thứ 4 có làm R có thêm một giờ mới không?
-5. Khi R đến terminal TTL, `LifecycleAwareSessionManager` có thể tự tạo W mới không?
-6. `wrapped_accessor` khác gì với token ID dùng cho request Vault?
-7. Nếu unwrap thành công nhưng đọc secret KV trả 403, nên sửa policy của W hay R?
+1. If the client receives only W, which token is used in `VaultTemplate.opsForKeyValue(...)` calls after login?
+2. Why can W not be used a second time after an application restart?
+3. In stored-token mode, why can B2 not read `cubbyhole/token` that the provisioner wrote using B1?
+4. With W TTL of 5 minutes and R TTL of 1 hour, does unwrapping at minute 4 give R a fresh full hour?
+5. When R reaches its terminal TTL, can `LifecycleAwareSessionManager` automatically create a new W?
+6. How does `wrapped_accessor` differ from the token ID used for Vault requests?
+7. If unwrap succeeds yet reading a KV secret returns 403, should you update the policy of W or R?
 
-**Điểm cần nhớ:** `CubbyholeAuthentication` lấy **một token khởi tạo** để nhận **một Vault token thứ hai**. Chế độ `wrapped()` dùng **wrapping token một lần**; chế độ `path(...)` đọc **data.token trong cubbyhole của bootstrap token**. Sau bootstrap, ứng dụng sống bằng token đích R và các giới hạn TTL/renewability/ACL của chính nó. Thiết kế re-login và phân phối W/B mới là phần không thể thiếu để vận hành an toàn.
+**Key point to remember:** `CubbyholeAuthentication` takes an **initial token** to obtain a **second Vault token**. `wrapped()` mode consumes a **single-use wrapping token**; `path(...)` mode reads **`data.token` in the bootstrap token's cubbyhole**. After bootstrapping, the application lives on target token R and its own TTL/renewability/ACL limits. Designing re-login and fresh W/B distribution is essential for safe operations.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Vault – Authentication Methods: Cubbyhole authentication](https://docs.spring.io/spring-vault/reference/vault/authentication.html)
 - [Spring Vault – CubbyholeAuthentication Javadoc](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/authentication/CubbyholeAuthentication.html)

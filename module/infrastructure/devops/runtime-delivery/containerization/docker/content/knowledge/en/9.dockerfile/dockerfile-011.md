@@ -1,18 +1,18 @@
-# LABEL để lưu metadata phục vụ nhận diện và truy vết
+# LABEL to Store Metadata for Identification and Traceability
 
-Khi một image được build, lưu trong registry rồi triển khai ở nhiều môi trường, tên tag như `api:1.0` thường không đủ để trả lời các câu hỏi: **image này thuộc ứng dụng nào, do nhóm nào quản lý, đại diện cho bản phát hành nào và được build từ revision mã nguồn nào?** Chỉ thị **`LABEL` trong Dockerfile** cho phép gắn các cặp khóa–giá trị vào metadata của image để những thông tin này có thể được đọc bằng Docker CLI hoặc công cụ quản trị.
+Once an image is built, pushed to a registry, and deployed across environments, a tag such as `api:1.0` rarely suffices to answer: **which application does this image belong to, which team maintains it, which release does it represent, and which source code revision produced it?** The **`LABEL` instruction in a Dockerfile** attaches key–value pairs to image metadata so this information can be inspected via the Docker CLI or management tooling.
 
-Bài học thuộc chương **Dockerfile** của module `DEVOPS_RUNTIME_DELIVERY_CONTAINERIZATION_DOCKER`. Việc quản lý nhãn liên kết kiến thức về Docker Engine, image/layer, Dockerfile, BuildKit, Compose và registry với các mục tiêu **truy vết phiên bản, tối ưu bản dựng, triển khai có kiểm soát và bảo mật chuỗi cung ứng**. Tuy nhiên, `LABEL` là thông tin **mô tả**, không phải cơ chế xác thực nguồn gốc, phân quyền, bảo mật secret hay kiểm soát tài nguyên của container.
+This lesson belongs to the **Dockerfile** chapter of the `DEVOPS_RUNTIME_DELIVERY_CONTAINERIZATION_DOCKER` module. Label governance connects Docker Engine, images/layers, Dockerfiles, BuildKit, Compose, and registries to **version traceability, build optimization, controlled deployments, and supply chain security**. However, `LABEL` is purely **descriptive** metadata—not a mechanism for source authentication, access control, secret protection, or container resource limits.
 
-## 1. Vai trò của `LABEL` trong Dockerfile
+## 1. Role of `LABEL` in a Dockerfile
 
-Cú pháp hiện đại, dễ đọc của chỉ thị:
+Modern, readable instruction syntax:
 
 ```dockerfile
 LABEL key=value
 ```
 
-Một chỉ thị có thể đặt nhiều nhãn:
+A single instruction can set multiple labels:
 
 ```dockerfile
 LABEL org.opencontainers.image.title="orders-api" \
@@ -20,9 +20,9 @@ LABEL org.opencontainers.image.title="orders-api" \
       com.example.team="platform"
 ```
 
-Khi image được build, những cặp khóa–giá trị này xuất hiện trong **image configuration** (thường đọc qua `Config.Labels`). Chúng đi cùng image khi được phân phối bằng những cơ chế bảo toàn metadata tương ứng. Các hệ thống khác có thể đọc nhãn để hiển thị tên ứng dụng, nhóm phụ trách, phiên bản và đường dẫn nguồn.
+When an image is built, these key–value pairs appear in the **image configuration** (typically read via `Config.Labels`). They travel with the image across mechanisms that preserve metadata. Downstream systems can read labels to display application names, owning teams, versions, and source links.
 
-Ví dụ truy vấn:
+Example query:
 
 ```bash
 docker image inspect --format \
@@ -30,69 +30,69 @@ docker image inspect --format \
   orders-api:1.4.2
 ```
 
-Lệnh chỉ thành công nếu image `orders-api:1.4.2` hiện có trong Docker Engine mà CLI kết nối; tên ở đây là ví dụ.
+This succeeds only if `orders-api:1.4.2` exists in the Docker Engine the CLI is connected to; the name here is illustrative.
 
-### `LABEL` giải quyết và không giải quyết những gì?
+### What `LABEL` solves and does not solve
 
-| Nhu cầu | `LABEL` hỗ trợ ra sao? | Giới hạn |
+| Need | How `LABEL` helps | Limitations |
 | --- | --- | --- |
-| Nhận diện ứng dụng | Gắn tên, mô tả, component, team | Tên tự khai báo không chứng minh nguồn đáng tin |
-| Truy vết phiên bản | Gắn version, commit revision, liên kết repository | Không bảo đảm revision thực sự tạo ra binary trong image |
-| Tìm kiếm và phân loại | Docker CLI có thể lọc image/container theo nhãn | Chỉ lọc đối tượng thuộc Engine được truy vấn |
-| Hỗ trợ quan sát | Công cụ có thể lấy metadata để liên hệ log, image, deployment | Không tự tạo log, metric hoặc trace |
-| Tối ưu quản trị | Chuẩn hóa cách mô tả artifact giữa các pipeline | Không tự thay đổi cấu hình runtime, network hay resource limit |
-| Bảo mật chuỗi cung ứng | Cung cấp gợi ý để đối chiếu với digest, SBOM và provenance | Không thay thế chữ ký, attestation và xác minh nguồn gốc |
+| Application identification | Attaches name, description, component, team | Self-declared names do not prove a trusted source |
+| Version traceability | Attaches version, commit revision, repository link | Does not prove that revision actually built the binary inside |
+| Search and filtering | Docker CLI can filter images/containers by label | Filters only objects on the queried Engine |
+| Observability support | Tooling can correlate logs, images, and deployments via metadata | Does not generate logs, metrics, or traces on its own |
+| Governance standardization | Standardizes artifact descriptions across pipelines | Does not alter runtime config, networking, or resource limits |
+| Supply chain security | Provides hints to cross-check against digests, SBOMs, and provenance | Does not replace signatures, attestations, and origin verification |
 
-**Câu ghi nhớ:** `LABEL` lưu **metadata mô tả**, không tạo tệp dữ liệu nghiệp vụ, không công bố cổng, không khởi chạy chương trình và không cấp quyền cho ứng dụng.
+**Key takeaway:** `LABEL` stores **descriptive metadata**; it creates no application data files, exposes no ports, starts no programs, and grants no permissions to the application.
 
-## 2. `LABEL` nằm ở đâu trong cấu trúc Docker image?
+## 2. Where does `LABEL` live inside a Docker image?
 
-Một Docker image thông dụng gồm các **filesystem layers**, một đối tượng **image config** và manifest tham chiếu đến config cùng các layer. `LABEL` ghi dữ liệu trong **config**, không tương đương lệnh `COPY` tạo tệp trong root filesystem.
+A standard Docker image consists of **filesystem layers**, an **image config** object, and a manifest referencing that config and layers. `LABEL` writes data inside the **config**, unlike `COPY` which creates files inside the root filesystem.
 
 ```mermaid
 flowchart TB
     DF["Dockerfile"] --> LABEL["LABEL title, version, revision, team"]
-    DF --> FS["COPY / RUN: thay đổi filesystem"]
+    DF --> FS["COPY / RUN: filesystem changes"]
     LABEL --> CONFIG["Image config JSON: Config.Labels"]
     FS --> LAYERS["Filesystem layers"]
     CONFIG --> MANIFEST["Image manifest"]
     LAYERS --> MANIFEST
-    MANIFEST --> REGISTRY["Image trong Docker image store / registry"]
-    REGISTRY --> CONTAINER["Tạo container từ image"]
+    MANIFEST --> REGISTRY["Image in Docker image store / registry"]
+    REGISTRY --> CONTAINER["Create container from image"]
 ```
 
-Trong nhiều trường hợp:
+In most cases:
 
-- **`COPY`** thêm hoặc thay nội dung file trong một filesystem layer.
-- **`RUN`** chạy lệnh trong thời điểm build và có thể tạo filesystem diff.
-- **`LABEL`** chỉ cập nhật metadata của image; không cần một filesystem layer có nội dung file mới.
-- Việc thay `LABEL` vẫn có thể thay **image config digest (thường là image ID)**, vì JSON config mới có nội dung khác.
-- Nếu manifest mới tham chiếu config mới, **manifest digest** cũng có thể đổi, dù các filesystem layer không đổi.
+- **`COPY`** adds or replaces file contents in a filesystem layer.
+- **`RUN`** executes commands at build time and can create filesystem diffs.
+- **`LABEL`** updates only image metadata; it requires no new filesystem layer containing file content.
+- Changing `LABEL` can still change the **image config digest (usually the image ID)** because the resulting config JSON differs.
+- If a new manifest references the new config, the **manifest digest** also changes even when filesystem layers remain identical.
 
-Vì vậy, **image có cùng nội dung file nhưng không nhất thiết cùng image ID**. Không được suy luận rằng hai image có nội dung layer như nhau sẽ có nhãn và metadata giống nhau.
+Consequently, **images with identical file contents do not necessarily share the same image ID**. Never infer that two images with identical layer contents carry the same labels and metadata.
 
-### Quan hệ với image history và cache
+### Relationship to image history and caching
 
-`docker image history` có thể hiển thị các bước tạo image, bao gồm bước metadata như `LABEL`, nhưng **một dòng history không luôn tương đương một filesystem layer**.
+`docker image history` displays build steps including metadata instructions like `LABEL`, though **one history line does not always equal one filesystem layer**.
 
 ```bash
 docker image history --no-trunc orders-api:1.4.2
 ```
 
-Lệnh này có thể cho thấy giá trị hoặc chuỗi lệnh build. Cần rà soát trước khi chia sẻ output với người khác.
+This command can display build values and command strings. Review output before sharing it externally.
 
-Nếu chỉ thay version label, kết quả build vẫn có thể có image ID mới. Khi muốn thay đổi thường xuyên các metadata phát hành mà không khiến những bước xây dựng tốn kém phía sau phải chạy lại, đặt các `LABEL` thay đổi theo từng release **gần cuối Dockerfile** là lựa chọn hữu ích. Tuy nhiên BuildKit quyết định cache từ chỉ thị và đầu vào thực tế; vị trí nhãn không phải bảo đảm duy nhất về cache hit.
+Changing only a version label still produces a new image ID. When release metadata changes frequently and you want to avoid invalidating expensive build steps, placing volatile release `LABEL`s **near the end of the Dockerfile** is helpful. Still, BuildKit determines caching from actual instructions and inputs; label placement alone is not the sole factor governing cache hits.
 
-## 3. Quy tắc cú pháp: khóa, giá trị và cách ghi nhãn
+## 3. Syntax rules: keys, values, and writing labels
 
-### 3.1. Một nhãn hoặc nhiều nhãn
+### 3.1. Single or multiple labels
 
 ```dockerfile
 LABEL com.example.service="orders-api"
 LABEL com.example.team="platform"
 ```
 
-Hoặc gộp các nhãn liên quan:
+Or combine related labels:
 
 ```dockerfile
 LABEL com.example.service="orders-api" \
@@ -100,24 +100,24 @@ LABEL com.example.service="orders-api" \
       com.example.environment="test"
 ```
 
-Mỗi nhãn có **khóa** và **giá trị chuỗi**. Dùng dạng `key=value` để rõ ràng; cú pháp kế thừa dạng `LABEL key value` có ý nghĩa khác khi ghi nhiều từ và nên tránh trong Dockerfile mới.
+Each label has a **key** and a **string value**. Use `key=value` for clarity; the legacy `LABEL key value` syntax behaves differently with multiple words and should be avoided in new Dockerfiles.
 
-### 3.2. Dấu cách và ký tự đặc biệt
+### 3.2. Spaces and special characters
 
-Giá trị có khoảng trắng cần được quote/escape theo cú pháp Dockerfile:
+Values with spaces must be quoted/escaped per Dockerfile syntax:
 
 ```dockerfile
 LABEL org.opencontainers.image.title="Orders API" \
-      org.opencontainers.image.description="API xu ly don hang"
+      org.opencontainers.image.description="Order processing API"
 ```
 
-Không viết một giá trị chứa dấu cách như những token không được quote rồi kỳ vọng parser tự hiểu đó là một chuỗi. Với dấu nháy hoặc ký tự đặc biệt, cần kiểm tra quy tắc escape của Dockerfile frontend đang sử dụng.
+Never write unquoted multi-word values expecting the parser to treat them as one string. For quotes or special characters, verify escaping rules of your active Dockerfile frontend.
 
-**Chú ý:** nhãn không phải cấu trúc JSON lồng nhau. Nếu muốn lưu một object JSON, người dùng phải mã hóa thành chuỗi và công cụ đọc phải tự parse; đối với metadata quản trị phổ biến, nên ưu tiên những khóa đơn giản, dễ tìm kiếm.
+**Note:** labels are not nested JSON objects. To store a JSON structure, serialize it as a string and have consumers parse it; for common governance metadata, prefer flat, easily searchable keys.
 
-### 3.3. Quy ước đặt khóa theo namespace
+### 3.3. Namespacing label keys
 
-Để tránh trùng khóa giữa các nhóm, nên sử dụng tiền tố reverse-DNS mà tổ chức kiểm soát:
+To prevent key collisions across teams, use a reverse-DNS prefix controlled by your organization:
 
 ```text
 com.example.team=platform
@@ -126,15 +126,15 @@ com.example.owner=infra
 com.example.release.channel=staging
 ```
 
-Với metadata image phổ biến, có thể sử dụng khóa đã được cộng đồng/OCI chuẩn hóa như `org.opencontainers.image.*`.
+For standard image metadata, use community/OCI-standardized keys such as `org.opencontainers.image.*`.
 
-Không tự tạo khóa thuộc các namespace do Docker sử dụng, ví dụ `com.docker.*` hoặc `io.docker.*`. Các khóa `com.docker.compose.*` là metadata Compose quản lý khi tạo container; tránh ghi đè theo cách gây hiểu nhầm hệ thống.
+Never invent keys under namespaces reserved by Docker, such as `com.docker.*` or `io.docker.*`. Keys like `com.docker.compose.*` are metadata managed by Compose when creating containers; avoid overwriting them in ways that confuse tooling.
 
-Nên xây dựng **từ điển nhãn** trong tổ chức: tên khóa, ý nghĩa, phạm vi hợp lệ, chủ sở hữu và quy trình cập nhật. Tránh việc một nhóm viết `com.example.env=prod`, nhóm khác viết `com.example.environment=production` rồi script lọc bỏ sót đối tượng.
+Maintain an organizational **label dictionary**: key names, meanings, valid values, owners, and update processes. Avoid having one team write `com.example.env=prod` while another writes `com.example.environment=production`, causing filter scripts to miss objects.
 
-### 3.4. Kế thừa và ghi đè nhãn
+### 3.4. Inheriting and overriding labels
 
-Nếu image nền đã có labels, image dẫn xuất có thể **kế thừa** chúng. Khi Dockerfile mới khai báo cùng một khóa, giá trị mới có thể ghi đè giá trị được kế thừa trong config cuối.
+If a base image defines labels, derived images **inherit** them. When a child Dockerfile declares the same key, the new value overrides the inherited one in the final config.
 
 ```dockerfile
 FROM alpine:3.21
@@ -142,43 +142,43 @@ LABEL com.example.component="base"
 LABEL com.example.component="worker"
 ```
 
-Image cuối có giá trị `worker` cho khóa `com.example.component` (không có hai giá trị độc lập cùng khóa). Nên tránh khai báo một khóa nhiều lần nếu không có lý do rõ ràng, vì làm khó người đọc lịch sử build.
+The final image holds `worker` for `com.example.component` (there are not two independent values for one key). Avoid redefining the same key repeatedly without reason, as it clutters build history.
 
-**Lưu ý multi-stage:** `COPY --from=build ...` chuyển các **tệp được chọn** từ stage `build`, không tự sao chép labels của stage đó sang image cuối. Nếu cần nhãn truy vết trên artifact phát hành, phải đảm bảo chúng có trong **stage cuối** hoặc được kế thừa từ base của stage cuối.
+**Multi-stage note:** `COPY --from=build ...` transfers **selected files** from `build`, without automatically copying labels from that stage into the final image. To attach traceability labels to the released artifact, ensure they appear in the **final stage** or are inherited from the final stage's base.
 
-## 4. Các nhãn OCI thường dùng để nhận diện và truy vết
+## 4. Common OCI labels for identification and traceability
 
-Tập khóa `org.opencontainers.image.*` giúp các công cụ khác nhau có ngôn ngữ mô tả artifact thống nhất hơn. Những khóa hay gặp:
+The `org.opencontainers.image.*` key set gives tools a consistent vocabulary for describing artifacts. Common keys:
 
-| Khóa | Ý nghĩa gợi ý | Ví dụ |
+| Key | Suggested meaning | Example |
 | --- | --- | --- |
-| `org.opencontainers.image.title` | Tên dễ đọc của image/ứng dụng | `orders-api` |
-| `org.opencontainers.image.description` | Mô tả ngắn | `HTTP API for orders` |
-| `org.opencontainers.image.version` | Phiên bản phát hành do dự án quy định | `1.4.2` |
-| `org.opencontainers.image.revision` | Revision của nguồn, thường là Git commit | `a2b3c4d...` |
-| `org.opencontainers.image.source` | URL tới nguồn mã hoặc dự án | `https://example.com/team/orders-api` |
-| `org.opencontainers.image.created` | Thời điểm tạo artifact, thường ở dạng RFC 3339 | `2026-11-30T00:00:00Z` |
-| `org.opencontainers.image.licenses` | Định danh giấy phép theo quy ước phù hợp | `Apache-2.0` |
-| `org.opencontainers.image.documentation` | URL tài liệu sử dụng | `https://example.com/docs/orders-api` |
-| `org.opencontainers.image.authors` | Tác giả/nhóm liên hệ | `Platform Team` |
-| `org.opencontainers.image.vendor` | Nhà cung cấp hoặc tổ chức phát hành | `Example Organization` |
+| `org.opencontainers.image.title` | Human-readable image/app name | `orders-api` |
+| `org.opencontainers.image.description` | Short description | `HTTP API for orders` |
+| `org.opencontainers.image.version` | Project-defined release version | `1.4.2` |
+| `org.opencontainers.image.revision` | Source revision, typically Git commit | `a2b3c4d...` |
+| `org.opencontainers.image.source` | URL to source code or project | `https://example.com/team/orders-api` |
+| `org.opencontainers.image.created` | Artifact creation timestamp, typically RFC 3339 | `2026-11-30T00:00:00Z` |
+| `org.opencontainers.image.licenses` | License identifier per standard convention | `Apache-2.0` |
+| `org.opencontainers.image.documentation` | URL to usage documentation | `https://example.com/docs/orders-api` |
+| `org.opencontainers.image.authors` | Authors/contact team | `Platform Team` |
+| `org.opencontainers.image.vendor` | Vendor or publishing organization | `Example Organization` |
 
-Các URL và tên trong bảng chỉ là ví dụ. Không coi chúng là tài liệu, repository hoặc dịch vụ thực sự tồn tại.
+URLs and names in this table are illustrative examples. Do not assume they point to real documentation, repositories, or services.
 
-### Nhãn OCI khác OCI annotations ở mức kỹ thuật
+### OCI labels differ technically from OCI annotations
 
-Các tên khóa OCI này thường được **dùng làm Dockerfile labels** trong `Config.Labels`. Trong hệ sinh thái OCI, cùng hệ thống tên khóa có thể xuất hiện dưới dạng **annotations** trên manifest, index hoặc descriptor tùy công cụ phát hành. **Image config labels và manifest/index annotations là những vị trí metadata khác nhau.**
+These OCI key names are commonly **used as Dockerfile labels** inside `Config.Labels`. In the OCI ecosystem, the same key names can also appear as **annotations** on a manifest, index, or descriptor depending on publishing tooling. **Image config labels and manifest/index annotations reside in different metadata locations.**
 
-Điều đó có nghĩa:
+This means:
 
-- `docker image inspect ... .Config.Labels` đọc **nhãn trong config của image mà Docker Engine đang giữ**.
-- Công cụ xem OCI manifest/index ở registry có thể hiển thị **annotations khác** hoặc không hiển thị config labels theo cùng định dạng.
-- Gắn `LABEL org.opencontainers.image.revision=...` trong Dockerfile **không tự bảo đảm** mọi manifest annotation cũng có khóa tương ứng.
-- Cần xác định công cụ downstream đọc từ **config labels**, **annotations**, hay **attestation** trước khi thiết kế pipeline.
+- `docker image inspect ... .Config.Labels` reads **labels in the config of the image held by Docker Engine**.
+- Tools inspecting OCI manifests/indexes in a registry may read **annotations** instead, or may not display config labels identically.
+- Setting `LABEL org.opencontainers.image.revision=...` in a Dockerfile **does not guarantee** every manifest annotation carries the same key.
+- Verify whether downstream tooling reads **config labels**, **annotations**, or **attestations** before designing your pipeline.
 
-### Nên lưu những thông tin gì?
+### What metadata should you store?
 
-Một bộ tối thiểu, hữu ích cho truy vết:
+A minimal, practical traceability set:
 
 ```dockerfile
 LABEL org.opencontainers.image.title="orders-api" \
@@ -188,13 +188,13 @@ LABEL org.opencontainers.image.title="orders-api" \
       com.example.team="platform"
 ```
 
-`version` và `revision` trả lời hai câu hỏi khác nhau. Nhiều commit có thể thuộc một release candidate; một tag có thể bị trỏ lại; còn image digest xác định một artifact cụ thể. Không dùng chuỗi version trong label để thay thế cơ chế pin/vérify digest.
+`version` and `revision` answer different questions. Multiple commits can share one release candidate version; a tag can be moved; an image digest identifies a single exact artifact. Never rely on a version label string in place of digest pinning/verification.
 
-## 5. Gắn version và Git revision tự động từ pipeline build
+## 5. Automatically injecting version and Git revision from build pipelines
 
-Gõ thủ công commit hash vào Dockerfile dễ bị quên khi phát hành. Thực tế có thể lấy `version`, `revision` và `created` từ CI rồi truyền vào build dưới dạng **build arguments không nhạy cảm**.
+Manually typing commit hashes into Dockerfiles is error-prone during releases. In practice, extract `version`, `revision`, and `created` in CI and pass them into the build as **non-sensitive build arguments**.
 
-Ví dụ Dockerfile:
+Example Dockerfile:
 
 ```dockerfile
 FROM alpine:3.21
@@ -216,7 +216,7 @@ LABEL org.opencontainers.image.title="hello-metadata" \
       com.example.team="platform"
 ```
 
-Ví dụ truyền dữ liệu từ Bash khi working directory là repository Git phù hợp:
+Example passing values from Bash inside a valid Git repository working directory:
 
 ```bash
 REVISION="$(git rev-parse HEAD)"
@@ -229,27 +229,27 @@ docker build \
   -t hello-metadata:1.4.2 .
 ```
 
-Đây là **mẫu quy trình**, chỉ chạy được sau khi `hello.sh` và Dockerfile tồn tại, Git hoạt động và repository hiện tại phù hợp. Trên PowerShell, cú pháp truyền biến shell khác.
+This is a **workflow template** that works only once `hello.sh` and Dockerfile exist, Git is available, and the current directory is a valid repository. On PowerShell, shell variable expansion differs.
 
-Tại thời điểm Dockerfile xử lý `LABEL`, frontend hỗ trợ phép thay thế biến đã khai báo bằng `ARG`/`ENV`. `ARG` dùng làm giá trị build-time và không tự trở thành biến môi trường runtime; **nhưng giá trị có thể được lưu vào metadata nhãn và các đầu ra build khác**. Chỉ dùng dữ liệu công khai hoặc được phép hiển thị.
+When Dockerfile evaluates `LABEL`, the frontend substitutes variables declared via `ARG`/`ENV`. `ARG` serves build-time values and does not automatically become a runtime environment variable; **however, its value is persisted in label metadata and other build outputs**. Use only public or disclosable data.
 
-### Không truyền secret qua `ARG` hoặc `LABEL`
+### Never pass secrets through `ARG` or `LABEL`
 
-Không thực hiện:
+Never do this:
 
 ```dockerfile
-# Không làm theo: sẽ lưu thông tin nhạy cảm trong metadata image.
+# Do not follow: saves sensitive data inside image metadata.
 ARG API_TOKEN
 LABEL com.example.api-token="${API_TOKEN}"
 ```
 
-Người có quyền đọc image config ở local Engine hoặc registry có thể thấy token; metadata cũng có thể được thu thập bởi công cụ scan, logging và artifact inventory. Với secret cần thiết trong bước build, dùng **BuildKit secret mount / SSH mount** có kiểm soát và không ghi giá trị vào output cuối.
+Anyone permitted to read image config on the local Engine or registry can view the token; metadata may also be ingested by scanners, logs, and artifact inventories. For build-time secrets, use **BuildKit secret mounts / SSH mounts** safely and never persist values into final outputs.
 
-Nếu đã lỡ đưa token vào label của image được phát hành, chỉ sửa Dockerfile hoặc xóa tag không đủ: cần **thu hồi/rotate credential**, rà soát nơi image đã được lưu/sao chép, và phát hành artifact sạch.
+If a token was accidentally put into a published image's label, editing the Dockerfile or deleting the tag is not enough: **revoke/rotate the credential**, audit where the image was pulled/replicated, and publish a clean artifact.
 
-### Có thể truyền nhãn từ lệnh build
+### Labels can also be passed via the build command
 
-Một số workflow không muốn sửa Dockerfile chỉ để đổi metadata:
+Some workflows avoid editing the Dockerfile just to attach build metadata:
 
 ```bash
 docker build \
@@ -258,28 +258,28 @@ docker build \
   -t hello-metadata:candidate .
 ```
 
-`docker build --label` đặt labels cho **image output**, hữu ích khi CI bổ sung metadata của lần build. Các nhãn được khai báo ở Dockerfile và các nhãn truyền từ CLI cần được thống nhất để tránh xung đột khóa hoặc giá trị không nhất quán. Nếu định nghĩa cùng khóa ở nhiều nơi, kiểm tra **kết quả image cuối** thay vì dựa vào giả định thứ tự áp dụng của mọi frontend/builder.
+`docker build --label` sets labels on the **output image**, useful when CI injects per-run metadata. Dockerfile labels and CLI labels should be aligned to avoid key conflicts or inconsistent values. If the same key appears in both places, verify the **final built image** rather than assuming precedence across all frontends/builders.
 
-## 6. Phân biệt image labels với container labels
+## 6. Distinguishing image labels from container labels
 
-**Image labels** thuộc metadata của artifact image. **Container labels** thuộc cấu hình của từng container đã được tạo từ image. Hai tập này có quan hệ kế thừa nhưng không hoàn toàn giống nhau.
+**Image labels** belong to the image artifact's metadata. **Container labels** belong to the configuration of each container instance created from that image. These two sets inherit, yet are not identical.
 
-| Câu hỏi | Image labels | Container labels |
+| Question | Image labels | Container labels |
 | --- | --- | --- |
-| Được cấu hình ở đâu? | Dockerfile `LABEL` hoặc tùy chọn `docker build --label` | `docker run --label`, `--label-file`, cấu hình Compose service |
-| Được xem bằng lệnh nào? | `docker image inspect` | `docker container inspect` |
-| Gắn với đối tượng nào? | Image dùng làm khuôn mẫu | Instance/container cụ thể |
-| Đổi khi `docker restart`? | Không thay image | Không tự cập nhật theo Dockerfile/Compose mới |
-| Cập nhật khi build image mới? | Có thể thay metadata image mới | Container cũ không tự lấy nhãn mới |
-| Có thể chứa thông tin môi trường chạy? | Chỉ nên mô tả thuộc tính artifact tương đối ổn định | Thích hợp hơn cho deployment environment, instance hoặc project |
+| Where configured? | Dockerfile `LABEL` or `docker build --label` | `docker run --label`, `--label-file`, Compose service `labels:` |
+| Which command inspects them? | `docker image inspect` | `docker container inspect` |
+| Attached to what object? | Template image | Specific container instance |
+| Change on `docker restart`? | Image does not change | Does not auto-update from edited Dockerfile/Compose |
+| Updated on image rebuild? | Updates new image's metadata | Old containers do not pull in new labels |
+| Suitable for runtime environment details? | Keep to relatively stable artifact attributes | Better suited for deployment environment, instance, or project |
 
-Ví dụ image có label:
+Example image with label:
 
 ```dockerfile
 LABEL org.opencontainers.image.version="1.4.2"
 ```
 
-Khi tạo container:
+When creating a container:
 
 ```bash
 docker run -d \
@@ -289,7 +289,7 @@ docker run -d \
   nginx:alpine
 ```
 
-Lệnh ví dụ dùng `nginx:alpine`, nên **không tự có version label trong Dockerfile ở trên** trừ khi image Nginx thực tế có một nhãn tương ứng. Mục đích là minh họa những nhãn được gắn lúc tạo container; hãy kiểm tra cụ thể thay vì coi hai ví dụ là cùng image.
+This example uses `nginx:alpine`, so it **does not automatically include the version label from the Dockerfile snippet above** unless the real Nginx image sets a matching label. The goal is to illustrate labels attached at container creation; always inspect explicitly rather than treating the two snippets as the same image.
 
 ```bash
 docker image inspect --format \
@@ -301,20 +301,20 @@ docker container inspect --format \
   app-instance
 ```
 
-Nhãn của image thường được áp dụng cho container khi tạo; `docker run --label` có thể bổ sung hoặc ghi đè khóa cùng tên trên container được tạo. Việc thay label của image đã build **không đồng bộ ngược vào container cũ**.
+Image labels are normally copied onto the container at creation; `docker run --label` adds new keys or overrides matching keys on the created container. Editing labels on a rebuilt image **does not sync back into existing containers**.
 
-**Không có lệnh phổ thông `docker update --label` để sửa tùy ý tất cả labels của container đang tồn tại.** Nếu cần cập nhật nhãn theo cấu hình chính thức, thường phải **tạo lại container**. `docker rename` chỉ đổi tên quản trị, `docker restart` chỉ chạy lại tiến trình cùng container.
+**There is no general `docker update --label` command to arbitrarily edit all labels of an existing container.** To update labels from official config, you normally **recreate the container**. `docker rename` only changes the administrative name, and `docker restart` restarts the same container's process.
 
-### Phạm vi của label khác phạm vi image tag
+### Label scope differs from image tag scope
 
-- Image có thể mang một hoặc nhiều tag cùng tham chiếu đến cùng image ID.
-- Image labels nằm trong config của image đó; đổi tag bằng `docker tag` không làm Dockerfile labels thay đổi.
-- Container có ID/name riêng; dùng label để nhóm các instance theo service/team/release, nhưng vẫn cần ID để xác định instance cụ thể.
-- Tên Docker Engine hoặc context quyết định tập đối tượng đang kiểm tra. Hai máy chủ khác nhau có thể có các container cùng tên, cùng nhãn nhưng không phải cùng instance.
+- An image can carry one or more tags pointing to the same image ID.
+- Image labels reside in that image's config; re-tagging with `docker tag` does not alter Dockerfile labels.
+- Containers have individual IDs/names; use labels to group instances by service/team/release, while still identifying individual instances by ID.
+- The active Docker Engine or context determines which object store is queried. Two different hosts can run containers with identical names and labels that are completely separate instances.
 
-## 7. Quan sát nhãn với Docker CLI
+## 7. Observing labels with the Docker CLI
 
-### 7.1. Xem toàn bộ labels của image
+### 7.1. View all image labels
 
 ```bash
 docker image inspect --format \
@@ -322,7 +322,7 @@ docker image inspect --format \
   hello-metadata:1.4.2
 ```
 
-Định dạng JSON tiện cho kiểm tra tự động; nếu cần một khóa cụ thể, dùng Go template:
+JSON formatting works well in automated checks; to read one specific key, use Go templates:
 
 ```bash
 docker image inspect --format \
@@ -334,9 +334,9 @@ docker image inspect --format \
   hello-metadata:1.4.2
 ```
 
-Nếu khóa không tồn tại, template có thể hiển thị giá trị rỗng hoặc một cách biểu diễn thiếu giá trị tùy trường hợp; không nên âm thầm mặc định `unknown` là commit thực khi triển khai.
+If a key is missing, the template may print an empty string or missing-value representation; never silently treat `unknown` as a valid production commit.
 
-### 7.2. Lọc image theo nhãn
+### 7.2. Filter images by label
 
 ```bash
 docker image ls \
@@ -346,11 +346,11 @@ docker image ls \
   --filter "label=com.example.team"
 ```
 
-Bộ lọc dạng `label=key=value` tìm image mang khóa và giá trị tương ứng; `label=key` tìm image mang khóa. Các lệnh đọc danh sách đối tượng ở **local Docker Engine được CLI chọn**.
+Filters formatted `label=key=value` match key and value; `label=key` matches presence of the key. Commands query objects in the **local/active Docker Engine selected by the CLI**.
 
-Trên hệ thống có nhiều image, lọc nhãn giúp phân loại, nhưng không đủ để xác nhận một artifact được phê duyệt: tên và giá trị nhãn có thể do người tạo image tự chọn.
+On machines with many images, label filters help categorize, though they do not prove an artifact is approved: whoever built the image could write any label key and value.
 
-### 7.3. Xem nhãn của container
+### 7.3. View container labels
 
 ```bash
 docker ps -a \
@@ -361,11 +361,11 @@ docker container inspect --format \
   app-instance
 ```
 
-`docker ps` không có `-a` chỉ liệt kê container đang chạy, nên có thể bỏ sót instance đã dừng. Nếu cần thao tác dừng/xóa theo bộ lọc nhãn, **phải đối chiếu ID, context và phạm vi ảnh hưởng**. Không tạo script xóa hàng loạt từ nhãn môi trường không được kiểm chứng.
+`docker ps` without `-a` shows only running containers, potentially missing stopped instances. Before stopping or deleting containers filtered by label, **verify exact IDs, context, and blast radius**. Never run bulk-delete scripts driven by unverified environment labels.
 
-## 8. LABEL trong Docker Compose và sự khác biệt quan trọng
+## 8. LABEL in Docker Compose and key differences
 
-Compose có thể vừa **build image** vừa **tạo container**, nên hai nơi gắn nhãn có ý nghĩa khác nhau:
+Compose can both **build images** and **create containers**, so labels in those two sections apply to different objects:
 
 ```yaml
 services:
@@ -382,16 +382,16 @@ services:
     command: ["sleep", "600"]
 ```
 
-Cấu hình giả định Dockerfile và các đầu vào build tồn tại trong context `.`.
+This config assumes a Dockerfile and build inputs exist in context `.`.
 
-| Vị trí trong Compose | Đối tượng được gắn nhãn | Công dụng |
+| Location in Compose | Labeled object | Purpose |
 | --- | --- | --- |
-| `services.api.build.labels` | **Image được build** | Mô tả artifact/image hoặc metadata quá trình build |
-| `services.api.labels` | **Container được tạo cho service** | Mô tả môi trường triển khai và instance/service |
-| `services.api.deploy.labels` | **Service metadata** trong ngữ cảnh deployment hỗ trợ | Không đồng nghĩa container labels trong mọi nền tảng |
-| `com.docker.compose.*` | Nhãn do Compose tự quản lý trên các đối tượng liên quan | Liên kết project/service; không nên tự sửa |
+| `services.api.build.labels` | **Built image** | Describes the artifact/image or build metadata |
+| `services.api.labels` | **Container created for service** | Describes deployment environment and instance/service |
+| `services.api.deploy.labels` | **Service metadata** in supporting deployment modes | Not synonymous with container labels on every platform |
+| `com.docker.compose.*` | Labels managed by Compose across related objects | Links project/service; do not modify manually |
 
-Sau khi tạo project thử nghiệm, có thể kiểm tra:
+After creating a test project, verify with:
 
 ```bash
 docker compose config
@@ -404,13 +404,13 @@ docker image inspect --format \
 docker compose ps
 ```
 
-Để xem nhãn container service theo Compose, xác định container ID:
+To inspect a Compose service container's labels, find its container ID:
 
 ```bash
 docker compose ps -q api
 ```
 
-Sau đó dùng kết quả ID với:
+Then pass that ID to:
 
 ```bash
 docker container inspect --format \
@@ -418,37 +418,37 @@ docker container inspect --format \
   CONTAINER_ID
 ```
 
-`CONTAINER_ID` chỉ là chỗ giữ chỗ; thay bằng ID thật từ câu lệnh trước. Khi hoàn tất với đúng project thử nghiệm:
+`CONTAINER_ID` is a placeholder; substitute the real ID from the previous command. When finished with the test project:
 
 ```bash
 docker compose down
 ```
 
-Lệnh `down` có thể xóa container và network của project, nên không chạy ở project đang phục vụ người dùng nếu chưa đánh giá tác động.
+`down` removes project containers and networks, so never run it on user-serving projects without checking impact.
 
-**Lưu ý:** nếu đã sửa `build.labels` hoặc Dockerfile labels, `docker compose restart` **không** tự build hoặc thay image đã gắn với container. Cần quy trình build và tạo lại container phù hợp (`docker compose up -d --build`, và khi cần chủ động dùng `--force-recreate` theo đánh giá). Dữ liệu phải nằm ở volume hoặc lưu trữ bền vững nếu container có thể được tạo lại.
+**Note:** after editing `build.labels` or Dockerfile labels, `docker compose restart` **does not** rebuild or swap the container's image. Run a build-and-recreate workflow (`docker compose up -d --build`, plus `--force-recreate` when assessed as necessary). Keep stateful data in volumes or durable storage when containers may be recreated.
 
-## 9. Thực hành: cùng filesystem, khác metadata
+## 9. Hands-on: identical filesystem, different metadata
 
-Bài thực hành giúp quan sát bằng chứng thay vì ghi nhớ máy móc:
+This lab illustrates evidence rather than rote memorization:
 
-1. Build image v1 với version/revision label.
-2. Build image v2 với **cùng các file filesystem**, chỉ đổi giá trị labels.
-3. So sánh **image ID**, **RootFS.Layers** và bộ labels.
-4. Tạo container có thêm label của môi trường, so sánh metadata container với image.
+1. Build image v1 with version/revision labels.
+2. Build image v2 with **identical filesystem files**, changing only label values.
+3. Compare **image IDs**, **`RootFS.Layers`**, and label sets.
+4. Start a container with an extra environment label and compare container metadata with image metadata.
 
-**Điều kiện:** có Docker CLI, Docker Engine/BuildKit chạy Linux containers và có thể tải `alpine:3.21`. Làm trong một thư mục thực hành riêng. Các tên `label-lab:*` và `label-lab-run` chỉ dùng cho bài tập; nếu trùng tài nguyên quan trọng, hãy chọn tên khác.
+**Prerequisites:** Docker CLI, Docker Engine/BuildKit running Linux containers, ability to pull `alpine:3.21`. Work in a dedicated lab folder. Names `label-lab:*` and `label-lab-run` are for this exercise; pick distinct names if they collide with existing resources.
 
-### Bước 1 — Tạo file ứng dụng và Dockerfile
+### Step 1 — Create app file and Dockerfile
 
-Tạo `hello.sh`:
+Create `hello.sh`:
 
 ```sh
 #!/bin/sh
 printf 'Hello from LABEL lab\n'
 ```
 
-Tạo `Dockerfile`:
+Create `Dockerfile`:
 
 ```dockerfile
 FROM alpine:3.21
@@ -468,7 +468,7 @@ LABEL org.opencontainers.image.title="label-lab" \
       com.example.team="platform"
 ```
 
-Tạo `.dockerignore`:
+Create `.dockerignore`:
 
 ```dockerignore
 .git
@@ -479,9 +479,9 @@ Tạo `.dockerignore`:
 *.log
 ```
 
-Ở đây `LABEL` đặt gần cuối để dễ thay đổi metadata mà không ảnh hưởng những bước đã copy file vào image. `ARG` là giá trị của quá trình build. Không dùng `ARG` để truyền mật khẩu, khóa API hay private key.
+Here `LABEL` sits near the end so metadata updates do not disturb file-copying steps. `ARG` holds build-time values. Never pass passwords, API keys, or private keys via `ARG`.
 
-### Bước 2 — Build image v1
+### Step 2 — Build image v1
 
 ```bash
 docker build \
@@ -490,7 +490,7 @@ docker build \
   -t label-lab:v1 .
 ```
 
-Quan sát:
+Inspect:
 
 ```bash
 docker image inspect --format \
@@ -506,11 +506,11 @@ docker image history label-lab:v1
 docker run --rm label-lab:v1
 ```
 
-Kết quả `docker run` kỳ vọng in `Hello from LABEL lab`. File `hello.sh` là nội dung filesystem, còn các nhãn ở config có thể xem qua image inspect.
+`docker run` should print `Hello from LABEL lab`. `hello.sh` lives in the filesystem, while labels live in config inspect output.
 
-### Bước 3 — Chỉ đổi nhãn khi build image v2
+### Step 3 — Change only labels when building image v2
 
-Không sửa `Dockerfile` hoặc `hello.sh`, chỉ đổi hai build arguments:
+Without editing `Dockerfile` or `hello.sh`, change only the two build arguments:
 
 ```bash
 docker build \
@@ -519,7 +519,7 @@ docker build \
   -t label-lab:v2 .
 ```
 
-So sánh:
+Compare:
 
 ```bash
 docker image inspect --format \
@@ -537,15 +537,15 @@ docker image inspect --format \
   '{{json .RootFS.Layers}}' label-lab:v2
 ```
 
-Trong điều kiện nguồn build và base image không đổi:
+Provided the build inputs and base image didn't change:
 
-- `org.opencontainers.image.version` và `revision` **khác nhau**.
-- Image config/ID **dự kiến khác nhau** vì metadata config khác.
-- Các filesystem layer DiffID **dự kiến giữ nguyên**, vì không thay đổi dữ liệu được `COPY` hoặc tạo bởi `RUN`.
+- `org.opencontainers.image.version` and `revision` **differ**.
+- Image config/ID **should differ** because config metadata changed.
+- Filesystem layer DiffIDs **should remain identical**, since no `COPY` or `RUN` filesystem output changed.
 
-Nếu không giống kỳ vọng, kiểm tra base image có thay đổi, builder/platform, các bước sinh dữ liệu không tái lập và đầu vào build thực tế.
+If results differ from expectations, check whether the base image changed, builder/platform differences, non-deterministic steps, or actual build inputs.
 
-### Bước 4 — Thêm label riêng cho container
+### Step 4 — Add container-specific labels
 
 ```bash
 docker run \
@@ -555,7 +555,7 @@ docker run \
   label-lab:v2
 ```
 
-Container kết thúc sau khi in thông báo, nhưng vẫn tồn tại vì không dùng `--rm`. Kiểm tra:
+The container exits right after printing the message, yet persists because `--rm` was omitted. Inspect:
 
 ```bash
 docker container inspect --format \
@@ -566,11 +566,11 @@ docker ps -a \
   --filter "label=com.example.environment=training"
 ```
 
-Kết quả: nhãn có trong image v2 thường xuất hiện trên container, đồng thời có thêm hai nhãn thuộc instance được gắn khi `docker run`.
+Result: labels from image v2 appear on the container alongside the two instance labels passed at `docker run`.
 
-### Bước 5 — Chứng minh label không đổi khi restart
+### Step 5 — Prove labels do not change on restart
 
-Vì chương trình kết thúc rất nhanh, dùng `docker start` để chạy lại container đã dừng:
+Since the script exits quickly, use `docker start` to re-run the stopped container:
 
 ```bash
 docker start -a label-lab-run
@@ -579,37 +579,37 @@ docker container inspect --format \
   '{{json .Config.Labels}}' label-lab-run
 ```
 
-Container vẫn có các nhãn đã thiết lập **khi tạo**. Nó không tự lấy metadata mới nếu sau đó bạn build lại image hoặc đổi nội dung Dockerfile. Với workload cần chạy lâu, nguyên tắc này cũng đúng khi `docker restart`.
+The container still carries the labels set **at creation time**. It does not pull in updated metadata if you later rebuild the image or edit the Dockerfile. For long-running services, the same holds on `docker restart`.
 
-### Bước 6 — Dọn dẹp tài nguyên thử nghiệm
+### Step 6 — Clean up lab resources
 
 ```bash
 docker rm label-lab-run
 docker image rm label-lab:v1 label-lab:v2
 ```
 
-Chỉ xóa đúng container và image tag của bài tập. Nếu đang có container dùng image, Docker có thể từ chối xóa; không mặc định thêm `-f` và không xóa toàn bộ image trên máy.
+Remove only the exercise's container and image tags. If a container still references an image, Docker refuses deletion; never reflexively add `-f` or wipe all images on the machine.
 
-## 10. LABEL, image tag, digest và bằng chứng chuỗi cung ứng
+## 10. LABEL, image tags, digests, and supply chain evidence
 
-### 10.1. Đừng coi nhãn là định danh bất biến
+### 10.1. Do not treat labels as immutable identifiers
 
-| Thông tin | Điều nó cho biết | Giới hạn |
+| Artifact property | What it tells you | Limitations |
 | --- | --- | --- |
-| Image tag: `orders-api:1.4.2` | Tên phiên bản do registry/người dùng quản lý | Tag có thể được trỏ đến image khác |
-| Image config ID | Digest của metadata config theo mô hình image thông dụng | Không đồng nhất digest manifest/OCI index |
-| Manifest hoặc index digest | Digest của artifact manifest/index tương ứng | Cần biết nền tảng khi dùng image đa kiến trúc |
-| `org.opencontainers.image.version` | Phiên bản do bên build công bố | Không tự xác minh source hoặc artifact |
-| `org.opencontainers.image.revision` | Revision được ghi trong metadata | Có thể nhập sai hoặc cố ý khai gian |
-| SBOM | Bảng kê thành phần phần mềm của artifact được tạo/phân tích | Cần kiểm tra chất lượng và liên kết tới đúng artifact |
-| Provenance/attestation | Bằng chứng về quá trình build theo định dạng và công cụ tương ứng | Cần xác minh người ký, nguồn và nội dung |
-| Chữ ký artifact | Cơ chế kiểm tra chữ ký trên nội dung tham chiếu | Cần chính sách tin cậy với khóa/danh tính bên ký |
+| Image tag: `orders-api:1.4.2` | Version name managed by registry/user | Tags can be repointed to another image |
+| Image config ID | Digest of config metadata in standard image layout | Not identical to manifest/OCI index digest |
+| Manifest or index digest | Digest of the corresponding manifest/index artifact | Know the target platform for multi-arch images |
+| `org.opencontainers.image.version` | Version self-declared by builder | Does not verify source or artifact |
+| `org.opencontainers.image.revision` | Revision recorded in metadata | Could be mistyped or spoofed |
+| SBOM | Software bill of materials generated/scanned for the artifact | Must verify quality and binding to exact artifact |
+| Provenance/attestation | Evidence about the build process per supported format/tooling | Must verify signer, source, and contents |
+| Artifact signature | Cryptographic verification over referenced content | Requires trust policy for signing keys/identities |
 
-Một release có thể được biểu diễn bằng tên tag và version label, nhưng quy trình triển khai nên ghi lại **digest**, nguồn registry, nền tảng (OS/architecture) và bằng chứng build phù hợp. Cùng một tag đa kiến trúc có thể dẫn tới nhiều manifest/config riêng cho từng nền tảng.
+A release can carry readable tags and version labels, yet deployment records should log **digests**, registry sources, platforms (OS/architecture), and build provenance. A single multi-arch tag can resolve to different platform-specific manifests/configs.
 
-### 10.2. Nhãn giúp liên kết, không thay thế chứng thực
+### 10.2. Labels assist linking; they do not replace attestation
 
-Giả sử labels công bố:
+Suppose labels claim:
 
 ```text
 org.opencontainers.image.source=https://example.com/team/orders-api
@@ -617,90 +617,90 @@ org.opencontainers.image.revision=abc123
 org.opencontainers.image.version=1.4.2
 ```
 
-Một người build image khác hoàn toàn có thể tự ghi ba giá trị y hệt. Để xác minh image thực sự xuất phát từ commit đó, cần kết nối artifact digest với pipeline được kiểm soát, quyền của builder, attestation/provenance hoặc chữ ký theo chính sách tổ chức.
+Anyone building another image could write those exact same three strings. To verify an image truly came from that commit, tie the artifact digest to a controlled pipeline, builder identity, provenance/attestations, or cryptographic signatures per org policy.
 
-Nhãn `com.example.security.approved=true` **không được coi là chứng nhận** khi chính người build có quyền ghi `true`. Bộ kiểm soát nên xác thực bằng nguồn dữ liệu đáng tin cậy chứ không chỉ đọc nhãn bên trong artifact đang bị đánh giá.
+A label `com.example.security.approved=true` **must never be trusted as certification** when whoever builds the image can write `true`. Enforcement gates must verify trusted external evidence rather than reading self-attested labels inside the evaluated artifact.
 
-### 10.3. Bảo mật metadata
+### 10.3. Metadata security
 
-Không đưa vào label:
+Never place in labels:
 
-- Mật khẩu, token, API key, secret truy cập database, private key.
-- Dữ liệu cá nhân hoặc định danh người dùng không cần thiết.
-- URL có chứa token hoặc thông tin truy cập nội bộ không được phép tiết lộ.
-- Toàn bộ nội dung cấu hình nhạy cảm, chứng chỉ/credential hoặc dấu vết hệ thống không cần thiết.
+- Passwords, tokens, API keys, database credentials, or private keys.
+- Personal data or unnecessary user identifiers.
+- URLs embedding tokens or restricted internal access details.
+- Full sensitive configs, certificates/credentials, or unnecessary system traces.
 
-Các giá trị label có thể xuất hiện trong `docker image inspect`, `docker history --no-trunc`, registry, công cụ quét, dashboard hoặc artifact inventory. Ngay cả khi label không hiển thị trong container filesystem, nó **vẫn có thể được đọc từ metadata**. Nếu cần giữ bí mật, không lưu vào image.
+Label values surface in `docker image inspect`, `docker history --no-trunc`, registries, scanners, dashboards, and artifact inventories. Even when hidden from the container filesystem, labels **remain readable in metadata**. Anything meant to stay secret must never enter the image.
 
-## 11. Các lỗi thường gặp và cách chẩn đoán
+## 11. Common errors and troubleshooting
 
-| Hiện tượng | Khả năng nguyên nhân | Cách kiểm tra / xử lý |
+| Symptom | Possible cause | How to verify / fix |
 | --- | --- | --- |
-| `docker image inspect` không thấy label mới | Image đang dùng tag cũ, build chưa thành công hoặc kiểm tra sai Engine | Xem image ID, tag, context và build log |
-| `LABEL ...` hiển thị trong history nhưng không thấy file tương ứng | LABEL chỉ thay metadata config | Đọc `.Config.Labels` thay vì tìm file |
-| Thay version label khiến image ID thay đổi | Config digest thay đổi, dù layer filesystem có thể giữ nguyên | So sánh `.Id`, `.RootFS.Layers` và labels |
-| Container vẫn giữ label cũ sau khi rebuild image | Container cũ không tự lấy lại metadata image mới | Tạo lại container theo quy trình triển khai |
-| Label hiện diện ở build stage nhưng biến mất trên image cuối | Multi-stage không tự chuyển nhãn giữa các stage khi `COPY --from` | Đặt label tại final stage |
-| Lọc `docker ps` không thấy container | Container đã dừng, sai khóa/value hoặc sai Engine | Dùng `docker ps -a`, xem `.Config.Labels`, kiểm tra context |
-| Version/revision thành `unknown` | Không truyền `--build-arg`, biến môi trường CI bị thiếu | Kiểm tra nguồn biến và lệnh build |
-| Nhãn có dấu cách bị tách sai | Quote/escape Dockerfile không hợp lệ | Dùng `LABEL key="value with spaces"` |
-| Dockerfile sửa nhưng nhãn trong image không đổi | Build cache, build sai Dockerfile/context hoặc kiểm tra sai tag | Kiểm tra `-f`, context và image ID thực tế |
-| `docker compose restart` không cập nhật nhãn | Restart không build hoặc recreate | Dùng quy trình Compose build/up phù hợp |
-| Nhãn khai báo `production` nhưng container chạy ở test | Nhãn tự khai báo không phản ánh phạm vi Engine thật | Đối chiếu context, deployment record và tài khoản CI |
-| Công cụ đọc OCI annotations không thấy nhãn Dockerfile | Config labels và manifest annotations là các vị trí khác nhau | Kiểm tra công cụ đang đọc artifact nào |
-| Truy vết commit không khớp image | Revision được nhập sai, tag bị thay, pipeline không khóa source | Đối chiếu digest, source checkout và provenance |
-| Lộ credential trong label | Metadata đã đưa secret vào artifact | Rotate credential, rà soát phạm vi phát tán, phát hành image sạch |
+| `docker image inspect` missing new label | Inspecting old tag, failed build, or wrong Engine | Check image ID, tag, context, and build logs |
+| `LABEL ...` visible in history yet no matching file exists | LABEL updates only config metadata | Read `.Config.Labels` instead of searching files |
+| Changing version label changed image ID | Config digest changed, even if filesystem layers stayed identical | Compare `.Id`, `.RootFS.Layers`, and labels |
+| Container keeps old labels after image rebuild | Old containers do not auto-refresh metadata from new images | Recreate container via deployment workflow |
+| Label present in build stage vanished in final image | Multi-stage `COPY --from` does not copy labels across stages | Place labels in the final stage |
+| `docker ps` filter fails to find container | Container stopped, wrong key/value, or wrong Engine | Use `docker ps -a`, inspect `.Config.Labels`, check context |
+| Version/revision became `unknown` | Missing `--build-arg` or unset CI env var | Check variable source and build command |
+| Label with spaces split improperly | Invalid Dockerfile quoting/escaping | Write `LABEL key="value with spaces"` |
+| Edited Dockerfile yet image labels unchanged | Build cache, wrong Dockerfile/context, or inspecting wrong tag | Verify `-f`, context, and actual image ID |
+| `docker compose restart` did not update labels | Restart neither rebuilds nor recreates | Run Compose build/up workflow properly |
+| Label claims `production` yet container runs in test | Self-declared label doesn't reflect actual Engine scope | Verify context, deployment records, and CI identity |
+| Tool reading OCI annotations misses Dockerfile labels | Config labels and manifest annotations are separate locations | Check which artifact metadata layer the tool reads |
+| Commit traceability mismatches image | Wrong revision passed, tag overwritten, or unpinned source | Compare digests, source checkouts, and provenance |
+| Credential leaked inside label | Secret baked into artifact metadata | Rotate credential, audit distribution scope, release clean image |
 
-### Cách điều tra theo thứ tự
+### Sequential troubleshooting order
 
-Khi không thấy label mong đợi:
+When expected labels are missing:
 
-1. **Kiểm tra Docker context:** CLI có đang trỏ đến đúng Docker Engine không?
-2. **Kiểm tra image ID/tag:** bạn đã build và đọc đúng artifact chưa?
-3. **Kiểm tra `.Config.Labels`:** khóa có tồn tại đúng kiểu chữ, dấu chấm và giá trị không?
-4. **Kiểm tra bước build:** Dockerfile được chọn bằng `-f`, context và build args có đúng không?
-5. **Nếu dùng multi-stage:** label đã được đặt trong stage xuất image cuối chưa?
-6. **Nếu dùng Compose:** đang cần image `build.labels` hay instance `services.*.labels`?
-7. **Nếu dùng registry/OCI:** công cụ downstream đọc config labels hay annotations? Digest và platform có đúng không?
+1. **Check Docker context:** Is the CLI pointing at the intended Docker Engine?
+2. **Check image ID/tag:** Did you build and inspect the right artifact?
+3. **Check `.Config.Labels`:** Does the key exist with exact casing, dots, and value?
+4. **Check build inputs:** Were `-f`, context, and build args correct?
+5. **If multi-stage:** Were labels placed inside the stage emitting the final image?
+6. **If Compose:** Did you intend image `build.labels` or instance `services.*.labels`?
+7. **If registry/OCI:** Does the downstream tool read config labels or annotations? Do digest and platform match?
 
-Không nên kết luận “Docker làm mất metadata” chỉ từ việc một công cụ không tìm thấy một khóa; trước hết phải xác định **đối tượng và lớp metadata** mà công cụ đó đọc.
+Never conclude "Docker lost my metadata" merely because one tool failed to find a key; first verify **which object and metadata layer** that tool reads.
 
-## 12. Checklist gắn nhãn cho image trong CI/CD
+## 12. CI/CD image labeling checklist
 
-| Nội dung cần kiểm tra | Mục đích |
+| Check item | Purpose |
 | --- | --- |
-| Dùng khóa `org.opencontainers.image.*` hoặc namespace nội bộ được quy ước | Giảm xung đột và tăng tương thích |
-| Có `title`, `version`, `revision`, `source` khi có căn cứ rõ ràng | Liên kết image với release và mã nguồn |
-| Revision và thời điểm lấy từ pipeline đáng tin, không gõ tay tùy tiện | Giảm metadata sai lệch |
-| Không chứa secret/credential/thông tin cá nhân | Ngăn rò rỉ qua image config |
-| Các nhãn thường đổi nằm cuối quá trình build khi phù hợp | Hạn chế tác động tới cache của bước tốn kém |
-| Đối chiếu image labels và runtime container labels | Tránh nhầm thuộc tính artifact với deployment |
-| Kiểm tra final stage trong multi-stage build | Bảo đảm metadata có trên image phát hành |
-| Ghi cả tag, digest, platform, builder và revision | Tăng khả năng truy vết |
-| Kết hợp SBOM, provenance/attestation, chữ ký nếu chính sách yêu cầu | Đánh giá nguồn gốc bằng bằng chứng độc lập |
-| Không dùng nhãn tự khai báo để tự phê duyệt bảo mật | Tránh tin cậy dữ liệu do đối tượng bị đánh giá tự cung cấp |
-| Chạy `docker image inspect` và kiểm tra artifact sau build | Phát hiện build args trống hoặc metadata sai |
-| Tạo lại container khi cần áp dụng image/label mới | Tránh nghĩ restart sẽ cập nhật cấu hình |
+| Use `org.opencontainers.image.*` or standardized internal namespaces | Reduces collisions and improves tool compatibility |
+| Include `title`, `version`, `revision`, `source` when backed by verified data | Links images to releases and source code |
+| Populate revision and timestamp from trusted pipelines, not manual typing | Prevents inaccurate metadata |
+| Exclude all secrets, credentials, and personal data | Prevents leaks via image config |
+| Place frequently changing labels near the end of builds where appropriate | Minimizes cache invalidation on costly steps |
+| Distinguish image labels from runtime container labels | Avoids mixing artifact properties with deployment instance metadata |
+| Check the final stage in multi-stage builds | Ensures metadata ships on the released image |
+| Record tag, digest, platform, builder, and revision together | Strengthens traceability |
+| Combine with SBOMs, provenance/attestations, and signatures per policy | Verifies origin with independent evidence |
+| Never use self-declared labels for security approvals | Prevents trusting unverified claims on the evaluated artifact |
+| Run `docker image inspect` and verify artifacts post-build | Catches empty build args or wrong metadata |
+| Recreate containers when applying updated images/labels | Avoids assuming restart updates configuration |
 
-## 13. Câu hỏi tự kiểm tra
+## 13. Self-check questions
 
-1. `LABEL` trong Dockerfile lưu thông tin ở đâu: filesystem layer hay image config?
-2. Vì sao thay một `LABEL` có thể thay image ID dù nội dung file không đổi?
-3. `LABEL` và `ENV` khác nhau như thế nào về mục đích và việc sử dụng khi container chạy?
-4. Vì sao nên đặt namespace cho khóa nhãn của tổ chức?
-5. `org.opencontainers.image.version` và `org.opencontainers.image.revision` trả lời hai câu hỏi khác nhau thế nào?
-6. Metadata label trong Docker image config có phải chính là OCI manifest annotation không?
-7. Dockerfile gắn `LABEL` ở build stage, sau đó `COPY --from` sang final stage: label có tự chuyển theo không?
-8. Vì sao `ARG VCS_REF` có thể phù hợp để truyền Git revision nhưng không nên dùng để truyền API token?
-9. `docker build --label` được dùng cho tình huống gì? Cần kiểm tra điều gì khi Dockerfile và CLI cùng khai báo một khóa?
-10. Image label khác container label như thế nào, đặc biệt sau khi tạo container?
-11. Trong Compose, `build.labels` và `services.api.labels` gắn lên hai đối tượng nào?
-12. `docker image ls --filter label=...` và `docker ps -a --filter label=...` đọc nhãn của những đối tượng nào?
-13. Vì sao `docker compose restart` không tự cập nhật các labels mới?
-14. Khi image có `source`, `revision` và `version` được khai báo đẹp, liệu có đủ bằng chứng image đó được build từ repository đã ghi không?
-15. Khi phát hành image đa kiến trúc, vì sao cần hiểu digest của index và manifest nền tảng?
-16. Nếu secret đã được lưu vào label trong image được push, cần làm gì ngoài việc xóa tag?
-17. Vì sao label `com.example.security.approved=true` không nên là căn cứ duy nhất của policy cấp quyền?
-18. Những thông tin và bằng chứng nào cần ghi nhận để truy vết image triển khai trên nhiều Docker Engine?
+1. Where does `LABEL` in a Dockerfile store data: filesystem layers or image config?
+2. Why can changing one `LABEL` change the image ID even when file contents stay identical?
+3. How do `LABEL` and `ENV` differ in purpose and container runtime availability?
+4. Why namespace an organization's custom label keys?
+5. How do `org.opencontainers.image.version` and `org.opencontainers.image.revision` answer different questions?
+6. Are label metadata in Docker image config the exact same thing as OCI manifest annotations?
+7. A Dockerfile sets `LABEL` in a build stage, then uses `COPY --from` into the final stage: do the labels copy over automatically?
+8. Why can `ARG VCS_REF` suit passing a Git revision, yet should never be used to pass an API token?
+9. When is `docker build --label` used? What should you verify if both the Dockerfile and CLI set the same key?
+10. How do image labels differ from container labels, especially after container creation?
+11. In Compose, which two distinct objects do `build.labels` and `services.api.labels` attach to?
+12. Which objects do `docker image ls --filter label=...` and `docker ps -a --filter label=...` inspect?
+13. Why doesn't `docker compose restart` update labels on existing containers?
+14. If an image carries clean `source`, `revision`, and `version` labels, is that sufficient proof it was built from that repository?
+15. When publishing multi-architecture images, why must you understand index digests vs. platform manifest digests?
+16. If a secret was accidentally written into a pushed image's label, what must be done beyond deleting the tag?
+17. Why shouldn't `com.example.security.approved=true` serve as the sole basis of an authorization policy?
+18. Which details and evidence should be recorded to trace images deployed across multiple Docker Engines?
 
-**Ghi nhớ:** `LABEL` tạo các cặp khóa–giá trị trong **image config** để nhận diện image, mô tả ứng dụng, phiên bản và nguồn mã. Dùng khóa OCI và namespace nội bộ nhất quán, lấy revision/version từ pipeline, kiểm tra kết quả bằng `docker image inspect`, và phân biệt **image labels** với **container labels** và **OCI annotations**. Labels giúp truy vết nhưng **không tự chứng thực nguồn gốc**; triển khai an toàn vẫn cần digest, quy trình build đáng tin, SBOM/provenance/chữ ký theo chính sách và không bao giờ lưu secret trong metadata.
+**Remember:** `LABEL` stores key–value pairs in **image config** to identify images and describe apps, versions, and source origins. Use consistent OCI keys and internal namespaces, inject revision/version from pipelines, verify with `docker image inspect`, and distinguish **image labels**, **container labels**, and **OCI annotations**. Labels aid traceability, yet **do not prove authenticity on their own**; secure deployments still require digests, trusted builds, SBOMs/provenance/signatures per policy, and zero secrets in metadata.

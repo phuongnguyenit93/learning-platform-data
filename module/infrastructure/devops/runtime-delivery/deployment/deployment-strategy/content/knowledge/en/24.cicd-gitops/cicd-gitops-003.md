@@ -1,161 +1,161 @@
-# Chuyển cùng artifact đã kiểm chứng giữa các môi trường
+# Promoting the Same Verified Artifact Across Environments
 
-Một bản phát hành an toàn cần bảo đảm artifact được kiểm thử ở môi trường trước chính là artifact được triển khai ở môi trường sau. Nếu CI build một image cho Dev, build lại từ cùng source cho Staging rồi build thêm lần nữa cho Production, ba môi trường có thể chạy các binary khác nhau dù cùng ghi một Git commit. Khác biệt từ dependency resolution, build argument, base image, timestamp, toolchain hoặc network có thể khiến lỗi chỉ xuất hiện sau khi promote.
+A safe release must ensure that the artifact tested in an earlier environment is the exact artifact deployed in the next environment. If CI builds one image for Dev, rebuilds from the same source for Staging, and builds again for Production, the three environments may run different binaries despite recording the same Git commit. Differences in dependency resolution, build arguments, base images, timestamps, toolchains, or networking can cause bugs to appear only after promotion.
 
-Nguyên tắc cốt lõi là **build một lần, kiểm chứng artifact, rồi promote chính artifact đó**. CI tạo artifact bất biến và gắn identity có thể xác minh; các bước test, security scan và quality gate tạo bằng chứng cho identity đó; CD/GitOps chỉ thay đổi trạng thái triển khai theo môi trường, không âm thầm build lại binary. Cấu hình môi trường, secret và policy có thể khác nhau, nhưng phải được quản lý rõ ràng và liên kết với release record.
+The core principle is **build once, verify the artifact, and then promote that exact artifact**. CI produces an immutable artifact and attaches a verifiable identity; testing, security scanning, and quality gates generate evidence for that identity; CD/GitOps only changes deployment state per environment without silently rebuilding binaries. Environment configuration, secrets, and policies may differ, but they must be managed explicitly and linked to the release record.
 
-Bài học đặt nguyên tắc này trong quy trình CI/CD và GitOps cho Kubernetes hoặc cloud. Nội dung áp dụng cho container image, package, Helm chart và các artifact triển khai liên quan; đồng thời chỉ ra cách xử lý cấu hình, migration, approval, rollback và audit khi cùng một release đi qua Dev, Staging và Production.
+This lesson places that principle within CI/CD and GitOps workflows for Kubernetes or the cloud. The content applies to container images, packages, Helm charts, and related deployment artifacts; it also shows how to handle configuration, migrations, approvals, rollbacks, and audits as a single release moves through Dev, Staging, and Production.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích vì sao cần build một lần và promote cùng artifact qua các môi trường.
-2. Phân biệt source commit, build, package version, image tag, digest và deployment revision.
-3. Thiết kế CI tạo artifact bất biến cùng test report, SBOM, provenance và chữ ký.
-4. Kiểm tra artifact trước khi promote bằng policy, scan và attestation.
-5. Tách binary/artifact khỏi cấu hình, secret và tham số riêng từng môi trường.
-6. Dùng GitOps để thay đổi desired state có review và audit.
-7. Đảm bảo Dev, Staging và Production đủ tương đồng để kết quả kiểm thử có ý nghĩa.
-8. Thiết kế promotion gate, approval, rollback và quy trình xử lý khi artifact bị thu hồi.
+1. Explain why you should build once and promote the same artifact across environments.
+2. Distinguish source commit, build, package version, image tag, digest, and deployment revision.
+3. Design CI to produce immutable artifacts along with test reports, SBOMs, provenance, and signatures.
+4. Verify artifacts prior to promotion using policies, scans, and attestations.
+5. Separate binaries/artifacts from environment-specific configurations, secrets, and parameters.
+6. Use GitOps to change desired state with reviews and audits.
+7. Ensure Dev, Staging, and Production are sufficiently similar for test results to be meaningful.
+8. Design promotion gates, approvals, rollbacks, and procedures for handling revoked artifacts.
 
-## 1. Build once, promote many
+## 1. Build Once, Promote Many
 
-### 1.1. Vấn đề khi build lại ở mỗi môi trường
+### 1.1. The Problem with Rebuilding in Each Environment
 
-Giả sử cùng source commit `abc123` được build ba lần:
+Suppose the same source commit `abc123` is built three times:
 
-| Môi trường | Cách làm | Rủi ro |
+| Environment | Approach | Risk |
 | --- | --- | --- |
-| Dev | CI build image `orders-api:dev` | Dependency hoặc base image có thể khác lần build sau |
-| Staging | Build lại từ commit `abc123` thành `orders-api:staging` | Binary không nhất thiết giống Dev dù source giống nhau |
-| Production | Build lần nữa thành `orders-api:prod` | Artifact chưa từng được kiểm thử đúng identity có thể chạy production |
+| Dev | CI builds image `orders-api:dev` | Dependencies or base image may differ in the next build |
+| Staging | Rebuilds from commit `abc123` as `orders-api:staging` | Binary is not guaranteed to match Dev even though source is the same |
+| Production | Builds again as `orders-api:prod` | An artifact never tested under that exact identity may run in production |
 
-Source commit giống nhau không chứng minh binary giống nhau. Build có thể phụ thuộc vào package registry thay đổi, base image tag mutable, compiler/toolchain, build timestamp, generated code, environment variable, network download hoặc script không deterministic. Một lỗi build chỉ xuất hiện ở Production có thể không tái hiện được trên artifact đã test ở Staging.
+The same source commit does not prove the same binary. Builds can depend on changing package registries, mutable base image tags, compilers/toolchains, build timestamps, generated code, environment variables, network downloads, or non-deterministic scripts. A build bug appearing only in Production might not be reproducible on the artifact tested in Staging.
 
-### 1.2. Quy trình build một lần
+### 1.2. Build-Once Workflow
 
-Một pipeline tốt có thể thực hiện:
+A sound pipeline can execute:
 
-1. Lấy source tại commit bất biến.
-2. Build artifact trong môi trường build được kiểm soát.
-3. Tạo image/package và tính digest/checksum.
-4. Chạy unit, integration, contract, security và performance test phù hợp.
-5. Tạo SBOM, provenance và chữ ký/attestation.
-6. Lưu artifact vào registry/repository có quyền và retention phù hợp.
-7. Promote đúng digest đã kiểm chứng sang Staging rồi Production.
-8. Thay cấu hình môi trường và desired state theo review, không build lại binary.
+1. Fetch source at an immutable commit.
+2. Build the artifact in a controlled build environment.
+3. Produce the image/package and compute its digest/checksum.
+4. Run appropriate unit, integration, contract, security, and performance tests.
+5. Generate an SBOM, provenance, and signatures/attestations.
+6. Store the artifact in a registry/repository with appropriate permissions and retention.
+7. Promote the exact verified digest to Staging and then Production.
+8. Change environment configuration and desired state under review, without rebuilding the binary.
 
 ```mermaid
 flowchart TD
-    A[Source commit bất biến] --> B[CI build một lần]
+    A[Immutable source commit] --> B[CI builds once]
     B --> C[Artifact + digest]
     C --> D[Tests, scans, SBOM, provenance, signature]
     D --> E{Artifact policy pass?}
-    E -- Không --> F[Reject / quarantine]
-    E -- Có --> G[Deploy Dev bằng cùng digest]
-    G --> H[Smoke và integration gate]
-    H --> I[Promote cùng digest lên Staging]
+    E -- No --> F[Reject / quarantine]
+    E -- Yes --> G[Deploy Dev with same digest]
+    G --> H[Smoke and integration gate]
+    H --> I[Promote same digest to Staging]
     I --> J[Acceptance / security / performance gate]
     J --> K[Approval + GitOps change]
-    K --> L[Promote cùng digest lên Production]
-    L --> M[Observe SLO và business checks]
+    K --> L[Promote same digest to Production]
+    L --> M[Observe SLOs and business checks]
 ```
 
-### 1.3. “Cùng artifact” có nghĩa gì?
+### 1.3. What Does "Same Artifact" Mean?
 
-Với container image, identity mạnh là OCI image digest, ví dụ:
+For container images, the strong identity is the OCI image digest, for example:
 
 ```text
 registry.example.com/commerce/orders-api@sha256:0123456789abcdef...
 ```
 
-Digest xác định nội dung manifest/image theo chuẩn registry; tag như `2.8.1`, `staging` hoặc `latest` chỉ là tên tham chiếu có thể bị thay đổi nếu registry cho phép. Tag hữu ích cho con người nhưng không nên là căn cứ duy nhất để xác định artifact production.
+A digest identifies the manifest/image content per registry standards; a tag such as `2.8.1`, `staging`, or `latest` is just a reference name that can be overwritten if the registry permits. Tags are useful for humans, but should not be the sole basis for identifying production artifacts.
 
-Với image đa kiến trúc, digest được promote có thể là OCI image index trỏ tới manifest riêng cho từng platform. Node `linux/amd64` và `linux/arm64` có thể chạy child manifest digest khác nhau dù cùng được tham chiếu bởi một index digest đã kiểm chứng. Khi đối chiếu, ghi declared index digest trong release record và xác minh platform manifest/imageID thuộc index đó; không mặc định chuỗi `imageID` phải giống hệt giữa mọi kiến trúc.
+For multi-architecture images, the promoted digest can be an OCI image index pointing to per-platform manifests. `linux/amd64` and `linux/arm64` nodes may run different child manifest digests even when referenced by a single verified index digest. When reconciling, record the declared index digest in the release record and verify that the platform manifest/`imageID` belongs to that index; do not assume the `imageID` string must be identical across all architectures.
 
-Với package, dùng package version bất biến và checksum. Với Helm chart, dùng chart package/version cùng checksum hoặc OCI digest. Với binary, lưu checksum và build metadata. Với static frontend, lưu bundle artifact và manifest/hash của các file. Mỗi loại artifact cần identity phù hợp với định dạng phân phối.
+For packages, use immutable package versions and checksums. For Helm charts, use chart package/version with checksum or OCI digest. For binaries, store checksums and build metadata. For static frontends, store the bundle artifact and file manifest/hashes. Every artifact type needs an identity matching its distribution format.
 
-### 1.4. Artifact và deployment configuration là hai thứ khác nhau
+### 1.4. Artifact and Deployment Configuration Are Two Different Things
 
-Promote cùng artifact không có nghĩa mọi giá trị cấu hình phải giống nhau. Ví dụ:
+Promoting the same artifact does not mean every configuration value must be identical. For example:
 
-- Dev dùng endpoint database Dev; Production dùng endpoint database Production.
-- Staging dùng payment sandbox; Production dùng payment provider thật.
-- Replica count, resource request/limit và autoscaling khác theo capacity.
-- Secret, certificate và identity binding riêng từng môi trường.
-- Feature flag có thể bật theo cohort hoặc môi trường.
+- Dev uses the Dev database endpoint; Production uses the Production database endpoint.
+- Staging uses a payment sandbox; Production uses the real payment provider.
+- Replica counts, resource requests/limits, and autoscaling vary by capacity.
+- Secrets, certificates, and identity bindings are specific to each environment.
+- Feature flags may be enabled per cohort or environment.
 
-Các khác biệt này phải được quản lý như deployment configuration có version, review và audit. Không nhúng secret hoặc URL môi trường vào binary để buộc phải build lại image cho từng nơi.
+These differences must be managed as versioned, reviewed, and audited deployment configuration. Do not bake secrets or environment URLs into binaries, forcing image rebuilds for each environment.
 
-## 2. Phân biệt source, build, artifact và deployment
+## 2. Distinguishing Source, Build, Artifact, and Deployment
 
-### 2.1. Các identity cần theo dõi
+### 2.1. Identities to Track
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 | --- | --- | --- |
-| Source revision | Trạng thái source code đã commit | Git SHA `abc123...` |
-| Build ID | Một lần thực thi pipeline build | `build-2026-0421` |
-| Artifact version | Tên/version dễ đọc | `orders-api:2.8.1` |
-| Artifact digest | Identity nội dung bất biến | `sha256:...` |
-| Provenance | Bằng chứng artifact được tạo từ source/build nào | Builder, source, parameters, timestamp |
-| SBOM | Danh mục component/dependency trong artifact | Package, version, license |
-| Deployment revision | Lần thay đổi desired state/workload | Kubernetes Deployment revision hoặc GitOps commit |
-| Release ID | Định danh lần phát hành xuyên môi trường | `rel-2026-04-21-03` |
+| Source revision | State of committed source code | Git SHA `abc123...` |
+| Build ID | One execution of the build pipeline | `build-2026-0421` |
+| Artifact version | Human-readable name/version | `orders-api:2.8.1` |
+| Artifact digest | Immutable content identity | `sha256:...` |
+| Provenance | Evidence of which source/build created the artifact | Builder, source, parameters, timestamp |
+| SBOM | Inventory of components/dependencies in the artifact | Package, version, license |
+| Deployment revision | A change to desired state/workload | Kubernetes Deployment revision or GitOps commit |
+| Release ID | Cross-environment release identifier | `rel-2026-04-21-03` |
 
-Một source commit có thể có nhiều build ID; một build có thể tạo nhiều artifact; một artifact digest có thể được triển khai nhiều lần với config khác nhau; một Deployment revision có thể thay đổi mà không đổi image. Release record cần liên kết các identity này.
+One source commit can have multiple build IDs; one build can produce multiple artifacts; one artifact digest can be deployed multiple times with different configs; one Deployment revision can change without changing the image. The release record must link these identities.
 
-### 2.2. Tag không thay thế digest
+### 2.2. Tags Do Not Replace Digests
 
-Ví dụ:
+Example:
 
 ```yaml
 image: registry.example.com/commerce/orders-api:2.8.1
 ```
 
-Nếu registry cho phép ghi đè tag, manifest trên có thể trỏ tới image khác ở lần pull sau. Khi cần pin chính xác, khai báo digest:
+If the registry allows overwriting tags, the manifest above could point to a different image on a subsequent pull. When exact pinning is required, declare the digest:
 
 ```yaml
 image: registry.example.com/commerce/orders-api@sha256:0123456789abcdef...
 ```
 
-Có thể giữ tag trong annotation hoặc release metadata để dễ đọc, nhưng workload production nên triển khai digest đã kiểm chứng hoặc dùng cơ chế admission policy xác minh tag được resolve thành digest cho phép.
+You can keep the tag in annotations or release metadata for readability, but production workloads should deploy verified digests or use an admission policy verifying that tags resolve to allowed digests.
 
-### 2.3. Build metadata cần liên kết được
+### 2.3. Linkable Build Metadata
 
-Build record tối thiểu nên có:
+A build record should at minimum include:
 
-- Repository và source commit.
-- Builder identity và pipeline definition/version.
-- Build parameters không chứa secret.
-- Base image digest và dependency lockfile.
-- Artifact digest và package version.
-- Test report, scan report và SBOM.
-- Provenance/attestation và chữ ký.
-- Thời điểm build và môi trường build.
+- Repository and source commit.
+- Builder identity and pipeline definition/version.
+- Non-secret build parameters.
+- Base image digest and dependency lockfile.
+- Artifact digest and package version.
+- Test reports, scan reports, and SBOM.
+- Provenance/attestations and signatures.
+- Build timestamp and build environment.
 
-Không đưa token, password, private key hoặc secret build argument vào provenance/log. Nếu build cần credential, dùng secret mount/short-lived identity và tránh lưu giá trị secret trong layer image.
+Do not place tokens, passwords, private keys, or secret build arguments into provenance/logs. If builds require credentials, use secret mounts/short-lived identities and avoid storing secret values inside image layers.
 
-## 3. Tạo artifact có thể tái lập và kiểm chứng
+## 3. Producing Reproducible and Verifiable Artifacts
 
-### 3.1. Kiểm soát build input
+### 3.1. Controlling Build Inputs
 
-Để giảm sai khác giữa các lần build:
+To reduce variance between builds:
 
-- Pin base image bằng digest thay vì tag mutable.
-- Dùng lockfile cho dependency và package manager.
-- Pin version compiler, SDK, builder image và plugin.
-- Tránh tải dependency không pin trực tiếp từ URL không kiểm soát.
-- Lưu generated artifact hoặc xác định rõ quy trình generate.
-- Kiểm soát build arguments và environment ảnh hưởng output.
-- Hạn chế network access trong build khi có thể.
-- Dùng builder pipeline có version và quyền rõ ràng.
+- Pin base images by digest instead of mutable tags.
+- Use lockfiles for dependencies and package managers.
+- Pin compiler, SDK, builder image, and plugin versions.
+- Avoid downloading unpinned dependencies directly from uncontrolled URLs.
+- Store generated artifacts or clearly define the generation process.
+- Control build arguments and environments affecting output.
+- Restrict network access during builds when possible.
+- Use a versioned builder pipeline with clear permissions.
 
-Reproducible build nghĩa là có thể tái tạo cùng output từ cùng input trong điều kiện đã xác định. Không phải mọi toolchain đều tạo binary bit-for-bit deterministic mặc định; cần kiểm thử và cấu hình nếu yêu cầu reproducibility. Dù vậy, build-once/promote-same-digest vẫn bảo đảm các môi trường nhận cùng artifact đã được kiểm chứng, kể cả khi build không hoàn toàn deterministic.
+Reproducible builds mean recreating the exact same output from the same inputs under defined conditions. Not all toolchains produce bit-for-bit deterministic binaries by default; test and configure if reproducibility is required. Even so, build-once/promote-same-digest still ensures environments receive the same verified artifact even when builds are not fully deterministic.
 
-### 3.2. Multi-stage container build
+### 3.2. Multi-Stage Container Builds
 
-Ví dụ Dockerfile minh họa:
+Illustrative Dockerfile example:
 
 ```dockerfile
 FROM golang:1.24@sha256:<pinned-builder-digest> AS build
@@ -171,249 +171,249 @@ USER nonroot:nonroot
 ENTRYPOINT ["/orders-api"]
 ```
 
-Digest trong ví dụ là placeholder, cần thay bằng digest đã xác minh từ registry thực tế. Multi-stage build giữ toolchain ở stage build và chỉ đưa binary/runtime cần thiết vào image cuối. Không copy `.env`, credential, kubeconfig hoặc file build tạm vào final image.
+Digests in the example are placeholders and must be replaced with verified digests from a real registry. Multi-stage builds keep the toolchain in the build stage and place only the needed binary/runtime into the final image. Do not copy `.env`, credentials, kubeconfigs, or temporary build files into the final image.
 
-### 3.3. Artifact không nên chứa cấu hình môi trường
+### 3.3. Artifacts Should Not Contain Environment Configuration
 
-Không nên tạo `orders-api-dev`, `orders-api-staging` và `orders-api-prod` chỉ khác nhau ở endpoint hoặc secret. Cách này làm ba digest khác nhau và phá nguyên tắc promote cùng artifact.
+Do not create `orders-api-dev`, `orders-api-staging`, and `orders-api-prod` differing only in endpoints or secrets. That produces three different digests and breaks the principle of promoting the same artifact.
 
-Thay vào đó, đọc config từ environment variable, mounted config, secret manager hoặc service discovery. Cần có schema/config validation khi khởi động để phát hiện thiếu key hoặc giá trị sai trước khi nhận traffic.
+Instead, read config from environment variables, mounted configs, secret managers, or service discovery. Startup schema/config validation is needed to detect missing keys or invalid values before receiving traffic.
 
-### 3.4. Tách build-time và runtime configuration
+### 3.4. Separating Build-Time and Runtime Configuration
 
-Build-time configuration có thể ảnh hưởng nội dung artifact: compiler flags, feature compile-time, dependency selection, static frontend public API base URL được bake vào bundle. Nếu các giá trị này thay đổi theo môi trường, bundle sẽ khác và không còn cùng artifact.
+Build-time configuration can affect artifact content: compiler flags, compile-time features, dependency selection, or static frontend public API base URLs baked into bundles. If these values change by environment, the bundle will differ and will no longer be the same artifact.
 
-Ưu tiên runtime configuration nếu kiến trúc cho phép. Với frontend tĩnh không thể đọc runtime env trực tiếp, có thể dùng một config document được phục vụ riêng lúc khởi chạy; document đó được version, kiểm soát và ghi trong release record. Nếu bắt buộc build khác nhau vì kiến trúc, cần ghi rõ đó là artifact khác và kiểm thử đúng artifact cho từng môi trường; không tuyên bố là promote cùng binary.
+Prefer runtime configuration if the architecture allows. For static frontends unable to read runtime env directly, a separately served config document at startup can be used; that document is versioned, controlled, and recorded in the release record. If separate builds are architecturally mandatory, clearly document them as distinct artifacts and test the right artifact for each environment; do not claim to promote the same binary.
 
-## 4. Kiểm chứng artifact trước khi promote
+## 4. Verifying Artifacts Before Promotion
 
-### 4.1. Test trên đúng digest
+### 4.1. Testing on the Exact Digest
 
-Test report cần liên kết với artifact digest, không chỉ source commit. Ví dụ, CI build image `sha256:abc...`, sau đó test container đúng digest này. Nếu sau test có bước rebuild image hoặc thay layer, kết quả test trước không còn chứng minh artifact mới.
+Test reports must link to the artifact digest, not just the source commit. For example, CI builds image `sha256:abc...` and then tests containers running that exact digest. If there is an image rebuild or layer change after testing, previous test results no longer prove the new artifact.
 
-Các nhóm test thường gồm:
+Test categories usually include:
 
-- Unit và static analysis.
-- Integration với database, cache, queue và service dependency.
-- Contract/API compatibility.
-- End-to-end/smoke trên luồng nghiệp vụ chính.
-- Security scan, dependency/license scan và secret scan.
-- Container/image configuration scan.
-- Performance/load test với workload đại diện.
-- Migration test, backfill và rollback compatibility.
-- Business invariant và reconciliation checks.
+- Unit tests and static analysis.
+- Integration tests with databases, caches, queues, and service dependencies.
+- Contract/API compatibility tests.
+- End-to-end/smoke tests on key business flows.
+- Security scans, dependency/license scans, and secret scans.
+- Container/image configuration scans.
+- Performance/load tests with representative workloads.
+- Migration tests, backfills, and rollback compatibility.
+- Business invariants and reconciliation checks.
 
-Test nào bắt buộc phụ thuộc risk profile và release policy. Kết quả skipped hoặc không có bằng chứng phải được thể hiện là chưa xác minh, không tự động coi là pass.
+Which tests are mandatory depends on the risk profile and release policy. Skipped results or missing evidence must be represented as unverified, not automatically treated as passing.
 
 ### 4.2. SBOM
 
-Software Bill of Materials (SBOM) liệt kê component và dependency có trong artifact. SBOM giúp:
+A Software Bill of Materials (SBOM) lists components and dependencies inside an artifact. An SBOM helps:
 
-- Xác định artifact có chứa package bị ảnh hưởng bởi CVE không.
-- Phân tích tác động của license hoặc dependency bị thu hồi.
-- So sánh dependency giữa các release.
-- Hỗ trợ audit và incident response.
+- Determine whether an artifact contains a package affected by a CVE.
+- Analyze the impact of licenses or revoked dependencies.
+- Compare dependencies across releases.
+- Support audits and incident response.
 
-SBOM phải được gắn với digest cụ thể. Nếu artifact thay đổi, SBOM cũ không còn đại diện cho nội dung mới. Các định dạng phổ biến gồm SPDX và CycloneDX; chọn format phù hợp với toolchain và consumer.
+The SBOM must be tied to a specific digest. If the artifact changes, the old SBOM no longer represents the new content. Common formats include SPDX and CycloneDX; choose a format compatible with your toolchain and consumers.
 
-### 4.3. Provenance và attestation
+### 4.3. Provenance and Attestation
 
-Provenance ghi nhận artifact được build từ source nào, bởi builder nào và với các tham số nào. Attestation là tuyên bố có thể xác minh về artifact hoặc quy trình tạo artifact, ví dụ test đã chạy hoặc policy đã đạt.
+Provenance records which source an artifact was built from, by which builder, and with which parameters. An attestation is a verifiable statement about an artifact or its creation process, such as tests executed or policies passed.
 
-Một policy promotion có thể yêu cầu:
+A promotion policy might require:
 
-- Provenance từ builder/identity được tin cậy.
-- Source repository và branch/tag được phép.
-- Build pipeline đã qua review.
-- SBOM có mặt và scan không vi phạm policy.
-- Test attestation gắn đúng digest.
-- Chữ ký artifact/attestation hợp lệ.
+- Provenance from a trusted builder/identity.
+- Allowed source repository and branch/tag.
+- Reviewed build pipeline.
+- SBOM present and scans free of policy violations.
+- Test attestation bound to the exact digest.
+- Valid artifact/attestation signatures.
 
-Không tin provenance chỉ vì file JSON tồn tại. Cần xác minh chữ ký, signer identity, subject digest và builder identity theo trust policy.
+Do not trust provenance merely because a JSON file exists. Verify the signature, signer identity, subject digest, and builder identity against trust policies.
 
-### 4.4. Ký và xác minh image
+### 4.4. Signing and Verifying Images
 
-Ví dụ với Cosign minh họa:
+Illustrative example with Cosign:
 
 ```bash
-# Ký image theo digest sau khi build và kiểm thử
+# Sign image by digest after building and testing
 cosign sign --key cosign.key \
   registry.example.com/commerce/orders-api@sha256:<digest>
 
-# Xác minh chữ ký bằng public key đã tin cậy
+# Verify signature using trusted public key
 cosign verify --key cosign.pub \
   registry.example.com/commerce/orders-api@sha256:<digest>
 ```
 
-Trong production, ưu tiên keyless signing hoặc KMS/HSM/secret manager phù hợp với hệ thống identity và policy của tổ chức. Không lưu private key trong repository hoặc container image. Cú pháp và trust model phụ thuộc phiên bản Cosign/cấu hình; xác minh signer, issuer và subject theo policy, không chỉ kiểm tra command exit code.
+In production, prefer keyless signing or KMS/HSM/secret managers aligned with the organization's identity system and policies. Do not store private keys in repositories or container images. Syntax and trust models depend on Cosign version/configuration; verify signer, issuer, and subject per policy, not just command exit codes.
 
-### 4.5. Admission policy
+### 4.5. Admission Policy
 
-Kubernetes admission policy có thể từ chối Pod nếu:
+A Kubernetes admission policy can reject Pods if:
 
-- Image không được pin bằng digest theo policy.
-- Digest không có chữ ký hợp lệ.
-- Provenance thiếu hoặc builder không nằm trong allowlist.
-- Artifact có critical vulnerability chưa được chấp nhận.
-- Namespace production không được phép dùng registry ngoài danh sách.
+- The image is not pinned by digest per policy.
+- The digest lacks a valid signature.
+- Provenance is missing or the builder is not on the allowlist.
+- The artifact has an unaccepted critical vulnerability.
+- Production namespaces are not allowed to use registries outside an approved list.
 
-Admission control là lớp bảo vệ khi deploy; nó không thay thế CI test hoặc approval. Cần có quy trình cập nhật trust roots, xử lý key rotation và break-glass có audit.
+Admission control is a deployment-time safeguard; it does not replace CI tests or approvals. Processes are needed to update trust roots, handle key rotation, and audit break-glass exceptions.
 
-## 5. Promote artifact qua Dev, Staging và Production
+## 5. Promoting Artifacts Through Dev, Staging, and Production
 
-### 5.1. Dev: kiểm tra tích hợp sớm
+### 5.1. Dev: Early Integration Checks
 
-Dev thường dùng để:
+Dev is typically used to:
 
-- Kiểm tra image có khởi động với config môi trường không.
-- Xác minh kết nối service, database, cache và queue.
-- Chạy smoke/integration test nhanh.
-- Phát hiện lỗi wiring, permission và network policy.
-- Kiểm tra migration ở dữ liệu thử nghiệm.
+- Check whether the image starts with environment configuration.
+- Verify connectivity to services, databases, caches, and queues.
+- Run fast smoke/integration tests.
+- Catch wiring, permission, and network policy errors.
+- Test migrations on test data.
 
-Dev có thể không giống Production về scale, nhưng vẫn phải dùng cùng artifact digest. Nếu Dev yêu cầu build lại vì khác endpoint hoặc secret, hãy kiểm tra cách tách config.
+Dev may not match Production in scale, yet it must still use the same artifact digest. If Dev requires rebuilding due to different endpoints or secrets, inspect how config is separated.
 
-### 5.2. Staging: kiểm chứng gần Production
+### 5.2. Staging: Production-Like Verification
 
-Staging nên gần Production về:
+Staging should resemble Production in:
 
-- Kubernetes/cloud version và admission policy.
-- Ingress, service mesh, DNS, network policy và identity.
-- Database engine/version, schema và migration path.
-- Cache/queue topology và client behavior.
-- Resource requests/limits, autoscaling và deployment strategy.
-- Observability, alert và quality gate.
+- Kubernetes/cloud versions and admission policies.
+- Ingress, service mesh, DNS, network policies, and identities.
+- Database engine/version, schema, and migration path.
+- Cache/queue topology and client behavior.
+- Resource requests/limits, autoscaling, and deployment strategy.
+- Observability, alerts, and quality gates.
 
-Staging không nhất thiết có cùng quy mô hoặc dữ liệu production. Dùng dữ liệu synthetic/masked và workload đại diện; bảo đảm không sao chép PII trái policy. Staging khác Production quá nhiều sẽ làm giảm giá trị của test.
+Staging need not have the exact same scale or production data. Use synthetic/masked data and representative workloads; ensure PII is not copied in violation of policy. If Staging differs too greatly from Production, the value of testing decreases.
 
-### 5.3. Production: promote có kiểm soát
+### 5.3. Production: Controlled Promotion
 
-Trước khi promote:
+Before promoting:
 
-1. Xác minh đúng digest đã test ở Staging.
-2. Kiểm tra signature, provenance, SBOM và vulnerability policy.
-3. Xác nhận integration/acceptance/performance gate.
-4. Review cấu hình production, secret reference, resource và routing.
-5. Xác minh migration tương thích và rollback constraint.
-6. Có approval theo risk/ownership policy.
-7. Cập nhật GitOps desired state trỏ tới cùng digest.
-8. Theo dõi rollout, SLO, business invariant và quality gate.
+1. Verify the exact digest tested in Staging.
+2. Check signatures, provenance, SBOM, and vulnerability policies.
+3. Confirm integration/acceptance/performance gates.
+4. Review production configuration, secret references, resources, and routing.
+5. Verify migration compatibility and rollback constraints.
+6. Obtain approval per risk/ownership policy.
+7. Update GitOps desired state pointing to the same digest.
+8. Monitor rollout, SLOs, business invariants, and quality gates.
 
-### 5.4. Cùng digest, khác deployment revision
+### 5.4. Same Digest, Different Deployment Revisions
 
-Dev, Staging và Production có thể có Deployment revision khác nhau vì values, replica count, config reference, labels hoặc routing khác nhau. Điều đó không vi phạm nguyên tắc cùng artifact nếu container image/package digest giống nhau và mọi khác biệt cấu hình được ghi nhận.
+Dev, Staging, and Production can have different Deployment revisions because values, replica counts, config references, labels, or routing differ. That does not violate the same-artifact principle if the container image/package digest is identical and every configuration difference is recorded.
 
-Release record nên có bảng:
+A release record should include a table:
 
-| Environment | Artifact digest | Config revision | Deployment revision | Gate |
+| Environment | Artifact Digest | Config Revision | Deployment Revision | Gate |
 | --- | --- | --- | --- | --- |
 | Dev | `sha256:abc...` | `dev-config-42` | `rev-18` | Integration pass |
 | Staging | `sha256:abc...` | `staging-config-16` | `rev-31` | Acceptance pass |
 | Production | `sha256:abc...` | `prod-config-27` | `rev-54` | Approved + Canary pass |
 
-Digest trong bảng phải là cùng một giá trị thực tế. Các giá trị config/revision là ví dụ; cần ghi lại từ hệ thống triển khai.
+The digests in the table must be the exact same actual value. Config/revision values are examples and must be recorded from the deployment system.
 
-## 6. Quản lý cấu hình và secret theo môi trường
+## 6. Managing Environment Configurations and Secrets
 
-### 6.1. Configuration as code
+### 6.1. Configuration as Code
 
-Lưu cấu hình không nhạy cảm theo môi trường trong repository hoặc config store có version:
+Store non-sensitive environment configuration in a versioned repository or config store:
 
-- Replica count, resource request/limit và autoscaling.
-- Service endpoint và feature flag default.
-- Timeout, retry, connection pool và rate limit.
-- Ingress, routing weight, network policy và service account.
-- Observability sampling và alert threshold.
+- Replica counts, resource requests/limits, and autoscaling.
+- Service endpoints and default feature flags.
+- Timeouts, retries, connection pools, and rate limits.
+- Ingress, routing weights, network policies, and service accounts.
+- Observability sampling and alert thresholds.
 
-Mọi thay đổi production cần review, diff và audit. Không dùng một file values chứa tất cả môi trường mà không có kiểm soát quyền; có thể tách folder/branch hoặc repository theo policy.
+All production changes require review, diffing, and auditing. Do not keep one values file containing all environments without access control; separate folders/branches or repositories per policy.
 
-### 6.2. Secret management
+### 6.2. Secret Management
 
-Secret nên được cung cấp từ secret manager hoặc cơ chế mã hóa được phê duyệt. GitOps repository không nên chứa secret plaintext. Các lựa chọn có thể gồm:
+Secrets should be provided by a secret manager or an approved encryption mechanism. GitOps repositories should not hold plaintext secrets. Options can include:
 
-- External Secrets Operator kết nối secret manager.
+- External Secrets Operator connected to a secret manager.
 - Secrets Store CSI Driver.
-- Sealed Secrets hoặc SOPS với key management phù hợp.
-- Cloud workload identity để tránh lưu credential dài hạn.
+- Sealed Secrets or SOPS with proper key management.
+- Cloud workload identity to avoid storing long-lived credentials.
 
-Secret reference có thể khác theo môi trường nhưng cần cùng schema/contract. Ghi secret version/reference ID nếu policy cho phép; không ghi secret value vào log, annotation, provenance hoặc release note.
+Secret references may vary by environment, but must share the same schema/contract. Record secret version/reference IDs if allowed by policy; do not write secret values into logs, annotations, provenance, or release notes.
 
-### 6.3. Config validation trước khi nhận traffic
+### 6.3. Config Validation Before Serving Traffic
 
-Ứng dụng cần validate config khi startup:
+Applications should validate config at startup:
 
-- Key bắt buộc có mặt.
-- Kiểu dữ liệu và range hợp lệ.
-- URL/endpoint thuộc môi trường đúng.
-- Timeout/retry không vượt budget.
-- Feature flag và mode tương thích với schema.
-- Identity có quyền tối thiểu cần thiết.
+- Required keys are present.
+- Data types and ranges are valid.
+- URLs/endpoints belong to the right environment.
+- Timeouts/retries do not exceed budgets.
+- Feature flags and modes are schema-compatible.
+- Identity holds the minimum required permissions.
 
-Config sai nên làm startup/readiness fail có thông báo an toàn và rõ nguyên nhân. Không để ứng dụng khởi động Ready rồi mới phát hiện production endpoint đang trỏ nhầm sang Staging.
+Invalid config should fail startup/readiness with safe and clear error messages. Do not let an application start Ready only to discover later that a production endpoint is mispointed at Staging.
 
-### 6.4. Config drift
+### 6.4. Config Drift
 
-Config drift xảy ra khi cấu hình thực tế khác desired state hoặc khác release record. Nguyên nhân có thể là sửa tay, controller không sync, secret rotation, default chart thay đổi hoặc operator tự mutate resource.
+Config drift happens when actual configuration differs from desired state or from the release record. Causes can include manual edits, failed controller syncs, secret rotations, changing chart defaults, or operators mutating resources.
 
-Theo dõi:
+Track:
 
-- Git commit/values revision đã promote.
+- Promoted Git commit/values revision.
 - Live manifest diff.
-- ConfigMap/Secret version hoặc checksum.
-- Admission mutation và controller reconciliation.
-- Manual change/audit event.
+- ConfigMap/Secret versions or checksums.
+- Admission mutations and controller reconciliations.
+- Manual change/audit events.
 
-Không giả định cùng image digest nghĩa là môi trường giống nhau. Cấu hình sai có thể khiến cùng artifact hoạt động khác nhau.
+Do not assume the same image digest means identical environments. Misconfiguration can cause the same artifact to behave differently.
 
-## 7. GitOps: promote bằng thay đổi desired state
+## 7. GitOps: Promoting by Changing Desired State
 
-### 7.1. Git là nguồn desired state
+### 7.1. Git as the Desired-State Source
 
-Trong GitOps, repository chứa mô tả trạng thái mong muốn của cluster. Controller như Argo CD hoặc Flux quan sát repository và reconcile cluster để khớp desired state. Promotion thường là thay đổi image digest/config reference trong Git, được review và merge theo quy trình.
+In GitOps, a repository contains the description of the cluster's desired state. Controllers such as Argo CD or Flux watch the repository and reconcile the cluster to match desired state. Promotion typically means changing the image digest/config reference in Git, reviewed and merged per procedure.
 
-Điều này tạo audit trail:
+This creates an audit trail:
 
-- Ai thay đổi artifact/config?
-- Commit nào được review/approve?
-- Môi trường nào đã được promote?
-- Controller sync lúc nào và trạng thái ra sao?
-- Live cluster có drift không?
+- Who changed the artifact/config?
+- Which commit was reviewed/approved?
+- Which environment was promoted?
+- When did the controller sync and what was the status?
+- Does the live cluster have drift?
 
-### 7.2. Không sửa live cluster rồi quên Git
+### 7.2. Do Not Edit the Live Cluster and Forget Git
 
-Nếu thay image bằng `kubectl set image` nhưng Git vẫn khai báo digest cũ, GitOps controller có thể reconcile ngược lại. Với sự cố khẩn cấp, có thể dùng break-glass theo policy nhưng cần cập nhật Git desired state ngay sau đó và lưu audit. Trạng thái cuối phải thống nhất giữa Git và cluster.
+If an image is changed via `kubectl set image` while Git still declares the old digest, the GitOps controller may reconcile it back. During emergencies, break-glass may be used per policy, but Git desired state must be updated immediately afterward with an audit trail. Final state must remain consistent between Git and the cluster.
 
-### 7.3. Promotion qua Pull Request
+### 7.3. Promotion via Pull Request
 
-Một cách triển khai:
+One implementation pattern:
 
-1. CI tạo artifact digest và release metadata.
-2. CI cập nhật file môi trường Dev trỏ tới digest mới.
-3. Sau khi gate Dev pass, tạo PR cập nhật Staging với cùng digest.
-4. Sau acceptance/security/performance gate, tạo PR Production với cùng digest.
-5. Reviewer kiểm tra digest, config diff, migration và rollout plan.
-6. Merge commit; GitOps controller sync cluster.
-7. Ghi lại sync result và quality gate sau deploy.
+1. CI generates the artifact digest and release metadata.
+2. CI updates the Dev environment file to point to the new digest.
+3. After Dev gates pass, open a PR updating Staging with the same digest.
+4. After acceptance/security/performance gates, open a Production PR with the same digest.
+5. Reviewers inspect the digest, config diff, migrations, and rollout plan.
+6. Merge the commit; the GitOps controller syncs the cluster.
+7. Record sync results and post-deploy quality gates.
 
-CI có thể tự mở PR hoặc tạo release manifest; quyền merge/approve vẫn tuân thủ policy. Tránh để một job có credential rộng tự thay production desired state mà không có audit/approval phù hợp.
+CI can open PRs or generate release manifests automatically; merge/approval permissions still adhere to policy. Avoid letting a job with broad credentials alter production desired state without proper audit/approval.
 
-### 7.4. GitOps sync và health status
+### 7.4. GitOps Sync vs. Health Status
 
-Sync thành công chỉ chứng minh controller đã áp dụng desired state ở mức nó quản lý; không chứng minh ứng dụng đáp ứng SLO hoặc dữ liệu nghiệp vụ đúng. Cần quan sát:
+Successful sync only proves the controller applied desired state at the layer it manages; it does not prove the application meets SLOs or business data is correct. Observe:
 
 - Controller sync/health status.
-- Pod readiness/startup/restart.
-- Rollout progress và endpoint routing.
-- Error/latency/saturation theo version.
-- Business checks và migration status.
+- Pod readiness/startup/restarts.
+- Rollout progress and endpoint routing.
+- Errors/latency/saturation by version.
+- Business checks and migration status.
 
-Có thể dùng progressive delivery controller phối hợp với GitOps để điều khiển Canary/Blue-Green. Xác định rõ controller nào sở hữu traffic weight và cách pause/rollback để tránh hai hệ thống cùng sửa trạng thái.
+A progressive delivery controller can be paired with GitOps to drive Canary/Blue-Green. Clearly define which controller owns traffic weights and how pausing/rolling back works so two systems do not mutate state simultaneously.
 
-## 8. Cấu trúc repository và manifest tham khảo
+## 8. Reference Repository Structure and Manifests
 
-### 8.1. Tách artifact khỏi values
+### 8.1. Separating Artifacts from Values
 
-Một cấu trúc minh họa:
+An illustrative layout:
 
 ```text
 deploy/
@@ -433,11 +433,11 @@ deploy/
       values.yaml
 ```
 
-`base` mô tả workload chung; overlay chỉ chứa cấu hình khác theo môi trường. Cần review để tránh overlay vô tình thay image digest hoặc thay behavior quan trọng mà không có gate.
+`base` describes common workloads; overlays contain only per-environment differences. Review carefully so overlays do not accidentally alter image digests or critical behaviors without a gate.
 
-### 8.2. Kustomize image digest
+### 8.2. Kustomize Image Digest
 
-Ví dụ `kustomization.yaml` của một overlay:
+Example `kustomization.yaml` for an overlay:
 
 ```yaml
 apiVersion: kustomize.config.k8s.io/v1beta1
@@ -449,9 +449,9 @@ images:
     digest: sha256:0123456789abcdef...
 ```
 
-Digest phải được lấy từ release artifact record, không tự tạo từ tag. Kustomize version và schema có thể ảnh hưởng cách render; nên render manifest trong CI rồi review diff.
+The digest must come from the release artifact record, not be derived independently from a tag. Kustomize versions and schemas can affect rendering; render manifests in CI and review the diff.
 
-### 8.3. Deployment manifest dùng image digest
+### 8.3. Deployment Manifest Using an Image Digest
 
 ```yaml
 apiVersion: apps/v1
@@ -479,169 +479,169 @@ spec:
                 name: orders-api-runtime-config
 ```
 
-Manifest không chứa secret value. ConfigMap nên có version/checksum để thay đổi config tạo rollout có chủ đích; secret được inject từ nguồn quản lý phù hợp. Annotation release ID/source revision hỗ trợ điều tra nhưng không thay thế digest và provenance verification.
+The manifest contains no secret values. ConfigMaps should have versions/checksums so config changes trigger intentional rollouts; secrets are injected from appropriate managed sources. Release ID/source revision annotations aid investigation but do not replace digest and provenance verification.
 
-### 8.4. Render và diff trước khi sync
+### 8.4. Render and Diff Before Syncing
 
-Trước khi promote, render manifest với đúng chart/Kustomize version và values của môi trường đích. Review diff gồm:
+Before promoting, render manifests with the exact chart/Kustomize version and target environment values. Review the diff covering:
 
-- Image digest có giữ nguyên không?
-- Replica/resource/autoscaling có phù hợp không?
-- Service account, RBAC và network policy có thay đổi không?
-- Secret reference có trỏ đúng môi trường không?
-- Ingress/traffic weight/probe có thay đổi không?
-- Migration Job/Hook có được chạy đúng thứ tự không?
+- Did the image digest stay the same?
+- Are replicas/resources/autoscaling appropriate?
+- Did service accounts, RBAC, and network policies change?
+- Do secret references point to the right environment?
+- Did ingress/traffic weights/probes change?
+- Will migration Jobs/Hooks run in the proper order?
 
-Một PR chỉ thay digest nhưng chart version hoặc base manifest cũng thay đổi có thể tạo nhiều thay đổi ngoài ý muốn. Tách change nếu cần để review và rollback dễ hơn.
+A PR meant only to update a digest that also changes chart versions or base manifests can introduce unintended changes. Split changes when needed to simplify review and rollback.
 
-## 9. CI/CD pipeline và promotion gate
+## 9. CI/CD Pipelines and Promotion Gates
 
-### 9.1. Giai đoạn CI
+### 9.1. CI Stages
 
-Một pipeline tham khảo:
+A reference pipeline:
 
-| Stage | Công việc | Output/bằng chứng |
+| Stage | Work | Output/Evidence |
 | --- | --- | --- |
-| Source | Checkout commit, kiểm tra branch/protection | Commit SHA, source metadata |
-| Verify | Lint, unit test, static analysis | Test/lint report |
-| Build | Build package/image một lần | Artifact digest |
-| Inspect | SBOM, vulnerability/license/secret scan | Scan report, SBOM |
-| Attest | Provenance, signature, test attestation | Signed attestations |
-| Integration | Test đúng artifact với dependency test | Integration/contract report |
-| Publish | Push vào registry có immutable policy | Registry reference + digest |
-| Release record | Liên kết artifact, test, source và release ID | Release manifest |
+| Source | Checkout commit, verify branch/protection | Commit SHA, source metadata |
+| Verify | Lint, unit tests, static analysis | Test/lint reports |
+| Build | Build package/image once | Artifact digest |
+| Inspect | SBOM, vulnerability/license/secret scans | Scan reports, SBOM |
+| Attest | Provenance, signature, test attestations | Signed attestations |
+| Integration | Test the exact artifact with test dependencies | Integration/contract reports |
+| Publish | Push to a registry with immutable policy | Registry reference + digest |
+| Release record | Link artifact, tests, source, and release ID | Release manifest |
 
-Thứ tự publish có thể khác theo hệ thống; có thể push trước rồi test bằng digest trong registry. Điều quan trọng là mọi test/attestation phải trỏ đúng digest cuối cùng được promote.
+Publish order may vary by system; you may push first and then test using the digest in the registry. What matters is that every test/attestation points to the final promoted digest.
 
-### 9.2. Giai đoạn CD/promotion
+### 9.2. CD/Promotion Stages
 
-| Môi trường | Gate tiêu biểu | Hành động sau khi pass |
+| Environment | Typical Gates | Post-Pass Action |
 | --- | --- | --- |
-| Dev | Startup, smoke, integration và permission | Cho phép tạo promotion request lên Staging |
-| Staging | Contract, E2E, acceptance, performance, migration rehearsal | Tạo PR/approval cho Production |
-| Production | Approval, policy verification, capacity, rollout plan | Deploy Canary/Blue-Green/Rolling theo risk |
-| Post-deploy | SLO, business invariant, error/latency, reconciliation | Promote hoàn tất hoặc pause/rollback |
+| Dev | Startup, smoke, integration, and permissions | Allow creating a Staging promotion request |
+| Staging | Contract, E2E, acceptance, performance, migration rehearsal | Create PR/approval for Production |
+| Production | Approval, policy verification, capacity, rollout plan | Deploy Canary/Blue-Green/Rolling per risk |
+| Post-deploy | SLOs, business invariants, error/latency, reconciliation | Complete promotion or pause/rollback |
 
-Không phải test nào cũng phải chạy lại toàn bộ ở mọi môi trường. Tuy nhiên, mỗi bước cần bằng chứng phù hợp với môi trường và cùng artifact identity.
+Not every test must be re-run in full in every environment. However, each step requires evidence suited to that environment and tied to the same artifact identity.
 
-### 9.3. Promotion không phải copy tag tùy tiện
+### 9.3. Promotion Is Not Arbitrary Tag Copying
 
-Một số registry hỗ trợ copy artifact giữa repository/registry. Khi copy, cần xác minh digest giữ nguyên và signature/attestation vẫn liên kết đúng subject. Nếu registry chuyển đổi manifest hoặc tạo artifact mới, digest có thể thay đổi; lúc đó phải xem đây là artifact mới và xác minh lại theo policy.
+Some registries support copying artifacts between repositories/registries. When copying, verify that the digest remains identical and signatures/attestations still bind to the right subject. If a registry converts manifests or creates a new artifact, the digest may change; in that case, treat it as a new artifact and re-verify per policy.
 
-Thường có thể giữ một registry trung tâm và cấp quyền pull theo môi trường. Nếu cần replicate sang registry vùng/air-gapped, dùng cơ chế replication giữ nguyên OCI content và kiểm tra digest sau khi nhận.
+Often a central registry can be maintained with pull permissions granted per environment. If replication to regional/air-gapped registries is required, use replication mechanisms that preserve OCI content and verify the digest upon receipt.
 
-### 9.4. Không build lại trong deploy stage
+### 9.4. Do Not Rebuild in Deploy Stages
 
-Deploy stage nên nhận artifact reference đã có từ CI. Tránh:
+Deploy stages should receive the existing artifact reference from CI. Avoid:
 
-- Chạy `docker build` lần nữa khi deploy Staging/Production.
-- Dùng `latest` để lấy image mới nhất.
-- Chạy script download binary mới từ URL mutable trong init container.
-- Cài package không pin lúc Pod khởi động.
-- Dùng Helm hook để compile/build lại ứng dụng.
+- Running `docker build` again during Staging/Production deployment.
+- Using `latest` to fetch the newest image.
+- Running scripts that download new binaries from mutable URLs in init containers.
+- Installing unpinned packages at Pod startup.
+- Using Helm hooks to recompile/rebuild the application.
 
-Nếu môi trường đích cần biến đổi artifact, ví dụ frontend bundle substitution hoặc binary patch, hãy xem xét lại thiết kế; transformation phải được coi là bước tạo artifact mới, được kiểm thử, ký và ghi nhận riêng.
+If the target environment requires transforming the artifact—such as frontend bundle substitution or binary patching—reconsider the design; transformations must be treated as creating a new artifact that is separately tested, signed, and recorded.
 
-### 9.5. Cùng artifact trong từng deployment strategy
+### 9.5. Same Artifact Across Deployment Strategies
 
-Nguyên tắc build-once/promote-same-digest áp dụng cho cả bốn chiến lược; cách chuyển traffic và cách giữ release record khác nhau:
+The build-once/promote-same-digest principle applies to all four strategies; traffic shifting and release record tracking differ:
 
-| Chiến lược | Cách dùng artifact đã kiểm chứng | Gate và bằng chứng cần lưu |
+| Strategy | Using the Verified Artifact | Gates and Evidence to Store |
 | --- | --- | --- |
-| Recreate | Dừng workload cũ rồi triển khai digest đã promote; có thể có khoảng gián đoạn khi Pod mới khởi động | Ghi digest trước/sau, thời gian không có endpoint, startup/readiness và smoke test sau khi mở traffic |
-| Rolling Update | Thay Pod từng phần; ReplicaSet cũ và mới có thể cùng chạy nhưng Pod mới dùng đúng digest đã promote | Ghi digest từng ReplicaSet, rollout revision, readiness, error/latency theo version và compatibility trong giai đoạn hai version cùng tồn tại |
-| Blue-Green | Deploy cùng digest vào slot Green, kiểm tra rồi chuyển routing từ Blue sang Green | Ghi slot, digest, config revision, traffic cutover, health/quality gate và khả năng Blue đọc dữ liệu sau cutover để rollback |
-| Canary | Dùng digest candidate đã kiểm chứng cho nhóm Pod/route/cohort nhỏ trước khi tăng traffic | Ghi digest, traffic weight thực tế, sample floor, observation window, error/latency và business guardrail ở mỗi lần promotion |
+| Recreate | Stop old workload then deploy promoted digest; downtime may occur while new Pods start | Record before/after digests, duration with zero endpoints, startup/readiness, and post-traffic smoke tests |
+| Rolling Update | Replace Pods incrementally; old and new ReplicaSets may coexist while new Pods use promoted digest | Record digest per ReplicaSet, rollout revision, readiness, per-version error/latency, and mixed-version compatibility |
+| Blue-Green | Deploy same digest into Green slot, verify, then switch routing from Blue to Green | Record slot, digest, config revision, traffic cutover, health/quality gates, and Blue's ability to read post-cutover data for rollback |
+| Canary | Use verified candidate digest for a small Pod/route/cohort group before increasing traffic | Record digest, actual traffic weight, sample floor, observation window, error/latency, and business guardrails at each promotion |
 
-Không build riêng một image “canary” hoặc “production” chỉ để đổi routing. Canary/Blue-Green là cách triển khai và phân phối traffic; chúng không phải lý do tạo binary khác sau khi test. Nếu cần thay config hoặc feature flag theo stage, version hóa thay đổi đó và ghi vào release record.
+Do not build a separate "canary" or "production" image just to alter routing. Canary/Blue-Green are deployment and traffic distribution strategies; they are not reasons to produce a different binary after testing. If configs or feature flags must change per stage, version those changes and record them in the release record.
 
-## 10. Migration và dữ liệu trong promotion
+## 10. Migrations and Data During Promotion
 
-### 10.1. Cùng image không có nghĩa schema giống nhau
+### 10.1. Same Image Does Not Mean Same Schema
 
-Database schema có thể được quản lý theo migration và môi trường có thể đang ở version khác nhau. Một artifact được test ở Staging nhưng Production có dữ liệu lớn hơn, transaction dài hơn hoặc extension/version khác. Vì vậy:
+Database schemas can be managed via migrations, and environments may be at different versions. An artifact tested in Staging may encounter larger data, longer transactions, or different extensions/versions in Production. Therefore:
 
-- Migration phải version hóa và checksum.
-- Kiểm thử trên schema/data representative.
-- Dùng expand-migrate-contract khi code cũ/mới cùng chạy.
-- Ước lượng lock, runtime, disk, WAL/binlog và replica lag.
-- Có backup/PITR theo policy và rollback constraint rõ.
-- Không để CI deploy application trước khi migration prerequisite đạt.
+- Migrations must be versioned and checksummed.
+- Test against representative schemas/data.
+- Use expand-migrate-contract when old and new code coexist.
+- Estimate locks, runtime, disk, WAL/binlog, and replica lag.
+- Maintain backups/PITR per policy and clear rollback constraints.
+- Do not let CI deploy the application before migration prerequisites pass.
 
-### 10.2. Thứ tự migration và application
+### 10.2. Ordering Migrations and Applications
 
-Với thay đổi additive, có thể expand schema trước, deploy cùng artifact mới, backfill rồi contract ở release sau. Migration destructive không nên chạy trước khi consumer cũ và rollback window đã kết thúc.
+For additive changes, expand the schema first, deploy the same new artifact, backfill, and contract in a later release. Destructive migrations should not run before old consumers and the rollback window have ended.
 
-Nếu migration là một artifact/job riêng, cần version hóa và promote cùng release record. Không chạy migration ngẫu nhiên từ mỗi Pod startup; dùng job/controller có ownership, idempotency và quan sát riêng.
+If migrations are a separate artifact/job, version and promote them with the release record. Do not run migrations arbitrarily on every Pod startup; use a job/controller with dedicated ownership, idempotency, and observability.
 
-### 10.3. Staging data không giống Production
+### 10.3. Staging Data Differs from Production
 
-Staging cần kiểm thử với kích thước/phân bố dữ liệu gần thực tế khi có thể, nhưng dùng dữ liệu synthetic hoặc masked. Với thay đổi query/index/migration, benchmark trên bản sao có kiểm soát. Ghi rõ các giới hạn nếu staging không mô phỏng được tải hoặc dữ liệu production.
+Staging should test with realistic data sizes/distributions where possible, using synthetic or masked data. For query/index/migration changes, benchmark on a controlled replica. Clearly document limitations if staging cannot simulate production load or data.
 
-## 11. Approval, separation of duties và bảo mật chuỗi cung ứng
+## 11. Approvals, Separation of Duties, and Supply Chain Security
 
-### 11.1. Ai được promote?
+### 11.1. Who Can Promote?
 
-Quyền promotion nên gắn với vai trò và mức độ rủi ro:
+Promotion permissions should match roles and risk levels:
 
-- Developer có thể tạo build và mở promotion request.
-- CI service identity có thể ký/publish artifact theo policy.
-- Reviewer xác nhận diff và test evidence.
-- Release manager/on-call/owner approve production theo quy định.
-- GitOps controller có quyền sync đúng repository/path/cluster được cấp.
+- Developers can trigger builds and open promotion requests.
+- CI service identities can sign/publish artifacts per policy.
+- Reviewers verify diffs and test evidence.
+- Release managers/on-call/owners approve production per guidelines.
+- GitOps controllers have sync permissions for their assigned repositories/paths/clusters.
 
-Không dùng một credential dùng chung có quyền build, ký, approve và deploy mọi môi trường. Separation of duties giảm nguy cơ một pipeline hoặc tài khoản bị xâm nhập có thể tự đưa artifact chưa kiểm chứng vào production.
+Do not use a shared credential authorized to build, sign, approve, and deploy across all environments. Separation of duties reduces the risk that a compromised pipeline or account can push unverified artifacts into production.
 
-### 11.2. Quyền registry
+### 11.2. Registry Permissions
 
-- CI được push artifact vào repository được chỉ định.
-- Môi trường deploy chỉ cần pull artifact.
-- Registry production có thể chỉ cho phép digest đã ký/attested.
-- Artifact cũ được retention/quarantine theo policy.
-- Không cho phép overwrite tag release hoặc xóa digest đang được tham chiếu.
+- CI is permitted to push artifacts to designated repositories.
+- Deploy environments only need to pull artifacts.
+- Production registries may allow only signed/attested digests.
+- Old artifacts undergo retention/quarantine per policy.
+- Do not allow overwriting release tags or deleting referenced digests.
 
-### 11.3. Supply-chain policy
+### 11.3. Supply-Chain Policies
 
-Policy có thể kiểm tra:
+Policies can check:
 
-- Builder identity và source repository được tin cậy.
-- Commit đã qua branch protection/review.
-- SBOM có mặt và scan đạt ngưỡng.
-- Provenance ký đúng subject digest.
-- Image base và dependency không vi phạm policy.
-- Artifact chưa bị revoke/quarantine.
-- Manifest production dùng digest và namespace/registry được phép.
+- Trusted builder identity and source repository.
+- Commit passed branch protection/review.
+- SBOM present and scans within thresholds.
+- Provenance signed for the exact subject digest.
+- Base images and dependencies compliant with policy.
+- Artifact not revoked/quarantined.
+- Production manifests use digests and permitted namespaces/registries.
 
-Policy cần có version và audit. Khi CVE mới xuất hiện, có thể cần đánh giá lại artifact đã deploy, block promotion mới hoặc yêu cầu rebuild; không tự động xóa bằng chứng build cũ.
+Policies require versioning and auditing. When new CVEs emerge, deployed artifacts may need re-evaluation, new promotions blocked, or rebuilds required; do not automatically delete old build evidence.
 
-## 12. Rollback và xử lý khi artifact không còn được phép dùng
+## 12. Rollback and Handling Disallowed Artifacts
 
-### 12.1. Rollback về artifact đã kiểm chứng
+### 12.1. Rolling Back to a Verified Artifact
 
-Rollback nên tham chiếu digest của release trước đã được xác minh, không chỉ dùng tag `previous`. Release catalog hoặc Git history cần lưu mapping giữa version, digest, config revision và migration.
+Rollbacks should reference the digest of a previous verified release, not just a `previous` tag. The release catalog or Git history must retain mappings among versions, digests, config revisions, and migrations.
 
-Trước rollback, kiểm tra:
+Before rolling back, verify:
 
-- Artifact cũ còn được phép dùng và signature/provenance hợp lệ không?
-- Schema hiện tại có tương thích với code cũ không?
-- Config/secret contract có thay đổi không?
-- Queue/message và background job có payload mới không?
-- Side effect đã xảy ra cần reconciliation không?
-- GitOps desired state đã được sửa để không reconcile lại candidate lỗi chưa?
+- Is the old artifact still permitted and are its signature/provenance valid?
+- Is the current schema compatible with the old code?
+- Have config/secret contracts changed?
+- Do queues/messages and background jobs contain new payloads?
+- Do already-occurred side effects need reconciliation?
+- Has GitOps desired state been updated so it does not reconcile back to the faulty candidate?
 
-### 12.2. Artifact bị revoke hoặc có lỗ hổng
+### 12.2. Revoked or Vulnerable Artifacts
 
-Nếu digest bị phát hiện có lỗ hổng nghiêm trọng, không promote lại chỉ vì nó từng pass test. Cần đánh dấu revoked/quarantined trong release catalog hoặc policy, xác định môi trường đang chạy digest đó và lập kế hoạch thay thế. Có thể cần giữ artifact để điều tra nhưng chặn quyền deploy.
+If a digest is found to have a severe vulnerability, do not re-promote it simply because it previously passed tests. Mark it revoked/quarantined in the release catalog or policy, identify environments running that digest, and plan replacement. You may retain the artifact for investigation while blocking deploy permissions.
 
-### 12.3. Roll-forward bằng artifact mới
+### 12.3. Roll-Forward with a New Artifact
 
-Hotfix tạo build ID và digest mới. Chạy test/security/provenance lại trên digest mới; không sửa image cũ hoặc gắn nội dung khác vào cùng digest. Promote hotfix theo gate, giữ release record liên kết tới incident và artifact bị thay thế.
+A hotfix creates a new build ID and digest. Re-run tests/security/provenance on the new digest; never modify the old image or bind different content to the same digest. Promote the hotfix through gates, keeping the release record linked to the incident and the superseded artifact.
 
-## 13. Quan sát cùng artifact ở mọi môi trường
+## 13. Observing the Same Artifact Across Environments
 
-### 13.1. Release manifest
+### 13.1. Release Manifest
 
-Một release manifest có thể chứa:
+A release manifest can contain:
 
 ```yaml
 release:
@@ -675,180 +675,180 @@ release:
       result: pending
 ```
 
-Đây là cấu trúc minh họa; không nhất thiết dùng một file YAML cho toàn bộ hệ thống. Artifact reference và test evidence cần liên kết bằng digest/attestation có thể xác minh. Không nhúng secret hoặc private endpoint nhạy cảm vào release manifest công khai.
+This is an illustrative structure; a single YAML file is not mandatory for the entire system. Artifact references and test evidence must be linked by verifiable digests/attestations. Do not embed secrets or sensitive private endpoints in public release manifests.
 
-### 13.2. Telemetry theo version và environment
+### 13.2. Version- and Environment-Scoped Telemetry
 
-Logs/traces/metrics nên ghi:
+Logs/traces/metrics should record:
 
-- `service.name` và `service.version`.
-- Image digest hoặc release ID qua resource/annotation phù hợp.
-- Environment, cluster, namespace và region.
-- Config revision/feature flag variant khi cần điều tra.
-- Deployment event và thời điểm promote.
+- `service.name` and `service.version`.
+- Image digest or release ID via appropriate resources/annotations.
+- Environment, cluster, namespace, and region.
+- Config revision/feature flag variant when needed for investigation.
+- Deployment events and promotion timestamps.
 
-Điều này cho phép so sánh cùng digest giữa Staging và Production, phát hiện cùng artifact nhưng hành vi khác do config, traffic hoặc dependency. Tránh dùng digest/trace ID làm metric label có cardinality cao; dùng log/trace hoặc release metadata cho định danh chi tiết.
+This enables comparing the same digest between Staging and Production, detecting when the same artifact behaves differently due to config, traffic, or dependencies. Avoid using digests/trace IDs as high-cardinality metric labels; use logs/traces or release metadata for detailed identifiers.
 
-### 13.3. Kiểm tra drift giữa môi trường
+### 13.3. Checking Drift Across Environments
 
-So sánh các yếu tố có thể ảnh hưởng behavior:
+Compare factors that can influence behavior:
 
-- Image digest và entrypoint.
-- Chart/base manifest version.
-- Config schema và non-secret values.
-- Secret reference/version, identity và RBAC.
-- Database engine/schema/migration level.
-- Network policy, service mesh và ingress.
-- Resource limit, autoscaling và node architecture.
-- Feature flag, routing và dependency endpoint.
+- Image digest and entrypoint.
+- Chart/base manifest versions.
+- Config schemas and non-secret values.
+- Secret references/versions, identities, and RBAC.
+- Database engine/schema/migration levels.
+- Network policies, service mesh, and ingress.
+- Resource limits, autoscaling, and node architectures.
+- Feature flags, routing, and dependency endpoints.
 
-Không phải mọi khác biệt đều phải bị loại bỏ; một số khác biệt là chủ đích do capacity/security. Cần ghi rõ khác biệt, owner và lý do, đồng thời bảo đảm không thay đổi semantics cần kiểm thử.
+Not all differences need to be eliminated; some are intentional for capacity/security. Document differences, owners, and reasons while ensuring semantics needing testing are preserved.
 
-## 14. Tình huống vận hành
+## 14. Operational Scenarios
 
-### Tình huống A — Staging pass nhưng Production chạy binary khác
+### Scenario A — Staging Passes, Production Runs a Different Binary
 
-Staging dùng image được build lúc 09:00. Production deploy stage build lại cùng commit lúc 10:00 và dependency registry đã cập nhật một package minor version.
+Staging uses an image built at 09:00. The Production deploy stage rebuilds the same commit at 10:00 after the dependency registry updates a minor package version.
 
-**Cách xử lý:** thay deploy stage để dùng digest đã test ở Staging. Pin dependency/base image, tạo release record và xác minh imageID/digest thực tế trong Pod production.
+**Handling:** change the deploy stage to use the digest tested in Staging. Pin dependencies/base images, create a release record, and verify actual `imageID`/digest in production Pods.
 
-### Tình huống B — Cùng tag nhưng digest khác
+### Scenario B — Same Tag, Different Digests
 
-Tag `orders-api:2.8.1` bị push lại. Pod Staging và Production cùng hiển thị tag nhưng chạy hai image digest khác nhau.
+Tag `orders-api:2.8.1` is re-pushed. Staging and Production Pods both display the tag yet run two different image digests.
 
-**Cách xử lý:** dùng digest trong desired state, bật registry tag immutability, kiểm tra `imageID` của container và quarantine digest không được phê duyệt. Không coi tag là bằng chứng cùng artifact.
+**Handling:** use digests in desired state, enable registry tag immutability, inspect container `imageID`, and quarantine unapproved digests. Do not treat tags as proof of the same artifact.
 
-### Tình huống C — GitOps ghi đè rollback thủ công
+### Scenario C — GitOps Overwrites Manual Rollback
 
-On-call dùng `kubectl rollout undo`, nhưng repository vẫn khai báo candidate lỗi. GitOps sync chạy lại và đưa candidate trở lại.
+On-call runs `kubectl rollout undo`, but the repository still declares the faulty candidate. GitOps sync runs again and brings the candidate back.
 
-**Cách xử lý:** cập nhật desired state qua commit revert/rollback, pause promotion phù hợp, xác minh sync và chỉ mở lại controller khi repository đã trỏ tới digest an toàn.
+**Handling:** update desired state via a revert/rollback commit, pause promotion appropriately, verify sync, and re-enable the controller only after the repository points to a safe digest.
 
-### Tình huống D — Runtime config làm cùng image hoạt động khác nhau
+### Scenario D — Runtime Config Makes the Same Image Behave Differently
 
-Dev và Staging pass, Production timeout vì connection pool và endpoint khác. Image digest giống nhau nhưng production config có timeout 30 giây và pool quá lớn.
+Dev and Staging pass, while Production times out due to differing connection pool and endpoint settings. Image digests are identical, but production config has a 30-second timeout and an oversized pool.
 
-**Cách xử lý:** review config revision, validate budget và capacity, kiểm thử config production trong môi trường tương đồng. Giữ artifact, sửa config qua GitOps với review và rollout riêng nếu phù hợp.
+**Handling:** review the config revision, validate budgets and capacity, test production config in a comparable environment. Keep the artifact and fix config via GitOps with review and a separate rollout if appropriate.
 
-### Tình huống E — SBOM/provenance không khớp digest
+### Scenario E — SBOM/Provenance Mismatches Digest
 
-Pipeline tạo SBOM cho image trước bước tối ưu layer, sau đó build lại image và promote image mới. SBOM và signature không còn gắn đúng artifact.
+The pipeline generates an SBOM for an image prior to a layer optimization step, then rebuilds the image and promotes the new image. The SBOM and signature no longer match the artifact.
 
-**Cách xử lý:** tạo SBOM, provenance và signature sau khi artifact cuối cùng được tạo; mọi attestation phải chỉ rõ subject digest. Nếu artifact thay đổi, chạy lại các bước kiểm chứng liên quan.
+**Handling:** generate SBOMs, provenance, and signatures after the final artifact is produced; all attestations must specify the subject digest. If the artifact changes, re-run relevant verification steps.
 
-### Tình huống F — Migration chỉ pass trên dữ liệu nhỏ
+### Scenario F — Migration Passes Only on Small Data
 
-Staging có 100.000 row nên migration hoàn tất nhanh. Production có hàng trăm triệu row, DDL gây lock và replica lag.
+Staging has 100,000 rows so the migration finishes quickly. Production has hundreds of millions of rows; DDL causes locking and replica lag.
 
-**Cách xử lý:** rehearsal trên bản sao dữ liệu có quy mô/phân bố đại diện, đo lock/runtime/WAL/disk/replica lag, dùng expand-migrate-contract và backfill theo batch. Artifact giống nhau không thay thế việc kiểm tra khác biệt dữ liệu/môi trường.
+**Handling:** rehearse on a data copy with representative scale/distribution, measure locks/runtime/WAL/disk/replica lag, use expand-migrate-contract, and backfill in batches. The same artifact does not substitute for checking data/environment differences.
 
-## 15. Runbook promote cùng artifact
+## 15. Runbook for Promoting the Same Artifact
 
-| Bước | Hành động | Bằng chứng cần lưu |
+| Step | Action | Evidence to Store |
 | --- | --- | --- |
-| 1. Identify | Chọn source commit và release ID | Repository, commit, pipeline run |
-| 2. Build | Build artifact một lần trong builder được tin cậy | Artifact digest, build metadata |
-| 3. Verify | Test, scan, SBOM, provenance và signature | Reports/attestations gắn digest |
-| 4. Publish | Push vào registry có immutable/retention policy | Registry reference và digest |
-| 5. Dev | Deploy đúng digest với Dev config | Live imageID, smoke/integration result |
-| 6. Staging | Promote cùng digest, chạy acceptance/performance/migration gate | Digest match, test result và config revision |
-| 7. Review | Render diff, kiểm tra migration/secret/routing và approval | PR, reviewer, policy decision |
-| 8. Production | GitOps sync desired state trỏ tới digest đã kiểm chứng | Git commit, sync result, imageID |
-| 9. Observe | Theo dõi SLO, business invariant và rollout health | Metrics, traces, alerts và gate result |
-| 10. Record | Cập nhật release manifest và artifact mapping | Release record hoàn chỉnh |
+| 1. Identify | Select source commit and release ID | Repository, commit, pipeline run |
+| 2. Build | Build artifact once in a trusted builder | Artifact digest, build metadata |
+| 3. Verify | Tests, scans, SBOM, provenance, and signatures | Reports/attestations bound to digest |
+| 4. Publish | Push to a registry with immutable/retention policy | Registry reference and digest |
+| 5. Dev | Deploy exact digest with Dev config | Live `imageID`, smoke/integration results |
+| 6. Staging | Promote same digest, run acceptance/performance/migration gates | Digest match, test results, and config revision |
+| 7. Review | Render diff, check migrations/secrets/routing, and approve | PR, reviewer, policy decision |
+| 8. Production | GitOps syncs desired state pointing to verified digest | Git commit, sync result, `imageID` |
+| 9. Observe | Monitor SLOs, business invariants, and rollout health | Metrics, traces, alerts, and gate results |
+| 10. Record | Update release manifest and artifact mapping | Complete release record |
 
-### 15.1. Nếu digest không khớp
+### 15.1. If Digests Do Not Match
 
-Nếu môi trường đích chạy digest khác với release record:
+If the target environment runs a digest different from the release record:
 
-1. Dừng promotion hoặc traffic expansion.
-2. Xác minh imageID thực tế và registry resolution.
-3. Kiểm tra tag mutable, mirror/copy, admission mutation và manifest render.
-4. Nếu artifact không được phê duyệt, chuyển workload về digest đã kiểm chứng theo rollback policy.
-5. Giữ logs, registry audit và pipeline evidence.
-6. Sửa pipeline/registry policy trước khi thử lại.
+1. Stop promotion or traffic expansion.
+2. Verify actual `imageID` and registry resolution.
+3. Check mutable tags, mirrors/copies, admission mutations, and manifest rendering.
+4. If the artifact is unapproved, return the workload to a verified digest per rollback policy.
+5. Preserve logs, registry audits, and pipeline evidence.
+6. Fix pipeline/registry policies before retrying.
 
-Không coi deployment thành công chỉ vì Pod Ready nếu digest không đúng.
+Do not consider a deployment successful just because Pods are Ready if the digest is wrong.
 
-## 16. Checklist CI/CD và GitOps
+## 16. CI/CD and GitOps Checklist
 
-### Build và artifact
+### Build and Artifact
 
-- [ ] Source commit và pipeline definition được xác định bất biến.
-- [ ] Base image, toolchain và dependency được pin phù hợp.
-- [ ] Artifact được build một lần và có digest/checksum.
-- [ ] Deploy stage không build lại hoặc tải dependency mutable.
-- [ ] Registry có immutable tag/digest retention và access policy.
-- [ ] SBOM, provenance và signature gắn đúng digest.
+- [ ] Source commit and pipeline definition are immutably identified.
+- [ ] Base images, toolchains, and dependencies are appropriately pinned.
+- [ ] Artifact is built once and has a digest/checksum.
+- [ ] Deploy stages do not rebuild or fetch mutable dependencies.
+- [ ] Registry has immutable tag/digest retention and access policies.
+- [ ] SBOM, provenance, and signatures bind to the exact digest.
 
-### Test và security
+### Testing and Security
 
-- [ ] Test chạy trên đúng artifact cuối cùng.
-- [ ] Unit, integration, contract và smoke test đạt.
-- [ ] Security/license/secret scan đạt policy.
-- [ ] Performance/migration test phù hợp rủi ro.
-- [ ] Attestation và signer identity được xác minh.
-- [ ] Admission policy chặn artifact không được phép.
+- [ ] Tests run on the exact final artifact.
+- [ ] Unit, integration, contract, and smoke tests pass.
+- [ ] Security/license/secret scans meet policy.
+- [ ] Performance/migration tests match risk.
+- [ ] Attestations and signer identities are verified.
+- [ ] Admission policies block disallowed artifacts.
 
-### Environment promotion
+### Environment Promotion
 
-- [ ] Dev, Staging và Production dùng cùng artifact digest.
-- [ ] Config/secret được quản lý riêng, có version và audit.
-- [ ] Staging đủ tương đồng về engine, network, identity và runtime behavior.
-- [ ] Manifest được render/diff với đúng tool/chart version.
-- [ ] Migration compatibility và rollback constraints đã được review.
-- [ ] Approval và separation of duties đúng policy.
+- [ ] Dev, Staging, and Production use the same artifact digest.
+- [ ] Configs/secrets are managed separately with versioning and auditing.
+- [ ] Staging is sufficiently similar in engine, network, identity, and runtime behavior.
+- [ ] Manifests are rendered/diffed with the exact tool/chart version.
+- [ ] Migration compatibility and rollback constraints are reviewed.
+- [ ] Approvals and separation of duties follow policy.
 
-### GitOps và vận hành
+### GitOps and Operations
 
-- [ ] Git là nguồn desired state hoặc break-glass được ghi nhận.
-- [ ] Promotion PR thể hiện rõ digest/config diff.
-- [ ] Controller sync và live imageID được xác minh.
-- [ ] Telemetry có version, release ID và environment.
-- [ ] Có quality gate, pause/rollback và release record.
-- [ ] Artifact bị revoke có thể bị chặn ở registry/admission/promotion.
+- [ ] Git is the desired-state source, or break-glass events are recorded.
+- [ ] Promotion PRs clearly display digest/config diffs.
+- [ ] Controller sync and live `imageID` are verified.
+- [ ] Telemetry includes version, release ID, and environment.
+- [ ] Quality gates, pause/rollback, and release records exist.
+- [ ] Revoked artifacts can be blocked at registry/admission/promotion levels.
 
-## 17. Bài tập thực hành
+## 17. Practice Exercises
 
-### Bài tập 1 — Phân tích build lại theo môi trường
+### Exercise 1 — Analyzing Per-Environment Rebuilds
 
-CI build từ commit `abc123` ba lần cho Dev, Staging và Production. Vì sao cùng commit không bảo đảm cùng binary? Hãy đề xuất cách sửa pipeline.
+CI builds from commit `abc123` three times for Dev, Staging, and Production. Why does the same commit not guarantee the same binary? Propose how to fix the pipeline.
 
-**Gợi ý:** dependency/base image/toolchain/network/build args có thể thay đổi. Build một lần, pin input, lưu digest, test đúng digest và promote reference đó qua các môi trường.
+**Hint:** dependencies/base images/toolchains/network/build args can change. Build once, pin inputs, save digest, test exact digest, and promote that reference across environments.
 
-### Bài tập 2 — Phân biệt tag và digest
+### Exercise 2 — Distinguishing Tags from Digests
 
-Staging và Production đều khai báo `orders-api:2.8.1`, nhưng `imageID` của Pod khác nhau. Hãy giải thích nguyên nhân có thể xảy ra và các bước xác minh.
+Staging and Production both declare `orders-api:2.8.1`, but Pod `imageID`s differ. Explain possible causes and verification steps.
 
-**Gợi ý:** tag có thể mutable hoặc registry mirror không đồng bộ. Kiểm tra digest trong registry/audit, Pod imageID, pipeline push và manifest. Chuyển desired state sang digest và bật tag immutability.
+**Hint:** tags may be mutable or registry mirrors out of sync. Check digests in registry/audits, Pod `imageID`, pipeline pushes, and manifests. Switch desired state to digests and enable tag immutability.
 
-### Bài tập 3 — Thiết kế promotion policy
+### Exercise 3 — Designing a Promotion Policy
 
-Đề xuất gate từ Dev sang Staging và Staging sang Production cho một API thanh toán. Nêu test, security evidence, business invariant, approval và quality gate cần có.
+Propose gates from Dev to Staging and Staging to Production for a payment API. List needed tests, security evidence, business invariants, approvals, and quality gates.
 
-**Gợi ý:** contract/integration/E2E, scan/SBOM/signature, idempotency/payment amount reconciliation, migration compatibility, SLO và Canary gate; production approval có separation of duties.
+**Hint:** contract/integration/E2E, scan/SBOM/signature, idempotency/payment amount reconciliation, migration compatibility, SLOs, and Canary gates; production approval with separation of duties.
 
-### Bài tập 4 — GitOps reconcile sau rollback
+### Exercise 4 — GitOps Reconciliation After Rollback
 
-On-call rollback live Deployment về digest cũ nhưng GitOps vẫn trỏ digest lỗi. Hãy mô tả cách controller có thể gây tái phát hành và quy trình xử lý.
+On-call rolls back a live Deployment to an old digest, while GitOps still points to the faulty digest. Describe how the controller can cause re-release and the remediation procedure.
 
-**Gợi ý:** reconcile đưa cluster về desired state trong Git. Sửa desired state qua commit review, kiểm tra sync, pause promotion nếu cần và giữ audit cho break-glass.
+**Hint:** reconciliation brings the cluster to Git desired state. Update desired state via reviewed commit, verify sync, pause promotion if needed, and keep an audit trail for break-glass.
 
-### Bài tập 5 — Cùng artifact nhưng config khác nhau
+### Exercise 5 — Same Artifact, Different Configs
 
-Image digest giống nhau ở Staging và Production. Staging pass, Production bị timeout do pool/timeout config. Hãy xác định dữ liệu cần so sánh và cách khắc phục mà không build lại image.
+Image digests match in Staging and Production. Staging passes, while Production times out due to pool/timeout configuration. Identify which data to compare and how to fix without rebuilding the image.
 
-**Gợi ý:** so sánh config revision, endpoint, pool, timeout, resource, network và dependency capacity. Sửa runtime config qua GitOps, validate và rollout có kiểm soát; ghi config revision trong release record.
+**Hint:** compare config revisions, endpoints, pools, timeouts, resources, networking, and dependency capacities. Fix runtime config via GitOps, validate, and roll out cleanly; record config revision in the release record.
 
-## Ghi nhớ
+## Key Takeaways
 
-- Build một lần, kiểm chứng artifact cuối cùng và promote đúng digest đó qua các môi trường.
-- Source commit, build ID, image tag, digest và deployment revision là các identity khác nhau.
-- Tag có thể mutable; digest/checksum mới xác định chính xác nội dung artifact.
-- Test report, SBOM, provenance, signature và attestation phải gắn với digest được promote.
-- Binary/artifact nên tách khỏi runtime config và secret; cấu hình khác môi trường cần version, review và audit.
-- GitOps promotion là thay đổi desired state có review; sửa live cluster mà quên Git có thể bị reconcile ngược.
-- Staging cần đủ tương đồng để test có ý nghĩa; cùng artifact không có nghĩa dữ liệu, capacity và dependency giống nhau.
-- Migration, queue và side effect vẫn cần compatibility/rollback plan riêng.
-- Production promotion cần policy, approval, admission verification và quality gate sau deploy.
-- Khi digest không khớp hoặc artifact bị revoke, dừng promotion, giữ evidence và chỉ cho phép artifact mới đã được kiểm chứng.
+- Build once, verify the final artifact, and promote that exact digest across environments.
+- Source commit, build ID, image tag, digest, and deployment revision are distinct identities.
+- Tags can be mutable; digests/checksums precisely identify artifact content.
+- Test reports, SBOMs, provenance, signatures, and attestations must bind to the promoted digest.
+- Binaries/artifacts should be separated from runtime configs and secrets; environment-varying configs need versioning, review, and audit.
+- GitOps promotion is a reviewed desired-state change; editing a live cluster while forgetting Git can be reconciled back.
+- Staging must be sufficiently similar for tests to matter; the same artifact does not imply identical data, capacity, or dependencies.
+- Migrations, queues, and side effects still require separate compatibility/rollback plans.
+- Production promotion requires policies, approvals, admission verification, and post-deploy quality gates.
+- When digests mismatch or an artifact is revoked, halt promotion, preserve evidence, and permit only newly verified artifacts.

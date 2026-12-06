@@ -1,26 +1,26 @@
-# Đặt bí danh để tránh cột trùng tên khi nối bảng trong JDBC
+# Using Aliases to Avoid Duplicate Column Names When Joining Tables in JDBC
 
-## 1. Vấn đề khi truy vấn nhiều bảng
+## 1. The Problem When Querying Multiple Tables
 
-**JDBC (Java Database Connectivity)** là API Java để truy cập cơ sở dữ liệu quan hệ. Sau khi thực thi câu `SELECT`, ứng dụng thường dùng `java.sql.ResultSet` để đọc từng hàng bằng `getLong(...)`, `getString(...)`, `getBigDecimal(...)` và các phương thức tương ứng.
+**JDBC (Java Database Connectivity)** is the Java API for accessing relational databases. After executing a `SELECT` statement, applications typically use `java.sql.ResultSet` to read each row with `getLong(...)`, `getString(...)`, `getBigDecimal(...)`, and corresponding methods.
 
-Với truy vấn từ một bảng, tên cột như `id`, `name` hoặc `status` thường đủ rõ ràng. Nhưng khi nối bảng bằng `JOIN`, nhiều bảng có thể có **cột trùng tên**. Ví dụ bảng `customers` và `orders` đều có cột `id`, `created_at`, `status`. Khi cả hai cột `id` xuất hiện trong cùng kết quả, lời gọi `rs.getLong("id")` sẽ trỏ đến cột nào?
+For single-table queries, column names such as `id`, `name`, or `status` are usually clear enough. However, when joining tables with `JOIN`, multiple tables may share **columns with the same name**. For example, both `customers` and `orders` have `id`, `created_at`, and `status` columns. When both `id` columns appear in the same result, which column does `rs.getLong("id")` point to?
 
-JDBC cho phép đọc theo **chỉ số cột** hoặc **nhãn cột (column label)**. Theo hợp đồng của `ResultSet`, nếu nhiều cột mang cùng một nhãn/tên được dùng cho getter, **cột khớp đầu tiên** được trả về. Vì thế, việc gọi `getLong("id")` với kết quả có hai cột `id` có thể không ném lỗi nhưng vẫn đọc nhầm ID.
+JDBC allows reading by **column index** or **column label**. Under the `ResultSet` contract, if multiple columns share the same label/name used for a getter, **the first matching column** is returned. Therefore, calling `getLong("id")` on a result with two `id` columns may not throw an error yet still read the wrong ID.
 
-Giải pháp dễ đọc, dễ bảo trì là **đặt bí danh cột SQL bằng `AS`**, bảo đảm mỗi cột được sử dụng có một tên đầu ra riêng, rồi gọi getter của JDBC bằng đúng tên bí danh.
+The readable, maintainable solution is to **assign SQL column aliases with `AS`**, ensuring every used column has a distinct output name, and then call the JDBC getter with that exact alias name.
 
-Mục tiêu của bài trong chương **Đọc ResultSet**:
+Lesson objectives in the **ResultSet Reading** chapter:
 
-- Phân biệt **tên bảng**, **bí danh bảng**, **tên cột gốc** và **nhãn cột trong kết quả**.
-- Giải thích vì sao `SELECT *` và `JOIN` dễ tạo cột trùng nhãn.
-- Ánh xạ an toàn kết quả nhiều bảng sang Java DTO/record bằng bí danh rõ ràng.
-- Sử dụng `ResultSetMetaData` để kiểm tra danh sách nhãn cột khi cần.
-- Hiểu những giới hạn của alias: tránh nhầm cột nhưng không tự xử lý quan hệ một-nhiều, `NULL` hay cấu trúc đối tượng.
+- Distinguish between **table name**, **table alias**, **original column name**, and **column label in the result**.
+- Explain why `SELECT *` and `JOIN` easily create duplicate column labels.
+- Safely map multi-table results to a Java DTO/record using clear aliases.
+- Use `ResultSetMetaData` to inspect the list of column labels when needed.
+- Understand the limitations of aliases: they prevent column mix-ups, but do not automatically handle one-to-many relationships, `NULL`, or object graphs.
 
-## 2. Ví dụ: `customers` và `orders` đều có `id`
+## 2. Example: `customers` and `orders` Both Have `id`
 
-Giả sử cơ sở dữ liệu có hai bảng:
+Suppose the database has two tables:
 
 ~~~sql
 CREATE TABLE customers (
@@ -38,16 +38,16 @@ CREATE TABLE orders (
 );
 ~~~
 
-Ví dụ dữ liệu:
+Sample data:
 
-**Bảng `customers`**
+**`customers` table**
 
 | id | full_name | status |
 |---:|---|---|
 | 101 | Nguyễn An | ACTIVE |
 | 102 | Trần Bình | ACTIVE |
 
-**Bảng `orders`**
+**`orders` table**
 
 | id | customer_id | total | status |
 |---:|---:|---:|---|
@@ -55,9 +55,9 @@ Ví dụ dữ liệu:
 | 502 | 101 | 130000.00 | PENDING |
 | 503 | 102 | 400000.00 | PAID |
 
-Khóa ngoại `orders.customer_id` tham chiếu `customers.id`. Trường `customers.id` là ID khách hàng, còn `orders.id` là ID đơn hàng. Hai cột này **cùng tên `id` nhưng có ý nghĩa hoàn toàn khác nhau**.
+The foreign key `orders.customer_id` references `customers.id`. The field `customers.id` is the customer ID, whereas `orders.id` is the order ID. These two columns **share the name `id` but have completely different meanings**.
 
-Nếu chạy:
+If you run:
 
 ~~~sql
 SELECT c.id, c.full_name, c.status,
@@ -67,9 +67,9 @@ JOIN orders AS o ON o.customer_id = c.id
 ORDER BY c.id, o.id;
 ~~~
 
-Danh sách cột trả về có thể được nhìn như sau:
+The returned column list can be viewed as:
 
-| Vị trí cột trong `ResultSet` | Cột nguồn | Nhãn cột mặc định |
+| Column position in `ResultSet` | Source column | Default column label |
 |---:|---|---|
 | 1 | `c.id` | `id` |
 | 2 | `c.full_name` | `full_name` |
@@ -78,21 +78,21 @@ Danh sách cột trả về có thể được nhìn như sau:
 | 5 | `o.total` | `total` |
 | 6 | `o.status` | `status` |
 
-Điều kiện `ON o.customer_id = c.id` xác định **cách nối hàng**, nhưng không đổi tên các cột trong kết quả. Phần tiền tố `c.` và `o.` giúp SQL xác định cột nguồn; nó **không tự trở thành một phần của nhãn cột** để truyền cho getter JDBC.
+The condition `ON o.customer_id = c.id` determines **how rows are joined**, but it does not rename columns in the output. The prefixes `c.` and `o.` help SQL identify the source column; they **do not automatically become part of the column label** passed to JDBC getters.
 
-### Rủi ro của nhãn trùng nhau
+### Risks of Duplicate Labels
 
 ~~~java
 long customerId = rs.getLong("id");
-long orderId    = rs.getLong("id"); // Cũng chọn cột "id" khớp đầu tiên!
-String status   = rs.getString("status"); // Không rõ ý định là status nào.
+long orderId    = rs.getLong("id"); // Also selects the first matching "id" column!
+String status   = rs.getString("status"); // Unclear which status is intended.
 ~~~
 
-Trong ví dụ trên, `customerId` và `orderId` có thể cùng đọc giá trị **101** ở hàng đầu, mặc dù ID đơn hàng thực tế là **501**. Đây là loại lỗi nguy hiểm vì chương trình có thể chạy bình thường, nhưng dữ liệu sai về mặt nghiệp vụ.
+In the example above, `customerId` and `orderId` may both read the value **101** in the first row, even though the actual order ID is **501**. This is a dangerous class of bug because the program may run without errors while producing business-incorrect data.
 
-## 3. Bí danh bảng và bí danh cột có nhiệm vụ khác nhau
+## 3. Table Aliases and Column Aliases Have Different Roles
 
-Hai loại alias thường xuất hiện cùng nhau:
+Both kinds of aliases often appear together:
 
 ~~~sql
 SELECT
@@ -102,12 +102,12 @@ FROM customers AS c
 JOIN orders AS o ON o.customer_id = c.id;
 ~~~
 
-- **`customers AS c`** và **`orders AS o`** đặt bí danh **bảng**. Trong câu SQL, ta dùng `c.id` và `o.id` để chỉ đúng cột nguồn.
-- **`c.id AS customer_id`** đặt bí danh **cột kết quả**. Khi đọc `ResultSet`, ta dùng `getLong("customer_id")` để truy cập cột được trình bày dưới nhãn đó.
+- **`customers AS c`** and **`orders AS o`** define **table** aliases. Inside SQL, we use `c.id` and `o.id` to refer to the exact source column.
+- **`c.id AS customer_id`** defines a **result column** alias. When reading the `ResultSet`, we use `getLong("customer_id")` to access the column exposed under that label.
 
 ~~~mermaid
 flowchart LR
-    subgraph T["Bảng nguồn trong SQL"]
+    subgraph T["Source tables in SQL"]
       C["customers AS c<br/>c.id"]
       O["orders AS o<br/>o.id"]
     end
@@ -116,20 +116,20 @@ flowchart LR
     R --> J["Java mapping:<br/>getLong(\"customer_id\")<br/>getLong(\"order_id\")"]
 ~~~
 
-Nên phân biệt:
+You should distinguish:
 
-| Cú pháp | Thuộc tầng nào? | Được dùng ở đâu? |
+| Syntax | Which layer? | Where is it used? |
 |---|---|---|
-| `c` trong `customers AS c` | Bí danh bảng của SQL | `SELECT c.id`, `JOIN`, `WHERE`, `ORDER BY` |
-| `c.id` | Tham chiếu cột nguồn đã định danh bảng | Các biểu thức SQL |
-| `customer_id` trong `c.id AS customer_id` | Nhãn cột kết quả | SQL theo quy tắc của DB; `ResultSet.getLong("customer_id")` |
-| `customerId` trong Java DTO | Tên thuộc tính Java | Hàm tạo/getter/record component, không tự gắn với SQL |
+| `c` in `customers AS c` | SQL table alias | `SELECT c.id`, `JOIN`, `WHERE`, `ORDER BY` |
+| `c.id` | Qualified source column reference | SQL expressions |
+| `customer_id` in `c.id AS customer_id` | Result column label | SQL per DB rules; `ResultSet.getLong("customer_id")` |
+| `customerId` in Java DTO | Java property name | Constructor/getter/record component, not automatically bound to SQL |
 
-Đặt alias **không đổi schema**: sau khi chạy `SELECT c.id AS customer_id`, tên cột lưu trong bảng vẫn là `id`. Bí danh chỉ thuộc ngữ cảnh câu truy vấn/kết quả.
+Setting an alias **does not change the schema**: after running `SELECT c.id AS customer_id`, the column name stored in the table is still `id`. An alias exists only within the scope of the query and its result.
 
-## 4. Viết lại câu truy vấn với các nhãn duy nhất
+## 4. Rewriting the Query with Unique Labels
 
-Phiên bản rõ nghĩa hơn:
+A clearer version:
 
 ~~~sql
 SELECT c.id        AS customer_id,
@@ -143,9 +143,9 @@ JOIN orders AS o ON o.customer_id = c.id
 ORDER BY c.id, o.id;
 ~~~
 
-Các nhãn đầu ra:
+Output labels:
 
-| Nhãn cột trong kết quả | Giá trị minh họa ở hàng đầu | Getter JDBC tương ứng |
+| Column label in result | Illustrative value in row 1 | Corresponding JDBC getter |
 |---|---|---|
 | `customer_id` | 101 | `getLong("customer_id")` |
 | `customer_name` | Nguyễn An | `getString("customer_name")` |
@@ -154,15 +154,15 @@ Các nhãn đầu ra:
 | `order_total` | 250000.00 | `getBigDecimal("order_total")` |
 | `order_status` | PAID | `getString("order_status")` |
 
-Việc chọn bí danh theo **vai trò nghiệp vụ** giúp người đọc Java không phải nhớ rằng cột thứ nhất là ID khách hàng và cột thứ tư là ID đơn hàng.
+Choosing aliases by **business role** saves readers of the Java code from having to remember that the first column is the customer ID and the fourth column is the order ID.
 
-Một quy ước dễ dùng là `<vai_tro>_<ten_thuoc_tinh>`: `customer_id`, `order_id`, `customer_status`, `order_status`. Với bảng nối nhiều lần đến cùng một bảng, chọn tên theo vai trò như `buyer_id` và `seller_id` thay vì chỉ tên vật lý của bảng.
+A handy convention is `<role>_<attribute_name>`: `customer_id`, `order_id`, `customer_status`, `order_status`. When a query joins the same table multiple times, choose names based on role such as `buyer_id` and `seller_id` rather than only the physical table name.
 
-Không bắt buộc alias **mọi** cột trong mọi truy vấn. Nhưng khi truy vấn có nhiều bảng, biểu thức tính toán hoặc khả năng trùng nhãn, việc đặt alias **cho tất cả cột được ánh xạ** tạo một hợp đồng kết quả ổn định và dễ kiểm tra.
+Aliasing **every** column in every query is not mandatory. However, when a query involves multiple tables, computed expressions, or potential label collisions, assigning aliases **to all mapped columns** establishes a stable, verifiable result contract.
 
-## 5. Ví dụ JDBC đầy đủ: ánh xạ hai bảng sang DTO
+## 5. Complete JDBC Example: Mapping Two Tables to a DTO
 
-Giả sử ứng dụng cần liệt kê đơn hàng cùng thông tin khách hàng. Dùng `record` Java 17+ để biểu diễn **một hàng kết quả đã nối**:
+Suppose the application needs to list orders together with customer details. Use a Java 17+ `record` to represent **one joined result row**:
 
 ~~~java
 import java.math.BigDecimal;
@@ -177,7 +177,7 @@ public record OrderWithCustomer(
 ) {}
 ~~~
 
-Repository thực thi SQL và ánh xạ theo **nhãn cột**:
+The repository executes the SQL and maps by **column label**:
 
 ~~~java
 import java.sql.Connection;
@@ -233,48 +233,48 @@ public final class OrderRepository {
 }
 ~~~
 
-Giả định bảng và dữ liệu theo phần 2, `DataSource` đã cấu hình đúng JDBC driver. Với `customerId = 101`, danh sách có thể chứa hai `OrderWithCustomer`: một cho đơn 501, một cho đơn 502. Dữ liệu khách hàng được lặp trong hai **hàng kết quả JOIN** vì khách hàng có hai đơn hàng.
+Assuming the tables and data from section 2 and a `DataSource` configured with a valid JDBC driver: for `customerId = 101`, the list may contain two `OrderWithCustomer` items: one for order 501 and one for order 502. Customer data is repeated across the two **JOIN result rows** because the customer has two orders.
 
-### Vì sao cách ánh xạ này an toàn hơn?
+### Why Is This Mapping Safer?
 
-1. Câu SQL dùng bí danh bảng `o` và `c` để xác định rõ nguồn của từng cột.
-2. Mỗi cột chọn ra được gán một **nhãn duy nhất** như `order_id` và `customer_id`.
-3. Các getter `rs.getLong("order_id")` hoặc `rs.getString("customer_status")` thể hiện ý nghĩa trực tiếp.
-4. Giá trị đầu vào `customerId` được bind qua `PreparedStatement`, tránh ghép chuỗi.
-5. `try-with-resources` đóng `ResultSet`, `PreparedStatement` và `Connection` đúng vòng đời; DTO vẫn sử dụng được sau khi đóng kết nối.
+1. The SQL uses table aliases `o` and `c` to clearly identify the source of each column.
+2. Each selected column is given a **unique label** such as `order_id` and `customer_id`.
+3. Getters like `rs.getLong("order_id")` or `rs.getString("customer_status")` express intent directly.
+4. The `customerId` input is bound via `PreparedStatement`, avoiding string concatenation.
+5. `try-with-resources` closes `ResultSet`, `PreparedStatement`, and `Connection` with proper lifecycles; the DTO remains usable after the connection closes.
 
-**Lưu ý về kiểu:** ví dụ khai báo `id` là `BIGINT PRIMARY KEY` nên dùng `long`. `total` là `DECIMAL` nên đọc bằng `BigDecimal` để tránh sai số của `double` khi biểu diễn tiền. Nếu schema cho phép `NULL`, phải ánh xạ sang kiểu Java nullable thích hợp.
+**Note on types:** the example declares `id` as `BIGINT PRIMARY KEY`, so it uses `long`. `total` is `DECIMAL`, so it is read with `BigDecimal` to avoid `double` precision errors when representing money. If the schema allows `NULL`, it must be mapped to an appropriate nullable Java type.
 
-## 6. Đọc theo chỉ số có tránh được tên trùng không?
+## 6. Does Reading by Index Avoid Duplicate Names?
 
-JDBC cũng cho phép đọc qua **vị trí cột**, bắt đầu từ **1**:
+JDBC also allows reading by **column position**, starting from **1**:
 
 ~~~java
-long customerId = rs.getLong(1); // Cột SELECT thứ nhất.
-long orderId    = rs.getLong(4); // Cột SELECT thứ tư trong truy vấn ban đầu.
+long customerId = rs.getLong(1); // First SELECT column.
+long orderId    = rs.getLong(4); // Fourth SELECT column in the initial query.
 ~~~
 
-Đây là cách hợp lệ đối với một `ResultSet` có thứ tự cột được xác định rõ. Tuy nhiên, nếu lập trình viên thêm một cột ở đầu danh sách `SELECT` hoặc thay đổi thứ tự, mã đọc bằng vị trí có thể âm thầm lấy nhầm trường.
+This is valid for a `ResultSet` with a well-defined column order. However, if a developer adds a column at the beginning of the `SELECT` list or reorders columns, position-based code may silently read the wrong field.
 
-So sánh:
+Comparison:
 
-| Cách đọc | Điểm mạnh | Rủi ro |
+| Read approach | Strengths | Risks |
 |---|---|---|
-| `rs.getLong(4)` | Không cần tên, đôi khi gọn với một số truy vấn chuyên biệt | Phụ thuộc thứ tự cột trong `SELECT` |
-| `rs.getLong("order_id")` | Biểu đạt vai trò của giá trị, dễ kiểm tra khi đổi thứ tự cột | Phụ thuộc hợp đồng alias; phải bảo đảm nhãn duy nhất |
-| `rs.getLong("id")` khi JOIN hai bảng đều có `id` | Dễ viết | Cột khớp đầu tiên có thể không phải cột mong muốn |
-| `rs.getLong("o.id")` | Trông giống tham chiếu SQL | Không hoạt động theo mặc định chỉ vì SQL đã dùng `o.id`; nhãn không tự chứa tiền tố bảng |
+| `rs.getLong(4)` | Does not need a name; sometimes concise for specialized queries | Depends on column order in `SELECT` |
+| `rs.getLong("order_id")` | Expresses the role of the value; easy to verify when columns are reordered | Depends on alias contract; must ensure unique labels |
+| `rs.getLong("id")` when joining two tables with `id` | Easy to write | First matching column may not be the intended one |
+| `rs.getLong("o.id")` | Looks like SQL column qualification | Does not work by default just because SQL used `o.id`; labels do not automatically include table prefixes |
 
-Với truy vấn nhiều bảng cần bảo trì lâu dài, đọc theo alias rõ nghĩa thường là lựa chọn tốt. Nếu chọn đọc theo chỉ số để tối ưu một luồng rất đặc thù, hãy giữ danh sách cột ổn định và kiểm tra chặt thứ tự đó.
+For multi-table queries maintained long-term, reading by meaningful alias is usually the better choice. If you choose positional reading to optimize a specialized path, keep the column list stable and strictly verify that order.
 
-## 7. Cơ chế `column label` và `column name` trong JDBC
+## 7. The `column label` and `column name` Mechanism in JDBC
 
-Hai khái niệm dễ nhầm:
+Two easily confused concepts:
 
-- **Tên cột nguồn (column name)** là tên của cột được database định nghĩa, ví dụ `id`.
-- **Nhãn cột (column label)** là tên hiển thị cho cột kết quả, thường do `AS` đặt; nếu không chỉ định alias thì mặc định là tên cột theo metadata của JDBC.
+- **Source column name (column name)** is the name of the column defined by the database, such as `id`.
+- **Column label (column label)** is the display name for the result column, typically set by `AS`; if no alias is specified, it defaults to the column name according to JDBC metadata.
 
-Ví dụ:
+Example:
 
 ~~~sql
 SELECT c.id AS customer_id,
@@ -283,7 +283,7 @@ FROM customers AS c
 JOIN orders AS o ON o.customer_id = c.id;
 ~~~
 
-Các API liên quan:
+Related APIs:
 
 ~~~java
 ResultSetMetaData meta = rs.getMetaData();
@@ -294,9 +294,9 @@ long customerId = rs.getLong("customer_id");
 long orderId = rs.getLong("order_id");
 ~~~
 
-`ResultSet.getXXX(String)` dùng **nhãn cột** theo hợp đồng API; `ResultSetMetaData.getColumnLabel(int)` trả lại nhãn được đề xuất, thông thường là alias SQL. `ResultSetMetaData.getColumnName(int)` cung cấp tên cột theo metadata và **không nên dùng thay cho `getColumnLabel`** khi mã cần dựa vào alias.
+`ResultSet.getXXX(String)` uses the **column label** per the API contract; `ResultSetMetaData.getColumnLabel(int)` returns the suggested label, normally the SQL alias. `ResultSetMetaData.getColumnName(int)` provides the column name per metadata and **should not be used in place of `getColumnLabel`** when code relies on aliases.
 
-Với các biểu thức SQL như `COUNT(*)`, `SUM(total)`, `CASE ... END` hoặc phép nối chuỗi, tên cột nguồn có thể không tồn tại theo nghĩa một cột vật lý. Alias khi đó càng quan trọng:
+For SQL expressions such as `COUNT(*)`, `SUM(total)`, `CASE ... END`, or string concatenation, a source column name may not exist in the sense of a physical column. Aliases are even more important in those cases:
 
 ~~~sql
 SELECT o.customer_id AS customer_id,
@@ -312,11 +312,11 @@ long orderCount = rs.getLong("order_count");
 java.math.BigDecimal totalSpent = rs.getBigDecimal("total_spent");
 ~~~
 
-Nếu không có `AS order_count`, một driver có thể cung cấp nhãn kiểu `count` hoặc `count(*)` tùy hệ quản trị/driver. Mã Java dựa vào tên sinh tự động như thế dễ bị ảnh hưởng khi chuyển database.
+Without `AS order_count`, a driver may provide a label like `count` or `count(*)` depending on the DBMS/driver. Java code relying on such auto-generated names is brittle when switching databases.
 
-## 8. `SELECT *` làm tăng nguy cơ trùng nhãn và sai hợp đồng
+## 8. `SELECT *` Increases the Risk of Duplicate Labels and Broken Contracts
 
-Ví dụ:
+Example:
 
 ~~~sql
 SELECT *
@@ -324,16 +324,16 @@ FROM customers AS c
 JOIN orders AS o ON o.customer_id = c.id;
 ~~~
 
-Kết quả bao gồm toàn bộ cột của cả hai bảng, trong đó `id` và `status` có thể xuất hiện hai lần. Ngay cả `SELECT c.*, o.*` cũng không giải quyết được vấn đề nhãn trùng, vì danh sách cột được mở rộng mà **không được tự đặt alias riêng theo bảng**.
+The result includes all columns from both tables, in which `id` and `status` may appear twice. Even `SELECT c.*, o.*` does not solve the duplicate-label problem, because the column list is expanded **without automatically assigning table-specific aliases**.
 
-Các rủi ro của `SELECT *`:
+Risks of `SELECT *`:
 
-1. Thêm cột vào schema có thể làm thay đổi **thứ tự và số lượng cột kết quả**.
-2. Nhiều cột có cùng tên gây ra lookup mơ hồ.
-3. Truy vấn có thể tải thêm dữ liệu lớn hoặc nhạy cảm mà chức năng không cần.
-4. Mã ánh xạ sang DTO phụ thuộc vào cấu trúc truy vấn không được thể hiện tường minh.
+1. Adding columns to the schema can change the **order and count of result columns**.
+2. Multiple columns sharing the same name cause ambiguous lookups.
+3. The query may load extra large or sensitive data that the feature does not need.
+4. DTO mapping code depends on an implicit query structure rather than an explicit contract.
 
-Thay bằng danh sách cột:
+Replace it with an explicit column list:
 
 ~~~sql
 SELECT c.id        AS customer_id,
@@ -344,11 +344,11 @@ FROM customers AS c
 JOIN orders AS o ON o.customer_id = c.id;
 ~~~
 
-**Nguyên tắc:** liệt kê cột theo nhu cầu của use case và đặt nhãn rõ nghĩa cho từng giá trị trả về. Alias chỉ giải quyết phần **định danh cột trong kết quả**; việc giảm dữ liệu truy vấn còn đến từ chọn đúng cột, điều kiện `WHERE`, phân trang và giới hạn số hàng khi phù hợp.
+**Principle:** list columns according to the use case's needs and assign clear labels to each returned value. Aliases only solve **column identification in the result**; reducing queried data also comes from selecting only needed columns, `WHERE` filters, pagination, and row limits where appropriate.
 
-## 9. JOIN nhiều lần cùng một bảng: alias theo vai trò
+## 9. Joining the Same Table Multiple Times: Alias by Role
 
-Giả sử bảng `transfers` có hai khóa ngoại `sender_id` và `receiver_id` cùng tham chiếu bảng `accounts`. Nếu dùng hai JOIN đến `accounts`, cần hai bí danh bảng và hai nhóm nhãn cột:
+Suppose the `transfers` table has two foreign keys `sender_id` and `receiver_id` both referencing the `accounts` table. When using two JOINs to `accounts`, you need two table aliases and two sets of column labels:
 
 ~~~sql
 SELECT t.id          AS transfer_id,
@@ -363,22 +363,22 @@ JOIN accounts AS receiver ON receiver.id = t.receiver_id
 WHERE t.id = ?;
 ~~~
 
-Mặc dù cả `sender.name` và `receiver.name` đều lấy từ **cùng một tên cột vật lý `accounts.name`**, kết quả có hai nhãn khác nhau là `sender_name` và `receiver_name`.
+Even though both `sender.name` and `receiver.name` come from **the same physical column `accounts.name`**, the result has two distinct labels: `sender_name` and `receiver_name`.
 
-Mã đọc:
+Reading code:
 
 ~~~java
 String senderName = rs.getString("sender_name");
 String receiverName = rs.getString("receiver_name");
 ~~~
 
-Tên `sender`/`receiver` xuất phát từ **vai trò nghiệp vụ**, dễ hiểu hơn những tên chung chung như `a1_name` và `a2_name`.
+Names like `sender`/`receiver` come from **business roles**, which are much clearer than generic names like `a1_name` and `a2_name`.
 
-### JOIN một-nhiều tạo nhiều hàng, alias không tự nhóm lại
+### One-to-Many JOINs Produce Multiple Rows; Aliases Do Not Group Them Automatically
 
-Với khách hàng 101 có hai đơn hàng, kết quả JOIN có hai hàng chứa `customer_id = 101`, dù chỉ có **một khách hàng** trong bảng `customers`.
+For customer 101 with two orders, the JOIN result has two rows containing `customer_id = 101`, even though there is only **one customer** in the `customers` table.
 
-Nếu muốn đối tượng Java dạng:
+If you want a Java object structured like:
 
 ~~~text
 Customer
@@ -390,11 +390,11 @@ Customer
   ]
 ~~~
 
-thì mã phải **gom nhóm theo `customer_id`**, tạo một đối tượng khách hàng cho mỗi ID, rồi thêm các đơn hàng theo `order_id`. Alias giúp biết rõ cột nào được dùng làm khóa nhóm; nó **không tự biến nhiều hàng JOIN thành một object graph** trong JDBC thuần.
+then your code must **group by `customer_id`**, creating one customer object per ID and appending orders by `order_id`. Aliases make clear which column serves as the grouping key; they **do not automatically turn multiple JOIN rows into an object graph** in plain JDBC.
 
-## 10. `LEFT JOIN`, `NULL` và getter kiểu nguyên thủy
+## 10. `LEFT JOIN`, `NULL`, and Primitive Getters
 
-Với `LEFT JOIN`, vẫn có thể trả một khách hàng chưa có đơn hàng:
+With `LEFT JOIN`, a customer who has no orders can still be returned:
 
 ~~~sql
 SELECT c.id        AS customer_id,
@@ -406,13 +406,13 @@ LEFT JOIN orders AS o ON o.customer_id = c.id
 WHERE c.id = ?;
 ~~~
 
-Khi khách hàng tồn tại nhưng không có bản ghi tương ứng trong `orders`, các cột phía `o` nhận SQL `NULL`. Nếu dùng:
+When the customer exists but has no matching record in `orders`, columns from `o` receive SQL `NULL`. If you write:
 
 ~~~java
 long orderId = rs.getLong("order_id");
 ~~~
 
-thì giá trị SQL `NULL` được ánh xạ qua getter primitive thành **0**. Muốn phân biệt **không có đơn hàng** với **đơn hàng có ID 0**, phải gọi `wasNull()` ngay sau getter:
+then SQL `NULL` is mapped by the primitive getter to **0**. To distinguish **no order** from **an order with ID 0**, you must call `wasNull()` immediately after the getter:
 
 ~~~java
 long rawOrderId = rs.getLong("order_id");
@@ -420,21 +420,21 @@ Long orderId = rs.wasNull() ? null : rawOrderId;
 java.math.BigDecimal orderTotal = rs.getBigDecimal("order_total");
 ~~~
 
-`getBigDecimal` trả `null` khi giá trị SQL là `NULL`, nhưng `getLong` cần kiểm tra `wasNull` khi cột có thể thiếu. Đặt alias đúng là điều kiện cần để đọc **đúng cột**, còn xử lý `NULL` là điều kiện riêng để hiểu **đúng giá trị**.
+`getBigDecimal` returns `null` when the SQL value is `NULL`, whereas `getLong` requires a `wasNull` check when the column can be missing. Assigning the right alias is necessary to read the **right column**, while handling `NULL` is a separate requirement to interpret the **right value**.
 
-Khi lọc trong `LEFT JOIN`, để ý vị trí điều kiện:
+When filtering in a `LEFT JOIN`, watch where the condition is placed:
 
 ~~~sql
--- Giữ khách hàng không có đơn được thanh toán:
+-- Keep customers who have no paid orders:
 LEFT JOIN orders AS o
   ON o.customer_id = c.id AND o.status = 'PAID'
 ~~~
 
-Nếu chuyển `o.status = 'PAID'` xuống `WHERE` thì hàng không có đơn với `o.status IS NULL` thường bị loại và ngữ nghĩa có thể gần với `INNER JOIN`. Đây là vấn đề **ngữ nghĩa JOIN**, alias không tự sửa được.
+If `o.status = 'PAID'` is moved down to `WHERE`, rows without orders where `o.status IS NULL` are typically filtered out and the semantics become close to `INNER JOIN`. That is a matter of **JOIN semantics**, which aliases cannot fix on their own.
 
-## 11. Kiểm tra nhãn cột bằng `ResultSetMetaData`
+## 11. Checking Column Labels with `ResultSetMetaData`
 
-Nếu ứng dụng đọc truy vấn do nhiều nhóm viết hoặc cần QA hợp đồng dữ liệu đầu ra, có thể kiểm tra nhãn của các cột trong `ResultSet`:
+If an application reads queries written by multiple teams or needs QA verification of output data contracts, you can inspect the labels of columns in a `ResultSet`:
 
 ~~~java
 import java.sql.ResultSet;
@@ -453,20 +453,20 @@ public final class ColumnLabelValidator {
         for (int column = 1; column <= meta.getColumnCount(); column++) {
             String label = meta.getColumnLabel(column);
             if (label == null || label.isBlank()) {
-                throw new SQLException("Nhãn cột rỗng ở vị trí " + column);
+                throw new SQLException("Blank column label at position " + column);
             }
             String normalized = label.toLowerCase(Locale.ROOT);
             if (!seen.add(normalized)) {
-                throw new SQLException("Nhãn cột bị trùng: " + label);
+                throw new SQLException("Duplicate column label: " + label);
             }
         }
     }
 }
 ~~~
 
-Ví dụ này minh họa kiểm tra các nhãn trùng nhau **không phân biệt hoa/thường**, phù hợp với cách getter JDBC tra cứu column label không phân biệt hoa/thường. Với các hệ quản trị có quy tắc identifier/Unicode đặc biệt, cần xem lại quy ước alias và đặc tính driver. Việc kiểm tra nên dùng như bước xác minh hợp đồng, không nhất thiết phải lặp lại trên mọi lần đọc hàng trong môi trường production.
+This example demonstrates checking for duplicate labels **case-insensitively**, matching how JDBC getters look up column labels case-insensitively. For DBMSs with special identifier/Unicode rules, review alias conventions and driver behavior. Validation should be used as a contract-verification step, not necessarily repeated on every row read in production.
 
-Để chẩn đoán cấu trúc truy vấn, có thể in **metadata nhãn cột** trong môi trường phát triển:
+To diagnose query structure, you can print **column label metadata** in development:
 
 ~~~java
 ResultSetMetaData meta = rs.getMetaData();
@@ -478,31 +478,31 @@ for (int i = 1; i <= meta.getColumnCount(); i++) {
 }
 ~~~
 
-Không đưa dữ liệu nhạy cảm từ giá trị cột vào log. Metadata giúp phát hiện `id` xuất hiện hai lần, nhưng định nghĩa alias ngay trong SQL vẫn là cách rõ ràng nhất.
+Do not log sensitive data from column values. Metadata helps detect when `id` appears twice, though defining aliases directly in SQL remains the clearest approach.
 
-## 12. Một số lỗi thường gặp khi dùng alias
+## 12. Common Mistakes When Using Aliases
 
-### 12.1. Chỉ đặt bí danh bảng, bỏ qua bí danh cột
+### 12.1. Assigning Table Aliases Only, Omitting Column Aliases
 
 ~~~sql
--- Vẫn tạo ra hai cột cùng nhãn "id".
+-- Still produces two columns both labeled "id".
 SELECT c.id, o.id
 FROM customers AS c
 JOIN orders AS o ON o.customer_id = c.id;
 ~~~
 
-**Sửa:** `SELECT c.id AS customer_id, o.id AS order_id ...`.
+**Fix:** `SELECT c.id AS customer_id, o.id AS order_id ...`.
 
-### 12.2. Gọi getter bằng `c.id` thay vì nhãn đầu ra
+### 12.2. Calling Getters with `c.id` Instead of the Output Label
 
 ~~~java
-// Không có lý do để nhãn tự động là "c.id".
+// There is no reason for the label to automatically be "c.id".
 long customerId = rs.getLong("c.id");
 ~~~
 
-**Sửa:** nếu SQL có `c.id AS customer_id`, hãy đọc bằng `rs.getLong("customer_id")`. Một số driver có thể nhận thêm các dạng tên trong trường hợp riêng, nhưng mã portable phải dựa trên nhãn cột đã khai báo.
+**Fix:** if SQL has `c.id AS customer_id`, read with `rs.getLong("customer_id")`. Some drivers may accept additional name forms in special cases, but portable code must rely on the declared column label.
 
-### 12.3. Alias bị trùng do copy/paste
+### 12.3. Duplicate Aliases from Copy/Paste
 
 ~~~sql
 SELECT c.id AS entity_id,
@@ -511,77 +511,77 @@ FROM customers AS c
 JOIN orders AS o ON o.customer_id = c.id;
 ~~~
 
-Vẫn trùng nhãn `entity_id`. Việc có từ khóa `AS` **chưa đủ**; phải bảo đảm tên alias **duy nhất** trong tập kết quả hoặc ít nhất giữa các cột mà ứng dụng muốn phân biệt.
+Still duplicates the label `entity_id`. Having the `AS` keyword **is not enough**; you must ensure alias names are **unique** in the result set, or at least across the columns the application needs to distinguish.
 
-### 12.4. Getter dùng tên cột gốc sau khi đã đổi alias
+### 12.4. Getter Uses the Original Column Name After Adding an Alias
 
 ~~~sql
 SELECT o.id AS order_id FROM orders AS o;
 ~~~
 
 ~~~java
-long id = rs.getLong("id"); // Không khớp hợp đồng nhãn "order_id".
+long id = rs.getLong("id"); // Does not match the "order_id" label contract.
 ~~~
 
-**Sửa:** dùng `rs.getLong("order_id")`. Mã mapping và câu SQL cần được thay đổi cùng nhau khi đổi alias.
+**Fix:** use `rs.getLong("order_id")`. Mapping code and SQL must be updated together when aliases change.
 
-### 12.5. Dùng `SELECT *` để tiết kiệm thời gian
+### 12.5. Using `SELECT *` to Save Time
 
-`SELECT *` làm hợp đồng cột kết quả phụ thuộc vào schema và danh sách bảng tham gia. Hãy liệt kê các cột cần thiết, đặc biệt ở các truy vấn JOIN dùng trong repository.
+`SELECT *` makes the result column contract depend on the schema and joined tables. List the required columns explicitly, especially in JOIN queries used in repositories.
 
-### 12.6. Lạm dụng tên alias dài hoặc có ký tự đặc biệt
+### 12.6. Overusing Long Aliases or Special Characters
 
-Ví dụ `AS "Tên đầy đủ của khách hàng"` có thể hợp lệ ở một số database, nhưng buộc ứng dụng phải xử lý khoảng trắng, ký tự có dấu và quy tắc quote identifier. Cú pháp dấu quote và cách gấp chữ hoa/thường khác nhau giữa database.
+For example, `AS "Customer Full Name"` may be valid in some databases, but forces the application to deal with spaces, accented characters, and identifier quoting rules. Quoting syntax and case folding vary across databases.
 
-Với API JDBC phục vụ Java, alias ngắn gọn dạng `customer_name`, `order_total`, `last_updated_at` thường dễ chuyển hệ quản trị và dễ bảo trì hơn. Khi cần đặt alias động theo dữ liệu người dùng, không chèn trực tiếp input vào SQL: placeholder `?` chỉ bind **giá trị**, không bind tên cột hoặc alias. Hãy dùng danh sách tên hợp lệ được kiểm soát nếu phải chọn identifier động.
+For JDBC APIs serving Java, concise aliases like `customer_name`, `order_total`, and `last_updated_at` are usually more portable across DBMSs and easier to maintain. When dynamic aliases based on user input are needed, never interpolate input directly into SQL: `?` placeholders only bind **values**, not column names or aliases. Use a controlled allowlist of valid names if dynamic identifiers are required.
 
-### 12.7. Dùng nhãn cột để suy ra định danh hàng
+### 12.7. Using Column Labels to Infer Row Identity
 
-Alias `customer_id` chỉ đặt **tên** cho một giá trị trong kết quả. Nó không biến kết quả của phép JOIN thành một hàng khách hàng duy nhất, cũng không xác minh ràng buộc khóa chính. Để nhóm dữ liệu, cần dựa vào các khóa và quy tắc nghiệp vụ thực tế.
+An alias `customer_id` only gives a **name** to a value in the result. It does not collapse a JOIN result into one row per customer, nor does it enforce primary key constraints. To group data, rely on actual keys and business rules.
 
-## 13. Quy ước alias khi thiết kế repository
+## 13. Alias Conventions When Designing Repositories
 
-Một quy trình ngắn giúp giảm sai sót:
+A short checklist helps reduce errors:
 
-1. **Xác định dữ liệu đầu ra**: API muốn DTO gồm những trường nào, từ những bảng nào?
-2. **Đặt bí danh bảng** theo vai trò SQL: `c`, `o`, `sender`, `receiver`; dùng tiền tố bảng khi tham chiếu cột trong `SELECT`, `JOIN`, `WHERE` và `ORDER BY`.
-3. **Liệt kê cột tường minh**, tránh `SELECT *` với JOIN. Chọn đúng cột cần dùng.
-4. **Đặt alias duy nhất** cho các cột đầu ra: `customer_id`, `order_id`, `customer_status`, `order_status`.
-5. **Ánh xạ theo nhãn**: dùng `getLong("order_id")` thay vì dựa vào thứ tự cột hoặc tên gốc mơ hồ.
-6. **Kiểm tra `NULL`** cho các cột tùy chọn, đặc biệt bên phải `LEFT JOIN`.
-7. **Kiểm tra số hàng và quan hệ**: JOIN một-nhiều có thể lặp dữ liệu gốc; nhóm đối tượng khi cần.
-8. **Xác nhận metadata/hợp đồng** khi query phức tạp hoặc kết quả thay đổi: `getColumnLabel` giúp phát hiện nhãn trùng.
+1. **Identify the output data:** which fields does the API DTO need, and from which tables?
+2. **Set table aliases** by SQL role: `c`, `o`, `sender`, `receiver`; use table prefixes when referencing columns in `SELECT`, `JOIN`, `WHERE`, and `ORDER BY`.
+3. **List columns explicitly**, avoiding `SELECT *` with JOINs. Select only the columns needed.
+4. **Assign unique aliases** for output columns: `customer_id`, `order_id`, `customer_status`, `order_status`.
+5. **Map by label:** use `getLong("order_id")` instead of relying on column order or ambiguous original names.
+6. **Check for `NULL`** on optional columns, especially on the right side of a `LEFT JOIN`.
+7. **Verify row counts and relationships:** one-to-many JOINs can repeat parent data; group objects when needed.
+8. **Verify metadata/contracts** when queries are complex or results change: `getColumnLabel` helps spot duplicate labels.
 
-### Bảng chọn tên alias
+### Alias Naming Guide
 
-| Tình huống | Nhãn dễ gây nhầm lẫn | Nhãn nên dùng |
+| Situation | Confusing labels | Recommended labels |
 |---|---|---|
-| Khách hàng và đơn hàng đều có `id` | `id`, `id` | `customer_id`, `order_id` |
-| Hai bảng đều có `status` | `status`, `status` | `customer_status`, `order_status` |
-| Hai lần JOIN đến `accounts` | `name`, `name` | `sender_name`, `receiver_name` |
-| Truy vấn có `COUNT(*)` | Nhãn do driver/database sinh | `order_count` |
-| Truy vấn có `SUM(o.total)` | `sum` hoặc nhãn biểu thức | `total_spent` |
-| `CASE WHEN ... END` | Nhãn biểu thức dài/khó đoán | `payment_state` |
+| Both customer and order have `id` | `id`, `id` | `customer_id`, `order_id` |
+| Two tables both have `status` | `status`, `status` | `customer_status`, `order_status` |
+| Two JOINs to `accounts` | `name`, `name` | `sender_name`, `receiver_name` |
+| Query with `COUNT(*)` | Driver/database-generated label | `order_count` |
+| Query with `SUM(o.total)` | `sum` or expression label | `total_spent` |
+| `CASE WHEN ... END` | Long/unpredictable expression label | `payment_state` |
 
-**Phân biệt thêm:** trong `WHERE` hoặc `JOIN ON`, tiếp tục dùng tham chiếu cột nguồn như `o.status` để tránh mơ hồ. Mức độ cho phép dùng **alias SELECT** trong `ORDER BY`, `GROUP BY`, `HAVING` hay `WHERE` khác nhau giữa hệ quản trị; đừng dựa vào một quy tắc xuyên mọi database. Đối với mã portable, hãy viết biểu thức theo cú pháp được database đang dùng hỗ trợ.
+**Additional distinction:** in `WHERE` or `JOIN ON`, continue using source column references like `o.status` to avoid ambiguity. Whether **SELECT aliases** are permitted in `ORDER BY`, `GROUP BY`, `HAVING`, or `WHERE` varies across DBMSs; do not rely on a single rule across all databases. For portable code, write expressions using syntax supported by the database in use.
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-Check Questions
 
-1. Truy vấn `SELECT c.id, o.id` tạo ra hai cột có nhãn mặc định gì? `rs.getLong("id")` chọn cột nào theo hợp đồng JDBC?
-2. `customers AS c` giúp giải quyết vấn đề gì trong SQL? Vì sao nó không tự giải quyết cột `id` trùng nhau trong `ResultSet`?
-3. Nếu SQL có `o.id AS order_id`, mã Java nên dùng `getLong("order_id")` hay `getLong("o.id")`?
-4. Vì sao `rs.getLong(4)` có thể đúng hôm nay nhưng sai sau khi thêm một cột ở đầu danh sách `SELECT`?
-5. Với `LEFT JOIN orders`, tại sao phải gọi `wasNull()` ngay sau `getLong("order_id")` nếu không có đơn hàng?
-6. Alias có khiến JDBC tự tạo `Customer` chứa `List<Order>` từ các hàng JOIN một-nhiều không?
-7. `ResultSetMetaData.getColumnLabel(i)` khác gì về mục đích so với `getColumnName(i)`?
-8. Câu `SELECT c.id AS entity_id, o.id AS entity_id` đã xử lý được lỗi trùng tên chưa? Vì sao?
+1. What default labels do the two columns in `SELECT c.id, o.id` produce? Which column does `rs.getLong("id")` pick according to the JDBC contract?
+2. What problem does `customers AS c` solve in SQL? Why does it not automatically solve duplicate `id` columns in `ResultSet`?
+3. If SQL has `o.id AS order_id`, should Java code use `getLong("order_id")` or `getLong("o.id")`?
+4. Why can `rs.getLong(4)` work today yet break after adding a column at the start of the `SELECT` list?
+5. With `LEFT JOIN orders`, why must you call `wasNull()` immediately after `getLong("order_id")` when there are no orders?
+6. Do aliases cause JDBC to automatically create a `Customer` containing a `List<Order>` from one-to-many JOIN rows?
+7. How does `ResultSetMetaData.getColumnLabel(i)` differ in purpose from `getColumnName(i)`?
+8. Does `SELECT c.id AS entity_id, o.id AS entity_id` fix the duplicate-name problem? Why or why not?
 
-**Ghi nhớ:** JOIN có thể làm **nhiều cột nguồn trùng tên** xuất hiện trong một `ResultSet`. Hãy dùng bí danh **bảng** để xác định cột trong SQL và bí danh **cột** để đặt **nhãn đầu ra duy nhất**. Mã JDBC đọc bằng nhãn đó, ví dụ `rs.getLong("customer_id")` và `rs.getLong("order_id")`. Alias bảo vệ sự rõ ràng của mapping; tính đúng đắn hoàn chỉnh còn cần xử lý `NULL`, số hàng JOIN, vòng đời tài nguyên và kiểu dữ liệu.
+**Key takeaway:** JOINs can cause **multiple source columns with the same name** to appear in a single `ResultSet`. Use **table** aliases to qualify columns in SQL and **column** aliases to give **unique output labels**. JDBC code reads using those labels, such as `rs.getLong("customer_id")` and `rs.getLong("order_id")`. Aliases protect mapping clarity; complete correctness also requires handling `NULL`, JOIN row multiplicity, resource lifecycles, and data types.
 
-### Tài liệu tham khảo chính thức
+### Official References
 
 - [Java SE 21 — `java.sql.ResultSet`](https://docs.oracle.com/en/java/javase/21/docs/api/java.sql/java/sql/ResultSet.html)
 - [Java SE 21 — `java.sql.ResultSetMetaData`](https://docs.oracle.com/en/java/javase/21/docs/api/java.sql/java/sql/ResultSetMetaData.html)
 - [Java SE 21 — `java.sql.PreparedStatement`](https://docs.oracle.com/en/java/javase/21/docs/api/java.sql/java/sql/PreparedStatement.html)
-- [PostgreSQL — SELECT và column alias](https://www.postgresql.org/docs/current/sql-select.html)
+- [PostgreSQL — SELECT and column aliases](https://www.postgresql.org/docs/current/sql-select.html)
 - [MySQL 8.4 — Column aliases](https://dev.mysql.com/doc/refman/8.4/en/problems-with-alias.html)

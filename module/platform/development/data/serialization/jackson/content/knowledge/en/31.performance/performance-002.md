@@ -1,54 +1,54 @@
-# Tái sử dụng mapper, reader và writer có cấu hình ổn định
+# Reusing Stably Configured Mappers, Readers, and Writers
 
-Jackson được thiết kế để xử lý JSON hiệu quả khi các thành phần cấu hình được tái sử dụng. Trong ứng dụng Java, ObjectMapper quản lý cấu hình, module, serializer/deserializer và các cache metadata cần thiết để chuyển đổi giữa JSON với object. Nếu tạo mapper mới cho từng request hoặc từng lần gọi, ứng dụng phải lặp lại nhiều công việc khởi tạo và mất lợi ích từ các cache này.
+Jackson is designed to process JSON efficiently when configuration components are reused. In a Java application, `ObjectMapper` manages configuration, modules, serializers/deserializers, and the metadata caches required to convert between JSON and objects. If you create a new mapper for every request or invocation, the application repeats significant initialization work and loses the benefit of these caches.
 
-Một cách tổ chức hiệu quả là **tạo và cấu hình ObjectMapper một lần ở giai đoạn khởi động, sau đó tái sử dụng nó; tạo sẵn ObjectReader và ObjectWriter cho những kiểu và chính sách thường dùng**. Reader và writer là các đối tượng cấu hình bất biến, nhẹ và an toàn để chia sẻ giữa nhiều thread. Khi cần một biến thể nhỏ cho một thao tác, có thể tạo reader/writer mới bằng các phương thức with(...) mà không thay đổi mapper dùng chung.
+An effective way to organize this is to **create and configure `ObjectMapper` once at startup, then reuse it; pre-create `ObjectReader` and `ObjectWriter` instances for frequently used types and policies**. Readers and writers are immutable, lightweight configuration objects that are safe to share across multiple threads. When a small variation is needed for an operation, you can derive a new reader/writer using `with(...)` methods without mutating the shared mapper.
 
-Hiệu năng không chỉ đến từ việc giữ một biến ObjectMapper static. Cần hoàn tất cấu hình trước khi mapper được sử dụng, tránh thay đổi cấu hình toàn cục theo từng request, phân biệt reader/writer có thể chia sẻ với reader đang giữ một object mutable để cập nhật, và đo lường bằng workload thực tế trước khi tối ưu thêm.
+Performance does not come solely from holding a static `ObjectMapper` variable. You must complete configuration before the mapper is used, avoid changing global configuration per request, distinguish shareable readers/writers from a reader holding a mutable object to update, and measure with realistic workloads before optimizing further.
 
-## 1. Các thành phần trong vòng đời xử lý JSON
+## 1. Components in the JSON Processing Lifecycle
 
-Jackson cung cấp nhiều lớp ở các mức trách nhiệm khác nhau:
+Jackson provides multiple classes at different levels of responsibility:
 
-| Thành phần | Trách nhiệm | Cách sử dụng điển hình |
+| Component | Responsibility | Typical Usage |
 |---|---|---|
-| JsonFactory | Tạo parser và generator cho một định dạng JSON | Tái sử dụng cùng mapper/factory đã cấu hình |
-| ObjectMapper | Cấu hình databinding, module, serializer/deserializer và đọc/ghi object | Tạo một lần cho mỗi bộ cấu hình ổn định |
-| ObjectReader | Cấu hình đọc cho kiểu đích và các tùy chọn deserialization | Tái sử dụng cho một loại request/message |
-| ObjectWriter | Cấu hình ghi cho kiểu nguồn và các tùy chọn serialization | Tái sử dụng cho một loại response/event |
-| JsonParser | Đọc token từ một input cụ thể | Tạo cho mỗi document/stream, đóng sau khi dùng |
-| JsonGenerator | Ghi token vào một output cụ thể | Tạo cho mỗi document/stream, đóng sau khi dùng |
+| `JsonFactory` | Creates parsers and generators for a JSON format | Reused along with the configured mapper/factory |
+| `ObjectMapper` | Configures databinding, modules, serializers/deserializers, and reads/writes objects | Created once per stable configuration set |
+| `ObjectReader` | Read configuration for a target type and deserialization options | Reused for a type of request/message |
+| `ObjectWriter` | Write configuration for a source type and serialization options | Reused for a type of response/event |
+| `JsonParser` | Reads tokens from a specific input | Created per document/stream, closed after use |
+| `JsonGenerator` | Writes tokens to a specific output | Created per document/stream, closed after use |
 
-Một luồng xử lý thường có dạng:
+A typical processing flow looks like:
 
 ~~~text
-Ứng dụng khởi động
+Application startup
       |
       v
-Tạo JsonFactory / ObjectMapper
+Create JsonFactory / ObjectMapper
       |
-      +-- đăng ký module
-      +-- cấu hình feature
-      +-- cấu hình naming, mix-in, subtype...
-      |
-      v
-Tạo ObjectReader / ObjectWriter thường dùng
+      +-- register modules
+      +-- configure features
+      +-- configure naming, mix-ins, subtypes...
       |
       v
-Nhiều request hoặc message
+Create commonly used ObjectReader / ObjectWriter
+      |
+      v
+Many requests or messages
       |
       +-- reader.readValue(input)
       +-- writer.writeValue(output)
       |
       v
-Đóng input/output theo quyền sở hữu tài nguyên
+Close input/output according to resource ownership
 ~~~
 
-ObjectMapper giữ cấu hình dùng chung và cache các serializer/deserializer đã phân giải. Reader và writer giữ cấu hình cho một thao tác đọc/ghi cụ thể. Parser và generator là các đối tượng làm việc với dữ liệu của từng lần đọc/ghi; không giữ một parser đang mở rồi dùng chung cho nhiều request.
+`ObjectMapper` holds shared configuration and caches resolved serializers/deserializers. Readers and writers hold configuration for a specific read/write operation. Parsers and generators are working objects bound to the data of a single read/write; do not keep an open parser and share it across multiple requests.
 
-## 2. Vì sao không tạo ObjectMapper cho mỗi lần xử lý?
+## 2. Why Not Create an ObjectMapper for Every Operation?
 
-Một đoạn code có vẻ tiện nhưng không phù hợp với đường xử lý thường xuyên:
+Code that looks convenient but is unsuitable for hot processing paths:
 
 ~~~java
 public OrderResponse handle(String json) throws IOException {
@@ -57,11 +57,11 @@ public OrderResponse handle(String json) throws IOException {
 }
 ~~~
 
-Mỗi lần gọi method, ứng dụng tạo mapper mới. Mapper phải thiết lập factory, cấu hình và các cấu trúc nội bộ. Các cache serializer/deserializer của instance mới chưa được tận dụng từ những lần gọi trước. Nếu mapper còn phải đăng ký module, mix-in hoặc custom serializer, phần cấu hình đó cũng bị lặp lại.
+Each time the method is called, the application creates a new mapper. The mapper has to set up its factory, configuration, and internal structures. The new instance's serializer/deserializer caches cannot benefit from previous calls. If the mapper also registers modules, mix-ins, or custom serializers, that setup work is repeated too.
 
-Cách này có thể chấp nhận trong một đoạn script nhỏ hoặc test cô lập, nhưng không nên dùng cho controller, consumer, batch processor hoặc service được gọi liên tục.
+This may be acceptable in a small script or an isolated test, but should not be used in controllers, consumers, batch processors, or frequently invoked services.
 
-Thay vào đó, tạo mapper ở phạm vi ứng dụng:
+Instead, create the mapper at application scope:
 
 ~~~java
 public final class JsonSupport {
@@ -72,7 +72,7 @@ public final class JsonSupport {
 }
 ~~~
 
-Rồi tái sử dụng:
+Then reuse it:
 
 ~~~java
 public OrderResponse handle(String json) throws IOException {
@@ -80,23 +80,23 @@ public OrderResponse handle(String json) throws IOException {
 }
 ~~~
 
-Ví dụ trên minh họa vòng đời, nhưng trong ứng dụng thật nên dùng một điểm cấu hình tập trung, không nhất thiết phải public một mutable mapper toàn cục. Dependency injection hoặc một factory cấu hình mapper thường dễ kiểm soát hơn.
+This example illustrates lifecycle, though in real applications you should use a centralized configuration point without necessarily exposing a global mutable mapper publicly. Dependency injection or a mapper-configuring factory is usually easier to govern.
 
-## 3. ObjectMapper thread-safe sau khi cấu hình hoàn tất
+## 3. ObjectMapper Is Thread-Safe Once Configuration Is Complete
 
-ObjectMapper được thiết kế để có thể dùng đồng thời từ nhiều thread, với điều kiện **toàn bộ cấu hình được thực hiện trước khi bắt đầu các thao tác đọc/ghi**.
+`ObjectMapper` is designed to be used concurrently from multiple threads, provided **all configuration is performed before read/write operations begin**.
 
-Các thao tác cấu hình thường bao gồm:
+Configuration operations typically include:
 
-- Đăng ký module.
-- Đăng ký mix-in và subtype.
-- Bật/tắt SerializationFeature hoặc DeserializationFeature.
-- Cấu hình naming strategy.
-- Cấu hình visibility, coercion và inclusion.
-- Cấu hình serializer/deserializer tùy biến.
-- Cấu hình type resolver và các chính sách liên quan.
+- Registering modules.
+- Registering mix-ins and subtypes.
+- Enabling/disabling `SerializationFeature` or `DeserializationFeature`.
+- Configuring naming strategies.
+- Configuring visibility, coercion, and inclusion.
+- Configuring custom serializers/deserializers.
+- Configuring type resolvers and related policies.
 
-Một cấu hình khởi tạo điển hình:
+A typical startup configuration:
 
 ~~~java
 import com.fasterxml.jackson.databind.DeserializationFeature;
@@ -118,22 +118,22 @@ public final class JsonConfiguration {
 }
 ~~~
 
-Sau khi createMapper() trả về mapper đã hoàn chỉnh, ứng dụng có thể chia sẻ instance đó. Không nên thay đổi feature hoặc đăng ký module trong lúc request đang chạy.
+Once `createMapper()` returns the finished mapper, the application can share that instance. Do not change features or register modules while requests are running.
 
-### 3.1. Không thay cấu hình mapper theo từng request
+### 3.1. Do Not Mutate Mapper Configuration Per Request
 
-Một anti-pattern là bật/tắt feature trên mapper singleton tùy request:
+An anti-pattern is toggling features on a singleton mapper per request:
 
 ~~~java
-// Không làm như vậy trên mapper được nhiều request dùng chung.
+// Do not do this on a mapper shared across multiple requests.
 mapper.enable(SerializationFeature.INDENT_OUTPUT);
 String json = mapper.writeValueAsString(response);
 mapper.disable(SerializationFeature.INDENT_OUTPUT);
 ~~~
 
-Nếu hai thread chạy đồng thời, một request có thể quan sát cấu hình do request khác vừa thay đổi. Kết quả trở nên phụ thuộc thời điểm và khó tái hiện.
+If two threads run concurrently, one request may observe configuration just changed by another request. Output becomes timing-dependent and hard to reproduce.
 
-Dùng ObjectWriter làm biến thể cục bộ:
+Use `ObjectWriter` as a local variant:
 
 ~~~java
 ObjectWriter compactWriter = mapper.writer();
@@ -143,25 +143,25 @@ String compact = compactWriter.writeValueAsString(response);
 String pretty = prettyWriter.writeValueAsString(response);
 ~~~
 
-Tương tự, dùng ObjectReader cho các chính sách đọc khác nhau thay vì đổi feature trên mapper dùng chung.
+Similarly, use `ObjectReader` for different read policies instead of mutating features on a shared mapper.
 
-### 3.2. Cấu hình custom serializer/deserializer cũng cần an toàn đồng thời
+### 3.2. Custom Serializers/Deserializers Must Also Be Concurrency-Safe
 
-Mapper thread-safe không tự làm mọi custom component trở nên thread-safe. Serializer/deserializer có thể được cache và dùng đồng thời. Vì vậy:
+A thread-safe mapper does not automatically make every custom component thread-safe. Serializers/deserializers can be cached and invoked concurrently. Therefore:
 
-- Ưu tiên implementation stateless.
-- Không lưu dữ liệu của request hiện tại trong field mutable.
-- Không dùng chung SimpleDateFormat hoặc object mutable không an toàn giữa các lần gọi.
-- Nếu cần cache nội bộ, dùng cấu trúc đồng thời và giới hạn kích thước phù hợp.
-- Không sửa cấu hình serializer sau khi đã đăng ký.
+- Prefer stateless implementations.
+- Do not store current-request data in mutable fields.
+- Do not share `SimpleDateFormat` or unsafe mutable objects across calls.
+- If an internal cache is needed, use concurrent data structures with an appropriate size bound.
+- Do not modify serializer configuration after registration.
 
-Các biến cục bộ trong serialize() hoặc deserialize() thường là lựa chọn phù hợp. Nếu custom component có state cấu hình, hãy tạo instance bất biến khi cấu hình mapper.
+Local variables inside `serialize()` or `deserialize()` are usually the right choice. If a custom component holds configuration state, make that instance immutable when configuring the mapper.
 
-## 4. ObjectReader và ObjectWriter là cấu hình bất biến
+## 4. ObjectReader and ObjectWriter Are Immutable Configurations
 
-ObjectReader và ObjectWriter được thiết kế để tái sử dụng. Chúng giữ cấu hình đọc/ghi như kiểu gốc, feature, format, injectable values hoặc các tùy chọn khác. Các phương thức như with(...) và without(...) trả về một reader/writer mới với cấu hình biến thể; instance ban đầu không bị thay đổi.
+`ObjectReader` and `ObjectWriter` are designed for reuse. They hold read/write settings such as root type, features, format, injectable values, or other options. Methods like `with(...)` and `without(...)` return a new reader/writer with the variant configuration; the original instance is unchanged.
 
-Ví dụ:
+Example:
 
 ~~~java
 ObjectReader strictOrderReader = mapper.readerFor(OrderRequest.class)
@@ -171,25 +171,25 @@ ObjectWriter orderWriter = mapper.writerFor(OrderResponse.class)
         .without(SerializationFeature.INDENT_OUTPUT);
 ~~~
 
-Có thể dùng hai instance này từ nhiều thread khi cấu hình của chúng ổn định và serializer/deserializer được sử dụng cũng an toàn đồng thời.
+Both instances can be used from multiple threads when their configuration is stable and the underlying serializers/deserializers are also concurrency-safe.
 
-### 4.1. Tạo reader theo kiểu đích
+### 4.1. Creating a Reader by Target Type
 
 ~~~java
 ObjectReader orderReader = mapper.readerFor(OrderRequest.class);
 ObjectReader eventReader = mapper.readerFor(DomainEvent.class);
 ~~~
 
-Sau đó đọc nhiều input:
+Then read multiple inputs:
 
 ~~~java
 OrderRequest first = orderReader.readValue(firstJson);
 OrderRequest second = orderReader.readValue(secondJson);
 ~~~
 
-Reader đã biết kiểu đích và cấu hình cần dùng. Điều này giúp code thể hiện rõ contract của từng đường đọc và tránh lặp lại lựa chọn kiểu trong nhiều nơi.
+The reader already knows the target type and required settings. This makes the code clearly express each read path's contract and avoids repeating type selection in multiple places.
 
-Với generic type:
+For generic types:
 
 ~~~java
 ObjectReader pageReader = mapper.readerFor(
@@ -197,7 +197,7 @@ ObjectReader pageReader = mapper.readerFor(
 );
 ~~~
 
-Hoặc tạo JavaType một lần:
+Or construct a `JavaType` once:
 
 ~~~java
 JavaType pageType = mapper.getTypeFactory()
@@ -212,27 +212,27 @@ JavaType pageType = mapper.getTypeFactory()
 ObjectReader pageReader = mapper.readerFor(pageType);
 ~~~
 
-Dùng reader đã gắn generic type giúp tránh lặp lại logic dựng kiểu và làm rõ kiểu dữ liệu mong đợi. Nếu kiểu generic được dùng thường xuyên trên đường nóng, có thể giữ reader tương ứng như một field dùng chung.
+Using a reader bound to the generic type avoids repeating type-construction logic and clarifies the expected data type. If the generic type is used frequently on hot paths, keep the corresponding reader as a shared field.
 
-### 4.2. Tạo writer theo kiểu gốc
+### 4.2. Creating a Writer by Root Type
 
 ~~~java
 ObjectWriter responseWriter = mapper.writerFor(OrderResponse.class);
 ObjectWriter eventWriter = mapper.writerFor(DomainEvent.class);
 ~~~
 
-Ghi output:
+Write output:
 
 ~~~java
 String responseJson = responseWriter.writeValueAsString(response);
 String eventJson = eventWriter.writeValueAsString(event);
 ~~~
 
-writerFor() khai báo root type cho serialization. Điều này đặc biệt hữu ích khi muốn serialization tuân theo kiểu contract, ví dụ một interface đa hình. Hãy chọn đúng kiểu root mà hợp đồng yêu cầu.
+`writerFor()` declares the root type for serialization. This is especially useful when serialization must conform to a contract type, such as a polymorphic interface. Choose the exact root type the contract requires.
 
-### 4.3. Reader/writer cho nhiều định dạng output
+### 4.3. Readers/Writers for Multiple Output Formats
 
-Có thể tạo writer riêng cho output compact và pretty:
+You can create separate writers for compact and pretty output:
 
 ~~~java
 ObjectWriter compact = mapper.writerFor(OrderResponse.class);
@@ -240,11 +240,11 @@ ObjectWriter pretty = mapper.writerFor(OrderResponse.class)
         .withDefaultPrettyPrinter();
 ~~~
 
-Output compact phù hợp cho trao đổi giữa service hoặc lưu trữ có giới hạn; pretty output phù hợp cho log phát triển, file cấu hình hoặc tài liệu. Không bật pretty printing cho mọi payload production nếu không cần vì nó làm tăng kích thước output và chi phí ghi.
+Compact output suits inter-service communication or constrained storage; pretty output suits development logs, configuration files, or documentation. Do not enable pretty printing for all production payloads unnecessarily, because it increases output size and write cost.
 
-## 5. Mẫu cấu hình ổn định ở cấp ứng dụng
+## 5. Stable Application-Level Configuration Pattern
 
-Một cách tổ chức đơn giản là gom mapper, reader và writer thường dùng vào một component:
+A straightforward way to organize this is to group the mapper and commonly used readers/writers into a single component:
 
 ~~~java
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -293,15 +293,15 @@ public final class JsonCodec {
 }
 ~~~
 
-JsonCodec có thể được tạo một lần và inject vào các service. Mapper và reader/writer là các field final, không thay đổi trong lúc xử lý request. Những method chỉ dùng reader/writer đã cấu hình.
+`JsonCodec` can be instantiated once and injected into services. The mapper and readers/writers are `final` fields that do not change during request processing. The methods only use the pre-configured readers/writers.
 
-Trong ứng dụng Spring, component này có thể là singleton bean. Nếu dự án đã dùng ObjectMapper do Spring Boot cấu hình, hãy tái sử dụng mapper được framework quản lý hoặc inject ObjectMapper đó vào codec. Tránh tạo một mapper thủ công khác bên trong từng service vì nó có thể bỏ qua module, customizer, naming strategy và các thiết lập của framework.
+In a Spring application, this component can be a singleton bean. If the project already uses an `ObjectMapper` configured by Spring Boot, reuse the framework-managed mapper or inject that `ObjectMapper` into the codec. Avoid creating a separate manual mapper inside each service because it may omit modules, customizers, naming strategies, and framework settings.
 
-## 6. Cấu hình bằng dependency injection
+## 6. Configuring via Dependency Injection
 
-Trong ứng dụng có framework, nơi phù hợp để cấu hình mapper là composition root hoặc cấu hình bean.
+In framework-based applications, the proper place to configure the mapper is the composition root or bean configuration.
 
-Ví dụ Spring:
+Spring example:
 
 ~~~java
 @Configuration
@@ -327,13 +327,13 @@ public class JacksonConfiguration {
 }
 ~~~
 
-Nếu Spring Boot đã cung cấp mapper auto-configured, cần kiểm tra cơ chế cấu hình hiện có trước khi khai báo một ObjectMapper bean mới. Khai báo bean riêng có thể thay đổi hoặc thay thế auto-configuration tùy phiên bản và điều kiện. Trong nhiều dự án, dùng Jackson2ObjectMapperBuilderCustomizer, các bean Module, hoặc cơ chế tùy chỉnh được framework hỗ trợ sẽ giữ cấu hình nhất quán hơn.
+If Spring Boot already provides an auto-configured mapper, check the existing configuration mechanism before declaring a new `ObjectMapper` bean. Declaring your own bean may alter or replace auto-configuration depending on version and conditions. In many projects, using `Jackson2ObjectMapperBuilderCustomizer`, `Module` beans, or framework-supported customization mechanisms keeps configuration more consistent.
 
-Không tạo mapper trong constructor của từng request-scoped controller hoặc trong method service. Mapper nên có vòng đời ứng dụng; reader/writer thường dùng có thể là singleton bean hoặc field final của codec.
+Do not create a mapper in the constructor of a request-scoped controller or inside a service method. The mapper should have application lifetime; frequently used readers/writers can be singleton beans or `final` fields on a codec.
 
-## 7. Tạo biến thể reader mà không sửa mapper
+## 7. Creating Reader Variants Without Modifying the Mapper
 
-ObjectReader có các phương thức tạo biến thể theo feature, schema, injectable values và các tùy chọn khác. Vì reader bất biến, có thể tạo biến thể tại nơi cần:
+`ObjectReader` has methods to create variants for features, schemas, injectable values, and other options. Because readers are immutable, you can create variants wherever needed:
 
 ~~~java
 ObjectReader baseReader = mapper.readerFor(ImportRecord.class);
@@ -345,13 +345,13 @@ ObjectReader strictReader = baseReader
         .with(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES);
 ~~~
 
-Ví dụ này giữ cùng mapper và cùng kiểu đích, nhưng hai reader có chính sách unknown-property khác nhau. Nên dùng hai chính sách như vậy chỉ khi có hai hợp đồng đầu vào thực sự khác nhau, ví dụ một integration cũ cho phép field mở rộng còn request nội bộ yêu cầu schema chặt.
+This example keeps the same mapper and target type, while the two readers enforce different unknown-property policies. Use two policies like this only when there are genuinely two distinct input contracts—for instance, a legacy integration allowing extension fields while internal requests require a strict schema.
 
-Không tạo hàng nghìn biến thể tùy theo dữ liệu người dùng. Reader/writer nhẹ, nhưng một cache vô hạn theo key do client kiểm soát vẫn có thể gây giữ bộ nhớ không cần thiết. Cache các cấu hình hữu hạn, có tên rõ ràng; còn biến thể ít dùng có thể tạo tại chỗ.
+Do not create thousands of variants driven by user-supplied data. Readers/writers are lightweight, yet an unbounded cache keyed by client-controlled values can still retain memory unnecessarily. Cache a finite, explicitly named set of configurations; less common variants can be created on the fly.
 
-## 8. Tạo biến thể writer mà không sửa mapper
+## 8. Creating Writer Variants Without Modifying the Mapper
 
-Tương tự, ObjectWriter có thể tạo biến thể theo feature:
+Similarly, `ObjectWriter` can create variants by feature:
 
 ~~~java
 ObjectWriter baseWriter = mapper.writerFor(AuditEvent.class);
@@ -363,28 +363,28 @@ ObjectWriter prettyWriter = baseWriter
         .with(SerializationFeature.INDENT_OUTPUT);
 ~~~
 
-Hoặc:
+Or:
 
 ~~~java
 ObjectWriter prettyWriter = mapper.writerFor(AuditEvent.class)
         .withDefaultPrettyPrinter();
 ~~~
 
-Mỗi biến thể có cấu hình riêng, không làm thay đổi writer gốc hay mapper dùng chung. Đây là cách phù hợp để chọn output format theo mục đích mà không tạo race condition.
+Each variant has its own configuration without mutating the base writer or the shared mapper. This is the right way to choose output formats by purpose without introducing race conditions.
 
-Không nên bật/tắt SerializationFeature trên mapper singleton trong một method. Việc thay đổi cấu hình toàn cục trong lúc các thread khác serialize có thể khiến output không nhất quán.
+Do not toggle `SerializationFeature` on a singleton mapper inside a method. Mutating global configuration while other threads are serializing can lead to inconsistent output.
 
-## 9. readerForUpdating() là trường hợp cần thận trọng
+## 9. `readerForUpdating()` Requires Caution
 
-Một ObjectReader thông thường có thể được chia sẻ vì nó giữ cấu hình bất biến. Nhưng reader được tạo bằng:
+A normal `ObjectReader` can be shared because it holds immutable configuration. However, a reader created via:
 
 ~~~java
 ObjectReader updateReader = mapper.readerForUpdating(existingObject);
 ~~~
 
-sẽ giữ tham chiếu tới object đích cần cập nhật. Nếu existingObject là mutable và được nhiều thread truy cập, reader đó không còn là một cấu hình thuần túy độc lập với request. Chia sẻ nó có thể khiến nhiều thao tác ghi vào cùng một object.
+retains a reference to the target object to be updated. If `existingObject` is mutable and accessed by multiple threads, that reader is no longer purely request-independent configuration. Sharing it can cause multiple operations to write into the same object.
 
-Không giữ một reader đang gắn với một entity/user object mutable làm singleton. Tạo reader update tại nơi xử lý object cụ thể:
+Do not keep a reader bound to a mutable entity/user object as a singleton. Create the update reader at the point where the specific object is processed:
 
 ~~~java
 public void applyPatch(UserProfile profile, String patchJson)
@@ -393,21 +393,21 @@ public void applyPatch(UserProfile profile, String patchJson)
 }
 ~~~
 
-Hoặc giữ reader base theo kiểu rồi dùng API update riêng theo từng target nếu phù hợp. Điều quan trọng là không chia sẻ target mutable ngoài phạm vi đồng bộ hóa và vòng đời nghiệp vụ của nó.
+Or keep a base reader for the type and use the per-target update API where appropriate. The key is never to share a mutable target beyond its synchronization scope and business lifecycle.
 
-ObjectReader bất biến về cấu hình không có nghĩa object đích mà nó tham chiếu cũng bất biến hoặc an toàn đồng thời.
+An `ObjectReader` being configuration-immutable does not mean the target object it references is immutable or concurrency-safe.
 
-## 10. ObjectMapper.copy() không phải cách tạo biến thể rẻ cho mỗi request
+## 10. `ObjectMapper.copy()` Is Not a Cheap Per-Request Variant Mechanism
 
-Có thể sao chép mapper:
+You can copy a mapper:
 
 ~~~java
 ObjectMapper copy = mapper.copy();
 ~~~
 
-Cách này tạo mapper mới với cấu hình được sao chép, nhưng không nên dùng trong đường xử lý thường xuyên để bật/tắt một feature. Việc copy mapper tốn kém và tương đương một thao tác khởi tạo mapper mới về mặt chi phí tương đối; nó không phải một reader/writer nhẹ.
+This creates a new mapper with copied configuration, but it should not be used on hot paths just to toggle a feature. Copying a mapper is expensive and roughly comparable in relative cost to initializing a new mapper; it is not a lightweight reader/writer.
 
-Nếu chỉ cần thay đổi feature đọc/ghi, dùng:
+If you only need to change read/write features, use:
 
 ~~~java
 ObjectReader reader = mapper.readerFor(Request.class)
@@ -417,34 +417,34 @@ ObjectWriter writer = mapper.writerFor(Response.class)
         .withDefaultPrettyPrinter();
 ~~~
 
-Nếu ứng dụng thật sự cần hai bộ cấu hình độc lập, ví dụ mapper JSON công khai và mapper đọc snapshot nội bộ, hãy tạo hai mapper riêng một lần lúc khởi động. Không copy mapper cho mỗi message.
+If the application genuinely needs two independent configuration sets—for example, a public JSON API mapper and an internal snapshot reader mapper—create two separate mappers once at startup. Do not copy a mapper per message.
 
-## 11. Tái sử dụng JsonFactory và tránh tạo parser/generator thừa
+## 11. Reusing JsonFactory and Avoiding Unnecessary Parser/Generator Creation
 
-ObjectMapper thường quản lý JsonFactory của nó. Factory tạo JsonParser để đọc input và JsonGenerator để ghi output. Tái sử dụng mapper cũng giúp tái sử dụng factory và các cơ chế buffer nội bộ.
+`ObjectMapper` normally manages its own `JsonFactory`. The factory creates `JsonParser` instances to read input and `JsonGenerator` instances to write output. Reusing the mapper also reuses the factory and its internal buffering mechanisms.
 
-Không cần tạo factory mới cho mỗi lần serialize:
+There is no need to create a new factory for each serialization:
 
 ~~~java
-// Không cần tạo factory mới trong từng lần gọi.
+// No need to create a new factory on every call.
 JsonFactory factory = new JsonFactory();
 ObjectMapper mapper = new ObjectMapper(factory);
 ~~~
 
-Thay vào đó, tạo mapper một lần:
+Instead, create the mapper once:
 
 ~~~java
 JsonFactory factory = new JsonFactory();
 ObjectMapper mapper = new ObjectMapper(factory);
 ~~~
 
-Sau đó gọi readValue() hoặc writeValue() cho mỗi input/output. Mapper sẽ tạo parser/generator cần thiết cho thao tác và quản lý vòng đời theo API được gọi.
+Then call `readValue()` or `writeValue()` for each input/output. The mapper creates the necessary parser/generator for the operation and manages its lifecycle according to the API called.
 
-Nếu ứng dụng tự tạo parser/generator để streaming, hãy tạo một instance cho mỗi stream và đóng đúng cách. Không chia sẻ cùng một parser/generator giữa các request đồng thời. Cấu hình factory (ví dụ stream constraints, feature parser/generator) phải hoàn tất trước khi dùng.
+If the application manually creates parsers/generators for streaming, create one instance per stream and close it properly. Do not share the same parser/generator across concurrent requests. Factory settings (such as stream constraints and parser/generator features) must be finalized before use.
 
-## 12. Module và custom configuration chỉ đăng ký một lần
+## 12. Register Modules and Custom Configuration Only Once
 
-Việc đăng ký module thường diễn ra ở giai đoạn khởi động:
+Module registration normally takes place at startup:
 
 ~~~java
 ObjectMapper mapper = JsonMapper.builder()
@@ -453,33 +453,33 @@ ObjectMapper mapper = JsonMapper.builder()
         .build();
 ~~~
 
-Không gọi registerModule() mỗi lần request. Việc này vừa lặp cấu hình vừa làm thay đổi mapper đang được sử dụng. Nếu cần module khác cho một ranh giới tin cậy khác, hãy tạo mapper riêng với bộ module xác định.
+Do not call `registerModule()` per request. Doing so both repeats setup work and mutates a mapper already in use. If different modules are needed for a different trust boundary, create a separate mapper with a defined module set.
 
-findAndRegisterModules() có thể tự tìm module qua Java ServiceLoader:
+`findAndRegisterModules()` can discover modules automatically via Java `ServiceLoader`:
 
 ~~~java
 ObjectMapper mapper = new ObjectMapper().findAndRegisterModules();
 ~~~
 
-Có thể dùng khi muốn auto-discovery lúc khởi động. Với hệ thống cần cấu hình dễ kiểm tra, đăng ký tường minh thường rõ ràng hơn vì thể hiện trực tiếp module nào được phép tham gia. Dù chọn cách nào, chỉ thực hiện một lần trước khi mapper được sử dụng.
+Use this when you want auto-discovery at startup. For systems requiring easily auditable configuration, explicit registration is usually clearer because it directly shows which modules are allowed to participate. Whichever approach you choose, do it only once before the mapper is used.
 
-## 13. Cache serializer/deserializer không phải cache kết quả JSON
+## 13. Serializer/Deserializer Caches Are Not JSON Result Caches
 
-ObjectMapper có cache nội bộ cho serializer và deserializer đã được xây dựng/phân giải. Cache này giữ metadata và logic chuyển đổi theo kiểu Java, giúp các lần xử lý sau tránh lặp lại một số công việc introspection và khởi tạo.
+`ObjectMapper` maintains internal caches for built/resolved serializers and deserializers. These caches store metadata and conversion logic per Java type, allowing subsequent operations to avoid repeating introspection and setup work.
 
-Điều đó không có nghĩa Jackson tự cache kết quả JSON của một object. Nếu serialize một object thay đổi liên tục, mapper vẫn phải đọc trạng thái object và ghi output mới. Nếu ứng dụng muốn cache payload đã serialize, đó là một lớp cache khác, cần có key, invalidation và chính sách nhất quán riêng.
+This does not mean Jackson caches the JSON output of an object. If you serialize a continuously changing object, the mapper still reads the object's state and writes fresh output. If the application wants to cache serialized payloads, that is a separate caching layer requiring its own keys, invalidation, and consistency policy.
 
-Cũng không nên tự xây một cache serializer/deserializer khác nếu không có lý do cụ thể. Hãy tận dụng cache của mapper trước và chỉ tối ưu sau khi profiling cho thấy phần chi phí đó thực sự đáng kể.
+You should also avoid building your own separate serializer/deserializer cache without a specific reason. Leverage the mapper's built-in cache first, and only optimize after profiling demonstrates that this specific cost is significant.
 
-## 14. Reader/writer typed giúp code rõ ràng và giảm công việc lặp
+## 14. Typed Readers/Writers Make Code Clearer and Reduce Repetitive Work
 
-Ví dụ không tạo reader sẵn:
+Example without pre-creating a reader:
 
 ~~~java
 OrderRequest request = mapper.readValue(json, OrderRequest.class);
 ~~~
 
-Ví dụ dùng reader typed:
+Example using a typed reader:
 
 ~~~java
 private final ObjectReader orderReader =
@@ -488,9 +488,9 @@ private final ObjectReader orderReader =
 OrderRequest request = orderReader.readValue(json);
 ~~~
 
-Cả hai đều dùng cơ chế cache của mapper. Reader typed chủ yếu mang lại cấu hình đọc tái sử dụng và thể hiện contract rõ ràng; nó không đảm bảo mọi lần gọi nhanh hơn đáng kể trong mọi workload. Lợi ích thực tế phụ thuộc số lần đọc, kiểu dữ liệu, module và chi phí xử lý payload.
+Both use the mapper's caching mechanism. A typed reader primarily provides reusable read configuration and makes the contract explicit; it does not guarantee every call is significantly faster across all workloads. Actual gains depend on call count, data types, modules, and payload processing cost.
 
-Tương tự với writer:
+Similarly for writers:
 
 ~~~java
 private final ObjectWriter responseWriter =
@@ -499,13 +499,13 @@ private final ObjectWriter responseWriter =
 String json = responseWriter.writeValueAsString(response);
 ~~~
 
-Đừng xem reader/writer như một phép tối ưu tự động thay thế profiling. Chúng hữu ích vì cấu hình ổn định, dễ chia sẻ và giảm lặp code; lợi ích hiệu năng cụ thể cần đo.
+Do not treat readers/writers as an automatic optimization that replaces profiling. They are valuable because configuration is stable, shareable, and reduces boilerplate; concrete performance gains should be measured.
 
-## 15. Dùng đúng API cho dữ liệu lớn
+## 15. Use the Right API for Large Data
 
-Tái sử dụng mapper không loại bỏ chi phí tạo toàn bộ object graph. Nếu payload rất lớn, đọc cả document thành một List hoặc JsonNode có thể tiêu tốn nhiều bộ nhớ. Trong trường hợp đó, streaming hoặc đọc theo từng record có thể phù hợp hơn.
+Reusing a mapper does not eliminate the cost of constructing the entire object graph. If the payload is very large, reading the entire document into a `List` or `JsonNode` can consume substantial memory. In such cases, streaming or reading record by record may be more suitable.
 
-Ví dụ đọc một stream gồm nhiều JSON value tương thích với API sequence:
+Example reading a stream of multiple JSON values compatible with the sequence API:
 
 ~~~java
 try (MappingIterator<OrderLine> rows = mapper
@@ -518,13 +518,13 @@ try (MappingIterator<OrderLine> rows = mapper
 }
 ~~~
 
-MappingIterator cho phép xử lý từng giá trị mà không cần giữ toàn bộ danh sách trong bộ nhớ. Cần xác định rõ framing của input; một JSON array đơn, nhiều root JSON value và NDJSON là các format khác nhau. Chọn API/parser phù hợp với format thực tế.
+`MappingIterator` allows processing values one by one without holding the entire list in memory. Be clear about input framing: a single JSON array, multiple root JSON values, and NDJSON are different formats. Choose the API/parser matching the actual format.
 
-Streaming cũng cần kiểm soát tài nguyên và lỗi giữa chừng. Nếu xử lý hàng triệu record, hãy cân nhắc batch size, transaction, backpressure và cách resume khi một record lỗi.
+Streaming also requires managing resources and mid-stream errors. When processing millions of records, consider batch size, transactions, backpressure, and how to resume if a record fails.
 
-## 16. Tránh tạo String trung gian khi có thể dùng stream/byte
+## 16. Avoid Intermediate Strings When Streams/Bytes Can Be Used
 
-Một đường xử lý có thể tạo nhiều bản sao dữ liệu:
+A processing path may create multiple copies of the data:
 
 ~~~java
 String json = mapper.writeValueAsString(event);
@@ -532,71 +532,71 @@ byte[] bytes = json.getBytes(StandardCharsets.UTF_8);
 outputStream.write(bytes);
 ~~~
 
-Đường này tạo String rồi chuyển String thành byte array. Nếu consumer cuối cùng nhận stream hoặc byte array, có thể ghi trực tiếp:
+This path creates a `String` and then encodes the `String` into a byte array. If the final consumer accepts a stream or byte array, you can write directly:
 
 ~~~java
 mapper.writeValue(outputStream, event);
 ~~~
 
-Hoặc:
+Or:
 
 ~~~java
 byte[] bytes = mapper.writeValueAsBytes(event);
 ~~~
 
-Chọn API theo nơi nhận dữ liệu. Nếu cần log/debug hoặc xử lý string, writeValueAsString() phù hợp. Nếu cần gửi HTTP body qua OutputStream, ghi trực tiếp có thể tránh một bước trung gian. Cần đo lường vì framework HTTP có thể có cơ chế buffering riêng.
+Choose the API based on the destination. If you need to log/debug or manipulate text, `writeValueAsString()` fits. If you need to send an HTTP body via an `OutputStream`, writing directly can avoid an intermediate step. Measure in practice because HTTP frameworks may have their own buffering mechanisms.
 
-Ở chiều đọc, nếu dữ liệu đã là InputStream, dùng overload nhận stream thay vì đọc hết thành String rồi mới parse, trừ khi ứng dụng thật sự cần giữ nội dung text.
+On the read side, if data is already an `InputStream`, use stream overloads instead of reading the whole stream into a `String` before parsing, unless the application genuinely needs to retain the text content.
 
-## 17. Tránh convert qua JSON khi không cần
+## 17. Avoid Round-Tripping Through JSON Unnecessarily
 
-Một anti-pattern khác là chuyển object thành JSON string rồi parse lại để đổi kiểu:
+Another anti-pattern is serializing an object to a JSON string and parsing it back just to change types:
 
 ~~~java
 String json = mapper.writeValueAsString(source);
 Target target = mapper.readValue(json, Target.class);
 ~~~
 
-Nếu chỉ cần chuyển đổi một object Java sang kiểu khác theo quy tắc Jackson, có thể dùng:
+If you only need to convert a Java object to another type according to Jackson rules, you can use:
 
 ~~~java
 Target target = mapper.convertValue(source, Target.class);
 ~~~
 
-convertValue() dùng cơ chế databinding nội bộ và tránh việc ứng dụng tạo rồi parse một chuỗi JSON trung gian. Tuy nhiên, đây vẫn là một lần chuyển đổi có chi phí; không dùng nó như một cơ chế copy object miễn phí. Với mapping nghiệp vụ quan trọng, mapper DTO tường minh có thể dễ kiểm soát hơn.
+`convertValue()` uses the internal databinding mechanism and avoids having the application create and parse an intermediate JSON string. Still, this remains a conversion with its own cost; do not treat it as a free object-copy mechanism. For critical business mappings, an explicit DTO mapper can be easier to control.
 
-Nếu source và target có semantics khác nhau, hãy validate và ánh xạ rõ ràng thay vì dựa vào coercion ngầm.
+If source and target have different semantics, validate and map explicitly rather than relying on implicit coercion.
 
-## 18. Đừng tạo cache reader/writer vô hạn
+## 18. Do Not Create Unbounded Reader/Writer Caches
 
-Reader và writer nhẹ, nhưng cache chúng theo mọi tổ hợp có thể dẫn tới số lượng instance lớn:
+Readers and writers are lightweight, yet caching them for every arbitrary combination can lead to a large number of instances:
 
 ~~~java
-// Không tạo cache vô hạn dựa trên dữ liệu client.
+// Do not create an unbounded cache keyed by client-controlled data.
 Map<String, ObjectReader> readersByClientOption;
 ~~~
 
-Nếu client có thể gửi tùy ý kiểu, feature hoặc tên format rồi tạo một entry mới, cache sẽ tăng liên tục. Chỉ cache các biến thể có tập hữu hạn và được xác định bởi code ứng dụng.
+If clients can send arbitrary types, features, or format names that create new cache entries, the cache will grow indefinitely. Only cache variants belonging to a finite set defined by application code.
 
-Một bộ cache hợp lý có thể gồm:
+A reasonable cache set might include:
 
-- Reader cho từng DTO request phổ biến.
-- Reader cho một số schema/version đã công bố.
-- Writer cho từng response/event root type.
-- Writer compact và pretty nếu cả hai thực sự được dùng.
+- Readers for common request DTOs.
+- Readers for a published set of schemas/versions.
+- Writers for response/event root types.
+- Compact and pretty writers if both are actually used.
 
-Không cần cache mọi biến thể một lần. ObjectReader.with(...) và ObjectWriter.with(...) được thiết kế để tạo cấu hình mới nhẹ khi cần.
+There is no need to pre-cache every possible variant upfront. `ObjectReader.with(...)` and `ObjectWriter.with(...)` are designed to construct new configurations lightly when needed.
 
-## 19. Cấu hình theo trust boundary và định dạng
+## 19. Configure by Trust Boundary and Format
 
-Không nên dùng một mapper với chính sách quá rộng chỉ để tiện tái sử dụng cho mọi nguồn. Một ứng dụng có thể cần:
+Do not use a single overly permissive mapper just to reuse it across every source. An application may need:
 
-- Mapper cho JSON API công khai.
-- Mapper cho message nội bộ.
-- Mapper cho YAML config.
-- Mapper cho file import có schema khác.
+- A mapper for public JSON APIs.
+- A mapper for internal messages.
+- A mapper for YAML configuration.
+- A mapper for import files with a different schema.
 
-Mỗi mapper có thể được cấu hình một lần và tái sử dụng. Ví dụ JSON và YAML dùng hai factory khác nhau:
+Each mapper can be configured once and reused. For instance, JSON and YAML use two different factories:
 
 ~~~java
 ObjectMapper jsonMapper = JsonMapper.builder()
@@ -607,13 +607,13 @@ ObjectMapper yamlMapper = new ObjectMapper(new YAMLFactory())
         .registerModule(new JavaTimeModule());
 ~~~
 
-Hai mapper có thể dùng chung DTO nhưng parser và scalar semantics khác nhau. Không đổi factory hoặc format của mapper sau khi đã sử dụng; tạo instance riêng cho từng format ở giai đoạn khởi động.
+Both mappers can share DTOs while having different parsers and scalar semantics. Do not swap a mapper's factory or format after it has been put into use; create a dedicated instance per format at startup.
 
-Nếu mapper public và mapper internal có subtype allowlist, coercion hoặc unknown-property policy khác nhau, hãy cấu hình chúng riêng. Tái sử dụng nghĩa là tái sử dụng instance trong đúng phạm vi chính sách, không phải ép mọi nguồn dữ liệu dùng cùng một cấu hình.
+If public and internal mappers have different subtype allowlists, coercion rules, or unknown-property policies, configure them separately. Reuse means reusing an instance within its proper policy boundary, not forcing all data sources onto a single configuration.
 
-## 20. Cấu hình reader/writer cho version của contract
+## 20. Configuring Readers/Writers for Contract Versions
 
-Nếu một service hỗ trợ nhiều version request, có thể tạo reader riêng cho từng DTO/version:
+If a service supports multiple request versions, you can create separate readers for each DTO/version:
 
 ~~~java
 private final ObjectReader v1Reader =
@@ -623,7 +623,7 @@ private final ObjectReader v2Reader =
         mapper.readerFor(CreateOrderV2.class);
 ~~~
 
-Tương tự writer:
+Similarly for writers:
 
 ~~~java
 private final ObjectWriter v1Writer =
@@ -633,26 +633,26 @@ private final ObjectWriter v2Writer =
         mapper.writerFor(OrderResponseV2.class);
 ~~~
 
-Việc phân tách reader/writer làm rõ contract và tránh đổi naming strategy hoặc feature toàn cục giữa các request. Nếu chỉ một vài feature khác nhau, có thể tạo reader/writer variant bằng with(...); nếu schema khác nhau đáng kể, DTO riêng thường dễ quản lý hơn.
+Separating readers/writers clarifies contracts and avoids changing naming strategies or global features between requests. If only a few features differ, you can create reader/writer variants with `with(...)`; if schemas differ significantly, separate DTOs are usually easier to manage.
 
-Không suy luận version từ một field tùy ý rồi bật cấu hình mapper toàn cục. Hãy chọn reader/DTO theo route, media type hoặc version đã xác thực trong protocol.
+Do not infer a version from an arbitrary field and then toggle global mapper configuration. Select the reader/DTO by route, media type, or an authenticated protocol version.
 
-## 21. Đo hiệu năng đúng cách
+## 21. Measuring Performance Properly
 
-Không nên kết luận mapper dùng chung nhanh hơn bao nhiêu lần chỉ từ một lần gọi System.nanoTime(). Kết quả dễ bị ảnh hưởng bởi JIT warmup, class loading, GC, kích thước payload và trạng thái cache.
+Do not conclude how many times faster a shared mapper is from a single `System.nanoTime()` call. Results are easily skewed by JIT warmup, class loading, GC, payload size, and cache state.
 
-Khi cần benchmark:
+When benchmarking:
 
-1. Dùng workload đại diện cho payload production.
-2. So sánh mapper mới mỗi lần với mapper được tái sử dụng.
-3. Tách thời gian khởi tạo mapper khỏi thời gian đọc/ghi.
-4. Có warmup và nhiều fork nếu dùng JMH.
-5. Đo cả throughput, latency và allocation/GC.
-6. Bao gồm module, custom serializer/deserializer và cấu hình thật.
-7. Kiểm tra output/đối tượng kết quả để tránh benchmark bị tối ưu bỏ.
-8. Đo riêng trường hợp payload nhỏ và payload lớn.
+1. Use workloads representative of production payloads.
+2. Compare a new mapper per call against a reused mapper.
+3. Separate mapper initialization time from read/write time.
+4. Use warmup and multiple forks when using JMH.
+5. Measure throughput, latency, and allocation/GC.
+6. Include real modules, custom serializers/deserializers, and actual configuration.
+7. Consume the output/resulting object so the benchmark is not optimized away.
+8. Measure small and large payloads separately.
 
-Ví dụ benchmark nên dùng JMH thay vì một vòng lặp đo thời gian thủ công:
+For example, benchmarks should use JMH rather than a manual timing loop:
 
 ~~~java
 @State(Scope.Benchmark)
@@ -684,68 +684,68 @@ public class JacksonBenchmark {
 }
 ~~~
 
-Benchmark này chỉ minh họa cách bố trí so sánh; trong dự án thực tế cần dùng dependency JMH, chuẩn bị input phù hợp và kiểm tra cả cấu hình module tương đương ở hai nhánh. Không nên coi con số từ benchmark mẫu là kết quả áp dụng cho mọi ứng dụng.
+This benchmark only illustrates comparison layout; in a real project, add the JMH dependency, prepare appropriate inputs, and verify equivalent module configuration across both branches. Do not treat numbers from a sample benchmark as applicable to every application.
 
-## 22. Theo dõi allocation và payload, không chỉ thời gian CPU
+## 22. Monitor Allocation and Payloads, Not Just CPU Time
 
-Một thay đổi có thể giảm CPU nhưng tăng bộ nhớ, hoặc tăng throughput nhưng làm latency tail xấu đi. Với Jackson, các yếu tố thường đáng quan sát gồm:
+A change can reduce CPU while increasing memory, or raise throughput while worsening tail latency. With Jackson, metrics worth observing include:
 
-- Số mapper được tạo trong một khoảng thời gian.
-- Số parser/generator và lượng buffer được cấp phát.
-- Số byte của input/output.
-- Số object được tạo trong quá trình binding.
-- Tỷ lệ payload được đọc vào JsonNode hoặc String toàn bộ.
-- Số lần gọi custom serializer/deserializer.
-- GC pause và allocation rate.
-- Latency p50, p95, p99 của endpoint hoặc consumer.
+- Number of mappers created over a period.
+- Number of parsers/generators and buffer memory allocated.
+- Input/output byte sizes.
+- Number of objects created during binding.
+- Proportion of payloads read into `JsonNode` or full `String`s.
+- Invocation counts of custom serializers/deserializers.
+- GC pauses and allocation rate.
+- Endpoint or consumer p50, p95, and p99 latency.
 
-Mapper reuse giúp tránh khởi tạo mapper lặp lại, nhưng không loại bỏ allocation của DTO, collection, string và parser cho từng lần xử lý. Nếu allocation vẫn cao, hãy xem cấu trúc payload, cách dùng Tree Model, việc copy collection hoặc chuyển đổi qua nhiều representation.
+Mapper reuse avoids repeated mapper initialization, but does not eliminate allocations for DTOs, collections, strings, and parsers on each operation. If allocation remains high, inspect payload structure, Tree Model usage, collection copying, or conversions across multiple representations.
 
-## 23. Những lỗi thường gặp
+## 23. Common Mistakes
 
-### 23.1. Tạo ObjectMapper trong controller/service method
+### 23.1. Creating ObjectMapper in Controller/Service Methods
 
-Mỗi request tạo mapper mới, bỏ lỡ cache và lặp cấu hình. Tạo mapper ở startup và inject/reuse.
+Every request creates a new mapper, missing caches and repeating configuration. Create the mapper at startup and inject/reuse it.
 
-### 23.2. Đăng ký module sau khi đã bắt đầu đọc/ghi
+### 23.2. Registering Modules After Reads/Writes Have Started
 
-Thay đổi cấu hình mapper trong lúc các thread đang dùng có thể tạo hành vi khó đoán. Hoàn tất cấu hình trước khi publish mapper cho ứng dụng.
+Mutating mapper configuration while threads are using it can lead to unpredictable behavior. Finish configuration before publishing the mapper to the application.
 
-### 23.3. Bật/tắt feature trên singleton mapper
+### 23.3. Toggling Features on a Singleton Mapper
 
-Đây là thay đổi trạng thái toàn cục. Dùng reader/writer variant bất biến.
+This mutates global state. Use immutable reader/writer variants instead.
 
-### 23.4. Chia sẻ readerForUpdating() gắn với object mutable
+### 23.4. Sharing `readerForUpdating()` Bound to a Mutable Object
 
-Reader có thể giữ target update. Tạo reader update theo từng object hoặc đồng bộ target theo đúng vòng đời.
+The reader retains the update target. Create the update reader per object or synchronize the target according to its lifecycle.
 
-### 23.5. Dùng ObjectMapper.copy() cho mỗi thao tác
+### 23.5. Calling `ObjectMapper.copy()` Per Operation
 
-Copy mapper không nhẹ như tạo reader/writer variant. Chỉ tạo mapper riêng một lần khi thật sự cần bộ cấu hình độc lập.
+Copying a mapper is not as lightweight as creating a reader/writer variant. Create separate mappers once only when truly independent configurations are required.
 
-### 23.6. Tạo parser/generator và không đóng
+### 23.6. Creating Parsers/Generators Without Closing Them
 
-Parser/generator làm việc với stream và tài nguyên. Dùng try-with-resources khi tự tạo; không giữ instance qua nhiều request.
+Parsers/generators interact with streams and resources. Use try-with-resources when creating them manually; never retain an instance across requests.
 
-### 23.7. Dùng một mapper cho mọi trust boundary
+### 23.7. Using One Mapper Across All Trust Boundaries
 
-Mapper nội bộ có thể có cấu hình khác mapper public. Tạo mapper riêng theo chính sách và tái sử dụng từng instance trong đúng phạm vi.
+An internal mapper may require different settings than a public mapper. Create separate mappers per policy and reuse each instance within its proper scope.
 
-### 23.8. Cache mọi reader/writer không giới hạn
+### 23.8. Caching Every Reader/Writer Unboundedly
 
-Cache cấu hình hữu hạn, do ứng dụng kiểm soát. Tránh key cache đến từ input tùy ý.
+Cache finite, application-controlled configurations. Avoid cache keys derived from arbitrary input.
 
-### 23.9. Nghĩ reader/writer loại bỏ mọi chi phí chuyển đổi
+### 23.9. Assuming Readers/Writers Eliminate All Conversion Costs
 
-Reader/writer giúp tái sử dụng cấu hình và kiểu gốc; payload vẫn cần parse, allocate object và serialize. Đo hiệu năng thực tế trước khi khẳng định mức cải thiện.
+Readers/writers reuse configuration and root types; payloads still must be parsed, objects allocated, and serialized. Measure real performance before claiming improvement levels.
 
-### 23.10. Benchmark khi chưa warmup
+### 23.10. Benchmarking Without Warmup
 
-Đo một lần thường phản ánh class loading/JIT hơn là hiệu năng ổn định. Dùng JMH hoặc công cụ benchmark phù hợp.
+A single measurement typically reflects class loading/JIT rather than steady-state performance. Use JMH or an appropriate benchmark harness.
 
-## 24. Mẫu triển khai gọn cho ứng dụng
+## 24. Concise Application Implementation Pattern
 
-Ví dụ sau thể hiện các nguyên tắc chính trong một codec:
+The following example demonstrates the key principles in a codec:
 
 ~~~java
 public final class ApplicationJsonCodec {
@@ -782,26 +782,25 @@ public final class ApplicationJsonCodec {
 }
 ~~~
 
-Tạo ApplicationJsonCodec một lần ở startup và chia sẻ nó qua dependency injection. Các field mapper/reader/writer không thay đổi sau constructor. Nếu cần một reader/writer với cấu hình khác, tạo biến thể từ base reader/writer mà không mutate mapper dùng chung.
+Create `ApplicationJsonCodec` once at startup and share it via dependency injection. The mapper/reader/writer fields do not change after the constructor. If you need a reader/writer with different settings, derive a variant from the base reader/writer without mutating the shared mapper.
 
-## 25. Checklist quyết định
+## 25. Decision Checklist
 
-Trước khi đưa Jackson vào một đường xử lý thường xuyên, hãy xác định:
+Before introducing Jackson into a frequent processing path, verify:
 
-- Mapper được tạo ở đâu và có được tái sử dụng không?
-- Module, mix-in, feature và naming strategy đã được cấu hình trước lần đọc/ghi đầu tiên chưa?
-- Có method nào đang bật/tắt feature trên mapper singleton không?
-- Reader/writer cho DTO hoặc event thường dùng đã được tạo sẵn chưa?
-- Có reader update nào giữ tham chiếu đến object mutable được chia sẻ không?
-- Parser/generator tự tạo có được đóng đúng cách không?
-- Có tạo JSON String trung gian trong khi có thể ghi trực tiếp vào stream/byte không?
-- Có đọc payload lớn thành toàn bộ List/JsonNode khi streaming phù hợp hơn không?
-- Các mapper cho JSON/YAML hoặc trust boundary khác nhau có được tách rõ không?
-- Benchmark có đại diện payload và cấu hình production không?
+- Where is the mapper created and is it reused?
+- Are modules, mix-ins, features, and naming strategies configured before the first read/write?
+- Does any method toggle features on a singleton mapper?
+- Are readers/writers pre-created for common DTOs or events?
+- Does any update reader hold a reference to a shared mutable object?
+- Are manually created parsers/generators closed properly?
+- Are intermediate JSON `String`s being created when writing directly to a stream/bytes is possible?
+- Are large payloads read into full `List`/`JsonNode` structures when streaming is more suitable?
+- Are mappers for JSON/YAML or different trust boundaries clearly separated?
+- Do benchmarks reflect production payloads and configuration?
 
-## 26. Kết luận
+## 26. Conclusion
 
-Tái sử dụng Jackson hiệu quả bắt đầu từ vòng đời cấu hình ổn định. Hãy tạo ObjectMapper một lần cho mỗi bộ chính sách ở giai đoạn khởi động, đăng ký module và cấu hình feature trước khi dùng, rồi chia sẻ mapper giữa các thread. Với các kiểu dữ liệu và contract thường gặp, tạo sẵn ObjectReader và ObjectWriter; chúng là cấu hình bất biến, nhẹ và có thể tái sử dụng. Khi cần thay đổi nhỏ cho một thao tác, tạo biến thể bằng with(...) hoặc without(...) thay vì thay đổi mapper singleton.
+Effective Jackson reuse begins with a stable configuration lifecycle. Create `ObjectMapper` once per policy set at startup, register modules and configure features before use, and then share the mapper across threads. For common data types and contracts, pre-create `ObjectReader` and `ObjectWriter` instances; they are immutable, lightweight, and reusable configurations. When small variations are needed for an operation, derive variants using `with(...)` or `without(...)` instead of mutating the singleton mapper.
 
-Cần giữ ranh giới rõ: reader/writer thông thường có thể chia sẻ, nhưng reader từ readerForUpdating() có thể giữ object mutable cụ thể; mapper đã cấu hình xong có thể dùng đồng thời, nhưng custom serializer/deserializer vẫn phải an toàn thread; mapper reuse giảm chi phí khởi tạo nhưng không thay thế streaming, giảm allocation hoặc benchmark. Cấu hình tập trung, reader/writer typed, quản lý tài nguyên đúng cách và đo bằng workload thực tế sẽ giúp hệ thống có hiệu năng ổn định, output nhất quán và code dễ bảo trì.
-
+Keep clear boundaries: regular readers/writers can be shared, whereas a reader from `readerForUpdating()` can retain a specific mutable object; a fully configured mapper can be used concurrently, yet custom serializers/deserializers must still be thread-safe; mapper reuse cuts initialization overhead but does not replace streaming, allocation reduction, or benchmarking. Centralized configuration, typed readers/writers, proper resource management, and measurement with realistic workloads will give your system stable performance, consistent output, and maintainable code.

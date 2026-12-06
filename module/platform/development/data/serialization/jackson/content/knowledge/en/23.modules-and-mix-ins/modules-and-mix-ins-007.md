@@ -1,14 +1,14 @@
-# Xác định phạm vi mix-in để không làm thay đổi nơi dùng khác
+# Scoping Mix-ins to Avoid Unintended Side Effects Elsewhere
 
-Jackson mix-in là cơ chế bổ sung hoặc điều chỉnh annotation cho một kiểu Java mà không cần sửa trực tiếp mã nguồn của kiểu đó. Cách này đặc biệt hữu ích khi làm việc với thư viện bên thứ ba, lớp domain không thể thay đổi hoặc một hợp đồng JSON cần cấu hình riêng.
+Jackson mix-ins are a mechanism for adding or adjusting annotations for a Java type without directly modifying that type's source code. This approach is particularly useful when working with third-party libraries, immutable domain classes, or a JSON contract requiring dedicated configuration.
 
-Tuy nhiên, mix-in không tự giới hạn tác động vào một lần serialize. Khi đăng ký mix-in trên ObjectMapper, cấu hình đó thuộc về mapper và được dùng ở mọi nơi mapper xử lý kiểu đích tương ứng: root value, property lồng nhau, phần tử collection, dữ liệu đọc vào và dữ liệu ghi ra. Nếu nhiều endpoint hoặc module dùng chung mapper, một thay đổi mix-in có thể làm thay đổi JSON ở tất cả các nơi đó.
+However, a mix-in does not automatically restrict its impact to a single serialization call. When a mix-in is registered on an `ObjectMapper`, that configuration belongs to the mapper and is applied everywhere the mapper processes the corresponding target type: root values, nested properties, collection elements, inbound data, and outbound data. If multiple endpoints or modules share a mapper, changing a mix-in can alter JSON across all of those places.
 
-Muốn dùng mix-in an toàn, cần xác định rõ mapper nào sở hữu cấu hình, nơi nào được phép dùng mapper đó và cách kiểm tra phạm vi ảnh hưởng. Khi chỉ một luồng tích hợp cần cách biểu diễn đặc biệt, nên cô lập mix-in bằng mapper chuyên biệt hoặc một bản sao mapper có cấu hình riêng, thay vì âm thầm thay đổi mapper toàn ứng dụng.
+To use mix-ins safely, clearly determine which mapper owns the configuration, which components are allowed to use that mapper, and how to verify the blast radius. When only one integration flow needs a special representation, isolate the mix-in using a dedicated mapper or a separately configured mapper copy rather than silently modifying an application-wide mapper.
 
-## 1. Mix-in dùng để làm gì?
+## 1. What Are Mix-ins Used For?
 
-Giả sử ứng dụng sử dụng một lớp thư viện mà không thể sửa:
+Suppose an application uses a library class that cannot be modified:
 
 ~~~java
 public class ExternalUser {
@@ -25,7 +25,7 @@ public class ExternalUser {
 }
 ~~~
 
-Ứng dụng muốn bỏ password khỏi JSON đầu ra. Có thể tạo một mix-in:
+The application wants to exclude `password` from JSON output. You can create a mix-in:
 
 ~~~java
 public abstract class ExternalUserMixin {
@@ -35,40 +35,40 @@ public abstract class ExternalUserMixin {
 }
 ~~~
 
-Đăng ký mix-in:
+Register the mix-in:
 
 ~~~java
 ObjectMapper mapper = new ObjectMapper();
 mapper.addMixIn(ExternalUser.class, ExternalUserMixin.class);
 ~~~
 
-Khi mapper serialize ExternalUser, Jackson kết hợp metadata annotation của mix-in với metadata của kiểu đích. Password có thể bị bỏ qua mà không cần thay đổi class ExternalUser.
+When the mapper serializes `ExternalUser`, Jackson combines the mix-in's annotation metadata with the target type's metadata. `password` can be omitted without changing the `ExternalUser` class.
 
-Mix-in không phải subclass thay thế ExternalUser. Nó không được tạo instance để chứa dữ liệu và không thay đổi quan hệ kế thừa Java. Nó cung cấp annotation mà Jackson dùng khi introspect kiểu đích.
+A mix-in is not a subclass replacing `ExternalUser`. It is not instantiated to hold data and does not alter Java inheritance relationships. It provides annotations Jackson uses when introspecting the target type.
 
-## 2. Phạm vi đăng ký mix-in nằm ở đâu?
+## 2. Where Does Mix-in Registration Scope Live?
 
-Phương thức addMixIn(targetType, mixinSource) được gọi trên ObjectMapper. Vì vậy, đăng ký thuộc cấu hình của mapper đó.
+The `addMixIn(targetType, mixinSource)` method is called on `ObjectMapper`. Thus, the registration belongs to that mapper's configuration.
 
 ~~~java
 ObjectMapper mapper = new ObjectMapper();
 mapper.addMixIn(ExternalUser.class, ExternalUserMixin.class);
 ~~~
 
-Mọi thao tác dùng mapper này để xử lý ExternalUser đều có thể nhận tác động của mix-in:
+Every operation using this mapper to process `ExternalUser` can be affected by the mix-in:
 
-- Serialize một ExternalUser làm root value.
-- Serialize một DTO có property kiểu ExternalUser.
-- Serialize List<ExternalUser> hoặc Map<String, ExternalUser>.
-- Deserialize JSON vào ExternalUser.
-- Deserialize DTO có property hoặc phần tử kiểu ExternalUser.
+- Serializing an `ExternalUser` as a root value.
+- Serializing a DTO with an `ExternalUser` property.
+- Serializing `List<ExternalUser>` or `Map<String, ExternalUser>`.
+- Deserializing JSON into `ExternalUser`.
+- Deserializing a DTO with an `ExternalUser` property or element.
 
-Mix-in không chỉ có hiệu lực ở dòng code gọi addMixIn. Nó trở thành một phần cấu hình của mapper và ảnh hưởng đến các thao tác về sau.
+A mix-in does not take effect only at the line calling `addMixIn`. It becomes part of the mapper's configuration and affects subsequent operations.
 
-Sơ đồ phạm vi:
+Scope diagram:
 
 ~~~text
-ObjectMapper dùng chung
+Shared ObjectMapper
         |
         +-- Endpoint A
         |      |
@@ -78,21 +78,21 @@ ObjectMapper dùng chung
         |      |
         |      +-- Profile.externalUser
         |
-        +-- Job nền
+        +-- Background Job
                |
                +-- List<ExternalUser>
 
-Mix-in đăng ký trên mapper có thể tác động đến
-tất cả các nhánh sử dụng kiểu đích tương ứng.
+A mix-in registered on the mapper can impact all
+branches using the corresponding target type.
 ~~~
 
-Do đó, câu hỏi quan trọng trước khi đăng ký không chỉ là "mix-in có hoạt động không?" mà còn là "những nơi nào đang dùng mapper này?".
+Therefore, the critical question before registering is not only "does the mix-in work?" but also "which places are using this mapper?".
 
-## 3. Mapper dùng chung khiến thay đổi có phạm vi rộng
+## 3. Shared Mappers Give Changes a Broad Blast Radius
 
-Trong ứng dụng web, một ObjectMapper thường được cấu hình ở tầng ứng dụng rồi dùng bởi nhiều controller, message converter, service hoặc job. Nếu đăng ký mix-in lên mapper đó, mọi thành phần dùng chung mapper có thể thấy hành vi mới.
+In a web application, one `ObjectMapper` is often configured at the application layer and shared by many controllers, message converters, services, or jobs. If a mix-in is registered on that mapper, every component sharing the mapper can see the new behavior.
 
-Ví dụ:
+Example:
 
 ~~~java
 @Configuration
@@ -107,20 +107,20 @@ public class JacksonConfiguration {
 }
 ~~~
 
-Nếu bean này là mapper chính của ứng dụng, mix-in có thể ảnh hưởng tất cả nơi Spring dùng bean đó để serialize hoặc deserialize. Một endpoint không trực tiếp biết về mix-in vẫn có thể nhận output đã bị thay đổi.
+If this bean is the application's primary mapper, the mix-in can affect everywhere Spring uses that bean for serialization or deserialization. An endpoint unaware of the mix-in can still receive altered output.
 
-Điều này dễ tạo lỗi hồi quy:
+This easily causes regressions:
 
-1. Một tích hợp với hệ thống đối tác cần bỏ một field.
-2. Mix-in được đăng ký vào mapper toàn cục để xử lý tích hợp đó.
-3. Endpoint nội bộ cũng dùng cùng mapper.
-4. Endpoint nội bộ bất ngờ mất field mà trước đây vẫn trả về.
+1. A partner integration needs to omit a field.
+2. A mix-in is registered on the global mapper to handle that integration.
+3. An internal endpoint also uses the same mapper.
+4. The internal endpoint unexpectedly loses a field it previously returned.
 
-Lỗi không nằm ở endpoint nội bộ. Phạm vi cấu hình đã rộng hơn nhu cầu ban đầu.
+The bug is not in the internal endpoint. The configuration scope was broader than the original requirement.
 
-## 4. Một mapper riêng cho một hợp đồng riêng
+## 4. A Dedicated Mapper for a Dedicated Contract
 
-Khi chỉ một tích hợp cần cách serialize đặc biệt, cách đơn giản nhất là tạo mapper riêng cho hợp đồng đó:
+When only one integration requires special serialization, the simplest approach is creating a dedicated mapper for that contract:
 
 ~~~java
 ObjectMapper defaultMapper = createApplicationMapper();
@@ -132,9 +132,9 @@ partnerMapper.addMixIn(
 );
 ~~~
 
-Mapper mặc định tiếp tục phục vụ hợp đồng hiện tại. Mapper partner chịu trách nhiệm cho JSON của đối tác.
+The default mapper continues serving the existing contract. The partner mapper handles the partner's JSON.
 
-Có thể đóng gói mapper vào một service chuyên biệt:
+You can encapsulate the mapper in a specialized service:
 
 ~~~java
 public final class PartnerJsonCodec {
@@ -160,11 +160,11 @@ public final class PartnerJsonCodec {
 }
 ~~~
 
-Ví dụ này dùng copy() để tạo mapper riêng dựa trên cấu hình nền. Mapper được giữ private trong codec, nên các thành phần khác không cần truy cập hoặc thay đổi mix-in của nó.
+This example uses `copy()` to create a private mapper based on the base configuration. Keeping the mapper private inside the codec prevents other components from accessing or modifying its mix-ins.
 
-## 5. Dùng ObjectMapper.copy() để cô lập cấu hình
+## 5. Using ObjectMapper.copy() to Isolate Configuration
 
-ObjectMapper.copy() tạo một mapper mới với cấu hình tương ứng từ mapper gốc, bao gồm các thiết lập annotation introspection, module, serializer/deserializer đã đăng ký và mix-in hiện có tại thời điểm sao chép.
+`ObjectMapper.copy()` creates a new mapper with matching configuration from the original mapper, including annotation introspection settings, modules, registered serializers/deserializers, and mix-ins present at the time of copying.
 
 ~~~java
 ObjectMapper applicationMapper = createApplicationMapper();
@@ -176,29 +176,29 @@ exportMapper.addMixIn(
 );
 ~~~
 
-Mix-in mới được thêm vào exportMapper. Nó không được thêm vào applicationMapper.
+The new mix-in is added to `exportMapper`. It is not added to `applicationMapper`.
 
 ~~~text
 applicationMapper
       |
-      +-- Cấu hình chung của ứng dụng
+      +-- Common application configuration
       |
-      +-- Không có ExportUserMixin
+      +-- Does not have ExportUserMixin
 
 exportMapper = applicationMapper.copy()
       |
-      +-- Cấu hình nền được sao chép
+      +-- Copied base configuration
       |
-      +-- Có ExportUserMixin
+      +-- Has ExportUserMixin
 ~~~
 
-Đây là cách hữu ích khi mapper riêng cần giữ phần lớn cấu hình nền như JavaTimeModule, naming strategy, date format hoặc serializer tùy biến đã có.
+This is useful when a dedicated mapper needs to retain most base configuration such as `JavaTimeModule`, naming strategy, date format, or existing custom serializers.
 
-Tạo bản sao có chi phí vì Jackson phải tạo cấu hình và cache riêng. Không nên gọi copy() cho từng object hoặc từng field. Hãy tạo mapper chuyên biệt một lần khi khởi tạo ứng dụng, sau đó tái sử dụng mapper đó cho đúng hợp đồng.
+Creating a copy has overhead because Jackson must create separate configuration and caches. Do not call `copy()` per object or per field. Create the specialized mapper once during application startup, then reuse it for its contract.
 
-## 6. Thời điểm copy và cấu hình mapper
+## 6. Timing of Copying and Configuring Mappers
 
-Nên hoàn tất cấu hình mapper nền trước khi sử dụng nó trong ứng dụng:
+Finish configuring the base mapper before using it in the application:
 
 ~~~java
 ObjectMapper baseMapper = JsonMapper.builder()
@@ -212,15 +212,15 @@ partnerMapper.addMixIn(
 );
 ~~~
 
-Mapper chuyên biệt được tạo sau khi mapper nền đã có các module và feature cần thiết. Sau đó, cả hai mapper được tái sử dụng mà không tiếp tục sửa cấu hình trong lúc request đang chạy.
+The specialized mapper is created after the base mapper has the required modules and features. Afterward, both mappers are reused without further configuration changes while requests are running.
 
-Không nên thay đổi mix-in trên mapper đã được chia sẻ giữa các thread như một cách cấu hình theo request. ObjectMapper được thiết kế để dùng đồng thời sau khi cấu hình xong; việc thay đổi cấu hình runtime có thể tạo hành vi khó dự đoán, đặc biệt khi serializer/deserializer đã được cache.
+Do not mutate mix-ins on a mapper already shared across threads as a per-request configuration mechanism. `ObjectMapper` is designed for concurrent use once configuration is complete; mutating configuration at runtime can cause unpredictable behavior, especially once serializers/deserializers have been cached.
 
-Nếu cần hai hợp đồng JSON đồng thời, tạo hai mapper trước rồi dùng mỗi mapper cho đúng luồng.
+If two JSON contracts are needed concurrently, create two mappers upfront and use each for the right flow.
 
-## 7. ObjectWriter và ObjectReader không tự cô lập mix-in
+## 7. ObjectWriter and ObjectReader Do Not Isolate Mix-ins
 
-ObjectWriter và ObjectReader là cách tạo cấu hình riêng cho một lần ghi hoặc đọc, nhưng chúng vẫn dựa trên cấu hình của ObjectMapper gốc.
+`ObjectWriter` and `ObjectReader` are ways to create per-operation configuration for a single write or read, yet they still rely on the underlying `ObjectMapper` configuration.
 
 ~~~java
 ObjectWriter writer = mapper.writer()
@@ -229,32 +229,32 @@ ObjectWriter writer = mapper.writer()
 ObjectReader reader = mapper.readerFor(ExternalUser.class);
 ~~~
 
-Các đối tượng này có thể giữ các tùy chọn thao tác như pretty printing, root type, view hoặc attribute. Tuy nhiên, chúng không phải cơ chế tổng quát để đăng ký một mix-in riêng cho một lần ghi.
+These objects can hold operational options such as pretty printing, root type, views, or attributes. However, they are not a general mechanism for registering a separate mix-in for a single write.
 
-Nếu mapper đã có:
+If the mapper already has:
 
 ~~~java
 mapper.addMixIn(ExternalUser.class, ExternalUserMixin.class);
 ~~~
 
-thì writer và reader tạo từ mapper đó vẫn dùng cấu hình mix-in của mapper.
+then writers and readers created from that mapper still use the mapper's mix-in configuration.
 
-Không nên nhầm:
+Do not confuse them:
 
-| Cơ chế | Phạm vi |
+| Mechanism | Scope |
 |---|---|
-| ObjectMapper.addMixIn() | Cấu hình mix-in của mapper |
-| ObjectMapper.copy() rồi addMixIn() | Cấu hình mix-in riêng của mapper bản sao |
-| ObjectWriter | Tùy chọn cho thao tác ghi, dựa trên mapper gốc |
-| ObjectReader | Tùy chọn cho thao tác đọc, dựa trên mapper gốc |
+| `ObjectMapper.addMixIn()` | Mix-in configuration of the mapper |
+| `ObjectMapper.copy()` then `addMixIn()` | Dedicated mix-in configuration of the copied mapper |
+| `ObjectWriter` | Options for write operations, based on the underlying mapper |
+| `ObjectReader` | Options for read operations, based on the underlying mapper |
 
-Nếu yêu cầu là một mix-in chỉ có hiệu lực ở một luồng tích hợp, hãy cô lập mapper thay vì tìm cách biến ObjectWriter thành nơi đăng ký mix-in.
+If the requirement is for a mix-in to take effect only in one integration flow, isolate the mapper rather than trying to turn `ObjectWriter` into a mix-in registry.
 
-## 8. Mix-in có thể tác động cả serialization và deserialization
+## 8. Mix-ins Can Affect Both Serialization and Deserialization
 
-Annotation mix-in không chỉ dành cho đầu ra. Tùy annotation, nó có thể ảnh hưởng cách Jackson phát hiện property, chọn constructor, bỏ qua field, đổi tên property hoặc chuyển đổi kiểu ở cả hai chiều.
+Mix-in annotations are not solely for output. Depending on the annotation, they can affect how Jackson discovers properties, selects constructors, ignores fields, renames properties, or converts types in both directions.
 
-Ví dụ:
+Example:
 
 ~~~java
 public abstract class ExternalUserMixin {
@@ -267,15 +267,15 @@ public abstract class ExternalUserMixin {
 }
 ~~~
 
-Khi serialize, username có thể được ghi thành user_name và password bị bỏ qua. Khi deserialize, cùng metadata cũng có thể ảnh hưởng tên property được nhận và property bị bỏ qua.
+During serialization, `username` may be written as `user_name` and `password` omitted. During deserialization, the same metadata can also affect accepted property names and ignored properties.
 
-Vì vậy, trước khi thêm mix-in vào mapper dùng chung, cần xác định luồng nào dùng mapper để đọc JSON. Một thay đổi tưởng như chỉ phục vụ response có thể ảnh hưởng request body hoặc message consumer.
+Therefore, before adding a mix-in to a shared mapper, identify which flows use that mapper to read JSON. A change intended only for responses can affect request bodies or message consumers.
 
-Nếu chỉ muốn thay đổi serialization mà không muốn thay đổi deserialization, cần chọn annotation/cấu hình phù hợp hoặc tạo mapper riêng cho chiều ghi. Không nên giả định mọi annotation đều chỉ tác động một chiều.
+If you only want to change serialization without affecting deserialization, choose appropriate directional annotations/configurations or create a dedicated mapper for the write side. Do not assume every annotation only acts in one direction.
 
-## 9. Mix-in với kiểu thư viện bên thứ ba
+## 9. Mix-ins with Third-Party Library Types
 
-Một use case phổ biến là thêm annotation cho class không thuộc quyền sở hữu của ứng dụng:
+A common use case is adding annotations to classes not owned by the application:
 
 ~~~java
 public class LibraryCoordinates {
@@ -284,7 +284,7 @@ public class LibraryCoordinates {
 }
 ~~~
 
-Giả sử JSON cần dùng tên lat và lon:
+Suppose JSON requires field names `lat` and `lon`:
 
 ~~~java
 public abstract class CoordinatesMixin {
@@ -297,7 +297,7 @@ public abstract class CoordinatesMixin {
 }
 ~~~
 
-Đăng ký:
+Registration:
 
 ~~~java
 mapper.addMixIn(
@@ -306,20 +306,20 @@ mapper.addMixIn(
 );
 ~~~
 
-Nếu mapper được dùng cho nhiều tích hợp, tất cả nơi xử lý LibraryCoordinates qua mapper này có thể nhận tên field mới. Nếu chỉ một đối tác yêu cầu lat/lon, hãy đăng ký mix-in trên mapper của đối tác.
+If the mapper is shared across multiple integrations, every place handling `LibraryCoordinates` via this mapper may receive the new field names. If only one partner requires `lat`/`lon`, register the mix-in on that partner's mapper.
 
-Mix-in đặc biệt hữu ích khi:
+Mix-ins are particularly helpful when:
 
-- Không thể sửa class của thư viện.
-- Không muốn fork thư viện chỉ để thêm annotation.
-- Cần ánh xạ tên field theo một hợp đồng JSON cụ thể.
-- Cần thêm JsonCreator, JsonIgnore, JsonFormat hoặc JsonTypeInfo mà không thay đổi dependency.
+- Library classes cannot be modified.
+- You do not want to fork a library just to add annotations.
+- Field names must be mapped to a specific JSON contract.
+- `JsonCreator`, `JsonIgnore`, `JsonFormat`, or `JsonTypeInfo` must be added without changing dependencies.
 
-## 10. Mix-in với model nội bộ do ứng dụng sở hữu
+## 10. Mix-ins with Internal Application-Owned Models
 
-Nếu ứng dụng kiểm soát class, cần cân nhắc liệu annotation trực tiếp hoặc DTO riêng có rõ ràng hơn mix-in hay không.
+If the application controls the class, consider whether direct annotations or separate DTOs are clearer than mix-ins.
 
-Ví dụ:
+Example:
 
 ~~~java
 public class Customer {
@@ -328,7 +328,7 @@ public class Customer {
 }
 ~~~
 
-Nếu mọi API của ứng dụng đều cần cùng một quy tắc, annotation trực tiếp có thể dễ hiểu:
+If all APIs in the application need the same rule, direct annotations can be straightforward:
 
 ~~~java
 public class Customer {
@@ -339,18 +339,18 @@ public class Customer {
 }
 ~~~
 
-Nếu chỉ một endpoint cần ẩn internalCode, DTO response riêng có thể làm hợp đồng rõ hơn:
+If only a single endpoint needs to hide `internalCode`, a dedicated response DTO can make the contract clearer:
 
 ~~~java
 public record PublicCustomerResponse(String name) {
 }
 ~~~
 
-Mix-in phù hợp khi cần cấu hình Jackson tách khỏi class hoặc khi class không thể sửa. Không nên dùng mix-in toàn cục để mô phỏng nhiều hợp đồng API khác nhau trên cùng một mapper.
+Mix-ins fit when Jackson configuration must stay decoupled from the class or when the class cannot be edited. Do not use global mix-ins to simulate multiple distinct API contracts on a single mapper.
 
-## 11. Mix-in có thể gắn nhiều loại annotation
+## 11. Mix-ins Can Attach Many Types of Annotations
 
-Mix-in không chỉ dùng cho JsonIgnore. Có thể bổ sung nhiều annotation Jackson:
+Mix-ins are not limited to `JsonIgnore`. Many Jackson annotations can be supplied:
 
 ~~~java
 public abstract class ExternalEventMixin {
@@ -366,25 +366,25 @@ public abstract class ExternalEventMixin {
 }
 ~~~
 
-Một mix-in có thể thay đổi:
+A mix-in can modify:
 
-- Tên property bằng JsonProperty.
-- Field bị bỏ qua bằng JsonIgnore.
-- Định dạng ngày giờ bằng JsonFormat.
-- Constructor hoặc factory được dùng bằng JsonCreator.
-- Thông tin kiểu đa hình bằng JsonTypeInfo và JsonSubTypes.
-- Serializer hoặc deserializer bằng JsonSerialize và JsonDeserialize.
-- Các quy tắc bỏ qua property bằng JsonIgnoreProperties.
+- Property names via `JsonProperty`.
+- Ignored fields via `JsonIgnore`.
+- Date/time formats via `JsonFormat`.
+- Constructors or factories used via `JsonCreator`.
+- Polymorphic type info via `JsonTypeInfo` and `JsonSubTypes`.
+- Serializers or deserializers via `JsonSerialize` and `JsonDeserialize`.
+- Property exclusion rules via `JsonIgnoreProperties`.
 
-Do mix-in có thể tác động sâu đến metadata, cần xem nó như một phần của hợp đồng serialization chứ không phải một tùy chọn nhỏ chỉ ảnh hưởng tên field.
+Because mix-ins can deeply influence metadata, treat them as part of the serialization contract rather than a minor option affecting only field names.
 
-## 12. Quan hệ giữa annotation trên target và mix-in
+## 12. Relationship Between Target Annotations and Mix-in Annotations
 
-Jackson kết hợp annotation tìm thấy trên kiểu đích với annotation từ mix-in. Mục tiêu của mix-in là bổ sung hoặc điều chỉnh metadata mà không sửa target class.
+Jackson combines annotations found on the target type with annotations from the mix-in. The goal of a mix-in is to add or adjust metadata without editing the target class.
 
-Khi cả target và mix-in cùng khai báo annotation cho một property, kết quả phụ thuộc quy tắc hợp nhất annotation của Jackson và loại annotation cụ thể. Với các annotation có giá trị xung đột, annotation từ mix-in thường được dùng để ghi đè hoặc điều chỉnh metadata của target theo cơ chế mix-in.
+When both the target and the mix-in declare annotations for a property, the outcome depends on Jackson's annotation merging rules and the specific annotation type. For annotations with conflicting values, the annotation from the mix-in is typically used to override or adjust the target's metadata via the mix-in mechanism.
 
-Ví dụ target:
+Example target:
 
 ~~~java
 public class ExternalUser {
@@ -402,13 +402,13 @@ public abstract class ExternalUserMixin {
 }
 ~~~
 
-Không nên suy đoán kết quả chỉ từ việc annotation nào nằm trong source code. Hãy xác nhận JSON thực tế bằng một test nhỏ trên đúng phiên bản Jackson của dự án.
+Do not guess the outcome solely from which annotation appears in source code. Verify the actual JSON with a small test on your project's exact Jackson version.
 
-Khi có xung đột, hãy giữ mix-in đơn giản và chỉ khai báo metadata cần thay đổi. Tránh tạo một mix-in lớn sao chép toàn bộ cấu trúc target vì nó dễ lỗi khi thư viện nâng cấp.
+When conflicts exist, keep the mix-in simple and declare only the metadata that needs to change. Avoid creating a large mix-in copying the entire target structure, as it breaks easily when libraries are upgraded.
 
-## 13. Cấu trúc mix-in nên bám theo cấu trúc target
+## 13. Mix-in Structure Should Follow Target Structure
 
-Mix-in thường dùng abstract class hoặc interface với method signature tương ứng target. Jackson sử dụng tên và chữ ký method để ghép metadata vào property tương ứng.
+Mix-ins typically use abstract classes or interfaces with method signatures matching the target. Jackson uses method names and signatures to pair metadata with the corresponding property.
 
 Target:
 
@@ -437,9 +437,9 @@ public abstract class ExternalAccountMixin {
 }
 ~~~
 
-Method trong mix-in không cần triển khai vì Jackson chỉ cần annotation metadata. Tên method, kiểu trả về và tham số phải tương thích với member mục tiêu mà Jackson cần ghép.
+Methods in the mix-in do not need implementations because Jackson only reads annotation metadata. Method names, return types, and parameters must be compatible with the target members Jackson needs to match.
 
-Với constructor, mix-in có thể khai báo constructor tương ứng và gắn JsonCreator/JsonProperty cho tham số:
+For constructors, the mix-in can declare a matching constructor and attach `JsonCreator`/`JsonProperty` to parameters:
 
 ~~~java
 public abstract class ExternalPointMixin {
@@ -453,13 +453,13 @@ public abstract class ExternalPointMixin {
 }
 ~~~
 
-Chữ ký constructor trong mix-in phải khớp constructor target mà Jackson cần mô tả. Cần kiểm thử việc deserialize vì sai chữ ký hoặc thiếu metadata tham số có thể khiến Jackson không chọn được creator mong muốn.
+The constructor signature in the mix-in must match the target constructor Jackson needs to describe. Test deserialization because mismatched signatures or missing parameter metadata can prevent Jackson from selecting the desired creator.
 
-## 14. Mix-in và kế thừa
+## 14. Mix-ins and Inheritance
 
-Một kiểu Java có thể kế thừa property từ lớp cha hoặc interface. Jackson introspect cấu trúc kiểu theo quy tắc của nó, vì vậy mix-in cần được đăng ký trên đúng kiểu mà metadata cần tác động.
+A Java type can inherit properties from a superclass or interface. Jackson introspects type structures according to its rules, so mix-ins must be registered on the right type for the metadata to take effect.
 
-Ví dụ:
+Example:
 
 ~~~java
 public class BaseMessage {
@@ -475,21 +475,21 @@ public class EmailMessage extends BaseMessage {
 }
 ~~~
 
-Nếu đăng ký mix-in cho BaseMessage:
+If you register a mix-in for `BaseMessage`:
 
 ~~~java
 mapper.addMixIn(BaseMessage.class, BaseMessageMixin.class);
 ~~~
 
-thì metadata nhắm đến BaseMessage và các property được Jackson phát hiện từ hierarchy theo cơ chế introspection. Tuy nhiên, không nên giả định mix-in đăng ký cho một class sẽ tự động áp dụng giống nhau cho mọi subtype trong mọi trường hợp.
+the metadata targets `BaseMessage` and properties Jackson discovers along the hierarchy via introspection. However, do not assume a mix-in registered for one class will automatically apply identically to every subtype in all cases.
 
-Nếu cần quy tắc cụ thể cho EmailMessage, có thể đăng ký mix-in trực tiếp cho EmailMessage. Nếu cần một quy tắc chung cho nhiều subtype, hãy kiểm tra từng subtype thực tế hoặc tổ chức một hierarchy mix-in phù hợp.
+If specific rules are needed for `EmailMessage`, register a mix-in directly for `EmailMessage`. If a shared rule is needed across many subtypes, test each concrete subtype or organize a matching mix-in hierarchy.
 
-Điểm cần nhớ là mix-in không phải cơ chế quét toàn bộ package. Nó được gắn với target type được đăng ký và được Jackson áp dụng trong quá trình introspect target đó.
+The key point is that mix-ins are not a package-wide scanning mechanism. They are bound to a registered target type and applied by Jackson during introspection of that target.
 
-## 15. Đăng ký mix-in qua JsonMapper builder
+## 15. Registering Mix-ins via JsonMapper Builder
 
-Trong các phiên bản Jackson có JsonMapper builder, có thể đăng ký mix-in khi xây dựng mapper:
+In Jackson versions with `JsonMapper.builder()`, mix-ins can be registered when building the mapper:
 
 ~~~java
 ObjectMapper partnerMapper = JsonMapper.builder()
@@ -500,7 +500,7 @@ ObjectMapper partnerMapper = JsonMapper.builder()
     .build();
 ~~~
 
-Cách này giúp cấu hình mapper tại một nơi trước khi đưa vào sử dụng. Có thể kết hợp với module:
+This approach configures the mapper in one place before it is put into use. It can be combined with modules:
 
 ~~~java
 ObjectMapper partnerMapper = JsonMapper.builder()
@@ -512,13 +512,13 @@ ObjectMapper partnerMapper = JsonMapper.builder()
     .build();
 ~~~
 
-Builder là lựa chọn tốt khi tạo mapper mới từ đầu. Nếu cần kế thừa một cấu hình ứng dụng phức tạp, copy mapper nền rồi thêm mix-in có thể ít bỏ sót cấu hình hơn.
+The builder is a good choice when constructing a new mapper from scratch. If inheriting a complex application configuration, copying the base mapper and adding mix-ins can avoid missing settings.
 
-API builder cụ thể phụ thuộc phiên bản Jackson. Nếu phiên bản dự án không có overload mong muốn, có thể tạo mapper rồi gọi addMixIn trước khi sử dụng.
+Specific builder APIs depend on the Jackson version. If your project's version lacks the desired overload, construct the mapper and call `addMixIn` before use.
 
-## 16. Tạo một factory cho mapper chuyên biệt
+## 16. Creating a Factory for Dedicated Mappers
 
-Để tránh đăng ký mix-in rải rác ở nhiều nơi, hãy gom việc tạo mapper vào một factory hoặc cấu hình có tên rõ ràng:
+To avoid scattering mix-in registrations across multiple places, centralize mapper creation in a clearly named factory or configuration class:
 
 ~~~java
 public final class JsonMapperFactory {
@@ -543,7 +543,7 @@ public final class JsonMapperFactory {
 }
 ~~~
 
-Khởi tạo một lần:
+Initialize once:
 
 ~~~java
 ObjectMapper partnerMapper =
@@ -552,22 +552,22 @@ ObjectMapper partnerMapper =
 PartnerJsonCodec partnerCodec = new PartnerJsonCodec(partnerMapper);
 ~~~
 
-Factory làm rõ mục đích của mapper và tập mix-in được áp dụng. Khi cần thay đổi hợp đồng partner, developer có thể tìm đúng nơi cấu hình mà không phải dò nhiều controller.
+A factory clarifies the mapper's purpose and the set of mix-ins applied. When the partner contract changes, developers can locate the configuration immediately without searching across controllers.
 
-Không nên tạo mapper mới trong từng phương thức controller. Mapper có cache và cấu hình tương đối nặng; tạo một lần và tái sử dụng thường hợp lý hơn.
+Do not create a new mapper inside every controller method. Mappers hold caches and relatively heavy configuration; creating once and reusing is normally much better.
 
-## 17. Đặt tên mapper theo hợp đồng, không theo nơi gọi
+## 17. Naming Mappers After the Contract, Not the Call Site
 
-Một mapper chuyên biệt nên được đặt tên theo schema hoặc hệ thống mà nó phục vụ:
+A specialized mapper should be named after the schema or system it serves:
 
-- partnerApiMapper
-- legacyImportMapper
-- auditExportMapper
-- publicFeedMapper
+- `partnerApiMapper`
+- `legacyImportMapper`
+- `auditExportMapper`
+- `publicFeedMapper`
 
-Tên như temporaryMapper hoặc mapper2 không cho biết lý do tồn tại và dễ bị dùng nhầm.
+Names like `temporaryMapper` or `mapper2` do not reveal why they exist and are easily misused.
 
-Nếu mapper chỉ phục vụ một định dạng dữ liệu, có thể đóng gói trong codec:
+If a mapper serves only one data format, encapsulate it inside a codec:
 
 ~~~java
 public interface PartnerJsonCodec {
@@ -576,14 +576,14 @@ public interface PartnerJsonCodec {
 }
 ~~~
 
-Controller/service sử dụng codec theo hợp đồng thay vì nhận một ObjectMapper chung rồi tự chọn cấu hình. Cách này giới hạn nơi có thể gọi mapper đặc biệt và làm ranh giới tích hợp rõ hơn.
+Controllers/services use the contract-specific codec instead of receiving a generic `ObjectMapper` and selecting configuration themselves. This limits where the specialized mapper can be called and clarifies integration boundaries.
 
-## 18. Không đăng ký mix-in theo request
+## 18. Do Not Register Mix-ins Per Request
 
-Một cách làm sai là thêm hoặc thay mix-in trước mỗi request:
+An anti-pattern is adding or swapping mix-ins before each request:
 
 ~~~java
-// Không nên:
+// Avoid:
 mapper.addMixIn(ExternalUser.class, PublicUserMixin.class);
 String publicJson = mapper.writeValueAsString(user);
 
@@ -591,22 +591,22 @@ mapper.addMixIn(ExternalUser.class, InternalUserMixin.class);
 String internalJson = mapper.writeValueAsString(user);
 ~~~
 
-Nếu hai request chạy đồng thời, một request có thể thay đổi cấu hình khi request kia đang serialize. Ngoài ra, Jackson có thể đã cache serializer theo cấu hình cũ, khiến việc thay đổi runtime không có kết quả nhất quán như mong đợi.
+If two requests run concurrently, one request can mutate configuration while the other is serializing. In addition, Jackson may have already cached serializers under the old configuration, making runtime changes behave inconsistently.
 
-Đừng dùng addMixIn/remove mix-in như một công tắc cho từng request. Nếu có hai hợp đồng đồng thời, tạo hai mapper chuyên biệt và chọn mapper tương ứng:
+Do not use adding/removing mix-ins as a per-request toggle. If two contracts exist concurrently, create two dedicated mappers and select the corresponding mapper:
 
 ~~~java
 String publicJson = publicMapper.writeValueAsString(user);
 String internalJson = internalMapper.writeValueAsString(user);
 ~~~
 
-Hai mapper có cấu hình ổn định và cache riêng. Mỗi request chỉ chọn đúng mapper cần dùng.
+Both mappers have stable configurations and separate caches. Each request simply chooses the right mapper.
 
-## 19. Không dùng một mix-in để ẩn field tạm thời
+## 19. Do Not Use a Mix-in to Hide Fields Temporarily
 
-Mix-in thường mô tả quy tắc metadata ổn định của một hợp đồng. Nếu nhu cầu là cùng một response nhưng ẩn field tùy quyền hoặc tùy người dùng, tạo mix-in riêng cho từng request sẽ không phù hợp.
+Mix-ins typically describe stable metadata rules of a contract. If the requirement is returning the same response while hiding fields based on permissions or user roles, swapping mix-ins per request is unsuitable.
 
-Ví dụ không nên:
+Anti-pattern:
 
 ~~~java
 if (currentUser.isAdmin()) {
@@ -616,19 +616,19 @@ if (currentUser.isAdmin()) {
 }
 ~~~
 
-Cấu hình mapper bị thay đổi theo request và có thể ảnh hưởng người dùng khác. Thay vào đó:
+Mapper configuration is mutated per request and can impact other users. Instead:
 
-- Kiểm tra quyền trong tầng ứng dụng.
-- Tạo DTO response phù hợp với người dùng.
-- Hoặc dùng một cơ chế theo-operation được thiết kế cho mục đích đó như JsonView/Filter khi phù hợp, đồng thời vẫn kiểm tra quyền.
+- Enforce authorization at the application layer.
+- Build a response DTO tailored to the user.
+- Or use a per-operation mechanism designed for that purpose, such as `JsonView`/filters where appropriate, while still checking permissions.
 
-Mix-in phù hợp với khác biệt schema cố định, không phải trạng thái bảo mật thay đổi theo từng request.
+Mix-ins fit static schema differences, not per-request security state.
 
-## 20. Mix-in trong Spring Boot
+## 20. Mix-ins in Spring Boot
 
-Spring Boot thường cung cấp ObjectMapper được cấu hình qua Jackson auto-configuration. Ứng dụng có thể thêm module hoặc customizer để cấu hình mapper.
+Spring Boot usually provides an `ObjectMapper` configured via Jackson auto-configuration. Applications can add modules or customizers to configure the mapper.
 
-Ví dụ dùng Jackson2ObjectMapperBuilderCustomizer:
+Example using `Jackson2ObjectMapperBuilderCustomizer`:
 
 ~~~java
 @Bean
@@ -640,44 +640,44 @@ Jackson2ObjectMapperBuilderCustomizer jacksonCustomizer() {
 }
 ~~~
 
-Customizer kiểu này tác động đến mapper được xây dựng từ builder mà Spring sử dụng. Nếu builder đó tạo mapper chính của ứng dụng, mix-in có thể có phạm vi toàn ứng dụng.
+A customizer like this affects the mapper built from Spring's builder. If that builder creates the application's primary mapper, the mix-in can have application-wide scope.
 
-Nếu mix-in chỉ dành cho một tích hợp, không nên đăng ký nó vào customizer toàn cục. Hãy tạo mapper riêng và cấu hình một message converter hoặc codec riêng cho luồng tích hợp đó.
+If the mix-in is intended only for one integration, do not register it on the global customizer. Create a dedicated mapper and configure a separate message converter or codec for that integration flow.
 
-## 21. Dùng message converter riêng khi cần hợp đồng HTTP riêng
+## 21. Using a Dedicated Message Converter When a Dedicated HTTP Contract Is Needed
 
-Trong Spring MVC, một HttpMessageConverter có thể sử dụng ObjectMapper riêng. Đây là lựa chọn khi một nhóm endpoint cần JSON khác với phần còn lại.
+In Spring MVC, an `HttpMessageConverter` can use a dedicated `ObjectMapper`. This is an option when a group of endpoints requires JSON different from the rest of the application.
 
-Ví dụ khung cấu hình:
+Configuration sketch:
 
 ~~~java
 MappingJackson2HttpMessageConverter partnerConverter =
     new MappingJackson2HttpMessageConverter(partnerMapper);
 ~~~
 
-Converter này có thể được đăng ký cho một luồng hoặc một tập media type cụ thể. Cần cấu hình thứ tự và điều kiện hỗ trợ để Spring chọn đúng converter.
+This converter can be registered for a specific flow or set of media types. Configure ordering and support predicates carefully so Spring selects the right converter.
 
-Không nên thêm một converter mới mà không xác định rõ endpoint/media type của nó, vì converter selection có thể khiến nhiều request vô tình dùng mapper chuyên biệt.
+Do not add a new converter without clearly scoping its endpoints/media types, because converter selection may cause unintended requests to use the specialized mapper.
 
-Nếu chỉ một hoặc hai endpoint cần schema khác, việc serialize thành String hoặc dùng response DTO chuyên biệt đôi khi đơn giản hơn cấu hình converter toàn cục. Chọn cơ chế theo phạm vi thực tế của hợp đồng.
+If only one or two endpoints need a different schema, serializing to `String` or using dedicated response DTOs is sometimes simpler than configuring global converters. Choose the mechanism matching the actual contract scope.
 
-## 22. Mix-in trên kiểu target không thay đổi class Java
+## 22. Mix-ins on a Target Type Do Not Change the Java Class
 
-Mix-in chỉ cung cấp metadata cho Jackson. Nó không:
+Mix-ins only provide metadata to Jackson. They do not:
 
-- Thêm field thật vào target class.
-- Thêm getter/setter thật vào target class.
-- Thay đổi bytecode hoặc quan hệ kế thừa Java.
-- Thay đổi cách code nghiệp vụ truy cập object.
-- Tự động áp dụng cho thư viện JSON khác.
+- Add real fields to the target class.
+- Add real getters/setters to the target class.
+- Alter bytecode or Java inheritance relationships.
+- Change how business code accesses the object.
+- Automatically apply to other JSON libraries.
 
-Ví dụ, nếu mix-in gắn JsonProperty("user_name") lên getUsername(), code Java vẫn gọi getUsername(). Chỉ cách Jackson ánh xạ tên JSON thay đổi trong mapper có mix-in.
+For example, if a mix-in attaches `JsonProperty("user_name")` to `getUsername()`, Java code still calls `getUsername()`. Only how Jackson maps JSON names changes in mappers configured with that mix-in.
 
-Một thư viện khác như Gson hoặc một serializer không dùng Jackson sẽ không tự động hiểu mix-in này.
+Another library such as Gson or a non-Jackson serializer will not automatically understand this mix-in.
 
-## 23. Mix-in và nhiều ObjectMapper trong cùng ứng dụng
+## 23. Mix-ins and Multiple ObjectMappers in the Same Application
 
-Có thể có nhiều mapper phục vụ các hợp đồng khác nhau:
+An application can have multiple mappers serving different contracts:
 
 ~~~text
                          +----------------------+
@@ -698,13 +698,13 @@ Có thể có nhiều mapper phục vụ các hợp đồng khác nhau:
              Internal APIs                  Partner contract
 ~~~
 
-Nhiều mapper không có nghĩa là tạo mapper mới tùy tiện ở khắp nơi. Mỗi mapper nên có một mục đích, cấu hình rõ và vòng đời ổn định. Nếu có nhiều mapper, nên gom việc tạo và quản lý chúng vào configuration/factory.
+Having multiple mappers does not mean creating new mappers arbitrarily everywhere. Each mapper should have a clear purpose, explicit configuration, and stable lifecycle. When multiple mappers exist, centralize their creation and management in configuration/factories.
 
-Không nên inject mapper partner vào mọi service chỉ vì nó có sẵn. Chỉ thành phần chịu trách nhiệm cho hợp đồng partner mới nên phụ thuộc vào codec hoặc mapper đó.
+Do not inject the partner mapper into every service simply because it is available. Only components responsible for the partner contract should depend on that codec or mapper.
 
-## 24. Đặt tên mix-in theo target và mục đích
+## 24. Naming Mix-ins After Target and Purpose
 
-Tên mix-in nên giúp người đọc biết nó áp dụng cho kiểu nào và hợp đồng nào:
+Mix-in names should tell readers which type and contract they apply to:
 
 ~~~java
 ExternalUserPartnerMixin
@@ -712,20 +712,20 @@ ExternalUserAuditExportMixin
 LegacyEventImportMixin
 ~~~
 
-Tránh tên quá chung như UserMixin nếu có nhiều target User hoặc nhiều biến thể hợp đồng.
+Avoid overly generic names like `UserMixin` when there are multiple `User` targets or multiple contract variants.
 
-Nếu có nhiều mix-in cho cùng một target:
+If there are multiple mix-ins for the same target:
 
 ~~~java
 mapperA.addMixIn(User.class, PublicUserMixin.class);
 mapperB.addMixIn(User.class, InternalUserMixin.class);
 ~~~
 
-Hãy bảo đảm mapperA và mapperB được sử dụng đúng mục đích. Không đăng ký cả hai mix-in thay phiên trên cùng một mapper dùng chung.
+Ensure `mapperA` and `mapperB` are used for their intended purposes. Do not register both mix-ins alternately on a single shared mapper.
 
-## 25. Ghi chú về mix-in cho serializer và deserializer tùy biến
+## 25. Notes on Mix-ins for Custom Serializers and Deserializers
 
-Mix-in có thể gắn JsonSerialize hoặc JsonDeserialize lên target mà không sửa target:
+Mix-ins can attach `JsonSerialize` or `JsonDeserialize` to a target without modifying the target:
 
 ~~~java
 public abstract class LegacyDateMixin {
@@ -736,13 +736,13 @@ public abstract class LegacyDateMixin {
 }
 ~~~
 
-Điều này có nghĩa mix-in có thể thay đổi logic chuyển đổi giá trị chứ không chỉ tên field. Serializer/deserializer tùy biến cũng có vòng đời và yêu cầu an toàn luồng riêng.
+This means a mix-in can alter value conversion logic, not only field names. Custom serializers/deserializers also have their own lifecycle and thread-safety requirements.
 
-Nếu chỉ một tích hợp cần format ngày giờ đặc biệt, mapper riêng giúp giới hạn cả annotation lẫn serializer/deserializer được áp dụng. Nếu đăng ký trên mapper toàn cục, các nơi khác dùng target type có thể nhận format mới.
+If only one integration requires a special date/time format, a dedicated mapper limits both the annotation and the applied serializer/deserializer. If registered on the global mapper, other consumers of the target type can receive the new format.
 
-## 26. Kiểm tra phạm vi ảnh hưởng bằng hai mapper
+## 26. Verifying Blast Radius Using Two Mappers
 
-Một test quan trọng là xác nhận cùng target type cho ra kết quả khác nhau ở mapper chuyên biệt, trong khi mapper nền giữ nguyên:
+An important test is verifying that the same target type produces different output on the specialized mapper while the base mapper remains unchanged:
 
 ~~~java
 class MixInScopeTest {
@@ -772,11 +772,11 @@ class MixInScopeTest {
 }
 ~~~
 
-Test trên kiểm tra một điều quan trọng: đăng ký mix-in trên mapper copy không làm thay đổi mapper gốc. Trong ứng dụng thật, nên dùng fixture có cấu hình giống mapper nền và assertion phản ánh hợp đồng mong muốn.
+This test verifies a key property: registering a mix-in on a copied mapper does not mutate the original mapper. In real applications, use a fixture configured like the base mapper and assertions reflecting the desired contract.
 
-## 27. Kiểm tra cả root và property lồng nhau
+## 27. Testing Both Root and Nested Properties
 
-Mix-in có thể được áp dụng khi target type xuất hiện ở nhiều vị trí. Vì vậy, chỉ kiểm tra serialize root object có thể chưa đủ.
+Mix-ins can apply wherever the target type appears. Therefore, testing only root object serialization may not be enough.
 
 ~~~java
 public class UserEnvelope {
@@ -801,19 +801,19 @@ String nestedJson = partnerMapper.writeValueAsString(
 );
 ~~~
 
-Kiểm tra rằng mix-in có hiệu lực đúng trong cả hai dạng nếu đó là yêu cầu của mapper chuyên biệt. Đồng thời kiểm tra baseMapper vẫn giữ hợp đồng ban đầu ở cả root và nested object.
+Verify that the mix-in takes effect in both forms if required by the specialized mapper. At the same time, verify `baseMapper` preserves the original contract for both root and nested objects.
 
-Với collection:
+With collections:
 
 ~~~java
 String listJson = partnerMapper.writeValueAsString(List.of(user));
 ~~~
 
-Nếu mục tiêu là một mix-in áp dụng cho target type bất kể vị trí, collection test giúp xác nhận phạm vi thực tế.
+If the goal is a mix-in applying to the target type regardless of position, collection tests help verify actual scope.
 
-## 28. Kiểm tra deserialization để tránh thay đổi đầu vào ngoài dự kiến
+## 28. Testing Deserialization to Avoid Unexpected Input Changes
 
-Mix-in có thể ảnh hưởng cách đọc. Nên kiểm tra riêng:
+Mix-ins can affect reading behavior. Test separately:
 
 ~~~java
 String json = """
@@ -830,13 +830,13 @@ ExternalUser partnerUser =
     partnerMapper.readValue(json, ExternalUser.class);
 ~~~
 
-Nếu mix-in chỉ intended để bỏ password khỏi output, hãy xác định rõ việc nó có ảnh hưởng chiều đọc hay không. Một JsonIgnore có thể làm property bị bỏ qua trong cả hai chiều, tùy metadata và cấu hình Jackson.
+If the mix-in is intended only to omit `password` from output, verify whether it affects the read direction. A `JsonIgnore` can cause the property to be ignored in both directions depending on metadata and Jackson configuration.
 
-Nếu cần chỉ bỏ field khi serialize, có thể dùng annotation/cấu hình định hướng serialization phù hợp, hoặc tách mapper chỉ dùng cho output. Đừng giả định JsonIgnore chỉ áp dụng cho ghi JSON.
+If you only need to omit a field during serialization, use an appropriate serialization-oriented annotation/configuration, or separate a write-only mapper. Do not assume `JsonIgnore` only applies when writing JSON.
 
-## 29. Kiểm tra bằng JsonNode thay vì so sánh nguyên chuỗi
+## 29. Asserting with JsonNode Instead of Full-String Comparisons
 
-Thứ tự field JSON object không nên là điều kiện kiểm tra chính. Hãy parse output thành JsonNode:
+JSON object field order should not be the primary assertion condition. Parse output into `JsonNode`:
 
 ~~~java
 JsonNode node = mapper.readTree(json);
@@ -845,7 +845,7 @@ assertTrue(node.has("user_name"));
 assertFalse(node.has("username"));
 ~~~
 
-Với nested object:
+For nested objects:
 
 ~~~java
 JsonNode userNode = node.path("user");
@@ -853,20 +853,20 @@ assertTrue(userNode.has("user_name"));
 assertFalse(userNode.has("password"));
 ~~~
 
-So sánh cấu trúc giúp test ít phụ thuộc thứ tự property và khoảng trắng. Nếu hợp đồng yêu cầu chính xác chuỗi hoặc canonical JSON, có thể có test riêng cho quy tắc đó.
+Structural comparison makes tests less brittle regarding property ordering and whitespace. If the contract strictly requires exact strings or canonical JSON, write dedicated tests for that rule.
 
-## 30. Tránh đăng ký mix-in trùng hoặc xung đột
+## 30. Avoiding Duplicate or Conflicting Mix-in Registrations
 
-Nếu cùng một mapper được cấu hình nhiều lần cho cùng target type:
+If the same mapper is configured multiple times for the same target type:
 
 ~~~java
 mapper.addMixIn(User.class, PublicUserMixin.class);
 mapper.addMixIn(User.class, InternalUserMixin.class);
 ~~~
 
-Lần đăng ký sau có thể thay thế mapping trước cho target tương ứng. Không nên dựa vào thứ tự cấu hình rải rác để tạo ra một tổ hợp mix-in không rõ ràng.
+The later registration can replace the previous mapping for that target. Do not rely on scattered configuration order to produce an unclear combination of mix-ins.
 
-Nếu cần kết hợp metadata, tạo một mix-in tổng hợp kế thừa mix-in nền hoặc khai báo đầy đủ annotation cần thiết theo cách Jackson hỗ trợ. Sau đó đăng ký duy nhất một mix-in cho target trên mapper đó.
+If metadata must be combined, create a composite mix-in extending a base mix-in or declare all needed annotations in a Jackson-supported manner. Then register only a single mix-in for the target on that mapper.
 
 ~~~java
 public abstract class PartnerUserMixin extends CommonUserMixin {
@@ -876,11 +876,11 @@ public abstract class PartnerUserMixin extends CommonUserMixin {
 }
 ~~~
 
-Việc kế thừa mix-in cần được kiểm tra trên phiên bản Jackson đang dùng, nhất là khi annotation có xung đột. Cách dễ dự đoán nhất vẫn là một mix-in rõ ràng cho mỗi target trên mỗi mapper.
+Mix-in inheritance should be tested on the active Jackson version, especially when annotations conflict. The most predictable pattern remains one clear mix-in per target per mapper.
 
-## 31. Mix-in và module
+## 31. Mix-ins and Modules
 
-Có thể đóng gói cấu hình mix-in trong một Jackson Module để module tự đăng ký metadata khi được thêm vào mapper:
+Mix-in configuration can be packaged inside a Jackson `Module` so the module registers metadata automatically when added to a mapper:
 
 ~~~java
 public class PartnerJacksonModule extends SimpleModule {
@@ -896,20 +896,20 @@ public class PartnerJacksonModule extends SimpleModule {
 }
 ~~~
 
-Sau đó:
+Then:
 
 ~~~java
 ObjectMapper partnerMapper = baseMapper.copy();
 partnerMapper.registerModule(new PartnerJacksonModule());
 ~~~
 
-Module giúp đóng gói các quy tắc của một tích hợp và đăng ký chúng như một đơn vị. Nhưng module không tự giới hạn phạm vi nếu được đăng ký vào mapper toàn cục. Nó vẫn tác động đến mapper nhận module.
+Modules help package an integration's rules and register them as a unit. However, a module does not restrict its own scope if registered on a global mapper. It still affects whichever mapper receives the module.
 
-Vì vậy, nếu PartnerJacksonModule chứa mix-in chỉ dành cho partner, hãy đăng ký module trên partnerMapper. Không thêm nó vào mapper chính của ứng dụng trừ khi toàn bộ ứng dụng thực sự cần cùng hợp đồng.
+Therefore, if `PartnerJacksonModule` contains mix-ins meant only for a partner, register that module on `partnerMapper`. Do not add it to the application's primary mapper unless the entire application genuinely requires the same contract.
 
-## 32. Quản lý nhiều mapper trong Spring
+## 32. Managing Multiple Mappers in Spring
 
-Có thể khai báo bean mapper riêng với qualifier:
+You can declare a separate mapper bean with a qualifier:
 
 ~~~java
 @Configuration
@@ -930,7 +930,7 @@ public class PartnerJsonConfiguration {
 }
 ~~~
 
-Service tích hợp inject đúng mapper:
+The integration service injects the right mapper:
 
 ~~~java
 @Service
@@ -946,9 +946,9 @@ public class PartnerClient {
 }
 ~~~
 
-Trong cấu hình Spring thực tế, cần tránh inject nhầm bean mặc định khi có nhiều ObjectMapper. Dùng qualifier rõ ràng hoặc tốt hơn là inject một codec/service đóng gói mapper.
+In real Spring configurations, avoid accidentally injecting the default bean when multiple `ObjectMapper` beans exist. Use explicit qualifiers, or better yet, inject a codec/service encapsulating the mapper.
 
-Một lựa chọn khác là không expose mapper trực tiếp:
+Another option is not exposing the mapper directly:
 
 ~~~java
 @Bean
@@ -962,26 +962,26 @@ PartnerJsonCodec partnerJsonCodec(ObjectMapper applicationObjectMapper) {
 }
 ~~~
 
-Service khác chỉ thấy PartnerJsonCodec, nên không thể vô tình dùng mapper partner cho JSON nội bộ.
+Other services only see `PartnerJsonCodec`, so they cannot accidentally use the partner mapper for internal JSON.
 
-## 33. Lựa chọn giữa mapper copy và mapper xây dựng riêng
+## 33. Choosing Between Copying a Mapper and Building a Dedicated Mapper
 
-| Tình huống | Cách phù hợp |
+| Situation | Appropriate Approach |
 |---|---|
-| Cần giữ tất cả module và cấu hình của mapper ứng dụng, chỉ thêm vài mix-in | copy() rồi cấu hình thêm |
-| Hợp đồng tích hợp độc lập, có module và feature riêng | Xây mapper riêng bằng builder/factory |
-| Chỉ thay đổi tùy chọn ghi như pretty print | ObjectWriter |
-| Chỉ thay đổi cách đọc/ghi một kiểu nhưng không cần annotation mix-in | Xem xét serializer/deserializer hoặc DTO |
-| Cần field khác nhau theo người dùng/request | DTO hoặc cơ chế theo-operation, không đổi mix-in toàn cục |
-| Cần một mapper chuyên biệt được dùng ở nhiều nơi trong tích hợp | Mapper/codec riêng được tạo một lần |
+| Need to keep all application mapper modules and settings, adding only a few mix-ins | `copy()` then configure additions |
+| Independent integration contract with its own modules and features | Build a dedicated mapper using builder/factory |
+| Changing only write options such as pretty printing | `ObjectWriter` |
+| Changing how a type is read/written without mix-in annotations | Consider serializer/deserializer or DTO |
+| Different fields needed per user/request | DTO or per-operation mechanism, not changing global mix-ins |
+| Dedicated mapper needed across several places in an integration | Dedicated mapper/codec instantiated once |
 
-Mapper copy giúp giảm việc lặp cấu hình nền. Mapper xây dựng riêng làm ranh giới độc lập hơn nhưng cần khai báo đầy đủ module, naming strategy, date/time handling và các feature cần thiết.
+Copying a mapper reduces duplication of base configuration. Building a dedicated mapper establishes a cleaner boundary, though it requires explicitly declaring all needed modules, naming strategies, date/time handling, and features.
 
-## 34. Cẩn trọng với cache serializer và thay đổi mix-in runtime
+## 34. Caution with Serializer Caching and Runtime Mix-in Changes
 
-Jackson có thể cache serializer/deserializer đã tạo dựa trên cấu hình mapper. Khi mix-in được đăng ký sau khi mapper đã xử lý một kiểu, việc thay đổi runtime không phải cách đáng tin cậy để điều khiển metadata cho lần gọi tiếp theo.
+Jackson can cache constructed serializers/deserializers based on mapper configuration. When a mix-in is registered after the mapper has already processed a type, runtime mutation is not a reliable way to control metadata for subsequent calls.
 
-Ví dụ không nên:
+Avoid:
 
 ~~~java
 String before = mapper.writeValueAsString(user);
@@ -989,27 +989,27 @@ mapper.addMixIn(User.class, UserMixin.class);
 String after = mapper.writeValueAsString(user);
 ~~~
 
-Không nên dựa vào việc cache sẽ tự làm mới theo đúng ý muốn sau khi cấu hình đã được sử dụng. Hãy hoàn tất mix-in trước khi mapper được dùng và tạo mapper khác nếu cần hợp đồng khác.
+Do not rely on caches refreshing as desired after configuration has already been used. Finalize mix-ins before the mapper is used, and create another mapper if a different contract is needed.
 
-Nếu ứng dụng cần thay đổi cấu hình động, hãy tạo một mapper mới theo một vòng đời rõ ràng thay vì sửa mapper đang hoạt động.
+If an application needs dynamic configuration changes, construct a new mapper under a clear lifecycle rather than mutating an active mapper.
 
-## 35. Ghi chú về phiên bản Jackson
+## 35. Notes on Jackson Versions
 
-Mix-in đã là một phần lâu đời của Jackson Databind, nhưng API builder, module setup và một số chi tiết introspection có thể khác theo phiên bản.
+Mix-ins have long been part of Jackson Databind, yet builder APIs, module setup, and certain introspection details can vary by version.
 
-Khi triển khai:
+When implementing:
 
-- Kiểm tra phiên bản jackson-databind và jackson-annotations đang được dùng.
-- Dùng API addMixIn hoặc builder được hỗ trợ trong phiên bản đó.
-- Đảm bảo các artifact Jackson có phiên bản tương thích với nhau.
-- Viết test trên mapper thực tế thay vì chỉ kiểm tra bằng một ObjectMapper mới không có cấu hình framework.
-- Khi nâng Jackson, chạy lại test hợp đồng JSON cho các mix-in quan trọng.
+- Check the `jackson-databind` and `jackson-annotations` versions in use.
+- Use the `addMixIn` or builder APIs supported in that version.
+- Ensure Jackson artifacts use compatible versions.
+- Write tests against the actual mapper rather than testing only a fresh `ObjectMapper` without framework configuration.
+- When upgrading Jackson, re-run JSON contract tests for critical mix-ins.
 
-Không nên nâng riêng jackson-annotations hoặc jackson-databind sang phiên bản không tương thích chỉ để dùng một API mix-in mới.
+Do not upgrade `jackson-annotations` or `jackson-databind` independently to an incompatible version just to use a newer mix-in API.
 
-## 36. Ví dụ tổng hợp: cùng một target, hai hợp đồng JSON
+## 36. Comprehensive Example: Same Target, Two JSON Contracts
 
-Giả sử thư viện cung cấp:
+Suppose a library provides:
 
 ~~~java
 public class LegacyCustomer {
@@ -1031,7 +1031,7 @@ public class LegacyCustomer {
 }
 ~~~
 
-Hợp đồng nội bộ cần cả ba field. Hợp đồng partner chỉ cần name và taxNumber:
+The internal contract needs all three fields. The partner contract needs only `name` and `taxNumber`:
 
 ~~~java
 public abstract class PartnerCustomerMixin {
@@ -1047,7 +1047,7 @@ public abstract class PartnerCustomerMixin {
 }
 ~~~
 
-Tạo hai mapper:
+Create two mappers:
 
 ~~~java
 ObjectMapper internalMapper = new ObjectMapper();
@@ -1059,7 +1059,7 @@ partnerMapper.addMixIn(
 );
 ~~~
 
-Dùng đúng mapper:
+Use the right mapper:
 
 ~~~java
 String internalJson =
@@ -1069,7 +1069,7 @@ String partnerJson =
     partnerMapper.writeValueAsString(customer);
 ~~~
 
-Output nội bộ theo metadata mặc định của target có thể là:
+Internal output under the target's default metadata may be:
 
 ~~~json
 {
@@ -1079,7 +1079,7 @@ Output nội bộ theo metadata mặc định của target có thể là:
 }
 ~~~
 
-Output partner theo mix-in:
+Partner output under the mix-in:
 
 ~~~json
 {
@@ -1088,78 +1088,78 @@ Output partner theo mix-in:
 }
 ~~~
 
-Mapper partner tạo ra một hợp đồng riêng mà không thay đổi cấu hình của internalMapper. Cả hai mapper có thể được dùng đồng thời vì mỗi mapper giữ cấu hình riêng và được cấu hình trước khi chia sẻ.
+The partner mapper produces a distinct contract without altering `internalMapper`'s configuration. Both mappers can be used concurrently because each maintains its own configuration and is configured before sharing.
 
-## 37. Những lỗi thường gặp khi khoanh vùng mix-in
+## 37. Common Mistakes When Scoping Mix-ins
 
-| Triệu chứng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 |---|---|---|
-| Endpoint khác bất ngờ mất field | Mix-in đăng ký trên mapper toàn cục | Dùng mapper chuyên biệt |
-| Request body thay đổi sau khi thêm mix-in | Annotation ảnh hưởng cả deserialization | Kiểm tra chiều đọc và tách mapper nếu cần |
-| Writer riêng vẫn chịu tác động của mix-in | ObjectWriter dùng cấu hình mapper gốc | Tạo mapper riêng rồi tạo writer từ mapper đó |
-| Mix-in chỉ hoạt động ở một số nơi | Đăng ký trên mapper khác với mapper thực tế của framework | Xác định ObjectMapper được inject vào converter |
-| Cấu hình thay đổi thất thường | Thêm/thay mix-in sau khi mapper đã hoạt động | Cấu hình trước khi dùng, không đổi runtime |
-| Mix-in không ghép được method | Signature hoặc tên member không khớp target | Kiểm tra target và method/constructor tương ứng |
-| Hai mix-in ghi đè lẫn nhau | Nhiều nơi đăng ký cho cùng target trên một mapper | Dùng một mix-in tổng hợp hoặc mapper riêng |
-| Mapper chuyên biệt thiếu module | Tạo mapper mới mà không sao chép/cấu hình nền | Dùng factory hoặc copy mapper nền |
-| Tích hợp partner làm đổi JSON job nền | Dùng chung mapper cho nhiều hợp đồng | Đóng gói codec và mapper riêng |
-| Test đơn vị đúng nhưng ứng dụng sai | Test dùng mapper mới, ứng dụng dùng mapper auto-configured | Test với cấu hình mapper thực tế |
+| Another endpoint unexpectedly loses a field | Mix-in registered on the global mapper | Use a dedicated mapper |
+| Request body changes after adding a mix-in | Annotation also affects deserialization | Check the read direction and split mappers if needed |
+| A dedicated writer is still affected by the mix-in | `ObjectWriter` uses the underlying mapper's config | Create a separate mapper and create the writer from it |
+| Mix-in only works in some places | Registered on a different mapper than the framework's actual mapper | Identify the `ObjectMapper` injected into converters |
+| Configuration behaves erratically | Adding/swapping mix-ins after the mapper is active | Configure before use; do not mutate at runtime |
+| Mix-in fails to match methods | Signature or member name does not match target | Check target and matching methods/constructors |
+| Two mix-ins overwrite each other | Multiple registrations for the same target on one mapper | Use one composite mix-in or separate mappers |
+| Dedicated mapper lacks modules | Creating a new mapper without copying/configuring base settings | Use a factory or copy the base mapper |
+| Partner integration alters background job JSON | Sharing one mapper across multiple contracts | Encapsulate a dedicated codec and mapper |
+| Unit tests pass while application fails | Tests use a fresh mapper; app uses auto-configured mapper | Test with the actual mapper configuration |
 
-## 38. Quy trình xác định phạm vi trước khi thêm mix-in
+## 38. Scoping Workflow Before Adding a Mix-in
 
-Trước khi đăng ký một mix-in, hãy xác định:
+Before registering a mix-in, determine:
 
-1. Target type chính xác là class nào?
-2. Mix-in thay đổi serialization, deserialization hay cả hai?
-3. Những endpoint, job và message consumer nào dùng target type?
-4. Các luồng đó dùng chung ObjectMapper nào?
-5. Mix-in là quy tắc toàn ứng dụng hay chỉ dành cho một hợp đồng?
-6. Có thể dùng DTO hoặc annotation trực tiếp thay cho mix-in không?
-7. Nếu cần riêng, nên copy mapper nền hay xây mapper độc lập?
-8. Mapper chuyên biệt được tạo một lần và inject ở đâu?
-9. Test nào xác nhận mapper gốc không đổi?
-10. Test nào xác nhận mapper chuyên biệt đúng ở root, nested object, collection và deserialize?
+1. Which exact class is the target type?
+2. Does the mix-in change serialization, deserialization, or both?
+3. Which endpoints, jobs, and message consumers use the target type?
+4. Which `ObjectMapper` do those flows share?
+5. Is the mix-in an application-wide rule or only for one contract?
+6. Can a DTO or direct annotation be used instead of a mix-in?
+7. If isolation is needed, should you copy the base mapper or build an independent mapper?
+8. Where is the specialized mapper created once and injected?
+9. Which test confirms the original mapper is unchanged?
+10. Which tests confirm the specialized mapper works for root, nested objects, collections, and deserialization?
 
-Sơ đồ quyết định:
+Decision diagram:
 
 ~~~text
-Cần thêm annotation cho target type?
+Need to add annotations to target type?
               |
               v
-        Mix-in phù hợp?
+      Is a mix-in suitable?
               |
         +-----+------+
         |            |
-       Không        Có
+       No           Yes
         |            |
-   Dùng DTO hoặc     v
-   annotation   Phạm vi cần áp dụng?
-   trực tiếp          |
-                 +----+----------------+
+   Use DTO or        v
+   direct       Required scope?
+   annotation        |
+                 +---+-----------------+
                  |                     |
-             Toàn ứng dụng       Chỉ một hợp đồng
+           Application-wide      Single contract
                  |                     |
-          Mapper ứng dụng        Mapper riêng/copy
+         Application mapper     Dedicated/copied mapper
                  |                     |
-          Test hồi quy           Test cô lập phạm vi
+          Regression tests       Scope-isolation tests
 ~~~
 
-## 39. Nguyên tắc thực hành
+## 39. Practical Principles
 
-- Xem mix-in là cấu hình của ObjectMapper, không phải cấu hình của một lời gọi serialize.
-- Xác định mọi nơi dùng mapper trước khi đăng ký mix-in.
-- Không thêm hoặc thay mix-in theo từng request.
-- Hoàn tất cấu hình mapper trước khi chia sẻ giữa nhiều thread.
-- Dùng mapper riêng hoặc mapper copy khi một hợp đồng cần metadata khác.
-- Tạo mapper chuyên biệt một lần, không tạo cho từng object.
-- Dùng ObjectWriter/ObjectReader cho tùy chọn thao tác; không coi chúng là nơi cô lập mix-in.
-- Kiểm tra cả serialization và deserialization.
-- Kiểm tra target ở root, nested property, collection và Map.
-- Giữ mix-in nhỏ, bám sát target và chỉ khai báo annotation cần thiết.
-- Dùng tên mix-in thể hiện target và hợp đồng.
-- Gom đăng ký mix-in vào factory, configuration hoặc module có phạm vi rõ.
-- Không dùng mix-in để thay đổi field theo quyền hoặc trạng thái request.
-- Khi dùng Spring, xác định chính xác mapper mà message converter đang sử dụng.
-- Kiểm thử mapper nền và mapper chuyên biệt bằng các assertion cấu trúc JSON.
+- Treat a mix-in as `ObjectMapper` configuration, not configuration for a single serialize call.
+- Identify all usages of a mapper before registering a mix-in.
+- Do not add or swap mix-ins per request.
+- Complete mapper configuration before sharing across threads.
+- Use a dedicated mapper or copied mapper when one contract needs different metadata.
+- Create specialized mappers once, not per object.
+- Use `ObjectWriter`/`ObjectReader` for operation options; do not treat them as mix-in isolation.
+- Test both serialization and deserialization.
+- Test the target at root, nested properties, collections, and Maps.
+- Keep mix-ins small, closely aligned with the target, and declaring only needed annotations.
+- Name mix-ins to reflect the target and contract.
+- Group mix-in registrations in clearly scoped factories, configurations, or modules.
+- Do not use mix-ins to vary fields by permissions or request state.
+- When using Spring, identify the exact mapper used by message converters.
+- Test both the base mapper and specialized mapper with structural JSON assertions.
 
-Mix-in là cách mạnh để điều chỉnh annotation mà không sửa class đích, nhưng phạm vi của nó gắn với ObjectMapper đã đăng ký. Khi mapper được dùng chung, mix-in có thể ảnh hưởng nhiều endpoint và cả hai chiều đọc/ghi. Cô lập cấu hình bằng mapper riêng hoặc mapper copy, tạo chúng trước khi sử dụng và kiểm tra mapper nền vẫn giữ hợp đồng cũ sẽ giúp thay đổi chỉ tác động đến nơi thực sự cần nó.
+Mix-ins are a powerful way to adjust annotations without modifying target classes, yet their scope is tied to the registered `ObjectMapper`. When a mapper is shared, a mix-in can affect multiple endpoints and both read/write directions. Isolating configuration with a dedicated or copied mapper, creating them before use, and verifying the base mapper preserves its old contract ensures changes impact only where they are truly needed.

@@ -1,36 +1,36 @@
-# Reverse proxy, load balancer và API gateway trong chuỗi xử lý
+# Reverse Proxy, Load Balancer, and API Gateway in the Processing Chain
 
-Một REST API trả **201 Created** cho yêu cầu tạo đơn ở môi trường local. Nhưng sau khi triển khai qua CDN, ingress và API gateway, client thấy **Location** trỏ về hostname nội bộ, đăng nhập liên tục bị mất cookie, POST thỉnh thoảng thành hai đơn và khi backend treo thì có lúc nhận **502**, lúc nhận **504**. Đây không chỉ là lỗi cấu hình mạng: **mỗi tầng trung gian đã tham gia vào hợp đồng HTTP, bảo mật và khả năng phục hồi** của API.
+A REST API returns **201 Created** for an order creation request locally. But once deployed behind a CDN, ingress, and API gateway, clients see **Location** pointing to an internal hostname, logins keep losing cookies, POST occasionally creates two orders, and when the backend hangs, clients sometimes get **502** and sometimes **504**. This is not merely a network configuration bug: **every intermediary layer participates in the HTTP contract, security, and resilience** of the API.
 
-Bài thuộc chương **Triển khai và vận hành** của module **INTEGRATION_API_REST**. Mục tiêu là thiết kế REST API nhất quán từ resource/URI, phương thức và mã trạng thái HTTP đến xác thực, phân quyền, cache, rate limit, idempotency, tracing và kiểm thử trên chuỗi **client → reverse proxy → load balancer → API gateway → Java/Spring service**.
+This lesson belongs to the **Deployment and Operations** chapter of the **INTEGRATION_API_REST** module. The goal is to design a consistent REST API spanning resources/URIs, HTTP methods and status codes, authentication, authorization, caching, rate limiting, idempotency, tracing, and testing across the **client → reverse proxy → load balancer → API gateway → Java/Spring service** chain.
 
-## 1. Mục tiêu học tập và từ vựng
+## 1. Learning Objectives and Vocabulary
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích sự khác nhau giữa **reverse proxy**, **load balancer (LB)** và **API gateway**, kể cả khi một sản phẩm đảm nhiệm nhiều vai trò.
-2. Phân biệt **L4/L7 load balancing**, TLS termination/pass-through, HTTP/1.1 keep-alive và HTTP/2 multiplexing ở ranh giới connection/request.
-3. Thiết kế chuỗi **Host, Forwarded, X-Forwarded-For, X-Forwarded-Proto** mà backend chỉ tin các hop đáng tin cậy.
-4. Giữ **URI, Location, cookie, CORS, mã lỗi và OpenAPI server URL** đúng khi có path rewrite và TLS offload.
-5. Chọn **health checks, readiness, drain, retry, timeout, circuit breaker, rate limit** mà không gây retry storm hoặc lặp giao dịch.
-6. Cấu hình minh họa **Nginx và Spring Boot/Spring Security**, nhận diện lỗ hổng Host-header poisoning, SSRF và token forwarding.
-7. Kiểm thử qua **đường đi bên ngoài thực tế**, fault injection, HA, phân quyền đa tenant và dấu vết observability.
+1. Explain the differences between a **reverse proxy**, a **load balancer (LB)**, and an **API gateway**, even when a single product performs multiple roles.
+2. Distinguish **L4/L7 load balancing**, TLS termination/pass-through, HTTP/1.1 keep-alive, and HTTP/2 multiplexing at connection/request boundaries.
+3. Design the **Host, Forwarded, X-Forwarded-For, X-Forwarded-Proto** chain so the backend trusts only trusted hops.
+4. Keep **URIs, Location, cookies, CORS, error codes, and OpenAPI server URLs** accurate under path rewriting and TLS offload.
+5. Configure **health checks, readiness, draining, retries, timeouts, circuit breakers, and rate limits** without causing retry storms or duplicate transactions.
+6. Write illustrative **Nginx and Spring Boot/Spring Security** configurations and identify Host-header poisoning, SSRF, and token forwarding vulnerabilities.
+7. Test via the **real external path**, fault injection, HA, multi-tenant authorization, and observability traces.
 
-### 1.1. Ba vai trò, không phải ba loại sản phẩm tách biệt
+### 1.1. Three Roles, Not Three Separate Product Categories
 
-| Vai trò | Câu hỏi chính | Chức năng tiêu biểu |
+| Role | Core question | Typical responsibilities |
 |---|---|---|
-| **Reverse proxy** | Request tới server ứng dụng nào? | Nhận kết nối từ client, chuyển tiếp HTTP, TLS termination, route theo host/path, giới hạn body |
-| **Load balancer** | Replica/backend nào nhận request? | Chọn upstream, health check, phân phối tải, loại node lỗi, connection draining |
-| **API gateway** | Chính sách API nào áp dụng trước service? | Route theo resource/version, JWT/API key, rate limit, quota, CORS, transform có kiểm soát, logging |
+| **Reverse proxy** | Which application server gets the request? | Accepts client connections, forwards HTTP, TLS termination, host/path routing, body limits |
+| **Load balancer** | Which replica/backend handles the request? | Selects upstream, health checks, load distribution, removes failing nodes, connection draining |
+| **API gateway** | Which API policies apply before the service? | Resource/version routing, JWT/API key, rate limiting, quotas, CORS, controlled transforms, logging |
 
-**Nginx, Envoy, HAProxy, cloud L7 LB, Kubernetes ingress controller và Spring Cloud Gateway** có thể chồng lấn các vai trò. **Gateway** cũng có thể chính là reverse proxy và load balancer cho nhóm service; không nhất thiết triển khai đủ ba hộp vật lý theo tên. Phân loại theo **trách nhiệm và ranh giới tin cậy**, không theo logo sản phẩm.
+**Nginx, Envoy, HAProxy, cloud L7 LBs, Kubernetes ingress controllers, and Spring Cloud Gateway** can overlap in roles. A **gateway** can simultaneously act as the reverse proxy and load balancer for a group of services; you do not necessarily deploy three physical boxes named after each role. Classify by **responsibilities and trust boundaries**, not by product logos.
 
-**L4 LB** chọn backend dựa trên kết nối TCP/UDP, không hiểu REST resource, path hoặc JWT nếu không giải mã/chặn traffic. **L7 proxy/LB** hiểu HTTP method, Host, URI, header, status; có thể route/rate-limit theo request nhưng phải xử lý HTTP semantics và dữ liệu nhạy cảm. Khi TLS pass-through, một thiết bị L4 thường không thể đọc header bên trong TLS; khi TLS terminate, tầng đó có thể đọc dữ liệu và phải trở thành một ranh giới bảo mật được quản trị.
+An **L4 LB** picks backends based on TCP/UDP connections and does not understand REST resources, paths, or JWTs without decrypting/intercepting traffic. An **L7 proxy/LB** understands HTTP methods, Host, URIs, headers, and statuses; it can route and rate-limit per request, but must handle HTTP semantics and sensitive data. With TLS pass-through, an L4 device generally cannot read headers inside TLS; when terminating TLS, that layer can inspect data and becomes a governed security boundary.
 
-## 2. Theo dõi một request qua các hop
+## 2. Tracing a Request Across Hops
 
-Giả sử khách gọi **POST https://api.example.test/v1/orders**. Kiến trúc minh họa:
+Suppose a client calls **POST https://api.example.test/v1/orders**. Illustrative architecture:
 
 ~~~mermaid
 sequenceDiagram
@@ -46,7 +46,7 @@ sequenceDiagram
     E->>G: Trusted forwarding headers
     Note over G: AuthN, route, limit, trace
     G->>L: HTTP request + identity context
-    L->>A: Chọn healthy replica
+    L->>A: Select healthy replica
     A->>D: Transaction: create order + outbox
     D-->>A: COMMIT OK
     A-->>L: 201 + Location /v1/orders/{id}
@@ -55,54 +55,54 @@ sequenceDiagram
     E-->>C: 201 Created
 ~~~
 
-Trong sơ đồ, **LB service** được thể hiện riêng để phân tích; ở Kubernetes, nó có thể là Service/sidecar hoặc discovery mechanism của gateway. Dù đi qua bao nhiêu hop, client vẫn chỉ thấy **một API hợp đồng công khai**. Các hop phải bảo toàn method/body/status, trừ các chuyển đổi đã được thiết kế và kiểm thử; không tự biến một HTTP 409 từ service thành 500, hoặc sửa POST thành GET khi retry.
+In the diagram, the **service LB** is shown separately for analysis; in Kubernetes, it may be a Service/sidecar or the gateway's discovery mechanism. Regardless of how many hops traffic traverses, the client sees **one public API contract**. Hops must preserve methods/bodies/statuses except for intentionally designed and tested transformations; do not silently turn an HTTP 409 from the service into 500, or turn a POST into a GET on retry.
 
-### 2.1. Những đặc tính phải được theo dõi end-to-end
+### 2.1. End-to-End Properties to Track
 
-| Thuộc tính | Đường đi/điểm cần kiểm tra | Sai hỏng thường gặp |
+| Property | Path / checkpoint | Common failure modes |
 |---|---|---|
-| **Scheme/Host/port** | HTTPS public → TLS offload → upstream | Spring dựng absolute URL thành http://orders:8080 |
-| **Request path/query** | /v1/orders qua từng router | Strip prefix hai lần, mất query hoặc decode sai |
-| **Method/body/Content-Type** | POST JSON qua gateway và service | Proxy từ chối body lớn, không forward header đúng |
-| **Authorization/Cookie** | Browser/client → gateway → API | Token bị log hoặc forward sang service không tin cậy |
-| **HTTP status/headers** | Service → gateway → edge → client | Location sai, Retry-After mất, 401 challenge bị che |
-| **Trace context** | traceparent xuyên các hop | Một request bị chia thành nhiều trace rời rạc |
-| **Connection/deadline** | Client → từng proxy → service → DB | Gateway 504 dù DB tiếp tục COMMIT sau deadline |
+| **Scheme/Host/port** | Public HTTPS → TLS offload → upstream | Spring builds absolute URLs as http://orders:8080 |
+| **Request path/query** | /v1/orders through each router | Double prefix stripping, lost query params, or wrong decoding |
+| **Method/body/Content-Type** | JSON POST through gateway and service | Proxy rejects large bodies or fails to forward headers properly |
+| **Authorization/Cookie** | Browser/client → gateway → API | Tokens logged or forwarded to untrusted services |
+| **HTTP status/headers** | Service → gateway → edge → client | Wrong Location, stripped Retry-After, masked 401 challenge |
+| **Trace context** | traceparent across all hops | A single request split into disconnected traces |
+| **Connection/deadline** | Client → each proxy → service → DB | Gateway returns 504 while DB keeps running and COMMITs after deadline |
 
-Đây là lý do test chỉ dùng MockMvc trực tiếp trên Controller **chưa đủ**: nó bỏ qua TLS offload, Host, rewrite, gateway policy, LB routing, connection timeout và proxy-generated error.
+This is why testing controllers solely with MockMvc **is not enough**: it skips TLS offload, Host, rewrites, gateway policies, LB routing, connection timeouts, and proxy-generated errors.
 
-## 3. Reverse proxy: đường vào HTTP và đường ra của response
+## 3. Reverse Proxy: HTTP Ingress and Response Egress
 
-Reverse proxy nhận request **đại diện cho các backend**, thường xử lý TLS certificate, HTTP version, hostname routing, request size limits, compression/caching và header forwarding. Nó có thể phục vụ nhiều service trên cùng một domain hoặc nhiều domain trên một nhóm IP.
+A reverse proxy receives requests **on behalf of backends**, typically handling TLS certificates, HTTP versions, hostname routing, request size limits, compression/caching, and header forwarding. It may serve multiple services on one domain or multiple domains across a pool of IPs.
 
-### 3.1. TLS termination, re-encryption và pass-through
+### 3.1. TLS Termination, Re-encryption, and Pass-through
 
-- **TLS termination tại edge:** client dùng HTTPS tới edge, edge giải mã rồi chuyển request tiếp. Nếu đường nội bộ dùng HTTP, cần mạng tin cậy và biện pháp bảo vệ phù hợp; với yêu cầu cao, dùng **TLS lại giữa các hop**, thường kết hợp mTLS.
-- **TLS pass-through:** LB chuyển luồng TLS mà không đọc body/header; routing thường dựa IP/port hoặc SNI trong giới hạn giao thức và cấu hình. Không thể áp policy JWT/URI ở hop không giải mã HTTP.
-- **mTLS phía trong:** xác minh **service/workload identity** của các hop, không thay thế xác thực end-user hoặc authorization tới resource.
+- **TLS termination at the edge:** client uses HTTPS to the edge, which decrypts and forwards the request. If the internal hop uses HTTP, it requires a trusted network and appropriate protections; for stricter requirements, use **re-encryption between hops**, often combined with mTLS.
+- **TLS pass-through:** the LB forwards the TLS stream without inspecting bodies or headers; routing typically uses IP/port or SNI within protocol and configuration limits. JWT/URI policies cannot be enforced at a hop that does not decrypt HTTP.
+- **Internal mTLS:** verifies the **service/workload identity** of hops; it does not replace end-user authentication or resource-level authorization.
 
-**X-Forwarded-Proto: https** không tự chứng minh kết nối upstream đã được mã hóa. Nó chỉ mô tả **scheme public do hop đáng tin ghi nhận**. Nếu proxy/ứng dụng chấp nhận header đó từ Internet, kẻ ngoài có thể làm ứng dụng tin rằng request đến qua HTTPS hoặc làm sai redirect/cookie.
+**X-Forwarded-Proto: https** does not by itself prove the upstream connection is encrypted. It merely describes the **public scheme observed by a trusted hop**. If a proxy or application accepts that header from the Internet, external attackers can trick the app into believing requests arrived over HTTPS or manipulate redirects and cookies.
 
-### 3.2. Hop-by-hop so với end-to-end headers
+### 3.2. Hop-by-Hop vs. End-to-End Headers
 
-HTTP intermediaries quản lý connection riêng và không được mù quáng chuyển tiếp các trường chỉ áp dụng cho một hop. Các header như **Connection** và các trường được liệt kê trong nó, cùng **Transfer-Encoding, Keep-Alive, Upgrade** phải được xử lý theo HTTP version và semantics, không sao chép tùy tiện. HTTP/2 có những giới hạn riêng đối với connection-specific headers.
+HTTP intermediaries manage their own connections and must not blindly forward fields that apply only to a single hop. Headers such as **Connection** and any fields listed in it, along with **Transfer-Encoding, Keep-Alive, and Upgrade**, must be handled according to HTTP version and semantics rather than copied arbitrarily. HTTP/2 imposes specific restrictions on connection-specific headers.
 
-Ngược lại, nhiều header phản ánh hợp đồng API cần được **bảo toàn có kiểm soát**, như **ETag, If-Match, Cache-Control, Retry-After, WWW-Authenticate, Location, Content-Type, Idempotency-Key**. Proxy có thể chủ động chuyển đổi encoding/transfer nhưng không được làm lệch semantics của representation hoặc phương thức.
+Conversely, many headers reflecting the API contract must be **preserved in a controlled way**, such as **ETag, If-Match, Cache-Control, Retry-After, WWW-Authenticate, Location, Content-Type, and Idempotency-Key**. A proxy may actively convert encodings or transfer framing, but must not distort representation or method semantics.
 
-### 3.3. Path rewrite phải có một nguồn sự thật
+### 3.3. Path Rewriting Must Have a Single Source of Truth
 
-Giả sử public route là **/api/v1/orders** còn backend dùng **/v1/orders**. Có hai lựa chọn rõ:
+Suppose the public route is **/api/v1/orders** while the backend uses **/v1/orders**. There are two clear choices:
 
-1. **Gateway strip /api** trước khi gọi Spring, Spring mapping dùng /v1/orders; public URL được quản trị tập trung ở gateway.
-2. **Spring biết context path /api**, gateway forward nguyên path; không strip hai lần.
+1. **Gateway strips /api** before calling Spring, and Spring maps /v1/orders; public URLs are centrally managed at the gateway.
+2. **Spring is aware of the /api context path**, and the gateway forwards the path intact; never strip twice.
 
-Nếu Spring trả **Location: /v1/orders/o-918** trong phương án 1, client sẽ dùng URI khác với public prefix trừ khi gateway sửa Location đáng tin cậy hoặc service dựng **public relative URI** như **/api/v1/orders/o-918**. Tốt nhất là lựa chọn **một public resource URI contract** và kiểm tra trong integration tests; đừng vá ngẫu nhiên theo Host từng request.
+If Spring returns **Location: /v1/orders/o-918** under option 1, clients receive a URI different from the public prefix unless the gateway reliably rewrites Location or the service constructs a **public relative URI** like **/api/v1/orders/o-918**. It is best to establish **one public resource URI contract** and verify it in integration tests; never patch it ad hoc per request Host.
 
-**Uri encoding** phải được thống nhất: %2F trong path segment, dấu cộng/space trong query, UTF-8, trailing slash và duplicate slash có thể được diễn giải khác nhau ở edge, gateway và Spring. Tránh decode hai lần hoặc cho phép canonicalization khác nhau làm lệch route security và route business. Giới hạn method, path và kích thước header/body ở biên nhưng tránh một rule WAF quá rộng vô tình chặn OpenAPI endpoint hợp lệ.
+**URI encoding** must be consistent: %2F in path segments, plus/space in queries, UTF-8, trailing slashes, and duplicate slashes can be interpreted differently by edge, gateway, and Spring. Avoid double decoding or differing canonicalization that could create divergence between security routing and business routing. Enforce method, path, and header/body size limits at the edge, while avoiding overly broad WAF rules that accidentally block valid OpenAPI endpoints.
 
-## 4. Forwarded headers và ranh giới tin cậy
+## 4. Forwarded Headers and Trust Boundaries
 
-Backend thường chỉ thấy **remote address của proxy gần nhất** và một kết nối HTTP/TLS khác với kết nối public. Để ứng dụng dựng redirect, absolute URI, cookie và log đúng, các proxy sử dụng **Forwarded (RFC 7239)** hoặc các biến thể phổ biến **X-Forwarded-For, X-Forwarded-Proto, X-Forwarded-Host, X-Forwarded-Port, X-Forwarded-Prefix**.
+Backends usually see only the **remote address of the nearest proxy** and an HTTP/TLS connection distinct from the public connection. So applications can build redirects, absolute URIs, cookies, and accurate logs, proxies use **Forwarded (RFC 7239)** or the common **X-Forwarded-For, X-Forwarded-Proto, X-Forwarded-Host, X-Forwarded-Port, and X-Forwarded-Prefix** headers.
 
 ~~~http
 GET /v1/orders/o-918 HTTP/1.1
@@ -114,122 +114,122 @@ X-Forwarded-Host: api.example.test
 X-Request-Id: req-918
 ~~~
 
-Các giá trị trên là **ví dụ**, không phải thứ mà Java/Spring tự xác minh bằng mật mã. Client ngoài Internet cũng có thể gửi những header này. **Điều kiện tiên quyết:** chỉ cho phép ingress/proxy đáng tin gọi trực tiếp backend và **xóa/thay thế header forwarded do client tự khai ở ranh giới đầu tiên**, sau đó có quy tắc append/preserve rõ giữa các proxy được tin cậy.
+These values are **examples**, not things Java/Spring verifies cryptographically. Clients on the Internet can also send these headers. **Prerequisite:** only allow trusted ingress/proxies to call the backend directly, **strip or overwrite client-supplied forwarded headers at the first boundary**, and define clear append/preserve rules across trusted proxies.
 
-### 4.1. Quy tắc một chuỗi proxy đáng tin
+### 4.1. Rules for a Trusted Proxy Chain
 
-1. Ở **edge public**, đặt lại **X-Forwarded-Proto, X-Forwarded-Host** từ request TLS/Host đã được xác minh; không giữ giá trị client tự đưa.
-2. Với **X-Forwarded-For**, dựng chuỗi từ địa chỉ peer tin cậy theo policy; proxy kế tiếp chỉ append khi đã xác minh kết nối trước đó đến từ proxy được phép.
-3. Tại **API gateway/backend**, chỉ tiêu thụ header nếu network path bảo đảm request đến từ hop tin cậy; nếu không, **loại bỏ chúng**.
-4. Không tin các header **x-user, x-role, x-tenant-id** đến từ browser như một principal. Identity propagation nội bộ cần cơ chế xác thực giữa service, chữ ký/claim được kiểm chứng và chính sách rõ ràng.
-5. Ghi **client IP theo trusted proxy algorithm**, không đọc phần tử đầu hay cuối XFF tùy tiện. IP là tín hiệu vận hành/rate-limit yếu, **không phải authorization**.
+1. At the **public edge**, reset **X-Forwarded-Proto and X-Forwarded-Host** from the verified TLS/Host request; never keep client-supplied values.
+2. For **X-Forwarded-For**, build the chain from trusted peer addresses per policy; subsequent proxies append only after verifying the prior connection came from an authorized proxy.
+3. At the **API gateway/backend**, consume these headers only if the network path guarantees requests come from a trusted hop; otherwise, **discard them**.
+4. Never trust **x-user, x-role, or x-tenant-id** headers from a browser as a principal. Internal identity propagation requires service-to-service authentication, verified signatures/claims, and explicit policies.
+5. Record the **client IP using a trusted proxy algorithm**, not by arbitrarily grabbing the first or last XFF element. IP is a weak operational/rate-limiting signal, **not authorization**.
 
-Nếu một proxy ở giữa vừa giữ **Forwarded** vừa tạo **X-Forwarded-*** nhưng hai bộ khác nhau, Spring có thể xử lý scheme/host sai. Hãy chọn **một convention chủ đạo**, thử nghiệm nhiều hop và đảm bảo các giá trị được tái tạo nhất quán. Không chỉ thêm header ở proxy cuối mà bỏ qua khả năng spoof từ Internet.
+If an intermediate proxy preserves **Forwarded** while generating **X-Forwarded-*** and the two sets disagree, Spring may misinterpret the scheme or host. Pick **one canonical convention**, test across multiple hops, and ensure values are regenerated consistently. Do not simply add headers at the final proxy while ignoring spoofing from the Internet.
 
-### 4.2. Host-header poisoning, redirect và cookie
+### 4.2. Host-Header Poisoning, Redirects, and Cookies
 
-Một số framework sinh absolute URL từ request Host hoặc forwarded host. Nếu người ngoài điều khiển được chúng, response có thể chứa:
+Some frameworks generate absolute URLs from the request Host or forwarded host. If an external actor controls them, responses might contain:
 
 ~~~http
 HTTP/1.1 302 Found
 Location: https://attacker.example/reset-password?token=...
 ~~~
 
-Đây là **minh họa anti-pattern**: reset-password link, OAuth callback, absolute Location, email xác nhận hoặc URL trong OpenAPI bị xây từ Host không tin cậy. Chọn **public base URL từ cấu hình** cho link nhạy cảm; chỉ chấp nhận Host thuộc allowlist, và để trusted edge kiểm soát forwarded headers.
+This is an **anti-pattern illustration**: password-reset links, OAuth callbacks, absolute Locations, confirmation emails, or OpenAPI URLs constructed from an untrusted Host. Choose the **public base URL from configuration** for sensitive links; accept only allowlisted Hosts, and let the trusted edge control forwarded headers.
 
-Cookie cũng bị ảnh hưởng bởi scheme/path/domain. Browser chỉ gửi **Secure cookie** qua HTTPS; **HttpOnly** không thay chống CSRF, **SameSite** phải cân đối UX cross-site. Nếu API đi qua /api nhưng backend trả cookie có **Path=/internal**, trình duyệt có thể không gửi cookie ở route public. Nếu muốn cookie có prefix **__Host-**, cần **Secure; Path=/; không có Domain**. Thực hiện và kiểm thử cookie tại **public HTTPS endpoint**, không suy đoán từ local HTTP.
+Cookies are also affected by scheme/path/domain. Browsers send **Secure cookies** only over HTTPS; **HttpOnly** does not replace CSRF protection, and **SameSite** must balance cross-site UX. If the API sits behind /api but the backend sets a cookie with **Path=/internal**, browsers may omit the cookie on public routes. If you want a **__Host-** prefixed cookie, it requires **Secure; Path=/; and no Domain**. Test cookies against the **public HTTPS endpoint**, never extrapolate from local HTTP.
 
-### 4.3. CORS, CSRF và proxy forwarding
+### 4.3. CORS, CSRF, and Proxy Forwarding
 
-CORS là chính sách browser đọc response cross-origin, không phải phương thức xác thực. Gateway có thể xử lý preflight **OPTIONS**, nhưng response chính cũng phải có CORS policy nhất quán. Không dùng **Access-Control-Allow-Origin: \*** cùng credentialed requests; cần allowlist origin thực và cách xử lý **Vary: Origin** phù hợp nếu phản hồi thay đổi theo Origin.
+CORS is a browser policy governing cross-origin response reads, not an authentication mechanism. The gateway may handle **OPTIONS** preflights, but actual responses must carry consistent CORS policies. Never use **Access-Control-Allow-Origin: \*** with credentialed requests; use an explicit origin allowlist and handle **Vary: Origin** properly when responses vary by Origin.
 
-**Cookie-backed API** phải chống **CSRF** cho thao tác thay đổi trạng thái, kể cả khi gateway đã bật CORS. **Bearer JWT trong Authorization** không tự đi theo request browser như cookie, nhưng API vẫn phải bảo vệ XSS, token leak, scope và resource-level authorization. Nếu đường public vừa chấp nhận cookie vừa bearer token, không mặc định tắt CSRF toàn bộ chỉ vì có JWT ở một số route.
+A **cookie-backed API** must protect state-changing operations against **CSRF**, even when CORS is enabled at the gateway. A **Bearer JWT in Authorization** is not attached automatically by browsers like cookies, yet the API must still guard against XSS, token leakage, scope misuse, and resource-level authorization gaps. If a public path accepts both cookies and bearer tokens, do not globally disable CSRF just because some routes use JWT.
 
-## 5. Load balancer: chọn node khỏe và rút node an toàn
+## 5. Load Balancer: Selecting Healthy Nodes and Draining Safely
 
-**LB không đơn thuần là round-robin.** Nó phải đảm bảo request vào một upstream có khả năng thực thi, nhận biết node mất readiness, phân phối tải theo capacity và đưa node ra khỏi luồng trước khi shutdown/deploy.
+**An LB is not just round-robin.** It must ensure requests go only to upstreams capable of executing them, detect when nodes lose readiness, balance load according to capacity, and pull nodes out of rotation before shutdown/deployment.
 
-### 5.1. L4 connection balancing và L7 request balancing
+### 5.1. L4 Connection Balancing vs. L7 Request Balancing
 
-| Khía cạnh | L4 LB | L7 LB/proxy |
+| Aspect | L4 LB | L7 LB/proxy |
 |---|---|---|
-| Đơn vị chọn backend | TCP connection/flow | HTTP request/stream tùy triển khai |
-| Thông tin thường biết | IP/port, state kết nối | Host, path, method, header, HTTP status |
-| TLS | Có thể pass-through | Thường terminate hoặc re-encrypt |
-| Keep-alive / HTTP/2 | Nhiều request có thể cùng connection đã chọn | Có thể định tuyến theo request/stream |
-| Ứng dụng | Phân phối network flow, đơn giản/lưu lượng lớn | Route API, canary, header/rate policy |
+| Backend selection unit | TCP connection/flow | HTTP request/stream depending on implementation |
+| Visibility | IP/port, connection state | Host, path, method, headers, HTTP status |
+| TLS | Can pass through | Typically terminates or re-encrypts |
+| Keep-alive / HTTP/2 | Multiple requests can share the chosen connection | Can route per request/stream |
+| Use cases | Network flow distribution, simple/high-throughput | API routing, canary, header/rate policies |
 
-**L4 cân bằng connection không bảo đảm cân bằng request**: một connection HTTP/2 có thể chứa hàng nghìn stream, trong khi connection khác gần như rảnh. Cần đo active requests, connection/stream saturation và latency theo replica. Với WebSocket/SSE/streaming dài, một request có thể giữ connection lâu; LB và gateway phải có timeout/drain/connection limits riêng.
+**L4 connection balancing does not guarantee request balancing**: one HTTP/2 connection can multiplex thousands of streams while another sits nearly idle. Measure active requests, connection/stream saturation, and per-replica latency. For long-lived WebSocket/SSE/streaming connections, a single request can pin a connection for a long time; LB and gateway need dedicated timeouts, draining, and connection limits.
 
-### 5.2. Chọn thuật toán theo loại tải
+### 5.2. Choosing Algorithms by Workload
 
-- **Round robin:** đơn giản, hữu ích khi replica tương đồng và request ngắn; không biết request nào giữ DB 30 giây.
-- **Least connections / least outstanding requests:** phù hợp request có độ dài khác nhau; số connection chưa chắc phản ánh công việc đang chạy khi HTTP/2 multiplex.
-- **Weighted balancing:** điều chỉnh cho replica khác CPU/memory hoặc canary 1–5%; cần đo sức chịu tải thật.
-- **Consistent hashing/affinity:** một key thường đi cùng backend, có ích cho cache locality; **không** thay shared session store hay bảo đảm idempotency khi node chết.
+- **Round robin:** simple and effective when replicas are homogeneous and requests are short; unaware of a request holding a DB lock for 30 seconds.
+- **Least connections / least outstanding requests:** fits variable-duration requests; raw connection count may not reflect in-flight work under HTTP/2 multiplexing.
+- **Weighted balancing:** adjusts for replicas with different CPU/memory or 1–5% canaries; requires measuring true capacity.
+- **Consistent hashing/affinity:** sends a key repeatedly to the same backend, helping cache locality; **does not** replace a shared session store or ensure idempotency if a node dies.
 
-**Sticky session** có thể làm một HTTP session nằm trên cùng replica, nhưng khi autoscale/failover hoặc node chết, state local vẫn mất. Với Java Spring nhiều replica, session quan trọng cần **shared store** như Spring Session Redis hoặc thiết kế bearer stateless phù hợp; không lấy affinity làm bằng chứng dữ liệu bền vững.
+**Sticky sessions** can keep an HTTP session on the same replica, but during autoscale, failover, or node crashes, local state is still lost. In multi-replica Java Spring deployments, critical sessions require a **shared store** such as Spring Session Redis or a proper stateless bearer design; never mistake affinity for durable state.
 
-### 5.3. Health, liveness, readiness và graceful draining
+### 5.3. Health, Liveness, Readiness, and Graceful Draining
 
-**Liveness** trả lời process có cần restart không. **Readiness** trả lời instance có sẵn sàng nhận request mới không. Nếu DB/IdP tạm chậm, một liveness probe kiểm tra sâu có thể khiến toàn cụm tự restart theo vòng lặp. Readiness nên phản ánh khả năng phục vụ cần thiết và có điều kiện mất readiness rõ; không phụ thuộc không kiểm soát vào một upstream gây cascading eviction.
+**Liveness** answers whether the process needs to be restarted. **Readiness** answers whether the instance is ready to accept new requests. If the DB or IdP is briefly slow, a deep liveness probe can cause the entire cluster to enter a restart loop. Readiness should reflect essential serving capability with clear unready criteria; avoid uncontrolled dependencies on an upstream that trigger cascading evictions.
 
 ~~~text
-ROLLING DEPLOY (minh họa):
-1. New replica start -> JVM warm-up, dependencies cần thiết được kiểm tra.
-2. Readiness PASS -> LB mới đưa vào rotation.
-3. Old replica chuyển readiness FAIL trước khi shutdown.
-4. LB ngừng gửi request mới; drain active HTTP requests/streams.
-5. Grace period cho thao tác đang chạy và worker; giải phóng resource.
-6. Terminate khi hết grace period, quan sát unfinished operations.
+ROLLING DEPLOY (illustrative):
+1. New replica starts -> JVM warm-up, required dependencies verified.
+2. Readiness PASS -> LB brings it into rotation.
+3. Old replica transitions readiness to FAIL before shutdown.
+4. LB stops sending new requests; drains active HTTP requests/streams.
+5. Grace period allows in-flight operations and workers to finish; frees resources.
+6. Terminate when grace period expires, observing unfinished operations.
 ~~~
 
-Cần tính **độ trễ lan truyền endpoint/readiness** từ orchestrator tới LB, connection draining của proxy và **terminationGracePeriod** theo request deadline. Với job dài hơn grace period, chuyển sang **durable queue/lease**, không cố giữ HTTP connection mở hàng giờ. Đừng để shutdown làm lệnh thanh toán đang commit rồi bị retry như operation mới.
+Account for **endpoint/readiness propagation delay** from the orchestrator to the LB, proxy connection draining, and **terminationGracePeriod** relative to request deadlines. For jobs longer than the grace period, offload to a **durable queue/lease** rather than keeping an HTTP connection open for hours. Never let shutdown interrupt a committing payment and trigger a retry as a brand-new operation.
 
-### 5.4. Retry upstream chỉ khi an toàn
+### 5.4. Retry Upstream Only When Safe
 
-LB có thể thử node khác nếu **kết nối chưa được thiết lập hoặc upstream lỗi**; nhưng với một request POST đã được gửi, lần đầu có thể đã commit ở server trước khi response mất. Tự động gửi POST tới replica thứ hai có thể tạo **hai đơn/hai giao dịch**, ngay cả khi retry diễn ra tại proxy chứ không phải SDK.
+An LB may retry another node if **the connection was never established or upstream failed beforehand**; however, once a POST request has been sent, the first attempt may already have committed on the server before the response was lost. Automatically forwarding POST to a second replica can create **two orders or two transactions**, even when the retry happens at the proxy rather than in an SDK.
 
-**GET/HEAD** thường an toàn hơn để retry có giới hạn, với deadline/jitter và kiểm soát cache. **PUT/DELETE** có intended effect idempotent nhưng vẫn cần ETag/version nếu có cạnh tranh. **POST/PATCH** phải có policy và idempotency contract rõ; không bật retry tự động chỉ vì HTTP status là 502/503/504. Khi client gửi **Idempotency-Key**, tất cả replicas phải dùng **shared durable operation store** để dedupe; bộ đếm trong RAM không có tác dụng xuyên replica.
+**GET/HEAD** are generally safer for bounded retries with deadlines, jitter, and cache controls. **PUT/DELETE** have idempotent intended effects yet still need ETag/version checks under concurrency. **POST/PATCH** must have explicit policies and idempotency contracts; never enable automatic retries merely because the HTTP status is 502/503/504. When clients send **Idempotency-Key**, all replicas must share a **durable operation store** to deduplicate; in-memory counters do not work across replicas.
 
-## 6. API gateway: nơi đặt chính sách chung, không thay domain service
+## 6. API Gateway: Shared Policy Enforcement Without Replacing Domain Services
 
-API gateway là cửa vào logic dành cho client, thường giữ một **public API namespace** rồi chọn backend và áp policy theo route. Gateway phù hợp với các kiểm soát **đồng nhất, sớm và không phụ thuộc sâu vào dữ liệu domain**:
+An API gateway is the logical entry point for clients, typically owning a **public API namespace**, selecting backends, and applying per-route policies. Gateways fit **uniform, early checks that do not depend deeply on domain data**:
 
-| Policy ở gateway | Vì sao hữu ích | Điều service vẫn phải làm |
+| Gateway policy | Why it helps | What the service must still do |
 |---|---|---|
-| Route/version: /v1/orders → orders-service | Tách URL public khỏi service discovery | Giữ hợp đồng resource/method/status |
-| Xác thực sơ bộ JWT, API key | Loại request không hợp lệ trước DB | Kiểm chứng principal/scope phù hợp ranh giới trust |
-| Rate limit và body/header limits | Bảo vệ tải chung, tránh resource exhaustion | Quota business, idempotency, giới hạn concurrency |
-| CORS/preflight | Nhất quán origin policy | CSRF cho cookie write, response headers đúng |
-| Circuit breaker/timeouts | Cắt đường gây quá tải | Trạng thái nghiệp vụ, async recovery/outbox |
-| Metrics/tracing | Đo toàn bộ traffic ở biên | Đo commit, domain outcomes, downstream dependencies |
-| Canary/weighted traffic | Triển khai dần version | API contract và schema tương thích |
+| Route/version: /v1/orders → orders-service | Decouples public URLs from service discovery | Uphold resource/method/status contracts |
+| Preliminary JWT, API key auth | Rejects invalid requests before hitting DB | Verify principal/scopes per trust boundary |
+| Rate limits and body/header limits | Protects shared capacity against exhaustion | Business quotas, idempotency, concurrency limits |
+| CORS/preflight | Consistent origin policy | CSRF for cookie writes, accurate response headers |
+| Circuit breaker/timeouts | Sheds overloaded paths | Business state, async recovery/outbox |
+| Metrics/tracing | Measures all traffic at the perimeter | Measure commits, domain outcomes, downstream calls |
+| Canary/weighted traffic | Progressive version rollout | Backward-compatible API contracts and schemas |
 
-**Gateway không biết người dùng có được xem order o-918 hay không** nếu quyền sở hữu ở DB. Bên trong service vẫn cần **BOLA/IDOR checks** theo tenant, owner, role và trạng thái tài nguyên. Không đặt quyền tối quan trọng chỉ ở gateway rồi mở service cho mọi caller nội bộ, vì request có thể đến từ worker, sidecar hoặc đường mạng khác.
+**The gateway cannot know whether a user is allowed to view order o-918** if ownership lives in the DB. Inside the service, you still need **BOLA/IDOR checks** by tenant, owner, role, and resource state. Never enforce critical authorization only at the gateway while leaving the service open to all internal callers, because requests can arrive from workers, sidecars, or other network paths.
 
-### 6.1. JWT/identity giữa gateway và backend
+### 6.1. JWT/Identity Between Gateway and Backend
 
-Hai mô hình phổ biến:
+Two common models:
 
-1. **Mỗi service tự validate JWT**: gateway có thể kiểm tra sơ bộ để giảm tải, backend vẫn validate signature/issuer/audience/lifetime/scope. Dễ hiểu về ranh giới tin cậy, đổi lại có chi phí kiểm chứng thêm.
-2. **Gateway phát assertion nội bộ**: gateway validate credential public, sau đó gửi identity assertion **được ký hoặc bảo vệ bằng mTLS+chính sách identity được kiểm chứng**, backend chỉ tin khi request xuất phát từ trusted gateway. Thiết kế cần chống spoof/replay, kiểm soát claim mapping và trust chain.
+1. **Each service validates JWTs itself**: the gateway may perform preliminary checks to shed load, while the backend still validates signature/issuer/audience/lifetime/scope. Clear trust boundaries at the cost of extra verification work.
+2. **Gateway issues an internal assertion**: the gateway validates public credentials, then forwards an identity assertion **signed or protected by mTLS plus verified identity policies**, and the backend trusts it only from the trusted gateway. The design must prevent spoofing/replay, control claim mapping, and verify the trust chain.
 
-Không chuyển header **X-User-Id: admin** từ browser thẳng tới backend rồi coi đó là danh tính. Nếu cần propagation, gateway phải **loại bỏ header identity do client tự gửi**, tạo lại từ credential đã validate và backend xác minh theo hợp đồng. Đừng forward bearer token end-user tới một host bên ngoài, API analytics hoặc webhook không liên quan; token có **audience/scope** cho service cụ thể.
+Never pass **X-User-Id: admin** straight from the browser to the backend as an identity. When propagating identity, the gateway must **strip client-supplied identity headers**, regenerate them from validated credentials, and the backend must verify them per contract. Never forward end-user bearer tokens to external hosts, analytics APIs, or unrelated webhooks; tokens carry **audiences and scopes** tailored to specific services.
 
-**Issuer không đồng nghĩa audience**: JWT đúng chữ ký bởi identity provider vẫn có thể không được cấp cho API hiện tại. API resource server phải kiểm tra **audience** theo hợp đồng. Key rotation/JWKS cache outage cần policy rõ; khi không thể xác thực an toàn, không âm thầm cho qua chỉ vì gateway đang lỗi.
+**Issuer is not audience**: a JWT validly signed by the identity provider may still have been issued for a different API. The API resource server must verify **audience** per contract. Key rotation and JWKS cache outages need explicit policies; when unable to authenticate safely, do not silently let traffic through just because the gateway is degraded.
 
-### 6.2. Rate limiting ở nhiều tầng
+### 6.2. Multi-Layer Rate Limiting
 
-**Edge** có thể giới hạn trước xác thực theo network/IP đáng tin để giảm abuse. **Gateway** giới hạn theo **verified client/tenant/operation**, còn **service** kiểm tra quota nhận voucher, giới hạn đồng thời hoặc ngân sách báo cáo. Với nhiều gateway replicas, limiter trong RAM trên từng gateway **không phải global quota**; dùng Redis/distributed limiter hoặc kiến trúc phù hợp nếu policy công bố hạn mức toàn hệ thống.
+The **edge** can rate-limit pre-authentication by trusted network/IP to curb abuse. The **gateway** limits by **verified client/tenant/operation**, while the **service** enforces voucher claim quotas, concurrency caps, or report budgets. With multiple gateway replicas, in-memory limiters per gateway **do not form a global quota**; use Redis/distributed limiters or an appropriate architecture if policies advertise system-wide limits.
 
-Đừng đếm **HTTP retries** như một lần nhận thưởng mới; quota business cần dựa vào **logical operation và transaction**. Một request hợp lệ vượt rate nên nhận **429 + Retry-After**; một service/limiter tạm hỏng có thể nhận **503**, không được ngụy trang thành user abuse. Khi nhiều lớp giới hạn cùng hoạt động, header thông báo limit phải có **scope** được tài liệu hóa; không hứa một con số remaining duy nhất đại diện mọi tenant/global budget.
+Do not count **HTTP retries** as a new reward claim; business quotas must track **logical operations and transactions**. A valid request exceeding a rate limit should receive **429 + Retry-After**; a temporarily degraded service or limiter should return **503**, not be disguised as user abuse. When multiple rate-limiting layers operate together, limit headers must document their **scope**; never promise a single remaining count representing every tenant/global budget.
 
-### 6.3. Một nguồn sự thật cho OpenAPI và error contract
+### 6.3. Single Source of Truth for OpenAPI and Error Contracts
 
-Public URI của API là thứ client dùng, không phải hostname nội bộ: OpenAPI **servers** và tài liệu **Location, Link, pagination cursor, webhook callback** phải theo public base URL. Route của gateway không được tự tạo API version không có trong contract. Khi rewrite hoặc prefix thay đổi, cập nhật contract SDK/docs cùng deploy.
+Public API URIs are what clients use, not internal hostnames: OpenAPI **servers** and documented **Location, Link, pagination cursors, and webhook callbacks** must use the public base URL. Gateway routes must not invent undocumented API versions. When rewrites or prefixes change, update contract SDKs/docs in the same deployment.
 
-Với lỗi từ backend, gateway thường phải **giữ mã HTTP và các header có ý nghĩa**, ví dụ:
+For backend errors, the gateway should normally **preserve HTTP status codes and meaningful headers**, for example:
 
 ~~~http
 HTTP/1.1 409 Conflict
@@ -240,35 +240,35 @@ Cache-Control: no-store
  "title":"Order conflict","status":409,"code":"ORDER_CONFLICT"}
 ~~~
 
-Nếu **gateway tự sinh lỗi** (auth failure, rate limit, upstream unavailable), nó cũng nên trả **Problem Details** với type/code và trace ID đã chuẩn hóa, nhưng **không giả mạo lỗi domain**. Cùng client cần phân biệt **401 auth, 403 authz, 404 not found, 409 conflict, 429 throttled, 502/503/504 proxy/dependency failure**. Cấu hình nhất quán cả **WWW-Authenticate, Retry-After, Content-Type, Cache-Control**, không chỉ JSON body.
+If the **gateway generates an error itself** (auth failure, rate limit, upstream unavailable), it should also return standardized **Problem Details** with type/code and trace ID, while **never spoofing domain errors**. The same client needs to distinguish **401 auth, 403 authz, 404 not found, 409 conflict, 429 throttled, and 502/503/504 proxy/dependency failures**. Consistently configure **WWW-Authenticate, Retry-After, Content-Type, and Cache-Control**, not just the JSON body.
 
-### 6.4. Gateway cache và HTTP semantics
+### 6.4. Gateway Caching and HTTP Semantics
 
-Gateway có thể cache **GET/HEAD** phù hợp Cache-Control/ETag/Vary, nhưng **không cache representation riêng của tenant như public**. **Authorization, Cookie, Accept-Language, query và filter** có thể thay đổi response, nên cache key và policy cần được định nghĩa chặt chẽ. Cache nằm giữa hai HTTP request **không bảo đảm read-after-write**; sau POST 201, GET có thể chạm cache cũ nếu invalidation sai.
+A gateway can cache **GET/HEAD** in accordance with Cache-Control/ETag/Vary, yet **must never cache tenant-specific representations as public**. **Authorization, Cookie, Accept-Language, queries, and filters** can alter responses, so cache keys and policies must be tightly defined. A cache sitting between two HTTP requests **does not guarantee read-after-write**; after POST 201, GET can hit stale cache if invalidation is misconfigured.
 
-Không bật cache cho **POST tạo order**, response chứa secret hay user profile. Nếu gateway làm compression, phải giữ semantics **Content-Encoding, ETag strong/weak validators, Vary: Accept-Encoding** đúng với representation thực tế. Đối với static docs/health endpoints, caching policy có thể khác với data-bearing API.
+Never enable caching for **POST order creation**, responses containing secrets, or user profiles. If the gateway performs compression, preserve **Content-Encoding, strong/weak ETag validators, and Vary: Accept-Encoding** semantics accurately for the actual representation. Static docs/health endpoints may use different caching policies than data-bearing APIs.
 
-## 7. Timeout, mã lỗi và retries qua nhiều hop
+## 7. Timeouts, Error Codes, and Retries Across Hops
 
-Một request có thể đi qua **client timeout, edge read timeout, gateway response timeout, backend servlet timeout, DB statement timeout và HTTP client timeout tới downstream**. Mỗi giá trị áp lên **một khoảng thời gian khác nhau**. Tổng budget cần được thiết kế từ trải nghiệm client: nếu client chỉ chờ 3 giây, gateway không nên giữ một retry chuỗi 20 giây mà cuối cùng trả response client đã bỏ đi.
+A request may traverse a **client timeout, edge read timeout, gateway response timeout, backend servlet timeout, DB statement timeout, and downstream HTTP client timeout**. Each setting bounds **a different interval**. The total budget must be designed from the client experience down: if a client only waits 3 seconds, the gateway should not run a 20-second retry chain that returns a response the client already abandoned.
 
-### 7.1. Căn chỉnh deadline thay vì chồng nhiều timeout ngẫu nhiên
+### 7.1. Align Deadlines Instead of Stacking Arbitrary Timeouts
 
-Ví dụ đơn giản cho POST checkout đồng bộ với **deadline client 4 giây**:
+Simple example for a synchronous checkout POST with a **4-second client deadline**:
 
-| Thành phần | Giới hạn minh họa | Mục đích |
+| Component | Illustrative limit | Purpose |
 |---|---|---|
-| Client tổng | 4.000 ms | Trải nghiệm người dùng |
-| Edge → Gateway | Dưới 3.800 ms | Tránh đợi khi client đã rời |
-| Gateway → service | Dưới 3.500 ms | Còn thời gian trả response qua proxy |
-| Service DB + business | Budget riêng trong khoảng còn lại | Tránh tác vụ kéo dài quá khả năng trả kết quả |
-| Tracing/logging | Bất đồng bộ và có giới hạn | Không chặn critical path |
+| Client total | 4,000 ms | User experience |
+| Edge → Gateway | Under 3,800 ms | Avoid waiting after client disconnects |
+| Gateway → service | Under 3,500 ms | Leave time to return response through proxies |
+| Service DB + business | Separate budget within remaining time | Prevent tasks from outrunning ability to respond |
+| Tracing/logging | Asynchronous and bounded | Never block the critical path |
 
-Số liệu chỉ là ví dụ, **không cộng một cách cơ học**: mỗi timeout thường là giới hạn cho một hop/phase, không phải deadline tổng có tính đến thời gian đã tiêu. Dùng **absolute deadline được truyền đáng tin** hoặc lấy remaining budget tại từng bước; có timeout cho connect, idle/read, overall request và pool acquire phù hợp. Khi retry, **ngân sách phải giảm**, không reset về đầy đủ mỗi attempt.
+Numbers are illustrative; **do not add them mechanically**: each timeout typically bounds a single hop/phase rather than a cumulative deadline accounting for elapsed time. Use **reliably propagated absolute deadlines** or compute remaining budget at each step; configure distinct timeouts for connect, idle/read, overall request, and pool acquisition. On retries, **remaining budget must shrink**, never reset to the full value on every attempt.
 
-**Cancellation không phải rollback**. Khi proxy hủy kết nối vì timeout, Spring service hoặc DB transaction có thể **vẫn COMMIT**. API có side effect nên thiết kế **Idempotency-Key + operation status/reconciliation**; nhận 502/504 không cho phép client kết luận thanh toán đã thất bại. Nếu workflow dài, trả **202 Accepted + Location tới operation đã lưu bền vững**, không giữ HTTP request mở vô thời hạn.
+**Cancellation is not rollback.** When a proxy drops a connection on timeout, the Spring service or DB transaction may **still COMMIT**. APIs with side effects should implement **Idempotency-Key + operation status/reconciliation**; receiving 502/504 does not allow the client to conclude payment failed. For long workflows, return **202 Accepted + Location to a durably stored operation** instead of holding an HTTP request open indefinitely.
 
-### 7.2. 502, 503, 504 thuộc tầng nào?
+### 7.2. Which Layer Produces 502, 503, and 504?
 
 ~~~http
 HTTP/1.1 504 Gateway Timeout
@@ -279,29 +279,29 @@ Cache-Control: no-store
  "title":"Upstream timed out","status":504,"code":"UPSTREAM_TIMEOUT"}
 ~~~
 
-| Mã | Ý nghĩa thường gặp | Ví dụ |
+| Code | Typical meaning | Example |
 |---|---|---|
-| **502 Bad Gateway** | Proxy/gateway nhận response không hợp lệ từ upstream hoặc gặp sự cố giao tiếp theo triển khai | Upstream đóng connection sai thời điểm, phản hồi malformed |
-| **503 Service Unavailable** | Service tạm không có khả năng phục vụ | Không có healthy backend, quá tải, maintenance, pool bị cạn |
-| **504 Gateway Timeout** | Proxy/gateway không nhận phản hồi từ upstream trong thời hạn | Gateway hết response timeout khi orders-service đang chờ DB |
-| **429 Too Many Requests** | Client/actor vượt giới hạn theo chính sách | User gửi quá nhiều OTP hoặc GET |
-| **408 Request Timeout** | Server chưa nhận đủ request từ client kịp thời | Client upload chậm/không gửi body |
+| **502 Bad Gateway** | Proxy/gateway received an invalid response from upstream or hit a deployment communication failure | Upstream closed connection prematurely, malformed response |
+| **503 Service Unavailable** | Service temporarily unable to handle requests | No healthy backend, overload, maintenance, pool exhausted |
+| **504 Gateway Timeout** | Proxy/gateway did not receive a response from upstream within its timeout | Gateway response timeout expires while orders-service waits on DB |
+| **429 Too Many Requests** | Client/actor exceeded policy limit | User sends too many OTPs or GETs |
+| **408 Request Timeout** | Server did not receive the complete request from client in time | Client uploads slowly or stalls sending body |
 
-**502/503/504 không buộc phải do ứng dụng Spring phát**. Nhìn vào **response server header, ingress metrics, gateway logs, proxy upstream status/latency** để xác định tầng tạo lỗi. Một ứng dụng có thể chủ động trả 503 khi không đủ capacity; client cũng có thể thấy 503 do LB không còn backend khỏe. 504 chỉ nói proxy **không nhận kịp**, không chứng minh transaction ở server rollback.
+**502/503/504 do not have to originate from the Spring application.** Inspect **response server headers, ingress metrics, gateway logs, and proxy upstream status/latency** to pinpoint the layer generating the error. An app may proactively return 503 when out of capacity; a client can also see 503 because the LB has no healthy backend left. 504 only means the proxy **did not receive a response in time**—it does not prove the server transaction rolled back.
 
-Một số ingress/proxy có log **499** để biểu diễn client đóng kết nối, nhưng **499 không phải mã trạng thái HTTP chuẩn** và không mặc định được gửi như response. Dùng nó như metric/log nội bộ theo vendor; không khai trong OpenAPI như HTTP chuẩn bắt buộc của REST.
+Some ingress/proxies log **499** to denote client connection closure, but **499 is not a standard HTTP status code** and is not sent as a standard HTTP response by default. Treat it as a vendor-specific internal metric/log; do not declare it in OpenAPI as a standard REST response.
 
-### 7.3. Retry storm và khuếch đại số attempt
+### 7.3. Retry Storms and Attempt Amplification
 
-Client retry 2 lần, gateway retry 2 lần và service SDK retry 2 lần có thể tạo **3 × 3 × 3 = 27 attempts** cho một logical request khi mỗi lớp hiểu “2 retries” là hai lần thử thêm. Nếu request tạo side effect, hệ thống phải kiểm soát **attempt budget xuyên các hop** và idempotency từ đầu tới cuối.
+Client retrying twice, gateway retrying twice, and service SDK retrying twice can yield **3 × 3 × 3 = 27 attempts** for one logical request when each layer interprets "2 retries" as two extra tries. If a request causes side effects, the system must control **end-to-end attempt budgets** and idempotency from start to finish.
 
-Phương án ưu tiên: retry **tại một tầng có đủ ngữ cảnh về safety/deadline**, exponential backoff + jitter, giới hạn concurrency và **circuit breaker/admission control** để giảm công việc mới khi downstream quá tải. Tôn trọng **Retry-After** khi nhận 429/503 và còn tổng deadline; không retry 401/403 hay lỗi validation 400 chỉ vì muốn tăng success rate.
+Preferred approach: retry **at a single layer with sufficient context on safety/deadlines**, using exponential backoff + jitter, concurrency caps, and **circuit breakers/admission control** to shed new work when downstreams are overloaded. Respect **Retry-After** on 429/503 while total deadline remains; never retry 401/403 or 400 validation errors just to boost success rates.
 
-## 8. Ví dụ triển khai: Nginx edge → gateway → Spring Orders API
+## 8. Deployment Example: Nginx Edge → Gateway → Spring Orders API
 
-Giả sử API public là **https://api.example.test/v1/orders**, Nginx là edge đã xác thực Host và terminate TLS, gateway là một cụm nội bộ và Orders API nằm sau service discovery. **Ví dụ này không phải cấu hình production hoàn chỉnh**: chứng chỉ, DNS, ACL, secret, chính sách TLS, limiter, health và discovery phải được thiết kế cho môi trường thực.
+Assume the public API is **https://api.example.test/v1/orders**, Nginx is the edge validating Host and terminating TLS, the gateway is an internal cluster, and Orders API sits behind service discovery. **This example is not a complete production configuration**: certificates, DNS, ACLs, secrets, TLS policies, limiters, health checks, and discovery must be engineered for the actual environment.
 
-### 8.1. Reverse proxy Nginx với ranh giới header rõ
+### 8.1. Nginx Reverse Proxy with Clear Header Boundaries
 
 ~~~nginx
 upstream internal_api_gateways {
@@ -323,7 +323,7 @@ server {
         proxy_http_version 1.1;
         proxy_pass http://internal_api_gateways;
 
-        # Edge công khai: ghi đè header có thể bị client giả mạo.
+        # Public edge: overwrite headers that clients could spoof.
         proxy_set_header Host api.example.test;
         proxy_set_header X-Forwarded-Host api.example.test;
         proxy_set_header X-Forwarded-Proto https;
@@ -338,29 +338,29 @@ server {
         proxy_send_timeout 5s;
         proxy_read_timeout 5s;
 
-        # Không tự thử backend thứ hai cho POST có side effect.
+        # Do not automatically try a second backend for side-effecting POSTs.
         proxy_next_upstream error timeout;
         proxy_next_upstream_tries 1;
     }
 }
 ~~~
 
-**Điểm cần hiểu thay vì copy máy móc:**
+**Points to understand rather than copy blindly:**
 
-- **X-Forwarded-For = $remote_addr** đúng khi đây là **public trusted edge** thấy client peer thật. Nếu ở sau CDN/LB tin cậy, giá trị này có thể là **IP CDN**, và phải cấu hình trusted real-IP chain rõ ràng; không dùng **$http_x_forwarded_for** trực tiếp làm danh tính.
-- **X-Forwarded-Prefix** được loại bỏ trong ví dụ vì đường public và gateway cùng dùng /v1. Khi thiết kế thực sự cần prefix, chỉ trusted edge/gateway được đặt nó sau khi validate route; không cho client tự yêu cầu thay context path.
-- **proxy_pass** ở ví dụ **không có URI suffix** nên giữ nguyên path public /v1/... cho gateway. Nếu route cần đổi prefix, đặt một rewrite rule có test và cập nhật contract Location.
-- **max_fails/fail_timeout** trong upstream này thể hiện phát hiện lỗi **thụ động** của Nginx, không phải một active readiness probe đầy đủ. Việc đưa node mới vào/loại node khỏi rotation theo readiness cần hệ discovery/orchestrator/health-check được cấu hình và kiểm thử riêng.
-- **Gateway nội bộ dùng HTTP** chỉ để minh họa mạng tách biệt; nếu trust model yêu cầu bảo vệ từng hop, chuyển sang **HTTPS/mTLS** và kiểm tra upstream certificate/identity.
-- **proxy_next_upstream_tries 1** giới hạn ở một attempt tới upstream trong ví dụ; với GET có thể cấu hình retry được review riêng, nhưng vẫn không vượt deadline. Chính sách upstream retry còn phụ thuộc phiên bản/config của proxy và việc response đã gửi một phần.
-- **proxy_read_timeout** thường là giới hạn **khoảng không đọc được dữ liệu mới từ upstream** (idle giữa các lần đọc), không tự động là **tổng thời gian HTTP response**. Nếu cần total deadline, phải thiết kế và đo riêng.
-- Mẫu chỉ phục vụ **/v1/** trên HTTPS; cần chính sách rõ cho hostname không hợp lệ, HTTP→HTTPS redirect và đường admin/actuator. Không công bố /actuator/prometheus cho toàn Internet.
+- **X-Forwarded-For = $remote_addr** is valid when this is the **trusted public edge** seeing the real client peer. If behind a trusted CDN/LB, this value will be the **CDN IP**, requiring an explicit trusted real-IP chain; never use **$http_x_forwarded_for** directly as identity.
+- **X-Forwarded-Prefix** is cleared in the example because both the public path and gateway use /v1. When a prefix is truly needed, only the trusted edge/gateway sets it after validating the route; never let clients request context-path changes.
+- **proxy_pass** here **has no URI suffix**, preserving the public /v1/... path to the gateway. If a route must change prefixes, establish tested rewrite rules and update the Location contract.
+- **max_fails/fail_timeout** in this upstream reflects Nginx's **passive** failure detection, not a complete active readiness probe. Adding/removing nodes from rotation based on readiness requires properly configured and tested discovery/orchestrator/health-check mechanisms.
+- **Internal gateway using HTTP** merely illustrates an isolated network; if the trust model requires per-hop protection, switch to **HTTPS/mTLS** and validate upstream certificates/identities.
+- **proxy_next_upstream_tries 1** caps upstream attempts to one in this example; GET may use separately reviewed retry rules without exceeding deadlines. Upstream retry behavior also depends on proxy version/config and whether a response has already been partially sent.
+- **proxy_read_timeout** usually limits the **idle interval without new data from upstream**, not automatically the **total HTTP response duration**. If a total deadline is required, design and measure it separately.
+- The snippet only serves **/v1/** over HTTPS; define explicit policies for invalid hostnames, HTTP→HTTPS redirects, and admin/actuator routes. Never expose /actuator/prometheus to the public Internet.
 
-Trong sản phẩm thực, cần xem xét **HTTP/2, SSE, gRPC, WebSocket, upload streaming, proxy buffering** và tối ưu TLS/connection riêng. Với SSE, buffering/idle timeout có thể làm client không nhận event dù backend đang phát; với upload lớn, max body size/timeout và signed URL cần được thiết kế cùng nhau.
+In real deployments, also address **HTTP/2, SSE, gRPC, WebSockets, streaming uploads, proxy buffering**, and dedicated TLS/connection tuning. For SSE, buffering or idle timeouts can prevent clients from receiving events while the backend emits them; for large uploads, max body size/timeouts and signed URLs must be designed together.
 
-### 8.2. Gateway route theo public URI, tránh hai lớp rewrite
+### 8.2. Gateway Routing by Public URI, Avoiding Double Rewrites
 
-Một gateway policy ở mức kiến trúc, không phụ thuộc vendor, có thể định nghĩa:
+A vendor-neutral architectural gateway policy could define:
 
 ~~~yaml
 routes:
@@ -377,23 +377,23 @@ routes:
     retryNonIdempotent: false
 ~~~
 
-Đây là **policy minh họa dạng YAML**, **không phải schema cấu hình chạy được của Spring Cloud Gateway hoặc một sản phẩm cụ thể**. Cấu hình thật cần khớp version gateway và test ingress/security/discovery; không đưa đoạn minh họa này vào file application.yml của Spring mà mong nó tự chạy. Một route gateway cần map **/v1/orders/** vào backend giữ path tương ứng và có policy cho **404 route không tồn tại, OPTIONS preflight và health**.
+This is an **illustrative YAML policy**, **not a runnable configuration schema for Spring Cloud Gateway or any specific product**. Real configurations must match the gateway version and be tested across ingress, security, and discovery; do not paste this illustrative snippet into Spring's application.yml expecting it to run. A gateway route must map **/v1/orders/** to the backend preserving the corresponding path, with policies for **404 unmatched routes, OPTIONS preflight, and health**.
 
-### 8.3. Spring Boot nhìn đúng public scheme
+### 8.3. Spring Boot Seeing the Correct Public Scheme
 
 ~~~properties
-# Chỉ bật khi ingress đã strip/overwrite Forwarded/X-Forwarded-* tin cậy.
+# Enable only when ingress reliably strips/overwrites Forwarded/X-Forwarded-*.
 server.forward-headers-strategy=framework
 
-# Minh họa graceful shutdown cho HTTP requests đang chạy.
+# Illustrative graceful shutdown for in-flight HTTP requests.
 server.shutdown=graceful
 spring.lifecycle.timeout-per-shutdown-phase=20s
 management.endpoint.health.probes.enabled=true
 ~~~
 
-**server.forward-headers-strategy=framework** cho phép Spring Framework xử lý forwarded headers qua cơ chế tương ứng. Nó **không tự tạo trust boundary** và không thể biết client có giả header hay không. Với ứng dụng chạy sau ingress, chọn **FRAMEWORK hoặc NATIVE** phù hợp cấu hình container/proxy, **tránh xử lý forwarded headers hai lần**. Khi backend có thể bị gọi trực tiếp từ mạng không tin cậy, trước hết **khóa network access/strip headers**, không chỉ thay properties.
+**server.forward-headers-strategy=framework** lets Spring Framework process forwarded headers via the corresponding mechanism. It **does not create a trust boundary** and cannot tell whether a client spoofed headers. For apps behind ingress, select **FRAMEWORK or NATIVE** matching your container/proxy setup, **avoiding double processing of forwarded headers**. If the backend can be reached directly from untrusted networks, **lock down network access and strip headers first**, not just properties.
 
-Nếu public URI luôn là **/v1/orders/{id}**, tạo **relative Location** giúp tránh phụ thuộc scheme/Host do proxy chuyển tiếp:
+If public URIs are always **/v1/orders/{id}**, generating a **relative Location** avoids relying on proxy-forwarded scheme/Host:
 
 ~~~java
 import java.net.URI;
@@ -413,9 +413,9 @@ class OrderHttpResponses {
 }
 ~~~
 
-Đoạn Java trên chỉ dựng response từ ID server đã tạo; **service phải COMMIT trước khi controller phát 201**. Nếu API có public prefix /api mà backend chỉ biết /v1, relative Location trong ví dụ phải dùng **public path thật**, hoặc gateway sửa Location theo quy tắc rõ được test. Không tạo Location từ **X-Forwarded-Host** tự khai. Với **201** cho resource đã commit nhưng payment chạy sau, body nên là **PENDING**, không “PAID” giả.
+This Java snippet only builds a response from a server-generated ID; **the service must COMMIT before the controller emits 201**. If the API uses a public prefix /api while the backend only knows /v1, the relative Location here must use the **real public path**, or the gateway must rewrite Location under clear, tested rules. Never build Location from a client-supplied **X-Forwarded-Host**. With **201** for a committed resource whose payment runs later, the body state should be **PENDING**, never a fake "PAID".
 
-### 8.4. Spring Security ở backend và các route nội bộ
+### 8.4. Spring Security on the Backend and Internal Routes
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -447,13 +447,13 @@ class OrdersSecurityConfiguration {
 }
 ~~~
 
-**Chỉ tắt CSRF nếu đây thực sự là bearer-only API không xác thực thao tác ghi bằng cookie tự gửi**. Với browser session cookie hoặc BFF, bảo vệ CSRF ở route write. Cần dependency OAuth2 Resource Server, cấu hình JWT decoder **issuer, audience, lifetime, trusted algorithms/keys** và phân quyền từng order theo **tenant/owner**, không chỉ scope ở route. Đường **actuator/metrics/admin** nên nằm trên port/network/policy riêng; đoạn filter chain minh họa không thay thiết kế đó.
+**Disable CSRF only if this is genuinely a bearer-only API that does not authenticate writes via automatically sent cookies.** For browser session cookies or BFFs, enforce CSRF protection on write routes. Include the OAuth2 Resource Server dependency, configure the JWT decoder's **issuer, audience, lifetime, and trusted algorithms/keys**, and authorize each order by **tenant/owner**, not merely route scopes. **Actuator/metrics/admin** paths should live on a separate port/network/policy; this illustrative filter chain does not replace that design.
 
-## 9. Observability xuyên proxy, gateway và service
+## 9. Observability Across Proxy, Gateway, and Service
 
-Một **504 từ gateway** sẽ không xuất hiện trong metric HTTP 5xx của Orders API nếu request chưa tới service. Bởi vậy, dashboard cần nối ba lớp: **edge incoming**, **gateway upstream** và **backend HTTP/business outcomes**. Mỗi lớp ghi ít nhất request count/status, latency, connection active/pending và lỗi upstream.
+A **504 from the gateway** will not appear in Orders API's HTTP 5xx metrics if the request never reached the service. Therefore, dashboards must connect three layers: **edge incoming**, **gateway upstream**, and **backend HTTP/business outcomes**. Each layer should record at least request count/status, latency, active/pending connections, and upstream errors.
 
-### 9.1. Truy vết một request và một logical operation
+### 9.1. Tracing One Request and One Logical Operation
 
 ~~~http
 POST /v1/orders HTTP/1.1
@@ -466,49 +466,49 @@ Content-Type: application/json
 {"cartId":"c-918"}
 ~~~
 
-**traceparent (W3C Trace Context)** giúp liên kết span của edge/gateway/orders/payment khi tất cả hop đều instrument và propagate đúng. **X-Request-ID** có thể phục vụ log một request; **Idempotency-Key/operationId** nhận diện logical operation qua nhiều attempt. Không dùng giá trị client cung cấp làm **định danh đáng tin hoặc metric label**; validate độ dài/ký tự, sinh ID tại trust boundary khi cần và không log token/baggage chứa PII.
+**traceparent (W3C Trace Context)** links spans across edge/gateway/orders/payment when every hop instruments and propagates it properly. **X-Request-ID** helps correlate logs for a single request; **Idempotency-Key/operationId** identifies a logical operation across attempts. Never use client-supplied values as **trusted identifiers or metric labels**; validate length/characters, generate IDs at the trust boundary when needed, and never log tokens or baggage containing PII.
 
-| Triệu chứng | Metric/log cần so chéo |
+| Symptom | Metrics/logs to cross-check |
 |---|---|
-| Edge 5xx tăng, backend 5xx không tăng | LB no healthy upstream, TLS/connect, gateway timeout |
-| Gateway 504 tăng, service tiếp tục xử lý | Upstream timeout, DB query/lock, client cancellation sau commit |
-| 401/403 tăng sau rollout | JWT issuer/audience/JWKS, policy gateway khác backend |
-| 429 tăng | Throttle policy, key theo tenant/actor, lỗi NAT/false positive |
-| p99 tăng nhưng CPU thấp | DB pool pending, queue, locks, network/dependency |
-| POST retry khiến đơn trùng | Operation store/idempotency, proxy retry, concurrent requests |
-| Read-after-write 404 | Replica lag/cache staleness hoặc tenant authorization |
+| Edge 5xx spikes, backend 5xx flat | LB no healthy upstream, TLS/connect error, gateway timeout |
+| Gateway 504 spikes, service keeps processing | Upstream timeout, DB query/lock, client cancellation after commit |
+| 401/403 spikes after rollout | JWT issuer/audience/JWKS, gateway policy diverging from backend |
+| 429 spikes | Throttle policy, tenant/actor key, NAT issue/false positives |
+| p99 rises while CPU is low | DB pool pending, queues, locks, network/dependency delays |
+| POST retries create duplicate orders | Operation store/idempotency, proxy retries, concurrent requests |
+| Read-after-write 404 | Replica lag/cache staleness or tenant authorization |
 
-Dashboard nên có **route template, method, status family, region, release version** với cardinality có hạn. Đừng đưa **orderId, sessionId, client IP, JWT hay raw path** thành metric label. Log/trace phải che **Authorization, Cookie, Set-Cookie, signed URLs và nội dung body nhạy cảm**. Hạn retention và quyền xem telemetry cần được kiểm soát như một hệ thống dữ liệu nội bộ.
+Dashboards should include **route template, method, status family, region, and release version** with bounded cardinality. Never use **orderId, sessionId, client IP, JWT, or raw path** as metric labels. Logs/traces must mask **Authorization, Cookie, Set-Cookie, signed URLs, and sensitive body fields**. Retention periods and telemetry viewing permissions must be governed like an internal data system.
 
-## 10. Kiểm thử tích hợp từ client qua đúng chuỗi hop
+## 10. Integration Testing from Client Through the Real Hop Chain
 
-**Unit test của controller không kiểm chứng proxy.** Cần môi trường test có TLS endpoint, routing thực, ít nhất hai replica của service và các policy gateway tương đương production. Để không gửi giao dịch thật, dùng database, payment stub, token/identity test và DNS/chứng chỉ phù hợp.
+**Controller unit tests do not verify proxies.** You need a test environment with a TLS endpoint, real routing, at least two service replicas, and gateway policies matching production. To avoid executing real transactions, use isolated databases, payment stubs, test tokens/identities, and appropriate DNS/certificates.
 
-### 10.1. Ma trận hợp đồng và bảo mật
+### 10.1. Contract and Security Matrix
 
-| Kịch bản | Cách thực hiện | Kết quả phải chứng minh |
+| Scenario | How to execute | Outcome to prove |
 |---|---|---|
-| HTTPS public → backend HTTP/TLS | Gửi GET qua domain public | 200 đúng path, không redirect sang internal hostname |
-| **201 + Location** | POST tạo resource đã commit | Location dùng URI public; GET Location đọc được resource trong scope |
-| **Forwarded spoofing** | Client gửi X-Forwarded-Host/Proto/For giả | Edge ghi đè, backend không dựng URL hoặc identity từ header giả |
-| Không có/sai bearer token | Gửi 401/403 từ public endpoint | WWW-Authenticate/Problem Details đúng, không forward token sang host lạ |
-| Tenant A dùng ID của tenant B | Gửi GET/PUT có JWT A | Không lộ dữ liệu B, dù gateway auth đã pass |
-| Preflight và cookie | OPTIONS/POST với Origin khác | CORS allowlist, Vary và CSRF policy đúng |
-| Query/encoded path | %2F, duplicate slash, Unicode và query phức tạp | Proxy/gateway/Spring hiểu một canonical route hoặc từ chối an toàn |
-| Header/body quá lớn | Gửi input vượt giới hạn | 413/431/400 theo hợp đồng, không OOM |
-| Backend trả ETag/Cache-Control | GET/If-Match qua gateway | Header được bảo toàn; 412 không bị đổi thành 500 |
-| Backend trả 409/429 | Gây conflict và vượt rate | Problem Details, Retry-After không mất ở gateway |
-| Một replica lỗi readiness | Ngừng readiness của node | Không phân phối request mới sau propagation delay |
-| Rolling deploy/drain | Tạo in-flight requests rồi shutdown | Request hoàn thành trong grace hoặc retry an toàn theo operation ID |
-| Gateway timeout sau DB commit | Delay response tới quá deadline | Client không tạo đơn trùng khi retry cùng Idempotency-Key |
-| Không còn healthy backend | Đánh rớt tất cả backend test | 503/502 theo implementation, cảnh báo và fallback được quan sát |
-| Proxy mất scrape/trace | Chặn exporter hoặc gãy propagation | Có alert no-data, không báo healthy giả |
+| Public HTTPS → backend HTTP/TLS | Send GET via public domain | 200 on right path, no redirect to internal hostname |
+| **201 + Location** | POST creating committed resource | Location uses public URI; GET on Location reads resource within scope |
+| **Forwarded spoofing** | Client sends fake X-Forwarded-Host/Proto/For | Edge overwrites, backend does not build URLs or identity from fake headers |
+| Missing/invalid bearer token | Send 401/403 from public endpoint | Correct WWW-Authenticate/Problem Details, never forward token to foreign host |
+| Tenant A uses Tenant B's ID | Send GET/PUT with A's JWT | B's data not leaked, even after gateway auth passes |
+| Preflight and cookies | OPTIONS/POST with different Origin | CORS allowlist, Vary, and CSRF policies enforced |
+| Query/encoded path | %2F, duplicate slashes, Unicode, complex queries | Proxy/gateway/Spring agree on one canonical route or reject safely |
+| Oversized header/body | Send input over limits | 413/431/400 per contract, no OOM |
+| Backend returns ETag/Cache-Control | GET/If-Match via gateway | Headers preserved; 412 not turned into 500 |
+| Backend returns 409/429 | Trigger conflict and rate limit | Problem Details, Retry-After not stripped by gateway |
+| One replica fails readiness | Fail node's readiness | Stops receiving new requests after propagation delay |
+| Rolling deploy/drain | Send in-flight requests then shut down | Requests finish within grace or retry safely by operation ID |
+| Gateway timeout after DB commit | Delay response past deadline | Client does not create duplicate order when retrying with same Idempotency-Key |
+| No healthy backends left | Fail all test backends | 503/502 per implementation, alerts and fallback observed |
+| Proxy loses scrape/trace | Block exporter or break propagation | No-data alert fires, not falsely reported healthy |
 
-Mỗi test cần assert **cả response status, headers, body, side effect và telemetry**. Ví dụ với timeout sau COMMIT, chỉ assert “client nhận 504” không đủ: phải kiểm tra DB chỉ có **một logical order**, operation record lưu đúng kết quả và retry cùng key trả đúng outcome.
+Every test should assert **response status, headers, body, side effects, and telemetry**. For example, on a timeout after COMMIT, asserting only "client got 504" is insufficient: verify the DB has only **one logical order**, the operation record stored the correct outcome, and retrying with the same key replays the right outcome.
 
-### 10.2. Test Java cho response Location độc lập Host
+### 10.2. Java Test for Host-Independent Location Response
 
-Đoạn JUnit 5 dưới đây kiểm tra method dựng response của mục 8.3:
+The JUnit 5 test below verifies the response builder from Section 8.3:
 
 ~~~java
 import java.net.URI;
@@ -535,93 +535,93 @@ class OrderHttpResponsesTest {
 }
 ~~~
 
-Test này **chỉ chứng minh builder Location**, chưa chứng minh reverse proxy giữ nguyên header hoặc DB đã COMMIT. Cần end-to-end integration test qua public HTTPS endpoint, có token và fixture dữ liệu, để xác minh **actual Location/Host/CORS/cookie**. Test Spring Security riêng với **MockMvc + spring-security-test** có thể kiểm tra 401/403/scope, nhưng mock JWT **không kiểm chứng chữ ký/issuer/audience thực**; phần đó cần integration test với IdP/JWKS giả lập hoặc test token được ký bằng khóa test.
+This test **only proves the Location builder**, not that the reverse proxy preserves the header or that the DB committed. End-to-end integration tests over the public HTTPS endpoint, with tokens and data fixtures, are needed to verify **actual Location/Host/CORS/cookies**. Standalone Spring Security tests with **MockMvc + spring-security-test** can check 401/403/scopes, but mock JWTs **do not verify real signatures/issuers/audiences**; that requires integration tests against a mock IdP/JWKS or tokens signed with test keys.
 
-Ví dụ kiểm tra bằng HTTP client trên test environment, không thực hiện giao dịch thật:
+Example HTTP client checks on a test environment without executing real transactions:
 
 ~~~bash
-# Chạy với certificate tin cậy của test environment.
+# Run with the trusted certificate of the test environment.
 curl --include --silent --show-error \
   https://api.example.test/v1/health
 
-# Header client giả mạo phải được edge strip/overwrite.
+# Spoofed client headers must be stripped/overwritten by the edge.
 curl --include --silent --show-error \
   -H "X-Forwarded-Host: attacker.invalid" \
   -H "X-Forwarded-Proto: http" \
   https://api.example.test/v1/health
 ~~~
 
-Các lệnh trên chỉ là **mẫu thao tác kiểm thử**; path /v1/health và tên domain cần được cấu hình trong environment test. Việc trả 200 không đủ để kết luận chống Host spoof: cần endpoint test có redirect/Location do Spring dựng, kiểm tra giá trị host/scheme **qua public edge** và kiểm chứng server không tin identity headers giả. Không dùng tùy chọn tắt kiểm tra chứng chỉ để “cho qua TLS”.
+These commands are **illustrative test operations**; the /v1/health path and domain name must be configured in the test environment. Returning 200 is not enough to prove Host-spoofing protection: you need a test endpoint with Spring-built redirects/Locations, verify host/scheme **through the public edge**, and confirm the server ignores spoofed identity headers. Never disable certificate verification to "make TLS pass".
 
-### 10.3. Fault injection đúng thời điểm
+### 10.3. Timed Fault Injection
 
 ~~~text
-TEST A — Failover khi chưa gửi request:
-  Gateway gửi GET vào một node đang lỗi connect;
-  theo policy cho phép retry bounded tới healthy node;
-  assert GET thành công và không vượt retry budget.
+TEST A — Failover before request sent:
+  Gateway sends GET to a node failing connect;
+  per policy allows bounded retry to healthy node;
+  assert GET succeeds within retry budget.
 
-TEST B — POST đã commit nhưng response bị cắt:
-  Service ghi order + idempotency result và COMMIT;
-  proxy cắt response hoặc timeout trước khi client nhận 201;
-  client retry CÙNG key/payload;
-  assert tổng số order = 1, không charge trùng.
+TEST B — POST committed but response cut:
+  Service writes order + idempotency result and COMMITs;
+  proxy cuts response or times out before client gets 201;
+  client retries with SAME key/payload;
+  assert total orders = 1, no duplicate charge.
 
 TEST C — Graceful drain:
-  Đưa node A ra khỏi readiness, giữ một request đang chạy;
-  LB ngừng gửi request mới tới A;
-  A hoàn thành request cũ trong grace (hoặc operation được đối soát).
+  Remove node A from readiness while keeping one request in flight;
+  LB stops routing new requests to A;
+  A finishes the old request within grace (or operation is reconciled).
 
-TEST D — Gateway/DB quá tải:
-  Giới hạn DB connection hoặc cho downstream trả 503;
-  quan sát 502/503/504 theo nơi phát sinh;
-  assert không xuất hiện retry storm và hệ thống hồi phục khi bỏ fault.
+TEST D — Gateway/DB overload:
+  Limit DB connections or have downstream return 503;
+  observe 502/503/504 by origin layer;
+  assert no retry storm occurs and system recovers once fault clears.
 ~~~
 
-Sử dụng fault injection trên hệ **test/staging** có phạm vi rõ, không làm đứt hệ production để thử mà chưa có quy trình an toàn. Các bài test timing nên dùng barrier/proxy fault hooks có thể tái lập; **Thread.sleep** không phải bằng chứng request đã COMMIT hoặc LB đã ngừng route.
+Run fault injection in clearly scoped **test/staging** environments; never break production for testing without safe procedures. Timing tests should use reproducible barriers/proxy fault hooks; **Thread.sleep** is not proof that a request committed or that the LB stopped routing.
 
-## 11. Runbook vận hành khi lỗi xuất hiện ở nhiều tầng
+## 11. Operations Runbook When Failures Span Multiple Layers
 
-Một cảnh báo “API 5xx tăng” phải chỉ đến **dashboard và runbook** phân luồng được theo hop:
+An "API 5xx spike" alert must point to **dashboards and runbooks** that triage by hop:
 
-1. **Xác nhận ảnh hưởng:** bắt đầu từ RPS, error rate, p95/p99 ở public edge; tách 401/403/429 khỏi 5xx và xác định route/region.
-2. **Tìm tầng phát lỗi đầu tiên:** so edge status, gateway upstream status/latency, backend traces và DB/pool metrics. Nếu edge 504 nhưng backend không thấy request, kiểm tra connect/routing; nếu backend tiếp tục sau timeout, kiểm tra commit uncertainty.
-3. **Kiểm tra thay đổi gần nhất:** ingress rule, gateway policy, TLS/secret, route rewrite, deploy version, readiness config, DB migration. Cẩn thận khi rollback nếu schema đã thay đổi không tương thích.
-4. **Giảm tác động:** loại replica không ready, điều chỉnh traffic/canary, hạn retries, tạm dừng workload nền hoặc mở circuit breaker theo policy; không tắt authorization/CSRF/idempotency chỉ để giảm lỗi.
-5. **Đối soát business outcome:** kiểm tra order/operation IDs và outbox/payment statuses sau 502/504; không phát lại lệnh tài chính bằng key mới.
-6. **Xác nhận hồi phục:** giảm 5xx, latency/queue trở lại mức chấp nhận, readiness ổn định, không có backlog/duplicate tăng; cập nhật incident timeline và runbook.
+1. **Confirm impact:** start from RPS, error rate, p95/p99 at the public edge; separate 401/403/429 from 5xx and pinpoint route/region.
+2. **Locate the first failing layer:** compare edge status, gateway upstream status/latency, backend traces, and DB/pool metrics. If edge logs 504 while backend saw no request, check connect/routing; if backend kept running after timeout, check commit uncertainty.
+3. **Check recent changes:** ingress rules, gateway policies, TLS/secrets, route rewrites, deployment versions, readiness configs, DB migrations. Exercise caution rolling back if schemas changed incompatibly.
+4. **Mitigate impact:** take unready replicas out, adjust traffic/canaries, cap retries, pause background workloads, or trip circuit breakers per policy; never disable authorization/CSRF/idempotency just to reduce errors.
+5. **Reconcile business outcomes:** check order/operation IDs and outbox/payment statuses after 502/504; never reissue financial commands under a new key.
+6. **Confirm recovery:** 5xx drops, latency/queues return to acceptable bounds, readiness stabilizes, no rising backlog/duplicates; update incident timeline and runbook.
 
-Runbook nên ghi **owner, escalation, dashboard deep link giữ time range, lệnh kiểm tra an toàn, điều kiện rollback và tiêu chí đóng**. Một response 503 do hết backend khỏe khác 503 do chính ứng dụng chủ động từ chối khi quá tải; nếu thiếu dấu vết **upstream response vs proxy-generated response**, quá trình điều tra sẽ nhầm hướng.
+Runbooks should list **owner, escalation, time-range-preserving dashboard deep links, safe inspection commands, rollback conditions, and closure criteria**. A 503 caused by having zero healthy backends differs from a 503 actively shed by the app under overload; without distinguishing **upstream response vs. proxy-generated response**, investigations head down the wrong path.
 
-## 12. Bài tập: deploy REST API nhiều replica qua gateway
+## 12. Exercise: Multi-Replica REST API Deployment Behind a Gateway
 
-Một hệ thống **Orders API** có bốn Spring Boot replicas trong Kubernetes, gateway dùng JWT và rate limiting, public edge là reverse proxy terminate TLS. Client web dùng session cookie trên BFF, ứng dụng mobile dùng bearer token. POST /v1/orders có **Idempotency-Key**, API trả 201 nếu đơn đã commit hoặc 202 nếu mới tạo operation job bền vững. Sau deploy, khách phản ánh **Location dùng hostname nội bộ**, đôi lúc **504 sau khi vẫn bị trừ tiền**, và một số 403 xảy ra khi canary mới nhận request.
+An **Orders API** system runs four Spring Boot replicas in Kubernetes, a gateway handling JWT and rate limiting, and a reverse proxy public edge terminating TLS. Web clients use session cookies on a BFF; mobile apps use bearer tokens. POST /v1/orders uses **Idempotency-Key**, returning 201 if the order committed or 202 if a durable operation job was created. Post-deploy, users report **Location contains an internal hostname**, occasional **504s where money was still charged**, and scattered 403s when the new canary receives traffic.
 
-Hãy thiết kế và giải thích:
+Design and explain:
 
-1. **Sơ đồ hop và trách nhiệm:** edge, gateway, service LB, Spring API, DB/outbox; xác định ai TLS terminate, ai kiểm JWT và ai kiểm owner/tenant.
-2. **Forwarded headers:** policy strip/overwrite X-Forwarded-* ở public ingress, cơ chế Spring tiêu thụ header và cách chống Host poisoning; xử lý khi có CDN trước edge.
-3. **URI/Location:** public path dùng /v1/orders, gateway rewrite hay preserve; test HTTP cho Location, ETag, Cache-Control và link phân trang.
-4. **Health và rollout:** readiness, liveness, drain/grace, canary 5% và tiêu chí rollback; tránh tự restart cả cụm khi DB hơi chậm.
-5. **Timeout/retry:** budget từ client tới DB, tình huống 504 sau COMMIT, idempotency và reconciliation với PSP.
-6. **Bảo mật:** browser cookie CSRF, mobile bearer audience/scope, mTLS nội bộ, tenant isolation và CORS.
-7. **Kiểm thử:** ít nhất sáu ca qua public endpoint, bao gồm XFF spoof, một node mất readiness, POST response-lost-after-commit, canary auth lỗi, no healthy backend và redirect/cookie.
-8. **Quan sát/runbook:** phân biệt lỗi do edge, gateway và Spring; chọn metric, trace và điều kiện khép incident.
+1. **Hop diagram and responsibilities:** edge, gateway, service LB, Spring API, DB/outbox; identify who terminates TLS, who checks JWT, and who enforces owner/tenant authorization.
+2. **Forwarded headers:** strip/overwrite policy for X-Forwarded-* at public ingress, Spring's header handling mechanism, and Host poisoning prevention; handling a CDN in front of the edge.
+3. **URI/Location:** public path /v1/orders, whether gateway rewrites or preserves; HTTP tests for Location, ETag, Cache-Control, and pagination links.
+4. **Health and rollout:** readiness, liveness, drain/grace, 5% canary, and rollback criteria; avoiding cluster-wide restarts when the DB slows slightly.
+5. **Timeouts/retries:** budget from client to DB, 504-after-COMMIT scenario, idempotency, and PSP reconciliation.
+6. **Security:** browser cookie CSRF, mobile bearer audience/scope, internal mTLS, tenant isolation, and CORS.
+7. **Testing:** at least six test cases via public endpoint, including XFF spoofing, one node losing readiness, POST response-lost-after-commit, canary auth failure, no healthy backends, and redirects/cookies.
+8. **Observability/runbook:** distinguishing edge, gateway, and Spring errors; selecting metrics, traces, and incident closure criteria.
 
-**Gợi ý:** dựng Location **tương đối theo URI public** hoặc dùng trusted public origin, không lấy từ header khách khai. Không retry POST giữa các replica khi chưa có idempotency store bền vững. Canary cần cùng version của public contract, JWT trust config và migration tương thích. **HTTP 504 là outcome chưa rõ đối với client**, không chứng minh payment đã rollback. Web cookie cần CSRF; JWT đã được gateway kiểm vẫn không thay domain authorization ở backend.
+**Hints:** build Location **relative to the public URI** or use a trusted public origin, never client-supplied headers. Never retry POST across replicas without a durable idempotency store. Canaries must share the same public contract version, JWT trust config, and compatible migrations. **HTTP 504 is an unknown outcome to the client**, not proof payment rolled back. Web cookies need CSRF; gateway-validated JWTs still do not replace domain authorization in the backend.
 
-## 13. Checklist và tài liệu tham khảo
+## 13. Checklist and References
 
-- [ ] Có sơ đồ các hop, ai quản lý TLS, route, auth, rate, health và backend ownership.
-- [ ] Header **Forwarded/X-Forwarded-*** chỉ được tin sau trusted ingress strip/overwrite; backend không lộ trực tiếp ra Internet.
-- [ ] Public **scheme/Host/URI/Location/OpenAPI** đồng nhất; rewrite, percent-encoding và query được test.
-- [ ] **401/403/404/409/429/502/503/504** và **Retry-After/WWW-Authenticate** giữ đúng semantics.
-- [ ] **JWT issuer/audience/scope** và domain tenant/owner được kiểm tra; CORS, CSRF và cookie có chính sách riêng.
-- [ ] LB có readiness/drain, thuật toán phù hợp, canary/rollback và cơ chế session/operation bền vững.
-- [ ] Timeout/retry có tổng deadline; POST side effect có idempotency + reconciliation, không coi cancel là rollback.
-- [ ] Gateway cache/rate limit không làm lộ dữ liệu cá nhân hoặc phá read-after-write.
-- [ ] Dashboard/trace nối từ edge tới service/DB; test fault injection trên nhiều replica và public HTTPS.
+- [ ] Documented all hops, plus who owns TLS, routing, auth, rate limiting, health, and backend ownership.
+- [ ] **Forwarded/X-Forwarded-*** headers trusted only after trusted ingress strip/overwrite; backend never directly exposed to the Internet.
+- [ ] Public **scheme/Host/URI/Location/OpenAPI** aligned; rewrites, percent-encoding, and queries tested.
+- [ ] **401/403/404/409/429/502/503/504** and **Retry-After/WWW-Authenticate** preserve proper semantics.
+- [ ] **JWT issuer/audience/scope** and domain tenant/owner enforced; CORS, CSRF, and cookies have distinct policies.
+- [ ] LB configured with readiness/drain, suitable algorithm, canary/rollback, and durable session/operation storage.
+- [ ] Timeouts/retries share an overall deadline; side-effecting POSTs have idempotency + reconciliation, never equating cancellation with rollback.
+- [ ] Gateway cache/rate limit do not leak personal data or break read-after-write.
+- [ ] Dashboards/traces connect edge to service/DB; fault injection tested across multiple replicas and public HTTPS.
 
-Tham khảo: **RFC 9110 HTTP Semantics**, https://www.rfc-editor.org/rfc/rfc9110.html; **RFC 7239 Forwarded HTTP Extension**, https://www.rfc-editor.org/rfc/rfc7239.html; **RFC 9457 Problem Details**, https://www.rfc-editor.org/rfc/rfc9457.html; **W3C Trace Context**, https://www.w3.org/TR/trace-context/; **Spring Boot Using Behind a Proxy**, https://docs.spring.io/spring-boot/reference/how-to/webserver.html; **Spring Security Resource Server**, https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/jwt.html; **Nginx HTTP Proxy Module**, https://nginx.org/en/docs/http/ngx_http_proxy_module.html; **Kubernetes Probes**, https://kubernetes.io/docs/concepts/configuration/liveness-readiness-startup-probes/.
+References: **RFC 9110 HTTP Semantics**, https://www.rfc-editor.org/rfc/rfc9110.html; **RFC 7239 Forwarded HTTP Extension**, https://www.rfc-editor.org/rfc/rfc7239.html; **RFC 9457 Problem Details**, https://www.rfc-editor.org/rfc/rfc9457.html; **W3C Trace Context**, https://www.w3.org/TR/trace-context/; **Spring Boot Using Behind a Proxy**, https://docs.spring.io/spring-boot/reference/how-to/webserver.html; **Spring Security Resource Server**, https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/jwt.html; **Nginx HTTP Proxy Module**, https://nginx.org/en/docs/http/ngx_http_proxy_module.html; **Kubernetes Probes**, https://kubernetes.io/docs/concepts/configuration/liveness-readiness-startup-probes/.
 
-**Kết luận:** Reverse proxy bảo vệ/định tuyến HTTP ở biên, load balancer phân phối tới backend khỏe, còn API gateway áp chính sách API thống nhất; một sản phẩm có thể thực hiện nhiều vai trò. Để REST API vận hành đúng, phải kiểm tra **hợp đồng HTTP và ranh giới bảo mật trên toàn chuỗi**, từ Host/Forwarded tới commit và retry. **Một 201 đúng trong unit test chưa đủ nếu Location, headers, quyền, deadline hoặc idempotency bị phá ở tầng trung gian.**
+**Conclusion:** Reverse proxies protect and route HTTP at the edge, load balancers distribute traffic to healthy backends, and API gateways apply uniform API policies; one product can fulfill multiple roles. For a REST API to operate reliably, you must verify **the HTTP contract and security boundaries across the entire chain**, from Host/Forwarded down to commits and retries. **A passing 201 in a unit test is not enough if Location, headers, permissions, deadlines, or idempotency break at an intermediate layer.**

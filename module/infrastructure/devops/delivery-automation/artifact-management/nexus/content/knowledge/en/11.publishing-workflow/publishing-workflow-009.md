@@ -1,72 +1,72 @@
-# Tránh đồng nhất kho Nexus nội bộ với quy trình xuất bản Maven Central
+# Avoiding Confusion Between an Internal Nexus Repository and the Maven Central Publishing Workflow
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-**Sonatype Nexus Repository** là phần mềm repository manager thường được doanh nghiệp tự vận hành để lưu, phân phối, cache và kiểm soát artifact Maven, npm, Docker cùng nhiều định dạng khác. **Maven Central** là kho công khai cho hệ sinh thái Maven; quy trình **đưa một thư viện mới lên Maven Central** có quy định và hạ tầng publisher riêng. Việc cả hai hệ thống đều liên quan đến tên **Sonatype** và có thể phục vụ các tệp `.jar`/`.pom` không có nghĩa chúng là cùng một endpoint, cơ sở dữ liệu hoặc workflow.
+**Sonatype Nexus Repository** is repository manager software typically self-hosted by enterprises to store, distribute, cache, and control Maven, npm, Docker, and other artifact formats. **Maven Central** is the public repository for the Maven ecosystem; the workflow to **publish a new library to Maven Central** has its own rules and publisher infrastructure. The fact that both systems involve the **Sonatype** name and serve `.jar`/`.pom` files does not make them the same endpoint, database, or workflow.
 
-Bài học thuộc chương **Quy trình xuất bản**, tập trung tránh lỗi kiến trúc sau: “CI đã chạy `mvn deploy` thành công lên `maven-releases` của Nexus nội bộ, nên người dùng bên ngoài chắc chắn tìm thấy thư viện ở Maven Central”. Kết luận đó **sai** trừ khi tổ chức có một **luồng xuất bản Central độc lập**, được cấu hình và xác minh thành công.
+This lesson in the **Publishing Workflow** chapter focuses on preventing a classic architectural error: "CI ran `mvn deploy` successfully to internal Nexus `maven-releases`, so external users will definitely find our library on Maven Central." That conclusion is **false** unless the organization runs an **independent Central publishing flow**, properly configured and verified.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt **Nexus Hosted/Proxy/Group** của tổ chức với **Maven Central Publisher Portal**.
-2. Chỉ ra các yêu cầu **namespace ownership, POM metadata, sources/Javadoc, GPG signatures, checksum và quyền publisher** đối với bản phát hành công khai.
-3. Tách quy trình **publish nội bộ** và **publish công khai**, sử dụng đúng tài khoản, URL và release gate.
-4. Hiểu vai trò của `central-publishing-maven-plugin`, trạng thái `VALIDATED` và `PUBLISHED`, và lý do `BUILD SUCCESS` chưa luôn đồng nghĩa đã công khai.
-5. Thiết kế workflow CI/CD, kiểm soát phiên bản bất biến, kiểm thử consumer, backup/retention và cách xử lý lỗi khi Central từ chối bundle.
+1. Distinguish organizational **Nexus Hosted/Proxy/Group** repositories from the **Maven Central Publisher Portal**.
+2. Identify **namespace ownership, POM metadata, sources/Javadoc, GPG signatures, checksum, and publisher permission** requirements for public releases.
+3. Separate **internal publishing** from **public publishing**, using distinct accounts, URLs, and release gates.
+4. Understand the role of `central-publishing-maven-plugin`, `VALIDATED` and `PUBLISHED` states, and why `BUILD SUCCESS` does not always mean publicly available.
+5. Design CI/CD workflows enforcing immutable versions, consumer tests, backup/retention, and error handling when Central rejects a bundle.
 
-> **Mốc phiên bản:** Bài sử dụng tài liệu Sonatype Central Portal hiện hành được đối chiếu ngày **30/11/2026**. **OSSRH (dịch vụ xuất bản legacy) đã ngừng hoạt động từ 30/06/2025**. Không dùng nguyên hướng dẫn cũ trỏ vào OSSRH/Nexus 2 Staging API mà không kiểm tra dịch vụ tương thích của Central Portal. Tham khảo [OSSRH Sunset](https://central.sonatype.org/publish/publish-maven/).
+> **Version baseline:** This lesson reflects current Sonatype Central Portal documentation verified on **2026-11-30**. **OSSRH (the legacy publishing service) reached end-of-life on 2025-06-30**. Do not follow old guides pointing to OSSRH/Nexus 2 Staging APIs verbatim without verifying Central Portal compatibility services. See [OSSRH Sunset](https://central.sonatype.org/publish/publish-maven/).
 
-## 2. Ba hệ thống thường bị nhầm lẫn
+## 2. Three Systems Commonly Confused
 
-| Khái niệm | Vai trò thực tế | Ai vận hành/quản lý | Ai được publish? | Có tự xuất hiện trên Central? |
+| Concept | Actual role | Who operates/manages | Who can publish? | Appears automatically on Central? |
 |---|---|---|---|---|
-| **Nexus Repository self-hosted** | Quản lý artifact của tổ chức; Maven Hosted/Proxy/Group; npm/Docker registry; RBAC, retention, backup | Đội DevOps của tổ chức | Tài khoản có `add/edit` trên Hosted tương ứng | **Không** |
-| **Maven Central Repository** | Nơi **consumer công khai** tải thư viện Java/JVM đã xuất bản | Hạ tầng Maven Central | Publisher thông qua cổng/dịch vụ được hỗ trợ, không ghi tùy ý vào URL download | Không áp dụng: chính là kho công khai |
-| **Maven Central Publisher Portal** | Đăng ký publisher/namespace, upload bundle, validation, publish/tra cứu deployment | Sonatype Central | Tài khoản thuộc tổ chức, có namespace và quyền; dùng Portal user token | Có, **sau khi publish thành công** |
+| **Self-hosted Nexus Repository** | Manages org artifacts; Maven Hosted/Proxy/Group; npm/Docker registries; RBAC, retention, backups | Organization's DevOps team | Accounts with `add/edit` on corresponding Hosted | **No** |
+| **Maven Central Repository** | Where **public consumers** download published Java/JVM libraries | Maven Central infrastructure | Publishers via supported portal/services; never arbitrary writes to download URLs | N/A: it is the public repository itself |
+| **Maven Central Publisher Portal** | Register publishers/namespaces, upload bundles, validate, publish/query deployments | Sonatype Central | Org-affiliated accounts with namespace and permissions; uses Portal user tokens | Yes, **after publishing succeeds** |
 
-**Sonatype Nexus Repository không phải là Maven Central Portal.** Việc bật plugin, tạo một repository tên `central` hoặc proxy Maven Central trong Nexus cũng không tự cấp quyền publish lên Central. Ngược lại, một artifact đã public ở Maven Central có thể **được Nexus Proxy cache lại**, nhưng đó là luồng **tải về**, không phải xuất bản.
+**Sonatype Nexus Repository is not the Maven Central Portal.** Enabling plugins, creating a repo named `central`, or proxying Maven Central in Nexus never grants Central publishing rights. Conversely, an artifact already public on Maven Central can **be cached by a Nexus Proxy**, yet that is a **download** path, not publishing.
 
-### Hai hướng dữ liệu phải tách biệt
+### Two Data Flows Must Remain Separate
 
 ```mermaid
 flowchart TB
-    BUILD["CI: build, test, tạo POM/JAR"]
-    BUILD --> INTERNAL["Nexus Hosted nội bộ"]
-    INTERNAL --> GROUP["Nexus Group: consumer nội bộ"]
-    CENTRAL_GATE["Public release gate: namespace, metadata, ký số, duyệt"] --> PORTAL["Maven Central Publisher Portal"]
+    BUILD["CI: build, test, create POM/JAR"]
+    BUILD --> INTERNAL["Internal Nexus Hosted"]
+    INTERNAL --> GROUP["Nexus Group: internal consumers"]
+    CENTRAL_GATE["Public release gate: namespace, metadata, signing, approval"] --> PORTAL["Maven Central Publisher Portal"]
     BUILD --> CENTRAL_GATE
     PORTAL --> VALID["Validate bundle"]
-    VALID --> PUB["Publish thành công"]
-    PUB --> CENTRAL["Maven Central public"]
-    CENTRAL --> PROXY["Nexus Proxy cache Maven Central"]
+    VALID --> PUB["Publish succeeds"]
+    PUB --> CENTRAL["Public Maven Central"]
+    CENTRAL --> PROXY["Nexus Proxy caching Maven Central"]
     PROXY --> GROUP
 ```
 
-Đường nội bộ và đường công khai có thể cùng bắt đầu từ **một commit/tag, một bản build và cùng artifact checksum**, nhưng không bắt buộc có cùng credential, chính sách hoặc thời điểm phát hành. Để công khai, phải có **lệnh publish/Portal upload riêng** và chứng cứ trạng thái thành công.
+The internal and public paths can originate from **the same commit/tag, build, and artifact checksums**, yet do not have to share credentials, policies, or release timing. Going public requires an **explicit publish command/Portal upload** and verified completion evidence.
 
-## 3. So sánh yêu cầu của hai quy trình
+## 3. Comparing Requirements of the Two Workflows
 
-| Tiêu chí | Publish Nexus nội bộ | Publish Maven Central |
+| Criterion | Internal Nexus Publish | Maven Central Publish |
 |---|---|---|
-| Mục đích | Chia sẻ artifact theo chính sách công ty | Phân phối artifact cho cộng đồng/consumer công khai |
-| Đích ghi | Maven **Hosted**, ví dụ `/repository/maven-releases/` | Central **Publisher Portal**, plugin hoặc Publisher API/bundle |
-| Xác thực | Nexus local/LDAP/token với quyền theo repository | **Central Portal user token** và quyền namespace thuộc organization |
-| Group ID | Namespace nội bộ do tổ chức quản lý | Namespace **đã xác minh quyền sở hữu** trên Central |
-| Metadata POM | Theo yêu cầu Maven và governance tổ chức | Có các trường **name, description, url, licenses, developers, scm** cùng tọa độ phù hợp |
-| Sources/Javadoc | Theo hợp đồng phát hành nội bộ | Thường **yêu cầu sources và Javadoc JAR** cho packaging không phải `pom` |
-| Chữ ký | Do tổ chức quy định | Cần **GPG/PGP detached signatures `.asc`** cho tệp publish |
-| Checksums | Theo chính sách và công cụ Nexus/Maven | Bundle phải có checksums; Central Publishing Maven Plugin có thể tự sinh |
-| Staging và duyệt | Do pipeline/Hosted/release process nội bộ thiết kế | Portal upload → validation → **manual publish hoặc autoPublish** |
-| Cập nhật cùng version | Hosted có thể cấu hình cho/không cho redeploy | **Release đã public là bất biến**, không thể tùy ý sửa/xóa |
-| SNAPSHOT | Thường dùng Hosted snapshots và cleanup nội bộ | Có **cơ chế snapshot riêng của Portal**, không đồng nhất release public |
-| Retention/backup | Đội vận hành quản lý database/blob store/backup | Publisher không điều khiển blob store/cleanup của Central |
-| Kiểm tra sau publish | Browse/Search/GET Hosted và resolve qua Group | Xác nhận `PUBLISHED` và resolve bằng **public Central URL** |
+| Purpose | Share artifacts under company policy | Distribute artifacts to public community/consumers |
+| Write target | Maven **Hosted**, e.g., `/repository/maven-releases/` | Central **Publisher Portal**, plugin, or Publisher API/bundle |
+| Authentication | Nexus local/LDAP/token with repo privileges | **Central Portal user token** and org namespace permissions |
+| Group ID | Internal namespace managed by org | Namespace with **verified ownership** on Central |
+| POM metadata | Per Maven and internal org governance | Must include **name, description, url, licenses, developers, scm** and valid coordinates |
+| Sources/Javadoc | Per internal release contract | Usually **requires sources and Javadoc JARs** for non-`pom` packaging |
+| Signatures | Defined by org | Requires **detached GPG/PGP `.asc` signatures** for published files |
+| Checksums | Per Nexus/Maven policies and tooling | Bundles require checksums; Central Publishing Maven Plugin can auto-generate |
+| Staging and approval | Designed by internal pipeline/Hosted/release process | Portal upload → validation → **manual publish or autoPublish** |
+| Same-version updates | Hosted can allow or block redeploys | **Published public releases are immutable**, cannot be freely edited/deleted |
+| SNAPSHOT | Typically Hosted snapshots with internal cleanup | Has **Portal-specific snapshot mechanism**, distinct from public releases |
+| Retention/backup | Ops manages database/blob store/backups | Publishers do not control Central blob stores/cleanup |
+| Post-publish check | Browse/Search/GET Hosted and resolve via Group | Confirm `PUBLISHED` and resolve via **public Central URL** |
 
-**Không nhầm quy tắc nghiệp vụ với khả năng kỹ thuật:** Nexus Hosted có thể được cấu hình chặn redeploy để tạo release bất biến giống Central; tuy nhiên điều đó **không biến Hosted thành Central**, và không tự hoàn thành namespace/validation yêu cầu của Central.
+**Do not confuse business rules with technical capabilities:** Nexus Hosted can block redeploys to enforce immutable releases like Central; however, that **does not turn Hosted into Central**, nor satisfy Central's namespace/validation requirements.
 
-## 4. Ví dụ sai: nhầm Maven Deploy Plugin với Central publishing
+## 4. Common Mistake: Confusing Maven Deploy Plugin with Central Publishing
 
-Một POM có `distributionManagement` như sau:
+A POM declares `distributionManagement` as:
 
 ```xml
 <distributionManagement>
@@ -81,59 +81,59 @@ Một POM có `distributionManagement` như sau:
 </distributionManagement>
 ```
 
-Với credentials của **Nexus nội bộ** trong Maven settings và Maven Deploy Plugin, chạy:
+With **internal Nexus** credentials in Maven settings and Maven Deploy Plugin, running:
 
 ```bash
 mvn -B clean deploy
 ```
 
-thường gửi artifact tới Hosted được chọn theo version. Nếu `com.acme.internal:payment-sdk:2.4.0` đã được ghi lên `maven-releases`, developer công ty có thể tải qua `maven-public` **nếu** Group chứa Hosted và role read đúng.
+pushes artifacts to the Hosted repo chosen by version. Once `com.acme.internal:payment-sdk:2.4.0` is written to `maven-releases`, company developers can download it via `maven-public` **if** the Group includes that Hosted repo and read roles permit.
 
-**Những việc lệnh trên không làm:**
+**What the command above does NOT do:**
 
-- Không đăng ký và xác minh namespace `com.acme.internal` trên Central Portal.
-- Không tự tạo **Central user token** hay quyền publisher.
-- Không tự thêm license/SCM/developer metadata được Central yêu cầu.
-- Không mặc nhiên tạo sources, Javadoc, chữ ký GPG hoặc bundle được Central chấp nhận.
-- Không upload deployment lên Central Portal; không có bước `VALIDATED`/`PUBLISHED`.
+- Does not register or verify namespace `com.acme.internal` on Central Portal.
+- Does not create a **Central user token** or publisher permissions.
+- Does not add license/SCM/developer metadata required by Central.
+- Does not automatically produce sources, Javadoc, GPG signatures, or a Central-compliant bundle.
+- Does not upload a deployment to Central Portal; there is no `VALIDATED`/`PUBLISHED` lifecycle.
 
-**Maven Central** cũng có thư viện dùng GAV và Maven repository layout, nhưng **GAV trùng nhau không làm hai kho đồng bộ dữ liệu**. `mavenCentral()` trong Gradle hoặc mặc định Maven Central không thể tìm một artifact chỉ có trong Nexus Hosted riêng tư.
+**Maven Central** also hosts libraries using GAV coordinates and Maven repository layout, yet **matching GAV structures never sync data between two repositories**. `mavenCentral()` in Gradle or default Maven Central cannot find an artifact living only inside a private Nexus Hosted repo.
 
-## 5. Khi nào chọn Nexus nội bộ, khi nào chọn Central?
+## 5. When to Choose Internal Nexus vs. Central
 
-| Nhu cầu | Đích đúng | Lý do |
+| Need | Right target | Rationale |
 |---|---|---|
-| Thư viện private chứa API hoặc hợp đồng riêng của công ty | **Nexus Hosted nội bộ** | Giữ quyền truy cập và dữ liệu trong phạm vi đã duyệt |
-| Snapshot build nhiều lần mỗi ngày cho các service cùng công ty | **Nexus Hosted snapshots** | Cho phép luồng phát triển/cleanup linh hoạt |
-| Cache Maven Central nhằm tăng tốc và kiểm soát dependency | **Nexus Proxy** trỏ tới Central, đọc qua Group | Cache upstream, **không phải publish** |
-| SDK công khai được phép phân phối bên ngoài | **Maven Central Portal** sau review pháp lý/bảo mật | Có thể cho cộng đồng resolve GAV mà không cần VPN/credential Nexus |
-| Bản thử nghiệm của SDK chưa được duyệt public | Nexus staging hoặc cơ chế test deployment phù hợp | Không vô tình public artifact chưa qua phê duyệt |
-| Docker image hoặc npm package | Repository format tương ứng hoặc registry công khai tương ứng | Maven Central **không phải** npm registry hay Docker registry |
+| Private library with proprietary company APIs or contracts | **Internal Nexus Hosted** | Keeps access and data within approved boundaries |
+| Frequent daily snapshot builds for internal services | **Internal Nexus Hosted snapshots** | Enables flexible dev iteration and cleanup |
+| Cache Maven Central to accelerate and govern dependencies | **Nexus Proxy** pointing to Central, read via Group | Upstream caching, **not publishing** |
+| Public SDK cleared for external distribution | **Maven Central Portal** after legal/security review | External users can resolve GAV without VPN/Nexus credentials |
+| Trial SDK build not yet cleared for public release | Nexus staging or appropriate test deployment flow | Avoids accidentally leaking unapproved artifacts publicly |
+| Docker images or npm packages | Corresponding format repository or public registry | Maven Central is **not** an npm or Docker registry |
 
-Quyết định nên ghi trong **release policy** của sản phẩm. Một SDK mã nguồn mở có thể dùng **cả hai**: publish nội bộ cho QA trước, rồi phát hành công khai bằng Portal; những tệp đã được tổ chức chấp thuận mới đi vào bước Central.
+Capture this decision in the product's **release policy**. An open-source SDK may use **both**: publish internally for QA first, then release publicly via Portal so only org-approved builds go to Central.
 
-## 6. Điều kiện trước khi publish Maven Central
+## 6. Prerequisites Before Publishing to Maven Central
 
-### 6.1. Tài khoản, organization và namespace
+### 6.1. Account, Organization, and Namespace
 
-Publisher cần tạo hoặc tham gia organization trên [Central Portal](https://central.sonatype.com/), có quyền trên namespace và **xác minh quyền sử dụng namespace đó**. Trong Maven, namespace gắn với `groupId` hoặc phạm vi nhóm tương ứng, ví dụ `com.acme.sdk`. Portal có các cách xác minh phù hợp loại namespace, như kiểm tra **DNS** hoặc quyền sở hữu nguồn mã/hosting theo tài liệu.
+Publishers must create or join an organization on [Central Portal](https://central.sonatype.com/), hold permissions on the namespace, and **verify namespace ownership**. In Maven, namespaces tie to `groupId` or an owning domain scope such as `com.acme.sdk`. Portal supports verification methods matching namespace type, such as **DNS** checks or source/hosting ownership per documentation.
 
-> Việc đã tạo Maven repository `com.acme.sdk` trong Nexus nội bộ **không chứng minh** tổ chức sở hữu `com.acme.sdk` trên Central. Cũng không được tự chọn tên miền/namespace của người khác để public artifact.
+> Having a Maven repository `com.acme.sdk` in internal Nexus **does not prove** the organization owns `com.acme.sdk` on Central. Nor may you pick someone else's domain/namespace to publish public artifacts.
 
-Các bước quản trị:
+Administrative steps:
 
-1. Xác định sản phẩm và **GAV** sẽ publish công khai.
-2. Xác nhận organization và chủ sở hữu namespace trên Portal.
-3. Thực hiện quy trình [Register a Namespace](https://central.sonatype.org/register/namespace/) và lưu bằng chứng trạng thái verified.
-4. Cấp đúng người/robot account quyền publish namespace cần thiết.
-5. Tạo **Portal user token** cho automation và lưu an toàn trong CI secret store.
-6. Kiểm tra **điều khoản/publisher tier/quota hiện hành** trước khi chạy release có volume lớn hoặc mục đích thương mại.
+1. Identify the product and **GAV** to be published publicly.
+2. Confirm the organization and namespace owner on Portal.
+3. Complete [Register a Namespace](https://central.sonatype.org/register/namespace/) and retain evidence of verified status.
+4. Grant namespace publish permissions to the right humans/bot accounts.
+5. Generate a **Portal user token** for automation and store it safely in the CI secret store.
+6. Review **current terms, publisher tiers, and quotas** before running high-volume or commercial releases.
 
-**Cập nhật chính sách 2026:** tài liệu [Maven Central Publishing Limits](https://central.sonatype.org/publish/maven-central-publishing-limits/) công bố giới hạn theo mức sử dụng và yêu cầu Publisher Pro trong một số trường hợp hoạt động thương mại kể từ **01/10/2026**, bên cạnh các quy định quota. Không suy rằng tài khoản công ty nào cũng đủ điều kiện free; cần xem tình trạng organization, miễn trừ/điều chỉnh đã được duyệt và điều khoản hiện hành. Đây là **điều kiện phát hành Central**, không phải yêu cầu trả phí để vận hành Nexus Hosted riêng.
+**2026 policy update:** [Maven Central Publishing Limits](https://central.sonatype.org/publish/maven-central-publishing-limits/) announces usage limits and Publisher Pro requirements for certain commercial activities effective **2026-10-01**, alongside quota policies. Do not assume every corporate account qualifies for free tier; check organization status, approved exemptions/adjustments, and current terms. These are **Central publishing terms**, not paid requirements for running your own self-hosted Nexus.
 
-### 6.2. Tọa độ, version và POM metadata
+### 6.2. Coordinates, Version, and POM Metadata
 
-Một **release** có tọa độ:
+A **release** has coordinates:
 
 ```text
 groupId:    com.acme.sdk
@@ -141,7 +141,7 @@ artifactId: payment-client
 version:    1.0.0
 ```
 
-Không dùng `1.0.0-SNAPSHOT` như một **release final** trên Central: snapshot có cơ chế riêng. POM public cần thông tin truy vết tối thiểu như:
+Do not use `1.0.0-SNAPSHOT` as a **final release** on Central: snapshots use a separate mechanism. Public POMs need minimal traceability fields like:
 
 ```xml
 <project xmlns="http://maven.apache.org/POM/4.0.0">
@@ -152,7 +152,7 @@ Không dùng `1.0.0-SNAPSHOT` như một **release final** trên Central: snapsh
   <packaging>jar</packaging>
 
   <name>Payment Client SDK</name>
-  <description>SDK ví dụ dành cho tích hợp dịch vụ thanh toán.</description>
+  <description>Example SDK for payment service integration.</description>
   <url>https://github.com/example-org/payment-client</url>
 
   <licenses>
@@ -175,13 +175,13 @@ Không dùng `1.0.0-SNAPSHOT` như một **release final** trên Central: snapsh
 </project>
 ```
 
-**Tất cả tên/URL/giấy phép trong ví dụ đều giả định**, không phải chứng nhận pháp lý cho bất kỳ dự án nào. Chỉ khai báo giấy phép phân phối mà tổ chức **thực sự có quyền cấp**; public POM không được nhúng link repository nội bộ bị lộ bí mật hay tài khoản cá nhân không được phép công bố. Kiểm tra parent POM/BOM và dependency graph để người tiêu thụ bên ngoài có thể resolve mà không cần VPN.
+**All names/URLs/licenses in this example are synthetic**, not legal advice for any project. Declare only distribution licenses the organization is **actually authorized to grant**; public POMs must never embed private internal repo links exposing secrets or unauthorized personal accounts. Check parent POMs/BOMs and the dependency graph so external consumers can resolve everything without a VPN.
 
-Theo [Central Publishing Requirements](https://central.sonatype.org/publish/requirements/), ngoài GAV còn cần `name`, `description`, `url`, `licenses`, `developers` và `scm`; việc một bản publish nội bộ chỉ có ba trường GAV và JAR đã được Nexus chấp nhận **chưa bảo đảm vượt qua validation của Central**.
+Per [Central Publishing Requirements](https://central.sonatype.org/publish/requirements/), beyond GAV you need `name`, `description`, `url`, `licenses`, `developers`, and `scm`; an internal publish with only GAV and JAR accepted by Nexus **is not guaranteed to pass Central validation**.
 
-### 6.3. Tệp đính kèm bắt buộc
+### 6.3. Required Accompanying Files
 
-Với thư viện `packaging=jar`, tập tin điển hình là:
+For a `packaging=jar` library, typical files include:
 
 ```text
 payment-client-1.0.0.pom
@@ -192,69 +192,69 @@ payment-client-1.0.0.pom.asc
 payment-client-1.0.0.jar.asc
 payment-client-1.0.0-sources.jar.asc
 payment-client-1.0.0-javadoc.jar.asc
-<các checksum bắt buộc cho từng file theo quy định>
+<required checksums for each file per specification>
 ```
 
-Central yêu cầu **sources và Javadoc JAR cho project có packaging khác `pom`**. Tài liệu Central cho phép *placeholder JAR* trong một số trường hợp không thể cung cấp mã nguồn/Javadoc, nhưng đây là ngoại lệ để đáp ứng validation, **không phải** thực hành tốt nếu SDK công khai có thể tạo tài liệu thực. Chỉ dùng nếu phù hợp chính sách, lý do rõ ràng và nội dung không đánh lừa consumer.
+Central requires **sources and Javadoc JARs for projects whose packaging is not `pom`**. Central docs allow *placeholder JARs* in special cases where sources/Javadoc cannot be provided, yet that is a validation workaround—**not** good practice when a public SDK can generate real docs. Use placeholders only if policy permits, with clear justification and non-misleading content.
 
-Central cũng yêu cầu **detached GPG/PGP signatures `.asc`** cho tệp publish và checksum. Tài liệu Requirements nêu `.md5`/`.sha1` là checksum bắt buộc, `.sha256`/`.sha512` được hỗ trợ; **Central Publishing Maven Plugin có thể tự sinh checksums**. Lưu ý SHA-1/MD5 trong yêu cầu tương thích repository **không có nghĩa nên dùng chúng làm cơ sở bảo mật duy nhất**; CI vẫn nên lưu SHA-256 và thông tin provenance riêng.
+Central also requires **detached GPG/PGP `.asc` signatures** for published files and checksums. Requirements specify `.md5`/`.sha1` as mandatory checksums, with `.sha256`/`.sha512` supported; **Central Publishing Maven Plugin can generate checksums automatically**. Note that SHA-1/MD5 for repository compatibility **should not serve as your sole security baseline**; CI should still record SHA-256 and provenance independently.
 
-**Ký số không tự phát sinh vì upload vào Nexus Hosted.** Key GPG, passphrase, owner và hoạt động ký phải được quản lý theo quy trình phát hành public; không commit private key hay passphrase vào POM/Git. Tham khảo [GPG for Central](https://central.sonatype.org/publish/requirements/gpg/).
+**Signatures are not generated automatically simply by uploading to Nexus Hosted.** GPG keys, passphrases, ownership, and signing must be managed under your public release workflow; never commit private keys or passphrases to POM/Git. See [GPG for Central](https://central.sonatype.org/publish/requirements/gpg/).
 
-## 7. Quy trình xuất bản qua Central Publisher Portal
+## 7. Publishing Workflow via Central Publisher Portal
 
-Một quy trình hiện đại có các giai đoạn riêng biệt:
+A modern workflow has distinct stages:
 
 ```mermaid
 flowchart TD
-    A["Publisher sở hữu verified namespace"] --> B["Build, test, tạo POM/JAR/sources/Javadoc"]
-    B --> C["Ký GPG và kiểm tra metadata"]
-    C --> D["Tạo bundle đúng Maven repository layout"]
-    D --> E["Upload qua Central Portal/Plugin/API"]
-    E --> F["Portal validate deployment"]
-    F --> G{"Validation đạt?"}
-    G -->|Không| H["FAILED: sửa bundle và upload deployment mới"]
-    G -->|Có| I["VALIDATED"]
+    A["Publisher owns verified namespace"] --> B["Build, test, produce POM/JAR/sources/Javadoc"]
+    B --> C["GPG sign and verify metadata"]
+    C --> D["Assemble bundle with Maven repository layout"]
+    D --> E["Upload via Central Portal/Plugin/API"]
+    E --> F["Portal validates deployment"]
+    F --> G{"Validation passed?"}
+    G -->|No| H["FAILED: fix bundle and upload new deployment"]
+    G -->|Yes| I["VALIDATED"]
     I --> J{"autoPublish?"}
-    J -->|Không| K["Người có quyền chọn Publish"]
-    J -->|Có| L["Portal bắt đầu publishing"]
+    J -->|No| K["Authorized user clicks Publish"]
+    J -->|Yes| L["Portal begins publishing"]
     K --> L
-    L --> M["PUBLISHED trên Maven Central"]
-    M --> N["Consumer kiểm thử tải public"]
+    L --> M["PUBLISHED on Maven Central"]
+    M --> N["Consumer tests public download"]
 ```
 
-Central Portal cung cấp các cách upload như **Central Publishing Maven Plugin**, **Publisher API** hoặc **bundle được tạo riêng**. Đây là các cách khác nhau để gửi nội dung cho **cùng một quy trình validation/publish**, không phải lời mời tùy ý PUT JAR vào URL download `repo1.maven.org`.
+Central Portal supports uploading via **Central Publishing Maven Plugin**, **Publisher API**, or **custom-built bundles**. These are simply different channels feeding **the same validation/publish pipeline**, never an invitation to arbitrarily PUT JARs onto download URL `repo1.maven.org`.
 
-### 7.1. Các trạng thái cần phân biệt
+### 7.1. States to Distinguish
 
-| Trạng thái Portal | Ý nghĩa | CI có được xem là phát hành công khai hoàn tất? |
+| Portal status | Meaning | Can CI treat public release as complete? |
 |---|---|---|
-| `PENDING` | Bundle đã được nhận, chờ xử lý | **Không** |
-| `VALIDATING` | Đang chạy các quy tắc kiểm tra | **Không** |
-| `FAILED` | Bundle không đạt validation hoặc publishing lỗi | **Không**; đọc lỗi rồi sửa và upload lại |
-| `VALIDATED` | Đã đạt kiểm tra, **chưa chắc đã public** | **Không**, nếu dùng manual publish |
-| `PUBLISHING` | Portal đang đưa nội dung sang Central | **Chưa**; tiếp tục theo dõi |
-| `PUBLISHED` | Portal xác nhận đã xuất bản tới Maven Central | Đạt bước phía publisher; vẫn nên smoke test tải public |
+| `PENDING` | Bundle received, queued for processing | **No** |
+| `VALIDATING` | Running validation rules | **No** |
+| `FAILED` | Bundle failed validation or publishing errored | **No**; read errors, fix, and re-upload |
+| `VALIDATED` | Passed checks, **not necessarily public yet** | **No**, when using manual publish |
+| `PUBLISHING` | Portal transferring content to Central | **Not yet**; continue monitoring |
+| `PUBLISHED` | Portal confirmed published to Maven Central | Publisher step complete; still run public download smoke test |
 
-Đây là các trạng thái trong [Publisher API](https://central.sonatype.org/publish/publish-portal-api/) của Central Portal. **Không đánh đồng `mvn deploy` ra `BUILD SUCCESS` với `PUBLISHED`**. Với cấu hình upload/validate rồi chờ người duyệt, lệnh Maven có thể thành công trong khi artifact vẫn chưa phát hành công khai.
+These are the states in Central Portal's [Publisher API](https://central.sonatype.org/publish/publish-portal-api/). **Never equate `mvn deploy` printing `BUILD SUCCESS` with `PUBLISHED`.** When configured to upload/validate and await human approval, Maven can exit cleanly while the artifact is still not publicly released.
 
-### 7.2. Manual publish và autoPublish
+### 7.2. Manual Publish vs. `autoPublish`
 
-**Manual publish** phù hợp dự án phải có bước phê duyệt release note/pháp lý, kiểm thử bundle hoặc xem kết quả validation trước khi công khai. **Auto publish** phù hợp pipeline đã tự động hóa các gate bắt buộc; khi validation đạt, Portal tự thực hiện publish.
+**Manual publish** suits projects needing legal/release-note sign-off, bundle inspection, or reviewing validation results before going public. **Auto publish** suits pipelines where all required gates are already automated; once validated, Portal publishes automatically.
 
-| Cấu hình | Khi validation đạt | Hành động tiếp theo |
+| Setting | When validation passes | Next action |
 |---|---|---|
-| `autoPublish=false` (mặc định của plugin hiện hành) | Deployment dừng ở `VALIDATED` | Người có quyền chọn **Publish** trên Portal hoặc gọi API phù hợp |
-| `autoPublish=true` | Portal tiếp tục publish | CI nên đợi `PUBLISHED` và kiểm thử public resolution |
-| `autoPublish=true` và `waitUntil=published` | Maven plugin có thể chờ đến khi Portal xác nhận trạng thái published | Kiểm tra exit code, deployment ID và public URL |
+| `autoPublish=false` (current plugin default) | Deployment pauses at `VALIDATED` | Authorized user clicks **Publish** in Portal or calls API |
+| `autoPublish=true` | Portal proceeds to publish | CI should wait for `PUBLISHED` and verify public resolution |
+| `autoPublish=true` and `waitUntil=published` | Maven plugin waits until Portal confirms published status | Check exit code, deployment ID, and public URL |
 
-`waitUntil=validated` là mặc định trong tài liệu plugin hiện hành. Nếu chỉ chờ validated, phần **manual approval** vẫn còn, hoặc nếu bật autoPublish, quá trình publish có thể chưa kết thúc khi lệnh trở về. Không tự coi timeout poll, lỗi mạng và validation failure là cùng một nguyên nhân.
+`waitUntil=validated` is the default in current plugin docs. Waiting only until validated leaves **manual approval** pending—or even with `autoPublish` enabled, publishing may still be in flight when the command exits. Never conflate polling timeouts, network errors, and validation failures as the same root cause.
 
-## 8. Ví dụ cấu hình Maven Central Publishing Plugin
+## 8. Example Maven Central Publishing Plugin Configuration
 
-Tài liệu chính thức [Publishing by Using the Maven Plugin](https://central.sonatype.org/publish/publish-portal-maven/) hướng dẫn plugin **`org.sonatype.central:central-publishing-maven-plugin`**.
+Official docs [Publishing by Using the Maven Plugin](https://central.sonatype.org/publish/publish-portal-maven/) cover **`org.sonatype.central:central-publishing-maven-plugin`**.
 
-Ví dụ cấu hình đặt trong POM **của luồng xuất bản Central**:
+Example configuration placed in the POM **for the Central publishing flow**:
 
 ```xml
 <build>
@@ -274,13 +274,13 @@ Ví dụ cấu hình đặt trong POM **của luồng xuất bản Central**:
 </build>
 ```
 
-**`0.12.0`** là phiên bản công bố ngày **13/10/2026** trong release notes của plugin tại thời điểm biên soạn. Đây là cấu hình minh họa, không phải chỉ định nâng cấp mù quáng. Trước khi dùng, kiểm tra Maven version, plugin compatibility, chính sách artifact trust và tài liệu mới nhất. Plugin hiện công bố vấn đề tương thích riêng với Maven 4; không giả định mọi thế hệ Maven được hỗ trợ.
+**`0.12.0`** was the version released on **2026-10-13** in plugin release notes at time of writing. This is an illustrative config, not a mandate to upgrade blindly. Before adopting, verify Maven version, plugin compatibility, artifact trust policies, and latest docs. The plugin notes specific Maven 4 compatibility issues; do not assume every Maven generation is supported.
 
-`<extensions>true</extensions>` cho phép plugin tích hợp vào vòng đời Maven `deploy` và chuẩn bị bundle cho Central. **Plugin không tự tạo đầy đủ mọi điều kiện bắt buộc**; source JAR, Javadoc JAR, POM metadata và chữ ký GPG vẫn phải được build/configure. Checksums có thể được plugin sinh tự động khi bundling.
+`<extensions>true</extensions>` hooks the plugin into the Maven `deploy` lifecycle to assemble bundles for Central. **The plugin does not satisfy all prerequisites on its own**; sources JAR, Javadoc JAR, POM metadata, and GPG signatures still require proper build/config. Checksums can be auto-generated by the plugin during bundling.
 
-### 8.1. Token Central trong Maven settings
+### 8.1. Central Token in Maven Settings
 
-Central Portal tạo một **user token** gồm token username và token password. Cấu hình server ID **`central`** khớp `publishingServerId`:
+Central Portal generates a **user token** consisting of token username and token password. Configure server ID **`central`** matching `publishingServerId`:
 
 ```xml
 <settings xmlns="http://maven.apache.org/SETTINGS/1.2.0">
@@ -294,19 +294,19 @@ Central Portal tạo một **user token** gồm token username và token passwor
 </settings>
 ```
 
-Đây là **cú pháp đọc biến môi trường của Maven**, không phải chỗ đặt thông tin thật trong Git. Tổ chức nên cấp hai biến từ vault/CI secrets, giới hạn quyền đọc ở release job, đảm bảo password không xuất hiện trong `set -x`, command line, build logs, artifacts hoặc public build scan. Token Central **khác** username/password của Nexus Hosted nội bộ; không nên dùng chung hoặc sao chép token cho hai hệ thống.
+This is **Maven's environment-variable interpolation syntax**, never a place for real secrets in Git. Supply both variables from a vault/CI secrets, restrict read access to release jobs, and ensure passwords never surface in `set -x`, command lines, build logs, artifacts, or public build scans. Central tokens are **distinct** from internal Nexus Hosted credentials; never share or copy tokens across the two systems.
 
-Trong CI đã được duyệt, một lệnh như:
+In an approved CI job, a command such as:
 
 ```bash
 mvn -B -s ./ci-settings.xml clean deploy
 ```
 
-có thể tạo bundle và upload qua plugin đã cấu hình. Đừng chạy lệnh thật khi chưa phê duyệt đích public; với `autoPublish=false`, ghi nhận **deployment ID** và tiếp tục bước review/Publish. Nếu dùng bản plugin mới có tùy chọn `skipUpload=true`, có thể **chỉ tạo bundle** để kiểm tra trước mà chưa upload, nhưng vẫn phải xem semantics tùy chọn của phiên bản được dùng.
+assembles and uploads the bundle via the configured plugin. Do not run real uploads before public-target approval; with `autoPublish=false`, record the **deployment ID** and proceed to review/Publish. Newer plugin releases with `skipUpload=true` can **build the bundle locally** for inspection without uploading, though always verify flag semantics for your version.
 
-### 8.2. Build và attach sources/Javadoc trước upload
+### 8.2. Build and Attach Sources/Javadoc Before Upload
 
-Ví dụ cấu hình Maven plugin trong producer:
+Example Maven plugin config in the producer:
 
 ```xml
 <plugin>
@@ -336,9 +336,9 @@ Ví dụ cấu hình Maven plugin trong producer:
 </plugin>
 ```
 
-Hai đoạn `<plugin>` trên là **fragment để đặt trong `build/plugins`**, không phải POM độc lập. Đội ngũ cần thêm cấu hình **GPG signing** hợp lệ (ví dụ Maven GPG Plugin được tổ chức phê duyệt, gắn vào phase thích hợp), rồi xác minh tất cả file `.asc`. Không giả định Central Publishing Plugin tạo chữ ký thay cho nhà phát hành.
+Both `<plugin>` blocks are **fragments to place inside `build/plugins`**, not standalone POMs. Teams must add valid **GPG signing** config (e.g., an org-approved Maven GPG Plugin bound to an appropriate phase) and verify every `.asc` file. Never assume the Central Publishing Plugin signs artifacts for the publisher.
 
-Ví dụ kiểm kê sau build:
+Example post-build inventory:
 
 ```text
 payment-client-1.0.0.pom
@@ -351,11 +351,11 @@ payment-client-1.0.0-sources.jar.asc
 payment-client-1.0.0-javadoc.jar.asc
 ```
 
-**Không hardcode passphrase/key** vào pom.xml. Sử dụng CI secret integration và key management được duyệt; giới hạn log, tăng cường quyền trên runner và xoay khóa khi xảy ra sự cố. Kiểm tra chữ ký trên **bytes của file thực tế** chứ không chỉ đếm extension `.asc`.
+**Never hardcode passphrases/keys** in `pom.xml`. Use CI secret integration and approved key management; restrict logs, harden runners, and rotate keys on incidents. Verify signatures against **actual file bytes**, not just counting `.asc` extensions.
 
-## 9. Bundle upload và Publisher API: không phải Nexus REST API
+## 9. Bundle Upload and Publisher API: Not the Nexus REST API
 
-Với Maven Central, bundle có thể chứa các tệp đúng **Maven Repository Layout** trong ZIP:
+For Maven Central, bundles package files following **Maven Repository Layout** inside a ZIP:
 
 ```text
 central-bundle.zip
@@ -375,94 +375,94 @@ central-bundle.zip
                     └── ... checksum files ...
 ```
 
-Nguồn tham khảo: [Publishing by Uploading a Bundle](https://central.sonatype.org/publish/publish-portal-upload/). **ZIP phải chứa cấu trúc bên trong chuẩn**; zip một thư mục `target/` với tên tệp ngẫu nhiên mà không theo Maven layout sẽ không tự biến thành release hợp lệ.
+Reference: [Publishing by Uploading a Bundle](https://central.sonatype.org/publish/publish-portal-upload/). **The ZIP must contain the exact internal directory layout**; zipping a `target/` folder with arbitrary filenames without Maven layout will not yield a valid release.
 
-Các thành phần thường có trong Publisher API:
+Common actions in the Publisher API:
 
-| Hành động | Ý nghĩa | Khác biệt với Nexus self-hosted |
+| Action | Meaning | Difference from self-hosted Nexus |
 |---|---|---|
-| `upload` | Nhận bundle và tạo một deployment | Không phải PUT JAR qua `/repository/maven-releases/...` |
-| `status` | Truy vấn trạng thái theo deployment ID | Không phải Search API liệt kê component trong Nexus |
-| `publish` | Phát hành deployment đã `VALIDATED` | Không phải chuyển Group member hay bật Hosted |
-| `drop` | Bỏ deployment chưa public theo quy trình hỗ trợ | Không phải xóa một phiên bản đã công khai trên Maven Central |
+| `upload` | Accepts a bundle and creates a deployment | Not a PUT of a JAR to `/repository/maven-releases/...` |
+| `status` | Queries status by deployment ID | Not Nexus Search API listing components |
+| `publish` | Releases a `VALIDATED` deployment | Not adding a Group member or enabling a Hosted repo |
+| `drop` | Discards an unpublished deployment per supported flow | Not deleting a publicly published version on Maven Central |
 
-Tham khảo [Publisher API](https://central.sonatype.org/publish/publish-portal-api/) để lấy **HTTP method, URL, trường query và header token chính xác**. Không dùng endpoint `/service/rest/v1/components` hoặc `/service/rest/v1/search/assets` của Nexus nội bộ làm API public Central: chúng là API quản lý của **sản phẩm khác**.
+Check [Publisher API](https://central.sonatype.org/publish/publish-portal-api/) for exact **HTTP methods, URLs, query parameters, and auth token headers**. Never point `/service/rest/v1/components` or `/service/rest/v1/search/assets` from internal Nexus at public Central: those are management APIs for a **different product**.
 
-Với API upload, thường cần truyền **Portal user token** dưới dạng header auth được quy định. Khi tự động hóa, dùng thư viện/secret management để tạo header mà không in giá trị trong log. Tránh ví dụ đặt Basic/Bearer token nguyên văn trong câu lệnh, nơi process list hay tracing có thể làm lộ nó.
+API uploads normally require passing the **Portal user token** in a specified auth header. When automating, construct headers via libraries/secret managers without printing values in logs. Avoid embedding literal Basic/Bearer tokens on command lines where process lists or tracing could expose them.
 
-### 9.1. Vì sao không cấu hình "Nexus Proxy → Maven Central" để publish ngược?
+### 9.1. Why Not Configure "Nexus Proxy → Maven Central" to Publish Upstream?
 
-Maven Proxy của Nexus dùng để **fetch/cache từ upstream**, không phải kênh ghi ngược lên Maven Central. Maven Group tập hợp URL đọc. Cả hai loại kho này không giải quyết namespace verification, GPG signing hay Portal validation. Muốn publish công khai, phải kích hoạt **nhánh release Central** một cách rõ ràng.
+Nexus Maven Proxies **fetch/cache from upstream**; they are not reverse-write channels to Maven Central. Maven Groups aggregate read URLs. Neither repository type handles namespace verification, GPG signing, or Portal validation. Publishing publicly requires explicitly triggering the **Central release branch**.
 
-### 9.2. OSSRH compatibility service và Gradle
+### 9.2. OSSRH Compatibility Service and Gradle
 
-**OSSRH đã ngừng hoạt động ngày 30/06/2025.** Central có một **OSSRH Staging API compatibility service** để hỗ trợ migration của một số công cụ cũ, nhưng đó là một **điểm đến/cơ chế tương thích của Portal**, không phải OSSRH cũ và không phải Nexus Hosted của tổ chức.
+**OSSRH shut down on 2025-06-30.** Central offers an **OSSRH Staging API compatibility service** to aid migration of older tools, yet that is a **Portal endpoint/compatibility layer**, not legacy OSSRH and not your internal Nexus Hosted repo.
 
-Đối với **Gradle**, tài liệu [Publishing by Using a Gradle Plugin](https://central.sonatype.org/publish/publish-portal-gradle/) tại thời điểm biên soạn cho biết **chưa có plugin Gradle chính thức do Sonatype cung cấp cho Central Portal**. Có các lựa chọn cộng đồng, **JReleaser**, OSSRH compatibility service hoặc tự tạo/upload bundle; mỗi lựa chọn có cấu hình/giới hạn khác nhau, cần review kỹ. **Gradle `maven-publish` trỏ vào Nexus Hosted nội bộ không tự trở thành một Central publisher.**
+For **Gradle**, [Publishing by Using a Gradle Plugin](https://central.sonatype.org/publish/publish-portal-gradle/) noted at time of writing that **Sonatype provides no official Gradle plugin for Central Portal**. Options include community plugins, **JReleaser**, the OSSRH compatibility service, or assembling/uploading bundles; each carries distinct configurations and limitations requiring careful review. **Gradle `maven-publish` pointing to internal Nexus Hosted never becomes a Central publisher on its own.**
 
-Lưu ý khi chuyển từ hệ thống cũ: plugin `nexus-staging-maven-plugin` và hướng dẫn gọi `nexus-staging:release` được viết cho OSSRH/Nexus 2 legacy có thể không tương thích nguyên trạng với Portal. Phải dùng tài liệu migration hiện hành, user token mới và endpoint mới.
+Migration note: the legacy `nexus-staging-maven-plugin` and guides calling `nexus-staging:release` were built for OSSRH/Nexus 2 and may not work unmodified with Portal. Follow current migration docs, new user tokens, and new endpoints.
 
-## 10. Phân biệt release với SNAPSHOT ở Central và Nexus
+## 10. Distinguishing Releases from SNAPSHOTs in Central and Nexus
 
-| Mục | Nexus Hosted riêng | Central Portal / Maven Central |
+| Item | Private Nexus Hosted | Central Portal / Maven Central |
 |---|---|---|
-| `1.0.0` release | Có thể áp chính sách no-redeploy và retention riêng | Bản đã `PUBLISHED` được **coi là bất biến**, không tự sửa/xóa |
-| `1.1.0-SNAPSHOT` | Có thể publish nhiều lần vào Hosted snapshots | Có dịch vụ snapshots riêng, **không cùng điều kiện release public** |
-| Metadata | Nexus tạo/phục vụ metadata Maven tùy Hosted/Proxy | Snapshot metadata theo luồng snapshot của Portal |
-| Cleanup | Do đội vận hành quyết định | Snapshot có retention riêng do Central quản lý |
-| Kiểm thử trước public release | Hosted staging nội bộ, kiểm thử consumer | Portal có khả năng thử các validated deployment trước khi publish |
+| `1.0.0` release | Can enforce no-redeploy and custom retention | `PUBLISHED` builds are **immutable**, cannot be arbitrarily edited/deleted |
+| `1.1.0-SNAPSHOT` | Can publish repeatedly to Hosted snapshots | Separate snapshots service, **not identical to public release terms** |
+| Metadata | Nexus generates/serves Maven metadata per Hosted/Proxy | Snapshot metadata follows Portal's snapshot flow |
+| Cleanup | Managed by ops team | Snapshots follow Central-managed retention |
+| Pre-public testing | Internal Hosted staging, consumer tests | Portal supports testing validated deployments before publishing |
 
-Trong [Central Portal SNAPSHOTs](https://central.sonatype.org/publish/publish-portal-snapshots/), phiên bản `-SNAPSHOT` không đi qua validation release tương tự bản final và có chính sách dọn sau thời gian nhất định (tài liệu hiện ghi **90 ngày**). Tính năng publish snapshot cần được **bật cho namespace**. Central Publishing Maven Plugin từ **0.7.0** có hỗ trợ snapshots, và có thể tôn trọng cấu hình `distributionManagement` cho snapshot riêng. **Đừng nhầm một snapshot nằm trong Nexus Hosted với snapshot đã được upload lên Central.**
+Per [Central Portal SNAPSHOTs](https://central.sonatype.org/publish/publish-portal-snapshots/), `-SNAPSHOT` versions bypass release validation and follow time-limited retention (current docs state **90 days**). Snapshot publishing must be **enabled per namespace**. Central Publishing Maven Plugin **0.7.0+** supports snapshots and respects separate snapshot `distributionManagement` configs. **Never confuse a snapshot sitting in Nexus Hosted with a snapshot uploaded to Central.**
 
-**Nguyên tắc release version:** `1.0.0` đã public phải được xem là bất biến. Nếu sửa bug, tạo `1.0.1` hoặc phiên bản tiếp theo theo quy tắc version. Không xóa/tải lại `1.0.0` chỉ vì pipeline phát hiện thiếu file sau phát hành; xử lý qua cơ chế remediation được Central hỗ trợ nếu thuộc tình huống đặc biệt.
+**Release version rule:** once `1.0.0` is public, treat it as immutable. For bug fixes, publish `1.0.1` or the next version per versioning rules. Never delete/re-upload `1.0.0` just because the pipeline noticed a missing file post-release; use Central-supported remediation in exceptional cases.
 
-## 11. Tách hai pipeline ngay cả khi dùng chung codebase
+## 11. Separating Two Pipelines Even on a Shared Codebase
 
-Một mô hình CI/CD an toàn:
+A safe CI/CD model:
 
-| Stage | Nội bộ | Công khai |
+| Stage | Internal | Public |
 |---|---|---|
-| Build/test | Build từ commit/tag đã xác minh; unit/integration tests | Tái sử dụng build artifact có kiểm soát hoặc rebuild tái lập |
-| Chuẩn bị artifact | POM/JAR và tệp theo policy doanh nghiệp | POM public metadata, sources, Javadoc, signatures và checksums theo Central |
-| Kiểm tra bảo mật/pháp lý | SAST/SCA, dependency license và secrets theo dữ liệu nội bộ | **Kiểm tra được phép công khai** source/Javadoc, license, dependency, API |
-| Đích upload | Nexus Maven Hosted nội bộ | Central Portal qua Maven plugin/API/bundle |
-| Credentials | Nexus service account chỉ có quyền Hosted | Portal token đúng namespace, phạm vi release |
-| Quy trình duyệt | Change approval và release gate của tổ chức | Central validation và manual/auto publish theo policy |
-| Xác minh | Search/Get Hosted + Maven consumer qua Group | `PUBLISHED` và Maven consumer tải từ public Central URL |
-| Giữ dữ liệu | Cleanup/retention/backup của Nexus | Chính sách lưu trữ công khai và bất biến của Central |
+| Build/test | Build from verified commit/tag; unit/integration tests | Controlled artifact reuse or reproducible rebuild |
+| Artifact prep | POM/JAR and files per enterprise policy | Public POM metadata, sources, Javadoc, signatures, and checksums per Central |
+| Security/legal checks | SAST/SCA, dependency licenses, secrets against internal rules | **Public-clearance checks** on source/Javadoc, licenses, dependencies, APIs |
+| Upload target | Internal Nexus Maven Hosted | Central Portal via Maven plugin/API/bundle |
+| Credentials | Nexus service account scoped to Hosted only | Portal token scoped to namespace, release only |
+| Approval workflow | Internal change approval and release gates | Central validation and manual/auto publish per policy |
+| Verification | Search/Get Hosted + Maven consumer via Group | `PUBLISHED` and Maven consumer resolving from public Central URL |
+| Data retention | Nexus cleanup/retention/backups | Central's public storage and immutability rules |
 
-**Tách bí mật:** hạn chế Central token và GPG private key cho job release công khai với branch/tag protection, manual approval khi cần, runner cô lập và quyền tài khoản thấp nhất có thể. Không cấp Central token cho job của mọi pull request hay đặt cùng secret với Nexus service account.
+**Separate secrets:** restrict Central tokens and GPG private keys to public-release jobs with branch/tag protections, manual approvals where needed, isolated runners, and least-privilege accounts. Never grant Central tokens to arbitrary pull request jobs or share secrets with Nexus service accounts.
 
-### 11.1. Luồng đề xuất cho một SDK có cả internal và public release
+### 11.1. Recommended Flow for an SDK with Both Internal and Public Releases
 
-1. **Build candidate:** tạo binary từ commit/tag, ghi SHA-256 và build provenance; chạy test.
-2. **Internal publish:** đưa candidate vào Nexus Hosted staging/internal; consumer và QA tải qua Group.
-3. **Public readiness review:** kiểm tra namespace verified, metadata public, license, sources/Javadoc và chữ ký; rà soát không lộ API/secret.
-4. **Central bundle:** xây bundle bằng công cụ được hỗ trợ và upload với Portal token.
-5. **Validation:** xử lý `FAILED` nếu có; chỉ công khai khi đạt `VALIDATED` và được phê duyệt.
-6. **Publish:** manual/auto publish; ghi **deployment ID** và trạng thái cuối.
-7. **Public verification:** kiểm tra URL ở Maven Central bằng client không dùng secret Nexus.
-8. **Bàn giao:** lưu GAV, SHA-256, CI build ID, release note, version phát hành, approvals.
+1. **Build candidate:** build binaries from commit/tag, record SHA-256 and build provenance; run tests.
+2. **Internal publish:** push candidate to Nexus Hosted staging/internal; QA and consumers test via Group.
+3. **Public readiness review:** verify verified namespace, public metadata, license, sources/Javadoc, and signatures; audit against leaking private APIs/secrets.
+4. **Central bundle:** assemble bundle with supported tooling and upload using Portal token.
+5. **Validation:** resolve `FAILED` errors if any; go public only once `VALIDATED` and approved.
+6. **Publish:** manual/auto publish; record **deployment ID** and final status.
+7. **Public verification:** verify the Maven Central URL from a client using no Nexus secrets.
+8. **Handover:** archive GAV, SHA-256, CI build ID, release notes, published version, and approvals.
 
-**Cân nhắc nhất quán byte:** nếu quy trình Central build lại từ source thay vì dùng chính artifact đã QA trên Nexus, checksum có thể khác do build không reproducible. Nên dùng một **artifact manifest có checksum**, xác định chính xác những binary nào đã qua kiểm thử và binary nào đi vào Central bundle. Không gắn cùng version công khai cho hai binary khác nội dung mà chưa có quyết định rõ ràng về nguồn chân lý.
+**Byte-consistency note:** if the Central flow rebuilds from source instead of reusing the exact QA-tested binary from Nexus, checksums may diverge due to non-reproducible builds. Use a **checksummed artifact manifest** tracking exactly which binaries were tested and which entered the Central bundle. Never assign the same public version to two differing binaries without a clear source-of-truth decision.
 
-### 11.2. Rủi ro khi dùng chung tên GAV trên hai kho
+### 11.2. Risk of Sharing the Same GAV Across Both Repositories
 
-Giả sử `com.acme.sdk:payment-client:1.0.0` tồn tại ở Nexus Hosted và Maven Central nhưng checksum JAR khác nhau. Một consumer dùng Group có Hosted và Proxy Central có thể tải phiên bản không giống consumer trực tiếp Central, tùy Group member order/cache. Đây là lỗi **provenance và khả năng tái lập**, không phải lỗi do thiếu dependency.
+Suppose `com.acme.sdk:payment-client:1.0.0` exists in both Nexus Hosted and Maven Central with differing JAR checksums. A consumer reading from a Group containing Hosted and Central Proxy may resolve a different binary than an external Central consumer, depending on Group member order/cache. This is a **provenance and reproducibility defect**, not a missing-dependency error.
 
-Nếu cùng GAV phải hiện diện ở hai nơi, tốt nhất **giữ cùng bytes và kiểm tra checksum**; nếu không có thể cần đổi version/namespace hoặc kiến trúc nguồn đọc. Thiết lập Group member order, quyền publish và release immutability; theo dõi rủi ro **dependency confusion** trong cấu hình proxy và nội bộ.
+If the same GAV must exist in both locations, **keep bytes identical and verify checksums**; otherwise adjust versioning/namespaces or consumption topology. Configure Group member ordering, publish permissions, and release immutability, and watch for **dependency confusion** risks across proxies and internal repos.
 
-## 12. Xác nhận release thực sự có trên Maven Central
+## 12. Confirming the Release Actually Exists on Maven Central
 
-Sau khi Portal báo `PUBLISHED`, kiểm tra bằng **đường công khai**:
+After Portal reports `PUBLISHED`, verify using the **public URL**:
 
 ```text
 https://repo.maven.apache.org/maven2/com/acme/sdk/payment-client/1.0.0/payment-client-1.0.0.pom
 ```
 
-Đường trên là **ví dụ**; chỉ trả `200` khi release tương ứng đã được phát hành. Không kiểm tra qua Nexus Group trước trong bước chứng minh public, vì Group có thể trả bản nội bộ trước cả khi Central publish.
+The path above is an **example**; it returns `200` only after that release is published. Do not check via a Nexus Group first when proving public availability, because the Group can return the internal copy even before Central publishes.
 
-Với URL thực tế đã biết, có thể chạy:
+With a known real URL, test:
 
 ```bash
 CENTRAL_POM='https://repo.maven.apache.org/maven2/com/acme/sdk/payment-client/1.0.0/payment-client-1.0.0.pom'
@@ -472,115 +472,115 @@ curl --fail --location --silent --show-error \
   "$CENTRAL_POM"
 ```
 
-Nếu bản release được công bố, thử consumer Maven **với local repository mới** và cấu hình nguồn Central công khai, không vô tình dùng Nexus internal mirror. Khi cache/CDN/index chưa cập nhật tức thì, cần phân biệt độ trễ lan truyền với validation failure bằng cách đối chiếu **Portal status** và URL trực tiếp. Không phỏng đoán mốc thời gian tuyệt đối khi chưa có bằng chứng.
+Once published, test a Maven consumer **with a fresh local repository** pointing to public Central, ensuring no accidental internal Nexus mirror interferes. When CDN/caches/indexes do not update instantly, distinguish propagation delay from validation failure by checking **Portal status** and direct URLs. Never guess fixed propagation SLAs without evidence.
 
-**Kiểm thử tốt hơn `curl -I`:** thực hiện GET file `.pom`, `.jar`, `-sources.jar` và `-javadoc.jar`, đối chiếu checksum với manifest đã duyệt. Kiểm tra dependency graph nếu public POM tham chiếu parent/dependency private không truy cập được.
+**Better than `curl -I`:** GET `.pom`, `.jar`, `-sources.jar`, and `-javadoc.jar`, comparing checksums against the approved manifest. Inspect the dependency graph in case the public POM references private parents/dependencies unreachable externally.
 
-## 13. Những sai lầm điển hình và cách chẩn đoán
+## 13. Typical Misconceptions and Diagnostics
 
-| Hiện tượng | Suy luận sai | Cách kiểm tra hoặc khắc phục |
+| Symptom | False inference | Check or fix |
 |---|---|---|
-| `mvn deploy` tới `maven-releases` thành công | “Đã lên Maven Central” | Xem `distributionManagement`, URL Hosted và **Portal deployment ID/status** |
-| Có `com.acme.sdk` trong Nexus Hosted | “Đã sở hữu namespace Central” | Kiểm tra `verified namespace` trong Central Portal |
-| Maven Central trả `404` | “Nexus Proxy chưa đồng bộ” | Kiểm tra có **Central release PUBLISHED** không, GAV/path đúng không; đừng dùng Group làm bằng chứng |
-| Portal báo `VALIDATED` | “Library đã công khai” | Cần manual Publish nếu `autoPublish=false`; theo dõi đến `PUBLISHED` |
-| Central validation thiếu metadata | “JAR build sai” | Xem POM `name/description/url/licenses/developers/scm` và namespace |
-| Central báo thiếu `sources.jar` hoặc `javadoc.jar` | “Nexus đã xóa attached artifact” | Kiểm tra Maven Source/Javadoc Plugin **trước** Portal upload, và bundle nội dung |
-| Central báo chữ ký thiếu/sai | “Thêm checksum là được” | Kiểm tra GPG `.asc` trên đúng bytes, key và signing phase |
-| Bundle upload thành công nhưng `FAILED` | “Network ổn là release xong” | Đọc **validation results**, sửa bundle, upload deployment mới |
-| Central từ chối version đã publish | “Có thể bật redeploy như Nexus” | Release Central **bất biến**; tăng version hoặc đi theo quy trình remediation |
-| Plugin `nexus-staging` cũ không chạy | “OSSRH lỗi tạm thời” | OSSRH đã sunset; chuyển Central Publishing Maven Plugin/Portal/compatibility service đúng docs |
-| Gradle `maven-publish` đã gửi Nexus Hosted | “Tương đương Central Portal” | Thiết kế publish Central riêng (bundle/API/JReleaser/compatibility) |
-| Source/Javadoc bundle chứa API private | “Có ký GPG thì công khai an toàn” | Signature bảo vệ integrity, **không** là review nội dung/pháp lý |
-| Consumer nội bộ thấy đúng GAV, consumer ngoài thấy bản khác | “Central cache chưa kịp” | Đối chiếu SHA-256 Hosted vs Central và Group member order |
-| Public POM truy cập được nhưng Maven resolve lỗi | “Central lưu sai JAR” | Kiểm tra parent/BOM/dependency public accessibility và tọa độ |
-| Central publisher dùng token Nexus nội bộ | “Cùng Sonatype nên dùng được” | Hai hệ thống auth khác nhau; cấp Portal user token riêng |
-| Release bị giới hạn/quota | “Publish bị hỏng plugin” | Kiểm tra **Usage Center**, publisher tier, quota và policy hiện hành |
+| `mvn deploy` to `maven-releases` succeeded | "It is on Maven Central" | Check `distributionManagement`, Hosted URL, and **Portal deployment ID/status** |
+| `com.acme.sdk` exists in Nexus Hosted | "We own the Central namespace" | Verify `verified namespace` in Central Portal |
+| Maven Central returns `404` | "Nexus Proxy hasn't synced yet" | Check if a **Central release is PUBLISHED** and GAV/path match; never use Group as proof |
+| Portal shows `VALIDATED` | "Library is public" | Needs manual Publish if `autoPublish=false`; track until `PUBLISHED` |
+| Central validation reports missing metadata | "JAR built wrong" | Check POM `name/description/url/licenses/developers/scm` and namespace |
+| Central reports missing `sources.jar` or `javadoc.jar` | "Nexus deleted attached artifacts" | Check Maven Source/Javadoc Plugins **before** Portal upload, and bundle contents |
+| Central reports missing/bad signatures | "Just add checksums" | Verify GPG `.asc` on exact bytes, key, and signing phase |
+| Bundle upload succeeded, then `FAILED` | "Good network means release done" | Read **validation results**, fix bundle, upload new deployment |
+| Central rejects already-published version | "Just enable redeploy like Nexus" | Central releases are **immutable**; bump version or follow remediation |
+| Legacy `nexus-staging` plugin fails | "Temporary OSSRH outage" | OSSRH sunsetted; migrate to Central Publishing Maven Plugin/Portal/compatibility service per docs |
+| Gradle `maven-publish` pushed to Nexus Hosted | "Equivalent to Central Portal" | Build dedicated Central publish (bundle/API/JReleaser/compatibility) |
+| Source/Javadoc bundle contains private APIs | "GPG signature makes publishing safe" | Signatures protect integrity, **not** content/legal review |
+| Internal consumers see right GAV, external sees another | "Central cache is lagging" | Compare Hosted vs. Central SHA-256 and Group member order |
+| Public POM reachable, Maven resolve fails | "Central saved corrupt JAR" | Check public reachability of parent/BOM/dependencies and coordinates |
+| Central publisher uses internal Nexus token | "Both are Sonatype so it works" | Separate auth systems; issue a dedicated Portal user token |
+| Release throttled by quota | "Publish plugin broke" | Check **Usage Center**, publisher tier, quotas, and active policies |
 
-### Phân loại lỗi theo bước của workflow
+### Classifying Failures by Workflow Step
 
-**Trước upload:** thiếu namespace/role, POM metadata, source/Javadoc, chữ ký hoặc điều khoản phát hành. **Trong upload:** credential/HTTP/network/bundle size/layout sai. **Trong validation:** bundle không đạt yêu cầu Central. **Trong publish:** chưa có manual approval, quota hoặc trạng thái `PUBLISHING` chưa xong. **Sau publish:** trễ lan truyền, URL/GAV sai, public POM dependency không thể resolve.
+**Pre-upload:** missing namespace/role, POM metadata, sources/Javadoc, signatures, or release terms. **During upload:** wrong credentials/HTTP/network/bundle size/layout. **During validation:** bundle fails Central requirements. **During publish:** pending manual approval, quota, or `PUBLISHING` still in progress. **Post-publish:** propagation delay, wrong URL/GAV, unresolvable public POM dependencies.
 
-Ghi log chứa **release tag, CI job ID, GAV, namespace, deployment ID, trạng thái Portal, validation result, thời điểm và SHA-256**, không chứa token, GPG private key/passphrase hoặc header `Authorization`. Với Maven Central public, deployment ID thuộc Portal; với Nexus nội bộ, tên repository và component ID là dữ liệu quản trị khác.
+Log **release tag, CI job ID, GAV, namespace, deployment ID, Portal status, validation results, timestamp, and SHA-256**, never tokens, GPG private keys/passphrases, or `Authorization` headers. For public Maven Central, deployment IDs belong to Portal; for internal Nexus, repository names and component IDs are separate administrative data.
 
-## 14. Chọn một nguồn chân lý và xây release gate
+## 14. Establishing One Source of Truth and Release Gates
 
-Trước khi publish công khai, nên định nghĩa rõ **nguồn chân lý của release candidate**:
+Before publishing publicly, explicitly define the **release candidate source of truth**:
 
-- **Nguồn mã:** Git commit/tag được duyệt và không thay đổi trong quá trình phát hành.
-- **Artifact:** bundle/binary được tạo bởi CI tin cậy, có checksum SHA-256 lưu trước upload.
-- **Metadata:** GAV, packaging, dependencies, license/SCM và mô tả public đã được review.
-- **Quyền:** ai có quyền publish Nexus nội bộ và ai có quyền submit/Publish Portal, không dùng cùng token.
-- **Trạng thái:** Nexus Hosted `uploaded` và Central Portal `PUBLISHED` là **hai kết quả độc lập**.
+- **Source code:** approved Git commit/tag immutable throughout release.
+- **Artifacts:** bundle/binaries produced by trusted CI with SHA-256 checksums saved pre-upload.
+- **Metadata:** reviewed GAV, packaging, dependencies, licenses/SCM, and public descriptions.
+- **Permissions:** who may publish to internal Nexus vs. submit/Publish on Portal—never sharing tokens.
+- **Status:** internal Nexus Hosted `uploaded` and Central Portal `PUBLISHED` are **two independent outcomes**.
 
-### Ma trận gate
+### Gate Matrix
 
-| Gate | Trước internal publish | Trước Central upload | Trước Central Publish | Sau public release |
+| Gate | Before internal publish | Before Central upload | Before Central Publish | After public release |
 |---|:---:|:---:|:---:|:---:|
-| Build/test thành công | ✓ | ✓ | Kiểm tra cùng candidate | Consumer smoke test |
-| GAV và checksum nhất quán | ✓ | ✓ | ✓ | Đối chiếu Central |
-| Quyền Nexus Hosted | ✓ | Không quyết định | Không quyết định | Không quyết định |
-| Namespace Central verified | Không bắt buộc | **✓** | ✓ | Theo dõi quyền dài hạn |
-| License/SCM/developers public | Theo policy nội bộ | **✓** | ✓ | Kiểm tra POM public |
-| Sources/Javadoc và signatures | Theo policy nội bộ | **✓** | ✓ | Kiểm tra asset public |
-| CI token/GPG key được bảo vệ | ✓ | **✓** | ✓ | Audit/rotation |
-| Đã đạt Central validation | Chưa áp dụng | Sau upload | **✓** | Lưu record |
-| Legal/security release approval | Theo tổ chức | ✓ | **✓** | Lưu bằng chứng |
-| Status `PUBLISHED` | Chưa áp dụng | Chưa áp dụng | Sau Publish | **✓** |
+| Build/test passed | ✓ | ✓ | Check same candidate | Consumer smoke test |
+| Consistent GAV & checksum | ✓ | ✓ | ✓ | Reconcile with Central |
+| Nexus Hosted permissions | ✓ | Not decisive | Not decisive | Not decisive |
+| Central namespace verified | Optional | **✓** | ✓ | Monitor long-term ownership |
+| Public license/SCM/developers | Per internal policy | **✓** | ✓ | Verify public POM |
+| Sources/Javadoc & signatures | Per internal policy | **✓** | ✓ | Verify public assets |
+| CI token/GPG key protected | ✓ | **✓** | ✓ | Audit/rotation |
+| Passed Central validation | N/A | Post-upload | **✓** | Archive record |
+| Legal/security release approval | Per org | ✓ | **✓** | Archive evidence |
+| Status `PUBLISHED` | N/A | N/A | Post-Publish | **✓** |
 
-**Manual publish** không làm pipeline kém tự động; nó là một cổng quyết định chủ ý. Dự án có thể bật `autoPublish` sau khi tất cả kiểm soát nội bộ, signing và review được tự động hóa. Với thư viện được sử dụng rộng rãi, xác nhận **PUBLISHED** là tiêu chí kết thúc tốt hơn **BUILD SUCCESS** của riêng bước upload.
+**Manual publish** does not make a pipeline less automated; it is an intentional decision gate. Projects can turn on `autoPublish` once all internal checks, signing, and reviews are automated. For widely consumed libraries, confirming **`PUBLISHED`** is a far better completion criterion than `BUILD SUCCESS` on the upload step alone.
 
-## 15. Thực hành tình huống: thư viện đã ở Nexus nhưng chưa xuất hiện trên Central
+## 15. Scenario Practice: Library Is in Nexus, Not Yet on Central
 
-**Bối cảnh:** tổ chức có SDK `com.acme.sdk:payment-client:1.0.0`. Jenkins đã chạy `mvn deploy` thành công và nhân viên công ty tải được thư viện qua:
+**Context:** An organization owns SDK `com.acme.sdk:payment-client:1.0.0`. Jenkins ran `mvn deploy` successfully and employees download it via:
 
 ```text
 https://nexus.example.internal/repository/maven-public/
 ```
 
-Nhưng consumer bên ngoài dùng Maven Central mặc định không tải được:
+However, external consumers using default Maven Central cannot download:
 
 ```text
 com.acme.sdk:payment-client:1.0.0
 ```
 
-Trong Jenkins, `distributionManagement` trỏ tới `maven-releases` nội bộ; artifact có POM và JAR, nhưng chưa phát hành sources/Javadoc hay chữ ký. Đội phát triển kết luận: “Chỉ cần mở quyền anonymous trên Nexus hoặc thêm Maven Central Proxy vào Group là người ngoài sẽ tải được”.
+In Jenkins, `distributionManagement` points to internal `maven-releases`; the artifact has POM and JAR, without sources/Javadoc or signatures. The dev team concludes: "Just enable anonymous access on Nexus or add Maven Central Proxy to the Group so outsiders can download it."
 
-### Nhiệm vụ A — bác bỏ hiểu lầm
+### Task A — Refute the Misconception
 
-1. Giải thích vì sao mở anonymous trên Nexus **không biến artifact thành Maven Central release**.
-2. Giải thích tại sao thêm Proxy Central vào Group chỉ hỗ trợ **đọc từ Central**, không publish ngược.
-3. Tách hai luồng **`internal publish`** và **`public Central publish`**, ghi rõ endpoint, credential và điều kiện thành công.
-4. Xác định những bằng chứng chứng minh thư viện có tồn tại trong Nexus nhưng **chưa chắc** nằm ở Maven Central.
+1. Explain why enabling anonymous access on Nexus **does not turn the artifact into a Maven Central release**.
+2. Explain why adding Central Proxy to the Group only supports **reading from Central**, not publishing upstream.
+3. Separate **`internal publish`** and **`public Central publish`**, stating endpoints, credentials, and success criteria.
+4. Identify what evidence proves the library exists in Nexus yet is **not necessarily** on Maven Central.
 
-### Nhiệm vụ B — lập danh sách điều kiện public release
+### Task B — List Public Release Prerequisites
 
-Hoàn thành bảng kiểm:
+Complete the checklist:
 
-| Điều kiện | Dữ liệu cần xác minh | Trạng thái ví dụ |
+| Prerequisite | Data to verify | Example status |
 |---|---|---|
-| Tổ chức đã quyết định SDK được công bố | Release approval, license và phân loại thông tin | Chưa xác minh |
-| Namespace `com.acme.sdk` | Đã registered và verified trên Portal | Chưa xác minh |
-| Portal publisher access | Có quyền và user token an toàn | Chưa cấu hình |
-| POM public | GAV, name, description, URL, license, developers, SCM | Thiếu thông tin |
-| Sources/Javadoc | Được producer tạo và attach | Thiếu |
-| Chữ ký GPG | `.asc` cho file cần publish | Thiếu |
-| Bundle/layout và checksum | Đúng Maven layout, hợp lệ | Chưa tạo |
-| Validation | `VALIDATED`, không còn lỗi | Chưa thực hiện |
-| Publish | `PUBLISHED` | Chưa thực hiện |
-| Public smoke test | Maven resolve từ Central, SHA-256 đúng | Chưa thực hiện |
+| Org approved SDK for public release | Release approval, license, and data classification | Unverified |
+| Namespace `com.acme.sdk` | Registered and verified on Portal | Unverified |
+| Portal publisher access | Permissions and secure user token | Unconfigured |
+| Public POM | GAV, name, description, URL, license, developers, SCM | Incomplete |
+| Sources/Javadoc | Built and attached by producer | Missing |
+| GPG signatures | `.asc` for all publishable files | Missing |
+| Bundle/layout & checksums | Valid Maven layout | Not generated |
+| Validation | `VALIDATED`, zero errors | Not run |
+| Publish | `PUBLISHED` | Not run |
+| Public smoke test | Maven resolves from Central, SHA-256 matches | Not run |
 
-### Nhiệm vụ C — thiết kế hai pipeline
+### Task C — Design Two Pipelines
 
-**Pipeline nội bộ:** compile/test → package → publish Maven Hosted → kiểm tra checksum/role → consumer qua Nexus Group → retention/backup.
+**Internal pipeline:** compile/test → package → publish Maven Hosted → verify checksum/roles → consume via Nexus Group → retention/backup.
 
-**Pipeline công khai:** kiểm tra tag/approval → namespace/token/publisher tier → metadata + sources/Javadoc + signatures → tạo/upload Central bundle → validation → Publish → xác minh URL Central.
+**Public pipeline:** verify tag/approval → namespace/token/publisher tier → metadata + sources/Javadoc + signatures → build/upload Central bundle → validation → Publish → verify Central URL.
 
-Hãy mô tả cách **khóa release tag** và **lưu checksum** để đảm bảo hai pipeline không vô tình phát hành hai binary khác nhau dưới cùng GAV.
+Describe how to **lock the release tag** and **store checksums** so the two pipelines never accidentally publish two different binaries under the same GAV.
 
-### Nhiệm vụ D — diễn giải trạng thái
+### Task D — Interpret Status
 
-Giả sử sau `mvn deploy` plugin Central ghi:
+Suppose after `mvn deploy` the Central plugin prints:
 
 ```text
 Uploaded bundle successfully.
@@ -589,80 +589,80 @@ Manual publishing required.
 BUILD SUCCESS
 ```
 
-1. Trạng thái cuối cùng nhiều khả năng là gì? (**`VALIDATED`**)
-2. Đã xem là public release chưa? (**Chưa**)
-3. Ai/phương thức nào có thể tiếp tục? (Publisher được ủy quyền **Publish** trên Portal/API)
-4. Bằng chứng cần có trước khi đóng ticket release? (`PUBLISHED`, GAV, deployment ID, public download test)
+1. What is the most likely current status? (**`VALIDATED`**)
+2. Is it publicly released yet? (**No**)
+3. Who/what can proceed? (Authorized publisher clicks **Publish** in Portal/API)
+4. What evidence is needed before closing the release ticket? (`PUBLISHED`, GAV, deployment ID, public download test)
 
-### Gợi ý đáp án
+### Suggested Answers
 
-- Nexus Hosted và Maven Central không tự đồng bộ. Nếu chỉ có internal deploy, consumer ngoài không thể tải bằng URL Central.
-- Cần **quyền namespace**, **public metadata**, **sources/Javadoc**, **GPG signatures** và **validation/publish** phù hợp.
-- Internal Nexus token không thể thay Portal token; phải tách người chịu trách nhiệm và secret.
-- `BUILD SUCCESS` ở bước upload/validate chưa đủ, nhất là khi `autoPublish=false`.
-- Khi release đã công khai, không ghi đè `1.0.0`; sửa lỗi bằng bản version mới hoặc quy trình remediation được phê duyệt.
+- Nexus Hosted and Maven Central do not sync automatically. With only an internal deploy, external consumers cannot download via Central URLs.
+- **Namespace ownership**, **public metadata**, **sources/Javadoc**, **GPG signatures**, and **validation/publish** are required.
+- Internal Nexus tokens cannot substitute for Portal tokens; separate owners and secrets.
+- `BUILD SUCCESS` at upload/validation is insufficient, especially with `autoPublish=false`.
+- Once publicly released, never overwrite `1.0.0`; fix bugs with a new version or an approved remediation process.
 
-**Tiêu chí đạt:** nhóm xác định chính xác **đang thiếu bước nào**, không mở anonymous rộng để “sửa” vấn đề public release, đồng thời đề xuất workflow có gate, xác thực và bằng chứng hoàn tất.
+**Pass criterion:** the team pinpoints **exactly which steps are missing**, avoids opening anonymous access broadly to "solve" public release, and proposes a gated workflow with proper auth and completion evidence.
 
-## 16. Mẫu biên bản quyết định publish
+## 16. Sample Publish Decision Record
 
-| Trường | Giá trị cần ghi |
+| Field | Value to record |
 |---|---|
-| Product/đối tượng phát hành | SDK hoặc library được tổ chức cho phép công bố |
+| Product/release target | SDK or library cleared by org for publication |
 | GAV/packaging | `com.acme.sdk:payment-client:1.0.0` / `jar` |
-| CI build/tag/commit | Build ID, tag đã bảo vệ, Git SHA |
-| Quyết định target | Internal only / Central public / Both |
-| Nexus Hosted | Tên repo, quyền publish, URL kiểm thử nội bộ |
-| Nexus Group | Endpoint consumer nội bộ, members và role |
-| Central organization/namespace | Tên organization, namespace đã verified |
-| Central publisher token | Secret reference ID, người quản lý; **không ghi token** |
-| Publisher tier/quota | Đã kiểm tra Usage Center và điều khoản áp dụng |
-| POM public review | License, URL, developers, SCM, dependencies |
-| Attached assets/signing | JAR, POM, sources, Javadoc, signatures và checksums |
-| Build artifact hashes | SHA-256 của artifact đã QA và bundle đi Central |
-| Portal deployment ID | ID trả về sau upload |
-| Portal trạng thái | VALIDATED / PUBLISHING / PUBLISHED / FAILED |
-| Phê duyệt manual | Người phê duyệt, thời điểm, ticket |
-| Public smoke test | URL Central trực tiếp, mã HTTP, checksum/consumer |
-| Kết luận | PASS / BLOCKED / NEEDS_VERIFICATION |
+| CI build/tag/commit | Build ID, protected tag, Git SHA |
+| Target decision | Internal only / Central public / Both |
+| Nexus Hosted | Repo name, publish rights, internal test URL |
+| Nexus Group | Internal consumer endpoint, members, and roles |
+| Central organization/namespace | Org name, verified namespace |
+| Central publisher token | Secret reference ID, owner; **never record token** |
+| Publisher tier/quota | Usage Center and applicable terms checked |
+| Public POM review | License, URL, developers, SCM, dependencies |
+| Attached assets/signing | JAR, POM, sources, Javadoc, signatures, and checksums |
+| Build artifact hashes | SHA-256 of QA artifact and Central bundle |
+| Portal deployment ID | ID returned upon upload |
+| Portal status | VALIDATED / PUBLISHING / PUBLISHED / FAILED |
+| Manual approval | Approver, timestamp, ticket |
+| Public smoke test | Direct Central URL, HTTP status, checksum/consumer |
+| Conclusion | PASS / BLOCKED / NEEDS_VERIFICATION |
 
-### Checklist trước khi công bố Maven Central
+### Pre-Release Checklist for Maven Central
 
-- [ ] Xác nhận sản phẩm được phép phân phối công khai; không public artifact private chỉ để giải quyết lỗi dependency.
-- [ ] Hiểu Nexus Hosted nội bộ, Nexus Proxy/Group và Central Portal là các vai trò khác nhau.
-- [ ] Có namespace đã verified và publisher có quyền; GAV đúng namespace.
-- [ ] Đã xem điều khoản, tier/quota, yêu cầu thương mại hiện hành với organization.
-- [ ] POM chứa đầy đủ metadata, license, developers, SCM, URL và dependency graph có thể truy cập từ bên ngoài.
-- [ ] Có POM/JAR và sources/Javadoc theo yêu cầu packaging; không lộ tài liệu nhạy cảm.
-- [ ] Có GPG/PGP chữ ký phù hợp, checksum và lưu release manifest độc lập.
-- [ ] Chỉ sử dụng Portal user token trong public release job; Nexus credentials để riêng.
-- [ ] Dùng Central Publishing Maven Plugin/Portal Publisher API/bundle được hỗ trợ, không upload vào URL download.
-- [ ] Đã hiểu `VALIDATED` khác `PUBLISHED` và chính sách manual/auto publish.
-- [ ] Đã giữ build provenance, GAV/version bất biến và checksum đúng candidate.
-- [ ] Sau publish, tải bằng URL Central **trực tiếp**, không dùng Nexus Group làm bằng chứng public.
-- [ ] Đã lưu deployment ID, status, public test, approval và release notes.
-- [ ] Có phương án phát hành version sửa lỗi thay vì cố ghi đè một release public.
+- [ ] Confirm product is cleared for public distribution; never make private artifacts public just to fix a dependency error.
+- [ ] Understand internal Nexus Hosted, Nexus Proxy/Group, and Central Portal are distinct roles.
+- [ ] Verified namespace and authorized publisher exist; GAV matches namespace.
+- [ ] Reviewed current terms, tiers/quotas, and commercial requirements for the organization.
+- [ ] POM includes complete metadata, license, developers, SCM, URL, and externally resolvable dependency graph.
+- [ ] POM/JAR plus sources/Javadoc present per packaging rules; no sensitive docs leaked.
+- [ ] Valid GPG/PGP signatures and checksums present, with an independent release manifest stored.
+- [ ] Use Portal user token only in public release jobs; keep Nexus credentials separate.
+- [ ] Use Central Publishing Maven Plugin/Portal Publisher API/supported bundles; never upload to download URLs.
+- [ ] Understand `VALIDATED` differs from `PUBLISHED`, plus manual/auto publish policies.
+- [ ] Preserved build provenance, immutable GAV/version, and exact candidate checksums.
+- [ ] Post-publish, test downloading via **direct** Central URL, never using Nexus Group as public proof.
+- [ ] Recorded deployment ID, status, public test, approvals, and release notes.
+- [ ] Plan exists to publish a patch version rather than trying to overwrite a public release.
 
-## 17. Tài liệu chính thức để theo dõi thay đổi
+## 17. Official Resources for Tracking Changes
 
-Nguồn về Maven Central và Publisher Portal:
+Maven Central and Publisher Portal sources:
 
-1. [Register to Publish via Central Portal](https://central.sonatype.org/register/central-portal/): tài khoản, organization và yêu cầu đăng ký.
-2. [Register a Namespace](https://central.sonatype.org/register/namespace/): lựa chọn và xác minh namespace; khác việc tạo kho Maven nội bộ.
-3. [Central Publishing Requirements](https://central.sonatype.org/publish/requirements/): POM metadata, sources/Javadoc, GPG signatures và checksum.
-4. [Publishing with Maven Plugin](https://central.sonatype.org/publish/publish-portal-maven/): `central-publishing-maven-plugin`, user token, `autoPublish`, `waitUntil` và release notes.
-5. [Central Publisher Portal Guide](https://central.sonatype.org/publish/publish-portal-guide/): validation, manual publish, trạng thái và quá trình đồng bộ.
-6. [Portal Publisher API](https://central.sonatype.org/publish/publish-portal-api/): upload, status, publish/drop và các endpoint được hỗ trợ.
-7. [Upload a Bundle](https://central.sonatype.org/publish/publish-portal-upload/): Maven repository layout bên trong bundle và yêu cầu archive.
-8. [Publishing with Gradle](https://central.sonatype.org/publish/publish-portal-gradle/): các lựa chọn tích hợp Gradle/JReleaser/compatibility service.
-9. [Publishing SNAPSHOT Releases](https://central.sonatype.org/publish/publish-portal-snapshots/): snapshot riêng của Portal và retention.
-10. [OSSRH Sunset](https://central.sonatype.org/publish/publish-maven/): ngày ngừng OSSRH và đường migration.
-11. [Maven Central Publishing Limits](https://central.sonatype.org/publish/maven-central-publishing-limits/): publisher tier, hạn mức và điều khoản thương mại hiện hành.
+1. [Register to Publish via Central Portal](https://central.sonatype.org/register/central-portal/): accounts, organizations, and registration requirements.
+2. [Register a Namespace](https://central.sonatype.org/register/namespace/): selecting and verifying namespaces; differs from creating an internal Maven repo.
+3. [Central Publishing Requirements](https://central.sonatype.org/publish/requirements/): POM metadata, sources/Javadoc, GPG signatures, and checksums.
+4. [Publishing with Maven Plugin](https://central.sonatype.org/publish/publish-portal-maven/): `central-publishing-maven-plugin`, user tokens, `autoPublish`, `waitUntil`, and release notes.
+5. [Central Publisher Portal Guide](https://central.sonatype.org/publish/publish-portal-guide/): validation, manual publishing, statuses, and sync process.
+6. [Portal Publisher API](https://central.sonatype.org/publish/publish-portal-api/): upload, status, publish/drop, and supported endpoints.
+7. [Upload a Bundle](https://central.sonatype.org/publish/publish-portal-upload/): Maven repository layout inside bundles and archive rules.
+8. [Publishing with Gradle](https://central.sonatype.org/publish/publish-portal-gradle/): Gradle/JReleaser/compatibility service options.
+9. [Publishing SNAPSHOT Releases](https://central.sonatype.org/publish/publish-portal-snapshots/): Portal-specific snapshots and retention.
+10. [OSSRH Sunset](https://central.sonatype.org/publish/publish-maven/): OSSRH shutdown date and migration paths.
+11. [Maven Central Publishing Limits](https://central.sonatype.org/publish/maven-central-publishing-limits/): publisher tiers, quotas, and current commercial terms.
 
-Nguồn về quản trị Nexus và Maven:
+Nexus administration and Maven sources:
 
-12. [Sonatype Nexus Repository — Repository Types](https://help.sonatype.com/en/repository-types.html): Hosted, Proxy, Group và vai trò trong doanh nghiệp.
-13. [Sonatype Nexus Repository — Maven Repositories](https://help.sonatype.com/en/maven-repositories.html): Maven Hosted/release/snapshot và cách quản lý.
-14. [Apache Maven — Distribution Management](https://maven.apache.org/pom.html#distribution-management): `distributionManagement` và khác biệt của repository/snapshotRepository.
+12. [Sonatype Nexus Repository — Repository Types](https://help.sonatype.com/en/repository-types.html): Hosted, Proxy, Group, and enterprise roles.
+13. [Sonatype Nexus Repository — Maven Repositories](https://help.sonatype.com/en/maven-repositories.html): Maven Hosted/release/snapshot and management.
+14. [Apache Maven — Distribution Management](https://maven.apache.org/pom.html#distribution-management): `distributionManagement` and repository/snapshotRepository differences.
 
-**Ghi nhớ:** **Publish thành công vào Nexus Maven Hosted nội bộ không đồng nghĩa đã publish lên Maven Central.** Maven Central yêu cầu publisher/namespace riêng, bundle đạt metadata và signing requirements, upload qua Central Portal và trạng thái cuối **`PUBLISHED`**. Tách rõ hai pipeline, hai bộ credential, các gate bảo mật/pháp lý và bằng chứng kiểm tra public URL sẽ giúp tổ chức phân phối artifact đúng đối tượng, tránh rò rỉ mã nội bộ và duy trì khả năng truy vết khi phát hành.
+**Takeaway:** **Successfully publishing to internal Nexus Maven Hosted does not mean publishing to Maven Central.** Maven Central requires dedicated publishers/namespaces, bundles passing metadata and signing rules, uploading through Central Portal, and reaching final status **`PUBLISHED`**. Cleanly separating the two pipelines, two credential sets, security/legal gates, and public-URL verification evidence ensures organizations distribute artifacts to the right audience, avoid internal code leaks, and maintain release traceability.

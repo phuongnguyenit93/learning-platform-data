@@ -1,78 +1,78 @@
-# Thiết kế màn hình có thể render lại mà không lặp tác vụ nghiệp vụ
+# Designing Screens That Can Re-Render Without Repeating Business Actions
 
-Trong chương **View-state**, bài này tập trung vào cách thiết kế một màn hình Spring Web Flow sao cho hệ thống có thể hiển thị lại màn hình nhiều lần mà không thực hiện lặp các thay đổi nghiệp vụ. Đây là yêu cầu quan trọng trong những hành trình web nhiều bước của module **SPRING_WEB_FLOW**: flow giữ trạng thái, nhận event, điều khiển transition và subflow; còn view-state chịu trách nhiệm trình bày dữ liệu và tiếp nhận thao tác của người dùng.
+In the **View-state** chapter, this lesson focuses on designing a Spring Web Flow screen so the system can re-render it multiple times without repeating business state changes. This is a critical requirement in multi-step web journeys in the **SPRING_WEB_FLOW** module: flows hold state, receive events, and coordinate transitions and subflows, while view-states present data and accept user interactions.
 
-Ví dụ xuyên suốt là quy trình đặt chỗ. Người dùng chọn ngày và khung giờ, xem lại thông tin rồi xác nhận. Màn hình chọn giờ có thể được render lần đầu, render lại khi dữ liệu nhập không hợp lệ, khi người dùng quay lại, hoặc khi flow được tiếp tục sau một request khác. Việc render lại có thể cần tải danh sách giờ còn trống, nhưng không được tạo đặt chỗ, giữ chỗ vĩnh viễn, trừ tiền hay gửi email xác nhận.
+Our running example is a reservation workflow. The user chooses a date and time slot, reviews the details, and confirms. The slot-selection screen may be rendered initially, re-rendered when submitted input is invalid, when the user navigates back, or when the flow resumes after another request. Re-rendering may need to reload available slots, yet it must never create a reservation, lock inventory permanently, charge payment, or send confirmation emails.
 
-## 1. Render màn hình và thực hiện nghiệp vụ là hai việc khác nhau
+## 1. Rendering a Screen and Executing Business Operations Are Two Separate Concerns
 
-**Render** là tạo phản hồi giao diện từ trạng thái hiện tại của flow và dữ liệu cần hiển thị. Ví dụ: tải danh sách khung giờ còn trống, tính giá dự kiến, hiển thị địa chỉ đã chọn hoặc dựng thông báo lỗi.
+**Rendering** builds a UI response from the current flow state and display data. Examples: loading available time slots, calculating an estimated price, showing a selected address, or formatting error messages.
 
-**Tác vụ nghiệp vụ** làm thay đổi trạng thái có ý nghĩa đối với hệ thống hoặc người dùng khác. Ví dụ: tạo đơn đặt chỗ, giữ chỗ, trừ tiền, cập nhật hồ sơ, phát hành vé hoặc gửi email xác nhận.
+**Business operations** mutate state in ways meaningful to the system or other users. Examples: creating a booking, reserving seats, charging payment, updating a profile, issuing a ticket, or sending a confirmation email.
 
-Một view-state có thể được render nhiều lần trong cùng một lần thực thi flow. Vì vậy, mọi thao tác được gọi trong quá trình render phải an toàn khi lặp lại. Thông thường, chúng nên là truy vấn chỉ đọc. Những thay đổi nghiệp vụ cần gắn với event rõ ràng như `confirm`, `save` hoặc `cancel`, rồi được xử lý trong transition hoặc action-state bằng service của ứng dụng.
+A single `view-state` may be rendered many times within one flow execution. Therefore, every action invoked during rendering must be safe to repeat. Typically, they should be read-only queries. Business mutations belong on explicit events such as `confirm`, `save`, or `cancel`, handled inside transitions or `action-state`s by application services.
 
-Không nên dựa vào giả định rằng trình duyệt chỉ yêu cầu một lần, người dùng chỉ bấm nút một lần, hoặc một state chỉ được vào một lần. Refresh, gửi lại form, lỗi validation, nút Back, nhiều tab và việc khôi phục flow đều có thể làm màn hình được hiển thị lại hoặc một event được gửi lại.
+Never assume a browser only sends one request, a user only clicks a button once, or a state is entered only once. Refreshes, form re-submissions, validation errors, Back buttons, multiple tabs, and flow recovery can all cause a screen to re-render or an event to be re-sent.
 
-## 2. Vòng đời của một view-state
+## 2. Lifecycle of a `view-state`
 
-Một view-state đại diện cho một màn hình trong flow. Khi flow chuyển vào view-state, SWF thực hiện các action lúc vào state, chuẩn bị dữ liệu render và hiển thị view. Khi nhận request chứa event, SWF bind dữ liệu form vào model, thực hiện validation theo cấu hình, rồi tìm transition tương ứng. Nếu dữ liệu không hợp lệ, người dùng có thể ở lại màn hình hiện tại để sửa.
+A `view-state` represents one screen in the flow. When entering a `view-state`, SWF runs entry actions, prepares render data, and displays the view. Upon receiving a request with an event, SWF binds form data into the model, runs configured validation, and finds the matching transition. If input is invalid, the user stays on the current screen to fix it.
 
 ```mermaid
 flowchart TD
-    A["Flow chuyển vào view-state"] --> B["on-entry: khởi tạo khi vào state"]
-    B --> C["on-render: chuẩn bị dữ liệu hiển thị"]
-    C --> D["Render view cho trình duyệt"]
-    D --> E["Người dùng gửi request / event"]
-    E --> F["Bind dữ liệu và validation"]
-    F --> G{"Dữ liệu hợp lệ?"}
-    G -- "Chưa hợp lệ" --> C
-    G -- "Hợp lệ" --> H["Chọn transition theo event"]
-    H --> I["Action nghiệp vụ nếu event yêu cầu"]
-    I --> J["State tiếp theo hoặc end-state"]
+    A["Flow enters view-state"] --> B["on-entry: initialize on state entry"]
+    B --> C["on-render: prepare display data"]
+    C --> D["Render view to browser"]
+    D --> E["User sends request / event"]
+    E --> F["Bind data and validate"]
+    F --> G{"Data valid?"}
+    G -- "Invalid" --> C
+    G -- "Valid" --> H["Select transition by event"]
+    H --> I["Business action if event requires it"]
+    I --> J["Next state or end-state"]
 ```
 
-Các hook có vai trò khác nhau:
+Hooks have distinct responsibilities:
 
-| Vị trí | Khi nào chạy | Công việc phù hợp |
+| Location | When it runs | Suitable work |
 |---|---|---|
-| `on-entry` | Khi flow đi vào view-state | Khởi tạo dữ liệu của state, thiết lập giá trị mặc định hoặc chuẩn bị ngữ cảnh ban đầu. |
-| `on-render` | Mỗi lần view-state chuẩn bị render view | Tải hoặc làm mới dữ liệu chỉ đọc cần cho lần hiển thị hiện tại. |
-| `transition` | Khi request gửi event khớp transition | Điều phối hành động theo ý định của người dùng, chẳng hạn lưu hoặc xác nhận. |
-| `action-state` | Khi flow chuyển vào action-state | Thực hiện một bước xử lý nghiệp vụ độc lập rồi chọn state tiếp theo theo kết quả. |
+| `on-entry` | When the flow enters the `view-state` | Initializing state data, setting defaults, or preparing initial context. |
+| `on-render` | Every time the `view-state` prepares to render the view | Loading or refreshing read-only data needed for the current display. |
+| `transition` | When a request submits an event matching the transition | Coordinating actions matching the user's intent, such as saving or confirming. |
+| `action-state` | When the flow transitions into the `action-state` | Running a standalone business step and choosing the next state based on the outcome. |
 
-`on-entry` không đồng nghĩa với “chạy đúng một lần trong toàn bộ flow”. Nếu flow rời state rồi quay lại, state được vào lại và action `on-entry` có thể chạy lại. `on-render` có thể chạy nhiều lần ngay cả khi người dùng vẫn đang ở cùng view-state. Transition cũng có thể nhận request lặp, vì vậy service ghi dữ liệu vẫn phải có cơ chế bảo vệ trùng lặp.
+`on-entry` does not mean "runs strictly once in the entire flow." If the flow leaves a state and later returns, the state is re-entered and `on-entry` actions can run again. `on-render` can run multiple times even while the user stays in the same `view-state`. Transitions can also receive duplicate requests, so write services still need duplicate protection.
 
-## 3. Đặt đúng loại công việc vào đúng hook
+## 3. Placing the Right Work in the Right Hook
 
-Có thể dùng quy tắc sau để quyết định vị trí của một đoạn xử lý:
+You can use these rules to decide where logic belongs:
 
-- Nếu công việc chỉ lấy dữ liệu để hiển thị và có thể chạy lại mà không làm thay đổi nghiệp vụ, đặt ở `on-render` hoặc một query service được gọi từ đó.
-- Nếu công việc chuẩn bị trạng thái ban đầu khi vừa vào màn hình, đặt ở `on-entry`; bảo đảm việc vào lại state không làm mất dữ liệu người dùng đã nhập hoặc tạo side effect.
-- Nếu công việc chỉ được thực hiện khi người dùng xác nhận ý định, gọi command service từ transition hoặc action-state tương ứng.
-- Nếu công việc có nhiều bước, có thể tách thành action-state hoặc subflow; mỗi bước cần có trạng thái và cách phục hồi rõ ràng.
+- If the work only fetches display data and can repeat without altering business state, place it in `on-render` or a query service called from it.
+- If the work prepares initial screen state upon entry, place it in `on-entry`; ensure re-entering the state does not wipe user-entered input or trigger side effects.
+- If the work should run only when the user confirms intent, invoke a command service from the matching transition or `action-state`.
+- If the work has multiple steps, split it into `action-state`s or a subflow; each step needs clear state and recovery handling.
 
-Ví dụ với màn hình chọn giờ:
+Example on the slot-selection screen:
 
-| Công việc | Nơi xử lý đề xuất | Lý do |
+| Task | Recommended location | Reason |
 |---|---|---|
-| Đọc danh sách giờ còn trống | `on-render` gọi query service | Cần hiển thị dữ liệu mới nhất; truy vấn có thể lặp. |
-| Tính giá dự kiến | Query service từ `on-render` | Chỉ tính dữ liệu trình bày, chưa ghi nhận giao dịch. |
-| Tạo giá trị mặc định cho form | `on-entry` hoặc factory khi khởi tạo flow | Chỉ chuẩn bị model ban đầu; cần tránh ghi đè dữ liệu đã nhập khi quay lại. |
-| Kiểm tra dữ liệu người dùng gửi | Binding và validation trước khi chuyển state | Ngăn dữ liệu sai đi tiếp trong hành trình. |
-| Xác nhận đặt chỗ | Transition `confirm` gọi command service | Đây là thay đổi nghiệp vụ được người dùng yêu cầu rõ ràng. |
-| Gửi email xác nhận | Sau khi nghiệp vụ xác nhận thành công, qua cơ chế xử lý phù hợp | Không gửi lại chỉ vì màn hình được render lại. |
+| Read list of available slots | `on-render` calling a query service | Must show up-to-date options; query is repeatable. |
+| Calculate estimated price | Query service from `on-render` | Computes display data only; records no transaction. |
+| Create default form values | `on-entry` or factory on flow start | Prepares initial model; avoid overwriting entered input on return. |
+| Validate user-submitted data | Binding and validation before transitioning | Prevents bad data from progressing in the journey. |
+| Confirm reservation | `confirm` transition calling a command service | Explicit business mutation requested by the user. |
+| Send confirmation email | After business confirmation succeeds, via an appropriate handler | Must not re-send merely because a screen re-rendered. |
 
-## 4. Ví dụ cấu hình view-state an toàn khi render lại
+## 4. Example Configuration for a Re-Render-Safe `view-state`
 
-Giả sử ứng dụng có `ReservationForm` chứa ngày và mã khung giờ người dùng chọn. Form được khai báo ở flow scope để giữ dữ liệu qua các bước. Danh sách giờ và báo giá chỉ phục vụ màn hình hiện tại nên được đặt trong view scope.
+Suppose the application has a `ReservationForm` holding the user's chosen date and time slot ID. The form is declared in flow scope to survive across steps. The slot list and price quote serve only the current screen, so they live in view scope.
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
 <flow xmlns="http://www.springframework.org/schema/webflow"
       xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
       xsi:schemaLocation="http://www.springframework.org/schema/webflow
-                          http://www.springframework.org/schema/webflow/spring-webflow.xsd">
+                          https://www.springframework.org/schema/webflow/spring-webflow.xsd">
 
     <var name="reservationForm"
          class="com.example.reservation.ReservationForm"/>
@@ -114,15 +114,15 @@ Giả sử ứng dụng có `ReservationForm` chứa ngày và mã khung giờ n
 </flow>
 ```
 
-Trong ví dụ này, `slotQueryService` và `pricingQueryService` là các bean chỉ đọc. Chúng được gọi trong `on-render`, do đó cần chịu được nhiều lần gọi. `availableSlots` và `quote` nằm trong `viewScope`, gắn với màn hình chọn giờ. `reservationForm` nằm trong flow scope để dữ liệu người dùng nhập vẫn có thể được dùng ở bước xem lại.
+In this example, `slotQueryService` and `pricingQueryService` are read-only beans. Because they are invoked in `on-render`, they must tolerate repeated calls. `availableSlots` and `quote` live in `viewScope`, tied to the slot-selection screen. `reservationForm` lives in flow scope so entered values remain available on the review step.
 
-`reservationValidator` cần tích hợp với cơ chế validation của flow và ghi lỗi vào `messageContext` để flow giữ người dùng ở màn hình khi dữ liệu chưa đạt yêu cầu. Service xác nhận chỉ được gọi ở event `confirm`. `submissionId` là mã do server tạo một lần cho lần gửi yêu cầu nghiệp vụ này; phần tiếp theo giải thích cách dùng mã đó để chống xử lý trùng.
+`reservationValidator` should integrate with the flow's validation mechanism and record errors into `messageContext` so the flow keeps users on the screen when input falls short. The confirmation service is called only on the `confirm` event. `submissionId` is a server-generated ID created once for this business submission; the following sections explain how it guards against duplicate processing.
 
-Các tên bean trong biểu thức phải khớp bean thực tế trong Spring application context. Tên view và flow ID cũng cần khớp cấu hình registry và `ViewResolver` của ứng dụng.
+Bean names in expressions must match real beans in the Spring application context. View names and flow IDs must also align with the application's registry and `ViewResolver` configuration.
 
-## 5. Viết query service chỉ đọc
+## 5. Writing a Read-Only Query Service
 
-Query service phục vụ view nên trả về dữ liệu cần hiển thị và không thực hiện thay đổi nghiệp vụ. Có thể đánh dấu transaction là chỉ đọc để thể hiện ý định và hỗ trợ persistence provider tối ưu phù hợp.
+A query service supporting a view should return display data and perform no business mutations. Mark its transaction read-only to express intent and let the persistence provider optimize accordingly.
 
 ```java
 import java.time.LocalDate;
@@ -149,62 +149,62 @@ public class SlotQueryService {
 }
 ```
 
-Phương thức trên chỉ truy vấn các lựa chọn đang có thể hiển thị. Nó không tạo bản ghi reservation, không khóa tồn kho và không đánh dấu slot là đã bán. Trạng thái còn trống có thể thay đổi giữa lúc render và lúc người dùng xác nhận; vì vậy command service phải kiểm tra lại điều kiện tại thời điểm ghi dữ liệu.
+The method above only queries options available to display. It creates no reservation records, locks no inventory, and does not mark a slot as sold. Availability can change between render time and user confirmation; therefore the command service must re-verify preconditions at write time.
 
-Không nên dùng một truy vấn hiển thị để ngầm giữ tài nguyên. Nếu nghiệp vụ cần giữ chỗ tạm thời, đó là một command riêng có thời hạn, định danh và cơ chế giải phóng rõ ràng. Việc command này có được gọi khi người dùng chọn giờ hay chỉ khi xác nhận phụ thuộc vào quy tắc nghiệp vụ, nhưng không được ẩn trong `on-render`.
+Never use a display query to silently reserve resources. If business rules require a temporary hold, model that as an explicit command with an expiration, an identifier, and a clear release mechanism. Whether that command runs when choosing a slot or only upon confirmation depends on business rules, but it must never be hidden inside `on-render`.
 
-## 6. Giữ dữ liệu form và dữ liệu hiển thị trong đúng scope
+## 6. Keeping Form Data and Display Data in the Right Scopes
 
-Chọn scope theo vòng đời của dữ liệu:
+Choose scopes based on data lifetimes:
 
-| Scope | Dùng cho | Ví dụ trong màn hình đặt chỗ |
+| Scope | Used for | Example on the booking screen |
 |---|---|---|
-| `requestScope` | Dữ liệu chỉ cần trong request hiện tại | Thông tin tạm của một lần xử lý request. |
-| `flashScope` | Dữ liệu chuyển qua redirect | Thông báo một lần sau khi chuyển hướng. |
-| `viewScope` | Dữ liệu gắn với view-state hiện tại | Danh sách giờ, báo giá hiển thị, lựa chọn phụ trợ của màn hình. |
-| `flowScope` | Dữ liệu cần tồn tại trong suốt flow execution | Form đặt chỗ, mã submission, dữ liệu dùng ở bước xem lại. |
-| `conversationScope` | Dữ liệu cần chia sẻ giữa flow cha và subflow trong cùng conversation | Ngữ cảnh chung mà cả flow cha và flow con cùng sử dụng. |
+| `requestScope` | Data needed only during the current request | Temporary data for one request pass. |
+| `flashScope` | Data carried across a redirect | One-time notice after redirecting. |
+| `viewScope` | Data tied to the current `view-state` | Slot list, displayed quote, screen-specific sub-selections. |
+| `flowScope` | Data needed across the entire flow execution | Booking form, submission ID, data used on the review step. |
+| `conversationScope` | Data shared between parent flow and subflows in the same conversation | Shared context accessed by both parent and child flows. |
 
-Không đặt toàn bộ dữ liệu của ứng dụng vào flow scope hoặc conversation scope. Scope dài hơn làm tăng lượng dữ liệu được giữ trong phiên và khiến trạng thái cũ khó được quản lý. Không lưu entity đang được quản lý, request/response object, stream hoặc object lớn vào scope dài hạn nếu không có lý do rõ ràng.
+Do not dump all application data into flow scope or conversation scope. Longer-lived scopes increase session memory overhead and make stale state harder to manage. Never store managed entities, request/response objects, streams, or large objects in long-lived scopes without clear justification.
 
-Với dữ liệu chỉ để render, `viewScope` thường phù hợp vì nó gắn với vòng đời màn hình. Khi người dùng rời view-state, dữ liệu này không nên được xem là nguồn sự thật lâu dài. Nếu quay lại màn hình, `on-render` có thể tải lại dữ liệu mới.
+For render-only data, `viewScope` is usually appropriate because it matches the screen's lifecycle. Once the user leaves the `view-state`, this data should not be treated as a durable source of truth. If the user returns to the screen, `on-render` can reload fresh data.
 
-## 7. Form binding, validation và render lại khi có lỗi
+## 7. Form Binding, Validation, and Re-Rendering on Errors
 
-`model` trên view-state chỉ ra object nhận dữ liệu form. `<binder>` cho phép khai báo các thuộc tính được phép bind. Việc liệt kê rõ field giúp tránh để request cập nhật các thuộc tính do server kiểm soát như `ownerId`, `status`, `approved`, số tiền cuối cùng hoặc quyền người dùng.
+`model` on a `view-state` specifies the object receiving form inputs. `<binder>` lets you declare which properties are permitted to bind. Listing fields explicitly prevents requests from updating server-controlled properties such as `ownerId`, `status`, `approved`, final amount, or user roles.
 
-Khi request gửi event, SWF bind các giá trị gửi lên model và áp dụng validation theo cấu hình. Nếu binding hoặc validation thất bại, flow có thể hiển thị lại cùng view-state kèm thông báo để người dùng sửa. Đây là một tình huống render lại bình thường; `on-render` có thể chạy lại và cần an toàn khi lặp.
+When a request submits an event, SWF binds submitted values into the model and applies configured validation. If binding or validation fails, the flow can re-render the same `view-state` with error messages so the user can correct them. This is a normal re-render scenario; `on-render` may execute again and must remain safe to repeat.
 
-Ví dụ view dùng `flowExecutionUrl` để gửi event cho đúng flow execution:
+Example view using `flowExecutionUrl` to post events to the active flow execution:
 
 ```html
 <form method="post"
       th:action="${flowExecutionUrl}"
       th:object="${reservationForm}">
 
-    <label for="date">Ngày đặt</label>
+    <label for="date">Booking Date</label>
     <input id="date" type="date" th:field="*{date}">
 
-    <label for="slotId">Khung giờ</label>
+    <label for="slotId">Time Slot</label>
     <select id="slotId" th:field="*{slotId}">
-        <option value="">Chọn khung giờ</option>
+        <option value="">Select a time slot</option>
         <option th:each="slot : ${availableSlots}"
                 th:value="${slot.id}"
                 th:text="${slot.label}">
         </option>
     </select>
 
-    <button type="submit" name="_eventId_continue">Tiếp tục</button>
+    <button type="submit" name="_eventId_continue">Next</button>
 </form>
 ```
 
-Event `_eventId_continue` phải khớp với `transition on="continue"`. Khi validation lỗi, màn hình cần hiển thị lại giá trị người dùng đã nhập và các message tương ứng. Không khởi tạo lại form bằng dữ liệu mặc định trong mỗi lần render vì thao tác đó sẽ xóa nội dung người dùng vừa sửa.
+Event `_eventId_continue` must match `transition on="continue"`. On validation errors, the screen must preserve user-entered values and show corresponding messages. Never re-initialize the form with default data on every render, as that wipes out what the user just edited.
 
-Đối với dữ liệu thay đổi nhanh như giờ còn trống hoặc giá, có thể làm mới dữ liệu hiển thị trong `on-render`. Tuy nhiên, giá trị được gửi từ trình duyệt luôn là dữ liệu không đáng tin cậy. Khi xác nhận, server phải đọc lại dữ liệu cần thiết và kiểm tra quyền, giá, tình trạng chỗ trống cũng như các quy tắc nghiệp vụ.
+For fast-changing data such as remaining slots or prices, you can refresh display data inside `on-render`. Still, values submitted from the browser are always untrusted input. Upon confirmation, the server must re-read authoritative data and re-validate permissions, pricing, slot availability, and business rules.
 
-## 8. Đặt command tại transition và bảo vệ khỏi request lặp
+## 8. Placing Commands on Transitions and Guarding Against Duplicate Requests
 
-Command service thực hiện thay đổi nghiệp vụ. Một transition nên gọi command khi event thể hiện ý định rõ ràng của người dùng. Ví dụ event `confirm` mới gọi `reservationCommandService.confirm(...)`; việc mở lại màn hình review hoặc render lại màn hình chọn giờ không được gọi command này.
+A command service performs business mutations. A transition should call a command only when the event represents clear user intent. For example, only `confirm` calls `reservationCommandService.confirm(...)`; reopening the review screen or re-rendering the slot-selection screen must never call this command.
 
 ```java
 import java.util.UUID;
@@ -227,29 +227,29 @@ public class ReservationCommandService {
     }
 
     private Receipt createReservation(ReservationForm form, UUID submissionId) {
-        // Kiểm tra lại quyền, giá và tình trạng chỗ trống trong transaction.
-        // Ghi reservation cùng submissionId có ràng buộc unique.
-        // Trả về receipt đã lưu.
+        // Re-check permissions, pricing, and slot availability inside the transaction.
+        // Persist reservation with a unique constraint on submissionId.
+        // Return the saved receipt.
         throw new UnsupportedOperationException("Implement domain operation");
     }
 }
 ```
 
-Đây là phác thảo minh họa cho cơ chế idempotency; phần ghi dữ liệu cần được triển khai theo repository và quy tắc transaction của ứng dụng. `submissionId` được tạo ở server và gắn với một yêu cầu xác nhận. Nếu cùng yêu cầu được gửi lại, service tìm kết quả đã tạo và trả lại thay vì tạo reservation mới.
+This is an illustrative sketch for idempotency; persistence logic must follow your application's repositories and transaction rules. `submissionId` is generated on the server and tied to one confirmation attempt. If the same request arrives again, the service returns the existing result instead of creating a second reservation.
 
-Chỉ kiểm tra trước bằng `findReceiptBySubmissionId` chưa đủ để chống hai request đồng thời. Cần ràng buộc unique ở cơ sở dữ liệu cho mã submission và xử lý xung đột khi hai transaction cùng cố tạo bản ghi. Với thao tác thanh toán hoặc tích hợp bên ngoài, dùng idempotency key mà hệ thống đích hỗ trợ, hoặc ghi nhận trạng thái command/outbox để việc retry không tạo tác động trùng.
+Pre-checking with `findReceiptBySubmissionId` alone is not enough against two concurrent requests. Enforce a unique database constraint on the submission ID and handle conflicts when two transactions race to insert. For payment operations or external integrations, pass an idempotency key supported by the target system, or record command/outbox state so retries do not duplicate effects.
 
-Không xem flow execution key là khóa idempotency nghiệp vụ. Execution key giúp SWF định vị một lần thực thi flow; nó không thay thế mã yêu cầu bền vững của domain service. Một người dùng có thể mở nhiều flow cho cùng nghiệp vụ, và một request có thể được gửi lại qua nhiều cơ chế khác nhau.
+Never treat the flow execution key as a business idempotency key. An execution key helps SWF locate a flow execution; it does not replace a durable domain request identifier. One user may open multiple flows for the same business process, and requests can be retried across different paths.
 
-## 9. Xử lý `on-entry` và `on-render` mà không ghi đè dữ liệu
+## 9. Handling `on-entry` and `on-render` Without Overwriting Data
 
-Có hai kiểu dữ liệu thường cần chuẩn bị trước khi hiển thị:
+Two kinds of data are commonly prepared before display:
 
-**Dữ liệu khởi tạo:** giá trị mặc định hoặc dữ liệu cần thiết khi người dùng mới vào màn hình. Có thể tạo trong factory lúc khởi tạo flow hoặc trong `on-entry`. Việc khởi tạo phải có điều kiện để không thay thế dữ liệu người dùng đã nhập khi flow quay lại state.
+**Initialization data:** defaults or data needed when the user first enters the screen. These can be created in a flow-start factory or inside `on-entry`. Initialization must be conditional so it does not overwrite user-entered data when the flow returns to the state.
 
-**Dữ liệu hiển thị có thể làm mới:** danh sách lựa chọn, trạng thái hiện tại, cảnh báo, thông tin tóm tắt. Có thể truy vấn trong `on-render` và lưu kết quả vào `viewScope`. Vì `on-render` chạy mỗi lần view được hiển thị, truy vấn cần đủ nhanh và không gây thay đổi nghiệp vụ.
+**Refreshable display data:** option lists, current status, warnings, summaries. These can be queried in `on-render` and stored in `viewScope`. Because `on-render` runs every time the view displays, queries must be fast and free of business side effects.
 
-Ví dụ riêng cho `on-entry` chỉ khởi tạo khi form chưa có giá trị:
+Specific `on-entry` example initializing only when the form is not yet populated:
 
 ```xml
 <on-entry>
@@ -257,73 +257,73 @@ Ví dụ riêng cho `on-entry` chỉ khởi tạo khi form chưa có giá trị:
 </on-entry>
 ```
 
-Đoạn trên chỉ phù hợp nếu `initializeIfNeeded()` là thao tác khởi tạo model trong bộ nhớ và không ghi dữ liệu nghiệp vụ. Nếu flow có thể quay lại state sau khi người dùng đã nhập dữ liệu, phương thức phải giữ nguyên các trường đã có. Không dùng `on-entry` để tạo reservation hoặc trừ tiền.
+This only fits if `initializeIfNeeded()` is an in-memory model initialization with no business writes. If the flow can return to this state after the user already entered data, the method must preserve existing fields. Never use `on-entry` to create reservations or charge payments.
 
-Nếu dữ liệu hiển thị đắt để truy vấn và không cần tươi mới ở mọi lần render, có thể nạp khi vào state rồi giữ trong `viewScope`. Khi chọn cách này, hãy xác định rõ lúc nào dữ liệu hết hạn và cần làm mới. Không đánh đổi tính đúng đắn của quyết định nghiệp vụ lấy việc tái sử dụng dữ liệu hiển thị cũ.
+If display data is expensive to query and does not need to be fresh on every render, you can load it on state entry and keep it in `viewScope`. When choosing this option, define clearly when the data expires and needs refreshing. Never trade business correctness for reusing stale display data.
 
-## 10. Refresh, nút Back, nhiều tab và khôi phục flow
+## 10. Refresh, Back Button, Multiple Tabs, and Flow Recovery
 
-Các thao tác trình duyệt có thể làm lộ lỗi thiết kế nếu command bị đặt nhầm vào hook render:
+Browser actions quickly expose design bugs if commands were misplaced into render hooks:
 
-- **Refresh màn hình:** view có thể được hiển thị lại hoặc trình duyệt gửi lại request trước đó. Query render có thể chạy lại; command không được tự chạy chỉ vì view xuất hiện.
-- **Validation thất bại:** người dùng vẫn ở view-state để sửa dữ liệu. `on-render` chạy lại, nhưng không được tạo reservation hoặc gửi email.
-- **Nút Back:** người dùng có thể quay lại state trước. `on-entry` của state đó có thể chạy lại; cần tránh reset dữ liệu đã nhập và tránh side effect.
-- **Mở nhiều tab:** mỗi tab có thể tiếp tục một execution hoặc snapshot khác nhau. Khi xác nhận, service phải kiểm tra dữ liệu và quyền tại thời điểm ghi.
-- **Session hết hạn hoặc execution không còn hợp lệ:** hướng dẫn người dùng bắt đầu lại flow; chỉ phục hồi dữ liệu từ nguồn bền vững khi quy tắc nghiệp vụ cho phép.
+- **Screen refresh:** the view may re-render or the browser may replay the prior request. Render queries can re-run; commands must never run just because a view appears.
+- **Validation failure:** the user stays in the `view-state` to fix input. `on-render` runs again, yet no reservation is created or email sent.
+- **Back button:** the user may return to an earlier state. That state's `on-entry` may run again; avoid resetting entered data and avoid side effects.
+- **Multiple open tabs:** each tab may advance a different execution or snapshot. At confirmation, the service must re-verify data and permissions at write time.
+- **Expired session or invalid execution:** guide the user to restart the flow; restore data from persistent storage only when business rules allow it.
 
-Không giả định việc quay lại một state sẽ tự hoàn tác thay đổi đã ghi ở state trước. Nếu người dùng có thể hủy một đặt chỗ đã xác nhận, hãy xây dựng command hủy riêng với kiểm tra trạng thái và quyền; việc chuyển về màn hình trước chỉ là điều hướng giao diện.
+Do not assume navigating back to a state automatically rolls back changes committed in a previous state. If users are allowed to cancel a confirmed booking, build an explicit cancel command with state and authorization checks; moving back to an earlier screen is merely UI navigation.
 
-## 11. Kiểm thử hành vi render lặp
+## 11. Testing Repeated Render Behavior
 
-Kiểm thử cần xác nhận cả nội dung hiển thị lẫn số lần tác vụ nghiệp vụ được gọi. Với màn hình chọn giờ, có thể xây dựng các trường hợp sau:
+Tests should verify both rendered contents and how many times business operations are called. For the slot-selection screen, consider these scenarios:
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected result |
 |---|---|
-| Mở view-state lần đầu | Query danh sách giờ và báo giá; chưa có reservation được tạo. |
-| Render lại cùng view-state | Query có thể chạy lại; số reservation và số lần trừ tiền không đổi. |
-| Gửi form thiếu trường bắt buộc | Hiển thị lỗi và giữ dữ liệu hợp lệ đã nhập; command xác nhận chưa được gọi. |
-| Quay lại từ màn hình review | Form vẫn có dữ liệu cần giữ; dữ liệu hiển thị được tải lại theo chính sách. |
-| Gửi event confirm một lần | Command service xác nhận đúng một reservation. |
-| Gửi lại cùng submissionId | Trả về kết quả đã tạo; không tạo reservation hoặc giao dịch thứ hai. |
-| Hai request confirm đồng thời | Ràng buộc dữ liệu và xử lý xung đột bảo đảm chỉ có một kết quả nghiệp vụ. |
-| Session hết hạn | Flow xử lý lỗi có kiểm soát; không phát sinh command ngầm. |
+| Open `view-state` for the first time | Queries slot list and quote; no reservation created yet. |
+| Re-render the same `view-state` | Queries may re-run; reservation count and charge count remain unchanged. |
+| Submit form missing required field | Shows error and preserves valid input; confirm command not called. |
+| Navigate back from review screen | Form keeps retained data; display data reloads per policy. |
+| Send `confirm` event once | Command service confirms exactly one reservation. |
+| Re-send the same `submissionId` | Returns previously created result; no second reservation or transaction created. |
+| Two concurrent `confirm` requests | Data constraints and conflict handling ensure a single business outcome. |
+| Session expires | Flow handles error gracefully; no hidden commands triggered. |
 
-Có thể dùng unit test cho query service và command service, test flow execution cho các event/state, và MockMvc hoặc kiểm thử tích hợp tương đương cho đường đi HTTP. Dùng spy/mock để xác nhận `confirm()` không bị gọi trong lần render đầu, lần render lại và trường hợp validation lỗi.
+Use unit tests for query and command services, flow execution tests for events/states, and MockMvc or equivalent integration tests for HTTP paths. Use spies/mocks to verify `confirm()` is never invoked on initial render, re-render, or validation error cases.
 
-Ví dụ kiểm tra ý tưởng bằng Mockito:
+Example Mockito verification:
 
 ```java
 verify(reservationCommandService, never())
         .confirm(any(ReservationForm.class), any(UUID.class));
 ```
 
-Chỉ thực hiện assertion trên sau khi test đã đi qua request render hoặc validation lỗi. Với test xác nhận, kiểm tra command được gọi đúng với submission ID và kết quả không bị nhân đôi khi request lặp.
+Run this assertion after the test completes a render request or validation failure. For confirmation tests, verify the command is called with the expected submission ID and outcomes are not duplicated when requests repeat.
 
-## 12. Các lỗi thiết kế thường gặp
+## 12. Common Design Mistakes
 
-| Cách làm sai | Hậu quả | Cách sửa |
+| Wrong approach | Consequence | Fix |
 |---|---|---|
-| Tạo đơn trong `on-render` | Mỗi lần hiển thị có thể tạo thêm đơn. | Chuyển sang command gắn với event xác nhận và thêm idempotency. |
-| Gửi email trong `on-entry` | Quay lại state có thể gửi lại email. | Gửi sau khi nghiệp vụ thành công, có trạng thái gửi và cơ chế retry an toàn. |
-| Đặt form trong `viewScope` dù cần dùng ở nhiều state | Dữ liệu có thể mất khi rời view-state. | Đặt form ở `flowScope`; giữ dữ liệu chỉ phục vụ màn hình ở `viewScope`. |
-| Khởi tạo lại form trong mỗi lần render | Dữ liệu người dùng nhập bị ghi đè. | Chỉ khởi tạo khi cần; giữ model qua lần render lại. |
-| Dùng dữ liệu từ view để quyết định giá hoặc quyền | Người dùng có thể sửa request hoặc dữ liệu đã cũ. | Tính và kiểm tra lại ở server trong command service. |
-| Dùng flow execution key làm idempotency key | Không bảo vệ đầy đủ khi có nhiều flow hoặc request nghiệp vụ khác nhau. | Dùng mã submission nghiệp vụ được tạo phía server và ràng buộc unique. |
-| Bắt mọi ngoại lệ rồi render lại như không có gì xảy ra | Có thể che giấu trạng thái giao dịch không rõ ràng. | Phân loại lỗi, ghi nhận trạng thái và phục hồi theo quy tắc nghiệp vụ. |
+| Creating orders in `on-render` | Every render can create another order. | Move to a command tied to a confirmation event with idempotency. |
+| Sending emails in `on-entry` | Returning to the state can re-send emails. | Send after business confirmation succeeds, tracking send status and safe retries. |
+| Placing multi-state forms in `viewScope` | Data can be lost upon leaving the `view-state`. | Place the form in `flowScope`; keep screen-only data in `viewScope`. |
+| Re-initializing the form on every render | User-entered values get overwritten. | Initialize only when needed; preserve the model across re-renders. |
+| Using view-submitted prices or permissions directly | Users can tamper with requests or submit stale data. | Recompute and re-validate on the server in the command service. |
+| Using the flow execution key as an idempotency key | Does not protect across multiple flows or business retries. | Use a server-generated business submission ID with a unique constraint. |
+| Catching all exceptions and re-rendering as if nothing happened | Masks ambiguous transaction state. | Classify errors, record state, and recover per business rules. |
 
-## 13. Checklist trước khi hoàn thành một view-state
+## 13. Checklist Before Completing a `view-state`
 
-- [ ] Mỗi action trong `on-render` chỉ đọc dữ liệu hoặc tính dữ liệu trình bày và an toàn khi gọi nhiều lần.
-- [ ] `on-entry` chỉ khởi tạo ngữ cảnh; vào lại state không làm mất dữ liệu người dùng hoặc lặp side effect.
-- [ ] Command chỉ chạy từ event/transition có ý nghĩa nghiệp vụ rõ ràng.
-- [ ] Service kiểm tra lại quyền, giá, tình trạng tài nguyên và các bất biến tại thời điểm ghi.
-- [ ] Form object và dữ liệu view-only được đặt đúng scope.
-- [ ] Binder chỉ cho phép các thuộc tính người dùng được sửa.
-- [ ] Validation lỗi giữ người dùng ở màn hình phù hợp và không gọi command.
-- [ ] Command có transaction và cơ chế chống request lặp phù hợp với domain.
-- [ ] Các trường hợp refresh, Back, nhiều tab, session hết hạn và retry đã được kiểm thử.
-- [ ] Log có đủ thông tin chẩn đoán nhưng không ghi dữ liệu nhạy cảm hoặc token thực thi flow.
+- [ ] Every action in `on-render` only reads or computes display data and is safe to invoke repeatedly.
+- [ ] `on-entry` only initializes context; re-entering the state does not lose user data or repeat side effects.
+- [ ] Commands run only from events/transitions with clear business intent.
+- [ ] Services re-check permissions, pricing, resource availability, and invariants at write time.
+- [ ] Form objects and view-only data live in their proper scopes.
+- [ ] Binder allows only properties the user is permitted to edit.
+- [ ] Validation errors keep the user on the right screen without invoking commands.
+- [ ] Commands use transactions and domain-appropriate duplicate-request protection.
+- [ ] Refresh, Back, multiple tabs, expired sessions, and retries have been tested.
+- [ ] Logs contain diagnostic context without recording sensitive data or flow execution tokens.
 
-## 14. Kết luận
+## 14. Conclusion
 
-View-state có thể được render nhiều lần trong vòng đời của một flow. Thiết kế an toàn là đặt truy vấn và dữ liệu trình bày vào `on-render`, khởi tạo ngữ cảnh có kiểm soát trong `on-entry`, và chỉ gọi command khi người dùng gửi event nghiệp vụ rõ ràng. Kết hợp form binding, validation, scope phù hợp và idempotency ở service sẽ giúp màn hình có thể hiển thị lại sau lỗi, refresh hoặc điều hướng mà không tạo ra tác động nghiệp vụ ngoài ý muốn.
+A `view-state` may be rendered many times during a flow's lifecycle. Safe design places queries and presentation data in `on-render`, performs controlled context initialization in `on-entry`, and invokes commands only when the user sends an explicit business event. Combining form binding, validation, proper scopes, and service-level idempotency allows screens to re-render after errors, refreshes, or navigation without causing unintended business effects.

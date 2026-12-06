@@ -1,98 +1,98 @@
-# Kiểm tra khả năng khôi phục execution khi chuyển máy chủ
+# Testing Execution Recovery During Server Failover
 
-## 1. Mục tiêu và ý nghĩa của việc khôi phục
+## 1. Purpose and Meaning of Execution Recovery
 
-Người dùng đang ở bước xem lại hồ sơ trên máy chủ A. A bị dừng hoặc được rút khỏi cụm để triển khai phiên bản mới. Request tiếp theo được máy chủ B tiếp nhận. Câu hỏi cần kiểm chứng là: B có tiếp tục đúng execution đang chạy, với đúng state và dữ liệu đã được ứng dụng xác nhận, hay chỉ mở lại một flow mới?
+A user is at the application review step on server A. Server A stops or is drained from the cluster for a new deployment. The next request arrives at server B. The question to verify is: does B resume the exact in-progress execution with the right state and application-confirmed data, or does it merely launch a brand-new flow?
 
-Trong **SPRING_WEB_FLOW**, một hành trình nhiều bước có trạng thái điều phối riêng: state hiện tại, dữ liệu form, các flow session cha/con và thông tin cần để tiếp tục xử lý event. Có dữ liệu nghiệp vụ trong database chưa đồng nghĩa đã có đủ trạng thái để khôi phục execution đó.
+In **SPRING_WEB_FLOW**, a multi-step journey maintains its own orchestration state: current state, form data, parent/child flow sessions, and metadata required to continue processing events. Having business data in the database does not automatically mean enough state exists to restore that execution.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Xác định những dữ liệu và thành phần phải tồn tại ngoài bộ nhớ node cũ.
-- Phân biệt sticky session, sao chép phiên, lưu phiên dùng chung và lưu trạng thái nghiệp vụ.
-- Thiết kế phép thử A → B có bằng chứng execution thực sự được khôi phục.
-- Kiểm tra serialization, scope, subflow, tương thích phiên bản và lỗi giữa chừng.
-- Đo thời gian phục hồi, mức mất trạng thái và chi phí lưu snapshot.
-- Nhận diện giới hạn của khóa trong một JVM và kiểm tra tác dụng phụ khi retry hoặc chạy đồng thời.
+- Identify data and components that must exist outside the old node's memory.
+- Distinguish sticky sessions, session replication, shared session storage, and business state persistence.
+- Design an A → B test proving the execution was genuinely restored.
+- Verify serialization, scopes, subflows, version compatibility, and mid-flight failures.
+- Measure recovery time, state loss levels, and snapshot storage overhead.
+- Recognize single-JVM lock limits and test side effects under retries or concurrency.
 
-Bài dùng API Spring Web Flow 3.0.0 làm mốc tham chiếu. Kiến trúc lưu session/repository là lựa chọn của ứng dụng; các ví dụ không mặc định dự án đã có Redis, replication hoặc repository phân tán. Không có thao tác dừng máy chủ, thay cân bằng tải hay kiểm thử cụm thật được thực hiện trong quá trình soạn bài.
+This lesson references Spring Web Flow 3.0.0 APIs as its baseline. Session/repository architecture is an application choice; examples do not assume the project already uses Redis, replication, or a distributed repository. No actual server shutdowns, load-balancer changes, or live cluster tests were run while authoring this lesson.
 
-## 2. Hợp đồng khôi phục cần nói rõ điều gì?
+## 2. What Must the Recovery Contract Specify?
 
-Trước khi thiết kế test, viết hợp đồng phục hồi cho hành trình. Ví dụ:
+Before designing tests, write a recovery contract for the journey. Example:
 
 ```text
 Flow: application
-Checkpoint cần bảo vệ: reviewApplication
-Dữ liệu: draftId, title, draftVersion, operationId
-Tình huống: node A mất sau khi response xem lại đã hoàn tất
-Request tiếp theo: confirm, được xử lý trên B
-Kết quả: tiếp tục cùng cuộc hội thoại, không chạy lại khởi tạo root flow
-Tác dụng phụ: một hồ sơ được xác nhận đúng một lần theo khóa nghiệp vụ
-Nếu không thể khôi phục: có thông báo và đường phục hồi được quy định
+Protected checkpoint: reviewApplication
+Data: draftId, title, draftVersion, operationId
+Scenario: node A fails after the review response completed
+Next request: confirm, handled on B
+Outcome: resume the same conversation without re-running root flow initialization
+Side effect: one application confirmed exactly once per business key
+If unrecoverable: defined notice and recovery path
 ```
 
-Hợp đồng còn cần xác định:
+The contract must also specify:
 
-| Thành phần | Điều phải làm rõ |
+| Component | What Must Be Clarified |
 |---|---|
-| Phạm vi lỗi | Dừng node có kiểm soát, crash, mất mạng hay mất kho session |
-| Trạng thái được bảo vệ | Những bước và dữ liệu nào đã được xác nhận sẽ còn sau chuyển node |
-| Thời gian phục hồi | Đo từ mốc nào tới mốc nào, giới hạn chấp nhận là bao nhiêu |
-| Mất trạng thái cho phép | Có được mất thay đổi đã nhận response thành công không? |
-| Tương thích phiên bản | Chỉ cùng bản build hay cả cặp phiên bản trong rolling deployment |
-| Đồng thời | A và B có thể cùng xử lý execution trong một khoảng thời gian không? |
-| Phản hồi không khôi phục được | Khởi động lại, nạp draft từ database hay yêu cầu đăng nhập lại |
+| Failure scope | Graceful drain, crash, network partition, or session store outage |
+| Protected state | Which confirmed steps and data survive node switch |
+| Recovery time | Measured from which milestone to which milestone, and acceptable threshold |
+| Acceptable state loss | Can an acknowledged change that already returned a success response be lost? |
+| Version compatibility | Same build only, or rolling-deployment build pairs as well |
+| Concurrency | Can A and B process the same execution concurrently for a window? |
+| Unrecoverable response | Restart, reload draft from database, or require re-authentication |
 
-Nếu yêu cầu là “khôi phục execution cũ”, việc tự khởi động flow mới rồi nạp lại draft chỉ là một cơ chế phục hồi khác. Nó có thể đáp ứng sản phẩm khi được thiết kế rõ, nhưng không được dùng làm bằng chứng rằng execution ban đầu đã được khôi phục.
+If the requirement is "restore the old execution", silently starting a new flow and reloading a draft is a different recovery mechanism. It may satisfy product requirements when intentionally designed, but must never be cited as proof that the original execution was restored.
 
-## 3. Những gì phải đi theo execution
+## 3. What Must Travel with the Execution
 
-### 3.1. Execution key chỉ là một phần của đường tra cứu
+### 3.1. Execution Keys Are Only Part of the Lookup Path
 
-`FlowExecutionRepository` lưu và khôi phục execution theo key; key không tự chứa đủ mọi dữ liệu để node khác tiếp tục xử lý trong mọi kiến trúc. Node B phải truy cập được nơi lưu trạng thái mà key tham chiếu. Xem [Javadoc FlowExecutionRepository 3.0.0](https://docs.spring.io/spring-webflow/docs/3.0.0/api/org/springframework/webflow/execution/repository/FlowExecutionRepository.html).
+`FlowExecutionRepository` stores and restores executions by key; the key itself does not carry all data needed for another node to resume in every architecture. Node B must reach the state store referenced by that key. See [FlowExecutionRepository 3.0.0 Javadoc](https://docs.spring.io/spring-webflow/docs/3.0.0/api/org/springframework/webflow/execution/repository/FlowExecutionRepository.html).
 
-Không tự phân tích định dạng key rồi dùng một phần chuỗi làm định danh nghiệp vụ. Đối với kiểm thử, coi key là giá trị do framework tạo và để request tiếp theo gửi lại theo cơ chế của view/adapter đang dùng.
+Never parse the key format yourself and treat part of the string as a business identifier. In tests, treat the key as a framework-generated opaque token and let subsequent requests send it back via the active view/adapter mechanism.
 
-### 3.2. Các lớp trạng thái
+### 3.2. State Layers
 
-| Lớp trạng thái | Ví dụ | Điều phải kiểm tra trên B |
+| State Layer | Examples | What Must Be Checked on B |
 |---|---|---|
-| HTTP session và danh tính | Session handle, principal, CSRF context | Request còn được nối đúng người dùng và phiên |
-| Conversation/repository | Conversation container, nhóm snapshot, conversation scope | Tìm được cuộc hội thoại và checkpoint cần thiết |
-| Flow execution | State, flow scope, view scope cần giữ, stack subflow | Đọc và tiếp tục được hành trình đang chạy |
-| Định nghĩa và dịch vụ | Flow XML, state ID, action bean, listener | Có bản tương thích để dựng lại phần runtime |
-| Dữ liệu nghiệp vụ | Draft, operation ID, trạng thái đã commit | Không tạo trùng và không mất tính nhất quán |
-| Tài nguyên ngoài snapshot | Tệp tải lên, file tạm, dữ liệu ở node cục bộ | Có thể truy cập từ B hoặc có cách dựng lại |
+| HTTP session and identity | Session handle, principal, CSRF context | Request remains bound to the right user and session |
+| Conversation/repository | Conversation container, snapshot group, conversation scope | Required conversation and checkpoint can be located |
+| Flow execution | State, flow scope, retained view scope, subflow stack | Running journey can be read and resumed |
+| Definitions and services | Flow XML, state IDs, action beans, listeners | Compatible versions exist to rebuild runtime pieces |
+| Business data | Draft, operation ID, committed state | No duplicate writes and no loss of consistency |
+| External-to-snapshot resources | Uploaded files, temp files, local node files | Accessible from B or reconstructible |
 
-`SessionBindingConversationManager` lưu các conversation trong session attribute map. Nếu dùng cách quản lý này, khả năng chuyển node phụ thuộc cả việc session đó được chia sẻ hoặc sao chép như thế nào. Xem [Javadoc SessionBindingConversationManager](https://docs.spring.io/spring-webflow/docs/3.0.0/api/org/springframework/webflow/conversation/impl/SessionBindingConversationManager.html).
+`SessionBindingConversationManager` stores conversations in the session attribute map. Under this manager, node-switching capability also depends on how that session is shared or replicated. See [SessionBindingConversationManager Javadoc](https://docs.spring.io/spring-webflow/docs/3.0.0/api/org/springframework/webflow/conversation/impl/SessionBindingConversationManager.html).
 
-### 3.3. Khôi phục không dừng ở deserialize
+### 3.3. Restoration Does Not Stop at Deserialization
 
-Với snapshot dùng Java serialization, dữ liệu đã đọc lại còn cần được nối với định nghĩa flow và các thành phần runtime. `FlowExecutionImplFactory.restoreFlowExecution()` nhận định nghĩa flow, key, conversation scope và bộ định vị subflow để khôi phục phần transient. Conversation scope thường không nằm trong phần serialized execution vì có thể được chia sẻ giữa nhiều bản snapshot của cùng cuộc hội thoại. Xem [Javadoc FlowExecutionImplFactory](https://docs.spring.io/spring-webflow/docs/3.0.0/api/org/springframework/webflow/engine/impl/FlowExecutionImplFactory.html).
+With Java-serialized snapshots, deserialized data must still be wired back to flow definitions and runtime components. `FlowExecutionImplFactory.restoreFlowExecution()` accepts the flow definition, key, conversation scope, and subflow locator to restore transient state. Conversation scope is typically kept outside the serialized execution itself because it may be shared across multiple snapshots of the same conversation. See [FlowExecutionImplFactory Javadoc](https://docs.spring.io/spring-webflow/docs/3.0.0/api/org/springframework/webflow/engine/impl/FlowExecutionImplFactory.html).
 
-Vì vậy, một test gọi `ObjectInputStream.readObject()` thành công chưa chứng minh B đã có execution sẵn sàng nhận event. Cần đi qua cơ chế khôi phục thực tế của repository/executor.
+Therefore, a test calling `ObjectInputStream.readObject()` successfully does not prove node B has an execution ready to accept events. You must exercise the actual restore path of the repository/executor.
 
-## 4. Đánh giá kiến trúc trước khi kiểm thử
+## 4. Evaluate Architecture Before Testing
 
-| Kiến trúc | Khi A còn sống | Khi A mất | Kết luận cần kiểm chứng |
+| Architecture | While A Is Alive | When A Fails | Conclusion to Verify |
 |---|---|---|---|
-| Session cục bộ, không affinity | Request có thể sang node không có state | Có thể mất execution | Chưa có cơ chế bảo toàn state giữa node |
-| Session cục bộ, sticky session | Người dùng thường quay lại A | B có thể không có state | Affinity chưa phải khả năng khôi phục |
-| Session replication | B có thể nhận bản sao session | Phụ thuộc độ mới và tính đầy đủ của bản sao | Kiểm tra replication và dữ liệu đã xác nhận |
-| Session store dùng chung | Các node có thể đọc cùng session logic | Phụ thuộc kho, serializer và cách lưu cập nhật | Kiểm tra integration và cạnh tranh giữa node |
-| Repository tùy chỉnh dùng chung | Trạng thái flow có thể nằm ngoài session | Phụ thuộc triển khai repository | Kiểm tra cả danh tính, conversation và khóa |
-| Database chỉ lưu draft | Nạp lại nghiệp vụ được | Có thể phải dựng flow mới | Không mặc định là khôi phục execution cũ |
+| Local session, no affinity | Requests may hit a node lacking state | Execution can be lost | No cross-node state preservation |
+| Local session, sticky sessions | User usually returns to A | B may lack state | Affinity alone is not recovery |
+| Session replication | B may receive a session replica | Depends on replica freshness and completeness | Test replication and confirmed state |
+| Shared session store | Nodes can read the same logical session | Depends on store, serializer, and write handling | Test integration and cross-node races |
+| Shared custom repository | Flow state may live outside session | Depends on repository implementation | Test identity, conversations, and locks |
+| DB storing drafts only | Business data can be reloaded | May require building a new flow | Do not assume old execution is restored |
 
-Sử dụng Spring Session là một phương án tích hợp session, không phải một cờ bật clustering cho mọi cấu hình Web Flow. Ví dụ, tài liệu Spring Session Redis mô tả cơ chế serialization session và namespace riêng của nó; ứng dụng vẫn phải kiểm tra tương thích với object graph lưu trong session. Xem [Spring Session 3.2: Redis Configurations](https://docs.spring.io/spring-session/reference/3.2/configuration/redis.html).
+Using Spring Session is a session integration choice, not a clustering toggle for all Web Flow setups. For example, Spring Session Redis docs describe its own session serialization and namespaces; applications must still test compatibility with object graphs stored in sessions. See [Spring Session 3.2: Redis Configurations](https://docs.spring.io/spring-session/reference/3.2/configuration/redis.html).
 
-Không yêu cầu mọi hệ thống phải dùng cùng một sản phẩm lưu phiên. Mục tiêu là chứng minh đường đi trạng thái của kiến trúc đã chọn, gồm cả lúc một node không còn bộ nhớ cục bộ.
+Not every system needs the same session storage product. The goal is to prove the state path of your chosen architecture, including when one node loses its local memory.
 
-## 5. Chuẩn bị dữ liệu có thể khôi phục
+## 5. Preparing Recoverable Data
 
-### 5.1. Giữ model nhỏ và có nghĩa nghiệp vụ
+### 5.1. Keep Models Small and Business-Meaningful
 
-Ví dụ model đơn giản:
+Simple model example:
 
 ```java
 package example.webflow;
@@ -123,72 +123,72 @@ public final class ApplicationDraft implements Serializable {
 }
 ```
 
-Khai báo biến trong flow có thể dùng:
+A flow variable declaration might use:
 
 ```xml
 <var name="applicationDraft" class="example.webflow.ApplicationDraft"/>
 ```
 
-Model chứa dữ liệu cần cho hành trình, không giữ connection, request HTTP, thread, stream hoặc service client. Với một model có trường phức tạp, phải kiểm tra cả object graph được tham chiếu; lớp ngoài implements `Serializable` không tự làm mọi phần bên trong tuần tự hóa được.
+The model holds data required for the journey—never connections, HTTP requests, threads, streams, or service clients. For models with complex fields, inspect the entire referenced object graph; implementing `Serializable` on the outer class does not automatically make everything inside serializable.
 
-### 5.2. Kiểm tra từng scope
+### 5.2. Verify Every Scope
 
-Với cơ chế mặc định được tài liệu mô tả, dữ liệu trong flow/view/flash scope cần có khả năng serialization tương ứng; conversation scope cũng phải được xem xét khi session được sao chép. Xem [Spring Web Flow: Variable Scopes](https://docs.spring.io/spring-webflow/docs/3.0.x/reference/).
+Under the default documented mechanism, data in flow/view/flash scopes must meet the corresponding serialization requirements; conversation scope must also be considered when sessions are replicated. See [Spring Web Flow: Variable Scopes](https://docs.spring.io/spring-webflow/docs/3.0.x/reference/).
 
-Một bộ dữ liệu thử nên có:
+A test dataset should include:
 
-- Một giá trị vừa sửa trong form đã được server xác nhận.
-- Một định danh draft ổn định và version của draft.
-- Dữ liệu view cần tồn tại khi execution đang pause tại view-state.
-- Một thuộc tính conversation được flow cha và subflow cùng dùng.
-- Một operation ID dùng cho tác vụ cuối cùng.
+- A recently edited form value confirmed by the server.
+- A stable draft identifier and draft version.
+- View data required to persist while paused at a view-state.
+- A conversation attribute shared between parent flow and subflow.
+- An operation ID used for the final action.
 
-Request scope chỉ sống theo request; không dùng dữ liệu ở đó để yêu cầu B tự có lại trong request mới. File tải lên hoặc đường dẫn tạm ở ổ đĩa A cần một chính sách riêng, chẳng hạn lưu ra kho dùng chung và chỉ giữ định danh phù hợp trong model.
+Request scope lives only for a single request; never rely on data there expecting B to reconstruct it on a subsequent request. Uploaded files or temp paths on node A's disk need a separate policy, such as storing in shared storage and keeping only an appropriate identifier in the model.
 
-Đánh dấu một trường `transient` có thể làm serialization hết lỗi nhưng dữ liệu đó sẽ không tự tồn tại sau khôi phục. Chỉ dùng khi đã có đường dựng lại phù hợp và test chứng minh nó hoạt động. Không giả định mọi trường transient sẽ được autowire lại trong mọi loại object.
+Marking a field `transient` may silence serialization errors, yet that data will not survive restoration. Use `transient` only when an explicit reconstruction path exists and tests prove it works. Never assume `transient` fields are automatically re-autowired in arbitrary objects.
 
-### 5.3. Có thể có hai lớp serialization
+### 5.3. Two Serialization Layers May Exist
 
-Một snapshot execution có thể đã được Java-serialize thành dữ liệu bên trong một session attribute; sau đó session store lại serialize attribute đó theo cơ chế khác. Đổi serializer của session sang JSON không mặc nhiên thay đổi cách snapshot Web Flow bên trong được tạo.
+An execution snapshot may be Java-serialized inside a session attribute; the session store then serializes that attribute via another mechanism. Changing the session serializer to JSON does not automatically alter how inner Web Flow snapshots are built.
 
-`SerializedFlowExecutionSnapshotFactory` tạo snapshot bằng Java serialization và có bước restore riêng. Xem [Javadoc SerializedFlowExecutionSnapshotFactory 3.0.0](https://docs.spring.io/spring-webflow/docs/3.0.0/api/org/springframework/webflow/execution/repository/snapshot/SerializedFlowExecutionSnapshotFactory.html).
+`SerializedFlowExecutionSnapshotFactory` creates snapshots using Java serialization and has its own restoration step. See [SerializedFlowExecutionSnapshotFactory 3.0.0 Javadoc](https://docs.spring.io/spring-webflow/docs/3.0.0/api/org/springframework/webflow/execution/repository/snapshot/SerializedFlowExecutionSnapshotFactory.html).
 
-Khi lỗi deserialize xuất hiện, xác định nó xảy ra ở lớp session, snapshot hay dữ liệu nghiệp vụ được tải lại. Không đổi serializer hàng loạt trước khi biết lớp nào thất bại.
+When deserialization errors happen, pinpoint whether they occur at the session layer, snapshot layer, or reloaded business data layer. Never swap serializers wholesale before knowing which layer failed.
 
-## 6. Môi trường kiểm thử A → B
+## 6. The A → B Test Environment
 
 ```mermaid
 flowchart LR
-    C[Trình duyệt giữ cùng phiên] --> L[Cân bằng tải, cùng origin]
-    L --> A[Node A, tiến trình riêng]
-    L --> B[Node B, tiến trình riêng]
-    A <--> S[Session hoặc repository theo kiến trúc]
+    C[Browser keeping same session] --> L[Load balancer, same origin]
+    L --> A[Node A, separate process]
+    L --> B[Node B, separate process]
+    A <--> S[Session or repository per architecture]
     B <--> S
-    A --> D[Database và dịch vụ nghiệp vụ]
+    A --> D[Database and business services]
     B --> D
-    T[Bộ điều khiển kiểm thử] -. định tuyến, drain, gây lỗi .-> L
-    T -. kiểm tra tiến trình .-> A
-    T -. quan sát .-> B
+    T[Test controller] -. routing, draining, fault injection .-> L
+    T -. inspect process .-> A
+    T -. observe .-> B
 ```
 
-Điều kiện chuẩn bị:
+Setup prerequisites:
 
-1. A và B là hai tiến trình độc lập; không chia sẻ một static map hoặc heap của test runner.
-2. Các node chạy cùng bản build trong phép thử cơ sở và có cấu hình tương thích.
-3. Trình duyệt truy cập qua một origin công khai ổn định, giữ cookie và cơ chế postback thực tế.
-4. Có cách quan sát node xử lý request, bản build và mã tương quan.
-5. Có cách buộc request sang B và chứng minh A đã bị rút khỏi đường phục vụ.
-6. Có dữ liệu thử tách biệt để đối chiếu draft, operation ID và tác dụng phụ.
+1. A and B are two independent processes; they do not share a static map or the test runner's heap.
+2. Nodes run the same build in baseline tests with compatible configurations.
+3. The browser accesses a single stable public origin, preserving cookies and realistic postback behavior.
+4. You can observe which node handled a request, its build, and correlation IDs.
+5. You can force traffic onto B and verify A was removed from service.
+6. Test data is isolated per run to verify drafts, operation IDs, and side effects.
 
-Có thể quan sát node bằng log hoặc một response header được môi trường kiểm thử thêm vào. Không cần đưa tên node, execution key hoặc state nội bộ lên màn hình sản phẩm.
+Node identity can be observed via logs or a test-environment response header. Never expose node names, execution keys, or internal states on production screens.
 
-Không đổi URL trình duyệt từ host A sang host B một cách tùy tiện: cookie domain, path, TLS và CSRF có thể thay đổi, khiến test đo sai vấn đề. Nếu cố ý kiểm tra truy cập trực tiếp node, phải bảo toàn ngữ cảnh HTTP tương đương và ghi rõ giới hạn của phép thử đó.
+Do not arbitrarily switch browser URLs from host A to host B: cookie domains, paths, TLS, and CSRF can change and invalidate what the test measures. If intentionally testing direct node access, preserve equivalent HTTP context and document that test's limitations.
 
-## 7. Phép thử cơ sở: khôi phục execution đang pause
+## 7. Baseline Test: Restoring a Paused Execution
 
-### 7.1. Checkpoint nghiệp vụ
+### 7.1. Business Checkpoint
 
-Ví dụ hành trình:
+Example journey:
 
 ```text
 enterApplicationDetails
@@ -198,49 +198,49 @@ reviewApplication
   confirm → confirmApplication → done
 ```
 
-Dữ liệu thử:
+Test data:
 
 ```text
 draftId = draft-failover-17
-title = Hồ sơ kiểm tra chuyển node
+title = Node failover test application
 draftVersion = 7
 operationId = confirm-draft-failover-17
 ```
 
-Đây là giá trị minh họa. Một bộ test chạy song song phải tạo ID riêng cho từng lần chạy, không dùng chung bản ghi cố định.
+These are illustrative values. Parallel test suites must generate unique IDs per run rather than sharing fixed records.
 
-### 7.2. Trình tự thực hiện
+### 7.2. Execution Steps
 
-1. Định tuyến phiên thử sang A, mở flow mới và xác nhận request khởi tạo được A xử lý.
-2. Nhập dữ liệu, gửi `next`, nhận trang xem lại và xác nhận dữ liệu hiển thị đúng.
-3. Ghi checkpoint từ phía server: cuộc hội thoại logic, active flow/state, version dữ liệu và số lần khởi tạo root flow.
-4. Với phép thử “đã lưu ổn định”, chờ điều kiện kho đã ghi bản checkpoint cần thiết bằng tín hiệu quan sát có timeout.
-5. Rút A khỏi đường phục vụ hoặc dừng A theo kịch bản; xác nhận request tiếp theo chỉ tới B.
-6. Giữ cùng browser context và view hiện có, gửi một event của execution đang pause, chẳng hạn `edit`.
-7. Xác nhận B tiếp tục đúng cuộc hội thoại và đưa về bước nhập với dữ liệu/version mong đợi.
-8. Sửa thêm dữ liệu, gửi `next` lần nữa và kiểm tra checkpoint mới được B lưu.
-9. Kết thúc hành trình và đối chiếu tác dụng phụ nghiệp vụ.
+1. Route the test session to A, start a new flow, and confirm the launch request was handled by A.
+2. Enter data, send `next`, receive the review page, and confirm displayed values are correct.
+3. Capture a server-side checkpoint: logical conversation, active flow/state, data version, and root flow start count.
+4. For "durably saved" tests, wait until the store confirms the checkpoint is persisted using an observable signal with a timeout.
+5. Drain or stop A according to scenario; confirm subsequent requests go exclusively to B.
+6. Keeping the same browser context and open view, fire an event for the paused execution, such as `edit`.
+7. Confirm B resumes the exact conversation and returns to the edit step with expected data/version.
+8. Edit data further, send `next` again, and verify the new checkpoint is saved by B.
+9. Finish the journey and verify business side effects.
 
-Bước 8 quan trọng: đọc được một checkpoint trên B chưa chứng minh B ghi được lần cập nhật tiếp theo. Với session store có cơ chế phát hiện thay đổi, phải kiểm tra cả sửa thuộc tính lồng nhau và việc cập nhật đó thực sự tới nơi lưu dùng chung.
+Step 8 is critical: reading a checkpoint on B does not prove B can persist subsequent updates. For session stores with dirty tracking, test nested attribute edits and confirm those updates reach the shared store.
 
-### 7.3. Assertion để tránh kết quả dương giả
+### 7.3. Assertions to Prevent False Positives
 
-| Assertion | Vì sao cần? |
+| Assertion | Why Is It Needed? |
 |---|---|
-| Request trước lỗi do A xử lý, request sau do B xử lý | Loại trừ test chưa thực sự chuyển node |
-| Cùng cuộc hội thoại logic | Loại trừ flow mới được khởi tạo âm thầm |
-| Không tăng số lần khởi tạo root ngoài dự kiến | Phát hiện fallback restart |
-| State nguồn và transition sau resume đúng | Chứng minh tiếp tục đúng điểm |
-| Draft ID, giá trị và version đúng | Phát hiện bản session/snapshot cũ |
-| Subflow stack đúng nếu đang trong flow con | Phát hiện chỉ root flow được bảo toàn |
-| B lưu được thay đổi mới | Phát hiện integration chỉ đọc được state |
-| Dịch vụ/dữ liệu không bị thực hiện trùng | Kiểm tra an toàn nghiệp vụ khi tiếp tục |
+| Pre-failure request handled by A, post-failure request by B | Rules out tests that never actually switched nodes |
+| Same logical conversation | Rules out silently starting a brand-new flow |
+| No unexpected increase in root flow start count | Detects silent fallback restarts |
+| Source state and post-resume transition match | Proves continuation from the exact pause point |
+| Draft ID, values, and version match | Detects stale session/snapshot reads |
+| Subflow stack intact if paused inside a subflow | Detects cases where only the root flow survived |
+| B persists subsequent updates | Detects read-only integration bugs |
+| Services/writes do not execute twice | Checks business safety across resumes |
 
-Không chỉ so sánh nguyên chuỗi execution key trước và sau mọi thao tác. Framework có thể sinh key mới theo checkpoint; điều cần chứng minh là request nối đúng cuộc hội thoại và lịch sử trạng thái theo hợp đồng, không phải key luôn giữ nguyên.
+Do not simply compare raw execution key strings before and after every step. The framework may mint new keys per checkpoint; what you must prove is that requests attach to the expected conversation and state history per contract, not that keys stay static.
 
-## 8. Tự động hóa phép thử bằng harness hạ tầng
+## 8. Automating Tests with an Infrastructure Harness
 
-Bộ điều khiển hạ tầng nên tách khỏi logic nghiệp vụ. Đoạn sau là **mã giả**, tên hàm mô tả các khả năng mà bộ test phải cung cấp; đây không phải API có sẵn của Spring Web Flow, Playwright hay một dịch vụ cluster.
+Infrastructure controls should stay separate from business logic. The following is **pseudocode** whose function names describe capabilities the test suite must provide; these are not built-in APIs of Spring Web Flow, Playwright, or any cluster service.
 
 ```text
 test restore_paused_execution_on_another_node:
@@ -277,90 +277,90 @@ test restore_paused_execution_on_another_node:
     assert diagnostics.latestTitle() == updatedTitle
 ```
 
-Khi triển khai harness, xác định tín hiệu nào chứng minh checkpoint đã nhìn thấy ở B: đọc bản ghi được lưu, version được replication xác nhận hoặc một phép quan sát tương đương. Chỉ đợi một số giây cố định không tạo ra bằng chứng về tính bền vững.
+When building the harness, define which signal proves the checkpoint is visible on B: reading the persisted record, replication ack on the version, or an equivalent observation. Waiting a fixed number of seconds does not prove durability.
 
-Harness cần có timeout hữu hạn và cleanup theo chính lần chạy. Nếu bước resume thất bại, giữ trace và log đủ để phân loại lỗi rồi mới giải phóng dữ liệu thử; không tự khởi động flow mới để làm test đi tiếp như thể khôi phục đã thành công.
+The harness needs finite timeouts and per-run cleanup. If the resume step fails, preserve enough traces and logs to classify the failure before cleaning up test data; never auto-restart a fresh flow to make the test appear to pass.
 
-## 9. Tách chuyển node ổn định khỏi crash ngay sau response
+## 9. Separating Graceful Node Switch from Immediate Post-Response Crash
 
-Một phép thử luôn chờ replication xong trước khi gây lỗi chỉ chứng minh trường hợp checkpoint đã ổn định. Nó có thể che mất cửa sổ mất dữ liệu của hệ thống.
+A test that always waits for replication to finish before injecting failure only proves the steady-checkpoint case. It can hide the system's data-loss window.
 
-Cần ít nhất các trường hợp riêng:
+Include at least these separate scenarios:
 
-| Kịch bản | Điểm gây lỗi | Câu hỏi |
+| Scenario | Failure Injection Point | Question |
 |---|---|---|
-| Chuyển có kiểm soát | Sau khi checkpoint được xác nhận đã lưu | B có khôi phục được dữ liệu ổn định không? |
-| Crash sau response | Ngay sau response mà người dùng đã nhận | Có mất thay đổi vừa được xác nhận không? |
-| Crash khi đang lưu | Giữa cập nhật execution và hoàn tất lưu session | Kho có trạng thái thiếu hoặc cũ không? |
-| Crash sau commit nghiệp vụ | Đã commit nhưng phản hồi chưa tới client | Retry có tạo trùng không? |
-| Mất node khi ở subflow | Flow con đang pause | Stack cha/con và input/output có còn đúng không? |
-| Mất kho session | Kho không truy cập được | Ứng dụng suy giảm và phục hồi theo chính sách nào? |
+| Controlled switch | After checkpoint is confirmed saved | Can B restore durable state? |
+| Crash right after response | Immediately after the user receives the response | Is an acknowledged change lost? |
+| Crash mid-save | Between updating execution and finishing session save | Does the store contain missing or stale state? |
+| Crash after business commit | Committed, yet response never reached client | Does retry create duplicates? |
+| Node loss inside a subflow | Child flow paused | Are parent/child stack and input/output intact? |
+| Session store outage | Store unreachable | How does the app degrade and recover per policy? |
 
-Trong kịch bản crash sau response, không thêm bước chờ đồng bộ trước lỗi chỉ để làm kết quả ổn định. Ghi nhận tính ngẫu nhiên của cửa sổ race và chạy số lần phù hợp với mục tiêu kiểm thử, nhưng không thay thế việc hiểu cơ chế ghi của hạ tầng bằng thử đi thử lại.
+In the crash-right-after-response scenario, do not insert a sync wait before the crash just to make tests pass consistently. Account for the race window's randomness and run enough iterations for your test goals, without replacing an understanding of your infrastructure's write path with blind retries.
 
-Drain cũng cần được mô tả chính xác. Hoàn tất request đang chạy trên A chưa có nghĩa mọi flow đã kết thúc, vì người dùng có thể dừng ở view-state nhiều phút. Khả năng tiếp tục các flow đó vẫn cần cơ chế bảo toàn trạng thái hoặc chính sách duy trì phiên cũ tới khi chúng hết hạn/kết thúc.
+Draining also needs precise definition. Finishing in-flight HTTP requests on A does not mean all flows finished, because users can pause at view-states for minutes. Resuming those flows still requires state preservation or policies keeping old nodes/sessions alive until expiration/completion.
 
-## 10. Serialization và tương thích phiên bản
+## 10. Serialization and Version Compatibility
 
-### 10.1. Kiểm thử từ lớp nhỏ tới cụm thật
+### 10.1. Testing from Small Layers Up to a Real Cluster
 
-Ba lớp kiểm tra bổ sung cho nhau:
+Three complementary testing layers:
 
-1. Kiểm tra model và object graph với dữ liệu đại diện để phát hiện tham chiếu không serialize được.
-2. Kiểm tra repository thực tế: tạo execution, pause, lưu, khôi phục và resume.
-3. Kiểm tra hai tiến trình với session/repository, định tuyến và serializer thật của môi trường mục tiêu.
+1. Test models and object graphs with representative data to catch non-serializable references.
+2. Test the real repository: create execution, pause, save, restore, and resume.
+3. Test two separate processes with the target environment's real session/repository store, routing, and serializers.
 
-Test lớp đầu nhanh nhưng không thay cho lớp sau. Test trong cùng JVM có thể dùng chung bean, classloader, static cache hoặc lock mà B trong một tiến trình khác không có.
+The first layer is fast but never substitutes for later layers. Tests inside a single JVM can share beans, classloaders, static caches, or locks that B in a separate process will not have.
 
-### 10.2. Rolling deployment cần ma trận phiên bản
+### 10.2. Rolling Deployments Need a Version Matrix
 
-| Node tạo checkpoint | Node khôi phục | Điều cần chứng minh |
+| Checkpoint Creator Node | Restoring Node | What Must Be Proven |
 |---|---|---|
-| v1 | v1 | Khôi phục cơ sở cùng bản build |
-| v1 | v2 | Phiên mới đọc được state phiên cũ nếu hợp đồng cho phép |
-| v2 | v1 | Khả năng rollback hoặc định tuyến ngược nếu có trong kế hoạch |
-| v1/v2 | Kho lưu chung | Namespace, serializer và dạng dữ liệu còn tương thích |
+| v1 | v1 | Baseline recovery on same build |
+| v1 | v2 | New build reads legacy state if contract allows |
+| v2 | v1 | Rollback or reverse routing if planned |
+| v1/v2 | Shared store | Namespace, serializer, and data formats remain compatible |
 
-Các thay đổi cần chú ý gồm đổi tên class model, field, serial form, state ID, flow ID, subflow ID, biểu thức và action bean. Cùng một `serialVersionUID` không bảo đảm ý nghĩa nghiệp vụ còn tương thích; deserialize thành công vẫn có thể tạo dữ liệu mặc định sai hoặc state không còn trong định nghĩa flow mới.
+Watch for changes such as renaming model classes, fields, serial forms, state IDs, flow IDs, subflow IDs, expressions, and action beans. Keeping the same `serialVersionUID` does not guarantee business compatibility; successful deserialization can still populate wrong defaults or hit states missing in the new flow definition.
 
-Nếu không bảo đảm tương thích giữa hai phiên bản, cần một chính sách rõ: giữ session cũ trên nhóm node cũ, drain theo vòng đời hội thoại, phân phiên bản flow hoặc khởi động lại có hướng dẫn theo yêu cầu sản phẩm. Khi tách namespace hoặc cụm phiên, phải bảo đảm routing hiểu phiên đó thuộc đâu; tách kho một mình có thể làm node mới không tìm thấy session.
+When compatibility between two versions cannot be guaranteed, enforce an explicit policy: pin old sessions to old nodes, drain by conversation lifecycle, version flows, or guide users to restart per product requirements. When separating namespaces or version pools, ensure routing knows which group a session belongs to; splitting stores alone causes new nodes to lose sessions.
 
-### 10.3. Bean và listener sau khôi phục
+### 10.3. Beans and Listeners After Restoration
 
-Trên B, action/service cần hoạt động bằng cấu hình và tài nguyên của B. Không mang theo connection hay client sống của A trong model. Đối với listener, kiểm tra hành vi sau resume: quyền, quan sát và các tài nguyên được thiết lập lại theo cấu hình, thay vì chỉ kiểm tra biến form còn nguyên.
+On B, actions/services must run using B's configuration and resources. Never carry live connections or clients from A inside the model. For listeners, test post-resume behavior: security, observability, and resources re-established per config, not merely checking that form fields survived.
 
-Nếu sử dụng Faces, còn cần kiểm tra trạng thái view và postback theo cơ chế lưu view của runtime. Nếu có Ajax, request tiếp theo trên B phải được xử lý và render đúng, không chỉ một GET đầy trang thành công.
+If using Faces, also check view state and postbacks according to the runtime's view-saving mechanism. If using Ajax, subsequent Ajax requests on B must process and render properly—not only full-page GETs.
 
-## 11. Khóa cục bộ và cạnh tranh giữa hai node
+## 11. Local Locks and Cross-Node Contention
 
-Session dùng chung không tự biến mọi khóa trong ứng dụng thành khóa phân tán. `JdkConcurrentConversationLock` dựa trên `ReentrantLock`, nên đó là cơ chế khóa trong phạm vi JVM chứa đối tượng khóa; xem [Javadoc JdkConcurrentConversationLock](https://docs.spring.io/spring-webflow/docs/3.0.0/api/org/springframework/webflow/conversation/impl/JdkConcurrentConversationLock.html).
+A shared session does not automatically turn application locks into distributed locks. `JdkConcurrentConversationLock` is based on `ReentrantLock`, so it locks only within the JVM holding that lock instance; see [JdkConcurrentConversationLock Javadoc](https://docs.spring.io/spring-webflow/docs/3.0.0/api/org/springframework/webflow/conversation/impl/JdkConcurrentConversationLock.html).
 
-Nếu A và B cùng đọc hai bản session logic rồi xử lý một execution, cần kiểm tra kiến trúc có thực sự điều phối các request đó không. Việc serialize một đối tượng lock không làm hai JVM cùng chia sẻ một cơ chế khóa đang hoạt động.
+If A and B read two logical copies of a session and process the same execution simultaneously, verify whether your architecture actually coordinates those requests. Serializing a lock object does not make two JVMs share an active lock.
 
-Phép thử cạnh tranh nên điều khiển hai request tới cùng điểm bằng barrier hoặc latch của môi trường test:
+Contention tests should drive two requests to the same point using a test barrier or latch:
 
 ```text
-A nhận confirm của draft D, operation O.
-B cũng nhận confirm của draft D, operation O.
-Cho hai request tiếp tục tại điểm đã chọn.
-Đối chiếu:
-  - số hồ sơ được ghi;
-  - trạng thái/version cuối;
-  - kết quả mỗi request;
-  - số thông báo hoặc giao dịch ngoài được tạo.
+A receives confirm for draft D, operation O.
+B also receives confirm for draft D, operation O.
+Release both requests at the chosen barrier.
+Verify:
+  - number of persisted records;
+  - final state/version;
+  - result of each request;
+  - number of outbound notifications or external transactions triggered.
 ```
 
-Khóa repository, nếu có, và tính không tạo trùng của tác vụ nghiệp vụ là hai lớp bảo vệ khác nhau. Với tác vụ quan trọng, đặt quy tắc chống trùng tại ranh giới dữ liệu/dịch vụ phù hợp, chẳng hạn operation ID có ràng buộc duy nhất hoặc kiểm tra version theo thiết kế.
+Repository locks (if any) and business-operation idempotency are two distinct layers of defense. For critical actions, enforce anti-duplication at the appropriate data/service boundary, such as a unique constraint on `operationId` or designed version checks.
 
-Không kết luận “chỉ có một request thành công” nếu request còn lại timeout nhưng đã ghi dữ liệu. Phải đối chiếu dữ liệu bền vững và kết quả của hệ thống ngoài.
+Never conclude "only one request succeeded" if the other request timed out after already persisting data. Always inspect durable records and external system states.
 
-## 12. Mất execution và khôi phục nghiệp vụ an toàn
+## 12. Lost Executions and Safe Business Recovery
 
-Nếu snapshot hết hạn, bị loại khỏi giới hạn lưu hoặc phiên không còn hợp lệ, B có thể không tìm thấy execution dù hạ tầng chuyển node hoạt động đúng. Đây là kịch bản khác với “B không đọc được session còn hiệu lực”.
+If a snapshot expires, gets evicted due to limits, or the session becomes invalid, B may fail to find the execution even when node-switching infrastructure works properly. This differs from "B cannot read a valid session".
 
-`DefaultFlowExecutionRepository` hỗ trợ snapshot và các giới hạn lưu; cấu hình tắt tạo bản sao snapshot cũng làm giả định về lịch sử thay đổi. Xem [Javadoc DefaultFlowExecutionRepository](https://docs.spring.io/spring-webflow/docs/3.0.0/api/org/springframework/webflow/execution/repository/impl/DefaultFlowExecutionRepository.html).
+`DefaultFlowExecutionRepository` supports snapshots and retention limits; disabling snapshot copies also alters assumptions around back history. See [DefaultFlowExecutionRepository Javadoc](https://docs.spring.io/spring-webflow/docs/3.0.0/api/org/springframework/webflow/execution/repository/impl/DefaultFlowExecutionRepository.html).
 
-Ví dụ cấu hình giới hạn, không phải bật replication:
+Example limit configuration (not enabling replication):
 
 ```xml
 <webflow:flow-executor id="flowExecutor" flow-registry="flowRegistry">
@@ -370,99 +370,99 @@ Ví dụ cấu hình giới hạn, không phải bật replication:
 </webflow:flow-executor>
 ```
 
-Các số là ví dụ để kiểm thử hành vi giới hạn. Chúng không khẳng định phù hợp tải hoặc hành vi back của mọi ứng dụng.
+The numbers are examples for testing limit behavior. They do not guarantee suitability for every application's load or Back navigation behavior.
 
-Khi không khôi phục được, xác minh ứng dụng:
+When an execution cannot be restored, verify the application:
 
-- Nhận diện đúng lỗi và đưa ra kết quả đã được thiết kế.
-- Không lấy một draft khác của người dùng hoặc của execution khác để tiếp tục nhầm.
-- Không âm thầm lặp tác vụ đã commit trước đó.
-- Có thể nạp lại draft bền vững nếu sản phẩm cho phép, với quyền truy cập được kiểm tra lại.
-- Phân biệt rõ việc bắt đầu lại hành trình với việc tiếp tục execution gốc.
+- Identifies the error accurately and presents the designed outcome.
+- Never mistakenly resumes a different draft belonging to the user or another execution.
+- Never silently repeats an already committed operation.
+- Can reload a durable draft if product policy allows, with re-verified authorization.
+- Clearly distinguishes restarting a journey from resuming the original execution.
 
-Nếu A commit thành công rồi mất phản hồi, không dùng snapshot cũ để suy rằng nghiệp vụ chưa xảy ra. Retry phải kiểm tra kết quả theo khóa nghiệp vụ ổn định; flow scope không phải nguồn duy nhất quyết định dữ liệu nào đã commit.
+If A committed successfully and then lost the response, never use an old snapshot to infer the business action didn't happen. Retries must check outcomes by stable business key; flow scope is never the sole source of truth for committed data.
 
-## 13. Đo khả năng phục hồi và chi phí vận hành
+## 13. Measuring Recoverability and Operational Cost
 
-### 13.1. Các chỉ số cần tách biệt
+### 13.1. Metrics to Separate
 
-| Chỉ số | Cách hiểu |
+| Metric | Definition |
 |---|---|
-| Thời gian chuyển phục vụ | Từ mốc gây lỗi tới request hợp lệ đầu tiên được B phục vụ |
-| Độ trễ restore | Thời gian đọc và dựng lại execution trên node nhận |
-| Độ trễ request đầu sau chuyển | Bao gồm routing, restore, action và render |
-| Mức mất trạng thái | Version/nội dung đã xác nhận trước lỗi so với sau restore |
-| Tỷ lệ tiếp tục đúng | Số lần resume đúng execution và dữ liệu trên tổng lần chuyển thuộc phạm vi |
-| Tỷ lệ restart/fallback | Số lần phải mở lại flow thay vì restore execution |
-| Chi phí lưu | Kích thước session/snapshot, thời gian serialize và lưu kho |
-| Tác dụng phụ trùng | Số thao tác nghiệp vụ bị thực hiện lặp sau lỗi/retry |
+| Failover switch time | From fault injection until the first valid request served by B |
+| Restore latency | Time to read and reconstruct the execution on the receiving node |
+| First post-failover request latency | Includes routing, restore, action, and render |
+| State loss level | Confirmed version/content before failure vs. after restoration |
+| Correct resume rate | Successful resumes of exact execution and data over total in-scope switches |
+| Restart/fallback rate | Times a fresh flow had to launch instead of restoring the execution |
+| Storage cost | Session/snapshot size, serialization time, and store write time |
+| Duplicate side effects | Business actions executed more than once after failure/retry |
 
-Nếu dùng thuật ngữ RTO và RPO, định nghĩa rõ phạm vi đo là trạng thái cuộc hội thoại hay dữ liệu nghiệp vụ. RPO của database bằng không không tự chứng minh thay đổi form vừa được server xác nhận vẫn còn sau mất node.
+If using RTO and RPO terms, state explicitly whether measurement scopes conversation state or business data. Zero database RPO does not prove a form change just acknowledged by the server survives node loss.
 
-Đo cả request đầu trên B và các request tiếp theo. B có thể chịu thêm chi phí khởi tạo cache/template hoặc kết nối, trong khi restore chỉ là một phần tổng độ trễ.
+Measure both the first request on B and subsequent requests. B may pay warm-up costs for caches/templates or connection pools, while restoration is only part of total latency.
 
-### 13.2. Ước lượng dung lượng
+### 13.2. Capacity Estimation
 
-Một mô hình gần đúng cho phần snapshot:
+An approximate model for snapshots:
 
 ```text
-Dung lượng snapshot logic
-  ≈ số phiên đang hoạt động
-    × số execution trung bình mỗi phiên
-    × số snapshot được giữ trung bình mỗi execution
-    × kích thước snapshot trung bình
+Logical snapshot capacity
+  ≈ active sessions
+    × average executions per session
+    × average retained snapshots per execution
+    × average snapshot size
 ```
 
-Sau đó tính thêm conversation scope, metadata, object graph khác của session, index, overhead serializer và hệ số sao chép của kho. Đây là ước lượng dung lượng, không phải công thức chính xác cho mọi repository; một số phần có thể được chia sẻ hoặc được mã hóa khác nhau.
+Then add conversation scope, metadata, other session object graphs, indexes, serializer overhead, and store replication factors. This is a capacity estimate, not an exact formula for every repository; some parts may be shared or encoded differently.
 
-Đo với form nhỏ, form lớn, danh sách kết quả, subflow và tệp đính kèm theo chính sách thật. Không chỉ đo một DTO có hai trường rồi ngoại suy cho mọi hành trình.
+Measure across small forms, large forms, result lists, subflows, and attachments under real policies. Never measure a single two-field DTO and extrapolate to all journeys.
 
-### 13.3. Quan sát mà không làm phình hệ thống metrics
+### 13.3. Observability Without Bloating Metrics
 
-Log chẩn đoán có thể chứa mã tương quan đã được bảo vệ, node, bản build, flow/state và loại lỗi restore. Metrics nên dùng nhãn có số lượng giá trị kiểm soát được, chẳng hạn flow và loại kết quả; tránh dùng raw session ID, execution key hoặc draft ID làm nhãn cho mọi request.
+Diagnostic logs may include protected correlation IDs, node, build version, flow/state, and restore error type. Metrics should use bounded-cardinality labels such as flow and outcome category; avoid putting raw session IDs, execution keys, or draft IDs as labels on every request.
 
-Báo cáo thử nghiệm cần ghi topology, bản build, serializer, cấu hình lưu, điểm gây lỗi, checkpoint/version, node trước/sau và tác dụng phụ. Không kết luận đạt chỉ bằng một screenshot trang trên B.
+Test reports should record topology, build versions, serializers, storage config, fault injection points, checkpoint/version, before/after nodes, and side effects. Never declare success from a single page screenshot on B.
 
-## 14. Bảng chẩn đoán thất bại
+## 14. Failure Diagnosis Table
 
-| Dấu hiệu | Hướng kiểm tra |
+| Symptom | Investigation Path |
 |---|---|
-| B mở lại flow từ đầu | Có fallback restart, thiếu conversation hoặc session không được nối đúng |
-| B không tìm thấy key | Kho lưu, namespace, TTL, giới hạn execution/snapshot, cookie và routing |
-| B thấy dữ liệu cũ | Độ trễ replication, thời điểm flush, phát hiện thay đổi attribute, ghi đè cạnh tranh |
-| Deserialize lỗi | Classpath, phiên bản model, serializer hoặc graph không tương thích |
-| Đọc được nhưng resume lỗi | Định nghĩa state/subflow, action bean và phần transient chưa khôi phục đúng |
-| Root đúng nhưng subflow mất | Stack session, registry flow con và conversation scope |
-| Chỉ cùng phiên bản mới chạy | Tương thích rolling deployment chưa đạt |
-| A → B được nhưng B → A lỗi | Cấu hình hai node lệch hoặc lưu thay đổi trên B chưa đúng |
-| Hai request tạo trùng dữ liệu | Khóa chỉ có hiệu lực cục bộ hoặc thiếu bảo vệ nghiệp vụ |
-| Lần đầu ổn, sau tải lớn lỗi | Dung lượng session, TTL, eviction, băng thông và độ trễ kho |
-| Cookie giữ nguyên nhưng sai người dùng | Sai cách gắn phiên/danh tính hoặc dữ liệu dùng chung ngoài scope |
+| B restarts flow from the beginning | Fallback restart triggered, missing conversation, or session not linked properly |
+| B cannot find key | Storage backend, namespace, TTL, execution/snapshot limits, cookies, and routing |
+| B sees stale data | Replication lag, flush timing, attribute dirty detection, concurrent overwrites |
+| Deserialization error | Classpath, model version, serializer, or incompatible object graph |
+| Reads successfully but fails to resume | State/subflow definitions, action beans, and transient fields not restored properly |
+| Root intact but subflow lost | Session stack, subflow registry, and conversation scope |
+| Works only on same version | Rolling deployment compatibility incomplete |
+| A → B works, B → A fails | Misaligned node configs or B not saving updates properly |
+| Two requests create duplicate records | Lock is local-only or missing business-layer guard |
+| Works initially, fails under high load | Session capacity, TTL, evictions, bandwidth, and store latency |
+| Cookie preserved yet wrong user | Broken session/identity binding or shared data outside scope |
 
-Cookie không bắt buộc giữ nguyên từng byte trong mọi kiến trúc: cơ chế bảo mật có thể xoay session ID. Assertion đúng là cùng danh tính và cuộc hội thoại theo cơ chế hợp lệ, không phải ép runtime không được xoay ID.
+Cookies do not have to remain byte-for-byte identical in every architecture: security mechanisms may rotate session IDs. The proper assertion is matching identity and conversation via valid mechanisms, not forcing the runtime never to rotate IDs.
 
-## 15. Bài thực hành và tiêu chí hoàn thành
+## 15. Practice Exercise and Completion Criteria
 
-Thực hiện trong môi trường thử nghiệm có hai node độc lập:
+Perform in a test environment with two independent nodes:
 
-1. Tạo hành trình có ít nhất hai view-state, một model có version và một operation ID.
-2. Chứng minh trường hợp sticky session với state chỉ nằm trên A chưa bảo đảm restore khi A mất.
-3. Thiết lập hoặc dùng cơ chế bảo toàn session/repository của môi trường, rồi chạy phép thử checkpoint ổn định A → B.
-4. Kiểm tra B ghi thay đổi mới, sau đó thử chuyển tiếp B → A hoặc tới một tiến trình mới.
-5. Chạy kịch bản đang pause trong subflow và kịch bản có Ajax/Faces nếu ứng dụng dùng.
-6. Chạy crash ngay sau response, tách khỏi phép thử đã chờ checkpoint ổn định.
-7. Kiểm thử commit thành công nhưng mất phản hồi và xác nhận retry không tạo trùng.
-8. Nếu có rolling deployment, chạy từng chiều phiên bản mà kế hoạch vận hành cho phép.
+1. Build a journey with at least two view-states, a versioned model, and an operation ID.
+2. Demonstrate that sticky sessions with state only on A do not guarantee restoration when A fails.
+3. Configure or use the environment's session/repository persistence, then run the steady-checkpoint A → B test.
+4. Verify B writes new edits, then test switching B → A or to a fresh process.
+5. Run a scenario paused inside a subflow and an Ajax/Faces scenario if your app uses them.
+6. Run an immediate post-response crash separately from the steady-checkpoint test.
+7. Test committed-but-response-lost and confirm retries create no duplicates.
+8. If rolling deployments apply, test every version pair permitted by your operations plan.
 
-Tiêu chí chấp nhận:
+Acceptance criteria:
 
-- Có bằng chứng request đã chuyển sang tiến trình khác, không chỉ đổi tên node trong test.
-- Execution được tiếp tục đúng hoặc fallback được báo cáo đúng loại; không trộn hai kết quả.
-- State, dữ liệu đã xác nhận, version và stack subflow được kiểm tra theo phạm vi.
-- Session/repository và phần runtime cần thiết được khôi phục qua đường thực tế.
-- Có kiểm tra lần ghi tiếp theo trên node mới.
-- Có kiểm tra cạnh tranh hoặc ghi rõ phần đó chưa được bao phủ.
-- Tác dụng phụ nghiệp vụ không bị nhân đôi trong những kịch bản đã cam kết.
-- Báo cáo nêu rõ topology, phiên bản, điểm gây lỗi và giới hạn thời gian/mất trạng thái đã kiểm chứng.
+- Evidence exists that requests genuinely switched to a separate process, not merely renamed nodes in tests.
+- Executions either resume accurately or report fallback cleanly; never conflate the two.
+- State, confirmed data, versions, and subflow stacks are verified within scope.
+- Session/repository and required runtime parts are restored through the real path.
+- Subsequent writes on the new node are verified.
+- Concurrency is tested, or explicit gaps are documented.
+- Business side effects do not duplicate in committed scenarios.
+- Report documents topology, versions, fault points, and verified timing/state-loss bounds.
 
-Khả năng chuyển máy chủ của một flow là kết quả phối hợp giữa trạng thái hội thoại, kho lưu, định tuyến, phiên bản ứng dụng và quy tắc nghiệp vụ. Chỉ khi node mới tiếp tục đúng hành trình và giữ đúng những gì người dùng đã được xác nhận, phép thử mới chứng minh được khả năng phục hồi execution theo hợp đồng đã đặt ra.
+A flow's ability to survive server failover results from coordinating conversation state, storage, routing, application versions, and business rules. Only when the new node resumes the exact journey and preserves everything already confirmed to the user does a test prove execution recovery under your contract.

@@ -1,65 +1,65 @@
-# Consumer không nhận do Connection chưa start, selector hoặc sai destination
+# Consumer Not Receiving Due to Unstarted Connection, Selector, or Wrong Destination
 
-> **Chương:** Chẩn đoán sự cố  
-> **Phạm vi:** Khoanh vùng producer đã gửi message nhưng consumer Java/JMS không nhận trong ActiveMQ Classic hoặc Artemis. Ba nguyên nhân trọng tâm là **Connection/JMSContext chưa start**, **message selector không match**, và **consumer nghe sai destination hoặc sai Queue/Topic**. Bài dùng bằng chứng broker, lifecycle JMS, property/selector và mô hình address/queue để tìm đúng nguyên nhân.
+> **Chapter:** Troubleshooting  
+> **Scope:** Isolating why a producer sent a message but a Java/JMS consumer does not receive it in ActiveMQ Classic or Artemis. The three primary causes are **unstarted Connection/JMSContext**, **non-matching message selector**, and **consumer listening on the wrong destination or wrong Queue/Topic**. This guide uses broker evidence, JMS lifecycle, properties/selectors, and the address/queue model to pinpoint the exact cause.
 
-## 1. Định nghĩa triệu chứng trước khi sửa
+## 1. Define the Symptom Before Changing Configuration
 
-“Consumer không nhận” có thể là:
+"Consumer not receiving" can mean:
 
-1. Không tạo được connection hoặc session.
-2. Connection tạo được nhưng chưa gọi start(), nên delivery chưa bắt đầu.
-3. Consumer tồn tại nhưng selector loại message.
-4. Consumer đăng ký destination khác tên, khác loại hoặc khác broker với producer.
-5. Message đã được nhận nhưng handler lỗi, không log hoặc transaction chưa commit.
-6. Queue consumer đang theo dõi không có pending message vì message đã ACK, hết hạn, vào DLQ hoặc được consumer khác lấy.
+1. Cannot create connection or session.
+2. Connection was created, but `start()` has not been called, so delivery has not begun.
+3. Consumer exists, but its selector filters out the message.
+4. Consumer subscribes to a different destination name, destination type, or broker than the producer.
+5. Message was received, but the handler threw an error, failed to log, or did not commit the transaction.
+6. The monitored queue has no pending messages because they were already ACKed, expired, moved to DLQ, or consumed by another consumer.
 
-Hãy xác định bốn điểm: producer gửi tới broker nào; message được route tới address/queue/topic nào; consumer kết nối tới broker/destination nào; và connection/selector có cho phép message được dispatch không.
+Verify four points: which broker the producer sends to; which address/queue/topic the message routes to; which broker/destination the consumer connects to; and whether the connection and selector permit message dispatch.
 
 ~~~mermaid
 flowchart TD
-    P["Producer send"] --> R{"Send/commit thành công?"}
-    R -->|"Không"| E["Endpoint, auth, exception, transaction"]
-    R -->|"Có"| D{"Đúng destination?"}
-    D -->|"Không"| X["Queue/Topic, address, queue binding"]
-    D -->|"Có"| Q{"Có pending message?"}
-    Q -->|"Không"| M["ACK, expiry, DLQ hoặc consumer khác"]
-    Q -->|"Có"| C{"Connection đã start?"}
-    C -->|"Không"| S["Connection.start / JMSContext.start"]
-    C -->|"Có"| F{"Selector match?"}
-    F -->|"Không"| L["Kiểm tra property, type, selector"]
-    F -->|"Có"| O["Lifecycle, dispatch, exception, ACK"]
+    P["Producer send"] --> R{"Send/commit succeeded?"}
+    R -->|"No"| E["Endpoint, auth, exception, transaction"]
+    R -->|"Yes"| D{"Right destination?"}
+    D -->|"No"| X["Queue/Topic, address, queue binding"]
+    D -->|"Yes"| Q{"Pending messages exist?"}
+    Q -->|"No"| M["ACK, expiry, DLQ, or another consumer"]
+    Q -->|"Yes"| C{"Connection started?"}
+    C -->|"No"| S["Connection.start / JMSContext.start"]
+    C -->|"Yes"| F{"Selector matches?"}
+    F -->|"No"| L["Check property, type, selector"]
+    F -->|"Yes"| O["Lifecycle, dispatch, exception, ACK"]
 ~~~
 
-**Không kết luận từ một dấu hiệu đơn lẻ.** Connection mở không chứng minh message ở đúng queue; queue có message không chứng minh consumer đã start; consumer count lớn hơn 0 không chứng minh selector match.
+**Do not conclude from a single signal.** An open connection does not prove messages are in the right queue; messages in the queue do not prove the consumer is started; a consumer count greater than 0 does not prove the selector matches.
 
-## 2. Phân biệt ba nguyên nhân
+## 2. Distinguish the Three Causes
 
-| Dấu hiệu | Connection chưa start | Selector không match | Sai destination |
+| Symptom | Unstarted Connection | Non-matching Selector | Wrong Destination |
 |---|---|---|---|
-| Connection tạo được | Thường có | Có | Có |
-| Consumer object tạo được | Có thể có | Có | Có thể có |
-| Queue producer có pending | Có thể có | Thường có | Có thể ở queue khác |
-| Consumer count | Có thể tăng | Có thể tăng | Tăng ở destination consumer nghe |
-| Message được dispatch | Chưa cho tới khi start | Không nếu selector false | Không ở destination khác |
-| Kiểm tra chính | Lifecycle | Property + selector | Endpoint + type/name |
+| Connection created | Usually yes | Yes | Yes |
+| Consumer object created | Possible | Yes | Possible |
+| Producer queue has pending | Possible | Usually yes | Possibly on another queue |
+| Consumer count | May increment | May increment | Increments on consumer's destination |
+| Message dispatched | Not until started | No if selector evaluates false | No on the other destination |
+| Primary check | Lifecycle | Properties + selector | Endpoint + type/name |
 
-## 3. Nguyên nhân 1: Connection đã tạo nhưng chưa start
+## 3. Cause 1: Connection Created but Not Started
 
-### 3.1. Ý nghĩa của Connection.start()
+### 3.1. Meaning of Connection.start()
 
-Trong JMS, ConnectionFactory.createConnection() tạo connection tới provider, nhưng **delivery tới consumer chỉ bắt đầu sau khi ứng dụng gọi Connection.start()**. Đây là bước lifecycle riêng với việc tạo connection, session và consumer.
+In JMS, `ConnectionFactory.createConnection()` establishes the provider connection, but **message delivery to consumers only begins after the application calls `Connection.start()`**. This is a separate lifecycle step from creating the connection, session, and consumer.
 
-Trình tự low-level JMS điển hình:
+Typical low-level JMS sequence:
 
-1. Tạo Connection.
-2. Tạo Session.
-3. Tạo Queue/Topic và MessageConsumer.
-4. Gọi connection.start().
-5. Gọi receive() hoặc chờ listener callback.
-6. Đóng consumer, session và connection.
+1. Create Connection.
+2. Create Session.
+3. Create Queue/Topic and MessageConsumer.
+4. Call `connection.start()`.
+5. Call `receive()` or wait for listener callbacks.
+6. Close consumer, session, and connection.
 
-Nếu thiếu bước 4, code có thể không ném exception rõ ràng; receive(timeout) hết thời gian dù broker còn pending message.
+If step 4 is omitted, code may not throw an obvious exception; `receive(timeout)` simply times out even while the broker holds pending messages.
 
 ~~~mermaid
 sequenceDiagram
@@ -68,19 +68,19 @@ sequenceDiagram
     participant Broker
     App->>JMS: createConnection / createSession
     App->>JMS: createConsumer(queue)
-    Note over JMS,Broker: Connection chưa start
-    Broker-->>JMS: Message đang chờ
-    Note over JMS: Chưa dispatch tới application
+    Note over JMS,Broker: Connection not started
+    Broker-->>JMS: Messages waiting
+    Note over JMS: Not dispatched to application
     App->>JMS: connection.start()
     Broker->>JMS: Deliver
     JMS-->>App: receive / onMessage
 ~~~
 
-start() không khởi động broker. Nó chuyển connection client sang trạng thái cho phép nhận delivery.
+`start()` does not start the broker. It transitions the client connection into a state that allows message delivery.
 
-### 3.2. Code lỗi và code đúng
+### 3.2. Broken vs. fixed code
 
-Ví dụ lỗi: tạo consumer nhưng quên start connection.
+Broken example: creates consumer but forgets to start the connection.
 
 ~~~java
 Connection connection = factory.createConnection(user, password);
@@ -89,11 +89,11 @@ Session session = connection.createSession(
 Queue queue = session.createQueue("billing.commands");
 MessageConsumer consumer = session.createConsumer(queue);
 
-// Sai: chưa gọi connection.start().
+// Wrong: connection.start() was not called.
 Message message = consumer.receive(5_000L);
 ~~~
 
-Cách sửa:
+Fix:
 
 ~~~java
 Connection connection = factory.createConnection(user, password);
@@ -104,7 +104,7 @@ try {
         Queue queue = session.createQueue("billing.commands");
         MessageConsumer consumer = session.createConsumer(queue);
         try {
-            // Start chính connection chứa consumer này.
+            // Start the exact connection owning this consumer.
             connection.start();
 
             Message message = consumer.receive(5_000L);
@@ -125,11 +125,11 @@ try {
 }
 ~~~
 
-Ví dụ dùng javax.jms, thường gặp với ActiveMQ Classic 5.x. Dự án Artemis Jakarta JMS dùng jakarta.jms và client artifact tương ứng. Không trộn hai namespace trong cùng compile unit; ý nghĩa lifecycle start vẫn giống nhau.
+This example uses `javax.jms`, common with ActiveMQ Classic 5.x. Artemis Jakarta JMS projects use `jakarta.jms` and the corresponding client artifact. Do not mix both namespaces in the same compilation unit; the `start()` lifecycle semantics remain the same.
 
-### 3.3. JMSContext cũng cần start()
+### 3.3. JMSContext also requires start()
 
-JMSContext gom Connection và Session, nhưng **tạo context không đồng nghĩa delivery đã bắt đầu**. Ví dụ Artemis Jakarta JMS:
+`JMSContext` combines Connection and Session, yet **creating a context does not mean delivery has started**. Artemis Jakarta JMS example:
 
 ~~~java
 import jakarta.jms.JMSConsumer;
@@ -158,31 +158,31 @@ try (ActiveMQConnectionFactory factory =
 }
 ~~~
 
-Nếu dùng ActiveMQ Classic 5.x, API phổ biến là javax.jms; kiểm tra đúng artifact/client generation. Ví dụ trên dùng Artemis Jakarta client và jakarta.jms.
+If using ActiveMQ Classic 5.x, the common API is `javax.jms`; verify the artifact/client generation. The example above uses the Artemis Jakarta client and `jakarta.jms`.
 
-### 3.4. Spring JMS quản lý start/stop
+### 3.4. Spring JMS manages start/stop
 
-Với @JmsListener, Spring listener container quản lý connection/session/consumer và lifecycle. **Không gọi Connection.start() thủ công trong method listener.**
+With `@JmsListener`, the Spring listener container manages connection/session/consumer and lifecycle. **Never call `Connection.start()` manually inside a listener method.**
 
-Kiểm tra:
+Check:
 
-- Listener container đã được khởi tạo và auto-start chưa?
-- JmsListenerEndpointRegistry báo container running hay stopped?
-- Có đặt autoStartup=false hoặc lifecycle phase trì hoãn start không?
-- Có exception tạo connection/consumer trong startup log không?
-- ConnectionFactory được inject có đúng provider và broker URL không?
+- Has the listener container been initialized and auto-started?
+- Does `JmsListenerEndpointRegistry` report the container as running or stopped?
+- Was `autoStartup=false` or a delayed lifecycle phase configured?
+- Are there exceptions creating connections/consumers in startup logs?
+- Does the injected `ConnectionFactory` match the right provider and broker URL?
 
-Bean @JmsListener tồn tại trong ApplicationContext không chứng minh listener đã subscribe thành công. Nếu container stopped, hãy sửa lifecycle/configuration; đừng thêm start() vào callback.
+A `@JmsListener` bean existing in the `ApplicationContext` does not prove the listener subscribed successfully. If the container is stopped, fix lifecycle/configuration; do not add `start()` inside callbacks.
 
-## 4. Nguyên nhân 2: Selector không match
+## 4. Cause 2: Selector Does Not Match
 
-### 4.1. Selector lọc header/property, không đọc JSON body
+### 4.1. Selectors filter headers/properties, not JSON bodies
 
-JMS selector là biểu thức theo tập cú pháp kiểu SQL-92 subset. Nó thường xét JMS headers như JMSPriority, JMSCorrelationID, JMSType và application properties được đặt bằng setStringProperty, setIntProperty, setBooleanProperty…
+A JMS selector is an expression based on an SQL-92 syntax subset. It evaluates JMS headers such as `JMSPriority`, `JMSCorrelationID`, `JMSType`, and application properties set via `setStringProperty`, `setIntProperty`, `setBooleanProperty`, etc.
 
-Selector **không tự parse JSON/XML body**. Nếu orderType chỉ tồn tại trong JSON payload, selector orderType = 'EXPRESS' không tự tìm được trường đó.
+Selectors **do not parse JSON/XML bodies**. If `orderType` exists only inside the JSON payload, the selector `orderType = 'EXPRESS'` will not find that field.
 
-Ví dụ consumer:
+Consumer example:
 
 ~~~java
 MessageConsumer consumer = session.createConsumer(
@@ -190,7 +190,7 @@ MessageConsumer consumer = session.createConsumer(
         "priority >= 5 AND region = 'south'");
 ~~~
 
-Producer cần đặt property đúng tên và kiểu:
+Producer must set properties with exact names and types:
 
 ~~~java
 TextMessage message = session.createTextMessage(
@@ -201,28 +201,28 @@ message.setStringProperty("eventType", "OrderCreated");
 producer.send(queue, message);
 ~~~
 
-Nếu producer thay priority thành String "7", hoặc đặt Region thay vì region, selector cũ không còn tương đương. Selector so sánh theo kiểu dữ liệu; tên property phải thống nhất chính tả và case.
+If the producer sends `priority` as String `"7"`, or sets `Region` instead of `region`, the selector no longer matches. Selectors compare by data type; property names must match spelling and case.
 
-### 4.2. NULL, literal và kiểu dữ liệu
+### 4.2. NULL, literals, and data types
 
-Trong selector, so sánh với property không tồn tại/NULL không trở thành TRUE; chỉ message có selector evaluate thành TRUE mới được chọn. Dùng IS NULL/IS NOT NULL, không dùng = NULL.
+In selectors, comparing against a missing/NULL property never evaluates to TRUE; only messages where the selector evaluates to TRUE are selected. Use `IS NULL`/`IS NOT NULL`, never `= NULL`.
 
-| Ý định | Selector |
+| Intent | Selector |
 |---|---|
-| String bằng | region = 'south' |
-| Numeric | attempt >= 3 |
-| Boolean | urgent = TRUE |
-| Một trong nhiều giá trị | kind IN ('created','updated') |
-| Thiếu property | kind IS NULL |
-| Có property | kind IS NOT NULL |
-| Header correlation | JMSCorrelationID = 'req-9' |
-| String có dấu nháy | owner = 'O''Reilly' |
+| String equals | `region = 'south'` |
+| Numeric | `attempt >= 3` |
+| Boolean | `urgent = TRUE` |
+| One of multiple values | `kind IN ('created','updated')` |
+| Missing property | `kind IS NULL` |
+| Present property | `kind IS NOT NULL` |
+| Correlation header | `JMSCorrelationID = 'req-9'` |
+| String with apostrophe | `owner = 'O''Reilly'` |
 
-Không viết region = south nếu south là giá trị String; literal String phải đặt trong dấu nháy đơn. Không viết attempt >= '3' nếu producer đặt property numeric.
+Do not write `region = south` if `south` is a String value; String literals must be enclosed in single quotes. Do not write `attempt >= '3'` if the producer sets a numeric property.
 
-### 4.3. Thu hẹp selector từng điều kiện
+### 4.3. Narrow down selectors one condition at a time
 
-Giả sử selector:
+Suppose the selector is:
 
 ~~~sql
 eventType IN ('InvoiceCreated','InvoiceUpdated')
@@ -231,62 +231,62 @@ AND priority >= 4
 AND retryable = TRUE
 ~~~
 
-Khoanh vùng theo thứ tự:
+Isolate in order:
 
-1. Trên queue test, tạo consumer không selector để xác nhận message tồn tại.
-2. Thử selector đơn giản tenantId = 'vn-01'.
-3. Thêm từng điều kiện: eventType, priority, retryable.
-4. Kiểm tra producer đặt property cùng tên và đúng kiểu.
-5. Dùng message có marker riêng, log property names/types trong test.
-6. Sửa producer contract hoặc selector tại đúng điều kiện không match.
+1. On a test queue, create a consumer without a selector to verify messages exist.
+2. Test a simple selector `tenantId = 'vn-01'`.
+3. Add conditions one by one: `eventType`, `priority`, `retryable`.
+4. Verify the producer sets properties with matching names and types.
+5. Use a message with a dedicated marker and log property names/types in the test.
+6. Fix either the producer contract or the selector at the exact failing condition.
 
-Không dùng consumer không selector trên queue production nếu nó có thể nhận và ACK message nghiệp vụ. Selector chỉ lọc message mà user đã có quyền consume; nó không thay authorization hay tenant isolation.
+Never run a selectorless consumer against a production queue if it could receive and ACK business messages. Selectors only filter messages a user already has permission to consume; they do not replace authorization or tenant isolation.
 
-## 5. Nguyên nhân 3: Sai destination hoặc sai Queue/Topic
+## 5. Cause 3: Wrong Destination or Wrong Queue/Topic
 
-### 5.1. Queue và Topic không tương đương
+### 5.1. Queues and Topics are not equivalent
 
-| Producer | Consumer | Kết quả |
+| Producer | Consumer | Result |
 |---|---|---|
-| Queue billing.commands | Queue billing.commands | Competing consumers chia sẻ message; một message giao cho một consumer |
-| Topic billing.events | Topic billing.events | Mỗi subscription phù hợp nhận bản sao theo semantics topic |
-| Queue billing.commands | Topic billing.commands | Không tự nhận message queue |
-| Topic billing.events | Queue billing.events | Không tự nhận message topic |
+| Queue `billing.commands` | Queue `billing.commands` | Competing consumers share messages; one message goes to one consumer |
+| Topic `billing.events` | Topic `billing.events` | Each matching subscription gets a copy per topic semantics |
+| Queue `billing.commands` | Topic `billing.commands` | Does not automatically receive queue messages |
+| Topic `billing.events` | Queue `billing.events` | Does not automatically receive topic messages |
 
-Tên giống nhau không làm Queue và Topic thành cùng destination. Trong JMS, loại object được tạo (createQueue/createTopic) và broker mapping đều quan trọng.
+Identical names do not make a Queue and a Topic the same destination. In JMS, both the object type created (`createQueue`/`createTopic`) and broker mapping matter.
 
-Topic subscriber non-durable không online lúc publish thường không có backlog để nhận sau đó. Nếu cần nhận message khi offline, phải thiết kế durable subscription với client ID/subscription name và policy phù hợp.
+A non-durable topic subscriber that is offline during publish has no backlog to receive later. If offline delivery is needed, design a durable subscription with a stable client ID/subscription name and appropriate policy.
 
-### 5.2. ActiveMQ Classic: physical destination
+### 5.2. ActiveMQ Classic: physical destinations
 
-JMS API tạo destination:
+JMS API creates destinations:
 
 ~~~java
 Queue queue = session.createQueue("billing.commands");
 Topic topic = session.createTopic("billing.events");
 ~~~
 
-Đối chiếu physical destination trên Web Console/JMX:
+Compare physical destinations in Web Console/JMX:
 
-- Queue hay Topic?
-- Tên có khác chữ hoa/chữ thường, dấu chấm, dấu gạch hoặc prefix không?
-- Producer dùng virtual/composite destination hay destination thông thường?
-- Wildcard/pattern có đúng loại destination không?
-- Producer và consumer có kết nối đúng broker URL/network topology không?
+- Queue or Topic?
+- Do names differ in case, dots, hyphens, or prefixes?
+- Is the producer using a virtual/composite destination or a regular destination?
+- Do wildcards/patterns match the right destination type?
+- Are producer and consumer connected to the right broker URL/network topology?
 
-Producer dùng billing.command còn consumer nghe billing.commands là hai destination khác nhau; broker có thể tạo cả hai và không báo lỗi typo.
+A producer sending to `billing.command` while a consumer listens on `billing.commands` uses two different destinations; the broker may create both without reporting a typo error.
 
-### 5.3. Artemis: address, queue và routing type
+### 5.3. Artemis: address, queue, and routing type
 
-Artemis có mô hình address và queue:
+Artemis uses an address and queue model:
 
-- Producer gửi tới address.
-- Queue bind vào address và giữ message theo routing type.
-- ANYCAST thường dùng cho queue/point-to-point.
-- MULTICAST thường dùng cho topic/fan-out.
-- Một address có thể có nhiều queue; không suy tên queue chỉ từ tên address nếu mapping được cấu hình khác.
+- Producers send to an address.
+- Queues bind to an address and hold messages according to routing type.
+- `ANYCAST` is typically used for queue/point-to-point.
+- `MULTICAST` is typically used for topic/fan-out.
+- An address can bind multiple queues; do not assume the queue name matches the address name if configured otherwise.
 
-Ví dụ address/anycast queue:
+Example address/anycast queue:
 
 ~~~xml
 <addresses>
@@ -298,7 +298,7 @@ Ví dụ address/anycast queue:
 </addresses>
 ~~~
 
-Ví dụ multicast address:
+Example multicast address:
 
 ~~~xml
 <addresses>
@@ -308,42 +308,43 @@ Ví dụ multicast address:
 </addresses>
 ~~~
 
-Đây là fragment broker.xml; ghép vào đúng phần addresses theo schema version. Topic subscription queues có thể được tạo theo cơ chế JMS/durable subscription; chỉ khai báo multicast address không tự chứng minh đã có durable subscriber.
+These are `broker.xml` fragments; merge into the `addresses` section per schema version. Topic subscription queues can be created via JMS/durable subscription mechanisms; declaring a multicast address alone does not guarantee a durable subscriber already exists.
 
-Với queue dưới một address khác tên, Artemis hỗ trợ Fully Qualified Queue Name (FQQN) dạng:
+For queues under an address with a different name, Artemis supports Fully Qualified Queue Name (FQQN) syntax:
 
 ~~~text
 address::queue
 ~~~
 
-Ví dụ billing::commands-v1 chỉ hợp lệ nếu address billing có queue commands-v1. Đối chiếu binding trên broker thay vì đoán FQQN.
+For example, `billing::commands-v1` is valid only if address `billing` has queue `commands-v1`. Verify bindings on the broker instead of guessing FQQNs.
 
-### 5.4. Producer và consumer kết nối hai broker khác nhau
+### 5.4. Producer and consumer connected to two different brokers
 
-Trong cluster, producer ở A và consumer ở B chỉ chia sẻ message nếu cluster routing, queue binding và forwarding được cấu hình đúng. Hai broker độc lập có cùng destination name **không chia sẻ message**.
+In a cluster, a producer on A and a consumer on B share messages only if cluster routing, queue bindings, and forwarding are configured properly. Two independent brokers with the same destination name **do not share messages**.
 
-Đối chiếu broker URL/hostname/port, protocol (OpenWire, Artemis Core, AMQP), cluster connection/network connector, node đang giữ queue, message load balancing/forwarding/redistribution và endpoint mà client reconnect tới.
-## 6. Phân biệt destination mismatch với authorization/auto-create
+Compare broker URL/hostname/port, protocol (OpenWire, Artemis Core, AMQP), cluster connections/network connectors, the node holding the queue, message load balancing/forwarding/redistribution, and reconnect endpoints.
 
-Nếu consumer tạo destination hoặc consumer thất bại, đọc exception trước khi kết luận queue sai:
+## 6. Distinguish Destination Mismatch from Authorization/Auto-Create
 
-| Lỗi/dấu hiệu | Hướng điều tra |
+If consumer creation or consumption fails, read the exception before concluding the queue is wrong:
+
+| Error/symptom | Investigation direction |
 |---|---|
 | Authentication failure | Username/password, JAAS/LDAP, secret version |
-| Authorization denied | Quyền consume/browse/create queue/address |
-| Destination not found khi auto-create disabled | Provision destination hoặc bật auto-create có kiểm soát |
-| Consumer tạo được nhưng receive timeout | Connection start, selector, backlog, destination mapping |
-| Producer send thành công nhưng queue dự kiến rỗng | Producer routing address/destination, endpoint, send transaction commit |
-| Queue pending tăng nhưng consumer count bằng 0 | Consumer chưa tạo được hoặc đang nghe destination khác |
-| Consumer count tăng nhưng delivering count bằng 0 | Chưa start, selector không match, message chưa được route tới queue đó, hoặc consumer không có credits |
+| Authorization denied | Permissions to consume/browse/create queue/address |
+| Destination not found when auto-create disabled | Provision destination or enable controlled auto-create |
+| Consumer created, receive times out | Connection start, selector, backlog, destination mapping |
+| Producer send succeeds, expected queue empty | Producer routing address/destination, endpoint, send transaction commit |
+| Queue pending grows, consumer count is 0 | Consumer failed to create or is listening on another destination |
+| Consumer count grows, delivering count is 0 | Not started, selector mismatch, messages not routed to that queue, or consumer has no credits |
 
-Broker có thể tự tạo destination nếu auto-create được bật. Điều đó khiến lỗi typo **không nhất thiết fail fast**: producer gửi nhầm có thể tạo queue mới và message nằm ở đó. Với môi trường quan trọng, provision destination rõ ràng, giới hạn auto-create và giám sát destination lạ.
+The broker can create destinations automatically if auto-create is enabled. That prevents typos from failing fast: a misconfigured producer can create a new queue where messages sit unread. In critical environments, provision destinations explicitly, restrict auto-create, and monitor unexpected destinations.
 
-## 7. Probe nhỏ: kiểm tra connection, selector và destination có kiểm soát
+## 7. Small Probe: Controlled Test for Connection, Selector, and Destination
 
-Một probe hữu ích phải tách từng giả thuyết. Đừng dùng cùng một test vừa tạo queue, vừa gửi message, vừa chạy selector phức tạp, rồi không biết bước nào thất bại.
+A useful probe isolates one hypothesis at a time. Never combine queue creation, message sending, and complex selectors into a single test where you cannot tell which step failed.
 
-### 7.1. Gửi message test với marker duy nhất
+### 7.1. Send a test message with a unique marker
 
 ~~~java
 String testId = java.util.UUID.randomUUID().toString();
@@ -354,14 +355,14 @@ message.setStringProperty("probeType", "consumer-diagnostic");
 message.setIntProperty("probeVersion", 1);
 
 producer.send(queue, message);
-session.commit(); // nếu session transacted
+session.commit(); // if session is transacted
 ~~~
 
-Nếu session không transacted, bỏ commit() và dùng acknowledgment/delivery mode phù hợp. Ghi lại destination, broker endpoint (đã che thông tin nhạy cảm), testId, timestamp và kết quả send.
+If the session is non-transacted, omit `commit()` and use the appropriate acknowledgment/delivery mode. Record destination, broker endpoint (masking sensitive info), `testId`, timestamp, and send outcome.
 
-### 7.2. Consumer probe không selector
+### 7.2. Selectorless consumer probe
 
-Trên queue test:
+On the test queue:
 
 ~~~java
 MessageConsumer consumer = session.createConsumer(queue);
@@ -377,96 +378,96 @@ if (message == null) {
 }
 ~~~
 
-Nếu không selector vẫn không nhận:
+If it still receives nothing without a selector:
 
-1. Xác minh connection.start().
-2. Xác minh queue/address pending.
-3. Xác minh producer đã commit.
-4. Xác minh cùng broker và đúng physical destination.
-5. Xác minh consumer có quyền và được tạo trên đúng queue.
+1. Verify `connection.start()`.
+2. Verify queue/address pending count.
+3. Verify the producer committed.
+4. Verify same broker and exact physical destination.
+5. Verify consumer permissions and that it was created on the right queue.
 
-Nếu không selector nhận được nhưng selector production không nhận, vấn đề nằm ở **property/selector contract** hoặc selector đang loại message.
+If the selectorless probe receives the message while the production selector does not, the issue lies in the **property/selector contract** or the selector filtering out the message.
 
-### 7.3. Không dùng probe để lấy mất message nghiệp vụ
+### 7.3. Do not use probes that steal business messages
 
-Trên queue production, một probe consumer có thể **consume message thật**. AUTO_ACKNOWLEDGE có thể ACK ngay sau receive, làm message biến mất dù probe chỉ in log. Không chạy consumer test trên destination production trừ khi có quy trình an toàn, message được chọn bằng selector marker riêng và acknowledgment/rollback đã được thiết kế rõ.
+On a production queue, a probe consumer can **consume real messages**. `AUTO_ACKNOWLEDGE` may ACK immediately upon `receive`, removing the message even if the probe only logs it. Never run test consumers against production destinations unless covered by a safe procedure using dedicated marker selectors and explicit acknowledgment/rollback design.
 
-Tốt nhất dùng queue test riêng với cùng broker policy, hoặc một consumer quan sát management/browse không destructive nếu broker/provider hỗ trợ và quyền được cấp.
+Preferably use a dedicated test queue with the same broker policy, or a non-destructive management/browse observer if supported by the broker/provider and authorized.
 
-## 8. Trình tự chẩn đoán từ ít xâm lấn đến kiểm tra sâu
+## 8. Diagnostic Sequence from Least Invasive to Deep Checks
 
-### Bước 1 — Xác nhận producer thật sự gửi thành công
+### Step 1 — Confirm the producer actually succeeded
 
-- Log exception của send().
-- Nếu transacted, xác nhận commit() thành công.
-- Ghi broker URL, destination type/name, testId/business ID.
-- Với persistent delivery, xác nhận delivery mode và queue durable theo yêu cầu.
+- Log `send()` exceptions.
+- If transacted, verify `commit()` succeeded.
+- Record broker URL, destination type/name, and `testId`/business ID.
+- For persistent delivery, verify delivery mode and durable queue as required.
 
-send() thành công ở client không luôn chứng minh message đã nằm trong **queue mà consumer đang nghe**: producer có thể gửi tới topic, address khác hoặc broker khác.
+Client-side `send()` success does not always prove the message landed in the **queue the consumer listens on**: the producer might have sent to a topic, different address, or different broker.
 
-### Bước 2 — Xác minh message đang ở broker nào và queue nào
+### Step 2 — Verify which broker and queue hold the message
 
-Dùng management console/JMX/management API/CLI của đúng broker version:
+Use management console/JMX/management API/CLI for the exact broker version:
 
-- Tìm physical queue/address.
-- Kiểm tra message count/pending, delivering count, consumer count.
-- Kiểm tra DLQ, expiry address/queue và destination typo gần giống.
-- Kiểm tra node nhận message nếu là cluster.
+- Locate the physical queue/address.
+- Check message/pending count, delivering count, consumer count.
+- Check DLQ, expiry address/queue, and similarly spelled destination typos.
+- Check which cluster node holds the message.
 
-Đừng purge queue hoặc restart broker trước khi ghi lại bằng chứng.
+Do not purge queues or restart the broker before capturing evidence.
 
-### Bước 3 — Xác minh connection/consumer lifecycle
+### Step 3 — Verify connection/consumer lifecycle
 
-- Có log connection create/start không?
-- Connection.start()/JMSContext.start() có chạy trên **đúng connection** chứa consumer không?
-- Có exception xảy ra trước dòng start?
-- Connection có bị đóng ngay sau khi tạo consumer?
-- Listener container có running/auto-start không?
+- Are connection create/start logs present?
+- Does `Connection.start()`/`JMSContext.start()` run on the **exact connection** containing the consumer?
+- Did an exception occur before the `start()` line?
+- Was the connection closed immediately after creating the consumer?
+- Is the listener container running/auto-starting?
 
-Một connection khác trong cùng process được start **không tự start connection chứa consumer**.
+Starting a different connection in the same process **does not start the connection holding the consumer**.
 
-### Bước 4 — Bỏ selector trong môi trường test
+### Step 4 — Remove the selector in a test environment
 
-Tạo consumer không selector trên queue test có một marker message. Nếu nhận được, thêm selector từng điều kiện để tìm property không match.
+Create a selectorless consumer on a test queue holding a marker message. Once received, re-add selector conditions one by one to find the non-matching property.
 
-### Bước 5 — So sánh destination producer/consumer
+### Step 5 — Compare producer and consumer destinations side-by-side
 
-Đối chiếu đồng thời:
+Compare simultaneously:
 
-| Thuộc tính | Producer | Consumer |
+| Attribute | Producer | Consumer |
 |---|---|---|
-| Broker URL/endpoint | Giá trị thực tế | Giá trị thực tế |
-| Protocol | OpenWire/Core/AMQP… | Protocol client đang dùng |
+| Broker URL/endpoint | Actual value | Actual value |
+| Protocol | OpenWire/Core/AMQP… | Protocol used by client |
 | Destination kind | Queue/Topic | Queue/Topic |
 | JMS destination name | Physical/logical name | Physical/logical name |
-| Artemis address | Nếu có | Address đang bind |
+| Artemis address | If applicable | Bound address |
 | Artemis queue/subscription | Routing target | Queue/consumer binding |
-| Selector | Không áp dụng hoặc routing | Expression thực tế |
-| Security principal | User gửi | User consume |
+| Selector | Not applicable or routing | Actual expression |
+| Security principal | Sending user | Consuming user |
 
-### Bước 6 — Kiểm tra permission và policy
+### Step 6 — Check permissions and policies
 
-Nếu create consumer thất bại, đọc authorization error. Nếu create được nhưng không có message, kiểm tra queue/address policy, auto-create, routing type và consumer selector. Không cấp quyền admin để “thử xem có nhận không”.
+If consumer creation fails, read the authorization error. If creation succeeds yet no messages arrive, inspect queue/address policies, auto-create, routing types, and consumer selectors. Never grant admin rights just to "see if it receives."
 
-## 9. Ví dụ tình huống và cách kết luận
+## 9. Scenario Examples and Conclusions
 
-| Hiện tượng | Bằng chứng | Nguyên nhân có khả năng | Hành động |
+| Observation | Evidence | Likely cause | Action |
 |---|---|---|---|
-| receive(5000) luôn null, queue có pending | Consumer code không có start() | Connection chưa start | Gọi start đúng connection sau create consumer |
-| Consumer count tăng, queue pending không giảm, selector đang lọc tenant='a' | Message chỉ có tenantId='a' | Sai tên property | Đồng bộ producer/selector |
-| Producer queue orders.new, consumer nghe orders | Management hiển thị hai queue | Destination typo | Sửa physical name, kiểm tra message cũ ở queue nhầm |
-| Producer dùng Topic, consumer dùng Queue cùng tên | Destination type khác | Sai Queue/Topic | Đồng bộ semantics |
-| Artemis address có queue commands.v2, consumer dùng queue commands | Binding không trùng | Sai queue/address/FQQN | Chỉ rõ address và queue |
-| Producer gửi tới broker A, consumer tới broker B độc lập | Hai broker không có cluster/bridge | Khác broker | Sửa endpoint hoặc cấu hình forwarding |
-| Consumer create ném security exception | Broker log authorization denied | Thiếu consume permission | Cấp đúng role least privilege |
-| Consumer chạy trong Spring nhưng không có delivery | Container stopped/autoStartup false | Listener lifecycle chưa start | Start container, kiểm tra startup error |
-| Consumer nhận nhưng không có business log | JMS callback có exception trước log hoặc thread chết | Lỗi adapter/handler | Log correlation ID, exception, thread lifecycle |
+| `receive(5000)` always null, queue has pending | Consumer code lacks `start()` | Connection not started | Call `start()` on the right connection after creating consumer |
+| Consumer count rises, queue pending flat, selector filters `tenant='a'` | Message only has `tenantId='a'` | Wrong property name | Align producer/selector |
+| Producer queue `orders.new`, consumer listens on `orders` | Management shows two queues | Destination typo | Fix physical name, check old messages in wrong queue |
+| Producer uses Topic, consumer uses Queue with same name | Different destination types | Queue/Topic mismatch | Align semantics |
+| Artemis address has queue `commands.v2`, consumer uses queue `commands` | Mismatched bindings | Wrong queue/address/FQQN | Specify address and queue explicitly |
+| Producer sends to broker A, consumer to independent broker B | No cluster/bridge between brokers | Different brokers | Fix endpoint or configure forwarding |
+| Consumer create throws security exception | Broker logs authorization denied | Missing consume permission | Grant least-privilege role |
+| Consumer runs in Spring with no delivery | Container stopped/autoStartup false | Listener lifecycle not started | Start container, check startup errors |
+| Consumer receives but no business logs | JMS callback throws before logging or thread died | Adapter/handler bug | Log correlation ID, exceptions, thread lifecycle |
 
-## 10. Các lỗi code thường gặp
+## 10. Common Code Mistakes
 
-### 10.1. Start nhầm connection
+### 10.1. Starting the wrong connection
 
-Một ứng dụng có hai connection:
+An application has two connections:
 
 ~~~java
 Connection producerConnection = factory.createConnection();
@@ -477,19 +478,19 @@ Session consumerSession = consumerConnection.createSession(
 Queue consumerQueue = consumerSession.createQueue("billing.commands");
 MessageConsumer consumer = consumerSession.createConsumer(consumerQueue);
 
-// Sai: chỉ start connection của producer, không start connection của consumer.
+// Wrong: only starts the producer connection, not the consumer connection.
 producerConnection.start();
 
-// Đúng: start chính connection đang sở hữu consumer.
+// Right: start the connection that owns the consumer.
 consumerConnection.start();
 
-// Sau khi xử lý, đóng consumer, consumerSession và cả hai connection
-// theo thứ tự ngược với lúc tạo.
+// After processing, close consumer, consumerSession, and both connections
+// in reverse creation order.
 ~~~
 
-Phải gọi start() trên consumerConnection, hoặc dùng một connection chung theo thiết kế ứng dụng và quản lý lifecycle nhất quán. Không dựa vào việc một connection khác đã start.
+You must call `start()` on `consumerConnection`, or share one connection per application design with consistent lifecycle management. Never rely on another connection being started.
 
-### 10.2. Tạo selector nhưng producer không đặt property
+### 10.2. Defining a selector without setting the producer property
 
 Consumer:
 
@@ -498,7 +499,7 @@ MessageConsumer consumer =
         session.createConsumer(queue, "eventType = 'PaymentCaptured'");
 ~~~
 
-Producer chỉ đặt body JSON:
+Producer sets only the JSON body:
 
 ~~~java
 TextMessage message =
@@ -506,7 +507,7 @@ TextMessage message =
 producer.send(queue, message);
 ~~~
 
-Message **không có JMS property eventType**. Sửa producer:
+The message **has no `eventType` JMS property**. Fix the producer:
 
 ~~~java
 TextMessage message =
@@ -515,9 +516,9 @@ message.setStringProperty("eventType", "PaymentCaptured");
 producer.send(queue, message);
 ~~~
 
-Nếu muốn lọc trường trong JSON body, hãy chuyển trường đó thành JMS property khi publish hoặc dùng một tầng consumer/application filter. JMS selector không tự parse JSON.
+To filter on fields inside a JSON body, promote that field to a JMS property at publish time or filter at a consumer/application layer. JMS selectors do not parse JSON.
 
-### 10.3. Tạo Topic trong producer, Queue trong consumer
+### 10.3. Creating a Topic in producer and a Queue in consumer
 
 Producer:
 
@@ -533,11 +534,11 @@ Queue events = session.createQueue("billing.events");
 MessageConsumer consumer = session.createConsumer(events);
 ~~~
 
-Hai object có cùng tên nhưng khác semantics. Đồng bộ destination type và cấu hình broker; nếu yêu cầu fan-out thì cả hai phía phải dùng topic/subscription tương ứng.
+Both objects share a name yet have different semantics. Align destination types and broker configuration; if fan-out is required, both sides must use matching topic/subscription semantics.
 
-### 10.4. Consumer bị đóng ngay sau khi tạo
+### 10.4. Closing the session immediately after creating the consumer
 
-Ví dụ lifecycle lỗi:
+Broken lifecycle example:
 
 ~~~java
 MessageConsumer createConsumer(Connection connection)
@@ -546,16 +547,16 @@ MessageConsumer createConsumer(Connection connection)
             false, Session.AUTO_ACKNOWLEDGE);
     MessageConsumer consumer =
             session.createConsumer(session.createQueue("billing.commands"));
-    session.close(); // consumer phụ thuộc session đã đóng
+    session.close(); // consumer depends on closed session
     return consumer;
 }
 ~~~
 
-MessageConsumer phụ thuộc Session; không trả consumer ra ngoài sau khi đóng session. Connection, Session, Consumer phải có lifetime bao trùm thời gian nhận và xử lý.
+`MessageConsumer` depends on `Session`; never return a consumer after closing its session. Connection, Session, and Consumer lifetimes must span the entire receive and processing lifecycle.
 
-## 11. Spring JMS: xác minh container và factory
+## 11. Spring JMS: Verify Container and Factory
 
-Ví dụ factory listener:
+Listener factory example:
 
 ~~~java
 import jakarta.jms.ConnectionFactory;
@@ -592,94 +593,94 @@ public class BillingListener {
         containerFactory = "billingListenerFactory")
     public void onMessage(String payload) {
         System.out.println("received billing command");
-        // Xử lý business; exception theo transaction policy.
+        // Business processing; exception handling per transaction policy.
     }
 }
 ~~~
 
-Ví dụ dùng Jakarta JMS; Classic 5.x với javax.jms cần Spring/provider generation tương ứng. Không trộn javax.jms.ConnectionFactory với listener container yêu cầu jakarta.jms.ConnectionFactory.
+This example uses Jakarta JMS; Classic 5.x with `javax.jms` requires the corresponding Spring/provider generation. Do not mix `javax.jms.ConnectionFactory` with a listener container expecting `jakarta.jms.ConnectionFactory`.
 
-Spring container quản lý connection start khi container khởi động. Khi listener không nhận:
+Spring containers manage starting connections upon container startup. When a listener receives nothing:
 
-- Xem trạng thái container trong JmsListenerEndpointRegistry.
-- Kiểm tra bean factory có được đăng ký đúng tên không.
-- Kiểm tra autoStartup, lifecycle phase và context startup error.
-- Kiểm tra destination và containerFactory trên annotation.
-- Xem exception log của listener/connection recovery.
-- Xác nhận listener không bị stop bởi management code.
+- Check container status in `JmsListenerEndpointRegistry`.
+- Verify the factory bean is registered under the exact name.
+- Check `autoStartup`, lifecycle phase, and context startup errors.
+- Verify `destination` and `containerFactory` on the annotation.
+- Check listener/connection recovery exception logs.
+- Confirm the listener was not stopped by management code.
 
-Không gọi connection.start() trong callback onMessage; callback chỉ chạy sau khi container đã nhận delivery.
+Never call `connection.start()` inside `onMessage`; callbacks only run after the container has already received delivery.
 
-## 12. Kiểm tra bằng management console/JMX
+## 12. Inspect via Management Console/JMX
 
-### 12.1. Các chỉ số cần đối chiếu
+### 12.1. Metrics to cross-check
 
-Tên attribute cụ thể tùy broker/version, nhưng các khái niệm cần tìm:
+Exact attribute names vary by broker/version, but look for these concepts:
 
-| Chỉ số | Ý nghĩa chẩn đoán |
+| Metric | Diagnostic meaning |
 |---|---|
-| Message count/pending | Có message đang chờ trong queue không? |
-| Delivering count/in-flight | Broker đã dispatch nhưng chưa ACK bao nhiêu message? |
-| Consumer count | Có consumer đăng ký queue không? |
-| Enqueue/dequeue/ack count | Message được gửi, nhận và xác nhận thế nào? |
-| Expired count | Message có hết TTL trước khi consumer nhận? |
-| DLQ count | Message có bị chuyển khỏi queue chính? |
-| Address/queue binding | Queue có bind vào address/routing type mong đợi? |
-| Connection/session count | Client có kết nối và tạo session? |
+| Message count/pending | Are messages waiting in the queue? |
+| Delivering count/in-flight | How many messages has the broker dispatched without ACK? |
+| Consumer count | Are consumers registered on the queue? |
+| Enqueue/dequeue/ack count | How are messages sent, received, and acknowledged? |
+| Expired count | Did messages expire TTL before consumption? |
+| DLQ count | Were messages moved out of the primary queue? |
+| Address/queue binding | Is the queue bound to the expected address/routing type? |
+| Connection/session count | Did clients connect and create sessions? |
 
-Cách diễn giải:
+Interpretation:
 
-- **Pending > 0, consumer = 0:** consumer chưa đăng ký, đang nghe destination khác, hoặc connection chưa start tùy broker metric.
-- **Pending > 0, consumer > 0, delivering = 0:** nghi selector không match, connection chưa start, credits/prefetch hoặc routing.
-- **Pending = 0, enqueue tăng:** message có thể đã được ACK, chuyển sang DLQ/expiry hoặc được consumer khác lấy.
-- **Consumer count tăng trên queue khác:** destination mismatch rất có khả năng.
+- **Pending > 0, consumer = 0:** consumer failed to register, listens on another destination, or connection not started depending on broker metric.
+- **Pending > 0, consumer > 0, delivering = 0:** suspect non-matching selector, unstarted connection, credits/prefetch, or routing.
+- **Pending = 0, enqueue rises:** messages may have been ACKed, moved to DLQ/expiry, or consumed elsewhere.
+- **Consumer count rises on a different queue:** destination mismatch is very likely.
 
-consumerCount không luôn có nghĩa consumer đang nhận được message; selector và lifecycle vẫn cần kiểm tra.
+`consumerCount` does not always mean the consumer is actually receiving messages; selectors and lifecycle still require verification.
 
-### 12.2. Artemis và Classic có công cụ quản trị riêng
+### 12.2. Artemis and Classic have separate admin tools
 
-- **Artemis:** management console/JMX/management API và CLI của Artemis cho address, queue, consumer, message count, delivering count, bindings.
-- **Classic:** Web Console/JMX MBeans cho destination, enqueue/dequeue, consumer count, connections và DLQ.
+- **Artemis:** Artemis management console/JMX/management API and CLI for addresses, queues, consumers, message count, delivering count, and bindings.
+- **Classic:** Web Console/JMX MBeans for destinations, enqueue/dequeue, consumer count, connections, and DLQs.
 
-Không copy câu lệnh CLI của một provider sang provider còn lại. Ghi broker version và endpoint quản trị trước khi chạy lệnh; dùng quyền read-only nếu chỉ điều tra.
+Do not copy CLI commands from one provider to the other. Record the broker version and management endpoint before running commands; use read-only permissions when solely investigating.
 
-## 13. Runbook 10 phút cho on-call
+## 13. 10-Minute Runbook for On-Call
 
-1. **Xác nhận gửi:** producer có send exception? Transaction đã commit? Ghi testId/business ID.
-2. **Tìm message:** trên broker đúng endpoint, tìm queue/address/DLQ/expiry; ghi pending count.
-3. **Đối chiếu destination:** Queue hay Topic? Exact name/case? Artemis address/queue/FQQN?
-4. **Kiểm tra consumer:** connection/session/consumer được tạo chưa? Có create exception?
-5. **Kiểm tra start:** low-level JMS có gọi Connection.start() trên đúng connection? JMSContext có start()?
-6. **Kiểm tra selector:** thử trên queue test với selector đơn giản rồi thêm từng property.
-7. **Kiểm tra security:** auth/authorization denied có được log không?
-8. **Kiểm tra client framework:** Spring listener container có running và autoStartup không?
-9. **Thử probe có kiểm soát:** destination test, marker riêng, timeout hữu hạn, tránh consume dữ liệu production.
-10. **Sau sửa:** xác minh message cũ được xử lý hoặc vẫn nằm ở queue/DLQ đúng nơi; đối soát ID và ACK, không chỉ thấy một message mới chạy thành công.
+1. **Confirm send:** did the producer throw a send exception? Did the transaction commit? Record `testId`/business ID.
+2. **Locate message:** on the exact endpoint broker, inspect queue/address/DLQ/expiry; record pending count.
+3. **Verify destination:** Queue or Topic? Exact name/case? Artemis address/queue/FQQN?
+4. **Check consumer:** were connection/session/consumer created? Any creation exceptions?
+5. **Check start:** in low-level JMS, was `Connection.start()` called on the right connection? Was `JMSContext.start()` called?
+6. **Check selector:** test on a test queue with a simple selector and add properties incrementally.
+7. **Check security:** are auth/authorization denials logged?
+8. **Check client framework:** is the Spring listener container running with `autoStartup`?
+9. **Run controlled probe:** test destination, dedicated marker, bounded timeout, avoid consuming production data.
+10. **After fix:** confirm old messages are processed or safely remain in the right queue/DLQ; reconcile IDs and ACKs rather than just checking a single new message.
 
-Không purge queue, đổi selector thành rỗng hoặc bật auto-create toàn broker như một thao tác chữa cháy mặc định. Những thay đổi đó có thể che mất lỗi gốc và làm sai routing dữ liệu.
+Do not purge queues, blank out selectors, or enable broker-wide auto-create as a default firefighting measure. Those changes can mask the root cause and corrupt data routing.
 
-## 14. Checklist trước khi kết luận broker bị lỗi
+## 14. Checklist Before Blaming the Broker
 
-- [ ] Producer đã gửi tới đúng broker URL/protocol/port?
-- [ ] Transaction producer đã commit?
-- [ ] Message đang ở đúng queue/address hay đang ở DLQ/expiry?
-- [ ] Producer và consumer dùng cùng Queue/Topic semantics?
-- [ ] Destination name chính xác cả dấu chấm, prefix và chữ hoa/thường?
-- [ ] Artemis address có queue binding/routing type phù hợp?
-- [ ] Consumer đang kết nối đúng node/broker?
-- [ ] Connection chứa consumer đã được start?
-- [ ] JMSContext đã gọi start() nếu dùng low-level JMSContext?
-- [ ] Spring listener container đã running và không bị stop?
-- [ ] Selector có property tồn tại, đúng tên, đúng kiểu và giá trị?
-- [ ] Selector không cố đọc trường trong JSON/XML body?
-- [ ] User có quyền consume và destination được provision đúng?
-- [ ] Consumer/session không bị đóng trước khi nhận?
-- [ ] Có bằng chứng từ pending/delivering/consumer count và log testId?
+- [ ] Did the producer send to the right broker URL/protocol/port?
+- [ ] Did the producer transaction commit?
+- [ ] Are messages in the right queue/address, or in DLQ/expiry?
+- [ ] Do producer and consumer use the same Queue/Topic semantics?
+- [ ] Does the destination name match exactly, including dots, prefixes, and case?
+- [ ] Does the Artemis address have matching queue bindings/routing type?
+- [ ] Is the consumer connected to the right node/broker?
+- [ ] Has the connection owning the consumer been started?
+- [ ] Was `start()` called on `JMSContext` if using low-level `JMSContext`?
+- [ ] Is the Spring listener container running and not stopped?
+- [ ] Does the selector reference existing properties with exact name, type, and value?
+- [ ] Is the selector free of attempts to parse JSON/XML body fields?
+- [ ] Does the user have consume permission and is the destination properly provisioned?
+- [ ] Were consumer/session kept open rather than closed before receiving?
+- [ ] Is there evidence from pending/delivering/consumer counts and `testId` logs?
 
-## 15. Kết luận
+## 15. Conclusion
 
-Khi consumer không nhận message, hãy tách ba câu hỏi: **connection đã start chưa**, **selector có match message không**, và **consumer có nghe đúng destination không**. JMS connection được tạo không có nghĩa delivery đã bắt đầu; selector chỉ lọc header/property theo cú pháp JMS; Queue và Topic cùng tên vẫn là hai mô hình phân phối khác nhau. Với Artemis, cần đối chiếu cả address, queue binding, routing type và FQQN khi sử dụng.
+When a consumer receives no messages, separate three questions: **has the connection been started**, **does the selector match the message**, and **is the consumer listening on the right destination**. Creating a JMS connection does not start delivery; selectors filter headers/properties using JMS syntax only; a Queue and a Topic with the same name remain two distinct distribution models. On Artemis, also cross-check address, queue binding, routing type, and FQQN when used.
 
-Quy trình hiệu quả là chứng minh producer đã commit, tìm message ở broker, đối chiếu destination, xác minh lifecycle start(), rồi giảm selector từng điều kiện. Với Spring, kiểm tra trạng thái listener container vì framework quản lý start/stop. Chỉ sau khi có bằng chứng về đúng broker, đúng queue và đúng consumer mới kết luận lỗi nằm ở broker.
+An effective workflow proves producer commit, locates messages on the broker, reconciles destinations, confirms lifecycle `start()`, and reduces the selector condition-by-condition. With Spring, inspect listener container state since the framework manages start/stop. Only after gathering evidence on the exact broker, queue, and consumer should you conclude the broker is at fault.
 
-Một chẩn đoán tốt để lại được bằng chứng: endpoint, destination type/name, selector, test ID, pending/delivering/consumer counts, lifecycle state và kết quả probe. Những dữ liệu đó giúp sửa đúng nguyên nhân mà không làm mất message hoặc vô tình mở rộng quyền truy cập.
+A thorough diagnosis leaves clear evidence: endpoint, destination type/name, selector, test ID, pending/delivering/consumer counts, lifecycle state, and probe results. That data lets you fix the true root cause without losing messages or unintentionally widening access controls.

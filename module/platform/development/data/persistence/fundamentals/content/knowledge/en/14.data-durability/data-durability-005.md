@@ -1,124 +1,124 @@
-# Nguyên tắc ghi nhật ký trước (write-ahead logging)
+# The Principle of Write-Ahead Logging (WAL)
 
-Một giao dịch có thể báo **COMMIT thành công** trong khi một phần trang dữ liệu liên quan vẫn còn trong bộ nhớ. Nếu máy chủ mất điện ngay lúc đó, vì sao cơ sở dữ liệu vẫn có thể phục hồi những thay đổi đã được xác nhận? Câu trả lời nằm ở cơ chế **write-ahead logging (WAL)**: ghi thông tin cần thiết để phục hồi vào một nhật ký bền vững **trước** khi cho phép ghi trang dữ liệu tương ứng xuống nơi lưu trữ, và đồng bộ nhật ký commit theo mức bảo đảm đã chọn.
+A transaction can report **COMMIT succeeded** while part of its related data pages still remain in memory. If the server loses power right then, how can the database still recover the acknowledged changes? The answer lies in **write-ahead logging (WAL)**: writing information needed for recovery into a durable log **before** allowing the corresponding data pages to be written to storage, and synchronizing the commit log according to the chosen guarantee level.
 
-Bài học thuộc chương **Độ bền dữ liệu** của module **DATA_PERSISTENCE_FUNDAMENTALS**. Người học đang xây dựng nền tảng persistence cho Java, từ lược đồ, truy vấn và chỉ mục đến giao dịch, cô lập, xử lý lỗi kết nối, sao lưu và tối ưu hiệu năng. Bài dùng **PostgreSQL** làm ví dụ kỹ thuật chính, đồng thời chỉ rõ những điểm khác nhau giữa các hệ quản trị như InnoDB. Không nên áp nguyên cấu trúc tệp log, thuật toán khôi phục hoặc ngữ nghĩa tùy chọn cấu hình của PostgreSQL cho mọi hệ lưu trữ.
+This lesson belongs to the **Data Durability** chapter of the **DATA_PERSISTENCE_FUNDAMENTALS** module. Learners are building Java persistence foundations, from schemas, queries, and indexes to transactions, isolation, connection error handling, backups, and performance tuning. The lesson uses **PostgreSQL** as the primary technical example while noting differences in engines like InnoDB. One must not apply PostgreSQL’s log file structure, recovery algorithms, or configuration semantics verbatim to every storage system.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Giải thích vì sao cơ sở dữ liệu không cần ghi đồng bộ tất cả trang dữ liệu ngay trong mỗi lần COMMIT.
-- Phát biểu đúng **quy tắc ghi nhật ký trước** và phân biệt **ghi vào bộ đệm, ghi xuống hệ điều hành, đồng bộ tới lưu trữ bền vững**.
-- Mô tả tác dụng của **log record, log sequence number (LSN), commit record, checkpoint và redo** khi khôi phục sau crash.
-- Phân biệt bảo đảm độ bền của một giao dịch đã commit với **rollback**, **backup**, **replication**, **point-in-time recovery (PITR)** và **idempotency**.
-- Nhận diện các đánh đổi giữa độ trễ commit, tính bền vững và lượng ghi WAL; biết những chỉ số nên quan sát trong PostgreSQL.
-- Thiết kế cách xử lý lỗi Java khi kết nối mất trước lúc nhận được phản hồi COMMIT.
+- Explain why a database does not need to synchronously write all data pages during every `COMMIT`.
+- State the **write-ahead logging rule** accurately and distinguish **writing to a buffer, writing to the operating system, and synchronizing to durable storage**.
+- Describe the role of **log records, log sequence numbers (LSNs), commit records, checkpoints, and redo** during crash recovery.
+- Distinguish durability guarantees of a committed transaction from **rollback**, **backups**, **replication**, **point-in-time recovery (PITR)**, and **idempotency**.
+- Identify trade-offs between commit latency, durability, and WAL volume; know which metrics to monitor in PostgreSQL.
+- Design Java error handling when a connection drops before receiving the `COMMIT` response.
 
-## 2. Vấn đề cốt lõi: bộ nhớ và đĩa không được cập nhật đồng thời
+## 2. Core Problem: Memory and Disk Are Not Updated Simultaneously
 
-Một hệ quản trị cơ sở dữ liệu thường giữ các trang dữ liệu được truy cập trong **buffer pool/shared buffers**. Cập nhật một hàng có thể sửa trang trong bộ nhớ và đánh dấu trang ấy là **dirty page**. Cơ chế ghi trang dữ liệu xuống đĩa thường hoạt động theo lô, dựa trên áp lực bộ nhớ, checkpoint và quyết định của tiến trình nền.
+A database management system typically keeps accessed data pages in a **buffer pool/shared buffers**. Updating a row can modify a page in memory and mark it as a **dirty page**. Writing data pages out to disk normally happens in batches, driven by memory pressure, checkpoints, and background process decisions.
 
-Giả sử một giao dịch sửa hai trang dữ liệu:
+Suppose a transaction modifies two data pages:
 
 ~~~text
-                  Bộ nhớ của database
-                  +-------------------+
-Transaction T1 -->| page A: đã đổi    |----> file dữ liệu trên đĩa
-                  | page B: đã đổi    |----> file dữ liệu trên đĩa
-                  +-------------------+
+                  Database memory
+                  +----------------------+
+Transaction T1 -->| page A: modified     |----> data file on disk
+                  | page B: modified     |----> data file on disk
+                  +----------------------+
 
-                        Có thể ghi ở các thời điểm khác nhau
+                        May be written at different times
 ~~~
 
-Nếu buộc COMMIT phải chờ cả hai trang dữ liệu được ghi trực tiếp và đồng bộ tới đĩa, việc ghi có thể phân tán trên nhiều vị trí lưu trữ, tốn I/O và kéo dài độ trễ. Nếu trả lời COMMIT trước khi bất kỳ thông tin phục hồi nào được giữ bền vững, máy mất điện có thể khiến thay đổi biến mất.
+If `COMMIT` had to wait for both data pages to be written directly and synchronously to disk, writes could scatter across multiple storage locations, incur heavy I/O, and prolong latency. If `COMMIT` replied before any recovery information was durably held, power loss could cause changes to vanish.
 
-**WAL giải quyết mâu thuẫn này bằng cách đưa một nhật ký thay đổi có thứ tự vào đường ghi.** Các bản ghi nhật ký cho phép hệ quản trị phát lại phần dữ liệu cần thiết khi file dữ liệu chưa theo kịp giao dịch đã commit.
+**WAL resolves this conflict by introducing an ordered change log into the write path.** Log records allow the DBMS to replay needed data when data files lag behind committed transactions.
 
-Ví dụ hình dung:
+Conceptual illustration:
 
 ~~~text
-Ứng dụng Java              PostgreSQL                         Lưu trữ
-     |                         |                                |
-     |--- UPDATE ------------->| thay đổi trang trong memory    |
-     |                         | tạo WAL record                 |
-     |--- COMMIT ------------->| ghi/flush WAL cần thiết ------>| WAL bền vững
-     |<-- COMMIT thành công ---|                                |
-     |                         | có thể ghi data page sau ----->| file dữ liệu
+Java Application              PostgreSQL                         Storage
+     |                            |                                 |
+     |--- UPDATE ---------------->| modify page in memory           |
+     |                            | generate WAL record             |
+     |--- COMMIT ---------------->| write/flush required WAL ------>| WAL durable
+     |<-- COMMIT succeeded -------|                                 |
+     |                            | may write data pages later ---->| data files
 ~~~
 
-Đây là mô hình cho một giao dịch được xác nhận đồng bộ theo cấu hình bền vững phù hợp. Thứ tự thực tế giữa cập nhật trang trong bộ nhớ, tạo bản ghi WAL, gửi lệnh ghi và flush có thể xen kẽ; điểm quyết định là các **ràng buộc về thứ tự và độ bền**, không phải từng ô trong sơ đồ bắt buộc diễn ra theo một thứ tự thời gian duy nhất.
+This models a transaction acknowledged synchronously under an appropriate durability configuration. Actual steps among updating memory pages, creating WAL records, issuing writes, and flushing may interleave; what matters are the **ordering and durability constraints**, not forcing every box in the diagram into a single rigid chronological sequence.
 
-## 3. Hai quy tắc cần nhớ của write-ahead logging
+## 3. Two Key Rules of Write-Ahead Logging
 
-### 3.1. WAL phải bền vững trước khi trang dữ liệu chứa thay đổi tương ứng được ghi
+### 3.1. WAL Must Be Durable Before Corresponding Data Pages Are Written
 
-**Quy tắc write-ahead:** trước khi một trang dữ liệu đã sửa được ghi xuống nơi lưu trữ bền vững, các bản ghi WAL cần thiết để phục hồi thay đổi trên trang ấy phải được đưa tới mức lưu trữ bền vững theo yêu cầu của hệ quản trị.
+**Write-ahead rule:** before a modified data page is written to durable storage, the WAL records needed to recover changes on that page must have reached the durable storage level required by the DBMS.
 
-Trong thuật ngữ LSN:
+In LSN terms:
 
 ~~~text
-Data page P có pageLSN = 250
+Data page P has pageLSN = 250
               |
               v
-Trước khi ghi phiên bản đó của P xuống đĩa:
-  WAL phải đã được flush tối thiểu qua LSN 250.
+Before writing that version of P to disk:
+  WAL must have been flushed at least past LSN 250.
 ~~~
 
-Điều này cần thiết vì một trang có thể được ghi trước khi giao dịch sửa nó commit. Nếu máy chủ crash và trang chứa thay đổi chưa commit, hệ quản trị vẫn phải có đủ thông tin nhật ký và trạng thái giao dịch để phục hồi nhất quán. Trong một số thuật toán, WAL còn đi cùng dữ liệu để **undo**; trong PostgreSQL, việc phiên bản hàng chưa commit có được nhìn thấy hay không phụ thuộc thông tin transaction/MVCC và các bước cleanup phù hợp, chứ không đơn giản là ghi trực tiếp phép trừ ngược lên mọi trang.
+This is necessary because a page may be written before the transaction modifying it commits. If the server crashes and a page holds uncommitted changes, the DBMS still needs sufficient log records and transaction state to recover consistently. In some algorithms, WAL also carries data to **undo**; in PostgreSQL, whether uncommitted row versions are visible depends on transaction status/MVCC metadata and appropriate cleanup steps rather than simply applying reverse subtractions directly to every page.
 
-### 3.2. Commit được xác nhận theo mức đồng bộ nhật ký đã chọn
+### 3.2. Commit Is Acknowledged per the Chosen Log Sync Level
 
-Ở chế độ commit bền vững đồng bộ, hệ quản trị cần ghi và **flush** bản ghi liên quan tới việc commit trước khi trả về kết quả thành công cho client. Trong PostgreSQL cấu hình bền vững thông thường, **synchronous_commit = on** yêu cầu WAL được flush cục bộ trước khi báo commit thành công; nếu cấu hình synchronous replication, điều kiện chờ máy dự phòng còn tùy chế độ và topology.
+In synchronous durable commit modes, the DBMS must write and **flush** records related to committing before returning success to the client. In standard durable PostgreSQL setups, **`synchronous_commit = on`** requires WAL to be flushed locally before reporting commit success; if synchronous replication is configured, waiting for standby replicas depends on the mode and topology.
 
-Điểm quan trọng:
+Key points:
 
-- **UPDATE hoàn tất** không đồng nghĩa cả giao dịch đã commit.
-- **WAL record được tạo trong RAM** không đồng nghĩa nó đã bền vững qua mất điện.
-- **COMMIT được xác nhận** có độ bền phụ thuộc cấu hình đồng bộ log và các giả định về hệ điều hành, thiết bị lưu trữ.
-- **Trang dữ liệu được ghi sau COMMIT** không làm mất độ bền nếu nhật ký cần thiết đã được lưu và có thể phục hồi.
+- **`UPDATE` completing** does not mean the entire transaction committed.
+- **A WAL record created in RAM** does not mean it is durable across power loss.
+- **An acknowledged `COMMIT`** has durability governed by log sync settings and OS/storage device assumptions.
+- **Data pages written after `COMMIT`** do not break durability as long as required logs are saved and recoverable.
 
-Không nên giản lược WAL thành “ghi log trước lệnh UPDATE”: nguyên tắc chính liên quan tới **flush log so với flush data page** và **điều kiện xác nhận giao dịch**, chứ không nhất thiết một lệnh INSERT log bằng SQL diễn ra trước mọi thay đổi trong RAM.
+Do not oversimplify WAL as "write to a log before running `UPDATE`": the core principle governs **log flush relative to data-page flush** and **transaction acknowledgement conditions**, not necessarily running an SQL log `INSERT` before any RAM modification.
 
-## 4. Phân biệt write, flush và fsync
+## 4. Distinguishing Write, Flush, and `fsync`
 
-Từ “ghi” dễ gây nhầm vì dữ liệu có thể đi qua nhiều tầng:
+The word "write" is easily confused because data passes through multiple layers:
 
-| Tầng | Điều gì đã xảy ra? | Bảo đảm khi mất điện? |
+| Layer | What happened? | Power-loss guarantee? |
 | --- | --- | --- |
-| **WAL buffer của DB** | WAL record tồn tại trong bộ nhớ tiến trình | Không đủ |
-| **Đã gọi write tới hệ điều hành** | Dữ liệu có thể ở page cache của kernel hoặc thiết bị | Chưa thể coi là bền vững chỉ vì write trả thành công |
-| **Đã đồng bộ theo cơ chế flush/fsync phù hợp** | Hệ điều hành/thiết bị được yêu cầu đưa dữ liệu qua ranh giới độ bền đã cam kết | Có cơ sở để xác nhận độ bền, trong giới hạn thiết bị và cấu hình |
-| **Data page được ghi xuống file dữ liệu** | File dữ liệu đã theo kịp một số thay đổi | Không thay thế các quy tắc WAL/commit |
+| **DB WAL buffer** | WAL record exists in process memory | Insufficient |
+| **`write` called to OS** | Data may sit in kernel page cache or device buffer | Cannot be treated as durable solely because `write` returned success |
+| **Synced via appropriate flush/`fsync`** | OS/device instructed to move data across the promised durability boundary | Basis for claiming durability, within device and config limits |
+| **Data page written to data file** | Data file caught up with some changes | Does not replace WAL/commit rules |
 
-Trong thực tế, DB có thể sử dụng **fsync, fdatasync, open_datasync, open_sync** hoặc phương thức tương đương tùy hệ điều hành và tùy chọn. Thiết bị lưu trữ phải thực hiện đúng cam kết về cache, flush và thứ tự ghi. Khi thiết bị nói đã đồng bộ nhưng thực tế chỉ để dữ liệu trong cache dễ mất điện, bảo đảm của hệ quản trị cũng không thể tuyệt đối.
+In practice, a DB may use **`fsync`, `fdatasync`, `open_datasync`, `open_sync`**, or equivalent methods depending on OS and settings. Storage hardware must honor promises regarding caches, flushes, and write ordering. When a device reports synced while actually keeping data in a volatile cache, the DBMS’s guarantee cannot be absolute either.
 
-Hãy hình dung WAL là một cuốn nhật ký phục hồi có thứ tự. **Viết một dòng lên giấy nháp trong RAM** khác với **đưa dòng đó vào nơi lưu trữ được phép tin là vẫn còn sau crash**.
+Think of WAL as an ordered recovery journal. **Jotting a line on scratch paper in RAM** differs from **placing that line into storage trusted to survive a crash**.
 
-## 5. WAL record và LSN biểu diễn điều gì?
+## 5. What Do WAL Records and LSNs Represent?
 
-Mỗi bản ghi WAL mô tả thông tin phục hồi cho một hành động mà DB cần ghi nhớ, chẳng hạn thay đổi trang, metadata liên quan, hoặc trạng thái commit của một transaction. PostgreSQL dùng **log sequence number (LSN)** để xác định vị trí trong dòng WAL và để nói các thành phần đã tiến triển tới đâu.
+Each WAL record describes recovery info for an action the DB must remember, such as a page modification, related metadata, or a transaction’s commit status. PostgreSQL uses a **log sequence number (LSN)** to identify positions in the WAL stream and track how far components have progressed.
 
-Một ví dụ giả lập, **không phải định dạng WAL thật**:
+A conceptual mock example, **not the actual WAL format**:
 
 ~~~text
-LSN       Transaction    Ý nghĩa minh họa
-100       T1             UPDATE hàng tài khoản 101
-130       T1             UPDATE hàng tài khoản 202
-155       T2             INSERT bản ghi nhật ký truy cập
+LSN       Transaction    Illustrative meaning
+100       T1             UPDATE account 101 row
+130       T1             UPDATE account 202 row
+155       T2             INSERT access log record
 180       T1             COMMIT T1
 210       T2             COMMIT T2
 ~~~
 
-LSN tăng theo vị trí trong WAL; chúng không phải ID nghiệp vụ hoặc timestamp lịch. Các giá trị trong bảng chỉ để hình dung sự sắp xếp, không phải LSN PostgreSQL thực có dạng số thập phân đơn.
+LSNs increase with position in the WAL; they are neither business IDs nor calendar timestamps. Values in the table illustrate ordering only, not real PostgreSQL LSNs expressed as plain decimal numbers.
 
-Một data page có thể được liên kết với LSN của bản ghi WAL mới nhất mô tả phiên bản trang ấy. Khi recovery, hệ quản trị có thể dùng trạng thái trang và WAL để quyết định thay đổi nào cần phát lại hoặc đã được áp dụng. Cách dùng page LSN, redo record, checksum, full-page image và bước khôi phục cụ thể thuộc về thuật toán của DBMS.
+A data page can be associated with the LSN of the newest WAL record describing that page version. During recovery, the DBMS can use page state and the WAL to decide which changes must be replayed or are already applied. Specific uses of page LSNs, redo records, checksums, full-page images, and recovery steps belong to the DBMS’s internal algorithms.
 
-Không suy rằng WAL luôn lưu bản sao đầy đủ của cả hàng hoặc mọi câu SQL gốc. WAL ở PostgreSQL thường chứa thông tin phục hồi ở mức cấu trúc lưu trữ, có thể bao gồm ảnh trang đầy đủ trong tình huống thích hợp. **Logical replication** và **audit log SQL/nghiệp vụ** là những lớp thông tin khác với WAL phục hồi vật lý.
+Do not assume WAL always stores full copies of every row or original SQL strings. PostgreSQL WAL normally holds physical storage-level recovery info, which may include full-page images in appropriate situations. **Logical replication** and **SQL/business audit logs** are different layers from physical recovery WAL.
 
-## 6. Dòng thời gian một giao dịch và các điểm có thể crash
+## 6. Timeline of a Transaction and Potential Crash Points
 
-Giả sử chuyển 100 đơn vị tiền giữa hai tài khoản bằng transaction T1. Ứng dụng gửi:
+Suppose transferring 100 currency units between two accounts in transaction T1. The application sends:
 
 ~~~sql
 BEGIN;
@@ -129,106 +129,106 @@ WHERE id = 202;
 COMMIT;
 ~~~
 
-**Đây là minh họa ranh giới giao dịch**, không phải script sản xuất hoàn chỉnh: phải kiểm tra mỗi UPDATE tác động đúng một hàng, kiểm tra quyền và các ràng buộc trước khi COMMIT.
+**This illustrates transaction boundaries**, not a complete production script: each `UPDATE` must be checked to affect exactly one row, along with permission and constraint checks before `COMMIT`.
 
-Có thể hình dung các bước liên quan tới WAL:
+One can picture the WAL-related steps:
 
 ~~~text
 t0  BEGIN T1
-t1  Sửa trang trong bộ nhớ, tạo WAL record cho UPDATE #1
-t2  Sửa trang trong bộ nhớ, tạo WAL record cho UPDATE #2
-t3  Tạo WAL record ghi nhận commit T1
-t4  Flush WAL qua vị trí cần thiết cho T1
-t5  DB trả COMMIT thành công (với cấu hình commit đồng bộ phù hợp)
-t6  Data pages có thể tiếp tục được ghi xuống đĩa trong nền
+t1  Modify page in memory, create WAL record for UPDATE #1
+t2  Modify page in memory, create WAL record for UPDATE #2
+t3  Create WAL record recording T1 commit
+t4  Flush WAL past the position required for T1
+t5  DB returns COMMIT success (with appropriate sync commit config)
+t6  Data pages may continue being written to disk in background
 ~~~
 
-Các mốc trên là mô hình học tập: WAL có thể được ghi/flush sớm hơn t4, từng trang dữ liệu có thể được ghi sớm sau khi WAL tương ứng đã bền vững, và nhiều transaction có thể dùng chung một đợt flush. Vì vậy, điều cần kiểm tra là **các điều kiện trước-sau**, không phải bắt DB đi đúng từng dòng của sơ đồ.
+These milestones are a learning model: WAL may be written/flushed earlier than t4, individual data pages may be written early once corresponding WAL is durable, and multiple transactions may share one flush batch. Thus, verify **pre- and post-conditions** rather than forcing the DB through each line of the diagram identically.
 
-### 6.1. Nếu crash trước khi commit được xác nhận?
+### 6.1. What If It Crashes Before Commit Is Acknowledged?
 
-Không thể chỉ nhìn từ phía client để kết luận transaction đã commit hay rollback. Nếu crash trước khi DB thực sự có commit record bền vững, recovery sẽ xử lý nó như transaction chưa hoàn tất theo cơ chế của hệ. Nhưng nếu commit đã được flush và chỉ **phản hồi mạng** bị mất, transaction có thể đã bền vững dù client thấy lỗi.
+From the client side alone, you cannot conclude whether the transaction committed or rolled back. If the crash occurred before the DB had a durable commit record, recovery treats it as an incomplete transaction per system mechanics. However, if commit was flushed and only the **network reply** was lost, the transaction may already be durable even though the client saw an error.
 
-### 6.2. Nếu crash sau khi commit được xác nhận?
+### 6.2. What If It Crashes After Commit Is Acknowledged?
 
-Với cấu hình đảm bảo commit đồng bộ trên lưu trữ hoạt động đúng, WAL cần thiết đã bền vững. Sau khởi động lại, DB có thể **redo** những thay đổi đã được commit nhưng data pages chưa kịp ghi. Ứng dụng không cần ép cả hai data page xuống đĩa trong transaction chỉ để có cơ chế khôi phục này.
+With synchronous commit properly configured on compliant storage, the required WAL is durable. After restart, the DB can **redo** committed changes whose data pages were not yet written. The application does not need to force both data pages to disk during the transaction just to enable this recovery.
 
-## 7. Recovery: tại sao cần redo, và undo được thực hiện thế nào?
+## 7. Recovery: Why Redo Is Needed, and How Undo Is Handled
 
-Sau crash, phần RAM của DB mất đi. File dữ liệu trên đĩa có thể ở các thời điểm khác nhau:
+After a crash, the DB’s RAM is lost. Data files on disk may reflect different points in time:
 
-- Trang A đã chứa thay đổi mới, trang B chưa được cập nhật.
-- Một trang có thể chứa dữ liệu từ transaction chưa commit vì nó đã được ghi ra trước khi transaction kết thúc.
-- WAL đã bền vững chứa các record đủ để hệ quản trị đưa cấu trúc lưu trữ về trạng thái nhất quán theo thuật toán.
+- Page A already contains new changes, while Page B is not yet updated.
+- A page might contain data from an uncommitted transaction because it was flushed before the transaction ended.
+- Durable WAL holds enough records for the DBMS to bring storage structures back to a consistent state per its algorithm.
 
 ### Redo
 
-**Redo** là việc phát lại thay đổi cần thiết từ nhật ký để tái lập trạng thái lưu trữ sau crash. Một trang chưa theo kịp WAL có thể được cập nhật qua redo, kể cả khi trang đó chưa từng được ghi ra file dữ liệu trước crash.
+**Redo** is replaying required changes from the log to restore storage state after a crash. A page lagging behind the WAL can be updated via redo, even if that page was never written to the data file before the crash.
 
-### Undo và trạng thái transaction
+### Undo and Transaction Status
 
-**Undo** là logic hủy ảnh hưởng của thao tác chưa commit. Nhưng không phải mọi DBMS thực hiện undo vật lý theo cùng một cơ chế:
+**Undo** is the logic of nullifying effects of uncommitted operations. Not every DBMS implements physical undo the same way:
 
-- Trong các mô hình recovery kiểu **ARIES**, thường học ba pha analysis, redo và undo; các thông tin log hỗ trợ phát lại và hoàn tác các transaction chưa commit.
-- **PostgreSQL** dùng WAL cùng cơ chế transaction status, MVCC và xử lý phiên bản hàng. Trong crash recovery, nó phát lại các WAL record cần thiết và dùng trạng thái commit/abort để quyết định phiên bản nào hợp lệ với truy vấn; những phiên bản không còn cần được cơ chế dọn dẹp xử lý. Không nên mô tả PostgreSQL như thể luôn có một pha undo WAL vật lý giống hệt ARIES.
-- **InnoDB** có các cấu trúc redo và undo riêng phục vụ phục hồi và MVCC; không đồng nhất tệp redo log của InnoDB với WAL segment của PostgreSQL.
+- In **ARIES**-style recovery models, three phases—analysis, redo, and undo—are typically taught; log records support replaying and rolling back uncommitted transactions.
+- **PostgreSQL** combines WAL with transaction status, MVCC, and row version handling. During crash recovery, it replays needed WAL records and uses commit/abort status to determine which row versions are valid to queries; unneeded versions are handled by cleanup mechanisms. Do not describe PostgreSQL as always running a physical ARIES-like undo pass over WAL for every uncommitted update.
+- **InnoDB** has separate redo and undo structures for recovery and MVCC; do not equate InnoDB redo log files with PostgreSQL WAL segments.
 
-Khái niệm chung là **chỉ các kết quả transaction đủ điều kiện commit mới trở thành trạng thái dữ liệu hợp lệ sau recovery**. Cách đạt được điều đó phụ thuộc thiết kế nội bộ của từng hệ quản trị.
+The common concept is that **only outcomes of transactions eligible as committed become valid data state after recovery**. How that is achieved depends on each DBMS’s internal design.
 
-## 8. Checkpoint: giới hạn công việc khôi phục
+## 8. Checkpoints: Bounding Recovery Work
 
-Nếu khởi động lại phải đọc toàn bộ WAL từ ngày hệ thống được tạo, recovery sẽ quá tốn thời gian. Cơ sở dữ liệu vì vậy sử dụng **checkpoint** để ghi nhận tiến độ đồng bộ trạng thái dữ liệu và tạo mốc phục hồi phù hợp.
+If every restart had to read the entire WAL since the day the database was created, recovery would take far too long. Databases therefore use **checkpoints** to record data-sync progress and establish a safe recovery starting milestone.
 
 ~~~text
-Dòng WAL:
-  ---- cũ ---- [CHECKPOINT] ---- các WAL record mới ----> hiện tại
-                         |
-             recovery có thể bắt đầu
-             từ mốc phù hợp được ghi nhận
+WAL stream:
+  ---- old ---- [CHECKPOINT] ---- newer WAL records ----> present
+                      |
+          recovery can begin from an
+          appropriate recorded milestone
 ~~~
 
-Checkpoint trong PostgreSQL không nên hiểu đơn giản là một lệnh “ngừng mọi giao dịch, rồi ghi mọi thứ cùng lúc”. Hệ thống có thể trải việc ghi trang bẩn theo thời gian. Checkpoint còn ghi metadata cần thiết để xác định điểm bắt đầu redo phù hợp; **checkpoint record** và **redo start LSN** không nhất thiết là cùng một vị trí.
+A checkpoint in PostgreSQL should not be understood simply as "pause all transactions, then write everything at once." The system can spread dirty-page writes over time. A checkpoint also writes metadata identifying an appropriate redo start point; the **checkpoint record** and the **redo start LSN** are not necessarily the exact same position.
 
-Hai đánh đổi quan trọng:
+Two major trade-offs:
 
-1. **Checkpoint quá thường xuyên** có thể tạo áp lực I/O, thúc đẩy ghi dirty pages sớm và tăng lượng **full-page images** cần ghi theo cấu hình, làm tăng write amplification.
-2. **Checkpoint quá thưa** có thể khiến nhiều dữ liệu cần redo hơn khi crash, ảnh hưởng thời gian khởi động phục hồi và lượng WAL cần giữ.
+1. **Checkpointing too frequently** can create I/O pressure, push dirty pages early, and increase **full-page images** written under standard settings, raising write amplification.
+2. **Checkpointing too infrequently** leaves more data needing redo on crash, increasing startup recovery time and retained WAL volume.
 
-Các tham số PostgreSQL như **checkpoint_timeout**, **max_wal_size** và **checkpoint_completion_target** ảnh hưởng nhịp checkpoint và phân bổ I/O; nhưng **max_wal_size là mục tiêu mềm**, WAL có thể vượt mức này trong một số điều kiện như replication slot, archiving hoặc tăng tải. Không dùng việc xóa tệp thủ công trong **pg_wal** để giải quyết dung lượng.
+PostgreSQL parameters such as **`checkpoint_timeout`**, **`max_wal_size`**, and **`checkpoint_completion_target`** influence checkpoint cadence and I/O pacing; however, **`max_wal_size` is a soft target**, and WAL can exceed it under conditions like replication slots, archiving, or write spikes. Never manually delete files inside **`pg_wal`** to reclaim space.
 
-## 9. Tại sao WAL có thể ghi nhanh hơn ghi data page?
+## 9. Why Can WAL Write Faster Than Data Pages?
 
-WAL tổ chức các record theo **một dòng thứ tự ghi**. Việc gom dữ liệu thành các lượt ghi tương đối tuần tự có thể thân thiện với thiết bị lưu trữ hơn cập nhật trực tiếp nhiều data pages nằm rải rác.
+WAL organizes records as **an ordered append stream**. Coalescing data into relatively sequential writes can be far friendlier to storage devices than updating scattered data pages directly in place.
 
-Một kỹ thuật quan trọng là **group commit**:
+A key technique is **group commit**:
 
 ~~~text
 T1 COMMIT ----+
-T2 COMMIT ----+--> cùng một đợt WAL flush --> trả kết quả cho các transaction
+T2 COMMIT ----+--> single shared WAL flush --> return results to transactions
 T3 COMMIT ----+
 ~~~
 
-Thay vì mỗi transaction đều phải yêu cầu một lượt đồng bộ vật lý riêng, DB có thể gom nhiều transaction để chia sẻ chi phí flush. Điều này đặc biệt có lợi khi rất nhiều transaction ngắn cùng commit.
+Instead of each transaction demanding its own physical sync, the DB can batch multiple transactions to share flush overhead. This especially helps when many short transactions commit concurrently.
 
-**WAL không miễn phí**: mỗi thay đổi còn có chi phí tạo record, ghi WAL, đồng bộ, ghi data page về sau, và có thể tạo thêm I/O do full-page image hoặc chỉ mục được cập nhật. Lợi ích là cơ chế điều phối độ bền, khôi phục và hiệu năng tổng thể, không phải mọi workload sẽ tự động nhanh hơn chỉ vì có WAL.
+**WAL is not free:** every change still incurs record creation, WAL writing, syncing, eventual data page writes, and potentially extra I/O from full-page images or updated indexes. The benefit is coordinated durability, recovery, and overall performance—not a guarantee that every workload is automatically faster simply because WAL exists.
 
-## 10. Full-page writes và nguy cơ trang bị ghi dở
+## 10. Full-Page Writes and Torn-Page Risk
 
-Một số thiết bị hoặc hệ điều hành có thể ghi một trang dữ liệu thành nhiều thao tác vật lý. Nếu mất điện giữa lúc ghi, trang trên đĩa có thể chứa một phần dữ liệu cũ và một phần dữ liệu mới, thường gọi là **torn page**.
+Some devices or operating systems write a database page using multiple physical operations. If power fails mid-write, the page on disk can contain part old data and part new data, commonly called a **torn page**.
 
-PostgreSQL có cơ chế **full_page_writes**: ở những thời điểm phù hợp, đặc biệt khi một trang được sửa lần đầu sau checkpoint, WAL có thể chứa **full-page image** để giúp phục hồi trang khi cần. Điều này tăng lượng WAL nhưng bảo vệ trước một lớp lỗi ghi dở.
+PostgreSQL provides **`full_page_writes`**: at appropriate moments—specifically the first time a page is modified after a checkpoint—the WAL can record a **full-page image** to help restore the page if needed. This increases WAL volume while protecting against a class of partial-write failures.
 
-Lưu ý:
+Notes:
 
-- **full_page_writes** không phải sao lưu từng trang tại mọi lần UPDATE.
-- Tắt nó để giảm WAL có thể làm tăng nguy cơ không thể phục hồi sau crash nếu hạ tầng lưu trữ không cung cấp bảo đảm tương đương.
-- Checksum, page images và khôi phục WAL có mục đích liên quan nhưng khác nhau; không thể chọn ngẫu nhiên một trong các cơ chế rồi coi mọi nguy cơ hỏng dữ liệu đã được loại bỏ.
+- **`full_page_writes`** is not backing up every page on every `UPDATE`.
+- Disabling it to reduce WAL can raise the risk of unrecoverable corruption after a crash unless underlying storage provides an equivalent guarantee.
+- Checksums, page images, and WAL recovery serve related but distinct purposes; one cannot randomly pick one mechanism and assume all data corruption risks are eliminated.
 
-Quyết định đổi thiết lập độ bền phải dựa trên tài liệu DBMS, hệ điều hành, thiết bị lưu trữ và chính sách phục hồi của hệ thống.
+Decisions to alter durability settings must be grounded in DBMS documentation, OS behavior, storage hardware, and system recovery policies.
 
-## 11. Đọc cấu hình và thống kê WAL trong PostgreSQL
+## 11. Reading WAL Configuration and Statistics in PostgreSQL
 
-Trên môi trường được phép quan sát, có thể truy vấn các tham số:
+Where observation is permitted, query these parameters:
 
 ~~~sql
 SHOW fsync;
@@ -240,19 +240,19 @@ SHOW checkpoint_timeout;
 SHOW max_wal_size;
 ~~~
 
-Ý nghĩa tổng quát:
+General meanings:
 
-| Thiết lập | Vai trò |
+| Setting | Role |
 | --- | --- |
-| **fsync** | Có yêu cầu đồng bộ dữ liệu cần thiết tới lưu trữ bền vững bằng cơ chế hệ điều hành hay không |
-| **synchronous_commit** | Điều kiện ghi/flush WAL và, khi có cấu hình, điều kiện đồng bộ với standby trước khi trả COMMIT |
-| **full_page_writes** | Hỗ trợ phục hồi an toàn trước nguy cơ torn page bằng ảnh trang trong WAL ở những tình huống phù hợp |
-| **wal_level** | Lượng thông tin WAL để đáp ứng nhu cầu phục hồi/replication/logical decoding; không phải công tắc duy nhất bật hoặc tắt độ bền |
-| **archive_mode** | Có bật cơ chế lưu trữ WAL để phục hồi/sử dụng ngoài vòng đời WAL trực tiếp hay không |
-| **checkpoint_timeout** | Khoảng thời gian mục tiêu giữa checkpoint |
-| **max_wal_size** | Mục tiêu dung lượng WAL để kích hoạt checkpoint; không phải giới hạn cứng |
+| **`fsync`** | Whether required data is requested to sync to durable storage via OS mechanisms |
+| **`synchronous_commit`** | Conditions for WAL write/flush and, when configured, standby sync before returning `COMMIT` |
+| **`full_page_writes`** | Supports safe recovery against torn pages via page images in WAL at appropriate times |
+| **`wal_level`** | Amount of WAL info supporting recovery/replication/logical decoding; not a single on/off switch for durability |
+| **`archive_mode`** | Whether WAL archiving is enabled for recovery/use beyond live WAL rotation |
+| **`checkpoint_timeout`** | Target time interval between checkpoints |
+| **`max_wal_size`** | Soft WAL size target triggering checkpoints; not a hard cap |
 
-Có thể xem thống kê tổng hợp (các cột phụ thuộc phiên bản PostgreSQL):
+Aggregate statistics can be inspected (columns depend on PostgreSQL version):
 
 ~~~sql
 SELECT wal_records,
@@ -264,102 +264,102 @@ SELECT wal_records,
 FROM pg_stat_wal;
 ~~~
 
-**wal_records** là số record, **wal_fpi** là số full-page images, **wal_bytes** là lượng WAL tạo ra, còn **wal_write/wal_sync** giúp quan sát tần suất tương ứng. Đây là **bộ đếm tích lũy từ lần reset thống kê**; để đo tốc độ, cần lấy độ chênh ở hai thời điểm và chia cho khoảng thời gian, không chỉ đọc một giá trị lớn rồi kết luận hệ thống đang có lỗi.
+**`wal_records`** is the record count, **`wal_fpi`** is full-page images, **`wal_bytes`** is WAL generated, and **`wal_write`/`wal_sync`** reflect corresponding frequencies. These are **cumulative counters since the last stats reset**; to measure rates, take deltas between two timestamps and divide by elapsed time, rather than reading one large number and concluding a fault.
 
-Ví dụ có thể xem vị trí WAL hiện tại:
+To check the current WAL position:
 
 ~~~sql
 SELECT pg_current_wal_lsn();
 ~~~
 
-Hàm trên cho biết vị trí WAL hiện tại ở primary theo ngữ nghĩa của PostgreSQL; **không được coi giá trị này là bằng chứng mọi WAL đến vị trí đó đã được flush bền vững hoặc một standby đã replay tới đó**. Khi cần đo độ trễ replication, phải sử dụng các vị trí write/flush/replay và số liệu standby tương ứng.
+This function reports the current WAL position on the primary per PostgreSQL semantics; **do not treat this value as proof that all WAL up to that point has been durably flushed or replayed by a standby**. Measuring replication lag requires examining write/flush/replay positions and corresponding standby metrics.
 
-Các thao tác chỉ đọc nói trên có thể bị giới hạn bởi quyền DB hoặc phiên bản. Không tự ý thay đổi **fsync**, **synchronous_commit**, **full_page_writes** hay xóa WAL segment trong lúc quan sát hệ thống thật.
+These read-only operations may depend on DB permissions or version. Never arbitrarily alter **`fsync`**, **`synchronous_commit`**, **`full_page_writes`**, or delete WAL segments while observing a live system.
 
-## 12. synchronous_commit và mức độ bền vững của COMMIT
+## 12. `synchronous_commit` and Commit Durability Levels
 
-PostgreSQL có các tùy chọn để thay đổi mức độ chờ trước khi xác nhận transaction. Một cách so sánh thực dụng:
+PostgreSQL offers options to adjust how long to wait before acknowledging a transaction. A practical comparison:
 
-| Tình huống | Khi COMMIT trả về thành công |
+| Scenario | When `COMMIT` returns success |
 | --- | --- |
-| **synchronous_commit = on**, cấu hình local thông thường | WAL cần thiết đã được flush cục bộ; điều kiện standby tùy cấu hình replication đồng bộ |
-| **synchronous_commit = off** | DB có thể trả thành công trước khi WAL của transaction đó được flush; crash có thể làm mất một số commit vừa được xác nhận |
-| **Remote replication đồng bộ được cấu hình** | Có thể chờ standby nhận, flush hoặc apply, tùy mức đồng bộ chọn; cần xem chính xác chế độ |
+| **`synchronous_commit = on`**, normal local setup | Required WAL has been flushed locally; standby rules depend on synchronous replication settings |
+| **`synchronous_commit = off`** | DB may return success before that transaction’s WAL is flushed; crash can lose some recently acknowledged commits |
+| **Synchronous remote replication configured** | Can wait for standby receive, flush, or apply depending on mode; inspect exact setting |
 
-**synchronous_commit = off** có thể giảm độ trễ một số transaction nhưng cho phép mất các transaction vừa được xác nhận khi database crash. Thông thường PostgreSQL vẫn giữ tính nhất quán của cơ sở dữ liệu sau crash; rủi ro ở đây là **mất độ bền của một số commit**, không phải lời hứa rằng mọi dữ liệu khác chắc chắn nguyên vẹn dưới mọi lỗi hạ tầng.
+**`synchronous_commit = off`** can lower latency for some transactions while permitting loss of recently acknowledged commits on database crash. PostgreSQL normally still preserves internal database consistency after crash; the risk here is **losing durability of recent commits**, not a promise that all other data stays intact under arbitrary infrastructure failures.
 
-Ngược lại, **fsync = off** làm yếu đi nền tảng đồng bộ dữ liệu trên lưu trữ và có thể dẫn đến **hỏng dữ liệu không phục hồi được** khi gặp crash. Không xem hai tùy chọn này như hai cách tăng tốc có rủi ro giống nhau.
+By contrast, **`fsync = off`** weakens the storage synchronization foundation and can lead to **unrecoverable data corruption** on crash. Do not treat these two options as speedups with identical risk profiles.
 
-Đối với nghiệp vụ khác nhau, yêu cầu độ bền cũng khác:
+Different business workloads have different durability requirements:
 
-- **Chuyển tiền, sổ cái, thanh toán:** thường yêu cầu xác nhận commit bền vững, idempotency và quy trình đối soát.
-- **Thống kê lượt xem hoặc telemetry có thể tái tạo:** có thể chấp nhận mất một phần nhỏ dữ liệu gần nhất nếu được quy định rõ.
-- **Quá trình nhập dữ liệu theo lô:** có thể thiết kế điểm tiếp tục (checkpoint ở tầng ứng dụng) và khả năng chạy lại, nhưng phải kiểm soát tác động lặp.
+- **Transfers, ledgers, payments:** typically require durable commit acknowledgement, idempotency, and reconciliation workflows.
+- **View counts or regenerable telemetry:** may accept losing a small slice of recent data if explicitly specified.
+- **Batch data ingestion:** can design application-level checkpoints and rerun capability, while controlling duplicate effects.
 
-Không dùng việc giảm bảo đảm đồng bộ để chữa một truy vấn chậm mà nguyên nhân là chỉ mục, khóa hoặc thiết kế transaction.
+Do not relax synchronization guarantees to mask a slow query caused by missing indexes, lock contention, or poor transaction design.
 
-## 13. WAL, replication, archiving và backup khác nhau thế nào?
+## 13. How Do WAL, Replication, Archiving, and Backups Differ?
 
-WAL là thành phần quan trọng của nhiều cơ chế khác, nhưng mỗi cơ chế giải quyết một mục tiêu:
+WAL is a building block for multiple mechanisms, each serving a distinct goal:
 
-| Cơ chế | Mục đích chính | Giới hạn cần nhớ |
+| Mechanism | Primary purpose | Key limitations |
 | --- | --- | --- |
-| **WAL cục bộ** | Khôi phục nhất quán sau crash và hỗ trợ các cơ chế liên quan | Không tự thay thế backup khi ổ đĩa mất hoàn toàn |
-| **Streaming replication** | Chuyển thay đổi đến standby phục vụ tính sẵn sàng/đọc | Replication có thể có độ trễ; xóa nhầm và lỗi nghiệp vụ cũng có thể được sao chép |
-| **WAL archiving** | Giữ lịch sử WAL cần thiết ngoài vòng quay tệp cục bộ | Cần archive hoạt động đúng và kiểm tra liên tục |
-| **Base backup + chuỗi WAL phù hợp** | Phục hồi dữ liệu tới thời điểm/điểm log mong muốn trong phạm vi được lưu | Thiếu WAL hoặc backup không tương thích sẽ làm phục hồi thất bại |
-| **Backup độc lập, ngoại tuyến** | Bảo vệ trước mất máy, hỏng thiết bị, thao tác xóa, ransomware theo chính sách | Phải có kiểm thử restore và kiểm soát truy cập |
+| **Local WAL** | Consistent crash recovery and support for related features | Does not replace backups if the entire disk is lost |
+| **Streaming replication** | Streams changes to standbys for availability/reads | Replication can lag; accidental deletes and business bugs also replicate |
+| **WAL archiving** | Preserves WAL history beyond local file rotation | Requires healthy archiving and continuous monitoring |
+| **Base backup + matching WAL chain** | Restores data to a target time/log point within retention | Missing WAL or incompatible backups cause restore failure |
+| **Independent, offline backups** | Protects against host loss, device failure, deletions, ransomware per policy | Requires restore testing and access controls |
 
-### 13.1. Point-in-time recovery (PITR)
+### 13.1. Point-in-Time Recovery (PITR)
 
-Một quy trình PostgreSQL có thể dùng **base backup** và **WAL archive** để khôi phục đến thời điểm phù hợp:
+A PostgreSQL workflow can combine a **base backup** and **WAL archive** to restore to a desired point:
 
 ~~~text
-Base backup lúc 01:00
+Base backup at 01:00
        |
        +--- WAL archive 01:00 ... 01:30 ... 02:00
                                          |
-                           Có thể chọn mốc phục hồi
-                           trong phạm vi WAL liên tục có sẵn
+                           Can choose a recovery target
+                           within available continuous WAL
 ~~~
 
-WAL không tự là bản sao độc lập của toàn bộ dữ liệu. Base backup tạo nền, các WAL record cho phép đưa nền đó tiến tới mục tiêu; thiếu đoạn WAL quan trọng trong chuỗi có thể làm phương án PITR không thực hiện được.
+WAL alone is not an independent full copy of all data. The base backup forms the foundation, and WAL records advance that base to the target; missing a critical WAL segment in the chain can block PITR.
 
-### 13.2. RPO và RTO
+### 13.2. RPO and RTO
 
-- **RPO (Recovery Point Objective):** mức mất dữ liệu tối đa mà doanh nghiệp chấp nhận sau sự cố, ví dụ tối đa vài phút thay đổi.
-- **RTO (Recovery Time Objective):** thời gian tối đa mục tiêu để khôi phục dịch vụ.
+- **RPO (Recovery Point Objective):** maximum data loss accepted by the business after an incident, e.g., at most a few minutes of changes.
+- **RTO (Recovery Time Objective):** target maximum time to restore service.
 
-WAL là một phần của câu trả lời, nhưng **RPO/RTO phụ thuộc toàn bộ kiến trúc**: backup, archive, replication, vùng lỗi chung, tốc độ restore, lượng WAL phải replay, quy trình failover và năng lực vận hành. Không kết luận “đã bật WAL nên RPO = 0, RTO = 0”.
+WAL is part of the answer, yet **RPO/RTO depend on the whole architecture**: backups, archiving, replication, shared fault domains, restore speed, WAL replay volume, failover procedures, and operational readiness. Never conclude "WAL is on, so RPO = 0 and RTO = 0."
 
-### 13.3. Không quản lý WAL bằng cách xóa thủ công
+### 13.3. Do Not Manage WAL by Manual Deletion
 
-WAL segment có thể cần cho crash recovery, archiving, replication slot hoặc standby đang chậm. Nếu thư mục WAL tăng nhanh, cần tìm nguyên nhân như archive thất bại, slot giữ WAL quá lâu, checkpoint, replication lag hoặc tải ghi tăng. **Xóa trực tiếp tệp đang được PostgreSQL quản lý có thể phá hỏng khả năng khôi phục.** Hãy dùng các công cụ và quy trình chính thức của hệ quản trị, với đánh giá tác động trước khi thay đổi.
+WAL segments may be needed for crash recovery, archiving, replication slots, or lagging standbys. If the WAL directory grows rapidly, diagnose root causes such as failing archiving, stale replication slots holding WAL, checkpoints, replication lag, or increased write load. **Deleting files managed by PostgreSQL directly can destroy recoverability.** Use official DBMS tools and procedures, assessing impact before acting.
 
-## 14. WAL và xử lý lỗi kết nối trong ứng dụng Java
+## 14. WAL and Connection Error Handling in Java Applications
 
-WAL giải quyết khả năng khôi phục của database, nhưng không đảm bảo một client Java luôn biết được **COMMIT đã thành công hay chưa**. Hai chuỗi sự kiện có thể đem lại cùng một lỗi phía ứng dụng:
+WAL ensures database recoverability, but cannot ensure a Java client always knows **whether `COMMIT` succeeded**. Two event sequences can produce the exact same application-side error:
 
 ~~~text
-Trường hợp A:
-  Java gửi COMMIT -> kết nối đứt -> DB chưa commit
+Case A:
+  Java sends COMMIT -> connection drops -> DB did not commit
 
-Trường hợp B:
-  Java gửi COMMIT -> DB flush WAL -> COMMIT thành công
-  -> phản hồi bị mất -> Java nhận lỗi kết nối
+Case B:
+  Java sends COMMIT -> DB flushes WAL -> COMMIT succeeds
+  -> response lost -> Java receives connection error
 ~~~
 
-Sau khi nhận lỗi mạng, ứng dụng không thể chỉ dùng exception để phân biệt A và B. Nếu tự động chạy lại thao tác cộng điểm, trừ tiền hoặc tạo đơn, nó có thể thực hiện **hai lần**.
+After receiving a network error, the application cannot distinguish Case A from Case B using the exception alone. Automatically rerunning a points credit, debit, or order creation can execute it **twice**.
 
-Giải pháp cần có ở tầng nghiệp vụ:
+Required business-layer solution:
 
-1. Gắn một **request_id** ổn định cho một thao tác có ý nghĩa nghiệp vụ.
-2. Dùng **UNIQUE constraint** trên phạm vi định danh thích hợp, ví dụ (**tenant_id**, **request_id**).
-3. Ghi kết quả xử lý yêu cầu và các thay đổi dữ liệu trong **cùng transaction**.
-4. Khi timeout/commit không rõ trạng thái, kết nối mới có thể **đối chiếu request_id** và quyết định trả kết quả đã tồn tại hay thực hiện lại một cách an toàn.
-5. Nếu payload của cùng request ID khác nội dung gốc, phải báo xung đột hoặc xử lý theo chính sách, không coi đó là cùng một yêu cầu.
+1. Attach a stable **`request_id`** to each meaningful business operation.
+2. Enforce a **`UNIQUE` constraint** on the appropriate identifier scope, e.g., `(tenant_id, request_id)`.
+3. Record the request outcome and data changes in the **same transaction**.
+4. On timeout/ambiguous commit status, a new connection can **reconcile `request_id`** and decide whether to return the existing result or retry safely.
+5. If a request with the same `request_id` carries a different payload from the original, report a conflict or handle per policy—never treat it as the same request.
 
-Trong Java JDBC, ranh giới giao dịch nên rõ ràng:
+In Java JDBC, transaction boundaries should be explicit:
 
 ~~~java
 import java.sql.Connection;
@@ -376,7 +376,7 @@ public final class PaymentRepository {
 
     public void recordPayment(long paymentId, long amount) throws SQLException {
         if (amount <= 0) {
-            throw new IllegalArgumentException("amount phải dương");
+            throw new IllegalArgumentException("amount must be positive");
         }
 
         try (Connection connection = dataSource.getConnection()) {
@@ -403,133 +403,133 @@ public final class PaymentRepository {
 }
 ~~~
 
-Ví dụ trên **chỉ minh họa transaction boundary**, giả định bảng **payments** đã có và **payment_id** là khóa duy nhất. Nó chưa triển khai cơ chế idempotency đầy đủ, đối soát sau commit không rõ kết quả hoặc các kiểm tra nghiệp vụ thanh toán. Nếu lỗi xảy ra ở **connection.commit()**, cố gắng rollback có thể thất bại, hoặc không thể thu hồi một commit server đã thực hiện. Vì vậy, lớp điều phối vẫn cần **định danh yêu cầu và kiểm tra trạng thái từ kết nối mới** trước khi retry.
+The example **only illustrates the transaction boundary**, assuming the **`payments`** table exists and **`payment_id`** is a unique key. It does not implement full idempotency, post-ambiguous-commit reconciliation, or payment business validations. If an error occurs inside **`connection.commit()`**, attempting to roll back may fail or cannot undo a commit the server already executed. Thus the orchestration layer still needs a **request identifier and state check over a new connection** before retrying.
 
-Với Spring **@Transactional**, transaction manager làm nhiệm vụ commit/rollback cho các repository tham gia cùng tài nguyên. Khi method trả thành công mà phản hồi HTTP bị mất, phía client vẫn có thể gửi lại request. **@Transactional không tự cung cấp exactly-once cho API**, cũng không thay thế định danh yêu cầu.
+With Spring **`@Transactional`**, the transaction manager handles commit/rollback across participating repositories sharing the resource. When a method returns successfully yet the HTTP response is lost, the client can still resend the request. **`@Transactional` does not automatically provide API-level exactly-once semantics**, nor does it replace request identifiers.
 
-## 15. Khi WAL đủ và khi phải có thêm cơ chế khác
+## 15. When WAL Suffices and When Other Mechanisms Are Required
 
-| Yêu cầu | WAL có hỗ trợ không? | Cần thêm gì? |
+| Requirement | Does WAL help? | What else is needed? |
 | --- | --- | --- |
-| Khôi phục sau tiến trình DB crash | Có, cùng checkpoint và quy trình recovery | Cấu hình flush đúng, lưu trữ đáng tin cậy, kiểm thử restart |
-| Không mất giao dịch vừa commit thành công trong crash cục bộ | Có theo cấu hình commit đồng bộ thích hợp | fsync và thiết bị thực hiện đúng bảo đảm |
-| Không mất dữ liệu khi mất toàn bộ ổ đĩa/máy chủ | WAL cục bộ đơn lẻ không đủ | Backup ngoài vùng lỗi, replica hoặc WAL archive phù hợp |
-| Không mất dữ liệu do xóa nhầm hàng đã commit | WAL cục bộ không tự hoàn tác sau commit | Backup/PITR hoặc nghiệp vụ khôi phục có kiểm soát |
-| Không thực hiện thanh toán hai lần khi client retry | Không | Idempotency key, unique constraint, đối soát |
-| DB và message broker ghi thành công cùng nhau | Không với local transaction đơn lẻ | Transactional outbox hoặc cơ chế phối hợp thích hợp |
-| Đọc ngay kết quả mới nhất trên read replica | Không tự bảo đảm | Chọn read consistency, quan sát replication lag |
-| Không lộ dữ liệu nhạy cảm từ tệp WAL/backup | Không | Quyền truy cập, mã hóa, quản lý khóa và vòng đời dữ liệu |
+| Recovering from DB process crash | Yes, together with checkpoints and recovery | Proper flush config, reliable storage, restart testing |
+| Not losing newly committed transactions on local crash | Yes, with proper synchronous commit settings | `fsync` and storage honoring guarantees |
+| Not losing data if entire disk/server fails | Local WAL alone is insufficient | Off-site backups, replicas, or proper WAL archiving |
+| Not losing data due to accidental deletion of committed rows | Local WAL does not auto-undo after commit | Backups/PITR or controlled business recovery |
+| Not charging twice when client retries | No | Idempotency keys, unique constraints, reconciliation |
+| DB and message broker succeeding together | No with a single local transaction | Transactional outbox or appropriate coordination |
+| Immediately reading latest results on a read replica | Not automatically guaranteed | Choose read consistency, monitor replication lag |
+| Preventing sensitive data leaks from WAL/backup files | No | Access controls, encryption, key management, and data lifecycle |
 
-WAL còn là nguồn thông tin phục hồi có thể chứa dữ liệu nhạy cảm ở mức lưu trữ. Vì vậy, bảo mật backup, archive và nơi đặt WAL phải được xem là một phần của bảo mật dữ liệu, không phải chỉ là nhiệm vụ hiệu năng.
+WAL is also a recovery source that can contain sensitive data at the storage level. Securing backups, archives, and WAL storage locations must be treated as part of data security, not solely a performance concern.
 
-## 16. Hiệu năng, dung lượng và dấu hiệu cần quan sát
+## 16. Performance, Capacity, and Signals to Monitor
 
-Việc tạo và flush WAL tiêu tốn băng thông ghi, CPU, thiết bị lưu trữ và thời gian commit. Những biểu hiện thường gặp:
+Generating and flushing WAL consumes write bandwidth, CPU, storage I/O, and commit time. Common symptoms:
 
-- **Commit latency cao:** có thể do flush WAL chậm, fsync, tranh chấp I/O, transaction rất nhỏ nhưng commit liên tục, hoặc chờ synchronous standby; cần đo trước khi kết luận.
-- **wal_bytes tăng đột biến:** có thể do cập nhật hàng loạt, tạo chỉ mục, bulk load, nhiều full-page images sau checkpoint, hoặc workload thay đổi.
-- **WAL segment không được tái sử dụng như kỳ vọng:** có thể do archiving, replication slot, standby chậm, checkpoint hoặc các cơ chế giữ WAL.
-- **Thời gian recovery tăng:** có thể liên quan lượng WAL cần replay, tốc độ thiết bị, số thay đổi đang chờ khôi phục và cấu hình checkpoint.
-- **I/O tăng vào giờ cao điểm:** có thể do checkpoint, flush data pages và áp lực WAL cùng tranh thiết bị.
+- **High commit latency:** may stem from slow WAL flushes, `fsync`, I/O contention, tiny transactions committing continuously, or waiting on synchronous standbys; measure before concluding.
+- **Spikes in `wal_bytes`:** may stem from bulk updates, index creation, bulk loads, heavy post-checkpoint full-page images, or workload shifts.
+- **WAL segments not recycled as expected:** may stem from archiving, replication slots, lagging standbys, checkpoints, or WAL retention mechanisms.
+- **Longer recovery times:** may relate to WAL volume needing replay, device speed, pending changes to restore, and checkpoint settings.
+- **Peak-hour I/O spikes:** may occur when checkpoints, dirty data-page flushes, and WAL pressure compete for the same device.
 
-Quy trình xử lý đáng tin cậy:
+Reliable troubleshooting workflow:
 
-1. Ghi nhận sự cố hoặc SLO: commit p95/p99, tần suất timeout, thời gian startup recovery, lượng WAL sinh mỗi phút.
-2. Đối chiếu số liệu DB với hệ điều hành và thiết bị: IOPS, write latency, dung lượng, hiệu năng flush, lỗi storage.
-3. Phân biệt **WAL generation**, **WAL write/flush**, **data-page write**, **archiving** và **replication lag**; một chỉ số đơn lẻ không nói hết nguyên nhân.
-4. Kiểm tra pattern ứng dụng: transaction quá dài, batch quá nhỏ, câu SQL cập nhật thừa, chỉ mục không cần thiết hoặc làm việc ngoài DB trong transaction.
-5. Chỉ thay đổi cấu hình độ bền sau khi xác định yêu cầu mất dữ liệu chấp nhận được, đo tác động và có kế hoạch rollback cấu hình rõ ràng.
+1. Record the incident or SLO: commit p95/p99, timeout rates, startup recovery duration, WAL generated per minute.
+2. Correlate DB metrics with OS and storage: IOPS, write latency, capacity, flush performance, storage errors.
+3. Separate **WAL generation**, **WAL write/flush**, **data-page writes**, **archiving**, and **replication lag**; a single metric never tells the full story.
+4. Inspect application patterns: overly long transactions, overly tiny batches, redundant updates, unnecessary indexes, or external work inside transactions.
+5. Change durability settings only after defining acceptable data loss, measuring impact, and establishing a clear configuration rollback plan.
 
-**WAL không nên bị xem là log ứng dụng để in ra mọi câu SQL.** Để quan sát hành vi nghiệp vụ, hãy dùng metrics, tracing, query logging có kiểm soát và audit phù hợp; thao tác đọc/giải mã WAL cần công cụ và quyền chuyên biệt.
+**WAL should not be treated as an application log to print every SQL statement.** To observe business behavior, use metrics, tracing, controlled query logging, and appropriate audits; reading/decoding WAL requires specialized tools and privileges.
 
-## 17. Thực hành phân tích tình huống crash
+## 17. Crash Scenario Analysis Practice
 
-Xét một database có thể khôi phục bằng WAL. Giả sử một giao dịch T1 ghi một hàng rồi commit, nhưng trang dữ liệu liên quan chưa được ghi xuống file. Trong một giao dịch T2 khác, một hàng bị cập nhật rồi DB crash trước khi T2 commit.
+Consider a WAL-recoverable database. Suppose transaction T1 writes a row and commits, but the related data page has not been written to file. In another transaction T2, a row is updated and the DB crashes before T2 commits.
 
 ~~~text
-WAL bền vững:
+Durable WAL:
   T1: UPDATE record
   T1: COMMIT
   T2: UPDATE record
-  (không có COMMIT bền vững của T2)
+  (no durable COMMIT for T2)
 
-File dữ liệu:
-  Một số trang đã theo kịp WAL, một số trang còn cũ
+Data files:
+  Some pages caught up to WAL, some pages remain older
 ~~~
 
-Hệ quản trị cần:
+The DBMS must:
 
-- Khôi phục các thay đổi cần thiết để trạng thái transaction T1 đã commit được duy trì.
-- Không cho kết quả chưa commit của T2 trở thành dữ liệu hợp lệ sau recovery.
-- Phục hồi tính toàn vẹn cấu trúc lưu trữ ngay cả khi các data pages đã được ghi ở các thời điểm khác nhau.
+- Restore necessary changes so committed transaction T1’s state is preserved.
+- Prevent uncommitted T2 results from becoming valid data after recovery.
+- Restore storage structural integrity even though data pages were written at different times.
 
-Trong PostgreSQL, cơ chế WAL redo, trạng thái giao dịch và MVCC phối hợp để đạt các mục tiêu trên. Không nên suy rằng cơ chế khôi phục sẽ dùng đúng hai lệnh SQL UPDATE gốc hoặc thực thi lại logic Java. **Khôi phục vật lý ở tầng DB không phải gọi lại API nghiệp vụ.**
+In PostgreSQL, WAL redo, transaction statuses, and MVCC work together to achieve these goals. Do not assume recovery re-executes the two original SQL `UPDATE` statements or reruns Java logic. **DB-level physical recovery is not re-invoking business APIs.**
 
-Khi học thực hành, có thể so sánh **LSN, thống kê WAL, thời gian commit và kết quả truy vấn** trên một môi trường thử nghiệm được phép. Không tắt fsync, cắt điện hoặc xóa WAL trên môi trường có dữ liệu quan trọng chỉ để tái hiện một kịch bản.
+During hands-on study, you can compare **LSNs, WAL statistics, commit times, and query results** in an authorized test environment. Never disable `fsync`, pull power, or delete WAL in an environment holding important data merely to reproduce a scenario.
 
-## 18. Sai lầm phổ biến
+## 18. Common Misconceptions
 
-| Ngộ nhận | Cách hiểu đúng |
+| Misconception | Correct understanding |
 | --- | --- |
-| “COMMIT phải ghi tất cả data pages xuống đĩa.” | Thông thường có thể flush WAL đủ trước và ghi data pages sau |
-| “Có WAL record trong RAM là đã bền vững.” | Phải phân biệt WAL buffer, write và flush tới lưu trữ bền vững |
-| “WAL chỉ cần ghi khi transaction đã commit.” | Data pages có thể được ghi từ transaction chưa commit; thông tin WAL tương ứng phải có trước khi flush page |
-| “WAL nghĩa là DB luôn dùng cùng một thuật toán undo.” | PostgreSQL, InnoDB và ARIES có cơ chế recovery khác nhau |
-| “Checkpoint xóa mọi WAL cũ ngay lập tức.” | Giữ/tái sử dụng WAL còn phụ thuộc archive, slot, replica và các nhu cầu phục hồi |
-| “WAL cục bộ thay thế được backup.” | Mất ổ đĩa hay xóa dữ liệu đã commit vẫn cần backup/PITR hoặc cơ chế phù hợp |
-| “synchronous_commit=off chỉ thay đổi tốc độ, không đổi độ bền.” | Có thể mất những commit đã được client nhận xác nhận nếu crash trước flush |
-| “fsync=off chỉ giống commit bất đồng bộ.” | Có thể dẫn tới hỏng dữ liệu không phục hồi được khi crash |
-| “COMMIT trả SQLException chắc chắn transaction rollback.” | Kết nối có thể hỏng sau khi server đã commit; cần đối soát qua request ID |
-| “WAL tự bảo đảm exactly-once cho request.” | Cần idempotency và ràng buộc nghiệp vụ |
-| “Có synchronous replica là không bao giờ mất dữ liệu.” | Phụ thuộc điểm chờ replication, failover, vùng lỗi chung và chính sách vận hành |
-| “Có WAL thì không cần kiểm thử restore.” | Khôi phục có thể thất bại vì thiếu WAL archive, backup hoặc cấu hình sai |
+| “`COMMIT` must write all data pages to disk.” | Normally WAL can be flushed sufficiently first and data pages written later |
+| “Having a WAL record in RAM means it is durable.” | Must distinguish WAL buffer, write, and flush to durable storage |
+| “WAL only needs to be written when a transaction commits.” | Data pages can be written by uncommitted transactions; corresponding WAL must exist before page flush |
+| “WAL means every DB uses the exact same undo algorithm.” | PostgreSQL, InnoDB, and ARIES have different recovery mechanisms |
+| “Checkpoints delete all old WAL immediately.” | Retaining/reusing WAL also depends on archiving, slots, replicas, and recovery needs |
+| “Local WAL replaces backups.” | Disk loss or accidental deletion of committed data still requires backups/PITR or suitable mechanisms |
+| “`synchronous_commit=off` only changes speed, not durability.” | Can lose commits acknowledged to clients if crashing before flush |
+| “`fsync=off` is just like asynchronous commit.” | Can cause unrecoverable data corruption on crash |
+| “`COMMIT` throwing `SQLException` definitely rolled back.” | Connection can fail after server committed; reconcile via request ID |
+| “WAL automatically guarantees request-level exactly-once.” | Requires idempotency and business constraints |
+| “Having a synchronous replica means data can never be lost.” | Depends on replication wait points, failover, shared fault domains, and operational policies |
+| “With WAL, restore testing is unnecessary.” | Recovery can fail due to missing WAL archives, backups, or misconfiguration |
 
-## 19. Bài tập và gợi ý đáp án
+## 19. Exercises and Suggested Answers
 
-### Bài 1. Thứ tự flush
+### Exercise 1. Flush Ordering
 
-Một data page đã được cập nhật đến pageLSN = 500, nhưng WAL chỉ mới được flush bền vững đến LSN = 450. Có được ghi phiên bản hiện tại của data page đó xuống đĩa không?
+A data page has been updated to `pageLSN = 500`, yet WAL has only been durably flushed to `LSN = 450`. Can the current version of that data page be written to disk?
 
-**Gợi ý:** **Chưa được** theo nguyên tắc write-ahead; trước hết phải flush WAL cần thiết tối thiểu qua LSN 500, hoặc DB phải dùng cơ chế tương đương bảo đảm thông tin khôi phục đã bền vững. Bản ghi WAL mới chỉ nằm trong bộ nhớ không đủ.
+**Hint:** **Not yet** under the write-ahead principle; required WAL must first be flushed at least past LSN 500, or the DB must use an equivalent mechanism ensuring recovery info is durable. WAL records sitting solely in memory are insufficient.
 
-### Bài 2. Commit thành công, data page chưa ghi
+### Exercise 2. Commit Succeeded, Data Page Unwritten
 
-T1 sửa trang P, commit được xác nhận ở chế độ đồng bộ bền vững; ngay sau đó hệ thống crash trước khi P được ghi xuống file dữ liệu. Tại sao có thể khôi phục T1?
+T1 modifies page P and commit is acknowledged in durable synchronous mode; immediately afterward the system crashes before P is written to the data file. Why can T1 be recovered?
 
-**Gợi ý:** WAL cần thiết và commit record đã bền vững; recovery có thể **redo** thay đổi mà P chưa kịp nhận. Không cần chờ P được ghi trước khi xác nhận commit.
+**Hint:** The required WAL and commit record are already durable; recovery can **redo** the change P had not yet received. There is no need to wait for P to be written before acknowledging commit.
 
-### Bài 3. Lỗi kết nối trong lúc commit
+### Exercise 3. Connection Error During Commit
 
-Client Java gửi COMMIT rồi nhận lỗi mạng. Có thể kết luận database đã rollback để retry việc chuyển tiền ngay không?
+A Java client sends `COMMIT` and receives a network error. Can it conclude the database rolled back and immediately retry the funds transfer?
 
-**Gợi ý:** **Không**. Server có thể đã commit và mất phản hồi. Cần request ID duy nhất, dữ liệu kết quả được lưu trong transaction, và kiểm tra lại trạng thái trước khi retry.
+**Hint:** **No**. The server may have committed and lost the response. A unique request ID, outcome data persisted within the transaction, and state verification before retrying are needed.
 
-### Bài 4. Bật synchronous_commit = off
+### Exercise 4. Enabling `synchronous_commit = off`
 
-Một dịch vụ ghi thống kê lượt xem muốn giảm độ trễ. Thay đổi **synchronous_commit** từ on sang off làm thay đổi bảo đảm nào?
+A view-counter logging service wants lower latency. Changing **`synchronous_commit`** from `on` to `off` alters which guarantee?
 
-**Gợi ý:** Có thể xác nhận commit trước khi WAL liên quan được flush bền vững; mất điện/crash có thể làm mất những commit vừa báo thành công. Quyết định chỉ phù hợp khi nghiệp vụ chấp nhận mất dữ liệu gần nhất, có đánh giá rõ và vẫn bảo vệ các thao tác quan trọng.
+**Hint:** Commit may be acknowledged before the related WAL is durably flushed; power loss/crash can lose recently reported commits. This decision is suitable only when the business accepts losing recent data, has evaluated risks explicitly, and still protects critical operations.
 
-### Bài 5. WAL archive không liên tục
+### Exercise 5. Non-Continuous WAL Archive
 
-Có base backup tại 01:00 và WAL archive từ 01:00 đến 03:00 nhưng thiếu một đoạn ở 02:00. Có thể chắc chắn phục hồi PITR đến 02:30 không?
+There is a base backup at 01:00 and WAL archives from 01:00 to 03:00, but a gap exists around 02:00. Can PITR reliably restore to 02:30?
 
-**Gợi ý:** **Không**. PITR cần chuỗi WAL phù hợp liên tục từ nền backup tới mục tiêu. Đoạn thiếu có thể chặn recovery trước mốc mong muốn.
+**Hint:** **No**. PITR requires a continuous matching WAL chain from the backup base to the target. A missing segment can block recovery before the desired point.
 
-### Bài 6. WAL tăng nhanh
+### Exercise 6. Rapidly Growing WAL
 
-Thư mục **pg_wal** tăng dung lượng, trong khi một standby đang mất kết nối và vẫn còn replication slot. Nên xóa các tệp WAL cũ bằng tay không?
+The **`pg_wal`** directory is growing while a standby is disconnected and still holds a replication slot. Should old WAL files be deleted manually?
 
-**Gợi ý:** **Không**. WAL có thể đang bị giữ để standby bắt kịp; xóa thủ công có nguy cơ phá khả năng replication/recovery. Cần kiểm tra slot, độ trễ, archive, dung lượng và dùng quy trình quản trị chính thức.
+**Hint:** **No**. WAL may be retained so the standby can catch up; manual deletion risks breaking replication/recovery. Inspect slots, lag, archiving, capacity, and follow official administrative procedures.
 
-### Bài 7. So sánh hai cơ chế
+### Exercise 7. Comparing Two Mechanisms
 
-Một hệ thống có WAL cục bộ, nhưng toàn bộ máy chủ cùng ổ đĩa bị phá hủy. Hệ thống khác có base backup ở vùng khác và WAL archive đủ. Khả năng phục hồi có gì khác?
+One system has local WAL, and the entire server plus disk is destroyed. Another system has a base backup in another region plus sufficient WAL archives. How does recoverability differ?
 
-**Gợi ý:** WAL cục bộ bị mất cùng máy không giúp phục hồi khi không còn bản sao. Hệ có backup ngoài vùng lỗi và chuỗi WAL thích hợp có thể khôi phục từ backup rồi replay WAL tới điểm cho phép.
+**Hint:** Local WAL lost alongside the machine cannot help recover when no copy remains. The system with off-site backups and an intact WAL chain can restore from backup and replay WAL up to the supported point.
 
-## 20. Ghi nhớ khi thiết kế độ bền dữ liệu
+## 20. Takeaways for Designing Data Durability
 
-**Write-ahead logging** đặt thông tin phục hồi bền vững lên trước việc ghi trang dữ liệu liên quan. Nhờ vậy, một database có thể **xác nhận transaction bằng cách flush WAL** theo chính sách bền vững rồi trì hoãn ghi các data pages, đồng thời có cơ sở để **redo** sau crash. **Checkpoint** giúp giới hạn công việc phục hồi; **full-page images** và cơ chế đồng bộ tới storage giúp xử lý thêm các rủi ro ở tầng trang và thiết bị.
+**Write-ahead logging** puts durable recovery information ahead of writing corresponding data pages. As a result, a database can **acknowledge a transaction by flushing WAL** per its durability policy and defer writing data pages, while still being able to **redo** after a crash. **Checkpoints** bound recovery work; **full-page images** and storage sync mechanisms address additional page- and device-level hazards.
 
-Đối với ứng dụng Java, hãy phân biệt rõ ba câu hỏi: **DB có thể phục hồi sau crash không**, **một COMMIT đã xác nhận có thể bị mất theo cấu hình không**, và **client có biết chính xác COMMIT đã xảy ra không**. WAL hỗ trợ hai câu hỏi đầu trong phạm vi bảo đảm của hệ quản trị và hạ tầng; câu hỏi thứ ba đòi hỏi thêm **idempotency, đối soát và xử lý lỗi kết nối**. Khi cần phục hồi sau mất máy, xóa nhầm hoặc sự cố diện rộng, kết hợp WAL với **backup, archiving, replication và diễn tập restore**, thay vì coi một file nhật ký là toàn bộ chiến lược bảo vệ dữ liệu.
+For Java applications, clearly separate three questions: **can the DB recover after a crash**, **can an acknowledged `COMMIT` be lost under the active configuration**, and **does the client know for sure whether `COMMIT` happened**. WAL helps answer the first two within DBMS and infrastructure guarantees; the third additionally requires **idempotency, reconciliation, and connection-error handling**. When recovery from host loss, accidental deletion, or wide failures is needed, combine WAL with **backups, archiving, replication, and restore drills**, rather than treating one log file as the entire data protection strategy.

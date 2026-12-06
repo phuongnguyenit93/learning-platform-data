@@ -1,29 +1,29 @@
-# Đo độ trễ, thông lượng và mức sử dụng tài nguyên
+# Measuring Latency, Throughput, and Resource Utilization
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt **độ trễ (latency)**, **thông lượng (throughput)**, **mức đồng thời (concurrency)** và **mức sử dụng tài nguyên (utilization)** trong tầng persistence của ứng dụng Java.
-- Định nghĩa phép đo đúng ranh giới: từ HTTP request, transaction, thời gian chờ pool, thời gian SQL đến commit và thời gian truyền dữ liệu.
-- Diễn giải p50/p95/p99, histogram, error rate và các chỉ số kết nối, CPU, bộ nhớ, I/O, WAL, khóa và cache mà không đánh đồng giá trị trung bình với trải nghiệm người dùng.
-- Dùng Java/Micrometer và các thống kê PostgreSQL để xác định điểm nghẽn mà vẫn giữ an toàn cho production.
-- Thiết kế bài đo tải có workload, kích thước dữ liệu, tỷ lệ đọc/ghi, concurrency và tiêu chí đúng đắn rõ ràng.
-- Đề xuất hướng tối ưu có thể kiểm chứng bằng số liệu trước/sau, đồng thời nhận diện tác dụng phụ lên độ bền, cô lập, kết nối và an toàn dữ liệu.
+- Distinguish **latency**, **throughput**, **concurrency**, and **resource utilization** in the persistence layer of a Java application.
+- Define measurement boundaries accurately: from HTTP request, transaction, pool wait time, and SQL time to commit and data transfer time.
+- Interpret p50/p95/p99, histograms, error rates, and connection, CPU, memory, I/O, WAL, lock, and cache metrics without equating the average with the user experience.
+- Use Java/Micrometer and PostgreSQL statistics to identify bottlenecks while keeping production safe.
+- Design load tests with clear workload, data size, read/write ratio, concurrency, and correctness criteria.
+- Propose optimization directions that can be verified with before/after numbers, while recognizing side effects on durability, isolation, connections, and data safety.
 
-## 1. Hiệu năng persistence là gì và vì sao cần đo nhiều chiều?
+## 1. What Is Persistence Performance and Why Measure Multiple Dimensions?
 
-Một API Java trả danh sách đơn hàng mất 40 ms khi chỉ có một người dùng nhưng tăng lên 1,8 giây vào giờ cao điểm. PostgreSQL báo mỗi câu SQL chỉ mất 20 ms. Có phải database đã được tối ưu tốt và vấn đề nằm ở HTTP?
+A Java API returning a list of orders takes 40 ms with a single user, yet jumps to 1.8 seconds during peak hours. PostgreSQL reports each SQL query takes only 20 ms. Is the database already well optimized and is the problem in HTTP?
 
-**Chưa thể kết luận.** Request có thể dành 1,5 giây **chờ mượn connection** từ HikariCP, 20 ms chạy SQL, 100 ms ánh xạ hàng thành object và phần còn lại để serialize hoặc xếp hàng ở web server. Một câu SQL nhanh không tự đảm bảo API nhanh khi có nhiều request đồng thời.
+**No conclusion can be drawn yet.** A request might spend 1.5 seconds **waiting to borrow a connection** from HikariCP, 20 ms running SQL, 100 ms mapping rows to objects, and the rest serializing or queuing in the web server. A fast SQL statement does not guarantee a fast API under concurrent requests.
 
-Trong module `DATA_PERSISTENCE_FUNDAMENTALS`, người học tìm hiểu mô hình dữ liệu, schema, query, index, giao dịch, cô lập, resource, độ bền và tối ưu hiệu năng. Những lựa chọn này tạo ra trade-off: thêm index có thể giảm độ trễ đọc nhưng tăng chi phí ghi và bảo trì; bật đồng bộ WAL giúp giữ durability nhưng tăng chi phí commit; khóa rộng giảm race condition ở một số bài toán nhưng có thể gây chờ.
+In the `DATA_PERSISTENCE_FUNDAMENTALS` module, learners study data models, schemas, queries, indexes, transactions, isolation, resources, durability, and performance optimization. These choices create trade-offs: adding an index can reduce read latency but increases write and maintenance costs; enabling WAL synchronization preserves durability but increases commit cost; broad locks reduce race conditions in some problems but can cause waiting.
 
-**Hiệu năng không phải một con số đơn lẻ.** Cần đặt tối thiểu ba câu hỏi:
+**Performance is not a single number.** At least three questions must be asked:
 
-1. **Latency:** một công việc hoàn thành trong bao lâu, kể cả thời gian chờ?
-2. **Throughput:** hệ thống hoàn tất bao nhiêu công việc hợp lệ trong một đơn vị thời gian?
-3. **Resource utilization:** các tài nguyên hữu hạn đang bận bao nhiêu, đang chờ ở đâu, và còn bao nhiêu dư địa?
+1. **Latency:** How long does a unit of work take to complete, including wait time?
+2. **Throughput:** How many valid units of work does the system complete per unit of time?
+3. **Resource utilization:** How busy are finite resources, where are waits occurring, and how much headroom remains?
 
 ```mermaid
 flowchart LR
@@ -39,166 +39,166 @@ flowchart LR
     Q -. server execution .-> M
 ```
 
-Sơ đồ mô tả một luồng khái niệm; trong ứng dụng thật, thứ tự thực thi SQL, ánh xạ và commit phụ thuộc use case. Không phải mọi request đều commit, và một request có thể thực hiện nhiều câu SQL.
+The diagram illustrates a conceptual flow; in a real application, the order of SQL execution, mapping, and commit depends on the use case. Not every request commits, and a single request can execute multiple SQL statements.
 
-### Một ví dụ số liệu ban đầu
+### An Initial Data Example
 
-| Chỉ số trong 5 phút | Giờ tải thấp | Giờ cao điểm |
+| Metric over 5 minutes | Off-peak | Peak hours |
 | --- | ---: | ---: |
-| Throughput API đơn hàng thành công | 80 request/s | 150 request/s |
-| Latency API p50 | 45 ms | 110 ms |
-| Latency API p95 | 90 ms | 1.800 ms |
-| Latency SQL trung bình | 18 ms | 22 ms |
-| Thời gian mượn connection p95 | 5 ms | 1.450 ms |
+| Successful order API throughput | 80 request/s | 150 request/s |
+| API latency p50 | 45 ms | 110 ms |
+| API latency p95 | 90 ms | 1,800 ms |
+| Average SQL latency | 18 ms | 22 ms |
+| Connection acquire time p95 | 5 ms | 1,450 ms |
 | Pool active/pool max | 6/20 | 20/20 |
 | Pool pending | 0 | 45 |
 
-Dữ liệu giả định này gợi ý **chờ connection pool** là ứng viên quan trọng để điều tra, chứ chưa chứng minh pool quá nhỏ. Pool cạn có thể là hậu quả của SQL khác chậm, transaction giữ kết nối khi gọi API ngoài, deadlock, leak hoặc concurrency vượt năng lực database.
+This hypothetical data suggests **connection pool waiting** is a primary candidate to investigate, rather than proving the pool is too small. Pool exhaustion can be a consequence of another slow SQL query, transactions holding connections during external API calls, deadlocks, leaks, or concurrency exceeding database capacity.
 
-## 2. Độ trễ: đo đúng một công việc từ đầu đến cuối
+## 2. Latency: Measuring a Unit of Work End-to-End Properly
 
-**Latency** là thời gian từ một điểm bắt đầu xác định tới một điểm kết thúc xác định. Nếu thiếu định nghĩa ranh giới, hai biểu đồ mang cùng tên “latency” có thể đo những thứ hoàn toàn khác.
+**Latency** is the duration from a defined start point to a defined end point. Without boundary definitions, two charts bearing the same label "latency" can measure completely different things.
 
-### 2.1. Những loại latency cần phân biệt
+### 2.1. Types of Latency to Distinguish
 
-| Phạm vi đo | Bắt đầu → Kết thúc | Ý nghĩa |
+| Measurement scope | Start → End | Meaning |
 | --- | --- | --- |
-| **HTTP end-to-end** | Request đến ranh giới dịch vụ → response hoàn tất | Gần trải nghiệm client hơn, nhưng chưa gồm mọi network ngoài server |
-| **Use case** | Service bắt đầu thực hiện nghiệp vụ → trả kết quả/lỗi | Bao gồm nhiều lần đọc/ghi, mapping, gọi ngoài nếu có |
-| **Connection acquisition** | Bắt đầu mượn pool → có `Connection` hoặc timeout | Đo hàng đợi và chi phí lấy kết nối |
-| **SQL execution** | Bắt đầu execute JDBC → hoàn thành theo hợp đồng API | Có thể gồm network, chờ server/lock; streaming rows có thể diễn ra sau đó |
-| **Result consumption** | Bắt đầu đọc `ResultSet` → ánh xạ xong | Phản ánh fetch, network, mapping và số hàng |
-| **Transaction duration** | Bắt đầu transaction → commit/rollback hoàn tất | Quan trọng cho lock holding và resource usage |
-| **Commit latency** | Bắt đầu `commit()` → có kết quả/exception | Có thể phụ thuộc WAL flush, replication và network |
+| **HTTP end-to-end** | Request arrives at service boundary → response completes | Closer to client experience, though excludes external network outside the server |
+| **Use case** | Service starts business execution → returns result/error | Includes multiple reads/writes, mapping, external calls if any |
+| **Connection acquisition** | Start borrowing from pool → obtain `Connection` or timeout | Measures queue time and connection acquisition cost |
+| **SQL execution** | Start JDBC execute → completes per API contract | May include network, server/lock wait; row streaming may occur afterward |
+| **Result consumption** | Start reading `ResultSet` → mapping finishes | Reflects fetch, network, mapping, and row count |
+| **Transaction duration** | Transaction starts → commit/rollback completes | Important for lock holding and resource usage |
+| **Commit latency** | `commit()` starts → result/exception returned | May depend on WAL flush, replication, and network |
 
-Chú ý: `executeQuery()` trả về một `ResultSet` **không có nghĩa mọi hàng đã được đọc**. Tùy JDBC driver, fetch size và cursor, phần lớn thời gian chuyển dữ liệu có thể nằm trong các lần `next()`. Nếu chỉ đo lời gọi `executeQuery()`, bạn có thể bỏ qua chi phí của kết quả lớn.
+Note: `executeQuery()` returning a `ResultSet` **does not mean all rows have been read**. Depending on the JDBC driver, fetch size, and cursor, most data transfer time may occur inside `next()` calls. Measuring only the `executeQuery()` call can miss the cost of large result sets.
 
-### 2.2. Phân rã latency và tránh cộng trùng
+### 2.2. Decomposing Latency and Avoiding Double Counting
 
-Trong một luồng tuần tự, có thể ước lượng:
+In a sequential flow, we can approximate:
 
 \[
 L_{\text{request}} \approx L_{\text{queue}} + L_{\text{acquire}} +
 L_{\text{DB}} + L_{\text{mapping}} + L_{\text{response}}
 \]
 
-Đây là mô hình phân rã minh họa. Trong luồng có nhiều query, xử lý song song, gọi API ngoài hay stream response, một số khoảng thời gian **chồng lên nhau**. Không được cộng `SQL duration` và `transaction duration` nếu transaction đã bao hàm SQL; cũng không cộng trực tiếp p95 của từng giai đoạn để dự đoán p95 tổng.
+This is an illustrative decomposition model. In flows with multiple queries, parallel processing, external API calls, or streamed responses, some intervals **overlap**. Do not add `SQL duration` and `transaction duration` if the transaction already encompasses the SQL; nor add stage p95 values directly to predict overall p95.
 
-**Đo duration bằng đồng hồ đơn điệu** như `System.nanoTime()`. Không dùng hiệu hai giá trị `System.currentTimeMillis()` để đo đoạn code ngắn: đồng hồ tường có thể bị chỉnh và độ phân giải có thể không phù hợp. Timestamp theo UTC vẫn hữu ích để ghép log, trace và biểu đồ.
+**Measure duration with a monotonic clock** such as `System.nanoTime()`. Do not subtract two `System.currentTimeMillis()` values to measure short code segments: wall-clock time can jump and resolution may be unsuitable. UTC timestamps remain useful for correlating logs, traces, and charts.
 
-### 2.3. Average, p50, p95 và p99
+### 2.3. Average, p50, p95, and p99
 
-Giả sử 100 request có 95 request hoàn thành trong 30 ms và 5 request mất 1.000 ms. Trung bình là:
+Suppose out of 100 requests, 95 complete in 30 ms and 5 take 1,000 ms. The average is:
 
 \[
-\bar L = \frac{95 \times 30 + 5 \times 1000}{100} = 78{,}5\ \text{ms}
+\bar L = \frac{95 \times 30 + 5 \times 1000}{100} = 78.5\ \text{ms}
 \]
 
-Con số trung bình 78,5 ms che việc 5% người dùng đợi một giây. Vì vậy cần histogram và percentile:
+The average of 78.5 ms hides the fact that 5% of users wait a full second. Therefore, histograms and percentiles are needed:
 
-- **p50 (median):** khoảng 50% quan sát có latency không vượt giá trị đó.
-- **p95:** khoảng 95% quan sát có latency không vượt giá trị đó; giúp thấy phần chậm mà trung bình bỏ sót.
-- **p99:** phản ánh phần rất chậm, thường nhạy với lock wait, GC pause, pool contention và đuôi phân phối.
-- **Max:** giá trị lớn nhất trong cửa sổ; có thể hữu ích nhưng rất nhạy với ngoại lệ và kích thước mẫu.
+- **p50 (median):** roughly 50% of observations have latency not exceeding this value.
+- **p95:** roughly 95% of observations have latency not exceeding this value; reveals the slow tail missed by the average.
+- **p99:** reflects the very slow tail, often sensitive to lock waits, GC pauses, pool contention, and distribution tails.
+- **Max:** the maximum value in the window; can be useful, but is very sensitive to outliers and sample size.
 
-Percentile là **giá trị xấp xỉ tùy phương pháp tính/histogram**, không phải luôn một số tuyệt đối. p99 với 50 quan sát không ổn định như p99 với hàng triệu quan sát. Không lấy trung bình của p95 giữa các instance để tính p95 toàn cụm; phải **gộp histogram/phân phối** hoặc dùng kỹ thuật tổng hợp phù hợp.
+Percentiles are **approximations depending on the calculation method/histogram**, not always an exact absolute number. A p99 with 50 observations is not as stable as a p99 with millions of observations. Do not average p95 values across instances to compute a cluster-wide p95; you must **merge histograms/distributions** or use appropriate aggregation techniques.
 
-### 2.4. Đo cả lỗi và timeout
+### 2.4. Measure Errors and Timeouts as Well
 
-Một tối ưu có thể làm latency p95 của **request thành công** giảm mạnh chỉ vì những request chậm nhất chuyển thành **timeout/lỗi và bị loại khỏi thống kê**. Do đó, báo cáo phải thể hiện:
+An optimization might sharply reduce the p95 latency of **successful requests** merely because the slowest requests turned into **timeouts/errors and were excluded from the statistics**. Therefore, reports must include:
 
-- Số request bắt đầu, hoàn tất, thất bại và timeout;
-- Latency theo outcome/status hoặc chính sách đo rõ ràng;
-- Tỷ lệ error và timeout trong cùng cửa sổ;
-- Phân bố theo endpoint/use case (không gộp checkout với catalog).
+- Counts of started, completed, failed, and timed-out requests;
+- Latency broken down by outcome/status or a clear measurement policy;
+- Error and timeout rates in the same window;
+- Breakdown by endpoint/use case (do not mix checkout with catalog).
 
-**Tăng tốc bằng cách làm rơi request không phải cải thiện hiệu năng đúng nghĩa.** Một SLO có thể là “99% request đọc đơn hàng thành công dưới 200 ms trong cửa sổ đo được định nghĩa, đồng thời lỗi do dịch vụ dưới 0,1%”; các con số cần do nghiệp vụ xác định, không có giá trị mặc định cho mọi dịch vụ.
+**Speeding up by dropping requests is not real performance improvement.** An SLO might state "99% of successful order-read requests under 200 ms over a defined measurement window, with service-side errors below 0.1%"; the exact numbers must be defined by the business, with no universal default for every service.
 
-## 3. Thông lượng, concurrency và điểm bão hòa
+## 3. Throughput, Concurrency, and Saturation Point
 
-**Throughput** là số đơn vị công việc hoàn thành trên một khoảng thời gian. Chọn **đơn vị** trước khi so sánh:
+**Throughput** is the number of completed units of work per time interval. Choose the **unit** before comparing:
 
-- `requests/s`: số request HTTP hoàn tất;
-- `transactions/s`: số transaction database commit/rollback hoặc transaction nghiệp vụ (phải ghi rõ loại);
-- `queries/s`: số câu SQL chạy;
-- `rows/s` hoặc `MB/s`: dữ liệu được xử lý/truyền;
-- `orders/min`: đơn hàng nghiệp vụ đã xử lý thành công.
+- `requests/s`: completed HTTP requests;
+- `transactions/s`: committed/rolled-back database transactions or business transactions (must specify which);
+- `queries/s`: executed SQL statements;
+- `rows/s` or `MB/s`: data processed/transferred;
+- `orders/min`: business orders processed successfully.
 
-Một request có thể thực hiện 20 câu SQL và hai transaction, nên `requests/s`, `queries/s` và `transactions/s` không hoán đổi được. Cũng cần phân biệt **offered load** (yêu cầu đến) với **completed throughput** (đã hoàn tất). Nếu 300 req/s đến nhưng chỉ 180 req/s hoàn tất và 120 req/s tiếp tục xếp hàng, throughput không phải 300 req/s.
+One request can execute 20 SQL statements and two transactions, so `requests/s`, `queries/s`, and `transactions/s` are not interchangeable. Also distinguish **offered load** (incoming requests) from **completed throughput** (finished work). If 300 req/s arrive but only 180 req/s complete and 120 req/s keep queuing, throughput is not 300 req/s.
 
 ### 3.1. Little's Law
 
-Trong điều kiện hệ thống ổn định và ranh giới đo nhất quán:
+Under steady-state conditions and consistent measurement boundaries:
 
 \[
 N \approx \lambda \times W
 \]
 
-Với:
+Where:
 
-- `N`: số công việc trung bình **đang ở trong hệ**;
-- `λ`: throughput hoàn tất trung bình, đơn vị công việc/giây;
-- `W`: thời gian trung bình mỗi công việc ở trong hệ, tính bằng giây.
+- `N`: average number of work items **in the system**;
+- `λ`: average completed throughput, in units of work per second;
+- `W`: average time each unit of work spends in the system, in seconds.
 
-Ví dụ có 120 request/s hoàn tất, latency trung bình 0,2 giây, thì số request trung bình trong phạm vi đó xấp xỉ `120 × 0,2 = 24`. Nếu đo **connection đã mượn**, phải dùng tốc độ mượn và **thời gian giữ connection**; không dùng trực tiếp độ trễ HTTP nếu connection chỉ được mượn một phần vòng đời request.
+For example, if 120 requests/s complete with an average latency of 0.2 seconds, the average number of requests in that scope is approximately `120 × 0.2 = 24`. If measuring **borrowed connections**, use the borrow rate and **connection hold time**; do not directly plug in HTTP latency if a connection is only held for part of the request lifecycle.
 
-Little's Law là **quan hệ giữa các giá trị trung bình dưới giả định phù hợp**, không nói mỗi request dùng đúng `N` connection, không xác định p99 và không bảo đảm hệ đã đạt năng lực tối đa.
+Little's Law is a **relationship between averages under appropriate assumptions**; it does not mean every request uses exactly `N` connections, does not determine p99, and does not guarantee the system has reached maximum capacity.
 
-### 3.2. Tại sao tăng concurrency chưa chắc tăng throughput?
+### 3.2. Why Increasing Concurrency Does Not Always Increase Throughput
 
-Khi số người dùng đồng thời tăng, throughput thường tăng ban đầu, rồi tiến tới ngưỡng tài nguyên hữu hạn. Sau đó:
+As concurrent users rise, throughput typically increases initially, then approaches a finite resource limit. After that:
 
-- CPU database có thể bão hòa;
-- I/O hoặc WAL flush trở thành giới hạn;
-- nhiều transaction tranh chấp cùng hàng/khóa;
-- connection pool và thread pool tạo hàng đợi;
-- GC pressure hoặc dữ liệu trả về quá lớn làm tăng latency;
-- hệ thống bắt đầu timeout và **completed throughput** có thể giảm.
+- Database CPU may saturate;
+- I/O or WAL flush becomes the limit;
+- Multiple transactions contend for the same rows/locks;
+- Connection pools and thread pools build queues;
+- GC pressure or overly large result payloads increase latency;
+- The system starts timing out and **completed throughput** may drop.
 
 ```mermaid
 flowchart TD
-    A[Tăng số request đồng thời] --> B{Còn tài nguyên và hàng chờ ngắn?}
-    B -->|Có| C[Throughput tăng, latency tương đối ổn định]
-    B -->|Không| D[Queue / lock wait / I/O tăng]
-    D --> E[p95/p99 tăng]
-    E --> F[Timeout, lỗi hoặc throughput giảm]
-    F --> G[Đo điểm nghẽn trước khi chỉnh pool/index/SQL]
+    A[Increase concurrent requests] --> B{Resources available and queues short?}
+    B -->|Yes| C[Throughput rises, latency relatively stable]
+    B -->|No| D[Queue / lock wait / I/O increases]
+    D --> E[p95/p99 increases]
+    E --> F[Timeouts, errors, or throughput drops]
+    F --> G[Measure bottleneck before tuning pool/index/SQL]
 ```
 
-**Điểm bão hòa** phải được tìm qua tải có kiểm soát, không suy ra bằng một ngưỡng CPU cố định. Database có thể chậm do khóa hàng dù CPU chỉ 30%; ngược lại CPU 90% có thể chấp nhận được nếu latency, lỗi và headroom vẫn nằm trong SLO.
+The **saturation point** must be found through controlled load testing, not inferred from a fixed CPU threshold. A database can be slow due to row locks even at 30% CPU; conversely, 90% CPU can be acceptable if latency, errors, and headroom remain within SLO.
 
-## 4. Mức sử dụng tài nguyên: không chỉ nhìn CPU
+## 4. Resource Utilization: Do Not Look Only at CPU
 
-**Utilization** cho biết một tài nguyên đang bận ở mức nào so với công suất/cấu hình của nó. **Saturation** thể hiện khi nhu cầu vượt khả năng phục vụ và công việc phải chờ hoặc bị loại. **Errors** phản ánh hoạt động thất bại. Ba góc nhìn này giúp tránh việc thấy tài nguyên bận là mặc định “sắp hỏng”.
+**Utilization** indicates how busy a resource is relative to its capacity/configuration. **Saturation** appears when demand exceeds serving capacity and work must wait or be rejected. **Errors** reflect failed operations. These three perspectives prevent assuming a busy resource is automatically "about to fail."
 
-| Tầng | Cần đo | Dấu hiệu có thể liên quan |
+| Layer | What to measure | Possibly related signs |
 | --- | --- | --- |
-| **JVM/application** | CPU, thread, GC pause, heap/direct memory, allocation, request queue | CPU hot, stop-the-world pause, out-of-memory, thread starvation |
-| **Connection pool** | Active, idle, pending, acquisition/usage duration, timeout | Pool cạn, transaction giữ connection lâu, leak hoặc DB chậm |
-| **Database CPU** | CPU theo tiến trình/host, số backend active, query CPU | SQL tính toán nặng, plan chưa phù hợp, quá nhiều query |
-| **Database I/O** | Disk throughput, IOPS, await/latency, cache hit/read, temp files | Truy vấn đọc quá nhiều trang, sort/hash tràn disk |
-| **Locks/concurrency** | Lock wait, deadlock, transaction age, blocked queries | Hot row, transaction dài, thứ tự khóa không ổn định |
-| **WAL/commit** | WAL bytes, fsync/commit latency, checkpoint I/O, replica lag | Ghi nhiều, cấu hình durability, storage chậm |
-| **Network** | RTT, bytes, packet retransmit, kết nối hỏng | Truyền result set lớn, nhiều round trips JDBC |
-| **Storage capacity** | Dung lượng còn, bloat, tốc độ tăng dữ liệu và index | Thiếu disk, vacuum/chỉ mục kém hiệu quả |
+| **JVM/application** | CPU, threads, GC pauses, heap/direct memory, allocation, request queue | Hot CPU, stop-the-world pauses, out-of-memory, thread starvation |
+| **Connection pool** | Active, idle, pending, acquisition/usage duration, timeouts | Pool exhaustion, long-held transactions, leaks, or slow DB |
+| **Database CPU** | CPU per process/host, active backends, query CPU | Compute-heavy SQL, suboptimal plan, too many queries |
+| **Database I/O** | Disk throughput, IOPS, await/latency, cache hit/read, temp files | Queries reading too many pages, sort/hash spilling to disk |
+| **Locks/concurrency** | Lock waits, deadlocks, transaction age, blocked queries | Hot rows, long transactions, inconsistent lock ordering |
+| **WAL/commit** | WAL bytes, fsync/commit latency, checkpoint I/O, replica lag | Heavy writes, durability settings, slow storage |
+| **Network** | RTT, bytes, packet retransmits, broken connections | Large result set transfers, many JDBC round trips |
+| **Storage capacity** | Free space, bloat, data and index growth rate | Disk shortage, ineffective vacuum/indexes |
 
-Không gộp CPU host và CPU của database thành một metric nếu máy chạy nhiều dịch vụ. Trên môi trường container cần chú ý **CPU quota, memory limit** và việc host có thể còn dư tài nguyên trong khi container đã bị throttling.
+Do not lump host CPU and database CPU into one metric if the machine runs multiple services. In container environments, pay attention to **CPU quota, memory limit**, and the fact that the host may still have spare resources while the container is already throttled.
 
-### 4.1. Độ bận và thời gian chờ có thể ngược kỳ vọng
+### 4.1. Busyness and Wait Time Can Defy Expectations
 
-Một transaction bị chặn 10 giây trên khóa hàng có thể tiêu tốn rất ít CPU nhưng khiến response chậm 10 giây và giữ connection của pool trong thời gian đó. Vì thế **CPU thấp không chứng minh database khỏe**.
+A transaction blocked for 10 seconds on a row lock may consume very little CPU yet cause a 10-second response delay and hold a pool connection the entire time. Therefore, **low CPU does not prove the database is healthy**.
 
-Tương tự, tăng pool từ 20 lên 100 có thể chỉ cho thêm 80 transaction tranh chấp cùng một hàng, làm queue/lock wait sâu hơn và tiêu thụ nhiều bộ nhớ backend. Đo nguyên nhân trước khi chỉnh cấu hình.
+Similarly, raising the pool from 20 to 100 may merely let 80 more transactions contend on the same row, deepening queues/lock waits and consuming more backend memory. Measure the root cause before changing configuration.
 
-### 4.2. Hiểu cache hit
+### 4.2. Understanding Cache Hits
 
-Một tỷ lệ **buffer cache hit** cao là gợi ý về việc đọc dữ liệu từ bộ nhớ, nhưng không tự chứng minh truy vấn hiệu quả. Một query đọc một triệu trang trong RAM vẫn có thể chậm; một query scan tuần tự có `shared_blks_read` có thể phù hợp với workload phân tích. Đánh giá **số trang đọc, số hàng trả, kế hoạch thực thi và latency** cùng nhau.
+A high **buffer cache hit** ratio suggests data is being read from memory, but does not by itself prove a query is efficient. A query reading one million pages in RAM can still be slow; a sequential-scan query with `shared_blks_read` may be appropriate for an analytical workload. Evaluate **pages read, rows returned, execution plan, and latency** together.
 
-## 5. Đo thời gian trong Java: từ đồng hồ đơn điệu tới Micrometer
+## 5. Measuring Time in Java: From Monotonic Clock to Micrometer
 
-### 5.1. Mẫu tối thiểu với `System.nanoTime()`
+### 5.1. Minimal Pattern with `System.nanoTime()`
 
-Khi cần biết một đoạn code có mất bao lâu, đo từ ngay trước thao tác tới khi thao tác kết thúc, **kể cả exception**:
+When you need to know how long a code block takes, measure from right before the operation until it finishes, **including exceptions**:
 
 ```java
 public void doWork() {
@@ -207,23 +207,23 @@ public void doWork() {
         performDatabaseWork();
     } finally {
         long elapsedNanos = System.nanoTime() - started;
-        // Chuyển elapsedNanos thành metric với đơn vị rõ ràng.
+        // Convert elapsedNanos into a metric with explicit units.
         recordDuration(elapsedNanos);
     }
 }
 ```
 
-`System.nanoTime()` dành cho đo khoảng thời gian trong process. Sử dụng **chênh lệch** giữa hai lần gọi, không diễn giải giá trị tuyệt đối thành timestamp UTC. `finally` giúp lần đo không bỏ sót các thao tác thất bại; nhưng cũng cần ghi outcome để không gộp lỗi vào latency thành công một cách vô tình.
+`System.nanoTime()` is meant for measuring elapsed intervals within a process. Use the **difference** between two calls, and never interpret the raw value as a UTC timestamp. `finally` ensures failed operations are not omitted from timing; however, also record the outcome so errors are not accidentally mixed into success latency.
 
-Không đặt `System.out.println(...)` hoặc ghi log đồng bộ cho **mỗi** thao tác trong benchmark tải lớn: I/O log có thể tự làm tăng latency đang đo.
+Do not put `System.out.println(...)` or synchronous logging on **every** operation in a high-load benchmark: logging I/O can itself inflate the latency being measured.
 
-### 5.2. Ví dụ JDBC + Micrometer: đo acquire và fetch riêng
+### 5.2. JDBC + Micrometer Example: Measuring Acquire and Fetch Separately
 
-Micrometer là thư viện phổ biến để ghi metric trong ứng dụng Java/Spring. Ví dụ sau đo ba khoảng:
+Micrometer is a widely used library for recording metrics in Java/Spring applications. The following example measures three intervals:
 
-- `acquire`: thời gian mượn `Connection` (bao gồm cả trường hợp mượn lỗi);
-- `fetch`: thời gian tạo statement, thực thi và tiêu thụ `ResultSet`;
-- `total`: toàn bộ thao tác repository gồm mượn và trả connection.
+- `acquire`: time to borrow a `Connection` (including failed borrows);
+- `fetch`: time to prepare the statement, execute it, and consume the `ResultSet`;
+- `total`: the entire repository operation including borrowing and returning the connection.
 
 ```java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -309,40 +309,40 @@ public final class OrderQueryRepository {
 }
 ```
 
-Ví dụ dùng Java hỗ trợ text blocks và cú pháp `try (connection)`, tương ứng Java 17+ trong bối cảnh khóa học. Nó giả định bảng `sales_order(tenant_id, id, status, created_at)` đã tồn tại; không tạo schema mới trong ví dụ đo.
+The example uses Java features supporting text blocks and `try (connection)` syntax, corresponding to Java 17+ in the course context. It assumes the table `sales_order(tenant_id, id, status, created_at)` already exists; no new schema is created in the measurement example.
 
-**Các giới hạn cần hiểu khi đọc metric:**
+**Limitations to understand when reading metrics:**
 
-- `persistence.order.fetch` ở đây **không chỉ là server SQL execution time**. Nó bao gồm `prepareStatement`, network, chờ DB, lấy các hàng qua driver, ánh xạ object và đóng statement/result set. Để tách server execution, cần thêm quan sát phía PostgreSQL/tracing.
-- `total` bao gồm `acquire` và `fetch` nhưng còn có chi phí đóng connection, overhead Java và các bước khác. Không cộng `total + acquire + fetch`.
-- `Timer` đo cả trường hợp lỗi nhờ `finally`; muốn tách outcome, instrument thêm counter theo loại lỗi đã chuẩn hóa, không gắn exception message làm tag.
-- Đo với `limit <= 100` để kiểm soát dữ liệu trả về; với phân trang thật, cần index và thứ tự có tính quyết định, chẳng hạn `(tenant_id, created_at DESC, id DESC)` nếu workload phù hợp.
-- Câu SQL trong ví dụ có thể bị chậm do index, kế hoạch, khóa, result set hoặc pool; metric chỉ giúp phân tách giai đoạn, không tự cho biết giải pháp.
+- `persistence.order.fetch` here **is not purely server SQL execution time**. It includes `prepareStatement`, network, DB wait, fetching rows via the driver, object mapping, and closing the statement/result set. To isolate server execution, add PostgreSQL-side observation/tracing.
+- `total` encompasses `acquire` and `fetch`, plus connection closing cost, Java overhead, and other steps. Do not sum `total + acquire + fetch`.
+- `Timer` records error cases too thanks to `finally`; to separate outcomes, instrument an additional counter by normalized error category, and do not attach exception messages as tags.
+- Query with `limit <= 100` to bound returned data; for real pagination, use an appropriate index and deterministic ordering, such as `(tenant_id, created_at DESC, id DESC)` if the workload fits.
+- The SQL query in the example could be slow due to indexes, plans, locks, result sets, or the pool; metrics help separate stages, not automatically reveal the fix.
 
-### 5.3. Histogram và nhãn có cardinality thấp
+### 5.3. Histograms and Low-Cardinality Labels
 
-`Timer` của Micrometer có thể cấu hình phân phối histogram/SLO buckets để tính percentile và chia sẻ histogram cho Prometheus hoặc backend khác. Nên thống nhất đơn vị, thời gian bucket, tỷ lệ sampling và kích thước chuỗi thời gian.
+Micrometer's `Timer` can configure histogram/SLO bucket distributions to compute percentiles and export histograms to Prometheus or other backends. Standardize units, bucket intervals, sampling rates, and time-series cardinality.
 
-**Chỉ dùng tag ít giá trị**: tên use case, nhóm SQL, outcome và shard group đã giới hạn. Không gắn `userId`, `orderId`, tham số SQL, IP, email, URL chứa ID hoặc toàn bộ exception message: cardinality cao có thể làm metric backend bùng nổ bộ nhớ và chi phí, đồng thời lộ dữ liệu.
+**Use only low-cardinality tags**: use case name, SQL group, outcome, and bounded shard group. Never attach `userId`, `orderId`, SQL parameters, IP addresses, emails, URLs containing IDs, or full exception messages: high cardinality can blow up metric backend memory and cost while leaking data.
 
-Khi dùng Spring Boot với Micrometer/Actuator, pool HikariCP thường có metric như `hikaricp.connections.active`, `idle`, `pending`, `acquire`, `usage` (phụ thuộc cấu hình và phiên bản). Xác minh các meter được export trong chính hệ thống đang chạy; **không phơi endpoint quản trị** ra Internet nếu chưa có bảo vệ quyền.
+When using Spring Boot with Micrometer/Actuator, HikariCP pools typically expose metrics such as `hikaricp.connections.active`, `idle`, `pending`, `acquire`, and `usage` (depending on configuration and version). Verify exported meters in your actual running system; **do not expose management endpoints** to the Internet without authorization controls.
 
-### 5.4. Dùng tracing để nối các đoạn thời gian
+### 5.4. Using Tracing to Stitch Time Segments Together
 
-Distributed tracing có thể nối `HTTP request → application service → pool → JDBC → commit` theo trace/span ID. Một span giúp tìm luồng chịu ảnh hưởng, nhưng:
+Distributed tracing can connect `HTTP request → application service → pool → JDBC → commit` by trace/span ID. A single span helps locate affected flows, but:
 
-- Span không thay thế histogram để tính p95/p99 toàn dịch vụ;
-- Sampling có thể bỏ qua nhiều request, đặc biệt những request hiếm;
-- Span cha và span con có thời gian **chồng lấn**, không cộng bừa các duration;
-- SQL text và tham số có thể chứa dữ liệu nhạy cảm; log/trace cần được khử định danh và phân quyền.
+- Spans do not replace histograms for computing service-wide p95/p99;
+- Sampling may omit many requests, especially rare ones;
+- Parent and child spans have **overlapping** durations—do not blindly add durations;
+- SQL text and parameters may contain sensitive data; logs/traces need redaction and access control.
 
-Đối với yêu cầu độ bền, còn đo `commit()` và trạng thái WAL/replication; một span kết thúc không tự chứng minh data đã được đồng bộ sang mọi replica.
+For durability requirements, also measure `commit()` and WAL/replication status; a finished span does not by itself prove data has been synchronized to all replicas.
 
-## 6. PostgreSQL: từ tổng quan tới câu SQL gây tốn tài nguyên
+## 6. PostgreSQL: From Overview to Resource-Heavy SQL Queries
 
-Các truy vấn quan sát dưới đây ưu tiên **chỉ đọc**. Khi đo trên production, cần quyền phù hợp, xem chi phí truy vấn giám sát và tránh xuất dữ liệu nhạy cảm ra ticket/chat công khai.
+The observation queries below favor **read-only** inspection. When measuring in production, ensure proper privileges, consider monitoring query overhead, and avoid posting sensitive data into public tickets or chats.
 
-### 6.1. `pg_stat_activity`: ai đang chạy, chờ hoặc giữ transaction?
+### 6.1. `pg_stat_activity`: Who Is Running, Waiting, or Holding a Transaction?
 
 ```sql
 SELECT
@@ -361,16 +361,16 @@ WHERE datname = current_database()
 ORDER BY xact_start NULLS LAST, query_start NULLS LAST;
 ```
 
-Diễn giải:
+Interpretation:
 
-- `state = 'active'`: backend đang chạy một lệnh; `wait_event_type = 'Lock'` giúp tìm query bị chặn bởi transaction khác.
-- `state = 'idle in transaction'`: transaction vẫn mở nhưng hiện không chạy SQL; có thể giữ khóa, snapshot và gây ảnh hưởng đến VACUUM.
-- `state = 'idle'`: backend đang rảnh; thường là connection vật lý hợp lệ trong pool, **không phải bằng chứng connection leak**.
-- `query_age` có ý nghĩa hạn chế khi backend không active; `query_start` có thể là mốc lệnh cuối. Cần đọc cùng `state` và xem `transaction_age`.
+- `state = 'active'`: the backend is executing a command; `wait_event_type = 'Lock'` helps find queries blocked by another transaction.
+- `state = 'idle in transaction'`: a transaction remains open while currently executing no SQL; it may hold locks, snapshots, and interfere with VACUUM.
+- `state = 'idle'`: the backend is idle; usually a valid physical connection in the pool, **not proof of a connection leak**.
+- `query_age` has limited meaning when a backend is not active; `query_start` may reflect the last command. Always read it alongside `state` and check `transaction_age`.
 
-Một backend đang chờ khóa có thể dùng rất ít CPU nhưng tạo latency lớn. Khi đó tăng CPU hoặc index chưa chắc giải quyết đúng nguyên nhân; cần tìm bên chặn và phạm vi transaction.
+A backend waiting on a lock may use very little CPU while causing high latency. In that case, adding CPU or indexes may not address the root cause; you need to find the blocker and inspect transaction scope.
 
-### 6.2. `pg_stat_database`: xu hướng toàn database
+### 6.2. `pg_stat_database`: Database-Wide Trends
 
 ```sql
 SELECT
@@ -393,23 +393,23 @@ FROM pg_stat_database
 WHERE datname = current_database();
 ```
 
-Những counter như `xact_commit`, `blks_read` và `deadlocks` là **tích lũy từ lần reset thống kê**, không phải tốc độ trên giây. Muốn tính `transactions/s`, lấy **chênh lệch counter giữa hai mẫu** chia cho số giây thực tế, kiểm tra reset/restart/wrap và chỉ so cùng database. `numbackends` là số hiện tại, không phải counter.
+Counters such as `xact_commit`, `blks_read`, and `deadlocks` are **cumulative since the last statistics reset**, not per-second rates. To calculate `transactions/s`, take the **counter delta between two samples** divided by actual elapsed seconds, check for resets/restarts/wraparound, and compare only within the same database. `numbackends` is a current gauge, not a counter.
 
-Ví dụ:
+Example:
 
 ```text
-10:00:00 xact_commit = 1.200.000
-10:01:00 xact_commit = 1.206.000
-=> commit throughput xấp xỉ (6.000 / 60) = 100 commit/s
+10:00:00 xact_commit = 1,200,000
+10:01:00 xact_commit = 1,206,000
+=> commit throughput approximately (6,000 / 60) = 100 commit/s
 ```
 
-Đây là throughput **transaction commit của database**, không phải 100 đơn hàng thành công mỗi giây. Một đơn hàng có thể tạo nhiều transaction; một transaction cũng có thể xử lý nhiều đơn.
+This is **database transaction commit** throughput, not 100 successful orders per second. One order may create multiple transactions; one transaction may also process multiple orders.
 
-Tỷ lệ hit tính từ `blks_hit / (blks_hit + blks_read)` khi mẫu số hợp lệ chỉ là một chỉ báo **shared buffer hit**, không phải tỷ lệ hit của CPU cache, OS page cache hay cache ứng dụng. Nên tính trên một cửa sổ đo thay vì tỷ lệ tích lũy nhiều tháng, và xem cùng độ lớn thực tế của I/O.
+The hit ratio computed from `blks_hit / (blks_hit + blks_read)` when the denominator is valid is only an indicator of **shared buffer hits**, not CPU cache, OS page cache, or application cache hit rates. Compute it over a measurement window rather than over months of cumulative stats, and evaluate it alongside actual I/O volume.
 
-### 6.3. `pg_stat_statements`: tìm các mẫu SQL tiêu tốn nhiều thời gian
+### 6.3. `pg_stat_statements`: Finding Time-Consuming SQL Patterns
 
-Nếu extension `pg_stat_statements` đã được DBA bật/cấu hình, có thể quan sát các câu lệnh được chuẩn hóa. Ví dụ với các phiên bản PostgreSQL phổ biến có `total_exec_time` và `mean_exec_time`:
+If the `pg_stat_statements` extension has been enabled/configured by a DBA, normalized statements can be observed. For example, on common PostgreSQL versions that provide `total_exec_time` and `mean_exec_time`:
 
 ```sql
 SELECT
@@ -427,25 +427,25 @@ ORDER BY total_exec_time DESC
 LIMIT 20;
 ```
 
-**Không tự ý bật extension hoặc đổi cấu hình trên production** trong bài thực hành. `pg_stat_statements` cần hỗ trợ/cấu hình như `shared_preload_libraries` tùy môi trường; cấu trúc cột, quyền xem và phiên bản có thể khác. Trên hệ không có extension, truy vấn sẽ lỗi; hãy kiểm tra khả năng quan sát đã được cấu hình cùng DBA.
+**Do not enable extensions or change configuration in production unilaterally** during exercises. `pg_stat_statements` requires support/configuration such as `shared_preload_libraries` depending on the environment; column structure, viewing permissions, and version behavior can vary. On systems without the extension, the query will fail; verify available observability with your DBA.
 
-`total_exec_time` giúp tìm mẫu SQL tiêu tốn nhiều **thời gian tổng cộng** do vừa chậm vừa chạy nhiều lần. `mean_exec_time` cho độ trễ trung bình theo lời gọi, **không phải p95**; `rows` là tổng hàng trả/sửa tùy loại câu lệnh. Có thể dùng phép chênh lệch các counter qua cửa sổ tải để xem một mẫu SQL thực sự gây vấn đề tại giờ cao điểm, thay vì chỉ xếp hạng từ nhiều ngày trước.
+`total_exec_time` helps locate SQL patterns consuming the most **total time** from being both slow and frequently executed. `mean_exec_time` gives mean latency per call, **not p95**; `rows` is total rows returned/affected depending on statement type. Take counter deltas across a load window to see which SQL pattern is actually causing peak-hour issues, rather than ranking across days of history.
 
-Không đưa đầy đủ câu SQL chứa literal nhạy cảm vào dashboard hoặc kênh công khai. Câu truy vấn ở đây chỉ lấy một đoạn sample phục vụ xác định mẫu; bảo mật log/metric vẫn cần được xem xét.
+Do not put full SQL queries containing sensitive literals into dashboards or public channels. The query above extracts only a sample snippet to identify patterns; log/metric security still requires review.
 
-### 6.4. WAL, checkpoint và I/O theo phiên bản
+### 6.4. WAL, Checkpoints, and Version-Specific I/O
 
-Những chỉ số như tốc độ tạo WAL, thời gian đồng bộ WAL, I/O read/write/fsync và checkpoint có thể giải thích vì sao **giao dịch ghi** chậm dù phần `UPDATE` xử lý nhanh. PostgreSQL có các view như `pg_stat_wal` và, ở một số phiên bản mới hơn, `pg_stat_io`; tên cột/chỉ số và mức thống kê thay đổi theo phiên bản.
+Metrics such as WAL generation rate, WAL sync time, read/write/fsync I/O, and checkpoints can explain why **write transactions** are slow even when the `UPDATE` itself executes quickly. PostgreSQL provides views such as `pg_stat_wal` and, in newer versions, `pg_stat_io`; column names/metrics and granularity vary by version.
 
-Đọc đúng phiên bản trước khi viết truy vấn monitoring cụ thể. `pg_stat_io` xuất hiện từ PostgreSQL 16; không giả định nó tồn tại ở PostgreSQL cũ. Ngoài database view, đối chiếu với số đo OS/container và storage để xem latency thiết bị, disk queue, throughput và giới hạn IOPS.
+Check the exact version before writing specific monitoring queries. `pg_stat_io` appeared in PostgreSQL 16; do not assume it exists in older PostgreSQL versions. In addition to database views, cross-check OS/container and storage metrics for device latency, disk queue, throughput, and IOPS limits.
 
-**Không tắt `fsync` hay `synchronous_commit` chỉ để cải thiện benchmark rồi dùng kết quả ấy chứng minh cấu hình production an toàn.** Những thiết lập này đổi hợp đồng durability; so sánh hiệu năng phải giữ yêu cầu dữ liệu của nghiệp vụ nhất quán.
+**Never disable `fsync` or `synchronous_commit` just to improve benchmark numbers and then use those results to claim production configuration is safe.** These settings alter the durability contract; performance comparisons must preserve business data requirements consistently.
 
-## 7. `EXPLAIN` và `EXPLAIN ANALYZE`: tìm nơi SQL thực sự tốn thời gian
+## 7. `EXPLAIN` and `EXPLAIN ANALYZE`: Finding Where SQL Actually Spends Time
 
-Khi biết **mẫu SQL** đáng nghi, xem execution plan giúp trả lời database đã quét bao nhiêu hàng, dùng index nào, join ra sao và có sort/hash tốn bộ nhớ hay không.
+Once a suspicious **SQL pattern** is identified, inspecting its execution plan answers how many rows the database scanned, which indexes it used, how it joined, and whether memory-heavy sorts/hashes occurred.
 
-Ví dụ truy vấn lịch sử đơn của một tenant:
+Example query for a tenant's order history:
 
 ```sql
 EXPLAIN (ANALYZE, BUFFERS)
@@ -457,225 +457,225 @@ ORDER BY created_at DESC, id DESC
 LIMIT 50;
 ```
 
-Đây là ví dụ **SELECT trên dữ liệu thử nghiệm** với ID giả. Cần quyền truy cập dữ liệu phù hợp và biết query này có chi phí chấp nhận được. Không chạy một plan `ANALYZE` tùy tiện trên câu SQL nguy hiểm/đắt đỏ ở production.
+This is a **SELECT example on test data** with a dummy ID. Ensure appropriate data access permissions and verify the query cost is acceptable. Do not run `ANALYZE` carelessly on dangerous or expensive SQL in production.
 
-### `EXPLAIN` khác `EXPLAIN ANALYZE` thế nào?
+### How Does `EXPLAIN` Differ from `EXPLAIN ANALYZE`?
 
-- `EXPLAIN` thuần cung cấp **kế hoạch ước lượng** của optimizer, thông thường không thực thi câu SQL.
-- `EXPLAIN ANALYZE` **thực sự thực thi** câu SQL để ghi runtime statistics; nếu áp dụng vào `UPDATE`/`DELETE`/`INSERT`, nó có thể tạo thay đổi dữ liệu. Với những câu DML trong môi trường thử nghiệm, có thể cần `BEGIN; EXPLAIN (ANALYZE, BUFFERS) ...; ROLLBACK;` và hiểu rõ side effects, trigger, sequence/external action **không nhất thiết được rollback hoàn toàn**.
-- Một câu `SELECT` có hàm volatile hoặc side effect vẫn cần được xem xét; không suy rằng mọi `SELECT` đều vô hại.
-- `BUFFERS` cho biết các buffer page hits/reads/writes ở mức PostgreSQL, không phải thời gian network giữa Java và DB.
+- Plain `EXPLAIN` gives the optimizer's **estimated plan**, normally without executing the SQL statement.
+- `EXPLAIN ANALYZE` **actually executes** the SQL statement to collect runtime statistics; if applied to `UPDATE`/`DELETE`/`INSERT`, it can modify data. For DML statements in test environments, you may need `BEGIN; EXPLAIN (ANALYZE, BUFFERS) ...; ROLLBACK;` while understanding that side effects, triggers, sequences, and external actions **are not necessarily completely rolled back**.
+- Even a `SELECT` containing volatile functions or side effects requires care; do not assume every `SELECT` is harmless.
+- `BUFFERS` reports buffer page hits/reads/writes at the PostgreSQL level, not network time between Java and the DB.
 
-### Những thành phần cần đọc trong plan
+### What to Read in a Plan
 
-| Thành phần | Câu hỏi cần đặt |
+| Component | Questions to ask |
 | --- | --- |
-| `Seq Scan` | Quét toàn bảng có phù hợp với độ lớn và selectivity, hay thiếu index? |
-| `Index Scan` / `Index Only Scan` | Index nào được dùng, có cần truy cập heap, visibility map ảnh hưởng ra sao? |
-| `Rows Removed by Filter` | Database đã đọc nhiều hàng rồi loại bỏ bao nhiêu? |
-| `actual rows` so với `rows` ước lượng | Thống kê dữ liệu/độ lệch phân phối có dẫn đến plan sai? |
-| `Nested Loop` / `Hash Join` / `Merge Join` | Join có phù hợp lượng dữ liệu hay tạo hàng triệu lần dò? |
-| `Sort`, `Disk` / temp blocks | Có sort hoặc hash spill ra disk, `work_mem` có liên quan? |
-| `Buffers: shared hit/read` | Query đụng bao nhiêu page, đang phụ thuộc I/O ra sao? |
-| `Planning Time` / `Execution Time` | Chi phí optimizer và thực thi phía server có đáng kể? |
+| `Seq Scan` | Is a full table scan appropriate given table size and selectivity, or is an index missing? |
+| `Index Scan` / `Index Only Scan` | Which index is used, is heap access needed, how does the visibility map affect it? |
+| `Rows Removed by Filter` | Did the database read many rows only to discard most of them? |
+| `actual rows` vs estimated `rows` | Do data statistics or distribution skew cause a wrong plan? |
+| `Nested Loop` / `Hash Join` / `Merge Join` | Does the join fit the data volume or trigger millions of lookups? |
+| `Sort`, `Disk` / temp blocks | Are sorts or hashes spilling to disk, and is `work_mem` involved? |
+| `Buffers: shared hit/read` | How many pages did the query touch, and how I/O-dependent is it? |
+| `Planning Time` / `Execution Time` | Are server-side optimizer and execution costs significant? |
 
-Các số `actual time` trong plan có phạm vi **node** và có thể được báo theo mỗi vòng lặp (`loops`); không cộng cơ học thời gian của mọi node vì node cha bao gồm công việc node con. `Execution Time` phía server cũng không bao gồm toàn bộ thời gian ánh xạ DTO, serialize response hoặc mọi chi phí vận chuyển dữ liệu tới client.
+`actual time` numbers in a plan are scoped to each **node** and may be reported per loop (`loops`); do not mechanically sum times across all nodes because parent nodes include child node work. Server-side `Execution Time` also excludes DTO mapping, response serialization, and data transport to the client.
 
-### Một index có thể cải thiện latency nhưng đổi throughput ghi
+### An Index Can Improve Latency at the Expense of Write Throughput
 
-Với workload truy vấn ở trên, có thể cân nhắc một index:
+For the query workload above, an index can be considered:
 
 ```sql
--- Chỉ là ứng viên trên môi trường thử nghiệm; chưa phải thay đổi production.
+-- Candidate in test environment only; not yet a production change.
 CREATE INDEX idx_sales_order_tenant_status_created
 ON sales_order (tenant_id, status, created_at DESC, id DESC);
 ```
 
-Trước khi tạo, cần kiểm tra index tương đương đã tồn tại chưa và đo plan. Index này có thể tăng tốc lọc + sắp xếp đúng workload nhưng cũng tăng **dung lượng, WAL và chi phí INSERT/UPDATE/DELETE**. Trong production có thể cần cân nhắc `CREATE INDEX CONCURRENTLY` và kế hoạch migration an toàn. Không chọn index chỉ từ một lần chạy query trên dataset nhỏ.
+Before creating it, check whether an equivalent index already exists and measure the plan. This index can speed up filtering and sorting for this workload, but it also increases **storage size, WAL volume, and INSERT/UPDATE/DELETE cost**. In production, consider `CREATE INDEX CONCURRENTLY` and a safe migration plan. Never choose an index based on a single query run on a tiny dataset.
 
-## 8. Thiết kế benchmark có thể so sánh được
+## 8. Designing Comparable Benchmarks
 
-Một benchmark tốt phải có **workload đại diện**, **ranh giới đo ổn định** và **tính đúng đắn được xác nhận**. Nếu chạy trên database chỉ có 100 hàng trong khi production có 100 triệu hàng, hoặc chỉ dùng một user trong khi production có 500 request đồng thời, kết luận có thể không áp dụng được.
+A good benchmark requires a **representative workload**, **stable measurement boundaries**, and **verified correctness**. Running against a 100-row database when production has 100 million rows, or using 1 user when production has 500 concurrent requests, yields conclusions that may not apply.
 
-### 8.1. Xác định mục tiêu và giả thuyết
+### 8.1. Define Objectives and Hypotheses
 
-Ví dụ:
+Example:
 
-> Với 200 request/s gồm 80% đọc đơn, 15% tạo đơn và 5% cập nhật thanh toán, latency p95 của API đọc phải dưới 250 ms, lỗi do hệ thống dưới 0,1%; khi tăng tải từ 100 lên 200 request/s, không làm tăng tỷ lệ giao dịch thất bại do lock timeout vượt ngưỡng đã đặt.
+> At 200 requests/s consisting of 80% order reads, 15% order creations, and 5% payment updates, read API p95 latency must stay under 250 ms and system error rate under 0.1%; increasing load from 100 to 200 requests/s must not increase lock-timeout transaction failures beyond the defined threshold.
 
-Những con số là **mục tiêu giả định**, không phải khuyến nghị mặc định. Giả thuyết đo cần cụ thể: “Thời gian mượn connection đang tăng do transaction giữ kết nối quá lâu” tốt hơn “database chậm”.
+These numbers are **hypothetical targets**, not default recommendations. Measurement hypotheses must be concrete: "Connection acquisition time is rising because transactions hold connections too long" is far better than "the database is slow."
 
-### 8.2. Kiểm soát những biến đầu vào
+### 8.2. Control Input Variables
 
-| Biến | Ví dụ cần cố định/mô tả |
+| Variable | Examples to fix/describe |
 | --- | --- |
-| Dữ liệu | Số hàng, phân phối theo tenant, số index, kích thước cột, dữ liệu skew |
-| Workload | Tỷ lệ read/write, số câu SQL/request, độ lớn result set, transaction scope |
-| Thời gian | Warm-up JVM/JIT, thời gian steady-state, tổng số mẫu |
-| Tải | Request arrival rate, số client đồng thời, think time, ramp-up/ramp-down |
-| Môi trường | CPU/memory limit, disk/IOPS, topology network, DB version, pool size |
-| Cấu hình | Isolation level, index, `fsync`/WAL, logging, cache và replica routing |
-| Lỗi | Retry policy, timeout, rejected requests, circuit breaker |
+| Data | Row counts, per-tenant distribution, index count, column sizes, data skew |
+| Workload | Read/write ratio, SQL statements/request, result set size, transaction scope |
+| Timing | JVM/JIT warm-up, steady-state duration, total sample count |
+| Load | Request arrival rate, concurrent clients, think time, ramp-up/ramp-down |
+| Environment | CPU/memory limits, disk/IOPS, network topology, DB version, pool size |
+| Configuration | Isolation level, indexes, `fsync`/WAL, logging, caching, and replica routing |
+| Errors | Retry policy, timeouts, rejected requests, circuit breakers |
 
-**Đo đúng dữ liệu sẽ chạy trong đời thực**: nếu một tenant lớn chiếm 60% traffic, dữ liệu test phân đều giữa 100 tenant có thể không tái hiện được hot shard, hot row và cache pressure.
+**Measure the data you will actually run in production**: if one large tenant generates 60% of traffic, test data spread evenly across 100 tenants may fail to reproduce hot shards, hot rows, and cache pressure.
 
-### 8.3. Kiểm thử closed-loop và open-loop
+### 8.3. Closed-Loop vs. Open-Loop Testing
 
-Với **closed-loop load generator**, một virtual user chỉ gửi request kế tiếp sau khi request hiện tại hoàn tất và sau think time. Nếu server chậm đi, tốc độ request tự giảm, có thể làm **độ trễ nhìn có vẻ ổn định** vì tải đã giảm theo.
+With a **closed-loop load generator**, each virtual user sends the next request only after the current request finishes and after think time. If the server slows down, the request rate automatically drops, which can make **latency look deceptively stable** because load dropped alongside it.
 
-Với **open-loop**, request được phát theo lịch arrival rate định trước, độc lập thời gian hoàn tất. Điều này giúp kiểm tra khả năng xử lý nhu cầu đến theo thời gian nhưng có thể làm hàng đợi tăng nhanh khi hệ thống bão hòa.
+With **open-loop** testing, requests are issued on a predetermined arrival rate schedule regardless of completion time. This tests the ability to handle arriving demand over time, though queues can grow rapidly once the system saturates.
 
-Hiện tượng **coordinated omission** xuất hiện khi phép đo bỏ qua các request *lẽ ra đã đến* trong khoảng server đang chậm. Khi so p99, phải biết công cụ tải tạo traffic và ghi nhận latency theo mô hình nào; không đưa kết quả closed-loop và open-loop cạnh nhau như thể hoàn toàn tương đương.
+**Coordinated omission** occurs when measurements ignore requests that *should have arrived* while the server was stalled. When comparing p99, you must know how your load tool generates traffic and records latency; never place closed-loop and open-loop results side by side as if they were equivalent.
 
-### 8.4. Bốn giai đoạn của một lần benchmark
+### 8.4. Four Phases of a Benchmark Run
 
-1. **Chuẩn bị:** tạo dữ liệu đại diện, kiểm tra schema/index, cấu hình metrics và xác định baseline. Có phương án reset dữ liệu giữa các lần test nếu workload ghi.
-2. **Warm-up:** chạy đủ để JVM/JIT, connection pool, buffer cache và hệ thống ổn định ở mức dự kiến; không trộn giai đoạn warm-up vào số liệu steady-state.
-3. **Đo:** chạy thời lượng đủ dài trên tải đã định, ghi throughput hoàn tất, latency histogram, error/timeout, utilization và các tài nguyên liên quan.
-4. **Xác minh và lặp lại:** kiểm tra tính đúng đắn (không mất đơn, không bán vượt tồn kho), so nhiều lần, ghi biến động, sau đó chỉ thay **một nhóm nguyên nhân** và đo lại.
+1. **Preparation:** generate representative data, verify schema/indexes, configure metrics, and establish a baseline. Have a reset plan between runs for write workloads.
+2. **Warm-up:** run long enough for JVM/JIT, connection pools, buffer caches, and the system to stabilize at the expected level; do not mix warm-up data into steady-state metrics.
+3. **Measurement:** run long enough at the target load, recording completed throughput, latency histograms, errors/timeouts, utilization, and related resources.
+4. **Verification and iteration:** check correctness (no lost orders, no oversold inventory), repeat multiple times, record variance, then change only **one causal group** and re-measure.
 
-Khi cần xác định giới hạn năng lực, chạy **load step test** tăng dần tải và quan sát khi p95/p99, pending, lỗi hoặc hàng đợi bắt đầu tăng bất thường. Trong môi trường không đủ an toàn, không cố tạo tải cực hạn vào production.
+When identifying capacity limits, run a **step-load test** gradually increasing load and watching where p95/p99, pending counts, errors, or queues start rising sharply. Never intentionally drive production to breaking limits in an unsafe environment.
 
-### 8.5. Đừng tối ưu bằng cách giảm độ đúng đắn
+### 8.5. Do Not Optimize by Sacrificing Correctness
 
-Một biến thể benchmark có thể rất nhanh vì tắt foreign key, không đồng bộ WAL, bỏ kiểm tra version, bỏ transaction hoặc chấp nhận dirty/partial reads. Nếu production yêu cầu ACID, phép đo đó **không cùng hợp đồng**.
+A benchmark variant can be very fast because it disables foreign keys, turns off WAL sync, drops version checks, removes transactions, or allows dirty/partial reads. If production requires ACID, that measurement **does not honor the same contract**.
 
-Đặt các tiêu chí kiểm chứng song song với latency:
+Set verification criteria alongside latency:
 
-- Số lượng đơn hàng tạo thành công đúng bằng số yêu cầu được xác nhận;
-- Không tạo trùng theo idempotency key;
-- Tồn kho không âm, số dư hợp lệ và không vượt quota;
-- Commit đã xác nhận giữ đúng cam kết durability theo cấu hình yêu cầu;
-- Retry không tạo tác dụng phụ lặp ngoài database.
+- Count of successfully created orders matches confirmed requests;
+- No duplicates per idempotency key;
+- Non-negative inventory, valid balances, and no quota overruns;
+- Confirmed commits preserve required durability guarantees per configuration;
+- Retries do not cause duplicate side effects outside the database.
 
-## 9. Chẩn đoán theo triệu chứng thay vì thay cấu hình theo cảm giác
+## 9. Diagnose by Symptoms Rather Than Guessing Config Changes
 
-Khi API chậm, bắt đầu từ **ranh giới người dùng** rồi lần lượt đi vào các giai đoạn có bằng chứng. Một sơ đồ điều tra:
+When an API slows down, start from the **user boundary** and step inward using evidence. An investigation flowchart:
 
 ```mermaid
 flowchart TD
-    A[API p95/p99 tăng hoặc throughput giảm] --> B{Acquisition p95 tăng?}
-    B -->|Có| C[Pool active/pending + usage duration]
-    C --> D{Connection bị giữ lâu?}
-    D -->|Có| E[Trace SQL, lock, HTTP trong transaction, leak]
-    D -->|Không rõ| F[DB capacity, pool sizing, creation failures]
-    B -->|Không| G{Fetch/JDBC duration tăng?}
-    G -->|Có| H[pg_stat_activity, pg_stat_statements, EXPLAIN]
+    A[API p95/p99 rises or throughput drops] --> B{Acquisition p95 rises?}
+    B -->|Yes| C[Pool active/pending + usage duration]
+    C --> D{Connections held long?}
+    D -->|Yes| E[Trace SQL, locks, HTTP in transaction, leaks]
+    D -->|Unclear| F[DB capacity, pool sizing, creation failures]
+    B -->|No| G{Fetch/JDBC duration rises?}
+    G -->|Yes| H[pg_stat_activity, pg_stat_statements, EXPLAIN]
     H --> I[Locks, plan, rows, I/O, WAL, network]
-    G -->|Không| J[Map DTO, JSON, JVM/GC, thread queue, external API]
-    E --> K[Đề xuất một thay đổi và đo lại]
+    G -->|No| J[DTO mapping, JSON, JVM/GC, thread queue, external API]
+    E --> K[Propose one change and re-measure]
     F --> K
     I --> K
     J --> K
 ```
 
-Sơ đồ giúp chọn **bằng chứng tiếp theo**, không chứng minh nguyên nhân chỉ bằng một nhánh. Có thể đồng thời tồn tại SQL chậm, pool contention, GC và lock wait; các hiệu ứng khuếch đại lẫn nhau khi tải tăng.
+The diagram helps select the **next piece of evidence**, rather than proving a single root cause from one branch alone. Slow SQL, pool contention, GC, and lock waits can coexist and amplify one another under load.
 
-### 9.1. Tình huống A: index thiếu ở query đọc danh sách
+### 9.1. Scenario A: Missing Index on a List Read Query
 
-**Quan sát:** latency p95 của endpoint tìm đơn tăng khi số hàng lớn; `pg_stat_statements` cho thấy một mẫu query dùng phần lớn tổng thời gian; `EXPLAIN` có `Seq Scan` với nhiều hàng bị loại và sort lớn.
+**Observation:** p95 latency of an order search endpoint rises as row count grows; `pg_stat_statements` shows one query pattern dominating total time; `EXPLAIN` shows a `Seq Scan` with many discarded rows and a large sort.
 
-**Giả thuyết:** truy vấn theo `tenant_id`, `status` và `created_at` thiếu access path thích hợp hoặc plan chọn quét rộng.
+**Hypothesis:** querying by `tenant_id`, `status`, and `created_at` lacks an appropriate access path, or the planner chooses a wide scan.
 
-**Thử nghiệm:** trên dữ liệu đại diện, đo plan và độ trễ trước/sau ứng viên index; xác minh số hàng trả và thứ tự không đổi; đo thêm throughput ghi, WAL và kích thước index.
+**Experiment:** on representative data, measure the plan and latency before and after adding a candidate index; verify returned row counts and ordering remain identical; also measure write throughput, WAL, and index size.
 
-**Không nên:** tạo index ngay sau khi thấy `Seq Scan`. Với bảng nhỏ hoặc điều kiện ít chọn lọc, `Seq Scan` có thể tối ưu hơn index scan.
+**Avoid:** creating an index immediately upon seeing `Seq Scan`. On small tables or low-selectivity predicates, `Seq Scan` can outperform an index scan.
 
-### 9.2. Tình huống B: N+1 query khi ORM đọc quan hệ
+### 9.2. Scenario B: N+1 Queries When ORM Reads Associations
 
-**Quan sát:** mỗi request trả 50 đơn nhưng phát 51 hoặc nhiều hơn câu SQL; query đơn lẻ rất nhanh, toàn request vẫn chậm do nhiều round-trip.
+**Observation:** each request returns 50 orders yet emits 51 or more SQL statements; individual queries are very fast, yet the whole request is slow due to many round trips.
 
-**Giả thuyết:** JPA lazy loading tạo N+1 khi mapping đơn → chi tiết.
+**Hypothesis:** JPA lazy loading causes N+1 when mapping orders → line items.
 
-**Thử nghiệm:** đếm query/request và trace, sau đó cân nhắc DTO projection, fetch join phù hợp, batch fetching hoặc truy vấn có phân trang đúng. So latency và số byte/hàng truyền qua mạng.
+**Experiment:** count queries/request and inspect traces, then evaluate DTO projections, suitable fetch joins, batch fetching, or proper paginated queries. Compare latency and bytes/rows transferred over the network.
 
-**Không nên:** fetch join mọi collection một cách mù quáng; có thể tạo tích Descartes, duplicate rows, tốn memory và làm phân trang không còn như kỳ vọng.
+**Avoid:** blindly fetch-joining every collection; it can cause Cartesian products, duplicate rows, memory overhead, and broken pagination behavior.
 
-### 9.3. Tình huống C: pool cạn do HTTP call trong transaction
+### 9.3. Scenario C: Pool Exhaustion Due to HTTP Calls Inside Transactions
 
-**Quan sát:** PostgreSQL `pg_stat_activity` có nhiều backend `idle`, HikariCP báo toàn bộ connection đang được mượn và pending tăng; SQL nhanh nhưng usage duration rất cao.
+**Observation:** PostgreSQL `pg_stat_activity` shows many `idle` backends, while HikariCP reports all connections borrowed and pending rising; SQL queries are fast, yet usage duration is very high.
 
-**Giả thuyết:** một service đã mượn connection, rồi gọi API thanh toán hoặc xử lý file trước khi kết thúc transaction.
+**Hypothesis:** a service borrows a connection and then calls a payment API or processes files before ending the transaction.
 
-**Thử nghiệm:** theo trace xác định lúc borrow/return, kiểm tra ranh giới `@Transactional` và đường lỗi. Tách công việc ngoài DB khỏi transaction khi nghiệp vụ cho phép; nếu cần side effect đáng tin cậy sau commit, dùng outbox/saga với idempotency.
+**Experiment:** inspect traces to locate borrow/return timestamps, check `@Transactional` boundaries and error paths. Move non-DB work out of transactions where business rules allow; if reliable post-commit side effects are needed, use outbox/saga with idempotency.
 
-**Không nên:** kết luận connection leak chỉ vì active cao hoặc tăng pool vô hạn để che việc giữ connection lâu.
+**Avoid:** concluding a connection leak solely from high active count, or infinitely enlarging the pool to mask long-held connections.
 
-### 9.4. Tình huống D: tốc độ ghi chậm dù CPU thấp
+### 9.4. Scenario D: Slow Writes Despite Low CPU
 
-**Quan sát:** p95 commit tăng, WAL bytes/s và storage latency tăng, throughput ghi không tăng khi thêm thread. Cùng lúc `UPDATE` từng hàng có thể vẫn xử lý nhanh.
+**Observation:** commit p95 rises, WAL bytes/s and storage latency increase, and write throughput stops scaling when adding threads. Meanwhile individual row `UPDATE` statements may still execute fast.
 
-**Giả thuyết:** điểm nghẽn nằm ở flush WAL, I/O đồng bộ, checkpoint hoặc replication acknowledgement theo cấu hình.
+**Hypothesis:** the bottleneck lies in WAL flush, synchronous I/O, checkpoints, or configured replication acknowledgements.
 
-**Thử nghiệm:** đối chiếu commit latency, WAL/checkpoint/storage và số transaction nhỏ; cân nhắc batching/group commit ở phạm vi hợp lệ, tối ưu số index/bytes ghi và thiết bị lưu trữ phù hợp.
+**Experiment:** correlate commit latency, WAL/checkpoint/storage metrics, and small-transaction counts; consider valid batching/group commit, reducing index/write amplification, and provisioning appropriate storage hardware.
 
-**Không nên:** tắt độ bền của commit nếu hợp đồng yêu cầu dữ liệu đã xác nhận không bị mất sau crash.
+**Avoid:** disabling commit durability if the contract requires confirmed data not to be lost after a crash.
 
-## 10. Chọn đòn bẩy tối ưu theo bằng chứng
+## 10. Choosing Optimization Levers Based on Evidence
 
-Những thay đổi hiệu năng phổ biến có **lợi ích và tác dụng phụ**. Mọi đề xuất nên có giả thuyết và phép đo để biết nó có giúp đúng use case không.
+Common performance changes carry **benefits and side effects**. Every proposal should have a hypothesis and measurements to verify it helps the target use case.
 
-| Giải pháp | Khi nào đáng thử | Trade-off cần kiểm tra |
+| Solution | When worth trying | Trade-offs to check |
 | --- | --- | --- |
-| **Thêm/sửa index** | Query lọc hoặc sort tốn nhiều page, plan chưa hợp lý | Chi phí ghi/WAL, dung lượng index, maintenance và migration lock |
-| **Đổi truy vấn/DTO projection** | Trả quá nhiều cột/hàng, N+1, nhiều network round trips | Query phức tạp hơn, join nhân bản dữ liệu, ranh giới domain |
-| **Pagination/keyset** | Danh sách sâu, `OFFSET` lớn, result set lớn | Thứ tự ổn định, semantics khi dữ liệu thay đổi |
-| **Batching** | Nhiều statement nhỏ, overhead mạng/commit cao | Transaction dài, lỗi từng phần, lock duration, batch size |
-| **Giảm transaction scope** | Pool usage cao, lock wait, HTTP trong transaction | Phải giữ nguyên tính nguyên tử của những bước thực sự phụ thuộc |
-| **Tối ưu connection pool** | Pending cao do pool giới hạn nhưng DB còn headroom | Pool lớn có thể quá tải DB; phải xét tổng mọi instance |
-| **Caching** | Dữ liệu đọc lặp, ít thay đổi, có freshness budget | Stale data, invalidation, memory, stampede, quyền dữ liệu |
-| **Partition/sharding** | Dữ liệu/throughput lớn vượt năng lực một owner và workload phù hợp | Routing, cross-shard transaction, rebalance, global invariants |
-| **Tối ưu WAL/storage** | Commit/write-bound, fsync/IO là bottleneck | Chi phí phần cứng, cấu hình durability và replication |
-| **Giới hạn concurrency/backpressure** | Hệ quá tải, queue dài hoặc resource cạnh tranh | Có thể reject/chờ request; cần SLO và admission policy rõ |
+| **Add/tune index** | Filtering or sorting touches many pages, suboptimal plan | Write/WAL cost, index size, maintenance, migration locks |
+| **Change query/DTO projection** | Over-fetching columns/rows, N+1, excessive network round trips | More complex queries, row duplication from joins, domain boundaries |
+| **Pagination/keyset** | Deep lists, large `OFFSET`, large result sets | Stable ordering, semantics under concurrent data changes |
+| **Batching** | Many small statements, high network/commit overhead | Longer transactions, partial failures, lock duration, batch size |
+| **Shrink transaction scope** | High pool usage, lock waits, HTTP inside transactions | Must keep truly dependent steps atomic |
+| **Tune connection pool** | High pending due to pool limit while DB has headroom | Oversized pools overload DB; account for total across all instances |
+| **Caching** | Repeated reads, rarely changing data, acceptable freshness budget | Stale data, invalidation, memory, stampede, tenant authorization |
+| **Partitioning/sharding** | Data/throughput exceeds single-owner capacity on fitting workloads | Routing, cross-shard transactions, rebalancing, global invariants |
+| **Tune WAL/storage** | Commit/write-bound, fsync/IO bottleneck | Hardware cost, durability and replication configuration |
+| **Concurrency limits/backpressure** | System overloaded, long queues, resource contention | May reject/delay requests; needs clear SLO and admission policy |
 
-### 10.1. Tối ưu theo *tổng chi phí* thay vì chi phí một câu query
+### 10.1. Optimize for *Total Cost* Rather Than Single-Query Cost
 
-Giả sử thêm index làm một SELECT giảm từ 80 ms xuống 10 ms, nhưng INSERT tăng từ 8 ms lên 12 ms. Nếu workload có 95% SELECT, đây có thể là đánh đổi tốt; nếu 95% INSERT thì chưa chắc. Cần so **throughput nghiệp vụ, tail latency, CPU/IO, WAL và lỗi** theo phân phối workload thực tế.
+Suppose adding an index cuts a `SELECT` from 80 ms to 10 ms, while increasing `INSERT` from 8 ms to 12 ms. If the workload is 95% `SELECT`, that may be a good trade-off; if 95% `INSERT`, maybe not. Compare **business throughput, tail latency, CPU/IO, WAL, and errors** under the real workload mix.
 
-Tương tự, một query trả 10.000 hàng có `Execution Time` phía PostgreSQL chỉ 20 ms nhưng mất 700 ms ở Java do fetch/serialization; thêm index có thể không cải thiện phần chi phí lớn nhất. Có thể cần hạn chế số hàng trả, dùng phân trang hoặc định dạng truyền dữ liệu hợp lý.
+Similarly, a query returning 10,000 rows may have a PostgreSQL `Execution Time` of just 20 ms yet spend 700 ms in Java fetching and serializing; adding an index may barely touch the largest cost. You may need to cap returned rows, paginate, or adopt a more suitable transfer format.
 
-### 10.2. Không biến cache thành nguồn quyết định bất biến
+### 10.2. Do Not Turn a Cache Into the Source of Invariant Decisions
 
-Cache có thể tăng throughput đọc, nhưng dùng tồn kho hoặc số dư từ cache để xác nhận giao dịch có thể phá bất biến. Đường đọc danh mục có thể có `stale-if-error` theo hợp đồng; đường ghi đơn hàng cần SQL nguyên tử, constraint, version hoặc isolation thích hợp tại nguồn có thẩm quyền. Khi benchmark, phải đo cả khả năng đảm bảo **đúng dữ liệu**.
+Caching can boost read throughput, yet trusting cached inventory or balances to approve transactions can break invariants. Catalog reads may allow `stale-if-error` by contract; order writes require atomic SQL, constraints, versioning, or suitable isolation at the authoritative source. When benchmarking, also verify **data correctness** under load.
 
-### 10.3. Phát triển một giả thuyết đo được
+### 10.3. Formulate a Measurable Hypothesis
 
-Một đề xuất sửa hiệu năng nên trả lời:
+A performance improvement proposal should answer:
 
-1. **Triệu chứng cụ thể:** latency p95 endpoint nào, ở mức tải nào, trong khung giờ nào?
-2. **Bằng chứng:** metric nào chứng minh phần thời gian đang nằm ở pool, SQL, lock, WAL hoặc mapping?
-3. **Giả thuyết nhân quả:** thay đổi gì sẽ giảm thời gian/chi phí đó?
-4. **Tác dụng phụ:** ảnh hưởng tới memory, write throughput, độ bền, bảo mật và nhất quán?
-5. **Tiêu chí thành công:** cải thiện bao nhiêu trên cùng workload, có giữ error rate và invariant không?
+1. **Specific symptom:** which endpoint's p95 latency, at what load, during which window?
+2. **Evidence:** which metrics show the time is spent in pool, SQL, locks, WAL, or mapping?
+3. **Causal hypothesis:** what change will reduce that time/cost?
+4. **Side effects:** how does it affect memory, write throughput, durability, security, and consistency?
+5. **Success criteria:** how much improvement on the same workload, while preserving error rates and invariants?
 
-Nếu sau thay đổi, p50 giảm nhưng p99 tăng gấp ba hoặc tỷ lệ timeout tăng, chưa thể coi là tối ưu thành công. Phải xét đúng SLO và use case ưu tiên.
+If after a change p50 drops yet p99 triples or timeouts increase, it cannot yet be deemed a successful optimization. Judge against the actual SLO and priority use cases.
 
-## 11. Thiết kế dashboard và SLO cho tầng persistence
+## 11. Designing Dashboards and SLOs for the Persistence Layer
 
-SLO tốt đặt kỳ vọng về **trải nghiệm dịch vụ**, không chỉ “DB CPU dưới 70%”. Ví dụ giả định cho API tạo đơn:
+Good SLOs set expectations around **service experience**, not merely "DB CPU below 70%." Hypothetical example for an order creation API:
 
-| Hạng mục | Mục tiêu minh họa | Chỉ số cần xuất |
+| Category | Illustrative target | Metrics to export |
 | --- | --- | --- |
-| Độ trễ end-to-end | 95% request hợp lệ kết thúc dưới 300 ms | Latency histogram theo endpoint, outcome |
-| Tỷ lệ thành công | Ít nhất 99,9% request xử lý theo hợp đồng trong kỳ đo | Total, success, failure, timeout, rejected |
-| Thông lượng cam kết | Xử lý được 150 đơn/s ở tải đại diện | Completed orders/s, offered orders/s, backlog |
-| Chờ pool | p95 acquisition dưới 15 ms khi tải mục tiêu | Hikari acquire histogram, active/idle/pending |
-| An toàn nghiệp vụ | Không tạo đơn trùng hoặc bán quá tồn kho | Idempotency conflicts, invariant violation |
-| Độ bền | Commit không hạ cấp cấu hình bền vững | Commit latency, WAL/storage/replication status |
+| End-to-end latency | 95% of valid requests complete under 300 ms | Latency histogram by endpoint, outcome |
+| Success rate | At least 99.9% of requests handled per contract in window | Total, success, failure, timeout, rejected |
+| Committed throughput | Handle 150 orders/s under representative load | Completed orders/s, offered orders/s, backlog |
+| Pool wait | Acquisition p95 under 15 ms at target load | Hikari acquire histogram, active/idle/pending |
+| Business safety | Zero duplicate orders or oversold stock | Idempotency conflicts, invariant violations |
+| Durability | Commits do not downgrade durability settings | Commit latency, WAL/storage/replication status |
 
-Các mục tiêu trên chỉ phục vụ bài học, phải được điều chỉnh theo sản phẩm, ngân sách vận hành và hệ thống thật. Không thể coi một request trả `409 Conflict` vì khách đặt cùng đơn hai lần là lỗi hệ thống theo cùng cách với `503 Service Unavailable`; định nghĩa phân loại outcome rõ ràng.
+These targets are illustrative for learning and must be tailored to product needs, operational budgets, and real systems. A `409 Conflict` returned when a client submits the same order twice is not a system outage in the same class as `503 Service Unavailable`; classify outcomes clearly.
 
-### 11.1. Counter, gauge và histogram
+### 11.1. Counters, Gauges, and Histograms
 
-- **Counter:** số lần một sự kiện xảy ra (request completed, DB timeout, deadlock). Tính rate từ thay đổi theo thời gian và xử lý reset.
-- **Gauge:** giá trị tức thời (pool active, pending, heap used). Một gauge được lấy mẫu mỗi 30 giây có thể bỏ qua spike 1 giây; kết hợp với histogram và trace khi cần.
-- **Histogram/timer:** phân phối duration hoặc size qua bucket; hữu ích để tính p95/p99 tổng hợp qua nhiều instance nếu cấu hình bucket thống nhất.
+- **Counter:** how many times an event happened (completed requests, DB timeouts, deadlocks). Compute rates from changes over time and handle resets.
+- **Gauge:** instantaneous value (pool active, pending, heap used). Sampling a gauge every 30 seconds can miss 1-second spikes; combine with histograms and traces when needed.
+- **Histogram/timer:** distribution of durations or sizes across buckets; useful for aggregating p95/p99 across instances if bucket configs align.
 
-Không lấy `p95(instance-A) + p95(instance-B)` rồi chia hai: percentile **không tuyến tính**. Một instance xử lý 90% request có ảnh hưởng khác instance chỉ có 10%; gộp các bucket đúng theo traffic hoặc backend quan sát chung.
+Never compute `(p95(instance-A) + p95(instance-B)) / 2`: percentiles are **not linear**. An instance handling 90% of requests weighs differently from one handling 10%; merge buckets properly weighted by traffic or via a shared observability backend.
 
-### 11.2. Ví dụ truy vấn Prometheus khi có histogram
+### 11.2. Example Prometheus Query with Histograms
 
-Giả sử đã export histogram request duration với tên `http_server_requests_seconds_bucket`, nhãn `uri` và các bucket được cấu hình phù hợp. Một PromQL minh họa:
+Assuming a request duration histogram is exported as `http_server_requests_seconds_bucket` with a `uri` label and suitably configured buckets. An illustrative PromQL query:
 
 ```promql
 histogram_quantile(
@@ -686,133 +686,133 @@ histogram_quantile(
 )
 ```
 
-Đây là **ví dụ với classic histogram**. Tên metric thực tế, label có sẵn và semantic của instrumentation thay đổi theo Spring Boot, Micrometer/Prometheus và cấu hình. Nếu histogram không được xuất, truy vấn này không có dữ liệu; nếu dùng native histogram, cách truy vấn khác. Phải xác minh metric tại môi trường đang chạy, không suy ra từ ví dụ.
+This is an **example with classic histograms**. Actual metric names, available labels, and instrumentation semantics vary by Spring Boot, Micrometer/Prometheus versions, and configuration. If histograms are not exported, this query returns no data; if using native histograms, the query syntax differs. Always verify metrics in your live environment rather than assuming from examples.
 
-Chọn `uri` là tên route đã **chuẩn hóa** như `/orders/{id}`; không gắn path thực chứa ID riêng từng request, vì cardinality lớn và có thể lộ dữ liệu.
+Use **normalized** route templates for `uri` such as `/orders/{id}`; never attach raw paths containing per-request IDs, which explode cardinality and may leak data.
 
-### 11.3. Báo động nên bám vào triệu chứng có tác động
+### 11.3. Alerting Should Track Impactful Symptoms
 
-Một alert chỉ vì CPU DB vượt 80% trong 10 giây có thể tạo nhiễu. Ưu tiên kết hợp:
+Alerting merely because DB CPU crosses 80% for 10 seconds generates noise. Prefer combinations such as:
 
-- Error/timeout rate vượt ngưỡng;
-- p95/p99 latency hoặc backlog tăng kéo dài;
-- Pool pending và acquire time cao, hoặc nhiều transaction `idle in transaction`;
-- Lock wait/deadlock tăng;
-- Disk gần đầy, WAL/replication lag và các rủi ro mất dữ liệu;
-- SLO burn rate hoặc các metric liên quan trải nghiệm thực.
+- Error/timeout rate exceeding threshold;
+- Sustained rises in p95/p99 latency or backlog;
+- High pool pending and acquire times, or many `idle in transaction` sessions;
+- Rising lock waits/deadlocks;
+- Disk nearing full, WAL/replication lag, and data-loss risks;
+- SLO burn rate or user-impacting metrics.
 
-Một số cảnh báo về **an toàn dữ liệu** (disk full, corruption, bất biến sai, backup không phục hồi được) có thể cần ưu tiên ngay cả khi p95 vẫn tốt. Hiệu năng và tính đúng đắn là các mục tiêu phải theo dõi đồng thời.
+Certain **data-safety** alerts (disk full, corruption, violated invariants, unrecoverable backups) warrant immediate priority even while p95 still looks healthy. Performance and correctness must be monitored together.
 
-## 12. Đo trước/sau: một ví dụ quyết định dựa trên dữ liệu
+## 12. Before/After Measurement: A Data-Driven Decision Example
 
-Giả sử đội Java nghi ngờ query danh sách bị N+1. Hai phiên bản được đo trên cùng tập dữ liệu, tỉ lệ read/write và tải 100 request/s, đã warm-up và kiểm tra kết quả trả về tương đương.
+Suppose a Java team suspects a list query has an N+1 problem. Two builds are measured on the same dataset, read/write ratio, and 100 request/s load, warmed up and verified for equivalent returned results.
 
-| Chỉ số | Trước | Sau tối ưu DTO projection | Nhận xét |
+| Metric | Before | After DTO projection optimization | Remarks |
 | --- | ---: | ---: | --- |
-| SQL statements/request (trung vị) | 51 | 2 | Giảm network round trips |
-| End-to-end latency p50 | 180 ms | 80 ms | Trải nghiệm trung vị tốt hơn |
-| End-to-end latency p95 | 650 ms | 170 ms | Cải thiện phần chậm |
-| End-to-end latency p99 | 1.200 ms | 290 ms | Ít tail latency hơn |
-| Hikari acquire p95 | 120 ms | 12 ms | Connection được trả nhanh hơn |
-| Error/timeout rate | 0,2% | 0,1% | Cần xác nhận ý nghĩa thống kê |
-| PostgreSQL CPU | 55% | 45% | Có thêm headroom trong tải này |
+| SQL statements/request (median) | 51 | 2 | Fewer network round trips |
+| End-to-end latency p50 | 180 ms | 80 ms | Better median experience |
+| End-to-end latency p95 | 650 ms | 170 ms | Improved slow portion |
+| End-to-end latency p99 | 1,200 ms | 290 ms | Lower tail latency |
+| Hikari acquire p95 | 120 ms | 12 ms | Connections returned faster |
+| Error/timeout rate | 0.2% | 0.1% | Needs statistical significance check |
+| PostgreSQL CPU | 55% | 45% | More headroom at this load |
 
-Đây là số liệu **giả lập nhằm luyện cách kết luận**, không phải kết quả chạy benchmark. Dữ liệu gợi ý DTO projection giúp giảm truy vấn và thời gian giữ connection, nhưng **không chứng minh quan hệ nhân quả** nếu đồng thời thay đổi nhiều yếu tố hoặc nền tảng DB có tải khác nhau. Nên lặp lại nhiều lần, ghi biến động, kiểm soát noise và kiểm tra đúng các invariants.
+This is **simulated data to practice drawing conclusions**, not actual benchmark results. The numbers suggest DTO projection reduced queries and connection hold times, yet **do not prove causality** if multiple variables changed simultaneously or DB background load differed. Repeat runs, record variance, control noise, and verify invariants.
 
-### Điều gì sẽ làm kết luận không đáng tin?
+### What Invalidates Conclusions?
 
-- Lần “sau” có dữ liệu ít hơn hoặc cache đã nóng, còn lần “trước” cache lạnh;
-- Tải client tự giảm khi server chậm (coordinated omission);
-- Chỉ tính request thành công trong khi các request chậm đã timeout;
-- Tạo index mới đồng thời với thay code nhưng quy toàn bộ lợi ích cho DTO;
-- Không đo throughput ghi, nên bỏ qua việc index mới làm INSERT đắt hơn;
-- Dùng average để kết luận trong khi SLO đo p95/p99.
+- The "after" run had smaller data or a warm cache while "before" had a cold cache;
+- Client load slowed down when the server slowed down (coordinated omission);
+- Only successful requests were measured while slow requests timed out;
+- A new index was added alongside code changes, yet all credit went to DTOs;
+- Write throughput was unmeasured, hiding higher INSERT cost from a new index;
+- Averages were used to conclude while SLOs track p95/p99.
 
-Khi không chắc, ghi rõ **phạm vi phép đo và các giới hạn**, thay vì tuyên bố một thay đổi luôn nhanh hơn.
+When uncertain, explicitly state the **measurement scope and limitations** instead of claiming an optimization is universally faster.
 
-## 13. Bài tập thực hành và câu hỏi tự kiểm tra
+## 13. Practice Exercises and Self-Check Questions
 
-### Bài 1 — Đọc latency theo phân phối
+### Exercise 1 — Reading Latency Distributions
 
-Một API có 95 request mất 30 ms và 5 request mất 1.000 ms. Tính latency trung bình. Nếu p95 được nội suy theo một quy ước cụ thể, giá trị có thể khác tùy cách tính; vậy chỉ số nào giúp phát hiện nhóm request 1 giây? Vì sao không nên chỉ công bố trung bình?
+An API has 95 requests taking 30 ms and 5 requests taking 1,000 ms. Compute the average latency. If p95 is interpolated under a specific convention, its boundary value can vary by method; which metric helps surface that 1-second group? Why should you not report only the average?
 
-### Bài 2 — SQL nhanh nhưng API chậm
+### Exercise 2 — Fast SQL, Slow API
 
-Tại tải 200 request/s, API p95 là 1.500 ms, SQL execution trung bình 25 ms, Hikari acquire p95 là 1.100 ms, active=max và pending tăng. Hãy nêu ít nhất ba giả thuyết và các số liệu cần kiểm tra trước khi tăng pool.
+At 200 requests/s, API p95 is 1,500 ms, average SQL execution is 25 ms, Hikari acquire p95 is 1,100 ms, active equals max, and pending is rising. List at least three hypotheses and the metrics to check before increasing the pool size.
 
-### Bài 3 — Hiểu `pg_stat_database`
+### Exercise 3 — Understanding `pg_stat_database`
 
-Trong 60 giây, `xact_commit` tăng từ 800.000 lên 809.000. Có bao nhiêu commit/s? Nếu một request nghiệp vụ tạo hai transaction, có thể coi số commit/s bằng số request thành công/s không?
+Over 60 seconds, `xact_commit` rises from 800,000 to 809,000. How many commits/s occurred? If one business request opens two transactions, can commits/s be equated with successful requests/s?
 
-### Bài 4 — So sánh các percentile
+### Exercise 4 — Comparing Percentiles
 
-Instance A xử lý 9.000 request với p95 = 100 ms. Instance B xử lý 1.000 request với p95 = 600 ms. Có thể lấy `(100 + 600) / 2 = 350 ms` để tính p95 toàn cụm không? Nêu cách tổng hợp đúng hơn.
+Instance A serves 9,000 requests with p95 = 100 ms. Instance B serves 1,000 requests with p95 = 600 ms. Can you take `(100 + 600) / 2 = 350 ms` as the cluster-wide p95? Describe a sounder aggregation approach.
 
-### Bài 5 — N+1 hay index?
+### Exercise 5 — N+1 or Index?
 
-Controller trả 100 đơn, mỗi đơn lazy-load danh sách chi tiết khi serialize. PostgreSQL báo từng query mất 2 ms nhưng request mất 700 ms. Nên đo gì và có những tối ưu nào, cùng rủi ro của fetch join nhiều collection?
+A controller returns 100 orders, lazy-loading item details for each order during serialization. PostgreSQL reports each query takes 2 ms, yet the request takes 700 ms. What should be measured, what optimizations apply, and what are the risks of fetch-joining multiple collections?
 
-### Bài 6 — `EXPLAIN ANALYZE`
+### Exercise 6 — `EXPLAIN ANALYZE`
 
-Một lập trình viên chạy `EXPLAIN (ANALYZE, BUFFERS) DELETE FROM sales_order ...` trên production để “chỉ xem plan”. Điều gì nguy hiểm? `EXPLAIN` thuần có khác gì? Vì sao ngay cả rollback cũng không chứng minh mọi side effect đã biến mất?
+A developer runs `EXPLAIN (ANALYZE, BUFFERS) DELETE FROM sales_order ...` in production "just to check the plan." Why is this dangerous? How does plain `EXPLAIN` differ? Why does even a rollback not guarantee all side effects disappeared?
 
-### Bài 7 — Pool lớn hơn có giúp?
+### Exercise 7 — Does a Larger Pool Help?
 
-Hikari pool tăng từ 20 lên 80 connection. Throughput chỉ tăng 2%, p99 tăng từ 400 ms lên 1.200 ms, lock wait cao gấp ba. Bạn kết luận thế nào và nên đo lại các phần nào?
+Hikari pool size is raised from 20 to 80 connections. Throughput improves by only 2%, p99 rises from 400 ms to 1,200 ms, and lock waits triple. What do you conclude and what should you re-measure?
 
-### Bài 8 — Ghi dữ liệu nhanh hơn bằng cách tắt `fsync`
+### Exercise 8 — Faster Writes by Turning Off `fsync`
 
-Một benchmark PostgreSQL cho thấy throughput ghi tăng rõ sau khi tắt `fsync` và giảm đồng bộ commit. Có thể đưa cấu hình này lên production để đạt SLO mà không xem xét gì khác không? Cam kết nào bị ảnh hưởng?
+A PostgreSQL benchmark shows write throughput jumping after disabling `fsync` and reducing commit synchronization. Can this configuration be shipped to production to meet an SLO without further consideration? Which guarantees are affected?
 
-### Bài 9 — Workload chưa đại diện
+### Exercise 9 — Unrepresentative Workload
 
-Nhóm kiểm thử dùng 1.000 hàng, một tenant, một user và chạy 500 request tuần tự. Production có 50 triệu hàng, nhiều tenant, 20% lệnh ghi và 300 request đồng thời. Kết luận benchmark hiện tại có giá trị trong phạm vi nào? Cần bổ sung những biến nào?
+A QA team tests with 1,000 rows, one tenant, one user, running 500 sequential requests. Production has 50 million rows, many tenants, 20% writes, and 300 concurrent requests. Within what scope are the current benchmark findings valid? Which variables must be added?
 
-### Bài 10 — Đo kết quả thật
+### Exercise 10 — Measuring True Outcomes
 
-Một bản tối ưu làm `p95` của request thành công giảm 30%, nhưng tỷ lệ timeout tăng từ 0,1% lên 3%. Có thể tuyên bố bản mới nhanh hơn và tốt hơn không? Bạn sẽ đặt tiêu chí thành công thế nào?
+An optimization cuts successful-request `p95` by 30%, while timeouts jump from 0.1% to 3%. Can the new version be declared faster and better? How would you define success criteria?
 
-### Bài 11 — Cache hit cao nhưng SQL vẫn chậm
+### Exercise 11 — High Cache Hit, Still Slow SQL
 
-Database có shared buffer hit ratio 99,5%; một truy vấn báo `shared_blks_hit` tới hàng triệu page và chỉ trả 20 hàng. Hit ratio cao có chứng minh plan tốt không? Bạn sẽ xem gì trong `EXPLAIN`?
+A database shows a 99.5% shared buffer hit ratio; one query reports millions of `shared_blks_hit` pages while returning only 20 rows. Does a high hit ratio prove the plan is good? What will you inspect in `EXPLAIN`?
 
-### Bài 12 — Đo hàng đợi bằng Little's Law
+### Exercise 12 — Estimating Queues with Little's Law
 
-Một luồng việc ổn định xử lý 50 yêu cầu/giây, thời gian trung bình mỗi yêu cầu trong phạm vi đo là 0,4 giây. Ước lượng concurrency trung bình. Có thể từ đó suy ra cần đúng 20 JDBC connection không?
+A steady workflow processes 50 requests/second with an average in-system latency of 0.4 seconds. Estimate average concurrency. Can you conclude you need exactly 20 JDBC connections?
 
-### Gợi ý đáp án
+### Suggested Answers
 
-1. Trung bình `(95 × 30 + 5 × 1000) / 100 = 78,5 ms`. Cần xem tail qua p95/p99/histogram và count các request rất chậm. Giá trị p95 tại biên nhóm có thể thay đổi theo định nghĩa percentile, nên không lấy một p95 không có bối cảnh làm bằng chứng duy nhất.
-2. Kiểm tra transaction giữ connection lâu do HTTP/CPU, query/lock wait làm usage tăng, connection leak hoặc pool nhỏ trước tải hợp lệ. Đo Hikari usage/acquire, active/pending, trace borrow/return, `pg_stat_activity` và throughput/CPU/IO DB. Tăng pool chỉ khi DB còn headroom và giả thuyết được xác minh.
-3. `9.000 / 60 = 150 commit/s`. Không thể suy ra request/s nếu mỗi request có nhiều transaction hoặc một transaction xử lý nhiều nghiệp vụ.
-4. **Không.** Percentile không cộng/trung bình tuyến tính. Gộp histogram theo các bucket thống nhất và lượng mẫu tương ứng hoặc dùng dữ liệu latency thô trên toàn cụm.
-5. Đếm SQL/request, thời gian round-trip, số hàng/byte truyền và mapping. Cân nhắc DTO projection, batch fetching, truy vấn tổng hợp hoặc fetch join có kiểm soát; fetch nhiều collection có thể nhân số hàng và phá ý nghĩa pagination.
-6. `EXPLAIN ANALYZE` **chạy thật DELETE**, có thể xóa hàng, kích hoạt trigger và tạo tải. `EXPLAIN` thuần thường chỉ lập plan. Rollback không nhất thiết đảo được mọi side effect ngoài transaction hoặc thay đổi của sequence; dùng môi trường thử nghiệm và kế hoạch an toàn.
-7. Hệ có thể đang **bão hòa do contention**, thêm connection làm nhiều transaction chờ khóa hơn, tăng p99. Nên giảm transaction scope/hot row và phân tích lock wait, usage, throughput theo tải; không tăng pool tiếp theo quán tính.
-8. **Không.** Có thể làm yếu durability và tăng rủi ro dữ liệu không nhất quán sau crash. Phải giữ hợp đồng ACID theo nghiệp vụ và thử tối ưu SQL, batching, WAL/storage/hardware trong phạm vi an toàn.
-9. Benchmark chỉ mô tả workload rất nhỏ và tuần tự. Cần dataset/phan phối tenant đại diện, read/write mix, concurrency/arrival rate, index, cache trạng thái, network/storage và kiểm thử correctness dưới contention.
-10. **Không thể coi là cải thiện tổng thể**: nhiều request chậm đã timeout, có thể khiến phân phối của request thành công “đẹp” giả tạo. Báo cáo cả latency và error/timeout rate theo SLO; yêu cầu không giảm correctness/availability để đổi lấy con số p95.
-11. **Không.** Query có thể quét rất nhiều page từ RAM rồi loại gần hết. Xem rows removed by filter, estimated vs actual rows, scan type, join, sort, số page và index phù hợp.
-12. `N ≈ 50 × 0,4 = 20` công việc đang ở trong hệ. Không suy ra 20 JDBC connection nếu request chờ HTTP, xếp hàng hoặc chỉ giữ connection một phần thời gian; cần thời gian **mượn connection** và tốc độ mượn.
+1. Average is `(95 × 30 + 5 × 1000) / 100 = 78.5 ms`. Inspect the tail via p95/p99/histograms and counts of very slow requests. Boundary p95 values vary with percentile definitions, so never rely on a single context-free p95.
+2. Check for transactions holding connections across HTTP/CPU work, query/lock waits inflating usage duration, connection leaks, or a genuinely undersized pool under valid load. Measure Hikari usage/acquire, active/pending, borrow/return traces, `pg_stat_activity`, and DB throughput/CPU/IO. Increase the pool only when the DB has headroom and the hypothesis is confirmed.
+3. `9,000 / 60 = 150 commits/s`. You cannot equate this with requests/s if a request opens multiple transactions or a transaction processes multiple business operations.
+4. **No.** Percentiles do not add or average linearly. Merge aligned histogram buckets weighted by sample counts or aggregate raw latency samples across the cluster.
+5. Count SQL statements/request, round-trip time, rows/bytes transferred, and mapping time. Consider DTO projection, batch fetching, aggregate queries, or controlled fetch joins; joining multiple collections can multiply rows and break pagination semantics.
+6. `EXPLAIN ANALYZE` **actually runs DELETE**, removing rows, firing triggers, and creating load. Plain `EXPLAIN` normally only plans. Rollback does not necessarily reverse non-transactional side effects or sequence increments; use a test environment and a safe plan.
+7. The system may be **saturated by contention**; extra connections let more transactions pile onto lock waits, increasing p99. Shrink transaction scope/hot rows and analyze lock waits, usage, and throughput under load instead of reflexively enlarging the pool.
+8. **No.** It weakens durability and raises risk of inconsistent data after a crash. Preserve required ACID guarantees and optimize SQL, batching, or WAL/storage/hardware safely instead.
+9. The benchmark describes only a tiny sequential workload. Add representative dataset/tenant skew, read/write mix, concurrency/arrival rate, indexes, cache state, network/storage conditions, and correctness checks under contention.
+10. **Cannot be considered an overall improvement**: slow requests timed out, artificially making the successful-request distribution look better. Report both latency and error/timeout rates against SLOs; prohibit trading correctness/availability for p95 numbers.
+11. **No.** The query may be scanning huge numbers of pages in RAM and discarding nearly everything. Inspect rows removed by filter, estimated vs. actual rows, scan type, joins, sorts, page counts, and suitable indexes.
+12. `N ≈ 50 × 0.4 = 20` work items in the system. Do not conclude 20 JDBC connections are needed if requests wait on HTTP, queue, or hold connections for only a fraction of the time; you need **connection hold time** and acquisition rate.
 
-## 14. Checklist đo và tối ưu persistence trong ứng dụng Java
+## 14. Checklist for Measuring and Optimizing Persistence in Java Applications
 
-- [ ] Xác định **workload nghiệp vụ**, SLO và phạm vi request/transaction cần đo.
-- [ ] Phân biệt thời gian end-to-end, pool acquire, query/fetch, mapping và commit.
-- [ ] Dùng `System.nanoTime()` hoặc timer thích hợp đo duration; dùng timestamp tường cho correlation, không tính khoảng thời gian bằng đồng hồ dễ bị chỉnh.
-- [ ] Theo dõi **p50/p95/p99/histogram cùng throughput, errors và timeout**, không chỉ trung bình.
-- [ ] Ghi đúng đơn vị `requests/s`, `queries/s`, `transactions/s`, `bytes/s`; tách offered load khỏi completed throughput.
-- [ ] Không lấy trung bình percentile của nhiều instance; dùng histogram đủ mẫu và định nghĩa cửa sổ đo.
-- [ ] Theo dõi CPU, GC, heap/direct memory, thread queue, pool active/idle/pending và thời gian giữ connection.
-- [ ] Quan sát DB CPU, buffer reads/hits, disk I/O, temp files, WAL/commit, lock wait và tuổi transaction.
-- [ ] Đọc counter PostgreSQL bằng **delta theo thời gian**, chú ý reset và phiên bản view/extension.
-- [ ] Khi xem plan, hiểu `EXPLAIN ANALYZE` thực thi SQL; tránh DML có side effect trên production.
-- [ ] Không gắn ID riêng tư, SQL literal hay exception message làm metric tags/traces công khai.
-- [ ] Benchmark với dữ liệu, phân phối, kích thước result set, tải, cache và cấu hình durability/transaction đại diện.
-- [ ] Có warm-up, steady-state, nhiều lần đo và kiểm soát coordinated omission.
-- [ ] Kiểm tra **bất biến, tính đúng đắn, timeout và error rate** sau mọi thay đổi hiệu năng.
-- [ ] Chọn tối ưu theo điểm nghẽn đã đo; cân nhắc chi phí index, WAL, lock, connection và cache.
-- [ ] Không tăng pool, tắt durability hay bỏ constraint như một cách che triệu chứng.
-- [ ] Ghi lại baseline, giả thuyết, thay đổi, kết quả trước/sau và giới hạn của phép đo.
+- [ ] Define **business workload**, SLOs, and the request/transaction scope to measure.
+- [ ] Separate end-to-end, pool acquire, query/fetch, mapping, and commit durations.
+- [ ] Use `System.nanoTime()` or an appropriate timer for durations; use wall-clock timestamps for correlation, not adjusted clocks for elapsed intervals.
+- [ ] Track **p50/p95/p99/histograms alongside throughput, errors, and timeouts**, not just averages.
+- [ ] Specify exact units `requests/s`, `queries/s`, `transactions/s`, `bytes/s`; separate offered load from completed throughput.
+- [ ] Never average percentiles across instances; use properly sampled histograms and defined measurement windows.
+- [ ] Monitor CPU, GC, heap/direct memory, thread queues, pool active/idle/pending, and connection hold time.
+- [ ] Observe DB CPU, buffer reads/hits, disk I/O, temp files, WAL/commit, lock waits, and transaction age.
+- [ ] Read PostgreSQL counters using **time-window deltas**, accounting for resets and view/extension versions.
+- [ ] When inspecting plans, remember `EXPLAIN ANALYZE` executes SQL; avoid side-effecting DML in production.
+- [ ] Never put private IDs, SQL literals, or exception messages into public metric tags/traces.
+- [ ] Benchmark with representative data, distributions, result set sizes, load, cache state, and durability/transaction settings.
+- [ ] Include warm-up, steady-state, repeated runs, and control for coordinated omission.
+- [ ] Verify **invariants, correctness, timeouts, and error rates** after every performance change.
+- [ ] Target optimizations at measured bottlenecks; weigh index, WAL, lock, connection, and cache costs.
+- [ ] Do not enlarge pools, disable durability, or drop constraints merely to mask symptoms.
+- [ ] Document baseline, hypothesis, change, before/after results, and measurement limitations.
 
-**Ghi nhớ:** Đo hiệu năng persistence phải nối **độ trễ mà người dùng trải nghiệm**, **thông lượng công việc được hoàn tất** và **tài nguyên thực sự bận hoặc đang chờ**. Một SQL nhanh chưa chắc làm API nhanh; CPU thấp chưa chắc database không nghẽn; cache hit cao chưa chắc truy vấn hiệu quả. Trong Java, kết hợp timer/trace, connection-pool metrics và thống kê PostgreSQL trên workload đại diện để tìm nguyên nhân, rồi kiểm chứng tối ưu **mà không làm yếu giao dịch, độ bền, phân quyền hoặc tính toàn vẹn dữ liệu**.
+**Takeaway:** Measuring persistence performance must connect **user-experienced latency**, **completed work throughput**, and **resources actually busy or waiting**. A fast SQL statement does not guarantee a fast API; low CPU does not mean the database is unblocked; a high cache hit ratio does not prove a query is efficient. In Java, combine timers/traces, connection-pool metrics, and PostgreSQL statistics on representative workloads to find root causes, then verify optimizations **without weakening transactions, durability, authorization, or data integrity**.

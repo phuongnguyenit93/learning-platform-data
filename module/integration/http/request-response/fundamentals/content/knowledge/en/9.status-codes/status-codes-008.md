@@ -1,16 +1,16 @@
-# 400, 413, 414, 415 và 422: phân biệt lỗi đầu vào và nội dung
+# 400, 413, 414, 415, and 422: Distinguishing Input and Content Errors
 
-Khi một HTTP request không được chấp nhận, server có thể phản hồi bằng nhiều mã thuộc nhóm **`4xx (Client Error)`**. Năm mã rất dễ bị dùng lẫn là **`400 Bad Request`**, **`413 Content Too Large`**, **`414 URI Too Long`**, **`415 Unsupported Media Type`** và **`422 Unprocessable Content`**. Cả năm đều cho biết request hiện tại không được xử lý theo cách client mong muốn, nhưng **nguyên nhân và hướng sửa khác nhau**.
+When an HTTP request is rejected, the server can respond with several codes in the **`4xx (Client Error)`** class. Five codes that are very easy to mix up are **`400 Bad Request`**, **`413 Content Too Large`**, **`414 URI Too Long`**, **`415 Unsupported Media Type`**, and **`422 Unprocessable Content`**. All five indicate that the current request cannot be processed as the client wanted, yet **the cause and remediation differ**.
 
-Ví dụ, cùng là gửi một request tạo đơn hàng: JSON **hỏng cú pháp** thường dẫn đến `400`; body **vượt giới hạn kích thước** phù hợp với `413`; URL có query string **quá dài** phù hợp với `414`; body dùng **media type không được hỗ trợ** phù hợp với `415`; JSON hợp lệ nhưng yêu cầu số lượng âm hoặc ngày bắt đầu sau ngày kết thúc có thể phù hợp với `422`.
+For example, when sending a request to create an order: **malformed JSON syntax** typically yields `400`; a body **exceeding the size limit** fits `413`; a URL with an **overly long query string** fits `414`; a body using an **unsupported media type** fits `415`; valid JSON requesting a negative quantity or an end date earlier than the start date can fit `422`.
 
-Bài thuộc chương **Mã trạng thái** của mô-đun kiến thức nền tảng HTTP request–response. Khi chọn và phân tích status code, hãy quan sát đầy đủ **URL, method, request headers, request body, response headers, response body, phiên bản HTTP và kết nối**; đừng chỉ đọc nội dung JSON trong response lỗi.
+This article belongs to the **Status Codes** chapter of HTTP request–response fundamentals. When selecting and analyzing status codes, inspect the full **URL, method, request headers, request body, response headers, response body, HTTP version, and connection**; do not read only the JSON inside the error response.
 
-> **Nguyên tắc:** Status code nên nói **phần nào của request cần được sửa**. `400` dành cho request không hợp lệ ở mức tổng quát/cú pháp; `413` xét **kích thước nội dung request**; `414` xét **độ dài URI**; `415` xét **định dạng nội dung gửi đến**; `422` xét **chỉ dẫn trong nội dung đã hiểu được nhưng không thể thực hiện**.
+> **Principle:** The status code should tell you **which part of the request needs fixing**. `400` covers requests invalid at a general/syntax level; `413` checks **request content size**; `414` checks **URI length**; `415` checks the **incoming content format**; `422` checks **instructions inside understood content that cannot be executed**.
 
-## 1. Nhìn tổng thể: năm lỗi nằm ở đâu trong request?
+## 1. Big Picture: Where Do These Five Errors Live in a Request?
 
-Xem một HTTP/1.1 request mẫu:
+Look at a sample HTTP/1.1 request:
 
 ```http
 POST /api/orders?source=website HTTP/1.1
@@ -22,38 +22,38 @@ Content-Length: 44
 {"productId":42,"quantity":2,"coupon":"NEW"}
 ```
 
-Các lớp cần đọc:
+Layers to inspect:
 
-| Phần của request | Ví dụ | Dạng lỗi liên quan |
+| Part of the Request | Example | Related Error Type |
 |---|---|---|
-| **Request line / URI** | `POST /api/orders?source=website HTTP/1.1` | URI quá dài có thể dẫn đến **`414`**; cú pháp request line không hợp lệ có thể dẫn đến **`400`** |
-| **Headers mô tả body** | `Content-Type: application/json` | Media type không được hỗ trợ có thể dẫn đến **`415`** |
-| **Content coding** | `Content-Encoding: gzip` nếu có | Content coding mà server không hỗ trợ có thể dẫn đến **`415`** |
-| **Độ lớn body** | `Content-Length` và số byte thực nhận | Vượt giới hạn server chấp nhận có thể dẫn đến **`413`** |
-| **Cú pháp body** | JSON có dấu ngoặc, dấu phẩy, kiểu chuỗi đúng | Body hỏng cú pháp có thể dẫn đến **`400`** |
-| **Ý nghĩa/chỉ dẫn trong body** | `quantity: 2`, các quy tắc ngày tháng | Cú pháp đúng nhưng chỉ dẫn không xử lý được có thể dẫn đến **`422`** |
+| **Request line / URI** | `POST /api/orders?source=website HTTP/1.1` | Overly long URI can lead to **`414`**; invalid request-line syntax can lead to **`400`** |
+| **Body-describing headers** | `Content-Type: application/json` | Unsupported media type can lead to **`415`** |
+| **Content coding** | `Content-Encoding: gzip` if present | Content coding unsupported by the server can lead to **`415`** |
+| **Body size** | `Content-Length` and actual received bytes | Exceeding server limits can lead to **`413`** |
+| **Body syntax** | JSON with valid braces, commas, string types | Syntactically broken body can lead to **`400`** |
+| **Meaning/instructions inside body** | `quantity: 2`, date rules | Valid syntax with unprocessable instructions can lead to **`422`** |
 
-Tóm tắt ngắn:
+Quick summary:
 
-| Mã | Tên chuẩn hiện hành | Câu hỏi để nhận diện | Hành động client thường cần |
+| Code | Current Standard Name | Question to Identify | Typical Client Action Needed |
 |---|---|---|---|
-| **`400`** | Bad Request | Request có sai cú pháp, framing hoặc cấu trúc khiến server không thể/không muốn xử lý không? | Sửa request theo thông tin lỗi |
-| **`413`** | Content Too Large | Nội dung gửi lên có lớn hơn giới hạn server cho phép không? | Giảm kích thước, chia nhỏ khi API hỗ trợ |
-| **`414`** | URI Too Long | URI đích/request-target có dài quá giới hạn server không? | Rút ngắn URL/query hoặc thiết kế endpoint khác |
-| **`415`** | Unsupported Media Type | Media type hoặc content coding của nội dung gửi lên có được hỗ trợ không? | Chỉnh `Content-Type`/encoding và cách serialize |
-| **`422`** | Unprocessable Content | Nội dung có media type đã hiểu, cú pháp hợp lệ, nhưng chỉ dẫn bên trong không thể xử lý không? | Sửa dữ liệu hoặc điều kiện nghiệp vụ được báo |
+| **`400`** | Bad Request | Does the request have syntax, framing, or structural errors making the server unable/unwilling to process it? | Fix the request per error details |
+| **`413`** | Content Too Large | Is the uploaded content larger than the server allows? | Reduce size, or split if supported by the API |
+| **`414`** | URI Too Long | Is the target URI/request-target longer than the server's limit? | Shorten URL/query or use a different endpoint design |
+| **`415`** | Unsupported Media Type | Are the media type or content coding of the incoming payload supported? | Fix `Content-Type`/encoding and serialization |
+| **`422`** | Unprocessable Content | Does the content have an understood media type and valid syntax, yet its instructions cannot be processed? | Fix business data or conditions reported |
 
-Tên `413 Content Too Large` và `422 Unprocessable Content` là cách gọi trong **RFC 9110**. Một số tài liệu, framework hoặc reason phrase cũ vẫn dùng `413 Payload Too Large` và `422 Unprocessable Entity`; mã số và ý nghĩa chuẩn là phần cần dựa vào khi viết client.
+The names `413 Content Too Large` and `422 Unprocessable Content` are the terminology in **RFC 9110**. Older docs, frameworks, or reason phrases may still say `413 Payload Too Large` and `422 Unprocessable Entity`; the numeric codes and standard semantics are what client code should rely on.
 
-## 2. `400 Bad Request`: request không hợp lệ ở mức cú pháp hoặc cấu trúc
+## 2. `400 Bad Request`: Request Invalid at the Syntax or Structural Level
 
-`400 Bad Request` cho biết server **không thể hoặc không muốn xử lý** request vì nhận thấy vấn đề được coi là lỗi client. Theo HTTP Semantics, ví dụ gồm **cú pháp request không hợp lệ, framing thông điệp không hợp lệ hoặc định tuyến request dễ gây hiểu nhầm**.
+`400 Bad Request` indicates the server **cannot or will not process** the request due to something perceived to be a client error. Per HTTP Semantics, examples include **malformed request syntax, invalid request message framing, or deceptive request routing**.
 
-Trong ứng dụng API, `400` cũng thường được dùng khi server không phân tích được body JSON hoặc request parameters theo hợp đồng. Tuy nhiên, `400` là mã **khá tổng quát**; nếu vấn đề cụ thể là kích thước, độ dài URI hay media type, thường có mã chuyên biệt rõ hơn.
+In API applications, `400` is also commonly returned when the server fails to parse a JSON body or request parameters against the contract. However, `400` is a **fairly broad** code; when the exact issue is payload size, URI length, or media type, a more specialized code is usually clearer.
 
-### Ví dụ 1: JSON sai cú pháp
+### Example 1: Malformed JSON Syntax
 
-Client gửi body JSON thiếu dấu phẩy:
+The client sends a JSON body missing a comma:
 
 ```http
 POST /api/orders HTTP/1.1
@@ -63,7 +63,7 @@ Content-Type: application/json
 {"productId":42 "quantity":2}
 ```
 
-Phần `{"productId":42 "quantity":2}` **không phải JSON hợp lệ**. Server có thể trả:
+`{"productId":42 "quantity":2}` is **not valid JSON**. The server can return:
 
 ```http
 HTTP/1.1 400 Bad Request
@@ -74,27 +74,27 @@ Cache-Control: no-store
   "type": "https://api.example.test/problems/malformed-json",
   "title": "Malformed JSON",
   "status": 400,
-  "detail": "Thiếu dấu phân cách giữa các thuộc tính JSON."
+  "detail": "Missing separator between JSON properties."
 }
 ```
 
-Client phải **sửa cách serialize** body, chẳng hạn dùng một JSON serializer thay vì nối chuỗi JSON thủ công. Việc gửi lại **nguyên request lỗi** không giải quyết được nguyên nhân.
+The client must **fix how it serializes** the body, such as using a proper JSON serializer instead of manual string concatenation. Resending the **exact same broken request** will not fix the root cause.
 
-### Ví dụ 2: Request có framing không hợp lệ
+### Example 2: Request with Invalid Framing
 
-Với HTTP/1.1, framing xác định ranh giới thông điệp và body. Các tổ hợp header không nhất quán hoặc request line hỏng có thể bị server **từ chối bằng `400`**, đồng thời đóng kết nối nếu cần bảo đảm an toàn. Không phải mọi lỗi framing đều tạo được response `400`: khi server không thể phân tích đủ thông điệp hoặc kết nối đã hỏng, client có thể **không nhận được HTTP status nào**.
+In HTTP/1.1, framing defines message and body boundaries. Inconsistent header combinations or malformed request lines can be **rejected by the server with `400`**, closing the connection as well to stay safe. Not every framing error produces a `400` response: when the server cannot parse enough of the message or the connection is already broken, the client may **receive no HTTP status at all**.
 
-Trong HTTP/2 và HTTP/3, framing nằm trong các frame và stream của giao thức; một lỗi ở tầng giao thức có thể dẫn đến stream reset hoặc connection error **mà không có `400`**. Do đó, không nên quy mọi lỗi truyền tải thành `400`.
+In HTTP/2 and HTTP/3, framing happens inside protocol frames and streams; a protocol-layer error can trigger a stream reset or connection error **without any `400`**. Hence, do not equate all transport errors with `400`.
 
-### `400` có bắt buộc cho mọi dữ liệu nghiệp vụ sai không?
+### Must `400` Be Used for All Invalid Business Data?
 
-Không. Nhiều API dùng `400` cho cả lỗi dữ liệu hợp lệ về cú pháp nhưng thiếu hoặc sai trường; những API khác chọn `422` để phân biệt mức độ “đã hiểu cú pháp nhưng không thực hiện được chỉ dẫn”. **HTTP không quy định một phép ánh xạ duy nhất cho mọi quy tắc validation của từng ứng dụng**. Điều quan trọng là API phải mô tả nhất quán cách phân loại và không để client đoán sai nguồn lỗi.
+No. Many APIs use `400` even for syntactically valid payloads with missing or invalid fields; others choose `422` to distinguish "syntax understood, instructions unprocessable." **HTTP does not mandate a single mapping for every application validation rule**. What matters is that the API documents its classification consistently so clients do not misidentify error sources.
 
-## 3. `413 Content Too Large`: nội dung request vượt giới hạn
+## 3. `413 Content Too Large`: Request Content Exceeds Limit
 
-`413` nghĩa là server từ chối xử lý vì **request content lớn hơn mức server sẵn sàng hoặc có khả năng xử lý**. Vấn đề chính là **kích thước nội dung gửi lên**, không phải số ký tự của URL và cũng không nhất thiết là tính hợp lệ của JSON.
+`413` means the server refuses to process a request because the **request content is larger than the server is willing or able to process**. The primary issue is the **size of the sent content**, not the character count of the URL and not necessarily JSON validity.
 
-Ví dụ server cho phép upload tối đa **10 MiB** nhưng client gửi tệp **25 MiB**:
+Suppose the server allows uploads up to **10 MiB**, and the client sends a **25 MiB** file:
 
 ```http
 POST /api/uploads HTTP/1.1
@@ -102,10 +102,10 @@ Host: files.example.test
 Content-Type: application/octet-stream
 Content-Length: 26214400
 
-[25 MiB dữ liệu nhị phân — lược bỏ trong ví dụ]
+[25 MiB of binary data — omitted in example]
 ```
 
-Server có thể phản hồi:
+The server can respond:
 
 ```http
 HTTP/1.1 413 Content Too Large
@@ -116,20 +116,20 @@ Cache-Control: no-store
   "type": "https://files.example.test/problems/upload-too-large",
   "title": "Upload exceeds the allowed size",
   "status": 413,
-  "detail": "Giới hạn mỗi tệp là 10 MiB.",
+  "detail": "Maximum size per file is 10 MiB.",
   "maxBytes": 10485760
 }
 ```
 
-`maxBytes` là một **trường mở rộng do API minh họa quy định**, không phải field bắt buộc của HTTP hoặc RFC 9457. Thực tế các giới hạn có thể áp dụng cho **toàn bộ request content**, từng tệp trong multipart, dữ liệu sau giải nén hoặc một tổ hợp các tiêu chí theo cấu hình hệ thống; client cần đọc **hợp đồng endpoint** thay vì giả định chỉ có một giới hạn.
+`maxBytes` is an **extension field defined by this illustrative API**, not a mandatory HTTP or RFC 9457 field. In practice, limits may apply to **total request content**, individual files in multipart uploads, decompressed payload size, or a combination per system config; clients must consult the **endpoint contract** rather than assuming a single global cap.
 
-### Server phát hiện quá lớn ở thời điểm nào?
+### When Does the Server Detect Oversized Payloads?
 
-- Nếu nhận được `Content-Length` và giới hạn được kiểm tra sớm, server có thể phát hiện ngay từ headers.
-- Với request truyền theo luồng hoặc khi không biết độ dài trước, server có thể phải **đọc một phần nội dung** rồi mới biết đã vượt ngưỡng.
-- Server có thể **đóng kết nối** hoặc dừng đọc dữ liệu tiếp nhằm tránh tiêu tốn tài nguyên; việc đóng kết nối là khả năng được HTTP cho phép trong tình huống này, không phải lúc nào cũng bắt buộc.
+- If `Content-Length` is present and limits are checked early, the server can detect it from headers alone.
+- For streamed requests or unknown lengths, the server may have to **read part of the content** before discovering the threshold was crossed.
+- The server may **close the connection** or stop reading further data to conserve resources; closing the connection is permitted by HTTP here, though not always mandatory.
 
-Một request HTTP/1.1 có `Expect: 100-continue` có thể giúp giảm việc upload body không cần thiết:
+An HTTP/1.1 request with `Expect: 100-continue` can help avoid unnecessary body uploads:
 
 ```http
 POST /api/uploads HTTP/1.1
@@ -140,11 +140,11 @@ Expect: 100-continue
 
 ```
 
-Nếu đã biết quá giới hạn, server có thể trả **response cuối `413` ngay**, thay vì gửi `100 Continue`. Tuy nhiên, client có thể bắt đầu gửi body sau thời gian chờ, nên không được coi `Expect` là cam kết chắc chắn rằng **chưa truyền byte nào**.
+If it already sees the limit is exceeded, the server can return a **final `413` response immediately**, instead of `100 Continue`. However, clients can begin transmitting the body after a timeout, so never treat `Expect` as a strict guarantee that **zero bytes were sent**.
 
-### Có nên retry sau `413`?
+### Should You Retry After `413`?
 
-**Không retry mù quáng cùng một body quá lớn.** Nếu giới hạn mang tính tạm thời, server **nên** gửi `Retry-After` theo HTTP Semantics:
+**Do not blindly retry the same oversized body.** If the limit is temporary, the server **should** send `Retry-After` per HTTP Semantics:
 
 ```http
 HTTP/1.1 413 Content Too Large
@@ -153,13 +153,13 @@ Content-Length: 0
 
 ```
 
-`Retry-After: 120` là hướng dẫn chờ **120 giây** trước khi thử lại, **không bảo đảm** request không thay đổi sẽ thành công. Nếu giới hạn cố định, cần giảm kích thước, nén theo cơ chế được server hỗ trợ, hoặc dùng **upload nhiều phần/chunked upload theo hợp đồng ứng dụng**. Chỉ chia body thành nhiều request nếu API thiết kế rõ việc ghép các phần; **HTTP transfer coding `chunked` tự nó không giúp vượt giới hạn nội dung**.
+`Retry-After: 120` advises waiting **120 seconds** before retrying; it **does not guarantee** the unchanged request will succeed. If the limit is permanent, reduce payload size, apply server-supported compression, or use **multipart/chunked uploads per the application contract**. Only split the body across multiple requests if the API explicitly defines reassembly; **HTTP `chunked` transfer coding by itself does not bypass content size limits**.
 
-## 4. `414 URI Too Long`: địa chỉ đích dài quá mức
+## 4. `414 URI Too Long`: Target Address Too Long
 
-`414` xảy ra khi server từ chối phục vụ vì **request-target/URI dài hơn mức server sẵn sàng diễn giải**. Vấn đề nằm ở **đường dẫn, query string hoặc thành phần địa chỉ đích**, không phải kích thước body.
+`414` occurs when the server refuses to service the request because the **request-target/URI is longer than the server is willing to interpret**. The problem lies in the **path, query string, or target address components**, not the body size.
 
-Ví dụ một ứng dụng nhét danh sách hàng nghìn ID vào query:
+For example, an application packs thousands of IDs into the query string:
 
 ```http
 GET /api/products?ids=1,2,3,4,5,...,99999 HTTP/1.1
@@ -167,43 +167,43 @@ Host: api.example.test
 
 ```
 
-Đây là ví dụ viết tắt; khi URI thực tế vượt giới hạn của server/proxy, có thể nhận:
+This is a shorthand example; when an actual URI exceeds the server/proxy limit, you may receive:
 
 ```http
 HTTP/1.1 414 URI Too Long
 Content-Type: application/problem+json
 
-{"title":"URI too long","status":414,"detail":"Query vượt giới hạn cho phép."}
+{"title":"URI too long","status":414,"detail":"Query exceeds the allowed limit."}
 ```
 
-Không có **một số byte tối đa của URL áp dụng cho tất cả server/client** được `414` ấn định. Giới hạn thực tế có thể đến từ browser, reverse proxy, CDN, gateway, ứng dụng hoặc máy chủ HTTP.
+There is no **universal maximum URL byte count across all servers/clients** imposed by `414`. Practical limits can come from browsers, reverse proxies, CDNs, gateways, applications, or HTTP servers.
 
-### Những nguyên nhân dễ gặp
+### Common Causes
 
-1. Ghép quá nhiều tham số tìm kiếm hoặc bộ lọc vào `GET` query.
-2. Đưa dữ liệu JSON dài vào URL thay vì body khi API thiết kế cho dữ liệu đó.
-3. Một lỗi redirect khiến URI đích tự nối thêm chuỗi qua nhiều lượt, ví dụ liên tục thêm tham số `next`.
-4. URI bị tạo sai vì lặp prefix/path hoặc encode sai.
+1. Packing too many search parameters or filters into a `GET` query.
+2. Putting large JSON payloads in the URL instead of the body when an API is designed for body payloads.
+3. A redirect bug repeatedly appending parameters across hops, such as chaining `next` parameters.
+4. Malformed URI construction from repeated path prefixes or improper encoding.
 
-Giải pháp tùy hợp đồng API: rút gọn bộ lọc, dùng ID tham chiếu đến tập điều kiện đã lưu, chia yêu cầu hoặc thiết kế một endpoint **`POST` tìm kiếm với JSON body** nếu cần payload phức tạp. Chuyển từ `GET` sang `POST` **thay đổi ngữ nghĩa method, cache và tính an toàn của request**; không nên chỉ đổi method trên client khi server không có endpoint tương ứng.
+Solutions depend on the API contract: shorten filters, pass a reference ID to a saved query set, split requests, or design a **`POST` search endpoint with a JSON body** when complex payloads are needed. Switching from `GET` to `POST` **changes method semantics, caching, and request safety**; never just switch the client method when the server has no matching endpoint.
 
-### Phân biệt `414` với `413` và `431`
+### Distinguishing `414` from `413` and `431`
 
-| Vấn đề | Mã nên cân nhắc | Ví dụ |
+| Issue | Code to Consider | Example |
 |---|---|---|
-| **URI đích quá dài** | **`414 URI Too Long`** | `/search?q=...` có query quá dài |
-| **Request content quá lớn** | **`413 Content Too Large`** | Body upload tệp 25 MiB khi giới hạn 10 MiB |
-| **Request header fields quá lớn** | **`431 Request Header Fields Too Large`** | Cookie/header token lớn vượt giới hạn |
+| **Target URI too long** | **`414 URI Too Long`** | `/search?q=...` with an overly long query |
+| **Request content too large** | **`413 Content Too Large`** | 25 MiB file upload body when limit is 10 MiB |
+| **Request header fields too large** | **`431 Request Header Fields Too Large`** | Oversized cookies or token headers exceeding limit |
 
-Một request có thể đồng thời có query dài và body lớn; server/proxy có thể từ chối sớm tại lớp nó kiểm tra trước. Không có quy tắc chung rằng mọi server luôn kiểm tra `414` trước `413`.
+A request can simultaneously have a long query and a large body; a server/proxy can reject early at whichever check runs first. There is no universal rule that every server checks `414` before `413`.
 
-**Lưu ý cache:** `414` là một trong các status có thể được cache theo **heuristic freshness** khi quy tắc HTTP caching cho phép, dù nhiều phản hồi lỗi thực tế có cấu hình không lưu. Khi thay đổi giới hạn URL hoặc thiết kế lại endpoint, hãy xét đến cache/proxy nếu response `414` được lưu.
+**Caching note:** `414` is among the status codes cacheable under **heuristic freshness** when HTTP caching rules allow, though many real-world error responses disable caching. If you raise URL limits or redesign endpoints, account for caches/proxies if `414` responses were stored.
 
-## 5. `415 Unsupported Media Type`: định dạng nội dung không được hỗ trợ
+## 5. `415 Unsupported Media Type`: Unsupported Content Format
 
-`415` chỉ ra server từ chối vì **nội dung request** có định dạng hoặc mã hóa không được hỗ trợ cho tài nguyên/phương thức đó. Nguyên nhân thường được xác định qua `Content-Type` hoặc `Content-Encoding`, đôi khi qua kiểm tra trực tiếp dữ liệu.
+`415` indicates the server refuses the request because the **request content** uses a format or encoding unsupported for that resource/method. The cause is typically identified via `Content-Type` or `Content-Encoding`, or sometimes by direct inspection of the data.
 
-### Ví dụ 1: API chỉ nhận JSON nhưng client gửi văn bản thuần
+### Example 1: API Expects JSON, Client Sends Plain Text
 
 ```http
 POST /api/orders HTTP/1.1
@@ -213,7 +213,7 @@ Content-Type: text/plain
 productId=42&quantity=2
 ```
 
-Nếu endpoint yêu cầu `application/json` và không hỗ trợ `text/plain`, server có thể trả:
+If the endpoint requires `application/json` and does not support `text/plain`, the server can return:
 
 ```http
 HTTP/1.1 415 Unsupported Media Type
@@ -223,13 +223,13 @@ Cache-Control: no-store
 {
   "title": "Unsupported Media Type",
   "status": 415,
-  "detail": "Endpoint này yêu cầu Content-Type: application/json."
+  "detail": "This endpoint requires Content-Type: application/json."
 }
 ```
 
-Client cần sửa **cả header lẫn dữ liệu thực gửi**, không chỉ gắn nhãn `application/json` cho nội dung vẫn ở dạng `productId=42&quantity=2`.
+The client must fix **both the header and the actual payload**, not merely slap an `application/json` label onto data still formatted as `productId=42&quantity=2`.
 
-Request đúng ví dụ:
+Example valid request:
 
 ```http
 POST /api/orders HTTP/1.1
@@ -240,9 +240,9 @@ Accept: application/json
 {"productId":42,"quantity":2}
 ```
 
-### Ví dụ 2: JSON hợp lệ nhưng content coding không được hỗ trợ
+### Example 2: Valid JSON, Unsupported Content Coding
 
-`Content-Type` mô tả **media type**, còn `Content-Encoding` mô tả **các phép mã hóa nội dung** đã được áp dụng:
+`Content-Type` describes the **media type**, while `Content-Encoding` describes the **content codings** applied to it:
 
 ```http
 POST /api/imports HTTP/1.1
@@ -250,33 +250,33 @@ Host: api.example.test
 Content-Type: application/json
 Content-Encoding: br
 
-[body JSON đã được nén bằng Brotli — lược bỏ]
+[JSON body compressed with Brotli — omitted]
 ```
 
-Nếu server chỉ hỗ trợ request content chưa nén hoặc `gzip`, nó có thể dùng `415` vì **content coding `br` không được hỗ trợ**, dù media type `application/json` là đúng. Theo HTTP Semantics, nếu nguyên nhân `415` là **unsupported content coding**, server **nên** kèm response header `Accept-Encoding` để chỉ ra các content coding nó chấp nhận cho request, nếu thích hợp.
+If the server only supports uncompressed or `gzip` request content, it can return `415` because **content coding `br` is unsupported**, even though `application/json` is right. Per HTTP Semantics, if the cause of `415` is an **unsupported content coding**, the server **should** include an `Accept-Encoding` response header listing acceptable request content codings, when appropriate.
 
-### `415` khác `406 Not Acceptable`
+### `415` vs. `406 Not Acceptable`
 
-Hai header trong request rất dễ nhầm:
+Two request headers that are very easy to confuse:
 
-| Header request | Nói về | Ví dụ và lỗi có thể gặp |
+| Request Header | Refers To | Example and Potential Error |
 |---|---|---|
-| **`Content-Type`** | **Body client gửi lên** có media type gì? | `text/plain` gửi tới endpoint chỉ nhận JSON → có thể **`415`** |
-| **`Content-Encoding`** | Body đã được content-code như thế nào? | Server không giải mã được content coding → có thể **`415`** |
-| **`Accept`** | Client **muốn nhận response** thuộc media type nào? | Chỉ chấp nhận `application/xml` trong khi server không có biểu diễn phù hợp → có thể **`406`** |
-| **`Accept-Encoding`** | Client **chấp nhận response content coding** nào? | Liên quan đàm phán content coding response, không tự xác định `415` của request |
+| **`Content-Type`** | What media type is the **body the client is sending**? | `text/plain` sent to a JSON-only endpoint → may yield **`415`** |
+| **`Content-Encoding`** | How was the sent body content-coded? | Server cannot decode the content coding → may yield **`415`** |
+| **`Accept`** | Which media type does the client **want in the response**? | Only accepts `application/xml` while server has no matching representation → may yield **`406`** |
+| **`Accept-Encoding`** | Which **response content coding** does the client accept? | Governs response content coding negotiation, does not itself trigger `415` for request payload |
 
-Nói cách khác: **`415` nhìn vào phía client gửi đến**, còn **`406` nhìn vào biểu diễn mà client muốn server trả lại**. Cả hai đều liên quan *content negotiation* nhưng không thay thế nhau.
+Put differently: **`415` inspects what the client sends in**, while **`406` inspects what representation the client wants back**. Both involve *content negotiation*, but they do not substitute for one another.
 
-### Thiếu `Content-Type` có tự động là `415`?
+### Does Missing `Content-Type` Automatically Mean `415`?
 
-Không phải mọi request thiếu `Content-Type` đều sai. Một `GET` thường không mang body và không cần `Content-Type`. Với `POST` có body, API có thể yêu cầu media type rõ ràng; khi không thể xác định hoặc không chấp nhận media type, `415` có thể phù hợp. Cần xem **quy ước endpoint, nội dung thực tế và khả năng hỗ trợ của server**.
+Not every request without `Content-Type` is wrong. A `GET` usually carries no body and needs no `Content-Type`. For a `POST` with a body, an API may require an explicit media type; if the media type cannot be determined or is not accepted, `415` can be appropriate. Always check **endpoint conventions, actual payload, and server support**.
 
-## 6. `422 Unprocessable Content`: cú pháp đúng nhưng chỉ dẫn không thực hiện được
+## 6. `422 Unprocessable Content`: Valid Syntax, Unprocessable Instructions
 
-`422` chỉ ra rằng server **hiểu media type của request content**, và **cú pháp của content là đúng**, nhưng vẫn **không thể xử lý các chỉ dẫn được chứa trong content**. Ví dụ điển hình là dữ liệu có cấu trúc hợp lệ nhưng vi phạm ràng buộc nghiệp vụ khiến thao tác được yêu cầu không thể thực hiện.
+`422` indicates that the server **understands the media type of the request content**, and the **syntax of the content is correct**, yet it **cannot process the instructions contained within it**. A classic example is structurally valid data violating business rules so the requested operation cannot be carried out.
 
-### Ví dụ: JSON hợp lệ, nhưng số lượng không hợp lệ
+### Example: Valid JSON, Invalid Quantity
 
 ```http
 POST /api/orders HTTP/1.1
@@ -287,7 +287,7 @@ Accept: application/problem+json
 {"productId":42,"quantity":-3}
 ```
 
-Body trên **là JSON hợp lệ**: server parse được và hiểu thuộc tính `quantity`. Tuy nhiên, API quy định số lượng sản phẩm phải dương; tạo một đơn hàng có số lượng `-3` không thể thực hiện theo quy tắc nghiệp vụ. Server có thể phản hồi:
+The body above **is valid JSON**: the server parses it and understands `quantity`. However, the API requires product quantities to be positive; creating an order with quantity `-3` violates business logic. The server can respond:
 
 ```http
 HTTP/1.1 422 Unprocessable Content
@@ -298,76 +298,76 @@ Cache-Control: no-store
   "type": "https://api.example.test/problems/invalid-order",
   "title": "Unprocessable Content",
   "status": 422,
-  "detail": "Không thể tạo đơn hàng với dữ liệu được cung cấp.",
+  "detail": "Cannot create an order with the provided data.",
   "errors": [
-    {"field":"quantity","message":"Số lượng phải lớn hơn 0."}
+    {"field":"quantity","message":"Quantity must be greater than 0."}
   ]
 }
 ```
 
-`errors` và cấu trúc `field`/`message` là **các trường mở rộng do API minh họa lựa chọn**, không phải mẫu bắt buộc của mã `422`. Một API nên công bố hợp đồng để client biết cách hiển thị lỗi từng trường.
+`errors` and the `field`/`message` structure are **extension fields chosen by this illustrative API**, not a mandatory template for `422`. An API should publish its contract so clients know how to display per-field errors.
 
-### Thêm ví dụ về lỗi nội dung
+### More Examples of Content Errors
 
-| Request content có cú pháp hợp lệ | Lý do không xử lý được | Mã có thể phù hợp |
+| Syntactically Valid Request Content | Reason It Cannot Be Processed | Potentially Suitable Code |
 |---|---|---|
-| `{"startDate":"2026-12-31","endDate":"2026-01-01"}` | Khoảng ngày bị đảo ngược | `422` |
-| `{"quantity":0}` | Nghiệp vụ yêu cầu số lượng lớn hơn 0 | `422` |
-| `{"email":"khong-phai-email"}` | Định dạng giá trị trường không đạt quy tắc ứng dụng | `422` hoặc `400` theo hợp đồng validation |
-| `{"currency":"XYZ"}` | Mã tiền tệ không được nghiệp vụ chấp nhận | `422` nếu content hợp lệ về cú pháp và media type |
+| `{"startDate":"2026-12-31","endDate":"2026-01-01"}` | Reversed date range | `422` |
+| `{"quantity":0}` | Business rule requires quantity greater than 0 | `422` |
+| `{"email":"not-an-email"}` | Field value format fails application rule | `422` or `400` per validation contract |
+| `{"currency":"XYZ"}` | Currency code not accepted by business rules | `422` if content syntax and media type are valid |
 
-**`422` không phải lựa chọn bắt buộc cho mọi lỗi validation.** Nhiều framework/API trả `400` cho trường thiếu hoặc sai giá trị; những API khác dùng `422` để nêu rõ **request content đã parse được nhưng không thể xử lý**. Sự phân biệt mang tính thiết kế API, cần nhất quán và được tài liệu hóa.
+**`422` is not mandatory for every validation error.** Many frameworks/APIs return `400` for missing or invalid fields; others use `422` to highlight that **the request content parsed cleanly yet its instructions cannot be processed**. The choice is an API design convention that must be consistent and documented.
 
-### `422` khác `409 Conflict` và `412 Precondition Failed`
+### `422` vs. `409 Conflict` and `412 Precondition Failed`
 
-Không nên gom mọi lỗi nghiệp vụ vào `422`:
+Do not dump every business failure into `422`:
 
-- **`409 Conflict`:** Request xung đột với **trạng thái hiện tại của tài nguyên**, ví dụ tên tài nguyên đã có hoặc hai thao tác tranh chấp cùng trạng thái, theo cách API lựa chọn mô tả.
-- **`412 Precondition Failed`:** Tiền điều kiện HTTP do client gửi không được thỏa mãn, chẳng hạn `If-Match: "revision-2"` khi tài nguyên đã sang revision 3.
-- **`422 Unprocessable Content`:** Server hiểu media type và cú pháp của **request content**, nhưng **chỉ dẫn trong content không thể thực hiện**.
+- **`409 Conflict`:** The request conflicts with the **current state of the resource**, such as a duplicate resource name or two operations clashing over state, depending on how the API chooses to model it.
+- **`412 Precondition Failed`:** An HTTP precondition sent by the client failed, such as `If-Match: "revision-2"` when the resource is already at revision 3.
+- **`422 Unprocessable Content`:** The server understands the media type and syntax of the **request content**, yet **the instructions inside cannot be executed**.
 
-Ví dụ `PUT /profiles/7` gửi `If-Match` cũ thì `412` mô tả chính xác hơn một lỗi validation chung. Nếu body chứa `{"age":-10}` và không có xung đột trạng thái, `422` có thể là lựa chọn rõ ràng.
+For example, `PUT /profiles/7` sending a stale `If-Match` is more accurately described by `412` than a generic validation error. If the body contains `{"age":-10}` with no resource state conflict, `422` can be a clear fit.
 
-## 7. Quy trình xác định mã phù hợp
+## 7. Workflow for Determining the Right Code
 
-Khi server nhận request, nó có thể kiểm tra nhiều lớp. Dưới đây là **sơ đồ quyết định để học**, không phải yêu cầu bắt buộc rằng mọi server phải kiểm tra các điều kiện theo đúng thứ tự này:
+When a server receives a request, it may inspect multiple layers. Below is a **pedagogical decision chart**, not a strict requirement that every server evaluate checks in this exact order:
 
 ```mermaid
 flowchart TD
-    A[Nhận HTTP request] --> B{Request hoặc cú pháp thông điệp không hợp lệ?}
-    B -->|Có| C[400 Bad Request]
-    B -->|Không| D{URI dài vượt giới hạn?}
-    D -->|Có| E[414 URI Too Long]
-    D -->|Không| F{Request content quá lớn?}
-    F -->|Có| G[413 Content Too Large]
-    F -->|Không| H{Media type hoặc content coding không hỗ trợ?}
-    H -->|Có| I[415 Unsupported Media Type]
-    H -->|Không| J{Cú pháp content hợp lệ?}
-    J -->|Không| C
-    J -->|Có| K{Chỉ dẫn trong content không thể xử lý?}
-    K -->|Có| L[422 Unprocessable Content]
-    K -->|Không| M[Xét tiếp method, quyền, trạng thái tài nguyên và kết quả]
+    A[Receive HTTP request] --> B{Request or message syntax invalid?}
+    B -->|Yes| C[400 Bad Request]
+    B -->|No| D{URI exceeds length limit?}
+    D -->|Yes| E[414 URI Too Long]
+    D -->|No| F{Request content too large?}
+    F -->|Yes| G[413 Content Too Large]
+    F -->|No| H{Media type or content coding unsupported?}
+    H -->|Yes| I[415 Unsupported Media Type]
+    H -->|No| J{Content syntax valid?}
+    J -->|No| C
+    J -->|Yes| K{Instructions in content unprocessable?}
+    K -->|Yes| L[422 Unprocessable Content]
+    K -->|No| M[Evaluate method, permissions, resource state, and outcome]
 ```
 
-Trong thực tế, request có thể có **nhiều vấn đề cùng lúc**. Chẳng hạn một body vừa rất lớn vừa không phải JSON, gateway có thể phát hiện kích thước và trả `413` trước khi ứng dụng xem media type; ứng dụng khác kiểm tra `Content-Type` trước và trả `415`. Mã HTTP thực tế phản ánh **vấn đề khiến request bị từ chối theo quyết định của server**, không chứng minh request không còn lỗi khác.
+In practice, a request may have **multiple issues simultaneously**. For example, if a body is both huge and not JSON, a gateway might detect size and return `413` before the app inspects media type; another app might check `Content-Type` first and return `415`. The returned HTTP code reflects **the issue that triggered rejection per the server's evaluation**, not proof that no other errors exist.
 
-### Đặt năm request cạnh nhau
+### Comparing Five Requests Side by Side
 
-Giả sử endpoint `POST /api/orders` yêu cầu JSON, giới hạn body 1 MiB và URI dưới giới hạn của hệ thống:
+Suppose `POST /api/orders` expects JSON, limits bodies to 1 MiB, and enforces a URI limit:
 
-| Request minh họa | Lỗi chính | Mã mong đợi theo hợp đồng ví dụ |
+| Sample Request | Primary Error | Expected Code Under Example Contract |
 |---|---|---|
-| `Content-Type: application/json`, body `{"sku":"A" "quantity":2}` | Thiếu dấu phẩy JSON | **`400`** |
-| `Content-Type: application/json`, body hợp lệ nhưng dài 3 MiB | Content quá giới hạn 1 MiB | **`413`** |
-| `POST /api/orders?tracking=<chuỗi cực dài>` | URI vượt giới hạn | **`414`** |
-| `Content-Type: text/plain`, body `sku=A;quantity=2` | Media type không hỗ trợ | **`415`** |
-| `Content-Type: application/json`, body `{"sku":"A","quantity":-2}` | Chỉ dẫn không thỏa nghiệp vụ | **`422`** |
+| `Content-Type: application/json`, body `{"sku":"A" "quantity":2}` | Missing JSON comma | **`400`** |
+| `Content-Type: application/json`, valid body of 3 MiB | Content exceeds 1 MiB limit | **`413`** |
+| `POST /api/orders?tracking=<extremely-long-string>` | URI exceeds limit | **`414`** |
+| `Content-Type: text/plain`, body `sku=A;quantity=2` | Unsupported media type | **`415`** |
+| `Content-Type: application/json`, body `{"sku":"A","quantity":-2}` | Instructions violate business rules | **`422`** |
 
-Mỗi hàng giả định **chỉ có một nguyên nhân nổi bật** và endpoint áp dụng cách phân loại đã mô tả. Không có bảo đảm chung rằng mọi API sẽ dùng đúng những mã này cho mọi dữ liệu mẫu.
+Each row assumes **a single dominant error** and an endpoint following the stated classification. There is no universal guarantee that every API returns these exact codes for all sample inputs.
 
-## 8. Request line, headers, body và phiên bản HTTP
+## 8. Request Line, Headers, Body, and HTTP Versions
 
-Để debug mã lỗi, cần phân biệt phần nào của giao thức mang dữ liệu:
+To debug error codes, identify which protocol layer carries the data:
 
 ```http
 POST /api/orders?campaign=spring HTTP/1.1
@@ -379,20 +379,20 @@ Accept: application/json
 {"productId":42,"quantity":2}
 ```
 
-Trong **HTTP/1.1**, request line chứa method và request-target; headers nằm trước dòng trống; phần sau là body. `Content-Length` khi có phải nhất quán với framing thực tế. HTTP/1.1 còn có transfer coding `chunked` để truyền nội dung khi không xác định trước độ dài. **`chunked` là framing của truyền tải**, không biến một body quá giới hạn thành nội dung được server chấp nhận.
+In **HTTP/1.1**, the request line contains the method and request-target; headers precede the blank line; the body follows. `Content-Length`, when present, must align with actual framing. HTTP/1.1 also supports `chunked` transfer coding when total length is not known upfront. **`chunked` is transport framing**—it does not make an oversized body acceptable to the server.
 
-Trong **HTTP/2 và HTTP/3**:
+In **HTTP/2 and HTTP/3**:
 
-- Method và URI được biểu diễn qua các pseudo-headers như `:method`, `:scheme`, `:authority`, `:path`; không có request line dạng văn bản như HTTP/1.1.
-- Nội dung truyền trong các frame/stream của giao thức; không dùng transfer coding `chunked` của HTTP/1.1.
-- Mã trạng thái response được biểu diễn bằng `:status`, ví dụ giá trị `415`, thay vì nguyên văn `HTTP/1.1 415 Unsupported Media Type`.
-- **Ngữ nghĩa `400`, `413`, `414`, `415`, `422` vẫn được giữ**. Một số lỗi framing/header của HTTP/2/3 có thể là **lỗi stream hoặc connection** mà không có HTTP response.
+- Method and URI are represented via pseudo-headers such as `:method`, `:scheme`, `:authority`, and `:path`; there is no plain-text HTTP/1.1 request line.
+- Content flows over protocol frames/streams; HTTP/1.1 `chunked` transfer coding is not used.
+- Response status codes are conveyed via `:status`, such as value `415`, rather than literal `HTTP/1.1 415 Unsupported Media Type`.
+- **The semantics of `400`, `413`, `414`, `415`, and `422` are preserved.** Some HTTP/2/3 framing or header errors may trigger **stream or connection errors** without an HTTP response.
 
-Đường truyền còn có thể đi qua **CDN, reverse proxy, API gateway và ứng dụng**. Gateway có thể từ chối URL quá dài hoặc body quá lớn trước khi request chạm đến ứng dụng. Vì vậy khi debug, cần biết **thành phần nào thực sự phát response**.
+Traffic may also pass through a **CDN, reverse proxy, API gateway, and application**. A gateway can reject an overly long URL or oversized payload before the request ever hits the application. Therefore, when debugging, identify **which component actually generated the response**.
 
-### Content negotiation: nhìn cả chiều gửi và chiều nhận
+### Content Negotiation: Inspect Both Outbound and Inbound Directions
 
-Client có thể gửi:
+A client might send:
 
 ```http
 POST /api/orders HTTP/1.1
@@ -403,13 +403,13 @@ Accept: application/xml
 {"productId":42,"quantity":2}
 ```
 
-Nếu server nhận JSON nhưng không có biểu diễn XML cho response, vấn đề có thể là **`406 Not Acceptable`**, tùy chính sách content negotiation của server. **Không suy ra `415` chỉ vì `Accept` yêu cầu một media type server không cung cấp**. `415` liên quan đến **format/content coding request gửi lên**; `406` liên quan đến **format response client muốn nhận**.
+If the server accepts JSON input yet has no XML representation for the response, the issue may be **`406 Not Acceptable`**, depending on server content negotiation policy. **Do not infer `415` just because `Accept` asks for a media type the server cannot serve.** `415` concerns the **format/content coding of the inbound request**; `406` concerns the **format of the response the client wants**.
 
-## 9. Thiết kế response lỗi dễ xử lý với Problem Details
+## 9. Designing Actionable Error Responses with Problem Details
 
-Chỉ trả mã trạng thái là đúng về mặt tối thiểu trong nhiều tình huống, nhưng API thường hữu ích hơn khi kèm **thông tin lỗi có cấu trúc**. RFC 9457 định nghĩa media type **`application/problem+json`**, giúp client phân biệt các loại vấn đề và giải thích cho người dùng.
+Returning just the status code is minimally valid in many cases, yet APIs are far more helpful when they include **structured error info**. RFC 9457 defines the **`application/problem+json`** media type, helping clients distinguish error categories and explain them to users.
 
-Ví dụ trả lỗi `422`:
+Example returning `422`:
 
 ```http
 HTTP/1.1 422 Unprocessable Content
@@ -420,7 +420,7 @@ Cache-Control: no-store
   "type": "https://api.example.test/problems/invalid-order",
   "title": "Order data cannot be processed",
   "status": 422,
-  "detail": "Dữ liệu đơn hàng không thỏa quy tắc nghiệp vụ.",
+  "detail": "Order data does not satisfy business rules.",
   "instance": "/api/orders/requests/req-8f2",
   "errors": [
     {"field": "quantity", "code": "MUST_BE_POSITIVE"}
@@ -428,32 +428,32 @@ Cache-Control: no-store
 }
 ```
 
-Các thành phần:
+Components:
 
-| Field | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| `type` | URI nhận diện **loại vấn đề**; nếu ứng dụng dùng trang tài liệu, URI đó có thể dẫn đến mô tả cách xử lý |
-| `title` | Tiêu đề ngắn, tương đối ổn định cho loại vấn đề |
-| `status` | Mã HTTP mô tả vấn đề; nên nhất quán với status code trên response |
-| `detail` | Diễn giải trường hợp cụ thể cho người đọc |
-| `instance` | URI tham chiếu đến **lần xảy ra vấn đề**, nếu API cung cấp |
-| `errors` | Trường **mở rộng tùy API**, ví dụ danh sách lỗi validation |
+| `type` | URI identifying the **problem type**; if the app hosts docs, that URI may lead to remediation docs |
+| `title` | Short, relatively stable summary for the problem type |
+| `status` | HTTP code describing the problem; should match the response status code |
+| `detail` | Human-readable explanation for this specific occurrence |
+| `instance` | URI referencing the **specific occurrence**, if provided by the API |
+| `errors` | **API-specific extension field**, such as a list of validation errors |
 
-**Không bắt buộc mọi response `400`–`422` phải dùng Problem Details.** API có thể dùng một format lỗi khác theo hợp đồng. Nếu dùng Problem Details, tránh rò rỉ thông tin nhạy cảm như token, stack trace, đường dẫn hệ thống, thông tin tài khoản không được phép tiết lộ hoặc nội dung file upload.
+**Not every `400`–`422` response must use Problem Details.** APIs can use another documented error schema. If using Problem Details, avoid leaking sensitive information such as tokens, stack traces, internal filesystem paths, unauthorized account details, or uploaded file content.
 
-### Ví dụ thông điệp hữu ích theo từng mã
+### Examples of Useful Details per Code
 
-| Mã | Nội dung lỗi nên nêu | Hành động người dùng/client có thể thực hiện |
+| Code | Error Info to Include | Action User/Client Can Take |
 |---|---|---|
-| `400` | Vị trí hoặc nguyên nhân request không hợp lệ, nếu có thể công bố an toàn | Sửa cú pháp JSON/parameter/header |
-| `413` | Giới hạn kích thước và cách upload được hỗ trợ | Giảm dung lượng hoặc chọn cơ chế upload phù hợp |
-| `414` | Phần URI vượt giới hạn, nếu có thể nêu | Rút ngắn query hoặc dùng endpoint có body |
-| `415` | Danh sách request media types/content codings được hỗ trợ | Gửi lại đúng định dạng và encoding |
-| `422` | Các trường/chỉ dẫn không thỏa điều kiện nghiệp vụ | Sửa giá trị, quy tắc ngày tháng hoặc dữ liệu |
+| `400` | Location or cause of malformed request, if safe to disclose | Fix JSON/parameter/header syntax |
+| `413` | Size limit and supported upload methods | Shrink payload or pick an appropriate upload mechanism |
+| `414` | Which URI component exceeded limits, if shareable | Shorten query or switch to an endpoint with a body |
+| `415` | Supported request media types/content codings | Resend in a valid format and encoding |
+| `422` | Fields/instructions failing business constraints | Fix values, date ranges, or data |
 
-## 10. Viết client xử lý từng lỗi theo nguyên nhân
+## 10. Writing Client Code That Handles Each Error by Cause
 
-Với browser `fetch()`, **nhận HTTP `4xx` không tự khiến Promise bị reject**. Code nên kiểm tra `response.ok` hoặc `response.status`, rồi xử lý lỗi cụ thể. Promise thường reject khi không thể nhận response có thể sử dụng được, chẳng hạn sự cố mạng hoặc chính sách CORS.
+With browser `fetch()`, **receiving HTTP `4xx` does not automatically reject the Promise**. Code must check `response.ok` or `response.status` and handle each error specifically. Promises generally reject when no usable response arrives, such as network failures or CORS blocks.
 
 ```js
 async function createOrder(order) {
@@ -469,43 +469,43 @@ async function createOrder(order) {
       body: JSON.stringify(order)
     });
   } catch (networkError) {
-    throw new Error('Không nhận được HTTP response: ' + networkError.message);
+    throw new Error('Did not receive an HTTP response: ' + networkError.message);
   }
 
   const contentType = response.headers.get('Content-Type') || '';
   let details = null;
 
-  // API ví dụ có thể trả JSON lỗi, nhưng vẫn cho phép body rỗng.
+  // Example API may return error JSON, while still permitting empty bodies.
   if (contentType.includes('json')) {
     const raw = await response.text();
     if (raw) {
       try {
         details = JSON.parse(raw);
       } catch {
-        details = { detail: 'Response lỗi không có JSON hợp lệ.' };
+        details = { detail: 'Error response did not contain valid JSON.' };
       }
     }
   }
 
   if (response.ok) {
-    // 201 thường có body, nhưng không bắt buộc;
-    // ví dụ này trả metadata để ứng dụng xử lý tiếp.
+    // 201 often has a body, though not required;
+    // this example returns metadata for further application handling.
     return { status: response.status, details };
   }
 
-  const reason = details?.detail || details?.title || 'Yêu cầu thất bại';
+  const reason = details?.detail || details?.title || 'Request failed';
 
   switch (response.status) {
     case 400:
-      throw new Error('Kiểm tra cú pháp request: ' + reason);
+      throw new Error('Check request syntax: ' + reason);
     case 413:
-      throw new Error('Nội dung vượt giới hạn: ' + reason);
+      throw new Error('Content exceeds limit: ' + reason);
     case 414:
-      throw new Error('URI quá dài: ' + reason);
+      throw new Error('URI too long: ' + reason);
     case 415:
-      throw new Error('Định dạng nội dung không được hỗ trợ: ' + reason);
+      throw new Error('Unsupported content format: ' + reason);
     case 422:
-      // Có thể lấy details.errors để hiển thị lỗi cho từng trường.
+      // Can extract details.errors to show per-field validation messages.
       return { status: 422, validationErrors: details?.errors || [], reason };
     default:
       throw new Error('HTTP ' + response.status + ': ' + reason);
@@ -513,162 +513,162 @@ async function createOrder(order) {
 }
 ```
 
-Đây là **ví dụ minh họa phân nhánh status**, chưa phải client library hoàn chỉnh: nó không xử lý mọi kiểu body thành công, charset/media type đặc biệt, retry, xác thực và chính sách báo lỗi. Trong production, hãy căn theo **schema response của API**, tránh suy đoán toàn bộ JSON response đều có `detail` hoặc `errors`.
+This is a **status-branching example**, not a full client library: it does not cover every success body type, charsets/special media types, retries, authentication, or error reporting policies. In production, rely on the **API's response schema** rather than assuming every JSON response includes `detail` or `errors`.
 
-### Vì sao không retry cùng request khi nhận `4xx`?
+### Why Not Retry the Same Request on `4xx`?
 
-Thông thường các mã đang xét báo **vấn đề cần sửa trên request**:
+Typically these codes indicate **an issue requiring changes to the request**:
 
-- Với `400`, sửa cú pháp hoặc thành phần request.
-- Với `413`, giảm kích thước hoặc chờ theo `Retry-After` **nếu lỗi tạm thời và server có hướng dẫn**.
-- Với `414`, rút ngắn URI hoặc thay đổi cách biểu diễn yêu cầu theo API.
-- Với `415`, thay đổi serialization/media type/content coding.
-- Với `422`, sửa chỉ dẫn/dữ liệu nghiệp vụ.
+- For `400`, fix syntax or request structure.
+- For `413`, shrink size or wait per `Retry-After` **if the failure is temporary and the server gave guidance**.
+- For `414`, shorten the URI or change how the request is expressed per API.
+- For `415`, fix serialization/media type/content coding.
+- For `422`, fix business instructions/data.
 
-Retry lặp lại nguyên request thường chỉ gây thêm tải. Với method có tác dụng phụ như `POST`, càng phải cân nhắc khả năng server đã thực hiện một phần công việc trước khi lỗi hoặc mất kết nối; không tự động retry mù quáng khi **không nhận được response**.
+Retrying the exact same request merely adds useless load. With side-effecting methods like `POST`, also consider whether the server may have executed part of the work prior to failure or connection drop; never blindly auto-retry when **no response was received**.
 
-## 11. Trách nhiệm phía server: validate đúng lớp và công bố giới hạn
+## 11. Server Responsibilities: Validate at the Right Layer and Publish Limits
 
-Một server/API có thể chia việc kiểm tra thành nhiều lớp:
+A server/API can split validation into layers:
 
-1. **Gateway và HTTP parser:** Kiểm tra cú pháp HTTP, URI, framing/header. Một request không hợp lệ có thể bị từ chối trước khi vào ứng dụng.
-2. **Giới hạn tài nguyên:** Giới hạn URI, headers và request content; cần phân biệt `414`, `431` và `413`.
-3. **Định dạng nội dung:** Kiểm tra `Content-Type`, `Content-Encoding` và khả năng decode; khi không hỗ trợ có thể trả `415`.
-4. **Parsing:** Chuyển bytes thành JSON/XML/form theo format được hỗ trợ; cú pháp hỏng có thể trả `400`.
-5. **Validation nghiệp vụ:** Kiểm tra các chỉ dẫn trong nội dung đã hiểu; nếu không thể thực hiện có thể dùng `422` hoặc mã khác phù hợp.
-6. **Trạng thái tài nguyên, quyền và tiền điều kiện:** Còn phải kiểm tra `401`/`403`, `404`, `409`, `412` và các mã khác khi phù hợp.
+1. **Gateway and HTTP parser:** Check HTTP syntax, URI, framing/headers. Malformed requests can be rejected before reaching the application.
+2. **Resource limits:** Cap URI, headers, and request content; distinguish `414`, `431`, and `413`.
+3. **Content format:** Check `Content-Type`, `Content-Encoding`, and decoding capability; return `415` when unsupported.
+4. **Parsing:** Convert bytes to JSON/XML/form per supported format; broken syntax can return `400`.
+5. **Business validation:** Evaluate instructions inside understood content; if unprocessable, use `422` or another fitting code.
+6. **Resource state, permissions, and preconditions:** Also check `401`/`403`, `404`, `409`, `412`, and others where appropriate.
 
-Những bước trên là **mô hình để chọn mã chính xác**, không phải thứ tự xử lý bắt buộc. Server có thể ngừng sớm ngay khi phát hiện vấn đề và cần tránh đọc vô hạn body chỉ để tìm thêm lỗi.
+These steps form a **model for picking accurate codes**, not a mandatory execution sequence. A server can short-circuit as soon as it spots a problem and avoid reading unbounded bodies just to collect more errors.
 
-### Đừng nhầm lỗi client với lỗi server
+### Do Not Confuse Client Errors with Server Errors
 
-Nếu backend lỗi vì bug hoặc dịch vụ phụ thuộc gặp sự cố, **`500`, `502`, `503` hoặc `504`** có thể mô tả đúng hơn. Không nên trả `400` hoặc `422` chỉ để “mọi request lỗi đều thuộc `4xx`”. Ngược lại, một JSON không parse được thường không phải lỗi `500` nếu server đã xác định request malformed.
+If the backend fails due to a bug or a downstream outage, **`500`, `502`, `503`, or `504`** can describe it far better. Do not return `400` or `422` just to force "every failed request into `4xx`." Conversely, unparseable JSON is normally not `500` once the server identifies a malformed request.
 
-### Giới hạn và thông báo cần nhất quán
+### Keep Limits and Error Responses Consistent
 
-Nếu reverse proxy giới hạn body 5 MiB nhưng API mô tả 20 MiB, người dùng có thể nhận `413` ngay tại proxy và không thấy lỗi JSON do ứng dụng thiết kế. Hãy thống nhất giới hạn giữa các tầng, tài liệu hóa cho client, và cố gắng dùng response lỗi có cấu trúc nếu thành phần phía trước hỗ trợ.
+If a reverse proxy caps bodies at 5 MiB while API docs advertise 20 MiB, users may hit `413` at the proxy without seeing the application's designed JSON error. Align limits across layers, document them for clients, and strive to emit structured error responses from front-end proxies where supported.
 
-Đối với `415`, hãy ghi rõ **media type request được hỗ trợ** và yêu cầu nén/encoding. Đối với `422`, mô tả quy tắc các trường quan trọng, mã lỗi ổn định và cách hiển thị lỗi; tránh dùng văn bản lỗi tự do làm giao thức duy nhất để client phân nhánh.
+For `415`, document **supported request media types** and compression/encoding rules. For `422`, document key field rules, stable error codes, and display patterns; avoid relying solely on free-form error text for client branching.
 
-## 12. Thực hành với `curl` và Developer Tools
+## 12. Hands-On Practice with `curl` and Developer Tools
 
-Các URL `example.test` là địa chỉ **minh họa**, cần thay bằng API thực tế và giới hạn tương ứng. Không phải server nào cũng trả đúng mã theo ví dụ nếu hợp đồng endpoint khác.
+`example.test` URLs are **illustrative**; replace them with real APIs and matching limits. Not every server returns these exact codes if its endpoint contract differs.
 
 ```bash
-# 400: JSON sai cú pháp (thiếu dấu phẩy giữa hai trường).
+# 400: malformed JSON syntax (missing comma between two fields).
 curl -i https://api.example.test/api/orders \
   -H 'Content-Type: application/json' \
   --data '{"productId":42 "quantity":2}'
 
-# 413: gửi file đủ lớn để vượt giới hạn endpoint (chuẩn bị large.bin).
+# 413: send a file large enough to exceed the endpoint limit (prepare large.bin).
 curl -i https://files.example.test/api/uploads \
   -H 'Content-Type: application/octet-stream' \
   --data-binary @large.bin
 
-# 414: ví dụ URI có query dài; độ dài cụ thể để gây 414 tùy server.
-curl -i 'https://api.example.test/api/search?q=chuoi-tim-kiem-rat-dai'
+# 414: illustrative long-query URI; exact length triggering 414 depends on server.
+curl -i 'https://api.example.test/api/search?q=very-long-search-string'
 
-# 415: gửi text/plain vào endpoint chỉ hỗ trợ JSON.
+# 415: send text/plain to an endpoint supporting only JSON.
 curl -i https://api.example.test/api/orders \
   -H 'Content-Type: text/plain' \
   --data 'productId=42&quantity=2'
 
-# 422: JSON hợp lệ, nhưng quantity không đạt quy tắc.
+# 422: valid JSON, yet quantity violates business rules.
 curl -i https://api.example.test/api/orders \
   -H 'Content-Type: application/json' \
   --data '{"productId":42,"quantity":-3}'
 ```
 
-Chạy `curl -v` nếu cần quan sát request line, headers, kết nối, thông tin upload và response thực tế. Nếu API yêu cầu token, cần thêm xác thực phù hợp. Không ghi token thật vào tài liệu hoặc log chia sẻ.
+Run `curl -v` to inspect the request line, headers, connection, upload progress, and actual response. If the API requires tokens, include proper auth. Never commit real tokens into documentation or shared logs.
 
-### Khi dùng Network tab, hãy so sánh
+### Comparing in the Network Tab
 
-| Quan sát | Câu hỏi cần đặt |
+| Observation | Questions to Ask |
 |---|---|
-| **Request URL / Method** | URI có bị nối quá dài không? API có hỗ trợ method đó không? |
-| **Request Headers** | `Content-Type`, `Content-Encoding`, `Accept` có được dùng đúng vai trò không? |
-| **Request Payload** | Body thực tế dài bao nhiêu byte? JSON có cú pháp hợp lệ không? |
-| **Status / Response** | Mã lỗi là `400`, `413`, `414`, `415` hay `422`? Có thông tin lỗi từng trường không? |
-| **Server / proxy / timing** | Lỗi được trả từ gateway hay ứng dụng? Body upload đã được gửi hết chưa? |
-| **Console / transport** | Có nhận HTTP response thật không, hay request thất bại do DNS, TLS, CORS hoặc ngắt kết nối? |
+| **Request URL / Method** | Was the URI constructed too long? Does the API support that method? |
+| **Request Headers** | Are `Content-Type`, `Content-Encoding`, and `Accept` used for their right roles? |
+| **Request Payload** | How many bytes long is the actual body? Is the JSON syntactically valid? |
+| **Status / Response** | Is the error code `400`, `413`, `414`, `415`, or `422`? Are per-field details present? |
+| **Server / proxy / timing** | Was the error returned by the gateway or the app? Did the upload body finish sending? |
+| **Console / transport** | Was a real HTTP response received, or did DNS, TLS, CORS, or a disconnect abort it? |
 
-Đặc biệt, nếu browser báo **CORS error**, JavaScript có thể không đọc được body/status dù server đã phát một response ở tầng mạng. Không thể kết luận chắc server trả `400` hoặc `500` chỉ dựa trên lỗi `fetch()` trong console.
+Specifically, if a browser reports a **CORS error**, JavaScript may be blocked from reading the body/status even though the server emitted an HTTP response on the wire. Never conclude the server returned `400` or `500` solely from a `fetch()` console error.
 
-## 13. Các nhầm lẫn thường gặp
+## 13. Common Misconceptions
 
-| Cách hiểu sai | Cách hiểu đúng |
+| Misconception | Accurate Understanding |
 |---|---|
-| “`400` là mã dành cho mọi lỗi đầu vào.” | `400` tổng quát; `413`, `414`, `415` và `422` làm rõ các nguyên nhân riêng. |
-| “JSON có `quantity: -1` luôn là `400`.” | Nếu **cú pháp JSON hợp lệ** nhưng nghiệp vụ không xử lý được, `422` có thể phù hợp; API có thể tài liệu hóa quy tắc dùng `400` khác. |
-| “`413` là URL quá dài.” | `413` nói về **request content**; URI quá dài là `414`. |
-| “`414` có giới hạn độ dài URL chung cho mọi browser.” | Giới hạn phụ thuộc server/client/proxy; HTTP không ấn định một độ dài duy nhất cho mọi môi trường. |
-| “`415` nghĩa là server không xuất được JSON theo `Accept`.” | `415` nói về **nội dung client gửi lên**; phía response content negotiation thường liên quan `406`. |
-| “Chỉ thay `Content-Type` thành JSON là sửa được `415`.” | Body cũng phải được **serialize đúng định dạng** mà header công bố. |
-| “Body dùng `gzip` chắc chắn được server hỗ trợ.” | Content coding request có thể bị từ chối bằng `415` nếu không được hỗ trợ. |
-| “`422` nghĩa là JSON có lỗi cú pháp.” | Cú pháp hỏng thường dẫn đến `400`; `422` đòi hỏi nội dung được hiểu về media type/cú pháp nhưng chỉ dẫn không xử lý được. |
-| “`422` phải dùng cho mọi lỗi nghiệp vụ.” | Lỗi trạng thái tài nguyên có thể phù hợp `409`; tiền điều kiện HTTP không đạt có thể phù hợp `412`. |
-| “Cứ gặp `413` là thử lại vô hạn.” | Thường phải **giảm kích thước**; chỉ retry có kiểm soát khi lỗi tạm thời và có cơ sở. |
-| “Client upload lỗi nghĩa là chắc chắn server đã trả `413`.” | Lỗi mạng/TLS/CORS hoặc kết nối đóng trước response có thể khiến **không có status đọc được**. |
+| "`400` is the code for every input error." | `400` is general; `413`, `414`, `415`, and `422` clarify distinct causes. |
+| "JSON with `quantity: -1` is always `400`." | If **JSON syntax is valid** yet business rules reject it, `422` may fit; an API may document using `400` instead. |
+| "`413` means the URL is too long." | `413` refers to **request content**; an overly long URI is `414`. |
+| "`414` enforces one standard URL length limit across all browsers." | Limits depend on servers/clients/proxies; HTTP sets no single limit for all environments. |
+| "`415` means the server cannot produce JSON requested by `Accept`." | `415` concerns **what the client sends**; response content negotiation typically involves `406`. |
+| "Just changing `Content-Type` to JSON fixes `415`." | The body must also be **serialized in the format** declared by the header. |
+| "Sending a `gzip` body is guaranteed to be supported by servers." | Request content codings can be rejected with `415` if unsupported. |
+| "`422` means the JSON has a syntax error." | Broken syntax generally yields `400`; `422` assumes valid media type/syntax with unprocessable instructions. |
+| "`422` must be used for every business error." | Resource state conflicts can fit `409`; failed HTTP preconditions can fit `412`. |
+| "If you hit `413`, just retry forever." | Usually you must **reduce payload size**; only retry with control when temporary and justified. |
+| "An upload failure on the client proves the server returned `413`." | Network/TLS/CORS failures or early disconnects can leave **no readable status**. |
 
-## 14. Tình huống tự kiểm tra
+## 14. Self-Check Scenarios
 
-**Tình huống 1 — JSON hỏng.** Client gửi `Content-Type: application/json` với body `{"name":"An",}`. Server đã nhận body và phát hiện dấu phẩy thừa. Nên cân nhắc mã nào?
+**Scenario 1 — Broken JSON.** A client sends `Content-Type: application/json` with body `{"name":"An",}`. The server reads the body and spots the trailing comma. Which code fits?
 
-**Giải thích:** **`400 Bad Request`** vì body không có cú pháp JSON hợp lệ.
+**Explanation:** **`400 Bad Request`**, because the body does not have valid JSON syntax.
 
-**Tình huống 2 — Giới hạn upload.** API chỉ cho phép 8 MiB; client gửi tệp 20 MiB qua endpoint upload. URI và media type đều hợp lệ. Mã nào phản ánh rõ nguyên nhân?
+**Scenario 2 — Upload limit.** An API caps uploads at 8 MiB; the client sends a 20 MiB file to the upload endpoint. URI and media type are valid. Which code clearly reflects the cause?
 
-**Giải thích:** **`413 Content Too Large`**. Client cần giảm kích thước hoặc dùng cơ chế upload được API hỗ trợ.
+**Explanation:** **`413 Content Too Large`**. The client must shrink the payload or use an API-supported upload mechanism.
 
-**Tình huống 3 — Query chứa hàng chục nghìn ID.** Client gửi `GET /products?ids=...` với URI quá dài, body rỗng. Nên dùng `413` hay `414`?
+**Scenario 3 — Query carrying tens of thousands of IDs.** Client sends `GET /products?ids=...` with an overly long URI and empty body. Use `413` or `414`?
 
-**Giải thích:** **`414 URI Too Long`** vì chính URI là vấn đề, không phải request content.
+**Explanation:** **`414 URI Too Long`**, because the URI itself is the problem, not request content.
 
-**Tình huống 4 — Gửi XML vào API chỉ nhận JSON.** Client gửi body XML đúng cú pháp với `Content-Type: application/xml`, nhưng endpoint chỉ xử lý `application/json`. Chọn `400` hay `415`?
+**Scenario 4 — Sending XML to a JSON-only API.** Client sends a well-formed XML body with `Content-Type: application/xml`, yet the endpoint only accepts `application/json`. Choose `400` or `415`?
 
-**Giải thích:** **`415 Unsupported Media Type`** phản ánh rõ media type của nội dung gửi lên không được hỗ trợ.
+**Explanation:** **`415 Unsupported Media Type`** clearly reflects that the incoming payload's media type is unsupported.
 
-**Tình huống 5 — Nội dung JSON đã parse nhưng vi phạm quy tắc.** Client gửi `{"startDate":"2026-12-31","endDate":"2026-01-01"}`. Endpoint hiểu cả hai trường nhưng không cho phép khoảng ngày đảo ngược. Mã nên cân nhắc?
+**Scenario 5 — Parsed JSON violates business rules.** Client sends `{"startDate":"2026-12-31","endDate":"2026-01-01"}`. The endpoint understands both fields yet disallows reversed date ranges. Which code to consider?
 
-**Giải thích:** **`422 Unprocessable Content`** nếu API phân biệt validation nội dung đã hiểu với lỗi cú pháp.
+**Explanation:** **`422 Unprocessable Content`** if the API distinguishes understood-content validation from syntax errors.
 
-**Tình huống 6 — Response mong nhận.** Client gửi JSON hợp lệ, thêm `Accept: application/xml`; server hỗ trợ request JSON nhưng chỉ trả JSON, không có bản XML thỏa thuận. Có phải `415`?
+**Scenario 6 — Desired response format.** Client sends valid JSON with `Accept: application/xml`; the server handles JSON requests yet only returns JSON and has no XML variant. Is this `415`?
 
-**Giải thích:** **Không nhất thiết.** Nếu không thể cung cấp response đúng `Accept` và server chọn báo lỗi, **`406 Not Acceptable`** phù hợp hơn. `415` liên quan format/content coding **request content**.
+**Explanation:** **Not necessarily.** If it cannot supply a response matching `Accept` and chooses to error, **`406 Not Acceptable`** fits better. `415` relates to **request content** format/coding.
 
-**Tình huống 7 — Cookie quá lớn.** URL chỉ vài ký tự, body rất nhỏ nhưng `Cookie` vượt giới hạn header. Nên chọn `413`, `414` hay `431`?
+**Scenario 7 — Oversized cookie.** The URL is a few characters and the body is tiny, yet `Cookie` exceeds the header limit. Pick `413`, `414`, or `431`?
 
-**Giải thích:** **`431 Request Header Fields Too Large`** là mã chuyên biệt cho request headers quá lớn.
+**Explanation:** **`431 Request Header Fields Too Large`** is the dedicated code for oversized request headers.
 
-**Tình huống 8 — Upload bị từ chối rất sớm.** Client gửi headers có `Expect: 100-continue` và `Content-Length` quá giới hạn. Server trả `413` trước khi client gửi hết body. Có bất thường không?
+**Scenario 8 — Very early upload rejection.** Client sends headers with `Expect: 100-continue` and an oversized `Content-Length`. The server returns `413` before the client sends the body. Is this abnormal?
 
-**Giải thích:** Không. Server có thể từ chối sớm vì kích thước; `100 Continue` không bắt buộc phải xuất hiện trước `413`.
+**Explanation:** No. The server can reject early based on size; `100 Continue` is not required before `413`.
 
-**Tình huống 9 — Cùng lúc hai lỗi.** Request chứa JSON sai cú pháp và body vượt giới hạn. Server trả `413`. Có chứng minh JSON hợp lệ không?
+**Scenario 9 — Two errors at once.** A request has malformed JSON syntax and an oversized body. The server returns `413`. Does this prove the JSON is valid?
 
-**Giải thích:** Không. Server có thể kiểm tra kích thước trước và **không hề parse JSON**. Một status code không đồng nghĩa đã kiểm tra toàn bộ các lớp khác.
+**Explanation:** No. The server may check size first and **never parse the JSON**. One status code does not imply every other layer passed.
 
-**Tình huống 10 — Không nhận HTTP status.** Một client `fetch` bị reject khi kết nối TLS thất bại trước khi gửi request. Có thể khẳng định response là `400`?
+**Scenario 10 — No HTTP status received.** A `fetch` client rejects when TLS fails before sending the request. Can we assert the response was `400`?
 
-**Giải thích:** Không. Đây là lỗi thiết lập kết nối, có thể **không tồn tại HTTP response** nào.
+**Explanation:** No. That is a connection establishment failure, where **no HTTP response may exist at all**.
 
-## 15. Tóm tắt quyết định và cách gỡ lỗi
+## 15. Summary of Decisions and Debugging
 
-| Khi nhìn thấy… | Hãy kiểm tra trước tiên… | Thường cần sửa… |
+| When You See… | Check First… | Usually Need to Fix… |
 |---|---|---|
-| **`400`** | Cú pháp request, JSON, framing và tham số đầu vào | Cách tạo request đúng cấu trúc |
-| **`413`** | Số byte nội dung, limit của proxy/server, chính sách upload | Kích thước body hoặc cách upload |
-| **`414`** | URI, query string, lỗi nối URL/redirect | Độ dài request-target hoặc thiết kế endpoint |
-| **`415`** | `Content-Type`, `Content-Encoding`, cách serialize | Định dạng nội dung gửi lên |
-| **`422`** | Các chỉ dẫn trong nội dung đã parse, quy tắc dữ liệu | Giá trị trường và ràng buộc nghiệp vụ |
+| **`400`** | Request syntax, JSON, framing, and input params | How the request is constructed structurally |
+| **`413`** | Content byte count, proxy/server limits, upload policy | Body size or upload mechanism |
+| **`414`** | URI, query string, URL/redirect concatenation bugs | Request-target length or endpoint design |
+| **`415`** | `Content-Type`, `Content-Encoding`, serialization | Format of the outbound payload |
+| **`422`** | Instructions inside parsed content, data rules | Field values and business constraints |
 
-Khi phân tích một request bị từ chối, hãy đi theo thứ tự **method + URL → request headers → độ lớn/body → status code → response error details → tầng server phát lỗi**. Hãy dùng mã chuyên biệt khi nó mô tả rõ tình huống và ghi tài liệu nhất quán cho client. Cách này giúp tránh retry vô ích, cải thiện phản hồi lỗi và giữ đúng ngữ nghĩa giao tiếp client–server.
+When analyzing a rejected request, proceed in order: **method + URL → request headers → payload size/body → status code → response error details → server layer emitting the error**. Use specialized codes when they clearly describe the situation and document them consistently for clients. That prevents wasted retries, improves error feedback, and preserves clean client–server communication semantics.
 
-### Tài liệu tham khảo
+### References
 
-- [RFC 9110 — `400 Bad Request](https://www.rfc-editor.org/rfc/rfc9110.html#section-15.5.1): cú pháp request, framing và các vấn đề khiến server từ chối.
-- [RFC 9110 — `413 Content Too Large](https://www.rfc-editor.org/rfc/rfc9110.html#section-15.5.14), [`414 URI Too Long](https://www.rfc-editor.org/rfc/rfc9110.html#section-15.5.15), [`415 Unsupported Media Type](https://www.rfc-editor.org/rfc/rfc9110.html#section-15.5.16): định nghĩa và hành vi với request content, URI, content format/coding.
-- [RFC 9110 — `422 Unprocessable Content](https://www.rfc-editor.org/rfc/rfc9110.html#section-15.5.21): nội dung có media type/cú pháp đã hiểu nhưng chỉ dẫn không xử lý được.
-- [RFC 9110 — `406 Not Acceptable](https://www.rfc-editor.org/rfc/rfc9110.html#section-15.5.7) và [`431 Request Header Fields Too Large](https://www.rfc-editor.org/rfc/rfc9110.html#section-15.5.31): các mã dễ nhầm cần phân biệt.
-- [RFC 9457 — Problem Details for HTTP APIs](https://www.rfc-editor.org/rfc/rfc9457.html): định dạng lỗi có cấu trúc `application/problem+json`.
-- [RFC 9111 — HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111.html): cache responses, trong đó có các quy tắc liên quan đến cache status lỗi.
+- [RFC 9110 — `400 Bad Request`](https://www.rfc-editor.org/rfc/rfc9110.html#section-15.5.1): request syntax, framing, and issues causing server rejection.
+- [RFC 9110 — `413 Content Too Large`](https://www.rfc-editor.org/rfc/rfc9110.html#section-15.5.14), [`414 URI Too Long`](https://www.rfc-editor.org/rfc/rfc9110.html#section-15.5.15), [`415 Unsupported Media Type`](https://www.rfc-editor.org/rfc/rfc9110.html#section-15.5.16): definitions and behavior for request content, URI, and content format/coding.
+- [RFC 9110 — `422 Unprocessable Content`](https://www.rfc-editor.org/rfc/rfc9110.html#section-15.5.21): understood media type/syntax with unprocessable instructions.
+- [RFC 9110 — `406 Not Acceptable`](https://www.rfc-editor.org/rfc/rfc9110.html#section-15.5.7) and [`431 Request Header Fields Too Large`](https://www.rfc-editor.org/rfc/rfc9110.html#section-15.5.31): adjacent codes to distinguish.
+- [RFC 9457 — Problem Details for HTTP APIs](https://www.rfc-editor.org/rfc/rfc9457.html): structured error format `application/problem+json`.
+- [RFC 9111 — HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111.html): caching responses, including rules regarding caching error statuses.

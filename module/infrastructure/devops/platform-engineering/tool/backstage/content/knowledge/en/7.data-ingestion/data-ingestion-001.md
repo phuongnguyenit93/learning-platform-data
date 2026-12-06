@@ -1,68 +1,68 @@
-# Phân biệt đăng ký Location, discovery và entity provider trong Backstage
+# Distinguishing Location Registration, Discovery, and Entity Providers in Backstage
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích dữ liệu đi vào Software Catalog từ nguồn bên ngoài qua những bước nào.
-- Phân biệt **đăng ký Location**, **discovery** và **entity provider** theo mục tiêu, cách vận hành và quyền sở hữu dữ liệu.
-- Cấu hình Location tĩnh trong `app-config.yaml` và hiểu quy trình đăng ký một repository hoặc tệp `catalog-info.yaml` từ giao diện Catalog Import.
-- Cấu hình GitHub Discovery để tự tìm các descriptor trong tổ chức SCM.
-- Mô tả cách entity provider đồng bộ dữ liệu từ hệ thống khác bằng full/delta mutation.
-- Phân biệt provider với processor, hiểu Catalog Rules, readonly mode và cách xử lý entity bị orphan.
-- Chọn cơ chế nạp dữ liệu phù hợp cho portal **DEVOPS_BACKSTAGE**.
+- Explain the steps through which data enters the Software Catalog from external sources.
+- Distinguish between **Location registration**, **discovery**, and **entity providers** by purpose, operation, and data ownership.
+- Configure static Locations in `app-config.yaml` and understand the workflow for registering a repository or `catalog-info.yaml` file from the Catalog Import UI.
+- Configure GitHub Discovery to automatically find descriptors across an SCM organization.
+- Describe how an entity provider synchronizes data from external systems using full/delta mutations.
+- Distinguish providers from processors, understand Catalog Rules, readonly mode, and how to handle orphaned entities.
+- Select the appropriate data ingestion mechanism for the **DEVOPS_BACKSTAGE** portal.
 
-## 1. Vì sao cần nhiều cách nạp dữ liệu?
+## 1. Why Are Multiple Ingestion Methods Needed?
 
-Software Catalog của Backstage cần dữ liệu về Component, API, Resource, System, Domain, User, Group và các entity khác. Những dữ liệu này có thể nằm trong repository Git, hệ thống quản lý nhân sự, CMDB, nền tảng cloud hoặc một hệ thống nội bộ đã theo dõi phần mềm từ trước.
+Backstage's Software Catalog needs data about Components, APIs, Resources, Systems, Domains, Users, Groups, and other entities. This data may reside in Git repositories, HR management systems, CMDBs, cloud platforms, or internal systems that already track software.
 
-Backstage không yêu cầu mọi tổ chức phải nhập tay từng entity vào một cơ sở dữ liệu riêng. Thay vào đó, Catalog cung cấp nhiều cách để xác định nguồn dữ liệu và đưa entity vào pipeline xử lý. Ba cơ chế thường gặp là:
+Backstage does not require every organization to manually enter each entity into a separate database. Instead, the Catalog provides multiple ways to identify data sources and bring entities into the processing pipeline. Three common mechanisms are:
 
-1. **Đăng ký Location:** chỉ cho Catalog biết nơi chứa một hoặc nhiều tệp entity descriptor. Đây là cách phù hợp khi một nhóm muốn đăng ký một repository hoặc tệp cụ thể.
-2. **Discovery:** tự động tìm các descriptor ở phạm vi nguồn đã cấu hình, ví dụ quét các repository trong một GitHub organization theo path và filter. Cách này phù hợp khi số lượng repository lớn hoặc thay đổi thường xuyên.
-3. **Entity provider:** lấy dữ liệu từ một hệ thống nguồn, chuyển đổi thành entity của Backstage và đồng bộ tập entity đó vào Catalog. Cách này phù hợp khi nguồn dữ liệu không được biểu diễn trực tiếp bằng `catalog-info.yaml` hoặc cần ánh xạ dữ liệu theo nghiệp vụ.
+1. **Location registration:** tells the Catalog where one or more entity descriptor files are located. This is suitable when a team wants to register a specific repository or file.
+2. **Discovery:** automatically finds descriptors within a configured source scope, such as scanning repositories in a GitHub organization by path and filters. This is suitable when the number of repositories is large or changes frequently.
+3. **Entity provider:** fetches data from a source system, transforms it into Backstage entities, and synchronizes that entity set into the Catalog. This is suitable when the source data is not directly represented as `catalog-info.yaml` or requires business-specific data mapping.
 
-Ba cách này khác nhau ở **cách tìm nguồn**, **ai chịu trách nhiệm tạo entity** và **cách cập nhật/xóa dữ liệu**. Chúng có thể cùng tồn tại trong một Backstage app, miễn là ownership và quy tắc xung đột được thiết kế rõ ràng.
+These three approaches differ in **how sources are found**, **who is responsible for creating entities**, and **how data is updated/deleted**. They can coexist in a single Backstage app, provided ownership and conflict rules are clearly designed.
 
-## 2. Nhìn toàn bộ pipeline nạp dữ liệu
+## 2. Viewing the Entire Ingestion Pipeline
 
-Để hiểu đúng ba cơ chế, cần tách việc **lấy dữ liệu từ nguồn** khỏi việc **xử lý entity**. Một cách khái quát, pipeline của Catalog gồm các bước:
+To properly understand the three mechanisms, you need to separate **fetching data from the source** from **processing entities**. At a high level, the Catalog pipeline consists of the following steps:
 
 ```mermaid
 flowchart TD
-    A[Git / SCM / HR / CMDB / hệ thống nội bộ] --> B{Cách đưa dữ liệu vào}
-    B --> C[Location: đăng ký URL hoặc tệp]
-    B --> D[Discovery provider: tìm descriptor tự động]
-    B --> E[Entity provider: đọc và chuyển đổi dữ liệu nguồn]
-    C --> F[Entity descriptor hoặc entity chưa xử lý]
+    A[Git / SCM / HR / CMDB / internal systems] --> B{Ingestion method}
+    B --> C[Location: register URL or file]
+    B --> D[Discovery provider: find descriptors automatically]
+    B --> E[Entity provider: read and transform source data]
+    C --> F[Entity descriptor or unprocessed entity]
     D --> F
     E --> F
     F --> G[Catalog processors]
     G --> H[Parse, validate, normalize, resolve references]
     H --> I[Catalog database]
-    I --> J[Stitching và tính relations]
-    J --> K[Software Catalog API và giao diện]
+    I --> J[Stitching and relation computation]
+    J --> K[Software Catalog API and UI]
 ```
 
-Các cơ chế đầu vào đưa dữ liệu tới Catalog; processor thực hiện các bước xử lý chung; stitching hoàn thiện entity và quan hệ trước khi giao diện sử dụng. Một entity provider có thể trực tiếp phát ra entity đã chuyển đổi từ hệ thống nguồn, nhưng entity đó vẫn đi qua pipeline processor trước khi trở thành entity hoàn chỉnh trong Catalog.
+Input mechanisms deliver data to the Catalog; processors perform common processing steps; stitching finalizes entities and relations before the UI consumes them. An entity provider can directly emit transformed entities from a source system, yet those entities still pass through the processor pipeline before becoming complete entities in the Catalog.
 
-### 2.1. Provider và processor không phải một khái niệm
+### 2.1. Providers and Processors Are Not the Same Concept
 
-| Thành phần | Vai trò | Ví dụ |
+| Component | Role | Examples |
 | --- | --- | --- |
-| **Location/provider đầu vào** | Xác định tập nguồn hoặc tập entity gốc cần đồng bộ. | Static locations, dynamic location store, GitHub Discovery, HR entity provider. |
-| **Processor** | Đọc, phân tích, biến đổi, xác thực hoặc bổ sung dữ liệu cho entity trong pipeline. | `UrlReaderProcessor`, processor phân tích descriptor, processor xử lý placeholder hoặc custom processor. |
-| **Stitching** | Hoàn thiện entity sau xử lý và tính các quan hệ được suy ra từ metadata. | Tạo `ownedBy`, `partOf`, `providesApi`, `dependsOn` từ các trường trong `spec`. |
+| **Input Location/provider** | Identifies the set of sources or raw entities to synchronize. | Static locations, dynamic location store, GitHub Discovery, HR entity provider. |
+| **Processor** | Reads, parses, transforms, validates, or enriches entities in the pipeline. | `UrlReaderProcessor`, descriptor parsing processor, placeholder processor, or custom processors. |
+| **Stitching** | Finalizes entities after processing and computes relations derived from metadata. | Creates `ownedBy`, `partOf`, `providesApi`, `dependsOn` from fields in `spec`. |
 
-Discovery thường là một **entity provider** được tích hợp với hệ thống SCM. Processor không tự quyết định quét toàn bộ tổ chức GitHub; nó xử lý các entity/location đã được đưa vào pipeline. Đây là nhầm lẫn phổ biến khi mới tìm hiểu Catalog.
+Discovery is typically an **entity provider** integrated with an SCM system. A processor does not decide on its own to scan an entire GitHub organization; it processes entities/locations already introduced into the pipeline. This is a common misconception when first learning the Catalog.
 
-## 3. Đăng ký Location — khai báo rõ nơi chứa descriptor
+## 3. Location Registration — Explicitly Declaring Where Descriptors Live
 
-### 3.1. Location là gì?
+### 3.1. What Is a Location?
 
-Một **Location** cho Catalog biết cách truy cập một nguồn chứa entity descriptor. Nguồn thường là một URL trỏ tới `catalog-info.yaml`, một tệp YAML khác hoặc một repository có thể được phân tích để tìm các descriptor.
+A **Location** tells the Catalog how to access a source containing entity descriptors. The source is usually a URL pointing to `catalog-info.yaml`, another YAML file, or a repository that can be analyzed to find descriptors.
 
-Ví dụ, repository của `orders-api` chứa:
+For example, the `orders-api` repository contains:
 
 ```text
 orders-api/
@@ -72,40 +72,40 @@ orders-api/
 └── src/
 ```
 
-Tệp `catalog-info.yaml` mô tả Component `orders-api`, owner, System, API được cung cấp và Resource phụ thuộc. Đăng ký Location đưa URL của tệp hoặc repository vào Catalog để Catalog đọc descriptor và xử lý các entity được khai báo.
+The `catalog-info.yaml` file describes the `orders-api` Component, its owner, System, provided APIs, and dependent Resources. Location registration supplies the URL of the file or repository to the Catalog so the Catalog can read the descriptor and process the declared entities.
 
-**Đăng ký Location không đồng nghĩa với việc người dùng nhập toàn bộ entity vào một biểu mẫu.** Người đăng ký chủ yếu cung cấp địa chỉ nguồn; Catalog phân tích nội dung nguồn, kiểm tra policy và đưa entity vào xử lý.
+**Registering a Location does not mean users enter an entire entity into a form.** The registrant mainly provides the source address; the Catalog parses the source content, checks policies, and sends the entities into processing.
 
-### 3.2. Đăng ký một component từ giao diện
+### 3.2. Registering a Component from the UI
 
-Trong Backstage app có Catalog Import được cấu hình, quy trình thông dụng như sau:
+In a Backstage app with Catalog Import configured, the standard workflow is:
 
-1. Mở mục **Create**.
-2. Chọn **Register Existing Component**.
-3. Nhập URL tới tệp `catalog-info.yaml` hoặc repository chứa descriptor.
-4. Chọn **Analyze** để Catalog phân tích nguồn và hiển thị entity dự kiến được đăng ký.
-5. Kiểm tra owner, kind, metadata, các tham chiếu và cảnh báo.
-6. Chọn **Import** nếu kết quả phù hợp và người dùng có quyền thực hiện.
-7. Mở Software Catalog, tìm entity vừa đăng ký và kiểm tra trang chi tiết.
+1. Open **Create**.
+2. Select **Register Existing Component**.
+3. Enter the URL to the `catalog-info.yaml` file or repository containing the descriptor.
+4. Select **Analyze** so the Catalog parses the source and displays the entities expected to be registered.
+5. Verify the owner, kind, metadata, references, and warnings.
+6. Select **Import** if the results are appropriate and the user has permission to proceed.
+7. Open the Software Catalog, find the newly registered entity, and inspect its details page.
 
 ```mermaid
 flowchart TD
     A[Create] --> B[Register Existing Component]
-    B --> C[Nhập URL file hoặc repository]
+    B --> C[Enter file or repository URL]
     C --> D[Analyze]
-    D --> E{Kết quả hợp lệ và được phép?}
-    E -->|Có| F[Import / đăng ký Location]
-    E -->|Không| G[Sửa descriptor hoặc nguồn]
+    D --> E{Result valid and permitted?}
+    E -->|Yes| F[Import / register Location]
+    E -->|No| G[Fix descriptor or source]
     G --> D
-    F --> H[Catalog xử lý entity]
-    H --> I[Entity xuất hiện trong Software Catalog]
+    F --> H[Catalog processes entity]
+    H --> I[Entity appears in Software Catalog]
 ```
 
-Nếu repository chưa có descriptor, một số quy trình import có thể đề xuất tạo pull request chứa tệp mẫu. Nhóm ứng dụng cần review và merge thay đổi theo quy trình quản lý mã nguồn của tổ chức; việc tạo pull request không có nghĩa entity đã được đưa vào Catalog ngay lập tức.
+If a repository does not yet have a descriptor, some import workflows may propose creating a pull request containing a sample file. The application team must review and merge the change according to the organization's source control process; creating a pull request does not mean the entity is immediately added to the Catalog.
 
-### 3.3. Đăng ký Location qua cấu hình tĩnh
+### 3.3. Registering a Location via Static Configuration
 
-Nhóm nền tảng có thể khai báo các nguồn cố định trong `app-config.yaml`:
+The platform team can declare fixed sources in `app-config.yaml`:
 
 ```yaml
 catalog:
@@ -114,20 +114,20 @@ catalog:
       target: https://github.com/acme/orders-api/blob/main/catalog-info.yaml
 ```
 
-`type: url` sử dụng URL reader processor tích hợp của Catalog. Để đọc nội dung từ GitHub, Backstage cần GitHub integration được cấu hình tương ứng để biết cách truy cập nguồn. Tương tự, với GitLab, Bitbucket hoặc SCM khác, cần cấu hình integration phù hợp.
+`type: url` uses the Catalog's built-in URL reader processor. To read content from GitHub, Backstage needs a corresponding GitHub integration configured so it knows how to access the source. Similarly, for GitLab, Bitbucket, or other SCMs, the appropriate integration must be configured.
 
-Location tĩnh phù hợp cho các entity nền tảng hoặc nguồn nhỏ, ổn định, ví dụ:
+Static Locations are suitable for platform entities or small, stable sources, such as:
 
-- Các Group/User được quản lý trong repository tổ chức.
-- Một số System hoặc Domain quan trọng do nhóm nền tảng duy trì.
-- Các entity mẫu phục vụ local development.
-- Những nguồn cấu hình mà tổ chức muốn kiểm soát trực tiếp trong repository triển khai Backstage.
+- Groups/Users managed in an organization repository.
+- Key Systems or Domains maintained by the platform team.
+- Sample entities for local development.
+- Configuration sources that the organization wants to control directly in the Backstage deployment repository.
 
-Các Location khai báo trong `catalog.locations` là nguồn cấu hình tĩnh. Chúng **không thể bị xóa bằng Catalog Locations API**; muốn bỏ chúng phải sửa cấu hình và triển khai lại ứng dụng.
+Locations declared in `catalog.locations` are static configuration sources. They **cannot be deleted via the Catalog Locations API**; removing them requires editing the configuration and redeploying the application.
 
-### 3.4. Location dạng file chỉ dành cho local/test
+### 3.4. File-Type Locations Are Only for Local/Testing Use
 
-Catalog hỗ trợ `type: file` để đọc tệp trên filesystem của backend:
+The Catalog supports `type: file` for reading files on the backend filesystem:
 
 ```yaml
 catalog:
@@ -136,48 +136,48 @@ catalog:
       target: ../../examples/all.yaml
 ```
 
-Đường dẫn được phân giải tương đối với working directory của backend; trong bộ khung Backstage thông dụng, đó thường là `packages/backend/`. Khi chạy container, cần bảo đảm tệp thực sự được copy vào container và đường dẫn đúng với working directory trong container.
+The path is resolved relative to the backend's working directory; in a standard Backstage monorepo layout, this is typically `packages/backend/`. When running in a container, make sure the file is actually copied into the container and the path matches the container's working directory.
 
-`type: file` phù hợp cho phát triển local, test và dữ liệu ví dụ. Không nên dùng đường dẫn filesystem của một máy cá nhân làm nguồn production vì backend khác hoặc container khác có thể không có tệp đó. Tài liệu Catalog cũng lưu ý loại file này không hỗ trợ các placeholder như `$text`, `$json`, `$yaml` theo cách URL reader hỗ trợ.
+`type: file` is suitable for local development, testing, and example data. Do not use a filesystem path from a personal machine as a production source because other backends or containers may not have that file. Catalog documentation also notes that this file type does not support placeholders like `$text`, `$json`, and `$yaml` the way URL readers do.
 
-### 3.5. Location động qua Catalog API
+### 3.5. Dynamic Locations via the Catalog API
 
-Catalog cung cấp Locations API để tạo, đọc, cập nhật và xóa Location động. Ví dụ API tạo Location là `POST /locations`. UI Catalog Import thường sử dụng các endpoint phân tích và đăng ký nguồn này.
+The Catalog provides a Locations API to create, read, update, and delete dynamic Locations. For example, the API for creating a Location is `POST /locations`. The Catalog Import UI typically uses these analysis and source-registration endpoints.
 
-Location động hữu ích khi:
+Dynamic Locations are useful when:
 
-- Người phát triển tự đăng ký repository của mình.
-- Catalog Import cần ghi nhận một nguồn mới mà không sửa cấu hình backend.
-- Một workflow nội bộ cần thêm Location theo quyền được cấp.
+- Developers self-register their own repositories.
+- Catalog Import needs to record a new source without modifying backend configuration.
+- An internal workflow needs to add a Location under granted permissions.
 
-Khác với Location tĩnh, Location động được quản lý qua API. Tuy nhiên, API vẫn chịu các quy tắc quyền truy cập và policy của Catalog; không nên mở quyền đăng ký nguồn URL tùy ý cho mọi người dùng nếu backend có thể đọc những địa chỉ nội bộ nhạy cảm.
+Unlike static Locations, dynamic Locations are managed via API. However, the API is still subject to Catalog access rules and policies; arbitrary URL registration should not be opened to all users if the backend can read sensitive internal addresses.
 
-## 4. Discovery — tự tìm entity descriptor trong phạm vi nguồn
+## 4. Discovery — Automatically Finding Entity Descriptors Within a Source Scope
 
-### 4.1. Discovery giải quyết vấn đề gì?
+### 4.1. What Problem Does Discovery Solve?
 
-Đăng ký thủ công từng repository có thể phù hợp khi tổ chức có vài chục service, nhưng trở nên khó duy trì khi có hàng trăm hoặc hàng nghìn repository. Repository mới có thể bị quên đăng ký; tệp descriptor bị di chuyển hoặc xóa nhưng Location cũ vẫn còn; nhóm nền tảng phải xử lý nhiều yêu cầu lặp lại.
+Manually registering each repository may work when an organization has a few dozen services, but it becomes difficult to maintain with hundreds or thousands of repositories. New repositories can be forgotten; descriptor files are moved or deleted while old Locations remain; and the platform team must handle repetitive requests.
 
-**Discovery** tự động tìm các vị trí chứa descriptor trong một phạm vi đã cấu hình. Ví dụ GitHub Discovery quét các repository của một organization hoặc GitHub App, tìm file theo `catalogPath`, áp dụng filter rồi đưa các Location tìm được vào Catalog.
+**Discovery** automatically finds locations containing descriptors within a configured scope. For example, GitHub Discovery scans repositories in an organization or GitHub App, finds files matching `catalogPath`, applies filters, and feeds the discovered Locations into the Catalog.
 
-Discovery thường được cung cấp bởi integration-specific entity provider. Nó không tự suy luận mọi thông tin nghiệp vụ từ source code; nguồn vẫn cần có descriptor theo định dạng Catalog hoặc quy tắc mapping do provider hỗ trợ.
+Discovery is usually provided by an integration-specific entity provider. It does not infer all business information from source code on its own; the source still needs descriptors in Catalog format or mapping rules supported by the provider.
 
 ### 4.2. GitHub Discovery
 
-GitHub Discovery là ví dụ điển hình. Để sử dụng, backend cần cài module:
+GitHub Discovery is a classic example. To use it, the backend needs the module installed:
 
 ```bash
 yarn --cwd packages/backend add @backstage/plugin-catalog-backend-module-github
 ```
 
-Sau đó đăng ký module trong `packages/backend/src/index.ts`:
+Then register the module in `packages/backend/src/index.ts`:
 
 ```ts
 backend.add(import('@backstage/plugin-catalog-backend'));
 backend.add(import('@backstage/plugin-catalog-backend-module-github'));
 ```
 
-Thêm cấu hình provider trong `app-config.yaml`:
+Add the provider configuration in `app-config.yaml`:
 
 ```yaml
 catalog:
@@ -194,22 +194,22 @@ catalog:
           timeout: { minutes: 3 }
 ```
 
-Trong ví dụ:
+In this example:
 
-- `github` là provider family do GitHub integration cung cấp.
-- `acmeProduction` là provider ID của instance cấu hình; có thể đặt tên theo quy ước `camelCase`.
-- `organization` xác định tổ chức GitHub cần quét.
-- `catalogPath` chỉ vị trí tệp descriptor trong repository. Mặc định thường là `/catalog-info.yaml`; có thể dùng glob pattern như `/groups/**/*.yaml` khi cần tìm nhiều tệp.
-- `filters.branch` giới hạn branch cần đọc; `filters.repository` là regular expression áp dụng cho tên repository.
-- `schedule.frequency` đặt tần suất discovery; `schedule.timeout` giới hạn thời gian một lần chạy.
+- `github` is the provider family provided by the GitHub integration.
+- `acmeProduction` is the provider ID of the configured instance; it can be named following the `camelCase` convention.
+- `organization` specifies the GitHub organization to scan.
+- `catalogPath` specifies the descriptor file path within each repository. The default is usually `/catalog-info.yaml`; glob patterns like `/groups/**/*.yaml` can be used when searching for multiple files.
+- `filters.branch` restricts the branch to read; `filters.repository` is a regular expression applied to repository names.
+- `schedule.frequency` sets the discovery frequency; `schedule.timeout` caps the duration of a single run.
 
-Có thể khai báo nhiều provider ID cho nhiều tổ chức, branch hoặc phạm vi khác nhau. Mỗi provider ID nên ổn định theo thời gian để Catalog quản lý tập entity thuộc provider đó nhất quán.
+Multiple provider IDs can be declared for different organizations, branches, or scopes. Each provider ID should remain stable over time so the Catalog consistently manages the set of entities belonging to that provider.
 
-### 4.3. Cấu hình xác thực cho GitHub
+### 4.3. Configuring Authentication for GitHub
 
-Discovery cần quyền đọc repository và nội dung descriptor. Có thể dùng Personal Access Token hoặc GitHub App, tùy mô hình tổ chức. Với token cá nhân, tài liệu GitHub Discovery nêu scope `repo` là mức tối thiểu thường cần để đọc component trong repository private. Với GitHub App, cần cấp tối thiểu quyền đọc nội dung repository (`Contents: Read-only`) phù hợp với phạm vi cần quét.
+Discovery requires permission to read repositories and descriptor contents. You can use a Personal Access Token or a GitHub App, depending on the organization's model. For a personal token, GitHub Discovery documentation notes the `repo` scope as the typical minimum needed to read components in private repositories. For a GitHub App, at least repository contents read access (`Contents: Read-only`) appropriate to the scan scope must be granted.
 
-Ví dụ cấu hình integration dùng token qua biến môi trường:
+Example integration configuration using a token via an environment variable:
 
 ```yaml
 integrations:
@@ -218,11 +218,11 @@ integrations:
       token: ${GITHUB_TOKEN}
 ```
 
-Không commit token vào repository. Trong môi trường production, nên ưu tiên credential quản lý tập trung như GitHub App khi phù hợp, giới hạn quyền và organization, theo dõi rate limit và có quy trình rotate/revoke.
+Never commit tokens into a repository. In production environments, prefer centrally managed credentials such as a GitHub App where appropriate, limit permissions and organizations, monitor rate limits, and maintain a rotation/revocation process.
 
-### 4.4. Lọc phạm vi discovery
+### 4.4. Filtering Discovery Scope
 
-Discovery có thể được giới hạn để tránh ingest mọi repository:
+Discovery can be scoped to avoid ingesting every repository:
 
 ```yaml
 catalog:
@@ -236,37 +236,37 @@ catalog:
           repository: '^(orders|payments|catalog)-.*$'
 ```
 
-Một số lựa chọn filter khác tùy provider/version có thể gồm topic, visibility, archived repository hoặc xác thực Location có tồn tại. Hãy kiểm tra tài liệu integration đang sử dụng trước khi áp dụng vì tên trường và khả năng hỗ trợ phụ thuộc provider.
+Other filter options depending on the provider/version may include topics, visibility, archived repositories, or validating that Locations exist. Check the documentation for the specific integration in use before applying them, as field names and support depend on the provider.
 
-Nếu tổ chức có hàng nghìn repository, không nên quét quá dày. Mỗi lần discovery có thể gọi API SCM để liệt kê repository và đọc descriptor; tần suất quá cao có thể tiêu thụ rate limit, làm tăng tải backend và ảnh hưởng các tích hợp khác. Bắt đầu với lịch phù hợp, theo dõi log/metrics và điều chỉnh theo quy mô.
+If an organization has thousands of repositories, avoid scanning too frequently. Each discovery run may call SCM APIs to list repositories and read descriptors; excessive frequency can exhaust rate limits, increase backend load, and impact other integrations. Start with a reasonable schedule, monitor logs/metrics, and tune for scale.
 
-### 4.5. Discovery theo sự kiện
+### 4.5. Event-Driven Discovery
 
-Một số integration hỗ trợ cập nhật dựa trên webhook hoặc event, ví dụ GitHub provider có thể nhận sự kiện `push` và `repository` khi Events backend cùng module tương ứng được cài và cấu hình. Cơ chế sự kiện giúp phản hồi nhanh hơn so với chỉ chờ lịch quét định kỳ.
+Some integrations support webhook- or event-based updates; for instance, the GitHub provider can receive `push` and `repository` events when the Events backend and corresponding module are installed and configured. Event-driven mechanisms provide faster responsiveness than waiting solely for periodic scan schedules.
 
-Để dùng webhook, cần:
+To use webhooks, you need to:
 
-- Cấu hình webhook ở SCM trỏ về endpoint Events của Backstage.
-- Cài Events backend và module chuyển sự kiện của integration.
-- Xác minh chữ ký/secret webhook và giới hạn nguồn gửi.
-- Vẫn duy trì chiến lược đồng bộ/đối soát phù hợp để xử lý event bị mất hoặc lỗi tạm thời.
+- Configure a webhook on the SCM pointing to the Backstage Events endpoint.
+- Install the Events backend and the integration's event module.
+- Verify webhook signatures/secrets and restrict sender sources.
+- Still maintain an appropriate synchronization/reconciliation strategy to handle missed events or transient failures.
 
-Không phải mọi provider đều hỗ trợ event. Nếu integration chỉ có scheduled discovery, hãy sử dụng lịch chạy và quan sát rate limit phù hợp.
+Not all providers support events. If an integration only has scheduled discovery, use a running schedule and monitor rate limits accordingly.
 
-## 5. Entity provider — đồng bộ entity từ hệ thống nguồn
+## 5. Entity Provider — Synchronizing Entities from a Source System
 
-### 5.1. Khi nào cần entity provider?
+### 5.1. When Is an Entity Provider Needed?
 
-Discovery phù hợp khi nguồn đã có các tệp `catalog-info.yaml` có thể tìm thấy. Nhưng nhiều hệ thống quản trị không lưu dữ liệu dưới định dạng Catalog. Ví dụ:
+Discovery fits when the source already has discoverable `catalog-info.yaml` files. However, many management systems do not store data in Catalog format. For example:
 
-- HR system lưu nhân viên, email, phòng ban và quản lý trực tiếp.
-- CMDB lưu application, database, cloud resource và quan hệ phụ thuộc.
-- Hệ thống quản lý dịch vụ nội bộ lưu service owner, tier, SLA và trạng thái.
-- Nền tảng cloud lưu account, cluster hoặc resource inventory.
+- An HR system stores employees, emails, departments, and direct managers.
+- A CMDB stores applications, databases, cloud resources, and dependency relationships.
+- An internal service management system stores service owners, tiers, SLAs, and statuses.
+- A cloud platform stores accounts, clusters, or resource inventory.
 
-Nếu muốn phản ánh các dữ liệu này trong Backstage, có thể viết **entity provider** để gọi API nguồn, chuyển đổi dữ liệu sang entity descriptor và gửi chúng vào Catalog. Entity provider là lớp tích hợp chịu trách nhiệm cho tập entity mà nó quản lý.
+If you want to reflect this data in Backstage, you can write an **entity provider** to call the source API, transform records into entity descriptors, and submit them to the Catalog. An entity provider is the integration layer responsible for the set of entities it manages.
 
-Ví dụ, HR system trả về:
+For example, an HR system returns:
 
 ```json
 {
@@ -277,7 +277,7 @@ Ví dụ, HR system trả về:
 }
 ```
 
-Provider có thể chuyển thành User entity:
+The provider can transform this into a User entity:
 
 ```yaml
 apiVersion: backstage.io/v1alpha1
@@ -293,30 +293,30 @@ spec:
     - platform-engineering
 ```
 
-Đây chỉ là ví dụ rút gọn về mapping. Một provider thực tế cần xử lý định danh ổn định, dữ liệu thiếu, thay đổi tên/email, nhóm thành viên, annotation nguồn gốc và quy tắc bảo vệ dữ liệu cá nhân. Không tự tạo User/Group nếu tổ chức đã có một nguồn identity provider khác làm nguồn chuẩn.
+This is only a simplified mapping example. A real provider must handle stable identifiers, missing data, name/email changes, group memberships, source annotations, and personal data protection rules. Do not create User/Group entities manually if the organization already has another identity provider as its authoritative source.
 
-### 5.2. Entity provider thực hiện công việc gì?
+### 5.2. What Does an Entity Provider Do?
 
-Một provider thường có các trách nhiệm:
+A provider typically has the following responsibilities:
 
-1. Đọc cấu hình nguồn như URL, organization, credential, schedule hoặc ID instance.
-2. Kết nối với hệ thống bên ngoài và lấy dữ liệu theo API, database hoặc event.
-3. Chuyển dữ liệu nguồn thành `DeferredEntity` hoặc entity phù hợp với Catalog.
-4. Gắn thông tin quản lý nguồn và origin location cần thiết.
-5. Gửi mutation tới Catalog thông qua `EntityProviderConnection`.
-6. Quản lý lỗi, retry, lịch chạy, log và metrics.
+1. Read source configuration such as URL, organization, credentials, schedule, or instance ID.
+2. Connect to the external system and fetch data via API, database, or events.
+3. Transform source records into `DeferredEntity` objects or Catalog-compatible entities.
+4. Attach required source management metadata and origin locations.
+5. Submit mutations to the Catalog via `EntityProviderConnection`.
+6. Manage errors, retries, execution schedules, logs, and metrics.
 
-Provider có thể được khởi chạy định kỳ hoặc được kích hoạt bởi webhook/event. Thời điểm chạy của provider tách biệt với vòng lặp xử lý entity của Catalog.
+A provider can be triggered periodically or activated by webhooks/events. The provider's execution timing is decoupled from the Catalog's entity processing loop.
 
-### 5.3. Cấu trúc provider trong backend
+### 5.3. Provider Structure in the Backend
 
-Backstage CLI có thể tạo bộ khung provider module:
+The Backstage CLI can scaffold a provider module skeleton:
 
 ```bash
 yarn new --select catalog-provider-module
 ```
 
-CLI hỏi module ID rồi sinh package backend module chứa provider class, cấu hình, scheduling và phần kiểm thử. Cấu trúc điển hình:
+The CLI prompts for a module ID and generates a backend module package containing the provider class, configuration, scheduling, and tests. Typical structure:
 
 ```text
 plugins/catalog-backend-module-inventory-provider/
@@ -331,9 +331,9 @@ plugins/catalog-backend-module-inventory-provider/
         └── readProviderConfigs.ts
 ```
 
-Provider class triển khai interface `EntityProvider` từ `@backstage/plugin-catalog-node`. Module đăng ký provider vào Catalog thông qua `catalogProcessingExtensionPoint`.
+The provider class implements the `EntityProvider` interface from `@backstage/plugin-catalog-node`. The module registers the provider with the Catalog via `catalogProcessingExtensionPoint`.
 
-Ví dụ phần đăng ký module:
+Example module registration:
 
 ```ts
 import {
@@ -366,21 +366,21 @@ export const catalogModuleInventory = createBackendModule({
 });
 ```
 
-Đây là cấu trúc minh họa theo backend module system hiện đại. Phần `InventoryProvider.fromConfig` và class provider cần được cài đặt trong package; đoạn đăng ký không tự tạo kết nối tới hệ thống Inventory.
+This illustrates the structure under the modern backend module system. `InventoryProvider.fromConfig` and the provider class must be implemented within the package; the registration snippet alone does not establish a connection to the Inventory system.
 
-### 5.4. Provider name và bucket dữ liệu
+### 5.4. Provider Name and Data Buckets
 
-Mỗi provider phải trả về tên ổn định qua `getProviderName()`. Catalog dùng tên này để nhận diện tập entity do provider quản lý. Không nên thay tên tùy tiện giữa các lần triển khai vì nó có thể làm Catalog coi provider cũ và provider mới là hai nguồn khác nhau.
+Each provider must return a stable name via `getProviderName()`. The Catalog uses this name to identify the entity set managed by the provider. Do not change this name arbitrarily across deployments, as doing so can cause the Catalog to treat the old and new providers as two separate sources.
 
-Provider thường quản lý một hoặc nhiều instance. Ví dụ một provider có thể đồng bộ HR production và HR sandbox thành hai instance có ID khác nhau. Mỗi instance cần có provider name duy nhất và ổn định.
+A provider often manages one or more instances. For example, a single provider might sync HR production and HR sandbox as two instances with different IDs. Each instance needs a unique, stable provider name.
 
-## 6. Full mutation và delta mutation
+## 6. Full Mutation and Delta Mutation
 
-Entity provider cập nhật tập entity của mình bằng `connection.applyMutation()`. Có hai dạng mutation chính.
+An entity provider updates its entity set using `connection.applyMutation()`. There are two main mutation types.
 
-### 6.1. Full mutation — thay thế toàn bộ tập entity
+### 6.1. Full Mutation — Replacing the Entire Entity Set
 
-Full mutation gửi toàn bộ snapshot mà provider hiện quản lý:
+A full mutation sends the complete snapshot currently managed by the provider:
 
 ```ts
 await connection.applyMutation({
@@ -392,11 +392,11 @@ await connection.applyMutation({
 });
 ```
 
-Catalog tính toán khác biệt giữa snapshot mới và dữ liệu đã có trong bucket của provider. Entity còn trong snapshot được thêm/cập nhật; entity không còn xuất hiện trong snapshot sẽ bị loại khỏi bucket đó. Đây là lựa chọn phù hợp khi provider có thể lấy toàn bộ dữ liệu nguồn mỗi lần đồng bộ.
+The Catalog computes the diff between the new snapshot and the existing data in the provider's bucket. Entities still in the snapshot are added/updated; entities no longer present in the snapshot are removed from that bucket. This is suitable when the provider can fetch the entire source dataset on each sync.
 
-### 6.2. Delta mutation — chỉ gửi phần thay đổi
+### 6.2. Delta Mutation — Sending Only Changes
 
-Delta mutation chỉ gửi entity mới/cập nhật và entity cần xóa:
+A delta mutation sends only new/updated entities and entities to be removed:
 
 ```ts
 await connection.applyMutation({
@@ -412,27 +412,27 @@ await connection.applyMutation({
 });
 ```
 
-Delta phù hợp với nguồn phát sự kiện thay đổi từng bản ghi, ví dụ webhook khi một application được tạo hoặc xóa. Provider cần bảo đảm event được xử lý idempotent, theo dõi thứ tự/cursor và có chiến lược đối soát để không bỏ sót thay đổi.
+Delta fits sources that emit per-record change events, such as a webhook when an application is created or deleted. The provider must ensure events are processed idempotently, track ordering/cursors, and have a reconciliation strategy so changes are not missed.
 
-### 6.3. So sánh full và delta
+### 6.3. Comparing Full and Delta
 
-| Tiêu chí | Full mutation | Delta mutation |
+| Criterion | Full mutation | Delta mutation |
 | --- | --- | --- |
-| Dữ liệu gửi | Toàn bộ snapshot của provider | Chỉ entity được thêm/cập nhật/xóa |
-| Cách phát hiện xóa | Entity không còn trong snapshot bị loại khỏi bucket | Provider phải gửi rõ danh sách `removed` |
-| Phù hợp | API nguồn hỗ trợ truy vấn toàn bộ hoặc số lượng entity vừa phải | Event stream, webhook hoặc nguồn có change log đáng tin cậy |
-| Độ phức tạp provider | Thường đơn giản hơn, dễ đối soát | Cao hơn; phải quản lý event, cursor và tính lặp an toàn |
-| Rủi ro | Snapshot không đầy đủ có thể làm mất entity của bucket | Mất event có thể khiến Catalog không phản ánh trạng thái mới |
+| Data sent | Provider's entire snapshot | Only added/updated/removed entities |
+| Deletion detection | Entities absent from the snapshot are removed from the bucket | Provider must explicitly supply the `removed` list |
+| Best suited for | Source APIs supporting full queries or moderate entity counts | Event streams, webhooks, or sources with reliable change logs |
+| Provider complexity | Usually simpler, easier to reconcile | Higher; must manage events, cursors, and idempotency |
+| Risk | An incomplete snapshot can wipe entities from the bucket | Lost events can leave the Catalog out of sync with the latest state |
 
-Trong cả hai trường hợp, provider chỉ sửa bucket của chính mình. Nó không được phép xóa tùy tiện entity thuộc Location hoặc provider khác.
+In both cases, a provider only modifies its own bucket. It is not permitted to arbitrarily delete entities belonging to other Locations or providers.
 
-## 7. Location key, source annotations và xử lý xung đột
+## 7. Location Keys, Source Annotations, and Conflict Handling
 
-### 7.1. Location key xác định nguồn sở hữu entity
+### 7.1. Location Keys Identify Entity Source Ownership
 
-Mỗi entity được provider gửi vào Catalog nên đi kèm `locationKey`. Đây là chuỗi opaque dùng để phân biệt nguồn tạo ra entity và giải quyết xung đột khi nhiều nguồn cùng phát ra một entity reference (kind, namespace, name).
+Each entity submitted to the Catalog by a provider should include a `locationKey`. This is an opaque string used to distinguish the source that created the entity and resolve conflicts when multiple sources emit the same entity reference (kind, namespace, name).
 
-Ví dụ:
+Example:
 
 ```ts
 const locationKey = 'inventory-provider:' + providerId;
@@ -446,24 +446,24 @@ await connection.applyMutation({
 });
 ```
 
-Quy tắc khái quát:
+General rules:
 
-- Nếu entity hiện tại không có location key, entity mới có thể thay thế theo cơ chế conflict resolution của Catalog.
-- Nếu entity hiện tại đã có location key, nguồn mới chỉ có thể ghi đè khi location key khớp.
-- Nếu entity chưa tồn tại, Catalog lưu entity cùng location key của nguồn gửi.
+- If the existing entity has no location key, the new entity may replace it according to the Catalog's conflict resolution mechanism.
+- If the existing entity already has a location key, a new source can only overwrite it if the location key matches.
+- If the entity does not exist yet, the Catalog stores the entity along with the submitting source's location key.
 
-Vì vậy, location key cần **duy nhất theo nguồn và ổn định theo thời gian**. Không dùng một giá trị ngẫu nhiên mới mỗi lần chạy; cũng không dùng chung một key cho các provider instance độc lập.
+Therefore, a location key must be **unique per source and stable over time**. Do not generate a new random value on every run, and do not share a single key across independent provider instances.
 
-### 7.2. Managed-by-location và origin-location
+### 7.2. Managed-by-Location and Origin-Location
 
-Entity do provider phát ra cần có annotation:
+Entities emitted by a provider must carry these annotations:
 
-- `backstage.io/managed-by-location`: vị trí/nguồn mà provider dùng để quản lý entity.
-- `backstage.io/managed-by-origin-location`: vị trí nguồn gốc nơi dữ liệu được khai báo hoặc lấy ra.
+- `backstage.io/managed-by-location`: the location/source the provider uses to manage the entity.
+- `backstage.io/managed-by-origin-location`: the origin location where the data was declared or fetched from.
 
-Thiếu các annotation này có thể khiến entity không được chấp nhận hoặc phát sinh cảnh báo trong log. Với provider đồng bộ từ HR, CMDB hoặc API nội bộ, hãy chọn giá trị có thể truy vết được, ví dụ `hr-system:employees` hoặc URL của endpoint/nguồn dữ liệu theo quy ước nội bộ.
+Missing these annotations can cause the entity to be rejected or generate warnings in logs. For providers syncing from HR, a CMDB, or an internal API, choose a traceable value such as `hr-system:employees` or the endpoint/source URL following internal conventions.
 
-Ví dụ rút gọn:
+Simplified example:
 
 ```ts
 import {
@@ -491,13 +491,13 @@ const entity = {
 };
 ```
 
-Đây là entity minh họa. Provider thực tế cần ánh xạ `memberOf` tới Group entity hợp lệ và bảo đảm nguồn danh tính được tổ chức cho phép sử dụng.
+This is an illustrative entity. A production provider must map `memberOf` to valid Group entities and ensure the identity source is approved by the organization.
 
-## 8. Catalog Rules và quyền đăng ký entity
+## 8. Catalog Rules and Entity Registration Permissions
 
-Catalog có cơ chế **rules** để giới hạn kind được phép ingest từ một nguồn. Mặc định, Catalog thường cho phép các kind `Component`, `API` và `Location`. Nếu muốn ingest các kind khác như `User`, `Group`, `System`, `Domain`, `Resource`, `Template` hoặc kind mở rộng, cần khai báo rule phù hợp.
+The Catalog has a **rules** mechanism to restrict which kinds are allowed to be ingested from a source. By default, the Catalog usually permits `Component`, `API`, and `Location`. To ingest other kinds such as `User`, `Group`, `System`, `Domain`, `Resource`, `Template`, or custom kinds, appropriate rules must be declared.
 
-Ví dụ cho phép các kind phổ biến trên toàn Catalog:
+Example allowing common kinds across the entire Catalog:
 
 ```yaml
 catalog:
@@ -505,9 +505,9 @@ catalog:
     - allow: [Component, API, Location, User, Group, System, Domain, Resource]
 ```
 
-Khi khai báo `catalog.rules`, giá trị mới **thay thế** danh sách mặc định; vì vậy phải giữ lại các kind mặc định mà tổ chức vẫn muốn ingest. Nếu vô tình khai báo chỉ `Group`, các entity Component/API có thể bị từ chối.
+When `catalog.rules` is declared, the new value **replaces** the default list; therefore, you must retain the default kinds that the organization still wants to ingest. Accidentally declaring only `Group` can cause Component/API entities to be rejected.
 
-Có thể giới hạn rule ở từng Location:
+Rules can be scoped to individual Locations:
 
 ```yaml
 catalog:
@@ -520,203 +520,203 @@ catalog:
         - allow: [User, Group]
 ```
 
-Trong ví dụ, nguồn `org.yaml` được phép cung cấp User và Group; các Location khác vẫn theo rule toàn cục. Điều này hữu ích khi tổ chức muốn tách nguồn nhân sự/tổ chức khỏi nguồn component.
+In this example, the `org.yaml` source is allowed to supply User and Group entities; other Locations still follow the global rule. This is helpful when an organization wants to separate HR/organizational sources from component sources.
 
-Rules là policy về **kind được phép ingest từ nguồn**, không thay thế authentication/authorization. Người dùng vẫn cần quyền gọi API đăng ký Location; backend vẫn cần giới hạn nguồn URL có thể đọc và credential dùng để truy cập nguồn.
+Rules are a policy for **which kinds are allowed to be ingested from a source**, not a replacement for authentication/authorization. Users still need permission to call the Location registration API; the backend still needs to restrict readable URL sources and the credentials used to access them.
 
-## 9. Readonly mode và vòng đời nguồn dữ liệu
+## 9. Readonly Mode and Data Source Lifecycle
 
-### 9.1. Catalog readonly
+### 9.1. Catalog Readonly
 
-Nếu tổ chức muốn Catalog chỉ phản ánh các nguồn do nhóm nền tảng cấu hình hoặc provider quản lý, có thể bật:
+If an organization wants the Catalog to reflect only sources configured by the platform team or managed by providers, it can enable:
 
 ```yaml
 catalog:
   readonly: true
 ```
 
-Readonly mode vô hiệu hóa việc đăng ký và xóa Location qua Catalog Locations API. Điều này phù hợp với mô hình Backstage làm bản mirror từ nguồn dữ liệu bên ngoài. Tuy nhiên, plugin dựa vào Catalog API để tạo/cập nhật/xóa Location, chẳng hạn quy trình Catalog Import, sẽ không hoạt động như trước.
+Readonly mode disables registering and deleting Locations via the Catalog Locations API. This fits a model where Backstage acts as a mirror of external data sources. However, plugins that rely on the Catalog API to create/update/delete Locations—such as the Catalog Import workflow—will no longer work as before.
 
-Readonly không có nghĩa Catalog ngừng ingest dữ liệu. Static Location và discovery/entity provider vẫn có thể đưa entity vào qua pipeline của chúng. Cần kiểm tra cách từng plugin tích hợp hoạt động trước khi bật chế độ này.
+Readonly does not mean the Catalog stops ingesting data. Static Locations and discovery/entity providers can still introduce entities through their pipelines. Check how each integrated plugin behaves before enabling this mode.
 
-### 9.2. Entity orphaned
+### 9.2. Orphaned Entities
 
-Entity có thể trở thành **orphaned** khi nguồn gốc không còn được Catalog quản lý hoặc khi descriptor bị di chuyển/xóa mà Location cũ chưa được cập nhật. Theo mặc định, Catalog tự động loại bỏ entity orphaned. Nếu tổ chức muốn giữ lại các entity này để điều tra hoặc phục vụ chuyển đổi nguồn, có thể cân nhắc `catalog.orphanStrategy: keep`.
+An entity can become **orphaned** when its original source is no longer managed by the Catalog or when a descriptor is moved/deleted while the old Location has not been updated. By default, the Catalog automatically removes orphaned entities. If an organization wants to retain them for investigation or source migration, it can consider `catalog.orphanStrategy: keep`.
 
-Ví dụ:
+Example:
 
 ```yaml
 catalog:
   orphanStrategy: keep
 ```
 
-Không nên bật `keep` chỉ để che lỗi đăng ký Location. Cần có quy trình phát hiện, gán owner và dọn dẹp entity không còn nguồn đáng tin cậy; nếu không, Catalog sẽ chứa thông tin lỗi thời.
+Do not enable `keep` merely to mask Location registration errors. Establish a process to detect, assign owners to, and clean up entities that no longer have a trusted source; otherwise, the Catalog will accumulate stale data.
 
-### 9.3. Provider bị gỡ khỏi cấu hình
+### 9.3. Provider Removed from Configuration
 
-Khi một entity provider từng cung cấp dữ liệu bị loại khỏi cấu hình, Catalog mặc định có thể xóa các entity do provider đó quản lý. Có thể thay đổi hành vi này bằng:
+When an entity provider that previously supplied data is removed from configuration, the Catalog may by default delete the entities managed by that provider. This behavior can be changed with:
 
 ```yaml
 catalog:
   orphanProviderStrategy: keep
 ```
 
-Nếu muốn giữ entity nhưng tạm dừng provider, tài liệu Catalog khuyến nghị cân nhắc giữ provider trong cấu hình và đặt lịch chạy rất dài thay vì xóa provider hoàn toàn. Trước khi thay provider, hãy xác định tập entity của provider cũ, provider mới, location key và kế hoạch chuyển giao để tránh mất dữ liệu hoặc tạo entity trùng.
+If you want to keep entities while pausing a provider, Catalog documentation recommends considering keeping the provider in configuration with a very long schedule interval instead of deleting the provider entirely. Before replacing a provider, identify the old provider's entity set, the new provider, the location key, and a migration plan to avoid losing data or creating duplicate entities.
 
-## 10. So sánh ba cơ chế và cách lựa chọn
+## 10. Comparing the Three Mechanisms and How to Choose
 
-| Tiêu chí | Đăng ký Location | Discovery | Entity provider |
+| Criterion | Location Registration | Discovery | Entity Provider |
 | --- | --- | --- | --- |
-| Đầu vào | URL tới file/repository hoặc đường dẫn file local | Phạm vi nguồn và quy tắc tìm kiếm | API, database, event hoặc hệ thống nguồn |
-| Ai xác định entity? | Nhóm ứng dụng/nhóm nền tảng viết descriptor | Nhóm ứng dụng viết descriptor; discovery tìm tự động | Provider ánh xạ dữ liệu nguồn thành entity |
-| Cách tìm nguồn | Người dùng hoặc cấu hình chỉ rõ | Provider quét theo filter/path | Provider gọi nguồn dữ liệu và đọc bản ghi |
-| Cập nhật | Catalog đọc lại Location theo pipeline | Discovery chạy theo lịch hoặc event, cập nhật các Location tìm thấy | Full/delta mutation theo lịch hoặc event |
-| Mức tùy biến | Thấp đến vừa | Vừa, phụ thuộc integration | Cao, cần code mapping và vận hành |
-| Trường hợp phù hợp | Repository/descriptor ít, nguồn cụ thể | Nhiều repository trong SCM, có quy ước descriptor | HR, CMDB, inventory, hệ thống không lưu Catalog YAML |
-| Trách nhiệm chính | Chủ sở hữu descriptor và người đăng ký nguồn | Chủ sở hữu repository và nhóm nền tảng cấu hình provider | Nhóm tích hợp/provider và chủ sở hữu dữ liệu nguồn |
+| Input | URL to file/repository or local file path | Source scope and search rules | API, database, events, or source system |
+| Who defines the entity? | App/platform team writes the descriptor | App team writes the descriptor; discovery finds it automatically | Provider maps source data into entities |
+| How sources are found | User or configuration specifies explicitly | Provider scans by filters/path | Provider queries the data source and reads records |
+| Updates | Catalog re-reads Location on pipeline cycle | Discovery runs on schedule or events, updating found Locations | Full/delta mutations on schedule or events |
+| Customization level | Low to moderate | Moderate, depends on integration | High, requires mapping code and operations |
+| Best suited for | Few repositories/descriptors, specific sources | Many SCM repositories following descriptor conventions | HR, CMDB, inventory, systems not storing Catalog YAML |
+| Primary responsibility | Descriptor owner and source registrant | Repository owner and platform team configuring provider | Integration/provider team and source data owner |
 
-Một quyết định thực tế cho DEVOPS_BACKSTAGE:
+A practical decision for DEVOPS_BACKSTAGE:
 
-- Dùng **Location** cho một số entity cấu hình chung do nhóm nền tảng kiểm soát, hoặc cho phép nhóm ứng dụng đăng ký repository qua Catalog Import.
-- Dùng **GitHub/GitLab discovery** khi tổ chức có nhiều repository cùng tuân theo quy ước `catalog-info.yaml`.
-- Dùng **entity provider** để đồng bộ User/Group từ HR hoặc thông tin tài sản từ CMDB/cloud nếu dữ liệu nguồn không được quản lý trong repository descriptor.
-- Dùng **custom processor** khi cần biến đổi hoặc bổ sung dữ liệu của entity trong pipeline, nhưng không cần tự quản lý một tập snapshot/bucket nguồn độc lập.
+- Use **Location** for shared configuration entities controlled by the platform team, or to allow application teams to register repositories via Catalog Import.
+- Use **GitHub/GitLab discovery** when the organization has many repositories following the `catalog-info.yaml` convention.
+- Use an **entity provider** to synchronize Users/Groups from HR or asset information from a CMDB/cloud if source data is not managed in repository descriptors.
+- Use a **custom processor** when you need to transform or enrich entity data within the pipeline without managing an independent source snapshot/bucket.
 
-## 11. Cấu hình và vận hành Catalog ở quy mô tổ chức
+## 11. Configuring and Operating the Catalog at Organizational Scale
 
-### 11.1. Tách nguồn dữ liệu theo ownership
+### 11.1. Separating Data Sources by Ownership
 
-Mỗi nguồn cần một chủ sở hữu rõ ràng:
+Each source needs a clear owner:
 
-| Dữ liệu | Nguồn sự thật thường gặp | Chủ sở hữu nội dung | Cơ chế phù hợp |
+| Data | Common Source of Truth | Content Owner | Suitable Mechanism |
 | --- | --- | --- | --- |
-| Component, API, Resource | Repository của ứng dụng | Nhóm ứng dụng | Location hoặc discovery |
-| User, Group, membership | HR/Identity provider | IAM/IT hoặc HR | Identity provider hoặc entity provider theo kiến trúc |
-| System, Domain | Repository quản trị nền tảng hoặc hệ thống kiến trúc | Nhóm nền tảng và chủ sở hữu nghiệp vụ | Static Location hoặc provider |
-| Cloud resource | Cloud inventory/CMDB | Nhóm cloud/platform | Entity provider hoặc integration chuyên biệt |
+| Component, API, Resource | Application repository | Application team | Location or discovery |
+| User, Group, membership | HR/Identity provider | IAM/IT or HR | Identity provider or entity provider per architecture |
+| System, Domain | Platform governance repo or architecture system | Platform team and business owners | Static Location or provider |
+| Cloud resource | Cloud inventory/CMDB | Cloud/platform team | Entity provider or dedicated integration |
 
-Không nên để hai nguồn cùng ghi cùng một entity reference nếu không có quy tắc ưu tiên và chuyển giao rõ ràng. Khi trùng `kind`, namespace và name, Catalog phải giải quyết xung đột theo nguồn quản lý; điều này có thể khiến entity từ nguồn khác bị bỏ qua.
+Do not let two sources write the same entity reference without clear precedence and handoff rules. When `kind`, namespace, and name collide, the Catalog must resolve conflicts by managing source, which can cause entities from another source to be ignored.
 
-### 11.2. Điều chỉnh processing interval
+### 11.2. Tuning the Processing Interval
 
-Catalog có vòng lặp xử lý entity theo chu kỳ. Có thể cấu hình khoảng thời gian gợi ý:
+The Catalog runs a periodic entity processing loop. A suggested interval can be configured:
 
 ```yaml
 catalog:
   processingInterval: { minutes: 45 }
 ```
 
-Đây là thời gian tối thiểu gợi ý giữa các lần xử lý một entity; Catalog có thể kéo giãn khoảng chạy để phân tán tải. Đặt quá thấp có thể làm cạn rate limit của SCM hoặc hệ thống nguồn được processor truy cập. Discovery provider có schedule riêng, vì vậy cần điều chỉnh cả lịch discovery lẫn processing interval theo lưu lượng thực tế.
+This is the suggested minimum interval between processing runs for an entity; the Catalog may stretch the interval to distribute load. Setting it too low can exhaust rate limits of SCMs or source systems accessed by processors. Discovery providers have their own schedules, so both the discovery schedule and processing interval must be tuned to actual traffic.
 
-### 11.3. Theo dõi lỗi ingest
+### 11.3. Monitoring Ingestion Errors
 
-Khi entity không xuất hiện, kiểm tra lần lượt:
+When an entity does not appear, check in order:
 
-1. Nguồn URL/file có truy cập được bằng credential của backend không?
-2. Descriptor có cú pháp YAML hợp lệ và đúng cấu trúc entity không?
-3. Catalog Rules có cho phép kind đó không?
-4. Provider có chạy và có phát ra Location/entity không?
-5. Processor có log lỗi parsing, validation, placeholder hoặc policy không?
-6. Entity reference có trùng với entity từ nguồn khác không?
-7. Entity có bị orphan cleanup hoặc provider bucket thay đổi không?
+1. Is the URL/file source accessible with the backend's credentials?
+2. Does the descriptor have valid YAML syntax and entity structure?
+3. Do Catalog Rules permit that kind?
+4. Did the provider run and emit the Location/entity?
+5. Did any processor log parsing, validation, placeholder, or policy errors?
+6. Does the entity reference collide with an entity from another source?
+7. Was the entity affected by orphan cleanup or a provider bucket change?
 
-Catalog có thể ghi lỗi processing vào log và phát sự kiện Catalog error qua Events plugin nếu hệ thống đã cấu hình. Nhóm nền tảng nên theo dõi các lỗi này để nhóm ứng dụng biết entity nào chưa được ingest và vì sao.
+The Catalog can write processing errors to logs and emit Catalog error events via the Events plugin if configured. The platform team should monitor these errors so application teams know which entities failed ingestion and why.
 
-## 12. Các lỗi thường gặp
+## 12. Common Errors
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| Import thành công nhưng không thấy Component | Descriptor không chứa entity hợp lệ, bị policy từ chối hoặc lỗi parsing. | Kiểm tra kết quả Analyze, log backend, YAML và Catalog Rules. |
-| Backend không đọc được URL GitHub | Chưa cấu hình integration hoặc credential không có quyền đọc repository. | Cấu hình GitHub integration, kiểm tra PAT/GitHub App permissions và URL. |
-| Static Location không xóa được qua UI/API | Location được khai báo trong `catalog.locations`. | Xóa hoặc sửa cấu hình tĩnh rồi triển khai lại app. |
-| Repository mới không xuất hiện | Discovery chưa được cài, sai organization/path/filter/branch hoặc chưa tới lịch chạy. | Kiểm tra module backend, provider config, credential và log scheduler. |
-| Discovery không thấy descriptor ở thư mục con | `catalogPath` chỉ tìm ở root hoặc glob không khớp. | Cấu hình path/glob phù hợp với vị trí thực tế của tệp. |
-| Discovery bị rate limit | Lịch quét quá dày hoặc số repository lớn. | Giãn schedule, giảm phạm vi filter, dùng GitHub App hoặc event support nếu phù hợp. |
-| Entity từ HR không xuất hiện | Provider không được đăng ký, lỗi kết nối, entity thiếu annotation hoặc mutation sai. | Kiểm tra module registration, log provider, annotation nguồn và mutation. |
-| Entity cũ biến mất sau khi thay provider | Provider mới có ID/location key khác hoặc provider cũ bị gỡ và orphan policy xóa dữ liệu. | Lập kế hoạch chuyển giao provider bucket, xem lại `orphanProviderStrategy`. |
-| Entity trùng tên bị bỏ qua hoặc không thể ghi đè | Nhiều nguồn phát cùng entity reference nhưng location key khác nhau. | Chỉ định một nguồn sự thật hoặc thực hiện chuyển quyền sở hữu nguồn theo quy trình. |
-| Group/User bị từ chối | Catalog Rules không cho phép kind hoặc source không được phép cung cấp. | Bổ sung rule phù hợp và kiểm tra policy của Location/provider. |
-| `readonly: true` làm Catalog Import lỗi | Readonly chặn thao tác đăng ký/xóa Location qua API. | Chọn quy trình static/discovery/provider hoặc tắt readonly theo chính sách nếu cần import động. |
+| Import succeeds but Component is not visible | Descriptor has no valid entity, rejected by policy, or parsing error. | Check Analyze results, backend logs, YAML, and Catalog Rules. |
+| Backend cannot read GitHub URL | Integration not configured or credential lacks repository read access. | Configure GitHub integration, check PAT/GitHub App permissions and URL. |
+| Static Location cannot be deleted via UI/API | Location is declared in `catalog.locations`. | Remove or edit the static config and redeploy the app. |
+| New repository does not appear | Discovery not installed, wrong organization/path/filter/branch, or schedule hasn't run. | Check backend module, provider config, credentials, and scheduler logs. |
+| Discovery misses descriptor in subdirectory | `catalogPath` only searches root or glob does not match. | Configure path/glob matching the actual file location. |
+| Discovery hits rate limit | Scan schedule too frequent or large repository count. | Increase schedule interval, narrow filter scope, use GitHub App or event support if applicable. |
+| HR entities do not appear | Provider not registered, connection error, missing annotations, or faulty mutation. | Check module registration, provider logs, source annotations, and mutations. |
+| Old entities vanish after replacing provider | New provider has different ID/location key or old provider removed and orphan policy deleted data. | Plan provider bucket migration and review `orphanProviderStrategy`. |
+| Duplicate-named entity ignored or cannot overwrite | Multiple sources emit the same entity reference with different location keys. | Designate a single source of truth or perform a controlled source ownership handoff. |
+| Group/User rejected | Catalog Rules do not allow the kind or source is not permitted to provide it. | Add appropriate rules and check Location/provider policies. |
+| `readonly: true` breaks Catalog Import | Readonly blocks registering/deleting Locations via API. | Use static/discovery/provider workflows or disable readonly per policy if dynamic import is required. |
 
-## 13. Bài thực hành: chọn cơ chế nạp dữ liệu cho DEVOPS_BACKSTAGE
+## 13. Hands-On Exercise: Selecting Data Ingestion Mechanisms for DEVOPS_BACKSTAGE
 
-### Đề bài
+### Prompt
 
-Portal nội bộ cần nạp ba nhóm dữ liệu:
+The internal portal needs to ingest three groups of data:
 
-1. Repository ứng dụng trong GitHub organization `acme` đều có `catalog-info.yaml` ở root.
-2. Một repository quản trị chứa entity Domain và System do nhóm nền tảng review.
-3. HR API cung cấp danh sách nhân viên và phòng ban; dữ liệu này cần trở thành User/Group trong Catalog.
+1. Application repositories in the GitHub organization `acme` all have `catalog-info.yaml` at the root.
+2. A governance repository contains Domain and System entities reviewed by the platform team.
+3. An HR API provides a list of employees and departments; this data must become User/Group entities in the Catalog.
 
-Hãy đề xuất cơ chế cho từng nguồn, giải thích vì sao, và phác thảo cấu hình/luồng ingest. Không cần kết nối credential thật.
+Propose a mechanism for each source, explain why, and outline the configuration/ingestion flow. Connecting real credentials is not required.
 
-### Bước 1. GitHub repositories — Discovery
+### Step 1. GitHub Repositories — Discovery
 
-Chọn GitHub Discovery vì có nhiều repository cùng tuân theo descriptor convention. Cài `@backstage/plugin-catalog-backend-module-github`, đăng ký module và cấu hình organization, branch, path, filter và schedule. Kiểm tra quyền đọc nội dung repository bằng GitHub App hoặc token được cấp scope phù hợp.
+Choose GitHub Discovery because there are many repositories following a shared descriptor convention. Install `@backstage/plugin-catalog-backend-module-github`, register the module, and configure the organization, branch, path, filters, and schedule. Verify repository read permissions using a GitHub App or a token granted appropriate scopes.
 
-### Bước 2. Repository quản trị — Location
+### Step 2. Governance Repository — Location
 
-Chọn static URL Location nếu nguồn Domain/System ít thay đổi và nhóm nền tảng kiểm soát trực tiếp trong cấu hình. Nếu muốn nhóm ứng dụng hoặc quản trị viên đăng ký nguồn qua UI, dùng Location động và cấp quyền phù hợp. Đảm bảo rule cho phép các kind Domain/System ở nguồn này.
+Choose a static URL Location if the Domain/System source rarely changes and the platform team controls it directly in configuration. If application teams or administrators should register sources via the UI, use dynamic Locations and grant appropriate permissions. Ensure rules allow the Domain/System kinds on this source.
 
-### Bước 3. HR API — Entity provider
+### Step 3. HR API — Entity Provider
 
-Chọn custom entity provider vì HR API không phát hành `catalog-info.yaml`. Provider đọc nhân viên/phòng ban, ánh xạ sang User/Group, gắn source annotations và gửi full mutation theo snapshot hoặc delta mutation theo event/change log. Xác định HR là nguồn sự thật cho User/Group và không để một nguồn thủ công khác ghi trùng entity.
+Choose a custom entity provider because the HR API does not publish `catalog-info.yaml`. The provider reads employees/departments, maps them to User/Group entities, attaches source annotations, and sends full mutations by snapshot or delta mutations by events/change log. Establish HR as the source of truth for Users/Groups and prevent another manual source from writing duplicate entities.
 
-### Bước 4. Vẽ pipeline
+### Step 4. Draw the Pipeline
 
 ```mermaid
 flowchart TD
     GH[GitHub organization acme] --> DISC[GitHub Discovery]
-    REPO[Repository quản trị] --> LOC[Static Location]
+    REPO[Governance repository] --> LOC[Static Location]
     HR[HR API] --> EP[HR Entity Provider]
     DISC --> CAT[Catalog processing]
     LOC --> CAT
     EP --> CAT
-    CAT --> RULE[Validation và Catalog Rules]
+    CAT --> RULE[Validation and Catalog Rules]
     RULE --> DB[(Catalog database)]
     DB --> UI[Software Catalog]
 ```
 
-### Bước 5. Tiêu chí hoàn thành
+### Step 5. Completion Criteria
 
-- [ ] Phân biệt được Location, discovery provider và entity provider.
-- [ ] Chọn đúng cơ chế cho ba nguồn dữ liệu và giải thích được lý do.
-- [ ] Nêu được nơi cấu hình `catalog.locations`, `catalog.providers` và Catalog Rules.
-- [ ] Mô tả được vai trò processor sau khi entity được ingest.
-- [ ] Giải thích được full/delta mutation và location key của provider.
-- [ ] Xác định được cách bảo vệ credential, giới hạn nguồn và theo dõi lỗi.
+- [ ] Distinguish between Location, discovery provider, and entity provider.
+- [ ] Select the right mechanism for all three data sources and explain why.
+- [ ] Identify where to configure `catalog.locations`, `catalog.providers`, and Catalog Rules.
+- [ ] Describe the role of processors after an entity is ingested.
+- [ ] Explain full/delta mutations and provider location keys.
+- [ ] Identify how to protect credentials, restrict sources, and monitor errors.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-**1. Đăng ký một URL tới `catalog-info.yaml` có phải là discovery không?**
+**1. Is registering a URL to `catalog-info.yaml` considered discovery?**
 
-Không. Đây là đăng ký một Location cụ thể. Discovery quét một phạm vi nguồn theo quy tắc để tự tìm nhiều descriptor.
+No. That is registering a specific Location. Discovery scans a source scope according to rules to automatically find multiple descriptors.
 
-**2. GitHub Discovery có tự tạo metadata owner nếu repository không có descriptor không?**
+**2. Does GitHub Discovery automatically generate owner metadata if a repository has no descriptor?**
 
-Không nên giả định như vậy. Discovery tìm vị trí descriptor theo path và filter. Entity cần có nội dung hợp lệ; một số luồng import có thể đề xuất pull request tạo descriptor mẫu, nhưng đó là quy trình khác cần được review.
+You should not assume so. Discovery finds descriptor locations by path and filters. An entity needs valid content; some import workflows may propose a pull request to create a sample descriptor, but that is a separate workflow requiring review.
 
-**3. Entity provider có thay thế processor không?**
+**3. Does an entity provider replace processors?**
 
-Không. Provider lấy và phát entity gốc từ hệ thống nguồn. Processor xử lý các entity/location sau khi chúng được đưa vào Catalog pipeline.
+No. A provider fetches and emits raw entities from a source system. Processors handle entities/locations after they enter the Catalog pipeline.
 
-**4. Khi nào dùng full mutation thay vì delta mutation?**
+**4. When should full mutation be used instead of delta mutation?**
 
-Full phù hợp khi provider lấy được snapshot đầy đủ mỗi lần chạy. Delta phù hợp khi nguồn phát thay đổi từng bản ghi và provider có thể theo dõi chính xác các entity thêm/cập nhật/xóa.
+Full is appropriate when the provider can fetch a complete snapshot on every run. Delta is appropriate when the source emits per-record changes and the provider can accurately track added/updated/removed entities.
 
-**5. `catalog.readonly: true` có dừng GitHub Discovery không?**
+**5. Does `catalog.readonly: true` stop GitHub Discovery?**
 
-Không. Readonly chặn đăng ký và xóa Location qua Catalog API. Các nguồn tĩnh và provider vẫn có thể ingest entity theo cơ chế tương ứng.
+No. Readonly blocks registering and deleting Locations via the Catalog API. Static sources and providers can still ingest entities through their respective mechanisms.
 
-## Tài liệu tham khảo
+## References
 
-- [Backstage — Catalog Configuration](https://backstage.io/docs/features/software-catalog/configuration/): static locations, processors, provider options, rules, readonly và orphan strategy.
-- [Backstage — Registering a Component](https://backstage.io/docs/getting-started/register-a-component/): quy trình Analyze và Import một entity hoặc repository.
-- [Backstage — GitHub Discovery](https://backstage.io/docs/integrations/github/discovery/): cài đặt, cấu hình provider, filters, schedule, webhook và rate limits.
-- [Backstage — Custom Entity Providers](https://backstage.io/docs/features/software-catalog/external-integrations/entity-providers/): EntityProvider interface, module registration, full/delta mutation và location keys.
-- [Backstage — Catalog Locations API](https://backstage.io/docs/features/software-catalog/api/locations/): tạo, đọc, cập nhật và xóa Location qua API.
-- [Backstage — Software Catalog](https://backstage.io/docs/features/software-catalog/): tổng quan cách Catalog nhận, xử lý và phục vụ entity.
+- [Backstage — Catalog Configuration](https://backstage.io/docs/features/software-catalog/configuration/): static locations, processors, provider options, rules, readonly, and orphan strategy.
+- [Backstage — Registering a Component](https://backstage.io/docs/getting-started/register-a-component/): the Analyze and Import workflow for an entity or repository.
+- [Backstage — GitHub Discovery](https://backstage.io/docs/integrations/github/discovery/): installation, provider configuration, filters, schedule, webhooks, and rate limits.
+- [Backstage — Custom Entity Providers](https://backstage.io/docs/features/software-catalog/external-integrations/entity-providers/): EntityProvider interface, module registration, full/delta mutations, and location keys.
+- [Backstage — Catalog Locations API](https://backstage.io/docs/features/software-catalog/api/locations/): creating, reading, updating, and deleting Locations via API.
+- [Backstage — Software Catalog](https://backstage.io/docs/features/software-catalog/): overview of how the Catalog receives, processes, and serves entities.
 
-## Kết luận
+## Conclusion
 
-Đăng ký Location, discovery và entity provider là ba cách xác định nguồn dữ liệu cho Software Catalog. **Location** phù hợp khi đã biết rõ URL hoặc repository cần đăng ký; **discovery** phù hợp khi cần tự tìm descriptor trong một phạm vi SCM; **entity provider** phù hợp khi phải đồng bộ và chuyển đổi dữ liệu từ hệ thống bên ngoài. Sau khi được đưa vào Catalog, dữ liệu tiếp tục qua processor, policy, database và stitching trước khi xuất hiện trên giao diện. Chọn đúng cơ chế, xác định một nguồn sự thật cho mỗi entity và theo dõi vòng đời nguồn sẽ giúp Catalog của DEVOPS_BACKSTAGE chính xác, có thể mở rộng và dễ vận hành.
+Location registration, discovery, and entity providers are three ways to define data sources for the Software Catalog. **Location** fits when you know the exact URL or repository to register; **discovery** fits when you need to automatically find descriptors across an SCM scope; **entity provider** fits when you must sync and transform data from external systems. After entering the Catalog, data continues through processors, policies, the database, and stitching before appearing in the UI. Choosing the right mechanism, defining a single source of truth per entity, and monitoring source lifecycles will keep the DEVOPS_BACKSTAGE Catalog accurate, scalable, and easy to operate.

@@ -1,102 +1,102 @@
-# DLQ tăng do converter, schema, quyền truy cập hoặc lỗi nghiệp vụ
+# DLQ Growth Due to Converter, Schema, Permissions, or Business Logic Failures
 
-> **Chương:** Chẩn đoán sự cố  
-> **Phạm vi:** Apache ActiveMQ Classic và Artemis, ứng dụng Java/JMS, Spring JMS và quy trình vận hành DLQ. Bài tập trung tìm nguyên nhân khiến message bị redeliver rồi chuyển vào Dead Letter Queue do **converter, schema, authorization hoặc xử lý nghiệp vụ**; cách phân biệt lỗi thật với lỗi quan sát, khôi phục và replay an toàn.
+> **Chapter:** Troubleshooting  
+> **Scope:** Apache ActiveMQ Classic and Artemis, Java/JMS applications, Spring JMS, and DLQ operations. This guide focuses on finding why messages are redelivered and routed to a Dead Letter Queue due to **converters, schemas, authorization, or business processing**; how to separate real faults from observation issues; and how to recover and replay safely.
 
-DLQ tăng là **triệu chứng**, không phải nguyên nhân. Một message vào DLQ thường đã trải qua một hoặc nhiều lần giao lại sau rollback/negative acknowledgement, hoặc được broker/operator chuyển theo chính sách hết hạn hay quarantine. Nếu chỉ tăng consumer concurrency, xóa DLQ hoặc reset redelivery counter, nguyên nhân gốc có thể vẫn tồn tại và message tiếp tục quay lại.
+DLQ growth is a **symptom**, not a root cause. A message landing in a DLQ has usually undergone one or more redeliveries after rollback/negative acknowledgment, or been moved by broker/operator policy for expiration or quarantine. Simply scaling consumer concurrency, purging the DLQ, or resetting redelivery counters leaves the root cause intact, and messages will return to the DLQ.
 
-Bốn nhóm lỗi cần được tách ngay từ đầu:
+Separate four failure groups right away:
 
-- **Converter:** consumer không giải mã được kiểu message, encoding, JSON/XML, class mapping hoặc payload bytes.
-- **Schema:** message giải mã được nhưng thiếu field, sai type/version, enum mới, ràng buộc dữ liệu hoặc contract không tương thích.
-- **Quyền truy cập:** principal không có quyền consume/browse/send hoặc không thể gọi downstream destination trong transaction xử lý.
-- **Nghiệp vụ:** dữ liệu hợp lệ về cú pháp nhưng vi phạm trạng thái/điều kiện nghiệp vụ, hoặc downstream tạm thời không đáp ứng.
+- **Converter:** the consumer cannot decode the message type, encoding, JSON/XML, class mapping, or byte payload.
+- **Schema:** the message decodes, yet misses required fields, has wrong types/versions, unknown enums, constraint violations, or an incompatible contract.
+- **Permissions:** the principal lacks permission to consume/browse/send or access a downstream destination within the processing transaction.
+- **Business logic:** data is syntactically valid yet violates business state/rules, or a downstream dependency is temporarily unavailable.
 
-Một khác biệt quan trọng: **consumer không có quyền đọc queue nguồn thường làm backlog tăng ở queue nguồn**, không tự động khiến message vào DLQ. Nếu consumer đã nhận message rồi bị từ chối khi gửi sang queue khác, cập nhật database hoặc commit, listener có thể rollback; các lần redelivery tiếp theo mới dẫn đến DLQ. Vì vậy phải xác định message đã bị broker chuyển DLQ theo policy nào và operation nào thất bại.
+An important distinction: **a consumer lacking read permission on the source queue usually grows the source queue backlog**, rather than automatically routing messages to the DLQ. If a consumer receives a message and then gets denied sending to a downstream queue, updating a database, or committing, the listener may roll back; subsequent redeliveries then send it to the DLQ. Therefore, identify which broker policy moved the message to the DLQ and which operation failed.
 
-## 1. Hiểu đúng DLQ và giới hạn của tín hiệu “DLQ tăng”
+## 1. Understand DLQs Properly and the Limits of "DLQ Growing" Signals
 
-**Dead Letter Queue (DLQ)** là nơi broker hoặc ứng dụng cách ly message không thể tiếp tục xử lý theo policy đã cấu hình. Nó giữ lại dữ liệu để điều tra, sửa lỗi và replay có kiểm soát. DLQ không phải một queue retry vô hạn và cũng không mặc nhiên là nơi chứa riêng message lỗi nghiệp vụ.
+A **Dead Letter Queue (DLQ)** is where the broker or application isolates messages that cannot proceed under configured policy. It retains data for investigation, remediation, and controlled replay. A DLQ is neither an infinite retry queue nor exclusively a bin for business errors.
 
-### 1.1. Những con đường message đi vào DLQ
+### 1.1. Paths by which messages enter a DLQ
 
-| Nguyên nhân chuyển | Ví dụ | Cần phân biệt |
+| Reason for move | Example | What to distinguish |
 |---|---|---|
-| **Poison message / hết số lần redelivery** | Converter luôn ném exception, consumer rollback mỗi lần | Cùng message bị thử lại đến ngưỡng cấu hình |
-| **Expired message** | JMSExpiration đã qua trước khi consumer nhận | Có thể đi expiry destination hoặc bị loại theo policy; không nhất thiết là poison |
-| **Non-persistent / delivery policy** | Message không persistent bị xử lý theo cấu hình riêng | Không giả định mọi loại delivery đều được giữ trong DLQ |
-| **Ứng dụng tự quarantine** | Listener chủ động route payload sai schema vào queue cách ly | Phải phân biệt với broker dead-letter forwarding |
-| **Operator replay/transfer** | Di chuyển message giữa queue khi xử lý sự cố | DLQ count thay đổi không nhất thiết do lỗi mới |
+| **Poison message / max redeliveries exceeded** | Converter always throws, consumer rolls back every time | Same message retried up to configured limit |
+| **Expired message** | `JMSExpiration` passed before consumer received it | May route to an expiry destination or be discarded per policy; not necessarily poison |
+| **Non-persistent / delivery policy** | Non-persistent messages handled by separate settings | Do not assume every delivery mode is retained in the DLQ |
+| **Application quarantine** | Listener explicitly routes bad-schema payloads to an isolation queue | Distinguish from broker dead-letter forwarding |
+| **Operator replay/transfer** | Moving messages across queues during an incident | DLQ depth changes do not necessarily reflect new failures |
 
-**DLQ count tăng** chỉ là một chỉ số tổng. Nó không cho biết message từ queue nào, exception nào, có bao nhiêu eventId khác nhau, hay một event đang bị gửi lặp nhiều lần. Cần đo tối thiểu:
+**Rising DLQ count** is only an aggregate number. It does not tell you which source queue, which exception, how many distinct `eventId`s exist, or whether one event is being resent repeatedly. Measure at minimum:
 
-- Tốc độ **enqueue vào DLQ** theo thời gian, không chỉ depth hiện tại.
-- **Oldest message age** và tổng số message đang chờ.
-- Nguồn gốc: original address/queue, destination, consumer/client ID nếu broker có metadata.
-- **JMSMessageID, eventId/commandId, JMSRedelivered, JMSXDeliveryCount** khi có.
-- Exception class/error code, converter/schema version và release ứng dụng.
-- Số business IDs duy nhất so với số delivery attempts.
+- **DLQ enqueue rate** over time, not just current depth.
+- **Oldest message age** and total waiting messages.
+- Origin: original address/queue, destination, consumer/client ID if broker metadata exists.
+- **`JMSMessageID`, `eventId`/`commandId`, `JMSRedelivered`, `JMSXDeliveryCount`** where available.
+- Exception class/error code, converter/schema version, and application release.
+- Unique business IDs vs. total delivery attempts.
 
-### 1.2. DLQ tăng khác với queue nguồn tăng
+### 1.2. DLQ growth vs. source queue growth
 
 ~~~mermaid
 flowchart TD
-    S["Producer gửi vào queue nguồn"] --> Q["Queue nguồn"]
-    Q --> C["Consumer nhận message"]
-    C --> X{"Xử lý thành công?"}
-    X -->|Có| A["Commit / ACK"]
-    X -->|Lỗi tạm thời| R["Rollback / redelivery"]
+    S["Producer sends to source queue"] --> Q["Source queue"]
+    Q --> C["Consumer receives message"]
+    C --> X{"Processing succeeded?"}
+    X -->|Yes| A["Commit / ACK"]
+    X -->|Transient error| R["Rollback / redelivery"]
     R --> Q
-    X -->|Lỗi lặp tới ngưỡng| D["Broker dead-letter routing"]
+    X -->|Repeated errors reach threshold| D["Broker dead-letter routing"]
     D --> DLQ["DLQ / quarantine"]
-    Q --> B["Consumer không kết nối / không có quyền"]
-    B --> G["Backlog ở queue nguồn tăng"]
+    Q --> B["Consumer disconnected / unauthorized"]
+    B --> G["Source queue backlog grows"]
 ~~~
 
-Sơ đồ minh họa đường phổ biến. Thực tế có thể có expiry routing, application quarantine và broker-specific policies. **Consumer không được phép consume** thường không lấy message khỏi queue nguồn, do đó queue nguồn tăng. **Consumer có quyền nhận nhưng xử lý thất bại rồi rollback** mới tạo vòng redelivery và có thể đưa message vào DLQ.
+This diagram shows the common path. Real deployments may include expiry routing, application quarantine, and broker-specific policies. **Consumers denied consume permission** usually never pull messages from the source queue, causing source queue growth. **Consumers permitted to receive that fail processing and roll back** trigger the redelivery loop that routes messages to the DLQ.
 
-### 1.3. Xác định DLQ nào đang tăng
+### 1.3. Identify which DLQ is growing
 
-ActiveMQ Classic và Artemis có cách đặt tên/cấu hình khác nhau:
+ActiveMQ Classic and Artemis organize and configure DLQs differently:
 
-| Broker | Cách tổ chức thường gặp | Dấu hiệu cần đọc |
+| Broker | Common organization | Signals to read |
 |---|---|---|
-| **ActiveMQ Classic** | Mặc định thường dùng ActiveMQ.DLQ; có thể cấu hình individualDeadLetterStrategy để tạo DLQ.<queue> | Queue name, destination policy, redelivery policy, original-destination metadata |
-| **Artemis** | Cấu hình dead-letter-address trong address-setting; queue DLQ phải được provision/routing phù hợp | _AMQ_ORIG_ADDRESS, _AMQ_ORIG_QUEUE, delivery count và address-setting match |
-| **Application quarantine** | Queue riêng theo loại lỗi/schema hoặc domain | Header quarantineReason, eventId, app version và audit record |
+| **ActiveMQ Classic** | Defaults commonly to `ActiveMQ.DLQ`; can configure `individualDeadLetterStrategy` to create `DLQ.<queue>` | Queue name, destination policy, redelivery policy, original-destination metadata |
+| **Artemis** | Configures `dead-letter-address` in `address-setting`; DLQ queue must have proper provisioning/routing | `_AMQ_ORIG_ADDRESS`, `_AMQ_ORIG_QUEUE`, delivery count, and `address-setting` match |
+| **Application quarantine** | Dedicated queues per error class/schema or domain | Header `quarantineReason`, `eventId`, app version, and audit record |
 
-Không gom tất cả DLQ vào một dashboard nếu mất thông tin nguồn gốc. Ví dụ DLQ.orders.commands và DLQ.billing.commands cần được theo dõi riêng nếu chúng có owner, SLO và quy trình replay khác nhau.
+Do not merge all DLQs onto one dashboard if doing so hides origin. For example, `DLQ.orders.commands` and `DLQ.billing.commands` should be tracked separately if they have different owners, SLOs, and replay procedures.
 
-## 2. Quy trình triage trước khi thay đổi broker hoặc replay
+## 2. Triage Process Before Changing Broker Config or Replaying
 
-Khi DLQ tăng đột ngột, mục tiêu đầu tiên là **giữ lại bằng chứng và khoanh vùng theo message cohort**. Đừng bulk replay trong lúc converter/schema mới vẫn đang lỗi.
+When a DLQ spikes suddenly, the first priority is **preserving evidence and grouping by message cohort**. Never bulk-replay while a broken converter/schema is still deployed.
 
-### 2.1. Thứ tự xử lý ban đầu
+### 2.1. Initial triage sequence
 
-1. Ghi nhận thời điểm bắt đầu tăng DLQ và release/configuration thay đổi gần nhất.
-2. Chụp số liệu queue nguồn, DLQ, enqueue/dequeue, in-flight, consumer count, oldest age và store usage.
-3. Browse một mẫu message nhỏ ở chế độ read-only; giữ nguyên JMSMessageID, eventId, original destination, delivery count và headers.
-4. Gom nhóm theo **exception class + source queue + schemaVersion + producer version**, không chỉ theo timestamp.
-5. Đối chiếu log producer, consumer, broker và downstream ở cùng correlation/event ID.
-6. Xác định lỗi là deterministic/permanent hay transient trước khi chọn retry.
-7. Dừng hoặc giảm tốc producer/consumer có vấn đề khi cần; giữ consumer khỏe tiếp tục xử lý queue không liên quan.
-8. Chỉ replay sau khi có bản sửa và test một nhóm nhỏ bằng canary.
+1. Record when DLQ growth started and any recent releases/configuration changes.
+2. Snapshot metrics for source queues, DLQs, enqueue/dequeue, in-flight, consumer counts, oldest age, and store usage.
+3. Read-only browse a small sample of messages; record `JMSMessageID`, `eventId`, original destination, delivery count, and headers.
+4. Group by **exception class + source queue + schemaVersion + producer version**, not just timestamp.
+5. Correlate producer, consumer, broker, and downstream logs on the same correlation/event ID.
+6. Classify errors as deterministic/permanent vs. transient before deciding on retries.
+7. Pause or throttle faulty producers/consumers if necessary; keep healthy consumers processing unrelated queues.
+8. Replay only after deploying a fix and validating a small batch via canary.
 
-### 2.2. Ma trận phân loại nhanh
+### 2.2. Quick classification matrix
 
-| Dấu hiệu | Nhóm nghi ngờ | Kiểm tra đầu tiên |
+| Symptom | Suspected group | First check |
 |---|---|---|
-| Cùng ClassCastException, MessageFormatException, Jackson mapping error | Converter/message type | JMS body type, content-type, encoding, converter config |
-| UnrecognizedProperty, missing required field, invalid enum, schema version unsupported | Schema | Schema registry/contract, producer deployment, version compatibility |
-| JMSSecurityException, SecurityException, broker authorization log | Quyền truy cập | Principal thực, operation bị deny, destination/role ACL |
-| DB timeout, HTTP 503, lock timeout, rate limit | Lỗi tạm thời ở dependency nghiệp vụ | Timeout, retry budget, circuit breaker, transaction boundary |
-| Domain exception như order state conflict, account closed | Nghiệp vụ | Đây là trạng thái hợp lệ cần ghi nhận hay message thực sự không thể xử lý? |
-| Queue nguồn tăng nhưng DLQ không tăng | Consumer không nhận, routing sai hoặc throughput thấp | ConsumerCount, credentials, subscription, listener state |
-| DLQ tăng sau một đợt deploy | Regression converter/schema/logic/config | So sánh version và payload cohort trước/sau deploy |
+| Consistent `ClassCastException`, `MessageFormatException`, Jackson mapping error | Converter/message type | JMS body type, content-type, encoding, converter config |
+| `UnrecognizedProperty`, missing required field, invalid enum, unsupported schema version | Schema | Schema registry/contract, producer rollout, version compatibility |
+| `JMSSecurityException`, `SecurityException`, broker authorization logs | Permissions | Effective principal, denied operation, destination/role ACL |
+| DB timeout, HTTP 503, lock timeout, rate limit | Transient dependency failure | Timeouts, retry budget, circuit breaker, transaction boundary |
+| Domain exceptions like order state conflict, account closed | Business logic | Is this a valid terminal state to record, or truly unprocessable? |
+| Source queue grows while DLQ stays flat | Consumer not receiving, wrong routing, or low throughput | `ConsumerCount`, credentials, subscriptions, listener state |
+| DLQ spikes right after a deployment | Converter/schema/logic/config regression | Compare versions and payload cohorts before vs. after deploy |
 
-### 2.3. Bảo toàn bằng chứng
+### 2.3. Preserve evidence
 
-Với mỗi mẫu message, lưu tối thiểu:
+For each sampled message, record at minimum:
 
 ~~~text
 broker = artemis-prod-a
@@ -115,32 +115,32 @@ firstSeenAt = ...
 lastSeenAt = ...
 ~~~
 
-Tên trường provider-specific cần lấy từ metadata thật của broker. Đừng tự gán sourceQueue từ tên DLQ nếu một DLQ chứa nhiều nguồn. Với Classic, tên/thuộc tính original destination phụ thuộc chiến lược DLQ và version; với Artemis, có thể đọc các property _AMQ_ORIG_* do broker gắn.
+Provider-specific fields must come from actual broker metadata. Do not infer `sourceQueue` from the DLQ name if one shared DLQ holds multiple sources. On Classic, original destination properties depend on DLQ strategy and version; on Artemis, read broker-added `_AMQ_ORIG_*` properties.
 
-**Không log toàn bộ body mặc định.** Payload có thể chứa token, thông tin cá nhân hoặc dữ liệu thanh toán. Dùng hash, eventId, schema version và một tập field đã allowlist; nếu phải lưu raw payload để điều tra, dùng kho có quyền truy cập, retention và audit riêng.
+**Do not log full message bodies by default.** Payloads may contain tokens, personal information, or payment data. Use hashes, `eventId`, schema version, and an allowlisted subset of fields; if raw payloads must be saved for investigation, use storage with dedicated access controls, retention, and auditing.
 
-## 3. Converter lỗi: message đến được consumer nhưng không giải mã được
+## 3. Converter Errors: Message Reaches Consumer but Fails Decoding
 
-Converter biến representation của JMS thành object mà ứng dụng xử lý. Converter có thể nằm trong Spring MessageConverter, Jackson, JAXB, serializer riêng hoặc đoạn code đọc BytesMessage. Một lỗi converter thường có tính **deterministic**: cùng bytes + cùng cấu hình sẽ thất bại giống nhau, nên retry message không sửa được nguyên nhân.
+A converter turns a JMS representation into an application object. Converters may live in Spring `MessageConverter`, Jackson, JAXB, custom serializers, or code reading `BytesMessage`. Converter errors are typically **deterministic**: identical bytes + identical configuration fail identically, so retrying the message will not fix the cause.
 
-### 3.1. Kiểm tra JMS message type trước khi kiểm tra DTO
+### 3.1. Check JMS message type before inspecting DTOs
 
-JMS có các message type khác nhau:
+JMS defines distinct message types:
 
-| JMS type | Nội dung | Lỗi thường gặp |
+| JMS type | Contents | Common mistakes |
 |---|---|---|
-| TextMessage | Chuỗi text | JSON/XML sai cú pháp, encoding không đúng, content khác contract |
-| BytesMessage | Dãy byte | Đọc sai length/offset, nhầm binary với UTF-8 text |
-| MapMessage | Key/value JMS primitive | Consumer mong JSON TextMessage |
-| ObjectMessage | Java serialized object | Class không có ở consumer, serialVersionUID mismatch, deserialization policy |
-| StreamMessage | Dãy giá trị tuần tự | Đọc sai thứ tự hoặc type |
-| Message thuần header/property | Không có body | Consumer ép kiểu body và thất bại |
+| `TextMessage` | Text string | Malformed JSON/XML, wrong encoding, content violates contract |
+| `BytesMessage` | Byte sequence | Wrong length/offset reads, confusing binary with UTF-8 text |
+| `MapMessage` | JMS primitive key/value map | Consumer expects JSON `TextMessage` |
+| `ObjectMessage` | Java serialized object | Class missing on consumer, `serialVersionUID` mismatch, deserialization policy |
+| `StreamMessage` | Sequential primitive stream | Reading out of order or wrong type |
+| Header/property-only `Message` | No body | Consumer casts/reads body and fails |
 
-Không tự động gọi getBody(String.class) cho mọi loại message. Trước khi chuyển DTO, ghi nhận message.getClass(), JMSMessageID, JMSType, content-type property và delivery count. **Đừng deserialize ObjectMessage từ nguồn không tin cậy**; Java native serialization có rủi ro bảo mật và phụ thuộc classpath. Ưu tiên JSON/Avro/Protobuf với schema rõ.
+Do not blindly call `getBody(String.class)` for every message type. Before converting to a DTO, record `message.getClass()`, `JMSMessageID`, `JMSType`, `content-type` property, and delivery count. **Never deserialize `ObjectMessage` from untrusted sources**; native Java serialization carries security risks and classpath coupling. Prefer JSON/Avro/Protobuf with explicit schemas.
 
-### 3.2. Đọc metadata an toàn bằng Jakarta JMS
+### 3.2. Safely inspect metadata with Jakarta JMS
 
-Đoạn listener chẩn đoán nhận Message thô để kiểm tra header trước khi converter DTO chạy:
+A diagnostic listener receiving raw `Message` to inspect headers before DTO conversion runs:
 
 ~~~java
 package com.example.messaging.diagnostics;
@@ -181,13 +181,13 @@ public class MessageMetadataProbe {
 }
 ~~~
 
-Đây là probe trong **queue kiểm thử riêng**. Nếu listener container vẫn dùng transacted session, callback trả về bình thường sẽ commit message; không gắn nó vào queue production để “xem thử” vì nó sẽ tiêu thụ message. Để browse không phá hủy, dùng management browse hoặc QueueBrowser read-only phù hợp với broker/client.
+This probe targets a **dedicated test queue**. When a listener container uses a transacted session, returning normally commits the message; never attach it to a production queue just to "take a look" because it will consume messages. For non-destructive inspection, use management browse or a read-only `QueueBrowser` suitable for your broker/client.
 
-Ví dụ dùng jakarta.jms; ActiveMQ Classic client cần bản Jakarta-compatible nếu ứng dụng dùng Spring Framework 6/Spring Boot 3. Với môi trường javax.jms, thay import và dependency tương ứng; không trộn hai namespace trong một classpath.
+This example uses `jakarta.jms`; ActiveMQ Classic clients require a Jakarta-compatible artifact if using Spring Framework 6/Spring Boot 3. For `javax.jms` environments, adjust imports and dependencies accordingly; never mix both namespaces on one classpath.
 
-### 3.3. Lỗi converter Spring/Jackson
+### 3.3. Spring/Jackson converter errors
 
-Một converter JSON có thể cấu hình rõ target type và mapping type ID:
+A JSON converter can explicitly define target type and type ID mappings:
 
 ~~~java
 package com.example.messaging.config;
@@ -216,48 +216,48 @@ public class JmsConverterConfiguration {
 }
 ~~~
 
-Producer phải gửi _type=order-created-v1 theo contract này, hoặc converter phải được cấu hình fallback tương ứng. Không tin một Java class name tùy ý đến từ message rồi load class động. **Type ID nên là tên contract allowlist**, không phải tên class do producer bên ngoài tùy ý điều khiển.
+Producers must send `_type=order-created-v1` per this contract, or the converter must configure an appropriate fallback. Never trust arbitrary Java class names coming from messages and dynamically load classes. **Type IDs should be allowlisted contract names**, not class names controlled arbitrarily by external producers.
 
-Các nguyên nhân thường gặp:
+Common causes:
 
-- Producer gửi BytesMessage nhưng consumer converter chỉ nhận TextMessage.
-- contentType/encoding không thống nhất; producer serialize UTF-16 hoặc bytes khác trong khi consumer giả định UTF-8.
-- _type thiếu, sai chính tả hoặc không nằm trong type mapping.
-- Producer gửi Java class/object mà consumer không có class hoặc không tương thích version.
-- Jackson không xử lý được date/time format, number-as-string, enum hoặc polymorphic type.
-- Consumer deploy converter mới nhưng producer cũ vẫn gửi contract cũ, hoặc ngược lại.
+- Producer sends `BytesMessage` while consumer converter accepts only `TextMessage`.
+- Mismatched `contentType`/encoding; producer serializes UTF-16 or non-UTF-8 bytes while consumer assumes UTF-8.
+- `_type` missing, misspelled, or absent from type mappings.
+- Producer sends a Java class/object missing from the consumer classpath or version-incompatible.
+- Jackson fails on date/time formats, numbers-as-strings, enums, or polymorphic types.
+- Consumer deployed a new converter while old producers still emit the old contract, or vice versa.
 
-### 3.4. Cách khoanh vùng converter
+### 3.4. How to isolate converter issues
 
-1. Lấy một message DLQ và một message còn xử lý thành công từ cùng source queue.
-2. So sánh **JMS type**, body length, content-type, encoding, type ID và schema version.
-3. Dùng cùng bytes/payload chạy converter test offline, không consume message production.
-4. Chạy converter với đúng dependency/classpath của consumer release gây lỗi.
-5. Kiểm tra serializer producer: output thực tế có đúng contract không?
-6. Xác nhận message cũ trong queue có thể được consumer mới đọc hay không.
-7. Sửa converter theo hướng backward-compatible hoặc route payload không hỗ trợ sang quarantine.
+1. Sample one DLQ message and one still-succeeding message from the same source queue.
+2. Compare **JMS type**, body length, content-type, encoding, type ID, and schema version.
+3. Run offline converter tests against the exact raw bytes/payload without consuming production messages.
+4. Test the converter using the exact dependency/classpath of the failing consumer release.
+5. Inspect the producer serializer: does actual output match the contract?
+6. Check whether older messages in the queue can be read by the new consumer.
+7. Update the converter to be backward-compatible or route unsupported payloads to quarantine.
 
-Không chỉnh converter production dựa trên một payload đã được copy/format lại, vì việc chuyển đổi có thể làm mất byte encoding hoặc JMS property gây ra lỗi gốc.
+Never debug production converters using reformatted copy-pasted payloads, as reformatting can alter byte encodings or strip JMS properties responsible for the original failure.
 
-## 4. Schema incompatibility: giải mã được nhưng dữ liệu không còn đúng contract
+## 4. Schema Incompatibility: Decoded Successfully, Yet Violates the Contract
 
-Converter có thể parse JSON thành object nhưng dữ liệu vẫn sai schema. Ví dụ producer thêm field bắt buộc, đổi enum, thay số nguyên thành chuỗi, đổi nullability hoặc nâng version mà consumer chưa hỗ trợ.
+A converter may parse JSON into an object and still fail schema rules. For instance, the producer adds a required field, changes an enum, switches an integer to a string, changes nullability, or bumps a version the consumer does not yet support.
 
-### 4.1. Các dạng schema drift
+### 4.1. Types of schema drift
 
-| Thay đổi | Rủi ro với consumer cũ | Cách xử lý |
+| Change | Risk to old consumers | Remediation |
 |---|---|---|
-| Thêm optional field có default | Thường tương thích nếu converter bỏ qua field lạ | Test consumer cũ với payload mới |
-| Thêm required field không có default | Consumer mới không đọc được payload cũ | Versioning/default migration |
-| Đổi amount từ number sang string | Type mismatch hoặc parse sai | Giữ contract cũ hoặc version mới |
-| Đổi enum PENDING thành AWAITING_PAYMENT | Enum deserialization có thể fail | Thêm mapping/unknown state có chủ đích |
-| Đổi field nullable thành non-null | Payload cũ có null bị reject | Migration hoặc versioned event |
-| Đổi semantics mà giữ tên field | Parse thành công nhưng business logic sai | Tạo event type/version mới |
-| Đổi timezone/date format | Parse lỗi hoặc thời gian lệch | Chuẩn hóa ISO-8601 và test boundary |
+| Adding optional field with default | Usually compatible if converter ignores unknown fields | Test old consumers against new payloads |
+| Adding required field without default | New consumers fail reading old payloads | Versioning/default migration |
+| Changing `amount` from number to string | Type mismatch or parse error | Preserve contract or bump version |
+| Renaming enum `PENDING` to `AWAITING_PAYMENT` | Enum deserialization may fail | Add explicit mapping/unknown-state handling |
+| Changing nullable field to non-null | Old payloads with `null` get rejected | Migration or versioned event |
+| Changing field semantics while keeping field name | Parses cleanly yet breaks business logic | Create a new event type/version |
+| Changing timezone/date format | Parse failures or shifted timestamps | Standardize ISO-8601 and test boundaries |
 
-**Schema tương thích cú pháp không đồng nghĩa tương thích nghiệp vụ.** Ví dụ amount vẫn là decimal nhưng chuyển từ đơn vị đồng sang đơn vị xu thì JSON parse thành công nhưng business effect sai nghiêm trọng.
+**Syntactic schema compatibility does not guarantee semantic compatibility.** If `amount` remains a decimal yet switches units from major currency to minor units, JSON parses cleanly while business effects break severely.
 
-### 4.2. Envelope có schemaVersion
+### 4.2. Envelopes with `schemaVersion`
 
 ~~~json
 {
@@ -273,9 +273,9 @@ Converter có thể parse JSON thành object nhưng dữ liệu vẫn sai schema
 }
 ~~~
 
-Consumer phải kiểm tra eventType và schemaVersion trước khi áp business rule. Đừng dựa vào việc Jackson bỏ qua field lạ rồi coi payload hợp lệ. Nếu version chưa hỗ trợ, trả lỗi phân loại rõ để đưa vào **quarantine/compatibility queue** hoặc DLQ theo policy; retry vô hạn không làm consumer cũ hiểu schema mới.
+Consumers should inspect `eventType` and `schemaVersion` before applying business rules. Do not rely on Jackson ignoring unknown fields as proof a payload is valid. If a version is unsupported, return a clearly classified error to route to a **quarantine/compatibility queue** or DLQ per policy; infinite retries will not teach an old consumer a new schema.
 
-### 4.3. Validation tách khỏi deserialization
+### 4.3. Separate validation from deserialization
 
 ~~~java
 public record OrderCreated(
@@ -297,35 +297,35 @@ public record OrderCreated(
 }
 ~~~
 
-JSON có thể deserialize thành record nhưng orderId rỗng, currency có khoảng trắng hoặc totalMinor âm vẫn không hợp lệ. Gọi validation **trước side effect** và phân loại lỗi. Nếu schema validation fail, không ghi inbox marker như thể đã xử lý thành công.
+JSON may deserialize into a record while `orderId` is blank, `currency` has whitespace, or `totalMinor` is negative. Run validation **before side effects** and classify the error. If schema validation fails, never write an inbox marker as if it succeeded.
 
-### 4.4. Schema compatibility test trong CI
+### 4.4. Schema compatibility testing in CI
 
-Mỗi thay đổi producer/consumer nên có test matrix:
+Every producer/consumer change should pass a test matrix:
 
-| Producer payload | Consumer hiện tại | Kết quả cần đạt |
+| Producer payload | Current consumer | Required outcome |
 |---|---|---|
-| Payload version hiện hành | Consumer version hiện hành | PASS |
-| Payload version trước | Consumer mới | PASS nếu cam kết backward compatibility |
-| Payload version mới | Consumer cũ | PASS chỉ khi cam kết forward compatibility; nếu không, fail rõ/quarantine |
-| Field optional vắng mặt | Consumer mới | Default hợp lệ |
-| Enum chưa biết | Consumer mới | Unknown-value policy rõ, không crash loop |
-| Payload sai type/required field | Mọi consumer | Permanent validation failure có phân loại |
+| Current payload version | Current consumer version | PASS |
+| Previous payload version | New consumer | PASS if backward compatibility promised |
+| New payload version | Old consumer | PASS only if forward compatibility promised; else explicit failure/quarantine |
+| Optional field omitted | New consumer | Valid default |
+| Unknown enum | New consumer | Explicit unknown-value policy, no crash loop |
+| Wrong field type/missing required field | All consumers | Classified permanent validation failure |
 
-Nếu dùng schema registry, kiểm tra **compatibility mode** ở registry và test serializer/deserializer với schema thật. Registry chấp nhận schema mới không chứng minh mọi consumer đang triển khai đều tương thích.
+If using a schema registry, verify **compatibility mode** on the registry and test serializers/deserializers against real schemas. Registry acceptance alone does not prove every deployed consumer is compatible.
 
 
-## 5. Cấu hình dead-letter và redelivery đúng theo broker
+## 5. Configure Dead-Letter and Redelivery per Broker
 
-Trước khi điều chỉnh retry, xác định broker đang chạy là **Classic hay Artemis**, version, loại destination và policy thực tế đang match. Cùng khái niệm DLQ nhưng file cấu hình, wildcard, metadata và cách đặt tên khác nhau.
+Before tuning retries, verify whether the broker is **Classic or Artemis**, its version, destination type, and the effective policy matching that destination. While both share the DLQ concept, config files, wildcards, metadata, and naming differ.
 
-### 5.1. ActiveMQ Classic: redelivery policy và individual DLQ
+### 5.1. ActiveMQ Classic: redelivery policy and individual DLQs
 
-Classic thường dùng **client redelivery policy** để điều khiển delay/số lần giao lại. Khi transacted session rollback hoặc client recover theo cơ chế phù hợp, client/broker thực hiện redelivery. Khi vượt ngưỡng, client gửi poison acknowledgement để broker áp dead-letter strategy.
+Classic typically uses **client redelivery policies** to control delays and retry counts. When a transacted session rolls back or a client calls recover appropriately, client/broker perform redelivery. Once the threshold is exceeded, the client sends a poison acknowledgment so the broker applies its dead-letter strategy.
 
-Ví dụ cấu hình policy cho một queue trong file activemq.xml của Classic:
+Example policy configuration for a queue in Classic's `activemq.xml`:
 
-Đây là fragment cấu hình broker; giữ nguyên các phần tử persistence, transport và plugin đang có trong file thực tế.
+This is a broker configuration fragment; keep existing persistence, transport, and plugin elements intact in the actual file.
 
 ~~~xml
 <broker xmlns="http://activemq.apache.org/schema/core"
@@ -348,18 +348,18 @@ Ví dụ cấu hình policy cho một queue trong file activemq.xml của Classi
         </policyMap>
     </destinationPolicy>
 
-    <!-- persistenceAdapter, transportConnectors và phần khác -->
+    <!-- persistenceAdapter, transportConnectors, etc. -->
 </broker>
 ~~~
 
-Với policy trên, poison message của queue nguồn có thể được chuyển vào **DLQ.orders.commands**. Hai lựa chọn được cố ý nêu rõ:
+With this policy, poison messages from the source queue route into **`DLQ.orders.commands`**. Two choices are highlighted intentionally:
 
-- **processExpired=false:** message hết hạn không đi vào poison-message DLQ theo strategy này; nếu cần giữ expired messages, cấu hình/quan sát riêng.
-- **processNonPersistent=false:** message non-persistent không được strategy này lưu vào DLQ. Nếu yêu cầu điều tra cả loại này, phải cân nhắc true và dung lượng lưu trữ.
+- **`processExpired=false`:** expired messages do not go to the poison-message DLQ under this strategy; if expired messages must be kept, configure and monitor them separately.
+- **`processNonPersistent=false`:** non-persistent messages are not saved to the DLQ by this strategy. If you need to investigate those too, weigh enabling `true` against storage capacity.
 
-Policy entry ở ví dụ chỉ match queue cụ thể. Nếu áp wildcard, hãy kiểm tra precedence của destination policy để không vô tình thay đổi mọi queue/topic. Classic có default shared DLQ **ActiveMQ.DLQ** khi không dùng individual strategy; tên DLQ thực tế phải được đọc từ cấu hình và broker, không đoán.
+The policy entry above matches only that exact queue. When using wildcards, check destination policy precedence so you do not inadvertently alter other queues/topics. Classic defaults to shared **`ActiveMQ.DLQ`** when no individual strategy is configured; verify the real DLQ name from config and broker rather than guessing.
 
-Ví dụ Java cấu hình redelivery cho Classic client:
+Java example configuring Classic client redelivery:
 
 ~~~java
 import org.apache.activemq.ActiveMQConnectionFactory;
@@ -375,13 +375,13 @@ policy.setBackOffMultiplier(2.0);
 policy.setMaximumRedeliveries(5);
 ~~~
 
-Giá trị ở đây là ví dụ cho client đang dùng factory đó. Kiểm tra factory thực sự được inject vào listener container, vì một factory khác có thể vẫn dùng policy cũ. **maximumRedeliveries** là số lần redelivery theo semantics của Classic client, không phải số lần business retry do ứng dụng tự đếm. Khi vượt ngưỡng, broker mới áp dead-letter handling; kiểm tra log và DLQ thay vì chỉ tin config đã được load.
+These values apply to clients using this factory. Verify which factory is actually injected into the listener container, as another factory might still hold an old policy. **`maximumRedeliveries`** counts redeliveries per Classic client semantics, not application-level business retries. Once exceeded, the broker applies dead-letter handling; inspect logs and the DLQ instead of assuming config loaded properly.
 
-### 5.2. Artemis: dead-letter-address và max-delivery-attempts
+### 5.2. Artemis: `dead-letter-address` and `max-delivery-attempts`
 
-Artemis đặt retry/DLQ trong **address-settings**. Ví dụ dưới đây giới hạn policy cho addresses bắt đầu bằng orders:
+Artemis configures retry/DLQ in **`address-settings`**. The example below scopes the policy to addresses starting with `orders`:
 
-Hai fragment address-settings và addresses phải nằm trong phần core của broker.xml Artemis, không phải file XML độc lập.
+Both `address-settings` and `addresses` fragments must sit inside `<core>` of Artemis `broker.xml`, not in a standalone XML file.
 
 ~~~xml
 <address-settings>
@@ -403,48 +403,48 @@ Hai fragment address-settings và addresses phải nằm trong phần core của
 </addresses>
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- **dead-letter-address:** address đích cho message vượt quá delivery attempts.
-- **max-delivery-attempts:** ngưỡng giao lại; chọn số hữu hạn để poison message không chiếm consumer vô thời hạn.
-- **redelivery-delay:** khoảng chờ ban đầu trước khi giao lại.
-- **redelivery-delay-multiplier / max-redelivery-delay:** backoff tăng dần và trần thời gian chờ.
-- **DLQ address/queue:** phải được provision với routing type phù hợp. Ví dụ trên dùng anycast queue tên DLQ.
+- **`dead-letter-address`:** target address for messages exceeding delivery attempts.
+- **`max-delivery-attempts`:** delivery threshold; keep finite so poison messages do not tie up consumers forever.
+- **`redelivery-delay`:** initial wait before redelivery.
+- **`redelivery-delay-multiplier` / `max-redelivery-delay`:** exponential backoff and delay ceiling.
+- **DLQ address/queue:** must be provisioned with the right routing type. This example uses an anycast queue named `DLQ`.
 
-Không so sánh số 5 của Classic maximumRedeliveries với số 5 của Artemis max-delivery-attempts như cùng một phép đếm. Classic client policy nói về số lần redelivery sau lần giao đầu; Artemis setting giới hạn delivery attempts theo semantics của broker. Hãy đo lần giao đầu và các lần giao lại trên đúng version khi xác nhận ngưỡng thực tế.
+Do not treat Classic's `maximumRedeliveries=5` as identical to Artemis's `max-delivery-attempts=5`. Classic client policy counts redeliveries after the initial delivery; Artemis limits total delivery attempts per broker semantics. Measure initial delivery and redeliveries on your exact version to confirm actual thresholds.
 
-Wildcard Artemis dùng dấu chấm làm separator; ký tự **#** match nhiều segments và ký tự sao **(*)** match một segment. Kiểm tra đúng address mà queue đang bind vào, không chỉ queue name. Một address-setting rộng hơn hoặc cụ thể hơn có thể làm policy khác được áp dụng. Đọc effective configuration và management metrics của broker đang chạy.
+Artemis wildcards use dots as separators; **`#`** matches multiple segments and asterisk **`*`** matches a single segment. Check the exact address a queue binds to, not just the queue name. A broader or more specific `address-setting` may override expectations. Read the effective configuration and management metrics from the running broker.
 
-### 5.3. Đừng tăng max-delivery-attempts để che lỗi deterministic
+### 5.3. Do not raise `max-delivery-attempts` to mask deterministic errors
 
-Nếu converter luôn fail vì message là BytesMessage nhưng consumer chỉ nhận TextMessage, tăng retry từ 5 lên 50 chỉ làm tăng latency và CPU/log. Nếu dependency tạm unavailable, retry với backoff có thể hợp lý. Cần phân loại lỗi trước khi chọn:
+If a converter fails every time because a message is a `BytesMessage` while the consumer accepts only `TextMessage`, raising retries from 5 to 50 only increases latency, CPU, and log noise. When a dependency is temporarily unavailable, retrying with backoff makes sense. Classify failures before choosing:
 
-- **Transient:** broker/downstream tạm thời, timeout, deadlock/serialization contention có khả năng hết; retry hữu hạn với backoff.
-- **Permanent:** schema không hỗ trợ, payload malformed, quyền cấu hình sai, trạng thái không thể xử lý; quarantine/DLQ sau ít lần thử hoặc chuyển nhánh xử lý rõ.
-- **Business rejection hợp lệ:** ví dụ thanh toán bị từ chối hoặc đơn đã hủy; ghi kết quả terminal theo domain rồi ACK, không coi là poison message.
+- **Transient:** temporary broker/downstream outage, timeout, deadlock/serialization contention likely to clear; bounded retries with backoff.
+- **Permanent:** unsupported schema, malformed payload, misconfigured permissions, unprocessable state; quarantine/DLQ after few attempts or route explicitly.
+- **Valid business rejection:** e.g., payment declined or order already canceled; record terminal domain outcome and ACK rather than treating it as a poison message.
 
-## 6. Quyền truy cập: phân biệt lỗi consume với lỗi trong lúc xử lý
+## 6. Permissions: Distinguish Consume Errors from In-Handler Errors
 
-Authorization có thể ảnh hưởng ở nhiều điểm: mở connection, subscribe/consume queue nguồn, browse message, send sang destination tiếp theo, quản lý DLQ hoặc replay. Cần biết **principal nào thực hiện operation nào trên destination nào**.
+Authorization can fail at several points: opening a connection, subscribing/consuming the source queue, browsing messages, sending to a downstream destination, managing the DLQ, or replaying. Identify **which principal performs which operation on which destination**.
 
-### 6.1. Bảng triệu chứng theo operation
+### 6.1. Symptom table by denied operation
 
-| Operation bị deny | Triệu chứng thường thấy | Message nằm ở đâu? |
+| Denied operation | Typical symptom | Where is the message? |
 |---|---|---|
-| Connect/authenticate | JMS connection không mở được | Thường vẫn ở queue nguồn |
-| Consume/read queue nguồn | Consumer không nhận được message | Backlog ở queue nguồn tăng |
-| Browse DLQ | Operator không xem được message | Message vẫn nằm trong DLQ |
-| Send tới downstream queue trong listener transaction | Listener ném security exception/rollback | Message nguồn redeliver; có thể vào DLQ sau ngưỡng |
-| Consume/replay từ DLQ | Không thể khôi phục message | Message tiếp tục nằm ở DLQ |
-| Create queue/address động | Consumer không thể provision destination | Có thể không có queue/subscription để nhận; không mặc nhiên là DLQ |
+| Connect/authenticate | JMS connection fails to open | Usually remains in source queue |
+| Consume/read source queue | Consumer receives no messages | Source queue backlog grows |
+| Browse DLQ | Operator cannot inspect messages | Messages stay in DLQ |
+| Send to downstream queue inside listener transaction | Listener throws security exception/rolls back | Source message redelivers; may enter DLQ after limit |
+| Consume/replay from DLQ | Cannot recover messages | Messages remain in DLQ |
+| Dynamic queue/address creation | Consumer cannot provision destination | May lack queue/subscription to receive; does not automatically DLQ |
 
-**Authorization fail không đồng nghĩa dead-letter.** Nếu broker từ chối consume trước khi dispatch, message chưa rời source queue. Nếu application đã nhận message rồi thao tác send downstream bị deny và listener rollback, message có thể redeliver đến giới hạn rồi dead-letter. Phân biệt hai tình huống bằng broker security log, consumer logs và queue counters.
+**Authorization failure does not automatically mean dead-letter.** If the broker denies consume before dispatch, the message never leaves the source queue. If the application receives a message and then a downstream send is denied causing a rollback, redeliveries can hit the limit and dead-letter. Distinguish the two using broker security logs, consumer logs, and queue counters.
 
 ### 6.2. ActiveMQ Classic authorization entries
 
-Một ví dụ ý tưởng về quyền theo queue trong Classic:
+Conceptual example of per-queue permissions in Classic:
 
-Đây là fragment bên trong cấu hình plugin/authorization của broker; group names phải khớp với nhóm mà authentication plugin cấp cho principal.
+This fragment sits inside the broker's plugin/authorization configuration; group names must match the groups assigned to principals by the authentication plugin.
 
 ~~~xml
 <authorizationPlugin>
@@ -468,13 +468,13 @@ Một ví dụ ý tưởng về quyền theo queue trong Classic:
 </authorizationPlugin>
 ~~~
 
-Các giá trị read/write/admin là **group names** đã được authentication plugin ánh xạ từ user. Không đặt password vào đoạn ACL và không cấp broker-admin cho consumer chỉ để hết lỗi. Nếu dùng shared DLQ hoặc wildcard destination, phải bổ sung policy match tương ứng; rule cụ thể trên không tự cấp quyền cho mọi DLQ.
+`read`/`write`/`admin` values are **group names** mapped from users by the authentication plugin. Never put passwords in ACL blocks and never grant `broker-admin` to a consumer just to silence errors. If using a shared DLQ or wildcard destinations, add matching rules; the specific rule above does not cover every DLQ automatically.
 
-### 6.3. Artemis security-settings
+### 6.3. Artemis `security-settings`
 
-Ví dụ phân quyền riêng cho source address và DLQ:
+Example splitting permissions between source addresses and DLQ:
 
-Đây là fragment security-settings trong cấu hình core Artemis. Các role phải được khai báo trong security domain đang dùng.
+This is a `security-settings` fragment in Artemis core configuration. Roles must be declared in the active security domain.
 
 ~~~xml
 <security-settings>
@@ -492,38 +492,38 @@ Ví dụ phân quyền riêng cho source address và DLQ:
 </security-settings>
 ~~~
 
-Ví dụ chỉ minh họa quyền client trên addresses tương ứng; tên role phải tồn tại trong security domain của broker. Trong môi trường production, tách **producer, consumer, operator và replay identity**. Không cấp role manage cho DLQ reader. Nếu broker tự route message theo dead-letter-address, không yêu cầu application consumer quyền admin để broker thực hiện routing nội bộ; hãy kiểm tra broker logs và ACL theo operation thực tế.
+This illustrates client permissions on matching addresses; roles must exist in the broker's security domain. In production, separate **producer, consumer, operator, and replay identities**. Do not grant `manage` to DLQ readers. When the broker routes messages internally via `dead-letter-address`, application consumers do not need admin privileges for internal broker routing; verify broker logs and ACLs for the exact operation failing.
 
-### 6.4. Chẩn đoán security exception
+### 6.4. Diagnosing security exceptions
 
-1. Lấy full exception chain và broker-side authorization log cùng timestamp.
-2. Xác nhận user/role thực của JMS connection, không chỉ tên service trong Kubernetes.
-3. Xác định operation bị deny: consume, browse, send, create hay manage.
-4. Ghi destination/address chính xác, kể cả prefix/vhost/tenant.
-5. Kiểm tra wildcard ACL và precedence.
-6. Thử bằng đúng principal trong môi trường test; không thử bằng admin rồi kết luận quyền consumer đúng.
-7. Sau khi sửa ACL, kiểm tra message source queue có được consume và downstream send có commit không.
+1. Capture the full exception chain and broker-side authorization log at the same timestamp.
+2. Confirm the actual user/role of the JMS connection, not merely the Kubernetes service name.
+3. Identify the denied operation: consume, browse, send, create, or manage.
+4. Record exact destination/address, including prefix/vhost/tenant.
+5. Inspect wildcard ACLs and precedence.
+6. Test with that exact principal in a test environment; never test with admin and assume consumer permissions are valid.
+7. After fixing ACLs, confirm source queue messages are consumed and downstream sends commit.
 
-Nếu operator không browse được DLQ, tạo quyền browse read-only tạm thời cho nhóm trực ca theo audit. Không di chuyển message bằng tài khoản ứng dụng consumer để tránh mở rộng quyền production.
+If operators cannot browse the DLQ, grant temporary audited read-only browse access to the on-call group. Never move messages using the consumer app's account to avoid expanding production permissions.
 
-## 7. Lỗi nghiệp vụ: phân loại transient, permanent và kết quả hợp lệ
+## 7. Business Errors: Classify Transient, Permanent, and Valid Outcomes
 
-Không phải mọi exception từ business handler đều là poison message. Một payment bị decline có thể là **kết quả nghiệp vụ hợp lệ**. Một DB timeout có thể là transient. Một event trỏ tới order không tồn tại có thể là message đến sai thứ tự, dữ liệu bị thiếu hoặc producer bug; cần domain policy trước khi retry/reject.
+Not every exception from a business handler indicates a poison message. A declined payment can be a **valid business outcome**. A DB timeout can be transient. An event referencing a missing order might be out-of-order, missing data, or a producer bug requiring domain policy before retrying or rejecting.
 
-### 7.1. Bảng phân loại
+### 7.1. Classification table
 
-| Nhóm | Ví dụ | Hành động |
+| Category | Example | Action |
 |---|---|---|
-| **Transient dependency** | DB unavailable, HTTP 503, lock timeout, rate limit | Rollback/retry hữu hạn, backoff, circuit breaker |
-| **Permanent payload** | Thiếu orderId, amount âm, schema version không hỗ trợ | Quarantine/DLQ với reason rõ, không retry vô hạn |
-| **Business terminal rejection** | Payment declined, order canceled, duplicate command đã hoàn tất | Ghi terminal outcome/idempotency rồi ACK |
-| **Business state conflict có thể phục hồi** | Event version 8 đến trước version 7 | Retry có giới hạn hoặc hold theo aggregate ordering |
-| **Programming defect** | NullPointerException, mapping bug sau deploy | Dừng rollout/rollback, giới hạn retry, giữ message để replay sau fix |
-| **Security/configuration defect** | Consumer không có quyền send downstream | Sửa ACL/config, kiểm tra redelivery và replay sau fix |
+| **Transient dependency** | DB unavailable, HTTP 503, lock timeout, rate limit | Bounded rollback/retry, backoff, circuit breaker |
+| **Permanent payload** | Missing `orderId`, negative amount, unsupported schema version | Quarantine/DLQ with clear reason; no infinite retry |
+| **Valid business terminal rejection** | Payment declined, order canceled, duplicate command already finished | Persist terminal outcome/idempotency, then ACK |
+| **Recoverable business state conflict** | Event version 8 arrives before version 7 | Bounded retry or hold per aggregate ordering |
+| **Programming defect** | `NullPointerException`, post-deploy mapping bug | Halt rollout/roll back, cap retries, retain messages for replay after fix |
+| **Security/config defect** | Consumer lacks downstream send permission | Fix ACL/config, check redelivery, replay after fix |
 
-### 7.2. Không rollback một kết quả decline hợp lệ
+### 7.2. Do not roll back a valid declined outcome
 
-Ví dụ:
+Example:
 
 ~~~java
 public ProcessResult handlePayment(PaymentRequested event) {
@@ -543,11 +543,11 @@ public ProcessResult handlePayment(PaymentRequested event) {
 }
 ~~~
 
-Nếu DECLINED là kết quả domain cuối, listener nên commit DB outcome và JMS receive. Ném exception rồi rollback chỉ khiến cùng một khoản thanh toán bị thử lại, dù provider đã trả lời decline. Đối với timeout không rõ kết quả, cần idempotency key của provider và reconciliation; không suy ra decline hay success chỉ từ timeout.
+If `DECLINED` is a final domain outcome, the listener should commit the DB outcome and the JMS receive. Throwing an exception and rolling back merely retries the same payment even though the gateway already returned a decline. For timeouts with unknown outcomes, use the provider's idempotency key and reconcile by merchant reference; never infer decline or success from a timeout alone.
 
-### 7.3. Không ACK message khi side effect chưa được lưu
+### 7.3. Never ACK a message if side effects were not saved
 
-Một lỗi nguy hiểm là catch mọi exception rồi log, sau đó return bình thường:
+A dangerous mistake is catching all exceptions, logging them, and returning normally:
 
 ~~~java
 @JmsListener(destination = "orders.commands")
@@ -556,32 +556,32 @@ public void onMessage(OrderCommand command) {
         orderService.apply(command);
     } catch (Exception error) {
         log.error("Processing failed", error);
-        // Sai nếu listener container sẽ ACK khi method return.
+        // Wrong if the listener container ACKs when the method returns.
     }
 }
 ~~~
 
-Nếu listener container commit session khi callback return, message biến mất khỏi queue dù business transaction rollback hoặc chưa được lưu. Chỉ ACK khi:
+If the listener container commits the session upon callback return, the message disappears from the queue even though the business transaction rolled back or never persisted. ACK only when:
 
-- Business update đã commit và inbox/idempotency marker cùng commit.
-- Hoặc lỗi đã được chuyển bền vững sang quarantine/DLQ theo transaction/contract đã định nghĩa.
-- Hoặc domain đã ghi một terminal rejection hợp lệ.
+- Business updates committed together with the inbox/idempotency marker.
+- Or the failed message was durably transferred to quarantine/DLQ per defined transaction/contract.
+- Or the domain persisted a valid terminal rejection.
 
-Với lỗi transient, ném exception để transacted listener rollback; cấu hình redelivery hữu hạn ở broker/client. Với lỗi permanent, chuyển vào quarantine bằng quy trình rõ và giữ event ID/original metadata.
+For transient errors, throw so the transacted listener rolls back, with bounded broker/client redelivery. For permanent errors, move to quarantine via an explicit workflow preserving event IDs and original metadata.
 
-### 7.4. External API có kết quả không rõ
+### 7.4. External APIs with unknown outcomes
 
-Nếu consumer gọi payment provider rồi timeout, provider có thể đã charge nhưng response bị mất. Rollback JMS và gọi lại API bằng request mới có thể charge hai lần. Dùng cùng **paymentAttemptId/idempotency key** ở mọi retry; nếu provider không hỗ trợ idempotency, phải tra soát theo merchant reference trước khi gửi lại.
+If a consumer calls a payment provider and times out, the provider may have charged while the response was lost. Rolling back JMS and calling the API with a new request can double-charge. Pass the exact same **`paymentAttemptId`/idempotency key** on every retry; if the provider lacks idempotency support, query by merchant reference before retrying.
 
-Inbox bảo vệ database update, nhưng không tạo transaction nguyên tử với HTTP API. Với side effect ngoài database, cần **downstream idempotency, saga/compensation hoặc reconciliation** tùy domain.
+An inbox protects database updates, not HTTP APIs atomically. For side effects outside the database, use **downstream idempotency, sagas/compensation, or reconciliation** per domain.
 
-## 8. Phân biệt lỗi xảy ra trước và sau khi listener nhận message
+## 8. Distinguish Errors Before vs. After the Listener Receives the Message
 
-Converter, listener adapter và business handler nằm ở các tầng khác nhau. Nếu không biết exception phát sinh ở đâu, việc thêm try/catch trong business method có thể không bao giờ bắt được lỗi.
+Converters, listener adapters, and business handlers live at different layers. Without knowing where the exception occurs, adding `try/catch` inside a business method may never catch the failure.
 
 ~~~mermaid
 flowchart TD
-    B["Broker dispatch JMS Message"] --> H["JMS headers / body"]
+    B["Broker dispatches JMS Message"] --> H["JMS headers / body"]
     H --> CV["Spring/JMS converter"]
     CV -->|Fail| CE["Conversion exception"]
     CV -->|Success| DTO["DTO / schema validation"]
@@ -595,17 +595,17 @@ flowchart TD
     TE --> RB
 ~~~
 
-- **Converter fail:** listener method có thể chưa được gọi; error đi qua listener adapter/container.
-- **Schema validation fail:** converter đã tạo object, nhưng validation từ chối payload.
-- **Business fail:** listener đã nhận object và bắt đầu xử lý.
-- **Terminal business result:** không phải exception; lưu kết quả rồi commit.
-- **Quarantine:** nếu ứng dụng chủ động chuyển message, phải bảo đảm thao tác lưu quarantine thành công trước khi ACK source.
+- **Converter failure:** the listener method may never be invoked; the exception flows through the listener adapter/container.
+- **Schema validation failure:** the converter built the object, then validation rejected the payload.
+- **Business failure:** the listener received the object and started processing.
+- **Terminal business result:** not an exception; save outcome and commit.
+- **Quarantine:** if the application moves the message proactively, ensure quarantine persistence succeeds before ACKing the source message.
 
-Để kiểm soát conversion error, có thể nhận JMS Message thô rồi tự parse trong listener, hoặc cấu hình error handler/container phù hợp. Cách nhận raw message cho phép phân loại body type và route payload lỗi; đổi lại ứng dụng phải tự quản lý parsing, validation và error semantics.
+To control conversion errors, receive the raw JMS `Message` and parse manually inside the listener, or configure an appropriate container error handler. Receiving raw messages lets you classify body types and route bad payloads, at the cost of managing parsing, validation, and error semantics yourself.
 
-### 8.1. Raw-message listener để phân loại converter error
+### 8.1. Raw-message listener to classify converter errors
 
-Ví dụ minh họa xử lý TextMessage trước khi gọi Jackson; chỉ dùng trong queue test hoặc listener production đã có policy quarantine rõ:
+Example illustrating `TextMessage` inspection before calling Jackson; use only in test queues or production listeners with explicit quarantine policies:
 
 ~~~java
 package com.example.orders.messaging;
@@ -653,107 +653,107 @@ public class RawOrderListener {
 }
 ~~~
 
-Trong ví dụ, UnsupportedMessageTypeException và InvalidPayloadException là exception do ứng dụng định nghĩa, kế thừa RuntimeException; OrderCommand và OrderHandler là domain types. InvalidEventException trong ví dụ validation ở mục 4 cũng là exception của domain. Khi đưa vào codebase, khai báo chúng rõ ràng và phân loại retryable/permanent trong error policy.
+In this example, `UnsupportedMessageTypeException` and `InvalidPayloadException` are application-defined `RuntimeException` subclasses; `OrderCommand` and `OrderHandler` are domain types. `InvalidEventException` in Section 4's validation example is likewise a domain exception. In your codebase, declare them explicitly and classify retryable vs. permanent errors in your error policy.
 
-Ở đây exception được ném ra để container rollback; sau ngưỡng retry, broker policy chuyển message vào DLQ. Trong production, có thể thay cách đó bằng quarantine sớm cho lỗi permanent, nhưng phải có một transaction đảm bảo **quarantine send + source receive commit** hoặc cơ chế outbox tương đương. Không catch conversion exception rồi return, vì sẽ ACK và mất message lỗi.
-
-
+Here, exceptions propagate so the container rolls back; past the retry threshold, broker policy moves the message to the DLQ. In production, you can replace that with early quarantine for permanent errors, provided a transaction or outbox mechanism guarantees **quarantine send + source receive commit**. Never catch conversion exceptions and return normally, as that ACKs and loses the failing message.
 
 
-## 9. Đọc DLQ và metrics để xác định cohort lỗi
 
-Đừng browse toàn bộ DLQ qua một consumer nghiệp vụ. Công cụ điều tra cần **read-only browse**, giới hạn số message và hiển thị metadata trước body. Nếu broker management API hỗ trợ browse, dùng quyền chỉ đọc; nếu dùng JMS QueueBrowser, đóng browser/session/connection và không gọi receive.
 
-### 9.1. Metadata cần thu thập
+## 9. Read the DLQ and Metrics to Identify Failure Cohorts
 
-| Field | Mục đích |
+Do not browse the entire DLQ through a business consumer. Investigation tooling should use **read-only browse**, bound message counts, and inspect metadata before bodies. If the broker management API supports browsing, use read-only permissions; if using a JMS `QueueBrowser`, close the browser/session/connection and never call `receive`.
+
+### 9.1. Metadata to collect
+
+| Field | Purpose |
 |---|---|
-| JMSMessageID | Định danh message instance theo provider |
-| eventId / commandId | Gom các delivery/replay của cùng sự kiện logic |
-| Redelivered flag | Cho biết provider đánh dấu message đã được giao trước đó |
-| JMSXDeliveryCount | Delivery count khi provider hỗ trợ |
-| JMSType / contentType / schemaVersion | Phân tích converter và contract |
-| Original destination/address/queue | Xác định source trước khi dead-letter |
-| Timestamp/expiration | Phát hiện message cũ hoặc hết hạn |
-| Producer/application version | Tìm cohort phát sinh sau deploy |
-| Failure reason/error class | Phân nhóm lỗi theo nguyên nhân |
+| `JMSMessageID` | Provider-assigned message instance identifier |
+| `eventId` / `commandId` | Groups deliveries/replays of the same logical event |
+| Redelivered flag | Indicates provider marked prior delivery |
+| `JMSXDeliveryCount` | Delivery count when supported by provider |
+| `JMSType` / `contentType` / `schemaVersion` | Converter and contract analysis |
+| Original destination/address/queue | Identifies source prior to dead-lettering |
+| Timestamp/expiration | Detects stale or expired messages |
+| Producer/application version | Pinpoints cohorts introduced after deployments |
+| Failure reason/error class | Groups failures by root cause |
 
-JMSXDeliveryCount là property chuẩn khi provider hỗ trợ JMSX; kiểm tra propertyExists trước khi đọc và không dùng nó làm event ID. Redelivered flag là boolean, không thay thế delivery count. Metadata gốc do broker thêm là provider-specific; Artemis thường có _AMQ_ORIG_ADDRESS, _AMQ_ORIG_QUEUE và _AMQ_ORIG_MESSAGE_ID. Classic có metadata original destination/transaction/message ID theo strategy/version. Xác minh bằng một message thật của broker đang chạy.
+`JMSXDeliveryCount` is a standard property when the provider supports JMSX; check `propertyExists` before reading and never use it as an event ID. The redelivered flag is boolean and does not replace delivery count. Broker-added original metadata is provider-specific; Artemis commonly sets `_AMQ_ORIG_ADDRESS`, `_AMQ_ORIG_QUEUE`, and `_AMQ_ORIG_MESSAGE_ID`. Classic attaches original destination/transaction/message ID metadata depending on strategy and version. Verify on a real message from your running broker.
 
-### 9.2. Metrics tối thiểu
+### 9.2. Minimal metrics
 
-Các metric dưới đây là metric ứng dụng/exporter tự định nghĩa; tên không phải API thống nhất mặc định của Classic và Artemis.
+The metrics below are application/exporter-defined; names are not a unified out-of-the-box Classic and Artemis API.
 
-| Metric | Loại | Ý nghĩa |
+| Metric | Type | Meaning |
 |---|---|---|
-| messaging_dlq_depth | Gauge theo broker/DLQ | Message hiện còn trong DLQ |
-| messaging_dlq_enqueue_total | Counter theo source/reason | Tốc độ message mới vào DLQ |
-| messaging_dlq_oldest_age_seconds | Gauge | Tuổi message lâu nhất |
-| messaging_redelivery_total | Counter theo consumer/source | Số lần redelivery quan sát được |
-| messaging_consumer_failure_total | Counter theo exception class | Nhóm lỗi consumer |
-| messaging_converter_failure_total | Counter theo message type | Lỗi giải mã |
-| messaging_schema_rejection_total | Counter theo schema version | Payload bị reject |
-| messaging_authorization_failure_total | Counter theo operation | Quyền bị từ chối |
-| messaging_business_retry_total | Counter theo error class | Retry do dependency/domain |
-| messaging_quarantine_total | Counter theo reason | Số message chủ động cách ly |
-| messaging_replay_total | Counter theo source/replay batch | Theo dõi redrive có kiểm soát |
+| `messaging_dlq_depth` | Gauge per broker/DLQ | Messages currently in DLQ |
+| `messaging_dlq_enqueue_total` | Counter per source/reason | Rate of new messages entering DLQ |
+| `messaging_dlq_oldest_age_seconds` | Gauge | Age of oldest message |
+| `messaging_redelivery_total` | Counter per consumer/source | Observed redelivery count |
+| `messaging_consumer_failure_total` | Counter per exception class | Consumer error groups |
+| `messaging_converter_failure_total` | Counter per message type | Decoding failures |
+| `messaging_schema_rejection_total` | Counter per schema version | Rejected payloads |
+| `messaging_authorization_failure_total` | Counter per operation | Denied permissions |
+| `messaging_business_retry_total` | Counter per error class | Dependency/domain retries |
+| `messaging_quarantine_total` | Counter per reason | Intentionally quarantined messages |
+| `messaging_replay_total` | Counter per source/replay batch | Tracks controlled redrives |
 
-Không gắn eventId, orderId, customerId hoặc JMSMessageID làm Prometheus label vì cardinality tăng không giới hạn và có thể lộ dữ liệu. ID chi tiết nên ở log/trace có access control; metric chỉ dùng source queue, event type đã giới hạn, version, error class và broker.
+Never attach `eventId`, `orderId`, `customerId`, or `JMSMessageID` as Prometheus labels due to unbounded cardinality and potential data leakage. Keep detailed IDs in access-controlled logs/traces; label metrics only with bounded values such as source queue, event type, version, error class, and broker.
 
-### 9.3. PromQL cho DLQ tăng
+### 9.3. PromQL for DLQ growth
 
 ~~~promql
-# Tốc độ message mới đi vào DLQ trong 5 phút.
+# Rate of new messages entering DLQ over 5 minutes.
 sum by (broker, dlq, source_queue, reason) (
   rate(messaging_dlq_enqueue_total[5m])
 )
 
-# DLQ nào đang có message cũ nhất.
+# Which DLQ holds the oldest message.
 max by (broker, dlq) (
   messaging_dlq_oldest_age_seconds
 )
 
-# Tỷ lệ lỗi converter theo consumer.
+# Converter failure rate by consumer.
 sum by (consumer) (
   rate(messaging_converter_failure_total[5m])
 )
 
-# Authorization failure theo operation.
+# Authorization failures by operation.
 sum by (broker, operation) (
   rate(messaging_authorization_failure_total[5m])
 )
 ~~~
 
-Alert nên dựa trên **tốc độ tăng và tuổi message**, không chỉ depth tuyệt đối. DLQ depth 100 có thể là bình thường nếu là queue quarantine lâu dài; tăng từ 0 lên 100 trong hai phút sau deploy có thể là incident. Thêm điều kiện theo source_queue/reason để đội chịu trách nhiệm nhận đúng cảnh báo.
+Base alerts on **growth rate and message age**, not absolute depth alone. A DLQ depth of 100 may be normal for a long-term quarantine queue; jumping from 0 to 100 in two minutes right after a deploy signals an incident. Include `source_queue`/`reason` so the right owning team gets paged.
 
-## 10. Khôi phục và replay an toàn
+## 10. Safe Recovery and Replay
 
-DLQ là nơi giữ bằng chứng, không phải nơi để bấm “redrive all” ngay khi thấy queue tăng. Trước replay, cần trả lời ba câu hỏi:
+A DLQ is an evidence store, not a button to hit "redrive all" whenever depth rises. Before replaying, answer three questions:
 
-1. **Nguyên nhân đã được sửa chưa?** Converter/schema/ACL/business handler mới đã được test với payload thật chưa?
-2. **Message còn hợp lệ về nghiệp vụ không?** Order/payment có thể đã được xử lý qua một con đường khác hoặc đã hết hạn.
-3. **Replay có thể tạo side effect trùng không?** Consumer có inbox/idempotency và downstream idempotency key chưa?
+1. **Has the root cause been fixed?** Were the updated converter/schema/ACL/business handler tested against real payloads?
+2. **Is the message still valid for the business?** The order/payment may already have completed via another path or expired.
+3. **Could replaying create duplicate side effects?** Do the consumer inbox/idempotency and downstream idempotency keys handle it safely?
 
-### 10.1. Quy trình replay theo cohort
+### 10.1. Replay workflow by cohort
 
-1. Chụp metadata, event IDs, source queue, failure reason và timestamp trước khi di chuyển.
-2. Chọn cohort nhỏ theo cùng lỗi/version; không gom message từ nhiều source queues nếu owner khác nhau.
-3. Sửa và triển khai consumer/converter/ACL; chạy integration test bằng payload đại diện.
-4. Replay một batch canary nhỏ vào destination đã kiểm soát.
-5. Theo dõi redelivery, DLQ enqueue rate, consumer failure, business outcome và duplicate-suppressed count.
-6. Nếu canary ổn, tăng batch theo rate limit; nếu lỗi lặp, dừng replay và giữ nguyên cohort còn lại.
-7. Đối soát eventId/business IDs với database và downstream trước khi đóng incident.
-8. Ghi audit: ai replay, lúc nào, từ queue nào, sang đâu, bao nhiêu message và kết quả.
+1. Capture metadata, event IDs, source queue, failure reason, and timestamps before moving anything.
+2. Select a small cohort sharing the same error/version; do not mix messages from multiple source queues with different owners.
+3. Fix and deploy the consumer/converter/ACL; run integration tests using representative payloads.
+4. Replay a tiny canary batch into a controlled destination.
+5. Watch redeliveries, DLQ enqueue rate, consumer failures, business outcomes, and duplicate-suppressed counts.
+6. If the canary holds, scale batch replay under rate limits; if failures recur, halt replay and leave the remaining cohort untouched.
+7. Reconcile `eventId`/business IDs against databases and downstream systems before closing the incident.
+8. Record an audit trail: who replayed, when, from which queue, to where, how many messages, and outcome.
 
-### 10.2. Giữ nguyên eventId khi replay cùng sự kiện
+### 10.2. Preserve `eventId` when replaying the same event
 
-Replay cùng một business event phải giữ **eventId/commandId ban đầu**. Nếu tạo eventId mới, inbox không nhận ra message đã được xử lý trước đó và có thể thực hiện side effect lần nữa.
+Replaying the same business event must keep the **original `eventId`/`commandId`**. Generating a new `eventId` prevents the inbox from recognizing prior processing and can trigger side effects a second time.
 
-Nếu nghiệp vụ cần một hành động mới (ví dụ hoàn tiền sau payment cũ), đó là **command/event mới** có ID mới và correlation/causation ID trỏ về event gốc. Không sửa payload dưới eventId cũ rồi replay; payload khác cùng ID là identity conflict.
+If the business requires a new action (e.g., refunding an earlier payment), that is a **new command/event** with its own new ID and correlation/causation IDs pointing to the original event. Never edit a payload under an old `eventId` and replay it; a different payload with the same ID creates an identity conflict.
 
-### 10.3. Quarantine theo reason
+### 10.3. Quarantine by reason
 
-Với hệ thống có nhiều nhóm lỗi, có thể tách destination theo owner/purpose:
+For systems with distinct error groups, separate destinations by owner/purpose:
 
 ~~~text
 DLQ.orders.converter
@@ -763,7 +763,7 @@ DLQ.billing.authorization
 DLQ.billing.business
 ~~~
 
-Đây là naming convention ở tầng vận hành, không phải queue broker tự tạo mặc định. Nếu vẫn dùng một DLQ chung, gắn metadata có kiểm soát như:
+This is an operational naming convention, not queues auto-created by default by the broker. If sharing one DLQ, attach controlled metadata such as:
 
 ~~~text
 quarantineReason = SCHEMA_VERSION_UNSUPPORTED
@@ -775,212 +775,212 @@ failureAt = 2026-11-17T10:15:00Z
 eventId = evt-...
 ~~~
 
-Các property này do application quarantine handler thêm; không ghi đè JMS reserved properties hoặc metadata broker. Nếu broker dead-letter forwarding tự động trước khi application gắn reason, dùng original destination + delivery count + consumer/broker logs để phân loại, hoặc xây bước enrich sau đó có audit.
+These properties are added by the application quarantine handler; never overwrite JMS reserved properties or broker metadata. If broker dead-letter forwarding triggers automatically before the app attaches a reason, classify using original destination + delivery count + consumer/broker logs, or build an audited enrichment step afterward.
 
-### 10.4. Không replay vào queue nguồn trước khi bảo đảm idempotency
+### 10.4. Never replay to the source queue before confirming idempotency
 
-Khi replay trực tiếp về source queue, consumer production có thể nhận message ngay lập tức. Nếu chưa kiểm chứng inbox retention, event ID hoặc side effect ngoài, rủi ro duplicate rất cao. Có thể dùng replay queue/canary consumer riêng để xác minh payload trước, nhưng sau đó vẫn phải kiểm tra destination cuối và thứ tự aggregate.
+When replaying directly to the source queue, production consumers can pick up messages immediately. If inbox retention, event IDs, or external side effects have not been verified, duplicate risk is high. You can use a replay queue/canary consumer first to validate payloads, yet still verify final destinations and aggregate ordering afterward.
 
-**Không purge DLQ sau khi replay** cho tới khi đã xác nhận kết quả. Giữ audit record hoặc bản lưu phù hợp retention; xóa bằng chứng sớm làm mất khả năng đối soát.
+**Never purge the DLQ after replay** until outcomes are verified. Keep audit records or backups per retention rules; deleting evidence early destroys reconciliation capability.
 
 
-## 11. Kiểm thử nguyên nhân và chính sách DLQ
+## 11. Testing Failure Causes and DLQ Policies
 
-Một bài test DLQ có giá trị phải chứng minh **message được xử lý đúng theo từng loại lỗi**, không chỉ assert queue depth tăng.
+A meaningful DLQ test must prove **messages are handled properly for each failure class**, not merely assert queue depth increased.
 
 ### 11.1. Test matrix
 
-| Test | Tạo lỗi có kiểm soát | Kết quả mong đợi |
+| Test | Controlled fault | Expected result |
 |---|---|---|
-| Converter type mismatch | Gửi BytesMessage vào consumer chỉ nhận TextMessage | Lỗi được phân loại; rollback/redelivery hữu hạn hoặc quarantine |
-| Invalid JSON | Gửi text JSON malformed | Không ACK mất message; sau policy vào DLQ |
-| Unsupported schema version | Gửi version chưa hỗ trợ | Permanent rejection/quarantine; không retry vô hạn |
-| Missing required field | Bỏ orderId hoặc amount | Validation fail trước side effect |
-| Consumer không có quyền consume | Thu hồi consume ACL ở sandbox | Source queue backlog tăng, không mặc định message vào DLQ |
-| Downstream send bị deny | Consumer nhận message nhưng không được send queue tiếp theo | Transaction rollback; redelivery rồi DLQ nếu không sửa ACL |
-| Transient DB outage | Làm DB unavailable ngắn | Retry/backoff; khi DB phục hồi message xử lý thành công |
-| Permanent business invalid | Gửi command sai trạng thái | Quarantine hoặc terminal rejection theo domain contract |
-| Max attempts exceeded | Cho listener rollback có chủ đích | Message vào DLQ theo policy thực tế |
-| Expired message | Đặt TTL ngắn và ngừng consumer | Xác minh expiry policy riêng, không nhầm poison DLQ |
-| Replay duplicate | Replay event đã có inbox marker | Không lặp business effect |
-| DLQ permission | Thu hồi browse/read quyền operator | Operator bị từ chối; message vẫn ở DLQ |
+| Converter type mismatch | Send `BytesMessage` to consumer accepting only `TextMessage` | Error classified; bounded rollback/redelivery or quarantine |
+| Invalid JSON | Send malformed JSON text | Message not ACKed away; moves to DLQ per policy |
+| Unsupported schema version | Send unsupported version | Permanent rejection/quarantine; no infinite retries |
+| Missing required field | Omit `orderId` or `amount` | Validation fails prior to side effects |
+| Consumer lacks consume permission | Revoke consume ACL in sandbox | Source queue backlog grows; does not automatically DLQ |
+| Downstream send denied | Consumer receives message, denied sending to next queue | Transaction rolls back; redelivers then DLQs if ACL unfixed |
+| Transient DB outage | Briefly make DB unavailable | Retry/backoff; once DB recovers, message succeeds |
+| Permanent business invalid | Send invalid-state command | Quarantine or terminal rejection per domain contract |
+| Max attempts exceeded | Force listener rollback intentionally | Message enters DLQ per effective policy |
+| Expired message | Set short TTL with consumer stopped | Verify separate expiry policy; not confused with poison DLQ |
+| Replay duplicate | Replay event already marked in inbox | No repeated business effect |
+| DLQ permission | Revoke operator browse/read permission | Operator denied; messages remain in DLQ |
 
-### 11.2. Kiểm thử converter với payload cố định
+### 11.2. Testing converters with fixed payloads
 
-Lưu fixture ở dạng bytes gốc cùng metadata cần thiết: message type, encoding, content-type, type ID, schema version. Chạy converter test offline với cùng thư viện/version của consumer. Không chỉ dùng một JSON đã format lại từ log, vì log có thể đã thay encoding, escape hoặc bỏ JMS properties.
+Store test fixtures in raw original bytes alongside required metadata: message type, encoding, content-type, type ID, and schema version. Run converter tests offline with the consumer's exact libraries/versions. Do not rely solely on reformatted JSON copied from logs, since logs may alter encodings, escaping, or strip JMS properties.
 
-### 11.3. Kiểm thử redelivery và max attempts
+### 11.3. Testing redelivery and max attempts
 
-Trong broker sandbox:
+In a sandbox broker:
 
-1. Tạo queue test với max attempts nhỏ, ví dụ 3–5.
-2. Gửi message persistent có eventId duy nhất.
-3. Consumer transacted cố ý rollback với một exception đã định.
-4. Ghi nhận delivery count và delay giữa các lần nhận.
-5. Xác minh message cuối cùng vào đúng DLQ đã cấu hình.
-6. Sửa handler, replay một bản và xác nhận xử lý thành công.
-7. Kiểm tra message gốc không bị duplicate side effect.
+1. Create a test queue with low max attempts, e.g., 3–5.
+2. Send a persistent message with a unique `eventId`.
+3. Have a transacted consumer intentionally roll back with a defined exception.
+4. Record delivery counts and delays between deliveries.
+5. Verify the message lands in the configured DLQ.
+6. Fix the handler, replay one copy, and confirm successful processing.
+7. Verify the original message caused no duplicate side effects.
 
-Không assert chính xác số lần callback bằng giá trị config mà không tính lần delivery đầu tiên, semantics của client và version. Ghi nhận behavior thực tế bằng delivery count/log của broker.
+Do not assert exact callback counts against config values without accounting for initial delivery, client semantics, and version. Record actual behavior from broker delivery counts/logs.
 
-### 11.4. Kiểm thử security đúng principal
+### 11.4. Testing security with exact principals
 
-Không chạy test authorization bằng admin. Dùng đúng user/role của producer, consumer, operator và replay tool:
+Never run authorization tests as admin. Use the actual producer, consumer, operator, and replay tool accounts/roles:
 
-- Consumer chỉ có quyền consume trên source queue.
-- Operator chỉ browse/read DLQ theo quyền được duyệt.
-- Replay principal chỉ send vào destination được phép.
-- Consumer workflow cần send downstream phải có đúng send permission ở queue đích.
-- User không được phép phải bị deny và message state được quan sát đúng.
+- Consumer has consume permission only on the source queue.
+- Operator can only browse/read the DLQ per approved permissions.
+- Replay principal can only send to authorized destinations.
+- Consumer workflows sending downstream must hold explicit send permissions on target queues.
+- Unauthorized users must be denied with expected message state preserved.
 
-## 12. Runbook theo từng nhóm nguyên nhân
+## 12. Runbooks by Root-Cause Category
 
-### 12.1. Converter/schema failure sau deploy
+### 12.1. Post-deploy converter/schema failure
 
-1. Khoanh thời điểm bắt đầu DLQ tăng và consumer/producer release.
-2. Chọn 3–5 message đại diện cùng source queue, giữ nguyên bytes/headers.
-3. So sánh message type, content-type, encoding, type ID và schema version.
-4. Chạy converter/validation test bằng đúng artifact đang triển khai.
-5. Rollback consumer hoặc triển khai converter tương thích nếu có regression.
-6. Với payload version không hỗ trợ, route quarantine có reason; không retry vô hạn.
-7. Chạy canary replay và theo dõi DLQ enqueue rate trước khi replay rộng.
+1. Pinpoint when DLQ growth started and which consumer/producer releases deployed.
+2. Sample 3–5 representative messages from the same source queue, keeping bytes/headers intact.
+3. Compare message type, content-type, encoding, type ID, and schema version.
+4. Run converter/validation tests using the exact deployed artifact.
+5. Roll back the consumer or deploy a backward-compatible converter if a regression occurred.
+6. Route unsupported payload versions to quarantine with explicit reasons; avoid infinite retries.
+7. Run canary replay and monitor DLQ enqueue rate before broad replay.
 
 ### 12.2. Authorization failure
 
-1. Lấy broker-side denial log và exception từ client.
-2. Xác định operation và destination bị từ chối.
-3. Xác minh principal/role thực và wildcard precedence.
-4. Cấp đúng quyền hẹp cho operation đó; không cấp admin toàn broker.
-5. Kiểm tra source queue backlog và consumer reconnect.
-6. Nếu message đã bị redeliver/DLQ do downstream send deny, replay cohort sau khi ACL được sửa.
-7. Đối soát các side effect đã commit trước lần rollback.
+1. Pull broker-side denial logs and client exceptions.
+2. Identify denied operation and destination.
+3. Verify effective principal/role and wildcard precedence.
+4. Grant narrow permission for that operation; never grant broker-wide admin.
+5. Inspect source queue backlog and consumer reconnects.
+6. If messages redelivered/DLQed due to downstream send denial, replay the cohort after fixing ACLs.
+7. Reconcile any side effects committed before rollbacks.
 
-### 12.3. Business dependency hoặc logic failure
+### 12.3. Business dependency or logic failure
 
-1. Phân loại transient hay permanent.
-2. Với transient, kiểm tra timeout, circuit breaker, retry/backoff và dependency health.
-3. Với terminal business rejection, ghi outcome rồi ACK.
-4. Với permanent invalid state, quarantine có eventId và domain reason.
-5. Với timeout external API không rõ kết quả, tra soát theo idempotency key trước retry.
-6. Sau khi phục hồi, replay có rate limit và inbox/idempotency.
-7. Đóng incident khi business outcomes và DLQ cohort đã được đối soát, không chỉ khi DLQ depth về 0.
+1. Classify transient vs. permanent.
+2. For transient, check timeouts, circuit breakers, retry/backoff, and dependency health.
+3. For terminal business rejections, persist outcome and ACK.
+4. For permanently invalid state, quarantine with `eventId` and domain reason.
+5. For external API timeouts with unknown outcomes, reconcile by idempotency key before retrying.
+6. After recovery, replay with rate limits and inbox/idempotency.
+7. Close the incident only once business outcomes and the DLQ cohort are reconciled, not merely when DLQ depth reaches 0.
 
-### 12.4. Kiểm tra nhanh trước khi tuyên bố đã phục hồi
+### 12.4. Quick verification before declaring recovery
 
-- DLQ enqueue rate đã về baseline chưa?
-- Source queue có consumer hợp lệ và backlog đang giảm không?
-- Oldest message age có nằm trong SLO không?
-- Converter/schema error rate đã giảm chưa?
-- Authorization denied có còn trong broker logs không?
-- Business terminal outcomes có tăng tương ứng với accepted work không?
-- Replay batch có duplicate suppression hoặc side effect lặp không?
-- DLQ còn message chưa phân loại hoặc chưa có owner không?
+- Has the DLQ enqueue rate returned to baseline?
+- Do source queues have healthy consumers and shrinking backlogs?
+- Is oldest message age within SLO?
+- Have converter/schema error rates dropped?
+- Have authorization denials stopped in broker logs?
+- Are business terminal outcomes growing in line with accepted work?
+- Did replay batches suppress duplicates without repeated side effects?
+- Are any unclassified or unowned messages left in the DLQ?
 
-## 13. Bài lab thực hành
+## 13. Hands-On Labs
 
-### Lab A — Converter không tương thích JMS type
+### Lab A — JMS type incompatible converter
 
-1. Gửi một BytesMessage vào queue test.
-2. Chạy consumer chỉ nhận TextMessage trong transacted session.
-3. Quan sát exception, redelivery count và source queue.
-4. Để message vượt max attempts trong sandbox.
-5. Browse DLQ và xác minh metadata nguồn.
-6. Sửa consumer đọc đúng BytesMessage hoặc chuẩn hóa contract; replay một eventId.
+1. Send a `BytesMessage` to a test queue.
+2. Run a consumer expecting only `TextMessage` inside a transacted session.
+3. Observe exceptions, redelivery count, and source queue.
+4. Let the message exceed max attempts in the sandbox.
+5. Browse the DLQ and verify original metadata.
+6. Update the consumer to read `BytesMessage` or standardize the contract; replay one `eventId`.
 
-**Đạt:** chỉ ra converter failure khác với broker connectivity; không ACK message do ép kiểu sai.
+**Pass:** show converter failure differs from broker connectivity; never ACK messages on type-cast failures.
 
-### Lab B — Schema version không được hỗ trợ
+### Lab B — Unsupported schema version
 
-1. Producer gửi schemaVersion mới hơn consumer.
-2. Consumer parse envelope nhưng reject version.
-3. Kiểm tra policy quarantine/permanent error.
-4. Triển khai consumer hỗ trợ version đó trong test.
-5. Replay cùng eventId và xác nhận outcome.
+1. Producer sends a `schemaVersion` newer than the consumer supports.
+2. Consumer parses the envelope yet rejects the version.
+3. Verify quarantine/permanent error policy.
+4. Deploy a consumer supporting that version in test.
+5. Replay the same `eventId` and verify outcome.
 
-**Đạt:** phân biệt parse thành công với schema/business contract hợp lệ.
+**Pass:** distinguish successful parsing from valid schema/business contracts.
 
-### Lab C — Consumer thiếu quyền consume
+### Lab C — Consumer lacking consume permission
 
-1. Tạo user consumer chỉ có quyền trên queue khác.
-2. Gửi message vào source queue.
-3. Thử kết nối/consume bằng đúng user.
-4. Quan sát source queue backlog tăng và DLQ không nhất thiết tăng.
-5. Cấp quyền consume đúng queue rồi xác nhận message được xử lý.
+1. Create a consumer user permitted only on a different queue.
+2. Send messages to the source queue.
+3. Attempt to connect/consume with that user.
+4. Observe source queue backlog growing while DLQ does not necessarily rise.
+5. Grant consume permission on the right queue and confirm messages process.
 
-**Đạt:** không kết luận mọi authorization failure đều dead-letter.
+**Pass:** do not assume every authorization failure dead-letters messages.
 
-### Lab D — Downstream send bị deny
+### Lab D — Downstream send denied
 
-1. Consumer nhận message từ source queue trong transacted session.
-2. Thu hồi send permission tới downstream queue trong sandbox.
-3. Handler nhận message nhưng send downstream bị deny; transaction rollback.
-4. Quan sát redelivery và DLQ khi vượt ngưỡng.
-5. Sửa ACL, replay message và đối soát side effect.
+1. Consumer receives from the source queue in a transacted session.
+2. Revoke send permission to the downstream queue in sandbox.
+3. Handler receives the message, fails downstream send with denial, and rolls back the transaction.
+4. Observe redeliveries and DLQ movement once threshold is reached.
+5. Fix ACLs, replay messages, and reconcile side effects.
 
-**Đạt:** nhận diện authorization error xảy ra sau receive có thể dẫn tới DLQ.
+**Pass:** recognize authorization errors occurring post-receive can drive messages to the DLQ.
 
-### Lab E — Lỗi nghiệp vụ transient và permanent
+### Lab E — Transient and permanent business errors
 
-1. Tạo một dependency trả HTTP 503 tạm thời.
-2. Consumer rollback với retry/backoff; khôi phục dependency.
-3. Xác nhận message xử lý thành công trước max attempts.
-4. Gửi một payload vi phạm business invariant vĩnh viễn.
-5. Chuyển payload đó vào quarantine/terminal rejection theo policy.
-6. Kiểm tra không retry vô hạn.
+1. Set up a dependency returning temporary HTTP 503.
+2. Consumer rolls back with retry/backoff; restore the dependency.
+3. Confirm the message succeeds before max attempts.
+4. Send a payload permanently violating a business invariant.
+5. Route that payload to quarantine/terminal rejection per policy.
+6. Verify no infinite retry loop occurs.
 
-**Đạt:** retry transient và cách ly permanent đúng mục đích.
+**Pass:** retry transient failures and isolate permanent failures appropriately.
 
-### Lab F — Replay không lặp side effect
+### Lab F — Replay without repeated side effects
 
-1. Xử lý một eventId thành công và lưu inbox marker.
-2. Replay cùng message từ DLQ.
-3. Xác minh consumer nhận diện duplicate.
-4. Kiểm tra business update/external idempotency chỉ có một hiệu ứng.
-5. Replay một command mới với eventId mới và xác nhận đó là một nghiệp vụ riêng.
+1. Process an `eventId` successfully and store its inbox marker.
+2. Replay the exact message from the DLQ.
+3. Verify the consumer detects the duplicate.
+4. Verify business updates/external idempotency execute only once.
+5. Replay a new command with a new `eventId` and confirm it executes as a separate business action.
 
-**Đạt:** giữ event identity qua replay.
+**Pass:** preserve event identity across replays.
 
-### Lab G — Phân loại DLQ cohort
+### Lab G — Classifying DLQ cohorts
 
-1. Tạo ba nhóm lỗi: converter, schema và business.
-2. Đưa mỗi nhóm vào DLQ/quarantine với metadata phù hợp.
-3. Đếm DLQ enqueue rate theo reason/source.
-4. Tạo dashboard/alert theo cohort.
-5. Xác minh không dùng eventId làm metric label.
+1. Trigger three failure groups: converter, schema, and business.
+2. Route each group to DLQ/quarantine with appropriate metadata.
+3. Count DLQ enqueue rate by reason/source.
+4. Build a cohort-based dashboard/alert.
+5. Verify `eventId` is never used as a metric label.
 
-**Đạt:** dashboard chỉ ra owner/root-cause group thay vì một con số DLQ tổng.
+**Pass:** dashboards surface owning teams/root-cause cohorts instead of one aggregate DLQ number.
 
-### Lab H — So sánh Classic và Artemis
+### Lab H — Comparing Classic and Artemis
 
-1. Dựng hai broker sandbox riêng.
-2. Classic: cấu hình individual DLQ strategy và client redelivery policy.
-3. Artemis: cấu hình dead-letter-address, max-delivery-attempts và redelivery-delay.
-4. Gửi cùng loại poison message, quan sát số lần giao và DLQ đích.
-5. Ghi metadata gốc của từng broker và khác biệt namespace/client.
-6. Không copy cấu hình XML của broker này sang broker kia.
+1. Stand up two separate sandbox brokers.
+2. Classic: configure individual DLQ strategy and client redelivery policy.
+3. Artemis: configure `dead-letter-address`, `max-delivery-attempts`, and `redelivery-delay`.
+4. Send identical poison messages; observe delivery counts and target DLQs.
+5. Record each broker's original metadata and namespace/client differences.
+6. Never copy XML config from one broker to the other.
 
-**Đạt:** giải thích được cơ chế tương đương về mục tiêu nhưng khác cách cấu hình và quan sát.
+**Pass:** explain equivalent goals implemented with different configurations and observability signals.
 
-## 14. Checklist vận hành và phát hành
+## 14. Operations and Release Checklist
 
-- [ ] Xác định đúng broker/version, source queue/address và DLQ thực tế.
-- [ ] Phân biệt poison redelivery, expiry, application quarantine và operator transfer.
-- [ ] Có DLQ enqueue rate, depth, oldest age và grouping theo source/reason.
-- [ ] Browse message read-only; lưu JMSMessageID, eventId, delivery count và original destination.
-- [ ] Không log body nhạy cảm; có audit khi export/replay.
-- [ ] Converter kiểm tra đúng JMS message type, encoding, content-type và type ID.
-- [ ] Không deserialize ObjectMessage từ nguồn không tin cậy.
-- [ ] Schema có eventType/schemaVersion, compatibility test và validation trước side effect.
-- [ ] Authorization được kiểm tra bằng principal thực và operation/destination cụ thể.
-- [ ] Phân biệt consume denied ở source với downstream send denied sau khi nhận.
-- [ ] Business rejection hợp lệ được ghi terminal outcome và ACK, không rollback vô hạn.
-- [ ] Lỗi transient có timeout, backoff, retry budget và circuit breaker.
-- [ ] Lỗi permanent được quarantine/DLQ với reason và owner rõ.
-- [ ] Classic redelivery/DLQ policy được kiểm tra trên client factory và destination policy đang dùng.
-- [ ] Artemis address-setting match, max-delivery-attempts và dead-letter-address đã được xác minh.
-- [ ] Replay giữ eventId khi là cùng event; side effects có inbox/downstream idempotency.
-- [ ] Replay theo batch/canary, có rate limit, audit và business reconciliation.
-- [ ] Inbox/DLQ retention đủ dài so với replay horizon.
-- [ ] DLQ depth về 0 không được coi là phục hồi nếu business outcomes vẫn thiếu.
+- [ ] Exact broker/version, source queue/address, and effective DLQ identified.
+- [ ] Poison redelivery, expiry, application quarantine, and operator transfers distinguished.
+- [ ] DLQ enqueue rate, depth, oldest age, and source/reason grouping instrumented.
+- [ ] Messages browsed read-only; `JMSMessageID`, `eventId`, delivery count, and original destination recorded.
+- [ ] Sensitive bodies omitted from logs; exports/replays audited.
+- [ ] Converters validate JMS message type, encoding, content-type, and type ID.
+- [ ] `ObjectMessage` never deserialized from untrusted sources.
+- [ ] Schemas include `eventType`/`schemaVersion`, compatibility tests, and pre-side-effect validation.
+- [ ] Authorization tested with real principals and specific operations/destinations.
+- [ ] Source consume denial distinguished from post-receive downstream send denial.
+- [ ] Valid business rejections record terminal outcomes and ACK rather than rolling back forever.
+- [ ] Transient errors have timeouts, backoff, retry budgets, and circuit breakers.
+- [ ] Permanent errors go to quarantine/DLQ with clear reasons and owners.
+- [ ] Classic redelivery/DLQ policies verified on the actual client factory and destination policy.
+- [ ] Artemis `address-setting` match, `max-delivery-attempts`, and `dead-letter-address` verified.
+- [ ] Replays preserve `eventId` for the same event; side effects guarded by inbox/downstream idempotency.
+- [ ] Replays executed in canary/rate-limited batches with auditing and business reconciliation.
+- [ ] Inbox/DLQ retention spans longer than the replay horizon.
+- [ ] DLQ depth returning to 0 is never considered full recovery if business outcomes remain missing.
 
-**Kết luận:** DLQ tăng do converter, schema, quyền truy cập hoặc lỗi nghiệp vụ cần được chẩn đoán theo **điểm thất bại trong đường xử lý**. Converter/schema thường là lỗi deterministic; authorization phải phân biệt thao tác consume với downstream send; business failure phải tách transient, permanent và terminal rejection. ActiveMQ Classic và Artemis có cấu hình redelivery/dead-letter khác nhau, nhưng nguyên tắc chung là **giữ bằng chứng, retry hữu hạn, quarantine có phân loại và replay có idempotency/audit**. Chỉ tuyên bố phục hồi khi message được xử lý đúng và kết quả nghiệp vụ đã được đối soát.
+**Conclusion:** DLQ growth due to converters, schemas, permissions, or business logic must be diagnosed by **failure point in the processing pipeline**. Converter/schema faults are typically deterministic; authorization must distinguish source consumption from downstream sending; business errors must separate transient, permanent, and terminal rejections. ActiveMQ Classic and Artemis configure redelivery and dead-lettering differently, yet the shared principles remain **preserve evidence, bound retries, classify quarantine, and replay with idempotency and audit trails**. Declare recovery only after messages process cleanly and business outcomes are reconciled.

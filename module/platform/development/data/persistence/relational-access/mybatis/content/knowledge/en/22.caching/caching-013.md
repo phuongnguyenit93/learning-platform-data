@@ -1,12 +1,12 @@
-# Dữ liệu thay đổi ngoài namespace và nguy cơ cache cũ
+# Data Changes Outside the Namespace and Stale Cache Risks
 
-Cache cấp hai của MyBatis được tổ chức theo namespace hoặc vùng cache được chia sẻ bằng `cache-ref`. Nó không tự theo dõi mọi bảng và mọi nguồn ghi có thể ảnh hưởng tới một câu `SELECT`. Vì vậy, một lệnh ghi đã commit thành công vẫn có thể để lại kết quả cũ trong cache của mapper khác.
+MyBatis's second-level cache is organized by namespace or by cache region shared via `cache-ref`. It does not automatically track every table and every write source that can affect a `SELECT` statement. Therefore, a successfully committed write can still leave stale results in another mapper's cache.
 
-Rủi ro này không chỉ xuất hiện khi hai mapper cùng dùng một bảng. Truy vấn join, view, thống kê, dữ liệu được nhập từ tác vụ nền và hệ thống chạy nhiều instance đều có thể tạo đường thay đổi mà vùng cache không biết. Muốn sử dụng cache hiệu quả, cần thiết kế cả quan hệ giữa truy vấn đọc và những nguồn ghi làm kết quả đó thay đổi.
+This risk does not arise only when two mappers touch the same table. Joined queries, views, aggregations, data imported by background jobs, and multi-instance deployments can all create change paths unknown to the cache region. To use caching effectively, design both the relationship between read queries and all write sources that alter their results.
 
-## 1. Namespace là ranh giới cấu hình, không phải đồ thị phụ thuộc dữ liệu
+## 1. Namespace Is a Configuration Boundary, Not a Data Dependency Graph
 
-Giả sử có hai mapper:
+Suppose there are two mappers:
 
 ```text
 example.product.ProductQueryMapper
@@ -17,43 +17,43 @@ example.admin.ProductAdminMapper
     updateName(id, name)
 ```
 
-`ProductQueryMapper` có `<cache/>`. `ProductAdminMapper` cập nhật cùng bảng `product`, nhưng không tham chiếu cache đó.
+`ProductQueryMapper` has `<cache/>`. `ProductAdminMapper` updates the same `product` table, yet does not reference that cache.
 
-MyBatis biết statement đang thực thi thuộc namespace nào và cache nào đã được liên kết với statement. Nó không tự phân tích `UPDATE product` để tìm tất cả namespace có câu `SELECT` đọc bảng này.
+MyBatis knows which namespace an executing statement belongs to and which cache is bound to that statement. It does not parse `UPDATE product` to find every namespace containing a `SELECT` that reads this table.
 
 ```text
-ProductQueryMapper  -> cache Q -> SELECT từ product
+ProductQueryMapper  -> cache Q -> SELECT from product
 
 ProductAdminMapper -----------> UPDATE product
                                   |
                                   v
-                           dữ liệu đã thay đổi
+                            data changed
 
-Không có liên kết cache tương ứng:
-cache Q có thể vẫn giữ kết quả trước UPDATE.
+Without a matching cache link:
+cache Q can still hold pre-UPDATE results.
 ```
 
-`flushCache=true` ở lệnh ghi không có nghĩa “xóa tất cả cache trong hệ thống”. Nó tác động theo cache liên quan tới statement, đồng thời đường ghi qua executor có xử lý cache cục bộ của session thực hiện. Những vùng cấp hai khác không tự được phát hiện theo tên bảng.
+`flushCache=true` on a write statement does not mean “clear all caches in the system.” It acts on the cache bound to the statement, while the executor write path handles the executing session's local cache. Other second-level regions are not automatically discovered by table name.
 
-## 2. Một dòng thời gian gây dữ liệu cũ
+## 2. A Timeline That Produces Stale Data
 
-Dùng các session độc lập để tách vấn đề khỏi cache cục bộ:
+Use independent sessions to isolate the issue from the local cache:
 
-| Thời điểm | Thao tác | Trạng thái |
+| Time | Action | State |
 |---|---|---|
-| T1 | Session A đọc sản phẩm qua mapper truy vấn | Giá từ cơ sở dữ liệu là 350.000 |
-| T2 | A hoàn tất công bố cache | Vùng Q giữ kết quả giá 350.000 |
-| T3 | Session B cập nhật giá thành 390.000 qua mapper quản trị | Có lệnh ghi thật |
-| T4 | B commit | Cơ sở dữ liệu giữ giá 390.000 |
-| T5 | Session C mới đọc qua mapper truy vấn | Có thể nhận giá 350.000 từ vùng Q |
+| T1 | Session A reads product via query mapper | Price from database is 350,000 |
+| T2 | A completes cache publication | Region Q holds result with price 350,000 |
+| T3 | Session B updates price to 390,000 via admin mapper | Real write command runs |
+| T4 | B commits | Database holds price 390,000 |
+| T5 | New session C reads via query mapper | Can receive price 350,000 from region Q |
 
-Việc C là một session mới không loại bỏ rủi ro này. Session mới không có cache cục bộ cũ của A, nhưng vẫn có thể sử dụng cache cấp hai chung.
+C being a new session does not eliminate this risk. A new session lacks A's old local cache, yet it can still hit the shared second-level cache.
 
-Cũng không nên kết luận “commit không thành công” chỉ vì C đọc lại giá cũ. Trước tiên cần kiểm tra dữ liệu trực tiếp trong cơ sở dữ liệu và đường cache đã phục vụ truy vấn.
+Do not conclude “commit failed” merely because C read the old price again. First inspect the data directly in the database and check which cache path served the query.
 
-## 3. Truy vấn join làm phạm vi phụ thuộc rộng hơn
+## 3. Join Queries Widen the Dependency Scope
 
-Một câu truy vấn có thể mang tên `ProductQueryMapper` nhưng phụ thuộc cả dữ liệu sản phẩm lẫn danh mục:
+A query may carry the name `ProductQueryMapper` yet depend on both product and category data:
 
 ```sql
 SELECT p.id,
@@ -64,31 +64,31 @@ JOIN category c ON c.id = p.category_id
 WHERE p.id = #{productId}
 ```
 
-Kết quả thay đổi khi:
+The result changes when:
 
-- Tên hoặc khóa danh mục của sản phẩm thay đổi.
-- Tên danh mục thay đổi.
-- Sản phẩm hoặc danh mục bị xóa theo các ràng buộc và cách join tương ứng.
+- The product's name or category foreign key changes.
+- The category's name changes.
+- The product or category is deleted per the corresponding constraints and join type.
 
-Nếu chỉ các lệnh ghi của `ProductMapper` làm sạch cache, một lệnh đổi tên trong `CategoryMapper` có thể để lại `category_name` cũ.
+If only `ProductMapper` writes clear the cache, a rename statement in `CategoryMapper` can leave a stale `category_name`.
 
-Tương tự, các truy vấn sau đều có nhiều nguồn tác động:
+Similarly, the following queries each have multiple impact sources:
 
-| Truy vấn được cache | Những thay đổi có thể làm kết quả khác đi |
+| Cached Query | Changes That Can Alter the Result |
 |---|---|
-| Danh sách sản phẩm còn hàng | Tồn kho, trạng thái sản phẩm, dữ liệu kho |
-| Tổng tiền đơn hàng | Dòng hàng, giá, khuyến mãi và trạng thái đơn tùy SQL |
-| Danh sách khách hàng theo nhóm | Hồ sơ khách hàng và quan hệ nhóm |
-| Báo cáo doanh thu | Đơn hàng, hoàn tiền và các nguồn liên quan |
-| Truy vấn từ view | Các bảng nguồn được view sử dụng |
+| List of in-stock products | Inventory, product status, warehouse data |
+| Order total | Line items, prices, promotions, and order status depending on SQL |
+| Customer list by group | Customer profile and group membership |
+| Revenue report | Orders, refunds, and related sources |
+| Query against a view | Source tables used by the view |
 
-Tên namespace không đủ để suy ra các phụ thuộc đó. Cần đọc SQL và hiểu dữ liệu mà nghiệp vụ đang tính.
+The namespace name alone is not enough to infer those dependencies. Read the SQL and understand the data the business logic computes.
 
-## 4. Ví dụ tái hiện với cập nhật danh mục
+## 4. Reproducing with a Category Update Example
 
-Ví dụ sau dùng kết quả chuỗi để tập trung vào vô hiệu hóa, không cần thêm bean kết quả phức tạp.
+The example below uses a string result to focus on invalidation without adding complex result beans.
 
-### 4.1. Dữ liệu mẫu
+### 4.1. Sample Data
 
 ```sql
 CREATE TABLE category (
@@ -110,7 +110,7 @@ INSERT INTO product(id, name, category_id)
 VALUES (10, 'Ban phim', 1);
 ```
 
-### 4.2. Mapper đọc có cache
+### 4.2. Read Mapper with Cache
 
 ```java
 package example.product;
@@ -141,7 +141,7 @@ public interface ProductQueryMapper {
 </mapper>
 ```
 
-### 4.3. Mapper ghi chưa có liên kết cache
+### 4.3. Write Mapper Without Cache Link
 
 ```java
 package example.category;
@@ -167,11 +167,11 @@ public interface CategoryWriteMapper {
 </mapper>
 ```
 
-Đăng ký cả hai mapper vào cùng cấu hình MyBatis và cho phép cache cấp hai. `flushCache=true` được viết rõ để thấy rằng thuộc tính này vẫn chưa đủ khi statement không liên kết với vùng đang chứa kết quả đọc.
+Register both mappers in the same MyBatis configuration and enable the second-level cache. `flushCache=true` is written explicitly to show that this attribute alone is insufficient when the statement is not linked to the region holding the read result.
 
-### 4.4. Đọc, ghi rồi đọc bằng ba session
+### 4.4. Read, Write, Then Read with Three Sessions
 
-Đoạn code giả định `sqlSessionFactory` đã được tạo đúng. Bắt đầu với dữ liệu trên và cache sạch, không có tiến trình khác sửa dữ liệu:
+The code assumes `sqlSessionFactory` is properly configured. Start with the data above and a clean cache, with no other process modifying the data:
 
 ```java
 try (SqlSession readerA = sqlSessionFactory.openSession()) {
@@ -179,7 +179,7 @@ try (SqlSession readerA = sqlSessionFactory.openSession()) {
             .findCategoryNameOfProduct(10L);
 
     System.out.println(name); // Thiet bi van phong
-    readerA.commit();         // Công bố mục cache đang chờ.
+    readerA.commit();         // Publishes pending cache entry.
 }
 
 try (SqlSession writer = sqlSessionFactory.openSession()) {
@@ -192,15 +192,15 @@ try (SqlSession readerB = sqlSessionFactory.openSession()) {
     String name = readerB.getMapper(ProductQueryMapper.class)
             .findCategoryNameOfProduct(10L);
 
-    System.out.println(name); // Có thể vẫn là Thiet bi van phong.
+    System.out.println(name); // May still be Thiet bi van phong.
 }
 ```
 
-Trong tình huống này, bảng `category` đã thay đổi nhưng cache thuộc `ProductQueryMapper` không nhận yêu cầu vô hiệu hóa tương ứng. Quan sát log JDBC có thể thấy lần đọc cuối không phát `SELECT`.
+In this situation, the `category` table changed, yet `ProductQueryMapper`'s cache received no corresponding invalidation request. Inspecting JDBC logs may show the final read issued no `SELECT`.
 
-## 5. Dùng cache-ref khi các mapper có thể cùng một vùng
+## 5. Using cache-ref When Mappers Can Share One Region
 
-Một cách sửa trong ví dụ là liên kết mapper ghi với cache của mapper đọc:
+One fix in the example is linking the write mapper to the read mapper's cache:
 
 ```xml
 <mapper namespace="example.category.CategoryWriteMapper">
@@ -214,34 +214,34 @@ Một cách sửa trong ví dụ là liên kết mapper ghi với cache của ma
 </mapper>
 ```
 
-Giờ statement `rename` thuộc vùng cache chung. Khi đường giao dịch ghi hoàn tất phù hợp, yêu cầu làm sạch tác động tới vùng đang giữ kết quả tên danh mục của sản phẩm.
+Now the `rename` statement belongs to the shared cache region. When the write transaction path completes properly, the flush request affects the region holding the product's category name result.
 
 ```text
-ProductQueryMapper ---- sở hữu ----> Vùng Q
+ProductQueryMapper ---- owns ----> Region Q
                                        ^
                                        |
-CategoryWriteMapper ---- cache-ref -----+
+CategoryWriteMapper ---- cache-ref ----+
 ```
 
-Sau khi ghi đã commit, một session đọc mới không còn dùng mục cũ đó nếu vùng đã được vô hiệu hóa và chưa có tương tác đồng thời khác làm thay đổi trạng thái mong đợi.
+After the write commits, a new reader session no longer uses that old entry if the region was invalidated and no other concurrent interaction altered the expected state.
 
-### 5.1. Đánh đổi của vùng chung
+### 5.1. Trade-Off of a Shared Region
 
-Cache được làm sạch theo vùng, không tự tìm đúng từng sản phẩm có danh mục vừa đổi. Một lần đổi tên danh mục có thể khiến nhiều truy vấn trong vùng phải nạp lại, kể cả những truy vấn không đọc danh mục đó.
+The cache is flushed by region, not by locating the exact products whose category just changed. A single category rename can force many queries in the region to reload, even those not reading that category.
 
-Nếu danh mục được ghi thường xuyên còn truy vấn sản phẩm rất nhiều, tỷ lệ hit có thể giảm. Đây là chi phí cần đo, không phải lý do để bỏ vô hiệu hóa và chấp nhận kết quả sai ngoài yêu cầu nghiệp vụ.
+If categories are written often while product queries are heavy, hit rates can drop. That is a cost to measure, not a reason to skip invalidation and accept stale results beyond business tolerance.
 
-### 5.2. Một statement không tự xóa nhiều vùng độc lập
+### 5.2. One Statement Does Not Clear Multiple Independent Regions
 
-Giả sử có thêm `CategoryQueryMapper` với cache riêng. Nếu `CategoryWriteMapper` chỉ tham chiếu vùng Q của truy vấn sản phẩm, điều đó không tự xóa luôn vùng riêng của truy vấn danh mục.
+Suppose there is also a `CategoryQueryMapper` with its own cache. If `CategoryWriteMapper` only references the product query region Q, that does not also clear the separate category query region.
 
-`cache-ref` không phải danh sách đăng ký mọi vùng bị ảnh hưởng. Một lựa chọn là cho các mapper thực sự liên quan cùng dùng một vùng; lựa chọn khác là không dùng cấp hai ở một số truy vấn hoặc thiết kế cơ chế vô hiệu hóa ở tầng ứng dụng.
+`cache-ref` is not a list registering every affected region. One option is having genuinely related mappers share one region; another is disabling second-level caching on certain queries or designing an application-level invalidation mechanism.
 
-Khi số phụ thuộc tăng, cần kiểm tra thiết kế toàn bộ nhóm đọc/ghi thay vì nối từng cặp mapper một cách chắp vá.
+As dependencies grow, review the entire read/write group's design rather than patching mapper pairs together piecemeal.
 
-## 6. Khi không nên cache cấp hai cho truy vấn đó
+## 6. When Not to Second-Level Cache That Query
 
-Nếu một truy vấn có nhiều nguồn ghi khó kiểm soát hoặc yêu cầu dữ liệu mới cao, có thể bỏ cấp hai cho chính statement:
+If a query has many hard-to-control write sources or strict freshness requirements, you can opt that statement itself out of the second-level cache:
 
 ```xml
 <select id="findCategoryNameOfProduct"
@@ -254,11 +254,11 @@ Nếu một truy vấn có nhiều nguồn ghi khó kiểm soát hoặc yêu c�
 </select>
 ```
 
-Đây là lựa chọn rõ ràng khi không thể thiết kế được vô hiệu hóa đáng tin cậy với chi phí hợp lý. Không bắt buộc mọi truy vấn trong một ứng dụng phải sử dụng cache cấp hai.
+This is a clean choice when reliable invalidation cannot be designed at reasonable cost. Not every query in an application has to use the second-level cache.
 
-Tuy nhiên, `useCache=false` chỉ bỏ qua cấp hai. Lần đọc lặp lại trong cùng session vẫn có thể nhận dữ liệu từ cache cục bộ khi `localCacheScope=SESSION`.
+However, `useCache=false` only skips the second level. Repeated reads within the same session can still receive data from the local cache when `localCacheScope=SESSION`.
 
-Nếu cần tránh tái sử dụng cục bộ giữa các lần gọi độc lập, đánh giá:
+If you need to avoid local reuse across independent calls, evaluate:
 
 ```xml
 <settings>
@@ -266,68 +266,68 @@ Nếu cần tránh tái sử dụng cục bộ giữa các lần gọi độc l�
 </settings>
 ```
 
-Và ngay cả khi thực sự chạy SQL lại, mức cô lập của giao dịch vẫn có thể khiến kết quả là một snapshot cũ. Cách cấu hình cache không tự ghi đè ngữ nghĩa giao dịch của cơ sở dữ liệu.
+And even when SQL actually runs again, transaction isolation level can still yield an old snapshot. Cache configuration does not override database transaction semantics.
 
-## 7. Các đường thay đổi ngoài MyBatis
+## 7. Change Paths Outside MyBatis
 
-### 7.1. JDBC trực tiếp hoặc công cụ quản trị
+### 7.1. Direct JDBC or Admin Tools
 
-Lệnh SQL chạy bằng công cụ quản trị không đi qua mapped statement có cache. MyBatis không tự được thông báo rằng một bảng đã đổi.
+SQL executed via an admin tool does not go through a cached mapped statement. MyBatis is not automatically notified that a table changed.
 
-Điều tương tự xảy ra khi cùng ứng dụng có một nhánh ghi bằng JDBC trực tiếp nhưng nhánh đọc dùng MyBatis cache. Việc cùng dùng datasource không tạo sẵn một cơ chế vô hiệu hóa xuyên qua mọi phương pháp truy cập.
+The same happens when a write branch inside the same application uses direct JDBC while the read branch uses MyBatis caching. Sharing a datasource does not automatically provide cross-access-method invalidation.
 
-### 7.2. Tác vụ nền và ứng dụng khác
+### 7.2. Background Jobs and Other Applications
 
-Một tác vụ nhập dữ liệu ban đêm, consumer sự kiện hoặc dịch vụ khác có thể cập nhật hàng loạt. Nếu cache của ứng dụng đọc vẫn tồn tại, người dùng có thể thấy kết quả trước lần nhập.
+A nightly import job, event consumer, or another service may perform bulk updates. If the reading application's cache stays populated, users can see pre-import results.
 
-Cần đưa những tác vụ này vào hợp đồng cập nhật dữ liệu: chúng có phát tín hiệu vô hiệu hóa không, có đợi ứng dụng đọc xử lý không và nghiệp vụ chấp nhận khoảng trễ bao nhiêu?
+Include those jobs in the data update contract: do they emit invalidation signals, wait for the reading application to process them, and how much lag does the business tolerate?
 
-### 7.3. Trigger và tác dụng phụ của SQL
+### 7.3. Triggers and SQL Side Effects
 
-Một mapped statement có thể cập nhật bảng A nhưng trigger trong cơ sở dữ liệu đồng thời thay đổi bảng B. Nếu truy vấn ở một vùng khác phụ thuộc B, cache có thể cũ dù code Java chỉ nhìn thấy thao tác trên A.
+A mapped statement might update table A while a database trigger simultaneously modifies table B. If queries in another region depend on B, the cache can go stale even though Java code only sees an operation on A.
 
-Phân tích phụ thuộc cần bao gồm cả tác dụng phụ trong cơ sở dữ liệu, các hàm được truy vấn sử dụng và các bảng tổng hợp được cập nhật gián tiếp.
+Dependency analysis must include database side effects, functions used by queries, and summary tables updated indirectly.
 
-## 8. Cơ chế vô hiệu hóa ở tầng ứng dụng
+## 8. Application-Layer Invalidation Mechanisms
 
-Khi nhiều nguồn ghi độc lập phải cùng làm sạch cache, có thể cần một cơ chế ở ngoài cấu hình namespace. Các phương án có thể gồm sự kiện sau commit, thông báo từ pipeline thay đổi dữ liệu hoặc một cache ứng dụng có khóa và vùng được thiết kế theo nghiệp vụ.
+When multiple independent write sources must flush a cache together, a mechanism outside namespace configuration may be needed. Options include post-commit events, change-data-pipeline notifications, or an application cache with business-designed keys and regions.
 
-Trước khi chọn công nghệ, cần xác định hợp đồng:
+Before picking a technology, define the contract:
 
-1. Nguồn nào xác nhận thay đổi đã commit?
-2. Thay đổi đó ảnh hưởng những kết quả nào?
-3. Thông báo bị chậm hoặc mất thì dữ liệu cũ tồn tại bao lâu?
-4. Mọi instance nhận và xử lý thông báo thế nào?
-5. Có giao dịch đọc đang nạp lại dữ liệu đồng thời với việc vô hiệu hóa không?
+1. Which source confirms a change has committed?
+2. Which results does that change affect?
+3. If a notification is delayed or lost, how long can stale data persist?
+4. How does every instance receive and process the notification?
+5. Could a concurrent read transaction reload data simultaneously with invalidation?
 
-### 8.1. Vô hiệu hóa trước commit tạo khe hở
+### 8.1. Invalidating Before Commit Creates a Gap
 
 ```text
-T1: Writer xóa cache.
-T2: Reader không thấy cache, đọc giá cũ vì writer chưa commit.
-T3: Reader lưu lại giá cũ.
-T4: Writer commit nhưng không còn bước vô hiệu hóa sau commit.
+T1: Writer clears cache.
+T2: Reader misses cache, reads old price because writer has not committed.
+T3: Reader stores old price back into cache.
+T4: Writer commits with no post-commit invalidation left.
 ```
 
-Kết quả cũ đã được nạp lại. Vì vậy, một sự kiện biểu đạt “dữ liệu đã thay đổi” thường cần gắn với thay đổi đã commit, không chỉ với thời điểm bắt đầu thao tác ghi.
+Stale data has been reloaded. Thus, an event meaning “data changed” usually needs to be tied to committed changes, not merely when a write starts.
 
-### 8.2. Sau commit vẫn phải xét độ tin cậy và đồng thời
+### 8.2. Post-Commit Still Requires Addressing Reliability and Concurrency
 
-Nếu ứng dụng commit cơ sở dữ liệu rồi dừng trước khi gửi thông báo, cache có thể không được vô hiệu hóa. Mẫu outbox có thể ghi sự kiện cùng giao dịch dữ liệu để quá trình phát sau đó có thể phục hồi; consumer cần xử lý lặp phù hợp.
+If the application commits to the database and crashes before sending a notification, the cache may never be invalidated. The outbox pattern can record the event in the same data transaction so later publishing can recover; consumers must handle duplicates appropriately.
 
-Tuy nhiên, thông báo sau commit không tự loại bỏ mọi cuộc đua giữa đọc và ghi. Một truy vấn bắt đầu từ trước có thể công bố kết quả cũ sau một lần làm sạch. Nếu nghiệp vụ đòi hỏi mức nhất quán cao hơn, có thể cần thiết kế kiểm tra phiên bản, thứ tự sự kiện hoặc cơ chế cache đáp ứng hợp đồng đó.
+However, post-commit notifications do not eliminate all read/write races. A query started earlier can publish stale results after a flush. If business logic demands stronger consistency, you may need version checks, event ordering, or a cache mechanism fulfilling that contract.
 
-Không coi một lệnh gọi xóa cache rời rạc là một giao dịch nguyên tử với cơ sở dữ liệu. Đặc biệt, gọi trực tiếp `clear()` trên cache không tự tham gia đầy đủ vòng đời cache giao dịch của mọi session khác đang hoạt động.
+Do not treat an isolated cache clear call as atomic with the database. In particular, calling `clear()` directly on a cache does not automatically participate in the transactional cache lifecycle of all other active sessions.
 
-### 8.3. Có thể chọn tính nhất quán cuối cùng, nhưng phải rõ ràng
+### 8.3. Eventual Consistency Can Be Chosen, If Made Explicit
 
-Một số dữ liệu như mô tả danh mục có thể chấp nhận độ trễ ngắn. Khi đó, cơ chế sự kiện kết hợp giới hạn thời gian giữ cache có thể phù hợp.
+Some data like catalog descriptions can tolerate brief delays. Event-driven invalidation paired with bounded retention can fit there.
 
-Đối với quyền truy cập, số dư hoặc bước xác nhận nghiệp vụ nhạy với thay đổi, cần xác định đường đọc và kiểm tra tại thời điểm quyết định. Không lấy yêu cầu độ mới của dữ liệu mô tả để áp dụng cho mọi loại dữ liệu.
+For permissions, balances, or change-sensitive business validation steps, define read paths and check at decision time. Do not apply freshness tolerances meant for descriptive text to every data type.
 
-## 9. Thời hạn cache chỉ là một phần của giải pháp
+## 9. Cache Expiration Is Only Part of the Solution
 
-Ví dụ:
+Example:
 
 ```xml
 <cache eviction="LRU"
@@ -336,121 +336,121 @@ Ví dụ:
        readOnly="false"/>
 ```
 
-Khoảng cấu hình là 30.000 mili giây. Với cơ chế mặc định, `flushInterval` là làm sạch vùng theo khoảng khi việc truy cập cache kích hoạt kiểm tra; nó không phải TTL riêng bảo đảm mỗi mục luôn mới hơn 30 giây.
+The configured interval is 30,000 milliseconds. With the default mechanism, `flushInterval` is interval-based region flushing triggered upon cache access; it is not a per-entry TTL guaranteeing every entry is always fresher than 30 seconds.
 
-Khoảng ngắn có thể giảm thời gian giữ dữ liệu cũ trong một số luồng thông thường, nhưng còn các yếu tố khác:
+A short interval can shorten stale-data windows in typical flows, yet other factors remain:
 
-- Giao dịch đọc có thể đã bắt đầu từ trước.
-- Cache cục bộ có thể tiếp tục giữ kết quả.
-- Kết quả chờ công bố có thể được đưa vào cấp hai sau đó.
-- Nhiều instance có các mốc làm sạch và nội dung khác nhau.
+- A read transaction may have started earlier.
+- Local caches may continue retaining results.
+- Pending-publication results may enter the second level afterward.
+- Multiple instances have different flush timestamps and contents.
 
-Đồng thời, xóa toàn vùng thường xuyên có thể tạo nhiều cache miss cùng lúc và tăng tải cơ sở dữ liệu. Cần đo độ mới dữ liệu và tải truy vấn, không chỉ giảm khoảng cho tới khi hiện tượng ít xuất hiện trong thử nghiệm thủ công.
+Moreover, flushing entire regions frequently can cause simultaneous cache misses and spike database load. Measure freshness and query load instead of just shrinking the interval until symptoms become rare in manual tests.
 
-## 10. Đặc biệt chú ý kết quả không tìm thấy
+## 10. Pay Special Attention to Not-Found Results
 
-Không chỉ kết quả có dữ liệu mới có nguy cơ cũ. MyBatis cũng có thể giữ kết quả truy vấn không có hàng phù hợp trong cache truy vấn.
+Not only results with rows risk becoming stale. MyBatis can also retain query results with no matching rows in the query cache.
 
-Ví dụ:
+Example:
 
-1. `findById(99)` không có hàng, mapper trả `null`.
-2. Một tác vụ ngoài namespace tạo sản phẩm 99.
-3. Gọi lại cùng truy vấn có thể vẫn nhận kết quả không tìm thấy nếu mục cũ còn được dùng.
+1. `findById(99)` finds no row; the mapper returns `null`.
+2. A task outside the namespace creates product 99.
+3. Calling the same query again can still return not-found if the old entry remains used.
 
-Bên trong, cache truy vấn làm việc với kết quả truy vấn như danh sách; danh sách rỗng vẫn là một kết quả có ý nghĩa. Không mặc định “trả `null` thì chắc chắn không cache”.
+Internally, the query cache works with query results as lists; an empty list is still a meaningful result. Do not assume “returning `null` is definitely not cached.”
 
-Các luồng tạo mới, nhập dữ liệu và xác nhận sự tồn tại cần được kiểm thử cùng chiến lược vô hiệu hóa, giống như các luồng cập nhật.
+Creation, data import, and existence-check flows must be tested alongside invalidation strategies just like update flows.
 
-## 11. Khi ứng dụng chạy nhiều instance
+## 11. When the Application Runs Multiple Instances
 
-Với cache MyBatis mặc định trong bộ nhớ, mỗi cấu hình/factory có vùng riêng. Một lệnh ghi ở instance A không tự làm sạch vùng tương ứng trong instance B chỉ vì chúng dùng cùng namespace và cùng cơ sở dữ liệu.
+With MyBatis's default in-memory cache, each configuration/factory has its own region. A write on instance A does not automatically clear the matching region in instance B merely because they share the same namespace and database.
 
 ```text
-Instance A: mapper -> cache A -> cùng cơ sở dữ liệu
-Instance B: mapper -> cache B -> cùng cơ sở dữ liệu
+Instance A: mapper -> cache A -> same database
+Instance B: mapper -> cache B -> same database
 
-Xóa cache A không tự động xóa cache B.
+Clearing cache A does not automatically clear cache B.
 ```
 
-`cache-ref` chia sẻ cache giữa namespace trong cấu hình tương ứng; nó không tự tạo một giao thức phân tán.
+`cache-ref` shares caches across namespaces within a given configuration; it does not create a distributed protocol.
 
-Khi mở rộng số instance, cần đánh giá lại giả định từng đúng khi ứng dụng chỉ chạy một tiến trình. Nếu dùng cache phân tán hoặc triển khai tùy chỉnh, vẫn phải kiểm tra cơ chế vô hiệu hóa, phạm vi khóa, giao dịch và lỗi kết nối thay vì chỉ kiểm tra việc các node truy cập được cùng một máy chủ cache.
+When scaling instance counts, re-evaluate assumptions that held when running a single process. If using a distributed cache or custom implementation, verify invalidation, key scoping, transactions, and connection failure behavior rather than just verifying nodes can reach the same cache server.
 
-## 12. Kiểm thử để tìm những đường cập nhật bị bỏ sót
+## 12. Testing to Uncover Missed Update Paths
 
-Một bài kiểm thử tốt nên bắt đầu từ một quan hệ đọc/ghi cụ thể và dùng session mới để phân biệt các tầng cache.
+A good test should start from a specific read/write relationship and use fresh sessions to separate cache layers.
 
-### 12.1. Kiểm tra cập nhật qua mapper khác
+### 12.1. Testing Updates via Another Mapper
 
-1. Chuẩn bị dữ liệu và cache sạch.
-2. Đọc qua mapper có cache rồi hoàn tất bước công bố.
-3. Ghi qua namespace khác và commit.
-4. Đọc bằng session mới.
-5. Kiểm tra dữ liệu trong cơ sở dữ liệu, giá trị mapper trả và số lượt JDBC.
+1. Prepare data and a clean cache.
+2. Read via the cached mapper and complete the publication step.
+3. Write via another namespace and commit.
+4. Read with a new session.
+5. Check database contents, mapper return values, and JDBC execution counts.
 
-Chạy phép thử trước và sau khi sửa quan hệ cache sẽ cho thấy thay đổi cấu hình có thực sự xử lý lỗi không.
+Running the test before and after fixing the cache relationship shows whether the configuration change truly resolved the bug.
 
-### 12.2. Ma trận nguồn ghi
+### 12.2. Write-Source Matrix
 
-| Nguồn thay đổi | Điều cần xác minh |
+| Change Source | What to Verify |
 |---|---|
-| Cùng namespace | `flushCache` và ranh giới commit hoạt động đúng |
-| Namespace khác có `cache-ref` | Vùng chung bị vô hiệu hóa |
-| Namespace khác không cùng vùng | Có chiến lược thay thế hoặc không dùng cache cho truy vấn phụ thuộc |
-| Cập nhật bảng được join | Không chỉ kiểm tra bảng chính trong tên mapper |
-| JDBC trực tiếp | Có thông báo vô hiệu hóa hoặc chính sách độ mới rõ ràng |
-| Ứng dụng/tác vụ khác | Tín hiệu thay đổi tới đúng ứng dụng và instance |
-| Tạo mới sau kết quả không tìm thấy | Không tiếp tục phục vụ kết quả rỗng ngoài mức chấp nhận |
-| Rollback | Không công bố kết quả từ thay đổi chưa commit |
-| Hai instance | Instance không thực hiện ghi cũng xử lý độ mới đúng yêu cầu |
+| Same namespace | `flushCache` and commit boundary work properly |
+| Different namespace with `cache-ref` | Shared region is invalidated |
+| Different namespace outside region | Alternative strategy exists or dependent query disables caching |
+| Update to joined table | Do not check only the main table in the mapper's name |
+| Direct JDBC | Invalidation notice or explicit freshness policy exists |
+| Other application/job | Change signal reaches the right applications and instances |
+| Creation after not-found result | Does not keep serving empty result beyond tolerance |
+| Rollback | Results from uncommitted changes are not published |
+| Two instances | Non-writing instance also handles freshness as required |
 
-### 12.3. Kiểm tra trường hợp đồng thời
+### 12.3. Testing Concurrent Cases
 
-Nếu dữ liệu quan trọng, mô phỏng ít nhất một reader chậm và một writer:
+For critical data, simulate at least one slow reader and one writer:
 
 ```text
-Reader bắt đầu truy vấn cũ
+Reader starts old query
        |
-Writer ghi, commit và yêu cầu vô hiệu hóa
+Writer writes, commits, and requests invalidation
        |
-Reader hoàn tất và đi qua bước công bố cache
+Reader finishes and goes through cache publication step
 ```
 
-Mục tiêu là đánh giá hợp đồng nhất quán thực tế, không mặc định một phép thử đọc-ghi tuần tự đã bao phủ mọi điều kiện.
+The goal is evaluating the actual consistency contract, not assuming a sequential read-then-write test covers all conditions.
 
-Trong kiểm thử Spring, chú ý ranh giới giao dịch. Một test luôn rollback ở cuối có thể không đi qua bước commit cần quan sát; hai lời gọi mapper trong cùng test cũng có thể đang dùng chung session. Cần thiết kế giao dịch riêng cho từng giai đoạn khi muốn kiểm tra cấp hai.
+In Spring tests, watch transaction boundaries. A test that always rolls back at the end may skip the commit step you need to observe; two mapper calls inside the same test can also share a session. Design separate transactions for each phase when testing second-level caching.
 
-## 13. Quy trình chẩn đoán khi người dùng thấy dữ liệu cũ
+## 13. Diagnostic Workflow When Users See Stale Data
 
-### Bước 1: xác minh nguồn dữ liệu
+### Step 1: Verify the Data Source
 
-Kiểm tra đúng cơ sở dữ liệu, schema và nguồn đọc. Nếu hệ thống có replica, độ trễ sao chép có thể làm một truy vấn JDBC thật vẫn thấy dữ liệu cũ. Không quy mọi hiện tượng cho cache MyBatis.
+Check the exact database, schema, and read source. If the system has replicas, replication lag can make a real JDBC query still see stale data. Do not blame everything on MyBatis caching.
 
-### Bước 2: xác minh SQL ghi và commit
+### Step 2: Verify Write SQL and Commit
 
-Xem statement nào đã chạy, số hàng bị tác động và giao dịch có thực sự commit không. Một cập nhật không trúng hàng hoặc bị rollback có biểu hiện khác với cache chưa được xóa.
+Check which statement ran, affected row counts, and whether the transaction actually committed. An update matching zero rows or rolling back looks different from an un-flushed cache.
 
-### Bước 3: xác định lần đọc có phát SQL không
+### Step 3: Determine Whether the Read Issued SQL
 
-Nếu không có lượt JDBC, kiểm tra cấp hai và cục bộ. Nếu có SQL, kiểm tra tham số, nguồn dữ liệu, mức cô lập, join và ánh xạ kết quả.
+If no JDBC execution occurred, inspect second-level and local caches. If SQL ran, check parameters, datasource, isolation level, joins, and result mapping.
 
-### Bước 4: nối đường đọc với các đường ghi
+### Step 4: Connect Read Paths to Write Paths
 
-Xác định namespace đọc, vùng cache, các mapper tham chiếu và mọi nguồn cập nhật bảng phụ thuộc. Tập trung vào trường hợp vừa xảy ra trước khi mở rộng ra toàn bộ hệ thống.
+Identify the read namespace, cache region, referencing mappers, and all sources updating dependent tables. Focus on the specific incident before expanding across the whole system.
 
-### Bước 5: sửa quan hệ hoặc bỏ cache có chọn lọc
+### Step 5: Fix Relationships or Selectively Disable Caching
 
-Chọn vùng chung, cơ chế vô hiệu hóa khác hoặc `useCache=false` theo yêu cầu. Sau đó kiểm tra lại hành vi và số lượt truy vấn để biết chi phí của thay đổi.
+Choose shared regions, alternative invalidation mechanisms, or `useCache=false` as needed. Then re-test behavior and query counts to see the cost of the change.
 
-Không dùng khởi động lại ứng dụng như cơ chế vô hiệu hóa thường xuyên. Nó có thể tạm xóa cache trong bộ nhớ nhưng không xử lý quan hệ phụ thuộc đã bị bỏ sót.
+Do not use application restarts as a regular invalidation mechanism. It temporarily empties in-memory caches without fixing missed dependencies.
 
-## 14. Tiêu chí thiết kế để hạn chế cache cũ
+## 14. Design Criteria to Limit Stale Caching
 
-- Ghi lại tập bảng và dữ liệu mà từng nhóm truy vấn cache phụ thuộc, đặc biệt với join và báo cáo.
-- Kiểm soát đường ghi hoặc có hợp đồng thông báo cho các nguồn ghi bên ngoài.
-- Dùng `cache-ref` khi các namespace cần cùng vùng và chi phí xóa chung chấp nhận được.
-- Tránh cấp hai cho truy vấn mà yêu cầu độ mới vượt khả năng vô hiệu hóa đang có.
-- Tách kiểm tra cache cấp hai khỏi cache cục bộ và mức cô lập giao dịch.
-- Kiểm thử qua mapper khác, tạo mới, rollback và nhiều instance khi kiến trúc có các trường hợp đó.
+- Document the set of tables and data each cached query group depends on, especially for joins and reports.
+- Control write paths or establish notification contracts for external write sources.
+- Use `cache-ref` when namespaces need a shared region and the shared flush cost is acceptable.
+- Avoid second-level caching for queries whose freshness needs exceed existing invalidation capabilities.
+- Separate second-level cache tests from local cache and transaction isolation checks.
+- Test across mappers, creation flows, rollbacks, and multiple instances when the architecture includes them.
 
-Cache cũ thường xuất hiện vì phạm vi thay đổi dữ liệu rộng hơn phạm vi vô hiệu hóa đã cấu hình. Khi hai phạm vi được thiết kế tương ứng, MyBatis có thể giảm truy vấn mà vẫn giữ hành vi đọc/ghi rõ ràng và kiểm chứng được.
+Stale caches usually appear because the scope of data changes is broader than the configured invalidation scope. When both scopes are designed to align, MyBatis can reduce queries while keeping read/write behavior clear and verifiable.

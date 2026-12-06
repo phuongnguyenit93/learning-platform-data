@@ -1,67 +1,67 @@
-# Kiểm tra yêu cầu Java và khả năng hỗ trợ record theo phiên bản
+# Checking Java Requirements and Record Support by Version
 
-Khi dùng Jackson để chuyển đổi JSON thành đối tượng Java, chọn đúng phiên bản thư viện chỉ là một phần của bài toán. Môi trường chạy phải hiểu bytecode của ứng dụng, compiler phải hỗ trợ cú pháp Java đang dùng, cấu hình build phải cho phép đúng mức ngôn ngữ và phiên bản Jackson phải có khả năng ánh xạ kiểu dữ liệu đó.
+When using Jackson to convert JSON into Java objects, choosing the right library version is only part of the problem. The runtime environment must understand the application's bytecode, the compiler must support the Java syntax in use, the build configuration must enable the right language level, and the Jackson version must be capable of mapping that data type.
 
-Bài học này tập trung vào cách kiểm tra những điều kiện ấy, đặc biệt với **Java record**. Record là kiểu dữ liệu thường được dùng làm DTO bất biến; khi deserialize, Jackson cần nhận diện record component và gọi canonical constructor để tạo đối tượng.
+This lesson focuses on how to verify those conditions, especially for **Java records**. A record is a data type commonly used as an immutable DTO; during deserialization, Jackson needs to recognize record components and invoke the canonical constructor to instantiate the object.
 
-## 1. Phân biệt yêu cầu Java và khả năng của Jackson
+## 1. Distinguishing Java requirements from Jackson capabilities
 
-Có hai câu hỏi độc lập cần trả lời:
+Two independent questions must be answered:
 
-1. **Java có hỗ trợ cú pháp và bytecode của ứng dụng không?** Điều này phụ thuộc JDK dùng để biên dịch, cấu hình source/release và JRE/JDK dùng để chạy.
-2. **Phiên bản Jackson có hỗ trợ ánh xạ kiểu dữ liệu đó không?** Điều này phụ thuộc phiên bản jackson-databind, các module đi kèm và cấu hình mapper.
+1. **Does Java support the application's syntax and bytecode?** This depends on the JDK used to compile, source/release settings, and the JRE/JDK used at runtime.
+2. **Does the Jackson version support mapping that data type?** This depends on the `jackson-databind` version, accompanying modules, and mapper configuration.
 
-Một dự án có thể chạy trên JDK mới nhưng vẫn dùng Jackson quá cũ để ánh xạ record. Ngược lại, Jackson có hỗ trợ record nhưng compiler của dự án vẫn đặt --release ở mức Java 11, nên source code khai báo record không thể biên dịch.
+A project may run on a modern JDK yet still use a Jackson version too old to map records. Conversely, Jackson may support records while the project's compiler still sets `--release` to Java 11, preventing source code declaring records from compiling.
 
-Có thể hình dung chuỗi tương thích như sau:
+The compatibility chain can be visualized as follows:
 
 ```text
-Mã nguồn Java
+Java source code
     │
     ▼
 JDK/compiler + source/release
     │
     ▼
-Bytecode của ứng dụng
+Application bytecode
     │
     ▼
-JRE/JDK thực tế khi chạy
+Actual JRE/JDK at runtime
     │
     ▼
 Jackson databind + core + annotations + modules
     │
     ▼
-Ánh xạ JSON ↔ Java record
+JSON ↔ Java record mapping
 ```
 
-Mỗi tầng có điều kiện riêng. Chỉ nhìn kết quả java -version là chưa đủ để kết luận toàn bộ dự án có hỗ trợ record.
+Each layer has its own requirements. Looking only at `java -version` output is not enough to conclude that the entire project supports records.
 
-## 2. Record được Java hỗ trợ từ phiên bản nào?
+## 2. Which Java version supports records?
 
-Record là một dạng class đặc biệt, phù hợp để biểu diễn dữ liệu có trạng thái cố định. Java tạo sẵn các thành phần theo record component, gồm accessor, equals, hashCode, toString và canonical constructor.
+A record is a special kind of class suited for representing data with fixed state. Java automatically generates members from record components, including accessors, equals, hashCode, toString, and the canonical constructor.
 
-Ví dụ:
+Example:
 
 ```java
 public record UserDto(long id, String displayName) {}
 ```
 
-Record có các mốc phiên bản quan trọng:
+Records have key version milestones:
 
-| Phiên bản Java | Trạng thái record | Ý nghĩa khi phát triển |
+| Java version | Record status | Development implication |
 | --- | --- | --- |
-| Java 8–13 | Chưa có record trong ngôn ngữ chuẩn | Không thể khai báo record bằng compiler Java thông thường |
-| Java 14 | Preview lần thứ nhất | Phải bật preview khi biên dịch và chạy; không nên xem là nền tảng ổn định |
-| Java 15 | Preview lần thứ hai | Vẫn phụ thuộc preview và đúng phiên bản JDK tương ứng |
-| Java 16 trở lên | Chính thức (final) | Có thể dùng record mà không cần bật preview |
+| Java 8–13 | Records not in standard language | Cannot declare records with a standard Java compiler |
+| Java 14 | First preview | Preview must be enabled at compile and runtime; should not be treated as a stable foundation |
+| Java 15 | Second preview | Still depends on preview flags and matching JDK version |
+| Java 16 and later | Standard (final) | Records can be used without enabling preview |
 
-Record được giới thiệu dưới dạng preview ở Java 14 và Java 15, sau đó trở thành tính năng chính thức từ Java 16. Với dự án mới hoặc mã nguồn cần ổn định lâu dài, hãy dùng Java 16 trở lên; trong hệ thống thực tế, nên theo LTS mà dự án đã chọn, chẳng hạn Java 17 hoặc Java 21.
+Records were introduced as a preview feature in Java 14 and Java 15, then became a standard feature in Java 16. For new projects or codebases requiring long-term stability, use Java 16 or later; in real systems, follow the LTS chosen by the project, such as Java 17 or Java 21.
 
-Không nên chọn Java 14/15 preview chỉ để thử record trong ứng dụng đang triển khai. Preview feature có thể thay đổi giữa các bản JDK và cần bật cờ tương ứng ở cả compile lẫn runtime. Nếu ứng dụng cần hỗ trợ nhiều môi trường, dùng record chính thức từ Java 16 trở lên sẽ dễ kiểm soát hơn.
+Do not pick Java 14/15 preview just to try records in a deployed application. Preview features can change across JDK releases and require enabling flags at both compile time and runtime. If an application must support multiple environments, using standard records from Java 16 onward is much easier to control.
 
-### 2.1. Record khác class DTO thông thường như thế nào?
+### 2.1. How does a record differ from a regular DTO class?
 
-Một DTO class truyền thống có thể được khai báo như sau:
+A traditional DTO class may be declared as follows:
 
 ```java
 public class UserDto {
@@ -83,47 +83,47 @@ public class UserDto {
 }
 ```
 
-Cùng dữ liệu đó, record ngắn gọn hơn:
+For the same data, a record is more concise:
 
 ```java
 public record UserDto(long id, String displayName) {}
 ```
 
-Record phù hợp khi dữ liệu được xem như một giá trị, không cần thay đổi trạng thái sau khi tạo. Các component của record là final và record không được kế thừa từ class khác. Record vẫn có thể triển khai interface, khai báo method bổ sung và kiểm tra dữ liệu trong compact constructor.
+Records fit when data is treated as a value that does not need state mutation after creation. Record components are final and records cannot extend another class. Records can still implement interfaces, declare additional methods, and validate data in a compact constructor.
 
-Jackson cần đọc được tên component và tạo record qua canonical constructor. Cách này khác với nhiều JavaBean mutable vốn thường được tạo bằng constructor rỗng rồi gán property qua setter.
+Jackson needs to read component names and instantiate the record via its canonical constructor. This differs from many mutable JavaBeans, which are typically instantiated via a no-arg constructor and populated through setters.
 
-## 3. Jackson hỗ trợ record từ phiên bản nào?
+## 3. Which Jackson version supports records?
 
-Khả năng hỗ trợ record tích hợp trong Jackson Databind được bổ sung từ **Jackson 2.12**. Với Jackson 2.12 trở lên và Java runtime có record chính thức (Java 16+), Jackson có thể nhận diện record component và deserialize qua canonical constructor mà không cần viết custom deserializer cho trường hợp thông thường.
+Built-in record support in Jackson Databind was added in **Jackson 2.12**. With Jackson 2.12 or later and a Java runtime with standard records (Java 16+), Jackson can recognize record components and deserialize via the canonical constructor without writing a custom deserializer for normal cases.
 
-Bảng định hướng:
+Reference table:
 
-| Jackson | Hỗ trợ record tích hợp | Cách hiểu |
+| Jackson | Built-in record support | How to interpret |
 | --- | --- | --- |
-| Jackson trước 2.12 | Chưa có hỗ trợ record tích hợp như các bản mới | Không nên giả định ObjectMapper có thể bind record theo cách thông thường |
-| Jackson 2.12 trở lên | Có hỗ trợ record | Dùng được với record khi môi trường Java và cấu hình tương thích |
-| Jackson 3.x | Tiếp tục hỗ trợ record; yêu cầu Java tối thiểu cao hơn | Cần kiểm tra hướng dẫn nâng cấp và namespace API của major version mới |
+| Jackson prior to 2.12 | No built-in record support like newer releases | Do not assume ObjectMapper can bind records normally |
+| Jackson 2.12 and later | Supports records | Works with records when Java environment and configuration are compatible |
+| Jackson 3.x | Continues supporting records; higher minimum Java requirement | Review upgrade guide and new major version API namespaces |
 
-**Điều kiện thực tế để dùng record an toàn:** mã nguồn dùng record được biên dịch bằng Java 16 trở lên, ứng dụng chạy trên Java 16 trở lên, và jackson-databind từ 2.12 trở lên. Nếu dự án chọn Jackson 3.x, cần đáp ứng baseline Java của dòng 3.x (Java 17 trở lên) và xử lý các thay đổi API/package khi nâng cấp.
+**Practical condition for safe record usage:** source code using records is compiled with Java 16 or later, the application runs on Java 16 or later, and jackson-databind is 2.12 or later. If the project chooses Jackson 3.x, it must satisfy the 3.x line's Java baseline (Java 17 or later) and handle API/package changes during upgrade.
 
-Bảng này mô tả mốc tính năng record, không thay thế bảng tương thích đầy đủ của từng release. Mỗi phiên bản Jackson còn có yêu cầu JDK tối thiểu riêng, có thể thay đổi theo release line. Khi kiểm tra dự án cụ thể, hãy xem metadata của artifact và release notes đúng phiên bản đang định dùng.
+This table describes record feature milestones and does not replace a full compatibility matrix for every release. Each Jackson version also has its own minimum JDK requirement, which can vary by release line. When checking a specific project, inspect artifact metadata and release notes for the exact version you plan to use.
 
-### 3.1. Vì sao cần jackson-databind?
+### 3.1. Why is jackson-databind required?
 
-Jackson thường được chia thành ba artifact:
+Jackson is commonly split into three artifacts:
 
-- **jackson-core**: parser và generator, làm việc ở mức token JSON.
-- **jackson-annotations**: các annotation mô tả quy tắc mapping.
-- **jackson-databind**: ánh xạ giữa JSON và Java object, bao gồm ObjectMapper và khả năng record binding.
+- **jackson-core**: parser and generator, operating at the JSON token level.
+- **jackson-annotations**: annotations describing mapping rules.
+- **jackson-databind**: mapping between JSON and Java objects, including ObjectMapper and record binding capabilities.
 
-Mốc hỗ trợ record tích hợp gắn với Databind. Chỉ nhìn thấy jackson-core trong dependency tree không chứng minh ứng dụng có record data binding. Cần xác định phiên bản jackson-databind thực tế trên runtime classpath.
+The built-in record support milestone belongs to Databind. Seeing only jackson-core in the dependency tree does not prove the application has record data binding. You must determine the actual jackson-databind version on the runtime classpath.
 
-Các artifact liên quan cần được quản lý phiên bản nhất quán. Không nên tùy tiện dùng jackson-databind của một minor release cùng jackson-core hoặc jackson-annotations của minor release khác.
+Related artifacts must have consistent version management. Do not arbitrarily pair jackson-databind from one minor release with jackson-core or jackson-annotations from another minor release.
 
-### 3.2. Record không cần constructor rỗng
+### 3.2. Records do not need a no-arg constructor
 
-Với record:
+With a record:
 
 ```java
 public record ProductDto(
@@ -133,91 +133,91 @@ public record ProductDto(
 ) {}
 ```
 
-Jackson dùng canonical constructor tương ứng với danh sách component để tạo đối tượng. Đây là lý do record có thể deserialize dù không khai báo constructor rỗng, setter hoặc field mutable.
+Jackson uses the canonical constructor matching the component list to instantiate the object. This is why records can deserialize without declaring a no-arg constructor, setters, or mutable fields.
 
-Thông thường, không cần thêm @JsonCreator chỉ để Jackson nhận diện canonical constructor của record. Chỉ bổ sung annotation khi cần mô tả mapping đặc biệt hoặc giải quyết một quy tắc cụ thể.
+Normally, `@JsonCreator` is not needed just for Jackson to recognize a record's canonical constructor. Add annotations only when describing special mapping or addressing a specific rule.
 
-Tên component của record được Java cung cấp qua metadata record. Điều này khác với class thông thường có constructor nhiều tham số, nơi việc nhận diện tên tham số có thể phụ thuộc compiler flag, annotation hoặc module hỗ trợ parameter names. Không nên nhầm hỗ trợ record với ParameterNamesModule.
+Record component names are provided by Java via record metadata. This differs from ordinary classes with multi-argument constructors, where recognizing parameter names can depend on compiler flags, annotations, or a parameter-names support module. Do not confuse record support with ParameterNamesModule.
 
-## 4. Ma trận kiểm tra nhanh Java và Jackson
+## 4. Quick Java and Jackson verification matrix
 
-Khi đọc một cấu hình dự án, có thể dùng bảng sau để định hướng:
+When reviewing a project configuration, use the following table for orientation:
 
-| Điều kiện | Kết luận |
+| Condition | Conclusion |
 | --- | --- |
-| Java 11 + Jackson 2.12+ | Jackson có tính năng record nhưng Java 11 không biên dịch/chạy record chính thức; chưa đủ điều kiện |
-| Java 16+ + Jackson trước 2.12 | Java hiểu record nhưng Databind cũ chưa có hỗ trợ record tích hợp; cần nâng Jackson hoặc dùng cách mapping khác |
-| Java 16+ + Jackson 2.12+ | Đủ điều kiện cơ bản cho record binding; vẫn phải kiểm tra dependency thực tế và cấu hình |
-| Java 17+ + Jackson 3.x | Phù hợp baseline Java của Jackson 3.x; cần xử lý thay đổi major version |
-| Compiler JDK 21 nhưng --release 11 | Không thể khai báo record trong source đang được biên dịch theo release 11 |
-| Compile bằng Java 21, chạy bằng Java 11 | Có thể gặp UnsupportedClassVersionError nếu bytecode được tạo cho Java 16/17/21 |
+| Java 11 + Jackson 2.12+ | Jackson has record support, but Java 11 cannot compile/run standard records; conditions not met |
+| Java 16+ + Jackson prior to 2.12 | Java understands records, but older Databind lacks built-in record support; upgrade Jackson or use another mapping approach |
+| Java 16+ + Jackson 2.12+ | Basic conditions met for record binding; still verify actual dependencies and configuration |
+| Java 17+ + Jackson 3.x | Matches Jackson 3.x Java baseline; handle major version changes |
+| JDK 21 compiler with --release 11 | Cannot declare records in source compiled targeting release 11 |
+| Compiled with Java 21, run on Java 11 | May hit UnsupportedClassVersionError if bytecode targets Java 16/17/21 |
 
-Ma trận này chỉ đánh giá điều kiện chính. Một ứng dụng vẫn có thể lỗi nếu runtime classpath chứa nhiều phiên bản Jackson, module cần thiết chưa được đăng ký, hoặc Spring Boot cung cấp một mapper có cấu hình khác với mapper trong ví dụ độc lập.
+This matrix evaluates only the main prerequisites. An application can still fail if the runtime classpath contains multiple Jackson versions, required modules are not registered, or Spring Boot provides a mapper configured differently from standalone examples.
 
-## 5. Kiểm tra Java đang thực sự được sử dụng
+## 5. Checking which Java version is actually used
 
-Hãy kiểm tra riêng JDK của terminal, build tool và ứng dụng. Các lệnh sau có thể chạy từ thư mục dự án.
+Check the terminal, build tool, and application JDKs separately. The following commands can be run from the project directory.
 
-### 5.1. Kiểm tra Java và compiler
+### 5.1. Checking Java and the compiler
 
 ```bash
 java -version
 javac -version
 ```
 
-- java -version cho biết Java runtime mà lệnh java trong PATH đang gọi.
-- javac -version cho biết compiler mà lệnh javac trong PATH đang gọi.
+- `java -version` shows the Java runtime invoked by `java` in `PATH`.
+- `javac -version` shows the compiler invoked by `javac` in `PATH`.
 
-Hai lệnh này có thể trả về phiên bản khác nhau nếu máy có nhiều JDK hoặc PATH được cấu hình không nhất quán. Nếu javac không tồn tại, terminal có thể chỉ đang trỏ tới JRE hoặc chưa cấu hình JDK đúng cách.
+These two commands can return different versions if multiple JDKs are installed or `PATH` is configured inconsistently. If `javac` does not exist, the terminal may only be pointing to a JRE or have an improperly configured JDK.
 
-### 5.2. Kiểm tra JDK mà Gradle sử dụng
+### 5.2. Checking the JDK used by Gradle
 
-Với Gradle Wrapper trên Linux/macOS:
+With Gradle Wrapper on Linux/macOS:
 
 ```bash
 ./gradlew -version
 ```
 
-Với Windows PowerShell:
+With Windows PowerShell:
 
 ```powershell
 .\gradlew.bat -version
 ```
 
-Kết quả hiển thị phiên bản Gradle và JVM đang chạy Gradle. Đây là JVM của Gradle daemon, chưa chắc là compiler JDK nếu dự án cấu hình Java Toolchain riêng.
+The output shows the Gradle version and the JVM running Gradle. This is the Gradle daemon's JVM, not necessarily the compiler JDK if the project configures a separate Java Toolchain.
 
-Nếu dự án dùng Java plugin, có thể kiểm tra các toolchain được Gradle phát hiện bằng task tương ứng:
+If the project uses the Java plugin, inspect the toolchains detected by Gradle with the corresponding task:
 
 ```bash
 ./gradlew javaToolchains
 ```
 
-Đọc thêm build.gradle, build.gradle.kts, convention plugin và cấu hình trong gradle.properties để biết dự án chọn toolchain nào. Đừng kết luận compiler dùng cùng JDK với Gradle chỉ từ gradlew -version.
+Also read `build.gradle`, `build.gradle.kts`, convention plugins, and settings in `gradle.properties` to see which toolchain the project selects. Do not conclude the compiler uses the same JDK as Gradle solely from `gradlew -version`.
 
-### 5.3. Kiểm tra JDK mà Maven sử dụng
+### 5.3. Checking the JDK used by Maven
 
 ```bash
 mvn -version
 ```
 
-Kết quả cho biết Maven đang chạy bằng Java nào. Sau đó kiểm tra pom.xml, Maven Compiler Plugin, Maven Toolchains Plugin (nếu có) và cấu hình parent/BOM. Maven chạy trên một JDK không có nghĩa compiler đã được cấu hình đúng cho release mà dự án yêu cầu.
+The output shows which Java version runs Maven. Next, inspect `pom.xml`, Maven Compiler Plugin, Maven Toolchains Plugin (if present), and parent/BOM configurations. Maven running on one JDK does not mean the compiler is configured for the release required by the project.
 
-### 5.4. Phân biệt bốn mức phiên bản
+### 5.4. Distinguishing four version levels
 
-| Mức | Câu hỏi cần trả lời |
+| Level | Question to answer |
 | --- | --- |
-| Build JVM | Gradle/Maven đang chạy bằng JDK nào? |
-| Compiler/toolchain | JDK nào thực hiện biên dịch source? |
-| Source/release | Source được phép dùng cú pháp Java đến phiên bản nào? |
-| Runtime JVM | Môi trường triển khai dùng Java nào để chạy bytecode? |
+| Build JVM | Which JDK runs Gradle/Maven? |
+| Compiler/toolchain | Which JDK compiles the source code? |
+| Source/release | Up to which Java version is syntax allowed in source code? |
+| Runtime JVM | Which Java version runs bytecode in deployment? |
 
-Ví dụ, máy phát triển có JDK 21 nhưng Gradle toolchain chọn JDK 17 và options.release = 17. Kết quả là source chỉ được dùng API/cú pháp thuộc Java 17, bytecode tương thích với Java 17; việc terminal có JDK 21 không làm ứng dụng tự động trở thành Java 21.
+For example, a developer machine has JDK 21, yet the Gradle toolchain selects JDK 17 and `options.release = 17`. As a result, source code can only use Java 17 APIs/syntax and bytecode is compatible with Java 17; having JDK 21 in the terminal does not automatically make the application Java 21.
 
-## 6. Kiểm tra cấu hình Java trong Gradle
+## 6. Checking Java configuration in Gradle
 
 ### 6.1. Java Toolchain
 
-Cấu hình toolchain chọn compiler JDK:
+Toolchain configuration selects the compiler JDK:
 
 ```groovy
 java {
@@ -227,13 +227,13 @@ java {
 }
 ```
 
-Đoạn cấu hình này yêu cầu Gradle dùng toolchain Java 17 cho các tác vụ Java liên quan. Toolchain có thể được cài sẵn hoặc được Gradle provision theo cấu hình môi trường.
+This snippet instructs Gradle to use a Java 17 toolchain for relevant Java tasks. The toolchain can be pre-installed or provisioned by Gradle per environment settings.
 
-Toolchain trả lời câu hỏi **dùng JDK nào để biên dịch**. Nó không tự giải quyết mọi yêu cầu của runtime triển khai và không thay thế việc xác định bytecode target.
+Toolchain answers **which JDK is used to compile**. It does not by itself satisfy every deployment runtime requirement and does not replace defining the bytecode target.
 
-### 6.2. Cấu hình release
+### 6.2. Release configuration
 
-Có thể giới hạn ngôn ngữ, API chuẩn và bytecode bằng options.release:
+You can constrain language level, standard APIs, and bytecode using `options.release`:
 
 ```groovy
 tasks.withType(JavaCompile).configureEach {
@@ -241,7 +241,7 @@ tasks.withType(JavaCompile).configureEach {
 }
 ```
 
-Khi cần, kết hợp toolchain và release để có cấu hình rõ ràng:
+When needed, combine toolchain and release for explicit configuration:
 
 ```groovy
 java {
@@ -255,11 +255,11 @@ tasks.withType(JavaCompile).configureEach {
 }
 ```
 
-Nếu dùng record chính thức, release phải từ Java 16 trở lên. Chọn Java 17 hoặc 21 tùy baseline của ứng dụng.
+If using standard records, release must be Java 16 or higher. Choose Java 17 or 21 depending on the application's baseline.
 
-### 6.3. SourceCompatibility và targetCompatibility
+### 6.3. SourceCompatibility and targetCompatibility
 
-Một số dự án cấu hình:
+Some projects configure:
 
 ```groovy
 java {
@@ -268,13 +268,13 @@ java {
 }
 ```
 
-Hai thuộc tính này mô tả mức source và mục tiêu bytecode trong cấu hình Gradle. Chúng không tự chọn compiler JDK. Ngoài ra, chỉ đặt source/target không có đầy đủ tác dụng giới hạn API nền tảng như --release; với JDK hiện đại, options.release thường diễn đạt mục tiêu tương thích rõ hơn.
+These two properties describe the source level and bytecode target in Gradle configuration. They do not select the compiler JDK. Moreover, setting source/target alone does not provide the full platform API restriction of `--release`; on modern JDKs, `options.release` usually expresses compatibility targets more clearly.
 
-Đọc cấu hình cuối cùng sau khi convention plugin áp dụng, vì module có thể kế thừa hoặc bị ghi đè bởi plugin dùng chung. Nếu nhiều file cấu hình cùng tồn tại, không chỉ đọc một dòng trong build.gradle của module rồi kết luận.
+Read the final configuration after convention plugins are applied, as a module may inherit or be overridden by shared plugins. When multiple configuration files exist, do not read a single line in a module's `build.gradle` and stop there.
 
-## 7. Kiểm tra cấu hình Java trong Maven
+## 7. Checking Java configuration in Maven
 
-Maven thường khai báo mức Java qua property:
+Maven commonly declares the Java level via a property:
 
 ```xml
 <properties>
@@ -282,75 +282,75 @@ Maven thường khai báo mức Java qua property:
 </properties>
 ```
 
-Property này được Maven Compiler Plugin sử dụng để biên dịch theo release 17. Dự án cũ có thể dùng maven.compiler.source và maven.compiler.target; hãy kiểm tra plugin version và cấu hình effective POM để biết giá trị cuối cùng.
+This property is used by the Maven Compiler Plugin to compile targeting release 17. Older projects may use `maven.compiler.source` and `maven.compiler.target`; inspect the plugin version and effective POM configuration to confirm the final value.
 
-Có thể xem cấu hình sau khi parent POM và profile được áp dụng:
+You can inspect configuration after parent POMs and profiles are applied:
 
 ```bash
 mvn help:effective-pom
 ```
 
-Nếu dự án sử dụng Maven Toolchains, hãy kiểm tra toolchains.xml và cấu hình plugin tương ứng. mvn -version chỉ cho biết JVM đang chạy Maven, còn toolchain có thể chọn JDK khác cho compiler.
+If the project uses Maven Toolchains, inspect `toolchains.xml` and the corresponding plugin configuration. `mvn -version` only reports the JVM running Maven, whereas toolchains can pick a different JDK for the compiler.
 
-## 8. Kiểm tra phiên bản Jackson thực tế
+## 8. Checking the actual Jackson version
 
-Không nên chỉ nhìn version được khai báo trực tiếp trong một file. Dependency có thể được kế thừa từ Spring Boot, Jackson BOM, convention plugin hoặc dependency bắc cầu của thư viện khác.
+Do not look only at versions declared directly in one file. Dependencies may be inherited from Spring Boot, the Jackson BOM, convention plugins, or transitive dependencies of other libraries.
 
-### 8.1. Gradle: xem dependency tree
+### 8.1. Gradle: viewing the dependency tree
 
-Để xem dependency runtime:
+To inspect runtime dependencies:
 
 ```bash
 ./gradlew dependencies --configuration runtimeClasspath
 ```
 
-Để truy ra dependency nào đưa jackson-databind vào và phiên bản nào được chọn:
+To trace which dependency pulls in `jackson-databind` and which version is selected:
 
 ```bash
 ./gradlew dependencyInsight --dependency jackson-databind --configuration runtimeClasspath
 ```
 
-Nếu cần kiểm tra module khác, chạy tương tự với tên dependency như jackson-core, jackson-annotations hoặc jackson-datatype-jsr310.
+If other modules need checking, run similarly with dependency names such as `jackson-core`, `jackson-annotations`, or `jackson-datatype-jsr310`.
 
-Đọc cả các thông tin sau:
+Read all of the following details:
 
-- Phiên bản được yêu cầu trực tiếp.
-- Phiên bản cuối cùng Gradle đã chọn.
-- Dependency nào yêu cầu phiên bản khác.
-- Có rule, constraint, platform/BOM hoặc resolution strategy nào thay đổi kết quả không.
-- compileClasspath và runtimeClasspath có khác nhau không.
+- Directly requested version.
+- Final version selected by Gradle.
+- Which dependencies request other versions.
+- Whether any rule, constraint, platform/BOM, or resolution strategy alters the outcome.
+- Whether `compileClasspath` and `runtimeClasspath` differ.
 
-Đối với lỗi chỉ xuất hiện khi chạy ứng dụng, runtime classpath là dữ liệu đặc biệt quan trọng. Một compile classpath đúng không đảm bảo runtime classpath cũng đúng nếu có cấu hình riêng.
+For errors occurring only when running the application, the runtime classpath is particularly important. A correct compile classpath does not guarantee the runtime classpath is also correct if separate configurations exist.
 
-### 8.2. Maven: xem dependency tree
+### 8.2. Maven: viewing the dependency tree
 
-Dùng:
+Use:
 
 ```bash
 mvn dependency:tree -Dincludes=com.fasterxml.jackson.core:jackson-databind
 ```
 
-Có thể mở rộng bộ lọc cho các artifact Jackson khác hoặc xem toàn bộ dependency tree. Kiểm tra các dòng conflict/omitted để hiểu Maven đã chọn phiên bản nào.
+You can broaden the filter to other Jackson artifacts or inspect the entire dependency tree. Check conflict/omitted lines to see which version Maven selected.
 
-Để xem cấu hình sau khi parent POM, profile và dependency management được hợp nhất, dùng effective POM:
+To view configuration after parent POMs, profiles, and dependency management are merged, use effective POM:
 
 ```bash
 mvn help:effective-pom
 ```
 
-### 8.3. Spring Boot và BOM
+### 8.3. Spring Boot and BOMs
 
-Spring Boot thường quản lý phiên bản Jackson thông qua dependency management. Nếu ứng dụng đã dùng Spring Boot BOM, hãy ưu tiên để BOM quản lý các artifact liên quan thay vì đặt version riêng cho từng module.
+Spring Boot usually manages Jackson versions via dependency management. If the application already uses the Spring Boot BOM, prefer letting the BOM manage related artifacts rather than setting per-module versions.
 
-Ví dụ, việc chỉ nâng jackson-databind mà giữ jackson-core hoặc jackson-annotations ở phiên bản cũ có thể gây lỗi tương thích ở runtime. Khi cần override, hãy dùng cơ chế quản lý phiên bản nhất quán và kiểm tra lại toàn bộ dependency tree.
+For example, upgrading only `jackson-databind` while keeping `jackson-core` or `jackson-annotations` on an older version can cause compatibility errors at runtime. When an override is needed, use a consistent version management mechanism and recheck the entire dependency tree.
 
-Tên dependency khai báo trong build.gradle hoặc pom.xml không nhất thiết là phiên bản cuối cùng được nạp. **Phiên bản được resolve trên classpath mới là thứ ứng dụng thực sự sử dụng.**
+A dependency name written in `build.gradle` or `pom.xml` is not necessarily the final loaded version. **The version resolved on the classpath is what the application actually uses.**
 
-## 9. Thử nghiệm record với Jackson
+## 9. Testing records with Jackson
 
-Sau khi xác nhận Java và Jackson đáp ứng điều kiện, hãy tạo một phép thử nhỏ để kiểm tra cả hai chiều serialize và deserialize.
+After confirming Java and Jackson meet prerequisites, create a small test verifying both serialization and deserialization.
 
-### 9.1. Record mẫu
+### 9.1. Sample record
 
 ```java
 import java.math.BigDecimal;
@@ -362,7 +362,7 @@ public record ProductDto(
 ) {}
 ```
 
-### 9.2. Kiểm tra round-trip
+### 9.2. Round-trip check
 
 ```java
 ObjectMapper mapper = new ObjectMapper();
@@ -382,19 +382,19 @@ if (!original.equals(restored)) {
 }
 ```
 
-Phép thử này kiểm tra:
+This test checks:
 
-1. Compiler có chấp nhận cú pháp record không.
-2. Runtime có thể nạp và khởi tạo record không.
-3. Jackson có serialize record component thành JSON không.
-4. Jackson có deserialize JSON qua canonical constructor không.
-5. Kiểu dữ liệu như BigDecimal có được giữ phù hợp không.
+1. Does the compiler accept record syntax?
+2. Can the runtime load and instantiate the record?
+3. Does Jackson serialize record components to JSON?
+4. Does Jackson deserialize JSON through the canonical constructor?
+5. Are types like BigDecimal preserved properly?
 
-Với record đơn giản, ObjectMapper đã được cấu hình đúng thường có thể thực hiện mapping mà không cần setter hoặc constructor rỗng.
+For simple records, a properly configured ObjectMapper can usually perform mapping without setters or a no-arg constructor.
 
-### 9.3. Kiểm tra bằng JUnit
+### 9.3. Testing with JUnit
 
-Có thể chuyển phép thử thành test tự động:
+The check can be turned into an automated test:
 
 ```java
 class RecordMappingTest {
@@ -417,11 +417,11 @@ class RecordMappingTest {
 }
 ```
 
-Trong ứng dụng Spring Boot, nên có thêm một test dùng đúng bean ObjectMapper được inject từ Spring context. Cách đó kiểm tra cấu hình thật của ứng dụng, bao gồm module, customizer và các tùy chọn do Spring Boot áp dụng.
+In a Spring Boot application, add a test using the real `ObjectMapper` bean injected from the Spring context. That tests the application's actual configuration, including modules, customizers, and options applied by Spring Boot.
 
-### 9.4. Kiểm tra tên JSON khác tên component
+### 9.4. Testing JSON names different from component names
 
-Record vẫn có thể dùng annotation để biểu diễn hợp đồng JSON:
+Records can still use annotations to express a JSON contract:
 
 ```java
 public record UserRequest(
@@ -430,7 +430,7 @@ public record UserRequest(
 ) {}
 ```
 
-JSON tương ứng:
+Corresponding JSON:
 
 ```json
 {
@@ -439,13 +439,13 @@ JSON tương ứng:
 }
 ```
 
-Nếu dùng tên JSON cũ trong giai đoạn chuyển đổi, có thể cân nhắc @JsonAlias để chấp nhận tên thay thế khi đọc. Hãy kiểm thử cả tên chuẩn và tên tương thích; đừng suy luận rằng serializer sẽ ghi ra mọi alias.
+If legacy JSON names are supported during a transition period, consider `@JsonAlias` to accept alternative names when reading. Test both canonical names and compatibility names; do not assume the serializer writes out all aliases.
 
-## 10. Lưu ý khi dùng record với các kiểu dữ liệu khác
+## 10. Notes when using records with other data types
 
-### 10.1. Collection và generic
+### 10.1. Collections and generics
 
-Record có thể chứa collection hoặc generic như class thông thường:
+Records can contain collections or generics like regular classes:
 
 ```java
 public record OrderDto(
@@ -455,11 +455,11 @@ public record OrderDto(
 ) {}
 ```
 
-Jackson vẫn cần thông tin kiểu generic chính xác. Khi đọc trực tiếp JSON thành collection generic độc lập, dùng TypeReference hoặc JavaType; record support không loại bỏ vấn đề type erasure.
+Jackson still needs accurate generic type information. When reading JSON directly into a standalone generic collection, use `TypeReference` or `JavaType`; record support does not eliminate type erasure issues.
 
-### 10.2. Ngày giờ Java
+### 10.2. Java dates and times
 
-Record có component thuộc java.time:
+A record with `java.time` components:
 
 ```java
 public record EventDto(
@@ -469,75 +469,75 @@ public record EventDto(
 ) {}
 ```
 
-Trong Jackson 2.x, module thường dùng cho Java Time là jackson-datatype-jsr310 với JavaTimeModule. Cần bảo đảm module được đăng ký trong mapper độc lập hoặc được cấu hình đúng trong Spring Boot.
+In Jackson 2.x, the standard module for Java Time is `jackson-datatype-jsr310` with `JavaTimeModule`. Ensure the module is registered in a standalone mapper or properly configured in Spring Boot.
 
 ```java
 ObjectMapper mapper = new ObjectMapper()
     .registerModule(new JavaTimeModule());
 ```
 
-Record binding và Java Time binding là hai khả năng khác nhau. Jackson nhận diện được canonical constructor không đồng nghĩa mọi component kiểu mở rộng đã có serializer/deserializer phù hợp.
+Record binding and Java Time binding are two distinct capabilities. Jackson recognizing the canonical constructor does not mean every extended component type already has a suitable serializer/deserializer.
 
-### 10.3. Null và giá trị primitive
+### 10.3. Nulls and primitive values
 
-Record có thể có component primitive:
+Records can have primitive components:
 
 ```java
 public record AccountDto(long id, boolean active) {}
 ```
 
-Primitive không thể chứa null. Nếu JSON gửi null hoặc thiếu property, kết quả phụ thuộc feature và cấu hình deserialization. Với dữ liệu đầu vào cần phân biệt thiếu, null và giá trị mặc định, hãy cân nhắc wrapper type như Long, Boolean, hoặc thiết kế request model rõ ràng.
+Primitives cannot hold `null`. If JSON sends `null` or omits a property, the outcome depends on deserialization features and configuration. For input data that needs to distinguish missing, null, and default values, consider wrapper types like `Long` or `Boolean`, or design an explicit request model.
 
-Không dùng giá trị mặc định do Java tạo ra để thay cho validation. Sau khi Jackson tạo DTO, ứng dụng vẫn cần kiểm tra dữ liệu theo quy tắc nghiệp vụ.
+Do not use Java-generated default values as a substitute for validation. After Jackson instantiates the DTO, the application still needs to validate data according to business rules.
 
-## 11. Jackson 2.x và 3.x: lưu ý khi nâng cấp
+## 11. Jackson 2.x and 3.x: upgrade notes
 
-Major version có thể thay đổi yêu cầu Java, package, API và cách tích hợp framework. Đừng xem việc đổi một số version trong dependency là nâng cấp hoàn chỉnh.
+Major versions can change Java requirements, packages, APIs, and framework integration. Do not treat changing a version number in dependencies as a complete upgrade.
 
-| Nội dung | Jackson 2.x | Jackson 3.x |
+| Topic | Jackson 2.x | Jackson 3.x |
 | --- | --- | --- |
-| Java baseline | Phụ thuộc release cụ thể của dòng 2.x; nhiều ứng dụng dùng Java 8+ nhưng phải kiểm tra đúng artifact | Java 17 trở lên |
-| Namespace phổ biến | com.fasterxml.jackson.* | tools.jackson.* |
-| Record | Hỗ trợ tích hợp từ 2.12 | Tiếp tục hỗ trợ |
-| Nâng cấp | Giữ hệ sinh thái 2.x và kiểm tra minor/patch alignment | Là major upgrade, cần kiểm tra migration guide và tương thích framework |
+| Java baseline | Depends on specific 2.x release; many apps use Java 8+ but must verify the exact artifact | Java 17 or later |
+| Common namespace | `com.fasterxml.jackson.*` | `tools.jackson.*` |
+| Records | Built-in support from 2.12 | Continues supporting records |
+| Upgrade | Stay on 2.x ecosystem and check minor/patch alignment | Major upgrade; review migration guide and framework compatibility |
 
-Khi nâng cấp từ 2.x lên 3.x:
+When upgrading from 2.x to 3.x:
 
-1. Xác định Java runtime tối thiểu của ứng dụng và môi trường triển khai.
-2. Kiểm tra phiên bản Spring Boot/framework có hỗ trợ dòng Jackson mới hay không.
-3. Đọc migration guide chính thức của Jackson cho major version đích.
-4. Rà soát package import, dependency coordinates, module và custom serializer/deserializer.
-5. Kiểm tra API đã deprecated hoặc thay đổi hành vi.
-6. Chạy test serialize/deserialize cho DTO, record, collection, ngày giờ, enum, polymorphism và payload cũ.
-7. Kiểm tra runtime dependency tree để bảo đảm không trộn artifact 2.x và 3.x.
+1. Identify the minimum Java runtime of the application and deployment environment.
+2. Check whether the Spring Boot/framework version supports the new Jackson line.
+3. Read Jackson's official migration guide for the target major version.
+4. Audit package imports, dependency coordinates, modules, and custom serializers/deserializers.
+5. Check deprecated APIs or behavioral changes.
+6. Run serialize/deserialize tests for DTOs, records, collections, dates/times, enums, polymorphism, and legacy payloads.
+7. Inspect the runtime dependency tree to ensure 2.x and 3.x artifacts are not mixed.
 
-Không nên tự ý nâng riêng Jackson trong ứng dụng Spring Boot đang chạy ổn định mà chưa xác minh ma trận tương thích của Spring Boot. Framework có thể phụ thuộc vào API của một major version cụ thể.
+Do not unilaterally upgrade Jackson in a stably running Spring Boot application without verifying Spring Boot's compatibility matrix. The framework may depend on APIs of a specific major version.
 
-## 12. Nhận biết lỗi do sai phiên bản hoặc sai môi trường
+## 12. Recognizing errors caused by wrong version or environment
 
-Một số dấu hiệu thường gặp:
+Common symptoms:
 
-| Dấu hiệu | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible cause | What to check |
 | --- | --- | --- |
-| Compiler báo không nhận diện từ khóa record | JDK compiler cũ hoặc source/release quá thấp | Kiểm tra javac -version, toolchain và options.release/maven.compiler.release |
-| UnsupportedClassVersionError | Runtime JVM thấp hơn mức bytecode cần | Kiểm tra Java chạy ứng dụng và major version của class |
-| Jackson không tạo được record | Databind cũ, class không phải record ở runtime hoặc mapping/constructor không tương thích | Kiểm tra runtime jackson-databind, JDK và kiểu JSON |
-| NoSuchMethodError trong package Jackson | Các artifact Jackson không đồng bộ hoặc thư viện kỳ vọng API khác | Xem dependency tree của core, annotations, databind và module |
-| ClassNotFoundException hoặc NoClassDefFoundError | Thiếu artifact/module hoặc classpath khác môi trường build | Kiểm tra runtime classpath và dependency đóng gói |
-| Lỗi với LocalDate/Instant | Chưa có hoặc chưa đăng ký Java Time module, định dạng không phù hợp | Kiểm tra jackson-datatype-jsr310 và cấu hình mapper |
-| Test dùng mapper tự tạo chạy nhưng API Spring Boot lỗi | Mapper của test không giống bean runtime hoặc customizer của ứng dụng | Viết test qua Spring context và inject mapper thật |
+| Compiler reports `record` keyword unrecognized | Old JDK compiler or source/release too low | Check `javac -version`, toolchain, and `options.release`/`maven.compiler.release` |
+| `UnsupportedClassVersionError` | Runtime JVM lower than bytecode level required | Check Java running the app and class file major version |
+| Jackson cannot instantiate record | Old Databind, class is not a record at runtime, or mapping/constructor mismatch | Check runtime `jackson-databind`, JDK, and JSON types |
+| `NoSuchMethodError` in Jackson packages | Jackson artifacts out of sync or library expects different API | View dependency tree of core, annotations, databind, and modules |
+| `ClassNotFoundException` or `NoClassDefFoundError` | Missing artifact/module or classpath differs from build environment | Check runtime classpath and packaged dependencies |
+| Errors with `LocalDate`/`Instant` | Missing or unregistered Java Time module, unsuitable format | Check `jackson-datatype-jsr310` and mapper configuration |
+| Test with custom mapper passes while Spring Boot API fails | Test mapper differs from runtime bean or application customizers | Write test using Spring context and inject the real mapper |
 
-Không nên chỉ dựa vào tên exception để kết luận nguyên nhân. Hãy đọc phần Caused by, class/package xuất hiện trong stack trace và phiên bản artifact thực tế được nạp.
+Do not rely solely on exception names to conclude the cause. Read the `Caused by` chain, classes/packages appearing in the stack trace, and actual loaded artifact versions.
 
-### 12.1. Kiểm tra bytecode khi nghi ngờ runtime quá cũ
+### 12.1. Inspecting bytecode when suspecting an outdated runtime
 
-Có thể xem major version của class bằng javap:
+You can inspect a class's major version using `javap`:
 
 ```bash
 javap -verbose -classpath build/classes/java/main com.example.UserDto
 ```
 
-Một số major version thường gặp:
+Common class file major versions:
 
 | Java | Class file major version |
 | --- | ---: |
@@ -547,80 +547,80 @@ Một số major version thường gặp:
 | Java 17 | 61 |
 | Java 21 | 65 |
 
-Ví dụ, class file major version 61 cần runtime Java 17 trở lên. Nếu chạy trên Java 11, runtime không thể nạp class đó và có thể phát sinh UnsupportedClassVersionError.
+For example, class file major version 61 requires a Java 17 or higher runtime. Running on Java 11 prevents the runtime from loading that class and can throw `UnsupportedClassVersionError`.
 
-Với record, việc kiểm tra bytecode hữu ích khi compiler mới tạo class nhưng môi trường triển khai vẫn dùng JDK cũ. Hãy kiểm tra đúng class của ứng dụng hoặc thư viện gây lỗi, không chỉ class mẫu trong test.
+With records, inspecting bytecode helps when a newer compiler builds classes while the deployment environment still uses an older JDK. Inspect the exact failing application or library class, not just a sample class in tests.
 
-## 13. Quy trình xác minh trước khi chọn record
+## 13. Verification process before adopting records
 
-Khi bắt đầu một module hoặc nâng cấp dependency, thực hiện theo thứ tự:
+When starting a module or upgrading dependencies, proceed in order:
 
-### Bước 1 — Xác định runtime triển khai
+### Step 1 — Identify deployment runtime
 
-Ghi lại JDK ở máy local, CI, container và môi trường chạy thật. Nếu các môi trường khác nhau, lấy môi trường thấp nhất làm giới hạn tương thích.
+Record the JDK on local machines, CI, containers, and live runtime environments. If environments differ, treat the lowest version as the compatibility limit.
 
-### Bước 2 — Xác định compiler và release
+### Step 2 — Identify compiler and release level
 
-Đọc Gradle toolchain hoặc Maven toolchain, cùng options.release hay maven.compiler.release. Đảm bảo mức release đủ để biên dịch record chính thức.
+Read the Gradle toolchain or Maven toolchain, along with `options.release` or `maven.compiler.release`. Ensure the release level is sufficient to compile standard records.
 
-### Bước 3 — Xác định phiên bản Jackson được resolve
+### Step 3 — Identify resolved Jackson version
 
-Kiểm tra jackson-databind, jackson-core, jackson-annotations và module liên quan trên runtime classpath. Tìm nguồn version từ BOM, Spring Boot, dependency constraint hoặc override.
+Check `jackson-databind`, `jackson-core`, `jackson-annotations`, and related modules on the runtime classpath. Locate version sources from BOMs, Spring Boot, dependency constraints, or overrides.
 
-### Bước 4 — Đối chiếu mốc record
+### Step 4 — Cross-check record milestones
 
-Nếu dùng record, cần Java 16+ và Jackson Databind 2.12+ (hoặc major version mới tương thích với baseline Java của nó). Với Jackson 3.x, xác nhận Java 17+ và hướng dẫn migration.
+If using records, Java 16+ and Jackson Databind 2.12+ (or a newer major version compatible with its Java baseline) are required. For Jackson 3.x, verify Java 17+ and the migration guide.
 
-### Bước 5 — Viết test trên mapper thực tế
+### Step 5 — Write a test on the real mapper
 
-Test serialize/deserialize một record đơn giản. Nếu chạy trong Spring Boot, inject bean ObjectMapper thật. Thêm test cho generic, ngày giờ, null, tên JSON và payload cũ nếu ứng dụng có dùng các trường hợp đó.
+Test serializing/deserializing a simple record. If running in Spring Boot, inject the real `ObjectMapper` bean. Add tests for generics, dates/times, nulls, JSON field names, and legacy payloads if the application uses them.
 
-### Bước 6 — Kiểm tra sau khi đóng gói
+### Step 6 — Verify after packaging
 
-Xác minh Java runtime và dependency trong artifact/container giống cấu hình đã kiểm thử. Một build thành công trên máy phát triển chưa đủ chứng minh môi trường triển khai tương thích.
+Verify that the Java runtime and dependencies inside the packaged artifact/container match the tested configuration. A successful build on a developer workstation is not enough to prove the deployment environment is compatible.
 
-## 14. Checklist lựa chọn Java và Jackson
+## 14. Java and Jackson selection checklist
 
-Trước khi quyết định dùng record, có thể tự trả lời:
+Before deciding to use records, check the following:
 
-- [ ] JDK chạy ứng dụng có phải Java 16 trở lên không?
-- [ ] JDK compiler/toolchain có hỗ trợ record không?
-- [ ] Source/release có được đặt từ Java 16 trở lên không?
-- [ ] CI và môi trường triển khai có cùng đáp ứng mức Java đó không?
-- [ ] Runtime classpath có jackson-databind từ 2.12 trở lên không?
-- [ ] jackson-core, jackson-annotations và các Jackson module có được quản lý phiên bản nhất quán không?
-- [ ] Nếu dùng Jackson 3.x, dự án đã đáp ứng Java 17+ và migration requirements chưa?
-- [ ] Test dùng đúng ObjectMapper của ứng dụng có chạy thành công không?
-- [ ] Các component kiểu ngày giờ, collection, generic, null và enum đã được kiểm tra chưa?
+- [ ] Is the JDK running the application Java 16 or later?
+- [ ] Does the compiler/toolchain JDK support records?
+- [ ] Is source/release set to Java 16 or later?
+- [ ] Do CI and deployment environments meet that Java level?
+- [ ] Does the runtime classpath include jackson-databind 2.12 or later?
+- [ ] Are jackson-core, jackson-annotations, and Jackson modules version-managed consistently?
+- [ ] If using Jackson 3.x, has the project met Java 17+ and migration requirements?
+- [ ] Do tests using the application's actual ObjectMapper pass?
+- [ ] Have date/time, collection, generic, null, and enum components been tested?
 
-Nếu có một điều kiện chưa xác minh, hãy ghi nhận nó là điểm chưa chắc chắn thay vì kết luận dự án đã hỗ trợ record.
+If any condition remains unverified, record it as an uncertainty rather than concluding the project supports records.
 
-## 15. Bài thực hành
+## 15. Hands-on exercise
 
-Giả sử một ứng dụng Spring Boot nhận JSON để tạo người dùng. Hãy thực hiện các bước sau:
+Suppose a Spring Boot application accepts JSON to create a user. Perform the following steps:
 
-1. Chạy java -version, javac -version và lệnh hiển thị JVM của Gradle/Maven.
-2. Tìm cấu hình toolchain và release trong build file hoặc convention plugin.
-3. Xem dependency tree để xác định phiên bản jackson-databind được resolve.
-4. Tạo UserRequest dạng record gồm username, email và createdAt.
-5. Serialize record thành JSON và deserialize JSON trở lại.
-6. Đăng ký Java Time module nếu mapper không tự cấu hình module này.
-7. Viết test qua Spring context để dùng mapper thật của ứng dụng.
-8. Hạ release về Java 11 trong một nhánh thử nghiệm và quan sát compiler từ chối cú pháp record.
-9. Dùng dependency tree để xác định liệu một thư viện khác có đang kéo phiên bản Jackson cũ vào hay không.
-10. Viết kết luận nêu rõ JDK runtime, compiler release, Jackson Databind, module liên quan và kết quả test.
+1. Run `java -version`, `javac -version`, and the command showing the Gradle/Maven JVM.
+2. Locate toolchain and release configuration in build files or convention plugins.
+3. Inspect the dependency tree to identify the resolved `jackson-databind` version.
+4. Create a `UserRequest` record containing `username`, `email`, and `createdAt`.
+5. Serialize the record to JSON and deserialize the JSON back.
+6. Register the Java Time module if the mapper does not automatically configure it.
+7. Write a test through the Spring context to use the application's real mapper.
+8. Lower release to Java 11 in an experimental branch and observe the compiler rejecting record syntax.
+9. Use the dependency tree to check whether another library pulls in an older Jackson version.
+10. Write a summary stating the runtime JDK, compiler release, Jackson Databind version, related modules, and test results.
 
-Bài thực hành hoàn thành khi có thể giải thích vì sao ứng dụng hỗ trợ hoặc chưa hỗ trợ record ở từng tầng, đồng thời chỉ ra bằng chứng từ cấu hình build và dependency tree.
+The exercise is complete when you can explain why the application supports or does not yet support records at each layer, citing evidence from build configuration and the dependency tree.
 
-## 16. Nguyên tắc ghi nhớ
+## 16. Key principles to remember
 
-- Record là tính năng Java preview ở Java 14/15 và chính thức từ Java 16.
-- Jackson Databind có hỗ trợ record tích hợp từ phiên bản 2.12.
-- Dùng record chính thức cần compiler và runtime Java 16 trở lên; Jackson 3.x yêu cầu Java 17 trở lên.
-- JDK chạy Gradle/Maven, compiler toolchain, source/release và runtime triển khai là các giá trị có thể khác nhau.
-- Phiên bản khai báo trong build file chưa chắc là phiên bản thực tế được resolve.
-- Giữ các artifact Jackson cùng hệ phiên bản bằng BOM hoặc dependency management phù hợp.
-- Với Spring Boot, kiểm tra mapper được framework cấu hình và phiên bản Jackson do BOM quản lý.
-- Kiểm tra bằng test round-trip trên runtime classpath thực tế trước khi kết luận tính tương thích.
+- Records were a Java preview feature in Java 14/15 and became standard in Java 16.
+- Jackson Databind has had built-in record support since version 2.12.
+- Using standard records requires a Java 16 or higher compiler and runtime; Jackson 3.x requires Java 17 or higher.
+- The JDK running Gradle/Maven, compiler toolchain, source/release level, and deployment runtime are distinct values that can differ.
+- Versions declared in build files are not necessarily the actual resolved versions.
+- Keep Jackson artifacts on a consistent version line using an appropriate BOM or dependency management.
+- With Spring Boot, inspect the framework-configured mapper and the Jackson version managed by the BOM.
+- Verify compatibility via round-trip tests on the real runtime classpath before concluding compatibility.
 
-Khi xác minh khả năng hỗ trợ record, hãy đi từ JDK và cấu hình biên dịch đến Jackson Databind được resolve, rồi kết thúc bằng một test chạy trên đúng môi trường của ứng dụng.
+When verifying record support, work from the JDK and compilation settings through to the resolved Jackson Databind version, and finish with a test executed in the application's actual environment.

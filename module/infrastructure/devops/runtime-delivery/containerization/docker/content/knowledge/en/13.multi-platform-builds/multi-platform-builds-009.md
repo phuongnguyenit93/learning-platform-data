@@ -1,12 +1,12 @@
-# Kiểm thử trên nền tảng đích thay vì chỉ dựa vào kết quả dựng
+# Testing on Target Platforms Rather Than Relying Only on Build Results
 
-Một pipeline có thể thông báo `docker buildx build --platform linux/amd64,linux/arm64` thành công, registry có đủ manifest và image vẫn **không chạy được** trên máy ARM64 thực tế. Nguyên nhân có thể là binary được biên dịch sai architecture, thư viện native thiếu, CPU không hỗ trợ một tập lệnh, hệ thống thiếu chứng chỉ CA, hoặc ứng dụng chỉ gặp lỗi khi giao tiếp với database và filesystem thật. **Build thành công chứng minh builder tạo được artifact; kiểm thử trên nền tảng đích mới cung cấp bằng chứng về hành vi khi artifact được thực thi.**
+A pipeline can report `docker buildx build --platform linux/amd64,linux/arm64` succeeded, the registry holds every manifest, and the image still **fails to run** on a real ARM64 machine. The reason may be a binary compiled for the wrong architecture, missing native libraries, an unsupported CPU instruction, missing CA certificates, or an app that fails only when talking to a real database and filesystem. **A successful build proves the builder produced an artifact; testing on the target platform provides evidence of behavior when that artifact actually executes.**
 
-Bài học thuộc chương **Đa nền tảng** của module `DEVOPS_RUNTIME_DELIVERY_CONTAINERIZATION_DOCKER`. Kỹ năng kiểm thử theo platform gắn trực tiếp với Docker Engine, image/layer, Dockerfile, BuildKit/Buildx, container, network, volume và Compose; đồng thời giúp phát hiện lỗi trước khi phát hành, kiểm soát tiêu thụ tài nguyên và xác minh bảo mật chuỗi cung ứng. Bài tập trung vào việc **thiết kế ma trận kiểm thử, lựa chọn môi trường thực thi, kiểm tra đúng artifact và đặt điều kiện chặn phát hành**.
+This lesson belongs to the **Multi-Platform Builds** chapter of the `DEVOPS_RUNTIME_DELIVERY_CONTAINERIZATION_DOCKER` module. Per-platform testing ties directly into Docker Engine, images/layers, Dockerfiles, BuildKit/Buildx, containers, networks, volumes, and Compose; it also helps catch errors before release, control resource usage, and verify supply chain security. The lesson focuses on **designing test matrices, selecting execution environments, verifying exact artifacts, and enforcing release gates**.
 
-## 1. Vì sao build đa nền tảng thành công chưa đủ?
+## 1. Why Is a Successful Multi-Platform Build Not Enough?
 
-Giả sử CI chạy trên host Linux AMD64:
+Suppose CI runs on a Linux AMD64 host:
 
 ```bash
 docker buildx build \
@@ -15,36 +15,36 @@ docker buildx build \
   -t registry.example.com/team/api:1.0 .
 ```
 
-Lệnh trên minh họa cách build và push nhiều platform; registry và quyền push phải được cấu hình trước. Nếu lệnh thành công, ta biết builder có thể xuất các image tương ứng tới registry. Tuy nhiên điều đó **không tự chứng minh**:
+This command illustrates building and pushing multiple platforms; registry and push permissions must be configured beforehand. If the command succeeds, we know the builder can export those images to the registry. However, that **does not automatically prove**:
 
-- Binary được `ENTRYPOINT` hoặc `CMD` gọi có định dạng và architecture chính xác.
-- Runtime image chứa đủ ELF loader, shared libraries, CA certificates và dữ liệu hệ thống.
-- Một service khởi động được, lắng nghe đúng cổng và xử lý request.
-- Chương trình tương thích với CPU thực tế, kể cả tập lệnh mở rộng ngoài mức architecture chung.
-- DNS, TLS, database driver, filesystem mount và quyền user hoạt động tại môi trường triển khai.
-- Ứng dụng đáp ứng yêu cầu hiệu năng và memory trên mỗi loại host.
-- Artifact đã được kiểm thử là **chính artifact** được triển khai sau đó.
+- The binary invoked by `ENTRYPOINT` or `CMD` has the right format and architecture.
+- The runtime image contains the required ELF loader, shared libraries, CA certificates, and system data.
+- A service starts up, listens on the right port, and serves requests.
+- The program is compatible with actual CPUs, including instruction set extensions beyond the generic architecture level.
+- DNS, TLS, database drivers, filesystem mounts, and user permissions work in the deployment environment.
+- The application meets latency and memory requirements on each host type.
+- The tested artifact is the **exact artifact** deployed later.
 
-### Bốn mức bằng chứng khác nhau
+### Four distinct levels of evidence
 
-| Mức | Bằng chứng | Chưa chứng minh được |
+| Level | Evidence | What Remains Unproven |
 | --- | --- | --- |
-| **Build** | Buildx tạo image không báo lỗi | Container chạy được và ứng dụng đúng |
-| **Manifest** | OCI index/manifest có platform được khai báo | Binary/libraries bên trong thật sự tương thích |
-| **Smoke test** | Container chạy và vượt qua một số kiểm tra cơ bản | Tích hợp với dependencies, hiệu năng, hồi quy đầy đủ |
-| **Target-platform tests** | Workload vượt qua test trên hardware/OS/kernel và cấu hình đích | Không chứng minh mọi môi trường hoặc thời điểm đều không có lỗi |
+| **Build** | Buildx builds the image without errors | Container starts and application works |
+| **Manifest** | OCI index/manifest lists the declared platforms | Binaries/libraries inside are truly compatible |
+| **Smoke test** | Container starts and passes basic checks | Integration with dependencies, performance, full regression |
+| **Target-platform tests** | Workload passes tests on target hardware/OS/kernel and config | Does not prove every environment or future point in time is bug-free |
 
-Mục tiêu không phải luôn kiểm thử *mọi* combination có thể tưởng tượng, mà là xác định **những nền tảng được cam kết hỗ trợ** và có mức bằng chứng tương xứng cho từng nền tảng.
+The goal is not always testing *every* imaginable combination, but defining **the committed supported platforms** and gathering commensurate evidence for each.
 
-## 2. Xác định đúng “nền tảng đích”
+## 2. Identifying the Exact "Target Platform"
 
-Một platform image Docker/OCI có dạng:
+A Docker/OCI image platform has the form:
 
 ```text
 os/architecture[/variant]
 ```
 
-Ví dụ:
+Examples:
 
 ```text
 linux/amd64
@@ -53,74 +53,74 @@ linux/arm/v7
 windows/amd64
 ```
 
-Nhưng **nền tảng triển khai thực tế** thường còn bao gồm kernel, thư viện native, CPU features, cơ chế container runtime, filesystem và phần cứng:
+However, the **real deployment platform** typically also encompasses kernel, native libraries, CPU features, container runtime mechanisms, filesystems, and hardware:
 
-| Lớp | Giá trị cần ghi nhận | Ví dụ rủi ro |
+| Layer | Values to Record | Risk Examples |
 | --- | --- | --- |
-| OS của image/Engine | Linux hay Windows, phiên bản tương thích | Linux binary không chạy trực tiếp trong Windows container |
+| Image/Engine OS | Linux or Windows, compatible version | Linux binary cannot run directly in a Windows container |
 | CPU architecture | `amd64`, `arm64`, `arm` | `exec format error` |
-| Architecture variant | `arm/v6`, `arm/v7` khi phù hợp | ARMv7 binary không chạy trên ARMv6 |
-| Mức tập lệnh CPU | AVX/AVX2, ARM CPU features khi liên quan | `Illegal instruction` dù cùng `amd64` |
-| ABI/libc | glibc, musl, shared libraries, dynamic loader | `no such file or directory` dù binary tồn tại |
-| Host kernel / runtime | Kernel, capabilities, seccomp, cgroups | Lỗi syscall hoặc permission chỉ xuất hiện khi chạy |
-| Kết nối và dữ liệu | DNS, TLS, mount, database, timezone | Lỗi khi tích hợp dù chương trình đã start |
-| Chính sách vận hành | UID/GID, read-only filesystem, CPU/RAM limits | OOM, không ghi được tệp hoặc startup thất bại |
+| Architecture variant | `arm/v6`, `arm/v7` when applicable | ARMv7 binary fails to run on ARMv6 |
+| CPU instruction level | AVX/AVX2, ARM CPU features where relevant | `Illegal instruction` despite matching `amd64` |
+| ABI/libc | glibc, musl, shared libraries, dynamic loader | `no such file or directory` even though binary exists |
+| Host kernel / runtime | Kernel, capabilities, seccomp, cgroups | Syscall or permission errors appearing only at runtime |
+| Connectivity and data | DNS, TLS, mounts, databases, timezones | Integration failures even after program starts |
+| Operational policies | UID/GID, read-only filesystem, CPU/RAM limits | OOM, unable to write files, or startup failures |
 
-**Cùng chuỗi `linux/amd64` không đồng nghĩa hai host giống nhau hoàn toàn.** Một máy x86-64 cũ và máy mới có thể khác CPU ISA; hai cluster dùng seccomp profile hoặc filesystem khác nhau có thể biểu hiện lỗi khác nhau.
+**The same `linux/amd64` string does not mean two hosts are identical.** An older x86-64 machine and a newer one may differ in CPU ISA; two clusters using different seccomp profiles or filesystems may surface different failures.
 
-### Native, emulation và cross-compilation là ba khái niệm riêng
+### Native, emulation, and cross-compilation are three separate concepts
 
-- **Native execution:** image/binary chạy trực tiếp trên CPU tương thích của host đích.
-- **Emulation:** runtime dùng QEMU/binfmt hoặc cơ chế khác để thực thi binary kiến trúc khác; hữu ích khi chưa có máy đích nhưng có giới hạn.
-- **Cross-compilation:** compiler chạy trên một architecture, **tạo binary** cho architecture khác. Việc tạo binary thành công không đồng nghĩa đã thực thi binary đó.
+- **Native execution:** image/binary runs directly on a compatible CPU of the target host.
+- **Emulation:** runtime uses QEMU/binfmt or another mechanism to execute cross-architecture binaries; helpful when target hardware is absent, but has limits.
+- **Cross-compilation:** compiler runs on one architecture and **produces a binary** for another. Building the binary cleanly does not mean it has been executed.
 
 ```mermaid
 flowchart LR
-    SOURCE["Cùng một source"] --> BUILD["BuildKit / Buildx"]
-    BUILD --> A["Image linux/amd64"]
-    BUILD --> B["Image linux/arm64"]
-    A --> TESTA["Kiểm thử native trên AMD64"]
-    B --> TESTB["Kiểm thử native trên ARM64"]
-    TESTA --> GATE{"Đủ test và policy?"}
+    SOURCE["Same source"] --> BUILD["BuildKit / Buildx"]
+    BUILD --> A["linux/amd64 image"]
+    BUILD --> B["linux/arm64 image"]
+    A --> TESTA["Native testing on AMD64"]
+    B --> TESTB["Native testing on ARM64"]
+    TESTA --> GATE{"Tests and policy pass?"}
     TESTB --> GATE
-    GATE -->|Có| RELEASE["Công bố artifact được duyệt"]
-    GATE -->|Không| FIX["Điều tra và sửa"]
+    GATE -->|Yes| RELEASE["Publish approved artifact"]
+    GATE -->|No| FIX["Investigate and fix"]
     FIX --> BUILD
 ```
 
-Nếu chưa có ARM64 runner native, có thể chạy smoke test ARM64 dưới emulation để **giảm rủi ro ban đầu**, nhưng phải ghi rõ kết quả là *emulated* và không gọi đó là kiểm thử trên hardware đích.
+If no native ARM64 runner exists yet, you can run ARM64 smoke tests under emulation for **early risk reduction**, yet explicitly mark results as *emulated* and never label them as target-hardware tests.
 
-## 3. Thiết kế ma trận kiểm thử theo cam kết hỗ trợ
+## 3. Designing a Test Matrix Matching Support Commitments
 
-Một dự án API chạy trên máy x86-64, ARM64 cloud và thiết bị ARMv7 có thể có ma trận:
+An API project running on x86-64 machines, ARM64 cloud instances, and ARMv7 devices might have this matrix:
 
-| Nền tảng | Môi trường kiểm thử | Mức tối thiểu | Kiểm thử bổ sung |
+| Platform | Test Environment | Minimum Scope | Additional Tests |
 | --- | --- | --- | --- |
-| `linux/amd64` | Runner Linux AMD64 native | Startup, HTTP, TLS, database, shutdown | Tải, CPU ISA cũ, resource limits |
-| `linux/arm64` | Runner Linux ARM64 native | Startup, HTTP, TLS, database, shutdown | Native libraries, benchmark, OOM |
-| `linux/arm/v7` | Thiết bị ARMv7 hoặc farm test tương ứng | Startup, filesystem, network, health | Variant/toolchain, memory và storage hạn chế |
-| `windows/amd64` nếu có yêu cầu | Windows runner có base/kernel phù hợp | Startup và tích hợp Windows | Isolation mode, `os.version`, filesystem/path |
+| `linux/amd64` | Native Linux AMD64 runner | Startup, HTTP, TLS, database, shutdown | Load, older CPU ISA, resource limits |
+| `linux/arm64` | Native Linux ARM64 runner | Startup, HTTP, TLS, database, shutdown | Native libraries, benchmarks, OOM |
+| `linux/arm/v7` | ARMv7 device or matching test farm | Startup, filesystem, network, health | Variant/toolchain, tight memory and storage |
+| `windows/amd64` if required | Windows runner with matching base/kernel | Startup and Windows integration | Isolation mode, `os.version`, filesystem/paths |
 
-Không tự đưa `windows/amd64` vào cam kết hỗ trợ chỉ vì Go/Rust hoặc Docker có khả năng build cho Windows. Windows containers cần image, Dockerfile và runtime tương thích; nhiều thao tác shell/mount/Linux-only không thể dùng nguyên.
+Do not add `windows/amd64` to your support commitments just because Go/Rust or Docker can build for Windows. Windows containers require compatible images, Dockerfiles, and runtimes; many shell/mount/Linux-only steps cannot be used verbatim.
 
-### Tập kiểm thử nên được phân tầng
+### Layered test suites
 
-1. **Static/artifact validation:** index/manifest đúng, OS/architecture/variant, digest, image config và dependency inventory.
-2. **Start-up smoke:** tiến trình chính chạy, không crash ngay, exit code/healthcheck phù hợp.
-3. **Functional:** API hoặc CLI trả kết quả đúng với input mẫu trên từng nền tảng.
-4. **Integration:** DNS, TLS, database/cache/message broker, volume, auth và service discovery.
-5. **Lifecycle/resilience:** signal dừng, restart, timeout, mất kết nối, cgroup limit và recovery.
-6. **Performance/resource:** latency, throughput, CPU/RAM, I/O và startup; đo ở hardware mục tiêu.
-7. **Security/supply chain:** vulnerability scan/SBOM theo từng image variant, chữ ký/provenance và policy.
-8. **Release validation:** image digest test trùng với digest sẽ triển khai.
+1. **Static/artifact validation:** valid index/manifests, OS/architecture/variant, digests, image config, and dependency inventory.
+2. **Startup smoke:** main process launches, does not crash immediately, valid exit code/healthcheck.
+3. **Functional:** API or CLI returns right results for sample inputs on each platform.
+4. **Integration:** DNS, TLS, database/cache/message broker, volumes, auth, and service discovery.
+5. **Lifecycle/resilience:** stop signals, restarts, timeouts, connection drops, cgroup limits, and recovery.
+6. **Performance/resource:** latency, throughput, CPU/RAM, I/O, and startup; measured on target hardware.
+7. **Security/supply chain:** vulnerability scans/SBOMs per image variant, signatures/provenance, and policies.
+8. **Release validation:** tested image digest matches the digest to be deployed.
 
-Các bước sâu như load test có thể chạy ở pipeline định kỳ hoặc trước release quan trọng; còn **smoke và functional tests trên tất cả platform được hỗ trợ** nên là điều kiện tối thiểu cho phát hành.
+Deep checks like load testing can run on a scheduled pipeline or before major releases; **smoke and functional tests on every supported platform** should be the minimum bar for releasing.
 
-## 4. Nhận diện nền tảng của builder, image và runtime
+## 4. Identifying the Platform of Builder, Image, and Runtime
 
-Trước khi tin một kết quả test, cần biết **đã test cái gì, ở đâu**.
+Before trusting a test result, know **what was tested, and where**.
 
-### Kiểm tra Engine và builder
+### Check Engine and builder
 
 ```bash
 docker context show
@@ -130,18 +130,18 @@ docker buildx ls
 docker buildx inspect --bootstrap
 ```
 
-Docker CLI trên laptop có thể đang kết nối Engine từ xa. Do đó architecture của terminal hoặc laptop không nhất thiết là architecture của máy chạy container.
+A Docker CLI on a laptop may be talking to a remote Engine. Thus the terminal or laptop's architecture is not necessarily the architecture of the machine running containers.
 
-Nếu Engine hỗ trợ:
+If the Engine supports it:
 
 ```bash
 docker version --format \
   'server_os={{.Server.Os}} server_arch={{.Server.Arch}}'
 ```
 
-`docker buildx ls` có thể báo các platforms builder hỗ trợ, nhưng danh sách đó **không xác nhận runner đang chạy native**. Khả năng emulation có thể khiến một builder AMD64 hỗ trợ build ARM64.
+`docker buildx ls` may list platforms the builder supports, yet that list **does not confirm the runner is native**. Emulation can allow an AMD64 builder to support building ARM64.
 
-### Kiểm tra image tại local Engine
+### Check image in local Engine
 
 ```bash
 docker image inspect --format \
@@ -149,74 +149,74 @@ docker image inspect --format \
   IMAGE
 ```
 
-Thay `IMAGE` bằng tag/digest thực tế. Image inspect thường cho biết image/platform mà Engine đang giữ, không phải luôn là danh sách toàn bộ manifest đa kiến trúc trên registry.
+Replace `IMAGE` with an actual tag/digest. Image inspect typically reports the image/platform the Engine holds, not always the full list of multi-architecture manifests on the registry.
 
-### Kiểm tra registry artifact
+### Check registry artifact
 
 ```bash
 docker buildx imagetools inspect \
   registry.example.com/team/api:1.0
 ```
 
-Công cụ đọc cấu trúc artifact trong registry; cần quyền truy cập và tham chiếu đúng. Một số index có descriptors attestation hoặc metadata khác với platform `unknown/unknown`; không tính chúng là biến thể ứng dụng có thể chạy.
+This tool reads artifact structure from the registry; requires access permissions and a valid reference. Some indexes include attestation descriptors or other metadata with platform `unknown/unknown`; do not count them as runnable application variants.
 
-### Kiểm tra môi trường chạy
+### Check runtime environment
 
-Với máy Linux, có thể quan sát host CPU bằng công cụ hệ thống như `uname -m`, `lscpu` và inventory CI. Nếu container có shell/công cụ:
+On Linux machines, observe host CPU via system tools like `uname -m`, `lscpu`, and CI inventory. If a container includes a shell/tools:
 
 ```bash
 docker run --rm IMAGE uname -m
 ```
 
-Tuy nhiên `uname` trong container hoặc dưới emulation **không đủ chứng minh native execution**. Cần biết phần cứng của host, cấu hình runner/Engine và có hay không cơ chế giả lập. Với image distroless hoặc `scratch` không có shell, không nên suy ra image lỗi chỉ vì lệnh `uname` không tồn tại.
+However, `uname` inside a container or under emulation **is insufficient proof of native execution**. You need the host hardware details, runner/Engine configuration, and whether emulation is active. For shell-less distroless or `scratch` images, do not assume the image is broken simply because `uname` is absent.
 
-**Ghi vào kết quả test:** runner ID/loại CPU, OS/kernel, Docker context, image digest, platform đã chọn, hình thức native/emulated, thời điểm và test suite version.
+**Record in test results:** runner ID/CPU model, OS/kernel, Docker context, image digest, selected platform, native/emulated mode, timestamp, and test suite version.
 
-## 5. Các lỗi chỉ xuất hiện khi chạy ở nền tảng đích
+## 5. Errors That Surface Only When Running on the Target Platform
 
-### 5.1. Sai binary hoặc entrypoint
+### 5.1. Wrong binary or entrypoint
 
-Một Dockerfile có thể build image ARM64 từ base ARM64 nhưng `COPY` nhầm binary được build sẵn cho AMD64. Image manifest vẫn có thể ghi `linux/arm64`; runtime ARM64 sẽ gặp `exec format error`.
+A Dockerfile may build an ARM64 image from an ARM64 base yet accidentally `COPY` a binary prebuilt for AMD64. The image manifest can still state `linux/arm64`; an ARM64 runtime will hit `exec format error`.
 
-Tương tự, script bị thiếu shebang hoặc có CRLF có thể tạo lỗi khi exec; cần kiểm tra cả **định dạng entrypoint** chứ không chỉ architecture.
+Similarly, a script missing a shebang or containing CRLF can trigger exec errors; inspect **entrypoint format** as well as architecture.
 
-### 5.2. CPU instruction ngoài mức tương thích
+### 5.2. Unsupported CPU instructions
 
-Binary `linux/amd64` được biên dịch với cờ yêu cầu AVX2/AVX-512 hoặc Go `GOAMD64` quá cao có thể chạy trên runner mới nhưng lỗi `Illegal instruction` trên host production cũ. OCI platform không thể hiện mọi chi tiết CPU feature.
+A `linux/amd64` binary compiled with flags requiring AVX2/AVX-512 or too high a Go `GOAMD64` level may run on new CI runners yet fail with `Illegal instruction` on older production hosts. OCI platforms do not encode every CPU feature detail.
 
-Kiểm thử ở **mức hardware thấp nhất được cam kết hỗ trợ**, hoặc lựa chọn baseline compiler tương thích và có runtime dispatch/fallback được kiểm thử.
+Test on **the lowest hardware tier committed to support**, or select a compatible compiler baseline with tested runtime dispatch/fallbacks.
 
-### 5.3. libc, native extension và dynamic loader
+### 5.3. libc, native extensions, and dynamic loaders
 
-Hai image cùng `linux/arm64` nhưng khác glibc/musl có thể khác khả năng tải native dependency. Một lỗi kiểu:
+Two images both tagged `linux/arm64` yet differing in glibc/musl can differ in loading native dependencies. An error such as:
 
 ```text
 exec /app/service: no such file or directory
 ```
 
-khi file thực sự có mặt có thể do thiếu **ELF interpreter/dynamic loader** hoặc shared library, không nhất thiết do thiếu file `/app/service`. Phân tích binary bằng `file`, `readelf`, `ldd` trong môi trường debug phù hợp; không giả định các công cụ đó có sẵn ở distroless/scratch.
+when the file actually exists can stem from a missing **ELF interpreter/dynamic loader** or shared library, not necessarily a missing `/app/service` file. Inspect binaries with `file`, `readelf`, and `ldd` in an appropriate debug environment; do not assume those tools exist in distroless/scratch.
 
-### 5.4. DNS, TLS, timezone và dữ liệu runtime
+### 5.4. DNS, TLS, timezones, and runtime data
 
-Image tối giản có thể thiếu CA bundle hoặc timezone data. Ứng dụng vẫn khởi động, endpoint `/healthz` trả `200` nhưng chỉ thất bại khi kết nối HTTPS hoặc thực hiện nghiệp vụ dùng múi giờ địa phương.
+Minimal images may lack a CA bundle or timezone data. The application starts, `/healthz` returns `200`, yet fails only when making outbound HTTPS calls or running local-timezone logic.
 
-Vì vậy **smoke chỉ là cửa kiểm đầu**, cần các integration tests trên môi trường gần với production.
+Therefore **smoke checks are only the first gate**; integration tests in near-production environments are essential.
 
-### 5.5. CPU, bộ nhớ, filesystem và kernel
+### 5.5. CPU, memory, filesystem, and kernel
 
-Một workload có hiệu năng tốt trên AMD64 nhưng tốn bộ nhớ hơn trên ARM64; một thiết bị ARMv7 có RAM hạn chế hoặc filesystem khác cloud host. Những khác biệt về syscall, seccomp, cgroups, file permissions và mount flags cũng có thể tạo lỗi riêng.
+A workload may perform well on AMD64 yet use more memory on ARM64; an ARMv7 device may have tight RAM or a different filesystem from cloud hosts. Differences in syscalls, seccomp, cgroups, file permissions, and mount flags can also cause platform-specific failures.
 
-Không suy ra giới hạn CPU/RAM từ độ lớn image hoặc architecture. Phải đo và kiểm thử với resource limits mà service thực sự dùng.
+Never infer CPU/RAM limits from image size or architecture. Measure and test under the actual resource limits the service will use.
 
-## 6. Thực hành: một ứng dụng Go, hai image và kiểm thử native
+## 6. Hands-On: One Go App, Two Images, and Native Testing
 
-Thực hành dùng Go standard library để giảm phụ thuộc bên ngoài. Dockerfile cross-compile trên build platform, sau đó tạo image Linux cho một hoặc nhiều architecture. Bài kiểm tra **lệnh smoke và HTTP endpoint**; chạy trên native hardware của từng platform mới là tiêu chí hoàn thành đầy đủ.
+This lab uses the Go standard library to minimize external dependencies. The Dockerfile cross-compiles on the build platform, producing Linux images for one or more architectures. The exercise checks **smoke commands and an HTTP endpoint**; running on native hardware of each platform is the full completion criterion.
 
-**Điều kiện:** Docker Engine hoặc Docker Desktop hỗ trợ Linux containers, Docker CLI có Buildx, quyền pull `golang:1.24-alpine`, quyền tạo image/container. Tạo một thư mục thực hành riêng tên `target-test-lab/`. Các tên image và container trong bài chỉ dành cho môi trường thử nghiệm.
+**Prerequisites:** Docker Engine or Docker Desktop supporting Linux containers, Docker CLI with Buildx, access to pull `golang:1.24-alpine`, and permission to create images/containers. Create a dedicated practice directory named `target-test-lab/`. Image and container names in the lab are for test environments only.
 
-### 6.1. Tạo các file
+### 6.1. Create the files
 
-Cấu trúc:
+Structure:
 
 ```text
 target-test-lab/
@@ -226,7 +226,7 @@ target-test-lab/
 └── marker.txt
 ```
 
-Nội dung `go.mod`:
+Contents of `go.mod`:
 
 ```go
 module example.com/target-test-lab
@@ -234,13 +234,13 @@ module example.com/target-test-lab
 go 1.24
 ```
 
-Nội dung `marker.txt`:
+Contents of `marker.txt`:
 
 ```text
 runtime-artifact-v1
 ```
 
-Nội dung `main.go`:
+Contents of `main.go`:
 
 ```go
 package main
@@ -305,14 +305,14 @@ func main() {
 }
 ```
 
-Chương trình có hai chế độ:
+The program has two modes:
 
-- `smoke`: kiểm tra OS/architecture mục tiêu được truyền vào và đọc một file thực tế trong image; trả mã thoát khác 0 nếu không đạt.
-- Mặc định: mở HTTP listener `:8080`, phục vụ `/healthz` để thử network/port nội bộ.
+- `smoke`: verifies the injected target OS/architecture and reads an actual file inside the image; exits non-zero on failure.
+- Default: opens HTTP listener `:8080`, serving `/healthz` to test internal networking/port binding.
 
-`runtime.GOARCH` xác minh kiến trúc **binary đang chạy**, nhưng **không chứng minh CPU host là native**: dưới emulation một binary ARM64 vẫn trả `arm64`. Đây là lý do cần kết hợp inventory phần cứng của runner.
+`runtime.GOARCH` verifies the architecture of **the running binary**, yet **does not prove the host CPU is native**: under emulation an ARM64 binary still returns `arm64`. That is why combining runner hardware inventory is required.
 
-### 6.2. Tạo Dockerfile cross-compilation
+### 6.2. Create the cross-compilation Dockerfile
 
 ```dockerfile
 # syntax=docker/dockerfile:1
@@ -339,13 +339,13 @@ EXPOSE 8080
 ENTRYPOINT ["/target-test"]
 ```
 
-- Stage `build` chạy compiler trên `BUILDPLATFORM`; `TARGETOS`/`TARGETARCH` là mục tiêu do BuildKit cung cấp và được khai báo trong stage để dùng trong `RUN`.
-- Stage `runtime` chọn target platform mặc định và dùng `scratch`, chỉ đưa vào binary và file marker.
-- Vì ví dụ chỉ dùng Go standard library, `CGO_ENABLED=0` tránh phụ thuộc libc động của target trong trường hợp minh họa.
-- `scratch` **không có shell, `curl`, package manager hoặc CA bundle** mặc định. Bài chỉ chạy HTTP nội bộ; nếu ứng dụng thực cần HTTPS outbound, timezone, fonts hoặc dynamic libraries, phải đóng gói đúng dữ liệu hoặc chọn runtime base phù hợp.
-- `USER` là UID/GID số; ví dụ không cần ghi file lúc runtime nên tránh yêu cầu cấp quyền ghi đặc biệt.
+- The `build` stage runs the compiler on `BUILDPLATFORM`; `TARGETOS`/`TARGETARCH` are targets supplied by BuildKit and declared in the stage for `RUN`.
+- The `runtime` stage picks the default target platform and uses `scratch`, including only the binary and marker file.
+- Because the example uses only the Go standard library, `CGO_ENABLED=0` avoids target dynamic libc dependencies in this illustration.
+- `scratch` **has no shell, `curl`, package manager, or CA bundle** by default. This exercise runs plain local HTTP; if a real application needs outbound HTTPS, timezones, fonts, or dynamic libraries, package the right data or pick an appropriate runtime base.
+- `USER` uses numeric UID/GID; the example does not write files at runtime, avoiding special write-permission setups.
 
-Tạo `.dockerignore` trong thư mục bài tập nếu có các tệp dư:
+Create `.dockerignore` in the exercise folder if extra files exist:
 
 ```dockerignore
 .git
@@ -356,9 +356,9 @@ Tạo `.dockerignore` trong thư mục bài tập nếu có các tệp dư:
 *.key
 ```
 
-### 6.3. Build một image tương ứng với runner native
+### 6.3. Build the image matching the native runner
 
-Trên runner **Linux AMD64 thực**, dùng:
+On a **real Linux AMD64** runner, run:
 
 ```bash
 docker buildx build \
@@ -367,7 +367,7 @@ docker buildx build \
   -t target-test:amd64 .
 ```
 
-Trên runner **Linux ARM64 thực**, dùng:
+On a **real Linux ARM64** runner, run:
 
 ```bash
 docker buildx build \
@@ -376,11 +376,11 @@ docker buildx build \
   -t target-test:arm64 .
 ```
 
-Mỗi lệnh chỉ build **một** platform và `--load` vào image store trong cấu hình hỗ trợ. Không cần chạy cả hai trên cùng máy. Nếu chỉ có máy AMD64, bạn có thể build ARM64 nhưng **không được coi việc build đó là kiểm thử native ARM64**.
+Each command builds **one** platform and `--load`s it into the image store where supported. You do not have to run both on the same machine. If you only have an AMD64 machine, you can build ARM64, yet **do not count that build as native ARM64 testing**.
 
-### 6.4. Smoke test trên đúng runner
+### 6.4. Smoke test on the matching runner
 
-Trên runner AMD64 native:
+On the native AMD64 runner:
 
 ```bash
 docker run --rm \
@@ -389,7 +389,7 @@ docker run --rm \
   target-test:amd64 smoke
 ```
 
-Trên runner ARM64 native:
+On the native ARM64 runner:
 
 ```bash
 docker run --rm \
@@ -398,7 +398,7 @@ docker run --rm \
   target-test:arm64 smoke
 ```
 
-Kết quả dự kiến, tương ứng:
+Expected output, respectively:
 
 ```text
 PASS os=linux arch=amd64 marker=runtime-artifact-v1
@@ -408,11 +408,11 @@ PASS os=linux arch=amd64 marker=runtime-artifact-v1
 PASS os=linux arch=arm64 marker=runtime-artifact-v1
 ```
 
-Nếu lệnh trả mã khác 0, pipeline phải coi là **FAIL**. Nếu lệnh trả 0 dưới QEMU trên máy không đúng architecture, ta chỉ có bằng chứng **emulated smoke pass**, chưa đạt native target test.
+If the command exits non-zero, the pipeline must treat it as **FAIL**. If it exits 0 under QEMU on a mismatched-architecture machine, you only have **emulated smoke pass** evidence, not a passing native target test.
 
-### 6.5. Kiểm tra HTTP ở runtime
+### 6.5. Verify HTTP at runtime
 
-Trên từng runner, chạy image phù hợp. Ví dụ trên AMD64:
+On each runner, run the matching image. For example, on AMD64:
 
 ```bash
 docker run -d \
@@ -422,27 +422,27 @@ docker run -d \
   target-test:amd64
 ```
 
-Trên ARM64 thay platform và tag thành `linux/arm64`, `target-test:arm64`. Sau đó, từ **host chạy Docker Engine**:
+On ARM64, substitute `linux/arm64` and `target-test:arm64`. Then, from the **host running Docker Engine**:
 
 ```bash
 curl --fail http://127.0.0.1:18080/healthz
 docker logs target-test-http
 ```
 
-Kết quả JSON dự kiến có `status=ok`, `os=linux` và `arch` khớp image. Vì ứng dụng có startup timing, một request ngay lập tức có thể gặp `connection refused`; trong kiểm thử tự động, hãy **retry có giới hạn** thay vì dùng một thời gian ngủ cố định.
+Expected JSON response has `status=ok`, `os=linux`, and `arch` matching the image. Because applications have startup timing, an immediate request may hit `connection refused`; in automated tests, use **bounded retries** rather than a fixed sleep.
 
-Port `-p 127.0.0.1:18080:8080` hướng tới loopback host tương ứng. Nếu Docker context trỏ tới daemon **từ xa**, `127.0.0.1` của laptop không tự truy cập được port trên máy chạy daemon. Nếu cổng 18080 đã dùng, chọn một cổng thử nghiệm khác.
+Port `-p 127.0.0.1:18080:8080` binds to the Engine host's loopback. If the Docker context points to a **remote** daemon, `127.0.0.1` on your laptop will not automatically reach the port on the daemon's machine. If port 18080 is in use, pick another test port.
 
-Dọn đúng container bài tập:
+Clean up only the exercise container:
 
 ```bash
 docker stop target-test-http
 docker rm target-test-http
 ```
 
-Các image vẫn còn cho tới khi được xóa theo chủ đích; không xóa tất cả image/container trên host dùng chung.
+The images remain until intentionally removed; never wipe all images/containers on a shared host.
 
-### 6.6. Kiểm tra đúng platform bằng metadata
+### 6.6. Verify platform via metadata
 
 ```bash
 docker image inspect --format \
@@ -450,85 +450,85 @@ docker image inspect --format \
   target-test:amd64
 ```
 
-Thay tag khi trên runner ARM64. Metadata là bằng chứng về **image được chọn**, còn smoke/HTTP là bằng chứng **ứng dụng chạy**. Nếu cần điều tra `exec format error`, phải kiểm tra thêm định dạng binary bằng công cụ ở môi trường debug phù hợp, bởi metadata image có thể không phản ánh binary bị `COPY` nhầm.
+Substitute the tag on the ARM64 runner. Metadata provides evidence of the **selected image**, while smoke/HTTP provides evidence of the **running application**. When diagnosing `exec format error`, also check binary format using tools in a suitable debug environment, because image metadata may not reflect an accidentally `COPY`ed wrong binary.
 
-## 7. Các bài kiểm thử bắt buộc ngoài smoke test
+## 7. Mandatory Tests Beyond Smoke Testing
 
-Một lệnh `smoke` trả `PASS` chưa đủ cho workload thực. Tùy đặc tính ứng dụng, hãy mở rộng kiểm thử theo các lớp sau.
+A `smoke` command returning `PASS` is not enough for real workloads. Depending on application characteristics, expand testing across these layers.
 
-### 7.1. Tích hợp network, DNS và TLS
+### 7.1. Network, DNS, and TLS integration
 
-Kiểm thử từ mỗi platform đích:
+Test from each target platform:
 
-- Resolve DNS tên service qua network namespace và hệ thống DNS được dùng tại staging.
-- Kết nối HTTPS tới endpoint được phép bằng CA trust store của **image runtime cuối**.
-- Kết nối tới database/message broker theo giao thức thật, xác thực đúng phương thức.
-- Xem timeout, IPv4/IPv6, proxy và certificate verification ở cấu hình tương đương production.
-- Thử request qua reverse proxy/load balancer nếu pipeline triển khai qua các thành phần đó.
+- Resolve service DNS names through the network namespaces and DNS setup used in staging.
+- Connect via HTTPS to authorized endpoints using the **final runtime image's** CA trust store.
+- Connect to databases/message brokers over real protocols with proper authentication methods.
+- Verify timeouts, IPv4/IPv6, proxies, and certificate verification under production-equivalent settings.
+- Send requests through reverse proxies/load balancers if the deployment passes through them.
 
-Ví dụ kiểm tra từ host hoặc container **đã có công cụ**:
+Example check from a host or container **with tools installed**:
 
 ```bash
 curl --fail --show-error https://example.com/healthz
 ```
 
-URL là ví dụ, không phải endpoint được bảo đảm tồn tại. Không gắn debug container vào network production hoặc dùng credential thực cho bài học khi chưa có chính sách cấp quyền.
+The URL is an example, not a guaranteed live endpoint. Do not attach debug containers to production networks or use real credentials in exercises without authorization policies.
 
-### 7.2. Filesystem, volume và UID/GID
+### 7.2. Filesystem, volumes, and UID/GID
 
-Một image chạy bằng UID 65532 có thể đọc file được `COPY` trong image, nhưng khi Compose bind mount một thư mục host, quyền UID/GID trên từng host có thể khác.
+An image running as UID 65532 can read files `COPY`ed into the image, yet when Compose bind-mounts a host directory, UID/GID ownership on each host may differ.
 
-Kiểm tra:
+Check:
 
-- Thư mục cấu hình hoặc dữ liệu có được mount đúng vị trí không?
-- User mặc định của container có quyền đọc/ghi thực sự không?
-- Nếu chạy `read_only: true`, các đường dẫn cần ghi có tmpfs/volume thích hợp không?
-- Filesystem có case sensitivity/permission semantics hoặc giới hạn I/O ảnh hưởng logic không?
-- Dữ liệu ghi ra volume có tương thích khi pod/container được chuyển sang node khác không?
+- Are config or data directories mounted at the right paths?
+- Does the container's default user actually have read/write permissions?
+- If running `read_only: true`, do writable paths have appropriate tmpfs/volumes?
+- Do filesystem case sensitivity, permission semantics, or I/O limits affect logic?
+- Is data written to a volume compatible if the pod/container moves to another node?
 
-Không đưa dữ liệu nghiệp vụ thay đổi thường xuyên vào writable layer mặc định rồi giả định nó tồn tại khi container bị tạo lại.
+Never store frequently changing business data in the default writable layer and assume it persists when the container is recreated.
 
-### 7.3. Lifecycle, tín hiệu và recovery
+### 7.3. Lifecycle, signals, and recovery
 
-Với mỗi platform, kiểm tra `SIGTERM`/`STOPSIGNAL`, shutdown grace period, tiến trình PID 1, xử lý kết nối đang mở, restart policy và lưu trạng thái sau restart. Một script shell có mặt ở image này nhưng không ở image khác có thể khiến entrypoint hoặc signal forwarding hành xử khác nhau.
+For each platform, test `SIGTERM`/`STOPSIGNAL`, shutdown grace periods, PID 1 handling, draining open connections, restart policies, and state persistence across restarts. A shell script present in one image but absent in another can make entrypoints or signal forwarding behave differently.
 
-`docker stop CONTAINER` có thể gửi stop signal rồi chờ một thời gian trước khi buộc dừng. Kiểm thử shutdown phải quan sát log, exit code và tính toàn vẹn của tác vụ đang xử lý, không chỉ thấy container biến mất.
+`docker stop CONTAINER` sends a stop signal and waits a grace period before force-killing. Shutdown tests must verify logs, exit codes, and integrity of in-flight work, not merely watch the container disappear.
 
-### 7.4. CPU, bộ nhớ và độ ổn định
+### 7.4. CPU, memory, and stability
 
-Trên ARM64 và AMD64, đo latency/throughput/CPU/RSS bằng cùng workload và giới hạn tài nguyên. Hardware khác nhau làm số đo thô khó so sánh; hãy ghi CPU model, core count, memory, kernel và mục tiêu SLA của **từng nhóm node**.
+On ARM64 and AMD64, measure latency/throughput/CPU/RSS using identical workloads and resource limits. Hardware differences make raw numbers hard to compare directly; record CPU model, core count, memory, kernel, and SLA targets for **each node group**.
 
-Cũng cần thử:
+Also test:
 
-- Memory pressure và OOM ở giới hạn cgroup dự kiến.
-- CPU throttling, thời gian startup/cold start.
-- I/O với volume/container filesystem thật.
-- Concurrency, timer, lock-free algorithm, races và những test có tính phụ thuộc scheduling.
+- Memory pressure and OOM at expected cgroup limits.
+- CPU throttling, startup/cold-start times.
+- I/O against real volumes/container filesystems.
+- Concurrency, timers, lock-free algorithms, race conditions, and scheduling-sensitive tests.
 
-Không lấy kết quả benchmark dưới QEMU làm đại diện cho hiệu năng native ARM64.
+Never use benchmark results collected under QEMU as representative of native ARM64 performance.
 
-## 8. Buildx đa nền tảng: tạo artifact rồi kiểm thử từng manifest
+## 8. Multi-Platform Buildx: Build Artifacts Then Test Each Manifest
 
-Một quy trình release nên tách rõ **build artifact**, **kiểm thử từng bản image** và **công bố tag đa nền tảng**.
+A release workflow should clearly separate **artifact building**, **testing each image build**, and **publishing the multi-platform tag**.
 
 ```mermaid
 flowchart TD
-    SRC["Commit + Dockerfile được duyệt"] --> BA["Build candidate AMD64"]
-    SRC --> BB["Build candidate ARM64"]
-    BA --> DA["Lưu digest manifest AMD64"]
-    BB --> DB["Lưu digest manifest ARM64"]
-    DA --> TA["Kiểm thử native AMD64 theo digest"]
-    DB --> TB["Kiểm thử native ARM64 theo digest"]
-    TA --> G{"Tất cả gates đạt?"}
+    SRC["Approved commit + Dockerfile"] --> BA["Build AMD64 candidate"]
+    SRC --> BB["Build ARM64 candidate"]
+    BA --> DA["Record AMD64 manifest digest"]
+    BB --> DB["Record ARM64 manifest digest"]
+    DA --> TA["Native AMD64 test by digest"]
+    DB --> TB["Native ARM64 test by digest"]
+    TA --> G{"All gates pass?"}
     TB --> G
-    G -->|Có| IDX["Tạo OCI index / manifest list"]
-    G -->|Không| FIX["Chặn phát hành và điều tra"]
-    IDX --> V["Inspect index, scan, ký và công bố release"]
+    G -->|Yes| IDX["Create OCI index / manifest list"]
+    G -->|No| FIX["Block release and investigate"]
+    IDX --> V["Inspect index, scan, sign, and publish release"]
 ```
 
-### 8.1. Tạo candidate image riêng từng platform
+### 8.1. Build separate per-platform candidate images
 
-Giả sử hai runner có quyền push tới registry thử nghiệm được phê duyệt. Trên AMD64:
+Suppose two runners have push permissions to an approved test registry. On AMD64:
 
 ```bash
 docker buildx build \
@@ -537,7 +537,7 @@ docker buildx build \
   -t registry.example.com/team/target-test:candidate-amd64 .
 ```
 
-Trên ARM64:
+On ARM64:
 
 ```bash
 docker buildx build \
@@ -546,13 +546,13 @@ docker buildx build \
   -t registry.example.com/team/target-test:candidate-arm64 .
 ```
 
-Registry `registry.example.com` là placeholder; phải dùng registry thật và credential phù hợp. Không push lên repository production nếu chưa được cấp quyền.
+`registry.example.com` is a placeholder; use a real registry and valid credentials. Never push to production repositories without authorization.
 
-**Quan trọng:** ngay sau khi push, ghi nhận **digest manifest của từng candidate**. Tag có thể bị trỏ lại; một hệ thống CI nghiêm túc nên lấy digest từ build output/registry rồi truyền digest đã xác minh sang job kiểm thử, thay vì chỉ truyền tag có thể đổi.
+**Important:** right after pushing, record **each candidate's manifest digest**. Tags can be repointed; a rigorous CI system extracts the digest from build output/registry and passes the verified digest to test jobs, rather than passing mutable tags.
 
-### 8.2. Runner đích chạy candidate theo digest
+### 8.2. Target runner tests candidate by digest
 
-Cú pháp mang tính mẫu:
+Template syntax:
 
 ```bash
 docker run --rm \
@@ -562,13 +562,13 @@ docker run --rm \
   smoke
 ```
 
-Giá trị `<manifest-digest-arm64>` là placeholder; cần thay bằng digest manifest thực do job build ghi nhận. Bài kiểm tra phải chạy trên **runner ARM64 native** và xác nhận hardware/Engine đúng môi trường. Trên AMD64, chạy manifest AMD64 tương ứng.
+`<manifest-digest-arm64>` is a placeholder; replace with the actual manifest digest recorded by the build job. The test must run on a **native ARM64 runner** with verified hardware/Engine environment. On AMD64, run the matching AMD64 manifest.
 
-Lợi ích kiểm thử theo digest: giảm nguy cơ CI đã test image A nhưng tag bị cập nhật sang image B trước khi deploy. Tuy nhiên digest chỉ xác định nội dung, **không tự chứng nhận artifact an toàn**; vẫn cần kiểm soát nguồn, chữ ký/provenance và chính sách.
+Benefit of digest-based testing: reduces the risk of CI testing image A while a tag updates to image B before deployment. However, a digest only identifies content—it **does not automatically certify an artifact is safe**; source controls, signatures/provenance, and policies are still required.
 
-### 8.3. Chỉ tạo multi-platform index sau khi test đạt
+### 8.3. Create the multi-platform index only after tests pass
 
-Sau khi cả hai candidate đã qua test, có thể dùng Buildx imagetools để tạo index:
+Once both candidates pass testing, use Buildx imagetools to create the index:
 
 ```bash
 docker buildx imagetools create \
@@ -577,26 +577,26 @@ docker buildx imagetools create \
   registry.example.com/team/target-test@sha256:<digest-arm64>
 ```
 
-Hai digest ở đây phải tham chiếu tới **hai manifest một nền tảng** được chấp thuận. Với hệ thống nhiều môi trường, CI có thể cần xử lý annotations/provenance và registry policy phù hợp. Không dùng nguyên placeholder để chạy.
+Both digests here must point to **approved single-platform manifests**. In multi-environment setups, CI may also need to handle annotations/provenance and matching registry policies. Never run placeholders verbatim.
 
-Kiểm tra:
+Inspect:
 
 ```bash
 docker buildx imagetools inspect \
   registry.example.com/team/target-test:1.0-rc
 ```
 
-Kết quả cần có đúng `linux/amd64` và `linux/arm64` (cùng các descriptor phụ trợ nếu công cụ build tạo ra). Nếu index không chứa đủ platform hoặc gắn sai digest, **không công bố release**.
+Output must show `linux/amd64` and `linux/arm64` (plus auxiliary descriptors if produced by the build tooling). If the index misses a platform or binds the wrong digest, **do not publish the release**.
 
-### 8.4. Kiểm thử cuối và phát hành
+### 8.4. Final verification and release
 
-Một số pipeline build trực tiếp cả hai platform, push index rồi test manifest theo digest. Cách đó cũng có thể phù hợp nếu **release tag chưa được quảng bá/triển khai cho người dùng** trước khi gates đạt. Điểm bắt buộc là artifact được test phải là artifact sẽ phát hành, có record digest, và việc promotion không thể âm thầm thay nội dung.
+Some pipelines build both platforms directly, push the index, and then test manifests by digest. That works too if **the release tag is not yet advertised/deployed to users** before gates pass. The strict rule is that the tested artifact must be the released artifact, digests must be recorded, and promotion cannot silently swap contents.
 
-Nên lưu lại index digest, từng manifest digest, kết quả test, platform runner, SBOM, scan/provenance/chữ ký và thời điểm phát hành. Khi cần rollback, dùng chính các digest này thay vì dựa hoàn toàn vào tag mutable.
+Record the index digest, each manifest digest, test results, runner platforms, SBOMs, scans/provenance/signatures, and release timestamp. For rollbacks, use these exact digests rather than relying solely on mutable tags.
 
-## 9. CI native runners và điều kiện chặn phát hành
+## 9. Native CI Runners and Release Gate Conditions
 
-Có nhiều cách orchestration CI. Ví dụ dưới đây minh họa một workflow GitHub Actions **cần hai nhóm self-hosted runners được cấp nhãn phù hợp và có Docker/Buildx**. Đây không phải workflow cắm vào mọi repository là chạy ngay; quyền truy cập runner, phiên bản action và chính sách bảo mật phải được cấu hình.
+There are many ways to orchestrate CI. The example below illustrates a GitHub Actions workflow **requiring two appropriately labeled self-hosted runner groups with Docker/Buildx**. This is not a drop-in workflow for every repository; runner access, action versions, and security policies must be configured properly.
 
 ```yaml
 name: Target platform smoke
@@ -650,82 +650,82 @@ jobs:
             target-test:ci smoke
 ```
 
-**Những điều workflow phải được bổ sung trước khi dùng trong production:**
+**Additions required before production use:**
 
-- Self-hosted runners cần được cấp nhãn theo **hardware và Engine thực tế**, không đơn thuần ghi `ARM64` vào tên mà host vẫn là x86 dùng QEMU.
-- Không cho code từ pull request không đáng tin chạy với credential/runners có đặc quyền truy cập production. Docker daemon là một bề mặt đặc quyền; dùng runner cô lập và policy an toàn.
-- Thêm kiểm thử integration, resource limits, timeout và artifact retention phù hợp.
-- Mẫu trên **chỉ build/test local trên từng runner**, chưa push hoặc kết hợp image index. Job phát hành riêng chỉ được chạy sau khi tất cả platform jobs đạt và kiểm thử artifact theo digest được đáp ứng.
-- Phiên bản các action và hỗ trợ runner có thể thay đổi; kiểm tra chính sách GitHub/CI thực tế.
+- Self-hosted runners must be labeled according to **actual hardware and Engine**, not merely given an `ARM64` label on an x86 host running QEMU.
+- Never run untrusted pull request code on runners or with credentials having privileged production access. The Docker daemon is a privileged surface; use isolated runners and secure policies.
+- Add integration tests, resource limits, timeouts, and proper artifact retention.
+- The sample above **only builds/tests locally on each runner**, without pushing or assembling an image index. A separate release job should run only after all platform jobs pass and digest-based artifact verification is satisfied.
+- Action versions and runner support can change; verify current GitHub/CI policies.
 
-Một nhánh không có ARM64 runner có thể chạy bước giả lập để phát hiện lỗi sớm, nhưng pipeline cần thể hiện trạng thái **“chưa đạt native ARM64 gate”** chứ không đánh đồng với test đã hoàn thành.
+A branch lacking an ARM64 runner might run an emulation step to catch bugs early, yet the pipeline must report **"native ARM64 gate not yet met"** rather than equating it with completed native testing.
 
-## 10. Làm thế nào biết test thực sự chạy trên nền tảng đích?
+## 10. How Do You Know Tests Actually Ran on the Target Platform?
 
-Có ba rủi ro thường gây **false confidence**:
+Three risks commonly create **false confidence**:
 
-1. **Platform được yêu cầu nhưng runtime giả lập:** `docker run --platform linux/arm64` trên máy AMD64 có QEMU vẫn có thể thành công.
-2. **Image được build mới nhưng test chạy tag cũ:** CI không cập nhật tag, image bị cache hoặc job ở Docker context khác.
-3. **Image vừa test khác image vừa push:** tag mutable đổi, nhiều job cùng ghi tag, hoặc build lại sau test với base/dependency mới.
+1. **Platform requested yet runtime emulated:** `docker run --platform linux/arm64` on an AMD64 machine with QEMU can still succeed.
+2. **New image built yet tests ran old tag:** CI failed to update the tag, hit a cached image, or ran against a different Docker context.
+3. **Tested image differs from pushed image:** mutable tag shifted, concurrent jobs pushed the same tag, or an image was rebuilt after testing with newer base/dependencies.
 
-### Bằng chứng tối thiểu cho một kết quả PASS
+### Minimum evidence for a PASS result
 
-| Bằng chứng | Cách thu thập | Mục đích |
+| Evidence | How to Collect | Purpose |
 | --- | --- | --- |
-| Hardware host và runner ID | Inventory CI, CPU model, `uname`/`lscpu` từ host | Phân biệt native với emulation |
-| Docker Engine/context | `docker context show`, `docker version` | Không test nhầm daemon từ xa |
-| Artifact digest | Build output/registry manifest, image inspect | Xác định image đã test |
-| Target platform | OCI index/manifest, `--platform` | Biết image OS/arch/variant được chọn |
-| Runtime result | Exit code, test output, HTTP response | Chứng minh hành vi ứng dụng |
-| Test configuration | CI commit, test suite, environment variables an toàn | Có thể tái hiện và so sánh |
-| Deployment reference | Manifest/index digest được rollout | Liên kết test với artifact phát hành |
+| Host hardware and runner ID | CI inventory, CPU model, `uname`/`lscpu` from host | Distinguish native from emulation |
+| Docker Engine/context | `docker context show`, `docker version` | Avoid accidentally testing a remote daemon |
+| Artifact digest | Build output/registry manifest, image inspect | Identify exact tested image |
+| Target platform | OCI index/manifest, `--platform` | Confirm selected image OS/arch/variant |
+| Runtime result | Exit code, test output, HTTP responses | Prove application behavior |
+| Test configuration | CI commit, test suite, safe environment variables | Enable reproduction and comparison |
+| Deployment reference | Rolled-out manifest/index digest | Tie test evidence to released artifact |
 
-Không nên chỉ dùng một string `runtime.GOARCH=arm64` hoặc `uname -m=aarch64` trong container để chứng nhận test native. Những thông tin đó có thể là góc nhìn của process đang chạy dưới emulation.
+Do not rely solely on `runtime.GOARCH=arm64` or `uname -m=aarch64` inside a container to certify native testing. Those values reflect the process's view, which may be running under emulation.
 
-### Artifact immutability và promotion
+### Artifact immutability and promotion
 
-Một quy trình tốt giữ nguyên digest sau khi test: tạo image, test theo digest, rồi **promote cùng nội dung** tới registry/tag phát hành nếu quy trình hỗ trợ. Nếu buộc build lại sau khi test, cần xem đó là **artifact mới** và kiểm thử/xác minh lại theo rủi ro thay đổi.
+A sound workflow keeps digests unchanged after testing: build the image, test by digest, and **promote the exact same content** to the release registry/tag where supported. If forced to rebuild after testing, treat it as a **new artifact** and re-test/re-verify proportional to change risk.
 
-Trong image đa nền tảng, cần ghi rõ digest của **index** và của **manifest mỗi platform**. Cùng một index digest có thể bao gồm nhiều manifest khác nhau; một platform PASS không tự chứng minh platform còn lại PASS.
+In multi-platform images, record digests for both the **index** and **each platform's manifest**. One index digest can encompass multiple distinct manifests; one platform passing PASS does not automatically prove the other passed.
 
-## 11. Các lỗi thường gặp và hướng xử lý
+## 11. Common Errors and Resolutions
 
-| Hiện tượng | Nguyên nhân có thể | Cách điều tra |
+| Symptom | Possible Cause | How to Investigate |
 | --- | --- | --- |
-| `docker buildx build` PASS nhưng container `exec format error` | Binary trong image sai architecture, entrypoint/shebang lỗi | Inspect manifest/config và phân tích binary |
-| `no matching manifest for linux/arm64` | Image tag thiếu manifest ARM64 | `imagetools inspect`, kiểm tra pipeline build/push |
-| `docker run --platform linux/arm64` PASS trên AMD64 | Runtime đang emulation | Xác nhận hardware runner, không ghi là native PASS |
-| ARM64 service crash do native dependency | ABI/glibc/musl hoặc shared library sai | Kiểm tra linker, package/wheel/driver theo ARM64 |
-| Ứng dụng lỗi `Illegal instruction` trên host cũ | Compiler yêu cầu ISA cao | Kiểm tra CPU features/flag, hạ baseline hoặc dispatch |
-| Startup PASS nhưng HTTPS thất bại | Thiếu CA/cấu hình TLS hoặc DNS | Tích hợp TLS thật trên image runtime cuối |
-| `docker image inspect` báo đúng ARM64 nhưng binary sai | Copy nhầm file hoặc builder không dùng `TARGETARCH` | Kiểm tra build stage, artifact và compiler |
-| Xây dựng chéo thành công nhưng Go binary dùng cgo lỗi | Toolchain/cross-libraries không phù hợp | Cấu hình cross compiler, test native, xem shared libraries |
-| Chạy trên một node, lỗi ở node khác cùng architecture | Kernel/cgroup/seccomp/CPU ISA/filesystem khác | So inventory và runtime policies |
-| HTTP health pass nhưng nghiệp vụ lỗi | Health endpoint quá nông | Thêm contract/integration tests |
-| ARM64 chậm dưới QEMU | Emulation tăng overhead | Đo trên native host hoặc dùng native builder |
-| CI kiểm thử tag nhưng deployment dùng image khác | Tag mutable, push/retag cạnh tranh | Test và deploy theo digest |
-| `--load` multi-platform thất bại | Image store/exporter không hỗ trợ multi-platform | `--push` tới registry hoặc dùng image store phù hợp |
-| Smoke script bị lỗi trong `scratch` | Không có shell/curl | Dùng binary self-test hoặc test từ host/sidecar |
-| Container không ghi được vào volume | UID/GID hoặc mount flags khác trên host đích | Kiểm tra quyền, user và cấu hình volume |
-| Container bị OOM chỉ trên thiết bị nhỏ | Resource budget và workload khác | Test cgroup limits, memory profile, telemetry |
-| Windows image có cùng arch vẫn không chạy | Windows OS/kernel version hoặc isolation mismatch | Kiểm tra `os.version`, base và host compatibility |
-| Test PASS trên image của `docker build` nhưng lỗi sau rebuild | Base tag/dependency thay đổi hoặc build không tái lập | Pin digest/lockfile, test artifact thực sự phát hành |
+| `docker buildx build` PASS yet container hits `exec format error` | Binary in image has wrong architecture, bad entrypoint/shebang | Inspect manifest/config and analyze binary |
+| `no matching manifest for linux/arm64` | Image tag lacks ARM64 manifest | `imagetools inspect`, inspect build/push pipeline |
+| `docker run --platform linux/arm64` PASS on AMD64 | Runtime is emulating | Verify runner hardware; do not record as native PASS |
+| ARM64 service crashes due to native dependency | Wrong ABI/glibc/musl or shared library | Inspect linker, ARM64 packages/wheels/drivers |
+| App hits `Illegal instruction` on older host | Compiler targeted higher ISA | Check CPU flags/compiler flags, lower baseline or dispatch |
+| Startup PASS yet HTTPS fails | Missing CA/TLS config or DNS | Test real TLS inside the final runtime image |
+| `docker image inspect` reports ARM64 yet binary is wrong | Copied wrong file or builder omitted `TARGETARCH` | Check build stage, artifacts, and compiler |
+| Cross-build succeeds yet Go cgo binary fails | Incompatible toolchain/cross-libraries | Configure cross-compiler, test natively, check shared libraries |
+| Works on one node, fails on another of same architecture | Different kernel/cgroup/seccomp/CPU ISA/filesystem | Compare inventory and runtime policies |
+| HTTP health passes yet business logic fails | Health endpoint is too shallow | Add contract/integration tests |
+| ARM64 is slow under QEMU | Emulation adds overhead | Measure on native host or use native builders |
+| CI tests tag yet deployment pulls another image | Mutable tag, competing push/retag | Test and deploy by digest |
+| Multi-platform `--load` fails | Image store/exporter lacks multi-platform support | `--push` to registry or use a supporting image store |
+| Smoke script fails in `scratch` | No shell/curl present | Use binary self-test or test from host/sidecar |
+| Container cannot write to volume | Different UID/GID or mount flags on target host | Check permissions, user, and volume configuration |
+| Container gets OOM-killed only on smaller devices | Different resource budgets and workloads | Test cgroup limits, memory profiles, telemetry |
+| Windows image with matching arch still fails | Windows OS/kernel version or isolation mismatch | Check `os.version`, base, and host compatibility |
+| Test PASSes on `docker build` image yet fails after rebuild | Base tag/dependencies shifted or non-reproducible build | Pin digests/lockfiles, test exact released artifact |
 
-### Điều tra lỗi theo thứ tự
+### Ordered error investigation
 
-1. **Xác nhận host/Engine:** OS, architecture, CPU features, native hay emulated.
-2. **Xác nhận tham chiếu:** tag/digest đang trỏ index và manifest nào?
-3. **Xác nhận image:** OS, architecture, variant, image ID và binary thực tế.
-4. **Đọc log và exit code:** lỗi loader, quyền, signal, DNS/TLS hay OOM?
-5. **Thu hẹp lỗi:** smoke trong container, test network từ host, native dependency và resource budget.
-6. **Sửa nguyên nhân:** Dockerfile, build args, base, dependency, platform selection hoặc cấu hình runtime.
-7. **Tạo artifact mới và chạy lại gates:** không tái sử dụng nhãn PASS của artifact cũ.
+1. **Confirm host/Engine:** OS, architecture, CPU features, native vs. emulated.
+2. **Confirm reference:** Which index and manifest does the tag/digest point to?
+3. **Confirm image:** OS, architecture, variant, image ID, and actual binary.
+4. **Read logs and exit code:** loader, permissions, signals, DNS/TLS, or OOM?
+5. **Isolate the failure:** container smoke test, host-to-container network test, native dependencies, and resource budget.
+6. **Fix the root cause:** Dockerfile, build args, base, dependencies, platform selection, or runtime configuration.
+7. **Produce a new artifact and rerun gates:** never reuse a PASS label from an old artifact.
 
-Không dùng lệnh `docker system prune -a` hay xóa hàng loạt container để “chữa” một lỗi sai platform. Điều đó có thể phá dữ liệu/cache của các workload khác mà không giải quyết nguyên nhân.
+Do not run `docker system prune -a` or mass-delete containers to "fix" a wrong-platform error. That can destroy data/caches for other workloads without solving the root cause.
 
-## 12. Kết hợp Docker Compose trong kiểm thử nền tảng đích
+## 12. Combining Docker Compose in Target Platform Testing
 
-Compose giúp dựng nhiều service cùng network và volume, nhưng không tự chứng minh hỗ trợ đa nền tảng. Ví dụ một service API:
+Compose spins up multiple services with shared networks and volumes, yet does not by itself prove multi-platform support. Example API service:
 
 ```yaml
 services:
@@ -740,75 +740,75 @@ services:
     mem_limit: 256m
 ```
 
-Ví dụ chỉ mang tính minh họa; image `api:1.0` phải tồn tại và chạy được khi dùng root filesystem read-only, cổng 8080 và memory limit tương ứng. Trên runner AMD64 có QEMU, cấu hình `platform: linux/arm64` **không biến máy thành ARM64 native**.
+This example is illustrative; `api:1.0` must exist and run cleanly with a read-only root filesystem, port 8080, and that memory limit. On an AMD64 runner with QEMU, setting `platform: linux/arm64` **does not turn the machine into native ARM64**.
 
-Khi kiểm thử Compose:
+When testing with Compose:
 
-- Chạy trên host của platform mục tiêu và xác minh image digest được chọn.
-- Dùng cùng network, DNS, volume, UID/GID và resource policies có liên quan đến production.
-- Kết hợp healthchecks, integration tests và quan sát logs.
-- Khi đổi `platform`, image hoặc cấu hình, dùng quy trình recreate phù hợp; `docker compose restart` không tự tạo container với cấu hình mới.
-- Tránh `docker compose down -v` trong môi trường dùng dữ liệu quan trọng; đây là lệnh có thể xóa volume được quản lý bởi project.
+- Run on a host of the target platform and verify the selected image digest.
+- Use production-relevant networks, DNS, volumes, UID/GID, and resource policies.
+- Combine healthchecks, integration tests, and log inspection.
+- When changing `platform`, image, or configuration, use an appropriate recreate workflow; `docker compose restart` does not recreate containers with new settings.
+- Avoid `docker compose down -v` in environments holding important data; it removes project-managed volumes.
 
-Compose `services.*.platform` chỉ định mục tiêu **runtime**. Nếu service có `build.platforms`, đó là mục tiêu **build**; hai cấu hình phải phù hợp. Không lấy kết quả `docker compose build` thành công làm thay thế kiểm thử trên host của từng platform.
+Compose `services.*.platform` specifies the **runtime** target. If the service also defines `build.platforms`, that is the **build** target; both configurations must align. Never treat a passing `docker compose build` as a replacement for testing on each platform's host.
 
-## 13. An toàn và bảo mật khi chạy ma trận kiểm thử
+## 13. Safety and Security When Running a Test Matrix
 
-Kiểm thử trên nhiều loại runner tăng số môi trường có quyền truy cập image và dependency. Vì vậy:
+Testing across multiple runner types increases the number of environments with access to images and dependencies. Therefore:
 
-- Dùng runner cô lập, quản lý quyền Docker daemon và không đưa credential production vào job của PR không đáng tin.
-- Cấp quyền registry theo nguyên tắc tối thiểu; job test cần read image, job release riêng có quyền push/promote.
-- Dùng BuildKit secrets cho build-time credentials, không lưu vào Dockerfile `ARG`, image `ENV`, layer hoặc log.
-- Pin base image/dependencies, ghi SBOM/provenance theo artifact và platform.
-- Quét từng image variant, vì package và native libs của AMD64/ARM64 có thể khác.
-- Không coi một chữ ký trên tag là đủ; xác minh chữ ký/attestation theo digest và chính sách nguồn tin cậy.
-- Không công khai thông tin môi trường nội bộ qua test HTTP endpoint; ví dụ `/healthz` trong bài thực hành chỉ nên dùng ở mạng thử nghiệm.
-- Dọn đúng container, image, cache và dữ liệu test của job; tránh để nhiều jobs cùng sửa/xóa tài nguyên trên một host chia sẻ.
-- Đảm bảo test fail thực sự trả mã thoát khác 0; không sử dụng `|| true` để vô tình biến test lỗi thành PASS.
+- Use isolated runners, control Docker daemon access, and never expose production credentials to untrusted PR jobs.
+- Grant registry permissions using least privilege; test jobs need image read access, while a separate release job holds push/promote permissions.
+- Use BuildKit secrets for build-time credentials; never store them in Dockerfile `ARG`, image `ENV`, layers, or logs.
+- Pin base images/dependencies and record SBOMs/provenance per artifact and platform.
+- Scan every image variant, because packages and native libs can differ between AMD64 and ARM64.
+- Never treat a tag signature alone as sufficient; verify signatures/attestations by digest and trust policy.
+- Do not expose internal environment details through test HTTP endpoints; for example, `/healthz` in the lab should only be used on test networks.
+- Clean up only the job's own containers, images, caches, and test data; prevent concurrent jobs from modifying/deleting shared-host resources.
+- Ensure failing tests genuinely exit non-zero; never use `|| true` where it silently turns a failing check into PASS.
 
-**Cache BuildKit không phải bằng chứng kiểm thử.** Rebuild nhanh nhờ cache vẫn cần chạy test trên image cuối và platform đích.
+**BuildKit cache is not test evidence.** Fast cached rebuilds still require running tests on the final image and target platform.
 
-## 14. Checklist release đa nền tảng có kiểm chứng
+## 14. Verified Multi-Platform Release Checklist
 
-| Điều kiện | Cách chứng minh |
+| Condition | How to Prove |
 | --- | --- |
-| Danh sách platform được hỗ trợ rõ ràng | Release requirements và hardware inventory |
-| Buildx xuất đúng manifest/index | `docker buildx imagetools inspect` |
-| Binary và native libraries đúng platform | Smoke/loader checks và test runtime |
-| Test native thực sự chạy trên host phù hợp | Runner hardware record + Docker Engine context |
-| Emulation được ghi riêng, không thay native gate | Báo cáo CI phân loại test mode |
-| Các platform vượt qua functional tests | Exit code, logs, HTTP/CLI assertions |
-| DNS/TLS, database, volume và user đã kiểm thử | Integration test theo mô hình triển khai |
-| Signal/shutdown/restart/resource limits đạt | Lifecycle test và telemetry |
-| Performance đạt ngưỡng trên từng nhóm hardware | Benchmark với SLA và cgroup tương đương |
-| CVE/SBOM/provenance/chữ ký đủ theo policy | Evidence gắn với từng digest |
-| Artifact được test trùng artifact deploy | Manifest digest và index digest recorded |
-| Chỉ publish/promote khi tất cả platform gates đạt | CI branch protection/release approval |
-| Có kế hoạch rollback và điều tra theo platform | Runbook, release record, observability |
+| Explicit list of supported platforms | Release requirements and hardware inventory |
+| Buildx exports matching manifests/index | `docker buildx imagetools inspect` |
+| Right-platform binaries and native libraries | Smoke/loader checks and runtime tests |
+| Native tests genuinely ran on matching hosts | Runner hardware record + Docker Engine context |
+| Emulation recorded separately, never replaces native gate | CI report classifying test mode |
+| Platforms pass functional tests | Exit codes, logs, HTTP/CLI assertions |
+| DNS/TLS, database, volumes, and user tested | Integration tests matching deployment model |
+| Signals/shutdown/restart/resource limits pass | Lifecycle tests and telemetry |
+| Performance meets thresholds per hardware group | Benchmarks with matching SLAs and cgroups |
+| CVE/SBOM/provenance/signatures satisfy policy | Evidence tied to each digest |
+| Tested artifact matches deployed artifact | Manifest digests and index digest recorded |
+| Publish/promote only when all platform gates pass | CI branch protection / release approval |
+| Per-platform rollback and investigation plan exists | Runbooks, release records, observability |
 
-**Quy tắc chốt:** Nếu ứng dụng được tuyên bố hỗ trợ cả AMD64 và ARM64, một pipeline chỉ có AMD64 PASS thì trạng thái đúng là **“chưa xác minh đủ”**, không phải “multi-platform đã được kiểm thử”.
+**Golden rule:** If an application claims support for both AMD64 and ARM64, a pipeline with only AMD64 PASS has the status **"not yet fully verified"**, not "multi-platform tested."
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-Check Questions
 
-1. `docker buildx build --platform linux/amd64,linux/arm64` thành công chứng minh được những gì, chưa chứng minh được những gì?
-2. Tại sao có đủ manifest trong OCI image index vẫn chưa bảo đảm binary ARM64 chạy đúng?
-3. Native execution khác emulation và cross-compilation ở đâu?
-4. `docker run --platform linux/arm64` có phải bằng chứng máy chạy container dùng CPU ARM64 thật không?
-5. Vì sao phải kiểm tra CPU ISA ngoài chuỗi `linux/amd64`?
-6. Khi file binary tồn tại nhưng lỗi `no such file or directory`, cần kiểm tra những thành phần nào?
-7. Vì sao image `scratch` vẫn có thể được smoke test dù không có shell?
-8. Smoke test trả 0 có đủ chứng minh database/TLS/DNS hoạt động không?
-9. Những điều kiện filesystem/volume/UID cần test khi triển khai sang host khác?
-10. Vì sao resource limits và performance cần được đo riêng cho từng kiến trúc/hardware?
-11. Làm thế nào thiết kế một ma trận hỗ trợ gồm AMD64, ARM64 và ARMv7?
-12. `runtime.GOARCH` trong Go chứng minh binary architecture hay native hardware?
-13. Vì sao nên gắn kết quả test với manifest digest thay vì chỉ với mutable tag?
-14. Image index digest và manifest digest theo platform khác nhau thế nào?
-15. Khi test xong rồi build lại trước khi publish, rủi ro gì xuất hiện?
-16. Multi-platform index nên được tạo hoặc quảng bá ở giai đoạn nào của release gate?
-17. Trong CI, tại sao không nên cấp quyền ghi registry production cho job chạy mã PR không tin cậy?
-18. Compose `platform` chỉ định điều gì và vì sao không thay thế native runner?
-19. Một ứng dụng PASS trên ARM64 QEMU nhưng chưa được test trên ARM64 native: nên báo trạng thái thế nào?
-20. Những bằng chứng tối thiểu cần lưu để điều tra một lỗi chỉ xảy ra trên một platform sau khi phát hành?
+1. What does a successful `docker buildx build --platform linux/amd64,linux/arm64` prove, and what does it leave unproven?
+2. Why does having all manifests in an OCI image index still not guarantee an ARM64 binary runs properly?
+3. How does native execution differ from emulation and cross-compilation?
+4. Is `docker run --platform linux/arm64` proof that the container host uses a real ARM64 CPU?
+5. Why must CPU ISA be checked beyond the `linux/amd64` string?
+6. When a binary file exists yet fails with `no such file or directory`, which components should you inspect?
+7. Why can a `scratch` image still be smoke-tested even without a shell?
+8. Does a smoke test returning 0 suffice to prove database/TLS/DNS work?
+9. Which filesystem/volume/UID conditions need testing when deploying to a different host?
+10. Why should resource limits and performance be measured separately per architecture/hardware?
+11. How do you design a support matrix covering AMD64, ARM64, and ARMv7?
+12. Does Go's `runtime.GOARCH` prove binary architecture or native hardware?
+13. Why should test results be tied to manifest digests rather than only mutable tags?
+14. How do an image index digest and per-platform manifest digests differ?
+15. What risk arises if you test first and then rebuild right before publishing?
+16. At which stage of a release gate should the multi-platform index be created or promoted?
+17. In CI, why must production registry write permissions not be granted to jobs running untrusted PR code?
+18. What does Compose `platform` specify, and why does it not replace native runners?
+19. An application PASSes on ARM64 QEMU yet has not been tested on native ARM64: how should its status be reported?
+20. What minimum evidence should be recorded to investigate an incident occurring on only one platform post-release?
 
-**Ghi nhớ:** **Build thành công là điều kiện cần, không phải bằng chứng đủ** cho tính tương thích đa nền tảng. Với mỗi OS/architecture/variant được cam kết hỗ trợ, cần xác nhận **manifest và binary đúng**, chạy **smoke, functional, integration và lifecycle tests** trên **nền tảng đích thực sự**; đánh giá hiệu năng và tài nguyên trên hardware tương ứng. Emulation giúp kiểm tra sớm nhưng không thay thế native test. Hãy liên kết mọi kết quả với **image digest** và chỉ công bố/promote release sau khi các platform gates và chính sách bảo mật đều đạt.
+**Key takeaway:** **A successful build is a necessary condition, not sufficient proof** of multi-platform compatibility. For each committed OS/architecture/variant, confirm **manifests and binaries match**, execute **smoke, functional, integration, and lifecycle tests** on **real target platforms**, and evaluate performance and resources on matching hardware. Emulation helps test early yet does not replace native tests. Tie every result to **image digests**, and publish/promote a release only after all platform gates and security policies pass.

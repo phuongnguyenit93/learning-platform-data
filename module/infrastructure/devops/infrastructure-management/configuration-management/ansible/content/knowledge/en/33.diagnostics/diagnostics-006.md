@@ -1,159 +1,159 @@
-# Tìm nguồn ghi đè biến và đọc giá trị hiệu lực
+# Finding Variable Override Sources and Reading Effective Values
 
-Trong Ansible, cùng một biến có thể xuất hiện ở `group_vars`, `host_vars`, inventory động, `vars` của play, role defaults, role vars, file nạp bằng `include_vars`, kết quả `set_fact` và tham số `--extra-vars`. Khi playbook sử dụng một giá trị khác điều người vận hành mong đợi, lỗi đôi khi không nằm ở module hay Jinja2: **Ansible đã chọn một định nghĩa khác của chính biến đó**.
+In Ansible, the same variable can appear in `group_vars`, `host_vars`, dynamic inventory, play `vars`, role defaults, role vars, files loaded via `include_vars`, `set_fact` results, and `--extra-vars` flags. When a playbook uses a value different from what an operator expects, the bug sometimes lies neither in the module nor in Jinja2: **Ansible selected a different definition of that same variable**.
 
-Ví dụ bạn sửa `app_port: 8080` thành `8081` trong `group_vars/web.yml` nhưng template vẫn ghi cổng `9090`. Nếu một `host_vars`, `set_fact` hoặc extra var ghi đè `app_port`, sửa đi sửa lại file nhóm sẽ không có tác dụng. Chẩn đoán đúng đòi hỏi trả lời hai câu hỏi riêng biệt: **giá trị hiệu lực là gì tại task/host đang xét?** và **định nghĩa có độ ưu tiên cao nhất nào đã tạo ra giá trị đó?**
+For example, you update `app_port: 8080` to `8081` in `group_vars/web.yml`, yet the template still renders port `9090`. If a `host_vars` entry, `set_fact`, or extra var overrides `app_port`, repeatedly editing the group file will have no effect. Proper diagnosis requires answering two separate questions: **what is the effective value at the task and host in question?** and **which highest-precedence definition produced that value?**
 
-Bài thuộc chương **Chẩn đoán** của lộ trình quản lý cấu hình hạ tầng bằng Ansible. Kiến thức này liên kết inventory, kết nối SSH/WinRM, playbook, module, Jinja2, roles, collections, Ansible Vault và kiểm tra thay đổi trước khi chạy nhiều máy nhất quán. Các ví dụ thực hành chỉ quan sát biến trên máy điều khiển, không cần kết nối hoặc thay đổi máy production.
+This lesson belongs to the **Diagnostics** chapter of the Ansible infrastructure configuration management path. It ties together inventory, SSH/WinRM connections, playbooks, modules, Jinja2, roles, collections, Ansible Vault, and pre-run change verification for consistent multi-host operations. The hands-on examples only inspect variables on the control machine without connecting to or altering production hosts.
 
-> **Nguyên tắc:** Ansible có thể cho bạn xem **giá trị đang có**, nhưng thông thường không tự trả kèm một trường “file đã thắng” cho từng biến. Muốn xác định nguồn ghi đè, cần kết hợp mô hình precedence, inventory hiệu lực, vị trí task, thứ tự thực thi và việc dò tìm các định nghĩa.
+> **Principle:** Ansible can show you **the active value**, yet normally does not attach a "winning source file" field to every variable. Identifying an override source requires combining the precedence model, effective inventory, task location, execution order, and searching across definitions.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **config setting**, **command-line option**, **playbook keyword** và **Ansible variable**.
-- Đọc thứ tự ưu tiên biến từ `role/defaults/main.yml` đến `--extra-vars`.
-- Hiểu cách Ansible gộp `all`, nhóm cha/con, nhóm ngang cấp và biến của host.
-- Dùng `ansible-inventory --graph`, `--host` và `--list` để kiểm tra lớp inventory.
-- Đọc giá trị hiệu lực tại task bằng `ansible.builtin.debug` và kiểm tra bằng `ansible.builtin.assert`.
-- Truy nguyên các nguồn `vars_files`, `role/vars`, `include_vars`, `set_fact`, `register` và extra vars.
-- Giải thích vì sao `ansible_user` có thể vượt lên `remote_user` hoặc tham số `-u`.
-- Nhận diện hiệu ứng của dictionary replacement, Jinja2 templating, fact caching và biến theo từng host.
-- Chẩn đoán an toàn, không in mật khẩu Vault, token hoặc các giá trị nhạy cảm ra log.
+- Distinguish **config settings**, **command-line options**, **playbook keywords**, and **Ansible variables**.
+- Trace variable precedence from `role/defaults/main.yml` up to `--extra-vars`.
+- Understand how Ansible merges `all`, parent/child groups, sibling groups, and host variables.
+- Use `ansible-inventory --graph`, `--host`, and `--list` to inspect the inventory layer.
+- Inspect effective values at a task with `ansible.builtin.debug` and validate them with `ansible.builtin.assert`.
+- Trace sources across `vars_files`, `role/vars`, `include_vars`, `set_fact`, `register`, and extra vars.
+- Explain why `ansible_user` can take precedence over `remote_user` or `-u`.
+- Recognize the effects of dictionary replacement, Jinja2 templating, fact caching, and per-host variables.
+- Diagnose safely without printing Vault passwords, tokens, or sensitive values to logs.
 
-## 2. Bắt đầu từ triệu chứng, đừng chỉnh biến vội
+## 2. Start from Symptoms, Don't Edit Variables Blindly
 
-Lỗi liên quan tới biến thường xuất hiện dưới nhiều dạng:
+Variable-related issues appear in many forms:
 
-| Triệu chứng | Có thể đang xảy ra |
+| Symptom | What May Be Happening |
 | --- | --- |
-| Sửa `group_vars` nhưng giá trị không đổi | Host var, play var, role var, `set_fact` hoặc `-e` đang ưu tiên hơn |
-| Hai host cùng nhóm nhận hai giá trị khác nhau | Một host có `host_vars` riêng, thuộc nhóm khác hoặc có fact khác |
-| `ansible-inventory --host` in 8083 nhưng task thấy 8084 | `--host` chỉ phản ánh lớp inventory, play var có thể ghi đè |
-| Biến đúng ở đầu play nhưng khác ở cuối play | `include_vars`, `set_fact`, `register` hoặc task có phạm vi biến riêng |
-| `ansible_user` khác giá trị `-u` | Connection variable có thể ghi đè tùy chọn CLI |
-| Một dictionary mất vài khóa sau khi thêm host var | Mặc định Ansible **thay thế cả dictionary** thay vì deep merge |
-| Lỗi `'app_port' is undefined` | Biến không ở scope hiện tại, chưa được load hoặc task đặt biến đã bị skip |
-| Một host trong CI có giá trị khác laptop | Inventory, `ansible.cfg`, extra vars, môi trường và thứ tự nguồn nạp khác |
-| Trong role biến trùng tên được đọc khác ngoài role | `role vars`, role parameters và phạm vi role |
-| Sau chạy lại thấy giá trị cũ dù YAML đã sửa | Fact cache, inventory plugin cache, runtime khác hoặc job dùng revision cũ |
+| Edited `group_vars`, yet value unchanged | Host var, play var, role var, `set_fact`, or `-e` has higher precedence |
+| Two hosts in the same group receive different values | One host has its own `host_vars`, belongs to another group, or has different facts |
+| `ansible-inventory --host` prints `8083`, yet task sees `8084` | `--host` reflects only the inventory layer; play vars can override it |
+| Variable is right at start of play, different at end | `include_vars`, `set_fact`, `register`, or task-scoped vars changed it |
+| `ansible_user` differs from `-u` flag | Connection variable can override the CLI option |
+| Dictionary loses keys after adding a host var | By default Ansible **replaces the entire dictionary** rather than deep merging |
+| `'app_port' is undefined` | Variable not in current scope, not loaded yet, or setting task was skipped |
+| Host in CI gets a different value than on laptop | Inventory, `ansible.cfg`, extra vars, environment, and load order differ |
+| Inside a role, same-named var reads differently than outside | `role vars`, role parameters, and role scoping |
+| Re-run still sees old value despite edited YAML | Fact cache, inventory plugin cache, different runtime, or job using older revision |
 
-**Trước khi bắt đầu**, ghi lại **hostname**, **nhóm inventory**, **tên play**, **task bị ảnh hưởng**, **tên biến**, **giá trị mong đợi**, **giá trị thực tế**, **lệnh hoặc AWX Job ID**, và **phiên bản mã nguồn**. Nếu chỉ biết “biến bị sai” mà không biết *đúng ở task nào*, bạn dễ điều tra nhầm một lớp khác.
+**Before starting**, record **hostname**, **inventory group**, **play name**, **affected task**, **variable name**, **expected value**, **actual value**, **command or AWX Job ID**, and **source code revision**. Knowing only "the variable is wrong" without knowing *at which exact task* easily leads you to investigate the wrong layer.
 
-## 3. Mô hình ưu tiên tổng quát: không phải mọi thứ đều là biến
+## 3. General Precedence Model: Not Everything Is a Variable
 
-Tài liệu Ansible phân biệt các nhóm nguồn cấu hình theo độ ưu tiên, từ thấp đến cao:
+Ansible documentation distinguishes configuration source groups in precedence order from lowest to highest:
 
 ```text
 Configuration settings
-    < Command-line options (ví dụ -u, -b)
-    < Playbook keywords (ví dụ remote_user, become)
-    < Variables (ví dụ ansible_user, ansible_become_user)
-    < Direct assignment trong phạm vi được hỗ trợ
+    < Command-line options (e.g., -u, -b)
+    < Playbook keywords (e.g., remote_user, become)
+    < Variables (e.g., ansible_user, ansible_become_user)
+    < Direct assignment in supported scopes
 ```
 
-Ở đây dấu `<` nghĩa là nguồn bên phải có thể ghi đè nguồn bên trái khi chúng điều khiển **cùng một hành vi**. Mục `Direct assignment` là nhóm đặc thù trong tài liệu precedence, chẳng hạn đối số truyền trực tiếp cho một plugin/module; **không nên diễn giải rằng một biến tùy ý có thể ghi đè mọi đối số module đã truyền một cách trực tiếp**.
+Here `<` means a source on the right can override a source on the left when both control **the same behavior**. `Direct assignment` is a specific category in the precedence docs, such as arguments passed directly to a plugin/module; **do not interpret it to mean an arbitrary variable can override every module argument passed directly**.
 
-Ví dụ:
+Example:
 
 ```yaml
-- name: Ví dụ về playbook keyword
+- name: Example of a playbook keyword
   hosts: web
   remote_user: operator
   tasks:
-    - name: Kiểm tra kết nối
+    - name: Check connectivity
       ansible.builtin.ping:
 ```
 
-Nếu inventory có `ansible_user: deployment_bot` cho một host, **connection variable `ansible_user` thường ưu tiên hơn keyword `remote_user`**, dù keyword nằm ngay trong playbook. Điều này cũng giải thích vì sao `ansible-playbook -u operator ...` không phải cách chắc chắn ghi đè `ansible_user` từ inventory; nếu được phép, một extra var `-e '{"ansible_user":"operator"}'` có độ ưu tiên của extra vars.
+If inventory defines `ansible_user: deployment_bot` for a host, **the connection variable `ansible_user` generally takes precedence over the `remote_user` keyword**, even though the keyword sits right inside the playbook. This also explains why `ansible-playbook -u operator ...` does not reliably override `ansible_user` from inventory; when permitted, an extra var `-e '{"ansible_user":"operator"}'` carries extra-vars precedence.
 
-Phải phân biệt:
+Distinguish clearly:
 
-- `-u operator` là **CLI option**.
-- `remote_user: operator` là **playbook keyword**.
-- `ansible_user: operator` là **variable**.
-- `-e '{"ansible_user":"operator"}'` là **extra variable**, thuộc nhóm biến có độ ưu tiên cao nhất.
+- `-u operator` is a **CLI option**.
+- `remote_user: operator` is a **playbook keyword**.
+- `ansible_user: operator` is a **variable**.
+- `-e '{"ansible_user":"operator"}'` is an **extra variable**, in the highest-precedence variable group.
 
-**Điều này không có nghĩa nên dùng `-e` để sửa mọi lỗi.** Làm vậy có thể che nguồn biến sai và thay đổi danh tính kết nối ngoài dự tính. Trong môi trường production, cần kiểm tra quyền, inventory và nguồn credential trước khi quyết định.
+**This does not mean you should fix everything with `-e`.** Doing so can mask wrong variable sources and change connection identities unexpectedly. In production, verify permissions, inventory, and credential sources before deciding.
 
-## 4. Thứ tự ưu tiên của các nguồn biến
+## 4. Precedence Order of Variable Sources
 
-Bảng dưới là thứ tự **từ ưu tiên thấp đến cao** theo tài liệu Ansible cho các loại nguồn thường gặp; nguồn phía sau có thể ghi đè nguồn phía trước khi cùng tên và có phạm vi phù hợp:
+The table below lists common sources **from lowest to highest precedence** per Ansible documentation; later sources can override earlier ones when sharing the same name and matching scope:
 
-| Mức | Nguồn định nghĩa | Ví dụ |
+| Level | Definition Source | Example |
 | --- | --- | --- |
 | 1 | Role defaults | `roles/my_role/defaults/main.yml` |
-| 2 | Group vars trong inventory file/script | `all.children.web.vars` trong YAML inventory |
+| 2 | Group vars in inventory file/script | `all.children.web.vars` in YAML inventory |
 | 3 | Inventory `group_vars/all` | `inventories/lab/group_vars/all.yml` |
-| 4 | Playbook `group_vars/all` | `group_vars/all.yml` ở vị trí được vars plugin nhận diện |
+| 4 | Playbook `group_vars/all` | `group_vars/all.yml` in a vars-plugin-recognized path |
 | 5 | Inventory `group_vars/<group>` | `inventories/lab/group_vars/web.yml` |
-| 6 | Playbook `group_vars/<group>` | `group_vars/web.yml` cạnh playbook |
-| 7 | Host vars trong inventory file/script | `all.hosts.web01.vars` |
+| 6 | Playbook `group_vars/<group>` | `group_vars/web.yml` alongside playbook |
+| 7 | Host vars in inventory file/script | `all.hosts.web01.vars` |
 | 8 | Inventory `host_vars/<host>` | `inventories/lab/host_vars/web01.yml` |
-| 9 | Playbook `host_vars/<host>` | `host_vars/web01.yml` cạnh playbook |
-| 10 | Host facts và cached `set_fact` | Fact cache hoặc `gather_facts` |
-| 11 | Play vars | `vars:` tại play |
-| 12 | Play `vars_prompt` | Biến được hỏi khi launch |
+| 9 | Playbook `host_vars/<host>` | `host_vars/web01.yml` alongside playbook |
+| 10 | Host facts and cached `set_fact` | Fact cache or `gather_facts` |
+| 11 | Play vars | `vars:` on play |
+| 12 | Play `vars_prompt` | Variables prompted at launch |
 | 13 | Play `vars_files` | `vars_files: [vars/env.yml]` |
 | 14 | Role vars | `roles/my_role/vars/main.yml` |
-| 15 | Block vars | `vars:` trên block |
-| 16 | Task vars | `vars:` trên task |
-| 17 | `include_vars` | Module nạp file YAML lúc chạy |
-| 18 | `register` và `set_fact` hiện hành | Kết quả task hoặc biến gán khi chạy |
-| 19 | Role parameters | Giá trị truyền vào role |
-| 20 | Include parameters | Giá trị truyền vào include khi áp dụng |
+| 15 | Block vars | `vars:` on block |
+| 16 | Task vars | `vars:` on task |
+| 17 | `include_vars` | Module loading YAML file at runtime |
+| 18 | Active `register` and `set_fact` | Task results or facts set during run |
+| 19 | Role parameters | Values passed into a role |
+| 20 | Include parameters | Values passed into an include when applied |
 | 21 | Extra vars | `-e`, `--extra-vars @file.yml` |
 
-Tham chiếu bảng này như **bản đồ điều tra**, không phải phép cộng số học. Một số thứ tự còn phụ thuộc phạm vi task/role, biến được nạp vào lúc nào, source inventory hay playbook, và phiên bản Ansible. Tài liệu chính thức cho phiên bản đang chạy luôn là nguồn quyết định.
+Use this table as an **investigation map**, not arithmetic. Some ordering also depends on task/role scope, when variables are loaded, inventory vs playbook source, and Ansible version. Official documentation for your running version is always authoritative.
 
-### Kết luận thực dụng
+### Practical Takeaways
 
-- `role defaults` phù hợp để cung cấp giá trị tùy biến vì **rất dễ bị ghi đè**.
-- `group_vars` thường dùng để mô tả môi trường/nhóm; `host_vars` dùng cho khác biệt của host.
-- `vars` trong play và `vars/main.yml` của role có thể vô tình làm khó việc tùy biến.
-- `include_vars`, `set_fact`, `register` có thể tạo giá trị mới **trong khi play đang chạy**.
-- `-e` là nguồn thắng cuối cùng trong hệ thống precedence biến; đặc biệt cần rà soát ở pipeline AWX/CI.
+- `role defaults` suit customizable values because they are **easily overridden**.
+- `group_vars` typically describe environments/groups; `host_vars` handle per-host exceptions.
+- Play `vars` and role `vars/main.yml` can inadvertently make customization difficult.
+- `include_vars`, `set_fact`, and `register` can introduce new values **while the play is running**.
+- `-e` wins at the end of the variable precedence chain; inspect AWX/CI pipelines carefully for it.
 
-## 5. Phân biệt biến theo scope và thời điểm
+## 5. Distinguishing Variables by Scope and Timing
 
-Có ba phạm vi cần nghĩ tới:
+Consider three scopes:
 
-1. **Global / run:** cấu hình, environment và extra vars của một lần thực thi.
-2. **Playbook-object scope:** `vars` trên play, block, task hoặc role; có thể không tồn tại khi ra ngoài phạm vi đó.
-3. **Host scope:** biến gắn với host, như inventory, facts, kết quả `set_fact`, `register` và `include_vars`; có thể truy cập qua `hostvars` theo phạm vi Ansible cung cấp.
+1. **Global / run:** config, environment, and extra vars for a single execution.
+2. **Playbook-object scope:** `vars` on a play, block, task, or role; may not exist outside that scope.
+3. **Host scope:** host-attached variables such as inventory, facts, `set_fact`, `register`, and `include_vars`; accessible via `hostvars` within Ansible's scoping rules.
 
-Ví dụ `vars:` trong task chỉ dành cho task đó:
+For example, `vars:` on a task applies only to that task:
 
 ```yaml
-- name: Chỉ task này dùng cổng khác
+- name: Only this task uses a different port
   ansible.builtin.debug:
     var: app_port
   vars:
     app_port: 9091
 
-- name: Sau task, giá trị có thể quay về từ nguồn khác
+- name: After the task, the value may revert to another source
   ansible.builtin.debug:
     var: app_port
 ```
 
-Trong ví dụ trên, nếu **không có nguồn mạnh hơn** như `set_fact` hoặc `-e`, task đầu có thể thấy `9091`, task sau đọc lại giá trị của play/inventory. Không được kết luận biến tồn tại ở mọi nơi chỉ vì một task đã dùng được.
+In this example, if **no stronger source** like `set_fact` or `-e` is active, the first task sees `9091`, while the next task reads the play/inventory value again. Never conclude a variable exists everywhere just because one task used it.
 
-**Thời điểm quan trọng:** `set_fact` chỉ có tác dụng sau khi task của nó thực thi. Nếu một task chạy trước `set_fact`, nó không nhìn thấy giá trị vừa gán trong tương lai. Với `include_vars` điều tương tự áp dụng: file được nạp khi tới action, không phải chỉ vì file tồn tại trong repository.
+**Timing matters:** `set_fact` takes effect only after its task runs. Any task running before `set_fact` does not see the value set later. The same applies to `include_vars`: the file is loaded when the action executes, not simply because the file exists in the repository.
 
-## 6. Inventory đã được gộp như thế nào?
+## 6. How Inventory Variables Are Merged
 
-Đối với inventory, Ansible có quy tắc làm phẳng biến tới **từng host** trước khi chạy play. Trong một quan hệ cha/con, thứ tự ưu tiên từ thấp đến cao thường là:
+For inventory, Ansible flattens variables down to **each individual host** before running plays. In a parent/child hierarchy, precedence from lowest to highest is typically:
 
 ```text
 all → parent group → child group → host
 ```
 
-Vì vậy nếu `web01` thuộc nhóm `web` và có `host_vars/web01.yml`, biến `app_port` ở host thường thắng biến cùng tên ở `group_vars/web.yml`.
+So if `web01` belongs to group `web` and also has `host_vars/web01.yml`, `app_port` in `host_vars` normally overrides `app_port` in `group_vars/web.yml`.
 
-**Nhóm ngang cấp:** nếu một host cùng thuộc hai nhóm cùng mức và cả hai đặt `app_port`, thứ tự gộp mặc định dùng tên nhóm theo thứ tự alphabet; nhóm được nạp sau thắng cho khóa trùng. Có thể điều chỉnh bằng `ansible_group_priority` nhưng biến này **phải được đặt trong nguồn inventory**, không phải trong `group_vars/`, vì Ansible cần biết độ ưu tiên trước khi nạp group vars.
+**Sibling groups:** if a host belongs to two groups at the same level that both set `app_port`, default merge order sorts group names alphabetically; the group loaded later wins on colliding keys. You can adjust this with `ansible_group_priority`, which **must be set inside the inventory source**, not in `group_vars/`, because Ansible needs the priority before loading group vars.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```yaml
 ---
@@ -173,13 +173,13 @@ all:
         ansible_group_priority: 10
 ```
 
-Cả hai nhóm ở cùng cấp. Mặc dù tên `z_lab` đứng sau `web`, nhóm `web` có priority **20** nên được gộp sau nhóm có priority 10; `web01` nhận `app_port: 8080` từ `web` nếu không có nguồn khác mạnh hơn. Không nên lạm dụng `ansible_group_priority` như cách xử lý thiếu cấu trúc inventory: tốt hơn là phân nhóm không gây xung đột hoặc đặt ngoại lệ đúng tại host.
+Both groups are at the same level. Even though `z_lab` comes after `web` alphabetically, `web` has priority **20** so it is merged after the priority-10 group; `web01` receives `app_port: 8080` from `web` unless a stronger source overrides it. Avoid overusing `ansible_group_priority` to compensate for disorganized inventory structure: cleaner non-conflicting groups or explicit host overrides are better.
 
-Khi dùng **nhiều inventory sources**, thứ tự truyền `-i` và cách plugin nạp nguồn cũng ảnh hưởng đến các giá trị trùng. Vì vậy một lệnh dùng `-i staging -i production` không nhất thiết có cùng kết quả như `-i production -i staging`; trong môi trường thật phải tách inventory tránh vô tình trộn host production và staging.
+When using **multiple inventory sources**, the order of `-i` flags and how plugins load sources also affect duplicate keys. Thus `-i staging -i production` does not necessarily yield the same result as `-i production -i staging`; in real environments, keep inventories separated to avoid accidentally mixing production and staging hosts.
 
-## 7. Lab tự chứa: năm nguồn định nghĩa cùng biến
+## 7. Self-Contained Lab: Five Sources Defining the Same Variable
 
-Ta tạo một repository nhỏ chỉ để **quan sát biến**, không mở kết nối tới máy thật. Tất cả tasks của ví dụ dùng `ansible_connection: local` và không sửa hệ thống; tên host `web01` chỉ là đối tượng inventory.
+Let us create a small repository solely to **observe variables** without connecting to real hosts. All tasks use `ansible_connection: local` and make no system changes; `web01` is purely an inventory object.
 
 ```text
 ansible-vars-lab/
@@ -201,7 +201,7 @@ ansible-vars-lab/
     └── inspect-set-fact.yml
 ```
 
-Các file sau là **nội dung minh họa để người học tự dựng lab**, không phải file bên ngoài được sửa bởi bài học này.
+The following files are **illustrative content for learners to build their own lab**, not external files modified by this lesson.
 
 ### `ansible.cfg`
 
@@ -212,7 +212,7 @@ roles_path = ./roles
 interpreter_python = auto_silent
 ```
 
-Chạy các lệnh từ **thư mục gốc `ansible-vars-lab/`** để đường dẫn tương đối dễ hiểu. Ansible chỉ chọn một file `ansible.cfg` theo thứ tự tìm kiếm; nếu `ANSIBLE_CONFIG` hoặc thư mục hiện tại khác dự tính, kiểm tra `ansible --version` để biết config file nào đang được nạp.
+Run commands from the **`ansible-vars-lab/` root** so relative paths stay clear. Ansible selects only one `ansible.cfg` according to its search order; if `ANSIBLE_CONFIG` or your working directory differs from expected, run `ansible --version` to see which config file was loaded.
 
 ### `inventories/lab/hosts.yml`
 
@@ -226,7 +226,7 @@ all:
           ansible_connection: local
 ```
 
-`ansible_connection: local` khiến `web01` dùng connection plugin cục bộ trong lab. Điều này **không phải mẫu kết nối tới web server production**: máy thật thường có địa chỉ SSH/WinRM hoặc phương thức tương ứng.
+`ansible_connection: local` makes `web01` use the local connection plugin in the lab. This is **not a pattern for connecting to production web servers**: real hosts typically use SSH/WinRM or corresponding connection methods.
 
 ### `inventories/lab/group_vars/all.yml`
 
@@ -262,20 +262,20 @@ app_port: 8080
 
 ```yaml
 ---
-- name: Xem app_port bên trong role
+- name: Inspect app_port inside role
   ansible.builtin.debug:
     var: app_port
 
-- name: Đọc tên ứng dụng từ inventory
+- name: Read application name from inventory
   ansible.builtin.debug:
-    msg: "Ứng dụng {{ app_name }} đang dùng app_port={{ app_port }}"
+    msg: "Application {{ app_name }} is using app_port={{ app_port }}"
 ```
 
-Role chỉ **đọc/hiển thị** biến, không cài package hay sửa file. Từ đây ta có thể khảo sát vì sao role defaults 8080 không thắng các nguồn inventory.
+The role only **reads/displays** variables—no package installs or file edits. From here we can observe why role defaults `8080` do not beat inventory sources.
 
-## 8. Bước 1: đọc inventory hiệu lực trước khi chạy playbook
+## 8. Step 1: Read Effective Inventory Before Running Playbooks
 
-Tại thư mục gốc lab:
+From the lab root:
 
 ```bash
 ansible --version
@@ -283,7 +283,7 @@ ansible-inventory -i inventories/lab/hosts.yml --graph
 ansible-inventory -i inventories/lab/hosts.yml --host web01 --yaml
 ```
 
-**Kết quả dự kiến ở `--host web01`:**
+**Expected output from `--host web01`:**
 
 ```yaml
 ansible_connection: local
@@ -292,25 +292,25 @@ app_port: 8083
 deployment_tier: lab
 ```
 
-Thứ tự giải thích:
+Explanation in order:
 
-1. `role/defaults/main.yml` có `8080` nhưng **không thuộc lớp inventory**.
-2. `group_vars/all.yml` đặt `8081`.
-3. `group_vars/web.yml` mạnh hơn ở cấp nhóm, đặt `8082`.
-4. `host_vars/web01.yml` mạnh hơn biến nhóm, đặt `8083`.
-5. `ansible-inventory --host` nhìn thấy **giá trị 8083 đã được inventory làm phẳng cho web01**.
+1. `role/defaults/main.yml` defines `8080` but **is not part of the inventory layer**.
+2. `group_vars/all.yml` sets `8081`.
+3. `group_vars/web.yml` is more specific at the group level, setting `8082`.
+4. `host_vars/web01.yml` overrides group vars, setting `8083`.
+5. `ansible-inventory --host` sees **the flattened inventory value `8083` for `web01`**.
 
-**Giới hạn rất quan trọng:** `ansible-inventory --host` không chạy playbook, role hoặc task. Nó **không chứng minh** 8083 sẽ là giá trị hiệu lực sau khi `play vars`, `include_vars`, `set_fact` hay extra vars tham gia. Trong một số cấu hình, vars plugins, playbook directory hoặc inventory plugin cũng làm kết quả khác; nếu cần, dùng `--playbook-dir` theo tài liệu để kiểm tra đường dẫn vars tương ứng.
+**Crucial limitation:** `ansible-inventory --host` does not run playbooks, roles, or tasks. It **does not prove** `8083` will remain the effective value once `play vars`, `include_vars`, `set_fact`, or extra vars take effect. In some setups, vars plugins, playbook directory, or inventory plugins also affect results; when needed, pass `--playbook-dir` per documentation to check playbook-relative vars paths.
 
-Không dùng `ansible-inventory --export` làm nguồn điều tra giá trị đã xử lý: tùy chọn `--export` tối ưu cho xuất inventory, không nhất thiết phản ánh chính xác cách Ansible đã xử lý biến.
+Do not use `ansible-inventory --export` to investigate processed variable values: `--export` is designed for exporting inventory structure and does not necessarily reflect how Ansible resolves variables.
 
-## 9. Bước 2: đọc giá trị hiệu lực khi playbook đang chạy
+## 9. Step 2: Read Effective Values While a Playbook Runs
 
-File `playbooks/inspect.yml`:
+`playbooks/inspect.yml`:
 
 ```yaml
 ---
-- name: Chẩn đoán app_port tại scope của play
+- name: Diagnose app_port at play scope
   hosts: web
   gather_facts: false
 
@@ -318,15 +318,15 @@ File `playbooks/inspect.yml`:
     app_port: 8084
 
   tasks:
-    - name: Giá trị trước khi vào role
+    - name: Value before entering role
       ansible.builtin.debug:
         var: app_port
 
-    - name: Thử gọi role có default thấp hơn
+    - name: Invoke role with lower default
       ansible.builtin.include_role:
         name: demo_app
 
-    - name: Xem giá trị sau khi ra khỏi role
+    - name: Value after returning from role
       ansible.builtin.debug:
         msg:
           - "Host={{ inventory_hostname }}"
@@ -334,72 +334,72 @@ File `playbooks/inspect.yml`:
           - "type={{ app_port | type_debug }}"
 ```
 
-Chạy:
+Run:
 
 ```bash
 ansible-playbook -i inventories/lab/hosts.yml \
   playbooks/inspect.yml
 ```
 
-**Giá trị dự kiến ở ba debug:** `8084`. Tại sao?
+**Expected value at all three debugs:** `8084`. Why?
 
-- Inventory đưa ra `8083`.
-- Playbook có `vars: app_port: 8084`; **play vars mạnh hơn inventory/role defaults**.
-- Role `demo_app` chỉ định `app_port: 8080` trong `defaults`, là nguồn yếu hơn, nên không lấy lại 8080.
+- Inventory provides `8083`.
+- Playbook defines `vars: app_port: 8084`; **play vars override inventory and role defaults**.
+- Role `demo_app` defines `app_port: 8080` in `defaults`, a weaker source, so it does not revert to `8080`.
 
-Lúc này người học thấy hai kết quả hợp lệ nhưng khác nhau:
+At this point we see two valid yet different outputs:
 
-| Cách quan sát | Giá trị | Phạm vi đang xem |
+| Observation Method | Value | Scope Observed |
 | --- | --- | --- |
-| `ansible-inventory --host web01` | `8083` | Inventory sau khi gộp |
-| `ansible.builtin.debug var=app_port` trong `inspect.yml` | `8084` | Giá trị tại task/play hiện tại |
+| `ansible-inventory --host web01` | `8083` | Merged inventory |
+| `ansible.builtin.debug var=app_port` in `inspect.yml` | `8084` | Value at current task/play |
 
-**Đây không phải mâu thuẫn của Ansible**. Hai công cụ quan sát ở hai lớp khác nhau.
+**This is not an Ansible contradiction**. The two tools inspect two different layers.
 
-## 10. Sử dụng `debug` đúng cách
+## 10. Using `debug` Correctly
 
-Trong Ansible, `ansible.builtin.debug` có hai cách thường dùng:
+In Ansible, `ansible.builtin.debug` has two common forms:
 
 ```yaml
-- name: In một biến theo tên
+- name: Print a variable by name
   ansible.builtin.debug:
     var: app_port
 
-- name: In biểu thức Jinja2 đã render
+- name: Print a rendered Jinja2 expression
   ansible.builtin.debug:
     msg: "app_port={{ app_port }}, type={{ app_port | type_debug }}"
 ```
 
-**Không viết `var: "{{ app_port }}"` chỉ để xem biến.** Tham số `var` đã hoạt động trong ngữ cảnh Jinja2, tự xử lý tên biến/biểu thức. Thêm `{{ }}` không cần thiết có thể dẫn đến double interpolation và kết quả khó hiểu.
+**Do not write `var: "{{ app_port }}"` just to inspect a variable.** The `var` parameter already operates in Jinja2 context and evaluates the variable name/expression directly. Adding `{{ }}` unnecessarily can trigger double interpolation and confusing output.
 
-Để chỉ in debug khi người vận hành yêu cầu mức chi tiết phù hợp:
+To print debug output only when an operator requests higher verbosity:
 
 ```yaml
-- name: Chỉ in trace khi chạy -vv
+- name: Print trace only when running with -vv
   ansible.builtin.debug:
     msg: "web01 app_port={{ app_port }}"
     verbosity: 2
 ```
 
-Chạy với `-vv` mới kích hoạt task debug này theo cấu hình verbosity. **Không coi verbosity là biện pháp bảo mật**: nếu một người có quyền chạy job với mức verbosity cao thì dữ liệu vẫn có thể bị in. Với biến bí mật, không dùng debug để in giá trị dù đang ở lab chia sẻ.
+Running with `-vv` activates this debug task based on verbosity. **Never treat verbosity as a security control**: anyone authorized to run a job at higher verbosity can still trigger printing. For secret variables, never use `debug` to print values even in a shared lab.
 
-### Xác minh giá trị bằng `assert`
+### Verifying Values with `assert`
 
 ```yaml
-- name: Dừng khi app_port không hợp lệ
+- name: Stop if app_port is invalid
   ansible.builtin.assert:
     that:
       - app_port is defined
       - (app_port | int) >= 1
       - (app_port | int) <= 65535
-    fail_msg: "app_port không phải cổng TCP hợp lệ"
+    fail_msg: "app_port is not a valid TCP port"
 ```
 
-Task này kiểm tra **quy tắc nghiệp vụ tại thời điểm chạy**, không chỉ in log. Với yêu cầu chặt về kiểu, bạn có thể kiểm tra thêm `app_port | type_debug`. Filter `int` chỉ chuyển đổi dữ liệu phục vụ so sánh; nó không chứng minh biến ban đầu đã được khai báo đúng kiểu.
+This task enforces **business rules at runtime** rather than merely logging. When strict types are required, also check `app_port | type_debug`. The `int` filter only converts data for comparison; it does not prove the source variable was declared with the right type.
 
-## 11. Bước 3: chứng minh extra vars ghi đè giá trị
+## 11. Step 3: Demonstrating Extra Vars Overriding Values
 
-Chạy lại chính playbook:
+Re-run the same playbook:
 
 ```bash
 ansible-playbook -i inventories/lab/hosts.yml \
@@ -407,25 +407,25 @@ ansible-playbook -i inventories/lab/hosts.yml \
   -e '{"app_port": 8090}'
 ```
 
-**Kết quả dự kiến:** các task thấy `8090`.
+**Expected result:** tasks observe `8090`.
 
-Vì `-e` thuộc **extra vars**, giá trị của nó cao hơn play vars `8084`, host vars `8083`, group vars `8082` và role defaults `8080`.
+Because `-e` supplies **extra vars**, its value overrides play vars (`8084`), host vars (`8083`), group vars (`8082`), and role defaults (`8080`).
 
-### Tại sao nên dùng JSON/YAML khi cần giữ kiểu?
+### Why Use JSON/YAML When Types Matter?
 
 ```bash
-# Dạng key=value: app_port thường được hiểu là chuỗi.
+# key=value syntax: app_port is typically parsed as a string.
 ansible-playbook -i inventories/lab/hosts.yml \
   playbooks/inspect.yml -e 'app_port=8090'
 
-# JSON: app_port là số nguyên.
+# JSON: app_port is an integer.
 ansible-playbook -i inventories/lab/hosts.yml \
   playbooks/inspect.yml -e '{"app_port": 8090}'
 ```
 
-Một chuỗi `"8090"` và số nguyên `8090` có thể render giống nhau, nhưng khác khi được so sánh trực tiếp hoặc dùng trong filter/module yêu cầu kiểu. Vì vậy `type_debug` hữu ích để phát hiện lỗi nhìn bằng mắt không thấy.
+The string `"8090"` and integer `8090` may render identically in text yet behave differently in direct comparisons or type-sensitive filters/modules. Hence `type_debug` helps catch issues invisible to the naked eye.
 
-Với nhiều biến không nhạy cảm, có thể dùng file YAML:
+For multiple non-sensitive variables, you can use a YAML file:
 
 ```yaml
 ---
@@ -433,22 +433,22 @@ app_port: 8090
 debug_mode: true
 ```
 
-Giả sử lưu thành `overrides/lab.yml`, có thể nạp bằng:
+Assuming it is saved as `overrides/lab.yml`, load it via:
 
 ```bash
 ansible-playbook -i inventories/lab/hosts.yml \
   playbooks/inspect.yml -e @overrides/lab.yml
 ```
 
-**Không dùng `-e` để đưa password/token thật trực tiếp lên command line**, nhất là môi trường có shell history, process list hoặc CI log. Dùng Vault/secret manager và cấu hình launcher theo chính sách.
+**Never pass real passwords/tokens via `-e` on the command line**, especially where shell history, process lists, or CI logs exist. Use Vault/a secret manager and configure launcher credentials per policy.
 
-## 12. Bước 4: `set_fact` thay đổi giá trị trong lúc chạy
+## 12. Step 4: `set_fact` Changes Values During Execution
 
-File `playbooks/inspect-set-fact.yml`:
+`playbooks/inspect-set-fact.yml`:
 
 ```yaml
 ---
-- name: Quan sát set_fact và extra vars
+- name: Observe set_fact and extra vars
   hosts: web
   gather_facts: false
 
@@ -456,29 +456,29 @@ File `playbooks/inspect-set-fact.yml`:
     app_port: 8084
 
   tasks:
-    - name: Trước khi set_fact
+    - name: Before set_fact
       ansible.builtin.debug:
         var: app_port
 
-    - name: Gán giá trị mới gắn với host
+    - name: Assign new host-attached value
       ansible.builtin.set_fact:
         app_port: 8086
 
-    - name: Sau khi set_fact
+    - name: After set_fact
       ansible.builtin.debug:
         msg: "app_port={{ app_port }} (type={{ app_port | type_debug }})"
 ```
 
-Chạy thông thường:
+Normal run:
 
 ```bash
 ansible-playbook -i inventories/lab/hosts.yml \
   playbooks/inspect-set-fact.yml
 ```
 
-**Giá trị dự kiến:** trước `set_fact` là `8084`, sau `set_fact` là `8086`. `set_fact` là host-level variable có độ ưu tiên cao trong lượt chạy và được đánh giá **khi task thực thi**.
+**Expected values:** `8084` before `set_fact`, `8086` after `set_fact`. `set_fact` creates a high-precedence host-level variable during the run, evaluated **when the task executes**.
 
-Sau đó thử chạy:
+Then test:
 
 ```bash
 ansible-playbook -i inventories/lab/hosts.yml \
@@ -486,134 +486,134 @@ ansible-playbook -i inventories/lab/hosts.yml \
   -e '{"app_port": 8090}'
 ```
 
-**Giá trị hiệu lực tại cả hai debug:** `8090`. Mặc dù task `set_fact` được thực thi và gán `8086` vào host, **extra var 8090 vẫn ưu tiên cao hơn**. Không nên kết luận `set_fact` “không chạy” chỉ vì debug vẫn hiển thị giá trị extra var.
+**Effective value at both debugs:** `8090`. Even though `set_fact` executed and assigned `8086` on the host, **extra var `8090` still takes higher precedence**. Do not conclude `set_fact` "did not run" just because debug displays the extra var value.
 
-### Tại sao `cacheable: true` gây nhầm?
+### Why `cacheable: true` Causes Confusion
 
-Khi `set_fact` có `cacheable: true`, Ansible tạo thông tin để lưu vào fact cache **nếu fact caching được cấu hình**. Trong **lượt chạy hiện tại**, giá trị host-level vẫn có precedence cao; ở lượt chạy sau, giá trị được nạp từ **fact cache** có precedence thấp hơn `set_fact` hiện hành.
+When `set_fact` uses `cacheable: true`, Ansible marks the data for storage in the fact cache **if fact caching is configured**. During the **current run**, the host-level value holds high precedence; in a subsequent run, the value loaded from **fact cache** has lower precedence than an active `set_fact`.
 
-Một tình huống khó chẩn đoán:
+A tricky diagnostic scenario:
 
-- Job A gọi `set_fact: cacheable: true` và lưu `app_port: 8086`.
-- Job B không còn gọi `set_fact` nhưng nạp fact cache cũ.
-- Người vận hành chỉ sửa `group_vars/all.yml` rồi thấy kết quả không như dự kiến vì có **fact cached ở host scope**.
+- Job A calls `set_fact: cacheable: true` and stores `app_port: 8086`.
+- Job B no longer calls `set_fact`, yet loads the old fact cache.
+- An operator updates `group_vars/all.yml` and sees unexpected results because **a cached fact exists at host scope**.
 
-Đọc cấu hình fact cache và cách định danh host; đừng xóa toàn bộ cache production chỉ để “thử cho sạch” khi chưa có phê duyệt. `meta: clear_facts` xóa bản `ansible_fact` nhưng **không nhất thiết xóa bản host-level `set_fact` trong lượt chạy hiện tại**.
+Check fact cache configuration and host keying; never wipe the entire production cache to "test clean" without approval. `meta: clear_facts` clears `ansible_facts` yet **does not necessarily clear active host-level `set_fact` values in the current run**.
 
-## 13. Bước 5: phân biệt `role/defaults` và `role/vars`
+## 13. Step 5: Distinguishing `role/defaults` from `role/vars`
 
-Trong role, vị trí đặt biến có ý nghĩa rất khác:
+Inside a role, variable placement has very different implications:
 
 ```text
 roles/demo_app/
-├── defaults/main.yml  ← app_port: 8080, ưu tiên thấp
-├── vars/main.yml      ← app_port: 8085, ưu tiên cao hơn play vars
+├── defaults/main.yml  ← app_port: 8080, low precedence
+├── vars/main.yml      ← app_port: 8085, higher precedence than play vars
 └── tasks/main.yml
 ```
 
-Nếu bạn **bổ sung** `roles/demo_app/vars/main.yml`:
+If you **add** `roles/demo_app/vars/main.yml`:
 
 ```yaml
 ---
 app_port: 8085
 ```
 
-và chạy lại `inspect.yml` không truyền extra vars, các task **bên trong role** có thể thấy `8085` do role vars có precedence cao hơn play vars `8084`. Ở các task ngoài role, mức độ hiển thị của role vars phụ thuộc cách role được include/import và thiết lập public/private của role trong phiên bản Ansible; **không tự giả định** role vars luôn tràn ra phạm vi toàn play.
+and re-run `inspect.yml` without extra vars, tasks **inside the role** can see `8085` because role vars outrank play vars `8084`. For tasks outside the role, visibility of role vars depends on how the role was included/imported and public/private role settings in your Ansible version; **never assume** role vars always leak into or stay out of the full play scope.
 
-Vì vậy:
+Therefore:
 
-- Dùng `defaults/main.yml` cho giá trị mà inventory hoặc người dùng role **được phép tùy biến**.
-- Dùng `vars/main.yml` cho biến nội bộ/hằng số thật sự không nên ghi đè thông thường.
-- Tránh khai báo trùng tên biến cấu hình ứng dụng ở `defaults` và `vars` mà không có chủ đích.
-- Dùng tên biến có namespace (ví dụ `demo_app_port` thay `port`) để giảm xung đột giữa các roles.
+- Use `defaults/main.yml` for values that inventory or role callers **are intended to customize**.
+- Use `vars/main.yml` for internal constants that should not normally be overridden.
+- Avoid declaring the same application config variable in both `defaults` and `vars` unintentionally.
+- Use namespaced variable names (e.g., `demo_app_port` instead of `port`) to reduce collisions between roles.
 
-Nếu một role nhận parameters:
+If a role takes parameters:
 
 ```yaml
-- name: Gọi role với tham số tường minh
+- name: Invoke role with explicit parameter
   ansible.builtin.include_role:
     name: demo_app
   vars:
     demo_app_port: 8092
 ```
 
-Hãy kiểm tra xem role đang sử dụng `demo_app_port` hay `app_port`. **Truyền biến khác tên không tự ghi đè biến mà task thực sự đọc.** Đồng thời role/include parameters có quy tắc precedence riêng: không nên suy ra chỉ dựa trên vị trí gần task hơn.
+Verify whether the role actually reads `demo_app_port` or `app_port`. **Passing a differently named variable does not override the variable the task reads.** Also, role/include parameters follow their own precedence rules; do not guess solely by proximity to a task.
 
-## 14. `vars_files` và `include_vars` không tương đương
+## 14. `vars_files` and `include_vars` Are Not Equivalent
 
-`vars_files` là thành phần khai báo trên play, ví dụ:
+`vars_files` is a declarative keyword at play level, for example:
 
 ```yaml
-- name: Nạp biến từ file trước khi chạy tasks
+- name: Load variables from file before running tasks
   hosts: web
   gather_facts: false
   vars_files:
     - ../vars/staging.yml
   tasks:
-    - name: Xem giá trị trong play
+    - name: Inspect value in play
       ansible.builtin.debug:
         var: app_port
 ```
 
-File `../vars/staging.yml` chỉ là đường dẫn minh họa tương đối với playbook; muốn chạy thật phải tạo đúng file và xác minh đường dẫn. `vars_files` có precedence riêng trong bảng biến.
+`../vars/staging.yml` is only an illustrative path relative to the playbook; to run it, create the file and verify the path. `vars_files` occupies its own rank in the precedence table.
 
-Ngược lại `ansible.builtin.include_vars` nạp file **khi action được chạy**:
+By contrast, `ansible.builtin.include_vars` loads the file **when the action executes**:
 
 ```yaml
-- name: Trước khi nạp biến động
+- name: Before dynamic variable load
   ansible.builtin.debug:
     var: app_port
 
-- name: Nạp thông số triển khai từ file
+- name: Load deployment parameters from file
   ansible.builtin.include_vars:
     file: ../vars/staging.yml
 
-- name: Sau khi nạp biến động
+- name: After dynamic variable load
   ansible.builtin.debug:
     var: app_port
 ```
 
-Nếu file chứa `app_port: 8093`, task sau `include_vars` có thể thấy `8093` do precedence cao hơn play vars, trừ khi có `set_fact`/parameters/extra vars mạnh hơn trong phạm vi đang xét. Task trước vẫn sử dụng nguồn biến có hiệu lực tại thời điểm đó.
+If the file defines `app_port: 8093`, tasks after `include_vars` can see `8093` because it outranks play vars, unless a stronger `set_fact`/parameter/extra var is active in scope. Earlier tasks still see whatever source was effective at that moment.
 
-### Tránh đè namespace bằng `name:`
+### Avoid Polluting Namespaces Using `name:`
 
 ```yaml
-- name: Nạp cả file vào namespace riêng
+- name: Load entire file into a dedicated namespace
   ansible.builtin.include_vars:
     file: ../vars/staging.yml
     name: staging_settings
 
-- name: Chỉ lấy app_port trong namespace đã nạp
+- name: Read only app_port from loaded namespace
   ansible.builtin.debug:
-    msg: "Port từ file = {{ staging_settings.app_port }}"
+    msg: "Port from file = {{ staging_settings.app_port }}"
 ```
 
-Cách này giảm khả năng file `staging.yml` vô tình ghi đè `app_port` trực tiếp từ inventory hoặc play. Để biến có ý nghĩa rõ ràng, ưu tiên tách namespace và dùng giá trị `staging_settings.app_port` tại nơi cần thiết thay vì nạp hàng trăm tên biến vào global-ish host scope.
+This reduces the risk of `staging.yml` accidentally overriding `app_port` from inventory or play vars. To keep variables clear, prefer namespacing and referencing `staging_settings.app_port` where needed rather than dumping hundreds of names into host scope.
 
-## 15. `register` là một nguồn biến mạnh tại runtime
+## 15. `register` Is a Strong Runtime Variable Source
 
-Một task có `register: result` tạo một biến có tên `result` chứa kết quả module:
+A task with `register: result` creates a variable named `result` containing the module's return structure:
 
 ```yaml
-- name: Đọc trạng thái ứng dụng
+- name: Check application status
   ansible.builtin.command: /usr/bin/true
   register: status_probe
   changed_when: false
 
-- name: Xem một trường không nhạy cảm của kết quả
+- name: View a non-sensitive field of the result
   ansible.builtin.debug:
     var: status_probe.rc
 ```
 
-Đây là **ví dụ tổng quát trên máy Linux** (không phải lab local), lệnh `/usr/bin/true` phải có tại host. `register` có precedence cao, tương tự nhóm `set_fact`. Đặt tên `register` trùng với biến nghiệp vụ như `app_port` là nguyên nhân phổ biến khiến biểu thức sau đó nhận một **dictionary kết quả task** thay vì số cổng.
+This is a **general Linux target example** (not the local lab); `/usr/bin/true` must exist on the host. `register` holds high precedence, similar to `set_fact`. Naming a `register` variable the same as a config variable like `app_port` is a common reason downstream expressions receive a **task result dictionary** instead of a port number.
 
-**Hãy dành tên chuyên biệt** như `package_result`, `service_check`, `api_response` cho `register`. Đừng dùng một biến vốn mô tả cấu hình để lưu kết quả thực thi.
+**Reserve dedicated names** like `package_result`, `service_check`, or `api_response` for `register`. Never reuse a configuration variable name to store execution output.
 
-Nếu task bị skip, biến đã `register` có thể có trạng thái `skipped`; kiểm tra bằng điều kiện phù hợp trước khi truy cập `stdout`/`rc`. Không mặc định mọi registered result đều chứa cùng schema.
+If a task is skipped, its registered variable may carry `skipped: true`; check with appropriate guards before accessing `stdout`/`rc`. Never assume every registered result shares an identical schema.
 
-## 16. Dictionary và list: mặc định **thay thế**, không deep merge
+## 16. Dictionaries and Lists: Default Behavior Is **Replace**, Not Deep Merge
 
-Giả sử `group_vars/all.yml` khai báo:
+Suppose `group_vars/all.yml` defines:
 
 ```yaml
 ---
@@ -624,7 +624,7 @@ app_settings:
     format: json
 ```
 
-Nhưng `host_vars/web01.yml` có:
+And `host_vars/web01.yml` has:
 
 ```yaml
 ---
@@ -632,18 +632,18 @@ app_settings:
   port: 9090
 ```
 
-Với `hash_behaviour=replace` mặc định của Ansible, giá trị hiệu lực `app_settings` trên `web01` là:
+Under Ansible's default `hash_behaviour=replace`, the effective `app_settings` on `web01` is:
 
 ```yaml
 app_settings:
   port: 9090
 ```
 
-Hai khóa `logging.level` và `logging.format` không được bảo toàn tự động. Đây là một trong các lý do biến “biến mất” dù chỉ thay một khóa ở host.
+Both `logging.level` and `logging.format` are not automatically preserved. This is one of the primary reasons keys "disappear" after overriding a single field at the host level.
 
-### Ghép dictionary một cách tường minh bằng `combine`
+### Merging Dictionaries Explicitly with `combine`
 
-Thay vì để hai nguồn tranh nhau một biến cùng tên, có thể đặt tên riêng:
+Instead of letting two sources compete over the same variable name, use distinct names:
 
 ```yaml
 # group_vars/all.yml
@@ -662,10 +662,10 @@ app_settings_overrides:
     level: debug
 ```
 
-Rồi tạo kết quả theo ý định:
+Then build the intended combined result:
 
 ```yaml
-- name: Ghép app settings, ưu tiên phần override
+- name: Merge app settings with overrides winning
   ansible.builtin.set_fact:
     effective_app_settings: >-
       {{
@@ -673,7 +673,7 @@ Rồi tạo kết quả theo ý định:
         | combine(app_settings_overrides | default({}), recursive=True)
       }}
 
-- name: Xác minh kết quả ghép
+- name: Verify merged result
   ansible.builtin.assert:
     that:
       - effective_app_settings.port == 9090
@@ -681,11 +681,11 @@ Rồi tạo kết quả theo ý định:
       - effective_app_settings.logging.format == 'json'
 ```
 
-Việc merge ở đây là **có chủ đích qua filter**, không phải hệ quả mặc định của variable precedence. `recursive=True` ghép dictionary lồng nhau, nhưng cách ghép list cần lựa chọn riêng theo tham số của filter. Không bật `hash_behaviour=merge` toàn hệ thống chỉ để chữa một bài cấu hình: điều đó có thể ảnh hưởng nhiều roles và khó tái hiện.
+Here the merge is **explicit via filter**, not an implicit side effect of variable precedence. `recursive=True` merges nested dictionaries, while list merging behavior must be chosen explicitly via filter parameters. Never enable `hash_behaviour=merge` globally just to fix one configuration case: it affects all roles and makes behavior harder to reproduce.
 
-## 17. Jinja2: biến nguồn khác với giá trị đã render
+## 17. Jinja2: Source Variables vs Rendered Values
 
-Xét:
+Consider:
 
 ```yaml
 app_host: internal.example.test
@@ -693,63 +693,63 @@ app_port: 8083
 app_url: "https://{{ app_host }}:{{ app_port }}"
 ```
 
-`app_url` là một biểu thức Jinja2, không nhất thiết là chuỗi đã render vĩnh viễn ngay khi Ansible đọc YAML. Khi một source mạnh hơn ghi đè `app_port` thành `8090`, kết quả render của `app_url` **có thể phản ánh 8090 tại nơi được sử dụng**.
+`app_url` is a Jinja2 expression, not necessarily a permanently frozen string at YAML load time. When a stronger source overrides `app_port` to `8090`, rendering `app_url` **can reflect `8090` where it is evaluated**.
 
-Điều này khác với `set_fact`:
+Compare with `set_fact`:
 
 ```yaml
-- name: Chốt URL ở thời điểm hiện tại
+- name: Freeze URL at current point
   ansible.builtin.set_fact:
     recorded_url: "https://{{ app_host }}:{{ app_port }}"
 
-- name: Dùng URL đã chốt
+- name: Use frozen URL
   ansible.builtin.debug:
     var: recorded_url
 ```
 
-`set_fact` đánh giá và lưu giá trị tại thời điểm task chạy, nên `recorded_url` không tự đổi theo những lần ghi đè `app_port` về sau. Một debug của `app_url` có thể khác debug `recorded_url` nếu bối cảnh biến thay đổi sau lúc chốt.
+`set_fact` evaluates and stores the value when the task runs, so `recorded_url` does not automatically update if `app_port` is overridden later. Debugging `app_url` can therefore differ from debugging `recorded_url` if variable context changes after evaluation.
 
-Để chẩn đoán, cần đọc **cả biến nguồn và biểu thức phụ thuộc**. Nếu template dùng `service.port` nhưng người vận hành sửa `app_port`, có thể đơn giản là hai tên khác nhau; không phải precedence.
+When diagnosing, inspect **both the source variable and dependent expressions**. If a template references `service.port` while the operator edited `app_port`, they may simply be two different variable names—not a precedence issue.
 
-## 18. `hostvars`: kiểm tra một host khác mà không nhầm scope
+## 18. `hostvars`: Inspecting Another Host Without Confusing Scopes
 
-`hostvars` là dictionary giúp truy cập các biến gắn với host:
+`hostvars` is a dictionary giving access to host-attached variables:
 
 ```yaml
-- name: Xem app_port của host được chỉ định
+- name: Check app_port of specified host
   ansible.builtin.debug:
     msg: >-
-      app_port ở web01 =
-      {{ hostvars['web01'].app_port | default('chưa có') }}
+      app_port on web01 =
+      {{ hostvars['web01'].app_port | default('unset') }}
 ```
 
-Biểu thức này hữu ích khi một template được render cho nhiều host hoặc một task trên controller cần so sánh hai máy. Nhưng:
+This is useful when rendering a template across multiple hosts or when a controller task compares two machines. However:
 
-- `hostvars['web01']` phản ánh biến gắn với **web01**, không phải mọi task-local variable hiện diện ở task đang chạy trên host khác.
-- Nếu một task trên host A gọi `set_fact`, nó thường gắn biến cho A; muốn kiểm tra ở host B phải hiểu delegation/`delegate_facts`.
-- Một số facts chỉ tồn tại khi đã gather, đã được cache hoặc đã được set.
-- Trong các play chạy tuần tự, trạng thái `hostvars` có thể thay đổi theo thứ tự thực thi.
+- `hostvars['web01']` reflects variables attached to **web01**, not task-local variables active in a task running on another host.
+- If a task on host A calls `set_fact`, it normally attaches to A; inspecting it on host B requires understanding delegation/`delegate_facts`.
+- Some facts exist only once gathered, cached, or explicitly set.
+- In sequential plays, `hostvars` state can change over execution order.
 
-Không coi việc `hostvars` không chứa một play/task var là bằng chứng biến đó **không tồn tại ở scope của task**. Muốn xác nhận giá trị đang được module sử dụng, debug trực tiếp trong scope của chính task đó.
+Do not treat the absence of a play/task var in `hostvars` as proof that the variable **does not exist in task scope**. To verify what a module actually receives, debug directly in that task's scope.
 
-### `inventory_hostname` và `ansible_host` khác nhau
+### `inventory_hostname` and `ansible_host` Are Different
 
-Nếu inventory đặt:
+If inventory specifies:
 
 ```yaml
 web01:
   ansible_host: 192.0.2.10
 ```
 
-`inventory_hostname` là **web01** (tên định danh trong inventory), còn `ansible_host` là địa chỉ kết nối. `host_vars`, `hostvars` và các điều kiện nhắm tới inventory host thường dùng **inventory_hostname**, không phải chuỗi IP được truyền vào `ansible_host`.
+`inventory_hostname` is **web01** (the identifier in inventory), while `ansible_host` is the connection address. `host_vars`, `hostvars`, and inventory host conditions normally key off **`inventory_hostname`**, not the IP string in `ansible_host`.
 
-Khi một biến không được nạp vì đặt file `host_vars/192.0.2.10.yml` nhưng host thật có tên `web01`, cần kiểm tra quy tắc nhận diện host thay vì thay độ ưu tiên.
+If variables fail to load because someone created `host_vars/192.0.2.10.yml` when the inventory host is named `web01`, fix the host naming alignment rather than tweaking precedence.
 
-## 19. Biến kết nối: trường hợp cần kiểm tra nhiều tầng
+## 19. Connection Variables: Cases Requiring Multi-Layer Inspection
 
-Các biến đặc biệt như `ansible_user`, `ansible_connection`, `ansible_port`, `ansible_python_interpreter`, `ansible_become` và `ansible_become_user` có thể thay đổi cách Ansible kết nối hoặc nâng quyền.
+Special variables such as `ansible_user`, `ansible_connection`, `ansible_port`, `ansible_python_interpreter`, `ansible_become`, and `ansible_become_user` alter how Ansible connects or escalates privileges.
 
-Ví dụ inventory:
+Example inventory:
 
 ```yaml
 all:
@@ -768,12 +768,12 @@ all:
 Playbook:
 
 ```yaml
-- name: Chẩn đoán user kết nối
+- name: Diagnose connection user
   hosts: linux
   remote_user: operator
   gather_facts: false
   tasks:
-    - name: Hiển thị account dự kiến trong inventory
+    - name: Display expected inventory account
       ansible.builtin.debug:
         msg:
           - "inventory_hostname={{ inventory_hostname }}"
@@ -781,45 +781,45 @@ Playbook:
           - "become_user={{ ansible_become_user | default('unset') }}"
 ```
 
-Ở đây `ansible_user: deploy_bot` là biến kết nối và có thể thắng `remote_user: operator`. Cần xem **giá trị hiệu lực của connection variables** và log kết nối nếu có lỗi xác thực. Task `debug` xử lý tại controller nên **không chứng minh** SSH đến host đã thành công; muốn kiểm tra thật cần dùng module/kết nối phù hợp với sự cho phép của tổ chức.
+Here `ansible_user: deploy_bot` is a connection variable and can override `remote_user: operator`. Inspect **effective values of connection variables** and connection logs during authentication errors. A `debug` task runs on the controller and **does not prove** SSH to the host works; real verification requires an authorized module/connection probe.
 
-Phân biệt `ansible_become_user` với `ansible_user`: một biến là tài khoản **đăng nhập từ xa**, biến còn lại là tài khoản **sau nâng quyền**. Một task chạy sai user có thể do `become` hoặc role keyword, không phải chỉ `ansible_user`.
+Distinguish `ansible_become_user` from `ansible_user`: one is the **remote login** account, the other is the **post-escalation** account. A task running as the wrong user may stem from `become` or role keywords, not just `ansible_user`.
 
-## 20. Khi chạy qua AWX/Controller hoặc CI
+## 20. Running Through AWX/Controller or CI
 
-Trong AWX, sự khác biệt giữa giá trị người viết thấy trong Git và giá trị thực thi thường đến từ:
+In AWX, discrepancies between what an author sees in Git and what runs in execution typically arise from:
 
-- Inventory được đồng bộ từ nguồn khác hoặc đang ở phiên bản cũ.
-- `extra_vars` của Job Template, Workflow hoặc giá trị được nhập qua Survey/Prompt on Launch.
-- Biến host/group cấu hình trong AWX hoặc được inventory source tạo ra.
-- Mã playbook ở **Project revision** khác commit trên laptop.
-- Execution Environment có phiên bản Ansible/collection/vars plugin khác.
-- Credentials liên quan tới kết nối, Vault hoặc môi trường chạy job.
-- Một job được launch bằng API kèm các tham số khác với việc bấm Launch thủ công.
+- Inventory synced from an external source or at an older state.
+- `extra_vars` on the Job Template, Workflow, or inputs from a Survey / Prompt on Launch.
+- Host/group variables configured directly in AWX or emitted by an inventory source.
+- Playbook code at a **Project revision** differing from the laptop's commit.
+- Execution Environment having different Ansible/collection/vars-plugin versions.
+- Credentials affecting connections, Vault, or job runtime environment.
+- A job launched via API with parameters differing from a manual Launch.
 
-Để truy nguyên, ghi lại **Job ID**, **Project/SCM revision**, **Inventory ID**, **Job Template**, **Execution Environment**, các launch inputs đã được phép xem và task đang đọc giá trị. Không nên in toàn bộ `extra_vars` hoặc inventory dump vào logs để điều tra, vì chúng có thể chứa dữ liệu nhạy cảm.
+To trace it, record **Job ID**, **Project/SCM revision**, **Inventory ID**, **Job Template**, **Execution Environment**, permitted launch inputs, and the task reading the value. Do not dump all `extra_vars` or full inventory to logs during investigation, as they may contain sensitive data.
 
-**Cờ `-e` của Ansible khác với lựa chọn UI của AWX nhưng cùng bài toán precedence:** giá trị được cung cấp như extra vars có ưu tiên rất cao. Nếu muốn host_vars luôn quyết định `app_port`, đừng tùy tiện cho phép một survey thay đổi `app_port` mà không quy định rõ cơ chế override.
+**Ansible's `-e` flag differs from AWX UI options, yet shares the same precedence rule:** values passed as extra vars hold very high precedence. If `host_vars` must always govern `app_port`, do not carelessly allow a survey to set `app_port` without clear override policy.
 
-## 21. Quy trình chẩn đoán sáu bước
+## 21. Six-Step Diagnostic Workflow
 
 ```mermaid
 flowchart TD
-    A["1. Xác định host + play + task<br/>và giá trị kỳ vọng"] --> B["2. Kiểm tra config và<br/>inventory đã nạp"]
-    B --> C["3. Đọc biến tại đúng task<br/>debug/assert an toàn"]
-    C --> D["4. Dò các định nghĩa trùng tên<br/>theo precedence và scope"]
-    D --> E{"5. Có nguồn mạnh hơn<br/>hoặc ghi đè runtime?"}
-    E -->|Có| F["Sửa tại nguồn đúng;<br/>tránh -e che lỗi"]
-    E -->|Không| G["Kiểm tra Jinja, fact cache,<br/>inventory plugin, revision"]
-    F --> H["6. Chạy lại staging và<br/>kiểm tra output/health"]
+    A["1. Identify host + play + task<br/>and expected value"] --> B["2. Check loaded config and<br/>inventory"]
+    B --> C["3. Inspect variable at exact task<br/>with safe debug/assert"]
+    C --> D["4. Search same-named definitions<br/>by precedence and scope"]
+    D --> E{"5. Stronger source or<br/>runtime override present?"}
+    E -->|Yes| F["Fix at right source;<br/>avoid masking with -e"]
+    E -->|No| G["Check Jinja, fact cache,<br/>inventory plugin, revision"]
+    F --> H["6. Re-run staging and<br/>verify output/health"]
     G --> H
 ```
 
-### Bước 1 — Cố định đối tượng điều tra
+### Step 1 — Pin Down the Investigation Target
 
-Ghi `inventory_hostname`, tên play/task, Jinja expression mà module sử dụng và giá trị mong đợi. Nếu nhiều host khác nhau, chọn **một host đại diện** thay vì khởi chạy trên toàn production.
+Record `inventory_hostname`, play/task name, the exact Jinja expression the module uses, and the expected value. If hosts behave differently, pick **one representative host** instead of running across all of production.
 
-### Bước 2 — Xác minh môi trường đã nạp
+### Step 2 — Verify Loaded Environment
 
 ```bash
 ansible --version
@@ -828,15 +828,15 @@ ansible-inventory -i inventories/lab/hosts.yml --graph
 ansible-inventory -i inventories/lab/hosts.yml --host web01 --yaml
 ```
 
-`ansible-config dump --only-changed` hiển thị **cấu hình Ansible đã thay đổi**, không phải bảng truy vết nguồn của `app_port`. Nó hữu ích khi nghi ngờ `ANSIBLE_CONFIG`, inventory path, vars plugins, hash behaviour, fact cache, interpreter và các options kết nối.
+`ansible-config dump --only-changed` shows **modified Ansible settings**, not a variable-origin trace for `app_port`. It is helpful when suspecting `ANSIBLE_CONFIG`, inventory path, vars plugins, hash behaviour, fact cache, interpreter, or connection options.
 
-### Bước 3 — Đọc giá trị tại task đang lỗi
+### Step 3 — Read the Value at the Failing Task
 
-Đặt một `debug` ngắn trước task nghi ngờ trong lab/staging; chỉ in tên biến, kiểu và giá trị **không nhạy cảm**. Với secrets, in kiểm tra dạng Boolean hoặc dùng `assert` mà không đưa giá trị ra màn hình.
+Place a short `debug` right before the suspect task in lab/staging; print only variable name, type, and **non-sensitive** value. For secrets, emit boolean checks or use `assert` without printing values.
 
-### Bước 4 — Tìm các định nghĩa cùng tên
+### Step 4 — Search for Same-Named Definitions
 
-Trong repository Git của chính bạn:
+In your Git repository:
 
 ```bash
 git grep -n 'app_port' -- .
@@ -844,192 +844,192 @@ git grep -n 'set_fact\|include_vars\|vars_files' -- .
 git grep -n 'extra_vars\|ansible_user' -- .
 ```
 
-**Giới hạn:** `git grep` chỉ thấy file Git đang được theo dõi. Nó **không thấy** inventory động trả từ cloud, biến cấp qua AWX UI, pipeline secret, file untracked, hoặc fact cache. Dùng kết quả này làm danh sách ứng viên, không phải bằng chứng không tồn tại một nguồn khác.
+**Limitation:** `git grep` sees only tracked Git files. It **cannot see** dynamic cloud inventory output, AWX UI variables, pipeline secrets, untracked files, or fact cache. Use these matches as a candidate list, not proof that no other source exists.
 
-### Bước 5 — Đọc đúng quy tắc precedence
+### Step 5 — Apply Precedence Rules Carefully
 
-Kiểm tra lần lượt `-e`, role/include parameters, runtime `set_fact`/`register`, `include_vars`, role vars, play vars, host vars, group vars và role defaults. Với biến kết nối còn phải phân biệt config/CLI/keyword/connection var.
+Check in order: `-e`, role/include parameters, runtime `set_fact`/`register`, `include_vars`, role vars, play vars, host vars, group vars, and role defaults. For connection settings, also distinguish config/CLI/keyword/connection vars.
 
-### Bước 6 — Sửa đúng nguồn và xác nhận
+### Step 6 — Fix the Right Source and Verify
 
-Thay đổi một nơi rõ ràng, đọc lại inventory, chạy test và xác nhận module hoặc template thật nhận giá trị mong đợi. Nếu giá trị liên quan tới service/port/credential, thêm assertion hoặc health check sau khi áp dụng thay đổi, thay vì chỉ tin vào output debug.
+Change one clear location, re-inspect inventory, run tests, and confirm the actual module or template receives the expected value. If the value governs a service/port/credential, add an assertion or health check after applying changes rather than trusting debug output alone.
 
-## 22. Bảo mật khi chẩn đoán biến
+## 22. Security When Diagnosing Variables
 
-Biến Ansible thường chứa những giá trị nhạy cảm:
+Ansible variables often hold sensitive values:
 
-- `ansible_password`, `ansible_become_password`, Vault password hoặc secret được giải mã.
+- `ansible_password`, `ansible_become_password`, Vault passwords, or decrypted secrets.
 - API tokens, private keys, cloud credentials, database passwords.
-- Inventory hostnames/IPs, địa chỉ nội bộ, endpoint sản phẩm và đường dẫn secret.
+- Inventory hostnames/IPs, internal addresses, production endpoints, and secret paths.
 
-**Không làm thế này trong pipeline dùng chung:**
+**Do not do this in shared pipelines:**
 
 ```yaml
-- name: Ví dụ cần tránh trong môi trường thật
+- name: Example to avoid in real environments
   ansible.builtin.debug:
     var: hostvars[inventory_hostname]
 ```
 
-Nó có thể in toàn bộ các biến Ansible có thể truy cập ở host, bao gồm dữ liệu nhạy cảm. Thay vào đó, giới hạn chẩn đoán vào tên biến và trạng thái không tiết lộ bí mật:
+This can print all Ansible variables accessible for the host, including sensitive data. Instead, restrict checks to variable names and non-disclosing assertions:
 
 ```yaml
-- name: Xác nhận token đã có mà không in giá trị
+- name: Confirm token is present without printing its value
   ansible.builtin.assert:
     that:
       - service_token is defined
       - service_token is not none
       - (service_token | length) > 0
-    fail_msg: "Thiếu service_token cho task này"
+    fail_msg: "Missing service_token for this task"
   no_log: true
 ```
 
-`no_log: true` hạn chế logging của Ansible cho task nhạy cảm, nhưng không đảm bảo mọi callback plugin, debug bên ngoài hoặc hệ thống giám sát khác đều che dữ liệu. Với thông tin mật, dùng Ansible Vault/secret manager và cấp quyền đúng mức; tránh truyền password dưới dạng `-e key=value` vì nó có thể lộ qua lịch sử shell, process arguments hoặc log của runner.
+`no_log: true` limits Ansible logging for sensitive tasks, yet does not guarantee every callback plugin, external debugger, or monitoring system hides data. For secrets, use Ansible Vault/secret managers with least-privilege access; avoid passing passwords via `-e key=value` because they can leak through shell history, process arguments, or runner logs.
 
-Khi gửi báo cáo lỗi, ghi tên biến, nguồn nghi ngờ, kiểu, host/role/task, ID job và **giá trị được làm mờ**; tuyệt đối không đính kèm nguyên inventory dump chứa credentials.
+When filing bug reports, record variable name, suspected source, type, host/role/task, job ID, and **redacted values**; never attach raw inventory dumps containing credentials.
 
-## 23. Các ngộ nhận và cách sửa
+## 23. Common Misconceptions and Corrections
 
-| Ngộ nhận | Giải thích đúng |
+| Misconception | Accurate Explanation |
 | --- | --- |
-| “Định nghĩa gần task nhất luôn thắng.” | Cần so precedence và scope; extra vars có thể thắng cả `set_fact`. |
-| “`ansible-inventory --host` cho mọi biến của playbook.” | Nó cho lớp inventory đã xử lý, không chạy mọi task/play var/runtime vars. |
-| “Chỉ cần thêm `-u` để ghi đè `ansible_user`.” | Connection variable thuộc nhóm biến có precedence cao hơn CLI options. |
-| “Đặt trong `role/defaults` là khóa giá trị cho role.” | Defaults có precedence thấp để người dùng tùy biến. |
-| “`role/vars` có cùng precedence với defaults.” | Role vars mạnh hơn đáng kể và dễ gây ghi đè khó thấy. |
-| “`set_fact` luôn thắng tất cả.” | Extra vars và một số include/role parameters mạnh hơn. |
-| “`include_vars` chạy ngay vì file có trong repo.” | Nó chỉ nạp khi task include được thực thi. |
-| “Hai dictionary khác cấp sẽ tự gộp từng khóa.” | Mặc định Ansible thay cả dictionary, trừ khi chủ động merge. |
-| “`hostvars` luôn bằng các biến của task đang chạy.” | Host scope khác task/play/role scope. |
-| “Trong `debug.var` phải dùng `{{ }}`.” | `var` đã ở Jinja2 context; không cần double interpolation. |
-| “Đã chạy `--syntax-check` là biết giá trị hiệu lực.” | Syntax check không thay thế chạy task và xem biến thực. |
-| “`set_fact cacheable` luôn có cùng precedence giữa các job.” | Fact cache ở lượt sau có precedence thấp hơn biến `set_fact` hiện hành. |
-| “Chạy `-vvv` là cách an toàn để xem hết biến.” | Log debug có thể lộ secrets; cần giới hạn và dùng `no_log`. |
-| “Hai lần chạy cùng Git commit sẽ có biến giống nhau.” | Inventory, extra vars, fact cache, EE và runtime context vẫn có thể khác. |
+| "The definition closest to the task always wins." | Check both precedence and scope; extra vars can outrank `set_fact`. |
+| "`ansible-inventory --host` shows every playbook variable." | It shows the processed inventory layer, not task/play/runtime vars. |
+| "Just pass `-u` to override `ansible_user`." | Connection variables sit in the variable tier above CLI options. |
+| "Putting a value in `role/defaults` locks it for the role." | Defaults have low precedence precisely so users can override them. |
+| "`role/vars` has the same precedence as defaults." | Role vars are much stronger and easily cause subtle overrides. |
+| "`set_fact` always beats everything." | Extra vars and certain include/role parameters rank higher. |
+| "`include_vars` applies automatically because the file is in the repo." | It loads only when the `include_vars` task actually executes. |
+| "Two dictionaries at different levels merge keys automatically." | Ansible replaces the entire dictionary by default unless merged explicitly. |
+| "`hostvars` always matches the current task's variables." | Host scope differs from task/play/role scope. |
+| "`debug.var` needs `{{ }}`." | `var` already evaluates in Jinja2 context; avoid double interpolation. |
+| "Passing `--syntax-check` reveals effective values." | Syntax checking does not execute tasks or resolve runtime variables. |
+| "`set_fact cacheable` keeps identical precedence across jobs." | Cached facts in later runs sit below active `set_fact` precedence. |
+| "Running `-vvv` is a safe way to inspect all variables." | Debug logs can expose secrets; limit scope and use `no_log`. |
+| "Two runs of the same Git commit always get identical variables." | Inventory, extra vars, fact cache, EE, and runtime context can still differ. |
 
-## 24. Tình huống thực tế: sửa cổng nhưng cấu hình vẫn dùng giá trị cũ
+## 24. Real-World Case Study: Port Edited Yet Config Uses Old Value
 
-Giả sử nhóm vận hành có role `web_server` dùng template:
+Suppose an operations team has a `web_server` role using a template:
 
 ```jinja2
 listen {{ app_port }};
 ```
 
-Trong `group_vars/production.yml` có:
+In `group_vars/production.yml`:
 
 ```yaml
 ---
 app_port: 8081
 ```
 
-Nhưng Job Template AWX đang được launch với extra var:
+Yet the AWX Job Template is launched with an extra var:
 
 ```yaml
 ---
 app_port: 9090
 ```
 
-Sau khi merge PR, nhóm nghĩ máy sẽ đổi sang 8081, nhưng template vẫn render 9090.
+After merging the PR, the team expects hosts to switch to `8081`, yet the template keeps rendering `9090`.
 
-### Điều tra theo bằng chứng
+### Evidence-Based Investigation
 
-1. Xác định AWX Job ID đã chạy, Project revision và inventory production thật.
-2. Đọc `ansible-inventory --host` ở môi trường tương ứng: nếu host vars không có override, có thể thấy 8081.
-3. Thêm một `assert` tại staging trước task template để xác nhận `app_port` có giá trị phù hợp; không cần in mọi biến.
-4. Xem extra vars/survey/launch variables được AWX truyền vào job; phát hiện `app_port: 9090`.
-5. Đối chiếu precedence: extra vars mạnh hơn group vars, nên **9090 là giá trị hiệu lực** ở task template.
-6. Sửa nguồn biến **đúng mục đích**: bỏ override cũ của AWX hoặc chỉnh chính sách survey/launch inputs, không tiếp tục tăng “độ ưu tiên” của group_vars.
-7. Test lại trên staging, kiểm tra file cấu hình và listener/service health, sau đó mới rollout theo quy trình phê duyệt.
+1. Identify the AWX Job ID that ran, Project revision, and actual production inventory.
+2. Check `ansible-inventory --host` for that environment: without host-var overrides, it may show `8081`.
+3. Add an `assert` in staging before the template task to confirm what `app_port` evaluates to without dumping all variables.
+4. Inspect extra vars/survey/launch variables passed by AWX to the job; discover `app_port: 9090`.
+5. Check precedence: extra vars outrank group vars, so **`9090` is the effective value** at the template task.
+6. Fix the **right source**: remove the stale AWX override or adjust survey/launch input policy rather than trying to raise `group_vars` priority.
+7. Re-test in staging, check config file and listener/service health, then roll out through approved change procedures.
 
-**Bài học:** bản thân `group_vars/production.yml` có thể hoàn toàn hợp lệ mà không có hiệu lực tại task. Cần đối chiếu cả môi trường điều phối AWX, không chỉ Git.
+**Lesson:** `group_vars/production.yml` itself can be completely valid yet ineffective at the task. Always check the orchestration environment (AWX), not just Git.
 
-## 25. Thực hành mở rộng
+## 25. Extended Practice
 
-### Bài tập A — Dự đoán giá trị ở từng lớp
+### Exercise A — Predict Values at Each Layer
 
-Cho cùng một biến `app_port`:
+Given the same variable `app_port`:
 
-| Nguồn | Giá trị |
+| Source | Value |
 | --- | --- |
 | Role defaults | 8080 |
 | `group_vars/all` | 8081 |
 | `group_vars/web` | 8082 |
 | `host_vars/web01` | 8083 |
 | Play vars | 8084 |
-| `set_fact` sau một task | 8086 |
+| `set_fact` after a task | 8086 |
 | `-e` | 8090 |
 
-**Câu hỏi:** `ansible-inventory --host web01` thấy gì? Một task trước `set_fact` thấy gì? Task sau `set_fact` thấy gì? Khi có `-e`, các giá trị đó thay đổi thế nào?
+**Question:** What does `ansible-inventory --host web01` see? What does a task before `set_fact` see? What does a task after `set_fact` see? When `-e` is passed, how do those values change?
 
-**Gợi ý đáp án:** Inventory thường thấy 8083. Task trước `set_fact` thấy 8084, task sau thấy 8086. Khi truyền `-e '{"app_port": 8090}'`, cả hai task dùng 8090; việc inventory dump có include extra vars hay không phụ thuộc lệnh `ansible-inventory` đã truyền extra vars hay chưa.
+**Suggested Answer:** Inventory sees `8083`. The task before `set_fact` sees `8084`, and the task after sees `8086`. When passing `-e '{"app_port": 8090}'`, both tasks use `8090`; whether the inventory dump includes extra vars depends on whether extra vars were passed to `ansible-inventory`.
 
-### Bài tập B — Nhóm ngang cấp
+### Exercise B — Sibling Groups
 
-`web01` thuộc hai nhóm `a_web` và `z_ops` cùng mức, cả hai đặt biến `service_mode` khác nhau. Không có host vars/play vars.
+`web01` belongs to two sibling groups `a_web` and `z_ops` at the same level, both setting different `service_mode` values, with no host vars or play vars.
 
-**Câu hỏi:** nguồn nào thắng mặc định? Nếu nâng `ansible_group_priority` của `a_web` cao hơn, kết quả thay đổi thế nào?
+**Question:** Which source wins by default? If `a_web` gets a higher `ansible_group_priority`, how does the result change?
 
-**Gợi ý đáp án:** Với priority bằng nhau, nhóm nạp sau theo thứ tự alphabet thường thắng (`z_ops`). Nếu `a_web` có priority cao hơn và đặt đúng trong inventory source, nó được nạp sau và thắng. Nên sửa cấu trúc biến để tránh xung đột nếu có thể.
+**Suggested Answer:** With equal priorities, the group loaded later alphabetically usually wins (`z_ops`). If `a_web` has a higher priority set properly in the inventory source, it loads later and wins. Refactor variable layout to avoid collisions where possible.
 
-### Bài tập C — Một dictionary mất khóa
+### Exercise C — Dictionary Loses Keys
 
-`all` đặt `logging.level=info` và `logging.format=json`; host chỉ đặt `logging.level=debug` dưới cùng dictionary. Sau merge, `logging.format` biến mất.
+`all` sets `logging.level=info` and `logging.format=json`; a host sets only `logging.level=debug` under the same dictionary. After merging, `logging.format` disappears.
 
-**Câu hỏi:** vì sao? Khắc phục?
+**Question:** Why, and how do you fix it?
 
-**Gợi ý đáp án:** `hash_behaviour=replace` mặc định làm host dictionary ghi đè toàn bộ. Dùng biến defaults/overrides tách tên và filter `combine(recursive=True)` khi thực sự cần deep merge, hoặc khai báo toàn bộ cấu trúc host mong muốn.
+**Suggested Answer:** Default `hash_behaviour=replace` causes the host dictionary to replace the whole object. Use separate defaults/overrides variables with `combine(recursive=True)` when deep merging is truly needed, or declare the full intended structure per host.
 
-### Bài tập D — Connection user sai
+### Exercise D — Wrong Connection User
 
-CLI có `-u operator`, playbook có `remote_user: operator`, inventory có `ansible_user: deploy_bot`. SSH đăng nhập bằng `deploy_bot`.
+CLI passes `-u operator`, playbook sets `remote_user: operator`, and inventory sets `ansible_user: deploy_bot`. SSH logs in as `deploy_bot`.
 
-**Câu hỏi:** đây là bug của SSH hay precedence?
+**Question:** Is this an SSH bug or precedence?
 
-**Gợi ý đáp án:** Trước hết là precedence: `ansible_user` là biến kết nối, mạnh hơn CLI option/keyword tương ứng. Cần xác minh inventory và nguồn extra vars trước khi sửa SSH config; điều chỉnh credential/connection var đúng chính sách.
+**Suggested Answer:** First, precedence: `ansible_user` is a connection variable outranking the corresponding CLI option and keyword. Verify inventory and extra var sources before touching SSH config; adjust credentials/connection vars per policy.
 
-### Bài tập E — Fact cache còn giá trị cũ
+### Exercise E — Fact Cache Retains Old Value
 
-Lần chạy trước dùng `set_fact: cacheable: true`; lần sau bỏ task `set_fact` nhưng một giá trị cũ vẫn xuất hiện. 
+A prior run used `set_fact: cacheable: true`; a later run removes the `set_fact` task yet an old value keeps appearing.
 
-**Câu hỏi:** điều tra thế nào?
+**Question:** How do you investigate?
 
-**Gợi ý đáp án:** Kiểm tra cấu hình fact cache, key theo inventory host, thời hạn cache, `gather_facts` và các nguồn có precedence cao hơn; xác định nơi biến được nạp rồi mới làm sạch cache nếu được phép.
+**Suggested Answer:** Inspect fact cache configuration, inventory host keying, cache TTL, `gather_facts`, and higher-precedence sources; identify where the variable is loaded before clearing the cache if authorized.
 
-## 26. Checklist kiểm tra trước khi đóng sự cố
+## 26. Checklist Before Closing an Incident
 
-- [ ] Xác định được host, nhóm, play, task và tên biến bị ảnh hưởng.
-- [ ] Ghi nhận môi trường chạy (máy điều khiển/EE, `ansible-core` và config file).
-- [ ] Xem đúng inventory sources và chạy `ansible-inventory --host` cho host cụ thể.
-- [ ] Đọc biến trong **scope của task thực sự dùng biến**, không chỉ inventory dump.
-- [ ] Tìm được tất cả định nghĩa liên quan ở role defaults, group_vars, host_vars, play vars và role vars.
-- [ ] Đã rà soát `include_vars`, `vars_files`, `set_fact`, `register` và role/include parameters.
-- [ ] Đã kiểm tra `-e`, AWX survey/launch vars, CI inputs hoặc inventory plugin động.
-- [ ] Với biến kết nối, đã phân biệt config/CLI/keyword/`ansible_*` variable.
-- [ ] Với dictionary, đã kiểm tra replace vs merge; với Jinja, đã kiểm tra thời điểm render.
-- [ ] Đã xét fact cache, namespace/hostvars, thứ tự nhóm và biến theo từng host.
-- [ ] Không ghi secret, token, password, private key hoặc toàn inventory vào log.
-- [ ] Đã sửa ở **nguồn sở hữu đúng** thay vì dùng extra vars che lỗi.
-- [ ] Đã thử lại trên lab/staging và xác minh module/template/ứng dụng thực sự nhận giá trị mong đợi.
-- [ ] Có PR/Job ID/commit SHA hoặc bản ghi đủ để người khác tái hiện và kiểm toán kết quả.
+- [ ] Identified affected host, group, play, task, and variable name.
+- [ ] Recorded execution runtime (control machine/EE, `ansible-core`, and config file).
+- [ ] Checked exact inventory sources and ran `ansible-inventory --host` for the specific host.
+- [ ] Inspected the variable inside **the scope of the task actually using it**, not only the inventory dump.
+- [ ] Found all same-named definitions across role defaults, `group_vars`, `host_vars`, play vars, and role vars.
+- [ ] Checked `include_vars`, `vars_files`, `set_fact`, `register`, and role/include parameters.
+- [ ] Checked `-e`, AWX survey/launch vars, CI inputs, and dynamic inventory plugins.
+- [ ] For connection variables, distinguished config/CLI/keyword/`ansible_*` variables.
+- [ ] For dictionaries, checked replace vs merge; for Jinja, checked evaluation timing.
+- [ ] Checked fact cache, namespaces/`hostvars`, group ordering, and per-host overrides.
+- [ ] Never logged secrets, tokens, passwords, private keys, or full inventory dumps.
+- [ ] Fixed at the **right owning source** instead of masking with extra vars.
+- [ ] Re-tested in lab/staging and verified the module/template/application actually received the expected value.
+- [ ] Recorded PR/Job ID/commit SHA or sufficient evidence for others to reproduce and audit.
 
-## Ghi nhớ
+## Key Takeaways
 
-- **Giá trị hiệu lực phụ thuộc cả precedence, scope, host và thời điểm task thực thi.**
-- **`ansible-inventory --host` cho lớp inventory**; `debug` và `assert` tại task mới cho thấy biến đang được sử dụng trong playbook.
-- **Role defaults dễ bị ghi đè**, role vars mạnh hơn, runtime `set_fact`/`register` mạnh hơn nhiều nguồn, **extra vars thường thắng cuối cùng**.
-- **`ansible_user` khác `remote_user` và `-u`**: connection variable có precedence riêng theo nhóm biến.
-- **Ansible mặc định thay cả dictionary khi ghi đè**, không tự merge các khóa con; `combine` cho phép ghép có chủ đích.
-- **Cần dò nguồn chứ không chỉ nhìn giá trị**: inventory, Git, variables động, AWX/CI và facts cache có thể tạo ra cùng một tên biến.
-- **Chẩn đoán an toàn**: không debug secrets hay toàn `hostvars`; dùng assertions, mask dữ liệu và chạy trên host thử nghiệm trước.
+- **Effective values depend on precedence, scope, host, and task execution timing.**
+- **`ansible-inventory --host` shows the inventory layer**; `debug` and `assert` at the task show the active playbook value.
+- **Role defaults are easy to override**, role vars are strong, runtime `set_fact`/`register` beat many sources, and **extra vars usually win last**.
+- **`ansible_user` differs from `remote_user` and `-u`**: connection variables follow variable-tier precedence.
+- **Ansible replaces dictionaries on override by default** rather than deep merging keys; `combine` enables intentional merges.
+- **Trace the source, not just the value**: inventory, Git, dynamic variables, AWX/CI, and fact caches can all define the same name.
+- **Diagnose safely**: never debug secrets or full `hostvars`; use assertions, redact data, and test on lab/staging hosts first.
 
-### Tài liệu tham khảo
+### References
 
-- [Ansible — Controlling how Ansible behaves: precedence rules](https://docs.ansible.com/projects/ansible/latest/reference_appendices/general_precedence.html): phân biệt cấu hình, CLI, playbook keywords, variables và extra vars.
-- [Ansible — Using variables: variable precedence](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_variables.html): bảng ưu tiên chi tiết, phạm vi biến và cách dùng Jinja2.
-- [Ansible — How to build your inventory](https://docs.ansible.com/projects/ansible/latest/inventory_guide/intro_inventory.html): cơ chế gộp nhóm/host, thứ tự inventory sources và `ansible_group_priority`.
-- [Ansible — ansible-inventory CLI](https://docs.ansible.com/projects/ansible/latest/cli/ansible-inventory.html): `--graph`, `--host`, `--list`, `--playbook-dir` và giới hạn của `--export`.
-- [Ansible — ansible.builtin.debug](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/debug_module.html): `var`, `msg` và verbosity.
-- [Ansible — ansible.builtin.assert](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/assert_module.html): kiểm tra điều kiện theo biến thực thi.
-- [Ansible — ansible.builtin.set_fact](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/set_fact_module.html): host-level values, fact cache và `cacheable`.
-- [Ansible — ansible.builtin.include_vars](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/include_vars_module.html): nạp file ở runtime và namespace `name`.
-- [Ansible — ansible.builtin.combine](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/combine_filter.html): merge dictionary và `recursive=True`.
-- [Ansible — Variable precedence in reusable roles](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_reuse_roles.html): defaults, vars, role parameters và cách nạp role.
+- [Ansible — Controlling how Ansible behaves: precedence rules](https://docs.ansible.com/projects/ansible/latest/reference_appendices/general_precedence.html): distinguishing configuration, CLI, playbook keywords, variables, and extra vars.
+- [Ansible — Using variables: variable precedence](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_variables.html): detailed precedence table, variable scopes, and Jinja2 usage.
+- [Ansible — How to build your inventory](https://docs.ansible.com/projects/ansible/latest/inventory_guide/intro_inventory.html): group/host merging, inventory source order, and `ansible_group_priority`.
+- [Ansible — ansible-inventory CLI](https://docs.ansible.com/projects/ansible/latest/cli/ansible-inventory.html): `--graph`, `--host`, `--list`, `--playbook-dir`, and limits of `--export`.
+- [Ansible — ansible.builtin.debug](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/debug_module.html): `var`, `msg`, and verbosity.
+- [Ansible — ansible.builtin.assert](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/assert_module.html): validating runtime conditions.
+- [Ansible — ansible.builtin.set_fact](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/set_fact_module.html): host-level values, fact cache, and `cacheable`.
+- [Ansible — ansible.builtin.include_vars](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/include_vars_module.html): runtime file loading and `name` namespacing.
+- [Ansible — ansible.builtin.combine](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/combine_filter.html): merging dictionaries and `recursive=True`.
+- [Ansible — Variable precedence in reusable roles](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_reuse_roles.html): defaults, vars, role parameters, and role loading.

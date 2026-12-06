@@ -1,147 +1,147 @@
-# Cô lập tài nguyên để thử nghiệm không làm quá tải hệ thống đang phục vụ
+# Isolating Resources So Testing Does Not Overload the Serving System
 
-Traffic mirroring (sao chép lưu lượng, còn gọi là shadow traffic) gửi một bản sao của request production tới một môi trường thử nghiệm để đánh giá phiên bản mới. Request gốc vẫn đi tới hệ thống đang phục vụ; response từ môi trường shadow không được trả về cho người dùng. Nhờ vậy, nhóm phát triển có thể quan sát cách phiên bản mới xử lý request thật mà không thay đổi trực tiếp kết quả người dùng nhận được.
+Traffic mirroring (also called shadow traffic) sends a copy of production requests to a test environment to evaluate a new version. Original requests still go to the serving system; responses from the shadow environment are not returned to users. This lets development teams observe how the new version handles real requests without directly changing the results users receive.
 
-Tuy nhiên, sao chép request cũng đồng nghĩa tạo thêm công việc. Nếu shadow dùng chung CPU, network, database, queue hoặc API bên ngoài với production, hoạt động thử nghiệm có thể làm hệ thống đang phục vụ chậm đi hoặc phát sinh side effect trùng lặp. Vì vậy, mục tiêu của bài này là thiết kế **ranh giới tài nguyên và dữ liệu cho môi trường shadow**, giới hạn lượng traffic được sao chép và bảo đảm request thử nghiệm không gây tác động ngoài ý muốn.
+However, copying requests also means creating extra work. If shadow shares CPU, network, databases, queues, or external APIs with production, testing can slow down the serving system or trigger duplicate side effects. Therefore, this lesson focuses on designing **resource and data boundaries for the shadow environment**, capping copied traffic volume, and ensuring test requests cause no unintended impact.
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt traffic mirroring với Canary và Blue-Green.
-2. Ước lượng mức tải bổ sung do sao chép request và chọn tỷ lệ mirror an toàn.
-3. Cô lập compute, network, database, queue và external side effect cho shadow workload.
-4. Dùng namespace, ResourceQuota, LimitRange, NetworkPolicy và node pool riêng trên Kubernetes.
-5. Cấu hình ví dụ Istio để mirror một phần traffic tới shadow service.
-6. Bảo vệ dữ liệu nhạy cảm, theo dõi kết quả và dừng mirror khi hệ thống vượt ngưỡng.
+1. Distinguish traffic mirroring from Canary and Blue-Green.
+2. Estimate additional load caused by request copying and choose a safe mirror rate.
+3. Isolate compute, network, databases, queues, and external side effects for shadow workloads.
+4. Use dedicated namespaces, ResourceQuota, LimitRange, NetworkPolicy, and node pools on Kubernetes.
+5. Configure an Istio example to mirror a percentage of traffic to a shadow service.
+6. Protect sensitive data, monitor results, and stop mirroring when thresholds are exceeded.
 
-## 1. Traffic mirroring hoạt động như thế nào?
+## 1. How does traffic mirroring work?
 
-### 1.1. Request gốc và request được sao chép
+### 1.1. Original requests and copied requests
 
-Router hoặc proxy nhận request, gửi request chính tới backend Stable và đồng thời tạo một bản sao gửi tới backend Shadow:
+The router or proxy receives a request, sends the primary request to the Stable backend, and simultaneously generates a copy sent to the Shadow backend:
 
 ```mermaid
 flowchart TD
     U[Client] --> R[Gateway / Proxy]
-    R -->|Request gốc| S[Stable production]
-    R -. Bản sao 5% .-> H[Shadow workload]
-    S -->|Response chính| R
+    R -->|Original request| S[Stable production]
+    R -. 5% copy .-> H[Shadow workload]
+    S -->|Primary response| R
     R --> U
-    H -. Response shadow không trả client .-> O[Metrics / Logs / Diff]
+    H -. Shadow response not returned to client .-> O[Metrics / Logs / Diff]
 ```
 
-Response từ Stable tiếp tục quyết định nội dung người dùng nhận. Response của Shadow được bỏ qua ở tầng routing; nó chỉ phục vụ quan sát, so sánh hoặc kiểm thử. Việc gửi request shadow thường diễn ra bất đồng bộ, nhưng vẫn tiêu thụ tài nguyên ở proxy, network và backend shadow.
+Responses from Stable continue determining what users receive. Shadow responses are discarded at the routing tier; they serve only observation, comparison, or testing. Dispatching shadow requests typically occurs asynchronously, yet still consumes resources at the proxy, network, and shadow backend.
 
-### 1.2. Mirroring khác Canary như thế nào?
+### 1.2. How does mirroring differ from Canary?
 
-| Tiêu chí | Traffic mirroring | Canary |
+| Criterion | Traffic mirroring | Canary |
 | --- | --- | --- |
-| Request gốc | Vẫn đi tới Stable | Một phần request được route tới phiên bản mới |
-| Response người dùng | Lấy từ Stable | Lấy từ phiên bản được chọn, có thể là Canary |
-| Mục tiêu | Quan sát cách phiên bản mới xử lý bản sao request thật | Đánh giá phiên bản mới với người dùng/traffic thực |
-| Side effect | Có nguy cơ thực hiện trùng nếu shadow ghi dữ liệu hoặc gọi hệ thống ngoài | Phiên bản mới thực hiện thao tác thật cho request được chọn |
-| Đánh giá UX | Không chứng minh trực tiếp response shadow tốt với người dùng | Có thể đánh giá hành vi người dùng nhận được |
-| Rủi ro chính | Tải bổ sung và side effect trùng | Lỗi trực tiếp ảnh hưởng nhóm người dùng Canary |
+| Original requests | Still go to Stable | A portion of requests is routed to the new version |
+| User responses | Served by Stable | Served by the selected version, potentially Canary |
+| Goal | Observe how the new version handles copies of real requests | Evaluate the new version with real users/traffic |
+| Side effects | Risk of duplicate execution if shadow writes data or calls external systems | New version performs real operations for routed requests |
+| UX validation | Does not directly prove shadow responses work well for users | Can evaluate user-facing behavior directly |
+| Primary risk | Additional load and duplicate side effects | Bugs directly impact the Canary user group |
 
-Mirroring hữu ích để phát hiện lỗi tương thích, crash, hiệu năng hoặc khác biệt xử lý trước khi promote. Nó không thay thế Canary khi cần kiểm tra response thực tế, trải nghiệm người dùng hoặc chuyển quyền xử lý giao dịch sang phiên bản mới.
+Mirroring helps catch compatibility errors, crashes, performance issues, or processing discrepancies before promotion. It does not replace Canary when validating real responses, user experience, or transferring transaction authority to the new version.
 
-### 1.3. Những gì được sao chép?
+### 1.3. What gets copied?
 
-Tùy proxy và giao thức, bản sao có thể chứa method, path, header, body và một phần context của request. Cần xác định:
+Depending on proxy and protocol, a copy may include method, path, headers, body, and partial request context. Determine:
 
-- Có sao chép toàn bộ body hay chỉ một số loại request?
-- Header nào được giữ, loại bỏ hoặc biến đổi?
-- Có sao chép authorization token, cookie, thông tin cá nhân hoặc dữ liệu thanh toán không?
-- Request streaming, WebSocket, gRPC stream hoặc upload lớn có được mirror không?
-- Request retry ở proxy có tạo thêm bản sao không?
-- Shadow nhận cùng correlation ID hay một ID riêng có liên kết với request gốc?
+- Are entire bodies copied or only specific request types?
+- Which headers are kept, stripped, or transformed?
+- Are authorization tokens, cookies, personal data, or payment details copied?
+- Are streaming requests, WebSockets, gRPC streams, or large uploads mirrored?
+- Do proxy retries generate additional copies?
+- Does shadow receive the same correlation ID or a separate ID linked to the original request?
 
-Không giả định mirror chỉ sao chép một phần dữ liệu vô hại. Hãy kiểm tra hành vi thực tế của proxy và chính sách dữ liệu trước khi bật trên production.
+Do not assume mirroring copies only harmless subsets of data. Verify actual proxy behavior and data policies before enabling in production.
 
-## 2. Tính tải bổ sung trước khi bật mirror
+## 2. Calculating additional load before enabling mirroring
 
-### 2.1. Ước lượng request rate
+### 2.1. Estimating request rate
 
-Gọi:
+Let:
 
-- (R): số request production mỗi giây.
-- (p): tỷ lệ mirror, từ 0 đến 1.
-- (R_s): số request shadow trung bình mỗi giây.
+- \(R\): production requests per second.
+- \(p\): mirror percentage, from 0 to 1.
+- \(R_s\): average shadow requests per second.
 
-Khi router mirror theo tỷ lệ request:
+When the router mirrors by request percentage:
 
 \[
 R_s \approx R \times p
 \]
 
-Ví dụ production nhận 2.000 request/giây và mirror 5%:
+For example, production receives 2,000 requests/second and mirrors 5%:
 
 \[
-R_s \approx 2.000 \times 0,05 = 100\ request/giây
+R_s \approx 2,000 \times 0.05 = 100\ \text{requests/second}
 \]
 
-Shadow cần xử lý khoảng 100 request/giây ngoài workload production chính. Đây là mức trung bình ước lượng; burst, retry, request dài và cách proxy chọn request có thể làm tải thực tế khác đi.
+Shadow must handle around 100 requests/second in addition to the main production workload. This is an average estimate; bursts, retries, long-running requests, and proxy selection behavior can shift actual load.
 
-### 2.2. Ước lượng CPU và memory
+### 2.2. Estimating CPU and memory
 
-Nếu một request shadow tiêu thụ trung bình (c) CPU-millisecond, tải CPU bổ sung gần đúng là:
+If a shadow request consumes on average \(c\) CPU-milliseconds, approximate additional CPU load is:
 
 \[
 CPU_{cores} \approx \frac{R_s \times c}{1000}
 \]
 
-Ví dụ 100 request/giây, mỗi request dùng 20 ms CPU:
+For example, 100 requests/second at 20 ms CPU per request:
 
 \[
-CPU_{cores} \approx \frac{100 \times 20}{1000} = 2\ cores
+CPU_{cores} \approx \frac{100 \times 20}{1000} = 2\ \text{cores}
 \]
 
-Con số này chưa tính sidecar, garbage collection, background task, cache warm-up và các request có chi phí khác nhau. Cần benchmark bằng workload đại diện và cấp headroom cho peak.
+This excludes sidecars, garbage collection, background tasks, cache warm-up, and varying request costs. Benchmark with representative workloads and budget headroom for peaks.
 
-Memory thường phụ thuộc concurrency, kích thước payload, cache và connection pool. Nếu shadow giữ request body lớn hoặc queue xử lý chậm, số request đang chờ có thể làm memory tăng dù RPS trung bình thấp.
+Memory usually depends on concurrency, payload size, caches, and connection pools. If shadow buffers large request bodies or processes queues slowly, queued requests can raise memory usage even at low average RPS.
 
-### 2.3. Ước lượng network
+### 2.3. Estimating network bandwidth
 
-Nếu request trung bình có kích thước (b) byte, băng thông payload bổ sung theo chiều proxy tới shadow gần đúng:
+If the average request size is \(b\) bytes, approximate additional payload bandwidth from proxy to shadow is:
 
 \[
 Bandwidth \approx R_s \times b
 \]
 
-Ví dụ 100 request/giây, payload trung bình 20 KB tạo khoảng 2 MB/s traffic shadow, chưa tính header, TLS, protocol overhead và response. Response shadow có thể bị bỏ qua ở tầng ứng dụng nhưng vẫn tiêu thụ network chiều về giữa shadow và proxy.
+For example, 100 requests/second with 20 KB average payloads generates roughly 2 MB/s of shadow traffic, excluding headers, TLS, protocol overhead, and responses. Shadow responses may be discarded by the application layer yet still consume return network bandwidth between shadow and the proxy.
 
-### 2.4. Không chỉ xét RPS
+### 2.4. Do not look solely at RPS
 
-Hai luồng có cùng RPS có thể có chi phí rất khác nhau. Một request đọc cache nhẹ khác với request tạo báo cáo, truy vấn nhiều bảng hoặc xử lý file lớn. Khi chọn tỷ lệ mirror, hãy phân loại theo:
+Two flows with identical RPS can have vastly different resource costs. A lightweight cache read differs from generating a report, joining multiple tables, or processing large files. When selecting mirror rates, classify by:
 
-- Route và method.
-- Kích thước body/response.
-- Loại tenant hoặc workload.
-- Mức độ truy cập database, queue và dịch vụ ngoài.
-- Thời gian xử lý và số connection được tạo.
-- Peak traffic, burst và tỷ lệ retry.
+- Route and method.
+- Body/response size.
+- Tenant or workload type.
+- Database, queue, and external service access intensity.
+- Processing duration and opened connections.
+- Peak traffic, bursts, and retry rates.
 
-Nên bắt đầu với tỷ lệ nhỏ, route ít rủi ro và có giới hạn đồng thời. Chỉ tăng sau khi đo CPU, memory, network, downstream và độ trễ của production.
+Start with a small rate on low-risk routes and enforce concurrency limits. Increase only after measuring CPU, memory, network, downstreams, and production latency.
 
-## 3. Cô lập tài nguyên shadow
+## 3. Isolating shadow resources
 
-### 3.1. Cô lập compute
+### 3.1. Compute isolation
 
-Shadow workload nên có resource request/limit riêng để tránh chiếm hết node khi tải thử nghiệm tăng. Có thể dùng:
+Shadow workloads should have dedicated resource requests/limits to avoid exhausting nodes when test load spikes. Use:
 
-- Namespace riêng cho shadow workload.
-- ResourceQuota giới hạn tổng CPU, memory, số Pod và storage request.
-- LimitRange đặt mặc định và giới hạn request/limit cho container.
-- Node pool riêng hoặc node có taint để shadow không chạy chung với workload production quan trọng.
-- PriorityClass thấp hơn production để Pod shadow bị ưu tiên evict khi node thiếu tài nguyên, theo chính sách cluster.
-- HPA riêng với min/max replica được kiểm soát; không cho autoscaler shadow scale vô hạn.
+- A dedicated namespace for shadow workloads.
+- ResourceQuota capping total CPU, memory, Pod count, and storage requests.
+- LimitRange setting default and max requests/limits per container.
+- Dedicated node pools or tainted nodes so shadow does not co-locate with critical production workloads.
+- Lower PriorityClass than production so shadow Pods are evicted first under node resource pressure, per cluster policy.
+- Dedicated HPA with controlled min/max replicas; never let shadow autoscalers scale unboundedly.
 
-Resource requests giúp scheduler lập lịch và phản ánh mức tài nguyên cần thiết; limits đặt giới hạn runtime. CPU limit có thể gây throttling, memory limit có thể gây OOMKill. Hãy chọn từ benchmark, không đặt quá thấp chỉ để làm đẹp mức sử dụng.
+Resource requests guide scheduling and reflect required capacity; limits enforce runtime caps. CPU limits can cause throttling; memory limits can cause OOMKill. Base values on benchmarks rather than setting them artificially low to make utilization look tidy.
 
-### 3.2. Namespace, ResourceQuota và LimitRange
+### 3.2. Namespace, ResourceQuota, and LimitRange
 
-Ví dụ giới hạn tổng tài nguyên trong namespace `shadow`:
+Example capping total resources in the `shadow` namespace:
 
 ```yaml
 apiVersion: v1
@@ -158,7 +158,7 @@ spec:
     pods: "20"
 ```
 
-Ví dụ đặt mặc định và giới hạn cho container:
+Example setting defaults and bounds for containers:
 
 ```yaml
 apiVersion: v1
@@ -180,11 +180,11 @@ spec:
         memory: 4Gi
 ```
 
-Các giá trị trên chỉ là ví dụ. Quota áp dụng cho tổng request/limit của namespace; nếu quota không đủ, Pod có thể không tạo được hoặc không được admission. LimitRange áp dụng mặc định/giới hạn cho container mới, không thay thế việc thiết kế resource profile cho từng ứng dụng.
+These values are illustrative. Quotas apply to total namespace requests/limits; if quota runs out, Pods may fail to schedule or fail admission. LimitRange applies defaults/maxima to new containers and does not replace profiling each application's resource needs.
 
-### 3.3. Node pool riêng cho shadow
+### 3.3. Dedicated node pool for shadow
 
-Với hệ thống cần cách ly mạnh hơn, tạo node pool dành cho workload shadow và gắn taint, ví dụ `dedicated=shadow:NoSchedule`. Pod shadow có toleration và nodeSelector tương ứng:
+For stronger isolation, create a node pool dedicated to shadow workloads with a taint such as `dedicated=shadow:NoSchedule`. Shadow Pods define matching tolerations and nodeSelectors:
 
 ```yaml
 spec:
@@ -197,90 +197,90 @@ spec:
       effect: NoSchedule
 ```
 
-Node pool riêng giúp tách CPU/memory contention và có thể áp dụng autoscaling/quota riêng. Cần cấu hình taint trên node shadow và bảo đảm production Pod không có toleration vô tình cho phép chạy vào pool này. Node pool riêng không tự cách ly database, network, storage hay cloud account; các dependency dùng chung vẫn phải có budget.
+A dedicated node pool prevents CPU/memory contention and enables independent autoscaling/quotas. Configure taints on shadow nodes and ensure production Pods do not carry tolerations accidentally allowing scheduling onto this pool. A separate node pool does not automatically isolate databases, networks, storage, or cloud accounts; shared dependencies still require budgets.
 
-### 3.4. Giới hạn network và egress
+### 3.4. Network and egress limits
 
-NetworkPolicy có thể giới hạn Pod shadow chỉ nhận traffic từ proxy/gateway được phép và chỉ kết nối tới dependency cần thiết. Tuy nhiên, NetworkPolicy tiêu chuẩn chủ yếu kiểm soát kết nối L3/L4; nó không đặt giới hạn băng thông chính xác hoặc kiểm soát tỷ lệ request HTTP. Nếu cần bandwidth cap, dùng khả năng QoS của CNI, service mesh, node/network policy hoặc cloud network phù hợp.
+NetworkPolicy can restrict shadow Pods to receiving traffic only from authorized proxies/gateways and connecting only to necessary dependencies. However, standard NetworkPolicy primarily enforces L3/L4 connectivity; it does not impose precise bandwidth caps or HTTP request rate limits. If bandwidth caps are needed, use CNI QoS, service mesh, node/network policies, or appropriate cloud networking features.
 
-Không cho shadow mở egress tùy ý ra Internet hoặc các API production có side effect. Chỉ allowlist database/queue/cache sandbox và mock service cần thiết. Nếu dùng external API thật, phải có giới hạn rate, credential riêng và xác nhận không phát sinh giao dịch thực.
+Never grant shadow open egress to the Internet or side-effecting production APIs. Allowlist only sandbox databases/queues/caches and required mocks. If real external APIs are used, enforce rate limits, separate credentials, and confirm no real transactions occur.
 
-## 4. Cô lập database, queue và side effect
+## 4. Isolating databases, queues, and side effects
 
-### 4.1. Tránh ghi trùng dữ liệu production
+### 4.1. Avoiding duplicate production data writes
 
-Đây là rủi ro lớn nhất của traffic mirroring. Request gốc có thể là `POST /orders`, `POST /payments`, gửi email hoặc tạo message. Nếu bản sao chạy cùng logic ghi dữ liệu, một thao tác của người dùng có thể được thực hiện hai lần.
+This is the top risk of traffic mirroring. Original requests may be `POST /orders`, `POST /payments`, sending emails, or producing messages. If copies run identical write logic, a single user action can execute twice.
 
-Các cách bảo vệ:
+Safeguards:
 
-- **Read-only mode:** shadow chỉ đọc dữ liệu; mọi lệnh ghi bị chặn ở tầng ứng dụng hoặc database role.
-- **Database sandbox:** dùng database/schema riêng với dữ liệu giả lập hoặc snapshot đã ẩn danh.
-- **Transaction rollback:** có thể dùng cho một số kiểm thử nội bộ, nhưng không đủ nếu ứng dụng gọi hệ thống ngoài hoặc phát message trước rollback.
-- **Side-effect adapter:** thay email, payment, webhook, SMS và object storage bằng mock/sink không gửi ra ngoài.
-- **Idempotency và deduplication:** bổ sung bảo vệ khi xử lý trùng là không tránh khỏi, nhưng không thay thế cô lập side effect.
-- **Request filtering:** chỉ mirror route/method an toàn; loại bỏ request ghi hoặc request có tác động không thể đảo ngược.
+- **Read-only mode:** shadow reads data only; all writes are blocked at the application layer or database role.
+- **Database sandbox:** use a separate database/schema with synthetic data or anonymized snapshots.
+- **Transaction rollback:** usable for certain internal tests, but insufficient if the app calls external systems or emits messages prior to rollback.
+- **Side-effect adapters:** replace email, payment, webhook, SMS, and object storage with non-delivering mocks/sinks.
+- **Idempotency and deduplication:** extra protection when duplicate processing is unavoidable, though not a substitute for side-effect isolation.
+- **Request filtering:** mirror only safe routes/methods; exclude writes or irreversible actions.
 
-Không chỉ dựa vào một biến môi trường như `SHADOW_MODE=true` nếu code không kiểm soát mọi đường ghi. Cần xác minh ở tầng database permission, queue credential và external service adapter.
+Do not rely solely on an environment variable like `SHADOW_MODE=true` if code does not guard every write path. Verify enforcement at database permissions, queue credentials, and external service adapters.
 
-### 4.2. Database riêng hoặc read replica
+### 4.2. Separate database or read replica
 
-Các lựa chọn phổ biến:
+Common options:
 
-| Cách dùng | Ưu điểm | Rủi ro/cần kiểm soát |
+| Option | Advantages | Risks / controls needed |
 | --- | --- | --- |
-| Database sandbox riêng | Cô lập ghi và tải truy vấn khỏi production | Dữ liệu có thể cũ; cần snapshot/seed và ẩn danh |
-| Read replica riêng | Dữ liệu gần production hơn và có thể chỉ đọc | Shadow vẫn tiêu thụ CPU, I/O và network của replica; replication lag ảnh hưởng kết quả |
-| Schema riêng trên cùng database | Dễ tạo môi trường logic tách biệt | Tài nguyên database vẫn dùng chung; quyền/schema phải cấu hình chặt |
-| Database production với role read-only | Dữ liệu mới nhất, không cho ghi qua role | Query nặng vẫn làm tăng tải production; cần query budget và timeout |
+| Dedicated sandbox database | Isolates writes and query load from production | Data may be stale; requires snapshots/seeding and anonymization |
+| Dedicated read replica | Nearer-production data and enforceable read-only | Shadow still consumes replica CPU, I/O, and network; replication lag affects results |
+| Separate schema on same database | Easy to create logically separated environment | Database compute/storage remain shared; permissions/schemas must be locked down |
+| Production database with read-only role | Freshest data, writes blocked via role | Heavy queries still increase production load; requires query budgets and timeouts |
 
-Nếu mục tiêu là không làm quá tải hệ thống đang phục vụ, read replica riêng có thể giảm tải truy vấn khỏi primary nhưng vẫn cần capacity và monitoring. Dùng sandbox độc lập giúp cô lập mạnh hơn, đổi lại dữ liệu có thể không phản ánh đầy đủ trạng thái production.
+If the goal is avoiding overload on the serving system, a dedicated read replica offloads query pressure from primary yet still needs capacity and monitoring. An independent sandbox gives stronger isolation at the cost of data potentially diverging from live production state.
 
-### 4.3. Queue và background worker
+### 4.3. Queues and background workers
 
-Nếu shadow consumer dùng cùng queue production, nó có thể cạnh tranh message với consumer thật hoặc ack message trước worker chính. Cách làm an toàn là:
+If a shadow consumer shares a production queue, it can compete for messages with real consumers or acknowledge messages ahead of main workers. Safe approaches:
 
-- Dùng queue/topic riêng nhận bản sao message hoặc không bật consumer trong shadow.
-- Dùng credential chỉ đọc/không ack nếu broker hỗ trợ mô hình phù hợp.
-- Không gửi message shadow tới topic production downstream.
-- Chặn scheduler/CronJob phát sinh công việc thật.
-- Gắn correlation ID và đánh dấu shadow để phân biệt log/trace.
+- Use a dedicated queue/topic receiving copied messages, or disable consumers inside shadow.
+- Use read-only/non-acking credentials if the broker supports an appropriate model.
+- Never publish shadow messages to downstream production topics.
+- Block schedulers/CronJobs from generating real work.
+- Attach correlation IDs and shadow markers to separate logs/traces.
 
-Không để shadow worker vô tình trở thành consumer cạnh tranh của hệ thống đang phục vụ. Mục tiêu là xử lý bản sao, không giành quyền xử lý message gốc.
+Never let shadow workers accidentally become competing consumers on the serving system. The goal is processing copies, not stealing original messages.
 
-### 4.4. External API và các tác động không thể hoàn tác
+### 4.4. External APIs and irreversible actions
 
-Các dịch vụ như payment gateway, email/SMS provider, webhook khách hàng và dịch vụ đặt hàng bên thứ ba cần được mock hoặc dùng sandbox credential. Một request shadow không được tạo thanh toán, gửi email thật hoặc gọi webhook production chỉ để so sánh response.
+Services like payment gateways, email/SMS providers, customer webhooks, and third-party fulfillment APIs must be mocked or pointed to sandbox credentials. A shadow request must never create payments, send real emails, or trigger production webhooks merely to compare responses.
 
-Nếu phải kiểm tra tích hợp thật, dùng tài khoản test, giới hạn rate và dữ liệu thử nghiệm được kiểm soát. Xác định trước cách dọn dữ liệu và người chịu trách nhiệm. Không dùng credential production trong shadow nếu không có lý do và kiểm soát được phê duyệt.
+If live integration testing is mandatory, use test accounts, rate limits, and controlled test data. Define cleanup procedures and ownership beforehand. Never put production credentials in shadow without documented justification and approved controls.
 
-## 5. Bảo vệ dữ liệu khi sao chép request
+## 5. Protecting data when mirroring requests
 
-### 5.1. Giảm thiểu dữ liệu
+### 5.1. Data minimization
 
-Request production có thể chứa thông tin cá nhân, token, cookie, địa chỉ, dữ liệu thanh toán hoặc dữ liệu bí mật. Trước khi mirror:
+Production requests can contain personal data, tokens, cookies, addresses, payment details, or confidential data. Before mirroring:
 
-- Loại bỏ `Authorization`, cookie session và header nhạy cảm nếu shadow không cần.
-- Mask hoặc tokenize trường dữ liệu nhạy cảm trong body.
-- Không mirror route chứa thông tin đặc biệt nếu không có cơ sở và kiểm soát phù hợp.
-- Giới hạn quyền truy cập namespace, logs, traces và snapshot shadow.
-- Mã hóa dữ liệu khi truyền và lưu; áp dụng retention ngắn theo mục đích.
-- Không ghi toàn bộ request body vào log chỉ để so sánh.
+- Strip `Authorization`, session cookies, and sensitive headers if shadow does not need them.
+- Mask or tokenize sensitive fields in bodies.
+- Do not mirror routes carrying special data without proper justification and controls.
+- Restrict access permissions to shadow namespaces, logs, traces, and snapshots.
+- Encrypt data in transit and at rest; apply short purpose-bound retention.
+- Do not log full request bodies solely for comparison.
 
-Nếu phiên bản mới cần dữ liệu thật để tái hiện lỗi, hãy đánh giá quyền truy cập, mục đích sử dụng và biện pháp bảo vệ dữ liệu trước. Không mặc định việc chỉ gửi bản sao sang một namespace khác là đã ẩn danh.
+If the new version needs real data to reproduce a bug, review access rights, intended purpose, and data safeguards beforehand. Never assume copying traffic to another namespace anonymizes it.
 
-### 5.2. Token và identity
+### 5.2. Tokens and identity
 
-Token của request gốc có thể hết hạn hoặc mang quyền production. Shadow không nên dùng token đó để gọi dịch vụ ngoài hoặc truy cập tài nguyên vượt phạm vi cần thiết. Có thể thay token bằng identity shadow riêng, dùng service account có quyền tối thiểu và dữ liệu test. Nếu cần giữ context user để kiểm thử logic, truyền một identity giả lập hoặc pseudonymous đã được kiểm soát.
+Original request tokens may expire or carry production privileges. Shadow should not reuse those tokens to call external services or access out-of-scope resources. Replace tokens with dedicated shadow identities, least-privilege service accounts, and test data. If user context is needed to test logic, pass a controlled synthetic or pseudonymous identity.
 
-### 5.3. Correlation ID và đánh dấu shadow
+### 5.3. Correlation IDs and shadow marking
 
-Nên gắn một thuộc tính nhận diện shadow như `x-traffic-mode: shadow` ở proxy tin cậy hoặc context nội bộ. Không tin header này từ client; proxy tự thêm và backend xác minh nguồn gọi. Gắn correlation ID liên kết request gốc và bản sao để so sánh log/trace, nhưng không dùng dữ liệu định danh cá nhân thô làm metric label.
+Attach a shadow identifier such as `x-traffic-mode: shadow` at a trusted proxy or internal context. Never trust this header from clients; proxies add it and backends verify the caller's origin. Attach correlation IDs linking original requests and copies to compare logs/traces, but never put raw personal identifiers into metric labels.
 
-## 6. Cấu hình traffic mirroring bằng Istio
+## 6. Configuring traffic mirroring with Istio
 
-### 6.1. Chuẩn bị shadow workload
+### 6.1. Preparing the shadow workload
 
-Ví dụ triển khai shadow trong namespace riêng:
+Example deploying shadow in a dedicated namespace:
 
 ```yaml
 apiVersion: apps/v1
@@ -335,11 +335,11 @@ spec:
       targetPort: http
 ```
 
-`SHADOW_MODE` chỉ là cờ cấu hình ví dụ. Ứng dụng phải thực sự vô hiệu hóa ghi production, external side effect và consumer nền khi cờ này bật; kiểm tra bằng test và quyền hệ thống. Shadow workload nên dùng service account, secret, database và queue riêng.
+`SHADOW_MODE` is only an example configuration flag. The application must genuinely disable production writes, external side effects, and background consumers when enabled; verify via tests and system permissions. Shadow workloads should use separate service accounts, secrets, databases, and queues.
 
-### 6.2. Mirror một phần request bằng Istio VirtualService
+### 6.2. Mirroring a portion of requests with Istio VirtualService
 
-Istio VirtualService hỗ trợ mirror request tới một destination bổ sung. Ví dụ gửi request chính tới Stable và mirror 5% sang shadow:
+Istio VirtualService supports mirroring requests to an additional destination. Example sending primary requests to Stable and mirroring 5% to shadow:
 
 ```yaml
 apiVersion: networking.istio.io/v1beta1
@@ -364,7 +364,7 @@ spec:
         value: 5.0
 ```
 
-Ví dụ cần có `DestinationRule` khai báo subset Stable cho host chính. Các Pod production cần mang label `app: catalog-api, version: stable`:
+This example requires a `DestinationRule` defining the Stable subset for the primary host. Production Pods must carry labels `app: catalog-api, version: stable`:
 
 ```yaml
 apiVersion: networking.istio.io/v1beta1
@@ -380,15 +380,15 @@ spec:
         version: stable
 ```
 
-Service `catalog-api` phải chọn các Pod production phù hợp; Service `catalog-shadow` ở namespace `shadow` phải tồn tại, DNS nội bộ hoạt động và mesh cho phép traffic giữa hai namespace. Cần kiểm tra phiên bản Istio, API schema, Gateway/sidecar configuration, mTLS và AuthorizationPolicy trong cluster. Trường `mirrorPercentage` giới hạn tỷ lệ request được mirror; nó không giới hạn CPU hoặc băng thông của shadow một cách trực tiếp.
+Service `catalog-api` must select appropriate production Pods; Service `catalog-shadow` in namespace `shadow` must exist, internal DNS must resolve, and the mesh must allow cross-namespace traffic. Verify Istio version, API schema, Gateway/sidecar configs, mTLS, and cluster AuthorizationPolicies. `mirrorPercentage` limits the proportion of mirrored requests; it does not directly cap shadow CPU or bandwidth.
 
-### 6.3. Giới hạn tỷ lệ ở nhiều lớp
+### 6.3. Rate limiting across multiple layers
 
-Nếu Gateway đã gửi 10% traffic tới một route rồi VirtualService mirror 5% của route đó, shadow có thể chỉ nhận xấp xỉ 0,5% traffic tổng thể. Hãy tính tỷ lệ hợp thành và đo request thực tế. Tránh cấu hình mirror ở cả edge gateway và service mesh mà không có sơ đồ đường đi rõ ràng, vì có thể sao chép cùng request nhiều lần.
+If a Gateway sends 10% of traffic to a route and a VirtualService mirrors 5% of that route, shadow receives roughly 0.5% of overall traffic. Calculate compounded percentages and measure actual request counts. Avoid configuring mirroring at both edge gateway and service mesh without a clear path diagram, as requests can be copied multiple times.
 
-### 6.4. Kiểm tra trạng thái và traffic
+### 6.4. Checking status and traffic
 
-Lệnh tham khảo:
+Reference commands:
 
 ```bash
 kubectl -n production get virtualservice catalog-api -o yaml
@@ -397,13 +397,13 @@ kubectl -n shadow describe resourcequota shadow-budget
 kubectl -n shadow get pods -o wide
 ```
 
-Theo dõi logs/metrics của shadow để xác nhận request đến đúng phiên bản, đúng tỷ lệ và không có write hoặc external call ngoài dự kiến. Không chỉ dựa vào việc manifest apply thành công.
+Monitor shadow logs/metrics to confirm requests hit the right version at the expected rate without unintended writes or external calls. Never rely solely on manifest apply success.
 
-## 7. Cô lập network và dependency trên Kubernetes
+## 7. Isolating network and dependencies on Kubernetes
 
-### 7.1. NetworkPolicy giới hạn nguồn và đích
+### 7.1. NetworkPolicy restricting sources and destinations
 
-Ví dụ chỉ cho phép shadow Pod nhận request từ workload proxy được chọn trong namespace `production`:
+Example allowing shadow Pods to receive requests only from selected proxy workloads in the `production` namespace:
 
 ```yaml
 apiVersion: networking.k8s.io/v1
@@ -430,200 +430,200 @@ spec:
           port: 8080
 ```
 
-Đây là ví dụ theo label; nếu traffic mirroring được thực hiện bởi gateway/sidecar có label khác, phải thay selector cho đúng nguồn thực tế. NetworkPolicy chỉ có hiệu lực nếu CNI hỗ trợ; cần kiểm tra policy ingress/egress khác, DNS và kết nối tới database/queue shadow. Không mở ingress toàn cluster chỉ để tiện thử nghiệm.
+This example uses labels; if mirroring is performed by a gateway/sidecar with different labels, update the selector to match the actual source. NetworkPolicy takes effect only if supported by the CNI; verify other ingress/egress policies, DNS, and connections to shadow databases/queues. Never open cluster-wide ingress just for testing convenience.
 
 ### 7.2. Egress allowlist
 
-Shadow chỉ nên gọi những dependency cần thiết. Tạo egress policy cho DNS, database sandbox, queue sandbox và mock service; chặn payment/email/webhook production. Nếu CNI không hỗ trợ FQDN policy, dùng IP/namespace selector, egress gateway hoặc firewall phù hợp. DNS thay đổi IP và cloud endpoint có thể khiến allowlist IP tĩnh cần được quản lý cẩn thận.
+Shadow should call only necessary dependencies. Create egress policies for DNS, sandbox databases, sandbox queues, and mock services; block production payments/emails/webhooks. If the CNI lacks FQDN policies, use IP/namespace selectors, egress gateways, or suitable firewalls. Rotating IPs on DNS and cloud endpoints require careful management of static IP allowlists.
 
-### 7.3. Namespace riêng chưa đủ
+### 7.3. Separate namespace alone is insufficient
 
-Namespace tạo ranh giới quản trị và là phạm vi áp dụng nhiều policy, nhưng không tự tách CPU, node, database hay network. Cần kết hợp ResourceQuota, LimitRange, NetworkPolicy, RBAC, service account, node pool và quota ở tầng cloud. Nếu shadow và production cùng dùng một database primary, query shadow vẫn có thể làm tăng tải trên database đó.
+Namespaces provide administrative boundaries and policy scoping, but do not isolate CPU, nodes, databases, or networks by themselves. Combine ResourceQuota, LimitRange, NetworkPolicy, RBAC, service accounts, node pools, and cloud-level quotas. If shadow and production share a primary database, shadow queries can still overload that database.
 
-## 8. Chọn tỷ lệ mirror và giới hạn áp lực
+## 8. Choosing mirror rates and capping pressure
 
-### 8.1. Bắt đầu nhỏ và tăng có kiểm soát
+### 8.1. Start small and scale with control
 
-Một kế hoạch minh họa:
+An illustrative rollout plan:
 
-| Giai đoạn | Tỷ lệ mirror | Mục tiêu |
+| Stage | Mirror rate | Goal |
 | --- | ---: | --- |
-| Baseline | 0% | Đo tải production và xác minh dashboard |
-| Thử ban đầu | 1% | Kiểm tra đường mirror, side effect và capacity |
-| Mở rộng thấp | 5% | Quan sát lỗi với lượng request thực tế lớn hơn |
-| Mở rộng vừa | 10–20% | Đánh giá tài nguyên và downstream dưới tải cao hơn |
-| Giới hạn cao | Theo budget đã duyệt | Chỉ dùng khi đã chứng minh shadow không ảnh hưởng production |
+| Baseline | 0% | Measure production load and verify dashboards |
+| Initial trial | 1% | Verify mirror path, side effects, and capacity |
+| Low expansion | 5% | Observe errors across higher real-request volume |
+| Medium expansion | 10–20% | Evaluate resources and downstreams under heavier load |
+| High limit | Per approved budget | Use only once shadow is proven not to impact production |
 
-Không nhất thiết phải đạt 100%. Nếu mục tiêu là kiểm tra compatibility hoặc response diff, tỷ lệ nhỏ với mẫu đại diện có thể đủ. Nếu cần kiểm thử tải, hãy dùng môi trường load test chuyên biệt thay vì tăng mirror vô hạn trên production.
+You do not have to reach 100%. If the goal is checking compatibility or response diffs, a small rate with a representative sample may suffice. For full load testing, use a dedicated load-test environment rather than pushing production mirroring indefinitely.
 
-### 8.2. Rate limit và concurrency limit
+### 8.2. Rate limits and concurrency limits
 
-Ngoài tỷ lệ, có thể đặt:
+Beyond percentages, configure:
 
-- Giới hạn RPS tối đa tới shadow.
-- Giới hạn số request đồng thời.
-- Timeout ngắn cho shadow request.
-- Giới hạn body size hoặc loại trừ upload lớn.
-- Sampling theo route hoặc cohort.
-- Circuit breaker tự ngừng mirror khi shadow hoặc dependency vượt ngưỡng.
-- Queue bounded nếu proxy/app xử lý shadow bất đồng bộ.
+- Maximum RPS cap toward shadow.
+- Concurrency cap on in-flight requests.
+- Short timeouts for shadow requests.
+- Body size caps or exclusions for large uploads.
+- Sampling by route or cohort.
+- Circuit breakers automatically halting mirroring when shadow or dependencies exceed thresholds.
+- Bounded queues if proxies/apps handle shadow asynchronously.
 
-Tỷ lệ phần trăm không phải rate limit tuyệt đối. Khi production traffic tăng đột biến, 5% của một lượng request rất lớn vẫn có thể vượt budget. Nên kết hợp tỷ lệ với giới hạn tuyệt đối và tự động tắt mirror khi budget bị vượt.
+Percentages are not absolute rate limits. During a production traffic spike, 5% of huge volume can still breach budgets. Combine percentage sampling with absolute limits and automatic shutoff on budget breach.
 
-### 8.3. Bảo vệ production khi shadow quá tải
+### 8.3. Protecting production when shadow overloads
 
-Theo dõi tác động lên production proxy, node, network, database và downstream. Nếu latency production tăng, CPU proxy cao, packet drop hoặc dependency vượt ngưỡng, giảm tỷ lệ hoặc tắt mirror trước khi điều tra. Không để shadow cạnh tranh tài nguyên quan trọng hoặc tạo retry storm.
+Watch impacts on production proxies, nodes, network, databases, and downstreams. If production latency rises, proxy CPU spikes, packets drop, or dependencies saturate, lower the rate or stop mirroring before investigating. Never let shadow compete for critical resources or trigger retry storms.
 
-Đặt ưu tiên workload shadow thấp hơn production khi cluster hỗ trợ. Tuy nhiên, eviction shadow không tự giải phóng tải ở database/network nếu các request đã được gửi; cần dừng nguồn mirror tại proxy/gateway.
+Set lower priority for shadow workloads when the cluster supports it. However, evicting shadow Pods does not free database/network load for requests already dispatched; halt mirroring at the proxy/gateway source.
 
-## 9. So sánh kết quả và quan sát
+## 9. Comparing results and observability
 
-### 9.1. Những gì có thể so sánh?
+### 9.1. What can be compared?
 
-- Response status code và loại lỗi.
-- Latency xử lý của shadow (không cộng vào latency người dùng).
-- Kết quả tính toán hoặc response body sau khi chuẩn hóa trường động.
-- Log, trace, exception và dependency call.
-- Mức sử dụng CPU/memory, connection và queue.
-- Khác biệt schema/serialization hoặc hành vi API.
+- Response status codes and error types.
+- Shadow processing latency (excluded from user latency).
+- Computation results or response bodies after normalizing dynamic fields.
+- Logs, traces, exceptions, and dependency calls.
+- CPU/memory usage, connections, and queues.
+- Schema/serialization differences or API behavior changes.
 
-Response shadow không trả về client nhưng vẫn cần ghi nhận thời gian xử lý và kết quả. Nếu proxy không cung cấp response mirror cho ứng dụng so sánh, cần instrument ở tầng gateway hoặc backend để thu thập kết quả.
+Shadow responses do not return to clients, yet processing times and outputs must still be captured. If the proxy does not surface mirror responses to a comparison engine, instrument the gateway or backend to collect results.
 
-### 9.2. Chuẩn hóa response trước khi diff
+### 9.2. Normalizing responses before diffing
 
-Response có thể khác nhau hợp lệ do timestamp, ID ngẫu nhiên, thứ tự danh sách, cache state hoặc dữ liệu thay đổi giữa hai lần đọc. Trước khi diff, xác định trường nào có ý nghĩa nghiệp vụ và trường nào cần bỏ qua/chuẩn hóa. Không bỏ qua các khác biệt quan trọng như amount, authorization decision hoặc trạng thái giao dịch.
+Responses can validly differ due to timestamps, random IDs, list ordering, cache state, or data changing between two reads. Before diffing, define which fields carry business meaning and which need ignoring/normalizing. Never ignore critical differences such as amounts, authorization decisions, or transaction statuses.
 
-### 9.3. Metrics và correlation
+### 9.3. Metrics and correlation
 
-Gắn nhãn `traffic_mode=shadow`, version và route vào logs/traces. Theo dõi:
+Tag `traffic_mode=shadow`, version, and route onto logs/traces. Track:
 
-| Nhóm | Chỉ số |
+| Category | Metrics |
 | --- | --- |
-| Volume | Request mirrored, tỷ lệ mirror thực tế, request bị drop |
-| Latency | p50/p95/p99 của shadow, timeout |
-| Errors | Exception, 4xx/5xx, crash, retry |
-| Resources | CPU, memory, throttling, OOM, network bytes |
-| Dependencies | DB query/connection, queue lag, cache, external call |
-| Production impact | Latency/error của Stable và proxy trước/sau khi bật mirror |
-| Data safety | Số write bị chặn, external call bị mock, số side effect phát hiện |
+| Volume | Mirrored requests, actual mirror rate, dropped requests |
+| Latency | Shadow p50/p95/p99, timeouts |
+| Errors | Exceptions, 4xx/5xx, crashes, retries |
+| Resources | CPU, memory, throttling, OOMs, network bytes |
+| Dependencies | DB queries/connections, queue lag, caches, external calls |
+| Production impact | Stable and proxy latency/errors before/after enabling mirroring |
+| Data safety | Blocked writes, mocked external calls, detected side effects |
 
-Không đưa user ID, token hoặc dữ liệu nhạy cảm vào metric label. Dùng request ID/trace ID có kiểm soát để điều tra một trường hợp cụ thể.
+Never put user IDs, tokens, or sensitive data in metric labels. Use controlled request IDs/trace IDs to investigate specific cases.
 
-## 10. Tình huống vận hành
+## 10. Operational scenarios
 
-### Tình huống A — Shadow làm database primary tăng CPU
+### Scenario A — Shadow spikes primary database CPU
 
-Nhóm bật mirror 20% cho một API đọc báo cáo. Shadow dùng chung database primary và chạy truy vấn nặng. CPU database tăng, latency production tăng theo.
+A team enables 20% mirroring on a reporting API. Shadow shares the primary database and runs heavy queries. Database CPU rises, raising production latency.
 
-**Cách xử lý:** giảm hoặc tắt mirror tại proxy, chuyển shadow sang read replica hoặc database sandbox, giới hạn query concurrency và timeout. Đo lại tải trước khi tăng tỷ lệ.
+**Resolution:** lower or stop mirroring at the proxy, point shadow to a read replica or sandbox database, and cap query concurrency and timeouts. Re-measure load before raising rates again.
 
-### Tình huống B — Request thanh toán bị thực hiện hai lần
+### Scenario B — Payment request executed twice
 
-Một request `POST /payments` được gửi tới Stable và Shadow. Cả hai backend đều gọi payment provider thật.
+A `POST /payments` request goes to both Stable and Shadow. Both backends call the real payment provider.
 
-**Cách xử lý:** dừng mirror route ghi, kiểm tra giao dịch trùng và đối soát. Shadow phải dùng payment sandbox/mock hoặc chế độ không phát side effect; loại request thanh toán khỏi mirror nếu chưa thể bảo đảm an toàn.
+**Resolution:** stop mirroring the write route, audit duplicate transactions, and reconcile. Shadow must use a payment sandbox/mock or no-side-effect mode; exclude payment requests from mirroring until safety is guaranteed.
 
-### Tình huống C — Shadow chiếm hết node production
+### Scenario C — Shadow exhausts production nodes
 
-Shadow autoscaler tăng Pod nhanh, scheduler đặt chúng trên node đang chạy production. CPU contention làm Stable chậm.
+The shadow autoscaler scales Pods rapidly, and the scheduler places them onto nodes running production. CPU contention slows Stable down.
 
-**Cách xử lý:** đặt quota, giới hạn max replica, resource requests/limits, priority thấp và node pool riêng. Dừng mirror nguồn khi cần; chỉ thêm quota không giải quyết được contention nếu workload vẫn dùng chung node.
+**Resolution:** enforce quotas, max replica caps, resource requests/limits, low priority, and a dedicated node pool. Stop source mirroring when necessary; adding quotas alone fails to prevent contention if workloads still share nodes.
 
-### Tình huống D — NetworkPolicy chặn mirror
+### Scenario D — NetworkPolicy blocks mirroring
 
-Proxy production gửi bản sao nhưng shadow không nhận được request do ingress policy chỉ cho phép nhãn Pod khác.
+The production proxy sends copies, but shadow receives nothing because ingress policies allow only a different Pod label.
 
-**Cách xử lý:** kiểm tra nguồn kết nối thực tế là sidecar, gateway hay node proxy; cập nhật selector đúng và giới hạn port/namespace. Không mở ingress toàn cluster để khắc phục nhanh.
+**Resolution:** identify the actual connection source—sidecar, gateway, or node proxy—and update selectors accurately while keeping port/namespace scoped. Never open cluster-wide ingress as a quick fix.
 
-### Tình huống E — Response diff có nhiều khác biệt giả
+### Scenario E — Response diff has many false positives
 
-Stable và Shadow trả dữ liệu giống nhau về nghiệp vụ nhưng khác timestamp, generated ID và thứ tự trường.
+Stable and Shadow return identical business data but differ in timestamps, generated IDs, and field ordering.
 
-**Cách xử lý:** chuẩn hóa các trường không mang ý nghĩa, giữ lại các field cần so sánh và định nghĩa rule diff theo schema. Đảm bảo không bỏ qua khác biệt giá trị, quyền truy cập hoặc trạng thái nghiệp vụ.
+**Resolution:** normalize non-meaningful fields, keep comparable business fields, and define schema-driven diff rules. Ensure value, permission, or business-status differences are never ignored.
 
-## 11. Runbook bật và tắt traffic mirroring
+## 11. Runbook for enabling and disabling traffic mirroring
 
-| Bước | Thao tác | Điều kiện tiếp tục |
+| Step | Action | Criteria to proceed |
 | --- | --- | --- |
-| 1. Baseline | Đo RPS, latency, error, CPU, network và dependency của production | Dashboard và alert hoạt động |
-| 2. Cô lập | Tạo namespace/node pool/quota, database và queue sandbox | Shadow không có đường ghi production |
-| 3. Bảo vệ dữ liệu | Mask/redact request, bỏ token/cookie, kiểm soát quyền và retention | Payload mirror phù hợp chính sách dữ liệu |
-| 4. Thử nhỏ | Bật mirror 1% cho route an toàn | Shadow nhận request đúng, side effect được chặn |
-| 5. Đánh giá | So sánh kết quả và đo tài nguyên | Production không bị tác động ngoài ngưỡng |
-| 6. Mở rộng | Tăng tỷ lệ hoặc route theo kế hoạch | Capacity và dependency còn headroom |
-| 7. Dừng khi cần | Đưa mirror về 0% tại gateway/mesh | Request mới không còn được sao chép |
-| 8. Kết thúc | Đối soát log/dữ liệu, thu hồi shadow resource | Không còn side effect hoặc workload ngoài dự kiến |
+| 1. Baseline | Measure production RPS, latency, errors, CPU, network, and dependencies | Dashboards and alerts active |
+| 2. Isolate | Create namespace/node pool/quotas, sandbox databases, and sandbox queues | Shadow has no production write path |
+| 3. Protect data | Mask/redact requests, strip tokens/cookies, enforce access and retention | Mirrored payloads comply with data policy |
+| 4. Small trial | Enable 1% mirroring for safe routes | Shadow receives right requests, side effects blocked |
+| 5. Evaluate | Compare results and measure resource usage | Production unaffected within thresholds |
+| 6. Expand | Increase rate or routes per plan | Capacity and dependencies still have headroom |
+| 7. Stop when needed | Set mirroring to 0% at gateway/mesh | New requests no longer copied |
+| 8. Conclude | Reconcile logs/data, reclaim shadow resources | No remaining side effects or unexpected workloads |
 
-Khi cần dừng khẩn cấp, ưu tiên tắt rule mirror tại proxy/gateway. Scale shadow về 0 replica có thể ngăn xử lý tiếp nhưng vẫn để proxy tạo request và có thể gây lỗi/queue; dừng nguồn sao chép là bước kiểm soát chính.
+During emergency shutoff, prioritize disabling the mirror rule at the proxy/gateway. Scaling shadow to 0 replicas stops processing, yet leaves the proxy generating requests that can trigger errors or queue backups; stopping the copying source is the primary control.
 
-## 12. Checklist trước, trong và sau mirror
+## 12. Checklist before, during, and after mirroring
 
-### Trước khi bật
+### Before enabling
 
-- [ ] Xác định mục tiêu kiểm chứng và route/method được phép mirror.
-- [ ] Ước lượng RPS, CPU, memory, network và tải dependency bổ sung.
-- [ ] Chọn tỷ lệ nhỏ, có rate/concurrency cap và circuit breaker.
-- [ ] Shadow dùng namespace/quota/limit và node pool phù hợp.
-- [ ] Database/queue/storage/external API được tách hoặc giới hạn an toàn.
-- [ ] Mọi write và side effect được chặn, mock hoặc chuyển sang sandbox.
-- [ ] Payload được giảm thiểu, redaction và kiểm soát quyền truy cập.
-- [ ] Có dashboard, alert, correlation ID và thao tác tắt mirror.
+- [ ] Defined validation goal and allowed routes/methods for mirroring.
+- [ ] Estimated added RPS, CPU, memory, network, and dependency load.
+- [ ] Selected small initial rate with rate/concurrency caps and circuit breakers.
+- [ ] Shadow uses dedicated namespace/quotas/limits and appropriate node pool.
+- [ ] Databases/queues/storage/external APIs separated or safely constrained.
+- [ ] All writes and side effects blocked, mocked, or routed to sandboxes.
+- [ ] Payloads minimized, redacted, and access-controlled.
+- [ ] Dashboards, alerts, correlation IDs, and mirror shutoff controls ready.
 
-### Trong khi mirror
+### During mirroring
 
-- [ ] Xác minh request shadow đến đúng version và tỷ lệ thực tế.
-- [ ] Theo dõi tài nguyên shadow, proxy, network và dependency dùng chung.
-- [ ] Theo dõi latency/error của production để phát hiện ảnh hưởng gián tiếp.
-- [ ] Kiểm tra không có write, payment, email, webhook hoặc queue message thật.
-- [ ] Giảm/tắt mirror khi budget hoặc ngưỡng an toàn bị vượt.
+- [ ] Verified shadow requests hit the intended version at the expected rate.
+- [ ] Monitored shadow, proxy, network, and shared dependency resources.
+- [ ] Monitored production latency/errors for indirect impact.
+- [ ] Verified zero real writes, payments, emails, webhooks, or queue messages.
+- [ ] Reduced/disabled mirroring whenever budgets or safety thresholds were breached.
 
-### Sau khi dừng
+### After stopping
 
-- [ ] Xác nhận tỷ lệ mirror về 0 và không còn request mới được sao chép.
-- [ ] Đối soát database, queue, external sandbox và side effect.
-- [ ] Thu hồi credential, allowlist và quyền truy cập tạm thời.
-- [ ] Lưu kết quả diff, metrics, version/digest và quyết định phát hành.
-- [ ] Xóa hoặc giữ shadow environment theo chính sách retention.
+- [ ] Confirmed mirror rate at 0 and zero new requests copied.
+- [ ] Reconciled databases, queues, external sandboxes, and side effects.
+- [ ] Revoked temporary credentials, allowlists, and access rights.
+- [ ] Archived diff results, metrics, versions/digests, and release decisions.
+- [ ] Deleted or retained shadow environment per retention policy.
 
-## 13. Bài tập thực hành
+## 13. Practice exercises
 
-### Bài tập 1 — Ước lượng tải shadow
+### Exercise 1 — Estimate shadow load
 
-Production nhận 1.500 request/giây. Nhóm đặt mirror 4%. Trung bình một request shadow tiêu thụ 15 ms CPU. Ước lượng RPS và CPU core bổ sung theo mô hình đơn giản.
+Production receives 1,500 requests/second. The team sets mirroring to 4%. On average, one shadow request consumes 15 ms of CPU. Estimate additional RPS and CPU cores under the simple model.
 
-**Gợi ý:** (R_s = 1.500 \times 0,04 = 60) request/giây. CPU xấp xỉ (60 \times 15 / 1000 = 0,9) core, chưa tính overhead và peak.
+**Hint:** \(R_s = 1,500 \times 0.04 = 60\) requests/second. Approximate CPU is \(60 \times 15 / 1000 = 0.9\) cores, excluding overhead and peaks.
 
-### Bài tập 2 — Chọn database cho shadow
+### Exercise 2 — Choose a database for shadow
 
-Phiên bản mới thay đổi truy vấn báo cáo. Có ba lựa chọn: dùng primary với role read-only, read replica riêng hoặc database sandbox từ snapshot. Hãy so sánh mức cô lập, độ mới dữ liệu và chi phí.
+The new version modifies reporting queries. Three options exist: primary with read-only role, dedicated read replica, or sandbox database from snapshot. Compare isolation level, data freshness, and cost.
 
-**Gợi ý:** role read-only ngăn ghi nhưng vẫn tiêu thụ tài nguyên primary; replica giảm tải primary nhưng vẫn có chi phí và replication lag; sandbox cô lập mạnh nhưng dữ liệu có thể cũ và cần ẩn danh/seed.
+**Hint:** a read-only role blocks writes yet still consumes primary resources; a replica offloads primary yet adds cost and replication lag; a sandbox provides strong isolation though data may lag and requires anonymization/seeding.
 
-### Bài tập 3 — Xử lý side effect
+### Exercise 3 — Handle side effects
 
-Request `POST /orders` vừa ghi database vừa phát message sang queue và gửi email. Hãy thiết kế shadow mode để kiểm tra logic mới mà không tạo đơn hàng/email thật.
+A `POST /orders` request writes to the database, publishes a message to a queue, and sends an email. Design shadow mode to test the new logic without creating real orders or emails.
 
-**Gợi ý:** dùng database sandbox, queue riêng hoặc sink, email mock, service account riêng; hoặc loại route ghi khỏi mirror. Kiểm tra tất cả nhánh side effect, không chỉ chặn câu lệnh ghi database.
+**Hint:** use a sandbox database, dedicated queue or sink, email mock, and separate service account; or exclude write routes from mirroring. Check all side-effect branches, not just database write statements.
 
-### Bài tập 4 — Dừng mirror khi production bị ảnh hưởng
+### Exercise 4 — Stop mirroring when production is impacted
 
-Sau khi tăng mirror từ 1% lên 10%, latency p95 Stable tăng 25%, database connection gần giới hạn và shadow chưa có lỗi ứng dụng. Hãy xác định hành động ưu tiên.
+After raising mirroring from 1% to 10%, Stable p95 latency rises 25%, database connections approach limits, and shadow shows no application errors. Identify the priority action.
 
-**Gợi ý:** giảm/tắt mirror tại nguồn proxy/gateway, xác minh production trở về baseline, điều tra dependency và connection. Không chờ shadow crash mới dừng vì mục tiêu là bảo vệ hệ thống đang phục vụ.
+**Hint:** lower/stop mirroring at the proxy/gateway source, confirm production returns to baseline, and investigate dependencies and connections. Never wait for shadow to crash before stopping, as the priority is protecting the serving system.
 
-### Bài tập 5 — Phân biệt lỗi routing và lỗi quota
+### Exercise 5 — Distinguish routing errors from quota errors
 
-VirtualService đã cấu hình mirror 5%, nhưng shadow không nhận request. Pod shadow ở trạng thái Pending và namespace báo vượt ResourceQuota. Hãy nêu thứ tự điều tra.
+VirtualService is configured for 5% mirroring, yet shadow receives zero requests. Shadow Pods are Pending and the namespace reports exceeded ResourceQuota. List the investigation order.
 
-**Gợi ý:** xác minh rule mirror và route destination; kiểm tra quota, Pod events, resource request và node capacity; điều chỉnh budget hoặc replica theo kế hoạch rồi kiểm tra lại. Không mở rộng quota tùy tiện nếu chưa đánh giá tác động lên cluster.
+**Hint:** verify mirror rules and route destinations; check quotas, Pod events, resource requests, and node capacity; adjust budgets or replicas per plan and re-test. Do not blindly expand quotas without assessing cluster impact.
 
-## Ghi nhớ
+## Key takeaways
 
-- Traffic mirroring gửi bản sao request tới shadow; response shadow không quyết định response người dùng nhận.
-- Mirror tạo tải bổ sung ở proxy, network, compute và dependency; tỷ lệ phần trăm không thay thế rate/concurrency cap.
-- Cô lập namespace, quota, node pool, database, queue và external API để shadow không cạnh tranh hoặc gây side effect với production.
-- Request ghi cần read-only mode, sandbox, mock hoặc bị loại khỏi mirror; không để payment/email/webhook/queue production chạy hai lần.
-- Giảm thiểu dữ liệu nhạy cảm, loại token/cookie không cần thiết và kiểm soát quyền/retention.
-- NetworkPolicy giới hạn đường kết nối nhưng không đặt bandwidth cap chính xác; cần cơ chế QoS/CNI/cloud khi cần.
-- Theo dõi cả shadow lẫn tác động lên Stable; tắt mirror tại nguồn khi production vượt ngưỡng.
-- Mirroring hỗ trợ kiểm chứng trước promote nhưng không thay thế Canary khi cần đánh giá response và trải nghiệm người dùng thật.
+- Traffic mirroring sends request copies to shadow; shadow responses do not decide user-facing responses.
+- Mirroring adds load across proxies, networks, compute, and dependencies; percentages do not replace rate/concurrency caps.
+- Isolate namespaces, quotas, node pools, databases, queues, and external APIs so shadow neither contends with nor side-effects production.
+- Write requests require read-only modes, sandboxes, mocks, or exclusion from mirroring; never let production payments/emails/webhooks/queues run twice.
+- Minimize sensitive data, strip unnecessary tokens/cookies, and enforce access/retention controls.
+- NetworkPolicy restricts connection paths without imposing precise bandwidth caps; apply QoS/CNI/cloud controls when needed.
+- Monitor both shadow and impact on Stable; disable mirroring at the source when production breaches thresholds.
+- Mirroring supports pre-promotion validation, yet never replaces Canary when real user responses and experiences must be evaluated.

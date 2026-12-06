@@ -1,36 +1,36 @@
-# Luồng làm việc từ viết cấu hình đến plan, apply và quản lý thay đổi
+# Workflow from Writing Configuration to Plan, Apply, and Change Management
 
-Terraform biến mô tả hạ tầng thành những thay đổi có thể xem xét và thực thi lặp lại. Người vận hành khai báo trạng thái mong muốn bằng HCL, khởi tạo thư mục làm việc, kiểm tra cấu hình, tạo kế hoạch, xem xét kế hoạch rồi mới áp dụng. Sau khi triển khai, Terraform dùng state để liên hệ cấu hình với tài nguyên thực tế; backend và cơ chế khóa giúp nhiều người hoặc pipeline cùng làm việc an toàn hơn.
+Terraform turns infrastructure descriptions into changes that can be reviewed and repeatedly executed. Operators declare the desired state using HCL, initialize the working directory, validate the configuration, generate a plan, review the plan, and only then apply it. After deployment, Terraform uses state to link the configuration to real resources; backends and locking mechanisms help multiple people or pipelines collaborate safely.
 
-Quy trình này là nền tảng của việc quản lý hạ tầng bằng Terraform: provider kết nối với nền tảng đích, resource mô tả tài nguyên, module gom nhóm cấu hình có thể tái sử dụng, còn đồ thị phụ thuộc xác định thứ tự tạo và cập nhật. `plan` và `apply` tạo thành ranh giới kiểm soát quan trọng giữa ý định trong mã và thay đổi trên hệ thống thật.
+This workflow forms the foundation of infrastructure management with Terraform: providers connect to target platforms, resources describe infrastructure assets, modules group reusable configurations, and the dependency graph determines creation and update ordering. `plan` and `apply` create an important control boundary between intent in code and changes on real systems.
 
-## 1. Vòng đời của một thay đổi
+## 1. Lifecycle of a Change
 
-Một thay đổi Terraform thường đi qua các bước sau:
+A Terraform change typically goes through the following steps:
 
-| Giai đoạn | Việc thực hiện | Kết quả cần xem xét |
+| Stage | Action Taken | Outcome to Review |
 |---|---|---|
-| Khai báo | Sửa file `.tf`, biến đầu vào và module | Cấu hình thể hiện trạng thái mong muốn |
-| Khởi tạo | Chạy `terraform init` | Provider, module và backend được chuẩn bị |
-| Kiểm tra | Chạy `terraform fmt` và `terraform validate` | HCL được định dạng và cấu hình hợp lệ về cấu trúc |
-| Lập kế hoạch | Chạy `terraform plan` | Danh sách hành động Terraform dự định thực hiện |
-| Phê duyệt | Đọc kỹ plan và xác nhận phạm vi | Người chịu trách nhiệm hiểu tác động trước khi triển khai |
-| Áp dụng | Chạy `terraform apply` | Hạ tầng được điều chỉnh và state được cập nhật |
-| Theo dõi | Kiểm tra kết quả, drift và các thay đổi tiếp theo | State và hạ tầng tiếp tục được quản lý nhất quán |
+| Declare | Edit `.tf` files, input variables, and modules | Configuration reflects the desired state |
+| Initialize | Run `terraform init` | Providers, modules, and backend are prepared |
+| Validate | Run `terraform fmt` and `terraform validate` | HCL is formatted and structurally valid |
+| Plan | Run `terraform plan` | List of actions Terraform intends to execute |
+| Approve | Read the plan carefully and confirm scope | Responsible party understands the impact before deployment |
+| Apply | Run `terraform apply` | Infrastructure is adjusted and state is updated |
+| Monitor | Inspect results, drift, and subsequent changes | State and infrastructure continue to be managed consistently |
 
-Với thay đổi nhỏ trên máy cá nhân, một người có thể thực hiện tuần tự. Trong nhóm hoặc môi trường production, các bước kiểm tra, xem xét và phê duyệt nên được thể hiện rõ trong pull request và pipeline CI/CD.
+For small changes on a personal machine, one person might run these sequentially. In a team or production environment, checks, reviews, and approvals should be explicitly enforced in pull requests and CI/CD pipelines.
 
-## 2. Viết cấu hình HCL
+## 2. Writing HCL Configuration
 
-Terraform đọc các file `.tf` trong thư mục làm việc như một cấu hình thống nhất. Một cấu hình thường có các thành phần:
+Terraform reads `.tf` files in the working directory as a unified configuration. A configuration typically contains these components:
 
-- `terraform`: khai báo phiên bản Terraform và các provider cần dùng.
-- `provider`: cấu hình cách Terraform xác thực và kết nối tới nền tảng, chẳng hạn AWS, Azure hoặc một dịch vụ khác.
-- `resource`: mô tả tài nguyên cần được tạo hoặc quản lý.
-- `variable` và `output`: định nghĩa dữ liệu đầu vào và giá trị cần xuất ra.
-- `module`: đóng gói cấu hình để tái sử dụng và chia hệ thống thành các phần có trách nhiệm rõ ràng.
+- `terraform`: declares the Terraform version and required providers.
+- `provider`: configures how Terraform authenticates and connects to a platform, such as AWS, Azure, or another service.
+- `resource`: describes a resource to be created or managed.
+- `variable` and `output`: define input data and exported values.
+- `module`: packages configurations for reuse and divides the system into parts with clear responsibilities.
 
-Ví dụ tối giản dưới đây khai báo một bucket lưu trữ trên AWS:
+The minimal example below declares a storage bucket on AWS:
 
 ```hcl
 terraform {
@@ -46,12 +46,12 @@ terraform {
 
 variable "aws_region" {
   type        = string
-  description = "Vùng AWS triển khai tài nguyên"
+  description = "AWS region for resource deployment"
 }
 
 variable "bucket_name" {
   type        = string
-  description = "Tên bucket duy nhất trên AWS"
+  description = "Unique bucket name on AWS"
 }
 
 provider "aws" {
@@ -68,200 +68,200 @@ resource "aws_s3_bucket" "assets" {
 }
 ```
 
-Tên provider trong `required_providers` xác định nguồn plugin và ràng buộc phiên bản. Khối `provider` cung cấp cấu hình kết nối; thông tin xác thực nên được cấp qua cơ chế phù hợp của môi trường chạy, chẳng hạn biến môi trường hoặc danh tính workload, thay vì ghi khóa truy cập trực tiếp vào file `.tf`.
+The provider entry in `required_providers` specifies the plugin source and version constraints. The `provider` block supplies connection settings; credentials should be supplied via an appropriate runtime mechanism, such as environment variables or workload identity, rather than writing access keys directly into `.tf` files.
 
-Resource có địa chỉ Terraform theo dạng `loại.tên`, ở ví dụ này là `aws_s3_bucket.assets`. Địa chỉ này được dùng trong tham chiếu giữa các phần cấu hình. Khi một resource tham chiếu thuộc tính của resource khác, Terraform có thể suy ra quan hệ phụ thuộc và sắp xếp thứ tự thực thi. Chỉ dùng `depends_on` khi có phụ thuộc thực sự mà Terraform không thể suy ra từ các tham chiếu dữ liệu.
+A resource has a Terraform address in the form `type.name`—in this example, `aws_s3_bucket.assets`. This address is used in references across configuration blocks. When one resource references an attribute of another resource, Terraform can infer the dependency relationship and order execution accordingly. Only use `depends_on` when there is a real dependency that Terraform cannot infer from data references.
 
-Khi cấu hình lớn hơn, có thể chuyển nhóm resource liên quan vào module. Module giúp tái sử dụng quy ước, đầu vào và đầu ra; nó không loại bỏ nhu cầu đọc plan ở cấp cấu hình gốc, vì một thay đổi trong module vẫn có thể tác động tới nhiều tài nguyên.
+As configurations grow larger, related groups of resources can be moved into modules. Modules help reuse conventions, inputs, and outputs; they do not eliminate the need to inspect the plan at the root configuration level, because a change inside a module can still affect many resources.
 
-## 3. Khởi tạo và kiểm tra cấu hình
+## 3. Initializing and Validating Configuration
 
-Trong thư mục gốc của cấu hình, chạy:
+In the root directory of the configuration, run:
 
 ```bash
 terraform init
 ```
 
-Lệnh này tải các provider cần thiết, lấy module được tham chiếu và khởi tạo backend đã khai báo. Với dự án dùng Git, nên commit `.terraform.lock.hcl` để nhóm chia sẻ lựa chọn phiên bản provider đã được giải quyết. Thư mục `.terraform/` là dữ liệu làm việc cục bộ và thường không được commit.
+This command downloads required providers, retrieves referenced modules, and initializes the configured backend. For projects using Git, commit `.terraform.lock.hcl` so the team shares the resolved provider version selection. The `.terraform/` directory contains local working data and is normally not committed.
 
-Sau khi khởi tạo, định dạng và kiểm tra cấu hình:
+After initializing, format and validate the configuration:
 
 ```bash
 terraform fmt -recursive
 terraform validate
 ```
 
-`terraform fmt` chuẩn hóa cách trình bày HCL; `-check` có thể được dùng trong CI để báo lỗi khi file chưa được định dạng mà không tự sửa file:
+`terraform fmt` standardizes HCL formatting; `-check` can be used in CI to report an error when files are unformatted without modifying them:
 
 ```bash
 terraform fmt -check -recursive
 ```
 
-`terraform validate` kiểm tra tính hợp lệ của cấu hình, tham chiếu và kiểu dữ liệu trong phạm vi Terraform có thể xác minh. Lệnh này không chứng minh rằng tài khoản đích có đủ quyền, quota còn trống, tên tài nguyên hợp lệ trên nền tảng hay thao tác sẽ an toàn. Những điều đó cần được đánh giá thêm qua plan và môi trường triển khai.
+`terraform validate` checks configuration validity, references, and data types to the extent Terraform can verify them statically. It does not prove that the target account has sufficient permissions, available quotas, valid resource names on the platform, or that the operation will be safe. Those aspects must be evaluated further via the plan and deployment environment.
 
-Chỉ dùng `terraform init -upgrade` khi chủ động muốn cập nhật provider hoặc module theo các ràng buộc phiên bản. Sau khi nâng cấp, xem xét thay đổi trong `.terraform.lock.hcl`, chạy lại kiểm tra và đánh giá plan trước khi đưa thay đổi vào nhánh chính.
+Only use `terraform init -upgrade` when intentionally updating providers or modules within version constraints. After upgrading, review changes in `.terraform.lock.hcl`, re-run checks, and evaluate the plan before merging changes into the main branch.
 
-## 4. Tạo và đọc execution plan
+## 4. Generating and Reading an Execution Plan
 
-Lệnh `terraform plan` so sánh cấu hình mong muốn với state và thông tin đọc được từ hạ tầng, sau đó tính toán những hành động cần thiết:
+The `terraform plan` command compares the desired configuration against state and information read from infrastructure, then computes the required actions:
 
 ```bash
 terraform plan
 ```
 
-Các ký hiệu phổ biến trong plan:
+Common symbols in a plan:
 
-| Ký hiệu | Ý nghĩa |
+| Symbol | Meaning |
 |---|---|
-| `+` | Tạo tài nguyên |
-| `-` | Xóa tài nguyên |
-| `~` | Cập nhật tài nguyên tại chỗ |
-| `-/+` | Xóa rồi tạo lại tài nguyên |
-| `<=` | Đọc dữ liệu trong quá trình áp dụng |
+| `+` | Create resource |
+| `-` | Delete resource |
+| `~` | Update resource in place |
+| `-/+` | Destroy and then recreate resource |
+| `<=` | Read data during apply |
 
-Không nên chỉ nhìn dòng tổng kết số lượng tạo, cập nhật và xóa. Hãy xem từng resource, thuộc tính nào thay đổi, thay đổi có buộc thay thế tài nguyên hay không, và có ảnh hưởng tới dữ liệu hoặc dịch vụ đang chạy không. Một thay đổi nhỏ trong HCL có thể dẫn đến việc thay thế một tài nguyên quan trọng nếu thuộc tính đó không thể cập nhật tại chỗ.
+Do not look solely at the summary line counting additions, updates, and deletions. Inspect each resource, which attributes change, whether the change forces resource replacement, and whether it affects data or running services. A small edit in HCL can lead to replacing a critical resource if that attribute cannot be updated in place.
 
-Để lưu plan thành file phục vụ review và áp dụng đúng kế hoạch đã xem:
+To save a plan to a file for review and for applying the exact reviewed plan:
 
 ```bash
 terraform plan -out=change.tfplan
 terraform show change.tfplan
 ```
 
-File plan đã lưu là đầu vào cho `terraform apply change.tfplan`. File này có thể chứa dữ liệu nhạy cảm, kể cả giá trị được đánh dấu sensitive trong cấu hình; cần giới hạn quyền truy cập, thời gian lưu và nơi lưu trữ. Không đưa plan artifact công khai vào log hoặc kho mã nguồn.
+The saved plan file serves as input to `terraform apply change.tfplan`. This file can contain sensitive data, including values marked sensitive in the configuration; restrict access permissions, retention duration, and storage locations. Never expose plan artifacts publicly in logs or source repositories.
 
-Trong script CI, `-detailed-exitcode` giúp phân biệt trạng thái không có thay đổi, có thay đổi và lỗi:
+In CI scripts, `-detailed-exitcode` helps distinguish between no changes, changes present, and errors:
 
 ```bash
 terraform plan -detailed-exitcode
 ```
 
-Mã thoát `0` nghĩa là không có thay đổi, `1` nghĩa là có lỗi, và `2` nghĩa là plan có thay đổi cần xem xét. Pipeline phải xử lý ba trạng thái này riêng biệt; không nên coi mọi mã khác `0` là cùng một loại lỗi.
+Exit code `0` means no changes, `1` means an error occurred, and `2` means the plan contains changes to review. Pipelines must handle these three states separately; do not treat every non-zero exit code as the same kind of error.
 
-### Đồ thị phụ thuộc
+### Dependency Graph
 
-Terraform xây dựng đồ thị từ các tham chiếu giữa resource, data source và module. Ví dụ, nếu một resource dùng ID do resource khác xuất ra, Terraform biết resource cung cấp ID phải sẵn sàng trước. Đồ thị cho phép Terraform thực hiện các nhánh độc lập song song, đồng thời giữ đúng thứ tự ở những nơi có phụ thuộc.
+Terraform constructs a graph from references among resources, data sources, and modules. For example, if one resource uses an ID exported by another resource, Terraform knows the resource supplying the ID must be ready first. The graph lets Terraform execute independent branches in parallel while preserving ordering where dependencies exist.
 
-Có thể xuất đồ thị để hỗ trợ phân tích:
+You can export the graph to aid analysis:
 
 ```bash
 terraform graph
 ```
 
-Lệnh trả về biểu diễn DOT của đồ thị. Khi cần hình ảnh, có thể chuyển kết quả qua Graphviz. Đồ thị hữu ích khi tìm phụ thuộc vòng, hiểu vì sao một tài nguyên bị tạo lại hoặc xác định các thao tác có thể chạy song song. Không nên thêm `depends_on` tràn lan vì phụ thuộc thủ công quá rộng có thể làm giảm khả năng thực thi song song và khiến plan khó hiểu.
+This command outputs a DOT representation of the graph. When a visual diagram is needed, you can pipe the output through Graphviz. The graph is useful for finding circular dependencies, understanding why a resource is recreated, or identifying operations that can run in parallel. Avoid adding `depends_on` indiscriminately, as overly broad manual dependencies reduce parallel execution and make plans harder to interpret.
 
-## 5. Review và áp dụng thay đổi
+## 5. Reviewing and Applying Changes
 
-Trước khi apply, người review nên xác nhận:
+Before applying, reviewers should confirm:
 
-1. Workspace, tài khoản, vùng và backend đang trỏ tới đúng môi trường.
-2. Các resource được tạo, cập nhật hoặc xóa đúng với mục tiêu thay đổi.
-3. Thay thế hoặc xóa tài nguyên đã được đánh giá về dữ liệu, thời gian gián đoạn và phụ thuộc.
-4. Thay đổi quyền truy cập, mạng, mã hóa và các thiết lập bảo mật đã được xem xét.
-5. Giá trị nhạy cảm không bị lộ trong nội dung review hoặc log.
+1. The workspace, account, region, and backend point to the correct environment.
+2. Created, updated, or deleted resources match the intended change objective.
+3. Replacements or deletions have been assessed for data impact, downtime, and dependencies.
+4. Changes to access permissions, networking, encryption, and security settings have been reviewed.
+5. Sensitive values are not exposed in review output or logs.
 
-Với plan tương tác, `terraform apply` tạo plan mới và yêu cầu xác nhận trước khi thực thi:
+With interactive planning, `terraform apply` generates a new plan and prompts for confirmation before execution:
 
 ```bash
 terraform apply
 ```
 
-Trong quy trình đã review một plan được lưu, áp dụng chính file đó:
+In a workflow where a saved plan has been reviewed, apply that exact file:
 
 ```bash
 terraform apply change.tfplan
 ```
 
-Khi truyền file plan đã lưu, Terraform thực thi các hành động trong plan đó mà không yêu cầu xác nhận tương tác lần nữa. Vì vậy, quyền phê duyệt phải được kiểm soát trước bước apply trong pipeline. Nếu state hoặc hạ tầng thay đổi khiến plan không còn phù hợp, Terraform có thể từ chối áp dụng; khi đó cần tạo plan mới và review lại.
+When passed a saved plan file, Terraform executes the actions in that plan without asking for interactive confirmation again. Therefore, approval controls must be enforced prior to the apply step in the pipeline. If state or infrastructure changes and renders the plan invalid, Terraform may refuse to apply it; in that case, generate a new plan and review it again.
 
-Sau khi apply, đọc kết quả lệnh và kiểm tra hệ thống đích. Một lần apply thành công cho biết Terraform hoàn thành các thao tác mà provider báo cáo, nhưng không thay thế việc kiểm tra ứng dụng, kết nối, giám sát và tiêu chí vận hành của dịch vụ.
+After applying, read the command output and verify the target system. A successful apply indicates Terraform completed the operations reported by providers, but does not replace checking the application, connectivity, monitoring, and service operational criteria.
 
-## 6. Quản lý state, backend và khóa
+## 6. Managing State, Backends, and Locking
 
-State ánh xạ địa chỉ resource trong cấu hình với định danh và thuộc tính của đối tượng thực tế. Terraform dùng state để biết resource nào đã được quản lý, phát hiện khác biệt và xác định các thao tác tiếp theo. State có thể chứa mật khẩu, ID nội bộ, địa chỉ mạng hoặc dữ liệu nhạy cảm khác; cần xem state là dữ liệu quan trọng cần bảo vệ.
+State maps resource addresses in configuration to identifiers and attributes of real-world objects. Terraform uses state to know which resources are already managed, detect differences, and determine subsequent actions. State can contain passwords, internal IDs, network addresses, or other sensitive data; treat state as critical data that requires protection.
 
-Trong môi trường nhóm, nên dùng remote backend phù hợp để lưu state tập trung. Backend cần đáp ứng yêu cầu về quyền truy cập, mã hóa, sao lưu, lưu phiên bản và khả năng khóa state. Cấu hình backend thường được khởi tạo bằng `terraform init`; khi thay đổi backend, hãy đọc kỹ thông báo migrate hoặc reconfigure và xác nhận state được đặt ở đúng nơi.
+In team environments, use a suitable remote backend to store state centrally. The backend must satisfy requirements for access control, encryption, backups, versioning, and state locking. Backend configuration is typically initialized with `terraform init`; when changing backends, carefully read migration or reconfiguration prompts and verify state is placed in the right location.
 
-Khóa state ngăn nhiều tiến trình cùng ghi state của một workspace vào cùng thời điểm. Khi một thao tác đang giữ khóa, tiến trình khác thường phải chờ hoặc kết thúc với thông báo khóa. Không xóa khóa thủ công chỉ để vượt qua lỗi; trước tiên xác minh tiến trình đang giữ khóa đã dừng và làm theo quy trình khôi phục của backend. Không phải backend nào cũng hỗ trợ locking, vì vậy cần kiểm tra đặc tính backend đang dùng.
+State locking prevents multiple processes from writing to the state of a workspace at the same time. When an operation holds a lock, another process usually waits or terminates with a lock message. Do not manually remove locks just to bypass errors; first verify that the lock-holding process has stopped and follow the backend's recovery procedure. Not every backend supports locking, so check the characteristics of the backend in use.
 
-Một số lệnh hỗ trợ quan sát state:
+Useful commands for inspecting state:
 
 ```bash
 terraform state list
 terraform state show aws_s3_bucket.assets
 ```
 
-Các lệnh này giúp xem resource Terraform đang quản lý và thuộc tính của một địa chỉ cụ thể. Tránh sửa trực tiếp file state bằng trình soạn thảo. Với thao tác can thiệp state như di chuyển địa chỉ hoặc loại một resource khỏi quản lý, cần sao lưu, xác định chính xác workspace và thực hiện theo quy trình có review; thao tác sai có thể làm Terraform mất liên kết với tài nguyên thật.
+These commands let you inspect resources managed by Terraform and attributes of a specific address. Avoid editing the state file directly with a text editor. For state-modifying operations such as moving an address or removing a resource from management, take a backup, confirm the exact workspace, and follow a reviewed procedure; mistakes can break Terraform's link to real resources.
 
-## 7. Phát hiện và xử lý drift
+## 7. Detecting and Handling Drift
 
-Drift xảy ra khi hạ tầng thực tế thay đổi ngoài cấu hình và quy trình Terraform, chẳng hạn một người chỉnh tài nguyên trực tiếp trên console hoặc một hệ thống tự động thay đổi thuộc tính. Trong một lần plan thông thường, Terraform làm mới thông tin từ provider và so sánh với cấu hình để chỉ ra khác biệt.
+Drift occurs when real infrastructure changes outside Terraform configuration and workflows—for instance, someone edits a resource directly in the console or another automated system modifies an attribute. During a standard plan run, Terraform refreshes data from providers and compares it against configuration to highlight differences.
 
-Khi phát hiện drift, cần xác định thay đổi ngoài luồng có chủ ý hay không:
+When drift is detected, determine whether the out-of-band change was intentional:
 
-- Nếu thay đổi ngoài luồng không được phép và cấu hình vẫn là nguồn chuẩn, xem plan để Terraform đưa hạ tầng trở lại trạng thái mong muốn.
-- Nếu thay đổi là quyết định mới cần giữ lại, cập nhật HCL tương ứng, tạo plan mới và review như một thay đổi bình thường.
-- Nếu mục tiêu là cập nhật state phản ánh trạng thái thực tế mà không thay đổi hạ tầng, dùng chế độ refresh-only sau khi kiểm tra kỹ:
+- If the out-of-band change is unauthorized and configuration remains the source of truth, inspect the plan so Terraform restores infrastructure to the desired state.
+- If the change is a new decision to retain, update the corresponding HCL, generate a new plan, and review it like a standard change.
+- If the goal is to update state to reflect actual status without altering infrastructure, use refresh-only mode after careful inspection:
 
 ```bash
 terraform plan -refresh-only
 terraform apply -refresh-only
 ```
 
-`refresh-only` cập nhật state theo thông tin đọc từ hạ tầng; nó không thay thế việc cập nhật cấu hình để mô tả trạng thái mong muốn về lâu dài. Không nên tự động chấp nhận mọi drift mà chưa hiểu nguyên nhân, vì điều đó có thể hợp thức hóa một thay đổi ngoài quy trình hoặc che giấu sự cố bảo mật.
+`refresh-only` updates state based on information read from infrastructure; it does not replace updating configuration to describe the long-term desired state. Do not automatically accept every drift without understanding its root cause, as doing so may legitimize an out-of-process change or mask a security incident.
 
-## 8. Đưa quy trình vào CI/CD
+## 8. Integrating the Workflow into CI/CD
 
-Một pipeline Terraform có kiểm soát thường tách bước lập kế hoạch và bước áp dụng:
+A controlled Terraform pipeline usually separates planning and applying steps:
 
-1. Khi tạo pull request, pipeline kiểm tra định dạng, validate và tạo plan cho đúng workspace/môi trường.
-2. Plan được lưu dưới dạng artifact có quyền truy cập giới hạn để người review kiểm tra tác động.
-3. Người có thẩm quyền phê duyệt pull request hoặc bước triển khai theo quy định của nhóm.
-4. Pipeline apply sử dụng plan đã được duyệt, với thông tin xác thực ngắn hạn và quyền tối thiểu cần thiết.
-5. Kết quả triển khai được ghi nhận; lỗi được xử lý theo quy trình vận hành và không tự động bỏ qua trạng thái khóa hoặc lỗi state.
+1. When a pull request is opened, the pipeline checks formatting, validates, and generates a plan for the right workspace/environment.
+2. The plan is stored as an access-restricted artifact so reviewers can inspect its impact.
+3. Authorized approvers approve the pull request or deployment step according to team rules.
+4. The apply pipeline uses the approved plan with short-lived credentials and least-privilege permissions.
+5. Deployment results are logged; errors are handled according to operational procedures without automatically bypassing lock states or state errors.
 
-Pipeline cần bảo đảm plan và apply dùng cùng cấu hình, phiên bản Terraform, provider lock file, workspace và backend. Không chạy nhiều apply đồng thời trên cùng state. Có thể dùng cơ chế concurrency của hệ thống CI/CD kết hợp với khóa backend để giảm xung đột. Secret nên được cấp từ kho bí mật hoặc danh tính workload; không lưu trong biến HCL, file `.tfvars` được commit hay log build.
+The pipeline must ensure plan and apply use the same configuration, Terraform version, provider lock file, workspace, and backend. Never run concurrent applies against the same state. You can combine CI/CD concurrency controls with backend locking to reduce conflicts. Secrets should be provided from a secret store or workload identity; never store them in HCL variables, committed `.tfvars` files, or build logs.
 
-Các file thường được quản lý trong Git gồm `.tf`, file biến mẫu không chứa bí mật và `.terraform.lock.hcl`. Những dữ liệu như `.terraform/`, state cục bộ, file plan và file biến chứa bí mật cần được loại khỏi kho mã nguồn hoặc lưu trong nơi bảo vệ riêng theo chính sách của nhóm.
+Files typically managed in Git include `.tf` files, non-sensitive sample variable files, and `.terraform.lock.hcl`. Items such as `.terraform/`, local state, plan files, and variable files containing secrets should be excluded from the source repository or stored in dedicated secure locations per team policy.
 
-## 9. Ví dụ quy trình từ đầu đến cuối
+## 9. End-to-End Workflow Example
 
-Với cấu hình bucket ở phần trên, một lượt làm việc cơ bản có thể thực hiện như sau:
+Using the bucket configuration above, a basic run can be carried out as follows:
 
 ```bash
-# 1. Khởi tạo provider và backend
+# 1. Initialize providers and backend
 terraform init
 
-# 2. Chuẩn hóa và kiểm tra HCL
+# 2. Format and validate HCL
 terraform fmt -recursive
 terraform validate
 
-# 3. Tạo plan để review
-terraform plan -out=change.tfplan -var="aws_region=ap-southeast-1" -var="bucket_name=ten-bucket-duy-nhat"
+# 3. Create a plan for review
+terraform plan -out=change.tfplan -var="aws_region=ap-southeast-1" -var="bucket_name=unique-bucket-name"
 terraform show change.tfplan
 
-# 4. Sau khi plan được phê duyệt, áp dụng đúng plan đã review
+# 4. After the plan is approved, apply the exact reviewed plan
 terraform apply change.tfplan
 
-# 5. Quan sát các resource Terraform đang quản lý
+# 5. Inspect resources managed by Terraform
 terraform state list
 ```
 
-Các giá trị ví dụ cần được thay bằng vùng và tên hợp lệ của môi trường triển khai. Trong dự án thực tế, nên quản lý đầu vào qua file biến phù hợp hoặc hệ thống cấp biến của CI/CD; không đặt thông tin xác thực trong dòng lệnh vì tham số có thể xuất hiện trong lịch sử shell hoặc log tiến trình. File `change.tfplan` cũng cần được bảo vệ vì có thể chứa dữ liệu nhạy cảm.
+Replace the example values with valid region and naming values for your target environment. In real projects, manage inputs through appropriate variable files or CI/CD variable injection systems; do not put credentials on the command line because flags can appear in shell history or process logs. The `change.tfplan` file must also be protected because it may contain sensitive data.
 
-Nếu thay đổi HCL sau khi tạo plan, hãy tạo lại plan và review phiên bản mới. Nếu có một lần apply khác hoặc thay đổi ngoài luồng tác động tới state, cũng cần đánh giá lại plan trước khi triển khai.
+If you modify HCL after creating a plan, regenerate the plan and review the new version. If another apply or out-of-band change affects state, re-evaluate the plan before deploying as well.
 
-## 10. Lỗi thường gặp và thực hành tốt
+## 10. Common Errors and Best Practices
 
-| Tình huống | Cách xử lý |
+| Scenario | How to Handle |
 |---|---|
-| Provider hoặc module chưa được tải | Chạy `terraform init` trong đúng thư mục cấu hình và kiểm tra kết nối, nguồn cùng ràng buộc phiên bản |
-| `terraform validate` báo thiếu biến hoặc tham chiếu | Kiểm tra khai báo biến, kiểu dữ liệu, tên resource và đầu vào của module |
-| Plan đề xuất thay thế hoặc xóa tài nguyên | Xem thuộc tính gây thay đổi, tác động dữ liệu và phụ thuộc trước khi phê duyệt |
-| State đang bị khóa | Xác minh tiến trình đang chạy và backend; chỉ xử lý khóa bị bỏ lại theo quy trình khôi phục |
-| Plan không thể apply vì state đã thay đổi | Tạo plan mới, đọc lại khác biệt và xin phê duyệt lại nếu phạm vi thay đổi |
-| Có drift giữa cấu hình và hạ tầng | Xác định nguồn gốc, quyết định trạng thái mong muốn rồi cập nhật HCL hoặc dùng refresh-only có kiểm soát |
+| Providers or modules not downloaded | Run `terraform init` in the right configuration directory and check connectivity, sources, and version constraints |
+| `terraform validate` reports missing variables or references | Check variable declarations, data types, resource names, and module inputs |
+| Plan proposes replacing or deleting resources | Inspect which attributes changed, data impact, and dependencies before approving |
+| State is locked | Verify any active running process and backend; only clear abandoned locks following recovery procedures |
+| Plan cannot apply because state changed | Generate a new plan, re-read differences, and request re-approval given the change scope |
+| Drift exists between configuration and infrastructure | Identify the origin, decide on the desired state, then update HCL or run a controlled refresh-only |
 
-Khi quản lý hạ tầng lâu dài, hãy giữ cấu hình trong version control, khóa phiên bản provider, review plan trước thay đổi có ảnh hưởng, bảo vệ state và plan artifact, dùng backend có khóa cho môi trường nhóm, và ghi nhận rõ ai được quyền apply. Khi cần hoàn tác, thường nên sửa hoặc revert cấu hình về trạng thái mong muốn trước đó rồi tạo plan mới để xem Terraform sẽ làm gì. Không dùng `terraform destroy` như một thao tác rollback chung, vì lệnh đó có thể xóa toàn bộ tài nguyên được quản lý trong phạm vi thực thi.
+When managing infrastructure long-term, keep configurations in version control, lock provider versions, review plans before impactful changes, protect state and plan artifacts, use a locking-capable backend for team environments, and clearly record who is authorized to apply. When a rollback is needed, it is generally better to edit or revert the configuration to the previous desired state and generate a new plan to see what Terraform will do. Do not use `terraform destroy` as a general rollback operation, as that command can delete all managed resources within the execution scope.
 
-Quy trình `viết cấu hình → init và validate → plan → review → apply → theo dõi` giúp mỗi thay đổi hạ tầng có thể giải thích, kiểm tra và truy vết. Khi được kết hợp với state được bảo vệ, backend có khóa, kiểm soát phiên bản và CI/CD có phê duyệt, Terraform hỗ trợ triển khai hạ tầng nhất quán qua nhiều môi trường và giảm rủi ro từ các thay đổi thủ công.
+The workflow `write configuration → init and validate → plan → review → apply → monitor` makes every infrastructure change explainable, verifiable, and traceable. When combined with protected state, a locking-capable backend, version control, and CI/CD with approvals, Terraform supports consistent infrastructure deployments across multiple environments and reduces risks from manual changes.

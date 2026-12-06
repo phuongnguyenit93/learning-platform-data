@@ -1,17 +1,17 @@
-# Truyền thông tin xác thực và xử lý hết hạn ở phía trình duyệt
+# Passing Authentication Credentials and Handling Expiration on the Browser Side
 
-Ứng dụng chạy trong trình duyệt có thể dùng RSocket qua WebSocket để nhận thông báo, mở request-stream hoặc trao đổi hai chiều bằng request-channel. Tuy nhiên, trình duyệt có giới hạn khi mở WebSocket: API WebSocket chuẩn chỉ nhận URL và danh sách subprotocol, không cho JavaScript tự gắn header HTTP tùy ý như Authorization.
+Applications running in a browser can use RSocket over WebSocket to receive notifications, open request-streams, or exchange bidirectional data via request-channel. However, browsers impose constraints when opening a WebSocket: the standard WebSocket API only accepts a URL and a list of subprotocols, and does not allow JavaScript to attach arbitrary HTTP headers such as `Authorization`.
 
-RSocket giải quyết một phần khác của bài toán: sau khi WebSocket handshake thành công, client và server trao đổi frame RSocket. Credential có thể được gửi trong **metadata của SETUP** hoặc **metadata của từng request**. Vì vậy, cần phân biệt xác thực HTTP upgrade với xác thực RSocket; hai giai đoạn này có thể dùng cùng danh tính nhưng không tự động thay thế nhau.
+RSocket solves a different part of the problem: once the WebSocket handshake succeeds, the client and server exchange RSocket frames. Credentials can be sent in **SETUP metadata** or **per-request metadata**. Therefore, you must distinguish HTTP upgrade authentication from RSocket authentication; these two phases can share the same identity, yet they do not automatically replace one another.
 
-Một thiết kế tốt cần chọn đúng phạm vi credential, lưu token an toàn trong trình duyệt, làm mới token trước khi hết hạn, xử lý stream đang chạy và reconnect có kiểm soát. Kết nối RSocket có thể sống lâu hơn access token, nên việc mở socket thành công không bảo đảm socket vẫn được phép hoạt động mãi.
+A solid design chooses the right credential scope, stores tokens securely in the browser, refreshes tokens before expiration, handles active streams, and reconnects in a controlled manner. An RSocket connection can outlive an access token, so successfully opening a socket does not guarantee the socket stays authorized forever.
 
-## 1. Hai giai đoạn xác thực khác nhau
+## 1. Two Distinct Authentication Phases
 
-Khi browser kết nối RSocket qua WebSocket, quá trình có hai giai đoạn:
+When a browser connects to RSocket over WebSocket, the process has two phases:
 
-1. **WebSocket handshake:** trình duyệt gửi HTTP Upgrade request để mở WebSocket. Server có thể kiểm tra cookie, Origin và các thông tin handshake mà browser tự gửi.
-2. **RSocket SETUP và các interaction:** sau khi WebSocket mở, client gửi frame SETUP để thương lượng phiên RSocket. Từ đây có thể gửi authentication metadata theo extension của RSocket. Những request tiếp theo cũng có thể mang metadata riêng.
+1. **WebSocket handshake:** the browser sends an HTTP Upgrade request to open the WebSocket. The server can inspect cookies, `Origin`, and handshake details sent automatically by the browser.
+2. **RSocket SETUP and interactions:** after the WebSocket opens, the client sends a SETUP frame to negotiate the RSocket session. Here it can send authentication metadata per the RSocket extension. Subsequent requests can also carry their own metadata.
 
 ~~~mermaid
 sequenceDiagram
@@ -20,23 +20,23 @@ sequenceDiagram
     participant R as RSocket Server
     participant S as Spring Security
     B->>W: HTTP Upgrade + Cookie + Origin
-    W->>W: Kiểm tra handshake / Origin
+    W->>W: Validate handshake / Origin
     W-->>B: 101 Switching Protocols
     B->>R: RSocket SETUP + auth metadata
-    R->>S: Xác thực credential
+    R->>S: Authenticate credential
     S-->>R: Principal / reject
-    R-->>B: SETUP accepted hoặc connection rejected
+    R-->>B: SETUP accepted or connection rejected
     B->>R: Request + route + payload
     R->>S: Request authentication/authorization
-    S-->>R: Cho phép hoặc từ chối
+    S-->>R: Allow or deny
     R-->>B: Response / stream
 ~~~
 
-Cookie được gửi trong WebSocket handshake không tự động trở thành Bearer Token Authentication metadata của RSocket. Nếu ứng dụng muốn dùng identity từ cookie để gắn với RSocket session, server phải tích hợp và xác minh rõ cách chuyển identity qua ranh giới handshake. Với Spring Security RSocket, một cách trực tiếp là gửi credential theo RSocket authentication metadata.
+Cookies sent during the WebSocket handshake do not automatically turn into RSocket Bearer Token Authentication metadata. If an application wants to bind a cookie-based identity to an RSocket session, the server must explicitly integrate and verify how identity crosses the handshake boundary. With Spring Security RSocket, a direct approach is to send credentials via RSocket authentication metadata.
 
-## 2. Vì sao browser không thể đặt Authorization header cho WebSocket?
+## 2. Why Can't the Browser Set an Authorization Header on WebSocket?
 
-Fetch API cho phép đặt header Authorization:
+The Fetch API allows setting an `Authorization` header:
 
 ~~~javascript
 await fetch("/api/profile", {
@@ -46,7 +46,7 @@ await fetch("/api/profile", {
 });
 ~~~
 
-Nhưng constructor WebSocket chuẩn chỉ có dạng:
+However, the standard WebSocket constructor only takes the form:
 
 ~~~javascript
 const socket = new WebSocket(
@@ -54,7 +54,7 @@ const socket = new WebSocket(
 );
 ~~~
 
-Hoặc có thêm subprotocol:
+Or with subprotocols:
 
 ~~~javascript
 const socket = new WebSocket(
@@ -63,39 +63,39 @@ const socket = new WebSocket(
 );
 ~~~
 
-Không có tham số headers hoặc options để đặt Authorization. Subprotocol dùng để thương lượng giao thức ứng dụng, không phải chỗ thích hợp để nhét Bearer token. Token đặt trong URL query string cũng dễ xuất hiện trong access log, telemetry, browser history hoặc hệ thống giám sát.
+There is no `headers` or `options` parameter to set `Authorization`. Subprotocols exist to negotiate the application protocol and are not an appropriate place to stuff a Bearer token. Tokens placed in URL query strings also tend to leak into access logs, telemetry, browser history, or monitoring systems.
 
-Với RSocket, có thể gửi token trong metadata của SETUP hoặc request sau khi WebSocket đã được nâng cấp. Cách này giữ credential trong payload nhị phân của giao thức ứng dụng, không cần custom HTTP header.
+With RSocket, tokens can be sent in SETUP or request metadata after the WebSocket is upgraded. This keeps credentials inside the binary payload of the application protocol without needing custom HTTP headers.
 
-## 3. Chọn xác thực tại SETUP hay từng request?
+## 3. Choosing Authentication at SETUP vs. Per Request
 
-Spring Security hỗ trợ xác thực RSocket ở SETUP, ở request hoặc kết hợp cả hai. Lựa chọn phụ thuộc vào cách ứng dụng dùng connection.
+Spring Security supports authenticating RSocket at SETUP, per request, or both. The choice depends on how the application uses connections.
 
-| Mô hình | Khi phù hợp | Cách xử lý token |
+| Model | When suitable | How tokens are handled |
 |---|---|---|
-| SETUP authentication | Một connection gắn với một user/device | Gửi token lúc mở RSocket session |
-| Request authentication | Một connection được chia sẻ cho nhiều user | Gửi token trong metadata của mỗi request |
-| Kết hợp hai tầng | Gateway/service identity và user identity cùng cần xác thực | Xác thực connection ở SETUP, user ở từng request |
+| SETUP authentication | One connection is bound to one user/device | Send the token when opening the RSocket session |
+| Request authentication | One connection is shared across multiple users | Send the token in each request's metadata |
+| Two-tier combination | Both gateway/service identity and user identity require authentication | Authenticate the connection at SETUP, and the user per request |
 
-**Một user cho mỗi connection:** browser lấy access token mới rồi tạo connection RSocket bằng token trong SETUP. Nếu token hết hạn và policy yêu cầu token mới, client làm mới token, đóng connection cũ, mở connection mới và khôi phục subscription.
+**One user per connection:** the browser fetches a fresh access token and creates an RSocket connection with the token in SETUP. If the token expires and policy requires a fresh token, the client refreshes the token, closes the old connection, opens a new connection, and restores subscriptions.
 
-**Một connection dùng chung nhiều user:** không gắn connection với token của user đầu tiên rồi tái sử dụng cho mọi user. Mỗi request cần credential của user tương ứng. Điều này đặc biệt quan trọng nếu backend tạo một RSocket connection tới downstream service để phục vụ nhiều phiên browser.
+**One connection shared across multiple users:** never bind the connection to the first user's token and reuse it for everyone. Each request needs the corresponding user's credentials. This is especially important if a backend opens a single RSocket connection to a downstream service to serve multiple browser sessions.
 
-**Kết hợp hai tầng:** SETUP có thể chứng minh ứng dụng/gateway được phép mở connection; từng request mang user credential để phân quyền theo người dùng cuối.
+**Two-tier combination:** SETUP can prove that the application/gateway is permitted to open a connection, while each request carries end-user credentials for per-user authorization.
 
-Không có lựa chọn nào tự động phù hợp mọi hệ thống. Hãy xác định một connection đại diện cho ai và mỗi request cần được kiểm tra theo identity nào.
+No single choice fits every system automatically. Define who a connection represents and which identity each request must be checked against.
 
-## 4. Gửi Bearer token trong RSocket SETUP bằng rsocket-js
+## 4. Sending a Bearer Token in RSocket SETUP with rsocket-js
 
-Ví dụ dưới đây dùng API **rsocket-js 0.x** với composite metadata. RSocket JS có các package độc lập như rsocket-core và rsocket-websocket-client. Phiên bản 1.0 alpha là bản viết lại TypeScript với thay đổi API; không trộn ví dụ 0.x với API alpha trong cùng dự án.
+The example below uses the **rsocket-js 0.x** API with composite metadata. RSocket JS has independent packages such as `rsocket-core` and `rsocket-websocket-client`. The `1.0 alpha` release is a TypeScript rewrite with API changes; do not mix 0.x examples with alpha APIs in the same project.
 
-Cài các package tương thích cùng dòng phiên bản:
+Install compatible packages from the same version line:
 
 ~~~bash
 npm install rsocket-core@0.0.29-alpha.0 rsocket-websocket-client@0.0.29-alpha.0
 ~~~
 
-Ví dụ tạo connection dùng bearer token trong SETUP:
+Example creating a connection with a bearer token in SETUP:
 
 ~~~javascript
 import {
@@ -147,20 +147,20 @@ export async function connectRSocket(accessToken) {
 }
 ~~~
 
-Điểm cần chú ý:
+Points to note:
 
-- MESSAGE_RSOCKET_AUTHENTICATION là MIME type của authentication metadata extension.
-- encodeBearerAuthMetadata(accessToken) mã hóa nội dung theo Bearer authentication format.
-- encodeCompositeMetadata(...) đóng gói authentication entry vào composite metadata.
-- IdentitySerializer giữ nguyên buffer metadata đã được encode; không serialize composite metadata như JSON lần nữa.
-- BufferEncoders giúp transport xử lý dữ liệu nhị phân theo API của phiên bản rsocket-js được chọn.
-- keepAlive và lifetime là tham số keepalive của RSocket, không phải thời hạn JWT.
+- `MESSAGE_RSOCKET_AUTHENTICATION` is the MIME type of the authentication metadata extension.
+- `encodeBearerAuthMetadata(accessToken)` encodes the content in Bearer authentication format.
+- `encodeCompositeMetadata(...)` wraps the authentication entry into composite metadata.
+- `IdentitySerializer` preserves the pre-encoded metadata buffer; do not serialize composite metadata as JSON again.
+- `BufferEncoders` helps the transport handle binary data according to the chosen `rsocket-js` version's API.
+- `keepAlive` and `lifetime` are RSocket keepalive parameters, not JWT lifetimes.
 
-Ví dụ này giả định token đã được lấy an toàn từ luồng đăng nhập của ứng dụng. Không ghi token ra console hoặc log.
+This example assumes the token was obtained securely from the application's login flow. Never log tokens to the console or logs.
 
-## 5. Spring Security xác thực JWT ở phía server
+## 5. Spring Security Validating JWTs on the Server
 
-Phía server cần bật RSocket Security và cấu hình JWT decoder. Ví dụ:
+On the server side, enable RSocket Security and configure a JWT decoder. Example:
 
 ~~~java
 @Configuration
@@ -193,11 +193,11 @@ public class RSocketSecurityConfiguration {
 }
 ~~~
 
-Các authority trong ví dụ phải khớp với claim và converter mà ứng dụng dùng. hasRole("RSOCKET_CONNECT") thường kiểm tra authority ROLE_RSOCKET_CONNECT; hasAuthority("SCOPE_profile.read") cần authority tương ứng được ánh xạ từ scope.
+Authorities in the example must match the claims and converter used by the application. `hasRole("RSOCKET_CONNECT")` typically checks for authority `ROLE_RSOCKET_CONNECT`; `hasAuthority("SCOPE_profile.read")` expects the corresponding authority mapped from the scope.
 
-Cấu hình trên minh họa mô hình có credential tại SETUP và route authorization. anyExchange().permitAll() xử lý các payload không có metadata; trong request-channel, payload tiếp theo không lặp lại metadata route của message mở interaction. Vì vậy handler/domain service vẫn phải kiểm tra quyền trên từng command. Nếu dùng request authentication trên một connection chia sẻ, hãy cấu hình SETUP theo policy của gateway và yêu cầu authentication trên từng request thay vì bắt mọi SETUP phải mang role của user cuối.
+The configuration above demonstrates credentials at SETUP plus route authorization. `anyExchange().permitAll()` handles payloads without metadata; in a request-channel, subsequent payloads do not repeat the route metadata from the initial message opening the interaction. Therefore, handlers/domain services must still enforce permissions on each command. If using request authentication on a shared connection, configure SETUP according to gateway policy and require authentication per request instead of requiring every SETUP to carry an end-user role.
 
-Ví dụ policy tối giản cho mô hình request authentication, trong đó SETUP không xác thực user cuối nhưng mỗi request có metadata phải được xác thực:
+Minimal policy example for request authentication, where SETUP does not authenticate the end user but every request with metadata must be authenticated:
 
 ~~~java
 security
@@ -209,15 +209,15 @@ security
     .jwt(Customizer.withDefaults());
 ~~~
 
-Chỉ dùng setup().permitAll() khi kiến trúc có biện pháp bảo vệ connection ở tầng khác, chẳng hạn gateway identity, quota và giới hạn tài nguyên. Authentication theo request không loại bỏ nhu cầu kiểm soát việc mở socket.
+Only use `setup().permitAll()` when the architecture protects connection opening at another layer, such as gateway identity, quotas, and resource limits. Per-request authentication does not eliminate the need to control socket creation.
 
-Spring Boot có thể tự đăng ký security interceptor khi có dependency RSocket Security phù hợp. Nếu cấu hình server thủ công, cần gắn interceptor vào SocketAcceptor của RSocket server.
+Spring Boot can auto-register the security interceptor when the appropriate RSocket Security dependency is present. If configuring the server manually, attach the interceptor to the RSocket server's `SocketAcceptor`.
 
-JWT được kiểm tra chữ ký, issuer, thời hạn và các điều kiện validation khác bởi decoder/converter. Không tin claim do browser tự gửi nếu không nằm trong token đã xác thực.
+JWTs are validated for signature, issuer, expiration, and other checks by the decoder/converter. Never trust claims sent by the browser unless they are inside a verified token.
 
-## 6. Gửi token theo từng request
+## 6. Sending Tokens Per Request
 
-Nếu connection được chia sẻ hoặc cần token mới cho mỗi interaction, client có thể thêm authentication metadata cùng route trong payload request.
+If a connection is shared or requires a fresh token per interaction, the client can include authentication metadata alongside the route in the request payload.
 
 ~~~javascript
 import {
@@ -249,40 +249,40 @@ function findProfile(socket, accessToken) {
 }
 ~~~
 
-Ví dụ giả định socket đã được mở và serializers được cấu hình tương thích. Khi gửi request, token được gắn cùng route trong composite metadata. Server có thể xác thực request bằng Spring Security trước khi thực thi handler.
+This example assumes the socket is already open and serializers are configured compatibly. When sending a request, the token is attached alongside the route in composite metadata. The server can authenticate the request with Spring Security before executing the handler.
 
-Nếu token được refresh, các request mới dùng token mới. Tuy nhiên, một request-stream hoặc request-channel đã mở không tự động được xác thực lại chỉ vì browser thay đổi biến accessToken ở phía JavaScript. Metadata của request mở interaction không tự thay đổi theo biến đó.
+When the token refreshes, new requests use the new token. However, an already-open request-stream or request-channel is not automatically re-authenticated simply because the browser updates an `accessToken` variable in JavaScript. The metadata of the request that opened the interaction does not mutate with that variable.
 
-## 7. Access token hết hạn trong khi connection vẫn mở
+## 7. Access Tokens Expiring While the Connection Remains Open
 
-JWT thường có claim exp. Access token có thể hết hạn trong khi WebSocket và RSocket session vẫn đang hoạt động.
+JWTs typically carry an `exp` claim. An access token can expire while the WebSocket and RSocket session remain active.
 
-Cần phân biệt:
+Distinguish between:
 
-- **Token expiry:** credential không còn hợp lệ để xác thực request mới.
-- **RSocket keepalive:** cơ chế phát hiện peer không phản hồi.
-- **RSocket lifetime:** giới hạn thời gian peer chờ keepalive theo cấu hình.
-- **Application session expiry:** phiên đăng nhập của người dùng hết hạn hoặc bị thu hồi.
-- **Stream lifetime:** thời gian một interaction đang hoạt động.
+- **Token expiry:** the credential is no longer valid to authenticate new requests.
+- **RSocket keepalive:** mechanism for detecting unresponsive peers.
+- **RSocket lifetime:** configured maximum time a peer waits for keepalive.
+- **Application session expiry:** user login session expires or is revoked.
+- **Stream lifetime:** duration of an active interaction.
 
-Các mốc này độc lập. Token hết hạn không đồng nghĩa WebSocket tự đóng ngay tại thời điểm exp. Nếu server xác thực ở SETUP, không nên giả định Spring Security sẽ tự đóng socket khi JWT hết hạn giữa một stream. Cần có chính sách vòng đời phiên và subscription.
+These boundaries are independent. Token expiration does not mean the WebSocket closes immediately at `exp`. If the server authenticates at SETUP, do not assume Spring Security will automatically close the socket when a JWT expires mid-stream. You need an explicit session and subscription lifecycle policy.
 
-### Chính sách nên xác định
+### Policy to define
 
-1. Client biết thời điểm token hết hạn hoặc nhận được thông tin expires_in từ auth server.
-2. Làm mới token trước hạn với một khoảng đệm để tránh sai lệch đồng hồ.
-3. Nếu xác thực theo request, dùng token mới cho interaction mới.
-4. Nếu xác thực ở SETUP, tạo connection mới bằng token mới.
-5. Hủy stream cũ và mở lại từ cursor/offset đã xác nhận nếu cần khôi phục dữ liệu.
-6. Nếu refresh thất bại hoặc phiên đã bị thu hồi, đóng connection và đưa người dùng về luồng đăng nhập.
+1. The client knows when the token expires or receives `expires_in` from the auth server.
+2. Refresh the token before expiration with a buffer to account for clock skew.
+3. If authenticating per request, use the new token for new interactions.
+4. If authenticating at SETUP, open a new connection with the new token.
+5. Cancel old streams and reopen them from the confirmed cursor/offset if data recovery is needed.
+6. If refresh fails or the session is revoked, close the connection and redirect the user to login.
 
-Không chờ tới lúc token đã hết hạn mới bắt đầu refresh. Browser có thể bị treo nền, timer bị throttling hoặc mạng chậm khiến tác vụ refresh chạy muộn.
+Do not wait until the token has already expired to start refreshing. The browser may be suspended in the background, timers throttled, or the network slow, causing refresh to run too late.
 
-## 8. Làm mới token qua HTTPS
+## 8. Refreshing Tokens over HTTPS
 
-Một mô hình thường dùng là browser gọi endpoint HTTPS để lấy access token mới. Refresh token nên được giữ trong cơ chế an toàn phía server/BFF hoặc cookie HttpOnly; JavaScript không cần đọc refresh token.
+A common pattern is for the browser to call an HTTPS endpoint to obtain a new access token. The refresh token should be kept in a secure server/BFF mechanism or an `HttpOnly` cookie; JavaScript does not need to read the refresh token.
 
-Ví dụ luồng refresh:
+Example refresh flow:
 
 ~~~javascript
 async function refreshAccessToken() {
@@ -297,16 +297,16 @@ async function refreshAccessToken() {
   });
 
   if (!response.ok) {
-    throw new Error("Không thể làm mới phiên đăng nhập");
+    throw new Error("Unable to refresh login session");
   }
 
   return response.json();
 }
 ~~~
 
-Ví dụ này giả định ứng dụng dùng cookie phiên/refresh HttpOnly và có CSRF token phù hợp. Endpoint, tên header và cách cấp token là hợp đồng của ứng dụng, không phải API bắt buộc của RSocket.
+This example assumes the application uses an `HttpOnly` session/refresh cookie and an appropriate CSRF token. Endpoint path, header name, and token issuance format are application contracts, not mandatory RSocket APIs.
 
-### Refresh trước hạn
+### Refreshing before expiry
 
 ~~~javascript
 async function ensureFreshToken(session) {
@@ -327,13 +327,13 @@ async function ensureFreshToken(session) {
 }
 ~~~
 
-expires_in được tính từ thời điểm nhận response. Nếu client đọc exp từ JWT để lên lịch, giá trị đó chỉ phục vụ điều phối phía giao diện; server vẫn phải tự xác minh token. Không dùng việc decode payload JWT ở browser để quyết định token có hợp lệ hay không.
+`expires_in` is calculated from the moment the response arrives. If the client reads `exp` from a JWT to schedule refreshes, that value is only for UI coordination; the server must still validate the token itself. Never rely on decoding a JWT payload in the browser to decide whether a token is valid.
 
-Không để nhiều tab đồng thời refresh cùng một refresh token nếu auth server dùng rotation. Có thể phối hợp qua BFF, BroadcastChannel hoặc cơ chế single-flight để tránh race giữa các tab.
+Do not allow multiple tabs to refresh the same refresh token concurrently if the auth server uses token rotation. Coordinate via BFF, `BroadcastChannel`, or a single-flight lock to avoid cross-tab races.
 
-## 9. Reconnect sau khi token SETUP được làm mới
+## 9. Reconnecting After a SETUP Token Is Refreshed
 
-Nếu token chỉ được gửi trong SETUP, cách đơn giản và dễ kiểm soát là tạo connection mới sau refresh:
+If the token is sent only in SETUP, the simplest and most predictable approach is to open a new connection after refresh:
 
 ~~~mermaid
 sequenceDiagram
@@ -341,144 +341,144 @@ sequenceDiagram
     participant Auth as Auth Server
     participant R as RSocket Server
     UI->>Auth: POST /auth/refresh
-    Auth-->>UI: Access token mới
-    UI->>R: WebSocket WSS + RSocket SETUP(token mới)
-    R->>R: Xác thực JWT
+    Auth-->>UI: New access token
+    UI->>R: WebSocket WSS + RSocket SETUP(new token)
+    R->>R: Validate JWT
     R-->>UI: Connection accepted
-    UI->>R: Subscribe từ cursor đã lưu
-    R-->>UI: Replay các event tiếp theo
+    UI->>R: Subscribe from saved cursor
+    R-->>UI: Replay subsequent events
 ~~~
 
-Một quy trình reconnect:
+A reconnect procedure:
 
-1. Dừng tạo request mới trên connection cũ.
-2. Hủy hoặc hoàn tất stream theo chính sách ứng dụng.
-3. Lưu cursor/sequence cuối cùng đã xử lý bền vững.
-4. Làm mới access token qua HTTPS.
-5. Đóng RSocket session cũ bằng API close/dispose phù hợp phiên bản client.
-6. Tạo RSocketClient mới và gửi token trong SETUP.
-7. Đăng ký lại các stream từ cursor đã xác nhận.
-8. Dùng message ID/idempotency key để tránh xử lý trùng sau replay.
+1. Stop issuing new requests on the old connection.
+2. Cancel or complete streams according to application policy.
+3. Durably persist the last processed cursor/sequence.
+4. Refresh the access token over HTTPS.
+5. Close the old RSocket session using the close/dispose API matching the client version.
+6. Create a new `RSocketClient` and send the token in SETUP.
+7. Re-subscribe to streams from the confirmed cursor.
+8. Use message IDs/idempotency keys to avoid duplicate processing after replay.
 
-Nếu stream có dữ liệu quan trọng, không chỉ lưu “phần tử cuối cùng đã nhận”. Cursor phải phản ánh phần tử cuối cùng đã commit nghiệp vụ, nếu không reconnect có thể bỏ qua dữ liệu chưa xử lý xong.
+For streams carrying critical data, do not save only "the last item received." The cursor must reflect the last item committed at the business layer; otherwise, reconnecting could skip partially processed data.
 
-## 10. Token hết hạn khi request-stream hoặc request-channel đang chạy
+## 10. Token Expiry While a Request-Stream or Request-Channel Is Running
 
-Một request-stream có thể kéo dài nhiều phút hoặc nhiều giờ. Request-channel còn có thể tiếp tục nhận command từ browser trong lúc server trả response.
+A request-stream can stay open for minutes or hours. A request-channel may also continue receiving commands from the browser while the server streams responses.
 
-Authentication metadata thường nằm trong payload mở interaction. Những payload tiếp theo của channel không nhất thiết mang lại metadata route/auth như request đầu tiên. Do đó:
+Authentication metadata is usually sent in the payload that opens the interaction. Subsequent payloads in a channel do not necessarily repeat the route/auth metadata of the initial request. Therefore:
 
-- Token mới dùng cho request tiếp theo không tự thay token của stream đang chạy.
-- Rule authorization theo route bảo vệ lúc mở interaction.
-- Command tiếp theo trong channel vẫn cần kiểm tra quyền nghiệp vụ và trạng thái phiên theo yêu cầu.
-- Nếu session hết hạn, server cần hủy stream/subscription hoặc yêu cầu reconnect.
-- Khi mở lại stream, dùng cursor hoặc sequence để không bỏ sót dữ liệu.
+- A new token used for subsequent requests does not automatically replace the token on an already-running stream.
+- Route-based authorization rules protect the moment the interaction opens.
+- Subsequent commands in a channel must still verify business permissions and session state as required.
+- If the session expires, the server must cancel the stream/subscription or require a reconnect.
+- When reopening a stream, use a cursor or sequence so no data is missed.
 
-Nếu cần xác thực lại giữa stream, thiết kế một giao thức ứng dụng rõ ràng: ví dụ route refresh/session-renew riêng, token mới được xác minh, server cập nhật trạng thái phiên hoặc hủy stream cũ và yêu cầu client mở lại. Không coi Metadata Push là cách tự động thay thế JWT đã được Spring Security xác thực cho mọi stream đang chạy.
+If re-authentication mid-stream is required, design an explicit application protocol: for instance, a dedicated refresh/session-renew route where the new token is verified and the server updates session state or cancels the old stream and asks the client to reopen. Do not treat Metadata Push as a way to automatically replace a Spring Security-validated JWT across all active streams.
 
-## 11. Cookie, BFF và lưu trữ credential trong browser
+## 11. Cookies, BFF, and Storing Credentials in the Browser
 
-Có hai mô hình thường gặp:
+Two patterns are common:
 
 ### Backend for Frontend (BFF)
 
-Browser giữ cookie phiên có thuộc tính phù hợp; BFF giữ refresh token hoặc credential OAuth phía server. Khi cần RSocket credential, browser gọi BFF qua HTTPS để nhận access token ngắn hạn hoặc ticket theo chính sách ứng dụng.
+The browser holds a session cookie with appropriate attributes; the BFF holds refresh tokens or OAuth credentials on the server side. When RSocket credentials are needed, the browser calls the BFF over HTTPS to obtain a short-lived access token or ticket per application policy.
 
-Ưu điểm:
+Advantages:
 
-- Refresh token không nằm trong JavaScript.
-- Cookie HttpOnly giảm khả năng script đọc credential.
-- Server có thể kiểm soát refresh, logout và thu hồi phiên.
-- Có thể cấp token ngắn hạn chỉ dùng cho RSocket.
+- Refresh tokens stay out of JavaScript.
+- `HttpOnly` cookies reduce the ability of scripts to read credentials.
+- The server controls refresh, logout, and session revocation.
+- Short-lived tokens scoped specifically for RSocket can be issued.
 
-Cookie nên được cấu hình Secure, HttpOnly và SameSite phù hợp. Nếu có request thay đổi trạng thái qua HTTP, vẫn cần bảo vệ CSRF theo kiến trúc ứng dụng.
+Cookies should be configured with `Secure`, `HttpOnly`, and an appropriate `SameSite` attribute. If state-changing HTTP requests exist, CSRF protection is still required per application architecture.
 
-### SPA giữ access token trong bộ nhớ
+### SPA holding access tokens in memory
 
-Nếu SPA trực tiếp thực hiện OAuth Authorization Code + PKCE, hãy ưu tiên giữ access token trong bộ nhớ và dùng token có thời hạn ngắn. Tránh lưu bearer token hoặc refresh token trong localStorage/sessionStorage vì JavaScript cùng origin có thể đọc được khi xảy ra XSS.
+If an SPA performs OAuth Authorization Code + PKCE directly, prefer keeping access tokens in memory and using short lifetimes. Avoid storing bearer tokens or refresh tokens in `localStorage`/`sessionStorage`, because same-origin JavaScript can read them if XSS occurs.
 
-Bộ nhớ không loại bỏ rủi ro XSS: script độc hại đang chạy trong trang vẫn có thể đọc token hoặc thực hiện request thay người dùng. Cần CSP, Trusted Types nếu phù hợp, dependency hygiene và encode output.
+In-memory storage does not eliminate XSS risk: malicious scripts running on the page can still read tokens or issue requests on the user's behalf. Enforce CSP, Trusted Types where appropriate, dependency hygiene, and output encoding.
 
-Không nhúng client secret hoặc API key có quyền cao vào bundle JavaScript. Mọi bí mật được đóng gói trong frontend đều có thể bị người dùng trích xuất.
+Never embed client secrets or high-privilege API keys inside the JavaScript bundle. Any secret packaged into the frontend can be extracted by users.
 
-## 12. Cookie và bảo vệ WebSocket handshake
+## 12. Cookies and Protecting the WebSocket Handshake
 
-Browser có thể tự gửi cookie phù hợp trong WebSocket handshake. Điều này tiện cho session-based auth nhưng làm tăng rủi ro Cross-Site WebSocket Hijacking nếu server chấp nhận kết nối từ Origin không tin cậy.
+Browsers may automatically send matching cookies during the WebSocket handshake. This is convenient for session-based auth, but increases Cross-Site WebSocket Hijacking risk if the server accepts connections from untrusted Origins.
 
-Server nên:
+The server should:
 
-- Dùng WSS trên môi trường production.
-- Kiểm tra Origin bằng allowlist chính xác.
-- Không dùng wildcard hoặc kiểm tra substring lỏng lẻo.
-- Dùng SameSite cookie phù hợp với luồng đăng nhập.
-- Bổ sung CSRF protection khi mô hình cookie cần.
-- Xác thực session trước khi cho phép truy cập dữ liệu.
-- Đóng connection khi logout hoặc session bị thu hồi.
+- Use WSS in production environments.
+- Validate `Origin` against an exact allowlist.
+- Avoid wildcards or loose substring checks.
+- Use `SameSite` cookies matching the login flow.
+- Add CSRF protection when cookie flows require it.
+- Authenticate the session before granting access to data.
+- Close connections on logout or session revocation.
 
-Origin là tín hiệu bảo vệ browser handshake, không phải bằng chứng xác thực tuyệt đối. Client không phải browser có thể giả mạo Origin. Server vẫn cần authentication và authorization ở tầng ứng dụng.
+Origin is a browser handshake defense signal, not absolute proof of authentication. Non-browser clients can spoof Origin. The server still requires application-layer authentication and authorization.
 
-CORS không thay thế kiểm tra Origin của WebSocket handshake. Cấu hình CORS cho HTTP endpoint lấy token cũng không tự bảo vệ WebSocket upgrade endpoint.
+CORS does not replace Origin validation on the WebSocket handshake. Configuring CORS on HTTP token endpoints does not automatically protect the WebSocket upgrade endpoint.
 
-## 13. Những cách truyền token nên tránh
+## 13. Token Transmission Practices to Avoid
 
-| Cách làm | Vấn đề | Hướng xử lý |
+| Practice | Problem | Remedy |
 |---|---|---|
-| Authorization header trên WebSocket constructor | Browser API không hỗ trợ custom header | Dùng RSocket authentication metadata hoặc cookie/BFF |
-| Token trong query string | Có thể lọt vào log, history và monitoring | Dùng SETUP/request metadata hoặc one-time ticket |
-| Token trong subprotocol | Sai mục đích giao thức, dễ lộ trong handshake log | Dùng metadata extension |
-| Refresh token trong localStorage | JavaScript/XSS có thể đọc | Giữ phía BFF hoặc cookie HttpOnly |
-| Token SETUP dùng mãi | Session có thể sống lâu hơn token | Refresh + reconnect hoặc request authentication |
-| Gửi token trong mọi payload data | Trộn credential vào DTO nghiệp vụ, dễ log nhầm | Dùng authentication metadata |
-| Retry vô hạn với token cũ | Tạo vòng lặp lỗi và tải không cần thiết | Refresh một lần, sau đó yêu cầu đăng nhập nếu thất bại |
+| `Authorization` header on WebSocket constructor | Browser API does not support custom headers | Use RSocket authentication metadata or cookies/BFF |
+| Token in query string | Can leak into logs, history, and monitoring | Use SETUP/request metadata or one-time tickets |
+| Token in subprotocol | Misuses protocol negotiation, easily exposed in handshake logs | Use the metadata extension |
+| Refresh token in `localStorage` | Readable by JavaScript/XSS | Keep on the BFF or in an `HttpOnly` cookie |
+| SETUP token used forever | Session may outlive the token | Refresh + reconnect or use per-request authentication |
+| Sending token in every data payload | Mixes credentials into business DTOs, easy to log accidentally | Use authentication metadata |
+| Retrying forever with stale tokens | Creates error loops and unnecessary load | Refresh once, then require login if it fails |
 
-## 14. Xử lý auth error, network error và reconnect
+## 14. Handling Auth Errors, Network Errors, and Reconnect
 
-Không phải mọi lỗi connection đều là token hết hạn. Browser cần phân biệt:
+Not every connection error is an expired token. The browser must distinguish:
 
-- WebSocket handshake bị từ chối.
-- RSocket SETUP bị server reject.
-- Request bị authentication/authorization error.
-- Network bị mất hoặc tab chuyển trạng thái.
-- Server restart hoặc proxy đóng idle connection.
-- Stream bị cancel do người dùng rời màn hình.
+- WebSocket handshake rejected.
+- RSocket SETUP rejected by the server.
+- Request failed with an authentication/authorization error.
+- Network dropped or tab changed state.
+- Server restarted or proxy closed an idle connection.
+- Stream cancelled because the user left the screen.
 
-Chính sách tham khảo:
+Reference policy:
 
-| Lỗi | Hành động |
+| Error | Action |
 |---|---|
-| Token sắp hết hạn | Refresh trước khi request mới |
-| Authentication thất bại do token hết hạn | Refresh qua HTTPS, tạo request/connection mới |
-| Refresh token bị thu hồi | Xóa trạng thái local và yêu cầu đăng nhập lại |
-| Authorization denied | Hiển thị lỗi quyền; không retry tự động |
-| Network tạm mất | Reconnect với exponential backoff và jitter |
-| Server đóng connection | Kiểm tra session, refresh nếu cần rồi reconnect |
-| Request ghi có kết quả chưa rõ | Dùng idempotency key hoặc truy vấn trạng thái trước khi retry |
+| Token about to expire | Refresh before issuing new requests |
+| Authentication failed due to expired token | Refresh over HTTPS, open new request/connection |
+| Refresh token revoked | Clear local state and prompt re-login |
+| Authorization denied | Show permission error; do not auto-retry |
+| Temporary network loss | Reconnect with exponential backoff and jitter |
+| Server closed connection | Check session, refresh if needed, then reconnect |
+| Write request outcome unknown | Use idempotency key or query status before retrying |
 
-Không retry vô hạn khi nhận lỗi xác thực. Nếu server từ chối token mới hoặc refresh endpoint trả lỗi phiên, dừng reconnect và chuyển người dùng về luồng đăng nhập.
+Do not retry indefinitely on authentication errors. If the server rejects a refreshed token or the refresh endpoint returns a session error, stop reconnecting and direct the user to the login flow.
 
-Với thao tác ghi, timeout có thể xảy ra sau khi server đã commit nhưng trước khi browser nhận response. Khi retry, dùng idempotency key để tránh thực hiện tác dụng phụ hai lần.
+For write operations, a timeout can happen after the server committed but before the browser received the response. On retry, use an idempotency key to prevent executing side effects twice.
 
-## 15. Logout và thu hồi phiên
+## 15. Logout and Session Revocation
 
-Khi người dùng logout:
+When a user logs out:
 
-1. Gọi endpoint logout qua HTTPS để vô hiệu hóa session/refresh token theo chính sách.
-2. Hủy subscription và request-channel đang mở.
-3. Đóng RSocket connection.
-4. Xóa access token và thông tin expiresAt khỏi bộ nhớ ứng dụng.
-5. Xóa state nhạy cảm khỏi UI/cache phù hợp.
-6. Thông báo cho các tab khác nếu ứng dụng có nhiều tab.
-7. Server hủy stream và từ chối request tiếp theo từ credential đã thu hồi.
+1. Call the logout endpoint over HTTPS to invalidate the session/refresh token per policy.
+2. Cancel open subscriptions and request-channels.
+3. Close the RSocket connection.
+4. Clear access tokens and `expiresAt` values from application memory.
+5. Clear sensitive state from UI/caches appropriately.
+6. Notify other tabs if the application supports multiple tabs.
+7. The server cancels streams and rejects further requests using the revoked credential.
 
-Nếu một connection chỉ phục vụ một người dùng, logout nên đóng connection đó. Nếu connection được chia sẻ cho nhiều người dùng, phải hủy các interaction gắn với user vừa logout mà không làm ảnh hưởng user khác.
+If a connection serves only one user, logout should close that connection. If a connection is shared among multiple users, cancel the interactions bound to the logged-out user without disrupting other users.
 
-Không chỉ xóa token khỏi JavaScript rồi coi phiên đã kết thúc. Server phải xử lý thu hồi hoặc hết hạn credential.
+Do not merely delete the token from JavaScript and treat the session as terminated. The server must enforce credential revocation or expiration.
 
-## 16. Keepalive, lifetime và token expiry không phải một
+## 16. Keepalive, Lifetime, and Token Expiry Are Different Things
 
-Các thông số keepAlive và lifetime trong SETUP của RSocket điều khiển nhịp KEEPALIVE và thời gian peer chờ phản hồi. Chúng không phải thời hạn đăng nhập.
+The `keepAlive` and `lifetime` parameters in RSocket SETUP control the `KEEPALIVE` cadence and how long a peer waits for a response. They are not login session timeouts.
 
-Ví dụ:
+Example:
 
 ~~~javascript
 setup: {
@@ -490,66 +490,65 @@ setup: {
 }
 ~~~
 
-- keepAlive: chu kỳ gửi KEEPALIVE.
-- lifetime: thời gian tối đa peer chờ KEEPALIVE phản hồi trước khi xem peer không còn hoạt động.
-- JWT exp: thời điểm credential hết hạn.
-- Application session timeout: thời hạn phiên đăng nhập do ứng dụng quản lý.
+- `keepAlive`: interval for sending `KEEPALIVE`.
+- `lifetime`: maximum time a peer waits for a `KEEPALIVE` response before treating the peer as dead.
+- JWT `exp`: timestamp when the credential expires.
+- Application session timeout: login session duration managed by the application.
 
-Đặt keepAlive ngắn không làm JWT hết hạn sớm hơn. Đặt lifetime dài cũng không kéo dài quyền truy cập của người dùng. Các giới hạn phải được quản lý riêng.
+Setting a short `keepAlive` does not make a JWT expire sooner. Setting a long `lifetime` does not extend user access rights. These boundaries must be managed separately.
 
-## 17. Kiểm thử credential và token expiry
+## 17. Testing Credentials and Token Expiry
 
-Nên kiểm thử cả browser handshake, RSocket authentication metadata và vòng đời stream.
+Test the browser handshake, RSocket authentication metadata, and stream lifecycle together.
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected outcome |
 |---|---|
-| Browser mở WSS không có session | Handshake hoặc SETUP bị từ chối theo policy |
-| Origin không nằm trong allowlist | WebSocket handshake bị từ chối |
-| JWT hợp lệ ở SETUP | Connection được xác thực |
-| JWT sai chữ ký/issuer | SETUP hoặc request bị từ chối |
-| JWT hết hạn trước khi mở connection | Không xác thực được |
-| JWT hết hạn khi stream đang chạy | Stream/session được xử lý theo expiry policy rõ ràng |
-| Request mới mang token mới | Server xác thực token mới |
-| Shared connection với hai user | Mỗi request được gắn đúng principal |
-| User logout | Stream của user bị hủy và credential bị thu hồi |
-| Refresh endpoint thất bại | Không retry vô hạn; yêu cầu đăng nhập |
-| Reconnect sau refresh | SETUP mới dùng token mới |
-| Resubscribe sau reconnect | Bắt đầu từ cursor đã commit |
-| Request ghi bị timeout rồi retry | Idempotency ngăn tác dụng phụ lặp |
-| Tab chuyển nền rồi hoạt động lại | Client kiểm tra expiry trước khi dùng connection |
+| Browser opens WSS without session | Handshake or SETUP rejected per policy |
+| Origin not in allowlist | WebSocket handshake rejected |
+| Valid JWT in SETUP | Connection authenticated |
+| JWT with invalid signature/issuer | SETUP or request rejected |
+| JWT expired before opening connection | Authentication fails |
+| JWT expires while stream is running | Stream/session handled according to explicit expiry policy |
+| New request carries new token | Server validates the new token |
+| Shared connection with two users | Each request resolves to the right principal |
+| User logs out | User's streams cancelled and credentials revoked |
+| Refresh endpoint fails | No infinite retries; login prompted |
+| Reconnect after refresh | New SETUP uses the new token |
+| Resubscribe after reconnect | Resumes from committed cursor |
+| Write request times out then retries | Idempotency prevents duplicate side effects |
+| Tab moves to background then resumes | Client checks expiry before using connection |
 
-Dùng integration test với RSocket client/server thật để kiểm tra authentication metadata và security interceptor. Browser automation có thể xác nhận WebSocket handshake, Origin, cookie và hành vi khi tab offline/online. Không chỉ mock hàm refresh vì lỗi thường nằm ở ranh giới HTTP handshake, RSocket SETUP và request metadata.
+Use integration tests with real RSocket client/server instances to test authentication metadata and security interceptors. Browser automation can verify the WebSocket handshake, Origin, cookies, and tab offline/online behavior. Do not only mock the refresh function, because bugs often occur at the boundary between HTTP handshake, RSocket SETUP, and request metadata.
 
-## 18. Checklist triển khai
+## 18. Implementation Checklist
 
-- Phân biệt WebSocket handshake và RSocket SETUP.
-- Không cố đặt Authorization header qua browser WebSocket constructor.
-- Chọn SETUP auth hoặc request auth theo mô hình connection.
-- Dùng composite metadata và Bearer Authentication metadata đúng MIME type.
-- Cấu hình Spring Security JWT decoder và route authorization.
-- Dùng WSS và kiểm tra Origin.
-- Không đặt token trong URL hoặc subprotocol.
-- Giữ refresh token phía BFF/cookie HttpOnly khi có thể.
-- Hạn chế access token trong bộ nhớ và thời hạn ngắn.
-- Refresh trước exp với clock skew.
-- Có policy reconnect và resubscribe theo cursor.
-- Xử lý token expiry cho stream đang chạy.
-- Hủy connection/stream khi logout hoặc revoke.
-- Không retry vô hạn khi auth/authorization thất bại.
-- Dùng idempotency key cho request ghi có thể retry.
-- Kiểm thử nhiều tab, tab nền, mạng mất và token hết hạn.
+- Distinguish WebSocket handshake from RSocket SETUP.
+- Do not try to set an `Authorization` header via the browser `WebSocket` constructor.
+- Choose SETUP auth or per-request auth based on the connection model.
+- Use composite metadata and Bearer Authentication metadata with the right MIME type.
+- Configure Spring Security JWT decoder and route authorization.
+- Use WSS and validate Origin.
+- Never place tokens in the URL or subprotocol.
+- Keep refresh tokens on the BFF or in `HttpOnly` cookies whenever possible.
+- Keep access tokens in memory with short lifetimes.
+- Refresh before `exp` with clock-skew buffer.
+- Implement reconnect and cursor-based resubscribe policies.
+- Handle token expiry for active streams.
+- Cancel connections/streams on logout or revocation.
+- Never retry infinitely on auth/authorization failures.
+- Use idempotency keys for retryable write requests.
+- Test multiple tabs, background tabs, network drops, and expired tokens.
 
-## 19. Kết luận
+## 19. Conclusion
 
-Browser không thể tự đặt Authorization header trong WebSocket handshake bằng WebSocket API chuẩn. Với RSocket qua WebSocket, ứng dụng có thể gửi Bearer token trong authentication metadata của SETUP hoặc của từng request. Xác thực ở SETUP phù hợp một connection gắn với một user; request authentication phù hợp connection được chia sẻ cho nhiều user.
+Browsers cannot attach an `Authorization` header during the WebSocket handshake using the standard WebSocket API. With RSocket over WebSocket, applications can transmit Bearer tokens in authentication metadata during SETUP or per request. SETUP authentication fits connections bound to a single user; request authentication fits connections shared across multiple users.
 
-Access token có thể hết hạn trong khi RSocket session vẫn mở. Vì vậy, hãy refresh token qua HTTPS, quyết định rõ cách xử lý stream đang chạy, reconnect bằng credential mới và resubscribe từ cursor đã xác nhận. Kết hợp WSS, Origin allowlist, cookie an toàn, bảo vệ XSS/CSRF, logout/revocation và idempotency để thông tin xác thực ở browser có vòng đời rõ ràng và không làm gián đoạn dữ liệu nghiệp vụ.
+Access tokens can expire while an RSocket session remains open. Therefore, refresh tokens over HTTPS, define clear handling for active streams, reconnect with fresh credentials, and resubscribe from confirmed cursors. Combine WSS, an Origin allowlist, secure cookies, XSS/CSRF protections, logout/revocation, and idempotency so browser credentials have a well-defined lifecycle without disrupting business data.
 
-Tài liệu tham khảo:
+References:
 - [MDN – WebSocket constructor](https://developer.mozilla.org/en-US/docs/Web/API/WebSocket/WebSocket)
 - [MDN – Writing WebSocket servers and Origin validation](https://developer.mozilla.org/en-US/docs/Web/API/WebSockets_API/Writing_WebSocket_servers)
 - [RSocket JS 0.x Client Guide](https://rsocket.io/guides/rsocket-js/client/)
 - [Spring Security – RSocket Authentication and JWT](https://docs.spring.io/spring-security/reference/reactive/integrations/rsocket.html)
 - [RSocket JS GitHub repository and version notes](https://github.com/rsocket/rsocket-js)
 - [RSocket JS issue – Bearer authentication metadata example](https://github.com/rsocket/rsocket-js/issues/88)
-

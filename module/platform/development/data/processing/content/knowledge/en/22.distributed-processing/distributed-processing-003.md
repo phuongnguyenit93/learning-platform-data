@@ -1,187 +1,187 @@
-# Chia dữ liệu theo khóa, khoảng hoặc cách phân phối khác
+# Partitioning Data by Key, Range, or Other Distribution Strategies
 
-## 1. Vì sao cần phân phối dữ liệu khi xử lý phân tán?
+## 1. Why Distribute Data in Distributed Processing?
 
-Trong module **DATA_PROCESSING**, pipeline dữ liệu thường phải đọc từ tệp, collection, truy vấn hoặc luồng sự kiện; sau đó chuẩn hóa, lọc, biến đổi, khử trùng, join, gom nhóm và tổng hợp bằng Java Collections, Stream API hoặc một hệ xử lý batch/streaming phân tán. Một máy không nhất thiết đủ CPU, RAM, I/O hoặc thời gian hoàn thành để xử lý toàn bộ nguồn. **Phân vùng dữ liệu** (*data partitioning*) chia tập bản ghi thành các phần để nhiều worker có thể xử lý độc lập hoặc phối hợp.
+In the **DATA_PROCESSING** module, data pipelines typically read from files, collections, queries, or event streams, then normalize, filter, transform, deduplicate, join, group, and aggregate using Java Collections, the Stream API, or a distributed batch/streaming engine. A single machine may not have enough CPU, RAM, I/O, or completion-time budget to process the entire source. **Data partitioning** splits a record set into subsets so multiple workers can process them independently or cooperatively.
 
-Tuy nhiên, phân vùng không chỉ là chia đều số bản ghi. Ta phải giữ đúng **ngữ nghĩa nghiệp vụ**:
+However, partitioning is not merely dividing record counts evenly. You must preserve **business semantics**:
 
-- Nếu cần tính tổng đơn hàng theo `customerId`, những bản ghi của cùng khách hàng phải được **gộp kết quả đúng**, dù đi qua các worker khác nhau.
-- Nếu cần chọn revision mới nhất của một `orderId`, phải bảo vệ thứ tự và trạng thái theo khóa.
-- Nếu cần xử lý một khoảng ngày hoặc tạo tệp sắp xếp toàn cục, **range partitioning** có thể hữu ích.
-- Nếu chỉ chạy một phép biến đổi độc lập cho từng record, **round-robin hoặc phân phối theo tải** có thể đủ.
-- Nếu một khóa chiếm 70% traffic, hash theo khóa sẽ không tự cân bằng tải dù số partition rất lớn.
+- If you need total orders by `customerId`, records for the same customer must be **merged accurately**, even across different workers.
+- If you need the latest revision of an `orderId`, per-key ordering and state must be protected.
+- If you need to process a date range or produce globally sorted files, **range partitioning** can help.
+- If you only run an independent per-record transform, **round-robin or load-based distribution** may suffice.
+- If one key accounts for 70% of traffic, hashing by key will not automatically balance load regardless of how large the partition count is.
 
-Một quyết định phân vùng tốt cần đồng thời giải quyết **tính đúng**, **tài nguyên**, **khả năng mở rộng**, **khả năng phục hồi** và **chi phí chuyển dữ liệu** (*shuffle*).
+A good partitioning decision must simultaneously address **correctness**, **resources**, **scalability**, **recoverability**, and **data movement cost** (*shuffle*).
 
-### 1.1. Mục tiêu học tập
+### 1.1. Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt **logical partition**, **source partition**, **task/worker**, **node** và **output partition**.
-2. So sánh **hash/key partitioning**, **range partitioning**, **round-robin**, **random**, **broadcast**, **custom**, **consistent/rendezvous hashing**.
-3. Chọn khóa phù hợp với group, join, dedup, ordering, CDC và event-time window.
-4. Thiết kế phân vùng không mất/nhân đôi bản ghi; biết khi nào phải **repartition/shuffle**.
-5. Hiểu ảnh hưởng của skew, hot key, hot partition và thay đổi số partition khi chạy.
-6. Viết ví dụ Java 17 dùng `List`, `Map`, `Collectors.groupingBy`, hàm hash có version và ranh giới thời gian rõ.
-7. Thiết kế partial aggregate, partition-local state, checkpoint, idempotency và resharding.
-8. Đo và kiểm thử phân phối dữ liệu trên batch, streaming và cụm nhiều node.
+1. Distinguish **logical partition**, **source partition**, **task/worker**, **node**, and **output partition**.
+2. Compare **hash/key partitioning**, **range partitioning**, **round-robin**, **random**, **broadcast**, **custom**, and **consistent/rendezvous hashing**.
+3. Choose keys suited to grouping, joining, dedup, ordering, CDC, and event-time windows.
+4. Design partitioning without losing or duplicating records; know when to **repartition/shuffle**.
+5. Understand the impact of skew, hot keys, hot partitions, and changing partition counts at runtime.
+6. Write Java 17 examples using `List`, `Map`, `Collectors.groupingBy`, versioned hash functions, and explicit time boundaries.
+7. Design partial aggregates, partition-local state, checkpoints, idempotency, and resharding.
+8. Measure and test data distribution across batch, streaming, and multi-node clusters.
 
-## 2. Phân vùng có nhiều cấp và không nên trộn lẫn
+## 2. Partitioning Has Multiple Levels That Should Not Be Mixed
 
-| Khái niệm | Định nghĩa | Ví dụ |
+| Concept | Definition | Example |
 | --- | --- | --- |
-| **Source partition** | Phân đoạn có thẩm quyền của nguồn dữ liệu | Kafka topic partition 0; file split 10 |
-| **Logical processing partition** | Tập bản ghi được gán theo hàm phân phối trong một stage | `partition(customerId) = 3` |
-| **Task** | Một đơn vị công việc xử lý một hoặc nhiều partition | Task xử lý partitions 3 và 7 |
-| **Worker/executor** | Process/thread/container thực thi task | Worker-2 nhận task partition 3 |
-| **Physical node** | Máy/VM/pod host tài nguyên | Node A có hai worker |
-| **Output partition** | Phần dữ liệu kết quả được ghi theo một hợp đồng | File `date=2026-11-29/part-0003` |
-| **Key group / shard** | Nhóm logic của nhiều keys có thể di chuyển như một đơn vị | Shard 11 được gán cho worker B |
-| **Partition plan version** | Phiên bản hàm phân vùng và mapping | `hash-v1/P=8` |
+| **Source partition** | Authoritative segment of the data source | Kafka topic partition 0; file split 10 |
+| **Logical processing partition** | Set of records assigned by a distribution function in a stage | `partition(customerId) = 3` |
+| **Task** | A unit of work processing one or more partitions | Task processing partitions 3 and 7 |
+| **Worker/executor** | Process/thread/container executing tasks | Worker-2 receives task for partition 3 |
+| **Physical node** | Host machine/VM/pod providing resources | Node A runs two workers |
+| **Output partition** | Result slice written under an output contract | File `date=2026-11-29/part-0003` |
+| **Key group / shard** | Logical group of keys movable as a single unit | Shard 11 assigned to worker B |
+| **Partition plan version** | Version of the partitioning function and mapping | `hash-v1/P=8` |
 
-Một `workerId` không phải ID bất biến của bản ghi. Task có thể chuyển từ worker A sang worker B sau rebalance, nhưng **khóa và định danh bản ghi** không được đổi. Tương tự, partition đầu vào Kafka không nhất thiết bằng partition của stage group-by hoặc partition tệp output.
+A `workerId` is not an immutable record ID. A task may move from worker A to worker B after a rebalance, yet **record keys and identities** must not change. Likewise, a Kafka input partition is not necessarily the partition of a group-by stage or an output file partition.
 
-### 2.1. Câu hỏi phải trả lời trước khi phân vùng
+### 2.1. Questions to Answer Before Partitioning
 
-- Bản ghi cần đứng cùng khóa với bản ghi nào để giữ đúng phép toán?
-- Thứ tự nào phải được giữ: thứ tự nguồn, thứ tự per-key hay thứ tự toàn cục?
-- Có cần range query, lọc theo ngày hoặc sort có thứ tự không?
-- Số khóa, kích thước và chi phí xử lý mỗi khóa phân phối ra sao?
-- Dữ liệu lớn cỡ nào, trần memory/network mỗi worker là bao nhiêu?
-- Có thêm/bớt worker hoặc partition trong tương lai không?
-- Key/schema/hash/normalization có thay đổi giữa các phiên bản code không?
-- Khi retry/resume, có thể tái lập chính xác mapping và checkpoint không?
-- Có phép toán cần **all-to-all shuffle** hoặc broadcast dimension không?
+- Which records must sit under the same key as other records to keep an operation accurate?
+- Which ordering must be preserved: source order, per-key order, or global order?
+- Are range queries, date filtering, or ordered sorting required?
+- How are key count, record size, and per-key processing cost distributed?
+- How large is the data, and what is each worker's memory/network ceiling?
+- Will workers or partitions be added/removed in the future?
+- Can keys/schemas/hashes/normalization change across code versions?
+- On retry/resume, can the exact mapping and checkpoints be reproduced?
+- Does any operation require an **all-to-all shuffle** or dimension broadcast?
 
-**Điểm mấu chốt:** “Phân phối công việc đều” không tự bảo đảm “phép tổng hợp đúng”. Một chiến lược có thể làm đều số bản ghi nhưng phá vỡ tính đồng vị trí của cùng khóa.
+**Key point:** "Distributing work evenly" does not automatically guarantee "correct aggregation." A strategy may balance record counts while breaking co-location for the same key.
 
-## 3. Những bất biến về tính đúng
+## 3. Correctness Invariants
 
-Giả sử tập nguồn hữu hạn gồm các *occurrence* hợp lệ và hàm gán partition `p(record)` cho đúng một partition đích.
+Assume a finite source set of valid *occurrences* and a partition assignment function `p(record)` mapping to a single target partition.
 
-### 3.1. Phủ hết, không chồng lấp ngoài ý muốn
+### 3.1. Full Coverage Without Unintended Overlap
 
-Nếu đây là phân vùng **một-một**:
+If this is a **one-to-one** partitioning:
 
 \[
 N_{\text{input occurrences}}
 =\sum_{i=0}^{P-1}N_{\text{partition }i}.
 \]
 
-Mỗi occurrence phải được chuyển tới **đúng một** partition, không rơi vào hai partition hoặc biến mất. Khi replay, metric về các **attempt** có thể tăng; bất biến này cần áp dụng cho tập occurrence logic của cùng snapshot/epoch, không đếm mọi attempt là dữ liệu mới.
+Each occurrence must go to **exactly one** partition, neither landing in two partitions nor disappearing. On replay, **attempt** metrics may rise; apply this invariant to the logical occurrence set of the same snapshot/epoch rather than counting every attempt as new data.
 
-Có ngoại lệ có chủ đích:
+Intentional exceptions exist:
 
-- **Broadcast:** mỗi record tham chiếu được sao tới nhiều worker; output copy count lớn hơn input.
-- **Hopping windows:** một event có thể tham gia nhiều window.
-- **Join một-nhiều hoặc flatMap:** có thể tạo nhiều output từ một input.
-- **Replication cho fault tolerance:** tạo nhiều bản lưu vật lý nhưng không được coi đó là nhiều sự kiện nghiệp vụ.
+- **Broadcast:** each reference record is copied to multiple workers; output copy count exceeds input.
+- **Hopping windows:** one event can participate in multiple windows.
+- **One-to-many joins or flatMap:** one input can yield multiple outputs.
+- **Replication for fault tolerance:** creates multiple physical copies that must not be treated as multiple business events.
 
-Các phép ngoại lệ phải có bất biến riêng, không ép công thức một-một.
+Exceptions must define their own invariants rather than forcing a one-to-one formula.
 
-### 3.2. Cùng khóa khi thao tác yêu cầu locality
+### 3.2. Same Key When Operations Require Locality
 
-Với hash partition theo `customerId`:
+With hash partitioning by `customerId`:
 
 \[
 key(a)=key(b)\Rightarrow partition(a)=partition(b)
 \]
 
-**chỉ khi** cùng hàm chuẩn hóa khóa, cùng phiên bản hash, cùng `P` và cùng partition plan. Điều kiện này giúp mọi bản ghi của một khóa **trong phạm vi đầu vào đã được định nghĩa** đến cùng partition.
+holds **only when** using the same key normalization, same hash version, same `P`, and same partition plan. This sends all records for a key **within the defined input scope** to the same partition.
 
-Nhưng đây không phải yêu cầu cho mọi phép toán. Một sum có thể chia cùng khóa thành nhiều **partial aggregates** rồi merge chính xác, còn thao tác phụ thuộc thứ tự hoặc unique constraint phải có thêm cơ chế kiểm soát.
+Yet this is not required for every operation. A sum can split the same key into multiple **partial aggregates** and merge accurately, whereas order-dependent or unique-constraint operations need additional control mechanisms.
 
-### 3.3. Một partition không bảo đảm thứ tự toàn cục
+### 3.3. A Single Partition Does Not Guarantee Global Ordering
 
-Nếu nguồn đã có thứ tự `offset` trong một Kafka partition, việc giữ cùng khóa tại một task có thể hỗ trợ thứ tự theo nguồn, nhưng:
+If a source provides `offset` ordering within one Kafka partition, keeping the same key on one task can aid source ordering, yet:
 
-- Có thể có nhiều source partition chứa cùng business key.
-- Worker song song hoặc async requests có thể hoàn tất khác thứ tự nhận.
-- Timestamp nghiệp vụ (`eventTime`) không bằng offset/processing time.
-- Rebalance có thể làm task khác tiếp quản; cần fencing/checkpoint.
+- Multiple source partitions may contain the same business key.
+- Parallel workers or async requests may finish out of arrival order.
+- Business timestamps (`eventTime`) do not equal offset or processing time.
+- Rebalancing may hand the task to another owner; fencing/checkpoints are needed.
 
-Không suy ra “cùng worker” là “cùng thứ tự toàn cục”. Nếu order-sensitive, phải ghi rõ **thứ tự theo nguồn hay revision**, hợp đồng ghi output và khả năng replay.
+Never infer "same worker" means "global order." When order-sensitive, explicitly specify **source vs. revision order**, output write contracts, and replayability.
 
-## 4. So sánh các chiến lược phân vùng
+## 4. Comparing Partitioning Strategies
 
-| Chiến lược | Quy tắc | Ưu điểm | Nhược điểm / lưu ý |
+| Strategy | Rule | Pros | Cons / Caveats |
 | --- | --- | --- | --- |
-| **Hash by key** | `floorMod(hash(key), P)` | Cùng key tới cùng partition; thường phân phối khá đều khi key đa dạng | Skew/hot key; đổi P làm remap nhiều key |
-| **Range** | Ranh giới `[lower,upper)` | Hữu ích cho range scan, sort, partition pruning | Hot range; cần ước lượng quantile và biên ổn định |
-| **Round-robin** | Luân phiên 0,1,...,`P-1` | Cân bằng **số lượng record** nếu chi phí đồng đều | Cùng key có thể ở nhiều partition; không giữ order/dedup local |
-| **Random** | Chọn đích ngẫu nhiên | Đơn giản, giảm tập trung theo key | Khó tái lập khi retry; không hỗ trợ key locality |
-| **Least-loaded/adaptive** | Chọn worker dựa trên tải | Có thể giảm mất cân bằng động | Dễ phá key locality; cần feedback và version |
-| **Consistent hash** | Ánh xạ key trên vòng băm và virtual nodes | Giảm phần key phải di chuyển khi thêm/bớt node so với modulo trong một số mô hình | Cần thống nhất hash ring/weights/version; virtual-node skew |
-| **Rendezvous hashing** | Chọn node có score cao nhất cho key | Dễ diễn đạt phân bổ và thay membership | Tính score cho nhiều node; cần hash/version/membership thống nhất |
-| **Composite key** | Hash `(tenantId,orderId)` | Phản ánh ngữ nghĩa nhiều trường | Serialize/canonicalize phải rõ để tránh collision do nối chuỗi |
-| **Custom domain routing** | Theo vùng, ngày, loại dữ liệu, SLA | Tối ưu locality, compliance hoặc chi phí | Skew, phức tạp, cần fallback |
-| **Broadcast dimension** | Sao một bảng tham chiếu tới nhiều worker | Tránh shuffle fact khi dimension nhỏ | Tốn RAM; cần version/snapshot và consistency |
-| **Hybrid hash + range** | Chia ngày rồi hash theo key bên trong | Pruning theo ngày và song song theo key | Cần hai cấp ownership, plan và checkpoint |
+| **Hash by key** | `floorMod(hash(key), P)` | Same key hits same partition; usually fairly uniform for diverse keys | Skew/hot keys; changing P remaps many keys |
+| **Range** | Boundaries `[lower,upper)` | Useful for range scans, sorting, partition pruning | Hot ranges; needs quantile estimates and stable bounds |
+| **Round-robin** | Cycling 0,1,...,`P-1` | Balances **record count** when per-record cost is uniform | Same key spans partitions; loses local ordering/dedup |
+| **Random** | Random destination choice | Simple, breaks key-based concentration | Hard to reproduce on retry; no key locality |
+| **Least-loaded/adaptive** | Pick worker based on load | Can reduce dynamic imbalance | Easily breaks key locality; needs feedback and versioning |
+| **Consistent hash** | Map keys and virtual nodes on a hash ring | Reduces keys moved when adding/removing nodes vs. modulo in some models | Requires aligned hash ring/weights/version; virtual-node skew |
+| **Rendezvous hashing** | Pick node with highest score for key | Clean expression of placement and membership changes | Evaluates score across nodes; needs aligned hash/version/membership |
+| **Composite key** | Hash `(tenantId,orderId)` | Reflects multi-field semantics | Serialization/canonicalization must prevent string-concatenation collisions |
+| **Custom domain routing** | By region, date, data type, SLA | Optimizes locality, compliance, or cost | Skew, complexity, needs fallback |
+| **Broadcast dimension** | Copy reference table to many workers | Avoids shuffling large facts when dimension is small | Consumes RAM; needs snapshot/versioning and consistency |
+| **Hybrid hash + range** | Split by day, then hash by key inside | Day pruning plus key-level parallelism | Needs two levels of ownership, plan, and checkpoints |
 
-Không có chiến lược tối ưu cho mọi mục tiêu. Một workload có thể dùng **range để lưu trữ** nhưng **hash để xử lý group-by**; hai cấp phân vùng không nhất thiết giống nhau.
+No strategy is optimal for every goal. A workload may use **range for storage** and **hash for group-by processing**; the two partitioning levels need not match.
 
-## 5. Phân vùng theo khóa: hash partitioning
+## 5. Key-Based Partitioning: Hash Partitioning
 
-Một phép phân phối thường gặp:
+A common distribution function:
 
 \[
 partition(k)=\operatorname{floorMod}(H(k),P),
 \]
 
-trong đó:
+where:
 
-- `k`: khóa logic đã được chuẩn hóa.
-- `H`: thuật toán hash có phiên bản, kết quả integer.
-- `P > 0`: số partition logic.
-- `floorMod`: phép modulo không âm ngay cả khi hash âm.
+- `k`: canonicalized logical key.
+- `H`: versioned hash algorithm returning an integer.
+- `P > 0`: number of logical partitions.
+- `floorMod`: non-negative modulo even when the hash is negative.
 
-### 5.1. Khi nào dùng?
+### 5.1. When to Use?
 
-Hash theo khóa phù hợp cho:
+Key-hash partitioning fits:
 
-- `groupingBy(customerId)`, sum/count theo khách hàng.
-- Dedup hoặc state latest theo `eventId/orderId`.
-- Join hai nguồn lớn cùng khóa, khi có thể dùng cùng partition plan.
-- Keyed windows `(customerId, windowStart)` khi cần gom state theo customer.
-- Một số workload CDC cần state của entity nằm cùng owner.
+- `groupingBy(customerId)`, sum/count by customer.
+- Dedup or latest state by `eventId/orderId`.
+- Joining two large sources on the same key when sharing a partition plan.
+- Keyed windows `(customerId, windowStart)` when aggregating state per customer.
+- Some CDC workloads requiring an entity's state on one owner.
 
-Nhưng **chọn key sai** làm locality sai. Ví dụ order updates phải được áp dụng theo `orderId`; dùng `customerId` có thể tạo hot key rất lớn, còn dùng `eventId` làm mỗi event đi một partition khác nhau nên không gom được state của cùng đơn hàng.
+However, **picking the wrong key** breaks locality. For example, order updates must apply by `orderId`; using `customerId` can create huge hot keys, while using `eventId` scatters events of the same order across partitions so per-order state cannot be collected.
 
-### 5.2. Chọn khóa nghiệp vụ không phải chuyện hình thức
+### 5.2. Choosing Business Keys Is Not Cosmetic
 
-| Nhu cầu | Key gợi ý | Lưu ý |
+| Need | Suggested Key | Notes |
 | --- | --- | --- |
-| Tổng doanh thu khách hàng | `(customerId,currency)` hoặc `customerId` tùy phạm vi state | Bảo toàn currency và key normalization |
-| Latest revision của đơn hàng | `orderId` | Có ordering/version guard |
-| Dedup sự kiện | `(sourceSystem,eventId)` | Không nhất thiết cùng orderId |
-| Sessionization theo người dùng | `userId` | Cần state, session gap và late data |
-| Join payment–order | `orderId` | Hai phía dùng cùng canonical key |
-| Báo cáo theo kho hàng | `warehouseId` | Cẩn thận một kho chiếm hầu hết traffic |
-| Tổng hợp theo cửa sổ và nhóm | `(groupKey,windowKey)` nếu muốn phân tán per-window | Chuyển giữa windows, cần grouping contract |
+| Customer total revenue | `(customerId,currency)` or `customerId` depending on state scope | Preserve currency and key normalization |
+| Latest order revision | `orderId` | Enforce ordering/version guards |
+| Event dedup | `(sourceSystem,eventId)` | Not necessarily the same as orderId |
+| User sessionization | `userId` | Needs state, session gap, and late data handling |
+| Payment–order join | `orderId` | Both sides use the same canonical key |
+| Warehouse report | `warehouseId` | Watch out if one warehouse dominates traffic |
+| Window + group aggregation | `(groupKey,windowKey)` if distributing per window | Crossing windows requires a grouping contract |
 
-Nếu phải cập nhật **một trạng thái xuyên nhiều cửa sổ theo customer**, partition theo `(customerId,windowStart)` có thể phân tách state của cùng customer. Nếu chỉ tính các cửa sổ độc lập, đó có thể là tối ưu phù hợp. Phải bắt đầu từ *state ownership*.
+If you must update **state spanning multiple windows per customer**, partitioning by `(customerId,windowStart)` splits the customer's state. If computing independent windows only, it may be a good optimization. Always start from *state ownership*.
 
-### 5.3. Cùng khóa không có nghĩa phân phối đều
+### 5.3. Uniform Across Keys Does Not Mean Uniform Traffic
 
-Một hàm hash tốt phân phối **nhiều khóa độc lập** tương đối đều. Nếu 1 customer tạo 70% records, toàn bộ 70% vẫn tới **một partition** để giữ key locality. Hash khác hoặc tăng P không chữa hot key nếu không thay mô hình tính toán (ví dụ partial aggregate có thể merge).
+A good hash spreads **many independent keys** fairly evenly. If 1 customer generates 70% of records, all 70% still route to **one partition** to preserve key locality. Another hash or a larger P will not cure hot keys without changing the compute model (such as mergeable partial aggregates).
 
-### 5.4. Đừng phụ thuộc hash không ổn định hoặc khác ngôn ngữ
+### 5.4. Never Rely on Unstable or Cross-Language-Inconsistent Hashes
 
-Định nghĩa hash phải nêu:
+A hash specification must define:
 
-- Cách serialize khóa thành bytes: UTF-8, delimiter/length-prefix, thứ tự các trường.
-- Unicode normalization, trim, case folding và xử lý null.
-- Thuật toán hash + seed + version.
-- Integer sign/overflow, modulo hoặc mapping.
-- Số partition `P`, membership/ownership version.
-- Mức thay đổi cho phép khi đổi runtime/ngôn ngữ.
+- How keys serialize to bytes: UTF-8, delimiters/length prefixes, field ordering.
+- Unicode normalization, trimming, case folding, and null handling.
+- Hash algorithm + seed + version.
+- Integer signedness/overflow, modulo or mapping.
+- Partition count `P`, membership/ownership version.
+- Permitted variation across runtimes/languages.
 
-Không dùng `Object.hashCode()` của một đối tượng tùy biến làm khóa phân vùng bền vững giữa JVM nếu implement có thể thay đổi. `String.hashCode()` trong Java có công thức xác định, nhưng **không mặc nhiên là chuẩn hash chung** với producer Python, Go hoặc Kafka partitioner; phải thống nhất hàm cụ thể.
+Never use a custom class's `Object.hashCode()` as a durable partitioning key across JVMs if implementations can change. Java's `String.hashCode()` has a deterministic formula, yet it **is not automatically a shared standard** with Python, Go, or Kafka partitioners; agree on a concrete function.
 
-## 6. Phân vùng theo khoảng: range partitioning
+## 6. Interval-Based Partitioning: Range Partitioning
 
-Với một tập ranh giới được sắp tăng:
+Given a strictly sorted set of boundaries:
 
 ~~~text
 bounds = [2026-11-29T17:00:00Z,
@@ -192,21 +192,21 @@ p1: bound[0] <= eventTime < bound[1]
 p2: eventTime >= bound[1]
 ~~~
 
-Giữ quy tắc **cận dưới bao gồm, cận trên không bao gồm** giúp record đúng tại ranh giới chỉ thuộc **một** partition. Ví dụ 17:00Z ngày 29/11 tương ứng 00:00 ngày 30/11 tại Việt Nam; đây chỉ là ví dụ range theo `Instant`, không tự động là lịch businessDate nếu có cutoff khác.
+Keeping a **lower-inclusive, upper-exclusive** convention ensures boundary records belong to **one** partition. For instance, 17:00Z on Nov 29 corresponds to 00:00 on Nov 30 in Vietnam; this is merely an `Instant` range example and does not automatically equal `businessDate` if another cutoff applies.
 
-### 6.1. Lợi ích của range partition
+### 6.1. Benefits of Range Partitioning
 
-- **Partition pruning:** truy vấn một khoảng chỉ phải đọc các partition liên quan.
-- **Partial sort:** mỗi partition chứa một khoảng của trường sort; nếu **mỗi partition tự được sort** và các khoảng không chồng lấp, có thể ghép theo thứ tự range để tạo output có thứ tự toàn cục.
-- **Backfill theo thời gian:** dễ xác định ngày/tháng cần tính lại.
-- **Range scan/retention:** lưu trữ và xóa theo kỳ dễ hơn.
-- **Tối ưu I/O:** đọc các khoảng địa lý/số ID phù hợp với nơi lưu.
+- **Partition pruning:** range queries read only relevant partitions.
+- **Partial sort:** each partition holds a contiguous range of the sort field; if **each partition is sorted** and ranges do not overlap, concatenating in range order yields globally sorted output.
+- **Time-based backfill:** easy to target days/months needing recomputation.
+- **Range scans/retention:** storage and period-based deletion are simpler.
+- **I/O optimization:** read geographic/numeric ID ranges aligned with storage layout.
 
-Range partition chỉ quyết định **membership**, không tự sắp xếp phần tử bên trong. Hai partition có đúng ranh giới nhưng dữ liệu trong mỗi partition vẫn unordered thì nối chúng không cho danh sách đã sort hoàn chỉnh.
+Range partitioning governs **membership** only; it does not sort elements inside each partition. Two partitions with valid boundaries but unordered internal rows do not produce a globally sorted list when concatenated.
 
-### 6.2. Biên phải do hợp đồng nguồn quyết định
+### 6.2. Boundaries Must Come from the Source Contract
 
-Với khóa số và khoảng:
+With numeric keys and intervals:
 
 ~~~text
 p0: id < 1000
@@ -214,24 +214,24 @@ p1: 1000 <= id < 2000
 p2: id >= 2000
 ~~~
 
-Record `id=1000` thuộc p1. Nếu code của hai task dùng `<= 1000` cùng lúc, có thể **nhân đôi** tại ranh giới. Nếu một bên dùng `<1000` và bên kia dùng `>1000`, có thể **bỏ sót**.
+Record `id=1000` belongs to p1. If two tasks both use `<= 1000`, boundary records can **duplicate**. If one uses `<1000` and the other `>1000`, records can be **dropped**.
 
-Cần lưu `bounds` theo version, xác minh **tăng nghiêm ngặt**, không có null/NaN không được định nghĩa, và có chính sách cho out-of-range/oversized record.
+Store versioned `bounds`, validate **strict monotonicity**, guard against undefined null/NaN values, and define policies for out-of-range or oversized records.
 
-### 6.3. Range skew và dữ liệu không đều
+### 6.3. Range Skew and Uneven Data
 
-Nếu 90% giao dịch thuộc hôm nay còn 10% thuộc tháng trước, chia đều theo **độ dài thời gian** không làm đều số record. Có thể:
+If 90% of transactions fall in today and 10% in last month, equal **time widths** do not equalize record counts. You can:
 
-- Dùng histogram/quantiles để chọn range boundaries gần cân bằng theo số record/bytes/cost.
-- Chia nhỏ hot range theo subrange hoặc thêm hash buckets.
-- Tách range storage với hash processing, shuffle khi cần.
-- Theo dõi chi phí thực tế, không chỉ record count.
+- Use histograms/quantiles to pick boundaries balanced by record count, bytes, or cost.
+- Subdivide hot ranges into subranges or add hash buckets.
+- Separate range storage from hash processing, shuffling when needed.
+- Track actual processing cost rather than record counts alone.
 
-Quantile partitioning theo dữ liệu quan sát có thể thay bounds theo từng run; cần **plan version** để retry/resume và đọc output đúng.
+Data-driven quantile partitioning may shift bounds across runs; maintain a **plan version** for safe retry/resume and output reading.
 
-## 7. Round-robin, random và phân phối theo tải
+## 7. Round-Robin, Random, and Load-Based Distribution
 
-### 7.1. Round-robin
+### 7.1. Round-Robin
 
 ~~~text
 P = 3
@@ -239,34 +239,34 @@ input:  a b c d e f g h
 part:   0 1 2 0 1 2 0 1
 ~~~
 
-Round-robin phân phối khá đều theo **số record** với một chuỗi đầu vào và bộ đếm duy nhất. Nhưng nếu mỗi worker có bộ đếm riêng, nếu nguồn được đọc khác thứ tự, hoặc có nhiều producer độc lập, bản ghi có thể đi tới các đích khác giữa retry.
+Round-robin balances **record count** fairly evenly given one ordered input stream and a single counter. However, if each worker keeps its own counter, if the source is read in a different order, or if multiple independent producers exist, records can route differently across retries.
 
-**Phù hợp:** parse/validate/normalize độc lập theo record khi phép tính không yêu cầu key locality. **Không phù hợp trực tiếp:** dedup xuyên record, join theo key hoặc update state của cùng order mà không có bước repartition tiếp theo.
+**Good for:** per-record stateless parse/validate/normalize when key locality is unnecessary. **Unsuitable directly for:** cross-record dedup, keyed joins, or per-order state updates without a subsequent repartition step.
 
-### 7.2. Random distribution
+### 7.2. Random Distribution
 
-Chọn partition ngẫu nhiên giúp tránh phụ thuộc thứ tự nguồn ở một số workload, nhưng khó tái lập khi replay. Nếu random được seed theo **event identity + plan version**, phân phối trở thành deterministic (một dạng hash) thay vì random mỗi attempt.
+Random partition choice avoids source-order dependence in some workloads, yet is hard to reproduce on replay. If seeded deterministically from **event identity + plan version**, distribution becomes deterministic (a form of hashing) rather than changing each attempt.
 
-Không dựa vào `Random.nextInt(P)` với seed lấy từ thời gian hiện tại để quyết định owner của state cần phục hồi, vì sau restart mapping có thể đổi.
+Never rely on `Random.nextInt(P)` seeded by current wall time to assign owners for recoverable state, as restarts will scramble the mapping.
 
-### 7.3. Least-loaded/adaptive routing
+### 7.3. Least-Loaded / Adaptive Routing
 
-Một router có thể gửi bản ghi mới tới worker đang ít task/CPU nhất. Điều này hữu ích cho các **stateless tasks**, nhưng nếu hai events của cùng customer đến hai worker khác nhau mà mỗi worker giữ aggregate riêng, tính toán sẽ sai trừ khi có bước merge.
+A router can send new records to whichever worker has the fewest tasks or lowest CPU. This helps **stateless tasks**, yet if two events for the same customer reach two different workers keeping separate aggregates, results will be wrong without a merge step.
 
-Cũng cần cân nhắc **feedback trễ** và “herd behavior”: nhiều router cùng thấy node A nhẹ tải rồi đồng loạt đẩy vào A. Hạn mức inflight, capacity feedback, retry và circuit breaker phải được điều phối.
+Watch out for **stale feedback** and "herd behavior": many routers see node A lightly loaded and simultaneously flood A. Coordinate in-flight caps, capacity feedback, retries, and circuit breakers.
 
-## 8. Java 17: ba chiến lược phân vùng chạy được
+## 8. Java 17: Three Runnable Partitioning Strategies
 
-Ví dụ dưới đây dùng `List`, `Map`, `Stream API`, `Instant` và `BigDecimal`. Mục tiêu là minh họa **quy tắc mapping nhất quán trong một partition plan** chứ không giả lập cả cluster hoặc bảo đảm checkpoint.
+The example below uses `List`, `Map`, `Stream API`, `Instant`, and `BigDecimal`. Its goal is to demonstrate **consistent mapping rules within one partition plan**, not to simulate a full cluster or guarantee checkpoints.
 
-Hợp đồng:
+Contract:
 
-- `customerId` đã canonical hóa (trim và yêu cầu không trống); ví dụ dùng chuỗi ASCII đơn giản.
-- Hash **FNV-1a 32-bit trên UTF-8** là một quy ước minh họa có tên/version; không tự đồng nhất với partitioner của Kafka/Spark/Flink.
-- `Math.floorMod` giữ partition ID không âm cả khi hash âm.
-- Range boundaries tăng nghiêm ngặt, ranh giới `[start,end)`.
-- Round-robin dùng vị trí trong danh sách input **đã có thứ tự**, không cam kết ổn định trên nhiều worker hoặc các lần đọc khác thứ tự.
-- Amount là USD để tập trung vào phân vùng; `BigDecimal` không dùng `double` để cộng tiền.
+- `customerId` is canonicalized (trimmed and non-blank); the example uses simple ASCII strings.
+- **FNV-1a 32-bit over UTF-8** is an illustrative named/versioned convention; it does not automatically match Kafka/Spark/Flink partitioners.
+- `Math.floorMod` keeps partition IDs non-negative even for negative hashes.
+- Range boundaries are strictly increasing with `[start,end)` half-open intervals.
+- Round-robin uses position in an **already-ordered** input list, without promising stability across workers or differently ordered reads.
+- Amounts are in USD to focus on partitioning; `BigDecimal` is used instead of `double` for money.
 
 ~~~java
 import java.math.BigDecimal;
@@ -302,8 +302,8 @@ public class PartitionStrategiesExample {
         return key;
     }
 
-    // FNV-1a 32-bit phiên bản minh họa; Java int overflow
-    // được định nghĩa rõ theo phép toán số nguyên 32-bit.
+    // Illustrative FNV-1a 32-bit; Java int overflow
+    // is well-defined under 32-bit integer arithmetic.
     static int fnv1a32(String value) {
         int hash = 0x811c9dc5;
         for (byte b : value.getBytes(StandardCharsets.UTF_8)) {
@@ -321,8 +321,8 @@ public class PartitionStrategiesExample {
             fnv1a32(canonicalKey(p)), partitions);
     }
 
-    // Bounds tăng nghiêm ngặt. Mỗi bound bắt đầu
-    // một partition mới; record đúng bound thuộc phía sau.
+    // Strictly increasing bounds. Each bound starts
+    // a new partition; records right on a bound belong to the next one.
     static int byRange(Instant timestamp, List<Instant> bounds) {
         Objects.requireNonNull(timestamp, "timestamp");
         Objects.requireNonNull(bounds, "bounds");
@@ -374,7 +374,7 @@ public class PartitionStrategiesExample {
         Map<Integer, List<Payment>> keyPartitions =
             partition(rows, p -> byKey(p, 3));
 
-        // Cùng canonical customerId A tới cùng partition.
+        // Same canonical customerId A maps to the same partition.
         int pA = byKey(rows.get(0), 3);
         if (byKey(rows.get(1), 3) != pA
                 || byKey(rows.get(4), 3) != pA) {
@@ -415,126 +415,126 @@ public class PartitionStrategiesExample {
 }
 ~~~
 
-### 8.1. Điều mã chứng minh và chưa chứng minh
+### 8.1. What the Code Proves and Does Not Prove
 
-Ví dụ cho thấy:
+The example shows:
 
-1. Key `A` được hash lặp lại ra một partition khi **key và plan giữ nguyên**.
-2. Range partition chia theo ranh giới bất biến: e2 đúng ranh giới 17:00 thuộc partition kế.
-3. Round-robin cân bằng số record khi input đã là một danh sách có thứ tự.
-4. `Collectors.groupingBy` tạo các danh sách theo partition trong RAM — **chỉ hợp lý cho tập minh họa nhỏ**, không phải kiến trúc xử lý nguồn vô hạn.
+1. Key `A` hashes consistently to the same partition while **key and plan remain unchanged**.
+2. Range partitioning splits along immutable boundaries: e2 right at 17:00 falls into the next partition.
+3. Round-robin balances record count when the input is already an ordered list.
+4. `Collectors.groupingBy` builds per-partition lists in RAM—**only sensible for small demo datasets**, not an architecture for unbounded sources.
 
-Ví dụ **không** có source checkpoint, network shuffle, phân tán thực sự, durable state hoặc idempotent sink. Để vận hành production, cần đọc/ghi tuần tự có giới hạn, quản lý batch/queue và giao thức phục hồi.
+The example has **no** source checkpoints, network shuffle, real distribution, durable state, or idempotent sinks. For production, use bounded sequential reads/writes, batch/queue controls, and recovery protocols.
 
-### 8.2. Hash consistency và Unicode
+### 8.2. Hash Consistency and Unicode
 
-Dù FNV-1a sử dụng UTF-8 ổn định, hai chuỗi nhìn giống nhau có thể có dạng Unicode khác, ví dụ ký tự có dấu dựng sẵn so với base + combining mark. Nếu `customerId` là văn bản người dùng nhập, có thể cần `Normalizer.normalize(key, Form.NFC)` và chính sách case folding theo domain. Không tự chuyển mã định danh nhạy phân biệt hoa/thường sang lowercase nếu nguồn định nghĩa `AbC` và `abc` là hai customer khác nhau.
+Even though FNV-1a uses stable UTF-8, two visually identical strings can have different Unicode forms, such as precomposed accented characters vs. base + combining marks. If `customerId` is user-supplied text, you may need `Normalizer.normalize(key, Form.NFC)` and a domain case-folding policy. Do not blindly lowercase case-sensitive identifiers if the source defines `AbC` and `abc` as two distinct customers.
 
-Muốn hai service Java/Go/Python cùng tính partition, phải chia sẻ **hợp đồng serialization/hash/test vectors**. Không suy từ tên “FNV” là đã đầy đủ khi chưa thống nhất signedness, encoding, seed và modulo.
+For Java/Go/Python services to compute identical partitions, share a **serialization/hash/test-vector contract**. Never assume the name "FNV" alone suffices without aligning signedness, encoding, seed, and modulo.
 
-### 8.3. Composite key phải serialize không mơ hồ
+### 8.3. Composite Keys Must Serialize Unambiguously
 
-Không nên nối tùy tiện:
+Never concatenate carelessly:
 
 ~~~text
 tenant="AB", order="C" -> "ABC"
-tenant="A",  order="BC" -> "ABC"   // collision do encoding
+tenant="A",  order="BC" -> "ABC"   // encoding collision
 ~~~
 
-Có thể dùng length-prefix hoặc định dạng byte canonical:
+Use length prefixes or a canonical byte format:
 
 ~~~text
 len(tenant) || UTF8(tenant) || len(order) || UTF8(order)
 ~~~
 
-Có thể có hash collision của thuật toán hash, nhưng **collision hash** chỉ làm hai khóa khác nhau cùng partition; nó **không được** làm hai khóa khác nhau bị coi là **cùng business key** trong state. Mã dedup/group phải so sánh khóa thật, không chỉ hash 32-bit.
+Hash collisions can occur in any hash algorithm, yet a **hash collision** only places two different keys in the same partition; it **must never** cause two different keys to be treated as **the same business key** in state. Dedup/grouping code must compare actual keys, not just 32-bit hashes.
 
-## 9. Hash partition: skew, hot key và giới hạn cân bằng
+## 9. Hash Partitioning: Skew, Hot Keys, and Balance Limits
 
-Giả sử 1 triệu events phân phối theo customerId:
+Suppose 1 million events distribute by `customerId` as follows:
 
-| Khách hàng | Events | Tỷ lệ |
+| Customer | Events | Share |
 | --- | ---: | ---: |
-| A | 700.000 | 70% |
-| B | 120.000 | 12% |
-| C | 80.000 | 8% |
-| Các khách còn lại | 100.000 | 10% |
-| **Tổng** | **1.000.000** | **100%** |
+| A | 700,000 | 70% |
+| B | 120,000 | 12% |
+| C | 80,000 | 8% |
+| Remaining customers | 100,000 | 10% |
+| **Total** | **1,000,000** | **100%** |
 
-Nếu partition theo customerId và tất cả A phải xử lý tuần tự, **một partition luôn nhận ít nhất 70%** traffic. Tăng P từ 4 lên 32 không làm các sự kiện A tự phân bố ra 32 nơi. Những partition khác có thể rảnh trong khi A quá tải.
+If partitioned by `customerId` and all of A must run sequentially, **one partition always receives at least 70%** of traffic. Increasing P from 4 to 32 does not scatter A's events across 32 places. Other partitions may sit idle while A is overloaded.
 
-### 9.1. Phân biệt các kiểu skew
+### 9.1. Distinguishing Skew Types
 
-- **Key frequency skew:** một khóa xuất hiện quá nhiều.
-- **Size skew:** số record tương tự nhưng một partition có nhiều payload lớn.
-- **Compute skew:** một số record hoặc key cần xử lý phức tạp hơn.
-- **State skew:** một nhóm giữ state lớn bất thường, dù input rate không cao.
-- **Temporal skew:** các hot range/window thay đổi theo giờ hoặc theo mùa.
-- **Join skew:** một khóa join có fanout lớn, gây output bùng nổ.
-- **Partitioning skew:** hàm routing/biên range khiến nhiều key dồn một đích.
+- **Key frequency skew:** one key appears far too often.
+- **Size skew:** record counts are similar, yet one partition holds much larger payloads.
+- **Compute skew:** some records or keys are more expensive to process.
+- **State skew:** one group holds unusually large state despite moderate input rate.
+- **Temporal skew:** hot ranges/windows shift by hour or season.
+- **Join skew:** one join key has huge fan-out, exploding output.
+- **Partitioning skew:** routing function or range bounds funnel many keys to one target.
 
-Không chỉ đếm `records_per_partition` rồi kết luận cân bằng; cần đo bytes, CPU, task duration, state bytes, spill và network shuffle.
+Do not count `records_per_partition` alone and declare balance; measure bytes, CPU, task duration, state bytes, spill, and network shuffle.
 
-### 9.2. Hot key salting có điều kiện
+### 9.2. Conditional Hot-Key Salting
 
-Nếu phép tính là **SUM/COUNT** có thể chia thành partial aggregates:
+If the computation is **SUM/COUNT** splittable into partial aggregates:
 
-1. Trước tiên dedup theo event identity trên phạm vi cần thiết.
-2. Với hot customer A, tạo subkey `(customerId, saltBucket)`.
-3. Phân phối các subkey qua nhiều partition.
-4. Tính partial sum/count theo subkey.
-5. Merge partials theo customerId bằng phép cộng chính xác và idempotent.
+1. First deduplicate by event identity over the required scope.
+2. For hot customer A, create subkeys `(customerId, saltBucket)`.
+3. Distribute subkeys across multiple partitions.
+4. Compute partial sum/count per subkey.
+5. Merge partials by `customerId` with exact, idempotent addition.
 
-Một salt có thể tính **deterministic từ eventId** để replay của cùng sự kiện đi cùng subkey:
+A salt can be computed **deterministically from `eventId`** so replays of the same event hit the same subkey:
 
 \[
 salt=\operatorname{floorMod}(H(eventId),S).
 \]
 
-Nhưng salt **không tự tạo dedup xuyên bucket** nếu producer phát hai logical duplicates với eventId khác nhau. Với phép toán phụ thuộc thứ tự hoặc state không thể merge, không được tự salting rồi xem kết quả là đúng.
+Yet salting **does not automatically deduplicate across buckets** if the producer emits two logical duplicates with different `eventId`s. For order-dependent operations or non-mergeable state, never salt blindly and assume correctness.
 
-### 9.3. Khi salting không phù hợp
+### 9.3. When Salting Is Unsuitable
 
-- Latest revision với yêu cầu thứ tự chính xác theo `orderId` cần một cơ chế merge có version guard; salting mù quáng phá state ownership.
-- Sessionization có event gần nhau có thể yêu cầu state của cả session và late merge.
-- Một transaction cần atomicity per customer không thể chia tùy ý mà không có giao thức.
-- Median/percentile chính xác không được merge chỉ bằng trung bình các partial medians.
+- Latest revision requiring strict per-`orderId` ordering needs a version-guarded merge; blind salting breaks state ownership.
+- Sessionization with adjacent events may require full session state and late merges.
+- A transaction requiring per-customer atomicity cannot be split arbitrarily without a protocol.
+- Exact median/percentiles cannot be merged by averaging partial medians.
 
-Hãy chứng minh phép toán có **tính kết hợp** và bản partial có thể merge đúng. Với `AVG`, giữ `(sum,count)`, không lấy trung bình các trung bình bucket có kích thước khác nhau.
+Prove that the operation is **associative** and partials merge accurately. For `AVG`, retain `(sum,count)` instead of averaging bucket averages of different sizes.
 
-## 10. Consistent hashing, rendezvous hashing và thay đổi số worker
+## 10. Consistent Hashing, Rendezvous Hashing, and Changing Worker Counts
 
-Hash modulo `P` đơn giản nhưng khi đổi P, nhiều khóa có thể chuyển partition. Với stateful pipeline, việc đổi mapping có thể kéo theo lượng **state cần di chuyển** lớn và khả năng xử lý trùng/mất nếu hai worker cùng nhận một khóa.
+Modulo `P` hashing is simple, yet changing P remaps many keys. In stateful pipelines, remapping triggers large **state migration** and risks duplicate or lost processing if two workers concurrently handle the same key.
 
-### 10.1. Consistent hashing
+### 10.1. Consistent Hashing
 
-Consistent hashing gán cả key và node/virtual node lên một không gian hash chung, rồi chọn node theo quy tắc vòng băm. Khi thêm/bớt node, nhiều khóa **có thể giữ owner cũ** thay vì remap toàn bộ như modulo trong một số cấu hình.
+Consistent hashing maps both keys and nodes/virtual nodes onto a shared hash space, selecting a node via ring rules. When adding/removing nodes, many keys **can retain their old owner** rather than remapping wholesale as modulo does in some setups.
 
-Nhưng cần xác định:
+You must still define:
 
-- Thuật toán hash, ring construction và `virtualNodesPerWorker`.
-- Membership version và trọng số node.
-- Cách tái cân bằng để không mất thứ tự/state.
-- Quy tắc khi node lỗi, tự hồi phục hoặc rollout code khác version.
-- Kết quả khi hai coordinator nhìn thấy membership khác nhau.
+- Hash algorithm, ring construction, and `virtualNodesPerWorker`.
+- Membership version and node weights.
+- Rebalancing mechanics to preserve order/state.
+- Rules for node failures, self-recovery, or mixed-version rollouts.
+- Behavior when two coordinators observe different memberships.
 
-Ring chỉ cho biết **nơi nên đi tới**, không tự di chuyển state, không tạo transaction và không bảo đảm exactly-once.
+The ring tells you **where to route**; it does not migrate state, create transactions, or guarantee exactly-once.
 
-### 10.2. Rendezvous (highest-random-weight) hashing
+### 10.2. Rendezvous (Highest-Random-Weight) Hashing
 
-Với tập worker có danh tính ổn định:
+Given a set of workers with stable identities:
 
 \[
 owner(key)=\arg\max_{node\in Nodes} H(key,node).
 \]
 
-Thêm node mới chủ yếu thu hút những key có score thắng node cũ; những key còn lại có thể giữ owner. Hash và danh sách node phải được mọi participant hiểu giống nhau. Biến thể weighted rendezvous cần công thức weight rõ để tránh lệch capacity.
+Adding a new node primarily attracts keys whose score beats the old node; remaining keys stay put. All participants must share the exact hash and node list. Weighted rendezvous variants need explicit weight formulas to avoid capacity skew.
 
-Không dùng node's ephemeral process ID làm định danh bền vững của shard; sau restart ID thay đổi có thể làm toàn bộ mapping rung lắc.
+Never use a node's ephemeral process ID as a durable shard identifier; restarts change IDs and cause mapping thrash.
 
-### 10.3. Logical shards tách khỏi physical workers
+### 10.3. Decoupling Logical Shards from Physical Workers
 
-Một kiến trúc ổn định hơn có thể:
+A more stable architecture can use:
 
 ~~~text
 event/customer key
@@ -542,13 +542,13 @@ event/customer key
       -> current owner worker (A/B/C/D)
 ~~~
 
-Khi worker tăng từ 4 lên 8, có thể **đổi mapping shard→worker** mà không đổi key→logical shard. State vẫn phải được di chuyển/chuyển giao an toàn, nhưng partition plan của event không nhất thiết phải thay.
+When workers scale from 4 to 8, you can **update the shard→worker mapping** without changing key→logical shard. State must still transfer/hand off safely, yet the event partition plan stays intact.
 
-Phương pháp này hữu ích khi có nhiều key groups, song số logical shards và hash version vẫn phải được cố định/ghi lại theo hợp đồng để có thể restore checkpoint.
+This works well with many key groups, though logical shard count and hash version must still be fixed and recorded in the contract to restore checkpoints.
 
-## 11. Repartition và shuffle trong pipeline
+## 11. Repartition and Shuffle in Pipelines
 
-**Repartition** là thay cách phân phối giữa hai stage; **shuffle** là chi phí trao đổi dữ liệu giữa workers/partitions để thực hiện phân phối mới. Không phải mọi `map/filter` đều cần shuffle.
+**Repartition** changes the distribution between two stages; **shuffle** is the cost of exchanging data across workers/partitions to realize the new distribution. Not every `map/filter` requires a shuffle.
 
 ~~~mermaid
 flowchart LR
@@ -561,16 +561,16 @@ flowchart LR
     C -.->|"network shuffle when plan changes"| D
 ~~~
 
-### 11.1. Narrow vs wide dependencies
+### 11.1. Narrow vs. Wide Dependencies
 
-- **Narrow/local:** `map`, `filter` và nhiều phép xử lý record độc lập có thể giữ partition hiện tại.
-- **Wide/shuffle:** `groupByKey`, một số `reduceByKey`, `distinct`, joins lớn và global sort có thể cần đưa các keys có liên quan tới cùng nơi.
+- **Narrow/local:** `map`, `filter`, and many independent per-record ops can stay within the current partition.
+- **Wide/shuffle:** `groupByKey`, some `reduceByKey` ops, `distinct`, large joins, and global sort may require bringing related keys together.
 
-Việc shuffle thực tế tùy framework, input partitioner, optimizer, broadcast threshold và cách lưu intermediate. Không tuyên bố “mọi join đều shuffle cả hai bên” hoặc “mọi reduce đều truyền tất cả raw records”.
+Actual shuffling depends on the framework, input partitioner, optimizer, broadcast thresholds, and intermediate storage. Never claim "every join shuffles both sides" or "every reduce transfers all raw records."
 
-### 11.2. Giảm dữ liệu shuffle bằng partial aggregate
+### 11.2. Reducing Shuffle Data via Partial Aggregates
 
-Nếu phép toán có thể merge:
+When the operation is mergeable:
 
 ~~~text
 Worker 1: A -> sum 10.00, count 1
@@ -582,45 +582,45 @@ Shuffle only partials
   B -> sum  7.50, count 1
 ~~~
 
-Gửi partial aggregates thay vì từng raw event có thể giảm network khi có nhiều duplicate keys. Nhưng cần **đúng kiểu dữ liệu** và **idempotency của partial**. Nếu worker retry và cùng partial được merge hai lần, tổng bị nhân đôi.
+Sending partial aggregates instead of raw events cuts network load when keys repeat frequently. However, you need **proper data types** and **partial idempotency**. If a worker retries and the same partial merges twice, totals double.
 
-### 11.3. Chi phí cần cân nhắc
+### 11.3. Costs to Consider
 
-- Network bytes và serialization/deserialization CPU.
-- Disk spill và merge-sort khi buffer vượt RAM.
-- Số task nhỏ, overhead scheduling và manifest.
-- Một số partition quá lớn so với số còn lại.
-- Data locality của file/object storage và vùng mạng.
-- Chi phí đọc reference dimension nếu broadcast.
-- Checkpoint/snapshot sau repartition và thời gian phục hồi.
+- Network bytes and serialization/deserialization CPU.
+- Disk spill and merge-sort when buffers exceed RAM.
+- Small tasks, scheduling overhead, and manifests.
+- Certain partitions growing much larger than the rest.
+- File/object storage data locality and network zones.
+- Cost of reading reference dimensions if broadcast.
+- Post-repartition checkpoints/snapshots and recovery time.
 
-Nếu tăng số partition giúp đều hơn nhưng tạo hàng trăm nghìn file nhỏ, network requests và scheduling overhead có thể lớn hơn lợi ích. Cần chọn theo workload và đo đạc.
+If increasing partitions improves balance at the cost of creating hundreds of thousands of tiny files, network requests and scheduling overhead may outweigh the gains. Tune and measure per workload.
 
-## 12. Join phân tán: co-partition, shuffle và broadcast
+## 12. Distributed Joins: Co-Partition, Shuffle, and Broadcast
 
-Join làm rõ sự khác biệt giữa **cân bằng tải** và **đặt dữ liệu liên quan gần nhau**. Giả sử hai nguồn:
+Joins highlight the difference between **load balance** and **putting related data together**. Suppose two sources:
 
 ~~~text
 Payments: (paymentId, orderId, amount)
 Orders:   (orderId, customerId, status)
 ~~~
 
-Muốn join theo `orderId`, hai phía phải có cách **gặp nhau theo cùng khóa**, không chỉ cùng số worker.
+To join on `orderId`, both sides must **meet on the same key**, not merely share the same worker count.
 
-### 12.1. Co-partitioned join
+### 12.1. Co-Partitioned Join
 
-Nếu cả hai nguồn được chia theo `orderId` với cùng canonical key, thuật toán hash, số partition và partition plan version, mỗi task có thể join trong partition tương ứng:
+If both sources are partitioned by `orderId` using the same canonical key, hash algorithm, partition count, and partition plan version, each task can join within its corresponding partition:
 
 ~~~text
 payment(order-17) -> partition 2
 order(order-17)   -> partition 2
 ~~~
 
-Cùng `P=8` **chưa đủ** để suy ra hai nguồn co-partition: nếu một bên dùng Java String.hashCode và bên kia FNV-1a, cùng khóa có thể vào hai partition khác nhau. Nếu không tương thích, cần repartition một hoặc cả hai phía hoặc dùng phương pháp join khác.
+Matching `P=8` alone **is not enough** to infer co-partitioning: if one uses Java `String.hashCode` and the other FNV-1a, the same key can hit different partitions. If incompatible, repartition one or both sides or pick another join strategy.
 
-### 12.2. Shuffle join
+### 12.2. Shuffle Join
 
-Nếu nguồn A phân vùng theo customerId còn nguồn B phân vùng theo orderId:
+If source A is partitioned by `customerId` and source B by `orderId`:
 
 ~~~text
 Payments by customerId --\
@@ -628,27 +628,27 @@ Payments by customerId --\
 Orders by orderId --------/
 ~~~
 
-Repartition có thể tạo network shuffle, serialization, spill và checkpoint cost. Có thể lọc dữ liệu không cần thiết trước shuffle hoặc giảm số cột gửi qua network **khi không thay đổi ngữ nghĩa join**. Không đẩy điều kiện lọc qua outer join tùy tiện: vị trí filter có thể thay kết quả null/unmatched records.
+Repartitioning incurs network shuffle, serialization, spill, and checkpoint costs. You can filter unneeded rows before shuffling or project away unused columns **when join semantics remain unchanged**. Do not push filters carelessly across outer joins: filter placement can alter null/unmatched rows.
 
-### 12.3. Broadcast join
+### 12.3. Broadcast Join
 
-Khi dimension nhỏ và bất biến trong một snapshot, có thể broadcast bảng tra cứu `Orders` tới các workers xử lý Payments. Ưu điểm là tránh shuffle fact lớn, nhưng mỗi worker giữ một bản tham chiếu trong RAM và phải quản lý `dimensionSnapshotId`, update consistency và invalidation.
+When a dimension is small and immutable within a snapshot, you can broadcast the `Orders` lookup table to workers processing Payments. This avoids shuffling the large fact table, yet each worker holds a copy in RAM and must manage `dimensionSnapshotId`, update consistency, and invalidation.
 
-Không broadcast dimension lớn vô hạn, hoặc dùng bảng tham chiếu thay đổi theo thời gian mà không có snapshot/version. Nếu join có thời gian hiệu lực, partitioning chỉ quyết định dữ liệu nằm đâu; còn phải chọn đúng phiên bản với `validFrom <= eventTime < validTo`.
+Never broadcast unboundedly large dimensions or live-mutating reference tables without snapshots/versions. For effective-time joins, partitioning only decides where data sits; you still must pick the right version with `validFrom <= eventTime < validTo`.
 
-### 12.4. Join skew
+### 12.4. Join Skew
 
-Một khóa join có fanout cực lớn có thể tạo **output explosion**. Ví dụ một orderId khớp 100.000 rows ở một phía và 2.000 rows ở phía kia có thể sinh 200 triệu combinations nếu join many-to-many đúng theo điều kiện. Chia hash theo key không làm mất chi phí này.
+A join key with extreme fan-out can cause **output explosion**. For instance, an `orderId` matching 100,000 rows on one side and 2,000 rows on the other yields 200 million combinations in a true many-to-many join. Hashing by key does not eliminate this cost.
 
-Cần giám sát `join_matches_per_key`, output bytes và tính đúng fanout, không dùng dedup để che kết quả nhiều-nhiều hợp lệ.
+Monitor `join_matches_per_key`, output bytes, and fan-out correctness; never use dedup to mask valid many-to-many results.
 
-## 13. Dedup, grouping và state ownership
+## 13. Dedup, Grouping, and State Ownership
 
-### 13.1. Dedup theo event identity
+### 13.1. Dedup by Event Identity
 
-Nếu mỗi sự kiện chỉ được tính một lần, key có thẩm quyền có thể là `(sourceSystem,eventId)`. Phân vùng theo `customerId` không đủ bảo đảm mọi bản sao cùng eventId gặp nhau, nhất là khi payload xung đột hoặc customerId sửa đổi.
+If each event must be counted once, the authoritative key may be `(sourceSystem,eventId)`. Partitioning by `customerId` does not guarantee all copies of the same `eventId` meet, especially with conflicting payloads or modified `customerId`s.
 
-Một pipeline có thể cần:
+A pipeline may need:
 
 ~~~text
 source
@@ -660,9 +660,9 @@ source
  -> aggregate
 ~~~
 
-Mỗi lần shuffle có chi phí, nhưng phục vụ **bất biến khác nhau**. Nếu nguồn đã có unique constraint/dedup bền vững với cùng scope, có thể không cần bước dedup toàn cục thứ hai; phải chứng minh contract.
+Each shuffle has a cost, yet enforces a **different invariant**. If the source already guarantees unique constraints/durable dedup at the same scope, a second global dedup step may be unnecessary; prove the contract first.
 
-### 13.2. Grouping cục bộ không phải grouping toàn cục
+### 13.2. Local Grouping Is Not Global Grouping
 
 ~~~java
 Map<String, Long> counts = payments.stream()
@@ -671,33 +671,33 @@ Map<String, Long> counts = payments.stream()
         Collectors.counting()));
 ~~~
 
-Đoạn này giả định `payments` là tập hữu hạn và `Payment` có `customerId()`. Trong pipeline phân tán, `groupingBy` tại từng worker chỉ tạo **partial** cho những record worker đã nhận. Nếu cùng customer nằm ở nhiều partitions, cần merge partial đúng hoặc repartition để cùng key tới một owner.
+This snippet assumes `payments` is finite and `Payment` exposes `customerId()`. In distributed pipelines, per-worker `groupingBy` produces only **partials** for records that worker saw. If the same customer spans multiple partitions, merge partials properly or repartition so one owner gets the full key.
 
-### 13.3. Những phép có thể merge
+### 13.3. Mergeable vs. Non-Mergeable Operations
 
-- **SUM:** merge partial sums, dùng `BigDecimal` với amount tài chính.
-- **COUNT:** merge counts, kiểm tra overflow khi phù hợp.
-- **AVG:** merge `(sum,count)`, chia ở cuối; không lấy trung bình các trung bình batch.
-- **MIN/MAX:** merge extrema theo comparator và tie-breaker đầy đủ.
-- **DISTINCT COUNT:** không cộng partial counts khi các partition có thể chứa cùng phần tử.
-- **MEDIAN chính xác:** không lấy median của partial medians.
-- **FIRST/LAST:** cần thứ tự sự kiện hoặc revision đã định nghĩa, không dùng thứ tự worker hoàn tất.
-- **SESSION:** có thể cần merge/retract khi session qua nhiều cửa sổ hoặc late event nối hai đoạn.
+- **SUM:** merge partial sums; use `BigDecimal` for financial amounts.
+- **COUNT:** merge counts; check overflow where appropriate.
+- **AVG:** merge `(sum,count)` and divide at the end; never average batch averages.
+- **MIN/MAX:** merge extrema using full comparators and tie-breakers.
+- **DISTINCT COUNT:** never sum partial counts when partitions can share elements.
+- **Exact MEDIAN:** never take the median of partial medians.
+- **FIRST/LAST:** needs defined event order or revisions, not worker completion order.
+- **SESSION:** may require merge/retract when sessions span windows or late events bridge gaps.
 
-### 13.4. Key-group state
+### 13.4. Key-Group State
 
-Một engine streaming có thể lưu:
+A streaming engine may store:
 
 ~~~text
 key: (customerId, windowStart, currency)
 value: {sum, count, dedup metadata, revision}
 ~~~
 
-State thuộc một logical shard và có thể di chuyển giữa workers khi rebalance. **Source offsets** của Kafka không nhất thiết gắn 1:1 với key-groups sau shuffle. Checkpoint phải ghi nhận source progress, state snapshot/timers và output commit theo semantics của engine.
+State belongs to a logical shard and can move across workers on rebalance. Kafka **source offsets** do not necessarily map 1:1 to key-groups after a shuffle. Checkpoints must capture source progress, state snapshots/timers, and output commits per engine semantics.
 
-## 14. Java 17: hot-key salting và partial aggregation
+## 14. Java 17: Hot-Key Salting and Partial Aggregation
 
-Một hot customer có 70% traffic vẫn có thể được chia thành nhiều **partial sums**, nếu phép toán cho phép merge. Ví dụ Java 17 sau chạy độc lập, dedup `eventId` trước khi tính salt, merge `(sum,count)` theo customerId. Nó minh họa logic, không tự triển khai cluster/checkpoint.
+A hot customer with 70% of traffic can still be split into multiple **partial sums** if the operation permits merging. The standalone Java 17 example below deduplicates `eventId` before computing salts, then merges `(sum,count)` by `customerId`. It illustrates logic only and does not implement a real cluster or checkpoints.
 
 ~~~java
 import java.math.BigDecimal;
@@ -809,24 +809,24 @@ public class SaltedAggregateExample {
 }
 ~~~
 
-### 14.1. Điều kiện để salting đúng
+### 14.1. Conditions for Valid Salting
 
-- Event-level dedup phải có hiệu lực **xuyên mọi salt bucket**, không chỉ bên trong từng bucket.
-- `saltFor(eventId,buckets)` là deterministic để replay một event giữ cùng salt khi plan giữ nguyên.
-- Subkeys phải thực sự được phân phối qua các physical workers; nếu mọi salt rơi vào cùng partition thì không giảm tải.
-- Partial outputs cần ID/version và được merge idempotent để retry một partial không cộng thêm lần nữa.
-- `BigDecimal` hỗ trợ cộng thập phân chính xác; với `double`, thứ tự cộng có thể ảnh hưởng sai số.
-- Demo giữ `Map<eventId,Payment>` trong RAM; production phải dùng dedup state/TTL hoặc unique store phù hợp.
+- Event-level dedup must hold **across all salt buckets**, not just within each bucket.
+- `saltFor(eventId,buckets)` is deterministic so replays of an event keep the same salt under the same plan.
+- Subkeys must actually spread across physical workers; if all salts land on one partition, load is not reduced.
+- Partial outputs need IDs/versions and idempotent merges so retrying a partial does not double-add.
+- `BigDecimal` supports exact decimal addition; with `double`, addition order can affect rounding error.
+- The demo keeps `Map<eventId,Payment>` in RAM; production must use a proper dedup state/TTL or unique store.
 
-Nếu phép toán đòi **thứ tự revision per customer**, session state hoặc transaction nguyên tử, không tự salting mà không có giải pháp kết hợp state/ordering có chứng minh đúng.
+If the operation requires **per-customer revision ordering**, session state, or atomic transactions, never salt without a proven state/ordering reconciliation mechanism.
 
-### 14.2. Thay số salt buckets
+### 14.2. Changing Salt Bucket Count
 
-Output của chương trình có thể giữ nguyên khi đổi 4 → 8 buckets, nhưng mapping **event→partial owner** sẽ đổi. Trong production, thay plan có thể buộc di chuyển state và cập nhật checkpoint; việc tổng tiền bất biến trong ví dụ không chứng minh migration tự an toàn.
+The program's output remains unchanged when switching 4 → 8 buckets, yet the **event→partial owner** mapping changes. In production, plan changes may force state migration and checkpoint updates; invariant sums in the demo do not prove live migration is automatically safe.
 
-## 15. Batch phân tán: file splits, SQL ranges và snapshot
+## 15. Distributed Batch: File Splits, SQL Ranges, and Snapshots
 
-Batch có input hữu hạn và thường có thể lập manifest chia việc từ đầu:
+Batch inputs are finite and can typically build a work-splitting manifest upfront:
 
 ~~~text
 runId: daily-payment-run-42
@@ -838,12 +838,12 @@ parts:
   p2: file-B.csv, [byte0, byte524288)
 ~~~
 
-Đây là minh họa ranh giới byte. **Không chia CSV tùy tiện theo byte** nếu record có quoted newline hoặc UTF-8 multi-byte, vì có thể cắt đôi record. Cần parser có khả năng đồng bộ theo record hoặc manifest chỉ tới ranh giới được xác minh. Với định dạng nén không splittable, phải xem codec và metadata.
+This illustrates byte ranges. **Do not split CSVs arbitrarily by byte offset** if records contain quoted newlines or multi-byte UTF-8, as it can slice records mid-row. You need record-resyncing parsers or manifests pointing strictly to verified boundaries. For non-splittable compression formats, check codec and metadata.
 
-### 15.1. SQL range partitioning
+### 15.1. SQL Range Partitioning
 
 ~~~sql
--- p0, p1, p2 chia theo khóa số, cận trên loại trừ.
+-- p0, p1, p2 split by numeric key, upper bound exclusive.
 SELECT id, customer_id, amount
 FROM payments_snapshot
 WHERE id < 1000
@@ -860,13 +860,13 @@ WHERE id >= 2000
 ORDER BY id;
 ~~~
 
-Một `id=1000` chỉ ở p1. Nếu `id` có thể null, các điều kiện trên không trả những hàng null — phải có nhánh/policy rõ. `ORDER BY id` cho thứ tự xác định nếu ID unique. Nếu bảng nguồn đang thay đổi, còn cần **snapshot isolation/export/manifest** để ba queries đọc cùng dữ liệu theo hợp đồng.
+`id=1000` appears only in p1. If `id` is nullable, these predicates omit null rows—define an explicit branch/policy. `ORDER BY id` yields deterministic ordering if IDs are unique. If the source table mutates concurrently, **snapshot isolation/export/manifest** is also required so all three queries read the same contracted dataset.
 
-### 15.2. Chia theo bytes và chi phí xử lý
+### 15.2. Splitting by Bytes vs. Processing Cost
 
-Hai partitions có 100.000 rows có thể có thời gian khác nhau mạnh vì một bên chứa JSON lớn, join có fanout, gọi API chậm hoặc có hot keys. Cần đo `partition_bytes`, `task_duration`, `spill`, `cpu`, `output_fanout`, không chỉ `rowCount`.
+Two partitions with 100,000 rows may differ vastly in runtime if one holds huge JSON, fan-out joins, slow API calls, or hot keys. Measure `partition_bytes`, `task_duration`, `spill`, `cpu`, and `output_fanout`, not just `rowCount`.
 
-### 15.3. Retry một partition trong cùng run
+### 15.3. Retrying a Partition Within the Same Run
 
 ~~~text
 run-42:
@@ -878,15 +878,15 @@ Final output manifest:
   part-0, part-1-from-attempt-2, part-2
 ~~~
 
-Không ghép output của **cả hai attempts p1** nếu chúng là hai bản của cùng logical partition. Manifest cần xác minh snapshot, plan version, row count, checksum và commit marker. Partial output của attempt lỗi được bỏ qua hoặc cleanup theo retention.
+Never include outputs from **both attempts of p1** as two copies of the same logical partition. The manifest must verify snapshot, plan version, row counts, checksums, and commit markers. Failed attempt outputs are ignored or cleaned up per retention.
 
-### 15.4. Quá ít và quá nhiều partitions
+### 15.4. Too Few vs. Too Many Partitions
 
-Quá ít partitions gây task lớn, không tận dụng song song hoặc vượt RAM. Quá nhiều gây scheduling overhead, nhiều small files, network channels, checkpoint metadata và một số task rỗng. Có thể benchmark P theo bội số của số worker, nhưng không xem đây là quy tắc tuyệt đối; một số nền tảng cố định logical key-groups để phục hồi state.
+Too few partitions create large tasks that underutilize parallelism or overflow RAM. Too many create scheduling overhead, many small files, network channels, checkpoint metadata, and empty tasks. You can benchmark P as multiples of worker count without treating it as an absolute rule; some platforms fix logical key-groups for state recovery.
 
-## 16. Streaming phân tán: source partition và keyed state
+## 16. Distributed Streaming: Source Partitions and Keyed State
 
-Streaming có thể cần nhiều lần phân vùng khác nhau trong cùng pipeline:
+Streaming may require multiple distinct partitionings within the same pipeline:
 
 ~~~text
 Kafka payment source partitions
@@ -898,21 +898,21 @@ Kafka payment source partitions
     -> sink partitions / database
 ~~~
 
-Một Kafka source partition **không đương nhiên** là logical partition của mọi stage. Repartition tạo chi phí shuffle/network và thay cách state được sở hữu.
+A Kafka source partition is **not automatically** the logical partition of every stage. Repartitioning incurs shuffle/network cost and changes state ownership.
 
-### 16.1. Key, partition và thứ tự trong Kafka
+### 16.1. Keys, Partitions, and Ordering in Kafka
 
-- Kafka có thứ tự offset **trong một topic partition**, không có thứ tự toàn cục cho mọi partitions.
-- Producer có chiến lược chọn partition theo key nhưng thuật toán phụ thuộc client/config/version.
-- Thay số partitions có thể khiến event **mới** của một key đến một partition khác với dữ liệu cũ.
-- Nếu nhiều source partitions chứa cùng business key, offset của từng partition không tự là thứ tự revision toàn cục.
-- Event time khác source offset và processing time: một record ở offset mới vẫn có thể có eventTime cũ.
+- Kafka guarantees offset ordering **within one topic partition**, not globally across all partitions.
+- Producers pick partitions by key using strategies dependent on client/config/version.
+- Changing partition count can route **new** events of a key to a different partition than older data.
+- If multiple source partitions contain the same business key, per-partition offsets do not establish global revision order.
+- Event time differs from source offset and processing time: a record at a newer offset can still carry an older `eventTime`.
 
-Nếu tăng Kafka partitions, phải kiểm tra lại key routing, consumer rebalance, thứ tự per key, state locality và cách checkpoint; không chỉ thay con số cấu hình.
+When increasing Kafka partitions, re-verify key routing, consumer rebalancing, per-key ordering, state locality, and checkpointing rather than merely changing a config number.
 
-### 16.2. Stateful operator và checkpoint
+### 16.2. Stateful Operators and Checkpoints
 
-Ví dụ keyed state:
+Example keyed state:
 
 ~~~text
 orderId = O17
@@ -922,173 +922,173 @@ lastAppliedSourcePosition = (topic, partition, offset)
 lastOutputVersion = 3
 ~~~
 
-Khi logical key-group chuyển từ worker A sang B, cần bàn giao **state snapshot, timer/window metadata, dedup state, source progress và output version** theo contract framework. Processing key-group có thể nhận event sau shuffle từ nhiều source partitions; không đánh đồng một key-group với một Kafka partition.
+When a logical key-group moves from worker A to B, hand off **state snapshots, timer/window metadata, dedup state, source progress, and output versions** per framework contract. A processing key-group may receive post-shuffle events from multiple source partitions; never equate a key-group with one Kafka partition.
 
-### 16.3. Windows, late events và backpressure
+### 16.3. Windows, Late Events, and Backpressure
 
-Nếu chỉ cần tổng độc lập theo `(customerId,windowStart,currency)`, có thể partition theo group key này. Nhưng sessionization hoặc state xuyên nhiều windows có thể yêu cầu giữ tất cả sự kiện cùng customer ở một owner hoặc có stage merge chính xác.
+If you only need independent totals by `(customerId,windowStart,currency)`, you can partition by this group key. Sessionization or cross-window state, however, may require keeping all events for a customer on one owner or adding an accurate merge stage.
 
-Watermark phản ánh **tiến độ event time**, không phải số bản ghi/partition. Partition chậm/idle và event đến muộn có thể ảnh hưởng trigger, grace và state TTL. Khi downstream chậm, shuffle buffers và source lag có thể tăng; cần bounded queues, inflight limits, backpressure và checkpoint đúng.
+Watermarks reflect **event-time progress**, not record/partition counts. Slow/idle partitions and late events affect triggers, grace periods, and state TTL. When downstream slows, shuffle buffers and source lag rise; enforce bounded queues, in-flight limits, backpressure, and consistent checkpoints.
 
-## 17. Resharding/rebalance: thay ownership mà không mất dữ liệu
+## 17. Resharding / Rebalancing: Changing Ownership Without Data Loss
 
-Thêm worker, đổi số partitions, đổi hash hoặc tách hot range có thể làm **mapping key→owner** thay đổi. Với stateful processing, đây là bài toán **chuyển giao trạng thái** và quyền ghi, không chỉ thay `floorMod`.
+Adding workers, changing partition counts, altering hashes, or splitting hot ranges changes the **key→owner mapping**. For stateful processing, this is a **state and write-authority handoff** problem, not just updating `floorMod`.
 
-### 17.1. Tình huống race
+### 17.1. A Race Condition Scenario
 
 ~~~text
-t0  Key A do worker-1 sở hữu, latestRevision=17
-t1  Coordinator chuyển A sang worker-2
-t2  Worker-2 bắt đầu nhận revision=18
-t3  Worker-1 chưa dừng, vẫn ghi revision=19
-t4  Worker-2 restore state chỉ tới revision=17
+t0  Key A owned by worker-1, latestRevision=17
+t1  Coordinator moves A to worker-2
+t2  Worker-2 begins receiving revision=18
+t3  Worker-1 has not stopped yet, still writes revision=19
+t4  Worker-2 restores state only up to revision=17
 ~~~
 
-Nếu hai workers đều được ghi, một update cũ có thể ghi đè update mới dù mọi phép hash đều đúng. Cần fencing/owner generation và version guard.
+If both workers are allowed to write, a stale update can overwrite a newer one even when every hash calculation is right. Fencing/owner generations and version guards are required.
 
-### 17.2. Quy trình handoff minh họa
+### 17.2. Illustrative Handoff Procedure
 
-1. Chốt old/new partition plan versions, phạm vi keys/shards phải di chuyển.
-2. Cấp generation/fencing token mới, ngăn stale worker commit sau cutover.
-3. Quiesce hoặc đánh dấu source progress đã commit của owner cũ.
-4. Snapshot state, timer, dedup metadata và output versions.
-5. Restore state tới owner mới, kiểm tra checksum/schema/version.
-6. Chuyển giao source positions/đầu vào đang chờ để không bỏ sót hoặc replay sai.
-7. Chuyển quyền sink write bằng conditional commit hay transaction phù hợp.
-8. Tiếp tục xử lý event với revision guard/idempotency.
-9. Đối soát counts, sums, checkpoints và latest revisions.
-10. Chỉ dọn state cũ sau retention/recovery horizon.
+1. Lock old/new partition plan versions and the scope of keys/shards moving.
+2. Issue a new generation/fencing token blocking stale workers from committing post-cutover.
+3. Quiesce or mark committed source progress of the old owner.
+4. Snapshot state, timers, dedup metadata, and output versions.
+5. Restore state on the new owner; verify checksum/schema/version.
+6. Hand off source positions / pending inputs without skipping or mis-replaying.
+7. Transfer sink write authority using conditional commits or appropriate transactions.
+8. Resume event processing with revision guards/idempotency.
+9. Reconcile counts, sums, checkpoints, and latest revisions.
+10. Clean up old state only after the retention/recovery horizon passes.
 
-Framework có thể hỗ trợ savepoint/checkpoint/rebalance tự động; nên dùng cơ chế có sẵn và hiểu giới hạn thay vì tự lập giao thức handoff không cần thiết.
+Frameworks often automate savepoints/checkpoints/rebalances; use built-in mechanisms and understand their limits rather than inventing custom handoff protocols unnecessarily.
 
-### 17.3. Shadow migration và dual-write
+### 17.3. Shadow Migration and Dual-Write
 
-Có thể cho worker mới chạy **shadow computation** để so với kết quả hiện hành trước publish. Shadow output nằm namespace khác và không phát business side effect. **Dual-write** tự nó không đảm bảo an toàn: hai workers cùng cập nhật bút toán hoặc tổng tiền có thể nhân đôi. Phải có leader/epoch và version guard.
+You can let new workers run **shadow computation** to compare against live results before switching publication. Shadow outputs stay in a separate namespace with no business side effects. **Dual-write** alone is unsafe: two workers updating balances or totals concurrently can double amounts. Leader/epoch coordination and version guards are mandatory.
 
-## 18. Partitioning, checkpoint và idempotency
+## 18. Partitioning, Checkpoints, and Idempotency
 
-Phân vùng quyết định **dữ liệu đi đâu**, không tự bảo đảm **đã ghi bền vững**.
+Partitioning decides **where data goes**, not **whether it is durably committed**.
 
-### 18.1. Crash sau sink commit
+### 18.1. Crash After Sink Commit
 
 ~~~text
 Source offset 100
- -> repartition theo orderId
- -> task K cập nhật state trong RAM
- -> sink ghi thành công
- -> worker crash trước checkpoint
- -> source replay offset 100
+ -> repartition by orderId
+ -> task K updates in-RAM state
+ -> sink write succeeds
+ -> worker crashes before checkpoint
+ -> source replays offset 100
 ~~~
 
-Nếu sink dùng `total = total + amount` không có idempotency, replay sẽ cộng thêm. Có thể dùng unique event identity, versioned upsert, transaction/source-state-sink coordination, durable ledger/outbox hoặc output manifest với partial ID. Fencing ngăn owner cũ ghi sau rebalance.
+If the sink executes `total = total + amount` without idempotency, replay adds it again. Mitigate via unique event identities, versioned upserts, coordinated source-state-sink transactions, durable ledgers/outboxes, or output manifests with partial IDs. Fencing blocks old owners from writing after rebalance.
 
-### 18.2. Hash collision không phải duplicate
+### 18.2. Hash Collisions Are Not Duplicates
 
-Hai business keys khác nhau có thể trùng hash hoặc chung partition. Dedup phải so sánh **canonical business identity**, không dùng `hash32` hay partition ID làm unique key.
+Two different business keys can collide in hash value or land in the same partition. Dedup must compare **canonical business identities**, never using `hash32` or partition ID as a unique key.
 
-### 18.3. Exactly-once có phạm vi
+### 18.3. Exactly-Once Has Scope
 
-Framework có thể hỗ trợ checkpoint/state exactly-once nội bộ, nhưng external HTTP hoặc database khác chưa chắc nằm trong transaction đó. Cần mô tả guarantee end-to-end theo source → shuffle → state → sink, và xử lý commit ambiguous, partial success, replay.
+A framework may guarantee internal checkpoint/state exactly-once, yet an external HTTP endpoint or separate database may lie outside that transaction. Specify end-to-end guarantees across source → shuffle → state → sink, handling ambiguous commits, partial successes, and replays.
 
-### 18.4. Một partition fail không làm run hoàn tất
+### 18.4. One Failed Partition Means the Run Is Incomplete
 
-Batch chỉ publish manifest khi đủ required parts, đúng snapshot/plan version và đối soát. Streaming checkpoint phải phản ánh các source positions liên quan; không dùng `maxOffset` của toàn topic để giả định mọi source partitions đã hoàn tất.
+Batch jobs publish manifests only when all required parts match snapshot/plan versions and reconcile. Streaming checkpoints must capture all relevant source positions; never use topic-wide `maxOffset` to assume every source partition is caught up.
 
-## 19. Đo skew, shuffle và chọn số partitions
+## 19. Measuring Skew, Shuffle, and Choosing Partition Counts
 
-| Nhóm metric | Ví dụ | Câu hỏi |
+| Metric Group | Examples | Question |
 | --- | --- | --- |
-| Input | `records_per_partition`, `bytes_per_partition` | Có dữ liệu lệch không? |
-| CPU | `task_duration_p95/p99`, `cpu_seconds` | Task nào kéo dài toàn job? |
-| Memory | `state_bytes_by_keygroup`, `heap_peak`, `spill_bytes` | Hot state có vượt RAM không? |
-| Network | `shuffle_read_bytes`, `shuffle_write_bytes` | Repartition tốn I/O bao nhiêu? |
-| Join | `join_matches_per_key`, `output_fanout_p99` | Có hot join output bùng nổ? |
-| Queue | `queue_depth`, `backpressure_duration` | Bottleneck ở đâu? |
-| Source | `consumer_lag_by_partition`, `oldest_offset_age` | Có nguy cơ vượt retention? |
-| Recovery | `checkpoint_duration`, `restore_time` | Đáp ứng RTO không? |
-| Correctness | `duplicates`, `missing_partitions`, `output_conflicts` | Có mất/trùng output không? |
-| Routing | `partition_plan_version`, `reshard_count` | Plan nào đang có hiệu lực? |
+| Input | `records_per_partition`, `bytes_per_partition` | Is the input skewed? |
+| CPU | `task_duration_p95/p99`, `cpu_seconds` | Which task drags the job? |
+| Memory | `state_bytes_by_keygroup`, `heap_peak`, `spill_bytes` | Does hot state exceed RAM? |
+| Network | `shuffle_read_bytes`, `shuffle_write_bytes` | How much I/O does repartitioning cost? |
+| Join | `join_matches_per_key`, `output_fanout_p99` | Is there a hot join output explosion? |
+| Queue | `queue_depth`, `backpressure_duration` | Where is the bottleneck? |
+| Source | `consumer_lag_by_partition`, `oldest_offset_age` | Is retention at risk of expiring? |
+| Recovery | `checkpoint_duration`, `restore_time` | Does recovery meet RTO? |
+| Correctness | `duplicates`, `missing_partitions`, `output_conflicts` | Are outputs lost or duplicated? |
+| Routing | `partition_plan_version`, `reshard_count` | Which plan is currently active? |
 
-### 19.1. Skew ratio theo số lượng
+### 19.1. Count-Based Skew Ratio
 
 \[
 SkewRatio=\frac{\max_i N_i}{(\sum_i N_i)/P}.
 \]
 
-Nếu 8 partitions có trung bình 125.000 records và partition nặng nhất 700.000, tỷ lệ lệch theo count là **5,6**. Đây không phải CPU skew hay memory skew: một partition ít record chứa JSON lớn vẫn có thể đắt hơn.
+If 8 partitions average 125,000 records while the heaviest holds 700,000, the count skew ratio is **5.6**. This does not capture CPU skew or memory skew: a partition with fewer records holding huge JSON payloads can still cost more.
 
-### 19.2. Benchmark chọn P
+### 19.2. Benchmarking to Choose P
 
-1. Chốt snapshot/policy và workload đại diện, gồm payload lớn và hot key.
-2. Có baseline single-worker hoặc nguồn authoritative để đối soát.
-3. Thử P=4/8/16/32 nếu kiến trúc cho phép.
-4. Đo throughput committed, p99 latency, shuffle bytes, spill, memory và checkpoint.
-5. Fault-injection: một worker crash, rebalance, sink timeout, replay và hot partition.
-6. Đối soát sum/count/join result theo input snapshot, không chỉ task success.
-7. Chọn P theo SLO, tài nguyên, cost và recovery, không chỉ CPU utilization cao.
-8. Với state dài hạn, tính cả chi phí migration khi thay P.
+1. Fix the snapshot/policy and a representative workload including large payloads and hot keys.
+2. Have a single-worker baseline or authoritative source for reconciliation.
+3. Test `P=4/8/16/32` where architecture permits.
+4. Measure committed throughput, p99 latency, shuffle bytes, spill, memory, and checkpoint time.
+5. Fault-inject: worker crash, rebalance, sink timeout, replay, and hot partitions.
+6. Reconcile sum/count/join results against the input snapshot, not just task completion.
+7. Choose P by SLO, resources, cost, and recoverability, not high CPU utilization alone.
+8. For long-lived state, factor in migration cost when changing P.
 
-**P không bắt buộc bằng số workers.** Nhiều logical shards có thể được map lên ít workers để dễ cân bằng nhưng quá nhiều shards tạo overhead, metadata, channels và small files.
+**P need not equal worker count.** Many logical shards can map onto fewer workers for easier balancing, though too many shards add overhead, metadata, channels, and small files.
 
-## 20. Ma trận kiểm thử các chiến lược phân vùng
+## 20. Test Matrix for Partitioning Strategies
 
-| Test | Tình huống | Kết quả mong đợi |
+| Test | Scenario | Expected Result |
 | --- | --- | --- |
-| T01 | Hash với P=1 | Mọi record tới partition 0 |
-| T02 | P=0 hoặc âm | Reject cấu hình |
-| T03 | Hash trả integer âm | `floorMod` vẫn trả ID không âm |
-| T04 | Cùng canonical key/cùng plan | Cùng partition |
-| T05 | Hai keys khác nhau có hash collision | Không bị dedup nhầm |
-| T06 | Key null/blank | Reject/quarantine theo policy |
-| T07 | Unicode NFC/NFD tương đương theo policy | Cùng canonical encoding |
-| T08 | Java và service ngôn ngữ khác | Golden hash test vectors khớp |
-| T09 | Composite key (AB,C) và (A,BC) | Serialization phân biệt |
-| T10 | Range biên 1000 | id=1000 thuộc range phía sau |
-| T11 | Bounds range không tăng | Reject plan |
-| T12 | Record có key null/out-of-range | Có policy, không mất âm thầm |
-| T13 | EventTime đúng UTC 17:00 bound | Thuộc partition mới |
-| T14 | Round-robin 5 records, P=3 | Phân phối 2,2,1 khi input order cố định |
-| T15 | Round-robin cùng customer nhiều partitions | Local sum không bị coi là global sum |
-| T16 | Random routing sau replay | Không dùng tùy tiện cho state owner |
-| T17 | Một customer tạo 70% records | Phát hiện hot key/skew |
-| T18 | Salted SUM/COUNT hot key | Kết quả merge bằng baseline |
-| T19 | Đổi saltBuckets 4→8 | Sum/count logic giữ nguyên; migration được kiểm tra |
-| T20 | AVG từ partials kích thước khác nhau | Merge sum/count thay average of averages |
-| T21 | DISTINCT COUNT có keys trùng partitions | Không cộng local distinct counts trực tiếp |
-| T22 | Global sort qua range partitions | Mỗi part sort và ranges không overlap |
-| T23 | Co-partitioned join hai nguồn | Cùng canonical key/hash/P/version |
-| T24 | Hai nguồn cùng P nhưng hash khác | Cần repartition hoặc phương án join khác |
-| T25 | Broadcast dimension thay snapshot | Có version/consistency check |
-| T26 | Join hot key fanout lớn | Đo giới hạn output/memory |
-| T27 | Kafka source partitions tăng | Không giả định key không đổi owner |
-| T28 | Key-group được chuyển worker | Restore state/timers/source progress đúng |
-| T29 | Stale worker ghi sau rebalance | Fencing từ chối |
-| T30 | Sink commit xong, worker crash | Replay idempotent |
-| T31 | CSV split gặp quoted newline | Không cắt/mất record |
-| T32 | SQL range có null ID | Xử lý null theo policy |
-| T33 | Output part retry hai lần | Manifest chọn một bản hợp lệ |
-| T34 | Hopping window một event ở nhiều windows | Đối soát số assignments, không one-to-one |
-| T35 | Late event sau plan migration | Correction theo đúng state/window |
-| T36 | Hot partition queue tăng | Backpressure và memory budget đủ |
-| T37 | P quá lớn với input nhỏ | Benchmark thấy overhead/small files |
-| T38 | Hash algorithm version thay đổi | Không áp checkpoint cũ vào mapping mới |
-| T39 | Snapshot nguồn đổi giữa attempts | Dừng retry cùng run hoặc tạo new run |
-| T40 | Partial aggregate retry hai lần | Không merge trùng partial |
-| T41 | Routing theo tenant/workload | Có fallback, fairness và quota |
-| T42 | Multi-currency trong group | Giữ currency, đối soát riêng |
-| T43 | Range chứa 90% data | Quantile hoặc hybrid routing |
-| T44 | Node chứa keyed state bị lỗi | Restore từ checkpoint/replay |
-| T45 | Tăng P nhưng sink có giới hạn chung | Không giả định throughput tăng vô hạn |
+| T01 | Hash with P=1 | Every record goes to partition 0 |
+| T02 | P=0 or negative | Configuration rejected |
+| T03 | Hash returns negative int | `floorMod` still yields non-negative ID |
+| T04 | Same canonical key / same plan | Same partition |
+| T05 | Two distinct keys with hash collision | Not falsely deduplicated |
+| T06 | Null/blank key | Rejected/quarantined per policy |
+| T07 | Unicode NFC/NFD equivalents per policy | Identical canonical encoding |
+| T08 | Java and another language service | Golden hash test vectors match |
+| T09 | Composite keys (AB,C) and (A,BC) | Serialization distinguishes them |
+| T10 | Range boundary 1000 | `id=1000` belongs to next range |
+| T11 | Non-increasing range bounds | Plan rejected |
+| T12 | Record with null/out-of-range key | Explicit policy, never silently dropped |
+| T13 | EventTime right on 17:00 UTC bound | Belongs to new partition |
+| T14 | Round-robin 5 records, P=3 | Distributes 2,2,1 under fixed input order |
+| T15 | Round-robin same customer across partitions | Local sum not treated as global sum |
+| T16 | Random routing after replay | Not used arbitrarily for state owners |
+| T17 | One customer generates 70% of records | Hot key/skew detected |
+| T18 | Salted SUM/COUNT hot key | Merged result matches baseline |
+| T19 | Change saltBuckets 4→8 | Logical sum/count unchanged; migration verified |
+| T20 | AVG from differently sized partials | Merge sum/count instead of average of averages |
+| T21 | DISTINCT COUNT with keys spanning partitions | Local distinct counts not summed directly |
+| T22 | Global sort via range partitions | Each part sorted and ranges non-overlapping |
+| T23 | Co-partitioned join of two sources | Same canonical key/hash/P/version |
+| T24 | Same P on two sources but different hashes | Repartition or choose another join plan |
+| T25 | Broadcast dimension snapshot change | Version/consistency check enforced |
+| T26 | Join hot key with high fan-out | Output/memory bounds measured |
+| T27 | Kafka source partitions increased | Do not assume keys keep old owners |
+| T28 | Key-group moved between workers | State/timers/source progress restored properly |
+| T29 | Stale worker writes after rebalance | Rejected by fencing |
+| T30 | Worker crashes after sink commit | Idempotent replay |
+| T31 | CSV split hits quoted newline | Record not sliced or lost |
+| T32 | SQL range with null ID | Nulls handled per policy |
+| T33 | Output part retried twice | Manifest selects one valid copy |
+| T34 | Hopping window places event in multiple windows | Reconcile by assignments, not one-to-one |
+| T35 | Late event after plan migration | Corrected in proper state/window |
+| T36 | Hot partition queue grows | Backpressure and memory budget hold |
+| T37 | P too large for small input | Benchmark exposes overhead/small files |
+| T38 | Hash algorithm version changes | Old checkpoints not applied to new mapping |
+| T39 | Source snapshot changes between attempts | Stop retrying same run or start new run |
+| T40 | Partial aggregate retried twice | Partial not merged twice |
+| T41 | Tenant/workload routing | Fallbacks, fairness, and quotas enforced |
+| T42 | Multi-currency in group | Preserve currency, reconcile separately |
+| T43 | Range holds 90% of data | Quantile or hybrid routing |
+| T44 | Node holding keyed state fails | Restored from checkpoint/replay |
+| T45 | Raise P with shared sink limit | Do not assume unbounded throughput growth |
 
-### 20.1. Bất biến phủ dữ liệu
+### 20.1. Coverage Invariants
 
-Với snapshot hữu hạn, một bước partitioning **một-một** phải giữ:
+On a finite snapshot, a **one-to-one** partitioning step must preserve:
 
 \[
 N_{\mathrm{input}} = \sum_{p=0}^{P-1}N_p.
 \]
 
-Với mỗi unique event hợp lệ đóng góp đúng một lần vào SUM của một currency:
+When each unique valid event contributes once to a currency's SUM:
 
 \[
 \sum_{\mathrm{uniqueValid}} amount
@@ -1096,23 +1096,23 @@ Với mỗi unique event hợp lệ đóng góp đúng một lần vào SUM củ
 = \sum_{\mathrm{finalGroups}} amount.
 \]
 
-Điều kiện là cùng snapshot, cùng policy, đúng kiểu tiền, không merge partial replay hai lần và không có phép biến đổi nghiệp vụ làm thay đổi amount. Nếu có broadcast, flatMap, join một-nhiều hoặc hopping windows, phải thiết kế bất biến theo số lần phát/assignment thay vì một-một.
+Conditions: same snapshot, same policy, proper money types, no double-merging replayed partials, and no business transforms altering amounts. With broadcasts, flatMaps, one-to-many joins, or hopping windows, define invariants over emission/assignment counts rather than one-to-one.
 
-### 20.2. Bất biến state
+### 20.2. State Invariants
 
-Ngoài số lượng và tổng tiền, phải kiểm tra:
+Beyond counts and sums, verify:
 
-- Mỗi logical key có **một owner được quyền commit** tại mỗi generation theo hợp đồng.
-- Mọi source position đã checkpoint được phản ánh trong state/output bền vững hoặc nhánh lỗi được phép.
-- Không để hai output manifests cùng xác nhận cùng logical partition của cùng run mà nội dung khác.
-- Khi retry, record có cùng business eventId không tạo side effect mới ngoài ý muốn.
-- Sau reshard, latest revision và sum/count theo key giống baseline từ snapshot authoritative.
+- Every logical key has **one authorized commit owner** per generation per contract.
+- Every checkpointed source position is reflected in durable state/output or an allowed error path.
+- Never allow two output manifests to commit differing contents for the same logical partition of a run.
+- On retry, records with the same business `eventId` trigger no unintended new side effects.
+- After resharding, latest revisions and per-key sum/count match the baseline from the authoritative snapshot.
 
-Một phép kiểm thử chỉ so **grand total** chưa đủ: hai sự kiện trùng/mất với cùng amount có thể làm tổng bằng nhau trong khi record identities sai.
+Checking only **grand totals** is insufficient: two missing/duplicated events of equal amount can cancel out in the total while record identities are wrong.
 
-## 21. Bài tập thiết kế pipeline phân tán
+## 21. Distributed Pipeline Design Exercise
 
-Một nền tảng DATA_PROCESSING có:
+A DATA_PROCESSING platform has:
 
 ~~~text
 Kafka payments + CSV history + Orders CDC
@@ -1123,74 +1123,74 @@ Kafka payments + CSV history + Orders CDC
     -> write database + Parquet snapshots
 ~~~
 
-Giả định:
+Assumptions:
 
-- 12 triệu payment events trong snapshot lịch sử.
-- Kafka có 8 source partitions; mong muốn 16 logical processing partitions.
-- Một customer chiếm 55% records, làm lệch tải theo key.
-- Có CDC UPDATE/DELETE và late events, cùng partial retry sau lỗi.
-- Reference dimension khoảng 50.000 rows; output phải đúng USD/EUR.
-- Scale workers từ 4 lên 8; sink DB có capacity hữu hạn.
-- Backfill có thể chạy song song streaming, không được mất/nhân đôi tiền.
+- 12 million payment events in historical snapshot.
+- Kafka has 8 source partitions; 16 logical processing partitions desired.
+- One customer generates 55% of records, skewing load by key.
+- CDC UPDATE/DELETE, late events, and partial retries after failures occur.
+- Reference dimension has ~50,000 rows; outputs must separate USD/EUR cleanly.
+- Scale workers from 4 to 8; sink DB has finite capacity.
+- Backfill may run concurrently with streaming without losing or doubling money.
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Vẽ mỗi điểm cần repartition và khóa dùng ở stage dedup, join và aggregate.
-2. Vì sao không thể tối ưu mọi phép toán bằng một partition key duy nhất?
-3. Định nghĩa canonical serializer/hash/P/version, có test vectors.
-4. Chọn range partition theo businessDate với timezone/cutoff và cận nửa mở.
-5. Thiết kế co-partition join với Orders; khi nào dimension đủ nhỏ để broadcast?
-6. Phát hiện hot key 55%, đề xuất salting/partial SUM khi có thể merge đúng.
-7. Phân biệt collision hash với duplicate event logic.
-8. Thiết kế source checkpoints theo Kafka partitions và state ownership theo shards.
-9. Với CDC UPDATE chuyển customer/ngày, làm sao retract old và apply new groups?
-10. Chia CSV theo record boundaries, snapshot/manifest và retry an toàn.
-11. Lập kế hoạch scale 4→8 workers, state handoff, fencing và reconciliation.
-12. Tăng Kafka partition count 8→16 ảnh hưởng gì tới key routing và ordering?
-13. Dashboard cần những metric skew, shuffle, spill, checkpoint, lag và output quality nào?
-14. Thử crash sau sink commit trước checkpoint và một partial output bị retry.
-15. So kết quả distributed với authoritative baseline theo customer/currency/businessDate.
+1. Diagram every repartition point and the key used at dedup, join, and aggregate stages.
+2. Why can no single partition key optimize every operation?
+3. Define a canonical serializer/hash/P/version with test vectors.
+4. Pick range partitioning by `businessDate` with timezone/cutoff and half-open bounds.
+5. Design co-partitioned join with Orders; when is the dimension small enough to broadcast?
+6. Detect the 55% hot key; propose salting/partial SUM where merging stays valid.
+7. Distinguish hash collisions from logical duplicate events.
+8. Design source checkpoints by Kafka partitions and state ownership by shards.
+9. For CDC UPDATEs moving customer/day, how do you retract old and apply new groups?
+10. Split CSV on record boundaries with safe snapshots/manifests and retries.
+11. Plan scaling 4→8 workers, state handoff, fencing, and reconciliation.
+12. How does increasing Kafka partitions 8→16 impact key routing and ordering?
+13. Which skew, shuffle, spill, checkpoint, lag, and output-quality metrics belong on the dashboard?
+14. Test crashing after sink commit before checkpoint and retrying a partial output.
+15. Reconcile distributed output against an authoritative baseline by `customer/currency/businessDate`.
 
-**Gợi ý lời giải:** dedup theo event identity, repartition theo orderId để join khi không broadcast, rồi repartition theo group key để aggregate. Với hot customer, chỉ split partial SUM/COUNT khi chứng minh merge đúng và giữ dedup xuyên buckets. Plan version, source snapshot, source progress, state shard và output version là những loại danh tính riêng.
+**Solution Hints:** dedup by event identity, repartition by `orderId` to join if not broadcasting, then repartition by group key to aggregate. For hot customers, split partial SUM/COUNT only when valid merging is proven and dedup holds across buckets. Plan version, source snapshot, source progress, state shard, and output version are distinct identities.
 
-### 21.1. Bài tập Java mở rộng
+### 21.1. Extended Java Exercises
 
-Từ `PartitionStrategiesExample` và `SaltedAggregateExample`:
+Building on `PartitionStrategiesExample` and `SaltedAggregateExample`:
 
-1. Sinh 10.003 records, 70% thuộc A; đo histogram theo P=4/8/16.
-2. Thử round-robin và local grouping rồi giải thích vì sao cần merge partials.
-3. Thay range bounds và test event đúng tại cận.
-4. Bổ sung Unicode NFC canonicalization và test hai cách biểu diễn một key.
-5. Viết composite key encoder length-prefixed với golden vectors.
-6. Đo tỷ lệ keys remap khi thay P.
-7. Dùng 4/8/16 salt buckets và so SUM/COUNT với baseline.
-8. Giả lập partial output retry hai lần; tạo partialId và idempotency ledger.
-9. Tạo 1.024 logical shards map lên workers; thay membership không đổi key→shard.
-10. Lưu metadata `snapshotId`, `partitionPlanVersion`, source ranges và output manifest.
-11. Giả lập stale worker sau migration và kiểm tra fencing.
-12. Đối soát kết quả nhiều partitions với một worker trên cùng source snapshot.
+1. Generate 10,003 records with 70% belonging to A; measure histograms across P=4/8/16.
+2. Try round-robin with local grouping and explain why merging partials is required.
+3. Adjust range bounds and test events sitting right on boundaries.
+4. Add Unicode NFC canonicalization and test two representations of the same key.
+5. Write a length-prefixed composite key encoder with golden vectors.
+6. Measure the key remap fraction when changing P.
+7. Use 4/8/16 salt buckets and compare SUM/COUNT against the baseline.
+8. Simulate retrying a partial output twice; create a `partialId` and idempotency ledger.
+9. Map 1,024 logical shards onto workers; change membership without altering key→shard.
+10. Persist metadata: `snapshotId`, `partitionPlanVersion`, source ranges, and output manifest.
+11. Simulate a stale worker after migration and verify fencing.
+12. Reconcile multi-partition results against a single worker on the same source snapshot.
 
-## 22. Checklist trước khi triển khai
+## 22. Pre-Deployment Checklist
 
-- [ ] Đã phân biệt source partition, logical shard, task, worker, physical node và output partition.
-- [ ] Partition key được chọn theo semantics của dedup, state, ordering, join và grouping.
-- [ ] Có canonical encoding, hash algorithm/seed/P/planVersion và golden test vectors.
-- [ ] Range bounds có cận nửa mở, xử lý null/out-of-range, được version hóa.
-- [ ] Phân biệt phép local với phép cần shuffle, repartition hoặc broadcast.
-- [ ] Join hai phía có compatible partitioner hoặc kế hoạch shuffle/broadcast rõ.
-- [ ] Theo dõi skew theo records, bytes, CPU, state, fanout và task duration.
-- [ ] Chỉ salting khi partial aggregation có thể merge đúng và dedup xuyên salt.
-- [ ] Không dùng random/round-robin để ngầm bảo đảm state ownership.
-- [ ] Partial outputs có version/idempotent commit; AVG không được tính bằng average-of-averages.
-- [ ] Không dùng hash/partition ID thay business identity để dedup.
-- [ ] Thay P/hash/membership có state migration, fencing, checkpoint và rollback.
-- [ ] Source offsets và keyed state được quản lý độc lập qua shuffle.
-- [ ] Batch splits không cắt record, snapshot/manifest được cố định cho retry.
-- [ ] Streaming giữ partition ordering, watermark, state TTL và backpressure theo contract.
-- [ ] Sink dùng version/unique key hoặc transaction ngăn replay double apply.
-- [ ] Đối soát count/sum/join theo key, currency, event-time window và snapshot.
-- [ ] Có metric skew, shuffle, spill, consumer lag, checkpoint và restore time.
-- [ ] Đã kiểm thử hot key, range boundary, reshard, stale owner, retry và partial commit.
-- [ ] Benchmark P theo SLO, tài nguyên, throughput committed và khả năng phục hồi.
+- [ ] Distinguished source partition, logical shard, task, worker, physical node, and output partition.
+- [ ] Partition keys chosen to match dedup, state, ordering, join, and grouping semantics.
+- [ ] Canonical encoding, hash algorithm/seed/P/planVersion, and golden test vectors documented.
+- [ ] Range bounds use half-open intervals, handle nulls/out-of-range, and are versioned.
+- [ ] Local operations distinguished from operations requiring shuffle, repartition, or broadcast.
+- [ ] Two-sided joins have compatible partitioners or explicit shuffle/broadcast plans.
+- [ ] Skew monitored by records, bytes, CPU, state, fan-out, and task duration.
+- [ ] Salting used only when partial aggregation merges accurately and dedup spans salts.
+- [ ] Random/round-robin never implicitly relied upon for state ownership.
+- [ ] Partial outputs have versions/idempotent commits; AVG never computed as average-of-averages.
+- [ ] Hash/partition IDs never substituted for business identity during dedup.
+- [ ] Changing P/hash/membership includes state migration, fencing, checkpoints, and rollback.
+- [ ] Source offsets and keyed state tracked independently across shuffles.
+- [ ] Batch splits respect record boundaries; snapshots/manifests pinned for retries.
+- [ ] Streaming preserves partition ordering, watermarks, state TTL, and backpressure per contract.
+- [ ] Sink uses version/unique keys or transactions preventing replay double-apply.
+- [ ] Count/sum/join reconciled by key, currency, event-time window, and snapshot.
+- [ ] Metrics cover skew, shuffle, spill, consumer lag, checkpoints, and restore time.
+- [ ] Tested hot keys, range boundaries, resharding, stale owners, retries, and partial commits.
+- [ ] P benchmarked against SLO, resources, committed throughput, and recoverability.
 
-**Kết luận:** Chia dữ liệu theo **khóa, khoảng hoặc cách phân phối khác** là quyết định về **nơi bản ghi và trạng thái được xử lý**, không chỉ chia đều số lượng. Hash theo key hỗ trợ state locality nhưng có hot key; range giúp query/sort theo khoảng nhưng có hot range; round-robin phù hợp cho bước độc lập; consistent/rendezvous hashing và logical shards hỗ trợ thay đổi owner nhưng vẫn cần state migration. Trong DATA_PROCESSING, Java Collections/Stream API giúp mô hình hóa các chiến lược partition và partial aggregates, còn hệ batch/streaming phân tán cần shuffle, checkpoint, idempotency, fencing, backpressure và đối soát để giữ tính đúng đắn khi scale, retry hoặc xử lý dữ liệu đến muộn.
+**Conclusion:** Partitioning data by **key, range, or another distribution strategy** decides **where records and state are processed**, not just how counts are split. Key hashing supports state locality but suffers hot keys; range supports range queries/sorts but suffers hot ranges; round-robin suits independent steps; consistent/rendezvous hashing and logical shards ease owner changes yet still need state migration. In DATA_PROCESSING, Java Collections/Stream API model partitioning strategies and partial aggregates cleanly, while distributed batch/streaming systems require shuffles, checkpoints, idempotency, fencing, backpressure, and reconciliation to stay accurate across scaling, retries, and late data.

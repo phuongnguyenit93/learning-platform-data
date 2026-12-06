@@ -1,48 +1,48 @@
-# Cung cấp cấu hình bằng biến môi trường, envFrom hoặc volume
+# Providing Configuration via Environment Variables, envFrom, or Volumes
 
-> **Chương:** ConfigMap  
-> **Mô-đun:** `DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES`  
-> **Trọng tâm:** Đưa cấu hình không nhạy cảm vào Pod bằng `env.valueFrom.configMapKeyRef`, `envFrom.configMapRef` hoặc volume; hiểu tác động đến cập nhật ứng dụng, vòng đời Pod, rollout và xử lý sự cố.
+> **Chapter:** ConfigMap  
+> **Module:** `DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES`  
+> **Focus:** Injecting non-sensitive configuration into Pods using `env.valueFrom.configMapKeyRef`, `envFrom.configMapRef`, or volumes; understanding the impact on application updates, Pod lifecycle, rollouts, and troubleshooting.
 
-Trong Kubernetes, một container image thường được tái sử dụng ở nhiều môi trường: development, staging và production. Thay vì build một image riêng chỉ vì thay thời gian timeout, mức log hoặc cờ tính năng, ta có thể lưu **cấu hình không bí mật** trong **ConfigMap**, sau đó chỉ rõ cách các container đọc cấu hình ấy. Kubernetes cung cấp ba cách rất phổ biến: chọn **từng key thành biến môi trường**, đưa **nhiều key thành biến môi trường** hoặc **mount thành file trên filesystem của container**.
+In Kubernetes, a single container image is often reused across multiple environments: development, staging, and production. Instead of building a separate image just to change a timeout, log level, or feature flag, you can store **non-secret configuration** in a **ConfigMap**, then specify how containers read that configuration. Kubernetes provides three very common ways: selecting **individual keys as environment variables**, injecting **multiple keys as environment variables**, or **mounting as files on the container's filesystem**.
 
-Ba cách này trông gần giống nhau trong manifest, nhưng **khác biệt quan trọng nhất là lúc nào giá trị được nạp và điều gì xảy ra khi ConfigMap thay đổi**. Hiểu đúng giúp bạn triển khai, cập nhật, quan sát và khắc phục sự cố workload theo **trạng thái mong muốn**, tránh tình huống "đã sửa ConfigMap mà ứng dụng vẫn dùng cấu hình cũ".
+These three approaches look similar in manifests, yet **the most important difference is when the values are loaded and what happens when the ConfigMap changes**. Understanding this properly helps you deploy, update, observe, and troubleshoot workloads according to **desired state**, avoiding the situation where "the ConfigMap was edited, yet the application still uses the old configuration."
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích ConfigMap là gì, khác Secret ra sao và vì sao nó thuộc **namespace**.
-2. Tạo ConfigMap từ YAML, các cặp `--from-literal`, `--from-file` hoặc `--from-env-file` trong phạm vi lab được phép.
-3. Viết `env.valueFrom.configMapKeyRef` để ánh xạ **một key** vào **tên biến môi trường tùy chọn** trong container.
-4. Viết `envFrom.configMapRef` để nạp **nhiều key**, biết cách dùng `prefix` và giải quyết trùng tên.
-5. Mount ConfigMap thành volume, giới hạn file bằng `items`, đổi tên/đường dẫn file, đặt quyền `defaultMode` và nhận diện tác động của `subPath`.
-6. Phân biệt **biến môi trường là snapshot lúc khởi tạo container** với **file ConfigMap có thể được kubelet cập nhật về sau**; hiểu ứng dụng vẫn cần đọc lại/reload.
-7. Xử lý các trường hợp ConfigMap hoặc key không tồn tại, sai namespace, selector sai, file permissions, API/RBAC và thay đổi không kích hoạt rollout.
-8. Thực hiện một lab an toàn gồm hai ConfigMap và một Deployment, quan sát cấu hình qua cả ba cách, thử cập nhật rồi phục hồi và dọn đúng tài nguyên.
+1. Explain what a ConfigMap is, how it differs from a Secret, and why it is **namespaced**.
+2. Create ConfigMaps from YAML, `--from-literal` pairs, `--from-file`, or `--from-env-file` within an authorized lab scope.
+3. Write `env.valueFrom.configMapKeyRef` to map **a single key** to an **optional custom environment variable name** in a container.
+4. Write `envFrom.configMapRef` to load **multiple keys**, know how to use `prefix`, and resolve name collisions.
+5. Mount a ConfigMap as a volume, restrict files using `items`, rename/re-path files, set `defaultMode` permissions, and identify the impact of `subPath`.
+6. Distinguish **environment variables as snapshots at container initialization** from **ConfigMap files that kubelet can update later**; understand that applications still need to re-read/reload.
+7. Handle cases where a ConfigMap or key does not exist, wrong namespace, wrong selector, file permissions, API/RBAC, and changes that do not trigger rollouts.
+8. Perform a safe lab consisting of two ConfigMaps and one Deployment, observe configuration via all three methods, test updates, then restore and clean up resources properly.
 
-## 1. ConfigMap trong mô hình Kubernetes
+## 1. ConfigMap in the Kubernetes Model
 
-**ConfigMap** là đối tượng API thuộc core group `v1`, dùng để lưu các cặp key–value cấu hình **không bí mật**. Dữ liệu có thể xuất hiện dưới dạng chuỗi ở trường `data` hoặc bytes mã hóa base64 ở `binaryData`. Cách Pod dùng dữ liệu được mô tả trong `spec` của chính Pod hoặc Pod template của Deployment/StatefulSet/DaemonSet/Job.
+**ConfigMap** is an API object in the core `v1` group used to store **non-secret** configuration key-value pairs. Data can appear as strings in the `data` field or base64-encoded bytes in `binaryData`. How a Pod consumes the data is described in the `spec` of the Pod itself or the Pod template of a Deployment/StatefulSet/DaemonSet/Job.
 
 ~~~mermaid
 flowchart LR
-    G["GitOps/IaC/manifest ConfigMap"] --> A["Kubernetes API: ConfigMap"]
-    A --> K["Kubelet chuẩn bị môi trường Pod"]
-    K --> E1["env.valueFrom: một key"]
-    K --> E2["envFrom: nhiều key"]
-    K --> V["configMap volume: file"]
+    G["GitOps/IaC/ConfigMap manifest"] --> A["Kubernetes API: ConfigMap"]
+    A --> K["Kubelet prepares Pod environment"]
+    K --> E1["env.valueFrom: single key"]
+    K --> E2["envFrom: multiple keys"]
+    K --> V["configMap volume: files"]
     E1 --> C["Container process"]
     E2 --> C
     V --> F["Filesystem /etc/app"]
     F --> C
 ~~~
 
-**Điểm cần nhớ:** ConfigMap **không tự cấu hình một tiến trình**. Kubernetes chỉ cung cấp giá trị dưới hình thức đã khai báo; ứng dụng phải có code/entrypoint đọc biến môi trường hoặc file đúng vị trí.
+**Point to remember:** ConfigMap **does not automatically configure a process**. Kubernetes only provides values in the declared form; the application must have code/entrypoint logic to read environment variables or files at the right path.
 
-### 1.1. Phân biệt data, binaryData, metadata
+### 1.1. Distinguishing data, binaryData, metadata
 
-Ví dụ ConfigMap hoàn chỉnh:
+Complete ConfigMap example:
 
 ~~~yaml
 apiVersion: v1
@@ -61,92 +61,92 @@ data:
     feature.recommendations.enabled=true
 ~~~
 
-Giải thích:
+Explanation:
 
-| Thành phần | Ý nghĩa |
+| Component | Meaning |
 | --- | --- |
-| `metadata.name` | Tên ConfigMap được container tham chiếu |
-| `metadata.namespace` | ConfigMap thuộc **một namespace cụ thể** |
-| `metadata.labels` | Nhãn giúp tổ chức/truy vấn ConfigMap, không phải biến môi trường |
-| `data.APP_MODE` | Giá trị **chuỗi** có thể ánh xạ vào env hoặc file |
-| `data.LOG_LEVEL` | Chuỗi `info`, không có ý nghĩa runtime cho tới khi ứng dụng đọc |
-| `data.RETRY_COUNT` | YAML nên lưu thành chuỗi `"3"`, vì `ConfigMap.data` yêu cầu string |
-| `data.app.properties` | Chuỗi nhiều dòng có thể tạo file `app.properties` trong volume |
+| `metadata.name` | ConfigMap name referenced by the container |
+| `metadata.namespace` | ConfigMap belongs to **a specific namespace** |
+| `metadata.labels` | Labels for organizing/querying ConfigMaps, not environment variables |
+| `data.APP_MODE` | **String** value mappable to env or file |
+| `data.LOG_LEVEL` | String `info`, has no runtime meaning until read by the application |
+| `data.RETRY_COUNT` | YAML should store this as string `"3"`, because `ConfigMap.data` requires strings |
+| `data.app.properties` | Multi-line string capable of producing file `app.properties` in a volume |
 
-**Không đặt password, API token, khóa riêng, credential hoặc dữ liệu nhạy cảm vào ConfigMap.** Nó không cung cấp cơ chế che giấu bí mật chỉ vì nằm trong Kubernetes API. Với bí mật, cần Secret và cơ chế bảo vệ bổ sung như RBAC, encryption at rest, external secret management và quy trình xoay vòng.
+**Do not put passwords, API tokens, private keys, credentials, or sensitive data into a ConfigMap.** It does not provide secret-hiding protection just by living in the Kubernetes API. For secrets, you need Secrets and additional protections such as RBAC, encryption at rest, external secret management, and rotation processes.
 
-### 1.2. Giới hạn và phạm vi
+### 1.2. Limits and Scope
 
-- ConfigMap là **namespaced**. Pod trong namespace `demo` tham chiếu ConfigMap cùng namespace; không khai báo `namespace` tùy ý trong `configMapKeyRef` để kéo ConfigMap từ namespace khác.
-- ConfigMap phù hợp cho **cấu hình nhỏ**, giới hạn dữ liệu thường khoảng **1 MiB** mỗi ConfigMap. Không dùng nó để chứa file lớn, artifact ứng dụng, bộ dữ liệu hay hệ thống lưu trữ.
-- ConfigMap có thể được dùng bởi **nhiều Pod**, nhưng Pod nào dùng nó cũng phải khai báo tham chiếu riêng trong Pod spec.
-- Thay ConfigMap không đồng nghĩa Pod template của Deployment đã đổi hoặc ứng dụng tự khởi động lại.
-- `data` lưu chuỗi UTF-8; với bytes không phù hợp dạng text, cân nhắc `binaryData` và cách tiêu thụ phù hợp. Base64 **không phải mã hóa bảo mật**.
+- ConfigMaps are **namespaced**. A Pod in namespace `demo` references ConfigMaps in the same namespace; you cannot arbitrarily declare a `namespace` inside `configMapKeyRef` to pull a ConfigMap from another namespace.
+- ConfigMap is intended for **small configurations**, with a typical data limit of about **1 MiB** per ConfigMap. Do not use it to hold large files, application artifacts, datasets, or as a storage system.
+- A ConfigMap can be used by **multiple Pods**, but each Pod using it must declare its own reference in its Pod spec.
+- Changing a ConfigMap does not mean a Deployment's Pod template has changed or that the application automatically restarts.
+- `data` stores UTF-8 strings; for bytes unsuitable as text, consider `binaryData` and an appropriate consumption mechanism. Base64 is **not security encryption**.
 
-### 1.3. Quy trình quyết định trước khi chọn cách inject
+### 1.3. Decision Flow Before Choosing an Injection Method
 
-| Nhu cầu ứng dụng | Cách ưu tiên | Tại sao? |
+| Application Need | Preferred Approach | Why? |
 | --- | --- | --- |
-| Chỉ cần `DATABASE_HOST` hoặc `APP_MODE` | `env` + `configMapKeyRef` | Chọn đúng key, kiểm soát tên env |
-| Nhiều tham số dạng `LOG_LEVEL`, `HTTP_TIMEOUT`, `FEATURE_X` | `envFrom` | Không phải khai báo từng key |
-| Ứng dụng mong file `application.properties`/`config.yaml` | ConfigMap **volume** | Giữ định dạng file, đúng path ứng dụng |
-| Muốn thay file mà không tạo Pod mới | Volume + ứng dụng **reload** | Kubelet có thể cập nhật nội dung mount; env không đổi tự động |
-| Muốn rollout rõ revision và kiểm chứng | ConfigMap versioning + Deployment template update | Dễ rollback/đồng bộ với GitOps |
-| Password, token, private key | **Secret**, không phải ConfigMap | Cần cơ chế bảo vệ thông tin nhạy cảm |
+| Only need `DATABASE_HOST` or `APP_MODE` | `env` + `configMapKeyRef` | Selects exact key, controls env name |
+| Many parameters like `LOG_LEVEL`, `HTTP_TIMEOUT`, `FEATURE_X` | `envFrom` | Avoids declaring each key individually |
+| Application expects `application.properties`/`config.yaml` file | ConfigMap **volume** | Preserves file format and expected application path |
+| Want to change files without creating a new Pod | Volume + application **reload** | Kubelet can update mounted content; env does not auto-change |
+| Want clear rollout revisions and verification | ConfigMap versioning + Deployment template update | Easy to rollback/sync with GitOps |
+| Passwords, tokens, private keys | **Secret**, not ConfigMap | Requires protection for sensitive information |
 
-## 2. Cách tạo và quan sát ConfigMap
+## 2. How to Create and Inspect a ConfigMap
 
-### 2.1. Khai báo declarative bằng YAML
+### 2.1. Declarative Definition with YAML
 
-Với ConfigMap `catalog-settings` ở trên, lưu YAML vào file `catalog-settings.yaml` rồi chỉ trên cluster lab được phép:
+Using the `catalog-settings` ConfigMap above, save the YAML to `catalog-settings.yaml` and only on an authorized lab cluster:
 
 ~~~bash
 kubectl config current-context
 kubectl get namespace demo
 
-# Ghi dữ liệu cấu hình vào API server: chỉ làm trên namespace lab.
+# Write configuration data to the API server: only do this in a lab namespace.
 kubectl apply -f catalog-settings.yaml
 
-# Đọc lại đối tượng, không lấy từ bộ nhớ shell.
+# Read the object back, do not rely on shell memory.
 kubectl -n demo get configmap catalog-settings
 kubectl -n demo describe configmap catalog-settings
 kubectl -n demo get configmap catalog-settings -o yaml
 ~~~
 
-`kubectl describe configmap` tiện xem các key và dung lượng, nhưng **đừng in toàn bộ nội dung cấu hình ra ticket công khai** nếu nó chứa URL nội bộ, danh tính hoặc thông tin hạn chế chia sẻ.
+`kubectl describe configmap` is convenient for viewing keys and sizes, but **do not paste entire configuration contents into public tickets** if they contain internal URLs, identities, or restricted information.
 
-### 2.2. Tạo nhanh từ literal
+### 2.2. Quick Creation from Literals
 
 ~~~bash
-# Chỉ trên namespace lab, khi tên này chưa được một nguồn khác quản lý.
+# Only in a lab namespace, when this name is not already managed by another source.
 kubectl -n demo create configmap catalog-flags \
   --from-literal=APP_MODE=lab \
   --from-literal=LOG_LEVEL=debug
 ~~~
 
-`--from-literal` phù hợp với vài giá trị nhỏ khi thử nghiệm. Tuy nhiên, cấu hình quan trọng nên tồn tại ở **manifest/GitOps** để có lịch sử thay đổi, review và môi trường tái lập được.
+`--from-literal` is suitable for a few small values during experimentation. However, important configuration should live in **manifests/GitOps** for change history, reviews, and reproducible environments.
 
-### 2.3. Tạo từ file
+### 2.3. Creating from a File
 
-Nếu trên máy local đã có file `app.properties`:
+If a local file `app.properties` exists:
 
 ~~~bash
 kubectl -n demo create configmap catalog-file \
   --from-file=app.properties
 ~~~
 
-Kubernetes sẽ dùng tên file làm key theo cách gọi này, ví dụ `data["app.properties"]`. Bạn cũng có thể đặt tên key chủ động:
+Kubernetes uses the filename as the key with this invocation, e.g., `data["app.properties"]`. You can also set the key name explicitly:
 
 ~~~bash
 kubectl -n demo create configmap catalog-file \
   --from-file=custom.properties=app.properties
 ~~~
 
-Các lệnh `create` trên là **những ví dụ thay thế nhau**, không phải một chuỗi chạy liên tiếp với cùng tên object. Nếu ConfigMap đã tồn tại, lệnh `create` thông thường trả lỗi `AlreadyExists`; không xóa cấu hình đang dùng chỉ để chạy lại ví dụ.
+The `create` commands above are **alternative examples**, not a sequence to run back-to-back with the same object name. If a ConfigMap already exists, a standard `create` command returns `AlreadyExists`; do not delete actively used configuration just to re-run an example.
 
-### 2.4. Tạo từ file env
+### 2.4. Creating from an Env File
 
-Nếu có `settings.env` dạng:
+If you have `settings.env` like:
 
 ~~~dotenv
 APP_MODE=lab
@@ -154,16 +154,16 @@ LOG_LEVEL=info
 RETRY_COUNT=3
 ~~~
 
-thì có thể dùng:
+then you can use:
 
 ~~~bash
 kubectl -n demo create configmap catalog-env \
   --from-env-file=settings.env
 ~~~
 
-Lệnh đọc các cặp key–value từ file local và tạo `data` dạng chuỗi. Đây **không phải** cơ chế tự cập nhật ConfigMap mỗi khi file local thay đổi; muốn đồng bộ phải áp dụng lại cấu hình theo quy trình phù hợp.
+This command reads key-value pairs from the local file and creates string entries in `data`. This is **not** a mechanism that automatically updates the ConfigMap whenever the local file changes; to sync, you must re-apply configuration via the proper process.
 
-### 2.5. Kiểm tra API schema và RBAC
+### 2.5. Inspecting API Schema and RBAC
 
 ~~~bash
 kubectl explain configmap
@@ -171,19 +171,19 @@ kubectl explain pod.spec.containers.env
 kubectl explain pod.spec.containers.envFrom
 kubectl explain pod.spec.volumes.configMap
 
-# Xem quyền hiện tại trước khi tạo/sửa object.
+# Check current permissions before creating/modifying objects.
 kubectl auth can-i get configmaps --namespace demo
 kubectl auth can-i create configmaps --namespace demo
 kubectl auth can-i update configmaps --namespace demo
 ~~~
 
-**Có quyền xem ConfigMap không đồng nghĩa có quyền đọc Secret.** Ngược lại, cấu hình không bí mật vẫn có thể nhạy về kiến trúc và được giới hạn truy cập qua RBAC. Kubelet và các thành phần hệ thống có cơ chế đọc dữ liệu cần thiết cho Pod, khác với quyền người dùng chạy `kubectl`.
+**Having permission to view ConfigMaps does not imply having permission to read Secrets.** Conversely, non-secret configuration can still be architecturally sensitive and restricted via RBAC. Kubelet and system components have mechanisms to read the data needed for Pods, distinct from the permissions of a user running `kubectl`.
 
-## 3. Cách thứ nhất — `env.valueFrom.configMapKeyRef` lấy một key
+## 3. Method One — `env.valueFrom.configMapKeyRef` for a Single Key
 
-**Mục tiêu:** lấy đúng **một giá trị** từ ConfigMap và gắn nó vào một **tên biến môi trường** của container.
+**Objective:** retrieve **a single value** from a ConfigMap and bind it to an **environment variable name** in a container.
 
-Giả sử ConfigMap `catalog-settings` có:
+Suppose ConfigMap `catalog-settings` contains:
 
 ~~~yaml
 data:
@@ -192,7 +192,7 @@ data:
   RETRY_COUNT: "3"
 ~~~
 
-Trong `spec.containers[]` của Pod hoặc Pod template:
+Inside `spec.containers[]` of a Pod or Pod template:
 
 ~~~yaml
 env:
@@ -208,35 +208,35 @@ env:
         key: RETRY_COUNT
 ~~~
 
-Khi container được khởi tạo, nó có thể nhận:
+When the container is initialized, it receives:
 
 ~~~text
 APP_MODE=staging
 RETRY_LIMIT=3
 ~~~
 
-**Đọc đúng cấu trúc:**
+**Reading the structure accurately:**
 
-- `env[].name` là tên biến môi trường **trong container**.
-- `configMapKeyRef.name` là tên **ConfigMap**.
-- `configMapKeyRef.key` là key **bên trong ConfigMap**.
-- Tên biến có thể khác tên key, ví dụ `RETRY_LIMIT` lấy từ `RETRY_COUNT`.
-- Đây là cấu hình ở **mỗi container**, không tự xuất hiện trong container sidecar khác cùng Pod.
+- `env[].name` is the environment variable name **inside the container**.
+- `configMapKeyRef.name` is the **ConfigMap** name.
+- `configMapKeyRef.key` is the key **inside the ConfigMap**.
+- The variable name can differ from the key name, e.g., `RETRY_LIMIT` pulls from `RETRY_COUNT`.
+- This configuration is **per-container** and does not automatically appear in another sidecar container in the same Pod.
 
-### 3.1. Khi nào dùng?
+### 3.1. When to Use?
 
-Phù hợp khi:
+Suitable when:
 
-1. Ứng dụng chỉ đọc vài biến cụ thể.
-2. Muốn công khai rõ các dependencies cấu hình của container trong code review.
-3. Muốn **đổi tên key** sang biến env theo hợp đồng ứng dụng.
-4. Muốn cho phép một key tùy chọn và có logic default được thiết kế trước.
+1. The application reads only a few specific variables.
+2. You want to explicitly expose the container's configuration dependencies during code review.
+3. You want to **rename a key** to an env var matching the application contract.
+4. You want to allow an optional key with pre-designed default logic.
 
-Một file YAML có nhiều key không có nghĩa bạn phải nạp toàn bộ; cách `configMapKeyRef` giúp giới hạn bề mặt cấu hình truyền vào tiến trình.
+A YAML file having many keys does not mean you must load all of them; `configMapKeyRef` narrows the configuration surface passed into the process.
 
-### 3.2. Key không tồn tại: `optional`
+### 3.2. Missing Keys: `optional`
 
-Ví dụ tham chiếu bắt buộc:
+Required reference example:
 
 ~~~yaml
 env:
@@ -248,9 +248,9 @@ env:
         optional: false
 ~~~
 
-Nếu `catalog-settings` không có key `FEATURE_COLOR`, container có thể không bắt đầu và báo lỗi cấu hình, thường thể hiện qua `CreateContainerConfigError` hoặc Events.
+If `catalog-settings` lacks key `FEATURE_COLOR`, the container may fail to start and report a configuration error, typically via `CreateContainerConfigError` or Events.
 
-Có thể dùng:
+You can use:
 
 ~~~yaml
 env:
@@ -262,18 +262,18 @@ env:
         optional: true
 ~~~
 
-Khi tham chiếu tùy chọn thiếu ConfigMap hoặc key theo semantics của trường này, biến tương ứng **có thể không được khai báo trong environment**. Không nhầm **biến không tồn tại** với **biến tồn tại nhưng chứa chuỗi rỗng**. Ứng dụng phải có default rõ ràng nếu hỗ trợ cấu hình tùy chọn.
+When an optional reference is missing the ConfigMap or key per this field's semantics, the corresponding variable **may be omitted from the environment**. Do not confuse **a non-existent variable** with **an existing variable holding an empty string**. Applications must have clear defaults if optional configuration is supported.
 
-### 3.3. Không trộn `value` và `valueFrom` cho cùng một entry
+### 3.3. Do Not Mix `value` and `valueFrom` in the Same Entry
 
-Hai kiểu khai báo riêng:
+Two separate declaration styles:
 
 ~~~yaml
-# Hằng số trực tiếp trong Pod spec:
+# Direct constant in Pod spec:
 - name: APP_MODE
   value: "lab"
 
-# Hoặc tham chiếu ConfigMap:
+# Or ConfigMap reference:
 - name: APP_MODE
   valueFrom:
     configMapKeyRef:
@@ -281,11 +281,11 @@ Hai kiểu khai báo riêng:
       key: APP_MODE
 ~~~
 
-Trong một mục `env[]`, không đặt đồng thời `value` và `valueFrom` như hai nguồn cạnh tranh. Nếu muốn fallback khi ConfigMap thiếu, hãy dùng logic ứng dụng hoặc thiết kế manifest có điều kiện rõ ràng; `optional: true` không có nghĩa tự lấy giá trị của `value` ở cùng entry.
+In a single `env[]` entry, do not specify both `value` and `valueFrom` as competing sources. If you want fallback behavior when a ConfigMap is missing, use application logic or explicit manifest templating; `optional: true` does not mean automatically falling back to `value` on the same entry.
 
-## 4. Cách thứ hai — `envFrom.configMapRef` nạp nhiều key
+## 4. Method Two — `envFrom.configMapRef` to Load Multiple Keys
 
-**Mục tiêu:** ánh xạ nhiều cặp key–value trong `data` của ConfigMap thành **biến môi trường** một cách gọn hơn.
+**Objective:** map multiple key-value pairs in a ConfigMap's `data` into **environment variables** more concisely.
 
 ~~~yaml
 envFrom:
@@ -293,20 +293,20 @@ envFrom:
       name: catalog-settings
 ~~~
 
-Giả sử ConfigMap có `APP_MODE`, `LOG_LEVEL` và `RETRY_COUNT`, ứng dụng nhận những biến tương ứng khi container được tạo.
+Suppose the ConfigMap has `APP_MODE`, `LOG_LEVEL`, and `RETRY_COUNT`; the application receives those corresponding variables when the container is created.
 
-### 4.1. `envFrom` khác `env` như thế nào?
+### 4.1. How `envFrom` Differs from `env`
 
-| Khía cạnh | `env.valueFrom.configMapKeyRef` | `envFrom.configMapRef` |
+| Aspect | `env.valueFrom.configMapKeyRef` | `envFrom.configMapRef` |
 | --- | --- | --- |
-| Phạm vi | **Một key** cho mỗi entry | **Nhiều key** từ một ConfigMap |
-| Tên biến | Do `env[].name` đặt, có thể khác tên key | Thường lấy tên từ key, có thể thêm `prefix` |
-| Kiểm soát key | Chọn chính xác key cần lấy | Mặc định đưa các key hợp lệ trong `data` vào environment |
-| Cấu hình tùy chọn | `configMapKeyRef.optional` | `configMapRef.optional` |
-| Rủi ro khi người khác thêm key | Không ảnh hưởng danh sách env đã chọn | Container mới có thể nhận thêm biến mới |
-| Tình huống phù hợp | Hợp đồng env hẹp, tên riêng | Nhóm tham số có naming convention rõ |
+| Scope | **One key** per entry | **Multiple keys** from a ConfigMap |
+| Variable name | Set by `env[].name`, can differ from key name | Typically taken from key name, optional `prefix` |
+| Key control | Selects exact keys needed | Injects valid keys from `data` into environment by default |
+| Optional config | `configMapKeyRef.optional` | `configMapRef.optional` |
+| Risk when others add keys | Does not affect selected env list | New containers may receive additional new variables |
+| Best fit | Narrow env contract, custom names | Parameter groups with clear naming conventions |
 
-### 4.2. Dùng `prefix` để tránh trùng tên
+### 4.2. Using `prefix` to Avoid Name Collisions
 
 ~~~yaml
 envFrom:
@@ -315,7 +315,7 @@ envFrom:
       name: catalog-settings
 ~~~
 
-Khi các key hợp lệ là `APP_MODE`, `LOG_LEVEL` và `RETRY_COUNT`, container có thể nhận:
+When valid keys are `APP_MODE`, `LOG_LEVEL`, and `RETRY_COUNT`, the container receives:
 
 ~~~text
 CATALOG_APP_MODE=staging
@@ -323,11 +323,11 @@ CATALOG_LOG_LEVEL=info
 CATALOG_RETRY_COUNT=3
 ~~~
 
-**`prefix` chỉ đổi tên biến môi trường được inject**, không sửa key thực trong ConfigMap. Khi debug, đừng chạy `printenv LOG_LEVEL` rồi cho rằng `envFrom` thất bại nếu template thực dùng `CATALOG_LOG_LEVEL`.
+**`prefix` only changes the injected environment variable names**, without modifying the actual keys in the ConfigMap. When debugging, do not run `printenv LOG_LEVEL` and conclude `envFrom` failed if the template actually uses `CATALOG_LOG_LEVEL`.
 
-### 4.3. Trùng tên và thứ tự ưu tiên
+### 4.3. Name Collisions and Precedence Order
 
-Giả sử:
+Suppose:
 
 ~~~yaml
 data:
@@ -346,35 +346,35 @@ env:
     value: "warn"
 ~~~
 
-Trong container, `LOG_LEVEL` được lấy từ **entry `env` khai báo cụ thể**, thường là `warn`, dù `envFrom` có key `LOG_LEVEL=info`. `HTTP_TIMEOUT` vẫn được lấy qua `envFrom`.
+Inside the container, `LOG_LEVEL` is taken from the **explicit `env` entry**, which is `warn`, even though `envFrom` has key `LOG_LEVEL=info`. `HTTP_TIMEOUT` is still populated via `envFrom`.
 
-Với **nhiều nguồn `envFrom`** có các biến trùng tên, nguồn **xuất hiện sau** được ưu tiên đối với biến trùng theo semantics Kubernetes. Các entry `env` khai báo trực tiếp có độ ưu tiên cao hơn `envFrom`. Hãy tránh phụ thuộc quá mức vào việc override ẩn: dùng naming convention/prefix và kiểm tra output thực.
+With **multiple `envFrom` sources** containing colliding variable names, the **later** source takes precedence for colliding variables per Kubernetes semantics. Directly declared `env` entries have higher precedence than `envFrom`. Avoid relying heavily on implicit overrides: use naming conventions/prefixes and verify actual output.
 
-### 4.4. Key ConfigMap không hợp lệ làm tên env
+### 4.4. ConfigMap Keys Invalid as Env Names
 
-ConfigMap cho phép các key dạng tên file, ví dụ `app.properties`. Nhưng biến môi trường mà kubelet có thể tạo còn chịu **quy tắc đặt tên/giới hạn theo phiên bản Kubernetes và môi trường container**. Với những key không được chấp nhận làm tên env, hành vi có thể là bỏ qua key và ghi Event cảnh báo thay vì tạo biến như bạn mong đợi.
+ConfigMap allows file-like keys such as `app.properties`. However, environment variables created by kubelet are subject to **naming rules/constraints depending on Kubernetes version and container environment**. For keys not accepted as env names, the behavior may be skipping the key and recording a warning Event instead of creating the variable you expected.
 
-**Cách phòng tránh:** đặt keys dành cho `envFrom` theo chuẩn dễ di chuyển như `APP_MODE`, `LOG_LEVEL`, `HTTP_TIMEOUT_MS`; đặt tên kiểu `application.yaml` hoặc `app.properties` ở ConfigMap **dùng làm volume**.
+**Prevention:** name keys meant for `envFrom` using portable conventions such as `APP_MODE`, `LOG_LEVEL`, `HTTP_TIMEOUT_MS`; use names like `application.yaml` or `app.properties` in ConfigMaps **intended for volumes**.
 
-Trong môi trường thực, nếu env thiếu:
+In a real environment, if an env var is missing:
 
 ~~~bash
-kubectl -n demo describe pod TEN_POD
+kubectl -n demo describe pod POD_NAME
 kubectl -n demo get configmap catalog-settings -o yaml
-kubectl -n demo get pod TEN_POD -o yaml
+kubectl -n demo get pod POD_NAME -o yaml
 ~~~
 
-Hãy xác minh namespace, thứ tự override, prefix và Events, không chỉ nhìn tên key.
+Verify namespace, override order, prefixes, and Events rather than looking only at key names.
 
-### 4.5. Một ConfigMap dùng cho nhiều container có tự động đồng bộ env không?
+### 4.5. Does One ConfigMap Shared by Multiple Containers Auto-Sync Env?
 
-Không. Nếu Pod có container `app` và `sidecar`, mỗi container phải khai báo `env` hoặc `envFrom` nếu muốn nhận biến từ ConfigMap. Hai container có thể dùng **cùng ConfigMap**, nhưng environment thực tế của chúng là **hai môi trường tiến trình riêng**.
+No. If a Pod has an `app` container and a `sidecar` container, each container must declare `env` or `envFrom` if it wants to receive variables from the ConfigMap. Two containers can use the **same ConfigMap**, but their actual environments are **two separate process environments**.
 
-## 5. Cách thứ ba — mount ConfigMap làm volume
+## 5. Method Three — Mounting a ConfigMap as a Volume
 
-Khi ứng dụng mong một file `application.yaml` hoặc `app.properties`, ta có thể khai báo **volume thuộc Pod** rồi mount vào từng container cần sử dụng.
+When an application expects a file such as `application.yaml` or `app.properties`, you can declare a **Pod-level volume** and mount it into each container that needs it.
 
-Giả sử ConfigMap:
+Suppose ConfigMap:
 
 ~~~yaml
 apiVersion: v1
@@ -392,7 +392,7 @@ data:
     output: stdout
 ~~~
 
-Trích đoạn trong Pod spec:
+Excerpt in Pod spec:
 
 ~~~yaml
 containers:
@@ -410,7 +410,7 @@ volumes:
       name: catalog-files
 ~~~
 
-Container nhìn thấy:
+The container sees:
 
 ~~~text
 /etc/catalog/
@@ -418,20 +418,20 @@ Container nhìn thấy:
 └── logging.yaml
 ~~~
 
-Giá trị file chính là nội dung chuỗi `data` tương ứng. Việc mount **không chuyển chuỗi trong ConfigMap thành biến môi trường**; ứng dụng phải đọc file ở đúng đường dẫn.
+The file contents are the corresponding string values in `data`. Mounting **does not turn ConfigMap strings into environment variables**; the application must read the files at the configured paths.
 
-### 5.1. Phân biệt `volumes` và `volumeMounts`
+### 5.1. Distinguishing `volumes` and `volumeMounts`
 
-- `spec.volumes[]` là khai báo **nguồn volume ở cấp Pod**.
-- `spec.containers[].volumeMounts[]` chỉ rõ **container nào mount volume**, mount vào đâu và read-only hay không.
-- Hai container cùng Pod có thể mount cùng ConfigMap volume ở hai path khác nhau.
-- Nếu container không mount, nó **không tự nhìn thấy** các file ConfigMap chỉ vì Pod có khai báo `volumes`.
+- `spec.volumes[]` declares the **volume source at the Pod level**.
+- `spec.containers[].volumeMounts[]` specifies **which container mounts the volume**, where it mounts, and whether it is read-only.
+- Two containers in the same Pod can mount the same ConfigMap volume at two different paths.
+- If a container does not mount it, it **does not automatically see** ConfigMap files just because the Pod declares `volumes`.
 
-Tách biệt này tương tự các loại volume Kubernetes khác như `emptyDir` hoặc PVC, nhưng **ConfigMap volume là nguồn cấu hình được quản lý qua API**, không phải nơi ứng dụng nên ghi dữ liệu runtime.
+This separation is similar to other Kubernetes volume types like `emptyDir` or PVC, except **a ConfigMap volume is an API-managed configuration source**, not a place where applications should write runtime data.
 
-### 5.2. `items`: chọn key và đổi tên file
+### 5.2. `items`: Selecting Keys and Renaming Files
 
-Không nhất thiết mount mọi key. Ví dụ:
+You do not have to mount every key. For example:
 
 ~~~yaml
 volumes:
@@ -445,23 +445,23 @@ volumes:
           path: nested/logging.yaml
 ~~~
 
-Khi mount ở `/etc/catalog`:
+When mounted at `/etc/catalog`:
 
 ~~~text
 /etc/catalog/app.properties
 /etc/catalog/nested/logging.yaml
 ~~~
 
-Từ đó:
+From this:
 
-- `key` là tên dữ liệu **trong ConfigMap**.
-- `path` là đường dẫn **tương đối bên trong mount root**.
-- `items` cho phép chỉ xuất các key được liệt kê.
-- Nếu một key liệt kê **không tồn tại** và nguồn không được đánh dấu optional phù hợp, volume setup có thể thất bại, khiến Pod chưa chạy được.
+- `key` is the data name **in the ConfigMap**.
+- `path` is the **relative path inside the mount root**.
+- `items` outputs only the listed keys.
+- If a listed key **does not exist** and the source is not marked optional appropriately, volume setup can fail, preventing the Pod from running.
 
-**Không dùng đường dẫn chứa `..`/absolute path tùy tiện** để vượt khỏi mount root; Kubernetes kiểm soát đường dẫn hợp lệ. Đọc Events khi khai báo path không được chấp nhận.
+**Do not arbitrarily use paths with `..` or absolute paths** to escape the mount root; Kubernetes validates allowed paths. Check Events when a path declaration is rejected.
 
-### 5.3. Quyền file `defaultMode` và `mode`
+### 5.3. File Permissions `defaultMode` and `mode`
 
 ~~~yaml
 volumes:
@@ -472,33 +472,33 @@ volumes:
       items:
         - key: application.properties
           path: app.properties
-          mode: 0444
+          mode: 0400
 ~~~
 
-`defaultMode` là quyền file mặc định, còn `items[].mode` có thể override cho từng file. `0444` là cách viết octal phổ biến trong YAML Kubernetes (chế độ đọc cho owner/group/others); khi chuyển qua JSON, quyền cần biểu diễn bằng số thập phân tương ứng, không copy một chuỗi octal rồi kỳ vọng JSON hiểu giống YAML.
+`defaultMode` sets the default file permissions, while `items[].mode` overrides permissions for an individual file. `0444` is common octal notation in Kubernetes YAML (read mode for owner/group/others); when represented in JSON, permissions must use the corresponding decimal number—do not copy an octal string expecting JSON to interpret it like YAML.
 
-Kubernetes không áp dụng file permission để biến ConfigMap thành kho bí mật: **thông tin không nhạy cảm mới nên nằm ở đây**. Nếu có ràng buộc UID/GID/`fsGroup`, phải xác minh cách volume được mount và quyền đọc thực tế của container.
+Kubernetes does not use file permissions to turn a ConfigMap into a secret store: **only non-sensitive information belongs here**. If there are UID/GID/`fsGroup` constraints, verify how the volume is mounted and the container's actual read permissions.
 
-### 5.4. Mount nguyên thư mục có thể che file trong image
+### 5.4. Mounting an Entire Directory Can Mask Image Files
 
-Nếu image đã chứa:
+If the image already contains:
 
 ~~~text
 /etc/catalog/default.properties
 /etc/catalog/schema.json
 ~~~
 
-và bạn mount ConfigMap volume tại chính `/etc/catalog`, nội dung có sẵn tại mount path từ image thường **bị che** khi volume được mount. Đừng nghĩ Kubernetes tự merge file của image và file của ConfigMap.
+and you mount a ConfigMap volume directly at `/etc/catalog`, existing image contents at the mount path are normally **obscured** when the volume is mounted. Do not assume Kubernetes merges image files with ConfigMap files.
 
-Nếu muốn giữ file image và bổ sung một file, có thể:
+If you want to keep image files and add a file, you can:
 
-1. Chọn **một thư mục mount riêng** như `/etc/catalog/runtime-config` rồi chỉnh app đọc ở đó.
-2. Dùng init container và `emptyDir` để xây dựng một tập file cuối cùng (nếu cần, có kiểm soát quyền).
-3. Dùng `subPath` để mount một file vào vị trí riêng, **nhưng phải chấp nhận hạn chế cập nhật** được nêu ngay sau đây.
+1. Choose a **separate mount directory** such as `/etc/catalog/runtime-config` and configure the app to read from there.
+2. Use an init container and `emptyDir` to assemble a final file set (with controlled permissions if needed).
+3. Use `subPath` to mount a single file to a specific location, **accepting the update limitation** explained next.
 
-### 5.5. `subPath`: tránh che thư mục, nhưng mất cập nhật động
+### 5.5. `subPath`: Avoids Masking Directories, but Loses Dynamic Updates
 
-Trích đoạn:
+Excerpt:
 
 ~~~yaml
 volumeMounts:
@@ -512,13 +512,13 @@ volumes:
       name: catalog-files
 ~~~
 
-Ở đây bạn mount **một file** từ ConfigMap vào đường dẫn cụ thể, có thể tránh che cả thư mục `/etc/catalog`. **Đổi lại, container dùng ConfigMap volume qua `subPath` không nhận được những cập nhật ConfigMap tự động như khi mount nguyên thư mục**.
+Here you mount **a single file** from the ConfigMap to a specific path, avoiding masking the entire `/etc/catalog` directory. **In return, a container consuming a ConfigMap volume via `subPath` does not receive automatic ConfigMap updates like a full directory mount does.**
 
-Nếu bạn cần cập nhật file mà không restart Pod, **tránh `subPath`** cho file ConfigMap đang trông đợi hot reload. Hãy dùng mount thư mục riêng và cơ chế re-read/reload của ứng dụng.
+If you need file updates without restarting the Pod, **avoid `subPath`** for ConfigMap files expected to hot-reload. Use a dedicated directory mount and an application re-read/reload mechanism.
 
-### 5.6. `projected` volume
+### 5.6. `projected` Volumes
 
-Trong Pod phức tạp, `projected` volume có thể kết hợp nhiều nguồn (ConfigMap, Secret, Downward API, token được phát hành tương ứng). Ví dụ chỉ gộp hai ConfigMap:
+In complex Pods, a `projected` volume can combine multiple sources (ConfigMap, Secret, Downward API, issued service account tokens). Example combining only two ConfigMaps:
 
 ~~~yaml
 volumes:
@@ -531,84 +531,84 @@ volumes:
             name: additional-files
 ~~~
 
-Đây là **cơ chế nâng cao**, chỉ dùng khi nguồn thật sự tồn tại và các đường dẫn/file không xung đột theo quy tắc projection. Nó không biến Secret thành dữ liệu không nhạy cảm hoặc làm dữ liệu ConfigMap tự an toàn hơn.
+This is an **advanced mechanism**—use only when sources genuinely exist and paths/files do not collide under projection rules. It does not make Secrets non-sensitive or make ConfigMap data inherently more secure.
 
-## 6. Thời điểm cập nhật: khác biệt quyết định giữa env và volume
+## 6. Update Timing: The Crucial Difference Between Env and Volumes
 
-Đây là phần quan trọng nhất khi vận hành.
+This is the most important part operationally.
 
-| Khi ConfigMap `data` thay đổi | `env/configMapKeyRef` | `envFrom/configMapRef` | ConfigMap volume mount nguyên thư mục | ConfigMap volume qua `subPath` |
+| When ConfigMap `data` changes | `env/configMapKeyRef` | `envFrom/configMapRef` | Full-directory ConfigMap volume | ConfigMap volume via `subPath` |
 | --- | --- | --- | --- | --- |
-| Container **đang chạy** có giá trị mới ngay? | **Không** | **Không** | **Không tức thì**; kubelet cập nhật sau một khoảng trễ | **Không tự cập nhật** |
-| Cần tạo container mới để nhận giá trị mới? | Thường **có** | Thường **có** | Không nhất thiết, nếu file được cập nhật và app đọc lại | Thường cần tạo lại Pod/container phù hợp |
-| App cần hỗ trợ reload? | Không có kênh env tự reload; app phải dùng cách khác hoặc restart | Tương tự | **Có**, nếu muốn ứng dụng thay đổi hành vi không cần restart | Không trông chờ hot reload |
-| Dễ dùng cho script/12-factor env? | Có | Có | Chỉ nếu app đọc file |
-| Dễ dùng cho YAML/properties lớn nhiều dòng? | Không tối ưu | Không tối ưu | **Có** | Có nhưng có hạn chế update |
+| Does a **running** container get new values right away? | **No** | **No** | **Not immediately**; kubelet updates after a delay | **Does not auto-update** |
+| Need a new container to pick up new values? | Usually **yes** | Usually **yes** | Not necessarily, if file updates and app re-reads | Usually requires recreating Pod/container |
+| Does the app need reload support? | No auto-reloading env channel; app must use another channel or restart | Same | **Yes**, if you want behavior changes without restart | Do not rely on hot reload |
+| Easy for scripts/12-factor env? | Yes | Yes | Only if app reads files |
+| Easy for large multi-line YAML/properties? | Not optimal | Not optimal | **Yes** | Yes, but has update limitations |
 
-### 6.1. Environment được hình thành khi container được khởi tạo
+### 6.1. Environment Is Formed When the Container Starts
 
-Giả sử:
+Suppose:
 
 ~~~text
 10:00 ConfigMap LOG_LEVEL=info
-10:01 Container A bắt đầu → môi trường LOG_LEVEL=info
-10:10 ConfigMap đổi LOG_LEVEL=debug
-10:11 Container A vẫn đang chạy → LOG_LEVEL=info
-10:20 Deployment tạo Pod mới → Container B có thể nhận LOG_LEVEL=debug
+10:01 Container A starts → environment LOG_LEVEL=info
+10:10 ConfigMap changes LOG_LEVEL=debug
+10:11 Container A still running → LOG_LEVEL=info
+10:20 Deployment creates new Pod → Container B receives LOG_LEVEL=debug
 ~~~
 
-Kubernetes **không sửa trực tiếp environment của tiến trình đã tồn tại** khi ConfigMap được cập nhật. Nếu container trong cùng Pod được khởi tạo lại, instance mới có thể đọc dữ liệu hiện tại; nhưng với triển khai theo controller, cách chủ động và kiểm soát được là **rollout Pod template**, đồng thời xác nhận mỗi Pod mới lấy đúng cấu hình.
+Kubernetes **does not directly patch the environment of an already running process** when a ConfigMap is updated. If a container in the same Pod restarts, the new container instance may read current data; however, with controller-managed deployments, the deliberate and controlled approach is to **roll out the Pod template**, and verify each new Pod picks up the expected configuration.
 
-### 6.2. File ConfigMap có thể cập nhật sau một khoảng trễ
+### 6.2. ConfigMap Files Can Update After a Delay
 
-Với volume mount thông thường, kubelet theo dõi/lấy dữ liệu ConfigMap qua cơ chế cache/watch và đồng bộ volume vào Pod. Khi ConfigMap được sửa, nội dung file có thể xuất hiện bản mới **sau độ trễ của cache và chu kỳ đồng bộ kubelet**, không phải ngay trong cùng mili-giây.
+With standard volume mounts, kubelet watches/fetches ConfigMap data via cluster cache/watch mechanisms and syncs volumes into Pods. When a ConfigMap is edited, new file contents appear **after cache propagation and kubelet sync period latency**, not in the same millisecond.
 
-Ứng dụng vẫn cần:
+The application still needs to:
 
-- **Đọc lại file** khi xử lý request hoặc theo chu kỳ, hoặc
-- **Theo dõi thay đổi một cách phù hợp** với cơ chế cập nhật file của Kubernetes, hoặc
-- **Nhận tín hiệu reload** và mở lại file.
+- **Re-read the file** per request or periodically, or
+- **Watch for changes appropriately** in a way compatible with Kubernetes' file update mechanism, or
+- **Receive a reload signal** and reopen the file.
 
-Một số ứng dụng chỉ đọc config **một lần lúc startup**. Với chúng, dù file trên disk đã cập nhật, hành vi ứng dụng **vẫn giữ cấu hình cũ** cho tới khi reload/restart. Một số ứng dụng giữ file descriptor cũ; cơ chế cập nhật volume bằng thay đổi liên kết file khiến việc **mở lại file path** quan trọng.
+Some applications read config **only once at startup**. For those, even after the file on disk updates, application behavior **retains old settings** until reloaded/restarted. Some applications keep old file descriptors open; because volume updates swap file symlinks, **reopening the file path** matters.
 
-### 6.3. Kubelet không tự restart Pod vì ConfigMap thay đổi
+### 6.3. Kubelet Does Not Auto-Restart Pods When a ConfigMap Changes
 
-Sửa ConfigMap `orders-env`:
+Editing ConfigMap `orders-env`:
 
 ~~~bash
-# Lệnh quan sát, không phải thao tác rollout:
+# Observation commands, not rollout operations:
 kubectl -n demo get configmap orders-env -o yaml
 kubectl -n demo get deployment orders-config-demo -o yaml
 ~~~
 
-không làm cho `Deployment.spec.template` tự đổi. Deployment controller thường **không tạo ReplicaSet mới** chỉ vì ConfigMap được tham chiếu đã đổi `data`.
+does not cause `Deployment.spec.template` to change automatically. The Deployment controller normally **does not create a new ReplicaSet** just because a referenced ConfigMap changed its `data`.
 
-Muốn ứng dụng nhận env mới theo quy trình quản lý Deployment, sau khi sửa ConfigMap có thể thực hiện:
+To make the application pick up new env vars under Deployment management, after editing the ConfigMap you can run:
 
 ~~~bash
-# CHỈ trên Deployment lab hoặc workload đã được phép rollout:
+# ONLY on lab Deployments or workloads authorized for rollout:
 kubectl -n demo rollout restart deployment/orders-config-demo
 kubectl -n demo rollout status deployment/orders-config-demo
 ~~~
 
-`rollout restart` thay annotation trong Pod template để controller tạo Pod mới. Nó không sửa ConfigMap và không tự hiểu phiên bản cấu hình đã được kiểm thử; vì vậy cần giữ nguồn cấu hình/version rõ ràng. Với StatefulSet, DaemonSet hoặc Job, cơ chế cập nhật có đặc thù riêng; không sao chép lệnh Deployment sang mọi loại workload.
+`rollout restart` updates an annotation on the Pod template so the controller creates new Pods. It does not edit the ConfigMap and does not automatically know which config version was tested; keep configuration sources/versions explicit. For StatefulSets, DaemonSets, or Jobs, update mechanics have their own specifics; do not blindly copy Deployment commands across every workload type.
 
-### 6.4. Tại sao một số nhóm dùng ConfigMap versioning?
+### 6.4. Why Do Some Teams Use ConfigMap Versioning?
 
-Một mẫu triển khai an toàn là tạo ConfigMap **theo phiên bản hoặc content hash**:
+A safe deployment pattern is creating ConfigMaps **by version or content hash**:
 
 ~~~text
-catalog-config-v1 → Pod template v1 tham chiếu v1
-catalog-config-v2 → Pod template v2 tham chiếu v2
+catalog-config-v1 → Pod template v1 references v1
+catalog-config-v2 → Pod template v2 references v2
 ~~~
 
-Khi tham chiếu đổi từ v1 sang v2, **Pod template thay đổi** và Deployment rollout rõ ràng. Những công cụ như **Kustomize `configMapGenerator`** có thể tạo tên chứa hash nội dung, hoặc Helm chart có thể đặt **checksum annotation** lên Pod template để phát hiện thay đổi nội dung ConfigMap.
+When the reference changes from v1 to v2, the **Pod template changes** and the Deployment rolls out cleanly. Tools like **Kustomize `configMapGenerator`** can generate names containing a content hash, or Helm charts can place a **checksum annotation** on the Pod template to detect ConfigMap content changes.
 
-**Không có cơ chế "tự đổi image/rollout" mặc định** chỉ vì bạn đặt ConfigMap tên đẹp. Nếu dùng GitOps/Helm/Kustomize, cần hiểu công cụ tạo tên/annotation và tránh sửa tay ConfigMap rồi bị hệ thống reconcile trả về giá trị cũ.
+**There is no default "auto-swap/rollout" feature** just because you give a ConfigMap a nice name. If using GitOps/Helm/Kustomize, understand how the tool generates names/annotations and avoid editing ConfigMaps manually only to have reconciliation revert them.
 
-### 6.5. ConfigMap `immutable`
+### 6.5. `immutable` ConfigMaps
 
-Kubernetes hỗ trợ:
+Kubernetes supports:
 
 ~~~yaml
 apiVersion: v1
@@ -621,13 +621,13 @@ data:
   APP_MODE: "staging"
 ~~~
 
-Sau khi đánh dấu immutable, bạn không thể sửa `data`/`binaryData` của **cùng đối tượng** theo cách thông thường. Điều này hữu ích khi cấu hình đã được version/pin, giảm vô tình sửa dữ liệu đang được Pod dùng. Nếu cần thay đổi, tạo **ConfigMap mới với tên/version mới** và cập nhật Pod template.
+Once marked immutable, you cannot edit `data`/`binaryData` of the **same object** through normal updates. This is useful once configuration is versioned/pinned, reducing accidental edits to data currently used by Pods. To make changes, create a **new ConfigMap with a new name/version** and update the Pod template.
 
-**Không xóa rồi tạo lại ConfigMap đang được mount trong Pod production chỉ để vượt immutable**. Kubelet và tham chiếu volume có cache/lifecycle riêng; cách an toàn hơn là tên mới và rollout được kiểm soát.
+**Do not delete and recreate a ConfigMap currently mounted in production Pods just to bypass immutability**. Kubelet and volume references have their own caching/lifecycle; a safer approach is a new name and a controlled rollout.
 
-## 7. Ba kiểu inject trong một Pod: mối quan hệ và ưu tiên
+## 7. Three Injection Methods in One Pod: Relationships and Precedence
 
-Đọc sơ đồ:
+Read the diagram:
 
 ~~~text
 ConfigMap app-env
@@ -646,53 +646,53 @@ ConfigMap app-files
   data.logging.yaml="..."         → volume /etc/app/logging.yaml
 ~~~
 
-Cả ba có thể cùng tồn tại trong **một container**, nhưng mỗi kênh có hợp đồng riêng:
+All three can coexist in **one container**, yet each channel has its own contract:
 
-- **Single key:** biết đúng tên env, chỉ nhận giá trị cần thiết.
-- **envFrom:** nhận nhiều biến, cần kiểm soát naming và precedence.
-- **Volume:** đọc file, có khả năng cập nhật động nếu không dùng `subPath` và ứng dụng reload.
+- **Single key:** exact env name known, receives only the needed value.
+- **envFrom:** receives multiple variables, requires control over naming and precedence.
+- **Volume:** reads files, capable of dynamic updates if `subPath` is not used and the app reloads.
 
-### 7.1. Tính nhất quán giữa các kênh
+### 7.1. Consistency Across Channels
 
-Giả sử ConfigMap `app-env` và `app-files` được cập nhật gần nhau. Environment của Pod A có thể giữ phiên bản cũ, trong khi file volume được kubelet cập nhật bản mới. **Kubernetes không cung cấp giao dịch nguyên tử xuyên qua nhiều ConfigMap, environment và file volume**.
+Suppose ConfigMaps `app-env` and `app-files` are updated close together. Pod A's environment might retain the old version while the volume file is updated to the new version by kubelet. **Kubernetes does not provide atomic transactions across multiple ConfigMaps, environments, and volume files.**
 
-Đối với ứng dụng yêu cầu **cùng một revision cấu hình**, nên:
+For applications requiring the **same configuration revision**, you should:
 
-1. Đóng gói những thông số cần đồng bộ theo một bản version cấu hình có kiểm soát.
-2. Dùng tên hash/version và Pod template rollout, hoặc cơ chế reload có validation.
-3. Chỉ báo Ready sau khi ứng dụng đã nạp **bộ cấu hình nhất quán**.
-4. Theo dõi config version trong metrics/logs **không chứa dữ liệu bí mật**.
+1. Package parameters that must stay synchronized under a controlled configuration version.
+2. Use hashed/versioned names and Pod template rollouts, or a validated reload mechanism.
+3. Report Ready only after the application has loaded a **consistent configuration set**.
+4. Track the config version in metrics/logs **without containing secret data**.
 
-### 7.2. Không nên lạm dụng envFrom cho config file
+### 7.2. Do Not Abuse envFrom for Config Files
 
-Đưa một file YAML nhiều dòng qua env var bằng `envFrom` có thể:
+Passing a multi-line YAML file as an env var via `envFrom` can:
 
-- Làm tên key không hợp lệ cho environment ở một số phiên bản/loại runtime.
-- Làm ứng dụng khó debug vì giá trị nhiều dòng được truyền qua env.
-- Gây lỗi khi shell/script cố parse JSON/YAML bằng chuỗi không được escape đúng.
-- Đưa thông tin cấu hình dư thừa vào environment của mọi tiến trình trong container.
+- Produce invalid environment variable key names in some Kubernetes versions/runtimes.
+- Make the application hard to debug because multi-line values are passed in env.
+- Cause errors when shells/scripts attempt to parse JSON/YAML from unescaped strings.
+- Expose unnecessary configuration details in the environment of every process in the container.
 
-Nếu ứng dụng có cơ chế đọc file `application.yaml`, mount ConfigMap volume thường tự nhiên hơn.
+If the application already reads an `application.yaml` file, mounting a ConfigMap volume is usually far more natural.
 
-## 8. Lab hoàn chỉnh: một Deployment đọc ConfigMap theo cả ba cách
+## 8. Complete Lab: One Deployment Reading ConfigMaps All Three Ways
 
-Lab này chủ ý dùng một container **BusyBox quan sát cấu hình**, không phải ứng dụng production. Nó cho bạn thấy đồng thời:
+This lab intentionally uses a **BusyBox container observing configuration**, not a production application. It demonstrates simultaneously:
 
-1. `APP_MODE` được lấy từ **một key** của ConfigMap.
-2. `CFG_APP_MODE`, `CFG_LOG_LEVEL` và `CFG_WELCOME_MESSAGE` được inject bằng **envFrom có prefix**.
-3. `app.properties` và `logging.yaml` xuất hiện dưới `/etc/orders` từ **ConfigMap volume**.
-4. Khi sửa ConfigMap, biến env **không đổi trong container cũ**, nhưng file được ứng dụng đọc lại **có thể phản ánh bản mới** sau một khoảng trễ.
-5. `kubectl rollout restart` tạo Pod mới để nhận env mới.
+1. `APP_MODE` taken from **a single key** of a ConfigMap.
+2. `CFG_APP_MODE`, `CFG_LOG_LEVEL`, and `CFG_WELCOME_MESSAGE` injected via **prefixed envFrom**.
+3. `app.properties` and `logging.yaml` appearing under `/etc/orders` from a **ConfigMap volume**.
+4. When editing the ConfigMap, env vars **do not change in the old container**, while the file re-read by the app **can reflect the new version** after a delay.
+5. `kubectl rollout restart` creates a new Pod to pick up the new env vars.
 
-### 8.1. Điều kiện tiên quyết và phạm vi
+### 8.1. Prerequisites and Scope
 
-- Một cluster thực hành và namespace `demo` được cấp quyền; không chạy trên namespace production/shared nếu chưa phê duyệt.
-- Quyền đọc/tạo/cập nhật ConfigMap và Deployment trong namespace đó.
-- Node có thể kéo image `busybox:1.36` hoặc image tương đương được tổ chức cho phép.
-- Đảm bảo không có tài nguyên trùng tên `orders-env`, `orders-files` và `orders-config-demo` do người khác sở hữu.
-- Không đưa password/token thật vào lab; các giá trị chỉ là minh họa.
+- A practice cluster and authorized `demo` namespace; do not run in production/shared namespaces without approval.
+- Permissions to read/create/update ConfigMaps and Deployments in that namespace.
+- Nodes able to pull image `busybox:1.36` or an equivalent organization-approved image.
+- Ensure no existing resources owned by others share the names `orders-env`, `orders-files`, and `orders-config-demo`.
+- Do not put real passwords/tokens into the lab; values are illustrative only.
 
-Lưu toàn bộ YAML dưới đây thành file `orders-config-demo.yaml` trong máy lab:
+Save the entire YAML below as `orders-config-demo.yaml` on your lab machine:
 
 ~~~yaml
 apiVersion: v1
@@ -812,35 +812,35 @@ spec:
                 path: logging.yaml
 ~~~
 
-**Giải thích các lựa chọn của manifest:**
+**Explanation of manifest choices:**
 
-| Thành phần | Ý nghĩa trong lab |
+| Component | Meaning in Lab |
 | --- | --- |
-| `orders-env` | Dữ liệu cấu hình ngắn dùng qua env |
-| `orders-files` | Dữ liệu file nhiều dòng dùng qua volume |
-| `replicas: 1` | Chỉ một Pod để dễ so sánh trước/sau rollout |
-| `envFrom.prefix: CFG_` | Tạo các biến `CFG_*` từ tất cả key hợp lệ |
-| `env.APP_MODE.configMapKeyRef` | Lấy đúng key `APP_MODE`, tên env do Pod định nghĩa |
-| `CONFIG_DIR.value` | Chỉ ra hằng số trực tiếp, **không phải** ConfigMap |
-| `volumeMounts: /etc/orders` | Nạp hai file từ ConfigMap volume vào container |
-| `items` | Chỉ xuất hai key file cần thiết |
-| `readinessProbe` | Kiểm tra file đọc được, không kiểm tra ứng dụng business |
-| `automountServiceAccountToken: false` | Container quan sát không cần token Kubernetes API |
-| `runAsNonRoot`, capabilities drop | Hạn chế đặc quyền cho lab |
+| `orders-env` | Short config data consumed via env |
+| `orders-files` | Multi-line file data consumed via volume |
+| `replicas: 1` | Single Pod for easy comparison before/after rollout |
+| `envFrom.prefix: CFG_` | Creates `CFG_*` variables from all valid keys |
+| `env.APP_MODE.configMapKeyRef` | Selects exact key `APP_MODE`, env name defined by Pod |
+| `CONFIG_DIR.value` | Demonstrates a direct constant, **not** a ConfigMap |
+| `volumeMounts: /etc/orders` | Loads two files from the ConfigMap volume into the container |
+| `items` | Outputs only the two required file keys |
+| `readinessProbe` | Verifies file readability, not business app health |
+| `automountServiceAccountToken: false` | Observer container needs no Kubernetes API token |
+| `runAsNonRoot`, capabilities drop | Restricts privileges for the lab |
 
-**Giới hạn:** BusyBox chỉ in env lúc startup và đọc file mỗi 15 giây; nó không phải đại diện cho tất cả ứng dụng. Ứng dụng thực có thể đọc config một lần, cache dữ liệu hoặc yêu cầu cơ chế reload riêng. Các image public/tag chỉ là ví dụ; production cần image đã kiểm thử và pin digest theo quy trình.
+**Limitations:** BusyBox simply prints env at startup and reads the file every 15 seconds; it is not representative of all applications. Real applications may read config once, cache data, or require dedicated reload mechanisms. Public images/tags are examples only; production requires tested images pinned by digest per process.
 
-### 8.2. Tạo và kiểm tra tài nguyên
+### 8.2. Create and Inspect Resources
 
 ~~~bash
 kubectl config current-context
 kubectl cluster-info
 kubectl get namespace demo
 
-# Chỉ nếu bạn được phép và namespace demo chưa tồn tại:
+# Only if authorized and namespace demo does not exist yet:
 # kubectl create namespace demo
 
-# Áp dụng CHỈ trong namespace lab đã xác minh.
+# Apply ONLY in the verified lab namespace.
 kubectl apply -f orders-config-demo.yaml
 
 kubectl -n demo rollout status deployment/orders-config-demo --timeout=180s
@@ -849,22 +849,22 @@ kubectl -n demo get deployment orders-config-demo
 kubectl -n demo get pods -l app=orders-config-demo -o wide
 ~~~
 
-Khi Pod Ready, kiểm tra:
+Once the Pod is Ready, verify:
 
 ~~~bash
-# Đọc environment đã được inject của container trong Pod lab.
+# Read injected environment of the container in the lab Pod.
 kubectl -n demo exec deployment/orders-config-demo -c observer -- printenv APP_MODE
 kubectl -n demo exec deployment/orders-config-demo -c observer -- printenv CFG_APP_MODE
 kubectl -n demo exec deployment/orders-config-demo -c observer -- printenv CFG_LOG_LEVEL
 kubectl -n demo exec deployment/orders-config-demo -c observer -- printenv CFG_WELCOME_MESSAGE
 
-# Đọc file do volume mount.
+# Read files mounted by the volume.
 kubectl -n demo exec deployment/orders-config-demo -c observer -- cat /etc/orders/app.properties
 kubectl -n demo exec deployment/orders-config-demo -c observer -- cat /etc/orders/logging.yaml
 kubectl -n demo logs deployment/orders-config-demo -c observer --tail=20
 ~~~
 
-Kết quả kỳ vọng (giả sử Pod đọc cấu hình lần đầu và chưa có thay đổi):
+Expected result (assuming initial Pod read with no changes yet):
 
 ~~~text
 APP_MODE                 → training
@@ -878,17 +878,17 @@ CFG_WELCOME_MESSAGE      → Hello from ConfigMap
   report.format=plain
 ~~~
 
-Nếu env thiếu hoặc Pod chưa Ready, **đừng restart nhiều lần trước khi đọc Events**. Xem ConfigMap đúng namespace, tên key, `describe pod`, `CreateContainerConfigError`, `FailedMount` hoặc `ImagePullBackOff`.
+If env vars are missing or the Pod is not Ready, **do not restart repeatedly before reading Events**. Check ConfigMap namespace, key names, `describe pod`, `CreateContainerConfigError`, `FailedMount`, or `ImagePullBackOff`.
 
-### 8.3. Thử cập nhật ConfigMap dùng làm file
+### 8.3. Test Updating the File-Backed ConfigMap
 
-Mở chỉnh sửa **ConfigMap lab**:
+Open **the lab ConfigMap** for editing:
 
 ~~~bash
 kubectl -n demo edit configmap orders-files
 ~~~
 
-Trong `data.app.properties`, đổi:
+In `data.app.properties`, change:
 
 ~~~properties
 http.timeout.ms=3000
@@ -896,7 +896,7 @@ feature.search.enabled=true
 report.format=plain
 ~~~
 
-thành:
+to:
 
 ~~~properties
 http.timeout.ms=5000
@@ -904,30 +904,30 @@ feature.search.enabled=false
 report.format=plain
 ~~~
 
-Giữ cú pháp YAML hợp lệ rồi lưu. Xác minh object mới:
+Keep valid YAML syntax and save. Verify the updated object:
 
 ~~~bash
 kubectl -n demo get configmap orders-files -o yaml
 kubectl -n demo get pod -l app=orders-config-demo -o wide
 
-# Quan sát file trong container, thử lại sau khi kubelet đồng bộ.
+# Observe file in the container, retry after kubelet syncs.
 kubectl -n demo exec deployment/orders-config-demo -c observer -- cat /etc/orders/app.properties
 kubectl -n demo logs deployment/orders-config-demo -c observer --tail=30
 ~~~
 
-**Kỳ vọng:** sau một khoảng trễ đồng bộ, file mount trực tiếp có thể phản ánh `5000` và `false`, đồng thời command BusyBox trong vòng lặp bắt đầu in nội dung mới. Không có `subPath` trong manifest, và ứng dụng mẫu **chủ động đọc lại file mỗi vòng**.
+**Expected:** after a sync delay, the directly mounted file reflects `5000` and `false`, and the BusyBox loop command begins printing the new contents. There is no `subPath` in the manifest, and the sample app **actively re-reads the file every iteration**.
 
-Nếu ConfigMap API đã đổi mà file chưa đổi ngay, đừng kết luận controller hỏng trong vài giây đầu. Xem kubelet sync/caching, Pod đã mount đúng volume chưa và app có mở lại file path không. **Không có SLA cập nhật tức thì** cho volume projection.
+If the API ConfigMap changed yet the file has not updated immediately, do not conclude the controller is broken within the first few seconds. Check kubelet sync/caching, whether the Pod mounted the right volume, and whether the app reopens the file path. **There is no instantaneous update SLA** for volume projections.
 
-### 8.4. Thử cập nhật ConfigMap dùng làm environment
+### 8.4. Test Updating the Environment-Backed ConfigMap
 
-Tiếp theo, chỉ sửa ConfigMap `orders-env` của lab:
+Next, edit only the lab ConfigMap `orders-env`:
 
 ~~~bash
 kubectl -n demo edit configmap orders-env
 ~~~
 
-Đổi:
+Change:
 
 ~~~yaml
 data:
@@ -936,7 +936,7 @@ data:
   WELCOME_MESSAGE: "Hello from ConfigMap"
 ~~~
 
-thành:
+to:
 
 ~~~yaml
 data:
@@ -945,13 +945,13 @@ data:
   WELCOME_MESSAGE: "Hello after update"
 ~~~
 
-Kiểm tra ConfigMap trên API server:
+Verify the ConfigMap on the API server:
 
 ~~~bash
 kubectl -n demo get configmap orders-env -o yaml
 ~~~
 
-**Trước khi restart Deployment**, đọc environment trong container vẫn đang chạy:
+**Before restarting the Deployment**, read the environment inside the still-running container:
 
 ~~~bash
 kubectl -n demo exec deployment/orders-config-demo -c observer -- printenv APP_MODE
@@ -959,214 +959,214 @@ kubectl -n demo exec deployment/orders-config-demo -c observer -- printenv CFG_L
 kubectl -n demo logs deployment/orders-config-demo -c observer --tail=25
 ~~~
 
-Thông thường bạn vẫn thấy:
+Normally you will still see:
 
 ~~~text
 APP_MODE=training
 CFG_LOG_LEVEL=info
 ~~~
 
-vì env là snapshot của container **đã khởi tạo trước khi ConfigMap thay đổi**. Đây là hành vi dự kiến, không phải Kubernetes "không nhận" ConfigMap.
+because env is a snapshot of the container **started before the ConfigMap changed**. This is expected behavior, not Kubernetes "ignoring" the ConfigMap.
 
-### 8.5. Rollout để container mới nạp environment mới
+### 8.5. Rollout So a New Container Loads the New Environment
 
 ~~~bash
-# Chỉ Deployment lab được phép cập nhật.
+# Only on lab Deployments authorized for updates.
 kubectl -n demo rollout restart deployment/orders-config-demo
 kubectl -n demo rollout status deployment/orders-config-demo --timeout=180s
 
-# Pod mới có thể có tên/UID khác.
+# New Pod will have a different name/UID.
 kubectl -n demo get pods -l app=orders-config-demo -o wide
 
-# Container mới sẽ được tạo với env từ ConfigMap hiện hành.
+# New container is created with env from the current ConfigMap.
 kubectl -n demo exec deployment/orders-config-demo -c observer -- printenv APP_MODE
 kubectl -n demo exec deployment/orders-config-demo -c observer -- printenv CFG_LOG_LEVEL
 kubectl -n demo logs deployment/orders-config-demo -c observer --tail=20
 ~~~
 
-Kết quả kỳ vọng:
+Expected result:
 
 ~~~text
 APP_MODE=updated
 CFG_LOG_LEVEL=debug
 ~~~
 
-Trong thời gian RollingUpdate, có thể có Pod cũ và Pod mới cùng tồn tại. Lệnh `kubectl exec deployment/...` chọn một Pod phù hợp, nên nếu kết quả khó hiểu khi rollout chưa hoàn tất, hãy lấy **tên Pod và UID thật** rồi `exec pod/TEN_POD` cụ thể. Khi triển khai nhiều replica, điều quan trọng là xác minh **tất cả Pod mới** sử dụng cấu hình cùng revision.
+During a RollingUpdate, old and new Pods can coexist. `kubectl exec deployment/...` picks a matching Pod, so if output seems confusing while a rollout is in progress, fetch the **actual Pod name and UID** and run `exec pod/POD_NAME` specifically. When deploying multiple replicas, it is critical to verify that **all new Pods** use configuration from the same revision.
 
-### 8.6. Phục hồi và dọn lab
+### 8.6. Restore and Clean Up the Lab
 
-Khi hoàn tất, chỉ xóa ba tài nguyên trong `orders-config-demo.yaml`:
+When finished, delete only the three resources in `orders-config-demo.yaml`:
 
 ~~~bash
 kubectl -n demo delete -f orders-config-demo.yaml
 kubectl -n demo get deployments,configmaps -l app=orders-config-demo
 ~~~
 
-**Không xóa namespace `demo`** nếu nó còn tài nguyên của người khác; không dùng lệnh xóa tất cả ConfigMap/Pod trong mọi namespace. Nếu lab được quản lý bằng GitOps, cần dọn **nguồn manifest** theo quy trình của nhóm để automation không tự tạo lại.
+**Do not delete namespace `demo`** if it contains other users' resources; do not run commands that delete all ConfigMaps/Pods across all namespaces. If the lab is managed by GitOps, clean up the **manifest source** per team procedure so automation does not recreate it.
 
-## 9. Các lỗi thường gặp và cách xác định nguyên nhân
+## 9. Common Errors and Root-Cause Identification
 
-### 9.1. Pod báo `CreateContainerConfigError`
+### 9.1. Pod Reports `CreateContainerConfigError`
 
-**Triệu chứng:** Pod đã được tạo nhưng container không bắt đầu; `kubectl get pods` có thể hiện `CreateContainerConfigError`.
+**Symptom:** Pod was created, but the container does not start; `kubectl get pods` shows `CreateContainerConfigError`.
 
-Nguyên nhân thường gặp:
+Common causes:
 
-- `env.valueFrom.configMapKeyRef.name` sai.
-- `key` yêu cầu không tồn tại trong `data` của ConfigMap.
-- ConfigMap ở namespace khác với Pod.
-- Pod template tham chiếu ConfigMap đã bị xóa/đổi tên.
+- Wrong `env.valueFrom.configMapKeyRef.name`.
+- Required `key` does not exist in ConfigMap `data`.
+- ConfigMap is in a different namespace than the Pod.
+- Pod template references a ConfigMap that was deleted/renamed.
 
-Hướng điều tra:
+Investigation steps:
 
 ~~~bash
-kubectl -n demo describe pod TEN_POD
-kubectl -n demo get pod TEN_POD -o yaml
+kubectl -n demo describe pod POD_NAME
+kubectl -n demo get pod POD_NAME -o yaml
 kubectl -n demo get configmap orders-env -o yaml
 kubectl -n demo get events --sort-by=.metadata.creationTimestamp
 ~~~
 
-Không cần tìm log ứng dụng nếu container **chưa từng start**. Trước tiên xem Events mô tả thiếu ConfigMap/key nào.
+No need to search application logs if the container **has never started**. First inspect Events describing which ConfigMap/key is missing.
 
-### 9.2. Volume báo `FailedMount`
+### 9.2. Volume Reports `FailedMount`
 
-**Triệu chứng:** Pod Pending hoặc ContainerCreating kéo dài; Events có lỗi mount ConfigMap volume.
+**Symptom:** Pod stays Pending or ContainerCreating for a long time; Events show ConfigMap volume mount errors.
 
-Kiểm tra:
+Checks:
 
-- `spec.volumes[].configMap.name` đúng không?
-- ConfigMap đã tồn tại ở **đúng namespace** chưa?
-- Nếu dùng `items`, các `key` được liệt kê có tồn tại không?
-- `path` có hợp lệ không, `mountPath` có trùng/che dữ liệu quan trọng không?
-- Kubelet có truy cập được dữ liệu và hoàn tất volume setup không?
+- Is `spec.volumes[].configMap.name` correct?
+- Does the ConfigMap exist in the **right namespace**?
+- If using `items`, do the listed `key` entries exist?
+- Is `path` valid, and does `mountPath` collide with or mask critical data?
+- Can kubelet access the data and complete volume setup?
 
 ~~~bash
-kubectl -n demo describe pod TEN_POD
+kubectl -n demo describe pod POD_NAME
 kubectl -n demo get configmap orders-files -o yaml
-kubectl -n demo get pod TEN_POD -o yaml
+kubectl -n demo get pod POD_NAME -o yaml
 ~~~
 
-Không vội đổ lỗi cho CSI/PVC: ConfigMap volume được Kubernetes cung cấp từ dữ liệu API, **không phải PVC cần StorageClass**, dù kubelet/node còn có thể gặp lỗi hệ thống khác.
+Do not rush to blame CSI/PVC: ConfigMap volumes are provisioned by Kubernetes from API data, **not a PVC needing a StorageClass**, though kubelet/node can still encounter other system errors.
 
-### 9.3. `envFrom` không tạo một số biến
+### 9.3. `envFrom` Does Not Create Certain Variables
 
-Lý do có thể:
+Possible reasons:
 
-- Có `prefix` nhưng kiểm tra tên biến **không có prefix**.
-- Key không được runtime/kubelet chấp nhận làm tên env.
-- Biến bị entry `env` riêng ghi đè.
-- Nguồn `envFrom` khác xuất hiện sau và ghi đè.
-- Pod chưa được tạo lại sau khi ConfigMap thay đổi.
-- Tham chiếu ConfigMap tùy chọn bị thiếu.
+- `prefix` is used, yet you checked variable names **without the prefix**.
+- Key is not accepted by the runtime/kubelet as an env name.
+- Variable was overridden by an explicit `env` entry.
+- A subsequent `envFrom` source overrode it.
+- Pod has not been recreated after the ConfigMap changed.
+- Optional ConfigMap reference is missing.
 
-Đối chiếu **tên env thực**, Pod template và Events. Nếu image không có shell/`printenv`, có thể dùng log startup an toàn hoặc công cụ debug có quyền phù hợp, nhưng **không dump toàn bộ environment chứa Secret**.
+Cross-check **actual env names**, Pod template, and Events. If the image lacks a shell/`printenv`, use safe startup logging or an appropriately authorized debug tool, but **do not dump entire environments containing Secrets**.
 
-### 9.4. File đổi rồi nhưng ứng dụng vẫn dùng cấu hình cũ
+### 9.4. File Changed, Yet Application Still Uses Old Configuration
 
-Có thể:
+Possible reasons:
 
-- Ứng dụng chỉ đọc file một lần lúc startup.
-- Ứng dụng cache giá trị trong memory.
-- Ứng dụng giữ file descriptor cũ thay vì mở lại path.
-- Bạn đang mount bằng `subPath` nên không có projection update động.
-- Kubelet chưa đồng bộ bản mới.
-- Pod đã tham chiếu **một ConfigMap version khác**.
-- Một sidecar/init container đã copy config sang `emptyDir` lúc startup mà chưa copy lại.
+- The application only reads the file once at startup.
+- The application caches values in memory.
+- The application holds an old file descriptor instead of reopening the path.
+- You mounted using `subPath`, so there are no dynamic projection updates.
+- Kubelet has not synced the new version yet.
+- The Pod references **a different ConfigMap version**.
+- A sidecar/init container copied the config to `emptyDir` at startup without re-copying.
 
-Cần kiểm tra **hai lớp riêng**:
+Check **two separate layers**:
 
-1. **File trong container hiện có chứa giá trị mới chưa?** Dùng `kubectl exec ... -- cat PATH` nếu image/permission cho phép.
-2. **Ứng dụng có đọc/reload giá trị đó chưa?** Xem log/metric/config revision endpoint của app.
+1. **Does the file inside the container currently contain the new value?** Run `kubectl exec ... -- cat PATH` if image/permissions allow.
+2. **Has the application read/reloaded that value?** Check app logs/metrics/config revision endpoint.
 
-Đừng chỉ dựa vào `kubectl get configmap -o yaml` rồi khẳng định app đã áp dụng cấu hình.
+Do not rely solely on `kubectl get configmap -o yaml` and claim the app has applied the configuration.
 
-### 9.5. Pod Running nhưng không Ready sau khi đổi cấu hình
+### 9.5. Pod Running but Not Ready After Configuration Change
 
-Một ứng dụng có thể khởi chạy bình thường nhưng readiness thất bại vì file cấu hình sai schema, thiếu endpoint, không kết nối được dependency hoặc đọc sai port/path.
+An application can start normally yet fail readiness because the configuration file has an invalid schema, missing endpoints, cannot connect to dependencies, or reads the wrong port/path.
 
 ~~~bash
 kubectl -n demo get pods -o wide
-kubectl -n demo describe pod TEN_POD
-kubectl -n demo logs TEN_POD -c TEN_CONTAINER --tail=100
-kubectl -n demo logs TEN_POD -c TEN_CONTAINER --previous --tail=100
+kubectl -n demo describe pod POD_NAME
+kubectl -n demo logs POD_NAME -c CONTAINER_NAME --tail=100
+kubectl -n demo logs POD_NAME -c CONTAINER_NAME --previous --tail=100
 ~~~
 
-`--previous` chỉ có dữ liệu khi có lần chạy container trước và log chưa bị dọn. Readiness failure **không trực tiếp restart** container; nếu restartCount tăng, cần kiểm tra thêm liveness/startup/OOM hoặc tiến trình tự exit.
+`--previous` only has data when there was a previous container run and logs have not been garbage-collected. Readiness failure **does not directly restart** a container; if `restartCount` increases, also check liveness/startup/OOM or process self-exit.
 
-### 9.6. ConfigMap bị GitOps/Helm đưa về giá trị cũ
+### 9.6. ConfigMap Reverted to Old Value by GitOps/Helm
 
-Nếu một nhóm quản lý ConfigMap qua GitOps/IaC/Helm, `kubectl edit` trực tiếp có thể bị reconcile về manifest đã khai báo. Hãy:
+If a team manages ConfigMaps via GitOps/IaC/Helm, direct `kubectl edit` changes may be reconciled back to the declared manifest. You should:
 
-1. Tìm **nguồn sự thật** và người sở hữu cấu hình.
-2. Chỉnh sửa ở repository/values/template phù hợp.
-3. Đảm bảo thay đổi đã được review/test.
-4. Quan sát ConfigMap và Pod template cùng revision sau deploy.
-5. Kiểm tra ứng dụng thực sự nhận cấu hình đúng.
+1. Find the **source of truth** and configuration owner.
+2. Edit in the appropriate repository/values/template.
+3. Ensure changes are reviewed/tested.
+4. Observe the ConfigMap and Pod template sharing the new revision after deploy.
+5. Verify the application actually receives the right configuration.
 
-Không tiếp tục `kubectl edit` lặp đi lặp lại khi automation đang sở hữu field.
+Do not keep running `kubectl edit` repeatedly when automation owns the field.
 
-### 9.7. Bảng tổng hợp sự cố
+### 9.7. Troubleshooting Summary Table
 
-| Triệu chứng | Lớp cần kiểm tra trước | Lệnh/điểm quan sát |
+| Symptom | Layer to Check First | Command / Observation Point |
 | --- | --- | --- |
-| `ConfigMap NotFound` | Tên, namespace, thứ tự tạo resource | `get configmap`, `describe pod` |
-| Missing key trong `configMapKeyRef` | `data`, tên key, `optional` | `get cm -o yaml`, Events |
-| `envFrom` thiếu biến | `prefix`, tên key, override, container startup time | `get pod -o yaml`, logs/`printenv` |
+| `ConfigMap NotFound` | Name, namespace, resource creation order | `get configmap`, `describe pod` |
+| Missing key in `configMapKeyRef` | `data`, key name, `optional` | `get cm -o yaml`, Events |
+| `envFrom` missing variables | `prefix`, key name, overrides, container startup time | `get pod -o yaml`, logs/`printenv` |
 | `FailedMount` | `volumes.configMap`, `items`, mount path | `describe pod` |
-| File có bản mới nhưng app cũ | App reload/file descriptor/cache | `exec cat`, app logs/metrics |
-| File không đổi sau ConfigMap edit | Kubelet sync, `subPath`, tham chiếu version | `get pod -o yaml`, `get cm -o yaml` |
-| Env không đổi | Env snapshot của container đang chạy | `rollout restart` có kiểm soát |
-| ConfigMap thay đổi nhưng Deployment không rollout | Pod template không đổi | `rollout history`, `get deploy -o yaml` |
-| Pod crash sau đổi config | Parse/config validation, missing dependency | `logs --previous`, Events, exit code |
-| ConfigMap lại về bản cũ | GitOps/IaC/Helm reconcile | Owner/source of truth, revision |
+| File has new version but app uses old | App reload/file descriptor/cache | `exec cat`, app logs/metrics |
+| File unchanged after ConfigMap edit | Kubelet sync, `subPath`, version reference | `get pod -o yaml`, `get cm -o yaml` |
+| Env unchanged | Env snapshot of running container | Controlled `rollout restart` |
+| ConfigMap changed but Deployment does not roll out | Pod template unchanged | `rollout history`, `get deploy -o yaml` |
+| Pod crashes after config change | Parsing/config validation, missing dependency | `logs --previous`, Events, exit code |
+| ConfigMap reverts to old version | GitOps/IaC/Helm reconcile | Owner/source of truth, revision |
 | File permission denied | User/group, `defaultMode`, mount, policy | `describe pod`, container user/volume mode |
-| Không được đọc ConfigMap bằng kubectl | RBAC | `kubectl auth can-i get configmaps -n demo` |
+| Cannot read ConfigMap with kubectl | RBAC | `kubectl auth can-i get configmaps -n demo` |
 
-## 10. Bảo mật và khả năng vận hành
+## 10. Security and Operability
 
-### 10.1. ConfigMap không phải Secret
+### 10.1. ConfigMap Is Not a Secret
 
-| Dữ liệu | ConfigMap? | Vì sao? |
+| Data | ConfigMap? | Why? |
 | --- | --- | --- |
-| Log level, feature flags không nhạy cảm | **Phù hợp** | Cấu hình không bí mật |
-| Thời gian timeout và tên dịch vụ | Thường phù hợp | Phụ thuộc quy định nội bộ về thông tin hệ thống |
-| Database password | **Không** | Credential cần Secret/secret manager |
-| OAuth refresh token / API token | **Không** | Thông tin xác thực có thể bị lạm dụng |
-| TLS private key | **Không** | Khóa riêng phải được bảo vệ |
-| Public certificate / CA bundle | Có thể phù hợp | Không phải private key, cần xem quy trình trust |
-| URL nội bộ có embedded credentials | **Không** | Dù key tên `URL` vẫn chứa bí mật |
+| Log levels, non-sensitive feature flags | **Suitable** | Non-secret configuration |
+| Timeouts and service names | Usually suitable | Depends on internal policy regarding system topology info |
+| Database password | **No** | Credentials require Secret/secret manager |
+| OAuth refresh token / API token | **No** | Authentication info that can be abused |
+| TLS private key | **No** | Private keys must be protected |
+| Public certificate / CA bundle | May be suitable | Not a private key, check trust workflow |
+| Internal URL with embedded credentials | **No** | Even if keyed `URL`, it still contains secrets |
 
-**Secret cũng cần RBAC, encryption at rest và quản trị vòng đời**, không nên coi việc đổi `kind: ConfigMap` sang `kind: Secret` là đủ để đạt an toàn.
+**Secrets also require RBAC, encryption at rest, and lifecycle governance**—switching `kind: ConfigMap` to `kind: Secret` alone does not achieve security.
 
-### 10.2. Nguyên tắc ít quyền
+### 10.2. Principle of Least Privilege
 
-- Container chỉ nhận **những key cần dùng**; hạn chế `envFrom` quá rộng khi ConfigMap chứa nhiều cấu hình dành cho các thành phần khác.
-- Hạn chế mount Secret/ConfigMap thừa vào sidecar; chia sẻ Pod không đồng nghĩa chia sẻ mọi quyền/dữ liệu.
-- Dùng `readOnly: true` khi mount file cấu hình; ConfigMap volume vốn không phải nguồn ghi dữ liệu runtime.
-- Không cấp quyền `list/watch configmaps` rộng cho ServiceAccount ứng dụng nếu ứng dụng không trực tiếp gọi Kubernetes API.
-- Tắt mount ServiceAccount token khi Pod không cần Kubernetes API bằng `automountServiceAccountToken: false`, nếu phù hợp với workload.
-- Giới hạn quyền sửa ConfigMap production bằng RBAC và review; cấu hình sai có thể gây outage dù không bí mật.
+- Containers should receive only **the keys they need**; limit overly broad `envFrom` when a ConfigMap holds configurations for multiple components.
+- Avoid mounting unnecessary Secrets/ConfigMaps into sidecars; sharing a Pod does not mean sharing all privileges/data.
+- Use `readOnly: true` when mounting configuration files; ConfigMap volumes are not runtime write targets.
+- Do not grant broad `list/watch configmaps` permissions to an application ServiceAccount if the application does not directly call the Kubernetes API.
+- Disable mounting the ServiceAccount token when the Pod needs no Kubernetes API access via `automountServiceAccountToken: false`, if suitable for the workload.
+- Restrict permission to modify production ConfigMaps via RBAC and reviews; bad configuration can cause an outage even if not secret.
 
-### 10.3. Quản lý phiên bản, rollback và thay đổi rủi ro
+### 10.3. Versioning, Rollback, and Risky Changes
 
-Một đổi cấu hình có thể nguy hiểm ngang đổi image:
+A configuration change can be as dangerous as an image change:
 
-- `LOG_LEVEL=debug` làm tăng lượng logs và chi phí lưu trữ.
-- `HTTP_TIMEOUT_MS` quá thấp có thể tạo retry storm.
-- Feature flag không tương thích schema có thể gây lỗi nghiệp vụ.
-- Cấu hình địa chỉ backend sai làm Pod NotReady hoặc mất kết nối.
+- `LOG_LEVEL=debug` increases log volume and storage costs.
+- `HTTP_TIMEOUT_MS` set too low can trigger a retry storm.
+- Schema-incompatible feature flags can cause business logic errors.
+- Wrong backend address configuration makes Pods NotReady or breaks connectivity.
 
-Hãy quản lý cấu hình như code: có review, kiểm tra schema, phạm vi môi trường, rollout/canary khi cần, điều kiện rollback và giám sát error rate/latency/restarts. **Rollback Pod template không tự khôi phục ConfigMap mutable đã bị sửa riêng**; phải khôi phục đúng ConfigMap revision hoặc versioned reference.
+Manage configuration like code: review, schema validation, environment scoping, rollout/canary when needed, rollback criteria, and monitoring of error rates/latency/restarts. **Rolling back a Pod template does not automatically restore a mutable ConfigMap that was edited separately**; you must restore the right ConfigMap revision or versioned reference.
 
-### 10.4. Chú ý với autoscaling và restart
+### 10.4. Watch Out for Autoscaling and Restarts
 
-Khi HPA tăng số Pod, **Pod mới** nhận env từ ConfigMap hiện tại, trong khi **Pod cũ** còn env từ lúc được tạo. Nếu mutable ConfigMap đã thay đổi mà không rollout, một Deployment có thể có **hai nhóm Pod dùng giá trị env khác nhau** dù cùng image/tag.
+When HPA scales up Pods, **new Pods** receive env vars from the current ConfigMap, while **old Pods** keep the env vars from when they were created. If a mutable ConfigMap was edited without a rollout, a Deployment can end up with **two groups of Pods using different env values** despite sharing the same image/tag.
 
-Điều này có thể gây lỗi khó tái hiện, vì request đến Pod mới cho kết quả khác Pod cũ. Với cấu hình quan trọng, dùng versioned ConfigMap và rollout rõ ràng; quan sát config revision cùng Pod UID/image trên dashboard.
+This causes hard-to-reproduce bugs because requests hitting new Pods behave differently from old Pods. For critical configuration, use versioned ConfigMaps and explicit rollouts; monitor config revision alongside Pod UID/image on dashboards.
 
-## 11. Case study: cập nhật timeout cho một API có bốn replica
+## 11. Case Study: Updating Timeout for a Four-Replica API
 
-Giả sử Deployment `payments-api` có bốn Pod. Cấu hình hiện tại:
+Suppose Deployment `payments-api` has four Pods. Current configuration:
 
 ~~~text
 ConfigMap payments-env:
@@ -1184,47 +1184,47 @@ Pod template:
   volume: payments-files → /etc/payments/routing.yaml
 ~~~
 
-Nhóm vận hành muốn tăng timeout từ `1000` lên `3000` vì upstream đang chậm.
+The operations team wants to increase the timeout from `1000` to `3000` because upstream is slow.
 
-### 11.1. Cách thay đổi dễ gây nhầm lẫn
+### 11.1. Error-Prone Change Approach
 
-Một người sửa ConfigMap `payments-env` trực tiếp, rồi chạy:
+Someone edits ConfigMap `payments-env` directly, then runs:
 
 ~~~bash
 kubectl -n demo get configmap payments-env -o yaml
 ~~~
 
-và thấy `PAYMENT_TIMEOUT_MS=3000`. Họ kết luận tất cả Pod đã dùng timeout mới.
+and sees `PAYMENT_TIMEOUT_MS=3000`. They conclude all Pods are now using the new timeout.
 
-**Kết luận này sai** nếu Pod cũ được khởi tạo trước khi sửa ConfigMap: environment của tiến trình đang chạy vẫn chứa `1000`. Nếu HPA hoặc controller tạo thêm Pod, Pod mới có thể nhận `3000`, dẫn tới cấu hình không đồng nhất trong cùng Deployment.
+**This conclusion is wrong** if old Pods were initialized before the ConfigMap edit: the running processes' environments still hold `1000`. If HPA or a controller spawns additional Pods, new Pods receive `3000`, causing inconsistent configuration inside the same Deployment.
 
-### 11.2. Quy trình đúng
+### 11.2. Correct Procedure
 
-1. Xác minh owner GitOps/IaC, cấu hình đúng namespace và tác động timeout/retry.
-2. Tạo ConfigMap version mới hoặc cập nhật theo quy trình declarative đã phê duyệt.
-3. Đảm bảo **Pod template thay đổi** (tham chiếu version mới hoặc checksum annotation) để rollout có revision rõ ràng.
-4. Theo dõi `rollout status`, số Pod Ready/Available, image, config revision và log khởi động.
-5. Kiểm tra mọi Pod mới nạp cùng `PAYMENT_TIMEOUT_MS=3000`, không chỉ ConfigMap API.
-6. Giám sát p95/p99 latency, tỷ lệ lỗi, số retry, áp lực backend và khả năng timeout mới phù hợp.
-7. Có kế hoạch rollback **cả Pod template và ConfigMap version**, không chỉ undo Deployment.
+1. Verify GitOps/IaC owner, target namespace, and timeout/retry impact.
+2. Create a new ConfigMap version or update via the approved declarative workflow.
+3. Ensure the **Pod template changes** (referencing the new version or checksum annotation) so the rollout has a clear revision.
+4. Monitor `rollout status`, Ready/Available Pod count, image, config revision, and startup logs.
+5. Verify all new Pods loaded `PAYMENT_TIMEOUT_MS=3000`, not just the API ConfigMap.
+6. Monitor p95/p99 latency, error rate, retry count, backend pressure, and whether the new timeout behaves properly.
+7. Have a rollback plan covering **both Pod template and ConfigMap version**, not just Deployment undo.
 
-### 11.3. Nếu sửa file `routing.yaml` thì sao?
+### 11.3. What If `routing.yaml` Is Edited?
 
-Nếu mounted nguyên thư mục ConfigMap và ứng dụng hỗ trợ reload, kubelet có thể cập nhật file sau độ trễ, sau đó ứng dụng nạp lại. Nhưng nếu ứng dụng đọc file lúc startup hoặc mount bằng `subPath`, việc cập nhật ConfigMap **không làm ứng dụng đổi routing ngay**.
+If the full ConfigMap directory is mounted and the app supports reload, kubelet can update the file after a delay, and the app then reloads it. However, if the app reads the file at startup or mounts it via `subPath`, updating the ConfigMap **does not immediately change routing in the app**.
 
-**Bài học:** phải kiểm tra **đường đi của cấu hình** từ API → container env/file → code ứng dụng → hành vi thực tế. Không lấy trạng thái ConfigMap API làm bằng chứng duy nhất.
+**Lesson:** trace the **path of configuration** from API → container env/file → application code → actual behavior. Never use API ConfigMap state as the sole proof.
 
-## 12. Bài tập và tự kiểm tra
+## 12. Exercises and Self-Check
 
-### Bài tập 1 — Chọn cách inject
+### Exercise 1 — Choosing an Injection Method
 
-Một ứng dụng Java nhận ba biến `SPRING_PROFILES_ACTIVE`, `LOG_LEVEL`, `REQUEST_TIMEOUT_MS` qua environment. Bạn muốn chỉ dùng `LOG_LEVEL`, giữ tên env khác tên key trong ConfigMap. Dùng cách nào?
+A Java app reads three variables `SPRING_PROFILES_ACTIVE`, `LOG_LEVEL`, and `REQUEST_TIMEOUT_MS` from environment. You want to consume only `LOG_LEVEL`, with an env name different from the key in the ConfigMap. Which approach do you use?
 
-**Gợi ý đáp án:** `env[].name` kết hợp `valueFrom.configMapKeyRef`. Cách này chọn key cụ thể và cho phép đổi tên biến.
+**Suggested answer:** `env[].name` combined with `valueFrom.configMapKeyRef`. This selects a specific key and allows renaming the variable.
 
-### Bài tập 2 — `envFrom` có prefix
+### Exercise 2 — `envFrom` with Prefix
 
-ConfigMap có `APP_MODE=dev` và `LOG_LEVEL=info`. Container khai báo:
+A ConfigMap has `APP_MODE=dev` and `LOG_LEVEL=info`. Container declares:
 
 ~~~yaml
 envFrom:
@@ -1233,118 +1233,118 @@ envFrom:
       name: app-env
 ~~~
 
-Tên biến nhận được là gì?
+What variable names are received?
 
-**Gợi ý đáp án:** `CFG_APP_MODE` và `CFG_LOG_LEVEL` (giả sử keys hợp lệ và ConfigMap có ở cùng namespace).
+**Suggested answer:** `CFG_APP_MODE` and `CFG_LOG_LEVEL` (assuming valid keys and the ConfigMap exists in the same namespace).
 
-### Bài tập 3 — Trùng tên giữa `env` và `envFrom`
+### Exercise 3 — Name Collision Between `env` and `envFrom`
 
-ConfigMap có `LOG_LEVEL=info`. Pod dùng `envFrom` nhập ConfigMap rồi khai báo `env: [{name: LOG_LEVEL, value: "warn"}]`. Giá trị cuối thường là gì?
+A ConfigMap has `LOG_LEVEL=info`. A Pod uses `envFrom` to import the ConfigMap and also declares `env: [{name: LOG_LEVEL, value: "warn"}]`. What is the usual final value?
 
-**Gợi ý đáp án:** `warn` từ `env` khai báo cụ thể, ưu tiên hơn `envFrom`. Nên tránh cấu hình ghi đè ẩn trong manifest phức tạp.
+**Suggested answer:** `warn` from the explicitly declared `env`, which takes precedence over `envFrom`. Avoid hidden overrides in complex manifests.
 
-### Bài tập 4 — Đổi key mà giữ tên env
+### Exercise 4 — Renaming a Key While Keeping Env Name
 
-ConfigMap có key `timeout.ms` với giá trị `"3000"`. Bạn muốn môi trường có biến `HTTP_TIMEOUT_MS`. Nên dùng gì để không phụ thuộc `timeout.ms` có hợp lệ làm env name không?
+A ConfigMap has key `timeout.ms` with value `"3000"`. You want the environment to have variable `HTTP_TIMEOUT_MS`. What should you use without relying on whether `timeout.ms` is valid as an env name?
 
-**Gợi ý đáp án:** `env.name: HTTP_TIMEOUT_MS` và `configMapKeyRef.key: timeout.ms`. `envFrom` không cho đổi tên riêng từng key như cách này.
+**Suggested answer:** `env.name: HTTP_TIMEOUT_MS` and `configMapKeyRef.key: timeout.ms`. `envFrom` does not allow renaming individual keys like this.
 
-### Bài tập 5 — Cấu hình thiếu
+### Exercise 5 — Missing Configuration
 
-Pod có `configMapKeyRef.optional: false`, key được yêu cầu không tồn tại. Triệu chứng thường thấy và cách điều tra?
+A Pod has `configMapKeyRef.optional: false`, and the requested key does not exist. What are the common symptoms and investigation steps?
 
-**Gợi ý đáp án:** Container có thể không start, có `CreateContainerConfigError` hoặc Events báo thiếu key. Dùng `kubectl describe pod` và `get configmap -o yaml` đúng namespace.
+**Suggested answer:** The container may fail to start with `CreateContainerConfigError` or Events reporting the missing key. Run `kubectl describe pod` and `get configmap -o yaml` in the right namespace.
 
-### Bài tập 6 — Cùng ConfigMap, hai namespace
+### Exercise 6 — Same ConfigMap, Two Namespaces
 
-Pod ở namespace `production` tham chiếu `configMapKeyRef.name: app-config`, nhưng ConfigMap chỉ tồn tại ở namespace `staging`. Có tự đọc được không?
+A Pod in namespace `production` references `configMapKeyRef.name: app-config`, but the ConfigMap only exists in namespace `staging`. Can it read it automatically?
 
-**Gợi ý đáp án:** Không. ConfigMap là namespaced; Pod tham chiếu trong namespace của chính Pod. Phải quản lý ConfigMap phù hợp ở `production` theo quy trình, không cố thêm một trường namespace không được schema hỗ trợ vào `configMapKeyRef`.
+**Suggested answer:** No. ConfigMap is namespaced; Pods resolve references within their own namespace. Provision the ConfigMap in `production` through proper management rather than trying to add an unsupported namespace field to `configMapKeyRef`.
 
-### Bài tập 7 — File ConfigMap bị che
+### Exercise 7 — ConfigMap Obscuring Files
 
-Image có sẵn `/etc/app/default.yaml`. Sau khi mount ConfigMap volume vào `/etc/app`, ứng dụng không thấy file cũ. Vì sao?
+An image comes with `/etc/app/default.yaml`. After mounting a ConfigMap volume at `/etc/app`, the application no longer sees the old file. Why?
 
-**Gợi ý đáp án:** Mount volume vào cùng đường dẫn thường **che nội dung có sẵn** ở mount path trong image. Dùng thư mục mount riêng hoặc thiết kế cách kết hợp config. Nếu chọn `subPath` cho một file, cần nhớ **không nhận update động**.
+**Suggested answer:** Mounting a volume onto the same path normally **masks existing contents** at the mount path in the image. Use a separate mount directory or design a config-combining approach. If choosing `subPath` for one file, remember it **does not receive dynamic updates**.
 
-### Bài tập 8 — ConfigMap cập nhật nhưng env cũ
+### Exercise 8 — ConfigMap Updated, Env Stays Old
 
-ConfigMap đổi `LOG_LEVEL` từ `info` sang `debug` nhưng Pod đã chạy hai giờ vẫn in `info`. Đây có phải lỗi kubelet?
+A ConfigMap changes `LOG_LEVEL` from `info` to `debug`, yet a Pod running for two hours still prints `info`. Is this a kubelet bug?
 
-**Gợi ý đáp án:** Không nhất thiết. Env là snapshot khi container được khởi tạo. Dùng rollout có kiểm soát để tạo Pod mới hoặc cơ chế ứng dụng khác, đồng thời xác nhận đúng ConfigMap.
+**Suggested answer:** Not necessarily. Env is a snapshot at container initialization. Use a controlled rollout to create new Pods or another application mechanism, while confirming the right ConfigMap.
 
-### Bài tập 9 — File volume đổi nhưng app vẫn cũ
+### Exercise 9 — Volume File Changed, App Stays Old
 
-File `/etc/app/config.yaml` trong Pod đã cập nhật, nhưng app vẫn dùng `feature=false` cũ. Có hai lớp nào phải kiểm tra?
+File `/etc/app/config.yaml` inside the Pod has updated, yet the app still uses the old `feature=false`. Which two layers must be checked?
 
-**Gợi ý đáp án:** File trên volume đã được cập nhật chưa; ứng dụng có đọc lại/reload giá trị không. Có thể app chỉ đọc một lần lúc startup hoặc giữ file descriptor cũ.
+**Suggested answer:** Whether the file on the volume has updated, and whether the application re-reads/reloads the value. The app might only read once at startup or hold an old file descriptor.
 
-### Bài tập 10 — `subPath` và cập nhật
+### Exercise 10 — `subPath` and Updates
 
-Container mount một file ConfigMap bằng `subPath`. Sau `kubectl edit configmap`, Pod vẫn thấy giá trị cũ. Hành vi này có phù hợp không?
+A container mounts a ConfigMap file via `subPath`. After `kubectl edit configmap`, the Pod still sees the old value. Is this behavior expected?
 
-**Gợi ý đáp án:** Có. ConfigMap volume qua `subPath` **không nhận các cập nhật động như mount nguyên thư mục**. Cần thiết kế mount khác hoặc rollout để Pod mới lấy cấu hình, không trông chờ refresh tức thì.
+**Suggested answer:** Yes. ConfigMap volumes via `subPath` **do not receive dynamic updates like full-directory mounts**. Design a different mount or roll out so a new Pod fetches the config, rather than waiting for an immediate refresh.
 
-### Bài tập 11 — Immutable ConfigMap
+### Exercise 11 — Immutable ConfigMap
 
-Một ConfigMap có `immutable: true` đang được Deployment tham chiếu. Muốn đổi `APP_MODE` an toàn phải làm gì?
+A ConfigMap with `immutable: true` is referenced by a Deployment. What must be done to safely change `APP_MODE`?
 
-**Gợi ý đáp án:** Tạo **ConfigMap mới tên/version mới**, cập nhật Pod template tới tên mới, rollout và xác minh. Không sửa trực tiếp `data` của cùng immutable object hoặc xóa/recreate nóng trên production.
+**Suggested answer:** Create a **new ConfigMap with a new name/version**, update the Pod template to point to the new name, roll out, and verify. Do not edit `data` directly on the same immutable object or hot delete/recreate in production.
 
-### Bài tập 12 — Env có hai phiên bản trong cùng Deployment
+### Exercise 12 — Two Env Versions in the Same Deployment
 
-Deployment có ba Pod cũ dùng `TIMEOUT=1000`. Sau khi sửa mutable ConfigMap, HPA tạo thêm hai Pod có `TIMEOUT=3000`. Vì sao có sự khác nhau?
+A Deployment has three old Pods using `TIMEOUT=1000`. After editing a mutable ConfigMap, HPA creates two more Pods with `TIMEOUT=3000`. Why the difference?
 
-**Gợi ý đáp án:** Env được nạp khi container được tạo; Pod cũ vẫn có giá trị cũ, Pod mới nhận dữ liệu ConfigMap mới. Cần rollout/versioning để đồng bộ cấu hình giữa replicas.
+**Suggested answer:** Env is loaded when a container is created; old Pods keep the old value while new Pods receive the new ConfigMap data. Use rollout/versioning to keep configuration synchronized across replicas.
 
-### Bài tập 13 — Cấu hình nhạy cảm
+### Exercise 13 — Sensitive Configuration
 
-Bạn cần truyền token đăng nhập tới một container. Đồng nghiệp đề xuất ConfigMap với key `API_TOKEN` vì YAML rất tiện. Có nên dùng?
+You need to pass a login token to a container. A colleague suggests a ConfigMap with key `API_TOKEN` because YAML is convenient. Should you use it?
 
-**Gợi ý đáp án:** Không. Token là bí mật, cần **Secret/external secret manager** và chính sách RBAC/encryption phù hợp. Đừng đưa token vào ConfigMap, logs hoặc ticket.
+**Suggested answer:** No. Tokens are secrets and require **Secret/external secret manager** along with proper RBAC/encryption policies. Never put tokens in ConfigMaps, logs, or tickets.
 
-### Bài tập 14 — ConfigMap volume không tạo PVC
+### Exercise 14 — ConfigMap Volumes Do Not Create PVCs
 
-Pod báo `FailedMount` khi mount ConfigMap; một bạn đề nghị cài StorageClass để giải quyết. Đây có phải hướng điều tra đầu tiên?
+A Pod reports `FailedMount` when mounting a ConfigMap; someone suggests installing a StorageClass to fix it. Is this the right first investigation direction?
 
-**Gợi ý đáp án:** Không. ConfigMap volume không phải PVC. Trước hết kiểm tra ConfigMap đúng namespace, tên, key trong `items`, permissions/path và Events của kubelet.
+**Suggested answer:** No. A ConfigMap volume is not a PVC. First check the ConfigMap's namespace, name, keys in `items`, permissions/paths, and kubelet Events.
 
-### Bài tập 15 — Cấu hình do GitOps sở hữu
+### Exercise 15 — GitOps-Owned Configuration
 
-Một người `kubectl edit` ConfigMap production thành công nhưng ít phút sau giá trị quay về trước. Có thể là gì?
+Someone runs `kubectl edit` on a production ConfigMap successfully, yet minutes later the value reverts. What could be happening?
 
-**Gợi ý đáp án:** GitOps/Helm/IaC hoặc automation khác đang reconcile về source of truth. Chỉnh sửa ở repository/values đúng owner, review và rollout theo quy trình thay vì tiếp tục sửa tay.
+**Suggested answer:** GitOps/Helm/IaC or other automation is reconciling back to the source of truth. Edit in the repository/values with the right owner, review, and roll out per procedure instead of continuing manual edits.
 
-## 13. Checklist vận hành và kết luận
+## 13. Operational Checklist and Conclusion
 
-Trước khi sử dụng ConfigMap:
+Before using a ConfigMap:
 
-- [ ] Đã xác minh **cluster/context, namespace** và quyền truy cập.
-- [ ] Cấu hình **không chứa bí mật**; Secret/token/private key được xử lý riêng.
-- [ ] Đã chọn `env`, `envFrom` hay volume theo **cách ứng dụng đọc cấu hình**.
-- [ ] `configMapKeyRef.name/key`, `configMapRef.name` và `volumes.configMap.name` trỏ đúng object/key.
-- [ ] Nếu dùng `envFrom`, keys có naming convention phù hợp và `prefix`/override được kiểm soát.
-- [ ] Nếu dùng volume, `mountPath`/`items`/`defaultMode` được thiết kế, tránh che file quan trọng trong image.
-- [ ] Đã biết **`subPath` không nhận config update động** như mount nguyên thư mục.
-- [ ] Có default/validation nếu `optional: true` được sử dụng.
-- [ ] Có resource requests/limits, probes và quyền tối thiểu phù hợp để rollout an toàn.
+- [ ] Verified **cluster/context, namespace**, and access permissions.
+- [ ] Configuration **contains no secrets**; Secrets/tokens/private keys are handled separately.
+- [ ] Selected `env`, `envFrom`, or volume based on **how the application reads configuration**.
+- [ ] `configMapKeyRef.name/key`, `configMapRef.name`, and `volumes.configMap.name` point to the exact object/key.
+- [ ] If using `envFrom`, keys follow proper naming conventions and `prefix`/overrides are controlled.
+- [ ] If using volumes, `mountPath`/`items`/`defaultMode` are designed to avoid masking critical image files.
+- [ ] Aware that **`subPath` does not receive dynamic config updates** like full-directory mounts.
+- [ ] Defaults/validation exist if `optional: true` is used.
+- [ ] Resource requests/limits, probes, and least-privilege permissions are in place for safe rollouts.
 
-Khi thay đổi cấu hình:
+When changing configuration:
 
-- [ ] Đã kiểm tra ownership GitOps/Helm/IaC và quy trình review.
-- [ ] Đã biết container đang chạy có dùng **env snapshot** hay **file reload**.
-- [ ] Nếu cần đồng bộ env, tạo rollout/version rõ ràng và kiểm tra tất cả replicas.
-- [ ] Nếu dùng file volume, đã tính đến kubelet sync delay và cách ứng dụng reload.
-- [ ] Theo dõi **Pod UID, image/config revision**, readiness, Events, error rate, latency và logs không chứa bí mật.
-- [ ] Có phương án rollback **cấu hình thực tế** cùng với Pod template, không chỉ undo Deployment.
-- [ ] Dọn đúng ConfigMap/Deployment lab được sở hữu, không xóa tài nguyên namespace khác.
+- [ ] Checked GitOps/Helm/IaC ownership and review workflow.
+- [ ] Known whether running containers use **env snapshots** or **file reloads**.
+- [ ] If env synchronization is needed, triggered a clear rollout/version and verified all replicas.
+- [ ] If using file volumes, accounted for kubelet sync delay and application reload behavior.
+- [ ] Monitored **Pod UID, image/config revision**, readiness, Events, error rates, latency, and logs without secrets.
+- [ ] Prepared a rollback plan for **actual configuration** along with the Pod template, not just Deployment undo.
+- [ ] Cleaned up only owned lab ConfigMaps/Deployments without deleting resources in other namespaces.
 
-### So sánh cuối cùng
+### Final Comparison
 
-| Phương pháp | Phần YAML chính | Thế mạnh | Giới hạn cần nhớ |
+| Method | Main YAML Part | Strength | Limit to Remember |
 | --- | --- | --- | --- |
-| **Một env key** | `env.valueFrom.configMapKeyRef` | Chính xác, đổi tên env, hợp đồng hẹp | Env không tự thay trong container đang chạy |
-| **Nhiều env keys** | `envFrom.configMapRef` | Gọn, thuận tiện cho cấu hình 12-factor | Tên key/prefix/override và env snapshot |
-| **ConfigMap volume** | `volumes.configMap` + `volumeMounts` | Giữ định dạng file, có thể được cập nhật | App cần reload; kubelet cập nhật không tức thì; `subPath` không hot update |
+| **Single env key** | `env.valueFrom.configMapKeyRef` | Precise, renames env, narrow contract | Env does not auto-update in running containers |
+| **Multiple env keys** | `envFrom.configMapRef` | Concise, convenient for 12-factor config | Key naming/prefix/overrides and env snapshot |
+| **ConfigMap volume** | `volumes.configMap` + `volumeMounts` | Preserves file format, can be updated | App needs reload; kubelet update is not instant; `subPath` does not hot-update |
 
-**Kết luận:** ConfigMap tách **cấu hình không nhạy cảm** khỏi image và đưa cấu hình đến Pod bằng các kênh có semantics khác nhau. **`configMapKeyRef` chọn một key, `envFrom` nạp nhiều key, còn volume tạo file**; lựa chọn đúng phụ thuộc cách ứng dụng tiêu thụ dữ liệu. Khi vận hành Kubernetes theo trạng thái mong muốn, chỉ sửa ConfigMap không đủ để kết luận ứng dụng đã nhận bản mới. Hãy xác minh **đối tượng API → Pod spec → env/file trong container → hành vi ứng dụng**, đồng thời quản lý rollout, quyền truy cập, Secret, logs, Service readiness và autoscaling một cách an toàn.
+**Conclusion:** ConfigMap separates **non-sensitive configuration** from images and delivers it to Pods via channels with distinct semantics. **`configMapKeyRef` selects one key, `envFrom` loads multiple keys, and volumes create files**; the right choice depends on how the application consumes data. When operating Kubernetes by desired state, merely editing a ConfigMap is not enough to conclude the application received the new version. Verify **API object → Pod spec → container env/file → application behavior**, while safely managing rollouts, access control, Secrets, logs, Service readiness, and autoscaling.

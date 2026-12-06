@@ -1,87 +1,87 @@
-# Phân biệt gửi đồng bộ, gửi bất đồng bộ và xác nhận từ broker
+# Distinguishing Synchronous Send, Asynchronous Send, and Broker Confirmation
 
-> **Chương:** Producer  
-> **Phạm vi:** JMS/Jakarta Messaging producer với Apache ActiveMQ Artemis, đối chiếu ActiveMQ Classic. Trọng tâm là **mốc hoàn tất phương thức gửi**, **xác nhận từ broker**, **độ bền thông điệp** và **kết quả gửi không chắc chắn**.
+> **Chapter:** Producer  
+> **Scope:** JMS/Jakarta Messaging producers with Apache ActiveMQ Artemis, compared with ActiveMQ Classic. Focuses on **when a send method completes**, **broker confirmation**, **message durability**, and **uncertain send outcomes**.
 
-## 1. Bài toán: producer ghi “SENT” thì điều gì đã xảy ra?
+## 1. The problem: when a producer logs "SENT," what actually happened?
 
-Order Service gửi `OrderCreated(eventId=E-101)` vào queue `lab.producer.confirm`, rồi ứng dụng hoặc mạng bị gián đoạn. Đội vận hành cần biết: broker đã nhận chưa? Dữ liệu có nằm trong journal chưa? Consumer đã xử lý chưa? Có nên gửi lại không?
+Order Service sends `OrderCreated(eventId=E-101)` to queue `lab.producer.confirm`, and then the application or network is disrupted. Operations needs to know: Did the broker receive it? Is the data in the journal yet? Has the consumer processed it? Should it be resent?
 
-Không thể trả lời tất cả chỉ dựa vào việc Java `send(...)` trở về. Cần phân biệt **bốn mốc**:
+You cannot answer all of these solely from Java `send(...)` returning. You must distinguish **four milestones**:
 
-1. **API return:** `MessageProducer.send(...)` trở về trên thread gọi. Với overload bất đồng bộ, return có thể xảy ra **trước** khi send hoàn tất.
-2. **Provider completion/broker confirmation:** client hoàn tất thao tác gửi theo contract JMS và cơ chế confirmation của provider. Chế độ chờ phản hồi broker có thể thay đổi theo phiên bản/cấu hình.
-3. **Broker persistence:** message đã được broker định tuyến và lưu bền vững theo delivery mode, transaction, journal sync, lưu trữ/HA. Mức chịu lỗi thực tế tùy cấu hình.
-4. **Consumer business completion:** consumer nhận, xử lý nghiệp vụ, xác nhận/commit. Producer **không** tự biết mốc này khi chỉ gọi send.
+1. **API return:** `MessageProducer.send(...)` returns on the calling thread. With an asynchronous overload, return can happen **before** the send finishes.
+2. **Provider completion/broker confirmation:** the client finishes the send operation per the JMS contract and the provider's confirmation mechanism. Server-response waiting behavior can vary by version and configuration.
+3. **Broker persistence:** the broker has routed and durably stored the message according to delivery mode, transactions, journal sync, storage, and HA. Actual fault tolerance depends on configuration.
+4. **Consumer business completion:** the consumer receives, performs business processing, and acknowledges/commits. The producer does **not** automatically learn this milestone merely by calling send.
 
 ```mermaid
 flowchart LR
-    A["Producer Java<br/>send()"] --> B["JMS provider client<br/>buffer / transport"]
+    A["Java Producer<br/>send()"] --> B["JMS provider client<br/>buffer / transport"]
     B --> C["ActiveMQ broker<br/>accept & route"]
-    C --> D["Store / journal<br/>nếu persistent"]
+    C --> D["Store / journal<br/>if persistent"]
     C --> E["Queue"]
     E --> F["Consumer<br/>business processing + ack"]
 ```
 
-**Ba câu hỏi thuộc ba bình diện khác nhau:** gửi **đồng bộ** hay **bất đồng bộ** nói về cách API trả quyền điều khiển và báo kết quả; **broker confirmation** nói về điều mà client/provider chờ từ server; **consumer acknowledgment** là kết quả ở đầu nhận. Chúng không phải một loại ACK duy nhất.
+**Three questions belong to three different dimensions:** **synchronous** vs. **asynchronous** send describes how the API yields control and reports results; **broker confirmation** describes what the client/provider waits for from the server; **consumer acknowledgment** is the outcome on the receiving side. They are not one single kind of ACK.
 
-Một lời gọi gửi đồng bộ có thể được cấu hình để không chờ cùng một mức broker acknowledgment như lời gọi đồng bộ khác. Một lời gọi bất đồng bộ vẫn có thể báo thành công qua `CompletionListener` sau khi provider hoàn tất công việc. Cần biết **cả API lẫn cấu hình client/broker** để đánh giá bảo đảm.
+One synchronous send call can be configured not to wait for the same level of broker acknowledgment as another synchronous send call. An asynchronous send call can still report success through `CompletionListener` after the provider finishes its work. You need to inspect **both the API and client/broker configuration** to evaluate guarantees.
 
-## 2. Đồng bộ, bất đồng bộ và xác nhận khác nhau thế nào?
+## 2. How do synchronous, asynchronous, and confirmation differ?
 
-| Hình thức | Thread gọi chờ gì? | Cách quan sát kết quả | Điều không được suy ra |
+| Form | What does the calling thread wait for? | How is the result observed? | What must NOT be inferred? |
 |---|---|---|---|
-| `producer.send(message)` | Lời gọi gửi truyền thống hoàn tất; có thể block do transport, broker, flow control hoặc chế độ chờ server | Return bình thường hoặc ngoại lệ từ send | Không chứng minh consumer xử lý, cũng không tự tiết lộ mức journal sync |
-| `producer.send(message, listener)` | Khởi tạo gửi bất đồng bộ theo JMS 2.0+/Jakarta; có thể tiếp tục trước khi hoàn tất | `onCompletion` / `onException`; lỗi khởi tạo vẫn có thể ném ngay | Return của async send chưa phải kết quả gửi |
-| `JMSProducer.setAsync(listener)` | Tương tự trên API `JMSContext` đơn giản hóa | `CompletionListener` | Không phải một giao thức wire mới |
-| Client chờ **broker send confirmation** | Phụ thuộc cơ chế chờ ở provider/protocol | Thành công/thất bại theo contract và config client | Không phải consumer `Message.acknowledge()` |
-| Producer transacted session | `commit()` mới kết thúc JMS transaction gửi | Kết quả `commit()` hoặc lỗi | `send` trước commit không bảo đảm transaction đã hoàn tất |
+| `producer.send(message)` | Traditional send call completes; may block on transport, broker, flow control, or server wait mode | Normal return or exception from send | Does not prove consumer processing, nor reveal journal sync level by itself |
+| `producer.send(message, listener)` | Initiates asynchronous send per JMS 2.0+/Jakarta; may proceed before completion | `onCompletion` / `onException`; setup errors can still throw immediately | Return of async send is not yet the send result |
+| `JMSProducer.setAsync(listener)` | Same, using the simplified `JMSContext` API | `CompletionListener` | Not a new wire protocol |
+| Client waiting for **broker send confirmation** | Depends on provider/protocol waiting mechanism | Success/failure per contract and client config | Not consumer `Message.acknowledge()` |
+| Transacted session producer | `commit()` finalizes the send JMS transaction | Result of `commit()` or error | `send` before commit does not guarantee the transaction completed |
 
-### 2.1. Gửi đồng bộ vẫn thuộc kiến trúc messaging bất đồng bộ
+### 2.1. Synchronous send is still part of an asynchronous messaging architecture
 
 ```text
 Producer thread          JMS client                Broker                 Consumer
       | send(message)        |                       |                         |
       |--------------------->| ---- transfer ------>|                         |
-      |                      |<-- reply (nếu chờ) --|                         |
-      |<-- send() return ----|                       |  queue giữ thông điệp   |
-      | tiếp tục công việc   |                       | --- delivery ---------->|
+      |                      |<-- reply (if wait) --|                         |
+      |<-- send() return ----|                       |  queue holds message    |
+      | continues work       |                       | --- delivery ---------->|
       |                      |                       |<-- consumer ack --------|
 ```
 
-Producer không phải chờ consumer đang online. Vì vậy “đồng bộ ở method send” **không** đồng nghĩa “giao tiếp đồng bộ kiểu HTTP request/response với consumer”.
+The producer does not wait for the consumer to be online. Thus, "synchronous at the send method" **does not** mean "synchronous HTTP request/response communication with the consumer."
 
-### 2.2. Bất đồng bộ không có nghĩa send luôn trả về ngay
+### 2.2. Asynchronous does not mean send always returns immediately
 
-Một lệnh async có thể phải serialize message, lấy buffer/socket, chờ credit/producer flow control hoặc báo lỗi ngay trước khi return. Khi broker bị chậm, client có thể áp dụng **backpressure** nhằm tránh dùng hết RAM. Async làm thay đổi cách theo dõi *completion*, không cam kết độ trễ bằng 0.
+An async call may still have to serialize the message, acquire a buffer/socket, wait for credits/producer flow control, or fail immediately before returning. When the broker slows down, the client can apply **backpressure** to avoid exhausting RAM. Async changes how *completion* is tracked; it does not promise zero latency.
 
-Không dùng thứ tự các dòng log của thread và callback làm bằng chứng về thứ tự broker ghi journal: callback có thể chạy rất nhanh ở thread khác.
+Do not use log line ordering between the main thread and the callback as proof of when the broker wrote to its journal: the callback can execute very quickly on another thread.
 
-## 3. JMS CompletionListener nói gì?
+## 3. What does JMS CompletionListener tell you?
 
-JMS 2.0 bổ sung khả năng gửi bất đồng bộ, được giữ trong Jakarta Messaging. Với package `jakarta.jms`:
+JMS 2.0 added asynchronous send support, retained in Jakarta Messaging. Under package `jakarta.jms`:
 
 ```java
 void onCompletion(jakarta.jms.Message message);
 void onException(jakarta.jms.Message message, Exception exception);
 ```
 
-- `onCompletion` báo provider đã hoàn tất send thành công theo ngữ nghĩa của provider.
-- `onException` báo send bất đồng bộ thất bại.
-- `send(...)` **vẫn có thể ném exception ngay** do tham số, session/connection hoặc việc khởi tạo gửi gặp lỗi, nên callback không thay thế xử lý ngoại lệ quanh send.
+- `onCompletion` reports that the provider completed the send successfully under provider semantics.
+- `onException` reports that the asynchronous send failed.
+- `send(...)` **can still throw an exception immediately** due to invalid arguments, session/connection state, or send initiation errors, so the callback does not replace exception handling around send.
 
-**Trong lúc chưa thấy callback**, trạng thái cần theo dõi là *pending*. Nếu ứng dụng chờ quá thời hạn hoặc mất kết nối, kết quả có thể **unknown outcome**, vì message có thể đã đến broker nhưng confirmation chưa tới client.
+**While waiting for the callback**, the state to track is *pending*. If the application times out or loses the connection, the result may be an **unknown outcome**, because the message may have reached the broker even though confirmation never reached the client.
 
-Callback nên chỉ ghi trạng thái nhỏ, cập nhật một cấu trúc dữ liệu thread-safe hoặc báo tín hiệu cho executor. Tránh gọi JMS trên chính `Session` trong callback, làm I/O lâu, đóng session từ callback hoặc sửa message đang gửi. Đặc biệt không dùng chung một `Session` đồng thời từ các thread khác nhau.
+Callbacks should only record small state changes, update a thread-safe data structure, or signal an executor. Avoid calling JMS operations on the same `Session` inside the callback, performing long I/O, closing the session from the callback, or mutating the in-flight message. Above all, never use one `Session` concurrently from different threads.
 
-## 4. Lab: hai cách gửi trên cùng queue Artemis
+## 4. Lab: two ways to send to the same Artemis queue
 
-Thí nghiệm sử dụng Jakarta Messaging API `jakarta.jms`, client `artemis-jakarta-client` và broker Artemis. Cần JDK 17, Maven và broker đang chạy. Ví dụ version `2.38.0` là version client ghim cho lab; chọn artifact/version tương thích với broker, JDK khi áp dụng.
+The lab uses the Jakarta Messaging API `jakarta.jms`, the `artemis-jakarta-client` library, and an Artemis broker. You need JDK 17, Maven, and a running broker. Example version `2.38.0` is pinned for the lab; select an artifact/version compatible with your broker and JDK in practice.
 
-### 4.1. Destination và môi trường
+### 4.1. Destination and environment
 
-- Broker lắng nghe endpoint mà `BROKER_URL` chỉ đến (ví dụ `tcp://localhost:61616`) và có user có quyền `send` vào `lab.producer.confirm`.
-- Nếu không bật auto-create, chèn **phần tử address** này vào khối `<addresses>` đang có của `broker.xml` rồi áp dụng cấu hình theo phiên bản broker:
+- The broker listens on the endpoint referenced by `BROKER_URL` (e.g., `tcp://localhost:61616`) and has a user with `send` permission on `lab.producer.confirm`.
+- If auto-create is not enabled, insert this **`address` element** into the existing `<addresses>` block of `broker.xml` and apply configuration per your broker version:
 
 ```xml
 <address name="lab.producer.confirm">
@@ -91,10 +91,10 @@ Thí nghiệm sử dụng Jakarta Messaging API `jakarta.jms`, client `artemis-j
 </address>
 ```
 
-- Tạm dừng consumer khi kiểm tra queue depth để không bị nhầm “queue trống” với “consumer đã nhận/ack”.
-- Đặt mật khẩu qua biến môi trường; code ví dụ không chứa credential thực.
+- Pause any consumer while checking queue depth so you do not confuse "empty queue" with "consumer already received/acked."
+- Pass passwords via environment variables; example code contains no real credentials.
 
-### 4.2. Cấu hình Maven
+### 4.2. Maven configuration
 
 ```xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -134,9 +134,9 @@ Thí nghiệm sử dụng Jakarta Messaging API `jakarta.jms`, client `artemis-j
 </project>
 ```
 
-### 4.3. Chương trình producer Java
+### 4.3. Java producer program
 
-Tạo `src/main/java/ProducerSendSemanticsLab.java`:
+Create `src/main/java/ProducerSendSemanticsLab.java`:
 
 ```java
 import jakarta.jms.CompletionListener;
@@ -181,7 +181,7 @@ public final class ProducerSendSemanticsLab {
         ConnectionFactory factory = new ActiveMQConnectionFactory(url);
         Connection connection = factory.createConnection(user, password);
         try {
-            // Non-transacted: tach completion callback khoi commit().
+            // Non-transacted: decouple completion callback from commit().
             Session session = connection.createSession(
                     false, Session.AUTO_ACKNOWLEDGE);
             try {
@@ -257,10 +257,10 @@ public final class ProducerSendSemanticsLab {
                 "ASYNC_SEND_RETURN eventId=%s callMs=%d%n",
                 eventId, returnedMs);
 
-        // Cho completion signal truoc khi dong producer/session.
+        // Wait for completion signal before closing producer/session.
         if (!done.await(30, TimeUnit.SECONDS)) {
             System.err.println("UNKNOWN_OUTCOME eventId=" + eventId);
-            // Timeout cua app khong chung minh broker chua nhan.
+            // App timeout does not prove the broker did not receive it.
             return;
         }
         Exception error = failure.get();
@@ -273,13 +273,13 @@ public final class ProducerSendSemanticsLab {
 }
 ```
 
-**Đọc chính xác ví dụ:** `producer.send(message)` là gửi theo API đồng bộ. `producer.send(message, CompletionListener)` là gửi theo API bất đồng bộ, có hai signal thành công/thất bại từ callback. Trong chế độ async, `ASYNC_SEND_RETURN` chỉ có nghĩa phương thức đã trở về, trong khi `ASYNC_CALLBACK_OK` mới là bằng chứng provider đã báo hoàn tất send. Callback và return có thể được in gần như cùng lúc hoặc đảo thứ tự in do scheduling, nên không so thứ tự log để kết luận lúc broker ghi journal.
+**Reading the example accurately:** `producer.send(message)` uses the synchronous API. `producer.send(message, CompletionListener)` uses the asynchronous API, with success/failure signals from the callback. In async mode, `ASYNC_SEND_RETURN` only means the method returned, whereas `ASYNC_CALLBACK_OK` is the evidence that the provider reported send completion. The callback and return may print nearly simultaneously or in reversed order due to thread scheduling, so do not compare log order to infer when the broker wrote to its journal.
 
-**Vì sao không dùng `connection.start()`?** `start()` điều khiển việc giao message tới consumer; producer có thể gửi với connection chưa start. Ví dụ cũng dùng `AUTO_ACKNOWLEDGE` chỉ vì `createSession` yêu cầu một giá trị ack mode cho session non-transacted; ở đây không có consumer nên không phát sinh consumer acknowledgment.
+**Why not call `connection.start()`?** `start()` controls message delivery to consumers; a producer can send on an unstarted connection. The example also passes `AUTO_ACKNOWLEDGE` only because `createSession` requires an ack mode value for a non-transacted session; there is no consumer here, so no consumer acknowledgment occurs.
 
-**Vì sao có `CountDownLatch`?** Để chờ completion trước khi đóng producer/session/connection. Ứng dụng thật cần theo dõi send còn pending, giới hạn in-flight và graceful shutdown. Sau 30 giây không callback, kết quả là **không xác định**, không phải bằng chứng chắc chắn thất bại. Dù ví dụ đóng resource để kết thúc lab, broker vẫn có thể đã nhận message.
+**Why use `CountDownLatch`?** To wait for completion before closing the producer/session/connection. Real applications should track pending sends, bound in-flight messages, and perform graceful shutdown. After 30 seconds with no callback, the outcome is **unknown**, not conclusive proof of failure. Even though the example closes resources to exit the lab, the broker may still have received the message.
 
-### 4.4. Lệnh chạy và kết quả
+### 4.4. Run commands and expected output
 
 Bash/WSL:
 
@@ -303,7 +303,7 @@ mvn -q compile exec:java -Dexec.mainClass=ProducerSendSemanticsLab -Dexec.args="
 mvn -q compile exec:java -Dexec.mainClass=ProducerSendSemanticsLab -Dexec.args="async E-102"
 ```
 
-Một lần chạy thành công có thể in:
+A successful run may print:
 
 ```text
 SYNC_RETURN eventId=E-101 jmsMessageId=ID:... callMs=...
@@ -311,18 +311,18 @@ ASYNC_SEND_RETURN eventId=E-102 callMs=...
 ASYNC_CALLBACK_OK eventId=E-102 elapsedMs=...
 ```
 
-**Cần kiểm tra broker:** trong Artemis management console xem queue `lab.producer.confirm`, chỉ số messages added, ready/delivering, consumer count và message properties `eventId`. Trên một queue sạch không có consumer và không có expiry, hai lần gửi thành công sẽ tạo hai message. Nếu queue vẫn trống, kiểm tra queue bindings, routing, auto-create, TTL và consumer khác trước khi kết luận callback sai.
+**Verify on the broker:** in the Artemis management console, inspect queue `lab.producer.confirm` for messages added, ready/delivering counts, consumer count, and `eventId` message properties. On a clean queue with no consumers and no expiry, two successful sends produce two messages. If the queue remains empty, check queue bindings, routing, auto-create, TTL, and stray consumers before blaming the callback.
 
-## 5. Artemis: cơ chế chờ xác nhận từ broker
+## 5. Artemis: mechanisms for waiting on broker confirmation
 
-Khi sử dụng **Artemis native client**, hành vi chờ server khi gửi còn chịu ảnh hưởng của những tùy chọn **riêng của Artemis Core**, bên cạnh contract của JMS/Jakarta Messaging. Không trộn lẫn chúng với `Message.acknowledge()` ở phía consumer.
+When using the **Artemis native client**, waiting on the server during send is also governed by **Artemis Core-specific options**, alongside the JMS/Jakarta Messaging contract. Do not confuse these with `Message.acknowledge()` on the consumer side.
 
-### 5.1. `blockOnDurableSend` và `blockOnNonDurableSend`
+### 5.1. `blockOnDurableSend` and `blockOnNonDurableSend`
 
-- `blockOnDurableSend`: điều khiển việc client chờ server xác nhận thao tác gửi đối với message **durable/persistent** theo ngữ nghĩa Artemis.
-- `blockOnNonDurableSend`: điều khiển việc chờ server với message **non-durable**.
+- `blockOnDurableSend`: controls whether the client waits for server send confirmation on **durable/persistent** messages under Artemis semantics.
+- `blockOnNonDurableSend`: controls waiting for the server on **non-durable** messages.
 
-Ví dụ cấu hình implementation trên Artemis connection factory:
+Example configuration on the Artemis connection factory:
 
 ```java
 ActiveMQConnectionFactory factory =
@@ -330,25 +330,25 @@ ActiveMQConnectionFactory factory =
 factory.setBlockOnDurableSend(true);
 factory.setBlockOnNonDurableSend(false);
 
-// Cấu hình factory trước khi tạo Connection.
+// Configure factory before creating a Connection.
 ```
 
-Đây là các setting **provider-specific**. Giá trị mặc định, mức xác nhận, sự phối hợp với JMS asynchronous send và phiên bản client phải được kiểm tra trên Artemis thực sự chạy. Khi client đợi broker response, latency có thể tăng theo network/server/disk; khi không đợi, lời gọi có thể tiến nhanh hơn nhưng trạng thái khi kết nối đứt có thể khó kết luận hơn.
+These are **provider-specific** settings. Default values, confirmation level, interaction with JMS asynchronous send, and client-version behavior must be verified on the actual running Artemis version. When the client waits for a broker response, latency increases with network/server/disk time; when it does not wait, calls proceed faster but disconnect outcomes are harder to determine.
 
-**Cấu hình chờ broker không phải công tắc bật/tắt callback.** Có thể bật asynchronous send trên API với `CompletionListener`, nhưng provider vẫn phải xử lý flow control; callback không thay thế các điều kiện durability. Ngược lại, việc gọi `producer.send(message)` theo API đồng bộ không đồng nghĩa đã yêu cầu chờ journal sync ở tất cả cấu hình.
+**Broker wait settings are not a callback on/off switch.** You can enable API-level asynchronous send with `CompletionListener`, yet the provider still handles flow control; callbacks do not replace durability conditions. Conversely, calling synchronous `producer.send(message)` does not imply waiting for a journal sync across every configuration.
 
-### 5.2. Broker đã nhận khác broker đã ghi bền vững
+### 5.2. Broker received vs. broker durably persisted
 
-Với Artemis sử dụng journal, hai tùy chọn server được dùng để điều khiển journal synchronization cho các thao tác tương ứng:
+For Artemis using a journal, two server options control journal synchronization for the corresponding operations:
 
 ```xml
-<!-- Ví dụ bên trong phần <core> của broker.xml.
-     Đánh giá theo SLA và khả năng lưu trữ của broker. -->
+<!-- Example inside the <core> section of broker.xml.
+     Evaluate against SLA and broker storage capabilities. -->
 <journal-sync-non-transactional>true</journal-sync-non-transactional>
 <journal-sync-transactional>true</journal-sync-transactional>
 ```
 
-Không nên hiểu rằng chỉ hai dòng cấu hình đủ để bảo đảm không thể mất message. Còn có persistence enablement, loại journal, transaction boundary, filesystem/disk cache, failover/replication, quyền ghi volume, TTL/expiry và thao tác consumer. “Bền vững” phải được gắn với một **loại lỗi cần chịu được**, chẳng hạn restart sạch, crash tiến trình, hỏng đĩa hoặc chuyển active broker sang backup.
+Do not assume those two lines alone guarantee zero message loss. You also have persistence enablement, journal type, transaction boundaries, filesystem/disk cache, failover/replication, volume write permissions, TTL/expiry, and consumer operations. "Durability" must be tied to a **specific failure class to survive**, such as clean restart, process crash, disk failure, or failover from active to backup broker.
 
 ```text
 Producer PERSISTENT
@@ -357,33 +357,33 @@ Producer PERSISTENT
 Client transport / server send confirmation
    |
    v
-Broker accept & route den binding/queue
+Broker accept & route to binding/queue
    |
    v
-Journal/storage flush theo cau hinh
+Journal/storage flush per configuration
    |
    v
-Consumer business processing + ack/commit (doc lap)
+Consumer business processing + ack/commit (independent)
 ```
 
-Sự kiện **broker nhận message** không đồng nhất với sự kiện **broker đồng bộ dữ liệu đủ bền vững**, và cả hai không đồng nhất với **consumer xử lý xong**. Thời điểm client được báo thành công còn phụ thuộc ngữ nghĩa provider và tùy chọn đang bật; cần đo và kiểm chứng theo cấu hình thực tế.
+The event **broker receives the message** is not identical to **broker flushes data durably**, and neither is identical to **consumer finishes processing**. When the client is notified of success depends on provider semantics and active options; measure and verify under the actual configuration.
 
-### 5.3. Bảng quyết định về độ bền và xác nhận
+### 5.3. Decision table for durability and confirmation
 
-| Cơ chế | Tác động | Không giải quyết |
+| Mechanism | Effect | What it does NOT solve |
 |---|---|---|
-| `DeliveryMode.PERSISTENT` | Yêu cầu JMS provider xử lý message bằng chế độ phân phối bền vững | Không tự commit transaction hay xác nhận consumer |
-| `blockOnDurableSend=true` (Artemis) | Client chờ send confirmation với durable message theo cơ chế Artemis | Không bảo đảm database consumer đã commit |
-| `blockOnNonDurableSend=true` (Artemis) | Có thể tăng việc chờ broker cho message non-durable | Không biến non-durable thành persistent |
-| `journal-sync-non-transactional=true` | Tác động việc đồng bộ journal của thao tác non-transactional | Không loại trừ mọi lỗi disk/HA hay xử lý trùng |
-| `journal-sync-transactional=true` | Tác động việc đồng bộ journal của thao tác transactional | Không khiến `send()` tự là `commit()` |
-| `CompletionListener` | Báo kết quả hoàn tất send bất đồng bộ theo provider | Không phải ACK consumer hay business outcome |
+| `DeliveryMode.PERSISTENT` | Requests the JMS provider to handle the message with persistent delivery | Does not auto-commit transactions or acknowledge consumers |
+| `blockOnDurableSend=true` (Artemis) | Client waits for send confirmation on durable messages per Artemis mechanics | Does not guarantee consumer database commit |
+| `blockOnNonDurableSend=true` (Artemis) | Can increase waiting on the broker for non-durable messages | Does not turn non-durable into persistent |
+| `journal-sync-non-transactional=true` | Controls journal sync for non-transactional operations | Does not eliminate all disk/HA failures or duplicate processing |
+| `journal-sync-transactional=true` | Controls journal sync for transactional operations | Does not turn `send()` itself into `commit()` |
+| `CompletionListener` | Reports async send completion outcome per provider | Not consumer ACK or business outcome |
 
-**Điểm thiết kế:** nếu tính tin cậy yêu cầu chặt chẽ, hãy chọn persistent delivery, thời điểm producer nhận confirmation, ranh giới commit, chế độ đồng bộ journal và cấu hình HA như **một tổ hợp**, rồi kiểm thử restart/failure. Không quyết định chỉ dựa vào tên phương thức `send`.
+**Design takeaway:** if reliability requirements are strict, treat persistent delivery, when the producer receives confirmation, commit boundaries, journal sync mode, and HA configuration as **one combined system**, and test restarts/failures. Never decide based solely on a method named `send`.
 
-## 6. Transaction: `send()` chưa thay thế `commit()`
+## 6. Transactions: `send()` does not replace `commit()`
 
-Trong một JMS transacted `Session`, các lần gửi có thể nằm chung transaction. Mốc hoàn tất nhóm thao tác là `session.commit()`, không phải từng lời gọi `producer.send(...)`. Ví dụ dưới đây nằm trong vòng đời `Connection` đã được khởi tạo:
+In a JMS transacted `Session`, sends can share one transaction. The completion boundary for the batch of operations is `session.commit()`, not individual `producer.send(...)` calls. The snippet below assumes an initialized `Connection`:
 
 ```java
 Session tx = connection.createSession(
@@ -399,7 +399,7 @@ try {
             message.setStringProperty("batchId", "B-202");
             producer.send(message);
         }
-        tx.commit();  // Mốc hoàn tất JMS transaction.
+        tx.commit();  // JMS transaction completion boundary.
     } catch (JMSException exception) {
         tx.rollback();
         throw exception;
@@ -411,13 +411,13 @@ try {
 }
 ```
 
-Ở đây chọn **API gửi đồng bộ trong transacted session** để làm rõ ranh giới commit. Trước `commit()`, dù ba lần `send()` không ném lỗi, transaction gửi chưa được xác nhận hoàn tất. Nếu `rollback()`, các lần gửi trong transaction bị hủy theo ngữ nghĩa JMS. Nếu `commit()` lỗi lúc đứt mạng, vẫn có khả năng **unknown outcome**: broker đã commit nhưng phản hồi không tới ứng dụng.
+Here we choose the **synchronous send API inside a transacted session** to make the commit boundary explicit. Before `commit()`, even if all three `send()` calls throw no error, the send transaction is not confirmed complete. On `rollback()`, uncommitted sends in the transaction are canceled per JMS semantics. If `commit()` fails during a network drop, an **unknown outcome** is still possible: the broker may have committed while the reply never reached the application.
 
-Không thay `session.commit()` bằng việc quan sát `CompletionListener`. Việc phối hợp async send và transaction cần tuân thủ đặc tả cùng giới hạn/behavior của provider; ví dụ trong bài giữ chúng **ở hai phép thử riêng** để không lẫn mốc gửi và mốc transaction.
+Do not substitute observing `CompletionListener` for `session.commit()`. Combining async sends with transactions requires following the specification and provider limits/behavior; the examples here keep them **in separate tests** so send milestones and transaction milestones do not blur together.
 
-### 6.1. Vẫn còn biên giới giữa database và broker
+### 6.1. The boundary between database and broker still remains
 
-Đoạn mã phía Order Service có thể gặp sự cố:
+Order Service code can hit this failure mode:
 
 ```text
 DB commit Order O-1001             -> SUCCESS
@@ -425,39 +425,39 @@ JMS send/commit broker response    -> UNKNOWN_OUTCOME
 Application retry same event      -> MAY BE DUPLICATE
 ```
 
-JMS transaction chỉ quản lý thao tác JMS trong session tương ứng; nó **không tự gộp** transaction database Order Service. Khi yêu cầu không bỏ sót event gắn với DB commit, một phương án là **transactional outbox**: ghi order và outbox event cùng một DB transaction, một publisher gửi outbox với event ID ổn định và có khả năng retry. Consumer phải có idempotency vì retry có thể gửi lại một sự kiện đã được broker nhận.
+A JMS transaction only manages JMS operations within its session; it **does not automatically include** Order Service's database transaction. When you must never drop an event tied to a DB commit, one pattern is the **transactional outbox**: write the order and outbox event in the same DB transaction, and have a publisher relay the outbox entry with a stable event ID and retry capability. Consumers must be idempotent because retries may resend an event the broker already received.
 
-## 7. Phân loại lỗi và trạng thái gửi không xác định
+## 7. Classifying errors and uncertain send states
 
-Không viết retry kiểu:
+Do not write retry logic like:
 
 ```java
 try {
     producer.send(message);
 } catch (JMSException e) {
-    // SAI: gia dinh broker chac chan CHUA nhan lan gui dau.
+    // WRONG: assumes broker definitely did NOT receive the first attempt.
     producer.send(message);
 }
 ```
 
-Nếu broker nhận message nhưng phản hồi bị mất, gửi lại có thể gây **hai lần tác dụng nghiệp vụ**. Giữ `eventId` ổn định để consumer kiểm tra trùng lặp; `JMSMessageID` do provider gán cho từng send không phải là khóa nghiệp vụ ổn định xuyên retry.
+If the broker received the message but the reply was lost, resending can cause **duplicate business side effects**. Keep a stable `eventId` so the consumer can deduplicate; `JMSMessageID` assigned by the provider per send is not a stable business key across retries.
 
-| Trạng thái quan sát | Diễn giải hợp lý | Hướng xử lý |
+| Observed state | Sound interpretation | Action |
 |---|---|---|
-| Đồng bộ `send()` trả bình thường | Send hoàn tất theo contract/config provider | Ghi event ID, kiểm tra broker metrics nếu cần; chưa chứng minh consumer xử lý |
-| Async send return, **chưa** callback | Đang chờ kết quả | Theo dõi in-flight, không đánh dấu completed |
-| `onCompletion` được gọi | Provider báo hoàn tất send thành công | Ghi nhận producer completion; đánh giá durability theo cấu hình |
-| `onException` hoặc `send` ném lỗi | Lỗi được báo; mức chắc chắn broker đã/ chưa nhận tùy thời điểm | Phân loại lỗi, retry có kiểm soát và idempotency |
-| Không nhận callback trước deadline | **Unknown outcome**, không chắc chắn bị mất | Ghi pending state, đối soát và retry idempotent |
-| Mất connection lúc chờ broker confirmation | Response có thể bị mất sau khi broker xử lý | Không mặc nhiên kết luận broker chưa nhận |
-| Consumer báo đã ack | Có thêm thông tin từ đầu nhận | Phân biệt consumer ack và business transaction riêng |
+| Synchronous `send()` returns normally | Send completed per provider contract/config | Record event ID, check broker metrics if needed; does not prove consumer processed it |
+| Async send returns, **no** callback yet | Waiting for result | Track as in-flight; do not mark completed |
+| `onCompletion` invoked | Provider reported successful send completion | Record producer completion; evaluate durability per config |
+| `onException` or `send` throws | Error reported; certainty of broker receipt depends on timing | Classify error, apply controlled retry and idempotency |
+| No callback before deadline | **Unknown outcome**, not guaranteed lost | Persist pending state, reconcile, and retry idempotently |
+| Connection lost while waiting for broker confirmation | Response may have been lost after broker processed it | Do not assume broker never received it |
+| Consumer reports ack | Additional info from receiver side | Distinguish consumer ack from separate business transaction |
 
-### 7.1. Artemis duplicate detection: hỗ trợ nhưng có giới hạn
+### 7.1. Artemis duplicate detection: helpful, but bounded
 
-Artemis có cơ chế phát hiện duplicate message ở broker qua duplicate detection ID. Có thể dùng property chuyên biệt trên message JMS:
+Artemis supports broker-side duplicate message detection via a duplicate detection ID. You can set the dedicated property on the JMS message:
 
 ```java
-String eventId = "E-101"; // Giữ nguyên khi retry cùng business event.
+String eventId = "E-101"; // Keep identical when retrying the same business event.
 TextMessage message = session.createTextMessage(
         "OrderCreated:" + eventId);
 message.setStringProperty("eventId", eventId);
@@ -465,47 +465,47 @@ message.setStringProperty("_AMQ_DUPL_ID", eventId);
 producer.send(message);
 ```
 
-`_AMQ_DUPL_ID` **không phải thuộc tính JMS di động giữa mọi broker**. Phải kiểm tra cache lưu duplicate IDs, phạm vi address, độ bền cache và chính sách broker/version. Nếu cache không còn chứa ID hoặc event được gửi sang một đích khác, broker có thể nhận lại. Vì thế duplicate detection là lớp phòng vệ bổ sung, **không thay** unique constraint/inbox/idempotency phía consumer.
+`_AMQ_DUPL_ID` is **not a portable JMS property across all brokers**. You must inspect the duplicate-ID cache size, address scope, cache persistence, and broker/version policies. If the cache no longer holds the ID or the event is sent to a different destination, the broker may accept it again. Therefore, duplicate detection is an additional defense layer, **not a replacement** for consumer-side unique constraints/inbox/idempotency.
 
-Một event ID nên được sinh **một lần cho một business event**, được lưu bền vững (như outbox), dùng chung giữa các lần retry và ghi vào logs/tracing. Không sinh ID mới mỗi lần gọi `send()` nếu vẫn là một sự kiện cũ.
+An event ID should be generated **once per business event**, persisted durably (such as in an outbox), reused across retries, and recorded in logs/tracing. Do not generate a new ID on every `send()` call if it represents the same existing event.
 
-## 8. ActiveMQ Classic: gửi không chờ transport khác callback JMS
+## 8. ActiveMQ Classic: non-blocking transport send differs from JMS callbacks
 
-ActiveMQ Classic có client `org.apache.activemq.ActiveMQConnectionFactory` và, với những phiên bản tương ứng, các tùy chọn provider như `useAsyncSend` và `alwaysSyncSend`. Chúng điều chỉnh việc **OpenWire client chờ broker response trong quá trình gửi**; đây **không** phải chính overload `send(message, CompletionListener)` của JMS 2.0.
+ActiveMQ Classic provides `org.apache.activemq.ActiveMQConnectionFactory` and, in corresponding versions, provider options such as `useAsyncSend` and `alwaysSyncSend`. These control whether the **OpenWire client waits for a broker response during send**; this is **not** the JMS 2.0 `send(message, CompletionListener)` overload.
 
-| Tiêu chí | ActiveMQ Artemis | ActiveMQ Classic |
+| Criterion | ActiveMQ Artemis | ActiveMQ Classic |
 |---|---|---|
-| Giao thức native phổ biến | Artemis Core | OpenWire |
-| Tùy chọn client send confirmation | `blockOnDurableSend`, `blockOnNonDurableSend` | `useAsyncSend`, `alwaysSyncSend` theo client/version |
-| Namespace Java | `artemis-jakarta-client` dùng `jakarta.jms` | Nhiều client Classic cũ dùng `javax.jms`; chọn artifact đúng version |
-| Async send bằng `CompletionListener` | Dùng khi client Jakarta/JMS 2.0+ hỗ trợ | Chỉ dùng khi client thực sự hỗ trợ API callback; không suy từ `useAsyncSend` |
-| Persistent storage | Artemis journal/persistence/HA | KahaDB hoặc persistence adapter theo cấu hình Classic |
+| Common native protocol | Artemis Core | OpenWire |
+| Client send-confirmation options | `blockOnDurableSend`, `blockOnNonDurableSend` | `useAsyncSend`, `alwaysSyncSend` depending on client/version |
+| Java namespace | `artemis-jakarta-client` uses `jakarta.jms` | Many older Classic clients use `javax.jms`; pick the version-appropriate artifact |
+| Async send via `CompletionListener` | Use when Jakarta/JMS 2.0+ client supports it | Use only if client actually supports the callback API; do not infer from `useAsyncSend` |
+| Persistent storage | Artemis journal/persistence/HA | KahaDB or configured Classic persistence adapter |
 
-Trong một ứng dụng Classic bật `useAsyncSend`, lời gọi Java `send(message)` vẫn có hình thức **API đồng bộ**, nhưng cơ chế transport có thể gửi không chờ cùng mức broker reply. Ngược lại, API async có listener là cơ chế báo completion về Java. Hai tầng này không thể thay thế bằng cách đổi tên setting. Chuyển Classic sang Artemis phải kiểm tra version, protocol, persistence, transaction semantics và mức confirmation, không chỉ đổi host/port.
+In a Classic application with `useAsyncSend` enabled, calling Java `send(message)` still looks like a **synchronous API**, yet the transport may send without waiting for the same level of broker reply. Conversely, the listener-based async API is a mechanism for reporting completion back to Java. These two layers cannot be swapped by renaming a setting. Migrating from Classic to Artemis requires checking versions, protocols, persistence, transaction semantics, and confirmation levels—not just changing host/port.
 
-## 9. Kiểm thử thực tế và đo đúng mốc
+## 9. Practical testing and measuring the right milestones
 
-Thực hiện trên một queue lab tách biệt, ghi **event ID, logs, trạng thái queue và thời điểm** cho từng ca:
+Run tests on an isolated lab queue, recording **event ID, logs, queue state, and timestamps** for each case:
 
-| Ca kiểm thử | Thao tác | Kết quả/bằng chứng cần đối chiếu |
+| Test case | Action | Results/evidence to reconcile |
 |---|---|---|
-| **Sync success** | Gửi `sync E-201` khi broker hoạt động, chưa có consumer | `SYNC_RETURN`, message ID và `messages added` tại queue |
-| **Async success** | Gửi `async E-202` | Có return và `ASYNC_CALLBACK_OK`; không dựa vào thứ tự log giữa hai thread |
-| **Consumer offline** | Tắt consumer, gửi persistent | Send có thể hoàn tất mà consumer chưa chạy; backlog tăng nếu queue/storage hợp lệ |
-| **Endpoint sai** | Đặt `BROKER_URL` đến endpoint không có broker, cấu hình connection timeout phù hợp | Phân biệt connection/JMSException với timeout callback |
-| **Broker mất kết nối giữa send** | Thử trên broker lab cô lập | Có thể gặp lỗi hoặc unknown outcome; sau restart đối soát event ID |
-| **Transaction rollback** | Trong transacted session, gửi rồi `rollback` | Message gửi trong transaction rollback không được commit |
-| **Backpressure** | Đẩy tải có kiểm soát và quan sát giới hạn broker | API call latency, callback latency, queue/paging/disk và producer flow control |
-| **Retry cùng event ID** | Gửi lại một sự kiện có khóa ổn định | Đánh giá broker duplicate detection (nếu dùng) và consumer idempotency |
+| **Sync success** | Send `sync E-201` with broker up and no consumer | `SYNC_RETURN`, message ID, and `messages added` on queue |
+| **Async success** | Send `async E-202` | Both return and `ASYNC_CALLBACK_OK`; do not rely on log order between threads |
+| **Consumer offline** | Stop consumer, send persistent message | Send can succeed without consumer running; backlog grows if queue/storage valid |
+| **Wrong endpoint** | Point `BROKER_URL` to a dead endpoint with appropriate connection timeout | Distinguish connection/`JMSException` from callback timeout |
+| **Broker disconnect mid-send** | Test on isolated lab broker | May hit error or unknown outcome; reconcile event ID after restart |
+| **Transaction rollback** | In transacted session, send then `rollback` | Messages sent in rolled-back transaction are not committed |
+| **Backpressure** | Apply controlled load and watch broker limits | API call latency, callback latency, queue/paging/disk, and producer flow control |
+| **Retry same event ID** | Resend an event with a stable key | Evaluate broker duplicate detection (if enabled) and consumer idempotency |
 
-### 9.1. Đừng gọi tất cả là “send latency”
+### 9.1. Do not call everything "send latency"
 
 ```text
-t0 = ngay truoc loi goi send
-t1 = sau khi send(...) return
-t2 = luc CompletionListener hoan tat (async)
-t3 = luc metric/log broker cho thay message duoc route/luu
-t4 = luc consumer business commit
+t0 = right before send call
+t1 = after send(...) returns
+t2 = when CompletionListener finishes (async)
+t3 = when broker metrics/logs show message routed/stored
+t4 = when consumer business commit completes
 
 Sync API call latency       = t1 - t0
 Async API call latency      = t1 - t0
@@ -513,52 +513,52 @@ Async completion latency    = t2 - t0
 End-to-end business latency = t4 - t0
 ```
 
-`t3` không luôn có thể quan sát từ producer với độ chính xác cao; broker, client và consumer có thể sử dụng đồng hồ không đồng bộ. Không lấy `t1-t0` của async send so với `t2-t0` của chế độ khác rồi kết luận throughput hoặc durability đã tốt hơn. Đo latency phải gắn với **mốc và điều kiện hoàn tất**.
+`t3` is not always observable from the producer with high precision; broker, client, and consumer may have unsynchronized clocks. Never compare `t1-t0` of async send against `t2-t0` of another mode to claim better throughput or durability. Latency measurements must specify the **milestone and completion condition**.
 
-### 9.2. Điều cần xem ở Artemis management
+### 9.2. What to inspect in Artemis management
 
-Các metric hữu ích trên đúng queue/address:
+Useful metrics on the exact queue/address:
 
-- **Messages added**, **message count/ready** và **delivering**: phân biệt route thành công, tồn đọng và đang được consumer xử lý.
-- **Acknowledged/consumer count**: tránh chẩn đoán sai nếu consumer xử lý nhanh.
-- **Producer count**, binding/routing, quyền gửi, expiry/DLQ: kiểm tra đúng destination và nguyên nhân message “biến mất”.
-- **Paging, memory, disk, producer flow control, logs và connection drops**: tìm nguyên nhân callback trễ, send bị chặn hoặc kết quả gửi không xác định.
-- **Journal/persistence/failover logs**: kiểm tra mức phục hồi dữ liệu sau restart/crash, không chỉ nhìn thông báo send thành công.
+- **Messages added**, **message count/ready**, and **delivering**: distinguish successful routing, backlog, and messages currently held by consumers.
+- **Acknowledged/consumer count**: avoid misdiagnosis when fast consumers drain messages immediately.
+- **Producer count**, bindings/routing, send permissions, expiry/DLQ: verify the right destination and why a message "disappeared."
+- **Paging, memory, disk, producer flow control, logs, and connection drops**: pinpoint delayed callbacks, blocked sends, or uncertain send outcomes.
+- **Journal/persistence/failover logs**: verify data recovery after restart/crash, rather than looking solely at send success messages.
 
-Queue count bằng 0 không chứng minh producer không gửi: consumer có thể đã ack, message hết hạn hoặc được chuyển sang queue khác. Khi thử send confirmation, hãy ngừng consumer và đối chiếu **message ID/eventId cùng messages added**.
+A queue count of 0 does not prove the producer never sent: a consumer may have acked it, the message may have expired, or it may have routed elsewhere. When testing send confirmation, stop consumers and reconcile **message ID/`eventId` along with `messages added`**.
 
-## 10. Chọn chiến lược producer theo nhu cầu
+## 10. Choosing a producer strategy by requirement
 
-| Hoàn cảnh | Hướng lựa chọn | Điều kiện đi kèm |
+| Situation | Recommended approach | Accompanying conditions |
 |---|---|---|
-| Lưu lượng vừa, muốn xử lý lỗi ngay trên thread gọi | `MessageProducer.send` đồng bộ, cơ chế chờ broker phù hợp | Không đánh đồng return với business success |
-| Nhiều message, không muốn thread gọi chờ mọi completion | JMS async send + `CompletionListener` | Giới hạn in-flight, theo dõi callback, shutdown sạch |
-| Muốn nhóm message là một đơn vị transaction JMS | Transacted `Session` + `commit()` | Kiểm tra lỗi/unknown outcome khi commit |
-| Phát event gắn với DB transaction | Transactional outbox + retry | Event ID ổn định, consumer idempotency |
-| Muốn message sống qua broker restart/crash | `PERSISTENT` + persistence/journal sync/HA | Kiểm thử recovery với đúng failure mode |
-| Muốn tác dụng nghiệp vụ không lặp | Idempotent consumer/inbox/unique key | Provider send confirmation không thể bảo đảm DB side effects |
+| Moderate traffic, want error handling right on calling thread | Synchronous `MessageProducer.send` with appropriate broker wait config | Do not equate return with business success |
+| High volume, do not want calling thread waiting on every completion | JMS async send + `CompletionListener` | Bound in-flight count, track callbacks, shut down cleanly |
+| Need to group messages as one JMS transaction unit | Transacted `Session` + `commit()` | Handle commit errors / unknown outcomes |
+| Emitting events tied to a DB transaction | Transactional outbox + retry | Stable event ID, consumer idempotency |
+| Messages must survive broker restart/crash | `PERSISTENT` + persistence/journal sync/HA | Test recovery under the exact failure mode |
+| Need non-duplicated business side effects | Idempotent consumer/inbox/unique key | Provider send confirmation cannot guarantee DB side effects |
 
-**Checklist review producer trước production:**
+**Pre-production producer review checklist:**
 
-1. Định nghĩa rõ thành công ở mốc **API return**, **completion callback**, **broker confirmation**, **JMS commit** hay **consumer business commit**.
-2. Quyết định sync/async dựa trên yêu cầu latency, throughput, số in-flight và khả năng quan sát kết quả.
-3. Cấu hình `DeliveryMode`, Artemis blocking send, journal sync, broker persistence/HA phù hợp mục tiêu độ bền.
-4. Có timeout, giới hạn hàng chờ, graceful shutdown và quản lý callback thread-safe; không đóng session khi còn gửi đang pending mà không xử lý outcome.
-5. Lưu event ID ổn định và trạng thái gửi đủ bền để retry sau crash; có chiến lược xử lý unknown outcome, outbox/deduplication.
-6. Thử nghiệm lỗi thực với broker, mạng, storage, consumer offline, retry và backpressure; so sánh metric từng mốc.
+1. Explicitly define success at **API return**, **completion callback**, **broker confirmation**, **JMS commit**, or **consumer business commit**.
+2. Decide sync/async based on latency, throughput, in-flight bounds, and outcome observability requirements.
+3. Configure `DeliveryMode`, Artemis blocking send, journal sync, and broker persistence/HA to match durability targets.
+4. Implement timeouts, queue bounds, graceful shutdown, and thread-safe callback handling; never close a session with pending sends without handling their outcomes.
+5. Persist stable event IDs and send state durably enough to retry after crashes; handle unknown outcomes and outbox/deduplication.
+6. Test real faults across broker, network, storage, offline consumers, retries, and backpressure; compare metrics at each milestone.
 
-## 11. Bài tập tự kiểm tra
+## 11. Self-check exercises
 
-**Bài 1 — Bốn mốc:** Một producer báo `send` thành công lúc 10:00:00.100, broker đã route message, consumer commit database lúc 10:00:03.200. Hãy chỉ ra ở 10:00:00.100 điều gì đã biết và chưa biết.
+**Exercise 1 — Four milestones:** A producer reports `send` succeeded at 10:00:00.100, the broker routed the message, and the consumer committed its database at 10:00:03.200. State what is known and unknown at 10:00:00.100.
 
-**Bài 2 — Đo async:** Chạy `sync E-301` và `async E-302`, đo API return/callback latency, kiểm tra queue. Giải thích tại sao thứ tự in log không chứng minh thứ tự journal flush.
+**Exercise 2 — Measuring async:** Run `sync E-301` and `async E-302`, measure API return/callback latency, and inspect the queue. Explain why log print order does not prove journal flush order.
 
-**Bài 3 — Unknown outcome:** Broker đã nhận sự kiện nhưng confirmation bị mất. Producer timeout, restart thấy message trong queue. Hãy xây dựng retry strategy dùng `eventId` ổn định, outbox và xử lý idempotent.
+**Exercise 3 — Unknown outcome:** The broker received an event, but confirmation was lost. The producer timed out and, after restarting, sees the message in the queue. Design a retry strategy using a stable `eventId`, an outbox, and idempotent processing.
 
-**Bài 4 — Transaction:** Trong transacted session, gửi ba message rồi `rollback()`; gửi ba message khác và `commit()`. Đối chiếu số message nhận được và phân biệt rõ role của `PERSISTENT` với `commit()`.
+**Exercise 4 — Transactions:** In a transacted session, send three messages then `rollback()`; send three other messages and `commit()`. Compare the number of received messages and clearly distinguish the role of `PERSISTENT` from `commit()`.
 
-**Bài 5 — So sánh công nghệ:** Giải thích sự khác nhau giữa `CompletionListener`, Artemis `blockOnDurableSend` và Classic `useAsyncSend`. Chúng điều khiển ba điều gì và tại sao không đổi chéo các tên này?
+**Exercise 5 — Technology comparison:** Explain the differences among `CompletionListener`, Artemis `blockOnDurableSend`, and Classic `useAsyncSend`. What three things do they control, and why are these names not interchangeable?
 
-**Bài 6 — Quyết định thiết kế:** Order Service phát 3.000 sự kiện/giây, request HTTP không được giữ lâu, database và broker không cùng transaction. Đề xuất producer pipeline, giới hạn in-flight, tracking callback, outbox và bộ metric tối thiểu.
+**Exercise 6 — Design decision:** Order Service emits 3,000 events/second, HTTP requests cannot be held long, and database and broker do not share a transaction. Propose a producer pipeline, in-flight limit, callback tracking, outbox, and minimum metric set.
 
-**Tiêu chí hoàn thành:** bạn phân biệt được **gửi đồng bộ theo API**, **gửi bất đồng bộ qua callback** và **xác nhận của broker**; chạy được hai mode trên Artemis; giải thích đúng mốc của `send`, `onCompletion`, `commit` và consumer ack; thiết kế được xử lý **unknown outcome** với event ID bền vững, retry/idempotency và cấu hình persistence phù hợp.
+**Completion criteria:** You can distinguish **API-level synchronous send**, **callback-based asynchronous send**, and **broker confirmation**; run both modes on Artemis; accurately explain the milestones of `send`, `onCompletion`, `commit`, and consumer ack; and design **unknown outcome** handling with durable event IDs, retry/idempotency, and appropriate persistence settings.

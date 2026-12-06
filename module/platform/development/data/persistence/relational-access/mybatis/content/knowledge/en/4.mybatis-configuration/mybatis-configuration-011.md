@@ -1,41 +1,41 @@
-# Cấu hình timeout, fetchSize và loại executor
+# Configuring timeout, fetchSize, and Executor Type
 
-## 1. Ba cấu hình giải quyết ba vấn đề khác nhau
+## 1. Three Settings Solving Three Different Problems
 
-Trong module **MYBATIS**, ứng dụng Java chủ động viết SQL và dùng MyBatis để bind tham số, ánh xạ kết quả cùng quản lý đường thực thi qua Mapper và SqlSession. Khi truy vấn đúng về mặt chức năng nhưng chậm, dùng nhiều bộ nhớ hoặc ghi dữ liệu kém hiệu quả, ba nhóm cấu hình thường được xem xét là timeout, fetch size và executor.
+In the **MYBATIS** module, Java applications write SQL explicitly and use MyBatis to bind parameters, map results, and manage execution paths through Mappers and SqlSession. When queries are functionally correct yet slow, memory-heavy, or inefficient at writing data, three configuration groups are commonly examined: timeout, fetch size, and executor.
 
-Bài học thuộc chương **Cấu hình**, tập trung vào việc chọn đúng cấu hình cho đúng vấn đề:
+This lesson belongs to the **Configuration** chapter and focuses on picking the right setting for the right problem:
 
-| Cấu hình | Câu hỏi chính | Không tự giải quyết |
+| Configuration | Primary Question | What It Does Not Solve Alone |
 | --- | --- | --- |
-| Timeout câu lệnh | Driver được yêu cầu giới hạn thời gian thực thi statement thế nào? | Toàn bộ thời gian xử lý request |
-| Fetch size | Driver nên lấy dữ liệu kết quả theo nhịp/kích thước như thế nào? | Giới hạn tổng số dòng truy vấn |
-| Executor | MyBatis chuẩn bị, tái sử dụng hoặc gom statement theo chiến lược nào? | Thiết kế SQL, chỉ mục và ranh giới nghiệp vụ |
+| Statement timeout | How is the driver asked to limit statement execution time? | Total request processing time |
+| Fetch size | How/in what batch size should the driver retrieve result rows? | Total row limit of the query |
+| Executor | What strategy does MyBatis use to prepare, reuse, or batch statements? | SQL design, indexes, and business boundaries |
 
-Sau bài học, bạn cần cấu hình được giá trị mặc định, ghi đè ở statement khi phù hợp, chọn executor theo đơn vị công việc và kiểm chứng bằng kết quả dữ liệu cùng số đo. Các ví dụ số trong bài là giá trị cho bài thực hành, không phải cấu hình production áp dụng chung.
+After this lesson, you should be able to configure defaults, override per statement where appropriate, choose an executor per unit of work, and verify results using both data outcomes and measurements. Numeric values in examples are for lab practice, not universal production settings.
 
-## 2. Vị trí của các cấu hình trong luồng thực thi
+## 2. Where These Settings Sit in the Execution Flow
 
 ```mermaid
 flowchart TD
-    A[Mapper được gọi] --> B[SqlSession với loại Executor]
-    B --> C[SQL và cấu hình của mapped statement]
-    C --> D[Chuẩn bị hoặc tái sử dụng JDBC statement]
-    D --> E[Áp dụng timeout và fetch size theo cơ chế thực thi]
-    E --> F[Bind tham số]
-    F --> G[Thực thi hoặc thêm batch]
-    G --> H[Đọc dữ liệu và ánh xạ kết quả]
+    A[Mapper invoked] --> B[SqlSession with Executor type]
+    B --> C[SQL and mapped statement config]
+    C --> D[Prepare or reuse JDBC statement]
+    D --> E[Apply timeout and fetch size per execution mechanism]
+    E --> F[Bind parameters]
+    F --> G[Execute or add to batch]
+    G --> H[Read data and map results]
 ```
 
-Các thiết lập toàn cục được dùng làm mặc định. Một mapped statement có thể khai báo timeout và fetch size riêng. Loại executor thường được chọn cho phiên, thay vì gắn riêng cho từng `<select>`.
+Global settings act as defaults. A mapped statement can declare its own timeout and fetch size. The executor type is typically chosen per session rather than attached individually to each `<select>`.
 
-Ở môi trường tích hợp Spring, phiên còn được phối hợp với ngữ cảnh giao dịch. Không sửa cấu hình factory dùng chung trong từng request để thay đổi executor hoặc timeout cho một lần gọi.
+In Spring-integrated environments, sessions are also coordinated with transaction contexts. Never modify shared factory settings per request just to switch executor or timeout for one call.
 
-## 3. Timeout câu lệnh: phạm vi và đơn vị
+## 3. Statement Timeout: Scope and Units
 
-### 3.1. Cấu hình mặc định
+### 3.1. Default Configuration
 
-Trong MyBatis XML:
+In MyBatis XML:
 
 ```xml
 <settings>
@@ -43,13 +43,13 @@ Trong MyBatis XML:
 </settings>
 ```
 
-`defaultStatementTimeout` được tính bằng **giây** và được dùng khi mapped statement không khai báo timeout riêng. MyBatis đưa yêu cầu xuống JDBC statement; khả năng áp dụng, thời điểm hủy và cách báo lỗi còn phụ thuộc driver cùng cơ sở dữ liệu.
+`defaultStatementTimeout` is measured in **seconds** and applies when a mapped statement does not declare its own timeout. MyBatis passes this hint down to the JDBC statement; enforcement, cancellation timing, and error reporting depend on the driver and database.
 
-Nếu không cấu hình mặc định và statement cũng không có giá trị riêng, không nên suy ra MyBatis đã đặt một giới hạn thời gian hữu ích cho mọi truy vấn. Khi đó cần xem mặc định và các giới hạn ở tầng JDBC/cơ sở dữ liệu.
+If no global default is configured and the statement specifies none, do not assume MyBatis sets a useful time limit on queries. Inspect JDBC/database defaults and limits instead.
 
-Không hiểu `10` là 10 mili giây. Cũng không dùng timeout bằng `0` như một cách “dừng ngay”: trong ngữ nghĩa JDBC query timeout, `0` biểu diễn không giới hạn thời gian theo thuộc tính đó.
+Do not read `10` as 10 milliseconds. Also do not treat timeout `0` as "cancel immediately": in JDBC query-timeout semantics, `0` represents no time limit under that attribute.
 
-### 3.2. Ghi đè ở mapped statement
+### 3.2. Overriding on a Mapped Statement
 
 ```xml
 <select id="findPageIdsAfter"
@@ -63,48 +63,48 @@ Không hiểu `10` là 10 mili giây. Cũng không dùng timeout bằng `0` như
 </select>
 ```
 
-Statement này có timeout được khai báo là 3 giây thay cho mặc định 10 giây. SQL dùng cú pháp PostgreSQL cho phần `LIMIT`; với hệ quản trị khác cần chọn cú pháp tương ứng.
+This statement declares a 3-second timeout instead of the 10-second default. The SQL uses PostgreSQL `LIMIT` syntax; adapt the syntax for other database engines.
 
-Không cộng 3 với 10 thành 13 giây. Đây là giá trị riêng thay mặc định ở cấu hình statement. Nếu ngữ cảnh giao dịch có thời gian còn lại và cơ chế tích hợp truyền giới hạn đó xuống, timeout hiệu dụng còn có thể bị ràng buộc bởi thời gian giao dịch.
+Do not add 3 and 10 together to get 13 seconds. This is an independent override replacing the default for this statement. If an active transaction context has a remaining deadline and the integration layer propagates it, the effective timeout may also be constrained by transaction time.
 
-### 3.3. Timeout câu SQL không phải deadline request
+### 3.3. SQL Statement Timeout Is Not a Request Deadline
 
-Một request có thể trải qua:
+A request may pass through:
 
 ```text
-chờ luồng xử lý
-  → chờ lấy kết nối
-  → thực thi SQL thứ nhất
-  → xử lý Java
-  → thực thi SQL thứ hai
-  → gọi dịch vụ bên ngoài
-  → trả kết quả
+waiting for worker thread
+  → waiting to acquire connection
+  → executing first SQL
+  → Java processing
+  → executing second SQL
+  → calling external service
+  → returning response
 ```
 
-Đặt timeout cho từng statement không tự giới hạn tổng chuỗi trên. Một request thực hiện nhiều statement vẫn có thể chạy lâu hơn timeout của một statement.
+Setting per-statement timeouts does not cap the entire chain above. A request running multiple statements can still exceed a single statement's timeout.
 
-| Giới hạn | Phần việc cần phân biệt |
+| Limit | Part of Work to Distinguish |
 | --- | --- |
-| Chờ kết nối | Thời gian chờ nguồn kết nối cấp một connection |
-| Connect timeout | Thời gian thiết lập kết nối vật lý |
-| Statement timeout | Giới hạn thực thi statement theo JDBC/driver |
-| Lock timeout | Thời gian chờ khóa theo cơ chế cơ sở dữ liệu |
-| Transaction timeout | Giới hạn của giao dịch theo cơ chế quản lý |
-| Request deadline | Thời gian toàn bộ yêu cầu được phép sử dụng |
+| Connection wait | Time waiting for the connection source to grant a connection |
+| Connect timeout | Time establishing a physical connection |
+| Statement timeout | Statement execution limit per JDBC/driver mechanism |
+| Lock timeout | Time waiting on locks inside the database |
+| Transaction timeout | Time limit on the transaction per management mechanism |
+| Request deadline | Total time the overall request is allowed to take |
 
-Các giới hạn này cần phối hợp. Không đổi timeout câu lệnh để xử lý một lỗi thực chất là chờ connection pool.
+These limits must be coordinated together. Do not tune statement timeout to fix an issue that is actually waiting on the connection pool.
 
-### 3.4. Hành vi sau khi timeout
+### 3.4. Behavior After Timeout
 
-Khi driver báo timeout, không mặc định mọi thay đổi trước đó trong giao dịch đã được rollback. Ứng dụng hoặc framework vẫn phải kết thúc giao dịch đúng cơ chế.
+When a driver reports a timeout, do not assume every earlier change in the transaction was rolled back automatically. The application or framework must still finalize the transaction properly.
 
-Với tác vụ ghi, cần phân biệt lỗi trước khi gửi lệnh, lỗi khi đang thực thi và lỗi khi chờ xác nhận. Không tự động retry mọi lỗi timeout nếu thao tác có thể tạo dữ liệu trùng hoặc nếu kết quả commit chưa rõ.
+For write operations, distinguish failures before sending the command, failures during execution, and failures while waiting for acknowledgment. Do not blindly auto-retry every timeout if the operation can create duplicates or if commit status is uncertain.
 
-## 4. Fetch size: cách nhận dữ liệu, không phải số dòng tối đa
+## 4. Fetch Size: How Rows Are Retrieved, Not Maximum Row Count
 
-### 4.1. Cấu hình mặc định và riêng statement
+### 4.1. Global Default and Statement Override
 
-Mặc định toàn cục:
+Global default:
 
 ```xml
 <settings>
@@ -112,7 +112,7 @@ Mặc định toàn cục:
 </settings>
 ```
 
-Một statement có thể ghi đè:
+A statement can override:
 
 ```xml
 <select id="scanIdsAfter"
@@ -126,44 +126,44 @@ Một statement có thể ghi đè:
 </select>
 ```
 
-Fetch size là yêu cầu/gợi ý cho JDBC driver về cách lấy các dòng kết quả. Giá trị có tác dụng cụ thể ra sao phụ thuộc driver và điều kiện chạy. Không coi nó là một cơ chế độc lập bảo đảm streaming hoặc bộ nhớ cố định.
+Fetch size is a hint/request to the JDBC driver on how to fetch result rows. Exact effect depends on the driver and execution conditions. Do not treat it as a standalone guarantee of streaming or constant memory.
 
-### 4.2. Ví dụ phân biệt fetch size với LIMIT
+### 4.2. Example Distinguishing Fetch Size from LIMIT
 
-Giả sử điều kiện WHERE khớp 20.000 dòng:
+Suppose the `WHERE` condition matches 20,000 rows:
 
-| SQL/cấu hình | Tổng số dòng có thể trả về |
+| SQL / Configuration | Total Rows Potentially Returned |
 | --- | --- |
-| Không LIMIT, `fetchSize=100` | Vẫn có thể là 20.000 dòng |
-| `LIMIT 100`, không đặt fetch size | Tối đa 100 dòng theo SQL |
-| `LIMIT 100`, `fetchSize=20` | Vẫn tối đa 100 dòng; fetch size ảnh hưởng cách driver nhận dữ liệu |
+| No LIMIT, `fetchSize=100` | Still potentially 20,000 rows |
+| `LIMIT 100`, no fetch size set | At most 100 rows per SQL |
+| `LIMIT 100`, `fetchSize=20` | Still at most 100 rows; fetch size affects how the driver fetches rows |
 
-Nếu mục tiêu là chỉ lấy một trang, viết phân trang trong SQL. `RowBounds` không nên được giả định tự viết lại mọi SQL thành phân trang vật lý; cần hiểu cơ chế thực thi thực tế hoặc plugin mà dự án đang dùng.
+If the goal is reading a single page, implement pagination in SQL. `RowBounds` should not be assumed to rewrite every SQL query into physical pagination; check the actual execution behavior or plugins in use in your project.
 
-### 4.3. Fetch size và bộ nhớ ứng dụng
+### 4.3. Fetch Size and Application Memory
 
-Ngay cả khi driver nhận dữ liệu từng phần, phương thức Mapper trả `List<T>` thường cần tạo danh sách kết quả trước khi trả về. Nếu kết quả có hàng triệu đối tượng, bộ nhớ cho danh sách và đồ thị đối tượng vẫn có thể lớn.
+Even when the driver retrieves rows incrementally, a Mapper method returning `List<T>` still has to build the full result list before returning. If the result contains millions of objects, memory for the list and object graph can still grow huge.
 
-Để xử lý dần, cần xét toàn bộ đường dữ liệu:
+To process incrementally, evaluate the entire data pipeline:
 
 ```text
-cơ sở dữ liệu
-  → driver nhận dữ liệu thế nào
-  → MyBatis ánh xạ thế nào
-  → caller có giữ toàn bộ kết quả hay không
+database
+  → how the driver retrieves rows
+  → how MyBatis maps results
+  → whether the caller retains all results in memory
 ```
 
-Cursor hoặc cơ chế callback phù hợp có thể giúp tránh gom toàn bộ kết quả ở caller. Nếu caller lại đưa mọi đối tượng vào một collection lớn, lợi ích xử lý dần bị giảm hoặc mất.
+`Cursor` or an appropriate callback mechanism can avoid buffering the entire result at the caller. If the caller immediately inserts every object into a large collection, incremental-processing benefits diminish or vanish.
 
-### 4.4. Điều kiện driver cần được kiểm tra
+### 4.4. Driver Conditions Must Be Verified
 
-Với PostgreSQL JDBC, đọc theo cơ chế cursor của driver thường cần fetch size dương, kết nối không ở auto-commit và ResultSet theo hướng phù hợp như forward-only. Chỉ khai báo `fetchSize` mà bỏ qua trạng thái kết nối chưa đủ để suy ra dữ liệu được nhận dần.
+With PostgreSQL JDBC, cursor-based incremental reading typically requires a positive fetch size, a connection not in auto-commit mode, and an appropriate `ResultSet` type such as forward-only. Setting `fetchSize` alone while ignoring connection state is insufficient to assume rows arrive incrementally.
 
-Không sao chép một giá trị đặc biệt của driver khác sang PostgreSQL. Khi thay driver hoặc phiên bản, kiểm chứng lại bằng tập dữ liệu và quan sát bộ nhớ, mạng, thời gian xử lý.
+Never copy a magic value from another driver blindly onto PostgreSQL. When changing drivers or versions, verify with real datasets while observing memory, network traffic, and execution time.
 
-## 5. Ví dụ Mapper để kiểm tra timeout và fetch size
+## 5. Mapper Example for Testing Timeout and Fetch Size
 
-Ví dụ giả định bảng PostgreSQL:
+The example assumes a PostgreSQL table:
 
 ```sql
 CREATE TABLE event_log (
@@ -172,9 +172,9 @@ CREATE TABLE event_log (
 );
 ```
 
-Chuẩn bị dữ liệu thử đã commit. Bảng này chỉ minh họa cấu hình, không phải thiết kế nhật ký sự kiện hoàn chỉnh.
+Prepare committed test data. This table illustrates configuration only, not a complete event-log design.
 
-### 5.1. Mapper interface
+### 5.1. Mapper Interface
 
 ```java
 package example.mybatis;
@@ -234,13 +234,13 @@ public interface EventLogMapper {
 </mapper>
 ```
 
-Giới hạn trang phải được kiểm tra ở tầng nhận yêu cầu hoặc service: số dương, có mức tối đa phù hợp và không nhận một kích thước tùy ý làm cạn tài nguyên. `ORDER BY id` giúp thứ tự xác định; phân trang theo khóa còn cần quy định cách xử lý dữ liệu được thêm hoặc sửa trong lúc duyệt.
+Page limits must be validated at the controller or service layer: positive, bounded by a sensible maximum, and never accepting arbitrary sizes that exhaust resources. `ORDER BY id` makes ordering deterministic; keyset pagination must also define how rows added or modified during traversal behave.
 
-`useCache="false"` liên quan đến cache cấp hai của statement; nó không có nghĩa mọi cơ chế cache ở mọi tầng đều bị tắt. Khi đo SQL thực thi, kiểm soát cả local cache và phạm vi phiên.
+`useCache="false"` relates to the statement's second-level cache; it does not mean every cache across all layers is disabled. When measuring executed SQL, control both local cache and session scope.
 
-## 6. Đặt các giá trị mặc định trong cấu hình hoàn chỉnh
+## 6. Putting Defaults in a Complete Configuration
 
-Một cấu hình Java thuần cho bài thực hành:
+A plain Java configuration for practice:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8" ?>
@@ -272,13 +272,13 @@ Một cấu hình Java thuần cho bài thực hành:
 </configuration>
 ```
 
-Đưa cấu hình và Mapper XML lên classpath, cấp `db.url`, `db.username`, `db.password` từ môi trường khởi tạo và có driver PostgreSQL ở runtime. `UNPOOLED` chỉ giúp bài lab không cần vòng đời pool riêng; nó không phải khuyến nghị chung cho dịch vụ tải lớn.
+Place this configuration and Mapper XML on the classpath, pass `db.url`, `db.username`, and `db.password` at startup, and include the PostgreSQL driver at runtime. `UNPOOLED` merely keeps the lab free of separate pool lifecycle management; it is not a general recommendation for high-load services.
 
-Các giá trị mặc định của cấu hình này không làm mất tác dụng những giá trị riêng đã khai báo trên từng statement. Không cần khai báo lại toàn bộ cấu hình để mở một phiên batch; loại executor còn có thể được chọn trực tiếp khi mở phiên.
+These configuration defaults do not override explicit values declared on individual statements. Nor do you need to redefine the entire configuration just to open one batch session; executor type can be selected directly when opening a session.
 
-## 7. Đọc Cursor trong đúng phạm vi tài nguyên
+## 7. Reading a Cursor Within the Proper Resource Scope
 
-Ví dụ phương thức sử dụng Cursor:
+Example method using Cursor:
 
 ```java
 public static long countIds(SqlSessionFactory factory, long afterId)
@@ -289,7 +289,7 @@ public static long countIds(SqlSessionFactory factory, long afterId)
                         .scanIdsAfter(afterId)) {
         long count = 0;
         for (Long id : cursor) {
-            // Thực hiện xử lý có giới hạn cho từng giá trị.
+            // Perform bounded processing for each value.
             count++;
         }
         return count;
@@ -297,110 +297,110 @@ public static long countIds(SqlSessionFactory factory, long afterId)
 }
 ```
 
-Các kiểu `SqlSessionFactory` và `SqlSession` thuộc `org.apache.ibatis.session`. Ví dụ chỉ đếm giá trị, không giữ toàn bộ kết quả trong bộ nhớ. Cursor được đóng trước phiên theo thứ tự ngược của khai báo tài nguyên.
+`SqlSessionFactory` and `SqlSession` belong to `org.apache.ibatis.session`. The example only counts values without buffering all results in memory. The Cursor is closed before the session in reverse order of resource declaration.
 
-Không trả Cursor ra ngoài một hàm đã đóng SqlSession rồi mới bắt đầu duyệt. Việc tạo Cursor chưa đồng nghĩa toàn bộ dữ liệu đã được đọc và ánh xạ.
+Never return a Cursor from a method that has already closed its `SqlSession` before iterating. Creating the Cursor does not mean all rows have already been read and mapped.
 
-Đọc chậm từng dòng trong một giao dịch dài có thể giữ kết nối, snapshot hoặc tài nguyên cơ sở dữ liệu trong thời gian đáng kể. Đối với dữ liệu lớn, cần cân nhắc đọc theo từng trang khóa, thời gian xử lý mỗi phần và mức nhất quán cần có.
+Slow row-by-row processing inside a long transaction can hold connections, snapshots, or database resources for a substantial time. For large datasets, consider keyset-paged reads, per-item processing duration, and required consistency levels.
 
-Timeout JDBC cũng không tự tạo một deadline bao trùm mọi phần xử lý Java giữa các lần đọc. Muốn giới hạn toàn bộ tác vụ quét, cần quản lý thời hạn tác vụ và đóng tài nguyên đúng cách.
+JDBC timeouts also do not automatically enforce an overall deadline spanning Java processing between row reads. To cap an entire scan job, manage job deadlines explicitly and close resources cleanly.
 
-## 8. Ba loại executor: SIMPLE, REUSE và BATCH
+## 8. Three Executor Types: SIMPLE, REUSE, and BATCH
 
 ### 8.1. SIMPLE
 
-`SIMPLE` là loại executor mặc định của MyBatis khi không cấu hình khác. Nó thực thi thao tác theo đường thông thường, không áp dụng cơ chế giữ lại statement để tái sử dụng như `REUSE` và không gom các lệnh ghi như `BATCH`.
+`SIMPLE` is MyBatis's default executor type when not configured otherwise. It executes operations along the standard path, without retaining statements for reuse like `REUSE` and without batching writes like `BATCH`.
 
-Đây là lựa chọn dễ quan sát cho CRUD và nghiệp vụ tương tác. Một lần gọi cập nhật đi theo đường thực thi đồng bộ thông thường và có thể trả số dòng tác động theo hành vi JDBC tương ứng.
+This is the easiest choice to observe for CRUD and interactive workflows. An update call follows standard synchronous execution and can return affected row counts per JDBC behavior.
 
-SIMPLE không có nghĩa tắt local cache hoặc cache cấp hai. Executor type và cấu hình cache là hai khía cạnh khác nhau.
+`SIMPLE` does not mean disabling local cache or second-level cache. Executor type and cache configuration are separate concerns.
 
 ### 8.2. REUSE
 
-`REUSE` tái sử dụng statement phù hợp trong phạm vi executor/phiên. Nó có thể hữu ích khi cùng dạng SQL được gọi lặp nhiều lần trong một đơn vị công việc.
+`REUSE` reuses eligible statements within the executor/session scope. It can help when the same SQL shape is invoked repeatedly inside one unit of work.
 
-Những điều cần phân biệt:
+Distinctions to keep in mind:
 
-- Tái sử dụng statement không phải tái sử dụng kết quả truy vấn.
-- Giá trị tham số vẫn cần được bind cho lần gọi hiện tại.
-- Cơ chế này không tạo một kho PreparedStatement dùng chung tùy ý cho mọi phiên và kết nối.
-- Nó không thay thế statement cache hoặc plan cache của driver/cơ sở dữ liệu.
+- Reusing a statement is not reusing query results.
+- Parameter values must still be bound for the current call.
+- This does not create an arbitrary shared `PreparedStatement` pool across all sessions and connections.
+- It does not replace driver or database statement/plan caches.
 
-Nếu SQL động tạo ra nhiều chuỗi SQL khác nhau, khả năng dùng lại có thể giảm. Cần đo số lần chuẩn bị statement và tổng thời gian, không kết luận chỉ từ tên executor.
+If dynamic SQL generates many distinct SQL strings, statement reuse decreases. Measure statement-preparation counts and total time rather than drawing conclusions from the executor name alone.
 
 ### 8.3. BATCH
 
-`BATCH` tích lũy các thao tác ghi phù hợp để thực thi theo batch. Nó thường được xem xét cho nhập hoặc cập nhật nhiều bản ghi.
+`BATCH` accumulates eligible write operations for batch execution. It is commonly considered for importing or updating many rows.
 
-Các lần gọi liên tiếp có cùng mapped statement và cùng dạng SQL có thể được nhóm phù hợp. Nếu thay đổi statement hoặc SQL động làm thay đổi hình dạng SQL, các nhóm batch có thể bị tách ra.
+Consecutive calls with the same mapped statement and identical SQL shape can be grouped appropriately. If switching statements or dynamic SQL alters the SQL shape, batch groups may split.
 
-BATCH không đồng nghĩa tự sinh một câu INSERT nhiều dòng và không có nghĩa mỗi lần gọi Mapper đã hoàn thành thực thi tại cơ sở dữ liệu.
+`BATCH` does not mean generating a multi-row INSERT automatically, nor that each Mapper call has finished executing at the database.
 
-### So sánh nhanh
+### Quick Comparison
 
-| Loại | Trọng tâm | Điều cần quan sát |
+| Type | Focus | Things to Observe |
 | --- | --- | --- |
-| SIMPLE | Thực thi thông thường | Độ trễ từng thao tác và SQL thực tế |
-| REUSE | Giảm việc chuẩn bị lại statement phù hợp trong phiên | Số lần prepare và mức lặp SQL |
-| BATCH | Gom thao tác ghi và thực thi khi flush | Kích thước lô, thời điểm lỗi, kết quả batch và giao dịch |
+| SIMPLE | Standard execution | Per-operation latency and actual SQL |
+| REUSE | Reduces re-preparing matching statements within a session | Prepare count and SQL repetition |
+| BATCH | Accumulates writes and executes on flush | Batch size, failure timing, batch results, and transactions |
 
-Không chọn BATCH toàn cục chỉ vì ứng dụng có một tác vụ nhập dữ liệu. Chức năng tương tác có thể cần hành vi thực thi và báo lỗi khác với tác vụ nhập hàng nghìn bản ghi.
+Do not set `BATCH` globally simply because the application has one bulk import job. Interactive features may require execution and error-reporting semantics different from importing thousands of records.
 
-## 9. Chọn executor khi mở phiên
+## 9. Selecting the Executor When Opening a Session
 
-Java thuần có thể chọn trực tiếp:
+Plain Java can select it directly:
 
 ```java
 try (SqlSession session =
          factory.openSession(ExecutorType.REUSE, false)) {
     EventLogMapper mapper = session.getMapper(EventLogMapper.class);
-    // Gọi các thao tác của cùng đơn vị công việc.
+    // Invoke operations for the same unit of work.
 }
 ```
 
-`ExecutorType` thuộc `org.apache.ibatis.session`. Tham số `false` liên quan đến auto-commit, không phải bật/tắt executor.
+`ExecutorType` belongs to `org.apache.ibatis.session`. The `false` argument controls auto-commit, not toggling the executor.
 
-Loại executor được chọn cho phiên. Không lấy một Mapper từ phiên SIMPLE rồi kỳ vọng một annotation ở phương thức sẽ tự biến riêng lần gọi đó thành BATCH.
+The executor type is chosen per session. Do not pull a Mapper from a `SIMPLE` session expecting a method annotation to turn that single call into `BATCH`.
 
-Phiên thông thường không an toàn để chia sẻ giữa các luồng. Tạo nhiều tác vụ đồng thời cần phạm vi phiên riêng và giới hạn tài nguyên phù hợp.
+Sessions are not thread-safe to share across concurrent threads. Running concurrent tasks requires separate session scopes and appropriate resource limits.
 
-## 10. Batch: phân biệt gọi Mapper, flush và commit
+## 10. Batch: Distinguishing Mapper Call, Flush, and Commit
 
 ```mermaid
 sequenceDiagram
-    participant A as Ứng dụng
+    participant A as Application
     participant M as Mapper / BatchExecutor
-    participant D as JDBC / Cơ sở dữ liệu
-    A->>M: updatePayload cho các bản ghi
-    M->>M: Bind và thêm vào batch
+    participant D as JDBC / Database
+    A->>M: updatePayload for records
+    M->>M: Bind and add to batch
     A->>M: flushStatements()
-    M->>D: Thực thi các nhóm batch
-    D-->>A: Kết quả thực thi batch
+    M->>D: Execute batch groups
+    D-->>A: Batch execution results
     A->>M: commit()
-    M->>D: Hoàn tất giao dịch
+    M->>D: Finalize transaction
 ```
 
-Ba mốc có ý nghĩa khác nhau:
+Three milestones have distinct meanings:
 
-1. **Gọi Mapper:** có thể chỉ tích lũy thao tác trong batch.
-2. **Flush:** đưa các thao tác đã tích lũy xuống JDBC để thực thi và nhận kết quả.
-3. **Commit:** hoàn tất giao dịch, làm các thay đổi được xác nhận theo cơ chế cơ sở dữ liệu.
+1. **Mapper call:** may merely queue the operation in the batch.
+2. **Flush:** sends queued operations to JDBC for execution and returns results.
+3. **Commit:** finalizes the transaction, making changes durable per database semantics.
 
-Flush không tự đồng nghĩa commit. Nếu mọi thao tác vẫn nằm trong cùng một giao dịch chưa commit, rollback vẫn cần xử lý các thay đổi đã được thực thi theo hợp đồng giao dịch.
+Flush does not mean commit. If all operations remain in the same uncommitted transaction, rollback still handles changes already flushed per the transaction contract.
 
-Khi một truy vấn cần đi xuống cơ sở dữ liệu qua BatchExecutor, các thao tác ghi đang chờ có thể được flush trước truy vấn. Vì vậy, một SELECT xen giữa luồng nhập có thể làm thay đổi ranh giới thực thi mà bạn đang quan sát. Không áp dụng kết luận này máy móc cho một lời gọi được đáp ứng từ cache mà không tới đường thực thi đó.
+When a query must hit the database through `BatchExecutor`, pending writes may be flushed prior to the query. Thus, an interleaved SELECT during an import flow can alter execution boundaries you observe. Do not apply that expectation mechanically to a query served from cache without hitting that execution path.
 
-### Không kiểm tra kết quả Mapper như cập nhật đơn lẻ
+### Do Not Inspect Mapper Return Values Like Single Updates
 
-Trong chế độ BATCH, giá trị `int` trả ngay từ phương thức update của Mapper không phải số dòng cập nhật cuối cùng như đường thực thi thông thường. Không dùng nó làm bằng chứng từng bản ghi đã được ghi thành công.
+In `BATCH` mode, the `int` returned immediately by a Mapper update method is not the final affected row count as in standard execution. Never treat it as proof that individual rows succeeded.
 
-Kết quả cần được xét sau flush thông qua `BatchResult` và hành vi driver. JDBC có thể báo số dòng cụ thể hoặc các giá trị đặc biệt như `Statement.SUCCESS_NO_INFO`; lỗi cũng có thể được báo bằng ngoại lệ cùng thông tin thực thi từng phần.
+Inspect results after flushing via `BatchResult` and driver behavior. JDBC may report exact row counts or special values such as `Statement.SUCCESS_NO_INFO`; errors may also surface as exceptions carrying partial-execution details.
 
-Nếu nghiệp vụ yêu cầu chính xác mỗi lệnh phải cập nhật một dòng, cần thiết kế cách kiểm chứng phù hợp. Không coi “không có ngoại lệ” hoặc “SUCCESS_NO_INFO” là bằng chứng đã đối chiếu chính xác số dòng cho mọi lệnh.
+If business logic strictly requires each command to update one row, design appropriate verification. Never treat "no exception" or `SUCCESS_NO_INFO` as proof of exact row counts for every command.
 
-## 11. Ví dụ cập nhật nhiều bản ghi bằng batch
+## 11. Example: Updating Many Rows Using Batch
 
-Phương thức sau nhận các cặp id/payload, flush theo số lượng có giới hạn và commit một lần cho toàn bộ công việc:
+The following method accepts id/payload pairs, flushes in bounded chunks, and commits once for the entire unit of work:
 
 ```java
 public static void updatePayloads(
@@ -408,17 +408,17 @@ public static void updatePayloads(
         java.util.Map<Long, String> updates,
         int batchSize) {
     if (batchSize <= 0) {
-        throw new IllegalArgumentException("batchSize phải dương");
+        throw new IllegalArgumentException("batchSize must be positive");
     }
     if (updates == null) {
-        throw new IllegalArgumentException("updates không được null");
+        throw new IllegalArgumentException("updates must not be null");
     }
     if (updates.isEmpty()) {
         return;
     }
     for (Long id : updates.keySet()) {
         if (id == null || id <= 0) {
-            throw new IllegalArgumentException("Mã bản ghi không hợp lệ");
+            throw new IllegalArgumentException("Invalid record ID");
         }
     }
 
@@ -449,89 +449,89 @@ public static void updatePayloads(
 }
 ```
 
-Ví dụ minh họa vòng đời batch và giao dịch; nó không kiểm chứng mỗi id tồn tại hoặc mỗi lệnh cập nhật đúng một dòng. Một ứng dụng có hợp đồng đó cần bổ sung xử lý `BatchResult`, kiểm tra dữ liệu hoặc một chiến lược phù hợp khác.
+This example illustrates batch and transaction lifecycle; it does not verify that every ID exists or every command updated exactly one row. An application with that contract must inspect `BatchResult`, validate data, or adopt another strategy.
 
-Input đang nằm sẵn trong `Map`; flush theo lô không làm bộ nhớ của chính tập input biến mất. Với dữ liệu nhập rất lớn, cần thiết kế cả cách đọc input theo phần thay vì nạp tất cả trước khi gọi.
+Here the input is already held in a `Map`; chunked flushing does not eliminate memory used by the input collection itself. For very large imports, stream or chunk input reading rather than loading everything upfront.
 
-Nếu lỗi xuất hiện ở flush sau, catch sẽ yêu cầu rollback giao dịch. Những lô đã flush trước đó chưa đồng nghĩa đã commit. Kiểm thử nên dùng phiên mới để xác minh dữ liệu sau khi giao dịch kết thúc.
+If an error occurs during a later flush, the `catch` block triggers transaction rollback. Chunks flushed earlier are not yet committed. Tests should open a new session to verify database state after the transaction finishes.
 
-### Flush từng lô và commit từng lô khác nhau
+### Flushing per Chunk vs. Committing per Chunk Differ
 
-| Cách tổ chức | Tính chất |
+| Organization | Characteristics |
 | --- | --- |
-| Nhiều lần flush, một commit cuối | Một ranh giới giao dịch, có thể giữ khóa và giao dịch lâu |
-| Mỗi lô một giao dịch và commit riêng | Giảm phạm vi từng giao dịch, nhưng các lô trước có thể đã được lưu khi lô sau lỗi |
+| Multiple flushes, one final commit | Single transaction boundary; may hold locks and transaction open longer |
+| Separate transaction and commit per chunk | Shrinks individual transaction scope, yet earlier chunks remain saved if a later chunk fails |
 
-Không thay cách commit mà bỏ qua hợp đồng nghiệp vụ. Khi commit theo lô, cần quy định dữ liệu thành công một phần, checkpoint và cơ chế chạy lại không tạo trùng.
+Do not change commit strategy while ignoring the business contract. When committing per chunk, specify partial-success handling, checkpoints, and idempotent retry behavior.
 
-Timeout của statement hoặc batch không tự bảo đảm toàn bộ job nhập kết thúc trong cùng khoảng thời gian đó. Đo và quản lý riêng thời gian toàn job, flush và commit.
+Statement or batch timeouts do not guarantee the entire import job finishes within that single duration. Measure and manage overall job duration, flushes, and commits separately.
 
-## 12. Khi tích hợp Spring Boot
+## 12. When Integrating with Spring Boot
 
-Trong MyBatis-Spring, `SqlSessionTemplate` và ngữ cảnh giao dịch quản lý việc lấy phiên. Service thường dùng Mapper được inject và ranh giới giao dịch Spring thay vì tự mở/đóng phiên như Java thuần.
+In MyBatis-Spring, `SqlSessionTemplate` and transaction context manage session acquisition. Services normally use injected Mappers and Spring transaction boundaries instead of manually opening/closing sessions as in plain Java.
 
-Các nguyên tắc áp dụng:
+Applicable guidelines:
 
-- Cấu hình timeout và fetch size trên MyBatis Configuration hoặc statement theo cơ chế dự án.
-- Chọn executor của template/tích hợp phù hợp với nhóm công việc.
-- Không đổi executor giữa chừng trong một giao dịch đã gắn phiên với loại executor khác.
-- Nếu tách tác vụ batch sang template hoặc phạm vi giao dịch riêng, phải xem lại tính nguyên tử của nghiệp vụ.
-- Không tự commit/rollback một phiên do Spring quản lý để mô phỏng ví dụ Java thuần.
+- Configure timeout and fetch size on MyBatis `Configuration` or statements per project conventions.
+- Choose the template/integration executor suited to the workload group.
+- Do not switch executor mid-transaction when the session is already bound with another executor type.
+- If splitting batch work onto a separate template or transaction scope, re-evaluate business atomicity.
+- Do not manually call commit/rollback on a Spring-managed session to imitate plain Java examples.
 
-Một giao dịch Spring có timeout có thể cung cấp giới hạn còn lại cho đường thực thi JDBC phù hợp. Cần kiểm thử bằng chính cấu hình transaction manager, DataSource và driver của dự án; chỉ nhìn annotation chưa chứng minh mọi tầng đều dùng cùng timeout.
+A Spring transaction with a timeout can propagate remaining time down to the appropriate JDBC execution path. Test using your project's actual transaction manager, DataSource, and driver configuration; seeing an annotation alone does not prove all layers honor the same timeout.
 
-Khi có cấu hình tích hợp tự động, xác minh giá trị cuối cùng trên factory/template đang được Mapper sử dụng. Tránh khai báo nhiều nguồn cấu hình rồi không rõ nguồn nào có hiệu lực.
+When auto-configuration is active, inspect final values on the factory/template actually used by Mappers. Avoid declaring multiple configuration sources leaving ambiguity over which takes effect.
 
-## 13. Ma trận kiểm chứng cấu hình
+## 13. Configuration Verification Matrix
 
-| Cần kiểm tra | Cách thử trong môi trường học | Điều cần ghi nhận |
+| Item to Verify | How to Test in a Learning Environment | What to Record |
 | --- | --- | --- |
-| Timeout riêng statement | Tạo câu truy vấn chậm có kiểm soát | Thời điểm lỗi, loại lỗi, trạng thái giao dịch |
-| Timeout toàn cục | Dùng statement không ghi đè timeout | Giá trị hiệu dụng và hành vi driver |
-| Fetch size | Đọc tập dữ liệu lớn với nhiều giá trị thử | Thời gian, bộ nhớ, số dòng và điều kiện driver |
-| List so với Cursor | Cùng dữ liệu, hai cách tiêu thụ | Bộ nhớ và thời gian giữ kết nối |
-| REUSE | Gọi lặp cùng SQL trong một phiên | Số lần prepare và tổng thời gian |
-| BATCH | Cùng dữ liệu, nhiều kích thước lô | Thời gian thêm batch, flush, commit và kết quả dữ liệu |
-| Rollback batch | Cố ý làm một lệnh trong lô sau thất bại | Trạng thái cuối cùng bằng một phiên mới |
+| Statement-level timeout | Create a controlled slow query | Failure timing, exception type, transaction state |
+| Global timeout | Use a statement without timeout override | Effective value and driver behavior |
+| Fetch size | Read a large dataset across multiple test values | Duration, memory, row count, driver preconditions |
+| List vs. Cursor | Same dataset, two consumption approaches | Memory usage and connection-hold time |
+| REUSE | Repeat identical SQL in one session | Prepare count and total elapsed time |
+| BATCH | Same dataset, multiple batch sizes | Batch-add time, flush time, commit time, data outcome |
+| Batch rollback | Intentionally fail a command in a later batch | Final state checked from a fresh session |
 
-Thử lỗi timeout hoặc câu SQL chậm trên môi trường thử riêng. Không cố tình giữ khóa hoặc làm chậm truy vấn đang phục vụ người dùng thật.
+Test timeout failures and slow SQL in an isolated test environment. Never deliberately hold locks or slow queries against a shared database serving real users.
 
-Khi so sánh, giữ ổn định dữ liệu, chỉ mục, số luồng và driver. Kiểm soát cache, chạy đủ số lần đại diện và tránh thay đồng thời timeout, fetch size, executor lẫn SQL rồi không biết yếu tố nào tạo khác biệt.
+When comparing runs, keep data, indexes, concurrency, and drivers constant. Control caching, run enough representative iterations, and avoid changing timeout, fetch size, executor, and SQL simultaneously so you know which variable caused the difference.
 
-## 14. Các sai lầm thường gặp
+## 14. Common Mistakes
 
-| Sai lầm | Hệ quả | Cách điều chỉnh |
+| Mistake | Consequence | Correction |
 | --- | --- | --- |
-| Cho rằng timeout tính bằng mili giây | Giới hạn thực tế khác kỳ vọng | Xác minh đơn vị từng thuộc tính |
-| Dùng timeout câu lệnh thay timeout chờ pool | Request vẫn chờ lâu trước SQL | Đo và cấu hình đúng tầng |
-| Tăng timeout để che SQL kém | Tăng thời gian giữ tài nguyên | Xem kế hoạch thực thi, chỉ mục và dữ liệu |
-| Coi fetch size là page size | Đọc nhiều dòng hơn dự kiến | Giới hạn dòng trong SQL khi cần phân trang |
-| Trả List rất lớn nhưng chỉ chỉnh fetch size | Bộ nhớ đối tượng vẫn tăng | Đổi cách tiêu thụ và giới hạn khối lượng |
-| Bật BATCH cho mọi chức năng | Thời điểm lỗi và kết quả update đổi | Chọn executor theo công việc |
-| Đọc int trả từ update BATCH như số dòng thật | Kết luận thành công sai | Xét kết quả flush và hợp đồng driver |
-| Coi flush là commit | Hiểu sai rollback và dữ liệu đã lưu | Tách rõ thực thi batch với kết thúc giao dịch |
-| Đổi executor trên cấu hình chung theo request | Hành vi đồng thời khó kiểm soát | Chọn đúng phiên/template và phạm vi |
+| Assuming timeout is in milliseconds | Actual limit differs from expectation | Verify the unit of each property |
+| Using statement timeout instead of pool wait timeout | Requests still stall before SQL runs | Measure and configure the right layer |
+| Raising timeouts to hide poor SQL | Locks and resources stay held longer | Inspect execution plans, indexes, and data |
+| Treating fetch size as page size | Reads far more rows than expected | Limit rows in SQL when paginating |
+| Returning huge Lists while only tuning fetch size | Object memory still climbs | Change consumption style and bound volume |
+| Enabling BATCH globally for everything | Execution and error-reporting timing shift | Choose executor per workload |
+| Reading BATCH update int return as real row count | Wrong success conclusions | Inspect flush results and driver contract |
+| Treating flush as commit | Misunderstands rollback and durability | Separate batch execution from transaction completion |
+| Mutating shared config executor per request | Concurrent behavior becomes unpredictable | Pick the right session/template and scope |
 
-## 15. Bài thực hành và câu hỏi tự kiểm tra
+## 15. Practice Exercises and Self-Check Questions
 
-Chuẩn bị một tập `event_log` đủ lớn trong môi trường thử và thực hiện lần lượt:
+Prepare a sufficiently large `event_log` dataset in a test environment and perform in order:
 
-1. Dùng SIMPLE đọc một trang, kiểm tra đúng giới hạn và thứ tự.
-2. Dùng Cursor quét cùng điều kiện, đếm kết quả mà không gom thành List.
-3. Thử các fetch size khác nhau trong điều kiện driver đã xác định; ghi cả bộ nhớ lẫn thời gian.
-4. So sánh SIMPLE với REUSE cho SQL lặp lại trong cùng phạm vi phiên.
-5. Dùng BATCH cập nhật dữ liệu thử, flush theo lô và commit một lần.
-6. Cố ý gây lỗi ở lô sau; xác minh rollback bằng phiên mới.
-7. Thử timeout riêng của statement và nêu rõ điều gì đã xảy ra với giao dịch.
+1. Use `SIMPLE` to read one page, checking limit and ordering.
+2. Use `Cursor` to scan the same condition, counting results without collecting into a `List`.
+3. Test different fetch sizes under verified driver conditions; record both memory and time.
+4. Compare `SIMPLE` with `REUSE` for repeated SQL within one session scope.
+5. Use `BATCH` to update test data, flush in chunks, and commit once.
+6. Intentionally trigger an error in a later chunk; verify rollback from a fresh session.
+7. Test a statement-level timeout and state clearly what happened to the transaction.
 
-Trước khi hoàn tất, cần trả lời được:
+Before finishing, ensure you can answer:
 
-- Timeout nào đang đo thời gian chờ kết nối, timeout nào áp dụng cho statement?
-- Vì sao `fetchSize=100` không có nghĩa truy vấn chỉ trả 100 dòng?
-- Vì sao Cursor vẫn có thể giữ tài nguyên trong thời gian dài?
-- REUSE tái sử dụng statement ở phạm vi nào và khác cache kết quả ra sao?
-- Vì sao lời gọi Mapper batch chưa chứng minh dữ liệu đã được thực thi hoặc commit?
-- Nếu commit mỗi lô, chạy lại phần thất bại có tạo trùng hoặc ghi lặp không?
-- Số đo nào chứng minh thay đổi executor hoặc fetch size thực sự cải thiện công việc?
+- Which timeout measures waiting for a connection, and which applies to a statement?
+- Why does `fetchSize=100` not mean the query returns only 100 rows?
+- Why can a `Cursor` still hold resources for a long time?
+- In what scope does `REUSE` reuse statements, and how does it differ from result caching?
+- Why does calling a batch Mapper method not prove data was executed or committed?
+- When committing per chunk, can retrying a failed chunk create duplicates or double writes?
+- What measurements prove changing executor or fetch size actually improved the job?
 
-Timeout giới hạn một phần thời gian, fetch size tác động cách nhận dữ liệu và executor thay đổi cách tổ chức thực thi. Kết hợp đúng cả ba với SQL, ánh xạ, giao dịch và khả năng quan sát mới giúp ứng dụng MyBatis hoạt động ổn định khi khối lượng công việc tăng.
+Timeouts bound one slice of time, fetch size shapes row retrieval, and executors organize execution strategy. Combining all three properly with SQL, mappings, transactions, and observability keeps MyBatis applications reliable as workload scales.

@@ -1,28 +1,28 @@
-# Insert, find, replace, update và delete với ngữ nghĩa rõ ràng
+# Insert, Find, Replace, Update, and Delete with Clear Semantics
 
-> **Module:** `DATA_PERSISTENCE_NON_RELATIONAL_ACCESS` — thực hành ứng dụng Java truy cập dữ liệu NoSQL qua document, key-value, wide-column và graph, với MongoDB, Redis, Cassandra và Neo4j; đánh giá chỉ mục, nhất quán, giao dịch, mở rộng và xử lý lỗi.  
-> **Chương:** MongoDB căn bản. Bài học này tập trung vào **ngữ nghĩa chính xác** của năm nhóm thao tác MongoDB: `insert`, `find`, `replace`, `update` và `delete`; khác biệt giữa cập nhật có chủ đích và ghi đè làm mất dữ liệu.
+> **Module:** `DATA_PERSISTENCE_NON_RELATIONAL_ACCESS` — practicing Java application access to NoSQL data across document, key-value, wide-column, and graph models using MongoDB, Redis, Cassandra, and Neo4j; evaluating indexing, consistency, transactions, scaling, and error handling.  
+> **Chapter:** MongoDB Foundations. This lesson focuses on the **exact semantics** of five MongoDB operation groups: `insert`, `find`, `replace`, `update`, and `delete`; and the difference between targeted updates and data-losing overwrites.
 
-Một API sửa thành phố của khách hàng tưởng đơn giản, nhưng dòng mã `replaceOne(filter, new Document("city", "..."))` có thể xóa tên, email và các trường khác khỏi document. Một lệnh `updateOne` với filter quá rộng có thể sửa nhầm khách hàng. Một lệnh `deleteMany` tưởng dùng để xóa một đơn hàng nhưng xóa cả một nhóm dữ liệu. Vì thế, biết cú pháp CRUD **chưa đủ**: phải xác định **đối tượng nào, trường nào, điều kiện nào, số bản ghi tối đa nào, và kết quả ghi được xác nhận thế nào**.
+An API to update a customer's city sounds simple, yet `replaceOne(filter, new Document("city", "..."))` can wipe out name, email, and every other field in the document. An `updateOne` with an overly broad filter can modify the wrong customer. A `deleteMany` meant for a single order can wipe an entire group of records. Knowing CRUD syntax **is not enough**: you must specify **which document, which fields, which conditions, the maximum record scope, and how write outcomes are verified**.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Mô tả document, collection, `_id`, kiểu BSON và cách Java Sync Driver ánh xạ chúng.
-2. Phân biệt `insertOne`/`insertMany`, `find`, `replaceOne`, `updateOne`/`updateMany`, `deleteOne`/`deleteMany`; biết những hành vi nào mặc định **không** xảy ra.
-3. Chỉ ra sự khác biệt giữa **thay thế toàn bộ document** và **cập nhật từng trường**, bao gồm object lồng nhau và mảng.
-4. Viết điều kiện `filter` có `tenantId`, định danh và `version`, dùng projection, sort và phân trang có thứ tự ổn định.
-5. Kiểm tra kết quả từ `InsertOneResult`, `UpdateResult`, `DeleteResult` thay vì chỉ xem driver có ném exception hay không.
-6. Thiết kế `upsert`, soft delete, hard delete, unique index và idempotency theo hợp đồng nghiệp vụ.
-7. Đánh giá giới hạn nguyên tử một document, giao dịch nhiều document, write/read concern và outcome chưa rõ khi timeout.
-8. Xây test phát hiện mất field, xóa nhầm, lỗi concurrent update và retry tạo dữ liệu trùng.
+1. Describe documents, collections, `_id`, BSON types, and how the Java Sync Driver maps them.
+2. Distinguish `insertOne`/`insertMany`, `find`, `replaceOne`, `updateOne`/`updateMany`, and `deleteOne`/`deleteMany`; know which behaviors **do not** occur by default.
+3. Explain the difference between **replacing an entire document** and **updating individual fields**, including nested objects and arrays.
+4. Write `filter` predicates with `tenantId`, identifiers, and `version`, using projections, sorts, and stable-order pagination.
+5. Inspect `InsertOneResult`, `UpdateResult`, and `DeleteResult` instead of merely checking whether the driver threw an exception.
+6. Design `upsert`, soft delete, hard delete, unique indexes, and idempotency according to business contracts.
+7. Evaluate single-document atomicity limits, multi-document transactions, write/read concerns, and ambiguous outcomes on timeout.
+8. Build tests that catch lost fields, accidental deletes, concurrent update races, and duplicate writes on retry.
 
-## 2. Mô hình dữ liệu nền tảng của MongoDB
+## 2. MongoDB's Fundamental Data Model
 
-MongoDB lưu **document BSON** trong collection. Một document có thể có nested document, array, string, number, Boolean, `Date`, `ObjectId` và nhiều loại BSON khác.
+MongoDB stores **BSON documents** inside collections. A document can contain nested documents, arrays, strings, numbers, Booleans, `Date`, `ObjectId`, and many other BSON types.
 
-Ví dụ collection `customers`:
+Example `customers` collection:
 
 ```json
 {
@@ -40,13 +40,13 @@ Ví dụ collection `customers`:
 }
 ```
 
-**`_id`** là định danh duy nhất trong một collection, được index theo mặc định và không thể tùy ý thay đổi qua thao tác update/replace. Ứng dụng có thể tự cấp `_id` (chuỗi/UUID theo hợp đồng) hoặc để driver/server tạo. Đối với API có retry, một ID nghiệp vụ ổn định thường hữu ích để phát hiện ghi lặp.
+**`_id`** is a collection-wide unique identifier, indexed by default, and cannot be arbitrarily altered via update or replace operations. Applications can supply `_id` themselves (contract-defined strings/UUIDs) or let the driver/server generate it. For APIs supporting retries, a deterministic business ID is often useful to detect duplicate writes.
 
-**Collection có schema linh hoạt** không đồng nghĩa dữ liệu không cần schema. Nên xác định kiểu và miền cho các field, kiểm soát dữ liệu đầu vào, cân nhắc schema validation tại collection và chuẩn hóa mô hình Java để tránh một trường `amount` lúc là `double`, lúc là `Decimal128`.
+**A flexible-schema collection** does not mean data needs no schema. Define field types and value domains, validate inputs, consider collection-level schema validation, and standardize Java models so an `amount` field does not oscillate between `double` and `Decimal128`.
 
-### 2.1. BSON không phải JSON thuần
+### 2.1. BSON Is Not Plain JSON
 
-Một API JSON có thể gửi thời gian dưới dạng string ISO 8601, còn MongoDB lưu bằng BSON Date, thường được Java biểu diễn là `java.util.Date` hoặc ánh xạ phù hợp. MongoDB `ObjectId` không phải một string tùy ý. Java `long` thường ghi thành BSON Int64; `BigDecimal` có thể chuyển sang `Decimal128` nếu giá trị nằm trong giới hạn của loại đó.
+A JSON API might send timestamps as ISO 8601 strings, while MongoDB stores BSON Dates, typically represented in Java as `java.util.Date` or mapped appropriately. A MongoDB `ObjectId` is not an arbitrary string. Java `long` typically serializes as BSON Int64; `BigDecimal` can convert to `Decimal128` when within the type's supported range.
 
 ```java
 import org.bson.Document;
@@ -62,39 +62,39 @@ Document payment = new Document("_id", "payment-104")
     .append("paid", false);
 ```
 
-Không chuyển số tiền qua `double` trước khi đưa vào `Decimal128`; một khi đã làm tròn trong dấu phẩy động nhị phân thì chuyển kiểu không khôi phục các chữ số đã mất.
+Never pass monetary amounts through `double` before constructing `Decimal128`; once binary floating-point rounding occurs, type conversion cannot recover lost digits.
 
-### 2.2. Ba mức quyết định mỗi thao tác
+### 2.2. Three Decision Levels for Every Operation
 
-| Mức | Câu hỏi | Ví dụ |
-| --- | --- | --- |
-| **Bản ghi** | Document nào được nhắm đến? | `_id + tenantId` |
-| **Trường** | Giữ nguyên, đặt mới, xóa hay thay cả document? | `$set profile.city`, `$unset profile.avatarUrl` |
-| **Đồng thời/kết quả** | Nếu document đã thay đổi giữa hai request thì sao? | `version=7` và `matchedCount` |
+| Level | Question | Example |
+|---|---|---|
+| **Record** | Which document is targeted? | `_id + tenantId` |
+| **Field** | Preserve, set, remove, or replace the entire document? | `$set profile.city`, `$unset profile.avatarUrl` |
+| **Concurrency/Outcome** | What if the document changed between requests? | `version=7` and `matchedCount` |
 
-Mọi ví dụ bên dưới giả định Java service lấy `tenantId` từ danh tính đã xác thực, **không lấy trực tiếp từ request body**.
+All examples below assume the Java service obtains `tenantId` from an authenticated identity, **never directly from the request body**.
 
-## 3. Bản đồ CRUD: tên lệnh nói gì và không nói gì?
+## 3. CRUD Map: What Method Names Say—and Do Not Say
 
-| Java Sync Driver | Hành động chính | Phạm vi | Có tự tạo document nếu không tìm thấy? |
-| --- | --- | --- | --- |
-| `insertOne(doc)` | Chèn một document mới | Một document | Có, đó là mục đích của insert; lỗi nếu trùng `_id`/unique key |
-| `insertMany(docs)` | Chèn một tập document | Nhiều document | Có; **không mặc định nguyên tử toàn lô** |
-| `find(filter)` | Đọc các document khớp điều kiện | Không sửa dữ liệu | Không |
-| `find(...).first()` | Lấy tối đa một document khớp | Đọc | Không |
-| `replaceOne(filter, replacement)` | **Thay toàn bộ** document khớp đầu tiên, trừ các quy tắc liên quan `_id` | Một document | Không, trừ khi `upsert(true)` |
-| `updateOne(filter, updates)` | Áp dụng toán tử cập nhật trên document khớp đầu tiên | Một document | Không, trừ khi `upsert(true)` |
-| `updateMany(filter, updates)` | Cập nhật mọi document khớp | Nhiều document | Không, trừ khi cấu hình upsert |
-| `deleteOne(filter)` | Xóa document khớp đầu tiên | Một document | Không |
-| `deleteMany(filter)` | Xóa mọi document khớp | Nhiều document | Không |
+| Java Sync Driver | Primary Action | Scope | Auto-creates document if missing? |
+|---|---|---|---|
+| `insertOne(doc)` | Inserts one new document | Single document | Yes, that is insert's purpose; fails if `_id`/unique key collides |
+| `insertMany(docs)` | Inserts a batch of documents | Multiple documents | Yes; **not atomic across the whole batch by default** |
+| `find(filter)` | Reads documents matching criteria | Read-only | No |
+| `find(...).first()` | Fetches at most one matching document | Read-only | No |
+| `replaceOne(filter, replacement)` | **Replaces the entire** first matching document, subject to `_id` rules | Single document | No, unless `upsert(true)` |
+| `updateOne(filter, updates)` | Applies update operators to the first matching document | Single document | No, unless `upsert(true)` |
+| `updateMany(filter, updates)` | Updates all matching documents | Multiple documents | No, unless upsert configured |
+| `deleteOne(filter)` | Deletes the first matching document | Single document | No |
+| `deleteMany(filter)` | Deletes all matching documents | Multiple documents | No |
 
-Từ “first” ở `updateOne`/`deleteOne` không nên hiểu là “đầu tiên theo một thứ tự nghiệp vụ đã định”. Nếu filter khớp nhiều document, **đừng dựa vào một thứ tự ngầm**. Với thao tác chỉ một đối tượng, filter nên xác định đối tượng duy nhất bằng `_id`/unique key và tenant.
+The word "first" in `updateOne`/`deleteOne` must not be interpreted as "first in a defined business order." If a filter matches multiple documents, **never rely on an implicit ordering**. For single-entity operations, the filter should uniquely identify the entity by `_id`/unique key and tenant.
 
-**Kết luận:** `replaceOne` và `updateOne` không phải hai cách viết tương đương. `updateMany` và `deleteMany` cũng không phải transaction toàn lô chỉ vì chúng được gọi một lần.
+**Conclusion:** `replaceOne` and `updateOne` are not interchangeable ways to write the same operation. Neither are `updateMany` and `deleteMany` batch-wide transactions merely because they are invoked in a single call.
 
-## 4. Chuẩn bị Java MongoDB Sync Driver
+## 4. Setting Up the Java MongoDB Sync Driver
 
-Ví dụ sau sử dụng MongoDB Java Sync Driver với kiểu `Document`. Dependency, version driver, cấu hình SSL/TLS, credential và URI phải được lựa chọn theo hệ thống triển khai; không hardcode mật khẩu.
+The following examples use the MongoDB Java Sync Driver with `Document`. Dependencies, driver version, SSL/TLS settings, credentials, and URIs must match the target deployment; never hardcode passwords.
 
 ```java
 import com.mongodb.ConnectionString;
@@ -119,18 +119,18 @@ try (MongoClient client = MongoClients.create(settings)) {
     MongoCollection<Document> customers =
         database.getCollection("customers");
 
-    // Chạy lệnh thực để xác minh kết nối/xác thực.
+    // Run a real command to verify connectivity/authentication.
     database.runCommand(new Document("ping", 1));
 
-    // Các ví dụ CRUD bên dưới chạy với collection này.
+    // CRUD examples below operate on this collection.
 }
 ```
 
-`MongoClient` là đối tượng quản lý pool, thường được tạo **một lần cho vòng đời ứng dụng**, không tạo/đóng trong mỗi HTTP request. Khối `try` ở trên phù hợp chương trình minh họa. Khi ứng dụng dừng, đóng client và các cursor/session còn hoạt động. Truy vấn có thể không kết nối ngay lúc `MongoClients.create`; lệnh `ping` kiểm chứng sớm hơn nhưng **không chứng minh mọi collection đều có quyền đọc/ghi**.
+`MongoClient` manages connection pools and is typically created **once per application lifecycle**, not opened and closed per HTTP request. The `try` block above fits a short demo program. On application shutdown, close the client and any active cursors or sessions. `MongoClients.create` may not connect immediately; `ping` checks connectivity earlier, though it **does not prove read/write permissions on every collection**.
 
-### 4.1. Unique index và hợp đồng tenancy
+### 4.1. Unique Indexes and Tenancy Contracts
 
-Để tìm một bản ghi theo tenant và mã khách hàng, có thể dùng `_id` chứa tenant hoặc tạo unique compound index theo yêu cầu:
+To look up a record by tenant and customer code, you can embed tenant in `_id` or create a unique compound index as needed:
 
 ```javascript
 db.customers.createIndex(
@@ -139,11 +139,11 @@ db.customers.createIndex(
 );
 ```
 
-Đây là thao tác quản trị/migration, không nên chạy tùy tiện mỗi HTTP request. Unique compound index bảo vệ cặp giá trị nhưng `_id` vẫn unique trên toàn collection. Lưu ý chính sách null/missing cho field trong unique index; phải validate schema và dữ liệu cũ trước khi áp dụng.
+This is an administrative/migration task and should not run arbitrarily on every HTTP request. A unique compound index protects the key pair while `_id` remains unique across the collection. Pay attention to null/missing policies on uniquely indexed fields; validate schemas and clean up legacy data before applying.
 
-## 5. INSERT: chèn mới, trùng khóa và retry
+## 5. INSERT: Creating Records, Key Collisions, and Retries
 
-### 5.1. `insertOne` với `_id` do ứng dụng cấp
+### 5.1. `insertOne` with an Application-Supplied `_id`
 
 ```java
 import com.mongodb.client.result.InsertOneResult;
@@ -167,11 +167,11 @@ if (!inserted.wasAcknowledged()) {
 System.out.println("Inserted id = " + inserted.getInsertedId());
 ```
 
-Khi cùng `_id` đã tồn tại, `insertOne` không tự cập nhật document cũ: nó thường gây lỗi **duplicate key** (server code 11000). Không bắt mọi lỗi duplicate rồi trả “thành công” mà không so sánh payload: hai request khác nhau có thể vô tình dùng cùng ID.
+When the same `_id` already exists, `insertOne` does not turn into an update: it typically raises a **duplicate key** error (server code 11000). Never catch every duplicate error and return "success" without comparing payloads: two distinct requests could accidentally collide on the same ID.
 
-Nếu hệ thống tạo `_id` mới mỗi lần API retry sau timeout, có thể tạo **hai đơn hàng logic**. Với thao tác cần idempotency, dùng ID ổn định và unique constraint, hoặc giữ một operation ledger được commit trong cùng transaction boundary với business effect.
+If the system generates a fresh `_id` every time an API retries after a timeout, it can create **two logical orders**. For operations requiring idempotency, use stable IDs with unique constraints, or record an operation ledger committed within the same transaction boundary as the business effect.
 
-### 5.2. `insertMany` không tự là transaction toàn lô
+### 5.2. `insertMany` Is Not Automatically a Batch-Wide Transaction
 
 ```java
 import com.mongodb.client.model.InsertManyOptions;
@@ -186,14 +186,14 @@ var batch = List.of(
 customers.insertMany(batch, new InsertManyOptions().ordered(true));
 ```
 
-- `ordered(true)`: driver/server xử lý theo thứ tự được quy định; khi gặp lỗi, những insert trước có thể **đã commit**, phần còn lại không được tiếp tục theo quy tắc ordered batch.
-- `ordered(false)`: cố gắng xử lý thêm các document dù một số lỗi; thứ tự thực thi không phải hợp đồng nghiệp vụ.
-- **Không có bảo đảm “all-or-nothing cho mọi document” chỉ vì dùng `insertMany`.** Muốn commit chung nhiều document theo nghiệp vụ cần transaction hỗ trợ và kiểm soát kích thước công việc.
-- Với bulk import, ghi lại số document thành công, duplicate, lỗi dữ liệu và checkpoint để resume mà không tạo trùng.
+- `ordered(true)`: the driver/server processes documents in order; when an error occurs, earlier inserts may **already be committed**, and remaining documents are skipped per ordered batch rules.
+- `ordered(false)`: attempts to process remaining documents even if some fail; execution order is not a business guarantee.
+- **There is no "all-or-nothing across all documents" guarantee merely from calling `insertMany`.** Multi-document atomic commits require supported transactions and bounded batch sizes.
+- For bulk imports, track successful inserts, duplicates, data errors, and checkpoints so jobs can resume without duplicating records.
 
-## 6. FIND: lọc, projection, sort, giới hạn kết quả
+## 6. FIND: Filtering, Projections, Sorting, and Limiting Results
 
-### 6.1. `find` chỉ đọc document khớp filter
+### 6.1. `find` Reads Only Matching Documents
 
 ```java
 import static com.mongodb.client.model.Filters.*;
@@ -219,17 +219,17 @@ List<Document> page = customers
     .into(new ArrayList<>());
 ```
 
-**Ý nghĩa từng thành phần:**
+**Role of each clause:**
 
-- `filter` xác định bản ghi được phép trả; với hệ multi-tenant, luôn xác minh `tenantId` lấy từ danh tính đã xác thực và được gắn vào mọi query.
-- `projection` chỉ chọn field cần thiết để giảm payload và tránh trả dữ liệu riêng tư không cần dùng. Không nhầm projection với **phân quyền**: authorization phải được kiểm tra độc lập.
-- `sort` phải rõ ràng; kết quả không có sort không có thứ tự nghiệp vụ ổn định.
-- `limit(20)` giới hạn số kết quả trả, **không bảo đảm server chỉ kiểm tra 20 document**.
-- Nếu cần thông tin phân trang, giữ `_id` hoặc unique tie-breaker trong projection và sort.
+- `filter` selects eligible records; in multi-tenant systems, always verify `tenantId` comes from the authenticated identity and is attached to every query.
+- `projection` fetches only needed fields to shrink payloads and avoid returning unnecessary private data. Never confuse projection with **authorization**: authorization must be enforced independently.
+- `sort` must be explicit; unsorted results have no guaranteed business order.
+- `limit(20)` caps the number of returned documents, **not guaranteeing the server only inspects 20 documents**.
+- If pagination is required, include `_id` or a unique tie-breaker in both the projection and sort.
 
-### 6.2. Cursor và đọc số lượng lớn
+### 6.2. Cursors and Reading Large Datasets
 
-`find` trả `FindIterable`; cursor có thể lấy dữ liệu theo batch. Với kết quả nhiều, không dùng `into(new ArrayList<>())` một cách vô hạn:
+`find` returns a `FindIterable`; cursors fetch data in batches. For large result sets, do not materialize unbounded results with `into(new ArrayList<>())`:
 
 ```java
 import com.mongodb.client.MongoCursor;
@@ -241,33 +241,33 @@ try (MongoCursor<Document> cursor =
 
     while (cursor.hasNext()) {
         Document item = cursor.next();
-        consume(item);  // Helper xử lý từng item.
+        consume(item);  // Helper processing each item.
     }
 }
 ```
 
-`batchSize` liên quan kích thước các batch trả về, **không phải** giới hạn tổng số document. `consume` phải có xử lý lỗi/backpressure thích hợp; một vòng lặp chạy hàng giờ trong request HTTP thường không phù hợp. Không gọi `find(new Document())` trong API thông thường rồi vô tình đọc toàn bộ collection.
+`batchSize` controls the number of documents per batch returned over the wire, **not** the total document limit. `consume` must handle errors and backpressure properly; a loop running for hours inside an HTTP request is generally inappropriate. Never call `find(new Document())` in a standard API and accidentally scan an entire collection.
 
-### 6.3. `null`, field thiếu và filter theo type
+### 6.3. `null`, Missing Fields, and Type Filters
 
-MongoDB cho phép document không có field hoặc có field với BSON `null`. Điều kiện `{field: null}` thông thường có thể khớp **cả giá trị null và field không tồn tại**. Muốn phân biệt:
+MongoDB allows a document to omit a field or store BSON `null`. A typical `{field: null}` predicate matches **both null values and missing fields**. To distinguish them:
 
 ```javascript
-// Có field, bất kể giá trị là null hay không.
+// Field present, whether null or non-null.
 db.customers.find({ "profile.avatarUrl": { $exists: true } });
 
-// Field thực sự có BSON null.
+// Field explicitly has BSON null.
 db.customers.find({ "profile.avatarUrl": { $type: "null" } });
 
-// Field không tồn tại.
+// Field does not exist.
 db.customers.find({ "profile.avatarUrl": { $exists: false } });
 ```
 
-Đừng dùng `eq(field, null)` để suy ra “field tồn tại và có null” nếu hợp đồng cần phân biệt. Trong Java, `Document.get` có thể trả null cho cả hai trường hợp; dùng `containsKey` khi cần kiểm tra sự tồn tại của field trong document đã đọc.
+Do not use `eq(field, null)` to imply "field exists with null" when your contract differentiates them. In Java, `Document.get` returns `null` in both cases; use `containsKey` to check field presence on an already-fetched document.
 
-### 6.4. Phân trang có thứ tự
+### 6.4. Deterministic Pagination
 
-Offset:
+Offset-based:
 
 ```java
 customers.find(filter)
@@ -276,7 +276,7 @@ customers.find(filter)
     .limit(20);
 ```
 
-`skip` trang sâu có thể phải bỏ qua rất nhiều bản ghi; dữ liệu mới được thêm/xóa còn làm kết quả lệch giữa các trang. Với danh sách lớn, **seek/keyset pagination** theo `createdAt DESC, _id DESC` thường phù hợp hơn.
+Deep `skip` pagination has to scan past many skipped records, and concurrent inserts/deletes shift items across pages. For large lists, **seek/keyset pagination** ordered by `createdAt DESC, _id DESC` is usually much better.
 
 ```java
 import java.util.Date;
@@ -296,13 +296,13 @@ List<Document> nextPage = orders.find(nextPageFilter)
     .into(new ArrayList<>());
 ```
 
-Giả định `lastCreatedAt` là `Date` BSON tương ứng và `lastId` là **cùng loại `_id` đã lưu**; nếu dùng `ObjectId`, không so sánh với một String khác type. Cursor token phải gắn với tenant, filter, sort và version của hợp đồng API. Keyset tránh một số vấn đề của offset nhưng không tự mang lại snapshot nhất quán khi có update/delete đồng thời.
+Assuming `lastCreatedAt` is a matching BSON `Date` and `lastId` matches the **stored `_id` type**; if `_id` is `ObjectId`, do not compare against a differently typed `String`. Cursor tokens should bind to the tenant, filter, sort, and API contract version. Keyset avoids offset drift costs, though it does not automatically yield a consistent point-in-time snapshot under concurrent updates or deletes.
 
-## 7. REPLACE: thay cả document, không phải sửa một trường
+## 7. REPLACE: Replacing the Entire Document, Not Editing One Field
 
-### 7.1. Hiểu một ví dụ dễ gây mất dữ liệu
+### 7.1. Understanding an Easy Data-Loss Pitfall
 
-Document hiện tại:
+Current document:
 
 ```json
 {
@@ -319,7 +319,7 @@ Document hiện tại:
 }
 ```
 
-Một lệnh kiểu sau (minh họa rủi ro):
+A call like the following (illustrating the hazard):
 
 ```java
 customers.replaceOne(
@@ -328,17 +328,17 @@ customers.replaceOne(
 );
 ```
 
-**Hậu quả:** Document thay thế chỉ còn `name` và `_id` được giữ theo quy tắc thay thế; các field `tenantId`, `email`, `profile`, `active` và `version` không có trong replacement sẽ **biến mất**. Đây không phải lỗi của MongoDB: đó là đúng semantics của `replaceOne`. Nếu ứng dụng không định làm vậy, phải dùng `updateOne`.
+**Consequence:** The resulting document retains only `name` and `_id` (per replacement rules); `tenantId`, `email`, `profile`, `active`, and `version` were absent from the replacement and **vanish**. This is not a MongoDB bug: it is the exact semantics of `replaceOne`. If you did not intend that, use `updateOne`.
 
-### 7.2. Khi nào `replaceOne` phù hợp?
+### 7.2. When Is `replaceOne` Appropriate?
 
-Thay thế toàn document phù hợp khi:
+Full-document replacement fits when:
 
-- API thực sự định nghĩa một thao tác **replace toàn bộ representation**.
-- Ứng dụng có đầy đủ field cần giữ, không dùng DTO chứa mỗi field vừa sửa.
-- Có cơ chế kiểm tra version để tránh ghi đè dữ liệu từ request đồng thời.
-- Replacement chứa các trường định danh, tenancy và schema bắt buộc; `_id` không bị đổi.
-- Bản ghi tồn tại được xác nhận hoặc chính sách upsert được chỉ định rõ.
+- The API explicitly defines a **replace entire representation** operation.
+- The application holds every field to preserve rather than a partial-edit DTO.
+- Version checking prevents overwriting concurrent updates.
+- The replacement includes identity, tenancy, and required schema fields; `_id` is unchanged.
+- Record existence is verified or the upsert policy is explicitly defined.
 
 ```java
 import com.mongodb.client.result.UpdateResult;
@@ -369,15 +369,15 @@ if (replaced.getMatchedCount() == 0) {
 }
 ```
 
-`_id` trong replacement phải khớp với document được thay; không thể dùng replace để đổi định danh. Đây là ví dụ xây replacement với dữ liệu đã biết; production phải validate toàn bộ giá trị thay vì copy chúng từ body do người dùng cung cấp mà không kiểm soát.
+`_id` in the replacement must match the target document; replace cannot change a document's identifier. This example builds the replacement from known values; production code must validate every value rather than copying uncontrolled fields from a user-supplied body.
 
-**`matchedCount` và `modifiedCount` khác nhau:** Một document có thể khớp filter nhưng replacement không làm thay đổi giá trị, dẫn tới `modifiedCount = 0`. Với ví dụ version tăng, thay đổi thường sẽ được ghi; dù vậy, không dùng `modifiedCount==0` như tín hiệu chung rằng record không tồn tại.
+**`matchedCount` and `modifiedCount` differ:** A document can match the filter while the replacement leaves content identical, giving `modifiedCount = 0`. In the version-incrementing example above, a write typically modifies the document; nonetheless, never treat `modifiedCount == 0` as a generic "record does not exist" signal.
 
-## 8. UPDATE: thay đúng field bằng operator
+## 8. UPDATE: Modifying Exact Fields with Operators
 
-MongoDB dùng update operators như `$set`, `$unset`, `$inc`, `$addToSet`, `$pull`, hoặc update pipeline trong phiên bản hỗ trợ.
+MongoDB provides update operators such as `$set`, `$unset`, `$inc`, `$addToSet`, `$pull`, or update pipelines in supported versions.
 
-### 8.1. Sửa nested field mà giữ các sibling
+### 8.1. Modifying a Nested Field While Preserving Siblings
 
 ```java
 import com.mongodb.client.model.Updates;
@@ -402,45 +402,45 @@ if (updated.getMatchedCount() != 1) {
 }
 ```
 
-Đoạn trên **giữ nguyên** `name`, `email`, `active` và các field khác của `profile`. `$unset` thực sự bỏ field; `$set(field, null)` giữ field với giá trị null theo BSON, không tương đương.
+This snippet **preserves** `name`, `email`, `active`, and any other fields in `profile`. `$unset` removes the field completely; `$set(field, null)` keeps the field with a BSON null value, which is not equivalent.
 
-Quan trọng về dotted path:
+Important distinction with dotted paths:
 
 ```javascript
-// Đúng: chỉ thay city.
+// Right: changes only city.
 db.customers.updateOne(
   { _id: "customer-42" },
   { $set: { "profile.city": "Đà Nẵng" } }
 );
 
-// Khác: thay cả object profile; avatarUrl bị mất.
+// Different: replaces the entire profile object; avatarUrl is lost.
 db.customers.updateOne(
   { _id: "customer-42" },
   { $set: { profile: { city: "Đà Nẵng" } } }
 );
 ```
 
-Nếu API nhận JSON Merge Patch, `null` thường có nghĩa xóa field theo định dạng đó; nếu API nhận JSON Patch, `remove` và `replace` là thao tác riêng. Ứng dụng Java phải dịch **ý định nghiệp vụ** sang operator, không tự suy từ DTO thiếu giá trị thành `$set null`.
+In JSON Merge Patch APIs, `null` typically means removing a field per that spec; in JSON Patch APIs, `remove` and `replace` are distinct operations. Your Java application must translate **business intent** into exact operators rather than blindly turning omitted DTO fields into `$set null`.
 
-### 8.2. Các operator phổ biến
+### 8.2. Common Update Operators
 
-| Operator | Mục đích | Bẫy thường gặp |
-| --- | --- | --- |
-| `$set` | Thêm field chưa có hoặc đặt giá trị mới | `$set` lên object cha sẽ thay cả object |
-| `$unset` | Xóa field | Khác với đặt null; trên vị trí mảng có thể để phần tử null |
-| `$inc` | Cộng số nguyên/số theo kiểu được hỗ trợ | Retry ứng dụng hai lần có thể cộng hai lần |
-| `$min`/`$max` | Chỉ thay khi giá trị mới nhỏ hơn/lớn hơn theo thứ tự BSON | Phải kiểm tra type, collation và miền số |
-| `$setOnInsert` | Đặt field chỉ khi upsert dẫn tới insert | Không dùng để sửa document đã tồn tại |
-| `$push` | Thêm phần tử vào array | Retry có thể thêm phần tử trùng |
-| `$addToSet` | Thêm phần tử nếu chưa có phần tử bằng theo semantics MongoDB | Không thay thế unique constraint trên toàn document/collection |
-| `$pull` | Xóa phần tử mảng khớp điều kiện | Không giống `$unset` ở một vị trí |
-| `$currentDate` | Ghi mốc thời gian do server cung cấp | Retry có thể đổi timestamp dù business value không đổi |
+| Operator | Purpose | Common Pitfalls |
+|---|---|---|
+| `$set` | Adds a missing field or sets a new value | `$set` on a parent object replaces the whole object |
+| `$unset` | Removes a field | Distinct from setting null; on an array index may leave a null element |
+| `$inc` | Adds an integer/numeric delta of a supported type | App retrying twice can increment twice |
+| `$min`/`$max` | Updates only if the new value is smaller/larger under BSON ordering | Must check types, collation, and numeric domain |
+| `$setOnInsert` | Sets fields only when an upsert inserts a new document | Has no effect on existing documents |
+| `$push` | Appends an element to an array | Retries can append duplicates |
+| `$addToSet` | Appends only if no equal element exists per MongoDB semantics | Does not replace document/collection-wide unique constraints |
+| `$pull` | Removes array elements matching a condition | Not equivalent to `$unset` at an index |
+| `$currentDate` | Writes a server-supplied timestamp | Retries can alter the timestamp even when business state did not change |
 
-**Lệnh cập nhật một document là nguyên tử trên document đó.** Không tự suy ra rằng hai `updateOne` trên hai document khác nhau commit cùng nhau.
+**Updating a single document is atomic for that document.** Never assume two `updateOne` calls on two separate documents commit together.
 
-### 8.3. Mảng và phần tử lồng nhau
+### 8.3. Arrays and Nested Elements
 
-Thao tác theo `index` mảng có thể nhắm sai khi vị trí phần tử thay đổi. Nếu mỗi phần tử có ID riêng, cân nhắc `arrayFilters` với `UpdateOptions` và điều kiện chính xác:
+Updating by array index can target the wrong element if positions shift. When each element has its own ID, consider `arrayFilters` with `UpdateOptions` and exact predicates:
 
 ```java
 import com.mongodb.client.model.UpdateOptions;
@@ -459,9 +459,9 @@ customers.updateOne(
 );
 ```
 
-Ví dụ giả định document có mảng `lines` và yêu cầu authorization/tenant filter phải được thêm đầy đủ trong code thật. `arrayFilters` chỉ nhắm phần tử theo điều kiện, không làm mất toàn mảng. Khi nghiệp vụ cần xóa phần tử, `$pull` thường phù hợp hơn `$unset` theo index.
+This example assumes the document contains a `lines` array; real code must include full authorization and tenant filters. `arrayFilters` targets only elements matching the condition without clobbering the array. To remove elements, `$pull` is usually preferable to `$unset` by index.
 
-### 8.4. `updateMany` không tự bảo đảm all-or-nothing
+### 8.4. `updateMany` Does Not Guarantee All-or-Nothing
 
 ```java
 UpdateResult result = customers.updateMany(
@@ -476,13 +476,13 @@ long matched = result.getMatchedCount();
 long modified = result.getModifiedCount();
 ```
 
-`updateMany` có thể sửa nhiều document; từng document có phạm vi nguyên tử riêng nhưng **toàn tập không mặc định là một transaction nguyên tử**. Tài liệu/migration phải ghi rõ kết quả từng phần khi gặp lỗi, khả năng retry và cách resume.
+`updateMany` can modify multiple documents; each individual document update is atomic, **but the entire set is not an atomic transaction by default**. Scripts and migrations must handle partial outcomes on failure, retries, and resumption.
 
-Không chạy `updateMany(new Document(), ...)` trên production nếu không phải thao tác quản trị có phạm vi kiểm soát; filter rỗng nghĩa là phù hợp mọi document.
+Never run `updateMany(new Document(), ...)` in production unless it is an explicitly approved and scoped administrative action; an empty filter matches every document.
 
-### 8.5. `findOneAndUpdate` khi cần giá trị sau ghi
+### 8.5. `findOneAndUpdate` When You Need the Post-Write State
 
-Trong một số luồng, cần lấy document sau khi update mà tránh một lần đọc riêng biệt:
+In some flows, you need the updated document immediately without issuing a separate read:
 
 ```java
 import com.mongodb.client.model.FindOneAndUpdateOptions;
@@ -507,15 +507,15 @@ if (after == null) {
 }
 ```
 
-Đây là thao tác server riêng, trả document theo tùy chọn; nó **không tự tạo transaction nhiều document**. Với nhiều field lớn, cân nhắc projection để chỉ trả dữ liệu cần thiết.
+This is a single-server-operation pattern returning the document as requested; it **does not create a multi-document transaction**. For wide documents, use a projection to return only needed fields.
 
-## 9. UPSERT: cập nhật nếu có, chèn nếu chưa có
+## 9. UPSERT: Update If Present, Insert If Absent
 
-`upsert` là một nhánh có chủ đích, không phải default của `updateOne` hay `replaceOne`. Nếu bật sai, một request “sửa đơn hàng đã tồn tại” có thể vô tình tạo đơn hàng mới khi filter không khớp vì `version` cũ hoặc `tenantId` sai.
+`upsert` is an intentional branch, not the default of `updateOne` or `replaceOne`. If enabled unintentionally, an "update existing order" request can accidentally create a brand-new order when a filter misses due to a stale `version` or wrong `tenantId`.
 
-### 9.1. Ví dụ an toàn hơn cho aggregate có unique key
+### 9.1. Safer Pattern for Aggregates with a Unique Key
 
-Giả sử service quản lý cấu hình theo cặp `tenantId + key` và đã tạo unique compound index trên cặp này.
+Suppose a service manages settings keyed by `(tenantId, key)` backed by a unique compound index on that pair.
 
 ```java
 import com.mongodb.client.model.UpdateOptions;
@@ -539,25 +539,25 @@ UpdateResult result = settingsCollection.updateOne(
 );
 
 if (result.getUpsertedId() != null) {
-    // Đã insert.
+    // Inserted.
 } else if (result.getMatchedCount() == 1) {
-    // Document đã tồn tại; nhánh update.
+    // Document already existed; updated branch.
 }
 ```
 
-Với `settingsCollection` là `MongoCollection<Document>`, unique index hạn chế hai request đồng thời tạo hai document có cùng logical key. Tuy vậy, có thể phát sinh duplicate-key race khi concurrent upsert; phải nhận diện loại lỗi và đối soát theo ID/unique key, **không retry mù một update khác**.
+With `settingsCollection` as a `MongoCollection<Document>`, the unique index prevents two concurrent requests from inserting two documents with the same logical key. However, concurrent upserts can still trigger a duplicate-key race; classify the error and reconcile by ID/unique key rather than **blindly retrying a different update**.
 
-### 9.2. Lưu ý về `replaceOne(..., upsert=true)`
+### 9.2. Notes on `replaceOne(..., upsert=true)`
 
-Nếu upsert tạo document mới từ replacement, field nào không có trong replacement sẽ không tự xuất hiện chỉ vì filter chứa field đó theo một giả định nghiệp vụ. Nên cung cấp đủ các trường bắt buộc, validate schema và nắm rõ semantics tạo document ở driver/server đang dùng. Với API “chỉ sửa nếu đã có”, không bật upsert.
+If an upsert creates a new document from a replacement, fields omitted from the replacement will not automatically appear simply because they were in the filter under some business assumption. Supply all required fields, validate the schema, and understand document-creation semantics for your driver and server version. For "update existing only" APIs, keep upsert off.
 
-### 9.3. Upsert không phải “đảm bảo duy nhất” nếu thiếu index
+### 9.3. Upsert Does Not Guarantee Uniqueness Without an Index
 
-Nếu hai request song song cùng kiểm tra “chưa có record” rồi upsert theo filter không được unique index bảo vệ, có thể tạo hai record logic. **Unique index là ràng buộc dữ liệu**; `upsert(true)` chỉ là hành vi của một câu lệnh, không thay thế ràng buộc.
+If two concurrent requests both observe "record does not exist" and upsert with a filter lacking unique-index protection, two logical records can be created. **A unique index enforces the data constraint**; `upsert(true)` is merely single-statement behavior, not a constraint replacement.
 
-## 10. DELETE: xóa một, xóa nhiều, hay đánh dấu đã xóa?
+## 10. DELETE: Delete One, Delete Many, or Mark as Deleted?
 
-### 10.1. Hard delete với filter chặt
+### 10.1. Hard Delete with a Tight Filter
 
 ```java
 import com.mongodb.client.result.DeleteResult;
@@ -571,13 +571,13 @@ DeleteResult deleted = customers.deleteOne(
 );
 
 if (deleted.getDeletedCount() == 0) {
-    // Không tồn tại, sai tenant hoặc version đã thay đổi.
+    // Missing, wrong tenant, or version changed.
 }
 ```
 
-`deleteOne` xóa tối đa một document. Nếu filter khớp nhiều record, nó vẫn có thể xóa một record không như người gọi dự kiến. Vì thế API xóa một entity nên dùng filter theo định danh duy nhất và tenant.
+`deleteOne` removes at most one document. If a filter matches multiple records, it can still delete a record the caller did not intend. Single-entity delete APIs should always filter by unique identifier and tenant.
 
-`deleteMany` dùng cho batch/quản trị/retention với điều kiện rõ:
+`deleteMany` is suited for batch/admin/retention tasks with strict predicates:
 
 ```javascript
 db.sessions.deleteMany({
@@ -586,11 +586,11 @@ db.sessions.deleteMany({
 });
 ```
 
-Lệnh trên **không có transaction toàn lô mặc định** và không đảm bảo đã xóa mọi replica/backup ngay tức thì. Với dữ liệu lớn, dùng batch/quy trình retention, đo lượng dữ liệu bị ảnh hưởng và thời gian phục hồi. Không dùng filter `{}` nếu không có phê duyệt và kiểm soát phạm vi.
+This command is **not a batch-wide transaction by default** and does not instantly purge every replica or backup. For large datasets, use bounded batches/retention jobs and measure affected volume and recovery time. Never pass `{}` as a filter without formal approval and scope guards.
 
-### 10.2. Soft delete để giữ lịch sử nghiệp vụ
+### 10.2. Soft Delete to Preserve Business History
 
-Một số ứng dụng không xóa ngay mà cập nhật `deletedAt` và trạng thái, cho phép khôi phục hoặc audit:
+Some applications mark records with `deletedAt` and a status instead of deleting immediately, enabling restoration or auditing:
 
 ```java
 import java.util.Date;
@@ -608,55 +608,55 @@ UpdateResult softDeleted = customers.updateOne(
 );
 ```
 
-Vì điều kiện `deletedAt: null` khớp cả field thiếu và field null, ví dụ phù hợp khi schema coi cả hai là “chưa xóa”. Nếu cần phân biệt, điều chỉnh filter thành `$exists`/`$type` rõ ràng.
+Because `deletedAt: null` matches both missing and null fields, this works when the schema treats both as "not deleted." If you need to distinguish them, use explicit `$exists`/`$type` predicates.
 
-Khi dùng soft delete:
+When adopting soft delete:
 
-- Mọi query nghiệp vụ phải loại record đã xóa **một cách nhất quán** và không rò dữ liệu giữa tenant.
-- Unique index có thể cần **partial unique index** nếu muốn tái sử dụng một giá trị sau soft delete; phải xem kỹ semantics unique khi record cũ còn tồn tại.
-- Soft delete vẫn giữ dữ liệu trên disk; không thay thế yêu cầu xóa dữ liệu cá nhân thực tế theo chính sách.
-- Khôi phục record phải kiểm tra xung đột unique key và nghiệp vụ, không chỉ `unset("deletedAt")`.
+- Every business query must filter out soft-deleted records **consistently** without leaking data across tenants.
+- Unique indexes may need to be **partial unique indexes** if values can be reused after soft deletion; examine uniqueness semantics while old records still remain.
+- Soft delete leaves data on disk; it does not satisfy policies requiring physical erasure of personal data.
+- Restoring a soft-deleted record must check unique key collisions and business rules, not simply run `unset("deletedAt")`.
 
-### 10.3. TTL index có phải xóa đúng thời điểm không?
+### 10.3. Do TTL Indexes Delete at the Exact Expiration Second?
 
-MongoDB TTL index có thể tự xóa document sau thời hạn theo quy tắc của loại field/index. TTL cleanup chạy bất đồng bộ; **không bảo đảm xóa chính xác tại mili-giây hết hạn**. Nếu API bắt buộc từ chối đọc dữ liệu sau thời điểm expiry, phải kiểm tra expiry trong filter/logic, không chỉ dựa vào TTL monitor. Backup và bản sao có retention riêng.
+MongoDB TTL indexes automatically expire documents based on field/index rules. TTL cleanup runs asynchronously in the background; **it does not guarantee deletion at the exact millisecond of expiration**. If an API must reject expired data immediately after expiry, filter on expiry time in query/business logic rather than relying solely on the TTL monitor. Backups and replicas follow separate retention rules.
 
-## 11. Kết quả ghi: hiểu matched, modified, deleted và acknowledged
+## 11. Write Results: Understanding Matched, Modified, Deleted, and Acknowledged
 
-Giá trị trả về của driver chứa thông tin thiết yếu nhưng phải hiểu đúng:
+Driver return objects provide essential signals that must be interpreted accurately:
 
-| Kết quả | Ý nghĩa | Không có nghĩa |
-| --- | --- | --- |
-| `InsertOneResult.getInsertedId` | ID document được yêu cầu insert khi thao tác được xác nhận | API nghiệp vụ đã hoàn tất mọi tác dụng phụ ngoài MongoDB |
-| `UpdateResult.getMatchedCount` | Số document khớp filter của operation update/replace | Những document đó chắc chắn có thay đổi nội dung |
-| `UpdateResult.getModifiedCount` | Số document thực sự bị sửa theo server | Giá trị 0 có nghĩa document không tồn tại |
-| `UpdateResult.getUpsertedId` | Có nhánh upsert tạo document mới | Không cần kiểm tra duplicate key/concurrency |
-| `DeleteResult.getDeletedCount` | Số document bị xóa bởi lệnh | Xóa khỏi mọi backup, cache hoặc hệ thống liên quan |
-| `wasAcknowledged` | Operation đã có acknowledgement theo write concern | Dữ liệu chắc chắn sống sót qua mọi failure domain |
+| Result | Meaning | Does NOT Mean |
+|---|---|---|
+| `InsertOneResult.getInsertedId` | Requested document ID when write is acknowledged | All external business side effects completed |
+| `UpdateResult.getMatchedCount` | Number of documents matching the update/replace filter | Those documents actually changed content |
+| `UpdateResult.getModifiedCount` | Number of documents actually modified per the server | A value of 0 means the document does not exist |
+| `UpdateResult.getUpsertedId` | Upsert branch inserted a new document and returned its ID | No need to handle duplicate keys/concurrency |
+| `DeleteResult.getDeletedCount` | Number of documents deleted by the command | Removed from all backups, caches, or downstream systems |
+| `wasAcknowledged` | Operation was acknowledged per write concern | Data survived every possible failure domain |
 
-Ví dụ cập nhật `status` từ `PAID` sang `PAID` có thể match một document nhưng modified bằng 0. Một update có filter `version` sai cũng match bằng 0. Hai tình huống có ý nghĩa nghiệp vụ khác nhau: cần lựa chọn chiến lược đối soát mà không tiết lộ dữ liệu ngoài tenant.
+For instance, setting `status` from `PAID` to `PAID` matches one document with modified count 0. An update whose `version` filter fails also yields match count 0. The two cases carry different business meanings and require appropriate reconciliation without leaking cross-tenant information.
 
-**Write concern và read concern:** `w:1`, `w:majority`, tùy chọn journal, `ReadConcern` và read preference ảnh hưởng xác nhận, độ bền và tính nhìn thấy sau ghi. Không suy ra rằng một lệnh thành công theo write concern này sẽ được đọc ngay từ bất cứ replica nào theo mọi cấu hình.
+**Write concern and read concern:** `w:1`, `w:majority`, journaling options, `ReadConcern`, and read preferences govern durability, acknowledgement, and post-write visibility. Never assume a write acknowledged under one write concern is immediately readable from every replica under every configuration.
 
-## 12. Concurrency: điều kiện và version thay cho read-modify-write mù
+## 12. Concurrency: Predicates and Versions Instead of Blind Read-Modify-Write
 
-### 12.1. Lost update là gì?
+### 12.1. What Is a Lost Update?
 
 ```text
 T0: name=Lan, loyaltyPoints=350, version=7
-A đọc document (version=7)
-B đọc document (version=7)
-B cập nhật loyaltyPoints=400, version=8
-A replace document từ snapshot cũ chỉ đổi name=Mai
-Kết quả: loyaltyPoints trở lại 350 nếu A không kiểm tra version
+A reads document (version=7)
+B reads document (version=7)
+B updates loyaltyPoints=400, version=8
+A replaces document from stale snapshot changing only name=Mai
+Outcome: loyaltyPoints reverts to 350 if A does not check version
 ```
 
-Hai cách tránh lỗi:
+Two ways to prevent this bug:
 
-1. **Cập nhật đúng field** bằng `$set("name", "Mai")`; không cần ghi lại `loyaltyPoints`.
-2. Khi toàn bộ aggregate phải thay cùng nhau, sử dụng **optimistic concurrency**: filter chứa `version` và tăng version trong một update/replace nguyên tử.
+1. **Update only the intended field** via `$set("name", "Mai")`, leaving `loyaltyPoints` untouched.
+2. When an entire aggregate must move cohesively, use **optimistic concurrency**: include `version` in the filter and increment it within the same atomic update/replace.
 
-### 12.2. Update có filter version
+### 12.2. Version-Guarded Updates
 
 ```java
 Bson selector = Filters.and(
@@ -678,11 +678,11 @@ if (result.getMatchedCount() != 1) {
 }
 ```
 
-`ConflictOrNotFoundException` là exception của ứng dụng minh họa. Để trả `404` hay `409`, có thể tra lại trong phạm vi tenant và trạng thái quyền, nhưng kết quả cũng có thể thay đổi sau lần tra vì concurrency. **Tất cả writer của aggregate phải tuân thủ quy ước version**; một writer dùng update không tăng version sẽ làm giảm hiệu lực của CAS.
+`ConflictOrNotFoundException` is an illustrative application exception. To decide between `404` and `409`, you can re-read within the tenant and permission scope, keeping in mind state can continue changing concurrently. **All writers to an aggregate must honor the version convention**; a single writer updating without incrementing `version` weakens CAS protection.
 
-### 12.3. Cập nhật điều kiện trong một document
+### 12.3. Conditional Updates Within a Single Document
 
-Giả sử inventory còn 1 sản phẩm, cần bảo đảm không âm:
+Suppose inventory has 1 item left and must never go negative:
 
 ```java
 UpdateResult reserved = inventory.updateOne(
@@ -699,28 +699,28 @@ UpdateResult reserved = inventory.updateOne(
 boolean success = reserved.getModifiedCount() == 1;
 ```
 
-Điều kiện và hai phép tăng/giảm được thực hiện như một update trên **một document**, tránh việc hai Java thread cùng đọc tồn kho rồi tính độc lập. Cần validate `quantity > 0`, kiểu số, overflow và thiết kế idempotency nếu retry sau timeout.
+The guard predicate and both increments execute in a single **single-document** update, preventing two Java threads from reading stock independently and overselling. Still validate `quantity > 0`, numeric types, overflow, and idempotency when retrying after timeouts.
 
-### 12.4. Transaction khi phải thay nhiều document
+### 12.4. Transactions When Multiple Documents Must Change Together
 
-Một `updateOne` inventory rồi `insertOne` order ở collection khác **không tự** là một commit. Nếu cần cả hai cùng thành công hoặc abort, MongoDB hỗ trợ multi-document transactions trên deployment phù hợp. Java dùng `ClientSession` và transaction API, tính tới write concern, callback có thể retry và chi phí lock/transaction.
+An `updateOne` on inventory followed by an `insertOne` on orders in another collection **is not automatically a single commit**. When both must commit or abort together, MongoDB supports multi-document transactions on eligible deployments. Java uses `ClientSession` and the transaction API, accounting for write concern, retryable callbacks, and lock/transaction costs.
 
-Không thực hiện payment, gửi email hay cập nhật Redis trong callback transaction MongoDB có thể được chạy lại. Khi cần phát event, nên ghi outbox trong cùng transaction rồi xử lý sau commit bằng worker idempotent. Nếu nghiệp vụ có thể gộp bất biến trong một document hợp lý, atomicity trên một document thường đơn giản hơn transaction đa document.
+Never trigger payments, emails, or Redis updates inside a MongoDB transaction callback that the driver might retry. When emitting events, write an outbox record inside the same transaction and process it post-commit with an idempotent worker. Whenever invariants can reasonably live inside one document, single-document atomicity is simpler than multi-document transactions.
 
-## 13. Retry, duplicate key và timeout sau gửi lệnh
+## 13. Retries, Duplicate Keys, and Post-Send Timeouts
 
-### 13.1. Ba loại tình huống cần tách
+### 13.1. Three Distinct Scenarios to Separate
 
-- **Lỗi rõ ràng trước khi ghi:** Validation fail, sai schema hoặc bị từ chối do quyền. Không nên tự retry.
-- **Duplicate key:** Có record vi phạm `_id`/unique index. Với idempotency key, đối soát record hiện tại và fingerprint, không mặc định duplicate là thành công.
-- **Timeout hoặc mất kết nối sau khi lệnh đã gửi:** Server có thể đã commit và chỉ mất phản hồi; **outcome chưa rõ**, nhất là khi có failover.
+- **Clear pre-write failure:** validation failure, schema error, or permission denial. Do not retry automatically.
+- **Duplicate key:** a record violates `_id`/unique index constraints. For idempotency keys, reconcile against the existing record and request fingerprint rather than blindly treating duplicates as success.
+- **Timeout or disconnect after sending a command:** the server may have committed and only the response was lost; **the outcome is unknown**, especially during failovers.
 
-Retryable writes của MongoDB hỗ trợ một tập thao tác và topology phù hợp, nhưng ứng dụng **không được coi driver retry là cơ chế chống trùng cho toàn API**. Một lần POST mới với ID mới có thể tạo đơn khác, dù mỗi `insertOne` được driver retry theo đúng semantics.
+MongoDB retryable writes cover eligible operations and topologies, but applications **must not treat driver retries as end-to-end API deduplication**. A new HTTP POST generating a new ID will create a second order even though each `insertOne` was retried cleanly by the driver.
 
-### 13.2. ID ổn định và đối soát
+### 13.2. Stable IDs and Reconciliation
 
 ```java
-String operationId = request.operationId();  // Không đổi qua retries.
+String operationId = request.operationId();  // Stable across retries.
 Document order = new Document("_id", operationId)
     .append("tenantId", tenantId)
     .append("payloadHash", request.payloadHash())
@@ -738,19 +738,19 @@ try {
 
     if (existing != null &&
         request.payloadHash().equals(existing.getString("payloadHash"))) {
-        // Đối soát thấy operation cùng ID/payload.
+        // Reconciled existing operation with matching ID/payload.
         return;
     }
-    // Không thấy không chứng minh lệnh trước chắc chắn chưa commit.
+    // Not seeing it does not prove the earlier command did not commit.
     throw uncertain;
 }
 ```
 
-Ví dụ này minh họa một bước đối soát đơn giản: trong production cần xử lý riêng duplicate-với-payload-khác, lỗi tra cứu, read concern phù hợp, trạng thái đang xử lý và cách trả `PENDING/UNKNOWN`. Tránh retry `$inc`/`$push` hoặc gửi event không idempotent chỉ vì nhận timeout.
+This demonstrates a basic reconciliation step: production implementations must also handle duplicate-ID-with-different-payload, lookup errors, appropriate read concerns, in-flight states, and `PENDING/UNKNOWN` responses. Avoid retrying `$inc`, `$push`, or non-idempotent event emission solely because of a timeout.
 
-## 14. Chỉ mục, kế hoạch thực thi và chi phí CRUD
+## 14. Indexes, Execution Plans, and CRUD Costs
 
-MongoDB có thể phục vụ truy vấn nhanh khi filter/sort khớp index:
+MongoDB serves queries quickly when filters and sorts match indexes:
 
 ```javascript
 db.orders.createIndex({
@@ -769,25 +769,25 @@ db.orders.find({
 .explain("executionStats");
 ```
 
-Quan sát `winningPlan`, stage index/collection scan, `nReturned`, `totalKeysExamined`, `totalDocsExamined`, sort/spill và shard targeting (nếu sharded). Một index có thể tồn tại nhưng không được dùng; thêm nhiều index làm tăng chi phí insert/update/delete, bộ nhớ/đĩa và vận hành.
+Inspect `winningPlan`, index vs. collection scan stages, `nReturned`, `totalKeysExamined`, `totalDocsExamined`, sort/spill behavior, and shard targeting (if sharded). An index can exist without being selected; adding too many indexes increases insert/update/delete overhead, memory/disk footprint, and operational cost.
 
-Với filter `tenantId + _id`, index mặc định trên `_id` có thể tìm đúng document rất hiệu quả rồi kiểm tra tenant; không phải lúc nào cũng cần một compound index bổ sung cho mọi operation. Chọn index theo workload và `explain` thực tế, không theo danh sách operator.
+For `tenantId + _id` filters, the default `_id` index locates the single document efficiently before checking the tenant predicate; you do not always need an extra compound index for every query. Design indexes based on workloads and actual `explain` plans, not operator checklists.
 
-### 14.1. CRUD khác nhau về rủi ro hiệu năng
+### 14.1. Performance Risks Differ Across CRUD Operations
 
-| Nhóm | Câu hỏi hiệu năng | Điều cần đo |
-| --- | --- | --- |
-| Insert | Bao nhiêu index cần được cập nhật? Có hot shard/key không? | Insert latency, duplicate rate, write throughput |
-| Find | Index có giảm scan/sort? Payload có lớn? | examined/returned, p95/p99, bytes, pagination |
-| Replace | Toàn document bị ghi lại có làm tăng chi phí? | Update latency, document size, index changes |
-| Update | Operator có chạm các field indexed hoặc mảng lớn? | Write amplification, contention, conflicts |
-| Delete | Xóa hàng loạt có ảnh hưởng index/replication và workload? | Deleted count, disk/latency, batch time |
+| Group | Performance Questions | What to Measure |
+|---|---|---|
+| Insert | How many indexes must be updated? Are there hot shards/keys? | Insert latency, duplicate rate, write throughput |
+| Find | Do indexes avoid scans/sorts? Are payloads large? | examined/returned ratio, p95/p99, bytes, pagination |
+| Replace | Does rewriting the full document increase overhead? | Update latency, document size, index updates |
+| Update | Do operators touch indexed fields or huge arrays? | Write amplification, contention, conflicts |
+| Delete | Do bulk deletes hurt indexes, replication, and foreground traffic? | Deleted count, disk/latency, batch duration |
 
-Một truy vấn chính xác về logic nhưng có full collection scan trên production vẫn có thể gây sự cố. Ngược lại, tối ưu bằng cách bỏ `tenantId` hoặc đọc từ replica không đúng hợp đồng nhất quán là **sai tính đúng đắn**, không phải tối ưu thành công.
+A logically correct query performing a full collection scan can still cause a production outage. Conversely, "optimizing" by dropping `tenantId` or reading stale replicas inconsistently breaks **correctness**, not performance.
 
-## 15. Ví dụ Repository Java: phân biệt rõ từng hành động
+## 15. Java Repository Example: Keeping Each Action Explicit
 
-Đoạn code dưới đây minh họa giao diện domain gọn, trong đó mọi thao tác dùng `tenantId` và ID ổn định. Các biến kết nối được inject từ bootstrap; code cố tình trả kết quả rõ ràng để caller xử lý xung đột.
+The snippet below illustrates a concise domain-facing boundary where every operation enforces `tenantId` and stable IDs. Connection setup is injected from bootstrap, and methods return explicit outcomes so callers can handle conflicts.
 
 ```java
 import com.mongodb.client.MongoCollection;
@@ -812,7 +812,7 @@ final class CustomerRepository {
             .append("tenantId", tenantId)
             .append("name", name)
             .append("version", 1L);
-        collection.insertOne(data); // Duplicate _id -> lỗi, không upsert.
+        collection.insertOne(data); // Duplicate _id -> error, no upsert.
     }
 
     Optional<Document> find(String tenantId, String id) {
@@ -856,92 +856,92 @@ final class CustomerRepository {
 }
 ```
 
-Đoạn này **không** là dịch vụ hoàn chỉnh: chưa có validation, authorization bên ngoài repository, contract exception, logging, retry, read/write concern, audit hay lifecycle client. Khi `changeName` trả false, caller không được mù quáng gọi lại với version mới nếu người dùng chưa chấp nhận ghi đè thay đổi đồng thời.
+This is **not** a complete service: it omits validation, external authorization checks, exception contracts, logging, retries, read/write concerns, auditing, and client lifecycle management. When `changeName` returns `false`, the caller must not blindly re-fetch the latest version and retry if the user has not approved overwriting concurrent changes.
 
-### 15.1. Không tin payload làm tên field/operator
+### 15.1. Never Trust Payloads as Field Names or Operators
 
-Không chuyển JSON do client gửi thẳng thành một document chứa toán tử cập nhật:
+Never convert client-supplied JSON straight into an update document:
 
 ```text
-Không an toàn:
+Unsafe:
   updateOne(filter, requestBodyFromUntrustedClient)
 
-An toàn hơn:
+Safer:
   Parse DTO / JSON Patch
-  -> whitelist field/path và quyền
-  -> validate giá trị, kiểu, miền
-  -> build Updates.set/Updates.unset theo lệnh nghiệp vụ
-  -> filter theo tenant + _id + expectedVersion
+  -> allowlist fields/paths and permissions
+  -> validate values, types, ranges
+  -> build Updates.set/Updates.unset per business command
+  -> filter by tenant + _id + expectedVersion
 ```
 
-Cần ngăn mass assignment vào `role`, `balance`, `tenantId` hoặc `version`. Khi xây filter từ input, tránh cho client tự chèn các operator như `$ne` hoặc `$gt` thay cho giá trị string mong đợi. Driver giúp encode dữ liệu nhưng không tự quyết định authorization.
+Prevent mass assignment to `role`, `balance`, `tenantId`, or `version`. When building filters from input, prevent clients from injecting operators like `$ne` or `$gt` in place of expected scalar values. The driver encodes values safely, but it does not enforce authorization.
 
-## 16. Bảng xử lý lỗi và lựa chọn phản hồi API
+## 16. Error Handling Table and API Response Choices
 
-| Tình huống | Dấu hiệu | Cách xử lý |
-| --- | --- | --- |
-| Insert trùng `_id`/unique field | Duplicate key server code `11000` | Đối soát theo key/payload; trả 409 hoặc kết quả idempotent |
-| Find không có bản ghi | `first() == null` | Trả 404 theo quyền hiển thị; không suy từ timeout ghi trước |
-| Update/replace không match | `matchedCount == 0` | Kiểm tra không tồn tại/sai tenant/version conflict, không tự upsert |
-| Update match nhưng không đổi | `matchedCount > 0`, `modifiedCount == 0` | Có thể giá trị đã giống; đánh giá theo hợp đồng |
-| Delete không xóa | `deletedCount == 0` | Xác định delete idempotent hay trả 404/409 theo contract |
-| Sai kiểu BSON | Codec/schema/driver mapping error | Kiểm tra serializer và dữ liệu cũ, không retry vô hạn |
-| Unauthorized/authentication error | Server/driver báo thiếu quyền | Kiểm tra credential/role, không tăng quyền tự động |
-| Network/selection timeout | Không thể tới node hoặc mất ACK | Phân loại transient/unknown outcome; retry có điều kiện |
-| Write concern timeout | Điều kiện ACK chưa đáp ứng | Không đồng nhất với “server chắc chắn chưa ghi” |
-| Upsert race | Duplicate key khi nhiều request cùng chèn logic key | Unique constraint + đối soát/retry có kiểm soát |
-| Too many requests / pool exhaustion | Độ trễ chờ connection tăng | Giới hạn tải, chỉnh pool và query, tránh retry storm |
+| Situation | Signal | How to Handle |
+|---|---|---|
+| Insert collides on `_id`/unique field | Duplicate key server code `11000` | Reconcile by key/payload; return 409 or idempotent result |
+| Find locates no record | `first() == null` | Return 404 per visibility rules; do not infer from prior write timeout |
+| Update/replace matches nothing | `matchedCount == 0` | Check missing/wrong tenant/version conflict; do not auto-upsert |
+| Update matches with no change | `matchedCount > 0`, `modifiedCount == 0` | Value may already match; evaluate per API contract |
+| Delete removes nothing | `deletedCount == 0` | Decide whether delete is idempotent or returns 404/409 per contract |
+| Wrong BSON type | Codec/schema/driver mapping error | Fix serializers and legacy data; do not retry indefinitely |
+| Unauthorized/authentication error | Server/driver reports missing permissions | Verify credentials/roles; never escalate privileges automatically |
+| Network/selection timeout | Cannot reach node or lost ACK | Classify as transient/unknown outcome; retry conditionally |
+| Write concern timeout | ACK criteria not met in time | Never equate with "server definitely did not write" |
+| Upsert race | Duplicate key when concurrent requests insert logical key | Unique constraint + controlled reconciliation/retry |
+| Too many requests / pool exhaustion | Rising connection checkout wait | Shed load, tune pool and queries, avoid retry storms |
 
-Một API có thể trả `201` cho insert mới, `200` hoặc `204` cho update, `404` cho record không tồn tại, `409`/`412` cho xung đột và `503` cho outage. Tuy nhiên, **HTTP status không phải bằng chứng commit**; với timeout chưa rõ phải có operation ID và cách đối soát.
+An API may return `201` for a new insert, `200` or `204` for an update, `404` when absent, `409`/`412` on conflicts, and `503` on outages. Remember, **HTTP status codes are not proof of commit**; ambiguous timeouts need operation IDs and reconciliation.
 
-## 17. Kiểm thử ngữ nghĩa CRUD
+## 17. Testing CRUD Semantics
 
-Để chứng minh rằng code thật sự thực hiện điều đã định, cần test cả **field thay đổi** lẫn **field không được phép thay đổi**.
+To prove your code behaves as intended, test both **fields that change** and **fields that must remain untouched**.
 
-| Test case | Thiết lập và thao tác | Kết quả kỳ vọng |
-| --- | --- | --- |
-| Insert mới | `_id` chưa có, dữ liệu hợp lệ | Thêm đúng một document |
-| Insert trùng ID | Gửi cùng `_id` hai lần | Gặp duplicate; không tạo bản ghi thứ hai |
-| Find theo tenant | Cùng logic ID với tenant khác theo schema phù hợp | Không đọc được dữ liệu ngoài tenant |
-| Find với projection | Document có email nhạy cảm, API chỉ cần name | Email không được trả ở DTO/response |
-| Find thiếu vs null | Một document không có field, một có BSON null | Filter và mapping phân biệt đúng |
-| Sort/paging | Nhiều document trùng `createdAt` | Sort có `_id` tie-breaker ổn định |
-| Replace có chủ đích | Có snapshot đầy đủ và expectedVersion | Bản ghi mới đúng toàn bộ schema |
-| Replace thiếu field | Replacement không có `email` | Test chỉ ra `email` bị xóa — cảnh báo hành vi |
-| Update nested field | Chỉ sửa `profile.city` | `profile.avatarUrl` và field khác còn nguyên |
-| `$unset` và `$set null` | Xóa avatar theo hai cách | Kết quả tồn tại của field khác nhau |
-| Update không match | Sai version | `matchedCount=0`, không ghi đè |
-| UpdateMany | 100 bản ghi cùng filter | Chỉ các bản ghi đúng tenant bị sửa; thống kê đầy đủ |
-| Upsert mới/cũ | Cùng unique key | Lần đầu insert; lần sau update; không nhân đôi |
-| DeleteOne | Chọn duy nhất ID/tenant | Chỉ một document bị xóa |
-| Soft delete | Đặt `deletedAt` | Đọc mặc định không trả record, không mất field khác |
-| DeleteMany | Filter retention theo tenant/time | Không xóa ngoài phạm vi; có kiểm chứng số lượng |
-| Concurrent update | Hai caller cùng expectedVersion | Tối đa một bản cập nhật match theo version |
-| Timeout sau insert | Lệnh đã commit, response bị chặn | Retry cùng ID không tạo document mới |
-| Timeout sau `$inc` | Lệnh đã cộng, response bị chặn | Có idempotency/ledger ngăn cộng hai lần |
-| Transaction hai document | Tạo order và trừ tồn rồi gây lỗi trước commit | Không còn trạng thái ghi nửa chừng |
-| Query performance | Dataset lớn, có/sai index | `explain` và p95/p99 cho bằng chứng đúng |
+| Test Case | Setup and Action | Expected Result |
+|---|---|---|
+| Fresh insert | New `_id`, valid payload | Inserts exactly one document |
+| Duplicate ID insert | Submit same `_id` twice | Fails with duplicate key; no second record created |
+| Tenant-scoped find | Same logical ID in another tenant per schema | Cannot read cross-tenant data |
+| Projected find | Document holds sensitive email, API needs name only | Email omitted from DTO/response |
+| Missing vs. null find | One doc lacks field, one has BSON null | Filters and mapping distinguish both |
+| Sorting/pagination | Multiple documents share `createdAt` | Sort uses `_id` tie-breaker stably |
+| Intentional replace | Full snapshot and `expectedVersion` | New record conforms to full schema |
+| Replace missing a field | Replacement omits `email` | Test confirms `email` disappears — highlights behavior |
+| Update nested field | Change `profile.city` only | `profile.avatarUrl` and sibling fields remain intact |
+| `$unset` vs. `$set null` | Clear avatar both ways | Resulting field presence differs |
+| Unmatched update | Wrong version | `matchedCount=0`, no overwrite |
+| UpdateMany | 100 matching records | Only matching tenant records modified; counts verified |
+| Upsert new/existing | Same unique key | Inserts first time; updates second time; no duplicates |
+| DeleteOne | Filter by unique ID and tenant | Exactly one document deleted |
+| Soft delete | Set `deletedAt` | Default reads exclude record; other fields intact |
+| DeleteMany | Retention filter by tenant/time | No out-of-scope deletions; counts verified |
+| Concurrent update | Two callers share `expectedVersion` | At most one version-conditioned update matches |
+| Post-insert timeout | Command committed, response blocked | Retry with same ID creates no second document |
+| Post-`$inc` timeout | Increment succeeded, response blocked | Idempotency/ledger prevents double increment |
+| Two-document transaction | Create order and deduct stock, fail before commit | No half-committed state remains |
+| Query performance | Large dataset, present/missing index | `explain` and p95/p99 confirm expected plan |
 
-### 17.1. Test lost update bằng hai luồng
+### 17.1. Testing Lost Updates with Two Threads
 
 ```text
 Given: customer version=7, name=Lan
 When:
-  A đọc version=7
-  B đọc version=7
-  A updateOne({id,tenant,version:7}, {$set: {name:"Mai"}, $inc:{version:1}})
-  B updateOne({id,tenant,version:7}, {$set: {name:"Hoa"}, $inc:{version:1}})
+  A reads version=7
+  B reads version=7
+  A calls updateOne({id,tenant,version:7}, {$set: {name:"Mai"}, $inc:{version:1}})
+  B calls updateOne({id,tenant,version:7}, {$set: {name:"Hoa"}, $inc:{version:1}})
 Then:
   matchedCount(A) + matchedCount(B) == 1
   final.version == 8
-  final.name thuộc {Mai, Hoa}, không bị cập nhật lần hai từ version cũ
+  final.name is in {Mai, Hoa}, not overwritten a second time from stale version
 ```
 
-Lặp trên môi trường có hai Java threads/processes và concurrency thực tế. Với transaction nhiều document, kiểm tra abort khi bước thứ hai lỗi; không nhầm việc “lệnh return không ném exception” với hiệu ứng cuối cùng của cả workflow.
+Repeat across real threads/processes under real concurrency. For multi-document transactions, test aborts when the second step fails; never confuse "method returned without exception" with the end-to-end outcome of the workflow.
 
-## 18. Bài tập thực hành
+## 18. Practice Lab
 
-**Bối cảnh:** Xây dựng API Java quản lý đơn hàng MongoDB cho nhiều tenant. Document:
+**Scenario:** Build a multi-tenant Java order management API backed by MongoDB. Document shape:
 
 ```json
 {
@@ -962,51 +962,50 @@ Lặp trên môi trường có hai Java threads/processes và concurrency thực
 }
 ```
 
-### Bài tập A — Viết năm nhóm CRUD
+### Exercise A — Implement All Five CRUD Groups
 
-1. **Insert:** Tạo đơn mới với `_id` ổn định và `tenantId` từ authentication; chặn trùng `orderId`.
-2. **Find:** Lấy 20 đơn `PAID` mới nhất, chỉ trả các field cần hiển thị, sort có tie-breaker và index phù hợp.
-3. **Replace:** Xây chức năng thay toàn bộ địa chỉ giao hàng *chỉ khi* API thật sự có full representation; giải thích vì sao không nên `replaceOne` với payload chỉ có `shipping.city`.
-4. **Update:** Chỉ sửa `shipping.city` và tăng `version` theo CAS; chứng minh `shipping.addressLine` không bị mất.
-5. **Delete:** Thiết kế soft delete đơn và chỉ hard delete sau retention/điều kiện pháp lý, có filter tenant/ID/version.
+1. **Insert:** Create a new order with a stable `_id` and authenticated `tenantId`; prevent duplicate `orderId`.
+2. **Find:** Retrieve the 20 latest `PAID` orders, projecting only display fields, sorted with a tie-breaker and supported by an index.
+3. **Replace:** Implement full shipping-address replacement *only when* the API holds a full representation; explain why `replaceOne` must not be called with a payload containing only `shipping.city`.
+4. **Update:** Update only `shipping.city` and increment `version` via CAS; prove `shipping.addressLine` is preserved.
+5. **Delete:** Design soft delete for orders and hard delete only after retention/legal requirements, guarded by tenant/ID/version filters.
 
-### Bài tập B — Chọn operator chính xác
+### Exercise B — Choose the Exact Operator
 
-Với mỗi yêu cầu, chọn `$set`, `$unset`, `$inc`, `$push`, `$pull`, `replaceOne` hay transaction và nêu lý do:
+For each requirement, pick `$set`, `$unset`, `$inc`, `$push`, `$pull`, `replaceOne`, or a transaction and explain why:
 
-- Thay thành phố nhưng giữ số nhà.
-- Xóa thông tin ghi chú tùy chọn.
-- Thêm một sản phẩm vào mảng đơn hàng.
-- Xóa một line item theo `lineId`.
-- Tăng số lượt truy cập có thể nhận retry.
-- Đổi trạng thái đơn từ `PENDING` sang `CONFIRMED` với điều kiện trạng thái trước.
-- Tạo đơn cùng lúc trừ tồn kho lưu ở document khác.
+- Change city while keeping street address.
+- Remove an optional note field.
+- Add an item to an order's array.
+- Remove a line item by `lineId`.
+- Increment a view count that may experience retries.
+- Transition order status from `PENDING` to `CONFIRMED` conditioned on previous status.
+- Create an order while deducting stock stored in a different document.
 
-### Bài tập C — Kiểm tra sự cố và dữ liệu trùng
+### Exercise C — Failure and Duplicate Handling
 
-Cho hai request cùng cố xác nhận `ord-104` ở `version=3`, tiếp theo chặn response của request thành công và cho client retry. Thiết kế version, operation ID, transaction/idempotency và đối soát sao cho không có hai lần xác nhận hoặc hai lần trừ tồn. Ghi rõ trạng thái nào là **commit chắc chắn**, **xung đột** và **chưa xác định**.
+Run two concurrent requests attempting to confirm `ord-104` at `version=3`, then block the winning response and have the client retry. Design versions, operation IDs, transaction/idempotency, and reconciliation so neither double confirmation nor double stock deduction happens. Label which outcomes are **definitely committed**, **conflicted**, and **indeterminate**.
 
-### Bài tập D — Đánh giá truy vấn và thao tác hàng loạt
+### Exercise D — Evaluating Queries and Bulk Operations
 
-Tạo dataset staging có tenant lớn và nhỏ; đo `find` có `tenantId + status + createdAt`, cập nhật 100.000 document bằng `updateMany` và xóa theo retention. Ghi `nReturned`, `docsExamined`, update matched/modified count, p95/p99, chi phí index và khả năng resume nếu bulk job gặp lỗi.
+Create a staging dataset with both large and small tenants; measure `find` on `tenantId + status + createdAt`, bulk-update 100,000 documents via `updateMany`, and purge via retention. Record `nReturned`, `docsExamined`, update matched/modified counts, p95/p99, index cost, and resumability if a bulk job fails midway.
 
-## 19. Checklist trước khi đưa CRUD vào production
+## 19. Pre-Production CRUD Checklist
 
-- [ ] Mỗi thao tác xác định **rõ document**, tenant, field và kết quả nghiệp vụ mong muốn.
-- [ ] Insert có ID/unique index phù hợp và chính sách duplicate/idempotency khi retry.
-- [ ] Find có filter theo quyền, projection tối thiểu, sort ổn định, limit/page và index được đo.
-- [ ] Phân biệt chính xác `replaceOne` (thay toàn document) với `updateOne` (toán tử trên field).
-- [ ] Update nested field dùng dotted path khi không muốn thay cả object cha.
-- [ ] Không nhầm BSON null, field missing và `$unset`.
-- [ ] Không dùng `updateMany`, `deleteMany` hoặc filter rỗng ngoài phạm vi có kiểm soát.
-- [ ] Upsert chỉ bật khi nghiệp vụ cho phép tạo mới; có unique key tránh concurrent duplicate.
-- [ ] Đồng thời có version/CAS/điều kiện hoặc transaction khi cần.
-- [ ] Kết quả được xét bằng matched/modified/deleted/upserted và write acknowledgement đúng ý nghĩa.
-- [ ] Soft delete, hard delete, TTL, cache, backup và audit có chính sách riêng.
-- [ ] Không để client cung cấp trực tiếp toán tử update, tên field nhạy cảm hoặc tenant ID.
-- [ ] Không coi timeout sau gửi là chắc chắn chưa ghi; giữ operation ID để đối soát.
-- [ ] Có test mất field, lost update, duplicate, lỗi bulk, failover và tác động tới hiệu năng.
-- [ ] Driver client/pool, cursor/session và timeout được quản lý theo vòng đời ứng dụng.
+- [ ] Every operation specifies **exact document**, tenant, fields, and expected business result.
+- [ ] Inserts use stable IDs/unique indexes and clear duplicate/idempotency policies on retry.
+- [ ] Finds include authorization filters, minimal projections, stable sorts, limits/pagination, and measured indexes.
+- [ ] `replaceOne` (full document replacement) is cleanly separated from `updateOne` (field-level operators).
+- [ ] Nested field updates use dotted paths when preserving sibling fields.
+- [ ] BSON null, missing fields, and `$unset` are never conflated.
+- [ ] `updateMany`, `deleteMany`, and empty filters are restricted to controlled scopes.
+- [ ] Upsert is enabled only when creation is permitted; unique keys prevent concurrent duplicates.
+- [ ] Concurrency uses versions/CAS/conditions or transactions where needed.
+- [ ] Outcomes inspect matched/modified/deleted/upserted counts and write acknowledgement accurately.
+- [ ] Soft delete, hard delete, TTL, caches, backups, and audits each have explicit policies.
+- [ ] Clients are prevented from injecting update operators, sensitive field names, or tenant IDs.
+- [ ] Post-send timeouts are never treated as "definitely not written"; operation IDs enable reconciliation.
+- [ ] Tests cover lost fields, lost updates, duplicates, bulk failures, failovers, and performance impact.
+- [ ] Driver clients/pools, cursors/sessions, and timeouts follow application lifecycle rules.
 
-**Tiêu chí hoàn thành:** Khi thấy một lệnh `insert`, `find`, `replace`, `update` hay `delete`, bạn phải trả lời được **(1)** thao tác nhắm đến document nào, **(2)** field nào được giữ/thay/xóa, **(3)** điều kiện nào ngăn xung đột hoặc ghi sai tenant, **(4)** kết quả trả về thực sự chứng minh điều gì, và **(5)** retry hoặc thao tác hàng loạt có thể để lại trạng thái nào. Nắm được năm điểm này mới có thể xây tầng MongoDB Java an toàn và làm nền tảng để so sánh với Redis, Cassandra, Neo4j.
-
+**Completion Criteria:** Whenever you read an `insert`, `find`, `replace`, `update`, or `delete` statement, you should be able to answer: **(1)** which documents it targets, **(2)** which fields are preserved, replaced, or deleted, **(3)** what prevents conflicts or cross-tenant writes, **(4)** what the return value actually proves, and **(5)** what state retries or bulk failures can leave behind. Mastering these five points is essential for building safe Java MongoDB layers and comparing MongoDB with Redis, Cassandra, and Neo4j.

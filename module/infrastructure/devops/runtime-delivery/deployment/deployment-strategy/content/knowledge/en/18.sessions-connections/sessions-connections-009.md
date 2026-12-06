@@ -1,77 +1,77 @@
-# Làm nóng connection pool, cache và thành phần khởi tạo trước khi nhận tải
+# Warming Up Connection Pools, Caches, and Initialization Components Before Receiving Traffic
 
-Một Pod mới có thể đã chạy process và mở cổng HTTP nhưng vẫn chưa sẵn sàng phục vụ traffic production. Connection pool có thể chưa tạo đủ kết nối, cache cục bộ còn lạnh, client tới dependency chưa hoàn tất DNS/TLS handshake, model hoặc metadata chưa được nạp, và các bước khởi tạo quan trọng vẫn đang chạy. Nếu load balancer gửi traffic ngay lúc đó, những request đầu tiên có thể chậm, timeout hoặc lỗi dù phiên bản ứng dụng không có bug.
+A new Pod may already have a running process and an open HTTP port yet still be unready to serve production traffic. Connection pools may not have opened enough connections, local caches remain cold, dependency clients have not completed DNS/TLS handshakes, models or metadata are not yet loaded, and critical initialization steps are still running. If the load balancer sends traffic immediately, the first requests can be slow, time out, or fail even when the application version has no bugs.
 
-**Warm-up** là quá trình chuẩn bị tài nguyên và thành phần cần thiết trước khi instance nhận tải thật. Bài học này thuộc chương **Phiên và kết nối** của DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY, module so sánh Recreate, Rolling Update, Blue-Green và Canary theo downtime, tài nguyên và mức rủi ro. Nội dung tập trung vào làm nóng connection pool, cache và thành phần khởi tạo; xác định thời điểm readiness; kiểm soát tải warm-up; quan sát trạng thái trước khi mở traffic; và phối hợp graceful shutdown khi rollout trên Kubernetes hoặc cloud.
+**Warm-up** is the process of preparing required resources and components before an instance receives live load. This lesson belongs to the **Sessions and Connections** chapter of `DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY`, a module comparing Recreate, Rolling Update, Blue-Green, and Canary by downtime, resources, and risk level. It focuses on warming connection pools, caches, and initialization components; determining readiness timing; controlling warm-up load; observing state before opening traffic; and coordinating graceful shutdown during Kubernetes or cloud rollouts.
 
-## 1. Vì sao cần warm-up trước khi nhận traffic?
+## 1. Why warm up before receiving traffic?
 
-Khi một instance mới khởi động, nhiều chi phí chỉ phát sinh ở lần sử dụng đầu tiên:
+When a new instance starts, many costs occur only on first use:
 
-- Tạo kết nối tới database, Redis, message broker hoặc API bên ngoài.
-- DNS lookup, TCP connect, TLS handshake và xác thực credential.
-- Khởi tạo connection pool, ORM metadata, prepared statement hoặc HTTP client.
-- Nạp dữ liệu thường dùng vào local cache hoặc distributed cache.
-- Tải cấu hình, feature flag, routing table, template, schema hoặc model.
-- Khởi tạo thread pool, worker, scheduler và thư viện có chi phí startup cao.
-- JIT compilation, class loading hoặc lazy initialization trong runtime.
+- Opening connections to databases, Redis, message brokers, or external APIs.
+- DNS lookups, TCP connects, TLS handshakes, and credential authentication.
+- Initializing connection pools, ORM metadata, prepared statements, or HTTP clients.
+- Loading frequently accessed data into local or distributed caches.
+- Loading configurations, feature flags, routing tables, templates, schemas, or models.
+- Initializing thread pools, workers, schedulers, and libraries with high startup cost.
+- JIT compilation, class loading, or lazy initialization in the runtime.
 
-Nếu instance nhận toàn bộ traffic ngay khi process vừa mở cổng, request đầu tiên phải trả thêm các chi phí này. Khi nhiều Pod cùng khởi động sau một lần deploy hoặc scale-out, chúng có thể đồng loạt kết nối database và cache, tạo connection storm hoặc cache stampede.
+If an instance receives full traffic the moment its process opens a port, initial requests pay all these startup costs. When many Pods start together after a deploy or scale-out, they can connect simultaneously to databases and caches, triggering a connection storm or cache stampede.
 
-Warm-up giúp:
+Warm-up helps:
 
-1. Phát hiện sớm lỗi cấu hình, credential, network và dependency.
-2. Tạo trước một lượng connection phù hợp để giảm độ trễ request đầu.
-3. Nạp dữ liệu quan trọng để giảm cache miss khi mở traffic.
-4. Hoàn tất các bước khởi tạo cần thiết trước khi nhận request.
-5. Giảm biến động latency trong giai đoạn rollout hoặc autoscaling.
-6. Cung cấp bằng chứng để readiness quyết định instance đã đủ điều kiện phục vụ hay chưa.
+1. Catch configuration, credential, network, and dependency errors early.
+2. Pre-establish a suitable number of connections to reduce first-request latency.
+3. Preload critical data to cut cache misses when traffic opens.
+4. Finish required initialization steps before accepting requests.
+5. Reduce latency spikes during rollouts or autoscaling.
+6. Provide evidence for readiness to decide whether the instance qualifies to serve.
 
-Warm-up không bảo đảm mọi request đều nhanh. Cache có thể hết hạn, connection có thể bị đóng, dependency có thể suy giảm và dữ liệu mới vẫn cần được tải. Mục tiêu là chuẩn bị các thành phần quan trọng trong giới hạn hợp lý, đồng thời bảo đảm ứng dụng có fallback khi tài nguyên chưa được làm nóng hoặc bị mất sau đó.
+Warm-up does not guarantee every request is fast. Caches can expire, connections can drop, dependencies can degrade, and fresh data still needs fetching. The goal is preparing critical components within reasonable bounds while ensuring fallbacks exist if resources are unready or lost later.
 
-## 2. Phân biệt startup, readiness và liveness
+## 2. Distinguishing startup, readiness, and liveness
 
-Kubernetes có ba loại probe thường được dùng để điều khiển vòng đời Pod. Chúng trả lời ba câu hỏi khác nhau:
+Kubernetes uses three probe types to manage Pod lifecycles. They answer three different questions:
 
-| Probe | Câu hỏi | Ý nghĩa khi thất bại |
-| --- | --- | --- |
-| Startup probe | Ứng dụng đã hoàn tất giai đoạn khởi động ban đầu chưa? | Kubelet tiếp tục chờ trong giới hạn cấu hình; khi vượt giới hạn, container bị restart |
-| Readiness probe | Instance có thể nhận request production ngay lúc này không? | Pod bị đánh dấu NotReady và thường bị loại khỏi endpoint Service |
-| Liveness probe | Process có còn sống và có thể tiếp tục hoạt động không? | Container bị restart khi probe thất bại đủ số lần |
+| Probe | Question | Meaning on failure |
+|---|---|---|
+| Startup probe | Has the application finished initial startup? | Kubelet keeps waiting within configured limits; once exceeded, container restarts |
+| Readiness probe | Can the instance accept production requests right now? | Pod is marked NotReady and typically removed from Service endpoints |
+| Liveness probe | Is the process alive and able to keep running? | Container restarts after enough consecutive probe failures |
 
-Readiness là nơi phù hợp để thể hiện trạng thái warm-up bắt buộc. Process có thể đã khởi động nhưng vẫn trả NotReady trong khi tạo pool, nạp cache quan trọng hoặc tải cấu hình cần thiết. Khi các điều kiện bắt buộc đạt, ứng dụng chuyển readiness sang Ready.
+Readiness is the right place to reflect mandatory warm-up status. A process may have started yet still return NotReady while building pools, loading critical caches, or fetching essential configs. Once mandatory conditions pass, the app flips readiness to Ready.
 
-Không dùng liveness để kiểm tra mọi dependency. Nếu database tạm thời mất kết nối, liveness probe phụ thuộc database có thể restart đồng loạt tất cả Pod, khiến hệ thống càng khó phục hồi. Liveness nên tập trung vào tình trạng process bị treo hoặc không thể tự phục hồi; readiness thể hiện khả năng phục vụ traffic; startup probe bảo vệ ứng dụng có thời gian khởi động dài.
+Never use liveness to check every dependency. If a database briefly drops connectivity, a database-dependent liveness probe can restart all Pods simultaneously, making recovery much harder. Liveness should detect hung or unrecoverable processes; readiness signals ability to serve traffic; startup probes protect slow-starting apps.
 
-### Trạng thái readiness nên được thiết kế rõ
+### Readiness states should be explicitly designed
 
-| Trạng thái | Ví dụ | Có nhận traffic production? |
-| --- | --- | --- |
-| Starting | Process đang khởi động, đọc config và khởi tạo runtime | Không |
-| Initializing | Đang tạo pool, tải metadata hoặc kết nối dependency bắt buộc | Không |
-| Warming | Đang nạp cache hoặc chạy warm-up workload | Tùy chính sách; chỉ mở khi các phần bắt buộc đã đạt |
-| Ready | Các điều kiện bắt buộc đã hoàn tất, request có thể được phục vụ | Có |
-| Degraded | Một dependency tùy chọn không sẵn sàng nhưng fallback vẫn hoạt động | Có thể có, theo policy |
-| Draining | Không nhận request mới, đang hoàn tất request/connection hiện tại | Không nhận request mới |
-| Failed | Không thể phục vụ an toàn hoặc khởi tạo thất bại | Không |
+| State | Example | Receive production traffic? |
+|---|---|---|
+| Starting | Process starting, reading configs and initializing runtime | No |
+| Initializing | Creating pools, loading metadata, or connecting mandatory dependencies | No |
+| Warming | Loading caches or running warm-up workload | Per policy; open only after mandatory parts pass |
+| Ready | Mandatory conditions met; requests can be served | Yes |
+| Degraded | An optional dependency is unavailable, but fallback works | Possibly, per policy |
+| Draining | Rejecting new requests; finishing active requests/connections | No new requests |
+| Failed | Unable to serve safely or initialization failed | No |
 
-Không nên giữ Pod NotReady vô thời hạn chỉ vì một cache không quan trọng chưa được nạp. Phân loại thành phần thành bắt buộc và tùy chọn, định nghĩa timeout và fallback cho từng loại.
+Do not hold a Pod NotReady forever just because a non-critical cache has not populated yet. Classify components into mandatory and optional, defining timeouts and fallbacks for each.
 
-## 3. Lập thứ tự khởi tạo trước khi warm-up
+## 3. Ordering initialization before warm-up
 
-Warm-up cần có thứ tự phụ thuộc rõ ràng. Ví dụ, không thể chạy truy vấn làm nóng cache trước khi lấy được cấu hình database và tạo kết nối hợp lệ.
+Warm-up needs a clear dependency order. For example, you cannot run cache-warming queries before loading database config and opening valid connections.
 
-Một trình tự tham khảo:
+A reference sequence:
 
-1. Đọc và xác thực cấu hình, secret, certificate và feature flag cần thiết.
-2. Khởi tạo runtime, thread pool, HTTP client và serializer.
-3. Phân giải DNS và xác thực kết nối tới dependency bắt buộc.
-4. Tạo connection pool và kiểm tra kết nối bằng thao tác nhẹ, an toàn.
-5. Khởi tạo ORM metadata, prepared statement hoặc client state cần thiết.
-6. Nạp các dữ liệu/cấu hình quan trọng vào cache.
-7. Chạy smoke check nội bộ không tạo side effect.
-8. Đánh dấu readiness khi toàn bộ điều kiện bắt buộc đạt.
-9. Tiếp tục warm-up tùy chọn ở background nếu ứng dụng có thể phục vụ an toàn khi cache chưa đầy.
+1. Load and validate required configs, secrets, certificates, and feature flags.
+2. Initialize runtime, thread pools, HTTP clients, and serializers.
+3. Resolve DNS and verify connectivity to mandatory dependencies.
+4. Create connection pools and test connections with lightweight, safe operations.
+5. Initialize ORM metadata, prepared statements, or needed client state.
+6. Load critical data/configs into caches.
+7. Run internal smoke checks with zero side effects.
+8. Mark readiness Ready once all mandatory conditions pass.
+9. Continue optional background warm-up if the app can serve safely before caches are full.
 
 ~~~text
 Container starts
@@ -98,208 +98,208 @@ Readiness = Ready
 Receive production traffic
 ~~~
 
-Migration database thường nên được quản lý như một bước release riêng hoặc Job có kiểm soát, không chạy đồng thời tùy tiện trong quá trình khởi động của mọi replica. Nếu ứng dụng cần schema mới, phải xác minh migration đã hoàn tất và tương thích trước khi cho Pod mới Ready.
+Database migrations should generally run as a separate release step or controlled Job, not concurrently during startup across every replica. If the application requires a new schema, verify migration completed compatibly before allowing new Pods to go Ready.
 
-## 4. Làm nóng connection pool
+## 4. Warming up connection pools
 
-Connection pool tái sử dụng các kết nối tới database hoặc dependency để tránh tạo kết nối mới cho từng request. Pool có thể giữ số connection tối thiểu, mở thêm khi tải tăng và đóng connection nhàn rỗi theo cấu hình.
+Connection pools reuse connections to databases or dependencies to avoid opening a fresh connection per request. Pools maintain a minimum idle count, grow under load, and close idle connections per settings.
 
-Khi Pod mới bắt đầu, pool có thể chưa có connection. Request đầu tiên sẽ phải chờ tạo kết nối, xác thực, TLS handshake và đôi khi khởi tạo session. Nếu nhiều request cùng tới, chúng có thể cùng chờ hoặc làm pool mở nhiều connection gần như đồng thời.
+When a new Pod starts, the pool may start empty. The first request waits for connection creation, authentication, TLS handshake, and sometimes session initialization. If many requests arrive at once, they queue up or force the pool to open many connections simultaneously.
 
-Warm-up pool thường gồm:
+Pool warm-up typically includes:
 
-- Tạo trước một số connection nhàn rỗi theo mức tải khởi đầu dự kiến.
-- Xác minh kết nối bằng thao tác nhẹ như kiểm tra session hoặc query read-only đơn giản.
-- Xác nhận pool có thể cấp và thu hồi connection.
-- Khởi tạo metadata hoặc prepared statement quan trọng nếu ứng dụng cần.
-- Đo thời gian acquire connection và số connection idle/active.
+- Pre-opening a number of idle connections sized for expected initial load.
+- Verifying connectivity with a lightweight check such as a session check or simple read-only query.
+- Confirming the pool can acquire and release connections.
+- Initializing critical metadata or prepared statements if needed.
+- Measuring connection acquire latency and idle/active counts.
 
-### Không nhất thiết mở toàn bộ maximum pool ngay khi startup
+### Avoid opening the full maximum pool at startup
 
-Mở tối đa mọi connection trên tất cả Pod cùng lúc có thể tạo connection storm. Nếu mỗi Pod có maximum pool 40 và rollout tạo thêm 20 Pod, số kết nối tiềm năng có thể tăng thêm 800, chưa tính các service khác.
+Opening maximum connections on every Pod simultaneously can trigger a connection storm. If each Pod has a max pool of 40 and a rollout adds 20 Pods, potential connections spike by 800, excluding other services.
 
-Ước lượng tổng connection tối đa:
+Estimate total maximum connections:
 
 $$
 C_{total} \approx N_{pods} \times C_{pool,max} + C_{other}
 $$
 
-Trong đó:
+Where:
 
-- N_pods: số Pod có thể hoạt động đồng thời, tính cả maxSurge và replica khi rollout.
-- C_pool,max: giới hạn connection trên mỗi Pod.
-- C_other: kết nối từ worker, migration job, admin, monitoring và các service khác.
+- `N_pods`: Pods running concurrently, including `maxSurge` and rollout replicas.
+- `C_pool,max`: per-Pod connection cap.
+- `C_other`: connections from workers, migration jobs, admins, monitoring, and other services.
 
-Giới hạn này cần thấp hơn capacity thực tế của database với headroom cho failover và hoạt động vận hành. Hãy tính cả số replica khi autoscaler scale lên, không chỉ số replica bình thường.
+This cap must sit below real database capacity with headroom for failover and operations. Include autoscaled peak replica counts, not just steady-state replicas.
 
-### Cấu hình pool theo mục tiêu
+### Tuning pools by goal
 
-| Tham số | Ý nghĩa | Điều cần cân nhắc |
-| --- | --- | --- |
-| Minimum idle | Số connection nhàn rỗi tối thiểu pool cố gắng duy trì | Tăng quá cao làm tốn connection dù ít request |
-| Maximum pool size | Số connection tối đa mỗi instance | Tổng của mọi Pod không vượt capacity database |
-| Connection timeout | Thời gian request chờ lấy connection | Timeout quá dài làm request bị treo; quá ngắn gây lỗi khi burst ngắn |
-| Idle timeout | Thời gian đóng connection nhàn rỗi | Phải phù hợp với timeout của database/proxy |
-| Max lifetime | Tuổi tối đa của connection | Giúp luân phiên connection trước khi bị hạ tầng đóng |
-| Validation/keepalive | Kiểm tra connection còn dùng được | Tránh dùng connection stale nhưng không tạo query quá thường xuyên |
-| Acquisition metric | Thời gian chờ và số lần lấy connection | Phát hiện pool exhaustion và contention |
+| Parameter | Meaning | Considerations |
+|---|---|---|
+| Minimum idle | Minimum idle connections pool tries to maintain | Too high wastes connections under low load |
+| Maximum pool size | Max connections per instance | Sum across all Pods must not exceed DB capacity |
+| Connection timeout | Time a request waits to borrow a connection | Too long hangs requests; too short fails brief bursts |
+| Idle timeout | Time before closing idle connections | Must align with database/proxy timeouts |
+| Max lifetime | Maximum age of a connection | Rotates connections before infrastructure drops them |
+| Validation/keepalive | Checks if a connection is still usable | Avoids stale connections without excessive query overhead |
+| Acquisition metric | Wait time and borrow counts | Detects pool exhaustion and contention |
 
-Giá trị cụ thể phụ thuộc driver, pool library, database proxy và workload. Không sao chép một cấu hình pool giữa mọi dịch vụ mà không đo connection usage và latency.
+Exact values depend on driver, pool library, database proxy, and workload. Never copy one pool config across all services without measuring connection usage and latency.
 
-### Warm-up query phải an toàn
+### Warm-up queries must be safe
 
-Query làm nóng nên:
+Warm-up queries should be:
 
-- Read-only, có giới hạn thời gian và dữ liệu nhỏ.
-- Không giữ lock dài hoặc scan toàn bộ bảng production.
-- Không tạo giao dịch, đơn hàng, payment hoặc event.
-- Chỉ khởi tạo những query path thực sự quan trọng.
-- Có giới hạn concurrency để nhiều Pod không đồng loạt làm nóng cùng một tài nguyên.
+- Read-only, time-bounded, and small in data size.
+- Free of long locks or full production table scans.
+- Never creating transactions, orders, payments, or events.
+- Warming only genuinely critical query paths.
+- Concurrency-limited so multiple Pods do not hammer one resource at once.
 
-Một lệnh kiểm tra kết nối nhẹ như SELECT 1 xác nhận một số khía cạnh của kết nối, nhưng không chứng minh mọi query nghiệp vụ, quyền truy cập bảng, index hay prepared statement đều sẵn sàng. Chỉ chạy các smoke query đại diện khi cần và đã kiểm soát tải.
+A lightweight connectivity check like `SELECT 1` verifies basic connectivity, yet it does not prove business queries, table permissions, indexes, or prepared statements are ready. Run representative smoke queries only when needed and load-controlled.
 
-## 5. Làm nóng HTTP client và kết nối tới dependency
+## 5. Warming up HTTP clients and dependency connections
 
-Ngoài database, ứng dụng thường gọi Redis, broker, service nội bộ, payment provider hoặc API đối tác. HTTP client có thể cần khởi tạo connection pool, DNS, TLS session, proxy config và authentication token.
+Beyond databases, apps call Redis, brokers, internal services, payment providers, or partner APIs. HTTP clients may need to initialize connection pools, DNS, TLS sessions, proxy configs, and auth tokens.
 
-Các bước nên xem xét:
+Steps to consider:
 
-- Khởi tạo HTTP client dùng chung thay vì tạo mới cho mỗi request.
-- Thiết lập giới hạn connection tổng và connection theo host.
-- Kiểm tra DNS và TLS tới dependency quan trọng.
-- Làm mới token hoặc lấy credential theo cơ chế an toàn.
-- Gửi một health/smoke request read-only nếu dependency hỗ trợ.
-- Đặt timeout, retry và circuit breaker hợp lý.
-- Theo dõi connection reuse, handshake, request latency và lỗi xác thực.
+- Initialize shared HTTP clients instead of creating one per request.
+- Configure total and per-host connection limits.
+- Verify DNS and TLS to critical dependencies.
+- Refresh tokens or fetch credentials securely.
+- Issue a read-only health/smoke request if the dependency supports one.
+- Configure sensible timeouts, retries, and circuit breakers.
+- Monitor connection reuse, handshakes, request latency, and auth failures.
 
-Không gọi API tạo dữ liệu thật chỉ để warm-up. Ví dụ, không gửi request tạo payment, shipment hoặc email để kiểm tra kết nối. Dùng endpoint health/read-only hoặc sandbox được thiết kế cho kiểm thử.
+Never call real data-creating APIs just to warm up. For example, never submit real payment, shipment, or email requests to test connectivity. Use health/read-only endpoints or designated test sandboxes.
 
-Nếu dependency tùy chọn bị lỗi, ứng dụng có thể vẫn Ready nếu có fallback phù hợp. Ví dụ, service tìm kiếm có thể phục vụ kết quả cơ bản khi recommendation service tạm thời không khả dụng. Nhưng nếu database chính là điều kiện bắt buộc để xử lý request, readiness phải phản ánh việc không thể phục vụ an toàn.
+If an optional dependency fails, the app can still become Ready if a proper fallback exists. For instance, a search service can serve basic results if the recommendation service is temporarily down. However, if the primary database is mandatory for business requests, readiness must reflect inability to serve safely.
 
-## 6. Làm nóng cache
+## 6. Warming up caches
 
-Cache giữ dữ liệu thường dùng để giảm độ trễ và tải lên nguồn dữ liệu. Khi một instance mới khởi động, local cache thường trống. Nếu cache dùng chung như Redis, dữ liệu có thể đã tồn tại, nhưng kết nối/client pool của Pod mới vẫn cần khởi tạo; nếu cache được partition theo instance hoặc version, dữ liệu cũng có thể cần nạp lại.
+Caches keep hot data to reduce latency and load on origin stores. When a new instance starts, local caches start empty. Even with a shared cache like Redis where data already exists, the new Pod's client pool still needs initialization; if caches are partitioned by instance or version, data may also need preloading.
 
-Cache warm-up có thể gồm:
+Cache warm-up can include:
 
-- Nạp các key có tần suất truy cập cao.
-- Nạp metadata, danh mục, cấu hình hoặc bảng tra cứu nhỏ.
-- Tải dữ liệu cần cho các endpoint quan trọng.
-- Chuẩn bị cache serialization/deserialization hoặc compiled template.
-- Đọc trước một số bản ghi theo danh sách được chọn.
+- Loading high-frequency keys.
+- Loading metadata, catalogs, configs, or small lookup tables.
+- Preloading data required for critical endpoints.
+- Preparing cache serialization/deserialization or compiled templates.
+- Pre-fetching a curated set of records.
 
-### Chọn dữ liệu cần warm
+### Choosing what data to warm
 
-Không nên quét toàn bộ database để làm nóng cache nếu phần lớn dữ liệu ít được dùng. Chọn dữ liệu theo:
+Do not scan the entire database to warm a cache if most data is rarely accessed. Select data by:
 
-1. Tần suất truy cập và mức độ quan trọng.
-2. Chi phí cache miss và thời gian truy vấn nguồn.
-3. Kích thước dữ liệu và memory budget.
-4. Tốc độ thay đổi/TTL và yêu cầu freshness.
-5. Phạm vi tenant/region/locale cần phục vụ.
-6. Khả năng nạp lại mà không ảnh hưởng nguồn dữ liệu.
+1. Access frequency and criticality.
+2. Cache-miss cost and origin query latency.
+3. Data size and memory budget.
+4. Change rate/TTL and freshness requirements.
+5. Tenant/region/locale scope served.
+6. Ability to reload without impacting the origin store.
 
-Ví dụ, một checkout service có thể warm cấu hình thuế theo region, danh mục phương thức vận chuyển và metadata của payment method. Không nhất thiết warm toàn bộ lịch sử đơn hàng của mọi khách hàng.
+For example, a checkout service can warm regional tax rules, shipping method catalogs, and payment method metadata. It does not need to pre-warm every customer's entire order history.
 
-### Local cache và shared cache
+### Local cache vs. shared cache
 
-| Loại cache | Ví dụ | Cách warm | Điểm cần lưu ý |
-| --- | --- | --- | --- |
-| Local/in-process | Caffeine, in-memory map, application cache | Mỗi Pod tự nạp key cần thiết | Pod mới có cache lạnh; scale-out làm tăng số lần đọc nguồn |
-| Distributed/shared | Redis, Memcached hoặc managed cache | Nạp dữ liệu vào cache dùng chung hoặc xác minh key đã tồn tại | Cần kiểm soát cache key/version, TTL và tải ghi |
-| CDN/edge cache | Static asset, response cache | Preload URL hoặc để edge tự cache theo traffic | Purge/invalidation và cache key cần đúng theo version |
-| Runtime cache | JIT, class metadata, template/regex | Chạy code path đại diện hoặc compile trước | Warm-up không thay thế load test và có thể khác khi runtime thay đổi |
+| Cache type | Examples | How to warm | Key considerations |
+|---|---|---|---|
+| Local/in-process | Caffeine, in-memory maps, app caches | Each Pod loads needed keys locally | New Pods start cold; scale-out multiplies origin reads |
+| Distributed/shared | Redis, Memcached, or managed caches | Populate shared cache or verify keys exist | Manage cache keys/versions, TTLs, and write load |
+| CDN/edge cache | Static assets, response caches | Preload URLs or let traffic warm edges | Purge/invalidation and versioned cache keys |
+| Runtime cache | JIT, class metadata, templates/regex | Exercise representative paths or precompile | Warm-up does not replace load testing; varies across runtimes |
 
-Một cache Redis dùng chung có thể đã nóng, nhưng local cache trong Pod mới vẫn lạnh. Cần biết request path đọc cache nào và warm ở đúng lớp.
+A shared Redis cache may already be warm while local caches inside new Pods start cold. Know which cache layers each request path reads and warm at the right layer.
 
-## 7. Tránh cache stampede khi nhiều instance khởi động
+## 7. Preventing cache stampedes on multi-instance startup
 
-Cache stampede xảy ra khi nhiều request cùng lúc phát hiện key chưa có hoặc hết hạn rồi đồng loạt tải dữ liệu từ nguồn. Một đợt rollout hoặc scale-out có thể tạo tình huống tương tự: nhiều Pod mới cùng warm một tập key, làm database hoặc API nguồn quá tải.
+A cache stampede occurs when many concurrent requests notice a missing or expired key and simultaneously query the origin. Rollouts or scale-outs create the same hazard: many new Pods warm the same key set at once, overloading the database or origin API.
 
-Biện pháp giảm rủi ro:
+Mitigations:
 
-- Giới hạn số worker warm-up trên mỗi Pod và trên toàn cluster.
-- Chia key thành batch, thêm jitter vào thời điểm warm.
-- Dùng single-flight/request coalescing để một key chỉ có một lần tải đồng thời trong phạm vi phù hợp.
-- Dùng distributed lock khi thực sự cần phối hợp giữa nhiều instance; đặt lease và xử lý lock owner chết.
-- Dùng stale-while-revalidate cho dữ liệu có thể phục vụ bản cũ trong thời gian ngắn.
-- Đặt TTL có jitter để tránh nhiều key hết hạn cùng lúc.
-- Giới hạn concurrency và rate khi đọc từ database/API nguồn.
-- Theo dõi cache miss, load rate, source query và thời gian warm.
+- Cap warm-up workers per Pod and cluster-wide.
+- Batch keys and add jitter to warm-up timing.
+- Use single-flight/request coalescing so a key loads only once concurrently within scope.
+- Use distributed locks only when cross-instance coordination is genuinely required; set leases and handle dead lock owners.
+- Use stale-while-revalidate for data tolerant of brief staleness.
+- Jitter TTLs so keys do not expire simultaneously.
+- Rate-limit and concurrency-limit origin reads.
+- Monitor cache misses, load rates, origin queries, and warm-up duration.
 
-Không dùng distributed lock như giải pháp mặc định cho mọi cache miss. Lock sai có thể tạo điểm nghẽn hoặc khiến key bị khóa lâu. Với nhiều ứng dụng, single-flight trong mỗi process cộng với rate limit nguồn đã đủ; trường hợp cần phối hợp toàn cluster mới cân nhắc cơ chế phân tán.
+Do not use distributed locks as a blanket default for every cache miss. Badly designed locks create bottlenecks or leave keys stuck locked. For many apps, in-process single-flight plus origin rate limiting suffices; reach for distributed coordination only when cluster-wide deduplication is essential.
 
-## 8. Dữ liệu cache phải đúng version và freshness
+## 8. Cache data must match versions and freshness
 
-Cache warm-up có thể nạp dữ liệu cũ, dữ liệu sai tenant hoặc dữ liệu không tương thích với release mới. Vì vậy cần quản lý key, schema và invalidation rõ ràng.
+Warm-up can load stale data, wrong-tenant data, or payloads incompatible with a new release. Manage keys, schemas, and invalidation explicitly.
 
-Các nguyên tắc:
+Principles:
 
-- Bao gồm namespace/version phù hợp trong cache key khi format hoặc semantics thay đổi.
-- Không dùng chung key giữa tenant nếu dữ liệu cần cách ly.
-- Giữ TTL và invalidation phù hợp với mức độ thay đổi dữ liệu.
-- Không warm dữ liệu nhạy cảm vào cache không được bảo vệ.
-- Đảm bảo release cũ và mới không ghi đè cache của nhau bằng format khác.
-- Xác định fallback khi cache miss, cache unavailable hoặc warm-up thất bại.
-- Tránh coi cache là nguồn dữ liệu chính nếu dữ liệu gốc nằm ở database.
+- Include appropriate namespaces/versions in cache keys when formats or semantics change.
+- Never share keys across tenants if isolation is required.
+- Align TTLs and invalidation with data mutation rates.
+- Never warm sensitive data into unprotected caches.
+- Ensure old and new releases do not overwrite each other's cache entries with incompatible formats.
+- Define fallbacks when cache misses, caches become unavailable, or warm-up fails.
+- Avoid treating caches as the primary source of truth when canonical data lives in a database.
 
-Ví dụ key có version:
+Example versioned keys:
 
 ~~~text
 checkout:v3:shipping-rules:region-01
 checkout:v3:payment-methods:tenant-42
 ~~~
 
-Khi thay đổi cấu trúc dữ liệu cache, có thể nạp key namespace mới rồi chuyển dần reader. Không xóa key cũ trước khi phiên bản cũ ngừng sử dụng nếu chúng vẫn cần để phục vụ rollback.
+When changing cache structures, populate the new key namespace and gradually switch readers. Never delete old keys while older versions still rely on them for rollback.
 
-### Warm cache có thể làm tăng dữ liệu cũ
+### Cache warming can amplify stale data
 
-Nếu warm-up đọc từ replica bất đồng bộ, dữ liệu có thể bị lag. Nếu dữ liệu cần nhất quán ngay sau ghi, hãy đọc từ nguồn có consistency phù hợp hoặc không đưa dữ liệu đó vào cache trước khi đủ điều kiện. Với dữ liệu cấu hình, cần ghi nhận version hoặc timestamp để biết cache đã nạp bản nào.
+If warm-up reads from an asynchronous replica, data may lag. If read-after-write consistency is required, read from an appropriately consistent source or omit that data from pre-warming until eligible. For configuration data, track versions or timestamps so you know which snapshot the cache loaded.
 
-## 9. Warm-up các thành phần khởi tạo khác
+## 9. Warming up other initialization components
 
-Ngoài pool và cache, nhiều thành phần có chi phí khởi tạo đáng kể. Cần xác định thành phần nào ảnh hưởng trực tiếp tới request và thành phần nào có thể nạp sau.
+Beyond pools and caches, many components carry significant startup costs. Identify which directly affect requests and which can defer.
 
-| Thành phần | Ví dụ warm-up | Điều kiện readiness gợi ý |
-| --- | --- | --- |
-| Runtime/JIT | Chạy một số code path đại diện, nạp class/module | Runtime không còn lỗi khởi tạo quan trọng; không nhất thiết chờ mọi JIT optimization |
-| ORM/metadata | Nạp entity mapping, kiểm tra schema compatibility | Metadata hợp lệ và query quan trọng có thể chạy |
-| Template/serialization | Compile template, chuẩn bị serializer | Format bắt buộc đã sẵn sàng |
-| TLS/certificate | Nạp trust store, tạo client và kiểm tra handshake | Credential hợp lệ, dependency thiết yếu có thể kết nối |
-| DNS/service discovery | Resolve hostname, lấy endpoint | Có endpoint cần thiết; xử lý lại khi DNS thay đổi |
-| Feature flag/config | Tải snapshot cấu hình và kiểm tra schema | Có config hợp lệ hoặc fallback đã định nghĩa |
-| Model/ML artifact | Tải model, kiểm tra checksum, allocate memory | Model bắt buộc đã sẵn sàng và có thể inference smoke test |
-| Scheduler/worker | Đăng ký handler, kiểm tra queue subscription | Worker sẵn sàng nhưng chưa chạy job trùng ngoài ý muốn |
-| Search/index client | Khởi tạo client và kiểm tra index/version | Dependency và index cần thiết có thể truy cập |
+| Component | Warm-up example | Suggested readiness condition |
+|---|---|---|
+| Runtime/JIT | Run representative code paths, load classes/modules | No critical init failures remain; no need to wait for full JIT optimization |
+| ORM/metadata | Load entity mappings, verify schema compatibility | Metadata valid and critical queries runnable |
+| Templates/serialization | Compile templates, initialize serializers | Mandatory formats ready |
+| TLS/certificates | Load trust stores, build clients, verify handshakes | Valid credentials, critical dependencies reachable |
+| DNS/service discovery | Resolve hostnames, fetch endpoints | Required endpoints present; refresh on DNS changes |
+| Feature flags/config | Fetch config snapshot and validate schema | Valid config or defined fallback present |
+| Models/ML artifacts | Load model, verify checksum, allocate memory | Mandatory models loaded and inference smoke check passes |
+| Schedulers/workers | Register handlers, verify queue subscriptions | Worker ready without prematurely running duplicate jobs |
+| Search/index clients | Init client and check index/version | Dependency and needed indexes reachable |
 
-Không chạy toàn bộ warm-up trong constructor nếu điều đó làm process khó khởi động, khó timeout hoặc không thể kiểm soát concurrency. Tổ chức initialization thành các bước có trạng thái, timeout và metric riêng.
+Do not stuff all warm-up inside constructors if it blocks startup, prevents timeouts, or hides concurrency limits. Structure initialization into discrete steps with states, timeouts, and metrics.
 
-## 10. Readiness chỉ chuyển Ready khi nào?
+## 10. When should readiness flip to Ready?
 
-Readiness nên phản ánh khả năng phục vụ request theo hợp đồng của service. Cần phân loại:
+Readiness must reflect the service's ability to fulfill its contract. Classify items:
 
-- **Critical initialization:** nếu chưa xong, request không thể được xử lý đúng; Pod phải NotReady.
-- **Optional warm-up:** có thể tiếp tục sau khi nhận traffic; request vẫn hoạt động với cache miss hoặc fallback an toàn.
-- **Background optimization:** cải thiện hiệu năng nhưng không phải điều kiện phục vụ.
+- **Critical initialization:** until finished, requests cannot be processed correctly; Pod must stay NotReady.
+- **Optional warm-up:** can continue after accepting traffic; requests succeed via cache misses or safe fallbacks.
+- **Background optimization:** improves performance but is not required to serve.
 
-Ví dụ:
+Examples:
 
-| Thành phần | Phân loại | Chính sách |
-| --- | --- | --- |
-| Config và secret bắt buộc | Critical | Không Ready nếu thiếu hoặc không hợp lệ |
-| Connection tới database chính | Critical với API cần DB | Không Ready nếu không thể phục vụ nghiệp vụ |
-| Minimum pool connections | Critical hoặc một phần critical | Chờ pool đạt mức tối thiểu; không cần mở maximum pool |
-| Cache cấu hình thuế | Critical nếu không có fallback đúng | Chỉ Ready khi cache/config hợp lệ hoặc fallback được xác minh |
-| Cache recommendation | Optional nếu có thể bỏ qua | Ready với fallback; warm tiếp ở background |
-| Cache lịch sử người dùng | Optional/on-demand | Không quét trước toàn bộ dữ liệu |
-| JIT cho endpoint hiếm | Optimization | Không giữ Pod NotReady vô hạn |
-| Telemetry exporter tùy chọn | Thường optional | Không để lỗi exporter làm ngừng nghiệp vụ, trừ yêu cầu cụ thể |
+| Component | Classification | Policy |
+|---|---|---|
+| Mandatory configs and secrets | Critical | Stay NotReady if missing or invalid |
+| Primary database connection | Critical for DB-backed APIs | Stay NotReady if business requests cannot run |
+| Minimum pool connections | Critical or partially critical | Wait for minimum pool; do not wait for max pool |
+| Tax rules cache | Critical without valid fallback | Ready only once valid or verified fallback active |
+| Recommendations cache | Optional if skippable | Ready with fallback; warm in background |
+| User history cache | Optional/on-demand | Do not pre-scan all data |
+| JIT for rare endpoints | Optimization | Do not hold Pod NotReady indefinitely |
+| Optional telemetry exporter | Usually optional | Do not block business traffic on exporter failure unless mandated |
 
-Đặt timeout cho từng bước và cho tổng warm-up. Nếu một bước critical thất bại, ứng dụng cần báo lý do rõ ràng, giữ NotReady và cho phép retry có backoff hoặc để orchestrator restart theo chính sách. Nếu bước optional thất bại, ghi metric/log và tiếp tục với fallback đã định nghĩa.
+Set timeouts per step and for total warm-up. If a critical step fails, report a clear reason, remain NotReady, and retry with backoff or let the orchestrator restart per policy. If an optional step fails, log/record metrics and proceed with the defined fallback.
 
-## 11. Ví dụ probe và lifecycle trong Kubernetes
+## 11. Kubernetes probes and lifecycle example
 
-Manifest dưới đây minh họa một Deployment có startup, readiness và liveness probe riêng. Ứng dụng tự quản lý trạng thái warm-up và trả kết quả tương ứng ở các endpoint.
+The manifest below illustrates a Deployment with separate startup, readiness, and liveness probes. The app manages internal warm-up state and responds accordingly on each endpoint.
 
 ~~~yaml
 apiVersion: apps/v1
@@ -357,21 +357,21 @@ spec:
                 port: http
 ~~~
 
-Ý nghĩa của ví dụ:
+Meaning of the example:
 
-- /startupz trả thành công khi giai đoạn khởi động nền tảng đã qua mức cần thiết để tiếp tục kiểm tra.
-- /readyz chỉ trả thành công khi các thành phần critical đã warm và instance có thể nhận traffic.
-- /livez kiểm tra process còn hoạt động; không nên phụ thuộc vào mọi dịch vụ bên ngoài.
-- /drain yêu cầu ứng dụng ngừng nhận request mới và xử lý các request đang chạy theo chính sách shutdown.
-- minReadySeconds giúp Deployment chờ Pod duy trì trạng thái Ready trong một khoảng trước khi coi tiến trình rollout ổn định.
+- `/startupz` succeeds once base startup crosses the point needed for subsequent checks.
+- `/readyz` succeeds only once critical components are warmed and the instance can take traffic.
+- `/livez` verifies the process is alive; it should not depend on all external services.
+- `/drain` instructs the app to stop accepting new requests and handle running requests per shutdown policy.
+- `minReadySeconds` lets the Deployment wait for Pods to stay Ready for an interval before considering rollout progress stable.
 
-Các endpoint trên là hợp đồng do ứng dụng triển khai, không phải endpoint Kubernetes tự tạo. startupProbe cho phép ứng dụng có thời gian khởi động dài hơn mà không bị liveness/readiness kiểm tra quá sớm. terminationGracePeriodSeconds cần đủ cho drain và đóng kết nối; preStop phải hoàn tất trong grace period. Cấu hình thật cần điều chỉnh theo thời gian warm-up, timeout, số lần retry và loại workload.
+These endpoints are application-implemented contracts, not built-in Kubernetes endpoints. `startupProbe` gives slow-starting apps longer startup time without premature liveness/readiness checks. `terminationGracePeriodSeconds` must cover draining and connection closure; `preStop` must finish inside the grace period. Tune real settings by warm-up times, timeouts, retries, and workload type.
 
-Không đưa một query nặng vào readiness probe vì kubelet gọi probe lặp lại. Readiness endpoint nên đọc trạng thái nội bộ đã được cập nhật bởi warm-up coordinator, không thực hiện lại toàn bộ warm-up ở mỗi lần probe.
+Never run heavy queries inside a readiness probe because kubelet polls probes repeatedly. Readiness endpoints should read internal state updated by a warm-up coordinator rather than re-running warm-up on every probe.
 
-## 12. Mẫu logic warm-up trong ứng dụng
+## 12. Application warm-up logic pattern
 
-Một warm-up coordinator có thể theo dõi các bước bắt buộc, timeout và kết quả. Pseudocode:
+A warm-up coordinator can track mandatory steps, timeouts, and outcomes. Pseudocode:
 
 ~~~text
 state = STARTING
@@ -398,7 +398,7 @@ else:
 background_warm_optional_cache()
 ~~~
 
-Readiness handler chỉ đọc state:
+Readiness handler simply reads state:
 
 ~~~text
 GET /readyz
@@ -408,218 +408,218 @@ GET /readyz
       return 503 with reason
 ~~~
 
-Trong triển khai thực tế, cần tránh race condition khi nhiều goroutine/thread cập nhật trạng thái; dùng synchronization phù hợp. Lý do readiness thất bại nên có mã phân loại, nhưng không trả secret, connection string hoặc dữ liệu nhạy cảm cho caller.
+In real code, prevent race conditions when multiple goroutines/threads update state using proper synchronization. Readiness failure reasons should carry category codes without leaking secrets, connection strings, or sensitive data to callers.
 
-### Timeout và retry
+### Timeouts and retries
 
-Mỗi bước warm-up nên có:
+Every warm-up step needs:
 
-- Timeout riêng và deadline tổng.
-- Số lần retry hoặc chính sách retry có giới hạn.
-- Exponential backoff và jitter cho dependency tạm thời.
-- Metric số lần thử, thời gian và kết quả.
-- Hành vi khi hết deadline: fail startup, giữ NotReady hay chuyển sang degraded theo policy.
+- Individual timeout and overall deadline.
+- Retry count or bounded retry policy.
+- Exponential backoff and jitter for transient dependencies.
+- Metrics for attempts, duration, and outcome.
+- Expiration behavior: fail startup, hold NotReady, or transition to degraded per policy.
 
-Không retry vô hạn với credential sai hoặc schema không tương thích. Những lỗi cấu hình cố định nên được phát hiện sớm và hiển thị rõ để release bị dừng.
+Never retry indefinitely on bad credentials or incompatible schemas. Permanent config errors must surface immediately so bad releases halt early.
 
-## 13. Giới hạn concurrency và tốc độ warm-up
+## 13. Limiting warm-up concurrency and rate
 
-Khi rollout nhiều Pod, warm-up có thể tạo tải lớn lên database, Redis hoặc API phụ thuộc. Cần giới hạn cả concurrency trong mỗi Pod và tổng số Pod đang warm.
+When rolling out many Pods, warm-up can place heavy load on databases, Redis, or upstream APIs. Bound concurrency both inside each Pod and across the total number of warming Pods.
 
-Các biện pháp:
+Measures:
 
-- Dùng maxSurge để giới hạn số Pod mới xuất hiện cùng lúc trong Rolling Update.
-- Giới hạn số connection được mở đồng thời khi pool warm.
-- Chia cache keys thành batch nhỏ và đặt rate limit.
-- Thêm jitter để tránh các Pod chạy warm-up cùng thời điểm.
-- Dùng semaphore hoặc worker pool giới hạn số tác vụ warm-up.
-- Đặt quota hoặc rate limit ở dependency nếu cần bảo vệ hệ thống.
-- Theo dõi DB connections, cache ops, CPU, I/O và warm-up duration.
-- Không scale consumer/worker warm-up vượt capacity của nguồn dữ liệu.
+- Use `maxSurge` to cap how many new Pods start at once in Rolling Updates.
+- Cap concurrent connection openings during pool warming.
+- Batch cache keys and rate-limit loads.
+- Add jitter so Pods do not execute warm-up simultaneously.
+- Use semaphores or worker pools to bound warm-up tasks.
+- Apply quotas or rate limits at dependencies if needed to protect systems.
+- Monitor DB connections, cache ops, CPU, I/O, and warm-up duration.
+- Do not scale warm-up workers past origin store capacity.
 
-### Tính connection budget khi rollout
+### Calculating connection budgets during rollout
 
-Giả sử một Deployment có 12 replica, maximum pool 20 connection mỗi Pod, maxSurge bằng 2. Trong thời gian rollout có thể có 14 Pod của workload này cùng tồn tại. Connection budget tiềm năng của riêng service là:
+Suppose a Deployment has 12 replicas, max pool 20 connections per Pod, and `maxSurge` of 2. During rollout, up to 14 Pods of this workload can coexist. Potential connection budget for this service alone is:
 
 $$
 14 \times 20 = 280\ \text{connections}
 $$
 
-Nếu pool chỉ mở minimum idle 5 khi startup, số connection ban đầu có thể thấp hơn, nhưng request burst vẫn có thể làm pool tăng dần tới maximum. Cần cộng thêm connection từ các service khác, migration, monitoring và admin trước khi quyết định pool size.
+If pools open only 5 minimum idle connections at startup, initial usage is lower, yet traffic bursts can still drive pools up to max. Add connections from other services, migrations, monitoring, and admin tools before finalizing pool sizes.
 
-### Warm-up không nên cạnh tranh với traffic production
+### Warm-up must not starve production traffic
 
-Nếu warm-up query chạy đồng thời với request thật và chiếm hết connection, nó có thể làm chính service bị chậm trước khi hoàn tất warm-up. Dùng pool/priority riêng hoặc giới hạn tài nguyên warm-up khi phù hợp. Với workload nặng, có thể chuẩn bị dữ liệu ở một job riêng hoặc dùng snapshot/precomputed data trước khi mở Pod mới.
+If warm-up queries run concurrently with live requests and exhaust connections, they can degrade the service before warm-up even finishes. Use separate pools/priorities or cap warm-up resources where appropriate. For heavy workloads, prebuild data in a dedicated job or use snapshots/precomputed data before opening new Pods.
 
-## 14. Warm-up trong Rolling Update, Blue-Green và Canary
+## 14. Warm-up in Rolling Update, Blue-Green, and Canary
 
-Warm-up là một phần của release readiness, không phải một deployment strategy riêng. Cách phối hợp phụ thuộc cách phiên bản mới nhận traffic.
+Warm-up is part of release readiness, not a separate deployment strategy. Coordination depends on how the new version receives traffic.
 
-| Chiến lược | Cách warm-up | Điểm cần kiểm soát |
-| --- | --- | --- |
-| Recreate | Khởi tạo pool/cache cho phiên bản mới trước khi mở endpoint phục vụ | Có thể có downtime trong lúc phiên bản cũ đã dừng; warm-up phải nhanh và có giới hạn |
-| Rolling Update | Pod mới warm trước khi Ready; chỉ sau đó mới thay endpoint cũ | maxSurge, maxUnavailable, connection budget và schema tương thích |
-| Blue-Green | Warm toàn bộ Green trong khi Blue tiếp tục phục vụ; chỉ cutover khi Green đạt gate | Green có thể tạo tải database/cache đáng kể dù chưa nhận user traffic |
-| Canary | Warm candidate trước khi gửi phần traffic nhỏ đầu tiên | Không để request đầu tiên của Canary trở thành warm-up không kiểm soát; so sánh metric sau warm-up với stable |
+| Strategy | How to warm up | Controls needed |
+|---|---|---|
+| Recreate | Initialize pools/caches for new version before opening endpoints | Downtime possible while old version stopped; warm-up must be fast and bounded |
+| Rolling Update | New Pods warm before Ready; only then replace old endpoints | `maxSurge`, `maxUnavailable`, connection budgets, and schema compatibility |
+| Blue-Green | Warm all of Green while Blue still serves; cut over only after Green passes gates | Green can generate substantial DB/cache load even before receiving user traffic |
+| Canary | Warm candidate before sending initial small traffic slice | Avoid turning Canary's first user requests into uncontrolled warm-up; compare post-warm metrics with stable |
 
 ### Rolling Update
 
-Với Rolling Update, readiness probe là hàng rào quan trọng. Pod mới chỉ được đưa vào endpoint Service sau khi warm-up critical hoàn tất. Nếu Pod Ready quá sớm, request đầu có thể gây cache miss hoặc tạo pool đồng loạt. Nếu warm-up quá lâu, rollout kéo dài và Pod cũ phải tiếp tục gánh tải; cần tính capacity và rollout deadline.
+With Rolling Update, readiness probes act as a key gate. New Pods enter Service endpoints only after critical warm-up finishes. If Pods go Ready too early, first requests hit cache misses or trigger sudden pool growth. If warm-up takes too long, rollouts drag out and old Pods bear load longer; budget capacity and rollout deadlines accordingly.
 
 ### Blue-Green
 
-Green có thể được warm bằng synthetic request hoặc danh sách key đại diện trước khi cutover. Nếu Green dùng chung Redis/database với Blue, warm-up vẫn tiêu thụ tài nguyên và có thể thay đổi cache state dùng chung. Cần tách cache namespace hoặc xác nhận format tương thích.
+Green can be warmed with synthetic requests or curated key lists prior to cutover. If Green shares Redis/databases with Blue, warm-up still consumes resources and can alter shared cache state. Separate cache namespaces or confirm format compatibility.
 
 ### Canary
 
-Warm candidate trước khi tăng traffic giúp metric Canary phản ánh hành vi steady-state tốt hơn. Tuy nhiên, không được bỏ qua cold-start behavior hoàn toàn: scale-out production sẽ tiếp tục tạo Pod lạnh. Nên đo riêng warm-up duration và latency trong giai đoạn đầu của mỗi Pod, đồng thời giữ readiness gating.
+Warming candidate before raising traffic makes Canary metrics better reflect steady-state behavior. However, do not ignore cold-start behavior entirely: production scale-outs will keep creating cold Pods. Measure warm-up duration and early-Pod latency separately while keeping readiness gating intact.
 
-## 15. Warm-up khi autoscaling và scale-to-zero
+## 15. Warm-up during autoscaling and scale-to-zero
 
-Autoscaling thường tạo Pod mới khi tải tăng. Nếu mỗi Pod mất 30 giây để khởi tạo pool/cache, hệ thống có thể thiếu capacity trong khoảng đó dù HPA/KEDA đã tăng replica.
+Autoscaling spins up new Pods when load rises. If each Pod needs 30 seconds to warm pools/caches, the system lacks effective capacity during that window even after HPA/KEDA adds replicas.
 
-Các cách giảm tác động:
+Mitigations:
 
-- Giữ minimum replica phù hợp với mức tải nền nếu cold start quá dài.
-- Đặt readiness để Pod mới chưa nhận traffic trước khi warm-up xong.
-- Dùng pre-scaling dựa trên lịch hoặc tín hiệu sớm nếu workload có chu kỳ.
-- Tối ưu initialization và giảm dữ liệu cần warm.
-- Dùng shared cache hoặc snapshot/precomputed data khi phù hợp.
-- Đặt scale-up rate và max replicas theo capacity dependency.
-- Đo thời gian từ lúc tạo Pod tới lúc Ready và tới lúc đạt steady-state latency.
+- Maintain minimum replicas sized for baseline load if cold starts are long.
+- Gate readiness so new Pods do not take traffic before warm-up completes.
+- Use schedule-based or leading-indicator pre-scaling for cyclical workloads.
+- Optimize initialization and shrink data needed for warm-up.
+- Use shared caches or precomputed snapshots where applicable.
+- Cap scale-up rates and max replicas to match dependency capacity.
+- Measure Pod-creation-to-Ready time and time to reach steady-state latency.
 
-Với scale-to-zero, cold start là một phần của thiết kế. Cần quyết định người dùng có chấp nhận latency khởi động hay không; nếu không, duy trì một số replica tối thiểu hoặc dùng cơ chế activation/prewarming. Readiness chỉ ngăn traffic tới Pod chưa sẵn sàng, không làm cold start biến mất.
+With scale-to-zero, cold starts are inherent to the design. Decide whether users tolerate startup latency; if not, retain minimum replicas or use activation/prewarming mechanisms. Readiness prevents traffic from hitting unready Pods, but it does not eliminate cold start latency.
 
-## 16. Graceful shutdown và connection draining
+## 16. Graceful shutdown and connection draining
 
-Warm-up chuẩn bị instance mới; shutdown đúng cách bảo vệ instance cũ khi rollout hoặc scale-down. Khi Pod bị terminate, cần ngừng nhận request mới, hoàn tất request đang chạy và đóng pool/client có trật tự.
+Warm-up prepares new instances; proper shutdown protects old instances during rollouts or scale-downs. When a Pod terminates, stop accepting new requests, finish in-flight work, and close pools/clients cleanly.
 
-Trình tự thường dùng:
+Typical sequence:
 
-1. Nhận tín hiệu drain/termination.
-2. Chuyển readiness sang NotReady để endpoint controller/load balancer ngừng gửi request mới.
-3. Dừng nhận công việc mới từ queue hoặc scheduler.
-4. Chờ request/transaction đang xử lý hoàn tất trong giới hạn.
-5. Ack hoặc requeue message theo semantics an toàn; không ack trước khi công việc thực sự hoàn tất.
-6. Đóng connection pool, HTTP client và worker.
-7. Kết thúc process trước khi hết termination grace period.
+1. Receive drain/termination signal.
+2. Flip readiness to NotReady so endpoint controllers/load balancers stop sending new requests.
+3. Stop taking new work from queues or schedulers.
+4. Wait for active requests/transactions to complete within bounds.
+5. ACK or requeue messages under safe semantics; never ACK before work truly commits.
+6. Close connection pools, HTTP clients, and workers.
+7. Exit the process before the termination grace period expires.
 
-Readiness removal và load balancer propagation có thể không tức thời. Cần xử lý request đến muộn, keep-alive connection, HTTP/2 stream và kết nối dài. Với worker, graceful shutdown cần phối hợp visibility timeout, lease, heartbeat và idempotency để tránh xử lý trùng.
+Readiness removal and load balancer propagation are rarely instantaneous. Handle late-arriving requests, keep-alive connections, HTTP/2 streams, and long-lived connections. For workers, graceful shutdown must coordinate visibility timeouts, leases, heartbeats, and idempotency to avoid duplicate execution.
 
-Không đóng pool ngay khi nhận SIGTERM nếu còn request/transaction đang dùng connection. Ngược lại, không chờ vô hạn vì Pod có thể bị SIGKILL khi hết grace period.
+Never close pools immediately upon SIGTERM while requests/transactions remain active. Conversely, never wait forever, as the Pod will be SIGKILLed when the grace period expires.
 
-## 17. Quan sát trạng thái warm-up
+## 17. Observing warm-up state
 
-Warm-up cần metric riêng để biết Pod chậm do bước nào và có đang gây áp lực lên dependency không.
+Warm-up needs dedicated metrics to show which step slows Pods down or pressures dependencies.
 
-| Nhóm | Metric/log gợi ý | Câu hỏi |
-| --- | --- | --- |
-| Startup | Thời gian process start tới startup complete | Runtime có khởi động ổn định không? |
-| Readiness | Thời gian từ container start tới Ready; số lần readiness fail | Warm-up có chặn traffic đúng lúc không? |
-| Connection pool | Active, idle, pending acquire, acquire latency, connection creation/error | Pool đã đủ connection và có bị exhaustion không? |
-| Database | Connection count, query latency, lock wait, CPU/IO | Warm-up có làm database quá tải không? |
-| Cache | Warm key count, hit/miss, warm duration, source load rate | Cache quan trọng đã được nạp chưa? |
-| Dependency client | DNS/TLS/connect error, connection reuse, request latency | Client đã sẵn sàng và có credential đúng không? |
-| Initialization | Step duration, retry count, failure reason | Bước nào kéo dài hoặc thất bại? |
-| Traffic | Request count/latency/error theo Pod age hoặc release | Request đầu tiên sau Ready có bị chậm không? |
-| Shutdown | Drain duration, in-flight request, active connection lúc terminate | Pod cũ có đóng sạch không? |
+| Category | Suggested metrics/logs | Question |
+|---|---|---|
+| Startup | Process start to startup complete duration | Does the runtime boot reliably? |
+| Readiness | Container start to Ready time; readiness failures | Does warm-up gate traffic at the right time? |
+| Connection pool | Active, idle, pending acquires, acquire latency, creation/errors | Does the pool hold enough connections without exhaustion? |
+| Database | Connection count, query latency, lock waits, CPU/IO | Is warm-up overloading the database? |
+| Cache | Warmed key count, hit/miss, warm duration, origin load rate | Are critical caches populated? |
+| Dependency client | DNS/TLS/connect errors, connection reuse, request latency | Are clients ready with valid credentials? |
+| Initialization | Step durations, retry counts, failure reasons | Which step drags out or fails? |
+| Traffic | Request count/latency/errors by Pod age or release | Are initial post-Ready requests slow? |
+| Shutdown | Drain duration, in-flight requests, active connections at exit | Do old Pods shut down cleanly? |
 
-Gắn release ID, Pod identity và warm-up phase vào telemetry. Tránh dùng user ID, cache key hoặc message ID làm metric label vì cardinality có thể tăng không giới hạn. Dùng trace/log có kiểm soát để điều tra từng trường hợp.
+Attach release ID, Pod identity, and warm-up phase to telemetry. Avoid using user IDs, cache keys, or message IDs as metric labels due to unbounded cardinality. Use controlled traces/logs for individual debugging.
 
-### Dashboard nên có
+### Essential dashboard panels
 
-- Số Pod theo Starting, Warming, Ready, Degraded và Draining.
-- Phân bố thời gian startup-to-ready theo release.
-- Connection pool active/idle/pending và acquire p95/p99.
-- Cache warm progress, hit ratio và source read rate.
-- Latency/error rate của Pod mới so với Pod đã warm.
-- Database connection count và tải trong rollout.
-- Số lần warm-up thất bại hoặc vượt timeout.
-- Thời gian drain và số request còn in-flight khi Pod terminate.
+- Pods by state: Starting, Warming, Ready, Degraded, and Draining.
+- Startup-to-ready time distribution by release.
+- Connection pool active/idle/pending and acquire p95/p99.
+- Cache warm progress, hit ratio, and origin read rate.
+- Latency/error rate of newly Ready Pods vs. warmed Pods.
+- Database connection counts and rollout load.
+- Warm-up failures or timeout counts.
+- Drain duration and remaining in-flight requests at Pod termination.
 
-Không chỉ nhìn trạng thái Ready. Một Pod có thể Ready nhưng cache hit ratio thấp hoặc connection acquire latency cao; cần theo dõi steady-state và cold-start behavior.
+Do not look solely at Ready status. A Pod can be Ready yet suffer low cache hit ratios or high connection acquire latency; track both cold-start and steady-state behavior.
 
-## 18. Các lỗi thường gặp và cách xử lý
+## 18. Common failures and remediation
 
-| Hiện tượng | Nguyên nhân có thể | Hướng xử lý |
-| --- | --- | --- |
-| Pod Ready rất nhanh nhưng request đầu chậm | Readiness chỉ kiểm tra process/port | Đưa điều kiện critical warm-up vào readiness state |
-| Pod NotReady quá lâu | Warm-up quét dữ liệu quá lớn hoặc dependency tùy chọn bị lỗi | Chia critical/optional, giới hạn batch và đặt timeout |
-| Database connection tăng đột biến sau deploy | Mọi Pod mở maximum pool đồng thời | Giới hạn maxSurge, minimum idle, connection creation concurrency và tổng budget |
-| Cache miss tăng mạnh khi rollout | Local cache của Pod mới lạnh | Warm key quan trọng, giới hạn rate và giữ fallback |
-| Database quá tải trong warm-up | Warm query scan lớn hoặc nhiều Pod nạp cùng dữ liệu | Giảm batch/concurrency, stagger warm-up hoặc dùng precomputed snapshot |
-| Readiness flapping | Probe thực hiện query phụ thuộc không ổn định hoặc timeout quá ngắn | Readiness đọc trạng thái nội bộ, dùng timeout/hysteresis phù hợp |
-| Liveness restart hàng loạt | Liveness phụ thuộc database/API bên ngoài | Tách liveness khỏi dependency health |
-| Cache mới ghi đè format cũ | Hai release dùng chung key không version | Namespace key theo schema/release và giữ compatibility window |
-| Pod bị terminate khi còn request | Grace period ngắn hoặc drain không đúng | Readiness false, dừng nhận mới, chờ in-flight và đóng pool có deadline |
-| Warm-up thành công nhưng lỗi khi nhận tải lớn | Chỉ warm một request nhỏ, không test concurrency/capacity | Load test và tăng traffic theo chặng |
+| Symptom | Possible cause | Remediation |
+|---|---|---|
+| Pod goes Ready quickly yet first requests are slow | Readiness only checks process/port | Gate readiness on critical warm-up steps |
+| Pod stays NotReady too long | Warm-up scans too much data or optional dependency failed | Split critical/optional, bound batches, set timeouts |
+| DB connections spike after deploy | Every Pod opens max pool at once | Limit `maxSurge`, minimum idle, creation concurrency, and total budget |
+| Cache misses spike on rollout | New Pods have cold local caches | Warm hot keys, rate-limit loads, keep fallbacks |
+| DB overloaded during warm-up | Heavy warm queries or many Pods loading same data | Shrink batches/concurrency, stagger warm-up, or use precomputed snapshots |
+| Readiness flapping | Probe queries flaky dependency or timeout too tight | Readiness reads internal state; tune timeouts/hysteresis |
+| Liveness restarts Pods en masse | Liveness depends on external DB/API | Decouple liveness from dependency health |
+| New cache overwrites old format | Two releases share unversioned keys | Namespace keys by schema/release and keep compatibility window |
+| Pod terminates mid-request | Short grace period or broken drain | Flip readiness false, stop new admission, drain in-flight, close pool with deadline |
+| Warm-up passes yet fails under real load | Warmed only one tiny request without testing concurrency | Load-test and ramp traffic in stages |
 
-## 19. Thực hành: warm-up Checkout API trước khi mở traffic
+## 19. Lab exercise: warming up Checkout API before opening traffic
 
-**Bối cảnh:** checkout-api v2 được triển khai bằng Rolling Update trên Kubernetes. Service dùng PostgreSQL, Redis và một pricing service nội bộ. Pod mới cần khởi tạo connection pool, nạp cache quy tắc vận chuyển và xác minh pricing client trước khi nhận request.
+**Context:** `checkout-api` v2 deploys via Rolling Update on Kubernetes. The service uses PostgreSQL, Redis, and an internal pricing service. New Pods must initialize connection pools, warm shipping-rule caches, and verify the pricing client before accepting requests.
 
-### Phần A — Xác định điều kiện sẵn sàng
+### Part A — Define readiness criteria
 
-1. Liệt kê dependency critical và optional.
-2. Xác định pool minimum idle, maximum size và tổng connection budget khi tính cả maxSurge.
-3. Chọn cache key cần warm, TTL, version namespace và nguồn dữ liệu.
-4. Đặt timeout cho từng bước và tổng warm-up.
-5. Định nghĩa endpoint startup, readiness, liveness và drain.
+1. List critical vs. optional dependencies.
+2. Determine pool minimum idle, maximum size, and total connection budget including `maxSurge`.
+3. Select cache keys to warm, TTLs, version namespaces, and data sources.
+4. Set per-step and total warm-up timeouts.
+5. Define startup, readiness, liveness, and drain endpoints.
 
-### Phần B — Triển khai warm-up
+### Part B — Implement warm-up
 
-1. Khi process start, đọc config/secret và khởi tạo client dùng chung.
-2. Tạo minimum idle database connections và kiểm tra bằng thao tác read-only.
-3. Khởi tạo Redis/pricing client, xác minh DNS/TLS/auth.
-4. Warm batch nhỏ các quy tắc vận chuyển thường dùng với rate limit.
-5. Chạy smoke check không tạo đơn, payment hoặc event.
-6. Chuyển readiness sang Ready khi mọi bước critical đạt.
+1. At process start, load configs/secrets and initialize shared clients.
+2. Open minimum idle DB connections and verify with read-only operations.
+3. Initialize Redis/pricing clients and verify DNS/TLS/auth.
+4. Warm small batches of frequent shipping rules with rate limiting.
+5. Run smoke checks without creating orders, payments, or events.
+6. Switch readiness to Ready once all critical steps pass.
 
-### Phần C — Rollout và quan sát
+### Part C — Rollout and observe
 
-1. Bắt đầu Rolling Update với maxSurge phù hợp capacity.
-2. Xác minh Pod mới ở trạng thái Warming không nhận production traffic.
-3. Theo dõi thời gian startup-to-ready, connection count, cache hit/miss và database load.
-4. Sau khi Ready, so sánh request latency của Pod mới với Pod đã warm.
-5. Chỉ tiếp tục rollout khi SLO và dependency load đạt ngưỡng.
+1. Start Rolling Update with capacity-appropriate `maxSurge`.
+2. Confirm new Pods in Warming state receive zero production traffic.
+3. Monitor startup-to-ready time, connection counts, cache hit/miss, and DB load.
+4. Once Ready, compare request latency of new Pods against already-warmed Pods.
+5. Continue rollout only while SLOs and dependency loads stay within thresholds.
 
-### Phần D — Thử lỗi và shutdown
+### Part D — Failure testing and shutdown
 
-1. Trong môi trường thử nghiệm, làm pricing service chậm hoặc Redis không sẵn sàng.
-2. Xác minh readiness xử lý theo policy: giữ NotReady nếu dependency critical, hoặc Degraded nếu fallback hợp lệ.
-3. Khởi tạo một Pod mới để quan sát retry/backoff và timeout.
-4. Terminate một Pod đang có request, xác minh drain và connection pool shutdown.
-5. Đối chiếu không có request bị mất, transaction dở dang hoặc message được ack sai thời điểm.
+1. In staging, slow down the pricing service or make Redis unavailable.
+2. Verify readiness follows policy: stay NotReady if critical, or Degraded if valid fallback exists.
+3. Launch a new Pod to observe retry/backoff and timeouts.
+4. Terminate a Pod serving requests; verify draining and connection pool shutdown.
+5. Reconcile that zero requests were dropped, no transactions hung, and no messages were ACKed prematurely.
 
-### Phiếu ghi kết quả
+### Results log
 
-| Hạng mục | Bằng chứng cần lưu |
-| --- | --- |
-| Initialization plan | Danh sách critical/optional, thứ tự và timeout |
-| Connection pool | Min idle, max size, tổng connection budget, acquire latency |
-| Cache | Key scope/version, số key warm, duration, hit ratio và source load |
-| Dependency | DNS/TLS/auth check, health và fallback |
-| Readiness | Thời điểm Ready, lý do NotReady và số lần probe fail |
-| Rollout | maxSurge/maxUnavailable, số Pod Warming/Ready và release ID |
-| Production impact | p95/p99, error rate, DB/cache load trước và sau warm-up |
-| Failure test | Dependency lỗi, timeout, retry và degraded behavior |
-| Shutdown | Drain duration, in-flight request và pool close result |
+| Item | Evidence to capture |
+|---|---|
+| Initialization plan | Critical/optional list, ordering, and timeouts |
+| Connection pool | Min idle, max size, total connection budget, acquire latency |
+| Cache | Key scope/version, warmed key count, duration, hit ratio, origin load |
+| Dependencies | DNS/TLS/auth checks, health, and fallback |
+| Readiness | Time to Ready, NotReady reasons, probe failures |
+| Rollout | `maxSurge`/`maxUnavailable`, Warming/Ready Pod counts, release ID |
+| Production impact | p95/p99, error rate, DB/cache load before and after warm-up |
+| Failure test | Dependency faults, timeouts, retries, degraded behavior |
+| Shutdown | Drain duration, in-flight requests, pool close outcome |
 
-## 20. Tiêu chí hoàn thành bài thực hành
+## 20. Lab completion criteria
 
-Người học hoàn thành bài khi có thể:
+Learners complete the lesson when they can:
 
-1. Giải thích vì sao instance mới cần warm-up trước khi nhận traffic.
-2. Phân biệt startup, readiness và liveness; chọn đúng điều kiện cho từng probe.
-3. Thiết kế thứ tự khởi tạo config, client, connection pool, cache và smoke check.
-4. Ước lượng connection budget theo replica, maxSurge và maximum pool size.
-5. Làm nóng connection pool mà không tạo connection storm hoặc query nặng.
-6. Chọn cache key quan trọng, warm theo batch và tránh cache stampede.
-7. Phân biệt local cache, distributed cache, CDN và runtime cache.
-8. Phân loại thành phần critical/optional và định nghĩa timeout/fallback.
-9. Phối hợp warm-up với Recreate, Rolling Update, Blue-Green, Canary và autoscaling.
-10. Thiết kế graceful shutdown, drain request và đóng connection an toàn.
-11. Theo dõi startup-to-ready, pool, cache, dependency và latency theo release.
-12. Thực hành phát hiện và xử lý warm-up thất bại trước khi mở traffic.
+1. Explain why new instances need warm-up before receiving traffic.
+2. Distinguish startup, readiness, and liveness probes and choose proper checks for each.
+3. Design initialization ordering across configs, clients, connection pools, caches, and smoke checks.
+4. Estimate connection budgets across replicas, `maxSurge`, and maximum pool sizes.
+5. Warm connection pools without triggering connection storms or heavy queries.
+6. Select hot cache keys, warm in batches, and prevent cache stampedes.
+7. Distinguish local caches, distributed caches, CDNs, and runtime caches.
+8. Classify critical vs. optional components and define timeouts/fallbacks.
+9. Coordinate warm-up across Recreate, Rolling Update, Blue-Green, Canary, and autoscaling.
+10. Design graceful shutdown, request draining, and safe connection closure.
+11. Track startup-to-ready, pools, caches, dependencies, and latency by release.
+12. Practice detecting and handling warm-up failures before opening traffic.
 
-Warm-up có hiệu quả khi ứng dụng chỉ nhận traffic sau khi các điều kiện cần thiết đã đạt, nhưng quá trình chuẩn bị vẫn được giới hạn để không làm quá tải dependency. Readiness, connection pool, cache và initialization cần được thiết kế cùng nhau; graceful shutdown hoàn thiện vòng đời bằng cách cho instance cũ rời traffic an toàn khi phiên bản mới đã sẵn sàng.
+Warm-up succeeds when applications receive traffic only after mandatory conditions pass, while preparation itself stays bounded so dependencies are never overloaded. Readiness, connection pools, caches, and initialization must be designed together; graceful shutdown completes the lifecycle by letting old instances leave traffic safely once the new version is ready.

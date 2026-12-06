@@ -1,47 +1,47 @@
-# Raft, bầu leader và điều kiện đạt quorum
+# Raft, Leader Election, and Quorum Conditions
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-KRaft dùng giao thức Raft để nhiều controller của Kafka thống nhất metadata của cluster mà không cần ZooKeeper. Để hiểu khả năng chịu lỗi của KRaft, cần nắm cách Raft bầu leader, sao chép log, xác định entry đã commit và vì sao một nhóm node phải có đa số thành viên liên lạc được.
+KRaft uses the Raft protocol so multiple Kafka controllers agree on cluster metadata without needing ZooKeeper. To understand KRaft's fault tolerance, you need to understand how Raft elects a leader, replicates the log, determines committed entries, and why a group of nodes must maintain a reachable majority of members.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vai trò của leader, follower, term, log replication và commit index trong Raft.
-- Tính số phiếu cần thiết để một controller quorum đạt majority và số node có thể mất mà vẫn tiếp tục hoạt động.
-- Mô tả quá trình bầu leader khi controller hiện tại gặp sự cố hoặc mạng bị phân vùng.
-- Phân biệt controller quorum của KRaft với leader/ISR của partition dữ liệu.
-- Đọc trạng thái metadata quorum và nhận diện các dấu hiệu mất quorum.
-- Lựa chọn số lượng, vị trí và cấu hình controller phù hợp với yêu cầu chịu lỗi.
+- Explain the roles of leader, follower, term, log replication, and commit index in Raft.
+- Calculate the number of votes required for a controller quorum to achieve majority and how many nodes can be lost while continuing operation.
+- Describe the leader election process when the current controller fails or the network partitions.
+- Distinguish KRaft's controller quorum from data partition leaders/ISR.
+- Read metadata quorum status and recognize signs of lost quorum.
+- Choose controller count, placement, and configuration aligned with fault tolerance requirements.
 
-## 1. Vì sao KRaft cần consensus?
+## 1. Why Does KRaft Need Consensus?
 
-Một Kafka cluster có nhiều broker và nhiều partition. Các broker phải cùng hiểu một trạng thái metadata nhất quán, chẳng hạn:
+A Kafka cluster has many brokers and many partitions. Brokers must share a consistent view of metadata state, such as:
 
-- Broker nào đang tham gia cluster và broker nào đã rời cluster.
-- Topic nào tồn tại, topic có bao nhiêu partition và replica được phân bổ ở đâu.
-- Broker nào đang là leader của từng partition.
-- Cấu hình topic, ACL và các thông tin quản trị liên quan.
-- Thay đổi nào đã được chấp nhận và thứ tự các thay đổi đó.
+- Which brokers are participating in the cluster and which have left.
+- Which topics exist, how many partitions each topic has, and where replicas are placed.
+- Which broker is currently the leader of each partition.
+- Topic configurations, ACLs, and related administrative settings.
+- Which changes have been accepted and the order of those changes.
 
-Nếu mỗi broker tự quyết định metadata theo cách riêng, các node có thể nhìn thấy những trạng thái mâu thuẫn. Ví dụ, hai broker cùng tin mình là controller đang hoạt động hoặc một số broker áp dụng thay đổi topic trong khi các broker khác chưa biết thay đổi đó.
+If each broker decided metadata independently, nodes could observe conflicting states. For example, two brokers might both believe they are the active controller, or some brokers might apply a topic change while others do not know about it yet.
 
-KRaft giải quyết bài toán này bằng một nhóm controller duy trì **metadata log**. Nhóm controller sử dụng Raft để thống nhất thứ tự các thay đổi metadata. Tại một thời điểm, một controller là leader của metadata quorum; các controller còn lại theo dõi và sao chép log.
+KRaft solves this problem with a group of controllers maintaining a **metadata log**. The controller group uses Raft to agree on the order of metadata changes. At any point in time, one controller is the leader of the metadata quorum; the remaining controllers follow and replicate the log.
 
-KRaft là viết tắt của Kafka Raft. Cơ chế này thay thế vai trò điều phối metadata trước đây do ZooKeeper đảm nhiệm. Raft là thuật toán consensus chịu lỗi crash và lỗi mạng; nó không phải giao thức chịu được node cố ý gửi dữ liệu giả mạo theo mô hình Byzantine.
+KRaft stands for Kafka Raft. This mechanism replaces the metadata coordination role previously handled by ZooKeeper. Raft is a consensus algorithm tolerant of crash and network failures; it is not designed to tolerate Byzantine nodes intentionally sending forged data.
 
-## 2. Các thành phần và thuật ngữ của Raft
+## 2. Raft Components and Terminology
 
-### 2.1. Leader và follower
+### 2.1. Leader and Follower
 
-Một Raft group có một leader được bầu và các follower. Leader điều phối việc thêm entry vào log; follower nhận bản sao log và phản hồi tiến độ replication.
+A Raft group has one elected leader and followers. The leader coordinates appending entries to the log; followers receive log copies and report replication progress.
 
-Trong KRaft:
+In KRaft:
 
-- **Active controller** là leader của metadata quorum. Nó xử lý các thay đổi metadata và điều phối trạng thái cluster.
-- **Standby controllers** là follower của metadata quorum. Chúng sao chép metadata log và có thể trở thành active controller khi leader hiện tại không còn hoạt động.
-- **Broker** phục vụ producer/consumer và lưu các partition dữ liệu. Một tiến trình Kafka có thể chạy vai trò broker, controller hoặc kết hợp cả hai tùy cấu hình triển khai.
+- **Active controller** is the leader of the metadata quorum. It processes metadata changes and coordinates cluster state.
+- **Standby controllers** are followers of the metadata quorum. They replicate the metadata log and can become active controller when the current leader is no longer active.
+- **Brokers** serve producers/consumers and store data partitions. A Kafka process can run as broker, controller, or combined depending on deployment configuration.
 
-Ví dụ một quorum có ba controller:
+Example of a three-controller quorum:
 
 ```text
               KRaft metadata quorum
@@ -54,227 +54,227 @@ Ví dụ một quorum có ba controller:
              +------ commit after majority -------+
 ```
 
-Chỉ có một leader hợp lệ cho một term của quorum. Khi leader không còn liên lạc được với đa số, nó không thể tiếp tục commit metadata entry mới. Một leader mới cần được bầu theo term mới.
+There is only one valid leader per quorum term. When the leader can no longer communicate with a majority, it cannot continue committing new metadata entries. A new leader must be elected in a new term.
 
-### 2.2. Term và election
+### 2.2. Term and Election
 
-**Term** là số thế hệ bầu chọn tăng dần. Mỗi lần một cuộc bầu chọn mới bắt đầu, term được tăng lên. Term giúp các node nhận ra thông tin leader cũ đã lỗi thời.
+**Term** is a monotonically increasing election generation number. Each time a new election starts, the term increments. Terms help nodes recognize information from an outdated leader.
 
-Một node có thể ở các trạng thái:
+A node can be in one of these states:
 
-- **Follower:** nhận heartbeat và log replication từ leader.
-- **Candidate:** bắt đầu election, tăng term và xin phiếu từ các node khác.
-- **Leader:** đã nhận đủ phiếu majority và điều phối log replication trong term hiện tại.
+- **Follower:** receives heartbeats and log replication from the leader.
+- **Candidate:** starts an election, increments the term, and requests votes from other nodes.
+- **Leader:** has received a majority of votes and coordinates log replication in the current term.
 
-Nếu follower không nhận được heartbeat trong khoảng thời gian election timeout, nó có thể chuyển sang candidate và khởi động bầu chọn. Timeout không có nghĩa node chắc chắn đã chết; mạng chậm hoặc JVM pause cũng có thể khiến heartbeat đến trễ.
+If a follower does not receive a heartbeat within the election timeout, it can transition to candidate and start an election. A timeout does not necessarily mean the node is dead; a slow network or JVM pause can also delay heartbeats.
 
-### 2.3. Log, commit index và state machine
+### 2.3. Log, Commit Index, and State Machine
 
-Raft duy trì một log có thứ tự. Leader nhận entry mới, append vào log của mình rồi gửi entry đến follower. Khi entry đã được sao chép đủ điều kiện theo quorum, nó được xem là committed. Các node áp dụng entry đã commit vào state machine theo đúng thứ tự log.
+Raft maintains an ordered log. The leader receives new entries, appends them to its log, and sends entries to followers. When an entry has been replicated sufficiently according to quorum rules, it is considered committed. Nodes apply committed entries to their state machines in exact log order.
 
-Ba khái niệm cần phân biệt:
+Three concepts to distinguish:
 
-- **Appended:** entry đã được ghi vào log của một node, nhưng có thể chưa được quorum xác nhận.
-- **Replicated:** entry đã được sao chép đến một hoặc nhiều follower.
-- **Committed:** entry đã thỏa điều kiện commit của Raft; các node có thể áp dụng entry vào trạng thái metadata đã thống nhất.
+- **Appended:** an entry has been written to a node's log, but may not yet be confirmed by the quorum.
+- **Replicated:** an entry has been copied to one or more followers.
+- **Committed:** an entry has satisfied Raft's commit condition; nodes can apply the entry to agreed metadata state.
 
-Một entry chỉ xuất hiện trên leader chưa đủ để coi là bền vững theo quorum. Nếu leader lỗi trước khi entry được commit, leader mới có thể không giữ entry đó. Vì vậy, ứng dụng quản trị không nên đồng nhất việc gửi request thành công ở một điểm mạng với việc thay đổi metadata đã được commit.
+An entry appearing only on the leader is not yet durable according to the quorum. If the leader fails before the entry commits, the new leader might not retain that entry. Therefore, administrative applications should not equate sending a request over the network successfully with a metadata change being committed.
 
-Trong Raft chuẩn, commit index biểu thị vị trí cao nhất trong log đã được xác nhận commit. Raft còn có quy tắc an toàn liên quan đến term: leader không chỉ dựa vào việc một entry cũ được sao chép đến đa số để commit entry đó trực tiếp; commit entry thuộc term hiện tại theo điều kiện quorum sẽ giúp bảo đảm các entry trước đó được giữ đúng quy tắc. Kafka triển khai Raft cho metadata quorum với các chi tiết riêng của giao thức và phiên bản.
+In standard Raft, the commit index indicates the highest log position confirmed as committed. Raft also has a safety rule regarding terms: a leader does not rely solely on an old-term entry being replicated to a majority to commit it directly; committing an entry from the current term under quorum rules ensures prior entries are safely preserved. Kafka implements Raft for the metadata quorum with protocol and version-specific details.
 
-## 3. Quá trình bầu leader
+## 3. Leader Election Process
 
-### 3.1. Election khi leader không còn phản hồi
+### 3.1. Election When the Leader Stops Responding
 
-Một cuộc bầu chọn đơn giản diễn ra theo trình tự:
+A basic election proceeds in sequence:
 
-1. Follower không nhận heartbeat trong khoảng timeout và nghi ngờ leader không còn hoạt động.
-2. Follower chuyển thành candidate, tăng term và bỏ phiếu cho chính mình.
-3. Candidate gửi yêu cầu vote đến các thành viên khác.
-4. Thành viên nhận vote request kiểm tra term và mức độ cập nhật của log candidate.
-5. Nếu candidate nhận được phiếu từ đa số thành viên, nó trở thành leader của term đó.
-6. Leader mới gửi heartbeat để các follower biết leader hiện tại và tiếp tục replication.
+1. A follower misses heartbeats within the timeout and suspects the leader is no longer active.
+2. The follower transitions to candidate, increments the term, and votes for itself.
+3. The candidate sends vote requests to other members.
+4. Members receiving the vote request inspect the candidate's term and log freshness.
+5. If the candidate receives votes from a majority of members, it becomes leader for that term.
+6. The new leader sends heartbeats so followers recognize the current leader and continue replication.
 
-Điều kiện log freshness rất quan trọng. Một candidate có log quá cũ không được phép thắng chỉ vì gửi yêu cầu vote trước. Các node chỉ bỏ phiếu theo quy tắc Raft, trong đó term và trạng thái log được so sánh để bảo vệ các entry đã commit.
+The log freshness check is critical. A candidate with an outdated log must not win simply by sending vote requests first. Nodes vote strictly according to Raft rules, comparing terms and log state to protect committed entries.
 
-### 3.2. Vì sao không có hai leader hợp lệ cùng term?
+### 3.2. Why Can't Two Valid Leaders Exist in the Same Term?
 
-Một node chỉ bỏ phiếu tối đa cho một candidate trong một term theo quy tắc bầu chọn. Hai candidate khác nhau không thể đồng thời nhận được majority trong cùng một tập thành viên nếu hai majority phải giao nhau.
+A node votes for at most one candidate in a given term under election rules. Two different candidates cannot simultaneously win a majority in the same member set if any two majorities must overlap.
 
-Ví dụ quorum có 3 voter, majority là 2:
+Example with a 3-voter quorum, majority is 2:
 
 ```text
-Nhóm phiếu có thể thắng:
-  Candidate A: Controller 1 + Controller 2 = 2 phiếu
-  Candidate B: Controller 2 + Controller 3 = 2 phiếu
+Possible winning vote groups:
+  Candidate A: Controller 1 + Controller 2 = 2 votes
+  Candidate B: Controller 2 + Controller 3 = 2 votes
 
-Hai nhóm cùng chứa Controller 2.
-Controller 2 không thể bỏ phiếu cho cả A và B trong cùng term.
+Both groups contain Controller 2.
+Controller 2 cannot vote for both A and B in the same term.
 ```
 
-Với một quorum ổn định, hai majority bất kỳ luôn giao nhau. Kết hợp với quy tắc một phiếu mỗi term và kiểm tra log freshness, Raft ngăn hai leader hợp lệ cùng commit các nhánh log mâu thuẫn.
+With a stable quorum, any two majorities always intersect. Combined with the one-vote-per-term rule and log freshness checks, Raft prevents two valid leaders from committing conflicting log branches.
 
-### 3.3. Split brain và network partition
+### 3.3. Split Brain and Network Partitions
 
-Network partition xảy ra khi một nhóm node không thể liên lạc với nhóm còn lại. Ví dụ ba controller bị chia thành nhóm hai node và nhóm một node.
+A network partition occurs when one group of nodes cannot communicate with the rest. For example, three controllers are split into a two-node group and a one-node group.
 
-- Nhóm hai node có thể đạt majority, bầu leader và tiếp tục commit metadata nếu các điều kiện khác đáp ứng.
-- Nhóm một node không có majority, nên không thể bầu leader hợp lệ hoặc commit metadata mới.
-- Nếu leader cũ nằm ở nhóm thiểu số, nó mất khả năng commit. Khi nhận biết term mới, nó phải theo leader mới.
+- The two-node group can achieve majority, elect a leader, and continue committing metadata if other conditions are met.
+- The one-node group lacks majority, so it cannot elect a valid leader or commit new metadata.
+- If the old leader lies on the minority side, it loses the ability to commit. Upon learning of the new term, it must follow the new leader.
 
-Đây là cách Raft tránh split brain ở tầng consensus. Nhóm thiểu số có thể vẫn đang chạy process và có thể giữ một phần dữ liệu local, nhưng nó không có quyền quyết định metadata mới cho toàn cluster.
+This is how Raft prevents split brain at the consensus layer. The minority side may still have running processes and hold some local data, but it has no authority to decide new metadata for the cluster.
 
-## 4. Điều kiện đạt quorum
+## 4. Quorum Conditions
 
-### 4.1. Majority là gì?
+### 4.1. What Is Majority?
 
-Một quorum Raft thông thường cần **đa số nghiêm ngặt** của tổng số voter:
+A standard Raft quorum requires a **strict majority** of the total voters:
 
 \[
 Q = \left\lfloor \frac{N}{2} \right\rfloor + 1
 \]
 
-Trong đó:
+Where:
 
-- `N` là tổng số voter được cấu hình trong quorum.
-- `Q` là số voter tối thiểu phải tham gia để đạt majority.
+- `N` is the total number of voters configured in the quorum.
+- `Q` is the minimum number of voters that must participate to achieve majority.
 
-Không phải chỉ cần một nửa. Với bốn voter, ba phiếu mới là majority; hai phiếu chỉ bằng một nửa và không đủ.
+Half is not enough. With four voters, three votes form a majority; two votes are only half and are insufficient.
 
-### 4.2. Số node lỗi có thể chịu được
+### 4.2. How Many Failed Nodes Can Be Tolerated?
 
-Nếu quorum có `N` voter và cần `Q` voter để hoạt động, số voter có thể mất tối đa mà vẫn còn majority là:
+If a quorum has `N` voters and needs `Q` voters to operate, the maximum number of voters that can be lost while retaining majority is:
 
 \[
 f = N - Q = \left\lfloor \frac{N-1}{2} \right\rfloor
 \]
 
-Bảng ví dụ:
+Example table:
 
-| Số voter (N) | Majority (Q) | Số voter có thể mất (f) | Khả năng còn quorum |
+| Voters (N) | Majority (Q) | Tolerable voter failures (f) | Quorum resilience |
 |---:|---:|---:|---|
-| 1 | 1 | 0 | Mất node duy nhất là mất quorum |
-| 2 | 2 | 0 | Cả hai phải hoạt động |
-| 3 | 2 | 1 | Có thể mất một voter |
-| 4 | 3 | 1 | Có thể mất một voter |
-| 5 | 3 | 2 | Có thể mất hai voter |
-| 6 | 4 | 2 | Có thể mất hai voter |
-| 7 | 4 | 3 | Có thể mất ba voter |
+| 1 | 1 | 0 | Losing the single node loses quorum |
+| 2 | 2 | 0 | Both must remain active |
+| 3 | 2 | 1 | Can lose one voter |
+| 4 | 3 | 1 | Can lose one voter |
+| 5 | 3 | 2 | Can lose two voters |
+| 6 | 4 | 2 | Can lose two voters |
+| 7 | 4 | 3 | Can lose three voters |
 
-Vì vậy, các quorum có số voter lẻ thường được chọn. Bốn voter không tăng khả năng chịu lỗi so với ba voter, nhưng lại cần ba phiếu thay vì hai. Tương tự, sáu voter không chịu được nhiều lỗi hơn năm voter.
+Hence, quorums with an odd number of voters are typically chosen. Four voters provide no more fault tolerance than three voters, yet require three votes instead of two. Similarly, six voters tolerate no more failures than five voters.
 
-### 4.3. Ví dụ quorum ba controller
+### 4.3. Example of a Three-Controller Quorum
 
-Với ba controller voter, quorum cần hai node:
+With three controller voters, the quorum requires two nodes:
 
 ```text
-Trạng thái bình thường:
+Normal state:
   C1 leader + C2 follower + C3 follower
-  3/3 node liên lạc được -> đạt quorum
+  3/3 nodes reachable -> quorum satisfied
 
-Một controller lỗi:
+One controller fails:
   C1 leader + C2 follower + C3 down
-  2/3 node liên lạc được -> vẫn đạt quorum
+  2/3 nodes reachable -> quorum still satisfied
 
-Hai controller lỗi:
-  C1 down + C2 down + C3 còn lại
-  1/3 node liên lạc được -> mất quorum
+Two controllers fail:
+  C1 down + C2 down + C3 remaining
+  1/3 nodes reachable -> quorum lost
 ```
 
-Khi leader C1 lỗi nhưng C2 và C3 còn liên lạc, một trong hai có thể được bầu làm leader mới. Trong khoảng thời gian election, các thao tác cần commit metadata có thể bị chậm hoặc thất bại tạm thời. Sau khi leader mới ổn định, quorum có thể tiếp tục.
+When leader C1 fails while C2 and C3 can still communicate, one of them can be elected as the new leader. During the election, operations needing metadata commits may be delayed or temporarily fail. Once the new leader stabilizes, the quorum can proceed.
 
-### 4.4. Quorum cần cả số lượng và khả năng liên lạc
+### 4.4. Quorum Requires Both Count and Reachability
 
-Có đủ process đang chạy chưa chắc đã đạt quorum. Các voter phải liên lạc được với nhau qua controller listener và có thể trao đổi vote/replication request.
+Having enough running processes does not guarantee quorum. Voters must be able to reach each other via the controller listener and exchange vote/replication requests.
 
-Ví dụ, cả ba controller đều đang chạy nhưng firewall chặn kết nối giữa C1 với C2 và C3, trong khi C2 và C3 liên lạc được. Nhóm C2+C3 có majority nên có thể tiếp tục; C1 ở phía thiểu số không thể commit. Nếu cả ba node đều bị cô lập hoàn toàn, cluster không có majority giao tiếp được.
+For example, all three controllers are running, but a firewall blocks traffic between C1 and C2/C3 while C2 and C3 can still communicate. Group C2+C3 has a majority and can continue; C1 is in the minority and cannot commit. If all three nodes are completely isolated from each other, the cluster has no communicating majority.
 
-Các yếu tố có thể làm quorum không đạt:
+Factors that can prevent quorum from being met:
 
-- Controller process bị dừng hoặc crash.
-- Mạng giữa controller bị lỗi, mất route hoặc firewall chặn.
-- DNS/hostname của controller listener không phân giải đúng.
-- Controller quá tải CPU, disk hoặc GC khiến heartbeat và replication bị trễ.
-- Disk metadata log lỗi hoặc không còn đủ dung lượng.
-- Cấu hình voter, node ID hoặc listener không nhất quán.
+- Controller processes stopped or crashed.
+- Network failure between controllers, missing routes, or firewall blocks.
+- DNS/hostname of controller listeners failing to resolve properly.
+- Controller CPU, disk, or GC overload delaying heartbeats and replication.
+- Metadata log disk errors or out-of-space conditions.
+- Inconsistent voter, node ID, or listener configurations.
 
-## 5. KRaft controller quorum và partition replication là hai cơ chế khác nhau
+## 5. KRaft Controller Quorum and Partition Replication Are Two Different Mechanisms
 
-Đây là điểm quan trọng nhất khi đọc trạng thái Kafka. Cả hai cơ chế đều có leader và follower, nhưng quản lý hai loại dữ liệu khác nhau và dùng điều kiện quyết định khác nhau.
+This is the most important point when reading Kafka status. Both mechanisms have leaders and followers, yet they manage different data types and use different decision rules.
 
-| Khía cạnh | KRaft controller quorum | Partition replication |
+| Aspect | KRaft controller quorum | Partition replication |
 |---|---|---|
-| Mục đích | Thống nhất metadata của cluster | Sao chép record dữ liệu của topic partition |
-| Log | Metadata log của controller quorum | Log dữ liệu riêng của từng partition |
-| Leader | Active controller của quorum | Leader replica của một partition |
-| Follower | Standby controller | Follower replica trong các broker |
-| Cơ chế điều phối | Raft consensus và majority voter | Kafka partition replication, ISR và leader election |
-| Điều kiện commit/xác nhận | Majority voter của metadata quorum | Theo ISR, `acks`, `min.insync.replicas` và cấu hình producer/broker |
-| Phạm vi | Metadata cluster | Một partition cụ thể |
+| Purpose | Agree on cluster metadata | Replicate data records of a topic partition |
+| Log | Metadata log of the controller quorum | Data log specific to each partition |
+| Leader | Active controller of the quorum | Leader replica of a partition |
+| Follower | Standby controller | Follower replicas on brokers |
+| Coordination mechanism | Raft consensus and voter majority | Kafka partition replication, ISR, and leader election |
+| Commit/ack condition | Majority of metadata quorum voters | Per ISR, `acks`, `min.insync.replicas`, and producer/broker configs |
+| Scope | Cluster metadata | A specific partition |
 
-Controller quorum Raft không sao chép payload của mọi topic vào metadata log. Record nghiệp vụ vẫn được lưu trên partition replica ở broker. Tương tự, ISR của một partition không phải là voter của controller quorum.
+The Raft controller quorum does not copy payloads of all topics into the metadata log. Business records remain stored in partition replicas on brokers. Likewise, a partition's ISR is not the voter set of the controller quorum.
 
-### 5.1. Leader của metadata quorum
+### 5.1. Leader of the Metadata Quorum
 
-Active controller là leader của Raft quorum. Khi một broker đăng ký, topic được tạo hoặc partition assignment thay đổi, controller xử lý metadata change và ghi vào metadata log. Thay đổi chỉ được áp dụng như metadata đã commit khi thỏa điều kiện consensus của quorum.
+The active controller is the leader of the Raft quorum. When a broker registers, a topic is created, or partition assignments change, the controller processes the metadata change and writes to the metadata log. The change is applied as committed metadata only when quorum consensus is reached.
 
-Nếu controller quorum mất majority, cluster không thể commit metadata change mới. Các thao tác quản trị và những quyết định control plane cần controller có thể bị gián đoạn. Một số luồng dữ liệu hiện hữu vẫn có thể tiếp tục nếu partition leader và replica liên quan vẫn hoạt động; tuy nhiên, việc bầu lại partition leader hoặc áp dụng thay đổi cluster có thể bị ảnh hưởng do control plane không có quorum.
+If the controller quorum loses majority, the cluster cannot commit new metadata changes. Administrative operations and control plane decisions requiring the controller may be disrupted. Some existing data flows may continue if relevant partition leaders and replicas remain active; however, re-electing partition leaders or applying cluster changes can be affected because the control plane lacks quorum.
 
-### 5.2. Leader của partition dữ liệu
+### 5.2. Leader of a Data Partition
 
-Mỗi partition có một leader replica và có thể có follower replica. Producer gửi record đến leader. Follower fetch dữ liệu từ leader và Kafka theo dõi tập replica đồng bộ gọi là ISR (in-sync replicas).
+Each partition has one leader replica and may have follower replicas. Producers send records to the leader. Followers fetch data from the leader, and Kafka tracks the set of synchronized replicas called the ISR (in-sync replicas).
 
-Khi partition leader lỗi, controller sử dụng trạng thái replica và chính sách leader election để chọn leader mới. Đây là quyết định về một partition, không phải cuộc bầu leader Raft của controller quorum.
+When a partition leader fails, the controller uses replica state and leader election policies to choose a new leader. This is a decision about one partition, not a Raft leader election of the controller quorum.
 
-Với producer `acks=all`, broker xác nhận ghi theo trạng thái ISR. `min.insync.replicas` đặt ngưỡng ISR tối thiểu để chấp nhận ghi. Ví dụ RF=3 và `min.insync.replicas=2` cho phép ghi khi có ít nhất hai replica trong ISR; nếu ISR giảm xuống dưới ngưỡng, ghi có thể bị từ chối. Điều này khác với quorum controller ba voter cần hai phiếu để commit metadata.
+For a producer with `acks=all`, the broker acknowledges writes based on ISR status. `min.insync.replicas` sets the minimum ISR threshold to accept writes. For example, RF=3 and `min.insync.replicas=2` allows writes when at least two replicas are in the ISR; if ISR drops below the threshold, writes can be rejected. This differs from a three-voter controller quorum needing two votes to commit metadata.
 
-### 5.3. Hai lớp có thể ảnh hưởng lẫn nhau nhưng không thể thay thế nhau
+### 5.3. The Two Layers Can Affect Each Other But Cannot Replace Each Other
 
-Một cluster có thể có metadata quorum khỏe nhưng một partition mất toàn bộ replica đủ điều kiện, khiến partition đó offline. Ngược lại, các partition có thể vẫn có leader và replica hoạt động trong lúc controller quorum gặp sự cố; các luồng dữ liệu hiện hữu có thể tiếp tục trong giới hạn trạng thái đã có, nhưng cluster mất khả năng thực hiện nhiều thay đổi control plane.
+A cluster can have a healthy metadata quorum while a partition loses all eligible replicas, leaving that partition offline. Conversely, partitions may still have active leaders and replicas while the controller quorum is experiencing issues; existing data flows may continue within existing state limits, but the cluster loses the ability to perform many control plane changes.
 
-Do đó, khi thấy lỗi “quorum”, hãy xác định đó là:
+Therefore, when seeing a "quorum" error, determine whether it refers to:
 
-- Metadata controller quorum không có majority.
-- ISR của một partition thấp hơn `min.insync.replicas`.
-- Partition không có replica đủ điều kiện để làm leader.
-- Một consumer group hoặc hệ thống khác đang dùng thuật ngữ quorum theo ngữ cảnh riêng.
+- The metadata controller quorum lacking majority.
+- A partition's ISR dropping below `min.insync.replicas`.
+- A partition having no eligible replica to serve as leader.
+- A consumer group or another system using the term quorum in its own context.
 
-Không xử lý mọi trường hợp bằng cách tăng replication factor hoặc thêm controller một cách tùy tiện.
+Do not handle every situation by arbitrarily increasing replication factor or adding controllers.
 
-## 6. Chọn số lượng và vị trí controller
+## 6. Choosing Controller Count and Placement
 
-### 6.1. Số lượng voter
+### 6.1. Voter Count
 
-Với production cần chịu lỗi, ba voter là cấu hình phổ biến để chịu được một controller failure; năm voter có thể chịu được hai controller failure nhưng tăng chi phí vận hành và yêu cầu majority lên ba.
+For fault-tolerant production, three voters are a common configuration to tolerate one controller failure; five voters can tolerate two controller failures at the cost of higher operational overhead and a majority requirement of three.
 
-Không phải cứ tăng số controller là cluster luôn khỏe hơn. Số voter cần được chọn theo số lỗi đồng thời cần chịu, latency giữa các failure domain và khả năng vận hành. Quorum phải duy trì majority trong các tình huống bảo trì, nâng cấp hoặc mất một vùng hạ tầng.
+Adding more controllers does not always make a cluster healthier. Voter count should be chosen based on simultaneous failures to tolerate, latency across failure domains, and operational capacity. The quorum must maintain majority during maintenance, upgrades, or loss of an infrastructure zone.
 
-### 6.2. Phân tán theo failure domain
+### 6.2. Distributing Across Failure Domains
 
-Ba controller đặt trên cùng một máy vật lý hoặc cùng một availability zone có thể cùng mất khi zone hoặc host gặp sự cố. Để tận dụng khả năng chịu lỗi của quorum, hãy phân tán voter trên các failure domain độc lập, ví dụ ba rack hoặc ba availability zone khi hạ tầng cho phép.
+Three controllers placed on the same physical machine or in the same availability zone can all be lost when that host or zone fails. To leverage quorum fault tolerance, distribute voters across independent failure domains, such as three racks or three availability zones where infrastructure allows.
 
-Đồng thời, cần đảm bảo:
+At the same time, ensure:
 
-- Controller listener có DNS, route và firewall ổn định giữa các voter.
-- CPU và RAM đủ để controller xử lý metadata và heartbeat đúng hạn.
-- Metadata log nằm trên storage bền vững, có dung lượng và I/O phù hợp.
-- Đồng hồ hệ thống được đồng bộ để log và điều tra sự cố dễ hơn, dù Raft không dùng timestamp wall-clock để xác định thứ tự log.
-- Quy trình nâng cấp không dừng quá nhiều voter cùng lúc làm mất majority.
+- Controller listeners have stable DNS, routing, and firewalls across voters.
+- Sufficient CPU and RAM so controllers process metadata and heartbeats on time.
+- The metadata log resides on durable storage with appropriate capacity and I/O.
+- System clocks are synchronized to ease logging and incident investigation, even though Raft does not rely on wall-clock timestamps to determine log order.
+- Upgrade procedures never take down too many voters simultaneously and break majority.
 
-### 6.3. Dedicated controller và combined broker/controller
+### 6.3. Dedicated Controller vs. Combined Broker/Controller
 
-Kafka có thể chạy node chỉ làm controller hoặc node kết hợp broker và controller, tùy cách triển khai và phiên bản.
+Kafka can run controller-only nodes or combined broker/controller nodes depending on deployment model and version.
 
-- **Dedicated controller** tách tải control plane khỏi tải producer/consumer và disk I/O của broker. Cách này thường phù hợp cluster production lớn hoặc yêu cầu cô lập tài nguyên.
-- **Combined broker/controller** tiết kiệm tài nguyên và đơn giản cho môi trường local, development hoặc cluster nhỏ. Tuy nhiên, broker quá tải có thể ảnh hưởng đến controller cùng process.
+- **Dedicated controller** isolates control plane load from producer/consumer load and broker disk I/O. This is typically suitable for large production clusters or where resource isolation is needed.
+- **Combined broker/controller** saves resources and is simpler for local, development, or small clusters. However, an overloaded broker can affect the controller running in the same process.
 
-Không nên lấy cấu hình combined của lab làm mặc định cho production có tải lớn. Quyết định cần dựa trên tài nguyên, topology, failure domain và hướng dẫn triển khai của phiên bản Kafka đang sử dụng.
+Do not take a lab combined configuration as the default for high-load production. Decisions must be based on resources, topology, failure domains, and the deployment guidelines for your Kafka version.
 
-## 7. Cấu hình và quan sát KRaft quorum
+## 7. Configuring and Observing a KRaft Quorum
 
-### 7.1. Nhận diện node controller
+### 7.1. Identifying Controller Nodes
 
-Trong KRaft, `process.roles` xác định vai trò của tiến trình. Ví dụ một node controller chuyên dụng có thể dùng:
+In KRaft, `process.roles` defines a process's role. For example, a dedicated controller node may use:
 
 ```properties
 process.roles=controller
@@ -283,19 +283,19 @@ controller.listener.names=CONTROLLER
 listeners=CONTROLLER://controller-1.example.internal:9093
 ```
 
-Các node broker có thể dùng `process.roles=broker`; node kết hợp có thể dùng `process.roles=broker,controller` nếu mô hình triển khai cho phép.
+Broker nodes can use `process.roles=broker`; combined nodes can use `process.roles=broker,controller` if the deployment model allows.
 
-Khai báo thành viên quorum phụ thuộc chế độ quorum và phiên bản Kafka. Với cấu hình static quorum ở các phiên bản dùng `controller.quorum.voters`, danh sách voter có dạng:
+Declaring quorum members depends on the quorum mode and Kafka version. With static quorum configurations on versions using `controller.quorum.voters`, the voter list looks like:
 
 ```properties
 controller.quorum.voters=1@controller-1.example.internal:9093,2@controller-2.example.internal:9093,3@controller-3.example.internal:9093
 ```
 
-Các phiên bản Kafka mới hỗ trợ dynamic controller quorum và dùng cơ chế bootstrap/cấu hình thành viên khác, chẳng hạn `controller.quorum.bootstrap.servers`. Không trộn cấu hình static và dynamic; hãy dùng đúng tài liệu cho phiên bản Kafka và quy trình format storage của cluster. `node.id` phải duy nhất trong cluster và listener controller phải có thể được các voter truy cập.
+Newer Kafka versions support dynamic controller quorums and use different bootstrap/membership mechanisms, such as `controller.quorum.bootstrap.servers`. Do not mix static and dynamic configurations; follow the exact documentation for your Kafka version and cluster storage formatting process. `node.id` must be unique within the cluster and controller listeners must be reachable by voters.
 
-### 7.2. Kiểm tra trạng thái quorum
+### 7.2. Checking Quorum Status
 
-Kafka cung cấp công cụ `kafka-metadata-quorum.sh` để quan sát metadata quorum. Ví dụ:
+Kafka provides `kafka-metadata-quorum.sh` to inspect the metadata quorum. For example:
 
 ```bash
 kafka-metadata-quorum.sh \
@@ -303,14 +303,14 @@ kafka-metadata-quorum.sh \
   describe --status
 ```
 
-Lệnh này có thể hiển thị các thông tin như:
+This command can display information such as:
 
-- `LeaderId`: node đang làm leader của metadata quorum.
-- `LeaderEpoch`: term/epoch của leader hiện tại.
-- `HighWatermark`: vị trí metadata log đã commit theo quorum.
-- Danh sách voter và trạng thái liên quan.
+- `LeaderId`: the node currently leading the metadata quorum.
+- `LeaderEpoch`: the term/epoch of the current leader.
+- `HighWatermark`: the metadata log position committed by the quorum.
+- Voter list and related status.
 
-Để xem tiến độ replication của metadata quorum:
+To check metadata quorum replication progress:
 
 ```bash
 kafka-metadata-quorum.sh \
@@ -318,83 +318,83 @@ kafka-metadata-quorum.sh \
   describe --replication
 ```
 
-Tên trường và cách hiển thị có thể khác theo phiên bản Kafka. Hãy đọc cả leader, epoch, high watermark và độ trễ log của follower; chỉ thấy một `LeaderId` không đủ để kết luận toàn bộ voter đang khỏe.
+Field names and output format can vary by Kafka version. Inspect leader, epoch, high watermark, and follower log lag together; seeing a single `LeaderId` is not sufficient to conclude all voters are healthy.
 
-### 7.3. Dấu hiệu cảnh báo
+### 7.3. Warning Signs
 
-Theo dõi các dấu hiệu sau:
+Watch for these signs:
 
-- Không có leader của metadata quorum hoặc election lặp lại liên tục.
-- Follower metadata log tụt xa high watermark.
-- Controller listener có lỗi kết nối hoặc timeout.
-- Controller CPU, GC pause hoặc disk latency tăng cao.
-- Metadata change request timeout hoặc thất bại.
-- Voter thường xuyên mất kết nối rồi gia nhập lại.
+- No metadata quorum leader or repeated continuous elections.
+- Follower metadata log lagging far behind the high watermark.
+- Controller listener connection errors or timeouts.
+- High controller CPU, GC pauses, or disk latency.
+- Metadata change requests timing out or failing.
+- Voters frequently disconnecting and rejoining.
 
-Một election đơn lẻ sau khi chủ động dừng leader có thể là hành vi bình thường. Election lặp lại không giải thích được thường cho thấy mạng, tài nguyên hoặc cấu hình quorum cần được điều tra.
+A single election after intentionally stopping a leader can be normal behavior. Unexplained repeated elections usually indicate network, resource, or quorum configuration issues requiring investigation.
 
-## 8. Điều gì xảy ra khi mất quorum?
+## 8. What Happens When Quorum Is Lost?
 
-Khi số voter liên lạc được thấp hơn majority:
+When the number of reachable voters drops below majority:
 
-1. Không candidate nào có thể nhận đủ phiếu để trở thành leader hợp lệ.
-2. Leader cũ không thể commit metadata entry mới vì không thể xác nhận majority.
-3. Các thao tác quản trị cần cập nhật metadata có thể timeout hoặc thất bại.
-4. Cluster không thể thực hiện đầy đủ các thay đổi control plane, ví dụ xử lý một số thay đổi broker/partition assignment hoặc bầu lại partition leader khi cần quyết định từ controller.
-5. Sau khi khôi phục liên lạc với đủ voter, election có thể diễn ra và quorum tiếp tục từ metadata log đã được commit.
+1. No candidate can receive enough votes to become a valid leader.
+2. The old leader cannot commit new metadata entries because it cannot confirm majority.
+3. Administrative operations requiring metadata updates may time out or fail.
+4. The cluster cannot fully execute control plane changes, such as handling certain broker/partition assignment updates or re-electing partition leaders when controller intervention is needed.
+5. Once connectivity to enough voters is restored, an election can occur and the quorum resumes from the committed metadata log.
 
-Không nên tự ý xóa metadata log, thay đổi voter list hoặc format lại storage để “khởi động lại quorum”. Các thao tác đó có thể làm mất trạng thái metadata đã commit hoặc tạo ra một cluster không còn cùng lịch sử. Trước tiên, xác định node nào còn dữ liệu, voter nào liên lạc được, leader epoch và high watermark; sau đó làm theo quy trình phục hồi phù hợp phiên bản và topology.
+Never arbitrarily delete the metadata log, alter the voter list, or reformat storage to "restart the quorum." Such actions can destroy committed metadata state or produce a cluster with a divergent history. First determine which nodes still have data, which voters are reachable, the leader epoch, and the high watermark; then follow the recovery procedure appropriate to your version and topology.
 
-## 9. Ví dụ tính quorum và tình huống lỗi
+## 9. Example of Quorum Calculation and Failure Scenarios
 
-Giả sử cluster có năm controller voter: C1, C2, C3, C4, C5.
+Suppose a cluster has five controller voters: C1, C2, C3, C4, C5.
 
-Majority cần:
+Required majority:
 
 \[
 Q = \left\lfloor \frac{5}{2} \right\rfloor + 1 = 3
 \]
 
-Cluster có thể mất tối đa hai voter mà vẫn còn quorum.
+The cluster can lose at most two voters and still retain quorum.
 
-| Tình huống | Voter còn liên lạc | Có quorum? | Kết quả |
+| Scenario | Reachable voters | Quorum intact? | Result |
 |---|---:|---|---|
-| Bình thường | 5/5 | Có | Leader commit metadata bình thường |
-| C5 dừng | 4/5 | Có | Quorum vẫn hoạt động |
-| C4 và C5 dừng | 3/5 | Có | Vẫn đạt majority; ít dư địa cho lỗi tiếp theo |
-| C3, C4 và C5 dừng | 2/5 | Không | Không thể bầu leader hoặc commit metadata mới |
-| Mạng chia 3 node và 2 node | Nhóm 3/5 | Nhóm 3 có quorum | Nhóm 2 không thể commit metadata |
+| Normal | 5/5 | Yes | Leader commits metadata normally |
+| C5 stopped | 4/5 | Yes | Quorum continues operating |
+| C4 and C5 stopped | 3/5 | Yes | Still has majority; little margin for another failure |
+| C3, C4, and C5 stopped | 2/5 | No | Cannot elect a leader or commit new metadata |
+| Network split 3 nodes vs. 2 nodes | 3/5 group | 3-node group has quorum | 2-node group cannot commit metadata |
 
-Nếu leader hiện tại ở nhóm hai node, nhóm ba node có thể bầu leader mới sau timeout. Nếu nhóm ba node bị cô lập và leader cũ nằm trong đó, nhóm có majority vẫn có thể tiếp tục khi thỏa điều kiện bầu chọn và log freshness.
+If the current leader is in the two-node group, the three-node group can elect a new leader after timeout. If the three-node group is isolated and the old leader is already inside it, the majority group can continue when election and log freshness conditions are met.
 
-## 10. Checklist vận hành controller quorum
+## 10. Controller Quorum Operations Checklist
 
-Trước khi triển khai hoặc thay đổi KRaft quorum, hãy kiểm tra:
+Before deploying or modifying a KRaft quorum, verify:
 
-- Số voter được chọn theo số controller failure cần chịu.
-- Các voter được phân tán trên failure domain độc lập.
-- Mỗi node có `node.id` duy nhất và đúng `process.roles`.
-- Controller listener phân giải DNS và kết nối được giữa các voter.
-- Cấu hình static/dynamic quorum nhất quán với phiên bản Kafka.
-- Metadata log storage bền vững và có dung lượng phù hợp.
-- Không nâng cấp hoặc bảo trì quá số voter có thể mất mà vẫn giữ majority.
-- Có dashboard/alert cho leader epoch, high watermark, replication lag và election.
-- Có quy trình phục hồi khi mất majority; không tự ý format lại metadata storage.
-- Phân biệt cảnh báo controller quorum với ISR/under-replicated partition.
+- Voter count is selected based on tolerable controller failures.
+- Voters are distributed across independent failure domains.
+- Each node has a unique `node.id` and correct `process.roles`.
+- Controller listeners resolve DNS and are reachable between voters.
+- Static/dynamic quorum config matches the Kafka version.
+- Metadata log storage is durable and appropriately sized.
+- Upgrades or maintenance never stop more voters than majority can tolerate.
+- Dashboards/alerts exist for leader epoch, high watermark, replication lag, and elections.
+- Recovery procedures exist for lost majority; metadata storage is never reformatted arbitrarily.
+- Controller quorum alerts are distinguished from ISR/under-replicated partition alerts.
 
-## 11. Câu hỏi tự kiểm tra
+## 11. Self-Check Questions
 
-1. KRaft dùng Raft để thống nhất loại dữ liệu nào trong Kafka cluster?
-2. Sự khác nhau giữa follower, candidate và leader trong Raft là gì?
-3. Term có vai trò gì khi leader cũ quay lại sau một network partition?
-4. Vì sao một entry mới chỉ được append trên leader chưa chắc đã committed?
-5. Công thức tính majority quorum với `N` voter là gì?
-6. Ba controller voter có thể chịu được bao nhiêu controller lỗi? Vì sao hai controller không thể chịu được một lỗi?
-7. Vì sao bốn voter không tăng khả năng chịu lỗi so với ba voter?
-8. Điều kiện bầu active controller của KRaft khác gì điều kiện bầu partition leader?
-9. `min.insync.replicas` và controller quorum majority có cùng ý nghĩa không?
-10. Khi mất controller quorum, vì sao một số luồng dữ liệu hiện hữu có thể vẫn hoạt động trong khi thay đổi metadata bị gián đoạn?
+1. What type of data does KRaft use Raft to agree upon in a Kafka cluster?
+2. What is the difference between follower, candidate, and leader in Raft?
+3. What role does term play when an old leader returns after a network partition?
+4. Why is an entry newly appended on the leader not necessarily committed?
+5. What is the formula for majority quorum with `N` voters?
+6. How many controller failures can three controller voters tolerate? Why can't two controllers tolerate one failure?
+7. Why do four voters not increase fault tolerance compared to three voters?
+8. How do KRaft active controller election conditions differ from partition leader election conditions?
+9. Do `min.insync.replicas` and controller quorum majority have the same meaning?
+10. When controller quorum is lost, why might some existing data streams keep running while metadata changes are disrupted?
 
-## Kết luận
+## Conclusion
 
-Raft giúp KRaft duy trì một metadata log có thứ tự bằng cách bầu một leader và chỉ commit thay đổi khi đạt majority voter. Với `N` voter, quorum cần `floor(N/2)+1`; vì vậy ba voter chịu được một lỗi và năm voter chịu được hai lỗi nếu các node còn lại liên lạc được. Controller quorum quản lý metadata cluster, còn leader/ISR của partition quản lý bản sao record dữ liệu. Phân biệt hai cơ chế này là nền tảng để thiết kế topology controller, đọc cảnh báo và phục hồi Kafka cluster an toàn.
+Raft allows KRaft to maintain an ordered metadata log by electing a leader and committing changes only when a voter majority is reached. With `N` voters, quorum requires `floor(N/2)+1`; thus three voters tolerate one failure and five voters tolerate two failures while remaining nodes can communicate. The controller quorum manages cluster metadata, while partition leaders/ISR manage data record copies. Distinguishing these two mechanisms is foundational for designing controller topologies, interpreting alerts, and recovering Kafka clusters safely.

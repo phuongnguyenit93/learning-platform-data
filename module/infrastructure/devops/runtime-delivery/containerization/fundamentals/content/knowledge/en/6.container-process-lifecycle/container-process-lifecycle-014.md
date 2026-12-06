@@ -1,40 +1,40 @@
-# Phân biệt pause, unpause, stop và restart
+# Distinguishing pause, unpause, stop, and restart
 
-## Bối cảnh và mục tiêu
+## Context and Objectives
 
-Container engine cung cấp nhiều thao tác để điều khiển vòng đời container. Bốn thao tác thường gặp là **pause**, **unpause**, **stop** và **restart**. Tên gọi có vẻ gần nhau nhưng tác động lên tiến trình rất khác nhau.
+Container engines provide multiple operations to control the container lifecycle. Four common operations are **pause**, **unpause**, **stop**, and **restart**. Although their names appear similar, their effects on processes differ substantially.
 
-- **Pause** tạm đóng băng các tiến trình trong container. Tiến trình không tiếp tục thực thi, nhưng trạng thái bộ nhớ và trạng thái tiến trình vẫn được giữ.
-- **Unpause** bỏ trạng thái đóng băng để các tiến trình tiếp tục chạy từ trạng thái trước đó.
-- **Stop** yêu cầu tiến trình chính kết thúc có kiểm soát, sau đó buộc kết thúc nếu hết thời gian chờ.
-- **Restart** dừng container rồi khởi chạy lại cùng container đó theo cấu hình hiện có.
+- **Pause** temporarily freezes processes inside the container. Execution halts, while memory state and process state remain preserved.
+- **Unpause** lifts the frozen state so processes resume execution from where they left off.
+- **Stop** asks the main process to terminate cleanly, then forces termination if the wait timeout expires.
+- **Restart** stops the container and launches the same container again using its existing configuration.
 
-Chọn nhầm thao tác có thể làm mất công việc đang xử lý, khiến ứng dụng giữ lock quá lâu, làm gián đoạn kết nối hoặc tạo ra hành vi khác với mục tiêu bảo trì. Pause phù hợp với việc tạm dừng thực thi trong thời gian ngắn; stop phù hợp với shutdown; restart phù hợp khi cần khởi động lại tiến trình hoặc áp dụng thay đổi có hiệu lực khi container được tạo/chạy lại.
+Choosing the wrong operation can drop in-flight work, hold application locks too long, disrupt connections, or produce behavior contrary to maintenance goals. `pause` fits brief execution halts; `stop` fits shutdowns; `restart` fits reinitializing a process or applying changes that take effect when a container starts anew.
 
-Bài học thuộc chương **Chạy container và quản lý vòng đời tiến trình** của module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**. Module giúp người học hiểu cách container đóng gói và cô lập ứng dụng qua image, layers, runtime, namespaces và cgroups; đồng thời thực hành xây dựng, phân phối, chạy image, quản lý mạng, lưu trữ, tài nguyên, bảo mật và vòng đời triển khai.
+This lesson belongs to the **Running Containers and Process Lifecycle Management** chapter of the **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module. The module helps learners understand how containers package and isolate applications via images, layers, runtimes, namespaces, and cgroups, while practicing building, distributing, and running images and managing networking, storage, resources, security, and deployment lifecycles.
 
-Sau bài học, người học có thể:
+After completing this lesson, learners can:
 
-- Giải thích tác động của pause và unpause lên tiến trình container.
-- Phân biệt pause với stop ở mức process, memory và vòng đời container.
-- Mô tả cách stop gửi tín hiệu và sử dụng grace period.
-- Giải thích restart là chuỗi dừng và khởi chạy lại container hiện có.
-- Phân biệt lệnh restart với restart policy.
-- Chọn thao tác phù hợp cho bảo trì, debug, shutdown và khôi phục dịch vụ.
-- Quan sát trạng thái container và thực hành các thao tác bằng Docker hoặc Podman.
+- Explain the effect of `pause` and `unpause` on container processes.
+- Distinguish `pause` from `stop` at the process, memory, and container lifecycle levels.
+- Describe how `stop` delivers signals and uses grace periods.
+- Explain `restart` as stopping and relaunching an existing container.
+- Distinguish the `restart` command from a restart policy.
+- Select the right operation for maintenance, debugging, shutdown, and service recovery.
+- Observe container states and practice these operations with Docker or Podman.
 
-## Bốn thao tác và trạng thái container
+## The Four Operations and Container State
 
-Một container thường được quản lý quanh tiến trình chính. Engine theo dõi trạng thái của container và phối hợp với runtime để thực hiện các thao tác.
+A container is normally managed around its main process. The engine tracks container state and coordinates with the runtime to carry out lifecycle operations.
 
-| Thao tác | Tác động lên tiến trình | Container sau thao tác | Dữ liệu trong memory |
+| Operation | Effect on Processes | Container After Operation | Data in Memory |
 |---|---|---|---|
-| pause | Đóng băng tiến trình trong container | Paused | Được giữ |
-| unpause | Cho tiến trình tiếp tục thực thi | Running | Được giữ và tiếp tục sử dụng |
-| stop | Yêu cầu tiến trình kết thúc; có thể gửi tín hiệu buộc dừng sau timeout | Exited | Không còn trạng thái tiến trình đang chạy |
-| restart | Stop rồi start lại cùng container | Running nếu khởi động thành công | Trạng thái tiến trình cũ mất; tiến trình mới được tạo |
+| pause | Freezes processes inside the container | Paused | Retained |
+| unpause | Allows processes to resume execution | Running | Retained and continues in use |
+| stop | Requests process termination; may force-kill after timeout | Exited | No active running process state remains |
+| restart | Stops then starts the same container | Running if startup succeeds | Old process state lost; new process created |
 
-Luồng trạng thái khái quát:
+High-level state flow:
 
     Created
        |
@@ -46,7 +46,7 @@ Luồng trạng thái khái quát:
        v                        |
     Paused ---------------------+
        |
-       | stop (engine yêu cầu dừng)
+       | stop (engine requests stop)
        v
     Exited
        |
@@ -54,334 +54,334 @@ Luồng trạng thái khái quát:
        v
     Running
 
-Restart là thao tác gồm dừng container đang chạy và khởi chạy lại. Nếu container đã dừng, lệnh start có thể khởi chạy nó mà không cần thực hiện giai đoạn stop.
+`restart` consists of stopping a running container and starting it again. If the container is already stopped, `start` launches it without needing a stop phase.
 
-Một container đang ở trạng thái paused vẫn được xem là tồn tại và giữ tài nguyên như memory, filesystem, namespace và các cấu trúc kernel liên quan. Một container đã stop không còn tiến trình ứng dụng đang chạy; writable layer và cấu hình container vẫn tồn tại cho đến khi container bị xóa.
+A `paused` container still exists and holds resources such as memory, filesystems, namespaces, and kernel structures. A `stopped` container has no running application process; its writable layer and container configuration remain until the container is removed.
 
-## Pause: tạm đóng băng tiến trình
+## Pause: Temporarily Freezing Processes
 
-### Pause hoạt động như thế nào?
+### How Does Pause Work?
 
-Pause yêu cầu runtime tạm ngừng thực thi các tiến trình thuộc container. Trên Linux, container engine thường sử dụng cơ chế freezer của cgroups để đóng băng nhóm tiến trình.
+`pause` instructs the runtime to temporarily suspend execution of all processes belonging to the container. On Linux, container engines typically use the cgroups freezer mechanism to freeze the process group.
 
-Với cgroups v1, freezer là một controller riêng. Với cgroups v2, chức năng đóng băng được tích hợp trong unified hierarchy qua file cgroup.freeze; trạng thái thực tế có thể quan sát qua cgroup.events. Runtime và engine xử lý chi tiết này, nên người dùng thường chỉ cần gọi lệnh pause.
+With cgroups v1, `freezer` is a dedicated controller. With cgroups v2, freezing is integrated into the unified hierarchy via the `cgroup.freeze` file; actual freeze status can be observed via `cgroup.events`. The runtime and engine handle these details, so users simply run the `pause` command.
 
-Khi tiến trình bị đóng băng:
+When processes are frozen:
 
-- CPU không tiếp tục thực thi lệnh của các tiến trình trong nhóm.
-- Trạng thái memory của tiến trình được giữ nguyên.
-- File descriptor, socket và các cấu trúc kernel mà tiến trình đang giữ vẫn tồn tại.
-- Các tiến trình không chạy tiếp cho đến khi được unpause hoặc bị kết thúc.
-- Container vẫn tồn tại và engine báo trạng thái paused.
+- The CPU stops executing instructions for processes in that group.
+- Process memory state remains intact.
+- Open file descriptors, sockets, and kernel structures held by the processes persist.
+- Processes do not advance until unpaused or terminated.
+- The container still exists and the engine reports its state as `paused`.
 
-Ví dụ:
+Example:
 
     docker pause web
 
-Với Podman:
+With Podman:
 
     podman pause web
 
-Lệnh trả về khi engine đã thực hiện yêu cầu pause theo cơ chế của runtime. Các tiến trình bên trong container không tiếp tục xử lý request hoặc chạy background task trong thời gian bị đóng băng.
+The command returns once the engine applies the pause request via the runtime. Processes inside the container stop handling requests or running background tasks while frozen.
 
-### Pause không phải snapshot hay suspend máy ảo
+### Pause Is Neither a Snapshot Nor a VM Suspend
 
-Pause không tạo snapshot bộ nhớ ra file, không lưu trạng thái để chuyển sang máy khác và không phải thao tác hibernate. Memory vẫn chiếm chỗ trên host; các tiến trình vẫn tồn tại trong kernel nhưng bị ngăn thực thi.
+`pause` does not dump memory to disk, save state for migration to another machine, or hibernate. Memory remains occupied on the host; processes still exist in the kernel while prevented from executing.
 
-Pause cũng không đóng container và không xóa writable layer. Khi unpause, tiến trình tiếp tục từ trạng thái đã được giữ, giống như một nhóm process được tạm ngừng rồi chạy tiếp.
+`pause` also does not close the container or delete its writable layer. Upon `unpause`, processes continue from their preserved state, just like a suspended process group resuming execution.
 
-### Tác động đến network và ứng dụng
+### Impact on Networking and Applications
 
-Pause tập trung vào việc đóng băng tiến trình. Network stack của host và các thành phần kernel không bị tắt theo cùng cách với tiến trình ứng dụng. Vì ứng dụng không đọc socket hoặc xử lý request trong thời gian pause:
+`pause` focuses on freezing processes. The host network stack and kernel components are not shut down in tandem with application processes. Because the application is not reading sockets or serving requests while paused:
 
-- Gói tin có thể tiếp tục đến network namespace hoặc socket queue.
-- Buffer có giới hạn; dữ liệu có thể bị trễ, queue đầy hoặc kết nối bị timeout.
-- Load balancer, client hoặc peer có thể coi dịch vụ không phản hồi.
-- Heartbeat và health check ở cấp ứng dụng có thể thất bại.
-- Lock và transaction đang giữ có thể tồn tại lâu hơn dự kiến.
+- Packets can continue arriving at the network namespace or socket queues.
+- Buffers are finite; data can stall, queues fill up, or connections time out.
+- Load balancers, clients, or peers may treat the service as unresponsive.
+- Application-level heartbeats and health checks can fail.
+- Held locks and open transactions can linger far longer than expected.
 
-Pause một database giữa transaction hoặc một service đang giữ distributed lock có thể gây hậu quả vận hành. Pause chỉ phù hợp khi đã hiểu trạng thái workload và thời gian đóng băng được kiểm soát.
+Pausing a database mid-transaction or a service holding a distributed lock can cause operational fallout. Only use `pause` when you understand the workload's state and keep the freeze duration controlled.
 
-### Khi nào nên dùng pause?
+### When Should You Use Pause?
 
-Pause hữu ích trong một số tình huống:
+`pause` is helpful in limited scenarios:
 
-- Tạm ngừng workload ngắn hạn để thực hiện thao tác kiểm tra có kiểm soát.
-- Đóng băng tiến trình trong môi trường lab để quan sát trạng thái.
-- Tạm dừng một container không cần xử lý CPU trong thời gian ngắn nhưng muốn giữ nguyên trạng thái memory.
-- Hỗ trợ một quy trình quản trị hoặc debug có yêu cầu giữ nguyên process state.
+- Briefly suspending a workload to perform a controlled inspection.
+- Freezing processes in a lab environment to observe state.
+- Temporarily halting a container from consuming CPU while keeping its memory state intact.
+- Supporting an administrative or debugging workflow requiring preserved process state.
 
-Pause không phải lựa chọn mặc định để bảo trì dịch vụ dài hạn. Nếu cần triển khai phiên bản mới, thay đổi cấu hình khởi chạy hoặc giải phóng tài nguyên, thường nên shutdown và khởi chạy lại theo quy trình phù hợp.
+`pause` is not a standard method for long-term service maintenance. To deploy a new version, alter startup configuration, or reclaim memory, shut down and relaunch through an appropriate workflow.
 
-## Unpause: tiếp tục tiến trình đã pause
+## Unpause: Resuming Paused Processes
 
-Unpause bỏ trạng thái freezer và cho các tiến trình trong container tiếp tục thực thi. Nó không tạo process mới, không đọc lại image và không khởi động lại ứng dụng.
+`unpause` clears the freezer state so processes inside the container resume execution. It does not spawn new processes, re-read the image, or restart the application.
 
-Ví dụ:
+Example:
 
     docker unpause web
 
-Với Podman:
+With Podman:
 
     podman unpause web
 
-Sau unpause:
+After `unpause`:
 
-- Tiến trình tiếp tục từ trạng thái trước khi pause.
-- Memory, file descriptor và trạng thái process được giữ.
-- Ứng dụng có thể tiếp tục xử lý các socket và timer đang chờ.
-- Các request hoặc heartbeat đã timeout ở phía client không tự động được khôi phục.
-- Nếu container đã stop hoặc exited, unpause không phải thao tác thay thế cho start.
+- Processes resume from their pre-pause execution state.
+- Memory, file descriptors, and process state remain preserved.
+- The application can resume servicing pending sockets and timers.
+- Client requests or heartbeats that already timed out do not automatically recover.
+- If the container was stopped or exited, `unpause` is not a substitute for `start`.
 
-Unpause chỉ có ý nghĩa với container đang ở trạng thái paused. Nếu lệnh báo container không ở trạng thái paused, hãy kiểm tra trạng thái hiện tại thay vì lặp lại lệnh.
+`unpause` applies only to containers currently in the `paused` state. If the command reports the container is not paused, check its current state rather than repeating the command.
 
-## Stop: kết thúc tiến trình có kiểm soát
+## Stop: Controlled Process Termination
 
-### Stop hoạt động như thế nào?
+### How Does Stop Work?
 
-Stop yêu cầu container kết thúc. Với Docker, lệnh phổ biến là:
+`stop` asks a container to terminate. In Docker, the common command is:
 
     docker stop web
 
-Engine gửi stop signal đến tiến trình chính của container. Mặc định phổ biến là SIGTERM, trừ khi image hoặc cấu hình container chỉ định tín hiệu khác. Engine chờ một khoảng grace period để ứng dụng có thể shutdown. Nếu tiến trình vẫn chưa kết thúc sau thời gian chờ, engine gửi SIGKILL để buộc kết thúc.
+The engine sends a stop signal to the container's main process—commonly `SIGTERM` by default unless the image or container config specifies another signal. The engine waits for a grace period so the application can shut down. If the process has not exited by the end of the timeout, the engine sends `SIGKILL` to force termination.
 
-Có thể chỉ định thời gian chờ:
+You can specify the timeout:
 
     docker stop --time 30 web
 
-Trong ví dụ này, engine chờ tối đa 30 giây trước khi buộc dừng. Thời gian thực tế còn phụ thuộc phiên bản, runtime và trạng thái tiến trình.
+Here, the engine waits up to 30 seconds before forcing termination. Actual timing also depends on version, runtime, and process state.
 
-Podman có lệnh tương tự:
+Podman has an equivalent command:
 
     podman stop --time 30 web
 
-### Vì sao cần graceful shutdown?
+### Why Is Graceful Shutdown Needed?
 
-Ứng dụng thường cần thời gian để:
+Applications often need time to:
 
-- Ngừng nhận công việc mới.
-- Hoàn tất hoặc hủy request đang xử lý.
-- Flush dữ liệu và log.
-- Đóng kết nối database, message broker và socket.
-- Giải phóng lock hoặc lease.
-- Dừng worker con và thu hồi trạng thái tiến trình.
-- Ghi trạng thái cuối cùng trước khi thoát.
+- Stop accepting new work.
+- Finish or cancel in-flight requests.
+- Flush data and logs.
+- Close database, message broker, and socket connections.
+- Release locks or leases.
+- Stop child workers and reap process statuses.
+- Persist final state before exiting.
 
-Ứng dụng cần cài signal handler phù hợp cho stop signal. Nếu không xử lý SIGTERM, hoặc PID 1 không chuyển tiếp tín hiệu đúng cách, tiến trình có thể không dừng trong grace period và bị SIGKILL.
+Applications must register an appropriate handler for the stop signal. Without `SIGTERM` handling—or if PID 1 fails to forward signals properly—processes may fail to exit within the grace period and get hit with `SIGKILL`.
 
-SIGKILL không cho ứng dụng chạy cleanup handler. Vì vậy, stop với timeout quá ngắn có thể khiến ứng dụng bị kết thúc đột ngột.
+`SIGKILL` gives the application no chance to run cleanup handlers. Therefore, stopping with too short a timeout can terminate the application abruptly.
 
-### Stop khác pause
+### Stop vs. Pause
 
-Stop kết thúc tiến trình và giải phóng trạng thái thực thi của nó. Pause chỉ đóng băng tiến trình và giữ nguyên trạng thái.
+`stop` terminates processes and releases their execution state. `pause` merely freezes processes and keeps their state intact.
 
-Sau stop, container ở trạng thái exited. Người dùng có thể xem log, inspect, start lại hoặc xóa container. Sau pause, container ở trạng thái paused và cần unpause để tiếp tục thực thi trạng thái cũ.
+After `stop`, the container enters `exited`. Users can inspect logs, inspect config, start it again, or remove it. After `pause`, the container stays `paused` and needs `unpause` to continue executing its old state.
 
-Stop phù hợp khi:
+`stop` is suitable when:
 
-- Triển khai phiên bản ứng dụng mới.
-- Thay đổi cấu hình khởi chạy cần tạo lại container.
-- Tắt dịch vụ để bảo trì.
-- Dừng workload không còn cần thiết.
-- Thực hiện shutdown theo quy trình vận hành.
+- Deploying a new application version.
+- Changing startup configuration requiring container recreation.
+- Shutting down a service for maintenance.
+- Halting workloads no longer needed.
+- Executing operational shutdown procedures.
 
-## Restart: dừng rồi khởi chạy lại cùng container
+## Restart: Stopping and Relaunching the Same Container
 
-### Restart hoạt động như thế nào?
+### How Does Restart Work?
 
-Restart là thao tác dừng container rồi khởi chạy lại container hiện có. Ví dụ:
+`restart` stops an existing container and starts it again. Example:
 
     docker restart web
 
-Có thể chỉ định thời gian chờ cho giai đoạn stop:
+You can specify the wait timeout for the stop phase:
 
     docker restart --time 30 web
 
-Với Podman:
+With Podman:
 
     podman restart --time 30 web
 
-Quá trình restart về cơ bản gồm:
+The restart process essentially follows these steps:
 
-1. Engine yêu cầu tiến trình hiện tại kết thúc theo cơ chế stop.
-2. Engine chờ grace period.
-3. Nếu tiến trình không kết thúc, engine có thể gửi SIGKILL.
-4. Runtime khởi chạy lại container bằng cấu hình đã lưu.
-5. Tiến trình chính mới được tạo và container chuyển về trạng thái running nếu khởi động thành công.
+1. The engine asks the current process to exit using the `stop` mechanism.
+2. The engine waits for the grace period.
+3. If the process does not exit, the engine can send `SIGKILL`.
+4. The runtime launches the container again using its saved configuration.
+5. A new main process is created, and the container returns to `running` if startup succeeds.
 
-Restart không khôi phục memory state của tiến trình cũ. Nó tạo tiến trình mới từ image và cấu hình container hiện có. Dữ liệu trong writable layer và volume vẫn được giữ theo vòng đời tương ứng của chúng.
+`restart` does not restore the previous process's memory state. It creates a new process from the existing container's image and configuration. Data in the writable layer and volumes persists according to their respective lifecycles.
 
-### Restart không giống recreate
+### Restart Is Not Recreate
 
-Restart khởi động lại cùng container ID và cấu hình container đã tạo. Nó không tự động build image mới, pull image mới theo tag hoặc áp dụng mọi thay đổi trong Dockerfile/Compose file vào container hiện có.
+`restart` relaunches the exact same container ID and saved container configuration. It does not automatically build a new image, pull an updated image tag, or apply edits from a Dockerfile/Compose file to the existing container.
 
-Nếu image tag đã được cập nhật trên registry, container hiện có vẫn tham chiếu image ID mà nó được tạo từ trước. Để dùng image mới, thường cần pull image và recreate container bằng quy trình triển khai phù hợp.
+If an image tag was updated on a registry, the existing container remains tied to the image ID it was created from. To use a newer image, pull the new image and recreate the container via an appropriate deployment workflow.
 
-Tương tự, thay đổi các tham số lúc tạo container như port mapping, mount, environment hoặc một số cấu hình runtime thường yêu cầu tạo lại container. Restart không sửa cấu hình đã lưu của container.
+Similarly, changing creation-time flags such as port mappings, mounts, environment variables, or certain runtime options normally requires recreating the container. `restart` does not edit a container's saved configuration.
 
-### Dữ liệu sau restart
+### Data After Restart
 
-| Loại dữ liệu | Sau restart cùng container |
+| Data Type | After Restarting the Same Container |
 |---|---|
-| Memory của tiến trình | Mất; process mới có address space mới |
-| Biến toàn cục và trạng thái trong RAM | Mất, ứng dụng phải khởi tạo lại |
-| File chỉ nằm trong writable layer | Thường được giữ vì container không bị xóa |
-| Named volume | Được giữ theo vòng đời volume |
-| Bind mount | Dữ liệu ở host tiếp tục tồn tại |
-| Log đã được engine thu thập | Có thể tiếp tục xem theo logging driver |
-| Kết nối mạng đang mở | Bị đóng khi tiến trình dừng; ứng dụng tạo kết nối mới sau restart |
+| Process memory | Lost; the new process gets a fresh address space |
+| Global variables and RAM state | Lost; the application must reinitialize |
+| Files stored only in writable layer | Usually retained because the container is not removed |
+| Named volume | Retained per volume lifecycle |
+| Bind mount | Host data remains intact |
+| Logs collected by engine | Remain viewable per logging driver |
+| Open network connections | Closed when the process stopped; app opens new connections after restart |
 
-Restart có thể khôi phục một tiến trình bị treo hoặc yêu cầu ứng dụng nạp lại trạng thái từ storage, nhưng không đảm bảo dữ liệu trong memory được bảo toàn. Ứng dụng cần có cơ chế persistence phù hợp.
+`restart` can recover a hung process or force an application to reload state from storage, yet it does not preserve in-memory data. Applications need proper persistence mechanisms.
 
-## Phân biệt restart command và restart policy
+## Distinguishing the restart Command from a Restart Policy
 
-Đây là hai tính năng dễ bị nhầm.
+These two features are easily confused.
 
-**Restart command** là thao tác người dùng yêu cầu engine restart container ngay lúc đó.
+**Restart command** is an operator-initiated action telling the engine to restart a container right now.
 
-**Restart policy** là chính sách engine áp dụng khi container thoát hoặc daemon khởi động lại, tùy điều kiện của policy. Ví dụ với Docker:
+**Restart policy** is an engine rule applied when a container exits or the daemon restarts, depending on policy conditions. Example in Docker:
 
     docker run -d \
       --name worker \
       --restart unless-stopped \
       my-worker:1.0
 
-Một số policy phổ biến:
+Common policies:
 
-| Policy | Ý nghĩa khái quát |
+| Policy | General Meaning |
 |---|---|
-| no | Không tự động restart |
-| on-failure | Restart khi tiến trình thoát với exit code khác 0; có thể giới hạn số lần |
-| always | Tự động restart khi container dừng, theo quy tắc của engine |
-| unless-stopped | Tự động restart trừ khi container đã được người dùng chủ động stop theo trạng thái được ghi nhận |
+| no | Do not restart automatically |
+| on-failure | Restart when process exits with non-zero code; retries can be capped |
+| always | Automatically restart when the container stops, per engine rules |
+| unless-stopped | Automatically restart unless the container was intentionally stopped by a user as tracked |
 
-Chi tiết hành vi có thể khác theo engine và phiên bản. Restart policy không thay thế health check, readiness check hoặc cơ chế orchestration. Một container có thể được restart thành công nhưng ứng dụng vẫn không sẵn sàng phục vụ request.
+Exact behavior may vary across engines and versions. A restart policy does not replace health checks, readiness checks, or orchestration. A container can restart successfully yet its application may still be unready to serve requests.
 
-Với Docker, có thể cập nhật policy cho container hiện có bằng:
+In Docker, update an existing container's policy with:
 
     docker update --restart unless-stopped worker
 
-Cần lựa chọn policy theo đặc tính ứng dụng. Nếu ứng dụng crash liên tục, policy tự động restart có thể tạo vòng lặp restart mà không giải quyết nguyên nhân gốc.
+Choose policies matching application characteristics. If an application crashes repeatedly, an auto-restart policy can trigger a crash loop without resolving the underlying cause.
 
-## Trạng thái container và cách kiểm tra
+## Container States and How to Inspect Them
 
-Có thể dùng các lệnh sau để xem trạng thái:
+Use these commands to view status:
 
     docker ps
     docker ps -a
 
-docker ps thường liệt kê container đang chạy, bao gồm container paused theo cách hiển thị của engine. docker ps -a bao gồm cả container đã dừng.
+`docker ps` lists running containers, including paused containers per engine display formatting. `docker ps -a` includes stopped containers as well.
 
-Inspect cho biết trạng thái chi tiết:
+`inspect` reveals detailed status:
 
     docker inspect --format '{{.State.Status}}' web
     docker inspect --format '{{.State.ExitCode}}' web
     docker inspect --format '{{.State.Error}}' web
 
-Các trạng thái thường gặp trong Docker gồm created, running, paused, restarting, exited và dead. Không phải mọi trạng thái đều xuất hiện trong mọi workflow.
+Common states in Docker include `created`, `running`, `paused`, `restarting`, `exited`, and `dead`. Not every state appears in every workflow.
 
-Có thể xem log sau stop hoặc restart:
+View logs after stopping or restarting:
 
     docker logs --tail 100 web
 
-Theo dõi log liên tục:
+Follow logs continuously:
 
     docker logs -f web
 
-Ngắt lệnh theo dõi log không dừng container. Đây là thao tác quan sát output, tách biệt với pause, stop và restart.
+Interrupting log following does not stop the container. It is purely an output observation operation, separate from `pause`, `stop`, and `restart`.
 
-## So sánh tổng hợp
+## Summary Comparison
 
-| Tiêu chí | Pause | Unpause | Stop | Restart |
+| Criterion | Pause | Unpause | Stop | Restart |
 |---|---|---|---|---|
-| Mục đích | Tạm đóng băng thực thi | Tiếp tục thực thi | Kết thúc tiến trình | Dừng rồi chạy lại |
-| Tiến trình hiện tại | Được giữ nhưng không chạy | Tiếp tục chạy | Kết thúc | Kết thúc; process mới được tạo |
-| Memory | Giữ nguyên | Giữ nguyên và tiếp tục dùng | Trạng thái process được giải phóng | Khởi tạo memory mới |
-| PID | Giữ nguyên khi paused | Giữ nguyên | PID cũ kết thúc | Tiến trình mới thường có PID mới |
-| Network/socket | Cấu trúc vẫn tồn tại, ứng dụng không xử lý | Tiếp tục xử lý | Kết nối của tiến trình đóng | Ứng dụng tạo kết nối mới |
-| Writable layer | Giữ nguyên | Giữ nguyên | Giữ nguyên | Giữ nguyên |
-| Volume/bind mount | Giữ nguyên | Giữ nguyên | Giữ nguyên | Giữ nguyên |
-| Graceful shutdown | Không | Không | Có, theo stop signal và timeout | Có trong giai đoạn stop |
-| Lệnh Docker | pause | unpause | stop | restart |
+| Purpose | Temporarily freeze execution | Resume execution | Terminate process | Stop then re-run |
+| Current process | Kept but not executing | Continues running | Terminated | Terminated; new process created |
+| Memory | Preserved | Preserved and reused | Process memory released | New memory initialized |
+| PID | Preserved while paused | Preserved | Old PID ends | New process usually gets a new PID |
+| Network/sockets | Structures remain, app stops processing | Resumes processing | Process connections closed | App establishes new connections |
+| Writable layer | Preserved | Preserved | Preserved | Preserved |
+| Volume/bind mount | Preserved | Preserved | Preserved | Preserved |
+| Graceful shutdown | No | No | Yes, via stop signal and timeout | Yes, during stop phase |
+| Docker command | `pause` | `unpause` | `stop` | `restart` |
 
-Có thể ghi nhớ theo mục tiêu:
+Remember by goal:
 
-- Muốn tạm ngừng thực thi và giữ nguyên process state: pause.
-- Muốn tiếp tục process đã đóng băng: unpause.
-- Muốn kết thúc ứng dụng có kiểm soát: stop.
-- Muốn kết thúc rồi tạo lại tiến trình trong cùng container: restart.
+- Temporarily halt execution while preserving process state: `pause`.
+- Resume frozen processes: `unpause`.
+- Shut down an application cleanly: `stop`.
+- Terminate and recreate the process inside the same container: `restart`.
 
-## Thực hành với Docker
+## Practice with Docker
 
-Các bước sau dùng image Nginx để quan sát trạng thái container. Có thể thay docker bằng podman nếu engine hỗ trợ các thao tác tương ứng.
+The steps below use an Nginx image to observe container states. Substitute `podman` for `docker` if your engine supports the corresponding operations.
 
-### Bước 1: Tạo container chạy nền
+### Step 1: Create a Background Container
 
     docker run -d --name lifecycle-web -p 8080:80 nginx:alpine
 
-Kiểm tra:
+Check status:
 
     docker ps
     docker inspect --format '{{.State.Status}}' lifecycle-web
 
-Container thường ở trạng thái running.
+The container is normally in the `running` state.
 
-### Bước 2: Pause container
+### Step 2: Pause the Container
 
     docker pause lifecycle-web
 
-Kiểm tra trạng thái:
+Check status:
 
     docker inspect --format '{{.State.Status}}' lifecycle-web
 
-Trạng thái được báo là paused. Tiến trình Nginx không thực thi trong thời gian pause. Thử gửi request đến cổng 8080 có thể thấy request không được xử lý đúng hạn hoặc bị timeout tùy môi trường.
+The reported state is `paused`. Nginx processes stop executing while paused. Sending a request to port 8080 may stall or time out depending on the environment.
 
-### Bước 3: Unpause container
+### Step 3: Unpause the Container
 
     docker unpause lifecycle-web
 
-Kiểm tra lại:
+Check again:
 
     docker inspect --format '{{.State.Status}}' lifecycle-web
     curl --max-time 3 http://localhost:8080
 
-Container trở lại running và Nginx tiếp tục phục vụ request nếu ứng dụng vẫn khỏe.
+The container returns to `running`, and Nginx resumes serving requests if the application remains healthy.
 
-### Bước 4: Stop container
+### Step 4: Stop the Container
 
     docker stop --time 10 lifecycle-web
 
-Kiểm tra:
+Check status:
 
     docker ps -a
     docker inspect --format '{{.State.Status}} {{.State.ExitCode}}' lifecycle-web
 
-Container chuyển sang exited sau khi tiến trình chính kết thúc. Writable layer vẫn tồn tại vì container chưa bị xóa.
+The container transitions to `exited` after the main process terminates. Its writable layer still exists because the container has not been removed.
 
-### Bước 5: Start lại container đã stop
+### Step 5: Start the Stopped Container Again
 
     docker start lifecycle-web
     docker ps
 
-Start khởi chạy lại container đã dừng. Tiến trình Nginx được tạo mới, còn container ID và writable layer vẫn thuộc container hiện có.
+`start` relaunches the stopped container. A new Nginx process is spawned while the container ID and writable layer remain tied to the existing container.
 
-### Bước 6: Restart container
+### Step 6: Restart the Container
 
     docker restart --time 10 lifecycle-web
     docker inspect --format '{{.State.Status}}' lifecycle-web
 
-Restart thực hiện stop rồi start. Quan sát log và trạng thái để xác nhận tiến trình đã khởi động lại.
+`restart` performs `stop` followed by `start`. Check logs and status to confirm the process restarted.
 
-### Bước 7: Dọn dẹp
+### Step 7: Clean Up
 
     docker stop lifecycle-web
     docker rm lifecycle-web
 
-Nếu container đang chạy, stop kết thúc tiến trình; rm xóa container đã dừng. Nếu muốn xóa container đang chạy trực tiếp, cần dùng thao tác force phù hợp, nhưng trong bài lab nên dừng có kiểm soát trước.
+If the container is running, `stop` ends the process; `rm` removes the stopped container. To remove a running container directly, use the appropriate force flag, though in lab exercises it is best to stop cleanly first.
 
-## Thực hành với Podman
+## Practice with Podman
 
-Podman có các lệnh tương tự:
+Podman offers similar commands:
 
     podman run -d --name lifecycle-web -p 8080:80 docker.io/library/nginx:alpine
 
@@ -398,49 +398,49 @@ Podman có các lệnh tương tự:
     podman stop lifecycle-web
     podman rm lifecycle-web
 
-Tùy phiên bản Podman và backend, một số tùy chọn hoặc cách hiển thị trạng thái có thể khác. Dùng podman --help và podman inspect để xác nhận cú pháp trên môi trường thực hành.
+Depending on Podman version and backend, certain options or status displays may vary. Use `podman --help` and `podman inspect` to confirm syntax in your lab environment.
 
-## Tình huống vận hành và lựa chọn thao tác
+## Operational Scenarios and Choosing Operations
 
-### Bảo trì ngắn cần giữ process state
+### Brief Maintenance Needing Preserved Process State
 
-Nếu cần đóng băng workload trong một khoảng ngắn để quan sát hoặc thực hiện thao tác được kiểm soát, pause có thể phù hợp. Cần tính đến timeout của client, health check, lock và việc tiến trình không xử lý request trong lúc pause. Sau thao tác, unpause để tiếp tục.
+When needing to freeze a workload briefly for inspection or a controlled operation, `pause` can be appropriate. Account for client timeouts, health checks, locks, and the fact that the process stops serving requests while paused. Afterward, run `unpause` to resume.
 
-### Triển khai phiên bản mới
+### Deploying a New Version
 
-Nếu image mới đã được build và push, stop/restart container hiện có không tự động chuyển container sang image mới. Cần pull image mới và recreate container theo cấu hình triển khai để container sử dụng image mới.
+If a new image has been built and pushed, stopping or restarting an existing container does not switch that container to the new image. Pull the new image and recreate the container via your deployment workflow so it runs the new image.
 
-### Ứng dụng bị treo
+### Hung Application
 
-Pause rồi unpause thường không sửa được deadlock hoặc lỗi logic; nó chỉ tạm dừng và tiếp tục trạng thái cũ. Restart có thể khởi tạo lại process nhưng làm mất trạng thái trong memory. Trước khi restart, cần xem log, exit status, health và khả năng dữ liệu đã được ghi bền vững.
+Pausing and unpausing usually does not fix deadlocks or logic bugs; it simply suspends and resumes the old state. `restart` reinitializes the process yet discards in-memory state. Before restarting, inspect logs, exit status, health, and whether data has been persisted durably.
 
-### Container cần dừng an toàn
+### Container Needing Safe Shutdown
 
-Dùng stop với grace period phù hợp. Kiểm tra ứng dụng có xử lý SIGTERM, có hoàn tất transaction và flush dữ liệu không. Chỉ tăng timeout nếu ứng dụng cần thêm thời gian thực sự; timeout dài không thay thế graceful shutdown đúng cách.
+Use `stop` with an adequate grace period. Verify that the application handles `SIGTERM`, completes transactions, and flushes data. Only raise timeouts when the application genuinely needs more time; long timeouts cannot substitute for proper graceful shutdown handling.
 
-### Container tự restart liên tục
+### Container Restarting Continuously
 
-Kiểm tra restart policy, exit code, log, health check và nguyên nhân tiến trình kết thúc. Một policy như always có thể khiến container tiếp tục khởi chạy sau mỗi lần thoát, nhưng không sửa lỗi cấu hình hoặc lỗi ứng dụng.
+Check the restart policy, exit code, logs, health checks, and why the process exits. A policy like `always` keeps launching the container after every exit without fixing bad configuration or application bugs.
 
-## Những lỗi và nhầm lẫn thường gặp
+## Common Errors and Misconceptions
 
-| Nhầm lẫn hoặc lỗi | Cách hiểu và hướng xử lý |
+| Misconception or Error | Understanding and Resolution |
 |---|---|
-| Pause giống stop | Pause đóng băng tiến trình và giữ memory; stop kết thúc tiến trình |
-| Unpause giống start | Unpause tiếp tục process đang tồn tại; start tạo tiến trình mới trong container đã dừng |
-| Restart giữ nguyên trạng thái RAM | Restart tạo process mới; trạng thái memory cũ mất |
-| Pause giải phóng tài nguyên memory | Memory vẫn được giữ trong khi paused |
-| Restart cập nhật image mới | Restart dùng image/container configuration hiện có; muốn dùng image mới thường phải recreate |
-| Stop xóa container | Stop chỉ kết thúc tiến trình; container và writable layer vẫn tồn tại |
-| Restart policy là lệnh restart | Policy là quy tắc tự động; restart command là thao tác chủ động tại một thời điểm |
-| Pause dịch vụ dài hạn là an toàn | Process giữ lock và socket nhưng không xử lý; peer có thể timeout |
-| Tăng stop timeout luôn giải quyết shutdown | Ứng dụng vẫn phải xử lý stop signal và hoàn tất cleanup |
-| Unpause container đã exited | Unpause chỉ áp dụng cho container đang paused; container exited cần start |
+| `pause` is the same as `stop` | `pause` freezes processes and preserves memory; `stop` terminates processes |
+| `unpause` is the same as `start` | `unpause` resumes an existing frozen process; `start` spawns a new process in a stopped container |
+| `restart` preserves RAM state | `restart` creates a new process; old memory state is lost |
+| `pause` frees memory resources | Memory remains allocated while paused |
+| `restart` updates to a new image | `restart` uses existing image/container configuration; moving to a new image usually requires recreate |
+| `stop` deletes the container | `stop` only terminates processes; container object and writable layer remain |
+| A restart policy is the `restart` command | Policy is an automated rule; `restart` is an on-demand operator command |
+| Pausing a service long-term is safe | Processes keep holding locks and sockets without servicing them; peers can time out |
+| Raising stop timeout always fixes shutdown | The application still must catch the stop signal and finish cleanup |
+| Unpausing an `exited` container | `unpause` applies only to `paused` containers; `exited` containers require `start` |
 
-## Ghi nhớ
+## Key Takeaways
 
-Pause dùng freezer cgroup để tạm đóng băng tiến trình trong container và giữ nguyên trạng thái memory. Unpause bỏ trạng thái đóng băng để tiến trình tiếp tục. Hai thao tác này không tạo process mới và không phải snapshot.
+`pause` uses the cgroup freezer to temporarily freeze processes inside a container while preserving memory state. `unpause` lifts the freeze so processes continue. Neither spawns a new process nor creates a snapshot.
 
-Stop yêu cầu tiến trình kết thúc có kiểm soát bằng stop signal, chờ grace period rồi có thể dùng SIGKILL nếu tiến trình không thoát. Restart là stop kết hợp start trên cùng container: tiến trình cũ kết thúc, tiến trình mới được tạo, trong khi writable layer và volume tiếp tục theo vòng đời lưu trữ của chúng.
+`stop` requests orderly process termination via a stop signal, waits for a grace period, and may send `SIGKILL` if the process fails to exit. `restart` combines `stop` and `start` on the same container: the old process terminates and a new process launches, while the writable layer and volumes follow their respective storage lifecycles.
 
-Restart command khác restart policy. Restart cũng không tự động dùng image mới; muốn thay image hoặc thay đổi cấu hình lúc tạo container thường cần pull và recreate. Hãy chọn thao tác theo mục tiêu thực tế, kiểm tra trạng thái bằng ps/inspect, xem log và bảo đảm ứng dụng xử lý graceful shutdown trước khi triển khai trên môi trường quan trọng.
+The `restart` command differs from a restart policy. `restart` also never switches a container to a newer image; changing the image or creation-time settings generally requires pulling and recreating. Choose operations based on real goals, verify state with `ps`/`inspect`, review logs, and verify graceful shutdown handling before deploying to critical environments.

@@ -1,26 +1,26 @@
-# Sử dụng internal network và kiểm tra phạm vi kết nối thực tế
+# Using Internal Networks and Verifying Actual Connectivity Scope
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Trong chương **Mạng và phân giải tên** thuộc module **DEVOPS_DOCKER_COMPOSE**, một stack phát triển hoặc kiểm thử tích hợp có thể gồm API, frontend, Redis, database và các worker. Các service không nhất thiết cần giao tiếp trực tiếp với nhau hoặc truy cập Internet. Khi để tất cả service trên cùng một mạng mặc định, việc phân giải DNS và kết nối nội bộ thường quá rộng so với nhu cầu thực tế.
+In the **Networking and Name Resolution** chapter of the **DEVOPS_DOCKER_COMPOSE** module, a development or integration testing stack may include an API, frontend, Redis, databases, and workers. Services do not necessarily need direct communication with one another or Internet access. Putting every service on the same default network often grants overly broad DNS resolution and internal connectivity compared to actual needs.
 
-Docker Compose cho phép khai báo nhiều mạng và gắn từng service vào đúng mạng cần dùng. Với thuộc tính **`internal: true`**, Compose yêu cầu Docker tạo một mạng **cô lập kết nối bên ngoài**. Tuy nhiên, thuộc tính này không tự biến stack thành một hệ thống bảo mật hoàn chỉnh, và cũng không bảo đảm một service tham gia thêm mạng khác sẽ không có đường ra ngoài.
+Docker Compose lets you declare multiple networks and attach each service only where needed. With **`internal: true`**, Compose instructs Docker to create a network that **isolates external connectivity**. However, this property does not by itself turn a stack into a complete security system, nor does it guarantee that a service attached to another network lacks an outbound path.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt mạng mặc định, mạng tự đặt và **internal network** trong Compose.
-- Giải thích phạm vi phân giải **DNS theo tên service** và kết nối TCP theo **mạng dùng chung**.
-- Thiết kế mô hình `frontend` / `backend`, trong đó Redis chỉ ở backend, API nối cả hai mạng.
-- Quan sát chính xác ai có thể phân giải `api` và `cache`, ai có thể kết nối Redis, cũng như điều kiện để container có đường ra ngoài.
-- Phân biệt `ports`, `expose`, `networks`, `internal`, `aliases` và `depends_on`.
-- Kiểm tra mô hình, network membership, DNS và TCP bằng lệnh `docker compose` cùng công cụ Python có sẵn trong image.
-- Nhận diện các giới hạn bảo mật, lỗi cấu hình thường gặp và cách dọn tài nguyên mà không xóa dữ liệu.
+- Distinguish the default network, custom networks, and **internal networks** in Compose.
+- Explain **DNS resolution by service name** and TCP connectivity scoped to **shared networks**.
+- Design a `frontend` / `backend` topology where Redis sits only on `backend` and the API bridges both networks.
+- Observe precisely who can resolve `api` and `cache`, who can reach Redis, and the conditions under which a container has outbound access.
+- Distinguish `ports`, `expose`, `networks`, `internal`, `aliases`, and `depends_on`.
+- Verify the model, network membership, DNS, and TCP using `docker compose` commands and Python tools built into the image.
+- Identify security limitations, common misconfigurations, and how to clean up resources without deleting data.
 
-**Ý chính:** `internal: true` là thuộc tính của **một network**, không phải thuộc tính “cấm mọi truy cập” của service. Phạm vi kết nối thực tế phụ thuộc **toàn bộ các mạng service đã tham gia**, port publishing, cấu hình ứng dụng và môi trường Docker Engine.
+**Key idea:** `internal: true` is a property of **a single network**, not a "block all access" setting on a service. Actual connectivity depends on **all networks a service joins**, port publishing, application config, and the Docker Engine environment.
 
-## 1. Từ mạng mặc định đến mạng có phân vùng
+## 1. From a Default Network to Segmented Networks
 
-Nếu không khai báo `networks`, Compose thường tạo một mạng dạng bridge cho project, ví dụ `shop_default`:
+When `networks` is omitted, Compose normally creates a bridge-type network for the project, such as `shop_default`:
 
 ~~~yaml
 services:
@@ -31,31 +31,31 @@ services:
     image: redis:7-alpine
 ~~~
 
-Hai service `api` và `cache` cùng gắn vào network mặc định. Từ container `api`, hostname `cache` có thể được Docker DNS phân giải thành địa chỉ container Redis. Không cần tự tính IP hoặc tạo `links`.
+Both `api` and `cache` attach to the default network. From `api`, hostname `cache` resolves via Docker DNS to the Redis container's address. There is no need to compute IPs manually or use `links`.
 
-Nhưng nếu chúng cùng một mạng, **cả hai đều là thành viên của miền giao tiếp đó**. Khi thiết kế ứng dụng có phần công khai và phần lưu trữ nội bộ, ta thường muốn phân vùng:
+However, sharing one network makes **both members of the same communication domain**. When designing an application with a public-facing tier and internal storage, we usually want segmentation:
 
 ~~~mermaid
 flowchart LR
-    U["Host / người dùng"] -->|"127.0.0.1:18097"| A["api<br/>frontend + backend"]
-    F["frontend_probe<br/>chỉ frontend"] --- FN["frontend<br/>bridge thông thường"]
+    U["Host / user"] -->|"127.0.0.1:18097"| A["api<br/>frontend + backend"]
+    F["frontend_probe<br/>frontend only"] --- FN["frontend<br/>standard bridge"]
     A --- FN
     A --- BN["backend<br/>internal: true"]
-    B["backend_probe<br/>chỉ backend"] --- BN
-    R["cache / Redis<br/>chỉ backend"] --- BN
+    B["backend_probe<br/>backend only"] --- BN
+    R["cache / Redis<br/>backend only"] --- BN
 ~~~
 
-Trong mô hình trên:
+In this model:
 
-- `api` là **service hai mạng** (*multi-homed*): nhận HTTP qua frontend và kết nối Redis qua backend.
-- `cache` chỉ tham gia mạng backend có `internal: true`; không publish Redis port ra host.
-- `frontend_probe` chỉ ở frontend, vì vậy không phải thành viên của mạng backend.
-- `backend_probe` chỉ ở backend, có thể kiểm tra Redis nhưng không có kết nối bên ngoài theo mạng bridge thông thường.
-- Hai probe chỉ phục vụ kiểm thử; không đại diện cho người dùng cuối và không có quyền Docker trên host.
+- `api` is a **multi-homed service**: it accepts HTTP over `frontend` and connects to Redis over `backend`.
+- `cache` joins only the `backend` network with `internal: true`; no Redis port is published to the host.
+- `frontend_probe` is only on `frontend`, so it is not a member of `backend`.
+- `backend_probe` is only on `backend`; it can probe Redis but has no external connectivity over standard bridge networking.
+- Both probes exist solely for verification; they do not represent end users and have no Docker privileges on the host.
 
-## 2. `internal: true` thực sự có nghĩa gì?
+## 2. What Does `internal: true` Actually Mean?
 
-Cú pháp:
+Syntax:
 
 ~~~yaml
 networks:
@@ -63,30 +63,30 @@ networks:
     internal: true
 ~~~
 
-Theo Compose Specification, `internal` chỉ định tạo một mạng **externally isolated**. Khi dùng network bridge do Docker Engine quản lý, các container **chỉ** nối vào mạng internal có thể giao tiếp với nhau trong mạng đó nhưng không có kết nối ra những mạng bên ngoài qua cơ chế định tuyến/NAT thông thường.
+Per the Compose Specification, `internal` specifies creating an **externally isolated** network. On Docker Engine-managed bridge networks, containers attached **only** to an internal network can communicate with each other within that network, without normal routing/NAT connectivity to external networks.
 
-Điểm cần phân biệt:
+Key distinctions:
 
-| Tình huống | Kỳ vọng về mạng |
+| Situation | Network expectation |
 | --- | --- |
-| `cache` và `worker` cùng nối `backend` internal | Có thể phân giải tên service và kết nối TCP tới cổng đang lắng nghe |
-| `frontend_probe` chỉ nối `frontend`, còn `cache` chỉ nối `backend` | Không có mạng dùng chung trực tiếp; DNS tên `cache` không thuộc phạm vi của probe frontend |
-| `backend_probe` chỉ nối `backend` internal | Không có đường kết nối ra bên ngoài theo cơ chế bridge thông thường |
-| `api` nối đồng thời `frontend` và `backend` | Có đường liên lạc với cả hai mạng; **vẫn có thể có egress qua frontend** |
-| Host có quyền điều khiển Docker Engine | Vẫn có thể `docker compose exec`, `inspect`, thay đổi network và cấu hình container | 
-| Ứng dụng API chủ động gửi truy vấn Redis rồi trả dữ liệu cho HTTP client | Client vẫn có thể truy cập thông tin Redis **gián tiếp qua API** nếu mã nguồn cho phép |
+| `cache` and `worker` both join internal `backend` | Can resolve service names and open TCP connections to listening ports |
+| `frontend_probe` joins only `frontend`; `cache` joins only `backend` | No direct shared network; DNS name `cache` is out of `frontend_probe`'s scope |
+| `backend_probe` joins only internal `backend` | No outbound path over standard bridge networking |
+| `api` joins both `frontend` and `backend` | Can communicate on both networks; **can still have egress via `frontend`** |
+| Host with Docker Engine control | Can still run `docker compose exec`, `inspect`, and alter networks or container configs |
+| API app queries Redis and returns results to HTTP clients | Clients can still access Redis info **indirectly via the API** if source code permits |
 
-Do vậy, mạng internal giúp **giảm đường kết nối không cần thiết**, không thay thế xác thực, phân quyền, chính sách firewall của tổ chức, bảo vệ secrets, giới hạn quyền Docker hoặc kiểm tra nghiệp vụ.
+Therefore, an internal network **reduces unnecessary network paths**, without replacing authentication, authorization, organizational firewall policies, secrets protection, Docker privilege limits, or business-logic checks.
 
-### Internal network không đồng nghĩa “không ai đọc được dữ liệu”
+### An Internal Network Does Not Mean "Nobody Can Read the Data"
 
-Nếu Redis có mật khẩu hoặc dữ liệu quan trọng, không nên chỉ dựa vào `internal: true` để bảo vệ. Bất kỳ container nào được nối vào chính mạng đó (và có công cụ, quyền phù hợp) vẫn có thể thử truy cập Redis. Người có quyền quản trị Docker cũng có thể tạo container chẩn đoán, thực thi lệnh hoặc thay đổi kết nối mạng.
+If Redis holds passwords or sensitive data, do not rely solely on `internal: true` for protection. Any container attached to that same network (with suitable tools and access) can still attempt to reach Redis. Anyone with Docker administrative privileges can also run diagnostic containers, exec commands, or modify network attachments.
 
-**Nguyên tắc thực hành:** tách mạng theo mức cần kết nối, không publish cổng backend nếu không cần, đồng thời dùng xác thực và quản lý secrets cho các service có dữ liệu nhạy cảm.
+**Practical rule:** segment networks by connectivity needs, avoid publishing backend ports unless required, and enforce authentication and secrets management for services holding sensitive data.
 
-## 3. Service discovery và DNS chỉ có hiệu lực trong phạm vi mạng
+## 3. Service Discovery and DNS Are Scoped to Each Network
 
-Trên mạng Docker do người dùng tạo (như các mạng Compose), Docker cung cấp DNS nội bộ. Container gắn cùng mạng có thể phân giải nhau bằng **tên service** hoặc **network alias**.
+On user-defined Docker networks (such as Compose networks), Docker provides internal DNS. Containers attached to the same network can resolve one another by **service name** or **network alias**.
 
 ~~~yaml
 services:
@@ -107,34 +107,34 @@ networks:
     internal: true
 ~~~
 
-Đối với cấu hình này:
+For this configuration:
 
-- Từ `api`, hostname `cache` có thể phân giải được vì cả hai gắn `backend`.
-- Từ service chỉ gắn `frontend`, hostname `cache` thường **không phân giải** được qua Docker DNS của mạng đó.
-- Từ `cache`, hostname `api` phân giải được qua mạng backend.
-- Cổng Redis để kết nối **giữa container** là `6379`; không cần `ports: "6379:6379"`.
+- From `api`, hostname `cache` resolves because both attach to `backend`.
+- From a service attached only to `frontend`, hostname `cache` normally **does not resolve** through that network's Docker DNS.
+- From `cache`, hostname `api` resolves over the `backend` network.
+- The Redis port for **inter-container** connections is `6379`; `ports: "6379:6379"` is not required.
 
-**Tên service là định danh kết nối ổn định hơn IP**: khi Compose tạo lại container, địa chỉ IP có thể thay đổi, nhưng service vẫn được phát hiện theo tên nếu có mạng dùng chung. Mã nguồn cần xử lý reconnect hoặc tra cứu DNS lại khi kết nối cũ bị đóng.
+**Service names are more stable connection identifiers than IPs**: when Compose recreates containers, IP addresses may change, while services remain discoverable by name on shared networks. Application code should handle reconnecting or re-querying DNS when old connections drop.
 
-### Phân giải DNS khác với kết nối thành công
+### DNS Resolution Differs from Successful Connectivity
 
-Một phép kiểm tra như:
+A check like:
 
 ~~~bash
 docker compose exec api python -c "import socket; print(socket.gethostbyname('cache'))"
 ~~~
 
-chỉ cho thấy DNS trả về địa chỉ. Nó **không** chứng minh Redis đang lắng nghe, TCP đến được cổng, xác thực thành công hoặc ứng dụng biết sử dụng Redis.
+shows only that DNS returned an address. It **does not** prove Redis is listening, TCP reaches the port, authentication succeeds, or the app knows how to speak Redis.
 
-Một phép kiểm tra TCP:
+A TCP check:
 
 ~~~bash
 docker compose exec api python -c "import socket; s=socket.create_connection(('cache',6379),3); print('tcp-ok',s.getpeername()); s.close()"
 ~~~
 
-cho thấy container `api` có thể mở kết nối tới service `cache` tại cổng đó. Việc Redis thực sự phản hồi lệnh cần được kiểm tra riêng, ví dụ `redis-cli PING`.
+shows that `api` can open a connection to `cache` on that port. Whether Redis actually responds to commands must be tested separately, e.g., with `redis-cli PING`.
 
-### Network alias có phạm vi theo mạng
+### Network Aliases Are Scoped per Network
 
 ~~~yaml
 services:
@@ -150,13 +150,13 @@ networks:
     internal: true
 ~~~
 
-Các container thuộc `backend` có thể dùng `cache` hoặc `redis-internal`. Alias chỉ có hiệu lực trên mạng đã khai báo. Một alias có thể được dùng bởi nhiều container/service trong cùng mạng, khi đó **không được bảo đảm** nó luôn phân giải đến một container cụ thể. Tránh dùng alias trùng nhau cho những service có ý nghĩa khác nhau.
+Containers on `backend` can use either `cache` or `redis-internal`. Aliases take effect only on the declared network. The same alias can be attached to multiple containers/services on the same network, in which case **there is no guarantee** which specific container it resolves to. Avoid duplicate aliases for services with distinct roles.
 
-`hostname:` điều chỉnh hostname của container, `container_name:` đặt tên container ở cấp Docker Engine, còn `aliases:` đặt tên bổ sung **theo network**; không xem chúng là ba cách hoàn toàn tương đương để tạo tên service. Đặc biệt, `container_name` tĩnh gây khó khăn khi scale service.
+`hostname:` adjusts the container's internal hostname, `container_name:` sets the container name at the Docker Engine level, and `aliases:` adds names **per network**; do not treat these as three interchangeable ways to name services. In particular, static `container_name` hinders scaling a service.
 
-## 4. Tách biệt ba câu hỏi: network, port và ứng dụng
+## 4. Separating Three Questions: Network, Port, and Application
 
-Xét ba cấu hình:
+Consider this snippet:
 
 ~~~yaml
 services:
@@ -178,33 +178,33 @@ networks:
     internal: true
 ~~~
 
-| Thành phần | Compose/Docker làm gì? | Điều **không tự xảy ra** |
+| Component | What Compose/Docker does | What **does not happen automatically** |
 | --- | --- | --- |
-| `networks: [backend]` | Gắn container vào backend | Ứng dụng không tự kết nối service khác |
-| `internal: true` | Yêu cầu network cô lập bên ngoài | Không tự hạn chế truy cập từ container **cùng backend** |
-| `expose: ["6379"]` | Mô tả cổng nội bộ được service sử dụng | Không publish ra host; không là firewall giữa các container cùng mạng |
-| `ports: ["127.0.0.1:18097:8000"]` | Publish cổng host loopback 18097 tới cổng container 8000 | Không làm tiến trình Python tự lắng nghe cổng 8000 |
-| `depends_on:` | Điều phối thứ tự vòng đời; có thể chờ healthcheck | Không bảo đảm kết nối bền vững hoặc tự bật retry trong ứng dụng |
-| `healthcheck:` | Chạy phép kiểm tra đã khai báo | Không xác nhận toàn bộ nghiệp vụ hoặc quyền truy cập |
+| `networks: [backend]` | Attaches the container to `backend` | App does not automatically connect to other services |
+| `internal: true` | Requests an externally isolated network | Does not restrict access from containers **on the same `backend` network** |
+| `expose: ["6379"]` | Documents internal port used by the service | Does not publish to host; not a firewall between same-network containers |
+| `ports: ["127.0.0.1:18097:8000"]` | Publishes host loopback port 18097 to container port 8000 | Does not make the Python process automatically listen on port 8000 |
+| `depends_on:` | Coordinates lifecycle startup order; can wait for healthchecks | Does not guarantee resilient connections or enable retries in the app |
+| `healthcheck:` | Runs the declared check command | Does not validate full business logic or authorization |
 
-Với backend, thường **không cần khai báo `ports` và cũng không cần `expose`** để hai container cùng mạng giao tiếp. Service cần chủ động lắng nghe cổng; DNS và mạng là điều kiện cần, không phải điều kiện đủ.
+For backends, you typically **need neither `ports` nor `expose`** for two containers on the same network to communicate. A service must actively listen on its port; DNS and networks are necessary conditions, not sufficient ones.
 
-Địa chỉ host `127.0.0.1` trong phần `ports` chỉ giới hạn vị trí bind của published port theo khả năng của Docker/host. Nó không có nghĩa ứng dụng được chạy ở `127.0.0.1` **bên trong container**. Trong lab, Python sẽ lắng nghe `0.0.0.0:8000` để nhận kết nối từ Docker network.
+The host IP `127.0.0.1` in `ports` only restricts where the published port binds as supported by Docker/host. It does not mean the app runs on `127.0.0.1` **inside the container**. In the lab, Python listens on `0.0.0.0:8000` to accept connections from the Docker network.
 
-## 5. Bài thực hành: phân vùng frontend/backend và kiểm tra thật
+## 5. Hands-On Lab: Frontend/Backend Segmentation and Real Verification
 
-Bài lab dùng bốn service:
+This lab uses four services:
 
-1. `api`: Python HTTP server có mã gọi Redis `PING`, nối cả frontend lẫn backend.
-2. `cache`: Redis với AOF và named volume, **chỉ** nối backend internal.
-3. `frontend_probe`: Python chỉ nối frontend để kiểm tra DNS/HTTP; không thể gọi Redis qua tên service backend khi không có mạng dùng chung.
-4. `backend_probe`: Python chỉ nối backend để kiểm tra DNS/TCP Redis và đường ra ngoài.
+1. `api`: Python HTTP server with code that sends Redis `PING`, connected to both `frontend` and `backend`.
+2. `cache`: Redis with AOF and a named volume, attached **only** to internal `backend`.
+3. `frontend_probe`: Python attached only to `frontend` to test DNS/HTTP; cannot reach Redis by backend service name without a shared network.
+4. `backend_probe`: Python attached only to `backend` to test Redis DNS/TCP and outbound Internet connectivity.
 
-Đây là **môi trường lab**, không phải cấu hình production. Redis không đặt mật khẩu để thuận tiện minh họa phạm vi mạng; trong hệ thống thật cần cấu hình xác thực, quản lý secrets, chính sách truy cập và monitoring phù hợp.
+This is a **lab environment**, not a production config. Redis has no password configured to keep network-scope demonstration simple; real systems require authentication, secrets management, access policies, and monitoring.
 
-**Điều kiện:** Docker Engine/Desktop đang chạy, `docker compose version` dùng được, có kết nối để tải image lần đầu; cổng TCP 18097 trên host chưa bị chiếm. Tạo thư mục lab riêng, không dùng dữ liệu có giá trị.
+**Prerequisites:** Docker Engine/Desktop running, `docker compose version` available, connectivity to pull images initially, and host TCP port 18097 free. Create a dedicated lab directory without valuable data.
 
-### Bước 1: Tạo file `compose.yaml`
+### Step 1: Create the `compose.yaml` File
 
 ~~~yaml
 name: internal-net-lab
@@ -292,11 +292,11 @@ volumes:
   redis_data:
 ~~~
 
-Trong file này, vì mọi service đã gắn network **tường minh**, chúng không được tự động gắn thêm mạng `default` của project. Hai network được Compose tạo và đặt tên có tiền tố project, ví dụ `internal-net-lab_frontend` và `internal-net-lab_backend`.
+In this file, because every service attaches to networks **explicitly**, none of them is auto-attached to the project's `default` network. Compose creates two project-prefixed networks, e.g., `internal-net-lab_frontend` and `internal-net-lab_backend`.
 
-**Tại sao API nối hai mạng?** API là thành phần được phép nhận yêu cầu HTTP từ phía frontend và gọi Redis ở phía backend. Mô hình mạng không cản API làm cầu nối **ở tầng ứng dụng**; việc API có tiết lộ dữ liệu nhạy cảm hay không phụ thuộc mã nguồn, xác thực và phân quyền.
+**Why does `api` join two networks?** `api` is allowed to receive HTTP requests from `frontend` and query Redis on `backend`. The network model does not stop `api` from bridging **at the application layer**; whether `api` leaks sensitive data depends on source code, authentication, and authorization.
 
-### Bước 2: Kiểm tra cấu hình trước khi chạy
+### Step 2: Validate Configuration Before Running
 
 ~~~bash
 docker compose config --quiet
@@ -304,18 +304,18 @@ docker compose config
 docker compose config --services
 ~~~
 
-Ở đầu ra `config`, xác nhận:
+In `config` output, confirm:
 
 - `backend.internal: true`.
-- `frontend.internal` không bật và có driver bridge.
-- `api` nằm trên cả hai mạng, `cache` chỉ ở backend.
-- `frontend_probe` chỉ ở frontend; `backend_probe` chỉ ở backend.
-- Redis **không** có `ports:` publish lên host.
-- API publish `127.0.0.1:18097` tới cổng 8000 của container.
+- `frontend.internal` is not enabled and uses driver `bridge`.
+- `api` is on both networks; `cache` is only on `backend`.
+- `frontend_probe` is only on `frontend`; `backend_probe` is only on `backend`.
+- Redis has **no `ports:`** published to the host.
+- API publishes `127.0.0.1:18097` to container port 8000.
 
-`docker compose config` xác nhận **mô hình cấu hình**, nhưng chưa chứng minh Docker Engine tạo network thành công hoặc HTTP/TCP thực sự hoạt động.
+`docker compose config` validates the **configuration model**, without proving Docker Engine created networks successfully or that HTTP/TCP actually works.
 
-### Bước 3: Khởi động và xác nhận dịch vụ chạy
+### Step 3: Start Services and Confirm They Run
 
 ~~~bash
 docker compose up -d
@@ -324,45 +324,45 @@ docker compose logs --tail=25 api
 docker compose exec cache redis-cli PING
 ~~~
 
-Kết quả Redis thường là `PONG`. Healthcheck của Redis cần đạt healthy trước khi API được Compose khởi động theo `depends_on.condition: service_healthy`. API cũng có healthcheck riêng dựa vào HTTP endpoint mà mã Python thực hiện Redis `PING`.
+Redis should reply `PONG`. Redis's healthcheck must pass before Compose starts `api` per `depends_on.condition: service_healthy`. `api` also has its own healthcheck hitting the HTTP endpoint where Python issues Redis `PING`.
 
-Trên host đang chạy Docker, thử:
+On the host running Docker, test:
 
 ~~~bash
 curl http://127.0.0.1:18097/
 ~~~
 
-Kết quả kỳ vọng:
+Expected output:
 
 ~~~text
 api=ok
 redis=+PONG
 ~~~
 
-Dòng `redis=+PONG` là phản hồi Redis dạng inline protocol từ **mã Python API**, không phải Compose tự kết nối Redis.
+The line `redis=+PONG` is the inline-protocol Redis reply returned by **the Python API code**, not Compose connecting to Redis itself.
 
-Nếu `curl` không có trong shell, có thể mở `http://127.0.0.1:18097/` bằng trình duyệt. Với Docker Engine từ xa, `127.0.0.1` ở máy người dùng không nhất thiết là host Docker remote; khi đó phải kiểm tra địa chỉ và chính sách publish phù hợp.
+If `curl` is missing in your shell, open `http://127.0.0.1:18097/` in a browser. With a remote Docker Engine, `127.0.0.1` on the user's machine is not necessarily the remote Docker host; verify the appropriate address and publish policy in that case.
 
-### Bước 4: Xác minh DNS và HTTP từ frontend
+### Step 4: Verify DNS and HTTP from `frontend`
 
 ~~~bash
 docker compose exec frontend_probe python -c "import socket; print('api=', socket.gethostbyname('api'))"
 docker compose exec frontend_probe python -c "import urllib.request; print(urllib.request.urlopen('http://api:8000/',timeout=5).read().decode())"
 ~~~
 
-Hai lệnh kỳ vọng thành công: `frontend_probe` và `api` có **mạng frontend dùng chung**. HTTP `api:8000` sử dụng **cổng container**, không phải host port 18097.
+Both commands should succeed: `frontend_probe` and `api` **share the `frontend` network**. HTTP `api:8000` uses the **container port**, not host port 18097.
 
-Thử phân giải Redis từ frontend:
+Try resolving Redis from `frontend`:
 
 ~~~bash
 docker compose exec frontend_probe python -c "import socket; print(socket.gethostbyname('cache'))"
 ~~~
 
-**Lệnh này được chủ đích dự kiến thất bại**, thường bằng `socket.gaierror`, vì `cache` chỉ đăng ký trên backend và không có network chung với `frontend_probe`. Một phép thử thất bại như vậy là kết quả cần quan sát, **không phải lý do để thêm `cache` vào frontend cho tiện**.
+**This command is intentionally expected to fail**, typically with `socket.gaierror`, because `cache` is registered only on `backend` and shares no network with `frontend_probe`. Such a failed test is the expected observation—**not a reason to add `cache` to `frontend` for convenience**.
 
-Lưu ý: DNS có thể bị ảnh hưởng nếu bạn tự cấu hình `extra_hosts`, alias hoặc DNS ngoài. Trong lab này không có những ngoại lệ đó.
+Note: DNS can be influenced if you manually configure `extra_hosts`, aliases, or external DNS. This lab contains no such overrides.
 
-### Bước 5: Xác minh kết nối Redis từ backend
+### Step 5: Verify Redis Connectivity from `backend`
 
 ~~~bash
 docker compose exec backend_probe python -c "import socket; print('cache=', socket.gethostbyname('cache'))"
@@ -370,11 +370,11 @@ docker compose exec backend_probe python -c "import socket; s=socket.create_conn
 docker compose exec backend_probe python -c "import socket; print('api=', socket.gethostbyname('api'))"
 ~~~
 
-Cả `backend_probe`, `cache` và `api` cùng tham gia backend nên việc phân giải service và kết nối Redis TCP 6379 thường thành công. Phép thử TCP không gửi lệnh Redis; hãy dùng `docker compose exec cache redis-cli PING` khi muốn xác minh ứng dụng Redis.
+Because `backend_probe`, `cache`, and `api` all join `backend`, service resolution and Redis TCP 6379 connectivity should succeed. A TCP check sends no Redis commands; use `docker compose exec cache redis-cli PING` when verifying the Redis application itself.
 
-Đây là bằng chứng rằng `internal: true` **không cấm giao tiếp nội bộ trong chính network đó**.
+This proves that `internal: true` **does not block internal communication within that same network**.
 
-### Bước 6: Quan sát trạng thái internal và thành viên từng mạng
+### Step 6: Inspect Internal Flag and Network Members
 
 ~~~bash
 docker network ls --filter "label=com.docker.compose.project=internal-net-lab"
@@ -383,58 +383,58 @@ docker network inspect internal-net-lab_backend --format '{{range .Containers}}{
 docker network inspect internal-net-lab_frontend --format '{{range .Containers}}{{println .Name}}{{end}}'
 ~~~
 
-Dự kiến:
+Expected:
 
-- `.Internal` của network `internal-net-lab_backend` trả `true`.
-- Backend liệt kê `api`, `cache`, `backend_probe` (tên container thực tế có tiền tố project và hậu tố bản sao).
-- Frontend liệt kê `api`, `frontend_probe`.
-- `cache` không xuất hiện là thành viên của frontend.
+- `.Internal` on `internal-net-lab_backend` returns `true`.
+- `backend` lists `api`, `cache`, `backend_probe` (actual container names carry project prefix and replica suffix).
+- `frontend` lists `api`, `frontend_probe`.
+- `cache` does not appear as a member of `frontend`.
 
-Lệnh `docker network inspect` là bằng chứng **network membership/thuộc tính**. Kết quả truy vấn DNS/TCP ở hai bước trước là bằng chứng **hành vi kết nối thực tế**. Nên kết hợp cả hai thay vì suy đoán theo một dòng YAML.
+`docker network inspect` provides evidence of **network membership and attributes**. The DNS/TCP queries in the two prior steps provide evidence of **actual connectivity behavior**. Always combine both rather than guessing from a line of YAML.
 
-### Bước 7: Kiểm tra egress khi chỉ có internal network
+### Step 7: Test Egress When Attached Only to an Internal Network
 
-Để thử đường kết nối tới một địa chỉ IP công khai (không phụ thuộc DNS phân giải tên), chạy **cùng một phép thử** từ hai probe:
+To test connectivity to a public IP address (without relying on DNS name resolution), run **the exact same test** from both probes:
 
 ~~~bash
 docker compose exec frontend_probe python -c "import socket; s=socket.create_connection(('1.1.1.1',443),4); print('frontend-egress-ok'); s.close()"
 docker compose exec backend_probe python -c "import socket; s=socket.create_connection(('1.1.1.1',443),4); print('backend-egress-ok'); s.close()"
 ~~~
 
-Trong môi trường bridge Docker thông thường, nếu host có kết nối ra ngoài:
+In a standard Docker bridge environment where the host has outbound connectivity:
 
-- `frontend_probe` ở mạng bridge không internal **có thể** thiết lập TCP ra Internet.
-- `backend_probe` chỉ ở mạng internal thường **không có đường egress ra ngoài**, nên lệnh thứ hai có thể báo network unreachable hoặc timeout.
+- `frontend_probe` on the non-internal bridge network **can** establish TCP to the Internet.
+- `backend_probe` on only the internal network normally **has no outbound egress path**, so the second command reports network unreachable or times out.
 
-**Diễn giải thận trọng:** nếu **cả hai** lệnh đều thất bại, có thể host, VPN, proxy, firewall, NAT hoặc môi trường CI đã chặn kết nối Internet. Đây **không** phải bằng chứng riêng rằng `internal: true` đang hoạt động. Ngược lại, kết quả trong Docker Desktop, Engine remote hoặc network driver khác có thể khác; cần đối chiếu `docker network inspect` và chính sách mạng thực tế.
+**Interpret cautiously:** if **both** commands fail, the host, VPN, proxy, firewall, NAT, or CI environment may be blocking Internet access. That is **not independent proof** that `internal: true` is working. Conversely, results on Docker Desktop, remote Engines, or other network drivers may differ; verify against `docker network inspect` and actual network policies.
 
-Không dùng kiểm thử với một IP công khai đơn lẻ để khẳng định bảo mật. Khi cần chính sách egress nghiêm ngặt, kết hợp quy tắc mạng/firewall, quyền truy cập container, service authentication và kiểm thử ở đúng môi trường triển khai.
+Do not rely on testing a single public IP to claim security. When strict egress policies are required, combine network/firewall rules, container permissions, service authentication, and testing in the actual target deployment environment.
 
-### Bước 8: Chứng minh giới hạn của service nối nhiều mạng
+### Step 8: Demonstrate Limits of a Multi-Network Service
 
-API đang ở cả frontend và backend. Từ API, kiểm tra hostname Redis:
+`api` sits on both `frontend` and `backend`. From `api`, test the Redis hostname:
 
 ~~~bash
 docker compose exec api python -c "import socket; print(socket.gethostbyname('cache'))"
 ~~~
 
-Tên `cache` phải phân giải do API thuộc backend. Nếu `api` có đường egress qua frontend, việc backend là internal **không tự khóa toàn bộ egress của API**. Chính sách truy cập cần đánh giá tất cả network attachments của service, không chỉ một network.
+`cache` must resolve because `api` belongs to `backend`. If `api` has outbound egress through `frontend`, having `backend` marked internal **does not lock down all egress from `api`**. Access policies must evaluate all network attachments of a service, not just one network.
 
-Về mặt ứng dụng, client HTTP có thể gián tiếp nhận kết quả Redis thông qua API dù client không nối backend. Trong lab, API cố ý trả `redis=+PONG` để minh họa điều đó. Ở production, API phải giới hạn endpoint và dữ liệu trả về theo kiểm soát xác thực/phân quyền.
+At the application layer, HTTP clients can indirectly receive Redis output via `api` even though those clients are not on `backend`. In the lab, `api` intentionally returns `redis=+PONG` to illustrate this. In production, APIs must restrict endpoints and returned data using authentication/authorization controls.
 
-### Bước 9: Thử thay đổi sai để thấy hậu quả
+### Step 9: Try a Wrong Edit to Observe the Consequence
 
-**Đây là phép thử tùy chọn; lưu lại Compose file ban đầu trước khi sửa.**
+**This is an optional test; back up your original Compose file before editing.**
 
-Thử gỡ `backend` khỏi `api.networks`:
+Try removing `backend` from `api.networks`:
 
 ~~~yaml
-# Chỉ phần api.networks sau khi sửa thử:
+# Only the api.networks section after the test edit:
 networks:
   - frontend
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 docker compose config --quiet
@@ -442,161 +442,161 @@ docker compose up -d
 docker compose ps
 ~~~
 
-Cấu hình YAML vẫn có thể **hợp lệ**, nhưng API không còn cùng network với Redis. Khi gọi `http://127.0.0.1:18097/`, mã Python bắt lỗi DNS/TCP và có thể trả `503 cache-error: gaierror`; healthcheck API cũng có thể chuyển `unhealthy`.
+The YAML remains **valid**, yet `api` no longer shares a network with Redis. When calling `http://127.0.0.1:18097/`, the Python code catches the DNS/TCP failure and returns `503 cache-error: gaierror`; the `api` healthcheck may also flip to `unhealthy`.
 
-**Kết luận:** không có mạng dùng chung là một lỗi về topology; Compose không thể tự “sửa” logic API. Khôi phục mạng backend cho `api`, chạy `docker compose up -d` để áp dụng và kiểm tra endpoint trở lại.
+**Conclusion:** lacking a shared network is a topology error; Compose cannot magically "fix" API logic. Restore `backend` on `api`, run `docker compose up -d` to apply, and verify the endpoint again.
 
-### Bước 10: Kiểm tra dữ liệu bền vững và dọn lab
+### Step 10: Verify Data Persistence and Clean Up the Lab
 
-Ghi một giá trị Redis:
+Write a Redis key:
 
 ~~~bash
 docker compose exec cache redis-cli SET network_lesson "stored-in-volume"
 docker compose exec cache redis-cli GET network_lesson
 ~~~
 
-Giữ dữ liệu, dọn container/network:
+Preserve data while removing containers/networks:
 
 ~~~bash
 docker compose down
 ~~~
 
-Sau `down`, named volume `redis_data` mặc định vẫn tồn tại. Khởi động lại bằng `docker compose up -d`, rồi `GET network_lesson` vẫn có thể trả `"stored-in-volume"` nhờ Redis AOF và volume được dùng lại.
+After `down`, the named volume `redis_data` persists by default. Bringing the stack back up with `docker compose up -d`, `GET network_lesson` should still return `"stored-in-volume"` thanks to Redis AOF and the reused volume.
 
-Chỉ khi chắc chắn dữ liệu lab có thể xóa, dùng:
+Only when sure the lab data can be discarded, run:
 
 ~~~bash
 docker compose down -v
 ~~~
 
-Tùy chọn `-v` có thể **xóa named volume cùng dữ liệu**, không phải điều kiện cần để dọn network. Không dùng `-v` cho database cần sao lưu.
+The `-v` flag **deletes named volumes along with their data** and is not required to clean up networks. Never run `-v` on databases that must be preserved.
 
-## 6. Những hiểu nhầm thường gặp
+## 6. Common Misconceptions
 
-### Hiểu nhầm 1: “Internal network chặn mọi service giao tiếp với nhau”
+### Misconception 1: "An internal network blocks all services from talking to each other"
 
-Không đúng. Internal network chủ yếu giới hạn đường kết nối **ra bên ngoài mạng**; các container **cùng internal network** vẫn có thể trao đổi qua cổng mà ứng dụng thực sự lắng nghe.
+False. An internal network primarily restricts connectivity **outside the network**; containers **on the same internal network** can still communicate over ports their applications actually listen on.
 
-### Hiểu nhầm 2: “API nằm trên backend internal thì chắc chắn không ra Internet”
+### Misconception 2: "If the API is on internal `backend`, it definitely has no Internet access"
 
-Không đúng nếu API đồng thời tham gia frontend không internal. Service nhiều network có thể có đường ra ngoài qua network khác. Kiểm tra **toàn bộ** `services.api.networks`.
+False if the API simultaneously joins a non-internal `frontend` network. Multi-homed services can have outbound paths through other networks. Inspect **all** entries in `services.api.networks`.
 
-### Hiểu nhầm 3: “Thêm `expose: [6379]` là cấu hình firewall”
+### Misconception 3: "Adding `expose: [6379]` acts as a firewall"
 
-Không đúng. `expose` không tạo giới hạn bảo mật giữa các container cùng network; Docker network attachment, firewall và ứng dụng mới là các yếu tố thực sự ảnh hưởng đến kết nối.
+False. `expose` creates no security boundary between containers on the same network; Docker network attachments, firewalls, and the applications themselves are what actually govern connectivity.
 
-### Hiểu nhầm 4: “Không có `ports` thì container khác cũng không thể gọi Redis”
+### Misconception 4: "Without `ports`, other containers cannot call Redis either"
 
-Không đúng. `ports` dùng cho **publish lên host**, không cần cho kết nối giữa container thuộc cùng Docker network. Client nên dùng `cache:6379` theo tên service và **container port**.
+False. `ports` handles **publishing to the host**, which is not needed for communication between containers on the same Docker network. Clients should use `cache:6379` with the service name and **container port**.
 
-### Hiểu nhầm 5: “DNS phân giải `cache` tức là Redis có thể dùng được”
+### Misconception 5: "DNS resolving `cache` means Redis is usable"
 
-Không đủ. Cần kiểm tra TCP, Redis `PING`, xác thực và logic ứng dụng. Healthcheck chỉ đo điều đã khai báo, không chứng minh toàn bộ nghiệp vụ.
+Insufficient. You must verify TCP, Redis `PING`, authentication, and application logic. Healthchecks measure only what was declared, not full business functionality.
 
-### Hiểu nhầm 6: “`localhost` trong API nghĩa là Redis”
+### Misconception 6: "`localhost` inside `api` means Redis"
 
-Sai. `localhost` hoặc `127.0.0.1` trong container API trỏ về **chính container API**, không tự trỏ tới service Redis. Dùng `cache:6379` cho service Redis trên mạng dùng chung.
+False. `localhost` or `127.0.0.1` inside the `api` container points to **the `api` container itself**, not to the Redis service. Use `cache:6379` for the Redis service on the shared network.
 
-### Hiểu nhầm 7: “Hai Compose project có service tên `cache` sẽ luôn thấy nhau”
+### Misconception 7: "Two Compose projects with a service named `cache` always see each other"
 
-Không đúng. Service discovery phụ thuộc **network được dùng chung**, không chỉ trùng tên service. Với default network riêng theo project, hai project thường cô lập. Nếu kết nối cả hai project vào cùng external network, các service có thể thấy nhau; alias trùng tên trên mạng chung có thể làm kết quả phân giải không như mong muốn.
+False. Service discovery depends on **shared networks**, not matching service names alone. With separate default project networks, two projects are normally isolated. If both connect to the same external network, services can see each other; duplicate aliases on a shared network can make resolution unpredictable.
 
-### Hiểu nhầm 8: “Container `cache` không thấy từ frontend DNS nghĩa là bí mật đã an toàn”
+### Misconception 8: "Because `cache` isn't in `frontend` DNS, secrets are automatically safe"
 
-Không đủ. DNS chỉ là một phần của đường kết nối. Container có quyền Docker, ứng dụng API cho phép truy xuất gián tiếp, mount chung, cấu hình host/network khác hoặc lỗ hổng ứng dụng đều có thể làm thay đổi ranh giới truy cập. Bảo vệ secrets cần biện pháp riêng.
+Insufficient. DNS is only one piece of connectivity. Containers with Docker access, APIs permitting indirect reads, shared mounts, host/other network configs, or application vulnerabilities can all alter access boundaries. Protecting secrets requires dedicated measures.
 
-## 7. Bảng chẩn đoán khi mạng thực tế khác kỳ vọng
+## 7. Diagnostic Table When Actual Networking Differs from Expectations
 
-| Dấu hiệu | Nguyên nhân có thể | Cách kiểm tra/khắc phục |
+| Symptom | Possible cause | Check / Fix |
 | --- | --- | --- |
-| `socket.gaierror` với `cache` | Container thử không cùng network với `cache` | `docker compose config`, `docker network inspect`, kiểm tra `networks:` |
-| DNS thành công nhưng TCP `cache:6379` thất bại | Redis chưa lắng nghe, unhealthy, sai port hoặc có hạn chế mạng | `docker compose ps`, `logs cache`, `redis-cli PING` |
-| Từ host không gọi được `api` | Port mapping sai, bind sai địa chỉ, ứng dụng không lắng nghe hoặc cổng bị chiếm | Kiểm tra `ports`, `ps`, `logs api`, thử nội bộ rồi thử host |
-| `api` báo 503 sau khi đổi network | API không còn thuộc backend nên không gọi được Redis | Khôi phục `api.networks: [frontend, backend]` |
-| Backend-only vẫn phân giải hostname của một service “ngoài” | Cấu hình thực tế có network chung, alias, `extra_hosts` hoặc DNS khác | Kiểm tra `config`, `network inspect`, `/etc/hosts` và resolver |
-| Backend-only không ra Internet nhưng frontend-only cũng không ra | Host/CI có thể chặn outbound hoặc route/DNS có sự cố | So sánh hai probe với cùng đích; kiểm tra hạ tầng host |
-| API vẫn ra Internet dù backend internal | API còn nối frontend không internal | Kiểm tra tất cả network attachments và route |
-| `cache` bị truy cập từ project khác | Có external network chung, port publish hoặc container nối thêm mạng | Kiểm tra `networks`, `external`, `ports`, `docker network inspect` |
-| Đã sửa Compose nhưng kết quả cũ | Container chưa được tạo lại hoặc chạy sai project/file | Kiểm tra `docker compose config`, `up -d`, `-p`, `-f` |
-| Sau `down` dữ liệu Redis vẫn còn | Named volume được giữ mặc định | Đây là hành vi dự kiến; chỉ xóa volume khi được phép |
-| `docker network inspect` báo không có mạng | Tên project khác, network chưa tạo hoặc đang chạy sai Docker context | `docker context show`, `docker compose ls`, `docker network ls` |
+| `socket.gaierror` for `cache` | Calling container does not share a network with `cache` | `docker compose config`, `docker network inspect`, check `networks:` |
+| DNS succeeds yet TCP `cache:6379` fails | Redis not listening, unhealthy, wrong port, or network restriction | `docker compose ps`, `logs cache`, `redis-cli PING` |
+| Host cannot call `api` | Wrong port mapping, wrong bind address, app not listening, or port occupied | Check `ports`, `ps`, `logs api`, test internally first then from host |
+| `api` returns 503 after network edit | `api` no longer on `backend` so it cannot reach Redis | Restore `api.networks: [frontend, backend]` |
+| Backend-only still resolves an "external" service hostname | Actual config has a shared network, alias, `extra_hosts`, or other DNS | Inspect `config`, `network inspect`, `/etc/hosts`, and resolver |
+| Backend-only has no Internet, yet frontend-only fails too | Host/CI may block outbound traffic or route/DNS is broken | Compare both probes against the same target; check host infra |
+| `api` still reaches Internet despite internal `backend` | `api` also joins non-internal `frontend` | Inspect all network attachments and routes |
+| `cache` accessed from another project | Shared external network, published port, or multi-attached container | Check `networks`, `external`, `ports`, `docker network inspect` |
+| Edited Compose yet seeing old behavior | Containers not recreated or running wrong project/file | Check `docker compose config`, `up -d`, `-p`, `-f` |
+| Redis data remains after `down` | Named volume is preserved by default | Expected behavior; delete volumes only when authorized |
+| `docker network inspect` reports network missing | Different project name, network uncreated, or wrong Docker context | `docker context show`, `docker compose ls`, `docker network ls` |
 
-### Quy trình kiểm tra ngắn
+### Short Verification Sequence
 
 ~~~bash
-# Lớp 1: Compose đã hiểu topology nào?
+# Layer 1: What topology does Compose understand?
 docker compose config
 docker compose config --services
 
-# Lớp 2: Container và mạng đã được tạo ra sao?
+# Layer 2: How were containers and networks created?
 docker compose ps -a
 docker network ls --filter "label=com.docker.compose.project=internal-net-lab"
 docker network inspect internal-net-lab_backend
 
-# Lớp 3: DNS, TCP và ứng dụng thực sự đáp ứng ra sao?
+# Layer 3: How do DNS, TCP, and the app actually respond?
 docker compose exec api python -c "import socket; print(socket.gethostbyname('cache'))"
 docker compose exec api python -c "import socket; s=socket.create_connection(('cache',6379),3); print(s.getpeername()); s.close()"
 docker compose exec cache redis-cli PING
 ~~~
 
-Việc kiểm tra phải đi từ **mô hình** đến **trạng thái network** rồi đến **kết nối thực tế**. Không nên thay đổi security boundary chỉ để làm một phép thử DNS hết lỗi nếu thiết kế ban đầu chủ định hạn chế kết nối.
+Verification must progress from **the model** to **network state** to **actual connectivity**. Never weaken a security boundary merely to make a DNS check pass if the original design intentionally restricted access.
 
-## 8. Hướng dẫn thiết kế cho môi trường phát triển và kiểm thử tích hợp
+## 8. Design Guidelines for Development and Integration Testing Environments
 
-1. **Phân chia theo luồng giao tiếp cần thiết:** frontend/proxy có thể chỉ ở mạng client-facing, API ở cả frontend/backend, database hoặc cache chỉ ở backend.
-2. **Đặt `internal: true` cho backend khi cần ngăn egress từ container chỉ thuộc backend**, rồi kiểm chứng thực tế trên đúng Docker Engine và network driver.
-3. **Không publish port backend nếu không cần.** Dùng service name và container port để trao đổi nội bộ; khi phải truy cập database từ host để debug, cân nhắc giải pháp tạm thời có kiểm soát, tránh mở rộng mặc định.
-4. **Tránh IP tĩnh** làm điểm kết nối ứng dụng. Dùng tên service, xử lý DNS thay đổi/reconnect và healthcheck.
-5. **Chỉ gắn đúng network cần dùng:** một service hai mạng có thể trở thành cầu nối nghiệp vụ giữa hai vùng, nên cần xác thực, giới hạn endpoint và kiểm soát dữ liệu trả về.
-6. **Không coi network là secret store hoặc access control hoàn chỉnh.** Redis/database cần thiết kế xác thực, least privilege, secrets, logging và backup riêng.
-7. **Kiểm soát tên project và external network:** project name khác nhau thường tạo network riêng; network khai báo `external: true` có thể nối nhiều project lại. Không dùng tên external chung một cách vô ý.
-8. **Kiểm chứng cả truy cập thành công và truy cập bị từ chối:** thử từ probe ở frontend, backend và host. Cần biết phép thử nào dự kiến thất bại để không biến lỗi dự kiến thành lý do mở mạng.
-9. **Giới hạn độ tin cậy của phép thử egress đơn lẻ:** việc không nối được một IP công khai có thể do host hoặc môi trường CI; so sánh từ network không internal và kiểm tra chính sách host.
-10. **Dọn dữ liệu đúng vòng đời:** `down` gỡ container và network của project, nhưng named volume được giữ; `down -v` có thể làm mất dữ liệu.
+1. **Segment by required communication flows:** frontend/proxy only on client-facing networks, API on both frontend/backend, databases or caches only on backend.
+2. **Set `internal: true` on backend when blocking egress from backend-only containers**, and verify runtime behavior on the target Docker Engine and network driver.
+3. **Do not publish backend ports unnecessarily.** Use service names and container ports internally; if host debugging of a DB is required, consider controlled temporary solutions rather than broad default exposure.
+4. **Avoid static IPs** as application connection endpoints. Use service names, handle DNS changes/reconnection, and configure healthchecks.
+5. **Attach only required networks:** a service on two networks can act as a business bridge between zones, so enforce authentication, endpoint restrictions, and output filtering.
+6. **Do not treat networks as a secret store or complete access control.** Redis/databases still require authentication, least privilege, secrets, logging, and backups.
+7. **Control project names and external networks:** distinct project names normally isolate networks; `external: true` networks can link multiple projects. Avoid unintended shared external names.
+8. **Verify both allowed and denied paths:** probe from frontend, backend, and host. Know which checks are expected to fail so expected denials don't lead to opening networks carelessly.
+9. **Be cautious relying on a single egress test:** failing to reach one public IP could stem from the host or CI environment; compare against a non-internal network and check host policies.
+10. **Clean up data according to lifecycle:** `down` removes project containers and networks while preserving named volumes; `down -v` deletes data.
 
-### Vấn đề đặc biệt: `network_mode`
+### Special Case: `network_mode`
 
-Trong Compose, `network_mode: host` dùng network stack của host, không hoạt động theo quy tắc kết nối service-name trên các mạng bridge do Compose tạo. `network_mode: none` vô hiệu hóa mạng của container. Không trộn tùy tiện `network_mode` với `networks` trên cùng service: chúng diễn đạt những cơ chế khác nhau, và một số kết hợp bị Compose từ chối.
+In Compose, `network_mode: host` uses the host's network stack and does not follow service-name resolution rules on Compose-created bridge networks. `network_mode: none` disables container networking. Do not arbitrarily mix `network_mode` and `networks` on the same service: they express different mechanisms, and certain combinations are rejected by Compose.
 
-Với nhu cầu phân vùng frontend/backend thông thường, dùng `networks:` tường minh như lab sẽ trực quan và dễ kiểm tra hơn `network_mode: host`.
+For ordinary frontend/backend segmentation, explicit `networks:` as in this lab is far clearer and easier to verify than `network_mode: host`.
 
-## 9. Bài tập tự kiểm tra
+## 9. Self-Check Exercises
 
-**Câu 1.** Một Redis service chỉ nối `backend` có `internal: true`. Một service khác cũng thuộc `backend` có phân giải và kết nối Redis được không?  
-**Đáp án:** Có thể, nếu Redis đang lắng nghe đúng cổng và không có hạn chế bổ sung. Internal không chặn kết nối giữa các thành viên cùng mạng.
+**Question 1.** A Redis service joins only `backend` with `internal: true`. Can another service also on `backend` resolve and connect to Redis?  
+**Answer:** Yes, provided Redis is listening on the right port and no additional restrictions block it. `internal` does not block communication among members of the same network.
 
-**Câu 2.** Service `frontend_probe` chỉ nối `frontend`, Redis chỉ nối `backend`. Vì sao `gethostbyname('cache')` thường thất bại?  
-**Đáp án:** Vì hai container không có mạng Docker dùng chung, tên service Redis không nằm trong phạm vi DNS của frontend.
+**Question 2.** Service `frontend_probe` joins only `frontend`; Redis joins only `backend`. Why does `gethostbyname('cache')` normally fail?  
+**Answer:** Because the two containers share no Docker network, so the Redis service name is outside `frontend`'s DNS scope.
 
-**Câu 3.** Nếu API nối cả frontend và backend, `internal: true` của backend có bảo đảm API không ra Internet không?  
-**Đáp án:** Không. API có thể có đường egress qua frontend không internal.
+**Question 3.** If `api` joins both `frontend` and `backend`, does `internal: true` on `backend` guarantee `api` cannot reach the Internet?  
+**Answer:** No. `api` can still have an egress path through the non-internal `frontend` network.
 
-**Câu 4.** Có cần `ports: ["6379:6379"]` để API gọi Redis không?  
-**Đáp án:** Không. API chỉ cần cùng network với Redis và dùng `cache:6379`. Publish port là để tạo đường truy cập từ host/ngoài mạng.
+**Question 4.** Is `ports: ["6379:6379"]` needed for `api` to call Redis?  
+**Answer:** No. `api` only needs to share a network with Redis and connect to `cache:6379`. Publishing ports exposes access to the host/external side.
 
-**Câu 5.** `socket.gethostbyname('cache')` thành công nhưng `socket.create_connection(('cache',6379),3)` lỗi. Nên làm gì?  
-**Đáp án:** DNS đã hoạt động; kiểm tra Redis running/healthy, cổng lắng nghe, logs và các hạn chế kết nối tiếp theo.
+**Question 5.** `socket.gethostbyname('cache')` succeeds, yet `socket.create_connection(('cache',6379),3)` fails. What should you do?  
+**Answer:** DNS already works; check whether Redis is running/healthy, listening on the port, logs, and any further connectivity restrictions.
 
-**Câu 6.** Vì sao phép thử TCP tới `1.1.1.1:443` thất bại từ backend không đủ khẳng định toàn bộ hệ thống được bảo mật?  
-**Đáp án:** Nó có thể thất bại do host hoặc mạng ngoài chặn, và chỉ kiểm tra một đường kết nối. Cần kiểm tra network membership, route, các service đa mạng, quyền host và chính sách ứng dụng.
+**Question 6.** Why is a failing TCP check to `1.1.1.1:443` from `backend` insufficient to declare the whole system secure?  
+**Answer:** It could fail due to host or upstream network blocking, and it tests only one outbound path. You must inspect network membership, routes, multi-homed services, host privileges, and application policies.
 
-**Câu 7.** Hai project cùng có service tên `cache` có tự phân giải được nhau không?  
-**Đáp án:** Không, nếu chúng ở các network project riêng. Chỉ khi dùng chung network hoặc có cấu hình kết nối khác mới có khả năng liên lạc.
+**Question 7.** Do two projects both having a service named `cache` automatically resolve each other?  
+**Answer:** No, if they use separate project networks. Only when sharing a network or configured with another connectivity path can they reach each other.
 
-**Câu 8.** Tại sao API vẫn có thể trả dữ liệu từ Redis cho người dùng dù người dùng không ở backend?  
-**Đáp án:** API tham gia cả hai mạng và chủ động gọi Redis rồi gửi kết quả về HTTP. Network segmentation không thay thế phân quyền ở API.
+**Question 8.** Why can `api` still return Redis data to users even though users are not on `backend`?  
+**Answer:** `api` participates in both networks and actively queries Redis before sending HTTP responses. Network segmentation does not replace authorization in the API.
 
-**Câu 9.** Sau `docker compose down`, named volume Redis có mất không?  
-**Đáp án:** Không theo mặc định. Cần chú ý `down -v` sẽ thêm thao tác xóa volume trong phạm vi Compose quản lý.
+**Question 9.** After `docker compose down`, is the Redis named volume lost?  
+**Answer:** Not by default. Note that `down -v` adds deletion of volumes managed within Compose's scope.
 
-**Tóm lại:** `internal: true` giúp tạo mạng cô lập bên ngoài; **ai kết nối được ai** được quyết định bởi các mạng dùng chung, service discovery và cổng đang lắng nghe. Hãy kiểm chứng bằng cả `docker network inspect`, DNS, TCP và hành vi ứng dụng thay vì dựa vào một thuộc tính YAML.
+**Summary:** `internal: true` creates an externally isolated network; **who can reach whom** is governed by shared networks, service discovery, and listening ports. Verify with `docker network inspect`, DNS, TCP, and application behavior rather than relying on a single YAML attribute.
 
-## Tài liệu tham khảo
+## References
 
-- Docker Docs — [Define and manage networks in Docker Compose](https://docs.docker.com/reference/compose-file/networks/): mạng mặc định, `internal: true`, `external`, network name và thuộc tính Compose.
-- Docker Docs — [Networking in Compose](https://docs.docker.com/compose/how-tos/networking/): DNS theo tên service, phạm vi network, network internal, nhiều mạng, truy cập giữa các project và cách chẩn đoán.
-- Docker Docs — [Service networks và aliases](https://docs.docker.com/reference/compose-file/services/#networks): các network service tham gia, alias theo network và giới hạn khi alias trùng.
-- Docker Docs — [Bridge network driver](https://docs.docker.com/engine/network/drivers/bridge/): phạm vi truy cập giữa containers, user-defined bridge và port publishing.
-- Docker Docs — [Networking overview](https://docs.docker.com/engine/network/): DNS của Docker, tùy chọn network và cách quản lý kết nối.
-- Docker Docs — [`docker network inspect`](https://docs.docker.com/reference/cli/docker/network/inspect/): kiểm tra thuộc tính và các container kết nối network.
-- Docker Docs — [`docker compose config`](https://docs.docker.com/reference/cli/docker/compose/config/), [`docker compose ps`](https://docs.docker.com/reference/cli/docker/compose/ps/): kiểm tra model và trạng thái runtime.
+- Docker Docs — [Define and manage networks in Docker Compose](https://docs.docker.com/reference/compose-file/networks/): default networks, `internal: true`, `external`, network names, and Compose attributes.
+- Docker Docs — [Networking in Compose](https://docs.docker.com/compose/how-tos/networking/): service-name DNS, network scope, internal networks, multiple networks, cross-project access, and diagnostics.
+- Docker Docs — [Service networks and aliases](https://docs.docker.com/reference/compose-file/services/#networks): service network attachments, per-network aliases, and limits when aliases collide.
+- Docker Docs — [Bridge network driver](https://docs.docker.com/engine/network/drivers/bridge/): container-to-container reachability, user-defined bridges, and port publishing.
+- Docker Docs — [Networking overview](https://docs.docker.com/engine/network/): Docker DNS, network options, and managing connectivity.
+- Docker Docs — [`docker network inspect`](https://docs.docker.com/reference/cli/docker/network/inspect/): inspecting attributes and containers attached to a network.
+- Docker Docs — [`docker compose config`](https://docs.docker.com/reference/cli/docker/compose/config/), [`docker compose ps`](https://docs.docker.com/reference/cli/docker/compose/ps/): checking the model and runtime status.

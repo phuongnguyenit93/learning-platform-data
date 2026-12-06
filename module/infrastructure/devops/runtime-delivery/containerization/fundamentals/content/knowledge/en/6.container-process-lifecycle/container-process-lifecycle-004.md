@@ -1,16 +1,16 @@
-# Liệt kê container và đọc các trạng thái created, running, exited
+# Listing Containers and Reading created, running, and exited States
 
-> **Chương:** Chạy container và quản lý vòng đời tiến trình
+> **Chapter:** Running Containers and Process Lifecycle Management
 
-Trong module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**, người học tìm hiểu cách container đóng gói và cô lập ứng dụng thông qua image, layers, runtime, namespaces và cgroups; đồng thời thực hành xây dựng, phân phối và chạy image, quản lý mạng, lưu trữ, tài nguyên, bảo mật và vòng đời triển khai. Khi vận hành, việc biết container nào đang chạy, container nào mới được tạo và container nào đã kết thúc là thao tác cơ bản để kiểm tra triển khai, điều tra lỗi và dọn dẹp tài nguyên.
+In the **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module, learners explore how containers package and isolate applications via images, layers, runtimes, namespaces, and cgroups, and practice building, distributing, and running images while managing networking, storage, resources, security, and deployment lifecycles. In operations, knowing which containers are running, which were just created, and which have terminated is fundamental for verifying deployments, investigating failures, and cleaning up resources.
 
-Docker cung cấp lệnh `docker ps` (cũng có dạng đầy đủ `docker container ls`) để liệt kê container. Kết hợp tùy chọn hiển thị tất cả, bộ lọc, định dạng đầu ra và `docker inspect`, người vận hành có thể đọc trạng thái một cách nhất quán. Ba trạng thái trọng tâm trong bài là **created**, **running** và **exited**.
+Docker provides `docker ps` (also available in its full form `docker container ls`) to list containers. By combining options to display all containers, filters, output formatting, and `docker inspect`, operators can read container states consistently. The three focal states in this lesson are **created**, **running**, and **exited**.
 
-## 1. Container là đối tượng có vòng đời riêng
+## 1. Containers Are Objects with Their Own Lifecycle
 
-Image là mẫu chỉ đọc dùng để tạo container. Khi tạo container, Docker tạo một đối tượng có cấu hình riêng, filesystem có lớp ghi, thông tin mạng, mount, giới hạn tài nguyên và trạng thái vòng đời. Khi container chạy, runtime khởi động tiến trình chính được khai báo trong image hoặc được truyền khi tạo container.
+An image is a read-only template used to create containers. When creating a container, Docker creates an object with its own configuration, a filesystem with a writable layer, network settings, mounts, resource limits, and lifecycle state. When the container runs, the runtime starts the main process declared in the image or passed at container creation.
 
-Vòng đời cơ bản có thể hình dung như sau:
+The basic lifecycle can be visualized as follows:
 
 ```mermaid
 flowchart TD
@@ -26,106 +26,106 @@ flowchart TD
     T --> X
 ```
 
-Container có thể được khởi động lại sau khi đã exited. Khi tiến trình chính kết thúc, container không tự động biến mất; đối tượng container và metadata thường vẫn còn để người vận hành xem log, mã thoát, cấu hình hoặc khởi động lại. Container chỉ bị xóa khi có thao tác remove, chính sách tự xóa hoặc một công cụ quản lý thực hiện dọn dẹp.
+A container can be started again after entering the `exited` state. When the main process terminates, the container does not vanish automatically; the container object and metadata typically remain so operators can inspect logs, exit codes, and configuration, or restart it. A container is removed only through an explicit remove operation, an auto-remove policy, or cleanup by a management tool.
 
-Trạng thái của container mô tả vòng đời tiến trình chính ở tầng container engine. Nó không thay thế việc kiểm tra ứng dụng có phục vụ tốt hay không. Ví dụ, một tiến trình web có thể vẫn ở trạng thái running nhưng không phản hồi request; trạng thái ứng dụng cần được quan sát thêm bằng health check, log và phép kiểm tra chức năng.
+Container state describes the lifecycle of the main process at the container engine layer. It does not replace checking whether the application is serving requests properly. For example, a web process can remain in the `running` state while failing to respond to requests; application status requires additional observation via health checks, logs, and functional checks.
 
-## 2. Ba trạng thái created, running và exited
+## 2. The Three States: created, running, and exited
 
-### 2.1. created — đã tạo, chưa khởi chạy
+### 2.1. created — Created, Not Yet Started
 
-Container ở trạng thái `created` sau khi Docker đã tạo đối tượng container nhưng chưa khởi chạy tiến trình chính. Cấu hình và thông tin cần thiết cho lần chạy đã được lưu, nhưng ứng dụng chưa thực thi.
+A container is in the `created` state after Docker has created the container object without starting its main process. The configuration and metadata needed for execution are saved, but the application has not run yet.
 
-Có thể tạo container mà chưa chạy bằng `docker create`:
+A container can be created without starting using `docker create`:
 
 ```bash
 docker create --name lifecycle-demo alpine:3.20 sh -c 'while true; do sleep 3600; done'
 ```
 
-Kiểm tra:
+Inspect it:
 
 ```bash
 docker ps -a --filter "name=lifecycle-demo"
 docker inspect --format 'status={{.State.Status}} pid={{.State.Pid}}' lifecycle-demo
 ```
 
-Kết quả mong đợi có trạng thái `Created` trong cột STATUS và `State.Status` là `created`. PID của tiến trình chính thường là `0`, vì container chưa được start.
+The expected output shows `Created` in the STATUS column and `State.Status` as `created`. The main process PID is normally `0` because the container has not been started yet.
 
-Trạng thái này hữu ích khi muốn chuẩn bị container trước, sau đó kiểm tra cấu hình hoặc quyết định thời điểm khởi chạy. Một container created có thể được start bằng `docker start` hoặc xóa bằng `docker rm`.
+This state is useful when staging a container first, inspecting its configuration, or controlling startup timing. A `created` container can be started with `docker start` or removed with `docker rm`.
 
-### 2.2. running — tiến trình chính đang chạy
+### 2.2. running — Main Process Is Running
 
-Container chuyển sang `running` khi tiến trình chính đã được khởi chạy và chưa kết thúc. Với container đang chạy, Docker hiển thị trạng thái trong danh sách mặc định:
+A container transitions to `running` once its main process has launched and has not terminated. For running containers, Docker shows the status in the default listing:
 
 ```bash
 docker start lifecycle-demo
 docker ps
 ```
 
-Kiểm tra chi tiết:
+Detailed inspection:
 
 ```bash
 docker inspect --format 'status={{.State.Status}} running={{.State.Running}} pid={{.State.Pid}} started={{.State.StartedAt}}' lifecycle-demo
 ```
 
-Một container running có PID host của tiến trình chính. PID này hữu ích khi kiểm tra process table, namespace và cgroup từ máy chủ Linux.
+A `running` container has a host PID for its main process. This PID is useful when inspecting process tables, namespaces, and cgroups from the Linux host.
 
-Cần phân biệt running với healthy. Running chỉ cho biết tiến trình chính chưa kết thúc theo góc nhìn container engine. Nếu image khai báo health check, Docker còn theo dõi trạng thái sức khỏe riêng như `starting`, `healthy` hoặc `unhealthy`. Một container có thể đang running nhưng unhealthy vì ứng dụng không đáp ứng phép kiểm tra.
+Distinguish `running` from `healthy`. `running` only means the main process has not exited from the container engine's perspective. If an image defines a health check, Docker tracks a separate health status such as `starting`, `healthy`, or `unhealthy`. A container can be `running` yet `unhealthy` if the application fails the health check.
 
-### 2.3. exited — tiến trình chính đã kết thúc
+### 2.3. exited — Main Process Has Terminated
 
-Container chuyển sang `exited` khi tiến trình chính kết thúc. Nguyên nhân có thể là ứng dụng hoàn thành công việc, tự thoát do lỗi, nhận tín hiệu dừng hoặc bị kernel kết thúc.
+A container transitions to `exited` when its main process terminates. Causes include completing its work, self-exiting on error, receiving a stop signal, or being terminated by the kernel.
 
-Ví dụ tạo một container chạy lệnh ngắn rồi thoát:
+Example creating a container that runs a short command and exits:
 
 ```bash
 docker run --name job-once alpine:3.20 sh -c 'echo "job completed"; exit 7'
 ```
 
-Sau khi lệnh kết thúc, xem container:
+After the command finishes, inspect the container:
 
 ```bash
 docker ps -a --filter "name=job-once"
 docker inspect --format 'status={{.State.Status}} exit={{.State.ExitCode}} error={{.State.Error}} finished={{.State.FinishedAt}}' job-once
 ```
 
-Ở ví dụ trên, tiến trình trả mã thoát `7`, vì vậy trạng thái container là exited và `State.ExitCode` phản ánh mã đó. Mã `0` thường biểu thị tiến trình kết thúc thành công theo quy ước chương trình; mã khác `0` thường cho biết có lỗi hoặc một kết quả đặc biệt. Ý nghĩa cụ thể phụ thuộc ứng dụng.
+In this example, the process returns exit code `7`, so the container state is `exited` and `State.ExitCode` reflects that code. Exit code `0` conventionally indicates successful completion; non-zero codes usually indicate an error or special outcome. Exact meanings depend on the application.
 
-Container exited vẫn có thể xem log và cấu hình:
+Logs and configuration remain inspectable for an `exited` container:
 
 ```bash
 docker logs job-once
 docker inspect job-once
 ```
 
-Có thể khởi chạy lại container đã exited bằng `docker start job-once`. Docker chạy lại cấu hình command/entrypoint đã lưu cho container; nếu lệnh luôn kết thúc ngay, container sẽ nhanh chóng quay lại exited.
+An `exited` container can be started again with `docker start job-once`. Docker re-runs the saved command/entrypoint configuration for that container; if the command always finishes immediately, the container will quickly return to `exited`.
 
-## 3. Vì sao docker ps không hiển thị mọi container?
+## 3. Why Does docker ps Not Show Every Container?
 
-Mặc định, `docker ps` chỉ liệt kê container đang chạy. Đây là lựa chọn tiện lợi để kiểm tra workload hiện hoạt, nhưng có thể khiến người mới nghĩ rằng container đã dừng hoặc mới tạo bị mất.
+By default, `docker ps` lists only running containers. This is a convenient default for checking active workloads, though it can mislead beginners into thinking stopped or newly created containers disappeared.
 
-Dùng `-a` hoặc `--all` để hiển thị mọi container, bao gồm created, running, exited và những trạng thái khác:
+Use `-a` or `--all` to display all containers, including `created`, `running`, `exited`, and other states:
 
 ```bash
-# Chỉ hiển thị container đang chạy
+# Show only running containers
 docker ps
 
-# Hiển thị tất cả container, kể cả đã dừng
+# Show all containers, including stopped ones
 docker ps -a
 
-# Cú pháp đầy đủ tương đương
+# Equivalent full syntax
 docker container ls --all
 ```
 
-Có thể chỉ lấy ID:
+To retrieve IDs only:
 
 ```bash
 docker ps -aq
 ```
 
-Lệnh này hữu ích khi kết hợp với script, nhưng không nên truyền danh sách ID vào lệnh xóa nếu chưa lọc và xác nhận đúng đối tượng.
+This command is useful in scripts, but never pass ID lists into delete commands without filtering and verifying the exact target objects first.
 
-Cột STATUS trong danh sách là chuỗi dễ đọc dành cho con người, ví dụ:
+The STATUS column in the listing is a human-readable string, for example:
 
 ```text
 CONTAINER ID   IMAGE       COMMAND                  CREATED          STATUS                     PORTS     NAMES
@@ -134,237 +134,237 @@ b2c3d4e5f6a1   alpine      "sh -c 'exit 7'"        1 minute ago     Exited (7) 1
 c3d4e5f6a1b2   nginx       "/docker-entrypoint…"   30 seconds ago   Created                              web-pending
 ```
 
-Đây là dữ liệu minh họa. Thời gian và cách rút gọn COMMAND thay đổi theo container thực tế. Để đọc trạng thái bằng script, nên dùng bộ lọc hoặc trường có cấu trúc từ `docker inspect`, thay vì phân tích chuỗi STATUS hiển thị.
+This is illustrative data. Timestamps and truncated COMMAND strings vary per actual container. For reading states in scripts, use filters or structured fields from `docker inspect` rather than parsing the human-facing STATUS column.
 
-## 4. Lọc container theo trạng thái
+## 4. Filtering Containers by State
 
-`docker ps` hỗ trợ bộ lọc `status` để chọn trạng thái vòng đời. Có thể dùng cùng `-a` để tìm cả container đã dừng.
+`docker ps` supports the `status` filter to select lifecycle states. It can be combined with `-a` to locate stopped containers as well.
 
-Liệt kê container đang chạy:
+List running containers:
 
 ```bash
 docker ps --filter "status=running"
 ```
 
-Liệt kê container mới tạo nhưng chưa chạy:
+List newly created but not yet started containers:
 
 ```bash
 docker ps -a --filter "status=created"
 ```
 
-Liệt kê container đã kết thúc:
+List terminated containers:
 
 ```bash
 docker ps -a --filter "status=exited"
 ```
 
-Liệt kê container exited có mã thoát bằng `0`:
+List `exited` containers with exit code `0`:
 
 ```bash
 docker ps -a --filter "status=exited" --filter "exited=0"
 ```
 
-Tìm container exited có mã thoát `7`:
+Find `exited` containers with exit code `7`:
 
 ```bash
 docker ps -a --filter "status=exited" --filter "exited=7"
 ```
 
-Bộ lọc `status` chọn trạng thái container; bộ lọc `exited` chọn mã thoát. Có thể kết hợp với các bộ lọc khác như tên hoặc label:
+The `status` filter selects the container state; the `exited` filter selects the exit code. These can be combined with other filters such as name or label:
 
 ```bash
 docker ps -a --filter "status=running" --filter "name=api"
 docker ps -a --filter "status=exited" --filter "label=org.example.project=catalog"
 ```
 
-Các bộ lọc khác nhau được kết hợp để thu hẹp kết quả. Khi dùng nhiều giá trị cho cùng một khóa filter, cách kết hợp có thể theo logic OR tùy bộ lọc; hãy đọc trợ giúp của lệnh hoặc kiểm tra kết quả thực tế nếu script phụ thuộc vào quy tắc đó.
+Different filter keys combine to narrow results. When passing multiple values for the same filter key, combination can follow OR logic depending on the filter; check command help or test actual output if scripts rely on that rule.
 
-Có thể xem danh sách các tùy chọn được hỗ trợ trên phiên bản Docker đang cài:
+List supported options on your installed Docker version:
 
 ```bash
 docker ps --help
 ```
 
-Không nên nhầm bộ lọc `status` của container với `health`. `health=healthy` hoặc `health=unhealthy` là trạng thái health check, nếu image hoặc cấu hình container có khai báo health check.
+Do not confuse the container `status` filter with `health`. `health=healthy` or `health=unhealthy` reflects health check status, if configured in the image or container setup.
 
-## 5. Đọc đầu ra docker ps
+## 5. Reading docker ps Output
 
-`docker ps -a` thường hiển thị các cột:
+`docker ps -a` typically displays these columns:
 
-| Cột | Ý nghĩa |
+| Column | Meaning |
 |---|---|
-| CONTAINER ID | ID rút gọn của container |
-| IMAGE | Image được dùng để tạo container |
-| COMMAND | Lệnh chính, có thể được rút gọn |
-| CREATED | Thời điểm đối tượng container được tạo |
-| STATUS | Trạng thái vòng đời và thời gian liên quan |
-| PORTS | Các cổng được publish hoặc ánh xạ |
-| NAMES | Tên container |
+| CONTAINER ID | Shortened container ID |
+| IMAGE | Image used to create the container |
+| COMMAND | Main command, possibly truncated |
+| CREATED | Time when the container object was created |
+| STATUS | Lifecycle state and associated duration |
+| PORTS | Published or mapped ports |
+| NAMES | Container name |
 
-Cột STATUS cần được đọc cẩn thận:
+The STATUS column should be read carefully:
 
-- `Created`: container đã được tạo, chưa chạy.
-- `Up 5 minutes`: container đang running trong khoảng thời gian hiển thị.
-- `Exited (0) 2 minutes ago`: tiến trình chính đã kết thúc với mã thoát 0.
-- `Exited (1) 2 minutes ago`: tiến trình chính đã kết thúc với mã thoát 1.
-- `Restarting (1) 10 seconds ago`: runtime đang thực hiện chính sách khởi động lại sau khi tiến trình kết thúc.
-- `Paused`: container đang tạm dừng.
-- `Dead`: container ở trạng thái lỗi nghiêm trọng trong quản lý vòng đời.
+- `Created`: container has been created, not yet running.
+- `Up 5 minutes`: container has been `running` for the displayed duration.
+- `Exited (0) 2 minutes ago`: main process terminated with exit code 0.
+- `Exited (1) 2 minutes ago`: main process terminated with exit code 1.
+- `Restarting (1) 10 seconds ago`: runtime is applying a restart policy after the process exited.
+- `Paused`: container is paused.
+- `Dead`: container is in a critical lifecycle management error state.
 
-Docker có các trạng thái khác ngoài ba trạng thái trọng tâm như `restarting`, `paused`, `removing` và `dead`. Khi điều tra, không nên ép mọi giá trị STATUS vào ba nhóm created/running/exited.
+Docker has states beyond the three core ones, including `restarting`, `paused`, `removing`, and `dead`. When investigating, do not force every STATUS value into just `created`/`running`/`exited`.
 
-### 5.1. Hiển thị cột theo nhu cầu
+### 5.1. Customizing Displayed Columns
 
-Dùng `--format` để chọn thông tin và tạo bảng dễ đọc:
+Use `--format` to select fields and create readable tables:
 
 ```bash
 docker ps -a --format 'table {{.ID}}\t{{.Names}}\t{{.Image}}\t{{.Status}}'
 ```
 
-Có thể hiển thị thêm label:
+Labels can also be displayed:
 
 ```bash
 docker ps -a --format 'table {{.Names}}\t{{.Status}}\t{{.Labels}}'
 ```
 
-Một số placeholder thường dùng gồm `.ID`, `.Image`, `.Command`, `.CreatedAt`, `.RunningFor`, `.Ports`, `.Status`, `.Size`, `.Names`, `.Labels`, `.Mounts` và `.Networks`. Tập placeholder cụ thể phụ thuộc phiên bản Docker; xem `docker ps --help` để kiểm tra.
+Common placeholders include `.ID`, `.Image`, `.Command`, `.CreatedAt`, `.RunningFor`, `.Ports`, `.Status`, `.Size`, `.Names`, `.Labels`, `.Mounts`, and `.Networks`. The exact set of placeholders depends on the Docker version; check `docker ps --help` to verify.
 
-### 5.2. Hiển thị ID đầy đủ
+### 5.2. Displaying Full IDs
 
-Mặc định Docker rút gọn container ID để dễ đọc. Dùng `--no-trunc` để xem ID và command đầy đủ:
+By default, Docker truncates container IDs for readability. Use `--no-trunc` to view full IDs and commands:
 
 ```bash
 docker ps -a --no-trunc
 ```
 
-ID đầy đủ hữu ích khi đối chiếu log, sự kiện, API hoặc thông tin hệ thống. Trong thao tác hàng ngày, tên container thường dễ nhớ hơn.
+Full IDs are helpful when cross-referencing logs, events, APIs, or system information. In daily interactive tasks, container names are usually easier to remember.
 
-## 6. Đọc trạng thái chi tiết bằng docker inspect
+## 6. Reading Detailed State with docker inspect
 
-`docker ps` phù hợp để xem nhanh nhiều container. Khi cần kiểm tra một container cụ thể, `docker inspect` trả về cấu hình và trạng thái có cấu trúc.
+`docker ps` is suited for quickly scanning multiple containers. When inspecting a specific container, `docker inspect` returns structured configuration and state.
 
-Xem trạng thái cơ bản:
+View basic state:
 
 ```bash
 docker inspect --format '{{.State.Status}}' lifecycle-demo
 ```
 
-Xem nhiều trường của State:
+View multiple `State` fields:
 
 ```bash
 docker inspect --format 'Status={{.State.Status}} Running={{.State.Running}} Paused={{.State.Paused}} Restarting={{.State.Restarting}} ExitCode={{.State.ExitCode}} OOMKilled={{.State.OOMKilled}} Error={{.State.Error}}' lifecycle-demo
 ```
 
-Các trường quan trọng:
+Key fields:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| `.State.Status` | Trạng thái vòng đời dạng chuỗi |
-| `.State.Running` | Boolean cho biết tiến trình container đang chạy |
-| `.State.Paused` | Boolean cho biết container đang tạm dừng |
-| `.State.Restarting` | Boolean cho biết container đang trong quá trình restart |
-| `.State.ExitCode` | Mã thoát của lần chạy gần nhất |
-| `.State.Error` | Thông tin lỗi khởi chạy nếu có |
-| `.State.OOMKilled` | Cho biết container có bị kết thúc do OOM hay không |
-| `.State.Pid` | PID host của tiến trình chính khi đang chạy |
-| `.State.StartedAt` | Thời điểm lần chạy bắt đầu |
-| `.State.FinishedAt` | Thời điểm lần chạy kết thúc |
+| `.State.Status` | Lifecycle state as a string |
+| `.State.Running` | Boolean indicating whether the container process is running |
+| `.State.Paused` | Boolean indicating whether the container is paused |
+| `.State.Restarting` | Boolean indicating whether the container is restarting |
+| `.State.ExitCode` | Exit code of the most recent run |
+| `.State.Error` | Startup error message if any |
+| `.State.OOMKilled` | Indicates whether the container was terminated due to OOM |
+| `.State.Pid` | Host PID of the main process when running |
+| `.State.StartedAt` | Timestamp when the run started |
+| `.State.FinishedAt` | Timestamp when the run finished |
 
-`ExitCode` có ý nghĩa nhất sau khi tiến trình đã kết thúc. Với container chưa từng chạy, không nên diễn giải giá trị mặc định như kết quả của một lần thực thi. Các trường thời gian cũng có thể mang giá trị zero nếu container chưa start hoặc chưa có lần chạy tương ứng.
+`ExitCode` is most meaningful after a process has terminated. For a container that has never run, do not interpret the default value as the result of an execution. Timestamp fields may also hold zero values if the container has not started or completed a corresponding run.
 
-Có thể xem JSON đầy đủ:
+View full JSON:
 
 ```bash
 docker inspect lifecycle-demo
 ```
 
-Hoặc chỉ lấy đối tượng State:
+Or extract only the `State` object:
 
 ```bash
 docker inspect --format '{{json .State}}' lifecycle-demo
 ```
 
-Dùng `inspect` để lấy dữ liệu máy đọc được sẽ ổn định hơn việc viết script phân tích cột STATUS, vốn được thiết kế để hiển thị cho con người.
+Using `inspect` to extract machine-readable data is more reliable than scripting against the STATUS column, which is intended for human display.
 
-## 7. Trạng thái running không đồng nghĩa ứng dụng khỏe mạnh
+## 7. Running State Does Not Equal a Healthy Application
 
-Container engine biết tiến trình chính còn chạy hay đã thoát. Nó không mặc nhiên biết ứng dụng có xử lý đúng yêu cầu hay không.
+The container engine knows whether the main process is still running or has exited. It does not inherently know whether the application is handling requests properly.
 
-Nếu image có khai báo `HEALTHCHECK`, Docker thực hiện phép kiểm tra theo chu kỳ và ghi nhận health status. Các trạng thái health thường gồm:
+If an image declares `HEALTHCHECK`, Docker runs the check periodically and records a health status. Common health states include:
 
-- `starting`: chưa đủ lần kiểm tra để xác định kết quả ổn định.
-- `healthy`: phép kiểm tra thành công.
-- `unhealthy`: phép kiểm tra thất bại theo ngưỡng đã cấu hình.
+- `starting`: insufficient checks completed yet to determine stability.
+- `healthy`: check succeeded.
+- `unhealthy`: check failed beyond the configured retry threshold.
 
-Ví dụ Dockerfile:
+Dockerfile example:
 
 ```dockerfile
 FROM nginx:stable
 HEALTHCHECK --interval=30s --timeout=3s --retries=3 CMD curl -f http://localhost/ || exit 1
 ```
 
-Image thực tế cần có công cụ `curl`; nếu image nền không có, hãy dùng công cụ kiểm tra phù hợp được cài đặt trong image. Có thể xem health state bằng:
+The actual image must contain `curl`; if the base image lacks it, use an appropriate check tool installed in the image. Inspect health state with:
 
 ```bash
 docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}no-healthcheck{{end}}' web-demo
 ```
 
-Một container có thể có `State.Status=running` nhưng `State.Health.Status=unhealthy`. Điều đó cho biết tiến trình chính vẫn chạy nhưng phép kiểm tra ứng dụng không đạt. Khi ấy, kiểm tra log ứng dụng, health check log, network, dependency và tài nguyên.
+A container can have `State.Status=running` while `State.Health.Status=unhealthy`. This indicates the main process is alive, yet the application check is failing. In that scenario, inspect application logs, health check logs, networking, dependencies, and resources.
 
-Lệnh `docker ps` có thể thêm thông tin `(healthy)` hoặc `(unhealthy)` vào cột STATUS khi health check được cấu hình. Hãy xem `.State.Health` trong inspect nếu cần biết kết quả từng lần kiểm tra.
+`docker ps` can append `(healthy)` or `(unhealthy)` to the STATUS column when a health check is configured. Inspect `.State.Health` via `inspect` to review results from individual checks.
 
-## 8. Theo dõi exit code và nguyên nhân container kết thúc
+## 8. Tracking Exit Codes and Causes of Container Termination
 
-Exit code là kết quả mà tiến trình chính trả về cho hệ điều hành. Khi container exited, Docker lưu mã này trong `.State.ExitCode`.
+An exit code is the result returned by the main process to the operating system. When a container becomes `exited`, Docker stores this code in `.State.ExitCode`.
 
-Một số ví dụ:
+Examples:
 
-| Exit code | Cách diễn giải thường gặp |
+| Exit Code | Common Interpretation |
 |---|---|
-| `0` | Tiến trình kết thúc theo quy ước thành công |
-| `1` | Lỗi chung theo quy ước của ứng dụng |
-| `2` | Có thể biểu thị cách dùng sai hoặc lỗi tham số tùy chương trình |
-| `137` | Thường tương ứng với việc tiến trình nhận SIGKILL; có thể do OOM hoặc bị kết thúc cưỡng bức |
-| `143` | Thường tương ứng với SIGTERM |
+| `0` | Process terminated according to success convention |
+| `1` | General error per application convention |
+| `2` | May indicate misuse or invalid arguments depending on the program |
+| `137` | Typically corresponds to the process receiving `SIGKILL`; may be due to OOM or forced termination |
+| `143` | Typically corresponds to `SIGTERM` |
 
-Không thể kết luận nguyên nhân chỉ từ exit code. Ví dụ `137` không tự chứng minh container bị OOM. Hãy kết hợp `.State.OOMKilled`, log, sự kiện Docker, thông tin cgroup và log kernel để xác định.
+Root cause cannot be concluded from exit code alone. For example, `137` does not by itself prove an OOM kill. Combine `.State.OOMKilled`, logs, Docker events, cgroup details, and kernel logs to confirm.
 
-Xem mã thoát, OOM flag và thời gian kết thúc:
+Inspect exit code, OOM flag, and finish timestamp:
 
 ```bash
 docker inspect --format 'ExitCode={{.State.ExitCode}} OOMKilled={{.State.OOMKilled}} FinishedAt={{.State.FinishedAt}} Error={{.State.Error}}' job-once
 ```
 
-Xem log:
+View logs:
 
 ```bash
 docker logs --timestamps job-once
 ```
 
-Có thể dùng `docker wait` để đợi container kết thúc và in mã thoát:
+`docker wait` can block until a container finishes and print its exit code:
 
 ```bash
 docker wait job-once
 ```
 
-`docker wait` sẽ chờ nếu container vẫn đang chạy. Dùng nó trong script khi cần đồng bộ với tiến trình kết thúc, nhưng không chạy nó như một lệnh kiểm tra nhanh đối với container có thể chạy lâu.
+`docker wait` waits if the container is still running. Use it in scripts when synchronizing on process termination, not as a quick status check on potentially long-running containers.
 
-Nếu nghi ngờ OOM, đối chiếu `OOMKilled`, giới hạn memory trong cấu hình Docker, cgroup memory events và log kernel. Ứng dụng cũng có thể tự thoát do cấu hình sai, dependency không sẵn sàng, lỗi khởi tạo hoặc lệnh command hoàn tất bình thường.
+If OOM is suspected, cross-reference `OOMKilled`, Docker memory limits, cgroup memory events, and kernel logs. An application can also exit on its own due to misconfiguration, unavailable dependencies, initialization errors, or normal command completion.
 
-## 9. Các thao tác chuyển trạng thái thường dùng
+## 9. Common State Transition Operations
 
-| Lệnh | Tác dụng | Trạng thái thường thấy sau thao tác |
+| Command | Effect | Typical Resulting State |
 |---|---|---|
-| `docker create` | Tạo container chưa chạy | created |
-| `docker start` | Khởi chạy container đã tạo hoặc đã dừng | running, hoặc exited nếu command kết thúc ngay |
-| `docker stop` | Gửi tín hiệu dừng và chờ grace period | exited |
-| `docker restart` | Dừng rồi khởi động lại container | running hoặc exited tùy ứng dụng |
-| `docker pause` | Tạm dừng các tiến trình container | paused |
-| `docker unpause` | Tiếp tục tiến trình đã pause | running |
-| `docker rm` | Xóa container đã dừng | Không còn trong danh sách |
-| `docker rm -f` | Buộc dừng và xóa container | Không còn trong danh sách |
+| `docker create` | Creates a non-running container | created |
+| `docker start` | Starts a created or stopped container | running, or exited if command finishes immediately |
+| `docker stop` | Sends stop signal and waits for grace period | exited |
+| `docker restart` | Stops then starts the container again | running or exited depending on the application |
+| `docker pause` | Suspends container processes | paused |
+| `docker unpause` | Resumes paused processes | running |
+| `docker rm` | Removes a stopped container | No longer listed |
+| `docker rm -f` | Forces stop and removes container | No longer listed |
 
-Ví dụ dừng rồi khởi chạy lại:
+Example stopping and starting again:
 
 ```bash
 docker stop lifecycle-demo
@@ -373,56 +373,56 @@ docker start lifecycle-demo
 docker ps --filter "name=lifecycle-demo"
 ```
 
-`docker stop` thường gửi `SIGTERM` đến tiến trình chính, chờ thời gian grace period, sau đó gửi `SIGKILL` nếu tiến trình chưa dừng. Có thể chỉ định thời gian chờ bằng `--time`. Ứng dụng nên xử lý tín hiệu dừng để đóng kết nối và giải phóng tài nguyên.
+`docker stop` typically sends `SIGTERM` to the main process, waits for a grace period, and then sends `SIGKILL` if the process has not exited. Timeout duration can be specified via `--time`. Applications should handle stop signals to close connections and release resources.
 
-Một container exited có thể được start lại với cấu hình đã lưu. Nếu cần thay đổi image, command, port hoặc phần lớn cấu hình tạo container, thông thường cần tạo container mới từ cấu hình mong muốn. `docker start` không phải lệnh cập nhật cấu hình container.
+An `exited` container can be started again with its saved configuration. To change the image, command, ports, or most creation-time settings, you normally need to create a new container with the desired configuration. `docker start` does not update container configuration.
 
-Không nên xóa container trước khi đã thu thập log, exit code hoặc dữ liệu cần điều tra. Khi xóa container, dữ liệu ở lớp ghi của container mất đi; dữ liệu trong volume có vòng đời riêng và cần được quản lý theo chính sách lưu trữ.
+Avoid removing containers before collecting logs, exit codes, or diagnostic data. Removing a container destroys data in its writable layer; data in volumes has an independent lifecycle and must be managed per storage policy.
 
-## 10. Restart policy và trạng thái restarting
+## 10. Restart Policies and the restarting State
 
-Docker hỗ trợ restart policy để tự khởi động lại container sau khi tiến trình kết thúc. Các lựa chọn thường dùng:
+Docker supports restart policies to automatically restart a container after its process terminates. Common options:
 
-- `no`: không tự động restart.
-- `on-failure`: restart khi tiến trình kết thúc với mã khác `0`; có thể giới hạn số lần thử.
-- `always`: luôn restart theo chính sách Docker, kể cả khi tiến trình kết thúc.
-- `unless-stopped`: restart khi Docker daemon hoặc host khởi động lại, trừ khi container đã được dừng có chủ đích theo cách chính sách ghi nhận.
+- `no`: do not restart automatically.
+- `on-failure`: restart when the process exits with a non-zero code; retries can be capped.
+- `always`: always restart per Docker policy, including when the process terminates.
+- `unless-stopped`: restarts when the Docker daemon or host restarts, unless the container was intentionally stopped in a manner tracked by the policy.
 
-Ví dụ:
+Example:
 
 ```bash
 docker run -d --name worker-retry --restart on-failure:5 alpine:3.20 sh -c 'exit 1'
 ```
 
-Nếu tiến trình liên tục thoát và chính sách restart còn thử lại, container có thể xuất hiện trạng thái `restarting`. Khi xem `docker ps`, cần phân biệt restarting với running hoặc exited. Trạng thái này cho biết runtime đang xử lý việc khởi động lại; nó không khẳng định ứng dụng đã sẵn sàng.
+If the process repeatedly exits and the restart policy still permits retries, the container can appear in the `restarting` state. In `docker ps`, distinguish `restarting` from `running` or `exited`. This state indicates the runtime is handling a restart attempt; it does not mean the application is ready.
 
-Kiểm tra restart policy:
+Inspect restart policy:
 
 ```bash
 docker inspect --format 'RestartPolicy={{.HostConfig.RestartPolicy.Name}} MaxRetry={{.HostConfig.RestartPolicy.MaximumRetryCount}} RestartCount={{.RestartCount}} Status={{.State.Status}}' worker-retry
 ```
 
-Nếu container restart liên tục, kiểm tra log, exit code, cấu hình command, biến môi trường, mount, dependency và health check. Restart policy không sửa được lỗi gốc; nó chỉ quyết định runtime sẽ phản ứng thế nào sau khi tiến trình kết thúc.
+If a container restarts continuously, check logs, exit codes, command configuration, environment variables, mounts, dependencies, and health checks. Restart policies do not fix root errors; they only govern how the runtime reacts after the process exits.
 
-## 11. Tự xóa container và ảnh hưởng đến việc quan sát
+## 11. Auto-Removing Containers and Impact on Observability
 
-Tùy chọn `--rm` yêu cầu Docker tự xóa container sau khi tiến trình kết thúc:
+The `--rm` flag tells Docker to automatically remove the container after its process terminates:
 
 ```bash
 docker run --rm alpine:3.20 echo "one-time task"
 ```
 
-Cách này hữu ích cho lệnh ngắn hoặc tác vụ tạm thời. Tuy nhiên, sau khi container bị xóa, nó không còn xuất hiện trong `docker ps -a`; người vận hành không thể dùng `docker inspect` để xem trạng thái hoặc mã thoát của chính đối tượng đã bị xóa.
+This is useful for short commands or temporary jobs. However, once removed, the container disappears from `docker ps -a`; operators can no longer run `docker inspect` to view the status or exit code of that deleted object.
 
-Khi học cách đọc vòng đời, hãy tạo container không có `--rm`, quan sát trạng thái exited và thu thập log trước. Chỉ bật tự xóa khi đã quyết định không cần lưu metadata container sau khi kết thúc.
+When learning to read lifecycle states, create containers without `--rm`, observe the `exited` state, and gather logs first. Enable auto-removal only when you have decided container metadata is not needed after completion.
 
-Đối với dữ liệu cần tồn tại qua nhiều lần chạy, dùng volume hoặc hệ thống lưu trữ phù hợp. `--rm` xóa đối tượng container; không nên coi lớp ghi của container là nơi lưu dữ liệu lâu dài.
+For data that must persist across runs, use volumes or appropriate persistent storage. `--rm` removes the container object; never treat a container's writable layer as durable data storage.
 
-## 12. Quy trình thực hành: tạo và quan sát ba trạng thái
+## 12. Hands-On Workflow: Creating and Observing the Three States
 
-Thực hiện bài lab sau trên Docker Engine Linux hoặc Docker Desktop đã khởi động. Các tên trong ví dụ là tên dành riêng cho bài thực hành; nếu dùng engine chung, hãy thêm mã người học để tránh trùng.
+Run this lab on a started Linux Docker Engine or Docker Desktop instance. Names in the examples are dedicated to this lab; on shared engines, append a learner identifier to avoid collisions.
 
-### Bước 1: Tạo container ở trạng thái created
+### Step 1: Create a Container in the created State
 
 ```bash
 docker create --name lifecycle-created-lab alpine:3.20 sh -c 'while true; do sleep 3600; done'
@@ -430,9 +430,9 @@ docker ps -a --filter "name=lifecycle-created-lab"
 docker inspect --format '{{.State.Status}}' lifecycle-created-lab
 ```
 
-Ghi lại trạng thái. Kết quả mong đợi là `created`.
+Record the state. The expected result is `created`.
 
-### Bước 2: Khởi chạy và xác nhận running
+### Step 2: Start and Confirm running
 
 ```bash
 docker start lifecycle-created-lab
@@ -440,9 +440,9 @@ docker ps --filter "name=lifecycle-created-lab"
 docker inspect --format 'Status={{.State.Status}} PID={{.State.Pid}} StartedAt={{.State.StartedAt}}' lifecycle-created-lab
 ```
 
-Kết quả mong đợi là `running` và PID khác `0`.
+Expected result is `running` and a non-zero PID.
 
-### Bước 3: Dừng và xác nhận exited
+### Step 3: Stop and Confirm exited
 
 ```bash
 docker stop --time 10 lifecycle-created-lab
@@ -450,9 +450,9 @@ docker ps -a --filter "name=lifecycle-created-lab"
 docker inspect --format 'Status={{.State.Status}} ExitCode={{.State.ExitCode}} FinishedAt={{.State.FinishedAt}}' lifecycle-created-lab
 ```
 
-Kết quả mong đợi là `exited`. Mã thoát thực tế phụ thuộc cách tiến trình xử lý tín hiệu dừng.
+Expected result is `exited`. Actual exit code depends on how the process handles the stop signal.
 
-### Bước 4: Tạo tác vụ kết thúc với mã thoát khác 0
+### Step 4: Create a Task Exiting with a Non-Zero Code
 
 ```bash
 docker run --name lifecycle-failed-lab alpine:3.20 sh -c 'echo "simulate failure"; exit 7'
@@ -461,9 +461,9 @@ docker inspect --format 'Status={{.State.Status}} ExitCode={{.State.ExitCode}}' 
 docker logs lifecycle-failed-lab
 ```
 
-Kết quả mong đợi là container exited, exit code `7` và log có dòng thông báo. Quan sát cách Docker giữ metadata sau khi tiến trình chính đã kết thúc.
+Expected result is an `exited` container, exit code `7`, and the message line in logs. Observe how Docker preserves metadata after the main process ends.
 
-### Bước 5: Lọc theo trạng thái và đối chiếu kết quả
+### Step 5: Filter by State and Cross-Reference Results
 
 ```bash
 docker ps -a --filter "status=created"
@@ -472,39 +472,38 @@ docker ps -a --filter "status=exited"
 docker ps -a --format 'table {{.Names}}\t{{.Status}}\t{{.Image}}'
 ```
 
-Đối chiếu từng container với kết quả `docker inspect`. Ghi lại trạng thái, PID, exit code và thời điểm kết thúc nếu có.
+Cross-reference each container with `docker inspect` output. Note the state, PID, exit code, and finish timestamp where applicable.
 
-### Bước 6: Thu dọn tài nguyên thực hành
+### Step 6: Clean Up Lab Resources
 
-Sau khi đã thu thập kết quả:
+After gathering results:
 
 ```bash
 docker rm lifecycle-created-lab lifecycle-failed-lab
 ```
 
-Container đầu tiên đang exited sau bước 3 nên có thể xóa trực tiếp. Nếu container vẫn đang chạy, hãy stop trước khi remove. Không dùng `-f` nếu chưa hiểu tác động của việc buộc dừng container.
+The first container is `exited` after step 3 and can be removed directly. If a container is still running, stop it before removing. Avoid `-f` unless you understand the impact of forcefully stopping a container.
 
-## 13. Các lỗi thường gặp khi đọc trạng thái
+## 13. Common Mistakes When Reading Container States
 
-**Không thấy container vừa tạo trong `docker ps`.** Lệnh mặc định chỉ liệt kê container running. Dùng `docker ps -a` hoặc `docker container ls -a`.
+**Newly created container missing from `docker ps`.** The default command lists only `running` containers. Use `docker ps -a` or `docker container ls -a`.
 
-**Container vừa start đã chuyển sang exited.** Kiểm tra command/entrypoint. Container kết thúc khi tiến trình chính kết thúc; một lệnh in thông báo rồi thoát không tạo ra dịch vụ chạy nền.
+**Container transitions to `exited` right after starting.** Check the command/entrypoint. A container ends when its main process exits; a command that prints a message and exits does not create a long-lived background service.
 
-**Container running nhưng ứng dụng không truy cập được.** Kiểm tra health check, log, cổng publish, network, dependency và mức sử dụng tài nguyên. Running chỉ phản ánh tiến trình chính chưa kết thúc.
+**Container is `running` yet the application is unreachable.** Check health checks, logs, published ports, networks, dependencies, and resource usage. `running` only reflects that the main process has not exited.
 
-**Container exited nhưng không biết nguyên nhân.** Xem `.State.ExitCode`, `.State.Error`, `.State.OOMKilled`, log và sự kiện liên quan. Exit code không đủ để xác định nguyên nhân một cách độc lập.
+**Container is `exited` without a clear cause.** Inspect `.State.ExitCode`, `.State.Error`, `.State.OOMKilled`, logs, and related events. An exit code alone is insufficient to diagnose root cause.
 
-**Container biến mất sau khi kết thúc.** Kiểm tra có dùng `--rm` hay công cụ quản lý có chính sách tự xóa không. Nếu container đã bị remove, metadata của đối tượng không còn để inspect.
+**Container disappears after finishing.** Check whether `--rm` was used or whether a management tool enforces an auto-cleanup policy. Once removed, object metadata is no longer available to inspect.
 
-**Container ở trạng thái restarting.** Kiểm tra restart policy, log và mã thoát. Ứng dụng có thể đang kết thúc lặp lại ngay sau mỗi lần khởi động.
+**Container stuck in `restarting` state.** Inspect the restart policy, logs, and exit code. The application may be exiting repeatedly immediately after each startup.
 
-**Lệnh `docker start` không thay đổi cấu hình command.** Start chạy lại cấu hình đã lưu của container. Muốn đổi command, image hoặc cấu hình tạo container, hãy tạo đối tượng mới.
+**`docker start` does not alter the command configuration.** `start` re-runs the container's stored configuration. To change the command, image, or creation settings, create a new container object.
 
-**Đọc STATUS bằng script cho kết quả không ổn định.** STATUS là chuỗi trình bày cho con người. Dùng `docker inspect --format` để đọc `.State.Status`, `.State.ExitCode` và các trường boolean.
+**Parsing STATUS in scripts yields brittle results.** STATUS is a human-oriented string. Use `docker inspect --format` to read `.State.Status`, `.State.ExitCode`, and boolean fields.
 
-## 14. Kết luận
+## 14. Conclusion
 
-`docker ps` hiển thị container đang chạy; `docker ps -a` bổ sung các container đã tạo hoặc đã kết thúc. Trạng thái `created` cho biết đối tượng đã được chuẩn bị nhưng tiến trình chính chưa chạy, `running` cho biết tiến trình chính đang hoạt động và `exited` cho biết tiến trình đó đã kết thúc. Những trạng thái khác như restarting, paused và dead cũng cần được nhận diện khi điều tra.
+`docker ps` lists running containers; `docker ps -a` adds created and terminated containers. The `created` state indicates the object has been staged without starting its main process, `running` indicates the main process is active, and `exited` indicates that process has terminated. Other states such as `restarting`, `paused`, and `dead` must also be recognized during investigations.
 
-Khi vận hành, hãy lọc danh sách theo trạng thái, dùng `docker inspect` để đọc State và exit code, kiểm tra log trước khi xóa container, đồng thời phân biệt running với health status của ứng dụng. Quy trình này giúp người học hiểu vòng đời container và đưa ra quyết định start, stop, restart hoặc remove dựa trên dữ liệu quan sát được.
-
+In operations, filter listings by state, use `docker inspect` to read `State` and exit codes, check logs before removing containers, and distinguish `running` from application health status. This workflow builds a solid understanding of the container lifecycle and supports informed decisions to start, stop, restart, or remove containers based on observed data.

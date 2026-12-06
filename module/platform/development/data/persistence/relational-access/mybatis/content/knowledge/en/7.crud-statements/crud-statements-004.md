@@ -1,48 +1,48 @@
-# Thêm bản ghi và kiểm tra kết quả thao tác
+# Inserting Records and Checking Operation Results
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Thêm một bản ghi bằng MyBatis gồm nhiều việc hơn gọi phương thức `insert`. Ứng dụng cần xác định cột nào được ghi, bind đúng tham số, kiểm tra số dòng ảnh hưởng, lấy khóa nếu cần và hoàn tất giao dịch. Một giá trị count bằng 1 hoặc một ID đã được gán chưa tự chứng minh dữ liệu đã commit.
+Inserting a record with MyBatis involves more than calling an `insert` method. The application must specify which columns are written, bind parameters properly, inspect the affected row count, retrieve the key if needed, and complete the transaction. A count of 1 or an assigned ID does not by itself prove the data has been committed.
 
-Bài thuộc chương **Câu lệnh CRUD** của module **MYBATIS**. Nội dung minh họa cách chủ động viết SQL INSERT trong ứng dụng Java, ánh xạ tham số và đọc lại dữ liệu nhất quán, đồng thời liên hệ với Mapper, `SqlSession`, `resultMap`, giao dịch, batch, kiểm thử và tích hợp Spring Boot.
+This lesson belongs to the **CRUD Statements** chapter of the **MYBATIS** module. It demonstrates how to explicitly write INSERT SQL in a Java application, map parameters, and read back data consistently, while connecting with Mappers, `SqlSession`, `resultMap`, transactions, batching, testing, and Spring Boot integration.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Viết một statement INSERT có danh sách cột rõ ràng và dùng `#{...}` cho giá trị.
-- Thiết kế Mapper và đối tượng tham số phù hợp với việc thêm dữ liệu.
-- Phân biệt số dòng ảnh hưởng, khóa sinh và giá trị do cơ sở dữ liệu cấp.
-- Commit khi đơn vị công việc thành công, rollback khi phát hiện lỗi.
-- Đọc lại dữ liệu để kiểm tra ánh xạ và xác minh trạng thái sau commit.
-- Xử lý ràng buộc duy nhất, giá trị null, lỗi kết nối và những giới hạn của ví dụ một dòng.
+- Write an `INSERT` statement with an explicit column list and `#{...}` for values.
+- Design a Mapper and parameter object suited for inserting data.
+- Distinguish affected row counts, generated keys, and database-supplied values.
+- Commit when the unit of work succeeds and roll back when an error is detected.
+- Read data back to check mapping and verify post-commit state.
+- Handle unique constraints, null values, connection errors, and the limits of single-row examples.
 
-## 1. Bốn lớp kết quả cần kiểm tra
+## 1. Four Layers of Results to Check
 
-Một thao tác thêm bản ghi có thể đi qua các mốc:
+A record insertion operation can pass through these checkpoints:
 
 ```mermaid
 flowchart TD
-    A[Đầu vào đã kiểm tra và xác định quyền] --> B[Mapper INSERT]
-    B --> C[Câu lệnh JDBC thực thi]
-    C --> D[Số dòng ảnh hưởng]
-    C --> E[Khóa sinh nếu được yêu cầu]
-    D --> F[Kiểm tra kết quả trong giao dịch]
+    A[Validated and authorized input] --> B[Mapper INSERT]
+    B --> C[JDBC statement executes]
+    C --> D[Affected row count]
+    C --> E[Generated key if requested]
+    D --> F[Check results inside transaction]
     E --> F
     F --> G[Commit]
-    G --> H[Đọc bằng phiên mới khi cần xác minh sau commit]
+    G --> H[Read in new session when verifying post-commit]
 ```
 
-| Mốc | Bằng chứng cung cấp | Chưa chứng minh điều gì? |
-|---|---|---|
-| Mapper trả count | Câu lệnh báo số dòng ảnh hưởng theo đường thực thi | Dữ liệu đã commit |
-| Đối tượng có ID | Cơ chế lấy/gán khóa đã trả giá trị | Bản ghi sẽ tồn tại sau rollback hoặc lỗi commit |
-| Đọc được trong cùng giao dịch | Dữ liệu và một số giá trị mặc định có thể được quan sát trong giao dịch | Một phiên độc lập đã nhìn thấy dữ liệu commit |
-| Commit thành công và đọc lại phù hợp | Đơn vị công việc đã hoàn tất, dữ liệu được xác minh theo ngữ cảnh đọc | Mọi hệ thống bên ngoài cũng đã hoàn tất tác động liên quan |
+| Checkpoint | Evidence Provided | What Does It Not Prove Yet? |
+| --- | --- | --- |
+| Mapper returns count | Statement reports affected rows along the execution path | Data has been committed |
+| Object has ID | Key retrieval/assignment mechanism returned a value | Record will survive a rollback or commit failure |
+| Readable in same transaction | Data and some defaults are observable inside the transaction | An independent session already sees committed data |
+| Commit succeeds and read-back matches | Unit of work completed, data verified in read context | Every external system also finished related side effects |
 
-Đối với một câu INSERT một dòng thông thường, count kỳ vọng là 1. Những trường hợp như bỏ qua xung đột, upsert, nhiều dòng hoặc batch có hợp đồng khác và cần được thiết kế riêng.
+For a standard single-row `INSERT`, the expected count is 1. Cases like conflict skipping, upsert, multi-row inserts, or batching have different contracts and must be designed specifically.
 
-## 2. Chuẩn bị bảng dữ liệu có ràng buộc
+## 2. Preparing a Table with Constraints
 
-Ví dụ dùng PostgreSQL:
+The example uses PostgreSQL:
 
 ```sql
 CREATE TABLE customers (
@@ -57,26 +57,26 @@ CREATE TABLE customers (
 );
 ```
 
-Quy tắc của ví dụ:
+Rules of the example:
 
-- Một khách hàng thuộc một tenant.
-- Email duy nhất trong tenant theo cách so sánh của cột và chính sách ứng dụng đã chọn.
-- Trạng thái và thời điểm tạo được cơ sở dữ liệu cấp mặc định.
-- ID được cơ sở dữ liệu sinh.
+- Each customer belongs to one tenant.
+- Email is unique within a tenant according to column comparison rules and the chosen application policy.
+- Status and creation timestamp are provided by database defaults.
+- ID is generated by the database.
 
-`TIMESTAMP` trong schema PostgreSQL này là thời gian không kèm múi giờ. Ví dụ ánh xạ sang `LocalDateTime`; nếu ứng dụng cần thời điểm tuyệt đối, hãy chọn schema và kiểu Java khác theo hợp đồng thời gian, không tự xem `LocalDateTime` là một thời điểm UTC.
+`TIMESTAMP` in this PostgreSQL schema represents time without a time zone. The example maps it to `LocalDateTime`; if the application needs absolute instants, choose another schema and Java type per your time contract instead of treating `LocalDateTime` as a UTC instant.
 
-Các cú pháp identity, thời gian mặc định và ràng buộc cần được điều chỉnh khi chuyển hệ quản trị. MyBatis không tự chuyển toàn bộ schema sang một sản phẩm khác.
+Identity syntax, default timestamps, and constraints must be adapted when switching database engines. MyBatis does not automatically translate an entire schema to another product.
 
-### Ràng buộc không thay thế kiểm tra đầu vào
+### Constraints Do Not Replace Input Validation
 
-`NOT NULL` không tự từ chối chuỗi rỗng. `VARCHAR(100)` cũng không tự thể hiện mọi quy tắc đặt tên khách hàng. Tầng ứng dụng vẫn phải kiểm tra dữ liệu theo yêu cầu nghiệp vụ.
+`NOT NULL` does not automatically reject empty strings. `VARCHAR(100)` also does not capture every rule for customer naming. The application layer must still validate data per business requirements.
 
-Ngược lại, kiểm tra trùng email ở Java không thay thế UNIQUE vì các lần ghi đồng thời có thể cùng vượt qua bước đọc trước khi INSERT.
+Conversely, checking duplicate emails in Java does not replace `UNIQUE` because concurrent writes can both pass the pre-check read before `INSERT`.
 
-## 3. Đối tượng tham số và đối tượng kết quả
+## 3. Parameter Object and Result Object
 
-Ví dụ dùng JavaBean có thể nhận khóa sinh và dữ liệu đọc lại:
+The example uses a JavaBean capable of receiving both the generated key and read-back data:
 
 ```java
 package example;
@@ -115,13 +115,13 @@ public class Customer {
 }
 ```
 
-Trước INSERT, ứng dụng điền `tenantId`, `email`, `displayName`. ID chưa có; `status` và `createdAt` được đọc lại từ cơ sở dữ liệu khi cần.
+Before `INSERT`, the application populates `tenantId`, `email`, and `displayName`. The ID does not exist yet; `status` and `createdAt` are read back from the database when needed.
 
-Không đưa nguyên đối tượng request không được kiểm soát vào Mapper rồi cho phép người gọi tự đặt ID, tenant hoặc trạng thái. Tầng service nên chọn rõ các trường được sử dụng và lấy phạm vi tenant từ ngữ cảnh đã xác thực.
+Do not pass an uncontrolled raw request object straight into the Mapper allowing the caller to set ID, tenant, or status directly. The service layer should explicitly pick the fields to use and take the tenant scope from an authenticated context.
 
-Trong dự án lớn, có thể tách đối tượng lệnh tạo mới khỏi đối tượng đọc. Ví dụ dùng một bean để làm rõ cơ chế gán khóa, không yêu cầu mọi tầng phải dùng chung mô hình dữ liệu.
+In larger projects, creation command objects can be separated from read models. The example uses a single bean to clarify key assignment without mandating that every layer share one data model.
 
-## 4. Mapper interface và hợp đồng trả về
+## 4. Mapper Interface and Return Contract
 
 ```java
 package example;
@@ -138,13 +138,13 @@ public interface CustomerMapper {
 }
 ```
 
-`insert` trả số dòng ảnh hưởng. `findById` là truy vấn đọc trả một đối tượng hoặc null nếu không có kết quả trong phạm vi tenant.
+`insert` returns the affected row count. `findById` is a read query returning one object or null if no match exists within the tenant scope.
 
-Tên `customer` được công bố bằng `@Param`, vì vậy XML tham chiếu `customer.email`, `customer.tenantId` và `customer.displayName`. Khi cấu hình khóa sinh, đường dẫn cũng phải bắt đầu từ tên này.
+The name `customer` is published via `@Param`, so XML references `customer.email`, `customer.tenantId`, and `customer.displayName`. When configuring generated keys, the path must also start with this name.
 
-Không viết chữ ký `Customer insert(Customer customer)` rồi kỳ vọng một INSERT thông thường tự trả entity. Nếu cần service trả đối tượng đã lưu, service có thể đọc lại sau INSERT theo cách trình bày dưới đây.
+Do not declare `Customer insert(Customer customer)` expecting a standard `INSERT` to automatically return the entity. If the service needs to return the saved object, the service can read it back after `INSERT` as shown below.
 
-## 5. Mapper XML cho INSERT và đọc lại
+## 5. Mapper XML for INSERT and Read-Back
 
 ```xml
 <?xml version="1.0" encoding="UTF-8" ?>
@@ -182,20 +182,20 @@ Không viết chữ ký `Customer insert(Customer customer)` rồi kỳ vọng m
 </mapper>
 ```
 
-### 5.1. Luôn xác định danh sách cột
+### 5.1. Always Specify the Column List
 
 ```sql
 INSERT INTO customers (tenant_id, email, display_name)
 VALUES (?, ?, ?)
 ```
 
-Cột và giá trị có thứ tự tương ứng. Việc ghi rõ danh sách cột giúp tránh phụ thuộc thứ tự vật lý của toàn bộ cột trong bảng và làm rõ những cột được để cơ sở dữ liệu cấp mặc định.
+Columns and values correspond in order. Listing columns explicitly avoids depending on the physical column order of the whole table and makes clear which columns are left for database defaults.
 
-Nếu thêm một cột mới có default phù hợp, câu INSERT không cần tự thêm một giá trị chỉ để khớp số lượng cột toàn bảng. Nếu thêm cột bắt buộc không có default, schema và đường ghi vẫn cần được thay đổi đồng bộ.
+If a new column with a suitable default is added, the `INSERT` does not need to supply a value just to match the table's total column count. If a required column without a default is added, both the schema and the write path still need synchronized updates.
 
-### 5.2. Bind dữ liệu bằng #{...}
+### 5.2. Bind Data with #{...}
 
-Với đầu vào:
+With inputs:
 
 ```text
 tenantId = 7
@@ -203,36 +203,36 @@ email = demo@example.test
 displayName = Nguyễn An
 ```
 
-MyBatis chuẩn bị SQL cùng ba vị trí JDBC rồi bind các giá trị theo cấu hình kiểu. Không đặt dấu nháy SQL quanh `#{customer.email}` và không đổi thành `${customer.email}` để chèn chuỗi.
+MyBatis prepares the SQL with three JDBC parameter slots and binds the values according to type configuration. Do not put SQL quotes around `#{customer.email}` and do not switch to `${customer.email}` for string interpolation.
 
-Tên hiển thị có dấu nháy đơn phải được xử lý như dữ liệu bind. Ứng dụng không nên tự thay dấu nháy bằng cách nối chuỗi SQL thủ công.
+Display names containing single quotes must be handled as bound data. The application should not manually escape quotes by concatenating SQL strings.
 
-### 5.3. Bỏ cột khác với truyền NULL
+### 5.3. Omitting a Column Differs from Passing NULL
 
-Statement không nhắc `status` và `created_at`, nên cơ sở dữ liệu áp dụng các default đã khai báo.
+The statement omits `status` and `created_at`, so the database applies the declared defaults.
 
-Nếu viết:
+If you write:
 
 ```sql
 INSERT INTO customers (tenant_id, email, display_name, status)
 VALUES (?, ?, ?, NULL)
 ```
 
-thì `NULL` là một giá trị tường minh, không phải yêu cầu dùng default. Với schema ví dụ, `status NOT NULL` khiến câu lệnh bị từ chối.
+then `NULL` is an explicit value, not a request to use the default. With the example schema, `status NOT NULL` causes the statement to be rejected.
 
-Khai báo `jdbcType` khi bind null có thể giúp driver xử lý đúng kiểu JDBC, nhưng không làm NULL tự trở thành default hoặc vượt qua ràng buộc NOT NULL.
+Declaring `jdbcType` when binding null helps the driver handle the JDBC type properly, but it does not turn NULL into a default or bypass a `NOT NULL` constraint.
 
-## 6. Hiểu đúng useGeneratedKeys, keyProperty và keyColumn
+## 6. Properly Understanding useGeneratedKeys, keyProperty, and keyColumn
 
-| Thuộc tính | Vai trò trong ví dụ |
-|---|---|
-| `useGeneratedKeys="true"` | Yêu cầu dùng khả năng lấy khóa sinh của JDBC |
-| `keyProperty="customer.id"` | Gán khóa vào thuộc tính ID của đối tượng tham số có tên customer |
-| `keyColumn="id"` | Xác định cột khóa cần lấy theo cấu hình phù hợp với driver |
+| Attribute | Role in the Example |
+| --- | --- |
+| `useGeneratedKeys="true"` | Requests use of JDBC generated-key retrieval |
+| `keyProperty="customer.id"` | Assigns the key to the ID property of the parameter object named `customer` |
+| `keyColumn="id"` | Identifies the key column to retrieve according to driver-compatible configuration |
 
-Khả năng lấy khóa và chi tiết cấu hình phụ thuộc driver/hệ quản trị. `useGeneratedKeys` không tự tạo cột identity hoặc một sequence cho bảng.
+Key retrieval capability and configuration details depend on the driver/database engine. `useGeneratedKeys` does not automatically create an identity column or sequence on the table.
 
-Sau lời gọi:
+After the call:
 
 ```java
 Customer input = new Customer();
@@ -244,24 +244,24 @@ int affected = mapper.insert(input);
 Long newId = input.getId();
 ```
 
-Có thể nhận:
+You may receive:
 
 ```text
 affected = 1
 newId = 412
 ```
 
-`affected` không phải 412. Nếu đổi kiểu Mapper thành `Long`, trong đường INSERT thông thường nó vẫn là số đếm được chuyển sang Long, không tự trở thành khóa sinh.
+`affected` is not 412. If you change the Mapper return type to `Long`, on a standard `INSERT` path it is still the count converted to `Long`, not automatically the generated key.
 
-### Không suy ra các giá trị khác từ generated keys
+### Do Not Infer Other Values from Generated Keys
 
-Cấu hình gán khóa `id` không có nghĩa `status` và `createdAt` tự được điền vào input. Nếu muốn biết giá trị cơ sở dữ liệu cấp, hãy đọc lại hoặc dùng một cơ chế trả dữ liệu sau ghi được thiết kế riêng.
+Configuring `id` key assignment does not mean `status` and `createdAt` are automatically populated on `input`. To know database-supplied values, read the record back or use a write-returning mechanism designed for that purpose.
 
-ID đã gán vẫn có thể còn trong Java nếu giao dịch về sau rollback. Giá trị khóa cũng không nhất thiết liên tiếp; không dùng khoảng trống ID để kết luận có mất bản ghi.
+An assigned ID may also remain on the Java object if the transaction later rolls back. Key values are not necessarily contiguous either; do not use gaps in IDs to conclude records were lost.
 
-## 7. Service kiểm tra kết quả và điều phối giao dịch
+## 7. Service Checking Results and Coordinating Transactions
 
-Ví dụ dưới đây dùng MyBatis thuần, `SqlSessionFactory` đã được cấu hình và Mapper đã đăng ký. Giả định executor thông thường, không phải BATCH.
+The example below uses standalone MyBatis with a configured `SqlSessionFactory` and registered Mapper. It assumes a normal executor, not `BATCH`.
 
 ```java
 package example;
@@ -346,31 +346,31 @@ public class CustomerService {
 }
 ```
 
-Hàm `requiredText` chỉ minh họa kiểm tra bắt buộc, giới hạn độ dài và trim theo chính sách ví dụ. Nó không phải bộ xác thực định dạng email đầy đủ. `trim()` cũng không tương đương mọi quy tắc khoảng trắng Unicode; ứng dụng cần chọn chính sách phù hợp dữ liệu thật.
+The `requiredText` helper only illustrates required check, length limit, and trimming per example policy. It is not a full email format validator. `trim()` also does not cover all Unicode whitespace rules; applications must pick a policy matching real data.
 
-`authorizedTenantId` phải đến từ ngữ cảnh đã được kiểm tra quyền. Điều kiện số dương không tự xác thực quyền của người gọi.
+`authorizedTenantId` must come from an authorized context. Checking for a positive number does not authenticate the caller's permissions.
 
-### 7.1. Vì sao đọc lại trước commit?
+### 7.1. Why Read Back Before Committing?
 
-Lần đọc lại trong giao dịch lấy các giá trị mặc định của cơ sở dữ liệu và kiểm tra một phần hợp đồng dữ liệu. Nếu phát hiện ánh xạ sai hoặc giá trị không như dự kiến, ví dụ ném lỗi trước commit để rollback.
+Reading back inside the transaction fetches database defaults and verifies part of the data contract. If wrong mapping or unexpected values are detected, the example throws before committing so it rolls back.
 
-Đây là một lựa chọn thiết kế có thêm một lượt truy vấn. Không bắt buộc mọi INSERT trong production đều đọc lại toàn bộ hàng. Nếu ứng dụng chỉ cần ID, có thể thiết kế service trả ID sau commit và xác minh các phần khác bằng kiểm thử tích hợp.
+This is a design choice that incurs an extra query round-trip. Not every `INSERT` in production is required to read back the full row. If the application only needs the ID, the service can return the ID after commit and verify other aspects via integration tests.
 
-### 7.2. Những gì đoạn mã chưa chứng minh
+### 7.2. What the Code Does Not Prove Yet
 
-Lần SELECT trước commit có thể đọc thấy thay đổi chưa commit của chính giao dịch. Nó không phải bằng chứng rằng một phiên độc lập đã nhìn thấy bản ghi bền vững.
+A `SELECT` before commit can observe uncommitted changes of its own transaction. It is not proof that an independent session already sees a durable record.
 
-Service chỉ trả bình thường sau khi `commit()` hoàn tất thành công. Khi cần xác minh sau commit trong kiểm thử, mở một session mới rồi truy vấn lại theo ID và tenant.
+The service only returns normally after `commit()` completes successfully. When post-commit verification is needed in tests, open a new session and query back by ID and tenant.
 
-### 7.3. Rollback không sửa lại đối tượng Java
+### 7.3. Rollback Does Not Revert the Java Object
 
-Nếu kiểm tra thất bại sau khi ID đã được gán, rollback hủy thay đổi dữ liệu theo giao dịch nhưng input vẫn có thể giữ ID. Không tái sử dụng input như một bằng chứng rằng khách hàng đã được tạo thành công.
+If validation fails after the ID was assigned, rolling back cancels the database changes transactionally, yet `input` may still retain the ID. Do not reuse `input` as proof that the customer was successfully created.
 
-Cách xử lý lỗi trong ví dụ giữ nguyên ngoại lệ ban đầu và gắn lỗi rollback, nếu có, như suppressed exception để hỗ trợ chẩn đoán.
+Error handling in the example preserves the original exception and attaches any rollback failure as a suppressed exception to aid diagnostics.
 
-## 8. Xác minh sau commit bằng một phiên làm việc mới
+## 8. Post-Commit Verification with a New Session
 
-Ví dụ minh họa cho kiểm thử tích hợp hoặc một phép kiểm tra có kiểm soát:
+Illustrative example for integration testing or controlled verification:
 
 ```java
 CustomerService service = new CustomerService(factory);
@@ -393,15 +393,15 @@ try (SqlSession verificationSession = factory.openSession()) {
 }
 ```
 
-Các biến `factory`, `authorizedTenantId`, `uniqueTestEmail` phải được chuẩn bị cho môi trường thử nghiệm. Email thử cần không xung đột với fixture khác theo phạm vi tenant, hoặc quy trình dọn dữ liệu phải được kiểm soát.
+The variables `factory`, `authorizedTenantId`, and `uniqueTestEmail` must be prepared for the test environment. The test email must not collide with other fixtures in the tenant scope, or cleanup must be controlled.
 
-Phiên xác minh cần đọc từ nguồn phù hợp. Nếu hệ thống có replica, cache hoặc định tuyến đọc/ghi, session mới chưa mặc nhiên bảo đảm đọc ngay từ nguồn vừa commit. Thiết kế phép thử để biết dữ liệu được đọc từ đâu.
+The verification session must read from the appropriate source. If the system uses replicas, caches, or read/write routing, a new session does not automatically guarantee reading immediately from the freshly committed source. Design tests so you know where data is read from.
 
-Không mặc định xóa dữ liệu production sau phép thử để “dọn dẹp”. Dùng database/tenant thử nghiệm và quy trình quản lý fixture rõ ràng.
+Do not routinely delete production data after a test to "clean up." Use a test database/tenant and explicit fixture management.
 
-## 9. Đăng ký Mapper và cấp tài nguyên
+## 9. Registering the Mapper and Providing Resources
 
-Một bố cục resource thông thường:
+A typical resource layout:
 
 ```text
 src/main/java/example/Customer.java
@@ -411,7 +411,7 @@ src/main/resources/mybatis-config.xml
 src/main/resources/mappers/CustomerMapper.xml
 ```
 
-Phần cấu hình MyBatis thuần có thể là:
+The standalone MyBatis configuration snippet can be:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8" ?>
@@ -436,15 +436,15 @@ Phần cấu hình MyBatis thuần có thể là:
 </configuration>
 ```
 
-Ứng dụng truyền `db.url`, `db.username`, `db.password` khi build factory hoặc qua cơ chế properties đã chọn. Không đưa mật khẩu thật vào Mapper XML hoặc mã nguồn.
+The application supplies `db.url`, `db.username`, and `db.password` when building the factory or via the chosen properties mechanism. Do not hardcode real passwords in Mapper XML or source code.
 
-Resource phải được đóng gói trên classpath runtime. Namespace trong Mapper XML phải là `example.CustomerMapper`, và `id="insert"` phải khớp phương thức `insert`.
+Resources must be packaged on the runtime classpath. The namespace in Mapper XML must be `example.CustomerMapper`, and `id="insert"` must match the `insert` method.
 
-Pool cùng factory thường được giữ theo vòng đời ứng dụng. Session được mở cho từng đơn vị công việc rồi đóng. Khi ứng dụng độc lập kết thúc, đóng pool theo loại DataSource và quyền sở hữu; không coi đóng một session là đóng toàn bộ pool.
+The pool and factory are typically kept for the application lifecycle. Sessions are opened per unit of work and then closed. When a standalone application exits, close the pool according to the DataSource type and ownership; do not treat closing a session as closing the entire pool.
 
-## 10. Một biến thể dùng annotation
+## 10. An Annotation-Based Variant
 
-Nếu muốn dùng annotation cho thao tác thêm, có thể thay định nghĩa INSERT XML bằng:
+If you want to use annotations for the insert operation, you can replace the XML `INSERT` definition with:
 
 ```java
 @Insert("INSERT INTO customers (tenant_id, email, display_name) "
@@ -455,128 +455,128 @@ Nếu muốn dùng annotation cho thao tác thêm, có thể thay định nghĩa
 int insert(@Param("customer") Customer customer);
 ```
 
-Các annotation thuộc package `org.apache.ibatis.annotations`.
+These annotations belong to the `org.apache.ibatis.annotations` package.
 
-Đây là cách thay thế cho statement INSERT XML cùng tên. Không giữ cả `@Insert` và `<insert id="insert">` trong cùng namespace như một cơ chế fallback, vì có thể gây trùng định nghĩa statement.
+This replaces the XML `INSERT` statement of the same name. Do not keep both `@Insert` and `<insert id="insert">` in the same namespace as a fallback mechanism, as it can cause duplicate statement definitions.
 
-Dù viết XML hay annotation, hợp đồng count, khóa sinh và giao dịch không thay đổi chỉ vì cách khai báo khác nhau.
+Whether written in XML or annotations, the count, generated-key, and transaction contracts do not change just because the declaration syntax differs.
 
-## 11. Xử lý vi phạm ràng buộc và lỗi thao tác
+## 11. Handling Constraint Violations and Operation Errors
 
-### 11.1. Email trùng
+### 11.1. Duplicate Email
 
-Với `UNIQUE (tenant_id, email)`, thêm cùng email trong cùng tenant có thể bị hệ quản trị từ chối.
+With `UNIQUE (tenant_id, email)`, inserting the same email in the same tenant can be rejected by the database engine.
 
-Không mặc định:
+Do not assume:
 
 ```text
-Email trùng → mapper.insert trả 0
+Duplicate email → mapper.insert returns 0
 ```
 
-Với INSERT thông thường của ví dụ, đó là lỗi ràng buộc được truyền qua ngoại lệ. Count 0 có thể có ý nghĩa ở một cú pháp khác như bỏ qua xung đột, nhưng không nên áp ngữ nghĩa đó cho câu lệnh hiện tại.
+With the example's standard `INSERT`, that is a constraint error propagated via an exception. A count of 0 may have meaning in another syntax such as conflict skipping, but that semantics should not be assumed for the current statement.
 
-Tầng ứng dụng có thể chuyển lỗi ràng buộc đã nhận diện đúng thành thông báo nghiệp vụ như email đã tồn tại. Không phân loại mọi lỗi dựa trên việc thông báo có chứa một chuỗi văn bản tùy ý; driver, hệ quản trị và lớp tích hợp cung cấp thông tin lỗi cần được xử lý theo cấu trúc phù hợp.
+The application layer can translate properly identified constraint errors into a business message such as email already exists. Do not classify all errors based on whether the message contains an arbitrary substring; error info provided by the driver, database engine, and integration layer should be handled through proper structured inspection.
 
-### 11.2. Thiếu trường bắt buộc hoặc vượt độ dài
+### 11.2. Missing Required Fields or Exceeding Length
 
-Ứng dụng nên phát hiện sớm để phản hồi rõ, còn schema là lớp bảo vệ cuối cho các nguồn ghi. Nếu cơ sở dữ liệu từ chối, cần rollback theo ranh giới giao dịch đã chọn.
+The application should detect these early to return clear feedback, while the schema serves as the final guard across all write paths. If the database rejects it, roll back according to the chosen transaction boundary.
 
-Không tự cắt ngắn email hoặc tên để làm INSERT thành công nếu hợp đồng yêu cầu giữ nguyên hoặc báo lỗi. Cắt ngắn có thể thay đổi khóa nghiệp vụ hoặc làm mất dữ liệu.
+Do not silently truncate emails or names to make an `INSERT` succeed if the contract requires preserving them as-is or returning an error. Truncation can alter business keys or lose data.
 
-### 11.3. Không nhận được generated key
+### 11.3. Not Receiving a Generated Key
 
-Nếu count bằng 1 nhưng `customer.id` vẫn null, kiểm tra:
+If count is 1 but `customer.id` remains null, check:
 
-- `keyProperty` có đúng đường dẫn `customer.id` không.
-- JavaBean có kiểu và setter phù hợp không.
-- Cột có thật sự được sinh khóa không.
-- Driver có hỗ trợ cách lấy khóa đang cấu hình không.
-- `keyColumn` và câu lệnh có phù hợp hệ quản trị không.
+- Whether `keyProperty` has the right `customer.id` path.
+- Whether the JavaBean has the right type and setter.
+- Whether the column is actually auto-generated.
+- Whether the driver supports the configured key retrieval mechanism.
+- Whether `keyColumn` and the statement match the database engine.
 
-Trong giao dịch của ví dụ, ứng dụng phát hiện thiếu khóa trước commit và rollback. Trong auto-commit, lúc phát hiện có thể câu lệnh đã được commit; vì thế lựa chọn ranh giới giao dịch rất quan trọng.
+In the example transaction, the application detects the missing key before commit and rolls back. Under auto-commit, by the time it is detected the statement may already be committed; hence choosing transaction boundaries is critical.
 
-### 11.4. Lỗi ở thời điểm commit
+### 11.4. Errors at Commit Time
 
-Một số ràng buộc hoặc sự cố chỉ bộc lộ khi hoàn tất giao dịch. Mapper đã trả count không có nghĩa service chắc chắn trả thành công.
+Some constraints or failures only surface when finalizing the transaction. The Mapper having returned a count does not mean the service will definitely return success.
 
-Nếu mất kết nối trong commit, ứng dụng có thể chưa biết kết quả phía máy chủ. Không thử lại INSERT vô điều kiện chỉ vì lời gọi phía Java ném lỗi; cần nhận diện yêu cầu hoặc cơ chế xử lý lặp phù hợp để tránh thêm trùng.
+If the connection drops during commit, the application may not know the outcome on the server side. Do not retry `INSERT` unconditionally just because the Java call threw an error; use request identification or an appropriate idempotent retry mechanism to avoid duplicate inserts.
 
-## 12. Những khác biệt khi mở rộng ví dụ
+## 12. Differences When Extending the Example
 
-### Auto-commit
+### Auto-Commit
 
-`openSession(true)` có thể phù hợp với một số thao tác độc lập theo thiết kế, nhưng mỗi lệnh ghi có thể được hoàn tất riêng. Nếu một nghiệp vụ cần thêm khách hàng cùng bản ghi kiểm toán nguyên tử, hãy dùng một giao dịch chung và commit sau khi tất cả thao tác thành công.
+`openSession(true)` may fit certain standalone operations by design, where each write statement completes individually. If a business operation needs to add a customer along with an audit record atomically, use a shared transaction and commit after all operations succeed.
 
-Kiểm tra count rồi ném lỗi sau một lệnh đã auto-commit không tự hoàn tác dữ liệu.
+Checking count and throwing an error after an auto-committed statement does not automatically undo the data.
 
 ### Batch
 
-Với `ExecutorType.BATCH`, giá trị trả về ngay từ Mapper có thể là giá trị đánh dấu thay vì count cuối. Không dùng nguyên kiểm tra `affected == 1` của service trong bài cho batch.
+With `ExecutorType.BATCH`, the immediate return value from the Mapper may be a sentinel marker rather than the final count. Do not apply the lesson service's `affected == 1` check verbatim to batching.
 
-Kết quả thực tế cần xem sau flush theo quy tắc JDBC batch; generated keys cũng có thời điểm và khả năng hỗ trợ riêng. Flush không đồng nghĩa commit.
+Actual results must be checked after flushing per JDBC batch rules; generated keys also have specific timing and support constraints. Flushing is not synonymous with committing.
 
-### INSERT nhiều dòng hoặc upsert
+### Multi-Row INSERT or Upsert
 
-Một SQL có nhiều nhóm VALUES có thể trả count khác 1. Upsert hoặc cú pháp bỏ qua xung đột có cách báo số dòng riêng theo hệ quản trị.
+SQL with multiple `VALUES` groups can return a count other than 1. Upserts or conflict-ignoring syntax report row counts differently depending on the database engine.
 
-Trước khi đổi SQL, phải đổi hợp đồng kiểm tra kết quả tương ứng. Không giữ điều kiện “đúng 1” chỉ vì phương thức vẫn tên `insert`.
+Before changing the SQL, update the result-checking contract accordingly. Do not keep an "exactly 1" check just because the method is still named `insert`.
 
-### INSERT trả result set
+### INSERT Returning a Result Set
 
-Một số hệ quản trị hỗ trợ SQL như `INSERT ... RETURNING`. Nếu dùng cơ chế đó, thiết kế Mapper theo đường ánh xạ result set và cấu hình ảnh hưởng dữ liệu được phiên bản MyBatis hỗ trợ.
+Some database engines support SQL such as `INSERT ... RETURNING`. If using that mechanism, design the Mapper around result-set mapping and data-modification settings supported by your MyBatis version.
 
-Đó là một cách khác để nhận hàng đã lưu, không phải lý do đổi kiểu trả về của một `<insert>` thông thường thành entity rồi mong MyBatis tự chuyển count.
+That is a different way to receive the saved row, not a reason to change a standard `<insert>`'s return type to an entity expecting MyBatis to convert the row count automatically.
 
-## 13. Cache, tác động bên ngoài và quan sát kết quả
+## 13. Cache, External Side Effects, and Observability
 
-INSERT thông thường ảnh hưởng cơ chế làm sạch cache theo cấu hình MyBatis. Tuy nhiên, cache bên ngoài, replica và các nguồn ghi khác vẫn cần chính sách nhất quán riêng.
+A standard `INSERT` affects cache clearing according to MyBatis configuration. However, external caches, replicas, and other write sources still need their own consistency policies.
 
-Nếu có gửi email chào mừng, phát sự kiện hoặc gọi dịch vụ khác, commit cơ sở dữ liệu không tự hoàn tác các tác động đó khi một bước khác thất bại. Cần thiết kế thời điểm gửi hoặc một cơ chế phối hợp như outbox nếu yêu cầu nghiệp vụ cần.
+If sending a welcome email, publishing an event, or calling another service, a database commit does not automatically roll back those side effects when another step fails. Design the timing of emission or a coordination mechanism such as an outbox if business requirements demand it.
 
-Log hữu ích có thể gồm statement id, thời gian, count và một mã theo dõi được phép ghi nhận. Không ghi toàn bộ mật khẩu kết nối hoặc dữ liệu cá nhân chỉ để chứng minh INSERT đã chạy.
+Useful logs can include statement ID, duration, count, and an allowed correlation ID. Do not log full connection passwords or personal data just to prove `INSERT` ran.
 
-Một log “Preparing INSERT” chưa chứng minh câu lệnh thực thi thành công. Một log count bằng 1 cũng chưa chứng minh commit; đặt điểm quan sát tương ứng với kết luận muốn đưa ra.
+A "Preparing INSERT" log does not prove the statement executed successfully. A log showing count 1 also does not prove commit; place observation points to match the conclusion you want to draw.
 
-## 14. Kiểm thử thao tác thêm bản ghi
+## 14. Testing Record Insertion
 
-| Tình huống | Điều cần xác nhận |
-|---|---|
-| Dữ liệu hợp lệ | Count 1, ID được gán, dữ liệu sau commit đúng |
-| Tên có dấu tiếng Việt hoặc dấu nháy đơn | Bind và lưu đúng dữ liệu |
-| Cột được bỏ khỏi INSERT có default | Đọc lại nhận đúng status và createdAt |
-| Truyền NULL vào cột NOT NULL | Lỗi được xử lý và giao dịch không để lại thay đổi ngoài dự kiến |
-| Email trùng cùng tenant | UNIQUE bảo vệ dữ liệu, lỗi không bị coi là tạo thành công |
-| Email giống ở tenant khác | Hành vi khớp ràng buộc và chính sách truy cập |
-| Thiếu generated key do cấu hình sai | Không báo tạo thành công theo hợp đồng cần ID |
-| Lỗi sau INSERT trước commit | Rollback; phiên mới không thấy bản ghi ngoài dự kiến |
-| Đọc lại theo tenant sai | Không nhận dữ liệu của tenant khác |
-| Batch hoặc SQL nhiều dòng | Dùng hợp đồng kiểm tra riêng, không áp count một dòng |
-| Artifact triển khai | Mapper XML và driver thực sự có trên runtime classpath |
+| Scenario | What to Verify |
+| --- | --- |
+| Valid data | Count 1, ID assigned, post-commit data accurate |
+| Name with Vietnamese diacritics or single quotes | Bound and stored accurately |
+| Column omitted from `INSERT` with default | Read-back receives accurate `status` and `createdAt` |
+| Passing NULL into `NOT NULL` column | Error handled and transaction leaves no unexpected changes |
+| Duplicate email in same tenant | `UNIQUE` protects data; failure not treated as creation success |
+| Same email in different tenant | Behavior matches constraints and access policy |
+| Missing generated key due to misconfiguration | Does not report creation success under ID-required contract |
+| Error after `INSERT` before commit | Rollback; new session sees no unexpected record |
+| Read back under wrong tenant | Does not receive another tenant's data |
+| Batch or multi-row SQL | Use dedicated checking contract, do not apply single-row count |
+| Deployment artifact | Mapper XML and driver actually exist on runtime classpath |
 
-Để kiểm tra rollback, có thể chuẩn bị một đơn vị công việc thử nghiệm cố ý ném lỗi sau INSERT trước commit. Sau rollback và đóng session, dùng phiên mới đọc theo ID; không dùng việc đọc trong cùng session trước rollback làm bằng chứng.
+To test rollback, you can prepare a test unit of work that intentionally throws an error after `INSERT` before commit. After rolling back and closing the session, use a new session to read by ID; do not use a read inside the same session before rollback as evidence.
 
-Mock Mapper giúp kiểm thử service phản ứng khi count bằng 0 hoặc thiếu ID. Nó không chứng minh generated keys, ràng buộc UNIQUE, giá trị mặc định hoặc `resultMap` hoạt động trên hệ quản trị mục tiêu.
+Mocking the Mapper helps test how the service reacts to count 0 or a missing ID. It does not prove generated keys, `UNIQUE` constraints, default values, or `resultMap` work on the target database engine.
 
-Nếu schema có trigger hoặc quy tắc biến đổi giá trị, kỳ vọng đọc lại phải phản ánh thiết kế đó. Không luôn so mọi trường với input nếu cơ sở dữ liệu được chủ động giao nhiệm vụ chuyển đổi trường đó.
+If the schema has triggers or value transformation rules, read-back expectations must reflect that design. Do not always compare every field verbatim with the input if the database is explicitly responsible for transforming that field.
 
-## 15. Tự kiểm tra
+## 15. Self-Check
 
-1. `mapper.insert(customer)` trả 1 có nghĩa ID của khách hàng là 1 không?
-2. Vì sao bỏ cột status khỏi INSERT khác với ghi status bằng NULL?
-3. Khi dùng `@Param("customer")`, vì sao `keyProperty` trong ví dụ là `customer.id`?
-4. Đọc được bản ghi ngay sau INSERT trong cùng session đã chứng minh commit chưa?
-5. Nếu giao dịch rollback, ID đã gán trong Java có tự bị xóa không?
-6. Email trùng trong câu INSERT thông thường có luôn trả count 0 không?
-7. Vì sao ví dụ kiểm tra count 1 không được áp nguyên trạng cho batch?
+1. Does `mapper.insert(customer)` returning 1 mean the customer's ID is 1?
+2. Why does omitting the `status` column from `INSERT` differ from writing `status` as `NULL`?
+3. When using `@Param("customer")`, why is `keyProperty` in the example `customer.id`?
+4. Does reading back the record immediately after `INSERT` in the same session prove commit?
+5. If the transaction rolls back, is the ID already assigned in Java automatically cleared?
+6. Does a duplicate email in a standard `INSERT` always return count 0?
+7. Why should the example's count-1 check not be applied unmodified to batching?
 
-### Gợi ý trả lời
+### Answer Hints
 
-1. Không. Count là số dòng ảnh hưởng; ID được lấy bằng cơ chế riêng.
-2. Bỏ cột cho phép cơ sở dữ liệu dùng default; NULL là giá trị tường minh và có thể vi phạm NOT NULL.
-3. Tham số được bọc dưới tên customer, nên đường dẫn tới thuộc tính khóa phải phản ánh cấu trúc đó.
-4. Chưa. Giao dịch có thể đọc thấy thay đổi chưa commit của chính nó; cần hoàn tất giao dịch và xác minh bằng ngữ cảnh đọc phù hợp.
-5. Không. Rollback dữ liệu không tự sửa trạng thái đối tượng Java.
-6. Không. INSERT có thể bị từ chối bằng ngoại lệ ràng buộc; count 0 thuộc những hợp đồng SQL khác nếu được thiết kế như vậy.
-7. Batch có thể trả giá trị đánh dấu ngay lúc gọi; kết quả JDBC được kiểm tra ở thời điểm flush và vẫn cần hoàn tất giao dịch.
+1. No. Count is the number of affected rows; the ID is retrieved via a separate mechanism.
+2. Omitting the column lets the database apply the default; `NULL` is an explicit value and can violate `NOT NULL`.
+3. The parameter is wrapped under the name `customer`, so the path to the key property must reflect that structure.
+4. Not yet. A transaction can see its own uncommitted changes; you must complete the transaction and verify in an appropriate read context.
+5. No. Database rollback does not automatically mutate Java object state.
+6. No. `INSERT` can be rejected by a constraint exception; count 0 belongs to other SQL contracts if designed that way.
+7. Batching may return sentinel values immediately upon invocation; JDBC results are checked at flush time and still require completing the transaction.
 
-Một thao tác thêm bản ghi có hợp đồng rõ phải xác định dữ liệu được ghi, số dòng kỳ vọng, cách nhận khóa và thời điểm hoàn tất giao dịch. Kiểm tra từng phần bằng đúng loại bằng chứng giúp ứng dụng tránh báo thành công quá sớm và giữ nhất quán giữa SQL, đối tượng Java cùng trạng thái dữ liệu đã lưu.
+A record insertion with a clear contract must define the data written, expected row count, key retrieval method, and transaction completion point. Verifying each piece with the right kind of evidence prevents reporting success prematurely and keeps SQL, Java objects, and persisted data consistent.

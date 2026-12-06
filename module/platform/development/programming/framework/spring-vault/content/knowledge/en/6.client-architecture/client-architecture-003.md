@@ -1,29 +1,29 @@
-# VaultEndpoint và VaultEndpointProvider
+# VaultEndpoint and VaultEndpointProvider
 
-Trong Spring Vault, ứng dụng Java cần biết **gửi request đến Vault ở đâu** trước khi có thể đọc KV secrets, gọi Transit encryption, xin chứng chỉ PKI hay thao tác với token và lease. Hai thành phần giải quyết bài toán địa chỉ kết nối là `VaultEndpoint` và `VaultEndpointProvider`. Chúng thuộc **kiến trúc client**, nằm bên dưới `VaultTemplate` và tách biệt với nội dung secret, danh tính workload cũng như policy phân quyền.
+In Spring Vault, a Java application needs to know **where to send requests to Vault** before it can read KV secrets, invoke Transit encryption, issue PKI certificates, or manage tokens and leases. Two components solve the connection-address problem: `VaultEndpoint` and `VaultEndpointProvider`. They belong to the **client architecture**, sitting beneath `VaultTemplate` and separated from secret contents, workload identity, and authorization policies.
 
-`VaultEndpoint` biểu diễn **một địa chỉ Vault**. `VaultEndpointProvider` biểu diễn **cách cung cấp địa chỉ Vault cho client**; nguồn địa chỉ có thể cố định hoặc được lựa chọn lại theo chính sách của ứng dụng. Hiểu đúng sự khác biệt này giúp bạn tránh ghép URL thủ công, cấu hình sai TLS và thiết kế failover gây lỗi khó phát hiện.
+`VaultEndpoint` represents **a single Vault address**. `VaultEndpointProvider` represents **how a Vault address is supplied to the client**; the address source may be static or re-selected according to an application policy. Understanding this distinction helps you avoid manual URL concatenation, misconfigured TLS, and failover designs that introduce subtle failures.
 
-Mục tiêu bài học:
+Lesson objectives:
 
-- Xác định trách nhiệm của `VaultEndpoint`, `VaultEndpointProvider` và `VaultTemplate` trong một yêu cầu đồng bộ.
-- Cấu hình endpoint cố định cho ứng dụng Java và giải thích khi nào nên dùng địa chỉ dịch vụ ổn định.
-- Hiểu cách provider có thể lấy endpoint động, cùng giới hạn của việc đổi địa chỉ khi Vault chạy HA.
-- Phân biệt địa chỉ máy chủ, API path, KV mount, Vault namespace và thông tin xác thực.
-- Chẩn đoán các lỗi kết nối/TLS/HTTP thường gặp và thiết kế kiểm thử không làm lộ token hoặc secret.
+- Identify the responsibilities of `VaultEndpoint`, `VaultEndpointProvider`, and `VaultTemplate` within a synchronous request.
+- Configure a fixed endpoint for a Java application and explain when to use a stable service address.
+- Understand how a provider can supply endpoints dynamically, along with the limits of switching addresses when Vault runs in HA mode.
+- Distinguish server address, API path, KV mount, Vault namespace, and authentication credentials.
+- Diagnose common connection/TLS/HTTP errors and design tests that do not leak tokens or secrets.
 
-## 1. VaultEndpoint: mô tả địa chỉ của Vault
+## 1. VaultEndpoint: describing Vault's address
 
-Lớp `org.springframework.vault.client.VaultEndpoint` là đối tượng cấu hình địa chỉ mà Spring Vault dùng làm cơ sở cho các request HTTP. Những thành phần thông thường của endpoint gồm:
+The `org.springframework.vault.client.VaultEndpoint` class is the address configuration object that Spring Vault uses as the base for HTTP requests. Typical endpoint components include:
 
-| Thành phần | Ví dụ | Ý nghĩa |
+| Component | Example | Meaning |
 |---|---|---|
-| Scheme | `https` | Giao thức kết nối đến Vault; môi trường thật cần TLS |
-| Host | `vault.service.internal` | Tên DNS hoặc địa chỉ đến dịch vụ Vault |
-| Port | `8200` | Cổng HTTP API mà Vault hoặc proxy công bố |
-| Base path nếu kiến trúc triển khai yêu cầu | Một tiền tố do reverse proxy quy định | Chỉ cấu hình nếu phiên bản thư viện và hạ tầng hỗ trợ cách triển khai đó |
+| Scheme | `https` | Connection protocol to Vault; production environments require TLS |
+| Host | `vault.service.internal` | DNS name or address reaching the Vault service |
+| Port | `8200` | HTTP API port exposed by Vault or a proxy |
+| Base path if required by deployment architecture | A prefix dictated by a reverse proxy | Configure only if the library version and infrastructure support that deployment model |
 
-Ví dụ địa chỉ cơ sở:
+Example base address:
 
 ```text
 https://vault.service.internal:8200
@@ -32,42 +32,42 @@ https://vault.service.internal:8200
   └─ port   : 8200
 ```
 
-Một endpoint **không phải** đường dẫn đến secret cụ thể. Nếu KV v2 được mount ở `secret` và secret logic là `payments/db`, request đọc dữ liệu có thể đi tới:
+An endpoint is **not** a path to a specific secret. If KV v2 is mounted at `secret` and the logical secret is `payments/db`, a read request might target:
 
 ```text
 https://vault.service.internal:8200/v1/secret/data/payments/db
-└───────────── địa chỉ Vault ───────────────┘└─ Vault API path ─────────┘
+└───────────── Vault address ────────────────┘└─ Vault API path ─────────┘
 ```
 
-Trong đó:
+Where:
 
-- `https://vault.service.internal:8200` đến từ endpoint.
-- `/v1/` là tiền tố API của Vault mà client biết cách sử dụng.
-- `secret` là **mount path** của KV engine; `data` là thành phần API của KV v2.
-- `payments/db` là tên secret logic bên trong engine.
+- `https://vault.service.internal:8200` comes from the endpoint.
+- `/v1/` is the Vault API prefix managed by the client.
+- `secret` is the KV engine **mount path**; `data` is the KV v2 API segment.
+- `payments/db` is the logical secret name inside the engine.
 
-Chính `VaultTemplate` và nhóm operations tương ứng chịu trách nhiệm xây dựng request. Khi dùng `opsForKeyValue("secret", KV_2)`, bạn truyền `payments/db`; nhóm KV v2 xử lý phần `data/`. Khi dùng `read(...)` mức thấp, bạn phải cung cấp path API chính xác như `secret/data/payments/db`.
+`VaultTemplate` and the corresponding operation group are responsible for constructing requests. When using `opsForKeyValue("secret", KV_2)`, you pass `payments/db`; the KV v2 group handles the `data/` part. When using low-level `read(...)`, you must supply the exact API path such as `secret/data/payments/db`.
 
-**Không đưa token, password hoặc secret vào URL**. Địa chỉ endpoint là thông tin định tuyến, còn token được cung cấp qua cơ chế xác thực/session và truyền đến Vault bằng header phù hợp.
+**Never put tokens, passwords, or secrets into URLs.** The endpoint address is routing information, while tokens are supplied via the authentication/session mechanism and sent to Vault in the appropriate header.
 
-## 2. VaultEndpointProvider: hợp đồng cung cấp endpoint
+## 2. VaultEndpointProvider: contract for supplying endpoints
 
-`org.springframework.vault.client.VaultEndpointProvider` là interface cho phép client **lấy một `VaultEndpoint` khi cần**. Sự khác biệt quan trọng:
+`org.springframework.vault.client.VaultEndpointProvider` is an interface that lets the client **obtain a `VaultEndpoint` when needed**. Key differences:
 
-| Tiêu chí | `VaultEndpoint` | `VaultEndpointProvider` |
+| Criterion | `VaultEndpoint` | `VaultEndpointProvider` |
 |---|---|---|
-| Bản chất | Đối tượng địa chỉ | Giao diện cung cấp địa chỉ |
-| Câu hỏi trả lời | “Vault nằm ở đâu?” | “Client nên dùng endpoint nào tại thời điểm truy vấn?” |
-| Trường hợp điển hình | Một DNS/URL cố định | Có lớp chọn endpoint hoặc endpoint thay đổi theo cơ chế được kiểm soát |
-| Chứa token? | Không | Không |
-| Tự thực hiện HTTP request? | Không | Không |
-| Tự kiểm tra HA, làm retry? | Không | Không; phụ thuộc hiện thực và cấu hình bổ sung |
+| Nature | Address object | Interface for supplying an address |
+| Question answered | “Where is Vault?” | “Which endpoint should the client use at request time?” |
+| Typical use case | A fixed DNS/URL | An endpoint selection layer or addresses updated via a controlled mechanism |
+| Contains token? | No | No |
+| Executes HTTP requests? | No | No |
+| Checks HA or retries automatically? | No | No; depends on implementation and additional configuration |
 
-Provider có thể đơn giản chỉ trả lại một endpoint đã biết. Nó cũng có thể tham chiếu một địa chỉ được cập nhật bởi thành phần discovery/health checking đáng tin cậy. Việc provider có khả năng cung cấp địa chỉ mới **không đồng nghĩa** nó tự dò node khỏe, tự xử lý chuyển leader hay tự gửi lại request thất bại.
+A provider can simply return a known endpoint. It can also reference an address updated by a trusted discovery/health-checking component. A provider's ability to supply a new address **does not mean** it probes node health, handles leader transitions, or automatically resends failed requests.
 
 ```mermaid
 flowchart TB
-    APP["Ứng dụng Java"] --> OPS["VaultOperations / VaultTemplate"]
+    APP["Java application"] --> OPS["VaultOperations / VaultTemplate"]
     OPS --> EPSEL["VaultEndpointProvider"]
     EPSEL --> EP["VaultEndpoint"]
     OPS --> AUTH["SessionManager: token"]
@@ -76,13 +76,13 @@ flowchart TB
     HTTP --> VAULT["Vault API + policy + secrets engine"]
 ```
 
-Một interface provider hữu ích vì chiến lược định tuyến có thể đổi mà mã `read`/`write`/`encrypt` phía trên vẫn giữ nguyên. Tuy vậy, thời điểm endpoint được lấy và khả năng áp dụng thay đổi trong thực tế cần được kiểm chứng với **cách cấu hình HTTP client và phiên bản Spring Vault đang sử dụng**. Không suy luận rằng cứ gọi `set` trên một biến là mọi kết nối đang mở lập tức đổi máy chủ.
+A provider interface is useful because the routing strategy can change while `read`/`write`/`encrypt` code above it stays unchanged. Still, when the endpoint is resolved and whether updates take effect in practice must be verified against **the HTTP client configuration and Spring Vault version in use**. Do not assume that mutating a reference immediately switches existing open connections to another server.
 
-## 3. Cấu hình VaultEndpoint cố định với VaultTemplate
+## 3. Configuring a fixed VaultEndpoint with VaultTemplate
 
-Đa số ứng dụng nên bắt đầu với một URL dịch vụ ổn định, ví dụ DNS nội bộ hoặc load balancer được quản lý. Client giữ endpoint trỏ vào địa chỉ đó; cơ chế HA và lựa chọn node nằm trong hạ tầng.
+Most applications should start with a stable service URL, such as internal DNS or a managed load balancer. The client keeps its endpoint pointed at that address while HA and node selection remain in the infrastructure layer.
 
-Ví dụ Spring Vault thuần, cấu hình endpoint HTTPS và nhận token từ biến môi trường trong một bài lab:
+Pure Spring Vault example configuring an HTTPS endpoint and reading a token from an environment variable in a lab:
 
 ```java
 import java.util.Objects;
@@ -102,7 +102,7 @@ public final class VaultClientConfig {
 
         String token = Objects.requireNonNull(
             System.getenv("VAULT_TOKEN"),
-            "VAULT_TOKEN chưa được cung cấp"
+            "VAULT_TOKEN is not set"
         );
 
         ClientAuthentication authentication =
@@ -113,14 +113,14 @@ public final class VaultClientConfig {
 }
 ```
 
-Giải thích:
+Explanation:
 
-1. `VaultEndpoint.create(host, port)` tạo đối tượng địa chỉ; `setScheme("https")` làm rõ yêu cầu dùng TLS.
-2. `TokenAuthentication` trong ví dụ chỉ phù hợp bài lab hoặc tình huống có quản lý token riêng. Với workload trên Kubernetes, AppRole hay nền tảng đám mây, ứng dụng thực tế nên chọn cơ chế xác thực thích hợp và quản lý vòng đời token theo cấu hình.
-3. `VaultTemplate` là client đồng bộ; mọi lệnh gọi có thể chờ HTTP response, phát sinh timeout hoặc ngoại lệ.
-4. Khởi tạo client không đồng nghĩa đã kiểm tra được policy, Vault đang khỏe hay chứng chỉ TLS hợp lệ; những điều này được kiểm chứng khi kết nối và gửi request.
+1. `VaultEndpoint.create(host, port)` creates the address object; `setScheme("https")` makes the TLS requirement explicit.
+2. `TokenAuthentication` in this example is only suitable for labs or scenarios with external token management. For workloads on Kubernetes, AppRole, or cloud platforms, production applications should pick an appropriate authentication mechanism and manage token lifecycles via configuration.
+3. `VaultTemplate` is a synchronous client; every call can wait for an HTTP response, time out, or throw an exception.
+4. Instantiating the client does not verify policies, Vault health, or TLS certificate validity; those are verified when connecting and sending requests.
 
-Ví dụ đọc secret KV v2 bằng bean `VaultOperations` đã được cấu hình:
+Example reading a KV v2 secret using a configured `VaultOperations` bean:
 
 ```java
 import org.springframework.vault.core.VaultKeyValueOperations;
@@ -142,13 +142,13 @@ public final class PaymentConfigReader {
 }
 ```
 
-`PaymentConfigReader` không cần biết host, port hoặc TLS. Sự tách lớp này giúp kiểm thử logic truy cập secret riêng với cấu hình mạng. Mã nghiệp vụ cũng không nên sửa `VaultEndpoint` sau khi client đã hoạt động.
+`PaymentConfigReader` does not need to know the host, port, or TLS settings. This layering lets you test secret-access logic independently of network configuration. Business code should also avoid mutating `VaultEndpoint` once the client is active.
 
-Nếu dùng **Spring Cloud Vault** và cơ chế tự cấu hình của nó, hãy ưu tiên cấu hình URL và authentication theo properties của dự án, rồi inject client đã có. Tạo thêm `VaultTemplate` bằng tay có thể vô tình tạo ra luồng xác thực/token khác với cấu hình trung tâm.
+When using **Spring Cloud Vault** and its auto-configuration, prefer configuring the URL and authentication via project properties and injecting the provided client. Manually constructing an extra `VaultTemplate` can accidentally create a separate auth/token flow outside central configuration.
 
-## 4. Xây dựng VaultEndpointProvider có thể cập nhật
+## 4. Building an updatable VaultEndpointProvider
 
-Giả sử một thành phần quản trị đã xác minh được hai endpoint thuộc **cùng một cụm Vault HA** và có cơ chế chọn địa chỉ đang phục vụ. Có thể cung cấp endpoint được chọn qua một provider. Mã sau minh họa cơ chế thay địa chỉ được chọn; nó **không tự phát hiện node lỗi**.
+Suppose an administrative component has verified two endpoints belonging to **the same Vault HA cluster** and has a mechanism for selecting the serving address. The selected endpoint can be exposed through a provider. The following code illustrates updating the selected address; it **does not detect failed nodes itself**.
 
 ```java
 import java.util.Objects;
@@ -176,7 +176,7 @@ public final class SwitchingEndpointProvider
 }
 ```
 
-Cách truyền provider cho client, với overload hỗ trợ `VaultEndpointProvider` trong phiên bản Spring Vault đang dùng:
+Passing the provider to the client, using the constructor overload that accepts `VaultEndpointProvider` in your Spring Vault version:
 
 ```java
 import org.springframework.vault.authentication.ClientAuthentication;
@@ -190,53 +190,53 @@ ClientAuthentication authentication =
 
 VaultTemplate vault = new VaultTemplate(provider, authentication);
 
-// Chỉ thành phần discovery/health checking đáng tin cậy
-// mới được quyết định thay đổi endpoint:
+// Only a trusted discovery/health-checking component
+// should decide to switch the endpoint:
 provider.useEndpoint(
     VaultEndpoint.create("vault-b.internal.example", 8200)
 );
 ```
 
-Trong ví dụ này, `AtomicReference` cho phép thay **toàn bộ đối tượng endpoint** giữa các luồng. Không thay đổi từng trường host/port/scheme trên cùng đối tượng mà request khác đang đọc. Hai host `vault-a`/`vault-b` chỉ là tên minh họa; ứng dụng thực tế phải xác minh cả hai thuộc cụm được phép phục vụ, có chứng chỉ TLS đúng tên và sử dụng đúng hệ thống token/identity.
+In this example, `AtomicReference` swaps **the entire endpoint object** safely across threads. Never mutate individual host/port/scheme fields on an object that other requests may be reading concurrently. The `vault-a`/`vault-b` hosts are illustrative; real applications must ensure both belong to an authorized cluster, present valid TLS certificates for those names, and share the same token/identity system.
 
-Nếu địa chỉ đang dùng đã hỏng, **provider không tự retry request đã thất bại**. Bạn cần cơ chế phát hiện sự cố, chọn endpoint phù hợp và xác định thao tác nào có thể thử lại một cách an toàn. Cách quản lý provider cũng phải phù hợp với kiến trúc HTTP client: connection pool, DNS cache và thời điểm tạo request có thể ảnh hưởng việc một thay đổi endpoint được sử dụng khi nào.
+If the active address fails, **the provider does not automatically retry failed requests**. You need failure detection, endpoint selection, and a clear policy on which operations are safe to retry. Provider management must also align with HTTP client behavior: connection pools, DNS caching, and request creation timing can affect when an endpoint change takes effect.
 
-## 5. Chọn giữa endpoint cố định và provider động
+## 5. Choosing between a fixed endpoint and a dynamic provider
 
-Nên chọn theo **topology triển khai Vault**, không theo số lượng node nhìn thấy.
+Choose based on **Vault deployment topology**, not the number of visible nodes.
 
-| Kiến trúc | Cách kết nối thường phù hợp | Lý do |
+| Architecture | Usually appropriate approach | Reason |
 |---|---|---|
-| Vault một node cho dev/test | `VaultEndpoint` cố định | Đơn giản, ít cấu hình |
-| Vault HA có DNS/LB ổn định | Endpoint trỏ DNS/LB | Hạ tầng đảm nhiệm phát hiện node và định tuyến |
-| Discovery nội bộ kiểm soát danh sách endpoint | `VaultEndpointProvider` kết hợp bộ chọn đã được kiểm chứng | Có thể điều chỉnh địa chỉ sử dụng |
-| Nhiều cụm Vault độc lập | Cấu hình client/identity và ranh giới dữ liệu riêng | Không thể mặc nhiên thay host giữa các cụm như HA node |
-| Vault qua service mesh/reverse proxy | Endpoint trỏ tới tên dịch vụ và cấu hình TLS/proxy phù hợp | Tránh nhúng danh sách IP node trong service |
+| Single-node Vault for dev/test | Fixed `VaultEndpoint` | Simple, minimal configuration |
+| HA Vault behind stable DNS/LB | Endpoint pointing to DNS/LB | Infrastructure handles node discovery and routing |
+| Internal discovery controlling an endpoint list | `VaultEndpointProvider` paired with a verified selector | Allows adjusting the target address |
+| Multiple independent Vault clusters | Separate client/identity configs and data boundaries | Cannot arbitrarily swap hosts across clusters like HA nodes |
+| Vault behind a service mesh/reverse proxy | Endpoint pointing to the service name with matching TLS/proxy config | Avoids embedding node IP lists in services |
 
-Một dịch vụ DNS/LB duy nhất vẫn có thể trỏ tới **nhiều node Vault**. Vì vậy, số endpoint mà ứng dụng cấu hình có thể chỉ là một, dù phía sau là một cụm HA.
+A single DNS/LB service can still front **multiple Vault nodes**. Thus, the application may configure only one endpoint even when backed by an HA cluster.
 
-### Chuyển hướng và standby trong Vault HA
+### Forwarding and standby behavior in Vault HA
 
-Tùy topology và mode hoạt động, request tới standby có thể được chuyển tiếp hoặc yêu cầu chuyển hướng tới active node. Hành vi cụ thể tùy phiên bản Vault, loại request và cách proxy/HTTP client xử lý. Không coi việc gửi request ngẫu nhiên đến mọi node là tương đương với một chiến lược HA hoàn chỉnh.
+Depending on topology and operating mode, requests to a standby node may be forwarded or redirected to the active node. Exact behavior depends on the Vault version, request type, and how proxies/HTTP clients handle them. Never treat sending requests randomly across nodes as equivalent to a complete HA strategy.
 
-Cần đánh giá:
+Evaluate:
 
-- **Redirect của request mang token:** client/proxy có xử lý đúng redirect HTTPS, host đích, header xác thực và semantics HTTP hay không?
-- **Failover:** địa chỉ cũ còn nhận request trong lúc leadership đang đổi không, và lỗi tạm thời sẽ được phản ánh thế nào?
-- **Một thao tác có side effect:** nếu request write/issue đã tới Vault nhưng client timeout, retry sang node khác có thể tạo thêm kết quả.
-- **Consistency:** nếu ứng dụng đọc ngay sau khi ghi trong một hệ thống có replication hoặc định tuyến nhiều node, yêu cầu nhất quán phải được kiểm tra theo topology thực tế.
+- **Redirects carrying tokens:** do the client and proxy properly handle HTTPS redirects, target hosts, authentication headers, and HTTP semantics?
+- **Failover:** does the old address still accept traffic during leadership changes, and how are transient errors surfaced?
+- **Operations with side effects:** if a write/issue request reached Vault before the client timed out, retrying against another node may create duplicate results.
+- **Consistency:** if the application performs a read immediately after a write in a topology with replication or multi-node routing, consistency guarantees must be verified against the real topology.
 
-**Điểm an toàn:** không tự chuyển sang một cụm Vault khác chỉ vì hostname giống nhau hoặc có phản hồi HTTP. Token có thể không hợp lệ ở cụm khác; policy, keys Transit, CA PKI và dữ liệu KV cũng có thể khác nhau.
+**Safety note:** never switch to a different Vault cluster just because hostnames look similar or return HTTP responses. Tokens may be invalid on another cluster, and policies, Transit keys, PKI CAs, and KV data may also differ.
 
-## 6. Endpoint, namespace, mount, auth và TLS là các lớp riêng
+## 6. Endpoint, namespace, mount, auth, and TLS are separate layers
 
-Một lỗi cấu hình phổ biến là đưa mọi thứ vào cùng một URL hoặc coi thay đổi endpoint sẽ tự giải quyết lỗi xác thực. Hãy tách rõ:
+A common configuration mistake is cramming everything into a single URL or assuming changing the endpoint will fix authentication errors. Keep these layers distinct:
 
 ```mermaid
 flowchart TB
     C["Vault client"]
     E["Endpoint: https://vault.service.internal:8200"]
-    N["Namespace / phạm vi truy cập nếu dùng Vault Enterprise"]
+    N["Namespace / access scope if using Vault Enterprise"]
     A["Authentication + SessionManager: token"]
     P["API path: secret/data/payments/db"]
     T["TLS: server certificate + trust configuration"]
@@ -245,55 +245,55 @@ flowchart TB
     C --> A
     C --> P
     C --> T
-    E --> R["HTTP request tới Vault"]
+    E --> R["HTTP request to Vault"]
     N --> R
     A --> R
     P --> R
     T --> R
 ```
 
-| Khái niệm | Được cấu hình ở đâu? | Khi cấu hình sai |
+| Concept | Where it is configured | When misconfigured |
 |---|---|---|
-| Endpoint | `VaultEndpoint` hoặc provider | Không tìm thấy server, DNS/port/route sai, lỗi kết nối |
-| TLS trust/hostname verification | HTTP client và TLS context | Lỗi bắt tay TLS hoặc xác minh chứng chỉ |
-| Authentication/session | `ClientAuthentication`, `SessionManager` | Lỗi login, token hết hạn hoặc request bị từ chối |
-| Vault Enterprise namespace | Cấu hình client/request tương ứng, thường liên quan header namespace | Request đến sai phạm vi/đường dẫn dù host đúng |
-| Mount + secrets engine path | `opsFor...` hoặc API path của `read/write` | `404` hoặc truy cập sai endpoint KV v1/v2 |
-| Vault policy | Server Vault áp trên token/identity | `403` mặc dù TCP/TLS và endpoint đúng |
+| Endpoint | `VaultEndpoint` or provider | Server unreachable, wrong DNS/port/route, connection failures |
+| TLS trust/hostname verification | HTTP client and TLS context | TLS handshake or certificate verification failure |
+| Authentication/session | `ClientAuthentication`, `SessionManager` | Login errors, expired tokens, or rejected requests |
+| Vault Enterprise namespace | Corresponding client/request config, usually namespace headers | Request hits the wrong scope/path even with the right host |
+| Mount + secrets engine path | `opsFor...` or `read/write` API path | `404` or hitting the wrong KV v1/v2 endpoint |
+| Vault policy | Vault server attached to token/identity | `403` even when TCP/TLS and endpoint are correct |
 
-**Tên DNS và chứng chỉ TLS:** nếu client kết nối `vault.service.internal`, certificate server cần hợp lệ với tên mà client sử dụng. Không khắc phục lỗi hostname bằng cách vô hiệu hóa kiểm tra TLS. Trường hợp kết nối qua IP, proxy hoặc load balancer cần cấu hình server name/trust phù hợp với topology.
+**DNS names and TLS certificates:** if the client connects to `vault.service.internal`, the server certificate must be valid for the name the client uses. Never resolve hostname errors by disabling TLS verification. When connecting via IP, proxy, or load balancer, configure server names and trust stores to match the topology.
 
-**Token lifecycle:** `VaultEndpointProvider` không cung cấp token, không gia hạn token và không quản lý lease. Đó là trách nhiệm của cơ chế authentication/session và lease lifecycle phù hợp. Ví dụ dynamic database credentials có TTL và `lease_id` vẫn cần được theo dõi ngay cả khi endpoint HA được chọn đúng.
+**Token lifecycle:** `VaultEndpointProvider` does not issue tokens, renew tokens, or manage leases. That belongs to the appropriate authentication/session and lease lifecycle components. For instance, dynamic database credentials with TTL and `lease_id` still require tracking even when the HA endpoint is chosen properly.
 
-**Engine-specific APIs:** các thao tác KV, Transit và PKI vẫn sử dụng cùng cơ chế kết nối. Thay endpoint không thay đổi Transit key, PKI role, chính sách quyền hoặc định dạng response mà service phải hiểu.
+**Engine-specific APIs:** KV, Transit, and PKI operations share the same transport. Switching endpoints does not change Transit keys, PKI roles, policies, or the response shapes services expect.
 
-## 7. Hợp đồng đồng bộ và chiến lược phục hồi khi endpoint lỗi
+## 7. Synchronous contract and recovery strategy when endpoints fail
 
-Vì `VaultTemplate` thực thi đồng bộ, thời gian thử kết nối và chờ response là một phần thời gian xử lý của luồng Java gọi nó. Khi endpoint không khả dụng, chiến lược an toàn gồm:
+Because `VaultTemplate` executes synchronously, connection attempts and response wait times consume the calling Java thread. When an endpoint becomes unavailable, a safe strategy includes:
 
-1. **Timeout hữu hạn:** đặt connection timeout và read/response timeout trên HTTP client được Spring Vault sử dụng. Nếu request kéo dài quá thời gian cho phép, cần giải phóng tài nguyên và phản ánh lỗi phù hợp.
-2. **Giới hạn số request đồng thời:** tránh một đợt Vault chậm chiếm hết luồng của ứng dụng.
-3. **Phân loại retry:** chỉ retry có giới hạn với lỗi tạm thời và thao tác phù hợp. Dùng backoff/jitter khi cần để tránh đồng loạt dồn tải sang node mới.
-4. **Không làm mất lỗi gốc:** ghi nhận mã lỗi, operation, độ trễ, correlation ID/request ID nếu có; không ghi token hay dữ liệu bí mật.
-5. **Không đổi cụm tùy tiện:** chỉ chuyển endpoint trong tập được xác minh cùng trust boundary và dữ liệu cần thiết.
+1. **Bounded timeouts:** set connect and read/response timeouts on the HTTP client used by Spring Vault. If a request exceeds the allowed duration, release resources and surface an appropriate error.
+2. **Concurrency limits:** prevent a Vault slowdown from exhausting all application threads.
+3. **Retry classification:** apply bounded retries only for transient errors and appropriate operations. Use backoff/jitter where needed to avoid thundering herds onto a new node.
+4. **Preserve root errors:** record status codes, operation names, latency, and correlation/request IDs when available; never log tokens or secret data.
+5. **No arbitrary cluster switching:** switch endpoints only within a verified set sharing the same trust boundary and required data.
 
-| Kịch bản | Nguyên nhân có thể | Phản ứng hợp lý |
+| Scenario | Possible cause | Appropriate response |
 |---|---|---|
-| Không phân giải DNS hoặc từ chối kết nối | Host/port sai, mạng hoặc proxy hỏng | Kiểm tra endpoint/DNS/route, áp timeout rõ ràng |
-| TLS handshake/hostname verification failed | CA trust hoặc tên máy chủ không khớp | Sửa certificate/trust và cấu hình proxy, giữ kiểm tra TLS |
-| HTTP `403` | Token/policy/namespace sai | Kiểm tra identity, policy và path; thay endpoint thường không giải quyết |
-| HTTP `404` | Mount/path/API version sai | Kiểm tra KV v1/v2, tiền tố `data/` và namespace |
-| HTTP `429`, `5xx` hoặc timeout | Quá tải, failover, sự cố tạm thời | Retry có kiểm soát nếu semantics cho phép; giám sát tần suất |
-| Request ghi timeout sau khi gửi | Kết quả phía Vault không xác định | Kiểm tra trạng thái/thiết kế idempotency trước khi phát lại |
-| Node standby/redirect | Route/LB/HA topology chưa phù hợp | Kiểm tra chế độ HA và cách HTTP client theo redirect |
+| DNS resolution failure or connection refused | Wrong host/port, network or proxy failure | Check endpoint/DNS/route; apply explicit timeouts |
+| TLS handshake/hostname verification failed | CA trust or hostname mismatch | Fix certificates/trust and proxy config; keep TLS checks enabled |
+| HTTP `403` | Wrong token/policy/namespace | Inspect identity, policy, and path; switching endpoints usually will not help |
+| HTTP `404` | Wrong mount/path/API version | Check KV v1/v2, `data/` prefix, and namespace |
+| HTTP `429`, `5xx`, or timeout | Overload, failover, transient outage | Controlled retry if semantics allow; monitor frequency |
+| Write request timed out after sending | Outcome on Vault is indeterminate | Verify state / design idempotency before replaying |
+| Standby node/redirect | Route/LB/HA topology mismatch | Verify HA mode and how the HTTP client follows redirects |
 
-### Vì sao retry cần hiểu ngữ nghĩa engine?
+### Why retries must respect engine semantics
 
-Đọc một KV secret thường có thể thử lại khi kết nối bị lỗi tạm thời. Nhưng các tác vụ **cấp chứng chỉ PKI**, **tạo token**, **cấp dynamic credentials** hoặc một số lệnh có tác dụng phụ có thể đã chạy thành công trên server mặc dù client chưa nhận response. Retry mù sang endpoint khác có thể tạo thêm chứng chỉ, token hoặc lease. Với thao tác ghi KV v2 cần chống cập nhật cạnh tranh, hãy xét **CAS/versioning** thay vì dựa vào một chuỗi `read → write` tưởng như nguyên tử.
+Reading a KV secret can usually be retried when a transient connection failure occurs. However, **PKI certificate issuance**, **token creation**, **dynamic credential issuance**, or other operations with side effects may already have succeeded on the server even though the client never received the response. Blindly retrying against another endpoint can create extra certificates, tokens, or leases. For KV v2 writes that must guard against concurrent updates, consider **CAS/versioning** rather than relying on a seemingly atomic `read → write` sequence.
 
-## 8. Cấu hình trong ứng dụng Spring Boot
+## 8. Configuration in Spring Boot applications
 
-Khi có Spring Cloud Vault tự cấu hình, ứng dụng thường cấu hình địa chỉ Vault bằng property thay vì tự new `VaultTemplate`. Ví dụ định tuyến qua một DNS ổn định:
+With Spring Cloud Vault auto-configuration, applications typically configure Vault's address via properties rather than instantiating `VaultTemplate` manually. Example routing through a stable DNS name:
 
 ```yaml
 spring:
@@ -302,11 +302,11 @@ spring:
       uri: https://vault.service.internal:8200
 ```
 
-Đây chỉ là **phần địa chỉ**. Authentication, trust store/certificate, namespace (nếu có), timeout và chính sách secrets backend vẫn cần được cấu hình tương ứng với phiên bản Spring Cloud Vault và môi trường triển khai. Không đặt token thật vào tệp cấu hình đưa lên git.
+This covers only **the address portion**. Authentication, trust store/certificates, namespace (if applicable), timeouts, and secrets backend settings still need to be configured for your Spring Cloud Vault version and deployment environment. Never place real tokens into configuration files committed to git.
 
-Khi dùng thư viện Spring Vault thuần, có thể đăng ký một bean `VaultOperations` được xây từ `VaultEndpoint`/`VaultEndpointProvider` và cơ chế xác thực đã chọn; các adapter nghiệp vụ inject interface. Khi đã bật auto-configuration, tránh tạo bean cạnh tranh nếu không có chủ đích.
+When using standalone Spring Vault, register a `VaultOperations` bean built from `VaultEndpoint`/`VaultEndpointProvider` and your chosen authentication mechanism, and let business adapters inject the interface. When auto-configuration is enabled, avoid creating competing beans unintentionally.
 
-Ví dụ cấu trúc lớp:
+Example layer structure:
 
 ```text
 Application services
@@ -328,15 +328,15 @@ VaultEndpointProvider   SessionManager
              HashiCorp Vault
 ```
 
-Một `VaultEndpointProvider` không cần tồn tại trong code ứng dụng nếu DNS/LB đã giải quyết được việc tìm node Vault. Giữ topology đơn giản giúp tránh tạo thêm một cơ chế failover song song với hạ tầng.
+A custom `VaultEndpointProvider` does not need to exist in application code if DNS/LB already resolves Vault nodes cleanly. Keeping topology simple avoids building a redundant failover layer alongside infrastructure.
 
-## 9. Kiểm thử VaultEndpoint và VaultEndpointProvider
+## 9. Testing VaultEndpoint and VaultEndpointProvider
 
-Mục tiêu kiểm thử không chỉ là xác nhận `getVaultEndpoint()` trả đúng host. Bạn cần chứng minh **client định tuyến đúng, giữ TLS và không làm mất ranh giới lỗi**.
+Testing aims beyond checking that `getVaultEndpoint()` returns the expected host. You need to prove that **the client routes properly, enforces TLS, and preserves error boundaries**.
 
-### 9.1. Kiểm thử đơn vị provider
+### 9.1. Unit testing the provider
 
-Với `SwitchingEndpointProvider` ở trên, kiểm tra giá trị khởi tạo và một lần cập nhật:
+For `SwitchingEndpointProvider` above, verify the initial value and an update:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -364,42 +364,42 @@ class SwitchingEndpointProviderTest {
 }
 ```
 
-Test này xác nhận provider trả địa chỉ được chọn và cập nhật không phụ thuộc vào việc có Vault thật. Nó **không** chứng minh rằng HTTP client tự retry hay rằng node mới đã sẵn sàng phục vụ.
+This test verifies that the provider returns and updates the selected address without needing a real Vault instance. It does **not** prove that the HTTP client retries automatically or that the new node is ready to serve traffic.
 
-### 9.2. Kiểm thử tích hợp và tình huống sự cố
+### 9.2. Integration and failure-mode testing
 
-Với Vault dev/test hoặc môi trường mô phỏng proxy, thực hiện theo trình tự:
+Using a dev/test Vault or proxy test harness, walk through this sequence:
 
-1. **Kết nối thành công:** endpoint trỏ Vault test có TLS/cấu hình xác thực hợp lệ; thử đọc một secret KV v2 không nhạy cảm.
-2. **Sai DNS/port:** xác nhận lỗi kết nối được trả trong thời gian timeout cấu hình, không treo vô hạn.
-3. **Sai CA/tên máy chủ:** xác nhận client từ chối TLS; không tắt kiểm tra chứng chỉ để ép bài test qua.
-4. **Đúng endpoint nhưng sai policy:** token thiếu quyền `read` nhận lỗi truy cập; code nghiệp vụ không biến thành kết quả “secret không tồn tại”.
-5. **Sai mount path:** cùng endpoint hợp lệ nhưng đọc `secret/data/...` sai mount/engine; xác nhận cách phát hiện `404` hoặc dữ liệu thiếu.
-6. **Thay endpoint:** đổi provider sang endpoint thuộc cùng môi trường test, kiểm tra request mới đi đúng đích theo cách HTTP client thực sự sử dụng provider.
-7. **Failover khi đang ghi:** gây timeout ở bước write, xác nhận ứng dụng không retry vô hạn và có cách xử lý kết quả chưa xác định.
+1. **Successful connection:** point the endpoint at test Vault with valid TLS/auth; read a non-sensitive KV v2 secret.
+2. **Invalid DNS/port:** confirm connection errors return within configured timeouts rather than hanging indefinitely.
+3. **Invalid CA/hostname:** confirm the client rejects TLS; do not disable certificate checks to force the test to pass.
+4. **Valid endpoint with wrong policy:** a token missing `read` permission yields an access error; business code must not turn it into “secret does not exist”.
+5. **Wrong mount path:** same valid endpoint, reading `secret/data/...` with the wrong mount/engine; verify how `404` or missing data is detected.
+6. **Endpoint switch:** update the provider to another endpoint in the same test environment and confirm new requests target the updated destination per how the HTTP client uses the provider.
+7. **Failover mid-write:** induce a timeout during a write step and verify the application does not retry infinitely and handles the indeterminate state.
 
-Đối với mỗi kịch bản, ghi nhận latency, lỗi gốc, số lần retry và khả năng phục hồi. Chỉ log operation, thông tin định tuyến được phép và ID tương quan; không log `X-Vault-Token`, password, plaintext Transit hoặc private key PKI.
+For every scenario, record latency, root error, retry count, and recovery behavior. Log only the operation, allowed routing info, and correlation IDs; never log `X-Vault-Token`, passwords, Transit plaintext, or PKI private keys.
 
-## 10. Bài thực hành: chọn endpoint cho một workload
+## 10. Practice exercise: choosing an endpoint for a workload
 
-**Bối cảnh:** một service Java xử lý đơn hàng chạy trong Kubernetes. Vault HA được công bố qua DNS `vault.service.internal:8200`. Service cần đọc KV v2 `secret/data/orders/db`, mã hóa dữ liệu qua Transit và xin chứng chỉ PKI cho kết nối nội bộ.
+**Scenario:** a Java order-processing service runs in Kubernetes. HA Vault is exposed via DNS `vault.service.internal:8200`. The service needs to read KV v2 `secret/data/orders/db`, encrypt fields via Transit, and obtain PKI certificates for internal connections.
 
-**Bước 1 — Quyết định cách định tuyến.** Khi DNS được quản lý để trỏ tới Vault HA, hãy dùng một endpoint HTTPS theo DNS. Không viết provider chuyển qua lại giữa hai IP chỉ vì thấy Vault có hai node.
+**Step 1 — Decide the routing approach.** When managed DNS fronts HA Vault, use a single HTTPS endpoint pointing to that DNS name. Do not write a provider that flips between two IPs just because Vault has two nodes.
 
-**Bước 2 — Xác thực và quyền.** Dùng cách xác thực phù hợp với workload Kubernetes; kiểm tra policy chỉ cho phép các path cần thiết, ví dụ `read` ở `secret/data/orders/db`, `update` ở `transit/encrypt/order-fields` và `update` tại role issue của PKI. Endpoint không quyết định các quyền này.
+**Step 2 — Authentication and permissions.** Use Kubernetes-appropriate workload authentication; verify policies allow only required paths, such as `read` on `secret/data/orders/db`, `update` on `transit/encrypt/order-fields`, and `update` on the PKI issue role. The endpoint does not govern these permissions.
 
-**Bước 3 — Chọn API.** Inject `VaultOperations` vào ba adapter: `OrdersSecretRepository` dùng `opsForKeyValue("secret", KV_2)`, `OrderEncryptor` dùng `opsForTransit()` và adapter certificate dùng `opsForPki(...)` tương ứng với mount. Không đưa host/port vào từng adapter.
+**Step 3 — Select APIs.** Inject `VaultOperations` into three adapters: `OrdersSecretRepository` using `opsForKeyValue("secret", KV_2)`, `OrderEncryptor` using `opsForTransit()`, and a certificate adapter using `opsForPki(...)` for the mount. Keep host and port out of individual adapters.
 
-**Bước 4 — Kiểm thử lỗi.** Mô phỏng Vault DNS không phân giải được, TLS certificate sai và token thiếu quyền. Xác nhận mỗi tình huống tạo loại lỗi riêng và log không chứa dữ liệu nhạy cảm.
+**Step 4 — Test failures.** Simulate unresolvable Vault DNS, an invalid TLS certificate, and an under-privileged token. Confirm each scenario produces a distinct error category and logs contain no sensitive data.
 
-**Bước 5 — Nếu cần provider động.** Chỉ bổ sung `VaultEndpointProvider` khi đã có nguồn discovery đáng tin cậy, được phép đổi trong cùng cụm và có kiểm chứng hành vi của HTTP client. Xác định cơ chế retry, quan sát sự cố và kiểm thử chuyển endpoint trước khi đưa vào production.
+**Step 5 — If a dynamic provider is truly needed.** Add `VaultEndpointProvider` only with a trusted discovery source restricted to the same cluster and after verifying HTTP client behavior. Define retry rules, failure observability, and test endpoint switching before production rollout.
 
-### Câu hỏi tự kiểm tra
+### Self-check questions
 
-1. `VaultEndpoint` và `VaultEndpointProvider` khác nhau ở điểm nào nếu cả hai đều dẫn đến một URL cuối cùng?
-2. Vì sao thay host của Vault không sửa được lỗi `403` hoặc KV v2 path sai?
-3. Khi một lời gọi PKI issue timeout đúng lúc Vault đổi active node, nguy cơ của việc retry ngay trên endpoint mới là gì?
-4. Vì sao cấu hình DNS/LB ổn định đôi khi đơn giản và an toàn hơn một provider tự chọn giữa các node?
-5. Nếu dùng Vault Enterprise namespace, bạn cần kiểm tra phần nào ngoài scheme/host/port?
+1. How do `VaultEndpoint` and `VaultEndpointProvider` differ if both ultimately yield a URL?
+2. Why does changing the Vault host not fix a `403` error or an incorrect KV v2 path?
+3. When a PKI issue call times out right as Vault switches active nodes, what is the risk of immediately retrying on the new endpoint?
+4. Why is a stable DNS/LB setup often simpler and safer than a custom provider picking among nodes?
+5. If using Vault Enterprise namespaces, what must you inspect beyond scheme/host/port?
 
-**Ghi nhớ:** `VaultEndpoint` định nghĩa *địa chỉ*, `VaultEndpointProvider` định nghĩa *cách lấy địa chỉ*, còn `VaultTemplate` dùng endpoint cùng cơ chế xác thực và HTTP client để gọi Vault. Ba thành phần này kết hợp với policy, TLS, vòng đời token/lease và semantics của từng secrets engine để tạo nên một client Spring Vault đáng tin cậy.
+**Key takeaway:** `VaultEndpoint` defines *the address*, `VaultEndpointProvider` defines *how the address is obtained*, and `VaultTemplate` combines the endpoint with authentication and an HTTP client to call Vault. Together with policies, TLS, token/lease lifecycles, and engine semantics, these three pieces form a reliable Spring Vault client.

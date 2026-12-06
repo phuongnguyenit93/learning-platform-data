@@ -1,53 +1,53 @@
-# Rẽ nhánh theo facts, nhóm host và kết quả tác vụ trong Ansible
+# Branching by Facts, Host Groups, and Task Results in Ansible
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you can:
 
-- Giải thích cách **`when`** giúp một playbook chọn task phù hợp với điều kiện thực tế thay vì chạy mọi thao tác trên mọi máy.
-- Rẽ nhánh theo **facts** của hệ điều hành, phiên bản, package manager và các điều kiện đã được xác minh.
-- Dựa vào **`group_names`**, **`groups`** và **`inventory_hostname`** để phân biệt máy web, worker hoặc nhóm triển khai canary.
-- Dùng **`register`** để đọc kết quả task, kiểm tra `rc`, `stdout`, `changed`, `failed`, `skipped` và đưa ra hành động tiếp theo.
-- Kết hợp điều kiện với **`loop`**, hiểu điều kiện được xét cho từng phần tử và cách xử lý kết quả vòng lặp.
-- Kiểm tra phạm vi và chạy thử có kiểm soát trước khi áp dụng thay đổi trên nhiều máy bằng Ansible.
+- Explain how **`when`** lets a playbook select tasks matching real conditions rather than running every operation on every machine.
+- Branch on OS **facts**, versions, package managers, and verified conditions.
+- Use **`group_names`**, **`groups`**, and **`inventory_hostname`** to distinguish web, worker, or canary deployment hosts.
+- Use **`register`** to read task results, inspect `rc`, `stdout`, `changed`, `failed`, `skipped`, and drive subsequent actions.
+- Combine conditionals with **`loop`**, understand per-item condition evaluation, and handle loop results.
+- Verify scope and perform controlled dry runs before applying changes across multiple machines with Ansible.
 
-## 1. Vì sao cần rẽ nhánh trong playbook?
+## 1. Why Branch in a Playbook?
 
-Một hệ thống DevOps có thể dùng cùng kho Ansible để quản lý nhiều máy: máy web chạy Ubuntu, máy web chạy RHEL và máy worker không cần Nginx. Những máy này có thể dùng chung cách tiếp cận inventory, kết nối, module và role, nhưng không phải task nào cũng phù hợp với mọi host.
+A DevOps system may use the same Ansible repository to manage many machines: Ubuntu web servers, RHEL web servers, and worker servers that do not need Nginx. These machines can share the same inventory, connection, module, and role approach, yet not every task suits every host.
 
-Ví dụ, người vận hành muốn:
+For example, an operator wants to:
 
-1. Cài Nginx bằng **APT** nếu máy web dùng họ Debian.
-2. Cài Nginx bằng **DNF** nếu máy web dùng họ Red Hat đã có repository phù hợp.
-3. Không động tới Nginx trên máy worker.
-4. Kiểm tra cấu hình Nginx sau khi cài rồi **chỉ tiếp tục** khi lệnh kiểm tra thành công.
-5. Ưu tiên thử thay đổi trên nhóm **canary** trước khi áp dụng cho tất cả máy web.
+1. Install Nginx using **APT** if the web server belongs to the Debian family.
+2. Install Nginx using **DNF** if the web server belongs to the Red Hat family with an appropriate repository.
+3. Leave Nginx untouched on worker machines.
+4. Validate the Nginx configuration after installation and **only proceed** if the check command succeeds.
+5. Prefer testing changes on a **canary** group before rolling out to all web servers.
 
-Nếu tạo một playbook riêng cho mọi tổ hợp hệ điều hành, nhóm và trạng thái, dự án dễ lặp logic, khó bảo trì. **Rẽ nhánh có điều kiện** cho phép giữ một luồng quản lý cấu hình chung nhưng quyết định task nào chạy dựa trên dữ liệu được cung cấp ở thời điểm thực thi.
+Creating a separate playbook for every combination of OS, group, and state leads to duplicated logic and hard-to-maintain projects. **Conditional branching** keeps a unified configuration management flow while deciding which tasks run based on data provided at execution time.
 
 ```mermaid
 flowchart TD
-    A["Playbook chọn host từ inventory"] --> B["Thu thập facts nếu cần"]
-    B --> C{"Host thuộc nhóm web?"}
-    C -->|"Không"| D["Bỏ qua task cấu hình web"]
-    C -->|"Có"| E{"OS family?"}
-    E -->|"Debian"| F["Quản lý gói bằng apt"]
-    E -->|"RedHat"| G["Quản lý gói bằng dnf"]
-    F --> H["Kiểm tra cấu hình"]
+    A["Playbook selects hosts from inventory"] --> B["Gather facts if needed"]
+    B --> C{"Host in web group?"}
+    C -->|"No"| D["Skip web configuration tasks"]
+    C -->|"Yes"| E{"OS family?"}
+    E -->|"Debian"| F["Manage package via apt"]
+    E -->|"RedHat"| G["Manage package via dnf"]
+    F --> H["Validate configuration"]
     G --> H
-    H --> I{"Kết quả kiểm tra hợp lệ?"}
-    I -->|"Có"| J["Quản lý dịch vụ"]
-    I -->|"Không"| K["Báo lỗi, không tiếp tục rollout"]
+    H --> I{"Validation result valid?"}
+    I -->|"Yes"| J["Manage service"]
+    I -->|"No"| K["Fail and stop rollout"]
 ```
 
-Ansible xử lý điều kiện **theo từng host** ở ngữ cảnh của task. Hai host trong cùng một play có thể có kết quả khác nhau: `web-ubuntu-01` chạy task APT, còn `web-rhel-01` bỏ qua task APT rồi chạy task DNF. Điều kiện không tự thay đổi tập host do `hosts:` chọn; chúng quyết định task nào được thực thi trên từng host đã chọn.
+Ansible evaluates conditionals **per host** in the task's context. Two hosts in the same play can have different outcomes: `web-ubuntu-01` runs the APT task, while `web-rhel-01` skips the APT task and runs the DNF task. Conditionals do not alter the host set selected by `hosts:`; they determine which tasks execute on each selected host.
 
-## 2. Nguyên tắc viết điều kiện với `when`
+## 2. Principles for Writing Conditions with `when`
 
-Trong một task, thêm khóa `when` và một biểu thức điều kiện:
+In a task, add the `when` key with a conditional expression:
 
 ```yaml
-- name: Cài Nginx trên máy Debian
+- name: Install Nginx on Debian machines
   ansible.builtin.apt:
     name: nginx
     state: present
@@ -55,26 +55,26 @@ Trong một task, thêm khóa `when` và một biểu thức điều kiện:
   when: ansible_facts['os_family'] == 'Debian'
 ```
 
-Ở đây, Ansible **không chạy task** trên host có `os_family` khác `Debian`. Task bị bỏ qua thường xuất hiện với trạng thái `skipped`.
+Here, Ansible **does not run the task** on hosts whose `os_family` is not `Debian`. Skipped tasks typically appear with status `skipped`.
 
-**Quan trọng:** `when` nhận **biểu thức Jinja2 trực tiếp**, không cần đặt cặp `{{ ... }}` xung quanh.
+**Important:** `when` takes a **direct Jinja2 expression**—do not wrap it in `{{ ... }}`.
 
 ```yaml
-# Đúng:
+# Correct:
 when: ansible_facts['os_family'] == 'Debian'
 
-# Không khuyến khích:
+# Discouraged:
 when: "{{ ansible_facts['os_family'] == 'Debian' }}"
 ```
 
-Cặp `{{ ... }}` phù hợp khi **chèn giá trị** vào chuỗi hoặc tham số, chẳng hạn `msg: "Máy {{ inventory_hostname }}"`. Điều kiện trong `when`, `failed_when`, `changed_when` và `until` thường được đánh giá như biểu thức trực tiếp.
+`{{ ... }}` is appropriate when **interpolating values** into strings or parameters, such as `msg: "Host {{ inventory_hostname }}"`. Conditions in `when`, `failed_when`, `changed_when`, and `until` are normally evaluated as direct expressions.
 
-### 2.1. Điều kiện AND dưới dạng danh sách
+### 2.1. AND Conditions as a List
 
-Khi một task chỉ được chạy nếu host thuộc nhóm `web` **và** hệ điều hành thuộc họ Debian:
+When a task should run only if the host belongs to the `web` group **and** the OS belongs to the Debian family:
 
 ```yaml
-- name: Cài Nginx cho web Debian
+- name: Install Nginx for Debian web servers
   ansible.builtin.apt:
     name: nginx
     state: present
@@ -84,26 +84,26 @@ Khi một task chỉ được chạy nếu host thuộc nhóm `web` **và** hệ
     - ansible_facts['os_family'] == 'Debian'
 ```
 
-Danh sách dưới `when` mang nghĩa **AND**: tất cả biểu thức phải đúng. Viết mỗi điều kiện trên một dòng giúp review và chẩn đoán dễ hơn chuỗi điều kiện dài.
+A list under `when` means **AND**: every expression must be true. Putting each condition on its own line makes reviews and troubleshooting easier than a long single-line expression.
 
-### 2.2. Điều kiện OR và nhóm biểu thức
+### 2.2. OR Conditions and Grouping Expressions
 
-Khi muốn task chạy cho hai môi trường thử nghiệm `dev` và `staging`:
+When you want a task to run for two test environments `dev` and `staging`:
 
 ```yaml
-- name: Thông báo khi ở môi trường không phải production
+- name: Notify when in non-production environment
   ansible.builtin.debug:
-    msg: "Môi trường thử nghiệm: {{ deployment_environment }}"
+    msg: "Test environment: {{ deployment_environment }}"
   when: deployment_environment in ['dev', 'staging']
 ```
 
-Hoặc biểu diễn rõ `or`:
+Or write `or` explicitly:
 
 ```yaml
 when: deployment_environment == 'dev' or deployment_environment == 'staging'
 ```
 
-Với điều kiện phức tạp, dùng ngoặc để tránh hiểu nhầm:
+For complex conditions, use parentheses to prevent misunderstanding:
 
 ```yaml
 when: >
@@ -112,36 +112,36 @@ when: >
   and (app_enabled | bool)
 ```
 
-Đừng viết danh sách các dòng `when` rồi mặc định đó là OR: các dòng trong danh sách được nối bằng AND. Có thể chọn kiểm tra theo `in`, `and`, `or`, `not` tùy ý nghĩa nghiệp vụ.
+Do not write a list of `when` lines assuming it means OR: items in a list are joined with AND. Choose `in`, `and`, `or`, or `not` according to the intended logic.
 
-### 2.3. Biến chưa tồn tại và biến boolean
+### 2.3. Missing Variables and Boolean Variables
 
-Nếu giá trị không bắt buộc, có thể dùng filter `default`:
+If a value is optional, you can use the `default` filter:
 
 ```yaml
-- name: Chạy bước phụ khi được bật
+- name: Run optional step when enabled
   ansible.builtin.debug:
-    msg: "Đã bật bước phụ"
+    msg: "Optional step enabled"
   when: enable_optional_step | default(false) | bool
 ```
 
-`default(false)` ngăn lỗi khi biến `enable_optional_step` chưa được định nghĩa. `bool` giúp diễn giải giá trị boolean từ những nguồn được Ansible hỗ trợ, nhưng không phải là phép kiểm tra dữ liệu đầu vào toàn diện.
+`default(false)` prevents errors when `enable_optional_step` is undefined. `bool` interprets boolean values from sources supported by Ansible, though it is not a comprehensive input validation check.
 
-Nếu một biến là yêu cầu bắt buộc, việc lặng lẽ mặc định `false` có thể che mất cấu hình sai. Trong trường hợp đó, dùng `ansible.builtin.assert` để kiểm tra biến, kiểu và miền giá trị trước khi chạy các task có tác động lớn.
+If a variable is mandatory, silently defaulting to `false` can hide misconfiguration. In that case, use `ansible.builtin.assert` to verify the variable, type, and value range before running high-impact tasks.
 
-## 3. Rẽ nhánh theo facts của hệ điều hành
+## 3. Branching by Operating System Facts
 
-**Facts** là dữ liệu Ansible thu thập hoặc nhận từ các nguồn facts, ví dụ họ hệ điều hành, tên bản phân phối, kiến trúc, bộ nhớ, interface mạng và package manager.
+**Facts** are data Ansible collects or receives from fact sources, such as OS family, distribution name, architecture, memory, network interfaces, and package manager.
 
-Thông thường play có `gather_facts: true` (mặc định với nhiều play Linux thông thường) sẽ chạy bước thu thập facts trước các task:
+Normally, a play with `gather_facts: true` (the default for many standard Linux plays) runs fact gathering before tasks:
 
 ```yaml
 ---
-- name: Xem thông tin hệ điều hành
+- name: View operating system info
   hosts: all
   gather_facts: true
   tasks:
-    - name: Hiển thị OS family và distribution
+    - name: Display OS family and distribution
       ansible.builtin.debug:
         msg: >-
           {{ inventory_hostname }}:
@@ -149,32 +149,32 @@ Thông thường play có `gather_facts: true` (mặc định với nhiều play
           distro={{ ansible_facts['distribution'] }}
 ```
 
-Trên Ubuntu, `ansible_facts['os_family']` thường là `Debian`; trên RHEL, thường là `RedHat`. Điều kiện dựa trên **facts thực tế của managed node**, không nên chỉ đoán từ tên host kiểu `web-ubuntu-01`.
+On Ubuntu, `ansible_facts['os_family']` is typically `Debian`; on RHEL, it is typically `RedHat`. Conditions based on **actual facts of the managed node** are better than guessing from hostnames like `web-ubuntu-01`.
 
-### 3.1. Phân biệt `os_family` và `distribution`
+### 3.1. Distinguishing `os_family` and `distribution`
 
-| Fact | Ý nghĩa | Ví dụ |
+| Fact | Meaning | Example |
 | --- | --- | --- |
-| `ansible_facts['os_family']` | Nhóm hệ điều hành | `Debian`, `RedHat` |
-| `ansible_facts['distribution']` | Tên bản phân phối | `Ubuntu`, `Debian`, `RedHat`, `Rocky` |
-| `ansible_facts['distribution_major_version']` | Phiên bản lớn của distro | `22`, `9` theo hệ thống |
-| `ansible_facts['pkg_mgr']` | Package manager Ansible nhận diện | `apt`, `dnf` trong môi trường phù hợp |
+| `ansible_facts['os_family']` | OS family | `Debian`, `RedHat` |
+| `ansible_facts['distribution']` | Distribution name | `Ubuntu`, `Debian`, `RedHat`, `Rocky` |
+| `ansible_facts['distribution_major_version']` | Major distro version | `22`, `9` depending on system |
+| `ansible_facts['pkg_mgr']` | Package manager detected by Ansible | `apt`, `dnf` in appropriate environments |
 
-Ví dụ chọn task riêng khi distribution là Ubuntu:
+Example selecting a task specifically when the distribution is Ubuntu:
 
 ```yaml
-- name: Tác vụ chỉ áp dụng cho Ubuntu
+- name: Task applicable only to Ubuntu
   ansible.builtin.debug:
-    msg: "Máy dùng Ubuntu"
+    msg: "Machine runs Ubuntu"
   when: ansible_facts['distribution'] == 'Ubuntu'
 ```
 
-Nếu mục tiêu là dùng chung task trên Ubuntu và Debian, kiểm tra `os_family == 'Debian'` thường phù hợp hơn so với liệt kê từng distribution. Ngược lại, nếu cấu hình phụ thuộc một phiên bản cụ thể, chỉ dùng `os_family` là quá rộng.
+If the goal is sharing a task across Ubuntu and Debian, checking `os_family == 'Debian'` is usually more appropriate than listing every distribution. Conversely, if configuration depends on a specific version, `os_family` alone is too broad.
 
-### 3.2. Ví dụ chia nhánh theo APT và DNF
+### 3.2. Example Branching Between APT and DNF
 
 ```yaml
-- name: Đảm bảo Nginx đã được cài trên web Debian
+- name: Ensure Nginx is installed on Debian web servers
   ansible.builtin.apt:
     name: nginx
     state: present
@@ -185,7 +185,7 @@ Nếu mục tiêu là dùng chung task trên Ubuntu và Debian, kiểm tra `os_f
     - "'web' in group_names"
     - ansible_facts['os_family'] == 'Debian'
 
-- name: Đảm bảo Nginx đã được cài trên web Red Hat
+- name: Ensure Nginx is installed on Red Hat web servers
   ansible.builtin.dnf:
     name: nginx
     state: present
@@ -195,157 +195,157 @@ Nếu mục tiêu là dùng chung task trên Ubuntu và Debian, kiểm tra `os_f
     - ansible_facts['os_family'] == 'RedHat'
 ```
 
-Ví dụ yêu cầu máy có Python phù hợp cho các module, quyền nâng cao và kho gói cung cấp `nginx`. Với RHEL hoặc bản tương thích, tên gói/repository có thể phụ thuộc bản phân phối và cách cấu hình kho; **có fact `RedHat` không đồng nghĩa chắc chắn cài được gói**. Trong nhiều trường hợp không cần tùy chọn đặc thù, module `ansible.builtin.package` có thể giúp giảm rẽ nhánh bằng cách sử dụng package manager phù hợp.
+This example requires Python suitable for the modules, elevated privileges, and package repositories providing `nginx`. On RHEL or compatible distributions, package names/repositories can depend on the distribution and repository setup; **having the `RedHat` fact does not guarantee the package can be installed**. In many cases where module-specific options are unnecessary, `ansible.builtin.package` can reduce branching by using the appropriate package manager.
 
-### 3.3. Nếu không thu thập facts?
+### 3.3. What If Facts Are Not Gathered?
 
-Khi `gather_facts: false`, không được giả định các trường `ansible_facts['os_family']` đã tồn tại. Một số môi trường có fact cache hoặc nguồn facts khác, nhưng điều này phải được cấu hình rõ.
+When `gather_facts: false`, do not assume fields such as `ansible_facts['os_family']` exist. Some environments use fact caching or other fact sources, but this must be explicitly configured.
 
-Nếu cần facts chỉ từ một bước sau đó, có thể gọi:
+If facts are needed only from a later step, you can invoke:
 
 ```yaml
-- name: Thu thập facts khi cần
+- name: Gather facts when needed
   ansible.builtin.setup:
 
-- name: Xác định họ hệ điều hành
+- name: Identify OS family
   ansible.builtin.debug:
     msg: "{{ ansible_facts['os_family'] }}"
 ```
 
-Trong playbook dùng `gather_facts: false`, task `setup` phải được thực thi **trước** task sử dụng OS facts. Với máy Linux tối giản chưa có Python, cần bootstrap interpreter trước; `setup` cũng là module Python và không thể tự chạy trên máy chưa có runtime phù hợp.
+In a play using `gather_facts: false`, the `setup` task must run **before** tasks consuming OS facts. On minimal Linux machines lacking Python, you must bootstrap the interpreter first; `setup` is itself a Python module and cannot run on a machine without a compatible runtime.
 
-### 3.4. Đừng dùng điều kiện để che hệ điều hành chưa được hỗ trợ
+### 3.4. Do Not Use Conditionals to Hide Unsupported Operating Systems
 
-Nếu role chỉ hỗ trợ Debian/RedHat, tốt hơn là dừng rõ ràng trên host ngoài phạm vi:
+If a role only supports Debian/RedHat, it is better to stop explicitly on out-of-scope hosts:
 
 ```yaml
-- name: Chặn hệ điều hành chưa được hỗ trợ cho máy web
+- name: Block unsupported OS for web servers
   ansible.builtin.assert:
     that:
       - ansible_facts['os_family'] in ['Debian', 'RedHat']
-    fail_msg: "Role web chưa hỗ trợ họ hệ điều hành của host này"
+    fail_msg: "Web role does not support this host's OS family"
   when: "'web' in group_names"
 ```
 
-Nếu chỉ viết hai task APT/DNF rồi bỏ qua tất cả trường hợp khác, playbook có thể kết thúc mà không cấu hình gì cho máy ngoài hai họ OS đó. Một bước `assert` biến lỗi phạm vi hỗ trợ thành thông báo rõ thay vì “thành công nhưng không làm gì”.
+If you only write the two APT/DNF tasks and skip everything else, the playbook could finish without configuring anything on hosts outside those two OS families. An `assert` step turns a support-scope error into a clear message instead of "succeeding while doing nothing."
 
-## 4. Rẽ nhánh theo nhóm inventory
+## 4. Branching by Inventory Groups
 
-Một host có thể nằm trong nhiều nhóm đồng thời, chẳng hạn:
+A host can belong to multiple groups simultaneously, such as:
 
-- `web` biểu thị chức năng máy.
-- `production` biểu thị môi trường.
-- `canary` biểu thị đợt triển khai thử trước.
+- `web` indicating the machine's function.
+- `production` indicating the environment.
+- `canary` indicating an early test rollout batch.
 
-Ansible cung cấp hai biến quan trọng:
+Ansible provides these key variables:
 
-| Biến | Ý nghĩa |
+| Variable | Meaning |
 | --- | --- |
-| `group_names` | Danh sách tên những nhóm mà **host hiện tại** là thành viên; thường không bao gồm nhóm đặc biệt `all` |
-| `groups` | Dictionary ánh xạ **tên nhóm → danh sách tên host** trong inventory |
-| `inventory_hostname` | Tên logic của host hiện tại trong inventory, có thể khác `ansible_host` |
+| `group_names` | List of group names of which the **current host** is a member; usually excludes the special `all` group |
+| `groups` | Dictionary mapping **group name → list of hostnames** in inventory |
+| `inventory_hostname` | Logical name of the current host in inventory, which may differ from `ansible_host` |
 
-### 4.1. Kiểm tra membership qua `group_names`
+### 4.1. Checking Membership via `group_names`
 
 ```yaml
-- name: Chỉ xử lý các node web
+- name: Only process web nodes
   ansible.builtin.debug:
-    msg: "Tôi thuộc nhóm web"
+    msg: "I belong to the web group"
   when: "'web' in group_names"
 ```
 
-Điều kiện này có thể dùng trên một play chọn `hosts: all`, nhưng một play chỉ dành cho web thường có thể viết `hosts: web` để **thu hẹp phạm vi ngay từ đầu**. `when` không phải cơ chế thay thế việc chọn đúng máy đích.
+This condition can be used in a play targeting `hosts: all`, though a play meant solely for web servers should typically use `hosts: web` to **narrow scope from the start**. `when` is not a substitute for targeting the right machines.
 
-### 4.2. Kiểm tra membership qua `groups`
+### 4.2. Checking Membership via `groups`
 
-Để đánh dấu các máy canary:
+To mark canary machines:
 
 ```yaml
-- name: Thông báo trên host canary
+- name: Notify on canary host
   ansible.builtin.debug:
-    msg: "{{ inventory_hostname }} thuộc đợt canary"
+    msg: "{{ inventory_hostname }} is in the canary batch"
   when: inventory_hostname in groups.get('canary', [])
 ```
 
-`groups.get('canary', [])` trả về danh sách rỗng nếu inventory không có nhóm `canary`, tránh lỗi khi truy cập `groups['canary']` trong trường hợp nhóm không tồn tại. Với một nhóm bắt buộc, nên **kiểm tra nhóm có tồn tại** thay vì luôn mặc định rỗng và bỏ qua lặng lẽ.
+`groups.get('canary', [])` returns an empty list if the inventory has no `canary` group, avoiding an error when accessing `groups['canary']` if the group does not exist. For a required group, **verify that the group exists** rather than always defaulting to empty and silently skipping.
 
-Ví dụ phân biệt:
+Distinguishing example:
 
 ```yaml
-- name: Xác minh inventory có nhóm canary khi rollout yêu cầu
+- name: Verify inventory has canary group when rollout requires it
   ansible.builtin.assert:
     that:
       - "'canary' in groups"
       - groups['canary'] | length > 0
-    fail_msg: "Không có nhóm canary hợp lệ để thử rollout"
+    fail_msg: "No valid canary group available for test rollout"
 ```
 
-Task này hữu ích khi workflow có yêu cầu bắt buộc về nhóm canary. Nếu nhiều host cùng chạy `assert`, mỗi host sẽ kiểm tra bản inventory mà Ansible đã nạp; trong pipeline có thể cấu trúc thành play kiểm tra trên control node hoặc dùng cơ chế `run_once` khi cần, nhưng phải hiểu rõ ngữ cảnh của từng play.
+This task is useful when a workflow strictly requires a canary group. If multiple hosts run `assert` together, each host checks the inventory Ansible loaded; in pipelines you can structure this as a check play on the control node or use `run_once` when appropriate, provided you understand each play's context.
 
-### 4.3. Phân biệt nhóm host với fact
+### 4.3. Distinguishing Host Groups from Facts
 
-`group_names` và `groups` xuất phát từ inventory mà Ansible tải; chúng **không đòi hỏi chạy `setup`** chỉ để biết membership. Ngược lại, `ansible_facts['os_family']` dựa vào dữ liệu thu thập từ host hoặc nguồn facts đã có.
+`group_names` and `groups` come from the inventory Ansible loads; they **do not require running `setup`** just to know group membership. By contrast, `ansible_facts['os_family']` relies on data collected from the host or existing fact sources.
 
-Với inventory động (cloud plugin, CMDB script), nhóm có thể được tạo từ tag hoặc metadata. Khi tag đổi, tập host và `group_names` có thể thay đổi ở lần tải inventory kế tiếp. Trước khi triển khai, dùng `ansible-inventory --graph` và `ansible-playbook --list-hosts` để nhìn đúng phạm vi.
+With dynamic inventories (cloud plugins, CMDB scripts), groups may be generated from tags or metadata. When tags change, the host set and `group_names` can change on the next inventory load. Before deploying, use `ansible-inventory --graph` and `ansible-playbook --list-hosts` to inspect the actual scope.
 
-**Lưu ý bảo mật:** tên nhóm là metadata phục vụ tổ chức và điều kiện, không tự trở thành cơ chế phân quyền. Ai được phép sửa inventory/tag, ai được cấp credential và host nào có thể kết nối vẫn cần được quản lý riêng.
+**Security note:** Group names are metadata for organization and conditions; they do not by themselves constitute an authorization mechanism. Who may edit inventory/tags, who receives credentials, and which hosts can be connected to must still be managed separately.
 
-## 5. Rẽ nhánh theo kết quả task với `register`
+## 5. Branching by Task Results with `register`
 
-Ngoài facts và inventory, Ansible còn có thể dùng **kết quả của một task trước** để quyết định task sau. Dùng `register` để lưu result object:
+In addition to facts and inventory, Ansible can use **the result of an earlier task** to decide a later task. Use `register` to save the result object:
 
 ```yaml
-- name: Kiểm tra tệp cấu hình Nginx có tồn tại không
+- name: Check whether Nginx config file exists
   ansible.builtin.stat:
     path: /etc/nginx/nginx.conf
   register: nginx_config_stat
 
-- name: Thông báo khi đã có cấu hình
+- name: Notify when configuration is found
   ansible.builtin.debug:
-    msg: "Đã tìm thấy /etc/nginx/nginx.conf"
+    msg: "Found /etc/nginx/nginx.conf"
   when: nginx_config_stat.stat.exists | default(false)
 ```
 
-`stat` là module đọc metadata; kết quả nằm trong `nginx_config_stat.stat`. Task thứ hai chỉ chạy nếu khóa `exists` là true, với giá trị dự phòng false cho trường hợp dữ liệu không có như dự kiến.
+`stat` is a metadata-reading module; its output lies in `nginx_config_stat.stat`. The second task runs only if `exists` is true, with a fallback of false in case the data is missing as unexpected.
 
-### 5.1. Những trường kết quả thường gặp
+### 5.1. Common Result Fields
 
-| Trường hoặc test | Khi nào có ích | Lưu ý |
+| Field or Test | When Useful | Notes |
 | --- | --- | --- |
-| `result.changed` | Biết module có báo thay đổi không | Không mọi thay đổi đều được module phát hiện; tùy ngữ nghĩa module |
-| `result.failed` | Biết task có được đánh dấu thất bại không | Task thất bại thông thường khiến host ngừng chạy các task tiếp theo, trừ khi có xử lý |
-| `result.skipped` | Biết task được bỏ qua không | Task bị skip có thể không có các khóa output như `rc` |
-| `result.rc` | Mã thoát lệnh (ví dụ `command`/`shell`) | Không có trên mọi module |
-| `result.stdout` / `stderr` | Đầu ra chuẩn/đầu ra lỗi của lệnh | Có thể chứa dữ liệu nhạy cảm |
-| `result.results` | Kết quả của từng phần tử trong một task `loop` | Không phải cấu trúc bắt buộc của task không có loop |
-| `result is changed` | Kiểm tra trạng thái Ansible đã báo thay đổi | Ansible cung cấp test riêng cho result |
-| `result is failed` / `is skipped` / `is succeeded` | Phân nhánh theo trạng thái result | Kiểm tra nhánh skip riêng khi cần dữ liệu cụ thể của task |
+| `result.changed` | Know if the module reported a change | Not all changes are detected by every module; depends on module semantics |
+| `result.failed` | Know if the task was marked failed | A failed task normally stops further tasks on that host unless handled |
+| `result.skipped` | Know if the task was skipped | A skipped task may lack output keys like `rc` |
+| `result.rc` | Command exit code (e.g., `command`/`shell`) | Not present on all modules |
+| `result.stdout` / `stderr` | Standard output / error output of a command | May contain sensitive data |
+| `result.results` | Per-item results in a `loop` task | Not present on non-loop tasks |
+| `result is changed` | Check if Ansible reported changed state | Ansible provides dedicated tests for results |
+| `result is failed` / `is skipped` / `is succeeded` | Branch by result status | Check skipped branch separately before reading task-specific data |
 
-Không dùng `result.rc == 0` cho mọi loại module, vì `apt`, `file` hay `stat` không nhất thiết trả về `rc`. Chọn trường dựa trên **hợp đồng trả về của module**.
+Do not use `result.rc == 0` for every module type, because `apt`, `file`, or `stat` do not necessarily return `rc`. Choose fields based on **the module's return contract**.
 
-### 5.2. Ví dụ dùng `changed` để thông báo bước tiếp theo
+### 5.2. Example Using `changed` to Trigger Next Steps
 
 ```yaml
-- name: Đặt nội dung cấu hình demo
+- name: Place demo configuration content
   ansible.builtin.copy:
     content: "environment=dev\n"
     dest: /tmp/ansible-branch-demo.conf
     mode: "0644"
   register: copied_config
 
-- name: Ghi nhận khi nội dung đã đổi
+- name: Note when content changed
   ansible.builtin.debug:
-    msg: "Cấu hình demo vừa thay đổi"
+    msg: "Demo configuration just changed"
   when: copied_config is changed
 ```
 
-Module `copy` thường báo `changed` khi nội dung hoặc thuộc tính file đích khác trạng thái yêu cầu. Lần chạy sau với cùng dữ liệu có thể chỉ báo `ok`, nên task debug chỉ chạy khi Ansible thấy thay đổi.
+The `copy` module typically reports `changed` when the target file's content or attributes differ from the requested state. A subsequent run with identical data may report `ok`, so the debug task runs only when Ansible detects a change.
 
-Nếu mục tiêu thực sự là **reload dịch vụ khi cấu hình đổi**, trong playbook nên ưu tiên `notify` và **handler** thay vì tự rải nhiều điều kiện `when: copied_config is changed`:
+If the real goal is **reloading a service when config changes**, playbooks should prefer `notify` and **handlers** instead of scattering `when: copied_config is changed` conditions:
 
 ```yaml
 tasks:
-  - name: Cập nhật cấu hình Nginx
+  - name: Update Nginx configuration
     ansible.builtin.template:
       src: nginx.conf.j2
       dest: /etc/nginx/nginx.conf
@@ -359,14 +359,14 @@ handlers:
       state: reloaded
 ```
 
-Đây là **đoạn minh họa trong một play**; để chạy phải đặt `tasks`/`handlers` bên trong play có `hosts`, cung cấp template hợp lệ và kiểm tra cú pháp Nginx trước reload. Handler có cơ chế gộp thông báo, phù hợp khi nhiều task cùng thay đổi file và chỉ cần reload một lần.
+This is **an illustrative snippet inside a play**; to run it, place `tasks`/`handlers` inside a play with `hosts`, provide a valid template, and validate Nginx syntax before reloading. Handlers deduplicate notifications, making them ideal when multiple tasks modify files and only a single reload is needed.
 
-### 5.3. Kết quả của một lệnh kiểm tra có thể thất bại
+### 5.3. A Validation Command Result Can Fail
 
-Giả sử muốn chạy `nginx -t` để kiểm tra cấu hình, nhưng cần **thu thập mã thoát rồi tự đưa ra thông báo rõ**:
+Suppose you want to run `nginx -t` to validate config, yet need to **capture the exit code and emit a clear message yourself**:
 
 ```yaml
-- name: Kiểm tra cú pháp Nginx, lưu kết quả để đánh giá
+- name: Check Nginx syntax and save result for evaluation
   ansible.builtin.command:
     argv:
       - /usr/sbin/nginx
@@ -375,28 +375,28 @@ Giả sử muốn chạy `nginx -t` để kiểm tra cấu hình, nhưng cần *
   changed_when: false
   failed_when: false
 
-- name: Chặn khi cấu hình Nginx không hợp lệ
+- name: Block when Nginx configuration is invalid
   ansible.builtin.assert:
     that:
       - nginx_validation.rc == 0
-    fail_msg: "nginx -t thất bại; cần sửa cấu hình trước khi tiếp tục"
+    fail_msg: "nginx -t failed; fix configuration before continuing"
 ```
 
-Điểm quan trọng:
+Key points:
 
-1. `command` trả `rc`, `stdout`, `stderr`; mã thoát `0` thường là thành công.
-2. `changed_when: false` nói rõ lệnh kiểm tra chỉ đọc, không nên báo thay đổi. Nếu lệnh có tác dụng phụ, không được đặt false chỉ để làm đẹp kết quả.
-3. `failed_when: false` giữ kết quả để task `assert` phía sau đánh giá mã thoát. **Nó không làm cấu hình sai trở thành đúng**; cần một bước assert/fail tiếp theo để pipeline dừng khi kết quả không hợp lệ.
-4. Ví dụ giả định Nginx đã cài, đường dẫn `/usr/sbin/nginx` đúng và lệnh kiểm tra được phép thực thi. Nếu máy không có Nginx, cần chặn ở bước trước hoặc dùng điều kiện phù hợp.
+1. `command` returns `rc`, `stdout`, `stderr`; exit code `0` normally indicates success.
+2. `changed_when: false` states that the read-only check should not report changes. If a command has side effects, do not set false merely to make output look clean.
+3. `failed_when: false` retains the result so the subsequent `assert` task can evaluate the exit code. **It does not make an invalid config valid**; a follow-up assert/fail step is required to stop the pipeline when the result is invalid.
+4. The example assumes Nginx is installed, `/usr/sbin/nginx` is the right path, and the check command is permitted to run. If the machine lacks Nginx, block earlier or apply an appropriate condition.
 
-**Không nhầm trạng thái result với `rc`.** Khi có `failed_when: false`, task có thể được đánh dấu thành công về mặt Ansible dù `nginx_validation.rc` khác 0. Vì thế kiểm tra `nginx_validation is succeeded` lúc này **không thay thế** việc xác minh `rc == 0`.
+**Do not confuse result status with `rc`.** With `failed_when: false`, Ansible may mark the task successful even when `nginx_validation.rc` is non-zero. Hence checking `nginx_validation is succeeded` here **does not replace** verifying `rc == 0`.
 
-### 5.4. Task bị skip có thể không có kết quả bạn mong đợi
+### 5.4. A Skipped Task May Lack Expected Result Fields
 
-Ví dụ:
+Example:
 
 ```yaml
-- name: Chỉ kiểm tra Nginx trên máy web
+- name: Check Nginx only on web machines
   ansible.builtin.command:
     argv:
       - /usr/sbin/nginx
@@ -405,29 +405,29 @@ Ví dụ:
   register: nginx_probe
   when: "'web' in group_names"
 
-- name: In kết quả khi lệnh thực sự đã chạy thành công
+- name: Print result when command actually succeeded
   ansible.builtin.debug:
-    msg: "Nginx syntax check đã thành công"
+    msg: "Nginx syntax check succeeded"
   when:
     - nginx_probe is defined
     - not (nginx_probe is skipped)
     - nginx_probe.rc == 0
 ```
 
-Với host không thuộc nhóm `web`, task kiểm tra được skip và result có thể không có khóa `rc`. Điều kiện thứ hai ngăn việc đọc trường `rc` khi chưa chạy lệnh. Dùng nhiều dòng `when` cũng giúp thể hiện thứ tự kiểm tra và ý định an toàn.
+For hosts outside the `web` group, the check task is skipped and the result may not have an `rc` key. The second condition prevents reading `rc` when the command did not run. Using multi-line `when` also clarifies check order and safe intent.
 
-Nếu lệnh kiểm tra thất bại bình thường mà không có `failed_when: false` hoặc cơ chế xử lý lỗi, Ansible thường dừng các task tiếp theo trên host đó; `debug` phía sau sẽ không chạy. Đây là hành vi **đúng để chặn quy trình khi có lỗi**, không cần tắt cờ fail một cách mặc định.
+If a check command fails normally without `failed_when: false` or error handling, Ansible usually halts subsequent tasks on that host; the trailing `debug` will not run. This is the **right behavior to halt a workflow on error**—do not disable failure flags by default.
 
-## 6. Điều kiện trong vòng lặp
+## 6. Conditionals in Loops
 
-Chủ đề “điều kiện và vòng lặp” thường xuất hiện cùng lúc khi quản lý nhiều file, user hoặc package. `loop` cho Ansible một danh sách phần tử; `item` là biến đại diện phần tử hiện tại.
+The topic of "conditionals and loops" often appears when managing multiple files, users, or packages. `loop` gives Ansible a list of items; `item` is the variable representing the current element.
 
-### 6.1. Chọn phần tử trong `loop` bằng `when`
+### 6.1. Selecting Items in `loop` with `when`
 
-Giả sử muốn tạo những thư mục được đánh dấu `enabled: true`:
+Suppose you want to create directories marked `enabled: true`:
 
 ```yaml
-- name: Chỉ tạo thư mục đã bật
+- name: Create only enabled directories
   ansible.builtin.file:
     path: "{{ item.path }}"
     state: directory
@@ -444,16 +444,16 @@ Giả sử muốn tạo những thư mục được đánh dấu `enabled: true`
   when: item.enabled | bool
 ```
 
-**Điều kiện `when` được đánh giá cho từng phần tử của loop.** Trong ví dụ, thư mục `logs` và `cache` có thể được tạo, còn `archive` bị skip. Vì path có thư mục cha chung `/tmp/ansible-demo`, với `state=directory` Ansible có thể tạo thư mục cha khi cần, tùy quyền và hiện trạng file system.
+**`when` is evaluated for each item in the loop.** In this example, `logs` and `cache` can be created, while `archive` is skipped. Since the paths share the parent directory `/tmp/ansible-demo`, with `state=directory` Ansible can create parent directories as needed, subject to permissions and filesystem state.
 
-`loop_control.label` làm output dễ đọc hơn khi mỗi `item` là dictionary dài. Nó **không tự che dữ liệu nhạy cảm**; nếu item chứa password hoặc token, cần xem xét `no_log: true` và quy định log.
+`loop_control.label` keeps output readable when each `item` is a long dictionary. It **does not automatically mask sensitive data**; if items contain passwords or tokens, consider `no_log: true` and logging policies.
 
-### 6.2. Kết quả task loop nằm trong `results`
+### 6.2. Looped Task Results Live in `results`
 
-Ví dụ kiểm tra hai file cấu hình:
+Example checking two configuration files:
 
 ```yaml
-- name: Đọc trạng thái các file cấu hình
+- name: Read status of configuration files
   ansible.builtin.stat:
     path: "{{ item }}"
   loop:
@@ -463,9 +463,9 @@ Ví dụ kiểm tra hai file cấu hình:
   loop_control:
     label: "{{ item }}"
 
-- name: Báo file cấu hình không tồn tại
+- name: Report missing configuration files
   ansible.builtin.debug:
-    msg: "Thiếu file {{ item.item }}"
+    msg: "Missing file {{ item.item }}"
   loop: "{{ config_checks.results | default([]) }}"
   loop_control:
     label: "{{ item.item }}"
@@ -474,26 +474,26 @@ Ví dụ kiểm tra hai file cấu hình:
     - not (item.stat.exists | default(false))
 ```
 
-Ở task đầu, mỗi lần lặp có dữ liệu `item` và `stat` tương ứng; `register` gom chúng vào `config_checks.results`. Task thứ hai lặp qua **các kết quả**, nên `item.item` chính là đường dẫn gốc mà task `stat` đã kiểm tra.
+In the first task, each iteration has its `item` and corresponding `stat`; `register` collects them into `config_checks.results`. The second task loops over **those results**, so `item.item` is the original path checked by `stat`.
 
-Để dùng tình huống này trong play chạy trên mọi nhóm máy, cần thêm điều kiện nhóm `web` ở task `stat` và task báo kết quả; nếu task đầu bị skip, các phần tử kết quả có thể thiếu `stat`. Điều kiện `not (item is skipped)` giúp tránh đọc như thể module đã chạy, nhưng vẫn phải thiết kế nhánh thích hợp cho từng host.
+To use this pattern in a play targeting all host groups, add the `web` group condition to both the `stat` task and the reporting task; if the first task is skipped, result items may lack `stat`. Checking `not (item is skipped)` prevents reading as if the module ran, though you still need appropriate branching per host.
 
-Nếu **bắt buộc** file phải tồn tại, `debug` chỉ đưa thông tin và không dừng triển khai. Hãy dùng `ansible.builtin.assert` hoặc `ansible.builtin.fail` để bảo đảm pipeline báo thất bại khi vi phạm điều kiện.
+If a file is **strictly required** to exist, `debug` only informs and does not stop deployment. Use `ansible.builtin.assert` or `ansible.builtin.fail` to ensure the pipeline fails on violation.
 
-### 6.3. Không nhầm vòng lặp với số host
+### 6.3. Do Not Confuse Loop Items with Host Count
 
-`loop` lặp qua **danh sách phần tử trên một host đang được chọn**; Ansible còn song song thực thi task trên nhiều host theo cơ chế forks/strategy. Ví dụ 3 host, mỗi host có 4 phần tử trong `loop`, về mặt ý định có thể có tới 12 lượt xử lý item, nhưng số lượt thực tế phụ thuộc `when`, kết nối và việc task có bị skip/fail.
+`loop` iterates through a **list of items on each selected host**; Ansible also executes tasks across multiple hosts in parallel according to forks/strategy. For example, 3 hosts with 4 items each in `loop` conceptually have up to 12 item iterations, though actual iterations depend on `when`, connectivity, and whether tasks skip or fail.
 
-`--limit` thu hẹp tập host, không tự giảm số item trong `loop`. `loop_control.label` chỉ thay đổi cách hiển thị từng item, không tạo chu kỳ retry hoặc cơ chế lặp trên host khác.
+`--limit` narrows the host set; it does not reduce the number of items in `loop`. `loop_control.label` only changes how each item is displayed; it does not create retries or iterate across other hosts.
 
-## 7. Khi cần đợi một điều kiện: `until`, `retries`, `delay`
+## 7. When Waiting for a Condition: `until`, `retries`, `delay`
 
-`when` quyết định **có chạy task hay không**. `until` quyết định **có chạy lại task để chờ điều kiện đạt được hay không**.
+`when` decides **whether to run a task**. `until` decides **whether to re-run a task to wait until a condition is met**.
 
-Ví dụ chờ endpoint health của ứng dụng web trả HTTP 200 trên chính host đó:
+Example waiting for a web app's health endpoint to return HTTP 200 on that host:
 
 ```yaml
-- name: Chờ health endpoint của ứng dụng
+- name: Wait for application health endpoint
   ansible.builtin.uri:
     url: http://127.0.0.1:8080/health
     status_code: 200
@@ -505,20 +505,20 @@ Ví dụ chờ endpoint health của ứng dụng web trả HTTP 200 trên chín
   when: "'web' in group_names"
 ```
 
-- `register` lưu kết quả từng lần thử và kết quả cuối theo cách module/Ansible công bố.
-- `until` kiểm tra điều kiện thành công sau mỗi lần thử; nếu chưa đạt, Ansible có thể thử lại theo `retries` và `delay`.
-- `when` quyết định task này có áp dụng cho host hiện tại hay không.
-- Module `uri` thực hiện kết nối HTTP từ nơi module đang chạy; trong ví dụ, URL loopback hướng đến máy đích Linux nếu task không được delegate sang nơi khác.
+- `register` stores each attempt's result and the final result as exposed by the module/Ansible.
+- `until` checks the success condition after each attempt; if not yet met, Ansible retries according to `retries` and `delay`.
+- `when` decides whether this task applies to the current host.
+- The `uri` module performs the HTTP connection from wherever the module runs; here the loopback URL targets the Linux managed node unless delegated elsewhere.
 
-Đây là ví dụ giả định ứng dụng đã chạy ở cổng `8080`. Nếu dịch vụ chưa khởi động, endpoint không tồn tại hoặc mạng bị chặn, task có thể thất bại sau các lần thử. Không sử dụng retry vô hạn để che lỗi triển khai.
+This example assumes the app is already running on port `8080`. If the service has not started, the endpoint does not exist, or the network is blocked, the task can fail after all attempts. Do not use excessive retries to mask deployment errors.
 
-`until` và `when` là **điều kiện độc lập**: task có thể bị skip hoàn toàn vì `when` false; nếu đủ điều kiện chạy, `until` mới điều khiển việc lặp lại trên host đó.
+`until` and `when` are **independent conditions**: a task can be skipped completely if `when` is false; if eligible to run, `until` governs retries on that host.
 
-## 8. Kịch bản thực hành tổng hợp
+## 8. Comprehensive Practice Scenario
 
-Ta xây dựng một playbook thử nghiệm trên ba máy: một web Ubuntu, một web RHEL và một worker. Một máy web được gắn thêm nhóm `canary`. Mục tiêu là chọn đúng module cài đặt cho hệ điều hành, xác minh cấu hình Nginx trước khi quản lý dịch vụ và hiển thị kết quả canary.
+Let us build a test playbook across three machines: one Ubuntu web server, one RHEL web server, and one worker. One web server is also placed in the `canary` group. The goal is to choose the proper installation module for each OS, validate Nginx configuration before managing the service, and display canary results.
 
-### 8.1. Cấu trúc tối giản
+### 8.1. Minimal Structure
 
 ```text
 ansible-branch-demo/
@@ -529,7 +529,7 @@ ansible-branch-demo/
     └── site.yml
 ```
 
-Tệp `inventories/staging/hosts.yml`:
+File `inventories/staging/hosts.yml`:
 
 ```yaml
 ---
@@ -553,36 +553,36 @@ all:
         web-ubuntu-01: {}
 ```
 
-Các IP thuộc dải dành cho tài liệu; thay bằng địa chỉ các máy thử nghiệm có quyền quản lý. Nhóm `canary` chứa `web-ubuntu-01` đồng thời với nhóm `web`. Tên host chỉ gợi ý loại OS; **facts thu thập thật** mới quyết định rẽ nhánh.
+The IPs belong to documentation ranges; replace them with addresses of authorized test machines. The `canary` group contains `web-ubuntu-01` alongside the `web` group. Hostnames only hint at OS type; **actual gathered facts** decide branching.
 
-Điều kiện thực thi: control node có Ansible; managed nodes có SSH, Python tương thích, quyền `sudo` cho người dùng đã cấu hình; host web có repository cài được Nginx và hệ thống dịch vụ phù hợp. Không chạy bài thực hành trên máy đang phục vụ production nếu chưa đánh giá tác động cài gói và khởi chạy dịch vụ.
+Prerequisites: the control node has Ansible; managed nodes have SSH, compatible Python, and `sudo` privileges for the configured user; web hosts have repositories providing Nginx and an appropriate service manager. Do not run practice labs on live production servers without assessing package installation and service startup impact.
 
-### 8.2. Playbook tổng hợp
+### 8.2. Comprehensive Playbook
 
-Tạo `playbooks/site.yml`:
+Create `playbooks/site.yml`:
 
 ```yaml
 ---
-- name: Cấu hình có điều kiện trên nhiều loại máy
+- name: Conditional configuration across multiple machine types
   hosts: all
   gather_facts: true
   become: true
 
   tasks:
-    - name: Thông báo host và các nhóm của nó
+    - name: Announce host and its groups
       ansible.builtin.debug:
         msg: >-
-          {{ inventory_hostname }} thuộc {{ group_names | join(', ') }}
-          và có OS family {{ ansible_facts['os_family'] }}
+          {{ inventory_hostname }} belongs to {{ group_names | join(', ') }}
+          and has OS family {{ ansible_facts['os_family'] }}
 
-    - name: Xác nhận các máy web dùng họ OS được hỗ trợ
+    - name: Confirm web hosts use supported OS families
       ansible.builtin.assert:
         that:
           - ansible_facts['os_family'] in ['Debian', 'RedHat']
-        fail_msg: "Máy web dùng họ hệ điều hành chưa được hỗ trợ"
+        fail_msg: "Web host uses an unsupported OS family"
       when: "'web' in group_names"
 
-    - name: Cài Nginx trên web Debian
+    - name: Install Nginx on Debian web hosts
       ansible.builtin.apt:
         name: nginx
         state: present
@@ -593,7 +593,7 @@ Tạo `playbooks/site.yml`:
         - ansible_facts['os_family'] == 'Debian'
       register: nginx_apt_install
 
-    - name: Cài Nginx trên web Red Hat
+    - name: Install Nginx on Red Hat web hosts
       ansible.builtin.dnf:
         name: nginx
         state: present
@@ -602,20 +602,20 @@ Tạo `playbooks/site.yml`:
         - ansible_facts['os_family'] == 'RedHat'
       register: nginx_dnf_install
 
-    - name: Đọc trạng thái tệp cấu hình Nginx
+    - name: Read Nginx configuration file status
       ansible.builtin.stat:
         path: /etc/nginx/nginx.conf
       when: "'web' in group_names"
       register: nginx_config_stat
 
-    - name: Xác nhận file cấu hình Nginx tồn tại
+    - name: Confirm Nginx configuration file exists
       ansible.builtin.assert:
         that:
           - nginx_config_stat.stat.exists | default(false)
-        fail_msg: "Thiếu /etc/nginx/nginx.conf sau khi cài Nginx"
+        fail_msg: "Missing /etc/nginx/nginx.conf after installing Nginx"
       when: "'web' in group_names"
 
-    - name: Kiểm tra cú pháp cấu hình Nginx
+    - name: Validate Nginx configuration syntax
       ansible.builtin.command:
         argv:
           - /usr/sbin/nginx
@@ -627,18 +627,18 @@ Tạo `playbooks/site.yml`:
         - "'web' in group_names"
         - not ansible_check_mode
 
-    - name: Chặn khi Nginx không vượt qua kiểm tra cú pháp
+    - name: Block when Nginx fails syntax validation
       ansible.builtin.assert:
         that:
           - nginx_validation.rc == 0
-        fail_msg: "nginx -t thất bại; không tiếp tục chạy dịch vụ"
+        fail_msg: "nginx -t failed; not proceeding to start service"
       when:
         - "'web' in group_names"
         - not ansible_check_mode
         - nginx_validation is defined
         - not (nginx_validation is skipped)
 
-    - name: Bật và khởi chạy Nginx sau khi cấu hình hợp lệ
+    - name: Enable and start Nginx after valid configuration
       ansible.builtin.service:
         name: nginx
         state: started
@@ -650,34 +650,34 @@ Tạo `playbooks/site.yml`:
         - not (nginx_validation is skipped)
         - nginx_validation.rc == 0
 
-    - name: Thông báo đối với host canary
+    - name: Notify for canary hosts
       ansible.builtin.debug:
-        msg: "Host {{ inventory_hostname }} nằm trong nhóm canary"
+        msg: "Host {{ inventory_hostname }} is in the canary group"
       when:
         - "'web' in group_names"
         - inventory_hostname in groups.get('canary', [])
 ```
 
-Điểm cần quan sát:
+Points to observe:
 
-- Các task cài đặt chỉ chạy trên **nhóm web** và đúng `os_family`. `worker-01` không chạy những task Nginx.
-- Task `assert` kiểm tra loại OS trước bước cài gói, giảm nguy cơ “đi qua hết playbook nhưng không hề được cấu hình”.
-- `register` ở task APT/DNF lưu kết quả cài gói; ví dụ này chưa dùng chúng để điều khiển service vì bước quyết định quan trọng hơn là **kiểm tra cấu hình Nginx**.
-- Task `stat` và `assert` xác nhận tệp cấu hình tồn tại. Lệnh `nginx -t` tiếp tục kiểm tra nội dung; `failed_when: false` giúp lưu mã thoát để `assert` đưa ra thông báo rõ.
-- Task quản lý service chỉ chạy khi cú pháp cấu hình đã đạt yêu cầu. Trong check mode, các task kiểm tra lệnh thật và quản lý service được bỏ qua có chủ đích; điều đó **không có nghĩa đã xác minh ứng dụng chạy được**.
-- Nhóm `canary` chỉ dùng cho thông báo. Để **giới hạn rollout thật**, phải chỉ định inventory/pattern/`--limit` phù hợp từ dòng lệnh hoặc thiết kế play riêng cho giai đoạn canary.
+- Installation tasks run only on the **web group** and matching `os_family`. `worker-01` does not run Nginx tasks.
+- The `assert` task validates OS type before package installation, reducing the risk of "passing the entire playbook without configuring anything."
+- `register` on APT/DNF tasks saves package installation results; this example does not use them to gate the service because a more important check is **Nginx configuration validation**.
+- `stat` and `assert` verify the configuration file exists. `nginx -t` further checks its contents; `failed_when: false` captures the exit code so `assert` can provide a clear failure message.
+- Service management runs only when configuration syntax passes. In check mode, the real command validation and service management tasks are intentionally skipped; that **does not mean the application is verified to run**.
+- The `canary` group is used only for notification here. To **restrict an actual rollout**, specify an appropriate inventory/pattern/`--limit` on the command line or design a separate play for the canary stage.
 
-Một cách mở rộng sau bài học là chuyển các task web thành role, tách biến theo `group_vars`/`host_vars`, dùng template Jinja2 cho cấu hình ứng dụng và handler để reload khi template thay đổi. Các collection bên ngoài có thể cung cấp module chuyên biệt theo nền tảng. Ranh giới này giúp tái sử dụng logic mà không cần tạo playbook khác nhau cho từng host.
+A natural extension after this lesson is turning the web tasks into a role, separating variables into `group_vars`/`host_vars`, using Jinja2 templates for app configuration, and handlers to reload when templates change. External collections can provide platform-specific modules. This boundary lets you reuse logic without creating separate playbooks for each host.
 
-### 8.3. Kiểm tra trước khi chạy
+### 8.3. Pre-Run Checks
 
-Từ thư mục gốc `ansible-branch-demo/`:
+From the root directory `ansible-branch-demo/`:
 
 ```bash
-# Nhìn rõ nguồn inventory, nhóm web/workers/canary.
+# Inspect inventory sources and web/workers/canary groups.
 ansible-inventory -i inventories/staging/hosts.yml --graph
 
-# Kiểm tra cú pháp và liệt kê host/task có thể xác định tĩnh.
+# Check syntax and list hosts/tasks determinable statically.
 ansible-playbook -i inventories/staging/hosts.yml \
   playbooks/site.yml --syntax-check
 
@@ -687,50 +687,50 @@ ansible-playbook -i inventories/staging/hosts.yml \
 ansible-playbook -i inventories/staging/hosts.yml \
   playbooks/site.yml --list-tasks
 
-# Xem trước trên nhóm canary, có xét giới hạn của check mode.
+# Preview on the canary group, noting check-mode limitations.
 ansible-playbook -i inventories/staging/hosts.yml \
   playbooks/site.yml --limit canary --check --diff
 ```
 
-`--syntax-check` có thể phát hiện lỗi cú pháp/cấu trúc nhưng không thực thi các nhánh `when` trên máy. `--list-tasks` vẫn có thể hiển thị task sẽ bị skip khi chạy. `--check` có thể dự đoán thay đổi trên những module hỗ trợ, nhưng module `command` không thực hiện kiểm tra runtime như lần chạy thật, vì vậy playbook đã chủ động skip phần `nginx -t` trong check mode.
+`--syntax-check` detects syntax/structural errors but does not evaluate `when` branches on hosts. `--list-tasks` still lists tasks that may be skipped at runtime. `--check` predicts changes on supported modules, but `command` does not run runtime checks like a real execution, which is why the playbook intentionally skips `nginx -t` in check mode.
 
-Một lần check mode trên máy mới chưa cài Nginx cũng không cài thật gói Nginx; task `stat` sau đó có thể thấy file cấu hình chưa tồn tại và `assert` báo lỗi. Đây là giới hạn của việc mô phỏng nhiều task có phụ thuộc lẫn nhau, **không chứng minh lần chạy thật sẽ thất bại**.
+A check-mode run on a fresh machine without Nginx installed will not actually install the Nginx package; the subsequent `stat` task may find the config file missing and `assert` will fail. This is a limitation of simulating interdependent tasks, **not proof that a real run will fail**.
 
-### 8.4. Chạy thật theo đợt và xác minh
+### 8.4. Staged Real Runs and Verification
 
-Sau khi xác nhận đúng môi trường và có quyền triển khai:
+After confirming the right environment and deployment authorization:
 
 ```bash
-# Đợt 1: chạy trên canary.
+# Wave 1: run on canary.
 ansible-playbook -i inventories/staging/hosts.yml \
   playbooks/site.yml --limit canary
 
-# Kiểm tra kết quả, sau đó mới mở rộng sang các host web.
+# Check results before expanding to all web hosts.
 ansible-playbook -i inventories/staging/hosts.yml \
   playbooks/site.yml --limit web
 
-# Nếu muốn thử riêng máy web RHEL:
+# To test only the RHEL web host:
 ansible-playbook -i inventories/staging/hosts.yml \
   playbooks/site.yml --limit web-rhel-01
 ```
 
-Nếu chạy trên `--limit canary`, play `hosts: all` sẽ chỉ còn `web-ubuntu-01`. Nhóm worker không được cấu hình trong đợt này. Khi chạy `--limit web`, hai web host đều được chọn nhưng mỗi host tự đi theo nhánh OS riêng. Lưu ý lệnh `--limit web` ở ví dụ sẽ **chạy lại canary** cùng host còn lại; các module theo trạng thái mong muốn hỗ trợ giảm thay đổi lặp, song việc cài gói/khởi chạy dịch vụ vẫn cần giám sát.
+Running with `--limit canary` restricts `hosts: all` to `web-ubuntu-01`. The workers group is not configured in this wave. When running `--limit web`, both web hosts are selected and each follows its respective OS branch. Note that `--limit web` in this example will **run against canary again** alongside the remaining host; desired-state modules help reduce repeated changes, though package installs and service restarts still require monitoring.
 
-Sau khi chạy, xác minh Nginx có cài đúng, tệp cấu hình hợp lệ, dịch vụ đang chạy và ứng dụng phục vụ đúng mục tiêu. `assert` trong playbook mới kiểm tra một số tiền đề; nó chưa thay thế health check từ góc nhìn người dùng, kiểm tra bảo mật hoặc khả năng rollback.
+After running, verify Nginx is properly installed, config files are valid, the service is running, and the application serves traffic as intended. The playbook's `assert` tasks check certain preconditions; they do not replace user-facing health checks, security checks, or rollback capability.
 
-## 9. Tình huống mở rộng: kết quả task quyết định một nhánh khác
+## 9. Extended Scenarios: Task Results Driving Another Branch
 
-### 9.1. Kiểm tra file trước khi đưa cấu hình mới vào
+### 9.1. Checking a File Before Deploying New Configuration
 
-Với máy có thể chưa có tệp cấu hình ứng dụng:
+On machines that may not yet have an application config file:
 
 ```yaml
-- name: Kiểm tra sự tồn tại của cấu hình cũ
+- name: Check whether old configuration exists
   ansible.builtin.stat:
     path: /etc/myapp/config.yml
   register: old_config
 
-- name: Tạo bản dự phòng chỉ khi cấu hình cũ đã có
+- name: Create backup only if old configuration exists
   ansible.builtin.copy:
     src: /etc/myapp/config.yml
     dest: /etc/myapp/config.yml.backup
@@ -740,12 +740,12 @@ Với máy có thể chưa có tệp cấu hình ứng dụng:
   when: old_config.stat.exists | default(false)
 ```
 
-`remote_src: true` báo module `copy` rằng nguồn nằm **trên managed node**, không phải control node. Đoạn này giả định quyền đọc/ghi phù hợp và chỉ minh họa điều kiện; bản dự phòng tĩnh với tên cố định không thay cho quy trình versioned backup/rollback khi cấu hình nhạy cảm hoặc thay đổi theo thời gian.
+`remote_src: true` tells `copy` that the source resides **on the managed node**, not the control node. This snippet assumes suitable read/write permissions and merely illustrates conditionals; a static backup with a fixed filename does not replace versioned backup/rollback workflows when sensitive configurations change over time.
 
-### 9.2. Kết quả lỗi của lệnh kiểm tra không đồng nghĩa lỗi kết nối
+### 9.2. A Non-Zero Check Result Does Not Mean a Connection Error
 
 ```yaml
-- name: Kiểm tra có sử dụng systemd không
+- name: Check if systemd is running
   ansible.builtin.command:
     argv:
       - /usr/bin/systemctl
@@ -754,93 +754,93 @@ Với máy có thể chưa có tệp cấu hình ứng dụng:
   changed_when: false
   failed_when: false
 
-- name: Hiển thị trạng thái do systemctl trả về
+- name: Display status returned by systemctl
   ansible.builtin.debug:
     msg: "systemd rc={{ systemd_state.rc }}, state={{ systemd_state.stdout | default('') }}"
 ```
 
-Lệnh ví dụ có thể trả mã khác 0 khi systemd ở trạng thái `degraded`, khi không dùng systemd hoặc khi đường dẫn `/usr/bin/systemctl` không tồn tại. Nó không phải một phép thử “máy Linux khỏe hay không” được chuẩn hóa; chỉ dùng để minh họa cách giữ `rc` và `stdout`, rồi **diễn giải theo hợp đồng của lệnh** trước khi đưa ra quyết định.
+The example command may return a non-zero exit code when systemd is in `degraded` state, when systemd is not used, or when `/usr/bin/systemctl` does not exist. It is not a standardized "is Linux healthy" check; it merely illustrates preserving `rc` and `stdout`, then **interpreting them according to the command's contract** before making decisions.
 
-Không tùy tiện đặt `ignore_errors: true` cho mọi task lỗi vì sẽ che các lỗi cấu hình thực sự. Nếu cần thử rồi tiếp tục theo nhánh lỗi, cân nhắc `failed_when` có chủ đích hoặc `block`/`rescue` để ghi nhận và xử lý minh bạch.
+Do not indiscriminately set `ignore_errors: true` on failing tasks, as it masks real configuration errors. If you need to test and follow an error branch, consider purposeful `failed_when` or `block`/`rescue` to log and handle failures transparently.
 
-### 9.3. `block`, `rescue` và điều kiện cho một nhóm task
+### 9.3. `block`, `rescue`, and Conditionals for a Group of Tasks
 
-Khi nhiều task cùng có một điều kiện, có thể gắn `when` cho `block`:
+When several tasks share a condition, attach `when` to a `block`:
 
 ```yaml
-- name: Các bước chỉ dành cho web
+- name: Steps only for web
   when: "'web' in group_names"
   block:
-    - name: Xác minh đường dẫn cấu hình
+    - name: Verify configuration path
       ansible.builtin.stat:
         path: /etc/nginx/nginx.conf
       register: config_info
 
-    - name: Yêu cầu tệp cấu hình hiện diện
+    - name: Require configuration file to be present
       ansible.builtin.assert:
         that:
           - config_info.stat.exists | default(false)
   rescue:
-    - name: Ghi nhận lỗi chuẩn bị web
+    - name: Log web preparation error
       ansible.builtin.debug:
-        msg: "Khối xử lý web gặp lỗi trên {{ inventory_hostname }}"
+        msg: "Web processing block failed on {{ inventory_hostname }}"
 
-    - name: Dừng host với thông báo rõ ràng
+    - name: Stop host with clear message
       ansible.builtin.fail:
-        msg: "Không đủ điều kiện cấu hình máy web"
+        msg: "Insufficient conditions to configure web host"
 ```
 
-Điều kiện gắn với block áp dụng cho các task trong phạm vi block; `rescue` là luồng xử lý khi task trong block thất bại theo cơ chế của Ansible. `rescue` không phải sự bảo đảm mọi kiểu lỗi, đặc biệt các lỗi kết nối `UNREACHABLE` hoặc lỗi cú pháp không được xử lý giống thất bại thông thường của task. Đây là phương án tốt hơn việc “bỏ qua mọi lỗi” rồi cứ tiếp tục cấu hình trên máy có trạng thái không rõ.
+A condition attached to a block applies to tasks within the block's scope; `rescue` is the handling flow when a task inside the block fails according to Ansible's error mechanism. `rescue` is not a catch-all for every error type—in particular `UNREACHABLE` connection errors or syntax errors are not handled like normal task failures. This is far better than "ignoring all errors" and continuing to configure a host in an unknown state.
 
-## 10. Lỗi thường gặp và cách xử lý
+## 10. Common Errors and Resolutions
 
-| Triệu chứng | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible Cause | Investigation Step |
 | --- | --- | --- |
-| Task dùng `ansible_facts['os_family']` báo undefined | Play đặt `gather_facts: false`, facts chưa được thu thập hoặc fact cache không có | Bật thu thập facts hoặc gọi `setup` trước khi đọc dữ liệu |
-| Task chạy nhầm trên worker | `hosts: all` nhưng thiếu điều kiện `web` hoặc group sai | Xem `ansible-inventory --graph`, `--list-hosts` và `group_names` |
-| Nhánh Debian/RedHat bị bỏ qua hết | Facts khác kỳ vọng hoặc OS chưa hỗ trợ | Debug OS facts an toàn, thêm `assert` để báo lỗi rõ |
-| Điều kiện có dấu `{{ }}` gây warning | Dùng cú pháp render chuỗi trong trường `when` | Viết biểu thức trực tiếp trong `when` |
-| Nhiều điều kiện tưởng là OR nhưng task không chạy | Các dòng trong `when: [ ... ]` được nối bằng AND | Dùng `or`/`in` hoặc ngoặc để thể hiện ý định |
-| Truy cập `groups['canary']` báo undefined | Inventory không có nhóm `canary` | Dùng `groups.get('canary', [])` khi nhóm tùy chọn; dùng `assert` khi bắt buộc |
-| Đọc `result.rc` bị lỗi | Task chưa chạy, bị skip hoặc module không trả `rc` | Kiểm tra `is skipped`, `is defined` và hợp đồng output module |
-| Lệnh kiểm tra `rc != 0` nhưng pipeline không dừng | Đã đặt `failed_when: false` và quên bước assert/fail | Bổ sung `assert` hoặc `fail` để dừng ở điều kiện không hợp lệ |
-| Task loop không lọc item đúng | Nhầm `when` được đánh giá một lần cho cả loop | Kiểm tra `item` và điều kiện của từng phần tử |
-| Kết quả loop không có `results` như dự định | Task không chạy ở dạng loop hoặc bị skip khác kỳ vọng | Kiểm tra structure thực tế, dùng `default([])` đúng ngữ cảnh |
-| `--syntax-check` pass nhưng task fail | Kiểm tra tĩnh không đánh giá trạng thái host, repository hoặc output runtime | Chạy trên staging và xác minh từng hậu điều kiện |
-| Check mode báo thiếu file sau task cài gói | Check mode không cài thật nên task sau phụ thuộc file chưa tồn tại | Diễn giải giới hạn mô phỏng và kiểm thử trên host có thể khôi phục |
-| Biến `when` viết như chuỗi `"false"` | Chuỗi không tương đương boolean có kiểu rõ | Khai báo YAML `true`/`false` và validate giá trị khi nhận từ nguồn ngoài |
+| Task using `ansible_facts['os_family']` reports undefined | Play has `gather_facts: false`, facts not gathered, or missing from cache | Enable fact gathering or call `setup` before reading |
+| Task runs mistakenly on worker | `hosts: all` missing `web` condition or wrong group | Inspect `ansible-inventory --graph`, `--list-hosts`, and `group_names` |
+| Both Debian/RedHat branches skipped | Facts differ from expected or OS unsupported | Safely debug OS facts, add `assert` to fail clearly |
+| Condition with `{{ }}` emits warning | Using string interpolation syntax in `when` | Write the expression directly in `when` |
+| Multiple conditions intended as OR never run | Lines in `when: [ ... ]` are joined with AND | Use `or`/`in` or parentheses to express intent |
+| Accessing `groups['canary']` reports undefined | Inventory lacks `canary` group | Use `groups.get('canary', [])` if optional; `assert` if required |
+| Reading `result.rc` fails | Task never ran, was skipped, or module lacks `rc` | Check `is skipped`, `is defined`, and module output contract |
+| Check command `rc != 0` yet pipeline continues | Set `failed_when: false` and forgot assert/fail step | Add `assert` or `fail` to halt on invalid state |
+| Loop task filters items incorrectly | Mistakenly assuming `when` evaluates once for the whole loop | Check `item` and per-item condition |
+| Loop result lacks `results` as expected | Task did not run as a loop or skipped unexpectedly | Inspect actual structure, use `default([])` in context |
+| `--syntax-check` passes yet task fails | Static checks do not evaluate host state, repos, or runtime output | Run on staging and verify postconditions |
+| Check mode reports missing file after package task | Check mode did not install package so dependent file is absent | Account for simulation limits and test on recoverable host |
+| Variable in `when` written as string `"false"` | String is not equivalent to strongly typed boolean | Declare YAML `true`/`false` and validate external inputs |
 
-## 11. Nguyên tắc vận hành an toàn
+## 11. Safe Operational Principles
 
-- **Thu hẹp từ ngoài vào trong:** chọn đúng inventory và `hosts:`/`--limit` trước khi dùng `when`. Điều kiện theo nhóm không thay cho quyền truy cập hoặc cơ chế xác nhận production.
-- **Dùng facts phù hợp:** chỉ quyết định theo dữ liệu đã thu thập hoặc nguồn biến rõ ràng; không đoán OS từ tên máy. Ghi nhận phiên bản `ansible-core` và collection khi kết quả khác nhau giữa các runner.
-- **Thử logic trên từng đại diện:** nếu có Debian và RedHat, thử trên host đại diện của cả hai. Một lần chạy thành công trên Ubuntu chưa kiểm tra được nhánh DNF.
-- **Không che lỗi có ý nghĩa:** chỉ dùng `failed_when: false` hoặc `ignore_errors` khi có nhánh xử lý rõ; các điều kiện không thỏa phải được báo lỗi hoặc skip theo chính sách.
-- **Phân biệt ý định và sự thật:** `register` phản ánh kết quả module, không thay thế kiểm chứng dịch vụ từ client hoặc kiểm tra trạng thái ứng dụng.
-- **Bảo vệ dữ liệu:** kết quả `stdout`, `stderr` hoặc `debug` có thể chứa token, key hay cấu hình nhạy cảm. Dùng Ansible Vault/secret manager để quản lý nguồn bí mật, hạn chế log và cân nhắc `no_log: true` cho các task phù hợp.
-- **Chuyển logic ổn định thành role:** khi số điều kiện tăng, tách tasks theo OS, nhóm và chức năng bằng role hoặc include/import có cấu trúc; dùng Jinja2 cho giá trị cấu hình, không nhồi mọi nhánh triển khai vào một template.
-- **Kiểm tra trước, xác minh sau:** dùng `--syntax-check`, `--list-hosts`, `--list-tasks`, `--check --diff` khi phù hợp, triển khai canary và chạy lại để đánh giá idempotence. Không xem các lệnh này là chứng minh đầy đủ cho mọi nhánh điều kiện runtime.
+- **Narrow from outside in:** Choose the right inventory and `hosts:`/`--limit` before using `when`. Group-based conditions do not replace access controls or production approval gates.
+- **Use appropriate facts:** Base decisions only on gathered data or explicit variable sources; never guess OS from hostnames. Record `ansible-core` and collection versions when results differ across runners.
+- **Test logic on each representative:** If managing Debian and RedHat, test on representatives of both. One successful run on Ubuntu does not test the DNF branch.
+- **Do not mask meaningful errors:** Use `failed_when: false` or `ignore_errors` only with an explicit handling branch; unmet conditions should fail or skip per policy.
+- **Separate intent from reality:** `register` reflects module results, not client-side service verification or application health checks.
+- **Protect data:** `stdout`, `stderr`, or `debug` output can expose tokens, keys, or sensitive configs. Use Ansible Vault/secrets manager for secret sources, limit logging, and consider `no_log: true` for appropriate tasks.
+- **Refactor stable logic into roles:** As conditions grow, separate tasks by OS, group, and function using roles or structured includes/imports; use Jinja2 for config values rather than cramming deployment branches into one template.
+- **Verify before, validate after:** Use `--syntax-check`, `--list-hosts`, `--list-tasks`, and `--check --diff` where helpful, deploy canary, and re-run to check idempotence. Do not treat these commands as full proof for all runtime conditional branches.
 
-## 12. Bài tập tự kiểm tra
+## 12. Self-Check Exercises
 
-**Bài 1 — Hai họ hệ điều hành.** Một play chọn `hosts: web`, inventory có một host Ubuntu và một host Rocky Linux. Hãy viết hai task cài Nginx dùng `apt`/`dnf` với `when` theo `os_family`, nêu điều kiện nào phải được đáp ứng trước khi task dùng facts.
+**Exercise 1 — Two OS Families.** A play targets `hosts: web`, with one Ubuntu host and one Rocky Linux host in inventory. Write two tasks installing Nginx via `apt`/`dnf` with `when` on `os_family`, and state what precondition must be met before tasks use facts.
 
-**Bài 2 — AND và OR.** Bạn muốn chạy task nếu host thuộc nhóm `web` **và** môi trường là `dev` hoặc `staging`. Viết `when` đúng, giải thích vì sao ba dòng điều kiện độc lập không mặc nhiên có nghĩa OR.
+**Exercise 2 — AND and OR.** You want a task to run if the host belongs to `web` **and** the environment is `dev` or `staging`. Write the correct `when`, and explain why three separate list lines do not automatically mean OR.
 
-**Bài 3 — Nhóm canary có thể không tồn tại.** Vì sao `inventory_hostname in groups['canary']` có thể lỗi? Viết điều kiện an toàn nếu nhóm tùy chọn và đề xuất cách chặn deploy nếu nhóm canary là bắt buộc.
+**Exercise 3 — Optional Canary Group.** Why might `inventory_hostname in groups['canary']` fail? Write a safe condition when the group is optional and propose how to block deployment if the canary group is required.
 
-**Bài 4 — Result object.** Một task `command` có `register: probe`, `changed_when: false`, `failed_when: false` và trả `rc=2`. Task có được Ansible đánh dấu failed ngay không? Cần kiểm tra gì ở task sau để dừng rollout?
+**Exercise 4 — Result Object.** A `command` task has `register: probe`, `changed_when: false`, `failed_when: false`, and returns `rc=2`. Does Ansible immediately mark the task failed? What must be checked in the next task to stop the rollout?
 
-**Bài 5 — Skip và undefined.** Tại sao một task bị skip do `when` có thể khiến `probe.rc` không đọc được? Viết điều kiện bảo đảm result đã tồn tại, không bị skip và có `rc=0`.
+**Exercise 5 — Skip and Undefined.** Why can a task skipped due to `when` make `probe.rc` unreadable? Write conditions ensuring the result exists, was not skipped, and has `rc=0`.
 
-**Bài 6 — Vòng lặp.** Danh sách gồm ba dictionary với `enabled` lần lượt là true, false, true. Viết task `file` tạo thư mục theo `item.path` khi `enabled=true`. Có bao nhiêu item được xử lý thật?
+**Exercise 6 — Loop.** A list contains three dictionaries with `enabled` set to true, false, and true respectively. Write a `file` task creating directories at `item.path` when `enabled=true`. How many items are actually processed?
 
-**Bài 7 — Canary và mở rộng.** Inventory có nhóm `web` (10 host), nhóm `canary` (1 host cũng thuộc `web`). Hãy viết lệnh kiểm tra tập host, lệnh chạy thử canary và lệnh mở rộng web; giải thích vì sao nhóm `canary` không phải cơ chế phân quyền.
+**Exercise 7 — Canary and Expansion.** Inventory has group `web` (10 hosts) and group `canary` (1 host also in `web`). Write commands to check the host set, test-run canary, and expand to web; explain why the `canary` group is not an authorization mechanism.
 
-**Bài 8 — Lỗi check mode.** Lần chạy `--check` trên máy mới không cài Nginx thật nhưng task `stat` sau đó báo thiếu config. Điều này có chứng minh playbook sẽ thất bại khi chạy thật không? Làm sao kiểm tra hợp lý?
+**Exercise 8 — Check Mode Error.** A `--check` run on a fresh machine does not install Nginx, causing a subsequent `stat` task to report the config missing. Does this prove the playbook will fail during a real run? How should you properly test it?
 
-**Gợi ý đối chiếu:** (1) `when: ansible_facts['os_family'] == 'Debian'` hoặc `RedHat`, cần gather/setup trước. (2) `'web' in group_names and deployment_environment in ['dev','staging']`. (3) dùng `groups.get('canary', [])`, và `assert` khi cần nhóm bắt buộc. (4) task vẫn có thể được đánh dấu thành công vì `failed_when: false`; dùng `probe.rc == 0` trong `assert` hoặc `fail`. (5) kiểm tra `probe is defined`, `not (probe is skipped)` rồi `probe.rc == 0`. (6) hai item có `enabled=true` được chạy. (7) `--list-hosts`, `--limit canary` rồi `--limit web`; phân quyền là lớp riêng. (8) là giới hạn của check mode khi task phụ thuộc nhau, cần chạy thật trên staging có thể khôi phục và xác minh trạng thái.
+**Answer Key:** (1) `when: ansible_facts['os_family'] == 'Debian'` or `RedHat`, requiring fact gathering/setup beforehand. (2) `'web' in group_names and deployment_environment in ['dev','staging']`. (3) Use `groups.get('canary', [])`, and `assert` when a group is required. (4) The task may still be marked succeeded because of `failed_when: false`; check `probe.rc == 0` in `assert` or `fail`. (5) Check `probe is defined`, `not (probe is skipped)`, then `probe.rc == 0`. (6) Two items with `enabled=true` run. (7) `--list-hosts`, `--limit canary`, then `--limit web`; authorization is a separate layer. (8) This is a check-mode limitation with interdependent tasks; run for real on a recoverable staging host and verify state.
 
-## Tổng kết
+## Summary
 
-Rẽ nhánh theo **facts**, **nhóm host** và **kết quả tác vụ** giúp một playbook Ansible mô tả đúng nhiều loại máy và trạng thái vận hành mà không sao chép quy trình cho từng trường hợp. `when` chọn task theo điều kiện; `ansible_facts` cung cấp dữ liệu hệ thống đã thu thập; `group_names`/`groups` biểu diễn cấu trúc inventory; `register` cho phép task sau dựa trên trạng thái và đầu ra của task trước. Khi kết hợp với `loop`, điều kiện được xét theo từng phần tử, còn `until` có thể lặp lại một tác vụ để chờ điều kiện đạt được. Luôn kiểm tra biến, phân biệt kết quả bị skip với lỗi thật, chọn đúng host, thử các nhánh trên môi trường đại diện và xác minh sau triển khai để duy trì cấu hình hạ tầng nhất quán, có thể kiểm chứng và an toàn hơn.
+Branching by **facts**, **host groups**, and **task results** enables a single Ansible playbook to accurately handle diverse machine types and operational states without duplicating workflows per case. `when` selects tasks conditionally; `ansible_facts` provides collected system data; `group_names`/`groups` represent inventory structure; `register` lets later tasks depend on the status and output of earlier tasks. Combined with `loop`, conditions are evaluated per item, while `until` repeats an action while waiting for a condition to be satisfied. Always validate variables, distinguish skipped results from real failures, target the right hosts, test branches on representative environments, and verify post-deployment to maintain consistent, verifiable, and safer infrastructure configuration.

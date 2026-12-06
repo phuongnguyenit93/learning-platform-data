@@ -1,127 +1,127 @@
-# Dọn tài nguyên và dữ liệu tạm sau khi hủy hoặc lỗi
+# Resource and Temporary Data Cleanup After Cancellation or Failure
 
-## 1. Vì sao cleanup là một phần của tính đúng đắn dữ liệu?
+## 1. Why Cleanup Is Part of Data Correctness
 
-Trong module **DATA_PROCESSING**, một pipeline đọc dữ liệu từ Java Collections, tệp, truy vấn hoặc nguồn sự kiện; rồi chuẩn hóa, lọc, biến đổi, gom nhóm, join, tổng hợp bằng Java Collections/Stream API, xử lý batch, streaming và phân tán. Ngoài dữ liệu nghiệp vụ, pipeline thường giữ **tài nguyên sống**: stream mở, file handles, JDBC connections, thread pool, network requests, bộ đệm, cache, keyed/window state, transaction và các tệp tạm để shuffle hoặc ghi output.
+In the **DATA_PROCESSING** module, pipelines read from Java Collections, files, queries, or event streams, then normalize, filter, transform, group, join, and aggregate using Java Collections/Stream API across batch, streaming, and distributed execution. Beyond business records, pipelines hold **live resources**: open streams, file handles, JDBC connections, thread pools, network requests, buffers, caches, keyed/window state, transactions, and temporary files for shuffling or staging outputs.
 
-Khi một tác vụ **hoàn tất**, **thất bại**, **bị hủy**, **hết hạn** hoặc **mất quyền sở hữu do rebalance**, tài nguyên không còn cần dùng phải được đóng; dữ liệu tạm không còn hợp lệ phải được xử lý an toàn. Nếu thiếu cleanup, hệ thống có thể:
+When a task **finishes**, **fails**, **is cancelled**, **times out**, or **loses ownership during a rebalance**, unneeded resources must close and invalid temporary data must be handled safely. Without proper cleanup, systems can:
 
-- Cạn file descriptors, connections hoặc threads; job sau lỗi không thể chạy tiếp.
-- Để hàng đợi và direct buffers tiếp tục giữ RAM, gây GC pressure/OOM.
-- Để tệp staging/shuffle/spill chất đầy ổ đĩa hoặc object storage.
-- Giữ transaction/row locks quá lâu; những worker khác bị treo.
-- Gửi request bên ngoài tiếp sau khi người dùng đã hủy hoặc lease đã hết.
-- Công bố nhầm output chưa hoàn tất, hoặc xóa nhầm output đã commit.
-- Làm retry/backfill nhân đôi dữ liệu vì không phân biệt attempt tạm với kết quả chính thức.
-- Rò rỉ bản ghi nhạy cảm qua temp file, debug dump hay log chưa được bảo vệ.
+- Exhaust file descriptors, connections, or threads so post-failure jobs cannot run.
+- Leave queues and direct buffers pinning RAM, causing GC pressure or OOMs.
+- Fill disks or object storage with leftover staging/shuffle/spill files.
+- Hold database transactions or row locks open, stalling other workers.
+- Keep firing external requests after user cancellation or lease expiry.
+- Accidentally expose incomplete outputs or delete committed outputs.
+- Double-count on retries/backfills by confusing temporary attempts with official outputs.
+- Leak sensitive records via unguarded temp files, debug dumps, or logs.
 
-**Cleanup đúng không đơn giản là “xóa mọi thứ trong finally”.** Cần xác định *ai sở hữu tài nguyên, trạng thái commit hiện tại, điều gì còn cần cho recovery và ai được phép xóa*. Đặc biệt, một output đã ghi bền vững có thể cần giữ lại để tránh mất dữ liệu, ngay cả khi worker bị hủy ngay sau đó.
+**Proper cleanup is not simply "delete everything in finally".** You must determine *who owns each resource, the current commit state, what recovery still needs, and who is authorized to delete*. In particular, a durably committed output may need to be preserved to avoid data loss even if the worker was cancelled immediately afterward.
 
-### 1.1. Mục tiêu học tập
+### 1.1. Learning Objectives
 
-Sau bài, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt **cancel**, **failure**, **timeout**, **shutdown**, **rebalance**, **rollback** và **recovery**.
-2. Thiết kế lifecycle và phân quyền sở hữu cho stream, connection, executor, temp file, checkpoint, output và state.
-3. Dùng Java 17 `try-with-resources`, `AutoCloseable`, `finally`, `Files.deleteIfExists` và interruption đúng cách.
-4. Dọn kết quả tạm mà không xóa dữ liệu đã commit, kể cả khi fail/crash giữa staging và publish.
-5. Rollback JDBC transaction; xử lý lỗi rollback/close mà không che lỗi gốc.
-6. Thiết kế hủy có giới hạn thời gian với blocking I/O, async tasks, backpressure và bounded queues.
-7. Xử lý stale worker, job attempts, file/object storage orphans, Kafka checkpoint, state TTL và shuffle cleanup trong hệ phân tán.
-8. Đo, fault-inject và đối soát cleanup để bảo đảm không mất/nhân đôi dữ liệu sau retry.
+1. Distinguish **cancel**, **failure**, **timeout**, **shutdown**, **rebalance**, **rollback**, and **recovery**.
+2. Design lifecycles and ownership rules for streams, connections, executors, temp files, checkpoints, outputs, and state.
+3. Use Java 17 `try-with-resources`, `AutoCloseable`, `finally`, `Files.deleteIfExists`, and interruption correctly.
+4. Clean up temporary results without deleting committed data, even across failures/crashes between staging and publishing.
+5. Roll back JDBC transactions and handle rollback/close failures without masking primary errors.
+6. Design time-bounded cancellation with blocking I/O, async tasks, backpressure, and bounded queues.
+7. Handle stale workers, job attempts, file/object-storage orphans, Kafka checkpoints, state TTLs, and shuffle cleanup in distributed systems.
+8. Measure, fault-inject, and reconcile cleanup to guarantee zero data loss or duplication across retries.
 
-## 2. Năm trạng thái kết thúc cần phân biệt
+## 2. Five Terminal States to Distinguish
 
-| Tình huống | Đặc điểm | Hành động cleanup phù hợp |
+| Situation | Characteristics | Appropriate Cleanup Action |
 | --- | --- | --- |
-| **SUCCESS** | Kết quả đã được xác nhận theo contract | Đóng resources; xóa staging *không được tham chiếu*, giữ committed output |
-| **FAILED** | Parse, biến đổi, I/O hoặc sink có lỗi | Dừng phát tác dụng phụ mới; rollback phần chưa commit; giữ diagnostics và replay state cần thiết |
-| **CANCELLED** | Người dùng/coordinator yêu cầu hủy | Phát tín hiệu cancellation, cho tác vụ hợp tác dừng, đóng resources, xử lý partial work theo policy |
-| **TIMED_OUT** | Hết thời hạn chờ, trạng thái operation có thể chưa rõ | Cancel/interrupt best effort; đánh dấu `IN_DOUBT` nếu external commit không chắc; reconcile |
-| **REVOKED/LOST_LEASE** | Worker mất quyền xử lý partition/key | Ngừng commit, fencing stale writer, bàn giao state/checkpoint và dọn tài nguyên thuộc attempt cũ |
+| **SUCCESS** | Results confirmed per contract | Close resources; delete *unreferenced* staging, keep committed output |
+| **FAILED** | Parse, transform, I/O, or sink error | Stop new side effects; roll back uncommitted work; preserve diagnostics and needed replay state |
+| **CANCELLED** | User/coordinator requested stop | Signal cancellation, let cooperative tasks stop, close resources, settle partial work per policy |
+| **TIMED_OUT** | Wait deadline expired; operation status may be unknown | Best-effort cancel/interrupt; mark `IN_DOUBT` if external commit uncertain; reconcile |
+| **REVOKED/LOST_LEASE** | Worker lost partition/key ownership | Stop committing, fence stale writer, hand off state/checkpoints, and clean old-attempt resources |
 
-Ngoài ra còn **process crash, node failure, kill -9, mất điện**: `finally`, shutdown hook và `close()` **có thể hoàn toàn không chạy**. Vì vậy cleanup không được chỉ dựa trên code của worker đang chết; cần recovery scanner/garbage collector độc lập theo lease, metadata và retention.
+There are also **process crashes, node losses, `kill -9`, and power outages**: `finally`, shutdown hooks, and `close()` **may never run at all**. Hence cleanup must never rely solely on the dying worker; run an independent recovery scanner / garbage collector governed by leases, metadata, and retention.
 
-### 2.1. Hủy khác thất bại vì lỗi dữ liệu
+### 2.1. Cancellation Differs from Data Errors
 
-- Một record sai schema có thể được chuyển quarantine và pipeline tiếp tục.
-- Một request hủy do người vận hành phải dừng công việc đang chạy theo nguyên tắc có kiểm soát.
-- Một retryable database timeout cần rollback/retry hoặc reconciliation; không nên xóa dấu vết của operation chỉ vì timeout.
-- Một bug assertion hoặc checksum mismatch có thể yêu cầu giữ staging để điều tra, không cứ tự động xóa sạch.
+- A schema-invalid record can route to quarantine while the pipeline continues.
+- An operator-initiated cancel must halt running work cleanly and deterministically.
+- A retryable database timeout needs rollback/retry or reconciliation—never delete operation traces simply because it timed out.
+- An assertion bug or checksum mismatch may require preserving staging for investigation rather than wiping it automatically.
 
-**Không nhầm “đã nhận yêu cầu hủy” với “mọi task đã thực sự dừng”.** Async request có thể vẫn đang ở phía server, JVM thread có thể chưa phản hồi interruption và stale writer có thể tiếp tục chạy nếu không có fencing.
+**Never confuse "received cancel request" with "all tasks actually stopped".** Async requests may still run server-side, JVM threads may ignore interruption, and stale writers can continue without fencing.
 
-## 3. Lifecycle hai pha: ngừng hoạt động rồi mới thu hồi tài nguyên
+## 3. Two-Phase Lifecycle: Quiesce Before Reclaiming Resources
 
-Một kế hoạch cleanup có thể đi theo hai pha:
+A cleanup plan typically runs in two phases:
 
-1. **Quiesce/stop admission:** không nhận thêm input; gửi cancellation token; ngừng lịch retry; giảm/khóa outstanding demand; pause source/fetch nếu được.
-2. **Drain hoặc abort:** chờ hữu hạn để in-flight operations hoàn tất theo contract, hoặc yêu cầu abort; xác nhận trạng thái commit; sau đó đóng handle, giải phóng buffer và xử lý staging.
+1. **Quiesce / stop admission:** stop accepting new inputs; dispatch cancellation tokens; stop scheduling retries; lower/lock outstanding demand; pause source fetches if possible.
+2. **Drain or abort:** wait boundedly for in-flight operations to finish per contract, or abort; settle commit statuses; then close handles, release buffers, and handle staging.
 
 ~~~mermaid
 flowchart TD
     A["Task RUNNING"] --> B{"Finish / fail / cancel / revoke?"}
     B --> C["Stop intake + notify downstream"]
-    C --> D{"Drain được trong deadline?"}
-    D -->|Có| E["Finish/confirm in-flight durable effects"]
-    D -->|Không| F["Abort/cancel best effort; mark uncertain"]
+    C --> D{"Drained within deadline?"}
+    D -->|Yes| E["Finish/confirm in-flight durable effects"]
+    D -->|No| F["Best-effort abort/cancel; mark uncertain"]
     E --> G["Record commit/checkpoint decision"]
     F --> G
     G --> H["Close owned handles + stop executors"]
-    H --> I{"Staging đang được output commit tham chiếu?"}
-    I -->|Có| J["Giữ committed artifacts"]
-    I -->|Không, an toàn để xóa| K["Cleanup attempt-only staging"]
+    H --> I{"Staging referenced by output commit?"}
+    I -->|Yes| J["Keep committed artifacts"]
+    I -->|No, safe to delete| K["Cleanup attempt-only staging"]
     J --> L["Report + reconcile metrics"]
     K --> L
 ~~~
 
-Nếu `D` không thể trả lời do mất kết nối, không được tự chọn “chưa ghi” và gửi side effect mới. Hãy giữ trạng thái **UNKNOWN/IN_DOUBT** và dùng idempotency/reconciliation theo hợp đồng.
+If `D` cannot determine outcome due to lost connectivity, never guess "unwritten" and fire a new side effect. Keep state **`UNKNOWN/IN_DOUBT`** and reconcile/retry idempotently per contract.
 
-### 3.1. Drain và abort có trade-off
+### 3.1. Drain vs. Abort Trade-Offs
 
-- **Graceful drain:** phù hợp việc cần hoàn tất các writes đã nhận, nhưng có thể kéo dài khi sink chậm.
-- **Abort:** giải phóng nhanh, nhưng chỉ an toàn nếu có khả năng rollback hoặc replay/idempotency; request đã gửi tới provider có thể không hủy được.
-- **Hard kill:** có thể cần khi worker không phản hồi, nhưng đòi cơ chế quét orphan và fencing ở nơi lưu bên ngoài.
+- **Graceful drain:** good for completing already-accepted writes, though slow sinks can prolong shutdown.
+- **Abort:** frees resources rapidly, yet safe only when rollbacks or replay/idempotency exist; already-dispatched provider requests may not cancel.
+- **Hard kill:** necessary for hung workers, yet demands external orphan scanning and sink fencing.
 
-Một timeout cần **deadline hữu hạn**, không chỉ `awaitTermination()` không giới hạn. Deadline có thể theo request, stage hoặc toàn job; cần tính cả thời gian flush, rollback và báo cáo trạng thái.
+Timeouts need **finite deadlines**, never unbounded `awaitTermination()`. Apply deadlines per request, stage, or job, leaving room for flushes, rollbacks, and status reporting.
 
-## 4. Bảng quyền sở hữu tài nguyên và dữ liệu tạm
+## 4. Resource and Temporary Data Ownership Matrix
 
-| Tài nguyên | Ai tạo/sở hữu? | Đóng/dọn khi nào? | Rủi ro nếu làm sai |
+| Resource | Who Creates / Owns It? | When to Close / Clean Up? | Risk If Mishandled |
 | --- | --- | --- | --- |
-| `InputStream`, `Reader`, `Files.lines` stream | Stage đọc nguồn | Sau stage hoặc cancel/fail | File handle không giải phóng |
-| JDBC `Connection`, `Statement`, `ResultSet` | Transaction/stage tạo hoặc mượn | Đóng đúng scope; rollback khi chưa commit | Hết connection pool, khóa DB |
-| HTTP response body/socket | Client task | Đọc/đóng body, cancel theo API | Hết connection, leak bộ đệm |
-| Executor/thread/queue | Component tạo | Stop intake, drain/abort rồi shutdown | Zombie tasks, task mới chạy sau hủy |
-| Temporary file/dir | Một job attempt có ID rõ | Khi không được tham chiếu và đã qua safety horizon | Xóa nhầm dữ liệu worker khác |
-| Shuffle/spill files | Framework task/stage | Sau consume hoàn tất hoặc retry checkpoint an toàn | Thiếu input để replay, hoặc đầy disk |
-| Keyed/window state | Operator/key-group và checkpoint | Theo watermark/TTL + recovery protocol | Mất correction/replay state |
-| Checkpoint/savepoint | Engine/coordinator | Theo retention và restore horizon | Mất khả năng phục hồi |
-| Published report/manifest | Output commit protocol | Giữ theo version/retention | Mất kết quả đã công bố |
-| Outbox/inbox/dedup ledger | Transaction/side-effect service | Theo replay/idem horizon, không theo timeout task | Double charge/duplicate effects |
-| Cache/temp dữ liệu nhạy cảm | Stage đã được phân quyền | Hết scope + security retention | Rò rỉ PII/secrets |
+| `InputStream`, `Reader`, `Files.lines` stream | Reading stage | After stage, cancel, or failure | Leaked file descriptors |
+| JDBC `Connection`, `Statement`, `ResultSet` | Creating/borrowing transaction/stage | Close within scope; roll back if uncommitted | Exhausted pool, DB locks held |
+| HTTP response body/socket | Client task | Read/close body, cancel per API | Exhausted connections, buffer leaks |
+| Executor/thread/queue | Creating component | Stop intake, drain/abort, then shut down | Zombie tasks running post-cancel |
+| Temporary file/dir | Specifically ID'd job attempt | Unreferenced and past safety horizon | Deleting another worker's data |
+| Shuffle/spill files | Framework task/stage | After consumers finish or safe retry checkpoint | Missing replay inputs or disk full |
+| Keyed/window state | Operator/key-group + checkpoint | Per watermark/TTL + recovery protocol | Lost correction/replay state |
+| Checkpoint/savepoint | Engine/coordinator | Per retention and restore horizon | Lost recoverability |
+| Published report/manifest | Output commit protocol | Retain per version/retention | Lost published results |
+| Outbox/inbox/dedup ledger | Transaction/side-effect service | Per replay/idempotency horizon, not task timeout | Double charges / duplicate effects |
+| Sensitive temp files/caches | Permissioned stage | Scope end + security retention | PII/secret leaks |
 
-**Quy tắc sở hữu:** chỉ thành phần có quyền sở hữu một artifact mới được quyết định xóa, hoặc một garbage collector được ủy quyền qua manifest/lease hợp lệ. Không để worker xóa thư mục output chung, checkpoint chung hay cache mà worker khác còn dùng.
+**Ownership rule:** only the component owning an artifact—or a garbage collector authorized via valid manifests/leases—may delete it. Never let one worker wipe shared output directories, shared checkpoints, or shared caches still used by peers.
 
-### 4.1. Resource ownership nên có tên trong code
+### 4.1. Resource Ownership Should Be Explicit in Code
 
-Mỗi tài nguyên nên thuộc một scope rõ: **request**, **record**, **batch**, **partition task**, **worker**, **job** hoặc **cluster**. Không tự đóng một shared `DataSource` do ứng dụng cấp khi chỉ kết thúc một `Connection` của task. Ngược lại, nếu task tự tạo một `ExecutorService`, nó chịu trách nhiệm shutdown executor đó.
+Every resource belongs to a clear scope: **request**, **record**, **batch**, **partition task**, **worker**, **job**, or **cluster**. Never close a shared application `DataSource` when finishing a single task `Connection`. Conversely, if a task creates its own `ExecutorService`, that task owns shutting it down.
 
-### 4.2. Tách ephemeral data và durable recovery data
+### 4.2. Separate Ephemeral Data from Durable Recovery Data
 
-`temp` có thể là:
+`temp` can mean distinct things:
 
-- **Ephemeral scratch:** có thể bỏ khi task chết vì sẽ tái tính từ nguồn.
-- **Staging output:** chỉ bỏ sau khi xác minh chưa được manifest/version tham chiếu.
-- **Checkpoint snapshot:** dữ liệu phục hồi quan trọng, không được xóa trong cleanup task thông thường.
-- **Outbox intent:** bằng chứng một tác dụng phụ cần được gửi/đối soát, không phải rác chỉ vì worker đã hủy.
-- **Diagnostics/quarantine:** có retention và quyền truy cập riêng; không tự loại bỏ theo logic “task failed”.
+- **Ephemeral scratch:** safe to discard on task death because it recomputes from source.
+- **Staging output:** delete only after confirming no manifest/version references it.
+- **Checkpoint snapshot:** critical recovery data—never delete during ordinary task cleanup.
+- **Outbox intent:** proof of an owed side effect—not trash just because the worker cancelled.
+- **Diagnostics/quarantine:** governed by dedicated retention and ACLs—never auto-delete just because "task failed".
 
-Đặt tên và metadata khác nhau ngay từ đầu để garbage collector biết artifact nào cần giữ.
+Name and tag artifacts distinctly from creation so garbage collectors know what must survive.
 
-## 5. Java 17: try-with-resources và AutoCloseable
+## 5. Java 17: try-with-resources and AutoCloseable
 
-`try-with-resources` là cơ chế mặc định để đóng tài nguyên implement `AutoCloseable`/`Closeable`. Nó đóng tài nguyên đã mở thành công khi thoát scope do thành công hoặc exception, theo thứ tự ngược với thứ tự khai báo.
+`try-with-resources` is the standard mechanism for closing `AutoCloseable`/`Closeable` resources. It closes successfully opened resources upon leaving scope (normally or via exception) in reverse declaration order.
 
 ~~~java
 import java.io.BufferedReader;
@@ -138,15 +138,15 @@ static long countNonBlank(Path source) throws Exception {
             .filter(line -> !line.isBlank())
             .count();
     }
-    // reader được close cả khi stream operation ném lỗi.
+    // reader closes even if stream operations throw.
 }
 ~~~
 
-Đoạn trên là **phương thức minh họa**, không phải chương trình độc lập. `BufferedReader.lines()` tạo một Stream sử dụng reader; owner thực sự của handle trong ví dụ là `reader` được đóng bởi try-with-resources.
+This is an **illustrative method**, not a standalone program. `BufferedReader.lines()` returns a Stream backed by `reader`; the true handle owner here is `reader`, closed by `try-with-resources`.
 
-### 5.1. Streams giữ I/O cần được đóng
+### 5.1. I/O-Backed Streams Must Be Closed
 
-Java `Stream` từ collection thường không sở hữu I/O resource, nhưng `Files.lines` và `Files.walk` có thể mở file/directory handles:
+Collection-backed Java `Stream`s normally own no I/O handles, yet `Files.lines` and `Files.walk` hold open file/directory descriptors:
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -162,27 +162,27 @@ static long countLines(Path source) throws Exception {
 }
 ~~~
 
-Không dùng `Files.lines(path).toList()` mà quên đóng stream; với input lớn, `toList()` còn **materialize toàn bộ nội dung** gây áp lực bộ nhớ. Stream pipeline có thể **lazy**, khiến lỗi I/O xuất hiện trong terminal operation và tài nguyên cần tồn tại tới khi stream được tiêu thụ.
+Do not call `Files.lines(path).toList()` and forget to close the stream; for large inputs, `toList()` also **materializes the entire file**, spiking memory. Stream pipelines are **lazy**, so I/O errors surface during terminal operations and handles must remain open throughout consumption.
 
-### 5.2. Đóng stream không làm tác dụng phụ rollback
+### 5.2. Closing a Stream Does Not Roll Back Side Effects
 
-Một stream có:
+A stream doing:
 
 ~~~java
 events.stream().forEach(event -> remoteApi.send(event));
 ~~~
 
-không tự rollback các calls đã hoàn tất nếu `send` fail giữa chừng. `forEach` cũng không tạo checkpoint hoặc idempotency; `parallelStream()` còn khiến các side effects hoàn tất ngoài thứ tự. Dùng pure `map/filter/reduce` khi có thể; đưa external effects vào stage có commit, retry và cleanup contract riêng.
+never rolls back completed calls if `send` fails midway. `forEach` creates no checkpoints or idempotency; `parallelStream()` also completes side effects out of order. Keep `map/filter/reduce` pure wherever possible, isolating external effects inside stages with explicit commit, retry, and cleanup contracts.
 
-## 6. Không che lỗi gốc bằng lỗi cleanup
+## 6. Never Mask the Primary Error with Cleanup Errors
 
-Giả sử xử lý file lỗi, rồi `close()` cũng lỗi. Nếu viết `finally { resource.close(); }` sơ suất, exception của cleanup có thể che mất exception ban đầu. Try-with-resources bảo tồn **primary exception** và đặt exception phát sinh khi đóng vào **suppressed exceptions**.
+Suppose file processing throws an exception, and then `close()` also fails. Writing a careless `finally { resource.close(); }` lets the cleanup exception overwrite the original failure. `try-with-resources` preserves the **primary exception** and attaches close exceptions as **suppressed exceptions**.
 
 ~~~java
 try (AutoCloseable resource = openResource()) {
-    process(resource);             // Có thể ném lỗi gốc.
+    process(resource);             // May throw primary failure.
 } catch (Exception failure) {
-    logFailure(failure);           // Bao gồm suppressed failures.
+    logFailure(failure);           // Includes suppressed failures.
     for (Throwable suppressed : failure.getSuppressed()) {
         logFailure(suppressed);
     }
@@ -190,25 +190,25 @@ try (AutoCloseable resource = openResource()) {
 }
 ~~~
 
-Đây là pseudocode Java với `openResource`, `process` và `logFailure` giả định. Trên production không bỏ qua suppressed exceptions: cleanup failure có thể chỉ ra leak/rollback failure, dù lỗi gốc vẫn cần được giữ làm nguyên nhân chính.
+This is Java pseudocode with hypothetical `openResource`, `process`, and `logFailure`. In production, never ignore suppressed exceptions: cleanup failures reveal leaked handles or failed rollbacks even while keeping the original cause primary.
 
-### 6.1. Cleanup nên idempotent, best-effort nhưng có báo cáo
+### 6.1. Cleanup Should Be Idempotent, Best-Effort, and Reported
 
-- Gọi `close()` lần hai có an toàn hay không tùy API; tài nguyên custom nên định nghĩa semantics rõ.
-- `Files.deleteIfExists` tránh lỗi khi file đã biến mất, nhưng không chứng minh file là **đúng file được phép xóa**.
-- Nếu một resource không đóng được, đừng âm thầm coi toàn bộ cleanup thành công; ghi metric và thêm suppressed lỗi khi có thể.
-- Nếu lỗi rollback làm transaction còn không chắc trạng thái, đánh dấu effect/connection **IN_DOUBT**, không tự tuyên bố abort đã thành công.
-- Trong quá trình xử lý exception, tránh thực hiện thêm side effects non-idempotent như gửi email cảnh báo không có dedup.
+- Whether calling `close()` twice is safe depends on the API; custom resources should document clear semantics.
+- `Files.deleteIfExists` avoids errors when a file is gone, yet does not prove it was **the right file to delete**.
+- If closing a resource fails, never silently report full cleanup success; emit metrics and attach suppressed errors where possible.
+- If a rollback failure leaves a transaction uncertain, mark the effect/connection **`IN_DOUBT`** rather than pretending abort succeeded.
+- During exception handling, avoid firing extra non-idempotent side effects like un-deduplicated alert emails.
 
-### 6.2. Không bắt Throwable rồi tiếp tục một cách mù quáng
+### 6.2. Never Catch Throwable and Blindly Continue
 
-`OutOfMemoryError`, `ThreadDeath` và các lỗi nghiêm trọng không nên được xử lý như validation error bình thường. Một khối `catch(Throwable t)` nuốt mọi thứ và chạy tiếp có thể làm state/sink không nhất quán. Chọn phạm vi exceptions theo API, thực hiện cleanup đơn giản và để supervisor quyết định restart khi cần.
+`OutOfMemoryError`, `ThreadDeath`, and serious JVM errors must never be handled like ordinary validation errors. A `catch(Throwable t)` swallowing everything and continuing corrupts state and sinks. Catch scoped API exceptions, run simple cleanup, and let supervisors decide restarts.
 
-## 7. Cancellation token và Thread.interrupt trong Java
+## 7. Cancellation Tokens and Thread.interrupt in Java
 
-`Thread.interrupt()` thường là **yêu cầu hợp tác dừng**, không phải kill thread cưỡng bức. Một blocking operation có thể phản hồi bằng `InterruptedException`; một số I/O có cơ chế cancel riêng; một task đang chạy CPU cần tự kiểm tra cancellation flag.
+`Thread.interrupt()` is a **cooperative stop request**, not a forced thread kill. Blocking APIs may respond with `InterruptedException`; some I/O channels have separate cancellation hooks; CPU loops must poll the cancellation flag themselves.
 
-### 7.1. Loop xử lý hữu hạn và điểm kiểm tra
+### 7.1. Finite Processing Loops and Checkpoints
 
 ~~~java
 import java.util.List;
@@ -220,48 +220,48 @@ static void processAll(List<String> records)
             throw new InterruptedException(
                 "Cancelled before next record");
         }
-        // Gọi xử lý một record theo transaction contract.
+        // Process one record per transaction contract.
         processOne(record);
     }
 }
 ~~~
 
-`processOne` là phương thức ứng dụng giả định. Nếu một record vừa phát request bất đồng bộ và bị interrupt, không được suy request bên ngoài cũng đã hủy. Phải lưu intent và resolve trạng thái effect.
+`processOne` is a placeholder method. If a record just dispatched an async request right before interruption, never assume the external call cancelled. Persist intent and resolve effect status.
 
-### 7.2. Xử lý InterruptedException đúng
+### 7.2. Handling InterruptedException Properly
 
 ~~~java
 try {
-    queue.take();          // BlockingQueue có thể bị interrupt.
+    queue.take();          // BlockingQueue can be interrupted.
 } catch (InterruptedException cancelled) {
-    Thread.currentThread().interrupt(); // Khôi phục cờ interrupt.
-    // Ngừng nhận thêm; để cấp trên cleanup/rollback.
+    Thread.currentThread().interrupt(); // Restore interrupt flag.
+    // Stop taking work; let caller clean up / roll back.
     return;
 }
 ~~~
 
-Đoạn dùng `queue` giả định có trong scope. `InterruptedException` thường xóa cờ interrupt khi ném; **khôi phục** cờ nếu method không truyền exception lên caller. Không bắt rồi `continue` loop vô hạn vì có thể khiến worker không thể dừng.
+Assumes `queue` is in scope. Throwing `InterruptedException` clears the thread's interrupt flag; **restore** it whenever the method does not propagate the exception up. Never catch and `continue` an infinite loop or workers become unkillable.
 
-Nếu method cho phép `throws InterruptedException`, có thể **truyền tiếp** thay vì khôi phục cờ thủ công tại chính tầng đó.
+If a method declares `throws InterruptedException`, **propagate it directly** instead of manually restoring and swallowing at that layer.
 
-### 7.3. CompletableFuture.cancel không là rollback
+### 7.3. CompletableFuture.cancel Is Not a Rollback
 
-`CompletableFuture.cancel(true)` đánh dấu future bị hủy, nhưng không có nghĩa underlying HTTP request hoặc task đã bị interrupt/cancel vật lý theo mong muốn; hành vi phụ thuộc implementation. Với side effect, cancellation là **ngưng orchestration**, còn trạng thái của request gửi đi phải được xác minh bằng API/idempotency.
+`CompletableFuture.cancel(true)` marks the future cancelled, yet does not guarantee underlying HTTP calls or tasks physically interrupt or cancel; behavior depends on the executor/client. For side effects, cancellation **stops orchestration**, while dispatched request status must still be verified via APIs/idempotency.
 
-### 7.4. Cancellation có thể đến từ nhiều nguồn
+### 7.4. Cancellation Can Originate from Many Sources
 
-- Người dùng hủy job.
-- Coordinator ngắt vì deadline.
-- Container shutdown hoặc deployment rollout.
+- User cancels job.
+- Coordinator aborts on deadline.
+- Container shutdown or deployment rollout.
 - Kafka partition revocation/rebalance.
-- Parent task fail khiến các child tasks không còn hợp lệ.
-- Circuit breaker/throttling yêu cầu dừng tạm hoặc abort.
+- Parent task fails, invalidating child tasks.
+- Circuit breaker/throttling demands pause or abort.
 
-Tất cả nên đi qua lifecycle thống nhất, nhưng **reason codes** khác nhau để metric và chính sách retry không lẫn: `USER_CANCELLED`, `DEADLINE_EXCEEDED`, `OWNER_REVOKED`, `PROCESS_FAILED`, `RESOURCE_EXHAUSTED`.
+All should flow through a unified lifecycle while preserving distinct **reason codes** so metrics and retry policies do not blur: `USER_CANCELLED`, `DEADLINE_EXCEEDED`, `OWNER_REVOKED`, `PROCESS_FAILED`, `RESOURCE_EXHAUSTED`.
 
-## 8. Hủy executor, queue và những task còn đang chạy
+## 8. Shutting Down Executors, Queues, and In-Flight Tasks
 
-Một `ExecutorService` do component tạo phải được shutdown theo lifecycle. `shutdown()` ngừng nhận task mới nhưng cho task đã submit tiếp tục; `shutdownNow()` cố interrupt active tasks và trả danh sách tasks chưa chạy, **không đảm bảo** active tasks đã dừng hoặc external side effects đã rollback.
+An `ExecutorService` created by a component must shut down with its lifecycle. `shutdown()` stops new submissions while letting queued tasks run; `shutdownNow()` attempts to interrupt active tasks and returns unstarted ones, **never guaranteeing** active tasks halted or external side effects rolled back.
 
 ~~~java
 import java.util.concurrent.ExecutorService;
@@ -274,7 +274,7 @@ static void stopOwnedExecutor(ExecutorService executor) {
         if (!executor.awaitTermination(5, TimeUnit.SECONDS)) {
             executor.shutdownNow();
             if (!executor.awaitTermination(5, TimeUnit.SECONDS)) {
-                // Báo supervisor: tasks có thể vẫn đang chạy.
+                // Alert supervisor: tasks may still be running.
                 System.err.println("Executor did not terminate");
             }
         }
@@ -289,28 +289,28 @@ static void stopOwnedExecutor(ExecutorService executor) {
 }
 ~~~
 
-Không sử dụng `shutdownNow()` như bằng chứng “mọi thao tác đã được hủy”. Hãy đặt **request timeout**, **connection timeout**, retry budget, cancellation token, **fencing** và trạng thái pending operations để có thể reconcile.
+Never treat `shutdownNow()` as proof that "every operation cancelled". Enforce **request timeouts**, **connection timeouts**, retry budgets, cancellation tokens, **fencing**, and pending-operation tracking for reconciliation.
 
-### 8.1. Đừng làm mất work trong bounded queue
+### 8.1. Do Not Lose Work Inside Bounded Queues
 
-Nếu thread producer đã commit source offset sau khi đưa event vào queue RAM, sau đó cancel khiến worker bỏ queue, dữ liệu có thể mất. Nếu cần at-least-once, source checkpoint phải gắn với **durable downstream effect/side output**, hoặc queue phải durable và có progress protocol.
+If a producer commits a source offset right after pushing events into an in-memory queue and then cancels, draining/dropping the queue loses uncommitted records. For at-least-once, tie source checkpoints to **durable downstream effects/side outputs**, or back queues durably with progress protocols.
 
-Trong một pipeline có backpressure, khi hủy cần:
+In a backpressured pipeline, cancellation requires:
 
-1. Dừng phát demand/đọc thêm nguồn.
-2. Chọn drain hay abort cho các records đã nhận.
-3. Giải quyết trạng thái các writes đang inflight.
-4. Release permits/buffers đúng một lần.
-5. Commit source progress **chỉ tới vị trí liên tiếp an toàn** theo partition.
-6. Đảm bảo những records chưa commit có thể replay.
+1. Stop requesting/reading new source items.
+2. Choose drain vs. abort for buffered records.
+3. Settle in-flight write statuses.
+4. Release permits/buffers exactly once.
+5. Commit source progress **only up to the contiguous safe frontier** per partition.
+6. Keep uncommitted records replayable.
 
-### 8.2. Zombie worker sau cancel
+### 8.2. Zombie Workers After Cancellation
 
-Nếu một worker bị ngắt nhưng request DB cũ vẫn chạy, nó có thể ghi kết quả sau khi worker mới restore checkpoint. Với stateful distributed processing cần **owner generation/fencing token** hoặc conditional version update để tránh stale write; việc xóa object của worker cũ không ngăn request đã gửi thực thi ở server.
+An interrupted worker may still have an old DB request running, committing after a new worker already restored a checkpoint. Stateful distributed systems require **owner generations/fencing tokens** or conditional version updates to stop stale writes; dropping old objects in JVM memory cannot stop requests already executing on remote servers.
 
-## 9. Batch phân tán: attempt, retry và final manifest
+## 9. Distributed Batch: Attempts, Retries, and Final Manifests
 
-Một batch phân tán có thể chia đầu vào thành ba logical partitions. Nếu một attempt lỗi, coordinator có thể chạy lại đúng partition đó:
+A distributed batch splits inputs into three logical partitions. If an attempt fails, the coordinator can rerun just that partition:
 
 ~~~text
 run-42:
@@ -320,7 +320,7 @@ run-42:
   p2 attempt-1 -> COMMITTED
 ~~~
 
-Final output **không được** chứa nửa file của p1 attempt-1 hoặc ghép hai attempts như hai logical partitions riêng. Ví dụ manifest:
+Final output **must never** include half of p1 attempt-1 or merge two attempts as two separate logical partitions. Example manifest:
 
 ~~~json
 {
@@ -336,32 +336,32 @@ Final output **không được** chứa nửa file của p1 attempt-1 hoặc gh�
 }
 ~~~
 
-### 9.1. Commit/cleanup theo danh tính logic
+### 9.1. Commit/Cleanup by Logical Identity
 
-1. Mỗi attempt ghi vào staging namespace của riêng mình.
-2. Output được seal với checksum, row count, input snapshot ID và plan version.
-3. Coordinator chọn đúng **một winner** cho mỗi logical partition.
-4. Chỉ publish manifest nếu đủ các partitions bắt buộc và đối soát đạt.
-5. Attempts không thắng trở thành `ORPHAN_CANDIDATE`, chưa tự động được xóa ngay.
-6. GC xóa khi không còn manifest/checkpoint tham chiếu và đã qua recovery horizon.
+1. Each attempt writes to its own attempt-scoped staging namespace.
+2. Seal output with checksum, row count, input snapshot ID, and plan version.
+3. Coordinator selects **one winner** per logical partition.
+4. Publish manifest only once all required partitions finish and reconcile.
+5. Non-winning attempts become `ORPHAN_CANDIDATE`, not deleted immediately.
+6. GC deletes once unreferenced by any manifest/checkpoint and past recovery horizon.
 
-Một task báo timeout **sau khi output commit** có thể không biết kết quả đã publish. Trước khi xóa phải tra commit marker/version, không chỉ dựa vào exception.
+A task timing out **after output commit** may not realize its output published. Check commit markers/versions before deleting—never rely solely on the exception.
 
-### 9.2. Giữ source snapshot cho replay
+### 9.2. Keep Source Snapshots for Replay
 
-Nếu input file hoặc DB snapshot bị thay đổi giữa attempt-1 và attempt-2, cùng checkpoint có thể cho output khác. Cần cố định source version/checksum/ranges. Khi chia CSV, phải tránh cắt giữa record có quoted newline hoặc UTF-8 multibyte; byte boundaries ngẫu nhiên không tự là ranh giới record.
+If input files or DB snapshots mutate between attempt-1 and attempt-2, the same checkpoint can yield different outputs. Pin source versions/checksums/ranges. When splitting CSVs, never slice across quoted newlines or multibyte UTF-8 characters; arbitrary byte offsets do not automatically align with record boundaries.
 
-### 9.3. Intermediate dùng lại trong downstream retry
+### 9.3. Intermediates Reused by Downstream Retries
 
-External sort spill, shuffle runs hoặc cached joins có thể còn được downstream cần sau khi producer task xong. Nếu downstream failed và retry, xóa intermediate ngay khi producer thoát có thể làm mất khả năng replay. Cleanup phải dựa trên **dependency DAG, stage completion và recompute guarantee**, không chỉ hậu tố `.tmp`.
+External sort spills, shuffle files, or cached joins may still be needed by downstream retries after the producer exits. Deleting intermediates the instant the producer finishes breaks downstream replayability. Tie cleanup to **DAG dependencies, stage completion, and recompute guarantees**, not just `.tmp` suffixes.
 
-### 9.4. Version đã publish được giữ theo report retention
+### 9.4. Published Versions Stay Retained per Report Policy
 
-Ngay cả khi worker p1 attempt-2 đã shutdown, file p1/a2 vẫn phải tồn tại khi final manifest còn tham chiếu. Xóa output version cũ là hoạt động retention/version management riêng, không phải cleanup tức thời của một task.
+Even after worker p1 attempt-2 exits, file `p1/a2` must stay intact while the final manifest references it. Purging old report versions is a separate retention/version lifecycle, never an immediate task cleanup step.
 
-## 10. Streaming: source offsets, state và hủy hợp tác
+## 10. Streaming: Source Offsets, State, and Cooperative Cancellation
 
-Streaming pipeline có thể đọc Kafka, dedup theo eventId, cập nhật keyed/window state, ghi sink, rồi checkpoint nguồn.
+A streaming pipeline reads Kafka, deduplicates by `eventId`, updates keyed/window state, writes to a sink, and checkpoints the source:
 
 ~~~text
 Kafka input
@@ -371,17 +371,17 @@ Kafka input
   -> source offset + state checkpoint
 ~~~
 
-### 10.1. Enqueue trong RAM không phải durable progress
+### 10.1. RAM Queues Are Not Durable Progress
 
-Nếu consumer đọc offsets 100, 101, 102, đưa vào queue RAM, commit source offset 102 và bị cancel, queue mất mà records chưa sink commit có thể bị bỏ qua sau restart. Hệ cần:
+If a consumer reads offsets 100, 101, 102 into RAM, commits offset 102, and then gets cancelled, losing the queue drops uncommitted records on restart. Systems must:
 
-- Stop intake trước khi drain/abort.
-- Theo dõi những effects đã commit và những records còn pending.
-- Commit tiến độ nguồn theo **vị trí liên tiếp an toàn** của từng source partition.
-- Replay những records chưa được xác nhận bền vững.
-- Dùng idempotency chống ghi trùng nếu sink commit trước checkpoint.
+- Stop intake before draining/aborting.
+- Track committed effects vs. pending records.
+- Commit source progress only to **the contiguous safe position** per source partition.
+- Replay unconfirmed records.
+- Use idempotency to prevent duplicates when the sink committed prior to checkpointing.
 
-### 10.2. Offset hoàn tất ngoài thứ tự
+### 10.2. Out-of-Order Offset Completions
 
 ~~~text
 offset 100 -> sink COMMITTED
@@ -389,49 +389,49 @@ offset 101 -> sink PENDING
 offset 102 -> sink COMMITTED
 ~~~
 
-Không checkpoint như thể 101 cũng xong chỉ vì 102 đã hoàn tất. Với xử lý song song, cần contiguous committed frontier theo partition, không dùng max completed offset toàn task.
+Never checkpoint as though 101 finished merely because 102 did. Parallel execution requires a per-partition contiguous committed frontier, never a task-wide `maxCompletedOffset`.
 
-### 10.3. Keyed state thuộc logical task, không thuộc JVM suốt đời
+### 10.3. Keyed State Belongs to the Logical Task, Not One JVM's Lifetime
 
-Keyed/window state, dedup state và timers cần sống qua rebalance/restoration theo checkpoint policy. Worker bị hủy không có quyền xóa shared checkpoint/changelog hoặc state sẽ được worker khác restore. TTL phải dựa trên event-time watermark, grace và replay/correction horizon theo business contract.
+Keyed/window state, dedup state, and timers must survive rebalances and restores per checkpoint policy. A cancelled worker has no authority to delete shared checkpoints/changelogs or state needed by the next owner. TTLs must follow event-time watermarks, grace periods, and business replay/correction horizons.
 
-### 10.4. Late event và side output
+### 10.4. Late Events and Side Outputs
 
-Khi window đóng theo watermark, aggregate state có thể được giải phóng theo policy; nhưng audit, too-late side output hoặc correction ledger có thể cần giữ lâu hơn. Nếu xóa dedup ledger trước replay horizon, bản ghi trễ được phát lại có thể tạo side effect trùng.
+When windows close on watermark, aggregate state can be reclaimed per policy, while audits, too-late side outputs, or correction ledgers may need longer retention. Purging dedup ledgers before the replay horizon allows late replays to duplicate side effects.
 
-### 10.5. Kafka pause và backlog
+### 10.5. Kafka Pauses and Backlogs
 
-Consumer pause/revoke không làm producer dừng ghi vào broker. Cần theo dõi consumer lag và retention headroom; khi rebalance, worker cũ ngừng commit partition đã bị thu hồi, đóng handles thuộc scope và để new owner restore state. Async callbacks của old owner cần fencing/conditional version guard.
+Pausing/revoking consumers does not stop producers from writing to brokers. Monitor consumer lag and retention headroom; on rebalance, old owners stop committing revoked partitions, close scoped handles, and let new owners restore state. Async callbacks from old owners require fencing/conditional version guards.
 
-## 11. Shuffle, sort spill và caches trong hệ phân tán
+## 11. Shuffle, Sort Spills, and Caches in Distributed Execution
 
-Các bước grouping, join, sorting và partitioning có thể ghi intermediate data ra đĩa hoặc object store.
+Grouping, joining, sorting, and repartitioning can spill intermediate data to disk or object storage:
 
-| Artifact | Khi tạo | Điều kiện cleanup |
+| Artifact | When Created | Cleanup Condition |
 | --- | --- | --- |
-| Shuffle output | Sau map/repartition | Consumer đã hoàn tất hoặc có đường recompute bảo đảm |
-| External sort spill | Khi RAM không đủ | Merge/commit hoàn tất, không còn retry reference |
-| Broadcast dimension | Cache reference snapshot tại workers | Không còn task tham chiếu và hết retention của snapshot |
-| Keyed-state checkpoint | Engine snapshot | Theo chính sách restore/savepoint |
-| Network buffers | Inflight exchange | Transport đã dừng/đóng hợp lệ |
-| Partition mapping manifest | Khi chia key/range | Không còn attempt/checkpoint cần plan này |
-| Quarantine/late data | Khi lỗi dữ liệu hoặc quá cutoff | Theo audit và repair SLA |
+| Shuffle output | After map/repartition | Consumers finished or guaranteed recompute exists |
+| External sort spill | When RAM is insufficient | Merge/commit complete, no remaining retry references |
+| Broadcast dimension | Worker-cached reference snapshot | No tasks reference it and snapshot retention expired |
+| Keyed-state checkpoint | Engine snapshot | Per restore/savepoint retention policy |
+| Network buffers | In-flight exchange | Transport cleanly stopped/closed |
+| Partition mapping manifest | Key/range splits | No active attempts/checkpoints need that plan |
+| Quarantine/late data | Data errors or past cutoff | Per audit and repair SLAs |
 
-### 11.1. Producer kết thúc chưa chắc shuffle được phép xóa
+### 11.1. Producer Completion Does Not Authorize Deleting Shuffle Files
 
-Downstream task có thể thất bại sau khi chỉ đọc nửa shuffle output, rồi retry. Nếu producer xóa intermediate ngay khi bản thân đã thành công, downstream không còn dữ liệu cần dùng. Hệ có thể giữ shuffle tới khi whole-stage completion hoặc recompute upstream; phải có hợp đồng rõ.
+A downstream task can crash halfway through reading shuffle outputs and retry. If the producer deletes intermediates immediately upon its own success, downstream loses its input. Retain shuffle data until stage completion or upstream recompute guarantees apply under an explicit contract.
 
-### 11.2. State skew và disk pressure
+### 11.2. State Skew and Disk Pressure
 
-Một hot key hoặc join có fanout lớn có thể tạo rất nhiều spill files. Không dùng cleanup ngẫu nhiên đối với files đang được stage sử dụng chỉ để giải phóng disk; cần quota, backpressure, partitioning/salting phù hợp, kiểm soát fanout và metric.
+A hot key or high-fanout join can explode spill files. Never delete active files arbitrarily mid-stage just to free disk; apply quotas, backpressure, proper partitioning/salting, fanout limits, and metrics.
 
-### 11.3. Khi worker chết trên một node
+### 11.3. When a Worker Dies on a Node
 
-Local scratch của worker cũ có thể mất hoặc bị orphan trên node đó; shared storage còn có thể được new owner dùng. Coordinator cần quyết định **reuse, recompute hoặc GC** theo references/leases. Không xóa shared artifact chỉ vì hostname của owner cũ không còn hoạt động.
+Old worker local scratch may disappear or linger orphaned on that node, while shared storage remains usable by a new owner. The coordinator decides **reuse, recompute, or GC** based on references/leases. Never delete shared artifacts merely because the old owner hostname went down.
 
-## 12. JDBC: rollback và trả tài nguyên về pool
+## 12. JDBC: Rollbacks and Returning Connections to the Pool
 
-Một batch có thể mở transaction, ghi nhiều rows rồi fail ở giữa. Cleanup phải xử lý **transaction** và **handles** riêng. Gọi `Connection.close()` là cần thiết, nhưng không thay thế quyết định commit/rollback có chủ đích.
+A batch can open a transaction, insert several rows, and fail mid-way. Cleanup must handle **transactions** and **handles** distinctly. Calling `Connection.close()` is required, yet never substitutes for explicit commit/rollback decisions.
 
 ~~~java
 import java.sql.Connection;
@@ -440,7 +440,7 @@ import java.sql.SQLException;
 import java.util.List;
 import javax.sql.DataSource;
 
-// Minh họa: nguồn đã validate trước khi vào stage.
+// Illustrative: source already validated before this stage.
 record Payment(String id, String account, long cents) {}
 
 static void persist(
@@ -473,13 +473,13 @@ static void persist(
 }
 ~~~
 
-Đây là đoạn minh họa transaction boundary, không phải một chương trình độc lập. Bảng ledger phải có schema và unique constraints, input cần validation và xử lý duplicate đúng nghiệp vụ. Không tự suy rằng code này đạt exactly-once khi replay.
+This illustrates transaction boundaries rather than a standalone program. The ledger table needs proper schema and unique constraints, and inputs require validation and duplicate handling. Never assume this code alone achieves exactly-once across replays.
 
-### 12.1. Commit mơ hồ
+### 12.1. Ambiguous Commits
 
-Nếu `connection.commit()` báo timeout do mất phản hồi, DB **có thể đã commit** ở server. Thử `rollback()` không chứng minh commit trước đó được đảo ngược. Hãy tra cứu theo event/effect ID hoặc transaction marker; giữ trạng thái `IN_DOUBT` nếu chưa xác minh. Không tự gửi side effect mới với ID mới để “retry cho chắc”.
+If `connection.commit()` times out due to lost response, the DB **may already have committed** server-side. Calling `rollback()` does not prove the prior commit reverted. Query by event/effect ID or transaction marker; keep status `IN_DOUBT` until verified. Never mint a fresh ID to "retry safely".
 
-### 12.2. Rollback DB không thu hồi tác dụng phụ ngoài transaction
+### 12.2. DB Rollback Does Not Undo External Side Effects
 
 ~~~text
 BEGIN DB TRANSACTION
@@ -488,44 +488,44 @@ BEGIN DB TRANSACTION
   -> DB ROLLBACK
 ~~~
 
-Email vẫn có thể đã gửi dù DB rollback. Với external effects, dùng transactional outbox, idempotent endpoint hoặc reconciliation theo hợp đồng. Không gọi non-transactional API trong DB transaction rồi kỳ vọng rollback xóa được tác động bên ngoài.
+The email already went out despite DB rollback. For external effects, use transactional outboxes, idempotent endpoints, or contracted reconciliation. Never call non-transactional external APIs inside a DB transaction expecting rollback to revert them.
 
-### 12.3. Connection, Statement, ResultSet và timeout
+### 12.3. Connections, Statements, ResultSets, and Timeouts
 
-- Đóng từng handle đúng scope; trả connection về pool, không đóng toàn bộ shared DataSource khi chỉ hủy một task.
-- Không giữ transaction mở trong suốt backoff/sleep dài; nó giữ lock và ảnh hưởng worker khác.
-- Một số driver cho phép `Statement.cancel()` hoặc query timeout, nhưng khả năng hủy I/O phụ thuộc driver/server; xác minh transaction outcome.
-- Connection đã hỏng không được tự coi là sẵn sàng cho request mới; connection pool cần xử lý according to contract.
-- Dù source checkpoint chưa commit, external DB transaction có thể đã commit; dùng idempotency để retry an toàn.
+- Close every handle in its proper scope; return connections to the pool rather than closing the shared `DataSource` on single-task cancellation.
+- Never hold transactions open across long backoffs/sleeps; locks stall other workers.
+- Some drivers support `Statement.cancel()` or query timeouts, yet real I/O cancellation depends on driver/server behavior; verify transaction outcomes.
+- Damaged connections must not re-enter pools as healthy; pools should validate/evict per contract.
+- Even when source checkpoints have not committed, external DB transactions may have; rely on idempotency for safe retries.
 
-## 13. Tệp tạm: staging trước, publish sau
+## 13. Temporary Files: Stage First, Publish Later
 
-Một output batch nên phân biệt:
+Batch outputs should distinguish:
 
-1. **Staging file** của một attempt chưa được người dùng xem.
-2. **Immutable attempt output** sau khi ghi/kiểm tra đầy đủ.
-3. **Final manifest** xác nhận những attempt nào được chọn cho mỗi logical partition.
-4. **Current pointer/version** mà consumer sử dụng.
+1. **Staging file** scoped to one attempt, invisible to readers.
+2. **Immutable attempt output** once written and verified.
+3. **Final manifest** identifying which attempt won for each logical partition.
+4. **Current pointer/version** read by consumers.
 
 ~~~mermaid
 flowchart TD
     A["Input snapshot + task attempt"] --> B["Write attempt-scoped staging"]
     B --> C{"All rows written and validated?"}
-    C -->|Không| D["Close + mark aborted"]
-    C -->|Có| E["Seal immutable attempt output"]
+    C -->|No| D["Close + mark aborted"]
+    C -->|Yes| E["Seal immutable attempt output"]
     E --> F{"Commit manifest selected this attempt?"}
-    F -->|Có| G["Publish versioned manifest"]
-    F -->|Không| H["Orphan candidate"]
+    F -->|Yes| G["Publish versioned manifest"]
+    F -->|No| H["Orphan candidate"]
     D --> I["Safe cleanup only owned artifacts"]
     H --> I
     G --> J["Keep published outputs"]
 ~~~
 
-Đóng writer chỉ hoàn tất việc ghi theo API, **không tự chứng minh output đã được publish**. Atomic rename cũng không đương nhiên đảm bảo durability sau mất điện; có thể phải fsync file/thư mục hoặc dùng commit protocol của object store.
+Closing a writer completes only the API write—it **does not prove outputs are published**. Atomic renames alone also do not guarantee power-loss durability; fsyncing files/directories or object-store commit protocols may be required.
 
-### 13.1. Java 17: staging và cleanup khi lỗi
+### 13.1. Java 17: Staging and Cleanup on Failure
 
-Ví dụ chạy độc lập, ghi CSV-like lines vào một attempt-specific target trong thư mục do chương trình quản lý. Nếu filesystem không hỗ trợ atomic move thì fail thay vì tự coi non-atomic fallback là an toàn.
+Standalone example writing CSV-like lines to an attempt-specific path inside a program-managed directory. If the filesystem lacks atomic moves, it fails rather than pretending a non-atomic fallback is safe.
 
 ~~~java
 import java.io.BufferedWriter;
@@ -577,7 +577,7 @@ public class TempReportExample {
                 temp, attemptTarget,
                 StandardCopyOption.ATOMIC_MOVE);
 
-            // Chưa publish manifest/current pointer.
+            // Manifest/current pointer not yet published.
             return attemptTarget;
 
         } catch (Exception failure) {
@@ -605,7 +605,7 @@ public class TempReportExample {
                         "e1,10.00", "e2,5.00"));
             System.out.println(Files.readString(staged));
         } finally {
-            // Chỉ dọn artifacts do demo tạo, chưa publish.
+            // Clean only unpublished demo-owned artifacts.
             Files.deleteIfExists(target);
             Files.deleteIfExists(directory);
         }
@@ -613,36 +613,36 @@ public class TempReportExample {
 }
 ~~~
 
-### 13.2. Giới hạn của ví dụ
+### 13.2. Limitations of the Example
 
-- `attemptTarget` phải độc quyền với attempt; không cho nhiều workers ghi cùng target.
-- `Files.exists` trước `Files.move` **không phải atomic uniqueness guard**. Với `ATOMIC_MOVE`, hành vi khi target đã tồn tại phụ thuộc implementation; production cần namespace/ownership độc lập hoặc conditional commit đúng nghĩa.
-- Nếu atomic move không được hỗ trợ, mã ném lỗi và xóa temp; không hứa có atomic publication trên mọi file system/object store.
-- Mã không thực hiện fsync, không chứng minh durability khi mất điện; output chỉ được publish ở bước manifest riêng.
-- Trong `main`, output được xóa vì chương trình sở hữu toàn bộ thư mục demo và chưa publish. Worker production **không** được xóa artifact đã được manifest đang hiệu lực tham chiếu.
-- Khi JVM bị kill, catch/finally có thể không chạy và staging có thể thành orphan, đòi cleanup bên ngoài.
-- Đây chỉ là các lines minh họa, không phải một CSV encoder tổng quát có xử lý quote/embedded newline.
+- `attemptTarget` must be exclusive to the attempt; never let multiple workers write to the same target.
+- `Files.exists` before `Files.move` **is not an atomic uniqueness guard**. With `ATOMIC_MOVE`, overwrite behavior if the target exists varies by OS/implementation; production needs exclusive namespaces/ownership or real conditional commits.
+- When atomic move is unsupported, the code throws and deletes `temp` rather than promising atomic publication across arbitrary filesystems/object stores.
+- No `fsync`, so power-loss durability is unproven; outputs publish only in a separate manifest step.
+- In `main`, the output gets deleted because the demo owns the whole temp directory and never published. Production workers **must never** delete artifacts referenced by an active manifest.
+- On JVM hard kills, `catch`/`finally` may not execute and staging becomes orphaned, requiring external cleanup.
+- Lines are plain sample rows, not a general CSV encoder handling quotes/embedded newlines.
 
-### 13.3. Tác dụng phụ đã commit không phải “dữ liệu tạm”
+### 13.3. Committed Side Effects Are Not "Temporary Data"
 
-Nếu source checkpoint chưa commit nhưng output report đã publish, replay cần được bảo vệ bằng idempotent output/versioning. Không xóa kết quả đã commit để “dọn rác” rồi kỳ vọng mọi lần retry luôn tạo lại được chính xác dữ liệu cũ.
+If the source checkpoint did not commit yet the output report published, guard replays with idempotent outputs/versioning. Never delete committed outputs as "cleanup" assuming retries will always rebuild identical data.
 
-## 14. Kiểm tra an toàn trước khi xóa temp data
+## 14. Safety Checks Before Deleting Temporary Data
 
-Một cleanup job chỉ được xóa artifact khi đã có đủ bằng chứng:
+A cleanup job may delete an artifact only with sufficient evidence:
 
-- Artifact thuộc đúng **run/attempt/owner generation** hoặc nằm trong phạm vi GC được ủy quyền.
-- Không có manifest/checkpoint/state snapshot còn hiệu lực nào tham chiếu artifact.
-- Không có lease hợp lệ đang ghi/đọc; writer cũ đã bị fencing nếu cần.
-- Đã qua grace/retention dành cho recovery, audit và debugging.
-- Đường dẫn được validate trong root được phép; không đi qua symlink hoặc path traversal ngoài dự kiến.
-- Hành động xóa có reason, version, kết quả và retry metric.
-- Nếu xóa không thành công, có backoff và `CLEANUP_PENDING` thay vì báo thành công giả.
-- Việc phân loại orphan không chỉ dựa trên một lần listing thư mục trong lúc writers khác đang chạy.
+- The artifact belongs to the exact **run/attempt/owner generation** or authorized GC scope.
+- No active manifest, checkpoint, or state snapshot references it.
+- No active lease is reading/writing it; stale writers were fenced if necessary.
+- Grace/retention periods for recovery, audits, and debugging have elapsed.
+- Paths validate strictly inside approved roots, avoiding symlinks or unexpected path traversals.
+- Deletions log reasons, versions, outcomes, and retry metrics.
+- Deletion failures back off and enter `CLEANUP_PENDING` rather than falsely succeeding.
+- Orphan detection does not rely on a single directory listing while concurrent writers operate.
 
-### 14.1. Không xóa shared root trong finally
+### 14.1. Never Delete Shared Roots in Finally
 
-Sai về sở hữu:
+Broken ownership example:
 
 ~~~java
 finally {
@@ -650,62 +650,62 @@ finally {
 }
 ~~~
 
-Đây là đoạn mã giả định, không phải hàm nên viết. Một worker lỗi có thể xóa output đã publish hoặc temp của worker khác. Tạo **attempt-scoped staging path**; chỉ xóa artifact xác nhận chưa được tham chiếu. Dọn shared root bằng garbage collector có metadata/retention rõ.
+This is hypothetical broken code—never write it. A failing worker would wipe published outputs or peers' temporary files. Use **attempt-scoped staging paths**, delete only confirmed unreferenced artifacts, and clean shared roots via metadata-backed garbage collectors.
 
-### 14.2. Đường dẫn đến từ event không đủ đáng tin
+### 14.2. Event-Derived Paths Are Untrustworthy
 
-Không cho `tenantId` hoặc đường dẫn do event cung cấp trực tiếp quyết định root cần xóa. `Path.normalize()` chỉ chuẩn hóa cú pháp, không tự chống symlink race. Với local filesystem, dùng root được cấu hình tin cậy, validation/real path phù hợp, không follow symbolic links ngoài ý muốn, phân quyền tối thiểu và kiểm tra trước khi xóa.
+Never let `tenantId` or event-supplied strings directly choose paths to delete. `Path.normalize()` only tidies syntax without stopping symlink races. On local filesystems, resolve against trusted configured roots, validate real paths, avoid following unintended symlinks, enforce least privilege, and verify before deleting.
 
-### 14.3. Xóa file không đồng nghĩa xóa khỏi mọi bản sao
+### 14.3. Deleting a File Does Not Purge Every Copy
 
-File tạm nhạy cảm có thể tồn tại trong OS cache, snapshot, backup hoặc object-store versions. Phải tuân thủ retention, encryption, ACL và data deletion policy của hạ tầng. Không lưu token/secrets, PII thô trong tên file, metric labels hay error logs.
+Sensitive temp files can linger in OS caches, snapshots, backups, or object-store versions. Follow infrastructure retention, encryption, ACL, and deletion policies. Never embed tokens/secrets or raw PII in filenames, metric labels, or error logs.
 
-### 14.4. Xóa idempotent và tiếp tục được sau crash
+### 14.4. Idempotent Deletion Resumable Across Crashes
 
-`Files.deleteIfExists` giúp retry khi file đã biến mất nhưng không chứng minh đang xóa đúng file. Với nhiều objects, lưu cleanup journal chứa `artifactId`, `ownerGeneration`, `retentionDeadline`, `deletionAttempts`, `result` để tiếp tục từ lần lỗi, đồng thời ghi metric orphan age/bytes.
+`Files.deleteIfExists` makes retrying already-deleted files safe without verifying ownership. Across many objects, maintain a cleanup journal with `artifactId`, `ownerGeneration`, `retentionDeadline`, `deletionAttempts`, and `result` to resume after failures while tracking orphan age/bytes metrics.
 
-## 15. Rebalance, stale worker và fencing
+## 15. Rebalances, Stale Workers, and Fencing
 
-Một race trong xử lý phân tán:
+A distributed race:
 
 ~~~text
-t0  Worker-A sở hữu partition P, state revision=7
-t1  Lease A hết hạn, coordinator chuyển P sang B
-t2  B restore checkpoint và ghi revision=8
-t3  A hồi phục sau pause dài, thử ghi revision=7
+t0  Worker-A owns partition P, state revision=7
+t1  A's lease expires; coordinator reassigns P to B
+t2  B restores checkpoint and writes revision=8
+t3  A wakes from long pause, tries writing revision=7
 ~~~
 
-Một request của A có thể còn thực thi ở external server dù A đã bị hủy. Nếu sink ghi vô điều kiện, revision 7 có thể ghi đè revision 8.
+A's request may still execute on an external server despite A being cancelled. If the sink accepts unconditional writes, stale revision 7 overwrites revision 8.
 
-### 15.1. Các biện pháp bảo vệ không thay thế nhau
+### 15.1. Safeguards Do Not Replace Each Other
 
-| Biện pháp | Bảo vệ | Không tự bảo vệ |
+| Safeguard | Protects Against | Does Not Automatically Protect |
 | --- | --- | --- |
-| Cancellation token | Worker hợp tác dừng | Request đã tới server |
-| Executor shutdown | Ngừng nhận task và thử ngắt active tasks | Remote commit/IO không phản hồi |
-| Lease/generation | Xác định owner hiện hành | Sink không kiểm owner generation |
-| Fencing token | Sink chặn stale owner | Bug logic của owner mới |
-| Revision guard | Không ghi đè state mới bằng revision cũ | Duplicate effect khác revision |
-| Idempotency ledger | Không lặp cùng logical side effect | Tính đúng business policy |
-| Checkpoint | Restore state và source progress | External effect không tham gia protocol |
+| Cancellation token | Cooperative worker shutdown | Requests already on server |
+| Executor shutdown | New submissions and interrupts active tasks | Unresponsive remote commits/I/O |
+| Lease/generation | Identifies current owner | Sinks that don't check owner generation |
+| Fencing token | Sink rejects stale owners | Logic bugs inside new owner |
+| Revision guard | Stale revision overwriting newer state | Duplicate effects on same revision |
+| Idempotency ledger | Repeating same logical side effect | Business policy correctness |
+| Checkpoint | Restores state and source progress | External effects outside protocol |
 
-Fencing/version guard cần được **kiểm tra nguyên tử tại sink**, không chỉ ở RAM của worker.
+Fencing/version guards must be **checked atomically at the sink**, not merely in worker RAM.
 
-### 15.2. Handoff tham khảo
+### 15.2. Reference Handoff
 
-1. Đánh dấu old owner `REVOKED`, ngừng nhận input mới.
-2. Xác định safe source frontier và in-flight effect statuses.
-3. Coordinator tăng generation, sink từ chối stale writes.
-4. Snapshot/restore state, timers và dedup metadata theo framework.
-5. New owner resume từ source checkpoint; idempotency ngăn replay double apply.
-6. Old owner đóng handles và dọn local scratch **chỉ khi disposable**.
-7. Reconcile output versions, counts, offsets và cleanup artifacts.
+1. Mark old owner `REVOKED`; stop intake.
+2. Determine safe source frontier and in-flight effect statuses.
+3. Coordinator bumps generation; sink rejects stale writes.
+4. Snapshot/restore state, timers, and dedup metadata per framework.
+5. New owner resumes from source checkpoint; idempotency prevents replay double-applies.
+6. Old owner closes handles and cleans local scratch **only when disposable**.
+7. Reconcile output versions, counts, offsets, and artifact cleanup.
 
-Hard kill old owner không thay thế fencing. Một request đã gửi trước khi kill vẫn có thể hoàn tất ở bên ngoài sau khi new owner tiếp tục.
+Hard-killing the old owner does not replace fencing. Requests sent prior to the kill can still land externally after the new owner takes over.
 
-## 16. Timeout, retry và external effect chưa rõ trạng thái
+## 16. Timeouts, Retries, and Uncertain External Effects
 
-Timeout có thể xảy ra **sau khi** database/payment API đã commit. Kết luận “timeout nghĩa là chưa ghi” là sai; xóa operation intent rồi retry với ID mới có thể gây double effect.
+Timeouts can hit **after** a database or payment API committed. Assuming "timeout means unwritten" is wrong; wiping operation intent and retrying with a new ID causes double effects.
 
 ~~~text
 Worker                             Provider
@@ -716,29 +716,29 @@ Worker                             Provider
   | STATUS = IN_DOUBT
 ~~~
 
-### 16.1. Quy trình sau timeout
+### 16.1. Post-Timeout Procedure
 
-1. Duy trì effect ID, source reference và request fingerprint ổn định.
-2. Khi timeout, truy vấn trạng thái theo effect ID hoặc transaction reference nếu provider hỗ trợ.
-3. Nếu committed và payload khớp, ghi `CONFIRMED`.
-4. Nếu chưa committed và API đảm bảo retry idempotent, dùng **cùng ID** và backoff/jitter.
-5. Nếu chưa thể xác minh, giữ `IN_DOUBT` cùng owner/SLA để reconciliation.
-6. Không checkpoint source như thể business effect bắt buộc đã hoàn thành.
-7. Chỉ cleanup intent/outbox/ledger khi qua replay/retention/audit policy.
+1. Keep effect ID, source reference, and request fingerprint stable.
+2. On timeout, query status by effect ID or transaction reference if supported.
+3. If committed with matching payload, mark `CONFIRMED`.
+4. If uncommitted and the API guarantees idempotent retries, retry with **the exact same ID** and backoff/jitter.
+5. If unverifiable, hold `IN_DOUBT` with owner/SLA for reconciliation.
+6. Never checkpoint the source as if mandatory business effects finished.
+7. Clean intents/outboxes/ledgers only after replay/retention/audit policies expire.
 
-### 16.2. Email/SMS không tự rollback
+### 16.2. Emails/SMS Do Not Auto-Roll Back
 
-Sau khi gửi email thành công nhưng ACK mất, cancel không thu hồi email. Nếu provider không hỗ trợ idempotency/status query, phải công bố trade-off: có thể trùng hoặc có thể mất; hoặc chọn provider/giao thức phù hợp. Không hứa exactly-once notification chỉ vì task đã checkpoint hoặc chạy finally.
+After sending an email whose ACK got lost, cancelling never unsends it. Without provider idempotency/status APIs, disclose the trade-off (possible duplicate vs. possible drop) or adopt a suitable protocol/provider. Never promise exactly-once notifications just because tasks checkpoint or run `finally`.
 
-### 16.3. Tránh retry storm
+### 16.3. Avoid Retry Storms
 
-Hàng nghìn tasks cùng timeout rồi retry tức thì có thể khiến sink quá tải hơn. Cần bounded retry queue, retry budget, exponential backoff với jitter và phân biệt lỗi transient với poisoned record. Cleanup nên tiếp tục được sau lỗi, nhưng không tạo thêm một vòng overload.
+Thousands of tasks timing out and retrying instantly push sinks deeper into overload. Use bounded retry queues, retry budgets, exponential backoff with jitter, and separate transient errors from poison records. Cleanup should survive failures without triggering another overload wave.
 
-## 17. Garbage collector cho orphan artifacts sau crash
+## 17. Garbage Collectors for Orphan Artifacts After Crashes
 
-Khi process bị kill hoặc mất điện, Java `finally` có thể không chạy. Một orphan garbage collector độc lập cần phân biệt artifacts đã publish với staging còn sót.
+When processes are killed or power fails, Java `finally` never runs. An independent orphan garbage collector must distinguish published artifacts from leftover staging.
 
-### 17.1. Vòng đời artifact
+### 17.1. Artifact Lifecycle
 
 ~~~text
 WRITING -> SEALED -> COMMITTED -> RETAINED
@@ -749,9 +749,9 @@ ABORTED   ORPHAN_CANDIDATE
    CLEANUP_PENDING -> DELETED
 ~~~
 
-`ORPHAN_CANDIDATE` chỉ là ứng viên, không tự là bằng chứng được xóa. Artifact có thể vẫn thuộc job pause hợp lệ, checkpoint cũ được giữ để rollback hoặc output đang chờ manifest publish.
+`ORPHAN_CANDIDATE` is only a candidate, not proof of deletability. The artifact might belong to a validly paused job, an older rollback checkpoint, or an output awaiting manifest publication.
 
-### 17.2. Metadata minh họa
+### 17.2. Illustrative Metadata
 
 ~~~json
 {
@@ -767,9 +767,9 @@ ABORTED   ORPHAN_CANDIDATE
 }
 ~~~
 
-Field `referencedByActiveManifest=false` trong một object không có giao thức đồng bộ có thể stale. GC phải dùng nguồn metadata/manifest đáng tin và conditional delete/version guard nếu storage hỗ trợ.
+A bare `referencedByActiveManifest=false` field without synchronization can be stale. The GC must check authoritative metadata/manifests and use conditional/version-guarded deletes where storage supports them.
 
-### 17.3. Thuật toán GC theo bằng chứng
+### 17.3. Evidence-Based GC Algorithm
 
 ~~~text
 for each cleanup_candidate:
@@ -782,77 +782,77 @@ for each cleanup_candidate:
     record success or retryable failure
 ~~~
 
-Không dựa duy nhất vào một lần list object store trong môi trường có concurrent writers. Nếu xóa lỗi, lưu `CLEANUP_PENDING`, backlog và số lần thử để tiếp tục an toàn.
+Never rely solely on a single object-store listing amid concurrent writers. On deletion failures, persist `CLEANUP_PENDING`, backlog age, and attempt count to retry safely.
 
-### 17.4. Không để GC xóa dữ liệu phục vụ rollback
+### 17.4. Never Let GC Delete Rollback Data
 
-Report version 2 đang hiện hành có thể cần version 1 để rollback; checkpoint cũ có thể vẫn được supervisor chọn khi triển khai lỗi. Retention phải nêu số versions, thời hạn và luật dọn. Không áp dụng một quy tắc tuổi file duy nhất cho staging, checkpoint, ledger và published reports.
+Active report v2 may need v1 for rollbacks; older checkpoints may be picked by supervisors after bad deployments. Retention rules must specify kept version counts, horizons, and deletion rules. Never apply one uniform file-age rule across staging, checkpoints, ledgers, and published reports.
 
-### 17.5. GC không được tự “sửa” business effect
+### 17.5. GC Must Never "Fix" Business Effects
 
-GC không tự ý xóa payment ledger, bỏ quarantine backlog, xác nhận source offset hay hoàn tiền chỉ để job sạch. Những hành động này thuộc workflow nghiệp vụ/reconciliation có kiểm toán và phân quyền.
+GC never deletes payment ledgers, drops quarantine backlogs, acks source offsets, or refunds transactions just to tidy up. Those belong to audited, authorized business/reconciliation workflows.
 
-## 18. Cleanup và bảo vệ dữ liệu nhạy cảm
+## 18. Cleanup and Sensitive Data Protection
 
-Một staging file có thể chứa raw payment event, ID người dùng, mã truy cập hoặc dữ liệu cá nhân. Việc dọn phải phù hợp chính sách bảo mật:
+Staging files may hold raw payment events, user IDs, tokens, or PII. Cleanup must obey security policies:
 
-- Giới hạn quyền truy cập filesystem/object store theo attempt và GC.
-- Mã hóa các spill/shuffle/temp objects khi môi trường yêu cầu.
-- Không đưa secrets hoặc PII vào tên file, metric labels và error logs.
-- Đặt retention đủ ngắn nhưng không phá recovery/audit horizon.
-- Định nghĩa quyền truy cập và vòng đời cho quarantine/diagnostic snapshots.
-- Xem xét backup, cache, object versions và snapshots; xóa một local file không đương nhiên xóa mọi bản sao.
-- Dùng deletion lifecycle có bằng chứng nếu có yêu cầu tuân thủ, không tự xác nhận “đã xóa an toàn” chỉ từ `deleteIfExists`.
+- Restrict filesystem/object-store ACLs by attempt and GC identity.
+- Encrypt spill/shuffle/temp objects where required.
+- Omit secrets and PII from filenames, metric labels, and error logs.
+- Keep retention short enough without breaking recovery/audit horizons.
+- Define ACLs and lifecycles for quarantine/diagnostic snapshots.
+- Account for backups, caches, object versions, and snapshots; local unlink does not erase all copies.
+- Follow verifiable deletion lifecycles for compliance rather than assuming `deleteIfExists` suffices.
 
-### 18.1. Giữ diagnostics tối thiểu
+### 18.1. Retain Minimal Diagnostics
 
-Nếu cleanup xóa toàn bộ stack trace, effect ID, checksums, checkpoint references và metadata, sẽ không thể truy nguyên sự cố. Nên lưu **diagnostic metadata tối thiểu, có phân quyền và retention**; không giữ raw sensitive payload khi không cần thiết.
+If cleanup wipes every stack trace, effect ID, checksum, checkpoint reference, and metadata, incidents become untraceable. Retain **minimal, permissioned, retention-bound diagnostic metadata** without keeping raw sensitive payloads unnecessarily.
 
-### 18.2. Kết hợp privacy và correctness
+### 18.2. Balance Privacy and Correctness
 
-Nếu nguồn sắp hết retention, chưa có output bền vững và dữ liệu replay tạm bị xóa, hệ có thể mất dữ liệu. Cần cân bằng source retention, encryption, access control và recovery horizon; không chỉ tối ưu storage hoặc xóa nhanh.
+If source retention nears expiry, durable outputs do not exist yet, and temporary replay data gets purged, data is lost. Balance source retention, encryption, access control, and recovery horizons instead of blindly optimizing storage or deleting early.
 
-## 19. Quan sát cleanup và đối soát tính đúng
+## 19. Observing Cleanup and Reconciling Correctness
 
-Một lệnh gọi `close()` hoặc `deleteIfExists()` không đủ để kết luận cleanup thành công. Cần đo **trạng thái cuối** và quan sát những tác động còn tồn tại.
+Calling `close()` or `deleteIfExists()` does not prove cleanup succeeded. Measure **ending state** and remaining obligations.
 
-| Metric | Ý nghĩa | Tín hiệu nguy cơ |
+| Metric | Meaning | Risk Signal |
 | --- | --- | --- |
-| `active_file_handles` | Số handles đang mở | Tăng qua nhiều lần retry/cancel |
-| `jdbc_connections_in_use` | Connections đang mượn | Pool không hồi phục sau lỗi |
-| `active_worker_threads` | Threads/async tasks còn chạy | Zombie tasks sau shutdown |
-| `pending_inflight_writes` | Side effects đang xử lý | Commit không chắc sau cancel |
-| `executor_queue_depth` | Công việc chờ trong RAM | Queue không drain sau cancel |
-| `temp_files_count` và `temp_bytes` | Số lượng/kích thước scratch | Storage tăng sau nhiều runs |
-| `orphan_candidates_count` | Artifacts có thể GC | Backlog tăng theo ngày |
-| `cleanup_pending_count` | Xóa thất bại chờ retry | Permission, I/O, references sai |
-| `cleanup_duration_p95/p99` | Thời gian cleanup | Graceful shutdown vượt deadline |
-| `cleanup_failures_total` | Lỗi đóng/xóa/rollback | Lỗi bị nuốt hoặc không phục hồi |
-| `owner_generation_conflicts` | Stale writer bị chặn | Rebalance/race quá thường xuyên |
-| `checkpoint_age_seconds` | Tuổi checkpoint bền vững | Recovery point lỗi thời |
-| `source_uncommitted_records` | Events chưa sink/side output commit | Nguy cơ mất nếu source retention hết |
-| `duplicate_effects_suppressed` | Replay bị idempotency chặn | Retry sau crash có xảy ra |
-| `output_manifest_conflicts` | Cùng logical part/version khác nội dung | Hai attempts cùng publish |
-| `quarantine_backlog` | Dữ liệu lỗi chưa giải quyết | Cleanup không được xóa evidence |
-| `reconciliation_mismatch` | Chênh input với output authoritative | Có mất/trùng business effects |
+| `active_file_handles` | Open descriptors | Climbs across retries/cancels |
+| `jdbc_connections_in_use` | Borrowed connections | Pool fails to recover post-error |
+| `active_worker_threads` | Running threads/async tasks | Zombie tasks after shutdown |
+| `pending_inflight_writes` | Active side effects | Uncertain commits post-cancel |
+| `executor_queue_depth` | Queued items in RAM | Queue fails to drain on cancel |
+| `temp_files_count` and `temp_bytes` | Scratch count/size | Storage leaks across runs |
+| `orphan_candidates_count` | GC-eligible artifacts | Backlog growing daily |
+| `cleanup_pending_count` | Failed deletes awaiting retry | Permission, I/O, or reference issues |
+| `cleanup_duration_p95/p99` | Cleanup latency | Graceful shutdown breaches deadlines |
+| `cleanup_failures_total` | Close/delete/rollback failures | Swallowed or unrecovered errors |
+| `owner_generation_conflicts` | Stale writers blocked | Frequent rebalances/races |
+| `checkpoint_age_seconds` | Age of durable checkpoint | Stale recovery cut |
+| `source_uncommitted_records` | Events lacking sink/side-output commit | Loss risk if source retention expires |
+| `duplicate_effects_suppressed` | Replays blocked by idempotency | Post-crash retries occurring |
+| `output_manifest_conflicts` | Same logical part/version, differing content | Concurrent attempt publication race |
+| `quarantine_backlog` | Unresolved error data | Cleanup must preserve evidence |
+| `reconciliation_mismatch` | Discrepancy vs. authoritative inputs | Dropped or duplicated business effects |
 
-Đếm **logical events** tách khỏi **delivery attempts**. Một event replay ba lần có thể làm attempts tăng ba nhưng không được tăng số business effects lên ba. Không dùng user ID hoặc event ID thô làm label metric cardinality cao; tra chi tiết qua audit có phân quyền.
+Count **logical events** separately from **delivery attempts**. An event replayed thrice increments attempts by 3 while business effects must stay 1. Keep raw user IDs and event IDs out of high-cardinality metric labels; query details via permissioned audits.
 
-### 19.1. Bất biến dữ liệu nhận/commit/chờ xử lý
+### 19.1. Invariants for Received, Committed, and Pending Data
 
-Ví dụ một snapshot có 7 source occurrences:
+Example snapshot with 7 source occurrences:
 
-| Occurrence | Event ID | Amount USD | Outcome khi đo |
+| Occurrence | Event ID | Amount USD | Outcome at Measurement |
 | --- | --- | ---: | --- |
 | 1 | e1 | 10.00 | COMMITTED |
 | 2 | e2 | 5.00 | COMMITTED |
 | 3 | e3 | 7.50 | COMMITTED |
 | 4 | e3 replay | 7.50 | DUPLICATE_SUPPRESSED |
 | 5 | e4 | 2.50 | COMMITTED |
-| 6 | e5 | không hợp lệ | QUARANTINED |
+| 6 | e5 | invalid | QUARANTINED |
 | 7 | e6 | 4.00 | PENDING |
 
-Theo **source occurrences** có thể đối soát:
+By **source occurrences**:
 
 \[
 7 = 4_{\mathrm{committed}} +
@@ -861,18 +861,18 @@ Theo **source occurrences** có thể đối soát:
     1_{\mathrm{pending}}.
 \]
 
-Theo **unique valid business events**, e1,e2,e3,e4,e6 tạo tổng có thẩm quyền 29.00 USD; 4 events đã commit tạo 25.00 USD, e6 còn pending 4.00:
+By **unique valid business events**, e1, e2, e3, e4, e6 total 29.00 USD authoritatively; 4 committed events contribute 25.00 USD while e6 stays pending 4.00:
 
 \[
 29.00 = 25.00_{\mathrm{committed}}
        + 4.00_{\mathrm{pending}}.
 \]
 
-e5 invalid không được tự gán amount bằng 0 để “đối soát” nếu nghiệp vụ cần điều tra. Cùng currency mới được cộng; EUR phải có đối soát riêng.
+Invalid e5 must not receive `amount=0` to force reconciliation if business requires investigation. Only sum within matching currencies; reconcile EUR separately.
 
-### 19.2. Bất biến file/manifest
+### 19.2. File/Manifest Invariants
 
-Với một run cần ba logical partitions:
+For a run requiring three logical partitions:
 
 \[
 N_{\mathrm{requiredPartIds}}
@@ -882,89 +882,89 @@ N_{\mathrm{committedUniquePartIds}}
 N_{\mathrm{uncommittedPartIds}}.
 \]
 
-Chỉ publish final manifest khi `uncommittedPartIds=0`, đủ checksum/row counts và kết quả hợp lệ. Nếu p1 có hai attempts, chúng vẫn là **một logical partition** trong manifest. Xóa attempt không thắng phải **không làm thiếu bất kỳ object nào được manifest tham chiếu**.
+Publish the final manifest only when `uncommittedPartIds=0`, checksums/row counts match, and outputs validate. If p1 ran two attempts, they still count as **one logical partition** in the manifest. Deleting non-winning attempts must **never remove any object referenced by the manifest**.
 
-### 19.3. Bất biến tài nguyên
+### 19.3. Resource Invariants
 
-Sau một task kết thúc và hết grace period:
+After a task finishes and its grace period passes:
 
-- Tài nguyên **do task sở hữu** không còn active, trừ tài nguyên được chuyển giao ownership hợp lệ.
-- Inflight effects đều `CONFIRMED`, `ABORTED` hoặc `IN_DOUBT` có owner và recovery path.
-- Temp scratch disposable có thể `DELETED` hoặc `CLEANUP_PENDING`; không được im lặng quên.
-- Durable output, audit và checkpoint được giữ theo retention policy.
+- **Task-owned** resources are inactive, excluding explicitly transferred ownership.
+- In-flight effects are all `CONFIRMED`, `ABORTED`, or `IN_DOUBT` with clear owners and recovery paths.
+- Disposable temp scratch is `DELETED` or `CLEANUP_PENDING`, never silently forgotten.
+- Durable outputs, audits, and checkpoints stay retained per policy.
 
-Không đặt kỳ vọng tất cả JVM heap usage trở về đúng giá trị ban đầu tức thì vì GC/JIT/pool có thể giữ bộ nhớ; cần đo memory leak theo nhiều vòng chạy và live objects/resources có ownership.
+Do not expect JVM heap usage to snap back identically after every run because GC/JIT/pools retain memory; verify leaks across repeated cycles and track owned live objects/resources.
 
-## 20. Ma trận kiểm thử lỗi, hủy và cleanup
+## 20. Failure, Cancellation, and Cleanup Test Matrix
 
-Đây là ma trận kỹ thuật gợi ý cho môi trường có fault injection. Mỗi test cần xác minh **đúng đầu ra và tài nguyên** sau khi retry/restart, không chỉ có exception như kỳ vọng.
+Suggested technical matrix for fault-injection environments. Every test must assert **both final data and resource state** post-retry/restart, not merely thrown exceptions.
 
-| Test | Tình huống | Kết quả kỳ vọng |
+| Test | Scenario | Expected Outcome |
 | --- | --- | --- |
-| T01 | Reader xử lý thành công | Stream/handle được đóng |
-| T02 | Reader ném IOException giữa chừng | Try-with-resources đóng reader |
-| T03 | Files.lines terminal operation ném lỗi | Stream được đóng trong scope |
-| T04 | Primary processing lỗi, close cũng lỗi | Primary giữ nguyên, close lỗi suppressed |
-| T05 | Reader bị cancel trước record tiếp | Không đọc/thực hiện thêm record mới |
-| T06 | BlockingQueue.take bị interrupt | Restore interrupt hoặc propagate; không continue vô hạn |
-| T07 | CPU loop dài không kiểm tra cancellation | Test phát hiện shutdown treo |
-| T08 | Executor shutdown trong drain thành công | Không nhận task mới, tasks cũ kết thúc theo contract |
-| T09 | Executor shutdownNow nhưng task không dừng | Có timeout/alert; không coi effect đã rollback |
-| T10 | CompletableFuture.cancel khi HTTP đang chạy | Không suy API đích đã hủy/không commit |
-| T11 | Worker chết bằng kill -9 | Orphan GC xử lý vì finally không chạy |
-| T12 | JDBC insert lỗi giữa transaction | Rollback cả transaction, close handles |
-| T13 | JDBC rollback cũng lỗi | Giữ primary failure, báo suppressed/in-doubt |
-| T14 | DB commit thành công rồi ACK mất | Reconcile theo effect ID, không double effect |
-| T15 | JDBC transaction gọi email rồi rollback | Kiểm thử phát hiện email không được rollback |
-| T16 | Source ack ngay sau enqueue RAM, trước sink commit | Test phát hiện mất record khi cancel |
-| T17 | Source offset 102 done, 101 pending | Không checkpoint vượt hole |
-| T18 | Hai Kafka source partitions | Tiến độ từng partition đúng |
-| T19 | Kafka consumer rebalance sau cancel | Old owner ngừng commit và trả resources |
-| T20 | Stale worker gửi write sau owner generation mới | Fencing/version guard từ chối |
-| T21 | Keyed state restore trên worker mới | Không xóa checkpoint theo worker lifetime |
-| T22 | Window state hết grace | Cleanup theo policy, không mất audit/correction |
-| T23 | Dedup ledger TTL ngắn hơn replay horizon | Phát hiện nguy cơ double effect |
-| T24 | Event đã sink commit nhưng checkpoint chưa xong | Replay idempotent, không double count |
-| T25 | File write lỗi sau một nửa rows | Close writer, temp xóa hoặc cleanup pending |
-| T26 | Files.move ATOMIC_MOVE không được hỗ trợ | Fail an toàn, không publish giả |
-| T27 | Writer close xong nhưng manifest chưa publish | Artifact staging không được coi là final |
-| T28 | Source file thay giữa attempts | Snapshot checksum/ID phát hiện mismatch |
-| T29 | CSV split giữa quoted newline | Parser/record boundaries không mất record |
-| T30 | Batch p1 attempt1 fail, attempt2 success | Manifest chọn đúng một attempt |
-| T31 | Report p1 attempt2 đã publish | Task cleanup không xóa file referenced |
-| T32 | Two attempts cùng target | Ownership/conditional commit chặn conflict |
-| T33 | Crash sau publish manifest, trước source checkpoint | Retry không phát thêm bản report sai |
-| T34 | Shuffle producer complete, consumer retry | Intermediate còn hoặc recompute được |
-| T35 | Hot key làm spill files rất nhiều | Backpressure/quota, không xóa active files |
-| T36 | Old node chết, shared shuffle còn được dùng | GC không xóa active reference |
-| T37 | Lease expired nhưng writer chưa bị fenced | Chưa xóa theo tuổi file đơn lẻ |
-| T38 | Orphan có no-reference và hết retention | GC có thể xóa theo version guard |
-| T39 | GC crash sau xóa, trước đánh dấu deleted | Retry idempotent, không xóa đối tượng mới |
-| T40 | Storage delete permission denied | CLEANUP_PENDING, metric/alert |
-| T41 | Temp file chứa symlink/path traversal | Cleanup bị chặn ngoài approved root |
-| T42 | Input tenantId được chèn vào đường xóa | Không cho điều khiển shared root |
-| T43 | Object store có version/backup | Chính sách xóa xét cả versions/retention |
-| T44 | External payment timeout sau provider commit | IN_DOUBT/reconcile, không charge lại key mới |
-| T45 | Email gửi xong, cancel trước ACK | Chính sách duplicate/loss được công bố |
-| T46 | Retry storm khi sink lỗi | Bounded retries/backoff, không overload thêm |
-| T47 | e3 replay hai lần trong ví dụ 7 occurrences | Chỉ 4 committed unique effects |
-| T48 | e6 pending chưa commit | Tổng 25.00 + pending 4.00 = 29.00 |
-| T49 | Multi-currency records | Đối soát theo currency, không trộn |
-| T50 | Same grand total nhưng một missing + duplicate | Reconcile event IDs phát hiện |
-| T51 | Cancel khi đang batch join | Dừng intake, close I/O, state/replay vẫn đúng |
-| T52 | Cancel khi đang export báo cáo | Chỉ xóa staging không referenced |
-| T53 | Rebalance làm timers/callbacks cũ chạy muộn | Fencing và source/state ownership đúng |
-| T54 | Cleanup có primary + suppressed failures | Logs có đủ nguyên nhân để điều tra |
-| T55 | Nhiều lần fail/restart liên tiếp | Handle/thread/connection/temp bytes không tăng mãi |
-| T56 | Final report v2 thay v1 | Retention/rollback policy giữ version cần dùng |
-| T57 | Privacy deletion request trên temp backups | Tuân thủ lifecycle, không chỉ local unlink |
-| T58 | GC và publisher chạy đồng thời | Manifest/lease protocol không xóa output mới |
-| T59 | Output đã commit nhưng worker báo thất bại | Kiểm tra commit marker trước cleanup |
-| T60 | Quarantine/backfill cần source snapshot | Không xóa dữ liệu phục hồi trước retention |
+| T01 | Reader succeeds | Stream/handle closed |
+| T02 | Reader throws IOException mid-way | Try-with-resources closes reader |
+| T03 | `Files.lines` terminal op throws | Stream closes cleanly in scope |
+| T04 | Primary op fails and close fails | Primary preserved, close error suppressed |
+| T05 | Reader cancelled before next record | No new records read or processed |
+| T06 | `BlockingQueue.take` interrupted | Interrupt restored or propagated; no infinite continue |
+| T07 | Long CPU loop ignoring cancellation | Test catches hung shutdown |
+| T08 | Executor drains cleanly on shutdown | Rejects new tasks, finishes queued per contract |
+| T09 | `shutdownNow` fails to stop task | Timeout/alert fires; never assumes effect rolled back |
+| T10 | `CompletableFuture.cancel` during live HTTP | Never assumes target cancelled/uncommitted |
+| T11 | Worker killed via `kill -9` | Orphan GC cleans up since `finally` skipped |
+| T12 | JDBC insert fails mid-transaction | Whole transaction rolls back, handles close |
+| T13 | JDBC rollback also fails | Primary preserved, suppressed/in-doubt reported |
+| T14 | DB commits then loses ACK | Reconciles by effect ID, no double effect |
+| T15 | JDBC transaction sends email then rolls back | Test exposes email was not rolled back |
+| T16 | Source ACKed right after RAM enqueue, before sink commit | Test catches record loss on cancel |
+| T17 | Source offset 102 done, 101 pending | Checkpoint stops before hole |
+| T18 | Two Kafka source partitions | Independent per-partition progress accurate |
+| T19 | Kafka rebalance after cancel | Old owner stops commits and releases resources |
+| T20 | Stale worker writes after new owner epoch | Fencing/version guard rejects |
+| T21 | Keyed state restores on new worker | Checkpoints not tied to old worker lifetime |
+| T22 | Window state past grace | Cleaned per policy without dropping audits/corrections |
+| T23 | Dedup ledger TTL shorter than replay horizon | Test flags double-effect risk |
+| T24 | Sink committed yet checkpoint incomplete | Idempotent replay, no double-count |
+| T25 | File write fails halfway | Writer closed, temp deleted or cleanup pending |
+| T26 | `ATOMIC_MOVE` unsupported | Fails safely, no fake publish |
+| T27 | Writer closed yet manifest unpublished | Staging artifact never treated as final |
+| T28 | Source file mutated between attempts | Snapshot checksum/ID catches mismatch |
+| T29 | CSV split mid-quoted newline | Parser/record boundaries lose zero rows |
+| T30 | Batch p1 attempt1 fails, attempt2 succeeds | Manifest selects one attempt |
+| T31 | Report p1 attempt2 published | Task cleanup spares referenced file |
+| T32 | Two attempts write same target | Ownership/conditional commit prevents conflict |
+| T33 | Crash after manifest publish, before source checkpoint | Replay emits no wrong duplicate report |
+| T34 | Shuffle producer finished, consumer retries | Intermediates intact or recomputable |
+| T35 | Hot key generates massive spill files | Backpressure/quotas apply, active files preserved |
+| T36 | Old node dies, shared shuffle still active | GC spares active references |
+| T37 | Lease expired yet writer unfenced | Do not delete solely by file age |
+| T38 | Unreferenced orphan past retention | GC deletes with version guard |
+| T39 | GC crashes after delete, before marking deleted | Idempotent retry spares newer objects |
+| T40 | Storage delete permission denied | `CLEANUP_PENDING`, metric/alert |
+| T41 | Temp path holds symlink/path traversal | Cleanup blocked outside approved root |
+| T42 | Input `tenantId` injected into delete path | Never grants control over shared root |
+| T43 | Object store versioning/backups enabled | Deletion policy accounts for versions/retention |
+| T44 | External payment times out after commit | `IN_DOUBT`/reconcile, never recharges with new key |
+| T45 | Email sent, cancelled before ACK | Duplicate/loss trade-off documented |
+| T46 | Retry storm during sink outage | Bounded retries/backoff, no extra overload |
+| T47 | e3 replayed twice in 7-occurrence example | Exactly 4 committed unique effects |
+| T48 | e6 pending uncommitted | 25.00 committed + 4.00 pending = 29.00 |
+| T49 | Multi-currency records | Reconciled per currency, never mixed |
+| T50 | Matching grand total masking missing + duplicate | Event-ID reconciliation catches mismatch |
+| T51 | Cancelled during batch join | Stops intake, closes I/O, state/replay intact |
+| T52 | Cancelled during report export | Deletes only unreferenced staging |
+| T53 | Rebalance fires delayed old timers/callbacks | Fencing and ownership preserve correctness |
+| T54 | Cleanup hits primary + suppressed errors | Logs capture full causal chain |
+| T55 | Repeated fail/restart cycles | Handles/threads/connections/temp bytes stay bounded |
+| T56 | Final report v2 replaces v1 | Retention/rollback policy keeps needed versions |
+| T57 | Privacy deletion request spanning temp backups | Follows full lifecycle, not just local unlink |
+| T58 | GC and publisher run concurrently | Manifest/lease protocol spares fresh outputs |
+| T59 | Output committed yet worker reported failure | Checks commit markers before cleanup |
+| T60 | Quarantine/backfill needs source snapshot | Recovery data preserved until retention |
 
-### 20.1. Kiểm thử chính tại từng ranh giới
+### 20.1. Testing Every Boundary
 
-Với một record:
+For one record:
 
 ~~~text
 read input
@@ -977,23 +977,23 @@ read input
   -> cleanup scratch
 ~~~
 
-Cần inject crash/hủy **trước và sau từng bước**. Sau restart, xác minh không mất logical business effects, không duplicate, output manifest nhất quán và temp orphan được GC sau deadline. Một test chạy xong không báo lỗi có thể vẫn thiếu records nếu cleanup xóa nhầm staging.
+Inject crashes/cancellations **before and after each step**. After restart, assert zero lost business effects, zero duplicates, consistent output manifests, and orphan temp GC post-deadline. A test finishing error-free can still drop records if cleanup deleted active staging.
 
-### 20.2. Kiểm thử cleanup độc lập với dữ liệu nghiệp vụ
+### 20.2. Testing Cleanup Independently of Business Data
 
-Bên cạnh count/sum và event identity, đo:
+Alongside counts/sums and event identities, measure:
 
-- Open file descriptors hoặc số file handles còn hoạt động.
-- JDBC connections in-use sau mỗi run/failure.
-- Active threads/executors và request inflight đã ngừng hay chưa.
-- Temp bytes/orphan age và tiến độ GC.
-- Số xóa nhầm artifact referenced phải bằng 0.
-- Pending/IN_DOUBT có owner và recovery SLA.
-- Thời gian graceful shutdown không vượt deadline cấu hình.
+- Open file descriptors or active handles.
+- JDBC connections in-use after every run/failure.
+- Active threads/executors and confirming in-flight requests stopped.
+- Temp bytes/orphan age and GC progress.
+- Zero accidental deletions of referenced artifacts.
+- Owners and recovery SLAs for every Pending/`IN_DOUBT` item.
+- Graceful shutdown duration staying within configured deadlines.
 
-## 21. Bài tập vận dụng: job doanh thu bị hủy giữa chừng
+## 21. Practice Exercise: Mid-Run Cancelled Revenue Job
 
-Một pipeline DATA_PROCESSING:
+A DATA_PROCESSING pipeline:
 
 ~~~text
 Kafka + CSV snapshot
@@ -1004,77 +1004,77 @@ Kafka + CSV snapshot
     -> publish manifest + database report
 ~~~
 
-Giả định:
+Assumptions:
 
-- Job có 4 workers, mỗi worker tối đa 2 batch inflight.
-- Một worker đang xuất file staging lớn, một worker đang JDBC transaction, worker còn lại có keyed state/event-time window.
-- Người vận hành nhấn Cancel khi sink DB đang chậm.
-- Một payment effect đã commit nhưng source checkpoint chưa kịp ghi.
-- Một partition bị rebalance, owner cũ có HTTP request chưa phản hồi.
-- Báo cáo v1 đã publish, còn v2 là run sửa dữ liệu đang staging.
-- Có nguồn chứa dữ liệu cá nhân và policy giữ dữ liệu tạm 24 giờ, nhưng recovery cần 48 giờ.
+- Job runs 4 workers, up to 2 in-flight batches per worker.
+- One worker writes a large staging file, one runs a JDBC transaction, others hold keyed state/event-time windows.
+- An operator hits Cancel while the sink DB is slow.
+- One payment effect committed yet the source checkpoint hasn't saved.
+- A partition rebalances while the old owner holds an unacknowledged HTTP request.
+- Report v1 is already published; v2 is a data-correction run currently staging.
+- Sources hold PII with a 24-hour temp retention policy, yet recovery requires 48 hours.
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Vẽ lifecycle task `RUNNING → QUIESCING → DRAINING/ABORTING → CLEANUP_PENDING → TERMINATED`.
-2. Lập ownership matrix cho input reader, JDBC connection, executor, temp file, checkpoint và manifest.
-3. Phân biệt resource cleanup với business rollback/compensation.
-4. Xác định điều kiện có thể close reader, rollback DB, shutdown executor, delete temp file.
-5. Chọn timeout của drain và cơ chế xử lý task không phản hồi interruption.
-6. Thiết kế idempotency cho payment đã commit nhưng offset chưa checkpoint.
-7. Chứng minh v1 không bị xóa khi v2 bị cancel trước publish.
-8. Xác định điều kiện GC của attempts không thắng, kiểm tra references/leases.
-9. Với Kafka offsets 100 done, 101 pending, 102 done, chọn safe checkpoint frontier.
-10. Thiết kế fencing cho owner cũ sau rebalance.
-11. Đề xuất chiến lược retention giải quyết xung đột 24 giờ temp và 48 giờ recovery: giữ input authoritative phù hợp, phân loại loại artifact hoặc thay storage với chính sách được duyệt.
-12. Lập dashboard cleanup failures/temp bytes/pending writes/checkpoint age.
-13. Chạy fault injection tại các bước flush, publish, source commit và cleanup.
-14. Đối soát số eventIds/amount/currency sau restart và báo cáo kết quả có bằng chứng.
+1. Diagram task lifecycle `RUNNING → QUIESCING → DRAINING/ABORTING → CLEANUP_PENDING → TERMINATED`.
+2. Build an ownership matrix for input readers, JDBC connections, executors, temp files, checkpoints, and manifests.
+3. Separate resource cleanup from business rollback/compensation.
+4. Define conditions permitting closing readers, rolling back DB, shutting down executors, and deleting temp files.
+5. Choose drain timeouts and handling for tasks ignoring interruption.
+6. Design idempotency for the committed payment lacking an offset checkpoint.
+7. Prove v1 survives intact when v2 cancels prior to publication.
+8. Define GC eligibility for losing attempts checking references/leases.
+9. With Kafka offsets 100 done, 101 pending, 102 done, choose the safe checkpoint frontier.
+10. Design fencing for the old owner post-rebalance.
+11. Propose a retention strategy resolving the 24h temp vs. 48h recovery conflict: retain authoritative inputs, classify artifacts, or move storage under approved policies.
+12. Design a dashboard tracking cleanup failures, temp bytes, pending writes, and checkpoint age.
+13. Run fault injection at flush, publish, source commit, and cleanup boundaries.
+14. Reconcile eventIds/amounts/currencies post-restart and report evidenced results.
 
-### 21.1. Bài tập Java mở rộng
+### 21.1. Extended Java Exercises
 
-Từ `TempReportExample`:
+Starting from `TempReportExample`:
 
-1. Thêm `CancellationToken` và test hủy khi mới ghi nửa file.
-2. Giả lập `IOException` khi writer đang ghi, kiểm tra file handle được đóng.
-3. Thử failure trong delete và xác nhận cleanup error được gắn suppressed.
-4. Thử `ATOMIC_MOVE` không hỗ trợ, kiểm tra không có manifest published.
-5. Bổ sung checksum/row count và inputSnapshotId trước khi seal attempt.
-6. Tạo mock manifest publisher có compare-and-set version.
-7. Giả lập hai attempts cho cùng partition, final manifest chỉ chọn một.
-8. Thêm test crash trước/sau manifest publish với idempotent retry.
-9. Đảm bảo cleanup chỉ xóa đúng file thuộc attempt, không xóa shared root.
-10. Thêm worker pool và test shutdown/cancel với jobs đang có inflight writes.
-11. Đưa thao tác DB vào transaction marker + business effect, mô phỏng commit timeout.
-12. Đối soát source record IDs với output manifest sau khi retry.
+1. Add a `CancellationToken` and test cancelling halfway through writing a file.
+2. Simulate an `IOException` mid-write and assert the file handle closes.
+3. Inject a deletion failure and verify the cleanup error attaches as suppressed.
+4. Test unsupported `ATOMIC_MOVE`, confirming no manifest publishes.
+5. Add checksums, row counts, and `inputSnapshotId` before sealing attempts.
+6. Build a mock manifest publisher enforcing compare-and-set versions.
+7. Simulate two attempts for the same partition; verify the final manifest picks only one.
+8. Add crash tests before/after manifest publication with idempotent retries.
+9. Verify cleanup deletes only attempt-scoped files, never the shared root.
+10. Add a worker pool and test shutdown/cancel with live in-flight writes.
+11. Move DB writes into transaction markers + business effects, simulating commit timeouts.
+12. Reconcile source record IDs against the output manifest after retries.
 
-## 22. Checklist triển khai cleanup production
+## 22. Production Cleanup Checklist
 
-- [ ] Mỗi resource có scope/owner/lifecycle rõ ràng.
-- [ ] Phân biệt SUCCESS, FAILED, CANCELLED, TIMED_OUT và REVOKED.
-- [ ] Có stop-intake và drain/abort theo deadline.
-- [ ] Java I/O streams, readers, JDBC handles được đóng bằng try-with-resources khi có thể.
-- [ ] Cleanup failures không che lỗi gốc; suppressed được ghi nhận.
-- [ ] InterruptedException được propagate hoặc restore interrupt flag phù hợp.
-- [ ] Không coi cancel future/shutdownNow là rollback external effect.
-- [ ] Executor, retry queue, connection pool và buffers có giới hạn tài nguyên.
-- [ ] JDBC transaction được commit/rollback rõ, commit timeout có reconciliation.
-- [ ] Không để source checkpoint vượt qua những writes chưa commit.
-- [ ] Có idempotency khi sink commit trước checkpoint và record bị replay.
-- [ ] Batch outputs có attempt-scoped staging và final manifest chỉ chọn một attempt/partition.
-- [ ] Không xóa output/report/checkpoint còn được tham chiếu.
-- [ ] Atomic rename chỉ dùng trong phạm vi được filesystem hỗ trợ; có publication protocol.
-- [ ] Garbage collector xử lý process crash, orphan, cleanup failures và retention.
-- [ ] GC kiểm tra approved root, lease, owner generation, manifest và checkpoint references.
-- [ ] Không xóa shared root do đường dẫn được sinh từ dữ liệu nguồn.
-- [ ] Stateful workers bị revoke có fencing, version guard và handoff.
-- [ ] Shuffle/spill/cache có chính sách riêng cho downstream retry và recompute.
-- [ ] Window/dedup/late-output state retention phù hợp replay/correction horizon.
-- [ ] External IN_DOUBT operations có owner, SLA và audit.
-- [ ] Temp data nhạy cảm tuân thủ mã hóa, ACL và data lifecycle.
-- [ ] Metrics về handles, threads, connections, temp bytes, cleanup pending và checkpoint được giám sát.
-- [ ] Đã kiểm thử crash/hủy trước/sau các ranh giới commit/publish.
-- [ ] Đã đối soát count, event identities, amount/currency và output versions sau recovery.
-- [ ] Chưa gộp công việc cleanup vào “chứng nhận exactly-once” nếu sink chưa có giao thức phù hợp.
+- [ ] Every resource has an explicit scope, owner, and lifecycle.
+- [ ] Distinguish SUCCESS, FAILED, CANCELLED, TIMED_OUT, and REVOKED.
+- [ ] Enforce stop-intake and deadline-bounded drain/abort.
+- [ ] Close Java I/O streams, readers, and JDBC handles with `try-with-resources` where applicable.
+- [ ] Cleanup failures never mask primary failures; suppressed errors are recorded.
+- [ ] `InterruptedException` propagates or restores the interrupt flag properly.
+- [ ] Never treat future cancel or `shutdownNow` as rolling back external effects.
+- [ ] Executors, retry queues, connection pools, and buffers enforce resource limits.
+- [ ] JDBC transactions commit/roll back explicitly; commit timeouts reconcile properly.
+- [ ] Source checkpoints never advance past uncommitted writes.
+- [ ] Idempotency guards replays when sinks commit prior to checkpoints.
+- [ ] Batch outputs use attempt-scoped staging and final manifests pick one attempt/partition.
+- [ ] Never delete referenced outputs, reports, or checkpoints.
+- [ ] Atomic renames are used only where supported by the filesystem, backed by publication protocols.
+- [ ] Garbage collectors handle process crashes, orphans, cleanup failures, and retention.
+- [ ] GC checks approved roots, leases, owner generations, manifests, and checkpoint references.
+- [ ] Never delete shared roots using paths built from raw input data.
+- [ ] Revoked stateful workers enforce fencing, version guards, and handoffs.
+- [ ] Shuffle/spill/cache policies account for downstream retries and recomputations.
+- [ ] Window/dedup/late-output state retention covers real replay/correction horizons.
+- [ ] External `IN_DOUBT` operations have owners, SLAs, and audits.
+- [ ] Sensitive temp data obeys encryption, ACLs, and data lifecycle rules.
+- [ ] Monitor handles, threads, connections, temp bytes, cleanup pending, and checkpoint metrics.
+- [ ] Tested crashes/cancellations before and after commit/publish boundaries.
+- [ ] Reconciled counts, event identities, amounts/currencies, and output versions post-recovery.
+- [ ] Never claim "exactly-once certified" just from cleanup without sink protocols.
 
-**Kết luận:** Dọn tài nguyên và dữ liệu tạm sau khi hủy hoặc lỗi là **một phần của giao thức phục hồi và bảo đảm kết quả** trong DATA_PROCESSING. Java `try-with-resources`, `finally`, `Thread.interrupt`, executor shutdown và `Files.deleteIfExists` giúp quản lý tài nguyên trong một process, nhưng không tự xử lý crash cưỡng bức, commit mơ hồ hay stale worker. Một pipeline batch/streaming/phân tán an toàn cần **ownership rõ, stop/drain/abort theo deadline, transaction và idempotency, attempt-scoped staging, manifest versioning, checkpoint/lease/fencing, orphan garbage collection, retention và đối soát**. Nguyên tắc quan trọng nhất: **chỉ xóa thứ thực sự còn là tạm và không được tham chiếu; giữ những gì cần để khôi phục hoặc đã được công bố.**
+**Conclusion:** Resource and temporary data cleanup after cancellation or failure is **part of the recovery and correctness protocol** in DATA_PROCESSING. Java `try-with-resources`, `finally`, `Thread.interrupt`, executor shutdown, and `Files.deleteIfExists` manage resources inside one process, yet cannot alone handle hard kills, ambiguous commits, or stale workers. Safe batch, streaming, and distributed pipelines need **explicit ownership, deadline-bounded stop/drain/abort, transactions and idempotency, attempt-scoped staging, manifest versioning, checkpoints/leases/fencing, orphan garbage collection, retention, and reconciliation**. The golden rule: **delete only what is truly temporary and unreferenced; keep everything needed for recovery or already published.**

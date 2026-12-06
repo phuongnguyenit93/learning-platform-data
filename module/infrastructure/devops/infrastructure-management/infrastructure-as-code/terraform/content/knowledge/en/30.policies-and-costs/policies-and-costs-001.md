@@ -1,69 +1,69 @@
-# Phân biệt kiểm tra cấu hình với chính sách bắt buộc của tổ chức
+# Distinguishing Configuration Checks from Mandatory Organizational Policies
 
-Terraform cung cấp nhiều cơ chế để kiểm tra cấu hình và kết quả triển khai, nhưng không phải cơ chế nào cũng có quyền ngăn một thay đổi đi vào production. `terraform validate`, variable validation, precondition, postcondition, `check` block và `terraform test` chủ yếu xác minh tính đúng đắn của một cấu hình hoặc module. Chính sách bắt buộc của tổ chức được quản lý ở một lớp governance riêng, có thể áp dụng nhất quán cho nhiều workspace và nhóm triển khai.
+Terraform provides multiple mechanisms to check configurations and deployment results, but not every mechanism has the authority to prevent a change from entering production. `terraform validate`, variable validation, preconditions, postconditions, `check` blocks, and `terraform test` primarily verify the correctness of a configuration or module. Mandatory organizational policies are managed in a separate governance layer that can be applied consistently across multiple workspaces and deployment teams.
 
-Sự khác biệt này quan trọng trong module **DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM**. Một module có thể tự kiểm tra rằng biến đầu vào hợp lệ, nhưng tổ chức vẫn cần một chính sách chung để cấm mở cổng quản trị ra Internet, yêu cầu encryption, giới hạn region hoặc ngăn xóa tài nguyên được bảo vệ. Bài học này giải thích phạm vi, thời điểm đánh giá và mức enforcement của từng cơ chế, đồng thời trình bày cách đưa policy-as-code vào HCP Terraform, Terraform Enterprise và CI/CD.
+This distinction is important in the **DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM** module. A module can validate that its own input variables are valid, but the organization still needs a shared policy to prohibit opening administrative ports to the Internet, require encryption, restrict regions, or prevent the deletion of protected resources. This lesson explains the scope, evaluation timing, and enforcement level of each mechanism, and presents how to introduce policy-as-code into HCP Terraform, Terraform Enterprise, and CI/CD.
 
-## Mục tiêu
+## Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt kiểm tra cú pháp, kiểm tra cấu hình, kiểm thử module và policy governance.
-- Giải thích vai trò và giới hạn của `terraform validate`, variable validation, precondition, postcondition và `check` block.
-- Phân biệt cảnh báo từ `check` với lỗi chặn từ các custom conditions.
-- Mô tả policy-as-code và vai trò của Sentinel hoặc Open Policy Agent (OPA).
-- Hiểu policy được đánh giá ở đâu trong vòng đời plan/apply.
-- Phân biệt enforcement level advisory, soft-mandatory và hard-mandatory.
-- Thiết kế policy về bảo mật, kiến trúc, tagging và chi phí.
-- Quản lý exception có thời hạn, người phê duyệt và audit trail.
-- Kết hợp kiểm tra trong module với policy tập trung của tổ chức.
-- Tổ chức pipeline để không thể bỏ qua policy gate production một cách tùy tiện.
+- Distinguish syntax checks, configuration checks, module testing, and policy governance.
+- Explain the role and limitations of `terraform validate`, variable validation, preconditions, postconditions, and `check` blocks.
+- Distinguish warnings from `check` blocks from blocking errors from custom conditions.
+- Describe policy-as-code and the role of Sentinel or Open Policy Agent (OPA).
+- Understand where policies are evaluated in the plan/apply lifecycle.
+- Distinguish advisory, soft-mandatory, and hard-mandatory enforcement levels.
+- Design policies for security, architecture, tagging, and cost.
+- Manage time-bound exceptions, approvers, and audit trails.
+- Combine in-module checks with centralized organizational policies.
+- Structure pipelines so that production policy gates cannot be arbitrarily bypassed.
 
-## 1. Bốn lớp kiểm soát khác nhau
+## 1. Four Different Layers of Control
 
-Một quy trình Terraform có thể có nhiều lớp kiểm soát. Mỗi lớp trả lời một câu hỏi khác nhau:
+A Terraform workflow can have multiple layers of control. Each layer answers a different question:
 
-| Lớp | Câu hỏi | Cơ chế ví dụ | Phạm vi |
+| Layer | Question | Example Mechanisms | Scope |
 | --- | --- | --- | --- |
-| Cấu trúc và ngữ nghĩa | HCL có hợp lệ và tham chiếu đúng không? | `terraform fmt`, `terraform init`, `terraform validate` | Cấu hình đang được chạy |
-| Điều kiện trong cấu hình | Input hoặc kết quả resource có đạt invariant không? | Variable validation, precondition, postcondition, `check` | Module/resource/data source cụ thể |
-| Kiểm thử | Module có hành xử đúng với các trường hợp đã chọn không? | `terraform test`, mock provider, integration test | Test suite của dự án |
-| Chính sách tổ chức | Thay đổi này có tuân thủ quy tắc chung bắt buộc không? | Sentinel, OPA policy, policy set, CI policy gate | Nhiều workspace/project hoặc toàn tổ chức |
+| Structure and semantics | Is the HCL valid and are references correct? | `terraform fmt`, `terraform init`, `terraform validate` | Configuration currently being run |
+| In-configuration conditions | Do inputs or resource results meet invariants? | Variable validation, precondition, postcondition, `check` | Specific module/resource/data source |
+| Testing | Does the module behave correctly for selected cases? | `terraform test`, mock provider, integration test | Project test suite |
+| Organizational policy | Does this change comply with mandatory shared rules? | Sentinel, OPA policy, policy set, CI policy gate | Multiple workspaces/projects or the entire organization |
 
-Các lớp này bổ sung cho nhau. `terraform validate` không thể chứng minh một cấu hình tuân thủ quy định bảo mật của doanh nghiệp. Một policy set cũng không thay thế test suite kiểm tra logic nội bộ của module.
+These layers complement one another. `terraform validate` cannot prove that a configuration complies with enterprise security regulations. Likewise, a policy set does not replace a test suite that verifies internal module logic.
 
-## 2. Kiểm tra cấu hình bằng terraform validate
+## 2. Checking Configuration with terraform validate
 
-`terraform validate` kiểm tra tính hợp lệ của cấu hình Terraform trong working directory đã được khởi tạo. Nó phát hiện các vấn đề như:
+`terraform validate` checks the validity of a Terraform configuration within an initialized working directory. It detects issues such as:
 
-- Cú pháp HCL không hợp lệ.
-- Thuộc tính hoặc block không được schema provider hỗ trợ.
-- Sai kiểu dữ liệu hoặc biểu thức không hợp lệ.
-- Tham chiếu tới tên resource, variable hoặc output không tồn tại.
-- Một số lỗi cấu trúc và cấu hình module.
+- Invalid HCL syntax.
+- Attributes or blocks not supported by the provider schema.
+- Incorrect data types or invalid expressions.
+- References to nonexistent resource names, variables, or outputs.
+- Certain module structure and configuration errors.
 
-Ví dụ:
+Example:
 
 ```bash
 terraform init -backend=false
 terraform validate
 ```
 
-`-backend=false` có thể hữu ích khi chỉ cần khởi tạo provider/module để kiểm tra cấu hình mà không kết nối backend thật. Cách dùng cụ thể phụ thuộc cấu trúc dự án và provider.
+`-backend=false` can be useful when you only need to initialize providers/modules to check the configuration without connecting to a real backend. Specific usage depends on the project structure and providers.
 
-`terraform validate` không:
+`terraform validate` does not:
 
-- Đọc và xác minh mọi giá trị thực tế của hạ tầng từ cloud API.
-- Đảm bảo credentials có quyền tạo resource.
-- Đánh giá đầy đủ tác động của một plan cụ thể lên state hiện tại.
-- Thay thế chính sách tổ chức như bắt buộc encryption hoặc cấm public ingress.
-- Ngăn một pipeline khác bỏ qua bước validate nếu quy trình không có enforcement bên ngoài.
+- Read and verify all actual infrastructure values from cloud APIs.
+- Guarantee that credentials have permission to create resources.
+- Fully evaluate the impact of a specific plan on the current state.
+- Replace organizational policies such as mandating encryption or prohibiting public ingress.
+- Prevent another pipeline from skipping the validate step if the workflow lacks external enforcement.
 
-Vì vậy, validate là một bước kiểm tra cấu hình cần thiết, nhưng không phải policy gate.
+Therefore, validate is a necessary configuration check step, but not a policy gate.
 
-## 3. Variable validation: kiểm tra miền giá trị đầu vào
+## 3. Variable Validation: Checking Input Value Domains
 
-Variable validation xác định giá trị của input variable có nằm trong miền được module chấp nhận hay không.
+Variable validation determines whether an input variable's value falls within the domain accepted by the module.
 
 ```hcl
 variable "environment" {
@@ -74,7 +74,7 @@ variable "environment" {
       ["development", "staging", "production"],
       var.environment
     )
-    error_message = "environment phải là development, staging hoặc production."
+    error_message = "environment must be development, staging, or production."
   }
 }
 
@@ -83,25 +83,25 @@ variable "instance_count" {
 
   validation {
     condition     = var.instance_count >= 1 && var.instance_count <= 10
-    error_message = "instance_count phải nằm trong khoảng từ 1 đến 10."
+    error_message = "instance_count must be between 1 and 10."
   }
 }
 ```
 
-Khi input không đạt điều kiện, Terraform báo lỗi và dừng thao tác tương ứng. Cơ chế này phù hợp để bảo vệ contract của module, ví dụ:
+When an input fails the condition, Terraform reports an error and stops the corresponding operation. This mechanism is well suited to protecting a module's contract, for example:
 
-- Chỉ chấp nhận environment được hỗ trợ.
-- Giới hạn số lượng instance.
-- Kiểm tra định dạng CIDR.
-- Yêu cầu một chuỗi hoặc danh sách không rỗng.
+- Accepting only supported environments.
+- Limiting the number of instances.
+- Checking CIDR format.
+- Requiring a non-empty string or list.
 
-Tuy nhiên, variable validation nằm trong cấu hình của module. Người viết module có thể sửa hoặc xóa nó. Nếu tổ chức yêu cầu mọi workload phải dùng region đã phê duyệt, cần policy ở lớp governance để áp dụng độc lập với từng module.
+However, variable validation resides inside the module's configuration. The module author can modify or delete it. If the organization requires all workloads to use approved regions, a policy in the governance layer is needed so it applies independently of individual modules.
 
-## 4. Precondition và postcondition: kiểm tra giả định và kết quả
+## 4. Preconditions and Postconditions: Checking Assumptions and Results
 
-Precondition xác minh một giả định trước khi Terraform thực hiện thao tác liên quan. Postcondition xác minh thuộc tính sau khi provider đọc hoặc tạo resource/data source.
+A precondition verifies an assumption before Terraform performs the associated operation. A postcondition verifies attributes after the provider reads or creates a resource/data source.
 
-Ví dụ precondition:
+Precondition example:
 
 ```hcl
 resource "terraform_data" "deployment_guard" {
@@ -110,13 +110,13 @@ resource "terraform_data" "deployment_guard" {
   lifecycle {
     precondition {
       condition     = contains(["ap-southeast-1", "ap-northeast-1"], var.region)
-      error_message = "Module này chỉ triển khai trong các region đã cấu hình."
+      error_message = "This module only deploys into configured regions."
     }
   }
 }
 ```
 
-Ví dụ postcondition:
+Postcondition example:
 
 ```hcl
 data "aws_ami" "approved" {
@@ -131,19 +131,19 @@ data "aws_ami" "approved" {
   lifecycle {
     postcondition {
       condition     = self.owner_id == var.expected_ami_owner
-      error_message = "AMI được đọc phải thuộc owner đã được phê duyệt."
+      error_message = "The read AMI must belong to an approved owner."
     }
   }
 }
 ```
 
-Các custom conditions này tạo lỗi khi điều kiện không đạt và có thể ngăn dependency phía sau tiếp tục. Chúng hữu ích để bảo vệ contract và invariant của module.
+These custom conditions raise an error when the condition is not met and can prevent downstream dependencies from continuing. They are useful for protecting module contracts and invariants.
 
-Giới hạn vẫn là phạm vi cấu hình: một resource khác hoặc module khác có thể không khai báo cùng điều kiện. Policy tổ chức có thể kiểm tra toàn bộ plan để áp dụng cùng một yêu cầu lên mọi resource thuộc phạm vi quản lý.
+The limitation remains configuration scope: another resource or another module might not declare the same condition. An organizational policy can inspect the entire plan to apply the same requirement across every resource in its managed scope.
 
-## 5. check block: kiểm tra mang tính cảnh báo
+## 5. The check Block: Advisory Warning Checks
 
-`check` block được dùng để xác minh các giả định rộng hơn. Một check có thể chứa các `assert` block:
+The `check` block is used to verify broader assumptions. A check can contain `assert` blocks:
 
 ```hcl
 data "aws_region" "current" {}
@@ -151,33 +151,33 @@ data "aws_region" "current" {}
 check "deployment_region" {
   assert {
     condition     = data.aws_region.current.name == var.expected_region
-    error_message = "Provider đang dùng region khác region mong đợi."
+    error_message = "Provider is using a different region than expected."
   }
 }
 ```
 
-Khi assertion trong `check` block thất bại, Terraform phát warning và vẫn có thể tiếp tục các thao tác khác. Vì vậy, `check` phù hợp với cảnh báo hoặc giám sát giả định, không phải cơ chế chặn bắt buộc.
+When an assertion in a `check` block fails, Terraform emits a warning and can still continue with other operations. Therefore, `check` is suitable for warnings or monitoring assumptions, not as a mandatory blocking mechanism.
 
-Nếu quy định nói “không được phép triển khai resource này khi encryption tắt”, không nên chỉ dựa vào một check warning. Dùng custom condition có tính blocking trong cấu hình nếu đó là contract của module, đồng thời dùng policy gate của tổ chức nếu quy tắc phải áp dụng xuyên suốt nhiều module.
+If a regulation states "this resource must not be deployed when encryption is disabled," you should not rely solely on a check warning. Use a blocking custom condition in the configuration if it is a module contract, and also use an organizational policy gate if the rule must apply across multiple modules.
 
-## 6. terraform test: xác minh hành vi của module
+## 6. terraform test: Verifying Module Behavior
 
-Terraform test framework cho phép kiểm tra cấu hình bằng các test file `.tftest.hcl` hoặc `.tftest.json`. Test có thể xác nhận:
+The Terraform test framework lets you test configurations using `.tftest.hcl` or `.tftest.json` test files. Tests can verify that:
 
-- Input hợp lệ tạo plan như mong đợi.
-- Input không hợp lệ bị validation từ chối.
-- Precondition hoặc postcondition thất bại đúng trường hợp.
-- Module trả output đúng.
-- Các trường hợp biên và nhánh logic hoạt động như thiết kế.
+- Valid inputs produce the expected plan.
+- Invalid inputs are rejected by validation.
+- Preconditions or postconditions fail in the right cases.
+- The module returns the expected outputs.
+- Edge cases and logic branches behave as designed.
 
-Ví dụ negative test:
+Negative test example:
 
 ```hcl
 run "reject_unknown_environment" {
   command = plan
 
   variables {
-    environment = "prodution"
+    environment    = "prodution"
     instance_count = 2
   }
 
@@ -185,57 +185,57 @@ run "reject_unknown_environment" {
 }
 ```
 
-Test suite chứng minh module có hành vi đúng với những tình huống đã viết test. Nó không tự tạo enforcement trên mọi workspace của organization. Một pipeline có thể bỏ qua `terraform test` nếu không có branch protection hoặc CI gate bắt buộc.
+A test suite proves that a module behaves correctly for the scenarios covered by tests. It does not by itself create enforcement across all workspaces in an organization. A pipeline could skip `terraform test` if there is no branch protection or mandatory CI gate.
 
-## 7. Chính sách tổ chức là gì?
+## 7. What Is an Organizational Policy?
 
-Chính sách tổ chức là quy tắc được quản lý ở cấp platform/governance, áp dụng cho nhiều nhóm hoặc workspace. Chính sách thường phản ánh tiêu chuẩn bảo mật, kiến trúc, vận hành, pháp lý hoặc tài chính mà mọi workload phải tuân thủ.
+An organizational policy is a rule managed at the platform/governance level and applied across multiple teams or workspaces. Policies typically reflect security, architecture, operational, legal, or financial standards that every workload must follow.
 
-Ví dụ:
+Examples:
 
-- Chỉ được triển khai vào các cloud region đã phê duyệt.
-- Không được tạo storage hoặc database nếu encryption chưa bật.
-- Không được mở SSH/RDP trực tiếp ra Internet.
-- Mọi resource thuộc phạm vi phải có tag `Owner`, `Environment` và `CostCenter`.
-- Production phải dùng instance type thuộc danh sách cho phép.
-- Không được xóa database hoặc network được bảo vệ nếu chưa có quy trình phê duyệt riêng.
-- Dự toán chi phí vượt ngưỡng phải có approval bổ sung.
+- Deploy only into approved cloud regions.
+- Do not create storage or databases if encryption is not enabled.
+- Do not open SSH/RDP directly to the Internet.
+- Every resource in scope must have `Owner`, `Environment`, and `CostCenter` tags.
+- Production must use instance types from an allowlist.
+- Do not delete protected databases or networks without a dedicated approval process.
+- Cost estimates exceeding a threshold must have additional approval.
 
-Khác với điều kiện cục bộ trong module, policy tổ chức được duy trì bởi nhóm governance/platform/security và áp dụng độc lập với việc module có tự khai báo quy tắc đó hay không.
+Unlike local conditions inside a module, organizational policies are maintained by governance/platform/security teams and apply regardless of whether a module declares the rule itself.
 
-## 8. Policy-as-code
+## 8. Policy-as-Code
 
-Policy-as-code biểu diễn quy tắc quản trị bằng mã có thể kiểm tra tự động. Thay vì review thủ công từng dòng HCL, policy engine đánh giá cấu hình, plan hoặc metadata run để quyết định thay đổi có được phép tiếp tục không.
+Policy-as-code expresses governance rules in code that can be evaluated automatically. Instead of manually reviewing every line of HCL, a policy engine evaluates configurations, plans, or run metadata to decide whether a change is allowed to proceed.
 
-Một policy-as-code workflow thường có:
+A policy-as-code workflow typically includes:
 
-1. **Policy source:** định nghĩa quy tắc bằng Sentinel, Rego/OPA hoặc ngôn ngữ được nền tảng hỗ trợ.
-2. **Policy set:** nhóm policy được quản lý và version control.
-3. **Scope:** xác định organization, project hoặc workspace nào phải tuân thủ.
-4. **Input:** dữ liệu plan, configuration, state hoặc run context.
-5. **Evaluation:** policy engine chạy quy tắc sau khi có plan phù hợp.
-6. **Enforcement:** kết quả advisory, soft-mandatory hoặc hard-mandatory tùy nền tảng.
-7. **Audit:** lưu kết quả, policy version, run và thông tin override/exception.
+1. **Policy source:** rules defined in Sentinel, Rego/OPA, or a platform-supported language.
+2. **Policy set:** a managed, version-controlled group of policies.
+3. **Scope:** determines which organization, projects, or workspaces must comply.
+4. **Input:** plan, configuration, state, or run context data.
+5. **Evaluation:** the policy engine runs the rules once a suitable plan is available.
+6. **Enforcement:** advisory, soft-mandatory, or hard-mandatory outcome depending on the platform.
+7. **Audit:** stores results, policy version, run, and override/exception information.
 
-Policy-as-code giúp tiêu chuẩn được áp dụng nhất quán và có thể review như mã nguồn. Nó không tự bảo đảm chính sách đúng; policy vẫn cần test, owner và quy trình thay đổi.
+Policy-as-code ensures standards are applied consistently and can be reviewed like source code. It does not by itself guarantee that a policy is correct; policies still need tests, owners, and a change process.
 
-## 9. Sentinel và Open Policy Agent
+## 9. Sentinel and Open Policy Agent
 
-HCP Terraform và Terraform Enterprise hỗ trợ các mô hình policy-as-code tùy sản phẩm, phiên bản và license. Sentinel là framework policy của HashiCorp. Một số cấu hình/nền tảng cũng có thể tích hợp Open Policy Agent (OPA) policy framework hoặc cho phép tổ chức chạy OPA trong CI riêng.
+HCP Terraform and Terraform Enterprise support policy-as-code models depending on product, version, and license. Sentinel is HashiCorp's policy framework. Some setups/platforms can also integrate the Open Policy Agent (OPA) policy framework or allow organizations to run OPA in their own CI.
 
-| Tiêu chí | Sentinel | OPA |
+| Criterion | Sentinel | OPA |
 | --- | --- | --- |
-| Ngôn ngữ | Sentinel | Rego |
-| Cách dùng phổ biến | Policy sets trong hệ sinh thái Terraform của HashiCorp | Policy engine đa mục đích, dùng trong CI/CD và nhiều nền tảng |
-| Dữ liệu đầu vào | Các import Terraform như plan/config/state và run context tùy policy runtime | JSON input; với Terraform thường là plan JSON hoặc input được chuẩn hóa |
-| Phạm vi | Gắn chặt với policy workflow của HCP Terraform/Terraform Enterprise | Có thể chạy độc lập hoặc qua tích hợp nền tảng |
-| Điểm cần kiểm tra | Phiên bản runtime, imports và enforcement level | Schema JSON, phiên bản OPA, cách CI chuyển kết quả thành gate |
+| Language | Sentinel | Rego |
+| Common usage | Policy sets in HashiCorp's Terraform ecosystem | General-purpose policy engine used in CI/CD and across platforms |
+| Input data | Terraform imports such as plan/config/state and run context depending on policy runtime | JSON input; for Terraform, typically plan JSON or normalized input |
+| Scope | Tightly integrated with the HCP Terraform/Terraform Enterprise policy workflow | Can run standalone or via platform integrations |
+| Items to verify | Runtime version, imports, and enforcement level | JSON schema, OPA version, how CI turns results into a gate |
 
-Không giả định mọi organization đều bật cùng policy framework. Trước khi thiết kế, kiểm tra tính năng và license hiện có, policy runtime đang được cấu hình và tài liệu của phiên bản triển khai.
+Do not assume every organization has the same policy framework enabled. Before designing, check available features and licenses, the configured policy runtime, and the documentation for the deployed version.
 
-## 10. Policy evaluation trong vòng đời plan/apply
+## 10. Policy Evaluation in the Plan/Apply Lifecycle
 
-Trong workflow có policy set, policy thường được đánh giá sau khi Terraform tạo plan và trước khi apply được phép tiếp tục.
+In a workflow with policy sets, policies are usually evaluated after Terraform generates a plan and before apply is allowed to proceed.
 
 ```mermaid
 flowchart TD
@@ -252,29 +252,29 @@ flowchart TD
     F --> J[Apply approved plan]
 ```
 
-Policy engine cần biết thay đổi dự kiến để đánh giá resource sẽ được tạo, sửa, thay thế hoặc xóa. Vì vậy, policy gate thường diễn ra sau plan, khi đã có dữ liệu đủ để phân tích.
+The policy engine needs to know the intended changes to evaluate resources that will be created, modified, replaced, or deleted. Therefore, the policy gate usually runs after plan, when sufficient data is available for analysis.
 
-Policy pass không thay thế review tác động vận hành. Một plan vẫn có thể gây downtime hoặc ảnh hưởng dependency dù không vi phạm policy nào.
+Passing policy does not replace operational impact review. A plan can still cause downtime or affect dependencies even if it violates no policies.
 
-## 11. Enforcement levels
+## 11. Enforcement Levels
 
-Trong policy workflow của HCP Terraform/Terraform Enterprise, các enforcement level phổ biến gồm:
+In the HCP Terraform/Terraform Enterprise policy workflow, common enforcement levels include:
 
-| Enforcement | Khi policy thất bại | Mục đích |
+| Enforcement | When policy fails | Purpose |
 | --- | --- | --- |
-| Advisory | Ghi nhận cảnh báo; run có thể tiếp tục | Gợi ý và đánh giá ban đầu |
-| Soft-mandatory | Chặn theo mặc định nhưng người có quyền phù hợp có thể override | Quy tắc bắt buộc có quy trình exception |
-| Hard-mandatory | Chặn; không cho override thông thường trong workflow | Quy tắc không được phép vi phạm |
+| Advisory | Records a warning; the run can continue | Guidance and initial assessment |
+| Soft-mandatory | Blocks by default, but users with appropriate permissions can override | Mandatory rules with an exception process |
+| Hard-mandatory | Blocks; normal override is not allowed in the workflow | Rules that must never be violated |
 
-Tên và khả năng override phụ thuộc policy framework và phiên bản. Trong HCP Terraform/Terraform Enterprise, hãy kiểm tra tài liệu runtime và quyền policy override trước khi dựa vào enforcement behavior cụ thể.
+Names and override capabilities depend on the policy framework and version. In HCP Terraform/Terraform Enterprise, check the runtime documentation and policy override permissions before relying on specific enforcement behavior.
 
-Một policy được gắn nhãn “mandatory” nhưng không được áp dụng vào workspace production thì không bảo vệ workspace đó. Cần xác minh cả enforcement level lẫn scope của policy set.
+A policy labeled "mandatory" that is not applied to the production workspace does not protect that workspace. Both the enforcement level and the policy set's scope must be verified.
 
-## 12. Ví dụ: kiểm tra cấu hình so với policy bắt buộc
+## 12. Example: Configuration Check vs. Mandatory Policy
 
-Giả sử nhóm ứng dụng muốn dùng `t3.small` hoặc `t3.medium`.
+Suppose an application team wants to use `t3.small` or `t3.medium`.
 
-Trong module, developer có thể khai báo variable validation:
+In the module, developers can declare variable validation:
 
 ```hcl
 variable "instance_type" {
@@ -285,14 +285,14 @@ variable "instance_type" {
       ["t3.small", "t3.medium"],
       var.instance_type
     )
-    error_message = "Module chỉ hỗ trợ t3.small hoặc t3.medium."
+    error_message = "Module only supports t3.small or t3.medium."
   }
 }
 ```
 
-Điều này bảo vệ người dùng module. Nhưng một module khác có thể khai báo `instance_type` riêng và không có validation tương tự.
+This protects module consumers. However, another module might declare its own `instance_type` without similar validation.
 
-Tổ chức có thể đặt policy trên plan để kiểm tra mọi `aws_instance` trong workspace thuộc phạm vi:
+The organization can place a policy on the plan to check every `aws_instance` in workspaces within scope:
 
 ```text
 Policy intent (pseudocode):
@@ -303,21 +303,21 @@ for each planned aws_instance:
         otherwise deny the run
 ```
 
-Policy này kiểm tra resource trong plan bất kể module đã tự khai báo validation hay chưa. Khi instance type không được phép, policy gate chặn apply theo enforcement level đã chọn.
+This policy inspects resources in the plan regardless of whether the module declared its own validation. When an instance type is disallowed, the policy gate blocks the apply according to the selected enforcement level.
 
-Hai lớp có vai trò khác nhau: validation giúp developer nhận lỗi sớm và gần nơi khai báo; policy bảo đảm tiêu chuẩn chung được áp dụng trên toàn phạm vi organization.
+The two layers have different roles: validation helps developers catch errors early and close to declaration; policy ensures shared standards are enforced across the entire organizational scope.
 
-## 13. Ví dụ policy bảo mật
+## 13. Security Policy Examples
 
-Một policy tổ chức có thể yêu cầu:
+An organizational policy may require:
 
-- Storage/database phải bật encryption.
-- Security group không được cho phép `0.0.0.0/0` vào cổng quản trị.
-- Resource production phải nằm trong region được phê duyệt.
-- Instance không được gán public IP nếu workload không có exception.
-- Mọi resource cần tag owner và cost center.
+- Storage/databases must have encryption enabled.
+- Security groups must not allow `0.0.0.0/0` to administrative ports.
+- Production resources must reside in approved regions.
+- Instances must not be assigned public IPs unless the workload has an exception.
+- Every resource must have owner and cost center tags.
 
-Ví dụ policy intent cho security group:
+Example policy intent for security groups:
 
 ```text
 Policy intent (pseudocode):
@@ -328,15 +328,15 @@ for each planned security group ingress rule:
         deny source range ::/0
 ```
 
-Policy cần xử lý cả IPv4 và IPv6, cả rule inline lẫn resource rule riêng nếu provider biểu diễn chúng ở nhiều loại resource. Policy phải hiểu các hành động create/update/delete và các trường hợp giá trị chưa biết.
+Policies must handle both IPv4 and IPv6, and both inline rules and separate rule resources if the provider represents them across multiple resource types. Policies must understand create/update/delete actions and cases with unknown values.
 
-Không viết policy chỉ dựa trên tên resource hoặc một field đơn lẻ nếu cùng một quyền truy cập có thể được cấu hình qua nhiều resource type. Hãy xác định đầy đủ schema và mô hình mạng mà policy cần bảo vệ.
+Do not write a policy based solely on a resource name or a single field if the same access can be configured through multiple resource types. Identify the complete schema and network model the policy needs to protect.
 
-## 14. Ví dụ policy bắt buộc tag
+## 14. Mandatory Tagging Policy Example
 
-Tag giúp gắn ownership, environment và chi phí vào tài nguyên. Tổ chức có thể yêu cầu mọi resource được quản lý phải có các tag chuẩn.
+Tags help attach ownership, environment, and cost attribution to resources. An organization may require all managed resources to have standard tags.
 
-Ví dụ module tự khai báo:
+Example of a module declaring its own:
 
 ```hcl
 variable "owner" {
@@ -355,21 +355,21 @@ locals {
 }
 ```
 
-Policy tập trung có thể kiểm tra `tags` trong các planned resource và từ chối khi thiếu `Owner` hoặc `CostCenter`. Điều này bảo vệ cả resource được tạo từ module cũ, module bên thứ ba hoặc cấu hình viết trực tiếp.
+A centralized policy can inspect `tags` in planned resources and reject when `Owner` or `CostCenter` is missing. This protects even resources created from legacy modules, third-party modules, or directly written configurations.
 
-Một số resource không hỗ trợ tag hoặc dùng schema tag khác. Policy cần có allowlist/resource-specific logic được review, tránh tạo false positive cho resource không có khả năng gắn tag.
+Some resources do not support tags or use a different tag schema. Policies need a reviewed allowlist or resource-specific logic to avoid false positives on untaggable resources.
 
-## 15. Ví dụ policy chi phí
+## 15. Cost Policy Examples
 
-Kiểm soát chi phí thường kết hợp nhiều cơ chế:
+Cost control typically combines multiple mechanisms:
 
-- Variable validation giới hạn input như `instance_count`.
-- Policy kiểm tra instance type, database size, region và resource class.
-- Cost estimation tính ước lượng thay đổi khi plan được tạo.
-- Approval bổ sung cho thay đổi vượt ngưỡng ngân sách.
-- Budget/alert ở cloud billing phát hiện chi phí thực tế sau triển khai.
+- Variable validation limiting inputs such as `instance_count`.
+- Policies checking instance types, database sizes, regions, and resource classes.
+- Cost estimation calculating estimated changes when a plan is generated.
+- Additional approval for changes exceeding budget thresholds.
+- Cloud billing budgets/alerts detecting actual costs after deployment.
 
-Ví dụ policy intent:
+Example policy intent:
 
 ```text
 Policy intent (pseudocode):
@@ -380,83 +380,83 @@ else:
     continue normal review
 ```
 
-Không phải mọi policy engine đều tự có dữ liệu cost estimate. Cần xác minh nền tảng có cung cấp cost estimation input cho policy runtime hay không. Nếu không, có thể thực hiện cost gate riêng trong pipeline bằng dữ liệu estimate từ công cụ được tổ chức phê duyệt.
+Not every policy engine automatically has cost estimate data. Verify whether the platform provides cost estimation inputs to the policy runtime. If not, a separate cost gate can be implemented in the pipeline using estimate data from an organization-approved tool.
 
-Cost estimation chỉ là ước lượng cho các resource và pricing model mà công cụ hỗ trợ. Nó có thể không bao gồm mọi chi phí như data transfer, support, license, usage biến thiên hoặc tài nguyên được tạo ngoài Terraform. Vì vậy, policy cost gate không thay thế budget và billing monitoring.
+Cost estimation is only an estimate for the resources and pricing models supported by the tool. It may omit costs such as data transfer, support, licenses, variable usage, or resources created outside Terraform. Therefore, a cost policy gate does not replace budgets and billing monitoring.
 
-## 16. Advisory policy không phải mandatory policy
+## 16. Advisory Policies Are Not Mandatory Policies
 
-Advisory policy rất hữu ích khi tổ chức đang thử nghiệm một tiêu chuẩn mới. Nó cung cấp feedback mà không chặn mọi run. Tuy nhiên, nếu quy định phải được tuân thủ trước khi apply, advisory là chưa đủ.
+Advisory policies are very useful when an organization is piloting a new standard. They provide feedback without blocking every run. However, if a rule must be complied with before apply, advisory is insufficient.
 
-Ví dụ rollout:
+Example rollout:
 
-1. Giai đoạn 1: advisory để đo số workspace vi phạm.
-2. Giai đoạn 2: sửa module và hướng dẫn team khắc phục.
-3. Giai đoạn 3: soft-mandatory để yêu cầu exception có phê duyệt.
-4. Giai đoạn 4: hard-mandatory cho invariant không được vi phạm.
+1. Phase 1: advisory to measure how many workspaces violate the rule.
+2. Phase 2: fix modules and guide teams through remediation.
+3. Phase 3: soft-mandatory to require approved exceptions.
+4. Phase 4: hard-mandatory for invariants that must not be violated.
 
-Không chuyển ngay mọi policy thành hard-mandatory nếu chưa kiểm tra độ bao phủ, false positive, resource ngoại lệ và khả năng remediation. Một policy sai có thể chặn toàn bộ release production.
+Do not immediately switch every policy to hard-mandatory without checking coverage, false positives, exception resources, and remediation feasibility. A faulty policy can block all production releases.
 
-## 17. Exception và policy override
+## 17. Exceptions and Policy Overrides
 
-Một số workload có nhu cầu hợp lệ khác tiêu chuẩn chung. Ví dụ hệ thống legacy cần một port quản trị tạm thời hoặc workload chuyên dụng cần instance type ngoài danh sách chuẩn.
+Some workloads have legitimate needs that differ from general standards. For example, a legacy system may temporarily need an administrative port, or a specialized workload may require an instance type outside the standard list.
 
-Exception cần có:
+An exception needs:
 
-- Owner chịu trách nhiệm.
-- Lý do nghiệp vụ và phạm vi resource cụ thể.
-- Policy/rule được miễn trừ.
-- Người phê duyệt có thẩm quyền.
-- Biện pháp bù trừ và đánh giá rủi ro.
-- Thời điểm hết hạn và ngày review lại.
-- Audit record liên kết với change request/run.
+- An accountable owner.
+- Business justification and specific resource scope.
+- The policy/rule being exempted.
+- An authorized approver.
+- Compensating controls and risk assessment.
+- An expiration time and review date.
+- An audit record linked to the change request/run.
 
-Không dùng exception vô thời hạn hoặc wildcard rộng như “bỏ qua toàn bộ policy cho workspace này”. Nếu nền tảng hỗ trợ override theo run, cần kiểm soát quyền override và lưu lại lý do. Với hard-mandatory, không giả định có thể override trong cùng workflow.
+Do not use indefinite exceptions or broad wildcards such as "skip all policies for this workspace." If the platform supports per-run overrides, control override permissions and record the justification. With hard-mandatory policies, do not assume overrides are possible within the same workflow.
 
-## 18. Ai sở hữu policy?
+## 18. Who Owns Policies?
 
-Policy cần owner rõ ràng vì nó có thể ảnh hưởng tới nhiều nhóm và nhiều lần triển khai.
+Policies need clear owners because they can affect many teams and many deployments.
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibility |
 | --- | --- |
-| Security team | Định nghĩa yêu cầu bảo mật và mức độ bắt buộc |
-| Platform team | Duy trì policy runtime, policy sets và scope workspace |
-| Cloud architecture | Định nghĩa region, service và architecture constraints |
-| FinOps | Đề xuất budget threshold, tagging và cost guardrails |
-| Application team | Sửa cấu hình/module để tuân thủ và đề xuất exception |
-| Audit/compliance | Kiểm tra bằng chứng policy evaluation và exception |
+| Security team | Defines security requirements and enforcement severity |
+| Platform team | Maintains the policy runtime, policy sets, and workspace scopes |
+| Cloud architecture | Defines region, service, and architecture constraints |
+| FinOps | Proposes budget thresholds, tagging, and cost guardrails |
+| Application team | Updates configurations/modules to comply and requests exceptions |
+| Audit/compliance | Reviews evidence of policy evaluation and exceptions |
 
-Thay đổi policy nên được review như thay đổi mã nguồn quan trọng: có version control, test, reviewer, rollout và rollback plan.
+Policy changes should be reviewed like critical source code changes: with version control, tests, reviewers, rollout, and a rollback plan.
 
-## 19. Scope policy set
+## 19. Policy Set Scope
 
-Policy set có thể được gán vào nhiều workspace hoặc phạm vi quản lý tùy khả năng của nền tảng. Thiết kế scope cần phản ánh tiêu chuẩn thực sự áp dụng.
+A policy set can be assigned to multiple workspaces or management scopes depending on platform capabilities. Scope design should reflect the standards actually enforced.
 
-Ví dụ:
+Examples:
 
-| Policy set | Scope | Enforcement gợi ý |
+| Policy Set | Scope | Suggested Enforcement |
 | --- | --- | --- |
-| `baseline-security` | Tất cả workspace | Hard-mandatory cho encryption và cấm public admin ingress |
-| `production-region` | Workspace production | Hard-mandatory cho region allowlist |
-| `cost-guardrails` | Project ứng dụng | Advisory khi thử nghiệm, sau đó soft-mandatory |
-| `tagging-standard` | Workspace có resource hỗ trợ tags | Soft-mandatory rồi hard-mandatory sau rollout |
-| `legacy-exceptions` | Scope hẹp theo workspace cụ thể | Có exception riêng, thời hạn và owner |
+| `baseline-security` | All workspaces | Hard-mandatory for encryption and prohibiting public admin ingress |
+| `production-region` | Production workspaces | Hard-mandatory for region allowlist |
+| `cost-guardrails` | Application projects | Advisory during pilot, then soft-mandatory |
+| `tagging-standard` | Workspaces with taggable resources | Soft-mandatory, then hard-mandatory after rollout |
+| `legacy-exceptions` | Narrow scope on specific workspaces | Dedicated exceptions, expiry, and owner |
 
-Nếu một workspace không thuộc scope của policy set, policy đó không bảo vệ workspace ấy. Cần kiểm tra scope thực tế sau khi gán, đặc biệt khi workspace mới được tạo hoặc chuyển project.
+If a workspace is not within a policy set's scope, that policy does not protect that workspace. Verify the actual scope after assignment, especially when new workspaces are created or moved between projects.
 
-## 20. Sentinel policy và dữ liệu Terraform
+## 20. Sentinel Policies and Terraform Data
 
-Sentinel policy trong hệ sinh thái Terraform có thể sử dụng các imports để đọc dữ liệu cấu hình, plan, state và thông tin run tùy runtime/API hỗ trợ.
+Sentinel policies in the Terraform ecosystem can use imports to read configuration, plan, state, and run information depending on runtime/API support.
 
-Một policy plan có thể kiểm tra:
+A plan policy can inspect:
 
-- Resource type và địa chỉ.
-- Hành động create, update, delete hoặc replace.
-- Giá trị thuộc tính trước/sau thay đổi.
-- Tag, region, instance type và cấu hình bảo mật.
-- Metadata workspace/run nếu được import.
+- Resource type and address.
+- Create, update, delete, or replace actions.
+- Attribute values before and after the change.
+- Tags, region, instance type, and security settings.
+- Workspace/run metadata if imported.
 
-Ví dụ mô tả logic Sentinel ở mức khái niệm:
+Conceptual example of Sentinel logic:
 
 ```text
 import Terraform plan data
@@ -468,68 +468,68 @@ for each planned resource change:
 main policy succeeds only when every applicable resource complies
 ```
 
-Khi viết Sentinel thực tế, cần dùng đúng import version và cấu trúc dữ liệu của runtime đang chạy. Kiểm thử policy với plan fixtures đại diện cho create/update/delete/replace, giá trị null/unknown và resource ngoài phạm vi.
+When writing actual Sentinel policies, use the exact import version and data structure of the running runtime. Test policies with plan fixtures representing create/update/delete/replace, null/unknown values, and out-of-scope resources.
 
-## 21. OPA policy trong CI hoặc nền tảng hỗ trợ
+## 21. OPA Policies in CI or Supported Platforms
 
-OPA dùng ngôn ngữ Rego và có thể đánh giá JSON input. Với Terraform, một pipeline có thể xuất plan JSON:
+OPA uses the Rego language and can evaluate JSON input. With Terraform, a pipeline can export plan JSON:
 
 ```bash
 terraform plan -out=tfplan
 terraform show -json tfplan > tfplan.json
 ```
 
-Sau đó truyền JSON cho policy runner, ví dụ Conftest/OPA theo cấu hình của tổ chức:
+Then pass the JSON to a policy runner, such as Conftest/OPA according to organizational configuration:
 
 ```bash
 conftest test tfplan.json --policy policy/
 ```
 
-Các lệnh trên là ví dụ cho một CI policy gate riêng. Nếu policy thất bại, pipeline phải chuyển exit status thành bước thất bại và chặn stage apply.
+The commands above are examples for a custom CI policy gate. If the policy fails, the pipeline must translate the exit status into a failed step and block the apply stage.
 
-Plan JSON có thể chứa dữ liệu nhạy cảm. Lưu và xử lý nó như artifact bí mật: không in toàn bộ ra log, không gửi tới dịch vụ công khai, giới hạn quyền truy cập và xóa theo retention policy.
+Plan JSON may contain sensitive data. Store and handle it as a secret artifact: do not print the entire file to logs, do not send it to public services, restrict access permissions, and delete it per the retention policy.
 
-Khi dùng OPA tích hợp trực tiếp với HCP Terraform/Terraform Enterprise, tuân theo schema input và quy trình policy set của phiên bản sản phẩm. Không giả định JSON từ `terraform show -json` luôn là input trực tiếp của mọi integration.
+When using OPA integrated directly with HCP Terraform/Terraform Enterprise, follow the input schema and policy set workflow of that product version. Do not assume JSON from `terraform show -json` is always the direct input for every integration.
 
-## 22. Test policy trước khi áp dụng bắt buộc
+## 22. Testing Policies Before Mandatory Enforcement
 
-Policy cũng là code và có thể sai. Cần test trước khi gán hard-mandatory.
+Policies are code and can have bugs. They must be tested before being assigned as hard-mandatory.
 
-Một policy test suite nên có:
+A policy test suite should cover:
 
-- Plan hợp lệ phải pass.
-- Plan vi phạm phải fail.
-- Resource ngoài phạm vi không bị chặn nhầm.
-- Create/update/delete/replace được xử lý đúng.
-- Thuộc tính null hoặc unknown được xử lý có chủ đích.
-- Resource không hỗ trợ thuộc tính policy không tạo false positive.
-- Exception hợp lệ được nhận diện đúng và hết hạn đúng.
-- Policy không phụ thuộc vào thứ tự resource trong plan.
-- Kết quả policy có thông báo đủ rõ để team khắc phục.
+- Valid plans must pass.
+- Violating plans must fail.
+- Out-of-scope resources are not mistakenly blocked.
+- Create/update/delete/replace are handled correctly.
+- Null or unknown attributes are handled intentionally.
+- Resources that do not support the policy's attribute do not cause false positives.
+- Valid exceptions are recognized properly and expire properly.
+- The policy does not depend on the order of resources in the plan.
+- Policy results provide messages clear enough for teams to remediate.
 
-Ví dụ test matrix:
+Example test matrix:
 
-| Trường hợp | Dữ liệu plan | Kết quả policy |
+| Case | Plan Data | Policy Result |
 | --- | --- | --- |
-| Instance đúng loại | `t3.small` | Pass |
-| Instance ngoài allowlist | `m7i.large` | Fail |
-| Resource không phải EC2 | `aws_s3_bucket` | Không áp dụng rule instance type |
-| Resource bị xóa | `after = null` | Bỏ qua thuộc tính after phù hợp |
-| Tag bắt buộc bị thiếu | Không có `CostCenter` | Fail |
-| Resource không hỗ trợ tag | Resource nằm trong exception schema | Không tạo false positive |
+| Approved instance type | `t3.small` | Pass |
+| Instance outside allowlist | `m7i.large` | Fail |
+| Non-EC2 resource | `aws_s3_bucket` | Instance type rule not applied |
+| Deleted resource | `after = null` | Skip `after` attributes appropriately |
+| Required tag missing | No `CostCenter` | Fail |
+| Untaggable resource | Resource in schema exception | No false positive |
 
-Không triển khai hard-mandatory chỉ dựa trên một ví dụ pass. Hãy dùng fixtures đại diện cho các resource và module đang chạy trong tổ chức.
+Do not deploy hard-mandatory based on a single passing example. Use fixtures representative of the resources and modules running in the organization.
 
-## 23. Kết hợp kiểm tra nội bộ và policy tập trung
+## 23. Combining Internal Checks and Centralized Policies
 
-Một mô hình hiệu quả có nhiều lớp:
+An effective model has multiple layers:
 
-1. Module dùng variable validation để phát hiện input sai ngay tại nơi khai báo.
-2. Precondition/postcondition bảo vệ invariant phụ thuộc resource cụ thể.
-3. `check` block cung cấp cảnh báo cho giả định không cần chặn.
-4. `terraform test` kiểm tra logic và trường hợp biên của module.
-5. Policy set kiểm tra các tiêu chuẩn bắt buộc trên plan của nhiều workspace.
-6. Approval và audit kiểm soát các exception và thay đổi production.
+1. Modules use variable validation to catch invalid inputs right at declaration.
+2. Preconditions/postconditions protect resource-specific invariants.
+3. `check` blocks provide warnings for assumptions that do not need to block.
+4. `terraform test` verifies module logic and edge cases.
+5. Policy sets verify mandatory standards across plans of multiple workspaces.
+6. Approvals and audits control exceptions and production changes.
 
 ```mermaid
 flowchart TD
@@ -545,90 +545,90 @@ flowchart TD
     I --> J[Runtime monitoring and cost controls]
 ```
 
-Không nên đặt tất cả quy tắc vào policy engine. Lỗi kiểu dữ liệu và contract của module nên được phát hiện sớm ở module; policy engine dành cho tiêu chuẩn chung và các điều kiện cần enforce xuyên suốt tổ chức.
+Do not put every rule into the policy engine. Data type errors and module contracts should be caught early in the module; the policy engine is for shared standards and conditions that must be enforced across the organization.
 
-## 24. Phân biệt policy gate với cloud controls
+## 24. Distinguishing Policy Gates from Cloud Controls
 
-Policy đánh giá plan trước apply, nhưng không thay thế mọi cơ chế bảo vệ ở cloud runtime.
+Policies evaluate plans before apply, but they do not replace all protections in the cloud runtime.
 
-| Cơ chế | Thời điểm | Vai trò |
+| Mechanism | Timing | Role |
 | --- | --- | --- |
-| Terraform policy gate | Trước apply | Chặn plan vi phạm quy tắc |
-| Cloud IAM | Khi API được gọi | Giới hạn identity được phép làm gì |
-| Cloud organization policy | Ở cloud control plane | Ngăn hoặc giới hạn cấu hình không được phép theo account/project |
-| Runtime monitoring | Sau triển khai | Phát hiện drift, hành vi và chi phí thực tế |
-| Budget alert | Khi chi phí phát sinh | Cảnh báo hoặc kích hoạt quy trình xử lý |
+| Terraform policy gate | Before apply | Blocks plans that violate rules |
+| Cloud IAM | When APIs are called | Restricts what an identity is allowed to do |
+| Cloud organization policy | At the cloud control plane | Prevents or limits disallowed configurations per account/project |
+| Runtime monitoring | After deployment | Detects drift, actual behavior, and actual costs |
+| Budget alert | When costs accrue | Alerts or triggers response workflows |
 
-Policy gate có thể bị bỏ qua nếu có một đường triển khai khác không chạy qua gate. Cloud IAM và organization policy cung cấp lớp bảo vệ độc lập ở control plane. Nên kết hợp các lớp này để giảm nguy cơ một pipeline sai cấu hình trở thành điểm bypass duy nhất.
+A policy gate can be bypassed if another deployment path does not run through the gate. Cloud IAM and organization policies provide an independent layer of protection at the control plane. Combine these layers to reduce the risk of a misconfigured pipeline becoming a single bypass point.
 
-## 25. CI/CD và bảo đảm policy không bị bỏ qua
+## 25. CI/CD and Ensuring Policies Cannot Be Bypassed
 
-Pipeline cần đảm bảo tất cả đường triển khai production đều đi qua policy gate tương ứng.
+Pipelines must ensure that all production deployment paths go through the corresponding policy gate.
 
-Checklist pipeline:
+Pipeline checklist:
 
-- Chỉ apply qua workspace/pipeline được tổ chức phê duyệt.
-- Policy set được gán đúng workspace/project.
-- Enforcement level phù hợp với mức độ rủi ro.
-- Không có job apply phụ bỏ qua policy gate.
-- Credential production chỉ cấp cho job sau khi qua các bước kiểm soát cần thiết.
-- Branch protection và CODEOWNERS bảo vệ policy source.
-- Policy change được test và review bởi owner phù hợp.
-- Plan artifact được gắn với commit/run và được bảo vệ.
-- Override/exception được ghi audit.
-- Kết quả policy evaluation được lưu để truy vết.
+- Only apply through organization-approved workspaces/pipelines.
+- Policy sets are assigned to the right workspaces/projects.
+- Enforcement levels match the level of risk.
+- No secondary apply job bypasses the policy gate.
+- Production credentials are issued only to jobs after required controls pass.
+- Branch protection and CODEOWNERS protect the policy source.
+- Policy changes are tested and reviewed by appropriate owners.
+- Plan artifacts are tied to the commit/run and protected.
+- Overrides/exceptions are audited.
+- Policy evaluation results are stored for traceability.
 
-Nếu CI chạy OPA bên ngoài HCP Terraform, cần kiểm soát quyền truy cập cloud credential để không có job khác apply trực tiếp trước khi policy job hoàn tất.
+If CI runs OPA outside HCP Terraform, control access to cloud credentials so no other job can apply directly before the policy job completes.
 
-## 26. False positive, remediation và trải nghiệm developer
+## 26. False Positives, Remediation, and Developer Experience
 
-Policy quá rộng hoặc không hiểu schema resource có thể chặn thay đổi hợp lệ. False positive kéo dài làm developer tìm cách bypass hoặc giảm niềm tin vào governance.
+Overly broad policies or policies that misunderstand resource schemas can block legitimate changes. Prolonged false positives lead developers to look for bypasses or lose trust in governance.
 
-Để giảm false positive:
+To reduce false positives:
 
-- Chỉ áp dụng rule cho resource type và thuộc tính có ý nghĩa.
-- Phân biệt create/update với delete khi policy cần.
-- Xử lý unknown/null một cách tường minh.
-- Có allowlist nhỏ, có owner và thời hạn.
-- Viết error message nêu resource address, thuộc tính và giá trị yêu cầu nếu không nhạy cảm.
-- Cung cấp ví dụ remediation trong tài liệu nhóm.
-- Theo dõi số lần fail và thời gian khắc phục.
+- Apply rules only to meaningful resource types and attributes.
+- Distinguish create/update from delete when the policy requires it.
+- Handle unknown/null explicitly.
+- Maintain a small allowlist with owners and expiration dates.
+- Write error messages stating the resource address, attribute, and required value if non-sensitive.
+- Provide remediation examples in team documentation.
+- Track failure counts and time to remediate.
 
-Policy không nên chỉ trả về “not compliant”. Một kết quả hữu ích cho biết rule nào vi phạm, vì sao, phạm vi nào bị ảnh hưởng và cách sửa.
+A policy should never just return "not compliant." A useful result indicates which rule was violated, why, which scope is affected, and how to fix it.
 
-## 27. Lỗi thường gặp và cách xử lý
+## 27. Common Errors and How to Handle Them
 
-| Biểu hiện | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| `terraform validate` pass nhưng policy fail | Validate không kiểm tra governance rule | Đọc policy result và sửa plan theo tiêu chuẩn tổ chức. |
-| `check` block warning nhưng apply vẫn tiếp tục | Check assertion không phải blocking gate | Dùng custom condition hoặc policy mandatory nếu cần chặn. |
-| Variable validation pass nhưng policy fail | Input hợp lệ với module nhưng resource vi phạm tiêu chuẩn chung | Kiểm tra plan và policy rule áp dụng cho resource. |
-| Policy không chạy trong workspace | Policy set chưa được gán đúng scope hoặc run workflow không đi qua policy runtime | Xác minh policy set, workspace/project và loại run. |
-| Advisory fail nhưng run vẫn tiếp tục | Enforcement level là advisory | Chuyển mức enforcement sau khi test và rollout. |
-| Soft-mandatory bị override quá dễ | Quyền override rộng hoặc thiếu audit | Giới hạn quyền, yêu cầu lý do và thời hạn exception. |
-| Hard-mandatory chặn resource hợp lệ | False positive hoặc schema không được xử lý | Thêm test fixture, sửa logic và rollout lại policy. |
-| OPA gate pass nhưng apply vẫn chạy khi policy fail | Pipeline không nối exit status policy với stage apply | Thiết lập dependency và fail-fast gate. |
-| Plan JSON lộ dữ liệu nhạy cảm | Artifact/log không được bảo vệ | Giới hạn quyền, không log toàn bộ JSON và đặt retention. |
-| Cost policy không phản ánh hóa đơn | Estimate thiếu một số chi phí hoặc dữ liệu chưa được cập nhật | Kết hợp billing/budget monitoring và cập nhật mô hình estimate. |
+| `terraform validate` passes but policy fails | Validate does not check governance rules | Read the policy result and fix the plan per organizational standards. |
+| `check` block warns but apply continues | Check assertions are not blocking gates | Use custom conditions or mandatory policies if blocking is required. |
+| Variable validation passes but policy fails | Input is valid for the module, but the resource violates shared standards | Check the plan and the policy rules applied to the resource. |
+| Policy does not run in workspace | Policy set is not assigned to the right scope or run workflow skips policy runtime | Verify the policy set, workspace/project, and run type. |
+| Advisory fails but run continues | Enforcement level is advisory | Upgrade enforcement level after testing and rollout. |
+| Soft-mandatory is overridden too easily | Broad override permissions or lack of audit | Restrict permissions, require justification, and set exception expiry. |
+| Hard-mandatory blocks valid resources | False positive or unhandled schema | Add test fixtures, fix logic, and re-roll out the policy. |
+| OPA gate fails/passes inconsistently and apply still runs | Pipeline does not connect policy exit status to the apply stage | Configure dependencies and a fail-fast gate. |
+| Plan JSON exposes sensitive data | Artifact/logs are unprotected | Restrict permissions, do not log full JSON, and set retention. |
+| Cost policy does not reflect the invoice | Estimate omits certain costs or uses stale data | Combine billing/budget monitoring and update the estimate model. |
 
-## 28. Quy trình đưa một policy mới vào production
+## 28. Process for Promoting a New Policy to Production
 
-1. Ghi rõ yêu cầu nghiệp vụ, rủi ro và resource type thuộc phạm vi.
-2. Xác định cơ chế phù hợp: module condition, policy-as-code hay cloud control.
-3. Chọn owner và reviewer cho policy.
-4. Viết policy cùng test fixtures pass/fail và trường hợp biên.
-5. Chạy advisory trên một tập workspace đại diện.
-6. Phân tích false positive và hướng dẫn team remediation.
-7. Sửa module/template dùng chung nếu cần để tuân thủ dễ dàng.
-8. Chuyển sang soft-mandatory với quy trình override có audit nếu policy cần exception.
-9. Chuyển sang hard-mandatory cho invariant không được vi phạm sau khi đã xác minh độ bao phủ.
-10. Theo dõi kết quả, exception và thay đổi policy theo chu kỳ review.
+1. Document the business requirement, risk, and resource types in scope.
+2. Determine the right mechanism: module condition, policy-as-code, or cloud control.
+3. Assign an owner and reviewer for the policy.
+4. Write the policy along with pass/fail and edge-case test fixtures.
+5. Run in advisory mode on a representative set of workspaces.
+6. Analyze false positives and guide teams on remediation.
+7. Update shared modules/templates if needed to make compliance easy.
+8. Move to soft-mandatory with an audited override process if the policy needs exceptions.
+9. Move to hard-mandatory for non-negotiable invariants once coverage is verified.
+10. Monitor results, exceptions, and policy changes on a review cycle.
 
-## 29. Bài thực hành
+## 29. Hands-On Exercise
 
-Thiết kế một bộ kiểm soát cho module triển khai EC2. Mục tiêu là phân loại điều kiện theo đúng lớp và xác định chính sách nào phải chặn apply ở cấp tổ chức.
+Design a control set for an EC2 deployment module. The goal is to classify conditions into the right layer and determine which policies must block apply at the organizational level.
 
-Đầu vào ví dụ:
+Example inputs:
 
 ```hcl
 variable "environment" {
@@ -636,7 +636,7 @@ variable "environment" {
 
   validation {
     condition     = contains(["development", "staging", "production"], var.environment)
-    error_message = "environment không được hỗ trợ."
+    error_message = "environment is not supported."
   }
 }
 
@@ -654,46 +654,46 @@ variable "owner" {
 }
 ```
 
-Yêu cầu governance:
+Governance requirements:
 
-- Chỉ triển khai trong `ap-southeast-1` hoặc `ap-northeast-1`.
-- Database/storage phải bật encryption.
-- Không cho phép security group mở SSH từ `0.0.0.0/0` hoặc `::/0`.
-- Mọi resource hỗ trợ tag phải có `Owner` và `CostCenter`.
-- Production instance type chỉ được dùng từ allowlist đã phê duyệt.
-- Thay đổi có estimated monthly cost vượt ngưỡng phải có approval bổ sung.
+- Deploy only in `ap-southeast-1` or `ap-northeast-1`.
+- Databases/storage must have encryption enabled.
+- Do not allow security groups to open SSH from `0.0.0.0/0` or `::/0`.
+- Every taggable resource must have `Owner` and `CostCenter`.
+- Production instance types may only come from an approved allowlist.
+- Changes with an estimated monthly cost exceeding a threshold must have additional approval.
 
-Thực hiện:
+Tasks:
 
-1. Phân loại từng yêu cầu thành validate, variable validation, pre/postcondition, `check`, test, policy gate hoặc cloud control.
-2. Viết variable validation cho `environment`.
-3. Viết một precondition phù hợp cho input `instance_type` hoặc encryption.
-4. Mô tả một `check` block chỉ phát warning và giải thích vì sao không dùng nó làm policy bắt buộc.
-5. Viết policy intent dạng pseudocode cho region allowlist và cấm SSH public.
-6. Chọn Sentinel hoặc OPA theo môi trường giả định và xác định dữ liệu plan cần đọc.
-7. Chọn enforcement level cho từng yêu cầu và giải thích.
-8. Thiết kế exception cho một workload legacy với owner, lý do, expiry và reviewer.
-9. Thiết kế rollout advisory → soft-mandatory → hard-mandatory.
-10. Xác định cách lưu policy result, plan artifact và approval evidence.
+1. Classify each requirement as validate, variable validation, pre/postcondition, `check`, test, policy gate, or cloud control.
+2. Write variable validation for `environment`.
+3. Write an appropriate precondition for `instance_type` or encryption input.
+4. Describe a `check` block that only emits a warning and explain why it is not used as a mandatory policy.
+5. Write pseudocode policy intent for the region allowlist and prohibiting public SSH.
+6. Choose Sentinel or OPA for a hypothetical environment and identify the plan data to read.
+7. Choose an enforcement level for each requirement and explain why.
+8. Design an exception for a legacy workload with owner, justification, expiry, and reviewer.
+9. Design the advisory → soft-mandatory → hard-mandatory rollout.
+10. Specify how to store policy results, plan artifacts, and approval evidence.
 
-Không cần tài khoản cloud thật để hoàn thành bài. Có thể nộp sơ đồ workflow, bảng phân loại và pseudocode policy.
+No real cloud account is needed to complete this exercise. You may submit a workflow diagram, classification table, and policy pseudocode.
 
-## Tự kiểm tra
+## Self-Check
 
-- `terraform validate` kiểm tra điều gì và không kiểm tra điều gì?
-- Variable validation khác policy tổ chức ở phạm vi áp dụng như thế nào?
-- Precondition và postcondition có vai trò gì?
-- Vì sao `check` block không phù hợp với invariant bắt buộc phải chặn apply?
-- `terraform test` chứng minh điều gì và không tự enforce điều gì trong organization?
-- Policy-as-code đánh giá dữ liệu nào và thường chạy ở giai đoạn nào?
-- Sentinel và OPA khác nhau ở ngôn ngữ và cách tích hợp ra sao?
-- Advisory, soft-mandatory và hard-mandatory khác nhau thế nào?
-- Exception cần thông tin và thời hạn gì?
-- Vì sao cần kết hợp policy gate với cloud IAM và organization policy?
-- Cost estimation khác billing thực tế như thế nào?
-- Làm sao giảm false positive trước khi bật hard-mandatory?
+- What does `terraform validate` check, and what does it not check?
+- How does variable validation differ from organizational policy in scope of application?
+- What are the roles of preconditions and postconditions?
+- Why is a `check` block unsuitable for mandatory invariants that must block apply?
+- What does `terraform test` prove, and what does it not automatically enforce across an organization?
+- What data does policy-as-code evaluate, and at which stage does it typically run?
+- How do Sentinel and OPA differ in language and integration?
+- How do advisory, soft-mandatory, and hard-mandatory differ?
+- What information and duration does an exception require?
+- Why is it necessary to combine policy gates with cloud IAM and organization policies?
+- How does cost estimation differ from actual billing?
+- How do you reduce false positives before enabling hard-mandatory?
 
-## Tài liệu tham khảo
+## References
 
 - Terraform validate: https://developer.hashicorp.com/terraform/cli/commands/validate
 - Custom conditions: https://developer.hashicorp.com/terraform/language/expressions/custom-conditions

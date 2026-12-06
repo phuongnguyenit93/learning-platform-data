@@ -1,95 +1,95 @@
-# Ngừng nhận yêu cầu mới trước khi kết thúc tiến trình
+# Stopping New Requests Before Terminating the Process
 
-## 1. Vấn đề: container dừng đúng lệnh nhưng request vẫn bị mất
+## 1. The Problem: Container Stops on Command, Yet Requests Still Drop
 
-Một ứng dụng HTTP trong Docker Compose đang xử lý đơn hàng, ghi database hoặc chuyển dữ liệu lên object storage. Khi người vận hành chạy `docker compose stop`, `docker compose down` hoặc cập nhật service, container phải dừng. Nếu chương trình thoát ngay khi nhận tín hiệu, những yêu cầu đang xử lý có thể:
+An HTTP application in Docker Compose is processing orders, writing to a database, or uploading data to object storage. When an operator runs `docker compose stop`, `docker compose down`, or updates the service, the container must stop. If the program exits immediately upon receiving a signal, in-flight requests may:
 
-- bị ngắt giữa chừng, khiến client nhận lỗi `connection reset` hoặc timeout;
-- ghi một phần dữ liệu rồi chưa kịp commit hoặc xác nhận kết quả;
-- chưa flush log, chưa đóng transaction, chưa trả kết quả cho client;
-- tiếp tục nhận yêu cầu mới trong lúc không còn đủ thời gian xử lý chúng;
-- buộc Docker dùng `SIGKILL` vì quá thời hạn dừng, làm mất cơ hội cleanup.
+- get cut off mid-flight, leaving clients with `connection reset` or timeout errors;
+- write partial data without committing or confirming results;
+- miss flushing logs, closing transactions, or sending client responses;
+- keep accepting new requests when insufficient time remains to process them;
+- force Docker to send `SIGKILL` upon hitting the stop deadline, losing the chance to clean up.
 
-**Graceful shutdown** là quy trình dừng có chủ đích để giảm những rủi ro đó. Phần quan trọng nhất của quy trình là **ngừng nhận công việc mới trước khi kết thúc tiến trình**, đồng thời cho công việc đang thực thi một khoảng thời gian hoàn tất hoặc hủy một cách an toàn.
+**Graceful shutdown** is an intentional shutdown sequence designed to mitigate those risks. The most critical part of that sequence is **stopping new work before terminating the process**, while giving in-flight work a bounded window to finish or cancel safely.
 
-Bài thuộc chương **Tiến trình và dừng an toàn** của module **DEVOPS_DOCKER_COMPOSE**. Người học sẽ hiểu tín hiệu dừng, trạng thái readiness, cơ chế drain, cách phối hợp `stop_signal`/`stop_grace_period`, PID 1, `init`, healthcheck và ứng dụng thực tế. Ví dụ có một stack Compose nhiều service, network nội bộ, named volume và quy trình kiểm thử để tái tạo được kết quả; những giới hạn với database, secrets và gateway cũng được làm rõ.
+This lesson belongs to the **Processes and Graceful Shutdown** chapter of the **DEVOPS_DOCKER_COMPOSE** module. You will learn stop signals, readiness state, drain mechanics, coordinating `stop_signal`/`stop_grace_period`, PID 1, `init`, healthchecks, and real-world usage. The example features a multi-service Compose stack, an internal network, a named volume, and a reproducible test workflow; limitations regarding databases, secrets, and gateways are also clarified.
 
-> **Điểm mấu chốt:** Docker Compose có thể gửi tín hiệu cho tiến trình dừng, nhưng **Compose không tự làm cho ứng dụng ngừng nhận request mới hoặc đợi request đang xử lý theo logic nghiệp vụ**. Phần đó phải được thực hiện bởi ứng dụng và, khi có nhiều instance, bởi bộ định tuyến lưu lượng bên ngoài.
+> **Key takeaway:** Docker Compose can send a stop signal to the process, but **Compose does not automatically make an application stop accepting new requests or wait for in-flight work according to business logic**. That part must be handled by the application and, across multiple instances, by external traffic routing.
 
-## 2. Định nghĩa “ngừng nhận yêu cầu mới” chính xác hơn
+## 2. Defining "Stop Accepting New Requests" More Precisely
 
-Một HTTP server bình thường có thể nhận thêm connection hoặc request trong khi những request cũ chưa hoàn thành. Dừng an toàn tách hai loại công việc:
+A normal HTTP server can keep accepting new connections or requests while older requests have not yet finished. Safe shutdown separates two categories of work:
 
-| Loại yêu cầu | Trước khi drain | Sau khi bắt đầu drain | Mục tiêu |
+| Request Type | Before Drain | Once Drain Starts | Goal |
 |---|---|---|---|
-| **Đang xử lý (in-flight)** | Được ứng dụng chấp nhận và đang chạy | Cho hoàn thành trong giới hạn thời gian, hoặc hủy có kiểm soát | Không làm hỏng dữ liệu và cố gắng trả response hợp lệ |
-| **Mới đến** | Có thể được chấp nhận | Không nhận thêm việc mới; có thể trả `503 Service Unavailable`, đóng listener hoặc để gateway chuyển sang instance khác | Không làm tăng số việc đang chờ dừng |
-| **Request kiểm tra readiness** | Trả healthy/ready | Trả **not ready** trong lúc drain | Báo cho thành phần có theo dõi readiness ngừng định tuyến |
-| **Kết nối giữ lâu** | Có thể còn mở | Cần chính sách đóng/giới hạn thời gian riêng | Không để graceful shutdown kéo dài vô hạn |
-| **Background job/consumer** | Tiếp tục lấy việc từ queue | Ngừng claim message mới; hoàn tất hoặc trả lại việc chưa ack | Tránh xử lý trùng/làm mất message |
+| **In-flight** | Accepted by the application and currently running | Allowed to complete within a time limit, or canceled cleanly | Avoid corrupting data and attempt to return a valid response |
+| **Newly arriving** | May be accepted | Accept no new work; may return `503 Service Unavailable`, close the listener, or let a gateway route to another instance | Avoid growing the backlog waiting for shutdown |
+| **Readiness probe requests** | Returns healthy/ready | Returns **not ready** during drain | Signal readiness-aware components to stop routing traffic |
+| **Long-lived connections** | May stay open | Need dedicated close/timeout policies | Prevent graceful shutdown from blocking indefinitely |
+| **Background jobs/consumers** | Continue pulling work from queues | Stop claiming new messages; finish or nack/requeue unacked work | Avoid duplicate processing or lost messages |
 
-**Drain** không nhất thiết là “dừng nhận TCP ngay lập tức”. Một service có thể vẫn giữ listener để trả HTTP 503 cho request mới và cho phép proxy kiểm tra readiness. Hoặc nó có thể ngừng accept connection mới. Cần chọn cách tương thích với giao thức và hạ tầng đang dùng.
+**Draining** does not necessarily mean "drop TCP immediately." A service may keep its listener open to return HTTP 503 for new requests and allow proxies to observe readiness, or it may stop accepting new connections. Choose the approach compatible with your protocol and infrastructure.
 
-### 2.1. Hai tầng ngừng nhận
+### 2.1. Two Layers of Stopping Intake
 
-Có hai việc bổ trợ nhưng khác nhau:
+There are two complementary but distinct actions:
 
-1. **Tầng gateway/load balancer:** rút instance khỏi nhóm upstream đang nhận traffic; chờ một thời gian để trạng thái mới được quan sát và các kết nối cũ được xử lý.
-2. **Tầng ứng dụng:** đặt cờ `draining`, chuyển endpoint `/ready` sang 503, từ chối công việc mới, giữ những tác vụ đã chấp nhận tới khi hoàn thành hoặc timeout.
+1. **Gateway/load balancer layer:** remove the instance from the active upstream pool; wait briefly for the new state to propagate and existing connections to settle.
+2. **Application layer:** set a `draining` flag, switch `/ready` to 503, reject new work, and keep accepted tasks running until completion or timeout.
 
-Nếu chỉ làm bước 2 nhưng gateway vẫn gửi request vào instance, client có thể thấy nhiều HTTP 503. Nếu chỉ làm bước 1 nhưng ứng dụng tiếp tục tự nhận việc từ queue, vẫn có công việc mới xuất hiện trước lúc dừng.
+If you do only step 2 while the gateway keeps sending requests to the instance, clients will see bursts of HTTP 503s. If you do only step 1 while the application keeps pulling jobs from a queue, new work will still enter right before shutdown.
 
-### 2.2. Chuỗi thời gian hợp lý
+### 2.2. A Sensible Timeline
 
 ```mermaid
 sequenceDiagram
     participant O as Operator/Deploy
-    participant G as Gateway (nếu có)
+    participant G as Gateway (if any)
     participant A as API container
-    participant R as Request đang xử lý
-    O->>A: Yêu cầu pre-drain
+    participant R as In-flight request
+    O->>A: Pre-drain request
     A->>A: draining=true, readiness=503
-    G->>A: Probe /ready (nếu được cấu hình)
+    G->>A: Probe /ready (if configured)
     A-->>G: 503 Not Ready
-    G->>G: Ngừng chuyển request mới tới instance
-    O->>A: SIGTERM qua Docker stop
-    A->>A: Ngừng accept/không nhận việc mới
-    R->>A: Hoàn thành request đã được nhận
-    A-->>R: Trả response hoặc kết thúc có kiểm soát
-    A->>A: Flush, đóng pool và giải phóng tài nguyên
-    A-->>O: Thoát tiến trình
+    G->>G: Stop routing new requests to instance
+    O->>A: SIGTERM via Docker stop
+    A->>A: Stop accepting / reject new work
+    R->>A: Complete already-accepted request
+    A-->>R: Return response or terminate cleanly
+    A->>A: Flush, close pools, release resources
+    A-->>O: Process exits
 ```
 
-Sơ đồ trên mô tả **quy trình có phối hợp**. Compose chạy trên một host **không tích hợp sẵn load balancer và không tự đợi gateway ngừng route**. Nếu không có gateway, phần pre-drain chỉ giúp ứng dụng từ chối request mới và hoàn thành những request cũ, **không bảo đảm triển khai không gián đoạn**.
+The diagram illustrates a **coordinated workflow**. Compose running on a single host **does not include a built-in load balancer and does not automatically wait for gateways to stop routing**. Without a gateway, pre-drain only helps the app refuse new work and finish old requests; **it does not guarantee zero-downtime deployment**.
 
-## 3. Docker thực sự làm gì khi dừng container?
+## 3. What Does Docker Actually Do When Stopping a Container?
 
-### 3.1. Mặc định: gửi tín hiệu dừng rồi chờ một khoảng grace
+### 3.1. Default: Send Stop Signal, Then Wait for a Grace Period
 
-Trên Linux container, khi Docker dừng container theo cách bình thường:
+On Linux containers, during a normal Docker stop:
 
-1. Docker gửi tín hiệu dừng được cấu hình tới tiến trình chính **PID 1**. Nếu không cấu hình khác, đó là `SIGTERM`.
-2. Docker chờ tiến trình thoát, trong một **grace period**.
-3. Nếu hết hạn mà container vẫn chưa dừng, Docker có thể cưỡng bức kết thúc bằng `SIGKILL`.
+1. Docker sends the configured stop signal to the main process **PID 1**. Unless configured otherwise, this is `SIGTERM`.
+2. Docker waits for the process to exit during a **grace period**.
+3. If the deadline expires and the container is still running, Docker may force termination with `SIGKILL`.
 
 ```mermaid
 flowchart TD
-    Stop["docker compose stop / down<br/>hoặc thao tác recreate"]
-    Signal["Docker gửi stop_signal<br/>mặc định SIGTERM"]
-    Handler["Ứng dụng nhận tín hiệu<br/>đặt draining và dừng nhận mới"]
-    Inflight{"In-flight đã hoàn tất<br/>trước thời hạn?"}
-    Exit["Thoát bình thường<br/>đóng tài nguyên"]
-    Kill["Hết grace period<br/>Docker gửi SIGKILL"]
+    Stop["docker compose stop / down<br/>or recreate operation"]
+    Signal["Docker sends stop_signal<br/>default SIGTERM"]
+    Handler["App receives signal<br/>sets draining and stops new intake"]
+    Inflight{"In-flight finished<br/>before deadline?"}
+    Exit["Exit normally<br/>close resources"]
+    Kill["Grace period expires<br/>Docker sends SIGKILL"]
     Stop --> Signal --> Handler --> Inflight
-    Inflight -->|"Có"| Exit
-    Inflight -->|"Chưa"| Kill
+    Inflight -->|"Yes"| Exit
+    Inflight -->|"Not yet"| Kill
 ```
 
-**SIGTERM không phải SIGKILL**: SIGTERM có thể được ứng dụng xử lý, còn SIGKILL không thể bị ứng dụng bắt hoặc trì hoãn. Nếu handler SIGTERM không được thực thi do tín hiệu không tới chương trình thật, tăng timeout có thể không giúp.
+**`SIGTERM` is not `SIGKILL`**: `SIGTERM` can be handled by the application, whereas `SIGKILL` cannot be caught or delayed by the application. If the `SIGTERM` handler never runs because the signal failed to reach the real program, raising timeouts will not help.
 
-Mặc định thời gian chờ của Docker Engine thường là **10 giây với Linux container** nếu không có cấu hình khác; trên nền tảng khác giá trị có thể khác. Không dựa vào mặc định này cho một request có thể cần 20–30 giây.
+Docker Engine's default wait duration is typically **10 seconds for Linux containers** unless configured otherwise; on other platforms defaults may differ. Do not rely on this default for requests that can take 20–30 seconds.
 
-### 3.2. stop_signal và stop_grace_period trong Compose
+### 3.2. `stop_signal` and `stop_grace_period` in Compose
 
 ```yaml
 services:
@@ -99,102 +99,102 @@ services:
     stop_grace_period: 30s
 ```
 
-- `stop_signal: SIGTERM` chọn tín hiệu Docker gửi khi yêu cầu dừng container. Nếu image Dockerfile dùng `STOPSIGNAL` khác, Compose có thể ghi đè bằng giá trị được khai báo.
-- `stop_grace_period: 30s` cho phép tiến trình một khoảng thời gian để xử lý tín hiệu và tự thoát trước khi bị Docker cưỡng bức dừng.
-- Đây là **giới hạn an toàn bên ngoài**, không phải yêu cầu tự động ngừng request mới. Ứng dụng vẫn phải biết xử lý SIGTERM.
+- `stop_signal: SIGTERM` selects the signal Docker sends when requesting the container to stop. If the image Dockerfile specifies a different `STOPSIGNAL`, Compose can override it with the declared value.
+- `stop_grace_period: 30s` gives the process time to handle the signal and exit on its own before Docker forces termination.
+- This is an **external safety bound**, not an automatic command to stop accepting new requests. The application still must handle `SIGTERM`.
 
-Mẫu image ở ví dụ chỉ là placeholder; thay bằng image thật có ứng dụng hỗ trợ shutdown thích hợp.
+The image in the example is a placeholder; substitute a real image whose application supports proper shutdown.
 
-### 3.3. Thao tác CLI và sự khác nhau
+### 3.3. CLI Operations and Their Differences
 
-| Lệnh | Hành vi chính | Có thực hiện drain nghiệp vụ tự động không? |
+| Command | Primary Behavior | Automatically Drains Business Logic? |
 |---|---|---|
-| `docker compose stop api` | Yêu cầu container service dừng, giữ container để có thể start lại | **Không**; chỉ gửi tín hiệu và chờ |
-| `docker compose stop -t 30 api` | Stop với timeout chờ 30 giây cho thao tác này | Không; ứng dụng phải tự drain |
-| `docker compose restart api` | Stop rồi start lại container đã có | Không tự phối hợp gateway; không áp dụng các thay đổi Compose YAML mới |
-| `docker compose down` | Dừng rồi xóa container/network do project quản lý | Không tự đảm bảo hoàn thành request; named volume thường được giữ |
-| `docker compose up -d` với config/image mới | Có thể stop/recreate container | Cần app hỗ trợ shutdown; có thể gián đoạn |
-| `docker compose kill api` | Mặc định gửi `SIGKILL` để buộc dừng | **Không**; thường bỏ qua cơ hội graceful cleanup |
-| `docker compose kill -s SIGUSR1 api` | Gửi tín hiệu được chọn thay vì SIGKILL | Chỉ có tác dụng pre-drain nếu **app đăng ký xử lý SIGUSR1** |
+| `docker compose stop api` | Requests the service container to stop, keeping the container for restart | **No**; only sends signal and waits |
+| `docker compose stop -t 30 api` | Stops with a 30-second wait timeout for this operation | No; the app must drain itself |
+| `docker compose restart api` | Stops then starts the existing container | Does not coordinate gateways; does not apply new Compose YAML changes |
+| `docker compose down` | Stops then removes project-managed containers/networks | Does not guarantee request completion; named volumes are usually kept |
+| `docker compose up -d` with new config/image | May stop/recreate the container | Requires app shutdown support; can disrupt traffic |
+| `docker compose kill api` | Sends `SIGKILL` by default to force termination | **No**; usually bypasses graceful cleanup |
+| `docker compose kill -s SIGUSR1 api` | Sends the chosen signal instead of `SIGKILL` | Works for pre-drain only if **the app registers a `SIGUSR1` handler** |
 
-Đừng dùng `docker compose kill` không có `-s` để kiểm thử graceful shutdown; nó mặc định gửi SIGKILL. Với PostgreSQL, Redis hoặc API có dữ liệu quan trọng, việc kill cưỡng bức có thể gây recovery hoặc rủi ro hỏng giao dịch, tùy hệ thống.
+Do not run `docker compose kill` without `-s` to test graceful shutdown; it sends `SIGKILL` by default. For PostgreSQL, Redis, or APIs with critical data, forced killing can trigger crash recovery or risk transaction corruption depending on the system.
 
-**`docker compose stop -t`** là tùy chọn timeout cho lệnh; **`stop_grace_period`** là cấu hình lưu trong service khi tạo container. Khi điều tra, xác minh cả hai thay vì suy một giới hạn từ lệnh chưa được ghi lại.
+**`docker compose stop -t`** is a per-command timeout flag; **`stop_grace_period`** is the service setting stored when the container is created. When investigating, verify both rather than guessing a limit from undocumented commands.
 
-### 3.4. Đừng nhầm stop_grace_period với healthcheck
+### 3.4. Do Not Confuse `stop_grace_period` with Healthchecks
 
-- `healthcheck` đánh giá ứng dụng có sẵn sàng/khỏe theo probe hay không.
-- `stop_grace_period` đặt thời gian Docker cho phép container dừng.
-- `restart: unless-stopped` quản lý việc chạy lại container khi tiến trình thoát theo chính sách.
-- `depends_on: condition: service_healthy` chủ yếu là **điều phối khởi động**, không phải cơ chế drain lúc dừng.
+- `healthcheck` evaluates whether the app passes probes.
+- `stop_grace_period` sets how long Docker waits for the container to stop.
+- `restart: unless-stopped` governs restarting the container when the process exits per policy.
+- `depends_on: condition: service_healthy` is primarily **startup coordination**, not a shutdown drain mechanism.
 
-Chuyển từ `healthy` sang `unhealthy` **không khiến Docker Engine tự stop hoặc restart container**. Và healthcheck `unhealthy` **không tự khiến proxy ngừng gửi traffic** nếu proxy không được cấu hình sử dụng trạng thái readiness đó.
+Flipping from `healthy` to `unhealthy` **does not cause Docker Engine to automatically stop or restart the container**. Nor does an `unhealthy` healthcheck **automatically stop a proxy from routing traffic** unless the proxy is explicitly configured to use that readiness state.
 
-## 4. Tầng ứng dụng: thứ tự dừng an toàn
+## 4. Application Layer: Safe Shutdown Sequence
 
-Một trình tự thực dụng:
+A practical sequence:
 
-1. **Đặt cờ draining** ngay khi nhận yêu cầu dừng (hoặc tín hiệu pre-drain). Thao tác phải idempotent nếu bị gọi nhiều lần.
-2. **Báo không ready**: endpoint `/ready` trả 503. Nếu có ingress/load balancer, chờ nó ngừng định tuyến trước khi tắt listener; chỉ có hiệu quả khi gateway thực sự theo dõi readiness.
-3. **Ngăn request/job mới**: từ chối request mới bằng 503 hoặc dừng accept, ngừng poll queue, ngừng scheduler lấy công việc mới.
-4. **Đợi in-flight** hoàn thành trong **ngân sách nội bộ nhỏ hơn grace period**; theo dõi số tác vụ đang chạy.
-5. **Đóng tài nguyên có trật tự**: flush log/buffer, commit hoặc rollback transaction, đóng connection pool, giải phóng lock/lease và ghi nhận tiến trình.
-6. **Thoát tiến trình** trước khi Docker hết hạn; nếu quá hạn, app cần chính sách hủy an toàn thay vì đợi mãi.
-7. **Xác minh kết quả** qua logs, exit code, request đang chờ và dữ liệu bền vững.
+1. **Set the draining flag** as soon as a stop request (or pre-drain signal) arrives. The operation should be idempotent if triggered multiple times.
+2. **Report not ready**: `/ready` returns 503. If an ingress/load balancer exists, wait for it to stop routing before closing the listener; this helps only when the gateway actually checks readiness.
+3. **Block new requests/jobs**: reject new requests with 503 or stop accepting connections, stop polling queues, and stop schedulers from picking up new tasks.
+4. **Wait for in-flight work** to finish within an **internal budget smaller than the grace period**; track active tasks.
+5. **Close resources in order**: flush logs/buffers, commit or roll back transactions, close connection pools, release locks/leases, and record progress.
+6. **Exit the process** before Docker's deadline expires; on timeout, the app needs a safe cancellation policy instead of waiting forever.
+7. **Verify the outcome** via logs, exit code, pending requests, and durable data.
 
-### 4.1. Có một điểm giao tranh (race) phải tránh
+### 4.1. A Race Condition You Must Avoid
 
-Giả sử thread A kiểm tra `draining == false` rồi định bắt đầu request, đúng lúc thread B nhận SIGTERM và đặt `draining = true`. Nếu việc kiểm tra cờ và tăng đếm in-flight không được đồng bộ đúng, request mới có thể được chấp nhận **sau thời điểm cắt nhận** nhưng không được tính vào số request phải đợi.
+Suppose thread A checks `draining == false` and is about to start a request right as thread B receives `SIGTERM` and sets `draining = true`. If checking the flag and incrementing the in-flight counter are not properly synchronized, a new request can be accepted **after the cutoff** without being counted among the requests to wait for.
 
-Với ứng dụng đa luồng, cần **atomic check-and-register**: kiểm tra draining và ghi nhận tác vụ đang chạy trong cùng vùng được đồng bộ. Với async server dùng event loop, tương đương là cơ chế đăng ký request và trạng thái đóng listener được phối hợp có chủ đích.
+In multithreaded apps, use an **atomic check-and-register**: check draining and register the active task under the same synchronization lock. In async event-loop servers, the equivalent is coordinating request registration with listener closure deliberately.
 
-Không thể giải quyết race này chỉ bằng cách thêm `sleep 5` vào entrypoint.
+This race cannot be fixed merely by adding `sleep 5` to an entrypoint.
 
-### 4.2. Thế nào là request in-flight đã hoàn thành?
+### 4.2. What Counts as a Completed In-Flight Request?
 
-Tùy nghiệp vụ, điều kiện hoàn thành có thể là:
+Depending on business semantics, completion may mean:
 
-- HTTP response đã được gửi thành công hoặc client đã nhận một trạng thái cuối cùng;
-- transaction đã commit hoặc rollback rõ ràng;
-- message từ queue đã được xử lý và ack sau khi side effect thành công;
-- file đã được ghi vào nơi lưu trữ cần thiết, checksum hoặc metadata đã được xác minh;
-- tác vụ có cơ chế idempotency/retry khi client không nhận được xác nhận dù server đã commit.
+- the HTTP response was sent successfully or the client received a final status;
+- the transaction was explicitly committed or rolled back;
+- the queue message was processed and acked after side effects succeeded;
+- the file was written to target storage with checksum or metadata verified;
+- the operation has idempotency/retry support if the client misses the confirmation after the server commits.
 
-**Graceful shutdown không thể bảo đảm “exactly once” chỉ bằng việc đợi thêm**. Ví dụ server commit database thành công nhưng kết nối bị cắt trước khi trả response; client retry có thể tạo tác vụ trùng nếu API không hỗ trợ idempotency key.
+**Graceful shutdown cannot guarantee "exactly once" merely by waiting longer.** For instance, if the server commits to the database and the connection drops before sending the response, a client retry can duplicate work unless the API supports idempotency keys.
 
-### 4.3. Giao thức giữ kết nối lâu cần quy tắc riêng
+### 4.3. Long-Lived Connection Protocols Need Explicit Rules
 
-HTTP keep-alive, WebSocket, server-sent events, gRPC streaming, long polling và các consumer đọc queue có thể giữ connection hoặc job rất lâu. Server cần giới hạn:
+HTTP keep-alive, WebSockets, server-sent events, gRPC streaming, long polling, and queue consumers can hold connections or jobs open for a long time. The server should enforce bounds:
 
-- không nhận stream mới sau khi drain;
-- thông báo đóng kết nối theo giao thức nếu có thể;
-- đặt deadline cho stream hiện có;
-- tránh chờ vô hạn vì client không chịu đóng;
-- có cơ chế tiếp tục/reconnect an toàn từ instance mới.
+- accept no new streams once draining;
+- signal connection closure at the protocol level when supported;
+- apply deadlines to existing streams;
+- avoid waiting forever for an uncooperative client to disconnect;
+- support safe resumption/reconnection to a new instance.
 
-Một `stop_grace_period: 30s` không bảo đảm hoàn tất một stream sống hàng giờ. Cần thiết kế giao thức và ứng dụng để chuyển phiên/tiếp tục công việc.
+A `stop_grace_period: 30s` will not finish a multi-hour stream. Protocols and applications must be designed to hand off sessions or resume work.
 
-## 5. Readiness, healthcheck và load balancer: đừng đánh đồng
+## 5. Readiness, Healthchecks, and Load Balancers: Keep Them Distinct
 
-### 5.1. Readiness báo “đừng gửi việc mới”, không phải “process đã chết”
+### 5.1. Readiness Means "Stop Sending New Work," Not "Process Is Dead"
 
-Ví dụ ứng dụng có hai endpoint:
+Suppose an application exposes two endpoints:
 
 ```text
-GET /live  -> 200 nếu process và event loop vẫn hoạt động
-GET /ready -> 200 khi nhận việc; 503 khi draining
+GET /live  -> 200 while the process and event loop are functioning
+GET /ready -> 200 when accepting work; 503 when draining
 ```
 
-Sau khi nhận pre-drain:
+After receiving pre-drain:
 
-- `/live` có thể vẫn trả 200 vì process còn sống và cần hoàn tất request cũ.
-- `/ready` phải trả 503 để báo instance **không nên nhận thêm công việc**.
-- Request nghiệp vụ **mới** nên bị từ chối hoặc được gateway chuyển sang instance khác.
-- Request nghiệp vụ **đã chấp nhận** tiếp tục tới kết quả cuối cùng nếu nằm trong deadline.
+- `/live` may keep returning 200 because the process is still alive and finishing older requests.
+- `/ready` should return 503 to indicate the instance **should receive no further new work**.
+- **New** business requests should be rejected or routed by the gateway to another instance.
+- **Already-accepted** business requests continue to completion if within the deadline.
 
-Chỉ báo readiness 503 **không thay thế** việc ứng dụng tự từ chối công việc mới. Gateway có thể quan sát chậm, cấu hình sai hoặc bỏ qua healthcheck; app nên tự có chốt nhận việc khi draining.
+Reporting 503 on readiness **does not replace** the application rejecting new work itself. A gateway may observe slowly, be misconfigured, or bypass the check; the app itself needs an intake gate during drain.
 
-### 5.2. Compose healthcheck không phải load balancer
+### 5.2. Compose Healthcheck Is Not a Load Balancer
 
 ```yaml
 services:
@@ -207,28 +207,28 @@ services:
       retries: 2
 ```
 
-Healthcheck theo dõi trạng thái ứng dụng và có thể hỗ trợ `depends_on` lúc startup. Nhưng Docker Compose **không tự rút một container khỏi mọi proxy bên ngoài** chỉ vì health chuyển sang unhealthy. Nếu front door đang publish port thẳng vào một container, client có thể gặp 503 hoặc connection refused trong quá trình dừng.
+A healthcheck monitors application health and can assist `depends_on` at startup. However, Docker Compose **does not automatically remove a container from external proxies** merely because its health transitions to unhealthy. If a front door publishes a port straight to a single container, clients may hit 503 or connection refused during shutdown.
 
-Với một hệ thống nhiều instance và gateway, cần cấu hình gateway thật sự theo dõi readiness hoặc cơ chế service discovery phù hợp, rồi bố trí một khoảng **propagation delay** trước khi gửi tín hiệu dừng.
+With multiple instances behind a gateway, configure the gateway to track readiness or proper service discovery, and provide a **propagation delay** before sending the stop signal.
 
-### 5.3. Không nên phụ thuộc vào thời gian healthcheck cố định
+### 5.3. Do Not Rely on Fixed Healthcheck Timings
 
-Ví dụ healthcheck chạy mỗi 5 giây, gateway kiểm tra tình trạng mỗi 10 giây và còn thời gian duy trì kết nối. Nếu ứng dụng chuyển `/ready` sang 503 rồi ngay lập tức stop, gateway có thể chưa kịp quan sát trạng thái mới.
+Suppose a healthcheck runs every 5 seconds, the gateway polls every 10 seconds, and connections stay pooled. If the app flips `/ready` to 503 and stops immediately, the gateway may not have observed the new status yet.
 
-Khoảng **pre-drain delay** cần được thiết kế theo:
+Design the **pre-drain delay** around:
 
-- chu kỳ probe và ngưỡng unhealthy;
-- thời gian gateway cập nhật danh sách upstream;
-- connection draining timeout của proxy;
-- thời gian tối đa của request đang chạy.
+- probe interval and unhealthy threshold;
+- gateway upstream list update delay;
+- proxy connection-draining timeout;
+- maximum duration of in-flight requests.
 
-Đó là **đặc tính của hạ tầng triển khai**, không có một số giây cố định đúng cho mọi stack. Bài lab sẽ dùng tín hiệu pre-drain để nhìn thấy 503 trước khi stop, không tuyên bố có zero-downtime.
+These are **properties of your deployment infrastructure**, with no universal number of seconds valid for every stack. This lab uses a pre-drain signal to make 503 observable before stop, without claiming zero-downtime.
 
-## 6. Tín hiệu có đến đúng ứng dụng hay không? PID 1, exec và init
+## 6. Does the Signal Reach the Application? PID 1, `exec`, and `init`
 
-### 6.1. Dạng exec giúp tiến trình nhận SIGTERM
+### 6.1. Exec Form Helps the Process Receive `SIGTERM`
 
-Trong Compose, nếu muốn chạy Python app trực tiếp:
+In Compose, to run a Python app directly:
 
 ```yaml
 services:
@@ -238,29 +238,29 @@ services:
     stop_signal: SIGTERM
 ```
 
-Dạng danh sách rõ ràng không cần shell để parse command. Nếu không có `init: true` hoặc entrypoint trung gian, Python có thể là PID 1 của container và nhận stop signal trực tiếp. Ứng dụng phải **tự đăng ký signal handler** để phản ứng đúng.
+Explicit list form needs no shell to parse the command. Without `init: true` or an intermediate entrypoint, Python can be the container's PID 1 and receive the stop signal directly. The application must **register its own signal handler** to react properly.
 
-### 6.2. Bẫy shell wrapper không dùng exec
+### 6.2. The Trap of a Shell Wrapper Without `exec`
 
-Một script entrypoint kiểu:
+An entrypoint script like:
 
 ```sh
 #!/bin/sh
 python /app/server.py
 ```
 
-có thể khiến `/bin/sh` là PID 1 còn Python là process con. Docker gửi SIGTERM tới PID 1, nhưng shell không nhất thiết chuyển tiếp tín hiệu đó đúng cách cho con. Kết quả: Python không nhận được yêu cầu drain, Docker hết hạn rồi cưỡng bức dừng.
+can leave `/bin/sh` as PID 1 and Python as a child process. Docker sends `SIGTERM` to PID 1, yet the shell does not necessarily forward that signal properly to its child. As a result, Python misses the drain signal, Docker hits its timeout, and forces termination.
 
-Trong wrapper đơn giản, nên dùng:
+In a simple wrapper, use:
 
 ```sh
 #!/bin/sh
 exec python -u /app/server.py
 ```
 
-`exec` **thay** tiến trình shell bằng Python, để tín hiệu dừng đến đúng ứng dụng. Nếu cần chạy thêm tiến trình con/background job, phải có chiến lược quản lý/forward signal và reap child phù hợp; `exec` một mình không giải quyết mọi cây tiến trình.
+`exec` **replaces** the shell process with Python so stop signals reach the application directly. If you must run additional child processes or background jobs, you need an explicit strategy for signal management/forwarding and child reaping; `exec` alone does not solve multi-process trees.
 
-### 6.3. init: true hỗ trợ nhưng không viết thay shutdown logic
+### 6.3. `init: true` Helps, But Does Not Write Shutdown Logic for You
 
 ```yaml
 services:
@@ -269,37 +269,37 @@ services:
     init: true
 ```
 
-`init: true` cho Docker chạy một init process nhỏ làm PID 1, có nhiệm vụ **forward signals** và **reap zombie processes**. Điều này hữu ích cho ứng dụng sinh process con. Tuy nhiên:
+`init: true` tells Docker to run a tiny init process as PID 1 responsible for **forwarding signals** and **reaping zombie processes**. This helps for apps that spawn child processes. However:
 
-- Init không tự thiết lập `/ready` thành 503.
-- Init không tự biết request nào đang in-flight.
-- Nếu shell wrapper không forward tín hiệu cho child, thêm init chưa chắc thay được việc sửa wrapper bằng `exec`.
-- Ứng dụng vẫn cần handler và deadline nội bộ.
+- Init does not flip `/ready` to 503.
+- Init does not track which requests are in flight.
+- If a shell wrapper fails to forward signals to its child, adding init may not replace fixing the wrapper with `exec`.
+- The application still needs its own handlers and internal deadline.
 
-### 6.4. stop_signal khác lệnh signal thử nghiệm
+### 6.4. `stop_signal` vs. Test Signals
 
-Một số chương trình dùng SIGINT hoặc SIGQUIT cho graceful shutdown thay vì SIGTERM. Dockerfile có thể khai báo `STOPSIGNAL`; Compose cho phép `stop_signal` khi biết rõ ứng dụng cần tín hiệu gì.
+Some programs use `SIGINT` or `SIGQUIT` for graceful shutdown instead of `SIGTERM`. A Dockerfile may declare `STOPSIGNAL`; Compose allows `stop_signal` when you know which signal the app expects.
 
-Trong bài lab, ta dùng:
+In this lab, we use:
 
-- `SIGUSR1` **chỉ để bắt đầu pre-drain**, vì chương trình Python tự đăng ký xử lý nó.
-- `SIGTERM` làm tín hiệu **stop chính thức** từ Docker/Compose.
-- `SIGKILL` là bước cuối của Docker nếu tiến trình không tự thoát kịp.
+- `SIGUSR1` **only to initiate pre-drain**, because the Python program explicitly registers a handler for it.
+- `SIGTERM` as the **official stop signal** from Docker/Compose.
+- `SIGKILL` as Docker's final step if the process fails to exit in time.
 
-`SIGUSR1` trên Linux **không phải** tín hiệu có ý nghĩa “drain” mặc định của mọi ứng dụng. Gửi nó cho một tiến trình chưa đăng ký handler có thể khiến tiến trình bị kết thúc; **chỉ dùng với chương trình lab**.
+On Linux, `SIGUSR1` is **not** a universal "drain" signal for arbitrary applications. Sending it to a process without a registered handler can terminate the process; **use it only with the lab program**.
 
-## 7. Lab thực hành: từ chối request mới nhưng hoàn tất request đang chạy
+## 7. Practice Lab: Rejecting New Requests While Finishing In-Flight Requests
 
-Lab sử dụng **Python standard library** nên không cần cài thêm package hoặc xây dựng Dockerfile. Có hai service:
+The lab uses only the **Python standard library**, so no extra packages or custom Dockerfile builds are needed. There are two services:
 
-- `api`: HTTP server nhiều luồng, cổng **8000 bên trong container**, publish `127.0.0.1:18080` trên Docker host. Ứng dụng có cờ `draining`, endpoint `/ready`, request `/work` chạy chậm 8 giây và một named volume để lưu marker hoàn thành.
-- `client`: một container Python trên network Compose để gửi HTTP request nội bộ tới `api:8000`. Nó không publish port, chỉ làm công cụ quan sát.
+- `api`: multithreaded HTTP server on **container port 8000**, published to `127.0.0.1:18080` on the Docker host. The app has a `draining` flag, `/ready` endpoint, an 8-second `/work` endpoint, and a named volume storing a completion marker.
+- `client`: a Python container on the Compose network to send internal HTTP requests to `api:8000`. It publishes no ports and acts solely as an observation tool.
 
-**Mục tiêu quan sát:** request bắt đầu **trước** pre-drain hoàn tất; request bắt đầu **sau** pre-drain nhận 503; khi `docker compose stop` gửi SIGTERM, server chờ request in-flight rồi tự thoát. Lab dùng Linux containers vì Python xử lý `SIGUSR1` và `SIGTERM` theo POSIX.
+**Observation goals:** requests started **before** pre-drain complete; requests started **after** pre-drain receive 503; when `docker compose stop` sends `SIGTERM`, the server waits for the in-flight request before exiting cleanly. The lab uses Linux containers because Python handles `SIGUSR1` and `SIGTERM` under POSIX semantics.
 
-### 7.1. Cấu trúc thư mục
+### 7.1. Directory Structure
 
-Trong một thư mục thực hành riêng, tạo:
+In a dedicated practice directory, create:
 
 ```text
 graceful-drain-lab/
@@ -308,11 +308,11 @@ graceful-drain-lab/
     └── server.py
 ```
 
-Không đặt các file lab trong thư mục bài học đang được tạo; hãy tạo chúng trong một workspace riêng khi thực hành.
+Do not place lab files inside the lesson content directory; create them in a separate workspace when practicing.
 
-### 7.2. Tệp app/server.py
+### 7.2. File `app/server.py`
 
-Đoạn mã sau là **server demo**, không phải HTTP server production. Nó chủ ý chỉ dùng HTTP/1.0 để tránh kết nối keep-alive giữ các thread chờ quá lâu.
+The code below is a **demo server**, not a production HTTP server. It intentionally uses HTTP/1.0 so keep-alive connections do not keep worker threads waiting unnecessarily.
 
 ```python
 import signal
@@ -326,7 +326,7 @@ counter_lock = threading.RLock()
 active_requests = 0
 
 class DemoHandler(BaseHTTPRequestHandler):
-    # Đóng kết nối sau mỗi response; lab không xử lý keep-alive/WebSocket.
+    # Close connection after each response; the lab does not handle keep-alive/WebSockets.
     protocol_version = "HTTP/1.0"
 
     def reply(self, status: int, message: str):
@@ -341,7 +341,7 @@ class DemoHandler(BaseHTTPRequestHandler):
     def do_GET(self):
         global active_requests
 
-        # Readiness không tính như một request nghiệp vụ.
+        # Readiness is not counted as a business request.
         if self.path == "/ready":
             if draining.is_set():
                 self.reply(503, "draining\n")
@@ -349,7 +349,7 @@ class DemoHandler(BaseHTTPRequestHandler):
                 self.reply(200, "ready\n")
             return
 
-        # Check-and-register được đồng bộ để không nhận mới sau khi drain.
+        # Synchronized check-and-register so no new work enters once draining.
         with counter_lock:
             reject = draining.is_set()
             if not reject:
@@ -364,7 +364,7 @@ class DemoHandler(BaseHTTPRequestHandler):
                 print("[WORK] started", flush=True)
                 time.sleep(8)
 
-                # Marker nằm trong named volume, không ở writable layer.
+                # Marker lives in the named volume, not the writable layer.
                 Path("/data/last_completed.txt").write_text(
                     "work-finished\n", encoding="utf-8"
                 )
@@ -383,8 +383,8 @@ class DemoHandler(BaseHTTPRequestHandler):
 
 
 class GracefulHTTPServer(ThreadingHTTPServer):
-    # ThreadingHTTPServer mặc định có thể dùng daemon threads.
-    # Chọn non-daemon để server_close đợi handler đang xử lý.
+    # ThreadingHTTPServer may use daemon threads by default.
+    # Choose non-daemon so server_close waits for active handlers.
     daemon_threads = False
     block_on_close = True
 
@@ -393,7 +393,7 @@ server = GracefulHTTPServer(("0.0.0.0", 8000), DemoHandler)
 
 
 def begin_drain(signum, frame):
-    # Đồng bộ ranh giới đổi trạng thái với bước đăng ký request.
+    # Synchronize state transition boundary with request registration.
     with counter_lock:
         draining.set()
     print("[SIGNAL] pre-drain activated", flush=True)
@@ -404,7 +404,7 @@ def stop_server(signum, frame):
         draining.set()
     print("[SIGNAL] SIGTERM: stop accepting, wait in-flight", flush=True)
 
-    # shutdown() phải được gọi từ một thread khác với serve_forever().
+    # shutdown() must be called from a different thread than serve_forever().
     threading.Thread(target=server.shutdown, daemon=True).start()
 
 
@@ -414,7 +414,7 @@ signal.signal(signal.SIGTERM, stop_server)
 print("[START] accepting HTTP :8000", flush=True)
 server.serve_forever(poll_interval=0.1)
 
-# server_close đợi các non-daemon request threads, kể cả /work còn chạy.
+# server_close waits for non-daemon request threads, including active /work.
 server.server_close()
 
 with counter_lock:
@@ -422,21 +422,21 @@ with counter_lock:
 print(f"[EXIT] remaining active requests: {remaining}", flush=True)
 ```
 
-**Đọc kỹ mã lab:**
+**Reading the lab code closely:**
 
-1. `/ready` trả 200 khi nhận việc, 503 sau pre-drain/SIGTERM.
-2. Những request nghiệp vụ mới được kiểm tra cờ drain. Ứng dụng không đẩy thêm việc vào hàng xử lý sau khi đã chuyển trạng thái.
-3. `active_requests` theo dõi số request nghiệp vụ đang chạy; cùng một lock bảo vệ bước đăng ký request và chuyển trạng thái draining.
-4. `/work` ngủ 8 giây, sau đó ghi marker `work-finished` vào **named volume** và trả HTTP 200.
-5. `SIGUSR1` chỉ chuyển sang draining, **không ngừng listener**; client có thể quan sát 503.
-6. `SIGTERM` chuyển sang draining và gọi `server.shutdown()` từ thread khác, làm vòng accept kết thúc.
-7. `server.daemon_threads = False` cùng `server_close()` cho phép đợi các handler đang chạy thay vì cho tiến trình thoát ngay. Đây là lựa chọn demo để chứng minh drain, không thay cho timeout ứng dụng production.
-8. `protocol_version = "HTTP/1.0"` tránh giữ kết nối HTTP/1.1 vô hạn. Với server thực tế, cần chính sách timeout/connection close phù hợp.
-9. Nếu còn request vượt `stop_grace_period`, Docker vẫn có thể cưỡng bức kết thúc. Vì vậy **đợi thread không giới hạn trong demo không phải phương án sản xuất**; cần deadline nội bộ và hủy tác vụ an toàn.
+1. `/ready` returns 200 when accepting work, 503 after pre-drain/`SIGTERM`.
+2. New business requests check the drain flag. The application admits no more work into processing once the state flips.
+3. `active_requests` tracks running business requests; the same lock protects request registration and setting the draining state.
+4. `/work` sleeps 8 seconds, writes the `work-finished` marker to the **named volume**, and returns HTTP 200.
+5. `SIGUSR1` only switches to draining **without stopping the listener**; clients can observe 503.
+6. `SIGTERM` switches to draining and invokes `server.shutdown()` from another thread, ending the accept loop.
+7. `server.daemon_threads = False` with `server_close()` waits for running handlers instead of exiting immediately. This is a demo choice to prove draining, not a substitute for production app timeouts.
+8. `protocol_version = "HTTP/1.0"` prevents unbounded HTTP/1.1 keep-alive connections. Real servers need appropriate timeout/connection-close policies.
+9. If requests exceed `stop_grace_period`, Docker can still force termination. Therefore **waiting on threads indefinitely in the demo is not production-ready**; you need internal deadlines and safe task cancellation.
 
-**Lưu ý về race:** demo dùng cùng `counter_lock` cho thao tác **kiểm tra-và-đăng-ký** request và **chuyển sang draining**. Request giành lock trước khi cờ được bật được tính là in-flight; request giành lock sau khi cờ bật bị từ chối. Điều này không đồng nghĩa mọi TCP connection đã được rút khỏi gateway hoặc một request tới sát thời điểm SIGUSR1 đều bị từ chối: kết quả phụ thuộc ranh giới đồng bộ thực tế. Trong production, còn phải phối hợp listener, connection draining, gateway và các worker không đi qua HTTP handler.
+**Note on races:** the demo uses the same `counter_lock` for **check-and-register** and **switching to draining**. A request acquiring the lock before the flag is set counts as in-flight; a request acquiring it afterward is rejected. This does not mean every TCP connection has been drained from a gateway or that a request arriving right at `SIGUSR1` is rejected: outcome depends on the exact synchronization boundary. Production also coordinates listeners, connection draining, gateways, and background workers outside HTTP handlers.
 
-### 7.3. Tệp compose.yaml
+### 7.3. File `compose.yaml`
 
 ```yaml
 name: graceful-drain-lab
@@ -480,20 +480,20 @@ volumes:
   work_data: {}
 ```
 
-Ý nghĩa:
+Meaning:
 
-- Service `api` chạy chương trình Python trực tiếp, không bọc bởi `sh -c`.
-- Named volume `work_data` giữ marker hoàn thành sau khi container `api` dừng/tạo lại.
-- Cổng `18080` là **host port**; client cùng network kết nối tới `api:8000`.
-- `stop_grace_period: 20s` lớn hơn request demo 8 giây và đủ chỗ cho thao tác shutdown. **Không bảo đảm** kết thúc nếu host quá tải hoặc app bị treo.
-- `restart: "no"` tránh cơ chế tự chạy lại che khuất việc quan sát trạng thái dừng trong lab.
-- `/ready` được dùng làm healthcheck; khi pre-drain, health có thể chuyển unhealthy sau vài lượt probe, nhưng **Docker không tự stop container chỉ vì unhealthy**.
-- `depends_on.condition: service_healthy` chỉ giúp `client` chờ khi **khởi động lần đầu**, không tự dừng client khi api chuyển unhealthy.
-- Không khai báo database hay secret vì lab tập trung vào request drain; các tác động lên chúng sẽ được phân tích ở phần ứng dụng thực tế.
+- Service `api` runs Python directly without wrapping in `sh -c`.
+- Named volume `work_data` preserves the completion marker across stops/recreates of `api`.
+- Port `18080` is the **host port**; `client` on the same network connects to `api:8000`.
+- `stop_grace_period: 20s` exceeds the 8-second demo request and leaves room for shutdown steps. **Does not guarantee** exiting on time if the host is overloaded or the app hangs.
+- `restart: "no"` prevents auto-restarts from obscuring stopped state during the lab.
+- `/ready` serves as the healthcheck; during pre-drain, health can turn unhealthy after a few probes, yet **Docker does not stop a container solely for being unhealthy**.
+- `depends_on.condition: service_healthy` only makes `client` wait on **initial startup**, not automatically stop `client` if `api` becomes unhealthy.
+- No database or secrets are declared because the lab focuses on request draining; their impact is analyzed in the real-world section.
 
-### 7.4. Preflight và khởi động
+### 7.4. Preflight and Startup
 
-Đứng trong thư mục `graceful-drain-lab`:
+From inside `graceful-drain-lab`:
 
 ```bash
 docker compose version
@@ -505,102 +505,102 @@ docker compose ps
 docker compose logs --tail=30 api
 ```
 
-Khi healthcheck `/ready` thành công, `api` được báo healthy và `client` có thể được khởi động. Nếu `api` unhealthy từ đầu, kiểm tra tệp `app/server.py`, đường dẫn mount, port, Python exception và `docker inspect .State.Health` trước khi tiếp tục.
+Once `/ready` succeeds, `api` is reported healthy and `client` starts. If `api` starts unhealthy, inspect `app/server.py`, mount path, port, Python exceptions, and `docker inspect .State.Health` before proceeding.
 
-Từ máy có Docker Engine cục bộ, kiểm tra:
+From a machine with a local Docker Engine, verify:
 
 ```bash
 curl http://127.0.0.1:18080/ready
 ```
 
-Dự kiến:
+Expected:
 
 ```text
 ready
 ```
 
-Với Engine từ xa, `127.0.0.1` trong mapping thuộc **host của Docker Engine**, không phải loopback laptop. Hãy ưu tiên các lệnh `docker compose exec client ...` để thử trong Docker network của lab.
+With a remote Engine, `127.0.0.1` in the port mapping refers to the **Docker Engine host**, not your laptop's loopback. Prefer `docker compose exec client ...` commands to test inside the lab's Docker network.
 
-### 7.5. Gửi một request chậm (Terminal A)
+### 7.5. Send a Slow Request (Terminal A)
 
-Mở **Terminal A** tại thư mục lab, chạy:
+Open **Terminal A** in the lab directory and run:
 
 ```bash
 docker compose exec client python -c "import time,urllib.request; t=time.monotonic(); print(urllib.request.urlopen('http://api:8000/work',timeout=15).read().decode().strip()); print('elapsed_seconds',round(time.monotonic()-t,1))"
 ```
 
-Lệnh chờ khoảng 8 giây để server xử lý `/work`. Đầu ra kỳ vọng **sau khi request kết thúc**:
+The command waits ~8 seconds while the server processes `/work`. Expected output **after the request finishes**:
 
 ```text
 work completed
 elapsed_seconds 8.0
 ```
 
-Số giây chỉ là giá trị minh họa; thực tế có thể khác vì overhead và scheduling. **Không chạy pre-drain trước khi Terminal A bắt đầu nhận request**, nếu không request sẽ bị 503 thay vì trở thành in-flight.
+The seconds shown are illustrative; actual elapsed time can vary with overhead and scheduling. **Do not trigger pre-drain before Terminal A starts its request**, or the request will receive 503 instead of becoming in-flight.
 
-### 7.6. Pre-drain bằng SIGUSR1 (Terminal B)
+### 7.6. Pre-Drain via `SIGUSR1` (Terminal B)
 
-Khi Terminal A đang chờ và log api đã in `[WORK] started`, mở **Terminal B**, trong cùng thư mục:
+While Terminal A is waiting and `api` logs show `[WORK] started`, open **Terminal B** in the same directory:
 
 ```bash
 docker compose logs --tail=15 api
 docker compose kill -s SIGUSR1 api
 ```
 
-Trong bài lab, SIGUSR1 được ứng dụng xử lý để **chuyển sang draining nhưng vẫn giữ tiến trình chạy**. Nếu gửi SIGUSR1 tới app khác chưa đăng ký handler, nó có thể kết thúc; không dùng thao tác này cho service thật khi chưa biết tín hiệu được hỗ trợ.
+In this lab, `SIGUSR1` is handled by the app to **enter draining while keeping the process running**. Sending `SIGUSR1` to another app that has not registered a handler can terminate it; never use this on real services unless you know the signal is supported.
 
-Kiểm tra request readiness mới từ service `client`:
+Check a new readiness request from `client`:
 
 ```bash
 docker compose exec client python -c "import http.client; c=http.client.HTTPConnection('api',8000,timeout=3); c.request('GET','/ready'); r=c.getresponse(); print('ready_http_status',r.status); r.read(); c.close()"
 ```
 
-Dự kiến:
+Expected:
 
 ```text
 ready_http_status 503
 ```
 
-Kiểm tra request nghiệp vụ **mới**:
+Check a **new** business request:
 
 ```bash
 docker compose exec client python -c "import http.client; c=http.client.HTTPConnection('api',8000,timeout=3); c.request('GET','/work'); r=c.getresponse(); print('new_work_http_status',r.status); r.read(); c.close()"
 ```
 
-Dự kiến:
+Expected:
 
 ```text
 new_work_http_status 503
 ```
 
-**Tại sao không dùng `urllib.request.urlopen` ở bước này?** Với response 503, `urllib.request` thường ném `HTTPError`; dùng `http.client` giúp đọc status 503 rõ ràng mà không xem đây là lỗi của tool.
+**Why not use `urllib.request.urlopen` in this step?** On a 503 response, `urllib.request` raises `HTTPError`; using `http.client` reads status 503 cleanly without treating it as a tool failure.
 
-### 7.7. Dừng API bằng SIGTERM, chờ in-flight rồi thoát
+### 7.7. Stop the API with `SIGTERM`, Wait for In-Flight, Then Exit
 
-Trong Terminal B, khi Terminal A **còn đang xử lý** nếu kịp:
+In Terminal B, while Terminal A is **still processing** if timed in time:
 
 ```bash
 docker compose stop -t 20 api
 ```
 
-`-t 20` là giới hạn của lệnh stop cho phép Docker chờ; Compose sẽ gửi tín hiệu dừng đã khai báo `SIGTERM`. Chương trình thực hiện:
+`-t 20` is the stop command's timeout limit for Docker to wait; Compose sends the configured stop signal `SIGTERM`. The program:
 
-1. Đặt/giữ `draining=true`.
-2. Không nhận thêm connection mới sau khi `server.shutdown()` kết thúc accept loop.
-3. Đợi handler `/work` còn in-flight.
-4. Ghi marker và trả response nếu client vẫn kết nối.
-5. In `[EXIT] remaining active requests: 0` rồi tự thoát.
+1. Sets/keeps `draining=true`.
+2. Stops accepting new connections once `server.shutdown()` ends the accept loop.
+3. Waits for the still-in-flight `/work` handler.
+4. Writes the marker and sends the response if the client is still connected.
+5. Prints `[EXIT] remaining active requests: 0` and exits cleanly.
 
-Nếu request của Terminal A đã hoàn thành trước khi bạn chạy stop, vẫn có thể quan sát trình tự tín hiệu và exit nhưng **không còn chứng minh được stop đợi một request đang chạy**. Hãy thực hành lại với lần chạy mới, hoặc tăng thời gian `time.sleep` **chỉ trong lab**, đồng thời tăng `stop_grace_period` để phù hợp.
+If Terminal A's request finished before you ran `stop`, you can still observe the signal/exit sequence, though it **no longer proves `stop` waited on an active request**. Re-run a fresh cycle, or increase `time.sleep` **only in the lab** while raising `stop_grace_period` to match.
 
-Dùng:
+Check:
 
 ```bash
 docker compose ps -a
 docker compose logs --tail=60 api
 ```
 
-Log mong đợi chứa các marker tương ứng:
+Expected logs contain these markers:
 
 ```text
 [WORK] started
@@ -610,170 +610,170 @@ Log mong đợi chứa các marker tương ứng:
 [EXIT] remaining active requests: 0
 ```
 
-**Thứ tự `[WORK] finished` và `[SIGNAL] SIGTERM` có thể hoán đổi** tùy bạn stop lúc nào. Điều cần chứng minh là request được chấp nhận trước khi drain **không bị kết thúc cưỡng bức** nếu còn đủ thời gian và app xử lý đúng.
+**The order of `[WORK] finished` and `[SIGNAL] SIGTERM` may swap** depending on when you run `stop`. What must be demonstrated is that a request accepted before draining **is not forcibly terminated** when sufficient time exists and the app handles it properly.
 
-### 7.8. Xem dữ liệu sau stop
+### 7.8. Inspect Data After Stop
 
-Named volume `work_data` lưu marker. Có thể đọc bằng một container one-off chạy cùng volume của service `api` mà không publish host port:
+Named volume `work_data` holds the marker. Read it with a one-off container sharing the `api` service's volume without publishing host ports:
 
 ```bash
 docker compose run --rm --no-deps api python -c "from pathlib import Path; print(Path('/data/last_completed.txt').read_text().strip())"
 ```
 
-Dự kiến:
+Expected:
 
 ```text
 work-finished
 ```
 
-Lệnh này tạo container **one-off** từ service để đọc dữ liệu; nó không khởi động lại long-running API. Nếu marker không tồn tại, kiểm tra log request, quyền mount và thời gian stop để biết request có thực sự hoàn thành không.
+This creates a **one-off** container from the service to read data; it does not start the long-running API again. If the marker is missing, check request logs, mount permissions, and stop timing to verify whether the request actually finished.
 
-Để khởi động lại API với cờ draining được reset trong process mới:
+To start the API again with the draining flag reset in a fresh process:
 
 ```bash
 docker compose up -d api
 docker compose ps
 ```
 
-Kiểm tra lại từ client:
+Check again from `client`:
 
 ```bash
 docker compose exec client python -c "import http.client; c=http.client.HTTPConnection('api',8000,timeout=3); c.request('GET','/ready'); r=c.getresponse(); print(r.status); r.read(); c.close()"
 ```
 
-Dự kiến in `200`. Có thể cần chờ API khởi động và healthcheck hoàn thành trước khi kiểm tra.
+Expected output: `200`. You may need to wait for the API to start and pass its healthcheck before probing.
 
-### 7.9. So sánh hành vi cưỡng bức dừng (chỉ mô tả)
+### 7.9. Comparing Forced Stop Behavior (Description Only)
 
-Lệnh:
+The command:
 
 ```bash
 docker compose kill api
 ```
 
-mặc định gửi SIGKILL. Nó **không** cho Python chạy handler graceful, không đợi flush hay ghi marker đang chờ. **Không cần thực hiện lệnh này trong lab** để hiểu sự khác nhau, và tuyệt đối không dùng thử trên database hoặc workload có dữ liệu quan trọng.
+sends `SIGKILL` by default. It **does not** let Python run its graceful handler, wait to flush, or write pending markers. **You do not need to run this in the lab** to understand the difference, and never run it against databases or workloads holding real data.
 
-Nếu request đang thực thi bị cưỡng bức dừng, client có thể nhận lỗi, còn marker trong volume có thể chưa được ghi. Chạy lại container sau SIGKILL không tự làm request cũ hoàn tất. Đây là lý do cần retry/idempotency và lưu trạng thái công việc ở hệ thống bền vững.
+If an active request is forcibly terminated, the client can receive an error while the marker in the volume goes unwritten. Restarting the container after `SIGKILL` does not automatically finish the interrupted request. That is why retries/idempotency and durable job state are needed.
 
-### 7.10. Dọn lab không xóa dữ liệu nhầm
+### 7.10. Clean Up the Lab Without Deleting Data by Mistake
 
 ```bash
 docker compose down
 ```
 
-`down` thường xóa container và network của project, nhưng **giữ named volume** `work_data`. Chỉ khi bạn chủ ý bỏ toàn bộ marker lab mới cân nhắc:
+`down` removes the project's containers and networks, while **preserving named volume** `work_data`. Only when you intentionally want to discard all lab markers should you consider:
 
 ```bash
 docker compose down -v
 ```
 
-`down -v` có thể xóa named volume. Không bao giờ dùng nó để “sửa” timeout, request lỗi hoặc shutdown handler trong một stack có database/volume quan trọng.
+`down -v` can remove named volumes. Never run it to "fix" timeouts, failed requests, or shutdown handlers in stacks holding real databases or volumes.
 
-## 8. Cách đặt ngân sách thời gian dừng
+## 8. Setting a Shutdown Time Budget
 
-Một chiến lược an toàn phải có cả **deadline bên ngoài** và **deadline nội bộ**, không chỉ tăng `stop_grace_period` vô hạn.
+A safe strategy needs both an **external deadline** and an **internal deadline**, rather than raising `stop_grace_period` indefinitely.
 
-Ví dụ một dịch vụ có:
+Suppose a service has:
 
-- pre-drain propagation dự kiến: 3 giây;
-- request in-flight bình thường tối đa: 10 giây;
-- flush/cleanup tối đa: 3 giây;
-- phần dự phòng cho scheduler/network: vài giây.
+- expected pre-drain propagation: 3 seconds;
+- normal maximum in-flight request: 10 seconds;
+- maximum flush/cleanup: 3 seconds;
+- margin for scheduler/network variance: a few seconds.
 
-Khi đó có thể thiết kế một pha pre-drain tách biệt trước `docker compose stop`, rồi đặt `stop_grace_period` đủ cho **thời gian drain sau SIGTERM + cleanup + dự phòng**. Nếu app đã bắt đầu drain trước stop, một số request có thể đã hoàn tất trước khi grace period bắt đầu. Những con số chỉ **minh họa**, không phải công thức áp dụng cho mọi API.
+You can structure a separate pre-drain phase before `docker compose stop`, then set `stop_grace_period` large enough for **post-SIGTERM drain + cleanup + buffer**. If the app began draining before `stop`, some requests may already finish before the grace period starts. These numbers are **illustrative**, not a formula for every API.
 
-### 8.1. Phân biệt ba “đồng hồ”
+### 8.1. Distinguishing the Three "Clocks"
 
-| Đồng hồ | Bắt đầu khi nào | Ai quản lý | Ảnh hưởng |
+| Clock | When It Starts | Managed By | Effect |
 |---|---|---|---|
-| **Pre-drain delay** | Khi thông báo gateway/app không nhận request mới | Công cụ deploy + gateway/app | Cho định tuyến mới được cập nhật và client ngừng gửi |
-| **Application drain deadline** | Khi app bắt đầu chờ in-flight | Ứng dụng | Quyết định khi nào kết thúc chờ, hủy công việc hoặc lưu trạng thái |
-| **Docker stop grace** | Khi Docker gửi tín hiệu dừng | Docker Engine/Compose | Sau hạn có thể nhận SIGKILL |
+| **Pre-drain delay** | When gateway/app is told to stop accepting new requests | Deploy tooling + gateway/app | Lets routing update and clients stop sending |
+| **Application drain deadline** | When the app begins waiting for in-flight work | Application | Decides when to stop waiting, cancel work, or save state |
+| **Docker stop grace** | When Docker sends the stop signal | Docker Engine/Compose | After expiry, `SIGKILL` may be sent |
 
-Nếu application drain deadline dài hơn stop grace, Docker có thể SIGKILL trước khi app cleanup xong. Nếu app drain deadline quá ngắn, request hợp lệ chưa kịp hoàn thành. Cần đo bằng dữ liệu latency thực tế, độ dài message/stream và chi phí flush.
+If the application drain deadline is longer than stop grace, Docker may send `SIGKILL` before app cleanup finishes. If the app drain deadline is too short, legitimate requests get aborted prematurely. Size them using real latency data, message/stream lengths, and flush costs.
 
-### 8.2. Những số đo nên thu thập
+### 8.2. Metrics Worth Collecting
 
-- `in_flight_requests` / số message đang xử lý.
-- `draining` flag / thời điểm chuyển readiness false.
-- `new_requests_rejected` trong giai đoạn drain.
-- Thời gian từ nhận SIGTERM tới exit.
-- Số request/transaction hoàn thành, bị hủy hoặc chuyển tiếp.
-- Số lần Docker stop phải dùng SIGKILL (nếu có thể đo qua log/exit code).
-- Lỗi kết nối của client trong lúc deploy/stop.
-- Thời gian hồi phục readiness của instance mới.
+- `in_flight_requests` / active messages being processed.
+- `draining` flag / timestamp when readiness flipped false.
+- `new_requests_rejected` during the drain phase.
+- Duration from `SIGTERM` receipt to process exit.
+- Counts of completed, canceled, or handed-off requests/transactions.
+- Count of Docker stops requiring `SIGKILL` (where observable via logs/exit codes).
+- Client connection errors during deploy/stop.
+- Time until the new instance passes readiness.
 
-Không ghi request body, token hoặc mật khẩu vào log để “chứng minh” drain. ID tương quan, trạng thái và số đếm là những tín hiệu phù hợp hơn.
+Never log request bodies, tokens, or passwords to "prove" draining. Correlation IDs, states, and counters are far safer signals.
 
-## 9. Áp dụng vào stack API + PostgreSQL + Redis
+## 9. Applying This to an API + PostgreSQL + Redis Stack
 
-Graceful shutdown thường diễn ra trong một hệ nhiều service. Giả sử:
+Graceful shutdown usually occurs inside a multi-service architecture. Suppose:
 
 ```text
 Client → Gateway → API → PostgreSQL
                      ↘ Redis / Queue
 ```
 
-Một trình tự dừng API hợp lý:
+A reasonable API shutdown sequence:
 
-1. Gateway ngừng gửi request mới tới instance API được rút.
-2. API đặt `draining` và báo `/ready` không sẵn sàng.
-3. API ngừng lấy message mới từ queue/consumer; giữ những message đã nhận đến khi hoàn tất hoặc trả lại an toàn.
-4. API chờ in-flight, xử lý transaction database, flush dữ liệu cần thiết và ack message **sau khi** side effect đã thành công.
-5. API đóng pool kết nối PostgreSQL/Redis; không ngắt DB trước khi API hoàn tất công việc đang sử dụng nó.
-6. API thoát rồi mới để công cụ triển khai xử lý các dịch vụ phụ thuộc theo kế hoạch.
-7. Khi triển khai phiên bản mới, instance mới đạt readiness trước khi nhận lưu lượng.
+1. Gateway stops routing new requests to the draining API instance.
+2. API sets `draining` and reports `/ready` not ready.
+3. API stops pulling new messages from queues/consumers; holds claimed messages until completion or safe return.
+4. API waits for in-flight requests, finishes database transactions, flushes required data, and acks messages **after** side effects succeed.
+5. API closes PostgreSQL/Redis connection pools; do not shut down the DB before the API finishes active work using it.
+6. API exits, and only then does deployment tooling proceed with dependent services as planned.
+7. When deploying a new version, the new instance reaches readiness before receiving traffic.
 
-### 9.1. Compose có thứ tự dừng dependency, nhưng không thay nghiệp vụ
+### 9.1. Compose Orders Dependency Shutdown, Not Business Logic
 
-Compose có thể dùng `depends_on` và thiết kế thứ tự dừng để tránh dừng dependency quá sớm trong các trường hợp thông thường; tuy nhiên đây **không phải bảo đảm transaction đang xử lý đã hoàn tất**, cũng không là cơ chế quiesce một queue consumer.
+Compose can use `depends_on` and dependency stop ordering to avoid stopping dependencies prematurely in standard scenarios; however, this **does not guarantee active transactions finished**, nor does it quiesce a queue consumer.
 
-Với database, cần điều phối thứ tự ứng dụng đóng kết nối/commit trước khi DB dừng. `depends_on: condition: service_healthy` chủ yếu phục vụ **startup readiness**, không phải “DB luôn healthy tới request cuối cùng”.
+For databases, coordinate the order so apps close connections/commit before the DB stops. `depends_on: condition: service_healthy` serves mainly for **startup readiness**, not keeping the DB healthy through the very last request.
 
-### 9.2. Secrets và dữ liệu bền vững khi shutdown
+### 9.2. Secrets and Persistent Data During Shutdown
 
-Khi server nhận SIGTERM:
+When the server receives `SIGTERM`:
 
-- Không log nội dung secret để debug.
-- Không xóa file secret đang được mount trước khi các thao tác cần credential hoàn tất.
-- Đóng kết nối dùng token/mật khẩu theo chính sách ứng dụng.
-- Với dữ liệu trong named volume, ghi/flush theo API của ứng dụng và filesystem; named volume **giữ dữ liệu qua recreate** nhưng không tự bảo đảm mọi transaction đã commit đúng.
-- Nếu đang luân chuyển credential cùng lúc deploy, cần phối hợp server-side rotation và client cutover; graceful shutdown không tự giải quyết credential conflict.
+- Do not log secret values while debugging.
+- Do not delete mounted secret files before credentialed operations finish.
+- Close connections using tokens/passwords per application policy.
+- For data on named volumes, write/flush via application APIs and filesystem calls; named volumes **preserve data across recreates** but do not guarantee every transaction committed properly.
+- If rotating credentials during a deploy, coordinate server-side rotation and client cutover; graceful shutdown does not resolve credential conflicts on its own.
 
-**Không dùng `docker compose down -v` để ép DB “khởi tạo lại” sau một lần shutdown lỗi.** Đây là lệnh có thể xóa volume dữ liệu thật.
+**Never use `docker compose down -v` to force a DB to "reinitialize" after a failed shutdown.** That command can delete real data volumes.
 
-### 9.3. Background job/queue consumer phải ngừng claim trước
+### 9.3. Background Job/Queue Consumers Must Stop Claiming First
 
-Với worker xử lý message:
+For a message-processing worker:
 
 ```text
-Running: poll → claim → work → commit/ack
+Running:  poll → claim → work → commit/ack
 Draining: stop poll → finish/rollback current work → ack/nack → close
 Stopped:  no active message
 ```
 
-Nếu dừng ngay sau khi claim nhưng trước ack, hàng đợi có thể chuyển message cho worker khác. Điều này thường là hành vi **at-least-once**. Thiết kế handler idempotent và transaction/outbox phù hợp; đừng hứa không có duplicate chỉ vì container nhận SIGTERM.
+If stopped right after claiming but before acking, the queue can redeliver the message to another worker. This is standard **at-least-once** behavior. Design idempotent handlers and matching transaction/outbox patterns; never promise zero duplicates solely because the container caught `SIGTERM`.
 
-## 10. Các lỗi thiết kế và cách phân biệt
+## 10. Design Mistakes and How to Tell Them Apart
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Remediation |
 |---|---|---|
-| `docker compose stop` thoát gần như tức thì, request đang chạy rớt | App không xử lý SIGTERM hoặc không đợi in-flight | Thêm handler, drain logic, thời gian chờ hữu hạn |
-| Tăng `stop_grace_period` mà vẫn không thấy log shutdown | SIGTERM không đến app, shell PID 1 không forward | Kiểm tra `command`/`entrypoint`, dùng `exec`, `init` khi phù hợp |
-| Client mới vẫn vào khi app đang dừng | Chưa đặt cờ draining; gateway chưa rút backend | Có readiness + chốt nhận việc; cấu hình upstream thực tế |
-| `/ready` 503 nhưng client vẫn gửi request | Gateway không theo dõi readiness hoặc cập nhật chậm | Thiết kế pre-drain propagation, xác minh LB health discovery |
-| Client nhận 503 trong pre-drain | App từ chối request mới đúng thiết kế, nhưng không có upstream thay thế | Thêm instance/gateway hợp lệ nếu cần liên tục dịch vụ; client retry |
-| Request chậm bị ngắt sau gần đúng 10 giây | Docker grace mặc định hết hạn | Cấu hình `stop_grace_period` phù hợp và giới hạn drain nội bộ |
-| Request không bao giờ kết thúc, stop chờ đến SIGKILL | Long-poll/stream/lock hoặc handler bị treo | Deadline cho stream, cancellation và rollback an toàn |
-| Container `unhealthy` nhưng vẫn chạy | Healthcheck không điều khiển restart theo mặc định | Xem `docker inspect .State.Health`; không nhầm với SIGTERM |
-| `restart: always` làm container chạy lại sau lỗi | Tiến trình thoát/Engine restart theo policy | Phân biệt restart policy và readiness/draining |
-| Chạy `docker compose kill api` làm request mất | SIGKILL mặc định, không cleanup | Chọn stop thông thường và handler thích hợp |
-| DB báo lỗi sau khi API restart trong deploy | Đóng DB quá sớm hoặc chưa flush/commit | Sắp xếp thứ tự dừng và transaction, kiểm tra logs |
-| Worker xử lý trùng message khi thay phiên bản | Message đã claim chưa ack và bị giao lại | Idempotency, ack sau commit, checkpoint và retry |
-| HTTP healthcheck vẫn báo ready khi app đã draining | Readiness endpoint không đọc trạng thái drain hoặc container chưa nhận code mới | Sửa app/healthcheck và recreate theo cấu hình |
-| Trên laptop không thấy cổng 18080 của remote Engine | `127.0.0.1` thuộc host của Docker Engine từ xa | Kiểm tra context, dùng network/tunnel hợp lệ |
+| `docker compose stop` returns almost instantly and active requests drop | App lacks `SIGTERM` handler or does not wait for in-flight work | Add handler, drain logic, and bounded wait |
+| Raised `stop_grace_period` yet still see no shutdown logs | `SIGTERM` never reached app; shell PID 1 failed to forward | Inspect `command`/`entrypoint`, use `exec`, `init` where appropriate |
+| New clients keep entering while app is stopping | Draining flag missing; gateway has not drained backend | Implement readiness + intake gate; configure real upstream draining |
+| `/ready` returns 503 yet clients keep sending requests | Gateway ignores readiness or updates slowly | Design pre-drain propagation, verify LB health discovery |
+| Clients see 503 during pre-drain | App rejects new requests as designed, but no backup upstream exists | Add redundant instances/gateway if continuity is needed; client retries |
+| Slow requests cut off at almost exactly 10 seconds | Docker default grace expired | Configure `stop_grace_period` and internal drain budget |
+| Requests never finish; stop waits until `SIGKILL` | Long-poll/stream/lock or hung handler | Enforce stream deadlines, cancellation, and safe rollback |
+| Container `unhealthy` yet still running | Healthcheck does not trigger restart by default | Check `docker inspect .State.Health`; do not confuse with `SIGTERM` |
+| `restart: always` restarts container after exit | Process exited and Engine restarted per policy | Separate restart policy from readiness/draining |
+| Running `docker compose kill api` drops requests | Default `SIGKILL` skips cleanup | Use normal `stop` and proper handlers |
+| DB errors after API restarts during deploy | DB closed too early or uncommitted/unflushed writes | Order shutdown and transactions, check logs |
+| Worker duplicates message on version rollout | Claimed message remained unacked and was redelivered | Idempotency, ack after commit, checkpoints, and retries |
+| HTTP healthcheck stays ready while draining | Readiness endpoint ignores drain flag or container has stale code | Fix app/healthcheck and recreate container from updated config |
+| Laptop cannot reach port 18080 on a remote Engine | `127.0.0.1` belongs to the remote Docker Engine host | Check Docker context; use proper network/tunnel |
 
-### 10.1. Lệnh điều tra ít phá dữ liệu
+### 10.1. Non-Destructive Investigation Commands
 
 ```bash
 docker context show
@@ -783,141 +783,141 @@ docker compose ps -a
 docker compose logs --tail=100 api
 ```
 
-Khi cần xác minh stop signal/timeouts của **container hiện tại**:
+To check the stop signal/timeout of the **current container**:
 
 ```bash
 docker inspect <container-id> --format '{{json .Config.StopSignal}}'
 docker inspect <container-id> --format '{{json .HostConfig.StopTimeout}}'
 ```
 
-`<container-id>` là placeholder, thay bằng ID thực từ `docker compose ps -q api`. Metadata cho biết một phần cấu hình tạo container, **không chứng minh ứng dụng có handler hoặc đợi request**.
+`<container-id>` is a placeholder; substitute the real ID from `docker compose ps -q api`. Metadata reflects part of container creation config; **it does not prove the app has a handler or waits on requests**.
 
-Kiểm tra PID1 và cây tiến trình khi image có công cụ phù hợp:
+Inspect PID 1 and the process tree when the image provides suitable tools:
 
 ```bash
 docker compose exec api ps -o pid,ppid,args
 ```
 
-Lệnh `ps` không có trên mọi image tối giản; nếu thiếu, hãy đọc Dockerfile và dùng công cụ quan sát được phép của Engine. Không cài thêm package thủ công vào container production chỉ để chẩn đoán rồi quên ghi lại thay đổi.
+`ps` is missing on some minimal images; if absent, check the Dockerfile and approved Engine inspection tools. Do not manually install packages into production containers just to debug and forget to record or revert the change.
 
-### 10.2. Kiểm chứng shutdown không chỉ bằng exit code
+### 10.2. Verify Shutdown Beyond Exit Code
 
-Kết quả exit code 0 là một tín hiệu hữu ích, nhưng để xác nhận drain đúng cần đối chiếu:
+Exit code 0 is a useful signal, but proving proper drain requires checking:
 
-- Không có request **mới** được chấp nhận sau khi gate drain có hiệu lực.
-- Request **đang chạy** được hoàn tất hoặc hủy theo chính sách đã công bố.
-- Đủ thời gian trước SIGKILL.
-- Dữ liệu/transaction nhất quán và client có phản hồi/khả năng retry hợp lệ.
-- Gateway đã rút instance cũ và instance mới nhận request bình thường.
-- Không rò rỉ connection, lock, file descriptor hoặc unacked message.
+- No **new** requests were accepted after the drain gate took effect.
+- **In-flight** requests completed or canceled per documented policy.
+- Enough margin remained before `SIGKILL`.
+- Data/transactions remained consistent and clients received valid responses or retry paths.
+- The gateway drained the old instance and routed normally to the new instance.
+- No leaked connections, locks, file descriptors, or unacked messages remained.
 
-## 11. Những giới hạn không nên hứa quá mức
+## 11. Limitations You Should Not Overpromise
 
-### 11.1. Một container Compose không tạo thành zero-downtime deployment
+### 11.1. One Compose Container Does Not Equal Zero-Downtime Deployment
 
-Nếu chỉ có **một instance API** publish `127.0.0.1:18080`, sau khi stop sẽ không còn backend tại cổng đó. Dù request cũ kết thúc an toàn, request mới sẽ gặp 503 hoặc connection refused. **Graceful shutdown bảo vệ công việc đã nhận; không tự bảo đảm availability liên tục.**
+If only **a single API instance** publishes `127.0.0.1:18080`, once it stops there is no backend left on that port. Even if old requests finish cleanly, new requests will hit 503 or connection refused. **Graceful shutdown protects accepted work; it does not automatically guarantee continuous availability.**
 
-Để deploy ít gián đoạn, cần topology có nhiều instance được điều phối, gateway thật sự theo dõi readiness, chính sách routing, connection draining và cách triển khai/cắt chuyển hợp lệ. Compose hỗ trợ dựng nhiều container nhưng không phải trình điều phối zero-downtime đầy đủ.
+For low-disruption deployments, you need multiple orchestrated instances, a gateway actively tracking readiness, proper routing policies, connection draining, and a controlled cutover. Compose excels at running multi-container stacks, yet it is not a full zero-downtime orchestrator.
 
-### 11.2. Không thể cứu transaction sau SIGKILL bằng handler
+### 11.2. Handlers Cannot Rescue Transactions After `SIGKILL`
 
-Khi Docker gửi SIGKILL, ứng dụng không chạy tiếp cleanup code. Thứ có thể cứu dữ liệu là thiết kế durability: WAL/transaction của database, write-ahead log, idempotency key, retry/replay và checkpoint. Named volume một mình không bảo đảm nghiệp vụ hoàn tất hoặc client nhận phản hồi.
+Once Docker sends `SIGKILL`, application cleanup code stops executing. What protects data is durability design: database WAL/transactions, write-ahead logs, idempotency keys, retries/replays, and checkpoints. A named volume alone does not ensure business logic completed or clients got responses.
 
-### 11.3. Cần thử trong đúng môi trường
+### 11.3. Test in the Target Environment
 
-Tín hiệu POSIX và `SIGUSR1` trong lab dựa trên Linux containers. Hành vi trên Windows containers hoặc runtime đặc biệt có thể khác. Với Docker Desktop/remote host, đường đi host port, network và filesystem khác môi trường Linux native. Không dùng script lab như mẫu production mà chưa đánh giá concurrency, timeout và security.
+POSIX signals and `SIGUSR1` in this lab rely on Linux containers. Behavior on Windows containers or specialized runtimes can differ. With Docker Desktop or remote hosts, host ports, networking, and filesystems differ from native Linux. Never copy a lab script straight to production without evaluating concurrency, timeouts, and security.
 
-## 12. Checklist trước khi triển khai/dừng một service
+## 12. Checklist Before Deploying or Stopping a Service
 
-1. **Đường nhận request mới là gì?** HTTP listener, gateway, queue consumer hay scheduler?
-2. **Có cơ chế pre-drain không?** Flag nội bộ, readiness 503, rút upstream và chờ propagation.
-3. **Ứng dụng có chốt không nhận việc mới không?** Không chỉ trông vào load balancer.
-4. **Có đếm và đợi in-flight không?** Có timeout/cancellation/rollback hữu hạn và xử lý race.
-5. **Tín hiệu đến đúng tiến trình không?** Dạng exec, PID 1, `init` và signal handler.
-6. **Stop signal đúng không?** `SIGTERM` mặc định hay tín hiệu đặc biệt đã được app hỗ trợ.
-7. **stop_grace_period đủ không?** Tính theo latency thực tế, cleanup và phần dự phòng.
-8. **Có kết nối/stream dài không?** Đặt deadline, thông báo close và retry hợp lệ.
-9. **Healthcheck/readiness có phản ánh drain không?** Tránh tiếp tục báo healthy khi đã ngừng nhận.
-10. **Dữ liệu, secrets và queue có được hoàn tất an toàn không?** Flush, commit/rollback, ack/nack, checkpoint.
-11. **Đã thử request chậm song song với stop chưa?** Quan sát log, response, dữ liệu bền vững và exit code.
-12. **Có phương án ứng dụng mới nhận request không?** Single-instance Compose không tự loại bỏ downtime.
-13. **Có tránh thao tác phá dữ liệu không?** Không dùng `down -v` hoặc `kill` không cần thiết.
+1. **Where do new requests arrive?** HTTP listener, gateway, queue consumer, or scheduler?
+2. **Is there a pre-drain mechanism?** Internal flag, readiness 503, upstream removal, and propagation wait.
+3. **Does the app gate new work itself?** Do not rely solely on the load balancer.
+4. **Does it count and wait on in-flight work?** With bounded timeouts/cancellation/rollback and race protection.
+5. **Do signals reach the right process?** Exec form, PID 1, `init`, and signal handler.
+6. **Is `stop_signal` right?** Default `SIGTERM` or a specific signal supported by the app.
+7. **Is `stop_grace_period` sufficient?** Sized to real latency, cleanup, and safety buffer.
+8. **Are there long-lived connections/streams?** Enforce deadlines, close notices, and valid retries.
+9. **Do healthchecks/readiness reflect drain?** Avoid reporting healthy after stopping intake.
+10. **Are data, secrets, and queues closed safely?** Flush, commit/rollback, ack/nack, checkpoint.
+11. **Did you test slow requests concurrently with stop?** Inspect logs, responses, durable data, and exit code.
+12. **Is a new instance ready to serve traffic?** Single-instance Compose does not eliminate downtime.
+13. **Are destructive commands avoided?** Avoid `down -v` or `kill` unless truly necessary.
 
-## 13. Bài tập tự kiểm tra
+## 13. Self-Check Exercises
 
-### Câu 1 — Tại sao phải chặn request mới trước?
+### Question 1 — Why Block New Requests First?
 
-Một API có một request 8 giây đang chạy. Khi SIGTERM tới, server vẫn nhận thêm request mỗi giây và chờ “tất cả request hoàn thành”. Hệ quả?
+An API has one 8-second request in flight. When `SIGTERM` arrives, the server keeps accepting a new request every second and waits for "all requests to finish." What happens?
 
-**Đáp án:** Số in-flight có thể không về 0 trước deadline vì vẫn có request mới. Cần **ngừng nhận** trước, sau đó mới chờ phần công việc đã chấp nhận hoàn tất.
+**Answer:** The in-flight count may never reach 0 before the deadline because new requests keep arriving. You must **stop intake** first, then wait for already-accepted work to finish.
 
-### Câu 2 — Readiness 503 có làm Compose ngừng route không?
+### Question 2 — Does Readiness 503 Make Compose Stop Routing?
 
-API đổi `/ready` thành 503. Compose có tự rút service khỏi proxy ngoài hoặc đóng host port không?
+The API flips `/ready` to 503. Does Compose automatically remove the service from an external proxy or close the host port?
 
-**Đáp án:** Không tự động. Healthcheck của Compose chỉ cung cấp trạng thái; phải có gateway/service discovery thật sự dùng readiness hoặc app tự từ chối/đóng listener.
+**Answer:** Not automatically. Compose healthchecks only report status; a real gateway/service discovery must consume readiness, or the app itself must reject requests / close its listener.
 
-### Câu 3 — Vì sao stop_grace_period không đủ?
+### Question 3 — Why Is `stop_grace_period` Insufficient?
 
-Compose có `stop_grace_period: 45s`, nhưng app là con của shell PID1 không forward SIGTERM. Đợi 45 giây có bảo đảm request hoàn tất không?
+Compose sets `stop_grace_period: 45s`, but the app is a child of a shell PID 1 that does not forward `SIGTERM`. Does waiting 45 seconds guarantee requests finish?
 
-**Đáp án:** Không. App có thể không nhận tín hiệu và không bắt đầu drain. Cần sửa `entrypoint`/`command` dùng `exec` hoặc signal forwarding phù hợp, sau đó kiểm chứng handler.
+**Answer:** No. The app may never receive the signal and never start draining. Fix `entrypoint`/`command` with `exec` or proper signal forwarding, then verify the handler.
 
-### Câu 4 — SIGTERM khác SIGKILL ra sao?
+### Question 4 — How Does `SIGTERM` Differ from `SIGKILL`?
 
-So sánh `docker compose stop api` với `docker compose kill api`.
+Compare `docker compose stop api` with `docker compose kill api`.
 
-**Đáp án:** `stop` dùng stop signal (mặc định SIGTERM) và chờ một thời gian trước khi cưỡng bức; `kill` mặc định gửi SIGKILL ngay, không để handler cleanup thực hiện.
+**Answer:** `stop` sends the stop signal (default `SIGTERM`) and waits before forcing termination; `kill` sends `SIGKILL` immediately by default, giving cleanup handlers no chance to run.
 
-### Câu 5 — Request đang chạy có được phép hoàn tất không?
+### Question 5 — Should In-Flight Requests Be Allowed to Finish?
 
-App đã đánh dấu draining và trả 503 cho `/ready`. Một request `/work` đã được chấp nhận trước drain vẫn chạy 6 giây. Có nên hủy ngay chỉ vì readiness 503?
+The app marked `draining` and returns 503 on `/ready`. A `/work` request accepted before drain still has 6 seconds left. Should it be canceled immediately just because readiness is 503?
 
-**Đáp án:** Không nhất thiết. Một mục tiêu của drain là **cho in-flight hoàn tất** trong deadline. Nếu vượt deadline, cần hủy/rollback an toàn theo chính sách.
+**Answer:** Not necessarily. A core goal of draining is **letting in-flight work complete** within the deadline. If it exceeds the deadline, cancel/roll back safely per policy.
 
-### Câu 6 — Healthcheck và restart policy
+### Question 6 — Healthchecks and Restart Policies
 
-Container chuyển `unhealthy` nhưng PID 1 vẫn chạy. `restart: unless-stopped` có tự restart chỉ vì unhealthy không?
+A container turns `unhealthy` while PID 1 keeps running. Does `restart: unless-stopped` restart it automatically solely for being unhealthy?
 
-**Đáp án:** Không trong Docker Engine/Compose thông thường. Restart policy quản lý khi container thoát và một số tình huống của Engine; healthcheck chỉ cập nhật trạng thái khỏe.
+**Answer:** No in standard Docker Engine/Compose. Restart policies govern container exits and certain Engine events; healthchecks only update health status.
 
-### Câu 7 — Gateway có ích thế nào?
+### Question 7 — How Do Gateways Help?
 
-Khi thay một instance API trong hệ thống có nhiều instance và load balancer, tại sao cần pre-drain trước SIGTERM?
+When replacing one API instance behind a load balancer in a multi-instance setup, why pre-drain before `SIGTERM`?
 
-**Đáp án:** Để gateway có thời gian ngừng gửi request mới tới instance sắp dừng. Nếu SIGTERM đến ngay, gateway có thể vẫn gửi traffic cho backend đã dừng, gây connection refused/503. App vẫn phải có cơ chế chặn request mới như lớp bảo vệ cuối.
+**Answer:** To give the gateway time to stop routing new requests to the stopping instance. If `SIGTERM` hits immediately, the gateway may still route traffic to a stopping backend, causing connection refused/503s. The app still needs its own intake gate as a final safeguard.
 
-### Câu 8 — Database commit nhưng client timeout
+### Question 8 — Database Commit Followed by Client Timeout
 
-Một request đã commit DB thành công, nhưng Docker SIGKILL trước khi HTTP response gửi xong. Client retry tạo thêm đơn hàng. Graceful shutdown tự đảm bảo không trùng dữ liệu chưa?
+A request commits to the DB successfully, yet Docker sends `SIGKILL` before the HTTP response finishes sending. The client retries and creates a duplicate order. Did graceful shutdown alone prevent duplicates?
 
-**Đáp án:** Chưa. Cần thiết kế **idempotency key**, transaction/outbox hoặc cơ chế xử lý duplicate; chỉ tăng grace period không tạo guarantee exactly-once.
+**Answer:** No. You need **idempotency keys**, transactions/outbox, or deduplication; merely raising the grace period does not create an exactly-once guarantee.
 
-### Câu 9 — Dữ liệu trong named volume còn nhưng request mất?
+### Question 9 — Named Volume Persists Yet Request Is Lost?
 
-Lab ghi marker `/data/last_completed.txt` vào named volume. Nếu container bị SIGKILL trước khi ghi marker, `down` rồi `up` có tự tạo marker không?
+The lab writes `/data/last_completed.txt` to a named volume. If the container receives `SIGKILL` before writing the marker, will `down` followed by `up` create the marker?
 
-**Đáp án:** Không. Named volume giữ **những gì đã thực sự được ghi**, không tự hoàn tất request đang chạy. Cần retry/recovery đúng nghiệp vụ.
+**Answer:** No. Named volumes keep **only what was actually written**, and do not automatically complete interrupted requests. Business-level retries or recovery are required.
 
-### Câu 10 — Có cần tăng stop_grace_period vô hạn?
+### Question 10 — Should You Raise `stop_grace_period` Indefinitely?
 
-Một WebSocket session có thể tồn tại 2 giờ. Cấu hình `stop_grace_period: 2h` có phải cách tối ưu để shutdown an toàn không?
+A WebSocket session can last 2 hours. Is setting `stop_grace_period: 2h` the best way to shut down cleanly?
 
-**Đáp án:** Không thường là lựa chọn tốt. Nên thiết kế thông báo đóng phiên, reconnect/resume, deadline và state checkpoint; thời gian chờ vô hạn gây khó triển khai và không giải quyết recovery.
+**Answer:** Usually not a good choice. Instead design session close notices, reconnect/resume, deadlines, and state checkpoints; multi-hour waits hinder deployments and do not solve crash recovery.
 
 ---
 
-## Tài liệu tham khảo
+## References
 
-- [Docker Docs — Compose container specification: stop_signal, stop_grace_period và init](https://docs.docker.com/reference/compose-file/container-spec/)
-- [Docker Docs — docker compose stop và tùy chọn --timeout](https://docs.docker.com/reference/cli/docker/compose/stop/)
+- [Docker Docs — Compose container specification: stop_signal, stop_grace_period, and init](https://docs.docker.com/reference/compose-file/container-spec/)
+- [Docker Docs — docker compose stop and the --timeout option](https://docs.docker.com/reference/cli/docker/compose/stop/)
 - [Docker Docs — docker compose down](https://docs.docker.com/reference/cli/docker/compose/down/)
 - [Docker Docs — docker compose kill](https://docs.docker.com/reference/cli/docker/compose/kill/)
-- [Docker Docs — Docker container stop, SIGTERM và SIGKILL](https://docs.docker.com/reference/cli/docker/container/stop/)
+- [Docker Docs — Docker container stop, SIGTERM, and SIGKILL](https://docs.docker.com/reference/cli/docker/container/stop/)
 - [Docker Docs — docker compose restart](https://docs.docker.com/reference/cli/docker/compose/restart/)
-- [Docker Docs — Compose healthcheck và depends_on](https://docs.docker.com/reference/compose-file/services/)
-- [Docker Docs — Dockerfile STOPSIGNAL và exec/shell form](https://docs.docker.com/reference/dockerfile/)
+- [Docker Docs — Compose healthcheck and depends_on](https://docs.docker.com/reference/compose-file/services/)
+- [Docker Docs — Dockerfile STOPSIGNAL and exec/shell form](https://docs.docker.com/reference/dockerfile/)
 - [Python Docs — socketserver: shutdown, daemon_threads, block_on_close](https://docs.python.org/3/library/socketserver.html)
 - [Python Docs — signal handlers](https://docs.python.org/3/library/signal.html)
 
-**Ghi nhớ:** Graceful shutdown đúng bắt đầu từ **chuyển sang draining, báo not-ready và ngừng nhận request mới**, rồi mới **đợi in-flight, flush/commit/rollback và thoát trong giới hạn `stop_grace_period`**. Docker Compose gửi tín hiệu dừng nhưng không viết thay logic của ứng dụng, không tự điều phối load balancer và không bảo đảm zero-downtime. Khi triển khai, kiểm tra tín hiệu tới đúng PID 1, kiểm thử request chậm song song với `docker compose stop`, giữ named volume và xây dựng timeout/idempotency để giảm mất dữ liệu khi không thể dừng êm.
+**Takeaway:** Proper graceful shutdown starts with **entering draining, reporting not-ready, and rejecting new requests**, and only then **waiting for in-flight work, flushing/committing/rolling back, and exiting within `stop_grace_period`**. Docker Compose sends the stop signal, but does not write application logic, orchestrate load balancers, or guarantee zero-downtime. When deploying, verify signals reach PID 1, test slow requests concurrently with `docker compose stop`, protect named volumes, and add timeouts/idempotency to minimize data loss when clean stops fail.

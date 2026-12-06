@@ -1,8 +1,8 @@
-# Quốc tế hóa thông báo cùng mã lỗi ổn định
+# Internationalizing Messages Alongside Stable Error Codes
 
-## 1. Một lỗi, nhiều ngôn ngữ nhưng chỉ một ý nghĩa nghiệp vụ
+## 1. One Error, Multiple Languages, Yet One Single Business Meaning
 
-API tạo khách hàng có hai nhóm client: ứng dụng tiếng Việt và một đối tác dùng tiếng Anh. Khi email đã thuộc một khách hàng trong cùng tenant, cả hai client cần nhận ra **cùng một tình huống nghiệp vụ** để hiển thị cảnh báo, dừng retry hoặc chuyển sang quy trình xử lý khác. Nhưng thông báo cho con người nên phù hợp với ngôn ngữ người dùng.
+A customer creation API serves two client groups: a Vietnamese app and an English-speaking partner. When an email already belongs to a customer in the same tenant, both clients must recognize the **exact same business condition** to display a warning, stop retrying, or switch to a recovery flow. Yet human-facing text should match the user's language.
 
 ~~~http
 POST /api/customers HTTP/1.1
@@ -15,33 +15,33 @@ Content-Type: application/json
 {"email":"existing@example.test","displayName":"Nguyễn An"}
 ~~~
 
-Server trả **409 Conflict**, với `code: CUSTOMER_ALREADY_EXISTS` bất kể ngôn ngữ. Nếu client gửi `Accept-Language: en`, server có thể đổi `title/detail` sang tiếng Anh nhưng **không đổi mã lỗi, HTTP status hoặc định danh loại vấn đề**.
+The server returns **409 Conflict** with `code: CUSTOMER_ALREADY_EXISTS` regardless of language. If a client sends `Accept-Language: en`, the server can switch `title/detail` to English while **never changing the error code, HTTP status, or problem type identifier**.
 
-Trong chương **Dữ liệu và lỗi Spring** của module **INTEGRATION_API_REST**, bài này kết hợp thiết kế resource/URI, HTTP methods/status, hợp đồng dữ liệu, Problem Details, validation, xác thực/phân quyền, OpenAPI và kiểm thử bằng Java/Spring Boot.
+In the **Spring Data and Errors** chapter of **INTEGRATION_API_REST**, this lesson combines resource/URI design, HTTP methods/statuses, data contracts, Problem Details, validation, authentication/authorization, OpenAPI, and testing with Java/Spring Boot.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Thiết kế mã lỗi ổn định để client xử lý theo **máy trạng thái**, không phân tích câu chữ.
-2. Quốc tế hóa `title`, `detail` và lỗi từng trường qua **`MessageSource`**.
-3. Đàm phán ngôn ngữ với **`Accept-Language`**, phản hồi `Content-Language` và fallback dự đoán được.
-4. Ánh xạ lỗi Spring MVC, Bean Validation, ràng buộc dữ liệu và security sang HTTP status/Problem Details đúng ngữ nghĩa.
-5. Công bố OpenAPI, kiểm thử nhiều locale, bảo vệ dữ liệu nhạy cảm và quản trị vòng đời mã lỗi.
+1. Design stable error codes so clients branch like a **state machine** instead of parsing prose.
+2. Internationalize `title`, `detail`, and field-level messages via **`MessageSource`**.
+3. Negotiate languages with **`Accept-Language`**, return `Content-Language`, and apply predictable fallbacks.
+4. Map Spring MVC, Bean Validation, data constraints, and security errors to semantically accurate HTTP statuses/Problem Details.
+5. Publish OpenAPI docs, test across locales, protect sensitive data, and govern the error code lifecycle.
 
-> **Nguyên tắc:** **Mã lỗi là hợp đồng cho chương trình; thông báo là nội dung cho con người.** Đổi ngôn ngữ hoặc cải thiện lời giải thích không được khiến client rơi sang một nhánh xử lý nghiệp vụ khác.
+> **Principle:** **Error codes are contracts for programs; messages are content for humans.** Changing a language or improving an explanation must never route a client down a different business branch.
 
-## 2. Hợp đồng lỗi: thành phần ổn định và bản dịch
+## 2. Error Contract: Stable Elements vs Translations
 
-| Trường | Ví dụ | Khi đổi locale |
+| Field | Example | When Locale Changes |
 |---|---|---|
-| **HTTP status** | `409` | **Không đổi** |
-| **`type`** | `.../customer-already-exists` | **Không đổi** |
-| **`code`** *(extension của API)* | `CUSTOMER_ALREADY_EXISTS` | **Không đổi** |
-| **`title/detail`** | “Khách hàng đã tồn tại” | **Dịch được** |
-| **`violations[].field/code`** | `displayName/FIELD_REQUIRED` | **Không đổi** |
-| **`violations[].message`** | “Trường bắt buộc.” | **Dịch được** |
-| `traceId` nếu có | Correlation ID | Không đổi, dùng để tra log |
+| **HTTP status** | `409` | **Unchanged** |
+| **`type`** | `.../customer-already-exists` | **Unchanged** |
+| **`code`** *(API extension)* | `CUSTOMER_ALREADY_EXISTS` | **Unchanged** |
+| **`title/detail`** | “Khách hàng đã tồn tại” | **Translated** |
+| **`violations[].field/code`** | `displayName/FIELD_REQUIRED` | **Unchanged** |
+| **`violations[].message`** | “Trường bắt buộc.” | **Translated** |
+| `traceId` if present | Correlation ID | Unchanged, used for log lookup |
 
-**RFC 9457** quy định `type/title/status/detail/instance` của `application/problem+json`; **`code/violations` không phải trường chuẩn** mà do API tự bổ sung và phải có trong OpenAPI. `title` là tóm tắt vấn đề, chỉ nên thay đổi giữa các lần xuất hiện khi **localization**; `detail` có thể mô tả hoàn cảnh cụ thể.
+**RFC 9457** defines `type/title/status/detail/instance` for `application/problem+json`; **`code/violations` are non-standard extensions** added by the API and must appear in OpenAPI. `title` summarizes the problem type and should only vary across occurrences for **localization**; `detail` may describe the specific circumstance.
 
 ~~~http
 HTTP/1.1 409 Conflict
@@ -55,42 +55,42 @@ Cache-Control: no-store
  "code":"CUSTOMER_ALREADY_EXISTS"}
 ~~~
 
-Với `Accept-Language: en`, status/type/code giữ nguyên, nhưng `title="Customer already exists"` và `detail="A customer with this identifier already exists."`. **SDK không được phân nhánh bằng cách so sánh title/detail đã dịch**.
+With `Accept-Language: en`, status/type/code stay identical, while `title="Customer already exists"` and `detail="A customer with this identifier already exists."`. **SDKs must never branch by comparing translated `title`/`detail` strings**.
 
-## 3. HTTP status và mã lỗi nghiệp vụ phải nhất quán
+## 3. HTTP Statuses and Business Error Codes Must Be Consistent
 
-| HTTP | Khi nào | Code tham khảo |
+| HTTP | When | Reference Code |
 |---|---|---|
-| **400** | Body/field không hợp lệ theo policy | `REQUEST_VALIDATION_FAILED` |
-| **401/403** | Thiếu credential / thiếu quyền | `AUTHENTICATION_REQUIRED` / `ACCESS_DENIED` |
-| **404** | Resource không có hoặc không được tiết lộ | `RESOURCE_NOT_FOUND` |
-| **409** | Xung đột trạng thái/unique business rule | `CUSTOMER_ALREADY_EXISTS` |
-| **412** | `If-Match` không thỏa | `PRECONDITION_FAILED` |
-| **422** | Nội dung hợp cú pháp nhưng không xử lý được theo policy | `BUSINESS_RULE_VIOLATION` |
-| **429/503** | Vượt hạn mức / tạm không khả dụng | `RATE_LIMIT_EXCEEDED` / `SERVICE_UNAVAILABLE` |
-| **500** | Lỗi không dự kiến | `INTERNAL_ERROR` |
+| **400** | Invalid body/fields per policy | `REQUEST_VALIDATION_FAILED` |
+| **401/403** | Missing credentials / insufficient permissions | `AUTHENTICATION_REQUIRED` / `ACCESS_DENIED` |
+| **404** | Resource absent or not disclosed | `RESOURCE_NOT_FOUND` |
+| **409** | State conflict / unique business rule violation | `CUSTOMER_ALREADY_EXISTS` |
+| **412** | `If-Match` unsatisfied | `PRECONDITION_FAILED` |
+| **422** | Syntactically valid content unprocessable per policy | `BUSINESS_RULE_VIOLATION` |
+| **429/503** | Quota exceeded / temporarily unavailable | `RATE_LIMIT_EXCEEDED` / `SERVICE_UNAVAILABLE` |
+| **500** | Unexpected failure | `INTERNAL_ERROR` |
 
-Quyết định **400/422** cho semantic validation cần nhất quán trong contract. **401 phải giữ `WWW-Authenticate` challenge** khi phương thức authentication yêu cầu; 429 có thể kèm `Retry-After`. Không trả **200 OK** chứa mã `ERROR` cho request thất bại, và không biến mọi database exception thành 409: phải phân loại nguyên nhân thực.
+Choosing **400 vs 422** for semantic validation must stay consistent across the contract. **401 must keep the `WWW-Authenticate` challenge** when required by the auth scheme; 429 may include `Retry-After`. Never return **200 OK** with an `ERROR` code for a failed request, and never turn every database exception into 409: classify the true root cause.
 
-## 4. `Accept-Language`, `Content-Language` và fallback
+## 4. `Accept-Language`, `Content-Language`, and Fallback
 
 ~~~http
 Accept-Language: vi-VN,vi;q=0.9,en;q=0.6
 ~~~
 
-Giả sử API hỗ trợ `vi-VN/vi/en`, mặc định `vi-VN`:
+Suppose the API supports `vi-VN/vi/en`, defaulting to `vi-VN`:
 
-| Request | Ngôn ngữ phản hồi |
+| Request | Response Language |
 |---|---|
 | `vi-VN` | `vi-VN` |
 | `en` | `en` |
-| `fr-FR` không hỗ trợ hoặc không gửi | `vi-VN` |
+| Unsupported `fr-FR` or omitted | `vi-VN` |
 
-Dùng **`Content-Language`** chỉ ngôn ngữ thực tế. Response cache được theo locale cần **`Vary: Accept-Language`**; với lỗi cá nhân, chọn **`Cache-Control: no-store`**. `Accept-Language` không phải nguồn xác định quyền, tenant, business state hay giá. Không đưa raw header vào metric labels.
+Use **`Content-Language`** to declare the actual language returned. Cacheable localized responses need **`Vary: Accept-Language`**; for private errors, choose **`Cache-Control: no-store`**. `Accept-Language` never determines permissions, tenant, business state, or pricing. Never place raw header values in metric labels.
 
-**Dữ liệu máy không dịch:** JSON `amountMinor:150000`, `currency:"VND"`, timestamp UTC/ISO 8601 và enum/error codes phải giữ định dạng hợp đồng. Thông báo cho người có thể định dạng số/ngày theo locale, nhưng chỉ chèn tham số đã chọn lọc, tránh echo input nhạy cảm, token hoặc SQL. Locale không hỗ trợ phải fallback **dự đoán được**, không khiến API ném 500.
+**Do not translate machine data:** JSON `amountMinor:150000`, `currency:"VND"`, UTC/ISO 8601 timestamps, and enums/error codes must keep contract formatting. Human-facing messages may format numbers/dates per locale using only curated parameters, avoiding echoing sensitive input, tokens, or SQL. Unsupported locales must fall back **predictably** without causing 500s.
 
-## 5. Catalog thông báo khác với public error code
+## 5. Message Catalogs Differ from Public Error Codes
 
 ~~~text
 CUSTOMER_ALREADY_EXISTS                  # public stable machine code
@@ -101,13 +101,13 @@ CUSTOMER_ALREADY_EXISTS                  # public stable machine code
     en: Customer already exists
 ~~~
 
-**`error.customer.exists.title`** là key của **bundle nội bộ**, có thể đổi cấu trúc khi refactor. **`CUSTOMER_ALREADY_EXISTS`** thuộc contract công khai, phải giữ ý nghĩa ổn định.
+**`error.customer.exists.title`** is an **internal bundle** key whose structure can change during refactoring. **`CUSTOMER_ALREADY_EXISTS`** belongs to the public contract and must retain stable semantics.
 
-Nên quản lý registry `(code, HTTP status, type URI, message keys, client action)`. Ví dụ `REQUEST_VALIDATION_FAILED` yêu cầu sửa input; `VERSION_CONFLICT` yêu cầu đọc lại resource; `RATE_LIMIT_EXCEEDED` dùng backoff/`Retry-After`; `INTERNAL_ERROR` chỉ trả chi tiết an toàn. **Không tái sử dụng code cho ý nghĩa khác**, không lấy class name hoặc `Exception.getMessage()` làm public code.
+Maintain a registry `(code, HTTP status, type URI, message keys, client action)`. For instance, `REQUEST_VALIDATION_FAILED` asks to fix input; `VERSION_CONFLICT` asks to re-read the resource; `RATE_LIMIT_EXCEEDED` triggers backoff/`Retry-After`; `INTERNAL_ERROR` returns only safe details. **Never reuse a code for a different meaning**, and never use class names or `Exception.getMessage()` as public codes.
 
-## 6. Spring Boot 3: `MessageSource` và `LocaleResolver`
+## 6. Spring Boot 3: `MessageSource` and `LocaleResolver`
 
-Dùng resource bundles trong `src/main/resources/i18n/`. `errors.properties` làm catalog tiếng Anh mặc định, `errors_vi.properties` có bản dịch Việt:
+Place resource bundles under `src/main/resources/i18n/`. `errors.properties` serves as the default English catalog, while `errors_vi.properties` holds Vietnamese translations:
 
 ~~~yaml
 spring:
@@ -140,7 +140,7 @@ error.field.length=Độ dài trường không hợp lệ.
 error.field.invalid=Giá trị trường không hợp lệ.
 ~~~
 
-REST API thường dùng `AcceptHeaderLocaleResolver` thay vì session/cookie:
+REST APIs typically use `AcceptHeaderLocaleResolver` instead of sessions/cookies:
 
 ~~~java
 import java.util.List;
@@ -165,11 +165,11 @@ class ApiLocaleConfiguration {
 }
 ~~~
 
-Trong advice, `messages.getMessage(key, null, locale)` tra theo locale. Khi thiếu key, phương thức này có thể ném `NoSuchMessageException`; cần **kiểm tra catalog/placeholder ở CI** và fallback an toàn ở runtime, không lộ raw key/stack. `MessageFormat` có placeholder `{0}`, lưu ý quote và locale, không đưa input nguy hiểm vào message.
+In advice, `messages.getMessage(key, null, locale)` looks up by locale. When a key is missing, it can throw `NoSuchMessageException`; **check catalog/placeholders in CI** and add a safe runtime fallback so raw keys or stack traces never leak. `MessageFormat` placeholders like `{0}` require attention to quoting and locale, and must never receive dangerous inputs.
 
-`AcceptHeaderLocaleResolver` không cho đổi locale qua `setLocale`; tránh ghép với `LocaleChangeInterceptor` dựa trên query parameter nếu không đổi chiến lược resolver.
+`AcceptHeaderLocaleResolver` does not allow changing locale via `setLocale`; avoid pairing it with a query-parameter `LocaleChangeInterceptor` unless switching resolver strategies.
 
-## 7. Domain exception không được gắn sẵn bản dịch
+## 7. Domain Exceptions Must Not Embed Translations
 
 ~~~java
 import java.net.URI;
@@ -210,11 +210,11 @@ class CustomerController {
 }
 ~~~
 
-**Service** kiểm tra business rule theo tenant từ principal đã xác thực, ném **domain exception ổn định**; **advice** quyết định HTTP status, mã và bản dịch. Không nên để domain/service phụ thuộc locale hoặc tự tạo câu thông báo. Đây là skeleton, chưa có DB/security config và không phải mã đã chạy.
+**Service** checks business rules scoped to the tenant from the authenticated principal and throws **stable domain exceptions**; **advice** determines HTTP status, code, and translation. Domain/service layers should not depend on `Locale` or construct human-readable messages. This is a skeleton without DB/security config and is not runnable code.
 
-## 8. `@RestControllerAdvice`: ánh xạ lỗi domain và Bean Validation
+## 8. `@RestControllerAdvice`: Mapping Domain Errors and Bean Validation
 
-Ví dụ dưới đây minh họa Spring 6 / Spring Boot 3. `ProblemDetail` là kiểu hỗ trợ RFC 9457, còn `code`/`violations` là **extension của ứng dụng**.
+The example below illustrates Spring 6 / Spring Boot 3. `ProblemDetail` supports RFC 9457, while `code`/`violations` are **application extensions**.
 
 ~~~java
 import java.net.URI;
@@ -270,7 +270,7 @@ class ApiProblemAdvice {
     }
 
     private Violation violation(FieldError error, Locale locale) {
-        // Spring validation codes có thể theo thứ tự:
+        // Spring validation codes may follow the order:
         // NotBlank.createCustomerRequest.displayName, ... , NotBlank
         String[] codes = error.getCodes();
         String rule = (codes == null || codes.length == 0)
@@ -288,7 +288,7 @@ class ApiProblemAdvice {
             default -> "error.field.invalid";
         };
 
-        // Chỉ dùng các tên trường công khai trong request DTO.
+        // Use only public field names from the request DTO.
         String field = switch (error.getField()) {
             case "email", "displayName" -> error.getField();
             default -> "request";
@@ -315,15 +315,15 @@ class ApiProblemAdvice {
 }
 ~~~
 
-### Điều mã trên bảo đảm và điều chưa bảo đảm
+### What This Code Guarantees and What It Does Not
 
-- Mã **`CUSTOMER_ALREADY_EXISTS`** luôn gắn với HTTP 409/type cố định, dù `title/detail` đổi theo locale.
-- Với `@Valid @RequestBody`, lỗi Bean Validation thông thường tạo **`MethodArgumentNotValidException`**; `violations` sử dụng **field/code ổn định** và message đã dịch.
-- **Không trả `rejectedValue`**, raw exception message hoặc internal property path. `FieldError.getCodes()` chứa nhiều mức mã; ví dụ lấy phần tử cuối theo convention Spring và **fallback** `FIELD_INVALID` cho custom constraint chưa được map.
-- Chỉ xử lý **hai loại exception minh họa**. Lỗi parse JSON, type conversion của query/path, method parameter validation, 404, 405 và lỗi bảo mật có **đường xử lý riêng**; không mặc định chúng đều đi qua method này.
-- Chưa có common logger, trace ID, catalog fallback khi thiếu key, hay translation tests. Với code production cần logging có correlation ID, ánh xạ lỗi ở mọi boundary và xử lý exception an toàn.
+- **`CUSTOMER_ALREADY_EXISTS`** is always paired with HTTP 409 and a fixed type, even when `title/detail` change by locale.
+- With `@Valid @RequestBody`, Bean Validation failures normally produce **`MethodArgumentNotValidException`**; `violations` uses **stable field/code values** and translated messages.
+- **Never returns `rejectedValue`**, raw exception messages, or internal property paths. `FieldError.getCodes()` contains multiple specificity levels; the example reads the last element per Spring convention and **falls back** to `FIELD_INVALID` for unmapped custom constraints.
+- Only handles **two illustrative exception types**. JSON parse errors, query/path type conversions, method parameter validation, 404, 405, and security errors follow **separate paths**; never assume they all pass through these methods.
+- Lacks a shared logger, trace ID, missing-key catalog fallback, and translation tests. Production code needs correlation-ID logging, error mapping at every boundary, and safe exception handling.
 
-Ví dụ JSON validation với `displayName` rỗng:
+Example validation JSON with empty `displayName`:
 
 ~~~http
 HTTP/1.1 400 Bad Request
@@ -342,11 +342,11 @@ Content-Language: vi-VN
 }
 ~~~
 
-**Lưu ý Bean Validation:** `@NotBlank`, `@Email`, `@Size` kiểm tra những điều khác nhau; ràng buộc đặt trên DTO phải tương ứng hợp đồng. Trong Spring Framework 6.1+, validation của method parameters cũng có thể tạo `HandlerMethodValidationException`; `@RequestParam` sai kiểu có thể tạo `MethodArgumentTypeMismatchException`. Để toàn bộ API đồng nhất, xây mapping/handler riêng cho các exception này thay vì chỉ kiểm tra `MethodArgumentNotValidException`.
+**Bean Validation note:** `@NotBlank`, `@Email`, and `@Size` check different things; DTO constraints must match the contract. In Spring Framework 6.1+, method parameter validation can produce `HandlerMethodValidationException`, and wrong-type `@RequestParam` can produce `MethodArgumentTypeMismatchException`. For API-wide consistency, build dedicated mappings/handlers for these exceptions rather than handling `MethodArgumentNotValidException` alone.
 
-## 9. Lỗi Spring Data: phân loại trước khi dịch
+## 9. Spring Data Errors: Classify Before Translating
 
-Ví dụ database bảo đảm email duy nhất **trong tenant**:
+Example database enforcing unique email **within a tenant**:
 
 ~~~sql
 CREATE TABLE customers (
@@ -359,16 +359,16 @@ CREATE TABLE customers (
 );
 ~~~
 
-Hai request đồng thời có thể đều đọc “chưa tồn tại”, nhưng một `INSERT` vẫn vi phạm constraint. Spring Data/JPA có thể báo `DataIntegrityViolationException`; **không được ánh xạ mọi exception này sang CUSTOMER_ALREADY_EXISTS** vì nó còn bao gồm foreign key, CHECK và not-null violations.
+Two concurrent requests can both read “does not exist yet,” yet one `INSERT` violates the constraint. Spring Data/JPA may report `DataIntegrityViolationException`; **never map every instance of this exception to `CUSTOMER_ALREADY_EXISTS`** because it also covers foreign-key, CHECK, and not-null violations.
 
-**Quy trình:** xác định đúng `uq_customer_tenant_email` qua cơ chế phù hợp DB → ném domain `CustomerAlreadyExistsException` → advice trả **409 + stable code + localized text**. Nếu không chứng minh được nguyên nhân, dùng lỗi server **an toàn** và correlation ID; không lộ SQL, tên bảng, rejected values. Lỗi constraint có thể xuất hiện lúc **flush/commit**, nên đặt exception translation ở ranh giới transaction phù hợp, không chỉ bọc `repository.save`.
+**Workflow:** identify the exact `uq_customer_tenant_email` via a DB-appropriate mechanism → throw domain `CustomerAlreadyExistsException` → advice returns **409 + stable code + localized text**. If the cause cannot be proven, return a **safe** server error with a correlation ID without exposing SQL, table names, or rejected values. Constraint failures can occur at **flush/commit**, so place exception translation at the right transaction boundary rather than wrapping only `repository.save`.
 
-## 10. Bảo mật: lỗi 401/403 có thể phát sinh trước MVC Advice
+## 10. Security: 401/403 Errors Can Occur Before MVC Advice
 
-Spring Security thường xử lý thiếu credential và cấm truy cập **trong filter chain**, trước controller. Cần thống nhất schema bản địa hóa qua `AuthenticationEntryPoint` và `AccessDeniedHandler`, không chỉ `@RestControllerAdvice`:
+Spring Security normally handles missing credentials and denied access **in the filter chain** before reaching controllers. Standardize localized schemas via `AuthenticationEntryPoint` and `AccessDeniedHandler`, not `@RestControllerAdvice` alone:
 
 ~~~java
-// Mảnh cấu hình HttpSecurity, chưa phải SecurityFilterChain đầy đủ.
+// Partial HttpSecurity configuration snippet, not a full SecurityFilterChain.
 http.exceptionHandling(errors -> errors
     .authenticationEntryPoint((request, response, ex) ->
         securityProblemWriter.write(request, response,
@@ -378,15 +378,15 @@ http.exceptionHandling(errors -> errors
             403, "ACCESS_DENIED")));
 ~~~
 
-`securityProblemWriter` là thành phần ứng dụng: dùng cùng registry, MessageSource, **supported-locale resolver**, Problem Details, `Content-Language` và serializer an toàn. **401 Bearer phải giữ `WWW-Authenticate` challenge đúng theo auth mechanism**; không thay entry point của OAuth2 Resource Server rồi làm mất header quan trọng.
+`securityProblemWriter` is an application component using the same registry, `MessageSource`, **supported-locale resolver**, Problem Details, `Content-Language`, and safe serializer. **Bearer 401 responses must keep the `WWW-Authenticate` challenge matching the auth mechanism**; never replace OAuth2 Resource Server's entry point and drop that critical header.
 
-- **Account enumeration:** endpoint đăng ký công khai không nên báo chi tiết “email đã tồn tại”; ví dụ quản lý customer giả định caller có quyền trong tenant.
-- **BOLA:** lỗi 403/404 không được vô tình tiết lộ resource của tenant khác qua bản dịch.
-- **Không echo:** tránh password, token, SQL, stack trace, `rejectedValue` và PII trong `detail`/`violations`.
-- **Client rendering:** coi title/detail là text, escape khi đưa lên UI; không chèn như HTML.
-- **Locale và code không cấp quyền:** backend vẫn xác thực và kiểm tra authorization từng request.
+- **Account enumeration:** public registration endpoints should not leak detailed “email already exists” errors; the customer-management example assumes callers are authorized within a tenant.
+- **BOLA:** 403/404 errors must never accidentally reveal another tenant's resource through translations.
+- **No echoing:** avoid passwords, tokens, SQL, stack traces, `rejectedValue`, and PII in `detail`/`violations`.
+- **Client rendering:** treat title/detail as plain text and escape when rendering in UI; never inject as raw HTML.
+- **Locale and codes do not grant authorization:** the backend still authenticates and authorizes every request.
 
-## 11. OpenAPI 3.1: công bố code và bản địa hóa
+## 11. OpenAPI 3.1: Publishing Codes and Localization
 
 ~~~yaml
 openapi: 3.1.0
@@ -399,7 +399,7 @@ paths:
       parameters:
         - name: Accept-Language
           in: header
-          description: Hỗ trợ vi-VN, vi, en; fallback vi-VN
+          description: Supports vi-VN, vi, en; fallback vi-VN
           schema: {type: string}
       requestBody:
         required: true
@@ -412,9 +412,9 @@ paths:
                 email: {type: string, format: email}
                 displayName: {type: string, minLength: 1}
       responses:
-        '201': {description: Tạo khách hàng thành công}
+        '201': {description: Customer created}
         '400':
-          description: Validation không hợp lệ
+          description: Invalid validation
           headers:
             Content-Language:
               schema: {type: string}
@@ -422,13 +422,13 @@ paths:
             application/problem+json:
               schema: {$ref: '#/components/schemas/ApiProblem'}
         '401':
-          description: Thiếu credential hợp lệ
+          description: Missing valid credentials
           headers:
             WWW-Authenticate:
               schema: {type: string}
-        '403': {description: Không có quyền}
+        '403': {description: Forbidden}
         '409':
-          description: Khách hàng đã tồn tại
+          description: Customer already exists
           headers:
             Content-Language:
               schema: {type: string}
@@ -448,7 +448,7 @@ components:
         status: {type: integer}
         detail: {type: string}
         instance: {type: string, format: uri-reference}
-        code: {type: string, description: Mã máy không dịch}
+        code: {type: string, description: Untranslated machine code}
         violations:
           type: array
           items: {$ref: '#/components/schemas/Violation'}
@@ -461,11 +461,11 @@ components:
         message: {type: string}
 ~~~
 
-**`code` và `violations` là extension riêng**, không được RFC 9457 bảo đảm; `required` ở đây cũng là profile API chặt hơn quy tắc tổng quát. Trong production, bổ sung Problem schema cho 401/403/404/422/429/500, header `Retry-After` khi 429, `Vary: Accept-Language` nếu cache theo locale, cùng **bảng registry code/type/client action**. OpenAPI chỉ mô tả, không tự thực thi security hay dịch text.
+**`code` and `violations` are custom extensions** not guaranteed by RFC 9457; `required` here also reflects a stricter API profile than the general spec. In production, add Problem schemas for 401/403/404/422/429/500, `Retry-After` on 429, `Vary: Accept-Language` when caching by locale, and a **code/type/client-action registry table**. OpenAPI only documents behavior; it does not enforce security or translate text.
 
-## 12. Kiểm thử locale và hợp đồng lỗi
+## 12. Testing Locales and the Error Contract
 
-### MockMvc: text thay đổi nhưng machine code giữ nguyên
+### MockMvc: Text Changes While Machine Codes Stay Constant
 
 ~~~java
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -516,64 +516,63 @@ class ApiErrorI18nTest {
 }
 ~~~
 
-Đây là **skeleton**, cần controller/advice, bundle, principal đúng quyền và `spring-security-test`; không khẳng định đã chạy. `@NotBlank` chặn request trước khi gọi service, trong khi business 409 cần fixture/service hoặc DB thật.
+This is a **skeleton** requiring the controller/advice, bundles, authorized principal, and `spring-security-test`; do not assume it was run as-is. `@NotBlank` rejects before calling the service, whereas business 409 requires a service fixture or real DB.
 
-| Test cần bổ sung | Bất biến |
+| Additional Tests Needed | Invariant |
 |---|---|
-| Không header / `fr-FR` | Fallback `vi-VN`, không lỗi thiếu bundle |
-| q-values | Chọn locale trong supported list đúng policy |
-| `@Email/@Size`, JSON malformed, query type mismatch | Code ổn định, Problem Details, không lộ input |
-| Insert trùng dưới concurrency | Unique DB bảo vệ; mapped 409 đúng business rule |
-| 401 Bearer, 403/404 cross-tenant | Challenge đúng; không lộ PII/resource |
-| 429, 500 | Retry-After/HTTP semantics; chi tiết 500 an toàn |
-| Catalog thiếu key / placeholder lỗi | CI fail hoặc fallback an toàn |
-| OpenAPI/schema/client SDK | `status/type/code` khớp runtime |
+| Missing header / `fr-FR` | Falls back to `vi-VN`, no missing-bundle error |
+| q-values | Selects supported locale per policy |
+| `@Email/@Size`, malformed JSON, query type mismatch | Stable codes, Problem Details, no input leaked |
+| Duplicate insert under concurrency | DB unique index protects; mapped 409 per business rule |
+| Bearer 401, cross-tenant 403/404 | Accurate challenge; no PII/resources leaked |
+| 429, 500 | Retry-After/HTTP semantics; safe 500 details |
+| Missing catalog key / broken placeholder | CI fails or safe fallback triggers |
+| OpenAPI/schema/client SDK | `status/type/code` match runtime |
 
-**Ưu tiên assert status/type/code**, kiểm tra một số bản dịch và `Content-Language`; không biến việc sửa dấu câu thành breaking change. Có thể kiểm tra **catalog completeness** và placeholder bằng test riêng. MockMvc không thay thế database-concurrency/security integration tests.
+**Prioritize asserting status/type/code**, spot-checking translations and `Content-Language`, and avoid turning minor punctuation edits into breaking changes. Test **catalog completeness** and placeholders in a dedicated unit test. MockMvc does not replace database-concurrency or security integration tests.
 
-## 13. Quản trị lỗi và quan sát bằng code ổn định
+## 13. Governing Errors and Observing with Stable Codes
 
-- **Đổi wording/tiếng Việt/tiếng Anh** hoặc thêm locale không được đổi `status/type/code`.
-- **Không tái sử dụng code cũ cho ý nghĩa mới.** Tách một lỗi thành nhiều mã cần compatibility plan, SDK tests và changelog.
-- Đổi HTTP status, Problem schema, extension `violations` hoặc public type URI là **thay đổi hợp đồng**, không chỉ sửa bản dịch.
-- Catalog có owner/review, kiểm tra key và placeholders; trang tài liệu của problem type nên giữ URI ổn định.
-- Ghi metrics theo **code + HTTP status + route template**, correlation/trace ID có quyền phù hợp; **không dùng localized detail, token, email hoặc rejected value làm labels**.
+- **Editing Vietnamese/English wording** or adding a locale must never change `status/type/code`.
+- **Never reuse an old code for a new meaning.** Splitting one error into multiple codes requires a compatibility plan, SDK tests, and a changelog.
+- Changing an HTTP status, Problem schema, `violations` extension, or public type URI is a **contract change**, not a translation tweak.
+- Catalogs need owners/reviews, key and placeholder checks; problem-type documentation URIs should remain stable.
+- Record metrics by **code + HTTP status + route template** and correlation/trace IDs with proper access controls; **never use localized detail, tokens, emails, or rejected values as labels**.
 
-Khi cần điều tra, log nội bộ giữ stack/constraint có kiểm soát, response cho client chỉ chứa text an toàn và trace ID nếu được phép. Không có tính năng Spring tự bảo đảm lifecycle của public error codes — tổ chức phải quản trị registry đó.
+When investigating incidents, internal logs keep controlled stack/constraint context while client responses contain only safe text and an allowed trace ID. No Spring feature governs public error code lifecycles automatically—your organization must maintain that registry.
 
-## 14. Bài tập: cùng lỗi, ba ngôn ngữ
+## 14. Practice Exercise: Same Error, Three Languages
 
-API **POST /api/members** nhận `email`, `displayName`, `inviteCode`, chỉ admin tenant được gọi. Client A chọn `vi-VN`, B chọn `en`, C chọn `ja-JP` (chưa hỗ trợ). Email phải duy nhất theo tenant; inviteCode sai bị từ chối trước ghi DB.
+API **`POST /api/members`** accepts `email`, `displayName`, and `inviteCode`, callable only by tenant admins. Client A selects `vi-VN`, B selects `en`, and C selects `ja-JP` (unsupported). Email must be unique per tenant; invalid `inviteCode` is rejected before writing to the DB.
 
-**Yêu cầu:** (1) Chọn status/type/code/text cho email trùng ở A/B; (2) xử lý C; (3) mô tả validation cho displayName rỗng; (4) nói vì sao không dịch nguyên DB exception; (5) xử lý 401; (6) đề xuất sáu tests có concurrency/security.
+**Tasks:** (1) choose status/type/code/text for duplicate email on A/B; (2) handle C; (3) describe validation for empty `displayName`; (4) explain why raw DB exceptions must not be translated directly; (5) handle 401; (6) propose six tests including concurrency/security.
 
-### Đáp án gợi ý
+### Suggested Answers
 
-1. A/B đều **409 + `type=.../member-already-exists` + `MEMBER_ALREADY_EXISTS`**; chỉ title/detail đổi ngôn ngữ. Với đăng ký công khai cần chống enumeration.
-2. C fallback **vi-VN**, phản hồi `Content-Language: vi-VN`.
-3. **400 `REQUEST_VALIDATION_FAILED`**, `violations: [{field:"displayName",code:"FIELD_REQUIRED",message:"Trường bắt buộc."}]`. Invite code không hợp lệ có thể dùng 400/422 với `INVITE_CODE_INVALID` theo contract và không lộ thông tin khác tenant.
-4. DB error có thể chứa SQL/PII, không ổn định giữa DB/version; phải xác định constraint rồi ánh xạ domain code.
-5. 401 có thể phát ở Spring Security Filter; cần entry point và **`WWW-Authenticate`** đúng chuẩn.
-6. Test vi/en/fallback, catalog completeness, validation, unique constraint hai request cạnh tranh, 401 challenge, cross-tenant 403/404, không lộ PII và OpenAPI schema.
+1. Both A/B receive **409 + `type=.../member-already-exists` + `MEMBER_ALREADY_EXISTS`**; only title/detail change language. Public sign-up endpoints must prevent account enumeration.
+2. C falls back to **`vi-VN`** with response header `Content-Language: vi-VN`.
+3. **400 `REQUEST_VALIDATION_FAILED`**, `violations: [{field:"displayName",code:"FIELD_REQUIRED",message:"Trường bắt buộc."}]`. Invalid invite code can use 400/422 with `INVITE_CODE_INVALID` per contract without disclosing other tenants' details.
+4. DB errors can contain SQL/PII and vary across DBs/versions; identify the exact constraint first and map to a domain code.
+5. 401 can originate in Spring Security Filters; requires an entry point and standard **`WWW-Authenticate`**.
+6. Test vi/en/fallback, catalog completeness, validation, unique constraint under two concurrent requests, 401 challenge, cross-tenant 403/404, zero PII leaks, and OpenAPI schema.
 
-## 15. Checklist production
+## 15. Production Checklist
 
-- [ ] HTTP status, `type`, `code`, field names và enum máy **không dịch**; title/detail/field messages có locale rõ.
-- [ ] `Accept-Language` có supported list/fallback; response báo `Content-Language`; caching/privacy đúng policy.
-- [ ] MessageSource bundles UTF-8, key/placeholder được kiểm tra; không trả raw key khi thiếu bản dịch.
-- [ ] Domain + Spring Data constraint được **phân loại đúng trước khi dịch**, không map mọi DB exception thành conflict.
-- [ ] `@Valid`/request body, type conversion, method validation và business exceptions có mapping thống nhất.
-- [ ] Security 401/403 từ filter chain dùng error contract, **401 giữ auth challenge**, không lộ resource/tenant.
-- [ ] RFC 9457 và extension `code/violations` có OpenAPI; SDK rẽ nhánh bằng code chứ không parse thông báo.
-- [ ] MockMvc và integration tests bao phủ locale, concurrency, fallback, auth, 429/500, schema và dữ liệu nhạy cảm.
-- [ ] Dashboard theo error code/status, không dùng lời văn hay PII làm metric labels; code có owner và compatibility plan.
+- [ ] HTTP status, `type`, `code`, field names, and machine enums are **never translated**; title/detail/field messages have clear locales.
+- [ ] `Accept-Language` has a supported list/fallback; responses emit `Content-Language`; caching/privacy align with policy.
+- [ ] `MessageSource` bundles use UTF-8, keys/placeholders are verified; never return raw keys on missing translations.
+- [ ] Domain + Spring Data constraints are **classified accurately before translating**; never map all DB exceptions to conflict.
+- [ ] `@Valid`/request body, type conversion, method validation, and business exceptions share consistent mappings.
+- [ ] Security 401/403 from the filter chain follow the error contract, **401 preserves auth challenges**, no resources/tenants leaked.
+- [ ] RFC 9457 and `code/violations` extensions are in OpenAPI; SDKs branch on codes rather than parsing prose.
+- [ ] MockMvc and integration tests cover locales, concurrency, fallback, auth, 429/500, schemas, and sensitive data.
+- [ ] Dashboards group by error code/status without prose or PII in metric labels; codes have owners and compatibility plans.
 
-**Kết luận:** REST API đa ngôn ngữ cần **một lớp mã lỗi cho máy ổn định** và **một lớp thông báo cho người có thể bản địa hóa**. `MessageSource`, `LocaleResolver`, `ProblemDetail` và `@RestControllerAdvice` trong Spring hỗ trợ triển khai; tính đúng phụ thuộc vào **phân loại domain, DB constraints, security và contract tests**.
+**Conclusion:** multilingual REST APIs require **a stable machine error-code layer** and **a localizable human message layer**. `MessageSource`, `LocaleResolver`, `ProblemDetail`, and `@RestControllerAdvice` in Spring support implementation; correctness relies on **domain classification, DB constraints, security, and contract tests**.
 
-### Tài liệu nền
+### Foundational References
 
-- **RFC 9457, RFC 9110:** Problem Details, HTTP status, language negotiation và authentication challenge.
-- **Spring Framework/Boot:** MessageSource, AcceptHeaderLocaleResolver, Bean Validation, ProblemDetail, MVC Advice.
-- **Spring Data, Spring Security, Jakarta Validation:** constraint translation, authentication và validation.
-- **OpenAPI 3.1:** schema application/problem+json và security schemes.
-
+- **RFC 9457, RFC 9110:** Problem Details, HTTP statuses, language negotiation, and authentication challenges.
+- **Spring Framework/Boot:** `MessageSource`, `AcceptHeaderLocaleResolver`, Bean Validation, `ProblemDetail`, MVC Advice.
+- **Spring Data, Spring Security, Jakarta Validation:** constraint translation, authentication, and validation.
+- **OpenAPI 3.1:** `application/problem+json` schemas and security schemes.

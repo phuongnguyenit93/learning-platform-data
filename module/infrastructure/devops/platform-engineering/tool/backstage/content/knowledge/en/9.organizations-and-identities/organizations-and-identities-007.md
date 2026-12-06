@@ -1,27 +1,27 @@
-# Kiểm soát thay đổi thành viên và tài khoản đã ngừng hoạt động
+# Controlling Membership Changes and Deactivated Accounts
 
-## 1. Vì sao phải quản lý vòng đời thành viên?
+## 1. Why Must Membership Lifecycle Be Managed?
 
-Trong module **DEVOPS_BACKSTAGE**, Software Catalog không chỉ lưu Component, API và System mà còn phản ánh cơ cấu tổ chức thông qua các entity `User` và `Group`. Quan hệ thành viên giúp Backstage biết một người thuộc nhóm nào, nhóm nào sở hữu dịch vụ và người dùng có những ownership references nào khi sử dụng portal.
+In the **DEVOPS_BACKSTAGE** module, the Software Catalog does not only store Components, APIs, and Systems—it also reflects organizational structure through `User` and `Group` entities. Membership relations tell Backstage which groups a person belongs to, which team owns a service, and which ownership references a user holds when using the portal.
 
-Trong một tổ chức thực tế, thành viên liên tục thay đổi: nhân viên gia nhập nhóm, chuyển bộ phận, kiêm nhiệm nhiều vai trò, nghỉ việc hoặc tài khoản bị khóa vì lý do bảo mật. Nếu Catalog không được cập nhật, portal có thể tiếp tục hiển thị owner cũ, nhóm cũ hoặc quan hệ thành viên không còn đúng. Ngược lại, nếu xóa User entity quá sớm mà chưa chuyển quyền sở hữu dịch vụ, đội vận hành có thể mất thông tin liên hệ quan trọng.
+In a real organization, memberships change continuously: employees join teams, transfer departments, take on multiple roles, leave the company, or have accounts locked for security reasons. If the Catalog is not updated, the portal may continue showing outdated owners, old groups, or inaccurate membership relations. Conversely, if a User entity is deleted too early without transferring service ownership, operations teams can lose critical contact details.
 
-Điều quan trọng là phân biệt ba lớp:
+It is important to distinguish three layers:
 
-1. **Dữ liệu tổ chức trong Catalog:** User, Group, membership và ownership.
-2. **Danh tính và xác thực:** Identity Provider (IdP) xác nhận người đăng nhập là ai và tài khoản có được phép đăng nhập hay không.
-3. **Quyền truy cập:** Backstage permission policy và quyền ở các hệ thống đích quyết định người dùng được làm gì.
+1. **Organizational data in the Catalog:** Users, Groups, memberships, and ownership.
+2. **Identity and authentication:** The Identity Provider (IdP) verifies who is signing in and whether the account is allowed to log in.
+3. **Access permissions:** Backstage permission policies and permissions in target systems decide what the user is permitted to do.
 
-Thay đổi một quan hệ thành viên trong Catalog không tự động khóa tài khoản ở IdP. Xóa một User entity cũng không đảm bảo mọi auth resolver đều từ chối người đó. Vì vậy, quy trình offboarding phải phối hợp nguồn danh tính, Catalog, quyền và credential ở hệ thống DevOps.
+Changing a membership relation in the Catalog does not automatically lock an account in the IdP. Deleting a User entity also does not guarantee every auth resolver will reject that person. Therefore, the offboarding process must coordinate the identity source, Catalog, permissions, and credentials across DevOps systems.
 
-## 2. User và Group trong Software Catalog
+## 2. Users and Groups in the Software Catalog
 
-Backstage mô hình hóa người dùng và nhóm bằng hai entity kind:
+Backstage models people and groups with two entity kinds:
 
-- **User:** đại diện cho một danh tính người dùng trong tổ chức.
-- **Group:** đại diện cho team, phòng ban, đơn vị tổ chức hoặc nhóm có trách nhiệm.
+- **User:** represents a user identity in the organization.
+- **Group:** represents a team, department, organizational unit, or accountable group.
 
-Ví dụ User:
+User example:
 
 ~~~yaml
 apiVersion: backstage.io/v1alpha1
@@ -40,7 +40,7 @@ spec:
     - group:default/security-reviewers
 ~~~
 
-Ví dụ Group:
+Group example:
 
 ~~~yaml
 apiVersion: backstage.io/v1alpha1
@@ -57,21 +57,21 @@ spec:
   children: []
 ~~~
 
-Trong ví dụ:
+In the examples:
 
-- `metadata.name` và namespace tạo EntityRef ổn định của User/Group.
-- `spec.profile` giữ tên hiển thị, email liên hệ và các thông tin profile khác.
-- `spec.memberOf` mô tả các Group mà User trực tiếp là thành viên.
-- `spec.parent` mô tả nhóm cha trong cấu trúc tổ chức.
-- Annotation `acme.org/employee-id` là ví dụ về mã nhân sự ổn định do tổ chức định nghĩa; nó không phải trường bắt buộc của Backstage.
+- `metadata.name` and namespace form the stable EntityRef of the User/Group.
+- `spec.profile` holds the display name, contact email, and other profile details.
+- `spec.memberOf` describes the Groups of which the User is directly a member.
+- `spec.parent` describes the parent group in the organizational structure.
+- The `acme.org/employee-id` annotation is an example of an organization-defined stable employee identifier; it is not a required Backstage field.
 
-Với Group, `spec.children` là danh sách Group con và phải có mặt (có thể là mảng rỗng); `spec.members` là danh sách User trực tiếp và là trường tùy chọn. Membership có thể được biểu diễn từ phía User qua `spec.memberOf` hoặc từ phía Group qua `spec.members`; hãy chọn một nguồn authoritative để tránh hai phía khai báo mâu thuẫn.
+For a Group, `spec.children` is the list of child Groups and must be present (can be an empty array); `spec.members` is the list of direct Users and is optional. Membership can be expressed from the User side via `spec.memberOf` or from the Group side via `spec.members`; pick one authoritative source to avoid conflicting declarations on both sides.
 
-Catalog tạo các relation như `memberOf` từ User tới Group và `hasMember` theo chiều ngược lại. Group hierarchy có thể tạo các relation `childOf` và `parentOf`. Quan hệ được sinh từ metadata đã ingest; nó không phải một hệ thống quản lý nhân sự độc lập.
+The Catalog generates relations such as `memberOf` from User to Group and `hasMember` in the reverse direction. Group hierarchy generates `childOf` and `parentOf` relations. Relations are derived from ingested metadata; it is not a standalone HR management system.
 
-### 2.1. Thành viên trực tiếp và nhóm lồng nhau
+### 2.1. Direct Members and Nested Groups
 
-Một User có thể thuộc nhiều Group:
+A User can belong to multiple Groups:
 
 ~~~yaml
 spec:
@@ -80,14 +80,14 @@ spec:
     - group:default/on-call
 ~~~
 
-Một Group có thể thuộc Group cha:
+A Group can belong to a parent Group:
 
 ~~~yaml
 spec:
   parent: group:default/engineering
 ~~~
 
-Điều này cho phép Catalog biểu diễn cấu trúc như:
+This allows the Catalog to represent structures such as:
 
 ~~~mermaid
 flowchart TD
@@ -100,52 +100,52 @@ flowchart TD
     SECURITY -->|"hasMember"| JANE
 ~~~
 
-Khi tính ownership references trong sign-in flow, helper `ctx.resolveOwnershipEntityRefs` mặc định lấy chính User và các Group có quan hệ `MEMBER_OF` trực tiếp. Không nên giả định mọi Group cha đều tự động được thêm vào ownership references. Nếu chính sách cần membership bắc cầu, phải thiết kế và kiểm thử logic riêng.
+When computing ownership references in the sign-in flow, the `ctx.resolveOwnershipEntityRefs` helper defaults to including the User itself and Groups with a direct `MEMBER_OF` relation. Do not assume all parent Groups are automatically added to ownership references. If policy requires transitive membership, custom logic must be designed and tested separately.
 
-### 2.2. Phân biệt User entity với tài khoản IdP
+### 2.2. Distinguishing a User Entity from an IdP Account
 
-Một User entity có thể được đồng bộ từ LDAP, Microsoft Entra ID, GitHub, GitLab hoặc hệ thống HR. Nó là bản mô tả trong Catalog, có EntityRef riêng như `user:default/jane-doe`.
+A User entity can be synced from LDAP, Microsoft Entra ID, GitHub, GitLab, or an HR system. It is a descriptor in the Catalog with its own EntityRef such as `user:default/jane-doe`.
 
-Tài khoản IdP là bản ghi xác thực ở hệ thống danh tính. Nó có thể có immutable subject/object ID, trạng thái enabled/disabled, session, refresh token và credential. Hai đối tượng cần được ánh xạ ổn định, nhưng không phải cùng một bản ghi vật lý.
+An IdP account is an authentication record in the identity system. It may have an immutable subject/object ID, enabled/disabled status, sessions, refresh tokens, and credentials. The two objects need a stable mapping, yet they are not the same physical record.
 
-Không nên dùng email làm định danh duy nhất nếu email có thể đổi hoặc được cấp lại cho người khác. Hãy ưu tiên immutable ID từ nguồn danh tính, ánh xạ nó vào annotation hoặc một quy ước EntityRef ổn định. Email và display name phù hợp để hiển thị/liên hệ hơn là làm khóa nhận diện lâu dài.
+Do not use email as the sole identifier if emails can change or be reassigned to someone else. Prefer an immutable ID from the identity source, mapping it into an annotation or a stable EntityRef convention. Email and display name are better suited for display/contact than serving as long-term identification keys.
 
-## 3. Nguồn sự thật cho thành viên và nhóm
+## 3. Sources of Truth for Members and Groups
 
-Đội platform nên chọn một nguồn authoritative cho dữ liệu tổ chức. Nguồn này thường là:
+The platform team should choose one authoritative source for organizational data. Common sources include:
 
-| Nguồn | Dữ liệu phù hợp |
+| Source | Suitable Data |
 | --- | --- |
-| LDAP / Active Directory | User, Group, membership, group hierarchy và trạng thái tài khoản theo schema directory |
-| Microsoft Entra ID | User, group, directory object và thông tin trạng thái từ Microsoft Graph |
-| GitHub / GitLab | Tổ chức, team và thành viên liên quan tới quyền phát triển phần mềm |
-| Hệ thống HR | Hồ sơ nhân sự, mã nhân viên, phòng ban, ngày bắt đầu/nghỉ việc |
-| Identity Governance / IAM | Trạng thái cấp quyền, nhóm truy cập và quy trình joiner/mover/leaver |
-| API nội bộ | Nguồn dữ liệu tùy chỉnh khi tổ chức có hệ thống riêng |
+| LDAP / Active Directory | Users, Groups, memberships, group hierarchy, and account status per directory schema |
+| Microsoft Entra ID | Users, groups, directory objects, and status details from Microsoft Graph |
+| GitHub / GitLab | Organizations, teams, and members tied to software development permissions |
+| HR System | Employee profiles, employee IDs, departments, start/termination dates |
+| Identity Governance / IAM | Provisioning status, access groups, and joiner/mover/leaver workflows |
+| Internal API | Custom data source when the organization has proprietary systems |
 
-Backstage khuyến nghị ingest User và Group theo lô từ nguồn tổ chức thay vì chỉ tạo User khi người đó đăng nhập lần đầu. Catalog có thể trở thành nơi tra cứu owner, team và đường liên hệ ngay cả với người chưa từng mở portal.
+Backstage recommends ingesting Users and Groups in bulk from an organizational source rather than only creating Users when they log in for the first time. The Catalog can then serve as a directory to look up owners, teams, and contact channels even for people who have never opened the portal.
 
-### 3.1. Một nguồn có thẩm quyền cho mỗi loại dữ liệu
+### 3.1. One Authoritative Source per Data Type
 
-Nếu LDAP và GitHub cùng phát ra `user:default/jane-doe` nhưng khác email hoặc membership, Catalog có thể gặp xung đột nguồn dữ liệu. Hãy xác định rõ:
+If LDAP and GitHub both emit `user:default/jane-doe` with different emails or memberships, the Catalog can encounter data source conflicts. Clearly define:
 
-- Nguồn nào sở hữu User entity.
-- Nguồn nào sở hữu Group entity.
-- Nguồn nào được phép cập nhật `spec.memberOf`.
-- Nguồn nào được phép cập nhật profile.
-- Provider nào có trách nhiệm loại bỏ entity khi tài khoản không còn đủ điều kiện.
+- Which source owns User entities.
+- Which source owns Group entities.
+- Which source is authorized to update `spec.memberOf`.
+- Which source is authorized to update profiles.
+- Which provider is responsible for removing entities when accounts are no longer eligible.
 
-Không nên để nhiều provider cùng phát ra một EntityRef như các nguồn độc lập. Nếu cần tổng hợp nhiều hệ thống, hãy xây một provider/transformer có quy tắc hợp nhất rõ ràng và giữ một nguồn authoritative cho từng trường.
+Avoid letting multiple providers emit the same EntityRef as independent sources. If multiple systems must be aggregated, build a single provider/transformer with clear merge rules and maintain one authoritative source per field.
 
-## 4. Đồng bộ tổ chức từ LDAP
+## 4. Syncing Organization Data from LDAP
 
-Backstage có LDAP organizational data provider để ingest User và Group từ dịch vụ tương thích LDAP. Provider không được cài sẵn trong mọi backend; cần thêm module:
+Backstage provides an LDAP organizational data provider to ingest Users and Groups from an LDAP-compatible service. The provider is not pre-installed in every backend; add the module:
 
 ~~~bash
 yarn --cwd packages/backend add @backstage/plugin-catalog-backend-module-ldap
 ~~~
 
-Sau đó nạp module vào backend:
+Then register the module in the backend:
 
 ~~~ts
 // packages/backend/src/index.ts
@@ -153,7 +153,7 @@ backend.add(import('@backstage/plugin-catalog-backend'));
 backend.add(import('@backstage/plugin-catalog-backend-module-ldap'));
 ~~~
 
-Ví dụ cấu hình rút gọn:
+Simplified configuration example:
 
 ~~~yaml
 catalog:
@@ -195,54 +195,54 @@ catalog:
           timeout: { minutes: 10 }
 ~~~
 
-Đây là ví dụ minh họa. `accountStatus`, giá trị `active`, objectClass và các thuộc tính LDAP phụ thuộc schema của từng directory; phải thay bằng thuộc tính thật của Active Directory/OpenLDAP/FreeIPA hoặc hệ thống tương ứng. Không sao chép filter mẫu vào production nếu chưa kiểm tra kết quả truy vấn LDAP.
+This is an illustrative example. `accountStatus`, the `active` value, objectClass, and LDAP attributes depend on each directory's schema; replace them with actual attributes from Active Directory/OpenLDAP/FreeIPA or your directory system. Do not copy sample filters into production without verifying the LDAP query results.
 
-### 4.1. Lọc tài khoản đã ngừng hoạt động
+### 4.1. Filtering Deactivated Accounts
 
-LDAP provider cho phép dùng `users.options.filter` để chọn tập user cần ingest. Tài liệu Backstage nêu rõ filter có thể được dùng để loại disabled users. Ví dụ ở trên chỉ ingest user có `accountStatus=active`, giả định directory của tổ chức có thuộc tính đó.
+The LDAP provider lets you use `users.options.filter` to select the set of users to ingest. Backstage documentation explicitly notes that filters can be used to exclude disabled users. The example above only ingests users with `accountStatus=active`, assuming the organization's directory has that attribute.
 
-Khi tài khoản chuyển sang disabled:
+When an account switches to disabled:
 
-1. IdP/LDAP cập nhật trạng thái tài khoản.
-2. Lần đồng bộ tiếp theo không còn trả về user đó nếu filter chỉ nhận tài khoản active.
-3. Provider cập nhật tập entity mà nó quản lý.
-4. Catalog xử lý thay đổi và có thể loại User entity không còn được provider phát ra.
+1. The IdP/LDAP updates the account status.
+2. The next sync run no longer returns that user if the filter only selects active accounts.
+3. The provider updates the set of entities it manages.
+4. The Catalog processes the change and may remove the User entity no longer emitted by the provider.
 
-Với provider dùng full update, entity không còn trong snapshot có thể bị loại khỏi bucket của provider. Khi provider phát lệnh xóa entity, Catalog áp dụng eager deletion cho entity đó và dữ liệu con do nó sinh ra nếu không còn parent/source khác giữ lại. Hãy kiểm tra chính xác semantics của provider đang dùng và cấu hình removal trước khi triển khai.
+With providers using full updates, entities no longer in the snapshot can be removed from the provider's bucket. When a provider issues entity deletions, the Catalog applies eager deletion to that entity and child data it spawned if no other parent/source retains them. Check the exact semantics of your provider and removal behavior before deploying.
 
-Phân biệt một kết quả đồng bộ hợp lệ không còn user disabled với một lần đọc directory thất bại do mạng, bind credential hoặc timeout. Provider không nên phát snapshot rỗng chỉ vì nguồn tạm thời không truy cập được; hãy kiểm tra log, retry và hành vi lỗi của provider trước khi bật cơ chế xóa theo kết quả đồng bộ.
+Distinguish a valid sync result excluding a disabled user from a failed directory read caused by network issues, bind credentials, or timeouts. A provider must not emit an empty snapshot simply because the source is temporarily unreachable; review logs, retries, and provider failure behavior before relying on sync-based deletion.
 
-Nếu tổ chức muốn giữ hồ sơ User đã nghỉ để tra cứu ownership hoặc lịch sử, có thể thiết kế một quy trình lưu trữ riêng hoặc giữ User entity với trạng thái tùy chỉnh. Tuy nhiên, việc giữ entity không được phép làm tài khoản tiếp tục đăng nhập hoặc giữ quyền ở hệ thống ngoài.
+If the organization wants to retain departed User records for ownership or historical lookup, you can design a separate archival process or retain User entities with a custom status. However, retaining the entity must never allow the account to continue signing in or keep permissions in external systems.
 
-### 4.2. Membership mapping
+### 4.2. Membership Mapping
 
-LDAP provider có thể map thuộc tính `memberOf` của user sang `spec.memberOf`. Với Group, provider cũng có thể đọc quan hệ group hierarchy từ thuộc tính `memberOf` và danh sách member theo schema tương ứng.
+The LDAP provider can map a user's `memberOf` attribute to `spec.memberOf`. For Groups, the provider can also read group hierarchy relations from `memberOf` and member lists according to the corresponding schema.
 
-Trong cấu hình LDAP provider, mapping ở khối `users` và `groups` có ý nghĩa khác nhau: `users.map.memberOf` đưa membership của User vào `spec.memberOf`; `groups.map.memberOf` dùng để xác định Group cha (`spec.parent`); `groups.map.members` dùng để xác định các Group con (`spec.children`). Đừng nhầm thuộc tính LDAP `member` của Group với danh sách User `spec.members`; hãy kiểm tra cách directory biểu diễn membership và kết quả entity được provider sinh ra.
+In LDAP provider configuration, mappings in the `users` and `groups` blocks have different meanings: `users.map.memberOf` puts User memberships into `spec.memberOf`; `groups.map.memberOf` determines the parent Group (`spec.parent`); `groups.map.members` determines child Groups (`spec.children`). Do not confuse a Group's LDAP `member` attribute with a User list in `spec.members`; verify how your directory represents memberships and inspect the entities generated by the provider.
 
-Khi người dùng rời nhóm:
+When a user leaves a group:
 
-- Directory cập nhật membership.
-- Provider đọc quan hệ mới trong lần đồng bộ kế tiếp.
-- User entity được cập nhật `spec.memberOf`.
-- Catalog tính lại các relations `memberOf`/`hasMember`.
-- Các ownership references mới được sử dụng ở lần sign-in/identity resolution tiếp theo theo cơ chế auth của ứng dụng.
+- The directory updates membership.
+- The provider reads the new relation on the next sync run.
+- The User entity is updated with the new `spec.memberOf`.
+- The Catalog recomputes `memberOf`/`hasMember` relations.
+- The new ownership references take effect at the next sign-in/identity resolution according to the app's auth mechanism.
 
-Nếu LDAP dùng DN phân biệt chữ hoa/thường, cần cấu hình và kiểm thử `vendor.dnCaseSensitive` phù hợp để tránh mất liên kết membership do khác casing giữa `dn`, `member` và `memberOf`.
+If LDAP uses case-sensitive DNs, configure and test `vendor.dnCaseSensitive` appropriately to avoid broken membership links caused by casing differences between `dn`, `member`, and `memberOf`.
 
-## 5. Thay đổi thành viên: joiner, mover và leaver
+## 5. Membership Changes: Joiner, Mover, and Leaver
 
-Quản lý membership thường được chia thành ba loại sự kiện:
+Membership management is commonly divided into three event types:
 
-| Sự kiện | Thay đổi nguồn tổ chức | Thay đổi trong Catalog |
+| Event | Organizational Source Change | Change in Catalog |
 | --- | --- | --- |
-| Joiner | Người mới được tạo hoặc kích hoạt và được thêm vào nhóm | Tạo/cập nhật User, thêm `memberOf` |
-| Mover | Người chuyển nhóm, vai trò hoặc đơn vị | Cập nhật membership và profile/metadata liên quan |
-| Leaver | Tài khoản bị khóa hoặc nhân sự rời tổ chức | Xóa membership, xử lý User entity theo retention policy |
+| Joiner | New person created or activated and added to groups | Create/update User, add `memberOf` |
+| Mover | Person changes teams, roles, or units | Update memberships and related profile/metadata |
+| Leaver | Account locked or employee leaves the organization | Remove memberships, handle User entity per retention policy |
 
-### 5.1. Joiner: thêm thành viên
+### 5.1. Joiner: Adding a Member
 
-Khi Jane gia nhập Platform Engineering:
+When Jane joins Platform Engineering:
 
 ~~~yaml
 apiVersion: backstage.io/v1alpha1
@@ -258,11 +258,11 @@ spec:
     - group:default/team-platform
 ~~~
 
-Provider ingest User và Group, Catalog tạo relation `memberOf`. Nếu sign-in resolver dùng Catalog để tìm User, entity phải được ingest và xử lý trước khi Jane đăng nhập thành công theo resolver đó.
+The provider ingests the User and Group, and the Catalog creates the `memberOf` relation. If the sign-in resolver uses the Catalog to locate Users, the entity must be ingested and processed before Jane can successfully sign in under that resolver.
 
-### 5.2. Mover: chuyển nhóm
+### 5.2. Mover: Changing Teams
 
-Nếu Jane chuyển từ Platform Engineering sang Security:
+If Jane moves from Platform Engineering to Security:
 
 ~~~yaml
 spec:
@@ -273,36 +273,36 @@ spec:
     - group:default/team-security
 ~~~
 
-Membership cũ bị loại khỏi `spec.memberOf`, membership mới được thêm. Không nên chỉ thêm nhóm mới mà quên xóa nhóm cũ; khi đó Catalog vẫn coi Jane là thành viên của cả hai nhóm và ownership references có thể giữ quyền rộng hơn dự kiến.
+The old membership is removed from `spec.memberOf`, and the new membership is added. Do not merely add the new group while forgetting to remove the old one; otherwise the Catalog continues treating Jane as a member of both groups and ownership references may grant broader access than intended.
 
-Khi chuyển nhóm, cần kiểm tra:
+When someone changes teams, check:
 
-- Owner của các Component/API mà Jane đang phụ trách.
-- Quyền truy cập CI/CD, cloud, repository và môi trường production.
-- Các nhóm phê duyệt, on-call hoặc security reviewer.
-- Workflow và Software Template có dựa vào membership cũ hay không.
+- Owners of Components/APIs Jane was accountable for.
+- Access permissions in CI/CD, cloud, repositories, and production environments.
+- Approval, on-call, or security reviewer groups.
+- Whether workflows and Software Templates rely on the old membership.
 
-### 5.3. Leaver: tài khoản rời tổ chức
+### 5.3. Leaver: Account Leaving the Organization
 
-Khi Jane nghỉ việc, có thể giữ lại hồ sơ nhân sự trong HR theo chính sách lưu trữ, nhưng Backstage phải phản ánh việc tài khoản không còn được phép sử dụng portal và các hệ thống liên quan. Thực hiện khóa tài khoản tại IdP và thu hồi credential theo quy trình offboarding trước; đồng bộ Catalog là bước phản ánh dữ liệu tổ chức sau đó.
+When Jane leaves the company, HR records may be retained under retention policies, but Backstage must reflect that the account is no longer permitted to use the portal or related systems. Lock the account at the IdP and revoke credentials first per the offboarding process; Catalog sync then reflects the updated organizational data.
 
-Không nên chỉ xóa `user:default/jane-doe` khỏi Catalog rồi cho rằng việc offboarding đã hoàn tất. Một custom sign-in resolver có thể cấp danh tính mà không cần User entity; các session/token hiện có cũng có vòng đời riêng.
+Do not simply delete `user:default/jane-doe` from the Catalog and assume offboarding is complete. A custom sign-in resolver might issue identities without needing a User entity; existing sessions/tokens also have their own lifecycles.
 
-## 6. Phân biệt Catalog membership với authentication và authorization
+## 6. Separating Catalog Membership from Authentication and Authorization
 
-Ba khái niệm có liên quan nhưng không thay thế nhau:
+Three related concepts that do not replace each other:
 
-| Lớp | Câu hỏi cần trả lời | Cơ chế |
+| Layer | Question to Answer | Mechanism |
 | --- | --- | --- |
-| Catalog membership | Jane thuộc nhóm nào? | User `spec.memberOf`, Group hierarchy và Catalog relations |
-| Authentication | Jane có chứng minh được danh tính và được phép đăng nhập không? | IdP, Auth provider và sign-in resolver |
-| Authorization | Jane được xem/thực hiện hành động nào? | Backstage permission policy và quyền ở hệ thống đích |
+| Catalog membership | Which groups does Jane belong to? | User `spec.memberOf`, Group hierarchy, and Catalog relations |
+| Authentication | Did Jane prove her identity and is she allowed to log in? | IdP, Auth provider, and sign-in resolver |
+| Authorization | What is Jane allowed to view/perform? | Backstage permission policy and target system permissions |
 
-### 6.1. Sign-in resolver ánh xạ identity
+### 6.1. Sign-In Resolver Maps Identity
 
-Backstage cần ánh xạ identity từ auth provider bên ngoài sang User identity trong Backstage. Resolver có thể tra User entity trong Catalog bằng annotation, email hoặc tên tùy provider. Identity trong Backstage gồm User EntityRef và tập ownership references.
+Backstage must map an identity from an external auth provider to a Backstage User identity. The resolver can look up a User entity in the Catalog by annotation, email, or name depending on the provider. A Backstage identity comprises the User EntityRef and a set of ownership references.
 
-Ví dụ cấu hình GitHub resolver:
+Example GitHub resolver configuration:
 
 ~~~yaml
 auth:
@@ -316,43 +316,43 @@ auth:
             - resolver: userIdMatchingUserEntityAnnotation
 ~~~
 
-Resolver `userIdMatchingUserEntityAnnotation` là resolver dành riêng cho GitHub provider và cần annotation phù hợp trong User entity. Các provider khác có resolver tương ứng; phải chọn theo dữ liệu identity mà provider trả về.
+The `userIdMatchingUserEntityAnnotation` resolver is specific to the GitHub provider and requires the matching annotation in the User entity. Other providers have corresponding resolvers; choose based on the identity data the provider returns.
 
-### 6.2. Không phải mọi resolver đều bắt buộc User entity
+### 6.2. Not Every Resolver Requires a User Entity
 
-Nhiều built-in resolver dùng Catalog để tìm User. Nếu User không tồn tại, sign-in có thể thất bại. Tuy nhiên, Backstage cũng cho phép viết custom resolver không tra Catalog và cấp identity dựa trên thông tin từ IdP hoặc nguồn ngoài.
+Many built-in resolvers use the Catalog to look up Users. If the User does not exist, sign-in can fail. However, Backstage also lets you write custom resolvers that do not query the Catalog and issue identities based on data from the IdP or external sources.
 
-Do đó:
+Therefore:
 
-- Xóa User entity khỏi Catalog có thể làm một resolver yêu cầu Catalog lookup từ chối lần đăng nhập tiếp theo.
-- Xóa User entity không phải cơ chế chặn đăng nhập phổ quát.
-- Một resolver bỏ qua Catalog có thể tiếp tục cho phép user đăng nhập nếu nó không kiểm tra trạng thái tài khoản ở nguồn authoritative.
-- Việc disable account ở IdP và revoke session/credential là bước bắt buộc trong quy trình offboarding thực tế.
+- Removing a User entity from the Catalog can cause a resolver that requires Catalog lookup to reject future logins.
+- Deleting a User entity is not a universal login-blocking mechanism.
+- A resolver that bypasses the Catalog may still let a user log in if it does not check account status at the authoritative source.
+- Disabling the account at the IdP and revoking sessions/credentials are mandatory steps in real-world offboarding.
 
-Không nên bật cơ chế cho phép sign-in mà không có User trong Catalog trong production nếu chưa có resolver và policy kiểm soát rõ ràng. Backstage cảnh báo cấu hình bỏ qua Catalog user check có thể cho phép người dùng ngoài dự kiến và làm permission áp dụng không như mong đợi.
+Do not enable allowing sign-in without a User in the Catalog in production unless a clear, controlled resolver and policy are in place. Backstage warns that skipping the Catalog user check can admit unintended users and cause permissions to behave unexpectedly.
 
-### 6.3. Membership và ownership references
+### 6.3. Membership and Ownership References
 
-Khi sign-in resolver dùng `ctx.signInWithCatalogUser`, Backstage có thể lấy User entity và các Group mà user trực tiếp là thành viên để tạo ownership references. Trong backend system mới, thông tin user/ownership được cung cấp qua auth user info API; ở backend cũ, ownership references có thể nằm trong claim `ent` của token.
+When a sign-in resolver uses `ctx.signInWithCatalogUser`, Backstage retrieves the User entity and the Groups the user is directly a member of to construct ownership references. In the new backend system, user/ownership info is served via the auth user info API; in the legacy backend, ownership references may reside in the token's `ent` claim.
 
-Khi membership thay đổi, Catalog sẽ cập nhật quan hệ theo lần đồng bộ/processing tiếp theo. Tuy nhiên, không nên giả định mọi phiên đăng nhập đang hoạt động lập tức nhận ownership references mới. Tùy backend system, phiên bản và cách ứng dụng refresh identity, ownership có thể được giữ trong token hoặc lấy qua user info endpoint. Hãy kiểm thử vòng đời session/refresh và thiết kế thời gian hiệu lực phù hợp.
+When membership changes, the Catalog updates relations on the next sync/processing cycle. However, do not assume every active login session immediately receives updated ownership references. Depending on the backend system, version, and how the app refreshes identity, ownership may be cached in tokens or fetched via the user info endpoint. Test session/refresh lifecycles and design appropriate lifetimes.
 
-### 6.4. Authorization vẫn cần kiểm tra ở điểm thực thi
+### 6.4. Authorization Must Still Be Checked at Enforcement Points
 
-Một Group relation trong Catalog không tự cấp quyền ở GitHub, Kubernetes, cloud hoặc CI/CD. Plugin có thể dùng ownership references để quyết định ai được xem hoặc thao tác trong Backstage, nhưng hệ thống đích vẫn phải có quyền riêng.
+A Group relation in the Catalog does not automatically grant permissions in GitHub, Kubernetes, the cloud, or CI/CD. Plugins may use ownership references to decide who can view or act inside Backstage, while target systems must maintain their own permissions.
 
-Khi một nhân viên rời nhóm:
+When an employee leaves a team:
 
-- Cập nhật membership Catalog.
-- Cập nhật policy/permission của Backstage nếu dựa vào Group.
-- Thu hồi membership và credential ở Git provider, cloud, Kubernetes, CI/CD và secret manager.
-- Kiểm tra service account, token cá nhân và key được tạo trong thời gian làm việc.
+- Update Catalog membership.
+- Update Backstage policies/permissions if Group-based.
+- Revoke memberships and credentials in Git providers, cloud, Kubernetes, CI/CD, and secret managers.
+- Audit service accounts, personal tokens, and keys created during their tenure.
 
-## 7. Quản lý tài khoản đã ngừng hoạt động
+## 7. Managing Deactivated Accounts
 
-Backstage không định nghĩa một cờ `active: false` chung có thể tự động khóa mọi auth provider cho tất cả loại User entity. Tổ chức có thể đưa trạng thái riêng vào annotation hoặc custom metadata, nhưng cần resolver/policy hiểu trường đó và thực thi kiểm tra.
+Backstage does not define a universal `active: false` flag that automatically locks every auth provider for all User entities. Organizations can store a custom status in an annotation or custom metadata, provided resolvers/policies understand that field and enforce the check.
 
-Ví dụ User entity được giữ lại để phục vụ tra cứu:
+Example of a User entity retained for lookup:
 
 ~~~yaml
 apiVersion: backstage.io/v1alpha1
@@ -369,157 +369,157 @@ spec:
   memberOf: []
 ~~~
 
-Annotation `acme.org/account-status` là quy ước riêng của tổ chức, không phải trường chuẩn tự động được Backstage Auth thực thi. Muốn nó có tác dụng bảo mật, resolver phải đọc trạng thái authoritative hoặc kiểm tra annotation theo cách đáng tin cậy và từ chối cấp token cho tài khoản disabled.
+The `acme.org/account-status` annotation is an organization-specific convention, not a standard field automatically enforced by Backstage Auth. For it to have security effect, the resolver must read authoritative status or check the annotation reliably and deny token issuance for disabled accounts.
 
-Nếu User entity bị loại khỏi provider snapshot, Catalog có thể xóa entity do provider quản lý. Nếu entity được giữ lại, cần bảo đảm membership đã bị loại bỏ và resolver không cho phép user đăng nhập chỉ vì entity vẫn tồn tại.
+If a User entity is excluded from the provider snapshot, the Catalog may delete the provider-managed entity. If the entity is retained, ensure memberships have been cleared and the resolver does not permit login merely because the entity still exists.
 
-### 7.1. Ba chiến lược đối với User đã nghỉ
+### 7.1. Three Strategies for Departed Users
 
-| Chiến lược | Hành vi | Khi phù hợp |
+| Strategy | Behavior | When Appropriate |
 | --- | --- | --- |
-| Xóa User khỏi Catalog | Provider ngừng phát entity; Catalog loại bỏ bản ghi nếu không còn nguồn khác | Chỉ cần dữ liệu active và resolver dùng Catalog làm allow-list |
-| Giữ User nhưng đánh dấu inactive | Giữ entity và thông tin nhận diện, loại membership và kiểm tra trạng thái trong resolver/policy | Cần hiển thị lịch sử ownership hoặc tra cứu người từng phụ trách |
-| Lưu hồ sơ lịch sử ở hệ thống khác | Catalog chỉ giữ người đang hoạt động; HR/IAM/audit giữ hồ sơ đã nghỉ | Cần retention/audit dài hạn và Catalog gọn |
+| Delete User from Catalog | Provider stops emitting entity; Catalog removes record if no other source holds it | Only active data is needed and resolver uses Catalog as allow-list |
+| Retain User but mark inactive | Keep entity and identity info, strip memberships, and check status in resolver/policy | Need to show historical ownership or look up past maintainers |
+| Store historical records elsewhere | Catalog keeps only active people; HR/IAM/audit holds departed records | Need long-term retention/audit and a lean Catalog |
 
-Không có chiến lược nào thay thế việc khóa tài khoản ở IdP và thu hồi credential. Hãy chọn dựa trên nhu cầu ownership, audit và cách resolver đang hoạt động.
+None of these strategies replace locking the account at the IdP and revoking credentials. Choose based on ownership needs, audit requirements, and how your resolvers operate.
 
-## 8. Quy trình offboarding an toàn
+## 8. Secure Offboarding Workflow
 
-Một quy trình leaver nên bắt đầu từ hệ thống danh tính authoritative, sau đó cập nhật các hệ thống phụ thuộc:
+A leaver process should start from the authoritative identity system and then update dependent systems:
 
 ~~~mermaid
 flowchart TD
-    EVENT["HR/IAM: nhân sự rời tổ chức"]
-    IDP["Disable account tại IdP<br/>Revoke sessions / refresh tokens"]
-    ACCESS["Thu hồi quyền và credential<br/>Git, CI/CD, Cloud, Kubernetes"]
-    ORG["Cập nhật HR/Directory<br/>membership và account status"]
-    CATALOG["Provider đồng bộ User/Group<br/>Catalog cập nhật relations"]
-    OWNER["Chuyển ownership<br/>Component/API/System"]
-    VERIFY["Xác minh sign-in, permissions<br/>và audit"]
+    EVENT["HR/IAM: employee leaves organization"]
+    IDP["Disable account at IdP<br/>Revoke sessions / refresh tokens"]
+    ACCESS["Revoke access and credentials<br/>Git, CI/CD, Cloud, Kubernetes"]
+    ORG["Update HR/Directory<br/>membership and account status"]
+    CATALOG["Provider syncs Users/Groups<br/>Catalog updates relations"]
+    OWNER["Transfer ownership<br/>Component/API/System"]
+    VERIFY["Verify sign-in, permissions<br/>and audit"]
     EVENT --> IDP --> ACCESS
     EVENT --> ORG --> CATALOG
     CATALOG --> OWNER --> VERIFY
     ACCESS --> VERIFY
 ~~~
 
-Các bước cụ thể:
+Specific steps:
 
-1. **Khóa danh tính:** disable user tại IdP, revoke refresh token/session theo khả năng của hệ thống và chặn đăng nhập mới.
-2. **Thu hồi quyền ngoài Backstage:** loại user khỏi nhóm GitHub/GitLab, CI/CD, cloud IAM, Kubernetes RBAC, VPN và secret manager.
-3. **Thu hồi credential cá nhân:** personal access token, SSH key, deploy key, API token, certificate và các secret mà người đó sở hữu.
-4. **Cập nhật nguồn tổ chức:** đặt trạng thái inactive, xóa membership và cập nhật manager/team trong LDAP/Entra/HR.
-5. **Đồng bộ Catalog:** chờ provider chạy hoặc kích hoạt sync theo cơ chế hỗ trợ; xác minh User và Group relations đã cập nhật.
-6. **Chuyển ownership:** chuyển các Component/API/System mà user là owner sang Group hoặc người phụ trách mới.
-7. **Kiểm tra quyền:** xác minh user không thể đăng nhập mới, không còn ownership/permission ngoài ý muốn và các token/session cũ đã được xử lý.
-8. **Lưu audit:** ghi nhận thời điểm, hệ thống, người phê duyệt và kết quả thu hồi theo quy trình tổ chức.
+1. **Lock identity:** disable the user at the IdP, revoke refresh tokens/sessions as supported, and block new sign-ins.
+2. **Revoke non-Backstage access:** remove the user from GitHub/GitLab groups, CI/CD, cloud IAM, Kubernetes RBAC, VPN, and secret managers.
+3. **Revoke personal credentials:** personal access tokens, SSH keys, deploy keys, API tokens, certificates, and secrets owned by that person.
+4. **Update organizational source:** set inactive status, clear memberships, and update manager/team records in LDAP/Entra/HR.
+5. **Sync Catalog:** wait for the provider run or trigger sync via supported mechanisms; verify User and Group relations updated.
+6. **Transfer ownership:** reassign Components/APIs/Systems owned by the user to a Group or new owner.
+7. **Verify permissions:** confirm the user cannot perform new sign-ins, retains no unintended ownership/permissions, and old tokens/sessions are handled.
+8. **Record audit:** log timestamp, systems, approver, and revocation outcomes per organizational procedures.
 
-### 8.1. Chuyển ownership trước khi xóa hồ sơ
+### 8.1. Transferring Ownership Before Deleting Profiles
 
-Nếu một Component đang khai báo:
+If a Component declares:
 
 ~~~yaml
 spec:
   owner: user:default/jane-doe
 ~~~
 
-Khi Jane rời tổ chức, nên chuyển owner sang Group chịu trách nhiệm:
+When Jane leaves the organization, transfer the owner to the accountable Group:
 
 ~~~yaml
 spec:
   owner: group:default/team-platform
 ~~~
 
-Việc này giúp trang Component tiếp tục hiển thị owner hợp lệ và tránh để dịch vụ không còn người chịu trách nhiệm. Nên ưu tiên Group làm owner cho tài sản do cả team duy trì; User cụ thể có thể được lưu ở metadata hoặc vai trò maintainer nếu mô hình cần.
+This keeps the Component page displaying a valid owner and prevents services from becoming unowned. Prefer Groups as owners for team-maintained assets; specific Users can be noted in metadata or maintainer roles if needed by the model.
 
-### 8.2. Kiểm tra các hệ thống có liên quan
+### 8.2. Checking Related Systems
 
-Không chỉ kiểm tra Backstage UI. Hãy kiểm tra:
+Do not check only the Backstage UI. Verify:
 
-- IdP không còn cho phép xác thực tài khoản.
-- Refresh token và session bị thu hồi hoặc hết hiệu lực theo chính sách.
-- Sign-in resolver từ chối tài khoản không hợp lệ.
-- Backstage permission không còn ownership references cũ sau khi identity refresh.
-- Git, CI/CD, cloud, cluster và secret store không còn credential của user.
-- Service account hoặc automation không bị xóa nhầm nếu chúng không phải tài khoản nhân sự.
+- The IdP no longer permits authenticating the account.
+- Refresh tokens and sessions are revoked or expired per policy.
+- The sign-in resolver rejects invalid accounts.
+- Backstage permissions no longer carry stale ownership references after identity refresh.
+- Git, CI/CD, cloud, clusters, and secret stores hold no remaining user credentials.
+- Service accounts or automations are not mistakenly deleted if they are non-human accounts.
 
-## 9. Xử lý lỗi đồng bộ membership và tài khoản
+## 9. Troubleshooting Membership and Account Sync Issues
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách điều tra |
+| Symptom | Common Cause | How to Investigate |
 | --- | --- | --- |
-| User vẫn thuộc Group cũ | Directory chưa cập nhật, provider chưa chạy hoặc mapping sai | Kiểm tra LDAP `memberOf`, filter, schedule và User entity đầu ra |
-| User biến mất khỏi Catalog | Provider không còn phát entity hoặc bucket mutation loại entity | Kiểm tra log provider, nguồn authoritative và orphan/provider strategy |
-| User vẫn đăng nhập được sau khi bị xóa khỏi Catalog | Resolver không yêu cầu User entity hoặc session/token còn hiệu lực | Kiểm tra IdP, sign-in resolver và session revocation |
-| User không đăng nhập được sau khi chuyển nhóm | User entity không được tìm thấy hoặc identity mapping thay đổi | Kiểm tra EntityRef, annotation và resolver |
-| Owner cũ vẫn xuất hiện trên Component | Component metadata chưa chuyển owner hoặc Catalog chưa xử lý lại | Kiểm tra `spec.owner`, processing errors và relations |
-| Membership bị thiếu do DN khác chữ hoa/thường | LDAP mapping phân biệt DN case | Kiểm tra `vendor.dnCaseSensitive` và các thuộc tính DN |
-| Group vẫn chứa user đã nghỉ | Filter chỉ loại user nhưng dữ liệu Group membership chưa được đồng bộ | Kiểm tra cả `memberOf` ở User và `member` ở Group |
-| User bị xóa rồi xuất hiện lại | Một nguồn khác vẫn phát EntityRef hoặc provider tiếp tục ingest | Tìm nguồn sở hữu entity và provider ID |
-| User có nhiều identity khác nhau | Mapping bằng email/username không ổn định hoặc nhiều resolver không nhất quán | Chọn immutable identifier và thống nhất EntityRef |
+| User still belongs to old Group | Directory not updated, provider hasn't run, or wrong mapping | Check LDAP `memberOf`, filters, schedule, and output User entity |
+| User disappears from Catalog | Provider stopped emitting entity or bucket mutation removed it | Check provider logs, authoritative source, and orphan/provider strategy |
+| User can still log in after Catalog deletion | Resolver doesn't require User entity or session/token still valid | Check IdP, sign-in resolver, and session revocation |
+| User cannot log in after changing teams | User entity not found or identity mapping changed | Check EntityRef, annotations, and resolver |
+| Old owner still appears on Component | Component metadata not transferred or Catalog hasn't reprocessed | Check `spec.owner`, processing errors, and relations |
+| Missing membership due to DN casing differences | LDAP mapping is DN case-sensitive | Check `vendor.dnCaseSensitive` and DN attributes |
+| Group still contains departed user | Filter only excluded user while Group membership wasn't synced | Check both User `memberOf` and Group `member` |
+| User deleted then reappears | Another source still emits EntityRef or provider keeps ingesting | Find entity-owning source and provider ID |
+| User has multiple different identities | Unstable email/username mapping or inconsistent resolvers | Pick an immutable identifier and unify EntityRef |
 
-## 10. Vận hành và kiểm soát chất lượng dữ liệu tổ chức
+## 10. Operating and Controlling Organizational Data Quality
 
-Để giữ dữ liệu tổ chức đáng tin cậy, đội platform nên theo dõi:
+To keep organizational data reliable, platform teams should monitor:
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| Số User/Group được ingest | Phát hiện nguồn dữ liệu mất hoặc tăng bất thường |
-| Số User không có `memberOf` | Tìm người chưa được gán team hoặc mapping lỗi |
-| Số membership thay đổi mỗi lần sync | Phát hiện đợt thay đổi lớn ngoài dự kiến |
-| Số User inactive vẫn còn trong Catalog | Kiểm tra retention policy và resolver |
-| Số owner trỏ tới User không còn tồn tại | Tìm tài sản cần chuyển ownership |
-| Provider last run, duration và errors | Đánh giá độ mới của dữ liệu |
-| Sign-in failures theo resolver | Phát hiện lỗi ánh xạ identity hoặc tài khoản bị từ chối |
+| Number of ingested Users/Groups | Detect missing data sources or abnormal spikes |
+| Users without `memberOf` | Find people unassigned to teams or mapping errors |
+| Membership changes per sync | Detect unexpectedly large waves of changes |
+| Inactive Users remaining in Catalog | Check retention policy and resolvers |
+| Owners pointing to nonexistent Users | Find assets needing ownership transfer |
+| Provider last run, duration, and errors | Assess data freshness |
+| Sign-in failures by resolver | Detect identity mapping errors or rejected accounts |
 
-### 10.1. Kiểm tra định kỳ
+### 10.1. Periodic Checks
 
-1. Đối chiếu số lượng User/Group trong Catalog với nguồn authoritative.
-2. Kiểm tra những User không có Group hoặc thuộc nhóm không còn hoạt động.
-3. Kiểm tra Component/API có owner trỏ tới User đã nghỉ.
-4. Xác minh các annotation định danh không trùng hoặc thay đổi ngoài dự kiến.
-5. Kiểm thử quy trình joiner/mover/leaver trong môi trường staging.
-6. Kiểm tra resolver có chỉ cho phép đúng nhóm người dùng đăng nhập.
-7. Kiểm tra ownership references sau khi membership thay đổi và user refresh identity.
-8. Kiểm tra quyền ở hệ thống ngoài Backstage theo lịch audit.
+1. Reconcile User/Group counts in the Catalog against the authoritative source.
+2. Check Users without Groups or belonging to inactive groups.
+3. Check Components/APIs whose owner points to a departed User.
+4. Verify identifier annotations are neither duplicated nor unexpectedly altered.
+5. Test joiner/mover/leaver workflows in a staging environment.
+6. Verify resolvers only permit the right set of users to sign in.
+7. Check ownership references after membership changes and user identity refresh.
+8. Audit permissions in systems outside Backstage on an audit schedule.
 
-### 10.2. Tránh dùng Catalog như hệ thống HR hoặc audit
+### 10.2. Avoid Using the Catalog as an HR or Audit System
 
-Catalog là mô hình dữ liệu phục vụ khám phá phần mềm, ownership và quan hệ. Nó không thay thế HR, IAM, directory service hoặc hệ thống audit. Các dữ liệu như ngày nghỉ việc, lý do chấm dứt hợp đồng, hồ sơ nhân sự và lịch sử phê duyệt cần được quản lý tại hệ thống có thẩm quyền và chính sách retention phù hợp.
+The Catalog is a data model for software discovery, ownership, and relations. It does not replace HR, IAM, directory services, or audit systems. Data such as termination dates, termination reasons, personnel files, and approval histories must be managed in authoritative systems with proper retention policies.
 
-Trong Catalog, chỉ đưa những thuộc tính cần cho trải nghiệm developer portal. Hạn chế dữ liệu cá nhân không cần thiết, tránh ghi thông tin nhạy cảm vào annotations và không log toàn bộ profile/identity payload.
+Only put attributes needed for the developer portal experience into the Catalog. Minimize unnecessary personal data, avoid writing sensitive details into annotations, and do not log full profile/identity payloads.
 
-## 11. Nguyên tắc thiết kế cho DEVOPS_BACKSTAGE
+## 11. Design Principles for DEVOPS_BACKSTAGE
 
-1. **Chọn nguồn authoritative:** thống nhất nơi quản lý User, Group và membership.
-2. **Dùng immutable identity:** ánh xạ User theo ID ổn định thay vì email hoặc display name dễ đổi.
-3. **Đồng bộ theo lô hoặc event:** đảm bảo thay đổi thành viên được phản ánh với độ trễ phù hợp.
-4. **Loại tài khoản inactive có kiểm soát:** dùng LDAP/IdP filter dựa trên schema thực tế, kiểm tra tác động trước khi triển khai.
-5. **Tách membership khỏi sign-in:** cập nhật Group relation không tự khóa tài khoản.
-6. **Tách Catalog khỏi authorization:** permission policy và hệ thống đích phải thực thi quyền riêng.
-7. **Chuyển ownership trước khi xóa:** đảm bảo Component/API/System vẫn có owner chịu trách nhiệm.
-8. **Không phụ thuộc custom active flag mặc định:** nếu dùng annotation trạng thái, resolver/policy phải đọc và thực thi nó.
-9. **Kiểm tra session và token:** membership mới không đảm bảo mọi phiên đang hoạt động cập nhật ngay.
-10. **Lưu audit ở hệ thống phù hợp:** Catalog không phải kho lưu lịch sử nhân sự bất biến.
+1. **Choose an authoritative source:** unify where Users, Groups, and memberships are governed.
+2. **Use immutable identities:** map Users by stable IDs rather than mutable emails or display names.
+3. **Sync in batches or via events:** ensure membership changes are reflected within acceptable latency.
+4. **Filter inactive accounts intentionally:** use LDAP/IdP filters aligned with actual schema and verify impact before rollout.
+5. **Separate membership from sign-in:** updating Group relations does not automatically lock accounts.
+6. **Separate Catalog from authorization:** permission policies and target systems must enforce permissions separately.
+7. **Transfer ownership before deletion:** ensure Components/APIs/Systems retain an accountable owner.
+8. **Do not rely on an assumed default active flag:** if using a status annotation, resolvers/policies must read and enforce it.
+9. **Check sessions and tokens:** new memberships do not guarantee all active sessions update immediately.
+10. **Store audit trails in appropriate systems:** the Catalog is not an immutable personnel history store.
 
-## 12. Bài thực hành định hướng
+## 12. Guided Practice Lab
 
-Giả sử Jane đang thuộc `team-platform` và `security-reviewers`, đồng thời là owner của `platform-api`. Jane chuyển sang `team-security`, sau đó một tháng rời tổ chức.
+Suppose Jane belongs to `team-platform` and `security-reviewers`, and is the owner of `platform-api`. Jane transfers to `team-security`, and one month later leaves the organization.
 
-Hãy thực hiện:
+Perform the following:
 
-1. Tạo User và Group entity với `spec.memberOf`, `spec.parent` phù hợp.
-2. Cấu hình LDAP provider ingest User/Group, map `memberOf` và đặt filter cho tài khoản active theo schema directory thử nghiệm.
-3. Chuyển Jane từ `team-platform` sang `team-security`; xác minh relation cũ bị loại và relation mới xuất hiện.
-4. Kiểm tra ownership references trước và sau khi identity refresh.
-5. Chuyển `platform-api.spec.owner` sang Group chịu trách nhiệm mới.
-6. Disable Jane tại IdP, revoke session/refresh token và thu hồi quyền ở Git/CI/CD/cloud.
-7. Cập nhật directory để Jane không còn nằm trong kết quả active-user filter.
-8. Chạy đồng bộ provider và xác minh User entity được giữ hay loại bỏ theo policy đã chọn.
-9. Thử đăng nhập lại bằng tài khoản đã disable và xác minh resolver/IdP từ chối.
-10. Ghi lại kết quả offboarding, những credential đã thu hồi và các ownership đã chuyển.
+1. Create User and Group entities with appropriate `spec.memberOf` and `spec.parent`.
+2. Configure the LDAP provider to ingest Users/Groups, map `memberOf`, and set an active-account filter matching the test directory schema.
+3. Move Jane from `team-platform` to `team-security`; verify the old relation is removed and the new relation appears.
+4. Inspect ownership references before and after identity refresh.
+5. Transfer `platform-api.spec.owner` to the new accountable Group.
+6. Disable Jane at the IdP, revoke sessions/refresh tokens, and revoke access in Git/CI/CD/cloud.
+7. Update the directory so Jane no longer matches the active-user filter.
+8. Run provider sync and verify whether the User entity is retained or removed per your chosen policy.
+9. Attempt to sign in again with the disabled account and confirm the resolver/IdP rejects it.
+10. Document offboarding results, revoked credentials, and transferred ownerships.
 
-**Kết quả mong đợi:** người học có thể mô hình hóa User/Group membership, đồng bộ thay đổi từ nguồn tổ chức, phân biệt Catalog membership với authentication/authorization, và thiết kế quy trình offboarding bảo đảm tài khoản bị khóa, quyền được thu hồi, ownership được chuyển giao và dữ liệu Catalog được cập nhật.
+**Expected outcome:** learners can model User/Group memberships, sync changes from organizational sources, distinguish Catalog membership from authentication/authorization, and design an offboarding process that ensures accounts are locked, permissions are revoked, ownership is transferred, and Catalog data is updated.
 
-## Tài liệu tham khảo
+## References
 
 - [Backstage – Descriptor Format of Catalog Entities](https://backstage.io/docs/features/software-catalog/descriptor-format/)
 - [Backstage – LDAP Organizational Data](https://backstage.io/docs/integrations/ldap/org/)

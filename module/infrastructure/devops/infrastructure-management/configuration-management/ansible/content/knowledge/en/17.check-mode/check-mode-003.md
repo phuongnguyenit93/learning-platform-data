@@ -1,83 +1,83 @@
-# Kết hợp --check, --diff và --limit trên phạm vi thử nghiệm
+# Combining --check, --diff, and --limit on a Test Scope
 
-## 1. Mục tiêu của bước xem trước
+## 1. Purpose of the preview step
 
-Một playbook Ansible có thể tác động đến package, file cấu hình, quyền truy cập, service và tài nguyên bên ngoài trên nhiều máy. Trước khi triển khai rộng, người vận hành cần biết thay đổi dự kiến là gì, nội dung nào sẽ đổi và host nào thuộc phạm vi.
+An Ansible playbook can affect packages, configuration files, permissions, services, and external resources across many machines. Before rolling out broadly, operators need to know what changes are expected, what content will change, and which hosts are in scope.
 
-Ba tùy chọn giải quyết ba câu hỏi khác nhau:
+Three options answer three different questions:
 
-- **--check:** chạy check mode, yêu cầu module mô phỏng thay đổi dự kiến thay vì thực hiện thao tác thay đổi thông thường.
-- **--diff:** yêu cầu hiển thị khác biệt trước/sau do module hỗ trợ cung cấp.
-- **--limit:** giới hạn tập host được chọn trong inventory cho lượt chạy, ví dụ một host canary.
+- **--check:** runs check mode, asking modules to simulate expected changes rather than performing normal modifying operations.
+- **--diff:** requests displaying before/after differences provided by supporting modules.
+- **--limit:** restricts the selected inventory hosts for the run, such as a canary host.
 
-Kết hợp ba tùy chọn tạo bước xem trước có phạm vi nhỏ: chọn host thử nghiệm, mô phỏng thay đổi và quan sát diff. Đây là công cụ hỗ trợ quyết định, không phải cam kết run thật sẽ hoàn toàn giống preview.
+Combining all three creates a small-scope preview step: select a test host, simulate changes, and inspect diffs. This is a decision-support tool, not a guarantee that a real run will behave identically to the preview.
 
-## 2. Hiểu từng tùy chọn
+## 2. Understanding each option
 
-### 2.1. --check: dự đoán thay đổi
+### 2.1. --check: predicting changes
 
 ~~~bash
 ansible-playbook -i inventory.ini site.yml --check
 ~~~
 
-Check mode yêu cầu module có hỗ trợ đánh giá trạng thái dự kiến mà không áp dụng thay đổi bình thường.
+Check mode asks supporting modules to evaluate the expected state without applying normal changes.
 
-| Trạng thái | Ý nghĩa trong check mode |
+| Status | Meaning in check mode |
 |---|---|
-| ok | Không dự kiến cần thay đổi, hoặc task chỉ đọc |
-| changed | Module dự đoán cần thay đổi nếu chạy thật |
-| skipping | Task bị bỏ qua do điều kiện, tags hoặc giới hạn check mode |
-| failed | Đánh giá trong check mode gặp lỗi; cần đọc task và thông báo |
+| ok | No change predicted, or read-only task |
+| changed | Module predicts a change is needed if run for real |
+| skipping | Task skipped due to conditionals, tags, or check mode limitations |
+| failed | Evaluation in check mode failed; inspect the task and message |
 
-changed trong check mode không có nghĩa thay đổi đã được áp dụng. Module template có thể dự đoán nội dung file đích cần đổi, nhưng file trên managed node chưa được ghi trong lượt mô phỏng.
+changed in check mode does not mean the change has been applied. The template module can predict that the target file content needs updating, yet the file on the managed node has not been written during the simulation run.
 
-Check mode có giới hạn:
+Check mode has limitations:
 
-- Không phải mọi module đều hỗ trợ check mode đầy đủ.
-- Task command/shell tùy ý không tự biết lệnh có side effect gì. creates hoặc removes có thể hỗ trợ dự đoán ở mức đơn giản.
-- Task sau phụ thuộc output của task trước có thể không có dữ liệu như run thật. Ví dụ task đầu dự kiến tạo file nhưng không tạo file; task sau đọc file có thể lỗi hoặc bị skip.
-- Nhánh when dùng dữ liệu register có thể được đánh giá khác nếu output mô phỏng không đầy đủ.
-- API ngoài, restart service và trạng thái runtime không phải lúc nào cũng mô phỏng được.
+- Not every module fully supports check mode.
+- Arbitrary command/shell tasks do not automatically know what side effects a command has. creates or removes can support basic prediction.
+- Later tasks depending on an earlier task's output may lack data present in a real run. For instance, the first task predicts creating a file without creating it; a later task reading that file may fail or be skipped.
+- when branches using registered data may evaluate differently if simulated output is incomplete.
+- External APIs, service restarts, and runtime state cannot always be simulated.
 
-Check mode không phải sandbox hoàn chỉnh hay transaction có rollback. Phải xác định task/module nào không hỗ trợ và cách kiểm tra thay thế.
+Check mode is neither a complete sandbox nor a transaction with rollback. You must identify which tasks/modules lack support and how to verify them separately.
 
-### 2.2. --diff: xem nội dung trước/sau
+### 2.2. --diff: inspecting before/after content
 
 ~~~bash
 ansible-playbook -i inventory.ini site.yml --check --diff
 ~~~
 
---diff yêu cầu module cung cấp khác biệt trước/sau. Nó hữu ích với template, copy và một số module quản lý file/cấu hình. Diff không đảm bảo mọi thay đổi đều hiển thị: module phải hỗ trợ diff; tài nguyên binary hoặc phức tạp có thể không có biểu diễn văn bản; no_log hoặc chính sách bảo vệ dữ liệu có thể ẩn đầu ra. Diff cũng không tự cho thấy mọi side effect bên ngoài Ansible.
+--diff asks modules to provide before/after differences. It is useful with template, copy, and several file/config management modules. Diff does not guarantee every change is shown: the module must support diff; binary or complex resources may lack a text representation; no_log or data protection policies may hide output. Diff also does not automatically reveal all side effects outside Ansible.
 
-**Bảo mật:** Diff có thể chứa password, token, private key, connection string hoặc dữ liệu cá nhân được render vào file. Chỉ bật diff ở môi trường/kênh log được phép. Với task nhạy cảm, dùng no_log: true và bảo vệ nguồn secret; không chia sẻ output diff công khai.
+**Security:** Diff output can contain passwords, tokens, private keys, connection strings, or personal data rendered into files. Enable diff only in authorized environments/log channels. For sensitive tasks, use no_log: true and protect secret sources; do not share diff output publicly.
 
-### 2.3. --limit: thu hẹp host mục tiêu
+### 2.3. --limit: narrowing target hosts
 
 ~~~bash
-# Một host
+# Single host
 ansible-playbook -i inventory.ini site.yml --limit web01.example.internal
 
-# Một nhóm
+# Single group
 ansible-playbook -i inventory.ini site.yml --limit web_canary
 
-# Nhiều host hoặc loại trừ
+# Multiple hosts or exclusion
 ansible-playbook -i inventory.ini site.yml --limit 'web01:web02'
 ansible-playbook -i inventory.ini site.yml --limit 'web:!web03'
 ~~~
 
-Pattern phải khớp inventory hostname hoặc group. Luôn xác minh bằng --list-hosts trước khi chạy.
+The pattern must match an inventory hostname or group. Always verify with --list-hosts before running.
 
---limit giới hạn host được chọn cho play, nhưng không đảm bảo mọi side effect chỉ xảy ra trên host đó:
+--limit restricts selected hosts for the play, but does not guarantee all side effects occur only on those hosts:
 
-- Task có delegate_to có thể thực thi trên host khác như localhost hoặc load balancer.
-- run_once, local_action, API call hoặc task tác động hệ thống ngoài vẫn có thể tạo thay đổi ngoài managed host.
-- Play khác trong cùng playbook có host pattern riêng; cần xem phạm vi cho từng play.
+- Tasks with delegate_to can execute on another host such as localhost or a load balancer.
+- run_once, local_action, API calls, or tasks affecting external systems can still make changes outside the managed host.
+- Other plays in the same playbook have their own host patterns; inspect scope per play.
 
-Không dùng tên --limit như hàng rào bảo vệ side effect. Phải đọc delegation và các lệnh gọi hệ thống ngoài.
+Do not rely on --limit alone as a side-effect barrier. Review delegation and external system calls.
 
-## 3. Kết hợp cả ba trên host canary
+## 3. Combining all three on a canary host
 
-Giả sử web01.example.internal là host canary trong nhóm web:
+Suppose web01.example.internal is the canary host in the web group:
 
 ~~~bash
 ansible-playbook -i inventory.ini site.yml \
@@ -86,9 +86,9 @@ ansible-playbook -i inventory.ini site.yml \
   --diff
 ~~~
 
-Lệnh này chọn host canary, mô phỏng thay đổi mà module hỗ trợ và hiển thị diff có sẵn.
+This command selects the canary host, simulates changes supported by modules, and displays available diffs.
 
-Trước đó nên kiểm tra cú pháp và phạm vi:
+Before doing this, check syntax and scope:
 
 ~~~bash
 ansible-playbook -i inventory.ini site.yml --syntax-check
@@ -98,12 +98,12 @@ ansible-playbook -i inventory.ini site.yml \
   --limit web01.example.internal --check --diff
 ~~~
 
---syntax-check kiểm tra cấu trúc/cú pháp playbook, không chứng minh biến runtime, kết nối hoặc ứng dụng đều hợp lệ. --list-hosts liệt kê host được chọn, không dự đoán task nào được chạy qua when, tags hay điều kiện khác.
+--syntax-check validates playbook structure/syntax; it does not prove runtime variables, connectivity, or applications are valid. --list-hosts lists selected hosts; it does not predict which tasks will run based on when, tags, or other conditions.
 
-### Ví dụ task quản lý file
+### File management task example
 
 ~~~yaml
-- name: Bảo đảm thư mục ứng dụng tồn tại
+- name: Ensure application directory exists
   ansible.builtin.file:
     path: /opt/catalog
     state: directory
@@ -111,7 +111,7 @@ ansible-playbook -i inventory.ini site.yml \
     group: root
     mode: "0755"
 
-- name: Sinh cấu hình Nginx
+- name: Generate Nginx configuration
   ansible.builtin.template:
     src: templates/catalog.conf.j2
     dest: /etc/nginx/conf.d/catalog.conf
@@ -122,44 +122,44 @@ ansible-playbook -i inventory.ini site.yml \
   notify: Reload Nginx
 ~~~
 
-Trong check mode, task có thể báo changed nếu dự đoán thư mục hoặc file cần đổi. Với template, --diff có thể trình bày phần nội dung trước/sau. Đây chỉ là dự đoán; file chưa được ghi bởi lượt mô phỏng. Khả năng validate chạy được còn phụ thuộc binary, file tạm, cấu trúc config và hỗ trợ check mode của module.
+In check mode, tasks may report changed if they predict the directory or file needs changes. For template, --diff can display before/after content. This is only a prediction; the file has not been written by the simulation run. Whether validate can execute depends on the binary, temporary file, config structure, and module check mode support.
 
-## 4. Quy trình rollout từ canary
+## 4. Rollout workflow from canary
 
 ~~~mermaid
 flowchart TD
-    A["Chuẩn bị inventory, vars, playbook"] --> B["syntax-check"]
-    B --> C["list-hosts với limit canary"]
+    A["Prepare inventory, vars, playbook"] --> B["syntax-check"]
+    B --> C["list-hosts with canary limit"]
     C --> D["check + diff"]
-    D --> E{"Phạm vi và diff đúng?"}
-    E -->|"Không"| F["Sửa playbook/vars rồi kiểm tra lại"]
+    D --> E{"Scope and diff correct?"}
+    E -->|"No"| F["Fix playbook/vars and re-check"]
     F --> B
-    E -->|"Có"| G["Áp dụng thật trên canary"]
-    G --> H["Hậu kiểm service, file, health"]
-    H --> I{"Canary đạt tiêu chí?"}
-    I -->|"Không"| J["Dừng rollout, điều tra/rollback"]
-    I -->|"Có"| K["Mở rộng theo batch"]
-    K --> L["Hậu kiểm toàn bộ phạm vi"]
+    E -->|"Yes"| G["Apply for real on canary"]
+    G --> H["Post-check service, files, health"]
+    H --> I{"Canary meets criteria?"}
+    I -->|"No"| J["Halt rollout, investigate/rollback"]
+    I -->|"Yes"| K["Expand in batches"]
+    K --> L["Post-check full scope"]
 ~~~
 
-Quy trình tham khảo:
+Reference workflow:
 
-1. Chuẩn bị inventory, group/host vars, credentials và collections; xác minh môi trường và biến bắt buộc.
-2. Rà soát delegate_to, run_once, local_action, API call và side effect ngoài managed host.
-3. Chạy syntax-check, rồi list-hosts cho pattern limit.
-4. Chạy check/diff trên canary và đọc output từng task.
-5. Áp dụng thật trên canary, kiểm tra file, service, endpoint, log và tiêu chí nghiệp vụ.
-6. Chỉ mở rộng khi canary đạt; triển khai theo batch và có điều kiện dừng/rollback.
+1. Prepare inventory, group/host vars, credentials, and collections; verify environment and required variables.
+2. Audit delegate_to, run_once, local_action, API calls, and off-host side effects.
+3. Run syntax-check, then list-hosts for the limit pattern.
+4. Run check/diff on canary and read output task by task.
+5. Apply for real on canary, verify files, services, endpoints, logs, and business criteria.
+6. Expand only when canary passes; deploy in batches with clear stop/rollback conditions.
 
-Có thể dùng serial trong play để chia batch:
+You can use serial in a play to divide into batches:
 
 ~~~yaml
-- name: Triển khai web theo batch
+- name: Deploy web in batches
   hosts: web
   serial: 2
   max_fail_percentage: 0
   tasks:
-    - name: Áp dụng cấu hình
+    - name: Apply configuration
       ansible.builtin.template:
         src: templates/app.conf.j2
         dest: /etc/myapp/app.conf
@@ -168,24 +168,24 @@ Có thể dùng serial trong play để chia batch:
         mode: "0644"
 ~~~
 
-serial: 2 chia host thành batch hai máy. max_fail_percentage điều khiển ngưỡng lỗi làm play dừng nhưng không thay thế health check hoặc rollback. --limit chọn tập host; serial chia batch trong tập đó. Có thể kết hợp cả hai.
+serial: 2 splits hosts into batches of two machines. max_fail_percentage controls the failure threshold that stops the play, but does not replace health checks or rollback. --limit selects the host set; serial batches within that set. Both can be combined.
 
-## 5. Vì sao check mode khác run thật?
+## 5. Why check mode differs from a real run
 
-| Tình huống | Check mode | Run thật |
+| Scenario | Check mode | Real run |
 |---|---|---|
-| Module file/template hỗ trợ check | Có thể dự đoán nội dung/quyền cần đổi | Ghi file và metadata thực tế |
-| Task tạo user, task sau đọc home | User/home có thể chưa tồn tại | Task sau có thể thấy trạng thái vừa tạo |
-| command/shell tùy ý | Không biết đầy đủ side effect; cần creates/removes hoặc xử lý riêng | Lệnh có thể thực sự thay đổi hệ thống |
-| register phụ thuộc task trước | Output mô phỏng có thể thiếu | Có output từ module đã thực thi |
-| Handler được notify | Không nhất thiết chạy giống run thật | Handler chạy theo thay đổi thực tế được báo |
-| Module/API ngoài | Hỗ trợ mô phỏng tùy module | Có thể tạo/xóa tài nguyên thật |
-| Module không hỗ trợ check | Có thể skip hoặc không dự đoán đầy đủ | Chạy logic thật theo module |
+| File/template module supporting check | Can predict content/permission changes needed | Writes actual file and metadata |
+| Task creates user, next task reads home | User/home may not exist yet | Next task can see newly created state |
+| Arbitrary command/shell | Does not know full side effects; needs creates/removes or special handling | Command can actually modify the system |
+| register depending on prior task | Simulated output may be missing | Has output from executed module |
+| Notified handler | Does not necessarily behave like a real run | Handler runs based on actual reported changes |
+| External module/API | Simulation support depends on module | Can create/delete real resources |
+| Module without check support | May skip or fail to predict fully | Runs real module logic |
 
-Ví dụ command có điều kiện file:
+Example of a command with a file condition:
 
 ~~~yaml
-- name: Tạo marker nếu chưa tồn tại
+- name: Create marker if it does not exist
   ansible.builtin.command:
     argv:
       - /usr/local/bin/create-marker
@@ -193,16 +193,16 @@ Ví dụ command có điều kiện file:
     creates: /var/lib/myapp/initialized.marker
 ~~~
 
-creates giúp bỏ qua lệnh nếu file đã tồn tại và cung cấp tín hiệu trạng thái đơn giản. Chỉ dùng khi marker đại diện đáng tin cho trạng thái mong muốn. Nếu command có nhiều side effect, ưu tiên module idempotent chuyên dụng. Không dùng check_mode: false tùy tiện để ép task thay đổi chạy trong lượt preview.
+creates skips the command if the file already exists and provides a simple state signal. Use only when the marker reliably represents the desired state. If the command has multiple side effects, prefer a dedicated idempotent module. Do not arbitrarily use check_mode: false to force a mutating task to run during preview.
 
-## 6. --limit trong playbook nhiều nhóm và delegation
+## 6. --limit in multi-group playbooks and delegation
 
-Giả sử playbook có các play database, web và load balancer. Chạy --limit web01 có thể khiến hai play database/load_balancer không có host được chọn. Nếu web phụ thuộc DB đã cập nhật, không thể mặc định dependency đã được thực hiện. Chọn phạm vi gồm dependency, tách workflow hoặc xác minh dependency bằng bước riêng.
+Suppose a playbook has database, web, and load balancer plays. Running --limit web01 may leave the database and load_balancer plays with zero selected hosts. If web depends on an updated DB, you cannot assume the dependency has been applied. Choose a scope that includes dependencies, split workflows, or verify dependencies in a separate step.
 
-Một task delegate có thể tác động hệ thống ngoài host:
+A delegated task can affect systems outside the host:
 
 ~~~yaml
-- name: Đăng ký backend qua API từ control node
+- name: Register backend via API from control node
   ansible.builtin.uri:
     url: https://lb.example.internal/api/backends
     method: POST
@@ -213,22 +213,22 @@ Một task delegate có thể tác động hệ thống ngoài host:
   delegate_to: localhost
 ~~~
 
-Task thuộc host web được chọn nhưng request thực thi trên localhost và có thể tác động load balancer. --limit không phải hàng rào bảo vệ cho API side effect. Phải rà soát delegate_to, run_once, local_action và tích hợp ngoài.
+The task belongs to the selected web host, yet the request executes on localhost and can modify the load balancer. --limit is not a protective barrier for API side effects. Always inspect delegate_to, run_once, local_action, and external integrations.
 
-Tags cũng ảnh hưởng task được thực hiện. Xem:
+Tags also affect which tasks run. Inspect with:
 
 ~~~bash
 ansible-playbook -i inventory.ini site.yml --list-tags
 ~~~
 
-Kết hợp --limit, --tags và --skip-tags cần được ghi rõ trong kế hoạch để không bỏ sót bước chuẩn bị hoặc hậu kiểm.
+Combining --limit, --tags, and --skip-tags must be documented clearly in the plan so preparation or post-check steps are not omitted.
 
-## 7. Bảo vệ dữ liệu khi dùng diff
+## 7. Protecting data when using diff
 
-Template có thể render password, token, private key, connection string hoặc dữ liệu cá nhân. Ví dụ:
+Templates can render passwords, tokens, private keys, connection strings, or personal data. Example:
 
 ~~~yaml
-- name: Sinh file credentials
+- name: Generate credentials file
   ansible.builtin.template:
     src: templates/credentials.ini.j2
     dest: /etc/myapp/credentials.ini
@@ -238,126 +238,126 @@ Template có thể render password, token, private key, connection string hoặc
   no_log: true
 ~~~
 
-no_log hạn chế dữ liệu task xuất hiện trong output, kể cả diff liên quan. Nó không bảo vệ file đích, backup, nguồn secret hay log bên ngoài Ansible. Dùng Vault/secret manager và quyền file phù hợp. Không in output chứa bí mật rồi mới tìm cách che sau.
+no_log restricts task data from appearing in output, including related diffs. It does not protect the destination file, backups, secret sources, or logs outside Ansible. Use Vault/a secret manager and appropriate file permissions. Do not print output containing secrets and try to mask it afterward.
 
-## 8. Đọc kết quả preview
+## 8. Reading preview results
 
-Ví dụ recap trong check mode:
+Example recap in check mode:
 
 ~~~text
 PLAY RECAP ************************************************************
 web01.example.internal : ok=4 changed=2 unreachable=0 failed=0 skipped=1 rescued=0 ignored=0
 ~~~
 
-- changed=2: hai kết quả task dự đoán cần thay đổi; chưa áp dụng.
-- skipped=1: tìm task bị skip và lý do.
-- failed=0: không chứng minh mọi yêu cầu đã được kiểm tra.
-- unreachable=0: không có host bị ghi nhận unreachable trong lượt chạy.
+- changed=2: two task results predicted changes; not yet applied.
+- skipped=1: locate the skipped task and the reason.
+- failed=0: does not prove all requirements were verified.
+- unreachable=0: no hosts were recorded unreachable during the run.
 
-| Kết quả | Quyết định |
+| Result | Decision |
 |---|---|
-| Diff đúng, host đúng, không skip task quan trọng | Có thể chuyển sang canary run thật |
-| Diff chứa giá trị ngoài dự kiến | Dừng, kiểm tra biến/precedence/template |
-| Host bị limit sai hoặc thiếu dependency | Sửa phạm vi trước khi chạy |
-| Task quan trọng không hỗ trợ check mode | Thiết kế kiểm tra riêng hoặc thử canary an toàn |
-| Diff chứa secret | Không chia sẻ output; bảo vệ hoặc ẩn task nhạy cảm |
-| failed hoặc unreachable khác 0 | Không mở rộng; điều tra |
-| skipped chưa giải thích được | Chưa kết luận; kiểm tra điều kiện và phạm vi |
+| Diff correct, hosts correct, no critical tasks skipped | Proceed to real canary run |
+| Diff contains unexpected values | Stop, check variables/precedence/template |
+| Wrong host limited or missing dependency | Fix scope before running |
+| Critical task lacks check mode support | Design separate check or safe canary test |
+| Diff contains secrets | Do not share output; protect or hide sensitive task |
+| failed or unreachable non-zero | Do not expand; investigate |
+| Unexplained skipped tasks | Do not conclude yet; check conditions and scope |
 
-Đọc output từng task, không chỉ nhìn recap. Nếu probe readiness bị skip, không được coi dịch vụ đã khỏe.
+Read per-task output, not just the recap. If a readiness probe was skipped, do not consider the service healthy.
 
-## 9. Lệnh mẫu theo giai đoạn
+## 9. Sample commands by stage
 
 ~~~bash
-# Cú pháp
+# Syntax
 ansible-playbook -i inventory.ini site.yml --syntax-check
 
-# Tags và host canary
+# Tags and canary host
 ansible-playbook -i inventory.ini site.yml --list-tags
 ansible-playbook -i inventory.ini site.yml --limit web01 --list-hosts
 
 # Preview
 ansible-playbook -i inventory.ini site.yml --limit web01 --check --diff
 
-# Áp dụng thật trên canary sau khi review
+# Real apply on canary after review
 ansible-playbook -i inventory.ini site.yml --limit web01
 
-# Mở rộng nhóm web sau khi canary đạt tiêu chí
+# Expand to web group after canary meets criteria
 ansible-playbook -i inventory.ini site.yml --limit web
 ~~~
 
-Lệnh cuối có thể bao gồm lại canary. Nếu muốn loại nó, dùng pattern loại trừ đúng cú pháp và xác minh bằng --list-hosts. Trước run thật, kiểm tra inventory, extra vars, vault IDs và working directory; cùng playbook nhưng đầu vào khác có thể tạo diff khác.
+The last command may include the canary again. To exclude it, use the proper exclusion pattern syntax and verify with --list-hosts. Before a real run, verify inventory, extra vars, vault IDs, and working directory; the same playbook with different inputs can produce a different diff.
 
-## 10. Lỗi thường gặp
+## 10. Common issues
 
-| Triệu chứng | Nguyên nhân | Hướng xử lý |
+| Symptom | Cause | Resolution |
 |---|---|---|
-| Check báo changed nhưng file không đổi | Đây là dự đoán | Run thật trên canary sau review |
-| Check bỏ qua task cần thiết | Module/task không hỗ trợ hoặc điều kiện chưa đạt | Đọc tài liệu module và kiểm tra riêng |
-| Diff trống | Module không hỗ trợ diff, no_log hoặc không có diff dạng text | Xác minh module an toàn |
-| Check lỗi vì file chưa tồn tại | Task trước chỉ dự kiến tạo file | Tách kiểm tra hoặc thử canary thật |
-| Limit chọn nhầm host | Pattern sai hoặc nhầm inventory_hostname với ansible_host | Dùng list-hosts và inventory graph |
-| Dependency không chạy | Dependency không nằm trong limit | Sửa scope hoặc tách workflow |
-| Delegate vẫn gọi API ngoài | Side effect qua localhost/delegate | Rà soát delegation và tác động ngoài host |
-| Diff làm lộ secret | File nhạy cảm được render | no_log, Vault, hạn chế output |
-| Preview đạt nhưng run thật lỗi | Check mode không mô phỏng runtime đầy đủ | Canary thật và hậu kiểm |
-| failed=0 nhưng thiếu bước | Task bị skipped/ignored/rescued | Đọc output từng task, xác minh tiêu chí |
+| Check reports changed but file unchanged | It is a prediction | Run for real on canary after review |
+| Check skips a required task | Module/task lacks support or condition unmet | Read module docs and test separately |
+| Diff is empty | Module lacks diff support, no_log, or no text diff | Verify module safely |
+| Check fails because file does not exist | Earlier task only predicted file creation | Split checks or test real canary |
+| Limit selects wrong host | Wrong pattern or confused inventory_hostname with ansible_host | Use list-hosts and inventory graph |
+| Dependency did not run | Dependency outside limit | Fix scope or separate workflow |
+| Delegate still calls external API | Side effect via localhost/delegate | Audit delegation and off-host impact |
+| Diff leaks secret | Sensitive file rendered | no_log, Vault, restrict output |
+| Preview passes but real run fails | Check mode does not fully simulate runtime | Real canary and post-check |
+| failed=0 yet missing steps | Task was skipped/ignored/rescued | Read per-task output, verify criteria |
 
-## 11. Checklist trước khi chạy
+## 11. Pre-run checklist
 
-- [ ] Chọn đúng inventory và môi trường.
-- [ ] Chạy --syntax-check.
-- [ ] Dùng --list-hosts với pattern --limit.
-- [ ] Rà soát delegate_to, run_once, local_action, API và side effect ngoài host.
-- [ ] Chạy --check --diff trên canary; hiểu changed là dự đoán.
-- [ ] Điều tra task skipped/failed/unreachable/ignored/rescued liên quan yêu cầu.
-- [ ] Kiểm tra diff, quyền file, nội dung render và secret exposure.
-- [ ] Xác định module không hỗ trợ check mode và cách kiểm tra riêng.
-- [ ] Áp dụng thật trên canary và hậu kiểm service/endpoint/tài nguyên.
-- [ ] Mở rộng theo batch với tiêu chí dừng và phương án khôi phục.
+- [ ] Select the right inventory and environment.
+- [ ] Run --syntax-check.
+- [ ] Run --list-hosts with the --limit pattern.
+- [ ] Audit delegate_to, run_once, local_action, APIs, and off-host side effects.
+- [ ] Run --check --diff on canary; understand changed is a prediction.
+- [ ] Investigate skipped/failed/unreachable/ignored/rescued tasks related to requirements.
+- [ ] Check diff, file permissions, rendered content, and secret exposure.
+- [ ] Identify modules without check mode support and separate verification methods.
+- [ ] Apply for real on canary and post-check service/endpoint/resources.
+- [ ] Expand in batches with stop criteria and a recovery plan.
 
-## 12. Bài tập thực hành và tự kiểm tra
+## 12. Hands-on exercises and self-check
 
-### Tình huống A — Preview một host
+### Scenario A — Preview one host
 
-Inventory có 20 host web. Bạn muốn xem trước file Nginx trên web03 mà chưa áp dụng thay đổi. Viết lệnh phù hợp.
+An inventory has 20 web hosts. You want to preview the Nginx file on web03 without applying changes. Write the appropriate command.
 
-**Gợi ý:**
+**Hint:**
 
 ~~~bash
 ansible-playbook -i inventory.ini site.yml --limit web03 --check --diff
 ~~~
 
-Nên chạy thêm --list-hosts để xác minh web03 là đúng inventory host.
+Also run --list-hosts to confirm web03 is the exact inventory host.
 
-### Tình huống B — Diff chứa secret
+### Scenario B — Diff contains a secret
 
-Một template sinh file database credentials. Preview làm password xuất hiện trong log CI. Cần xử lý thế nào?
+A template generates a database credentials file. Previewing exposes the password in CI logs. How should this be handled?
 
-**Gợi ý:** Tách task nhạy cảm, dùng no_log: true, bảo vệ Vault/secret manager và log storage; không chia sẻ output đã lộ bí mật.
+**Hint:** Separate sensitive tasks, use no_log: true, secure Vault/secret manager and log storage; do not share output that already exposed secrets.
 
-### Tình huống C — Thiếu dependency
+### Scenario C — Missing dependency
 
-Playbook có play database rồi play web. Bạn chạy --limit web01, nhưng web cần endpoint DB được cập nhật trong play đầu. Vì sao không thể mặc định DB đã được xử lý?
+A playbook has a database play followed by a web play. You run --limit web01, yet web needs the DB endpoint updated in the first play. Why can you not assume the DB was already handled?
 
-**Gợi ý:** Play database có thể không có host trong limit. Chọn phạm vi gồm dependency, tách workflow hoặc xác minh DB bằng bước riêng.
+**Hint:** The database play may have no hosts within the limit. Choose a scope including dependencies, split workflows, or verify the DB in a separate step.
 
-### Tình huống D — Module bị bỏ qua
+### Scenario D — Skipped module
 
-Check mode kết thúc failed=0, nhưng task chạy lệnh tùy chỉnh bị skip. Có thể triển khai toàn bộ không?
+Check mode finishes with failed=0, but a custom command task was skipped. Can you deploy across all hosts?
 
-**Gợi ý:** Chưa. Xác định vì sao task không hỗ trợ hoặc không chạy trong check mode, thiết kế phương pháp kiểm tra riêng và thử canary thật.
+**Hint:** Not yet. Determine why the task lacks support or did not run in check mode, design a separate verification method, and test a real canary.
 
-### Câu hỏi tổng hợp
+### Synthesis questions
 
-1. Phân biệt vai trò của --check, --diff và --limit.
-2. Trong check mode, changed=1 có nghĩa thay đổi đã được ghi lên managed node không?
-3. --limit web01 có ngăn delegate_to localhost gọi API ngoài không?
-4. Vì sao --list-hosts không cho biết task nào bị skip bởi when?
-5. serial: 2 khác --limit thế nào?
-6. Vì sao phải xem xét secret trước khi bật --diff?
-7. Khi nào có thể chuyển từ check mode sang run thật trên canary?
+1. Distinguish the roles of --check, --diff, and --limit.
+2. In check mode, does changed=1 mean a change was written to the managed node?
+3. Does --limit web01 prevent delegate_to localhost from calling an external API?
+4. Why does --list-hosts not show which tasks will be skipped by when?
+5. How does serial: 2 differ from --limit?
+6. Why must secrets be considered before enabling --diff?
+7. When can you transition from check mode to a real canary run?
 
-**Gợi ý trả lời:** (1) Check mô phỏng, diff trình bày khác biệt được hỗ trợ, limit chọn host. (2) Không; đó là dự đoán. (3) Không; task delegate có thể tác động localhost/API. (4) List-hosts chỉ chọn host, không thực thi điều kiện task. (5) Serial chia batch trong tập host; limit thu hẹp tập host. (6) Diff có thể in nội dung bí mật ra output/log. (7) Khi scope, biến và diff đã được review, task skip/không hỗ trợ đã được xử lý và có tiêu chí canary/hậu kiểm rõ.
+**Suggested answers:** (1) Check simulates, diff displays supported differences, limit selects hosts. (2) No; it is a prediction. (3) No; delegated tasks can affect localhost/APIs. (4) List-hosts only selects hosts; it does not evaluate task conditionals. (5) Serial batches within the host set; limit narrows the host set. (6) Diff can print secret contents to output/logs. (7) Once scope, variables, and diffs are reviewed, skipped/unsupported tasks are addressed, and canary/post-check criteria are clear.
 
-**Ghi nhớ:** Kết hợp --limit, --check và --diff để kiểm soát phạm vi và xem trước thay đổi. Preview chỉ là một lớp kiểm tra. Muốn rollout an toàn, phải hiểu module hỗ trợ check/diff đến đâu, kiểm tra side effect ngoài host, bảo vệ secrets, chạy thật trên canary, hậu kiểm rồi mới mở rộng.
+**Key takeaway:** Combine --limit, --check, and --diff to control scope and preview changes. A preview is only one layer of checking. For a safe rollout, understand how far modules support check/diff, inspect off-host side effects, protect secrets, run for real on a canary, post-verify, and only then expand.

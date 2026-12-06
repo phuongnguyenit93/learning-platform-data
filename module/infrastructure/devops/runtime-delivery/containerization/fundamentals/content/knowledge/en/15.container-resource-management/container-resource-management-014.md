@@ -1,127 +1,127 @@
-# Thực nghiệm điều chỉnh giới hạn dưới tải và chừa tài nguyên cho host
+# Experimenting with Tuning Limits Under Load and Reserving Resources for the Host
 
-Giới hạn CPU và bộ nhớ giúp một container không chiếm toàn bộ tài nguyên của máy chủ. Tuy nhiên, đặt giới hạn quá thấp có thể làm ứng dụng chậm, bị throttling hoặc bị kernel kết thúc vì vượt ngưỡng bộ nhớ. Đặt giới hạn quá cao cho mọi container lại khiến tổng nhu cầu có thể vượt năng lực host khi nhiều workload cùng tăng tải.
+CPU and memory limits prevent a single container from consuming all host resources. However, setting limits too low can slow down the application, cause throttling, or lead the kernel to terminate it for exceeding memory thresholds. Conversely, setting limits too high for every container can allow combined demand to exceed host capacity when multiple workloads scale up simultaneously.
 
-Trong module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**, người học tìm hiểu cách container sử dụng cgroups để giới hạn và quan sát tài nguyên. Bài học này hướng dẫn thiết lập baseline, tạo tải thử nghiệm, thay đổi giới hạn CPU/RAM, đọc chỉ số throttling và OOM, rồi chọn mức giới hạn có chừa phần tài nguyên cần thiết cho host.
+In the **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module, learners explore how containers use cgroups to limit and observe resources. This lesson guides you through establishing baselines, generating test load, changing CPU/RAM limits, reading throttling and OOM metrics, and selecting limits that preserve necessary headroom for the host.
 
-## 1. Mục tiêu và nguyên tắc thực nghiệm
+## 1. Experimental Goals and Principles
 
-Một lần thử nghiệm có ý nghĩa cần trả lời được bốn câu hỏi:
+A meaningful experiment should answer four questions:
 
-1. Ứng dụng sử dụng bao nhiêu CPU và bộ nhớ ở tải bình thường?
-2. Khi tăng tải, giới hạn nào bắt đầu ảnh hưởng đến latency hoặc throughput?
-3. Host còn đủ CPU, RAM và khả năng I/O để vận hành Docker Engine, kernel, monitoring và workload khác không?
-4. Mức giới hạn mới có thể lặp lại, quan sát và rollback được không?
+1. How much CPU and memory does the application use under normal load?
+2. As load increases, which limit begins impacting latency or throughput?
+3. Does the host still have enough CPU, RAM, and I/O capacity to run Docker Engine, the kernel, monitoring, and other workloads?
+4. Are the new limits repeatable, observable, and easy to roll back?
 
-Không nên chọn limit chỉ dựa vào con số phần trăm CPU hoặc RAM của một lần chạy. Hãy đo nhiều mức tải, quan sát cả ứng dụng lẫn host, rồi chọn giới hạn theo mục tiêu dịch vụ và failure budget.
+Do not choose limits based solely on a CPU or RAM percentage from a single run. Measure across multiple load levels, observe both the application and the host, and pick limits guided by service objectives and failure budgets.
 
 ~~~mermaid
 flowchart TD
-    A[Đo baseline ứng dụng và host] --> B[Tạo tải thử có kiểm soát]
-    B --> C[Đặt CPU/RAM/PID limits]
-    C --> D[Quan sát latency, throughput, throttling, OOM]
-    D --> E{Host còn đủ headroom?}
-    E -->|Không| F[Giảm tổng tải hoặc điều chỉnh capacity]
-    E -->|Có| G{SLO ứng dụng đạt?}
-    G -->|Không| H[Điều chỉnh limit hoặc tối ưu ứng dụng]
-    G -->|Có| I[Ghi nhận cấu hình và kiểm chứng lại]
+    A[Measure application and host baseline] --> B[Generate controlled test load]
+    B --> C[Set CPU/RAM/PID limits]
+    C --> D[Observe latency, throughput, throttling, OOM]
+    D --> E{Does host have enough headroom?}
+    E -->|No| F[Reduce total load or adjust capacity]
+    E -->|Yes| G{Does application meet SLO?}
+    G -->|No| H[Tune limits or optimize application]
+    G -->|Yes| I[Record config and re-verify]
     H --> B
     F --> B
 ~~~
 
-Thực hiện các bài thử trên môi trường development/staging hoặc host thử nghiệm. Không cố tình gây OOM hoặc CPU saturation trên máy production đang phục vụ người dùng.
+Conduct experiments in development/staging environments or on a test host. Never intentionally trigger OOM or CPU saturation on production machines serving live users.
 
-## 2. Hiểu các giới hạn tài nguyên của container
+## 2. Understanding Container Resource Limits
 
-Container không có CPU hay RAM riêng. Các tiến trình container dùng tài nguyên của host và chịu sự điều khiển của Linux kernel thông qua cgroups cùng các cơ chế lập lịch, bộ nhớ và I/O.
+Containers do not have private CPUs or RAM. Container processes share host resources and are controlled by the Linux kernel through cgroups along with scheduling, memory, and I/O mechanisms.
 
-| Tài nguyên | Cơ chế thường dùng | Tác động |
+| Resource | Common Mechanism | Effect |
 |---|---|---|
-| CPU | CFS quota/period, CPU shares/weight, CPU set | Giới hạn thời gian CPU hoặc mức ưu tiên tương đối |
-| Memory | Memory cgroup limit, reservation/soft limit | Giới hạn bộ nhớ được tính cho cgroup; có thể kích hoạt OOM handling |
-| Swap | Memory+swap limit, swappiness tùy môi trường | Kiểm soát mức sử dụng swap của workload |
-| Process/PID | PID controller, `pids.max` | Hạn chế số task/process trong cgroup |
-| Block I/O | I/O weight hoặc read/write bandwidth limit | Điều tiết truy cập thiết bị block khi controller/backend hỗ trợ |
+| CPU | CFS quota/period, CPU shares/weight, CPU set | Limits CPU time or relative priority |
+| Memory | Memory cgroup limit, reservation/soft limit | Caps memory accounted to the cgroup; can trigger OOM handling |
+| Swap | Memory+swap limit, swappiness depending on environment | Controls workload swap usage |
+| Process/PID | PID controller, `pids.max` | Restricts task/process count in the cgroup |
+| Block I/O | I/O weight or read/write bandwidth limit | Throttles block device access when supported by controller/backend |
 
-Các tùy chọn Docker và khả năng áp dụng phụ thuộc hệ điều hành, kernel, cgroup version, Docker Engine và runtime. Trên Docker Desktop, container chạy trong Linux VM/backend nên số liệu bên trong container không đại diện trực tiếp cho toàn bộ Windows/macOS host.
+Docker options and enforcement depend on OS, kernel, cgroup version, Docker Engine, and runtime. On Docker Desktop, containers run inside a Linux VM/backend, so metrics inside a container do not directly represent the entire Windows/macOS host.
 
-## 3. Phân biệt CPU limit, shares và cpuset
+## 3. Distinguishing CPU Limit, Shares, and cpuset
 
-CPU có ba nhóm cấu hình thường gặp:
+CPU settings generally fall into three groups:
 
-| Tùy chọn | Ý nghĩa | Có phải hard cap? |
+| Option | Meaning | Is It a Hard Cap? |
 |---|---|---|
-| `--cpus` | Giới hạn tổng thời gian CPU, ví dụ 1.5 CPU | Có, thông qua quota |
-| `--cpu-quota` và `--cpu-period` | Cấu hình quota theo chu kỳ CFS | Có |
-| `--cpu-shares` | Trọng số tương đối khi các cgroup cạnh tranh CPU | Không; không dành riêng số CPU |
-| `--cpuset-cpus` | Chỉ định tập CPU logic mà container được chạy | Giới hạn tập CPU, không tự đặt quota thời gian |
+| `--cpus` | Caps total CPU time, e.g. 1.5 CPUs | Yes, via quota |
+| `--cpu-quota` and `--cpu-period` | Configures quota per CFS period | Yes |
+| `--cpu-shares` | Relative weight when cgroups contend for CPU | No; does not reserve CPUs |
+| `--cpuset-cpus` | Specifies which logical CPUs the container may run on | Restricts CPU set, does not set a time quota |
 
-Ví dụ `--cpus=1.5` cho phép container sử dụng tối đa tương đương 1.5 CPU theo chu kỳ quota. Đây không phải cam kết luôn có 1.5 CPU rảnh; host vẫn có thể bận bởi workload khác.
+For example, `--cpus=1.5` allows the container to consume up to the equivalent of 1.5 CPUs per quota period. It is not a guarantee that 1.5 idle CPUs are always waiting; the host may still be busy with other workloads.
 
-`--cpu-shares=512` không có nghĩa container bị giới hạn ở nửa CPU. Đây là trọng số tương đối so với cgroup khác khi chúng cùng tranh chấp CPU. Khi host còn CPU rảnh, container có thể dùng nhiều hơn tỷ lệ shares dự kiến.
+`--cpu-shares=512` does not limit the container to half a CPU. It is a relative weight against other cgroups when competing for CPU. When the host has idle CPU, the container can use more than its nominal shares ratio.
 
-`--cpuset-cpus=0-1` giới hạn container vào hai CPU logic được đánh số 0 và 1. Nếu hai CPU này cũng được workload khác sử dụng, container vẫn có thể phải chờ. Hãy xem topology host trước khi pin CPU:
+`--cpuset-cpus=0-1` restricts the container to logical CPUs numbered 0 and 1. If those two CPUs are also used by other workloads, the container may still wait. Inspect host topology before pinning CPUs:
 
 ~~~bash
 nproc
 lscpu
 ~~~
 
-## 4. Giới hạn bộ nhớ và swap
+## 4. Memory and Swap Limits
 
-Các tùy chọn Docker thường dùng:
+Common Docker options:
 
-| Tùy chọn | Ý nghĩa |
+| Option | Meaning |
 |---|---|
-| `--memory` hoặc `-m` | Giới hạn memory cứng của container |
-| `--memory-reservation` | Mức reservation/soft limit để kernel cân nhắc khi áp lực bộ nhớ |
-| `--memory-swap` | Tổng memory + swap tối đa theo semantics Docker |
-| `--memory-swappiness` | Mức ưu tiên swap trong một số môi trường Linux |
-| `--oom-kill-disable` | Tắt OOM killer trong phạm vi container nếu được hỗ trợ; cần dùng rất thận trọng |
+| `--memory` or `-m` | Hard memory limit for the container |
+| `--memory-reservation` | Soft reservation/limit considered by the kernel under memory pressure |
+| `--memory-swap` | Maximum combined memory + swap per Docker semantics |
+| `--memory-swappiness` | Swap preference level in certain Linux environments |
+| `--oom-kill-disable` | Disables the OOM killer within container scope if supported; use with extreme caution |
 
-Ví dụ:
+Example:
 
 ~~~bash
 docker run -d --name api-lab --memory=768m --memory-reservation=512m --memory-swap=768m example/api:1.0
 ~~~
 
-Ở ví dụ này, tổng memory cộng swap được giới hạn ở 768 MiB; đặt `--memory-swap` bằng `--memory` thường có nghĩa container không được dùng thêm swap ngoài giới hạn memory. Nếu bỏ `--memory-swap`, hành vi phụ thuộc cấu hình Engine và host.
+In this example, combined memory plus swap is capped at 768 MiB; setting `--memory-swap` equal to `--memory` generally means the container cannot use extra swap beyond the memory limit. Omitting `--memory-swap` leaves behavior dependent on Engine and host settings.
 
-`--memory-reservation` không phải phần RAM được bảo đảm cấp riêng cho container. Đây là ngưỡng mềm phục vụ xử lý áp lực bộ nhớ; hard limit vẫn do `--memory` quyết định.
+`--memory-reservation` is not RAM exclusively reserved for the container. It is a soft threshold for handling memory pressure; the hard limit is still enforced by `--memory`.
 
-Không nên tùy tiện dùng `--oom-kill-disable`. Nếu container vượt memory limit mà kernel không thể kết thúc tiến trình phù hợp, host có thể chịu áp lực bộ nhớ kéo dài. Chỉ dùng khi có thiết kế quản lý bộ nhớ và giám sát rõ ràng.
+Do not casually use `--oom-kill-disable`. If a container exceeds its memory limit while the kernel cannot terminate an offending process, the host may endure prolonged memory pressure. Use it only with explicit memory management and monitoring designs.
 
-## 5. Chừa tài nguyên cho host
+## 5. Reserving Resources for the Host
 
-Host cần tài nguyên cho kernel, system service, Docker daemon, containerd, runtime, network stack, logging, monitoring, page cache và các tiến trình quản trị. Không thể cấp toàn bộ CPU/RAM cho tổng các container rồi kỳ vọng host vẫn hoạt động ổn định.
+The host requires resources for the kernel, system services, Docker daemon, containerd, runtimes, network stack, logging, monitoring, page cache, and administrative processes. You cannot allocate 100% of CPU/RAM across containers and expect the host to stay stable.
 
-Một cách lập kế hoạch ban đầu:
+An initial planning approach:
 
 ~~~text
-Tổng RAM vật lý
-  = RAM dự kiến cho workload container
-  + headroom cho host và system service
-  + phần dự phòng cho dao động tải/cache
+Total physical RAM
+  = Planned RAM for container workloads
+  + Headroom for host and system services
+  + Reserve for load/cache fluctuations
 ~~~
 
-Ví dụ host có 16 GiB RAM:
+Example host with 16 GiB RAM:
 
-| Hạng mục | Ngân sách minh họa |
+| Item | Illustrative Budget |
 |---|---:|
 | Host OS, kernel, Docker Engine, monitoring | 3 GiB |
-| Headroom dự phòng và dao động | 2 GiB |
-| Ngân sách kế hoạch cho workload | 11 GiB |
-| Tổng | 16 GiB |
+| Reserve headroom and fluctuations | 2 GiB |
+| Planned budget for workloads | 11 GiB |
+| Total | 16 GiB |
 
-Đây chỉ là ví dụ lập kế hoạch, không phải tỷ lệ phù hợp cho mọi host. Máy chạy nhiều agent, logging, database hoặc cache cần ngân sách host lớn hơn. Máy chạy workload nhỏ, ổn định có thể cần tỷ lệ khác.
+This is only a planning example, not a universal ratio for every host. Machines running many agents, logging stacks, databases, or caches need a larger host budget. Machines running small, steady workloads may require a different split.
 
-Đối với CPU, cũng cần chừa năng lực cho host và tác vụ nền. Nếu host có 8 CPU logic, không nên mặc định phân bổ hard cap tổng cộng đúng 8 CPU cho container. Hãy tính đến peak concurrency, kernel work, logging, monitoring và các tác vụ quản trị.
+For CPU as well, leave capacity for the host and background tasks. If a host has 8 logical CPUs, do not by default allocate hard caps totaling exactly 8 CPUs to containers. Account for peak concurrency, kernel work, logging, monitoring, and administrative tasks.
 
-Headroom cần được đánh giá khi nhiều container cùng đạt tải cao, không chỉ cộng các mức sử dụng trung bình. Nếu các workload có peak trùng nhau, tổng nhu cầu có thể vượt ngân sách dù mỗi container riêng lẻ thường dùng ít.
+Headroom must be evaluated when multiple containers hit peak load simultaneously, rather than simply summing average usage. If workloads have overlapping peaks, combined demand can exceed budget even when each container normally uses little.
 
-## 6. Ghi nhận baseline trước khi thay đổi
+## 6. Recording Baselines Before Making Changes
 
-Trước khi đặt limit, lưu trạng thái host và workload ở tải bình thường:
+Before setting limits, save host and workload state under normal load:
 
 ~~~bash
 docker info
@@ -131,99 +131,99 @@ nproc
 uptime
 ~~~
 
-Trên Linux host, có thể xem thêm:
+On a Linux host, you can inspect further:
 
 ~~~bash
 vmstat 1 5
 cat /proc/meminfo
 ~~~
 
-Ghi nhận ít nhất:
+Record at least:
 
-- CPU host, load average và số CPU logic.
-- RAM tổng, RAM available, swap và áp lực memory.
-- CPU/RAM của từng container.
+- Host CPU, load average, and logical CPU count.
+- Total RAM, available RAM, swap, and memory pressure.
+- CPU/RAM of each container.
 - Throughput, request rate, p50/p95/p99 latency.
-- Error rate, timeout, restart count và health status.
-- Dung lượng disk, I/O wait và log growth nếu workload ghi nhiều.
+- Error rate, timeouts, restart count, and health status.
+- Disk space, I/O wait, and log growth if the workload writes heavily.
 
-Baseline phải đại diện cho tải bình thường và có khoảng thời gian đủ dài để quan sát dao động. Một ảnh chụp duy nhất từ `docker stats` không đủ để chọn limit cho hệ thống có tải thay đổi theo giờ.
+The baseline must represent normal traffic over a long enough window to observe fluctuations. A single `docker stats` snapshot is insufficient for choosing limits on systems whose load varies over time.
 
-## 7. Tạo workload thử nghiệm có kiểm soát
+## 7. Generating Controlled Test Workloads
 
-Có thể dùng công cụ như `stress-ng` để tạo tải CPU hoặc memory trong một container lab. Nếu image lab đã cài `stress-ng`, ví dụ chạy bốn worker CPU trong 45 giây:
+Tools like `stress-ng` can generate CPU or memory load inside a lab container. If a lab image already includes `stress-ng`, for example running four CPU workers for 45 seconds:
 
 ~~~bash
 docker run --rm --name cpu-test --cpus=1 stress-image stress-ng --cpu 4 --timeout 45s --metrics-brief
 ~~~
 
-Lệnh trên giả định image có sẵn `stress-ng`; image Alpine mặc định thường không có. Có thể tạo image lab riêng cài công cụ trước, hoặc dùng image thử nghiệm đã được tổ chức phê duyệt.
+This command assumes the image includes `stress-ng`; the default Alpine image typically does not. Build a dedicated lab image with the tool installed, or use a test image approved by your organization.
 
-Khi so sánh các mức CPU, giữ nguyên số worker và thời gian test, chỉ thay limit:
+When comparing CPU levels, hold worker count and test duration constant while changing only the limit:
 
 ~~~bash
 docker run --rm --name cpu-test-1 --cpus=1 stress-image stress-ng --cpu 4 --timeout 60s --metrics-brief
 docker run --rm --name cpu-test-2 --cpus=2 stress-image stress-ng --cpu 4 --timeout 60s --metrics-brief
 ~~~
 
-So sánh CPU usage, throttling, thời gian hoàn tất và ảnh hưởng lên host. Không chạy nhiều bài stress song song trừ khi mục tiêu là kiểm tra tổng tải và đã đặt giới hạn an toàn.
+Compare CPU usage, throttling, completion time, and host impact. Do not run multiple stress tests in parallel unless testing aggregate load with safety bounds in place.
 
-Với memory, chọn mức allocation thấp hơn rõ rệt so với memory limit của container và theo dõi:
+For memory, pick an allocation markedly below the container's memory limit and observe:
 
 ~~~bash
 docker run --rm --name memory-test --memory=768m --memory-swap=768m stress-image stress-ng --vm 1 --vm-bytes 400m --timeout 30s --metrics-brief
 ~~~
 
-Đây là bài thử có giới hạn 768 MiB và yêu cầu stress-ng cấp khoảng 400 MiB. Bộ nhớ thực tế còn gồm runtime, thư viện, page table và tiến trình khác trong container. Không tăng `--vm-bytes` sát hard limit nếu chưa có kiểm soát OOM và giám sát host.
+This test has a 768 MiB limit and asks stress-ng to allocate roughly 400 MiB. Actual memory also includes the runtime, libraries, page tables, and other processes in the container. Do not push `--vm-bytes` close to the hard limit without OOM controls and host monitoring.
 
-Thực nghiệm nên có cả bài tải đại diện cho ứng dụng thật. Stress test chỉ tạo áp lực tài nguyên; nó không thay thế benchmark request, database, cache hoặc luồng nghiệp vụ.
+Experiments should also include representative application load tests. Stress tests only apply resource pressure; they do not replace benchmarks for real requests, databases, caches, or business flows.
 
-## 8. Đặt giới hạn bằng docker run
+## 8. Setting Limits with docker run
 
-Ví dụ chạy một API lab với CPU, memory và PID limit:
+Example running an API lab container with CPU, memory, and PID limits:
 
 ~~~bash
 docker run -d --name api-lab --cpus=1.5 --memory=768m --memory-reservation=512m --memory-swap=768m --pids-limit=128 example/api:1.0
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- `--cpus=1.5`: giới hạn tối đa tương đương 1.5 CPU.
-- `--memory=768m`: hard memory limit 768 MiB.
-- `--memory-reservation=512m`: ngưỡng mềm để kernel cân nhắc khi áp lực bộ nhớ.
-- `--memory-swap=768m`: tổng memory + swap bằng memory limit, thường không cho container dùng thêm swap.
-- `--pids-limit=128`: giới hạn số task/process trong cgroup.
+- `--cpus=1.5`: maximum limit equivalent to 1.5 CPUs.
+- `--memory=768m`: 768 MiB hard memory limit.
+- `--memory-reservation=512m`: soft threshold considered by the kernel under memory pressure.
+- `--memory-swap=768m`: combined memory + swap equal to memory limit, typically disallowing extra swap.
+- `--pids-limit=128`: task/process count limit in the cgroup.
 
-Xác nhận cấu hình container:
+Confirm container configuration:
 
 ~~~bash
 docker inspect --format 'NanoCpus={{.HostConfig.NanoCpus}} Memory={{.HostConfig.Memory}} MemorySwap={{.HostConfig.MemorySwap}} PidsLimit={{.HostConfig.PidsLimit}}' api-lab
 ~~~
 
-Giá trị inspect là cấu hình Docker ghi nhận. Để biết kernel đang áp dụng và workload thực sự dùng bao nhiêu, cần quan sát cgroups và số liệu runtime.
+Inspect values show what Docker recorded. To see what the kernel enforces and what the workload actually consumes, inspect cgroups and runtime metrics.
 
-## 9. Điều chỉnh limit của container đang chạy
+## 9. Adjusting Limits on a Running Container
 
-Docker hỗ trợ thay đổi một số giới hạn tài nguyên của container hiện tại bằng `docker update`, không nhất thiết phải tạo container mới:
+Docker supports changing several resource limits on an existing container using `docker update`, without necessarily recreating the container:
 
 ~~~bash
 docker update --cpus=1.0 --memory=640m --memory-reservation=480m --memory-swap=640m --pids-limit=128 api-lab
 ~~~
 
-Sau khi cập nhật, kiểm tra lại:
+After updating, verify again:
 
 ~~~bash
 docker inspect --format 'NanoCpus={{.HostConfig.NanoCpus}} Memory={{.HostConfig.Memory}} MemorySwap={{.HostConfig.MemorySwap}} PidsLimit={{.HostConfig.PidsLimit}}' api-lab
 docker stats --no-stream api-lab
 ~~~
 
-Một số thay đổi có thể bị từ chối nếu mức mới không hợp lệ, không được kernel/runtime hỗ trợ hoặc thấp hơn mức sử dụng hiện tại theo điều kiện của Engine. Nếu giảm memory limit, hãy quan sát memory usage trước và giảm theo từng bước để tránh kích hoạt OOM.
+Some changes may be rejected if the new value is invalid, unsupported by the kernel/runtime, or below current usage per Engine rules. When lowering a memory limit, check current memory usage first and step down gradually to avoid triggering OOM.
 
-`docker update` thay đổi cấu hình runtime của container hiện tại. Để thay đổi được lưu trong cấu hình khai báo của project, cần cập nhật Compose file hoặc nguồn triển khai tương ứng. Nếu chỉ sửa container bằng lệnh update, lần recreate sau có thể tạo container theo cấu hình khai báo cũ.
+`docker update` alters the runtime configuration of the live container. To persist the change in the project's declarative configuration, update the Compose file or deployment source accordingly. If you only update via `docker update`, the next recreate will revert to the old declared configuration.
 
-## 10. Đặt giới hạn trong Docker Compose
+## 10. Setting Limits in Docker Compose
 
-Compose hỗ trợ các thuộc tính service để giới hạn tài nguyên trên một Engine. Ví dụ:
+Compose supports service-level resource properties on a single Engine. Example:
 
 ~~~yaml
 services:
@@ -244,94 +244,94 @@ services:
     pids_limit: 96
 ~~~
 
-Các giá trị cần được kiểm tra theo phiên bản Compose và Docker Engine đang dùng. Có thể xem cấu hình sau khi interpolation:
+Verify fields against your active Compose and Docker Engine versions. View configuration after interpolation:
 
 ~~~bash
 docker compose config
 ~~~
 
-Áp dụng cấu hình:
+Apply the configuration:
 
 ~~~bash
 docker compose up -d
 ~~~
 
-Kiểm tra container và số liệu:
+Inspect containers and metrics:
 
 ~~~bash
 docker compose ps
 docker stats
 ~~~
 
-Trường `deploy.resources` trong Compose Specification có ý nghĩa và mức hỗ trợ phụ thuộc implementation. Với bài thực hành local, dùng thuộc tính service được hỗ trợ bởi Compose phiên bản đang cài và xác minh bằng inspect trên container thực tế. Không suy luận rằng khai báo YAML đã được áp dụng chỉ vì `docker compose config` hiển thị nó.
+The meaning and support of `deploy.resources` in the Compose Specification depend on the implementation. For local labs, use service attributes supported by your installed Compose version and verify via inspect on the live container. Do not assume YAML declarations were enforced simply because `docker compose config` prints them.
 
-## 11. Đo CPU throttling
+## 11. Measuring CPU Throttling
 
-Khi container chạm CPU quota, kernel có thể throttle tiến trình cho đến chu kỳ quota tiếp theo. Container vẫn có thể ở trạng thái running nhưng request latency tăng.
+When a container hits its CPU quota, the kernel can throttle processes until the next quota period. The container can still show as running while request latency climbs.
 
-Dùng:
+Use:
 
 ~~~bash
 docker stats --no-stream api-lab
 ~~~
 
-Để quan sát theo thời gian:
+To watch over time:
 
 ~~~bash
 docker stats api-lab
 ~~~
 
-Trên cgroup v2, các file thường dùng gồm:
+On cgroup v2, commonly used files include:
 
-| File | Ý nghĩa |
+| File | Meaning |
 |---|---|
-| `cpu.max` | Quota và period của CPU |
-| `cpu.stat` | Thống kê usage và throttling |
-| `cpu.weight` | Trọng số tương đối của cgroup |
-| `cpuset.cpus.effective` | CPU thực tế được phép sử dụng |
+| `cpu.max` | CPU quota and period |
+| `cpu.stat` | Usage and throttling statistics |
+| `cpu.weight` | Relative cgroup weight |
+| `cpuset.cpus.effective` | Effective CPUs permitted for execution |
 
-Trong `cpu.stat`, chú ý các trường như `nr_periods`, `nr_throttled` và `throttled_usec`. Nếu số chu kỳ bị throttle tăng nhanh trong khi latency tăng và CPU limit đang thấp, workload có thể bị giới hạn CPU.
+In `cpu.stat`, inspect fields such as `nr_periods`, `nr_throttled`, and `throttled_usec`. If throttled periods rise rapidly while latency grows and the CPU limit is low, the workload may be CPU-constrained.
 
-Trên cgroup v1, các file tương ứng có thể nằm trong controller CPU, ví dụ `cpu.cfs_quota_us`, `cpu.cfs_period_us`, `cpu.stat` và `cpu.shares`.
+On cgroup v1, corresponding files reside in the CPU controller, such as `cpu.cfs_quota_us`, `cpu.cfs_period_us`, `cpu.stat`, and `cpu.shares`.
 
-Không chỉ nhìn CPU percentage. Một container dùng 100% của quota 1 CPU có thể đang bão hòa limit dù host tổng thể còn nhiều CPU rảnh. Đối chiếu số liệu container với CPU host, latency và throughput.
+Do not look only at CPU percentage. A container using 100% of a 1-CPU quota can be saturating its limit even when the host overall still has many idle CPUs. Correlate container metrics with host CPU, latency, and throughput.
 
-## 12. Đo memory pressure và phát hiện OOM
+## 12. Measuring Memory Pressure and Detecting OOM
 
-Theo dõi memory:
+Monitor memory:
 
 ~~~bash
 docker stats --no-stream api-lab
 docker inspect --format '{{.State.OOMKilled}} {{.State.ExitCode}} {{.State.Status}}' api-lab
 ~~~
 
-Nếu container bị dừng với exit code 137, điều đó thường có nghĩa tiến trình nhận SIGKILL; OOM là một nguyên nhân phổ biến nhưng không phải nguyên nhân duy nhất. Kiểm tra trường `OOMKilled`, Docker events và log kernel để xác nhận:
+If the container stops with exit code 137, that usually means the process received SIGKILL; OOM is a common cause, yet not the only one. Check `OOMKilled`, Docker events, and kernel logs to confirm:
 
 ~~~bash
 docker events --since=10m --filter container=api-lab
 dmesg -T | grep -i -E 'oom|killed process'
 ~~~
 
-Quyền đọc `dmesg` có thể bị giới hạn. Trên systemd host, có thể cần xem journal của kernel theo chính sách vận hành.
+Permissions to read `dmesg` may be restricted. On systemd hosts, you may need to inspect kernel journal logs per operational policy.
 
-Với cgroup v2, các file hữu ích:
+With cgroup v2, useful files:
 
-| File | Ý nghĩa |
+| File | Meaning |
 |---|---|
-| `memory.current` | Bộ nhớ hiện tại của cgroup |
+| `memory.current` | Current memory of the cgroup |
 | `memory.max` | Hard limit |
-| `memory.high` | Ngưỡng gây reclaim/throttling memory pressure trước hard limit |
-| `memory.events` | Bộ đếm các sự kiện như `high`, `max`, `oom`, `oom_kill` |
-| `memory.stat` | Chi tiết các thành phần bộ nhớ |
-| `memory.swap.current` | Swap đang dùng nếu controller hỗ trợ |
+| `memory.high` | Threshold triggering memory pressure reclaim/throttling before hard limit |
+| `memory.events` | Counters for events such as `high`, `max`, `oom`, `oom_kill` |
+| `memory.stat` | Breakdown of memory components |
+| `memory.swap.current` | Swap currently used if supported by controller |
 
-Trên cgroup v1, có thể gặp `memory.usage_in_bytes`, `memory.limit_in_bytes`, `memory.failcnt` và `memory.stat`.
+On cgroup v1, you may encounter `memory.usage_in_bytes`, `memory.limit_in_bytes`, `memory.failcnt`, and `memory.stat`.
 
-Tên file và đường dẫn phụ thuộc cgroup version, mount namespace và runtime. Không giả định mọi file cgroup đều nhìn thấy từ trong container. Có thể cần kiểm tra từ host bằng đường dẫn cgroup của tiến trình.
+File names and paths depend on cgroup version, mount namespace, and runtime. Do not assume all cgroup files are visible from inside the container. You may need to inspect from the host using the process's cgroup path.
 
-## 13. Xác định cgroup v1 hay v2
+## 13. Identifying Cgroup v1 vs. v2
 
-Trên Linux host:
+On a Linux host:
 
 ~~~bash
 stat -fc %T /sys/fs/cgroup
@@ -339,150 +339,150 @@ cat /proc/self/cgroup
 mount | grep cgroup
 ~~~
 
-Kết quả filesystem type `cgroup2fs` thường cho biết cgroup v2 được mount tại `/sys/fs/cgroup`. Cgroup v1 có các controller được mount riêng hoặc theo nhóm. Cách bố trí thực tế phụ thuộc distro và cấu hình systemd.
+A filesystem type of `cgroup2fs` generally indicates cgroup v2 is mounted at `/sys/fs/cgroup`. Cgroup v1 has controllers mounted separately or in groups. Exact layout depends on distro and systemd settings.
 
-Trên cgroup v2, controller cần được bật và phân phối qua hierarchy; không phải mọi controller đều luôn được delegate vào mọi container. Docker Engine và kernel quyết định cách cgroup được tạo. Khi không thấy file dự kiến, kiểm tra version và vị trí cgroup trước khi kết luận giới hạn không hoạt động.
+On cgroup v2, controllers must be enabled and delegated through the hierarchy; not every controller is always delegated to every container. Docker Engine and the kernel determine how cgroups are structured. When expected files are absent, check version and cgroup location before concluding limits are inactive.
 
-## 14. Thực nghiệm theo từng vòng tải
+## 14. Experimenting Across Load Iterations
 
-Một ma trận thử nghiệm giúp so sánh có kiểm soát:
+An experiment matrix helps compare systematically:
 
-| Lần thử | CPU limit | Memory limit | Mục tiêu |
+| Run | CPU Limit | Memory Limit | Goal |
 |---|---:|---:|---|
-| A - baseline | Không đặt hard cap trong lab | Không đặt hard cap trong lab | Đo mức sử dụng và throughput nền |
-| B | 2 CPU | 1 GiB | Xác định hành vi với ngân sách tương đối rộng |
-| C | 1 CPU | 768 MiB | Quan sát tác động khi giảm CPU/RAM |
-| D | 0.5 CPU | 512 MiB | Xác định điểm bắt đầu vi phạm latency hoặc lỗi |
+| A - baseline | No hard cap in lab | No hard cap in lab | Measure baseline usage and throughput |
+| B | 2 CPUs | 1 GiB | Observe behavior with a relatively generous budget |
+| C | 1 CPU | 768 MiB | Observe impact when reducing CPU/RAM |
+| D | 0.5 CPU | 512 MiB | Find where latency or error SLO violations begin |
 
-Các con số là ví dụ; phải điều chỉnh theo host thử nghiệm. Không chạy baseline không giới hạn trên host chia sẻ nếu chưa có ngân sách tải và biện pháp bảo vệ.
+These figures are examples only; adjust to your test host. Do not run uncapped baselines on shared hosts without load budgets and safeguards.
 
-Với mỗi lần thử:
+For each run:
 
-1. Giữ nguyên image, dữ liệu, số request, concurrency và thời lượng.
-2. Chỉ thay một nhóm limit mỗi lần để biết yếu tố nào gây thay đổi.
-3. Chờ workload ổn định trước khi đo.
-4. Ghi throughput, p95/p99 latency, error rate, CPU usage và memory peak.
-5. Ghi CPU throttling, memory events, restart/OOM và số liệu host.
-6. Lặp lại để tránh kết luận từ một lần chạy bất thường.
+1. Keep image, dataset, request rate, concurrency, and duration identical.
+2. Change only one limit group at a time so you know which variable caused the shift.
+3. Wait for the workload to stabilize before measuring.
+4. Record throughput, p95/p99 latency, error rate, CPU usage, and peak memory.
+5. Record CPU throttling, memory events, restarts/OOM, and host metrics.
+6. Repeat runs to avoid drawing conclusions from an outlier.
 
-Nếu thay CPU và memory cùng lúc, không thể dễ dàng xác định thay đổi nào gây ra tác động. Thực hiện thí nghiệm một biến trước, sau đó mới thử tổ hợp cấu hình.
+If you change CPU and memory simultaneously, you cannot easily tell which change produced the observed effect. Run single-variable tests first before testing combined configurations.
 
-## 15. Ví dụ bảng kết quả và cách đọc
+## 15. Example Results Table and How to Read It
 
-Giả sử một API được thử ở cùng mức request rate:
+Suppose an API is tested at the same request rate:
 
-| Cấu hình | p95 latency | Error rate | CPU throttled time | Memory peak | Host available |
+| Configuration | p95 Latency | Error Rate | CPU Throttled Time | Memory Peak | Host Available |
 |---|---:|---:|---:|---:|---:|
-| 2 CPU / 1 GiB | 120 ms | 0.1% | Thấp | 620 MiB | 5.2 GiB |
-| 1 CPU / 768 MiB | 210 ms | 0.2% | Tăng | 650 MiB | 5.8 GiB |
-| 0.5 CPU / 512 MiB | 780 ms | 3.5% | Cao | Gần limit | 6.1 GiB |
+| 2 CPUs / 1 GiB | 120 ms | 0.1% | Low | 620 MiB | 5.2 GiB |
+| 1 CPU / 768 MiB | 210 ms | 0.2% | Rising | 650 MiB | 5.8 GiB |
+| 0.5 CPU / 512 MiB | 780 ms | 3.5% | High | Near limit | 6.1 GiB |
 
-Số liệu trên chỉ minh họa cách diễn giải, không phải benchmark Docker. Cấu hình 0.5 CPU/512 MiB có thể để lại nhiều RAM hơn cho host nhưng làm ứng dụng vi phạm SLO. Cấu hình 2 CPU/1 GiB có latency tốt hơn nhưng cần xem tổng số service và peak concurrency trên host.
+The numbers above only illustrate interpretation, not a Docker benchmark. The 0.5 CPU / 512 MiB configuration leaves more RAM for the host yet causes the app to breach its SLO. The 2 CPUs / 1 GiB configuration delivers better latency, though you must evaluate total service counts and peak concurrency on the host.
 
-Không tối ưu một container bằng cách đẩy host vào tình trạng thiếu RAM. Nếu `MemAvailable` của host giảm mạnh, swap tăng hoặc kernel bắt đầu OOM kill tiến trình khác, cấu hình có thể không an toàn dù container riêng lẻ chưa vượt limit.
+Do not optimize one container by pushing the host into RAM scarcity. If host `MemAvailable` drops sharply, swap grows, or the kernel begins OOM killing other processes, the configuration may be unsafe even if the individual container has not hit its limit.
 
-## 16. Tính tổng ngân sách cho nhiều container
+## 16. Calculating Combined Budgets for Multiple Containers
 
-Ví dụ host có 8 GiB RAM và dự kiến chạy ba service:
+Suppose a host has 8 GiB of RAM and plans to run three services:
 
-| Thành phần | Memory limit minh họa |
+| Component | Illustrative Memory Limit |
 |---|---:|
 | API | 1.5 GiB |
 | Worker | 1 GiB |
 | Database | 3 GiB |
-| Tổng hard limit của workload | 5.5 GiB |
-| Phần còn lại danh nghĩa | 2.5 GiB |
+| Total workload hard limits | 5.5 GiB |
+| Nominal remaining | 2.5 GiB |
 
-Phần còn lại 2.5 GiB phải đủ cho host, Docker Engine, monitoring, cache và biến động khác. Đây mới là phép tính sơ bộ; memory limit không có nghĩa toàn bộ lượng đó được cấp trước, và mức sử dụng thực tế thay đổi theo tải.
+The remaining 2.5 GiB must suffice for the host, Docker Engine, monitoring, caches, and other fluctuations. This is only a rough calculation; a memory limit does not pre-allocate the full amount, and real usage varies with load.
 
-Khi lập kế hoạch, phân biệt:
+When planning, distinguish:
 
-- **Limit:** trần tối đa mà container được sử dụng.
-- **Reservation/soft limit:** tín hiệu hoặc ngưỡng mềm; không phải bộ nhớ được bảo đảm.
-- **Usage:** lượng tài nguyên đang sử dụng tại thời điểm đo.
-- **Peak:** mức sử dụng cao nhất trong cửa sổ quan sát.
-- **Headroom:** phần năng lực chưa sử dụng để hấp thụ dao động và phục vụ host.
+- **Limit:** maximum ceiling a container can use.
+- **Reservation/soft limit:** soft threshold or signal; not guaranteed memory.
+- **Usage:** amount of resource currently in use at measurement time.
+- **Peak:** highest usage within an observation window.
+- **Headroom:** unused capacity reserved to absorb fluctuations and support the host.
 
-Tổng limit có thể lớn hơn RAM vật lý nếu chấp nhận overcommit, nhưng điều đó tăng nguy cơ cạnh tranh và OOM khi nhiều container cùng đạt peak. Chỉ overcommit khi đã đo tương quan tải, hiểu hành vi reclaim/OOM và có capacity policy rõ ràng.
+Combined limits can exceed physical RAM if overcommit is accepted, though that increases contention and OOM risk when multiple containers peak together. Only overcommit after measuring load correlation, understanding reclaim/OOM behavior, and establishing a clear capacity policy.
 
-## 17. Đừng bỏ qua PID và I/O
+## 17. Do Not Ignore PIDs and I/O
 
-Giới hạn CPU và memory không ngăn ứng dụng tạo quá nhiều process hoặc làm host cạn PID. Dùng:
+CPU and memory limits do not stop an application from spawning too many processes or exhausting host PIDs. Use:
 
 ~~~bash
 docker run -d --name worker-lab --pids-limit=128 example/worker:1.0
 ~~~
 
-Kiểm tra số process:
+Check process count:
 
 ~~~bash
 docker top worker-lab
 docker inspect --format '{{.HostConfig.PidsLimit}}' worker-lab
 ~~~
 
-Nếu PID limit quá thấp, ứng dụng có thể không tạo được thread/process phụ, gây lỗi khó hiểu. Chọn giới hạn dựa trên peak process/thread cộng headroom.
+If the PID limit is too low, the app may fail to spawn helper threads/processes, causing hard-to-trace errors. Pick a limit from peak processes/threads plus headroom.
 
-Với workload ghi nhiều, cần xem I/O wait, throughput và latency storage. CPU/RAM limit tốt không giúp ứng dụng nếu disk đã bão hòa. Một số driver/kernel cho phép điều tiết I/O theo weight hoặc bandwidth; hỗ trợ phụ thuộc thiết bị và cgroup controller.
+For write-heavy workloads, inspect I/O wait, throughput, and storage latency. Good CPU/RAM limits will not help an app if the disk is saturated. Some drivers/kernels allow I/O throttling by weight or bandwidth; support depends on device and cgroup controller.
 
-## 18. Điều chỉnh limit theo dấu hiệu quan sát
+## 18. Adjusting Limits Based on Observed Signals
 
-| Dấu hiệu | Diễn giải có thể | Hướng điều chỉnh |
+| Indicator | Possible Interpretation | Adjustment Direction |
 |---|---|---|
-| CPU throttling tăng, latency tăng, host còn CPU rảnh | Quota container có thể quá thấp | Tăng CPU quota theo bước nhỏ hoặc tối ưu CPU-bound code |
-| CPU usage thấp nhưng latency cao | Có thể chờ I/O, lock, dependency hoặc network | Điều tra bottleneck trước khi tăng CPU |
-| Memory peak sát hard limit, OOM events tăng | Memory budget quá thấp hoặc có leak/cache tăng | Tìm nguyên nhân, giảm memory footprint hoặc tăng limit nếu host đủ headroom |
-| Host MemAvailable thấp, swap/pressure tăng | Tổng workload gây áp lực host | Giảm concurrency/limit hoặc chuyển workload, bổ sung capacity |
-| Container dùng ít RAM nhưng host vẫn thiếu RAM | Có workload khác, cache hoặc memory accounting khác | Xem toàn host và cgroup hierarchy, không chỉ một container |
-| PID limit bị chạm | Tạo quá nhiều process/thread hoặc leak | Điều tra process lifecycle; điều chỉnh PID limit có kiểm soát |
-| CPU shares thấp nhưng không có contention | Shares không tạo hard cap | Dùng quota nếu cần giới hạn cứng |
-| Nhiều service cùng đạt peak | Tổng peak vượt ngân sách host | Giới hạn concurrency, phân bổ capacity và tăng headroom |
+| CPU throttling rises, latency rises, host has idle CPU | Container quota may be too low | Raise CPU quota in small steps or optimize CPU-bound code |
+| CPU usage low while latency high | May be waiting on I/O, locks, dependencies, or network | Investigate bottlenecks before raising CPU |
+| Memory peak near hard limit, OOM events rising | Memory budget too low or leak/cache growth | Find cause, shrink footprint, or raise limit if host has headroom |
+| Host MemAvailable low, swap/pressure rising | Combined workloads pressuring host | Reduce concurrency/limits or relocate workloads, add capacity |
+| Container uses little RAM yet host still lacks RAM | Other workloads, cache, or other memory accounting | Inspect whole host and cgroup hierarchy, not just one container |
+| PID limit hit | Too many processes/threads spawned or leak | Investigate process lifecycle; adjust PID limit deliberately |
+| Low CPU shares with no contention | Shares do not impose a hard cap | Use quota if a hard ceiling is required |
+| Multiple services peak together | Combined peaks exceed host budget | Bound concurrency, allocate capacity, and increase headroom |
 
-Tăng limit không phải lúc nào cũng là giải pháp. Nếu CPU bị dùng bởi vòng lặp vô hạn, memory tăng do leak hoặc database chậm, tăng tài nguyên chỉ trì hoãn sự cố và làm giảm headroom của host.
+Raising limits is not always the answer. If CPU is consumed by an infinite loop, memory rises from a leak, or a database is slow, adding resources only delays the outage and shrinks host headroom.
 
-## 19. Quy trình thực nghiệm khuyến nghị
+## 19. Recommended Experimental Procedure
 
-1. Chọn host thử nghiệm và xác định CPU/RAM/PID capacity.
-2. Ghi baseline host, container và SLO ứng dụng.
-3. Xác định ngân sách host cần chừa lại.
-4. Chọn một workload và tạo tải có giới hạn thời gian.
-5. Đặt CPU/memory/PID limits ban đầu.
-6. Đo latency, throughput, CPU usage, throttling, memory peak và OOM events.
-7. Thay một giới hạn theo bước nhỏ, chạy lại cùng workload.
-8. Kiểm tra ảnh hưởng tới host và các container khác.
-9. Chọn cấu hình đáp ứng SLO và vẫn giữ headroom.
-10. Ghi cấu hình vào Compose/deployment source, lưu kết quả và kiểm tra lại sau khi recreate.
+1. Choose a test host and determine CPU/RAM/PID capacity.
+2. Record host, container, and application SLO baselines.
+3. Determine the host budget to hold in reserve.
+4. Pick one workload and generate time-bounded load.
+5. Set initial CPU/memory/PID limits.
+6. Measure latency, throughput, CPU usage, throttling, memory peak, and OOM events.
+7. Adjust one limit in small steps and rerun the same workload.
+8. Check impact on the host and other containers.
+9. Select a configuration that satisfies the SLO while preserving headroom.
+10. Write configuration into Compose/deployment source, save results, and verify again after recreate.
 
-Sau khi thử nghiệm, dừng workload lab và xác nhận host trở lại trạng thái bình thường. Không để stress container hoặc cấu hình giới hạn thử nghiệm tồn tại ngoài mục đích lab.
+After experimenting, stop lab workloads and confirm the host returns to normal state. Do not leave stress containers or experimental limit configurations running outside lab testing.
 
-## 20. Những nhầm lẫn cần tránh
+## 20. Pitfalls to Avoid
 
-**CPU shares là giới hạn CPU cứng.** Shares chỉ điều chỉnh tỷ trọng tương đối khi có contention; dùng quota nếu cần hard cap.
+**CPU shares are a hard CPU limit.** Shares only tune relative weight under contention; use quota for a hard cap.
 
-**Memory reservation là RAM được cấp trước.** Reservation là soft limit/tín hiệu cho kernel, không phải bộ nhớ bảo đảm.
+**Memory reservation is pre-allocated RAM.** Reservation is a soft limit/signal to the kernel, not guaranteed memory.
 
-**Container có 1 CPU nghĩa là được gán riêng một core.** `--cpus=1` thường là quota tương đương một CPU; muốn chọn CPU logic cụ thể dùng cpuset.
+**A container with 1 CPU is dedicated one core.** `--cpus=1` is typically a quota equivalent to one CPU; use cpuset to pick specific logical CPUs.
 
-**Container không OOM thì host an toàn.** Host còn chịu áp lực từ kernel, daemon, cache và các workload khác. Một container có thể gây áp lực toàn máy nếu không có giới hạn phù hợp.
+**If containers do not OOM, the host is safe.** The host also faces pressure from the kernel, daemons, caches, and other workloads. One container can create machine-wide pressure if not appropriately bounded.
 
-**Exit code 137 luôn là OOM.** SIGKILL có thể do nhiều nguyên nhân; xác nhận `OOMKilled`, cgroup events và kernel log.
+**Exit code 137 is always OOM.** SIGKILL can have multiple causes; verify `OOMKilled`, cgroup events, and kernel logs.
 
-**Tổng memory limit bằng RAM vật lý là an toàn.** Cần chừa headroom cho host và dao động tải; tổng limit bằng RAM vật lý không chừa chỗ cho hệ điều hành.
+**Total memory limits equal to physical RAM is safe.** Reserve headroom for the host and load fluctuations; summing limits to physical RAM leaves no room for the OS.
 
-**docker stats đủ để đánh giá.** Cần kết hợp cgroup counters, ứng dụng metrics, host metrics và thời gian quan sát.
+**docker stats alone is enough to evaluate.** Combine cgroup counters, application metrics, host metrics, and sustained observation.
 
-**Cấu hình docker update tự trở thành cấu hình khai báo.** Hãy cập nhật Compose/deployment source để thay đổi có thể lặp lại sau recreate.
+**docker update changes automatically become declarative config.** Update Compose/deployment source so changes remain reproducible across recreates.
 
-## 21. Ghi nhớ
+## 21. Key Takeaways
 
-- Cgroups giúp giới hạn và đo tài nguyên của container; khả năng cụ thể phụ thuộc kernel, cgroup version và Engine.
-- `--cpus` là CPU quota; `--cpu-shares` là trọng số tương đối; `--cpuset-cpus` chọn tập CPU logic.
-- `--memory` đặt hard limit; `--memory-reservation` là ngưỡng mềm; `--memory-swap` tính tổng memory và swap theo semantics Docker.
-- Dùng `docker stats`, `docker inspect`, cgroup counters và metrics ứng dụng để đo.
-- CPU throttling có thể làm latency tăng dù container vẫn running.
-- OOM cần được xác nhận bằng trạng thái container, memory events và log kernel; exit code 137 riêng lẻ chưa đủ kết luận.
-- Chừa CPU/RAM cho host, Docker Engine, kernel, monitoring và dao động tải.
-- Đánh giá peak và tương quan tải giữa các container, không chỉ dùng mức trung bình.
-- Thử nghiệm một biến mỗi lần, giữ workload ổn định và lặp lại để kết quả có thể so sánh.
-- Ghi cấu hình vào Compose/deployment source sau khi điều chỉnh runtime để lần triển khai sau giữ đúng giới hạn.
+- Cgroups limit and measure container resources; exact capabilities depend on kernel, cgroup version, and Engine.
+- `--cpus` is a CPU quota; `--cpu-shares` is a relative weight; `--cpuset-cpus` selects logical CPUs.
+- `--memory` sets a hard limit; `--memory-reservation` is a soft threshold; `--memory-swap` measures combined memory and swap per Docker semantics.
+- Use `docker stats`, `docker inspect`, cgroup counters, and application metrics to measure.
+- CPU throttling can raise latency even while the container remains running.
+- OOM must be confirmed via container state, memory events, and kernel logs; exit code 137 alone is insufficient.
+- Reserve CPU/RAM for the host, Docker Engine, kernel, monitoring, and load variance.
+- Evaluate peaks and cross-container load correlation, not just averages.
+- Test one variable at a time, keep workloads steady, and repeat for comparable results.
+- Record configurations in Compose/deployment source after runtime tuning so subsequent deployments keep the right limits.
 
-Điều chỉnh resource limit là bài toán cân bằng giữa SLO của ứng dụng và headroom của host. Khi đo được baseline, hiểu đúng semantics của từng limit và thử dưới tải có kiểm soát, người vận hành có thể chọn cấu hình vừa đủ cho workload mà vẫn giữ máy chủ ổn định.
+Tuning resource limits is a balancing act between application SLOs and host headroom. When you measure baselines, understand the semantics of each limit, and test under controlled load, you can choose configurations that are just right for workloads while keeping servers stable.

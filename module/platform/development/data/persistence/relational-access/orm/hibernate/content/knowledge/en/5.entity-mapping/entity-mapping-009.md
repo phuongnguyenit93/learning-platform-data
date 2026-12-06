@@ -1,33 +1,33 @@
-# Thuộc tính do cơ sở dữ liệu sinh và thời điểm đọc lại trong Hibernate
+# Database-Generated Attributes and Readback Timing in Hibernate
 
-Trong một entity Hibernate, không phải giá trị nào cũng được ứng dụng Java tự tính rồi đưa vào câu lệnh `INSERT` hoặc `UPDATE`. Cơ sở dữ liệu có thể tự sinh **khóa định danh**, điền **giá trị mặc định**, ghi **thời điểm tạo/cập nhật**, tính **cột dẫn xuất** hoặc thay đổi trường thông qua **trigger**. Khi đó, có hai vấn đề cần giải quyết riêng:
+In a Hibernate entity, not every value is computed by the Java application and sent in an `INSERT` or `UPDATE` statement. The database can generate **identifier keys**, populate **default values**, record **creation/update timestamps**, compute **derived columns**, or modify fields via **triggers**. This raises two separate questions:
 
-1. **Ai tạo giá trị và vào thời điểm nào?** Java, Hibernate hay cơ sở dữ liệu tạo nó khi chuẩn bị statement, chạy `INSERT`/`UPDATE` hoặc thực thi trigger?
-2. **Giá trị mới xuất hiện trong entity Java lúc nào?** Hibernate có biết cần đọc lại sau khi ghi không, hay ứng dụng phải tự `flush()` và `refresh()`?
+1. **Who creates the value and when?** Does Java, Hibernate, or the database generate it while preparing the statement, executing `INSERT`/`UPDATE`, or firing a trigger?
+2. **When does the new value appear in the Java entity?** Does Hibernate know it must read the value back after writing, or must the application explicitly call `flush()` and `refresh()`?
 
-Điểm cốt lõi: **giá trị đúng trong bảng chưa chắc đã được phản ánh ngay trong object đang nằm trong bộ nhớ**. Hibernate chỉ có thể đồng bộ giá trị do database sinh khi mapping hoặc thao tác của ứng dụng cho nó biết **trường nào cần đọc lại, sau sự kiện nào**.
+The core point: **a correct value in the database table is not guaranteed to be reflected immediately in the in-memory object.** Hibernate can only synchronize database-generated values when the mapping or application operations tell it **which fields to read back and after which events**.
 
-Bài này đặt trong ngữ cảnh ánh xạ thực thể (`@Entity`) với Jakarta Persistence và Hibernate, dùng ví dụ Hibernate 6 trở lên. Khi áp dụng vào dự án sử dụng Hibernate đời khác, cần đối chiếu API annotation theo chính phiên bản đang chạy.
+This lesson is framed around entity mapping (`@Entity`) with Jakarta Persistence and Hibernate, using Hibernate 6+ examples. When applying this to projects on other Hibernate releases, check annotation APIs against the exact version running.
 
-## 1. Nhận diện các loại giá trị được sinh
+## 1. Identifying Types of Generated Values
 
-Các thuật ngữ dễ bị dùng lẫn nhau dù khác nguồn sinh và thời điểm có giá trị.
+Related terms are easily conflated despite differing in generation source and when the value becomes available.
 
-| Loại thuộc tính | Nơi tạo giá trị | Ví dụ | Khi nào có giá trị ở database? | Có tự xuất hiện trong entity Java không? |
+| Attribute type | Where value is created | Example | When is value in database? | Appears automatically in Java entity? |
 |---|---|---|---|---|
-| Khóa `IDENTITY` | Database khi `INSERT` | `id BIGINT GENERATED ... AS IDENTITY` | Khi câu `INSERT` được thực thi | Hibernate thường lấy khóa sinh ra để gán cho `@Id` |
-| Khóa `SEQUENCE` | Database cấp giá trị từ sequence; Hibernate yêu cầu giá trị | `nextval(...)` | Giá trị sequence được cấp trước/độc lập `INSERT` | Hibernate biết ID trước khi bản ghi nhất thiết được chèn |
-| `DEFAULT` | Database khi insert không truyền giá trị/cột | `created_at DEFAULT CURRENT_TIMESTAMP` | Trong quá trình `INSERT` | Chỉ khi mapping hoặc thao tác tải lại xử lý nó |
-| Giá trị do trigger | Database khi trigger chạy | `updated_at` được cập nhật trong trigger | Khi trigger tương ứng được thực thi | Cần Hibernate biết trường được sinh sau insert/update hoặc refresh |
-| Computed/generated column | Database tự tính theo biểu thức | `subtotal = quantity * unit_price` | Sau thao tác làm thay đổi dữ liệu nguồn, theo semantics của DB | Cần mapping read-only và cơ chế đồng bộ giá trị |
-| Giá trị Hibernate sinh tại JVM | Ứng dụng/Hibernate trước SQL | `@CreationTimestamp` mặc định dùng thời gian JVM trong các phiên bản phù hợp | Có trước hoặc khi phát SQL, rồi mới ghi DB | Thường do Hibernate đặt vào entity, không phải DB default |
-| Giá trị Hibernate yêu cầu DB sinh | Hibernate tổ chức việc tạo biểu thức DB | `@CreationTimestamp(source = SourceType.DB)` | Khi DB thực thi statement chứa biểu thức DB | Hibernate xử lý việc lấy lại theo cơ chế sinh giá trị được cấu hình |
+| `IDENTITY` key | Database during `INSERT` | `id BIGINT GENERATED ... AS IDENTITY` | When the `INSERT` statement executes | Hibernate typically retrieves the generated key to assign `@Id` |
+| `SEQUENCE` key | Database allocates value from sequence; Hibernate requests it | `nextval(...)` | Sequence value is allocated before/independently of `INSERT` | Hibernate knows the ID before the row is necessarily inserted |
+| `DEFAULT` | Database when insert omits value/column | `created_at DEFAULT CURRENT_TIMESTAMP` | During `INSERT` | Only if mapping or reload operations handle it |
+| Trigger-populated value | Database when trigger runs | `updated_at` updated inside a trigger | When the corresponding trigger executes | Requires telling Hibernate the field is generated on insert/update, or calling refresh |
+| Computed/generated column | Database computes via expression | `subtotal = quantity * unit_price` | After operations changing source data, per DB semantics | Requires read-only mapping and a value synchronization mechanism |
+| Value generated by Hibernate in JVM | Application/Hibernate before SQL | `@CreationTimestamp` defaults to JVM time in applicable versions | Available before or when emitting SQL, then written to DB | Usually populated into entity by Hibernate, not a DB default |
+| Value Hibernate asks DB to generate | Hibernate arranges DB expression generation | `@CreationTimestamp(source = SourceType.DB)` | When DB executes statement containing DB expression | Hibernate handles readback via configured generation mechanism |
 
-**Đừng đồng nhất “giá trị do database sinh” với “mọi giá trị mà Hibernate tự đặt”.** Chẳng hạn, thời gian từ đồng hồ JVM khác nguồn với `CURRENT_TIMESTAMP` trên server database. Đây có thể là khác biệt quan trọng về múi giờ, đồng hồ lệch và thao tác ghi qua những ứng dụng khác nhau.
+**Do not equate "database-generated value" with "any value populated automatically by Hibernate."** For instance, time from the JVM clock comes from a different source than `CURRENT_TIMESTAMP` on the database server. That can be a significant distinction for time zones, clock skew, and writes from external applications.
 
-### 1.1. Ví dụ một bảng có nhiều cơ chế sinh
+### 1.1. Example Table with Multiple Generation Mechanisms
 
-Ví dụ PostgreSQL dưới đây minh họa một đơn vị hàng trong đơn mua:
+The PostgreSQL example below illustrates a line item in a purchase order:
 
 ```sql
 CREATE TABLE order_lines (
@@ -37,11 +37,11 @@ CREATE TABLE order_lines (
     unit_price NUMERIC(19, 2) NOT NULL
         CHECK (unit_price >= 0),
 
-    -- Cột dẫn xuất: ứng dụng không được ghi trực tiếp.
+    -- Derived column: application must not write directly.
     subtotal NUMERIC(19, 2)
         GENERATED ALWAYS AS (quantity * unit_price) STORED,
 
-    -- Giá trị mặc định áp dụng khi INSERT bỏ qua cột.
+    -- Default value applied when INSERT omits the column.
     created_at TIMESTAMP WITH TIME ZONE
         NOT NULL DEFAULT CURRENT_TIMESTAMP,
 
@@ -50,7 +50,7 @@ CREATE TABLE order_lines (
 );
 ```
 
-Cột `updated_at` hiện mới có default lúc insert; nếu muốn nó tự đổi ở mỗi lần update bất kể ứng dụng nào ghi, có thể dùng trigger PostgreSQL:
+Column `updated_at` currently only has a default on insert; to update it automatically on every update regardless of which application writes, a PostgreSQL trigger can be used:
 
 ```sql
 CREATE FUNCTION touch_order_line_updated_at()
@@ -69,104 +69,104 @@ FOR EACH ROW
 EXECUTE FUNCTION touch_order_line_updated_at();
 ```
 
-Bốn thuộc tính có nguồn sinh khác nhau: `id` từ identity, `subtotal` từ generated column, `created_at` từ default và `updated_at` từ default cộng trigger. Hibernate phải ánh xạ phù hợp để tránh ghi đè lên cột do database quản lý và biết khi nào đọc giá trị sinh ra.
+Four attributes have different generation sources: `id` from identity, `subtotal` from a generated column, `created_at` from a default, and `updated_at` from a default plus trigger. Hibernate must map them appropriately to avoid overwriting database-managed columns and to know when to read generated values back.
 
-Đây là ví dụ theo cú pháp PostgreSQL; cách tạo identity, stored generated column và trigger khác nhau giữa các hệ quản trị.
+This example uses PostgreSQL syntax; how identity columns, stored generated columns, and triggers are defined varies across DBMSs.
 
-## 2. Phân biệt các thời điểm: persist, flush, insert, refresh, commit
+## 2. Distinguishing Moments: persist, flush, insert, refresh, commit
 
-Thời điểm một entity được tạo trong Java không phải lúc cơ sở dữ liệu đã có bản ghi. Một luồng điển hình:
+The moment an entity is created in Java is not when the database already holds the row. A typical flow:
 
 ```mermaid
 sequenceDiagram
-    participant App as Ứng dụng
+    participant App as Application
     participant PC as Persistence context
     participant H as Hibernate
     participant DB as Database
 
     App->>PC: persist(entity)
-    Note over PC: Entity được quản lý<br/>chưa chắc INSERT đã chạy
-    App->>H: flush() hoặc flush tự động
+    Note over PC: Entity is managed<br/>INSERT may not have run yet
+    App->>H: flush() or auto-flush
     H->>DB: INSERT / UPDATE
-    Note over DB: DEFAULT, generated column,<br/>trigger tạo giá trị
-    DB-->>H: Generated keys / RETURNING<br/>hoặc kết quả statement
-    opt Mapping yêu cầu lấy giá trị sinh
-      H->>DB: SELECT lại nếu cần
-      DB-->>H: Giá trị mới
-      H->>PC: Đồng bộ trường generated
+    Note over DB: DEFAULT, generated column,<br/>trigger generates values
+    DB-->>H: Generated keys / RETURNING<br/>or statement results
+    opt Mapping requests generated value readback
+      H->>DB: SELECT again if needed
+      DB-->>H: New values
+      H->>PC: Synchronizes generated fields
     end
-    H-->>App: flush hoàn tất
-    App->>App: Đọc thuộc tính trên entity
-    Note over App: Commit vẫn có thể chưa xảy ra
+    H-->>App: flush complete
+    App->>App: Read attributes on entity
+    Note over App: Commit may still not have occurred
 ```
 
-Vài khái niệm cần phân biệt rõ:
+Several concepts must be clearly distinguished:
 
-- **`persist(entity)`**: đưa một entity mới vào persistence context. SQL insert có thể chưa xảy ra, tùy chiến lược ID và thời điểm flush.
-- **`flush()`**: yêu cầu Hibernate đồng bộ những thay đổi đang chờ với database thông qua SQL. Flush không cam kết transaction.
-- **`INSERT` / `UPDATE`**: database thực thi câu lệnh, áp dụng default, computed column và trigger theo semantics của engine.
-- **Đọc lại giá trị sinh**: Hibernate có thể dùng kết quả trả về của câu lệnh như `RETURNING`/generated keys hoặc phát thêm `SELECT`, tùy Dialect, mapping, version và khả năng của DB.
-- **`refresh(entity)`**: yêu cầu tải lại trạng thái persistent của entity từ database vào object managed, phù hợp khi cần lấy giá trị mới mà Hibernate chưa đồng bộ.
-- **`commit`**: transaction được xác nhận nếu thành công. Giá trị đã được đọc sau flush vẫn có thể thuộc một transaction sẽ rollback.
+- **`persist(entity)`**: places a new entity into the persistence context. SQL insert may not have executed yet, depending on ID strategy and flush timing.
+- **`flush()`**: tells Hibernate to synchronize pending changes to the database via SQL. Flush does not commit the transaction.
+- **`INSERT` / `UPDATE`**: the database executes the statement, applying defaults, computed columns, and triggers per engine semantics.
+- **Reading back generated values**: Hibernate may use statement return mechanisms like `RETURNING`/generated keys or issue a follow-up `SELECT`, depending on Dialect, mapping, version, and DB capabilities.
+- **`refresh(entity)`**: requests reloading the entity's persistent state from the database into the managed object, useful when fresh values have not been synchronized by Hibernate.
+- **`commit`**: the transaction is confirmed if successful. Values read after flush can still belong to a transaction that later rolls back.
 
-**Thời điểm chắc chắn hơn để kiểm tra thuộc tính do DB sinh trong cùng transaction là sau khi SQL sinh giá trị đã thực thi và Hibernate đã đồng bộ hoặc ứng dụng đã refresh.** Không thể dựa đơn thuần vào việc vừa gọi constructor hay setter.
+**The safer moment to inspect a DB-generated attribute within the same transaction is after the SQL generating the value has executed and Hibernate has synchronized it or the application has refreshed it.** You cannot rely merely on having just called a constructor or setter.
 
-### 2.1. `persist` không đồng nghĩa insert đã chạy
+### 2.1. `persist` Does Not Mean Insert Has Already Run
 
-Ví dụ:
+Example:
 
 ```java
 OrderLine line = new OrderLine(3, new BigDecimal("12.50"));
 entityManager.persist(line);
 
-// Chưa thể suy luận mọi trường do DB sinh đã có giá trị tại đây.
+// Cannot assume all DB-generated fields already have values here.
 ```
 
-Nếu ID dùng `SEQUENCE`, Hibernate có thể lấy ID trước rồi trì hoãn `INSERT`. Nếu dùng `IDENTITY`, Hibernate thường cần insert sớm để biết khóa, nhưng thời điểm cụ thể còn phụ thuộc cách sử dụng transaction và phiên bản ORM. Vì vậy **không mặc định** `persist` luôn thực hiện SQL ngay, cũng không mặc định mọi `persist` đều trì hoãn SQL tới commit.
+If the ID uses `SEQUENCE`, Hibernate may fetch the ID upfront and defer `INSERT`. If it uses `IDENTITY`, Hibernate usually needs to insert early to learn the key, though exact timing still depends on transaction usage and ORM version. Therefore **never assume** `persist` always executes SQL immediately, nor assume every `persist` defers SQL until commit.
 
-### 2.2. `flush` khác `commit`
+### 2.2. `flush` Differs from `commit`
 
 ```java
 entityManager.persist(line);
 entityManager.flush();
 
-// SQL cần thiết đã được đẩy tới database.
-// Tuy nhiên transaction vẫn có thể rollback.
+// Required SQL has been sent to the database.
+// However, the transaction can still roll back.
 ```
 
-Sau `flush`, giá trị do trigger/generated column tạo thường đã tồn tại trong database theo trạng thái transaction hiện tại. Nhưng object Java có cập nhật hay không còn phụ thuộc mapping generated property hoặc việc gọi `refresh()`.
+After `flush`, values created by triggers/generated columns generally exist in the database under the current transaction's state. Whether the Java object reflects them depends on generated-property mapping or calling `refresh()`.
 
-Khi transaction rollback, thay đổi chưa được commit. Không nên dùng một giá trị vừa đọc sau flush để thực hiện tác động bên ngoài không thể hoàn tác mà không có thiết kế nhất quán phù hợp.
+If the transaction rolls back, changes are not committed. Do not use a value read right after flush to trigger irreversible external side effects without an appropriate consistency design.
 
-### 2.3. `find` trong cùng persistence context không đảm bảo truy vấn lại
+### 2.3. `find` in the Same Persistence Context Does Not Guarantee Re-Querying
 
 ```java
 OrderLine first = entityManager.find(OrderLine.class, lineId);
 OrderLine again = entityManager.find(OrderLine.class, lineId);
 ```
 
-Trong cùng persistence context, Hibernate thường trả lại **cùng một managed entity** theo ID. Lời gọi `find` thứ hai không nhất thiết gửi `SELECT` mới. Do đó, nếu database vừa được thay đổi bằng native SQL hoặc một phiên khác, gọi `find` lặp lại chưa chắc làm giá trị mới xuất hiện trên object.
+Within the same persistence context, Hibernate typically returns the **same managed entity** for a given ID. The second `find` call does not necessarily send a new `SELECT`. Consequently, if the database was just updated via native SQL or another session, calling `find` repeatedly does not make new values appear on the object.
 
-Khi cần đồng bộ lại trạng thái của managed entity, `refresh` là thao tác có ý nghĩa khác với `find`.
+When you need to re-synchronize a managed entity's state, `refresh` has different semantics from `find`.
 
-## 3. Ánh xạ đúng thuộc tính do database sinh bằng Hibernate
+## 3. Mapping DB-Generated Attributes Correctly with Hibernate
 
-### 3.1. `@Generated`: khai báo trường cần đọc lại sau insert/update
+### 3.1. `@Generated`: Declaring Fields to Read Back After Insert/Update
 
-Hibernate cung cấp `org.hibernate.annotations.Generated` để mô tả thuộc tính có giá trị được sinh khi câu SQL ghi tương ứng chạy. Với Hibernate 6, có thể khai báo các sự kiện bằng `org.hibernate.generator.EventType`:
+Hibernate provides `org.hibernate.annotations.Generated` to mark attributes whose values are generated when the corresponding write SQL runs. In Hibernate 6, events can be declared using `org.hibernate.generator.EventType`:
 
 ```java
 import org.hibernate.annotations.Generated;
 import org.hibernate.generator.EventType;
 
-// Chỉ sinh sau INSERT.
+// Generated only after INSERT.
 @Generated(event = EventType.INSERT)
 
-// Sinh sau INSERT và UPDATE.
+// Generated after INSERT and UPDATE.
 @Generated(event = { EventType.INSERT, EventType.UPDATE })
 ```
 
-Với trường do database quản lý hoàn toàn, nên kết hợp mapping read-only ở phía ghi:
+For fields fully managed by the database, combine with read-only write mapping:
 
 ```java
 @Generated(event = { EventType.INSERT, EventType.UPDATE })
@@ -174,19 +174,19 @@ Với trường do database quản lý hoàn toàn, nên kết hợp mapping rea
 private Instant updatedAt;
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `insertable = false`: Hibernate không đưa giá trị thuộc tính này vào danh sách cột ghi khi insert theo mapping đó.
-- `updatable = false`: Hibernate không đưa giá trị này vào câu update của entity.
-- `@Generated(...)`: cho Hibernate biết cần lấy lại giá trị do DB sinh khi sự kiện đã khai báo xảy ra.
+- `insertable = false`: Hibernate excludes this attribute's value from the insert column list via this mapping.
+- `updatable = false`: Hibernate excludes this value from entity update statements.
+- `@Generated(...)`: tells Hibernate to retrieve the DB-generated value when the declared events occur.
 
-**Chỉ đặt `insertable = false, updatable = false` chưa có nghĩa Hibernate sẽ tự đọc lại sau mỗi lần ghi.** Chúng chỉ kiểm soát chiều ghi; muốn ORM chủ động cập nhật giá trị trong bộ nhớ phải dùng cơ chế sinh giá trị phù hợp hoặc `refresh()`.
+**Setting `insertable = false, updatable = false` alone does not mean Hibernate automatically reads the value back after every write.** They only control the write direction; for the ORM to actively update the in-memory value, an appropriate generation mechanism or `refresh()` is required.
 
-Mặt khác, Hibernate không tự biết một trigger cập nhật cột nào nếu mapping không khai báo. Trigger được tạo ở database bên ngoài entity là một phần của contract giữa schema và ORM.
+On the other hand, Hibernate does not automatically know which columns a trigger updates unless the mapping declares it. Triggers created in the database outside the entity are part of the contract between schema and ORM.
 
-### 3.2. Ví dụ entity `OrderLine` với bốn giá trị do DB quản lý
+### 3.2. Example `OrderLine` Entity with Four DB-Managed Values
 
-Dựa trên bảng `order_lines` ở trên:
+Based on the `order_lines` table above:
 
 ```java
 import jakarta.persistence.Column;
@@ -235,7 +235,7 @@ public class OrderLine {
     private Instant updatedAt;
 
     protected OrderLine() {
-        // Constructor cho JPA/Hibernate.
+        // Constructor for JPA/Hibernate.
     }
 
     public OrderLine(int quantity, BigDecimal unitPrice) {
@@ -268,22 +268,22 @@ public class OrderLine {
 }
 ```
 
-Trong entity này:
+In this entity:
 
-| Trường | Cơ chế database | Mapping Hibernate | Khi nào cần đồng bộ? |
+| Field | Database mechanism | Hibernate mapping | When is synchronization needed? |
 |---|---|---|---|
-| `id` | Identity | `@GeneratedValue(IDENTITY)` | Khi lấy khóa sau insert |
-| `subtotal` | Stored generated column | `@Generated(INSERT, UPDATE)` + read-only | Sau insert và sau cập nhật `quantity/unit_price` |
-| `createdAt` | `DEFAULT CURRENT_TIMESTAMP` | `@Generated(INSERT)` + read-only | Sau insert |
-| `updatedAt` | Default + trigger update | `@Generated(INSERT, UPDATE)` + read-only | Sau insert và sau update |
+| `id` | Identity | `@GeneratedValue(IDENTITY)` | Obtaining key after insert |
+| `subtotal` | Stored generated column | `@Generated(INSERT, UPDATE)` + read-only | After insert and after updating `quantity/unit_price` |
+| `createdAt` | `DEFAULT CURRENT_TIMESTAMP` | `@Generated(INSERT)` + read-only | After insert |
+| `updatedAt` | Default + update trigger | `@Generated(INSERT, UPDATE)` + read-only | After insert and after update |
 
-**Ứng dụng không gán trực tiếp `subtotal`, `createdAt` và `updatedAt`.** Database có quyền tạo chúng; Hibernate đảm nhiệm việc phản ánh lại theo mapping khi SQL xảy ra.
+**The application does not assign `subtotal`, `createdAt`, or `updatedAt` directly.** The database is responsible for producing them; Hibernate handles reflecting them back per the mapping when SQL executes.
 
-Lưu ý việc sử dụng `Instant` với cột timestamp có timezone phải được xác nhận trên đúng DBMS/driver và chính sách timezone của hệ thống. PostgreSQL `TIMESTAMP WITH TIME ZONE` đại diện cho một thời điểm, không lưu nguyên offset do người dùng nhập; biểu diễn khi đọc có thể phụ thuộc conversion.
+Note that using `Instant` with timezone-aware timestamp columns should be verified on the exact DBMS/driver and system timezone policy. PostgreSQL `TIMESTAMP WITH TIME ZONE` represents a point in time rather than storing the original input offset; readback representation may depend on conversion.
 
-### 3.3. Đọc giá trị sau khi insert
+### 3.3. Reading Values After Insert
 
-Giả sử đã mở transaction và có `EntityManager`:
+Assuming an open transaction and an `EntityManager`:
 
 ```java
 OrderLine line = new OrderLine(
@@ -292,17 +292,17 @@ OrderLine line = new OrderLine(
 entityManager.persist(line);
 entityManager.flush();
 
-System.out.println(line.getId());        // Khóa do identity.
+System.out.println(line.getId());        // Identity-generated key.
 System.out.println(line.getSubtotal());  // 37.50
-System.out.println(line.getCreatedAt()); // Giá trị do DB sinh.
-System.out.println(line.getUpdatedAt()); // Giá trị do DB sinh.
+System.out.println(line.getCreatedAt()); // DB-generated value.
+System.out.println(line.getUpdatedAt()); // DB-generated value.
 ```
 
-`flush()` bảo đảm các thao tác SQL đang chờ được thực hiện, còn `@Generated` thông báo cho Hibernate đồng bộ trường sau insert. Tùy Dialect, Hibernate có thể lấy nhiều giá trị qua dữ liệu trả về của statement hoặc bằng một truy vấn đọc lại; không nên giả định số round-trip cố định.
+`flush()` ensures pending SQL operations execute, while `@Generated` tells Hibernate to synchronize fields after insert. Depending on Dialect, Hibernate can retrieve multiple values via statement return values or a follow-up read query; do not assume a fixed number of round trips.
 
-Trong code nghiệp vụ thông thường, transaction manager có thể flush khi cần hoặc trước commit. **Chỉ gọi `flush()` chủ động khi thật sự cần dùng ngay giá trị do database sinh trong cùng transaction**, hoặc cần quan sát lỗi constraint sớm; flush quá thường xuyên có thể phá hiệu quả batching.
+In ordinary business code, the transaction manager can flush when needed or before commit. **Only call `flush()` explicitly when you genuinely need DB-generated values immediately within the same transaction**, or need to observe constraint errors early; flushing too frequently can hurt batching efficiency.
 
-### 3.4. Đọc lại sau update
+### 3.4. Reading Back After Update
 
 ```java
 OrderLine line = entityManager.find(
@@ -316,41 +316,41 @@ BigDecimal newSubtotal = line.getSubtotal();
 Instant newUpdatedAt = line.getUpdatedAt();
 ```
 
-Khi Hibernate flush, `quantity` được cập nhật; database tính lại `subtotal` và trigger gán `updated_at`. Vì hai thuộc tính được đánh dấu `@Generated` cho `UPDATE`, Hibernate có cơ sở đồng bộ lại chúng. Nếu chỉ khai báo `@Generated(event = INSERT)`, ORM không được hướng dẫn đọc lại sau update; ứng dụng có thể nhìn thấy giá trị cũ.
+When Hibernate flushes, `quantity` is updated; the database recalculates `subtotal` and the trigger updates `updated_at`. Because both attributes are marked `@Generated` for `UPDATE`, Hibernate knows to synchronize them back. If only `@Generated(event = INSERT)` were declared, the ORM would not know to read them back after an update, and the application could see stale values.
 
-Một lưu ý: nếu gọi setter với **cùng giá trị hiện có**, Hibernate có thể không phát SQL `UPDATE` do dirty checking; trigger update cũng không chạy. Mọi quy tắc dựa trên “đã gọi một phương thức Java thì timestamp update luôn đổi” đều không đúng nếu thực tế không có SQL thay đổi bản ghi.
+One detail: if a setter is called with **the same value it already holds**, Hibernate may skip emitting SQL `UPDATE` due to dirty checking; the update trigger will not run either. Any assumption that "calling a Java method always updates the timestamp" fails when no SQL actually modifies the row.
 
-### 3.5. Nếu không khai `@Generated` thì sao?
+### 3.5. What If `@Generated` Is Not Declared?
 
-Bạn vẫn có thể giữ các trường dưới dạng read-only rồi chủ động đồng bộ khi cần:
+You can still keep fields read-only and synchronize manually when needed:
 
 ```java
 entityManager.persist(line);
-entityManager.flush();   // Bảo đảm INSERT đã chạy.
-entityManager.refresh(line); // Đọc lại trạng thái từ database.
+entityManager.flush();   // Ensure INSERT has executed.
+entityManager.refresh(line); // Reload state from database.
 ```
 
-Cách này có thể hữu ích khi số trường được DB sinh ít, trường hợp đọc lại hiếm hoặc thao tác bằng native SQL. Tuy nhiên `refresh()` thường yêu cầu entity còn **managed** và có thể phát thêm truy vấn; với object detached phải tải/merge theo thiết kế phù hợp trước khi refresh.
+This approach helps when DB-generated fields are few, readback is rarely needed, or native SQL was used. However, `refresh()` generally requires the entity to still be **managed** and can issue an extra query; detached objects must be loaded/merged appropriately before refreshing.
 
-Nếu một entity đang có thay đổi chưa flush, `refresh()` có thể **ghi đè trạng thái chưa được lưu trong bộ nhớ** bằng dữ liệu database. Vì vậy quy trình cần đọc ngay giá trị DB sinh thường là **flush trước, refresh sau**. Hãy cân nhắc việc flush có thể ghi cả những thay đổi đang chờ khác trong persistence context.
+If an entity has unflushed changes, `refresh()` can **overwrite unsaved in-memory state** with database values. Hence the sequence when DB-generated values are needed right away is **flush first, refresh second**. Keep in mind that flushing can also write other pending changes in the persistence context.
 
-## 4. `@ColumnDefault`, `@DynamicInsert` và default của database
+## 4. `@ColumnDefault`, `@DynamicInsert`, and Database Defaults
 
-Một lỗi rất thường gặp là nghĩ rằng chỉ cần ghi:
+A very common mistake is thinking it is enough to write:
 
 ```java
 @ColumnDefault("CURRENT_TIMESTAMP")
 private Instant createdAt;
 ```
 
-thì khi insert, database sẽ tự đặt timestamp và Hibernate luôn đọc được nó. Thực tế có **hai bước độc lập**:
+and expecting the database to set the timestamp on insert and Hibernate to always read it back. In reality, **two independent steps** are required:
 
-1. Database phải nhận câu insert **không cung cấp giá trị cho cột** (hoặc được yêu cầu dùng `DEFAULT` theo cú pháp phù hợp) để default có tác dụng.
-2. Hibernate phải **đọc lại giá trị sinh** nếu ứng dụng cần nó ngay trong entity managed.
+1. The database must receive an insert statement **that omits supplying a value for the column** (or explicitly passes `DEFAULT` per valid syntax) so the default takes effect.
+2. Hibernate must **read back the generated value** if the application needs it immediately on the managed entity.
 
-`@ColumnDefault` của Hibernate là metadata để hỗ trợ khai báo default ở DDL khi schema được tạo, **không tự đảm bảo** Hibernate bỏ cột khỏi mọi `INSERT` hoặc cập nhật field trong bộ nhớ sau insert. Nếu Hibernate insert rõ `NULL` vào một cột có `DEFAULT`, database thường không áp dụng default cho giá trị `NULL` đó; tùy constraint, insert có thể thất bại.
+Hibernate's `@ColumnDefault` is metadata supporting default declarations in DDL when schema generation runs; it **does not guarantee** that Hibernate omits the column from every `INSERT` or refreshes the in-memory field after insert. If Hibernate explicitly inserts `NULL` into a column with a `DEFAULT`, databases typically do not apply the default for that explicit `NULL`; depending on constraints, the insert may fail.
 
-### 4.1. Phương án dành cho cột hoàn toàn do database quản lý
+### 4.1. Approach for Columns Managed Entirely by the Database
 
 ```java
 @Generated(event = EventType.INSERT)
@@ -359,11 +359,11 @@ thì khi insert, database sẽ tự đặt timestamp và Hibernate luôn đọc 
 private Instant createdAt;
 ```
 
-Hibernate không gửi giá trị do Java cung cấp cho cột này và có thông tin để nhận lại giá trị default sau insert. Database vẫn phải có default thật trong schema, được tạo qua migration hoặc DDL tương ứng.
+Hibernate sends no Java-supplied value for this column and knows to retrieve the default value after insert. The database must still have the actual default in its schema, created via migrations or corresponding DDL.
 
-### 4.2. `@DynamicInsert` cho những field nullable có default
+### 4.2. `@DynamicInsert` for Nullable Fields with Defaults
 
-Hibernate hỗ trợ `@DynamicInsert` để phát sinh statement chỉ chứa những cột cần insert theo trạng thái object, qua đó các cột có giá trị `null` có thể được bỏ khỏi `INSERT` và kích hoạt database default:
+Hibernate supports `@DynamicInsert` to generate insert statements containing only the columns required by the object's state, allowing `null` fields to be omitted from `INSERT` and trigger database defaults:
 
 ```java
 import org.hibernate.annotations.DynamicInsert;
@@ -371,22 +371,22 @@ import org.hibernate.annotations.DynamicInsert;
 @Entity
 @DynamicInsert
 class NotificationSettings {
-    // ... id, các thuộc tính khác ...
+    // ... id, other attributes ...
 }
 ```
 
-Nhưng:
+However:
 
-- `@DynamicInsert` không thay `@Generated` hoặc `refresh()` khi cần đọc giá trị do DB sinh.
-- Một trường được Java gán rõ giá trị vẫn có thể được insert, thay vì để default chạy.
-- Việc tạo SQL động có chi phí và ảnh hưởng đến khả năng tái sử dụng/batching statement trong một số bối cảnh.
-- Không dùng mặc định database để che giấu một thuộc tính bắt buộc nhưng ứng dụng quên cung cấp.
+- `@DynamicInsert` does not replace `@Generated` or `refresh()` when DB-generated values must be read back.
+- A field explicitly set in Java will still be inserted instead of letting the default run.
+- Dynamic SQL generation carries overhead and can impact statement reuse/batching in some contexts.
+- Do not use database defaults to mask a mandatory attribute the application forgot to supply.
 
-Nếu cột luôn do DB quản lý, dùng `insertable = false, updatable = false` và mapping generated thường rõ ý nghĩa hơn.
+If the column is always DB-managed, `insertable = false, updatable = false` with a generated mapping expresses intent much more clearly.
 
-### 4.3. `@ColumnDefault` và migration
+### 4.3. `@ColumnDefault` and Migrations
 
-Khi dùng Flyway hoặc Liquibase, **schema trong database mới là nguồn quyết định default thật**. `@ColumnDefault` trong entity không tự sửa một schema production đã tồn tại nếu ứng dụng không bật schema generation. Cần migration tương ứng, ví dụ:
+When using Flyway or Liquibase, **the schema in the database is the source of truth for actual defaults**. `@ColumnDefault` in an entity does not alter an existing production schema when schema generation is disabled. A matching migration is needed, such as:
 
 ```sql
 ALTER TABLE order_lines
@@ -394,13 +394,13 @@ ALTER COLUMN created_at
 SET DEFAULT CURRENT_TIMESTAMP;
 ```
 
-Tương tự, khi thay đổi biểu thức generated column hoặc trigger, phải triển khai migration tương thích với phiên bản ứng dụng và dữ liệu đang lưu.
+Similarly, when changing generated column expressions or triggers, deploy migrations compatible with the application version and existing data.
 
-## 5. Khóa định danh do database sinh là trường hợp đặc biệt
+## 5. Database-Generated Identifier Keys Are a Special Case
 
-Thuộc tính `@Id` thường có cơ chế đồng bộ riêng khi dùng `@GeneratedValue`. Không nên coi nó giống các trường default thông thường.
+The `@Id` attribute typically has its own synchronization mechanism when using `@GeneratedValue`. Do not treat it like ordinary default fields.
 
-### 5.1. `IDENTITY`: thường phải insert để có khóa
+### 5.1. `IDENTITY`: Usually Requires Insert to Obtain the Key
 
 ```java
 @Id
@@ -408,11 +408,11 @@ Thuộc tính `@Id` thường có cơ chế đồng bộ riêng khi dùng `@Gene
 private Long id;
 ```
 
-Với chiến lược identity, database sinh giá trị khi insert. Hibernate cần lấy khóa để quản lý entity và các quan hệ tham chiếu tới nó, thường bằng JDBC generated keys hoặc cơ chế DB hỗ trợ.
+With the identity strategy, the database generates the value on insert. Hibernate must retrieve the key to manage the entity and associations referencing it, typically via JDBC generated keys or DB-supported mechanisms.
 
-Vì ID phụ thuộc insert, Hibernate có thể phải phát SQL sớm và chiến lược identity có thể hạn chế một số tối ưu batching của insert. Đừng áp dụng quy tắc “ID luôn sẵn có ngay sau persist trong mọi bối cảnh” cho mọi provider, mode và tình huống. Nếu cần một thời điểm xác định để sử dụng ID trong transaction, hãy hiểu hành vi chiến lược và flush khi phù hợp.
+Because the ID depends on insert, Hibernate may have to execute SQL early, and the identity strategy can limit certain insert batching optimizations. Do not assume "the ID is always available immediately after persist in all contexts" across every provider, mode, and scenario. When you need a deterministic point to use the ID inside a transaction, understand your strategy's behavior and flush when appropriate.
 
-### 5.2. `SEQUENCE`: ID có thể được lấy trước insert
+### 5.2. `SEQUENCE`: IDs Can Be Allocated Before Insert
 
 ```java
 @Id
@@ -426,21 +426,21 @@ Vì ID phụ thuộc insert, Hibernate có thể phải phát SQL sớm và chi�
 private Long id;
 ```
 
-Hibernate có thể lấy trước hoặc phân bổ một vùng ID dựa trên sequence/optimizer để gán vào entity **trước khi bản ghi thật sự được insert**. `allocationSize` phải được cấu hình đồng bộ với chiến lược sequence/optimizer và schema trong database theo yêu cầu của phiên bản Hibernate.
+Hibernate can pre-fetch or allocate an ID range using a sequence/optimizer to assign to the entity **before the row is actually inserted**. `allocationSize` must be configured consistently with the sequence/optimizer strategy and database schema per the Hibernate version's requirements.
 
-Một ID đã được cấp không chứng minh bản ghi đã commit. Sequence thường không tự rollback giá trị đã cấp, vì vậy khoảng trống ID là hiện tượng bình thường và không nên dùng ID sequence làm số thứ tự nghiệp vụ bắt buộc liên tục.
+An allocated ID does not prove a row was committed. Sequences do not roll back allocated values, so gaps in IDs are normal and sequence IDs should not be used as strict gapless business numbering.
 
-### 5.3. Không dùng ID generated để suy luận mọi trường khác đã được đọc
+### 5.3. Do Not Use a Generated ID to Infer Other Fields Were Read Back
 
-`id != null` chỉ nói rằng ORM đã có một định danh theo chiến lược đang dùng. Nó không chứng minh `createdAt` do default tạo hay `subtotal` do computed column đã được đồng bộ. Hãy xét từng thuộc tính theo nguồn sinh và sự kiện của nó.
+`id != null` only tells you the ORM holds an identifier per the active strategy. It does not prove `createdAt` from a default or `subtotal` from a computed column has been synchronized. Evaluate each attribute by its own generation source and event.
 
-## 6. Timestamp: Java time, DB time và trigger
+## 6. Timestamps: Java Time, DB Time, and Triggers
 
-Ứng dụng thường cần `createdAt` và `updatedAt`. Có ba thiết kế phổ biến, và nên chọn một nguồn sinh có chủ đích.
+Applications often need `createdAt` and `updatedAt`. There are three common designs, and you should intentionally choose one source of truth.
 
-### 6.1. Ứng dụng tự cung cấp thời gian
+### 6.1. Application Supplies the Time
 
-Ứng dụng có thể gán `Instant.now()` trong domain/service hoặc JPA callback:
+The application can assign `Instant.now()` in domain/service code or JPA callbacks:
 
 ```java
 @PrePersist
@@ -456,11 +456,11 @@ void onUpdate() {
 }
 ```
 
-Lúc này giá trị lấy từ đồng hồ JVM. Ưu điểm là object Java có timestamp trước SQL; nhược điểm là các writer khác ngoài ứng dụng không tự thực hiện cùng quy tắc, và nhiều JVM có thể chênh lệch đồng hồ. Callback chỉ chạy khi persistence lifecycle tương ứng diễn ra qua ORM; không bảo đảm chạy cho bulk update JPQL hoặc SQL trực tiếp.
+Here values come from the JVM clock. Advantage: the Java object has timestamps before SQL; disadvantage: writers outside the application do not automatically follow the rule, and multiple JVMs can experience clock drift. Callbacks only run when persistence lifecycle transitions go through the ORM; they are not guaranteed for JPQL bulk updates or direct SQL.
 
-### 6.2. Hibernate tạo timestamp
+### 6.2. Hibernate Generates the Timestamp
 
-Hibernate cung cấp annotation chuyên biệt:
+Hibernate provides specialized annotations:
 
 ```java
 import org.hibernate.annotations.CreationTimestamp;
@@ -474,7 +474,7 @@ private Instant createdAt;
 private Instant updatedAt;
 ```
 
-Ở các phiên bản Hibernate hiện đại, nguồn sinh mặc định của các annotation timestamp thường là **VM**. Nếu muốn dùng thời gian DB thay vì JVM, Hibernate cho phép chỉ định:
+In modern Hibernate versions, the default generation source for timestamp annotations is usually **VM**. To use database time instead of the JVM clock, Hibernate allows specifying:
 
 ```java
 @CreationTimestamp(source = SourceType.DB)
@@ -484,40 +484,40 @@ private Instant createdAt;
 private Instant updatedAt;
 ```
 
-Đây là **cơ chế Hibernate tổ chức việc tạo timestamp**; không tự động tương đương với một database trigger chạy trên mọi đường ghi. Nếu ứng dụng khác hoặc batch job cập nhật bảng qua SQL trực tiếp, annotation Hibernate không chạy cho thao tác đó.
+This is a **mechanism for Hibernate to orchestrate timestamp generation**; it is not automatically equivalent to a database trigger firing across all write paths. If another application or batch job updates the table via direct SQL, Hibernate annotations will not run for that operation.
 
-Cần xem tài liệu version đang dùng và SQL thực tế để hiểu cách Hibernate dùng biểu thức DB và lấy giá trị về entity.
+Check documentation for your exact version and inspect emitted SQL to see how Hibernate constructs DB expressions and reads values back into the entity.
 
-### 6.3. Database default + trigger
+### 6.3. Database Default + Trigger
 
-Nếu muốn mọi writer cập nhật qua database đều tuân thủ quy tắc, có thể dùng default khi insert và trigger khi update như ví dụ `order_lines`. Entity khai báo `@Generated` để Hibernate đồng bộ lại.
+If all writers updating through the database must follow the rule, use a default on insert and a trigger on update as in the `order_lines` example. The entity declares `@Generated` so Hibernate synchronizes back.
 
-Mô hình này hữu ích khi có nhiều ứng dụng cùng ghi, nhưng cần quản trị trigger/migration cẩn thận. Khi dùng timestamp trong audit, phải xác định: thời điểm thực thi statement, thời điểm bắt đầu transaction hay thời điểm commit mới là ý nghĩa cần thiết? Một số hàm thời gian database trả giá trị cố định trong suốt transaction; **không nên tự giả định** `CURRENT_TIMESTAMP` luôn thay đổi ở mỗi câu update trong cùng một transaction. Trên PostgreSQL, `CURRENT_TIMESTAMP` phản ánh thời điểm bắt đầu transaction.
+This pattern helps when multiple applications write, though triggers and migrations require careful governance. When using timestamps for auditing, clarify which moment is required: statement execution time, transaction start time, or commit time? Some database time functions return a fixed timestamp for the entire transaction; **do not assume** `CURRENT_TIMESTAMP` always advances across separate update statements inside one transaction. On PostgreSQL, `CURRENT_TIMESTAMP` reflects the start of the current transaction.
 
-Nếu yêu cầu chính xác thời điểm commit, một cột `updated_at DEFAULT CURRENT_TIMESTAMP` hoặc trigger thông thường có thể **không** đủ; cần thiết kế audit/CDC hoặc cơ chế chuyên biệt phù hợp.
+If exact commit time is required, a `updated_at DEFAULT CURRENT_TIMESTAMP` column or ordinary trigger may **not** suffice; consider dedicated audit/CDC designs.
 
-### 6.4. Tránh hai nguồn cùng cạnh tranh ghi một timestamp
+### 6.4. Avoid Two Sources Competing to Write One Timestamp
 
-Một mapping vừa dùng `@UpdateTimestamp`, vừa đặt `updatable = false` và dựa vào trigger DB có thể tạo semantics khó hiểu hoặc không hoạt động theo mong đợi. Hãy chọn rõ:
+A mapping combining `@UpdateTimestamp`, `updatable = false`, and relying on a DB trigger can create confusing semantics or behave unexpectedly. Choose explicitly:
 
-- **Hibernate quản lý timestamp**: sử dụng `@CreationTimestamp`/`@UpdateTimestamp` và cấu hình nguồn VM/DB thích hợp.
-- **Database quản lý timestamp**: default/trigger cùng mapping read-only và `@Generated` tương ứng.
-- **Application/domain quản lý timestamp**: tự tính và ghi, kèm quy tắc dùng đồng hồ nhất quán.
+- **Hibernate manages timestamps**: use `@CreationTimestamp`/`@UpdateTimestamp` with appropriate VM/DB source configuration.
+- **Database manages timestamps**: defaults/triggers paired with read-only mapping and corresponding `@Generated`.
+- **Application/domain manages timestamps**: compute and write explicitly with consistent clock policies.
 
-Sau đó kiểm chứng bằng integration tests đúng DBMS.
+Then verify with integration tests on the target DBMS.
 
-## 7. Cột tính toán, trigger và thuộc tính chỉ đọc
+## 7. Computed Columns, Triggers, and Read-Only Attributes
 
-### 7.1. Generated column được database tính
+### 7.1. Generated Columns Computed by the Database
 
-Với:
+With:
 
 ```sql
 subtotal NUMERIC(19, 2)
     GENERATED ALWAYS AS (quantity * unit_price) STORED
 ```
 
-Database duy trì `subtotal`; ứng dụng không nên tự insert/update cột này. Trong entity, cách biểu đạt là mapping read-only ở chiều ghi và đánh dấu giá trị sinh sau insert/update:
+The database maintains `subtotal`; the application must not insert/update this column directly. In the entity, express this as write-side read-only mapping marked as generated on insert/update:
 
 ```java
 @Generated(event = {
@@ -532,65 +532,65 @@ Database duy trì `subtotal`; ứng dụng không nên tự insert/update cột 
 private BigDecimal subtotal;
 ```
 
-Ở những phiên bản Hibernate hỗ trợ các annotation chuyên dụng cho generated column, cú pháp mapping có thể khác. Nhưng bản chất vẫn là: **database sở hữu biểu thức và giá trị**, còn Hibernate phải biết trường này cần đọc sau khi SQL thay đổi dữ liệu nguồn.
+In Hibernate versions supporting dedicated generated-column annotations, mapping syntax may differ. Yet the essence remains: **the database owns the expression and value**, while Hibernate must know to read the field back after SQL alters source columns.
 
-Phải kiểm soát migration vì việc thay đổi biểu thức computed column có thể cần sửa schema và ảnh hưởng index/query. Không lấy công thức computed column làm thay thế vô điều kiện cho quy tắc nghiệp vụ: phép tính tiền còn phụ thuộc đơn vị tiền, làm tròn và thuế theo miền nghiệp vụ.
+Migrations must be controlled carefully because changing computed-column expressions can require schema changes and impact indexes/queries. Do not treat computed-column formulas as an unconditional substitute for business rules: monetary calculations also depend on currency, rounding, and domain tax rules.
 
-### 7.2. Trigger do database quản lý
+### 7.2. Database-Managed Triggers
 
-Trigger có thể ghi `updated_at`, chuẩn hóa mã hoặc sinh mã đối soát. Khi trigger thay đổi các trường mà Hibernate đang giữ trong entity, cần đánh dấu sự kiện thích hợp:
+Triggers can write `updated_at`, normalize codes, or generate reconciliation numbers. When a trigger modifies fields Hibernate holds in the entity, mark the corresponding events:
 
-- Trigger chạy lúc insert: `@Generated(event = INSERT)`.
-- Trigger chạy lúc update: `@Generated(event = UPDATE)`.
-- Trigger có thể chạy cả hai: `@Generated(event = {INSERT, UPDATE})`.
+- Trigger runs on insert: `@Generated(event = INSERT)`.
+- Trigger runs on update: `@Generated(event = UPDATE)`.
+- Trigger can run on both: `@Generated(event = {INSERT, UPDATE})`.
 
-Tên enum trong ví dụ là `EventType.INSERT` và `EventType.UPDATE`. Nếu trigger chỉ chạy trong điều kiện riêng, ORM có thể đọc lại sau những lần ghi mà trigger không đổi giá trị; đây là chi phí cần cân nhắc khi thiết kế.
+The enum constants in the example are `EventType.INSERT` and `EventType.UPDATE`. If a trigger only fires conditionally, the ORM may still read back after writes where the trigger did not change the value; weigh that overhead when designing.
 
-Không mặc định mọi trigger đã hoàn tất ở cùng thời điểm với dữ liệu gửi về cho ORM: một số cơ chế database có trigger hoãn/deferred action hoặc sự kiện bất đồng bộ. Nếu kết quả được cập nhật sau commit hoặc bởi job khác, `@Generated` đọc ngay sau SQL sẽ không nhìn thấy giá trị cuối cùng; cần cơ chế đọc lại/nhận sự kiện thích hợp tại thời điểm sau đó.
+Do not assume every trigger finishes at the same instant data returns to the ORM: some database mechanisms have deferred triggers or asynchronous actions. If results are finalized after commit or by another job, `@Generated` readback right after SQL will not see the final value; use a suitable post-commit read/event mechanism.
 
-### 7.3. Giá trị do database sinh có thể bị writer khác thay đổi
+### 7.3. DB-Generated Values Modified by Other Writers
 
-Một tiến trình ETL, stored procedure, thao tác native SQL hoặc dịch vụ khác có thể cập nhật bảng. Hibernate **không nhận thông báo tự động** rằng state trong persistence context đã cũ. Annotation `@Generated` chủ yếu gắn với những sự kiện insert/update mà Hibernate biết và thực hiện theo mapping của entity đó.
+An ETL process, stored procedure, native SQL statement, or another service can update the table. Hibernate **receives no automatic notification** that state in a persistence context is stale. `@Generated` primarily hooks into insert/update events that Hibernate itself knows about and executes through that entity's mapping.
 
-Khi thay đổi xảy ra ở ngoài vòng đời entity managed, cần chủ động làm mới state, clear context hoặc tải lại trong transaction mới phù hợp.
+When mutations happen outside a managed entity's lifecycle, actively refresh state, clear context, or reload in an appropriate new transaction.
 
-## 8. `refresh()`, `clear()`, `detach()`: dùng khi nào?
+## 8. `refresh()`, `clear()`, `detach()`: When to Use Each?
 
-### 8.1. `refresh()` để lấy lại state database của entity managed
+### 8.1. `refresh()` to Reload DB State of a Managed Entity
 
 ```java
 OrderLine line = entityManager.find(
         OrderLine.class, lineId);
 
-// Một thủ tục DB hoặc native update đã thay đổi bản ghi.
+// A DB procedure or native update modified the record.
 entityManager.refresh(line);
 
-// line tiếp tục là managed, trạng thái được tải từ DB.
+// line remains managed, with state reloaded from DB.
 ```
 
-`refresh` là chỉ thị rõ ràng “đọc lại thực thể này”. Nó khác việc đơn thuần truy cập getter hoặc gọi lại `find` trong cùng context. Khi dùng ngoài transaction hoặc với entity detached, hành vi phụ thuộc contract và yêu cầu của provider; thực hành an toàn là dùng với managed entity trong transaction thích hợp.
+`refresh` is an explicit directive to "reload this entity." It differs from merely calling a getter or calling `find` again in the same context. When used outside a transaction or on a detached entity, behavior depends on provider contract and requirements; safe practice is using it on managed entities inside an active transaction.
 
-**Cảnh báo về dữ liệu chưa flush:**
+**Warning about unflushed changes:**
 
 ```java
 line.changeQuantity(5);
 
-// Nếu refresh ngay tại đây, thay đổi local có thể bị mất.
+// Calling refresh right here can discard local changes.
 entityManager.refresh(line);
 ```
 
-Nếu cần ghi thay đổi rồi đọc giá trị mà DB sinh, hãy cân nhắc:
+If you need to save changes and then read DB-generated values, do:
 
 ```java
 line.changeQuantity(5);
 
-entityManager.flush();    // Gửi UPDATE.
-entityManager.refresh(line); // Tải lại giá trị DB sau UPDATE.
+entityManager.flush();    // Send UPDATE.
+entityManager.refresh(line); // Reload DB values after UPDATE.
 ```
 
-Khi `@Generated` đã xử lý đúng các trường đó, có thể **không cần** thêm `refresh`; dùng nó có thể tăng số truy vấn và thay thế cả những field khác từ database.
+When `@Generated` already handles those fields properly, extra `refresh` calls may **not be needed**; calling it adds queries and overwrites all other fields from the database.
 
-### 8.2. `clear()` và tải lại
+### 8.2. `clear()` and Reloading
 
 ```java
 entityManager.flush();
@@ -600,25 +600,25 @@ OrderLine reloaded = entityManager.find(
         OrderLine.class, lineId);
 ```
 
-`clear()` làm tất cả entity managed trong context trở thành detached, nên lần `find` sau có thể tải lại dữ liệu. Nhưng đây là thao tác ảnh hưởng **toàn bộ persistence context**, không riêng một object. Gọi `clear()` khi có thay đổi chưa flush có thể khiến những thay đổi đó không được lưu.
+`clear()` detaches all managed entities in the context, allowing a subsequent `find` to reload fresh data. However, this affects **the entire persistence context**, not just one object. Calling `clear()` with unflushed changes can drop pending modifications before they are saved.
 
-Khi chỉ một entity cần làm mới, `refresh()` thường biểu đạt ý định chính xác hơn.
+When only one entity needs refreshing, `refresh()` usually expresses intent more accurately.
 
-### 8.3. `detach()` cho một object
+### 8.3. `detach()` for a Single Object
 
-`entityManager.detach(line)` tách entity khỏi context; từ đó dirty checking không còn tự áp dụng cho object này. Ứng dụng có thể `find` một managed instance khác rồi đọc state mới. Nhưng việc sửa object detached không tự đồng bộ, và việc `merge` có thể ghi đè trường nếu dùng thiếu kiểm soát.
+`entityManager.detach(line)` detaches that entity from the context; dirty checking no longer applies automatically to that object. The application can `find` another managed instance to read fresh state. However, modifying a detached object does not automatically synchronize, and calling `merge` can overwrite fields if used carelessly.
 
-### 8.4. Sau commit có luôn đọc được dữ liệu mới không?
+### 8.4. Can You Always Read Fresh Data After Commit?
 
-Không mặc định. Tùy cách quản lý `EntityManager` và transaction, entity có thể không còn managed sau commit hoặc vẫn nằm trong một persistence context mở rộng. Getter trên object Java chỉ đọc dữ liệu trong bộ nhớ. Nếu một tác vụ phía DB hoàn tất **sau** commit, cần query/refresh tại một thời điểm phù hợp với semantics giao dịch và isolation.
+Not by default. Depending on how `EntityManager` and transactions are managed, an entity may cease to be managed after commit or remain in an extended persistence context. Getters on a Java object only read in-memory data. If a DB-side task completes **after** commit, query/refresh at an appropriate point respecting transaction and isolation semantics.
 
-Việc tạo transaction đọc mới có thể giúp nhìn thấy dữ liệu đã commit từ giao dịch khác; tuy nhiên còn phụ thuộc isolation, cache và các cơ chế đồng bộ liên quan.
+Opening a new read transaction can observe data committed by another transaction, subject to isolation level, caches, and synchronization mechanisms.
 
-## 9. Bulk update, native SQL và tình huống giá trị cũ
+## 9. Bulk Updates, Native SQL, and Stale Values
 
-### 9.1. Bulk JPQL/HQL không đồng bộ mọi managed entity
+### 9.1. Bulk JPQL/HQL Does Not Synchronize All Managed Entities
 
-Ví dụ:
+Example:
 
 ```java
 OrderLine line = entityManager.find(
@@ -632,24 +632,24 @@ entityManager.createQuery(
     .setParameter("id", lineId)
     .executeUpdate();
 
-// line có thể vẫn chứa quantity và subtotal cũ.
+// line may still hold the old quantity and subtotal.
 ```
 
-Bulk update thường làm việc trực tiếp với database, bỏ qua dirty checking và đồng bộ trạng thái riêng lẻ của những managed entity đang nằm trong persistence context. Trigger/generated column ở database có thể chạy, nhưng object `line` vẫn cũ.
+Bulk updates generally execute directly against the database, bypassing dirty checking and individual state synchronization for managed entities already in the persistence context. Database triggers/generated columns may execute, yet the `line` object remains stale.
 
-Tùy trường hợp, sau khi xử lý những thay đổi đang chờ, có thể dùng:
+Depending on the case, after handling pending changes, you can use:
 
 ```java
 entityManager.refresh(line);
 ```
 
-Hoặc `clear()` rồi load lại khi xử lý số lượng lớn. Phải xem xét ảnh hưởng của bulk update tới optimistic locking/version, transaction và cache, không coi nó tương đương một vòng lặp gọi setter trên từng entity.
+Or `clear()` and reload when processing many rows. Account for the impact of bulk updates on optimistic locking/versions, transactions, and caches rather than treating them as equivalent to looping over entities and calling setters.
 
-### 9.2. Native query hoặc JDBC ngoài Hibernate
+### 9.2. Native Queries or JDBC Outside Hibernate
 
-Một câu update chạy qua `JdbcTemplate`, native SQL hoặc một hệ thống khác có thể tạo lại `updated_at` hay computed column. Hibernate không nhất thiết phát hiện những thay đổi đó trong entity managed đang cache.
+An update executed via `JdbcTemplate`, native SQL, or another system can regenerate `updated_at` or computed columns. Hibernate does not automatically detect those changes on cached managed entities.
 
-Ví dụ:
+Example:
 
 ```java
 entityManager.createNativeQuery(
@@ -658,58 +658,58 @@ entityManager.createNativeQuery(
     .setParameter(2, lineId)
     .executeUpdate();
 
-// Nếu cần dùng ngay trạng thái mới của line:
+// If you immediately need the new state of line:
 entityManager.refresh(line);
 ```
 
-Chỉ làm như vậy khi `line` vẫn managed và thời điểm refresh phù hợp; cần xử lý những thay đổi đang chờ trước đó để tránh ghi đè hoặc mất dữ liệu.
+Only do this while `line` is still managed and refresh timing is appropriate; handle pending changes beforehand to avoid overwriting or losing data.
 
-### 9.3. External updates và database isolation
+### 9.3. External Updates and Database Isolation
 
-Một tiến trình khác có thể cập nhật database trong transaction độc lập. Nếu transaction hiện tại dùng isolation cho snapshot ổn định, `refresh` trong **cùng transaction** chưa chắc nhìn thấy thay đổi đã commit ở nơi khác theo kỳ vọng. Vì vậy, lựa chọn thời điểm đọc lại phải dựa trên transaction isolation, locking và tính nhất quán mà use case cần.
+Another process may update the database in an independent transaction. If the current transaction uses an isolation level providing a stable snapshot, `refresh` inside the **same transaction** may not see changes committed elsewhere as expected. Therefore, choose readback timing based on transaction isolation, locking, and consistency needs of the use case.
 
-Ví dụ, dữ liệu phát sinh bởi job sau commit không thể bảo đảm xuất hiện ngay sau `flush` ở transaction tạo bản ghi. Khi người dùng cần trạng thái “đang xử lý” rồi “đã hoàn tất”, mô hình trạng thái và cơ chế polling/event thường rõ nghĩa hơn một lần refresh ngay lập tức.
+For example, data generated by a post-commit job is not guaranteed to appear immediately after `flush` in the creating transaction. When users need "processing" followed by "completed" state, an explicit status model with polling or events makes far more sense than an immediate refresh.
 
-## 10. Đọc lại thế nào để vừa đúng vừa tránh dư truy vấn?
+## 10. How to Read Back Accurately Without Extra Queries
 
-Giả sử một entity có 3 field do DB sinh và cần chúng ngay sau insert:
+Suppose an entity has 3 DB-generated fields needed right after insert:
 
-- Nếu mapping được cấu hình với `@Generated` phù hợp, Hibernate có cơ sở lấy lại cả các field cần thiết sau SQL, bằng `RETURNING`/generated keys hoặc câu `SELECT` bổ sung tùy Dialect.
-- Nếu ứng dụng gọi `refresh()` sau mỗi lần persist/update dù Hibernate đã đồng bộ, nó có thể tạo **truy vấn dư**.
-- Nếu ứng dụng gọi `flush()` quá thường xuyên trong một vòng lặp, Hibernate có thể giảm cơ hội batching và tăng database round trips.
-- Nếu chỉ cần ID, chiến lược sinh ID có thể đã cung cấp nó; không nhất thiết refresh toàn entity.
-- Nếu chỉ cần các trường read-only sau commit để trả API response, có thể thiết kế thời điểm fetch riêng theo transaction, yêu cầu nhất quán và tải dữ liệu.
+- If mapped properly with `@Generated`, Hibernate can fetch all required fields after SQL via `RETURNING`/generated keys or a supplementary `SELECT` depending on Dialect.
+- If the application calls `refresh()` after every persist/update even though Hibernate already synchronized them, it can generate **redundant queries**.
+- If the application calls `flush()` too often inside a loop, Hibernate loses batching opportunities and increases database round trips.
+- If only the ID is needed, the ID generation strategy may already provide it; refreshing the entire entity is unnecessary.
+- If read-only fields are only needed after commit to build an API response, design a separate fetch boundary aligned with transaction, consistency, and payload needs.
 
-Ví dụ tránh flush lặp trong vòng xử lý nhiều bản ghi:
+Example avoiding repeated flushes in a batch processing loop:
 
 ```java
 for (OrderLine line : lines) {
     entityManager.persist(line);
 }
 
-// Khi thực sự cần truy cập các giá trị DB-generated:
+// Only flush when DB-generated values are actually needed:
 entityManager.flush();
 
 for (OrderLine line : lines) {
-    // Với mapping @Generated phù hợp,
-    // có thể đọc subtotal/createdAt tại đây.
+    // With proper @Generated mapping,
+    // subtotal/createdAt can be read here.
     renderResponse(line);
 }
 ```
 
-Đây là nguyên tắc khái quát; hiệu năng thực tế còn phụ thuộc chiến lược ID. Nếu dùng `IDENTITY`, insert có thể phải diễn ra sớm nên khả năng batch khác với sequence. Hãy quan sát SQL và số statement thực thi thay vì suy luận chỉ từ code Java.
+This is a general principle; actual performance also depends on the ID strategy. With `IDENTITY`, inserts may have to run early, making batching behave differently than with sequences. Inspect SQL and executed statement counts rather than reasoning purely from Java code.
 
-### 10.1. Tại sao không phải lúc nào cũng cần đọc lại?
+### 10.1. Why Isn't Readback Always Necessary?
 
-Một số giá trị chỉ phục vụ báo cáo hoặc audit và không dùng ngay trong request tạo bản ghi. Khi đó, tải lại ở một lần đọc sau có thể phù hợp hơn việc chủ động refresh nhiều lần trong transaction ghi.
+Some values exist purely for reporting or auditing and are not needed immediately in the write request. Loading them in a later read query can be cleaner than refreshing repeatedly during write transactions.
 
-Ngược lại, nếu API phải trả mã đơn do DB cấp, subtotal computed hoặc timestamp chính xác ngay sau khi tạo, ứng dụng cần một điểm đồng bộ rõ ràng trước khi tạo response.
+Conversely, if an API must return a DB-assigned order number, computed subtotal, or exact timestamp right after creation, the application needs a clear synchronization point before constructing the response.
 
-## 11. Kiểm thử trường do database sinh
+## 11. Testing Database-Generated Fields
 
-Các cơ chế default, computed column, trigger, identity và khả năng fetch generated values phụ thuộc DBMS/Dialect. Vì vậy nên kiểm thử tích hợp trên **cùng hệ quản trị và phiên bản database** với môi trường triển khai, thay vì chỉ kiểm thử bằng H2 nếu production là PostgreSQL, Oracle hay SQL Server.
+Defaults, computed columns, triggers, identity columns, and generated-value retrieval vary by DBMS and Dialect. Therefore, run integration tests against the **same database engine and version** as production rather than relying solely on H2 if production runs PostgreSQL, Oracle, or SQL Server.
 
-Ví dụ test dùng JPA trong một transaction đang hoạt động:
+Example test using JPA inside an active transaction:
 
 ```java
 OrderLine line = new OrderLine(
@@ -735,102 +735,102 @@ assertEquals(
         .compareTo(line.getSubtotal()));
 ```
 
-Đoạn trên minh họa những assertion mong muốn, không phải một class test tự chạy độc lập. Nó giả định bảng, trigger và mapping đã được chuẩn bị, và `EntityManager` được cung cấp trong transaction. Với timestamp, kiểm tra một thuộc tính là non-null thường bền vững hơn so sánh bằng tuyệt đối với `Instant.now()` của JVM.
+The snippet above illustrates expected assertions, not a standalone self-running test class. It assumes the table, trigger, and mappings are already prepared and `EntityManager` is provided within a transaction. For timestamps, asserting non-null is generally much more resilient than comparing exact equality with JVM `Instant.now()`.
 
-Những tình huống bổ sung nên xem xét tùy yêu cầu:
+Additional scenarios to test depending on requirements:
 
-| Tình huống | Kết quả cần quan sát |
+| Scenario | Outcome to observe |
 |---|---|
-| Insert không truyền `created_at` | Database gán default và entity đọc được khi cần |
-| Update làm đổi `quantity` | Database tính lại `subtotal`, Hibernate đồng bộ trường |
-| Update giữ nguyên `quantity` | Dirty checking có thể không phát SQL, trigger có thể không chạy |
-| Update qua native SQL | Managed entity có thể cũ cho tới khi refresh/reload |
-| Bulk JPQL update | State trong persistence context không tự đồng bộ đầy đủ |
-| Rollback transaction sau flush | Dữ liệu database chưa được commit |
-| Trigger chỉ hoạt động theo điều kiện | Đọc lại sau update có thể trả cùng giá trị cũ nếu trigger không cập nhật |
-| Nhiều phiên cập nhật đồng thời | Áp dụng optimistic locking/isolation phù hợp, không chỉ refresh |
-| Chuyển DBMS/driver/Dialect | Generated keys, returning, kiểu dữ liệu và timing vẫn hoạt động |
+| Insert without passing `created_at` | Database assigns default and entity reads it when needed |
+| Update changing `quantity` | Database recalculates `subtotal`, Hibernate synchronizes field |
+| Update keeping `quantity` unchanged | Dirty checking may emit no SQL, trigger may not fire |
+| Update via native SQL | Managed entity may be stale until refresh/reload |
+| Bulk JPQL update | In-memory entity state does not update automatically |
+| Transaction rollback after `flush()` | DB does not commit generated record |
+| Trigger runs only conditionally | Readback after update may return the same old value if the trigger did not update |
+| Concurrent update sessions | Apply appropriate optimistic locking/isolation, not just refresh |
+| Switching DBMS/driver/Dialect | Generated keys, returning, data types, and timing still work |
 
-Quan trọng: **STEP 4 chỉ cung cấp tài liệu và ví dụ**, việc thiết kế test thực thi, chấm chất lượng hay refactor nội dung theo quy trình học liệu thuộc các bước sau.
+Important: **STEP 4 only provides documentation and examples**; designing executable tests, quality scoring, or refactoring content per the learning-material workflow belongs to subsequent steps.
 
-## 12. Những nhầm lẫn dễ gây lỗi
+## 12. Error-Prone Misconceptions
 
-### “Có DEFAULT nên object Java tự có giá trị”
+### "With DEFAULT, the Java object gets the value automatically"
 
-Không. Default tồn tại trong schema và chạy khi DB thực thi SQL phù hợp. Giá trị không tự “đẩy” vào object đang nằm trong JVM. Mapping generated hoặc `refresh` mới quyết định khi nào object biết giá trị.
+No. The default exists in the schema and runs when the DB executes a matching SQL statement. The value is not automatically "pushed" into an object sitting in the JVM. Generated mapping or `refresh` determines when the object learns the value.
 
-### “Dùng `@ColumnDefault` là đủ”
+### "Using `@ColumnDefault` is enough"
 
-`@ColumnDefault` chủ yếu mô tả default cho DDL. Nó không đảm bảo insert bỏ cột, không đảm bảo schema production đã có default và không tự fetch giá trị mới. Cần xét `insertable`, `@Generated` hoặc cách tạo SQL khác.
+`@ColumnDefault` primarily describes a default for DDL. It does not ensure inserts omit the column, does not guarantee the production schema already has the default, and does not fetch the new value automatically. Consider `insertable`, `@Generated`, or other SQL generation approaches.
 
-### “Đọc getter ngay sau `persist` sẽ luôn thấy giá trị DB sinh”
+### "Calling a getter right after `persist` will always see the DB-generated value"
 
-Không thể khẳng định với mọi generator. `persist` không phải commit; SQL có thể chưa chạy. IDENTITY có thể insert sớm để lấy ID, SEQUENCE có thể lấy ID trước insert. Muốn dùng các trường generated ngoài ID một cách rõ ràng, tổ chức điểm flush và đồng bộ phù hợp.
+Not across all generators. `persist` is not commit; SQL may not have run yet. IDENTITY may insert early to obtain the ID, while SEQUENCE may allocate the ID before insert. To use generated fields beyond the ID reliably, organize flush and synchronization points appropriately.
 
-### “Chỉ cần `insertable = false, updatable = false` thì giá trị luôn mới”
+### "Just setting `insertable = false, updatable = false` keeps the value fresh"
 
-Hai thuộc tính này chỉ điều khiển Hibernate không ghi cột đó. Chúng không phải tín hiệu “hãy đọc lại sau mỗi update”. Khi database sinh giá trị, cần mapping generated hoặc thao tác refresh/reload.
+These two attributes only tell Hibernate not to write that column. They are not a signal to "read back after every update." When the database generates values, generated mappings or refresh/reload operations are required.
 
-### “Gọi lại `find` sẽ lấy bản ghi mới nhất”
+### "Calling `find` again fetches the latest record"
 
-Cùng persistence context, `find` thường trả về object managed đã có. Nếu DB thay đổi từ ngoài ORM, entity có thể cũ. `refresh` hoặc lifecycle của context/transaction mới mới là điểm cần xem xét.
+Within the same persistence context, `find` usually returns the existing managed object. If the DB changed outside the ORM, the entity may be stale. `refresh` or the lifecycle of a new context/transaction is what must be considered.
 
-### “`flush` đồng nghĩa commit”
+### "`flush` means commit"
 
-`flush` gửi SQL nhưng transaction vẫn có thể rollback. Giá trị trả về sau flush không có nghĩa thay đổi đã bền vững với các reader khác.
+`flush` sends SQL, yet the transaction can still roll back. Values returned after flush do not mean changes are durable to other readers.
 
-### “`@UpdateTimestamp` giống trigger cập nhật tự động”
+### "`@UpdateTimestamp` is the same as an automatic update trigger"
 
-`@UpdateTimestamp` do Hibernate áp dụng qua các thao tác ORM phù hợp; trigger ở DB áp dụng cho các statement mà DB thực thi theo điều kiện đã khai báo, kể cả writer khác. Chúng có phạm vi khác nhau và không nên dùng chồng chéo tùy tiện.
+`@UpdateTimestamp` is applied by Hibernate across applicable ORM operations; a DB trigger applies to statements executed by the DB under declared conditions, including other writers. They have different scopes and should not be layered haphazardly.
 
-### “Đã bật `@Generated` thì chắc chắn không có SELECT bổ sung”
+### "With `@Generated` enabled, there will definitely be no extra SELECT"
 
-Hibernate quyết định cách fetch dựa trên Dialect, JDBC capabilities và phiên bản ORM. Có thể sử dụng dữ liệu trả về từ statement hoặc một `SELECT` bổ sung. Muốn biết tác động hiệu năng, xem SQL và đo số round-trip thực tế.
+Hibernate decides how to fetch based on Dialect, JDBC capabilities, and ORM version. It may use data returned from the statement or an extra `SELECT`. To know the performance impact, inspect SQL and measure actual round trips.
 
-### “Cứ refresh tất cả entity sau mọi lần save là an toàn”
+### "Refreshing every entity after every save is always safe"
 
-Refresh dư tốn truy vấn, có thể ghi đè thay đổi chưa flush và tăng tải database. Nên xác định field nào được sinh sau sự kiện nào và chọn mapping/điểm đọc lại phù hợp.
+Unnecessary refreshes cost extra queries, can overwrite unflushed changes, and increase database load. Identify which fields are generated after which events and pick suitable mappings and readback points.
 
-### “Giá trị được trigger sinh luôn có sẵn trước commit”
+### "Trigger-generated values are always available before commit"
 
-Trigger đồng bộ trong statement thường hoàn tất trước khi statement trả về, nhưng các cơ chế tác vụ trì hoãn, event bất đồng bộ, queue/job sau commit có thời gian khác. Không dùng một lần refresh trong transaction đầu tiên để bảo đảm nhìn thấy giá trị mà tác vụ ngoài transaction sẽ sinh trong tương lai.
+Synchronous statement triggers generally complete before the statement returns, whereas deferred tasks, asynchronous events, and post-commit queues/jobs have different timing. Never use a refresh in the initial transaction expecting to see a value that an out-of-transaction task will generate in the future.
 
-## 13. Ma trận chọn giải pháp
+## 13. Solution Selection Matrix
 
-| Yêu cầu cụ thể | Cách ánh xạ/đọc lại gợi ý | Ghi chú |
+| Specific requirement | Recommended mapping/readback approach | Notes |
 |---|---|---|
-| ID do identity column | `@Id` + `@GeneratedValue(IDENTITY)` | Hibernate quản lý cơ chế lấy khóa; không cần tự refresh chỉ để lấy ID |
-| ID từ DB sequence | `@GeneratedValue(SEQUENCE)` và sequence generator | ID có thể được cấp trước insert; không chứng minh row đã commit |
-| `created_at` dùng DB default | `@Generated(INSERT)` + `insertable=false, updatable=false` | Đảm bảo migration tạo default thật |
-| `updated_at` do trigger insert/update | `@Generated(INSERT, UPDATE)` + read-only | Kiểm tra trigger chạy khi UPDATE thực sự được phát |
-| Computed column trong DB | Read-only + `@Generated(INSERT, UPDATE)` | Tùy DB, generated column và Dialect |
-| Timestamp do Hibernate sinh trong JVM | `@CreationTimestamp`/`@UpdateTimestamp` mặc định theo version | Phân biệt source VM với source DB |
-| Timestamp dùng đồng hồ database qua Hibernate | Timestamp annotation với `source=SourceType.DB` | Không tương đương trigger cho mọi writer |
-| DB cập nhật bởi native/bulk SQL | `flush` pending work khi cần; `refresh` hoặc clear/reload | Tránh giữ state managed đã cũ |
-| Giá trị do job sinh sau commit | Query lại trong transaction/tại thời điểm phù hợp | Có thể cần event, status, polling |
-| Không cần trường generated ngay lúc ghi | Đọc ở use case truy vấn sau | Tránh refresh không cần thiết |
+| ID from identity column | `@Id` + `@GeneratedValue(IDENTITY)` | Hibernate manages key retrieval; no need to refresh manually just to get ID |
+| ID from DB sequence | `@GeneratedValue(SEQUENCE)` and sequence generator | ID may be allocated before insert; does not prove row committed |
+| `created_at` using DB default | `@Generated(INSERT)` + `insertable=false, updatable=false` | Ensure migration creates the real default |
+| `updated_at` from insert/update trigger | `@Generated(INSERT, UPDATE)` + read-only | Verify trigger runs only when `UPDATE` actually executes |
+| Computed column in DB | Read-only + `@Generated(INSERT, UPDATE)` | Depends on DB, generated columns, and Dialect |
+| Timestamp generated by Hibernate in JVM | `@CreationTimestamp`/`@UpdateTimestamp` defaults by version | Distinguish VM source from DB source |
+| Timestamp using DB clock via Hibernate | Timestamp annotation with `source=SourceType.DB` | Not equivalent to triggers across all writers |
+| DB updated by native/bulk SQL | `flush` pending work when needed; `refresh` or clear/reload | Avoid keeping stale managed state |
+| Value generated by post-commit job | Re-query in appropriate transaction/time | May need events, status fields, polling |
+| Generated field not needed at write time | Read in a subsequent query use case | Avoid unnecessary refreshes |
 
-### Quy tắc chọn nhanh
+### Quick Selection Rules
 
-1. **Xác định ai sở hữu giá trị**: ứng dụng, Hibernate hay database.
-2. **Xác định sự kiện sinh**: insert, update, cả hai hay tác vụ riêng sau commit.
-3. **Xác định ai được phép ghi trường**: nếu DB sở hữu hoàn toàn, mapping theo hướng read-only.
-4. **Xác định lúc cần đọc**: ngay trong transaction ghi, khi trả API response hay ở request sau.
-5. **Chọn cách đồng bộ**: `@Generated` trên đúng sự kiện, cơ chế generated ID riêng, `refresh` hoặc reload theo transaction.
-6. **Xác minh trên DB đích**: kiểm tra trigger/default thực, Hibernate SQL, số lần đọc lại và mức nhất quán.
+1. **Identify who owns the value**: application, Hibernate, or database.
+2. **Identify the generation events**: insert, update, both, or a separate post-commit task.
+3. **Identify who may write the field**: if the DB owns it completely, map it read-only.
+4. **Identify when it needs to be read**: immediately in the write transaction, when building an API response, or in a later request.
+5. **Choose synchronization**: `@Generated` on the right events, dedicated generated-ID strategy, `refresh`, or transactional reload.
+6. **Verify on target DB**: check actual triggers/defaults, Hibernate SQL, readback counts, and consistency level.
 
-## 14. Kết luận
+## 14. Conclusion
 
-Đối với Hibernate, **thuộc tính do cơ sở dữ liệu sinh** là bài toán của cả hai phía: database phải thực sự tạo giá trị, và persistence context phải biết khi nào lấy lại giá trị đó. Khóa `IDENTITY` và `SEQUENCE` có cơ chế riêng; các trường default, trigger và computed column thường cần khai báo generated property hoặc đọc lại có chủ đích.
+For Hibernate, **database-generated attributes** are a two-sided problem: the database must actually create the value, and the persistence context must know when to retrieve that value. `IDENTITY` and `SEQUENCE` keys have their own mechanisms; defaults, triggers, and computed columns generally require declaring generated properties or intentional readback.
 
-Một chiến lược rõ ràng là: để database sinh những giá trị mà nó sở hữu, ánh xạ cột do DB quản lý thành read-only khi phù hợp, dùng `@Generated` đúng sự kiện `INSERT`/`UPDATE`, chỉ `flush` và `refresh` khi cần dùng kết quả ngay, đồng thời nhận thức rằng `commit`, transaction isolation và tác vụ ngoài ORM có thể làm thời điểm nhìn thấy dữ liệu khác đi.
+A clear strategy is: let the database generate values it owns, map DB-managed columns as read-only where appropriate, use `@Generated` on the right `INSERT`/`UPDATE` events, only `flush` and `refresh` when results are needed immediately, and stay aware that `commit`, transaction isolation, and external writers can shift when data becomes visible.
 
-Hiểu chính xác trình tự **Java state → SQL → database-generated value → Hibernate readback → transaction commit** giúp tránh lỗi timestamp null, subtotal cũ, ghi đè cột tính toán và những truy vấn đọc lại thừa trong ứng dụng thực tế.
+Understanding the exact sequence **Java state → SQL → database-generated value → Hibernate readback → transaction commit** prevents null timestamps, stale subtotals, overwritten computed columns, and redundant readback queries in real-world applications.
 
-### Tài liệu tham khảo để đối chiếu theo phiên bản
+### Reference Documentation to Check by Version
 
-- [Hibernate ORM User Guide](https://docs.jboss.org/hibernate/orm/current/userguide/html_single/Hibernate_User_Guide.html) — các mục generated properties, identity/sequence generators và persistence context.
-- [Hibernate ORM Javadocs](https://docs.jboss.org/hibernate/orm/current/javadocs/) — tra `org.hibernate.annotations.Generated`, `CreationTimestamp`, `UpdateTimestamp` và generator API tương ứng release.
-- [Jakarta Persistence Specification](https://jakarta.ee/specifications/persistence/) — semantics của `persist`, `flush`, `refresh`, managed/detached entities và các chiến lược ID.
+- [Hibernate ORM User Guide](https://docs.jboss.org/hibernate/orm/current/userguide/html_single/Hibernate_User_Guide.html) — sections on generated properties, identity/sequence generators, and persistence context.
+- [Hibernate ORM Javadocs](https://docs.jboss.org/hibernate/orm/current/javadocs/) — inspect `org.hibernate.annotations.Generated`, `CreationTimestamp`, `UpdateTimestamp`, and generator APIs for your release.
+- [Jakarta Persistence Specification](https://jakarta.ee/specifications/persistence/) — semantics of `persist`, `flush`, `refresh`, managed/detached entities, and ID strategies.
 
-Khi triển khai, chọn tài liệu của **đúng Hibernate release** trong dự án vì cú pháp annotation và khả năng database/Dialect có thể thay đổi.
+When implementing, consult documentation for the **exact Hibernate release** in your project because annotation syntax and database/Dialect capabilities can change.

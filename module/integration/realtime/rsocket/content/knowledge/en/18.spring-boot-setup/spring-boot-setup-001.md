@@ -1,34 +1,34 @@
-# Chuẩn bị Java 21, Gradle và spring-boot-starter-rsocket
+# Preparing Java 21, Gradle, and spring-boot-starter-rsocket
 
-Để bắt đầu một ứng dụng RSocket với Spring Boot, cần chuẩn bị JDK 21, Gradle Wrapper và dependency `spring-boot-starter-rsocket`. JDK cung cấp trình biên dịch và runtime Java; Gradle quản lý build, dependency và test; Spring Boot starter đưa các thành phần Spring Messaging và RSocket cần thiết vào ứng dụng.
+To get started with an RSocket application using Spring Boot, you need JDK 21, Gradle Wrapper, and the `spring-boot-starter-rsocket` dependency. The JDK provides the Java compiler and runtime; Gradle manages builds, dependencies, and tests; and the Spring Boot starter brings the required Spring Messaging and RSocket components into the application.
 
-Trong module này, Java 21 là phiên bản nền để biên dịch và chạy ví dụ. Gradle Wrapper giúp mọi thành viên dùng cùng phiên bản Gradle mà không phụ thuộc vào Gradle cài toàn cục. Spring Boot quản lý phiên bản các thư viện RSocket tương thích thông qua dependency management, vì vậy thông thường không cần tự ghim riêng từng phiên bản `rsocket-core`, Netty hoặc Reactor.
+In this module, Java 21 is the baseline version for compiling and running the examples. Gradle Wrapper ensures every team member uses the same Gradle version without relying on a globally installed Gradle distribution. Spring Boot manages compatible RSocket library versions through dependency management, so you normally do not need to manually pin individual versions of `rsocket-core`, Netty, or Reactor.
 
-## 1. Chuẩn bị JDK 21
+## 1. Preparing JDK 21
 
-Cài **JDK 21** từ một bản phân phối OpenJDK phù hợp với hệ điều hành, ví dụ Eclipse Temurin, Oracle JDK hoặc Amazon Corretto. Cần cài JDK thay vì chỉ có JRE vì Gradle phải gọi `javac` để biên dịch mã nguồn.
+Install **JDK 21** from an OpenJDK distribution suited to your operating system, such as Eclipse Temurin, Oracle JDK, or Amazon Corretto. You must install a JDK rather than just a JRE because Gradle has to invoke `javac` to compile source code.
 
-Sau khi cài đặt, mở terminal mới và kiểm tra:
+After installation, open a new terminal and verify:
 
 ```bash
 java -version
 javac -version
 ```
 
-Kết quả cần thể hiện phiên bản major là `21`, ví dụ:
+The output should show major version `21`, for example:
 
 ```text
 openjdk version "21.0.x" ...
 javac 21.0.x
 ```
 
-Nếu hai lệnh không tìm thấy hoặc hiển thị phiên bản khác, hãy kiểm tra biến môi trường:
+If either command is not found or displays a different version, check your environment variables:
 
-- `JAVA_HOME` trỏ tới thư mục gốc của JDK 21, không trỏ vào thư mục `bin`.
-- `PATH` có mục `%JAVA_HOME%\bin` trên Windows hoặc `$JAVA_HOME/bin` trên Linux/macOS.
-- Nếu máy có nhiều JDK, kiểm tra thứ tự các mục trong `PATH` và cấu hình Java runtime của IDE.
+- `JAVA_HOME` points to the JDK 21 root directory, not the `bin` directory.
+- `PATH` includes `%JAVA_HOME%\bin` on Windows or `$JAVA_HOME/bin` on Linux/macOS.
+- If multiple JDKs are installed on the machine, check the order of entries in `PATH` and the IDE's Java runtime configuration.
 
-Trên PowerShell, có thể kiểm tra đường dẫn đang được sử dụng:
+On PowerShell, you can inspect the paths currently in use:
 
 ```powershell
 $env:JAVA_HOME
@@ -36,21 +36,21 @@ Get-Command java
 Get-Command javac
 ```
 
-`java -version` cho biết runtime được shell tìm thấy. Gradle daemon và IDE có thể dùng một JDK khác, vì vậy cần kiểm tra thêm sau khi tạo wrapper.
+`java -version` shows the runtime found by the shell. The Gradle daemon and the IDE may use a different JDK, so verify again after creating the wrapper.
 
-## 2. Chuẩn bị Gradle và Gradle Wrapper
+## 2. Preparing Gradle and Gradle Wrapper
 
-Gradle là hệ thống build của dự án. Với Java 21, cần Gradle **8.5 trở lên** nếu chạy chính Gradle bằng JDK 21. Có thể dùng Gradle 8.14.3 làm baseline minh họa trong bài này; khi dự án có quy định phiên bản riêng, hãy theo phiên bản được nhóm quản lý.
+Gradle is the project's build system. With Java 21, you need Gradle **8.5 or later** if running Gradle itself on JDK 21. You can use Gradle 8.14.3 as the illustrative baseline in this lesson; when a project specifies its own version, follow the version managed by the team.
 
-Ưu tiên **Gradle Wrapper** (`gradlew` trên Linux/macOS và `gradlew.bat` trên Windows). Wrapper tải đúng phiên bản Gradle đã khai báo trong repository, nhờ đó CI và máy lập trình viên có môi trường build nhất quán.
+Prefer **Gradle Wrapper** (`gradlew` on Linux/macOS and `gradlew.bat` on Windows). The wrapper downloads the exact Gradle version declared in the repository, ensuring CI and developer machines have a consistent build environment.
 
-Nếu đã cài Gradle toàn cục, tạo wrapper từ thư mục dự án:
+If Gradle is installed globally, generate the wrapper from the project directory:
 
 ```bash
 gradle wrapper --gradle-version 8.14.3
 ```
 
-Lệnh tạo các file wrapper, thường gồm:
+The command creates the wrapper files, typically including:
 
 ```text
 gradlew
@@ -59,30 +59,30 @@ gradle/wrapper/gradle-wrapper.jar
 gradle/wrapper/gradle-wrapper.properties
 ```
 
-Nếu chưa có Gradle toàn cục, có thể tạo project Gradle từ Spring Initializr và chọn Java 21, Gradle Kotlin DSL; Initializr sẽ tạo wrapper sẵn. Sau khi wrapper đã tồn tại, dùng wrapper cho tất cả lệnh build thay vì gọi `gradle` trực tiếp.
+If you do not have Gradle installed globally, you can generate a Gradle project from Spring Initializr with Java 21 and Gradle Kotlin DSL selected; Initializr will include the wrapper. Once the wrapper exists, use the wrapper for all build commands instead of invoking `gradle` directly.
 
-Kiểm tra phiên bản và JVM mà wrapper sử dụng:
+Check the version and JVM used by the wrapper:
 
 ```bash
 ./gradlew --version
 ```
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ```powershell
 .\gradlew.bat --version
 ```
 
-Trong phần JVM của kết quả, xác nhận Gradle đang chạy bằng JDK 21. Nếu không đúng, kiểm tra `JAVA_HOME`, cấu hình Gradle JVM trong IDE và các daemon Gradle đang hoạt động. Có thể dừng daemon cũ rồi chạy lại:
+In the JVM section of the output, confirm that Gradle is running on JDK 21. If it is not, check `JAVA_HOME`, the Gradle JVM setting in your IDE, and any active Gradle daemons. You can stop old daemons and run the check again:
 
 ```bash
 ./gradlew --stop
 ./gradlew --version
 ```
 
-## 3. Tạo cấu trúc project Gradle
+## 3. Creating the Gradle Project Structure
 
-Một project Spring Boot tối thiểu có thể tổ chức như sau:
+A minimal Spring Boot project can be organized as follows:
 
 ```text
 rsocket-demo/
@@ -104,17 +104,17 @@ rsocket-demo/
 └── gradlew.bat
 ```
 
-Đặt tên project trong `settings.gradle.kts`:
+Set the project name in `settings.gradle.kts`:
 
 ```kotlin
 rootProject.name = "rsocket-demo"
 ```
 
-Tên project được Gradle dùng để định danh build và thường xuất hiện trong tên artifact nếu không cấu hình tên khác.
+The project name is used by Gradle to identify the build and typically appears in the artifact name unless configured otherwise.
 
-## 4. Khai báo Java 21 và Spring Boot plugin
+## 4. Declaring Java 21 and the Spring Boot Plugin
 
-Ví dụ `build.gradle.kts` dùng Kotlin DSL:
+Example `build.gradle.kts` using Kotlin DSL:
 
 ```kotlin
 plugins {
@@ -148,47 +148,47 @@ tasks.withType<Test> {
 }
 ```
 
-Các phiên bản plugin trong đoạn mã là một baseline minh họa tương thích với Java 21. Với dự án thực tế, hãy thay bằng bản Spring Boot 3.x patch đang được tổ chức hỗ trợ và giữ phiên bản plugin Spring Boot cùng dependency management nhất quán. Nếu dự án đã có version catalog hoặc convention plugin, hãy khai báo dependency theo cơ chế sẵn có thay vì tạo thêm một nguồn quản lý phiên bản.
+The plugin versions in the snippet are an illustrative baseline compatible with Java 21. For real projects, replace them with the Spring Boot 3.x patch release supported by your organization and keep the Spring Boot plugin and dependency management versions consistent. If the project already uses a version catalog or convention plugin, declare dependencies using the existing mechanism instead of introducing another version management source.
 
-Giải thích các phần chính:
+Explanation of the main sections:
 
-- `java`: bật các task biên dịch, test và đóng gói Java.
-- `org.springframework.boot`: cung cấp task như `bootRun` và `bootJar`.
-- `io.spring.dependency-management`: nhập BOM của Spring Boot để quản lý phiên bản dependency.
-- `java.toolchain`: yêu cầu Gradle biên dịch bằng JDK 21, kể cả khi JVM chạy Gradle được chọn riêng.
-- `mavenCentral()`: repository lấy plugin/dependency đã được khai báo trong build.
-- `useJUnitPlatform()`: chạy test dùng JUnit Jupiter, là nền tảng test mặc định của Spring Boot starter test.
+- `java`: enables Java compilation, testing, and packaging tasks.
+- `org.springframework.boot`: provides tasks such as `bootRun` and `bootJar`.
+- `io.spring.dependency-management`: imports the Spring Boot BOM to manage dependency versions.
+- `java.toolchain`: instructs Gradle to compile with JDK 21, even if the JVM running Gradle is chosen separately.
+- `mavenCentral()`: repository for resolving the plugins and dependencies declared in the build.
+- `useJUnitPlatform()`: runs tests using JUnit Jupiter, which is the default test platform of Spring Boot starter test.
 
-Nếu dùng Gradle Kotlin DSL, tên file phải là `build.gradle.kts`. Với Groovy DSL, dùng `build.gradle` và cú pháp dependency tương ứng; không trộn hai cú pháp trong cùng một file.
+If using Gradle Kotlin DSL, the filename must be `build.gradle.kts`. For Groovy DSL, use `build.gradle` with the corresponding dependency syntax; do not mix both syntaxes in the same file.
 
-## 5. Thêm spring-boot-starter-rsocket
+## 5. Adding spring-boot-starter-rsocket
 
-Dependency cốt lõi của bài học là:
+The core dependency for this lesson is:
 
 ```kotlin
 implementation("org.springframework.boot:spring-boot-starter-rsocket")
 ```
 
-Starter này đưa hạ tầng Spring RSocket vào ứng dụng và để Spring Boot quản lý các dependency tương thích theo BOM của phiên bản Spring Boot đã chọn. Các API quan trọng mà ứng dụng thường dùng gồm:
+This starter brings Spring RSocket infrastructure into the application and lets Spring Boot manage compatible dependencies according to the BOM of the selected Spring Boot version. Key APIs that applications commonly use include:
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| `RSocketRequester` | API phía client để tạo request và nhận response theo kiểu reactive |
-| `@MessageMapping` | Ánh xạ route RSocket tới handler phía server |
-| `RSocketStrategies` | Cấu hình encoder, decoder và xử lý metadata |
-| RSocket transport | Kết nối qua TCP hoặc WebSocket, tùy cấu hình |
-| Reactor `Mono` / `Flux` | Biểu diễn kết quả đơn hoặc luồng dữ liệu bất đồng bộ |
+| `RSocketRequester` | Client-side API for making requests and receiving responses reactively |
+| `@MessageMapping` | Maps an RSocket route to a server-side handler |
+| `RSocketStrategies` | Configures encoders, decoders, and metadata handling |
+| RSocket transport | Connects over TCP or WebSocket, depending on configuration |
+| Reactor `Mono` / `Flux` | Represents a single result or an asynchronous stream of data |
 
-Không cần khai báo thủ công các dependency lõi như `rsocket-core`, `rsocket-transport-netty` hoặc các phiên bản Netty riêng trong ví dụ cơ bản. Tự thêm phiên bản có thể làm lệch dependency graph mà Spring Boot đã kiểm thử. Chỉ thêm dependency cấp thấp khi có yêu cầu kỹ thuật rõ ràng và kiểm tra tương thích với BOM đang dùng.
+There is no need to manually declare core dependencies like `rsocket-core`, `rsocket-transport-netty`, or separate Netty versions in basic examples. Manually adding versions can skew the dependency graph tested by Spring Boot. Only add low-level dependencies when there is a clear technical requirement, and verify compatibility with the active BOM.
 
-Hai dependency test có vai trò khác nhau:
+The two test dependencies serve different roles:
 
-- `spring-boot-starter-test` cung cấp JUnit Jupiter, Spring Test và các thư viện kiểm thử ứng dụng.
-- `reactor-test` cung cấp `StepVerifier` để kiểm tra tín hiệu `Mono`/`Flux`, thời gian và luồng reactive.
+- `spring-boot-starter-test` provides JUnit Jupiter, Spring Test, and application testing utilities.
+- `reactor-test` provides `StepVerifier` for asserting `Mono`/`Flux` signals, timing, and reactive streams.
 
-## 6. Cấu hình Gradle Wrapper
+## 6. Configuring Gradle Wrapper
 
-Mở `gradle/wrapper/gradle-wrapper.properties` và kiểm tra URL phân phối Gradle. Với baseline của ví dụ:
+Open `gradle/wrapper/gradle-wrapper.properties` and verify the Gradle distribution URL. For the example baseline:
 
 ```properties
 distributionBase=GRADLE_USER_HOME
@@ -200,13 +200,13 @@ zipStoreBase=GRADLE_USER_HOME
 zipStorePath=wrapper/dists
 ```
 
-Wrapper tải Gradle vào cache người dùng ở lần chạy đầu. Vì vậy, lần chạy đầu tiên cần có kết nối tới máy chủ phân phối Gradle hoặc cache đã có sẵn. Trong CI, nên cache thư mục Gradle phù hợp để giảm thời gian tải, nhưng vẫn chạy bằng wrapper của repository.
+The wrapper downloads Gradle into the user cache on the first run. Therefore, the first run requires connectivity to the Gradle distribution server or an already populated cache. In CI, cache the appropriate Gradle directories to reduce download times, while still executing via the repository's wrapper.
 
-Các file wrapper nên được commit cùng mã nguồn. Không commit thư mục `.gradle/` hoặc `build/`, vì đó là cache và output sinh ra trong quá trình build.
+The wrapper files should be committed with the source code. Do not commit the `.gradle/` or `build/` directories, as those are caches and generated build outputs.
 
-## 7. Tạo ứng dụng Spring Boot tối thiểu
+## 7. Creating a Minimal Spring Boot Application
 
-Tạo file `RSocketApplication.java`:
+Create `RSocketApplication.java`:
 
 ```java
 package com.example.rsocket;
@@ -223,7 +223,7 @@ public class RSocketApplication {
 }
 ```
 
-Thêm handler đơn giản trong `GreetingController.java`:
+Add a simple handler in `GreetingController.java`:
 
 ```java
 package com.example.rsocket;
@@ -242,11 +242,11 @@ public class GreetingController {
 }
 ```
 
-`@MessageMapping("greeting")` khai báo route ở tầng RSocket metadata. Handler trả về `Mono` để biểu diễn một kết quả reactive. Route này độc lập với địa chỉ TCP port hoặc WebSocket mapping path.
+`@MessageMapping("greeting")` declares the route at the RSocket metadata layer. The handler returns a `Mono` to represent a reactive result. This route is independent of the TCP port or WebSocket mapping path.
 
-## 8. Cấu hình RSocket server qua TCP
+## 8. Configuring the RSocket Server over TCP
 
-Để chạy server RSocket độc lập qua TCP, thêm `src/main/resources/application.yml`:
+To run a standalone RSocket server over TCP, add `src/main/resources/application.yml`:
 
 ```yaml
 spring:
@@ -257,17 +257,17 @@ spring:
       port: 7000
 ```
 
-Trong cấu hình này:
+In this configuration:
 
-- `transport: tcp` chọn transport TCP.
-- `address: 0.0.0.0` cho phép server lắng nghe trên các giao diện IPv4.
-- `port: 7000` là cổng TCP của RSocket server.
+- `transport: tcp` selects the TCP transport.
+- `address: 0.0.0.0` allows the server to listen on IPv4 interfaces.
+- `port: 7000` is the TCP port of the RSocket server.
 
-Client kết nối từ cùng máy có thể dùng `localhost:7000`. Khi chạy trong container hoặc từ máy khác, hãy thay `localhost` bằng DNS hoặc IP có thể truy cập từ môi trường client. Không dùng `0.0.0.0` làm địa chỉ đích phía client.
+Clients connecting from the same machine can use `localhost:7000`. When running inside a container or from another machine, replace `localhost` with a DNS name or IP reachable from the client environment. Do not use `0.0.0.0` as the target address on the client side.
 
-## 9. Chọn WebSocket khi cần tích hợp trình duyệt
+## 9. Choosing WebSocket for Browser Integration
 
-Nếu client là ứng dụng web chạy trong trình duyệt, WebSocket thường là lựa chọn phù hợp. Khi đó RSocket endpoint được gắn vào embedded web server của Spring Boot:
+If the client is a web application running in a browser, WebSocket is usually the appropriate choice. In that case, the RSocket endpoint is attached to Spring Boot's embedded web server:
 
 ```yaml
 server:
@@ -281,21 +281,21 @@ spring:
       mapping-path: /rsocket
 ```
 
-Client kết nối tới URL như `ws://localhost:8080/rsocket` trong môi trường phát triển. Khi triển khai TLS, dùng `wss://` và cấu hình chứng chỉ ở web server hoặc reverse proxy. Với WebSocket, `server.port` là cổng HTTP/WebSocket; `mapping-path` là đường dẫn handshake. `spring.rsocket.server.port` được dùng cho transport TCP, không phải cổng HTTP của WebSocket endpoint.
+Clients connect to a URL such as `ws://localhost:8080/rsocket` in development. When deploying with TLS, use `wss://` and configure certificates on the web server or reverse proxy. With WebSocket, `server.port` is the HTTP/WebSocket port; `mapping-path` is the handshake path. `spring.rsocket.server.port` is used for the TCP transport, not the HTTP port of the WebSocket endpoint.
 
-Đừng nhầm ba giá trị:
+Do not confuse these three values:
 
-| Giá trị | Ví dụ | Tầng |
+| Value | Example | Layer |
 |---|---|---|
-| TCP port | `7000` | Transport TCP |
+| TCP port | `7000` | TCP transport |
 | Web server port | `8080` | HTTP/WebSocket |
-| RSocket route | `greeting` | Metadata của từng request |
+| RSocket route | `greeting` | Per-request metadata |
 
-Chọn một transport phù hợp với cách triển khai. Không cần bật TCP và WebSocket trên cùng một server chỉ để có thể dùng cả hai kiểu tương tác RSocket; transport là cách mang frame, còn request-response, stream và channel thuộc giao thức RSocket.
+Choose a transport that fits your deployment model. You do not need to enable both TCP and WebSocket on the same server just to use both RSocket interaction styles; transport is how frames are carried, whereas request-response, stream, and channel belong to the RSocket protocol.
 
-## 10. Kết nối client bằng RSocketRequester
+## 10. Connecting a Client with RSocketRequester
 
-Một ứng dụng client Spring có thể tạo requester qua TCP:
+A Spring client application can create a requester over TCP:
 
 ```java
 import org.springframework.util.MimeTypeUtils;
@@ -309,13 +309,13 @@ RSocketRequester.builder()
         .retrieveMono(String.class));
 ```
 
-`dataMimeType(MimeTypeUtils.TEXT_PLAIN)` khai báo rằng data trong ví dụ được mã hóa dưới dạng văn bản; handler server nhận `String` tương ứng. `tcp(...)` trả về `Mono<RSocketRequester>` vì việc kết nối diễn ra bất đồng bộ. Sau khi có requester, client chọn route, gửi data và khai báo kiểu response mong đợi. Với WebSocket, dùng phương thức `websocket(URI)` và URL khớp với `mapping-path` trên server.
+`dataMimeType(MimeTypeUtils.TEXT_PLAIN)` declares that data in this example is encoded as plain text; the server handler receives a corresponding `String`. `tcp(...)` returns a `Mono<RSocketRequester>` because connection establishment is asynchronous. Once a requester is available, the client selects the route, sends the data, and specifies the expected response type. For WebSocket, use the `websocket(URI)` method with a URL matching the server's `mapping-path`.
 
-Trong ứng dụng dài hạn, nên quản lý requester như một tài nguyên dùng chung và xử lý lifecycle/đóng kết nối rõ ràng. Không tạo kết nối TCP mới cho từng request nếu nhiều request có thể multiplex trên một kết nối RSocket.
+In long-running applications, manage the requester as a shared resource and handle its lifecycle and connection closure explicitly. Do not open a new TCP connection for every request when multiple requests can multiplex over a single RSocket connection.
 
-## 11. Kiểm tra dependency và build
+## 11. Verifying Dependencies and Building
 
-Sau khi khai báo build script, chạy các lệnh từ thư mục gốc project:
+After declaring the build script, run the following commands from the project root directory:
 
 ```bash
 ./gradlew clean test
@@ -323,7 +323,7 @@ Sau khi khai báo build script, chạy các lệnh từ thư mục gốc project
 ./gradlew bootJar
 ```
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ```powershell
 .\gradlew.bat clean test
@@ -331,58 +331,58 @@ Trên Windows PowerShell:
 .\gradlew.bat bootJar
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `clean test`: xóa output cũ và chạy test.
-- `bootRun`: chạy ứng dụng Spring Boot trong môi trường phát triển.
-- `bootJar`: đóng gói executable JAR có dependency cần thiết.
+- `clean test`: removes previous outputs and runs the tests.
+- `bootRun`: runs the Spring Boot application in a development environment.
+- `bootJar`: packages an executable JAR containing the required dependencies.
 
-Kiểm tra dependency graph nếu cần xác nhận starter đã được tải:
+Inspect the dependency graph if you need to confirm that the starter has been resolved:
 
 ```bash
 ./gradlew dependencies --configuration runtimeClasspath
 ./gradlew dependencyInsight --dependency rsocket-core --configuration runtimeClasspath
 ```
 
-Nếu build thành công, có thể chạy JAR trong `build/libs/`:
+If the build succeeds, you can run the JAR in `build/libs/`:
 
 ```bash
 java -jar build/libs/rsocket-demo-0.0.1-SNAPSHOT.jar
 ```
 
-Tên file thực tế phụ thuộc `rootProject.name`, `version` và cấu hình archive của dự án.
+The actual filename depends on `rootProject.name`, `version`, and the project's archive configuration.
 
-## 12. Xử lý lỗi chuẩn bị môi trường
+## 12. Troubleshooting Environment Setup
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common Cause | Resolution |
 |---|---|---|
-| `JAVA_HOME is not set` | Chưa cấu hình biến môi trường | Đặt `JAVA_HOME` tới thư mục JDK 21 và mở terminal mới |
-| `Unsupported class file major version` | JVM/Gradle/plugin không tương thích với bytecode đang dùng | Kiểm tra Gradle runtime, toolchain và phiên bản plugin |
-| Gradle chạy bằng JDK cũ | Daemon hoặc IDE đang chọn JDK khác | Kiểm tra `./gradlew --version`, IDE Gradle JVM và chạy `./gradlew --stop` |
-| Không tải được dependency | Mạng, proxy, DNS hoặc Maven Central bị chặn | Kiểm tra kết nối, proxy và cấu hình repository của tổ chức |
-| Không tìm thấy `spring-boot-starter-rsocket` | Sai group/artifact hoặc repository | Dùng đúng tọa độ `org.springframework.boot:spring-boot-starter-rsocket` và `mavenCentral()` |
-| Không có task `bootRun` | Chưa áp dụng Spring Boot Gradle plugin | Kiểm tra block `plugins` và đồng bộ Gradle project |
-| Port đã được sử dụng | Ứng dụng khác đang lắng nghe cổng đã chọn | Đổi port hoặc dừng tiến trình đang sử dụng cổng đó |
-| Client không kết nối được | Sai transport, host, port hoặc WebSocket path | Đối chiếu cấu hình server và địa chỉ client theo đúng transport |
+| `JAVA_HOME is not set` | Environment variable not configured | Set `JAVA_HOME` to the JDK 21 directory and open a new terminal |
+| `Unsupported class file major version` | JVM/Gradle/plugin incompatible with target bytecode | Check Gradle runtime, toolchain, and plugin versions |
+| Gradle runs with an older JDK | Daemon or IDE is selecting another JDK | Check `./gradlew --version`, IDE Gradle JVM, and run `./gradlew --stop` |
+| Cannot download dependencies | Network, proxy, DNS, or Maven Central blocked | Check connectivity, proxy settings, and organization repository config |
+| `spring-boot-starter-rsocket` not found | Incorrect group/artifact or repository | Use the exact coordinates `org.springframework.boot:spring-boot-starter-rsocket` and `mavenCentral()` |
+| Missing `bootRun` task | Spring Boot Gradle plugin not applied | Check the `plugins` block and sync the Gradle project |
+| Port already in use | Another process is listening on the selected port | Change the port or stop the process using that port |
+| Client cannot connect | Wrong transport, host, port, or WebSocket path | Match the server configuration and client address for the chosen transport |
 
-Khi đổi JDK hoặc phiên bản Gradle, hãy đồng bộ lại project trong IDE. Không cần xóa cache Gradle ngay khi gặp lỗi; trước hết đọc thông báo lỗi và xác định đó là lỗi JVM, dependency resolution, compile hay runtime.
+When changing JDK or Gradle versions, re-sync the project in your IDE. Avoid immediately deleting the Gradle cache when an error occurs; first read the error message and determine whether it is a JVM, dependency resolution, compilation, or runtime issue.
 
-## 13. Checklist trước khi bắt đầu bài RSocket
+## 13. Checklist Before Starting the RSocket Lessons
 
-- [ ] `java -version` và `javac -version` đều hiển thị JDK 21.
-- [ ] `JAVA_HOME` trỏ đúng thư mục gốc JDK 21.
-- [ ] Gradle Wrapper có trong repository và dùng phiên bản tương thích với Java 21.
-- [ ] `./gradlew --version` hiển thị JVM 21 theo cấu hình mong muốn.
-- [ ] Gradle toolchain đặt `JavaLanguageVersion.of(21)`.
-- [ ] Spring Boot plugin và dependency management dùng phiên bản tương thích.
-- [ ] `spring-boot-starter-rsocket` được khai báo trong `implementation`.
-- [ ] Dependency test có `spring-boot-starter-test` và `reactor-test`.
-- [ ] Server chọn TCP hoặc WebSocket với địa chỉ/cổng/path phù hợp.
-- [ ] `./gradlew clean test` chạy thành công trước khi phát triển tiếp.
+- [ ] `java -version` and `javac -version` both show JDK 21.
+- [ ] `JAVA_HOME` points to the JDK 21 root directory.
+- [ ] Gradle Wrapper is present in the repository and uses a version compatible with Java 21.
+- [ ] `./gradlew --version` displays the expected JVM 21.
+- [ ] Gradle toolchain sets `JavaLanguageVersion.of(21)`.
+- [ ] Spring Boot plugin and dependency management use compatible versions.
+- [ ] `spring-boot-starter-rsocket` is declared in `implementation`.
+- [ ] Test dependencies include `spring-boot-starter-test` and `reactor-test`.
+- [ ] The server selects either TCP or WebSocket with the appropriate address/port/path.
+- [ ] `./gradlew clean test` runs successfully before further development.
 
-Khi JDK, Gradle Wrapper và starter đã thống nhất, dự án có nền tảng để xây dựng RSocket client/server bằng Spring Boot. Giữ phiên bản dependency dưới sự quản lý của Spring Boot BOM, kiểm tra đúng JVM của Gradle và chọn transport ngay trong cấu hình sẽ giúp các ví dụ tiếp theo chạy nhất quán trên máy cá nhân và CI.
+Once the JDK, Gradle Wrapper, and starter are aligned, the project has a solid foundation for building an RSocket client/server with Spring Boot. Keeping dependency versions under the Spring Boot BOM, verifying the exact JVM used by Gradle, and choosing the transport cleanly in configuration will ensure the upcoming examples run consistently on local machines and in CI.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Boot — RSocket](https://docs.spring.io/spring-boot/reference/messaging/rsocket.html)
 - [Spring Boot Gradle Plugin](https://docs.spring.io/spring-boot/gradle-plugin/index.html)

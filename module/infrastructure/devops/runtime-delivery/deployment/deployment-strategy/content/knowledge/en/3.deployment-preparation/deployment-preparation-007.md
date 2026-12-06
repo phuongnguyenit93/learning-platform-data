@@ -1,115 +1,115 @@
-# Kiểm tra khả năng tương thích API, schema và phụ thuộc trước thay đổi
+# Checking API, Schema, and Dependency Compatibility Before Changes
 
-> **Chương:** Chuẩn bị triển khai  
-> **Mô-đun:** `DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY`  
-> **Phạm vi học tập:** chuẩn bị rollout Recreate, Rolling Update, Blue-Green và Canary bằng cách kiểm tra API contract, database schema, event/message schema và các phụ thuộc trước khi chuyển lưu lượng; bảo đảm các phiên bản có thể cùng hoạt động và rollback an toàn trên Kubernetes hoặc cloud.
+> **Chapter:** Deployment Preparation  
+> **Module:** `DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY`  
+> **Learning Scope:** prepare Recreate, Rolling Update, Blue-Green, and Canary rollouts by verifying API contracts, database schemas, event/message schemas, and dependencies before shifting traffic; ensure versions can coexist and roll back safely on Kubernetes or cloud platforms.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích vì sao phiên bản mới chạy tốt trong môi trường riêng vẫn có thể phá vỡ hệ thống khi triển khai cùng phiên bản cũ.
-2. Phân biệt **backward compatibility**, **forward compatibility** và **full compatibility** trong giao tiếp giữa producer, consumer, client và server.
-3. Đánh giá thay đổi API, database schema, event/message schema và cấu hình phụ thuộc theo ma trận phiên bản.
-4. Lập thứ tự triển khai an toàn khi có nhiều service, worker, client và database cùng tham gia.
-5. Sử dụng contract test, integration test, migration test và kiểm tra dependency để phát hiện incompatibility trước rollout.
-6. Xây dựng phương án Expand–Migrate–Contract và xác minh khả năng rollback ở cả lớp ứng dụng lẫn dữ liệu.
+1. Explain why a new version that runs fine in an isolated environment can still break the system when deployed alongside the old version.
+2. Distinguish **backward compatibility**, **forward compatibility**, and **full compatibility** across producer, consumer, client, and server communication.
+3. Evaluate API, database schema, event/message schema, and dependency configuration changes against a version matrix.
+4. Sequence deployments safely when multiple services, workers, clients, and databases participate.
+5. Use contract tests, integration tests, migration tests, and dependency checks to catch incompatibilities prior to rollout.
+6. Design an Expand–Migrate–Contract plan and verify rollback safety at both application and data layers.
 
-## 2. Vì sao cần kiểm tra tương thích trước khi triển khai?
+## 2. Why Check Compatibility Before Deployment?
 
-Một lần phát hành hiếm khi chỉ có một phiên bản chạy độc lập. Trong Rolling Update, Pod cũ và mới thường cùng tồn tại. Blue-Green giữ hai môi trường cùng chạy. Canary đưa một phần request đến phiên bản mới trong khi Stable vẫn phục vụ phần còn lại. Ngay cả Recreate, dù tránh chạy hai nhóm ứng dụng đồng thời, vẫn có thể gặp client cũ, message cũ trong queue hoặc database được tạo bởi phiên bản trước.
+A release rarely runs a single version in total isolation. During a Rolling Update, old and new Pods normally coexist. Blue-Green keeps two environments running. Canary sends a fraction of requests to the new version while Stable serves the rest. Even Recreate, despite avoiding concurrent application Pods, still encounters old clients, old messages sitting in queues, or a database populated by the previous version.
 
-Do đó, câu hỏi quan trọng không chỉ là:
+Consequently, the key question is not merely:
 
-> “Phiên bản mới có chạy được không?”
+> "Does the new version run?"
 
-Mà còn là:
+It is also:
 
-> “Phiên bản mới có giao tiếp đúng với tất cả thành phần mà nó sẽ gặp trong thời gian rollout, và phiên bản cũ có tiếp tục hoạt động với trạng thái hệ thống sau khi thay đổi không?”
+> "Does the new version communicate properly with every component it will meet during rollout, and can the old version keep functioning with the system state after the change?"
 
-Ví dụ, `checkout-api:v2` đổi tên trường JSON `customerName` thành `fullName`. Unit test của v2 có thể pass vì test chỉ gửi `fullName`. Nhưng mobile app cũ vẫn gửi `customerName`, worker cũ vẫn đọc trường cũ, và một service khác vẫn kỳ vọng response có `customerName`. Khi v2 nhận request thật, lỗi contract xuất hiện dù Pod Ready.
+For instance, `checkout-api:v2` renames the JSON field `customerName` to `fullName`. Unit tests for v2 may pass because those tests send `fullName`. Yet old mobile apps still send `customerName`, old workers still read the old field, and another service still expects `customerName` in responses. Once v2 handles live requests, contract errors erupt even though Pods are Ready.
 
-Tương tự, v2 có thể đổi cột DB `promotion_amount` thành `discount_total` và xóa cột cũ ngay trong migration. Trong lúc Rolling Update, Pod v1 vẫn chạy và truy vấn cột đã bị xóa. Rollback image về v1 cũng không sửa được schema.
+Similarly, v2 might rename the DB column `promotion_amount` to `discount_total` and drop the old column immediately in its migration. During a Rolling Update, v1 Pods are still running and querying the deleted column. Rolling back the image to v1 cannot fix the altered schema.
 
-**Tương thích (compatibility)** là khả năng hai thành phần hoặc hai phiên bản cùng trao đổi và xử lý dữ liệu theo hợp đồng đã thống nhất. Kiểm tra tương thích giúp giảm lỗi triển khai, giới hạn phạm vi ảnh hưởng và bảo toàn khả năng rollback.
+**Compatibility** is the ability of two components or two versions to exchange and process data under an agreed contract. Compatibility checks reduce deployment failures, contain blast radius, and preserve rollback capability.
 
-## 3. Phân biệt backward, forward và full compatibility
+## 3. Distinguishing Backward, Forward, and Full Compatibility
 
-Ba thuật ngữ này mô tả hướng tương thích giữa producer và consumer. Cần xác định rõ bên nào tạo dữ liệu, bên nào đọc dữ liệu và phiên bản nào được coi là cũ/mới.
+These three terms describe compatibility direction between producer and consumer. Clearly identify who produces data, who reads data, and which version is considered old versus new.
 
-### 3.1. Backward compatibility — phiên bản mới hiểu dữ liệu/hợp đồng cũ
+### 3.1. Backward Compatibility — New Version Understands Old Data/Contracts
 
-Một consumer mới có thể tiếp tục xử lý dữ liệu hoặc request theo định dạng cũ.
+A new consumer can continue processing data or requests in the old format.
 
-Ví dụ:
+Examples:
 
-- API v2 vẫn chấp nhận request có trường `customerName` từ client v1.
-- Service mới đọc được record DB được ghi theo schema cũ.
-- Consumer mới đọc được message đã được producer cũ phát vào queue.
+- API v2 still accepts requests containing `customerName` from v1 clients.
+- The new service reads DB records written under the old schema.
+- The new consumer reads messages published to a queue by the old producer.
 
-Đây là điều đặc biệt quan trọng khi client cũ tồn tại lâu hơn thời gian triển khai backend, hoặc khi queue vẫn còn message cũ.
+This is especially critical when old clients outlive backend deployments, or when queues still retain older messages.
 
-### 3.2. Forward compatibility — phiên bản cũ chịu được dữ liệu/hợp đồng mới
+### 3.2. Forward Compatibility — Old Version Tolerates New Data/Contracts
 
-Một consumer cũ có thể xử lý an toàn dữ liệu được producer mới tạo ra.
+An old consumer can safely process data generated by a new producer.
 
-Ví dụ:
+Examples:
 
-- Client cũ bỏ qua trường JSON mới mà nó không nhận biết.
-- Consumer cũ xử lý message có thêm field tùy chọn mà không lỗi.
-- Service cũ không thất bại khi schema trả về có một thuộc tính mới không liên quan.
+- Old clients ignore new JSON fields they do not recognize.
+- Old consumers process messages carrying new optional fields without crashing.
+- Old services do not fail when a response schema contains an unrelated new attribute.
 
-Forward compatibility phụ thuộc cách parser và contract được thiết kế. Một client dùng parser strict, từ chối mọi field lạ, sẽ không có khả năng này.
+Forward compatibility depends on parser and contract design. A client using a strict parser that rejects any unknown field lacks forward compatibility.
 
-### 3.3. Full compatibility — hai hướng đều được hỗ trợ
+### 3.3. Full Compatibility — Both Directions Supported
 
-Trong giai đoạn chuyển đổi, thường cần cả hai hướng:
+During transitions, both directions are often required:
 
-- Thành phần mới đọc được dữ liệu/hợp đồng cũ.
-- Thành phần cũ vẫn xử lý được dữ liệu/hợp đồng mới.
+- New components read old data/contracts.
+- Old components tolerate new data/contracts.
 
-Điều này giúp hai phiên bản cùng hoạt động khi rollout và cho phép quay lại phiên bản trước trong cửa sổ rollback.
+This lets both versions operate concurrently during rollout and permits reverting to the previous version during the rollback window.
 
-| Hướng tương thích | Câu hỏi kiểm tra | Tình huống ví dụ |
+| Compatibility Direction | Verification Question | Example Scenario |
 |---|---|---|
-| Backward | Consumer mới có đọc được dữ liệu cũ không? | v2 đọc message được v1 ghi |
-| Forward | Consumer cũ có chịu được dữ liệu mới không? | v1 bỏ qua field tùy chọn do v2 thêm |
-| Full | Hai phiên bản có trao đổi an toàn theo cả hai hướng không? | v1 và v2 cùng chạy, cùng đọc/ghi dữ liệu trong rollout |
+| Backward | Can the new consumer read old data? | v2 reads messages written by v1 |
+| Forward | Can the old consumer tolerate new data? | v1 ignores an optional field added by v2 |
+| Full | Can both versions exchange data safely in both directions? | v1 and v2 run concurrently, reading and writing shared data during rollout |
 
-Không phải thay đổi nào cũng cần full compatibility mãi mãi. Nhưng nếu phiên bản cũ còn tồn tại trong production, có message cũ chưa xử lý hoặc rollback vẫn cần thiết, phải xác định rõ thời gian và phạm vi tương thích cần duy trì.
+Not every change needs full compatibility forever. However, whenever old versions remain in production, unprocessed older messages sit in queues, or rollback remains required, you must define how long and how broadly compatibility must be maintained.
 
-## 4. Kiểm tra tương thích API
+## 4. Checking API Compatibility
 
-API contract bao gồm method, path, query parameter, header, authentication, status code, cấu trúc request/response, ý nghĩa field, quy tắc validation, pagination, rate limit và semantics nghiệp vụ. Một thay đổi có thể không làm đổi cấu trúc JSON nhưng vẫn phá contract nếu thay đổi ý nghĩa hoặc điều kiện lỗi.
+An API contract encompasses methods, paths, query parameters, headers, authentication, status codes, request/response structures, field meanings, validation rules, pagination, rate limits, and business semantics. A change can leave JSON structure untouched and still break a contract if it alters field semantics or error conditions.
 
-### 4.1. Các thay đổi thường an toàn hơn
+### 4.1. Typically Safer Changes
 
-Tùy contract và client, các thay đổi sau thường có khả năng tương thích cao:
+Depending on contracts and clients, these changes are generally higher-compatibility:
 
-- Thêm endpoint mới mà không thay endpoint cũ.
-- Thêm response field tùy chọn khi client cho phép bỏ qua field lạ.
-- Thêm request field tùy chọn có default hợp lý ở server.
-- Mở rộng enum chỉ khi consumer đã được thiết kế để xử lý giá trị chưa biết.
-- Thêm header tùy chọn không làm thay đổi hành vi của client cũ.
+- Adding a new endpoint without modifying existing endpoints.
+- Adding an optional response field when clients ignore unknown fields.
+- Adding an optional request field with a sensible server-side default.
+- Extending an enum only when consumers are designed to handle unknown values.
+- Adding an optional header that does not alter old client behavior.
 
-Ngay cả thay đổi “thêm field” cũng có thể breaking nếu client dùng schema strict, deserialize thành kiểu không cho phép unknown property, hoặc coi field mới là bắt buộc.
+Even "adding a field" can be breaking if clients use strict schemas, deserialize into types disallowing unknown properties, or treat new fields as mandatory.
 
-### 4.2. Các thay đổi có nguy cơ breaking
+### 4.2. Potentially Breaking Changes
 
-| Thay đổi | Vì sao có thể phá client/consumer? | Cách giảm rủi ro |
+| Change | Why It Can Break Clients/Consumers | Risk Mitigation |
 |---|---|---|
-| Xóa hoặc đổi tên field | Client cũ vẫn đọc tên cũ | Thêm field mới, duy trì field cũ trong giai đoạn chuyển đổi |
-| Đổi kiểu dữ liệu | Client kỳ vọng string nhưng nhận number/object | Giữ kiểu cũ hoặc tạo version/field mới |
-| Chuyển field optional thành required | Request cũ không gửi field | Có default, rollout client trước hoặc thêm endpoint/version mới |
-| Thay enum bằng tập giá trị mới | Client có thể từ chối giá trị lạ | Thiết kế unknown/default handling và kiểm thử |
-| Đổi status code hoặc error format | Client retry/hiển thị sai | Giữ semantics cũ hoặc version contract |
-| Đổi ý nghĩa field mà giữ nguyên tên | Không lỗi parse nhưng sai nghiệp vụ | Đặt tên/contract mới và migration có kiểm soát |
-| Thay auth scope hoặc token claim | Client/service không đủ quyền | Kiểm tra token, role và rollout quyền trước code |
-| Thay pagination/sort semantics | Client bỏ sót hoặc lặp bản ghi | Giữ semantics, bổ sung tham số có default tương thích |
+| Removing or renaming a field | Old clients still read the old name | Add the new field while keeping the old field during transition |
+| Changing a data type | Clients expect a string but receive a number/object | Keep the old type or introduce a new version/field |
+| Making an optional field required | Old requests omit the field | Provide defaults, roll out clients first, or add a new endpoint/version |
+| Replacing an enum with new values | Clients may reject unknown values | Design unknown/default handling and test thoroughly |
+| Changing status codes or error formats | Clients retry or render errors incorrectly | Preserve old semantics or version the contract |
+| Changing field semantics while keeping name | No parse error, yet wrong business behavior | Introduce a new name/contract and migrate controllably |
+| Changing auth scopes or token claims | Clients/services lack required permissions | Check tokens, roles, and roll out permissions before code |
+| Changing pagination/sort semantics | Clients skip or duplicate records | Preserve semantics; add parameters with compatible defaults |
 
-### 4.3. Ví dụ thay đổi response có tương thích
+### 4.3. Example of a Compatible Response Change
 
-Giả sử API cũ trả:
+Suppose the old API returns:
 
 ```json
 {
@@ -119,7 +119,7 @@ Giả sử API cũ trả:
 }
 ```
 
-Phiên bản mới cần trả tên đầy đủ theo mô hình mới. Một quá trình chuyển đổi an toàn có thể trả cả hai field:
+The new version needs to return the full name under a new model. A safe transition can return both fields:
 
 ```json
 {
@@ -130,110 +130,110 @@ Phiên bản mới cần trả tên đầy đủ theo mô hình mới. Một qu�
 }
 ```
 
-Sau khi client và consumer đã chuyển sang `fullName`, đội phát triển có thể ngừng dùng `customerName`, theo dõi telemetry để xác nhận không còn consumer phụ thuộc, rồi mới xóa field cũ trong một release riêng.
+Once clients and consumers migrate to `fullName`, the development team can deprecate `customerName`, monitor telemetry to confirm zero consumers still rely on it, and only then remove the old field in a separate release.
 
-Nếu đổi trực tiếp `customerName` thành `fullName`, client cũ có thể mất dữ liệu ngay khi request được route đến v2.
+Renaming `customerName` directly to `fullName` can break old clients the moment requests route to v2.
 
-### 4.4. API versioning và deprecation
+### 4.4. API Versioning and Deprecation
 
-Có thể quản lý breaking change bằng version rõ ràng như `/v1/orders` và `/v2/orders`, hoặc header/media type versioning tùy kiến trúc. Versioning giúp hai contract tồn tại đồng thời nhưng làm tăng chi phí duy trì, tài liệu, kiểm thử và vận hành.
+Breaking changes can be managed through explicit versioning such as `/v1/orders` and `/v2/orders`, or header/media-type versioning depending on architecture. Versioning lets two contracts coexist but increases maintenance, documentation, testing, and operational overhead.
 
-Một quy trình deprecation nên có:
+A deprecation workflow should include:
 
-1. Công bố field/endpoint cũ sẽ bị loại bỏ và mốc thời gian.
-2. Đo lượng request và consumer vẫn dùng contract cũ.
-3. Cung cấp migration guide và thời gian chuyển đổi.
-4. Giữ hành vi cũ trong cửa sổ hỗ trợ đã cam kết.
-5. Chỉ xóa sau khi có bằng chứng consumer đã chuyển và không còn traffic hợp lệ cần contract cũ.
+1. Announce the deprecated field/endpoint and retirement timeline.
+2. Measure request volume and consumers still calling the old contract.
+3. Provide a migration guide and transition period.
+4. Preserve old behavior throughout the committed support window.
+5. Remove it only after proving consumers migrated and no valid traffic needs the old contract.
 
-Không dùng version mới để che giấu một thay đổi không được kiểm tra. Dù có /v2, dữ liệu dùng chung và các service phụ thuộc vẫn phải tương thích.
+Never use a new version to hide an untested breaking change. Even with `/v2`, shared data and downstream services must remain compatible.
 
-## 5. Kiểm tra tương thích database schema
+## 5. Checking Database Schema Compatibility
 
-Database schema là hợp đồng giữa ứng dụng và dữ liệu. Nó bao gồm bảng, cột, kiểu dữ liệu, nullability, default, index, constraint, foreign key, trigger, view, stored procedure và quyền truy cập.
+A database schema is a contract between the application and its data. It spans tables, columns, data types, nullability, defaults, indexes, constraints, foreign keys, triggers, views, stored procedures, and access privileges.
 
-### 5.1. Các thao tác schema có rủi ro khác nhau
+### 5.1. Schema Operations Carry Different Risks
 
-| Thao tác | Rủi ro khi hai phiên bản cùng chạy | Cách xử lý |
+| Operation | Risk When Two Versions Coexist | Handling Approach |
 |---|---|---|
-| Thêm cột nullable | Thường thấp, nhưng có thể ảnh hưởng lock/DDL | Đo tác động DDL, giữ code cũ đọc được |
-| Thêm cột NOT NULL không default | Insert cũ có thể thất bại | Thêm nullable/default phù hợp, backfill, rồi mới đặt NOT NULL |
-| Đổi tên cột | Code cũ không tìm thấy cột | Thêm cột mới, dual-read/write có kế hoạch, loại bỏ cột cũ sau |
-| Xóa cột | Code cũ và rollback có thể lỗi | Chỉ contract sau khi không còn consumer |
-| Đổi kiểu dữ liệu | Query, index hoặc ORM có thể không tương thích | Chuyển đổi theo giai đoạn, kiểm tra dữ liệu và hiệu năng |
-| Thêm constraint | Dữ liệu hiện có có thể vi phạm; write mới có thể bị từ chối | Audit/backfill và validate trước khi enforce |
-| Thêm index lớn | DDL có thể khóa bảng hoặc tăng I/O | Dùng cách tạo index online/concurrently nếu DB hỗ trợ và đánh giá tải |
+| Adding a nullable column | Usually low, though DDL/locks can still impact load | Measure DDL impact; ensure old code keeps reading |
+| Adding a NOT NULL column without default | Old inserts fail | Add nullable or with suitable default, backfill, then enforce NOT NULL |
+| Renaming a column | Old code cannot find the column | Add new column, run planned dual-read/write, drop old column later |
+| Dropping a column | Old code and rollback fail | Contract only after zero consumers remain |
+| Changing data type | Queries, indexes, or ORMs may break | Migrate in phases; check data and performance |
+| Adding a constraint | Existing rows may violate it; new writes may reject | Audit/backfill and validate before enforcing |
+| Adding a large index | DDL may lock table or spike I/O | Use online/concurrent index creation if supported and assess load |
 
-“DDL không phá ứng dụng” không có nghĩa là “DDL không có tác động vận hành”. Migration thêm index có thể tiêu thụ I/O/CPU; thay kiểu dữ liệu có thể khóa bảng; backfill lớn có thể làm tăng replication lag. Cần xem tài liệu của hệ quản trị DB và thử trên dữ liệu gần với production.
+"DDL does not break the app" does not mean "DDL has zero operational impact." Adding an index can saturate I/O/CPU; altering a column type can lock tables; massive backfills can spike replication lag. Consult your DBMS documentation and test on production-like data.
 
 ### 5.2. Expand–Migrate–Contract
 
-Đây là mẫu tiến hóa schema theo từng giai đoạn để phiên bản cũ và mới cùng tồn tại.
+This phased schema evolution pattern lets old and new versions coexist.
 
-**Giai đoạn 1 — Expand**
+**Phase 1 — Expand**
 
-- Thêm cột hoặc cấu trúc mới theo cách không phá code hiện tại.
-- Giữ cột cũ.
-- Deploy ứng dụng có khả năng đọc dữ liệu cũ và mới.
-- Nếu cần ghi hai nơi, xác định nguồn dữ liệu chuẩn và cơ chế tránh lệch.
+- Add new columns or structures without breaking existing code.
+- Retain old columns.
+- Deploy application code capable of reading both old and new data.
+- If dual-writing, designate the authoritative source and prevent divergence.
 
-**Giai đoạn 2 — Migrate**
+**Phase 2 — Migrate**
 
-- Backfill dữ liệu cũ sang cấu trúc mới theo batch có thể retry.
-- Theo dõi số bản ghi, lỗi, lag và thời gian.
-- Chuyển dần code sang đọc cấu trúc mới.
-- Đảm bảo writer cũ và mới không ghi ra hai giá trị mâu thuẫn.
+- Backfill old data into new structures in retryable batches.
+- Monitor row counts, errors, lag, and duration.
+- Gradually switch code to read from the new structure.
+- Ensure old and new writers do not write conflicting values.
 
-**Giai đoạn 3 — Verify**
+**Phase 3 — Verify**
 
-- Kiểm tra dữ liệu đầy đủ, không mất hoặc nhân đôi.
-- Chạy cả phiên bản cũ và mới với schema hiện tại.
-- Xác minh rollback image về phiên bản cũ vẫn đọc/ghi được.
-- Xác nhận backup/restore và kế hoạch sửa dữ liệu nếu migration lỗi.
+- Verify data completeness with zero loss or duplication.
+- Run both old and new versions against the current schema.
+- Confirm rolling back the image to the old version still reads and writes properly.
+- Verify backups/restores and data-repair plans if migration fails.
 
-**Giai đoạn 4 — Contract**
+**Phase 4 — Contract**
 
-- Chỉ sau khi không còn code/consumer dùng cấu trúc cũ, xóa cột cũ hoặc constraint cũ.
-- Thực hiện trong một thay đổi riêng, có theo dõi và kế hoạch phục hồi dữ liệu phù hợp.
+- Only after zero code or consumers use the old structure, drop old columns or constraints.
+- Execute in a separate change with monitoring and an appropriate data recovery plan.
 
-### 5.3. Ví dụ đổi tên cột an toàn
+### 5.3. Example: Safely Renaming a Column
 
-Giả sử bảng `orders` đang có cột `customer_name`, v2 muốn dùng `buyer_name`.
+Suppose the `orders` table has column `customer_name`, and v2 wants to use `buyer_name`.
 
 ```sql
--- Expand: thêm cột mới, giữ cột cũ.
+-- Expand: add the new column while keeping the old column.
 ALTER TABLE orders ADD COLUMN buyer_name VARCHAR(200);
 
--- Backfill theo batch trong migration job:
+-- Batch backfill in a migration job:
 -- UPDATE orders
 -- SET buyer_name = customer_name
 -- WHERE buyer_name IS NULL
 --   AND id BETWEEN :start_id AND :end_id;
 ```
 
-Sau đó ứng dụng có thể đọc theo thứ tự ưu tiên: `buyer_name` nếu có, nếu không thì fallback `customer_name`. Trong giai đoạn dual-write, phải bảo đảm mọi đường ghi đều cập nhật nhất quán hai cột hoặc có cơ chế đồng bộ đáng tin cậy.
+The application can then read with fallback priority: `buyer_name` if populated, otherwise `customer_name`. During dual-write, ensure every write path updates both columns consistently or uses a reliable synchronization mechanism.
 
-Khi tất cả writer đã ghi field mới và backfill hoàn tất, kiểm tra không còn reader phụ thuộc field cũ. Chỉ sau khi cửa sổ rollback kết thúc mới xóa `customer_name` trong một migration riêng.
+Once all writers populate the new field and backfill completes, verify no readers depend on the old field. Only after the rollback window closes should `customer_name` be dropped in a separate migration.
 
-Không chạy backfill hàng triệu bản ghi trong một transaction lớn nếu nó gây lock, log tăng mạnh hoặc replication lag. Chia batch, có checkpoint, giới hạn tốc độ và cơ chế retry idempotent.
+Never backfill millions of rows in one giant transaction if doing so causes locks, transaction log bloat, or replication lag. Split into batches with checkpoints, rate limits, and idempotent retries.
 
-## 6. Kiểm tra event, message và queue contract
+## 6. Checking Event, Message, and Queue Contracts
 
-Không chỉ API đồng bộ mới cần tương thích. Các event trong Kafka, message trong RabbitMQ, queue job, webhook và payload lưu trữ lâu dài cũng là contract.
+Compatibility isn't limited to synchronous APIs. Kafka events, RabbitMQ messages, queue jobs, webhooks, and long-lived stored payloads are contracts too.
 
-Một producer v2 có thể phát event trong khi consumer v1 vẫn đang chạy. Queue có thể giữ message nhiều giờ hoặc nhiều ngày; rollback producer không làm biến mất message đã ghi.
+A v2 producer may emit events while v1 consumers are still running. Queues may hold messages for hours or days; rolling back a producer does not erase messages already published.
 
-### 6.1. Quy tắc tiến hóa event an toàn
+### 6.1. Rules for Safe Event Evolution
 
-- Ưu tiên thêm field tùy chọn có default/semantics rõ.
-- Consumer nên bỏ qua field không biết nếu contract cho phép.
-- Không đổi ý nghĩa field hiện có mà giữ nguyên tên.
-- Tránh đổi kiểu field hoặc tái sử dụng tên field cho nghĩa khác.
-- Khi cần loại bỏ field, duy trì trong giai đoạn deprecation và xác minh toàn bộ consumer.
-- Có version/schema identifier nếu nền tảng cần quản lý nhiều contract.
-- Giữ tính tương thích của message đã lưu trong queue, dead-letter queue và event archive.
+- Prefer adding optional fields with clear defaults and semantics.
+- Consumers should ignore unknown fields when the contract permits.
+- Never change an existing field's meaning while keeping its name.
+- Avoid changing a field's type or reusing a field name for a different purpose.
+- When removing a field, keep it through a deprecation phase and verify all consumers.
+- Include version/schema identifiers if the platform manages multiple contracts.
+- Preserve compatibility with messages already sitting in queues, dead-letter queues, and event archives.
 
-Ví dụ event cũ:
+Example old event:
 
 ```json
 {
@@ -243,7 +243,7 @@ Ví dụ event cũ:
 }
 ```
 
-Event mới thêm field tùy chọn:
+New event adding an optional field:
 
 ```json
 {
@@ -254,91 +254,91 @@ Event mới thêm field tùy chọn:
 }
 ```
 
-Consumer cũ có thể tiếp tục xử lý nếu parser chấp nhận field lạ và nghiệp vụ cũ không cần field đó. Nếu currency bắt buộc để tính toán đúng, cần xác định cách consumer cũ xử lý an toàn, ví dụ default có căn cứ hoặc phát event version mới và định tuyến tới consumer tương ứng.
+Old consumers can keep processing if their parser tolerates unknown fields and old business logic does not need the field. If `currency` is mandatory for accurate calculation, determine how old consumers stay safe—such as a sound default, or emitting a new event version routed to matching consumers.
 
-### 6.2. Consumer-driven contract
+### 6.2. Consumer-Driven Contracts
 
-Với hệ thống có nhiều service, producer không thể tự biết tất cả giả định của consumer. Consumer-driven contract test ghi lại cách consumer gọi API hoặc đọc event, rồi kiểm tra provider có còn đáp ứng contract đó không.
+In multi-service systems, producers cannot guess every consumer assumption. Consumer-driven contract tests capture how consumers call APIs or read events, then verify whether the provider still satisfies those contracts.
 
-Contract test hữu ích để phát hiện:
+Contract tests effectively catch:
 
-- Field bị xóa hoặc đổi kiểu.
-- Status code thay đổi.
-- Authentication/authorization scope bị thiếu.
-- Event thiếu field mà consumer yêu cầu.
-- Semantics response hoặc error format thay đổi.
+- Removed or type-changed fields.
+- Changed status codes.
+- Missing authentication/authorization scopes.
+- Events missing fields required by consumers.
+- Altered response semantics or error formats.
 
-Contract test không thay thế integration test, kiểm tra tải, migration test hoặc xác minh hành vi nghiệp vụ. Nó chỉ kiểm tra những giả định đã được mô tả trong contract.
+Contract tests do not replace integration tests, load tests, migration tests, or business-behavior verification. They only validate assumptions explicitly captured in the contract.
 
-## 7. Kiểm tra phụ thuộc và tương thích runtime
+## 7. Checking Dependency and Runtime Compatibility
 
-Một phiên bản ứng dụng còn phụ thuộc vào runtime, thư viện, nền tảng, service bên ngoài và cấu hình môi trường. Dependency compatibility cần được kiểm tra trước khi rollout, không chỉ sau khi Pod đã khởi chạy.
+An application release also depends on runtimes, libraries, platforms, external services, and environment configurations. Dependency compatibility must be checked prior to rollout, not discovered after Pods boot.
 
-### 7.1. Nhóm phụ thuộc cần rà soát
+### 7.1. Dependency Groups to Audit
 
-| Nhóm | Câu hỏi cần kiểm tra | Ví dụ rủi ro |
+| Group | Questions to Check | Example Risk |
 |---|---|---|
-| Runtime và nền tảng | Phiên bản ngôn ngữ, JVM/Node/Python, OS image có được hỗ trợ? | Binary dùng API runtime mới nhưng base image cũ |
-| Thư viện/SDK | Dependency có API/ABI tương thích? License và lỗ hổng đã được rà soát? | SDK đổi cách retry hoặc timeout |
-| Database driver/ORM | Driver hỗ trợ server version và kiểu dữ liệu? | ORM sinh SQL không tương thích |
-| Cache | Key format, serialization, TTL có tương thích? | v2 ghi object mới, v1 không deserialize được |
-| Queue/broker | Protocol, auth, consumer group, message format có tương thích? | Worker cũ không đọc event mới |
-| Service nội bộ | API contract, TLS, auth, timeout và rate limit có phù hợp? | Service downstream chưa có endpoint mới |
-| Cloud/Kubernetes | API version, admission policy, CNI, CSI, ingress/Gateway controller? | Manifest dùng field chưa được cluster hỗ trợ |
-| Secret/config | Tên key, kiểu dữ liệu, quyền và thời điểm rotate? | v2 yêu cầu secret mới nhưng chưa được cấp |
-| Network/security | DNS, firewall, egress, certificate, IAM/RBAC? | Pod mới không truy cập được dependency |
-| Observability | Agent/collector có nhận format metric/log mới? | Dashboard mất phân biệt version hoặc log parser lỗi |
+| Runtime & platform | Are language versions, JVM/Node/Python, and OS images supported? | Binary calls newer runtime APIs on an older base image |
+| Libraries / SDKs | Are dependency APIs/ABIs compatible? Reviewed for licenses and CVEs? | SDK changes default retry or timeout behavior |
+| DB driver / ORM | Does the driver support the server version and data types? | ORM generates incompatible SQL |
+| Cache | Are key formats, serialization, and TTL compatible? | v2 writes new objects that v1 fails to deserialize |
+| Queue / broker | Are protocols, auth, consumer groups, and message formats compatible? | Old workers fail to parse new events |
+| Internal services | Are API contracts, TLS, auth, timeouts, and rate limits aligned? | Downstream service lacks the new endpoint |
+| Cloud / Kubernetes | API versions, admission policies, CNI, CSI, ingress/Gateway controllers? | Manifest uses fields unsupported by the cluster |
+| Secrets / config | Key names, data types, permissions, and rotation timing? | v2 requires a new secret not yet provisioned |
+| Network / security | DNS, firewalls, egress, certificates, IAM/RBAC? | New Pods cannot reach dependencies |
+| Observability | Do agents/collectors accept new metric/log formats? | Dashboards lose version splits or log parsers fail |
 
-### 7.2. Ma trận phiên bản dependency
+### 7.2. Dependency Version Matrix
 
-Tạo danh sách phiên bản tối thiểu cần tương thích:
+Maintain a minimum compatibility matrix:
 
-| Thành phần | Phiên bản hiện tại | Phiên bản mới yêu cầu | Kiểm tra bắt buộc |
+| Component | Current Version | New Version Required | Mandatory Check |
 |---|---|---|---|
-| Kubernetes | Cluster hiện tại | API/resource version được hỗ trợ | Server-side dry-run, policy và controller |
-| Runtime | Runtime v1 | Runtime v2 hoặc cùng major | Build/test trên image production |
-| Database | DB hiện tại | Schema sau migration | Migration test, rollback compatibility |
-| Cache | Serialization cũ | Format mới | v1 đọc được dữ liệu v2 hoặc namespace/key tách biệt |
-| Broker | Broker hiện tại | Protocol/schema mới | Consumer cũ đọc event mới, replay test |
-| Downstream API | Contract hiện tại | Endpoint/field mới | Contract test và auth check |
+| Kubernetes | Current cluster | Supported API/resource versions | Server-side dry-run, policy, and controller checks |
+| Runtime | Runtime v1 | Runtime v2 or same major | Build/test against production image |
+| Database | Current DB | Post-migration schema | Migration test, rollback compatibility |
+| Cache | Old serialization | New format | v1 reads v2 data or isolated namespaces/keys |
+| Broker | Current broker | New protocol/schema | Old consumer reads new events, replay test |
+| Downstream API | Current contract | New endpoint/field | Contract test and auth check |
 
-Không nên chỉ ghi “đã nâng thư viện”. Cần ghi dependency nào đổi, phiên bản tối thiểu, thành phần nào gọi nó và bằng chứng test.
+Never simply log "upgraded library." Record which dependency changed, minimum version, callers, and test evidence.
 
-## 8. Ma trận tương thích giữa các phiên bản
+## 8. Cross-Version Compatibility Matrix
 
-Trước rollout, liệt kê những phiên bản có thể cùng tồn tại và các hướng giao tiếp cần kiểm tra.
+Before rollout, list all versions that may coexist and every communication path to verify.
 
-Ví dụ:
+Example:
 
 | Producer / Consumer | Consumer v1 | Consumer v2 |
 |---|---|---|
-| Producer v1 | Tương thích baseline | v2 phải đọc được dữ liệu v1 |
-| Producer v2 | v1 phải chịu được dữ liệu v2 nếu cùng tồn tại | Tương thích baseline mới |
+| Producer v1 | Baseline compatibility | v2 must read v1 data |
+| Producer v2 | v1 must tolerate v2 data while coexisting | New baseline compatibility |
 
-Điền trạng thái bằng bằng chứng, không đánh dấu PASS theo giả định. Các ô có thể là PASS, FAIL, NOT TESTED hoặc NOT APPLICABLE kèm link test/log.
+Populate cell statuses with evidence, never mark PASS by assumption. Cells can read PASS, FAIL, NOT TESTED, or NOT APPLICABLE with test/log links.
 
-Trong rollout Rolling Update, thường có thể gặp ít nhất bốn cặp: producer v1 → consumer v1, producer v1 → consumer v2, producer v2 → consumer v1 và producer v2 → consumer v2. Nếu v1/v2 cùng truy cập DB, cần kiểm tra reader/writer compatibility tương ứng.
+During a Rolling Update, at least four pairs commonly occur: producer v1 → consumer v1, producer v1 → consumer v2, producer v2 → consumer v1, and producer v2 → consumer v2. If v1 and v2 share a DB, verify reader/writer compatibility accordingly.
 
-Với API, ma trận nên thêm client mobile/web phiên bản cũ và mới. Với event, thêm message đã nằm trong queue trước khi deploy. Với database, thêm trạng thái schema trước migration, sau Expand, sau Migrate và sau Contract.
+For APIs, include old and new mobile/web clients in the matrix. For events, include pre-deploy queued messages. For databases, include schema states before migration, after Expand, after Migrate, and after Contract.
 
-## 9. Kiểm thử tương thích trước khi triển khai
+## 9. Compatibility Testing Before Deployment
 
-Một bộ kiểm thử có thể chia thành nhiều lớp:
+A comprehensive test suite spans multiple layers:
 
-1. **Unit test:** kiểm tra logic chuyển đổi và xử lý dữ liệu.
-2. **Schema validation:** validate request/response/event theo schema đã công bố.
-3. **Consumer-driven contract test:** provider vẫn đáp ứng yêu cầu của consumer.
-4. **Integration test:** kết nối thật với DB, cache, broker, service downstream.
-5. **Migration test:** nâng DB từ snapshot gần production, kiểm tra dữ liệu và thời gian migration.
-6. **Mixed-version test:** chạy v1 và v2 cùng lúc, thử request, write, read, retry và rollback.
-7. **Replay test:** phát lại message cũ từ queue/archive vào consumer mới.
-8. **Load/performance test:** xác minh query, connection pool, serialization và downstream không suy giảm dưới tải.
-9. **Security/config test:** xác minh token, secret, TLS, IAM/RBAC và policy.
-10. **Rollback test:** triển khai v2, áp dụng migration tương thích, sau đó quay lại v1 và kiểm tra hệ thống.
+1. **Unit tests:** verify conversion logic and data handling.
+2. **Schema validation:** validate requests/responses/events against published schemas.
+3. **Consumer-driven contract tests:** confirm provider still meets consumer expectations.
+4. **Integration tests:** test live connections to DBs, caches, brokers, and downstream services.
+5. **Migration tests:** upgrade a DB from a production-like snapshot; check data integrity and migration duration.
+6. **Mixed-version tests:** run v1 and v2 concurrently; exercise requests, writes, reads, retries, and rollback.
+7. **Replay tests:** replay older messages from queues/archives into the new consumer.
+8. **Load/performance tests:** confirm queries, connection pools, serialization, and downstreams don't degrade under load.
+9. **Security/config tests:** verify tokens, secrets, TLS, IAM/RBAC, and policies.
+10. **Rollback tests:** deploy v2, apply compatible migrations, then revert to v1 and verify system health.
 
-### Ví dụ kiểm tra contract trong pipeline
+### Example Contract Check in a Pipeline
 
-Một pipeline có thể chạy contract test trước khi tạo release artifact:
+A pipeline can run contract tests prior to producing a release artifact:
 
 ```yaml
 name: contract-check
@@ -356,150 +356,149 @@ jobs:
         run: ./scripts/test-provider-contracts.sh
 ```
 
-Đây là khung minh họa. Tên runtime, lệnh script và cách lưu/publish contract phải thay bằng công cụ thực tế của dự án. Pipeline chỉ có ý nghĩa khi contract test bao phủ consumer đang được hỗ trợ và thất bại sẽ chặn merge/release theo chính sách.
+This is an illustrative skeleton. Runtime setup, script commands, and contract publishing must match your project's actual tooling. Pipelines only add safety when contract tests cover supported consumers and failures block merges/releases per policy.
 
-### Kiểm tra manifest Kubernetes trước khi áp dụng
+### Validating Kubernetes Manifests Before Applying
 
-Có thể dùng server-side dry-run để kiểm tra schema API và admission policy trên cluster:
+Use server-side dry-run to check API schemas and admission policies on the cluster:
 
 ```bash
 kubectl apply --dry-run=server -f deployment.yaml
 kubectl diff -f deployment.yaml
 ```
 
-Dry-run kiểm tra khả năng API server chấp nhận tài nguyên và một phần admission logic; nó không chứng minh image chạy được, DB tương thích hoặc downstream có thể phục vụ. Vẫn cần integration và mixed-version test.
+Dry-run verifies API server resource acceptance and part of admission logic; it does not prove the image runs, the DB is compatible, or downstreams can serve traffic. Integration and mixed-version tests remain essential.
 
-## 10. Sắp xếp thứ tự triển khai theo quan hệ phụ thuộc
+## 10. Sequencing Deployments by Dependency Order
 
-Khi nhiều service cùng thay đổi, thứ tự rollout có thể quyết định thành công.
+When multiple services change together, rollout order can determine success.
 
-Một nguyên tắc thường dùng là **mở rộng contract trước, chuyển consumer/producer sau, thu hẹp contract cuối cùng**:
+A reliable rule of thumb is **expand contracts first, switch consumers/producers next, contract schemas last**:
 
-1. Mở rộng database/API/event schema để chấp nhận cả định dạng cũ và mới.
-2. Triển khai provider hoặc consumer có khả năng hiểu cả hai định dạng.
-3. Chuyển từng nhóm consumer sang contract mới và theo dõi.
-4. Chuyển producer sang ghi/phát định dạng mới theo kế hoạch.
-5. Đo và xác nhận không còn consumer phụ thuộc định dạng cũ.
-6. Chỉ sau cửa sổ rollback mới xóa field, endpoint hoặc schema cũ.
+1. Expand database/API/event schemas to accept both old and new formats.
+2. Deploy providers or consumers capable of understanding both formats.
+3. Migrate consumer groups to the new contract and observe.
+4. Switch producers to write/emit the new format as planned.
+5. Measure and confirm no consumers depend on the old format.
+6. Only after the rollback window closes, drop old fields, endpoints, or schema elements.
 
-Thứ tự cụ thể phụ thuộc chiều dữ liệu. Ví dụ nếu consumer mới cần field mới do producer cung cấp, phải bảo đảm consumer có thể chịu được khi field chưa xuất hiện trước khi producer bắt đầu phát field đó. Nếu producer mới phát field ngay khi deploy và consumer cũ strict, phải nâng consumer hoặc giữ producer ở định dạng cũ cho tới khi consumer tương thích.
+Exact sequencing follows data flow direction. For instance, if a new consumer requires a new field supplied by a producer, ensure the consumer handles the field being absent before the producer starts emitting it. If a new producer immediately emits a field that strict old consumers reject, upgrade consumers first or hold the producer on the old format until consumers are compatible.
 
-### Sơ đồ triển khai an toàn
+### Safe Deployment Flow Diagram
 
 ```mermaid
 flowchart TD
-  A[Liệt kê API, schema và dependency] --> B[Đánh giá breaking changes]
-  B --> C{Tương thích v1/v2?}
-  C -->|Chưa| D[Thiết kế adapter hoặc migration theo giai đoạn]
-  D --> E[Contract, integration và migration tests]
-  C -->|Rồi| E
-  E --> F{Tất cả kiểm tra PASS?}
-  F -->|Không| G[Dừng release, sửa contract]
-  F -->|Có| H[Expand schema / deploy tương thích]
+  A[Inventory APIs, schemas, and dependencies] --> B[Assess breaking changes]
+  B --> C{v1/v2 compatible?}
+  C -->|Not yet| D[Design adapters or phased migrations]
+  D --> E[Contract, integration, and migration tests]
+  C -->|Yes| E
+  E --> F{All checks PASS?}
+  F -->|No| G[Halt release, fix contracts]
+  F -->|Yes| H[Expand schema / deploy compatible build]
   H --> I[Mixed-version rollout]
-  I --> J[Quan sát lỗi, dữ liệu và dependency]
-  J --> K{Ổn định và hết rollback window?}
-  K -->|Không| L[Rollback code / route, giữ schema cũ]
-  K -->|Có| M[Contract: dọn cấu trúc cũ]
+  I --> J[Observe errors, data, and dependencies]
+  J --> K{Stable and rollback window closed?}
+  K -->|No| L[Roll back code / route, preserve old schema]
+  K -->|Yes| M[Contract: clean up old structures]
 ```
 
-## 11. Liên hệ với Recreate, Rolling Update, Blue-Green và Canary
+## 11. Linking to Recreate, Rolling Update, Blue-Green, and Canary
 
-Tương thích là yêu cầu chung cho cả bốn chiến lược; khác nhau ở khoảng thời gian các phiên bản cùng tồn tại và cách request tiếp cận chúng.
+Compatibility applies to all four strategies; what varies is how long versions overlap and how requests reach them.
 
-| Chiến lược | Tình huống tương thích cần đặc biệt chú ý | Kiểm tra trước rollout |
+| Strategy | Compatibility Scenarios Requiring Extra Attention | Pre-Rollout Verification |
 |---|---|---|
-| **Recreate** | Client cũ, message tồn đọng, dữ liệu/schema hiện hữu vẫn tồn tại dù không chạy song song Pod | v2 đọc dữ liệu cũ, client cũ được hỗ trợ, queue replay và migration |
-| **Rolling Update** | v1/v2 cùng chạy và cùng đọc/ghi DB, cache, queue | Full compatibility trong cửa sổ mixed-version, graceful shutdown, API/event contract |
-| **Blue-Green** | Blue và Green cùng truy cập tài nguyên chung; rollback route về Blue | Blue đọc được dữ liệu do Green ghi; config, secret, session và dependency của cả hai môi trường |
-| **Canary** | Một phần traffic dùng v2, nhưng side effect có thể ảnh hưởng dữ liệu và dịch vụ chung | Contract theo backend, metric phân biệt version, dữ liệu an toàn khi dừng Canary |
+| **Recreate** | Old clients, queued messages, and existing DB schemas persist even without parallel Pods | v2 reads old data, old clients supported, queue replay and migrations |
+| **Rolling Update** | v1/v2 run concurrently and share DB, cache, and queues | Full compatibility across mixed-version window, graceful shutdown, API/event contracts |
+| **Blue-Green** | Blue and Green access shared resources; route rollback returns to Blue | Blue reads data written by Green; config, secrets, sessions, and dependencies of both |
+| **Canary** | Fraction of traffic hits v2, yet side effects can impact shared data and services | Per-backend contracts, version-split metrics, data safety when stopping Canary |
 
-**Recreate không xóa nhu cầu tương thích.** Mobile app cũ có thể tiếp tục gọi API sau khi backend đổi; message cũ vẫn nằm trong queue; DB vẫn chứa record theo schema cũ. **Blue-Green cũng không tạo hai database độc lập mặc định.** Nếu Blue và Green dùng chung DB, thay đổi schema vẫn phải tương thích hai chiều trong thời gian giữ Blue.
+**Recreate does not eliminate compatibility needs.** Old mobile apps keep calling APIs after backend swaps; old messages sit in queues; DBs still hold old-schema rows. **Blue-Green also does not create two isolated databases by default.** If Blue and Green share a DB, schema changes still require bidirectional compatibility while Blue is retained.
 
-## 12. Rollback: code cũ phải hiểu được trạng thái dữ liệu mới
+## 12. Rollback: Old Code Must Understand New Data State
 
-Rollback không chỉ là đưa image tag về bản trước. Trước khi triển khai, hãy trả lời:
+Rollback is not merely reverting an image tag. Before deploying, answer:
 
-- v1 có đọc được tất cả record mà v2 có thể tạo ra không?
-- v1 có xử lý được event/message mà v2 đã phát không?
-- v1 có hoạt động với API/dependency đang được nâng cấp không?
-- Migration có thể đảo ngược an toàn không, hay cần forward-fix/restore?
-- Nếu v2 ghi dữ liệu sai, cách phát hiện và sửa dữ liệu là gì?
-- Có thể giữ schema mở rộng trong bao lâu trước khi contract?
+- Can v1 read all records v2 might create?
+- Can v1 handle events/messages v2 already emitted?
+- Does v1 work with upgraded APIs/dependencies?
+- Can the migration be safely reversed, or is a forward-fix/restore required?
+- If v2 writes corrupted data, how will it be detected and repaired?
+- How long can the expanded schema remain before contracting?
 
-Một số thay đổi dữ liệu không thể rollback bằng SQL đơn giản: gộp hai field làm mất nguồn ban đầu, làm tròn tiền, xóa dữ liệu, gửi thanh toán, gửi email hoặc phát event cho hệ thống ngoài. Cần backup/restore đã thử, audit log, idempotency và quy trình compensation/reconciliation.
+Some data changes cannot be undone by simple SQL: merging two fields losing original values, rounding money, deleting data, firing payments, sending emails, or emitting external events. Tested backups/restores, audit logs, idempotency, and compensation/reconciliation workflows are required.
 
-### Mẫu quyết định rollback
+### Rollback Decision Matrix
 
-| Tình huống | Hành động đầu tiên | Điều kiện trước khi rollback code |
+| Scenario | First Action | Precondition Before Rolling Back Code |
 |---|---|---|
-| API v2 trả response sai nhưng schema tương thích | Dừng tăng traffic, route về Stable | Stable còn Ready và nhận được request |
-| v2 ghi dữ liệu sai vào cột mới | Ngừng writer/flag liên quan, khoanh vùng dữ liệu | v1 không đọc dữ liệu sai hoặc đã có kế hoạch sửa |
-| Consumer v1 không đọc event v2 | Dừng producer mới hoặc chuyển về schema cũ | Queue message mới được xử lý/replay an toàn |
-| Dependency mới không tương thích | Dừng rollout, giữ phiên bản dependency an toàn | Binary cũ và cấu hình cũ vẫn hoạt động |
-| Migration phá schema cũ | Khôi phục compatibility bằng forward migration hoặc restore có kiểm soát | Đã xác minh dữ liệu và mọi consumer |
+| API v2 returns wrong responses, schema compatible | Stop traffic increase, route to Stable | Stable is Ready and accepting requests |
+| v2 writes bad data to a new column | Stop writer/toggle flag, isolate corrupted rows | v1 ignores bad data or repair plan is ready |
+| Consumer v1 fails on v2 events | Stop new producer or revert to old schema | New queued messages handled/replayed safely |
+| New dependency incompatible | Halt rollout, keep safe dependency version | Old binaries and config remain functional |
+| Migration broke old schema | Restore compatibility via forward migration or controlled restore | Data and all consumers verified |
 
-Không chạy down migration một cách tự động nếu nó có thể xóa dữ liệu đã ghi sau migration. Với production, nhiều trường hợp an toàn hơn là **forward-fix** để tái lập tương thích, sau đó mới quyết định phiên bản ứng dụng.
+Never run down-migrations automatically if they could delete data written post-migration. In production, a **forward-fix** to restore compatibility before deciding on application versions is frequently safer.
 
-## 13. Bài thực hành: kiểm tra tương thích trước khi rollout checkout-api v2
+## 13. Hands-On Lab: Compatibility Checks Before Rolling Out checkout-api v2
 
-**Bối cảnh:** `checkout-api:v1` đang phục vụ đơn hàng. v2 muốn đổi `customer_name` thành `buyer_name`, thêm event field `currency` và nâng SDK gọi `payment-service`. Cluster dùng Rolling Update, có thể có v1/v2 chạy song song trong 10 phút. Một số mobile client cũ và worker v1 vẫn được hỗ trợ.
+**Scenario:** `checkout-api:v1` currently serves orders. v2 plans to rename `customer_name` to `buyer_name`, add an event field `currency`, and upgrade the SDK calling `payment-service`. The cluster uses Rolling Update, with v1 and v2 potentially running concurrently for 10 minutes. Older mobile clients and v1 workers remain supported.
 
-### Nhiệm vụ
+### Tasks
 
-1. Liệt kê producer/consumer của API, DB, event và payment service.
-2. Đánh dấu từng thay đổi là backward-compatible, forward-compatible, breaking hoặc chưa rõ; ghi giả định.
-3. Thiết kế API response có thể phục vụ client cũ và mới trong giai đoạn chuyển tiếp.
-4. Viết migration Expand–Migrate–Contract cho `buyer_name`; bảo đảm v1 tiếp tục đọc/ghi được trong rollout.
-5. Xác định consumer v1 xử lý event có thêm `currency` thế nào; nếu không thể bỏ qua field lạ, đề xuất versioning hoặc adapter.
-6. Kiểm tra SDK mới tương thích với phiên bản payment service, TLS/auth, timeout và retry.
-7. Lập ma trận test producer/consumer v1/v2, gồm replay message cũ và mixed-version test.
-8. Thực hiện thử nghiệm: deploy v2, tạo request cũ/mới, ghi dữ liệu, đọc từ v1, phát event, rollback image và xác minh.
-9. Chỉ đề xuất xóa cột/field cũ khi có bằng chứng không còn consumer sử dụng và cửa sổ rollback đã kết thúc.
+1. List producers and consumers across the API, DB, events, and payment service.
+2. Classify each change as backward-compatible, forward-compatible, breaking, or unclear; document assumptions.
+3. Design an API response serving both old and new clients during transition.
+4. Write an Expand–Migrate–Contract migration for `buyer_name`, ensuring v1 continues reading and writing throughout rollout.
+5. Determine how v1 workers handle events with added `currency`; if unknown fields break them, propose versioning or an adapter.
+6. Verify the new SDK against the payment service version, TLS/auth, timeouts, and retries.
+7. Build a v1/v2 producer/consumer test matrix including old message replay and mixed-version tests.
+8. Execute a drill: deploy v2, send old/new requests, write data, read from v1, emit events, roll back the image, and verify.
+9. Propose dropping old columns/fields only once telemetry proves zero consumers remain and the rollback window has closed.
 
-### Ví dụ ma trận kiểm tra cho bài tập
+### Example Verification Matrix for the Exercise
 
-| Kiểm tra | Kết quả mong đợi | Bằng chứng |
+| Check | Expected Outcome | Evidence |
 |---|---|---|
-| Client mobile cũ gửi `customerName` tới v2 | API tiếp nhận và xử lý đúng | Contract test |
-| Client mới gửi `buyerName` tới backend cũ trong giai đoạn chuyển tiếp | Adapter/default xử lý được hoặc route theo version | Integration test |
-| v1 đọc record được v2 ghi | Không lỗi schema, kết quả nghiệp vụ đúng | Mixed-version DB test |
-| Worker v1 nhận event có `currency` | Bỏ qua field mới hoặc dùng contract version tương thích | Replay test |
-| v2 gọi payment-service | Auth, TLS, timeout và retry đúng | Dependency integration test |
-| Rollback về v1 sau Expand/Migrate | v1 vẫn hoạt động và dữ liệu không mất | Rollback test |
+| Old mobile client sends `customerName` to v2 | API accepts and processes properly | Contract test |
+| New client sends `buyerName` to old backend during transition | Adapter/default handles it or routes by version | Integration test |
+| v1 reads records written by v2 | Zero schema errors, accurate business result | Mixed-version DB test |
+| Worker v1 receives event with `currency` | Ignores new field or uses compatible contract version | Replay test |
+| v2 calls payment-service | Auth, TLS, timeouts, and retries succeed | Dependency integration test |
+| Rollback to v1 after Expand/Migrate | v1 works and zero data is lost | Rollback test |
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. **Thêm một response field luôn backward-compatible phải không?**  
-   *Không. Client strict có thể từ chối field lạ; phải kiểm tra parser và contract thực tế.*
+1. **Is adding a response field always backward-compatible?**  
+   *No. Strict clients may reject unknown fields; inspect actual parsers and contracts.*
 
-2. **Vì sao thêm cột mới rồi xóa cột cũ ngay trong một release là rủi ro?**  
-   *Pod cũ, worker, job hoặc rollback version vẫn có thể đọc cột cũ.*
+2. **Why is adding a new column and dropping the old column in the same release risky?**  
+   *Old Pods, workers, jobs, or rollback versions may still query the old column.*
 
-3. **Tại sao Recreate vẫn cần tương thích với message cũ?**  
-   *Queue có thể chứa message được phát bởi phiên bản trước và consumer mới phải xử lý chúng.*
+3. **Why does Recreate still require compatibility with older messages?**  
+   *Queues may hold messages emitted by the previous version that the new consumer must process.*
 
-4. **Canary 5% có làm schema migration an toàn hơn không?**  
-   *Không tự động. Migration và side effect thường tác động lên dữ liệu dùng chung, không bị giới hạn theo tỷ trọng traffic.*
+4. **Does a 5% Canary make schema migrations safer?**  
+   *Not automatically. Migrations and side effects typically act on shared data rather than being scoped by traffic weights.*
 
-5. **Khi nào được xóa field cũ?**  
-   *Khi đã xác minh không còn consumer phụ thuộc, dữ liệu mới đầy đủ, cửa sổ rollback kết thúc và có kế hoạch phục hồi phù hợp.*
+5. **When is it safe to drop an old field?**  
+   *Once verified that zero consumers depend on it, new data is backfilled, the rollback window has closed, and a recovery plan exists.*
 
-## 14. Checklist tương thích trước khi cho phép rollout
+## 14. Pre-Rollout Compatibility Checklist
 
-- [ ] Đã liệt kê API client, provider/consumer, worker, queue và downstream service.
-- [ ] Đã phân loại thay đổi thành additive, breaking hoặc chưa rõ.
-- [ ] Đã kiểm tra backward/forward compatibility theo đúng chiều producer–consumer.
-- [ ] Đã kiểm tra request/response, status code, auth, enum, nullability và semantics.
-- [ ] Đã kiểm tra DDL, index, constraint, migration time và tác động lock/I/O.
-- [ ] Đã có kế hoạch Expand–Migrate–Contract khi cần đổi schema.
-- [ ] Đã kiểm tra message cũ trong queue, dead-letter queue và event archive.
-- [ ] Đã rà soát runtime, library, SDK, database driver, cache, broker, secret và cloud/Kubernetes API.
-- [ ] Đã chạy contract, integration, migration, mixed-version và replay test phù hợp.
-- [ ] Đã xác minh phiên bản cũ đọc/ghi được trạng thái dữ liệu sau thay đổi.
-- [ ] Đã xác định ngưỡng dừng, dashboard và owner quyết định rollback.
-- [ ] Đã thử rollback hoặc forward-fix trên dữ liệu đại diện trước production.
-- [ ] Chỉ lên kế hoạch contract/xóa cấu trúc cũ sau khi hết nhu cầu tương thích.
+- [ ] Inventoried API clients, providers/consumers, workers, queues, and downstream services.
+- [ ] Classified changes as additive, breaking, or unclear.
+- [ ] Checked backward/forward compatibility in the exact producer–consumer direction.
+- [ ] Checked requests/responses, status codes, auth, enums, nullability, and semantics.
+- [ ] Evaluated DDL, indexes, constraints, migration duration, and lock/I/O impact.
+- [ ] Established an Expand–Migrate–Contract plan for schema changes.
+- [ ] Checked older messages in queues, dead-letter queues, and event archives.
+- [ ] Audited runtimes, libraries, SDKs, DB drivers, caches, brokers, secrets, and cloud/Kubernetes APIs.
+- [ ] Executed appropriate contract, integration, migration, mixed-version, and replay tests.
+- [ ] Verified the old version reads/writes post-change data state.
+- [ ] Defined stop thresholds, dashboards, and rollback decision owner.
+- [ ] Rehearsed rollback or forward-fix on representative data before production.
+- [ ] Scheduled contraction/cleanup of old structures only after compatibility is no longer needed.
 
-**Kết luận:** kiểm tra API, schema và dependency là bước xác nhận rằng các thành phần có thể cùng hoạt động trong toàn bộ vòng đời rollout. Backward/forward compatibility, contract test và Expand–Migrate–Contract giúp phiên bản cũ/mới cùng tồn tại, bảo vệ dữ liệu và giữ đường rollback khả dụng. Chỉ nên chuyển traffic khi có bằng chứng tương thích ở cả lớp ứng dụng, dữ liệu, message và hạ tầng phụ thuộc.
-
+**Conclusion:** verifying APIs, schemas, and dependencies confirms that all components operate harmoniously throughout the rollout lifecycle. Backward/forward compatibility, contract tests, and Expand–Migrate–Contract enable old and new versions to coexist, protect data, and keep rollback viable. Shift traffic only with compatibility evidence across application, data, messaging, and infrastructure dependency layers.

@@ -1,48 +1,48 @@
-# Theo dõi trạng thái, nhật ký và sự kiện của các service
+# Monitoring Service State, Logs, and Events
 
-## 1. Vì sao vận hành Compose phải nhìn đồng thời trạng thái, log và sự kiện?
+## 1. Why Must Compose Operations Inspect State, Logs, and Events Together?
 
-Một hệ thống Docker Compose có thể gồm `web`, `api`, `db` và `worker`. Lệnh `docker compose up -d` trả về thành công **không đồng nghĩa** toàn bộ ứng dụng sẵn sàng nhận traffic hoặc đang xử lý nghiệp vụ đúng. Một service có thể ở trạng thái `running` nhưng liên tục trả HTTP 500; một container khác đã `exited` sau lỗi cấu hình; database còn đang khởi tạo; hoặc một healthcheck đánh dấu `unhealthy` dù process chính vẫn sống.
+A Docker Compose system might consist of `web`, `api`, `db`, and `worker`. A `docker compose up -d` command returning successfully **does not mean** the entire application is ready to serve traffic or processing business logic correctly. One service may be `running` while constantly returning HTTP 500; another container may have `exited` after a configuration error; the database may still be initializing; or a healthcheck may mark a container `unhealthy` even though the main process is still alive.
 
-Để điều tra, cần ba nguồn tín hiệu bổ sung cho nhau:
+To investigate, three complementary signals are required:
 
-1. **Trạng thái (state):** Hiện service/container đang `running`, `exited`, `restarting`, `healthy` hay `unhealthy`? Container được tạo từ image nào, thuộc project nào, exit code và restart count ra sao?
-2. **Nhật ký (logs):** Process/container đã ghi những gì vào stdout/stderr, khi nào và liên quan tới request/thao tác nào? Có thông báo lỗi khởi động, timeout, permission hoặc dependency không?
-3. **Sự kiện (events):** Docker Engine/Compose ghi nhận các chuyển trạng thái như `create`, `start`, `stop`, `die`, `destroy` hay cập nhật health vào thời điểm nào? Có một lần recreate/restart hoặc OOM liên quan tới sự cố không?
+1. **State:** Is the service/container currently `running`, `exited`, `restarting`, `healthy`, or `unhealthy`? Which image created it, which project owns it, and what are its exit code and restart count?
+2. **Logs:** What did the process/container write to stdout/stderr, when, and tied to which request or action? Are there startup, timeout, permission, or dependency errors?
+3. **Events:** At what times did Docker Engine/Compose record state transitions such as `create`, `start`, `stop`, `die`, `destroy`, or health updates? Was there a recreation, restart, or OOM event related to the incident?
 
-Ba loại thông tin trả lời **những câu hỏi khác nhau**. Ví dụ thấy `ExitCode=137` chưa đủ để kết luận memory OOM; cần đối chiếu `OOMKilled`, sự kiện, logs và resource telemetry. Tương tự, một log “server started” không chứng minh service vẫn hoạt động 30 phút sau.
+The three signals answer **different questions**. Seeing `ExitCode=137` alone is insufficient to conclude memory OOM; you must cross-check `OOMKilled`, events, logs, and resource telemetry. Similarly, a "server started" log line does not prove the service is still functioning 30 minutes later.
 
 ```mermaid
 flowchart LR
-    Project["Compose project\nweb, api, db"] --> State["Trạng thái hiện tại\ncompose ps / inspect"]
-    Project --> Logs["Dòng log của ứng dụng\ncompose logs"]
-    Project --> Events["Chuyển đổi vòng đời\ncompose events"]
-    State --> Timeline["Dòng thời gian sự cố"]
+    Project["Compose project\nweb, api, db"] --> State["Current state\ncompose ps / inspect"]
+    Project --> Logs["Application log lines\ncompose logs"]
+    Project --> Events["Lifecycle transitions\ncompose events"]
+    State --> Timeline["Incident timeline"]
     Logs --> Timeline
     Events --> Timeline
-    Timeline --> Decision["Phân tích nguyên nhân\nvà xác minh phục hồi"]
+    Timeline --> Decision["Root cause analysis\nand recovery verification"]
 ```
 
-Bài thuộc chương **Vận hành Compose** trong module `DEVOPS_RUNTIME_DELIVERY_CONTAINERIZATION_DOCKER`. Kiến thức này nối Docker Engine, container lifecycle, network, volume, resource limits, Dockerfile/BuildKit và Docker Compose thành một quy trình **quan sát, chẩn đoán và khắc phục có bằng chứng**.
+This lesson belongs to the **Compose Operations** chapter in `DEVOPS_RUNTIME_DELIVERY_CONTAINERIZATION_DOCKER`. It connects Docker Engine, container lifecycle, networking, volumes, resource limits, Dockerfile/BuildKit, and Docker Compose into an **evidence-based workflow for observation, diagnosis, and remediation**.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Dùng `docker compose ls`, `ps`, `logs` và `events` để quan sát đúng Compose project và service.
-2. Phân biệt **service** với **container instance/replica**, tránh dùng container ID cũ sau recreate.
-3. Đọc `State.Status`, `State.ExitCode`, `State.OOMKilled`, `RestartCount` và `State.Health` khi có healthcheck.
-4. Theo dõi log mới, giới hạn theo thời gian, service và số dòng; hiểu stdout/stderr, timestamps, logging driver và retention.
-5. Theo dõi event stream, lọc sự kiện theo project label và ghép thành timeline với logs/state.
-6. Tạo lab có HTTP service, healthcheck và structured logs; quan sát trạng thái `healthy → unhealthy → healthy` có kiểm soát.
-7. Phân tích restart, recreate, crash và khác biệt giữa Docker events với application logs.
-8. Lập runbook xử lý sự cố và checklist giám sát an toàn, không xóa volume/container production tùy tiện.
+1. Use `docker compose ls`, `ps`, `logs`, and `events` to inspect the right Compose project and service.
+2. Distinguish a **service** from a **container instance/replica**, avoiding stale container IDs after recreation.
+3. Read `State.Status`, `State.ExitCode`, `State.OOMKilled`, `RestartCount`, and `State.Health` when a healthcheck is defined.
+4. Stream new logs, filter by time, service, and line count; understand stdout/stderr, timestamps, logging drivers, and retention.
+5. Watch event streams, filter events by project label, and correlate them into a timeline with logs and state.
+6. Build a lab with an HTTP service, healthcheck, and structured logs; observe controlled `healthy → unhealthy → healthy` transitions.
+7. Analyze restarts, recreations, crashes, and the difference between Docker events and application logs.
+8. Create an incident troubleshooting runbook and safe monitoring checklist without carelessly deleting production volumes or containers.
 
-> **Phạm vi:** Lệnh minh họa dùng Docker Compose v2 (`docker compose`), Docker Engine cho Linux containers và terminal POSIX. Tùy Compose/Engine version, định dạng output và cờ bổ sung có thể khác. Các lab chỉ chạy trong Docker host được phép, không dùng production service hoặc dữ liệu nhạy cảm để mô phỏng lỗi.
+> **Scope:** Illustrated commands use Docker Compose v2 (`docker compose`), Docker Engine for Linux containers, and POSIX terminals. Output formatting and extra flags may vary by Compose/Engine version. Run labs only on authorized Docker hosts; never use production services or sensitive data to simulate failures.
 
-## 2. Nắm đúng ngữ cảnh: project, service và container instance
+## 2. Getting the Context Right: Project, Service, and Container Instance
 
-Docker Compose quản lý một **project** gồm một hoặc nhiều **services**. Một service là cấu hình logic trong `compose.yaml`, còn container là một **instance được tạo** theo cấu hình đó. Khi Compose recreate hoặc scale service, ID và tên container thực tế có thể thay đổi.
+Docker Compose manages a **project** consisting of one or more **services**. A service is a logical configuration in `compose.yaml`, while a container is an **instance created** from that configuration. When Compose recreates or scales a service, actual container IDs and names can change.
 
-### 2.1. Ví dụ tổ chức
+### 2.1. Organizational Example
 
 ```yaml
 name: checkout-lab
@@ -56,15 +56,15 @@ services:
     command: ["sh", "-c", "sleep 3600"]
 ```
 
-Ở đây:
+Here:
 
-- `checkout-lab` là Compose project name trong ví dụ.
-- `web` và `worker` là **service names**.
-- Compose có thể tạo container names mang project/service/index, nhưng đừng lưu cứng chúng trong ứng dụng.
-- Khi `web` có nhiều replicas, **một service** có thể tương ứng **nhiều container IDs**.
-- Một service đổi image/command có thể được recreate: container cũ bị thay bằng container mới, dù tên service vẫn là `web`.
+- `checkout-lab` is the Compose project name in the example.
+- `web` and `worker` are **service names**.
+- Compose can generate container names incorporating project/service/index, though applications should not hardcode them.
+- When `web` has multiple replicas, **one service** corresponds to **multiple container IDs**.
+- Updating a service's image/command can recreate it: the old container is replaced by a new one even though the service name remains `web`.
 
-### 2.2. Đầu tiên phải xác nhận đúng Docker context và project
+### 2.2. Confirm the Right Docker Context and Project First
 
 ```bash
 docker context ls
@@ -74,36 +74,36 @@ docker compose config --services
 docker compose ps
 ```
 
-Ý nghĩa:
+Meaning:
 
-| Lệnh | Câu hỏi được trả lời |
+| Command | Question Answered |
 | --- | --- |
-| `docker context ls` | Docker CLI đang chọn local/remote daemon nào? |
-| `docker compose version` | CLI plugin Compose đang dùng phiên bản nào? |
-| `docker compose ls` | Daemon đang có những Compose projects nào được nhận diện? |
-| `docker compose config --services` | File Compose hiện tại khai báo những tên service nào? |
-| `docker compose ps` | Container instances của **project hiện tại** đang ở trạng thái nào? |
+| `docker context ls` | Which local/remote daemon is the Docker CLI targeting? |
+| `docker compose version` | Which version of the Compose CLI plugin is active? |
+| `docker compose ls` | Which Compose projects are recognized on the daemon? |
+| `docker compose config --services` | Which service names does the current Compose file declare? |
+| `docker compose ps` | What state are the container instances of the **current project** in? |
 
-Project name có thể đến từ `name:`, `-p`, environment hoặc tên thư mục theo quy tắc ưu tiên Compose. **Hai thư mục cùng có file `compose.yaml` không nhất thiết thuộc cùng project.**
+A project name can come from `name:`, `-p`, environment variables, or the directory name per Compose precedence rules. **Two directories containing `compose.yaml` do not necessarily belong to the same project.**
 
-Nếu dùng tham số:
+If you pass options:
 
 ```bash
 docker compose -f compose.yaml -p checkout-lab ps
 ```
 
-thì phải dùng **cùng file/project context** cho `logs`, `events`, `exec` và những thao tác khác. Không điều tra nhầm một service cùng tên nhưng thuộc project khác.
+you must use **the same file/project context** for `logs`, `events`, `exec`, and other actions. Do not accidentally investigate an identically named service from a different project.
 
-### 2.3. Service name ổn định hơn container ID
+### 2.3. Service Names Are More Stable Than Container IDs
 
 ```bash
 docker compose ps -q web
 docker compose ps --all
 ```
 
-`docker compose ps -q web` trả ID container của service `web` trong project hiện tại; khi scale có thể có **nhiều ID**. Dùng ID thực tế để inspect instance cụ thể; không suy từ tên `web` rằng luôn có đúng một instance.
+`docker compose ps -q web` returns container IDs for the `web` service in the current project; when scaled, there can be **multiple IDs**. Use actual IDs to inspect specific instances; never infer from the name `web` that there is always exactly one instance.
 
-**Ví dụ output minh họa** của `docker compose ps`:
+**Illustrative output** of `docker compose ps`:
 
 ```text
 NAME                   IMAGE          SERVICE   STATUS
@@ -111,45 +111,45 @@ checkout-lab-web-1     nginx:alpine   web       Up 2 minutes
 checkout-lab-worker-1  alpine:3.21    worker    Up 2 minutes
 ```
 
-Cột/định dạng thay đổi theo Compose version và terminal width. `Up` chỉ mô tả process/container lifecycle; nó không xác nhận HTTP endpoint hoặc công việc nghiệp vụ thành công.
+Columns and formatting vary by Compose version and terminal width. `Up` only describes process/container lifecycle; it does not confirm HTTP endpoints or business logic are succeeding.
 
-### 2.4. Compose labels giúp lọc đúng phạm vi
+### 2.4. Compose Labels Help Filter the Right Scope
 
-Docker Compose gắn các labels chuẩn cho container, thường gồm:
+Docker Compose attaches standard labels to containers, typically including:
 
 ```text
 com.docker.compose.project=checkout-lab
 com.docker.compose.service=web
 ```
 
-Các labels này giúp lọc Docker events/containers theo **project** thay vì xem lẫn mọi container của host. Có thể đối chiếu bằng:
+These labels let you filter Docker events and containers by **project** instead of mixing every container on the host. You can inspect them via:
 
 ```bash
-# Dùng tên/ID container thực tế, không phải literal placeholder.
-docker inspect --format '{{json .Config.Labels}}' TEN_CONTAINER_ID
+# Use an actual container name/ID, not a literal placeholder.
+docker inspect --format '{{json .Config.Labels}}' YOUR_CONTAINER_ID
 ```
 
-Đừng chỉnh labels bằng tay trên container rồi mong Compose coi chúng như một service được quản lý đúng. Dùng Compose để tạo lifecycle và labels phù hợp.
+Do not manually alter labels on containers and expect Compose to treat them as properly managed services. Let Compose manage lifecycle and labels.
 
-## 3. Quan sát trạng thái service bằng `ps` và Docker inspect
+## 3. Observing Service State with `ps` and Docker Inspect
 
-### 3.1. Các trạng thái thường gặp
+### 3.1. Common States
 
-| Trạng thái hoặc tín hiệu | Diễn giải | Điều chưa thể kết luận |
+| State or Signal | Interpretation | What Cannot Yet Be Concluded |
 | --- | --- | --- |
-| `created` | Container object đã được tạo | Process đã bắt đầu hay chưa |
-| `running` / `Up` | Process chính/container đang chạy | App đã ready/đạt SLO |
-| `exited` | Process chính đã kết thúc | Chắc chắn là lỗi; one-off job có thể exit 0 |
-| `restarting` | Restart policy/runtime đang thử khởi động lại | Lỗi sẽ tự khỏi hoặc restart an toàn |
-| `paused` | Process bị tạm dừng | App vẫn đáp ứng request |
-| `dead` / `removing` | Trạng thái lifecycle bất thường/đang xóa | Có thể truy cập logs sau khi xóa |
-| `healthy` | Healthcheck gần đây thành công theo quy tắc được cấu hình | Mọi endpoint/dependency đều đạt chất lượng |
-| `unhealthy` | Healthcheck thất bại đủ lần theo policy | Process chắc chắn đã chết |
-| `starting` (health) | Healthcheck đang trong pha khởi đầu | Service đã ready |
+| `created` | Container object has been created | Whether the process has started |
+| `running` / `Up` | Main process/container is running | Whether app is ready or meeting SLOs |
+| `exited` | Main process has terminated | Definitely an error; one-off jobs can exit 0 |
+| `restarting` | Restart policy/runtime is attempting to restart | Whether failure will resolve or restart safely |
+| `paused` | Process is paused | Whether app still answers requests |
+| `dead` / `removing` | Abnormal lifecycle / deletion in progress | Whether logs remain readable after removal |
+| `healthy` | Recent healthchecks succeeded per configured rules | Whether all endpoints/dependencies meet quality |
+| `unhealthy` | Healthchecks failed enough times per policy | That the process has definitely died |
+| `starting` (health) | Healthcheck is in its initial start period | Whether service is ready |
 
-Docker `State.Status` mô tả **lifecycle**; `State.Health.Status` (nếu có) mô tả **healthcheck**. Một container có thể vừa `running` vừa `unhealthy`.
+Docker's `State.Status` describes **lifecycle**; `State.Health.Status` (when present) describes the **healthcheck**. A container can simultaneously be `running` and `unhealthy`.
 
-### 3.2. Xem cả container đã thoát
+### 3.2. Including Exited Containers
 
 ```bash
 docker compose ps
@@ -157,55 +157,55 @@ docker compose ps --all
 docker compose ps -q web
 ```
 
-Một số output `ps` mặc định tập trung vào container đang hoạt động; dùng `--all` để tránh bỏ sót service đã `exited`. Lệnh `docker compose ps --format json` có thể hỗ trợ kết quả máy đọc được trên các Compose version hiện đại, nhưng cấu trúc JSON/output fields tùy phiên bản.
+Some default `ps` views focus on active containers; use `--all` to avoid missing `exited` services. `docker compose ps --format json` supports machine-readable output on modern Compose versions, though JSON fields/structure depend on the version.
 
-Ví dụ:
+Example:
 
 ```bash
 docker compose ps --all --format json
 ```
 
-**Không đoán** service đã crash chỉ vì không xuất hiện trong bảng đầu tiên: kiểm tra `ps --all`, `compose config --services` và project/context.
+**Do not guess** that a service crashed just because it isn't in the first table: check `ps --all`, `compose config --services`, and project/context.
 
-### 3.3. Inspect instance: exit code, OOM, restart count
+### 3.3. Inspecting an Instance: Exit Code, OOM, Restart Count
 
-Lấy một ID thực tế từ `docker compose ps -q web` rồi dùng:
+Obtain an actual ID from `docker compose ps -q web`, then run:
 
 ```bash
 docker inspect --format \
   'status={{.State.Status}} exit={{.State.ExitCode}} oom={{.State.OOMKilled}} restarts={{.RestartCount}}' \
-  TEN_CONTAINER_ID
+  YOUR_CONTAINER_ID
 ```
 
-Trong đó:
+Where:
 
-- `Status`: trạng thái lifecycle hiện tại.
-- `ExitCode`: mã thoát của lần chạy process được ghi nhận.
-- `OOMKilled`: Docker Engine đánh dấu việc container bị kill do OOM khi có đủ thông tin.
-- `RestartCount`: số lần restart được daemon ghi nhận cho **container instance này**.
+- `Status`: current lifecycle state.
+- `ExitCode`: recorded exit code of the process run.
+- `OOMKilled`: whether Docker Engine flagged the container as killed due to OOM when sufficient info is available.
+- `RestartCount`: number of restarts recorded by the daemon for **this container instance**.
 
-**Cẩn trọng:** Exit code `137` thường liên quan SIGKILL, **không đủ chứng minh memory OOM**; cần xem `OOMKilled`, logs và kernel/cgroup events. `RestartCount` của container mới sau recreate không đại diện cho lịch sử cả đời service.
+**Caution:** Exit code `137` usually relates to `SIGKILL` and **is not enough to prove memory OOM**; inspect `OOMKilled`, logs, and kernel/cgroup events. `RestartCount` on a new container after recreation does not reflect lifetime service history.
 
-### 3.4. Healthcheck và quá trình chuyển trạng thái
+### 3.4. Healthchecks and State Transitions
 
-Nếu image hoặc Compose khai báo `healthcheck`, inspect:
+If the image or Compose file defines `healthcheck`, inspect:
 
 ```bash
 docker inspect --format \
-  '{{json .State.Health}}' TEN_CONTAINER_ID
+  '{{json .State.Health}}' YOUR_CONTAINER_ID
 ```
 
-Khi có, trường health thường có `Status`, `FailingStreak` và một số bản ghi chạy gần đây trong `Log`, gồm thời gian, exit code và output của probe. Không nên để healthcheck **in credentials** trong output vì các giá trị đó có thể xuất hiện khi inspect.
+When present, the health object normally includes `Status`, `FailingStreak`, and recent entries in `Log` with timestamps, exit codes, and probe output. Avoid healthchecks that **print credentials** into output, as those values appear in inspect data.
 
-Healthcheck khác với:
+Healthchecks differ from:
 
-- **Liveness:** Process/service còn hoạt động ở mức nào?
-- **Readiness:** Instance đã nên nhận traffic thật chưa?
-- **SLO:** Latency/throughput/error rate có đạt yêu cầu người dùng không?
+- **Liveness:** Is the process/service still alive at a basic level?
+- **Readiness:** Should the instance receive live traffic yet?
+- **SLO:** Do latency, throughput, and error rates meet user expectations?
 
-Docker healthcheck đơn giản **không tự cung cấp readiness routing hoàn chỉnh** hoặc sửa mọi lỗi dependency. Một HTTP `/health` trả 200 không chứng minh endpoint thanh toán đã xử lý đúng.
+A simple Docker healthcheck **does not provide complete readiness routing** or fix dependency errors. An HTTP `/health` returning 200 does not prove a payment endpoint works correctly.
 
-### 3.5. Restart policy và health không phải một thứ
+### 3.5. Restart Policy and Health Are Not the Same Thing
 
 ```yaml
 services:
@@ -214,28 +214,28 @@ services:
     restart: on-failure
 ```
 
-`restart: on-failure` có thể yêu cầu runtime restart khi process chính thoát không thành công, tùy chính sách và môi trường. Trạng thái `unhealthy` **một mình** không khiến Docker Engine standalone tự restart container theo mọi restart policy. Không nhầm health failure với process exit.
+`restart: on-failure` tells the runtime to restart when the main process exits non-zero, subject to policy and environment. An `unhealthy` status **alone** does not make standalone Docker Engine automatically restart a container under any restart policy. Never confuse healthcheck failure with process exit.
 
-Đối với các workload quan trọng, cần kết hợp health telemetry, retry, alert và cơ chế remediation đã được quản trị, không cho rằng thêm `restart: always` giải quyết được một app đang trả HTTP 500.
+For critical workloads, combine health telemetry, retries, alerting, and governed remediation rather than assuming adding `restart: always` cures an app returning HTTP 500.
 
-## 4. Đọc nhật ký với `docker compose logs`
+## 4. Reading Logs with `docker compose logs`
 
-### 4.1. Logs đến từ đâu?
+### 4.1. Where Do Logs Come From?
 
-Trong phần lớn setup Docker phổ biến, Docker capture **stdout/stderr** của process trong container và chuyển tới logging driver của daemon. `docker compose logs` tổng hợp các log có thể đọc từ containers thuộc Compose project/service, thêm ngữ cảnh service/replica cho người quan sát.
+In most common Docker setups, Docker captures a container process's **stdout/stderr** and forwards them to the daemon's logging driver. `docker compose logs` aggregates readable logs across containers in the Compose project/service, adding service/replica context for the operator.
 
 ```mermaid
 flowchart LR
-    App["Ứng dụng\nstdout + stderr"] --> Runtime["Docker logging driver"]
+    App["Application\nstdout + stderr"] --> Runtime["Docker logging driver"]
     Runtime --> Compose["docker compose logs"]
-    Runtime --> Collector["External log collector\nnếu được cấu hình"]
-    Compose --> Human["Operator theo service"]
-    Collector --> Query["Tìm kiếm theo timestamp,\nservice, request_id"]
+    Runtime --> Collector["External log collector\nif configured"]
+    Compose --> Human["Operator per service"]
+    Collector --> Query["Search by timestamp,\nservice, request_id"]
 ```
 
-Một số image/app **ghi log chỉ vào file bên trong container hoặc volume**, không đẩy ra stdout/stderr. Khi đó `docker compose logs` có thể không hiện các dòng file ấy; cần cấu hình ứng dụng forward logs hoặc dùng logging agent đọc đúng nguồn theo policy.
+Some images/apps **write logs only to files inside the container or volume** rather than stdout/stderr. In that case `docker compose logs` will not show those file lines; configure the app to forward logs or use a logging agent reading the proper source per policy.
 
-### 4.2. Xem log toàn project hoặc một service
+### 4.2. Viewing Logs for the Whole Project or One Service
 
 ```bash
 docker compose logs
@@ -243,12 +243,12 @@ docker compose logs web
 docker compose logs web worker
 ```
 
-- Không nêu service: tập hợp các logs mà Compose có thể truy cập trong **project**.
-- Nêu `web`: tập trung vào instance/replica của service `web`.
-- Có thể nêu nhiều services nếu muốn đối chiếu dependency.
-- Các container đang scale có thể tạo log xen kẽ; cần service/replica metadata để tránh lẫn.
+- No service named: aggregates accessible logs across the **project**.
+- Naming `web`: focuses on instances/replicas of service `web`.
+- Multiple services can be named to correlate dependencies.
+- Scaled containers can interleave log lines; rely on service/replica metadata to keep them distinct.
 
-### 4.3. Theo dõi liên tục và giới hạn số dòng
+### 4.3. Streaming Live Logs and Limiting Lines
 
 ```bash
 docker compose logs --follow web
@@ -260,13 +260,13 @@ docker compose logs --tail=100 --timestamps web
 docker compose logs --since=10m --timestamps web
 ```
 
-`--follow` (hay `-f`) giữ luồng mở để theo dõi **log mới**; dừng xem bằng `Ctrl+C` thường chỉ ngừng lệnh CLI, **không dừng service/container**.
+`--follow` (or `-f`) keeps the stream open to watch **new logs**; pressing `Ctrl+C` normally stops only the CLI command, **not the service/container**.
 
-`--tail` giới hạn log lịch sử đầu luồng để tránh đổ hàng triệu dòng vào terminal. `--timestamps` thêm timestamp do hệ thống log thu thập; `--since` giúp tập trung khoảng thời gian gần sự cố. Các cờ time window/format hỗ trợ phụ thuộc phiên bản Compose; kiểm tra `docker compose logs --help` trong môi trường thật.
+`--tail` limits initial historical lines so millions of lines aren't dumped into your terminal. `--timestamps` adds collection timestamps; `--since` focuses on the window around an incident. Supported time-window/format flags depend on Compose version; check `docker compose logs --help` in your actual environment.
 
-### 4.4. Dùng timestamp và mốc thời gian để ghép sự cố
+### 4.4. Using Timestamps and Markers to Correlate Incidents
 
-Ví dụ log giả định:
+Illustrative log example:
 
 ```text
 web-1  | 2026-11-30T10:01:02.125Z {"event":"startup","port":8000}
@@ -274,66 +274,66 @@ web-1  | 2026-11-30T10:01:18.742Z {"event":"request","path":"/","status":200,"re
 web-1  | 2026-11-30T10:02:05.004Z {"event":"request","path":"/fail","status":500,"request_id":"a2"}
 ```
 
-Cần phân biệt:
+Distinguish between:
 
-- Timestamp **log driver** khi ghi nhận stdout/stderr.
-- Timestamp **ứng dụng** tự chèn vào JSON nếu có.
-- Thời điểm **Docker event** hoặc client timeout ở một máy khác.
+- The **log driver** timestamp recorded when stdout/stderr was captured.
+- The **application** timestamp inserted inside JSON if present.
+- The **Docker event** time or a client timeout on another machine.
 
-Các đồng hồ có thể lệch nếu các host không đồng bộ thời gian; nên dùng UTC/timestamp có timezone và NTP/chrony theo chính sách tổ chức. Không ghép sự kiện chỉ bằng các dòng xuất hiện cạnh nhau trong terminal — dùng timestamp và correlation IDs.
+Clocks can skew across unsynchronized hosts; use UTC/timezone-aware timestamps and NTP/chrony per organizational policy. Do not correlate events solely because lines sit adjacent in a terminal—use timestamps and correlation IDs.
 
-### 4.5. Logs không giống events hay metrics
+### 4.5. Logs Are Not Events or Metrics
 
-| Nguồn | Mạnh nhất để trả lời | Không trực tiếp trả lời |
+| Source | Best Answers | Does Not Directly Answer |
 | --- | --- | --- |
-| `docker compose logs` | Ứng dụng đã ghi lỗi/thông điệp gì? | Ai đã gửi request nếu app không log; CPU throttling chính xác |
-| `docker compose ps` | Container/service hiện ở trạng thái nào? | Vì sao một request thất bại trước đó |
-| `docker compose events` | Khi nào Docker/Compose xảy ra chuyển trạng thái? | Mọi lỗi nghiệp vụ trong app |
-| `docker inspect` | Cấu hình/trạng thái **instance** hiện có | Toàn bộ lịch sử nếu container đã bị xóa |
-| `docker stats`/cgroup | CPU, RAM, I/O, PIDs và resource pressure | Đường đi của một request cụ thể |
-| Distributed tracing/metrics app | Request spans, p95/p99, error rate | Mặc nhiên đầy đủ Docker lifecycle |
+| `docker compose logs` | What errors/messages did the app print? | Who sent the request if unlogged; exact CPU throttling |
+| `docker compose ps` | What state is the container/service in now? | Why an earlier request failed |
+| `docker compose events` | When did Docker/Compose state transitions happen? | Every business error inside the app |
+| `docker inspect` | Config/state of an **existing instance** | Full history if the container was already removed |
+| `docker stats`/cgroup | CPU, RAM, I/O, PIDs, and resource pressure | Path of a specific request |
+| Distributed tracing/app metrics | Request spans, p95/p99, error rates | Complete Docker lifecycle by default |
 
-Muốn xác định nguyên nhân, cần kết hợp thay vì thay thế nguồn nọ bằng nguồn kia.
+Root-cause analysis requires combining sources rather than substituting one for another.
 
-### 4.6. Những sai lầm khi dùng logs
+### 4.6. Common Logging Mistakes
 
-- Đọc `docker compose logs web` của **project sai** rồi kết luận không có traffic.
-- Chỉ đọc 10 dòng gần nhất, bỏ qua lỗi trước đó 20 phút.
-- Chạy `logs --follow` rồi đợi “nó tự kết thúc”; đây là **luồng theo dõi**, phải chủ động dừng.
-- Copy log có token/cookie/request body vào ticket công khai.
-- Dùng `docker logs TEN_CONTAINER_ID` của **container đã bị recreate/xóa**; log cũ có thể không còn trong daemon.
-- Tự coi log không có lỗi là service healthy. Một app có thể chết trước khi flush log hoặc không ghi exception ra stdout/stderr.
-- Cấu hình logging driver `none` hoặc driver/remote logging mà `docker logs` không đọc được như kỳ vọng rồi cho rằng app không tạo log.
+- Reading `docker compose logs web` in the **wrong project** and concluding there is no traffic.
+- Reading only the last 10 lines and missing errors from 20 minutes earlier.
+- Running `logs --follow` and waiting for it to "finish on its own"; it is a **streaming command** you must stop manually.
+- Pasting logs containing tokens, cookies, or request bodies into public tickets.
+- Running `docker logs YOUR_CONTAINER_ID` for a **recreated/removed container**; old logs may no longer exist in the daemon.
+- Assuming "no error logs" means the service is healthy. An app can die before flushing logs or fail to log exceptions to stdout/stderr.
+- Configuring the `none` logging driver or a remote driver that `docker logs` cannot read as expected and assuming the app emits no logs.
 
-## 5. Theo dõi sự kiện Compose và Docker Engine
+## 5. Watching Compose and Docker Engine Events
 
-**Event** là thông báo về **một thay đổi**, khác với snapshot trạng thái hiện tại. Lúc bạn mở `docker compose ps`, trạng thái `running` có thể đã kéo dài 30 phút; event stream giúp thấy **khi nào** container `start`, `die` hoặc health status thay đổi.
+An **event** is a notification of **a change**, distinct from a current-state snapshot. When you run `docker compose ps`, `running` may have lasted for 30 minutes; the event stream shows **when** a container ran `start`, `die`, or changed health status.
 
-### 5.1. Lệnh theo dõi sự kiện của Compose project
+### 5.1. Watching Events for a Compose Project
 
-Trong thư mục chứa `compose.yaml` của project:
+Inside the directory holding the project's `compose.yaml`:
 
 ```bash
 docker compose events
 ```
 
-Luồng này thường tiếp tục chạy để hiển thị các sự kiện mới. Dùng terminal riêng, sau đó thực hiện `docker compose up`/`restart`/`stop` từ terminal thứ hai để quan sát. Dừng theo dõi bằng `Ctrl+C`; thao tác này không tự dừng containers.
+This stream stays open to print new events. Use a separate terminal while executing `docker compose up`/`restart`/`stop` from a second terminal to observe. Stop watching with `Ctrl+C`; this does not stop containers.
 
-Nếu cần định dạng dễ đưa vào hệ thống phân tích:
+If you want a format suited for ingestion/analysis:
 
 ```bash
 docker compose events --json
 ```
 
-Định dạng các trường như timestamp, service, container, action/attributes có thể khác theo Compose version. Đừng viết parser production phụ thuộc một định dạng output giả định mà chưa kiểm tra `docker compose events --help` và output thật.
+Fields such as timestamp, service, container, and action/attributes vary across Compose versions. Never write a production parser against an assumed output schema without testing `docker compose events --help` and real output.
 
-### 5.2. Docker Engine events cho góc nhìn host-level
+### 5.2. Docker Engine Events for a Host-Level View
 
 ```bash
 docker events --filter type=container
 ```
 
-Lệnh này có thể xem events của **nhiều container trên daemon**, không chỉ Compose project đang cần điều tra. Trên host dùng chung, nên lọc theo Compose project label:
+This views events across **many containers on the daemon**, not just your Compose project. On shared hosts, filter by Compose project label:
 
 ```bash
 docker events \
@@ -341,9 +341,9 @@ docker events \
   --filter label=com.docker.compose.project=checkout-lab
 ```
 
-Đây là ví dụ tên project `checkout-lab`. Đổi cho đúng project bạn sở hữu; không dùng filter rộng hoặc thu thập logs/sự kiện nhạy cảm từ project khác nếu không được phép.
+`checkout-lab` is an example project name. Substitute the project you own; do not use broad filters or pull sensitive logs/events from other projects without authorization.
 
-Lọc theo thời gian cho điều tra gần đây:
+Filter by time window for recent investigations:
 
 ```bash
 docker events \
@@ -352,36 +352,36 @@ docker events \
   --filter label=com.docker.compose.project=checkout-lab
 ```
 
-`--since 10m` là ví dụ time window gần đây trên Docker Engine hỗ trợ dạng duration. Docker event stream **không phải nhật ký audit bền vững vô hạn**: daemon giữ lịch sử ở mức giới hạn, sự kiện có thể mất sau restart, đứt kết nối hoặc khi bộ nhớ event bị ghi đè. Muốn phục vụ incident investigation dài hạn, cần collector lưu sự kiện ra hệ thống quan sát riêng.
+`--since 10m` illustrates a recent time window on Docker Engines supporting duration syntax. Docker's event stream **is not an infinite durable audit log**: the daemon keeps bounded history, and events can be lost on restart, disconnect, or buffer wraparound. For long-term incident investigation, forward events to a dedicated observability store.
 
-### 5.3. Những loại event thường có ý nghĩa
+### 5.3. Meaningful Event Types
 
-| Event/action | Gợi ý diễn giải |
+| Event/Action | Suggested Interpretation |
 | --- | --- |
-| `create` | Container object được tạo |
-| `start` | Process/container được start |
-| `die` | Process chính đã kết thúc |
-| `stop` / `kill` | Container được yêu cầu dừng hoặc nhận signal |
-| `destroy` | Container object bị xóa |
-| `restart` | Runtime ghi nhận hành động restart ở điều kiện phù hợp |
-| `health_status: healthy` | Probe/health state chuyển healthy khi được hỗ trợ |
-| `health_status: unhealthy` | Probe/health state chuyển unhealthy khi được hỗ trợ |
-| `oom` | Có OOM event được daemon phát hiện trong điều kiện hỗ trợ |
+| `create` | Container object created |
+| `start` | Process/container started |
+| `die` | Main process exited |
+| `stop` / `kill` | Container requested to stop or sent a signal |
+| `destroy` | Container object removed |
+| `restart` | Runtime recorded a restart action under applicable conditions |
+| `health_status: healthy` | Probe/health state became healthy where supported |
+| `health_status: unhealthy` | Probe/health state became unhealthy where supported |
+| `oom` | OOM event detected by the daemon under supported conditions |
 
-Tên action/thuộc tính và mức hỗ trợ phụ thuộc Docker Engine version và loại object. **Không giả định** một event `die` luôn là OOM hoặc một event `health_status: unhealthy` luôn làm container restart.
+Action names, attributes, and support depend on Docker Engine version and object type. **Do not assume** every `die` event means OOM or every `health_status: unhealthy` event restarts the container.
 
-### 5.4. Events thiếu gì?
+### 5.4. What Do Events Lack?
 
-- Không tự chứa stack trace của ứng dụng.
-- Không chứa mọi thay đổi state của một hàng đợi hay database.
-- Không bảo đảm giữ đủ quá khứ như log store hoặc hệ thống audit.
-- Không thay thế `docker inspect` để biết cấu hình container đang tồn tại.
-- Không thay thế telemetry về CPU throttling, GC pause hay request latency.
-- Không xác thực ai đã thay cấu hình deployment nếu không có audit trail của CI/CD/orchestrator.
+- Do not contain application stack traces.
+- Do not capture internal state changes of queues or databases.
+- Do not guarantee full retention like log stores or audit systems.
+- Do not replace `docker inspect` for reading an existing container's configuration.
+- Do not replace telemetry for CPU throttling, GC pauses, or request latency.
+- Do not verify who changed deployment config unless backed by CI/CD or orchestrator audit trails.
 
-### 5.5. Ghép state + logs + events theo timeline
+### 5.5. Correlating State + Logs + Events on a Timeline
 
-Ví dụ giả định:
+Illustrative example:
 
 ```text
 10:00:00  Event start: web-1
@@ -390,20 +390,20 @@ Ví dụ giả định:
 10:05:12  Log: database timeout on request R123
 10:05:18  Event health_status: unhealthy
 10:05:20  PS: web-1 running (unhealthy)
-10:06:00  Operator sửa cấu hình upstream và recreate web
-10:06:01  Event die/destroy (instance cũ), create/start (instance mới)
+10:06:00  Operator fixes upstream config and recreates web
+10:06:01  Event die/destroy (old instance), create/start (new instance)
 10:06:09  Event health_status: healthy
 ```
 
-Từ timeline có thể kết luận: service mất health **trong khi process vẫn running**, rồi được recreate và phục hồi. Nhưng **chưa đủ** để khẳng định database timeout là nguyên nhân gốc nếu chưa xem DB logs/traces và kiểm tra mạng. Mọi kết luận phải có bằng chứng hỗ trợ tương ứng.
+From this timeline, you can conclude: the service lost health **while the process kept running**, then was recreated and recovered. However, that **is not enough** to claim database timeout was the root cause without inspecting DB logs/traces and networking. Every conclusion needs supporting evidence.
 
-## 6. Lab chuẩn bị: Compose service có healthcheck, stdout logs và HTTP endpoint
+## 6. Lab Setup: Compose Service with Healthcheck, Stdout Logs, and HTTP Endpoints
 
-Lab tạo **một Compose project mới** với HTTP server Python, phát **structured logs** ra stdout và healthcheck. Bạn có thể chủ động khiến healthcheck thất bại bằng cách tạo một file dấu hiệu **trong container lab**, sau đó khôi phục. Không cần tấn công/đánh sập process hay tác động production.
+This lab creates **a new Compose project** with a Python HTTP server emitting **structured logs** to stdout and a healthcheck. You can deliberately fail the healthcheck by creating a marker file **inside the lab container**, then restore it—no crashing processes or touching production required.
 
-**Điều kiện:** Docker Compose v2, Docker Engine chạy Linux containers, quyền pull `python:3.12-alpine`, và host port `18096` chưa được sử dụng. Dùng Docker host/desktop dev được phép, không dùng server production. Nếu đang ở remote Docker context, đường dẫn source phải hợp lệ cho daemon và `127.0.0.1` của laptop không tự trỏ remote host.
+**Prerequisites:** Docker Compose v2, Docker Engine running Linux containers, permission to pull `python:3.12-alpine`, and host port `18096` unused. Use an authorized dev Docker host/Desktop; never simulate failures on production servers. With remote Docker contexts, source paths must be valid for the daemon and `127.0.0.1` on your laptop will not automatically point to the remote host.
 
-### 6.1. Tạo thư mục và hai file riêng của lab
+### 6.1. Create the Lab Directory and Two Files
 
 ```text
 compose-observe-lab/
@@ -411,16 +411,16 @@ compose-observe-lab/
 └── server.py
 ```
 
-Trong terminal POSIX, nếu chưa có thư mục này:
+In a POSIX terminal, if the directory doesn't exist yet:
 
 ```bash
 mkdir compose-observe-lab
 cd compose-observe-lab
 ```
 
-Nếu đã tồn tại thư mục cùng tên, chọn thư mục **mới** để không ghi đè. Những file dưới đây chỉ cần tạo **trong thư mục lab của người học**, không phải tệp của module đang viết.
+If a directory with that name exists, choose a **new** directory to avoid overwriting. These files only need to be created **in the learner's lab directory**, not inside any module repo files.
 
-### 6.2. File `server.py`: trả HTTP và ghi log JSON
+### 6.2. `server.py`: Serving HTTP and Writing JSON Logs
 
 ```python
 import json
@@ -444,7 +444,7 @@ def emit(event, **fields):
 
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, fmt, *args):
-        # Tránh trùng dòng access log mặc định; dùng emit() có cấu trúc.
+        # Avoid duplicating default access logs; use structured emit().
         pass
 
     def respond(self, status, body, request_id):
@@ -482,15 +482,15 @@ if __name__ == "__main__":
     HTTPServer(("0.0.0.0", 8000), Handler).serve_forever()
 ```
 
-Có ba endpoint cần quan sát:
+Three endpoints to observe:
 
-- `GET /`: request bình thường, trả HTTP 200 và một `X-Request-ID`.
-- `GET /fail`: **cố ý trả HTTP 500** để kiểm tra application log nhưng **không làm container chết**.
-- `GET /health`: bình thường trả 200; nếu file `/tmp/force_unhealthy` tồn tại, trả 503. Healthcheck từ Docker dùng endpoint này.
+- `GET /`: normal request, returns HTTP 200 and an `X-Request-ID`.
+- `GET /fail`: **intentionally returns HTTP 500** to inspect application logs **without killing the container**.
+- `GET /health`: normally returns 200; if `/tmp/force_unhealthy` exists, returns 503. Docker's healthcheck hits this endpoint.
 
-Lưu ý: mọi request, kể cả healthcheck, tạo một dòng log JSON. Trong production, việc log mọi health probe có thể gây nhiễu và tăng khối lượng logs; cần policy sampling/mức log phù hợp. Server mẫu single-process, không có TLS/auth, rate limiting hay graceful shutdown đầy đủ; chỉ dùng trong lab local.
+Note: every request, including healthchecks, emits a JSON log line. In production, logging every health probe can cause noise and bloat log volume; apply appropriate sampling/log-level policies. This sample server is single-process without TLS/auth, rate limiting, or full graceful shutdown; use only in a local lab.
 
-### 6.3. File `compose.yaml`
+### 6.3. `compose.yaml`
 
 ```yaml
 name: compose-observe-lab
@@ -502,7 +502,7 @@ services:
     environment:
       SERVICE_LABEL: "web"
 
-    # Không cần build image riêng; mount đúng một file lab read-only.
+    # No custom image build needed; mount one lab file read-only.
     volumes:
       - type: bind
         source: ./server.py
@@ -511,7 +511,7 @@ services:
         bind:
           create_host_path: false
 
-    # Chỉ cho Docker host local truy cập trong bài học.
+    # Expose only on local Docker host for the lesson.
     ports:
       - "127.0.0.1:18096:8000"
 
@@ -527,18 +527,18 @@ services:
       start_period: 5s
 ```
 
-Ý định:
+Design notes:
 
-- `command` chạy Python không buffer để logs hiển thị kịp.
-- `environment` cung cấp tên service để dùng trong structured log.
-- Bind mount cho phép app đọc `server.py`, nhưng không ghi ngược qua mount.
-- `ports` chỉ publish trên IPv4 loopback của **Docker host**; trong container app lắng nghe `0.0.0.0:8000`.
-- Healthcheck chạy **trong container** qua `127.0.0.1:8000/health`, không phụ thuộc vào host-published port.
-- Không khai báo `restart` để bài thử dễ phân biệt **unhealthy** và **process exit**.
+- `command` runs Python unbuffered so logs appear promptly.
+- `environment` supplies the service name for structured logs.
+- The bind mount lets the app read `server.py` without writing back through the mount.
+- `ports` publishes only on the **Docker host** IPv4 loopback; inside the container the app listens on `0.0.0.0:8000`.
+- The healthcheck runs **inside the container** via `127.0.0.1:8000/health`, independent of the host-published port.
+- `restart` is omitted so the lab cleanly distinguishes **unhealthy** from **process exit**.
 
-Ở những bản Compose không hỗ trợ `bind.create_host_path: false`, hãy kiểm tra version; không bỏ qua việc source `./server.py` phải là **file có thật** trước khi `up`.
+On Compose versions that don't support `bind.create_host_path: false`, check your version; ensure `./server.py` is an **actual existing file** before running `up`.
 
-### 6.4. Kiểm tra và khởi chạy
+### 6.4. Validate and Launch
 
 ```bash
 docker context ls
@@ -548,65 +548,65 @@ docker compose up -d
 docker compose ps
 ```
 
-Đợi cho tới khi healthcheck có kết quả, rồi:
+Wait until the healthcheck produces a result, then:
 
 ```bash
 docker compose ps --all
 docker compose logs --tail=20 --timestamps web
 ```
 
-Mục tiêu quan sát ban đầu:
+Initial observations to verify:
 
-- Container `web` đang `running`.
-- Health status cuối cùng thường chuyển `starting → healthy`.
-- Log có event `startup` và các dòng `http_request` từ `/health`.
-- Port host 18096 được publish đến container port 8000/TCP.
+- Container `web` is `running`.
+- Health status typically transitions `starting → healthy`.
+- Logs show the `startup` event and `http_request` lines from `/health`.
+- Host port 18096 is published to container port 8000/TCP.
 
-Nếu port 18096 bị chiếm, chọn một **port lab khác chưa dùng** và thay thống nhất URL/lệnh dưới đây. Đừng dừng container hoặc dịch vụ không thuộc project để “giành” port.
+If port 18096 is occupied, pick another **unused lab port** and substitute it consistently across URLs/commands below. Do not stop containers or services outside your project to "free" the port.
 
-## 7. Lab quan sát logs, state và event stream cùng lúc
+## 7. Lab: Watching Logs, State, and Event Streams Simultaneously
 
-### 7.1. Chuẩn bị ba terminal
+### 7.1. Prepare Three Terminals
 
-Vẫn ở thư mục `compose-observe-lab`, mở ba terminal (hoặc các phiên tương đương) và dùng **cùng Docker context và Compose project**.
+Still in `compose-observe-lab`, open three terminals (or equivalent sessions) targeting **the same Docker context and Compose project**.
 
-**Terminal A — theo dõi logs liên tục:**
+**Terminal A — stream logs continuously:**
 
 ```bash
 docker compose logs --follow --tail=10 --timestamps web
 ```
 
-**Terminal B — theo dõi events liên tục:**
+**Terminal B — stream events continuously:**
 
 ```bash
 docker compose events --json
 ```
 
-**Terminal C — gửi request và xem trạng thái:**
+**Terminal C — send requests and check state:**
 
 ```bash
 docker compose ps
 docker compose port web 8000
 ```
 
-Nếu bạn khởi động event stream **sau** khi container đã `up`, những event `create/start` ban đầu có thể đã xảy ra và sẽ không xuất hiện trong luồng mới. Điều đó không phải lỗi; thực hiện một thay đổi có chủ đích ở các bước sau để tạo sự kiện mới.
+If you start the event stream **after** the container is already `up`, initial `create/start` events have already fired and won't appear in the new stream. That is not an error; trigger an intentional change in the steps below to emit new events.
 
-### 7.2. Gửi request thành công
+### 7.2. Send a Successful Request
 
-Từ Docker host phù hợp:
+From the appropriate Docker host:
 
 ```bash
 curl --silent --show-error -i \
   http://127.0.0.1:18096/
 ```
 
-Kết quả thường gồm `HTTP/1.0 200 OK`, header `X-Request-ID` và JSON message. Terminal A xuất hiện dòng `http_request` có `http_status: 200` và `path: "/"`; terminal B **không nhất thiết có event Docker mới**, bởi request HTTP thông thường không phải sự kiện container lifecycle.
+Response normally includes `HTTP/1.0 200 OK`, an `X-Request-ID` header, and a JSON message. Terminal A prints an `http_request` line with `http_status: 200` and `path: "/"`; Terminal B **does not necessarily emit a new Docker event**, because a normal HTTP request is not a container lifecycle event.
 
-Đây là bằng chứng trực tiếp rằng:
+This is direct proof that:
 
-> **Application request log** và **Docker lifecycle event** là hai nguồn khác nhau. Không có event mới sau một request **không có nghĩa** ứng dụng không nhận request.
+> **Application request logs** and **Docker lifecycle events** are two separate sources. Having no new event after a request **does not mean** the application received no request.
 
-### 7.3. Tạo lỗi HTTP 500 nhưng container vẫn sống
+### 7.3. Trigger an HTTP 500 While the Container Stays Alive
 
 ```bash
 curl --silent --show-error -i \
@@ -615,17 +615,17 @@ curl --silent --show-error -i \
 docker compose ps
 ```
 
-`curl -i` cho phép bạn nhìn rõ HTTP 500; không sử dụng `--fail` ở đây để tránh nhầm exit code curl với exit code container.
+`curl -i` lets you clearly inspect HTTP 500; omit `--fail` here so you don't confuse curl's exit code with the container's exit code.
 
-Kỳ vọng:
+Expected:
 
-- Log ứng dụng có `path: "/fail"` và `http_status: 500`.
-- Container vẫn `running` và healthcheck `/health` vẫn có thể `healthy`.
-- Không cần có event `die`, `restart` hoặc `health_status: unhealthy`.
+- App logs show `path: "/fail"` and `http_status: 500`.
+- Container remains `running`, and the `/health` check can remain `healthy`.
+- No `die`, `restart`, or `health_status: unhealthy` event is needed.
 
-**Bài học:** Một container đang healthy vẫn có thể trả HTTP 500 trên endpoint nghiệp vụ. Cần theo dõi error rate, traces và SLO bên cạnh healthcheck.
+**Lesson:** A healthy container can still return HTTP 500 on business endpoints. Monitor error rates, traces, and SLOs alongside healthchecks.
 
-### 7.4. Quan sát event do restart
+### 7.4. Observe Events from a Restart
 
 ```bash
 docker compose restart web
@@ -633,80 +633,80 @@ docker compose ps
 docker compose logs --tail=20 --timestamps web
 ```
 
-Khi restart, terminal B thường nhận được các action lifecycle liên quan stop/start/restart tùy Engine. Terminal A có thể xuất hiện log `startup` mới. Trong `ps`, status sẽ quay lại `running` rồi health được kiểm tra lại.
+On restart, Terminal B typically receives lifecycle actions related to stop/start/restart depending on the Engine. Terminal A shows a new `startup` log. In `ps`, status returns to `running` and health is re-evaluated.
 
-**Không kết luận** startup thông thường chắc chắn tạo đúng một event `restart` với tên cố định trên mọi Engine; event sequence và output phụ thuộc runtime/Compose version. Dựa vào container ID, timestamps và health states quan sát thật.
+**Do not conclude** that a normal startup guarantees one fixed `restart` event name across every Engine; exact event sequences and output depend on runtime/Compose version. Rely on actually observed container IDs, timestamps, and health states.
 
-### 7.5. Dừng các lệnh theo dõi, không dừng service
+### 7.5. Stop the Watchers Without Stopping the Service
 
-Ở terminal A và B, dùng `Ctrl+C` để ngừng `logs --follow`/`compose events`. Các lệnh này chỉ đang **đọc dữ liệu**, không phải process `web`.
+In Terminals A and B, press `Ctrl+C` to stop `logs --follow` / `compose events`. These commands only **read data**; they are not the `web` process.
 
-Kiểm tra:
+Verify:
 
 ```bash
 docker compose ps
 ```
 
-Nếu `web` vẫn `running`, thao tác dừng log/event stream đã không dừng ứng dụng. **Đừng dùng `docker compose down`** khi chỉ muốn thoát lệnh theo dõi.
+If `web` is still `running`, stopping the log/event streams did not stop the application. **Do not run `docker compose down`** when you merely want to exit a watch command.
 
-## 8. Lab chuyển health: `healthy → unhealthy → healthy`
+## 8. Lab: Health Transition `healthy → unhealthy → healthy`
 
-Healthcheck cho phép minh họa rõ sự khác biệt giữa **process vẫn sống** và **probe báo lỗi**.
+Healthchecks clearly illustrate the difference between **process still alive** and **probe failing**.
 
-### 8.1. Tạo cờ lỗi chỉ trong container lab
+### 8.1. Create the Failure Flag Only Inside the Lab Container
 
-Với `web` còn đang chạy:
+While `web` is running:
 
 ```bash
 docker compose exec web \
   sh -c 'touch /tmp/force_unhealthy'
 ```
 
-Ứng dụng đọc file `/tmp/force_unhealthy` và bắt đầu trả HTTP 503 cho `/health`, nhưng vẫn phục vụ `GET /` bình thường. File này nằm trên **writable container filesystem**, không ở host bind source và không chứa dữ liệu cần giữ.
+The app sees `/tmp/force_unhealthy` and begins returning HTTP 503 on `/health`, while still serving `GET /` normally. This file lives in the **writable container filesystem**, not in the host bind source, and holds no data needing preservation.
 
-Theo dõi bằng:
+Watch via:
 
 ```bash
 docker compose logs --follow --tail=10 web
 ```
 
-Trong terminal khác:
+In another terminal:
 
 ```bash
 docker compose ps
 ```
 
-Sau những lần healthcheck liên tiếp theo `interval`/`retries`, health có thể chuyển `unhealthy`. Quan sát event stream ở một terminal khác nếu muốn bắt chuyển trạng thái mới:
+After consecutive failing checks per `interval`/`retries`, health transitions to `unhealthy`. Watch the event stream in another terminal if you want to catch the transition live:
 
 ```bash
 docker compose events --json
 ```
 
-Nếu chỉ mở event watcher **sau** khi transition đã xảy ra, có thể không thấy event đó. Hãy dựa thêm vào `ps` và `inspect`.
+If you start the event watcher **after** the transition has occurred, you might miss that event. Rely on `ps` and `inspect` as well.
 
-### 8.2. Đọc health evidence của Docker Engine
+### 8.2. Read Docker Engine Health Evidence
 
-Lấy ID hiện tại của `web`:
+Get the current `web` ID:
 
 ```bash
 docker compose ps -q web
 ```
 
-Sau đó:
+Then:
 
 ```bash
-docker inspect --format '{{json .State.Health}}' TEN_CONTAINER_ID
+docker inspect --format '{{json .State.Health}}' YOUR_CONTAINER_ID
 ```
 
-Trong `State.Health`, tìm:
+Inside `State.Health`, look for:
 
-- `Status: unhealthy` hoặc trạng thái mới nhất tương ứng.
-- `FailingStreak` tăng sau các probe thất bại (theo semantics engine).
-- Các mục trong `Log` gần đây với exit code khác 0 và output lỗi HTTP 503.
+- `Status: unhealthy` (or the latest corresponding status).
+- `FailingStreak` incrementing across failed probes (per Engine semantics).
+- Recent `Log` entries with non-zero exit codes and HTTP 503 error output.
 
-Không đọc `.State.Health.Log` nếu container không có healthcheck hoặc đã bị xóa. Dữ liệu health log được Docker giới hạn phạm vi/độ dài; đây không phải trace đầy đủ từ đầu thời gian.
+Do not read `.State.Health.Log` if the container lacks a healthcheck or was already removed. Docker bounds the scope/length of health log history; it is not an infinite trace from the beginning of time.
 
-### 8.3. Xác nhận ứng dụng vẫn chạy khi unhealthy
+### 8.3. Confirm the App Still Serves When Unhealthy
 
 ```bash
 curl --silent --show-error -i \
@@ -718,11 +718,11 @@ curl --silent --show-error -i \
 docker compose ps
 ```
 
-Có thể thấy `GET /` trả 200, `GET /health` trả 503, nhưng container vẫn `running`. Đây là **mục đích của bài thử**, không phải lỗi Docker.
+You will see `GET /` returning 200 and `GET /health` returning 503 while the container remains `running`. This is **the point of the experiment**, not a Docker bug.
 
-Quan trọng: Docker Engine standalone thông thường **không tự restart container chỉ vì `unhealthy`** nếu process chính vẫn đang chạy. Một orchestrator hay automation khác có thể có remediation policy riêng. Không dùng một health status để khẳng định đã xảy ra restart nếu events/inspect không hỗ trợ.
+Important: standalone Docker Engine normally **does not automatically restart a container solely for being `unhealthy`** if the main process is still running. An orchestrator or external automation might apply its own remediation policy. Never use a health status alone to claim a restart occurred if events/inspect do not corroborate it.
 
-### 8.4. Khôi phục health bình thường
+### 8.4. Restore Normal Health
 
 ```bash
 docker compose exec web \
@@ -731,25 +731,25 @@ docker compose exec web \
 docker compose ps
 ```
 
-Sau các lần probe tiếp theo, health thường trở lại `healthy`; log thể hiện `/health` trả 200, event stream có thể cho thấy `health_status: healthy`. Không cần xóa container/volume hoặc đổi image để khôi phục lab này.
+After subsequent probes, health normally returns to `healthy`; logs show `/health` returning 200, and the event stream may emit `health_status: healthy`. You do not need to delete containers/volumes or change images to recover this lab.
 
-Nếu health không phục hồi, kiểm tra `docker compose logs` và `docker inspect .State.Health`; có thể app đã lỗi vì lý do khác hoặc source file không đúng.
+If health does not recover, check `docker compose logs` and `docker inspect .State.Health`; the app might have failed for another reason or the source file might differ.
 
-### 8.5. So sánh health failure với process exit
+### 8.5. Comparing Health Failure vs. Process Exit
 
-| Kịch bản | `docker compose ps` | App logs | Docker events |
+| Scenario | `docker compose ps` | App Logs | Docker Events |
 | --- | --- | --- | --- |
-| `GET /fail` trả 500 | `running`, có thể `healthy` | HTTP status 500 | Không bắt buộc có lifecycle event |
-| File `force_unhealthy` tồn tại | `running (unhealthy)` theo phiên bản | HTTP /health 503 | Có thể phát health status transition |
-| `docker compose restart web` | Restart/starting/running | Có log startup mới | Có các event stop/start hoặc tương đương |
-| Process chính thoát | `exited` hoặc restart policy kích hoạt | Có thể có error/exit message | Thường có `die` |
-| `docker compose up --force-recreate` | Instance mới `running` | Log theo instance mới | Có create/start và destroy của các instance tương ứng |
+| `GET /fail` returns 500 | `running`, possibly `healthy` | HTTP status 500 | No lifecycle event required |
+| `force_unhealthy` file exists | `running (unhealthy)` depending on version | HTTP `/health` 503 | Can emit health status transition |
+| `docker compose restart web` | Restart/starting/running | New `startup` log | Stop/start or equivalent events |
+| Main process exits | `exited` or restart policy triggers | Possible error/exit message | Typically emits `die` |
+| `docker compose up --force-recreate` | New instance `running` | Logs tied to new instance | Create/start and destroy of corresponding instances |
 
-Tình huống exit do process bị kill, lỗi cấu hình hoặc OOM cần bằng chứng riêng; **không** dùng lệnh cố ý làm OOM trên máy chung để minh họa monitoring.
+Exits due to killed processes, configuration errors, or OOM require dedicated evidence; **do not** deliberately trigger OOM on a shared machine just to demonstrate monitoring.
 
-## 9. Lab restart, recreate và khác biệt giữa logs cũ/mới
+## 9. Lab: Restart, Recreate, and Old vs. New Logs
 
-### 9.1. Restart container đang có
+### 9.1. Restarting an Existing Container
 
 ```bash
 docker compose ps -q web
@@ -759,9 +759,9 @@ docker compose restart web
 docker compose ps -q web
 ```
 
-Thông thường `restart` giữ nguyên **container object/ID** và khởi động lại process trong object đó, nên logs có thể còn theo instance hiện tại tùy logging driver/retention. Không giả định mọi thành phần state được giữ nguyên sau restart; file trong container layer vẫn còn nếu container không bị xóa, nhưng process memory mất.
+Normally `restart` preserves the **container object/ID** and restarts the process inside it, so logs can remain tied to the current instance depending on logging driver/retention. Do not assume all state survives a restart; files in the container layer remain if the container isn't removed, whereas process memory is lost.
 
-### 9.2. Buộc Compose tạo container khác
+### 9.2. Forcing Compose to Create a Different Container
 
 ```bash
 docker compose ps -q web
@@ -772,17 +772,17 @@ docker compose ps -q web
 docker compose ps --all
 ```
 
-Lệnh này có thể thay container object bằng một **ID mới**. Nếu không có external log aggregation, logs của container cũ có thể không còn được `docker compose logs` truy cập sau khi object cũ bị xóa, kể cả khi `docker events` từng hiển thị `die/destroy`.
+This replaces the container object with a **new ID**. Without external log aggregation, logs from the old container may no longer be accessible via `docker compose logs` once the old object is destroyed, even if `docker events` showed `die/destroy`.
 
-Đây là lý do một sự cố sau deployment cần **collect logs/events trước khi xóa/recreate nếu có thể**, hoặc dựa vào hệ thống log lưu bền vững. Không chạy `--force-recreate` trên production chỉ để “thử xem events”, vì có thể gây gián đoạn.
+This is why post-deployment incidents require **collecting logs/events before removing/recreating where possible**, or relying on durable centralized logging. Do not run `--force-recreate` in production just to "see events," as it can cause disruption.
 
-### 9.3. File cờ trong writable layer biến mất sau recreate
+### 9.3. Flag Files in the Writable Layer Disappear After Recreation
 
-Lab có `/tmp/force_unhealthy` là một file trong container filesystem. Nếu file đó tồn tại khi bạn `--force-recreate`, nó thường **không đi sang container mới** vì không được gắn với named volume/bind mount.
+In the lab, `/tmp/force_unhealthy` lives in the container filesystem. If that file exists when you run `--force-recreate`, it normally **does not carry over to the new container** because it isn't in a named volume or bind mount.
 
-Vì thế, có thể thấy health quay về `healthy` sau recreate mà **không phải** vì cơ chế reload đã sửa được lỗi trong container cũ; đơn giản là container mới không còn file cờ. Đây là ví dụ vì sao cần phân biệt **runtime instance state** và **persistent state** khi điều tra.
+Thus, health can return to `healthy` after recreation **not** because a reload fixed the bug in the old container, but simply because the new container lacks the flag file. This shows why you must distinguish **runtime instance state** from **persistent state** during investigations.
 
-### 9.4. Stop/start và down/up khác nhau
+### 9.4. `stop`/`start` vs. `down`/`up`
 
 ```bash
 docker compose stop
@@ -792,42 +792,42 @@ docker compose start
 docker compose ps
 ```
 
-`stop` giữ container object, `start` khởi động lại chúng. `down` khác `stop`: nó thường **xóa containers/networks** được Compose quản lý và có thể làm mất khả năng truy cập Docker logs cũ.
+`stop` keeps container objects, and `start` restarts them. `down` differs from `stop`: it normally **removes Compose-managed containers/networks** and can make old local Docker logs inaccessible.
 
-Khi đã kết thúc lab, sau khi lưu những kết quả cần dùng và ngừng watchers:
+When finished with the lab, after saving any needed results and stopping watchers:
 
 ```bash
 docker compose down
 ```
 
-Chỉ chạy từ **đúng project `compose-observe-lab`**. Không dùng `down -v` hoặc `docker system prune` để dọn lab; bài này không tạo named volume, nhưng thói quen xóa volume diện rộng rất nguy hiểm ở project khác. File `server.py` và `compose.yaml` trên host vẫn còn.
+Run this only inside **the exact `compose-observe-lab` project**. Never use `down -v` or `docker system prune` to clean up a lab; this lab creates no named volumes, yet broad volume-deletion habits are dangerous on other projects. `server.py` and `compose.yaml` on the host remain intact.
 
-## 10. Quan sát nhiều service và lỗi lan truyền giữa dependencies
+## 10. Observing Multiple Services and Cascading Dependency Errors
 
-Một Compose project có thể gồm `web`, `api`, `db` và `worker`. Lỗi database có thể khiến API timeout, web trả HTTP 502 và worker retry liên tục. Nếu chỉ mở log của `web`, người vận hành biết rằng upstream thất bại nhưng chưa rõ vì sao.
+A Compose project can include `web`, `api`, `db`, and `worker`. A database outage can cause API timeouts, `web` returning HTTP 502, and `worker` retrying endlessly. Inspecting only `web`'s logs tells the operator that upstream failed, not why.
 
 ```mermaid
 flowchart TD
-    Client["Người dùng"] --> Web["web"]
+    Client["Users"] --> Web["web"]
     Web --> API["api"]
     API --> DB["db"]
     API --> Queue["queue"]
     Worker["worker"] --> Queue
     Worker --> DB
-    State["ps / inspect"] --> Timeline["Timeline điều tra"]
+    State["ps / inspect"] --> Timeline["Investigation timeline"]
     Logs["logs"] --> Timeline
     Events["events"] --> Timeline
     Metrics["metrics / traces"] --> Timeline
 ```
 
-### 10.1. Đối chiếu logs của nhiều service
+### 10.1. Correlating Logs Across Multiple Services
 
 ```bash
 docker compose ps --all
 docker compose logs --timestamps --since=15m --tail=200 web api db
 ```
 
-**Dòng thời gian minh họa:**
+**Illustrative timeline:**
 
 ```text
 10:11:24  Docker event: db container started
@@ -837,15 +837,15 @@ docker compose logs --timestamps --since=15m --tail=200 web api db
 10:12:10  Docker event: db health_status healthy
 ```
 
-Một giả thuyết là API gọi database trước khi database ready. Nhưng để kết luận, cần kiểm tra health history, app retry, migration, network và timestamp thật. Log thứ tự gần nhau **không tự chứng minh quan hệ nhân quả**.
+One hypothesis is that the API called the database before the database was ready. To confirm, check health history, app retries, migrations, networking, and real timestamps. Adjacent log lines **do not automatically prove causality**.
 
-### 10.2. Replicas và container ID
+### 10.2. Replicas and Container IDs
 
-Một Compose service có thể có nhiều replicas với **container IDs khác nhau**. Nếu chỉ một replica lỗi, `docker compose ps --all` có thể thấy service có instance khỏe và instance lỗi cùng lúc. `docker compose logs api` có thể trộn logs giữa nhiều instances của service.
+A Compose service can have multiple replicas with **different container IDs**. If only one replica fails, `docker compose ps --all` can show healthy and unhealthy instances simultaneously. `docker compose logs api` can interleave logs across service instances.
 
-Hãy lấy IDs thực tế qua `docker compose ps -q api`; inspect riêng instance đang bất thường. Cờ lọc replica/index của Compose nếu được phiên bản hỗ trợ có thể giúp, nhưng không đặt toàn bộ quy trình điều tra phụ thuộc một lệnh chưa xác minh qua `--help`.
+Retrieve actual IDs via `docker compose ps -q api` and inspect the anomalous instance individually. Compose's replica/index filter flags can help where supported by your version, though never build an entire investigation workflow around a flag unverified with `--help`.
 
-### 10.3. Startup order khác readiness
+### 10.3. Startup Order Is Not Readiness
 
 ```yaml
 services:
@@ -864,23 +864,23 @@ services:
       retries: 10
 ```
 
-Đây là **mẫu cấu trúc, không phải project chạy được nguyên văn**: API image là placeholder, database còn cần thông tin khởi tạo/secret/volume và ứng dụng phải retry/backoff đúng. `depends_on` với `service_healthy` trong Compose hỗ trợ giúp điều phối khởi tạo, nhưng **không tự đảm bảo API phục hồi** nếu DB ngắt kết nối sau đó.
+This is a **structural template, not a verbatim runnable project**: the API image is a placeholder, the database needs init credentials/secrets/volumes, and the app needs proper retry/backoff. `depends_on` with `service_healthy` helps coordinate startup, yet **does not guarantee API recovery** if the DB drops later.
 
-Cần kết hợp Docker health transitions với lỗi ứng dụng: `web` có thể healthy trong lúc `api` trả 500, và `db` có thể running nhưng chưa hoàn tất schema migration.
+Combine Docker health transitions with application errors: `web` can be healthy while `api` returns 500, and `db` can be running before schema migrations finish.
 
-### 10.4. Không công bố cổng chỉ để debug nội bộ
+### 10.4. Do Not Publish Ports Just for Internal Debugging
 
-Hai service cùng user-defined network có thể gọi nhau theo service name/container port mà **không cần publish `ports`** ra Docker host. Khi chẩn đoán `api` không gọi được `db`, kiểm tra networks, DNS, listener, credentials và dependency logs, thay vì lập tức publish `5432:5432` rồi tạo rủi ro phơi lộ database.
+Two services on the same user-defined network can call each other by service name and container port **without publishing `ports`** to the Docker host. When diagnosing why `api` cannot reach `db`, inspect networks, DNS, listeners, credentials, and dependency logs instead of publishing `5432:5432` and risking exposing the database.
 
-Nếu cần test từ bên trong network, dùng container/debug service được phê duyệt và quyền hạn thích hợp, không tạo mới host endpoint công khai chỉ để xem trạng thái.
+If testing from inside the network is needed, use an approved debug container/service with proper permissions rather than opening a public host endpoint just to check status.
 
-## 11. Runbook xử lý sự cố Compose theo bằng chứng
+## 11. Evidence-Based Compose Incident Runbook
 
-Một runbook vận hành cần giúp giảm thời gian khắc phục nhưng vẫn giữ dấu vết và dữ liệu. Quy trình nên bắt đầu từ **đúng project/context**, không phải `docker compose down` rồi hy vọng mọi thứ hoạt động trở lại.
+An operational runbook should minimize recovery time while preserving traces and data. Start from **the right project/context**, rather than running `docker compose down` and hoping things come back working.
 
-### 11.1. Bước 1 — Xác định phạm vi và thời điểm
+### 11.1. Step 1 — Identify Scope and Start Time
 
-Ghi lại service bị ảnh hưởng, mức nghiêm trọng, thời điểm bắt đầu với timezone, khách hàng/API/job bị tác động, dấu hiệu timeout/5xx, và có deployment/host restart nào gần thời điểm đó không.
+Record affected services, severity, start time with timezone, impacted customers/APIs/jobs, timeout/5xx symptoms, and whether any deployments or host restarts happened near that time.
 
 ```bash
 docker context ls
@@ -890,9 +890,9 @@ docker compose config --services
 docker compose ps --all
 ```
 
-Không ghi full output của `docker compose config` vào kênh công khai nếu YAML có environment được nội suy từ credentials. Xác minh cả `-f`, `-p` và thư mục project khi thao tác.
+Do not post full `docker compose config` output into public channels if YAML interpolates credentials into environment variables. Verify `-f`, `-p`, and the project directory when acting.
 
-### 11.2. Bước 2 — Chụp state trước khi recreate
+### 11.2. Step 2 — Capture State Before Recreation
 
 ```bash
 docker compose ps --all
@@ -900,15 +900,15 @@ docker compose ps -q api
 
 docker inspect --format \
   'status={{.State.Status}} exit={{.State.ExitCode}} oom={{.State.OOMKilled}} restarts={{.RestartCount}}' \
-  TEN_CONTAINER_ID
+  YOUR_CONTAINER_ID
 
 docker inspect --format \
-  '{{json .State.Health}}' TEN_CONTAINER_ID
+  '{{json .State.Health}}' YOUR_CONTAINER_ID
 ```
 
-`TEN_CONTAINER_ID` phải thay bằng ID thật. Nếu container bị xóa, lệnh inspect sẽ không còn dữ liệu instance đó. Ghi timestamp của snapshot để không lẫn trạng thái hiện tại với thời điểm lỗi đã qua.
+`YOUR_CONTAINER_ID` must be replaced with an actual ID. Once a container is deleted, `inspect` no longer has that instance's data. Record the snapshot timestamp so current state isn't confused with the past outage window.
 
-### 11.3. Bước 3 — Đối chiếu logs và events
+### 11.3. Step 3 — Correlate Logs and Events
 
 ```bash
 docker compose logs --timestamps --since=30m --tail=300 api db
@@ -916,60 +916,60 @@ docker compose logs --timestamps --since=30m --tail=300 api db
 docker events \
   --since 30m \
   --filter type=container \
-  --filter label=com.docker.compose.project=TEN_PROJECT
+  --filter label=com.docker.compose.project=YOUR_PROJECT
 ```
 
-Thay `TEN_PROJECT` bằng project thật. Docker events có lịch sử **giới hạn**, log container cũ có thể biến mất sau destroy và logging-driver retention; kết quả rỗng không chứng minh không có sự cố. Với incident cũ, sử dụng log/event collector đã lưu lâu dài.
+Replace `YOUR_PROJECT` with the real project. Docker events retain **bounded** history, and old container logs can disappear after destruction and logging-driver retention; empty results do not prove no incident occurred. For older incidents, query your persistent log/event collector.
 
-### 11.4. Bước 4 — Lấy metric và tín hiệu nghiệp vụ
+### 11.4. Step 4 — Gather Metrics and Business Signals
 
 ```bash
-docker stats --no-stream TEN_CONTAINER_ID
+docker stats --no-stream YOUR_CONTAINER_ID
 ```
 
-Đối chiếu thêm: request p50/p95/p99, error rate, throughput, retry counts; CPU quota/throttling, memory/OOM, PIDs, disk/volume, network/DNS, queue depth và dependency latency.
+Also cross-reference: request p50/p95/p99, error rate, throughput, retry counts; CPU quota/throttling, memory/OOM, PIDs, disk/volume, network/DNS, queue depth, and dependency latency.
 
-**Ví dụ:** Exit 137 có thể do SIGKILL không liên quan memory; cần `OOMKilled`, memory events và runtime logs. CPU% thấp nhưng request timeout có thể do database/network I/O. Health `unhealthy` không đồng nghĩa Docker Engine đã tự restart container.
+**Example:** Exit 137 can result from a non-memory `SIGKILL`; verify `OOMKilled`, memory events, and runtime logs. Low CPU% with request timeouts can point to database/network I/O. Health `unhealthy` does not imply Docker Engine restarted the container.
 
-### 11.5. Bước 5 — Khắc phục theo nguyên nhân đã có bằng chứng
+### 11.5. Step 5 — Remediate Based on Supported Root Cause
 
-| Nguyên nhân | Hành động có kiểm soát |
+| Cause | Controlled Action |
 | --- | --- |
-| Sai config/command/env | Sửa Compose, `config`, áp dụng `up -d` và kiểm chứng config mới |
-| DB chưa ready | Kiểm tra health, startup dependency và retry/backoff của app |
-| Process crash do code | Phân tích logs/exit, rollback image/config theo quy trình |
-| Memory OOM | Xem peak memory/leak, điều chỉnh limit/capacity có test |
-| DNS/network mismatch | Kiểm tra network membership, service name và listener |
-| Disk/volume đầy | Xem storage owner/backup, quản lý retention đúng policy |
-| Logs bị mất | Kiểm tra stdout/stderr, log driver, retention và collector |
-| Health probe sai | Chỉnh endpoint, timeout, retries dựa trên thực nghiệm |
+| Wrong config/command/env | Fix Compose, run `config`, apply `up -d`, and verify new config |
+| DB not ready | Check health, startup dependencies, and app retry/backoff |
+| Process crash due to code | Analyze logs/exit, roll back image/config per workflow |
+| Memory OOM | Inspect peak memory/leaks, adjust limits/capacity with testing |
+| DNS/network mismatch | Check network membership, service names, and listeners |
+| Disk/volume full | Check storage owner/backups, manage retention per policy |
+| Missing logs | Check stdout/stderr, log driver, retention, and collector |
+| Misconfigured health probe | Adjust endpoint, timeout, retries based on empirical behavior |
 
-Không restart/recreate production chỉ để “tạo event xem có gì xảy ra”. Trước mọi tác động, cân nhắc downtime, dữ liệu bền vững, quyền thao tác, rollback và phương án theo dõi phục hồi.
+Never restart/recreate production just to "generate an event to see what happens." Before any change, evaluate downtime, persistent data, authorization, rollback, and recovery verification.
 
-### 11.6. Bước 6 — Xác minh phục hồi và viết biên bản
+### 11.6. Step 6 — Verify Recovery and Write Incident Report
 
-Sau remediation, kiểm tra `docker compose ps`, logs mới, health, HTTP nghiệp vụ và metrics p95/errors/backlog. Healthy **không tự đồng nghĩa** trải nghiệm người dùng đã phục hồi hoàn toàn.
+After remediation, check `docker compose ps`, fresh logs, health, business HTTP endpoints, and p95/error/backlog metrics. `healthy` **does not automatically mean** user experience has fully recovered.
 
-Báo cáo incident nên có:
+An incident report should capture:
 
-| Trường | Dữ liệu cần ghi |
+| Field | Information to Record |
 | --- | --- |
-| Định danh | Compose project, Docker context, service/container IDs trước và sau |
-| Khoảng thời gian | Start, detect, mitigate, recover theo UTC/timezone |
-| Artifact | Image tag/digest, cấu hình và source commit |
-| State | Running/exit, health, OOMKilled, restart count |
-| Logs & events | Trích đoạn đã che secrets, timestamps, request IDs, event actions |
+| Identity | Compose project, Docker context, before/after service/container IDs |
+| Timeframe | Start, detect, mitigate, recover in UTC/timezone |
+| Artifact | Image tag/digest, configuration, and source commit |
+| State | Running/exited, health, OOMKilled, restart count |
+| Logs & events | Redacted excerpts, timestamps, request IDs, event actions |
 | Metrics | Error rate, latency, CPU/memory/dependency indicators |
-| Kết luận | Nguyên nhân được hỗ trợ bằng evidence, phần còn chưa rõ |
-| Hành động | Khắc phục, rollback, người phụ trách và phòng tái diễn |
+| Conclusion | Evidence-backed root cause, remaining unknowns |
+| Actions | Remediation, rollback, owner, and recurrence prevention |
 
-Nếu nguyên nhân gốc chưa xác định, ghi **chưa kết luận** và các giả thuyết cần xác minh. Không suy từ một error message duy nhất.
+If root cause isn't established, mark it **inconclusive** alongside hypotheses to verify. Never deduce root cause from a single error message.
 
-## 12. Logging driver, rotation và quan sát dài hạn
+## 12. Logging Drivers, Rotation, and Long-Term Observability
 
-`docker compose logs` phù hợp với troubleshooting gần thời gian thực, nhưng **không phải hệ thống lưu trữ audit bền vững**. Sau một lần recreate/down, logs của container cũ có thể không còn trong Docker daemon; Docker events cũng có lịch sử giới hạn và có thể bị mất khi daemon/collector gặp sự cố.
+`docker compose logs` suits near-real-time troubleshooting, yet **is not a durable audit storage system**. After recreation/`down`, an old container's logs may no longer reside in the Docker daemon; Docker events also retain bounded history and can be lost on daemon/collector failure.
 
-### 12.1. Pipeline quan sát dài hạn
+### 12.1. Long-Term Observability Pipeline
 
 ```mermaid
 flowchart LR
@@ -979,15 +979,15 @@ flowchart LR
     Docker["Docker Engine events"] --> EventAgent["Event collector"]
     EventAgent --> Store
     Metrics["App metrics/traces"] --> Monitor["Monitoring backend"]
-    Store --> Alert["Tra cứu incident"]
+    Store --> Alert["Incident lookup"]
     Monitor --> Alert
 ```
 
-Tùy tổ chức, dùng logging/telemetry collector được phê duyệt; cần bảo vệ kết nối tới Docker API và không cấp Docker socket toàn quyền cho một app chỉ muốn đọc log của nó.
+Depending on your organization, use an approved logging/telemetry collector; secure access to the Docker API and never grant full Docker socket access to an app just to read its own logs.
 
-### 12.2. Log rotation trong Compose
+### 12.2. Log Rotation in Compose
 
-Ví dụ một service dùng Docker `local` logging driver trên Engine hỗ trợ:
+Example of a service using Docker's `local` logging driver on a supporting Engine:
 
 ```yaml
 services:
@@ -1000,238 +1000,236 @@ services:
         max-file: "3"
 ```
 
-`example/api:1.0` là image placeholder. Driver `local` thường hỗ trợ log rotation và `docker logs`/`docker compose logs`. Các drivers như `json-file`, `journald`, `syslog`, remote logging hoặc `none` có semantics đọc/retention khác nhau.
+`example/api:1.0` is a placeholder image. The `local` driver normally supports log rotation and `docker logs`/`docker compose logs`. Drivers like `json-file`, `journald`, `syslog`, remote logging, or `none` have different read/retention semantics.
 
 ```bash
 docker info --format '{{.LoggingDriver}}'
 
 docker inspect --format \
-  '{{json .HostConfig.LogConfig}}' TEN_CONTAINER_ID
+  '{{json .HostConfig.LogConfig}}' YOUR_CONTAINER_ID
 ```
 
-Driver mặc định của daemon có thể khác driver ghi đè trong Compose. **Thay `logging` thường cần tạo lại container**, không chỉ `docker compose restart`. Kiểm tra output của `docker compose config` và `docker inspect` trước khi kết luận cấu hình đã được áp dụng.
+The daemon's default driver may differ from a Compose override. **Changing `logging` usually requires recreating the container**, not just `docker compose restart`. Check `docker compose config` and `docker inspect` before assuming the new logging config is active.
 
-### 12.3. Retention và disk pressure
+### 12.3. Retention and Disk Pressure
 
-Nếu application liên tục ghi stdout/stderr mà daemon không giới hạn dung lượng local logs, disk host có thể đầy, kéo theo nhiều container cùng bị ảnh hưởng. Nếu rotate quá ngắn, logs quan trọng lại biến mất trước khi on-call truy xuất.
+If an application writes continuously to stdout/stderr without daemon-side local log caps, the host disk can fill up and disrupt multiple containers. Conversely, rotating too aggressively can drop critical logs before on-call inspects them.
 
-Cần xác định:
+Define:
 
-- Peak bytes/s, dung lượng max, thời hạn giữ và khả năng truy vấn log sau khi container bị xóa.
-- Phân quyền đọc log, masking token/PII, encryption và audit truy cập khi cần.
-- Correlation IDs, tên service/project, container ID và timestamp có timezone.
-- Cơ chế reconnect và backpressure của collector.
-- Nơi lưu logs phải độc lập đủ để tồn tại qua restart/recreate của service nguồn.
+- Peak bytes/sec, max capacity, retention window, and log queryability after container removal.
+- Log access permissions, token/PII masking, encryption, and access auditing where required.
+- Correlation IDs, service/project names, container IDs, and timezone-aware timestamps.
+- Collector reconnect and backpressure mechanisms.
+- Storage independence so logs outlive restarts/recreations of the source service.
 
-Rotation local không phải backup, và Docker events không thay deployment audit history.
+Local rotation is not backup, and Docker events do not replace deployment audit history.
 
-### 12.4. Structured logging và correlation IDs
+### 12.4. Structured Logging and Correlation IDs
 
-Một JSON log mẫu:
+Sample JSON log line:
 
 ```json
 {"timestamp":"2026-11-30T10:30:00Z","level":"ERROR","service":"api","event":"upstream_timeout","request_id":"req-482","upstream":"db","duration_ms":1500}
 ```
 
-Đây chỉ là **dữ liệu minh họa**. Log nên phát sinh có cấu trúc, chuyển tiếp request ID hoặc trace ID qua các services và cho phép lọc theo environment/instance. Không dùng correlation ID làm credential. Tránh in request bodies, Authorization headers hoặc biến môi trường nhạy cảm.
+This is **illustrative data only**. Emit structured logs, propagate request IDs or trace IDs across services, and allow filtering by environment/instance. Never use correlation IDs as credentials. Avoid printing request bodies, `Authorization` headers, or sensitive environment variables.
 
-### 12.5. Event stream có thể bỏ sót hoặc trùng event
+### 12.5. Event Streams Can Miss or Duplicate Events
 
-Một event collector phải xử lý reconnect, mất mạng, duplicate observations và thiếu lịch sử sau daemon restart. Không dựa vào exactly-once delivery của `docker events` mà chưa có bảo đảm của hệ thống thu thập. Nếu có yêu cầu audit mạnh, kết hợp deployment records, host security logs và các nguồn audit chính thống, thay vì chỉ lưu Docker lifecycle actions.
+An event collector must handle reconnects, network drops, duplicate observations, and missing history across daemon restarts. Never rely on exactly-once delivery from `docker events` without collection-layer guarantees. When strong auditing is required, combine deployment records, host security logs, and authoritative audit sources rather than storing Docker lifecycle actions alone.
 
-## 13. Bảo mật khi đọc logs, inspect và events
+## 13. Security When Reading Logs, Inspect, and Events
 
-### 13.1. Quyền quan sát vẫn có thể rất mạnh
+### 13.1. Read-Only Observability Access Can Still Be Powerful
 
-Docker API cung cấp nhiều khả năng quản lý host và containers. Quyền gọi `docker logs`, `docker inspect` hay `docker events` trong một môi trường có thể đi kèm quyền quản trị mạnh hơn chỉ-read. Tránh mount `/var/run/docker.sock` vào container không tin cậy chỉ để “xem Docker events”.
+The Docker API grants extensive control over host and containers. Permission to call `docker logs`, `docker inspect`, or `docker events` in some setups comes bundled with broader administrative privileges than pure read-only. Avoid mounting `/var/run/docker.sock` into untrusted containers just to "watch Docker events."
 
-Cần phân quyền theo least privilege, xác thực/authorization của hệ thống logging, và bảo vệ data plane lẫn audit trail.
+Enforce least privilege, authentication/authorization on the logging system, and protect both the data plane and audit trail.
 
-### 13.2. Những dữ liệu không nên phát ra logs
+### 13.2. Data That Should Never Enter Logs
 
-- Password, session cookies, Bearer tokens, private keys và database credentials.
-- Toàn bộ request/response body có PII hay nội dung khách hàng.
-- `docker inspect .Config.Env`, `docker compose config` nguyên vẹn nếu chứa secrets.
-- Output healthcheck có mật khẩu hoặc command line lộ token.
-- Raw user input chưa được xử lý có thể gây log injection hoặc phá JSON lines.
+- Passwords, session cookies, Bearer tokens, private keys, and database credentials.
+- Full request/response bodies containing PII or customer data.
+- Unredacted `docker inspect .Config.Env` or `docker compose config` output when secrets are present.
+- Healthcheck outputs containing passwords or CLI flags leaking tokens.
+- Unsanitized raw user input that can cause log injection or break JSON lines.
 
-Đừng vô tình biến log aggregator thành kho secrets. Redact tại nguồn, chọn retention tối thiểu cần thiết và kiểm tra quyền người có thể xem.
+Never turn your log aggregator into a secret store. Redact at the source, minimize retention to what is needed, and restrict viewer permissions.
 
-### 13.3. Theo dõi không được làm sự cố nặng thêm
+### 13.3. Monitoring Must Not Worsen an Incident
 
-`logs --follow` và `events` thường là thao tác quan sát, nhưng kéo khối lượng log lớn trên Docker host đang quá tải vẫn có thể tiêu thụ CPU/network/disk. Giới hạn `--tail`/`--since`, scope service/project và tránh nhiều collectors trùng lặp.
+`logs --follow` and `events` are observational commands, yet pulling huge log volumes from an overloaded Docker host still consumes CPU, network, and disk. Bound `--tail`/`--since`, scope by service/project, and avoid redundant duplicate collectors.
 
-Không tự động restart `unhealthy` vô hạn mà không kiểm tra nguyên nhân; có thể tạo restart storm, làm mất context logs của container cũ và gây overload cho DB. Cần alert, triage và remediation policy rõ ràng.
+Do not infinitely auto-restart `unhealthy` containers without diagnosing root cause; it can cause restart storms, erase old container log context, and overload the DB. Establish clear alerting, triage, and remediation policies.
 
-### 13.4. Bảo toàn dữ liệu trước cleanup
+### 13.4. Preserve Data Before Cleanup
 
-`docker compose down` xóa container/network của project, có thể làm mất khả năng truy log của container cũ. `docker compose down -v` còn xóa named/anonymous volumes theo phạm vi project, có thể làm mất dữ liệu nghiệp vụ.
+`docker compose down` removes project containers/networks and can cut off access to old container logs. `docker compose down -v` also deletes project-scoped named and anonymous volumes, risking business data loss.
 
-Trước khi cleanup sau incident: xác nhận project/context, thu thập logs/state/events cần thiết, kiểm tra backup/volume identity, thống nhất downtime/rollback và chỉ thao tác sau khi được phép. Không dùng `docker system prune` hoặc `docker volume prune` như cách chữa một healthcheck thất bại.
+Before post-incident cleanup: confirm project/context, collect needed logs/state/events, check backups/volume identity, agree on downtime/rollback, and act only with authorization. Never run `docker system prune` or `docker volume prune` to "fix" a failing healthcheck.
 
-## 14. Bảng chẩn đoán lỗi thường gặp khi giám sát Compose
+## 14. Common Troubleshooting Table for Compose Monitoring
 
-| Triệu chứng | Nguyên nhân có thể | Bước kiểm tra phù hợp |
+| Symptom | Possible Cause | Appropriate Verification Step |
 | --- | --- | --- |
-| `docker compose ps` không thấy service mong đợi | Sai project, sai Docker context hoặc container đã exited | `docker context ls`, `compose ls`, `config --services`, `ps --all` |
-| `ps` thấy `Up` nhưng HTTP trả 500 | Process sống nhưng ứng dụng lỗi nghiệp vụ/dependency | `compose logs`, HTTP error metrics/traces, request ID |
-| `running (unhealthy)` | Probe thất bại nhưng PID 1 chưa thoát | `inspect .State.Health`, probe output, HTTP endpoint |
-| `unhealthy` nhưng container không tự restart | Engine standalone không restart chỉ vì health fail | Kiểm tra restart policy/process exit, không coi đây là lỗi Compose |
-| Container `restarting` liên tục | Crash, command sai, permission, OOM hoặc restart policy | `logs`, `inspect .State`, exit/OOM, runtime config |
-| `ExitCode=137` | Process bị SIGKILL; có thể OOM hoặc nguồn khác | `OOMKilled`, cgroup memory events, kernel logs và operator actions |
-| `docker compose logs web` rỗng | App log vào file, logging driver không hỗ trợ đọc, process chưa output, sai project | `logs`, `HostConfig.LogConfig`, app logging config, `ps --all` |
-| `logs --follow` không kết thúc | Lệnh đang ở chế độ streaming theo thiết kế | Dùng `Ctrl+C` để dừng theo dõi, không `down` |
-| Log có timestamps nhưng sắp xếp khó hiểu | Clock skew, buffering, logs đa service/replica, collector latency | Đồng bộ UTC, gắn IDs, đối chiếu timestamps/correlation |
-| Không có event `start` sau khi mở watcher | Start xảy ra trước lúc subscribe | Tạo event lab mới, `docker events --since` nếu history còn |
-| Docker events quá nhiều từ services khác | Lọc thiếu project/container type | `--filter type=container` + `label=com.docker.compose.project=...` |
-| `docker compose events --json` không parse như ví dụ | Compose version/format khác | `compose events --help`, xem output thật, parser versioned |
-| Event `die` nhưng không thấy log lỗi | Process bị kill, flush log chưa kịp hoặc driver/retention hạn chế | `inspect` khi còn object, cgroup, daemon logs, external collector |
-| Log cũ mất sau `up --force-recreate` hoặc `down` | Container instance cũ bị destroy, local logs không còn đọc được | Central log collection, thu evidence trước recreate |
-| Health lúc `starting` lâu | App startup chậm hoặc healthcheck sai/timeout | Health logs, app startup logs, `start_period`, dependency |
-| Thay healthcheck trong Compose nhưng trạng thái không đổi | Container cũ chưa được cập nhật/recreate | `compose config`, `up -d` đúng project, `inspect` mới |
-| `docker compose restart` không áp dụng ENV mới | Restart process trong object hiện tại | Apply Compose config với recreate khi cần, inspect lại |
-| Một replica healthy, replica khác unhealthy | Instance-level problems, phân phối workload khác nhau | `ps --all`, IDs, từng `State.Health`, từng replica logs |
-| Container logs bị quá lớn, host hết disk | Thiếu log rotation/retention | Logging driver/options, disk metrics, external collection |
-| Có Docker event `oom` nhưng app không ghi exception | Kernel chấm dứt process trước khi app log | Memory events, `OOMKilled`, runtime logs; xử lý memory |
-| Alert `unhealthy` nhấp nháy liên tục | Probe quá nhạy, dependency chậm, resource throttling | Probe history, latency, retries/interval/timeout, SLO |
-| `compose logs` có lỗi nhưng `events` im lặng | Application error không thay đổi Docker lifecycle | Đúng mô hình quan sát; dùng app logs/metrics |
-| Docker CLI nói chuyện với remote host | `localhost`/project/path khác môi trường mong đợi | `docker context ls`, host endpoint và quyền truy cập |
-| Event collector mất events sau restart | Docker event stream không lưu bền vững vô hạn | Dùng collector có reconnect/retention/audit nguồn khác |
+| `docker compose ps` misses expected service | Wrong project, wrong Docker context, or container exited | `docker context ls`, `compose ls`, `config --services`, `ps --all` |
+| `ps` shows `Up` yet HTTP returns 500 | Process alive, business/dependency error inside app | `compose logs`, HTTP error metrics/traces, request ID |
+| `running (unhealthy)` | Probe failing while PID 1 hasn't exited | `inspect .State.Health`, probe output, HTTP endpoint |
+| `unhealthy` yet container doesn't auto-restart | Standalone Engine doesn't restart solely on health fail | Check restart policy/process exit; not a Compose bug |
+| Container `restarting` continuously | Crash, bad command, permissions, OOM, or restart policy | `logs`, `inspect .State`, exit/OOM, runtime config |
+| `ExitCode=137` | Process received SIGKILL; OOM or external source | `OOMKilled`, cgroup memory events, kernel logs, operator actions |
+| `docker compose logs web` empty | App logs to file, unsupported log driver, no output yet, wrong project | `logs`, `HostConfig.LogConfig`, app log config, `ps --all` |
+| `logs --follow` never exits | Streaming mode by design | Press `Ctrl+C` to stop watching; don't run `down` |
+| Logs have timestamps yet order is confusing | Clock skew, buffering, multi-service/replica logs, collector lag | Sync UTC, attach IDs, compare timestamps/correlation |
+| No `start` event after opening watcher | Start happened before subscription | Trigger a new lab event; `docker events --since` if history remains |
+| Too many Docker events from other services | Missing project/container filters | `--filter type=container` + `label=com.docker.compose.project=...` |
+| `docker compose events --json` fails parser expectations | Different Compose version/format | `compose events --help`, inspect real output, versioned parser |
+| `die` event with no error logs | Process killed, buffered logs unflushed, driver/retention limits | `inspect` while object exists, cgroup, daemon logs, external collector |
+| Old logs lost after `up --force-recreate` or `down` | Old container destroyed; local logs unreadable | Central log collection; collect evidence before recreate |
+| Health stays `starting` for long time | Slow app startup or misconfigured healthcheck/timeout | Health logs, startup logs, `start_period`, dependencies |
+| Changed healthcheck in Compose yet status unchanged | Old container not updated/recreated | `compose config`, `up -d` in right project, new `inspect` |
+| `docker compose restart` didn't apply new ENV | Restarts process inside existing object | Apply Compose config via recreate, re-inspect |
+| One replica healthy, another unhealthy | Instance-level issue, uneven workload distribution | `ps --all`, IDs, individual `State.Health`, per-replica logs |
+| Container logs grow huge, host disk full | Missing log rotation/retention | Logging driver/options, disk metrics, external collection |
+| Docker `oom` event yet app logged no exception | Kernel killed process before app could log | Memory events, `OOMKilled`, runtime logs; fix memory usage |
+| `unhealthy` alerts flapping | Overly sensitive probe, slow dependency, resource throttling | Probe history, latency, retries/interval/timeout, SLO |
+| `compose logs` shows errors while `events` is silent | Application error didn't alter Docker lifecycle | Expected observability model; use app logs/metrics |
+| Docker CLI talking to remote host | `localhost`/project/paths differ from expected host | `docker context ls`, host endpoint, and permissions |
+| Event collector lost events after restart | Docker event stream isn't infinitely durable | Use collector with reconnect/retention and other audit sources |
 
-### 14.1. Chẩn đoán theo thứ tự, không đoán từ một tín hiệu
+### 14.1. Diagnose in Order Rather Than Guessing from One Signal
 
-**Quy trình ngắn:**
+**Short workflow:**
 
-1. Định danh **daemon + project + service**.
-2. Đọc `docker compose ps --all` để nhận trạng thái và container IDs.
-3. Đọc `docker compose logs --timestamps --since ...` của service và dependency.
-4. Nếu có healthcheck, inspect `.State.Health`; nếu có exit, inspect `ExitCode/OOMKilled/RestartCount`.
-5. Xem Docker/Compose events theo scope project để biết chuyển trạng thái.
-6. Đối chiếu logs với request metrics, deployment timeline và resource telemetry.
-7. Chỉ đề xuất/sửa cấu hình sau khi nêu **giả thuyết, chứng cứ, phạm vi tác động và cách xác minh**.
+1. Identify **daemon + project + service**.
+2. Read `docker compose ps --all` for states and container IDs.
+3. Read `docker compose logs --timestamps --since ...` for the service and dependencies.
+4. If healthcheck exists, inspect `.State.Health`; if exited, inspect `ExitCode/OOMKilled/RestartCount`.
+5. Check project-scoped Docker/Compose events for state transitions.
+6. Correlate logs with request metrics, deployment timeline, and resource telemetry.
+7. Propose/apply config changes only after stating **hypothesis, evidence, impact scope, and verification plan**.
 
-### 14.2. Khi nào phải mở rộng phạm vi ngoài Docker Compose?
+### 14.2. When Must You Look Beyond Docker Compose?
 
-Nếu cả `ps`, logs và events đều bình thường nhưng người dùng vẫn gặp timeout hoặc dữ liệu sai, cần kiểm tra thêm:
+If `ps`, logs, and events look clean yet users still see timeouts or wrong data, also investigate:
 
-- DNS/network routes và published ports/ingress bên ngoài Docker host.
-- Dependency database, cache, queue hoặc SaaS ngoài Compose project.
+- DNS/network routes and published ports/ingress outside the Docker host.
+- External databases, caches, queues, or SaaS dependencies outside the Compose project.
 - TLS/certificates, HTTP 4xx/5xx, authentication/authorization.
 - Storage/volume permissions, I/O latency, disk pressure.
 - Host CPU/memory cgroups, Docker daemon, kernel, networking/firewall.
-- Metrics p95/p99, distributed traces và payload validation.
-- Client retries, DNS cache, stale connections hoặc load balancer behavior.
+- p95/p99 metrics, distributed traces, and payload validation.
+- Client retries, DNS caching, stale connections, or load balancer behavior.
 
-**Compose monitoring là một lớp quan sát**, không phải toàn bộ bảo đảm chất lượng/bảo mật hệ thống.
+**Compose monitoring is one observability layer**, not a complete guarantee of system quality or security.
 
-## 15. Bài tập tình huống, câu hỏi và checklist giám sát
+## 15. Case Studies, Questions, and Monitoring Checklist
 
-### 15.1. Tình huống A — `running` nhưng khách hàng báo lỗi
+### 15.1. Scenario A — `running` Yet Customers Report Errors
 
-`docker compose ps` cho thấy `api` đang `running (healthy)`. Trong 5 phút gần đây HTTP 500 tăng mạnh, logs có `database connection refused`.
+`docker compose ps` shows `api` is `running (healthy)`. Over the past 5 minutes HTTP 500s spiked, and logs show `database connection refused`.
 
-**Yêu cầu:** Giải thích vì sao healthy không chứng minh API đạt SLO. Hãy chọn lệnh xem logs của `api` và `db` theo cùng mốc thời gian, xác minh network/service name, DB state/health và correlation ID.
+**Task:** Explain why `healthy` does not prove the API meets SLOs. Pick commands to inspect `api` and `db` logs over the same time window, verify network/service names, DB state/health, and correlation IDs.
 
-### 15.2. Tình huống B — HTTP 503 ở healthcheck nhưng không restart
+### 15.2. Scenario B — HTTP 503 on Healthcheck Without Restart
 
-Trong lab mục 8, file `/tmp/force_unhealthy` tồn tại. `docker compose ps` hiển thị `unhealthy` sau các probe, nhưng container vẫn `running` và `GET /` vẫn trả 200.
+In the Section 8 lab, `/tmp/force_unhealthy` exists. `docker compose ps` shows `unhealthy` after probes, yet the container stays `running` and `GET /` still returns 200.
 
-**Yêu cầu:** Phân biệt process state và health state. Có bắt buộc xuất hiện event `die` không? `restart: on-failure` có tự xử lý mọi lần health fail không? Cách khôi phục có phạm vi nhỏ nhất trong lab là gì?
+**Task:** Distinguish process state from health state. Must a `die` event appear? Does `restart: on-failure` handle every healthcheck failure? What is the minimal-scope recovery in the lab?
 
-### 15.3. Tình huống C — Không tìm được log sau deploy
+### 15.3. Scenario C — Cannot Find Logs After Deployment
 
-Sau `docker compose up -d --force-recreate`, container `web` có ID mới. Operator cần tìm log lỗi từ container cũ nhưng `docker compose logs web` chỉ có log mới.
+After `docker compose up -d --force-recreate`, `web` has a new ID. The operator needs error logs from the old container, yet `docker compose logs web` only shows new logs.
 
-**Yêu cầu:** Giải thích khác biệt giữa service identity và container instance, tác động của destroy/retention với logs. Đề xuất log collector/central store và cách ghi image digest, container ID, timestamps để điều tra lâu dài.
+**Task:** Explain the difference between service identity and container instance, and the impact of destruction/retention on logs. Propose a log collector/central store and recording image digests, container IDs, and timestamps for long-term investigation.
 
-### 15.4. Tình huống D — Exit 137 trong lúc load tăng
+### 15.4. Scenario D — Exit 137 Under Rising Load
 
-Một worker exit 137 và restart. Docker host đã ghi nhận một số events liên quan lifecycle; không có application stack trace.
+A worker exits with 137 and restarts. The Docker host recorded lifecycle events; there is no application stack trace.
 
-**Yêu cầu:** Có thể khẳng định OOM chỉ từ 137 không? Cần inspect `.State.OOMKilled`, memory cgroup events, daemon/kernel telemetry và deployment actions gì? Vì sao restart policy không thay thế sửa memory leak?
+**Task:** Can OOM be confirmed from 137 alone? What should you inspect across `.State.OOMKilled`, memory cgroup events, daemon/kernel telemetry, and deployment actions? Why doesn't a restart policy replace fixing a memory leak?
 
-### 15.5. Tình huống E — Mất event vì đăng ký quá muộn
+### 15.5. Scenario E — Missing Events Due to Late Subscription
 
-Người vận hành chạy `docker compose events --json` **sau** khi sự cố kết thúc và không thấy event `start` của container cũ.
+An operator runs `docker compose events --json` **after** an incident ends and sees no `start` event for the old container.
 
-**Yêu cầu:** Tại sao live event stream không tự chứa toàn bộ lịch sử? `docker events --since` hỗ trợ được gì và giới hạn gì? Hệ thống nào nên lưu evidence dài hạn?
+**Task:** Why doesn't a live event stream contain full history? What does `docker events --since` help with and what are its limits? Which systems should retain long-term evidence?
 
-### 15.6. Tình huống F — Trộn logs của nhiều replicas
+### 15.6. Scenario F — Interleaved Logs Across Multiple Replicas
 
-Service `api` có ba replicas. `docker compose logs api` cho thấy vừa HTTP 200 vừa hàng loạt HTTP 500, nhưng chỉ một replica có health `unhealthy`.
+Service `api` has three replicas. `docker compose logs api` shows both HTTP 200 and bursts of HTTP 500, yet only one replica shows `unhealthy`.
 
-**Yêu cầu:** Vì sao không thể kết luận cả service đồng nhất? Cách lấy container IDs bằng `ps -q`, inspect từng instance và đối chiếu log request IDs để tìm replica lỗi?
+**Task:** Why can't the whole service be treated as uniform? How do you list container IDs with `ps -q`, inspect each instance, and correlate request IDs in logs to isolate the failing replica?
 
-### 15.7. Tình huống G — Log quá nhiều làm disk đầy
+### 15.7. Scenario G — Excessive Logs Filling Disk
 
-Image ghi tất cả request bodies ra stdout. Docker daemon sử dụng logging driver với retention cục bộ không phù hợp và disk host đầy sau thời gian hoạt động.
+An image logs every request body to stdout. The Docker daemon uses a logging driver with unsuitable local retention, filling the host disk over time.
 
-**Yêu cầu:** Cần thay gì ở logging policy, redaction, sampling và rotation? Vì sao xóa toàn bộ volumes/`docker system prune` không phải biện pháp chữa log explosion? Log collector cần bảo vệ dữ liệu gì?
+**Task:** What needs changing in logging policy, redaction, sampling, and rotation? Why aren't deleting all volumes or running `docker system prune` valid fixes for log explosions? What data protection does the log collector require?
 
-### 15.8. Câu hỏi tự kiểm tra
+### 15.8. Self-Check Questions
 
-1. `docker compose ls` và `docker compose ps` trả lời hai câu hỏi khác nhau gì?
-2. Service name có đồng nghĩa một container ID tồn tại mãi không?
-3. Tại sao phải kiểm tra `docker context ls` trước khi thao tác?
-4. Vì sao `running` không chứng minh application đã ready hoặc đạt SLO?
-5. `State.Status` khác `State.Health.Status` như thế nào?
-6. `ExitCode=137` đã đủ chứng minh container bị OOM chưa?
-7. `RestartCount` của một container có bao gồm mọi lần recreate của cả service không?
-8. `docker compose ps --all` giúp tránh bỏ sót trạng thái nào?
-9. `docker compose logs --follow` có tự kết thúc sau khi log hiện đủ không?
-10. `--tail` và `--since` giúp giảm vấn đề gì khi xem logs?
-11. Vì sao phải quan tâm đến UTC/timezone và request ID khi ghép logs nhiều services?
-12. Một HTTP 500 thông thường có bắt buộc phát Docker lifecycle event không?
-13. `docker compose events --json` khác `docker compose logs` ở loại dữ liệu?
-14. `docker events --filter label=com.docker.compose.project=...` giúp thu hẹp phạm vi ra sao?
-15. Vì sao event stream không phải audit database bền vững?
-16. Khi `unhealthy`, Docker Engine standalone có tự restart trong mọi trường hợp không?
-17. Healthcheck HTTP `/health` có chứng minh endpoint nghiệp vụ khỏe không?
-18. Vì sao logs container cũ có thể không còn sau recreate/down?
-19. `docker compose restart` và `docker compose up --force-recreate` khác nhau về instance identity?
-20. Cách xem logging driver thực tế của container qua `docker inspect` là gì?
-21. Log rotation có phải backup/log archival không?
-22. Tại sao không được ghi token và password vào stdout/stderr?
-23. Một `request_id` giúp phân tích lỗi qua web/API/database ra sao?
-24. Khi nào cần xem cgroup/`docker stats` thay vì chỉ đọc logs?
-25. Vì sao `docker compose down -v` nguy hiểm khi đang điều tra một service production?
-26. Quy trình nào giúp đảm bảo thay đổi cấu hình được áp dụng và đã phục hồi?
-27. Tại sao nhiều replicas cùng service có thể hiển thị health và logs khác nhau?
-28. Những loại sự cố nào bắt buộc mở rộng ngoài Docker Compose monitoring?
+1. What two different questions do `docker compose ls` and `docker compose ps` answer?
+2. Does a service name imply a permanent container ID?
+3. Why check `docker context ls` before acting?
+4. Why doesn't `running` prove an app is ready or meeting SLOs?
+5. How does `State.Status` differ from `State.Health.Status`?
+6. Is `ExitCode=137` enough to prove a container hit OOM?
+7. Does one container's `RestartCount` include all service recreations?
+8. Which states does `docker compose ps --all` prevent missing?
+9. Does `docker compose logs --follow` exit automatically after printing current logs?
+10. What problems do `--tail` and `--since` mitigate when reading logs?
+11. Why do UTC/timezones and request IDs matter when correlating logs across services?
+12. Must an ordinary HTTP 500 emit a Docker lifecycle event?
+13. How does `docker compose events --json` differ from `docker compose logs` in data type?
+14. How does `docker events --filter label=com.docker.compose.project=...` narrow scope?
+15. Why isn't the event stream a durable audit database?
+16. When `unhealthy`, does standalone Docker Engine always auto-restart?
+17. Does an HTTP `/health` check prove business endpoints are healthy?
+18. Why might old container logs disappear after recreate/`down`?
+19. How do `docker compose restart` and `docker compose up --force-recreate` differ on instance identity?
+20. How do you check a container's actual logging driver via `docker inspect`?
+21. Is log rotation the same as backup/log archival?
+22. Why must tokens and passwords never be written to stdout/stderr?
+23. How does a `request_id` help trace errors across web/API/database?
+24. When should you inspect cgroups/`docker stats` rather than logs alone?
+25. Why is `docker compose down -v` dangerous while investigating a production service?
+26. Which workflow ensures configuration changes were applied and the service recovered?
+27. Why can multiple replicas of the same service show different health and logs?
+28. Which failure types require looking outside Docker Compose monitoring?
 
-### 15.9. Checklist trước khi vận hành một Compose project
+### 15.9. Checklist Before Operating a Compose Project
 
-- [ ] Docker context, project name, `-f`/`-p` và service names được xác nhận.
-- [ ] Biết lệnh `docker compose ps --all` và cách lấy container IDs từng replica.
-- [ ] Có healthcheck có ý nghĩa; phân biệt readiness/liveness/SLO.
-- [ ] Có log stdout/stderr, format/timezone thống nhất và request/trace IDs phù hợp.
-- [ ] Có thể xem logs theo `service`, `--tail`, `--since` và `--timestamps`.
-- [ ] Lưu ý `logs --follow`/`events` là stream; có cách ngừng quan sát mà không dừng service.
-- [ ] Biết cách xem `.State.Health`, `ExitCode`, `OOMKilled` và `RestartCount`.
-- [ ] Biết cách lọc Docker Engine events bằng project label khi host có nhiều projects.
-- [ ] Có collector/retention cho logs/events cần bảo toàn qua container recreate.
-- [ ] Logging driver, rotation và giới hạn dung lượng disk đã được review.
-- [ ] Log không vô ý chứa password/token/private key/PII; quyền đọc đã được kiểm soát.
-- [ ] Có metrics ứng dụng về request error rate, p95/p99, throughput, retries và backlog.
-- [ ] Có resource telemetry CPU/memory/PIDs/I/O và alert cho restart/OOM/disk pressure.
-- [ ] Có incident runbook để thu evidence trước khi sửa/recreate khi khả thi.
-- [ ] Mọi thay đổi và rollback được thử bằng trạng thái **cùng kết quả ứng dụng**.
-- [ ] Không dùng `down -v`, `prune` hoặc xóa volumes để “fix” sự cố chưa rõ nguyên nhân.
-- [ ] Có người/nhóm nhận alert và quyền thao tác đúng môi trường.
+- [ ] Docker context, project name, `-f`/`-p`, and service names confirmed.
+- [ ] Know `docker compose ps --all` and how to retrieve per-replica container IDs.
+- [ ] Meaningful healthcheck exists; readiness/liveness/SLO distinguished.
+- [ ] Stdout/stderr logging enabled with consistent format/timezone and request/trace IDs.
+- [ ] Can inspect logs by `service`, `--tail`, `--since`, and `--timestamps`.
+- [ ] Aware `logs --follow`/`events` are streams; know how to stop watching without stopping services.
+- [ ] Know how to inspect `.State.Health`, `ExitCode`, `OOMKilled`, and `RestartCount`.
+- [ ] Know how to filter Docker Engine events by project label on multi-project hosts.
+- [ ] Collector/retention exists for logs/events that must survive container recreation.
+- [ ] Logging driver, rotation, and disk caps reviewed.
+- [ ] Logs avoid leaking passwords/tokens/private keys/PII; read permissions controlled.
+- [ ] Application metrics track request error rate, p95/p99, throughput, retries, and backlog.
+- [ ] Resource telemetry covers CPU/memory/PIDs/I/O with alerts for restarts/OOM/disk pressure.
+- [ ] Incident runbook collects evidence before fixing/recreating where feasible.
+- [ ] All changes and rollbacks tested against **actual application outcomes**.
+- [ ] Never run `down -v`, `prune`, or delete volumes to "fix" an uninvestigated incident.
+- [ ] Alert recipients and environment permissions clearly assigned.
 
-### 15.10. Bảng tóm tắt chọn công cụ
+### 15.10. Quick Tool Selection Table
 
-| Bạn cần biết | Công cụ khởi đầu | Xác minh bổ sung |
+| What You Need to Know | Starting Tool | Additional Verification |
 | --- | --- | --- |
-| Project/service nào đang chạy? | `docker compose ls`, `ps --all` | `docker context ls`, `config --services` |
-| App log lỗi gì gần đây? | `docker compose logs --since=10m --tail=100 SERVICE` | Correlation ID, dependency logs |
-| Container đang healthy không? | `docker compose ps` | `docker inspect .State.Health` |
-| Container exit vì lý do gì? | `docker compose ps --all` | `ExitCode`, `OOMKilled`, kernel/cgroup logs |
-| Container đã start/stop/recreate khi nào? | `docker compose events` | `docker events --since`, deployment records |
-| CPU/RAM/PIDs ra sao? | `docker stats` | Cgroup counters, application metrics |
-| Log cũ sau deploy ở đâu? | Central log store nếu được cấu hình | Retention/collector/container lifecycle |
-| Phục hồi đã đủ chưa? | `ps` + health + logs | Client smoke test, error rate, latency và SLO |
+| Which projects/services are running? | `docker compose ls`, `ps --all` | `docker context ls`, `config --services` |
+| What recent app errors were logged? | `docker compose logs --since=10m --tail=100 SERVICE` | Correlation ID, dependency logs |
+| Is the container healthy? | `docker compose ps` | `docker inspect .State.Health` |
+| Why did the container exit? | `docker compose ps --all` | `ExitCode`, `OOMKilled`, kernel/cgroup logs |
+| When did the container start/stop/recreate? | `docker compose events` | `docker events --since`, deployment records |
+| How are CPU/RAM/PIDs doing? | `docker stats` | Cgroup counters, application metrics |
+| Where are old logs after deployment? | Central log store if configured | Retention/collector/container lifecycle |
+| Is recovery sufficient? | `ps` + health + logs | Client smoke test, error rate, latency, and SLO |
 
-**Ghi nhớ:** Vận hành Compose phải nhìn **trạng thái** bằng `docker compose ps`/`docker inspect`, **nhật ký** bằng `docker compose logs` và **sự kiện vòng đời** bằng `docker compose events` hoặc `docker events` được lọc theo project. Ba nguồn không thay thế nhau: `running` chưa chắc `healthy`, `healthy` chưa chắc request không lỗi, và event stream không lưu toàn bộ logs hoặc lịch sử vĩnh viễn. Hãy ghép timestamp, container ID, service name và request ID để chẩn đoán có bằng chứng; kết hợp metrics/health/SLO, bảo vệ dữ liệu nhạy cảm và giữ logs trước khi recreate/cleanup khi cần.
-
-
+**Key Takeaway:** Operating Compose requires inspecting **state** with `docker compose ps`/`docker inspect`, **logs** with `docker compose logs`, and **lifecycle events** with `docker compose events` or project-filtered `docker events`. These three sources do not replace one another: `running` does not guarantee `healthy`, `healthy` does not guarantee error-free requests, and the event stream does not store full logs or infinite history. Correlate timestamps, container IDs, service names, and request IDs for evidence-based diagnosis; combine with metrics/health/SLOs, protect sensitive data, and preserve logs before recreating or cleaning up when needed.

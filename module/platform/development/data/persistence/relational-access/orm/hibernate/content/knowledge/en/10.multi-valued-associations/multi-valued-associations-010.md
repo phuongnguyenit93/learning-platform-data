@@ -1,14 +1,14 @@
-# Giới hạn đồ thị đối tượng và tránh tải toàn bộ tập hợp không cần thiết trong Hibernate
+# Bounding Object Graphs and Avoiding Unnecessary Full-Collection Loads in Hibernate
 
-Trong ứng dụng dùng Hibernate, một entity thường liên kết đến nhiều entity khác. Khi một quan hệ có cardinality **một-nhiều** (`@OneToMany`), **nhiều-nhiều** (`@ManyToMany`) hoặc tập hợp giá trị (`@ElementCollection`), một thao tác tưởng như đơn giản có thể kéo theo hàng nghìn, thậm chí hàng triệu phần tử nếu ứng dụng không chủ động giới hạn dữ liệu cần tải.
+In applications using Hibernate, an entity often links to many other entities. When an association has **one-to-many** (`@OneToMany`), **many-to-many** (`@ManyToMany`), or value-collection (`@ElementCollection`) cardinality, a seemingly simple operation can pull in thousands or even millions of elements if the application does not actively bound the data to load.
 
-Ví dụ: màn hình danh sách khách hàng chỉ cần tên và số lượng đơn hàng. Nếu tải cả `Customer` cùng toàn bộ `orders`, rồi với mỗi `Order` lại tải `lines` và `products`, ứng dụng đã truy xuất một đồ thị đối tượng lớn hơn nhiều so với thông tin mà màn hình thực sự sử dụng.
+For example, a customer list screen only needs names and order counts. Loading `Customer` together with all `orders`, and then for each `Order` loading `lines` and `products`, makes the application fetch an object graph far larger than the information the screen actually uses.
 
-Mục tiêu của bài học là biết **xác định ranh giới đồ thị đối tượng** cho từng use case, phân biệt tập hợp chưa tải với tập hợp đã tải, và chọn truy vấn, pagination, projection hoặc chiến lược fetch phù hợp. Cần giảm số query không cần thiết **và** giới hạn số hàng SQL, số object được materialize, thời gian giữ kết nối và dung lượng bộ nhớ.
+The goal of this lesson is to know how to **define object-graph boundaries** for each use case, distinguish unloaded collections from loaded ones, and choose appropriate queries, pagination, projections, or fetch strategies. You must reduce unnecessary queries **and** bound SQL row counts, materialized object counts, connection hold times, and memory usage.
 
-## 1. Đồ thị đối tượng có thể phình ra như thế nào?
+## 1. How can an object graph blow up?
 
-Giả sử domain bán hàng có quan hệ:
+Suppose a sales domain has these associations:
 
 ```mermaid
 flowchart LR
@@ -19,31 +19,31 @@ flowchart LR
     P -->|"N ↔ N"| T["Tag"]
 ```
 
-Nếu một khách hàng có trung bình 80 đơn hàng, mỗi đơn có 12 dòng và mỗi sản phẩm có 5 tag, việc duyệt mọi liên kết có thể đụng tới:
+If a customer averages 80 orders, each order has 12 lines, and each product has 5 tags, traversing every link can touch:
 
-| Cấp | Số phần tử minh họa |
+| Level | Illustrative element count |
 |---|---:|
-| Khách hàng gốc | 1 |
-| Đơn hàng | 80 |
-| Dòng đơn hàng | 80 × 12 = 960 |
-| Lần đi từ dòng đơn hàng tới sản phẩm | Tối đa 960; sản phẩm trùng có thể được chia sẻ trong persistence context |
-| Lần đi từ sản phẩm tới tag | Có thể tới 960 × 5 = 4.800 trước khi tính sự trùng lặp |
+| Root customer | 1 |
+| Orders | 80 |
+| Order lines | 80 × 12 = 960 |
+| Hops from order line to product | Up to 960; duplicate products may be shared in the persistence context |
+| Hops from product to tag | Up to 960 × 5 = 4,800 before accounting for overlap |
 
-Các con số chỉ minh họa **số phần tử hoặc lần liên kết có thể duyệt**, không phải số SQL cố định. Hibernate có cache cấp một, batching, lazy loading và các cơ chế tải khác, nên số query thực tế tùy mapping và cách sử dụng.
+These numbers only illustrate **the number of elements or association hops traversable**, not fixed SQL counts. Hibernate uses a first-level cache, batching, lazy loading, and other load mechanisms, so actual query counts depend on mapping and usage.
 
-Vấn đề cốt lõi: một root entity rất nhỏ **không giới hạn kích thước của đồ thị có thể truy cập**.
+The core issue: a tiny root entity **places no bound on the size of the reachable graph**.
 
-### 1.1. Ba dạng chi phí cần phân biệt
+### 1.1. Three forms of cost to distinguish
 
-- **Số truy vấn:** vòng lặp lazy loading có thể tạo `N+1` câu SQL.
-- **Số hàng và dữ liệu truyền:** một `JOIN FETCH` lớn có thể tạo rất nhiều hàng SQL lặp lại thông tin của root.
-- **Số object trong bộ nhớ:** Hibernate phải tạo hoặc lấy lại entity/collection và theo dõi chúng trong persistence context, tốn bộ nhớ và thời gian xử lý.
+- **Query count:** lazy-loading loops can trigger `N+1` SQL statements.
+- **Row count and transferred data:** a large `JOIN FETCH` can produce huge numbers of SQL rows repeating root columns.
+- **In-memory object count:** Hibernate has to instantiate or retrieve entities/collections and track them in the persistence context, consuming memory and CPU.
 
-Tối ưu một mặt có thể làm mặt khác xấu đi. Ví dụ, thay 101 query bằng một query join khổng lồ không chắc nhanh hơn nếu query mới trả hàng trăm nghìn dòng.
+Optimizing one dimension can worsen another. For example, replacing 101 queries with one giant join query is not necessarily faster if the new query returns hundreds of thousands of rows.
 
-## 2. Thiết lập mô hình minh họa
+## 2. Setting up the illustrative model
 
-Xét các bảng:
+Consider the tables:
 
 ```sql
 CREATE TABLE customer (
@@ -66,7 +66,7 @@ CREATE TABLE order_line (
 );
 ```
 
-Ánh xạ rút gọn với Jakarta Persistence:
+Condensed Jakarta Persistence mappings:
 
 ```java
 import jakarta.persistence.*;
@@ -148,34 +148,34 @@ public class OrderLine {
 }
 ```
 
-Ở mô hình này:
+In this model:
 
-- `Customer.orders` và `PurchaseOrder.lines` là hai collection; cả hai được đặt `LAZY`.
-- `PurchaseOrder.customer` và `OrderLine.order` là tham chiếu đơn trị; ví dụ cũng chủ động chọn `LAZY`.
-- `mappedBy = "customer"` và `mappedBy = "order"` chỉ ra phía quan hệ có khóa ngoại. Chúng không có nghĩa collection được tải toàn bộ ngay khi đọc entity.
-- `Product` không được ánh xạ thành entity trong ví dụ để tập trung vào cách tải tập hợp; việc hiển thị thông tin sản phẩm có thể được xử lý bằng projection hoặc quan hệ bổ sung nếu ứng dụng cần.
+- `Customer.orders` and `PurchaseOrder.lines` are two collections; both are set to `LAZY`.
+- `PurchaseOrder.customer` and `OrderLine.order` are single-valued references; the example also explicitly chooses `LAZY`.
+- `mappedBy = "customer"` and `mappedBy = "order"` point to the foreign-key side of the relationship. They do not mean collections load eagerly when reading an entity.
+- `Product` is not mapped as an entity in this example to stay focused on collection loading; displaying product info can use projections or an added association if needed by the application.
 
-Đây là các lớp minh họa metadata và truy cập dữ liệu; mã ứng dụng thực tế cần bổ sung constructor, lệnh ghi và logic nghiệp vụ tương ứng.
+These classes illustrate metadata and data access; real application code must add constructors, write commands, and corresponding business logic.
 
-## 3. `LAZY` là công cụ giữ đồ thị ở trạng thái chưa tải
+## 3. `LAZY` is the tool that keeps the graph unloaded
 
-Với quan hệ đa trị, `FetchType.LAZY` là mặc định theo JPA và thường là lựa chọn nên giữ.
+For multi-valued associations, `FetchType.LAZY` is the JPA default and usually the choice to keep.
 
 ```java
 @OneToMany(mappedBy = "customer", fetch = FetchType.LAZY)
 private List<PurchaseOrder> orders;
 ```
 
-Khi chạy:
+When executing:
 
 ```java
 Customer customer = entityManager.find(Customer.class, 42L);
 String name = customer.getFullName();
 ```
 
-Hibernate có thể chỉ cần đọc hàng `customer`. Collection `orders` được đại diện bằng một wrapper có khả năng trì hoãn tải, nên **chưa nhất thiết có một query lấy đơn hàng**.
+Hibernate may only need to read the `customer` row. The `orders` collection is represented by a wrapper capable of deferring loading, so **no order query is necessarily issued yet**.
 
-Khi code yêu cầu dữ liệu trong collection:
+When code requests collection data:
 
 ```java
 for (PurchaseOrder order : customer.getOrders()) {
@@ -183,77 +183,77 @@ for (PurchaseOrder order : customer.getOrders()) {
 }
 ```
 
-Hibernate thường phải khởi tạo collection bằng SQL lấy các order thuộc customer, nếu collection chưa được khởi tạo. Thời điểm chính xác chịu ảnh hưởng của fetch plan, cache và cơ chế truy cập.
+Hibernate usually must initialize the collection via SQL fetching orders belonging to the customer, if not yet initialized. Exact timing depends on fetch plan, cache, and access mechanics.
 
-### 3.1. `LAZY` không có nghĩa “không bao giờ tải”
+### 3.1. `LAZY` does not mean “never loaded”
 
-`LAZY` mô tả chiến lược trì hoãn. Nếu chương trình duyệt collection hoặc serializer gọi getter, dữ liệu vẫn có thể được tải và đồ thị vẫn có thể phình ra.
+`LAZY` describes a deferral strategy. If code iterates the collection or a serializer calls the getter, data still gets loaded and the graph can still expand.
 
 ```java
 Customer customer = entityManager.find(Customer.class, 42L);
 
-// Dù collection là LAZY, câu lệnh này có thể buộc tải cả tập hợp:
+// Even though the collection is LAZY, this line can force loading the entire set:
 int count = customer.getOrders().size();
 ```
 
-Với một collection lazy thông thường, `size()` có thể kích hoạt khởi tạo toàn bộ tập hợp, tùy mapping và cấu hình Hibernate. Đừng dùng `size()` thay cho truy vấn `COUNT` khi chỉ muốn biết số phần tử của một tập hợp lớn.
+With a standard lazy collection, `size()` can trigger initializing the entire collection, depending on mapping and Hibernate configuration. Do not use `size()` instead of a `COUNT` query when you only need the element count of a large collection.
 
-### 3.2. `EAGER` không có nghĩa “chỉ thêm một JOIN”
+### 3.2. `EAGER` does not mean “just add one JOIN”
 
 ```java
 @OneToMany(mappedBy = "customer", fetch = FetchType.EAGER)
 private List<PurchaseOrder> orders;
 ```
 
-`EAGER` yêu cầu association được tải theo fetch plan, nhưng Hibernate có thể dùng join hoặc select bổ sung. Cấu hình EAGER làm giảm khả năng giới hạn dữ liệu cho các use case chỉ cần customer, và có thể gây query phụ, bảng kết quả lớn hoặc tải collection ngoài ý muốn.
+`EAGER` requests loading the association in the fetch plan, yet Hibernate may use joins or extra selects. Configuring EAGER limits your ability to bound data for use cases that only need customer, and can cause extra queries, huge result sets, or unintended collection loads.
 
-Vì vậy, với quan hệ đa trị có khả năng lớn, nên ưu tiên để mapping mặc định **LAZY** và quyết định tải thêm dữ liệu **ở từng truy vấn**.
+Therefore, for potentially large multi-valued associations, prefer keeping the default mapping **LAZY** and deciding what additional data to load **per query**.
 
-Lưu ý: theo JPA, `@ManyToOne` và `@OneToOne` có mặc định `EAGER`; ở ứng dụng có nhiều quan hệ, thường cần cân nhắc khai báo `fetch = FetchType.LAZY` tường minh cho to-one association. Đây vẫn là một *hint* ở mức JPA và behavior chi tiết phụ thuộc provider.
+Note: in JPA, `@ManyToOne` and `@OneToOne` default to `EAGER`; in applications with many associations, explicitly declaring `fetch = FetchType.LAZY` on to-one associations is often worth considering. This remains a JPA-level *hint*, and exact behavior depends on the provider.
 
-## 4. Các thao tác vô tình làm collection bị tải
+## 4. Operations that inadvertently trigger collection loading
 
-Không chỉ vòng `for` mới kích hoạt khởi tạo collection. Các thao tác sau cũng có thể dẫn đến việc tải dữ liệu:
+Not only `for` loops trigger collection initialization. The following operations can also load data:
 
-| Thao tác | Nguy cơ |
+| Operation | Risk |
 |---|---|
-| `customer.getOrders().iterator()` | Duyệt collection thường đòi dữ liệu phần tử |
-| `customer.getOrders().size()` | Có thể tải cả collection để đếm |
-| `customer.getOrders().contains(x)` | Có thể phải truy xuất collection, tùy cấu hình |
-| `customer.getOrders().stream().map(...).toList()` | Duyệt và materialize các phần tử |
-| `customer.toString()` có in `orders` | Logging có thể kích hoạt lazy loading |
-| `equals()/hashCode()` so sánh collection | Có thể tải dữ liệu ngoài ý muốn, thậm chí đệ quy |
-| JSON serializer gọi `getOrders()` | Có thể serialize toàn bộ quan hệ, rồi tiếp tục duyệt quan hệ sâu hơn |
-| Template/view truy cập `customer.orders` | Có thể tạo query ở giai đoạn render |
+| `customer.getOrders().iterator()` | Iterating the collection usually requires element data |
+| `customer.getOrders().size()` | May load the whole collection just to count |
+| `customer.getOrders().contains(x)` | May query the collection, depending on configuration |
+| `customer.getOrders().stream().map(...).toList()` | Iterates and materializes elements |
+| `customer.toString()` printing `orders` | Logging can trigger lazy loading |
+| `equals()/hashCode()` comparing collections | Can trigger unintended loading or even recursion |
+| JSON serializer calling `getOrders()` | Can serialize the whole relationship and keep walking deeper |
+| Template/view accessing `customer.orders` | Can trigger queries during rendering |
 
-Đặc biệt cần cảnh giác khi dùng công cụ sinh mã tự động:
+Be especially vigilant with code-generation tools:
 
 ```java
-// Minh họa anti-pattern:
-// @Data trên entity có orders có thể sinh
-// toString/equals/hashCode chạm tới collection.
+// Anti-pattern illustration:
+// @Data on an entity with orders can generate
+// toString/equals/hashCode touching the collection.
 ```
 
-Với entity Hibernate, nên viết `toString` chỉ hiển thị các thuộc tính cơ bản cần thiết, và thiết kế `equals/hashCode` tránh duyệt association. Không để logging hoặc serializer quyết định graph dữ liệu phải tải.
+For Hibernate entities, write `toString` showing only essential basic properties, and design `equals/hashCode` to avoid traversing associations. Do not let logging or serializers decide which data graph gets loaded.
 
-### 4.1. `LazyInitializationException` không phải lý do để bật `EAGER` cho mọi collection
+### 4.1. `LazyInitializationException` is not a reason to turn on `EAGER` everywhere
 
-Nếu entity đã rời persistence context và ứng dụng đụng đến một collection lazy chưa được khởi tạo, Hibernate có thể ném `LazyInitializationException`.
+If an entity leaves its persistence context and the application touches an uninitialized lazy collection, Hibernate can throw `LazyInitializationException`.
 
 ```java
 Customer customer = service.loadCustomer(42L);
 
-// Nếu transaction/Session kết thúc và orders chưa tải:
-customer.getOrders().size(); // Có thể ném LazyInitializationException.
+// If transaction/Session ended and orders were not loaded:
+customer.getOrders().size(); // May throw LazyInitializationException.
 ```
 
-Một cách sửa hấp tấp là đổi `orders` sang EAGER hoặc mở Session xuyên suốt mọi tầng. Điều này làm ẩn câu hỏi quan trọng: **use case thực sự cần những dòng order nào?**
+A hasty fix is switching `orders` to EAGER or keeping the Session open across every layer. That hides the real question: **which order rows does the use case actually need?**
 
-Cách tổ chức tốt hơn là chọn dữ liệu trong service/repository khi transaction còn hoạt động, rồi trả DTO có đúng thông tin cần cho giao diện.
+A better organization is selecting the needed data inside the service/repository while the transaction is still active, then returning a DTO containing only what the UI needs.
 
-## 5. Vấn đề `N+1` khi duyệt các collection lazy
+## 5. The `N+1` problem when iterating lazy collections
 
-Giả sử một màn hình lấy 50 khách hàng:
+Suppose a screen fetches 50 customers:
 
 ```java
 List<Customer> customers = entityManager.createQuery(
@@ -267,62 +267,62 @@ for (Customer customer : customers) {
 }
 ```
 
-Trong một cấu hình lazy collection thông thường, Hibernate có thể thực hiện:
+Under a standard lazy-collection configuration, Hibernate may execute:
 
 ```text
-1 query:  SELECT ... FROM customer ORDER BY id LIMIT 50
+1 query:    SELECT ... FROM customer ORDER BY id LIMIT 50
 
-50 query: SELECT ... FROM purchase_order WHERE customer_id = ?
-          (mỗi customer thêm một query)
+50 queries: SELECT ... FROM purchase_order WHERE customer_id = ?
+            (one extra query per customer)
 ---------------------------------------------
-Tổng có thể là 51 query.
+Total can be 51 queries.
 ```
 
-Đây là **`N+1`**: một query lấy tập root và N query để lấy các association cho mỗi root.
+This is **`N+1`**: one query fetching the roots plus N queries fetching associations for each root.
 
-Nếu bên trong vòng lặp còn duyệt từng `order.getLines()`, số query có thể tăng thêm theo số order, tạo nhiều tầng `N+1`.
+If the loop also iterates each `order.getLines()`, query count can grow further with the number of orders, creating multi-level `N+1`.
 
-Điều đáng chú ý là `N+1` và tải quá nhiều dữ liệu là **hai vấn đề liên quan nhưng khác nhau**:
+Crucially, `N+1` and over-fetching too much data are **related yet distinct problems**:
 
-- Batch fetching có thể giảm số query nhưng vẫn tải toàn bộ collection của các root đó.
-- Query projection có thể tránh tải collection hoàn toàn khi chỉ cần số lượng hoặc tổng.
-- Một join fetch có thể giảm query nhưng lại nhân số hàng SQL.
+- Batch fetching can reduce query count while still loading every element of those roots' collections.
+- Query projections can avoid loading collections altogether when only counts or sums are needed.
+- A join fetch can reduce query count while multiplying SQL rows.
 
-Do đó, trước khi chọn kỹ thuật, phải xác định **đầu ra cần dữ liệu chi tiết hay chỉ số tổng hợp**.
+Thus, before choosing a technique, determine **whether the output needs detailed records or summary metrics**.
 
-## 6. Bắt đầu từ nhu cầu dữ liệu của từng use case
+## 6. Start from the data needs of each use case
 
-Không nên dùng một entity graph “đầy đủ” chung cho mọi màn hình. Xác định rõ thông tin cần lấy:
+Do not use one “complete” entity graph for every screen. Identify the exact data needed:
 
-| Use case | Dữ liệu cần | Hướng truy cập phù hợp |
+| Use case | Data needed | Suitable access approach |
 |---|---|---|
-| Danh sách khách hàng | ID, tên, số đơn hàng | Projection/aggregate; phân trang customer |
-| Chi tiết khách hàng | Tên, địa chỉ, 10 đơn gần nhất | Customer + query riêng lấy 10 order |
-| Danh sách đơn hàng | ID, thời gian, trạng thái, tên khách | DTO hoặc join đến to-one; phân trang order |
-| Chi tiết một đơn hàng | Order và các dòng của chính đơn đó | Fetch collection của một root có giới hạn tự nhiên |
-| Đếm số dòng đơn hàng | Một số nguyên | `COUNT` query, không gọi `lines.size()` |
-| Kiểm tra đơn có dòng hỏng | Có/không | `EXISTS`/query giới hạn, không tải mọi dòng |
-| Báo cáo số đơn theo trạng thái | Nhóm + count | `GROUP BY`/aggregate |
-| Xuất hàng triệu bản ghi | Dữ liệu tuần tự có kiểm soát | Query có chọn cột, chunk/keyset/stream theo chính sách |
+| Customer list | ID, name, order count | Projection/aggregate; paginate customers |
+| Customer details | Name, address, 10 most recent orders | Customer + separate query for 10 orders |
+| Order list | ID, timestamp, status, customer name | DTO or join to-one; paginate orders |
+| Single order details | Order and lines of that single order | Fetch collection of one naturally bounded root |
+| Count order lines | A single integer | `COUNT` query, do not call `lines.size()` |
+| Check if order has defective lines | Boolean yes/no | `EXISTS`/limited query, do not load all lines |
+| Order count report by status | Group + count | `GROUP BY`/aggregate |
+| Export millions of records | Controlled sequential stream | Column-selected query, chunk/keyset/stream per policy |
 
-Một câu hỏi định hướng hữu ích: **người dùng hoặc nghiệp vụ có thực sự cần tất cả phần tử, hay chỉ cần một tập con, một số đếm hoặc kết quả tồn tại?**
+A helpful guiding question: **does the user or business logic truly need every element, or just a subset, a count, or an existence check?**
 
-Nếu chỉ cần một tập con, query nên áp dụng điều kiện và giới hạn ở **database** trước khi Hibernate materialize object.
+If only a subset is needed, apply filters and limits in **the database** before Hibernate materializes objects.
 
-## 7. Chỉ đếm hoặc kiểm tra tồn tại: dùng truy vấn tổng hợp
+## 7. Counting or checking existence only: use aggregate queries
 
-### 7.1. Đếm mà không tải collection
+### 7.1. Counting without loading the collection
 
-Không nên:
+Avoid:
 
 ```java
 Customer customer = entityManager.find(Customer.class, 42L);
 long count = customer.getOrders().size();
 ```
 
-Nếu collection chưa khởi tạo, Hibernate có thể phải tải danh sách order chỉ để trả `count`.
+If the collection is uninitialized, Hibernate may have to load the list of orders just to return `count`.
 
-Thay bằng query:
+Replace with a query:
 
 ```java
 Long orderCount = entityManager.createQuery(
@@ -333,7 +333,7 @@ Long orderCount = entityManager.createQuery(
  .getSingleResult();
 ```
 
-Ở tầng SQL, query tương đương về mục đích:
+At the SQL level, the query has equivalent intent:
 
 ```sql
 SELECT COUNT(*)
@@ -341,9 +341,9 @@ FROM purchase_order
 WHERE customer_id = 42;
 ```
 
-Database trả một giá trị số; Hibernate không cần tạo `PurchaseOrder` entity cho từng hàng.
+The database returns a single number; Hibernate does not instantiate a `PurchaseOrder` entity per row.
 
-Với Spring Data JPA:
+With Spring Data JPA:
 
 ```java
 public interface PurchaseOrderRepository
@@ -355,11 +355,11 @@ public interface PurchaseOrderRepository
 }
 ```
 
-Các derived query này phù hợp với mapping `PurchaseOrder.customer` và `PurchaseOrder.status` trong ví dụ. Với yêu cầu hiệu năng cụ thể, cần xem SQL được sinh ra vì `exists` có thể được triển khai khác nhau giữa framework/phiên bản.
+These derived queries align with the `PurchaseOrder.customer` and `PurchaseOrder.status` mappings in the example. For strict performance requirements, inspect the generated SQL because `exists` can be implemented differently across framework versions.
 
-### 7.2. Kiểm tra tồn tại
+### 7.2. Checking existence
 
-Ví dụ kiểm tra khách hàng có đơn đã thanh toán:
+For example, checking whether a customer has any paid order:
 
 ```java
 List<Long> ids = entityManager.createQuery(
@@ -375,15 +375,15 @@ List<Long> ids = entityManager.createQuery(
 boolean hasPaidOrder = !ids.isEmpty();
 ```
 
-Query lấy **tối đa một ID**; không cần tải danh sách `orders` của customer. Tương tự có thể dùng query `EXISTS` phù hợp với JPA/HQL và DBMS.
+The query fetches **at most one ID**; there is no need to load the customer's `orders` list. Similarly, `EXISTS` queries suited to JPA/HQL and your DBMS can be used.
 
-Với số lượng lớn, dùng index trên `purchase_order(customer_id, status)` có thể giúp truy vấn lọc nhanh hơn; hiệu quả cụ thể cần kiểm tra execution plan.
+At large scale, an index on `purchase_order(customer_id, status)` can speed up filtering; verify actual effectiveness via execution plans.
 
-## 8. Dùng DTO projection cho màn hình danh sách
+## 8. Use DTO projections for list screens
 
-Một màn hình danh sách thường không cần entity được quản lý đầy đủ. Hãy chọn đúng các cột cần trả.
+A list screen rarely needs fully managed entities. Select only the columns to return.
 
-Định nghĩa DTO:
+Define a DTO:
 
 ```java
 package com.example.api;
@@ -411,7 +411,7 @@ List<CustomerOrderCount> rows = entityManager.createQuery(
 .getResultList();
 ```
 
-Kết quả mong đợi:
+Expected result:
 
 | customerId | fullName | orderCount |
 |---:|---|---:|
@@ -419,22 +419,22 @@ Kết quả mong đợi:
 | 2 | Minh | 0 |
 | 3 | Hoa | 7 |
 
-`left join` giữ cả khách hàng chưa có đơn; `count(o.id)` sẽ bằng 0 cho khách hàng đó. Phép nối dùng cho **aggregate query**, không biến `c.orders` thành một collection đã khởi tạo trong persistence context.
+`left join` retains customers with no orders yet; `count(o.id)` evaluates to 0 for them. The join serves the **aggregate query** and does not turn `c.orders` into an initialized collection in the persistence context.
 
-Lưu ý: nếu join thêm một collection khác, chẳng hạn `c.addresses`, số hàng kết hợp có thể nhân lên và làm `count(o.id)` bị đếm thừa. Khi đó cần xem `count(distinct o.id)`, subquery hoặc tách các phép tổng hợp để bảo đảm semantics.
+Note: joining another collection, such as `c.addresses`, can multiply combined rows and inflate `count(o.id)`. In that case consider `count(distinct o.id)`, subqueries, or separate aggregations to preserve semantics.
 
-### 8.1. Projection và entity graph phục vụ các mục tiêu khác nhau
+### 8.1. Projections and entity graphs serve different goals
 
-- **Projection** hỏi database đúng các cột/giá trị cần để trả kết quả.
-- **Entity graph/fetch join** tải các entity và association để sử dụng như object graph được Hibernate quản lý.
+- **Projection** asks the database for only the columns/values needed for the output.
+- **Entity graph/fetch join** loads entities and associations to use as a Hibernate-managed object graph.
 
-Nếu UI chỉ cần ba trường và một số đếm, DTO projection thường phù hợp hơn việc tải `Customer` và tất cả `orders`.
+If the UI only needs three fields and a count, a DTO projection usually fits far better than loading `Customer` and all `orders`.
 
-Không bắt buộc biến mọi màn hình thành entity đầy đủ rồi chuyển thành DTO bằng cách duyệt các association; làm như vậy có thể gây tải dữ liệu trước khi DTO được tạo.
+You are not forced to materialize every screen as full entities and then map to DTOs by walking associations; doing so triggers loading data before creating the DTO.
 
-## 9. Truy vấn riêng tập con thay vì gọi getter collection
+## 9. Querying a subset directly instead of calling collection getters
 
-Một trang chi tiết khách hàng chỉ hiển thị **10 đơn mới nhất**. Không nên:
+A customer detail page displays only **the 10 most recent orders**. Avoid:
 
 ```java
 Customer customer = entityManager.find(Customer.class, 42L);
@@ -446,9 +446,9 @@ List<PurchaseOrder> latest = customer.getOrders().stream()
     .toList();
 ```
 
-Với collection lazy thông thường, `stream()` phải duyệt toàn bộ danh sách trong Java trước khi sắp xếp. `limit(10)` trong stream **không làm database chỉ trả 10 hàng** khi collection đã bị khởi tạo.
+With a normal lazy collection, `stream()` iterates the entire list in Java before sorting. `limit(10)` on the stream **does not make the database return only 10 rows** once the collection is initialized.
 
-Đúng hướng:
+Right direction:
 
 ```java
 List<PurchaseOrder> latest = entityManager.createQuery(
@@ -462,22 +462,22 @@ List<PurchaseOrder> latest = entityManager.createQuery(
 .getResultList();
 ```
 
-Ở đây giới hạn được đặt trên truy vấn đến database. `id` là tie-breaker để có thứ tự ổn định nếu nhiều order cùng thời điểm.
+Here the limit is pushed to the database query. `id` acts as a tie-breaker for deterministic order when multiple orders share a timestamp.
 
-Với Spring Data JPA, có thể dùng các method được đặt tên theo quy ước hoặc `Pageable`:
+With Spring Data JPA, derived query methods or `Pageable` can be used:
 
 ```java
 List<PurchaseOrder> findTop10ByCustomerIdOrderByCreatedAtDescIdDesc(
     Long customerId);
 ```
 
-Không cần tải `Customer.orders` chỉ để lấy phần tử mới nhất. Một collection là cách mô hình hóa quan hệ; nó không nhất thiết là API tối ưu cho mọi truy vấn lên tập con của quan hệ đó.
+No need to load `Customer.orders` just to take the newest entries. A collection models a relationship; it is not necessarily the optimal API for every query over a subset of that relationship.
 
-## 10. Pagination phải áp dụng trước khi khởi tạo collection
+## 10. Pagination must happen before initializing collections
 
-### 10.1. Phân trang root entity
+### 10.1. Paginating root entities
 
-Ví dụ danh sách đơn hàng:
+Order list example:
 
 ```java
 List<PurchaseOrder> page = entityManager.createQuery(
@@ -492,13 +492,13 @@ List<PurchaseOrder> page = entityManager.createQuery(
 .getResultList();
 ```
 
-Query chỉ cần lấy 25 order ở trang đầu. Nếu UI chỉ cần thông tin order, không truy cập `o.getLines()` khi dựng response. Nếu cần tên khách hàng, có thể dùng DTO projection join to-one `o.customer` mà không tải toàn bộ order lines.
+The query fetches only the 25 orders on the first page. If the UI needs only order info, do not touch `o.getLines()` when building the response. If customer names are needed, a DTO projection can join the to-one `o.customer` without loading all order lines.
 
-### 10.2. Offset pagination và keyset pagination
+### 10.2. Offset pagination vs. keyset pagination
 
-`setFirstResult` + `setMaxResults` thường tương ứng pagination dựa trên offset. Cách này thuận tiện nhưng offset lớn có thể khiến database phải đọc/bỏ qua nhiều hàng, đồng thời dữ liệu chèn mới giữa các request có thể làm các trang biến động.
+`setFirstResult` + `setMaxResults` usually maps to offset-based pagination. While convenient, large offsets force the database to scan/skip many rows, and concurrent inserts between requests can cause pages to shift.
 
-Với dòng dữ liệu lớn hoặc feed theo thời gian, có thể dùng *keyset pagination* theo cặp khóa sắp xếp:
+For large datasets or chronological feeds, *keyset pagination* over the sort-key tuple can be used:
 
 ```java
 List<PurchaseOrder> next = entityManager.createQuery(
@@ -516,13 +516,13 @@ List<PurchaseOrder> next = entityManager.createQuery(
 .getResultList();
 ```
 
-Query trên giả định `createdAt` khác null và cả hai trường được sắp xếp giảm dần. Cursor `(lastCreatedAt, lastId)` lấy từ phần tử cuối cùng của trang trước. Cần xác định chính sách cho dữ liệu mới, bị xóa hoặc cập nhật giữa các lần lấy trang.
+This query assumes `createdAt` is non-null and both fields sort descending. The `(lastCreatedAt, lastId)` cursor comes from the last element of the previous page. Define a policy for rows inserted, deleted, or updated between page reads.
 
-Keyset pagination giúp giới hạn **số root** truy xuất. Nó không tự giới hạn kích thước collection của từng root nếu sau đó mã lại duyệt các association đa trị.
+Keyset pagination bounds **the number of roots** fetched. It does not bound each root's collection size if subsequent code traverses multi-valued associations.
 
-### 10.3. Phân trang collection riêng theo khóa cha
+### 10.3. Paginating a child collection separately by parent key
 
-Nếu muốn 20 dòng của một đơn hàng, truy vấn trực tiếp bảng/entity con:
+If you want 20 lines of one order, query the child table/entity directly:
 
 ```java
 List<OrderLine> lines = entityManager.createQuery(
@@ -537,11 +537,11 @@ List<OrderLine> lines = entityManager.createQuery(
 .getResultList();
 ```
 
-Đừng gọi `order.getLines()` rồi dùng `subList(0, 20)`. `subList` chỉ tác động lên collection đã có trong bộ nhớ; nó không thay thế limit tại database.
+Do not call `order.getLines()` and then `subList(0, 20)`. `subList` operates only on the collection already in memory; it does not replace a database limit.
 
-## 11. `JOIN FETCH` phù hợp khi thật sự cần collection
+## 11. `JOIN FETCH` fits when the full collection is genuinely needed
 
-Có những use case cần dữ liệu chi tiết: ví dụ hiển thị **một đơn hàng cùng tất cả dòng của chính đơn đó**. Với số dòng dự kiến nhỏ hoặc được giới hạn bởi nghiệp vụ, `JOIN FETCH` có thể hữu ích.
+Some use cases need detailed data: for example, displaying **one order along with all lines of that specific order**. When line counts are expected to be small or domain-bounded, `JOIN FETCH` can work well.
 
 ```java
 List<PurchaseOrder> results = entityManager.createQuery(
@@ -556,15 +556,15 @@ List<PurchaseOrder> results = entityManager.createQuery(
 PurchaseOrder order = results.isEmpty() ? null : results.get(0);
 ```
 
-`left join fetch` yêu cầu Hibernate tải `lines` cùng order trong fetch plan. Trong SQL, một order có 10 dòng có thể tạo 10 hàng kết quả, vì các cột order được lặp lại cho từng line.
+`left join fetch` asks Hibernate to load `lines` alongside the order in the fetch plan. In SQL, an order with 10 lines produces 10 result rows because order columns repeat for each line.
 
-`distinct` trong JPQL thường được dùng để nhấn mạnh kết quả root duy nhất; với Hibernate 6, Hibernate đã có cơ chế loại bỏ các root entity trùng khi materialize kết quả từ join fetch collection, nên `distinct` không phải công cụ giới hạn số hàng SQL. Nó cũng không làm collection “chỉ tải vài phần tử”.
+`distinct` in JPQL is commonly used to emphasize distinct root results; in Hibernate 6, Hibernate already deduplicates root entities when materializing collection join fetches, so `distinct` is not a mechanism to limit SQL row counts. Nor does it make the collection “load only a few elements”.
 
-Chỉ fetch khi **thực sự cần toàn bộ collection trong phạm vi use case đó**. Một đơn hàng hiếm khi có hơn 20 dòng khác với một tài khoản có hàng triệu giao dịch; không nên áp dụng cùng một kế hoạch fetch cho cả hai.
+Only fetch when **you truly need the entire collection for that use case**. An order that rarely exceeds 20 lines is very different from an account with millions of transactions; do not apply the same fetch plan to both.
 
-### 11.1. `JOIN FETCH` không thay thế pagination cho to-many
+### 11.1. `JOIN FETCH` does not replace pagination for to-many
 
-Đoạn sau nguy hiểm:
+The following snippet is dangerous:
 
 ```java
 List<Customer> page = entityManager.createQuery(
@@ -577,39 +577,39 @@ List<Customer> page = entityManager.createQuery(
 .getResultList();
 ```
 
-Với một-to-many join, một customer có nhiều dòng SQL. Nếu áp dụng SQL `LIMIT 20` trực tiếp lên các hàng đã join, có thể chỉ nhận được một phần collection hoặc không đúng 20 customer.
+With a one-to-many join, one customer produces multiple SQL rows. Applying SQL `LIMIT 20` directly to joined rows would yield a partial collection or fewer than 20 customers.
 
-Vì thế Hibernate có thể phải lấy kết quả join rộng rồi **áp dụng pagination trong bộ nhớ**, hoặc phát cảnh báo/lỗi tùy cấu hình. Điều này không phù hợp khi `orders` có kích thước lớn.
+Consequently, Hibernate may have to fetch the wide join result and **apply pagination in memory**, or emit warnings/errors depending on configuration. This is unsuitable when `orders` can be large.
 
-Hibernate cung cấp cấu hình nhằm biến trường hợp phân trang trên collection fetch thành lỗi để phát hiện sớm, ví dụ property:
+Hibernate provides a setting to turn pagination over collection fetch into an error for early detection, such as:
 
 ```properties
 hibernate.query.fail_on_pagination_over_collection_fetch=true
 ```
 
-Đây là property Hibernate; tên và mức hỗ trợ cần đối chiếu phiên bản thực tế. Việc bật nó giúp ngăn một số truy vấn tiềm ẩn tải số hàng quá lớn, nhưng không thay cho thiết kế truy vấn đúng.
+This is a Hibernate property; check exact name and support in your version. Enabling it helps catch queries that risk pulling huge row counts, though it does not replace proper query design.
 
-### 11.2. Lọc child trên cùng một fetch join có thể tạo collection chưa đầy đủ
+### 11.2. Filtering children on a fetch join can produce incomplete collections
 
-Giả sử chỉ muốn những order đã thanh toán của mỗi customer. Không nên cố dùng fetch join collection rồi lọc trong `WHERE` để diễn đạt một collection bị cắt:
+Suppose you want only paid orders for each customer. Avoid using a collection fetch join filtered in `WHERE` to simulate a trimmed collection:
 
 ```java
-// Tránh xem đây là cách tải “orders chỉ gồm PAID”
-// rồi sử dụng collection đã quản lý như danh sách đầy đủ.
+// Avoid treating this as loading "orders containing only PAID"
+// and then using the managed collection as a complete list.
 "select c from Customer c " +
 "join fetch c.orders o " +
 "where o.status = 'PAID'"
 ```
 
-Trong một số phiên bản/cách viết, Hibernate giới hạn việc gán alias cho fetched association; kể cả khi có cách tạo SQL phù hợp, việc lọc các hàng con có thể khiến collection được coi là đã khởi tạo nhưng thực ra thiếu phần tử. Điều này nguy hiểm khi persistence context được dùng tiếp để thay đổi dữ liệu.
+In some versions/forms, Hibernate restricts aliasing fetched associations; even when SQL is generated, filtering child rows can leave the collection marked initialized while actually missing elements. This is risky if the persistence context is subsequently used for mutations.
 
-Khi cần **tập con có điều kiện**, nên truy vấn trực tiếp `PurchaseOrder` với `where o.customer.id ... and o.status ...`, có giới hạn nếu cần. Với yêu cầu xây dựng DTO, có thể dùng join thông thường (không fetch) và projection.
+When needing a **filtered subset**, query `PurchaseOrder` directly with `where o.customer.id ... and o.status ...`, with limits if needed. For building DTOs, use a regular join (not fetch) with projections.
 
-## 12. Chiến lược hai bước: phân trang root rồi tải quan hệ theo tập ID
+## 12. Two-step strategy: paginate roots then load associations by ID set
 
-Khi một màn hình thực sự cần **một trang các order và các dòng của đúng các order đó**, có thể chia làm hai truy vấn.
+When a screen genuinely needs **a page of orders and the lines of just those orders**, split into two queries.
 
-**Bước 1 — Lấy trang ID của order**, không fetch collection:
+**Step 1 — Fetch the page of order IDs**, without fetching collections:
 
 ```java
 List<Long> orderIds = entityManager.createQuery(
@@ -624,7 +624,7 @@ List<Long> orderIds = entityManager.createQuery(
 .getResultList();
 ```
 
-**Bước 2 — Lấy order cùng lines chỉ cho 20 ID đó:**
+**Step 2 — Fetch orders with lines for only those 20 IDs:**
 
 ```java
 List<PurchaseOrder> orders;
@@ -643,11 +643,11 @@ if (orderIds.isEmpty()) {
 }
 ```
 
-Hai bước này giới hạn **số root** sẽ fetch. Nó vẫn có thể tải rất nhiều `OrderLine` nếu một root có collection cực lớn; khi đó cần phân trang chính `OrderLine` hoặc thiết kế DTO tách riêng.
+These two steps bound **the number of roots** fetched. It can still load very many `OrderLine`s if one root has a huge collection; in that case paginate `OrderLine` itself or use a separate DTO design.
 
-### 12.1. Thứ tự kết quả cần được giữ riêng
+### 12.1. Result ordering must be preserved explicitly
 
-SQL `IN (:ids)` không bảo đảm trả các hàng theo thứ tự của `orderIds`. Nếu giao diện cần giữ thứ tự phân trang, có thể sắp lại ở Java theo danh sách ID của bước 1:
+SQL `IN (:ids)` does not guarantee rows return in the order of `orderIds`. If the UI needs the paginated order preserved, re-sort in Java using the Step 1 ID list:
 
 ```java
 Map<Long, PurchaseOrder> byId = orders.stream()
@@ -659,21 +659,21 @@ List<PurchaseOrder> ordered = orderIds.stream()
     .toList();
 ```
 
-Đoạn trên cần các import `java.util.Map`, `java.util.Objects` và `java.util.stream.Collectors`, cùng Java phiên bản hỗ trợ `Stream.toList()`.
+This snippet requires importing `java.util.Map`, `java.util.Objects`, and `java.util.stream.Collectors`, plus a Java version supporting `Stream.toList()`.
 
-Trong ứng dụng chạy đồng thời, bản ghi có thể thay đổi giữa hai query. Nếu yêu cầu một ảnh chụp nhất quán, cần chính sách transaction/isolation hoặc thiết kế truy vấn thích hợp. Hai bước cũng cần giới hạn kích thước danh sách ID theo khả năng của DBMS/driver đối với tham số `IN`.
+In concurrent applications, records can change between the two queries. If a consistent snapshot is required, use an appropriate transaction/isolation policy or query design. The two-step approach must also respect DBMS/driver limits on `IN` parameter list sizes.
 
-## 13. Batch fetching: giảm `N+1` mà không fetch mọi collection bằng một join lớn
+## 13. Batch fetching: reducing `N+1` without one huge join
 
-Nếu use case thực sự cần đọc collection của **nhiều root đang được quản lý**, batch fetching giúp Hibernate nhóm việc khởi tạo lazy association.
+If a use case genuinely needs to read collections of **multiple managed roots**, batch fetching lets Hibernate group lazy association initialization.
 
-Hibernate có thể được cấu hình:
+Hibernate can be configured with:
 
 ```properties
 hibernate.default_batch_fetch_size=16
 ```
 
-Hoặc trên association cụ thể:
+Or on a specific association:
 
 ```java
 import org.hibernate.annotations.BatchSize;
@@ -683,7 +683,7 @@ import org.hibernate.annotations.BatchSize;
 private List<PurchaseOrder> orders = new ArrayList<>();
 ```
 
-Thay vì tải 50 customer và thực hiện riêng 50 query lấy order, Hibernate có thể nhóm các customer ID vào những lần truy vấn với điều kiện tương tự:
+Instead of loading 50 customers and running 50 individual order queries, Hibernate can group customer IDs into batched queries of the shape:
 
 ```sql
 SELECT ...
@@ -691,22 +691,22 @@ FROM purchase_order
 WHERE customer_id IN (?, ?, ?, ?, ...);
 ```
 
-Số câu SQL và hình dạng query thực tế phụ thuộc phiên bản Hibernate, loại association và số root có trong persistence context.
+Actual SQL statement count and query shape depend on Hibernate version, association type, and how many roots sit in the persistence context.
 
-**Batch fetching giải quyết chi phí nhiều lượt round-trip, không giới hạn tổng số phần tử được tải.** Nếu 50 khách hàng có tổng 100.000 order, batching vẫn có thể materialize 100.000 order khi ứng dụng duyệt hết collection.
+**Batch fetching addresses round-trip overhead; it does not limit the total number of loaded elements.** If 50 customers have 100,000 orders total, batching still materializes all 100,000 orders when the application iterates every collection.
 
-Vì thế:
+Therefore:
 
-- Nếu chỉ cần `count`: dùng aggregate query.
-- Nếu chỉ cần 10 order gần nhất cho một customer: query trực tiếp có limit.
-- Nếu cần toàn bộ order của 20 customer và kích thước đã được kiểm soát: batch fetch là một ứng viên phù hợp.
-- Nếu một tập hợp là cực lớn: phải có cách query con và pagination riêng, không trông chờ batch size để giảm dữ liệu.
+- If only `count` is needed: use an aggregate query.
+- If only the 10 most recent orders for one customer are needed: query directly with a limit.
+- If all orders of 20 customers are needed and sizes are bounded: batch fetch is a solid candidate.
+- If a collection can be enormous: use dedicated child queries and pagination rather than expecting batch size to shrink data volume.
 
-Batch size cũng không phải “càng lớn càng tốt”: danh sách ID dài làm tăng tham số, khối lượng dữ liệu trả về và tài nguyên query.
+Also, batch size is not “bigger is always better”: huge ID lists increase parameter counts, payload sizes, and query resource usage.
 
-## 14. `SUBSELECT` fetching và giới hạn của nó
+## 14. `SUBSELECT` fetching and its limits
 
-Hibernate còn có chiến lược nạp collection bằng truy vấn con, ví dụ:
+Hibernate also offers a subselect collection-loading strategy, for example:
 
 ```java
 import org.hibernate.annotations.Fetch;
@@ -717,9 +717,9 @@ import org.hibernate.annotations.FetchMode;
 private List<PurchaseOrder> orders;
 ```
 
-Khi ứng dụng khởi tạo collection của một customer trong tập root đã được tải theo ngữ cảnh nhất định, Hibernate có thể dùng một subselect dựa trên truy vấn root để nạp collection cho **nhiều customer liên quan**.
+When the application initializes one customer's collection among roots loaded in a qualifying context, Hibernate can use a subselect based on the root query to load collections for **multiple related customers**.
 
-Ý tưởng SQL:
+SQL idea:
 
 ```sql
 SELECT o.*
@@ -727,19 +727,19 @@ FROM purchase_order o
 WHERE o.customer_id IN (
     SELECT c.id
     FROM customer c
-    WHERE /* điều kiện query root */
+    WHERE /* root query predicates */
 );
 ```
 
-Hình dạng chính xác khác nhau tùy Hibernate và query gốc.
+Exact shape varies with Hibernate and the original query.
 
-Ưu điểm là có thể giảm `N+1` cho một nhóm root. Đánh đổi là một lần truy cập collection có thể dẫn đến tải collection của nhiều root trong persistence context. Nếu root query lớn, subselect fetching cũng có thể lấy quá nhiều dòng.
+The upside is reducing `N+1` for a group of roots. The trade-off is that accessing one collection can load collections for many roots in the persistence context. If the root query is large, subselect fetching can pull too many rows as well.
 
-**`@Fetch(FetchMode.SUBSELECT)` là tính năng riêng của Hibernate, không phải annotation JPA tiêu chuẩn.** Chọn nó khi đã hiểu tập root được xử lý cùng lúc và đo được lợi ích thực tế.
+**`@Fetch(FetchMode.SUBSELECT)` is a Hibernate-specific feature, not a standard JPA annotation.** Choose it once you understand the batch of roots processed together and have measured real gains.
 
-## 15. Tránh fetch đồng thời nhiều collection lớn
+## 15. Avoid simultaneously fetch-joining multiple large collections
 
-Giả sử một `Customer` có:
+Suppose a `Customer` has:
 
 ```java
 @OneToMany(mappedBy = "customer")
@@ -749,35 +749,35 @@ private List<PurchaseOrder> orders;
 private List<AddressRecord> addresses;
 ```
 
-Một query fetch cả hai:
+A query fetching both:
 
 ```java
-// Không nên áp dụng tùy tiện:
+// Do not apply arbitrarily:
 "select c from Customer c " +
 "left join fetch c.orders " +
 "left join fetch c.addresses"
 ```
 
-Nếu một customer có 100 order và 8 address, phép join có thể tạo **100 × 8 = 800 hàng** cho chỉ một customer. Các hàng trùng được lặp ở SQL trước khi Hibernate dựng entity/collection.
+If a customer has 100 orders and 8 addresses, the join can produce **100 × 8 = 800 rows** for a single customer. Duplicate columns repeat in SQL before Hibernate constructs entities/collections.
 
-Với các association kiểu bag (ví dụ một số `List` không có index lưu trữ, cho phép phần tử trùng), Hibernate còn có thể ném `MultipleBagFetchException` khi cố fetch nhiều bag cùng lúc.
+With bag-style associations (e.g., some unindexed `List` mappings allowing duplicates), Hibernate can also throw `MultipleBagFetchException` when trying to fetch multiple bags simultaneously.
 
-Đổi mọi `List` thành `Set` chỉ để tránh exception **không giải quyết được chi phí tích Descartes**. Kiểu collection cần phản ánh semantics nghiệp vụ, còn fetch plan phải được thiết kế theo khối lượng dữ liệu.
+Changing every `List` to `Set` merely to dodge the exception **does not eliminate Cartesian product cost**. Collection types should reflect business semantics, while fetch plans should be designed around data volume.
 
-Hướng thay thế:
+Alternatives:
 
-1. Truy vấn root có giới hạn.
-2. Fetch hoặc batch collection thiết yếu thứ nhất.
-3. Truy vấn riêng collection thứ hai khi thực sự cần.
-4. Với màn hình tổng quan, dùng DTO projection thay vì lắp ghép toàn bộ graph.
+1. Query bounded roots.
+2. Fetch or batch the primary required collection.
+3. Query the second collection separately when genuinely needed.
+4. For overview screens, use DTO projections instead of assembling the entire graph.
 
-Khi có nhiều collection, thường dễ kiểm soát hơn nếu hiển thị chúng ở những phần UI tách biệt và mỗi phần có query/limit riêng.
+When multiple collections exist, it is often much easier to control if displayed in separate UI sections, each backed by its own bounded query.
 
-## 16. `@EntityGraph` và fetch plan theo use case
+## 16. `@EntityGraph` and per-use-case fetch plans
 
-JPA `EntityGraph` cho phép yêu cầu fetch một số association khi thực thi query, thay vì hard-code `EAGER` trên mapping cho mọi trường hợp.
+JPA `EntityGraph` lets you request fetching specific associations at query execution time rather than hardcoding `EAGER` on the mapping globally.
 
-Ví dụ muốn tải customer của order trong trang danh sách:
+For instance, loading an order's customer for a list page:
 
 ```java
 EntityGraph<PurchaseOrder> graph =
@@ -795,20 +795,20 @@ List<PurchaseOrder> orders = entityManager.createQuery(
 .getResultList();
 ```
 
-Ở đây `customer` là **to-one association**. Fetch một to-one thường không nhân số hàng root như fetch một collection đa trị. Tuy nhiên, chỉ định graph vẫn cần xét SQL được sinh, vì provider có thể chọn chiến lược join/select khác nhau.
+Here `customer` is a **to-one association**. Fetching a to-one normally does not multiply root rows like fetching a multi-valued collection. Still, inspect generated SQL since providers can pick different join/select strategies.
 
-Nếu graph bao gồm `lines` là to-many collection, cùng rủi ro pagination và nhân số hàng vẫn tồn tại như với collection fetch join. **Entity graph không tự động biến việc fetch collection thành phân trang an toàn**.
+If the graph includes `lines` (a to-many collection), the same pagination and row-multiplication risks apply as with collection fetch joins. **Entity graphs do not magically make collection fetching safe to paginate.**
 
-Phân biệt hai cách:
+Distinguishing the two hints:
 
-- `jakarta.persistence.fetchgraph` yêu cầu graph làm nền cho những association được coi là eager trong truy vấn; ngữ nghĩa cụ thể của lazy/eager còn phụ thuộc JPA/provider.
-- `jakarta.persistence.loadgraph` mở rộng các yêu cầu fetch mặc định bằng những association được thêm vào graph.
+- `jakarta.persistence.fetchgraph` treats the graph as defining which associations are eager for the query; exact lazy/eager semantics still depend on JPA/provider.
+- `jakarta.persistence.loadgraph` extends default fetch requirements with the associations added to the graph.
 
-Khi lập trình với Hibernate, nên kiểm tra query thực tế và dùng fetch plan riêng cho mỗi endpoint thay vì một graph “đầy đủ” tái sử dụng khắp ứng dụng.
+When working with Hibernate, inspect actual queries and tailor a fetch plan per endpoint instead of reusing one “full” graph across the entire application.
 
 ### 16.1. Spring Data JPA `@EntityGraph`
 
-Ví dụ trên repository:
+Repository example:
 
 ```java
 public interface PurchaseOrderRepository
@@ -819,11 +819,11 @@ public interface PurchaseOrderRepository
 }
 ```
 
-Đây là ví dụ về fetch một to-one có phạm vi root giới hạn. Không chuyển thành `attributePaths = {"customer", "lines", "lines.product"}` trên mọi method khi chưa xác định kích thước và nhu cầu của các collection.
+This illustrates fetching a to-one over a bounded root set. Do not turn it into `attributePaths = {"customer", "lines", "lines.product"}` on every method without evaluating collection sizes and needs.
 
-## 17. Serialization và API: không trả thẳng entity graph ngoài ý muốn
+## 17. Serialization and APIs: do not return entity graphs unexpectedly
 
-Một controller trả trực tiếp entity có thể gây ra các vấn đề:
+A controller returning an entity directly can trigger several issues:
 
 ```java
 @GetMapping("/customers/{id}")
@@ -832,15 +832,15 @@ public Customer getCustomer(@PathVariable Long id) {
 }
 ```
 
-Tùy cấu hình serializer và thời điểm đóng persistence context, hệ thống có thể:
+Depending on serializer configuration and persistence context closure, the system may:
 
-- Gọi `getOrders()` rồi tải tất cả order.
-- Đi từ order sang customer và gây vòng tham chiếu khi serialize.
-- Tiếp tục đi tới `lines`, `product`, `tags` và mở rộng graph.
-- Ném `LazyInitializationException` nếu collection chưa tải mà Session đã đóng.
-- Tạo nhiều query sau khi tầng service tưởng như đã hoàn tất.
+- Call `getOrders()` and load all orders.
+- Walk from order back to customer and trigger reference cycles during serialization.
+- Continue walking to `lines`, `product`, `tags`, expanding the graph further.
+- Throw `LazyInitializationException` if a collection is unloaded and the Session has closed.
+- Run many queries after the service layer appeared to have finished.
 
-Giải pháp phù hợp là **định nghĩa hợp đồng phản hồi bằng DTO**:
+The right solution is **defining response contracts with DTOs**:
 
 ```java
 public record CustomerSummaryResponse(
@@ -850,33 +850,33 @@ public record CustomerSummaryResponse(
 }
 ```
 
-Controller hoặc service lấy DTO bằng projection/aggregate query như ở mục 8. Nếu endpoint yêu cầu danh sách order mới nhất, response có thể chứa danh sách DTO nhỏ được lấy bằng query có `setMaxResults(10)`.
+The controller or service fetches DTOs via projections/aggregate queries as in Section 8. If an endpoint needs the latest orders, the response can contain a small DTO list fetched via a query with `setMaxResults(10)`.
 
-`@JsonIgnore` trên collection có thể tránh một nhánh khi serialize, nhưng đây chỉ là điều khiển biểu diễn JSON; nó không thay thế truy vấn có giới hạn hoặc thiết kế fetch plan đúng cho nghiệp vụ.
+`@JsonIgnore` on a collection can suppress a branch during serialization, yet it only controls JSON rendering; it does not replace bounded queries or proper fetch plans for the domain.
 
-Không dùng `Hibernate.initialize(customer.getOrders())` ở cuối mọi request như một bước “chuẩn bị JSON”, vì lời gọi đó chủ động tải toàn bộ collection.
+Do not call `Hibernate.initialize(customer.getOrders())` at the end of every request as a “JSON prep” step, because that call actively loads the entire collection.
 
-## 18. Transaction boundary, Open Session in View và lazy loading
+## 18. Transaction boundaries, Open Session in View, and lazy loading
 
-Hibernate chỉ có thể khởi tạo lazy association thông qua persistence context/Session phù hợp khi cần truy cập database. Có hai anti-pattern trái chiều:
+Hibernate can only initialize lazy associations through an active persistence context/Session when database access is needed. There are two opposite anti-patterns:
 
-1. Đóng Session rồi để controller/serializer tùy ý chạm collection chưa tải, dẫn đến `LazyInitializationException`.
-2. Để Session mở suốt web request và cho template/serializer quyết định query bổ sung, dẫn đến tải dữ liệu không chủ đích.
+1. Closing the Session and letting controllers/serializers touch unloaded collections, causing `LazyInitializationException`.
+2. Keeping the Session open across the entire web request and letting templates/serializers trigger extra queries, causing uncontrolled data loading.
 
-Trong ứng dụng Spring, tính năng *Open Session in View* (OSIV) có thể kéo dài phạm vi persistence context qua giai đoạn render HTTP. OSIV có thể khiến lazy loading “chạy được” ở controller/view, nhưng đồng thời che khuất những query phát sinh ngoài service và gây khó dự đoán tải.
+In Spring applications, *Open Session in View* (OSIV) extends the persistence context across HTTP rendering. OSIV can make lazy loading “seem to work” in controllers/views, while hiding queries triggered outside the service and making load unpredictable.
 
-Một tổ chức rõ ràng hơn:
+A cleaner architecture:
 
 ```text
 HTTP request
   -> Service @Transactional(readOnly = true)
-      -> Repository: query có predicate + limit/projection
-      -> Tạo DTO trong phạm vi đọc dữ liệu rõ ràng
-  -> Transaction hoàn tất
-  -> Controller trả DTO đã đủ thông tin
+      -> Repository: query with predicates + limit/projection
+      -> Build DTO inside explicit data-reading boundary
+  -> Transaction completes
+  -> Controller returns fully populated DTO
 ```
 
-Ví dụ service:
+Service example:
 
 ```java
 @Service
@@ -909,36 +909,36 @@ public class CustomerQueryService {
 }
 ```
 
-Đây là đoạn mã mô tả cách phân tầng: `CustomerRepository`, `PurchaseOrderPreview`, `CustomerDetailResponse` và `findRecentPreviews` phải được khai báo theo dự án. Phương thức repository lấy preview cần sử dụng projection/query có limit ở database, **không nhận toàn bộ `customer.getOrders()` rồi tự cắt trong Java**.
+This snippet illustrates layering: `CustomerRepository`, `PurchaseOrderPreview`, `CustomerDetailResponse`, and `findRecentPreviews` must be declared per your project. The repository method fetching previews should use projections/queries with a database limit, **not take all of `customer.getOrders()` and slice in Java**.
 
-### 18.1. `readOnly = true` không tự giới hạn dữ liệu
+### 18.1. `readOnly = true` does not automatically bound data
 
-`@Transactional(readOnly = true)` là hướng dẫn để transaction manager/provider tối ưu xử lý đọc tùy cấu hình. Nó không có nghĩa query sẽ được thêm `LIMIT` hay collection tự bị cắt bớt. Giới hạn dữ liệu phải thể hiện trong truy vấn và mô hình phản hồi.
+`@Transactional(readOnly = true)` hints to the transaction manager/provider to optimize read handling per configuration. It does not append `LIMIT` to queries or trim collections automatically. Data bounds must be expressed in queries and response models.
 
-## 19. Khi cần xử lý dữ liệu số lượng rất lớn
+## 19. When processing very large datasets
 
-Nếu yêu cầu nghiệp vụ thực sự cần xử lý hàng trăm nghìn bản ghi, không nên dùng:
+If a business requirement genuinely must process hundreds of thousands of records, avoid:
 
 ```java
 Customer customer = entityManager.find(Customer.class, id);
 
 for (PurchaseOrder order : customer.getOrders()) {
-    // Xử lý một lượng dữ liệu không giới hạn.
+    // Processing an unbounded volume of data.
 }
 ```
 
-Một persistence context dài có thể tích tụ nhiều entity đang được quản lý, tăng bộ nhớ, dirty-checking và nguy cơ giữ transaction/connection quá lâu.
+A long-lived persistence context accumulates many managed entities, increasing memory usage, dirty-checking cost, and the risk of holding transactions/connections open too long.
 
-Một số hướng thiết kế:
+Design approaches:
 
-- **Chunking:** xử lý từng trang ID với giới hạn rõ ràng.
-- **Keyset pagination:** duyệt tiếp từ khóa cuối cùng thay vì offset rất lớn.
-- **Projection:** chỉ đọc trường cần xử lý thay vì entity đầy đủ.
-- **Transaction ngắn:** chia công việc thành các đơn vị có ranh giới commit phù hợp.
-- **Bulk SQL/JPQL:** nếu chỉ cần cập nhật theo điều kiện mà không dùng logic lifecycle của từng entity, xem xét thao tác bulk.
-- **Streaming/scrolling:** sử dụng khi driver, DBMS, transaction và fetch size hỗ trợ, đồng thời đóng tài nguyên đúng cách.
+- **Chunking:** process ID pages with explicit bounds.
+- **Keyset pagination:** advance from the last key instead of huge offsets.
+- **Projections:** read only fields needed for processing instead of full entities.
+- **Short transactions:** split work into units with clean commit boundaries.
+- **Bulk SQL/JPQL:** when updating by condition without needing per-entity lifecycle logic, consider bulk operations.
+- **Streaming/scrolling:** use when driver, DBMS, transaction, and fetch size support it, closing resources properly.
 
-Ví dụ query chunk bằng ID:
+Example chunk query by ID:
 
 ```java
 List<Long> ids = entityManager.createQuery(
@@ -952,11 +952,11 @@ List<Long> ids = entityManager.createQuery(
 .getResultList();
 ```
 
-Ứng dụng xử lý mỗi chunk rồi cập nhật cursor. Nếu cần tải entity để xử lý, phải điều phối `flush`/`clear` và transaction hợp lý trong job thực tế; không tùy tiện `clear()` khi còn các entity cần dùng trong cùng đơn vị công việc.
+The application processes each chunk and advances the cursor. If loading entities for processing, coordinate `flush`/`clear` and transactions carefully inside the job; do not call `clear()` arbitrarily while other entities needed in the same unit of work remain active.
 
-### 19.1. Bulk update không đi qua từng collection
+### 19.1. Bulk updates do not iterate collections
 
-Giả sử cần chuyển trạng thái tất cả order quá hạn:
+Suppose all overdue orders must transition status:
 
 ```java
 int changed = entityManager.createQuery(
@@ -971,89 +971,89 @@ int changed = entityManager.createQuery(
 .executeUpdate();
 ```
 
-Không cần tìm tất cả customer rồi duyệt `getOrders()` để cập nhật từng order.
+No need to load all customers and iterate `getOrders()` to update orders one by one.
 
-Tuy nhiên, bulk JPQL thao tác trực tiếp ở database và có khác biệt với việc sửa từng managed entity: nó có thể không đồng bộ trạng thái đã có trong persistence context, không kích hoạt đầy đủ lifecycle callback của từng entity và cần xem xét version/audit/caching. Vì vậy, dùng khi nghiệp vụ chấp nhận semantics này và tổ chức transaction phù hợp.
+However, bulk JPQL operates directly on the database and differs from mutating managed entities: it may not synchronize state already in the persistence context, does not invoke per-entity lifecycle callbacks, and requires considering versioning/auditing/caching. Use it when the business accepts these semantics and structure transactions accordingly.
 
-## 20. Quan sát hiệu năng thực tế trước khi chọn cách fetch
+## 20. Measure actual performance before picking a fetch strategy
 
-Một kế hoạch fetch hiệu quả cần dựa trên số liệu thật, không chỉ dựa trên annotation. Những thứ cần quan sát:
+An effective fetch plan relies on real metrics, not annotations alone. Things to observe:
 
-| Chỉ số | Câu hỏi cần trả lời |
+| Metric | Question to answer |
 |---|---|
-| Số truy vấn SQL/request | Có `N+1` hoặc các truy vấn trùng không? |
-| Số hàng trả về/query | Join fetch có làm dữ liệu nhân lên không? |
-| Thời gian query | Câu SQL nào chậm hoặc chờ khóa? |
-| Dung lượng kết quả | Có lấy nhiều cột/entity hơn endpoint cần không? |
-| Số object/collection được load | Persistence context có tăng theo dữ liệu ngoài nhu cầu không? |
-| Bộ nhớ/GC | Có hiện tượng tăng heap khi xử lý list hoặc export không? |
-| Connection pool active/waiting | Transaction kéo dài do xử lý đồ thị lớn không? |
-| Tốc độ phản hồi theo phân vị | Endpoint có chậm đột biến với customer có collection cực lớn không? |
+| SQL queries per request | Are there `N+1` or duplicate queries? |
+| Returned rows per query | Is a join fetch multiplying rows? |
+| Query duration | Which SQL statement is slow or waiting on locks? |
+| Payload size | Are we fetching more columns/entities than the endpoint needs? |
+| Loaded object/collection count | Is the persistence context growing beyond what is needed? |
+| Memory/GC | Are there heap spikes during list processing or exports? |
+| Connection pool active/waiting | Are transactions held open long due to huge graphs? |
+| Percentile latency | Does an endpoint spike badly for customers with massive collections? |
 
-Hibernate hỗ trợ thống kê qua `Statistics` khi được bật, và ứng dụng có thể dùng SQL logging, APM, tracing, metric connection pool, execution plan ở DBMS để điều tra. Cần bật log trong phạm vi kiểm soát và tránh ghi dữ liệu nhạy cảm trong tham số SQL.
+Hibernate exposes metrics via `Statistics` when enabled, and applications can use SQL logging, APM, tracing, connection pool metrics, and DBMS execution plans to investigate. Enable logging within controlled scopes and avoid logging sensitive data in SQL bind parameters.
 
-Một ví dụ cấu hình hỗ trợ thống kê trong môi trường kiểm thử:
+Example test-environment configuration for statistics:
 
 ```properties
 hibernate.generate_statistics=true
 ```
 
-Trong Spring Boot, có thể truyền qua thuộc tính `spring.jpa.properties.hibernate.generate_statistics=true`. Bật thống kê có chi phí nhất định; nên sử dụng theo nhu cầu quan sát thay vì coi đó là giải pháp tối ưu tự thân.
+In Spring Boot, pass it via `spring.jpa.properties.hibernate.generate_statistics=true`. Gathering statistics has some overhead; use it for observability rather than treating it as an optimization itself.
 
-### 20.1. Những câu hỏi phải trả lời khi một query chậm
+### 20.1. Questions to answer when a query is slow
 
-1. Query đang chọn **root entity** hay tự động materialize association?
-2. Có `JOIN FETCH` đến collection với cardinality không giới hạn không?
-3. Query có pagination ở **database** hay đang bị áp dụng trong bộ nhớ?
-4. Có nhiều lazy collection bị khởi tạo trong vòng lặp không?
-5. Query chỉ cần count/exists/aggregate mà vẫn trả entity không?
-6. Mỗi root có thể có bao nhiêu child ở trường hợp lớn nhất, không chỉ mức trung bình?
-7. Có filter theo tenant, quyền truy cập, trạng thái hoặc thời gian trước khi load không?
-8. Các cột lọc và join có index phù hợp không?
+1. Is the query selecting **root entities** or implicitly materializing associations?
+2. Is there a `JOIN FETCH` to an unbounded-cardinality collection?
+3. Is pagination happening in the **database** or in memory?
+4. Are multiple lazy collections being initialized inside a loop?
+5. Does the query only need count/exists/aggregate while returning full entities?
+6. How many children can a root have in the **worst case**, not just the average?
+7. Are filters by tenant, permission, status, or time range applied before loading?
+8. Do filter and join columns have appropriate indexes?
 
-Chỉ tăng cache, batch size hoặc số kết nối pool không giải quyết gốc rễ nếu endpoint vẫn yêu cầu toàn bộ đồ thị mà không cần dùng đến.
+Merely increasing cache sizes, batch sizes, or pool connections will not solve the root cause if the endpoint requests an entire graph it never uses.
 
-## 21. Một số sai lầm thiết kế cần tránh
+## 21. Design mistakes to avoid
 
-### 21.1. “Dùng `EAGER` để khỏi `LazyInitializationException`”
+### 21.1. “Use `EAGER` to avoid `LazyInitializationException`”
 
-`EAGER` có thể buộc tải tập hợp trong những use case không cần nó, tăng rủi ro `N+1` hoặc nhiều hàng join. Thay vào đó, xác định dữ liệu cần đọc khi transaction còn hoạt động và trả DTO hoặc fetch plan có chủ đích.
+`EAGER` can force loading collections in use cases that do not need them, increasing `N+1` risk or joined row explosion. Instead, identify needed data while the transaction is active and return DTOs or deliberate fetch plans.
 
-### 21.2. “`JOIN FETCH` mọi quan hệ để chỉ còn một SQL”
+### 21.2. “`JOIN FETCH` every relationship to get down to one SQL statement”
 
-Một SQL với nhiều join collection có thể tạo tích Descartes. Số lượt query ít không đồng nghĩa tổng chi phí thấp. Dùng projection, fetch từng nhánh hoặc batching theo ngữ cảnh.
+One SQL statement joining multiple collections can create a Cartesian product. Fewer queries do not mean lower total cost. Use projections, per-branch fetches, or batching based on context.
 
-### 21.3. “Lấy collection rồi `limit` bằng Java Stream”
+### 21.3. “Load the collection and `limit` with Java Streams”
 
-`limit` sau `customer.getOrders().stream()` có thể chỉ giới hạn kết quả **sau khi collection đã tải**. Phải áp dụng `WHERE`, `ORDER BY` và `setMaxResults` vào query lấy child.
+Calling `limit` after `customer.getOrders().stream()` only trims results **after the collection has already loaded**. Apply `WHERE`, `ORDER BY`, and `setMaxResults` on the query fetching the children.
 
-### 21.4. “Đổi `List` thành `Set` là hết vấn đề”
+### 21.4. “Switching `List` to `Set` fixes everything”
 
-`Set` có semantics không cho phần tử trùng, nhưng không làm query nhiều collection bớt nhân số hàng. Không sửa mô hình nghiệp vụ chỉ để né `MultipleBagFetchException`.
+`Set` enforces duplicate-free semantics, yet does not stop multi-collection joins from multiplying SQL rows. Do not distort the domain model just to dodge `MultipleBagFetchException`.
 
-### 21.5. “`@BatchSize` đảm bảo ít dữ liệu”
+### 21.5. “`@BatchSize` guarantees small data volume”
 
-Batch size chủ yếu điều khiển **số association được khởi tạo cùng đợt**, không giới hạn số child của mỗi association. Cần query con/pagination khi tập hợp có thể lớn.
+Batch size mainly controls **how many associations initialize per batch**, not how many children each association holds. Use child queries and pagination when collections can be large.
 
-### 21.6. “Cache sẽ sửa được mọi truy vấn”
+### 21.6. “Caching fixes every query”
 
-Cache có thể giảm truy vấn ở một số tình huống, nhưng vẫn có chi phí lưu trữ, tính nhất quán và nguy cơ materialize đồ thị lớn. Việc cache collection lớn hoặc thường xuyên thay đổi có thể phản tác dụng.
+Caching can reduce queries in certain situations, yet still carries storage, consistency, and large-graph materialization costs. Caching large or frequently mutated collections can backfire.
 
-### 21.7. “Một DTO trả từ entity là đủ”
+### 21.7. “Returning a DTO mapped from entities is enough”
 
-Nếu DTO được tạo bằng cách duyệt toàn bộ lazy collection trước đó, việc chuyển sang DTO **không giảm dữ liệu đã truy xuất**. Ưu tiên projection/query có giới hạn từ repository, rồi xây dựng DTO từ đúng kết quả đó.
+If the DTO is built by iterating full lazy collections beforehand, switching to DTOs **does not reduce fetched data**. Prefer bounded projections/queries from the repository and construct DTOs from just those results.
 
-## 22. Bài thực hành: thiết kế endpoint danh sách đơn hàng
+## 22. Practice exercise: designing an order list endpoint
 
-Bài toán: màn hình quản trị có các yêu cầu:
+Problem: an admin screen has these requirements:
 
-- Xem tối đa 25 đơn hàng mới nhất của một khách hàng.
-- Mỗi dòng hiển thị mã đơn, ngày tạo, trạng thái và **số dòng hàng**.
-- Khi bấm vào một đơn, mở trang chi tiết gồm tối đa 30 dòng hàng đầu tiên.
-- Một đơn có thể chứa hàng chục nghìn dòng do tích hợp dữ liệu, nên không được tải tất cả chỉ để hiển thị trang đầu.
-- Có thể xem trang tiếp theo của dòng hàng theo thứ tự ID.
+- View at most the 25 most recent orders of a customer.
+- Each row shows order ID, creation date, status, and **line item count**.
+- Clicking an order opens a detail page showing at most the first 30 line items.
+- An order can contain tens of thousands of lines from data integrations, so never load all lines just to render page one.
+- Users can view the next page of line items ordered by ID.
 
-### 22.1. Cách làm sai thường thấy
+### 22.1. Common wrong approach
 
 ```java
 Customer customer = entityManager.find(Customer.class, customerId);
@@ -1070,16 +1070,16 @@ List<OrderRow> rows = customer.getOrders().stream()
     .toList();
 ```
 
-Vì sao sai?
+Why is this wrong?
 
-1. `customer.getOrders()` có thể tải **toàn bộ** đơn hàng của khách.
-2. `sorted` và `limit` chỉ chạy trong Java sau khi dữ liệu đã được tải.
-3. `order.getLines().size()` có thể khởi tạo một collection lớn cho **mỗi** order trong 25 order đã chọn.
-4. Kết quả UI nhỏ nhưng chi phí truy cập và bộ nhớ lớn, thậm chí gặp `N+1` nhiều tầng.
+1. `customer.getOrders()` can load **all** orders of the customer.
+2. `sorted` and `limit` run in Java only after data is loaded.
+3. `order.getLines().size()` can initialize a massive collection for **each** of the 25 selected orders.
+4. UI output is tiny while DB/memory cost is huge, even hitting multi-level `N+1`.
 
-### 22.2. Thiết kế truy vấn cho màn hình danh sách
+### 22.2. Designing the query for the list screen
 
-Định nghĩa projection:
+Define a projection:
 
 ```java
 public record OrderRow(
@@ -1090,7 +1090,7 @@ public record OrderRow(
 }
 ```
 
-Query tổng hợp:
+Aggregate query:
 
 ```java
 List<OrderRow> rows = entityManager.createQuery(
@@ -1108,20 +1108,20 @@ List<OrderRow> rows = entityManager.createQuery(
 .getResultList();
 ```
 
-Đổi package của `OrderRow` theo dự án thực tế để khớp constructor expression. Query này chỉ tạo `OrderRow`, không yêu cầu Hibernate materialize collection `lines`. Database vẫn cần tính aggregate; với dữ liệu rất lớn, có thể cân nhắc query hai bước, index hoặc bảng tổng hợp/materialized count tùy nhu cầu.
+Adjust `OrderRow`'s package to match your real project for the constructor expression. This query constructs only `OrderRow`s without forcing Hibernate to materialize the `lines` collection. The database still computes the aggregate; for very large datasets, consider a two-step query, indexes, or summary tables/materialized counts depending on needs.
 
-### 22.3. Thiết kế query cho trang chi tiết dòng hàng
+### 22.3. Designing the query for the line-item detail page
 
-Lấy order metadata qua query đơn hoặc `find`:
+Fetch order metadata via a single query or `find`:
 
 ```java
 PurchaseOrder order = entityManager.find(
     PurchaseOrder.class, orderId);
 ```
 
-Nếu cần bảo đảm order thuộc customer hiện tại, **kiểm tra quyền/tenant** trong query hoặc tầng bảo mật trước khi đọc child. Việc có ID hợp lệ chưa đủ để cấp quyền xem dữ liệu.
+If verifying that the order belongs to the current customer, **check permissions/tenant** in the query or security layer before reading children. Having a valid ID alone does not grant read access.
 
-Sau đó lấy trang đầu của `OrderLine`:
+Then fetch the first page of `OrderLine`s:
 
 ```java
 List<OrderLine> firstLines = entityManager.createQuery(
@@ -1135,7 +1135,7 @@ List<OrderLine> firstLines = entityManager.createQuery(
 .getResultList();
 ```
 
-Trang kế tiếp:
+Next page:
 
 ```java
 List<OrderLine> nextLines = entityManager.createQuery(
@@ -1150,37 +1150,37 @@ List<OrderLine> nextLines = entityManager.createQuery(
 .getResultList();
 ```
 
-Không cần gọi `order.getLines()` trong cả hai query trên. Chỉ lấy dữ liệu con đúng trang người dùng đang xem.
+Neither query needs to call `order.getLines()`. Only the child rows for the page currently viewed are loaded.
 
-### 22.4. Câu hỏi tự kiểm tra
+### 22.4. Self-check questions
 
-1. Vì sao `@OneToMany(fetch = LAZY)` là cần thiết nhưng chưa đủ để tránh tải dữ liệu lớn?
-2. Tại sao `customer.getOrders().stream().limit(25)` không tương đương với `setMaxResults(25)` trên query?
-3. Nếu chỉ muốn số dòng hàng của mỗi order, nên dùng `lines.size()` hay `COUNT` projection?
-4. Vì sao không nên thêm `left join fetch o.lines` vào query list có `setMaxResults(25)`?
-5. Nếu màn hình thực sự cần 20 order cùng toàn bộ lines và mỗi order chỉ có tối đa 5 lines, giải pháp nào có thể hợp lý?
-6. Khi xem trang tiếp theo của lines, vì sao nên dùng thứ tự ổn định có khóa phụ hoặc khóa chính?
+1. Why is `@OneToMany(fetch = LAZY)` necessary yet insufficient to prevent loading large datasets?
+2. Why is `customer.getOrders().stream().limit(25)` not equivalent to `setMaxResults(25)` on a query?
+3. If you only want each order's line count, should you use `lines.size()` or a `COUNT` projection?
+4. Why should you not add `left join fetch o.lines` to a list query with `setMaxResults(25)`?
+5. If a screen truly needs 20 orders with all their lines and each order has at most 5 lines, what approach can work?
+6. When viewing the next page of lines, why use a deterministic sort including a secondary key or primary key?
 
-**Đáp án gợi ý:**
+**Suggested answers:**
 
-1. Vì code khác, serializer, logging hoặc việc duyệt collection vẫn có thể khởi tạo nó. `LAZY` chỉ trì hoãn, không đặt giới hạn số hàng.
-2. Stream thao tác trên các phần tử collection được tải vào Java; query limit yêu cầu database giới hạn tập kết quả trước khi materialize.
-3. Dùng aggregate `COUNT` trong query, hoặc đếm qua repository, để không tải collection.
-4. Fetch join collection nhân hàng SQL, và pagination theo root có thể bị Hibernate xử lý trong bộ nhớ hoặc báo lỗi.
-5. Có thể thử chiến lược hai bước: page 20 root ID, sau đó fetch lines cho đúng 20 ID; cần đo số hàng thực tế.
-6. Nếu order không ổn định hoặc có nhiều dòng cùng thuộc tính sắp xếp, cursor/offset có thể bỏ sót hoặc lặp phần tử; ID dùng làm tie-breaker giúp thứ tự xác định.
+1. Because other code, serializers, logging, or collection traversal can still initialize it. `LAZY` only defers loading; it places no row-count bound.
+2. Streams operate on collection elements already loaded into Java; query limits instruct the database to bound the result set before materialization.
+3. Use an aggregate `COUNT` in a query, or count via repository, to avoid loading the collection.
+4. Collection fetch joins multiply SQL rows, and root pagination may be done in memory by Hibernate or throw an error.
+5. A two-step strategy can work: paginate 20 root IDs, then fetch lines for just those 20 IDs; measure actual row counts.
+6. If order is non-deterministic or multiple rows tie on the sort attribute, cursors/offsets can skip or repeat elements; adding ID as a tie-breaker makes order deterministic.
 
-## 23. Nguyên tắc áp dụng vào dự án
+## 23. Principles to apply in projects
 
-- **Bắt đầu bằng dữ liệu đầu ra**, xác định màn hình hoặc nghiệp vụ cần root, tập con, số đếm, kiểm tra tồn tại hay toàn bộ collection.
-- **Giữ quan hệ đa trị LAZY** trong mapping chung; dùng fetch plan theo truy vấn khi cần.
-- **Không xem `LAZY` là giới hạn dữ liệu**: thao tác Java, serializer và logging vẫn có thể kích hoạt tải.
-- **Dùng `COUNT`, `EXISTS` và DTO projection** khi không cần entity con.
-- **Query trực tiếp entity con với filter và pagination** khi chỉ cần phần nhỏ của collection.
-- **Cẩn trọng với fetch join collection và pagination**; cần có chiến lược hai bước hoặc tách query.
-- **Không fetch đồng thời nhiều collection lớn** nếu không hiểu sự nhân hàng và giới hạn Hibernate với bag.
-- **Batch/subselect fetching giúp giảm round-trip**, nhưng không làm giảm tổng số child khi toàn bộ collection được khởi tạo.
-- **Giới hạn thời gian sống của persistence context và transaction**; tránh giữ một đồ thị rất lớn trong bộ nhớ.
-- **Quan sát cả query count, row count và số object được load**, rồi chọn phương án phù hợp với dữ liệu thực tế.
+- **Start with the output data**, identifying whether the screen or logic needs roots, subsets, counts, existence checks, or full collections.
+- **Keep multi-valued associations LAZY** in shared mappings; apply per-query fetch plans when needed.
+- **Do not treat `LAZY` as a data-size limit**: Java operations, serializers, and logging can still trigger loading.
+- **Use `COUNT`, `EXISTS`, and DTO projections** when child entities are not needed.
+- **Query child entities directly with filters and pagination** when only a small slice of a collection is needed.
+- **Be cautious combining collection fetch joins with pagination**; use two-step strategies or split queries.
+- **Do not fetch multiple large collections at once** without understanding row multiplication and Hibernate bag limits.
+- **Batch/subselect fetching reduces round-trips**, yet does not shrink total child count once entire collections initialize.
+- **Bound persistence context and transaction lifetimes**; avoid retaining huge graphs in memory.
+- **Observe query counts, row counts, and loaded object counts**, then pick strategies matching real data.
 
-Trong Hibernate, không cần và cũng không nên luôn tải trọn đồ thị đối tượng để thể hiện đúng quan hệ Java. **Quan hệ mô tả khả năng truy cập dữ liệu, còn truy vấn của từng use case quyết định phần dữ liệu thật sự phải tải.** Phân biệt hai vai trò đó giúp tránh `N+1`, tránh kết quả join khổng lồ và giữ mức sử dụng tài nguyên có thể dự đoán khi quy mô dữ liệu tăng.
+In Hibernate, you do not need—and should not try—to always load full object graphs just to represent Java relationships properly. **Associations describe data navigability, whereas each use case's queries decide what data actually gets loaded.** Separating those two roles prevents `N+1`, avoids giant join results, and keeps resource usage predictable as data scales.

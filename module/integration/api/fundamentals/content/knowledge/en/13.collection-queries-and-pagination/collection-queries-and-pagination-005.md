@@ -1,16 +1,16 @@
-# Phân trang bằng offset và giới hạn khi dữ liệu thay đổi
+# Offset Pagination and Its Limitations When Data Mutates
 
-Một API trả danh sách thường không nên gửi toàn bộ bản ghi trong một phản hồi. Với hàng nghìn đơn hàng, sự kiện hoặc sản phẩm, **phân trang** giúp client đọc từng phần, giảm kích thước phản hồi và kiểm soát thời gian xử lý. Cách phổ biến nhất là **offset pagination**: client chỉ định vị trí bắt đầu và số bản ghi muốn lấy.
+A list API should generally avoid sending every record in a single response. For thousands of orders, events, or products, **pagination** lets clients read in chunks, shrinks response payloads, and bounds processing time. The most common approach is **offset pagination**: the client specifies a starting position and how many records to retrieve.
 
-Ví dụ, `GET /v1/orders?offset=20&limit=10` yêu cầu tối đa 10 đơn hàng kể từ vị trí thứ 21 theo thứ tự sắp xếp đã xác định. Cách này dễ hiểu, dễ xây dựng giao diện “trang 1, 2, 3”, nhưng cũng có giới hạn: **khi dữ liệu được thêm, xóa hoặc cập nhật giữa hai lần gọi, vị trí của các bản ghi có thể thay đổi**. Client có thể nhận bản ghi trùng, bỏ sót bản ghi hoặc nhìn thấy tổng số khác với dữ liệu trên trang.
+For instance, `GET /v1/orders?offset=20&limit=10` requests up to 10 orders starting from the 21st position in a defined sort order. This model is easy to understand and makes "page 1, 2, 3" UIs straightforward, yet it has a limitation: **when records are inserted, deleted, or updated between two calls, record positions can shift**. Clients may receive duplicate records, skip records, or observe totals inconsistent with page contents.
 
-Bài này thuộc chương **Thiết kế truy vấn, tập hợp và phân trang** của module **INTEGRATION_API_FUNDAMENTALS**. Mục tiêu là thiết kế API như một hợp đồng giao tiếp giữa các hệ thống: định nghĩa `offset`/`limit` rõ ràng, hiểu tương tác với sắp xếp và bộ lọc, đánh giá tính nhất quán, hiệu năng, bảo mật và lựa chọn giải pháp khác khi dữ liệu biến động mạnh.
+This lesson belongs to the chapter **Designing Queries, Collections, and Pagination** of the **INTEGRATION_API_FUNDAMENTALS** module. Its goal is designing APIs as communication contracts between systems: clearly defining `offset`/`limit`, understanding interactions with sorting and filtering, evaluating consistency, performance, and security, and choosing alternatives when data mutates rapidly.
 
-Sau bài học, bạn có thể giải thích chính xác cơ chế offset, phân tích tình huống bản ghi bị trùng hoặc mất khi phân trang, xây dựng phản hồi có metadata hữu ích, xác định trường hợp nên dùng cursor/keyset hoặc snapshot, và thiết kế bộ kiểm thử phù hợp cho API danh sách.
+After this lesson, you will be able to explain offset mechanics accurately, analyze duplicate and skipped-record scenarios during pagination, structure helpful response metadata, identify when to use cursor/keyset or snapshot pagination, and design proper test suites for list APIs.
 
-## 1. Hợp đồng tối thiểu của một endpoint phân trang
+## 1. Minimum Contract of a Paginated Endpoint
 
-Xét API quản lý đơn hàng:
+Consider an order management API:
 
 ```http
 GET /v1/orders?offset=0&limit=3&sort=-createdAt,-id HTTP/1.1
@@ -19,48 +19,48 @@ Authorization: Bearer <access-token>
 Accept: application/json
 ```
 
-Các thành phần quan trọng:
+Key components:
 
-| Thành phần | Ý nghĩa | Ví dụ |
+| Component | Meaning | Example |
 |---|---|---|
-| `offset` | Số bản ghi **bỏ qua** từ đầu tập kết quả đã lọc và sắp xếp; thường bắt đầu từ `0` | `offset=0`, `offset=3` |
-| `limit` | Số bản ghi tối đa trả trong một lần gọi | `limit=3` |
-| `sort` | Quy tắc sắp xếp quyết định thứ tự bản ghi trước khi bỏ qua | `-createdAt,-id` |
-| Bộ lọc | Giới hạn tập bản ghi đủ điều kiện xuất hiện trong danh sách | `status=paid` |
-| Quyền truy cập | Chỉ bản ghi người gọi được phép nhìn thấy mới thuộc tập kết quả | Phạm vi tenant từ access token |
+| `offset` | Number of records to **skip** from the start of the filtered, sorted set; typically starts at `0` | `offset=0`, `offset=3` |
+| `limit` | Maximum number of records returned in a single call | `limit=3` |
+| `sort` | Sorting rule determining record order before skipping | `-createdAt,-id` |
+| Filters | Restricts which records qualify to appear in the list | `status=paid` |
+| Access scope | Only records the caller is authorized to view belong to the result set | Tenant scope from access token |
 
-Trong ví dụ, dấu `-` là **quy ước riêng của API minh họa** để chỉ sắp xếp giảm dần, tức mới trước cũ. Không phải mọi API đều dùng cú pháp `sort=-field`; cần công bố cú pháp chính thức của từng dịch vụ.
+In this example, `-` is **an illustrative convention specific to this API** indicating descending order (newest first). Not every API uses `sort=-field`; publish each service's official syntax.
 
-Để hiểu `offset` đúng, hãy tưởng tượng server thực hiện ba bước logic:
+To understand `offset` properly, picture the server executing three logical steps:
 
-1. Lọc dữ liệu theo quyền truy cập và điều kiện truy vấn.
-2. Sắp xếp tập kết quả bằng một thứ tự xác định.
-3. Bỏ qua `offset` bản ghi đầu rồi trả tối đa `limit` bản ghi kế tiếp.
+1. Filter records by access permissions and query predicates.
+2. Sort the result set using a deterministic ordering.
+3. Skip the first `offset` records and return up to `limit` subsequent records.
 
-Cụ thể, với danh sách đã sắp xếp `[A, B, C, D, E, F, G]`:
+Concretely, given sorted list `[A, B, C, D, E, F, G]`:
 
-| Request | Vị trí được lấy | Kết quả |
+| Request | Positions Fetched | Result |
 |---|---|---|
 | `offset=0&limit=3` | 1–3 | `[A, B, C]` |
 | `offset=3&limit=3` | 4–6 | `[D, E, F]` |
-| `offset=6&limit=3` | 7–9 (nếu có) | `[G]` |
-| `offset=9&limit=3` | Bắt đầu sau cuối danh sách | `[]` |
+| `offset=6&limit=3` | 7–9 (if any) | `[G]` |
+| `offset=9&limit=3` | Starts past end of list | `[]` |
 
-**`offset` là số bản ghi cần bỏ qua, không phải số trang.** Nếu API còn hỗ trợ `page`, phải nói rõ trang bắt đầu ở 0 hay 1 và không trộn lẫn hai quy ước.
+**`offset` is the number of records to skip, not a page number.** If an API also supports `page`, document explicitly whether pages are 0-based or 1-based and never mix the two conventions.
 
-Với trang bắt đầu từ **1**, công thức thông dụng là:
+For **1-based** pages, the standard formula is:
 
 \[
 \text{offset}=(\text{page}-1)\times\text{limit}
 \]
 
-Ví dụ trang 4, mỗi trang 25 bản ghi tương ứng `offset=75`. Công thức chỉ đúng khi `limit` không thay đổi giữa các trang, và phải kiểm tra số học để tránh tràn số.
+For example, page 4 with 25 items per page corresponds to `offset=75`. This formula holds only when `limit` stays constant across pages, and arithmetic must be checked against integer overflow.
 
-## 2. Vì sao phải định nghĩa thứ tự sắp xếp ổn định?
+## 2. Why Must a Stable Sort Order Be Defined?
 
-Nếu query không có thứ tự rõ ràng, cơ sở dữ liệu **không bảo đảm** trả các bản ghi theo thứ tự mà client mong đợi. Chạy hai lần với cùng `offset` và `limit` có thể cho kết quả khác khi execution plan, dữ liệu hoặc hệ thống lưu trữ thay đổi.
+Without an explicit sort order, a database **does not guarantee** returning rows in the order the client expects. Running the same `offset` and `limit` twice can produce different results whenever execution plans, data, or storage layouts change.
 
-Ngay cả `ORDER BY created_at DESC` cũng chưa đủ nếu nhiều bản ghi có cùng `created_at`. Giả sử:
+Even `ORDER BY created_at DESC` is insufficient when multiple records share the same `created_at`. Suppose:
 
 | ID | `createdAt` |
 |---|---|
@@ -68,9 +68,9 @@ Ngay cả `ORDER BY created_at DESC` cũng chưa đủ nếu nhiều bản ghi c
 | `ord_B` | `2026-11-27T09:00:00Z` |
 | `ord_C` | `2026-11-27T09:00:00Z` |
 
-Ba bản ghi bằng nhau trên trường sắp xếp chính; nếu server không định nghĩa cách phá hòa, thứ tự giữa A, B, C không được xác định. Tình trạng này càng dễ gây lệch trang khi hai bản ghi nằm ở ranh giới giữa các trang.
+All three tie on the primary sort key; without a tie-breaker defined by the server, the order among A, B, and C is undefined. This easily causes page drift when tied rows sit across a page boundary.
 
-Giải pháp là định nghĩa **thứ tự toàn phần có tính xác định** trên các bản ghi được phép xem, thường bằng một trường duy nhất làm khóa phụ:
+The solution is defining a **deterministic total order** over accessible records, usually via a unique secondary key:
 
 ```sql
 SELECT id, created_at, status, total_minor
@@ -80,28 +80,28 @@ ORDER BY created_at DESC, id DESC
 LIMIT :limit OFFSET :offset;
 ```
 
-Trong ví dụ này:
+In this example:
 
-- `created_at DESC` đưa đơn tạo sau lên trước.
-- `id DESC` là khóa phụ để phân biệt các dòng có cùng thời điểm.
-- `id` phải duy nhất trong tập kết quả; nếu không, vẫn cần một khóa phá hòa khác.
-- `tenant_id` lấy từ danh tính đã xác thực hoặc ngữ cảnh tin cậy, không tin một giá trị tenant do client tùy ý gửi.
+- `created_at DESC` places newer orders first.
+- `id DESC` breaks ties among rows sharing the same timestamp.
+- `id` must be unique within the result set; otherwise another tie-breaker is required.
+- `tenant_id` comes from the verified identity or trusted context—never trust a client-supplied tenant parameter blindly.
 
-Cần định nghĩa nhất quán cả thứ tự giá trị `null`, quy tắc so sánh chuỗi (collation), múi giờ và độ chính xác timestamp nếu dùng các trường đó để sắp xếp. Dấu `DESC` chỉ đảm bảo hướng so sánh của trường, không tự quyết định chính sách xử lý mọi giá trị biên.
+Consistent rules are also needed for `null` ordering, string collation, timezones, and timestamp precision when sorting on those fields. `DESC` only controls comparison direction; it does not settle edge-value policies by itself.
 
-**Thứ tự xác định là điều kiện cần nhưng chưa đủ**. Ngay cả khi có `ORDER BY created_at DESC, id DESC`, nếu tập dữ liệu thay đổi giữa hai lần gọi thì vị trí mỗi bản ghi vẫn có thể dịch chuyển.
+**Deterministic ordering is necessary but not sufficient.** Even with `ORDER BY created_at DESC, id DESC`, if the dataset mutates between two requests, record positions still shift.
 
-## 3. Dữ liệu thay đổi làm bản ghi bị trùng như thế nào?
+## 3. How Mutating Data Causes Duplicate Records
 
-Giả sử client đọc đơn hàng theo thứ tự mới nhất trước. Ban đầu server có:
+Suppose a client reads orders newest-first. Initially the server holds:
 
 ```text
-Thời điểm T0 — dữ liệu:
-Vị trí:    0  1  2  3  4  5
-Bản ghi:   A  B  C  D  E  F
+Time T0 — dataset:
+Position:  0  1  2  3  4  5
+Record:    A  B  C  D  E  F
 ```
 
-Client lấy trang đầu:
+The client fetches the first page:
 
 ```http
 GET /v1/orders?offset=0&limit=3 HTTP/1.1
@@ -118,21 +118,21 @@ GET /v1/orders?offset=0&limit=3 HTTP/1.1
 }
 ```
 
-Ngay sau đó, một hệ thống khác tạo đơn mới X. Vì X mới nhất nên nó đứng đầu:
+Immediately afterward, another system creates a new order X. Because X is newest, it goes to the front:
 
 ```text
-Thời điểm T1 — sau khi thêm X:
-Vị trí:    0  1  2  3  4  5  6
-Bản ghi:   X  A  B  C  D  E  F
+Time T1 — after inserting X:
+Position:  0  1  2  3  4  5  6
+Record:    X  A  B  C  D  E  F
 ```
 
-Client yêu cầu trang tiếp theo theo cách thông thường:
+The client requests the next page normally:
 
 ```http
 GET /v1/orders?offset=3&limit=3 HTTP/1.1
 ```
 
-Kết quả bây giờ là:
+The result is now:
 
 ```json
 {
@@ -145,109 +145,109 @@ Kết quả bây giờ là:
 }
 ```
 
-Client đã nhận `C` ở **cả trang 1 và trang 2**:
+The client received `C` on **both page 1 and page 2**:
 
-| Trang | Dữ liệu client nhận |
+| Page | Records Received by Client |
 |---|---|
-| Trang 1 tại T0 | `A, B, C` |
-| Trang 2 tại T1 | `C, D, E` |
-| Gộp hai trang | `A, B, C, C, D, E` |
+| Page 1 at T0 | `A, B, C` |
+| Page 2 at T1 | `C, D, E` |
+| Combined pages | `A, B, C, C, D, E` |
 
-Nguyên nhân không phải do truy vấn SQL sai. **Offset là vị trí tương đối trong tập kết quả ở thời điểm chạy query**. Khi X được chèn vào đầu, C chuyển từ vị trí 2 sang 3. Client vẫn yêu cầu bỏ qua ba dòng, nên nhận lại C.
+The cause is not a buggy SQL query. **Offset is a relative position in the result set at query execution time.** When X was inserted at the top, C shifted from position 2 to 3. The client still asked to skip three rows, so it received C again.
 
-Việc hiển thị UI với khóa định danh duy nhất và loại trùng có thể che đi phần nào tác động đến người dùng, nhưng **không biến các trang thành ảnh chụp dữ liệu nhất quán** và không bảo đảm mọi bản ghi đều được duyệt.
+Deduplicating by unique ID in the UI can soften visual impact for end users, yet **it does not turn pages into a consistent snapshot** and does not guarantee all records are visited.
 
-## 4. Xóa dữ liệu có thể khiến client bỏ sót bản ghi
+## 4. Deleting Data Can Cause Clients to Skip Records
 
-Giữ tập dữ liệu ban đầu:
+Keep the initial dataset:
 
 ```text
 T0: A  B  C  D  E  F
-Trang 1 (offset=0, limit=3): A, B, C
+Page 1 (offset=0, limit=3): A, B, C
 ```
 
-Sau trang 1, bản ghi B bị xóa hoặc không còn nằm trong tập lọc (ví dụ đổi trạng thái), còn:
+After page 1, record B is deleted or leaves the filter set (e.g., status change), leaving:
 
 ```text
 T1: A  C  D  E  F
           ↑
-      D nay ở vị trí 2
+      D is now at position 2
 ```
 
-Client gọi `offset=3&limit=3` và nhận:
+The client calls `offset=3&limit=3` and receives:
 
 ```text
-Trang 2 tại T1: E, F
+Page 2 at T1: E, F
 ```
 
-D chưa từng nằm trong trang đã nhận, nhưng đã dịch từ vị trí 3 về vị trí 2; request tiếp theo bỏ qua ba dòng đầu `A, C, D`. Vì vậy **D bị bỏ sót**.
+D was never returned on page 1, yet shifted from position 3 to position 2; the next request skips the first three rows `A, C, D`. Thus **D is skipped**.
 
-| Biến động giữa các request | Kết quả có thể xảy ra |
+| Mutation Between Requests | Potential Outcome |
 |---|---|
-| Thêm bản ghi vào phía trước ranh giới trang | Một bản ghi cũ bị đẩy sang trang sau, có thể xuất hiện hai lần |
-| Xóa bản ghi ở phía trước ranh giới trang | Một bản ghi chưa đọc dịch vào vùng đã bỏ qua, có thể bị mất |
-| Thay đổi trường `sort` khiến bản ghi đổi vị trí | Có thể trùng hoặc bỏ sót, tùy hướng dịch chuyển |
-| Thay đổi điều kiện lọc của một bản ghi | Bản ghi gia nhập/rời tập kết quả, làm các offset phía sau thay đổi |
-| Thay đổi quyền/tenant visibility | Tập bản ghi nhìn thấy thay đổi, các vị trí trang không còn tương ứng |
+| Insert record before the page boundary | An older record is pushed into the next page and may appear twice |
+| Delete record before the page boundary | An unread record shifts into the skipped prefix and may be lost |
+| Sort field changes, shifting record position | May duplicate or skip, depending on shift direction |
+| Filter condition changes on a record | Record enters/leaves the set, shifting subsequent offsets |
+| Permission/tenant visibility changes | Visible record set shifts, invalidating prior page positions |
 
-Đặc biệt, **cập nhật dữ liệu** cũng có thể gây lệch trang ngay khi không thêm hoặc xóa bản ghi. Ví dụ sắp xếp theo `updatedAt DESC` thì mỗi lần sửa bản ghi sẽ đẩy nó lên đầu. Đối với feed có nhiều cập nhật, cách sắp xếp này khiến offset khó dùng để duyệt hết dữ liệu.
+Notably, **updates** can also shift pages without any inserts or deletes. For example, sorting by `updatedAt DESC` moves any edited record to the top. On frequently updated feeds, that sort makes offset unsuitable for full traversal.
 
-## 5. “Sắp xếp ổn định” khác “ảnh chụp nhất quán”
+## 5. "Stable Sorting" Differs from a "Consistent Snapshot"
 
-Cần phân biệt ba loại bảo đảm:
+Distinguish three guarantees:
 
-| Thuộc tính | Ý nghĩa | Một query có `ORDER BY ... id` đáp ứng? |
+| Property | Meaning | Satisfied by One Query with `ORDER BY ... id`? |
 |---|---|---|
-| **Thứ tự xác định** | Với cùng tập dữ liệu, thứ tự giữa các bản ghi là rõ ràng | Có, nếu khóa so sánh tạo được thứ tự toàn phần |
-| **Kết quả nhất quán trong một request** | Một lần truy vấn đọc trên trạng thái dữ liệu phù hợp với mức cách ly của DB | Phụ thuộc DB và transaction/isolation |
-| **Nhất quán xuyên nhiều trang** | Các lần gọi HTTP khác nhau cùng duyệt một tập bản ghi cố định | Không, nếu chỉ dùng offset và query độc lập |
+| **Deterministic ordering** | Given the same dataset, order among records is unambiguous | Yes, if comparison keys establish a total order |
+| **Single-request consistency** | One query reads data consistent with the DB's isolation level | Depends on DB and transaction/isolation |
+| **Cross-page consistency** | Separate HTTP calls traverse a single fixed set of records | No, with offset and independent queries |
 
-Với database có cơ chế MVCC, một câu SQL có thể nhìn thấy một snapshot trong phạm vi transaction/cách ly tương ứng. Tuy nhiên, **hai request HTTP riêng biệt thường không tự động chia sẻ cùng snapshot**; một query đúng ở trang 1 không có nghĩa trang 2 sử dụng cùng trạng thái dữ liệu.
+In MVCC databases, a single SQL query sees a snapshot within its transaction/isolation scope. However, **two separate HTTP requests do not automatically share a snapshot**; a valid page 1 query does not mean page 2 reads the same data state.
 
-Giữ một transaction mở qua nhiều request HTTP trong thời gian người dùng bấm “Tiếp” có thể tốn kết nối, tài nguyên giữ phiên bản và gây vấn đề timeout. Nếu nghiệp vụ yêu cầu quét đúng một tập bản ghi tại một thời điểm, cần **một cơ chế snapshot có vòng đời được quản lý**, không giả định chỉ cần mở transaction rồi để người dùng duyệt tùy ý.
+Holding a database transaction open across multiple HTTP requests while a user clicks "Next" ties up connections, retains row versions, and causes timeouts. If the business needs an exact scan at a point in time, implement **a managed-lifecycle snapshot mechanism** rather than keeping transactions open indefinitely.
 
-Các ví dụ thêm X và xóa B ở trên mô tả **các request chạy độc lập trên trạng thái mới nhất**, một cách triển khai rất phổ biến cho API danh sách.
+The insert-X and delete-B examples above depict **independent requests running against live state**, a very common implementation for list APIs.
 
-## 6. Chọn giới hạn `limit` và quy tắc đầu vào
+## 6. Choosing `limit` Bounds and Input Rules
 
-Hợp đồng API nên nói rõ:
+The API contract should specify:
 
-- `offset` bắt đầu từ **0** và phải là số nguyên không âm.
-- `limit` là số nguyên dương, có mặc định và giới hạn trên.
-- Có cho phép `limit=0` hay không; thông thường không cần chấp nhận, trừ khi API có mục đích đặc biệt được công bố.
-- Có giới hạn `offset` tối đa không; nếu có, client biết cách truy cập tập dữ liệu sâu hơn.
-- Nếu `limit` vượt mức tối đa, API **từ chối** hay tự **giảm xuống ngưỡng**; chỉ chọn một chính sách rõ ràng.
-- Các tham số lọc, sắp xếp cần giữ nguyên khi chuyển trang.
+- `offset` starts at **0** and must be a non-negative integer.
+- `limit` is a positive integer with a default and upper bound.
+- Whether `limit=0` is allowed; usually reject it unless the API documents a special purpose.
+- Whether a maximum `offset` applies; if so, explain how clients access deeper data.
+- If `limit` exceeds the max, whether the API **rejects** or **clamps**; pick one clear rule.
+- Filter and sort parameters must stay constant when moving between pages.
 
-Giả sử endpoint minh họa có chính sách:
+Suppose the illustrative endpoint adopts:
 
-| Tham số | Mặc định | Hợp lệ | Hành vi khi sai |
+| Parameter | Default | Valid Range | Behavior When Invalid |
 |---|---:|---|---|
-| `offset` | 0 | Số nguyên từ 0 đến 100.000 | `400 Bad Request` |
-| `limit` | 20 | Số nguyên từ 1 đến 100 | `400 Bad Request` |
-| `sort` | `-createdAt,-id` | Các thứ tự được cho phép | `400 Bad Request` |
-| `status` | Không lọc | Một giá trị trạng thái đã công bố | `400 Bad Request` nếu không hợp lệ |
+| `offset` | 0 | Integer from 0 to 100,000 | `400 Bad Request` |
+| `limit` | 20 | Integer from 1 to 100 | `400 Bad Request` |
+| `sort` | `-createdAt,-id` | Allowed sort specs | `400 Bad Request` |
+| `status` | Unfiltered | Published status enum value | `400 Bad Request` if invalid |
 
-Các con số là **lựa chọn thiết kế minh họa**. API báo cáo lớn, bảng quản trị hay feed thời gian thực có thể có giới hạn hoàn toàn khác.
+These numbers are **illustrative design choices**. Large reporting APIs, admin tables, or real-time feeds may have completely different bounds.
 
-Nếu `offset=100001` trong hợp đồng trên, server trả lỗi đầu vào theo chính sách. Nếu `offset=90000` vẫn hợp lệ nhưng vượt số bản ghi hiện có, một API trả **`200 OK` với `items: []`** thường hợp lý: đó là một trang trống trong truy vấn hợp lệ. Không nên mặc định dùng `404 Not Found` chỉ vì trang offset cao không có kết quả.
+With `offset=100001` under the contract above, the server returns an input error per policy. With `offset=90000` (valid, yet beyond current row count), returning **`200 OK` with `items: []`** is usually appropriate: it is an empty page of a valid query. Never default to `404 Not Found` just because a high-offset page has no items.
 
-### 6.1. Kiểm tra tràn số
+### 6.1. Integer Overflow Checks
 
-Khi đổi số trang thành offset hoặc tính `offset + limit`, cần kiểm tra giới hạn kiểu số nguyên của runtime/DB. Ví dụ request `page=999999999999` có thể gây tràn kiểu 32-bit hoặc mất chính xác nếu JavaScript xử lý số nguyên vượt `Number.MAX_SAFE_INTEGER`.
+When converting page numbers to offsets or computing `offset + limit`, check integer limits of your runtime and DB. For instance, `page=999999999999` can overflow 32-bit integers or lose precision in JavaScript past `Number.MAX_SAFE_INTEGER`.
 
-Với API HTTP, query param ban đầu là **chuỗi**. Hãy parse nghiêm ngặt và từ chối giá trị như `-1`, `2.5`, `1e309`, khoảng trắng/định dạng không được hỗ trợ, hoặc số vượt ngưỡng, thay vì ép kiểu ngầm rồi nhận kết quả bất ngờ.
+In HTTP APIs, query params arrive as **strings**. Parse strictly and reject values like `-1`, `2.5`, `1e309`, unsupported whitespace/formatting, or out-of-range numbers rather than coercing loosely.
 
-### 6.2. Tài liệu OpenAPI minh họa
+### 6.2. Illustrative OpenAPI Snippet
 
-Đoạn sau mô tả tham số `offset` và `limit` theo cú pháp OpenAPI; đây chỉ là **phần trích** từ định nghĩa operation:
+The following describes `offset` and `limit` in OpenAPI syntax; this is only an **excerpt** of an operation definition:
 
 ```yaml
 parameters:
   - name: offset
     in: query
     required: false
-    description: Số bản ghi bỏ qua sau khi lọc và sắp xếp; bắt đầu từ 0.
+    description: Number of records to skip after filtering and sorting; starts at 0.
     schema:
       type: integer
       minimum: 0
@@ -256,7 +256,7 @@ parameters:
   - name: limit
     in: query
     required: false
-    description: Số bản ghi tối đa trả về mỗi lần gọi.
+    description: Maximum number of records returned per call.
     schema:
       type: integer
       minimum: 1
@@ -264,11 +264,11 @@ parameters:
       default: 20
 ```
 
-`default` trong schema mô tả hành vi mong đợi, nhưng việc tự điền giá trị vắng mặt là trách nhiệm của logic ứng dụng/công cụ đã cấu hình; đừng giả định mọi validator đều tự áp dụng default.
+`default` in the schema documents expected behavior, yet populating omitted values is the responsibility of configured application logic/tooling; never assume every validator automatically injects defaults.
 
-## 7. Thiết kế phản hồi và metadata phân trang
+## 7. Designing Responses and Pagination Metadata
 
-Một phản hồi có thể gồm danh sách và một object metadata:
+A response can include the list plus a metadata object:
 
 ```http
 HTTP/1.1 200 OK
@@ -291,27 +291,27 @@ Cache-Control: private, no-store
 }
 ```
 
-Ý nghĩa các trường:
+Field meanings:
 
-| Metadata | Vai trò | Điều cần hiểu |
+| Metadata | Role | What to Understand |
 |---|---|---|
-| `offset` | Offset mà server thực sự sử dụng | Không nhầm với chỉ số trang |
-| `limit` | Giới hạn bản ghi đã áp dụng | Có thể khác giá trị client yêu cầu nếu hợp đồng cho phép clamp |
-| `returned` | Số phần tử thực sự nằm trong `items` | Có thể nhỏ hơn `limit` |
-| `hasMore` | Có ít nhất một phần tử sau trang tại thời điểm truy vấn không? | Có thể thay đổi ngay sau khi trả response |
-| `nextOffset` | Offset gợi ý để đọc trang kế tiếp | Chỉ có ý nghĩa với cùng filter/sort/limit |
-| `totalCount` (tùy chọn) | Tổng số bản ghi khớp điều kiện lọc/quyền | Có chi phí và có thể thay đổi giữa các request |
+| `offset` | Offset actually used by the server | Do not confuse with page index |
+| `limit` | Applied record cap | May differ from client request if contract allows clamping |
+| `returned` | Actual count of items in `items` | May be less than `limit` |
+| `hasMore` | Whether at least one more item exists after this page at query time | Can change immediately after response is sent |
+| `nextOffset` | Suggested offset for fetching the next page | Meaningful only with identical filter/sort/limit |
+| `totalCount` (optional) | Total matching records under filter/permissions | Incurs cost and can change between requests |
 
-Nếu `hasMore: false`, có thể bỏ `nextOffset` hoặc trả `null` theo một quy ước nhất quán. Client không nên mặc định có trang kế tiếp chỉ vì `returned === limit`; trường hợp tổng số bản ghi đúng bằng bội số của `limit` cần một cách xác định “có thêm” đáng tin.
+When `hasMore: false`, omit `nextOffset` or return `null` consistently. Clients should never infer another page exists solely because `returned === limit`; when total records are an exact multiple of `limit`, a reliable indicator of "more" is needed.
 
-### 7.1. Dùng `limit + 1` để xác định trang kế
+### 7.1. Using `limit + 1` to Determine the Next Page
 
-Một cách phổ biến để có `hasMore` mà không phải chạy `COUNT(*)`:
+A common way to compute `hasMore` without running `COUNT(*)`:
 
-1. Nhận `limit = 3`.
-2. Truy vấn tối đa **4 dòng** tại `offset` hiện tại.
-3. Chỉ trả 3 dòng đầu.
-4. Nếu thực tế đọc được dòng thứ tư thì `hasMore = true`.
+1. Receive `limit = 3`.
+2. Query up to **4 rows** starting at the current `offset`.
+3. Return only the first 3 rows.
+4. If a fourth row was actually read, set `hasMore = true`.
 
 ```sql
 SELECT id, created_at, status
@@ -321,38 +321,38 @@ ORDER BY created_at DESC, id DESC
 LIMIT :limit_plus_one OFFSET :offset;
 ```
 
-Ví dụ request lấy ba bản ghi, truy vấn nội bộ thấy `[A, B, C, D]` thì trả `[A, B, C]` cùng `hasMore: true`. Nếu nội bộ chỉ thấy `[A, B, C]` thì `hasMore: false` **tại thời điểm truy vấn**.
+For example, when requesting 3 items, if the internal query reads `[A, B, C, D]`, return `[A, B, C]` with `hasMore: true`. If it reads only `[A, B, C]`, set `hasMore: false` **as of query execution time**.
 
-Cách này tránh một query đếm tổng cho mỗi trang, nhưng vẫn chịu chi phí bỏ qua offset sâu và vẫn không ngăn dữ liệu thay đổi trước lần gọi tiếp theo. Hạn mức `limit + 1` cũng phải được tính trong ngân sách nội bộ.
+This avoids a total-count query on every page, though it still pays the cost of skipping deep offsets and does not prevent mutations before the next call. The extra `+ 1` row must also be accounted for in internal limits.
 
-### 7.2. `totalCount` có thể đắt và nhanh cũ
+### 7.2. `totalCount` Can Be Expensive and Quickly Stale
 
-Một số giao diện cần hiển thị “1.240 kết quả” hoặc “trang 3/62”. Nhưng `COUNT(*)` trên tập nhiều bản ghi, có nhiều bộ lọc hoặc quyền truy cập phức tạp có thể tốn tài nguyên. Thêm vào đó:
+Some UIs display "1,240 results" or "page 3/62." However, `COUNT(*)` over large sets with complex filters or row-level permissions can be expensive. Moreover:
 
-- `totalCount` có thể là ảnh chụp tại thời điểm đếm, không phải cam kết cho tất cả các trang sau.
-- Truy vấn dữ liệu và truy vấn đếm chạy độc lập có thể nhìn thấy trạng thái khác nhau tùy transaction/isolation.
-- Nếu bộ lọc thay đổi, tổng cũ không còn phản ánh tập mới.
-- Không nên công bố tổng bản ghi mà người gọi **không được phép biết**; COUNT phải áp cùng phạm vi quyền như danh sách.
+- `totalCount` reflects a point-in-time count, not a guarantee for subsequent pages.
+- Separate data and count queries can see different states depending on transactions/isolation.
+- If filters change, prior totals no longer reflect the new set.
+- Never leak counts of records the caller **is not authorized to know**; `COUNT` must enforce the same permission scope as the list.
 
-API có thể không cung cấp `totalCount`, hoặc công bố `totalCountIsApproximate`/`countedAt` nếu dùng ước lượng hoặc cache. Cần tránh gọi một số đếm xấp xỉ là “chính xác” mà không có mô tả.
+An API may omit `totalCount`, or publish `totalCountIsApproximate`/`countedAt` if using estimates or caches. Avoid labeling an approximate count as "exact" without explanation.
 
-Với ứng dụng chỉ cần nút “Xem thêm”, `hasMore` thường đủ. Với báo cáo yêu cầu tổng chính xác tại một thời điểm, có thể cần snapshot hoặc job riêng.
+For apps needing only a "Load more" button, `hasMore` usually suffices. For reports requiring exact point-in-time totals, use snapshots or dedicated jobs.
 
-### 7.3. Link điều hướng và giữ nguyên tham số
+### 7.3. Navigation Links and Preserving Parameters
 
-API có thể cung cấp liên kết `next`, ví dụ trong JSON hoặc HTTP `Link` header:
+An API can provide a `next` link in JSON or the HTTP `Link` header:
 
 ```http
 Link: </v1/orders?status=paid&sort=-createdAt,-id&offset=3&limit=3>; rel="next"
 ```
 
-Nếu client gọi `GET /v1/orders?status=paid&offset=0&limit=3`, liên kết trang tiếp theo cần duy trì `status=paid`, `sort` và mọi điều kiện lọc còn hiệu lực. Thay đổi filter mà giữ offset cũ không được xem là “chuyển trang”; cần bắt đầu lại tại `offset=0`.
+If the client calls `GET /v1/orders?status=paid&offset=0&limit=3`, the next-page link must preserve `status=paid`, `sort`, and all active filters. Changing filters while keeping the old offset is not "paging"; the client must reset to `offset=0`.
 
-Liên kết chỉ là **điều hướng**, không chứng minh kết quả trang kế tiếp thuộc cùng snapshot. Nếu có cơ chế snapshot, liên kết cũng phải truyền thông tin snapshot theo cách an toàn.
+Links are solely **navigational** and do not prove the next page belongs to the same snapshot. If a snapshot mechanism exists, links must also carry snapshot information safely.
 
-## 8. Triển khai backend: kiểm soát đầu vào, sort và quyền
+## 8. Backend Implementation: Validating Input, Sort, and Permissions
 
-Ví dụ mã giả gần với JavaScript/TypeScript, dùng một repository có thể áp truy vấn có phân trang:
+Pseudocode close to JavaScript/TypeScript, using a repository capable of paginated queries:
 
 ```javascript
 const MAX_LIMIT = 100;
@@ -378,8 +378,8 @@ async function listOrders(request, principal) {
     throw badRequest("PAGINATION_OUT_OF_RANGE");
   }
 
-  // API minh họa chỉ cho phép một sort cố định.
-  // Nếu hỗ trợ sort tùy chọn, phải dùng danh sách trường cho phép.
+  // Illustrative API allows only one fixed sort.
+  // If optional sorts are supported, use an allowlist of fields.
   const sort = "-createdAt,-id";
   if (request.query.sort !== undefined &&
       request.query.sort !== sort) {
@@ -416,99 +416,99 @@ async function listOrders(request, principal) {
 }
 ```
 
-Mục đích của ví dụ:
+Key points of the example:
 
-- Parse query param nghiêm ngặt, không cho offset âm hoặc số vượt giới hạn.
-- `limit + 1` giúp xác định `hasMore` mà không phải đếm toàn bộ.
-- `sort` sử dụng danh sách được phép thay vì ghép tên cột tùy ý từ input vào SQL, tránh rủi ro injection và truy vấn không có index.
-- Repository luôn áp filter theo quyền/tenant. Một client không được tự chọn tenant khác chỉ bằng cách đổi query string.
-- Tạo response từ DTO công khai, tránh trả các trường nhạy cảm chỉ vì đang có sẵn trong entity.
+- Strictly parse query params; forbid negative offsets or out-of-bounds numbers.
+- `limit + 1` computes `hasMore` without a full count.
+- `sort` uses an allowlist rather than interpolating arbitrary column names into SQL, avoiding injection and unindexed queries.
+- The repository always applies tenant/permission filters. Clients cannot switch tenants merely by editing query strings.
+- Build responses from public DTOs to avoid leaking sensitive entity fields.
 
-**Đây là mã giả**, không phải implementation đầy đủ cho production. Cần xử lý giới hạn tốc độ, query timeout, kiểm soát index, phân quyền ở mức bản ghi, lỗi DB và chính sách cache theo công nghệ thực tế.
+**This is pseudocode**, not production-ready code. Implement rate limiting, query timeouts, index governance, record-level authorization, DB error handling, and caching policies for your actual stack.
 
-## 9. Hiệu năng: vì sao offset sâu thường đắt?
+## 9. Performance: Why Are Deep Offsets Usually Expensive?
 
-Trong nhiều hệ quản trị CSDL quan hệ, query có `LIMIT 20 OFFSET 100000` vẫn phải đi qua, tìm hoặc bỏ qua lượng bản ghi tương ứng trước khi trả 20 dòng mong muốn. Chi phí thực tế phụ thuộc vào index, cấu trúc truy vấn, bộ lọc, kế hoạch thực thi, dữ liệu và công nghệ lưu trữ; **OFFSET không bảo đảm truy cập trực tiếp bản ghi thứ 100.001 với chi phí cố định**.
+In many relational DBMSs, `LIMIT 20 OFFSET 100000` must still traverse, locate, or discard the preceding rows before returning the desired 20. Actual cost depends on indexes, query structure, filters, execution plans, data distribution, and storage engine; **`OFFSET` does not guarantee O(1) direct access to the 100,001st row**.
 
-Một quan sát điển hình:
+Typical observation:
 
-| Truy vấn | Khối lượng bỏ qua theo logic | Rủi ro |
+| Query | Logical Rows Skipped | Risk |
 |---|---:|---|
-| `OFFSET 0 LIMIT 20` | 0 | Thường phù hợp để hiển thị trang đầu |
-| `OFFSET 100 LIMIT 20` | 100 | Có thể chấp nhận với dataset vừa |
-| `OFFSET 10000 LIMIT 20` | 10.000 | Có thể tốn nhiều công việc hơn |
-| `OFFSET 1000000 LIMIT 20` | 1.000.000 | Có thể gây độ trễ và tải lớn |
+| `OFFSET 0 LIMIT 20` | 0 | Usually fine for rendering page 1 |
+| `OFFSET 100 LIMIT 20` | 100 | Acceptable on moderate datasets |
+| `OFFSET 10000 LIMIT 20` | 10,000 | Can require noticeably more work |
+| `OFFSET 1000000 LIMIT 20` | 1,000,000 | Can cause high latency and heavy load |
 
-Các con số chỉ mô tả quy mô cần bỏ qua, **không phải số lần truy vấn, số dòng vật lý chắc chắn được scan hay benchmark hiệu năng**. Phải đo trên dữ liệu và index thật.
+These numbers show logical rows skipped, **not guaranteed query counts, exact physical scans, or performance benchmarks**. Always measure on real data and indexes.
 
-### 9.1. Tối ưu có ích
+### 9.1. Helpful Optimizations
 
-- **Index phù hợp filter và sort**. Ví dụ với truy vấn theo tenant và `created_at DESC, id DESC`, cân nhắc index theo `(tenant_id, created_at DESC, id DESC)` khi hệ quản trị và workload phù hợp.
-- **Giới hạn `limit` và `offset`**, tránh một request quét quá sâu.
-- Chỉ lấy các trường cần cho danh sách; tránh truy vấn thêm dữ liệu lớn cho mỗi dòng.
-- Khi lọc theo `status` và tenant thường xuyên, đo plan để quyết định index kết hợp; không tạo index theo phỏng đoán.
-- Dùng `limit + 1` cho `hasMore` khi không cần tổng số, giảm nhu cầu `COUNT(*)`.
-- Với luồng “cuộn vô hạn” hoặc quét dài, đánh giá **keyset/cursor pagination**.
+- **Indexes matching filters and sort:** for tenant queries sorted by `created_at DESC, id DESC`, consider an index on `(tenant_id, created_at DESC, id DESC)` where appropriate for the engine and workload.
+- **Cap `limit` and `offset`** so single requests cannot scan arbitrarily deep.
+- Select only fields needed for the list; avoid per-row N+1 fetches for heavy data.
+- When filtering by `status` and tenant frequently, inspect execution plans to pick composite indexes; never guess indexes.
+- Use `limit + 1` for `hasMore` when totals are unnecessary, avoiding `COUNT(*)`.
+- For "infinite scroll" or deep scans, evaluate **keyset/cursor pagination**.
 
-Giới hạn offset sâu là một phần của hợp đồng. Nếu đã công bố `MAX_OFFSET = 100000`, client cần có phương án khác khi tập dữ liệu vượt ngưỡng, chẳng hạn thêm bộ lọc thời gian, dùng cursor, hoặc export async.
+Deep-offset limits are part of the contract. Once `MAX_OFFSET = 100000` is published, clients have clear guidance for deeper access—such as narrowing time filters, using cursors, or running async exports.
 
-### 9.2. Bảo mật và cô lập tài nguyên
+### 9.2. Security and Resource Isolation
 
-Một request offset rất lớn có thể dùng CPU/IO đáng kể dù `limit` nhỏ. Đó là một dạng rủi ro **tiêu thụ tài nguyên không giới hạn**. Hệ thống nên có:
+A huge-offset request can consume substantial CPU/IO even with a small `limit`. That is a form of **unrestricted resource consumption**. Implement:
 
-- Giới hạn độ sâu, tốc độ và số truy vấn đồng thời.
-- Timeout và ngân sách truy vấn cho endpoint danh sách.
-- Kiểm soát bộ lọc/sort cho phép để tránh những kế hoạch truy vấn quá đắt.
-- Metrics theo endpoint, offset bucket, độ trễ và DB work; log hạn chế dữ liệu nhạy cảm.
-- Phân quyền nhất quán khi tính `totalCount`, khi lấy danh sách và khi sinh liên kết.
+- Caps on depth, rate, and concurrent queries.
+- Timeouts and query budgets on list endpoints.
+- Restrictions on allowed filters/sorts to prevent expensive execution plans.
+- Metrics broken down by endpoint, offset bucket, latency, and DB work; redact sensitive data in logs.
+- Consistent authorization across `totalCount`, list retrieval, and link generation.
 
-Phân trang cũng không phải cơ chế bảo mật dữ liệu. Có offset/limit đúng không thay thế kiểm tra quyền cho từng bản ghi.
+Pagination is not a data-security mechanism either. Proper `offset`/`limit` checks never replace per-record access control.
 
-## 10. Có thể làm gì khi dữ liệu liên tục thay đổi?
+## 10. What Can Be Done When Data Mutates Continuously?
 
-Không có một thủ thuật đơn lẻ khiến offset phân trang “đúng tuyệt đối” cho mọi tình huống. Hãy xuất phát từ **mức nhất quán mà sản phẩm cần**.
+No single trick makes offset pagination "completely exact" in every scenario. Start from **the level of consistency the product requires**.
 
-### 10.1. Chấp nhận danh sách “sống” và xử lý UX phù hợp
+### 10.1. Accept a "Live" List and Handle UX Appropriately
 
-Phù hợp với màn hình quản trị, danh mục hoặc tra cứu thông thường khi dữ liệu ít biến động và việc một bản ghi xuất hiện lặp không gây lỗi nghiêm trọng.
+Appropriate for admin tables, catalogs, or routine lookups where data mutates moderately and an occasional duplicate causes no serious harm.
 
-Các cách giảm tác động:
+Mitigations:
 
-- Dùng thứ tự xác định, khóa phụ duy nhất, hạn mức trang hợp lý.
-- Cho phép người dùng tải lại danh sách từ đầu.
-- Khi đổi filter/sort, đưa `offset` về 0.
-- Có thể loại trùng theo ID ở UI khi gộp các trang được tải thêm.
-- Hiển thị “Dữ liệu có thể đã thay đổi” nếu ngữ cảnh phù hợp.
+- Use deterministic ordering, a unique tie-breaker, and reasonable page sizes.
+- Let users refresh the list from the beginning.
+- Reset `offset` to 0 whenever filters or sort change.
+- Optionally deduplicate by ID in the UI when appending "load more" pages.
+- Display "Data may have changed" where helpful.
 
-Cách này **không giải quyết hoàn toàn việc bỏ sót**. Loại trùng giúp trải nghiệm nhìn dễ chịu hơn nhưng không khôi phục bản ghi đã bị nhảy qua do xóa hay thay đổi thứ tự.
+This **does not eliminate skipped records**. Deduplication makes the UI look cleaner, yet cannot restore records skipped due to deletions or sort changes.
 
-### 10.2. Cố định một thời điểm tham chiếu
+### 10.2. Fix a Reference Point in Time
 
-Một số danh sách có thể hỗ trợ tham số `asOf` hoặc `snapshotId`:
+Some lists support an `asOf` or `snapshotId` parameter:
 
 ```http
 GET /v1/orders?offset=0&limit=3&snapshotId=snap_9F2 HTTP/1.1
 ```
 
-Nếu server thực sự duy trì **cùng tập dữ liệu và thứ tự** cho mọi trang thuộc snapshot, offset có thể duyệt các vị trí ổn định trong phạm vi snapshot đó.
+If the server genuinely maintains **the same dataset and ordering** across every page of a snapshot, offset can traverse stable positions within that snapshot.
 
-Cần xác định hợp đồng snapshot:
+Define the snapshot contract:
 
-- Snapshot được tạo khi nào và tồn tại bao lâu?
-- Nó cố định **danh sách ID và thứ tự** hay cả nội dung từng bản ghi?
-- Người gọi có quyền đọc snapshot nào, và quyền bị thu hồi thì xử lý thế nào?
-- Khi snapshot hết hạn, client nhận mã lỗi gì và có được tạo lại không?
-- Backend lưu snapshot, dùng dữ liệu lịch sử hoặc khả năng versioning nào để thực hiện được lời hứa?
+- When is a snapshot created and how long does it live?
+- Does it freeze **the ID list and order**, or also the contents of each record?
+- Which snapshots may a caller read, and what happens if permissions are revoked?
+- When a snapshot expires, what error code does the client get and can it create another?
+- Does the backend store materialized snapshots, query historical tables, or use versioning to fulfill that promise?
 
-Chỉ thêm `asOf=2026-11-27T09:00:00Z` vào query mà backend vẫn đọc bảng hiện tại **không đủ**. Một filter `createdAt <= asOf` có thể loại những bản ghi mới được tạo sau thời điểm đó, nhưng **không giữ được bản ghi đã xóa, giá trị đã cập nhật hay thứ tự bị thay đổi**. Muốn đảm bảo quét đúng tập tại thời điểm, hệ thống cần dữ liệu lịch sử hoặc vật hóa tập kết quả/snapshot với chính sách cụ thể.
+Simply adding `asOf=2026-11-27T09:00:00Z` while reading live tables **is not enough**. Filtering `createdAt <= asOf` excludes records created after that point, yet **cannot preserve deleted records, pre-update values, or prior sort positions**. Scanning the exact set at a point in time requires historical data or materialized snapshots under an explicit policy.
 
-Một thao tác export lớn có thể dùng job tạo snapshot và trả tệp kết quả sau khi hoàn tất, thuận tiện hơn giữ kết nối HTTP/DB transaction mở lâu.
+Large exports can use a background job that creates a snapshot and serves a result file when done, rather than keeping HTTP connections or DB transactions open.
 
-### 10.3. Chuyển sang cursor/keyset cho duyệt tuần tự
+### 10.3. Switch to Cursor/Keyset for Sequential Traversal
 
-Nếu mục tiêu là cuộn liên tục qua feed lớn theo một thứ tự phù hợp, **keyset pagination** thường tránh được chi phí bỏ qua offset sâu và giảm một số loại trùng/thiếu do chèn ở đầu.
+When the goal is continuous scrolling through a large feed in a suitable order, **keyset pagination** avoids deep-offset skipping costs and prevents certain insert-at-top duplicates/skips.
 
-Thay vì “bỏ qua 3 dòng”, client nói “lấy những dòng nằm **sau khóa sắp xếp cuối cùng của trang trước**”. Ví dụ sắp xếp giảm dần bằng khóa ghép `(created_at, id)`:
+Instead of "skip 3 rows," the client says "fetch rows **after the last sort key of the previous page**." For descending composite key `(created_at, id)`:
 
 ```sql
 SELECT id, created_at, status
@@ -519,7 +519,7 @@ ORDER BY created_at DESC, id DESC
 LIMIT :limit_plus_one;
 ```
 
-Biểu thức so sánh tuple ở đây minh họa cú pháp của hệ quản trị hỗ trợ row-value comparison; với DB khác cần triển khai predicate tương đương, ví dụ:
+Tuple comparison here illustrates DBMSs supporting row-value comparisons; on other DBs, use an equivalent predicate:
 
 ```sql
 AND (
@@ -528,147 +528,147 @@ AND (
 )
 ```
 
-Khi client đã nhận C ở cuối trang 1, thêm X vào **phía trước** C không làm thay đổi điều kiện “lấy dữ liệu sau C”. Nhờ đó việc chèn ở đầu không tự gây trùng C trong trang tiếp theo. Tuy nhiên:
+Once the client receives C at the end of page 1, inserting X **before** C does not alter "fetch items after C." Thus prepended inserts no longer duplicate C on the next page. However:
 
-- Nếu các trường dùng để sắp xếp có thể thay đổi, bản ghi vẫn có thể dịch chuyển qua ranh giới cursor.
-- Bản ghi bị xóa sau trang trước sẽ không được đọc nữa nếu chưa kịp xuất hiện; cursor không phục hồi dữ liệu đã biến mất.
-- Cursor **không tự cung cấp snapshot nhất quán** cho mọi thay đổi; muốn tập dữ liệu cố định cần snapshot/versioning bổ sung.
-- Cursor nên là chuỗi opaque (thường được ký/mã hóa có kiểm soát) gắn với filter, sort, giới hạn quyền và thời hạn phù hợp; không nên để client sửa ID/tenant tùy ý.
-- Keyset không thuận tiện bằng offset khi cần nhảy trực tiếp đến “trang 50”.
+- If sort fields can mutate, records can still move across cursor boundaries.
+- Records deleted after page 1 are no longer readable if not yet seen; cursors do not resurrect vanished data.
+- Cursors **do not automatically provide a consistent snapshot** across all mutations; a frozen dataset still requires snapshots/versioning.
+- Cursors should be opaque strings (typically signed/encrypted under control) bound to filters, sort, permission scope, and TTL; never let clients tamper with IDs or tenants.
+- Keyset is less convenient than offset when jumping directly to "page 50."
 
-**Keyset là phương án thay thế khi kiểu truy cập phù hợp**, không phải lời khẳng định offset luôn sai. Mỗi cách đáp ứng một mục tiêu sử dụng khác nhau.
+**Keyset is an alternative when the access pattern fits**, not a claim that offset is always wrong. Each fits different goals.
 
-### 10.4. Đánh đổi giữa các phương án
+### 10.4. Trade-Offs Among Options
 
-| Tiêu chí | Offset/limit | Keyset/cursor | Snapshot hoặc export |
+| Criterion | Offset/Limit | Keyset/Cursor | Snapshot or Export |
 |---|---|---|---|
-| Nhảy trực tiếp đến trang số N | Thuận tiện | Thường khó | Tùy cách lưu chỉ mục snapshot |
-| Client dễ xây dựng | Rất dễ | Cần lưu/đi theo cursor | Cần quản lý phiên/job |
-| Offset sâu | Có thể chậm | Thường hiệu quả hơn với index phù hợp | Phụ thuộc cơ chế truy cập snapshot |
-| Chèn bản ghi mới ở đầu | Có thể tạo trùng giữa trang | Thường không làm lặp mốc đã qua khi khóa bất biến | Không ảnh hưởng tập ID đã cố định |
-| Xóa/cập nhật bản ghi | Có thể bỏ sót/trùng | Vẫn chịu thay đổi tùy trường sort và điều kiện | Có thể nhất quán nếu snapshot thật sự bảo đảm |
-| Tổng số trang | Dễ biểu diễn nếu có count | Thường không có trang số tự nhiên | Có thể biết chính xác trong tập đã chốt |
-| Bảo đảm quét toàn bộ tập tại thời điểm T | Không tự có | Không tự có | Có thể có nếu thiết kế và duy trì đúng |
+| Jump directly to page N | Convenient | Usually hard | Depends on snapshot indexing |
+| Client simplicity | Very easy | Must store/pass cursor | Must manage session/job |
+| Deep offsets | Can be slow | Often more efficient with proper index | Depends on snapshot access mechanism |
+| New record inserted at top | Can duplicate across pages | Usually avoids repeating passed anchors if sort keys are immutable | Does not affect fixed ID set |
+| Record deleted/updated | Can skip/duplicate | Still affected depending on sort keys and predicates | Can remain consistent if snapshot is truly guaranteed |
+| Total page count | Easy to show if count exists | Usually no natural page numbers | Can be exact within finalized set |
+| Guaranteed full scan at time T | Not inherent | Not inherent | Achievable if properly designed and maintained |
 
-## 11. Phân biệt nhu cầu giao diện với nhu cầu đồng bộ dữ liệu
+## 11. Distinguishing UI Needs from Data Synchronization Needs
 
-Với **giao diện người dùng**, một danh sách đang thay đổi có thể là điều bình thường. Người dùng không nhất thiết yêu cầu nhìn đúng từng bản ghi tại T0, mà muốn xem nội dung mới nhất. Phân trang offset kết hợp sắp xếp và cách làm mới giao diện có thể đủ.
+For a **user interface**, a mutating list is often acceptable. Users typically want to view recent items rather than an exact frozen view of T0; offset pagination with sorting and manual refresh can suffice.
 
-Với **đồng bộ liên hệ thống**, việc bỏ sót một bản ghi có thể tạo sai lệch kéo dài. Ví dụ hệ thống A định kỳ quét 10.000 đơn để sao chép sang B. Nếu trong lúc quét có các cập nhật trạng thái, đơn có thể đi qua ranh giới trang và biến mất khỏi lần duyệt. **Không nên xem quét offset qua tập dữ liệu sống là giao thức đồng bộ có bảo đảm “mỗi thay đổi được thấy một lần”.**
+For **inter-system synchronization**, skipping one record can cause persistent drift. Suppose system A periodically scans 10,000 orders to replicate to B. If statuses update during the scan, orders can cross page boundaries and vanish from the sweep. **Never treat offset scanning over live data as a sync protocol with "each change seen once" guarantees.**
 
-Tùy mục tiêu, cân nhắc:
+Depending on requirements, consider:
 
-- Đồng bộ ban đầu bằng **snapshot/export** có định danh và thời điểm chốt rõ ràng.
-- Sau đó nhận thay đổi qua **event stream, change log hoặc cơ chế incremental sync** với sequence/checkpoint đáng tin.
-- Thiết kế xử lý trùng, retry, out-of-order và đối soát định kỳ ở hệ thống nhận.
-- Cung cấp cursor/checkpoint riêng cho sự kiện thay đổi; cursor này không đồng nghĩa offset của danh sách thực thể hiện tại.
+- Initial sync via a **snapshot/export** with an explicit ID and cutoff point.
+- Subsequent updates via an **event stream, change log, or incremental sync** with reliable sequences/checkpoints.
+- Handling duplicates, retries, out-of-order delivery, and periodic reconciliation on the consumer side.
+- Exposing a dedicated cursor/checkpoint for change events; such a cursor is not equivalent to an entity-list offset.
 
-Việc phát sự kiện và đồng bộ có thể dùng bảo đảm at-least-once và yêu cầu client khử trùng theo event ID; cơ chế cụ thể phải được tài liệu hóa. Điều quan trọng là chọn giao thức có thể chứng minh được tính đầy đủ dữ liệu, thay vì chỉ tăng `limit` của truy vấn offset.
+Event publishing and sync may provide at-least-once delivery requiring client deduplication by event ID; document the exact semantics. What matters is picking a protocol that can prove data completeness rather than merely raising `limit` on offset queries.
 
-## 12. Cache, ETag và tính “mới” của trang
+## 12. Caching, ETag, and Page "Freshness"
 
-`GET` thường có thể được cache theo chính sách HTTP, nhưng cache trang không đồng nghĩa cố định toàn bộ danh sách.
+`GET` responses are cacheable under HTTP rules, yet caching individual pages does not freeze the entire list.
 
-Ví dụ:
+Example:
 
-- Trang 1 `offset=0` được cache tại T0.
-- Trang 2 `offset=3` được truy vấn mới tại T1, sau khi thêm bản ghi X.
-- Client ghép trang 1 cũ và trang 2 mới, có thể thấy C trùng như ví dụ trước.
+- Page 1 `offset=0` is cached at T0.
+- Page 2 `offset=3` is freshly queried at T1, after record X was inserted.
+- Merging stale page 1 and fresh page 2 causes C to duplicate as before.
 
-Ngay cả khi mỗi trang có `ETag` riêng và sử dụng conditional request hợp lệ, **ETag bảo vệ phiên bản của một representation/URI cụ thể**, không tự tạo snapshot nhất quán **xuyên nhiều URI phân trang**. Muốn có tập kết quả chung tại T0 phải có snapshot token/version hoặc một quy tắc dữ liệu lịch sử đáng tin.
+Even if each page carries its own `ETag` and uses valid conditional requests, **`ETag` protects a specific URI's representation**, not a consistent snapshot **across multiple paginated URIs**. Sharing a single result set as of T0 requires a snapshot token/version or reliable historical reads.
 
-Với danh sách riêng tư, cache phải tuân thủ quyền và tính riêng tư; chỉ sử dụng shared cache nếu chính sách xác thực, quyền truy cập và cache key đảm bảo không rò rỉ dữ liệu giữa người dùng/tenant. Nếu dữ liệu nhạy cảm và yêu cầu luôn chính xác theo quyền hiện tại, có thể dùng `Cache-Control: no-store` hoặc chính sách cache chặt phù hợp.
+For private lists, caching must respect permissions and privacy; use shared caches only when authentication, access policies, and cache keys prevent cross-user or cross-tenant leakage. For sensitive data requiring strict current-permission accuracy, use `Cache-Control: no-store` or tight cache policies.
 
-## 13. Lỗi thường gặp trong triển khai
+## 13. Common Implementation Mistakes
 
-**Thiếu `ORDER BY` hoặc khóa phá hòa.** Trang trước và sau không có thứ tự xác định ngay cả khi không có thay đổi nghiệp vụ đáng kể.
+**Missing `ORDER BY` or tie-breaker.** Adjacent pages lack deterministic order even without significant business mutations.
 
-**Giả định offset bảo đảm duyệt hết.** Thêm/xóa/cập nhật giữa hai request có thể làm bản ghi trùng hoặc bỏ sót.
+**Assuming offset guarantees full traversal.** Inserts, deletes, and updates between requests cause duplicates or omissions.
 
-**Thay filter/sort mà giữ offset.** Client đang duyệt một tập kết quả mới nhưng vẫn bắt đầu ở vị trí cũ.
+**Changing filters/sort while keeping offset.** The client enters a new result set at an old positional offset.
 
-**Dùng `COUNT(*)` mọi lần gọi mà chưa đo chi phí.** Count có thể làm chậm truy vấn trên tập lớn và không bảo đảm đúng với các trang sau.
+**Running `COUNT(*)` on every call without measuring cost.** Counting slows queries on large sets and is not guaranteed to match later pages.
 
-**Đưa `offset` vào SQL không kiểm tra.** Giá trị âm, lớn bất thường hay kiểu không hợp lệ có thể gây lỗi hoặc làm tăng tải; cần parse nghiêm ngặt và giới hạn.
+**Passing `offset` into SQL unchecked.** Negative, huge, or non-integer values cause errors or load spikes; parse strictly and cap.
 
-**Cho phép sort theo mọi trường do client truyền.** Dễ tạo query quá đắt, bộc lộ trường không được công bố hoặc mở đường cho SQL injection khi ghép tên cột trực tiếp.
+**Allowing sorting on any client-supplied field.** Triggers expensive queries, exposes hidden fields, or invites SQL injection if column names are concatenated.
 
-**Coi `limit=100` là bảo đảm an toàn dù `offset` rất sâu.** Một trang nhỏ vẫn có thể đắt vì bước bỏ qua và các bộ lọc phức tạp.
+**Treating `limit=100` as safe regardless of deep `offset`.** A small page can still be expensive due to row skipping and complex filters.
 
-**Trả `404` khi offset vượt số phần tử hiện có.** Đối với một truy vấn tập hợp hợp lệ, trang rỗng thường nên là `200` với `items: []`.
+**Returning `404` when `offset` exceeds available items.** For a valid collection query, an empty page should normally be `200` with `items: []`.
 
-**Coi `hasMore` hay `totalCount` là bất biến.** Chúng phản ánh quan sát của query/đếm tại một thời điểm, trừ khi có snapshot bảo đảm.
+**Treating `hasMore` or `totalCount` as invariant.** They reflect a point-in-time observation unless backed by a snapshot guarantee.
 
-**Nhầm cursor với snapshot.** Cursor giảm phụ thuộc vào offset, nhưng không tự tránh được mọi trường hợp xóa, đổi khóa sort hoặc đổi quyền truy cập.
+**Confusing cursors with snapshots.** Cursors reduce offset-shift coupling, yet do not inherently prevent all deletions, sort-key changes, or permission changes.
 
-**Bỏ quên giới hạn quyền và tenant khi đếm tổng.** Có thể làm lộ sự tồn tại hoặc quy mô dữ liệu không được phép xem.
+**Forgetting permission and tenant limits on total counts.** Leaks existence or scale of unauthorized data.
 
-## 14. Kịch bản kiểm thử cần có
+## 14. Required Test Scenarios
 
-Một API dùng offset nên được kiểm thử cả khi dữ liệu cố định và khi có thay đổi đồng thời:
+An offset-based API should be tested against both static and concurrently mutating data:
 
-| Ca kiểm thử | Thiết lập | Kỳ vọng |
+| Test Case | Setup | Expectation |
 |---|---|---|
-| Trang đầu | 7 bản ghi, `offset=0&limit=3` | Trả 3 bản ghi đầu theo sort |
-| Trang giữa | `offset=3&limit=3` | Trả vị trí 4–6 |
-| Trang cuối | `offset=6&limit=3` | Trả 1 bản ghi, `hasMore=false` |
-| Ngoài cuối | `offset=9&limit=3` | `200` và `items=[]` |
-| Trùng khóa sort | Nhiều bản ghi có `createdAt` giống nhau | Thứ tự phụ `id` tạo trật tự xác định |
-| Chèn đầu danh sách | Gọi trang 1, thêm X, gọi trang 2 | Ghi nhận khả năng trùng; hành vi theo hợp đồng |
-| Xóa trước ranh giới | Gọi trang 1, xóa B, gọi trang 2 | Ghi nhận khả năng bỏ sót D |
-| Đổi `updatedAt` | Sửa bản ghi khiến vị trí sort đổi | Kiểm tra kết quả và giới hạn bảo đảm đã tài liệu hóa |
-| Đổi filter/sort | Gọi lại với điều kiện mới | Client bắt đầu offset=0 |
-| Tham số sai | `offset=-1`, `limit=0`, `limit=1000` | Lỗi `400` theo chính sách ví dụ |
-| Tràn số | Offset hoặc page vượt kiểu số an toàn | Từ chối, không wrap/truncate |
-| Offset sâu | Gọi gần giới hạn tối đa | Độ trễ/DB work trong ngân sách đã xác định |
-| Total count | Cập nhật dữ liệu giữa count và list | Không tuyên bố snapshot nếu thực tế không có |
-| Khác tenant | Hai caller có quyền khác nhau | Cả danh sách, count và liên kết đúng phạm vi |
-| Snapshot | Các trang dùng cùng `snapshotId` | Thứ tự/tập bản ghi không đổi theo cam kết snapshot |
-| Cursor | Chèn X phía trước mốc sau khi lấy trang 1 | Truy vấn keyset không lặp mốc vì chèn đầu, với khóa sort bất biến |
-| Cache | Trang đầu cũ và trang sau mới | Không diễn giải nhầm thành dữ liệu snapshot |
+| First page | 7 records, `offset=0&limit=3` | Returns first 3 sorted records |
+| Middle page | `offset=3&limit=3` | Returns positions 4–6 |
+| Last page | `offset=6&limit=3` | Returns 1 record, `hasMore=false` |
+| Past end | `offset=9&limit=3` | `200` and `items=[]` |
+| Tied sort keys | Multiple records with identical `createdAt` | Secondary `id` establishes deterministic order |
+| Insert at top of list | Fetch page 1, insert X, fetch page 2 | Documents duplication possibility; matches contract |
+| Delete before boundary | Fetch page 1, delete B, fetch page 2 | Documents potential omission of D |
+| `updatedAt` change | Edit record so sort rank shifts | Verifies outcome and documented guarantee bounds |
+| Filter/sort change | Re-query with new criteria | Client resets to `offset=0` |
+| Invalid params | `offset=-1`, `limit=0`, `limit=1000` | `400` error per example policy |
+| Integer overflow | Offset or page beyond safe integer range | Rejected, never wrapped or truncated |
+| Deep offset | Query near maximum bound | Latency and DB work stay within defined budget |
+| Total count | Mutate data between count and list | Never claims snapshot if none exists |
+| Cross-tenant | Two callers with different scopes | List, count, and links stay strictly scoped |
+| Snapshot | Pages sharing `snapshotId` | Item set and order stay invariant per snapshot promise |
+| Cursor | Insert X ahead of anchor after page 1 | Keyset query does not repeat anchor on prepended insert when keys are immutable |
+| Cache | Stale page 1 and fresh page 2 | Not misinterpreted as snapshot consistency |
 
-### 14.1. Bài tập suy luận
+### 14.1. Reasoning Exercise
 
-Giả sử tập dữ liệu tại T0 là `[H, G, F, E, D, C, B, A]` theo mới nhất trước và client dùng `limit=4`:
+Suppose at T0 the dataset is `[H, G, F, E, D, C, B, A]` newest-first, and the client uses `limit=4`:
 
-1. Trang đầu có những bản ghi nào?
-2. Ngay sau trang đầu, bản ghi X mới được chèn vào đầu. Trang hai với `offset=4` sẽ gồm những bản ghi nào?
-3. Nếu thay vì thêm X, bản ghi G bị xóa sau trang đầu, trang hai sẽ gồm những bản ghi nào?
-4. Một client đang xuất báo cáo và bắt buộc không bỏ sót bản ghi trong tập T0 nên dùng offset độc lập, cursor hay snapshot?
+1. Which records appear on page 1?
+2. Right after page 1, a new record X is inserted at the top. Which records appear on page 2 with `offset=4`?
+3. If instead of inserting X, record G is deleted after page 1, which records appear on page 2?
+4. Should a client exporting a report that must not miss any record from T0 use independent offset queries, cursors, or a snapshot?
 
-**Gợi ý đáp án:**
+**Suggested answers:**
 
-1. Trang đầu: `[H, G, F, E]`.
-2. Sau khi thêm X, tập là `[X, H, G, F, E, D, C, B, A]`; trang hai bắt đầu tại offset 4, nhận `[E, D, C, B]`. E bị lặp.
-3. Sau khi xóa G, tập là `[H, F, E, D, C, B, A]`; trang hai nhận `[C, B, A]`. D bị bỏ sót.
-4. Dùng **snapshot/export bảo đảm tập dữ liệu cố định** (hoặc một cơ chế đọc lịch sử tương đương). Cursor riêng lẻ chưa đủ nếu dữ liệu và quyền có thể thay đổi.
+1. Page 1: `[H, G, F, E]`.
+2. After inserting X, the list is `[X, H, G, F, E, D, C, B, A]`; page 2 at offset 4 returns `[E, D, C, B]`. E is duplicated.
+3. After deleting G, the list is `[H, F, E, D, C, B, A]`; page 2 returns `[C, B, A]`. D is skipped.
+4. Use a **snapshot/export guaranteeing a fixed dataset** (or equivalent historical read mechanism). A cursor alone is insufficient if data and permissions can mutate.
 
-Bài tập cho thấy ngay cả khi server tuân thủ hoàn toàn `offset`, `limit` và `sort`, dữ liệu biến động vẫn khiến trải nghiệm hoặc tính đầy đủ của quá trình quét thay đổi.
+This exercise shows that even when the server strictly honors `offset`, `limit`, and `sort`, live mutations still alter traversal completeness.
 
-## 15. Checklist thiết kế API dùng offset
+## 15. Offset API Design Checklist
 
-- [ ] `offset` được định nghĩa là **số bản ghi bỏ qua**, bắt đầu từ 0.
-- [ ] `limit` có mặc định, giá trị tối đa, chính sách xử lý giá trị sai và giới hạn số học.
-- [ ] Bộ lọc và thứ tự sắp xếp được công bố; thứ tự có khóa phá hòa duy nhất.
-- [ ] Client giữ nguyên filter/sort/limit khi chuyển trang và reset offset khi đổi điều kiện.
-- [ ] Response trả metadata có ý nghĩa rõ ràng, như `returned` và `hasMore`.
-- [ ] Nếu cung cấp `totalCount`, đã định nghĩa tính chính xác, quyền truy cập và chi phí.
-- [ ] Có kiểm thử khi thêm, xóa, cập nhật và thay đổi quyền giữa hai trang.
-- [ ] Có giới hạn offset sâu, rate limit và quan sát hiệu năng.
-- [ ] Cả danh sách và COUNT đều dùng cùng chính sách phân quyền/tenant.
-- [ ] Đã mô tả khả năng trùng/bỏ sót khi dữ liệu sống thay đổi.
-- [ ] Nếu yêu cầu duyệt đầy đủ, đã chọn snapshot/export hoặc cơ chế đồng bộ có checkpoint.
-- [ ] Nếu dùng cursor thay offset, đã xác định khóa sort, vòng đời token và hạn chế khi dữ liệu đổi.
-- [ ] Cache và liên kết phân trang không làm client hiểu nhầm về tính nhất quán xuyên các request.
-- [ ] Đã cân nhắc tương thích client khi đổi sort mặc định, hạn mức hoặc cấu trúc metadata.
+- [ ] `offset` is defined as **records to skip**, starting from 0.
+- [ ] `limit` has a default, maximum, invalid-value policy, and arithmetic bounds.
+- [ ] Filters and sort order are published; sort includes a unique tie-breaker.
+- [ ] Clients preserve filter/sort/limit across pages and reset offset when criteria change.
+- [ ] Responses return unambiguous metadata such as `returned` and `hasMore`.
+- [ ] If `totalCount` is exposed, its accuracy, permissions, and cost are defined.
+- [ ] Tests cover inserts, deletes, updates, and permission changes between pages.
+- [ ] Deep-offset bounds, rate limits, and performance telemetry are in place.
+- [ ] Both the list query and `COUNT` enforce identical authorization/tenant rules.
+- [ ] Duplicate/omission risks under mutating live data are documented.
+- [ ] Full-traversal requirements use snapshots/exports or checkpointed sync protocols.
+- [ ] If cursors replace offsets, sort keys, token lifecycle, and mutation limits are specified.
+- [ ] Caching and pagination links do not mislead clients about cross-request consistency.
+- [ ] Client compatibility is evaluated before changing default sorts, limits, or metadata shapes.
 
-**Phân trang bằng offset phù hợp khi mục tiêu là điều hướng đơn giản trong một tập kết quả và có thể chấp nhận dữ liệu thay đổi giữa các lần đọc.** Thứ tự xác định, giới hạn hợp lý và metadata rõ ràng giúp cách này dễ sử dụng và vận hành. Khi yêu cầu chuyển sang quét dữ liệu lớn hoặc đồng bộ có tính đầy đủ nghiêm ngặt, cần xem xét keyset/cursor, snapshot hoặc giao thức thay đổi chuyên biệt thay vì giả định các offset liên tiếp tạo ra một ảnh chụp bất biến.
+**Offset pagination works well when the goal is simple navigation over a result set where mutations between reads are acceptable.** Deterministic ordering, sensible limits, and clear metadata keep it easy to use and operate. When requirements shift toward scanning large datasets or strict completeness during synchronization, evaluate keyset/cursor pagination, snapshots, or dedicated change protocols instead of assuming consecutive offsets read an immutable snapshot.
 
-### Tài liệu tham khảo
+### References
 
 - **RFC 9110 — HTTP Semantics** (GET, representation, cache semantics): https://www.rfc-editor.org/rfc/rfc9110
-- **RFC 8288 — Web Linking** (liên kết `next` và `prev` khi API công bố điều hướng): https://www.rfc-editor.org/rfc/rfc8288
-- **RFC 9111 — HTTP Caching** (phản hồi được cache và tính mới): https://www.rfc-editor.org/rfc/rfc9111
-- **OpenAPI Specification 3.1** (mô tả query parameter và response schema): https://spec.openapis.org/oas/v3.1.1.html
-- **PostgreSQL Documentation — LIMIT and OFFSET** (ngữ nghĩa và lưu ý sắp xếp): https://www.postgresql.org/docs/current/queries-limit.html
+- **RFC 8288 — Web Linking** (`next` and `prev` links when APIs publish navigation): https://www.rfc-editor.org/rfc/rfc8288
+- **RFC 9111 — HTTP Caching** (cached responses and freshness): https://www.rfc-editor.org/rfc/rfc9111
+- **OpenAPI Specification 3.1** (describing query parameters and response schemas): https://spec.openapis.org/oas/v3.1.1.html
+- **PostgreSQL Documentation — LIMIT and OFFSET** (semantics and ordering notes): https://www.postgresql.org/docs/current/queries-limit.html
 - **OWASP API Security Top 10 (2023) — API4: Unrestricted Resource Consumption**: https://owasp.org/API-Security/editions/2023/en/0xa4-unrestricted-resource-consumption/

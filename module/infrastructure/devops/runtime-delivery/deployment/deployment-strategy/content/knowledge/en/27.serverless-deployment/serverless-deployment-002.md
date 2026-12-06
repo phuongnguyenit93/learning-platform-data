@@ -1,12 +1,12 @@
-# Triển khai tăng dần theo khả năng chia lưu lượng của nhà cung cấp
+# Progressive Deployment Using Provider-Managed Traffic Splitting
 
-> **Phạm vi bài học:** Triển khai Serverless trong module **DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY**. Bài học hướng dẫn phát hành phiên bản mới bằng khả năng chia lưu lượng do nền tảng serverless cung cấp, theo dõi candidate với một phần traffic, tăng tỷ lệ theo quality gate và quay về phiên bản ổn định khi cần. Các ví dụ bao gồm Cloud Run revision traffic splitting, AWS Lambda weighted alias/CodeDeploy, API Gateway canary và Azure Functions/App Service deployment slots ở các hosting plan hỗ trợ.
+> **Lesson Scope:** Serverless Deployment in module **DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY**. This lesson guides releasing new versions using traffic-splitting capabilities provided by the serverless platform, monitoring the candidate with a portion of traffic, increasing the percentage based on quality gates, and rolling back to the stable version when needed. Examples include Cloud Run revision traffic splitting, AWS Lambda weighted aliases/CodeDeploy, API Gateway canary, and Azure Functions/App Service deployment slots on supported hosting plans.
 
-## 1. Triển khai tăng dần trong môi trường Serverless là gì?
+## 1. What Is Progressive Deployment in a Serverless Environment?
 
-Serverless platform quản lý phần lớn hạ tầng chạy ứng dụng như máy chủ, instance lifecycle hoặc capacity. Thay vì tự thay từng VM hay Pod, đội phát triển thường phát hành một revision/version mới rồi dùng routing capability của provider để quyết định request nào đến bản cũ và request nào đến bản mới.
+A serverless platform manages most of the application runtime infrastructure, such as servers, instance lifecycles, or capacity. Instead of replacing individual VMs or Pods manually, development teams typically release a new revision/version and use the provider's routing capabilities to decide which requests go to the old build and which go to the new build.
 
-Ví dụ một service checkout đang chạy revision v1. Bản v2 được deploy trước nhưng chưa nhận production traffic. Sau khi kiểm tra, nền tảng chuyển 5% request sang v2 và giữ 95% ở v1. Nếu metric đạt gate, tỷ lệ được tăng dần; nếu có lỗi, traffic quay về v1.
+For example, a checkout service is running revision v1. Revision v2 is deployed first without receiving production traffic. After verification, the platform shifts 5% of requests to v2 and keeps 95% on v1. If metrics pass the gates, the percentage increases gradually; if errors occur, traffic returns to v1.
 
 ~~~text
                  Production requests
@@ -31,76 +31,76 @@ Ví dụ một service checkout đang chạy revision v1. Bản v2 được depl
                    Roll back
 ~~~
 
-Triển khai tăng dần giảm phạm vi ảnh hưởng ban đầu và cho phép quan sát bản mới dưới traffic thật. Cách làm này hữu ích khi provider hỗ trợ chia traffic giữa revision/version hoặc khi API gateway/edge layer có thể định tuyến theo tỷ lệ.
+Progressive deployment reduces initial blast radius and enables observing the new version under real traffic. This approach works well when the provider supports splitting traffic across revisions/versions or when an API gateway/edge layer can route by percentage.
 
-Không phải mọi dịch vụ serverless đều có cùng cơ chế. Một số nền tảng hỗ trợ weighted routing trực tiếp; một số chỉ có deployment slot/swap; một số cần API Gateway, load balancer hoặc feature flag để tạo traffic split. Hãy xác minh khả năng của đúng service, region và hosting plan trước khi thiết kế release.
+Not all serverless services have the same mechanism. Some platforms support direct weighted routing; some only offer deployment slots/swaps; some require API Gateway, a load balancer, or feature flags to create a traffic split. Verify the capabilities of the exact service, region, and hosting plan before designing a release.
 
-## 2. Phân biệt các khái niệm version, revision, alias, slot và traffic split
+## 2. Distinguishing Version, Revision, Alias, Slot, and Traffic Split
 
-Tên gọi khác nhau giữa nhà cung cấp, nhưng các khái niệm thường có vai trò tương tự:
+Terminology varies across providers, though the concepts usually serve similar roles:
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 | --- | --- | --- |
-| Artifact | Gói code/image bất biến được build | Container image digest, function package |
-| Version/revision | Bản triển khai cụ thể của artifact và cấu hình runtime | Lambda published version, Cloud Run revision |
-| Alias | Tên ổn định trỏ đến version hoặc một cấu hình routing | Lambda alias \`live\` |
-| Deployment slot | Môi trường triển khai song song để warm/test/swap | Azure App Service staging slot |
-| Traffic split | Tỷ lệ request được định tuyến tới từng version/revision | v1 95%, v2 5% |
-| Canary | Bản candidate nhận phần traffic nhỏ để đánh giá | 5% traffic đến v2 |
-| Promotion | Tăng tỷ lệ hoặc chuyển toàn bộ traffic sang candidate | 5% → 25% → 100% |
-| Rollback | Đưa traffic hoặc alias về bản ổn định | v2 0%, v1 100% |
+| Artifact | Immutable built code/image package | Container image digest, function package |
+| Version/revision | Specific deployment of an artifact and runtime config | Lambda published version, Cloud Run revision |
+| Alias | Stable name pointing to a version or routing configuration | Lambda alias `live` |
+| Deployment slot | Parallel deployment environment for warming/testing/swapping | Azure App Service staging slot |
+| Traffic split | Percentage of requests routed to each version/revision | v1 95%, v2 5% |
+| Canary | Candidate build receiving a small portion of traffic for evaluation | 5% traffic to v2 |
+| Promotion | Increasing the share or shifting all traffic to the candidate | 5% → 25% → 100% |
+| Rollback | Returning traffic or alias to the stable build | v2 0%, v1 100% |
 
-Một alias không nhất thiết là một version riêng; nó là tên tham chiếu và có thể mang cấu hình weighted routing. Một slot không phải lúc nào cũng hỗ trợ chia tỷ lệ tùy ý. Một revision có thể tồn tại nhưng không nhận production traffic.
+An alias is not necessarily a separate version; it is a reference name and may carry a weighted routing configuration. A slot does not always support arbitrary percentage splitting. A revision can exist without receiving production traffic.
 
-### 2.1. Traffic split khác với scale
+### 2.1. Traffic Split Differs from Scaling
 
-Tăng tỷ lệ traffic đến v2 không nhất thiết tăng tổng capacity. Provider có thể tự scale candidate theo số request/concurrency, nhưng giới hạn max instances, concurrency, quota và cold start vẫn ảnh hưởng khả năng đáp ứng.
+Increasing traffic percentage to v2 does not necessarily increase total capacity. The provider may automatically scale the candidate based on request count/concurrency, but max instances, concurrency limits, quotas, and cold starts still affect responsiveness.
 
-### 2.2. Traffic split khác với feature flag
+### 2.2. Traffic Split Differs from Feature Flags
 
-Traffic split chọn version hoặc revision đích. Feature flag chọn hành vi bên trong ứng dụng, có thể theo user, tenant hoặc request. Có thể dùng cả hai: route 5% traffic đến v2 và chỉ bật tính năng mới cho một cohort nhỏ trong v2. Cần ghi nhận rõ hai lớp để tránh nhầm nguyên nhân khi metric thay đổi.
+Traffic splitting selects the target version or revision. Feature flags select behavior inside the application, potentially by user, tenant, or request. Both can be combined: route 5% of traffic to v2 and enable a new feature only for a small cohort within v2. Clearly document both layers to avoid misattributing metric changes.
 
-## 3. Khi nào nên dùng provider-managed traffic splitting?
+## 3. When Should You Use Provider-Managed Traffic Splitting?
 
-Phù hợp khi:
+Appropriate when:
 
-- Provider hỗ trợ routing giữa nhiều version/revision.
-- Muốn quan sát candidate dưới production traffic có giới hạn.
-- Có metric/alert đủ để so sánh candidate và stable.
-- Phiên bản cũ có thể tiếp tục chạy trong giai đoạn chuyển tiếp.
-- Schema, event, cache và external dependency tương thích với mixed-version.
-- Rollback có thể thực hiện bằng thay đổi routing nhanh.
-- Traffic đủ để thu thập sample có ý nghĩa trong observation window.
+- The provider supports routing between multiple versions/revisions.
+- You want to observe the candidate under bounded production traffic.
+- Metrics/alerts are sufficient to compare candidate and stable.
+- The old version can continue running during the transition period.
+- Schemas, events, caches, and external dependencies are mixed-version compatible.
+- Rollback can be performed via a fast routing change.
+- Traffic is sufficient to collect meaningful samples within the observation window.
 
-Cần cân nhắc phương án khác khi:
+Consider alternatives when:
 
-- Provider không hỗ trợ traffic split cho runtime/plan đang dùng.
-- Ứng dụng cần session affinity hoặc stateful connection mà routing layer không giữ được.
-- Candidate không thể dùng chung database/event contract với stable.
-- Side effect không thể giới hạn hoặc đối soát.
-- Traffic quá thấp để đánh giá candidate trong thời gian chấp nhận được.
-- Release cần thay đổi hạ tầng hoặc dữ liệu không tương thích đồng thời.
+- The provider does not support traffic splitting for the runtime/plan in use.
+- The application requires session affinity or stateful connections that the routing layer cannot preserve.
+- The candidate cannot share the same database/event contract with stable.
+- Side effects cannot be bounded or reconciled.
+- Traffic is too low to evaluate the candidate in an acceptable timeframe.
+- The release requires simultaneous incompatible infrastructure or data changes.
 
-Trong các trường hợp đó, có thể dùng gateway routing, versioned endpoint, feature flag, shadow traffic an toàn hoặc một maintenance window có kế hoạch.
+In those cases, you can use gateway routing, versioned endpoints, feature flags, safe shadow traffic, or a planned maintenance window.
 
-## 4. Khác biệt giữa các nhà cung cấp
+## 4. Differences Across Providers
 
-Khả năng và thuật ngữ thay đổi theo sản phẩm. Bảng sau là bản đồ khái niệm, không phải cam kết rằng mọi hosting plan đều hỗ trợ mọi tính năng.
+Capabilities and terminology vary by product. The following table is a conceptual map, not a guarantee that every hosting plan supports every feature.
 
-| Nền tảng | Cơ chế thường dùng | Cách chuyển traffic |
+| Platform | Common Mechanism | How Traffic Is Shifted |
 | --- | --- | --- |
-| Google Cloud Run | Revision traffic splitting và revision tags | Đặt tỷ lệ phần trăm cho từng revision; tag có URL riêng để kiểm thử |
-| AWS Lambda | Published versions, weighted alias routing | Alias trỏ đến version chính và có thể phân bổ weight cho version phụ |
-| AWS Lambda + CodeDeploy | Canary/linear deployment configuration, alarms và hooks | Tự động tăng weight theo lịch và rollback khi alarm kích hoạt |
-| Amazon API Gateway | Stage canary settings | Chia một tỷ lệ request của stage sang deployment canary |
-| Azure Functions / App Service | Deployment slots và slot swap; một số cấu hình hỗ trợ traffic routing percentage | Warm slot, swap hoặc route theo tỷ lệ tùy hosting plan/tính năng |
-| Provider không có split trực tiếp | API Gateway, load balancer, edge routing hoặc feature flag | Tạo routing layer riêng và quản lý release gate ở đó |
+| Google Cloud Run | Revision traffic splitting and revision tags | Set percentage per revision; tags have dedicated URLs for testing |
+| AWS Lambda | Published versions, weighted alias routing | Alias points to primary version and can allocate weight to a secondary version |
+| AWS Lambda + CodeDeploy | Canary/linear deployment configurations, alarms, and hooks | Automatically increases weight on a schedule and rolls back when alarms trigger |
+| Amazon API Gateway | Stage canary settings | Routes a percentage of stage requests to a canary deployment |
+| Azure Functions / App Service | Deployment slots and slot swaps; some configurations support traffic routing percentages | Warm slot, swap, or route by percentage depending on hosting plan/features |
+| Providers without direct split | API Gateway, load balancer, edge routing, or feature flags | Build a dedicated routing layer and manage release gates there |
 
 ### 4.1. Google Cloud Run
 
-Cloud Run triển khai service thành các revision. Có thể chia traffic giữa các revision bằng tỷ lệ phần trăm và gắn tag để truy cập revision qua URL riêng khi kiểm thử. Tagged revision hữu ích cho smoke test trước khi chuyển production traffic.
+Cloud Run deploys services as revisions. Traffic can be split across revisions by percentage, and tags can be attached to access a revision via a dedicated URL during testing. Tagged revisions are useful for smoke testing before shifting production traffic.
 
-Ví dụ:
+Example:
 
 ~~~bash
 gcloud run services update-traffic checkout \
@@ -108,13 +108,13 @@ gcloud run services update-traffic checkout \
   --region=asia-southeast1
 ~~~
 
-Tên revision và region chỉ là ví dụ. Kiểm tra revision hiện có trước khi chạy lệnh. Traffic percentage là mục tiêu routing; số request thực tế trong cửa sổ ngắn có thể lệch do traffic thấp và phân phối request.
+Revision names and regions are examples only. Check existing revisions before running the command. Traffic percentage is a routing target; actual request counts in a short window may deviate due to low traffic and request distribution.
 
-### 4.2. AWS Lambda weighted alias
+### 4.2. AWS Lambda Weighted Alias
 
-Lambda có published versions và alias. Alias có thể trỏ đến một version chính và cấu hình weight cho một version bổ sung. Đây là cơ chế routing theo invocation tại alias.
+Lambda has published versions and aliases. An alias can point to a primary version and configure weight for an additional version. This is an invocation-level routing mechanism at the alias.
 
-Ví dụ đặt version 42 làm primary và phân bổ 10% weight cho version 41:
+Example setting version 42 as primary and allocating 10% weight to version 41:
 
 ~~~bash
 aws lambda update-alias \
@@ -124,13 +124,13 @@ aws lambda update-alias \
   --routing-config '{"AdditionalVersionWeights":{"41":0.1}}'
 ~~~
 
-Trong ví dụ, alias \`live\` phân phối phần lớn invocation đến version 42 và một phần đến version 41 theo weight đã cấu hình. Dùng published version thay vì \`$LATEST\` để release có thể tái lập. Kiểm tra event source, concurrency, environment và các cấu hình gắn với version trước khi chuyển alias.
+In this example, the `live` alias distributes most invocations to version 42 and a portion to version 41 according to the configured weight. Use published versions instead of `$LATEST` so releases are reproducible. Verify event sources, concurrency, environment, and version-bound settings before switching the alias.
 
-### 4.3. AWS Lambda với CodeDeploy
+### 4.3. AWS Lambda with CodeDeploy
 
-CodeDeploy có thể điều phối deployment theo kiểu canary hoặc linear, tích hợp CloudWatch alarms và lifecycle hooks. Ví dụ deployment configuration có thể chuyển một tỷ lệ nhỏ trước, chờ một khoảng thời gian rồi chuyển phần còn lại.
+CodeDeploy can orchestrate canary or linear deployments, integrating CloudWatch alarms and lifecycle hooks. For example, a deployment configuration can shift a small percentage first, wait a set duration, and then shift the remainder.
 
-Tên cấu hình ví dụ:
+Example configuration names:
 
 ~~~text
 CodeDeployDefault.LambdaCanary10Percent5Minutes
@@ -138,35 +138,35 @@ CodeDeployDefault.LambdaLinear10PercentEvery1Minute
 CodeDeployDefault.LambdaAllAtOnce
 ~~~
 
-Chọn canary/linear theo lưu lượng, thời gian phát hiện lỗi và risk tolerance. Alarm cần có denominator/sample hợp lý; một metric không có request vẫn có thể thiếu bằng chứng thay vì được coi là PASS. Lifecycle hook nên có timeout và hành vi fail rõ ràng.
+Choose canary/linear based on traffic volume, error detection time, and risk tolerance. Alarms need reasonable denominators/samples; a metric with zero requests may indicate missing evidence rather than PASS. Lifecycle hooks should have clear timeouts and failure behavior.
 
-### 4.4. Amazon API Gateway canary
+### 4.4. Amazon API Gateway Canary
 
-API Gateway có thể chia một phần traffic của stage sang deployment canary. Cơ chế này nằm ở lớp API Gateway, có thể khác với weighted alias của Lambda phía sau.
+API Gateway can split a portion of a stage's traffic to a canary deployment. This mechanism operates at the API Gateway layer, which may differ from a Lambda weighted alias behind it.
 
-Nếu API Gateway canary route đến Lambda alias đã weighted, có thể có hai lớp phân phối. Khi đó tỷ lệ cuối cùng không đơn giản bằng một con số duy nhất. Thiết kế release cần vẽ rõ từng lớp routing và đo version thực sự xử lý request.
+If an API Gateway canary routes to a Lambda alias that is already weighted, two layers of distribution may exist. In that case, the final ratio is not simply a single number. Release design must map out every routing layer and measure which version actually handles requests.
 
-### 4.5. Azure Functions và deployment slots
+### 4.5. Azure Functions and Deployment Slots
 
-Trên hosting plan hỗ trợ deployment slots, có thể triển khai bản mới vào staging slot, warm-up và kiểm tra trước khi swap với production. App Service cũng có cơ chế traffic routing percentage trong những cấu hình được hỗ trợ. Khả năng cụ thể phụ thuộc loại dịch vụ, hosting plan và cấu hình nền tảng; không giả định mọi Functions plan đều có cùng slot/routing behavior.
+On hosting plans that support deployment slots, a new version can be deployed to a staging slot, warmed up, and verified before swapping with production. App Service also provides a traffic routing percentage mechanism in supported configurations. Specific capabilities depend on service type, hosting plan, and platform configuration; do not assume all Functions plans share identical slot/routing behavior.
 
-Slot settings có thể được đánh dấu là sticky theo slot, phù hợp cho một số app settings/connection strings khác nhau giữa staging và production. Trước khi swap, kiểm tra cấu hình nào đi theo slot và cấu hình nào đi cùng nội dung ứng dụng. Swap không tự chứng minh schema hoặc dữ liệu tương thích.
+Slot settings can be marked slot-sticky, suitable for app settings/connection strings that differ between staging and production. Before swapping, verify which settings stay with the slot and which move with the application content. Swapping does not automatically prove schema or data compatibility.
 
-## 5. Quy trình release tăng dần tổng quát
+## 5. General Progressive Release Workflow
 
-Một quy trình an toàn thường gồm các bước:
+A safe workflow typically includes these steps:
 
-1. Build artifact bất biến từ commit đã khóa.
-2. Scan/test và lưu digest/provenance.
-3. Tạo version/revision/slot mới.
-4. Gắn config/secret revision phù hợp.
-5. Chạy preflight, warm-up và smoke test không qua production traffic.
-6. Bắt đầu traffic split nhỏ hoặc bật candidate ở tỷ lệ thấp.
-7. Quan sát candidate và stable theo version, region, route.
-8. Giữ tỷ lệ nếu chưa đủ time/sample.
-9. Tăng traffic khi mọi quality gate đạt.
-10. Chuyển 100% traffic và giữ bản cũ trong rollback window.
-11. Chỉ retire version cũ sau khi xác nhận dữ liệu, side effect và rollback window.
+1. Build an immutable artifact from a locked commit.
+2. Scan/test and store digest/provenance.
+3. Create a new version/revision/slot.
+4. Attach appropriate config/secret revisions.
+5. Run preflight, warm-up, and smoke tests without production traffic.
+6. Start a small traffic split or enable the candidate at a low percentage.
+7. Observe candidate and stable by version, region, and route.
+8. Hold the percentage if time/sample requirements are not met.
+9. Increase traffic when all quality gates pass.
+10. Shift 100% traffic and keep the old version during the rollback window.
+11. Retire the old version only after verifying data, side effects, and the rollback window.
 
 ~~~text
 Build + scan
@@ -200,200 +200,200 @@ Hold / rollback       Increase weight
                 Observe rollback window
                          |
                          v
-                    Retire stable
+                   Retire stable
 ~~~
 
-Tỷ lệ và số bước phải dựa trên risk class và traffic. Không có một lịch ramp phù hợp cho mọi service.
+Percentages and step counts must be based on risk class and traffic. There is no single ramp schedule suited for every service.
 
-## 6. Chuẩn bị candidate trước khi nhận traffic
+## 6. Preparing the Candidate Before Receiving Traffic
 
-Candidate phải được triển khai và kiểm tra trước khi routing layer gửi request production.
+The candidate must be deployed and verified before the routing layer sends production requests.
 
 Checklist:
 
-- Artifact digest/version đúng release.
-- Runtime, memory/CPU/concurrency và timeout đúng.
-- Environment variables, config và secret reference hợp lệ.
-- IAM/service identity có quyền tối thiểu cần thiết.
-- Network, VPC connector, DNS và TLS hoạt động.
-- Database schema và event contract tương thích.
-- Health/readiness hoặc platform startup check đạt.
-- Cache/model/connection pool warm-up hoàn tất nếu cần.
-- Logs, metrics và traces có release/version metadata.
-- Synthetic test không gây side effect thật đã PASS.
+- Artifact digest/version matches the release.
+- Runtime, memory/CPU/concurrency, and timeout are correct.
+- Environment variables, configs, and secret references are valid.
+- IAM/service identity has the minimum required permissions.
+- Network, VPC connector, DNS, and TLS work.
+- Database schemas and event contracts are compatible.
+- Health/readiness or platform startup checks pass.
+- Cache/model/connection pool warm-up is complete if needed.
+- Logs, metrics, and traces carry release/version metadata.
+- Synthetic tests without real side effects have PASSED.
 
-Với function runtime, cold start có thể làm request đầu tiên chậm. Với managed container serverless, revision mới có thể cần scale instance đầu tiên. Đừng chỉ kiểm tra một invocation khi runtime đã warm nếu production sẽ có cold start thường xuyên.
+With function runtimes, cold starts can make the first request slow. With managed serverless containers, a new revision may need to scale its first instance. Do not test only a warm invocation if production will experience frequent cold starts.
 
-### 6.1. Warm-up không phải lúc nào cũng được provider thực hiện
+### 6.1. Warm-Up Is Not Always Performed by the Provider
 
-Một số nền tảng hỗ trợ minimum/provisioned instances hoặc startup probes; một số cần synthetic invocation hoặc warm-up route. Cần hiểu chi phí và semantics của cơ chế đó. Không giả định việc deploy revision đồng nghĩa mọi instance đã được khởi tạo.
+Some platforms support minimum/provisioned instances or startup probes; others require synthetic invocations or a warm-up route. Understand the cost and semantics of that mechanism. Do not assume deploying a revision means all instances are already initialized.
 
-### 6.2. Tránh warm-up side effect
+### 6.2. Avoiding Warm-Up Side Effects
 
-Warm-up nên dùng request đọc, test tenant hoặc dependency sandbox. Không tạo payment, đơn hàng, email, webhook hay event production thật nếu không có quy trình idempotent và cleanup/compensation.
+Warm-up should use read requests, a test tenant, or sandbox dependencies. Do not create real payments, orders, emails, webhooks, or production events without idempotency and cleanup/compensation procedures.
 
-## 7. Chọn traffic weight và observation window
+## 7. Choosing Traffic Weights and Observation Windows
 
-Traffic weight xác định phần request được định tuyến đến candidate. Tỷ lệ nhỏ giúp giảm blast radius, nhưng cũng làm sample candidate tích lũy chậm.
+Traffic weight determines the share of requests routed to the candidate. A small percentage reduces blast radius, but also accumulates candidate samples slowly.
 
-Ví dụ service nhận 20.000 request mỗi giờ:
+Example for a service receiving 20,000 requests per hour:
 
-| Candidate weight | Request kỳ vọng mỗi giờ |
+| Candidate Weight | Expected Requests per Hour |
 | ---: | ---: |
 | 1% | 200 |
-| 5% | 1.000 |
-| 10% | 2.000 |
-| 25% | 5.000 |
-| 50% | 10.000 |
+| 5% | 1,000 |
+| 10% | 2,000 |
+| 25% | 5,000 |
+| 50% | 10,000 |
 
-Đây là kỳ vọng trung bình, không phải bảo đảm số request chính xác. Nếu traffic thay đổi theo giờ, region hoặc route, số sample thực tế sẽ khác.
+This is an expected average, not a guarantee of exact request counts. If traffic varies by hour, region, or route, actual sample counts will differ.
 
-### 7.1. Chọn tỷ lệ theo blast radius
+### 7.1. Choosing Percentages by Blast Radius
 
-- Thay đổi ít rủi ro, dễ rollback: có thể bắt đầu ở tỷ lệ cao hơn theo policy.
-- Thay đổi payment/auth/data path: bắt đầu nhỏ và đặt guardrail nghiêm ngặt.
-- Traffic thấp: cần window dài hơn hoặc synthetic/load testing bổ sung.
-- Candidate cần capacity khởi động: bảo đảm concurrency/instance limit đủ trước khi tăng weight.
-- Release đa region: có thể triển khai từng region trước khi tăng toàn cầu.
+- Low-risk, easily reversible changes: can start at a higher percentage per policy.
+- Payment/auth/data path changes: start small and set strict guardrails.
+- Low traffic: needs a longer window or supplemental synthetic/load testing.
+- Candidate needing startup capacity: ensure concurrency/instance limits are sufficient before raising weights.
+- Multi-region releases: can deploy region by region before scaling globally.
 
-### 7.2. Thời gian và số mẫu là hai điều kiện riêng
+### 7.2. Time and Sample Size Are Two Separate Conditions
 
-Cần có cả:
+Both are required:
 
-- Minimum observation time để bao phủ warm-up, peak window, batch/cron và chu kỳ nghiệp vụ liên quan.
-- Minimum sample size theo đơn vị phù hợp: invocation/request cho error/latency; user/order/tenant cho business experiment nếu đó là đơn vị phân tích.
+- Minimum observation time to cover warm-up, peak windows, batch/cron jobs, and relevant business cycles.
+- Minimum sample size in the appropriate unit: invocations/requests for errors/latency; users/orders/tenants for business experiments if that is the unit of analysis.
 
-Không promote chỉ vì đã chờ 10 phút nếu candidate mới nhận 12 request. Cũng không promote chỉ vì đã có hàng chục nghìn request nếu chưa đi qua giờ cao điểm cần kiểm tra.
+Do not promote just because 10 minutes have passed if the candidate has only received 12 requests. Likewise, do not promote just because tens of thousands of requests arrived if the required peak hours have not yet been observed.
 
-### 7.3. Tỷ lệ không phải bảo đảm cohort ổn định
+### 7.3. Percentages Do Not Guarantee Stable Cohorts
 
-Weighted routing có thể phân phối theo request/invocation. Cùng một user có thể đi qua nhiều version ở các request khác nhau trừ khi provider hoặc routing layer hỗ trợ affinity. Nếu workflow cần session affinity, kiểm tra semantics của nền tảng hoặc dùng stable assignment key ở gateway/feature flag.
+Weighted routing may distribute per request/invocation. The same user can hit multiple versions across different requests unless the provider or routing layer supports affinity. If a workflow requires session affinity, verify platform semantics or use a stable assignment key at the gateway/feature flag layer.
 
-## 8. Quality gate: quyết định tăng, giữ hay giảm traffic
+## 8. Quality Gates: Deciding to Increase, Hold, or Reduce Traffic
 
-Gate phải được xác định trước khi phát hành. Ví dụ cho checkout:
+Gates must be defined before release. Example for checkout:
 
-| Chỉ số | So sánh | Hành động |
+| Metric | Comparison | Action |
 | --- | --- | --- |
-| 5xx/error ratio | Candidate so với stable và baseline | Dừng tăng hoặc rollback khi vượt ngưỡng |
-| p95/p99 latency | Candidate so với stable cùng thời điểm | Giữ tỷ lệ nếu regression |
-| Throttle/concurrency | Candidate và account quota | Không tăng nếu gần giới hạn |
-| Cold start/startup failure | Theo version/revision | Điều tra warm-up/runtime |
-| Memory/CPU hoặc instance saturation | Theo candidate | Tăng capacity hoặc giảm traffic |
-| Database error/connection pool | Theo version | Dừng nếu dependency bị ảnh hưởng |
-| Queue lag/retry/DLQ | Theo consumer version | Hold/rollback khi vượt SLA |
-| Business success/failure | Theo route/cohort | Critical guardrail có quyền stop |
-| Cost per request/invocation | Candidate so với stable | Đánh giá tác động chi phí |
+| 5xx/error ratio | Candidate vs. stable and baseline | Stop increasing or roll back when exceeding threshold |
+| p95/p99 latency | Candidate vs. stable in the same window | Hold percentage if regression occurs |
+| Throttles/concurrency | Candidate vs. account quota | Do not increase if near limit |
+| Cold start/startup failure | By version/revision | Investigate warm-up/runtime |
+| Memory/CPU or instance saturation | By candidate | Increase capacity or reduce traffic |
+| Database errors/connection pool | By version | Stop if dependencies are impacted |
+| Queue lag/retries/DLQ | By consumer version | Hold/roll back when breaching SLA |
+| Business success/failure | By route/cohort | Critical guardrails have stop authority |
+| Cost per request/invocation | Candidate vs. stable | Evaluate cost impact |
 
-### 8.1. Dùng denominator
+### 8.1. Using Denominators
 
-Một error ratio 0% trên 5 request không có cùng độ tin cậy với 0% trên 50.000 request. Dashboard nên hiển thị số lỗi và tổng request, không chỉ tỷ lệ.
+A 0% error ratio across 5 requests does not carry the same confidence as 0% across 50,000 requests. Dashboards should display error counts and total requests, not just ratios.
 
-### 8.2. Low traffic và inconclusive
+### 8.2. Low Traffic and Inconclusive States
 
-Nếu candidate chưa đủ mẫu, trạng thái đúng là hold/inconclusive. Không tự coi no-data là zero error. Có thể giữ weight hiện tại, tăng observation window, dùng synthetic test hoặc chọn cohort/route đủ đại diện.
+If the candidate lacks sufficient samples, the right state is hold/inconclusive. Never treat no-data as zero errors. You can hold the current weight, extend the observation window, use synthetic tests, or pick a representative cohort/route.
 
-### 8.3. Safety stop không cần chờ đủ mẫu
+### 8.3. Safety Stops Do Not Wait for Minimum Samples
 
-Nếu có payment duplicate, data corruption, authorization bypass hoặc lỗi bảo mật, dừng candidate ngay theo incident policy. Không chờ observation window hay statistical significance.
+If duplicate payments, data corruption, authorization bypasses, or security bugs occur, stop the candidate immediately per incident policy. Do not wait for the observation window or statistical significance.
 
-## 9. Quan sát đúng version ở mọi signal
+## 9. Observing the Right Version Across Every Signal
 
-Traffic split chỉ hữu ích nếu có thể biết request nào được xử lý bởi version nào.
+Traffic splitting is only useful if you know which version handled each request.
 
-Nên gắn metadata:
+Attach metadata:
 
 - service name;
-- application version hoặc revision;
-- release ID và artifact digest reference;
-- environment và region;
-- function alias/slot/revision nếu có;
+- application version or revision;
+- release ID and artifact digest reference;
+- environment and region;
+- function alias/slot/revision if applicable;
 - route/operation;
-- experiment/feature variant khi phù hợp.
+- experiment/feature variant when appropriate.
 
-Theo dõi:
+Monitor:
 
-- request/invocation count theo version;
-- error/throttle/timeout;
+- request/invocation count by version;
+- errors/throttles/timeouts;
 - p50/p95/p99 latency;
-- cold start và startup duration;
-- concurrency, instance count, max instance/limit;
-- dependency errors và connection pool;
+- cold starts and startup duration;
+- concurrency, instance count, max instances/limits;
+- dependency errors and connection pools;
 - business outcomes;
-- queue backlog/retry;
-- cost theo invocation/CPU/memory.
+- queue backlog/retries;
+- cost per invocation/CPU/memory.
 
-Không đưa request ID, user ID, session ID hoặc trace ID thành metric label có cardinality cao. Giữ correlation ID trong log/trace theo policy. Với provider-managed routing, xác minh telemetry phản ánh version thực sự xử lý request chứ không chỉ stage/alias đã nhận request.
+Do not put request ID, user ID, session ID, or trace ID into high-cardinality metric labels. Keep correlation IDs in logs/traces per policy. With provider-managed routing, verify that telemetry reflects the version that actually processed the request rather than just the stage/alias that received it.
 
-## 10. Database, event và state compatibility
+## 10. Database, Event, and State Compatibility
 
-Trong giai đoạn weighted rollout, v1 và v2 cùng hoạt động. Chúng có thể đọc/ghi cùng database, cache, object store hoặc queue. Vì vậy, traffic rollback không tự khôi phục trạng thái dữ liệu.
+During weighted rollout, v1 and v2 run concurrently. They may read/write the same database, cache, object store, or queue. Therefore, rolling back traffic does not automatically restore data state.
 
-### 10.1. Database schema
+### 10.1. Database Schemas
 
-Dùng Expand–Migrate–Contract:
+Use Expand–Migrate–Contract:
 
-1. Thêm cột/bảng/field mới theo hướng backward-compatible.
-2. Deploy code có thể đọc cả format cũ và mới.
-3. Backfill/dual-write có kiểm soát nếu cần.
-4. Chuyển traffic và xác minh dữ liệu.
-5. Chỉ xóa field cũ sau khi hết rollback window.
+1. Add new columns/tables/fields in a backward-compatible way.
+2. Deploy code capable of reading both old and new formats.
+3. Perform controlled backfill/dual-write if needed.
+4. Shift traffic and verify data.
+5. Drop old fields only after the rollback window ends.
 
-Không triển khai migration phá vỡ v1 trước khi v1 không còn nhận traffic và không còn là rollback target.
+Do not run migrations that break v1 before v1 stops receiving traffic and is no longer a rollback target.
 
-### 10.2. Event và queue
+### 10.2. Events and Queues
 
-Producer v2 có thể phát event schema mới trong khi consumer v1 vẫn chạy. Giữ event backward-compatible hoặc version hóa schema. Kiểm tra DLQ, retry và replay trước khi rollback consumer.
+A v2 producer may emit a new event schema while a v1 consumer is still running. Keep events backward-compatible or version schemas. Inspect DLQs, retries, and replays before rolling back consumers.
 
-### 10.3. Session và cache
+### 10.3. Sessions and Caches
 
-Nếu request của cùng user có thể đi qua nhiều version, session/cache format phải tương thích. Không lưu state local chỉ có candidate hiểu nếu request kế tiếp có thể đến stable. Dùng shared store hoặc sticky routing khi có lý do rõ và provider hỗ trợ.
+If requests from the same user can cross versions, session/cache formats must be compatible. Do not store local state understood only by the candidate if the next request might hit stable. Use a shared store or sticky routing when justified and supported by the provider.
 
-### 10.4. External side effect
+### 10.4. External Side Effects
 
-Một invocation v2 có thể đã capture payment hoặc gửi webhook trước khi rollback. Rollback chỉ ngừng request mới đến v2; nó không thu hồi side effect đã xảy ra. Dùng idempotency key và reconciliation để tránh duplicate khi retry.
+A v2 invocation may already have captured a payment or sent a webhook before rollback. Rollback only stops new requests to v2; it does not revoke side effects that already occurred. Use idempotency keys and reconciliation to prevent duplicates on retries.
 
-## 11. Cold start, concurrency và capacity khi chia traffic
+## 11. Cold Starts, Concurrency, and Capacity During Traffic Splitting
 
-Serverless tự scale không có nghĩa candidate luôn có capacity tức thì.
+Serverless autoscaling does not mean the candidate always has instant capacity.
 
-### 11.1. Cold start
+### 11.1. Cold Starts
 
-Cold start có thể đến từ runtime initialization, dependency load, VPC/network setup, image pull hoặc scale từ zero. Candidate mới có thể có latency cao hơn stable dù code path tương tự.
+Cold starts can come from runtime initialization, dependency loading, VPC/network setup, image pulls, or scaling from zero. A new candidate may exhibit higher latency than stable even with a similar code path.
 
-Quan sát cold start riêng, warm-up có kiểm soát và cân nhắc provisioned/min instances nếu yêu cầu latency cần thiết. Đánh giá chi phí giữ capacity warm.
+Observe cold starts separately, perform controlled warm-up, and consider provisioned/minimum instances if latency requirements demand it. Evaluate the cost of keeping warm capacity.
 
-### 11.2. Concurrency và throttling
+### 11.2. Concurrency and Throttling
 
-- Lambda có concurrency quota và reserved/provisioned concurrency.
-- Cloud Run có concurrency per instance và max instances.
-- Azure Functions có scale behavior và giới hạn theo plan/runtime.
-- API Gateway có throttling/quotas riêng với backend.
+- Lambda has concurrency quotas and reserved/provisioned concurrency.
+- Cloud Run has concurrency per instance and max instances.
+- Azure Functions has scaling behavior and limits by plan/runtime.
+- API Gateway has throttling/quotas separate from the backend.
 
-Khi tăng candidate weight, tính tổng request và concurrency cho cả stable/candidate. Candidate có thể bị throttle trước khi tổng service đạt traffic peak.
+When increasing candidate weight, calculate total requests and concurrency for both stable and candidate. The candidate may be throttled before the total service reaches peak traffic.
 
-### 11.3. Capacity không đồng nghĩa với tỷ lệ traffic
+### 11.3. Capacity Does Not Equal Traffic Percentage
 
-5% traffic có thể là 50% tải CPU nếu candidate xử lý route nặng hơn. Phân tích request mix, payload size, duration và downstream calls. Đừng chỉ dựa trên phần trăm traffic để suy ra phần trăm tài nguyên.
+5% of traffic can represent 50% of CPU load if the candidate handles heavier routes. Analyze request mix, payload sizes, duration, and downstream calls. Do not infer resource percentage solely from traffic percentage.
 
-## 12. Session affinity và tính nhất quán của assignment
+## 12. Session Affinity and Assignment Consistency
 
-Provider có thể phân phối từng request, từng invocation hoặc dùng cookie/session affinity tùy sản phẩm. Không mặc định traffic split theo user.
+Providers may distribute per request, per invocation, or via cookie/session affinity depending on the product. Do not assume traffic splitting is per user.
 
-Nếu một luồng nhiều bước cần cùng version:
+If a multi-step flow requires the same version:
 
-- Xác định assignment unit là request, session, user, tenant hay connection.
-- Kiểm tra provider có hỗ trợ affinity không.
-- Nếu cần, dùng gateway/edge layer tạo assignment ổn định.
-- Propagate version/experiment context an toàn.
-- Đảm bảo stable vẫn đọc được state do candidate tạo.
-- Tránh gắn variant cố định vào instance nếu assignment theo user.
+- Define whether the assignment unit is request, session, user, tenant, or connection.
+- Verify whether the provider supports affinity.
+- If needed, use a gateway/edge layer for stable assignment.
+- Propagate version/experiment context safely.
+- Ensure stable can still read state created by the candidate.
+- Avoid pinning variants to instances when assignment is by user.
 
-Sticky routing giảm việc một session đi qua nhiều version nhưng có thể làm phân phối không đều và ảnh hưởng failover. Chỉ dùng khi yêu cầu nghiệp vụ thực sự cần.
+Sticky routing reduces a single session crossing multiple versions, but it can cause uneven distribution and affect failover. Use it only when business requirements genuinely require it.
 
-## 13. Tự động hóa canary và rollback
+## 13. Automating Canary and Rollback
 
-Một controller/pipeline có thể điều khiển các bước traffic weight:
+A controller/pipeline can drive traffic weight steps:
 
 ~~~text
 for weight in [1, 5, 10, 25, 50, 100]:
@@ -421,232 +421,232 @@ for weight in [1, 5, 10, 25, 50, 100]:
         stop
 ~~~
 
-Đây là pseudocode minh họa. Tích hợp thật cần xử lý provider API timeout, rate limit, eventual consistency, deployment operation ID và trạng thái UNKNOWN.
+This is illustrative pseudocode. Real integrations must handle provider API timeouts, rate limits, eventual consistency, deployment operation IDs, and UNKNOWN states.
 
-### 13.1. Set weight tuyệt đối
+### 13.1. Set Absolute Weights
 
-Dùng thao tác đặt tỷ lệ đích (ví dụ candidate = 10%) thay vì “tăng thêm 10%” nếu pipeline có thể retry. Set tuyệt đối giúp operation dễ idempotent hơn.
+Use operations that set the target percentage (e.g., candidate = 10%) rather than "add 10%" if the pipeline can retry. Absolute settings make operations easier to keep idempotent.
 
-### 13.2. Serialize release
+### 13.2. Serialize Releases
 
-Chỉ một release nên điều khiển traffic weight của cùng service/environment tại một thời điểm. Dùng concurrency lock hoặc provider deployment operation để tránh hai pipeline ghi đè tỷ lệ của nhau.
+Only one release should control traffic weights for the same service/environment at a time. Use a concurrency lock or provider deployment operation to prevent two pipelines from overwriting each other's percentages.
 
-### 13.3. Pause và resume
+### 13.3. Pause and Resume
 
-Nếu chưa đủ sample hoặc đang chờ approval, giữ weight hiện tại. Resume phải kiểm tra release identity, candidate revision, config, approval và trạng thái routing trước khi tiếp tục.
+If samples are insufficient or approval is pending, hold the current weight. Resuming must verify release identity, candidate revision, config, approvals, and routing state before continuing.
 
-## 14. Rollback bằng cách chuyển traffic về stable
+## 14. Rolling Back by Shifting Traffic to Stable
 
-Khi gate fail, hành động đầu tiên thường là đưa traffic mới về stable hoặc 0% candidate:
+When a gate fails, the first action is usually routing new traffic back to stable or 0% candidate:
 
-- Cloud Run: đặt traffic candidate về 0 và stable về 100%.
-- Lambda: cập nhật alias primary/weighted routing về version đã kiểm chứng.
-- API Gateway: tắt hoặc đưa canary traffic về 0 theo stage config.
-- Azure slots: chuyển routing về production/stable slot hoặc swap lại theo policy đã kiểm tra.
-- Gateway tự quản lý: cập nhật weight route về stable.
+- Cloud Run: set candidate traffic to 0 and stable to 100.
+- Lambda: update alias primary/weighted routing back to the verified version.
+- API Gateway: disable or set canary traffic to 0 per stage config.
+- Azure slots: switch routing back to the production/stable slot or swap back per verified policy.
+- Self-managed gateway: update route weights back to stable.
 
-Sau khi routing thay đổi, xác minh:
+After routing changes, verify:
 
-1. Provider đã áp dụng config mới.
-2. Request mới không còn đến candidate.
-3. Connection/invocation đang chạy đã hoàn tất hoặc bị xử lý theo timeout.
-4. Error/latency phục hồi.
-5. Worker/async event path không còn dùng candidate ngoài ý muốn.
-6. Dữ liệu và side effect do candidate tạo đã được đối soát.
+1. The provider has applied the new configuration.
+2. New requests no longer reach the candidate.
+3. In-flight connections/invocations have completed or timed out.
+4. Errors/latency have recovered.
+5. Workers/async event paths are no longer using the candidate unintentionally.
+6. Data and side effects created by the candidate have been reconciled.
 
-### 14.1. Rollback traffic không phải rollback dữ liệu
+### 14.1. Traffic Rollback Is Not Data Rollback
 
-Không chạy down migration chỉ vì đã đưa traffic về v1. Giữ schema tương thích, kiểm tra record/event/cache và xử lý compensation nếu side effect đã xảy ra.
+Do not run down-migrations simply because traffic returned to v1. Keep schemas compatible, inspect records/events/caches, and run compensation if side effects already occurred.
 
-### 14.2. Khi không thể rollback về stable
+### 14.2. When You Cannot Roll Back to Stable
 
-Nếu stable không đọc được dữ liệu candidate đã ghi, hoặc stable có lỗ hổng bảo mật, không chuyển traffic mù quáng. Có thể tắt feature flag, giữ traffic ở path an toàn và triển khai forward fix. Quyết định cần dựa trên compatibility matrix và incident policy.
+If stable cannot read data written by the candidate, or if stable has a security vulnerability, do not shift traffic blindly. You can disable a feature flag, keep traffic on a safe path, and deploy a forward fix. Decisions must be based on a compatibility matrix and incident policy.
 
-## 15. Phân biệt rollback với roll-forward trong serverless
+## 15. Distinguishing Rollback from Roll-Forward in Serverless
 
-| Tình huống | Hướng xử lý có thể phù hợp |
+| Situation | Potentially Suitable Action |
 | --- | --- |
-| Candidate tăng 5xx, stable tương thích dữ liệu | Rollback traffic về stable |
-| Lỗi chỉ ở feature mới | Tắt flag/behavior, giữ artifact nếu an toàn |
-| Candidate ghi format mới stable không đọc được | Containment và roll-forward/adapter |
-| Stable có security vulnerability | Không quay lại stable; phát hành bản sửa an toàn |
-| Provider routing config sai | Khôi phục routing revision đã biết |
-| Candidate đã gửi event/payment | Rollback traffic và reconcile side effect |
-| Dependency mới chỉ hỗ trợ candidate | Forward fix hoặc compatibility bridge |
+| Candidate raises 5xx, stable is data-compatible | Roll back traffic to stable |
+| Error is isolated to a new feature | Disable flag/behavior, keep artifact if safe |
+| Candidate wrote a new format stable cannot read | Containment and roll-forward/adapter |
+| Stable has a security vulnerability | Do not return to stable; release a secure fix |
+| Provider routing config is misconfigured | Restore known routing revision |
+| Candidate already sent events/payments | Roll back traffic and reconcile side effects |
+| New dependency only supports candidate | Forward fix or compatibility bridge |
 
-Mỗi release cần có rollback target rõ: version/revision, config revision, alias/slot, schema compatibility và cách khôi phục traffic.
+Every release needs a clear rollback target: version/revision, config revision, alias/slot, schema compatibility, and how to restore traffic.
 
-Đặt **RTO** cho thời gian từ lúc phát hiện lỗi đến khi routing về stable và xác minh request mới đã rời candidate. RTO cần tính cả thời gian phát hiện, gọi provider API, độ trễ áp dụng routing, request/invocation đang chạy và warm-up của stable nếu bản cũ đã scale về zero. Đặt **RPO** cho dữ liệu nghiệp vụ có thể bị ảnh hưởng: traffic rollback không xóa invocation đã commit, event đã publish hoặc payment đã capture. Nếu outcome của external operation chưa rõ, reconcile theo operation ID trước khi retry hoặc compensation.
+Set an **RTO** for the time from error detection until traffic routes to stable and verification confirms new requests have left the candidate. RTO must include detection time, provider API calls, routing propagation delay, in-flight requests/invocations, and stable warm-up if the old version scaled to zero. Set an **RPO** for business data that may be affected: traffic rollback does not delete committed invocations, published events, or captured payments. If an external operation's outcome is unclear, reconcile by operation ID before retrying or compensating.
 
-## 16. Chi phí và giới hạn khi giữ nhiều revision
+## 16. Costs and Limits When Keeping Multiple Revisions
 
-Giữ stable và candidate đồng thời có thể phát sinh:
+Keeping stable and candidate simultaneously can incur:
 
-- Chi phí instance/minimum instances hoặc provisioned concurrency.
-- Chi phí invocation/CPU/memory/network.
-- Chi phí cache, database connection và dependency.
-- Chi phí log/trace/metric tăng khi phân tích chi tiết.
-- Quota version/revision/slot và giới hạn provider.
-- Chi phí giữ rollback environment lâu hơn.
+- Costs for instances/minimum instances or provisioned concurrency.
+- Invocation/CPU/memory/network costs.
+- Cache, database connection, and dependency costs.
+- Increased log/trace/metric costs during granular analysis.
+- Version/revision/slot quotas and provider limits.
+- Costs of keeping the rollback environment longer.
 
-Tính cả capacity idle của candidate nếu cần warm. Với serverless, chỉ tính invocation cost có thể bỏ qua minimum instance, provisioned concurrency, storage, API gateway và data transfer.
+Account for idle capacity of the candidate if warm capacity is required. In serverless, counting only invocation costs can miss minimum instances, provisioned concurrency, storage, API gateway, and data transfer.
 
-## 17. Runbook phát hành serverless tăng dần
+## 17. Progressive Serverless Release Runbook
 
-### Trước release
+### Before Release
 
-- Xác định provider/service/region và routing feature thực sự hỗ trợ.
-- Chốt artifact digest, version/revision và config revision.
-- Xác định stable target và rollback target.
-- Kiểm tra database/event/cache/session compatibility.
-- Chọn traffic steps và observation window.
-- Định nghĩa minimum sample, primary metrics và safety guardrails.
-- Xác nhận quotas, concurrency, cold start và capacity.
-- Cấu hình alarm, dashboard và deployment event.
-- Xác nhận chỉ một pipeline có quyền điều khiển traffic.
+- Identify the provider/service/region and the routing features actually supported.
+- Lock artifact digest, version/revision, and config revision.
+- Define the stable target and rollback target.
+- Verify database/event/cache/session compatibility.
+- Choose traffic steps and observation windows.
+- Define minimum samples, primary metrics, and safety guardrails.
+- Confirm quotas, concurrency, cold starts, and capacity.
+- Configure alarms, dashboards, and deployment events.
+- Confirm only one pipeline has authority to control traffic.
 
-### Trong release
+### During Release
 
-1. Deploy candidate với production traffic bằng 0 hoặc qua test tag/private route.
-2. Chạy config/dependency preflight.
-3. Warm-up và synthetic test.
-4. Đặt weight nhỏ đầu tiên.
-5. Theo dõi version-specific metrics và business guardrails.
-6. Giữ tỷ lệ nếu thiếu sample/time.
-7. Dừng ngay nếu safety guardrail fail.
-8. Tăng weight theo nấc đã duyệt.
-9. Ghi lại provider operation ID và routing state ở mỗi bước.
+1. Deploy candidate with 0% production traffic or via a test tag/private route.
+2. Run config/dependency preflight.
+3. Warm up and run synthetic tests.
+4. Set the initial small weight.
+5. Monitor version-specific metrics and business guardrails.
+6. Hold percentage if samples/time are insufficient.
+7. Stop immediately if a safety guardrail fails.
+8. Increase weight per approved steps.
+9. Record provider operation IDs and routing state at each step.
 
-### Sau khi đạt 100%
+### After Reaching 100%
 
-- Xác minh candidate nhận traffic đúng.
-- Giữ stable trong rollback window.
-- Theo dõi async workers, events và business outcomes.
-- Xác nhận không còn request mới đến stable ngoài expected drain.
-- Chỉ retire stable khi release owner chấp thuận.
-- Lưu release record, metric query, config revision và decision evidence.
+- Verify the candidate receives traffic properly.
+- Keep stable during the rollback window.
+- Monitor async workers, events, and business outcomes.
+- Confirm no new requests reach stable beyond expected draining.
+- Retire stable only with release owner approval.
+- Store release records, metric queries, config revisions, and decision evidence.
 
-## 18. Sai lầm thường gặp
+## 18. Common Mistakes
 
-| Sai lầm | Hệ quả | Cách phòng tránh |
+| Mistake | Consequence | Prevention |
 | --- | --- | --- |
-| Cho rằng mọi serverless provider đều hỗ trợ weighted routing | Chọn sai kiến trúc release | Kiểm tra capability theo service/plan/region |
-| Dùng \`$LATEST\` hoặc tag mutable làm rollback target | Không tái lập được artifact | Published version/digest bất biến |
-| Tăng traffic ngay sau deploy | Cold start/config/dependency lỗi ảnh hưởng user | Preflight, warm-up và synthetic test |
-| Chỉ xem tổng service metric | Lỗi candidate bị stable che | Phân đoạn theo version/revision |
-| Coi 0 error trên vài request là PASS | Sample quá nhỏ | Hiển thị numerator/denominator và minimum sample |
-| Dùng traffic percentage như cohort assignment | Một user có thể đi qua nhiều version | Xác định request/session/user assignment semantics |
-| Chia traffic hai lớp mà không tính composition | Tỷ lệ thực đến backend không như dự kiến | Vẽ và đo từng routing layer |
-| Không tính concurrency/cold start | Candidate bị throttle hoặc latency cao | Capacity plan và warm capacity |
-| Rollback traffic rồi chạy down migration | Mất dữ liệu/consumer bị lỗi | Tách routing rollback và data recovery |
-| Quên async invocation/queue consumer | Candidate vẫn xử lý event sau khi HTTP traffic về 0 | Theo dõi event source, worker version và drain |
-| Hai pipeline cùng sửa traffic weight | Release ghi đè lẫn nhau | Concurrency lock và set absolute weight |
-| Xóa stable ngay sau promote | Mất đường rollback | Giữ rollback window |
-| Alarm không có sample tối thiểu | False alarm hoặc bỏ sót lỗi | Gate theo numerator/denominator và window |
-| Coi slot swap là kiểm thử hoàn chỉnh | Config/state sau swap có thể sai | Kiểm tra sticky settings, dependency và post-swap health |
+| Assuming every serverless provider supports weighted routing | Wrong release architecture chosen | Check capability by service/plan/region |
+| Using `$LATEST` or mutable tags as rollback target | Artifact cannot be reproduced | Immutable published version/digest |
+| Increasing traffic immediately after deploy | Cold start/config/dependency errors impact users | Preflight, warm-up, and synthetic tests |
+| Looking only at aggregate service metrics | Candidate errors masked by stable | Segment by version/revision |
+| Treating 0 errors on a few requests as PASS | Sample size too small | Display numerator/denominator and minimum sample |
+| Using traffic percentage as cohort assignment | One user crosses multiple versions | Define request/session/user assignment semantics |
+| Splitting traffic at two layers without calculating composition | Actual ratio reaching backend differs from expectations | Map and measure every routing layer |
+| Ignoring concurrency/cold starts | Candidate throttles or suffers high latency | Capacity planning and warm capacity |
+| Rolling back traffic then running down-migration | Data loss/consumer failures | Separate routing rollback from data recovery |
+| Forgetting async invocations/queue consumers | Candidate keeps processing events after HTTP traffic hits 0 | Monitor event sources, worker versions, and drain |
+| Two pipelines editing traffic weights concurrently | Releases overwrite each other | Concurrency lock and absolute weight setting |
+| Deleting stable immediately after promote | Loss of rollback path | Maintain a rollback window |
+| Alarms without minimum samples | False alarms or missed errors | Gate on numerator/denominator and window |
+| Treating slot swap as complete validation | Post-swap config/state may be broken | Check sticky settings, dependencies, and post-swap health |
 
-## 19. Bài thực hành: triển khai checkout serverless theo tỷ lệ traffic
+## 19. Hands-On Exercise: Progressive Serverless Checkout Deployment by Traffic Percentage
 
-### Mục tiêu
+### Objectives
 
-- Phân biệt version/revision/alias/slot và traffic weight.
-- Triển khai candidate không nhận production traffic.
-- Chạy warm-up và synthetic validation.
-- Chuyển traffic theo nấc và quan sát candidate.
-- Tự động giữ, promote hoặc rollback theo gate.
-- Xác minh data compatibility và side effect.
+- Distinguish version/revision/alias/slot and traffic weight.
+- Deploy a candidate receiving zero production traffic.
+- Run warm-up and synthetic validation.
+- Shift traffic in steps and observe the candidate.
+- Automatically hold, promote, or roll back based on gates.
+- Verify data compatibility and side effects.
 
-### Điều kiện lab
+### Lab Prerequisites
 
-- Chọn một nền tảng sandbox có traffic split (Cloud Run, Lambda alias/CodeDeploy, API Gateway canary hoặc slot routing phù hợp).
-- Checkout stable và candidate build có version/digest riêng.
-- Dashboard theo version/revision.
-- Health/synthetic test endpoint.
-- Database/cache/queue sandbox có schema tương thích.
-- Alarm cho error, latency, throttling và business guardrail.
-- Không dùng payment, credential hoặc dữ liệu khách hàng production.
+- Choose a sandbox platform with traffic splitting (Cloud Run, Lambda alias/CodeDeploy, API Gateway canary, or suitable slot routing).
+- Checkout stable and candidate builds with distinct versions/digests.
+- Dashboard segmented by version/revision.
+- Health/synthetic test endpoints.
+- Sandbox database/cache/queue with compatible schemas.
+- Alarms for errors, latency, throttling, and business guardrails.
+- Do not use production payments, credentials, or customer data.
 
-### Thực hành A — Deploy candidate ở 0%
+### Exercise A — Deploy Candidate at 0%
 
-1. Build candidate từ commit đã khóa.
-2. Lưu artifact digest/provenance.
-3. Deploy version/revision/slot mới.
-4. Chạy preflight, warm-up và smoke test qua tagged URL/private route nếu provider hỗ trợ.
-5. Xác minh candidate chưa nhận production traffic.
-6. Ghi release/config revision.
+1. Build candidate from a locked commit.
+2. Record artifact digest/provenance.
+3. Deploy the new version/revision/slot.
+4. Run preflight, warm-up, and smoke tests via a tagged URL/private route if supported by the provider.
+5. Verify the candidate does not yet receive production traffic.
+6. Record release/config revisions.
 
-### Thực hành B — Canary 5%
+### Exercise B — 5% Canary
 
-1. Đặt candidate weight 5%, stable 95%.
-2. Gửi traffic tổng hợp đủ lớn và có route mix đại diện.
-3. Theo dõi request count, error ratio, p95/p99, cold start và concurrency.
-4. So sánh stable/candidate trong cùng observation window.
-5. Xác nhận minimum sample và data quality.
-6. Nếu thiếu mẫu, giữ weight; không tự promote.
+1. Set candidate weight to 5%, stable to 95%.
+2. Send sufficiently large synthetic traffic with a representative route mix.
+3. Monitor request count, error ratio, p95/p99, cold starts, and concurrency.
+4. Compare stable/candidate within the same observation window.
+5. Verify minimum samples and data quality.
+6. If samples are insufficient, hold weight; do not auto-promote.
 
-### Thực hành C — Tự động promote
+### Exercise C — Automated Promotion
 
-1. Đặt các bước 10%, 25%, 50%, 100% trong release plan.
-2. Tạo alarm/analysis gate cho từng bước.
-3. Mô phỏng metric đạt gate.
-4. Xác nhận controller tăng weight đúng mức tuyệt đối.
-5. Ghi provider operation ID và revision routing sau mỗi bước.
-6. Giữ stable trong rollback window.
+1. Configure 10%, 25%, 50%, 100% steps in the release plan.
+2. Create alarms/analysis gates for each step.
+3. Simulate metrics passing gates.
+4. Verify the controller sets weights at exact absolute levels.
+5. Record provider operation IDs and revision routing after each step.
+6. Keep stable during the rollback window.
 
-### Thực hành D — Rollback drill
+### Exercise D — Rollback Drill
 
-1. Đưa candidate về 10%.
-2. Mô phỏng error ratio hoặc payment guardrail vượt ngưỡng.
-3. Kích hoạt alarm.
-4. Đưa candidate về 0% và stable về 100%.
-5. Xác minh request mới không còn đến candidate.
-6. Kiểm tra async event/queue path.
-7. Đối soát record và side effect candidate đã tạo.
-8. Ghi thời gian từ alarm đến traffic recovery.
+1. Put candidate at 10%.
+2. Simulate error ratio or payment guardrail breach.
+3. Trigger alarm.
+4. Return candidate to 0% and stable to 100%.
+5. Verify new requests no longer reach the candidate.
+6. Inspect async event/queue paths.
+7. Reconcile records and side effects created by the candidate.
+8. Record time from alarm to traffic recovery.
 
-### Thực hành E — So sánh hai lớp routing
+### Exercise E — Comparing Two Routing Layers
 
-1. Với Lambda, cấu hình weighted alias.
-2. Nếu có API Gateway canary, thêm một lớp stage-level split trong lab.
-3. Gửi request và quan sát version thực tế xử lý.
-4. Tính composition của hai lớp routing.
-5. Đưa từng lớp về trạng thái ổn định và xác minh rollback.
-6. Ghi sơ đồ routing cùng metric evidence.
+1. With Lambda, configure a weighted alias.
+2. If API Gateway canary is available, add a stage-level split layer in the lab.
+3. Send requests and observe which version actually handles them.
+4. Compute the composition of the two routing layers.
+5. Return each layer to a stable state and verify rollback.
+6. Document the routing diagram alongside metric evidence.
 
-### Nhật ký lab
+### Lab Log
 
-| Mốc | Stable | Candidate | Sample candidate | Gate | Quyết định |
+| Milestone | Stable | Candidate | Candidate Sample | Gate | Decision |
 | --- | ---: | ---: | ---: | --- | --- |
-| Deploy | 100% | 0% | 0 | Preflight | Chưa mở traffic |
-| Canary | 95% | 5% | Theo traffic | Observe | Hold |
-| Ramp 1 | 90% | 10% | Theo traffic | PASS | Continue |
-| Ramp 2 | 75% | 25% | Theo traffic | PASS | Continue |
-| Ramp 3 | 50% | 50% | Theo traffic | PASS | Continue |
-| Promote | 0% | 100% | Theo traffic | PASS | Keep stable for rollback window |
-| Failure drill | 100% | 0% | Candidate bị lỗi | FAIL | Rollback |
-| Recovery | 100% | 0% | Không có request mới | Verify | Reconcile data/side effects |
+| Deploy | 100% | 0% | 0 | Preflight | Traffic not opened |
+| Canary | 95% | 5% | Per traffic | Observe | Hold |
+| Ramp 1 | 90% | 10% | Per traffic | PASS | Continue |
+| Ramp 2 | 75% | 25% | Per traffic | PASS | Continue |
+| Ramp 3 | 50% | 50% | Per traffic | PASS | Continue |
+| Promote | 0% | 100% | Per traffic | PASS | Keep stable for rollback window |
+| Failure drill | 100% | 0% | Candidate failing | FAIL | Rollback |
+| Recovery | 100% | 0% | No new requests | Verify | Reconcile data/side effects |
 
-Tỷ lệ và sample trong bảng là ví dụ. Ghi actual request count, version/revision, region, observation window, alarm event và provider routing state.
+Percentages and samples in the table are examples. Record actual request counts, version/revision, region, observation window, alarm events, and provider routing state.
 
-## 20. Tự kiểm tra kiến thức
+## 20. Knowledge Self-Check
 
-1. Phân biệt artifact, version/revision, alias, slot và traffic split.
-2. Vì sao cần kiểm tra provider capability trước khi chọn weighted rollout?
-3. Cloud Run revision traffic splitting khác tagged revision URL như thế nào?
-4. Lambda weighted alias dùng published version và alias để làm gì?
-5. CodeDeploy canary khác API Gateway stage canary ở lớp nào?
-6. Vì sao không thể giả định mọi Azure Functions hosting plan có cùng deployment slot/traffic routing behavior?
-7. Vì sao phải warm-up candidate trước khi tăng production traffic?
-8. Minimum observation time và minimum sample size khác nhau thế nào?
-9. Vì sao weighted routing không tự bảo đảm một user luôn vào cùng version?
-10. Nếu API Gateway và Lambda alias cùng chia traffic, cần quan sát điều gì?
-11. Vì sao rollback traffic không đảo database write hoặc payment side effect?
-12. Những metric nào cần phân đoạn theo candidate version?
-13. Khi nào nên hold thay vì promote?
-14. Vì sao cần giữ stable trong rollback window sau khi candidate đạt 100%?
+1. Distinguish artifact, version/revision, alias, slot, and traffic split.
+2. Why check provider capabilities before choosing a weighted rollout?
+3. How does Cloud Run revision traffic splitting differ from a tagged revision URL?
+4. What does a Lambda weighted alias use published versions and aliases for?
+5. At which layer does CodeDeploy canary differ from API Gateway stage canary?
+6. Why can't you assume every Azure Functions hosting plan has identical deployment slot/traffic routing behavior?
+7. Why must a candidate be warmed up before increasing production traffic?
+8. How do minimum observation time and minimum sample size differ?
+9. Why doesn't weighted routing automatically guarantee a user always hits the same version?
+10. If both API Gateway and a Lambda alias split traffic, what must you observe?
+11. Why doesn't rolling back traffic reverse database writes or payment side effects?
+12. Which metrics need to be segmented by candidate version?
+13. When should you hold rather than promote?
+14. Why keep stable during the rollback window after the candidate reaches 100%?
 
-**Gợi ý đối chiếu:** (1) artifact là gói build, version/revision là bản triển khai, alias là tên tham chiếu, slot là môi trường song song, traffic split là tỷ lệ routing; (2) mỗi provider/service/plan có semantics và giới hạn khác nhau; (3) split điều khiển production percentage, tag cung cấp URL truy cập revision để test; (4) alias định tuyến invocation đến published version và có thể gán weight cho version phụ; (5) CodeDeploy điều phối Lambda version/alias deployment, API Gateway canary chia ở stage layer; (6) slot capability phụ thuộc hosting plan và dịch vụ; (7) tránh cold-start, config/dependency và cache lỗi ở request thật; (8) một đo chu kỳ thời gian, một đo lượng mẫu hợp lệ; (9) routing có thể theo request/invocation thay vì user/session; (10) tỷ lệ composition và version thực tế xử lý request; (11) side effect đã commit cần reconciliation/compensation; (12) request, error, latency, cold start, throttle, concurrency, dependency và business metric; (13) khi chưa đủ mẫu/time, data quality chưa đạt hoặc uncertainty lớn; (14) giữ đường failback khi lỗi trễ xuất hiện và dữ liệu còn tương thích.
+**Reference hints:** (1) artifact is the built package, version/revision is the deployment instance, alias is a reference name, slot is a parallel environment, traffic split is the routing percentage; (2) each provider/service/plan has different semantics and limits; (3) split controls production percentage, tag provides a revision access URL for testing; (4) alias routes invocations to published versions and can assign weight to a secondary version; (5) CodeDeploy orchestrates Lambda version/alias deployments, API Gateway canary splits at the stage layer; (6) slot capabilities depend on hosting plan and service; (7) avoid cold-start, config/dependency, and cache failures on real requests; (8) one measures time duration, the other measures valid sample count; (9) routing can be per request/invocation rather than per user/session; (10) composed ratio and the actual version processing requests; (11) committed side effects require reconciliation/compensation; (12) requests, errors, latency, cold starts, throttles, concurrency, dependencies, and business metrics; (13) when samples/time are insufficient, data quality is not met, or uncertainty is high; (14) preserve a failback path when delayed errors emerge and data remains compatible.
 
 ---
 
-**Nguyên tắc vận hành:** triển khai candidate trước, kiểm tra và warm-up, rồi mới chuyển một phần traffic theo khả năng routing thực tế của provider. Tăng tỷ lệ khi đủ thời gian, sample và guardrail; giữ stable trong rollback window. Luôn theo dõi version thực sự xử lý request, xác minh database/event compatibility và nhớ rằng chuyển traffic về bản cũ không đảo side effect đã xảy ra.
+**Operating principle:** deploy the candidate first, validate and warm up, and only then shift a portion of traffic according to the provider's actual routing capabilities. Increase the percentage when time, samples, and guardrails are satisfied; keep stable during the rollback window. Always track which version actually processes requests, verify database/event compatibility, and remember that shifting traffic back to the old version does not reverse side effects that already occurred.

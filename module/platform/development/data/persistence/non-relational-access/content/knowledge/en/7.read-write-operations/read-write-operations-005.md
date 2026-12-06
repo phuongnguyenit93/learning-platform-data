@@ -1,9 +1,9 @@
-# Thêm, thay đổi hoặc xóa trường mà không làm mất dữ liệu ngoài dự kiến
+# Adding, Modifying, or Deleting Fields Without Unintended Data Loss
 
-> **Module:** `DATA_PERSISTENCE_NON_RELATIONAL_ACCESS` — ứng dụng Java truy cập và thiết kế thao tác đọc/ghi cho NoSQL document, key-value, wide-column và graph qua MongoDB, Redis, Cassandra, Neo4j; đồng thời xét chỉ mục, nhất quán, giao dịch, mở rộng và xử lý lỗi.  
-> **Chương:** Thao tác đọc ghi. Bài học này tập trung vào **cập nhật từng phần (partial update)**, phân biệt **không thay đổi**, **đặt giá trị mới** và **xóa giá trị**, cùng cách bảo vệ dữ liệu không được phép động tới.
+> **Module:** `DATA_PERSISTENCE_NON_RELATIONAL_ACCESS` — Java applications accessing and designing read/write operations for NoSQL document, key-value, wide-column, and graph stores via MongoDB, Redis, Cassandra, and Neo4j; while addressing indexes, consistency, transactions, scalability, and error handling.  
+> **Chapter:** Read-Write Operations. This lesson focuses on **partial updates**, distinguishing **unchanged**, **set new value**, and **remove value**, and protecting fields that must not be touched.
 
-Giả sử hồ sơ khách hàng hiện có:
+Suppose an existing customer profile is:
 
 ```json
 {
@@ -20,34 +20,34 @@ Giả sử hồ sơ khách hàng hiện có:
 }
 ```
 
-Client chỉ muốn sửa `profile.city` thành `"Đà Nẵng"`. Nếu backend đọc dữ liệu, ánh xạ sang một DTO chỉ gồm `id` và `city` rồi **ghi đè toàn bộ document/key/node**, các trường `email`, `avatarUrl`, `loyaltyPoints` có thể bị mất. Nếu cập nhật đúng một trường nhưng không bảo vệ cạnh tranh đồng thời, một request khác vẫn có thể vô tình ghi đè thay đổi vừa xảy ra. Cách xử lý an toàn bắt đầu từ việc định nghĩa rõ **ý nghĩa của request** và **phạm vi dữ liệu được cập nhật**.
+The client wants only to update `profile.city` to `"Đà Nẵng"`. If the backend reads the record, maps it to a DTO containing only `id` and `city`, and then **overwrites the whole document/key/node**, `email`, `avatarUrl`, and `loyaltyPoints` can be lost. Even when updating just one field, without concurrency protection, another request can still accidentally overwrite the change. Safe handling starts by defining **the request's exact intent** and **the scope of updated data**.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt `PUT`/thay thế toàn bộ, `PATCH`/cập nhật từng phần và các thao tác riêng biệt `SET`, `UNSET`, `DELETE`, `REMOVE` trong từng kho lưu trữ.
-2. Xử lý chính xác ba trạng thái **trường không có trong request**, **trường có giá trị (kể cả chuỗi rỗng, `0`, `false`)** và **trường có `null` hoặc được yêu cầu xóa**.
-3. Cập nhật những trường được cho phép mà vẫn giữ nguyên trường không được chỉ định, dữ liệu lồng nhau, index và các bất biến nghiệp vụ.
-4. Bảo vệ thay đổi trước cập nhật đồng thời bằng điều kiện phiên bản, compare-and-set, transaction hoặc thao tác nguyên tử phù hợp.
-5. Áp dụng kỹ thuật tương ứng với MongoDB, Redis, Cassandra, Neo4j từ Java và biết những giới hạn của từng công nghệ.
-6. Thiết kế migration thêm/đổi tên/xóa trường có tương thích ngược; kiểm thử không mất dữ liệu, xử lý timeout và phát hiện lỗi.
+1. Distinguish `PUT`/full replacement, `PATCH`/partial update, and store-specific operations `SET`, `UNSET`, `DELETE`, and `REMOVE`.
+2. Handle three states accurately: **field absent from request**, **field holding a value (including empty string, `0`, `false`)**, and **field holding `null` or marked for deletion**.
+3. Update permitted fields while preserving unspecified fields, nested structures, indexes, and business invariants.
+4. Protect changes against concurrent updates using version conditions, compare-and-set, transactions, or appropriate atomic operations.
+5. Apply corresponding techniques for MongoDB, Redis, Cassandra, and Neo4j from Java while knowing each technology's limits.
+6. Design backward-compatible field addition/rename/removal migrations; test against data loss, handle timeouts, and detect failures.
 
-## 2. Ba hành động khác nhau: giữ nguyên, đặt giá trị, xóa
+## 2. Three Distinct Actions: Keep, Set Value, Remove
 
-Một *field* trong JSON document, một field của Redis Hash, cột Cassandra và property Neo4j **không có cùng ngữ nghĩa**. Nhưng ở tầng API nghiệp vụ nên mô hình hóa ba hành động:
+A *field* in a JSON document, a field in a Redis Hash, a Cassandra column, and a Neo4j property **do not share identical semantics**. At the business API layer, however, you should model three actions:
 
-| Yêu cầu | Ý nghĩa ở tầng nghiệp vụ | Ví dụ với `avatarUrl` |
+| Request | Business-layer meaning | Example with `avatarUrl` |
 | --- | --- | --- |
-| **KEEP (không đụng tới)** | Client không chỉ định thay đổi; phải giữ dữ liệu đang có | Request không chứa `avatarUrl` |
-| **SET (đặt giá trị)** | Thay giá trị hiện tại theo schema và kiểm tra quyền | `"avatarUrl": "https://..."` |
-| **REMOVE (xóa trường)** | Xóa giá trị theo chính sách; có thể dẫn đến không còn trường hoặc null/tombstone ở tầng lưu trữ | Request yêu cầu xóa `avatarUrl` một cách rõ ràng |
+| **KEEP (untouched)** | Client specified no change; existing data must be preserved | Request does not contain `avatarUrl` |
+| **SET (assign value)** | Replace current value per schema and authorization checks | `"avatarUrl": "https://..."` |
+| **REMOVE (delete field)** | Remove value per policy; may result in missing field or null/tombstone at storage layer | Request explicitly asks to remove `avatarUrl` |
 
-Hai cặp không được đánh đồng: **missing ≠ null**, và **null ≠ 0/false/chuỗi rỗng**. Với các trường bắt buộc, hành động REMOVE có thể phải bị từ chối. Nếu nghiệp vụ cho phép lưu `null` như một giá trị độc lập với “không tồn tại”, cần **bốn trạng thái**: KEEP, SET_VALUE, SET_NULL và REMOVE, cùng cơ chế lưu trữ hỗ trợ phân biệt.
+Two pairs must never be conflated: **missing ≠ null**, and **null ≠ 0/false/empty string**. For required fields, a REMOVE action may have to be rejected. If business rules allow storing `null` as a distinct value separate from "absent", you need **four states**: KEEP, SET_VALUE, SET_NULL, and REMOVE, along with storage support to tell them apart.
 
-### 2.1. Hợp đồng HTTP PATCH
+### 2.1. HTTP PATCH Contracts
 
-Có nhiều cách quy ước PATCH; hai định dạng thông dụng có ý nghĩa khác nhau:
+There are multiple PATCH conventions; two common formats carry different semantics:
 
 **JSON Merge Patch (RFC 7396):**
 
@@ -64,7 +64,7 @@ If-Match: "7"
 }
 ```
 
-Với *JSON Merge Patch*, `null` nghĩa là **xóa thành viên**; object lồng nhau được merge đệ quy, và các trường không xuất hiện được giữ nguyên. Ví dụ trên **giữ nguyên `profile.city`**, đổi `displayName`, xóa `profile.avatarUrl`. Đây là quy tắc của định dạng patch, không phải quy tắc mặc định của mọi API nhận JSON. Merge Patch không phù hợp nếu API cần phân biệt “đặt trường thành JSON null” với “xóa trường”.
+With *JSON Merge Patch*, `null` means **delete member**; nested objects are merged recursively, and omitted fields remain unchanged. The example above **preserves `profile.city`**, changes `displayName`, and removes `profile.avatarUrl`. This is the rule of the patch format, not a universal default for every JSON-accepting API. Merge Patch is unsuitable if an API must distinguish "set field to JSON null" from "delete field".
 
 **JSON Patch (RFC 6902):**
 
@@ -79,63 +79,63 @@ If-Match: "7"
 ]
 ```
 
-JSON Patch có các thao tác `add`, `remove`, `replace`, `move`, `copy`, `test` với JSON Pointer path; có thể phân biệt đặt null với xóa. Nếu triển khai JSON Patch, phải kiểm tra danh sách path, quyền, quy tắc mảng và tính nguyên tử của cả patch; không đưa thẳng các path do client cung cấp vào tên trường database.
+JSON Patch provides `add`, `remove`, `replace`, `move`, `copy`, and `test` operations over JSON Pointer paths; it can distinguish setting null from removing. When implementing JSON Patch, validate the path allowlist, permissions, array rules, and atomicity of the entire patch; never map client-supplied paths straight to database field names.
 
-**API PATCH tự định nghĩa** cũng được, nhưng phải ghi rõ `null` nghĩa là gì. Không được ghi header `application/merge-patch+json` rồi tự xử lý null như giá trị bình thường.
+A **custom PATCH API** is also fine, provided it documents what `null` means. Never declare `application/merge-patch+json` and then store null as a normal value.
 
-### 2.2. PUT và replace khác update từng trường
+### 2.2. PUT and Replace vs. Field-by-Field Update
 
-Một số API dùng `PUT /users/u-42` để thay thế toàn bộ representation. Một payload chỉ chứa `displayName` trong khi phần còn lại bị bỏ qua có thể làm mất các trường không gửi lên, nếu backend triển khai replace đúng theo hợp đồng. Vì vậy, khi client chỉ biết/sửa một phần thực thể, thường dùng PATCH với contract rõ ràng.
+Some APIs use `PUT /users/u-42` to replace the entire representation. A payload containing only `displayName` while omitting the rest can wipe out unsent fields if the backend implements replace faithfully per contract. Thus, when clients only know or modify part of an entity, PATCH with an explicit contract is usually preferred.
 
-| Thao tác lưu trữ | Tác động | Khi phù hợp |
+| Storage operation | Impact | When appropriate |
 | --- | --- | --- |
-| **Replace whole record/document** | Trường vắng mặt trong representation mới có thể bị mất | Có đủ snapshot hiện tại, quyền sửa toàn bộ và bảo vệ phiên bản |
-| **Update selected fields** | Chỉ các field/path được chọn thay đổi | Form cập nhật một phần, dịch vụ có nhiều client khác phiên bản |
-| **Delete field/property/column** | Bỏ một giá trị cụ thể | Người dùng chủ động xóa thông tin, migration có kiểm soát |
-| **Delete record/key/node** | Xóa toàn bộ thực thể | Chỉ khi nghiệp vụ yêu cầu; cần xét cascade/quan hệ và phục hồi |
+| **Replace whole record/document** | Fields absent from new representation may be lost | Full current snapshot available, full edit permission, and version protection |
+| **Update selected fields** | Only selected fields/paths change | Partial edit forms, services with clients on differing versions |
+| **Delete field/property/column** | Removes a specific value | User explicitly clears info, controlled migration |
+| **Delete record/key/node** | Deletes entire entity | Only when business requires it; must evaluate cascades/relationships and recovery |
 
-## 3. Quy tắc an toàn trước mỗi thay đổi
+## 3. Safety Rules Before Every Modification
 
-Một thao tác chỉ nên được chấp nhận sau khi xác định rõ:
+An operation should only be accepted after clearly establishing:
 
-1. **Đối tượng và tenant:** Chính xác bản ghi nào đang bị cập nhật? `tenantId` nên lấy từ ngữ cảnh xác thực, không tin request tùy ý.
-2. **Danh sách field được phép:** Người dùng có quyền sửa `displayName` hoặc `profile.avatarUrl`, nhưng không được tự sửa `role`, `balance`, `version`, `tenantId`.
-3. **Ngữ nghĩa từng field:** Missing, null, empty string, zero, false, soft-delete và hard-delete khác nhau thế nào?
-4. **Tính hợp lệ:** Kiểm tra kiểu, độ dài, miền giá trị, định dạng và quan hệ giữa các field trước khi ghi.
-5. **Điều kiện đồng thời:** Nếu hai client sửa cùng đối tượng, có cần phát hiện xung đột, hợp nhất hay ưu tiên một bên?
-6. **Phạm vi nguyên tử:** Tất cả thay đổi của request có được commit cùng nhau không? Nếu qua nhiều store, phương án phối hợp là gì?
-7. **Bằng chứng kết quả:** Có phân biệt record không tồn tại, sai version, không có quyền và timeout sau commit hay không?
+1. **Target and tenant:** Which exact record is being updated? `tenantId` should come from the authenticated context, not arbitrary request input.
+2. **Permitted field list:** Users may edit `displayName` or `profile.avatarUrl`, but must not edit `role`, `balance`, `version`, or `tenantId`.
+3. **Per-field semantics:** How do missing, null, empty string, zero, false, soft-delete, and hard-delete differ?
+4. **Validity:** Validate type, length, value range, format, and cross-field constraints before writing.
+5. **Concurrency condition:** If two clients edit the same object, should conflicts be detected, merged, or one favored?
+6. **Atomic scope:** Are all changes in the request committed together? If spanning multiple stores, what is the coordination strategy?
+7. **Outcome evidence:** Are missing record, wrong version, unauthorized, and post-commit timeout differentiated?
 
-Sơ đồ minh họa:
+Illustrative flow:
 
 ```mermaid
 flowchart TD
-    A[Nhận request PATCH] --> B[Kiểm tra quyền và tenant]
-    B --> C[Phân tích KEEP SET REMOVE]
-    C --> D[Validate và whitelist field]
-    D --> E[Kiểm tra phiên bản hoặc điều kiện]
-    E --> F[Thao tác cập nhật nguyên tử]
-    F --> G{Ghi được xác nhận?}
-    G -->|Có| H[Trả representation hoặc version mới]
-    G -->|Xung đột| I[409 hoặc 412 và hướng xử lý]
-    G -->|Timeout| J[Kiểm tra requestId và trạng thái thực]
+    A["Receive PATCH request"] --> B["Check permissions and tenant"]
+    B --> C["Parse KEEP SET REMOVE"]
+    C --> D["Validate and allowlist fields"]
+    D --> E["Check version or condition"]
+    E --> F["Atomic update operation"]
+    F --> G{"Write confirmed?"}
+    G -->|Yes| H["Return new representation or version"]
+    G -->|Conflict| I["409 or 412 and resolution guidance"]
+    G -->|Timeout| J["Check requestId and actual state"]
 ```
 
-## 4. Bẫy mất dữ liệu thường gặp
+## 4. Common Data-Loss Traps
 
-### 4.1. Read-modify-replace với DTO không đầy đủ
+### 4.1. Read-Modify-Replace with an Incomplete DTO
 
 ```text
-Client A đọc:  {name=Lan, city=Hà Nội, points=350, version=7}
-Client B sửa:  points=400 và commit
-Client A gửi: {name=Mai, city=Hà Nội, points=350}
-Backend replace toàn bộ record
-Kết quả:       points=350  (mất cập nhật của B)
+Client A reads:  {name=Lan, city=Hà Nội, points=350, version=7}
+Client B edits:  points=400 and commits
+Client A sends:  {name=Mai, city=Hà Nội, points=350}
+Backend replaces whole record
+Result:          points=350  (B's update lost)
 ```
 
-Đây là lỗi **lost update**. Dùng thao tác cập nhật đúng field hoặc kiểm tra version trong cùng lệnh ghi. Chỉ đọc `version` trước rồi ghi riêng vẫn có cửa sổ cạnh tranh; điều kiện version phải được thực thi **trong storage**.
+This is a **lost update**. Use field-targeted updates or enforce a version check in the same write command. Reading `version` first and writing in a separate step leaves a race window; the version condition must be enforced **inside the storage engine**.
 
-### 4.2. Thay cả object cha khi chỉ muốn sửa một trường con
+### 4.2. Replacing the Parent Object When Only Changing a Child Field
 
 ```json
 {
@@ -145,32 +145,32 @@ Kết quả:       points=350  (mất cập nhật của B)
 }
 ```
 
-Nếu code MongoDB gọi `$set: {profile: {city: "Đà Nẵng"}}`, các field còn lại của `profile` sẽ bị thay thế theo object mới. Muốn chỉ sửa `city`, phải cập nhật **`profile.city`**. Tương tự, gán một map thuộc tính mới trong Neo4j hoặc `SET` nguyên key Redis có thể xóa những phần không nằm trong payload.
+If MongoDB code runs `$set: {profile: {city: "Đà Nẵng"}}`, the remaining fields inside `profile` are replaced by the new object. To edit only `city`, update **`profile.city`**. Similarly, assigning a new property map in Neo4j or calling `SET` on a whole Redis key can erase parts omitted from the payload.
 
-### 4.3. Gán giá trị mặc định do DTO tự sinh
+### 4.3. Auto-Generated Defaults on DTO Deserialization
 
-Một số mapper biến trường thiếu thành `null`, `0` hoặc `false` khi deserialize vào DTO; nếu dùng DTO để replace, dữ liệu cũ bị ghi đè. Với PATCH, parser phải giữ được **sự có mặt của từng field trong request**, hoặc dùng kiểu biểu diễn ba trạng thái; không thể chỉ nhìn vào giá trị Java sau khi bind rồi đoán client có gửi trường đó hay không.
+Some mappers turn missing fields into `null`, `0`, or `false` during DTO deserialization; if that DTO is used for replacement, old data gets overwritten. For PATCH, the parser must preserve **per-field presence in the request**, or use a three-state representation; you cannot inspect Java field values after binding and guess whether the client actually sent them.
 
-### 4.4. Chạy lệnh cập nhật thiếu filter
+### 4.4. Running Update Commands Without Filters
 
-Thao tác bulk update thiếu điều kiện tenant/ID hoặc không kiểm soát số bản ghi phù hợp có thể đổi hàng nghìn tài khoản. Với migration hoặc admin tool, cần dry run, thống kê matched/modified, giới hạn phạm vi, log audit và cơ chế rollback/bù trừ. Không lấy dữ liệu do client gửi để tạo trực tiếp toán tử cập nhật như `$set`, `$unset`, `REMOVE` hay tên key mà không whitelist.
+Bulk updates lacking tenant/ID filters or matched-count safeguards can alter thousands of accounts. Migrations and admin tools need dry runs, matched/modified statistics, scope limits, audit logs, and rollback/compensation plans. Never build update operators such as `$set`, `$unset`, `REMOVE`, or key names directly from client input without an allowlist.
 
-## 5. MongoDB: cập nhật field/path, tránh thay cả document
+## 5. MongoDB: Update Fields/Paths, Avoid Replacing the Whole Document
 
-MongoDB là document store, có thao tác nguyên tử **trong một document** với các toán tử cập nhật chuyên biệt.
+MongoDB is a document store offering atomic operations **within a single document** via specialized update operators.
 
-| Mục tiêu | Toán tử | Lưu ý |
+| Goal | Operator | Notes |
 | --- | --- | --- |
-| Thêm field chưa có hoặc đổi giá trị | `$set` | Ghi theo **dotted path** để tránh thay object cha |
-| Bỏ field | `$unset` | Khác với `$set: {field: null}`, vì null vẫn là giá trị BSON có mặt |
-| Tăng số đếm | `$inc` | Nguyên tử trong một document; cần xác định kiểu và miền số |
-| Đổi tên field | `$rename` | Cần cẩn trọng nếu field đích đã tồn tại; thường migration nhiều bước an toàn hơn |
-| Thao tác phần tử mảng | `$push`, `$pull`, `$addToSet`, array filters | `$unset` vào vị trí trong mảng có thể thay phần tử bằng null, không rút ngắn mảng |
-| Thay toàn document | `replaceOne` | Field vắng mặt bị loại khỏi document thay thế; phải dùng có chủ đích |
+| Add missing field or change value | `$set` | Write using **dotted path** to avoid replacing the parent object |
+| Remove field | `$unset` | Differs from `$set: {field: null}`, since null remains a present BSON value |
+| Increment counter | `$inc` | Atomic within one document; define numeric type and bounds |
+| Rename field | `$rename` | Careful if target field exists; multi-step migration is usually safer |
+| Array element ops | `$push`, `$pull`, `$addToSet`, array filters | `$unset` on an array index may replace the element with null rather than shrinking the array |
+| Replace whole document | `replaceOne` | Absent fields are dropped from the replacement document; use intentionally |
 
-### 5.1. Java Sync Driver: chỉ thay field được giao và tăng version
+### 5.1. Java Sync Driver: Update Only Permitted Fields and Increment Version
 
-Giả sử tài khoản có `version: 7`, request muốn đổi thành phố và bỏ ảnh đại diện:
+Suppose the account has `version: 7`, and the request changes the city and removes the avatar:
 
 ```java
 import com.mongodb.client.MongoCollection;
@@ -197,38 +197,38 @@ Bson update = Updates.combine(
 UpdateResult result = users.updateOne(selector, update);
 
 if (result.getMatchedCount() == 0) {
-    // Không thể kết luận ngay là 404 hay 409:
-    // có thể không tồn tại, khác tenant hoặc version đã đổi.
+    // Cannot immediately conclude 404 vs. 409:
+    // may not exist, wrong tenant, or version changed.
     throw new IllegalStateException("Not found or version conflict");
 }
 ```
 
-Các field `email`, `displayName`, `loyaltyPoints` và những phần khác của `profile` được giữ nguyên. `$inc` trên `version` trong cùng lệnh giúp tránh hai client cùng ghi thành công từ version 7. Muốn phân biệt “không tồn tại” và “xung đột”, phải đọc lại một cách **có kiểm soát quyền** và chấp nhận dữ liệu có thể tiếp tục đổi.
+`email`, `displayName`, `loyaltyPoints`, and other parts of `profile` are untouched. `$inc` on `version` in the same command prevents two clients from both succeeding from version 7. To distinguish "not found" from "conflict", read back with **enforced authorization** while accepting that data may have changed again in the meantime.
 
-Nếu client gửi field cần xóa dưới dạng `null` theo quy ước Merge Patch, backend chuyển thành `Updates.unset`, **không** gọi `Updates.set("profile.avatarUrl", null)` trừ khi thực sự muốn giữ field với BSON null.
+If the client sends a field to delete as `null` under Merge Patch conventions, the backend translates it to `Updates.unset`, **not** `Updates.set("profile.avatarUrl", null)` unless it genuinely intends to keep the field with BSON null.
 
-### 5.2. Quy tắc dùng nested path và mảng
+### 5.2. Rules for Nested Paths and Arrays
 
-- `$set: {"profile.city": "Đà Nẵng"}` chỉ thay path con; `$set: {"profile": {"city": "Đà Nẵng"}}` thay toàn object `profile`.
-- Với phần tử mảng, xác định bằng ID phần tử ổn định và `arrayFilters` khi cần; cập nhật theo chỉ số mảng dễ nhầm khi có thao tác thêm/xóa đồng thời.
-- `$pull` xóa phần tử mảng theo điều kiện, khác `$unset` vào một vị trí. Trước khi thay mảng bằng một danh sách mới, xác định đó có phải hành động replace toàn bộ của người dùng hay không.
-- `upsert: true` có thể tạo bản ghi mới nếu không khớp filter. Đối với thao tác chỉnh sửa bản ghi phải tồn tại, thường **không** bật upsert.
-- Nếu thay nhiều document có bất biến phụ thuộc nhau, xem xét transaction MongoDB; thao tác nguyên tử một document không tự bảo đảm invariant giữa nhiều document.
+- `$set: {"profile.city": "Đà Nẵng"}` changes only the child path; `$set: {"profile": {"city": "Đà Nẵng"}}` replaces the entire `profile` object.
+- For array elements, identify items by stable element ID and use `arrayFilters` when needed; updating by array index easily hits the wrong element under concurrent inserts/deletes.
+- `$pull` removes array elements by condition, unlike `$unset` at an index. Before replacing an array with a new list, verify whether the user intended full array replacement.
+- `upsert: true` can create a new record if the filter does not match. For edits requiring an existing record, keep upsert **disabled**.
+- If modifying multiple documents with interdependent invariants, evaluate MongoDB transactions; single-document atomicity does not enforce invariants across multiple documents.
 
-## 6. Redis: Hash field, key-value và cập nhật nguyên tử
+## 6. Redis: Hash Fields, Key-Value, and Atomic Updates
 
-Redis thường lưu dữ liệu ứng dụng bằng **String**, **Hash**, Sorted Set hoặc cấu trúc/module khác. Tên “field” chủ yếu có ý nghĩa trực tiếp với **Redis Hash**; một key String chứa JSON là cả một blob và `SET` sẽ thay toàn bộ giá trị.
+Redis commonly stores application data as **Strings**, **Hashes**, Sorted Sets, or other structures/modules. The term "field" applies directly mainly to **Redis Hashes**; a String key containing JSON is a single blob where `SET` replaces the whole value.
 
-| Trường hợp | Thao tác Redis | Điều cần xét |
+| Case | Redis Operation | Considerations |
 | --- | --- | --- |
-| Đặt/thay field trong hash | `HSET key field value` | Giữ các field hash khác |
-| Xóa field hash | `HDEL key field` | Không xóa toàn key trừ khi hash không còn field |
-| Đọc một field | `HGET key field` | `nil` có thể nghĩa là không tồn tại; phải định nghĩa null ở application layer |
-| Thay giá trị key String | `SET key value` | Thay toàn nội dung key; mặc định có thể làm mất TTL hiện hữu nếu không dùng tùy chọn phù hợp |
-| Xóa key | `DEL key` | Xóa toàn record, có thể ảnh hưởng dữ liệu không muốn xóa |
-| Đặt TTL | `EXPIRE` hoặc tùy chọn TTL phù hợp | Hết hạn có thể làm biến mất cả key, không riêng một field trong Hash cơ bản |
+| Set/change field in hash | `HSET key field value` | Preserves other hash fields |
+| Delete hash field | `HDEL key field` | Does not delete whole key unless the hash becomes empty |
+| Read one field | `HGET key field` | `nil` can mean missing; null representation must be defined at application layer |
+| Replace String key value | `SET key value` | Replaces entire key content; by default clears existing TTL unless appropriate option is passed |
+| Delete key | `DEL key` | Deletes entire record, potentially removing data not meant to be deleted |
+| Set TTL | `EXPIRE` or suitable TTL option | Expiration can vanish the whole key, not just one field of a basic Hash |
 
-### 6.1. Cập nhật Hash đúng phạm vi
+### 6.1. Updating Hashes Within Scope
 
 ```redis
 HSET user:t-01:u-42 displayName "Lan" city "Hà Nội" points 350 version 7
@@ -239,11 +239,11 @@ HDEL user:t-01:u-42 avatarUrl
 HGETALL user:t-01:u-42
 ```
 
-`HSET` vào một field không làm mất các field khác của Hash. Tuy nhiên, hai lệnh `HSET` rồi `HDEL` riêng biệt có thể bị xen ngang bởi request khác. Nếu cần một lần kiểm tra version và một nhóm thay đổi nguyên tử, dùng Lua script hoặc chiến lược optimistic concurrency có `WATCH`/`MULTI`/`EXEC`.
+`HSET` on one field does not drop other Hash fields. However, two separate `HSET` and `HDEL` commands can be interleaved by another request. If you need a version check and a group of changes applied atomically, use a Lua script or optimistic concurrency with `WATCH`/`MULTI`/`EXEC`.
 
-### 6.2. Java với Lettuce và script kiểm soát version
+### 6.2. Java with Lettuce and a Version-Checking Script
 
-Một script ví dụ kiểm tra `version` rồi chỉ đổi một field được allowlist:
+An example script checking `version` and updating only an allowlisted field:
 
 ```java
 import io.lettuce.core.ScriptOutputType;
@@ -309,33 +309,33 @@ if (result != 1L) {
 }
 ```
 
-`connection` là kết nối Lettuce đã được quản lý. `version` phải được khởi tạo bằng số nguyên không âm dạng chuỗi thập phân chuẩn; script so sánh chuỗi trước và giới hạn version dưới ngưỡng `2^53 - 1` để tránh mất độ chính xác số nguyên của Lua khi tăng version. **Script chạy không bị xen ngang bởi lệnh Redis khác, nhưng Redis Lua không có rollback toàn bộ khi lỗi runtime xảy ra sau một lệnh ghi.** Vì vậy, sản phẩm thực tế cần validate trước khi ghi, kiểm soát overflow của version, giới hạn kích thước chuỗi và thử các đường lỗi. Script thực tế cũng cần kiểm tra field-level permission từ API, không tin trường do client truyền trực tiếp.
+`connection` is a managed Lettuce connection. `version` must be initialized as a non-negative integer in canonical decimal string form; the script compares strings first and caps the version below `2^53 - 1` to avoid Lua integer precision loss on increment. **Scripts execute without interleaving from other Redis commands, yet Redis Lua does not perform full rollback if a runtime error occurs after a write command.** Thus production code should validate inputs prior to writing, guard version overflow, cap string sizes, and test error paths. Production scripts should also enforce field-level permissions from the API rather than trusting client-passed field names directly.
 
-**Lưu ý về failover:** Atomicity khi script chạy và durability sau khi primary gặp sự cố là hai cam kết riêng. Nếu response bị mất sau khi script hoàn tất, retry với `expectedVersion` cũ sẽ nhận conflict; ứng dụng nên đọc lại và so sánh kết quả theo `requestId`, không tự khẳng định ghi chưa xảy ra.
+**Failover note:** Atomicity during script execution and durability after primary failure are separate guarantees. If the response is lost after the script completes, retrying with the old `expectedVersion` will receive a conflict; the application should read back and compare by `requestId` rather than assuming the write never happened.
 
-### 6.3. Hash, JSON blob và Redis Cluster
+### 6.3. Hashes, JSON Blobs, and Redis Cluster
 
-- Lưu nguyên đối tượng JSON vào Redis String rồi dùng `SET` mỗi lần sửa là **replace toàn bộ**. Muốn merge an toàn, cần đọc–sửa–ghi có bảo vệ đồng thời hoặc dùng cấu trúc/module được thiết kế hỗ trợ cập nhật path.
-- RedisJSON (nếu cài đặt) có các thao tác path riêng, **không phải** một phần mặc định của Redis Hash/String. Cần kiểm tra semantics tại phiên bản/module thực tế.
-- Redis Cluster yêu cầu thao tác nhiều key tuân thủ cùng hash slot theo quy tắc lệnh; ví dụ trên chỉ dùng **một key**.
-- TTL cơ bản áp dụng cho key Hash; xóa một field bằng `HDEL` không có nghĩa chỉ field đó hết hạn. Nếu nghiệp vụ cần TTL từng field, phải chọn cấu trúc/tính năng phù hợp phiên bản và cấu hình, không suy đoán từ TTL của key.
+- Storing an entire JSON object in a Redis String and calling `SET` on each edit is a **full replacement**. To merge safely, use concurrency-protected read-modify-write or a structure/module designed for path updates.
+- RedisJSON (if installed) provides dedicated path operations, which are **not** built into standard Redis Hashes/Strings. Verify semantics against the actual module/version.
+- Redis Cluster requires multi-key operations to obey same-hash-slot command rules; the example above touches **only one key**.
+- Basic TTL applies to the Hash key as a whole; deleting a field with `HDEL` is not per-field expiration. If business logic needs per-field TTL, choose features/structures supported by your version and configuration rather than extrapolating from key TTL.
 
-## 7. Cassandra: cập nhật cột, UNSET và tombstone
+## 7. Cassandra: Column Updates, UNSET, and Tombstones
 
-Cassandra dùng schema CQL. “Thêm một trường” có thể nghĩa là **thêm cột vào bảng** (schema migration) hoặc **ghi giá trị của cột đã tồn tại cho một row**. Không được đánh đồng hai hành động này.
+Cassandra uses a CQL schema. "Adding a field" can mean **adding a column to a table** (schema migration) or **writing a value to an existing column for a row**. Do not conflate these two actions.
 
-| Nhu cầu | Hướng thực hiện | Tác động và giới hạn |
+| Need | Approach | Effects and Limits |
 | --- | --- | --- |
-| Bổ sung cột cho dữ liệu mới | `ALTER TABLE ... ADD column type` | Thay schema, cần kiểm tra tương thích và triển khai migration |
-| Đặt giá trị một cột thường | `UPDATE table SET col = ? WHERE ...` | Chỉ ghi cột được chỉ định; yêu cầu khóa đúng |
-| Bỏ giá trị một cột | `DELETE col FROM table WHERE ...` hoặc ghi null có chủ đích | Có thể tạo tombstone; tác động đến đọc/compaction |
-| Bỏ qua một binding trong statement | Driver `UNSET` | **Không viết** cột tương ứng; khác với ghi null |
-| Xóa toàn row/partition | `DELETE FROM table WHERE ...` | Khác xóa một cột, cần điều kiện khóa phù hợp |
-| Thay đổi tập cột trong schema | Migration có kế hoạch | Không tự tạo cột mới bằng cách bind field không tồn tại |
+| Add column for new data | `ALTER TABLE ... ADD column type` | Changes schema; requires compatibility checks and migration rollout |
+| Set value of regular column | `UPDATE table SET col = ? WHERE ...` | Writes only specified column; requires exact key |
+| Remove value of column | `DELETE col FROM table WHERE ...` or deliberate null write | May generate tombstones; impacts reads/compaction |
+| Skip a binding in statement | Driver `UNSET` | **Does not write** that column; differs from writing null |
+| Delete whole row/partition | `DELETE FROM table WHERE ...` | Differs from deleting one column; needs matching key condition |
+| Change column set in schema | Planned migration | Binding a non-existent field does not auto-create a column |
 
-### 7.1. Lệnh UPDATE chỉ ghi các cột được nêu
+### 7.1. UPDATE Writes Only Specified Columns
 
-Giả sử có bảng:
+Suppose we have:
 
 ```sql
 CREATE TABLE customer_by_id (
@@ -348,7 +348,7 @@ CREATE TABLE customer_by_id (
 );
 ```
 
-Đổi tên hiển thị mà không động vào `avatar_url`:
+Changing display name without touching `avatar_url`:
 
 ```sql
 UPDATE customer_by_id
@@ -357,13 +357,14 @@ WHERE tenant_id = 't-01'
   AND customer_id = 'u-42';
 ```
 
-Cassandra là mô hình ghi theo cột và có semantics khác SQL row transaction. Không cần gán lại `avatar_url` chỉ để giữ giá trị; ghi lại toàn bộ bản ghi có thể gây mất thay đổi đồng thời, tạo timestamp/cell mới không cần thiết hoặc làm thay đổi TTL.
+Cassandra writes by column and has semantics different from SQL row transactions. There is no need to re-assign `avatar_url` just to keep it; rewriting the full record can lose concurrent updates, create unnecessary timestamps/cells, or alter TTLs.
 
-### 7.2. Java Driver 4: điều kiện phiên bản bằng LWT
+### 7.2. Java Driver 4: Version Condition with LWT
 
-Khi cần phát hiện hai client cập nhật cùng một hồ sơ, ví dụ:
+When two clients updating the same profile must be detected, e.g.:
 
 ```java
+import com.datastax.oss.driver.api.core.CqlSession;
 import com.datastax.oss.driver.api.core.cql.PreparedStatement;
 import com.datastax.oss.driver.api.core.cql.Row;
 
@@ -386,18 +387,18 @@ boolean applied = casResult != null
     && casResult.getBoolean("[applied]");
 
 if (!applied) {
-    // Kiểm tra không tồn tại hoặc version mismatch;
-    // không ghi đè dữ liệu vừa được client khác cập nhật.
+    // Check absent record or version mismatch;
+    // do not overwrite data just updated by another client.
 }
 ```
 
-`session` là `CqlSession` đã khởi tạo. `IF version = ?` sử dụng **lightweight transaction (LWT)** có chi phí cao hơn một ghi thông thường; cần đo latency/throughput và xét topology, consistency level, serial consistency. Bảng phải được thiết kế với partition/clustering key đáp ứng thao tác; LWT không tạo transaction nguyên tử nhiều partition theo kiểu RDBMS.
+`session` is an initialized `CqlSession`. `IF version = ?` uses a **lightweight transaction (LWT)**, which costs more than a normal write; measure latency/throughput and evaluate topology, consistency level, and serial consistency. The table must have partition/clustering keys suited to the operation; LWT does not provide RDBMS-style multi-partition atomic transactions.
 
-### 7.3. Missing binding, NULL và DELETE
+### 7.3. Missing Bindings, NULL, and DELETE
 
-Trong Java Driver, khi một tham số của statement **được UNSET**, server sẽ không áp dụng ghi cho cột được bind vào tham số đó. Khi **bind null** cho một cột thường trong update hoặc dùng `DELETE col`, Cassandra biểu diễn việc xóa bằng **tombstone**. Tombstone là một phần cơ chế nhất quán/replication, có chi phí đọc, lưu trữ và compaction; cần thiết kế quy trình xóa hàng loạt thận trọng.
+In the Java Driver, when a statement parameter is **UNSET**, the server skips writing the column bound to that parameter. When **binding null** to a regular column in an update or running `DELETE col`, Cassandra records the deletion as a **tombstone**. Tombstones are part of consistency/replication and carry read, storage, and compaction costs; design bulk deletion workflows carefully.
 
-Giả sử cần xóa ảnh và nâng version cùng một conditional write:
+Suppose you need to clear the avatar and bump version in one conditional write:
 
 ```sql
 UPDATE customer_by_id
@@ -408,28 +409,28 @@ WHERE tenant_id = 't-01'
 IF version = 7;
 ```
 
-Lệnh trên mô tả **xóa giá trị** cột, không phải xóa cột khỏi schema. Đừng dùng null để biểu diễn “client không gửi field này”. Trường không có trong PATCH phải được bỏ qua ở tầng xây statement/binding, tránh tạo tombstone ngoài ý muốn.
+This statement **clears the column's value**, rather than dropping the column from the schema. Never use null to represent "the client omitted this field". Fields absent from a PATCH must be omitted at statement-construction/binding time to avoid unintended tombstones.
 
-**TTL cũng là một cách dữ liệu biến mất:** Nếu ghi giá trị có TTL, ô dữ liệu sẽ hết hạn theo cơ chế của Cassandra. Khi cập nhật lại field hoặc dùng tùy chọn TTL khác, phải kiểm tra thời điểm hết hạn thực tế; không xem “update một cột” là một bản sao nguyên vẹn của row.
+**TTL is another way data disappears:** If a value is written with a TTL, the cell expires per Cassandra rules. When updating a field again or mixing different TTL options, check actual expiration times; do not treat "updating one column" as refreshing an intact snapshot of the row.
 
-### 7.4. Xóa field trong migration Cassandra
+### 7.4. Dropping Fields in Cassandra Migrations
 
-Trình tự an toàn thường là: cập nhật ứng dụng để không đọc cột cũ → backfill/chuyển dữ liệu cần giữ → ngừng ghi cột cũ → đánh giá truy vấn phụ thuộc → chỉ sau đó xem xét xóa cột/schema. Việc chạy `ALTER TABLE DROP` có ràng buộc và giới hạn riêng theo phiên bản Cassandra; cần nghiên cứu chiến lược migration và backup trước khi thực hiện với dữ liệu thực.
+A safe sequence is normally: update applications to stop reading the old column → backfill/migrate retained data → stop writing the old column → audit dependent queries → only then consider dropping the column/schema. Running `ALTER TABLE DROP` carries version-specific constraints and caveats; study migration strategies and backups before running against live data.
 
-## 8. Neo4j: SET, REMOVE và bảo toàn property trên node
+## 8. Neo4j: SET, REMOVE, and Preserving Properties on a Node
 
-Neo4j biểu diễn dữ liệu qua node, relationship và **properties**. Các phép gán một property có semantics khác với thay cả tập properties.
+Neo4j represents data via nodes, relationships, and **properties**. Single-property assignments have different semantics from replacing the whole property set.
 
-| Cypher | Ý nghĩa |
+| Cypher | Meaning |
 | --- | --- |
-| `SET n.city = 'Đà Nẵng'` | Chỉ đặt property `city` |
-| `REMOVE n.avatarUrl` | Xóa property `avatarUrl` |
-| `SET n.avatarUrl = null` | Xóa property theo semantics Neo4j: property không lưu được null như giá trị tồn tại |
-| `SET n += $patch` | Cộng/ghi đè các property có trong map; property khác giữ nguyên; giá trị null trong map có thể xóa property |
-| `SET n = $properties` | Thay toàn bộ tập property của node bằng map mới; property không có trong map bị xóa |
-| `DELETE n` / `DETACH DELETE n` | Xóa node, không phải một property; cần xem ràng buộc quan hệ |
+| `SET n.city = 'Đà Nẵng'` | Sets only the `city` property |
+| `REMOVE n.avatarUrl` | Removes the `avatarUrl` property |
+| `SET n.avatarUrl = null` | Removes the property per Neo4j semantics: properties cannot store null as a present value |
+| `SET n += $patch` | Adds/overwrites properties in the map; others preserved; null values in the map remove those properties |
+| `SET n = $properties` | Replaces the node's entire property set with the new map; properties absent from the map are removed |
+| `DELETE n` / `DETACH DELETE n` | Deletes the node, not a property; must check relationship constraints |
 
-### 8.1. Java Neo4j Driver: thay một property theo version
+### 8.1. Java Neo4j Driver: Updating One Property with Version
 
 ```java
 import org.neo4j.driver.Session;
@@ -456,7 +457,7 @@ try (Session neoSession = neo4jDriver.session(
         )).list();
 
         if (records.isEmpty()) {
-            return null; // Bản ghi không khớp hoặc bị xung đột version.
+            return null; // Record did not match or version conflicted.
         }
         return records.get(0).get("newVersion").asLong();
     });
@@ -467,11 +468,11 @@ try (Session neoSession = neo4jDriver.session(
 }
 ```
 
-`neo4jDriver` được khởi tạo trước, dùng lại trong ứng dụng. `MATCH` yêu cầu node đã tồn tại; `MERGE` có thể tạo node mới nên chỉ dùng khi thực sự muốn upsert theo ràng buộc phù hợp. Nên có constraint bảo đảm định danh duy nhất trong phạm vi được thiết kế, bởi nếu `MATCH` khớp nhiều node thì một statement có thể sửa nhiều node.
+`neo4jDriver` is pre-initialized and reused across the application. `MATCH` requires the node to already exist; `MERGE` can create a new node, so use it only when you truly want upsert under proper constraints. Enforce uniqueness constraints on identifiers within the designed scope, because if `MATCH` matches multiple nodes, one statement could update multiple nodes.
 
-**Khi cần xóa property:** Thay `SET u.city = $city` thành `REMOVE u.city` trong một transaction, vẫn tăng version. Nếu `$city = null` trong lệnh `SET`, Neo4j xóa property; ứng dụng nên dùng lệnh/ý nghĩa REMOVE rõ ràng thay vì vô tình xóa khi mapper tạo null.
+**When removing a property:** Replace `SET u.city = $city` with `REMOVE u.city` inside the same transaction while still incrementing version. If `$city = null` in a `SET` clause, Neo4j deletes the property; applications should use explicit REMOVE commands/intents rather than accidentally deleting when a mapper produces null.
 
-### 8.2. Thay toàn map là thao tác khác
+### 8.2. Replacing the Whole Map Is a Different Operation
 
 ```cypher
 MATCH (u:User {id: $id})
@@ -479,7 +480,7 @@ SET u += {city: 'Đà Nẵng'}
 RETURN u
 ```
 
-Lệnh trên chỉ thêm/đổi `city`. Trong khi đó:
+The command above only adds/changes `city`. In contrast:
 
 ```cypher
 MATCH (u:User {id: $id})
@@ -487,27 +488,27 @@ SET u = {city: 'Đà Nẵng'}
 RETURN u
 ```
 
-Lệnh thứ hai **loại bỏ tất cả properties khác**, kể cả `id`, nếu không có ràng buộc nào chặn thao tác. Không triển khai API PATCH bằng `SET n = $payload`. Với relationship properties, dùng các quy tắc tương tự nhưng còn phải xác định chính xác cạnh nào được thay đổi.
+The second command **strips away all other properties**, including `id`, unless a constraint blocks it. Never implement a PATCH API with `SET n = $payload`. For relationship properties, similar rules apply, plus you must identify the exact edge being modified.
 
-## 9. So sánh thao tác từng store
+## 9. Comparing Operations Across Stores
 
-| Mục tiêu | MongoDB | Redis | Cassandra | Neo4j |
+| Goal | MongoDB | Redis | Cassandra | Neo4j |
 | --- | --- | --- | --- | --- |
-| Thêm/đổi một field hiện có | `$set` path | `HSET` hash field | `UPDATE SET col=?` | `SET n.field=value` |
-| Xóa field | `$unset` | `HDEL` | `DELETE col` hoặc ghi null (tombstone) | `REMOVE n.field` hoặc gán null |
-| Không đổi field không gửi | Không tạo operator cho field | Không gọi lệnh với field đó | Không ghi cột hoặc dùng UNSET binding phù hợp | Không đưa property vào `SET`/map |
-| Nguy cơ ghi đè cả record | `replaceOne`, `$set` object cha | `SET` toàn key, ghi JSON blob | Tạo statement ghi lại mọi cột từ DTO | `SET n = $properties` |
-| Cạnh tranh đồng thời | Conditional filter + version hoặc transaction | Lua/WATCH/MULTI | LWT `IF ...` nếu cần CAS | Transaction + version condition |
-| Xóa nhiều giá trị | `$unset`/transaction, schema migration | `HDEL`/`DEL` có chọn lọc | Tombstone/DELETE ảnh hưởng hiệu năng | REMOVE/SET null, quan hệ cần riêng |
-| Đường tiến hóa schema | Schema linh hoạt nhưng cần validation/migration | Quy ước key/hash, serialization version | Schema CQL cần migration | Property linh hoạt, constraints/index |
+| Add/change existing field | `$set` path | `HSET` hash field | `UPDATE SET col=?` | `SET n.field=value` |
+| Delete field | `$unset` | `HDEL` | `DELETE col` or write null (tombstone) | `REMOVE n.field` or assign null |
+| Leave unsent fields unchanged | Omit operator for field | Do not invoke command on that field | Omit column or use proper UNSET binding | Omit property from `SET`/map |
+| Risk of overwriting whole record | `replaceOne`, `$set` parent object | `SET` full key, writing JSON blob | Building statement writing all columns from DTO | `SET n = $properties` |
+| Concurrent contention | Conditional filter + version or transaction | Lua/WATCH/MULTI | LWT `IF ...` when CAS is needed | Transaction + version condition |
+| Removing many values | `$unset`/transaction, schema migration | Selective `HDEL`/`DEL` | Tombstones/DELETE impact performance | REMOVE/SET null; relationships handled separately |
+| Schema evolution path | Flexible schema, yet needs validation/migration | Key/hash conventions, serialization version | CQL schema requires migration | Flexible properties, constraints/indexes |
 
-Không có một toán tử “update field” chung có semantics giống hệt trên cả bốn kho. Tầng Java nên tạo một **lệnh domain** như `ChangeDisplayName` hoặc `RemoveAvatar` rồi dịch sang thao tác native của store, kèm validation và concurrency control.
+There is no single generic "update field" operator with identical semantics across all four stores. The Java layer should define a **domain command** such as `ChangeDisplayName` or `RemoveAvatar` and translate it to each store's native operations with validation and concurrency control.
 
-## 10. Thiết kế xử lý PATCH trong Java
+## 10. Designing PATCH Handling in Java
 
-### 10.1. Giữ được sự khác nhau giữa missing và null
+### 10.1. Preserving the Difference Between Missing and Null
 
-Giả sử API chọn contract: `displayName` bắt buộc, không được xóa; `avatarUrl` tùy chọn, và JSON `null` nghĩa là yêu cầu xóa. Dùng Jackson `JsonNode` để kiểm tra **sự hiện diện** trước khi đọc giá trị:
+Suppose the API contract defines: `displayName` is required and cannot be removed; `avatarUrl` is optional, and JSON `null` means delete. Use Jackson `JsonNode` to check **presence** before reading values:
 
 ```java
 import com.fasterxml.jackson.databind.JsonNode;
@@ -557,18 +558,18 @@ static void validateKeys(JsonNode patch) {
     }
 }
 
-// Sau khi validateKeys(patch):
+// After validateKeys(patch):
 // FieldChange name = readTextPatch(patch, "displayName", false);
 // FieldChange avatar = readTextPatch(patch, "avatarUrl", true);
 ```
 
-Đối với Merge Patch lồng nhau, parser cần xử lý cây theo semantics merge đệ quy; ví dụ trên là **API PATCH phẳng có quy ước rõ ràng**, không phải một implementation đầy đủ của RFC 7396. Sau parse vẫn phải validate chuỗi rỗng, độ dài URL/tên, quyền và version trước khi gọi driver.
+For nested Merge Patch, the parser must traverse the tree with recursive merge semantics; the example above is a **flat PATCH API with explicit conventions**, not a full RFC 7396 implementation. After parsing, still validate empty strings, URL/name lengths, permissions, and version before calling the driver.
 
-Với dữ liệu kiểu boolean hoặc số, không dùng `if (value)` làm điều kiện “có gửi không”: `false` và `0` là các giá trị có ý nghĩa và phải được SET khi client thực sự gửi.
+For booleans or numbers, never use `if (value)` as a "was it sent?" check: `false` and `0` are meaningful values and must be SET when explicitly sent by the client.
 
-### 10.2. Chuyển domain command thành thao tác lưu trữ
+### 10.2. Translating Domain Commands into Storage Operations
 
-Một luồng xử lý nên giữ nguyên ý định:
+A processing flow should preserve intent:
 
 ```mermaid
 sequenceDiagram
@@ -576,43 +577,43 @@ sequenceDiagram
     participant A as Java API
     participant D as NoSQL store
     C->>A: PATCH + expectedVersion + requestId
-    A->>A: Parse KEEP/SET/REMOVE và whitelist
-    A->>A: Validate quyền, kiểu và invariant
-    A->>D: Update có điều kiện trên ID, tenant và version
-    alt cập nhật thành công
-        D-->>A: version mới
-        A-->>C: 200/204, ETag mới
-    else version sai
-        D-->>A: không khớp điều kiện
-        A-->>C: 409/412 theo hợp đồng
-    else timeout sau khi gửi
-        A->>D: Tra requestId/trạng thái
-        A-->>C: kết quả đã xác minh hoặc trạng thái chưa rõ
+    A->>A: Parse KEEP/SET/REMOVE and allowlist
+    A->>A: Validate permissions, types, and invariants
+    A->>D: Conditional update on ID, tenant, and version
+    alt update succeeds
+        D-->>A: new version
+        A-->>C: 200/204, new ETag
+    else version mismatch
+        D-->>A: condition not matched
+        A-->>C: 409/412 per contract
+    else timeout after send
+        A->>D: Query requestId/state
+        A-->>C: verified outcome or indeterminate status
     end
 ```
 
-Ứng dụng nên kiểm tra `expectedVersion`/ETag hoặc một điều kiện được thiết kế phù hợp. Một request đổi nhiều field của cùng document/hash/node cần **cùng một lần cập nhật có điều kiện** nếu contract cam kết atomicity; không tách thành nhiều lệnh độc lập rồi báo thành công khi lệnh cuối chạy.
+The application should check `expectedVersion`/ETag or an appropriately designed condition. A request modifying multiple fields of the same document/hash/node needs **one single conditional update** if the contract promises atomicity; do not split into independent commands and report success when only the last command ran.
 
-### 10.3. Idempotency và timeout
+### 10.3. Idempotency and Timeouts
 
-Nếu database commit thành công nhưng phản hồi bị mất trên mạng, Java có thể nhận timeout và retry. Đọc lại version giúp biết có thay đổi, nhưng **không đủ để chứng minh request nào đã thay đổi** nếu có nhiều client đồng thời. Với thao tác quan trọng, gắn `requestId` hoặc `operationId` vào bản ghi/audit log hoặc cơ chế deduplication bền vững trong cùng phạm vi giao dịch khi có thể.
+If the database commits successfully but the response is lost on the network, Java may hit a timeout and retry. Reading back `version` confirms a change occurred, yet **does not prove which request made it** under concurrent clients. For critical operations, attach a `requestId` or `operationId` to the record/audit log or a durable deduplication mechanism within the same transaction boundary whenever possible.
 
-- Với lệnh `SET field = constant`, gửi lại có thể ít tác dụng phụ về giá trị nhưng vẫn có thể tăng version, kích hoạt event và ghi timestamp thêm lần nữa.
-- Với `$inc`/`HINCRBY`, retry không có idempotency có thể **cộng hai lần**.
-- Với REMOVE, retry phải phân biệt trường đã xóa bởi chính request trước với trường vốn đã thiếu; hành vi khi xóa trường vắng mặt cần quy định.
-- Retry lỗi tạm thời có giới hạn với backoff, giữ deadline toàn request; lỗi schema, permission, validation và version conflict không tự được giải quyết bằng retry vô hạn.
+- For `SET field = constant`, resending may have little effect on the field's value, yet may still increment version, trigger events, and update timestamps again.
+- For `$inc`/`HINCRBY`, retrying without idempotency can **increment twice**.
+- For REMOVE, retries must distinguish a field removed by the earlier attempt of the same request from a field that was already absent; behavior when removing an absent field must be specified.
+- Retry transient errors with bounded attempts and backoff within an overall request deadline; schema, permission, validation, and version-conflict errors will never resolve through endless retries.
 
-## 11. Thêm, đổi tên và xóa field khi triển khai nhiều phiên bản
+## 11. Adding, Renaming, and Removing Fields Across Multi-Version Deployments
 
-Thao tác thay cấu trúc dữ liệu có thể diễn ra trong môi trường nhiều instance Java và nhiều client còn chạy code cũ. Với field `displayName` chuyển sang `preferredName`, quy trình **expand → migrate → contract** giúp giảm nguy cơ mất dữ liệu:
+Data-structure changes can happen while multiple Java instances and older clients are still running old code. Moving `displayName` to `preferredName` via **expand → migrate → contract** reduces data-loss risk:
 
-1. **Expand:** Thêm khả năng đọc field mới; xác định fallback sang field cũ khi chưa được migrate. Với Cassandra, chạy schema migration thêm cột trước khi code mới ghi.
-2. **Chuyển luồng ghi:** Ghi field mới, và nếu cần duy trì client cũ thì dual-write có thời hạn cùng kiểm soát consistency; không để hai field cùng là nguồn sự thật lâu dài.
-3. **Backfill:** Di chuyển dữ liệu cũ theo từng batch nhỏ, chỉ điền trường mới khi chưa tồn tại hoặc theo version/timestamp; không ghi đè các thay đổi mới của người dùng.
-4. **Verify:** Đối soát số bản ghi, so sánh giá trị, thống kê lỗi, theo dõi client cũ còn đọc field cũ hay không.
-5. **Contract:** Sau khi mọi consumer đã chuyển và có kế hoạch restore/rollback, ngừng ghi/xóa field cũ có kiểm soát. Cân nhắc ảnh hưởng index, TTL, tombstone và ứng dụng phân tích.
+1. **Expand:** Add capability to read the new field; define fallback to the old field when unmigrated. In Cassandra, run schema migration adding the column before new code writes to it.
+2. **Shift writes:** Write the new field, and if old clients must remain supported, dual-write for a bounded period with consistency checks; do not leave both fields as dual sources of truth long-term.
+3. **Backfill:** Migrate historical data in small batches, populating the new field only when absent or guarded by version/timestamp; never overwrite recent user updates.
+4. **Verify:** Reconcile record counts, compare values, track error metrics, and monitor whether old clients still read the legacy field.
+5. **Contract:** Once all consumers have switched and a restore/rollback plan exists, stop writing and remove the legacy field in a controlled manner. Evaluate impacts on indexes, TTL, tombstones, and analytics pipelines.
 
-Ví dụ dữ liệu trong quá trình migrate:
+Example data during migration:
 
 ```json
 {
@@ -623,41 +624,41 @@ Ví dụ dữ liệu trong quá trình migrate:
 }
 ```
 
-Nếu người dùng đổi tên thành “Mai” trong khi backfill đang chạy, chương trình backfill cũ không được ghi lại “Lan” lên `preferredName`. Cần điều kiện “chỉ điền nếu chưa có” hoặc kiểm tra version trong cùng thao tác, rồi có vòng đối soát. Tránh migration theo cách `read old → replace entire record`.
+If a user changes their name to "Mai" while backfill is running, the backfill job must not overwrite `preferredName` back to "Lan". Use a "populate only if absent" or version-checked condition in the same operation, followed by a reconciliation pass. Avoid migrations implemented as `read old → replace entire record`.
 
-### 11.1. Khác biệt giữa “xóa khỏi API” và “xóa dữ liệu”
+### 11.1. Difference Between "Remove from API" and "Delete Data"
 
-Loại bỏ field khỏi response API chưa đồng nghĩa đã xóa field vật lý trong database. Yêu cầu xóa dữ liệu cá nhân cần kiểm tra bản lưu chính, bản sao, cache, event log, backup, hệ tìm kiếm và vòng đời retention theo chính sách; một lệnh `$unset` hoặc `HDEL` chỉ tác động tới một nơi. Cần phân biệt **ẩn khỏi giao diện**, **soft delete**, **xóa field trong schema** và **xóa dữ liệu khỏi toàn hệ thống**.
+Removing a field from an API response is not equivalent to physically deleting it from the database. Personal-data erasure requirements must account for primary stores, replicas, caches, event logs, backups, search indexes, and retention lifecycles per policy; a single `$unset` or `HDEL` affects only one place. Distinguish **hiding from UI**, **soft delete**, **dropping a schema field**, and **purging data system-wide**.
 
-## 12. Quan sát và kiểm thử khả năng giữ nguyên dữ liệu
+## 12. Observing and Testing Preservation Guarantees
 
-Trước và sau PATCH, nên đo cả **những field phải đổi** và **những field phải được giữ nguyên**.
+Before and after a PATCH, verify both **fields that must change** and **fields that must stay untouched**.
 
-| Trường hợp kiểm thử | Cách dựng tình huống | Kết quả chấp nhận |
+| Test case | Setup | Acceptance criterion |
 | --- | --- | --- |
-| Chỉ đổi field A | Gửi PATCH `city`, record có `email`/`points`/`avatarUrl` | `city` đổi; các field khác giữ nguyên |
-| Thêm field mới | Gửi `avatarUrl` khi record chưa có | Field xuất hiện, không mất dữ liệu cũ |
-| Xóa trường tùy chọn | Gửi explicit REMOVE/null theo contract | Đúng trường biến mất; không xóa object cha |
-| Thiếu trường trong request | Bỏ `displayName` khỏi PATCH | Không ghi `null` hay string rỗng vào database |
-| Giá trị đặc biệt | Đặt `false`, `0`, `""` theo các field hợp lệ | Không nhầm thành missing; validation theo nghiệp vụ |
-| JSON lồng nhau | Chỉ sửa `profile.city` | `profile.avatarUrl` và các key sibling không bị xóa |
-| Mảng | Xóa một phần tử theo ID | Không thay sai phần tử do vị trí mảng đổi |
-| Cạnh tranh sửa hai field | Hai client sửa khác field gần như cùng lúc | Hợp đồng version/merge rõ ràng, không lost update |
-| Cạnh tranh sửa cùng field | Cả hai dùng version 7 | Không có hai cập nhật thành công nếu contract dùng CAS |
-| Không có ID hoặc sai tenant | ID tồn tại ở tenant khác | Không cập nhật dữ liệu khác tenant; không tiết lộ quá nhiều |
-| Unknown field | Client cố sửa `role` hoặc `tenantId` | Request bị từ chối; không có thay đổi |
-| Timeout sau commit | Cắt response sau update | Retry/reconcile không nhân đôi số đếm hay event |
-| TTL/tombstone | Redis key có TTL; Cassandra column có TTL | Update không làm biến mất/duy trì ngoài ý muốn các phần dữ liệu |
-| Migration đồng thời | Backfill chạy khi client sửa field mới | Backfill không ghi đè dữ liệu mới |
-| Bulk migration | Chạy trên subset tenant | Đúng số record được cập nhật; có log và kế hoạch phục hồi |
+| Change only field A | Send PATCH `city`, record has `email`/`points`/`avatarUrl` | `city` changes; all other fields preserved |
+| Add new field | Send `avatarUrl` when record lacks it | Field appears, no old data lost |
+| Delete optional field | Send explicit REMOVE/null per contract | Exact field disappears; parent object not deleted |
+| Field omitted from request | Omit `displayName` from PATCH | Does not write `null` or empty string to database |
+| Special values | Set `false`, `0`, `""` on valid fields | Not confused with missing; validated per business rules |
+| Nested JSON | Edit only `profile.city` | `profile.avatarUrl` and sibling keys remain intact |
+| Arrays | Delete one element by ID | Does not delete wrong element if indices shifted |
+| Concurrent edit of two fields | Two clients edit different fields nearly simultaneously | Clear version/merge contract, no lost update |
+| Concurrent edit of same field | Both send version 7 | Two updates cannot both succeed if contract uses CAS |
+| Missing ID or wrong tenant | ID exists under another tenant | Does not edit cross-tenant data; avoids excessive disclosure |
+| Unknown field | Client attempts to edit `role` or `tenantId` | Request rejected; zero mutations |
+| Timeout after commit | Drop response after update | Retry/reconcile does not duplicate counters or events |
+| TTL/tombstones | Redis key has TTL; Cassandra column has TTL | Update does not unintentionally drop or retain data parts |
+| Concurrent migration | Backfill runs while client updates new field | Backfill never overwrites newer data |
+| Bulk migration | Run on subset of tenants | Exact expected records updated; logs and recovery plan exist |
 
-Trong log/metrics, ghi `operationId`, tenant theo dạng phù hợp chính sách, tên trường được phép, loại thao tác, version trước/sau, matched/modified count, lỗi và thời gian. Không log các giá trị nhạy cảm của field, token hoặc mật khẩu. Tận dụng chỉ số query/tombstone/latency để phát hiện tác động sau khi triển khai.
+In logs/metrics, record `operationId`, tenant in policy-compliant form, allowed field names, operation type, before/after versions, matched/modified counts, errors, and duration. Never log sensitive field values, tokens, or passwords. Use query/tombstone/latency metrics to spot post-deployment regressions.
 
-## 13. Bài tập thực hành: cập nhật hồ sơ khách hàng
+## 13. Practice Exercise: Customer Profile Updates
 
-**Bối cảnh:** Ứng dụng Java quản lý hồ sơ khách hàng, cache và graph liên hệ. Nguồn hồ sơ chính ở MongoDB, một bản cache ở Redis Hash, lịch sử chỉnh sửa ở Cassandra và node quan hệ ở Neo4j.
+**Context:** A Java application manages customer profiles, caching, and a contact graph. The primary profile store is MongoDB, a cache lives in a Redis Hash, edit history is in Cassandra, and relationship nodes live in Neo4j.
 
-Định nghĩa ba lệnh nghiệp vụ:
+Define three business commands:
 
 ```text
 ChangeDisplayName(userId, newName, expectedVersion, requestId)
@@ -665,32 +666,31 @@ SetAvatarUrl(userId, newUrl, expectedVersion, requestId)
 RemoveAvatarUrl(userId, expectedVersion, requestId)
 ```
 
-Yêu cầu:
+Requirements:
 
-1. **Hợp đồng dữ liệu:** Xác định field nào được chỉnh sửa, field nào không; xử lý missing, explicit null, chuỗi rỗng và quyền tenant.
-2. **MongoDB:** Viết `updateOne` với `$set`/`$unset` theo dotted path, filter `tenantId + _id + version`. Chứng minh cập nhật `profile.city` không làm mất `profile.avatarUrl`.
-3. **Redis:** Thiết kế Hash cache và Lua/CAS để chỉnh một field theo version; quyết định có cần invalidate cache sau commit MongoDB hay không. Không giả định hai store commit nguyên tử cùng nhau.
-4. **Cassandra:** Lưu lịch sử sự kiện có khóa sự kiện duy nhất hoặc cơ chế idempotency. Nếu cập nhật cột hiện hữu, phân biệt bỏ qua binding với ghi null/tombstone.
-5. **Neo4j:** Viết `SET` và `REMOVE` trên đúng node, bảo vệ version/tenant, tránh `SET n = $map` khi chỉ muốn đổi một property.
-6. **Thử concurrency:** Hai request đồng thời cùng `expectedVersion` phải cho kết quả theo contract; một request không được âm thầm ghi đè request kia.
-7. **Thử timeout:** Mô phỏng mất response sau khi MongoDB commit, sau đó retry cùng `requestId`. Hãy đề xuất cách xác định lệnh đã áp dụng để tránh bắn event hai lần.
-8. **Migrate:** Thêm `preferredName` rồi bỏ `displayName` sau khi code cũ hết dùng. Viết từng bước, điều kiện backfill và phương pháp đối soát.
+1. **Data contract:** Define which fields are editable vs. protected; handle missing, explicit null, empty string, and tenant permissions.
+2. **MongoDB:** Write `updateOne` using `$set`/`$unset` with dotted paths, filtering by `tenantId + _id + version`. Prove that updating `profile.city` does not lose `profile.avatarUrl`.
+3. **Redis:** Design the Hash cache and Lua/CAS to update a single field by version; decide whether cache invalidation is required after MongoDB commit. Do not assume both stores commit atomically together.
+4. **Cassandra:** Store event history with a unique event key or idempotency mechanism. If updating an existing column, distinguish skipping a binding from writing null/tombstones.
+5. **Neo4j:** Write `SET` and `REMOVE` on the exact node, guarding version and tenant, avoiding `SET n = $map` when modifying a single property.
+6. **Concurrency test:** Two concurrent requests sharing `expectedVersion` must behave per contract; one must not silently overwrite the other.
+7. **Timeout test:** Simulate response loss after MongoDB commits, then retry with the same `requestId`. Propose how to determine the command was already applied to avoid emitting duplicate events.
+8. **Migration:** Add `preferredName` and remove `displayName` once old code is retired. Outline each step, backfill condition, and reconciliation method.
 
-**Hướng đánh giá:** Chỉ gọi `$set`, `HSET` hay `SET` không đủ. Lời giải phải trình bày rõ hợp đồng giữ nguyên/xóa, điều kiện nhận diện record, cách chống lost update, thứ tự đồng bộ cache và phép thử chứng minh các field không liên quan được bảo toàn.
+**Evaluation rubric:** Simply calling `$set`, `HSET`, or `SET` is insufficient. Solutions must explicitly present keep/remove contracts, record-matching conditions, lost-update prevention, cache-sync ordering, and tests proving unrelated fields are preserved.
 
-## 14. Checklist trước khi đưa thao tác PATCH vào production
+## 14. Pre-Production Checklist for PATCH Operations
 
-- [ ] Phân biệt KEEP, SET, REMOVE và SET_NULL (nếu cần) từ request trước khi map DTO.
-- [ ] Đã xác định rõ semantics `PUT`, Merge Patch, JSON Patch hoặc PATCH tùy biến.
-- [ ] Có allowlist field/path, kiểm tra schema, quyền và tenant.
-- [ ] Dùng update từng field/path khi nghiệp vụ chỉ thay một phần record; tránh replace toàn bộ ngoài chủ đích.
-- [ ] Có điều kiện version/CAS hoặc mô hình giải quyết cạnh tranh đồng thời được nêu rõ.
-- [ ] Biết semantics của null/missing trong MongoDB, Redis Hash/String, Cassandra và Neo4j.
-- [ ] Kiểm soát arrays/collections, TTL, tombstones, upsert và các side effect khi xóa.
-- [ ] Có idempotency, requestId và xử lý trạng thái ghi chưa rõ khi timeout.
-- [ ] Migration thêm/đổi tên/xóa field có kế hoạch tương thích, backfill, verify và khôi phục.
-- [ ] Test cả field **phải đổi** lẫn field **phải giữ**, nhiều phiên bản client và cập nhật đồng thời.
-- [ ] Theo dõi số record bị ảnh hưởng, lỗi concurrency, hiệu năng, audit và dữ liệu nhạy cảm.
+- [ ] Distinguish KEEP, SET, REMOVE, and SET_NULL (if needed) from requests prior to DTO mapping.
+- [ ] Explicitly specify `PUT`, Merge Patch, JSON Patch, or custom PATCH semantics.
+- [ ] Enforce field/path allowlist, schema validation, authorization, and tenant isolation.
+- [ ] Use field/path-level updates when business logic changes only part of a record; avoid accidental full replacement.
+- [ ] Specify version/CAS conditions or concurrency conflict resolution explicitly.
+- [ ] Understand null/missing semantics in MongoDB, Redis Hash/String, Cassandra, and Neo4j.
+- [ ] Control arrays/collections, TTL, tombstones, upsert, and deletion side effects.
+- [ ] Implement idempotency, `requestId`, and handling for indeterminate writes on timeout.
+- [ ] Plan field add/rename/remove migrations with compatibility, backfill, verification, and rollback.
+- [ ] Test both **fields that must change** and **fields that must stay**, multiple client versions, and concurrent updates.
+- [ ] Monitor affected record counts, concurrency errors, performance, audit logs, and sensitive-data hygiene.
 
-**Tiêu chí hoàn thành:** Một thao tác thêm, thay đổi hoặc xóa trường được coi là thiết kế đúng khi nó **chỉ tác động những field được yêu cầu**, **không làm mất giá trị ở field còn lại**, **giữ được bất biến nghiệp vụ trước cạnh tranh đồng thời**, và **có cách kiểm chứng kết quả, kể cả khi retry, failover hoặc migration**. Với các cơ chế native khác nhau của MongoDB, Redis, Cassandra và Neo4j, ứng dụng Java phải chuyển cùng một ý định nghiệp vụ thành thao tác phù hợp với từng loại lưu trữ.
-
+**Completion criteria:** Adding, changing, or deleting fields is properly designed when it **affects only requested fields**, **loses zero remaining values**, **preserves business invariants under concurrency**, and **provides verifiable outcomes across retries, failovers, and migrations**. Given the distinct native mechanisms of MongoDB, Redis, Cassandra, and Neo4j, the Java application must translate the same business intent into the operation suited to each storage engine.

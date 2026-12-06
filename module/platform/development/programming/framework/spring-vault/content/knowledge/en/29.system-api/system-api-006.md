@@ -1,26 +1,26 @@
-# Đọc, tạo và cập nhật policy trong Vault System API
+# Reading, Creating, and Updating Policies in the Vault System API
 
-## 1. Vì sao quản lý policy là một thao tác hệ thống quan trọng?
+## 1. Why Is Policy Management a Critical System Operation?
 
-Trong module **SPRING_VAULT**, ứng dụng Java sử dụng `VaultTemplate` để đọc KV secrets, tạo dynamic credentials, gọi Transit encryption hoặc yêu cầu chứng thư PKI. Khả năng thực hiện các thao tác đó do **Vault ACL policy** quyết định: policy mô tả những API path nào được phép truy cập và mỗi path cho phép các hành động nào.
+In the **SPRING_VAULT** module, Java applications use `VaultTemplate` to read KV secrets, generate dynamic credentials, invoke Transit encryption, or request PKI certificates. Whether those operations are permitted is determined by **Vault ACL policies**: a policy describes which API paths may be accessed and which actions are allowed on each path.
 
-Ví dụ, dịch vụ `orders-api` chỉ được **đọc** secrets ở `kv/data/apps/orders/*`, trong khi một tác vụ triển khai cần quyền **cập nhật** secrets cho cùng phạm vi. Người vận hành có thể xây dựng hai policy riêng rồi gán chúng cho đúng phương thức xác thực workload (Kubernetes auth, AppRole hoặc cơ chế khác).
+For example, the `orders-api` service should only **read** secrets under `kv/data/apps/orders/*`, whereas a deployment job needs permission to **update** secrets within the same scope. Operators can build two separate policies and attach them to the appropriate workload authentication methods (Kubernetes auth, AppRole, or another mechanism).
 
-Để triển khai và thay đổi quyền một cách có kiểm soát, ta phải biết **đọc, tạo và cập nhật ACL policy** qua **Vault System API** (`sys/policies/acl/...`). Đây là hoạt động quản trị nhạy cảm: cập nhật một policy đang được dùng có thể thay đổi quyền của các token liên quan **ngay khi policy có hiệu lực**, không cần khởi động lại mọi ứng dụng.
+To deploy and adjust permissions in a controlled manner, you must know how to **read, create, and update ACL policies** through the **Vault System API** (`sys/policies/acl/...`). This is a sensitive administrative activity: updating a policy currently in use can change the permissions of associated tokens **as soon as the policy takes effect**, without restarting every application.
 
-Bài học này giúp bạn:
+This lesson helps you:
 
-1. Phân biệt nội dung policy, Vault token và vai trò xác thực workload.
-2. Đọc danh sách policy, đọc nội dung một policy, tạo mới hoặc cập nhật qua CLI và HTTP API.
-3. Gọi API tương ứng từ Java Spring Vault bằng `VaultOperations`/`VaultTemplate`.
-4. Xây dựng quy trình cập nhật an toàn, kiểm chứng policy đã lưu và các quyền cho phép/từ chối.
-5. Nhận diện lỗi thường gặp: 403, 404, sai đường dẫn KV v2, chính sách không có hiệu lực như mong đợi.
+1. Distinguish policy content, Vault tokens, and workload authentication roles.
+2. List policies, read a policy's contents, and create or update policies via the CLI and HTTP API.
+3. Call the corresponding APIs from Java Spring Vault using `VaultOperations`/`VaultTemplate`.
+4. Build a safe update workflow that verifies the stored policy and both allowed and denied permissions.
+5. Recognize common errors: 403, 404, wrong KV v2 paths, and policies not taking effect as expected.
 
-> Phạm vi: **ACL policy**. Vault Enterprise còn có các loại chính sách như RGP/EGP, nhưng cú pháp và endpoint của chúng khác; không dùng các ví dụ ACL trong bài để quản lý chúng.
+> Scope: **ACL policies**. Vault Enterprise also has policy types such as RGP/EGP, whose syntax and endpoints differ; do not use the ACL examples in this lesson to manage them.
 
-## 2. Policy, capability, token và auth role
+## 2. Policy, Capability, Token, and Auth Role
 
-Một ACL policy thường có tên và nội dung HCL hoặc JSON, gồm các khối `path` gắn với danh sách `capabilities`:
+An ACL policy typically has a name and HCL or JSON content, consisting of `path` blocks paired with lists of `capabilities`:
 
 ~~~hcl
 # orders-reader.hcl
@@ -29,74 +29,74 @@ path "kv/data/apps/orders/*" {
 }
 ~~~
 
-Đây là quy tắc **đối với đường dẫn API của Vault**, không phải quyền trực tiếp trong PostgreSQL hoặc quyền trong ứng dụng Java. Token phải được gắn policy này và còn hiệu lực thì mới có thể `read` trên path phù hợp; engine cụ thể vẫn có quy tắc và lỗi riêng.
+This is a rule **for Vault API paths**, not direct permissions inside PostgreSQL or inside the Java application. A token must carry this policy and still be valid in order to `read` on the matching path; the underlying secrets engine still enforces its own rules and errors.
 
-| Khái niệm | Ví dụ | Chức năng |
+| Concept | Example | Function |
 |---|---|---|
-| ACL policy | `orders-reader` | Tập hợp quy tắc `path` / `capabilities` |
-| API path | `kv/data/apps/orders/order-001` | Tài nguyên mà Vault kiểm tra quyền |
-| Capability | `read`, `create`, `update`, `delete`, `list`, `sudo`, `deny` | Hành động Vault cho phép hoặc từ chối trên path |
-| Token | Token sinh từ Kubernetes auth/AppRole | Mang danh sách policy names và danh tính truy cập Vault |
-| Auth role | Role Kubernetes/AppRole cho `orders-api` | Ràng buộc danh tính workload và chính sách được gán khi đăng nhập |
-| Token TTL / renewal | Token có thời hạn | Quyết định token còn đủ điều kiện thực hiện các yêu cầu hay không |
+| ACL policy | `orders-reader` | Collection of `path` / `capabilities` rules |
+| API path | `kv/data/apps/orders/order-001` | Resource on which Vault evaluates permissions |
+| Capability | `read`, `create`, `update`, `delete`, `list`, `sudo`, `deny` | Action Vault allows or denies on the path |
+| Token | Token issued from Kubernetes auth/AppRole | Carries the list of policy names and identity accessing Vault |
+| Auth role | Kubernetes/AppRole role for `orders-api` | Binds workload identity and policies assigned upon login |
+| Token TTL / renewal | Token with a lifetime | Determines whether the token remains eligible to perform requests |
 
-**Capability không phải tên HTTP method theo nghĩa tuyệt đối.** Nhiều API có ánh xạ quen thuộc: `read` thường là GET, `list` thường là LIST, `update` thường là POST/PUT. Nhưng một lệnh GET có thể **tạo** dynamic database credentials (`database/creds/<role>`), và capability cần thiết vẫn là `read` cho API path đó.
+**Capabilities are not HTTP method names in an absolute sense.** Many APIs follow familiar mappings: `read` is often GET, `list` is often LIST, and `update` is often POST/PUT. Yet a GET request can **generate** dynamic database credentials (`database/creds/<role>`), and the required capability is still `read` for that API path.
 
-### Các capability cần nhớ
+### Capabilities to Remember
 
-| Capability | Ý nghĩa thường gặp | Ví dụ |
+| Capability | Typical Meaning | Example |
 |---|---|---|
-| `create` | Tạo tài nguyên qua API hỗ trợ | Tạo secret KV tại path mới |
-| `read` | Đọc thông tin qua API | GET dữ liệu KV v2 `kv/data/...` |
-| `update` | Sửa/ghi dữ liệu qua API | Ghi secret hoặc cập nhật policy |
-| `delete` | Xóa tài nguyên | Xóa một secret hoặc policy (theo endpoint) |
-| `list` | Liệt kê tên các phần tử | Liệt kê ACL policy names, KV metadata keys |
-| `sudo` | Quyền bổ sung cho API path root-protected | Dùng khi endpoint thực sự yêu cầu; không cấp đại trà |
-| `deny` | Từ chối quyền trên path | Có độ ưu tiên cao hơn các capability cho phép |
+| `create` | Create a resource via a supporting API | Create a KV secret at a new path |
+| `read` | Read information via an API | GET KV v2 data `kv/data/...` |
+| `update` | Modify/write data via an API | Write a secret or update a policy |
+| `delete` | Delete a resource | Delete a secret or policy (depending on endpoint) |
+| `list` | List names of items | List ACL policy names, KV metadata keys |
+| `sudo` | Additional privilege for root-protected API paths | Use only when the endpoint actually requires it; never grant broadly |
+| `deny` | Deny permissions on a path | Takes precedence over allowing capabilities |
 
-Policy tên `orders-reader` không tự được gán cho mọi token. Sau khi tạo, người vận hành phải gắn policy vào role xác thực, token hoặc entity theo mô hình đang dùng. **Tạo/cập nhật policy** và **gán policy cho workload** là hai thao tác riêng.
+A policy named `orders-reader` is not automatically attached to every token. After creating it, the operator must bind the policy to an authentication role, token, or entity per the model in use. **Creating/updating a policy** and **assigning a policy to a workload** are two separate operations.
 
-Ngược lại, khi **nội dung** của một policy đã được gán cho token được cập nhật, Vault đánh giá quyền theo nội dung policy mới. Đừng giả định phải phát hành lại token để thay đổi có hiệu lực. Việc đổi **danh sách tên policy** gán qua auth role có vòng đời riêng; các token đã cấp cần được kiểm tra theo cơ chế phát hành/renewal thực tế.
+Conversely, when the **contents** of a policy already attached to a token are updated, Vault evaluates permissions using the new policy contents. Do not assume tokens must be re-issued for the change to take effect. Changing the **list of policy names** assigned via an auth role has a different lifecycle; already-issued tokens must be checked against the actual issuance/renewal mechanism.
 
-## 3. Các endpoint thuộc Vault System API
+## 3. Vault System API Endpoints
 
-API hiện hành để quản lý ACL policy nằm dưới `/v1/sys/policies/acl`. Những path dưới đây tính từ gốc `/v1`:
+The current API for managing ACL policies resides under `/v1/sys/policies/acl`. The paths below are relative to `/v1`:
 
-| Mục đích | HTTP method | Vault path | Tương ứng CLI |
+| Purpose | HTTP method | Vault path | CLI Equivalent |
 |---|---|---|---|
-| Liệt kê tên ACL policies | `LIST` | `sys/policies/acl` | `vault policy list` |
-| Đọc nội dung policy | `GET` | `sys/policies/acl/:name` | `vault policy read <name>` |
-| Tạo policy mới | `POST` | `sys/policies/acl/:name` | `vault policy write <name> <file>` |
-| Cập nhật policy hiện có | `POST` | `sys/policies/acl/:name` | `vault policy write <name> <file>` |
-| Xóa policy (ngoài luồng bài học chính) | `DELETE` | `sys/policies/acl/:name` | `vault policy delete <name>` |
+| List ACL policy names | `LIST` | `sys/policies/acl` | `vault policy list` |
+| Read policy content | `GET` | `sys/policies/acl/:name` | `vault policy read <name>` |
+| Create a new policy | `POST` | `sys/policies/acl/:name` | `vault policy write <name> <file>` |
+| Update an existing policy | `POST` | `sys/policies/acl/:name` | `vault policy write <name> <file>` |
+| Delete a policy (outside main lesson flow) | `DELETE` | `sys/policies/acl/:name` | `vault policy delete <name>` |
 
-**Tạo và cập nhật là cùng một endpoint upsert**: nếu tên policy chưa tồn tại, Vault tạo nó; nếu tên đã tồn tại, nội dung được thay bằng tài liệu mới. Endpoint này không được hiểu là phép “thêm vài dòng vào policy cũ”. Mọi cập nhật cần gửi **toàn bộ nội dung mong muốn**.
+**Create and update share the same upsert endpoint**: if the policy name does not exist yet, Vault creates it; if it already exists, the contents are replaced with the new document. This endpoint must not be thought of as "appending a few lines to the old policy". Every update must send **the complete desired content**.
 
-Tài liệu Vault còn mô tả endpoint cũ `sys/policy/:name` (dạng số ít) để quản lý ACL policy. Các phiên bản Spring Vault có thể sử dụng endpoint cũ cho `VaultSysOperations`. Khi code ứng dụng gọi API trực tiếp, hãy chọn **một endpoint rõ ràng** rồi kiểm tra field response tương ứng:
+Vault documentation also describes the legacy endpoint `sys/policy/:name` (singular) for managing ACL policies. Versions of Spring Vault may use the legacy endpoint in `VaultSysOperations`. When application code calls the API directly, pick **one explicit endpoint** and verify the corresponding response field:
 
-| API | Đọc nội dung qua response | Ghi policy |
+| API | Reading Content from Response | Writing Policy |
 |---|---|---|
-| `sys/policies/acl/:name` | Trường `policy` trong dữ liệu phản hồi | Body chứa `policy` |
-| `sys/policy/:name` | Thường có trường `rules` trong response cũ | Body theo contract endpoint cũ |
-| `VaultOperations.opsForSys()` | Object `Policy` (hạn chế khi nguồn lưu dưới dạng HCL) | `createOrUpdatePolicy(String, Policy)` |
+| `sys/policies/acl/:name` | `policy` field in response data | Body containing `policy` |
+| `sys/policy/:name` | Typically `rules` field in legacy response | Body matching legacy endpoint contract |
+| `VaultOperations.opsForSys()` | `Policy` object (limited when source is stored as HCL) | `createOrUpdatePolicy(String, Policy)` |
 
-Cần phân biệt cả request method: endpoint ACL `sys/policies/acl/:name` dùng `POST` theo HTTP API chính thức; Spring `VaultOperations.write(...)` gửi POST phù hợp. Đừng ghép các field `rules` và `policy` từ hai endpoint thành một định dạng mà server không hiểu.
+Also distinguish the HTTP request method: the ACL endpoint `sys/policies/acl/:name` uses `POST` per the official HTTP API; Spring's `VaultOperations.write(...)` sends an appropriate POST. Never mix the `rules` and `policy` fields from the two endpoints into a format the server does not understand.
 
-## 4. Viết policy tối thiểu cho workload Spring Vault
+## 4. Writing a Least-Privilege Policy for a Spring Vault Workload
 
-Giả sử secret engine KV v2 được mount tại `kv/`; ứng dụng chỉ đọc các secret thuộc `apps/orders/`. Policy đầu tiên:
+Suppose a KV v2 secrets engine is mounted at `kv/`, and the application only reads secrets under `apps/orders/`. Initial policy:
 
 ~~~hcl
-# orders-reader.hcl — phiên bản 1
+# orders-reader.hcl — version 1
 path "kv/data/apps/orders/*" {
   capabilities = ["read"]
 }
 ~~~
 
-Nếu ứng dụng phải liệt kê các key dưới prefix, cần thêm quyền riêng trên **metadata endpoint** của KV v2:
+If the application must list keys under a prefix, add separate permissions on KV v2's **metadata endpoint**:
 
 ~~~hcl
-# orders-reader.hcl — phiên bản 2
+# orders-reader.hcl — version 2
 path "kv/data/apps/orders/*" {
   capabilities = ["read"]
 }
@@ -110,16 +110,16 @@ path "kv/metadata/apps/orders/*" {
 }
 ~~~
 
-Sự khác biệt quan trọng:
+Key differences:
 
-- `kv/data/apps/orders/*`: đường dẫn để đọc giá trị KV v2.
-- `kv/metadata/apps/orders`: đường dẫn `LIST` để lấy tên key trong thư mục.
-- `kv/metadata/apps/orders/*`: cần khi duyệt sâu thêm các thư mục con, tùy hành vi client.
-- Các path trong policy là **đường dẫn API thực tế**. Khi dùng `VaultKeyValueOperations`, mã Java thường truyền key logic mà Spring Vault tự ánh xạ sang `/data/` hoặc `/metadata/`.
+- `kv/data/apps/orders/*`: path to read KV v2 secret values.
+- `kv/metadata/apps/orders`: `LIST` path to retrieve key names in the folder.
+- `kv/metadata/apps/orders/*`: needed when traversing deeper subfolders, depending on client behavior.
+- Paths inside policies are **actual API paths**. When using `VaultKeyValueOperations`, Java code typically passes a logical key that Spring Vault maps to `/data/` or `/metadata/`.
 
-Nếu repository chỉ gọi `getById`, quyền `list` có thể không cần thiết. Liệt kê tên key có thể để lộ thông tin về cấu trúc dữ liệu, và danh sách do Vault trả về không được lọc theo quyền `read` từng key; chỉ cấp `list` trên thư mục ứng dụng thật sự cần duyệt.
+If a repository only calls `getById`, `list` permission may be unnecessary. Listing key names can expose information about data layout, and the list returned by Vault is not filtered by per-key `read` permissions; grant `list` only on folders the application genuinely needs to browse.
 
-Một ví dụ khác, nếu Java gọi Transit để mã hóa dữ liệu mà không phải đọc raw key material:
+As another example, if Java calls Transit to encrypt data without reading raw key material:
 
 ~~~hcl
 path "transit/encrypt/orders-key" {
@@ -131,45 +131,45 @@ path "transit/decrypt/orders-key" {
 }
 ~~~
 
-Các path đó minh họa việc policy bao phủ **nhiều secret engines**. Chúng không mặc định cấp quyền quản lý khóa Transit hay quản lý cấu hình Vault.
+Those paths illustrate a policy spanning **multiple secrets engines**. They do not implicitly grant Transit key management or Vault configuration permissions.
 
-## 5. Thực hành đọc, tạo, cập nhật policy bằng Vault CLI
+## 5. Hands-On Reading, Creating, and Updating Policies with the Vault CLI
 
-Trong bài thực hành, phân tách hai danh tính:
+In the lab, separate two identities:
 
-- **Operator:** có quyền quản lý ACL policies và cấu hình auth role; dùng trong bước triển khai policy.
-- **Workload:** chỉ có các quyền nghiệp vụ cần thiết; dùng trong bước kiểm chứng. Không dùng token root của operator cho kiểm thử quyền workload.
+- **Operator:** has permissions to manage ACL policies and configure auth roles; used during policy deployment.
+- **Workload:** has only the required business permissions; used during verification. Never use an operator/root token to test workload permissions.
 
-Giả định đã có `VAULT_ADDR` và cách đăng nhập an toàn. Những lệnh bên dưới chỉ được chạy trên **Vault dev/staging cô lập** với tên policy dành riêng cho bài tập.
+Assume `VAULT_ADDR` and a secure login method are configured. The commands below must only be run on an **isolated dev/staging Vault** using policy names dedicated to the exercise.
 
-### 5.1. Liệt kê policy và đọc policy có sẵn
+### 5.1. Listing Policies and Reading an Existing Policy
 
 ~~~bash
 vault policy list
 vault policy read default
 ~~~
 
-Lệnh đầu trả danh sách tên, lệnh sau hiển thị nội dung policy `default`. Đọc `default` để hiểu cách nó được dùng; **không chỉnh sửa default/root policy** trong bài thực hành.
+The first command returns the list of policy names; the second displays the contents of the `default` policy. Read `default` to understand how it is used; **do not modify the `default` or `root` policy** in this lab.
 
-Kiểm tra policy `orders-reader` trước khi tạo:
+Check the `orders-reader` policy before creating it:
 
 ~~~bash
 vault policy read orders-reader
 ~~~
 
-Nếu chưa tồn tại, đây có thể là lỗi `not found`. Đối với pipeline tự động, phải phân biệt **chưa tồn tại** với **thiếu quyền đọc** hoặc **không kết nối được Vault**. Không suy đoán “policy không tồn tại” từ mọi lỗi.
+If it does not exist yet, this may return a `not found` error. In automated pipelines, distinguish **does not exist** from **missing read permission** or **cannot connect to Vault**. Do not infer "policy does not exist" from every error.
 
-### 5.2. Tạo policy mới từ HCL
+### 5.2. Creating a New Policy from HCL
 
-Tạo một file `orders-reader.hcl` chứa chính xác nội dung phiên bản 1 ở mục trước. Kiểm tra cú pháp file bằng:
+Create a file `orders-reader.hcl` containing the exact contents of version 1 from the previous section. Validate file syntax with:
 
 ~~~bash
 vault policy fmt orders-reader.hcl
 ~~~
 
-Lệnh định dạng giúp kiểm tra cú pháp HCL nhưng không chứng minh policy đúng nghĩa nghiệp vụ. Hãy duyệt từng path và capability trước khi ghi.
+The format command validates HCL syntax but does not prove the policy is semantically right for business requirements. Review each path and capability before writing.
 
-Dùng tài khoản operator:
+Using the operator account:
 
 ~~~bash
 vault policy write orders-reader orders-reader.hcl
@@ -177,26 +177,26 @@ vault policy read orders-reader
 vault policy list
 ~~~
 
-Sau lệnh `write`, cần đọc lại để xác nhận tên policy và nội dung mong đợi đã được Vault lưu. Không chỉ dựa vào exit code 0 của lệnh ghi.
+After `write`, read back to confirm the policy name and expected contents were stored by Vault. Do not rely solely on exit code 0 from the write command.
 
-### 5.3. Cập nhật policy cùng tên
+### 5.3. Updating a Policy Under the Same Name
 
-Khi ứng dụng cần thêm `findAll`, thay **toàn bộ nội dung file** bằng phiên bản 2 gồm quyền `read` trên `data` và `list` trên `metadata`.
+When the application adds `findAll`, replace **the entire file contents** with version 2 containing `read` on `data` and `list` on `metadata`.
 
 ~~~bash
-# Dùng đúng file mới, đã được review và format.
+# Use the new, reviewed, and formatted file.
 vault policy fmt orders-reader.hcl
 vault policy write orders-reader orders-reader.hcl
 vault policy read orders-reader
 ~~~
 
-Lệnh `write` lần thứ hai **cập nhật policy đang tồn tại**. Token vốn đã mang policy `orders-reader` sẽ chịu ảnh hưởng của các quy tắc mới khi Vault đánh giá các request tiếp theo.
+The second `write` command **updates the existing policy**. Tokens already carrying the `orders-reader` policy will be governed by the new rules when Vault evaluates subsequent requests.
 
-Đây là hành động ảnh hưởng tới quyền truy cập thực tế. Trước khi nâng quyền, cần biết workload nào đang dùng policy; trước khi hạ quyền, cần biết workload nào có thể bị từ chối và cần rollback ra sao.
+This action affects live access permissions. Before expanding permissions, know which workloads use the policy; before narrowing permissions, know which workloads may be denied and how to roll back.
 
-### 5.4. Kiểm chứng capability thay vì chỉ đọc văn bản
+### 5.4. Verifying Capabilities Rather Than Only Reading Text
 
-Sau khi dùng workload token thật, chạy:
+Using a real workload token, run:
 
 ~~~bash
 vault token capabilities kv/data/apps/orders/order-001
@@ -205,41 +205,41 @@ vault token capabilities kv/data/apps/payments/payment-001
 vault token capabilities sys/policies/acl/orders-reader
 ~~~
 
-Với policy `orders-reader` phiên bản 2 và **không có policy khác cấp thêm quyền**:
+With `orders-reader` version 2 and **no other policy granting extra permissions**:
 
-| Path | Kết quả mong đợi |
+| Path | Expected Result |
 |---|---|
-| `kv/data/apps/orders/order-001` | Có `read` |
-| `kv/metadata/apps/orders` | Có `list` |
-| `kv/data/apps/payments/payment-001` | Không được `read` |
-| `sys/policies/acl/orders-reader` | Không được quyền ghi/sửa policy |
+| `kv/data/apps/orders/order-001` | Has `read` |
+| `kv/metadata/apps/orders` | Has `list` |
+| `kv/data/apps/payments/payment-001` | Does not have `read` |
+| `sys/policies/acl/orders-reader` | No write/modify policy permission |
 
-Cần xác minh thêm bằng thao tác thực qua Spring Vault hoặc CLI, vì `vault token capabilities` đánh giá capability cho path chứ không đảm bảo secret đó tồn tại hay backend đang khỏe.
+Verify further with an actual operation via Spring Vault or the CLI, because `vault token capabilities` evaluates capabilities for a path without guaranteeing that the secret exists or the backend is healthy.
 
-Ví dụ:
+For example:
 
 ~~~bash
-# Với token có quyền đọc secret; secret phải tồn tại trong môi trường test.
+# With a token authorized to read secrets; secret must exist in the test environment.
 vault kv get -mount=kv apps/orders/order-001
 
-# Chỉ chạy khi policy đã có list và prefix chứa các key trong test.
+# Run only after the policy has list and the prefix contains test keys.
 vault kv list -mount=kv apps/orders/
 ~~~
 
-Nếu secret không tồn tại, việc đọc có thể trả “not found” dù capability `read` đúng. Không coi mọi HTTP 404 là lỗi ACL.
+If the secret does not exist, reading may return "not found" even though the `read` capability is correct. Do not treat every HTTP 404 as an ACL error.
 
-## 6. Thao tác cùng chức năng qua HTTP API
+## 6. Performing the Same Operations via the HTTP API
 
-Khi tích hợp CI/CD hoặc service vận hành, có thể gọi trực tiếp HTTP API thay vì CLI. Hãy dùng kết nối TLS đã xác minh danh tính máy chủ; token operator được lấy từ cơ chế credential an toàn, không ghi cứng trong mã nguồn.
+When integrating CI/CD or an operations service, you can call the HTTP API directly instead of the CLI. Use a TLS connection with verified server identity; obtain the operator token via a secure credential mechanism rather than hardcoding it in source code.
 
-### 6.1. Liệt kê
+### 6.1. Listing
 
 ~~~http
 LIST /v1/sys/policies/acl
 X-Vault-Token: <operator-token>
 ~~~
 
-Ví dụ `curl`:
+`curl` example:
 
 ~~~bash
 curl --fail-with-body --silent --show-error \
@@ -248,9 +248,9 @@ curl --fail-with-body --silent --show-error \
   "$VAULT_ADDR/v1/sys/policies/acl"
 ~~~
 
-Response có thể có danh sách trong `data.keys`; tùy công cụ hiển thị có thể thấy thêm trường `keys` ở top-level. Nếu thư viện HTTP/proxy không hỗ trợ method LIST, hãy theo hướng dẫn API phiên bản Vault thực dùng về cách liệt kê, tránh tự thay bừa thành GET.
+The response may carry the list in `data.keys`; depending on client formatting, a top-level `keys` field may also appear. If an HTTP library or proxy does not support the `LIST` method, follow the exact Vault API documentation for your version on listing alternatives rather than blindly switching to `GET`.
 
-### 6.2. Đọc một policy
+### 6.2. Reading a Policy
 
 ~~~http
 GET /v1/sys/policies/acl/orders-reader
@@ -263,7 +263,7 @@ curl --fail-with-body --silent --show-error \
   "$VAULT_ADDR/v1/sys/policies/acl/orders-reader"
 ~~~
 
-Cấu trúc phản hồi thường có dạng:
+The response structure typically looks like:
 
 ~~~json
 {
@@ -274,9 +274,9 @@ Cấu trúc phản hồi thường có dạng:
 }
 ~~~
 
-Đây là ví dụ minh họa phần nội dung quan trọng. Response thực còn có thể có các trường metadata như `request_id` và `warnings`.
+This illustrates the core content. Real responses may also include metadata fields such as `request_id` and `warnings`.
 
-### 6.3. Tạo hoặc cập nhật policy
+### 6.3. Creating or Updating a Policy
 
 ~~~http
 POST /v1/sys/policies/acl/orders-reader
@@ -288,13 +288,13 @@ X-Vault-Token: <operator-token>
 }
 ~~~
 
-Body yêu cầu là JSON có trường `policy` chứa **nội dung HCL dạng chuỗi**, không phải JSON object với key `path` ở top-level. Nếu dùng Java Spring Vault hoặc công cụ JSON serializer, để serializer escape dấu ngoặc kép và xuống dòng; đừng tự ghép chuỗi JSON bằng phép nối không an toàn.
+The request body is JSON with a `policy` field containing **the HCL content as a string**, not a JSON object with a top-level `path` key. When using Java Spring Vault or a JSON serializer, let the serializer escape quotes and newlines; do not build JSON strings via unsafe string concatenation.
 
-Không gửi payload rỗng hoặc thiếu toàn bộ nội dung đã duyệt để “cập nhật một quyền nhỏ”. Endpoint create/update là upsert và có thể ghi đè chính sách đang dùng.
+Never send an empty payload or omit parts of approved content to "update one small permission". The create/update endpoint is an upsert and can overwrite the live policy.
 
-## 7. Java Spring Vault: đọc và ghi ACL policy từ VaultOperations
+## 7. Java Spring Vault: Reading and Writing ACL Policies via VaultOperations
 
-`VaultTemplate` triển khai `VaultOperations` và có các phương thức `read`, `write`, `list`. Để làm việc với HCL policy qua **API `sys/policies/acl` hiện hành**, có thể triển khai một adapter Java đơn giản.
+`VaultTemplate` implements `VaultOperations` and provides `read`, `write`, and `list`. To work with HCL policies through the **current `sys/policies/acl` API**, you can implement a simple Java adapter.
 
 ~~~java
 import java.util.List;
@@ -345,9 +345,9 @@ public final class VaultAclPolicyAdmin {
             throw new IllegalArgumentException("Policy HCL must not be blank");
         }
 
-        // operatorVault.write() gửi POST đến sys/policies/acl/:name.
-        // Phần review, so sánh với bản hiện tại và quyền phê duyệt
-        // phải được xử lý trước khi gọi method này.
+        // operatorVault.write() sends POST to sys/policies/acl/:name.
+        // Review, diffing against current state, and change approval
+        // must be completed before calling this method.
         operatorVault.write(
             policyPath(policyName),
             Map.of("policy", hcl)
@@ -364,18 +364,18 @@ public final class VaultAclPolicyAdmin {
 }
 ~~~
 
-Các điểm kỹ thuật:
+Technical notes:
 
-- Adapter dùng **operatorVault** là instance `VaultOperations` đã đăng nhập bằng danh tính có quyền quản lý policy, **không** sử dụng Vault client của ứng dụng nghiệp vụ.
-- `readHcl` lấy `response.getData().get("policy")` theo contract của `sys/policies/acl/:name`; nó không dựa trên field `rules` của endpoint cũ.
-- `createOrUpdate` sẽ tạo **hoặc cập nhật** cùng tên policy. Kết quả thành công từ `write` không thay cho readback và kiểm tra quyền thực tế.
-- `operatorVault.list(...)` trả danh sách tên hoặc `null` khi không có kết quả theo contract client. Một danh sách trống cũng cần được phân biệt với lỗi xác thực hoặc endpoint bằng observability thích hợp.
-- Kiểm tra `policyName` trước khi ghép URL giúp tránh tên chứa dấu `/`, chuỗi path không mong muốn hoặc injection. Cần chốt naming convention phù hợp tổ chức.
-- API chịu sự điều khiển bởi Vault namespace và token được cấu hình cho `operatorVault`. Đổi namespace có thể làm cùng tên policy trỏ đến phạm vi khác.
+- The adapter uses **operatorVault**, a `VaultOperations` instance logged in with an identity authorized to manage policies—**never** the business application's Vault client.
+- `readHcl` reads `response.getData().get("policy")` per the `sys/policies/acl/:name` contract; it does not rely on the legacy endpoint's `rules` field.
+- `createOrUpdate` creates **or updates** the named policy. A successful `write` return does not substitute for readback and effective permission checks.
+- `operatorVault.list(...)` returns a list of names or `null` when no entries exist per the client contract. An empty list must still be distinguished from auth or endpoint errors via proper observability.
+- Validating `policyName` before constructing the URL prevents names containing `/`, unexpected path segments, or injection. Standardize a naming convention appropriate for your organization.
+- The API is governed by the Vault namespace and token configured on `operatorVault`. Switching namespaces can make the same policy name point to a different scope.
 
-**Lưu ý thiết kế:** `readHcl` có thể ném ngoại lệ nếu chưa tồn tại policy hoặc không có quyền đọc. Với pipeline cần quyết định create/update, hãy **phân loại HTTP 404 và 403** bằng loại exception/response của client đang dùng trước khi chọn bước tiếp theo. Không coi mọi ngoại lệ là “chưa tồn tại”.
+**Design note:** `readHcl` may throw an exception if the policy does not yet exist or read permission is missing. In a pipeline deciding between create and update, **classify HTTP 404 vs. 403** using your client's exception/response types before choosing the next step. Never treat every exception as "does not exist".
 
-### Ví dụ gọi từ service vận hành
+### Example Call from an Operations Service
 
 ~~~java
 String policyName = "orders-reader";
@@ -390,8 +390,8 @@ String desiredHcl = """
 
 VaultAclPolicyAdmin admin = new VaultAclPolicyAdmin(operatorVault);
 
-// Trong chương trình thực tế: đọc hiện trạng, tạo diff và lấy
-// phê duyệt thay đổi trước khi thao tác ghi.
+// In production tooling: read current state, compute diff, and obtain
+// change approval before performing the write.
 admin.createOrUpdate(policyName, desiredHcl);
 
 String storedHcl = admin.readHcl(policyName);
@@ -400,11 +400,11 @@ if (!storedHcl.contains("kv/data/apps/orders/*")) {
 }
 ~~~
 
-Đoạn kiểm tra `contains` chỉ minh họa bước đọc lại; **không đủ** cho xác nhận policy tương đương ngữ nghĩa. Trong hệ thống triển khai cần đọc toàn bộ nội dung, so sánh hoặc parse được quy tắc tương ứng và chạy test capability. Vault có thể trả nội dung với khác biệt định dạng, nên không phụ thuộc duy nhất vào so sánh chuỗi nếu mục tiêu là tương đương policy.
+The `contains` check only illustrates the readback step; it is **not sufficient** to prove semantic policy equivalence. In deployment tooling, read the full content, compare or parse the corresponding rules, and run capability tests. Vault may return content with formatting differences, so do not rely solely on raw string equality when semantic equivalence is the goal.
 
-## 8. Spring Vault VaultSysOperations: API quản trị bậc cao
+## 8. Spring Vault VaultSysOperations: High-Level Administrative API
 
-Ngoài `VaultOperations.read/write`, Spring Vault còn cung cấp `VaultSysOperations`:
+In addition to `VaultOperations.read/write`, Spring Vault provides `VaultSysOperations`:
 
 ~~~java
 import org.springframework.vault.core.VaultOperations;
@@ -413,10 +413,10 @@ import org.springframework.vault.support.Policy;
 
 VaultSysOperations sys = operatorVault.opsForSys();
 
-// Đọc danh sách tên policy qua abstraction Spring Vault:
+// Read policy name list via the Spring Vault abstraction:
 java.util.List<String> names = sys.getPolicyNames();
 
-// Tạo một policy từ model Policy do Spring Vault cung cấp:
+// Build a policy using Spring Vault's Policy model:
 Policy policy = Policy.of(
     Policy.Rule.builder()
         .path("kv/data/apps/orders/*")
@@ -426,21 +426,21 @@ Policy policy = Policy.of(
 sys.createOrUpdatePolicy("orders-reader", policy);
 ~~~
 
-`VaultSysOperations` hướng tới các thao tác quản trị đã được Spring Vault đóng gói. Có một **giới hạn cần nhớ**: API `sys.getPolicy(name)` làm việc với model `Policy` và theo tài liệu Spring Vault, **không thể đọc lại policy nếu nguồn biểu diễn là HCL**; nó có thể báo `UnsupportedOperationException`. Vì vậy:
+`VaultSysOperations` targets administrative operations wrapped by Spring Vault. There is one **important limitation to remember**: `sys.getPolicy(name)` operates on the `Policy` model and, per Spring Vault documentation, **cannot read back a policy stored in HCL**; it may throw `UnsupportedOperationException`. Therefore:
 
-- Khi muốn đọc/ghi tài liệu **HCL đầy đủ**, chọn CLI `vault policy read/write` hoặc adapter dùng `VaultOperations` và field `policy` của API hiện hành.
-- Khi quản lý policy qua object `Policy` của Spring Vault, có thể dùng `VaultSysOperations.createOrUpdatePolicy` và `getPolicyNames`.
-- Không mặc định các phương thức của `VaultSysOperations` luôn dùng endpoint `sys/policies/acl`. Một số phiên bản sử dụng API cũ `sys/policy`; cần kiểm tra quyền ACL trên **đường dẫn thực** do client gọi.
+- When you need to read/write **full HCL** documents, choose `vault policy read/write` via CLI or an adapter using `VaultOperations` and the `policy` field of the current API.
+- When managing policies via Spring Vault's `Policy` object, you can use `VaultSysOperations.createOrUpdatePolicy` and `getPolicyNames`.
+- Do not assume `VaultSysOperations` methods always target `sys/policies/acl`. Some versions use the legacy `sys/policy` API; verify ACL permissions on the **actual path** called by the client.
 
-Việc tồn tại cả hai API không có nghĩa cần ghi policy qua cả hai. Chọn một cơ chế nhất quán cho từng công cụ triển khai, ghi rõ tên endpoint và xác minh trạng thái từ Vault.
+The existence of both APIs does not mean you should write policies through both. Pick one consistent mechanism per deployment tool, document the exact endpoint, and verify state in Vault.
 
-## 9. Phân quyền để ai được đọc và ai được sửa policy?
+## 9. Permissions: Who May Read and Who May Modify Policies?
 
-Quyền **quản lý policy** khác quyền **sử dụng policy**. Một ứng dụng chỉ cần đọc secrets không nên có bất kỳ `create`/`update` trên `sys/policies/acl/*`.
+Permission to **manage policies** is distinct from permission to **use policies**. An application that only needs to read secrets must never have `create`/`update` on `sys/policies/acl/*`.
 
-### 9.1. Policy cấp quyền read-only cho auditor
+### 9.1. Read-Only Policy for an Auditor
 
-Ví dụ người kiểm toán chỉ cần liệt kê và đọc nội dung những policy đã được duyệt:
+Example for an auditor who only needs to list and read approved policies:
 
 ~~~hcl
 # acl-policy-auditor.hcl
@@ -453,26 +453,26 @@ path "sys/policies/acl/orders-reader" {
 }
 ~~~
 
-Nếu operator chỉ cần một policy cụ thể, đừng cấp `read` trên `sys/policies/acl/*` toàn cục. Kết quả `LIST` cung cấp **tên policy trên phạm vi truy vấn**; đánh giá mức độ nhạy cảm trước khi cho phép liệt kê toàn cục.
+If an operator only needs one specific policy, do not grant global `read` on `sys/policies/acl/*`. `LIST` output exposes **policy names within the queried scope**; assess sensitivity before allowing global listing.
 
-### 9.2. Quyền triển khai policy giới hạn tên
+### 9.2. Name-Scoped Policy Deployment Permissions
 
-Một pipeline được ủy quyền sửa **đúng một** policy có thể được cấp trên path tên đó:
+A pipeline authorized to modify **exactly one** policy can be scoped to that named path:
 
 ~~~hcl
-# acl-policy-deployer.hcl — ví dụ theo endpoint ACL hiện hành
+# acl-policy-deployer.hcl — example using the current ACL endpoint
 path "sys/policies/acl/orders-reader" {
   capabilities = ["create", "read", "update"]
 }
 ~~~
 
-Đây chỉ là **điểm khởi đầu theo nguyên tắc ít quyền nhất**. Một số thao tác hệ thống root-protected hoặc cấu hình phiên bản Vault có thể cần thêm `sudo` trên chính path được phép; phải xác minh bằng `vault token capabilities` và một lần thử có kiểm soát. Không cấp `sudo` toàn bộ `sys/*` chỉ vì pipeline gặp 403.
+This is only a **least-privilege starting point**. Certain root-protected system operations or Vault version settings may require `sudo` on the permitted path; verify with `vault token capabilities` and a controlled test. Never grant `sudo` across all of `sys/*` just because a pipeline hit 403.
 
-Hạn chế này cũng **không bảo đảm** pipeline an toàn tuyệt đối: người có quyền sửa nội dung policy `orders-reader` có thể tăng quyền cho **mọi token đang mang chính policy đó**, bao gồm tài khoản của mình nếu trùng policy. Do vậy việc cho phép sửa policy vốn là quyền quản trị cần review và giám sát. Nếu policy `orders-reader` được dùng rộng, thay đổi nội dung có phạm vi tác động rộng dù deployer chỉ được sửa một tên.
+This restriction also **does not guarantee** complete pipeline safety: anyone authorized to edit `orders-reader` can expand permissions for **every token carrying that policy**, including their own account if it uses the same policy. Therefore, permission to modify policies is inherently an administrative privilege requiring review and monitoring. If `orders-reader` is widely shared, editing its contents has a broad blast radius even though the deployer can edit only one name.
 
-### 9.3. Workload không quản lý policy
+### 9.3. Workloads Do Not Manage Policies
 
-Vault token của dịch vụ `orders-api` nên chỉ có quyền nghiệp vụ:
+The Vault token for the `orders-api` service should carry only business permissions:
 
 ~~~hcl
 # orders-api.hcl
@@ -481,69 +481,69 @@ path "kv/data/apps/orders/*" {
 }
 ~~~
 
-Không cấp `sys/policies/acl` hay `sys/policy` cho token nghiệp vụ. Sau khi operator tạo `orders-api` và gán vào Kubernetes/AppRole role thích hợp, token được cấp từ role đó mang quyền theo cấu hình auth/policy tương ứng.
+Do not grant `sys/policies/acl` or `sys/policy` to business tokens. Once an operator creates `orders-api` and binds it to the appropriate Kubernetes/AppRole role, tokens issued from that role carry permissions per the corresponding auth/policy setup.
 
-**Không chỉnh sửa `root` hoặc `default` trong bài tập**. Mọi thử nghiệm nên dùng tên policy, Vault mount và workload token riêng trên môi trường cô lập. Đối với Vault Enterprise namespace, việc quản lý policy phải dùng đúng namespace của dịch vụ dự kiến.
+**Do not modify `root` or `default` in exercises.** All experiments should use dedicated policy names, Vault mounts, and workload tokens in an isolated environment. With Vault Enterprise namespaces, policy management must target the service's intended namespace.
 
-## 10. Quy trình cập nhật an toàn trong CI/CD
+## 10. Safe Update Workflow in CI/CD
 
-Cập nhật policy là thao tác có thể tác động ngay tới các workload đang chạy. Một quy trình triển khai nên có các bước:
+Updating a policy can immediately affect running workloads. A deployment workflow should include these steps:
 
 ~~~mermaid
 flowchart TD
-    A["Tệp HCL trong Git, được review"] --> B["Kiểm tra cú pháp và path"]
-    B --> C["Đọc policy hiện tại từ Vault"]
-    C --> D{"Tên policy đã tồn tại?"}
-    D -->|Chưa| E["Tạo policy mới"]
-    D -->|Rồi| F["So sánh khác biệt và đánh giá rủi ro"]
-    F --> G{"Thay đổi được phép?"}
-    G -->|Không| H["Dừng, chỉnh tài liệu"]
-    G -->|Có| I["Ghi toàn bộ nội dung mới"]
-    E --> J["Đọc lại policy đã lưu"]
+    A["HCL file in Git, reviewed"] --> B["Check syntax and paths"]
+    B --> C["Read current policy from Vault"]
+    C --> D{"Does policy name already exist?"}
+    D -->|No| E["Create new policy"]
+    D -->|Yes| F["Compare diff and assess risk"]
+    F --> G{"Change approved?"}
+    G -->|No| H["Stop, revise artifact"]
+    G -->|Yes| I["Write full new content"]
+    E --> J["Read back stored policy"]
     I --> J
-    J --> K["Kiểm tra capability bằng workload token"]
-    K --> L{"Positive/negative test đều đạt?"}
-    L -->|Có| M["Ghi nhận deploy + giám sát"]
-    L -->|Không| N["Khôi phục phiên bản đã duyệt theo runbook"]
+    J --> K["Check capabilities with workload token"]
+    K --> L{"Positive/negative tests pass?"}
+    L -->|Yes| M["Record deploy + monitor"]
+    L -->|No| N["Restore approved version per runbook"]
 ~~~
 
-Các bước cụ thể:
+Concrete steps:
 
-1. **Version control:** lưu HCL trong Git, xác định rõ owner, path, danh sách workloads sử dụng và mục tiêu thay đổi.
-2. **Kiểm tra cú pháp:** dùng `vault policy fmt` và kiểm tra linter nếu có; rà soát path KV v2 `data`/`metadata` và tránh quyền rộng.
-3. **Đọc trước khi ghi:** lấy policy hiện hành, phân biệt “không tồn tại” với “thiếu quyền”; nếu đã tồn tại, tạo diff trước khi cập nhật.
-4. **Duyệt quyền:** đánh giá `read`, `list`, `create`, `update`, `delete` và `sudo` cho từng path, bao gồm những quyền được thêm hoặc bị xóa.
-5. **Ghi có kiểm soát:** dùng `vault policy write` hoặc API `POST sys/policies/acl/:name` đúng policy name; không gửi bản HCL thiếu các rule phải giữ.
-6. **Đọc lại:** lấy nội dung đã lưu và so sánh với nội dung mong muốn. Có thể parse HCL và kiểm chứng ngữ nghĩa khi server định dạng lại.
-7. **Kiểm chứng token:** gọi `vault token capabilities` với danh tính workload hoặc phép thử thực; xác nhận path hợp lệ được phép và path ngoài phạm vi vẫn bị chặn.
-8. **Giám sát và rollback:** lưu bản policy cũ để có thể khôi phục, nhưng nhớ rằng rollback cũng là thay đổi quyền tức thời và cần được quản lý như một lần deploy.
+1. **Version control:** store HCL in Git, clearly identifying owner, paths, consuming workloads, and change intent.
+2. **Syntax validation:** run `vault policy fmt` and linters if available; inspect KV v2 `data`/`metadata` paths and avoid overly broad grants.
+3. **Read before write:** fetch the current policy, distinguishing "does not exist" from "permission denied"; if it exists, generate a diff before updating.
+4. **Approve capabilities:** review `read`, `list`, `create`, `update`, `delete`, and `sudo` per path, including both added and removed permissions.
+5. **Controlled write:** use `vault policy write` or `POST sys/policies/acl/:name` for the exact policy name; never submit an HCL document missing rules that must remain.
+6. **Read back:** retrieve the stored content and compare against desired content. Parse HCL and verify semantics if the server reformats it.
+7. **Verify tokens:** run `vault token capabilities` with the workload identity or an actual test; confirm valid paths are permitted and out-of-scope paths remain blocked.
+8. **Monitor and roll back:** retain the prior policy version for recovery, keeping in mind that a rollback is also an immediate permission change and must be managed like a deployment.
 
-Trong Vault API, không nên mặc định upsert policy hỗ trợ cơ chế compare-and-swap giống KV v2. Nếu có nhiều pipeline cùng sửa policy, cần thiết kế **khóa điều phối ở hệ thống triển khai** hoặc một nguồn sở hữu rõ ràng để tránh ghi đè thay đổi của nhau.
+In the Vault API, do not assume policy upsert supports KV v2-style compare-and-swap. If multiple pipelines can edit policies concurrently, design **orchestration locking in the deployment system** or clear single ownership to avoid overwriting each other's changes.
 
-Để tránh tăng quyền ngoài ý muốn, hãy kiểm tra **cả dữ liệu thật và cấu hình bên ngoài**. Ví dụ policy cho `kv/data/apps/orders/*` không được tự suy ra có quyền đọc `transit/keys/*` hoặc `database/config/*`.
+To prevent unintended privilege escalation, verify **both real data and external configuration**. For example, a policy for `kv/data/apps/orders/*` must never imply read access to `transit/keys/*` or `database/config/*`.
 
-## 11. Kiểm thử tích hợp và các trường hợp từ chối
+## 11. Integration Testing and Denial Cases
 
-Một bộ kiểm thử nên sử dụng Vault dev/test riêng, một token operator chỉ đủ quyền quản trị bài tập và một token workload gắn policy `orders-reader`.
+A test suite should use a dedicated dev/test Vault, an operator token with only the exercise's administrative permissions, and a workload token bound to the `orders-reader` policy.
 
-| Ca | Danh tính | Hành động | Kết quả mong đợi |
+| Case | Identity | Action | Expected Result |
 |---|---|---|---|
-| P01 | Operator | Gọi `GET sys/policies/acl/orders-reader` | Đọc đúng tên và policy đã lưu |
-| P02 | Operator | Gọi `POST sys/policies/acl/orders-reader` với nội dung được duyệt | Tạo/cập nhật thành công |
-| P03 | Operator | Gọi `LIST sys/policies/acl` | Có `orders-reader` trong danh sách |
-| P04 | Workload | GET KV v2 `kv/data/apps/orders/order-001` | Được phép nếu secret tồn tại |
-| P05 | Workload | LIST KV v2 `kv/metadata/apps/orders` | Thành công sau khi bổ sung `list` |
-| N01 | Workload | Đọc `kv/data/apps/payments/payment-001` | Bị từ chối khi không có policy khác cho phép |
-| N02 | Workload | POST `sys/policies/acl/orders-reader` | Bị từ chối do không có quyền quản trị policy |
-| N03 | Auditor | POST `sys/policies/acl/orders-reader` | Bị từ chối vì chỉ có `read` |
-| N04 | Operator token sai namespace hoặc hết hạn | Đọc/cập nhật policy | Bị từ chối theo xác thực/phân quyền; không diễn giải như policy chưa tồn tại |
-| N05 | Pipeline | Ghi policy chứa cú pháp không hợp lệ | Vault trả lỗi; policy đang hoạt động phải được kiểm chứng giữ trạng thái mong đợi |
+| P01 | Operator | Call `GET sys/policies/acl/orders-reader` | Reads exact stored name and policy |
+| P02 | Operator | Call `POST sys/policies/acl/orders-reader` with approved content | Creates/updates successfully |
+| P03 | Operator | Call `LIST sys/policies/acl` | Includes `orders-reader` in list |
+| P04 | Workload | GET KV v2 `kv/data/apps/orders/order-001` | Allowed if secret exists |
+| P05 | Workload | LIST KV v2 `kv/metadata/apps/orders` | Succeeds after adding `list` |
+| N01 | Workload | Read `kv/data/apps/payments/payment-001` | Denied when no other policy permits it |
+| N02 | Workload | POST `sys/policies/acl/orders-reader` | Denied due to lacking policy admin permissions |
+| N03 | Auditor | POST `sys/policies/acl/orders-reader` | Denied because auditor only has `read` |
+| N04 | Operator token in wrong namespace or expired | Read/update policy | Denied by auth/authz; never interpreted as missing policy |
+| N05 | Pipeline | Write policy containing invalid syntax | Vault returns error; active policy verified to remain in expected state |
 
-Điểm quan trọng: khi test N01, nếu workload còn mang một policy khác (chẳng hạn `default` được tùy chỉnh) cho phép path đó, thử nghiệm có thể không bị chặn. Test phải quan sát **toàn bộ effective capabilities**, không chỉ nội dung duy nhất policy `orders-reader`.
+Important point: when testing N01, if the workload also carries another policy (such as a customized `default`) granting that path, the request may not be blocked. Tests must observe **total effective capabilities**, not just the contents of `orders-reader` alone.
 
-### Java JUnit 5: chỉ đọc và tạo/cập nhật qua operator
+### Java JUnit 5: Reading and Creating/Updating via Operator
 
-Bài test dưới đây tập trung vào quy trình API; muốn chạy cần fixture Vault cô lập với policy được phép dùng trong integration test, token operator và token workload được cung cấp qua cấu hình bảo mật riêng:
+The test below focuses on the API flow; running it requires an isolated Vault fixture with policies permitted for integration tests, and operator and workload tokens supplied via separate security configuration:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -552,8 +552,8 @@ import org.junit.jupiter.api.Test;
 import org.springframework.vault.core.VaultOperations;
 import org.springframework.vault.support.VaultResponse;
 
-// Hai client được tạo bởi test fixture hoặc Spring Test context,
-// với hai workload identities khác nhau.
+// Two clients created by the test fixture or Spring Test context,
+// with two different workload identities.
 final class VaultAclPolicyIntegrationTest {
 
     private final VaultOperations operatorVault;
@@ -590,7 +590,7 @@ final class VaultAclPolicyIntegrationTest {
         VaultAclPolicyAdmin workloadAdmin =
             new VaultAclPolicyAdmin(workloadVault);
 
-        // Test dùng đúng token không có quyền sys/policies/acl.
+        // Test uses a token without sys/policies/acl permissions.
         assertThrows(
             org.springframework.vault.VaultException.class,
             () -> workloadAdmin.createOrUpdate(
@@ -606,103 +606,103 @@ final class VaultAclPolicyIntegrationTest {
 }
 ~~~
 
-**Giới hạn ví dụ:** đây là mã minh họa phần assertion, chưa phải fixture test chạy được độc lập. Nó cần tạo/cấp hai `VaultOperations` bằng cơ chế xác thực riêng và dọn policy test có kiểm soát. Nên dùng `@SpringBootTest` hoặc JUnit extension/constructor injection phù hợp phiên bản project; không dùng literal token trong class. Khi test bị từ chối, kiểm tra HTTP status/mã lỗi thực tế để phân biệt 403 ACL với lỗi kết nối hoặc Vault sealed.
+**Example limitations:** this snippet illustrates the assertions rather than a standalone runnable fixture. It requires provisioning two `VaultOperations` beans with separate authentication and cleaning up test policies under control. Use `@SpringBootTest` or a JUnit extension/constructor injection fitting your project version; never put literal tokens in the class. When a denial test throws, inspect the actual HTTP status/error code to distinguish a 403 ACL denial from connection failures or a sealed Vault.
 
-Trong một integration test hoàn chỉnh, ngoài việc đọc lại chuỗi HCL còn phải kiểm chứng từng capability của **workload token** sau khi tạo và sau khi cập nhật policy. Ví dụ:
-- Trước update: `read` trên dữ liệu, `list` metadata bị từ chối.
-- Sau update: `read` trên dữ liệu vẫn hoạt động và `list` metadata được phép.
-- Ở cả hai giai đoạn: workload không thể POST `sys/policies/acl/orders-reader`.
+In a complete integration test, beyond reading back the HCL string, verify individual capabilities of the **workload token** after creating and after updating the policy. For example:
+- Before update: `read` on data works, `list` on metadata is denied.
+- After update: `read` on data continues working and `list` on metadata is permitted.
+- In both stages: workload cannot POST `sys/policies/acl/orders-reader`.
 
-## 12. Phân tích lỗi thường gặp
+## 12. Common Error Analysis
 
-| Hiện tượng | Nguyên nhân có thể | Cách xác minh và xử lý |
+| Symptom | Possible Cause | How to Verify and Resolve |
 |---|---|---|
-| `403 permission denied` khi đọc policy | Token không có `read` trên `sys/policies/acl/:name`; namespace sai, token hết hạn | Kiểm tra chính xác token, Vault namespace và capability trên path hệ thống |
-| `403` khi ghi policy | Thiếu `create`/`update` hoặc yêu cầu `sudo` trên path được bảo vệ | Đối chiếu quyền của operator với endpoint thực, tránh cấp quyền `sys/*` quá rộng |
-| `404` khi đọc policy | Tên policy không tồn tại hoặc gọi nhầm namespace/endpoint | So sánh `vault policy list` với đúng namespace; phân biệt với lỗi kết nối |
-| Ghi thành công nhưng thiếu quyền cũ | Upsert đã thay **toàn bộ** nội dung policy | Đọc lại policy và phục hồi các rule đúng đã được duyệt |
-| `VaultSysOperations.getPolicy` lỗi với HCL | Giới hạn parser/model Spring Vault đối với HCL policy | Đọc qua `VaultOperations.read("sys/policies/acl/:name")` hoặc CLI |
-| API trả `rules` thay vì `policy` | Client đang dùng endpoint cũ `sys/policy` | Đọc contract đúng endpoint, không trộn response hai API |
-| Workload vẫn có quyền sau khi xóa một rule | Token còn nhiều policy khác cấp cùng capability | Kiểm tra effective token capabilities và danh sách policy liên quan |
-| CLI `vault kv get` bị 403 dù policy có `read` | Sai KV v1/v2 API path; thiếu `kv/data/...` hoặc token/namespace sai | Kiểm tra mount, version và path thực tế gửi tới Vault |
-| LIST KV bị 403 trong khi GET thành công | Thiếu `list` trên `kv/metadata/...` | Cấp riêng quyền metadata ở prefix cần thiết nếu nghiệp vụ cần |
-| Token có tên policy nhưng vừa deploy xong không đọc được secret | Policy đang sai path hoặc token hết hạn; còn khả năng có `deny` từ policy khác | Kiểm tra request path thực, effective capability và Vault audit log |
-| Cập nhật policy gây mất quyền ở production | Thiếu kiểm tra khác biệt/consumer/rollback | Khôi phục bản đã review, xác minh lại các workload bị ảnh hưởng |
+| `403 permission denied` reading policy | Token lacks `read` on `sys/policies/acl/:name`; wrong namespace or expired token | Check exact token, Vault namespace, and capabilities on the system path |
+| `403` writing policy | Missing `create`/`update` or `sudo` requirement on a protected path | Compare operator permissions against actual endpoint; avoid overly broad `sys/*` grants |
+| `404` reading policy | Policy name does not exist, or wrong namespace/endpoint | Compare `vault policy list` in the exact namespace; distinguish from connectivity errors |
+| Write succeeds yet prior permissions vanish | Upsert replaced **the entire** policy content | Read back policy and restore approved rules |
+| `VaultSysOperations.getPolicy` fails on HCL | Spring Vault model/parser limitation for HCL policies | Read via `VaultOperations.read("sys/policies/acl/:name")` or CLI |
+| API returns `rules` instead of `policy` | Client calls legacy `sys/policy` endpoint | Follow the exact endpoint contract; do not mix response schemas |
+| Workload keeps permission after deleting a rule | Token carries other policies granting the same capability | Check effective token capabilities and all attached policies |
+| CLI `vault kv get` gets 403 despite `read` policy | Wrong KV v1/v2 API path; missing `kv/data/...` or wrong token/namespace | Verify mount, version, and actual path sent to Vault |
+| KV LIST gets 403 while GET succeeds | Missing `list` on `kv/metadata/...` | Grant metadata permission on the required prefix if business logic needs it |
+| Token lists policy name after deploy yet cannot read secret | Policy has wrong path, token expired, or another policy has `deny` | Inspect actual request path, effective capabilities, and Vault audit log |
+| Policy update causes production outage | Missing diff/consumer/rollback checks | Restore reviewed version and re-verify affected workloads |
 
-### Vì sao không nên chỉ đoán từ status code?
+### Why You Should Not Guess from Status Codes Alone
 
-Một lỗi 403 có thể đến từ **Vault token**, **ACL path**, **namespace**, **quy tắc root-protected** hoặc những điều kiện bổ sung như quyền hệ thống. Một lỗi 404 có thể do tên policy hoặc secret không tồn tại, endpoint sai, thậm chí hệ thống che giấu tài nguyên không có quyền. Muốn chẩn đoán đúng, cần biết:
-- HTTP method và Vault path thực tế.
-- Namespace và identity của token.
-- Policy names gắn với token và effective capabilities.
-- Response/audit ID sau khi che giá trị nhạy cảm.
-- Nội dung policy đã đọc lại từ Vault.
+A 403 error can come from the **Vault token**, **ACL path**, **namespace**, **root-protected rules**, or additional system restrictions. A 404 error can come from a non-existent policy or secret, wrong endpoint, or even systems hiding unauthorized resources. Accurate diagnosis requires knowing:
+- Actual HTTP method and Vault path.
+- Token namespace and identity.
+- Policy names bound to the token and effective capabilities.
+- Response/audit ID after masking sensitive values.
+- Policy content read back from Vault.
 
-Không ghi token, nội dung secret, SecretID hay private key vào log, báo cáo build hoặc ticket.
+Never write tokens, secret values, SecretIDs, or private keys to logs, build reports, or tickets.
 
-## 13. Bảo mật khi quản lý policy bằng ứng dụng Java
+## 13. Security When Managing Policies from a Java Application
 
-Không nên cho mỗi instance ứng dụng nghiệp vụ gọi `createOrUpdatePolicy` lúc khởi động. Cách thiết kế đó biến một sai sót Java/config thành thay đổi quyền trên toàn hệ thống.
+Never let every business application instance call `createOrUpdatePolicy` on startup. That design turns a Java/config mistake into a system-wide permission change.
 
-Một kiến trúc dễ kiểm soát hơn:
+A more controllable architecture:
 
 ~~~mermaid
 flowchart LR
-    G["Git: policy HCL"] --> C["CI/CD hoặc công cụ quản trị"]
-    C --> P["Duyệt thay đổi"]
+    G["Git: HCL policies"] --> C["CI/CD or admin tool"]
+    C --> P["Change approval"]
     P --> V["Vault System API: sys/policies/acl"]
-    V --> A["Policy names được gán cho auth roles"]
-    A --> T["Tokens của workloads"]
+    V --> A["Policy names bound to auth roles"]
+    A --> T["Workload tokens"]
     T --> S["Spring Vault: KV / Transit / PKI / Database"]
 ~~~
 
-**Tài khoản operator** dùng để deploy policy nên tách khỏi **tài khoản ứng dụng** chỉ cần đọc/ghi secrets. Audit log phải cho phép truy vết ai sửa policy, tên policy nào, vào thời điểm nào và bằng workflow nào. Nếu cần ngăn pipeline tự tăng quyền thông qua policy nó sở hữu, thiết kế phân tách trách nhiệm, phê duyệt và ràng buộc bổ sung tùy khả năng Vault Enterprise/namespace.
+The **operator account** used to deploy policies should be separate from **application accounts** that only read/write secrets. Audit logs must enable tracing who changed which policy, when, and via which workflow. Where you need to prevent a pipeline from escalating its own privileges via a policy it owns, implement separation of duties, approvals, and additional constraints supported by Vault Enterprise/namespaces.
 
-Trong sản phẩm nhiều môi trường (`dev`/`staging`/`prod`), tên policy có thể trùng nhưng nội dung và mount khác nhau. Không đưa source policy của dev lên prod chỉ dựa vào tên; xác minh Vault address, namespace, mount và owner trước khi ghi.
+In multi-environment products (`dev`/`staging`/`prod`), policy names may collide while contents and mounts differ. Never push a dev policy to prod based on name alone; verify Vault address, namespace, mount, and owner before writing.
 
-### Checklist trước mỗi lần cập nhật
+### Pre-Update Checklist
 
-- [ ] Xác nhận đúng Vault cluster, namespace và policy name.
-- [ ] Đọc policy hiện tại, lưu bản để review/rollback.
-- [ ] Kiểm tra cú pháp HCL và sự khác biệt về các path/capabilities.
-- [ ] Biết những workloads nào đang mang policy tên đó.
-- [ ] Kiểm tra phạm vi KV v2 `data`/`metadata`, Transit, Database, PKI nếu liên quan.
-- [ ] Dùng danh tính operator được phân quyền, không dùng root token thường trực.
-- [ ] Ghi qua một endpoint/API nhất quán rồi đọc lại toàn bộ.
-- [ ] Kiểm chứng permission của token thật, cả trường hợp cho phép và từ chối.
-- [ ] Theo dõi audit log và lỗi permission sau khi triển khai.
-- [ ] Có bản policy đã review để khôi phục khi thay đổi gây sự cố.
+- [ ] Confirmed exact Vault cluster, namespace, and policy name.
+- [ ] Read current policy and saved a copy for review/rollback.
+- [ ] Checked HCL syntax and diff of paths/capabilities.
+- [ ] Identified which workloads currently carry that policy name.
+- [ ] Checked KV v2 `data`/`metadata`, Transit, Database, and PKI scopes if applicable.
+- [ ] Used a scoped operator identity rather than a permanent root token.
+- [ ] Written via one consistent endpoint/API and read back the full result.
+- [ ] Verified real token permissions for both allowed and denied cases.
+- [ ] Monitored audit logs and permission errors after deployment.
+- [ ] Kept a reviewed policy backup ready to restore if the change causes an incident.
 
-## 14. Bài tập thực hành
+## 14. Practice Exercises
 
-**Bài A — Tạo ACL policy và kiểm tra read-only.** Dựng Vault test với KV v2 mount `kv`, tạo một secret tại `apps/orders/order-001` bằng operator. Tạo policy `orders-reader` chỉ có `read` trên `kv/data/apps/orders/*`. Cấp token workload theo auth role dùng policy này. Kiểm tra đọc secret thành công; ghi secret và đọc `apps/payments/*` phải bị từ chối.
+**Exercise A — Create an ACL policy and verify read-only access.** Spin up a test Vault with KV v2 mounted at `kv`, and create a secret at `apps/orders/order-001` as an operator. Create policy `orders-reader` with only `read` on `kv/data/apps/orders/*`. Issue a workload token through an auth role using this policy. Verify reading the secret succeeds, while writing secrets and reading `apps/payments/*` are denied.
 
-**Bài B — Cập nhật policy thêm quyền liệt kê.** Giữ nguyên tên `orders-reader`. Bổ sung `list` trên `kv/metadata/apps/orders` và `kv/metadata/apps/orders/*`; ghi lại bằng CLI hoặc Java. Kiểm tra `vault kv list -mount=kv apps/orders/` hoạt động và token vẫn không được ghi giá trị hoặc sửa `sys/policies/acl/orders-reader`.
+**Exercise B — Update the policy to add list permission.** Keep the name `orders-reader`. Add `list` on `kv/metadata/apps/orders` and `kv/metadata/apps/orders/*`; write it again via CLI or Java. Verify `vault kv list -mount=kv apps/orders/` works while the token still cannot write values or modify `sys/policies/acl/orders-reader`.
 
-**Bài C — Kiểm tra rủi ro ghi đè.** Trong môi trường test, tạo policy có hai rule. Sau đó thử đưa vào pipeline một bản HCL thiếu một rule và xem diff **trước khi ghi**. Thảo luận vì sao upsert được xem là thay toàn bộ tài liệu, và làm sao bắt buộc phê duyệt khi có quyền bị mất hoặc bị mở rộng.
+**Exercise C — Test overwrite risk.** In a test environment, create a policy with two rules. Then feed a pipeline an HCL version missing one rule and inspect the diff **before writing**. Discuss why upsert replaces the entire document and how to enforce approval whenever permissions are dropped or widened.
 
-**Bài D — So sánh Spring Vault abstraction.** Thử đọc một HCL policy bằng `VaultOperations.read("sys/policies/acl/:name")`, sau đó thử `VaultSysOperations.getPolicy(name)` trong phiên bản Spring Vault đang dùng. Ghi nhận sự khác biệt về biểu diễn dữ liệu và xử lý ngoại lệ.
+**Exercise D — Compare Spring Vault abstractions.** Read an HCL policy using `VaultOperations.read("sys/policies/acl/:name")`, then try `VaultSysOperations.getPolicy(name)` in your project's Spring Vault version. Note differences in data representation and exception handling.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Vì sao chỉ tạo policy `orders-reader` không đủ để ứng dụng `orders-api` tự nhận quyền?
-2. Vì sao việc cập nhật một policy đã gán cho token có thể ảnh hưởng ứng dụng đang chạy ngay lập tức?
-3. Muốn ứng dụng `LIST` danh sách khóa KV v2, cần cấp capability trên `data` hay `metadata`?
-4. Vì sao `POST sys/policies/acl/orders-reader` với một rule mới có thể làm mất rule đang tồn tại?
-5. Khi Spring Vault không parse được policy viết HCL qua `VaultSysOperations.getPolicy`, nên dùng API nào?
-6. Một token có `read` trên `kv/data/apps/orders/*` nhưng cũng có policy khác cấp quyền rộng hơn. Vì sao negative test có thể không đạt?
-7. Vì sao quyền chỉnh sửa **một policy name** vẫn có thể tạo nguy cơ leo thang đặc quyền?
+1. Why is merely creating the `orders-reader` policy insufficient for the `orders-api` app to gain permissions automatically?
+2. Why can updating a policy already assigned to a token affect running applications immediately?
+3. If an application needs to `LIST` KV v2 keys, should the capability be granted on `data` or `metadata`?
+4. Why can `POST sys/policies/acl/orders-reader` with one new rule drop an existing rule?
+5. When Spring Vault cannot parse an HCL-written policy via `VaultSysOperations.getPolicy`, which API should you use?
+6. A token has `read` on `kv/data/apps/orders/*` but also carries another policy granting broader access. Why might a negative test fail to be denied?
+7. Why can permission to edit **even a single policy name** still create a privilege-escalation risk?
 
-## 15. Tổng kết
+## 15. Summary
 
-**Đọc, tạo và cập nhật ACL policy** là chức năng quản trị của Vault System API, thường thực hiện qua `LIST sys/policies/acl`, `GET sys/policies/acl/:name` và `POST sys/policies/acl/:name`. API tạo/cập nhật cùng dùng một endpoint, và việc cập nhật **thay thế nội dung policy đang tồn tại**. Vì policy ảnh hưởng tới quyền của các token liên quan, quy trình triển khai cần đọc trước khi ghi, review diff, đọc lại kết quả và kiểm chứng effective capabilities.
+**Reading, creating, and updating ACL policies** are administrative functions of the Vault System API, typically performed via `LIST sys/policies/acl`, `GET sys/policies/acl/:name`, and `POST sys/policies/acl/:name`. Create and update share a single endpoint, and updates **replace the existing policy content**. Because policies govern the permissions of associated tokens, deployment workflows must read before writing, review diffs, read back results, and verify effective capabilities.
 
-Trong Java, `VaultTemplate`/`VaultOperations` có thể gọi trực tiếp những endpoint đó; `VaultSysOperations` cung cấp abstraction quản trị nhưng cần chú ý giới hạn khi đọc policy HCL và khác biệt giữa endpoint mới/cũ. Để giữ nguyên tắc ít quyền nhất, hãy để workload sử dụng policy qua auth role, còn việc quản trị policy do một thành phần vận hành riêng thực hiện với audit và kiểm thử tích hợp.
+In Java, `VaultTemplate`/`VaultOperations` can call those endpoints directly; `VaultSysOperations` provides an administrative abstraction, though you must mind its limitations when reading HCL policies and differences between new and legacy endpoints. To uphold least privilege, let workloads consume policies through auth roles while a separate operational component manages policies with auditing and integration testing.
 
-### Tài liệu tham khảo
+### References
 
 - [HashiCorp Vault — System API: /sys/policies/](https://developer.hashicorp.com/vault/api-docs/system/policies)
-- [HashiCorp Vault — System API cũ: /sys/policy](https://developer.hashicorp.com/vault/api-docs/system/policy)
+- [HashiCorp Vault — Legacy System API: /sys/policy](https://developer.hashicorp.com/vault/api-docs/system/policy)
 - [HashiCorp Vault — Policies: concepts](https://developer.hashicorp.com/vault/docs/concepts/policies)
 - [HashiCorp Vault — Access controls with policies](https://developer.hashicorp.com/vault/tutorials/policies/policies)
 - [Spring Vault — VaultOperations API](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/VaultOperations.html)

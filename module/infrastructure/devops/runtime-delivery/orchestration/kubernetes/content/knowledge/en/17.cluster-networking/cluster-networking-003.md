@@ -1,109 +1,109 @@
-# Phân biệt network namespace của Pod với mạng của node
+# Distinguishing a Pod's Network Namespace from Node Networking
 
-## 1. Một địa chỉ `localhost`, nhiều không gian mạng khác nhau
+## 1. One `localhost` Address, Many Different Network Spaces
 
-Giả sử một container HTTP đang chạy trong Pod `catalog-abc` trên node `worker-1`. Bạn vào container bằng `kubectl exec`, gọi `http://127.0.0.1:8080` và nhận phản hồi. Nhưng khi đăng nhập vào chính node `worker-1` rồi gọi `http://127.0.0.1:8080`, kết nối không thành công. Trong khi đó một container sidecar **cùng Pod** lại truy cập được địa chỉ trên.
+Suppose an HTTP container is running in Pod `catalog-abc` on node `worker-1`. You enter the container with `kubectl exec`, call `http://127.0.0.1:8080`, and receive a response. Yet when you log into node `worker-1` itself and call `http://127.0.0.1:8080`, the connection fails. Meanwhile, a sidecar container in the **same Pod** can access that address.
 
-Các kết quả này không mâu thuẫn. Trên Linux, **network namespace (netns)** tách không gian địa chỉ mạng của một tập tiến trình khỏi các tiến trình ở namespace khác. Kubernetes thường tạo **một network namespace riêng cho mỗi Pod**. Tất cả container ứng dụng thông thường trong Pod dùng chung netns đó, nhưng **netns của Pod khác với netns mạng của node**.
+These results are not contradictory. On Linux, a **network namespace (netns)** separates the network address space of a group of processes from processes in other namespaces. Kubernetes typically creates **a dedicated network namespace for each Pod**. All regular application containers in the Pod share that netns, whereas **the Pod's netns is distinct from the node's network netns**.
 
-Hiểu ranh giới này giúp trả lời các câu hỏi vận hành quan trọng:
+Understanding this boundary answers key operational questions:
 
-- Tại sao hai container **cùng Pod** nói chuyện qua `localhost` được, nhưng hai Pod **cùng node** thường không?
-- Vì sao Pod có **Pod IP**, node có **Node IP**, còn Service lại có **ClusterIP**?
-- Vì sao ứng dụng chỉ bind vào `127.0.0.1` có thể chạy trong container nhưng không truy cập được qua Service?
-- Vì sao `hostNetwork: true` làm thay đổi cách sử dụng port, địa chỉ IP và quyền tiếp cận dịch vụ trên host?
-- Khi Pod khác node không gọi được nhau, phải kiểm tra netns, CNI, route, Service, DNS hay NetworkPolicy ở lớp nào?
+- Why can two containers in the **same Pod** talk over `localhost`, while two Pods on the **same node** normally cannot?
+- Why does a Pod have a **Pod IP**, a node have a **Node IP**, and a Service have a **ClusterIP**?
+- Why can an application that binds only to `127.0.0.1` run inside a container yet be unreachable via a Service?
+- Why does `hostNetwork: true` alter port usage, IP addresses, and access to services on the host?
+- When Pods on different nodes cannot reach each other, at which layer should you inspect netns, CNI, routes, Service, DNS, or NetworkPolicy?
 
-Bài thuộc chương **Mạng trong cụm** của mô-đun **DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES**. Đây là nền tảng để triển khai, cập nhật, giám sát và khắc phục sự cố workload Kubernetes từ Pod, Deployment, Service tới networking, RBAC và scheduling, theo nguyên tắc **trạng thái mong muốn và vận hành an toàn**.
+This lesson belongs to the **Cluster Networking** chapter of module **DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES**. It forms the foundation for deploying, updating, monitoring, and troubleshooting Kubernetes workloads from Pods, Deployments, and Services to networking, RBAC, and scheduling, following **desired state and safe operations** principles.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt giao diện mạng, IP, loopback, route, socket và port trong netns Pod với không gian mạng của node.
-2. Giải thích vì sao các container trong một Pod chia sẻ netns nhưng các Pod thường có netns riêng.
-3. Mô tả vai trò của CNI và đường đi gói tin giữa Pod–Pod, Pod–Service và Pod–bên ngoài.
-4. Phân biệt `hostNetwork`, `hostPort`, `NodePort` và `kubectl port-forward`.
-5. Dùng lệnh `kubectl` an toàn để chứng minh sự khác nhau giữa `127.0.0.1` và Pod IP, đồng thời chẩn đoán các lỗi networking phổ biến.
+1. Distinguish network interfaces, IPs, loopback, routes, sockets, and ports inside a Pod netns from the node's network space.
+2. Explain why containers in a single Pod share a netns while separate Pods normally have separate netns.
+3. Describe the role of CNI and packet paths between Pod–Pod, Pod–Service, and Pod–external.
+4. Distinguish `hostNetwork`, `hostPort`, `NodePort`, and `kubectl port-forward`.
+5. Use safe `kubectl` commands to prove the difference between `127.0.0.1` and Pod IP, and diagnose common networking errors.
 
-## 2. Linux network namespace thực sự cô lập những gì?
+## 2. What Does a Linux Network Namespace Actually Isolate?
 
-Một **network namespace** cung cấp không gian mạng logic riêng cho các tiến trình. Các thành phần thường được phân tách theo netns gồm:
+A **network namespace** provides an isolated logical network space for processes. Components typically separated per netns include:
 
-| Thành phần | Trong netns của Pod thông thường | Trong netns của node |
+| Component | Inside a Regular Pod's Netns | Inside the Node's Netns |
 | --- | --- | --- |
-| Network interfaces | Thường có `lo` và một interface như `eth0`; có thể có thêm interface tùy CNI | Interface vật lý/ảo của host, bridge/veth, tunnel hoặc interface do CNI quản lý |
-| Địa chỉ IP | Pod IP được gán cho interface Pod | Node IP và địa chỉ của các interface host |
-| Loopback `127.0.0.1` / `::1` | Chỉ nói đến **chính netns của Pod đó** | Chỉ nói đến **netns của host** |
-| Routing table | Route nội bộ Pod, default route qua hạ tầng CNI | Route tới mạng node, Pod CIDR, gateway và mạng bên ngoài tùy CNI |
-| Socket và port đang listen | Các container **cùng Pod** cạnh tranh chung bộ địa chỉ/protocol/port | Tiến trình host và các Pod `hostNetwork` cùng dùng không gian port host |
-| Một số quy tắc netfilter, network sysctls | Có thể được phân tách theo netns nếu kernel/cluster hỗ trợ | Node có cơ chế packet processing riêng và chịu tác động CNI/dataplane |
+| Network interfaces | Usually `lo` and an interface like `eth0`; additional interfaces may exist depending on CNI | Physical/virtual host interfaces, bridges/veths, tunnels, or CNI-managed interfaces |
+| IP addresses | Pod IP assigned to the Pod interface | Node IP and addresses of host interfaces |
+| Loopback `127.0.0.1` / `::1` | Refers only to **that specific Pod's netns** | Refers only to **the host's netns** |
+| Routing table | Pod internal routes, default route via CNI infrastructure | Routes to node network, Pod CIDR, gateway, and external networks per CNI |
+| Sockets and listening ports | Containers in the **same Pod** share/compete for the address/protocol/port tuple | Host processes and `hostNetwork` Pods share the host port space |
+| Some netfilter rules, network sysctls | Can be isolated per netns where supported by kernel/cluster | Node has its own packet processing and is affected by CNI/dataplane |
 
-Netns **không đồng nghĩa có một kernel riêng**. Pod và node vẫn chia sẻ kernel Linux của node, băng thông/thiết bị mạng vật lý, khả năng xử lý gói và nhiều giới hạn tài nguyên hệ thống. NetworkPolicy, container securityContext, cgroup và RBAC là các cơ chế khác, không tự xuất hiện chỉ vì một Pod có netns riêng.
+A netns **does not mean having a separate kernel**. Pods and nodes still share the node's Linux kernel, physical network bandwidth/devices, packet processing capacity, and many system resource limits. NetworkPolicy, container `securityContext`, cgroups, and RBAC are separate mechanisms and do not arise automatically just because a Pod has its own netns.
 
-### 2.1. Loopback là cục bộ theo namespace, không phải theo máy vật lý
+### 2.1. Loopback Is Local to a Namespace, Not a Physical Machine
 
-Hãy hình dung:
+Imagine:
 
 ```text
 NODE worker-1                     Host network namespace
-  lo: 127.0.0.1                   (host process A nghe :8080)
-  node IP: 192.0.2.10              (địa chỉ minh họa)
+  lo: 127.0.0.1                   (host process A listening on :8080)
+  node IP: 192.0.2.10              (illustrative address)
   |
   +-- POD api-0                    Pod network namespace X
-  |     lo: 127.0.0.1             (container web nghe :8080)
+  |     lo: 127.0.0.1             (container web listening on :8080)
   |     eth0: 10.244.1.5
   |     web + sidecar share X
   |
   +-- POD api-1                    Pod network namespace Y
-        lo: 127.0.0.1             (không phải loopback của api-0)
+        lo: 127.0.0.1             (not api-0's loopback)
         eth0: 10.244.1.6
 ```
 
-Ba địa chỉ viết giống nhau `127.0.0.1` ở ba netns có thể dẫn tới **ba tiến trình nghe port 8080 khác nhau**, hoặc một namespace không có tiến trình nào nghe. Từ container `api-1`, gọi `127.0.0.1:8080` **không** tự chuyển request sang `api-0`, dù hai Pod cùng một node.
+The same string `127.0.0.1` in three namespaces can reach **three different processes listening on port 8080**, or a namespace with nothing listening at all. From container `api-1`, calling `127.0.0.1:8080` does **not** forward requests to `api-0`, even when both Pods are on the same node.
 
-Các địa chỉ IP trong sơ đồ chỉ để minh họa, **không phải cấu hình áp dụng cho mọi cluster**. Kubernetes có thể dùng IPv4, IPv6 hoặc dual-stack; interface/route cụ thể phụ thuộc plugin mạng.
+IP addresses in the diagram are illustrative only and **do not represent configurations for every cluster**. Kubernetes can use IPv4, IPv6, or dual-stack; exact interfaces/routes depend on the network plugin.
 
-### 2.2. “Cùng Pod” chia sẻ mạng nhưng không mặc định chia sẻ mọi thứ
+### 2.2. "Same Pod" Shares Networking, Not Everything by Default
 
-Các container thông thường trong **cùng Pod** có:
+Regular containers in the **same Pod**:
 
-- Cùng **Pod IP**, cùng không gian port TCP/UDP, loopback và route.
-- Có thể nói chuyện qua `127.0.0.1` nếu tiến trình đích đang listen trên loopback hoặc tất cả interface.
-- Không thể đồng thời bind cùng một cặp **địa chỉ IP + giao thức + port** theo cách thông thường. Hai container cùng muốn listen `0.0.0.0:8080/TCP` sẽ xung đột.
+- Share the same **Pod IP**, TCP/UDP port space, loopback, and routes.
+- Can talk over `127.0.0.1` if the target process listens on loopback or all interfaces.
+- Cannot simultaneously bind the same **IP address + protocol + port** combination normally. Two containers both attempting to listen on `0.0.0.0:8080/TCP` will conflict.
 
-Nhưng các container đó **không mặc định có cùng filesystem**, và không mặc định chia sẻ PID namespace trừ khi có cấu hình như `shareProcessNamespace`. Mount một volume chung là cơ chế khác với chia sẻ netns.
+However, those containers **do not share the same filesystem by default**, nor do they share the PID namespace unless configured with options like `shareProcessNamespace`. Mounting a shared volume is a different mechanism from sharing a netns.
 
-Ví dụ một sidecar gửi request đến container chính:
+Example of a sidecar sending requests to a main container:
 
 ```text
 Pod web-stack
   container nginx: listen 127.0.0.1:8080
   container proxy: connect 127.0.0.1:8080
 
-=> Có thể thành công vì hai container cùng network namespace.
+=> Succeeds because both containers share the same network namespace.
 ```
 
-Tuy nhiên, nếu bạn tạo **hai Pod** độc lập và mỗi Pod có một container, `localhost` trong Pod client **không phải** Pod server. Khi đó phải dùng **Pod IP**, tên Service hoặc một endpoint khác có thể định tuyến.
+However, if you create **two independent Pods** with one container each, `localhost` inside the client Pod is **not** the server Pod. In that case, you must use the **Pod IP**, Service name, or another routable endpoint.
 
-## 3. Ai tạo netns và Pod IP? Vai trò của kubelet và CNI
+## 3. Who Creates the Netns and Pod IP? The Role of Kubelet and CNI
 
-Trong triển khai Kubernetes Linux phổ biến, kubelet làm việc với container runtime theo CRI để tạo **Pod sandbox**. Runtime thiết lập môi trường cần thiết cho Pod; một container hạ tầng nhỏ thường được gọi là **pause container** có thể giữ network namespace ổn định trong vòng đời Pod. Đây là **cách triển khai phổ biến**, không phải yêu cầu mọi runtime phải có một process tên `pause` nhìn thấy được.
+In common Linux Kubernetes deployments, kubelet works with the container runtime via CRI to create the **Pod sandbox**. The runtime sets up the required Pod environment; a small infrastructure container often called the **pause container** may hold the network namespace open for the Pod's lifetime. This is a **common implementation**, not a requirement that every runtime expose a visible `pause` process.
 
-Khi thiết lập mạng cho sandbox, runtime/kubelet tương tác với cơ chế mạng của cluster, thông thường thông qua **Container Network Interface (CNI)** và các plugin liên quan. CNI chịu trách nhiệm gắn interface, cấp/cấu hình IP, route và kết nối cần thiết để Pod tham gia mạng cluster.
+When configuring sandbox networking, the runtime/kubelet interacts with the cluster networking mechanism, typically via the **Container Network Interface (CNI)** and related plugins. CNI is responsible for attaching interfaces, allocating/configuring IPs and routes, and establishing connectivity so the Pod joins the cluster network.
 
 ```mermaid
 flowchart LR
-    API["API: Pod được tạo"] --> S["Scheduler chọn node"]
-    S --> K["Kubelet trên node"]
-    K --> CRI["Runtime: tạo Pod sandbox/netns"]
-    CRI --> CNI["CNI: interface/IP/route/kết nối"]
+    API["API: Pod created"] --> S["Scheduler selects node"]
+    S --> K["Kubelet on node"]
+    K --> CRI["Runtime: creates Pod sandbox/netns"]
+    CRI --> CNI["CNI: interface/IP/route/connectivity"]
     CNI --> N["Pod netns: lo + eth0 + Pod IP"]
     N --> C1["Container web"]
     N --> C2["Container sidecar"]
 ```
 
-### 3.1. Veth và đường đi gói tin
+### 3.1. Veth and Packet Paths
 
-Một mẫu phổ biến trên Linux dùng **cặp virtual Ethernet (veth)**:
+A common Linux pattern uses a **virtual Ethernet (veth) pair**:
 
 ```text
 Pod network namespace                           Node network namespace
@@ -118,52 +118,52 @@ Pod network namespace                           Node network namespace
                    route/bridge/overlay/eBPF
 ```
 
-Một đầu veth nằm trong netns Pod, đầu còn lại nằm trong netns host hoặc hạ tầng liên quan. Gói tin từ `eth0` của Pod đi qua kết nối này rồi qua cơ chế định tuyến/forwarding của plugin mạng.
+One end of the veth sits in the Pod netns, and the other sits in the host netns or related infrastructure. Packets from the Pod's `eth0` cross this link and enter the network plugin's routing/forwarding mechanism.
 
-**Đây chỉ là kiến trúc thường gặp**, không phải sơ đồ bắt buộc của mọi CNI. Các plugin có thể dùng bridge, overlay encapsulation, direct routing, eBPF, thiết bị ảo hoặc cơ chế cloud-native khác. Vì vậy:
+**This is only a common architecture**, not a mandatory diagram for every CNI. Plugins may use bridges, overlay encapsulation, direct routing, eBPF, virtual devices, or cloud-native mechanisms. Therefore:
 
-- Đừng tự kết luận mọi Pod có default gateway `10.244.1.1`.
-- Đừng mặc định host phải có interface tên `cni0`, `flannel.1` hay `vxlan.calico`.
-- Không chỉnh iptables/nftables, route của node hoặc interface CNI sản xuất chỉ để làm một bài lab.
-- Việc Pod cùng node hay khác node ảnh hưởng đường đi gói tin, nhưng **không đổi** quy tắc `localhost` riêng theo netns.
+- Do not assume every Pod has default gateway `10.244.1.1`.
+- Do not assume the host must have interfaces named `cni0`, `flannel.1`, or `vxlan.calico`.
+- Do not edit production node iptables/nftables, routes, or CNI interfaces just to run a lab.
+- Whether Pods are on the same node or different nodes affects packet paths, but it **does not change** the per-netns `localhost` rule.
 
-### 3.2. Node IP và Pod IP khác nhau ở vai trò
+### 3.2. Node IP and Pod IP Have Different Roles
 
-| Địa chỉ | Thuộc về | Dùng cho | Có giữ nguyên mãi không? |
+| Address | Belongs To | Used For | Permanent Forever? |
 | --- | --- | --- | --- |
-| **Node IP** | Interface của node, có thể là InternalIP/ExternalIP | Kubelet, routing, truy cập node, NodePort hoặc hostNetwork tùy cấu hình | Có thể đổi khi thay node/cloud instance/network |
-| **Pod IP** | Network namespace Pod thông thường | Giao tiếp trực tiếp giữa Pod và các endpoint mạng | Thường đổi khi Pod bị thay thế; không nên ghi cứng |
-| **ClusterIP** | Địa chỉ logic của Service | Client gọi Service ổn định để đến các backend Pod Ready | Ổn định trong vòng đời Service nếu không tái tạo hoặc đổi cấu hình đặc biệt |
-| **Loopback IP** | Một netns cụ thể | Giao tiếp trong chính namespace | Cùng chuỗi `127.0.0.1` nhưng **không chỉ cùng một nơi** giữa các netns |
+| **Node IP** | Node interface, such as InternalIP/ExternalIP | Kubelet, routing, node access, NodePort or `hostNetwork` per config | Can change when nodes/cloud instances/networks are replaced |
+| **Pod IP** | Regular Pod's network namespace | Direct communication between Pods and network endpoints | Usually changes when a Pod is replaced; should not be hard-coded |
+| **ClusterIP** | Logical Service address | Clients calling a stable Service to reach Ready backend Pods | Stable for the Service's lifetime unless recreated or specially reconfigured |
+| **Loopback IP** | A specific netns | Communication within that namespace itself | Same string `127.0.0.1`, but **does not point to the same place** across netns |
 
-Pod do Deployment quản lý có thể bị thay khi rollout/scheduling, nhận UID và Pod IP mới; Service giữ một tên DNS/VIP phù hợp cho client. Một Pod do StatefulSet quản lý có tên ordinal ổn định nhưng **Pod IP cũng không được bảo đảm giữ nguyên**.
+Pods managed by a Deployment can be replaced during rollouts/scheduling, receiving new UIDs and Pod IPs; a Service keeps a suitable DNS name/VIP for clients. A Pod managed by a StatefulSet has a stable ordinal name, yet its **Pod IP is not guaranteed to remain constant either**.
 
-## 4. Lộ trình mạng: cùng Pod, khác Pod, khác node và Service
+## 4. Network Paths: Same Pod, Different Pod, Cross-Node, and Service
 
-### 4.1. Container A → container B trong cùng Pod
+### 4.1. Container A → Container B in the Same Pod
 
-Nếu container B bind `127.0.0.1:8080`, container A cùng Pod có thể gọi:
+If container B binds `127.0.0.1:8080`, container A in the same Pod can call:
 
 ```bash
 wget -q -O - http://127.0.0.1:8080/
 ```
 
-Request không cần đi đến Service để tìm container B. Cả hai dùng chung loopback namespace. Điều này hữu ích cho proxy sidecar, log forwarder, local agent hoặc ứng dụng có nhiều container phối hợp chặt.
+The request does not need a Service to find container B. Both share the loopback namespace. This is useful for proxy sidecars, log forwarders, local agents, or tightly coupled multi-container apps.
 
-### 4.2. Pod A → Pod B bằng Pod IP
+### 4.2. Pod A → Pod B by Pod IP
 
-Pod A không dùng được `127.0.0.1` để truy cập Pod B. Nó cần một địa chỉ Pod B có thể định tuyến, ví dụ `http://10.244.2.7:8080`. Để kết nối thành công:
+Pod A cannot use `127.0.0.1` to reach Pod B. It needs a routable address for Pod B, e.g., `http://10.244.2.7:8080`. For the connection to succeed:
 
-1. Ứng dụng B phải **listen trên Pod IP hoặc `0.0.0.0`** (không chỉ loopback) ở port phù hợp.
-2. CNI phải cung cấp đường đi đến Pod B (cùng node hoặc xuyên node).
-3. NetworkPolicy, firewall, security policy và routing không chặn traffic.
-4. Pod B/container thật sự chạy và ứng dụng phục vụ ở port đó.
+1. Application B must **listen on the Pod IP or `0.0.0.0`** (not just loopback) on the right port.
+2. CNI must provide a path to Pod B (same-node or cross-node).
+3. NetworkPolicy, firewalls, security policies, and routing must allow the traffic.
+4. Pod B/its container must actually be running and serving on that port.
 
-Mô hình mạng Pod trong Kubernetes hướng tới việc các Pod có thể giao tiếp với nhau thông qua Pod IP mà không phải tạo ánh xạ cổng thủ công cho từng cặp Pod; chi tiết encapsulation, NAT ở ranh giới bên ngoài và chính sách lọc tùy môi trường. **Có Pod IP không đồng nghĩa mọi gói tin đều được phép đi qua NetworkPolicy.**
+The Kubernetes Pod networking model aims for Pods to communicate via Pod IPs without manually creating port mappings for every Pod pair; details of encapsulation, external boundary NAT, and filtering policies depend on the environment. **Having a Pod IP does not mean every packet is permitted past NetworkPolicy.**
 
 ### 4.3. Pod A → Service → Pod B
 
-Service loại `ClusterIP` tạo địa chỉ ảo/tên DNS ổn định và chọn backend theo selector, EndpointSlice và trạng thái sẵn sàng:
+A `ClusterIP` Service creates a stable virtual address/DNS name and selects backends by selector, EndpointSlice, and readiness state:
 
 ```text
 Pod client
@@ -172,41 +172,41 @@ Pod client
    v
 Service ClusterIP : 8081
    |
-   | dataplane của cluster (kube-proxy hoặc cơ chế thay thế)
+   | cluster dataplane (kube-proxy or alternative)
    v
-EndpointSlice -> Pod web Ready, Pod IP : 8081
+EndpointSlice -> Ready web Pod, Pod IP : 8081
    |
    v
-HTTP server trong Pod netns
+HTTP server inside Pod netns
 ```
 
-Service **không chuyển localhost của client** thành localhost của server. Nó đưa traffic đến một endpoint Pod thông qua hạ tầng cluster. Với một số giải pháp eBPF, cơ chế xử lý Service có thể thay cho một phần hoặc toàn bộ kube-proxy; không nên giả định mọi cluster dùng iptables.
+A Service **does not turn the client's localhost** into the server's localhost. It steers traffic to a Pod endpoint through cluster infrastructure. With some eBPF solutions, Service processing can replace part or all of `kube-proxy`; do not assume every cluster uses iptables.
 
-Nếu Service tồn tại nhưng không có endpoint Ready hoặc targetPort sai, request vẫn có thể lỗi. Vì vậy khi debug, phải tách **DNS → Service → EndpointSlice → Pod IP/port → tiến trình listen**.
+If a Service exists yet lacks Ready endpoints or has a wrong `targetPort`, requests will still fail. Therefore, when debugging, separate **DNS → Service → EndpointSlice → Pod IP/port → listening process**.
 
-### 4.4. Pod → bên ngoài cluster
+### 4.4. Pod → Outside the Cluster
 
-Pod có thể truy cập một địa chỉ bên ngoài qua default route và dataplane của CNI. Tại ranh giới egress, cluster/cloud có thể áp dụng **SNAT/masquerade**, NAT gateway, egress gateway hoặc cơ chế khác. Server ngoài cluster có thể thấy **Node IP hoặc egress IP** thay vì Pod IP, tùy kiến trúc.
+A Pod can reach an external address via its default route and CNI dataplane. At the egress boundary, the cluster/cloud may apply **SNAT/masquerade**, a NAT gateway, an egress gateway, or another mechanism. External servers may see the **Node IP or egress IP** instead of the Pod IP, depending on architecture.
 
-Không suy ra rằng vì một request ra Internet thành công thì Pod IP đó có thể được thiết bị ngoài cluster gọi trực tiếp. **Inbound** cần đường routing, firewall và cách công bố dịch vụ phù hợp, thường qua Ingress/Gateway/LoadBalancer/NodePort hơn là Pod IP trực tiếp.
+Do not infer that because an outbound request to the Internet succeeds, that Pod IP can be called directly from external devices. **Inbound** traffic requires routing, firewalls, and proper service exposure, typically through Ingress/Gateway/LoadBalancer/NodePort rather than direct Pod IP.
 
-## 5. Bind address và port: phân biệt `127.0.0.1`, `0.0.0.0`, Pod IP
+## 5. Bind Address and Port: Distinguishing `127.0.0.1`, `0.0.0.0`, and Pod IP
 
-Một ứng dụng HTTP có thể bind vào nhiều địa chỉ:
+An HTTP application can bind to several addresses:
 
-| Server bind | Container khác cùng Pod gọi `127.0.0.1:8080` | Pod khác gọi `POD_IP:8080` | Node gọi `127.0.0.1:8080` |
+| Server Bind | Other Container in Same Pod Calls `127.0.0.1:8080` | Other Pod Calls `POD_IP:8080` | Node Calls `127.0.0.1:8080` |
 | --- | --- | --- | --- |
-| `127.0.0.1:8080` | Thường **được** | **Không** theo đường Pod IP thông thường | **Không** đối với Pod netns riêng |
-| `0.0.0.0:8080` | Thường **được** | Có thể được nếu CNI/policy/routing cho phép | **Không** vì host loopback vẫn ở netns khác |
-| `POD_IP:8080` | Không nhất thiết qua `127.0.0.1` | Có thể được nếu định tuyến/cho phép | Không qua host loopback |
+| `127.0.0.1:8080` | Usually **works** | **Fails** via standard Pod IP path | **Fails** for separate Pod netns |
+| `0.0.0.0:8080` | Usually **works** | Works if CNI/policy/routing allow | **Fails** because host loopback is in a different netns |
+| `POD_IP:8080` | Does not necessarily work via `127.0.0.1` | Works if routed/allowed | Does not go via host loopback |
 
-Các kết quả là tình huống **Linux Pod dùng network namespace riêng**, ứng dụng đang chạy và port tương ứng. `0.0.0.0` là địa chỉ wildcard **bind tất cả giao diện IPv4 trong netns hiện tại**, không phải “lắng nghe trên mọi node của cluster”. Với IPv6, wildcard tương ứng là `::` và hành vi dual-stack phụ thuộc socket/runtime.
+These outcomes reflect a **Linux Pod with its own network namespace**, a running application, and the corresponding port. `0.0.0.0` is the wildcard address **binding all IPv4 interfaces in the current netns**, not "listening on every node in the cluster." For IPv6, the corresponding wildcard is `::`, and dual-stack behavior depends on socket/runtime settings.
 
-### 5.1. Vì sao readiness probe đôi khi thất bại?
+### 5.1. Why Do Readiness Probes Sometimes Fail?
 
-Với `httpGet`/`tcpSocket` probe mặc định, kubelet thường kết nối tới **Pod IP và port được cấu hình**, không đi vào container rồi dùng loopback của Pod như một lệnh `exec`. Do đó, nếu server chỉ listen `127.0.0.1:8080` trong Pod netns, nó có thể trả lời khi `kubectl exec` gọi localhost nhưng **không trả lời khi probe gửi đến Pod IP:8080**.
+For default `httpGet`/`tcpSocket` probes, kubelet typically connects to the **Pod IP and configured port**, rather than entering the container to use Pod loopback like an `exec` command. Thus, if a server only listens on `127.0.0.1:8080` inside the Pod netns, it may answer `kubectl exec` calling localhost while **failing to answer probes sent to `PodIP:8080`**.
 
-Ví dụ readiness phù hợp khi server lắng nghe trên tất cả IPv4 interface:
+Example of a suitable readiness probe when the server listens on all IPv4 interfaces:
 
 ```yaml
 readinessProbe:
@@ -217,17 +217,17 @@ readinessProbe:
   timeoutSeconds: 2
 ```
 
-Đoạn YAML chỉ minh họa probe; endpoint `/ready` phải thật sự tồn tại và phản ánh khả năng phục vụ của ứng dụng. Nếu cần kiểm tra một dịch vụ **chỉ dùng nội bộ Pod qua loopback**, có thể dùng `exec` probe phù hợp thay vì đánh lừa `httpGet.host` thành `127.0.0.1`; địa chỉ host trong probe có ngữ nghĩa ở phía kubelet, không phải mặc nhiên trong netns Pod.
+This YAML only illustrates the probe; `/ready` must actually exist and reflect the application's ability to serve. If you need to check a service **used only internally inside the Pod over loopback**, consider an appropriate `exec` probe instead of trying to trick `httpGet.host` with `127.0.0.1`; the `host` field in a probe is evaluated from kubelet's perspective, not automatically inside the Pod netns.
 
-### 5.2. Port collision trong một Pod
+### 5.2. Port Collision Inside a Pod
 
-Giả sử hai container cùng Pod đều chạy server mặc định listen `0.0.0.0:8080`. Vì chúng **chung netns**, bind lần thứ hai thường thất bại với lỗi kiểu `address already in use`. Trong khi đó hai Pod riêng trên cùng node có thể đều listen `0.0.0.0:8080` **bên trong netns riêng**, miễn không dùng hostNetwork/hostPort hay ràng buộc khác gây xung đột trên node.
+Suppose two containers in the same Pod both run servers configured to listen on `0.0.0.0:8080`. Because they **share a netns**, the second bind normally fails with an error like `address already in use`. Meanwhile, two separate Pods on the same node can both listen on `0.0.0.0:8080` **inside their respective netns**, provided neither uses `hostNetwork`/`hostPort` or other conflicting node bindings.
 
-Trường `containerPort` trong Pod template chủ yếu cung cấp thông tin port để các cấu hình khác tham chiếu; **khai báo `containerPort: 8080` không tự bắt ứng dụng listen port đó** và không tự công bố nó ra bên ngoài cluster.
+The `containerPort` field in a Pod template mainly supplies port metadata for other configurations to reference; **declaring `containerPort: 8080` does not force the app to listen on that port** and does not expose it outside the cluster.
 
-## 6. `hostNetwork: true`: trường hợp Pod dùng mạng node
+## 6. `hostNetwork: true`: When a Pod Uses Node Networking
 
-Thông thường Pod có netns riêng. Khi cấu hình:
+Normally Pods have separate netns. When configured with:
 
 ```yaml
 apiVersion: v1
@@ -244,22 +244,22 @@ spec:
       command: ["/bin/sh", "-c", "sleep 3600"]
 ```
 
-Pod `hostNetwork: true` trên Linux **sử dụng network namespace của node** thay vì một netns mạng độc lập. Đây chỉ là **manifest minh họa để đọc**, không được áp dụng trong lab: nó chưa bổ sung đầy đủ giới hạn tài nguyên/cấu hình bảo mật theo chính sách cluster và có thể bị Pod Security Admission từ chối.
+A `hostNetwork: true` Pod on Linux **uses the node's network namespace** instead of an isolated Pod netns. This is an **illustrative manifest for reading only**, not to be applied in the lab: it lacks full resource limits/security configurations per cluster policy and may be rejected by Pod Security Admission.
 
-### 6.1. Hệ quả quan trọng của hostNetwork
+### 6.1. Key Consequences of `hostNetwork`
 
-- Pod thường có địa chỉ IP quan sát được tương ứng **Node IP** thay vì một Pod IP tách biệt; kiểm tra `kubectl get pods -o wide` và node thực tế.
-- `127.0.0.1` của tiến trình trong Pod giờ là **loopback của node**. Một server trong Pod bind port trên host namespace có thể xung đột với daemon node hoặc Pod hostNetwork khác.
-- Pod có thể tiếp cận các dịch vụ listen trên host loopback nếu process/network policy khác cho phép. Đây là bề mặt tấn công đáng cân nhắc.
-- Không tự động chia sẻ **PID namespace** hoặc filesystem host chỉ vì hostNetwork được bật; `hostPID`, `hostPath` và các privilege khác là cấu hình riêng.
-- Đối với DNS cluster, `dnsPolicy: ClusterFirstWithHostNet` thường được cân nhắc để Pod hostNetwork vẫn dùng cơ chế phân giải DNS dịch vụ Kubernetes theo ý định; phải kiểm tra plugin, cấu hình DNS và policy thực tế.
-- NetworkPolicy cho Pod hostNetwork có thể được CNI xử lý **khác Pod thông thường**; không coi policy áp cho Pod là bảo đảm cô lập host traffic.
+- The Pod typically displays an IP matching the **Node IP** rather than a separate Pod IP; check `kubectl get pods -o wide` and the actual node.
+- `127.0.0.1` for processes in the Pod is now the **node's loopback**. A server in the Pod binding a port on the host namespace can collide with node daemons or other `hostNetwork` Pods.
+- The Pod can access services listening on the host loopback if other process/network policies allow. This is a significant attack surface to evaluate.
+- It does not automatically share the **PID namespace** or host filesystem just because `hostNetwork` is enabled; `hostPID`, `hostPath`, and other privileges are separate settings.
+- For cluster DNS, `dnsPolicy: ClusterFirstWithHostNet` is typically considered so the `hostNetwork` Pod still resolves Kubernetes service DNS as intended; verify the actual plugin, DNS config, and policies.
+- NetworkPolicies for `hostNetwork` Pods may be handled **differently from regular Pods** by the CNI; do not treat Pod policies as a guarantee of host traffic isolation.
 
-**Rủi ro:** hostNetwork làm giảm ranh giới cách ly mạng giữa Pod và node. Chỉ dùng cho các thành phần thật sự cần truy cập mạng node, như một số agent CNI/monitoring, sau khi xem xét Pod Security Admission, RBAC, securityContext, quyền vào host và quy trình rollout. Không bật hostNetwork chỉ để “chữa lỗi kết nối Service” khi chưa hiểu nguyên nhân.
+**Risk:** `hostNetwork` weakens the network isolation boundary between Pod and node. Use it only for components that genuinely need node network access, such as certain CNI/monitoring agents, after reviewing Pod Security Admission, RBAC, `securityContext`, host access, and rollout procedures. Never turn on `hostNetwork` just to "fix a Service connection error" without understanding the root cause.
 
-### 6.2. `hostPort` có giống `hostNetwork` không?
+### 6.2. Is `hostPort` the Same as `hostNetwork`?
 
-**Không.** Với một Pod có network namespace riêng, `hostPort` có thể yêu cầu CNI/dataplane chuyển traffic từ một port của node vào port của container mà **không đưa container vào netns host**. Ví dụ trích đoạn container:
+**No.** On a Pod with its own network namespace, `hostPort` can ask the CNI/dataplane to forward traffic from a node port to a container port **without putting the container into the host netns**. Example container snippet:
 
 ```yaml
 ports:
@@ -268,64 +268,64 @@ ports:
     protocol: TCP
 ```
 
-Ý nghĩa là mở đường vào container port qua node port tương ứng, nếu môi trường hỗ trợ và điều kiện lập lịch cho phép. Dùng hostPort có thể gây **tranh chấp port ở cùng node** và hạn chế placement. Nó không làm `127.0.0.1` trong Pod biến thành loopback của node.
+This means opening a path to the container port via the corresponding node port if the environment supports it and scheduling permits. Using `hostPort` can cause **port contention on the same node** and restrict placement. It does not turn `127.0.0.1` inside the Pod into the node's loopback.
 
-### 6.3. `NodePort` là tính năng Service, không phải của Pod
+### 6.3. `NodePort` Is a Service Feature, Not a Pod Feature
 
-Service `type: NodePort` công bố một port trên node để chuyển traffic đến các backend của Service. Đây là tài nguyên/cơ chế khác với `hostPort` và `hostNetwork`:
+A `type: NodePort` Service exposes a port on nodes to forward traffic to the Service's backends. This is a different resource/mechanism from `hostPort` and `hostNetwork`:
 
-| Cơ chế | Cấu hình ở đâu? | Có đổi netns của Pod không? | Khi nào cân nhắc? |
+| Mechanism | Where Configured? | Changes the Pod's Netns? | When to Consider? |
 | --- | --- | --- | --- |
-| Pod mạng mặc định | `spec.hostNetwork` không bật | Pod có netns riêng | Hầu hết ứng dụng chạy trong cluster |
-| `hostNetwork: true` | Pod spec | **Có**: dùng mạng host | Agent phải làm việc với host networking, đã review bảo mật |
-| `hostPort` | Container port trong Pod spec | **Không** | Một Pod cần ánh xạ trực tiếp port node theo yêu cầu cụ thể |
-| Service `NodePort` | Service spec | **Không** | Công bố Service qua port node trong kiến trúc thích hợp |
-| `kubectl port-forward` | Lệnh CLI tạo tunnel tạm | **Không** | Debug/truy cập tạm từ máy vận hành, có kiểm soát RBAC |
+| Default Pod networking | `spec.hostNetwork` not enabled | Pod has its own netns | Most applications running in the cluster |
+| `hostNetwork: true` | Pod spec | **Yes**: uses host networking | Agents that must operate on host networking, security reviewed |
+| `hostPort` | Container port in Pod spec | **No** | A Pod needing direct node port mapping for a specific requirement |
+| `NodePort` Service | Service spec | **No** | Exposing a Service on node ports within an appropriate architecture |
+| `kubectl port-forward` | CLI command creating temporary tunnel | **No** | Temporary debugging/access from an operator machine, RBAC controlled |
 
-`kubectl port-forward` qua API/kubelet có thể đến port trong Pod mà không chứng minh rằng tuyến **Pod IP → Pod IP**, **Service → endpoint**, hoặc truy cập từ bên ngoài cluster đang hoạt động. Đây là lý do không dùng port-forward như phép thử mạng duy nhất.
+`kubectl port-forward` via API/kubelet can reach a port inside a Pod without proving that **Pod IP → Pod IP**, **Service → endpoint**, or external cluster access paths work. This is why `port-forward` should not be used as the sole network test.
 
-## 7. Ranh giới bảo mật: netns khác NetworkPolicy và quyền host
+## 7. Security Boundaries: Netns Differs from NetworkPolicy and Host Privileges
 
-**Network namespace phân tách network stack**, nhưng không tự áp đặt danh sách “ai được kết nối đến ai”. Trên một cluster có CNI thực hiện định tuyến, Pod có thể liên lạc với Pod khác theo mặc định nếu không có NetworkPolicy hoặc firewall chặn.
+**A network namespace separates network stacks**, but it does not enforce a list of "who may connect to whom." On a cluster with a routing CNI, Pods can communicate with other Pods by default unless blocked by NetworkPolicy or firewalls.
 
-### 7.1. NetworkPolicy làm gì?
+### 7.1. What Does NetworkPolicy Do?
 
-NetworkPolicy dùng selector để mô tả những luồng ingress/egress được phép cho các Pod được chọn. Ví dụ một policy giới hạn Pod web chỉ nhận HTTP từ namespace/client đã phê duyệt có thể giảm phạm vi truy cập, nhưng **cần CNI hỗ trợ enforcement NetworkPolicy**. Nếu cluster không có implementation thực thi policy, tạo object NetworkPolicy **không đủ** để traffic bị chặn.
+NetworkPolicy uses selectors to describe allowed ingress/egress flows for selected Pods. For example, a policy restricting web Pods to accept HTTP only from approved namespaces/clients can reduce exposure, yet it **requires a CNI supporting NetworkPolicy enforcement**. If the cluster lacks policy enforcement, creating a NetworkPolicy object **is not enough** to block traffic.
 
-Khi một Pod bị policy cô lập, traffic qua Pod IP hay Service có thể bị chặn dù route vẫn đúng. Vì vậy lỗi timeout không nhất thiết do netns hoặc CNI không gán IP.
+When a Pod is isolated by policy, traffic over Pod IP or Service can be blocked even though routes are valid. Thus, a timeout error is not necessarily caused by netns or CNI failing to assign an IP.
 
-NetworkPolicy không thay thế:
+NetworkPolicy does not replace:
 
-- RBAC cấp quyền đọc/sửa Kubernetes API.
-- Pod Security Admission/securityContext giới hạn privileged, host namespaces và host mounts.
-- Firewall/cơ chế bảo vệ node, đặc biệt với Pod `hostNetwork` hoặc các đường host traffic.
-- TLS, xác thực dịch vụ, mã hóa secret và phân quyền dữ liệu.
+- RBAC granting permissions to read/modify the Kubernetes API.
+- Pod Security Admission/`securityContext` restricting privileged mode, host namespaces, and host mounts.
+- Firewalls/node protections, especially for `hostNetwork` Pods or host traffic paths.
+- TLS, service authentication, secret encryption, and data authorization.
 
-### 7.2. Cẩn trọng với quyền debug node
+### 7.2. Caution with Node Debugging Privileges
 
-Các công cụ `nsenter`, `tcpdump`, `iptables`, `nft` và `ip netns` trên node giúp chuyên gia xem dataplane nhưng có thể yêu cầu quyền root/CAP_NET_ADMIN hoặc quyền host rộng. **Không chạy lệnh thay đổi route, netfilter, interface hay network namespace của node trên production** để minh họa. Bài lab bên dưới chỉ dùng lệnh `kubectl get`, `kubectl exec` trong Pod thử nghiệm, `wget` và `ip` ở chế độ **đọc**; không yêu cầu privileged Pod hay SSH vào node.
+Tools like `nsenter`, `tcpdump`, `iptables`, `nft`, and `ip netns` on nodes help specialists inspect the dataplane, but they may require root/`CAP_NET_ADMIN` or broad host privileges. **Do not run commands altering node routes, netfilter, interfaces, or network namespaces in production** for demonstration. The lab below uses only `kubectl get`, `kubectl exec` in test Pods, `wget`, and `ip` in **read-only** mode; it requires neither privileged Pods nor SSH into nodes.
 
-## 8. Lab: chứng minh loopback chung Pod nhưng tách biệt khỏi Pod khác và node
+## 8. Lab: Proving Shared Loopback Within a Pod While Isolated from Other Pods and Nodes
 
-### 8.1. Mục tiêu và giới hạn
+### 8.1. Objectives and Constraints
 
-Lab tạo:
+The lab creates:
 
-1. **ConfigMap** chứa trang HTML đơn giản, không có credential.
-2. **Pod `shared-netns`** có hai container: `web` chạy hai HTTP listener và `peer` dùng để gọi localhost.
-3. **Pod `other-netns`** làm client độc lập, có network namespace khác.
-4. **Service `netns-web`** trỏ đến port HTTP tiếp nhận traffic trên Pod IP.
+1. **ConfigMap** holding a simple HTML page with no credentials.
+2. **Pod `shared-netns`** with two containers: `web` running two HTTP listeners and `peer` used to call localhost.
+3. **Pod `other-netns`** acting as an independent client with a different network namespace.
+4. **Service `netns-web`** pointing to the HTTP port accepting traffic on the Pod IP.
 
-Container `web` chạy đồng thời:
+Container `web` runs simultaneously:
 
-- HTTP trên **`127.0.0.1:8080`**: chỉ các tiến trình trong **netns Pod `shared-netns`** truy cập qua localhost.
-- HTTP trên **`0.0.0.0:8081`**: lắng nghe trên các interface IPv4 của Pod; Pod khác có thể gọi qua **Pod IP** hoặc Service.
+- HTTP on **`127.0.0.1:8080`**: only processes in **Pod `shared-netns`'s netns** can access it via localhost.
+- HTTP on **`0.0.0.0:8081`**: listens on all IPv4 interfaces of the Pod; other Pods can call it via **Pod IP** or Service.
 
-Các kết quả dự kiến giúp phân biệt **listener chỉ ở loopback**, **listener trên Pod IP**, **Service frontend** và **node network namespace**. Lab không bật `hostNetwork`, `hostPort`, `privileged`, không mount hostPath và không thay route/CNI của node.
+Expected results distinguish **loopback-only listeners**, **Pod IP listeners**, **Service frontends**, and **node network namespaces**. The lab does not enable `hostNetwork`, `hostPort`, `privileged`, mount `hostPath`, or modify node routes/CNI.
 
-**Chỉ chạy trên kind/minikube hoặc cluster thử nghiệm bạn được phép thao tác**. `LAB_CONTEXT` là placeholder phải được thay sau khi xác minh context. Không áp dụng lên production hoặc namespace có workload của người khác.
+**Run only on kind/minikube or a test cluster you are permitted to operate on**. `LAB_CONTEXT` is a placeholder to replace after verifying the context. Do not apply to production or namespaces containing other people's workloads.
 
-### 8.2. Xác minh môi trường
+### 8.2. Verify the Environment
 
 ```bash
 kubectl config get-contexts
@@ -335,11 +335,11 @@ kubectl --context LAB_CONTEXT get nodes -o wide
 kubectl --context LAB_CONTEXT get namespace pod-netns-lab
 ```
 
-Nếu namespace chưa tồn tại, `NotFound` là kết quả bình thường. Nếu `pod-netns-lab` đã có người dùng, chọn namespace riêng, sửa nhất quán manifest/lệnh và không ghi đè resource có sẵn. Cần cluster Linux có CNI, CoreDNS và quyền tạo Namespace, ConfigMap, Pod, Service cũng như `get/list`, `pods/log`/`pods/exec` tương ứng.
+If the namespace does not exist yet, `NotFound` is normal. If `pod-netns-lab` is already in use, pick your own namespace, update manifests/commands consistently, and do not overwrite existing resources. A Linux cluster with CNI, CoreDNS, and permissions to create Namespaces, ConfigMaps, Pods, Services plus `get/list`, `pods/log`/`pods/exec` is required.
 
-### 8.3. Manifest đầy đủ cho hai network namespace của Pod
+### 8.3. Complete Manifest for Two Pod Network Namespaces
 
-Lưu nội dung sau thành `pod-netns-demo.yaml`:
+Save the following as `pod-netns-demo.yaml`:
 
 ```yaml
 apiVersion: v1
@@ -473,18 +473,18 @@ spec:
       protocol: TCP
 ```
 
-**Giải thích điểm chủ chốt:**
+**Key points explained:**
 
-- Cả container `web` và `peer` trong `shared-netns` **dùng chung netns và Pod IP**, không cần mount volume chung để `peer` gọi HTTP của `web`.
-- `httpd -p 127.0.0.1:8080` tạo listener trên loopback của **Pod**. `httpd -p 0.0.0.0:8081` tạo listener trên toàn bộ interface IPv4 của **cùng Pod**.
-- ConfigMap `netns-page` chỉ chứa nội dung trả về không bí mật. Hai container không có quyền API, không chạy root và không cần host networking.
-- Readiness probe kiểm tra **port 8081** từ phía kubelet qua Pod IP; nó không kiểm tra port loopback `8080`.
-- Service `netns-web` chỉ công bố port **8081** và chọn Pod `shared-netns` theo label `app: netns-web`. Nó không công bố port loopback 8080.
-- Pod `other-netns` có netns riêng, ngay cả khi scheduler tình cờ đặt nó trên cùng node với `shared-netns`.
+- Both `web` and `peer` containers in `shared-netns` **share the same netns and Pod IP**, needing no shared volume mount for `peer` to call `web` over HTTP.
+- `httpd -p 127.0.0.1:8080` starts a listener on the **Pod's** loopback. `httpd -p 0.0.0.0:8081` starts a listener on all IPv4 interfaces of the **same Pod**.
+- ConfigMap `netns-page` contains only non-secret return content. Neither container has API permissions, runs as root, or needs host networking.
+- The readiness probe checks **port 8081** from kubelet via the Pod IP; it does not check loopback port `8080`.
+- Service `netns-web` exposes only port **8081** and selects Pod `shared-netns` via label `app: netns-web`. It does not expose loopback port 8080.
+- Pod `other-netns` has a separate netns, even if the scheduler happens to place it on the same node as `shared-netns`.
 
-BusyBox `httpd` trong image minh họa hỗ trợ `-p [IP:]PORT`; lệnh đầu chạy listener nền theo chế độ mặc định và lệnh thứ hai dùng `-f` để chạy foreground. Nếu bản image/runtime có hành vi khác, kiểm tra log container `web` và Events trước khi đánh giá kết quả networking.
+BusyBox `httpd` in the sample image supports `-p [IP:]PORT`; the first command runs a background listener by default, and the second uses `-f` to run in the foreground. If your image/runtime behaves differently, check `web` container logs and Events before evaluating networking results.
 
-### 8.4. Áp dụng manifest và chờ Pod sẵn sàng
+### 8.4. Apply Manifest and Wait for Pods Ready
 
 ```bash
 kubectl --context LAB_CONTEXT apply -f pod-netns-demo.yaml
@@ -494,7 +494,7 @@ kubectl --context LAB_CONTEXT -n pod-netns-lab get pods,services -o wide
 kubectl --context LAB_CONTEXT -n pod-netns-lab get endpointslices -l kubernetes.io/service-name=netns-web
 ```
 
-Kỳ vọng: cả hai Pod Ready, mỗi Pod có một `POD IP` và một `NODE` quan sát được. Nếu cả hai nằm trên cùng node, điều đó **không** có nghĩa chúng chia sẻ network namespace. Nếu Pod không Ready, dùng:
+Expected: both Pods Ready, each with an observable `POD IP` and `NODE`. If both land on the same node, that does **not** mean they share a network namespace. If a Pod is not Ready, use:
 
 ```bash
 kubectl --context LAB_CONTEXT -n pod-netns-lab describe pod shared-netns
@@ -502,11 +502,11 @@ kubectl --context LAB_CONTEXT -n pod-netns-lab logs pod/shared-netns -c web --ta
 kubectl --context LAB_CONTEXT -n pod-netns-lab get events --sort-by=.metadata.creationTimestamp
 ```
 
-Không tự bật `hostNetwork` hoặc `privileged` khi bài lab gặp lỗi image/CNI/scheduling.
+Do not turn on `hostNetwork` or `privileged` if the lab hits image/CNI/scheduling errors.
 
-### 8.5. Quan sát IP, loopback và route bên trong Pod
+### 8.5. Observe IPs, Loopback, and Routes Inside Pods
 
-Đọc bảng IP và route từ container `peer`:
+Inspect IP and route tables from the `peer` container:
 
 ```bash
 kubectl --context LAB_CONTEXT -n pod-netns-lab exec pod/shared-netns -c peer -- ip addr
@@ -515,7 +515,7 @@ kubectl --context LAB_CONTEXT -n pod-netns-lab exec pod/other-netns -c client --
 kubectl --context LAB_CONTEXT -n pod-netns-lab exec pod/other-netns -c client -- ip route
 ```
 
-BusyBox `ip` hỗ trợ các lệnh đọc cơ bản trên nhiều image; nếu image không hỗ trợ biến thể cú pháp hoặc thiếu binary, dùng `cat /proc/net/route`/`ifconfig` khi có sẵn thay vì cài thêm công cụ có quyền host. Đối chiếu giá trị Pod IP với:
+BusyBox `ip` supports basic read commands on many images; if an image lacks syntax support or the binary, use `cat /proc/net/route`/`ifconfig` if available rather than installing tools with host privileges. Cross-check the Pod IP values with:
 
 ```bash
 kubectl --context LAB_CONTEXT -n pod-netns-lab get pod shared-netns -o jsonpath='{.status.podIP}{"\n"}'
@@ -523,61 +523,61 @@ kubectl --context LAB_CONTEXT -n pod-netns-lab get pod other-netns -o jsonpath='
 kubectl --context LAB_CONTEXT get nodes -o wide
 ```
 
-Kỳ vọng: mỗi Pod có `lo` và một interface mạng do CNI thiết lập, với Pod IP riêng trong mô hình mạng mặc định. Node có Node IP khác vai trò. **Không có một default gateway, Pod CIDR, interface name hay mẫu route bắt buộc** cho tất cả cluster.
+Expected: each Pod has `lo` and a CNI-configured network interface with its own Pod IP under the default network model. Nodes have Node IPs with a different role. **There is no single mandatory default gateway, Pod CIDR, interface name, or route pattern** across all clusters.
 
-### 8.6. Test 1 — Cùng Pod có thể gọi loopback của nhau
+### 8.6. Test 1 — Same Pod Can Call Its Own Loopback
 
-`peer` và `web` nằm trong Pod `shared-netns`:
+`peer` and `web` are in Pod `shared-netns`:
 
 ```bash
 kubectl --context LAB_CONTEXT -n pod-netns-lab exec pod/shared-netns -c peer -- wget -q -T 3 -O - http://127.0.0.1:8080/
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
 response-from-shared-netns
 ```
 
-**Giải thích:** `peer` không chạy HTTP server; nó gọi listener của container `web` qua **cùng Pod network namespace**. Đây là phép thử trực tiếp mối quan hệ container–netns, không cần Service hay DNS.
+**Explanation:** `peer` runs no HTTP server; it calls the `web` container's listener via the **same Pod network namespace**. This directly tests the container–netns relationship without Service or DNS.
 
-### 8.7. Test 2 — `localhost` của Pod khác không phải Pod `shared-netns`
+### 8.7. Test 2 — Another Pod's `localhost` Is Not Pod `shared-netns`
 
-Trong Pod `other-netns`, gọi **cùng chuỗi địa chỉ**:
+Inside Pod `other-netns`, call the **exact same address string**:
 
 ```bash
 kubectl --context LAB_CONTEXT -n pod-netns-lab exec pod/other-netns -c client -- wget -T 3 -O - http://127.0.0.1:8080/
 ```
 
-**Kỳ vọng: kết nối thất bại** (thường kiểu `connection refused`) vì `other-netns` có loopback riêng và không chạy server trên cổng đó. Nếu lệnh trả exit code khác 0, đây là **kết quả đúng của thử nghiệm**. Không cần gỡ NetworkPolicy hay CNI để “sửa” lỗi localhost này.
+**Expected: connection fails** (typically `connection refused`) because `other-netns` has its own loopback and no server running on that port. A non-zero exit code from this command is the **correct test outcome**. Do not remove NetworkPolicies or touch CNI trying to "fix" this localhost failure.
 
-### 8.8. Test 3 — Pod khác có thể gọi listener trên Pod IP
+### 8.8. Test 3 — Another Pod Can Call the Listener on Pod IP
 
-Lấy **Pod IP thật** của `shared-netns`:
+Retrieve the **actual Pod IP** of `shared-netns`:
 
 ```bash
 kubectl --context LAB_CONTEXT -n pod-netns-lab get pod shared-netns -o wide
 ```
 
-Thay `WEB_POD_IP` trong lệnh sau bằng giá trị cột `IP` của Pod `shared-netns`, **không dùng Node IP**:
+Replace `WEB_POD_IP` in the next command with the `IP` column value of Pod `shared-netns`; **do not use the Node IP**:
 
 ```bash
 kubectl --context LAB_CONTEXT -n pod-netns-lab exec pod/other-netns -c client -- wget -q -T 3 -O - http://WEB_POD_IP:8081/
 ```
 
-Kỳ vọng nhận `response-from-shared-netns`. Ứng dụng listen `0.0.0.0:8081` nên traffic gửi đến Pod IP và port 8081 có thể vào được. Nếu các Pod được scheduler đặt trên hai node khác nhau, cùng phép thử còn đi qua đường CNI xuyên node. Nếu cùng node, phép thử vẫn chứng minh **hai netns riêng có thể giao tiếp bằng Pod IP**, không dùng chung loopback.
+Expect `response-from-shared-netns`. The app listens on `0.0.0.0:8081`, so traffic sent to the Pod IP and port 8081 can enter. If the Pods were placed on different nodes by the scheduler, this same test also traverses the cross-node CNI path. If on the same node, it still proves **two separate netns can communicate via Pod IP**, without sharing loopback.
 
-Thử đối chứng **port loopback 8080 qua Pod IP**:
+Run a control test against **loopback port 8080 via Pod IP**:
 
 ```bash
 kubectl --context LAB_CONTEXT -n pod-netns-lab exec pod/other-netns -c client -- wget -T 3 -O - http://WEB_POD_IP:8080/
 ```
 
-Kỳ vọng kết nối không thành công vì server trên port 8080 chỉ bind `127.0.0.1` trong Pod `shared-netns`, không bind Pod IP. Phép thử này tách biệt lỗi **địa chỉ bind của ứng dụng** khỏi lỗi **định tuyến CNI**: cùng Pod IP, port 8081 thành công mà port 8080 thất bại.
+Expect the connection to fail because the server on port 8080 binds only `127.0.0.1` inside `shared-netns`, not the Pod IP. This test separates **application bind address issues** from **CNI routing issues**: on the same Pod IP, port 8081 succeeds while port 8080 fails.
 
-### 8.9. Test 4 — Service hoạt động mà không thay đổi netns của Pod
+### 8.9. Test 4 — Service Works Without Changing Pod Netns
 
-Gọi Service từ `other-netns`:
+Call the Service from `other-netns`:
 
 ```bash
 kubectl --context LAB_CONTEXT -n pod-netns-lab exec pod/other-netns -c client -- wget -q -T 3 -O - http://netns-web:8081/
@@ -585,13 +585,13 @@ kubectl --context LAB_CONTEXT -n pod-netns-lab get service netns-web -o wide
 kubectl --context LAB_CONTEXT -n pod-netns-lab get endpointslices -l kubernetes.io/service-name=netns-web -o yaml
 ```
 
-Kỳ vọng HTTP trả nội dung giống port 8081 của Pod IP. Tên `netns-web` được DNS trong namespace giải quyết đến Service, rồi dataplane đưa request tới Pod backend Ready.
+Expect HTTP to return the same content as Pod IP port 8081. The name `netns-web` is resolved by namespace DNS to the Service, and the dataplane delivers the request to a Ready backend Pod.
 
-**Service không tạo một netns mới cho Pod, không đổi địa chỉ `127.0.0.1` của client và không đưa ứng dụng trong Pod lên host network.** Nếu DNS hoặc EndpointSlice không khớp, hãy debug theo từng lớp ở mục 9.
+**A Service does not create a new netns for Pods, does not change the client's `127.0.0.1`, and does not move in-Pod apps onto host networking.** If DNS or EndpointSlices do not match, debug layer by layer per section 9.
 
-### 8.10. Dọn lab
+### 8.10. Lab Cleanup
 
-Chỉ xóa nếu `pod-netns-lab` **do bạn tạo riêng và không chứa tài nguyên của người khác**:
+Delete only if `pod-netns-lab` **was created solely by you and holds no one else's resources**:
 
 ```bash
 kubectl --context LAB_CONTEXT get namespace pod-netns-lab
@@ -600,35 +600,35 @@ kubectl --context LAB_CONTEXT delete namespace pod-netns-lab --wait=false
 kubectl --context LAB_CONTEXT wait --for=delete namespace/pod-netns-lab --timeout=120s
 ```
 
-Nếu namespace dùng chung, chỉ xóa các Pod `shared-netns`, `other-netns`, Service `netns-web` và ConfigMap `netns-page` **của bài** sau khi kiểm tra owner; không xóa cả namespace. Lab không chạm node network settings, không tạo `hostPort`/`hostNetwork` hoặc cloud LoadBalancer; không cần sửa interface/iptables để cleanup.
+If using a shared namespace, delete only `shared-netns`, `other-netns`, Service `netns-web`, and ConfigMap `netns-page` **from this lab** after verifying ownership; do not delete the whole namespace. The lab touches no node network settings and creates no `hostPort`/`hostNetwork` or cloud LoadBalancers; no interface/iptables edits are needed for cleanup.
 
-## 9. Runbook: phân tích lỗi networking theo ranh giới namespace
+## 9. Runbook: Analyzing Networking Errors by Namespace Boundary
 
-### 9.1. Trước hết xác định đường kết nối đang lỗi
+### 9.1. First Identify Which Connection Path Is Failing
 
-**A. Container A → container B cùng Pod bằng `localhost`**
+**A. Container A → container B in the same Pod via `localhost`**
 
-Kiểm tra container B có đang Running, có listen đúng port/protocol và địa chỉ, có bị crash hay xung đột port với container A không. Không cần mở Service hoặc gỡ CNI để khắc phục một server nội bộ Pod chưa chạy.
+Check if container B is Running, listening on the right port/protocol and address, crashing, or hitting a port collision with container A. No Service or CNI changes are needed to fix an unstarted in-Pod server.
 
-**B. Pod A → Pod B bằng Pod IP**
+**B. Pod A → Pod B by Pod IP**
 
-Kiểm tra server bind `0.0.0.0`/Pod IP, đúng port, Pod B Ready/Running, CNI route và NetworkPolicy. Trường hợp port loopback chỉ chạy ở `127.0.0.1` thì kết nối qua Pod IP sẽ không thành công dù CNI hoạt động.
+Check that the server binds `0.0.0.0`/Pod IP on the right port, Pod B is Ready/Running, and check CNI routes and NetworkPolicy. If the port runs only on loopback `127.0.0.1`, Pod IP connections will fail even when CNI works.
 
 **C. Pod A → Service B**
 
-Kiểm tra DNS, Service selector và `port/targetPort`, EndpointSlice, readiness, sau đó kiểm tra Pod IP/port của backend. Nếu Pod IP hoạt động nhưng Service không, tập trung vào Service/DNS/dataplane thay vì kết luận netns sai.
+Check DNS, Service selector and `port/targetPort`, EndpointSlice, readiness, and then backend Pod IP/port. If Pod IP works while Service does not, focus on Service/DNS/dataplane rather than concluding netns is wrong.
 
-**D. Host → Pod hoặc Pod → host**
+**D. Host → Pod or Pod → host**
 
-Đừng mặc định `localhost` của một bên là bên kia. Xác định Node IP, Pod IP, host firewall, route CNI và policy. Với Pod `hostNetwork`, tính chất khác và phải kiểm tra securityContext/port conflict riêng.
+Do not assume one side's `localhost` is the other's. Identify Node IP, Pod IP, host firewall, CNI routes, and policies. For `hostNetwork` Pods, behavior differs and `securityContext`/port conflicts must be checked separately.
 
 **E. Pod → Internet**
 
-Kiểm tra Pod DNS, network egress policy, route default, SNAT/NAT gateway, proxy, firewall và endpoint bên ngoài. Không suy luận mạng nội bộ cluster hỏng chỉ vì Internet bị chặn có chủ đích.
+Check Pod DNS, egress network policy, default route, SNAT/NAT gateway, proxy, firewall, and the external endpoint. Do not conclude the cluster internal network is broken just because Internet access is intentionally blocked.
 
-### 9.2. Lệnh đọc để xác định nguyên nhân
+### 9.2. Read-Only Commands to Identify Root Cause
 
-Trong namespace lab, các lệnh sau không sửa dữ liệu:
+In the lab namespace, these commands modify nothing:
 
 ```bash
 kubectl config get-contexts
@@ -641,7 +641,7 @@ kubectl --context LAB_CONTEXT -n pod-netns-lab get events --sort-by=.metadata.cr
 kubectl --context LAB_CONTEXT get nodes -o wide
 ```
 
-Thêm khi cluster cho phép:
+Additional commands when cluster permissions allow:
 
 ```bash
 kubectl --context LAB_CONTEXT -n pod-netns-lab get networkpolicies
@@ -649,105 +649,105 @@ kubectl --context LAB_CONTEXT -n pod-netns-lab exec pod/other-netns -c client --
 kubectl --context LAB_CONTEXT -n pod-netns-lab exec pod/other-netns -c client -- nslookup netns-web
 ```
 
-`nslookup` cần DNS service hoạt động và binary trong image. Nếu DNS trả lỗi, kiểm tra Service/CoreDNS, policy egress DNS và cấu hình `dnsPolicy`; không kết luận Pod IP routing hỏng chỉ từ lỗi DNS.
+`nslookup` requires a working DNS service and the binary inside the image. If DNS errors occur, check Service/CoreDNS, DNS egress policy, and `dnsPolicy`; do not conclude Pod IP routing is broken solely from a DNS failure.
 
-### 9.3. Bảng phân biệt triệu chứng
+### 9.3. Symptom Distinction Table
 
-| Triệu chứng | Khả năng cao | Bằng chứng cần xem |
+| Symptom | High Probability | Evidence to Check |
 | --- | --- | --- |
-| Cùng Pod gọi localhost được, Pod khác gọi localhost không | **Bình thường:** mỗi Pod có loopback riêng | Pod identity, lệnh `exec` và listener |
-| Pod IP:8080 lỗi nhưng localhost:8080 trong Pod được | Ứng dụng chỉ bind `127.0.0.1` hoặc policy/port khác | Lệnh start, socket listener, so port 8080/8081 |
-| Hai container cùng Pod không thể bind cùng `0.0.0.0:8080` | Xung đột socket/port trong cùng netns | Log `address already in use`, port khai báo và process |
-| Pod A và Pod B cùng node nhưng không thấy nhau | Policy chặn, bind sai, CNI/route hoặc server lỗi | Pod IP, port, NetworkPolicy, CNI events |
-| Pod khác node không tới được nhau | CNI cross-node routing/overlay, node firewall/MTU hoặc policy | So cùng-node/khác-node, node routes, plugin logs theo quyền |
-| Service DNS phân giải nhưng HTTP lỗi | EndpointSlice trống, targetPort sai, readiness hoặc backend lỗi | `get svc`, EndpointSlice, `describe pod` |
-| Gọi thẳng Pod IP thành công, qua Service thất bại | Service/DNS/dataplane/selector/endpoint | ClusterIP, EndpointSlice, kube-proxy/eBPF/CNI |
-| `kubectl port-forward` thành công nhưng Pod khác không gọi được | Tunnel debug khác đường traffic thật; server bind loopback | Gọi Pod IP/Service từ client Pod |
-| Pod IP bằng Node IP | Có thể `hostNetwork: true` hoặc kiến trúc đặc biệt | `spec.hostNetwork`, Node/Pod IP và runtime |
-| Pod `hostNetwork` chiếm cổng của host | Cùng namespace mạng/port với node | Cấu hình hostNetwork, port/protocol và process listen |
-| Pod qua hostPort được nhưng Service lỗi | HostPort ánh xạ riêng, không chứng minh Service endpoints | Service selector/EndpointSlice và hostPort |
-| Pod ra Internet được nhưng Internet không gọi Pod IP | Không có inbound route/public exposure, NAT/firewall | Kiến trúc ingress/egress, NodePort/LoadBalancer |
-| Gặp `Forbidden` với `kubectl exec` hoặc `logs` | RBAC không cho quyền debug, không phải mạng lỗi | `kubectl auth can-i` và RoleBinding |
+| Same-Pod localhost works, other-Pod localhost fails | **Normal:** each Pod has its own loopback | Pod identity, `exec` command, and listener |
+| `Pod IP:8080` fails while `localhost:8080` inside Pod works | App binds only `127.0.0.1` or policy/different port | Start command, socket listener, compare ports 8080/8081 |
+| Two containers in the same Pod cannot both bind `0.0.0.0:8080` | Socket/port collision in the same netns | `address already in use` logs, declared ports, and processes |
+| Pod A and Pod B on same node cannot see each other | Policy block, wrong bind, CNI/route, or server failure | Pod IPs, ports, NetworkPolicy, CNI events |
+| Cross-node Pods cannot reach each other | CNI cross-node routing/overlay, node firewall/MTU, or policy | Compare same-node/cross-node, node routes, authorized plugin logs |
+| Service DNS resolves yet HTTP fails | Empty EndpointSlice, wrong `targetPort`, readiness, or backend error | `get svc`, EndpointSlice, `describe pod` |
+| Direct Pod IP succeeds, Service fails | Service/DNS/dataplane/selector/endpoint | ClusterIP, EndpointSlice, `kube-proxy`/eBPF/CNI |
+| `kubectl port-forward` succeeds yet another Pod cannot call | Debug tunnel differs from real traffic path; server binds loopback | Test Pod IP/Service from a client Pod |
+| Pod IP equals Node IP | Possibly `hostNetwork: true` or special architecture | `spec.hostNetwork`, Node/Pod IPs, and runtime |
+| `hostNetwork` Pod occupies a host port | Shared network/port namespace with node | `hostNetwork` config, port/protocol, and listening process |
+| Pod works via `hostPort` yet Service fails | `hostPort` maps independently, does not prove Service endpoints | Service selector/EndpointSlice and `hostPort` |
+| Pod reaches Internet yet Internet cannot call Pod IP | No inbound route/public exposure, NAT/firewall | Ingress/egress architecture, NodePort/LoadBalancer |
+| `Forbidden` on `kubectl exec` or `logs` | RBAC denies debug permission, not a network fault | `kubectl auth can-i` and RoleBindings |
 
-### 9.4. Các bước xử lý theo thứ tự ít rủi ro nhất
+### 9.4. Steps in Least-Risky Order
 
-1. **Xác minh kubeconfig context, namespace, tên Pod/Service và môi trường**. Đừng thử thay route hoặc network plugin trước khi chắc chắn đang điều tra đúng cluster.
-2. **Xác minh mục tiêu:** URL nào, địa chỉ nào, protocol nào, port nào và từ **namespace mạng nào** request phát ra.
-3. **Đọc Pod/Node IP và bind address của server**; xem logs để biết tiến trình đang listen ở đâu.
-4. **Thử local trong cùng Pod**, sau đó **Pod IP từ Pod khác**, tiếp đến **Service DNS/ClusterIP**; mỗi bước đi qua thêm một lớp mạng.
-5. **Kiểm tra EndpointSlice, readiness, NetworkPolicy, node placement và CNI status** khi kết quả đi qua ranh giới Pod thất bại.
-6. **Chỉ khi có bằng chứng hạ tầng**, chuyển cho người có quyền vận hành node/CNI kiểm tra dataplane, kube-proxy/eBPF, firewall, route, MTU và conntrack.
-7. **Sửa nguồn trạng thái mong muốn** (manifest/Helm/GitOps) và rollout có kiểm soát; không tự bật hostNetwork/privileged hoặc thay Node sysctl để chữa triệu chứng.
-8. **Xác nhận từ góc nhìn client** bằng request thật, health check, tỷ lệ lỗi và latency, không chỉ bằng Pod status Running.
+1. **Verify kubeconfig context, namespace, Pod/Service names, and environment**. Never try changing routes or network plugins before making sure you are investigating the right cluster.
+2. **Verify the target:** which URL, address, protocol, port, and from **which network namespace** the request originates.
+3. **Inspect Pod/Node IPs and server bind address**; check logs to see where the process is listening.
+4. **Test locally inside the same Pod**, then **Pod IP from another Pod**, then **Service DNS/ClusterIP**; each step crosses one more network layer.
+5. **Check EndpointSlice, readiness, NetworkPolicy, node placement, and CNI status** when traffic crossing a Pod boundary fails.
+6. **Only with infrastructure evidence**, escalate to personnel authorized for node/CNI operations to inspect dataplane, `kube-proxy`/eBPF, firewalls, routes, MTU, and conntrack.
+7. **Fix the desired-state source** (manifests/Helm/GitOps) and roll out cleanly; do not enable `hostNetwork`/`privileged` or alter Node sysctls to mask symptoms.
+8. **Verify from the client's perspective** with real requests, health checks, error rates, and latency, not just Pod `Running` status.
 
-## 10. Những ngộ nhận thường gặp
+## 10. Common Misconceptions
 
-### 10.1. “Hai Pod trên một node thì dùng chung `localhost`”
+### 10.1. "Two Pods on one node share `localhost`"
 
-Sai. Hai Pod thông thường có **hai netns riêng**, dù cùng chia sẻ kernel/host vật lý. Chỉ các container trong cùng Pod mới chia sẻ Pod network namespace; Pod `hostNetwork` là trường hợp cấu hình đặc biệt.
+False. Two regular Pods have **two separate netns**, even while sharing the physical host/kernel. Only containers in the same Pod share the Pod network namespace; `hostNetwork` Pods are a special configuration case.
 
-### 10.2. “Container có `containerPort` thì ứng dụng chắc chắn mở cổng đó”
+### 10.2. "If a container specifies `containerPort`, the app definitely opens that port"
 
-Sai. `containerPort` không khởi chạy server và không tự tạo mapping ra node. Ứng dụng phải bind đúng port/address, CNI/Service phải có đường đi phù hợp.
+False. `containerPort` neither starts a server nor creates a node mapping. The app must bind the right port/address, and CNI/Service must provide an appropriate path.
 
-### 10.3. “`0.0.0.0` nghĩa là server nghe trên mọi node”
+### 10.3. "`0.0.0.0` means the server listens on every node"
 
-Sai. `0.0.0.0` nghĩa là **mọi IPv4 interface trong netns của chính tiến trình**; với Pod netns riêng, đó không phải tất cả node.
+False. `0.0.0.0` means **every IPv4 interface in the process's own netns**; for a Pod with a dedicated netns, that is not every node.
 
-### 10.4. “Node IP chính là Pod IP”
+### 10.4. "Node IP is the Pod IP"
 
-Thông thường sai. Pod IP được gán cho mạng Pod; Node IP thuộc interface node. Chúng có thể trùng trong tình huống `hostNetwork`, nhưng không nên dựa vào điều đó để thiết kế ứng dụng thông thường.
+Generally false. Pod IPs are assigned for Pod networking; Node IPs belong to node interfaces. They can coincide in `hostNetwork` cases, but regular application design should not rely on that.
 
-### 10.5. “Service sửa được lỗi ứng dụng chỉ bind localhost”
+### 10.5. "A Service fixes an app that only binds localhost"
 
-Sai. Service chuyển request đến Pod IP/targetPort; nếu server chỉ listen loopback, các request tới Pod IP thường không được nhận. Phải sửa bind address hoặc dùng kiến trúc proxy phù hợp.
+False. A Service forwards requests to `Pod IP/targetPort`; if the server listens only on loopback, requests sent to the Pod IP typically are not received. Fix the bind address or use an appropriate proxy architecture.
 
-### 10.6. “CNI chỉ có một loại bridge/veth”
+### 10.6. "CNI has only one bridge/veth type"
 
-Sai. CNI/dataplane có nhiều phương án. Bài lab dựa trên hành vi mạng Pod, không phụ thuộc tên interface/route/overlay của một plugin cụ thể.
+False. CNI/dataplanes have many implementations. The lab relies on Pod networking behavior, not specific interface/route/overlay names from a particular plugin.
 
-### 10.7. “Dùng `hostNetwork` là cách nhanh nhất để chữa lỗi không kết nối được”
+### 10.7. "Using `hostNetwork` is the fastest way to fix connection failures"
 
-Không an toàn. Nó thay đổi ranh giới mạng với host, có thể xung đột port và tăng rủi ro bảo mật. Cần tìm nguyên nhân ở bind address, DNS, Service, Policy hay CNI trước.
+Unsafe. It alters the host network boundary, risks port collisions, and increases security exposure. Investigate bind addresses, DNS, Services, Policies, or CNI first.
 
-### 10.8. “Network namespace bảo đảm Pod này không truy cập được Pod khác”
+### 10.8. "Network namespaces guarantee one Pod cannot reach another"
 
-Sai. Netns tách network stack; **chính sách kết nối** cần NetworkPolicy/firewall và enforcement thực sự của CNI. Không dùng netns thay cho xác thực/mã hóa.
+False. A netns isolates the network stack; **connectivity policies** require NetworkPolicy/firewalls and actual CNI enforcement. Do not substitute netns for authentication/encryption.
 
-### 10.9. “Port-forward thành công chứng minh CNI/Service hoạt động”
+### 10.9. "Successful `port-forward` proves CNI/Service works"
 
-Sai. Port-forward dùng tunnel debug khác đường traffic thông thường. Phải test Pod IP và Service từ Pod client riêng để xác nhận.
+False. `port-forward` uses a debug tunnel distinct from normal traffic paths. Test Pod IP and Service from a separate client Pod to verify.
 
-### 10.10. “Tất cả node phải có bridge `cni0` và Pod interface `eth0`”
+### 10.10. "Every node must have bridge `cni0` and Pod interface `eth0`"
 
-Không chắc. `eth0` phổ biến trong netns Pod, nhưng cách triển khai CNI và interface host thay đổi theo môi trường. Hãy đọc trạng thái thực tế thay vì suy từ tên mặc định.
+Not guaranteed. `eth0` is common inside Pod netns, yet CNI implementations and host interfaces vary by environment. Read actual state instead of assuming default names.
 
-## 11. Câu hỏi tự kiểm tra
+## 11. Self-Check Questions
 
-1. **Hai container cùng Pod có chia sẻ `127.0.0.1` không?** Có, vì chúng dùng chung network namespace của Pod.
-2. **Hai Pod cùng node có thể cùng bind `0.0.0.0:8080` không?** Thường có thể, vì netns riêng, nếu không có hostNetwork/hostPort hoặc ràng buộc khác gây xung đột.
-3. **Một Pod không dùng hostNetwork gọi `127.0.0.1` là đang gọi địa chỉ nào?** Loopback của chính netns Pod, không phải host và không phải Pod khác.
-4. **Tại sao lệnh `wget localhost` trong sidecar thành công nhưng Service HTTP thất bại?** Có thể server chỉ bind `127.0.0.1`; Service gửi traffic đến Pod IP, không dùng loopback của Pod.
-5. **`Pod IP` và `Node IP` khác nhau ở đâu?** Pod IP thuộc giao diện Pod, Node IP thuộc giao diện node; vai trò routing và vòng đời khác.
-6. **Vai trò của CNI là gì?** Thiết lập kết nối mạng Pod và IP/route/interface theo plugin, giúp Pod tham gia mạng cluster.
-7. **Có bắt buộc mọi CNI đều dùng veth + Linux bridge không?** Không; có nhiều dataplane/kiến trúc khác.
-8. **Dùng `hostNetwork: true` sẽ làm gì với `localhost`?** Pod sử dụng netns của node, nên loopback/port gắn với host namespace; cần review bảo mật/port conflict.
-9. **`hostPort` có làm Pod dùng netns của node không?** Không. Nó ánh xạ port trên node đến Pod, không đồng nghĩa hostNetwork.
-10. **`NodePort` thuộc Pod hay Service?** Thuộc Service, và không thay đổi netns của backend Pod.
-11. **Pod IP hoạt động nhưng gọi Service không được; nên kiểm tra gì?** DNS, Service selector, port/targetPort, EndpointSlice, readiness và Service dataplane.
-12. **Vì sao port-forward không đủ để xác nhận mạng Pod–Pod?** Vì đó là tunnel debug, không đi qua đầy đủ routing/policy và Service dataplane như traffic bình thường.
-13. **Pod ở hai node khác nhau truy cập nhau qua lớp nào?** Hạ tầng CNI/dataplane giữa các node; tùy plugin có thể dùng overlay, direct routing hoặc cơ chế khác.
-14. **Network namespace có tự chặn mọi kết nối của Pod khác không?** Không; cần NetworkPolicy/firewall và enforcement, cùng xác thực ở tầng ứng dụng.
-15. **Phải làm gì trước khi dùng công cụ `nsenter` hay sửa iptables trên node production?** Xác minh rủi ro, quyền và runbook; ưu tiên kiểm tra không xâm lấn từ Kubernetes API/Pod trước.
+1. **Do two containers in the same Pod share `127.0.0.1`?** Yes, because they share the Pod's network namespace.
+2. **Can two Pods on the same node both bind `0.0.0.0:8080`?** Usually yes, due to separate netns, unless `hostNetwork`/`hostPort` or other conflicting bindings are present.
+3. **When a Pod without `hostNetwork` calls `127.0.0.1`, which address is it calling?** The loopback of its own Pod netns, not the host and not another Pod.
+4. **Why does `wget localhost` succeed in a sidecar while Service HTTP fails?** The server may bind only `127.0.0.1`; the Service sends traffic to the Pod IP, not Pod loopback.
+5. **Where do `Pod IP` and `Node IP` differ?** Pod IP belongs to the Pod interface and Node IP belongs to the node interface; routing roles and lifecycles differ.
+6. **What is CNI's role?** Setting up Pod network connectivity and IPs/routes/interfaces per plugin so Pods participate in cluster networking.
+7. **Must every CNI use veth + Linux bridge?** No; there are many other dataplanes/architectures.
+8. **What does `hostNetwork: true` do to `localhost`?** The Pod uses the node's netns, tying loopback/ports to the host namespace; security/port conflicts must be reviewed.
+9. **Does `hostPort` put a Pod in the node's netns?** No. It maps a port on the node to the Pod without enabling `hostNetwork`.
+10. **Does `NodePort` belong to the Pod or the Service?** It belongs to the Service, and does not change the backend Pod's netns.
+11. **Pod IP works yet calling the Service fails; what should you inspect?** DNS, Service selector, `port/targetPort`, EndpointSlice, readiness, and Service dataplane.
+12. **Why is `port-forward` insufficient to confirm Pod–Pod networking?** Because it is a debug tunnel that bypasses normal routing/policy and the Service dataplane.
+13. **Through which layer do Pods on two different nodes reach each other?** Inter-node CNI/dataplane infrastructure; depending on the plugin, this may use overlays, direct routing, or another mechanism.
+14. **Do network namespaces automatically block all connections from other Pods?** No; NetworkPolicy/firewalls with enforcement, plus application-layer authentication, are required.
+15. **What must you do before using `nsenter` or editing iptables on a production node?** Verify risks, permissions, and runbooks; prefer non-invasive checks via the Kubernetes API/Pods first.
 
-### Ghi nhớ
+### Key Takeaways
 
-- **Pod thông thường có network namespace riêng; mọi container trong cùng Pod chia sẻ namespace đó.**
-- **Node có host network namespace riêng** với interface/IP/port/route của node. Cùng chuỗi `127.0.0.1` không đồng nghĩa cùng đích khi khác netns.
-- **Bind `127.0.0.1` chỉ phục vụ loopback trong netns; bind `0.0.0.0` mở trên các interface IPv4 của netns đó.**
-- **Pod IP, Node IP và Service ClusterIP có vai trò khác nhau**; Service gửi request tới backend Pod, không tạo loopback chung.
-- **CNI cung cấp đường mạng Pod**, nhưng NetworkPolicy và quyền bảo mật là các lớp bổ sung.
-- **`hostNetwork` khác `hostPort`, `NodePort` và port-forward**; bật hostNetwork thay đổi bề mặt truy cập vào node, không phải cách debug mặc định.
-- **Khi lỗi kết nối, xác định đúng namespace khởi phát và lớp mạng thất bại** trước khi sửa manifest hoặc can thiệp host.
+- **Regular Pods have their own network namespaces; all containers in the same Pod share that namespace.**
+- **Nodes have their own host network namespace** with node interfaces/IPs/ports/routes. The same string `127.0.0.1` does not mean the same target across different netns.
+- **Binding `127.0.0.1` serves only loopback within the netns; binding `0.0.0.0` opens on all IPv4 interfaces in that netns.**
+- **Pod IP, Node IP, and Service ClusterIP serve different roles**; Services forward requests to backend Pods rather than creating a shared loopback.
+- **CNI provides Pod network paths**, while NetworkPolicy and security permissions are additional layers.
+- **`hostNetwork` differs from `hostPort`, `NodePort`, and `port-forward`**; enabling `hostNetwork` alters the node's attack surface and is not a default debugging method.
+- **When connection errors occur, identify the exact originating namespace and failing network layer** before editing manifests or touching the host.
 
-Nắm rõ ranh giới giữa network namespace của Pod và mạng node giúp bạn tránh các lỗi thiết kế phổ biến như bind localhost sai chỗ, tưởng nhầm Pod IP thành Node IP hoặc dùng hostNetwork để né vấn đề CNI. Trên Kubernetes, hãy quan sát đúng **địa chỉ, namespace, port, route và điều kiện sẵn sàng** của workload, rồi sửa từ nguồn trạng thái mong muốn một cách an toàn.
+Mastering the boundary between a Pod's network namespace and node networking helps you avoid common design mistakes such as misbinding localhost, mistaking a Pod IP for a Node IP, or turning on `hostNetwork` to bypass CNI issues. On Kubernetes, inspect the exact **addresses, namespaces, ports, routes, and readiness conditions** of your workloads, then remediate safely from the desired-state source.

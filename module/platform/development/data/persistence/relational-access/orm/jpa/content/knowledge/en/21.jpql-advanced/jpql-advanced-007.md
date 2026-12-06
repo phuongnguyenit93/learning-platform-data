@@ -1,39 +1,39 @@
-# Sử dụng SIZE, INDEX và các biểu thức cho tập hợp trong JPQL
+# Using SIZE, INDEX, and Collection Expressions in JPQL
 
-Trong Java, khi làm việc với `List`, `Set` hoặc `Map`, ta thường gọi các phương thức quen thuộc như `size()`, `isEmpty()`, `contains()` và `get(index)`. Nhưng khi một tập hợp là **thuộc tính persistent của entity JPA**, việc cần làm thường không phải tải cả tập hợp vào Java rồi xử lý, mà là **đưa câu hỏi xuống database** bằng JPQL.
+In Java, when working with `List`, `Set`, or `Map`, we often call familiar methods like `size()`, `isEmpty()`, `contains()`, and `get(index)`. However, when a collection is a **persistent attribute of a JPA entity**, what you usually want is not to load the entire collection into Java and process it there, but to **push the question down to the database** using JPQL.
 
-Ví dụ, hệ thống có các kế hoạch học tập (`LearningPlan`), mỗi kế hoạch chứa nhiều nhiệm vụ (`PlanTask`), một tập kỹ năng (`Set<String> skills`) và một Map cấu hình (`Map<String,String> settings`). Ta cần trả lời:
+For example, a system has learning plans (`LearningPlan`), each containing multiple tasks (`PlanTask`), a set of skills (`Set<String> skills`), and a settings Map (`Map<String,String> settings`). We need to answer:
 
-- Kế hoạch nào có **ít nhất 5 nhiệm vụ**?
-- Kế hoạch nào **không có nhiệm vụ**?
-- Nhiệm vụ nào nằm ở **vị trí thứ 3** trong danh sách có thứ tự?
-- Kế hoạch nào chứa kỹ năng `"JPA"`?
-- Kế hoạch nào có thiết lập `"difficulty" = "advanced"`?
-- Làm sao đếm các nhiệm vụ ở trạng thái `DONE`, thay vì đếm tất cả?
-- Khi nào dùng `SIZE`, `INDEX`, `IS EMPTY`, `MEMBER OF`, `KEY`/`VALUE` và khi nào dùng `JOIN`/`COUNT`/`EXISTS`?
+- Which plans have **at least 5 tasks**?
+- Which plans **have no tasks**?
+- Which task is at the **3rd position** in the ordered list?
+- Which plans contain the skill `"JPA"`?
+- Which plans have the setting `"difficulty" = "advanced"`?
+- How do we count tasks in the `DONE` status, rather than counting all tasks?
+- When should we use `SIZE`, `INDEX`, `IS EMPTY`, `MEMBER OF`, `KEY`/`VALUE`, and when should we use `JOIN`/`COUNT`/`EXISTS`?
 
-JPQL có những biểu thức chuyên biệt giúp giải quyết các câu hỏi này:
+JPQL provides specialized expressions to solve these questions:
 
-| Biểu thức JPQL | Mục đích chính | Ví dụ |
+| JPQL Expression | Main Purpose | Example |
 | --- | --- | --- |
-| `SIZE(collectionPath)` | Đếm số phần tử của tập hợp đã ánh xạ | `SIZE(p.tasks) >= 5` |
-| `INDEX(elementAlias)` | Lấy vị trí của phần tử trong **List có thứ tự được lưu** | `INDEX(t) = 2` |
-| `collectionPath IS EMPTY` | Kiểm tra collection không có phần tử | `p.tasks IS EMPTY` |
-| `collectionPath IS NOT EMPTY` | Kiểm tra có ít nhất một phần tử | `p.skills IS NOT EMPTY` |
-| `value MEMBER OF collectionPath` | Kiểm tra một giá trị/entity thuộc collection | `:skill MEMBER OF p.skills` |
-| `value NOT MEMBER OF collectionPath` | Kiểm tra không thuộc collection | `:skill NOT MEMBER OF p.skills` |
-| `KEY(mapAlias)` | Lấy key của entry trong Map | `KEY(s) = :key` |
-| `VALUE(mapAlias)` | Lấy value của entry trong Map | `VALUE(s) = :value` |
-| `ENTRY(mapAlias)` | Lấy một Map entry trong projection | `SELECT ENTRY(s)` |
-| `JOIN collectionPath alias` | Duyệt từng phần tử và đặt điều kiện riêng | `JOIN p.tasks t` |
+| `SIZE(collectionPath)` | Count elements in a mapped collection | `SIZE(p.tasks) >= 5` |
+| `INDEX(elementAlias)` | Get an element's position in a **stored ordered List** | `INDEX(t) = 2` |
+| `collectionPath IS EMPTY` | Check that a collection has zero elements | `p.tasks IS EMPTY` |
+| `collectionPath IS NOT EMPTY` | Check that at least one element exists | `p.skills IS NOT EMPTY` |
+| `value MEMBER OF collectionPath` | Check if a value/entity belongs to a collection | `:skill MEMBER OF p.skills` |
+| `value NOT MEMBER OF collectionPath` | Check if it does not belong to a collection | `:skill NOT MEMBER OF p.skills` |
+| `KEY(mapAlias)` | Get the key of a Map entry | `KEY(s) = :key` |
+| `VALUE(mapAlias)` | Get the value of a Map entry | `VALUE(s) = :value` |
+| `ENTRY(mapAlias)` | Select a Map entry in a projection | `SELECT ENTRY(s)` |
+| `JOIN collectionPath alias` | Iterate elements and apply separate conditions | `JOIN p.tasks t` |
 
-**Đặc biệt:** `SIZE` và `INDEX` **không giống nhau**. `SIZE(p.tasks)` là số lượng nhiệm vụ trong một kế hoạch; `INDEX(t)` là vị trí của **một phần tử cụ thể** trong danh sách của kế hoạch. Một cái áp dụng lên **đường dẫn collection**, cái còn lại áp dụng lên **bí danh phần tử List được join**.
+**Specifically:** `SIZE` and `INDEX` **are not the same**. `SIZE(p.tasks)` is the number of tasks in a plan; `INDEX(t)` is the position of **one specific element** in that plan's list. One applies to a **collection path**, while the other applies to a **joined List element alias**.
 
-Bài học trình bày cú pháp, cách ánh xạ entity, dữ liệu mẫu, kết quả dự kiến, cách dùng với `EntityManager`, những giới hạn về query semantics, hiệu năng và các tình huống thực tế.
+This lesson covers syntax, entity mapping, sample data, expected results, usage with `EntityManager`, query semantics limitations, performance, and practical scenarios.
 
-## 1. Collection trong JPA khác collection thuần Java ở điểm nào?
+## 1. How Do JPA Collections Differ from Plain Java Collections?
 
-Giả sử Java có:
+Suppose Java has:
 
 ```java
 List<String> values = List.of("A", "B", "C");
@@ -44,22 +44,22 @@ System.out.println(values.isEmpty());  // false
 System.out.println(values.contains("C")); // true
 ```
 
-Ở đây dữ liệu nằm sẵn trong bộ nhớ, nên Java trực tiếp thực hiện các thao tác.
+Here the data is already in memory, so Java performs these operations directly.
 
-Trong JPA, một entity có thể khai báo:
+In JPA, an entity can declare:
 
 ```java
 @OneToMany(mappedBy = "plan", fetch = FetchType.LAZY)
 private List<PlanTask> tasks = new ArrayList<>();
 ```
 
-`tasks` là **persistent collection**. Nếu quan hệ được cấu hình `LAZY`, chưa chắc toàn bộ phần tử đã được nạp vào memory khi `LearningPlan` được tải.
+`tasks` is a **persistent collection**. If the relationship is configured as `LAZY`, all elements are not necessarily loaded into memory when `LearningPlan` is loaded.
 
-Giả sử cần danh sách kế hoạch có từ 5 nhiệm vụ trở lên. Có hai cách tiếp cận:
+Suppose you need a list of plans with 5 or more tasks. There are two approaches:
 
-**Cách không phù hợp khi dữ liệu lớn:** tải tất cả LearningPlan, truy cập từng `plan.getTasks()` rồi gọi `size()` trong Java. Điều này có thể khiến provider truy vấn thêm các collection, dẫn tới N+1 hoặc tải nhiều entity không cần thiết.
+**Unsuitable approach for large data:** load all LearningPlans, access each `plan.getTasks()`, and call `size()` in Java. This can cause the provider to query additional collections, leading to N+1 or loading many unnecessary entities.
 
-**Cách đặt điều kiện ở database:**
+**Database-side filtering approach:**
 
 ```jpql
 SELECT p
@@ -67,20 +67,20 @@ FROM LearningPlan p
 WHERE SIZE(p.tasks) >= :minimum
 ```
 
-Provider chuyển biểu thức về SQL thích hợp để database kiểm tra số lượng phần tử. Ứng dụng không cần tự lặp từng kế hoạch rồi tải toàn bộ nhiệm vụ chỉ để biết nó có bao nhiêu phần tử.
+The provider translates the expression into appropriate SQL so the database checks the element count. The application does not need to loop over each plan and load all tasks just to know how many elements it has.
 
-> Các biểu thức JPQL làm việc trên **mô hình dữ liệu persistent** mà provider/database nhìn thấy. Chúng không phải lời gọi trực tiếp tới phương thức Java `List.size()`, `List.get()` hay `Set.contains()`.
+> JPQL expressions operate on the **persistent data model** visible to the provider/database. They are not direct calls to Java methods `List.size()`, `List.get()`, or `Set.contains()`.
 
-## 2. Mô hình minh họa: LearningPlan, PlanTask, skills và settings
+## 2. Illustrative Model: LearningPlan, PlanTask, skills, and settings
 
-Ta dùng bốn thành phần:
+We use four components:
 
-- `LearningPlan`: entity gốc, có `id` và `name`.
-- `PlanTask`: entity con, có `id`, `title`, `status` và thuộc một plan.
-- `LearningPlan.tasks`: **`List<PlanTask>` có `@OrderColumn`** để lưu vị trí.
-- `LearningPlan.skills` và `settings`: hai **`@ElementCollection`** chứa giá trị cơ bản và các cặp key/value.
+- `LearningPlan`: root entity, with `id` and `name`.
+- `PlanTask`: child entity, with `id`, `title`, `status`, belonging to a plan.
+- `LearningPlan.tasks`: **`List<PlanTask>` with `@OrderColumn`** to persist position.
+- `LearningPlan.skills` and `settings`: two **`@ElementCollection`** fields holding basic values and key/value pairs.
 
-Sơ đồ:
+Diagram:
 
 ```text
                        LearningPlan#10
@@ -89,10 +89,10 @@ Sơ đồ:
                       +------------------+
                         |       |       |
         tasks (List) ---+       |       +--- settings (Map)
-        có @OrderColumn         |            "level" -> "advanced"
-                               |
-                           skills (Set)
-                         {"Java", "JPA"}
+        with @OrderColumn       |            "level" -> "advanced"
+                                |
+                            skills (Set)
+                          {"Java", "JPA"}
 
                tasks:
                index 0 -> PlanTask#101 "Mapping"
@@ -100,16 +100,16 @@ Sơ đồ:
                index 2 -> PlanTask#103 "Transactions"
 ```
 
-Mô hình này giúp thấy rõ:
+This model makes clear:
 
-- **`SIZE(p.tasks)`** đếm số nhiệm vụ: 3.
-- **`INDEX(t)`** với `t = PlanTask#102` trả 1.
-- **`"JPA" MEMBER OF p.skills`** kiểm tra membership.
-- **`KEY(s)`** và **`VALUE(s)`** cho phép truy vấn entry của settings Map.
+- **`SIZE(p.tasks)`** counts tasks: 3.
+- **`INDEX(t)`** with `t = PlanTask#102` returns 1.
+- **`"JPA" MEMBER OF p.skills`** checks membership.
+- **`KEY(s)`** and **`VALUE(s)`** enable querying entries of the settings Map.
 
-### 2.1. Schema quan hệ
+### 2.1. Relational Schema
 
-DDL PostgreSQL minh họa:
+Illustrative PostgreSQL DDL:
 
 ```sql
 CREATE TABLE learning_plans (
@@ -140,13 +140,13 @@ CREATE TABLE plan_settings (
 );
 ```
 
-`position_idx` là **cột thứ tự do `@OrderColumn` quản lý**. Nó không phải khóa chính của `PlanTask`; khóa chính vẫn là `id`.
+`position_idx` is the **ordering column managed by `@OrderColumn`**. It is not the primary key of `PlanTask`; the primary key remains `id`.
 
-Ở ví dụ DDL, `position_idx` được để nullable để không phụ thuộc giả định rằng provider phải ghi vị trí ngay trong lần INSERT đầu tiên. Sau khi flush thành công, các vị trí trong List được JPA quản lý theo mapping. Nếu muốn ràng buộc `NOT NULL` hoặc `UNIQUE(plan_id, position_idx)`, cần kiểm tra chiến lược INSERT/UPDATE/reorder của provider và migration thực tế.
+In the DDL example, `position_idx` is left nullable so it does not rely on assuming the provider writes the position on the very first INSERT. After a successful flush, List positions are managed by JPA per the mapping. If `NOT NULL` or `UNIQUE(plan_id, position_idx)` constraints are desired, check the provider's INSERT/UPDATE/reorder strategy and real migrations.
 
-`PlanTask` có primary key độc lập. Collection skills và settings không có entity riêng cho từng `String` hoặc entry Map.
+`PlanTask` has an independent primary key. The skills and settings collections do not have separate entities for each `String` or Map entry.
 
-### 2.2. Entity LearningPlan
+### 2.2. LearningPlan Entity
 
 ```java
 package com.example.learning;
@@ -241,15 +241,15 @@ public class LearningPlan {
 }
 ```
 
-Một số điểm quan trọng:
+Several key points:
 
-1. `tasks` là `List` có `@OrderColumn`. JPA lưu chỉ số phần tử, cho phép biểu thức `INDEX(t)` khi join List.
-2. `skills` là `Set<String>`. Nó có membership và size, nhưng không có vị trí thứ 0, thứ 1 như List.
-3. `settings` là `Map<String,String>`. Khóa Map không phải chỉ số List; truy vấn key bằng `KEY`, không bằng `INDEX`.
-4. `orphanRemoval = true` và các cascade chỉ là lựa chọn vòng đời trong ví dụ. Chúng **không quyết định cách `SIZE` hoặc `INDEX` hoạt động**.
-5. `@Version` minh họa cách ứng dụng kiểm soát sửa đổi đồng thời; nó không thay thế row-level ordering hoặc mọi điều kiện ràng buộc của collection.
+1. `tasks` is a `List` with `@OrderColumn`. JPA stores element indices, enabling `INDEX(t)` when joining the List.
+2. `skills` is a `Set<String>`. It has membership and size, but no 0th or 1st position like a List.
+3. `settings` is a `Map<String,String>`. Map keys are not List indices; query keys with `KEY`, not `INDEX`.
+4. `orphanRemoval = true` and cascades are merely lifecycle choices in the example. They **do not determine how `SIZE` or `INDEX` work**.
+5. `@Version` illustrates how applications guard against concurrent modifications; it does not replace row-level ordering or all collection constraints.
 
-### 2.3. Entity PlanTask
+### 2.3. PlanTask Entity
 
 ```java
 package com.example.learning;
@@ -301,20 +301,20 @@ public class PlanTask {
 }
 ```
 
-`PlanTask` **không khai báo thuộc tính Java `positionIdx`** vì vị trí nằm trong annotation `@OrderColumn` trên collection của LearningPlan. Trong JPQL, muốn truy cập vị trí này theo nghĩa thứ tự List, dùng `INDEX(t)` sau khi join `p.tasks t`.
+`PlanTask` **does not declare a Java attribute `positionIdx`** because the position sits in the `@OrderColumn` annotation on LearningPlan's collection. In JPQL, to access this position in the List-order sense, use `INDEX(t)` after joining `p.tasks t`.
 
-### 2.4. Tập dữ liệu mẫu
+### 2.4. Sample Dataset
 
-Giả sử các hàng sau đã được persist và commit:
+Suppose the following rows have been persisted and committed:
 
-| Plan | name | Tasks theo thứ tự | Skills | Settings |
+| Plan | name | Ordered Tasks | Skills | Settings |
 | --- | --- | --- | --- | --- |
 | 10 | JPA Core | 101 Mapping, 102 JPQL, 103 Transactions | Java, JPA | level=advanced, language=vi |
 | 20 | Java Web | 201 Servlet, 202 REST | Java, HTTP | level=intermediate |
-| 30 | New Plan | *(rỗng)* | *(rỗng)* | *(rỗng)* |
+| 30 | New Plan | *(empty)* | *(empty)* | *(empty)* |
 | 40 | SQL Practice | 401 SELECT, 402 JOIN, 403 GROUP BY, 404 Index | SQL, Database | level=advanced |
 
-Vị trí List bắt đầu từ **0**:
+List positions start from **0**:
 
 | plan_id | task_id | position_idx | title |
 | ---: | ---: | ---: | --- |
@@ -328,17 +328,17 @@ Vị trí List bắt đầu từ **0**:
 | 40 | 403 | 2 | GROUP BY |
 | 40 | 404 | 3 | Index |
 
-Các ví dụ bên dưới thường dựa trên dữ liệu mẫu này. Việc tự chèn dữ liệu SQL tường minh có ID trong database dùng identity generator chỉ phục vụ minh họa; ứng dụng thật nên persist entity rồi để JPA cấp khóa và quản lý vị trí.
+The examples below mostly rely on this sample data. Explicitly inserting SQL rows with fixed IDs in a database using an identity generator is solely for illustration; real applications should persist entities and let JPA assign keys and manage positions.
 
-## 3. SIZE(collectionPath): lấy số phần tử
+## 3. SIZE(collectionPath): Getting Element Count
 
-Cú pháp:
+Syntax:
 
 ```jpql
 SIZE(collection_valued_path_expression)
 ```
 
-Ví dụ:
+Example:
 
 ```jpql
 SELECT p
@@ -346,18 +346,18 @@ FROM LearningPlan p
 WHERE SIZE(p.tasks) >= 3
 ```
 
-Ý nghĩa: chọn LearningPlan có **ít nhất 3 phần tử** trong collection `tasks`.
+Meaning: select LearningPlans with **at least 3 elements** in the `tasks` collection.
 
-Theo dữ liệu mẫu, kết quả gồm:
+Per the sample data, the result includes:
 
 - LearningPlan#10 (3 tasks).
 - LearningPlan#40 (4 tasks).
 
-LearningPlan#20 có 2 tasks, #30 có 0, nên bị loại.
+LearningPlan#20 has 2 tasks, #30 has 0, so both are excluded.
 
-### 3.1. SIZE trả về giá trị số
+### 3.1. SIZE Returns a Numeric Value
 
-`SIZE(p.tasks)` biểu thị một giá trị số nguyên, do đó có thể dùng với phép so sánh:
+`SIZE(p.tasks)` represents an integer value, so it can be used in comparisons:
 
 ```jpql
 WHERE SIZE(p.tasks) = 0
@@ -366,7 +366,7 @@ WHERE SIZE(p.tasks) >= :minimum
 WHERE SIZE(p.tasks) BETWEEN :min AND :max
 ```
 
-Ví dụ tham số:
+Parameterized example:
 
 ```java
 List<LearningPlan> plans = em.createQuery(
@@ -378,11 +378,11 @@ List<LearningPlan> plans = em.createQuery(
     .getResultList();
 ```
 
-**Không viết `p.tasks.size()` trong JPQL** như thể JPQL là Java source code. Cú pháp là hàm `SIZE(...)`, không phải gọi instance method.
+**Do not write `p.tasks.size()` in JPQL** as if JPQL were Java source code. The syntax is the `SIZE(...)` function, not an instance method call.
 
-### 3.2. SIZE trên Set hoặc collection giá trị
+### 3.2. SIZE on Set or Value Collections
 
-`skills` là `Set<String>`:
+`skills` is a `Set<String>`:
 
 ```jpql
 SELECT p
@@ -390,15 +390,15 @@ FROM LearningPlan p
 WHERE SIZE(p.skills) >= 2
 ```
 
-Với dữ liệu mẫu, #10, #20 và #40 đều có ít nhất 2 skills.
+With the sample data, #10, #20, and #40 all have at least 2 skills.
 
-`SIZE` hoạt động trên **collection-valued persistent path**; phần tử có thể là entity như `PlanTask` hoặc kiểu giá trị như `String` trong `@ElementCollection`.
+`SIZE` operates on a **collection-valued persistent path**; elements can be entities like `PlanTask` or value types like `String` in `@ElementCollection`.
 
-Trong những mapping/phạm vi phiên bản cho phép Map-valued collections, `SIZE(p.settings)` có ý nghĩa số entry Map. Tuy nhiên, đối với những use case portability hoặc provider khác nhau, cần xác nhận khả năng xử lý Map path theo đúng Jakarta Persistence version mà ứng dụng sử dụng.
+In mappings/version scopes permitting Map-valued collections, `SIZE(p.settings)` means the number of Map entries. However, for portable use cases or across different providers, confirm Map path handling under the exact Jakarta Persistence version your application uses.
 
-### 3.3. SIZE cho collection rỗng
+### 3.3. SIZE for an Empty Collection
 
-Khi collection không có phần tử, `SIZE` trả **0**.
+When a collection has no elements, `SIZE` returns **0**.
 
 ```jpql
 SELECT p
@@ -406,13 +406,13 @@ FROM LearningPlan p
 WHERE SIZE(p.tasks) = 0
 ```
 
-Theo dữ liệu mẫu, truy vấn trả `LearningPlan#30`.
+Per the sample data, the query returns `LearningPlan#30`.
 
-Vì trong database, một collection quan hệ rỗng thường được biểu diễn bằng **không có hàng liên kết**, không phải một cột SQL chứa `NULL`, nên về mặt JPQL **empty collection khác null reference**.
+Because in a relational database an empty relationship collection is represented by **zero linked rows**, rather than an SQL column containing `NULL`, in JPQL an **empty collection differs from a null reference**.
 
-### 3.4. SIZE trong SELECT
+### 3.4. SIZE in SELECT
 
-`SIZE` không chỉ dùng trong WHERE:
+`SIZE` is not limited to WHERE:
 
 ```jpql
 SELECT p.id, p.name, SIZE(p.tasks)
@@ -420,7 +420,7 @@ FROM LearningPlan p
 ORDER BY p.id
 ```
 
-Kết quả ý tưởng:
+Conceptual result:
 
 | p.id | p.name | SIZE(p.tasks) |
 | ---: | --- | ---: |
@@ -429,7 +429,7 @@ Kết quả ý tưởng:
 | 30 | New Plan | 0 |
 | 40 | SQL Practice | 4 |
 
-Java nhận scalar tuples:
+Java receives scalar tuples:
 
 ```java
 List<Object[]> rows = em.createQuery(
@@ -448,11 +448,11 @@ for (Object[] row : rows) {
 }
 ```
 
-Nếu dữ liệu được trả về từ một provider cụ thể khác lớp numeric dự kiến, cần đối chiếu kiểu kết quả với hợp đồng hàm `SIZE`/JPA provider. Trong mapping JPA thông dụng, `SIZE` là giá trị nguyên.
+If data returned by a specific provider differs from the expected numeric class, check the result type against the `SIZE` function/JPA provider contract. In common JPA mappings, `SIZE` yields an integer value.
 
-### 3.5. DTO projection dùng SIZE
+### 3.5. DTO Projection Using SIZE
 
-Giả sử DTO:
+Suppose a DTO:
 
 ```java
 package com.example.learning.dto;
@@ -475,11 +475,11 @@ SELECT new com.example.learning.dto.PlanSizeSummary(
 FROM LearningPlan p
 ```
 
-DTO projection hữu ích khi màn hình chỉ cần ID, tên và số lượng nhiệm vụ. Ta không cần tải collection `tasks` thành các entity chỉ để hiển thị con số.
+DTO projection is useful when a screen only needs ID, name, and task count. We avoid loading the `tasks` collection into entities merely to display a number.
 
-### 3.6. Có nên ORDER BY SIZE?
+### 3.6. Should You ORDER BY SIZE?
 
-Khi muốn xếp kế hoạch theo số nhiệm vụ, có thể dùng scalar result variable:
+When wanting to order plans by task count, you can use a scalar result variable:
 
 ```jpql
 SELECT p.id, p.name, SIZE(p.tasks) AS taskCount
@@ -487,11 +487,11 @@ FROM LearningPlan p
 ORDER BY taskCount DESC, p.id ASC
 ```
 
-Khả năng hỗ trợ một số cách viết biểu thức trong `ORDER BY` tùy phiên bản JPQL/provider; sử dụng một biểu thức đã chọn với result variable như `taskCount` giúp ý định rõ ràng. Nếu truy vấn phải portable giữa provider, nên xác nhận trên provider mục tiêu.
+Support for certain expressions in `ORDER BY` depends on the JPQL/provider version; using a selected expression with a result variable like `taskCount` makes intent clear. If queries must be portable across providers, verify against target providers.
 
-## 4. SIZE được thực thi như thế nào ở database?
+## 4. How Is SIZE Executed in the Database?
 
-JPQL làm việc với collection đã ánh xạ, nhưng database quan hệ lưu quan hệ trong bảng con hoặc bảng liên kết. Với `LearningPlan.tasks`, một cách SQL tương đương là correlated subquery:
+JPQL operates on mapped collections, whereas a relational database stores relationships in child or join tables. For `LearningPlan.tasks`, one SQL equivalent is a correlated subquery:
 
 ```sql
 SELECT p.*
@@ -503,30 +503,30 @@ WHERE (
 ) >= ?;
 ```
 
-Hoặc SQL query optimizer/provider có thể dùng hình thức JOIN, GROUP BY hoặc subquery khác.
+Or the SQL query optimizer/provider may use a JOIN, GROUP BY, or another subquery form.
 
-**Không có yêu cầu rằng `SIZE(p.tasks)` nhất thiết phát đúng một câu `SELECT COUNT(*)` lồng như ví dụ**. Hình dạng SQL tùy provider, mapping, phiên bản và database dialect.
+**There is no requirement that `SIZE(p.tasks)` must emit an exact nested `SELECT COUNT(*)` like the example.** SQL shape depends on provider, mapping, version, and database dialect.
 
-Nhưng về semantics:
+Semantically, however:
 
-- Provider cần xác định **số phần tử persistent** liên quan tới mỗi plan.
-- Không cần khởi tạo `p.getTasks()` trong Java để trả lời điều kiện.
-- Nếu dùng `SIZE` cho nhiều plan, database có thể phải đếm nhiều nhóm hàng; hiệu năng phụ thuộc index, thống kê và query plan.
+- The provider must determine the **number of persistent elements** linked to each plan.
+- It does not need to initialize `p.getTasks()` in Java to answer the condition.
+- If `SIZE` is used across many plans, the database may have to count many row groups; performance depends on indexes, statistics, and query plans.
 
-### 4.1. Index hỗ trợ SIZE
+### 4.1. Indexes Supporting SIZE
 
-Nếu bảng con chứa `plan_id`, thường nên cân nhắc:
+If the child table has `plan_id`, you should usually consider:
 
 ```sql
 CREATE INDEX idx_plan_tasks_plan
 ON plan_tasks(plan_id);
 ```
 
-Index có thể giúp database đếm/lọc các tasks theo plan. Nhưng có index không phải bảo đảm mọi `SIZE` query đều nhanh: với tập dữ liệu lớn, nhiều plan và bộ lọc phức tạp, optimizer có thể chọn kế hoạch khác.
+An index can help the database count/filter tasks per plan. Yet having an index does not guarantee every `SIZE` query is fast: with large datasets, many plans, and complex filters, the optimizer may pick another plan.
 
-### 4.2. SIZE không phải lúc nào cũng là phép đo “không có chi phí”
+### 4.2. SIZE Is Not Always a "Zero-Cost" Measurement
 
-Một query:
+A query:
 
 ```jpql
 SELECT p
@@ -534,20 +534,20 @@ FROM LearningPlan p
 WHERE SIZE(p.tasks) > 1000
 ```
 
-có thể đòi hỏi database xác định số task của nhiều plan. Nếu chạy thường xuyên trên hàng triệu task, cần đo SQL, phân tích index và cân nhắc thống kê/tối ưu theo workload.
+may require the database to compute task counts across many plans. If run frequently over millions of tasks, measure SQL, analyze indexes, and consider statistics/optimizations tailored to the workload.
 
-Đừng gọi `SIZE` trong hàng loạt query chỉ vì nó ngắn; hãy hỏi có thực sự cần **đếm chính xác toàn bộ** hay chỉ cần biết **tồn tại ít nhất một phần tử**.
+Do not scatter `SIZE` across queries just because it is short; ask whether you truly need an **exact full count** or only need to know **whether at least one element exists**.
 
-## 5. IS EMPTY và IS NOT EMPTY
+## 5. IS EMPTY and IS NOT EMPTY
 
-JPQL có hai dạng đặc biệt cho collection:
+JPQL has two special forms for collections:
 
 ```jpql
 collectionPath IS EMPTY
 collectionPath IS NOT EMPTY
 ```
 
-Ví dụ:
+Example:
 
 ```jpql
 SELECT p
@@ -555,15 +555,15 @@ FROM LearningPlan p
 WHERE p.tasks IS EMPTY
 ```
 
-Trả các plan không có task, ở dữ liệu mẫu là `LearningPlan#30`.
+Returns plans with no tasks; in the sample data, `LearningPlan#30`.
 
-Tương đương về mục tiêu nghiệp vụ với:
+Business-equivalent to:
 
 ```jpql
 WHERE SIZE(p.tasks) = 0
 ```
 
-Để tìm plan có ít nhất một task:
+To find plans with at least one task:
 
 ```jpql
 SELECT p
@@ -571,53 +571,53 @@ FROM LearningPlan p
 WHERE p.tasks IS NOT EMPTY
 ```
 
-Điều này tương ứng mục tiêu với `SIZE(p.tasks) > 0`.
+This matches the intent of `SIZE(p.tasks) > 0`.
 
-### 5.1. Khi nào ưu tiên IS EMPTY?
+### 5.1. When to Prefer IS EMPTY?
 
-Nếu bài toán chỉ hỏi “tập hợp có rỗng không?”, `IS EMPTY` biểu đạt ý định trực tiếp hơn:
+If the problem only asks "is the collection empty?", `IS EMPTY` expresses intent more directly:
 
 ```jpql
 WHERE p.tasks IS EMPTY
 ```
 
-Database có thể xử lý bằng `NOT EXISTS` hoặc một kế hoạch khác, không nhất thiết phải đếm mọi phần tử. Nhưng không khẳng định `IS EMPTY` luôn nhanh hơn `SIZE(...) = 0` trong mọi DBMS/provider; cần kiểm tra execution plan thực tế.
+The database may execute it via `NOT EXISTS` or another plan without necessarily counting every element. Still, do not claim `IS EMPTY` is always faster than `SIZE(...) = 0` across every DBMS/provider; inspect real execution plans.
 
-### 5.2. Null của collection và empty không giống null của association đơn trị
+### 5.2. Collection Emptiness Differs from Single-Valued Association Null
 
-Quan hệ tùy chọn:
+An optional relationship:
 
 ```java
 @ManyToOne
 private Customer reviewer;
 ```
 
-có thể được kiểm tra bằng:
+can be checked using:
 
 ```jpql
 WHERE p.reviewer IS NULL
 ```
 
-Nhưng với collection `p.tasks`, muốn biết không có task nên dùng:
+For collection `p.tasks`, however, to check for zero tasks, use:
 
 ```jpql
 WHERE p.tasks IS EMPTY
 ```
 
-Không nên diễn đạt câu hỏi “không có con” bằng `p.tasks IS NULL`. Một persistent collection thường biểu diễn **nhiều hoặc không có phần tử**, không phải một association đơn trị nullable.
+Do not express "has no children" with `p.tasks IS NULL`. A persistent collection represents **many or zero elements**, not a nullable single-valued association.
 
-## 6. MEMBER OF: kiểm tra phần tử có thuộc collection không?
+## 6. MEMBER OF: Checking Whether an Element Belongs to a Collection
 
-Cú pháp:
+Syntax:
 
 ```jpql
 value MEMBER OF collectionPath
 value NOT MEMBER OF collectionPath
 ```
 
-Từ khóa `OF` đôi khi có thể được viết theo biến thể cú pháp được hỗ trợ, nhưng nên dùng đầy đủ `MEMBER OF` và `NOT MEMBER OF` để dễ đọc.
+The `OF` keyword can sometimes be omitted in supported syntax variants, but always write the full `MEMBER OF` and `NOT MEMBER OF` for readability.
 
-### 6.1. Với Set<String> skills
+### 6.1. With Set<String> skills
 
 ```jpql
 SELECT p
@@ -625,7 +625,7 @@ FROM LearningPlan p
 WHERE :skill MEMBER OF p.skills
 ```
 
-Tham số:
+Parameter:
 
 ```java
 List<LearningPlan> plans = em.createQuery(
@@ -637,11 +637,11 @@ List<LearningPlan> plans = em.createQuery(
     .getResultList();
 ```
 
-Với dữ liệu mẫu, kết quả gồm `LearningPlan#10`.
+With the sample data, the result is `LearningPlan#10`.
 
-Ta không phải tải `skills` của tất cả plan rồi chạy `getSkills().contains("JPA")`. Membership được biểu diễn ở database dựa trên collection table.
+We do not have to load `skills` for all plans and run `getSkills().contains("JPA")`. Membership is evaluated in the database against the collection table.
 
-### 6.2. Với collection entity PlanTask
+### 6.2. With Entity Collection PlanTask
 
 ```jpql
 SELECT p
@@ -649,7 +649,7 @@ FROM LearningPlan p
 WHERE :task MEMBER OF p.tasks
 ```
 
-Khi truyền tham số `:task`, nên dùng một `PlanTask` có danh tính JPA hợp lệ và đang được quản lý/trong ngữ cảnh phù hợp.
+When passing `:task`, use a `PlanTask` with a valid JPA identity that is managed/in the appropriate context.
 
 ```java
 PlanTask task = em.find(PlanTask.class, taskId);
@@ -667,9 +667,9 @@ List<LearningPlan> owners = em.createQuery(
     .getResultList();
 ```
 
-Đối với mô hình `PlanTask.plan` bắt buộc và một task chỉ thuộc một plan, thông thường có tối đa một owner phù hợp.
+In a model where `PlanTask.plan` is required and one task belongs to only one plan, there is normally at most one matching owner.
 
-Nếu chỉ biết ID và không muốn nạp task, có thể diễn đạt bằng JOIN:
+If only the ID is known and you do not want to load the task, express it with a JOIN:
 
 ```jpql
 SELECT DISTINCT p
@@ -678,11 +678,11 @@ JOIN p.tasks t
 WHERE t.id = :taskId
 ```
 
-Cách này không đòi hỏi một entity parameter `PlanTask`.
+This does not require a `PlanTask` entity parameter.
 
 ### 6.3. NOT MEMBER OF
 
-Tìm những plan **không chứa kỹ năng JPA**:
+Find plans **not containing the JPA skill**:
 
 ```jpql
 SELECT p
@@ -690,13 +690,13 @@ FROM LearningPlan p
 WHERE :skill NOT MEMBER OF p.skills
 ```
 
-Với `:skill = "JPA"`, các plan #20, #30, #40 thỏa điều kiện trong dữ liệu mẫu.
+With `:skill = "JPA"`, plans #20, #30, #40 satisfy the condition in the sample data.
 
-Lưu ý semantic của `MEMBER OF` khi một vế null/unknown có thể chịu logic ba giá trị; ứng dụng nên có chính sách rõ ràng cho tham số `null` thay vì kỳ vọng null giống chuỗi rỗng hoặc một kỹ năng cụ thể. Với tập hợp rỗng, không có phần tử khớp, nên membership không đúng.
+Note the semantics of `MEMBER OF` when one side is null/unknown under three-valued logic; applications should enforce an explicit policy for `null` parameters rather than expecting null to behave like an empty string or a concrete skill. For an empty collection, no element matches, so membership is false.
 
-### 6.4. MEMBER OF và JOIN có thể thay thế nhau ở mục tiêu nào?
+### 6.4. When Can MEMBER OF and JOIN Substitute for Each Other?
 
-Hai cách tìm plan có skill `"JPA"`:
+Two ways to find plans having skill `"JPA"`:
 
 **MEMBER OF:**
 
@@ -715,16 +715,16 @@ JOIN p.skills s
 WHERE s = :skill
 ```
 
-Về mục tiêu, cả hai hỏi “có ít nhất một skill bằng giá trị này”. Nhưng cách diễn đạt khác:
+In terms of goal, both ask "has at least one skill equal to this value". Yet their expressiveness differs:
 
-- `MEMBER OF` phù hợp khi chỉ cần kiểm tra **membership**.
-- `JOIN` phù hợp khi cần dùng **bí danh phần tử** cho nhiều điều kiện, projection hay aggregate.
+- `MEMBER OF` fits when only checking **membership**.
+- `JOIN` fits when needing an **element alias** for multiple conditions, projections, or aggregates.
 
-Cần phân biệt xử lý duplicate và ngữ nghĩa null khi kết hợp thêm joins hoặc điều kiện khác; hai query trên tương đương trong trường hợp cơ bản của `Set<String>` mẫu.
+Be mindful of duplicate handling and null semantics when combining additional joins or conditions; the two queries above are equivalent in the basic case of our sample `Set<String>`.
 
-## 7. INDEX(elementAlias): vị trí phần tử trong List được lưu thứ tự
+## 7. INDEX(elementAlias): Element Position in a Stored Ordered List
 
-`INDEX` dùng trong JPQL để đọc **vị trí của phần tử trong một List có thứ tự được ánh xạ**, chẳng hạn:
+`INDEX` is used in JPQL to read the **position of an element in a mapped ordered List**, such as:
 
 ```java
 @OneToMany(mappedBy = "plan")
@@ -732,9 +732,9 @@ Cần phân biệt xử lý duplicate và ngữ nghĩa null khi kết hợp thê
 private List<PlanTask> tasks;
 ```
 
-Ở đây `@OrderColumn` là mấu chốt: nó yêu cầu provider lưu và duy trì **chỉ số thứ tự** của List.
+Here `@OrderColumn` is key: it tells the provider to store and maintain the List's **order index**.
 
-Muốn lấy task ở vị trí 2 (phần tử thứ 3), viết:
+To get the task at position 2 (the 3rd element), write:
 
 ```jpql
 SELECT t
@@ -744,7 +744,7 @@ WHERE p.id = :planId
   AND INDEX(t) = :position
 ```
 
-Dùng:
+Usage:
 
 ```java
 List<PlanTask> tasks = em.createQuery(
@@ -759,11 +759,11 @@ List<PlanTask> tasks = em.createQuery(
     .getResultList();
 ```
 
-Theo dữ liệu mẫu, kết quả là `PlanTask#103 "Transactions"`.
+Per the sample data, the result is `PlanTask#103 "Transactions"`.
 
-### 7.1. INDEX áp dụng lên alias, không áp dụng lên toàn collection
+### 7.1. INDEX Applies to an Alias, Not the Whole Collection
 
-Đúng:
+Correct:
 
 ```jpql
 FROM LearningPlan p
@@ -771,20 +771,20 @@ JOIN p.tasks t
 WHERE INDEX(t) = 0
 ```
 
-Không đúng cú pháp mục tiêu:
+Incorrect target syntax:
 
 ```jpql
 WHERE INDEX(p.tasks) = 0
 ```
 
-`INDEX(t)` ở đây hỏi **vị trí của một phần tử `t` trong List được join**. `p.tasks` là đường dẫn collection, không phải một phần tử cụ thể có vị trí duy nhất.
+`INDEX(t)` here asks **the position of an element `t` in the joined List**. `p.tasks` is a collection path, not a specific element with a single position.
 
-### 7.2. Vị trí bắt đầu từ 0
+### 7.2. Positions Start at 0
 
-Với List được JPA quản lý bằng `@OrderColumn`:
+For a List managed by JPA with `@OrderColumn`:
 
 ```text
-Java List index         INDEX(t) trong JPQL
+Java List index         INDEX(t) in JPQL
 ----------------       -------------------
 0                      0
 1                      1
@@ -792,46 +792,46 @@ Java List index         INDEX(t) trong JPQL
 3                      3
 ```
 
-Ví dụ:
+For example:
 
 ```java
 plan.getTasks().get(0)
 ```
 
-tương ứng **về mặt vị trí** với task có `INDEX(t) = 0` trong query trên plan, khi dữ liệu đã được đồng bộ và mapping đúng.
+corresponds **positionally** to the task with `INDEX(t) = 0` in a query over the plan, when data is synchronized and mapped properly.
 
-Nếu giao diện người dùng đánh số “bước 1, bước 2, bước 3”, cần đổi:
+If the UI numbers "step 1, step 2, step 3", convert:
 
 ```text
 UI number = INDEX + 1
 ```
 
-Đừng nhầm “nhiệm vụ thứ 3” với `INDEX(t) = 3`; nó phải bằng 2.
+Do not confuse "3rd task" with `INDEX(t) = 3`; it must be 2.
 
-### 7.3. INDEX không phải khóa chính entity
+### 7.3. INDEX Is Not an Entity Primary Key
 
-Giả sử `PlanTask#103` ở index 2. Nếu người dùng kéo nhiệm vụ này lên đầu danh sách:
+Suppose `PlanTask#103` is at index 2. If the user drags this task to the top of the list:
 
 ```text
-Trước:
+Before:
 0 -> Task#101
 1 -> Task#102
 2 -> Task#103
 
-Sau:
+After:
 0 -> Task#103
 1 -> Task#101
 2 -> Task#102
 ```
 
-Entity vẫn là **Task#103**, nhưng `INDEX(t)` đổi từ 2 thành 0. Vì vậy:
+The entity is still **Task#103**, yet `INDEX(t)` changes from 2 to 0. Therefore:
 
-- `Task.id` là entity identity.
-- `INDEX(t)` là **vị trí hiện tại trong danh sách của owner**.
-- Không dùng index làm ID bền vững cho REST API hoặc foreign key.
-- Nếu List có thể reorder, các bookmark/URL chỉ dựa trên index sẽ trỏ sang phần tử khác sau khi sắp xếp lại.
+- `Task.id` is entity identity.
+- `INDEX(t)` is the **current position in the owner's list**.
+- Do not use index as a persistent ID for REST APIs or foreign keys.
+- If a List can be reordered, bookmarks/URLs relying solely on index will point to a different element after reordering.
 
-### 7.4. INDEX trong SELECT
+### 7.4. INDEX in SELECT
 
 ```jpql
 SELECT t, INDEX(t)
@@ -841,7 +841,7 @@ WHERE p.id = :planId
 ORDER BY INDEX(t)
 ```
 
-Kết quả mẫu cho plan #10:
+Sample result for plan #10:
 
 | Task | INDEX(t) |
 | --- | ---: |
@@ -849,7 +849,7 @@ Kết quả mẫu cho plan #10:
 | Task#102 JPQL | 1 |
 | Task#103 Transactions | 2 |
 
-Đoạn Java:
+Java snippet:
 
 ```java
 List<Object[]> rows = em.createQuery(
@@ -870,11 +870,11 @@ for (Object[] row : rows) {
 }
 ```
 
-Query trả `PlanTask` và vị trí tương ứng mà không bắt buộc gọi `getTasks().get(i)` trên managed plan.
+The query returns `PlanTask` and its corresponding position without requiring calling `getTasks().get(i)` on a managed plan.
 
-### 7.5. INDEX trong WHERE và ORDER BY
+### 7.5. INDEX in WHERE and ORDER BY
 
-Ví dụ chọn các task từ vị trí 1 trở đi:
+Example selecting tasks from position 1 onward:
 
 ```jpql
 SELECT t
@@ -885,22 +885,22 @@ WHERE p.id = :planId
 ORDER BY INDEX(t)
 ```
 
-Hoặc chọn một khoảng vị trí:
+Or selecting a position range:
 
 ```jpql
 WHERE INDEX(t) BETWEEN :first AND :last
 ```
 
-Cần hiểu `INDEX(t)` làm việc trên **vị trí đã lưu trong database mà transaction thấy**; nó không tự phản ánh một thao tác đổi vị trí chỉ xảy ra trong một detached List chưa đồng bộ.
+Understand that `INDEX(t)` operates on the **positions stored in the database as visible to the transaction**; it does not automatically reflect a reordering that only occurred in an unsynchronized detached List.
 
-### 7.6. INDEX không tương đương @OrderBy
+### 7.6. INDEX Is Not Equivalent to @OrderBy
 
-JPA có hai annotation rất dễ nhầm:
+JPA has two annotations that are very easy to confuse:
 
-- **`@OrderColumn`**: lưu thứ tự vật lý của các phần tử trong List bằng một cột do provider quản lý; phù hợp với biểu thức `INDEX`.
-- **`@OrderBy`**: chỉ định thứ tự đọc dựa trên thuộc tính của entity/embeddable, ví dụ `title ASC`; không tự tạo một cột vị trí `0,1,2,...`.
+- **`@OrderColumn`**: stores the physical order of List elements in a provider-managed column; works with `INDEX`.
+- **`@OrderBy`**: specifies read ordering based on entity/embeddable attributes, e.g. `title ASC`; does not create a `0,1,2,...` position column.
 
-Ví dụ:
+Example:
 
 ```java
 @OneToMany(mappedBy = "plan")
@@ -908,27 +908,27 @@ Ví dụ:
 private List<PlanTask> tasks;
 ```
 
-Dù Java trả một `List`, mapping này **không cung cấp cùng cơ chế persistent index của `@OrderColumn`**. Không được kỳ vọng `INDEX(t)` portable trên List chỉ có `@OrderBy`.
+Even though Java receives a `List`, this mapping **does not provide the persistent index mechanism of `@OrderColumn`**. Do not expect `INDEX(t)` to be portable on a List annotated only with `@OrderBy`.
 
-Nếu chỉ cần hiển thị theo tiêu đề, dùng `@OrderBy` hoặc `ORDER BY t.title`. Nếu nghiệp vụ cần kéo-thả và lưu thứ tự tùy ý, cần `@OrderColumn` hoặc một trường vị trí được mô hình hóa tường minh.
+If you only need to display ordered by title, use `@OrderBy` or `ORDER BY t.title`. If the business needs drag-and-drop and saving arbitrary order, use `@OrderColumn` or an explicitly modeled position field.
 
-### 7.7. INDEX không áp dụng cho Set
+### 7.7. INDEX Does Not Apply to Set
 
-`Set<String> skills` không có phần tử thứ nhất/thứ hai theo hợp đồng thứ tự `Set` mặc định.
+`Set<String> skills` has no first/second element under the default `Set` ordering contract.
 
-Đây không phải ý định hợp lệ:
+This is not valid intent:
 
 ```jpql
--- Không dùng INDEX cho Set:
+-- Do not use INDEX on Set:
 SELECT INDEX(s)
 FROM LearningPlan p JOIN p.skills s
 ```
 
-Nếu nghiệp vụ cần thứ tự bền vững, phải chọn một mô hình có thứ tự lưu rõ ràng, ví dụ `List` với `@OrderColumn`.
+If business rules require persistent order, choose an explicitly ordered storage model, such as a `List` with `@OrderColumn`.
 
-### 7.8. INDEX không áp dụng cho Map key
+### 7.8. INDEX Does Not Apply to Map Keys
 
-Với `Map<String,String> settings`, lấy khóa bằng `KEY(s)`, không phải `INDEX(s)`:
+With `Map<String,String> settings`, retrieve keys using `KEY(s)`, not `INDEX(s)`:
 
 ```jpql
 SELECT KEY(s), VALUE(s)
@@ -936,11 +936,11 @@ FROM LearningPlan p
 JOIN p.settings s
 ```
 
-Map key là thành phần định danh một entry trong Map theo mapping; không phải vị trí 0-based của List.
+A Map key identifies a Map entry per mapping; it is not a 0-based List position.
 
-## 8. Khi List thay đổi, INDEX thay đổi như thế nào?
+## 8. When a List Changes, How Does INDEX Change?
 
-Giả sử plan #10 có ba task:
+Suppose plan #10 has three tasks:
 
 ```text
 0: Mapping
@@ -948,7 +948,7 @@ Giả sử plan #10 có ba task:
 2: Transactions
 ```
 
-Trong transaction, mã Java thực hiện:
+Inside a transaction, Java code executes:
 
 ```java
 LearningPlan plan = em.find(LearningPlan.class, 10L);
@@ -957,7 +957,7 @@ PlanTask moved = plan.getTasks().remove(2);
 plan.getTasks().add(0, moved);
 ```
 
-Sau khi provider đồng bộ thành công, vị trí có thể trở thành:
+After the provider synchronizes successfully, positions become:
 
 ```text
 0: Transactions
@@ -965,37 +965,37 @@ Sau khi provider đồng bộ thành công, vị trí có thể trở thành:
 2: JPQL
 ```
 
-Điều này có thể gây **nhiều UPDATE** trên cột thứ tự, không chỉ trên phần tử được kéo.
+This can trigger **multiple UPDATEs** on the order column, not just on the moved element.
 
-### 8.1. INDEX có thể đòi hỏi cập nhật nhiều hàng
+### 8.1. INDEX Can Require Updating Many Rows
 
-Nếu danh sách chứa 10.000 phần tử và chèn một task vào đầu, JPA có thể phải đánh lại vị trí của nhiều hàng. Vì vậy, `@OrderColumn` thuận tiện về semantics nhưng có thể tốn chi phí khi reorder thường xuyên.
+If a list has 10,000 elements and a task is inserted at the front, JPA may have to renumber positions for many rows. Thus `@OrderColumn` is semantically convenient yet can be expensive when reordering frequently.
 
-Với các danh sách lớn được kéo-thả liên tục, đôi khi cần một thiết kế vị trí riêng như số thứ tự thưa (*sparse rank*), khóa sắp xếp hoặc thứ tự do domain quản lý; những thiết kế đó **không còn tương đương tự động với `INDEX` chuẩn của `@OrderColumn`**.
+For large lists with continuous drag-and-drop reordering, a custom ordering design such as sparse ranks, sort keys, or domain-managed ordering is sometimes needed; such designs **no longer automatically correspond to `@OrderColumn` standard `INDEX`**.
 
-### 8.2. Ràng buộc uniqueness khi reorder
+### 8.2. Uniqueness Constraints During Reordering
 
-Một schema có:
+A schema having:
 
 ```sql
 UNIQUE (plan_id, position_idx)
 ```
 
-giúp ngăn hai task cùng có vị trí trong một plan. Tuy nhiên, một số chiến lược UPDATE vị trí có thể tạm thời tạo trùng trước khi hoàn tất reorder, tùy database/provider. Nếu áp unique constraint, cần kiểm tra cách provider thực thi thay đổi thứ tự và khả năng dùng ràng buộc deferred/chiến lược cập nhật phù hợp.
+prevents two tasks from sharing the same position within a plan. However, some position UPDATE strategies can temporarily produce duplicates before reordering finishes, depending on database/provider. If applying a unique constraint, test how the provider executes position changes and whether deferred constraints or a specific update strategy is needed.
 
-**Không nên chỉ thêm unique index rồi giả định mọi thao tác `list.add(0, ...)` và `list.remove(...)` luôn vượt constraint trên mọi DBMS.**
+**Do not simply add a unique index and assume `list.add(0, ...)` and `list.remove(...)` always pass the constraint across every DBMS.**
 
-### 8.3. Concurrency khi hai người cùng reorder
+### 8.3. Concurrency When Two Users Reorder Simultaneously
 
-Nếu hai transaction đọc cùng một thứ tự rồi cùng di chuyển các task, có thể xảy ra lost update hoặc xung đột vị trí. `@Version` trên LearningPlan có thể hỗ trợ trong một số kiểu cập nhật collection, nhưng hành vi tăng version theo collection mapping/provider cần được xác nhận; không nên coi nó là bảo đảm tuyệt đối với mọi writer ngoài JPA.
+If two transactions read the same order and both move tasks, lost updates or position conflicts can occur. `@Version` on LearningPlan can help in certain collection update modes, yet version increment behavior across collection mappings/providers must be verified; do not rely on it as an absolute guarantee against non-JPA writers.
 
-Nếu thứ tự mang ý nghĩa nghiệp vụ quan trọng, có thể cần locking ở plan hoặc một cơ chế cập nhật thứ tự có điều kiện trong transaction.
+If ordering is business-critical, plan-level locking or conditional order-update mechanisms inside transactions may be needed.
 
-## 9. KEY, VALUE và ENTRY cho Map-valued association
+## 9. KEY, VALUE, and ENTRY for Map-Valued Associations
 
-Map là collection có đặc trưng **key → value**. JPA cho phép ánh xạ Map bằng `@ElementCollection` hoặc các association phù hợp.
+A Map is a **key → value** collection. JPA lets you map a Map using `@ElementCollection` or appropriate associations.
 
-Trong ví dụ:
+In our example:
 
 ```java
 @ElementCollection
@@ -1008,7 +1008,7 @@ Trong ví dụ:
 private Map<String, String> settings = new HashMap<>();
 ```
 
-Dữ liệu:
+Data:
 
 | plan_id | setting_key | setting_value |
 | ---: | --- | --- |
@@ -1017,7 +1017,7 @@ Dữ liệu:
 | 20 | level | intermediate |
 | 40 | level | advanced |
 
-### 9.1. JOIN Map và dùng KEY()
+### 9.1. Joining a Map and Using KEY()
 
 ```jpql
 SELECT p
@@ -1026,9 +1026,9 @@ JOIN p.settings s
 WHERE KEY(s) = :key
 ```
 
-Với `:key = "language"`, truy vấn tìm plan có một setting mang key `language` — trong dữ liệu mẫu là plan #10.
+With `:key = "language"`, the query finds plans having a setting with key `language` — in the sample data, plan #10.
 
-### 9.2. VALUE() là giá trị Map
+### 9.2. VALUE() Is the Map Value
 
 ```jpql
 SELECT p
@@ -1038,11 +1038,11 @@ WHERE KEY(s) = :key
   AND VALUE(s) = :value
 ```
 
-Với `:key = "level"` và `:value = "advanced"`, kết quả là #10 và #40.
+With `:key = "level"` and `:value = "advanced"`, the results are #10 and #40.
 
-Một số provider có thể cho dùng alias Map entry như value trực tiếp trong ngữ cảnh nhất định; nhưng `KEY(s)` và `VALUE(s)` biểu đạt rõ ý định và phù hợp khi dạy JPQL nâng cao.
+Some providers allow using the Map entry alias directly as the value in certain contexts; however, `KEY(s)` and `VALUE(s)` express intent clearly and suit advanced JPQL teaching.
 
-### 9.3. ENTRY() trong SELECT
+### 9.3. ENTRY() in SELECT
 
 ```jpql
 SELECT ENTRY(s)
@@ -1051,9 +1051,9 @@ JOIN p.settings s
 WHERE p.id = :planId
 ```
 
-`ENTRY(s)` chọn entry của Map — một cặp key/value — chứ không phải entity `LearningPlan`.
+`ENTRY(s)` selects the Map entry — a key/value pair — rather than the `LearningPlan` entity.
 
-Kết quả thường được xử lý theo cấu trúc entry phù hợp của JPA, ví dụ `Map.Entry` cho projection được hỗ trợ:
+The result is typically handled via JPA's supported entry structure, such as `Map.Entry` for projections:
 
 ```java
 List<?> entries = em.createQuery(
@@ -1069,11 +1069,11 @@ for (Object entry : entries) {
 }
 ```
 
-Nếu chỉ cần dữ liệu scalar để hiển thị, `SELECT KEY(s), VALUE(s)` với `Object[]` hoặc DTO có thể tiện hơn. Một số giới hạn của `ENTRY` trong các vị trí khác `SELECT` được quy định theo phiên bản JPQL/provider; không suy luận `ENTRY(s)` dùng như alias entity ở mọi mệnh đề.
+If only scalar data is needed for display, `SELECT KEY(s), VALUE(s)` with `Object[]` or a DTO can be handier. Restrictions on using `ENTRY` outside `SELECT` vary by JPQL/provider version; do not assume `ENTRY(s)` works like an entity alias in every clause.
 
-### 9.4. Map của entity
+### 9.4. Map of Entities
 
-Nếu một plan có:
+If a plan has:
 
 ```java
 @OneToMany(mappedBy = "plan")
@@ -1081,7 +1081,7 @@ Nếu một plan có:
 private Map<String, PlanTask> tasksByCode;
 ```
 
-và `PlanTask` được bổ sung thuộc tính persistent `code`, thì:
+and `PlanTask` adds a persistent `code` attribute, then:
 
 ```jpql
 SELECT t
@@ -1090,13 +1090,13 @@ JOIN p.tasksByCode t
 WHERE KEY(t) = :code
 ```
 
-`t` vẫn là entity `PlanTask` có `@Id`, còn `KEY(t)` là khóa Map. `@MapKey(name = "code")` dùng thuộc tính của entity làm key; khác với `@MapKeyColumn` lưu key vào cột riêng của collection table.
+`t` remains a `PlanTask` entity with `@Id`, while `KEY(t)` is the Map key. `@MapKey(name = "code")` uses an entity attribute as key, differing from `@MapKeyColumn` which stores keys in a separate column of a collection table.
 
-Đây là **biến thể mapping**, không cần tạo trùng class PlanTask hoặc áp đồng thời cả hai collection `tasks` và `tasksByCode` vào một entity cụ thể nếu domain không yêu cầu. Các ví dụ chính vẫn dùng `List<PlanTask> tasks`.
+This is a **mapping variant**; there is no need to duplicate PlanTask or put both `tasks` and `tasksByCode` on one concrete entity unless the domain requires it. The main examples continue using `List<PlanTask> tasks`.
 
-## 10. IS EMPTY và MEMBER OF trên các collection khác nhau
+## 10. IS EMPTY and MEMBER OF Across Different Collections
 
-Các biểu thức cho collection không đồng nghĩa phải dùng cùng một kiểu Java. Một hệ thống có thể lưu:
+Collection expressions do not require using the same Java type. A system might store:
 
 ```java
 @ElementCollection
@@ -1109,7 +1109,7 @@ private List<PlanTask> tasks;
 private Set<Course> courses;
 ```
 
-Các phép kiểm tra:
+Checks:
 
 ```jpql
 WHERE p.tags IS EMPTY
@@ -1117,39 +1117,39 @@ WHERE p.tasks IS NOT EMPTY
 WHERE :course MEMBER OF p.courses
 ```
 
-đều dựa trên **collection-valued paths** đã ánh xạ.
+all rely on mapped **collection-valued paths**.
 
-Nhưng:
+However:
 
-- `SIZE` đếm số phần tử.
-- `IS EMPTY` kiểm tra có phần tử hay không.
-- `MEMBER OF` kiểm tra một phần tử cụ thể.
-- `INDEX` chỉ áp dụng khi có ngữ nghĩa ordered List index.
-- `KEY`/`VALUE` thuộc Map join, không phải Set/List bình thường.
+- `SIZE` counts elements.
+- `IS EMPTY` checks whether elements exist.
+- `MEMBER OF` checks a specific element.
+- `INDEX` applies only when ordered List index semantics exist.
+- `KEY`/`VALUE` belong to Map joins, not ordinary Sets/Lists.
 
-Không chọn hàm chỉ theo cú pháp ngắn, mà chọn theo **kiểu collection và câu hỏi nghiệp vụ**.
+Do not pick a function just because its syntax is short; choose according to **collection type and business question**.
 
-### 10.1. Tập hợp entity và giá trị khác nhau ở tham số MEMBER OF
+### 10.1. Entity Collections vs Value Collections in MEMBER OF Parameters
 
-Với basic collection:
+With a basic collection:
 
 ```jpql
 :skill MEMBER OF p.skills
 ```
 
-Tham số thường là `String`.
+The parameter is typically `String`.
 
-Với entity collection:
+With an entity collection:
 
 ```jpql
 :task MEMBER OF p.tasks
 ```
 
-Tham số là một entity `PlanTask` có identity. Nếu chỉ có ID và không cần object, `JOIN ... WHERE t.id = :id` hoặc `EXISTS` có thể rõ ràng và tránh phải dựng entity parameter.
+The parameter is a `PlanTask` entity with identity. If you only have an ID and do not need the object, `JOIN ... WHERE t.id = :id` or `EXISTS` can be clearer and avoid constructing an entity parameter.
 
-### 10.2. Nếu collection là Set thì thứ tự hiển thị ở đâu?
+### 10.2. If the Collection Is a Set, Where Does Display Order Come From?
 
-`Set` diễn đạt uniqueness theo `equals()/hashCode()`, không đảm bảo thứ tự truy cập theo vị trí. Nếu cần hiển thị skills theo thứ tự alphabet, dùng `ORDER BY` trong query trên phần tử hoặc sắp xếp ở tầng trình bày:
+`Set` expresses uniqueness via `equals()/hashCode()`, not positional access order. To display skills alphabetically, use `ORDER BY` on elements in the query or sort in the presentation layer:
 
 ```jpql
 SELECT s
@@ -1159,20 +1159,20 @@ WHERE p.id = :planId
 ORDER BY s
 ```
 
-Đừng dùng `INDEX(s)` với `Set<String>`.
+Do not use `INDEX(s)` with `Set<String>`.
 
-## 11. SIZE khác COUNT khi JOIN collection
+## 11. SIZE Differs from COUNT When Joining a Collection
 
-Hai cách đếm task là:
+Two ways to count tasks:
 
-**SIZE trực tiếp theo owner:**
+**Direct SIZE on owner:**
 
 ```jpql
 SELECT p.id, SIZE(p.tasks)
 FROM LearningPlan p
 ```
 
-**JOIN và COUNT theo group:**
+**JOIN and grouped COUNT:**
 
 ```jpql
 SELECT p.id, COUNT(t)
@@ -1181,19 +1181,19 @@ LEFT JOIN p.tasks t
 GROUP BY p.id
 ```
 
-Trong ví dụ cơ bản, cả hai có thể trả số lượng task giống nhau.
+In the basic example, both can return the same task counts.
 
-Tuy nhiên, chúng khác nhau về **hình thức query** và tính linh hoạt.
+However, they differ in **query shape** and flexibility.
 
-| Tiêu chí | SIZE | JOIN + COUNT |
+| Criterion | SIZE | JOIN + COUNT |
 | --- | --- | --- |
-| Biểu diễn số phần tử của một collection | Rất trực tiếp | Cần JOIN và aggregate |
-| Đếm theo điều kiện trên child | Không có tham số predicate nội bộ | Dùng `JOIN ... ON` hoặc WHERE/HAVING phù hợp |
-| Giữ parent có 0 child | SIZE trả 0 | Cần `LEFT JOIN` nếu muốn giữ parent |
-| Kết hợp nhiều aggregate khác nhau | Có thể cồng kềnh | GROUP BY/CASE/subquery linh hoạt hơn |
-| Nguy cơ nhân bản do join nhiều collection | Không phụ thuộc outer JOIN trong câu hỏi đơn giản | Cần chú ý số hàng và DISTINCT |
+| Expressing element count of a collection | Very direct | Requires JOIN and aggregation |
+| Counting by condition on child | No internal predicate parameter | Use `JOIN ... ON` or appropriate WHERE/HAVING |
+| Keeping parent with 0 children | SIZE returns 0 | Requires `LEFT JOIN` to keep parent |
+| Combining multiple different aggregates | Can be awkward | GROUP BY/CASE/subquery is more flexible |
+| Multiplication risk from multiple collection joins | Independent of outer JOIN in simple questions | Must mind row counts and DISTINCT |
 
-### 11.1. Đếm đúng tất cả tasks bằng LEFT JOIN
+### 11.1. Counting All Tasks Accurately with LEFT JOIN
 
 ```jpql
 SELECT p.id, p.name, COUNT(t)
@@ -1203,24 +1203,24 @@ GROUP BY p.id, p.name
 ORDER BY p.id
 ```
 
-Đối với plan #30 không có task, `COUNT(t)` trả 0 vì `t` là null trên hàng left join không khớp.
+For plan #30 with no tasks, `COUNT(t)` returns 0 because `t` is null on the unmatched left join row.
 
-Nếu viết inner join:
+If written as inner join:
 
 ```jpql
 FROM LearningPlan p
 JOIN p.tasks t
 ```
 
-thì plan #30 không còn hàng trong kết quả để GROUP BY.
+plan #30 has no rows left to GROUP BY.
 
-### 11.2. SIZE luôn tính toàn bộ collection đang được xét
+### 11.2. SIZE Always Counts the Entire Collection
 
-`SIZE(p.tasks)` không có đối số như “chỉ đếm task DONE”. Nếu cần:
+`SIZE(p.tasks)` has no argument for "count only DONE tasks". If you need:
 
-> Mỗi plan có bao nhiêu task `DONE`?
+> How many `DONE` tasks does each plan have?
 
-dùng JOIN có điều kiện:
+use a conditional JOIN:
 
 ```jpql
 SELECT p.id, COUNT(t)
@@ -1229,13 +1229,13 @@ LEFT JOIN p.tasks t ON t.status = :done
 GROUP BY p.id
 ```
 
-Với dữ liệu status phù hợp, plan không có task DONE vẫn xuất hiện và có count 0.
+With matching status data, plans without DONE tasks still appear with count 0.
 
-Nếu thay `ON t.status = :done` bằng `WHERE t.status = :done` sau LEFT JOIN, những plan không có task DONE có thể bị loại, không còn count 0. Đây là khác biệt quan trọng giữa lọc **phần tử tham gia join** và lọc **các hàng kết quả**.
+If you replace `ON t.status = :done` with `WHERE t.status = :done` after LEFT JOIN, plans with no DONE tasks can be dropped instead of returning count 0. That is a vital distinction between filtering **join-participating elements** and filtering **result rows**.
 
-### 11.3. COUNT(DISTINCT t) khi có nhiều joins
+### 11.3. COUNT(DISTINCT t) with Multiple Joins
 
-Nếu cùng query join `p.tasks` và `p.skills`:
+If the same query joins both `p.tasks` and `p.skills`:
 
 ```jpql
 SELECT p.id, COUNT(t)
@@ -1245,9 +1245,9 @@ JOIN p.skills s
 GROUP BY p.id
 ```
 
-một plan có 3 tasks và 2 skills có thể tạo 6 hàng join. `COUNT(t)` khi đó trả 6, không phải 3.
+a plan with 3 tasks and 2 skills can produce 6 join rows. `COUNT(t)` then returns 6, not 3.
 
-Để đếm entity task duy nhất:
+To count unique task entities:
 
 ```jpql
 SELECT p.id, COUNT(DISTINCT t)
@@ -1257,17 +1257,17 @@ JOIN p.skills s
 GROUP BY p.id
 ```
 
-Nhưng inner join vào skills vẫn loại plan không có skill. Nếu muốn giữ mọi plan, cần xét LEFT JOIN, câu query aggregate riêng hoặc subquery. Không dùng `DISTINCT` như một công tắc chữa mọi sai lệch của mô hình join.
+Yet inner joining skills still excludes plans without skills. If all plans must be kept, evaluate LEFT JOIN, separate aggregate queries, or subqueries. Do not use `DISTINCT` as a magic switch to cure every flaw in a join model.
 
-## 12. EXISTS: kiểm tra có phần tử thỏa điều kiện
+## 12. EXISTS: Checking for Elements Meeting a Condition
 
-Giả sử yêu cầu:
+Suppose the requirement is:
 
-> Kế hoạch nào có ít nhất một nhiệm vụ DONE?
+> Which plans have at least one DONE task?
 
-`SIZE(p.tasks) > 0` không đủ, vì nó đếm cả TODO. `MEMBER OF` cũng không thích hợp khi không biết trước entity task cụ thể.
+`SIZE(p.tasks) > 0` is insufficient because it counts TODOs too. `MEMBER OF` is also unsuitable when no specific task entity is known beforehand.
 
-Có thể dùng `EXISTS`:
+Use `EXISTS`:
 
 ```jpql
 SELECT p
@@ -1280,7 +1280,7 @@ WHERE EXISTS (
 )
 ```
 
-Hoặc JOIN:
+Or JOIN:
 
 ```jpql
 SELECT DISTINCT p
@@ -1289,15 +1289,15 @@ JOIN p.tasks t
 WHERE t.status = :done
 ```
 
-Hai cách có mục tiêu tương tự. `EXISTS` hữu ích khi chỉ cần biết **có một phần tử thỏa**, không cần chọn trường child và muốn tránh nhân root rows trong FROM của query chính.
+Both share a similar goal. `EXISTS` is useful when only needing to know **whether a matching element exists**, without selecting child fields and while avoiding multiplying root rows in the main query's FROM.
 
-### 12.1. NOT EXISTS khác với SIZE = 0
+### 12.1. NOT EXISTS Differs from SIZE = 0
 
 ```jpql
 WHERE SIZE(p.tasks) = 0
 ```
 
-có nghĩa **không có nhiệm vụ nào**.
+means **zero tasks at all**.
 
 ```jpql
 WHERE NOT EXISTS (
@@ -1307,13 +1307,13 @@ WHERE NOT EXISTS (
 )
 ```
 
-có nghĩa **không có nhiệm vụ DONE**, nhưng plan vẫn có thể có rất nhiều task TODO.
+means **no DONE tasks**, while the plan may still have plenty of TODO tasks.
 
-Đừng thay một điều kiện bằng điều kiện kia chỉ vì đều có cụm từ “không có”.
+Do not swap one condition for the other merely because both say "no / none".
 
-### 12.2. Đếm có điều kiện bằng subquery trong WHERE
+### 12.2. Conditional Counting via Subquery in WHERE
 
-Muốn tìm plan có ít nhất 2 nhiệm vụ DONE:
+Want plans with at least 2 DONE tasks:
 
 ```jpql
 SELECT p
@@ -1326,7 +1326,7 @@ WHERE (
 ) >= :minimum
 ```
 
-Hoặc một truy vấn JOIN/GROUP BY/HAVING phù hợp:
+Or a suitable JOIN/GROUP BY/HAVING query:
 
 ```jpql
 SELECT p
@@ -1337,20 +1337,20 @@ GROUP BY p
 HAVING COUNT(t) >= :minimum
 ```
 
-Với `GROUP BY p`, khả năng hỗ trợ group entity và chi tiết SQL có thể khác giữa provider/phiên bản, đặc biệt khi entity có nhiều field LOB/eager relationships; nếu cần portable hơn, có thể group theo khóa của entity rồi query ID hoặc projection phù hợp.
+With `GROUP BY p`, entity grouping support and SQL details vary by provider/version, especially if the entity has LOB/eager fields; for better portability, group by the entity's key and query IDs or an appropriate projection.
 
-**Ý chính:** `SIZE` rất thuận tiện cho **tổng số phần tử**; COUNT/HAVING/EXISTS linh hoạt hơn khi có điều kiện trên từng phần tử.
+**Main idea:** `SIZE` is convenient for **total element counts**; COUNT/HAVING/EXISTS are more flexible when conditions apply to individual elements.
 
-## 13. IS EMPTY có thể diễn đạt bằng NOT EXISTS
+## 13. IS EMPTY Can Be Expressed via NOT EXISTS
 
-Hai query:
+Two queries:
 
 ```jpql
 SELECT p FROM LearningPlan p
 WHERE p.tasks IS EMPTY
 ```
 
-và:
+and:
 
 ```jpql
 SELECT p FROM LearningPlan p
@@ -1361,9 +1361,9 @@ WHERE NOT EXISTS (
 )
 ```
 
-đều diễn đạt mục tiêu tìm plan không có task.
+both express finding plans with no tasks.
 
-SQL thường có thể dùng:
+SQL may typically use:
 
 ```sql
 SELECT p.*
@@ -1375,27 +1375,27 @@ WHERE NOT EXISTS (
 );
 ```
 
-Đây là mô hình SQL minh họa. Không phải mọi provider sẽ tạo đúng truy vấn này từ `IS EMPTY`.
+This is an illustrative SQL pattern. Not every provider generates this exact SQL from `IS EMPTY`.
 
-### 13.1. Khi nào chọn cách nào?
+### 13.1. When to Choose Which?
 
-- **`IS EMPTY`:** ngắn gọn, dễ hiểu khi chỉ kiểm tra rỗng.
-- **`NOT EXISTS`:** hữu ích khi cần bổ sung điều kiện của child, ví dụ “không có task DONE” hoặc “không có task quá hạn”.
+- **`IS EMPTY`:** concise and readable when only checking emptiness.
+- **`NOT EXISTS`:** useful when adding child conditions, such as "no DONE tasks" or "no overdue tasks".
 
-Nếu truy vấn chỉ cần biết có tồn tại ít nhất một phần tử và không cần count chính xác, `EXISTS`/`IS NOT EMPTY` có thể để optimizer tối ưu theo hướng dừng sớm. Nhưng không tuyên bố một cú pháp luôn nhanh hơn cú pháp khác.
+If a query only needs to know whether at least one element exists without exact counting, `EXISTS`/`IS NOT EMPTY` lets the optimizer consider early-stop plans. Yet never claim one syntax is universally faster than another.
 
-## 14. Truy cập field phần tử phải qua JOIN, không qua collection path
+## 14. Accessing Element Fields Must Go Through JOIN, Not Collection Path
 
-`LearningPlan.tasks` là một collection-valued path. Không thể đi tiếp bằng dấu chấm như một entity đơn:
+`LearningPlan.tasks` is a collection-valued path. You cannot chain through it with a dot like a single entity:
 
 ```jpql
--- Không hợp lệ theo ý nghĩa collection navigation:
+-- Invalid collection navigation semantics:
 SELECT p
 FROM LearningPlan p
 WHERE p.tasks.status = :done
 ```
 
-Thay bằng:
+Replace with:
 
 ```jpql
 SELECT DISTINCT p
@@ -1404,25 +1404,25 @@ JOIN p.tasks t
 WHERE t.status = :done
 ```
 
-Hoặc `EXISTS` như ở phần trước.
+Or `EXISTS` as shown earlier.
 
-Đây là điểm phân biệt:
+Key distinctions:
 
-| Câu hỏi | Cách diễn đạt |
+| Question | Expression |
 | --- | --- |
-| Bao nhiêu task? | `SIZE(p.tasks)` |
-| Có task nào không? | `p.tasks IS NOT EMPTY` |
-| Task cụ thể có trong plan không? | `:task MEMBER OF p.tasks` |
-| Task ở index 2 là gì? | `JOIN p.tasks t WHERE INDEX(t) = 2` |
-| Có task DONE không? | `JOIN ... WHERE t.status = DONE` hoặc `EXISTS` |
-| Có bao nhiêu task DONE? | `JOIN/COUNT` hoặc subquery COUNT |
-| Lấy tên từng task | `JOIN p.tasks t SELECT t.title` |
+| How many tasks? | `SIZE(p.tasks)` |
+| Are there any tasks? | `p.tasks IS NOT EMPTY` |
+| Is a specific task in the plan? | `:task MEMBER OF p.tasks` |
+| What is the task at index 2? | `JOIN p.tasks t WHERE INDEX(t) = 2` |
+| Is there a DONE task? | `JOIN ... WHERE t.status = DONE` or `EXISTS` |
+| How many DONE tasks? | `JOIN/COUNT` or COUNT subquery |
+| Fetch each task's title | `JOIN p.tasks t SELECT t.title` |
 
-Không dùng `SIZE` để tìm field từng phần tử, cũng không dùng `INDEX` để đếm cả collection.
+Do not use `SIZE` to access element fields, nor `INDEX` to count the whole collection.
 
-## 15. INDEX và số lượng phần tử không nhất thiết cùng một quy tắc nghiệp vụ
+## 15. INDEX and Element Count Do Not Always Share One Business Rule
 
-Giả sử một plan có 3 task:
+Suppose a plan has 3 tasks:
 
 ```text
 index 0 -> Task A
@@ -1430,27 +1430,27 @@ index 1 -> Task B
 index 2 -> Task C
 ```
 
-Lúc đó:
+Then:
 
 ```jpql
 SIZE(p.tasks) = 3
 ```
 
-và index lớn nhất là 2.
+and the largest index is 2.
 
-Tuy nhiên, không nên viết logic nghiệp vụ suy ra **Task cuối luôn có `INDEX = SIZE - 1`** trong mọi thời điểm không kiểm soát:
+However, do not write business logic assuming **the last Task always has `INDEX = SIZE - 1`** at every uncontrolled moment:
 
-- Collection có thể đang bị thay đổi trong memory chưa flush.
-- Dữ liệu SQL bên ngoài JPA có thể làm hỏng vị trí hoặc tạo gap.
-- Query có thể chịu transaction isolation/auto-flush.
-- List có thể bị reorder đồng thời.
-- Provider/database có thể áp dụng ràng buộc/thứ tự khác khi mapping không đúng.
+- The collection might be modified in memory before flushing.
+- External SQL writes outside JPA could corrupt positions or create gaps.
+- Queries may be affected by transaction isolation/auto-flush.
+- The List could be reordered concurrently.
+- Provider/database behavior can produce unexpected ordering under incorrect mappings.
 
-Trong một ordered List hợp lệ đã đồng bộ đầy đủ, các vị trí thường liền nhau từ 0 theo `@OrderColumn`. Nhưng **index là thuộc tính thứ tự có thể thay đổi**, không phải quy tắc định danh của task.
+In a valid, fully synchronized ordered List, positions normally run consecutively from 0 via `@OrderColumn`. Still, **index is a mutable ordering attribute**, not the task's identity rule.
 
-### 15.1. Tìm task cuối cùng trong List
+### 15.1. Finding the Last Task in the List
 
-Một cách có thể diễn đạt:
+One way to express it:
 
 ```jpql
 SELECT t
@@ -1460,11 +1460,11 @@ WHERE p.id = :planId
   AND INDEX(t) = SIZE(p.tasks) - 1
 ```
 
-Về ý tưởng, nó chọn phần tử cuối trong List có thứ tự hợp lệ. Tuy nhiên, không phải mọi provider đều tối ưu biểu thức kết hợp INDEX và SIZE giống nhau; nếu portability hoặc hiệu năng là ưu tiên, có thể truy vấn các vị trí theo `ORDER BY INDEX(t) DESC` rồi `setMaxResults(1)` trong context phù hợp.
+Conceptually, this selects the last element in a valid ordered List. However, not every provider optimizes expressions combining INDEX and SIZE identically; if portability or performance is prioritized, query positions with `ORDER BY INDEX(t) DESC` and `setMaxResults(1)` in an appropriate context.
 
-Nhớ xử lý trường hợp List rỗng: không có task nào ở index -1, nên kết quả sẽ rỗng.
+Remember to handle an empty List: no task exists at index -1, so the result will be empty.
 
-### 15.2. Tìm phần tử ở vị trí đầu
+### 15.2. Finding the First Element
 
 ```jpql
 SELECT t
@@ -1474,13 +1474,13 @@ WHERE p.id = :planId
   AND INDEX(t) = 0
 ```
 
-Truy vấn này **không** yêu cầu thứ tự alphabet hay thời điểm tạo task; nó lấy phần tử ở vị trí đầu của List đã được persist.
+This query **does not** look at alphabetical order or creation time; it gets the element at the start of the persisted List.
 
-## 16. Collection rỗng và ba giá trị logic
+## 16. Empty Collections and Three-Valued Logic
 
-Một số biểu thức JPQL tuân thủ logic null/unknown của SQL. Điều đó đặc biệt quan trọng khi truy vấn tham số nullable hoặc dùng LEFT JOIN.
+Several JPQL expressions obey SQL null/unknown logic. This matters especially with nullable parameters or LEFT JOINs.
 
-Ví dụ:
+Example:
 
 ```jpql
 SELECT p
@@ -1489,9 +1489,9 @@ LEFT JOIN p.tasks t
 WHERE t.status <> :done
 ```
 
-Truy vấn không có nghĩa là “plan không có task DONE”. Với plan không có task, `t` có thể null; `t.status <> :done` không nhận giá trị TRUE. Với plan có cả TODO và DONE, chỉ cần một hàng TODO là plan có thể xuất hiện dù cũng có task DONE.
+This query does not mean "plans with no DONE tasks". For a plan with no tasks, `t` can be null; `t.status <> :done` does not evaluate to TRUE. For a plan with both TODO and DONE, a single TODO row makes the plan appear even though it also has DONE tasks.
 
-Muốn đúng câu hỏi **“không có task DONE”**, dùng:
+For the exact question **"has no DONE tasks"**, use:
 
 ```jpql
 SELECT p
@@ -1503,23 +1503,23 @@ WHERE NOT EXISTS (
 )
 ```
 
-Còn muốn **“không có task nào”**, dùng:
+For **"has no tasks at all"**, use:
 
 ```jpql
 WHERE p.tasks IS EMPTY
 ```
 
-### 16.1. MEMBER OF với null
+### 16.1. MEMBER OF with Null
 
-Nếu gọi:
+If you call:
 
 ```java
 query.setParameter("skill", null);
 ```
 
-với điều kiện `:skill MEMBER OF p.skills`, kết quả phụ thuộc vào quy tắc null/unknown của biểu thức, không nên coi nó tương đương membership một chuỗi rỗng.
+with `:skill MEMBER OF p.skills`, the outcome depends on null/unknown expression rules and should not be assumed equivalent to membership of an empty string.
 
-Ứng dụng nên chuẩn hóa/validate tham số:
+Applications should normalize/validate parameters:
 
 ```java
 if (skill == null || skill.isBlank()) {
@@ -1527,13 +1527,13 @@ if (skill == null || skill.isBlank()) {
 }
 ```
 
-Cách này tránh làm logic tìm kiếm phụ thuộc vào trường hợp đặc biệt không có nghĩa vụ nghiệp vụ rõ ràng.
+This avoids tying search behavior to edge cases with no clear business obligation.
 
-## 17. Truy vấn Map: key tồn tại, value bằng và số entry
+## 17. Querying Maps: Key Existence, Value Equality, and Entry Count
 
-Giả sử settings có `level → advanced` và `language → vi`.
+Suppose settings has `level → advanced` and `language → vi`.
 
-Tìm plan có setting key `language`:
+Find plans with setting key `language`:
 
 ```jpql
 SELECT DISTINCT p
@@ -1542,7 +1542,7 @@ JOIN p.settings s
 WHERE KEY(s) = :key
 ```
 
-Tìm plan có đúng cặp key/value:
+Find plans with exact key/value pair:
 
 ```jpql
 SELECT DISTINCT p
@@ -1552,7 +1552,7 @@ WHERE KEY(s) = :key
   AND VALUE(s) = :value
 ```
 
-Tìm tất cả key/value của một plan:
+Fetch all keys/values of a plan:
 
 ```jpql
 SELECT KEY(s), VALUE(s)
@@ -1561,22 +1561,22 @@ JOIN p.settings s
 WHERE p.id = :planId
 ```
 
-Đừng nhầm `KEY(s)` với `INDEX(s)`:
+Do not confuse `KEY(s)` with `INDEX(s)`:
 
-- `KEY` dành cho Map entry.
-- `INDEX` dành cho ordered List element.
-- `SIZE` trả số phần tử/entry ở collection path theo mapping.
-- `MEMBER OF` không phải cách chung để kiểm tra Map key; JOIN Map và `KEY` là rõ nhất.
+- `KEY` is for Map entries.
+- `INDEX` is for ordered List elements.
+- `SIZE` returns element/entry count on a collection path per mapping.
+- `MEMBER OF` is not the general way to check Map keys; joining the Map and using `KEY` is clearest.
 
-### 17.1. Những entry Map có value null
+### 17.1. Map Entries with Null Values
 
-Khi `setting_value` nullable, query:
+When `setting_value` is nullable, querying:
 
 ```jpql
 WHERE VALUE(s) = :value
 ```
 
-không dùng so sánh bằng để tìm null. Để tìm entry có value null, dùng:
+does not use equality to match null. To find entries with null values, use:
 
 ```jpql
 SELECT p
@@ -1585,15 +1585,15 @@ JOIN p.settings s
 WHERE VALUE(s) IS NULL
 ```
 
-Cần phân biệt **Map không có key** với **Map có key nhưng value null**. Nếu cần phân biệt cụ thể, lọc bằng `KEY(s) = :key` rồi xem `VALUE(s)`; không suy từ một phép so sánh bằng null.
+Distinguish **a Map lacking a key** from **a Map having the key with a null value**. To distinguish them specifically, filter with `KEY(s) = :key` and inspect `VALUE(s)`; do not infer from a null equality check.
 
-## 18. Criteria API tương ứng với SIZE và INDEX
+## 18. Criteria API Equivalents for SIZE and INDEX
 
-JPQL phù hợp cho nhiều query viết bằng chuỗi. Khi muốn xây dựng truy vấn có type-checking từ API hoặc bộ lọc động, JPA Criteria API có các khái niệm tương ứng.
+JPQL suits many string-based queries. When building type-checked queries from APIs or dynamic filters, the JPA Criteria API offers corresponding constructs.
 
 ### 18.1. CriteriaBuilder.size
 
-Ví dụ thiết lập query chọn plan có ít nhất ba tasks:
+Example constructing a query selecting plans with at least three tasks:
 
 ```java
 import jakarta.persistence.criteria.CriteriaBuilder;
@@ -1613,7 +1613,7 @@ List<LearningPlan> results =
     em.createQuery(cq).getResultList();
 ```
 
-Đây là ý tưởng tương ứng với:
+This corresponds conceptually to:
 
 ```jpql
 SELECT p
@@ -1621,24 +1621,24 @@ FROM LearningPlan p
 WHERE SIZE(p.tasks) >= 3
 ```
 
-Trong dự án sử dụng static metamodel, có thể thay `"tasks"` bằng thuộc tính metamodel để giảm lỗi gõ chuỗi. Kiểu generic của Criteria API có thể cần khai báo rõ theo phiên bản JPA/compiler nếu mapping phức tạp.
+In projects using static metamodels, `"tasks"` can be replaced with the metamodel attribute to prevent string typo bugs. Criteria API generics may require explicit typing depending on JPA/compiler version for complex mappings.
 
-### 18.2. CriteriaBuilder.isEmpty và isNotEmpty
+### 18.2. CriteriaBuilder.isEmpty and isNotEmpty
 
-Ý tưởng:
+Idea:
 
 ```java
 cq.select(plan)
   .where(cb.isEmpty(plan.get("tasks")));
 ```
 
-tương ứng:
+corresponds to:
 
 ```jpql
 WHERE p.tasks IS EMPTY
 ```
 
-Tương tự, `cb.isNotEmpty(...)` cho `IS NOT EMPTY`.
+Similarly, `cb.isNotEmpty(...)` for `IS NOT EMPTY`.
 
 ### 18.3. CriteriaBuilder.isMember
 
@@ -1647,17 +1647,17 @@ cq.select(plan)
   .where(cb.isMember("JPA", plan.get("skills")));
 ```
 
-tương ứng:
+corresponds to:
 
 ```jpql
 WHERE 'JPA' MEMBER OF p.skills
 ```
 
-Khi dùng tham số động, có thể tạo `ParameterExpression<String>` rồi truyền với `setParameter` thay vì hardcode.
+For dynamic parameters, create a `ParameterExpression<String>` and pass it with `setParameter` instead of hardcoding.
 
 ### 18.4. ListJoin.index()
 
-Với Criteria API, `ListJoin` có phương thức `index()`:
+In the Criteria API, `ListJoin` provides `index()`:
 
 ```java
 import jakarta.persistence.criteria.CriteriaQuery;
@@ -1683,7 +1683,7 @@ cq.multiselect(
 List<Tuple> rows = em.createQuery(cq).getResultList();
 ```
 
-Đây là phiên bản Criteria của:
+This is the Criteria version of:
 
 ```jpql
 SELECT t, INDEX(t)
@@ -1693,11 +1693,11 @@ WHERE p.id = 10
 ORDER BY INDEX(t)
 ```
 
-Để code hoạt động, List cần mapping có ngữ nghĩa position phù hợp, ví dụ `@OrderColumn` đã khai báo.
+For this to work, the List needs mapping with positional semantics such as `@OrderColumn`.
 
 ### 18.5. MapJoin.key/value/entry
 
-Criteria API còn hỗ trợ `MapJoin` cho association/element collection kiểu Map. Ý tưởng:
+The Criteria API also supports `MapJoin` for Map associations/element collections. Idea:
 
 ```java
 var settingsJoin = plan.joinMap("settings");
@@ -1708,17 +1708,17 @@ cq.multiselect(
 );
 ```
 
-Đây là ví dụ **cách xây biểu thức**. Khi tích hợp vào một CriteriaQuery cụ thể, cần xác định kiểu kết quả và aliases phù hợp với `multiselect`. Không dùng `ListJoin.index()` để đọc key của Map.
+This illustrates **how to construct the expression**. When integrating into a concrete CriteriaQuery, align result types and aliases with `multiselect`. Do not use `ListJoin.index()` to read Map keys.
 
-## 19. Auto-flush và trạng thái collection đang thay đổi
+## 19. Auto-Flush and Mutating Collection State
 
-Một câu hỏi thường gặp:
+A frequent question:
 
-> Nếu vừa `plan.getTasks().add(task)` trong transaction, `SIZE(p.tasks)` có đếm ngay phần tử mới không?
+> If we just called `plan.getTasks().add(task)` inside a transaction, does `SIZE(p.tasks)` immediately count the new element?
 
-Câu trả lời phải dựa vào **trạng thái persistent và flush mode**, không chỉ nhìn List Java.
+The answer depends on **persistent state and flush mode**, not just looking at the Java List.
 
-Ví dụ:
+Example:
 
 ```java
 LearningPlan plan = em.find(LearningPlan.class, 10L);
@@ -1734,28 +1734,28 @@ Integer count = em.createQuery(
     .getSingleResult();
 ```
 
-Nếu truy vấn chạy trong transaction với `FlushModeType.AUTO`, provider có thể cần flush những thay đổi liên quan để bảo đảm ngữ nghĩa query theo hợp đồng JPA. Khi đó count có thể bao gồm task mới, tùy việc cascade persist và đồng bộ diễn ra hợp lệ.
+If the query runs in a transaction with `FlushModeType.AUTO`, the provider may need to flush relevant changes to ensure query semantics conform to the JPA contract. The count can then include the new task, provided cascade persist and synchronization succeed validly.
 
-Nếu chưa flush hoặc code đang dùng detached entity/transaction không phù hợp, không được mặc định rằng query luôn phản ánh mọi thay đổi chỉ nằm trong Java memory.
+If unflushed or using detached entities/improper transactions, do not assume the query automatically reflects changes sitting solely in Java memory.
 
-**Phân biệt:**
+**Distinguish:**
 
-- `plan.getTasks().size()`: số lượng của Java collection ở object mà ứng dụng đang giữ, có thể khởi tạo lazy collection.
-- `SELECT SIZE(p.tasks)`: số lượng theo semantics persistent collection mà JPA query phải biểu diễn; có thể thực thi SQL, chịu flush/isolation.
-- `SELECT COUNT(t) FROM ... JOIN ...`: một biểu thức aggregate trên các hàng join của query.
+- `plan.getTasks().size()`: size of the Java collection on the object held by the application, which may trigger lazy loading.
+- `SELECT SIZE(p.tasks)`: size per persistent collection semantics evaluated by a JPA query; may execute SQL and depends on flush/isolation.
+- `SELECT COUNT(t) FROM ... JOIN ...`: an aggregate expression over joined query rows.
 
-Đừng dùng hai kết quả này như một cơ chế kiểm tra đồng bộ dữ liệu mà không hiểu transaction và auto-flush.
+Do not use these two numbers as a synchronization check without understanding transactions and auto-flush.
 
-## 20. FetchType.LAZY và N+1
+## 20. FetchType.LAZY and N+1
 
-Tập hợp `tasks` trong ví dụ có:
+The `tasks` collection in our example has:
 
 ```java
 @OneToMany(fetch = FetchType.LAZY, ...)
 private List<PlanTask> tasks;
 ```
 
-Nếu làm:
+If you do:
 
 ```java
 List<LearningPlan> plans = em.createQuery(
@@ -1768,30 +1768,30 @@ for (LearningPlan plan : plans) {
 }
 ```
 
-provider có thể phải thực hiện thêm các truy vấn để xử lý những collection chưa khởi tạo, tùy khả năng tối ưu, cache và provider. Với nhiều plans, nguy cơ **N+1** xuất hiện.
+the provider may have to issue extra queries for uninitialized collections, depending on optimizations, caches, and provider. With many plans, **N+1** risk arises.
 
-Nếu chỉ cần số lượng, projection trực tiếp:
+If only counts are needed, direct projection:
 
 ```jpql
 SELECT p.id, SIZE(p.tasks)
 FROM LearningPlan p
 ```
 
-thường diễn đạt yêu cầu tốt hơn việc tải các entity và duyệt collection ở Java.
+usually expresses the requirement better than loading entities and iterating collections in Java.
 
-Tuy nhiên, **không bảo đảm mỗi lần dùng SIZE chỉ có đúng một SQL cho mọi provider**; cần quan sát SQL thực tế nếu tối ưu là mục tiêu quan trọng.
+However, **there is no guarantee every SIZE usage produces only one SQL query on every provider**; inspect real SQL when optimization is a priority.
 
-### 20.1. SIZE không phải JOIN FETCH
+### 20.1. SIZE Is Not JOIN FETCH
 
-`SIZE(p.tasks)` trả số lượng; nó **không yêu cầu provider tải toàn bộ tasks vào collection của managed LearningPlan**.
+`SIZE(p.tasks)` returns a count; it **does not ask the provider to load all tasks into the managed LearningPlan's collection**.
 
-`JOIN FETCH p.tasks` lại yêu cầu load association, kéo theo các PlanTask và có thể tạo nhiều hàng SQL cho mỗi plan.
+`JOIN FETCH p.tasks` instead loads the association, pulling in PlanTasks and potentially generating multiple SQL rows per plan.
 
-Nếu màn hình cần đúng danh sách task cùng tiêu đề và trạng thái, fetch join hoặc DTO query có thể thích hợp. Nếu chỉ cần một con số, `SIZE`/COUNT aggregate thường phù hợp hơn.
+If a screen actually needs the list of tasks with titles and statuses, fetch join or a DTO query may be suitable. If only a number is needed, `SIZE`/COUNT aggregate is usually better.
 
-### 20.2. Không dùng fetch join collection để chỉ đếm
+### 20.2. Do Not Use Collection Fetch Join Just to Count
 
-Một truy vấn:
+A query:
 
 ```jpql
 SELECT DISTINCT p
@@ -1799,13 +1799,13 @@ FROM LearningPlan p
 LEFT JOIN FETCH p.tasks
 ```
 
-sẽ hướng tới việc tải tasks, không phải một phép count nhẹ. Với số lượng plan và task lớn, chi phí memory/SQL có thể cao.
+aims to load tasks, not perform a lightweight count. With many plans and tasks, memory/SQL overhead can be high.
 
-**Chọn phép truy vấn theo dữ liệu cần trả về**, không theo thói quen dùng fetch join để tránh mọi vấn đề lazy.
+**Choose query style by what data needs to be returned**, not out of habit using fetch join to dodge every lazy issue.
 
-## 21. INDEX, ORDER BY và phân trang
+## 21. INDEX, ORDER BY, and Pagination
 
-Giả sử cần đọc 10 task đầu trong một plan, giữ đúng thứ tự đã cấu hình bằng `@OrderColumn`:
+Suppose you need to read the first 10 tasks in a plan, preserving the order configured via `@OrderColumn`:
 
 ```jpql
 SELECT t
@@ -1831,9 +1831,9 @@ List<PlanTask> firstTen = em.createQuery(
     .getResultList();
 ```
 
-Ở đây `SELECT t` chọn **PlanTask**, tức mỗi kết quả là một phần tử List, không phải nhiều plan gốc bị nhân bản. Phân trang theo task có thể hợp lý hơn việc fetch collection của nhiều parent rồi áp LIMIT cho parent.
+Here `SELECT t` selects **PlanTask**, so each result is a List element rather than duplicated root plans. Paginating by task makes more sense than fetch-joining many parents' collections and applying LIMIT to parents.
 
-### 21.1. Nếu cần khoảng vị trí cố định
+### 21.1. If a Fixed Position Range Is Needed
 
 ```jpql
 SELECT t
@@ -1844,36 +1844,36 @@ WHERE p.id = :planId
 ORDER BY INDEX(t)
 ```
 
-Với khoảng vị trí từ 10 đến 19, truy vấn yêu cầu các phần tử có index nằm trong khoảng đó.
+For positions 10 through 19, the query requests elements whose index falls in that range.
 
-Điều này khác với offset pagination nếu List có gap bất thường hoặc dữ liệu đang thay đổi đồng thời. Khi có reorder, hai request phân trang có thể thấy phần tử bị dịch chuyển; cần thiết kế consistency/locking nếu nghiệp vụ bắt buộc một snapshot thứ tự ổn định.
+This differs from offset pagination if the List has abnormal gaps or concurrent mutations. When reorders occur, two paginated requests can observe shifted elements; design consistency/locking if business rules demand a stable ordering snapshot.
 
-### 21.2. Đừng dùng vị trí làm định danh REST API
+### 21.2. Do Not Use Position as a REST API Identifier
 
-Endpoint:
+An endpoint:
 
 ```text
 GET /plans/10/tasks/2
 ```
 
-có thể được hiểu là lấy task ở **position=2**, nhưng nếu người dùng reorder, URL không còn trỏ cùng task. Nếu client cần một tài nguyên ổn định, dùng:
+may be read as fetching the task at **position=2**, yet if someone reorders, the URL stops pointing to the same task. If clients need a stable resource identifier, use:
 
 ```text
 GET /tasks/103
 ```
 
-và có thể trả thêm `position` trong DTO. `INDEX` thuộc **thứ tự hiển thị tại thời điểm truy vấn**, không phải entity identity.
+and optionally include `position` in the DTO. `INDEX` belongs to **display order at query time**, not entity identity.
 
-## 22. Ví dụ đa điều kiện: plans thỏa tất cả yêu cầu
+## 22. Multi-Condition Example: Plans Satisfying All Criteria
 
-Một màn hình tìm kiếm cho phép người dùng lọc kế hoạch theo:
+A search screen lets users filter plans by:
 
-- Có ít nhất `minimumTasks` nhiệm vụ.
-- Chứa kỹ năng `requiredSkill`.
-- Có `level = "advanced"`.
-- Không có task DONE.
+- At least `minimumTasks` tasks.
+- Containing skill `requiredSkill`.
+- Having `level = "advanced"`.
+- Having no DONE tasks.
 
-Truy vấn có thể là:
+The query can be:
 
 ```jpql
 SELECT DISTINCT p
@@ -1914,162 +1914,162 @@ List<LearningPlan> matching = em.createQuery(
     .getResultList();
 ```
 
-Cách đọc truy vấn:
+Reading the query:
 
-1. `JOIN p.settings s` tạo bí danh để kiểm tra một cặp key/value.
-2. `SIZE(p.tasks) >= :minimumTasks` lọc theo tổng số task.
-3. `:requiredSkill MEMBER OF p.skills` kiểm tra membership trong Set giá trị.
-4. `NOT EXISTS` loại các plan có task DONE.
-5. `DISTINCT p` thể hiện ý định lấy mỗi plan một lần nếu có join sinh nhiều hàng.
+1. `JOIN p.settings s` introduces an alias to check a key/value pair.
+2. `SIZE(p.tasks) >= :minimumTasks` filters by total task count.
+3. `:requiredSkill MEMBER OF p.skills` checks membership in the value Set.
+4. `NOT EXISTS` excludes plans with DONE tasks.
+5. `DISTINCT p` states the intent to return each plan once if joins generate multiple rows.
 
-**Không buộc phải viết tất cả thành JOIN**. Dùng kết hợp SIZE, MEMBER OF, KEY/VALUE và EXISTS thường phản ánh rõ hơn từng điều kiện nghiệp vụ.
+**You are not forced to rewrite everything as JOINs.** Combining SIZE, MEMBER OF, KEY/VALUE, and EXISTS often expresses each business condition more cleanly.
 
-## 23. Lỗi cú pháp thường gặp
+## 23. Common Syntax Mistakes
 
-### Lỗi 1 — Gọi Java method trong JPQL
+### Mistake 1 — Calling Java Methods in JPQL
 
 ```jpql
--- Sai:
+-- Wrong:
 WHERE p.tasks.size() >= 3
 ```
 
-Dùng:
+Use:
 
 ```jpql
 WHERE SIZE(p.tasks) >= 3
 ```
 
-### Lỗi 2 — Dùng SIZE để lấy vị trí
+### Mistake 2 — Using SIZE to Get Position
 
 ```jpql
--- Sai ý tưởng: SIZE là số lượng, không phải index của task.
+-- Wrong idea: SIZE is count, not task index.
 WHERE SIZE(t) = 0
 ```
 
-Dùng `INDEX(t)` trên alias của phần tử được join từ ordered List.
+Use `INDEX(t)` on the alias of an element joined from an ordered List.
 
-### Lỗi 3 — Dùng INDEX trên cả collection path
+### Mistake 3 — Using INDEX on the Whole Collection Path
 
 ```jpql
--- Sai:
+-- Wrong:
 WHERE INDEX(p.tasks) = 2
 ```
 
-Dùng:
+Use:
 
 ```jpql
 JOIN p.tasks t
 WHERE INDEX(t) = 2
 ```
 
-### Lỗi 4 — Dùng INDEX trên Set
+### Mistake 4 — Using INDEX on a Set
 
 ```jpql
--- Sai về kiểu collection:
+-- Invalid for collection type:
 SELECT INDEX(s)
 FROM LearningPlan p JOIN p.skills s
 ```
 
-`skills` là Set, không có vị trí 0-based được lưu bằng `@OrderColumn`.
+`skills` is a Set; it has no 0-based position stored via `@OrderColumn`.
 
-### Lỗi 5 — Dùng @OrderBy rồi nghĩ INDEX chắc chắn hoạt động
+### Mistake 5 — Using @OrderBy and Assuming INDEX Will Work
 
-`@OrderBy("title ASC")` sắp xếp theo field. `INDEX` yêu cầu ordered List position có mapping phù hợp, điển hình `@OrderColumn`.
+`@OrderBy("title ASC")` sorts by field. `INDEX` requires an ordered List position with suitable mapping, typically `@OrderColumn`.
 
-### Lỗi 6 — Dùng MEMBER OF trên thuộc tính không phải collection
+### Mistake 6 — Using MEMBER OF on a Non-Collection Attribute
 
 ```jpql
--- name là String basic, không phải collection:
+-- name is a basic String, not a collection:
 WHERE :name MEMBER OF p.name
 ```
 
-`MEMBER OF` phải áp lên collection-valued path.
+`MEMBER OF` must be applied to a collection-valued path.
 
-### Lỗi 7 — Dùng MEMBER OF để kiểm tra Map key
+### Mistake 7 — Using MEMBER OF to Check Map Keys
 
-Với Map, dùng `JOIN p.settings s WHERE KEY(s) = :key`; không coi `MEMBER OF` là phép kiểm tra key-value bất kỳ của Map.
+For Maps, use `JOIN p.settings s WHERE KEY(s) = :key`; do not treat `MEMBER OF` as a generic Map key-value check.
 
-### Lỗi 8 — Dùng INDEX thay cho KEY của Map
+### Mistake 8 — Using INDEX Instead of Map KEY
 
-`KEY(s)` dành cho Map key. `INDEX(s)` dành cho vị trí List element.
+`KEY(s)` is for Map keys. `INDEX(s)` is for List element positions.
 
-### Lỗi 9 — Dùng p.tasks.status
+### Mistake 9 — Using p.tasks.status
 
-`p.tasks` là collection; không đi tiếp tới field của một task tùy ý. Dùng `JOIN p.tasks t WHERE t.status = :status` hoặc EXISTS.
+`p.tasks` is a collection; you cannot traverse directly to an arbitrary task's field. Use `JOIN p.tasks t WHERE t.status = :status` or EXISTS.
 
-### Lỗi 10 — Dùng SIZE để đếm chỉ những task DONE
+### Mistake 10 — Using SIZE to Count Only DONE Tasks
 
-`SIZE(p.tasks)` đếm tất cả task; nó không nhận điều kiện `status = DONE`. Dùng COUNT với join/subquery hoặc EXISTS theo nghiệp vụ.
+`SIZE(p.tasks)` counts all tasks; it accepts no `status = DONE` condition. Use COUNT with join/subquery or EXISTS per business needs.
 
-### Lỗi 11 — INNER JOIN rồi nghĩ parent rỗng vẫn có trong thống kê
+### Mistake 11 — Using INNER JOIN Expecting Empty Parents in Statistics
 
-`JOIN p.tasks t` loại plan không có task. Muốn trả cả 0, dùng `LEFT JOIN` cùng `COUNT(t)` hoặc trực tiếp `SIZE(p.tasks)`.
+`JOIN p.tasks t` drops plans without tasks. To include 0s, use `LEFT JOIN` with `COUNT(t)` or directly `SIZE(p.tasks)`.
 
-### Lỗi 12 — LEFT JOIN + WHERE vô tình biến thống kê thành chỉ đếm parent có con
+### Mistake 12 — LEFT JOIN + WHERE Accidentally Turning Counts into Parents-with-Children Only
 
-`LEFT JOIN p.tasks t WHERE t.status = :done` loại plan không có task DONE. Nếu cần giữ plan count 0, chuyển điều kiện status vào `ON`.
+`LEFT JOIN p.tasks t WHERE t.status = :done` excludes plans without DONE tasks. To preserve 0-count plans, move the status condition to `ON`.
 
-### Lỗi 13 — JOIN hai collection rồi COUNT bị nhân
+### Mistake 13 — Joining Two Collections and Multiplying COUNT
 
-Một plan có 3 tasks và 2 skills tạo tối đa 6 hàng join tương ứng. Nếu `COUNT(t)` mà không tính DISTINCT hay thiết kế lại query, kết quả có thể sai.
+A plan with 3 tasks and 2 skills produces up to 6 matching join rows. Calling `COUNT(t)` without DISTINCT or redesigning the query yields wrong counts.
 
-### Lỗi 14 — Coi INDEX là ID bất biến
+### Mistake 14 — Treating INDEX as an Immutable ID
 
-Reorder List đổi index nhưng không đổi `@Id`. Không dùng index làm foreign key hoặc ID ổn định để truy cập tài nguyên.
+Reordering the List changes index without changing `@Id`. Never use index as a foreign key or stable resource ID.
 
-### Lỗi 15 — Nghĩ SIZE không bao giờ tạo SQL nặng
+### Mistake 15 — Thinking SIZE Never Emits Heavy SQL
 
-Provider có thể cần đếm hàng liên quan, correlated subquery hoặc aggregate. Với dữ liệu lớn phải xem index và execution plan.
+Providers may need to count related rows, run correlated subqueries, or aggregate. On large datasets, inspect indexes and execution plans.
 
-### Lỗi 16 — Nghĩ SIZE luôn phản ánh thay đổi detached chưa merge
+### Mistake 16 — Thinking SIZE Always Reflects Unmerged Detached Changes
 
-JPQL hỏi persistent state/transaction hiện tại. Detached collection đã sửa trong Java không tự đồng bộ với DB; cần workflow merge/update và transaction phù hợp.
+JPQL queries current persistent/transactional state. Mutated detached Java collections do not sync automatically to the DB; use proper merge/update workflows and transactions.
 
-### Lỗi 17 — Coi fetch join là cách đếm collection
+### Mistake 17 — Using Fetch Join as a Way to Count Collections
 
-`JOIN FETCH` có mục tiêu tải entity liên quan, không phải phép count nhẹ. Dùng `SIZE` hoặc aggregate khi chỉ cần số lượng.
+`JOIN FETCH` aims to load related entities, not perform a lightweight count. Use `SIZE` or aggregates when only counts are needed.
 
-### Lỗi 18 — Bỏ qua null parameter
+### Mistake 18 — Ignoring Null Parameters
 
-`MEMBER OF` và so sánh trên Map value có logic null/unknown. Validate input hoặc dùng `IS NULL` khi null có ý nghĩa nghiệp vụ.
+`MEMBER OF` and Map value comparisons obey null/unknown logic. Validate inputs or use `IS NULL` when null carries business meaning.
 
-### Lỗi 19 — Dùng SQL table/column trong JPQL
+### Mistake 19 — Using SQL Table/Column Names in JPQL
 
-`SIZE(plan_tasks)` không đúng nếu `plan_tasks` là tên bảng. JPQL dùng `SIZE(p.tasks)` theo thuộc tính Java đã ánh xạ.
+`SIZE(plan_tasks)` is invalid if `plan_tasks` is a table name. JPQL uses `SIZE(p.tasks)` per mapped Java attributes.
 
-### Lỗi 20 — Đoán SQL của provider từ một biểu thức JPQL
+### Mistake 20 — Guessing Provider SQL from a JPQL Expression
 
-Một truy vấn `SIZE` có thể được triển khai bằng nhiều chiến lược SQL. Không hardcode assumptions về số query hay phương án index nếu chưa quan sát trên provider thực tế.
+A `SIZE` query can be implemented via multiple SQL strategies. Do not hardcode assumptions about query counts or index usage without observing the actual provider.
 
-## 24. Bảng lựa chọn theo câu hỏi nghiệp vụ
+## 24. Selection Table by Business Question
 
-| Nhu cầu | Biểu thức JPQL nên cân nhắc | Lưu ý |
+| Need | JPQL Expression to Consider | Notes |
 | --- | --- | --- |
-| Plan có ít nhất N tasks | `SIZE(p.tasks) >= :n` | Đếm toàn bộ collection. |
-| Plan không có tasks | `p.tasks IS EMPTY` | Diễn đạt trực tiếp rỗng. |
-| Plan có ít nhất một task | `p.tasks IS NOT EMPTY` | Không cần biết chính xác count. |
-| Plan chứa skill cụ thể | `:skill MEMBER OF p.skills` | Basic value membership. |
-| Plan không chứa skill | `:skill NOT MEMBER OF p.skills` | Validate null nếu cần. |
-| Plan chứa task entity cụ thể | `:task MEMBER OF p.tasks` | Tham số entity có identity hợp lệ. |
-| Task ở index 2 | `JOIN p.tasks t WHERE INDEX(t) = 2` | Cần ordered List mapping. |
-| Lấy index và title của task | `SELECT INDEX(t), t.title` | Index 0-based. |
-| Lọc Map bằng key | `JOIN p.settings s WHERE KEY(s) = :key` | Không dùng INDEX. |
-| Lọc Map bằng key + value | `KEY(s) = :k AND VALUE(s) = :v` | Dùng một alias entry. |
-| Truy vấn tất cả Map entries | `SELECT ENTRY(s)` hoặc KEY/VALUE | Chọn projection phù hợp. |
-| Đếm task DONE | `LEFT JOIN ... ON ... COUNT(t)` | SIZE không nhận predicate theo status. |
-| Tìm plan có task DONE | `EXISTS(...)` hoặc JOIN DISTINCT | Hỏi tồn tại, không cần count. |
-| Tìm plan không có task DONE | `NOT EXISTS(...)` | Khác với IS EMPTY. |
-| Đếm tasks của mọi plan kể cả 0 | `SIZE(p.tasks)` hoặc LEFT JOIN COUNT | Xét GROUP BY khi aggregate. |
-| Tải toàn bộ task cùng plan | `JOIN FETCH` có kiểm soát | Không dùng khi chỉ cần count. |
-| Phân trang các task có thứ tự | `SELECT t ... ORDER BY INDEX(t)` | Không phân trang root qua fetch join collection. |
+| Plan has at least N tasks | `SIZE(p.tasks) >= :n` | Counts entire collection. |
+| Plan has no tasks | `p.tasks IS EMPTY` | Expresses emptiness directly. |
+| Plan has at least one task | `p.tasks IS NOT EMPTY` | Exact count not needed. |
+| Plan contains specific skill | `:skill MEMBER OF p.skills` | Basic value membership. |
+| Plan does not contain skill | `:skill NOT MEMBER OF p.skills` | Validate null if needed. |
+| Plan contains specific task entity | `:task MEMBER OF p.tasks` | Entity parameter with valid identity. |
+| Task at index 2 | `JOIN p.tasks t WHERE INDEX(t) = 2` | Requires ordered List mapping. |
+| Get task index and title | `SELECT INDEX(t), t.title` | 0-based index. |
+| Filter Map by key | `JOIN p.settings s WHERE KEY(s) = :key` | Do not use INDEX. |
+| Filter Map by key + value | `KEY(s) = :k AND VALUE(s) = :v` | Use same entry alias. |
+| Query all Map entries | `SELECT ENTRY(s)` or KEY/VALUE | Choose suitable projection. |
+| Count DONE tasks | `LEFT JOIN ... ON ... COUNT(t)` | SIZE takes no status predicate. |
+| Find plans with DONE task | `EXISTS(...)` or JOIN DISTINCT | Asks existence, no count needed. |
+| Find plans without DONE task | `NOT EXISTS(...)` | Differs from IS EMPTY. |
+| Count tasks for all plans including 0 | `SIZE(p.tasks)` or LEFT JOIN COUNT | Mind GROUP BY when aggregating. |
+| Load all tasks with plan | Controlled `JOIN FETCH` | Do not use when only counting. |
+| Paginate ordered tasks | `SELECT t ... ORDER BY INDEX(t)` | Do not paginate root over collection fetch join. |
 
-## 25. Tình huống thực hành
+## 25. Practice Scenarios
 
-### Bài 1 — Kế hoạch có từ 3 nhiệm vụ
+### Exercise 1 — Plans with 3 or More Tasks
 
-Viết JPQL tìm LearningPlan có ít nhất 3 task.
+Write JPQL finding LearningPlans with at least 3 tasks.
 
-**Đáp án:**
+**Answer:**
 
 ```jpql
 SELECT p
@@ -2077,13 +2077,13 @@ FROM LearningPlan p
 WHERE SIZE(p.tasks) >= 3
 ```
 
-Theo dữ liệu mẫu: #10 và #40.
+Per the sample data: #10 and #40.
 
-### Bài 2 — Kế hoạch trống
+### Exercise 2 — Empty Plans
 
-Tìm plan chưa có task.
+Find plans without tasks.
 
-**Đáp án:**
+**Answer:**
 
 ```jpql
 SELECT p
@@ -2091,13 +2091,13 @@ FROM LearningPlan p
 WHERE p.tasks IS EMPTY
 ```
 
-Có thể dùng `SIZE(p.tasks) = 0` nếu muốn biểu diễn cùng điều kiện bằng số lượng.
+`SIZE(p.tasks) = 0` can also be used if expressing the condition numerically.
 
-### Bài 3 — Task ở vị trí thứ hai
+### Exercise 3 — Task at Second Position
 
-Plan #10 có task index 0,1,2. Tìm task ở vị trí thứ hai theo cách đánh số cho người dùng.
+Plan #10 has tasks at indices 0, 1, 2. Find the task at the second position in user-facing numbering.
 
-**Đáp án:**
+**Answer:**
 
 ```jpql
 SELECT t
@@ -2106,9 +2106,9 @@ WHERE p.id = 10
   AND INDEX(t) = 1
 ```
 
-Kết quả: Task#102 JPQL. Vị trí thứ hai đối với người dùng là **index 1**, không phải 2.
+Result: Task#102 JPQL. The second position for users is **index 1**, not 2.
 
-### Bài 4 — Plan chứa kỹ năng Java
+### Exercise 4 — Plans Containing Skill Java
 
 ```jpql
 SELECT p
@@ -2116,9 +2116,9 @@ FROM LearningPlan p
 WHERE :skill MEMBER OF p.skills
 ```
 
-Với `:skill = "Java"`: #10 và #20.
+With `:skill = "Java"`: #10 and #20.
 
-### Bài 5 — Plan có level advanced
+### Exercise 5 — Plans with Level Advanced
 
 ```jpql
 SELECT DISTINCT p
@@ -2128,9 +2128,9 @@ WHERE KEY(s) = 'level'
   AND VALUE(s) = 'advanced'
 ```
 
-Kết quả: #10 và #40.
+Result: #10 and #40.
 
-### Bài 6 — Đếm nhiệm vụ của mỗi plan
+### Exercise 6 — Count Tasks per Plan
 
 ```jpql
 SELECT p.id, SIZE(p.tasks)
@@ -2138,9 +2138,9 @@ FROM LearningPlan p
 ORDER BY p.id
 ```
 
-Kết quả: (10,3), (20,2), (30,0), (40,4).
+Result: (10,3), (20,2), (30,0), (40,4).
 
-### Bài 7 — Vì sao COUNT(t) sai khi join cả skills?
+### Exercise 7 — Why Is COUNT(t) Wrong When Also Joining Skills?
 
 ```jpql
 SELECT p.id, COUNT(t)
@@ -2150,9 +2150,9 @@ JOIN p.skills s
 GROUP BY p.id
 ```
 
-**Giải thích:** Một task lặp lại trên mỗi skill của cùng plan; `COUNT(t)` đếm số hàng join thay vì số task duy nhất. Dùng `COUNT(DISTINCT t)` hoặc query khác phù hợp; chú ý những plan không có skills sẽ bị loại bởi INNER JOIN.
+**Explanation:** A task repeats for every skill of the same plan; `COUNT(t)` counts join rows instead of unique tasks. Use `COUNT(DISTINCT t)` or a more suitable query; note plans without skills are dropped by INNER JOIN.
 
-### Bài 8 — Plan không có task DONE
+### Exercise 8 — Plans Without DONE Tasks
 
 ```jpql
 SELECT p
@@ -2165,9 +2165,9 @@ WHERE NOT EXISTS (
 )
 ```
 
-Đây là câu hỏi về **trạng thái của phần tử**, không thể thay bằng `SIZE(p.tasks) = 0`.
+This asks about **element status**, and cannot be replaced by `SIZE(p.tasks) = 0`.
 
-### Bài 9 — In mọi task theo thứ tự
+### Exercise 9 — Print All Tasks in Order
 
 ```jpql
 SELECT INDEX(t), t.title
@@ -2177,9 +2177,9 @@ WHERE p.id = :planId
 ORDER BY INDEX(t)
 ```
 
-Với plan #10: (0, Mapping), (1, JPQL), (2, Transactions).
+For plan #10: (0, Mapping), (1, JPQL), (2, Transactions).
 
-### Bài 10 — Dời task cuối lên đầu
+### Exercise 10 — Moving Last Task to First
 
 Java:
 
@@ -2189,11 +2189,11 @@ PlanTask last = plan.getTasks().remove(2);
 plan.getTasks().add(0, last);
 ```
 
-**Câu hỏi:** Sau flush hợp lệ, `INDEX(t)` của task cuối cũ là bao nhiêu?
+**Question:** After a valid flush, what is `INDEX(t)` of the former last task?
 
-**Giải thích:** Task đó chuyển từ index 2 sang index 0. `@Id` của task không đổi.
+**Explanation:** That task moves from index 2 to index 0. Its `@Id` does not change.
 
-### Bài 11 — Kiểm tra một entry Map có value null
+### Exercise 11 — Checking a Map Entry with a Null Value
 
 ```jpql
 SELECT p
@@ -2203,109 +2203,109 @@ WHERE KEY(s) = :key
   AND VALUE(s) IS NULL
 ```
 
-**Giải thích:** Query tìm một entry thực sự có key khớp và value null, khác với plan hoàn toàn không có key.
+**Explanation:** The query finds an entry that truly has the matching key and a null value, unlike a plan lacking the key entirely.
 
-### Bài 12 — Chọn phép kiểm tra hiệu quả hơn
+### Exercise 12 — Choosing a More Effective Check
 
-Nghiệp vụ chỉ muốn biết plan có ít nhất một task hay không.
+The business only needs to know whether a plan has at least one task.
 
-**Gợi ý:** `p.tasks IS NOT EMPTY` diễn đạt rõ hơn điều kiện đếm chính xác. Cũng có thể dùng `SIZE(p.tasks) > 0`; đo query plan nếu hiệu năng là vấn đề quan trọng.
+**Hint:** `p.tasks IS NOT EMPTY` expresses this more clearly than exact counting. `SIZE(p.tasks) > 0` also works; measure query plans if performance is critical.
 
-## 26. Câu hỏi tự kiểm tra
+## 26. Self-Check Questions
 
-**1. `SIZE(p.tasks)` và `plan.getTasks().size()` có phải cùng một thao tác không?**
+**1. Are `SIZE(p.tasks)` and `plan.getTasks().size()` the same operation?**
 
-Không. Một cái là biểu thức JPQL được provider xử lý qua persistent state/database; cái kia là lời gọi Java trên collection, có thể kích hoạt lazy loading và có thể thấy những thay đổi in-memory chưa đồng bộ.
+No. One is a JPQL expression evaluated by the provider against persistent state/database; the other is a Java collection call that may trigger lazy loading and see unsynchronized in-memory changes.
 
-**2. `SIZE` trả gì nếu collection rỗng?**
-
-Trả 0.
-
-**3. Muốn tìm plan có collection rỗng, biểu thức nào rõ nhất?**
-
-`p.tasks IS EMPTY`.
-
-**4. `INDEX(t)` áp lên collection `p.tasks` hay bí danh `t`?**
-
-Áp lên alias của **phần tử List** được tạo bởi `JOIN p.tasks t`.
-
-**5. Index của phần tử đầu tiên là bao nhiêu?**
+**2. What does `SIZE` return if a collection is empty?**
 
 0.
 
-**6. Khi nào có thể dùng `INDEX` theo ngữ nghĩa portable?**
+**3. To find plans with an empty collection, which expression is clearest?**
 
-Khi collection là ordered List có thứ tự được lưu phù hợp, thường qua `@OrderColumn`; không dùng cho Set hoặc Map.
+`p.tasks IS EMPTY`.
 
-**7. `@OrderBy` có thay thế `@OrderColumn` để tạo vị trí truy vấn bằng INDEX không?**
+**4. Does `INDEX(t)` apply to the `p.tasks` collection or the alias `t`?**
 
-Không. `@OrderBy` mô tả thứ tự theo thuộc tính, còn `@OrderColumn` lưu vị trí List.
+It applies to the **List element** alias created by `JOIN p.tasks t`.
 
-**8. `MEMBER OF` khác `SIZE` thế nào?**
+**5. What is the index of the first element?**
 
-MEMBER OF kiểm tra **một phần tử cụ thể** có thuộc collection hay không; SIZE đếm **tổng số phần tử**.
+0.
 
-**9. Tìm Plan có skill JPA bằng biểu thức gì?**
+**6. When can `INDEX` be used portably?**
+
+When the collection is an ordered List with persisted ordering, typically via `@OrderColumn`; do not use on Set or Map.
+
+**7. Does `@OrderBy` replace `@OrderColumn` to create queryable positions with INDEX?**
+
+No. `@OrderBy` describes ordering by attribute, whereas `@OrderColumn` persists List positions.
+
+**8. How does `MEMBER OF` differ from `SIZE`?**
+
+MEMBER OF checks whether **a specific element** belongs to a collection; SIZE counts **total elements**.
+
+**9. Which expression finds Plans with skill JPA?**
 
 `:skill MEMBER OF p.skills`.
 
-**10. Muốn kiểm tra key của Map, dùng `INDEX` hay `KEY`?**
+**10. To check a Map key, do you use `INDEX` or `KEY`?**
 
-Dùng `KEY(mapAlias)` sau khi join Map.
+Use `KEY(mapAlias)` after joining the Map.
 
-**11. Muốn lấy value của entry Map dùng gì?**
+**11. What do you use to get a Map entry's value?**
 
 `VALUE(mapAlias)`.
 
-**12. Có thể dùng `SIZE(p.tasks)` để đếm riêng task DONE không?**
+**12. Can `SIZE(p.tasks)` be used to count only DONE tasks?**
 
-Không trực tiếp; cần COUNT/EXISTS/JOIN hoặc subquery có điều kiện trên status.
+Not directly; you need COUNT/EXISTS/JOIN or a subquery filtered on status.
 
-**13. Vì sao cần LEFT JOIN khi đếm child theo từng parent và giữ parent có 0 child?**
+**13. Why is LEFT JOIN needed when counting children per parent and keeping parents with 0 children?**
 
-INNER JOIN loại parent không có con; LEFT JOIN giữ parent và `COUNT(childAlias)` trả 0 cho hàng không khớp.
+INNER JOIN drops parents without children; LEFT JOIN keeps parents and `COUNT(childAlias)` returns 0 for unmatched rows.
 
-**14. Vì sao COUNT sai khi join đồng thời tasks và skills?**
+**14. Why does COUNT go wrong when joining both tasks and skills simultaneously?**
 
-Vì các tập hợp có thể tạo tích số hàng join, khiến một task được đếm nhiều lần.
+The collections can form a Cartesian product of join rows, causing a single task to be counted multiple times.
 
-**15. Có cần fetch toàn bộ collection để dùng SIZE trong JPQL không?**
+**15. Must the whole collection be fetched to use SIZE in JPQL?**
 
-Không phải mục đích của SIZE; nó có thể được xử lý ở database mà không khởi tạo từng entity con trong Java.
+No, that is not SIZE's purpose; it can be processed in the database without instantiating every child entity in Java.
 
-**16. Nếu reorder List, `INDEX(t)` và `Task.id` thay đổi ra sao?**
+**16. If a List is reordered, how do `INDEX(t)` and `Task.id` change?**
 
-INDEX thay đổi theo vị trí; entity ID vẫn là danh tính bền vững.
+INDEX changes according to position; entity ID remains the durable identity.
 
-**17. Truy vấn tìm plan không có task DONE nên dùng `IS EMPTY` không?**
+**17. Should a query finding plans without DONE tasks use `IS EMPTY`?**
 
-Không nếu plan có thể chứa task TODO. `NOT EXISTS` với điều kiện DONE chính xác hơn.
+No, if plans can contain TODO tasks. `NOT EXISTS` with a DONE condition is accurate.
 
-**18. `ENTRY(s)` có ý nghĩa gì?**
+**18. What does `ENTRY(s)` mean?**
 
-Lấy entry key/value của Map trong projection được hỗ trợ, khác với `KEY(s)` hoặc `VALUE(s)` riêng lẻ.
+Retrieves the Map key/value entry in supported projections, distinct from `KEY(s)` or `VALUE(s)` individually.
 
-**19. Vì sao tham số null cần được xử lý rõ khi dùng MEMBER OF?**
+**19. Why must null parameters be handled explicitly when using MEMBER OF?**
 
-Do ngữ nghĩa null/unknown có thể không phù hợp với ý định tìm kiếm thông thường; nên validate hoặc xác định quy tắc riêng.
+Because null/unknown semantics may not match normal search intent; validate inputs or define explicit rules.
 
-**20. Tại sao không nên lưu index List làm ID cho một task?**
+**20. Why shouldn't List index be stored as a task's ID?**
 
-Vì index có thể đổi khi thêm/xóa/reorder; `@Id` của entity là danh tính độc lập.
+Because indices change on additions/removals/reorders; the entity `@Id` is the independent identity.
 
-## 27. Tổng kết
+## 27. Summary
 
-**`SIZE`, `INDEX`, `IS EMPTY`, `MEMBER OF` và các biểu thức Map giúp JPQL đặt câu hỏi trực tiếp về persistent collections**, không cần tải mọi phần tử về Java để lọc/đếm/kiểm tra.
+**`SIZE`, `INDEX`, `IS EMPTY`, `MEMBER OF`, and Map expressions let JPQL ask questions directly about persistent collections**, without loading all elements into Java to filter, count, or check.
 
-Ghi nhớ các vai trò khác nhau:
+Remember their distinct roles:
 
-- **`SIZE(p.tasks)`:** số phần tử của collection, có thể dùng trong `SELECT` và điều kiện so sánh.
-- **`p.tasks IS EMPTY / IS NOT EMPTY`:** kiểm tra collection rỗng hoặc có phần tử.
-- **`:x MEMBER OF p.skills`:** kiểm tra giá trị/entity cụ thể thuộc collection.
-- **`INDEX(t)`:** vị trí **0-based** của phần tử `t` sau khi join từ **List có `@OrderColumn`**; vị trí có thể thay đổi và không phải entity ID.
-- **`KEY(s)`, `VALUE(s)`, `ENTRY(s)`:** truy cập khóa/giá trị/entry của Map đã join.
-- **`JOIN + COUNT/EXISTS/GROUP BY`:** công cụ bổ sung khi cần lọc theo điều kiện của từng phần tử hoặc tính aggregate phức tạp.
+- **`SIZE(p.tasks)`:** collection element count, usable in `SELECT` and comparisons.
+- **`p.tasks IS EMPTY / IS NOT EMPTY`:** checks whether a collection is empty or non-empty.
+- **`:x MEMBER OF p.skills`:** checks whether a specific value/entity belongs to a collection.
+- **`INDEX(t)`:** **0-based** position of element `t` joined from a **List with `@OrderColumn`**; positions can change and are not entity IDs.
+- **`KEY(s)`, `VALUE(s)`, `ENTRY(s)`:** accesses keys, values, or entries of a joined Map.
+- **`JOIN + COUNT/EXISTS/GROUP BY`:** complementary tools when filtering by individual element conditions or computing complex aggregates.
 
-Không nhầm **`SIZE` với method Java `size()`**, **`INDEX` với `@Id`**, **`@OrderBy` với `@OrderColumn`**, hoặc **`JOIN FETCH` với phép đếm collection**. Khi có nhiều collection joins, luôn xét nguy cơ **nhân số hàng**, sai COUNT, N+1 và chi phí truy vấn.
+Never confuse **`SIZE` with Java's `size()`**, **`INDEX` with `@Id`**, **`@OrderBy` with `@OrderColumn`**, or **`JOIN FETCH` with collection counting**. With multiple collection joins, always check for **row multiplication**, miscounts, N+1, and query costs.
 
-Một cách thiết kế truy vấn tốt là bắt đầu từ câu hỏi nghiệp vụ: **đếm tất cả, kiểm tra rỗng, kiểm tra phần tử, chọn vị trí, truy cập Map key hay lọc theo điều kiện của child?** Mỗi câu hỏi có một nhóm biểu thức JPQL phù hợp. Khi mô hình collection, transaction và fetch plan được thiết kế rõ, các biểu thức này sẽ giúp truy vấn dữ liệu quan hệ vừa chính xác vừa dễ bảo trì.
+Good query design starts from the business question: **count all, check empty, check element membership, pick a position, access Map keys, or filter by child conditions?** Each question has a fitting group of JPQL expressions. When collection models, transactions, and fetch plans are clearly designed, these expressions keep relational queries both accurate and maintainable.

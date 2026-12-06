@@ -1,32 +1,32 @@
-# Phân loại lỗi theo endpoint, bên gọi và nguyên nhân có thể hành động
+# Classifying Errors by Endpoint, Caller, and Actionable Cause
 
-## 1. Tại sao “API đang có 5% lỗi” chưa đủ để vận hành?
+## 1. Why Is "The API Has 5% Errors" Not Enough for Operations?
 
-Một nền tảng bán hàng tích hợp với dịch vụ giao vận. Dashboard tổng hợp báo:
+A commerce platform integrates with a shipping service. The overview dashboard reports:
 
-> Trong 15 phút vừa qua, 5% HTTP request tới Shipping API trả mã 4xx hoặc 5xx.
+> Over the past 15 minutes, 5% of HTTP requests to the Shipping API returned 4xx or 5xx status codes.
 
-Thông tin đó chưa trả lời được các câu hỏi quan trọng:
+That information fails to answer critical questions:
 
-- **Endpoint nào lỗi?** `POST /v1/shipments` đang thất bại khi tạo vận đơn, hay `GET /v1/shipments/{id}` chỉ trả `404` cho mã không tồn tại?
-- **Bên gọi nào chịu ảnh hưởng?** Tất cả đối tác, chỉ một ứng dụng ERP, hay nhóm người dùng vừa nhận SDK mới?
-- **Lỗi thuộc loại nào?** Request thiếu trường, token hết hạn, caller vượt quota, gateway timeout hay database không thể commit?
-- **Hành động nào hợp lý?** Sửa SDK của đối tác, hỗ trợ cấp lại credential, tăng capacity có kiểm soát, rollback deployment hay đối soát các thao tác có kết quả chưa rõ?
-- **Có tác động nghiệp vụ không?** Đã mất đơn, tạo trùng vận đơn, lộ dữ liệu hay chỉ có một đợt scan URI không tồn tại?
+- **Which endpoint is failing?** Is `POST /v1/shipments` failing when creating shipments, or is `GET /v1/shipments/{id}` merely returning `404` for non-existent IDs?
+- **Which caller is affected?** All partners, only one ERP application, or a group of users who just received a new SDK?
+- **What type of error is it?** Missing request field, expired token, caller exceeding quota, gateway timeout, or database unable to commit?
+- **What action makes sense?** Fix the partner's SDK, help reissue credentials, scale capacity safely, roll back a deployment, or reconcile operations with uncertain outcomes?
+- **Is there a business impact?** Were orders lost, duplicate shipments created, data exposed, or was there simply a scan of non-existent URIs?
 
-Một tỷ lệ lỗi gộp có thể che cả **một sự cố nghiêm trọng ảnh hưởng một operation ít traffic** lẫn **nhiều 4xx dự kiến** không phản ánh chất lượng hạ tầng.
+An aggregated error rate can mask both **a severe incident affecting a low-traffic operation** and **many expected 4xx responses** that do not reflect infrastructure quality.
 
-Bài **“Phân loại lỗi theo endpoint, bên gọi và nguyên nhân có thể hành động”** thuộc chương **Khả năng quan sát và vận hành API** của mô-đun `INTEGRATION_API_FUNDAMENTALS`. Trong phạm vi thiết kế API như **hợp đồng giao tiếp giữa các hệ thống**, cần quan sát được không chỉ request-response và HTTP, mà cả ý nghĩa lỗi, quyền truy cập, khả năng retry, độ tin cậy và tác động khi tích hợp.
+The lesson **"Classifying Errors by Endpoint, Caller, and Actionable Cause"** belongs to the **API Observability and Operations** chapter of the `INTEGRATION_API_FUNDAMENTALS` module. Within the scope of designing APIs as **communication contracts between systems**, observability is needed not only for request-response and HTTP, but also for error semantics, access permissions, retryability, reliability, and integration impact.
 
-**Mục tiêu:** tạo một hệ thống phân loại có thể dẫn đội vận hành từ **tín hiệu → nhóm ảnh hưởng → giả thuyết nguyên nhân → bước kiểm chứng → hành động an toàn**, đồng thời tránh đưa thông tin riêng tư vào dữ liệu giám sát.
+**Goal:** build a classification system that guides operations from **signal → affected cohort → cause hypothesis → verification step → safe action**, while avoiding putting private information into monitoring data.
 
-> **Nguyên tắc cốt lõi:** HTTP status giúp phân nhóm phản hồi, nhưng **không tự là root cause**. Cùng một `503` có thể đến từ circuit breaker, hàng đợi quá tải, upstream không khả dụng hoặc cấu hình sai. Root cause phải được suy ra từ bằng chứng; dashboard không nên gắn nhãn “database down” chỉ vì nhìn thấy `503`.
+> **Core principle:** HTTP statuses help group responses, but **are not themselves the root cause**. The same `503` can come from a circuit breaker, an overloaded queue, an unavailable upstream, or a misconfiguration. Root cause must be inferred from evidence; dashboards should not label "database down" solely because `503` was observed.
 
-## 2. Ba trục phân loại chính và các chiều bổ sung
+## 2. Three Primary Classification Axes and Supporting Dimensions
 
-### 2.1. Trục 1: endpoint/operation nào chịu ảnh hưởng?
+### 2.1. Axis 1: Which Endpoint/Operation Is Affected?
 
-Đơn vị tốt để theo dõi API không phải URI thô, mà thường là **HTTP method + route template** đã chuẩn hóa:
+A good unit for tracking an API is not the raw URI, but typically the normalized **HTTP method + route template**:
 
 ```text
 GET  /v1/shipments/{shipmentId}
@@ -38,7 +38,7 @@ GET  /v1/operations/{operationId}
 POST /v1/webhooks/carrier-events
 ```
 
-Không tạo một chuỗi metric riêng cho từng đường dẫn:
+Do not create a separate metric series per path:
 
 ```text
 GET /v1/shipments/SHP-9027
@@ -46,69 +46,69 @@ GET /v1/shipments/SHP-9028
 GET /v1/shipments/SHP-9029
 ```
 
-Vì số shipment ID tăng không giới hạn, label chứa URI thô có thể làm **cardinality bùng nổ**, tốn chi phí, giảm hiệu năng hệ thống giám sát và gây lộ định danh dữ liệu. Sử dụng template `/v1/shipments/{shipmentId}` giúp so sánh cùng một **loại operation**.
+Because shipment IDs grow without bound, a label containing raw URIs causes **cardinality explosion**, increasing costs, degrading monitoring performance, and leaking data identifiers. Using the template `/v1/shipments/{shipmentId}` allows comparing the same **operation type**.
 
-Chính xác hơn:
+More specifically:
 
-| Chiều | Giá trị phù hợp | Điều cần tránh |
+| Dimension | Suitable values | What to avoid |
 | --- | --- | --- |
-| `service` | `shipping-api` | Tên host có ID phiên bản quá chi tiết không cần thiết |
-| `http.request.method` | `GET`, `POST`, `PATCH` | Tự suy operation chỉ từ verb |
-| `http.route` | `/v1/shipments/{shipmentId}` | Raw URI chứa ID, query, token |
-| `api.operation` (custom) | `createShipment` | Tên động theo ID người dùng |
-| `api.version` | `v1`, `v2` | Build hash lẻ làm trục dashboard chính nếu không cần |
-| `deployment.environment` | `production`, `staging` | Gộp môi trường test vào lỗi production |
+| `service` | `shipping-api` | Hostnames with overly granular instance IDs when unnecessary |
+| `http.request.method` | `GET`, `POST`, `PATCH` | Inferring the operation solely from the verb |
+| `http.route` | `/v1/shipments/{shipmentId}` | Raw URIs containing IDs, queries, tokens |
+| `api.operation` (custom) | `createShipment` | Dynamic names per user ID |
+| `api.version` | `v1`, `v2` | Granular build hashes as primary dashboard axes unless needed |
+| `deployment.environment` | `production`, `staging` | Mixing test-environment errors into production |
 
-Các tên thuộc nhóm `http.*` là ví dụ theo cách đặt tên telemetry phổ biến; khi triển khai thực cần đồng bộ với **phiên bản OpenTelemetry semantic conventions và SDK đang dùng**, không giả mọi hệ thống có sẵn một bộ attribute như nhau. `api.operation` và `api.version` trong bảng là thuộc tính **do hệ thống minh họa định nghĩa**.
+Names in the `http.*` group follow common telemetry naming examples; actual implementations must align with the **OpenTelemetry semantic conventions and SDK version in use**, without assuming every system has an identical built-in attribute set. `api.operation` and `api.version` in the table are attributes **defined by the illustrative system**.
 
-### 2.2. Trục 2: bên gọi (caller) nào chịu ảnh hưởng?
+### 2.2. Axis 2: Which Caller Is Affected?
 
-Một HTTP request có thể đến từ:
+An HTTP request may originate from:
 
-- Ứng dụng web hoặc mobile của người dùng.
-- Partner ERP gửi request bằng service account.
-- Một service nội bộ có định danh workload.
-- Worker/cron job được ủy quyền.
-- Request không xác thực hoặc tác nhân scan endpoint.
+- A user's web or mobile application.
+- A partner ERP sending requests with a service account.
+- An internal service with a workload identity.
+- An authorized worker/cron job.
+- An unauthenticated request or an endpoint-scanning actor.
 
-**Caller** không chỉ là chuỗi `User-Agent` hoặc `X-Client-Id` tự khai. Nếu muốn dùng để quyết định quyền hoặc điều tra, danh tính phải đến từ **ngữ cảnh đã được xác minh** (ví dụ OAuth client ID sau khi kiểm tra token, service identity tại gateway hoặc mTLS workload identity).
+**Caller** is not merely a self-declared `User-Agent` or `X-Client-Id` string. When used for permission decisions or investigation, identity must come from **verified context** (e.g., OAuth client ID after token verification, gateway service identity, or mTLS workload identity).
 
-| Thuộc tính | Ý nghĩa | Dùng cho |
+| Attribute | Meaning | Used for |
 | --- | --- | --- |
-| `caller_type` | `partner`, `internal_service`, `user_app`, `anonymous` | So sánh nhóm ảnh hưởng |
-| `verified_client_group` | Nhóm client đã được xác thực/đăng ký | Điều tra SDK/partner cohort |
-| `auth_failure_class` | `missing`, `expired`, `invalid_signature`... | Lỗi trước xác thực |
-| `sdk_family` / `sdk_major` | SDK được quan sát có nguồn tin cậy phù hợp | Phân biệt lỗi sau nâng cấp |
-| `region` | Vùng phục vụ hoặc vùng của deployment | Tìm lỗi theo vùng |
-| `tenant_tier` | Nhóm gói/loại khách hàng nếu được phép | Ước tính ảnh hưởng |
+| `caller_type` | `partner`, `internal_service`, `user_app`, `anonymous` | Comparing affected groups |
+| `verified_client_group` | Verified/registered client group | Investigating SDK/partner cohorts |
+| `auth_failure_class` | `missing`, `expired`, `invalid_signature`... | Pre-authentication failures |
+| `sdk_family` / `sdk_major` | Observed SDK from a trustworthy source | Separating post-upgrade regressions |
+| `region` | Serving region or deployment region | Finding regional errors |
+| `tenant_tier` | Customer plan/tier group if permitted | Estimating impact |
 
-**Không mặc định đưa mã tenant, email, phone, token, API key hoặc subject ID vào nhãn metrics.** Những giá trị này thường có số lượng lớn, chứa thông tin nhạy cảm hoặc có thể tái nhận diện. Với điều tra từng bên gọi, có thể dùng **log/traces có kiểm soát truy cập, băm/định danh giả được quản lý hoặc tra cứu qua hệ thống danh tính** thay vì metrics label độ chi tiết cao.
+**Do not by default put tenant codes, emails, phone numbers, tokens, API keys, or subject IDs into metric labels.** These values typically have large counts, contain sensitive information, or enable re-identification. For investigating an individual caller, use **access-controlled logs/traces, managed hashes/pseudonyms, or lookups via the identity system** instead of high-granularity metric labels.
 
-Khi request **chưa qua xác thực**, không nên gán nó cho một đối tác chỉ vì header `X-Partner-Id: partner-A`. Cần nhãn `unverified`/`anonymous` cho đến khi có bằng chứng đáng tin.
+When a request **has not passed authentication**, do not attribute it to a partner merely because of an `X-Partner-Id: partner-A` header. Label it `unverified`/`anonymous` until trustworthy evidence exists.
 
-### 2.3. Trục 3: nguyên nhân nào có thể hành động?
+### 2.3. Axis 3: What Is the Actionable Cause?
 
-Không nên gộp “nguyên nhân” và HTTP status thành một trường duy nhất. Có thể chia phân loại theo nhiều tầng:
+Do not collapse "cause" and HTTP status into a single field. Classification can be split across layers:
 
-| Tầng | Ví dụ | Hành động gợi ý |
+| Layer | Examples | Suggested action |
 | --- | --- | --- |
-| **Request contract** | Thiếu field bắt buộc, sai kiểu, sai định dạng | Sửa payload, SDK, tài liệu |
-| **Authentication** | Token hết hạn, chữ ký sai | Gia hạn/cấu hình credential, kiểm tra clock |
-| **Authorization** | Thiếu scope, cross-tenant access | Rà soát quyền; **không** nới policy mặc định |
-| **Business rule/state** | Shipment không thể hủy vì đã giao | Điều chỉnh workflow/đưa thông báo rõ |
-| **Quota/capacity policy** | Caller vượt giới hạn `429` | Backoff, quota review, kiểm tra lưu lượng |
-| **Rate/backpressure ở service** | Worker queue đầy, pool cạn | Giảm tải, scale có điều kiện, capacity |
-| **Downstream dependency** | Carrier API timeout hoặc trả lỗi | Circuit breaker, fallback hợp lệ, liên hệ upstream |
-| **Data/storage** | Transaction deadlock, database unavailable | Kiểm tra DB/pool/lock, retry an toàn |
-| **Deployment/configuration** | Sai secret, schema migration, route mapping | Rollback/fix config và kiểm thử lại |
-| **Network/protocol** | TLS handshake lỗi, DNS, gateway 502/504 | Kiểm tra đường mạng và cấu hình |
-| **Unknown/unclassified** | Chưa có đủ dữ liệu | Thu thập trace/log, không đoán root cause |
+| **Request contract** | Missing required field, wrong type, invalid format | Fix payload, SDK, documentation |
+| **Authentication** | Expired token, invalid signature | Renew/configure credentials, check clocks |
+| **Authorization** | Missing scope, cross-tenant access | Review permissions; **do not** loosen policy by default |
+| **Business rule/state** | Shipment cannot be cancelled because already delivered | Adjust workflow/provide clear messaging |
+| **Quota/capacity policy** | Caller exceeds `429` limit | Backoff, quota review, inspect traffic |
+| **Service rate/backpressure** | Worker queue full, pool exhausted | Shed load, conditional scaling, capacity |
+| **Downstream dependency** | Carrier API timeout or error response | Circuit breaker, valid fallback, contact upstream |
+| **Data/storage** | Transaction deadlock, database unavailable | Check DB/pool/locks, safe retry |
+| **Deployment/configuration** | Wrong secret, schema migration, route mapping | Rollback/fix config and re-test |
+| **Network/protocol** | TLS handshake error, DNS, gateway 502/504 | Check network path and configuration |
+| **Unknown/unclassified** | Insufficient data | Collect traces/logs, do not guess root cause |
 
-“Có thể hành động” nghĩa là phân loại đủ chi tiết để chỉ ra **owner hoặc bước tiếp theo**. Không có nghĩa một nhãn đã chứng minh nguyên nhân gốc.
+"Actionable" means the classification is specific enough to point to an **owner or next step**. It does not mean a single label already proves the root cause.
 
-### 2.4. Những chiều cần kết hợp nhưng không gây bùng cardinality
+### 2.4. Combining Dimensions Without Causing Cardinality Explosion
 
-Một yêu cầu điều tra có thể là:
+An investigation breakdown might look like:
 
 ```text
 service        = shipping-api
@@ -121,15 +121,15 @@ region         = ap-southeast
 release_ring   = canary
 ```
 
-Đây là **nhãn mô phỏng**, không phải một định danh thật của đối tác. Cần thiết kế số lượng giá trị có giới hạn cho metrics. Nếu mỗi tổ hợp có 1.000 caller ID, 50.000 resource ID, 100 route, 20 mã lỗi, việc nhân các chiều sẽ làm số series tăng phi tuyến.
+These are **simulated labels**, not an actual partner identifier. Design a bounded number of values for metrics. If each combination has 1,000 caller IDs, 50,000 resource IDs, 100 routes, and 20 error codes, multiplying dimensions causes series counts to grow nonlinearly.
 
-**Nguyên tắc phân tầng:** metrics cho nhìn **tổng quan số lượng và xu hướng**, logs/traces cho **chi tiết từng request** trong phạm vi bảo mật, dữ liệu business riêng cho **đối soát hậu quả**.
+**Layering principle:** metrics provide an **overview of counts and trends**, logs/traces provide **per-request details** within security bounds, and dedicated business data handles **consequence reconciliation**.
 
-## 3. Không nhầm HTTP status với lỗi nghiệp vụ hoặc lỗi hệ thống
+## 3. Do Not Confuse HTTP Status with Business Errors or System Failures
 
-### 3.1. HTTP 2xx không luôn chứng minh thao tác nghiệp vụ đã hoàn tất
+### 3.1. HTTP 2xx Does Not Always Prove a Business Operation Completed
 
-Ví dụ `POST /v1/exports` trả:
+For example, `POST /v1/exports` returns:
 
 ```http
 HTTP/1.1 202 Accepted
@@ -139,9 +139,9 @@ Location: /v1/operations/OP-731
 {"operationId":"OP-731","status":"PENDING"}
 ```
 
-`202` chứng minh server **đã tiếp nhận yêu cầu theo cam kết**; export có thể thất bại sau đó. Nếu dashboard chỉ đếm HTTP 5xx, một loạt operation `FAILED` có thể **không hiện là lỗi**.
+`202` proves the server **accepted the request as committed**; the export may fail later. If a dashboard only counts HTTP 5xx, a wave of `FAILED` operations may **not appear as errors**.
 
-Một API cũng có thể trả `200` với dữ liệu suy giảm (*degraded*) được công bố:
+An API can also return `200` with published *degraded* data:
 
 ```json
 {
@@ -155,55 +155,55 @@ Một API cũng có thể trả `200` với dữ liệu suy giảm (*degraded*) 
 }
 ```
 
-HTTP thành công nhưng **chất lượng dữ liệu không đạt mức “fresh”**. Nếu consumer dựa vào ETA để ra quyết định nhạy cảm, phải theo dõi thêm **degraded result rate** và `asOf`, không chỉ status.
+HTTP succeeded, yet **data quality does not meet "fresh" standards**. If consumers rely on ETA for sensitive decisions, monitor **degraded result rate** and `asOf` as well, not status alone.
 
-### 3.2. HTTP 4xx không đồng nghĩa hệ thống đang hỏng
+### 3.2. HTTP 4xx Does Not Mean the System Is Broken
 
-Một số 4xx là hành vi mong đợi:
+Some 4xx responses are expected behavior:
 
-| Status | Ví dụ | Có phải lỗi hạ tầng? |
+| Status | Example | Is it an infrastructure error? |
 | --- | --- | --- |
-| `400 Bad Request` | JSON sai cú pháp | Thường là client/request |
-| `401 Unauthorized` | Thiếu hoặc không hợp lệ credential | Có thể do token client; cũng có thể do auth config rollout sai |
-| `403 Forbidden` | Caller thiếu quyền trên shipment | Có thể là từ chối đúng policy; spike có thể báo regression |
-| `404 Not Found` | Shipment ID không có | Có thể bình thường, quét URL hoặc route biến mất |
-| `409 Conflict` | Hủy kiện đã giao | Có thể là xung đột nghiệp vụ có chủ đích |
-| `412 Precondition Failed` | `If-Match` cũ | Bảo vệ concurrency đúng, nhưng spike có thể chỉ ra client conflict |
-| `422 Unprocessable Content` | Dữ liệu không hợp lệ theo contract | Có thể do SDK phát hành lỗi |
-| `429 Too Many Requests` | Caller vượt quota | Hành vi đúng policy hoặc lỗi quota/capacity không mong đợi |
+| `400 Bad Request` | Malformed JSON syntax | Usually client/request |
+| `401 Unauthorized` | Missing or invalid credentials | May be client token; or misconfigured auth rollout |
+| `403 Forbidden` | Caller lacks permission on shipment | May be valid policy denial; spike may indicate regression |
+| `404 Not Found` | Shipment ID does not exist | May be normal, URL scanning, or missing route |
+| `409 Conflict` | Cancelling a delivered parcel | May be intentional business conflict |
+| `412 Precondition Failed` | Stale `If-Match` | Proper concurrency guard, though spike may show client conflicts |
+| `422 Unprocessable Content` | Data invalid per contract | May be caused by a buggy SDK release |
+| `429 Too Many Requests` | Caller exceeds quota | Valid policy enforcement or unexpected quota/capacity bug |
 
-Ví dụ `GET /v1/shipments/NOT-FOUND` trả `404` có thể là kết quả chuẩn, không nên tự cộng nó vào **server availability SLI** như `503`. Tuy nhiên **4xx tăng đột biến sau một deploy** vẫn có thể do provider gây ra (đổi validation/default, route sai, token scopes mới).
+For instance, `GET /v1/shipments/NOT-FOUND` returning `404` can be a valid outcome and should not automatically be added to the **server availability SLI** alongside `503`. However, a **sudden spike in 4xx after a deployment** can still be provider-caused (changed validation/defaults, misrouted paths, new token scopes).
 
-**Phân loại phải theo hợp đồng và nguyên nhân quan sát được, không đổ lỗi cho client chỉ vì mã bắt đầu bằng 4.**
+**Classify according to the contract and observed cause, rather than blaming the client just because the code starts with 4.**
 
-### 3.3. HTTP 5xx không chỉ rõ thành phần nào thất bại
+### 3.3. HTTP 5xx Does Not Pinpoint Which Component Failed
 
-| Status | Gợi ý theo HTTP | Cần kiểm chứng thêm |
+| Status | HTTP hint | What needs further verification |
 | --- | --- | --- |
-| `500 Internal Server Error` | Lỗi server không được phân loại cụ thể | Code path, exceptions, transaction state |
-| `502 Bad Gateway` | Gateway/proxy nhận upstream response không hợp lệ | Gateway logs, kết nối upstream, TLS/protocol |
-| `503 Service Unavailable` | Dịch vụ tạm không sẵn sàng | Overload, maintenance, dependency, circuit breaker |
-| `504 Gateway Timeout` | Gateway không nhận upstream response kịp | Timeout budget, trace, upstream side effects |
+| `500 Internal Server Error` | Unclassified server error | Code paths, exceptions, transaction state |
+| `502 Bad Gateway` | Gateway/proxy received an invalid upstream response | Gateway logs, upstream connectivity, TLS/protocol |
+| `503 Service Unavailable` | Service temporarily unavailable | Overload, maintenance, dependency, circuit breaker |
+| `504 Gateway Timeout` | Gateway did not receive upstream response in time | Timeout budget, traces, upstream side effects |
 
-Một `504` ở gateway **không chứng minh** upstream chưa xử lý `POST`. Upstream có thể đã commit và mất response. Tương tự, một `500` do lỗi serialize sau transaction **có thể xảy ra sau khi dữ liệu được ghi**. Vì vậy đội vận hành không nên khuyên “retry ngay không cần key” khi chưa biết idempotency/reconciliation của operation.
+A `504` at the gateway **does not prove** the upstream did not process the `POST`. The upstream may have committed and lost the response. Likewise, a `500` from a serialization error after a transaction **can happen after data was written**. Operations should therefore not advise "retry immediately without a key" without knowing the operation's idempotency/reconciliation rules.
 
-### 3.4. Lỗi truyền tải có thể không có HTTP status
+### 3.4. Transport Errors May Have No HTTP Status
 
-Một request có thể:
+A request may:
 
-- Thất bại DNS trước khi kết nối.
-- Bị từ chối bắt tay TLS.
-- Bị reset connection giữa chừng.
-- Timeout ở client trước khi server trả response.
-- Bị gateway đóng do kích thước body hoặc policy kết nối.
+- Fail DNS before connecting.
+- Be rejected during the TLS handshake.
+- Have its connection reset mid-flight.
+- Time out at the client before the server returns a response.
+- Be closed by the gateway due to body size or connection policy.
 
-Trong một số trường hợp **không có HTTP response** để phân loại là 4xx hay 5xx. Cần theo dõi **client-side errors, gateway connection errors và server traces** riêng. Đừng “tự phát minh `HTTP 0`” thành một chuẩn HTTP status; nếu một SDK dùng số 0 để biểu diễn lỗi network, đó là **quy ước SDK**, phải được map sang loại `transport_error` rõ.
+In several cases **there is no HTTP response** to classify as 4xx or 5xx. Track **client-side errors, gateway connection errors, and server traces** separately. Never "invent `HTTP 0`" as a standard HTTP status; if an SDK uses 0 to represent network errors, that is an **SDK convention** and must map cleanly to a `transport_error` class.
 
-### 3.5. Một “lỗi” có thể là tín hiệu từ nhiều lớp
+### 3.5. One "Error" Can Emit Signals Across Multiple Layers
 
 ```mermaid
 flowchart LR
-    C["Consumer / SDK"] -->|"HTTP hoặc transport"| E["Edge / gateway"]
+    C["Consumer / SDK"] -->|"HTTP or transport"| E["Edge / gateway"]
     E --> A["Shipping API"]
     A --> D[("Database")]
     A --> P["Carrier provider"]
@@ -216,13 +216,13 @@ flowchart LR
     C -. "client timeout" .-> M
 ```
 
-Một sự cố upstream có thể sinh ra nhiều error events ở gateway, API, worker và client cho **cùng một ý định nghiệp vụ**. Chỉ cộng thẳng mọi event có thể **đếm quá số khách hàng/thao tác bị ảnh hưởng**. Cần tách phép đo theo **HTTP attempt**, **logical operation**, và **business outcome**.
+An upstream failure can emit error events at the gateway, API, worker, and client for **the same business intent**. Summing every event naively can **overcount affected customers/operations**. Separate measurements across **HTTP attempt**, **logical operation**, and **business outcome**.
 
-## 4. Thiết kế taxonomy lỗi nhiều tầng, có owner và hướng xử lý
+## 4. Designing a Multi-Layer Error Taxonomy with Owners and Remediation Paths
 
-### 4.1. Cấu trúc đề xuất
+### 4.1. Proposed Structure
 
-Thay vì dùng một trường `error="timeout"`, có thể dùng các chiều:
+Instead of a single `error="timeout"` field, use dimensions:
 
 ```text
 error.family        = dependency | validation | authn | authz | quota |
@@ -240,11 +240,11 @@ owner.group         = client_integration | api_team | identity_team |
                       carrier_integration | database_team | sre | unknown
 ```
 
-Đây là **taxonomy minh họa do hệ thống tự định nghĩa**, không phải một bộ trường chuẩn sẵn có trong HTTP hoặc OpenTelemetry. Không nên đưa tất cả chuỗi trên thành label của mọi metric; chỉ chọn những chiều ổn định, hữu ích và kiểm soát cardinality.
+This is an **illustrative system-defined taxonomy**, not a built-in standard field set in HTTP or OpenTelemetry. Do not make every string above a label on every metric; choose only stable, useful dimensions with controlled cardinality.
 
-### 4.2. Tách loại lỗi, giả thuyết nguyên nhân và root cause đã xác minh
+### 4.2. Separating Error Class, Cause Hypothesis, and Verified Root Cause
 
-Giả sử `POST /v1/shipments` trả `503`, log từ service cho biết:
+Suppose `POST /v1/shipments` returns `503`, and service logs report:
 
 ```text
 failure.layer      = api
@@ -255,9 +255,9 @@ suspected_cause    = upstream_timeout
 root_cause_status  = not_verified
 ```
 
-Từ đây có thể xác nhận **carrier provider không trả response trong deadline của request này**. Nhưng chưa đủ chứng minh provider “down”; có thể do DNS, gateway, network partition hoặc timeout quá ngắn. Cần mở trace, kiểm tra các request tương quan, health metrics và trạng thái trên nhiều vùng.
+From this we can confirm **the carrier provider did not return a response within this request's deadline**. That is not yet enough to prove the provider is "down"; it could be DNS, gateway, a network partition, or too short a timeout. Open traces, check correlated requests, health metrics, and multi-region status.
 
-Một **phát hiện đã xác minh** có thể được ghi sau điều tra:
+A **verified finding** can be recorded after investigation:
 
 ```text
 incident finding:
@@ -267,37 +267,37 @@ incident finding:
   action: "restore trusted chain through approved change process"
 ```
 
-Không ghi nhãn `confirmed_cause` trong metric response trước khi có quá trình xác minh. Giai đoạn realtime nên dùng **failure class có bằng chứng trực tiếp**, sau đó liên kết incident/root-cause record khi điều tra hoàn tất.
+Do not emit a `confirmed_cause` label in real-time response metrics prior to verification. At real-time stages, use **failure classes backed by direct evidence**, then link incident/root-cause records once investigation concludes.
 
-### 4.3. Bảng phân loại có hành động
+### 4.3. Actionable Classification Table
 
-| Error family | Bằng chứng gần nhất | Hành động ưu tiên | Owner khởi đầu |
+| Error family | Nearest evidence | Priority action | Initial owner |
 | --- | --- | --- | --- |
-| `validation` | `INVALID_FIELD`, đường dẫn trường | So sánh spec/SDK và request mẫu đã ẩn PII | API/consumer integration |
-| `authn` | Token expired, invalid issuer/audience | Kiểm tra clock, issuer, config, rotation | Identity + consumer |
-| `authz` | Object/field access denied | Xác nhận policy và assignment, **không** tự mở quyền | Security/domain |
-| `business_conflict` | Không thể chuyển state | Kiểm tra workflow, xác định có retry hợp lệ không | Domain |
-| `quota` | `429` với policy quota | Backoff/traffic shaping, rà soát entitlement | API operations |
-| `capacity` | Thread/queue/connection saturation | Backpressure, scale có điều kiện, giới hạn concurrency | SRE/service owner |
-| `dependency` | Upstream timeout/5xx | Trace phụ thuộc, giảm fan-out, liên hệ đối tác | Integration owner |
-| `storage` | Connection exhausted/deadlock/write failure | Kiểm tra DB, locks, pool; đối soát commit | Data/SRE |
-| `deployment` | Spike ngay sau config/rollout | So sánh canary với stable, rollback có điều kiện | Release owner |
-| `transport` | TLS/DNS/reset, chưa có HTTP status | Kiểm tra edge/network và client path | Network/SRE |
-| `unknown` | Không đủ telemetry | Thu thập chứng cứ, cải thiện instrumentation | API owner |
+| `validation` | `INVALID_FIELD`, field path | Compare spec/SDK and PII-redacted sample request | API/consumer integration |
+| `authn` | Token expired, invalid issuer/audience | Check clock, issuer, config, rotation | Identity + consumer |
+| `authz` | Object/field access denied | Verify policy and assignments; **do not** open permissions blindly | Security/domain |
+| `business_conflict` | Invalid state transition | Check workflow, determine if retry is valid | Domain |
+| `quota` | `429` under quota policy | Backoff/traffic shaping, review entitlement | API operations |
+| `capacity` | Thread/queue/connection saturation | Backpressure, conditional scaling, concurrency limits | SRE/service owner |
+| `dependency` | Upstream timeout/5xx | Trace dependency, reduce fan-out, contact partner | Integration owner |
+| `storage` | Connection exhausted/deadlock/write failure | Check DB, locks, pools; reconcile commits | Data/SRE |
+| `deployment` | Spike right after config/rollout | Compare canary vs. stable, conditional rollback | Release owner |
+| `transport` | TLS/DNS/reset, no HTTP status | Inspect edge/network and client path | Network/SRE |
+| `unknown` | Insufficient telemetry | Gather evidence, improve instrumentation | API owner |
 
-Owner trong bảng là **nơi bắt đầu triage**, không phải kết luận đội đó gây lỗi. Một `401` đồng loạt có thể do provider deploy cấu hình sai; một `429` có thể do quota policy mới hoặc traffic thật.
+Owners in the table are **starting points for triage**, not conclusions that that team caused the bug. A wave of `401`s might result from a provider deploying bad config; a `429` might reflect a new quota policy or genuine traffic.
 
-### 4.4. Lỗi phân loại phải có tính nhất quán
+### 4.4. Error Classification Must Be Consistent
 
-Một yêu cầu “thiếu `warehouseId`” không nên lúc trả `400 / INVALID_FIELD`, lúc lại trả `500 / NULL_POINTER` chỉ vì đi qua hai server version khác nhau. Nếu error contract yêu cầu mã ứng dụng ổn định, mọi lớp phải có mapping/validation thống nhất. Khi thay mã lỗi, cần review **khả năng tương thích** với SDK và consumer.
+A request "missing `warehouseId`" must not return `400 / INVALID_FIELD` in one case and `500 / NULL_POINTER` in another simply because it hit two different server versions. If the error contract requires stable application codes, every layer needs unified mapping/validation. When changing error codes, review **compatibility** with SDKs and consumers.
 
-Mã ứng dụng không nhất thiết phải phản ánh chi tiết triển khai. Ví dụ `DEPENDENCY_UNAVAILABLE` có thể là thông tin phù hợp cho caller, còn `database_pool_exhausted` chỉ nên xuất hiện trong telemetry nội bộ có kiểm soát.
+Application codes need not expose implementation details. For instance, `DEPENDENCY_UNAVAILABLE` can be suitable for callers, whereas `database_pool_exhausted` belongs only in controlled internal telemetry.
 
-## 5. Quan hệ giữa HTTP error contract và nhãn quan sát
+## 5. Relationship Between HTTP Error Contracts and Observability Labels
 
-### 5.1. Public error code và internal diagnosis không phải một trường
+### 5.1. Public Error Codes and Internal Diagnosis Are Not the Same Field
 
-Ví dụ response lỗi:
+Example error response:
 
 ```http
 HTTP/1.1 503 Service Unavailable
@@ -315,9 +315,9 @@ X-Request-Id: req-7731
 }
 ```
 
-Ở đây `code` và `requestId` là các **extension minh họa**, không phải trường bắt buộc của tất cả Problem Details. API giữ error code đủ ổn định để client phân loại, trong khi log nội bộ có thể dùng `failure.layer`, `dependency.name` và loại timeout cụ thể.
+Here `code` and `requestId` are **illustrative extensions**, not mandatory fields of all Problem Details. The API keeps error codes stable enough for clients to classify, while internal logs can use `failure.layer`, `dependency.name`, and specific timeout types.
 
-Không trả:
+Never return:
 
 ```json
 {
@@ -328,34 +328,34 @@ Không trả:
 }
 ```
 
-Đoạn trên là **ví dụ phản diện**: không bao giờ xuất credential, cấu trúc mạng nội bộ hoặc stack trace ra ngoài chỉ để giúp phân tích lỗi.
+The snippet above is an **anti-pattern example**: never expose credentials, internal network topology, or stack traces externally just to aid error analysis.
 
-### 5.2. Bảng ánh xạ status–code–action
+### 5.2. Status–Code–Action Mapping Table
 
-| HTTP | Public code ví dụ | Internal family | Consumer nên làm gì? | Vận hành cần xem |
+| HTTP | Example public code | Internal family | What should consumer do? | What should ops check? |
 | --- | --- | --- | --- | --- |
-| `400` | `INVALID_REQUEST` | validation | Sửa request | Phân bố field errors theo SDK cohort |
-| `401` | `AUTHENTICATION_REQUIRED` | authn | Cấp/refresh credential theo cơ chế đúng | Identity provider, clock, token validation |
-| `403` | `ACCESS_DENIED` | authz | Không retry mù; kiểm tra quyền | Object-level policy và rollout |
-| `404` | `SHIPMENT_NOT_FOUND` | not_found | Xử lý resource thiếu theo contract | ID sai, mapping route/tenant |
-| `409` | `STATE_CONFLICT` | business_conflict | Đọc state, điều chỉnh workflow | State transition và ordering |
-| `412` | `VERSION_MISMATCH` | concurrency | GET phiên bản mới, tránh overwrite | Write conflict rate |
-| `422` | `VALIDATION_FAILED` | validation | Sửa field theo `violations` | Schema drift / SDK regression |
-| `429` | `RATE_LIMITED` | quota | Backoff theo policy, `Retry-After` nếu có | Quota, client traffic pattern |
-| `503` | `DEPENDENCY_UNAVAILABLE` | dependency | Retry có giới hạn nếu an toàn; không kết luận chưa commit | Downstream, circuit breaker |
-| `504` | `UPSTREAM_TIMEOUT` | transport/dependency | Xem kết quả chưa rõ với write | Gateway, trace, upstream commit |
+| `400` | `INVALID_REQUEST` | validation | Fix request | Field error distribution by SDK cohort |
+| `401` | `AUTHENTICATION_REQUIRED` | authn | Issue/refresh credentials properly | Identity provider, clocks, token validation |
+| `403` | `ACCESS_DENIED` | authz | Do not blindly retry; check permissions | Object-level policies and rollouts |
+| `404` | `SHIPMENT_NOT_FOUND` | not_found | Handle missing resource per contract | Wrong ID, route/tenant mapping |
+| `409` | `STATE_CONFLICT` | business_conflict | Read state, adjust workflow | State transitions and ordering |
+| `412` | `VERSION_MISMATCH` | concurrency | GET latest version, avoid overwrite | Write conflict rate |
+| `422` | `VALIDATION_FAILED` | validation | Fix fields per `violations` | Schema drift / SDK regression |
+| `429` | `RATE_LIMITED` | quota | Backoff per policy, `Retry-After` if present | Quotas, client traffic patterns |
+| `503` | `DEPENDENCY_UNAVAILABLE` | dependency | Bounded retry if safe; do not assume uncommitted | Downstreams, circuit breakers |
+| `504` | `UPSTREAM_TIMEOUT` | transport/dependency | Treat write outcome as uncertain | Gateway, traces, upstream commits |
 
-Các status và code trong bảng là **ví dụ thiết kế hợp đồng**. Một API khác có thể sử dụng một bộ mã và retry policy khác; bài học yêu cầu **giữ nhất quán với hợp đồng đã công bố**, không tự thay tất cả error response theo bảng.
+The statuses and codes in the table are **contract design examples**. Another API may use a different code set and retry policy; the lesson requires **staying consistent with the published contract**, rather than rewriting all error responses to match this table.
 
-### 5.3. Không hiển thị khác biệt nguyên nhân nhạy cảm ra ngoài
+### 5.3. Do Not Expose Sensitive Cause Differences Externally
 
-Với một resource thuộc tenant khác, API có thể trả `404` thay vì `403` theo chính sách che giấu sự tồn tại. Telemetry nội bộ có thể biết `authz/object_scope_denied`, nhưng error response **không được vô tình tiết lộ** rằng order/shipments của tenant khác đang tồn tại.
+For a resource belonging to another tenant, an API may return `404` instead of `403` under an existence-hiding policy. Internal telemetry may know `authz/object_scope_denied`, yet the error response **must not inadvertently reveal** that another tenant's order/shipment exists.
 
-Cùng nguyên tắc áp dụng cho authentication: tránh phân biệt quá chi tiết credential sai/hết hạn/bị thu hồi cho những endpoint mà thông tin đó có thể bị lạm dụng. Nội bộ vẫn cần nhãn phục vụ vận hành với quyền truy cập phù hợp.
+The same principle applies to authentication: avoid distinguishing invalid vs. expired vs. revoked credentials in excessive detail on endpoints where that information could be abused. Internally, operational labels are still needed under proper access controls.
 
-## 6. Xây dựng bản đồ trách nhiệm từ request tới kết quả nghiệp vụ
+## 6. Building a Responsibility Map from Request to Business Outcome
 
-### 6.1. Một HTTP operation có thể kéo dài qua nhiều ranh giới
+### 6.1. An HTTP Operation Can Span Multiple Boundaries
 
 ```mermaid
 sequenceDiagram
@@ -377,39 +377,39 @@ sequenceDiagram
     W->>P: Create shipment
     P-->>W: Timeout / unknown outcome
     W->>D: Record uncertain state; reconcile
-    Note over C,P: HTTP 202 có thể thành công trong khi downstream operation chưa hoàn tất
+    Note over C,P: HTTP 202 may succeed while downstream operation is incomplete
 ```
 
-Nếu chỉ theo dõi gateway `2xx`, hệ thống có thể bỏ qua **worker thất bại sau ACK**. Nếu chỉ đếm tất cả provider timeouts, có thể coi cả những lần được retry và sau đó thành công là **thất bại nghiệp vụ vĩnh viễn**.
+Monitoring only gateway `2xx` misses **workers failing after ACK**. Counting all provider timeouts can treat attempts that were retried and later succeeded as **permanent business failures**.
 
-### 6.2. Tách ba mức đo
+### 6.2. Separating Three Measurement Levels
 
-| Mức | Đơn vị | Câu hỏi |
+| Level | Unit | Question |
 | --- | --- | --- |
-| **HTTP attempt** | Một request/response hoặc transport attempt | Client gọi endpoint bao nhiêu lần? Bao nhiêu lần trả 5xx? |
-| **Logical operation** | Một ý định duy nhất, có operation ID/idempotency scope | Có bao nhiêu lệnh tạo shipment được tiếp nhận và kết thúc? |
-| **Business outcome** | Kết quả nghiệp vụ có thẩm quyền | Bao nhiêu vận đơn thật sự tạo thành công, trùng, thất bại hoặc chờ đối soát? |
+| **HTTP attempt** | One request/response or transport attempt | How many times did clients call the endpoint? How many returned 5xx? |
+| **Logical operation** | One unique intent with operation ID/idempotency scope | How many shipment creation commands were accepted and finished? |
+| **Business outcome** | Authoritative business result | How many shipments were actually created, duplicated, failed, or awaiting reconciliation? |
 
-Một ý định có thể sinh 3 HTTP attempts, 1 durable operation và 1 shipment. Khi điều tra cần biết **mẫu số tương ứng** thay vì gộp cả ba vào một error rate.
+One intent can produce 3 HTTP attempts, 1 durable operation, and 1 shipment. During investigation, know **the corresponding denominator** instead of lumping all three into a single error rate.
 
-### 6.3. Causal correlation không đồng nghĩa mọi ID đều là metric label
+### 6.3. Causal Correlation Does Not Mean Every ID Is a Metric Label
 
-Các định danh có vai trò khác nhau:
+Identifiers serve different roles:
 
-- **Trace ID:** liên hệ spans trong cùng đường request hoặc luồng có propagated context.
-- **Span ID:** định danh một đoạn công việc trong trace.
-- **Request ID:** truy tìm một HTTP attempt tại gateway/app.
-- **Operation ID:** định danh công việc bất đồng bộ xuyên queue/worker.
-- **Idempotency key:** nhóm các retry của một ý định theo phạm vi cam kết.
-- **Business resource ID:** shipment/order đang bị tác động.
+- **Trace ID:** links spans along the same request path or propagated context flow.
+- **Span ID:** identifies a unit of work within a trace.
+- **Request ID:** traces an HTTP attempt at the gateway/app.
+- **Operation ID:** identifies asynchronous work across queues/workers.
+- **Idempotency key:** groups retries of one intent within the committed scope.
+- **Business resource ID:** the shipment/order being acted upon.
 
-Những định danh chi tiết có thể xuất hiện trong **log/traces được bảo vệ** khi thực sự cần, nhưng không nên là **label thường trực của metric thời gian**. Không đưa raw idempotency key/token vào log; có thể dùng ID nội bộ liên kết qua hệ thống có phân quyền.
+Detailed identifiers can appear in **protected logs/traces** when truly needed, but should not be **permanent time-series metric labels**. Do not log raw idempotency keys/tokens; use internal IDs linked via an access-controlled system.
 
-### 6.4. Khi còn chưa rõ kết quả, đừng tự ghi “FAILED”
+### 6.4. When Outcome Is Uncertain, Do Not Automatically Record "FAILED"
 
-Ví dụ client gửi `POST`, gateway trả `504`. Nếu Shipping API đã commit trước lúc gateway timeout, business operation có thể vẫn chạy. Trạng thái phù hợp để điều tra là **UNKNOWN_OUTCOME** (trong hệ thống trạng thái giả định), sau đó tra cứu bằng operation ID/idempotency key và đối soát với carrier.
+For example, a client sends `POST` and the gateway returns `504`. If the Shipping API committed before the gateway timed out, the business operation may still proceed. The right status for investigation is **UNKNOWN_OUTCOME** (in a hypothetical status system), followed by looking up by operation ID/idempotency key and reconciling with the carrier.
 
-Một dashboard chỉ có `SUCCESS`/`FAILURE` sẽ ép những trường hợp chưa rõ vào một nhóm sai. Có thể dùng taxonomy:
+A dashboard with only `SUCCESS`/`FAILURE` forces uncertain cases into the wrong bucket. A taxonomy like the following can be used:
 
 ```text
 KNOWN_SUCCEEDED
@@ -420,13 +420,13 @@ CONFIRMED_FAILED
 NEEDS_RECONCILIATION
 ```
 
-Các tên này là **trạng thái giám sát nội bộ minh họa**, không phải HTTP status. Nên gắn thời gian và owner cho `UNKNOWN_OUTCOME` để sự kiện không bị bỏ quên.
+These names are **illustrative internal monitoring states**, not HTTP statuses. Attach timestamps and owners to `UNKNOWN_OUTCOME` so events are not forgotten.
 
-## 7. Structured logging: đủ chứng cứ để điều tra, không làm lộ dữ liệu
+## 7. Structured Logging: Enough Evidence to Investigate Without Exposing Data
 
-### 7.1. Vì sao log câu chữ khó phân loại?
+### 7.1. Why Free-Form Text Logs Are Hard to Classify
 
-Một kiểu log kém hữu ích:
+An unhelpful logging style:
 
 ```text
 Something went wrong.
@@ -434,9 +434,9 @@ Shipping failed.
 Retry error.
 ```
 
-Các dòng này thiếu operation, bên gọi, giai đoạn thất bại, request/trace correlation và kết quả retry. Khi traffic lớn, không thể phân biệt một lỗi xác thực của partner với carrier timeout hay lỗi database.
+These lines lack operation, caller, failure stage, request/trace correlation, and retry result. At high traffic, it is impossible to tell a partner authentication failure apart from a carrier timeout or a database error.
 
-Một log có cấu trúc:
+A structured log:
 
 ```json
 {
@@ -461,70 +461,70 @@ Một log có cấu trúc:
 }
 ```
 
-Đây là **schema do ví dụ định nghĩa**, không phải một tập field bắt buộc của mọi logging framework. Giá trị request/trace ID chỉ có tác dụng đối chiếu khi **thật sự được tạo và truyền đúng qua các service**. Ghi `outcomeCertainty=UNKNOWN_OUTCOME` không phải lời khẳng định tất cả lỗi 503 đều đã ghi dữ liệu.
+This is an **example-defined schema**, not a mandatory field set for every logging framework. Request/trace ID values only help cross-referencing when **actually generated and propagated properly across services**. Recording `outcomeCertainty=UNKNOWN_OUTCOME` does not assert that all 503 errors have recorded data.
 
-### 7.2. Mỗi log nên gắn với một sự kiện rõ ràng
+### 7.2. Each Log Should Tie to a Clear Event
 
-Hữu ích khi phân biệt các event:
+It helps to distinguish events:
 
-| Log event | Tạo khi nào | Dữ liệu nên có |
+| Log event | When emitted | Data to include |
 | --- | --- | --- |
-| `http.request.completed` | Kết thúc một request đã có response | Route, status, duration, trace ID |
-| `auth.verification.failed` | Credential không xác minh được | Failure class an toàn, route, không ghi token |
-| `validation.failed` | Request sai contract | Field **path/code** an toàn, không dump toàn body |
-| `dependency.call.failed` | Gọi upstream lỗi | Dependency alias, timeout/transport class, attempt |
-| `operation.accepted` | Ghi operation bền vững | Operation ID nội bộ, state, correlation |
-| `operation.outcome.uncertain` | Có khả năng đã commit nhưng chưa xác minh được | Recovery queue, owner, last known step |
-| `operation.completed` | Worker kết thúc nghiệp vụ | Terminal outcome và latency |
-| `cache.freshness.degraded` | API dùng fallback stale theo policy | Cache layer, độ tuổi đã giới hạn/nhóm tuổi |
-| `security.cross_tenant.denied` | Truy cập resource sai phạm vi | Mã policy, thông tin tối thiểu cần điều tra |
+| `http.request.completed` | Request finishes with a response | Route, status, duration, trace ID |
+| `auth.verification.failed` | Credentials cannot be verified | Safe failure class, route, no token logged |
+| `validation.failed` | Request violates contract | Safe field **path/code**, do not dump full body |
+| `dependency.call.failed` | Upstream call errors | Dependency alias, timeout/transport class, attempt |
+| `operation.accepted` | Operation persisted durably | Internal operation ID, state, correlation |
+| `operation.outcome.uncertain` | May have committed yet unverified | Recovery queue, owner, last known step |
+| `operation.completed` | Worker finishes business work | Terminal outcome and latency |
+| `cache.freshness.degraded` | API serves stale fallback per policy | Cache layer, bounded age/age bucket |
+| `security.cross_tenant.denied` | Out-of-scope resource access | Policy ID, minimum info needed for investigation |
 
-Không nhất thiết **mỗi request** phải phát đủ mọi event; log quá dày gây tốn chi phí và nhiễu. Có thể lưu event kết quả quan trọng và dùng trace sampling/metrics cho mức chi tiết phù hợp.
+Not **every request** needs to emit every event; overly dense logging raises costs and noise. Important outcome events can be stored alongside trace sampling/metrics for suitable granularity.
 
-### 7.3. Tránh log lặp và báo động trùng
+### 7.3. Avoiding Duplicate Logs and Duplicate Alarms
 
-Một exception `carrier-timeout` có thể được ghi ở HTTP client, adapter, domain service, middleware và gateway. Nếu mỗi lớp đều tạo một “error” log độc lập với thông điệp mơ hồ, số log tăng gấp nhiều lần và khiến đội điều tra khó thấy lỗi ban đầu.
+A `carrier-timeout` exception can be logged at the HTTP client, adapter, domain service, middleware, and gateway. If each layer emits an independent "error" log with vague messages, log volume multiplies and investigators struggle to find the original error.
 
-Có thể:
+Instead:
 
-- Gắn **cùng trace context** và một exception cause chain phù hợp.
-- Đặt quy tắc **lớp sở hữu** log sự cố (ví dụ boundary adapter log failure details; HTTP middleware log result).
-- Ở lớp khác, thêm span event/metadata khi có thông tin mới thay vì dump cùng stack trace.
-- Tách **số request thất bại** (metrics) khỏi **số dòng log ERROR**.
+- Attach the **same trace context** and an appropriate exception cause chain.
+- Set a rule for the **owning layer** of incident logging (e.g., boundary adapter logs failure details; HTTP middleware logs the outcome).
+- In other layers, add span events/metadata when new info exists rather than dumping the same stack trace.
+- Separate **failed request counts** (metrics) from **ERROR log line counts**.
 
-**Không dùng số lượng log ERROR làm trực tiếp mẫu số “failed requests”** vì một attempt có thể tạo 0, 1 hoặc nhiều log.
+**Never use ERROR log counts directly as the denominator or count of "failed requests,"** because one attempt can produce 0, 1, or many logs.
 
-### 7.4. Mức severity không phải error classification
+### 7.4. Severity Level Is Not Error Classification
 
-Một `401` do người dùng quên token có thể không cần log `ERROR` cho mỗi request; một spike bất thường của `401` sau rotation lại có thể báo sự cố lớn. Ngược lại, một sự kiện bảo mật `cross_tenant_denied` có thể cần lưu audit log có kiểm soát ngay cả khi API hoạt động đúng.
+A `401` because a user forgot a token may not need an `ERROR` log per request; an abnormal spike of `401`s after rotation can indicate a major outage. Conversely, a security event `cross_tenant_denied` may need controlled audit logging even while the API is working properly.
 
-**Severity phụ thuộc ngữ cảnh vận hành**, còn `error.family` nói về bản chất đã quan sát. Tránh quy tắc “bất cứ 4xx = WARN, bất cứ 5xx = ERROR” mà không xét traffic, mức nguy hiểm và event duplication.
+**Severity depends on operational context**, whereas `error.family` describes the observed nature. Avoid a blanket rule "any 4xx = WARN, any 5xx = ERROR" without considering traffic, risk, and event duplication.
 
-### 7.5. Chống rò rỉ dữ liệu trong observability pipeline
+### 7.5. Preventing Data Leaks in the Observability Pipeline
 
-**Không ghi nguyên văn**:
+**Never log verbatim:**
 
-- `Authorization`, bearer token, cookie/session ID, API key, mật khẩu, signing secret, private key.
-- Raw request/response body chứa số điện thoại, địa chỉ, tài khoản ngân hàng hoặc dữ liệu nhạy cảm.
-- URL đầy đủ có query parameter token hoặc signed download URL.
-- Webhook signature nguyên văn nếu không có mục đích forensic được cấp phép.
-- Header do caller tự khai chứa dữ liệu cá nhân mà chưa có nhu cầu rõ.
+- `Authorization`, bearer tokens, cookie/session IDs, API keys, passwords, signing secrets, private keys.
+- Raw request/response bodies containing phone numbers, addresses, bank accounts, or sensitive data.
+- Full URLs with query parameter tokens or signed download URLs.
+- Verbatim webhook signatures without an authorized forensic purpose.
+- Caller-supplied headers containing personal data without clear need.
 
-Các biện pháp:
+Safeguards:
 
-1. **Allowlist** các field được ghi; redact từ middleware sớm trước exporter.
-2. Hash/tokenize định danh ở nơi được phép, với salt/rotation/quyền truy cập được quản lý.
-3. Retention và quyền truy cập khác nhau cho metrics, operational logs, audit logs và forensic evidence.
-4. Thiết kế test đảm bảo lỗi serializer không vô tình dump request body.
-5. Kiểm tra pipelines của vendor observability khi data đi ra ngoài ranh giới tin cậy.
+1. **Allowlist** logged fields; redact early in middleware before exporters.
+2. Hash/tokenize identifiers where permitted, with managed salts/rotation/access controls.
+3. Apply distinct retention and access controls for metrics, operational logs, audit logs, and forensic evidence.
+4. Write tests ensuring serializer failures do not accidentally dump request bodies.
+5. Inspect third-party observability vendor pipelines when data crosses trust boundaries.
 
-Một **correlation ID** có vẻ vô hại nhưng nếu có thể dùng để truy vấn toàn bộ lịch sử cá nhân qua UI quan sát, cần kiểm soát quyền truy vấn và liên kết dữ liệu.
+A **correlation ID** may seem harmless, yet if it can be used to query an entire personal history through an observability UI, query permissions and data linking must be controlled.
 
-## 8. Metrics: đo tỷ lệ lỗi đúng mẫu số và đúng phân khúc
+## 8. Metrics: Measuring Error Rates with the Right Denominator and Segmentation
 
-### 8.1. Các metric nền tảng
+### 8.1. Foundational Metrics
 
-Một thiết kế metric minh họa:
+An illustrative metric design:
 
 ```text
 api_http_requests_total{
@@ -543,76 +543,76 @@ api_unknown_outcomes{operation="createShipment"}
 api_degraded_responses_total{operation="getShipment", reason="stale_eta"}
 ```
 
-Các tên là **ví dụ Prometheus-style** để diễn đạt phương pháp, không phải metric có sẵn trên mọi nền tảng. Với OpenTelemetry metrics, cần dùng tên, unit và attributes phù hợp **phiên bản SDK/conventions đã chọn**. Đối với `api_unknown_outcomes`, cần định nghĩa rõ là gauge **số operation hiện còn chưa đối soát**, không phải counter số lần phát sinh.
+These names are **Prometheus-style examples** to illustrate the approach, not built-in metrics on every platform. With OpenTelemetry metrics, use names, units, and attributes matching the **chosen SDK/conventions version**. For `api_unknown_outcomes`, define it clearly as a gauge of **currently unreconciled operations**, not a counter of occurrences.
 
-### 8.2. Error rate phải có mẫu số và phạm vi rõ
+### 8.2. Error Rates Must Have Clear Denominators and Scope
 
-Nếu đếm HTTP attempts:
+If counting HTTP attempts:
 
 \[
 \text{5xx rate} =
-\frac{\text{số HTTP attempts trả 5xx}}{\text{tổng HTTP attempts đủ điều kiện}}
+\frac{\text{HTTP attempts returning 5xx}}{\text{total eligible HTTP attempts}}
 \]
 
-Với một operation:
+For one operation:
 
 \[
 \text{5xx rate}_{\mathrm{POST\ /v1/shipments}} =
-\frac{\text{POST /v1/shipments trả 5xx}}{\text{tất cả POST /v1/shipments trong khoảng đo}}
+\frac{\text{POST /v1/shipments returning 5xx}}{\text{all POST /v1/shipments in measurement window}}
 \]
 
-Đừng tự cộng `4xx + 5xx` rồi gọi đó là “availability error rate”. Mẫu số có thể cần **loại synthetic health checks, các request ngoài phạm vi SLO và traffic không hợp lệ** theo chính sách đã công bố. Quy tắc loại trừ phải ổn định và kiểm toán được, tránh tự “làm đẹp” số liệu khi xảy ra lỗi.
+Do not blindly sum `4xx + 5xx` and call it "availability error rate." The denominator may need to **exclude synthetic health checks, out-of-SLO requests, and invalid traffic** per published policy. Exclusion rules must be stable and auditable, avoiding "gaming" metrics during outages.
 
-### 8.3. Một ví dụ Simpson’s paradox trong tổng hợp lỗi
+### 8.3. A Simpson's Paradox Example in Error Aggregation
 
-Giả sử trong 10 phút:
+Suppose over 10 minutes:
 
-| Operation | Số request | Số 5xx | Tỷ lệ |
+| Operation | Requests | 5xx | Rate |
 | --- | ---: | ---: | ---: |
-| `GET /v1/shipments/{id}` | 9.900 | 10 | ~0,10% |
+| `GET /v1/shipments/{id}` | 9,900 | 10 | ~0.10% |
 | `POST /v1/shipments` | 100 | 50 | 50% |
-| **Tổng** | **10.000** | **60** | **0,60%** |
+| **Total** | **10,000** | **60** | **0.60%** |
 
-Tỷ lệ gộp **0,60%** nghe có vẻ nhỏ, nhưng **một nửa lệnh tạo shipment thất bại**. Nếu chỉ cảnh báo tổng theo toàn service, người vận hành có thể bỏ qua sự cố nghiệp vụ nghiêm trọng.
+The combined **0.60%** rate sounds small, yet **half of shipment creation commands failed**. Alerting only on service-wide totals lets operators miss a severe business incident.
 
-Vì vậy cần dashboard theo **route/method**, tách read/write và xem nhóm caller bị ảnh hưởng; đồng thời cân nhắc **số lượng request tối thiểu** trước khi kết luận từ mẫu quá nhỏ.
+Therefore, dashboards must break down by **route/method**, separate reads/writes, and inspect affected caller cohorts; simultaneously consider **minimum request counts** before drawing conclusions from tiny samples.
 
-### 8.4. Nhìn theo caller cohort để phát hiện ảnh hưởng tập trung
+### 8.4. Inspecting by Caller Cohort to Spot Concentrated Impact
 
-Cùng một endpoint:
+On the same endpoint:
 
-| Caller cohort | Requests | 4xx validation | 5xx | Gợi ý |
+| Caller cohort | Requests | 4xx validation | 5xx | Indication |
 | --- | ---: | ---: | ---: | --- |
-| `partner_erp_old_sdk` | 2.000 | 800 | 4 | Có thể SDK cũ gửi field sai sau contract change |
-| `partner_erp_new_sdk` | 2.000 | 8 | 4 | Dấu hiệu validation chỉ ảnh hưởng SDK cũ |
-| `internal_worker` | 3.000 | 0 | 7 | Ít chịu ảnh hưởng validation |
+| `partner_erp_old_sdk` | 2,000 | 800 | 4 | Old SDK may send invalid field after contract change |
+| `partner_erp_new_sdk` | 2,000 | 8 | 4 | Sign that validation affects only old SDK |
+| `internal_worker` | 3,000 | 0 | 7 | Little affected by validation |
 
-Nhận định đầu tiên là **giả thuyết**, không phải root cause: cần đối chiếu **thời điểm deploy, loại field lỗi, phiên bản contract và request fixture**, không suy rằng “SDK cũ sai” chỉ qua một bảng.
+The initial observation is a **hypothesis**, not root cause: verify against **deploy timestamps, failing field types, contract versions, and request fixtures**, rather than assuming "old SDK is wrong" from one table alone.
 
-### 8.5. Status code, error code và dependency class nên là các chiều tách biệt
+### 8.5. Status Code, Error Code, and Dependency Class Should Be Separate Dimensions
 
-Một `503` có thể bao gồm `CARRIER_API_UNAVAILABLE`, `JOB_QUEUE_SATURATED` và `SERVICE_MAINTENANCE`. Để biết hành động, nhóm theo **error code/family được chuẩn hóa** và owner.
+A `503` may encompass `CARRIER_API_UNAVAILABLE`, `JOB_QUEUE_SATURATED`, and `SERVICE_MAINTENANCE`. To know what action to take, group by **standardized error code/family** and owner.
 
-Ngược lại, một lỗi xác thực token có thể trả `401` tại edge hoặc API; nếu chỉ nhóm theo layer, có thể lầm tưởng hai loại lỗi khác nhau. **Sử dụng một tập taxonomy chung có mapping giữa layers** giúp nhìn xuyên gateway và backend.
+Conversely, a token validation error may return `401` at either the edge or the API; grouping solely by layer might make them look like two different bugs. **Using a shared taxonomy mapped across layers** gives visibility across gateway and backend.
 
-### 8.6. Giới hạn cardinality và quy trình thêm nhãn
+### 8.6. Bounding Cardinality and Label Addition Process
 
-Trước khi thêm metric label, hỏi:
+Before adding a metric label, ask:
 
-1. Tập giá trị có **hữu hạn và kiểm soát được** không?
-2. Có cần chiều đó để tính tỷ lệ/alert, hay chỉ để điều tra từng request?
-3. Có chứa PII, token, ID hoặc URL không?
-4. Có thể chuẩn hóa bằng route template/nhóm caller/error family không?
-5. Có gây nhân số series khi kết hợp với vùng, release ring, HTTP status, SDK version?
-6. Ai sở hữu quy tắc đổi label và đảm bảo dashboard không gãy sau deploy?
+1. Is the value set **finite and controllable**?
+2. Is that dimension needed to compute rates/alerts, or only to investigate individual requests?
+3. Does it contain PII, tokens, IDs, or URLs?
+4. Can it be normalized via route templates/caller groups/error families?
+5. Will it multiply series counts when combined with region, release ring, HTTP status, and SDK version?
+6. Who owns label changes and ensures dashboards do not break after deployment?
 
-Không phải càng nhiều label càng tốt. **Label ít nhưng đáng tin** cho các câu hỏi thường xuyên; log/traces cho các câu hỏi chuyên sâu.
+More labels are not always better. **Fewer, trustworthy labels** answer frequent questions; logs/traces serve deep-dive questions.
 
-## 9. Distributed tracing: liên hệ lỗi ở gateway, API và dependency
+## 9. Distributed Tracing: Connecting Errors Across Gateway, API, and Dependencies
 
-### 9.1. Trace cho biết request đã đi qua đâu
+### 9.1. Traces Show Where a Request Went
 
-Một trace điển hình:
+A typical trace:
 
 ```text
 TRACE 3ab4c8...: POST /v1/shipments
@@ -624,11 +624,11 @@ TRACE 3ab4c8...: POST /v1/shipments
    └─ map dependency error                 10 ms
 ```
 
-Đây là **biểu diễn minh họa**, không phải dữ liệu đo thật. Nhìn vào spans giúp xác định request dành thời gian ở đâu và layer nào ghi nhận timeout. Nhưng trace bị **sampling** hoặc context propagation bị đứt có thể thiếu spans; thiếu span không có nghĩa bước đó không xảy ra.
+This is an **illustrative representation**, not real measured data. Inspecting spans pinpoints where the request spent time and which layer recorded a timeout. However, **sampled** traces or broken context propagation can miss spans; a missing span does not mean that step did not happen.
 
-### 9.2. Correlation qua HTTP
+### 9.2. Correlation Over HTTP
 
-Hệ thống có thể dùng chuẩn propagation như `traceparent` khi các bên hỗ trợ, hoặc một request ID được tạo ở ingress:
+Systems can use a propagation standard like `traceparent` when supported, or a request ID generated at ingress:
 
 ```http
 POST /v1/shipments HTTP/1.1
@@ -638,61 +638,61 @@ X-Request-Id: req-7731
 Content-Type: application/json
 ```
 
-Đây là chuỗi định dạng mô phỏng cho bài học. **Không mặc định một header trace ID do Internet caller gửi là đáng tin** cho authorization hoặc hệ thống correlation nội bộ. Ingress cần kiểm tra format, giới hạn độ dài, quy tắc trace sampling và tạo request ID đáng tin theo policy để tránh kẻ tấn công gây bùng log hoặc gắn nhãn giả.
+These are simulated format strings for learning. **Never assume a trace ID header sent by an Internet caller is trustworthy** for authorization or internal correlation. Ingress must validate format, limit length, apply trace sampling rules, and generate trusted request IDs per policy so attackers cannot flood logs or forge labels.
 
-### 9.3. Trace async cần nối theo ý nghĩa, không biến tất cả thành một request dài
+### 9.3. Async Traces Need Meaningful Links, Not One Giant Request Span
 
-Với `POST /v1/exports`:
+For `POST /v1/exports`:
 
-1. HTTP server span kết thúc khi `202` đã được trả.
-2. Operation được lưu bền vững với operation ID.
-3. Worker sau vài phút nhận job và tạo spans mới.
-4. Có thể dùng **trace links** hoặc propagation context theo mô hình instrumentation để liên hệ hai công việc.
+1. The HTTP server span ends when `202` is returned.
+2. The operation is durably persisted with an operation ID.
+3. Minutes later, a worker picks up the job and creates new spans.
+4. **Trace links** or context propagation per instrumentation model can link the two units of work.
 
-Không bắt buộc span của request HTTP mở liên tục tới khi worker kết thúc. Một span HTTP kéo dài nhiều giờ sẽ phản ánh sai latency của endpoint và tốn dữ liệu giám sát.
+Do not force the HTTP request span to stay open until the worker finishes. A multi-hour HTTP span distorts endpoint latency and wastes telemetry data.
 
-### 9.4. Sampling cần bảo toàn các tình huống quan trọng
+### 9.4. Sampling Must Preserve Important Cases
 
-Head sampling có thể bỏ mất trace của request lỗi hiếm; tail sampling có thể tăng khả năng giữ traces có error hoặc latency cao nhưng tốn tài nguyên và yêu cầu hạ tầng hỗ trợ.
+Head sampling can drop traces of rare failed requests; tail sampling increases retention of error or high-latency traces, at higher resource cost and infrastructure requirements.
 
-Điều quan trọng:
+Key points:
 
-- **Metrics tính tỷ lệ trên traffic đầy đủ** hoặc một hệ thống thống kê có trọng số đúng; đừng dùng số trace được sample làm mẫu số request mà không hiệu chỉnh.
-- Giữ khả năng truy tìm lỗi quan trọng, data integrity incident hoặc unknown outcome qua log/operation audit.
-- Không bật lưu toàn bộ body/headers nhạy cảm chỉ để có nhiều trace chi tiết hơn.
-- Có sampling budgets, retention và policy truy cập theo loại dữ liệu.
+- **Metrics compute rates over full traffic** or a properly weighted statistical pipeline; never use sampled trace counts as the request denominator without calibration.
+- Preserve traceability for critical errors, data integrity incidents, or unknown outcomes via logs/operation audits.
+- Do not turn on full sensitive body/header logging just to get richer traces.
+- Establish sampling budgets, retention, and access policies by data type.
 
-### 9.5. Một trace chưa đủ chứng minh lỗi lan rộng
+### 9.5. A Single Trace Does Not Prove a Widespread Outage
 
-Trace của một request carrier timeout giúp hình thành giả thuyết. Để khẳng định **sự cố hệ thống**, cần đối chiếu:
+A trace showing a carrier timeout forms a hypothesis. To confirm a **systemic incident**, cross-check:
 
-- Tỷ lệ timeout tăng ở nhiều requests cùng dependency?
-- Chỉ một region, deployment version hay caller cohort?
-- Edge/network errors có tương quan không?
-- Dependency health/capacity có thay đổi?
-- Có một sự kiện triển khai/cấu hình/credential rotation ngay trước spike?
+- Are timeout rates rising across multiple requests to the same dependency?
+- Is it limited to one region, deployment version, or caller cohort?
+- Do edge/network errors correlate?
+- Did dependency health/capacity change?
+- Did a deploy/config/credential rotation occur right before the spike?
 
-**Metrics chỉ phạm vi, traces cho đường đi, logs cho chi tiết**, và business records cho kết quả thực.
+**Metrics show scope, traces show path, logs show detail**, and business records confirm actual consequences.
 
-## 10. Chọn tín hiệu và SLI/SLO đúng từng operation
+## 10. Choosing the Right Signals and SLI/SLOs per Operation
 
-### 10.1. Không nên dùng một error budget cho mọi operation
+### 10.1. Do Not Share One Error Budget Across All Operations
 
-`GET` dùng để hiển thị trạng thái shipment có tính chất khác `POST` tạo vận đơn hoặc webhook xác nhận đã giao. Một thiết kế có thể có:
+A `GET` displaying shipment status has different properties from a `POST` creating a shipment or a delivery webhook. A design might include:
 
-| Luồng | SLI có ý nghĩa | Điều không nên bỏ qua |
+| Flow | Meaningful SLI | What must not be overlooked |
 | --- | --- | --- |
-| `GET /v1/shipments/{id}` | Request hợp lệ được phục vụ thành công trong latency mục tiêu | Quyền, stale response nếu yêu cầu fresh |
-| `POST /v1/shipments` | Logical create operation được nhận/xử lý đúng và không tạo trùng | Unknown outcomes, hậu điều kiện DB |
-| `GET /v1/operations/{id}` | Caller tra được trạng thái đúng | State regression, dữ liệu người khác |
-| Webhook inbound | Delivery hợp lệ được xác minh và nhận bền vững | Duplicate processing, backlog, DLQ |
-| Carrier worker | Operation đạt terminal result trong deadline nghiệp vụ | Retry, reconciliation, side effects |
+| `GET /v1/shipments/{id}` | Valid requests served successfully within target latency | Permissions, stale responses if freshness required |
+| `POST /v1/shipments` | Logical create operations accepted/processed accurately without duplicates | Unknown outcomes, DB postconditions |
+| `GET /v1/operations/{id}` | Callers look up accurate status | State regression, cross-tenant data |
+| Inbound webhook | Valid deliveries verified and durably received | Duplicate processing, backlog, DLQ |
+| Carrier worker | Operations reach terminal results within business deadline | Retries, reconciliation, side effects |
 
-Không có một con số SLO chung cho mọi hệ thống. Những mức như **99,9% availability** chỉ có ý nghĩa nếu mẫu số, cửa sổ, định nghĩa lỗi và đường đo được công bố.
+No single SLO figure fits all systems. Targets like **99.9% availability** are meaningful only when denominator, window, error definition, and measurement path are published.
 
-### 10.2. Phân biệt status-based availability và business-success SLI
+### 10.2. Distinguishing Status-Based Availability from Business-Success SLIs
 
-Một HTTP availability SLI minh họa:
+An illustrative HTTP availability SLI:
 
 \[
 \text{Availability SLI}
@@ -700,102 +700,102 @@ Một HTTP availability SLI minh họa:
 1-\frac{\text{eligible 5xx attempts}}{\text{eligible attempts}}
 \]
 
-Với tác vụ bất đồng bộ:
+For asynchronous tasks:
 
 \[
 \text{Operation success ratio}
 =
-\frac{\text{số logical operations thành công cuối cùng}}
-{\text{số operations đã có kết quả cuối trong cohort}}
+\frac{\text{logical operations finally succeeding}}
+{\text{operations reaching a terminal result in cohort}}
 \]
 
-**Cần định nghĩa cohort/time window/censoring**: các operation mới tiếp nhận nhưng chưa hết deadline không được tự coi là thành công hoặc thất bại. Có thể thêm SLI **tỷ lệ hoàn thành trong X phút từ lúc accepted** để không che backlog bởi chỉ tính các job đã hoàn tất.
+**Define cohort/time window/censoring**: newly accepted operations that have not yet hit their deadline must not arbitrarily be counted as successes or failures. Add an SLI for **completion rate within X minutes of acceptance** so backlogs are not hidden by counting only finished jobs.
 
-### 10.3. Không tính mọi 4xx thành lỗi dịch vụ, nhưng phải quan sát các spike
+### 10.3. Do Not Count All 4xx as Service Failures, Yet Watch for Spikes
 
-Một SLO có thể coi `400` do request sai là **không hợp lệ** và loại khỏi denominator. Nhưng nếu sau deploy `400` tăng 50 lần ở các request trước đây hợp lệ, đó vẫn là **regression provider cần xử lý**.
+An SLO may treat `400` from malformed requests as **ineligible** and exclude them from the denominator. Yet if after a deploy `400` jumps 50x on previously valid requests, that is still a **provider regression needing action**.
 
-Nên có **hai bảng riêng**:
+Keep **two separate panels**:
 
-1. SLI service availability theo chính sách hợp lệ đã định nghĩa.
-2. Contract rejection trends: `400/401/403/409/412/422/429` theo operation và caller cohort.
+1. Service availability SLI per defined eligibility policy.
+2. Contract rejection trends: `400/401/403/409/412/422/429` by operation and caller cohort.
 
-Hành động đầu tiên có thể khác nhau: rollback validation deployment hoặc hỗ trợ partner sửa SDK; cần bằng chứng để lựa chọn.
+The first action differs—rolling back a validation deploy vs. helping a partner fix their SDK—and evidence guides that choice.
 
-### 10.4. Error budget và alert theo burn rate
+### 10.4. Error Budgets and Burn-Rate Alerts
 
-Nếu có SLO availability trong một khoảng thời gian, **error budget** là lượng lỗi được chấp nhận theo mục tiêu. Cảnh báo burn rate theo cửa sổ ngắn/dài có thể hữu ích để phát hiện cả sự cố nhanh và suy giảm kéo dài.
+With an availability SLO over a time window, the **error budget** is the tolerable error volume under that target. Short/long-window burn-rate alerts help detect both rapid outages and slow degradation.
 
-Tuy nhiên:
+However:
 
-- Định nghĩa `eligible requests` phải thống nhất giữa SLO và alert.
-- Một operation ít traffic có thể không có đủ mẫu; cần kết hợp **số lỗi tuyệt đối/độ nghiêm trọng** hoặc kiểm tra synthetic có phạm vi.
-- Cảnh báo an ninh hay mất dữ liệu có thể cần **hard threshold** thay vì chờ burn rate.
-- Không áp dụng máy móc ngưỡng từ tài liệu nơi khác khi chưa có baseline và yêu cầu nghiệp vụ.
+- `eligible requests` definitions must match between SLOs and alerts.
+- Low-traffic operations may lack sufficient samples; combine **absolute error counts/severity** or scoped synthetic checks.
+- Security or data-loss alerts may require **hard thresholds** rather than waiting for burn rates.
+- Do not copy thresholds mechanically from external docs without baselines and business requirements.
 
-### 10.5. Latency và số lượng lỗi cần cùng được xem
+### 10.5. Latency and Error Counts Must Be Viewed Together
 
-Một endpoint có 99,99% `2xx` nhưng p99 latency vượt deadline của đối tác có thể không còn hữu ích; client timeout trước khi nhận response, thậm chí server báo thành công sau đó.
+An endpoint with 99.99% `2xx` yet p99 latency exceeding partner deadlines can become unusable; clients time out before receiving responses even as the server reports success later.
 
-Theo dõi **request rate, errors, latency (p50/p95/p99) và saturation** theo operation và tầng hạ tầng. Với thao tác có side effect, thêm **logical operation state và duplicate/unknown outcomes**. Không xem một số tổng quát của toàn service là thay thế cho các tín hiệu đó.
+Track **request rate, errors, latency (p50/p95/p99), and saturation** by operation and infrastructure layer. For operations with side effects, add **logical operation state and duplicate/unknown outcomes**. Never let a single service-wide number substitute for these signals.
 
-## 11. Thiết kế dashboard điều tra lỗi theo ba trục
+## 11. Designing an Error Investigation Dashboard Across Three Axes
 
-### 11.1. Tầng 1: toàn cảnh và thay đổi theo thời gian
+### 11.1. Layer 1: Overview and Changes Over Time
 
-Một dashboard vận hành có thể mở đầu bằng:
+An operational dashboard can open with:
 
-| Bảng | Trục chính | Câu hỏi |
+| Panel | Primary axes | Question |
 | --- | --- | --- |
-| Total request rate | Service, environment, region | Traffic tăng/giảm bất thường? |
-| HTTP 5xx ratio và số lượng | Method + route template | Operation nào đang thực sự lỗi? |
-| 4xx breakdown | Route + status/error family | Có contract/auth/quota regression không? |
-| Latency p50/p95/p99 | Route + method | Client có thể timeout dù server 2xx không? |
-| Saturation | Worker pool, queue, DB connections | Có nghẽn tài nguyên? |
-| Dependency failures | Dependency alias + timeout/error class | Có upstream cụ thể không khả dụng? |
-| Business operation outcomes | Operation type + terminal/pending/unknown | Lệnh được nhận có thực sự hoàn tất? |
-| Degraded/stale results | Operation + degradation class | API đang trả dữ liệu cũ theo policy bao nhiêu? |
+| Total request rate | Service, environment, region | Did traffic rise/drop abnormally? |
+| HTTP 5xx ratio and count | Method + route template | Which operation is actually failing? |
+| 4xx breakdown | Route + status/error family | Any contract/auth/quota regression? |
+| Latency p50/p95/p99 | Route + method | Are clients timing out despite server 2xx? |
+| Saturation | Worker pools, queues, DB connections | Is there resource contention? |
+| Dependency failures | Dependency alias + timeout/error class | Is a specific upstream unavailable? |
+| Business operation outcomes | Operation type + terminal/pending/unknown | Are accepted commands actually completing? |
+| Degraded/stale results | Operation + degradation class | How often is the API serving stale data per policy? |
 
-**Không nên mở dashboard bằng tổng số stack trace.** Cần thấy tác động lên request hợp lệ và nghiệp vụ trước, rồi dùng logs/traces để truy nguyên.
+**Do not open dashboards with total stack trace counts.** First see the impact on valid requests and business outcomes, then use logs/traces to investigate.
 
-### 11.2. Tầng 2: drill down theo operation
+### 11.2. Layer 2: Drilling Down by Operation
 
-Khi `POST /v1/shipments` tăng 503, các biểu đồ phụ nên cho biết:
+When `POST /v1/shipments` sees rising 503s, sub-panels should show:
 
-- Tỷ lệ `201`/`202`/`400`/`401`/`403`/`409`/`429`/`5xx` trước và sau spike.
-- Error family/code có thay đổi không?
-- Tỷ lệ lỗi ở production vs staging, stable vs canary.
-- Độ trễ p95/p99 và request duration gần timeout budget.
-- Số request tạo shipment so với **số logical operations** (vì retry có thể tăng request rate).
-- Số thao tác `UNKNOWN_OUTCOME` đang chờ đối soát.
-- Lỗi ở DB, queue, carrier adapter và độ sâu backlog.
+- Ratios of `201`/`202`/`400`/`401`/`403`/`409`/`429`/`5xx` before and after the spike.
+- Did the error family/code change?
+- Error rates in production vs. staging, stable vs. canary.
+- p95/p99 latency and request duration relative to timeout budgets.
+- Shipment creation request count vs. **logical operations count** (since retries inflate request rate).
+- Count of `UNKNOWN_OUTCOME` operations awaiting reconciliation.
+- Errors in DB, queues, carrier adapters, and backlog depth.
 
-Từ đó biết có phải **lỗi riêng endpoint ghi** trong khi GET vẫn hoạt động, hay toàn hệ thống và các dependency đều suy giảm.
+This reveals whether **only the write endpoint fails** while GETs still work, or the whole system and dependencies are degraded.
 
-### 11.3. Tầng 3: phân tích caller cohort
+### 11.3. Layer 3: Caller Cohort Analysis
 
-Ví dụ:
+Example:
 
 ```text
 POST /v1/shipments
-  - partner_erp_old_sdk: validation 422 tăng từ 1% -> 35%
-  - partner_erp_new_sdk: validation 422 ổn định 1%
-  - internal_worker: 422 ổn định 0%
+  - partner_erp_old_sdk: validation 422 rose from 1% -> 35%
+  - partner_erp_new_sdk: validation 422 steady at 1%
+  - internal_worker: 422 steady at 0%
 ```
 
-Tín hiệu gợi ý **hành vi không tương thích giữa client cũ và candidate API**. Để quyết định rollback hay hỗ trợ đối tác, cần:
+This signal suggests **incompatibility between old clients and the API candidate**. To decide between rollback and partner support:
 
-1. So thời điểm spike với lần phát hành API/SDK.
-2. Kiểm tra `violations.code`, đường dẫn field và thay đổi schema.
-3. Chạy lại **request fixture của client cũ** trên baseline/candidate.
-4. Nếu request từng hợp lệ theo contract bị từ chối, xem là regression provider; không mặc định đổ lỗi đối tác.
-5. Nếu client thực sự gửi payload ngoài contract, hỗ trợ sửa/hướng dẫn, đồng thời không tự nới validation làm sai bảo mật/nghiệp vụ.
+1. Compare spike timing with API/SDK releases.
+2. Inspect `violations.code`, field paths, and schema changes.
+3. Replay **old-client request fixtures** against baseline and candidate.
+4. If previously contract-valid requests are rejected, treat it as a provider regression; do not blame partners by default.
+5. If clients actually send out-of-contract payloads, help fix/guide them without loosening validation in ways that compromise security or business integrity.
 
-Chỉ mở chi tiết **partner cụ thể** ở công cụ điều tra có quyền, không biến mọi partner ID thành metric label.
+Open **partner-specific** details only in authorized investigation tools, without turning every partner ID into a metric label.
 
-### 11.4. Tầng 4: một request/operation cụ thể
+### 11.4. Layer 4: A Specific Request/Operation
 
-Khi điều tra một trường hợp, tìm theo **request ID/trace ID/operation ID** qua dữ liệu có quyền truy cập. Một màn hình chi tiết có thể hiển thị:
+When investigating one case, look up by **request ID/trace ID/operation ID** through authorized data. A detail view might display:
 
 ```text
 Request: req-7731
@@ -811,103 +811,103 @@ Business outcome: UNKNOWN_OUTCOME
 Next action: query OP-731 / reconciliation, do not blind retry
 ```
 
-Đừng gắn chuỗi “DB transaction committed” chỉ vì một log “executing INSERT”. Bằng chứng commit cần đến từ transaction/outbox/state đáng tin hoặc truy vấn đối soát.
+Do not display `"DB transaction committed"` merely because of an `"executing INSERT"` log. Commit proof must come from trustworthy transaction/outbox/state records or reconciliation queries.
 
-### 11.5. Không trộn bảng tổng quan với bí mật vận hành
+### 11.5. Do Not Mix Overview Panels with Operational Secrets
 
-Dashboard cho product manager có thể chỉ cần tỷ lệ lỗi theo operation và nhóm caller, không cần log body, ID tài khoản hoặc vị trí hạ tầng nội bộ. Người điều tra production được phân quyền cao hơn có thể xem trace/log đã redacted. **Phân quyền dữ liệu quan sát phải phản ánh độ nhạy của thông tin trong từng tầng**.
+A product manager dashboard might only need error rates by operation and caller group—no log bodies, account IDs, or internal infrastructure locations. Higher-privileged production investigators can view redacted traces/logs. **Observability data access controls must reflect the sensitivity of each layer.**
 
-## 12. Quy trình triage: từ triệu chứng tới bước kiểm chứng
+## 12. Triage Workflow: From Symptom to Verification
 
-### 12.1. Cây quyết định khởi đầu
+### 12.1. Initial Decision Tree
 
 ```mermaid
 flowchart TD
-    A["Nhận alert / báo lỗi từ consumer"] --> B{"Có HTTP response?"}
-    B -->|"Không"| C["Xem DNS/TLS/client timeout/network/edge"]
-    B -->|"Có"| D{"Nhóm HTTP?"}
-    D -->|"4xx"| E["Kiểm contract/auth/quota/state theo operation và caller"]
-    D -->|"5xx"| F["Kiểm gateway/app/dependency, saturation và deploy"]
-    D -->|"2xx"| G["Kiểm business terminal outcome, degraded/stale và latency"]
-    C --> H["Gắn request/trace/operation correlation"]
+    A["Receive alert / consumer error report"] --> B{"HTTP response present?"}
+    B -->|"No"| C["Inspect DNS/TLS/client timeout/network/edge"]
+    B -->|"Yes"| D{"HTTP class?"}
+    D -->|"4xx"| E["Check contract/auth/quota/state by operation and caller"]
+    D -->|"5xx"| F["Check gateway/app/dependency, saturation and deploy"]
+    D -->|"2xx"| G["Check business terminal outcome, degraded/stale and latency"]
+    C --> H["Attach request/trace/operation correlation"]
     E --> H
     F --> H
     G --> H
-    H --> I["So phạm vi: route, caller, region, version, thời gian"]
-    I --> J["Lập giả thuyết nguyên nhân dựa trên bằng chứng"]
-    J --> K{"Có nguy cơ dữ liệu/quyền/tác dụng phụ?"}
-    K -->|"Có"| L["Ngăn tác dụng phụ tiếp diễn, preserve evidence, reconcile"]
-    K -->|"Không"| M["Thực hiện biện pháp giảm tải/fix có kiểm soát"]
-    L --> N["Xác minh phục hồi và ghi findings"]
+    H --> I["Compare scope: route, caller, region, version, time"]
+    I --> J["Form cause hypothesis from evidence"]
+    J --> K{"Risk of data/permission/side-effect impact?"}
+    K -->|"Yes"| L["Halt further side effects, preserve evidence, reconcile"]
+    K -->|"No"| M["Apply controlled load shedding/fix"]
+    L --> N["Verify recovery and record findings"]
     M --> N
 ```
 
-Cây chỉ là **điểm bắt đầu**; một sự cố có thể có nhiều nguyên nhân đồng thời, ví dụ validation mới làm tăng retries khiến queue nghẽn và từ đó xuất hiện 503.
+This tree is only a **starting point**; an incident can have multiple simultaneous causes—for instance, new validation causing retries that clog queues and trigger 503s.
 
-### 12.2. Bước 1 — Kiểm chứng có sự cố không, ai bị ảnh hưởng
+### 12.2. Step 1 — Verify Whether There Is an Incident and Who Is Impacted
 
-Tập hợp:
+Gather:
 
-- Thời điểm bắt đầu/đỉnh/giảm của tín hiệu.
-- Tỷ lệ và số lượng lỗi theo route/method, status, error family.
-- Mẫu số traffic cùng khoảng; lưu ý request volume thấp.
-- Caller cohort, SDK/version và region/release ring bị ảnh hưởng.
-- Thời điểm deploy, thay đổi config/secret/feature flag hoặc upstream incident liên quan.
+- Start, peak, and drop times of signals.
+- Error rates and counts by route/method, status, and error family.
+- Traffic denominator in the same window; watch for low request volumes.
+- Affected caller cohorts, SDK/versions, and regions/release rings.
+- Recent deploy, config/secret/feature flag changes, or related upstream incidents.
 
-Đặt câu hỏi đối chứng: **endpoint khác có cùng dependency** có lỗi không? **Stable và canary** có cùng tỷ lệ không? Nếu chỉ canary lỗi ngay sau rollout, đây là bằng chứng mạnh cho một regression, dù vẫn cần xác minh chính xác thay đổi gây lỗi.
+Ask control questions: Are **other endpoints sharing the same dependency** failing? Do **stable and canary** have the same rates? If only canary fails right after rollout, that is strong evidence of a regression, though the exact faulty change still needs confirmation.
 
-### 12.3. Bước 2 — Kiểm tra bằng chứng gần nguyên nhân
+### 12.3. Step 2 — Check Evidence Closest to the Cause
 
-Ví dụ `POST /v1/shipments` trả 503:
+Example `POST /v1/shipments` returning 503:
 
-1. Gateway có nhận response 503 từ app hay tự tạo 503 khi upstream unavailable?
-2. Shipping API đã vượt request deadline, cạn pool, circuit breaker mở hay carrier adapter lỗi?
-3. Carrier adapter log thể hiện timeout kết nối, TLS, HTTP 5xx, HTTP 429 hay đọc body quá lâu?
-4. Dependency metrics có tương quan với spike không?
-5. Có thay đổi retry policy làm tăng tải carrier không?
-6. Có request đã commit nhưng response bị mất và cần đối soát không?
+1. Did the gateway receive 503 from the app or generate 503 itself when upstream was unavailable?
+2. Did the Shipping API exceed its request deadline, exhaust pools, open a circuit breaker, or hit a carrier adapter error?
+3. Do carrier adapter logs show connection timeouts, TLS errors, HTTP 5xx, HTTP 429, or slow body reads?
+4. Do dependency metrics correlate with the spike?
+5. Did a retry policy change amplify load on the carrier?
+6. Did requests commit yet lose their responses, requiring reconciliation?
 
-**Không thay đổi retry/timeout/scale trước khi biết cơ chế nào đang gây tải**, trừ biện pháp containment khẩn nhằm bảo vệ dữ liệu và tính sẵn sàng theo runbook.
+**Do not change retry/timeout/scaling settings before knowing which mechanism is driving load**, except emergency containment steps to protect data and availability per runbook.
 
-### 12.4. Bước 3 — Chọn hành động theo hậu quả
+### 12.4. Step 3 — Choose Actions by Consequence
 
-| Bằng chứng | Biện pháp có thể cân nhắc | Điều không nên làm |
+| Evidence | Measures to consider | What not to do |
 | --- | --- | --- |
-| SDK cũ gửi field không còn được chấp nhận do provider đổi contract | Dừng rollout breaking change hoặc phục hồi tương thích; liên hệ consumer | Đổ lỗi cho SDK khi request hợp lệ theo contract cũ |
-| Token expired hàng loạt sau rotate | Kiểm issuer/audience/JWKS cache/clock và kế hoạch rotation | Bỏ verification hoặc mở quyền để hết 401 |
-| Một caller bị 429 đúng quota | Hướng dẫn backoff, kiểm tra traffic/retry, điều chỉnh quota qua policy | Scale vô hạn hoặc vô hiệu quota tùy tiện |
-| 503 do queue đầy | Backpressure, giới hạn nhận mới, scale/khôi phục consumer an toàn | Trả 202 cho job chưa ghi bền vững |
-| Carrier timeout tăng | Kiểm tra dependency, circuit breaker/retry budget, liên hệ provider | Retry POST không idempotency đến khi thành công |
-| DB commit nhưng gateway timeout | Tra cứu operation/idempotency và đối soát | Khẳng định chưa commit chỉ vì nhận 504 |
-| Cross-tenant response từ cache | Ngăn phục vụ nội dung sai, revoke/purge theo runbook, xử lý incident bảo mật | “Chờ TTL hết” khi đang lộ dữ liệu |
-| 404 tăng do scan URI lạ | Giới hạn request/abuse protection và tiếp tục theo dõi | Alert toàn đội như database outage không có bằng chứng |
+| Old SDK sends field no longer accepted due to provider contract change | Halt breaking rollout or restore compatibility; contact consumers | Blame the SDK when requests comply with the old contract |
+| Mass expired tokens after rotation | Check issuer/audience/JWKS cache/clocks and rotation plan | Disable verification or open permissions to clear 401s |
+| One caller hitting 429 within quota policy | Guide backoff, inspect traffic/retries, adjust quota via policy | Scale infinitely or disable quotas arbitrarily |
+| 503 from full queue | Backpressure, limit new intake, safely scale/recover consumers | Return 202 for jobs not durably persisted |
+| Rising carrier timeouts | Check dependency, circuit breakers/retry budgets, contact provider | Retry non-idempotent POST until success |
+| DB committed yet gateway timed out | Look up operation/idempotency and reconcile | Claim uncommitted solely because 504 arrived |
+| Cross-tenant response from cache | Stop serving bad content, revoke/purge per runbook, handle security incident | "Wait for TTL expiry" while data leaks |
+| Rising 404s from odd URI scans | Rate-limit/abuse protection and keep monitoring | Page the whole team as a database outage without evidence |
 
-### 12.5. Bước 4 — Kiểm chứng sau hành động
+### 12.5. Step 4 — Verify After Action
 
-Sau rollback/fix/capacity change:
+After rollback/fix/capacity change:
 
-- Tỷ lệ lỗi theo **route và caller cohort** có giảm thực sự không?
-- Tình trạng `UNKNOWN_OUTCOME`, backlog, DLQ và operation FAILED có được giải quyết không?
-- Có còn user/partner chịu ảnh hưởng dù tổng 5xx đã về bình thường?
-- Có side effect trùng, record sai hoặc dữ liệu lộ cần đối soát/khắc phục không?
-- Telemetry có ghi nhận đúng nguyên nhân đã được xác minh không?
-- Runbook và contract tests cần được cập nhật điểm nào?
+- Did error rates by **route and caller cohort** truly decrease?
+- Are `UNKNOWN_OUTCOME` statuses, backlogs, DLQs, and FAILED operations resolved?
+- Are any users/partners still impacted even though overall 5xx returned to normal?
+- Are there duplicate side effects, corrupt records, or exposed data needing reconciliation/remediation?
+- Does telemetry record the verified cause accurately?
+- Which runbooks and contract tests need updates?
 
-**“5xx giảm” không đồng nghĩa incident đã đóng** nếu còn những operation không biết kết quả hoặc dữ liệu sai.
+**"5xx dropped" does not mean the incident is closed** if operations with uncertain outcomes or bad data remain.
 
-## 13. Tình huống A: 422 tăng đột ngột chỉ ở một nhóm bên gọi
+## 13. Scenario A: Sudden 422 Spike in Only One Caller Group
 
-### 13.1. Dữ liệu quan sát
+### 13.1. Observed Data
 
-Trong 30 phút sau bản API mới:
+In the 30 minutes after a new API release:
 
-| Segment | Baseline `422` | Candidate `422` | Đặc điểm |
+| Segment | Baseline `422` | Candidate `422` | Characteristic |
 | --- | ---: | ---: | --- |
-| `POST /v1/shipments` + old ERP SDK | 1% | 38% | Thiếu `warehouseId` |
-| `POST /v1/shipments` + new ERP SDK | 1% | 1,2% | Có `warehouseId` |
-| `GET /v1/shipments/{id}` | 0,2% | 0,2% | Không đổi |
+| `POST /v1/shipments` + old ERP SDK | 1% | 38% | Missing `warehouseId` |
+| `POST /v1/shipments` + new ERP SDK | 1% | 1.2% | Includes `warehouseId` |
+| `GET /v1/shipments/{id}` | 0.2% | 0.2% | Unchanged |
 
-Request của SDK cũ theo hợp đồng đang được hỗ trợ:
+Old SDK request under the supported contract:
 
 ```json
 {
@@ -916,7 +916,7 @@ Request của SDK cũ theo hợp đồng đang được hỗ trợ:
 }
 ```
 
-Provider mới yêu cầu `warehouseId`:
+New provider requires `warehouseId`:
 
 ```http
 HTTP/1.1 422 Unprocessable Content
@@ -933,7 +933,7 @@ Content-Type: application/problem+json
 }
 ```
 
-### 13.2. Phân loại
+### 13.2. Classification
 
 ```text
 operation         = POST /v1/shipments
@@ -942,26 +942,26 @@ http_status       = 422
 error_family      = validation
 error_code        = REQUIRED_FIELD
 suspected_cause   = request_contract_regression
-confirmed_cause   = (chưa kết luận)
+confirmed_cause   = (not yet concluded)
 ```
 
-Nếu trước phát hành `warehouseId` là optional theo public contract, còn sau bị bắt buộc ở cùng version, đây có thể là **breaking change của provider**. Kiểm chứng bằng spec revision, old-client fixture và thời điểm thay đổi. Không chỉ ra lệnh “tất cả đối tác nâng SDK ngay” khi hợp đồng đang hỗ trợ chưa cho phép đổi.
+If `warehouseId` was optional in the public contract before release and became mandatory in the same version afterward, this may be a **provider breaking change**. Verify with spec revisions, old-client fixtures, and change timestamps. Do not merely order "all partners must upgrade their SDK immediately" when the supported contract does not allow the change.
 
-### 13.3. Hành động
+### 13.3. Actions
 
-1. Dừng mở rộng canary của validation mới.
-2. Chạy old-client contract test trên candidate.
-3. Xác định có thể duy trì hành vi cũ một cách **đúng nghiệp vụ** không; nếu không thể suy `warehouseId` an toàn, cần version/migration thay vì default bừa.
-4. Thông báo consumer bị ảnh hưởng theo kênh đã đăng ký.
-5. Theo dõi `422` theo route, caller cohort và violation code sau khi fix.
+1. Stop expanding the canary for the new validation.
+2. Run old-client contract tests against the candidate.
+3. Determine whether legacy behavior can be maintained **business-safely**; if `warehouseId` cannot be safely inferred, versioning/migration is needed rather than an arbitrary default.
+4. Notify affected consumers via registered channels.
+5. Monitor `422` by route, caller cohort, and violation code after the fix.
 
-**Bài học:** một đợt `4xx` cao có thể là **sự cố do provider thay contract**, không phải “client gửi request sai” theo nghĩa trách nhiệm.
+**Lesson:** a spike in `4xx` can be a **provider-induced contract incident**, not "the client sent a bad request" in terms of responsibility.
 
-## 14. Tình huống B: 429 của một đối tác hay 503 của cả dịch vụ?
+## 14. Scenario B: One Partner's 429 or Service-Wide 503?
 
-### 14.1. Hai biểu hiện tưởng giống nhau
+### 14.1. Two Similar-Looking Symptoms
 
-**Trường hợp 1:** Một đối tác gửi 5.000 request/phút trong khi quota là 1.000/phút. API trả `429` cho các request vượt quota:
+**Case 1:** A partner sends 5,000 requests/minute against a 1,000/minute quota. The API returns `429` for excess requests:
 
 ```http
 HTTP/1.1 429 Too Many Requests
@@ -976,7 +976,7 @@ Content-Type: application/problem+json
 }
 ```
 
-**Trường hợp 2:** Nhiều caller đều nhận `503` do queue tạo shipment không còn nhận được việc:
+**Case 2:** Multiple callers receive `503` because the shipment creation queue can no longer accept work:
 
 ```http
 HTTP/1.1 503 Service Unavailable
@@ -991,45 +991,45 @@ Content-Type: application/problem+json
 }
 ```
 
-Các thời lượng và code là **ví dụ**, không phải lịch retry mặc định cho hệ thống thực.
+Durations and codes are **examples**, not default retry schedules for real systems.
 
-### 14.2. Ma trận chẩn đoán
+### 14.2. Diagnostic Matrix
 
-| Dấu hiệu | Nghiêng về policy `429` | Nghiêng về capacity `503` |
+| Signal | Points toward `429` policy | Points toward `503` capacity |
 | --- | --- | --- |
-| Caller ảnh hưởng | Một/vài caller vượt quota | Nhiều caller, kể cả dưới quota |
-| Metrics | Rate-limit decision tăng theo caller cohort | Queue depth/pool saturation tăng |
-| Status | `429` theo policy | `503` do service không sẵn sàng |
-| Hành động | Backoff, quota review, kiểm soát client retry | Backpressure, xử lý backlog, capacity/recovery |
-| Không nên | Retry ngay theo vòng lặp ngắn | ACK `202` khi job chưa commit |
+| Affected callers | One/a few callers exceeding quota | Many callers, including below quota |
+| Metrics | Rate-limit decisions rise per caller cohort | Queue depth/pool saturation rises |
+| Status | `429` per policy | `503` as service is unavailable |
+| Action | Backoff, quota review, control client retries | Backpressure, drain backlog, capacity/recovery |
+| Avoid | Immediate tight-loop retries | ACKing `202` when job is not persisted |
 
-**Không chỉ dựa vào mã:** Có gateway dùng status khác theo contract, hoặc `503` có thể xảy ra vì maintenance thay vì overload. Phải đối chiếu reason code và saturation/dependency evidence.
+**Do not rely solely on status codes:** Some gateways use different statuses per contract, or `503` may stem from maintenance rather than overload. Cross-check reason codes and saturation/dependency evidence.
 
-### 14.3. Đừng tự biến một caller thành nguồn DoS vì retry
+### 14.3. Do Not Let Retries Turn One Caller into a DoS Source
 
-Một SDK nhận `429` rồi retry không backoff có thể làm quota violation tăng. Nếu service lại retry `503` tới carrier không có giới hạn, tải có thể lan truyền. Theo dõi:
+An SDK receiving `429` and retrying without backoff drives up quota violations. If the service also retries `503` to the carrier without limits, load cascades. Track:
 
-- Số attempts trên một logical operation.
-- Phần trăm request có retry và delay thực tế so với guidance.
-- Queue depth, connection pool và dependency request rate.
-- Số operation hoàn thành cuối cùng và số còn uncertain.
+- Attempts per logical operation.
+- Percentage of requests retried and actual delay vs. guidance.
+- Queue depth, connection pools, and dependency request rates.
+- Operations finally completed vs. still uncertain.
 
-Từ góc nhìn vận hành, **tỷ lệ retry cao** là một triệu chứng cần phân tích; không chỉ tăng quota hoặc scale mà không xét feedback loop.
+Operationally, a **high retry rate** is a symptom requiring analysis; do not simply raise quotas or scale without examining feedback loops.
 
-## 15. Tình huống C: GET 404 tăng do quét URI hay do route mới bị lỗi?
+## 15. Scenario C: GET 404 Spike—URI Scanning or Broken New Route?
 
-### 15.1. Hai khả năng khác nhau
+### 15.1. Two Different Possibilities
 
-Ví dụ số `404` tăng từ 100 lên 20.000/giờ:
+For example, `404` jumps from 100 to 20,000/hour:
 
-- **Khả năng A:** request tới URI không thuộc hợp đồng như `/admin`, `/.git`, `/wp-admin`; nhiều nguồn chưa xác thực đang scan dịch vụ.
-- **Khả năng B:** mobile app cũ gọi `GET /v1/shipments/{id}` nhưng gateway mới chỉ route `/v2`; request **hợp lệ theo contract cũ** bị trả 404.
+- **Possibility A:** requests hit out-of-contract URIs like `/admin`, `/.git`, `/wp-admin`; unauthenticated sources are scanning the service.
+- **Possibility B:** an old mobile app calls `GET /v1/shipments/{id}`, yet a new gateway routes only `/v2`; requests **valid under the old contract** receive 404.
 
-Chỉ xem tổng 404 không phân biệt hai trường hợp.
+Looking only at total 404s cannot distinguish these two cases.
 
-### 15.2. Phân loại theo route có match hay không
+### 15.2. Classifying by Whether a Route Matched
 
-Ở gateway/router, có thể ghi:
+At the gateway/router, record:
 
 ```text
 route_match = matched | unmatched
@@ -1038,22 +1038,22 @@ caller_type = verified_partner | anonymous
 status     = 404
 ```
 
-Khi route không match, **đừng thay `http_route` bằng đường dẫn thô** để khỏi tạo metric series theo mọi URL scan. Tại log được bảo vệ có thể lưu đường dẫn đã được lọc/truncate khi cần forensic và đảm bảo không chứa token/PII.
+When no route matches, **do not replace `http_route` with the raw path** so you avoid generating metric series for every scanned URL. In protected logs, filtered/truncated paths can be kept when needed for forensics while ensuring no tokens/PII are logged.
 
-### 15.3. Quyết định dựa trên bằng chứng
+### 15.3. Evidence-Based Decisions
 
-| Bằng chứng | Nghi vấn | Hành động |
+| Evidence | Hypothesis | Action |
 | --- | --- | --- |
-| `_unmatched` 404 tăng, caller anonymous, path lạ | Scanner/probing | Abuse protection, theo dõi |
-| `/v1/shipments/{id}` 404 tăng ở client cũ sau deploy | Route/contract regression | So baseline routing, rollback/fix compatibility |
-| Route đúng, caller hợp lệ, ID bị thiếu | Resource not found bình thường hoặc dữ liệu lệch | Xác minh lifecycle/data mapping |
-| Route đúng, nhiều tenant B gọi ID A | Có thể là truy cập sai scope | Theo dõi security, không tiết lộ existence |
+| `_unmatched` 404 rises, anonymous callers, strange paths | Scanner/probing | Abuse protection, monitor |
+| `/v1/shipments/{id}` 404 rises for old clients post-deploy | Route/contract regression | Compare routing baseline, rollback/fix compatibility |
+| Matched route, valid caller, missing ID | Normal resource not found or data drift | Verify lifecycle/data mapping |
+| Matched route, tenant B repeatedly requests tenant A IDs | Possible cross-scope probing | Monitor security, do not leak existence |
 
-**Đừng đưa 404 scanner vào availability SLI của các operation hợp lệ**, nhưng vẫn cần theo dõi abuse nếu nó tiêu thụ năng lực hoặc có dấu hiệu tấn công.
+**Exclude scanner 404s from the availability SLI of valid operations**, while still monitoring abuse if it consumes capacity or indicates an attack.
 
-## 16. Tình huống D: 504 sau commit — lỗi HTTP, kết quả nghiệp vụ chưa rõ
+## 16. Scenario D: 504 After Commit — HTTP Error, Uncertain Business Outcome
 
-### 16.1. Dòng thời gian
+### 16.1. Timeline
 
 ```mermaid
 sequenceDiagram
@@ -1066,19 +1066,19 @@ sequenceDiagram
     G->>A: Forward request
     A->>D: Commit shipment SHP-9027
     D-->>A: COMMIT success
-    Note over G,A: Gateway deadline hết trước khi response tới
+    Note over G,A: Gateway deadline expires before response arrives
     G-->>C: 504 Gateway Timeout
-    A-->>G: 201 Created (quá muộn)
-    C->>G: Retry cùng ý định/key K
+    A-->>G: 201 Created (too late)
+    C->>G: Retry same intent/key K
     G->>A: Forward retry
     A->>D: Lookup idempotent result
     D-->>A: Existing shipment SHP-9027
-    A-->>C: Kết quả replay theo contract
+    A-->>C: Replay result per contract
 ```
 
-Đường `A-->>C` cuối chỉ rút gọn việc phản hồi có thể đi qua gateway. Hành vi `504`/`201` cụ thể phụ thuộc deadline và network; phần quan trọng là **client nhận lỗi nhưng server đã commit**.
+The final `A-->>C` arrow simply summarizes that the response passes back through the gateway. Exact `504`/`201` behavior depends on deadlines and network timing; the critical point is that **the client saw an error while the server committed**.
 
-### 16.2. Ba số liệu không trùng nhau
+### 16.2. Three Non-Matching Counts
 
 ```text
 HTTP attempts:                    2
@@ -1088,64 +1088,64 @@ Shipments successfully created:   1
 Duplicate shipments:              0
 ```
 
-Nếu chỉ nhìn HTTP 5xx, nhóm có thể kết luận “tạo shipment thất bại”. Nếu chỉ nhìn DB thành công, nhóm có thể bỏ qua trải nghiệm client thấy timeout. Cần quan sát **cả request reliability và operation correctness**.
+Looking only at HTTP 5xx, a team might conclude "shipment creation failed." Looking only at DB success, a team might ignore the timeout experienced by the client. Monitor **both request reliability and operation correctness**.
 
-### 16.3. Tại sao phải có trạng thái chưa rõ?
+### 16.3. Why an Uncertain State Is Needed
 
-Trường hợp không truy được idempotency result vì DB lỗi, caller có thể không biết shipment đã tạo hay chưa. Khi đó:
+If the idempotency result cannot be retrieved due to a DB error, the caller may not know whether the shipment was created. In that case:
 
-- Không khuyên client tạo một request mới bằng key khác ngay.
-- Ghi nhận **UNKNOWN_OUTCOME** hoặc trạng thái tương đương.
-- Truy vấn operation/shipments theo business reference khi hệ thống phục hồi.
-- Đối soát với carrier/outbox trước khi xác nhận thất bại cuối cùng.
-- Giới hạn và theo dõi số operation còn chưa được kết luận.
+- Do not advise the client to submit a new request with a different key right away.
+- Record **UNKNOWN_OUTCOME** or an equivalent state.
+- Query operations/shipments by business reference once the system recovers.
+- Reconcile with the carrier/outbox before confirming final failure.
+- Bound and monitor the count of unresolved operations.
 
-Một hệ thống quan sát trưởng thành phải cho biết **đội nào đang sở hữu danh sách unknown outcomes**, không chỉ số lượng 504.
+A mature observability system shows **which team owns the unknown outcomes list**, not just the 504 count.
 
-## 17. Alerting: tín hiệu nào cần đánh thức đội trực, tín hiệu nào chỉ cần dashboard?
+## 17. Alerting: Which Signals Should Wake On-Call vs. Stay on Dashboards?
 
-### 17.1. Cảnh báo dựa trên ảnh hưởng, không phải mỗi dòng lỗi
+### 17.1. Alert on Impact, Not Every Error Line
 
-Một alert hữu ích phải có:
+A useful alert must include:
 
-- **Điều kiện đo:** chỉ số, mẫu số, operation/region/caller cohort và cửa sổ.
-- **Mức độ nghiêm trọng:** hậu quả tới khách hàng, dữ liệu, quyền hoặc hợp đồng.
-- **Owner:** ai chịu trách nhiệm đánh giá đầu tiên.
-- **Runbook:** bước đầu để xác định phạm vi và kiểm chứng giả thuyết.
-- **Tiêu chí phục hồi:** điều kiện để hạ cảnh báo và xử lý hậu quả còn tồn.
+- **Measurement condition:** metric, denominator, operation/region/caller cohort, and window.
+- **Severity:** impact on customers, data, permissions, or contracts.
+- **Owner:** who evaluates it first.
+- **Runbook:** initial steps to bound scope and verify hypotheses.
+- **Recovery criteria:** conditions to resolve the alert and handle remaining fallout.
 
-Không nên cấu hình “mỗi HTTP 500 gửi một thông báo trực đêm” nếu API có traffic lớn. Ngược lại, một **cross-tenant data leak** hoặc **duplicate payment** có thể cần phản ứng khẩn **ngay từ một trường hợp đã xác minh**.
+Do not configure "page on-call for every HTTP 500" on high-traffic APIs. Conversely, a **cross-tenant data leak** or **duplicate payment** may warrant immediate urgent response **from a single verified occurrence**.
 
-### 17.2. Bảng alert theo operation và hậu quả
+### 17.2. Alert Table by Operation and Consequence
 
-| Tín hiệu | Loại cảnh báo | Điều kiện cần cân nhắc | Hành động khởi đầu |
+| Signal | Alert type | Conditions to consider | Initial action |
 | --- | --- | --- | --- |
-| 5xx ratio `POST /v1/shipments` tăng | Availability / operations | Tỷ lệ và số lượng request đủ lớn hoặc burn rate vượt SLO | Triage theo route, dependency, deploy |
-| 422 tăng ở old SDK cohort | Contract regression | Spike so baseline sau release | So schema/SDK fixture và rollout |
-| 401 tăng đồng loạt nhiều caller | Identity/config | Tương quan key rotation/issuer change | Kiểm config, issuer, JWKS, clock |
-| 429 tăng ở một caller | Traffic management | Vi phạm quota kéo dài, retries bùng | Kiểm backoff, entitlement, thông báo |
-| 503 + queue saturation | Capacity | Queue depth/age vượt ngân sách | Backpressure, worker recovery |
-| Unknown outcomes vượt ngưỡng hoặc quá tuổi | Data integrity | Operation chờ đối soát quá deadline | Truy vấn nguồn và reconcile |
-| Webhook signature invalid tăng | Security/integration | Spike theo sender/key rotation | Kiểm secret/canonicalization và abuse |
-| Webhook processing lag tăng | Workflow reliability | Terminal outcome chậm hơn SLO | Worker/queue/dependency triage |
-| Cache stale vượt mức cho phép | Data freshness | `asOf`/version vượt business freshness bound | Invalidation/revalidation |
-| Cross-tenant response được xác minh | Security incident | Một vi phạm đúng bằng chứng | Containment, incident response |
-| Duplicate money/order side effect | Data integrity | Một vi phạm không được cho phép | Ngăn xử lý trùng và đối soát |
+| `POST /v1/shipments` 5xx ratio rises | Availability / operations | Sufficient error rate and volume or SLO burn rate exceeded | Triage by route, dependency, deploy |
+| 422 rises in old SDK cohort | Contract regression | Spike vs. baseline post-release | Compare schema/SDK fixtures and rollout |
+| 401 spikes across callers | Identity/config | Correlated with key rotation/issuer change | Check config, issuer, JWKS, clocks |
+| 429 rises for one caller | Traffic management | Sustained quota breach, retry storm | Check backoff, entitlement, notify |
+| 503 + queue saturation | Capacity | Queue depth/age exceeds budget | Backpressure, worker recovery |
+| Unknown outcomes over threshold or overdue | Data integrity | Operations awaiting reconciliation past deadline | Query source and reconcile |
+| Webhook invalid signature spike | Security/integration | Spike by sender/key rotation | Check secret/canonicalization and abuse |
+| Webhook processing lag rises | Workflow reliability | Terminal outcomes slower than SLO | Worker/queue/dependency triage |
+| Cache stale exceeds allowance | Data freshness | `asOf`/version beyond business freshness bound | Invalidation/revalidation |
+| Verified cross-tenant response | Security incident | One verified violation | Containment, incident response |
+| Duplicate money/order side effect | Data integrity | One disallowed violation | Halt duplicate processing and reconcile |
 
-Ngưỡng định lượng (tỷ lệ lỗi, số phút, queue depth) cần dựa trên **traffic, SLO và business impact của hệ thống thật**. Không có một ngưỡng “5% trong 5 phút” an toàn cho tất cả operation.
+Quantitative thresholds (error rates, minutes, queue depth) should be based on **real system traffic, SLOs, and business impact**. There is no universal "5% over 5 minutes" threshold safe for every operation.
 
-### 17.3. Cảnh báo theo tỷ lệ phải tính đến mẫu nhỏ
+### 17.3. Rate-Based Alerts Must Account for Small Samples
 
-Giả sử một endpoint chỉ có 2 request trong 10 phút và 1 request lỗi. Error rate là **50%**, nhưng mức độ bất thường thống kê khác với 5.000 lỗi/10.000 request. Nên:
+Suppose an endpoint has only 2 requests in 10 minutes and 1 errors. The error rate is **50%**, yet its statistical significance differs from 5,000 errors out of 10,000 requests. Therefore:
 
-- Kết hợp **request count tối thiểu**, error budget hoặc số lỗi tuyệt đối.
-- Dùng synthetic probe có phạm vi cho operation cực ít traffic khi phù hợp.
-- Không loại một lỗi bảo mật nghiêm trọng chỉ vì mẫu nhỏ.
-- Khi traffic bằng 0, không suy error rate bằng 0 để kết luận endpoint khỏe; có thể cần alert **absence of expected traffic** riêng.
+- Combine **minimum request counts**, error budgets, or absolute error counts.
+- Use scoped synthetic probes for very low-traffic operations when appropriate.
+- Never suppress a critical security failure just because sample count is small.
+- When traffic is 0, do not treat error rate as 0 to declare the endpoint healthy; a separate **absence of expected traffic** alert may be needed.
 
-### 17.4. Một ví dụ truy vấn kiểu PromQL (minh họa)
+### 17.4. Illustrative PromQL Query Example
 
-Giả sử đã triển khai metric counter `api_http_requests_total` với label `service`, `method`, `route`, `status_class`:
+Assuming counter `api_http_requests_total` is deployed with labels `service`, `method`, `route`, `status_class`:
 
 ```promql
 sum(
@@ -1166,15 +1166,15 @@ sum(
 )
 ```
 
-Đây là **ví dụ về tỷ lệ HTTP 5xx attempts trong cửa sổ 5 phút**, không phải truy vấn SLO đầy đủ. Cần:
+This is an **example of the HTTP 5xx attempts ratio over a 5-minute window**, not a complete SLO query. You must:
 
-- Xác minh tên metric/labels đúng với collector thực.
-- Xử lý denominator bằng 0/no data theo chính sách alert.
-- Loại những traffic không thuộc SLI bằng bộ lọc đồng nhất ở tử/mẫu.
-- Nếu metric được thu thập bằng sampling, **không mặc định rate đại diện đầy đủ**.
-- Không cộng hai tầng gateway và API như hai request độc lập của consumer.
+- Verify metric/label names match the actual collector.
+- Handle zero denominator / no data per alert policy.
+- Exclude non-SLI traffic consistently in both numerator and denominator filters.
+- If metrics are sampled, **do not assume the rate represents full traffic**.
+- Do not add gateway and API layers together as two independent consumer calls.
 
-Ví dụ nhóm theo endpoint:
+Example grouped by endpoint:
 
 ```promql
 sum by (method, route) (
@@ -1185,116 +1185,116 @@ sum by (method, route) (
 )
 ```
 
-Truy vấn thứ hai cho biết **số 5xx/giây theo operation**, không phải tỷ lệ vì chưa chia mẫu số. Sự khác biệt này cần ghi rõ trên dashboard để người xem không diễn giải sai.
+The second query shows **5xx per second by operation**, not a ratio since there is no denominator. Mark this distinction clearly on dashboards so viewers do not misinterpret it.
 
-### 17.5. Alert trên logical operation khác alert HTTP
+### 17.5. Alerting on Logical Operations Differs from HTTP Alerts
 
-Nếu hệ thống có `api_operation_outcomes_total`, có thể theo dõi:
+If the system exposes `api_operation_outcomes_total`, track:
 
-- Bao nhiêu operation được accepted nhưng không đạt terminal state trước deadline?
-- Bao nhiêu operation thất bại cuối cùng theo domain?
-- Bao nhiêu operation đang ở `UNKNOWN_OUTCOME` và tuổi lớn nhất?
-- Có duplicate side effect đã được xác minh?
+- How many accepted operations fail to reach a terminal state before deadline?
+- How many operations fail terminally in the domain?
+- How many operations sit in `UNKNOWN_OUTCOME`, and what is the maximum age?
+- Are there any verified duplicate side effects?
 
-Một API có HTTP availability tốt nhưng **tỷ lệ worker failure cao** phải được cảnh báo bằng **workflow SLI**. Không chờ một HTTP `5xx` xuất hiện khi mọi request POST đều trả `202`.
+An API with good HTTP availability yet a **high worker failure rate** must alert via **workflow SLIs**. Do not wait for an HTTP `5xx` to appear when all POST requests return `202`.
 
-## 18. Ma trận kiểm thử thiết bị đo và logic phân loại lỗi
+## 18. Test Matrix for Instrumentation and Error Classification Logic
 
-### 18.1. Vì sao observability cũng cần contract tests?
+### 18.1. Why Does Observability Also Need Contract Tests?
 
-Nếu API thực thi đúng nhưng instrumentation sai, đội vận hành có thể:
+If the API executes properly yet instrumentation is buggy, operations may:
 
-- Không phát hiện 503 ở một endpoint.
-- Gắn lỗi của tenant A thành tenant B.
-- Coi 202 accepted là business success.
-- Đếm retry ba lần như ba đơn hàng thất bại.
-- Log bearer token hoặc PII.
-- Tạo hàng triệu metric series từ path ID.
-- Gửi alert nhầm đội vì mapper dùng status thay root-cause evidence.
+- Miss a 503 on an endpoint.
+- Attribute tenant A's errors to tenant B.
+- Treat 202 accepted as business success.
+- Count three retries as three failed orders.
+- Log bearer tokens or PII.
+- Generate millions of metric series from path IDs.
+- Page the wrong team because a mapper uses status instead of root-cause evidence.
 
-Do đó, ma trận kiểm thử observability cần kiểm tra **đường xuất telemetry và logic phân tích**, không chỉ HTTP response.
+Therefore, the observability test matrix must verify the **telemetry emission path and classification logic**, not just HTTP responses.
 
-### 18.2. Ma trận case theo từng trục
+### 18.2. Per-Axis Test Matrix
 
-| ID | Tình huống | Assertion phải kiểm chứng | Mức |
+| ID | Scenario | Assertion to verify | Priority |
 | --- | --- | --- | --- |
-| `OBS-01` | GET đúng route với ID khác nhau | Cùng `http.route` template, không có raw ID trong metric | P0 |
-| `OBS-02` | POST và GET cùng path | Tách theo HTTP method/operation | P1 |
-| `OBS-03` | URI ngoài router trả 404 | `route_match=unmatched`, không sinh label path vô hạn | P0 |
-| `OBS-04` | Environment staging và production có traffic | Metrics không gộp production với staging | P1 |
-| `OBS-05` | 201/202/204 ở các operation khác | Không coi mọi 2xx là business complete | P0 |
-| `OBS-06` | Request không có token | Caller ghi là anonymous/unverified | P0 |
-| `OBS-07` | Header tự khai `X-Partner-Id` nhưng token của caller khác | Không tin caller identity chưa verify | P0 |
-| `OBS-08` | Partner được xác thực thuộc cohort cũ | Nhãn nhóm đáng tin, không chứa tenant ID riêng | P1 |
-| `OBS-09` | Lưu metric với mã shipment/order | Test từ chối raw resource ID làm label | P0 |
-| `OBS-10` | Request/response chứa email, địa chỉ, token | Logs/traces không lưu raw secret/PII ngoài policy | P0 |
-| `OBS-11` | 401 do token hết hạn | Error family authn, không gắn DB outage | P1 |
-| `OBS-12` | 403 đúng policy cross-tenant | Family authz, response không lộ existence ngoài policy | P0 |
-| `OBS-13` | 404 do route không match | Phân biệt với resource not found của route hợp lệ | P1 |
-| `OBS-14` | 404 do resource không tồn tại | Không xem là transport failure | P1 |
-| `OBS-15` | 409 do business state | Family business_conflict, action không phải retry vô hạn | P1 |
-| `OBS-16` | 412 do ETag cũ | Family concurrency, state không bị ghi đè | P1 |
-| `OBS-17` | 422 do request contract | Có `error.code`/violation type phù hợp, không dump body | P1 |
-| `OBS-18` | 429 do quota một caller | Phân biệt quota với 503 capacity | P1 |
-| `OBS-19` | 503 từ worker queue full | Ghi failure layer/capacity đúng evidence | P0 |
-| `OBS-20` | 503 do carrier dependency timeout | Ghi dependency family, chưa khẳng định carrier down | P1 |
-| `OBS-21` | 504 ở gateway, app đã commit POST | HTTP attempt fail, logical outcome unknown/succeeded theo chứng cứ | P0 |
-| `OBS-22` | DNS/TLS/connection reset | Không có HTTP status giả được coi là chuẩn | P1 |
-| `OBS-23` | Một request sinh ba exception logs | Request counter chỉ tăng một lần ở điểm sở hữu | P1 |
-| `OBS-24` | Hai retry của cùng idempotency key | HTTP attempts=2, logical operation=1 theo policy | P0 |
-| `OBS-25` | 202 accepted, worker sau đó FAILED | HTTP 2xx và operation failure đều được ghi | P0 |
-| `OBS-26` | 202 accepted, worker chưa hoàn thành | Operation pending/age được đo, không bị coi terminal success | P0 |
-| `OBS-27` | GET trả ETA stale hợp lệ | Degraded metric/cờ freshness phản ánh đúng | P1 |
-| `OBS-28` | GET cần fresh nhưng dependency lỗi | Không phát metric business success giả | P0 |
-| `OBS-29` | Error family không được biết | Phân loại `unknown` và giữ bằng chứng điều tra | P1 |
-| `OBS-30` | Một trace mất span do sampling | Metrics request vẫn phản ánh traffic không bị lấy mẫu sai | P1 |
-| `OBS-31` | Trace context header giả/không hợp lệ | Ingress áp policy tin cậy, không tạo nhãn vô hạn | P0 |
-| `OBS-32` | Async operation qua queue | Có operation ID/correlation hoặc trace links phù hợp | P1 |
-| `OBS-33` | Một cohort có 2 requests và 1 lỗi | Dashboard hiện cả tỷ lệ 50% và sample count | P1 |
-| `OBS-34` | Traffic 0 ở operation thường có traffic | No-data/absence được xử lý riêng, không nói “0% lỗi = khỏe” | P1 |
-| `OBS-35` | 5xx tập trung ở POST hiếm | Dashboard route breakdown phát hiện, không bị GET che | P0 |
-| `OBS-36` | 422 tăng sau canary của một SDK cohort | Alert/triage nhìn được trước/sau candidate | P1 |
-| `OBS-37` | 401 tăng đồng loạt sau JWKS rotation | Có bằng chứng identity/config và hướng điều tra | P0 |
-| `OBS-38` | Webhook retry trùng | Không đếm một logical event thành nhiều thành công nghiệp vụ | P0 |
-| `OBS-39` | Dữ liệu lộ chéo tenant do cache | Có signal, containment và security incident path | P0 |
-| `OBS-40` | Worker tạo duplicate payment | Business integrity alert độc lập HTTP status | P0 |
-| `OBS-41` | API rollout rồi rollback | Release ring/version metrics hỗ trợ đối chiếu | P1 |
-| `OBS-42` | Đường lỗi trả Problem Details | Public code ổn định, internal cause không leak | P1 |
-| `OBS-43` | Nhiều request sai signature webhook | Security metrics bảo toàn và không log secret | P0 |
-| `OBS-44` | Operation UNKNOWN_OUTCOME quá deadline | Alert gắn owner và reconciliation workflow | P0 |
-| `OBS-45` | Thay đổi error-code mapping | Contract/consumer tests phát hiện nếu không tương thích | P1 |
-| `OBS-46` | Metrics backend tạm không sẵn sàng | Telemetry failure không làm lỗi chính request hoặc lộ dữ liệu ngoài policy | P1 |
-| `OBS-47` | Cardinality tăng sau thêm label mới | Giới hạn/budget metric series và alert được kiểm | P1 |
-| `OBS-48` | Log retention hết hạn | Audit/forensic policy và xóa dữ liệu được tuân thủ | P1 |
-| `OBS-49` | Canary lỗi nhỏ nhưng có security violation | Hard gate ngừng rollout, không chờ 5xx threshold | P0 |
-| `OBS-50` | Dữ liệu vẫn lệch sau khi 5xx giảm | Incident không đóng trước đối soát nghiệp vụ | P0 |
+| `OBS-01` | GET matched route with different IDs | Same `http.route` template, no raw ID in metrics | P0 |
+| `OBS-02` | POST and GET on same path | Split by HTTP method/operation | P1 |
+| `OBS-03` | Unmatched URI returns 404 | `route_match=unmatched`, no unbounded path labels | P0 |
+| `OBS-04` | Traffic in staging and production | Metrics do not mix production with staging | P1 |
+| `OBS-05` | 201/202/204 across operations | Do not treat all 2xx as business complete | P0 |
+| `OBS-06` | Request without token | Caller recorded as anonymous/unverified | P0 |
+| `OBS-07` | Self-declared `X-Partner-Id` header with another caller's token | Do not trust unverified caller identity | P0 |
+| `OBS-08` | Verified partner in old cohort | Trusted cohort label, no raw tenant ID | P1 |
+| `OBS-09` | Recording metric with shipment/order ID | Test rejects raw resource ID as label | P0 |
+| `OBS-10` | Request/response contains email, address, token | Logs/traces store no raw secrets/PII outside policy | P0 |
+| `OBS-11` | 401 from expired token | `authn` error family, not tagged DB outage | P1 |
+| `OBS-12` | 403 per cross-tenant policy | `authz` family, response leaks no existence beyond policy | P0 |
+| `OBS-13` | 404 from unmatched route | Distinguished from valid-route resource not found | P1 |
+| `OBS-14` | 404 from missing resource | Not treated as transport failure | P1 |
+| `OBS-15` | 409 from business state | `business_conflict` family, action not infinite retry | P1 |
+| `OBS-16` | 412 from stale ETag | `concurrency` family, state not overwritten | P1 |
+| `OBS-17` | 422 from request contract | Appropriate `error.code`/violation type, no body dump | P1 |
+| `OBS-18` | 429 from single caller quota | Distinguished from 503 capacity | P1 |
+| `OBS-19` | 503 from full worker queue | Records failure layer/capacity matching evidence | P0 |
+| `OBS-20` | 503 from carrier dependency timeout | Records dependency family, does not declare carrier down | P1 |
+| `OBS-21` | 504 at gateway after app committed POST | HTTP attempt fails, logical outcome unknown/succeeded per evidence | P0 |
+| `OBS-22` | DNS/TLS/connection reset | No fake HTTP status treated as standard | P1 |
+| `OBS-23` | Single request emits three exception logs | Request counter increments once at owning point | P1 |
+| `OBS-24` | Two retries of same idempotency key | HTTP attempts=2, logical operation=1 per policy | P0 |
+| `OBS-25` | 202 accepted, worker later FAILS | Both HTTP 2xx and operation failure recorded | P0 |
+| `OBS-26` | 202 accepted, worker still pending | Pending operation/age measured, not counted terminal success | P0 |
+| `OBS-27` | GET returns valid stale ETA | Degraded metric/freshness flag accurately reflected | P1 |
+| `OBS-28` | GET requires fresh yet dependency fails | No fake business success metric emitted | P0 |
+| `OBS-29` | Unknown error family | Classified `unknown` with investigation evidence kept | P1 |
+| `OBS-30` | Trace loses span due to sampling | Request metrics still reflect unsampled traffic | P1 |
+| `OBS-31` | Forged/invalid trace context header | Ingress applies trust policy, creates no unbounded labels | P0 |
+| `OBS-32` | Async operation across queue | Has operation ID/correlation or appropriate trace links | P1 |
+| `OBS-33` | Cohort has 2 requests and 1 error | Dashboard shows both 50% rate and sample count | P1 |
+| `OBS-34` | 0 traffic on normally active operation | No-data/absence handled separately, not "0% error = healthy" | P1 |
+| `OBS-35` | 5xx concentrated on rare POST | Route-breakdown dashboard catches it, not masked by GET | P0 |
+| `OBS-36` | 422 rises post-canary in one SDK cohort | Alert/triage compares before/after candidate | P1 |
+| `OBS-37` | 401 spikes across callers after JWKS rotation | Evidence of identity/config and triage path | P0 |
+| `OBS-38` | Duplicate webhook retry | Single logical event not counted as multiple business successes | P0 |
+| `OBS-39` | Cross-tenant data leak via cache | Signal, containment, and security incident path triggered | P0 |
+| `OBS-40` | Worker creates duplicate payment | Business integrity alert independent of HTTP status | P0 |
+| `OBS-41` | API rollout then rollback | Release ring/version metrics support comparison | P1 |
+| `OBS-42` | Error path returns Problem Details | Stable public code, internal cause not leaked | P1 |
+| `OBS-43` | Many invalid webhook signature requests | Security metrics preserved and secrets not logged | P0 |
+| `OBS-44` | `UNKNOWN_OUTCOME` operation past deadline | Alert names owner and reconciliation workflow | P0 |
+| `OBS-45` | Error-code mapping change | Contract/consumer tests catch incompatibilities | P1 |
+| `OBS-46` | Metrics backend temporarily unavailable | Telemetry failure does not break primary requests or leak data | P1 |
+| `OBS-47` | Cardinality rises after adding new label | Metric series budget/limit and alert tested | P1 |
+| `OBS-48` | Log retention expires | Audit/forensic policy and deletion complied with | P1 |
+| `OBS-49` | Canary has low errors yet security violation | Hard gate stops rollout without waiting for 5xx threshold | P0 |
+| `OBS-50` | Data still inconsistent after 5xx drops | Incident stays open until business reconciliation | P0 |
 
-### 18.3. Cách test mẫu số và semantics retry
+### 18.3. Testing Denominators and Retry Semantics
 
-Một test tích hợp chủ động gửi:
+An integration test intentionally sends:
 
 ```text
-10 GET /v1/shipments/{id} thành công
+10 successful GET /v1/shipments/{id}
  2 POST /v1/shipments:
-   - Attempt 1: gateway trả 504 sau server commit
-   - Attempt 2: retry cùng key, response replay thành công
- 1 request unmatched route trả 404
+   - Attempt 1: gateway returns 504 after server commit
+   - Attempt 2: retry same key, replay response succeeds
+ 1 unmatched route request returning 404
 ```
 
-Kỳ vọng:
+Expectations:
 
-- GET attempts = 10 trong nhóm `GET /v1/shipments/{id}`.
-- POST attempts = 2 trong nhóm `POST /v1/shipments`; 5xx observed HTTP attempts = 1 nếu request đầu được ghi đúng tại điểm đo gateway.
+- GET attempts = 10 in group `GET /v1/shipments/{id}`.
+- POST attempts = 2 in group `POST /v1/shipments`; 5xx observed HTTP attempts = 1 if the first request is recorded accurately at the gateway measurement point.
 - Logical shipment creations = 1; duplicate creations = 0.
-- Unmatched 404 không tăng request count của GET shipment detail đã match.
-- Không có metric label chứa ID shipment, full path hoặc idempotency key.
-- Nếu operation vẫn chưa được đối soát tại thời điểm quan sát, phải có trạng thái/metric **unknown outcome** và chỉ thay đổi sang terminal sau bằng chứng.
+- Unmatched 404 does not increment the matched GET shipment detail request count.
+- No metric label contains shipment ID, full path, or idempotency key.
+- If the operation is still unreconciled at observation time, there must be an **unknown outcome** state/metric that changes to terminal only upon evidence.
 
-**Đừng yêu cầu cùng một request tăng ở cả gateway và API rồi cộng hai counter như hai cuộc gọi của user.** Cần xác định **điểm đo chính** cho SLI và dùng các tầng khác làm diagnostic signals.
+**Do not require the same request to increment at both gateway and API and then add both counters as two user calls.** Define a **primary measurement point** for the SLI and use other layers as diagnostic signals.
 
-### 18.4. Kiểm tra log redaction bằng fixture an toàn
+### 18.4. Testing Log Redaction with Safe Fixtures
 
-Sử dụng token/secret **giả do test tạo**, gửi request chứa chuỗi marker:
+Using **synthetic test-generated** tokens/secrets, send requests containing marker strings:
 
 ```text
 Authorization: Bearer TEST_TOKEN_DO_NOT_LOG_7731
@@ -1302,84 +1302,84 @@ X-Api-Key: TEST_API_KEY_DO_NOT_LOG_7731
 name: "PERSONAL_DATA_TEST_MARKER_7731"
 ```
 
-Sau test, quét log/traces/export payload để xác nhận marker nhạy cảm **không xuất hiện ngoài trường hợp được phép và đã redacted**. Không dùng credential production hoặc PII thật làm test data. Nếu phát hiện rò rỉ telemetry, cần coi đó là lỗi bảo mật của observability pipeline, không chỉ lỗi format log.
+After the test, scan logs/traces/export payloads to confirm sensitive markers **never appear outside permitted redacted cases**. Never use production credentials or real PII as test data. If telemetry leakage is found, treat it as an observability pipeline security bug, not merely a log formatting flaw.
 
-## 19. Gherkin: kiểm thử phân loại lỗi theo operation, caller và hậu quả
+## 19. Gherkin: Testing Error Classification by Operation, Caller, and Consequence
 
 ```gherkin
-Feature: Phân loại và hành động được trên lỗi của Shipping API
+Feature: Classifying and acting on Shipping API errors
 
-  Scenario: Không tạo metric series theo mỗi shipment ID
-    Given GET /v1/shipments/SHP-9027 thành công
-    And GET /v1/shipments/SHP-9028 thành công
-    When telemetry được xuất từ server
-    Then cả hai request thuộc route template /v1/shipments/{shipmentId}
-    And không có metric label chứa raw shipment ID
+  Scenario: Do not create metric series per shipment ID
+    Given GET /v1/shipments/SHP-9027 succeeds
+    And GET /v1/shipments/SHP-9028 succeeds
+    When telemetry is exported from the server
+    Then both requests belong to route template /v1/shipments/{shipmentId}
+    And no metric label contains a raw shipment ID
 
-  Scenario: Caller chưa xác minh không thể tự chọn tên đối tác
-    Given một HTTP request không có token hợp lệ
-    And request tự gửi header X-Partner-Id bằng partner-A
-    When gateway phân loại caller
-    Then caller được xếp vào nhóm chưa xác thực theo policy
-    And không được coi là verified partner-A chỉ vì header
+  Scenario: Unverified caller cannot self-assign partner name
+    Given an HTTP request without a valid token
+    And the request self-sends header X-Partner-Id set to partner-A
+    When the gateway classifies the caller
+    Then the caller is grouped as unverified per policy
+    And is not treated as verified partner-A solely due to the header
 
-  Scenario: 422 tăng sau khi contract đổi
-    Given old ERP SDK gửi body hợp lệ theo contract cũ
-    And candidate provider bắt buộc thêm warehouseId
-    When request đi qua POST /v1/shipments
-    Then response thể hiện validation error
-    And metrics nhóm theo operation và old SDK cohort
-    And triage liên kết với thay đổi contract đang đánh giá
+  Scenario: 422 spikes after contract change
+    Given old ERP SDK sends a body valid under the old contract
+    And the candidate provider additionally requires warehouseId
+    When the request goes through POST /v1/shipments
+    Then the response reflects a validation error
+    And metrics group by operation and old SDK cohort
+    And triage links to the contract change under evaluation
 
-  Scenario: Gateway timeout sau khi POST đã commit
-    Given backend commit shipment cho idempotency key K
-    And gateway trả 504 vì quá deadline
-    When vận hành tra cứu request và operation
-    Then HTTP attempt được ghi là thất bại theo quan sát client
-    And business result không bị khẳng định thất bại nếu đã commit
-    And retry được xử lý bằng idempotency/reconciliation
+  Scenario: Gateway timeout after POST commits
+    Given backend commits shipment for idempotency key K
+    And gateway returns 504 due to deadline expiry
+    When operations inspects the request and operation
+    Then the HTTP attempt is recorded as failed from client observation
+    And the business result is not declared failed if already committed
+    And retry is handled via idempotency/reconciliation
 
-  Scenario: Export được nhận nhưng worker thất bại sau đó
-    Given POST /v1/exports đã ghi durable job và trả 202
-    And worker sau đó kết thúc với FAILED
-    When dashboard tính kết quả
-    Then HTTP accept success và business operation failure được phân biệt
-    And failed operation được ghi nhận dù không có HTTP 5xx mới
+  Scenario: Export accepted yet worker fails later
+    Given POST /v1/exports persisted a durable job and returned 202
+    And the worker later finishes with FAILED
+    When the dashboard computes results
+    Then HTTP accept success and business operation failure are distinguished
+    And the failed operation is recorded despite no new HTTP 5xx
 
-  Scenario: Caller tenant B không được nhận dữ liệu tenant A từ cache
-    Given tenant A đã GET và cache có representation riêng
-    And tenant B không có quyền đọc cùng resource
-    When tenant B GET qua edge cache
-    Then không có dữ liệu A trong response
-    And security telemetry đủ để điều tra trong policy bảo mật
+  Scenario: Tenant B caller must not receive Tenant A data from cache
+    Given tenant A issued GET and the cache holds a private representation
+    And tenant B lacks permission to read the same resource
+    When tenant B issues GET through edge cache
+    Then no tenant A data appears in the response
+    And security telemetry is sufficient for investigation under security policy
 
-  Scenario: Không dùng tổng error rate để che lỗi một endpoint
-    Given GET shipment có nhiều request thành công
-    And POST shipment ít request nhưng một nửa trả 5xx
-    When dashboard hiển thị lỗi của Shipping API
-    Then có biểu đồ lỗi theo từng method và route template
-    And người vận hành nhìn thấy số mẫu của POST
+  Scenario: Do not use total error rate to hide an endpoint outage
+    Given GET shipment has many successful requests
+    And POST shipment has few requests yet half return 5xx
+    When the dashboard displays Shipping API errors
+    Then charts break down errors by method and route template
+    And operators see the sample count for POST
 ```
 
-Các kịch bản là **hợp đồng kiểm thử ở cấp hành vi**. Chúng chỉ được coi PASS khi runner đã có steps thực thi, assertions trên exporter/log/DB và dữ liệu thử độc lập.
+These scenarios are **behavior-level test contracts**. They pass only when a runner implements executable steps, assertions against exporters/logs/DB, and isolated test data.
 
-## 20. Mẫu runbook phân tích một nhóm lỗi
+## 20. Runbook Template for Analyzing an Error Group
 
-### 20.1. Runbook cần trả lời điều gì?
+### 20.1. What Should a Runbook Answer?
 
-Một alert như “`POST /v1/shipments` 5xx tăng” nên trỏ tới một tài liệu có:
+An alert such as "`POST /v1/shipments` 5xx elevated" should link to a document containing:
 
-1. **Tên/ý nghĩa của tín hiệu:** đang đo HTTP attempts hay logical operations?
-2. **Phạm vi và mức độ:** route, caller cohort, region, SLO và tác động nghiệp vụ.
-3. **Nguồn bằng chứng:** dashboard, logs, traces, DB/queue trạng thái được phép truy vấn.
-4. **Giả thuyết thường gặp:** queue full, carrier timeout, deployment config, DB connection.
-5. **Lệnh/đường kiểm chứng an toàn:** cách lọc bằng tags chuẩn hóa, không phải câu lệnh thay đổi dữ liệu tùy tiện.
-6. **Biện pháp giảm thiểu đã được duyệt:** rollback, giới hạn tiếp nhận, đóng feature flag, điều phối dependency.
-7. **Điều không được làm:** retry POST không idempotent, trả 202 khi job chưa lưu, tắt auth để hết 403.
-8. **Điểm chuyển cấp:** khi nghi mất/lộ dữ liệu, duplicate side effect, unknown outcome lớn.
-9. **Điều kiện đóng:** lỗi giảm, backlog/unknown outcomes được xử lý, kết quả nghiệp vụ được đối soát.
+1. **Signal name/meaning:** does it measure HTTP attempts or logical operations?
+2. **Scope and severity:** route, caller cohort, region, SLO, and business impact.
+3. **Evidence sources:** dashboards, logs, traces, and authorized DB/queue state queries.
+4. **Common hypotheses:** queue full, carrier timeout, deployment config, DB connections.
+5. **Safe verification commands/paths:** filtering with standardized tags, not arbitrary data-mutating commands.
+6. **Approved mitigations:** rollback, intake throttling, closing feature flags, coordinating dependencies.
+7. **What not to do:** retry non-idempotent POSTs, return 202 when jobs are not persisted, disable auth to clear 403s.
+8. **Escalation triggers:** suspected data loss/leak, duplicate side effects, large unknown outcomes.
+9. **Closure criteria:** errors drop, backlog/unknown outcomes resolved, business outcomes reconciled.
 
-### 20.2. Ví dụ template runbook
+### 20.2. Example Runbook Template
 
 ```yaml
 runbookId: SHIPPING-CREATE-5XX
@@ -1414,148 +1414,147 @@ resolvedWhen:
   - "No unaddressed business data integrity incident remains"
 ```
 
-Đây là **template minh họa**, không phải runbook đã cấu hình thực trong hệ thống nào. Khi dùng thật, phải thêm link dashboard, công cụ tracing, owner thực, mức severity, quy trình phê duyệt thao tác thay đổi production và các ngưỡng SLO đã thống nhất.
+This is an **illustrative template**, not an actual runbook configured in any live system. In real use, add dashboard links, tracing tools, real owners, severity levels, production change approval procedures, and agreed SLO thresholds.
 
-### 20.3. Mỗi error family có thể có runbook riêng
+### 20.3. Separate Runbooks per Error Family
 
-| Family | Runbook đầu tiên nên mở | Điều phải tránh |
+| Family | First runbook to open | What to avoid |
 | --- | --- | --- |
-| Validation | Contract/SDK compatibility | Bỏ validation quan trọng để làm giảm 422 |
-| Authentication | Token/JWKS/key rotation | Vô hiệu signature checks |
-| Authorization | Resource access policy | Nới quyền không có phê duyệt |
-| Quota | Traffic/backoff/entitlement | Xóa quota khi chưa phân tích lạm dụng |
-| Capacity | Queue/DB pools/backpressure | Đẩy thêm tải vào downstream đang nghẽn |
-| Dependency | Upstream status/network/timeout budget | Retry không giới hạn, bỏ idempotency |
-| Business conflict | Domain state machine/reconciliation | Chuyển state cưỡng bức vì muốn giảm 409 |
-| Unknown outcome | Idempotency/state lookup/manual reconciliation | Đánh dấu FAILED mà chưa biết commit hay chưa |
-| Security/privacy | Containment/audit/notification process | Chờ dashboard tự hết báo |
+| Validation | Contract/SDK compatibility | Dropping critical validation just to reduce 422s |
+| Authentication | Token/JWKS/key rotation | Disabling signature checks |
+| Authorization | Resource access policy | Loosening permissions without approval |
+| Quota | Traffic/backoff/entitlement | Removing quotas without analyzing abuse |
+| Capacity | Queue/DB pools/backpressure | Pushing more load onto a congested downstream |
+| Dependency | Upstream status/network/timeout budget | Unbounded retries, ignoring idempotency |
+| Business conflict | Domain state machine/reconciliation | Forcing state transitions just to cut 409s |
+| Unknown outcome | Idempotency/state lookup/manual reconciliation | Marking FAILED before verifying whether committed |
+| Security/privacy | Containment/audit/notification process | Waiting for dashboards to clear on their own |
 
-## 21. Bài tập thực hành: điều tra ba đợt lỗi cùng lúc
+## 21. Practice Exercise: Investigating Three Simultaneous Error Waves
 
-### 21.1. Bối cảnh
+### 21.1. Context
 
-Shipping API có ba nhóm client:
+Shipping API has three client groups:
 
-- **ERP cũ:** dùng SDK v1, tạo shipment bằng `POST /v1/shipments`.
-- **ERP mới:** dùng SDK v2, cũng tạo shipment qua cùng operation.
-- **Worker nội bộ:** đọc thông tin shipment và xử lý đối soát.
+- **Old ERP:** uses SDK v1, creates shipments via `POST /v1/shipments`.
+- **New ERP:** uses SDK v2, also creates shipments via the same operation.
+- **Internal worker:** reads shipment info and handles reconciliation.
 
-Trong khoảng 10:00–10:15, nhóm vận hành ghi nhận:
+Between 10:00 and 10:15, operations observes:
 
-| Nhóm | Requests | 4xx | 5xx | Diễn giải sơ bộ |
+| Group | Requests | 4xx | 5xx | Preliminary interpretation |
 | --- | ---: | ---: | ---: | --- |
-| ERP cũ → POST shipments | 1.000 | 430 | 20 | Tỷ lệ 4xx tăng rất mạnh |
-| ERP mới → POST shipments | 2.000 | 25 | 40 | 5xx có tăng nhẹ |
-| Worker → GET shipments detail | 20.000 | 90 | 20 | Tổng volume lớn, lỗi tương đối thấp |
-| Anonymous → các URI không có route | 50.000 | 49.900 | 5 | Có dấu hiệu scan |
+| Old ERP → POST shipments | 1,000 | 430 | 20 | 4xx rate jumped sharply |
+| New ERP → POST shipments | 2,000 | 25 | 40 | 5xx rose slightly |
+| Worker → GET shipments detail | 20,000 | 90 | 20 | High volume, relatively low errors |
+| Anonymous → unmatched URIs | 50,000 | 49,900 | 5 | Signs of scanning |
 
-Ngoài ra:
+Additionally:
 
-1. Lúc 09:58 có rollout một build mới, thêm validation bắt buộc `warehouseId`.
-2. Carrier provider báo latency tăng từ 10:06, nhiều request bị timeout.
-3. Queue tạo shipment có backlog từ 10:09.
-4. Hệ thống có 13 logical operations `UNKNOWN_OUTCOME`.
-5. Dashboard tổng theo tất cả requests trông như “API chỉ có một tỷ lệ 5xx nhỏ”.
+1. At 09:58 a new build rolled out adding required validation on `warehouseId`.
+2. Carrier provider reported rising latency starting at 10:06, causing many timeouts.
+3. Shipment creation queue has built a backlog since 10:09.
+4. The system has 13 logical operations in `UNKNOWN_OUTCOME`.
+5. The overall dashboard across all requests makes it look like "the API only has a tiny 5xx rate."
 
-### 21.2. Yêu cầu người học
+### 21.2. Learner Tasks
 
-1. Phân loại từng nhóm theo **operation + caller cohort + status/error family**.
-2. Vì sao gộp 50.000 request từ scanner vào mẫu số có thể che rủi ro của POST?
-3. Nhóm nào có thể chịu **breaking change do provider**, cần chứng cứ nào để kết luận?
-4. Dữ liệu nào giúp phân biệt 503 do queue với 504 do gateway/carrier timeout?
-5. 13 `UNKNOWN_OUTCOME` cần quy trình xử lý nào trước khi đội báo incident đã kết thúc?
-6. Tại sao không khuyên ERP retry POST bằng **idempotency key mới** chỉ vì nhận timeout?
-7. Nếu `GET` thành công nhưng trả ETA hai giờ trước, cần thêm chỉ số gì ngoài HTTP 2xx?
-8. Làm sao biểu diễn request không xác thực mà không tin header tên partner do client gửi?
-9. Đề xuất ba alert cần on-call phản ứng và hai tín hiệu chỉ cần dashboard/điều tra theo lịch.
-10. Thiết kế một log event và một trace annotation để chẩn đoán carrier timeout mà không lộ token, PII và internal secrets.
-11. Nếu business outcome của tất cả 13 operation sau này đều thành công, có nên xóa lịch sử 504 khỏi metrics không?
-12. Nếu rollback code giúp 422 giảm, nhưng queue vẫn tồn đọng và operation chưa rõ, đã đóng sự cố được chưa?
-13. Làm thế nào để phân biệt một request attempt bị retry nhiều lần với nhiều ý định tạo shipment khác nhau?
-14. Khi báo cáo sự cố cho đối tác, nên công bố mã lỗi/ảnh hưởng/mốc thời gian nào và tránh tiết lộ thông tin nội bộ nào?
-15. Đề xuất hai contract/fault injection tests để sự cố tương tự không tái diễn.
+1. Classify each group by **operation + caller cohort + status/error family**.
+2. Why does including 50,000 scanner requests in the denominator mask the risk on POST?
+3. Which group may be experiencing a **provider-induced breaking change**, and what evidence is needed to conclude it?
+4. What data distinguishes 503s from queuing vs. 504s from gateway/carrier timeouts?
+5. What process do the 13 `UNKNOWN_OUTCOME`s require before the team can declare the incident over?
+6. Why should you not advise the ERP to retry POST with a **new idempotency key** merely because it got a timeout?
+7. If `GET` succeeds yet returns an ETA from two hours ago, what indicator is needed beyond HTTP 2xx?
+8. How should unauthenticated requests be represented without trusting client-sent partner name headers?
+9. Propose three alerts needing on-call response and two signals suited for dashboards/scheduled review.
+10. Design one log event and one trace annotation to diagnose carrier timeouts without leaking tokens, PII, or internal secrets.
+11. If all 13 operations later turn out to have succeeded in business terms, should the 504 history be deleted from metrics?
+12. If rolling back the code drops 422s yet the queue remains backed up and operations remain uncertain, can the incident be closed?
+13. How do you distinguish one request attempt retried multiple times from multiple distinct shipment creation intents?
+14. When reporting the incident to partners, which error codes/impacts/timestamps should be disclosed, and what internal details should be withheld?
+15. Propose two contract/fault-injection tests so similar incidents do not recur.
 
-### 21.3. Gợi ý trả lời
+### 21.3. Suggested Answers
 
-**Câu 1–3:** Nhóm theo method/route template và **caller cohort đã xác minh**. Traffic scanner không thuộc một operation hợp lệ được đánh giá SLO theo contract. Tỷ lệ 422 của ERP cũ gợi ý breaking validation, nhưng cần kiểm tra baseline spec, request fixture và thời điểm rollout trước khi quy trách nhiệm.
+**Questions 1–3:** Group by method/route template and **verified caller cohort**. Scanner traffic does not belong to a valid contract operation evaluated for SLOs. Old ERP's 422 rate suggests breaking validation, though baseline specs, request fixtures, and rollout timing must be checked before assigning blame.
 
-**Câu 4–6:** Cần trace edge/app/dependency, status/exception class cụ thể, queue depth và state commit. Unknown outcomes phải được đối soát theo operation/idempotency key; retry mới tùy tiện có thể tạo shipment thứ hai nếu lần đầu đã commit.
+**Questions 4–6:** Inspect edge/app/dependency traces, specific status/exception classes, queue depth, and commit states. Unknown outcomes must be reconciled by operation/idempotency key; an arbitrary new retry can create a second shipment if the first committed.
 
-**Câu 7–10:** Theo dõi degraded/stale business observations, `asOf` và freshness. Caller chưa xác minh được gắn anonymous/unverified. Alert theo hậu quả: POST 5xx cao, unknown outcomes quá deadline, security/data issue. Mọi log/traces phải redact credential và định danh nhạy cảm.
+**Questions 7–10:** Track degraded/stale business observations, `asOf`, and freshness. Unverified callers are labeled anonymous/unverified. Alert by consequence: high POST 5xx, unknown outcomes past deadline, security/data issues. All logs/traces must redact credentials and sensitive identifiers.
 
-**Câu 11–15:** HTTP 504 là **một kết quả quan sát thật** và vẫn phải được ghi cho request reliability, dù operation sau đó thành công. Không đóng incident khi backlog/unknown outcomes chưa có owner và trạng thái rõ. Contract tests nên gồm old-SDK request compatibility, timeout sau commit và retry cùng idempotency key; fault tests có thể gồm queue saturation và carrier latency.
+**Questions 11–15:** HTTP 504 is **a real observed outcome** and must remain recorded for request reliability even if the business operation later succeeded. Do not close the incident while backlogs/unknown outcomes lack owners and clear statuses. Contract tests should cover old-SDK request compatibility, timeout after commit, and retries with the same idempotency key; fault tests can cover queue saturation and carrier latency.
 
-## 22. Những nhầm lẫn phổ biến
+## 22. Common Misconceptions
 
-| Nhận định sai | Cách hiểu đúng |
+| Misconception | Correct understanding |
 | --- | --- |
-| “API lỗi 5%” tự đủ để hành động | Phải biết operation, caller, failure family, mẫu số và hậu quả |
-| “HTTP 4xx là lỗi của client, không phải server.” | Provider đổi contract có thể làm request hợp lệ cũ bị từ chối |
-| “HTTP 5xx chứng minh database đang lỗi.” | Cần kiểm tra edge/app/dependency, không đoán root cause |
-| “Một request lỗi là một operation thất bại.” | Retry và async có thể khiến HTTP và business outcomes khác nhau |
-| “202 nghĩa là công việc đã xong.” | 202 chỉ accepted theo contract, terminal state nằm ở workflow |
-| “200 nghĩa dữ liệu luôn fresh.” | Response có thể chứa dữ liệu stale được công bố |
-| “504 nghĩa backend chưa commit.” | Timeout có thể xảy ra sau commit; cần idempotency/đối soát |
-| “Cứ retry POST sau 503 là an toàn.” | Cần biết idempotency, state và retry budget |
-| “Error log count là failed request count.” | Một request có thể tạo nhiều logs hoặc không có log |
-| “Có trace ID là biết đầy đủ mọi span.” | Sampling, context loss và instrumentation gaps vẫn có |
-| “HTTP 404 tăng là website đang hỏng.” | Có thể là scanner, resource missing hoặc route regression |
-| “Route label nên chứa URI đầy đủ để dễ tìm.” | Tạo high cardinality và nguy cơ PII/token leakage |
-| “Caller ID từ request header là đáng tin.” | Cần verified identity; header tự khai có thể giả |
-| “Cứ thêm mọi tenant ID vào metrics để phân tích.” | Cardinality và privacy; drilldown bằng log có quyền |
-| “Severity ERROR chứng minh có incident.” | Cần đánh giá volume, impact, behavior và các tín hiệu khác |
-| “Alert 50% lỗi luôn khẩn hơn 1%.” | Mẫu số và mức nghiêm trọng nghiệp vụ quyết định |
-| “Đã hết 5xx là hết sự cố.” | Có thể còn backlog, unknown outcomes, dữ liệu sai hoặc lộ |
-| “Chỉ metrics là đủ tìm root cause.” | Cần traces, logs, dependency evidence và đối soát |
-| “Log request body đầy đủ sẽ giúp điều tra mọi lỗi.” | Có thể lộ token, PII và tăng chi phí lớn |
-| “Gắn nhãn carrier down khi thấy một timeout.” | Chỉ có thể nêu failure trực tiếp; root cause cần xác minh |
-| “Thêm chỉ số mới không gây rủi ro.” | Metrics label, exporter failure và retention cũng cần kiểm thử |
-| “Có nhiều 422 thì nên nới validation cho xong.” | Có thể làm sai hợp đồng/bảo mật; cần phân biệt regression |
+| "5% API errors" is self-sufficient for action | Must know operation, caller, failure family, denominator, and consequences |
+| "HTTP 4xx is the client's fault, not the server's." | A provider contract change can cause previously valid requests to be rejected |
+| "HTTP 5xx proves the database is down." | Must check edge/app/dependency; do not guess root cause |
+| "One failed request means one failed operation." | Retries and async flows make HTTP and business outcomes diverge |
+| "202 means the work is done." | 202 only means accepted per contract; terminal state lies in the workflow |
+| "200 means data is always fresh." | Responses can contain published stale data |
+| "504 means the backend did not commit." | Timeouts can happen after commit; idempotency/reconciliation is needed |
+| "Retrying POST after 503 is always safe." | Requires knowing idempotency, state, and retry budgets |
+| "Error log count equals failed request count." | One request can emit many logs or zero logs |
+| "Having a trace ID means all spans are present." | Sampling, context loss, and instrumentation gaps still occur |
+| "Rising HTTP 404 means the website is broken." | Could be scanners, missing resources, or a route regression |
+| "Route labels should contain full URIs for easy lookup." | Causes high cardinality and PII/token leakage risk |
+| "Caller ID from request headers is trustworthy." | Needs verified identity; self-declared headers can be spoofed |
+| "Put every tenant ID into metrics for analysis." | Cardinality and privacy issues; drill down via authorized logs |
+| "ERROR severity proves an incident exists." | Must evaluate volume, impact, behavior, and other signals |
+| "A 50% error alert is always more urgent than 1%." | Denominator and business severity determine urgency |
+| "Once 5xx stops, the incident is over." | Backlogs, unknown outcomes, bad data, or leaks may remain |
+| "Metrics alone suffice to find root cause." | Need traces, logs, dependency evidence, and reconciliation |
+| "Logging full request bodies helps debug every error." | Risks leaking tokens, PII, and inflating costs |
+| "Label 'carrier down' upon seeing one timeout." | Can state only the direct failure; root cause needs verification |
+| "Adding a new metric carries no risk." | Metric labels, exporter failures, and retention also require testing |
+| "If 422s are high, just loosen validation." | Can break contracts/security; must distinguish regressions |
 
-## 23. Checklist vận hành: phân loại lỗi có thể hành động
+## 23. Operational Checklist: Actionable Error Classification
 
-### 23.1. Thiết kế taxonomy và dữ liệu
+### 23.1. Designing the Taxonomy and Data
 
-1. **Mỗi HTTP operation có định danh ổn định**: method + route template, không dùng raw URI.
-2. **Caller identity đáng tin**: phân nhóm từ credential đã xác minh, không tin header tự khai.
-3. **Phân tách các lớp lỗi**: validation, authn, authz, business, quota, capacity, dependency, storage, deployment, transport, unknown.
-4. **Public error contract và internal error taxonomy** có mapping rõ; không lộ chi tiết nhạy cảm.
-5. **Trạng thái outcome đủ diễn đạt uncertain/pending**, không ép mọi attempt thành success/failure.
-6. **Đơn vị đo rõ**: HTTP attempts, logical operations và business outcomes được tách.
-7. **Nhãn metrics có budget/cardinality policy**, không đưa resource ID, token hoặc PII vào.
-8. **Retention/access control** cho logs, traces, metrics, audit và forensic evidence được thiết kế.
+1. **Every HTTP operation has a stable identifier**: method + route template, never raw URI.
+2. **Trustworthy caller identity**: grouped from verified credentials, not self-declared headers.
+3. **Separate error classes**: validation, authn, authz, business, quota, capacity, dependency, storage, deployment, transport, unknown.
+4. **Public error contract and internal error taxonomy** have clear mappings; never leak sensitive details.
+5. **Outcome states adequately express uncertain/pending**, without forcing every attempt into success/failure.
+6. **Clear measurement units**: HTTP attempts, logical operations, and business outcomes separated.
+7. **Metric labels have a budget/cardinality policy**, excluding resource IDs, tokens, or PII.
+8. **Retention/access control** designed for logs, traces, metrics, audits, and forensic evidence.
 
-### 23.2. Instrumentation và kiểm chứng
+### 23.2. Instrumentation and Verification
 
-9. Gateway và backend có **điểm đo/owner** rõ, không đếm trùng attempts.
-10. HTTP status/error code được phân loại nhất quán trên các service versions.
-11. Có **request ID/trace context** được kiểm soát tại ingress và propagation hợp lệ.
-12. Có telemetry cho **queue, worker, dependency, unknown outcomes và degraded responses** nếu luồng sử dụng.
-13. Async tracing dùng links/correlation, không kéo dài HTTP span không đúng nghĩa.
-14. Sampling không làm méo mẫu số SLI; có khả năng điều tra request quan trọng.
-15. Test không log credential, raw body nhạy cảm, token, signing secret và PII ngoài policy.
-16. Có test route normalization và hạn chế cardinality trước khi rollout nhãn mới.
-17. Có kiểm thử lỗi hiếm: timeout sau commit, queue chưa durable, cache stale, webhook replay.
-18. Có metrics/traces đủ để phân biệt proxy status với app/dependency outcome.
+9. Gateway and backend have clear **measurement points/owners**, avoiding double-counting attempts.
+10. HTTP statuses/error codes are classified consistently across service versions.
+11. **Request IDs/trace contexts** are controlled at ingress with valid propagation.
+12. Telemetry covers **queues, workers, dependencies, unknown outcomes, and degraded responses** where flows use them.
+13. Async tracing uses links/correlation, without stretching HTTP spans inaccurately.
+14. Sampling does not distort SLI denominators; critical requests remain investigable.
+15. Tests ensure no logging of credentials, sensitive raw bodies, tokens, signing secrets, or PII outside policy.
+16. Route normalization and cardinality bounds are tested before rolling out new labels.
+17. Rare failures are tested: timeout after commit, non-durable queue, stale cache, webhook replay.
+18. Metrics/traces are sufficient to distinguish proxy status from app/dependency outcomes.
 
-### 23.3. Dashboard, cảnh báo và runbook
+### 23.3. Dashboards, Alerts, and Runbooks
 
-19. Dashboard drilldown được **route → caller cohort → error family → trace/operation**.
-20. Tỷ lệ lỗi luôn kèm **request count, time window và eligible denominator**.
-21. 4xx được phân nhóm theo contract/auth/quota/state; không gộp chung với service availability.
-22. Có alert cho **data integrity/security** độc lập ngưỡng 5xx.
-23. Có SLI cho async terminal completion, backlog và unknown outcome age khi cần.
-24. Alert có owner, runbook, ngưỡng và hành động/điểm chuyển cấp rõ.
-25. Runbook yêu cầu xác minh nguyên nhân, không khẳng định root cause qua HTTP status.
-26. Có cơ chế rollback/feature flag/capacity control **được phê duyệt** để giảm ảnh hưởng.
-27. Có quy trình đối soát sau sự cố để xử lý lệnh ghi kết quả chưa rõ.
-28. Chỉ đóng incident khi request health **và** hậu quả nghiệp vụ còn tồn đã được xử lý hoặc có owner cam kết.
+19. Dashboards drill down **route → caller cohort → error family → trace/operation**.
+20. Error rates always pair with **request count, time window, and eligible denominator**.
+21. 4xx errors are grouped by contract/auth/quota/state; not lumped into service availability.
+22. Alerts exist for **data integrity/security** independent of 5xx thresholds.
+23. SLIs exist for async terminal completion, backlog, and unknown outcome age where needed.
+24. Alerts define owner, runbook, threshold, and clear actions/escalation paths.
+25. Runbooks require cause verification rather than asserting root cause from HTTP status.
+26. **Approved** rollback/feature flag/capacity control mechanisms exist to reduce impact.
+27. Post-incident reconciliation workflows exist to handle write commands with uncertain results.
+28. Close incidents only once request health **and** remaining business consequences are resolved or owned.
 
-## 24. Tổng kết
+## 24. Summary
 
-**Phân loại lỗi theo endpoint, bên gọi và nguyên nhân có thể hành động** biến các con số HTTP rời rạc thành thông tin vận hành hữu ích. Một hệ thống API tốt cần biết **operation nào** chịu ảnh hưởng, **nhóm caller đã xác minh nào** bị tác động và **failure layer/error family nào** đang có bằng chứng; từ đó dẫn tới owner, test, runbook hoặc biện pháp phục hồi phù hợp.
+**Classifying errors by endpoint, caller, and actionable cause** turns scattered HTTP numbers into useful operational intelligence. A solid API system needs to know **which operation** is affected, **which verified caller group** is impacted, and **which failure layer/error family** has supporting evidence—leading straight to the right owner, tests, runbook, or remediation measure.
 
-Không nên suy root cause chỉ từ HTTP status, đếm log như failed request, xem `202` là business success hay kết luận một `504` chứng minh thao tác ghi chưa thực hiện. Những luồng có retry, webhook và tác vụ dài cần phân biệt **HTTP attempts, logical operations, terminal outcomes và những kết quả chưa rõ phải đối soát**. Cache, dữ liệu stale, authorization và phiên bản consumer cũng có thể làm API gây sai quyết định dù server vẫn trả 2xx.
+Do not infer root cause from HTTP status alone, count logs as failed requests, treat `202` as business success, or conclude a `504` proves a write did not execute. Flows with retries, webhooks, and long-running jobs must distinguish **HTTP attempts, logical operations, terminal outcomes, and uncertain results needing reconciliation**. Caching, stale data, authorization, and consumer versions can also cause wrong API decisions even when the server returns 2xx.
 
-Cuối cùng, **metrics cho biết phạm vi và xu hướng, traces giúp lần theo đường xử lý, logs cung cấp chứng cứ theo request, dữ liệu nghiệp vụ xác nhận hậu quả**. Kết hợp taxonomy nhất quán, bảo vệ thông tin riêng tư, ma trận kiểm thử, dashboard theo operation/caller và cảnh báo có runbook sẽ giúp đội tích hợp **phát hiện đúng vấn đề, ưu tiên đúng hậu quả và khôi phục đúng hợp đồng API mà các bên đang dựa vào**.
-
+Ultimately, **metrics show scope and trends, traces follow execution paths, logs supply per-request evidence, and business data confirms consequences**. Combining a consistent taxonomy, privacy protection, test matrices, per-operation/caller dashboards, and runbook-backed alerts helps integration teams **detect the right issues, prioritize the right consequences, and restore the exact API contract the parties rely on**.

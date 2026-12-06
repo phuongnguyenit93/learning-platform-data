@@ -1,33 +1,33 @@
-# Thiết kế metadata tùy chỉnh và xử lý kiểu chưa hỗ trợ
+# Designing Custom Metadata and Handling Unsupported Types
 
-Trong Spring RSocket, metadata mang thông tin phụ trợ đi kèm message, chẳng hạn route, tracing, locale, tenant context hoặc thông tin xác thực theo cơ chế bảo mật đã cấu hình. Data thường chứa nội dung nghiệp vụ; metadata mô tả ngữ cảnh để responder định tuyến hoặc xử lý message.
+In Spring RSocket, metadata carries auxiliary information accompanying a message, such as route, tracing, locale, tenant context, or authentication information according to the configured security mechanism. Data typically holds business content; metadata describes context so the responder can route or process the message.
 
-Spring hỗ trợ metadata chuẩn như routing metadata, đồng thời cho phép ứng dụng định nghĩa MIME type và kiểu Java riêng. Để sử dụng custom metadata, hai phía cần thống nhất định dạng, đăng ký encoder/decoder và cấu hình **MetadataExtractor** để chuyển metadata nhận được thành các giá trị có tên, sau đó handler có thể đọc qua **@Header** hoặc **@Headers**.
+Spring supports standard metadata such as routing metadata while allowing applications to define custom MIME types and Java types. To use custom metadata, both sides must agree on the format, register encoders/decoders, and configure **MetadataExtractor** to turn received metadata into named values, which handlers can then read via **@Header** or **@Headers**.
 
-Nếu kiểu metadata chưa được hỗ trợ, Spring không tự đoán cách serialize một object bất kỳ. Cần bổ sung codec tương thích hoặc chọn biểu diễn đơn giản như String, byte[] hay ByteBuffer. Việc thiết kế rõ hợp đồng metadata giúp client/server tương thích, tránh lỗi decode và không biến metadata thành một kênh truyền dữ liệu nghiệp vụ tùy tiện.
+If a metadata type is not yet supported, Spring does not guess how to serialize an arbitrary object. You must add a compatible codec or choose a simple representation such as `String`, `byte[]`, or `ByteBuffer`. Designing a clear metadata contract keeps client/server compatible, avoids decode errors, and prevents metadata from turning into an arbitrary channel for business data.
 
-## 1. Metadata dùng để làm gì?
+## 1. What Is Metadata Used For?
 
-Một RSocket message có thể mang hai phần:
+An RSocket message can carry two parts:
 
-- **Data:** nội dung chính của request hoặc response, thường là DTO nghiệp vụ.
-- **Metadata:** thông tin bổ sung phục vụ routing, bảo mật, tracing, định dạng hoặc ngữ cảnh xử lý.
+- **Data:** the main content of the request or response, usually a business DTO.
+- **Metadata:** supplementary information for routing, security, tracing, formatting, or processing context.
 
-Ví dụ một request tra cứu đơn hàng có thể có:
+For example, an order lookup request might have:
 
-| Thành phần | Giá trị ví dụ | Mục đích |
+| Component | Example value | Purpose |
 |---|---|---|
-| Route metadata | orders.find | Chọn handler |
-| Data | FindOrderRequest | Mã đơn hàng và tham số truy vấn |
+| Route metadata | orders.find | Select handler |
+| Data | FindOrderRequest | Order ID and query parameters |
 | Custom metadata | RequestContext | Tenant, locale, trace ID |
 
-Không nên đưa toàn bộ DTO nghiệp vụ vào metadata. Data là nơi phù hợp cho nội dung mà handler cần xử lý như một phần của thao tác. Metadata phù hợp với thông tin phụ trợ, thường nhỏ và có ý nghĩa xuyên suốt nhiều route.
+Do not put entire business DTOs into metadata. Data is the proper place for content that the handler processes as part of the operation. Metadata is suited for auxiliary information that is typically small and meaningful across many routes.
 
-Metadata cũng không tự trở thành thông tin đáng tin cậy. Giá trị tenant, user hoặc role do client gửi vẫn phải được xác thực và phân quyền ở server.
+Nor does metadata automatically become trustworthy information. Client-sent tenant, user, or role values must still be authenticated and authorized on the server.
 
-## 2. MIME type xác định cách diễn giải metadata
+## 2. MIME Types Determine How Metadata Is Interpreted
 
-Mỗi metadata entry có một MIME type để receiver biết định dạng byte. Ví dụ:
+Each metadata entry has a MIME type so the receiver knows the byte format. For example:
 
 ~~~java
 MimeType contextMimeType = MimeType.valueOf(
@@ -35,30 +35,30 @@ MimeType contextMimeType = MimeType.valueOf(
 );
 ~~~
 
-Tên MIME type nên mô tả định dạng và phiên bản hợp đồng. Hậu tố +json thể hiện nội dung được serialize bằng JSON; v1 cho biết phiên bản schema ứng dụng.
+The MIME type name should describe the format and contract version. The `+json` suffix indicates the content is serialized as JSON; `v1` indicates the application schema version.
 
-Các nguyên tắc khi chọn MIME type:
+Principles when choosing a MIME type:
 
-- Dùng tên ổn định, có namespace riêng của ứng dụng.
-- Chọn định dạng mà hai phía có encoder và decoder tương thích.
-- Có phiên bản khi schema có thể thay đổi không tương thích.
-- Không dùng cùng một MIME type cho hai cấu trúc byte khác nhau.
-- Không giả định MIME type là bằng chứng xác thực hoặc quyền truy cập.
+- Use stable names with an application-specific namespace.
+- Choose a format for which both sides have compatible encoders and decoders.
+- Include versioning when the schema can undergo incompatible changes.
+- Do not use the same MIME type for two different byte structures.
+- Do not assume a MIME type serves as proof of authentication or access rights.
 
-Spring RSocket mặc định dùng **composite metadata** cho metadata của kết nối. Composite metadata cho phép nhiều entry độc lập cùng xuất hiện trong một message, mỗi entry có MIME type riêng. Ví dụ một message có thể mang routing metadata, authentication metadata và tracing metadata.
+Spring RSocket uses **composite metadata** by default for connection metadata. Composite metadata lets multiple independent entries appear in the same message, each with its own MIME type. For instance, a message can carry routing metadata, authentication metadata, and tracing metadata.
 
-Nếu ứng dụng dùng một metadata MIME type đơn thay cho composite metadata, toàn bộ metadata được diễn giải như một khối theo MIME type đó. Khi đó không thể mặc định rằng các entry khác nhau sẽ tự được tách ra.
+If an application uses a single metadata MIME type instead of composite metadata, the entire metadata is interpreted as one block under that MIME type. You cannot assume separate entries will be split automatically.
 
-## 3. Composite metadata và metadata đơn
+## 3. Composite Metadata vs. Single Metadata
 
-Hai cách tổ chức thường gặp:
+Two common organization patterns:
 
-| Cách tổ chức | Đặc điểm | Khi phù hợp |
+| Pattern | Characteristics | When appropriate |
 |---|---|---|
-| Composite metadata | Nhiều entry, mỗi entry có MIME type riêng | Route, tracing và context độc lập trong cùng message |
-| Metadata đơn | Một khối metadata theo một MIME type | Một envelope riêng do ứng dụng kiểm soát |
+| Composite metadata | Multiple entries, each with its own MIME type | Independent route, tracing, and context in one message |
+| Single metadata | One metadata block under a single MIME type | A single application-controlled envelope |
 
-Ví dụ composite metadata có thể chứa:
+For example, composite metadata can contain:
 
 ~~~text
 Composite Metadata
@@ -70,9 +70,9 @@ Composite Metadata
         └── trace-8f31
 ~~~
 
-Trong Spring RSocketRequester, composite metadata là mặc định. Vì vậy có thể thêm nhiều metadata entry bằng RequestSpec.metadata(value, mimeType). Mỗi giá trị phải được một Encoder phù hợp hỗ trợ.
+In Spring `RSocketRequester`, composite metadata is the default. Therefore, multiple metadata entries can be added via `RequestSpec.metadata(value, mimeType)`. Each value must be supported by an appropriate Encoder.
 
-Ví dụ:
+Example:
 
 ~~~java
 Mono<OrderView> response = requester
@@ -89,29 +89,29 @@ Mono<OrderView> response = requester
     .retrieveMono(OrderView.class);
 ~~~
 
-Nếu dùng một metadata MIME type đơn, hãy thiết kế một envelope có schema rõ ràng và cấu hình MetadataExtractor phù hợp với toàn bộ khối đó. Không trộn cách gửi composite với cách giải mã metadata đơn.
+If using a single metadata MIME type, design an envelope with an explicit schema and configure `MetadataExtractor` to match the entire block. Do not mix composite sending patterns with single-metadata decoding.
 
-## 4. Phân biệt metadata của request và metadata của connection
+## 4. Distinguishing Request Metadata and Connection Metadata
 
-Metadata có thể xuất hiện ở các phạm vi khác nhau:
+Metadata can appear at different scopes:
 
-- **Request metadata:** gắn với một tương tác cụ thể, ví dụ trace ID hoặc locale cho request orders.find.
-- **SETUP metadata:** được gửi khi tạo kết nối, phù hợp với ngữ cảnh cấp phiên nếu ứng dụng cần xử lý trong giai đoạn kết nối.
-- **Metadata Push:** thông báo metadata ở phạm vi kết nối bằng frame METADATA_PUSH, không gắn với một request route riêng.
+- **Request metadata:** tied to a specific interaction, such as trace ID or locale for an `orders.find` request.
+- **SETUP metadata:** sent when creating the connection, suited for session-level context if the application needs to handle it during connection establishment.
+- **Metadata Push:** connection-scoped metadata notification via the `METADATA_PUSH` frame, not tied to a specific request route.
 
-Trong RSocketRequester:
+In `RSocketRequester`:
 
-- RequestSpec.metadata(value, mimeType) thêm metadata cho request hiện tại.
-- Builder.setupMetadata(value, mimeType) thêm metadata vào SETUP.
-- Metadata Push dùng API sendMetadata().
+- `RequestSpec.metadata(value, mimeType)` adds metadata for the current request.
+- `Builder.setupMetadata(value, mimeType)` adds metadata to `SETUP`.
+- Metadata Push uses the `sendMetadata()` API.
 
-Không dùng setup metadata cho dữ liệu thay đổi theo từng request, chẳng hạn trace ID của mỗi thao tác. Ngược lại, thông tin chỉ thuộc ngữ cảnh kết nối có thể được trao đổi trong SETUP nếu hợp đồng và cơ chế xác thực của ứng dụng quy định như vậy.
+Do not use setup metadata for data that changes per request, such as each operation's trace ID. Conversely, information belonging strictly to connection context can be exchanged in `SETUP` if the application's contract and authentication mechanism specify it.
 
-## 5. Gửi custom metadata bằng RSocketRequester
+## 5. Sending Custom Metadata with RSocketRequester
 
-Để gửi object Java làm metadata, RSocketStrategies phải có Encoder tương thích với kiểu object và MIME type đã chọn.
+To send a Java object as metadata, `RSocketStrategies` must have an Encoder compatible with the object type and chosen MIME type.
 
-Ví dụ DTO:
+DTO example:
 
 ~~~java
 public record RequestContext(
@@ -121,7 +121,7 @@ public record RequestContext(
 ) {}
 ~~~
 
-Client gửi custom metadata:
+Client sends custom metadata:
 
 ~~~java
 private static final MimeType CONTEXT_MIME =
@@ -141,20 +141,20 @@ Mono<OrderView> findOrder(
 }
 ~~~
 
-Trong ví dụ này:
+In this example:
 
-- route(...) chọn handler.
-- metadata(context, CONTEXT_MIME) thêm một metadata entry độc lập.
-- data(...) cung cấp nội dung nghiệp vụ.
-- retrieveMono(...) nhận một response.
+- `route(...)` selects the handler.
+- `metadata(context, CONTEXT_MIME)` adds an independent metadata entry.
+- `data(...)` supplies the business payload.
+- `retrieveMono(...)` receives a single response.
 
-Đây là cách gửi metadata theo từng request. Client và server cần thống nhất MIME type, schema và codec. Nếu Encoder không hỗ trợ RequestContext với MIME type đó, request có thể lỗi ngay ở bước encode metadata.
+This is how per-request metadata is sent. Client and server must agree on the MIME type, schema, and codec. If the Encoder does not support `RequestContext` with that MIME type, the request can fail immediately during metadata encoding.
 
-## 6. Đăng ký Encoder và Decoder cho kiểu tùy chỉnh
+## 6. Registering Encoders and Decoders for Custom Types
 
-RSocketStrategies quản lý các Encoder và Decoder dùng cho data cũng như metadata. Các codec cơ bản từ spring-core hỗ trợ một số kiểu đơn giản như String, byte[] và ByteBuffer. Để encode/decode DTO JSON, có thể bổ sung codec từ spring-web.
+`RSocketStrategies` manages the Encoders and Decoders used for both data and metadata. Core codecs from `spring-core` support simple types such as `String`, `byte[]`, and `ByteBuffer`. To encode/decode JSON DTOs, codecs from `spring-web` can be added.
 
-Ví dụ cấu hình JSON:
+JSON configuration example:
 
 ~~~java
 RSocketStrategies strategies = RSocketStrategies.builder()
@@ -165,13 +165,13 @@ RSocketStrategies strategies = RSocketStrategies.builder()
     .build();
 ~~~
 
-Jackson2JsonEncoder chuyển object phù hợp thành JSON; Jackson2JsonDecoder chuyển JSON thành kiểu Java mà extractor yêu cầu. Cần có dependency spring-web và Jackson tương ứng trong ứng dụng.
+`Jackson2JsonEncoder` converts eligible objects into JSON; `Jackson2JsonDecoder` converts JSON into the Java type requested by the extractor. Appropriate `spring-web` and Jackson dependencies are required in the application.
 
-Nếu dùng CBOR hoặc Protobuf, hãy đăng ký encoder/decoder tương ứng thay cho JSON. Không đăng ký một codec chỉ vì nó có thể xử lý data; phải xác nhận codec đó cũng hỗ trợ MIME type và kiểu metadata cần gửi/nhận.
+If using CBOR or Protobuf, register the corresponding encoder/decoder instead of JSON. Do not register a codec solely because it handles data; verify that it also supports the MIME types and metadata types to be sent/received.
 
-### Dùng cùng RSocketStrategies ở server
+### Using the same RSocketStrategies on the server
 
-Khi cấu hình RSocketMessageHandler trực tiếp, gắn strategies vào handler. Ví dụ dưới đây giả định bean strategies đã được tạo từ builder ở trên:
+When configuring `RSocketMessageHandler` directly, attach the strategies to the handler. The example below assumes the `strategies` bean was created from the builder above:
 
 ~~~java
 @Configuration
@@ -190,17 +190,17 @@ public class RSocketServerConfiguration {
 }
 ~~~
 
-Trong Spring Boot, hãy tích hợp cấu hình custom vào RSocketStrategies/RSocketMessageHandler do ứng dụng sử dụng, tránh tạo hai bộ cấu hình codec khác nhau mà không biết server đang dùng bộ nào. Nếu client và server nằm trong cùng ứng dụng, RSocketStrategies có thể được dùng lại khi hợp đồng codec giống nhau.
+In Spring Boot, integrate custom configuration into the `RSocketStrategies`/`RSocketMessageHandler` used by the application, avoiding two separate codec setups without knowing which one the server uses. If client and server run in the same application, `RSocketStrategies` can be reused when the codec contract is identical.
 
-## 7. MetadataExtractor chuyển metadata thành header
+## 7. MetadataExtractor Converts Metadata into Headers
 
-Việc đăng ký Decoder mới chỉ cho Spring biết cách giải mã byte thành object. Để handler truy cập object đó bằng tên, cần cấu hình **MetadataExtractor**.
+Registering a Decoder only tells Spring how to decode bytes into an object. For handlers to access that object by name, **MetadataExtractor** must be configured.
 
-MetadataExtractor nhận metadata đã serialize và tạo các cặp name-value. Trong Spring, những giá trị này có thể được truy cập như message header bằng @Header hoặc @Headers.
+`MetadataExtractor` receives serialized metadata and produces name-value pairs. In Spring, these values can be accessed as message headers using `@Header` or `@Headers`.
 
-**DefaultMetadataExtractor** có sẵn hỗ trợ routing metadata với MIME type message/x.rsocket.routing.v0 và lưu route dưới key route. Với MIME type khác, cần đăng ký kiểu đích và tên header bằng MetadataExtractorRegistry.metadataToExtract(...).
+**DefaultMetadataExtractor** includes built-in support for routing metadata with MIME type `message/x.rsocket.routing.v0` and stores the route under key `route`. For other MIME types, you must register the target type and header name via `MetadataExtractorRegistry.metadataToExtract(...)`.
 
-Ví dụ:
+Example:
 
 ~~~java
 MimeType CONTEXT_MIME = MimeType.valueOf(
@@ -221,19 +221,19 @@ RSocketStrategies strategies = RSocketStrategies.builder()
     .build();
 ~~~
 
-Đây là phần cấu hình đầy đủ được ghép từ codec ở mục trước và đăng ký extractor. Nếu đã có bean RSocketStrategies, hãy thêm metadataExtractorRegistry vào cùng builder hiện tại thay vì khai báo một bean trùng tên.
+This is the complete configuration combining the codecs from the previous section with extractor registration. If an `RSocketStrategies` bean already exists, add `metadataExtractorRegistry` to the current builder rather than declaring a duplicate bean.
 
-Lời gọi metadataToExtract(...) có ba ý nghĩa:
+The `metadataToExtract(...)` call specifies three things:
 
-1. CONTEXT_MIME xác định entry nào cần giải mã.
-2. RequestContext.class xác định kiểu Java đích.
-3. requestContext là tên key được đưa vào map header.
+1. `CONTEXT_MIME` identifies which entry to decode.
+2. `RequestContext.class` specifies the target Java type.
+3. `requestContext` is the key name placed in the header map.
 
-Nếu chưa đăng ký entry này, DefaultMetadataExtractor không tự đoán rằng một MIME type tùy chỉnh cần được chuyển thành RequestContext. Kết quả có thể không xuất hiện dưới header requestContext mà handler mong đợi.
+Without registering this entry, `DefaultMetadataExtractor` will not guess that a custom MIME type should be turned into `RequestContext`. As a result, it may not appear under the `requestContext` header the handler expects.
 
-## 8. Đọc custom metadata trong @MessageMapping
+## 8. Reading Custom Metadata in @MessageMapping
 
-Sau khi extractor đăng ký key requestContext, handler có thể nhận giá trị bằng @Header:
+After the extractor registers key `requestContext`, the handler can receive the value via `@Header`:
 
 ~~~java
 @Controller
@@ -259,7 +259,7 @@ public class OrderController {
 }
 ~~~
 
-Nếu cần nhiều metadata entry, có thể dùng @Headers để nhận map:
+If multiple metadata entries are needed, `@Headers` can be used to receive the map:
 
 ~~~java
 @MessageMapping("orders.find")
@@ -278,13 +278,13 @@ public Mono<OrderView> find(
 }
 ~~~
 
-@Header lấy một giá trị đã được extractor đăng ký; nó không tự giải mã một MIME type bất kỳ. Nếu header bắt buộc mà metadata không được gửi hoặc không được extract, cần xử lý rõ trường hợp thiếu thay vì giả định giá trị luôn có mặt.
+`@Header` retrieves a value registered by the extractor; it does not decode arbitrary MIME types on its own. If a header is required and metadata was not sent or not extracted, handle the missing case explicitly instead of assuming the value is always present.
 
-## 9. Khi metadata có kiểu generic hoặc cần ánh xạ tùy chỉnh
+## 9. When Metadata Has Generic Types or Needs Custom Mapping
 
-metadataToExtract(...) hỗ trợ Class, ParameterizedTypeReference và mapper tùy chỉnh. Điều này hữu ích khi metadata là một map hoặc một envelope có nhiều trường cần đưa thành các header riêng.
+`metadataToExtract(...)` supports `Class`, `ParameterizedTypeReference`, and custom mappers. This is useful when metadata is a map or an envelope containing multiple fields that should become separate headers.
 
-Ví dụ metadata JSON chứa tenant và locale:
+Example JSON metadata containing tenant and locale:
 
 ~~~json
 {
@@ -294,7 +294,7 @@ Ví dụ metadata JSON chứa tenant và locale:
 }
 ~~~
 
-Có thể đăng ký kiểu generic và mapper:
+You can register the generic type and mapper:
 
 ~~~java
 private static final MimeType MAP_MIME = MimeType.valueOf(
@@ -320,28 +320,28 @@ RSocketStrategies rsocketStrategies() {
 }
 ~~~
 
-Mapper cho phép kiểm soát tên và số lượng header đầu ra. Không nên đưa toàn bộ map không kiểm soát vào message header nếu chỉ cần một vài trường. Hãy chọn những giá trị handler thực sự sử dụng và validate chúng trước khi xử lý nghiệp vụ.
+The mapper lets you control the names and number of output headers. Avoid dumping an entire unvalidated map into message headers when only a few fields are needed. Pick the values the handler actually uses and validate them before business processing.
 
-## 10. Xử lý khi kiểu metadata chưa được hỗ trợ
+## 10. Handling Unsupported Metadata Types
 
-Một kiểu metadata có thể chưa được hỗ trợ ở nhiều cấp khác nhau. Cần xác định đúng nguyên nhân trước khi sửa.
+A metadata type can lack support at several levels. Identify the exact cause before fixing it.
 
-| Tình huống | Nguyên nhân | Cách xử lý |
+| Situation | Cause | Resolution |
 |---|---|---|
-| Không encode được object khi gửi | Không có Encoder phù hợp với kiểu/MIME type | Đăng ký Encoder hoặc đổi sang kiểu đã hỗ trợ |
-| Không decode được metadata khi nhận | Không có Decoder tương thích | Đăng ký Decoder cho MIME type |
-| Decode được nhưng handler không thấy header | Chưa đăng ký metadataToExtract hoặc mapper chưa đưa key vào output map | Cấu hình MetadataExtractorRegistry |
-| Generic type bị mất thông tin | Dùng Class cho kiểu đã bị type erasure | Dùng ParameterizedTypeReference |
-| MIME type không được peer hỗ trợ | Hai bên không thống nhất hợp đồng | Thống nhất MIME type, version và codec |
-| Chỉ có một metadata blob nhưng code mong composite entries | Sai cách tổ chức metadata | Dùng composite metadata hoặc extractor cho envelope đơn |
+| Cannot encode object when sending | No Encoder matches the type/MIME type | Register an Encoder or switch to a supported type |
+| Cannot decode metadata when receiving | No compatible Decoder | Register a Decoder for the MIME type |
+| Decodes, but handler sees no header | `metadataToExtract` not registered or mapper did not put key in output map | Configure `MetadataExtractorRegistry` |
+| Generic type loses information | Using `Class` for a type-erased generic | Use `ParameterizedTypeReference` |
+| MIME type unsupported by peer | Both sides disagree on contract | Align MIME type, version, and codec |
+| Single metadata blob received when code expects composite entries | Wrong metadata organization | Use composite metadata or an extractor for a single envelope |
 
-Không nên coi một object Java bất kỳ là metadata có thể tự serialize. Spring cần tìm được Encoder tương thích theo kiểu dữ liệu và MIME type. Ở chiều nhận, decoder phải có khả năng tạo đúng kiểu mà MetadataExtractor yêu cầu.
+Do not treat an arbitrary Java object as automatically serializable metadata. Spring must find a matching Encoder by data type and MIME type. On the receiving side, the decoder must be able to produce the type requested by `MetadataExtractor`.
 
-Hai trường hợp cần phân biệt: MIME type chưa được đăng ký thường không được DefaultMetadataExtractor ánh xạ thành header ứng dụng; MIME type đã đăng ký nhưng không có Decoder tương thích thì không thể giải mã thành kiểu đích và quá trình extract có thể phát sinh lỗi. Hãy kiểm tra cả registration lẫn danh sách decoder khi xử lý lỗi.
+Distinguish two cases: an unregistered MIME type is normally not mapped into an application header by `DefaultMetadataExtractor`; a registered MIME type without a compatible Decoder cannot be decoded into the target type and extraction may fail with an error. Check both registration and the decoder list when troubleshooting.
 
-### Dùng kiểu đơn giản làm fallback
+### Using simple types as a fallback
 
-Nếu chưa thể đăng ký codec cho một kiểu phức tạp, có thể biểu diễn metadata bằng String hoặc byte[] với MIME type đã thống nhất:
+If you cannot yet register a codec for a complex type, you can represent metadata as `String` or `byte[]` with an agreed MIME type:
 
 ~~~java
 String compactContext =
@@ -354,7 +354,7 @@ Mono<OrderView> response = requester
     .retrieveMono(OrderView.class);
 ~~~
 
-Cách này dùng codec String cơ bản, nhưng server vẫn cần đăng ký việc extract entry text/plain để handler nhận được header:
+This uses the basic `String` codec, but the server still must register extraction for the `text/plain` entry so the handler receives the header:
 
 ~~~java
 RSocketStrategies strategies = RSocketStrategies.builder()
@@ -366,15 +366,15 @@ RSocketStrategies strategies = RSocketStrategies.builder()
     .build();
 ~~~
 
-Handler nhận String qua @Header("compactContext") rồi tự parse và validate định dạng. Không nên tạo format chuỗi mơ hồ bằng cách nối tùy tiện các trường có thể chứa dấu phân tách. Nếu dùng text, hãy định nghĩa grammar rõ ràng hoặc dùng JSON/CBOR với codec phù hợp.
+The handler receives the `String` via `@Header("compactContext")` and parses and validates the format itself. Avoid creating ambiguous string formats by arbitrarily concatenating fields that might contain delimiters. If using text, define a clear grammar or use JSON/CBOR with an appropriate codec.
 
-Với dữ liệu nhị phân, có thể dùng byte[] hoặc ByteBuffer và MIME type riêng. Hãy quy định byte order, encoding, schema version và giới hạn kích thước.
+For binary data, `byte[]` or `ByteBuffer` with a dedicated MIME type can be used. Specify byte order, encoding, schema version, and size limits.
 
-## 11. Metadata đơn không dùng composite
+## 11. Single Metadata Without Composite
 
-Một số peer có thể không hỗ trợ composite metadata hoặc ứng dụng chọn một metadata envelope duy nhất. Khi đó toàn bộ metadata được decode theo một MIME type.
+Some peers may not support composite metadata, or the application may choose a single metadata envelope. In that case, all metadata is decoded under a single MIME type.
 
-Ví dụ server nhận JSON map làm metadata đơn. Có thể đăng ký mapper trong cấu hình RSocketStrategies như sau:
+For example, the server receives a JSON map as single metadata. You can register a mapper in `RSocketStrategies` configuration as follows:
 
 ~~~java
 RSocketStrategies strategies = RSocketStrategies.builder()
@@ -394,17 +394,17 @@ RSocketStrategies strategies = RSocketStrategies.builder()
     .build();
 ~~~
 
-Trong mô hình này, extractor giải mã một khối JSON và mapper quyết định header nào được tạo. Đây là cách xử lý phù hợp khi peer gửi một envelope duy nhất thay vì nhiều composite entries.
+In this model, the extractor decodes a single JSON block and the mapper decides which headers are created. This is appropriate when the peer sends a single envelope instead of multiple composite entries.
 
-Nếu cần route cùng nhiều metadata entry độc lập, composite metadata thường đơn giản hơn vì routing, tracing và context có thể dùng MIME type riêng. Khi đổi sang metadata đơn, phải thiết kế cách mang route và các giá trị phụ trợ trong cùng envelope theo hợp đồng riêng.
+When routing and multiple independent metadata entries are needed, composite metadata is usually simpler because routing, tracing, and context can use separate MIME types. When switching to single metadata, you must design how the route and auxiliary values are carried together inside the envelope under your own contract.
 
-## 12. Tự viết MetadataExtractor khi định dạng quá đặc biệt
+## 12. Writing a Custom MetadataExtractor When the Format Is Special
 
-Nếu metadata có định dạng proprietary hoặc cần giải mã theo quy tắc không thể biểu diễn bằng Decoder thông thường và mapper, có thể triển khai MetadataExtractor riêng.
+If metadata uses a proprietary format or requires decoding rules that cannot be expressed by a standard Decoder and mapper, you can implement a custom `MetadataExtractor`.
 
-MetadataExtractor nhận Payload và metadata MIME type của kết nối, sau đó trả về map các giá trị đã giải mã. Key route phải được đưa vào MetadataExtractor.ROUTE_KEY nếu extractor tự xử lý routing metadata; nếu bỏ qua route, Spring có thể không tìm được handler tương ứng.
+`MetadataExtractor` receives the `Payload` and the connection's metadata MIME type, and returns a map of decoded values. The route key must be placed under `MetadataExtractor.ROUTE_KEY` if the extractor handles routing metadata itself; omitting the route prevents Spring from finding the matching handler.
 
-Ví dụ khung triển khai:
+Skeleton implementation example:
 
 ~~~java
 public final class AcmeMetadataExtractor
@@ -417,16 +417,16 @@ public final class AcmeMetadataExtractor
 
         Map<String, Object> values = new HashMap<>();
 
-        // Giải mã metadata theo định dạng đã thống nhất.
-        // Nếu có route, phải đưa route vào MetadataExtractor.ROUTE_KEY.
-        // Các giá trị khác được lưu dưới key ổn định.
+        // Decode metadata according to the agreed format.
+        // If a route is present, put it into MetadataExtractor.ROUTE_KEY.
+        // Store other values under stable keys.
 
         return values;
     }
 }
 ~~~
 
-Sau đó cấu hình extractor:
+Then configure the extractor:
 
 ~~~java
 RSocketStrategies strategies = RSocketStrategies.builder()
@@ -434,71 +434,70 @@ RSocketStrategies strategies = RSocketStrategies.builder()
     .build();
 ~~~
 
-Chỉ nên tự triển khai extractor khi cơ chế đăng ký MIME type, decoder và mapper không đáp ứng. Custom extractor phải xử lý chính xác composite metadata nếu ứng dụng sử dụng định dạng đó; không được coi toàn bộ byte của composite metadata là một chuỗi hoặc JSON đơn.
+Only implement a custom extractor when MIME type registration, decoders, and mappers cannot meet the requirement. A custom extractor must properly parse composite metadata if the application uses that format; never treat all bytes of composite metadata as a single string or single JSON document.
 
-## 13. Validation, bảo mật và versioning metadata
+## 13. Validation, Security, and Metadata Versioning
 
-Metadata có thể ảnh hưởng đến tenant, tracing, routing hoặc bảo mật nên cần được kiểm soát như đầu vào không tin cậy.
+Metadata can affect tenant, tracing, routing, or security, so it must be treated as untrusted input.
 
-Các nguyên tắc:
+Principles:
 
-- Kiểm tra metadata bắt buộc có mặt và đúng kiểu.
-- Giới hạn kích thước metadata và từng trường.
-- Validate tenant/locale/trace ID theo định dạng đã quy định.
-- Không tin tenant ID hoặc user ID do client tự khai báo nếu chưa được xác thực.
-- Không ghi access token, secret hoặc dữ liệu cá nhân nhạy cảm vào log.
-- Chỉ extract những MIME type ứng dụng thực sự hỗ trợ.
-- Có version trong MIME type hoặc envelope khi schema thay đổi.
-- Quy định cách xử lý trường lạ, trường thiếu và phiên bản không tương thích.
+- Verify required metadata is present and of the right type.
+- Bound the size of metadata and individual fields.
+- Validate tenant/locale/trace IDs against defined formats.
+- Do not trust client-asserted tenant IDs or user IDs without authentication.
+- Do not log access tokens, secrets, or sensitive personal data.
+- Only extract MIME types the application explicitly supports.
+- Include a version in the MIME type or envelope when the schema changes.
+- Define how unknown fields, missing fields, and incompatible versions are handled.
 
-Metadata xác thực nên dùng cơ chế Spring Security/RSocket Security phù hợp. Việc metadata được decode thành một object Authentication hoặc RequestContext không tự chứng minh người gửi có quyền. Phải xác thực token/chứng thư và kiểm tra quyền truy cập route, tenant và tài nguyên.
+Authentication metadata should use Spring Security/RSocket Security mechanisms. Successfully decoding metadata into an `Authentication` or `RequestContext` object does not prove the sender has permissions. Tokens/certificates must be authenticated and access checked against routes, tenants, and resources.
 
-Khi thay đổi schema, ưu tiên thêm trường tùy chọn có default rõ ràng. Nếu đổi kiểu hoặc ý nghĩa trường hiện có, hãy phát hành MIME type version mới hoặc duy trì cơ chế tương thích trong giai đoạn chuyển đổi.
+When changing schemas, prefer adding optional fields with clear defaults. If changing the type or meaning of an existing field, release a new MIME type version or maintain compatibility mechanisms during the transition period.
 
-## 14. Kiểm thử custom metadata
+## 14. Testing Custom Metadata
 
-Nên kiểm tra cả encoder/decoder lẫn đường đi qua RSocket:
+Test both encoders/decoders and the path through RSocket:
 
-1. Encoder chuyển RequestContext thành byte theo CONTEXT_MIME.
-2. Decoder tạo lại RequestContext từ byte metadata.
-3. MetadataExtractor đăng ký key requestContext.
-4. Handler nhận đúng giá trị qua @Header.
-5. Metadata bị thiếu được xử lý theo hợp đồng.
-6. MIME type không hỗ trợ được phát hiện và báo lỗi rõ.
-7. Trường sai kiểu hoặc sai định dạng bị validation từ chối.
-8. Composite metadata có route và custom entries được giải mã đúng.
-9. Metadata đơn dùng mapper đúng với envelope.
-10. Cancellation/transport error không làm giữ lại buffer hoặc tài nguyên.
+1. Encoder converts `RequestContext` into bytes under `CONTEXT_MIME`.
+2. Decoder reconstructs `RequestContext` from metadata bytes.
+3. `MetadataExtractor` registers key `requestContext`.
+4. Handler receives the expected value via `@Header`.
+5. Missing metadata is handled per contract.
+6. Unsupported MIME types are detected and reported clearly.
+7. Fields with wrong types or invalid formats are rejected by validation.
+8. Composite metadata with route and custom entries is decoded properly.
+9. Single metadata applies the mapper properly to the envelope.
+10. Cancellation/transport errors do not leak buffers or resources.
 
-Có thể kiểm tra codec riêng bằng ObjectMapper hoặc Encoder/Decoder API, sau đó chạy integration test với RSocket client/server thật. Unit test mapper không đủ để xác nhận composite metadata được đóng gói và tách đúng qua transport.
+Codecs can be tested individually with `ObjectMapper` or `Encoder`/`Decoder` APIs, followed by integration tests with a real RSocket client/server. Mapper unit tests alone are insufficient to verify that composite metadata is framed and split properly over the transport.
 
-## 15. Checklist thiết kế metadata
+## 15. Metadata Design Checklist
 
-| Câu hỏi | Quyết định cần có |
+| Question | Decision required |
 |---|---|
-| Thông tin này có thực sự là metadata? | Phân biệt với data nghiệp vụ |
-| MIME type là gì? | Tên rõ ràng, có version |
-| Dùng composite hay metadata đơn? | Thống nhất giữa hai peer |
-| Java type nào được gửi? | DTO/primitive/binary có schema |
-| Encoder nào serialize? | Đăng ký theo MIME type |
-| Decoder nào deserialize? | Đăng ký theo MIME type |
-| MetadataExtractor tạo key nào? | Tên header ổn định |
-| Handler nhận bằng cách nào? | @Header hoặc @Headers |
-| Kiểu chưa hỗ trợ xử lý ra sao? | Bổ sung codec hoặc fallback có schema |
-| Ai xác thực giá trị? | Security và authorization phía server |
-| Giới hạn tài nguyên thế nào? | Size limit và validation |
-| Schema thay đổi ra sao? | Versioning và tương thích |
+| Is this information truly metadata? | Distinguish from business data |
+| What is the MIME type? | Clear, versioned name |
+| Use composite or single metadata? | Agreed between both peers |
+| Which Java type is sent? | DTO/primitive/binary with schema |
+| Which Encoder serializes it? | Registered per MIME type |
+| Which Decoder deserializes it? | Registered per MIME type |
+| Which key does `MetadataExtractor` produce? | Stable header name |
+| How does the handler receive it? | `@Header` or `@Headers` |
+| How are unsupported types handled? | Add codec or schema-defined fallback |
+| Who authenticates the value? | Server-side security and authorization |
+| How are resources bounded? | Size limits and validation |
+| How does the schema evolve? | Versioning and compatibility |
 
-## 16. Kết luận
+## 16. Conclusion
 
-Spring RSocket hỗ trợ metadata chuẩn và custom metadata thông qua MIME type, Encoder, Decoder và MetadataExtractor. Composite metadata cho phép nhiều entry độc lập cùng tồn tại; mỗi entry có MIME type riêng. DefaultMetadataExtractor nhận biết routing metadata, còn metadata tùy chỉnh cần được đăng ký bằng MetadataExtractorRegistry.metadataToExtract(...).
+Spring RSocket supports standard and custom metadata via MIME types, Encoders, Decoders, and `MetadataExtractor`. Composite metadata allows multiple independent entries to coexist, each with its own MIME type. `DefaultMetadataExtractor` recognizes routing metadata, while custom metadata must be registered via `MetadataExtractorRegistry.metadataToExtract(...)`.
 
-Khi gửi custom metadata, RSocketRequester cần Encoder tương thích. Khi nhận, RSocketStrategies cần Decoder và extractor để ánh xạ giá trị thành key mà handler có thể đọc bằng @Header hoặc @Headers. Nếu kiểu chưa được hỗ trợ, hãy đăng ký codec hoặc dùng biểu diễn đơn giản có MIME type và schema rõ ràng. Chỉ triển khai MetadataExtractor riêng khi định dạng đặc biệt thực sự cần thiết.
+When sending custom metadata, `RSocketRequester` needs a compatible Encoder. When receiving, `RSocketStrategies` needs a Decoder and extractor to map values to keys that handlers can read with `@Header` or `@Headers`. If a type is unsupported, register a codec or use a simple representation with an explicit MIME type and schema. Only implement a custom `MetadataExtractor` when a special format truly requires it.
 
-Thiết kế metadata tốt giúp giữ data tập trung vào nghiệp vụ, metadata tập trung vào ngữ cảnh, đồng thời bảo đảm hai peer hiểu cùng một hợp đồng. Kết hợp versioning, validation, giới hạn kích thước và bảo mật để metadata không trở thành nguồn lỗi decode hoặc lỗ hổng tin cậy trong hệ thống realtime.
+Good metadata design keeps data focused on business logic, metadata focused on context, and ensures both peers understand the same contract. Combine versioning, validation, size limits, and security so metadata does not become a source of decode errors or trust vulnerabilities in real-time systems.
 
-Tài liệu tham khảo:
+References:
 - [Spring Framework Reference – RSocket and MetadataExtractor](https://docs.spring.io/spring-framework/reference/rsocket.html)
 - [Spring Framework Javadoc – MetadataExtractorRegistry](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/messaging/rsocket/MetadataExtractorRegistry.html)
 - [Spring Framework Javadoc – RSocketStrategies.Builder](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/messaging/rsocket/RSocketStrategies.Builder.html)
-

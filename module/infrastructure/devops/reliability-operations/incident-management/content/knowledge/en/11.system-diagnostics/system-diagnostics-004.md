@@ -1,164 +1,164 @@
-# So sánh trạng thái trước và sau thời điểm bắt đầu sự cố
+# Compare State Before and After the Incident Start Time
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Xác định **thời điểm bắt đầu sự cố (T0)** theo tín hiệu người dùng và chỉ ra độ bất định khi phát hiện muộn, đồng hồ lệch hoặc dữ liệu quan sát bị trễ.
-- Thiết kế phép so sánh **trước – trong – sau sự cố** với baseline, khoảng thời gian, đơn vị đo và nhóm người dùng hoặc dịch vụ tương đương.
-- Kết hợp SLI nghiệp vụ, request rate, lỗi, độ trễ, saturation, logs, traces và lịch sử thay đổi để tìm **điểm phân kỳ** có thể kiểm chứng.
-- Nhận diện những bẫy như biến động theo giờ, thay đổi lưu lượng, sampling, tỷ lệ lỗi thiếu mẫu, nhãn phiên bản sai và nhầm **tương quan thời gian** với **quan hệ nhân quả**.
-- Biến kết quả so sánh thành quyết định chẩn đoán, giảm thiểu, thông báo trạng thái, xác nhận khôi phục và đầu vào cho postmortem không đổ lỗi, runbook và diễn tập ứng phó.
+- Identify the **incident start time (T0)** from user-facing signals and explicitly state uncertainty caused by late detection, clock skew, or telemetry ingestion lag.
+- Design **before – during – after incident** comparisons using comparable baselines, time windows, units of measurement, and equivalent user cohorts or services.
+- Combine business SLIs, request rates, errors, latency, saturation, logs, traces, and change history to locate a verifiable **divergence point**.
+- Recognize traps such as time-of-day variations, traffic shifts, sampling, low-sample error rates, inaccurate version labels, and mistaking **temporal correlation** for **causation**.
+- Turn comparison findings into diagnostic decisions, mitigations, status updates, recovery verification, and inputs for blameless postmortems, runbooks, and drills.
 
-## 1. Mục đích của so sánh trước và sau sự cố
+## 1. Purpose of Before-and-After Incident Comparison
 
-Một đồ thị báo p95 API là 4 giây chưa nói được đây là bất thường hay trạng thái vốn có của hệ thống. Nếu trước đó p95 ổn định ở 0,7 giây thì tăng lên 4 giây là tín hiệu mạnh; nếu cùng thao tác thường kéo dài 3–5 giây ở khung giờ này, phải phân tích thêm. Chẩn đoán hệ thống cần trả lời **điều gì đã thay đổi, thay đổi bắt đầu khi nào, và thay đổi nào có liên hệ với ảnh hưởng người dùng**.
+A graph showing an API p95 of 4 seconds does not by itself tell us whether that is an anomaly or the system's normal behavior. If p95 was previously steady at 0.7 seconds, jumping to 4 seconds is a strong signal; if the same operation normally takes 3–5 seconds during that hour, further analysis is needed. System diagnostics must answer **what changed, when the change began, and which change correlates with user impact**.
 
-Trong quản lý sự cố dịch vụ (DEVOPS_INCIDENT_MANAGEMENT), phép so sánh này phục vụ cả ba mục tiêu:
+In service incident management (DEVOPS_INCIDENT_MANAGEMENT), this comparison serves three goals:
 
-1. **Nhận diện tác động:** người dùng thất bại ở bước nào, bao nhiêu giao dịch, từ lúc nào?
-2. **Khoanh vùng nguyên nhân khả dĩ:** metric, trace, log, cấu hình hoặc quan hệ phụ thuộc nào có thay đổi trước hay gần lúc triệu chứng xuất hiện?
-3. **Đánh giá giảm thiểu:** sau hành động đã thống nhất, người dùng có hoàn thành lại hành trình không; các hàng đợi và trạng thái nghiệp vụ đã trở về bình thường chưa?
+1. **Identify impact:** which step are users failing, how many transactions, and since when?
+2. **Narrow probable causes:** which metric, trace, log, configuration, or dependency changed before or around symptom onset?
+3. **Evaluate mitigation:** after an agreed action, are users completing the journey again; have queues and business states returned to normal?
 
-Ba mục tiêu không trùng nhau. Một chỉ số kỹ thuật trở về baseline là bằng chứng tốt về cải thiện, nhưng chưa đủ để khẳng định mọi giao dịch đã hoàn tất hay nguyên nhân gốc duy nhất được xác định.
+These three goals do not overlap completely. A technical metric returning to baseline is good evidence of improvement, yet insufficient to confirm that all transactions completed or that a single root cause has been identified.
 
-> **Tư duy cốt lõi:** So sánh cùng một đại lượng, trong các nhóm và điều kiện có thể đối chiếu, qua những mốc thời gian rõ ràng. Dùng sự khác biệt để hình thành và kiểm tra giả thuyết; không tự động xem một thay đổi gần T0 là nguyên nhân.
+> **Core mindset:** Compare the same quantity, across comparable cohorts and conditions, across clear timestamps. Use differences to form and test hypotheses; never automatically treat a change near T0 as the cause.
 
-## 2. Định nghĩa T0, mốc phát hiện và mốc thay đổi
+## 2. Defining T0, Detection Time, and Change Time
 
-### 2.1. Thời điểm bắt đầu sự cố không nhất thiết là lúc alert bắn
+### 2.1. Incident Start Time Is Not Necessarily Alert Time
 
-Trong một sự cố thật, thường có nhiều mốc:
+In a real incident, multiple milestones typically exist:
 
-| Ký hiệu | Ý nghĩa | Ví dụ giả định |
+| Symbol | Meaning | Hypothetical Example |
 | --- | --- | --- |
-| `T_change` | Thời điểm triển khai, đổi cấu hình, lưu lượng hoặc sự kiện liên quan | 10:55 thay đổi retry policy |
-| `T0` | Thời điểm bắt đầu thấy **sai lệch ảnh hưởng người dùng** theo dữ liệu hiện có | Khoảng 11:02 checkout success giảm |
-| `T_detect` | Thời điểm alert hoặc người trực phát hiện | 11:08 alert được ghi nhận |
-| `T_ack` | Thời điểm đội phản hồi và mở điều phối | 11:10 |
-| `T_mitigate` | Thời điểm biện pháp giảm thiểu bắt đầu có hiệu lực | 11:20 |
-| `T_recover` | Thời điểm kết quả nghiệp vụ đã đáp ứng tiêu chí phục hồi | 11:33 |
+| `T_change` | Time of deployment, config change, traffic shift, or related event | 10:55 retry policy changed |
+| `T0` | Time when **user-impacting deviation** begins according to available data | Around 11:02 checkout success drops |
+| `T_detect` | Time when alert fires or on-call notices | 11:08 alert recorded |
+| `T_ack` | Time when team responds and opens coordination | 11:10 |
+| `T_mitigate` | Time when mitigation action takes effect | 11:20 |
+| `T_recover` | Time when business outcomes meet recovery criteria | 11:33 |
 
-Nếu nhìn alert lúc 11:08 rồi mặc định “sự cố bắt đầu lúc 11:08”, cửa sổ trước sự cố có thể vô tình chứa 6 phút lỗi. Sự kiện deploy lúc 10:55 cũng chỉ là **ứng viên cần điều tra**; nó không thay thế bằng chứng về `T0`.
+If you look at the 11:08 alert and assume "the incident started at 11:08," the pre-incident window may accidentally include 6 minutes of errors. Likewise, the 10:55 deployment is only an **investigation candidate**; it does not replace evidence for `T0`.
 
-Sự cố có thể khởi phát từ từ: tỷ lệ lỗi tăng từ 1% lên 3%, rồi 10%. Khi không có điểm gãy chính xác, hãy ghi một **khoảng ước tính** như “T0 trong [10:59, 11:03], theo completion SLI”; tránh dùng chính xác giả tạo đến từng giây.
+Incidents can start gradually: error rate climbs from 1% to 3%, then 10%. Without a sharp breakpoint, record an **estimated range** such as "T0 in [10:59, 11:03], per completion SLI"; avoid false precision down to the exact second.
 
-### 2.2. Đồng bộ mốc thời gian và hiểu độ trễ telemetry
+### 2.2. Align Timestamps and Account for Telemetry Lag
 
-Các nguồn thường sử dụng hoặc hiển thị thời gian khác nhau:
+Different sources often use or display different timestamps:
 
-- **Event time:** thời điểm sự kiện xảy ra tại client, service hoặc broker.
-- **Ingest time:** thời điểm log/metric/trace được ghi nhận ở nền tảng quan sát.
-- **Alert time:** thời điểm bộ phát hiện đủ điều kiện kích hoạt cảnh báo.
-- **Deploy effective time:** thời điểm phần lớn hoặc nhóm cụ thể bắt đầu phục vụ phiên bản mới, có thể sau khi job triển khai đã khởi chạy.
+- **Event time:** when the event occurred at the client, service, or broker.
+- **Ingest time:** when the log/metric/trace was recorded by the observability platform.
+- **Alert time:** when the detector met conditions to fire an alert.
+- **Deploy effective time:** when most or a specific cohort of instances began serving the new version, which may be after the deployment job started.
 
-Định nghĩa một múi giờ chung, thường là UTC trong timeline kỹ thuật, và hiển thị múi giờ địa phương khi truyền thông. Xem đồng hồ của các máy có đồng bộ hay không; ngay cả vài chục giây lệch cũng khiến suy luận “A xảy ra trước B” không vững khi thời gian sự kiện rất gần nhau.
+Standardize on one timezone—typically UTC in technical timelines—and display local time in stakeholder communications if helpful. Check whether host clocks are synchronized; even tens of seconds of skew weaken "A happened before B" inferences when events sit close together.
 
-Đối với hệ thống có log được gửi bất đồng bộ, việc log đến sau không có nghĩa tác vụ bắt đầu sau. Với metrics có cửa sổ cuộn, dữ liệu tại điểm 11:05 có thể phản ánh các request của nhiều phút trước đó. Ghi rõ **độ rộng cửa sổ**, **độ phân giải**, **sampling** và **độ trễ thu thập** khi xác lập T0.
+For asynchronously shipped logs, a log arriving later does not mean the operation started later. With rolling-window metrics, a data point at 11:05 reflects requests from several preceding minutes. Explicitly record **window width**, **resolution**, **sampling**, and **collection lag** when establishing T0.
 
-### 2.3. Dựng timeline minh bạch
+### 2.3. Build a Transparent Timeline
 
-Dùng một bảng chung trên incident channel hoặc công cụ điều phối:
+Maintain a shared table in the incident channel or coordination tool:
 
 ```text
-10:55  Thay đổi policy retry ở nhóm checkout v3; chưa kết luận liên quan
-11:02  Completion SLI bắt đầu lệch baseline trên web / region A
-11:03  p95 checkout tăng rõ, error rate bắt đầu tăng
-11:08  Alert được kích hoạt
-11:10  IC xác nhận mức độ ảnh hưởng và phân công điều tra
-11:16  Đối chiếu traces xác định outbound attempts/order tăng tại v3
-11:20  Rollback policy ở region A
-11:25  Attempts/order và lỗi HTTP giảm; còn giao dịch pending
-11:33  Completion SLI phục hồi, backlog và giao dịch tồn được đối soát
+10:55  Retry policy changed in checkout v3 group; causality unconfirmed
+11:02  Completion SLI begins deviating from baseline on web / region A
+11:03  Checkout p95 rises sharply, error rate begins climbing
+11:08  Alert triggered
+11:10  IC confirms impact level and assigns investigations
+11:16  Trace comparison identifies outbound attempts/order elevated on v3
+11:20  Policy rolled back in region A
+11:25  Attempts/order and HTTP errors drop; pending transactions remain
+11:33  Completion SLI recovered, backlog and stuck transactions reconciled
 ```
 
-**Đây là timeline giả định.** Trong thực tế, mỗi dòng nên có đường dẫn bằng chứng, người ghi, thời điểm cập nhật và trạng thái “đã xác minh / chưa xác minh”. Điều này giúp Incident Commander truyền thông đúng mức độ chắc chắn và hỗ trợ postmortem sau sự cố.
+**This is a hypothetical timeline.** In practice, each line should include an evidence link, author, update timestamp, and "verified / unverified" status. This helps the Incident Commander communicate accurate confidence and supports the post-incident postmortem.
 
-## 3. Chọn baseline và cửa sổ so sánh có ý nghĩa
+## 3. Choosing Meaningful Baselines and Comparison Windows
 
-### 3.1. Ba khoảng quan sát cần phân biệt
+### 3.1. Three Observation Intervals to Distinguish
 
-Không chỉ có “trước” và “sau” theo kiểu chụp hai ảnh đơn lẻ. Tùy sự cố, nên xem:
+Avoid simplistic "before" and "after" single snapshots. Depending on the incident, inspect:
 
-- **Trước sự cố (baseline):** khoảng vận hành bình thường, đủ gần T0 để phù hợp với cấu hình và lưu lượng, nhưng không chứa pha khởi phát lỗi.
-- **Trong sự cố (incident window):** khoảng bắt đầu lệch SLI đến khi giảm thiểu có hiệu lực; có thể chia đoạn nếu tác động thay đổi.
-- **Sau giảm thiểu (recovery window):** khoảng theo dõi đủ dài để xác nhận chỉ số kỹ thuật và hành trình người dùng hồi phục, gồm hàng đợi, retry và trạng thái cuối.
+- **Pre-incident (baseline):** a normal operating window close enough to T0 to match configuration and traffic, without containing error onset.
+- **During incident (incident window):** from initial SLI deviation until mitigation takes effect; split further if impact shifts.
+- **Post-mitigation (recovery window):** an observation interval long enough to verify technical metrics and user journeys recover, including queues, retries, and final states.
 
 ```mermaid
 flowchart LR
-  A[Baseline bình thường] --> B[T0: Bắt đầu lệch SLI]
-  B --> C[Trong sự cố: tác động và chẩn đoán]
-  C --> D[Giảm thiểu có hiệu lực]
-  D --> E[Đang xác nhận phục hồi]
-  E --> F[Khôi phục theo tiêu chí nghiệp vụ]
+  A[Normal baseline] --> B[T0: Initial SLI deviation]
+  B --> C[During incident: impact and diagnostics]
+  C --> D[Mitigation takes effect]
+  D --> E[Verifying recovery]
+  E --> F[Recovered per business criteria]
 ```
 
-Nếu vừa triển khai canary hoặc rollout từng vùng, các cửa sổ còn phải được xác định **theo cohort**. T0 của region A có thể khác region B.
+If a canary or per-region rollout just occurred, windows must also be defined **per cohort**. Region A's T0 may differ from region B's.
 
-### 3.2. Thế nào là điều kiện “tương đương”?
+### 3.2. What Counts as "Equivalent" Conditions?
 
-Bảng sau cho thấy những đối chiếu dễ sai:
+The table below highlights comparisons that easily mislead:
 
-| Yếu tố | Cách so sánh phù hợp | Bẫy nếu bỏ qua |
+| Factor | Appropriate Comparison | Trap If Ignored |
 | --- | --- | --- |
-| Giờ trong ngày, ngày trong tuần | Cùng loại khung giờ, ngày có lưu lượng tương tự, cân nhắc mùa vụ | So giờ cao điểm với thấp điểm rồi kết luận tăng tải là lỗi |
-| Route và hành trình | Cùng endpoint, phương thức, bước nghiệp vụ và định nghĩa thành công | Trộn login với checkout khiến latency không còn ý nghĩa |
-| Khu vực và kênh | So cùng region, mobile/web, phương thức thanh toán hoặc nhóm bị ảnh hưởng | Mức lỗi nhóm nhỏ bị che bởi tổng thể |
-| Phiên bản, cấu hình | Tách trước/sau rollout và version khi nhãn chính xác | Trộn nhóm canary với stable làm méo phân bố |
-| Lưu lượng và kích thước request | Đối chiếu RPS, concurrency, payload, fan-out và tỉ trọng loại tác vụ | Tải tăng hợp lệ bị xem là regression |
-| Sampling và telemetry | Cùng nguồn đo, sampling rate, đơn vị và cách tính | Thay instrumentation làm số liệu “nhảy” |
-| Chất lượng dữ liệu | Tính đến ingest lag, số mẫu, đồng hồ và missing data | Kết luận từ cửa sổ chưa đủ dữ liệu |
+| Time of day, day of week | Same type of time slot, similar traffic day, accounting for seasonality | Comparing peak hour to off-peak and calling load growth a bug |
+| Route and journey | Same endpoint, method, business step, and success definition | Mixing login with checkout makes latency meaningless |
+| Region and channel | Same region, mobile/web, payment method, or affected group | Small-cohort failure masked by aggregate |
+| Version and config | Separate pre/post rollout and versions when labels are accurate | Mixing canary and stable distorts distributions |
+| Traffic and request size | Compare RPS, concurrency, payload, fan-out, and task-type mix | Legitimate load growth mistaken for regression |
+| Sampling and telemetry | Same measurement source, sampling rate, unit, and calculation | Instrumentation change makes numbers "jump" |
+| Data quality | Account for ingest lag, sample size, clocks, and missing data | Drawing conclusions from an incomplete window |
 
-Nếu baseline gần T0 bị ảnh hưởng bởi một đợt suy giảm âm thầm, có thể so thêm tuần trước **cùng khung giờ** hoặc với một cohort không chịu tác động. Nhưng baseline lịch sử cũng có giới hạn nếu sản phẩm, cấu hình hoặc cơ cấu khách hàng đã thay đổi.
+If the baseline right before T0 was already affected by a silent degradation, compare with the previous week at the **same time of day** or an unaffected cohort. Historical baselines also have limits if product behavior, configuration, or customer mix has shifted.
 
-**Baseline là tiêu chuẩn đối chiếu có điều kiện**, không phải một con số vĩnh viễn. Với dữ liệu ít, cần nói “chưa đủ bằng chứng” thay vì suy ngưỡng chính xác.
+**A baseline is a conditional reference standard**, not a permanent constant. With sparse data, say "insufficient evidence" instead of inventing exact thresholds.
 
-### 3.3. Không để tỷ lệ gộp che nhóm bị ảnh hưởng
+### 3.3. Do Not Let Aggregate Rates Hide Affected Cohorts
 
-Ví dụ giả định: trước sự cố, web chiếm 50% giao dịch với tỷ lệ hoàn thành 99%, mobile chiếm 50% với tỷ lệ 97%; tỷ lệ chung là 98%. Sau đó, web giảm xuống 80% thành công nhưng chỉ còn chiếm 5% giao dịch, trong khi mobile tăng lên 99% thành công và chiếm 95%; tỷ lệ chung vẫn xấp xỉ 98,05%. Tổng thể gần như không đổi, nhưng web đang gặp incident nghiêm trọng. Đây là ví dụ về **thay đổi cơ cấu mẫu** che khuất suy giảm của một nhóm; không thể dựa vào tỷ lệ tổng để kết luận mọi nhóm đều ổn.
+Hypothetical example: before the incident, web represents 50% of transactions at 99% completion, and mobile represents 50% at 97%; overall rate is 98%. Later, web drops to 80% success while shrinking to 5% of transactions, whereas mobile rises to 99% success and grows to 95%; the overall rate remains roughly 98.05%. The aggregate barely moves, yet web is experiencing a severe incident. This illustrates how **sample composition shifts** can hide degradation in a subgroup; aggregate rates cannot prove all groups are healthy.
 
-Vì vậy, hãy xem **cả số tổng lẫn phân đoạn hữu ích**, không mở quá nhiều chiều nhãn gây cardinality cao hoặc lộ dữ liệu cá nhân. Chọn chiều có lý do kỹ thuật: region, version, route, kênh, payment method. Kiểm tra số lượng request/giao dịch trên từng nhóm để tránh diễn giải tỷ lệ từ mẫu quá nhỏ.
+Therefore, inspect **both totals and meaningful segments**, without adding excessive label dimensions that explode cardinality or leak personal data. Pick technically meaningful dimensions: region, version, route, channel, payment method. Check request/transaction counts in each group to avoid interpreting rates from tiny samples.
 
-## 4. Những tín hiệu cần đối chiếu trên hai phía T0
+## 4. Signals to Cross-Check on Both Sides of T0
 
-### 4.1. Bắt đầu từ chỉ số kết quả người dùng
+### 4.1. Start with User Outcome Metrics
 
-| Nhóm tín hiệu | Câu hỏi so sánh | Ví dụ |
+| Signal Group | Comparison Question | Example |
 | --- | --- | --- |
-| **Tỷ lệ hoàn thành hành trình** | Người dùng thành công ít hơn bao nhiêu, nhóm nào giảm? | Checkout hoàn tất trong thời hạn nghiệp vụ |
-| **Tỷ lệ lỗi** | Loại lỗi nào tăng? Có lỗi không phản ánh bằng 5xx? | HTTP 5xx, client timeout, thất bại nghiệp vụ |
-| **Latency** | p50, p95, p99 thay đổi thế nào theo route/cohort? | p95 `POST /checkout` từ 0,8 lên 5,2 giây |
-| **Throughput/concurrency** | RPS, số phiên đồng thời, request bỏ cuộc tăng/giảm? | Frontend request rate ổn định nhưng downstream attempt tăng |
-| **Backlog và trạng thái cuối** | Giao dịch pending, queue depth, consumer lag, DLQ tăng? | API trả `202` nhưng đơn không xác nhận |
+| **Journey completion rate** | How many fewer users succeed, and which cohort dropped? | Checkouts completing within business deadline |
+| **Error rate** | Which error types rose? Are there errors not reflected as 5xx? | HTTP 5xx, client timeouts, business failures |
+| **Latency** | How did p50, p95, p99 shift by route/cohort? | `POST /checkout` p95 from 0.8 s to 5.2 s |
+| **Throughput/concurrency** | Did RPS, concurrent sessions, or abandoned requests change? | Frontend request rate flat while downstream attempts rise |
+| **Backlog and final state** | Did pending transactions, queue depth, consumer lag, or DLQ grow? | API returns `202` but orders stay unconfirmed |
 
-**HTTP 200/202 chưa đảm bảo nghiệp vụ thành công.** Một đơn hàng có thể được chấp nhận rồi thất bại trong consumer; hãy đo trạng thái cuối và độ trễ end-to-end nếu đó là kết quả người dùng mong đợi.
+**HTTP 200/202 does not guarantee business success.** An order may be accepted and later fail in a consumer; measure final state and end-to-end latency if that is the user-expected outcome.
 
-Phân biệt **số lượng tuyệt đối** với **tỷ lệ**: tỷ lệ lỗi 50% trên 2 request có độ tin cậy khác 5% trên 10.000 request. Cần xem mẫu số, lưu lượng và khoảng đo bên cạnh mọi tỷ lệ.
+Distinguish **absolute counts** from **rates**: a 50% error rate across 2 requests has different reliability than 5% across 10,000 requests. Inspect denominators, traffic volume, and window duration alongside every rate.
 
-### 4.2. Phụ thuộc, saturation và yếu tố giới hạn
+### 4.2. Dependencies, Saturation, and Limiting Factors
 
-Đối chiếu cả upstream và downstream của bước lỗi:
+Cross-check both upstream and downstream of the failing step:
 
-- **Application:** request rate, lỗi phân loại, concurrency, queue/thread-pool, retry và timeout, thời gian chờ kết nối.
-- **Database:** query latency theo nhóm thao tác, pool acquire time, active connections, lock wait, replication lag khi liên quan.
-- **Cache:** hit/miss, eviction, TTL, latency, lượng yêu cầu đẩy xuống DB.
-- **Broker/worker:** enqueue, consume thành công, retry/requeue, message age, DLQ, số consumer active.
-- **Mạng/đối tác:** DNS/TLS/connect time, retransmission nếu có quan sát, latency và lỗi theo đường đi; phân biệt timeout cục bộ với lỗi trả về từ đối tác.
-- **Tài nguyên:** CPU, memory, GC, I/O, resource limits, autoscaling và throttling.
+- **Application:** request rate, categorized errors, concurrency, queues/thread pools, retries and timeouts, connection wait time.
+- **Database:** query latency by operation type, pool acquire time, active connections, lock waits, replication lag where relevant.
+- **Cache:** hits/misses, evictions, TTL, latency, fallthrough load pushed to DB.
+- **Broker/worker:** enqueue, successful consume, retries/requeues, message age, DLQ, active consumer count.
+- **Network/partners:** DNS/TLS/connect times, retransmissions if observable, path-specific latency and errors; separate local timeouts from partner-returned errors.
+- **Resources:** CPU, memory, GC, I/O, resource limits, autoscaling, and throttling.
 
-Nếu checkout chậm sau T0, không có nghĩa `checkout-api` tự tạo ra độ trễ. Nó có thể chờ database, queue, một lời gọi mạng hoặc bị upstream retry tạo thêm tải. Tìm **điểm phân kỳ sớm nhất có bằng chứng** giữa request khỏe và lỗi.
+If checkout slows down after T0, that does not mean `checkout-api` generated the latency itself. It may be waiting on a database, queue, network call, or receiving extra load from upstream retries. Look for the **earliest evidenced divergence point** between healthy and failing requests.
 
-### 4.3. So sánh traces và logs theo thời gian
+### 4.3. Compare Traces and Logs Over Time
 
-Distributed traces có thể làm rõ trước T0 một request gọi inventory một lần, còn sau T0 một thao tác tương đương có ba client spans do retry. Nhưng lưu ý:
+Distributed traces can show that before T0 a request called inventory once, whereas after T0 an equivalent operation has three client spans due to retries. Note, however:
 
-- Span cha có thể bao gồm các khoảng chờ; không cộng tất cả span con, đặc biệt khi có gọi song song.
-- Sampling có thể bỏ qua request lỗi hoặc nhóm có traffic thấp; xem rate và sampling policy trước khi khái quát.
-- Các request timeout trước khi ghi log thường không xuất hiện trong nguồn đo phía server.
-- Cùng `trace_id` chỉ hữu ích khi context propagation đầy đủ; xử lý queue có thể dùng correlation ID riêng.
-- Logs cần event time, service, version, instance, error type; phải che token, thông tin thanh toán và dữ liệu nhạy cảm.
+- A parent span may include wait periods; do not sum all child spans, especially with parallel calls.
+- Sampling may omit failing requests or low-traffic cohorts; check sampling rates and policies before generalizing.
+- Requests timing out before logging often do not appear in server-side telemetry.
+- A shared `trace_id` helps only when context propagation is intact; queue processing may use a separate correlation ID.
+- Logs need event time, service, version, instance, and error type; tokens, payment details, and sensitive data must be masked.
 
-Một log minh họa, với timestamp UTC:
+Illustrative log with UTC timestamp:
 
 ```json
 {
@@ -174,61 +174,61 @@ Một log minh họa, với timestamp UTC:
 }
 ```
 
-Không nên kết luận retry gây toàn bộ sự cố chỉ từ một log. Đối chiếu attempt/request trên cả tập dữ liệu, timeline thay đổi, độ trễ downstream và những nhóm không áp dụng retry mới.
+Do not blame retries for the entire incident from a single log. Cross-check attempts/request across the full dataset, change timeline, downstream latency, and cohorts without the new retry policy.
 
-## 5. Phương pháp so sánh có thể lặp lại trong một incident
+## 5. Repeatable Comparison Procedure During an Incident
 
-### Bước 1. Ghi câu hỏi cần quyết định và điểm mốc
+### Step 1. Record Decision Question and Milestones
 
-Ví dụ: “Sau T0, checkout chậm vì lưu lượng người dùng tăng, do thay đổi retry hay do payment provider?” Đặt T0 tạm thời theo completion SLI và nêu độ bất định. Giữ riêng thời điểm deploy, alert, giảm thiểu.
+Example: "After T0, is checkout slow because user traffic grew, because of the retry change, or because of the payment provider?" Set a provisional T0 from the completion SLI and note uncertainty. Keep deployment, alert, and mitigation timestamps separate.
 
-### Bước 2. Chọn phép đo và cohort
+### Step 2. Choose Measurements and Cohorts
 
-Chọn tối thiểu một **SLI người dùng**, một metric tại điểm vào, một metric của phụ thuộc nghi ngờ và một nguồn sự kiện thay đổi. Xác định route, version, region, cửa sổ thời gian; đảm bảo số lượng mẫu đủ diễn giải.
+Select at least one **user SLI**, one entry-point metric, one metric for the suspected dependency, and one change-event source. Specify route, version, region, and time window; verify sample counts are sufficient to interpret.
 
-### Bước 3. Chuẩn hóa và kiểm tra chất lượng dữ liệu
+### Step 3. Normalize and Check Data Quality
 
-Kiểm tra đơn vị (giây/millisecond), kiểu metric (counter/gauge/histogram), labels, clock skew, scraping intervals, missing series, reset counter, sampling, ingest lag. Với Prometheus, **counter** thường cần `rate()` hoặc `increase()` trên cửa sổ hợp lý; không trừ trực tiếp số counter ở hai thời điểm vì counter có thể reset khi process restart.
+Verify units (seconds/milliseconds), metric types (counter/gauge/histogram), labels, clock skew, scraping intervals, missing series, counter resets, sampling, and ingest lag. With Prometheus, **counters** normally require `rate()` or `increase()` over a reasonable window; never subtract raw counter values across two timestamps because counters reset on process restarts.
 
-### Bước 4. Đọc thay đổi theo nhiều tầng
+### Step 4. Read Changes Across Multiple Layers
 
-Đi từ thành công nghiệp vụ → ranh giới API → lời gọi phụ thuộc → saturation / retry / queue → deploy và cấu hình. Trả lời riêng:
+Move from business success → API boundary → dependency calls → saturation / retries / queues → deploys and config. Answer separately:
 
-1. **Cái gì đổi?** Độ lớn và hướng thay đổi, nhóm bị tác động.
-2. **Đổi từ khi nào?** T0 ước lượng và thứ tự sự kiện trong giới hạn telemetry.
-3. **Đổi ở đâu?** Một route, vùng, version hay toàn hệ thống?
-4. **Điều gì đổi cùng lúc nhưng chưa chắc liên quan?** Traffic, autoscaler, provider, cache, feature flag.
-5. **Điều gì không đổi?** Nhóm đối chứng đủ giống nhau hoặc bước khác của hành trình.
+1. **What changed?** Magnitude and direction of change, affected cohort.
+2. **Since when?** Estimated T0 and event ordering within telemetry limits.
+3. **Where did it change?** One route, region, version, or system-wide?
+4. **What changed at the same time that may be unrelated?** Traffic, autoscaler, provider, cache, feature flags.
+5. **What did not change?** Comparable control cohort or other journey steps.
 
-### Bước 5. Viết giả thuyết và dấu hiệu bác bỏ
+### Step 5. Write Hypotheses and Refutation Signals
 
-Ví dụ:
+Example:
 
-> **Giả thuyết H1:** Chính sách retry v3 khuếch đại số lần gọi inventory cho mỗi checkout sau T0, gây queueing và timeout. **Nếu đúng**, outbound attempts/checkout và p95 inventory tăng ở cohort v3, còn cohort stable không đổi đáng kể. **Bằng chứng làm yếu:** inbound checkout RPS tăng tương ứng; attempts/checkout giữ nguyên khi telemetry đáng tin, hoặc triệu chứng bắt đầu trước khi v3 nhận traffic.
+> **Hypothesis H1:** The v3 retry policy amplifies inventory calls per checkout after T0, causing queueing and timeouts. **If true**, outbound attempts/checkout and inventory p95 rise in the v3 cohort while the stable cohort changes little. **Weakening evidence:** inbound checkout RPS rises proportionally; attempts/checkout stay unchanged despite reliable telemetry; or symptoms started before v3 received traffic.
 
-Nếu chỉ thấy sự trùng thời điểm, giữ trạng thái “đang kiểm tra”. Nhiều nguyên nhân có thể cùng đúng: thay đổi timeout gây lỗi ban đầu, retry sau đó khuếch đại tải.
+If only temporal coincidence is visible, keep status as "testing." Multiple causes can hold simultaneously: a timeout change causes initial failures, and retries then amplify load.
 
-### Bước 6. Chọn kiểm tra an toàn và phối hợp giảm thiểu
+### Step 6. Pick Safe Checks and Coordinate Mitigation
 
-Ưu tiên quan sát dashboard, traces, logs được lọc và config diff trước khi tạo tải hoặc thay đổi trạng thái. Với incident nghiêm trọng, Incident Commander có thể cho thực hiện rollback đã được đánh giá an toàn để giảm tác động **trong lúc** điều tra tiếp. Đảm bảo owner, guardrails, đường rollback và người ghi timeline cho mọi thay đổi production.
+Prefer dashboards, filtered logs, traces, and config diffs before injecting load or mutating state. In severe incidents, the Incident Commander may authorize a vetted safe rollback to cut impact **while** investigation continues. Ensure every production change has an owner, guardrails, rollback path, and scribe record.
 
-### Bước 7. So sánh sau giảm thiểu và xác nhận phục hồi
+### Step 7. Compare Post-Mitigation and Verify Recovery
 
-Lập lại cùng phép đo và cohort, theo dõi qua một khoảng đủ đại diện:
+Repeat the same measurements and cohorts over a representative window:
 
-- SLI/SLO nghiệp vụ có phục hồi?
-- Error rate, p95 và throughput ở nhóm chịu ảnh hưởng có về phạm vi chấp nhận?
-- Outbound retry, queue lag, saturation có giảm theo dự đoán?
-- Các giao dịch pending, giao dịch bị xử lý trùng hoặc trạng thái không xác định đã được xử lý?
-- Có nhóm người dùng, khu vực hoặc phiên bản còn lỗi?
+- Did business SLIs/SLOs recover?
+- Are error rate, p95, and throughput in the affected cohort back within acceptable bounds?
+- Did outbound retries, queue lag, and saturation drop as predicted?
+- Were pending transactions, duplicate-processed items, or indeterminate states resolved?
+- Do any user segments, regions, or versions still have errors?
 
-Không nên công bố “đã khôi phục hoàn toàn” chỉ dựa vào một đồ thị HTTP xanh.
+Never declare "fully recovered" based solely on a green HTTP chart.
 
-## 6. Truy vấn PromQL minh họa cho phép so sánh
+## 6. Illustrative PromQL Queries for Comparison
 
-Các ví dụ sau giả định ứng dụng có Prometheus metrics với các tên và nhãn tương ứng; **phải chỉnh theo instrumentation thực tế**. Chúng giúp đọc các điểm thời gian trên dashboard, không tự động đưa ra kết luận nguyên nhân.
+The examples below assume the application exports Prometheus metrics with corresponding names and labels; **adjust to actual instrumentation**. They assist in reading time points on dashboards and do not automatically prove causation.
 
-### 6.1. Tỷ lệ HTTP 5xx theo region và version
+### 6.1. HTTP 5xx Rate by Region and Version
 
 ```promql
 sum by (region, version) (
@@ -250,9 +250,9 @@ clamp_min(
 )
 ```
 
-Đọc cùng **RPS tuyệt đối** và số mẫu của từng version/region. Nếu series không tồn tại cho một nhóm, phép chia có thể không trả về chuỗi thay vì trả về 0; phân biệt **không có dữ liệu** với **không có lỗi**. Metric chỉ đo HTTP 5xx, không bao phủ mọi lỗi nghiệp vụ.
+Read alongside **absolute RPS** and sample counts per version/region. If no error series exists for a group, division may return no series rather than zero; distinguish **no data** from **zero errors**. The metric tracks only HTTP 5xx, not all business failures.
 
-### 6.2. p95 độ trễ theo nhóm với classic histogram
+### 6.2. Cohort p95 Latency with Classic Histogram
 
 ```promql
 histogram_quantile(
@@ -266,9 +266,9 @@ histogram_quantile(
 )
 ```
 
-Kết quả ở đơn vị **giây** nếu tên metric đúng như giả định. Histogram cần đủ số lượng mẫu và bucket phù hợp. Không lấy trung bình của nhiều p95 để tính “p95 tổng”; muốn gộp phân bố cần tổng hợp bucket phù hợp rồi tính quantile. Có thể so p50 và p99 để hiểu độ lệch phân bố, nhưng luôn gắn với số lượng request.
+Results are in **seconds** if metric naming matches assumptions. Histograms need adequate sample counts and bucket boundaries. Do not average multiple p95s to compute an "overall p95"; aggregate buckets properly first and then compute the quantile. Compare p50 and p99 to see distribution skew, always alongside request counts.
 
-### 6.3. Lời gọi outbound inventory trên mỗi checkout
+### 6.3. Outbound Inventory Calls per Checkout
 
 ```promql
 sum by (region, version) (
@@ -289,9 +289,9 @@ clamp_min(
 )
 ```
 
-Tỷ số này chỉ xấp xỉ **attempts mỗi checkout** khi mỗi checkout hợp lệ có một thao tác inventory logic. Nếu các luồng có fan-out hợp lệ, hoặc retry chạy bất đồng bộ, cần metric theo `logical_operation_id` hay một cách đo tương đương. Đảm bảo các nhãn và số mẫu còn khớp sau khi nhóm dữ liệu.
+This ratio approximates **attempts per checkout** only when each valid checkout performs one logical inventory operation. If flows have legitimate fan-out or asynchronous retries, instrument by `logical_operation_id` or equivalent. Ensure labels and sample counts align after grouping.
 
-### 6.4. Lượng request trong một cửa sổ
+### 6.4. Request Volume in a Window
 
 ```promql
 sum by (region, version) (
@@ -301,165 +301,164 @@ sum by (region, version) (
 )
 ```
 
-`increase()` ước lượng mức tăng counter trong cửa sổ và có thể trả số thập phân do ngoại suy; không nên coi nó là bản kê giao dịch nghiệp vụ chính xác. Với cửa sổ nhiều request, metric rate/increase giúp so tương đối; với đối soát giao dịch, hãy dùng nguồn dữ liệu nghiệp vụ phù hợp.
+`increase()` estimates counter growth over a window and can return decimals due to extrapolation; do not treat it as an exact business transaction ledger. For high-volume windows, rate/increase metrics allow relative comparison; for transaction reconciliation, use proper business data sources.
 
-## 7. Case study: một thay đổi retry và sự cố checkout
+## 7. Case Study: A Retry Change and a Checkout Incident
 
-> **Toàn bộ thời điểm, tên hệ thống và số liệu trong phần này đều giả định** để minh họa quy trình so sánh.
+> **All timestamps, system names, and metrics in this section are hypothetical** to illustrate the comparison process.
 
-### 7.1. Bối cảnh
+### 7.1. Context
 
-Một dịch vụ web nhận checkout, gọi inventory và payment, sau đó ghi trạng thái order. Hành trình được coi là thành công khi giao dịch đạt trạng thái nghiệp vụ đã xác nhận, không chỉ khi HTTP phản hồi.
+A web service handles checkout, calls inventory and payment, then persists order state. The journey counts as successful when the transaction reaches a confirmed business state, not merely when HTTP responds.
 
 ```mermaid
 flowchart LR
-  U[Người dùng checkout] --> A[checkout-api]
+  U[Checkout user] --> A[checkout-api]
   A --> I[inventory-service]
   A --> P[payment-adapter]
   A --> D[(order-db)]
   A --> Q[[order-events]]
-  Q --> W[order-worker xác nhận trạng thái]
+  Q --> W[order-worker confirms state]
 ```
 
-Lúc **10:55**, phiên bản checkout v3 được rollout tại **region A**, đổi retry inventory từ tối đa 1 attempt thành 3 attempts cho một thao tác logic. Lúc **11:08**, alert báo tăng lỗi checkout, nhưng theo SLI nghiệp vụ, tỷ lệ hoàn tất đã giảm từ khoảng **11:02**. T0 được ghi là **11:01–11:03** (ước tính), không lấy thời điểm alert.
+At **10:55**, checkout v3 rolled out in **region A**, changing inventory retries from max 1 attempt to 3 attempts per logical operation. At **11:08**, an alert reported elevated checkout errors, yet according to the business SLI, completion rate had already dropped starting around **11:02**. T0 was recorded as **11:01–11:03** (estimated), rather than alert time.
 
-Đội so cùng route, region A, cùng nhóm phương thức thanh toán và cửa sổ gần nhau. Để tránh nhầm lẫn với thay đổi traffic, họ đồng thời xem nhóm stable đang phục vụ cùng loại request ở region B, nhưng ghi rõ phân bố người dùng giữa hai vùng có thể khác.
+The team compared the same route, region A, same payment method group, and adjacent windows. To rule out global traffic shifts, they also checked the stable cohort serving similar requests in region B, while explicitly noting user distributions between the two regions may differ.
 
-### 7.2. So sánh ba cửa sổ
+### 7.2. Three-Window Comparison
 
-| Chỉ số giả định | 10:40–10:50 (baseline) | 11:03–11:13 (incident) | 11:25–11:35 (sau giảm thiểu) |
+| Hypothetical Metric | 10:40–10:50 (baseline) | 11:03–11:13 (incident) | 11:25–11:35 (post-mitigation) |
 | --- | ---: | ---: | ---: |
-| Checkout inbound requests/phút, region A | 400 | 405 | 398 |
-| HTTP 5xx checkout | 0,4% | 10,5% | 0,6% |
-| Checkout p95 | 0,8 giây | 5,6 giây | 0,9 giây |
-| Inventory attempts trên checkout logic | 1,0 | 2,6 | 1,0 |
-| Inventory p95 | 0,20 giây | 1,65 giây | 0,24 giây |
-| Checkout completion SLI | 99,1% | 85,0% | 98,9% |
-| Đơn hàng pending quá ngưỡng nghiệp vụ | 7 | 260 | 12 |
+| Checkout inbound requests/min, region A | 400 | 405 | 398 |
+| Checkout HTTP 5xx | 0.4% | 10.5% | 0.6% |
+| Checkout p95 | 0.8 s | 5.6 s | 0.9 s |
+| Inventory attempts per logical checkout | 1.0 | 2.6 | 1.0 |
+| Inventory p95 | 0.20 s | 1.65 s | 0.24 s |
+| Checkout completion SLI | 99.1% | 85.0% | 98.9% |
+| Orders pending past business threshold | 7 | 260 | 12 |
 
-Nhận định đầu tiên:
+Initial observations:
 
-- **Tác động người dùng có thật:** completion SLI giảm, không chỉ HTTP 5xx tăng.
-- **Inbound traffic gần như không đổi:** không có dấu hiệu rằng tăng traffic người dùng đơn thuần giải thích attempts tăng.
-- **Điểm phân kỳ ở lời gọi inventory:** attempts trên thao tác logic tăng cùng latency inventory và checkout.
-- **Sau giảm thiểu đã cải thiện:** mọi chỉ số trở gần baseline, nhưng còn đơn pending cần đối soát.
+- **Real user impact:** completion SLI dropped, not only HTTP 5xx rising.
+- **Inbound traffic nearly unchanged:** no sign that raw user traffic growth explains elevated attempts.
+- **Divergence point at inventory calls:** attempts per logical operation rose alongside inventory and checkout latency.
+- **Improved post-mitigation:** all metrics returned near baseline, though pending orders still require reconciliation.
 
-So bảng một mình không kết luận được v3 là nguyên nhân duy nhất. Cần xác minh điều kiện quan sát, thay đổi cấu hình có hiệu lực khi nào, và còn những yếu tố như autoscaling hoặc timeout ban đầu.
+Comparing the table alone does not prove v3 is the sole cause. Observation conditions, when config took effect, and factors like autoscaling or initial timeouts still require verification.
 
-### 7.3. Dẫn chứng từ traces và thay đổi cấu hình
+### 7.3. Evidence from Traces and Configuration Changes
 
-Nhóm chọn các request thành công và lỗi có route, version, region và điều kiện gần nhau. Trước T0, span inventory có một attempt. Sau T0, nhiều request v3 có 2–3 client spans tới inventory trước khi timeout; region B stable vẫn thường có một attempt. Metrics saturation của inventory tại region A tăng cùng queue depth, trong khi request rate từ người dùng ổn định.
+The team sampled successful and failing requests with matching route, version, region, and conditions. Before T0, the inventory span showed one attempt. After T0, many v3 requests showed 2–3 client spans to inventory before timing out; stable region B still typically showed one attempt. Inventory saturation metrics in region A grew alongside queue depth while inbound user request rate stayed flat.
 
-Log phiên bản v3 và bản diff cấu hình xác nhận retry policy đã có hiệu lực trước khi completion SLI giảm. Các phát hiện làm giả thuyết **retry amplification** mạnh hơn vì phù hợp cả cơ chế, phạm vi, thứ tự thời gian và nguồn telemetry độc lập.
+Version v3 logs and config diffs confirmed the retry policy took effect before the completion SLI dropped. These findings strengthen the **retry amplification** hypothesis because mechanism, scope, chronological order, and independent telemetry sources align.
 
-Đồng thời, nhóm ghi chú: cần điều tra vì sao inventory bắt đầu trả timeout ở một số request, liệu cấu hình timeout quá thấp hay có saturation có trước. Retry có thể là **yếu tố khuếch đại** chứ chưa chắc là **nguồn khởi phát**.
+At the same time, the team noted a follow-up item: investigate why inventory initially timed out on certain requests—whether timeout settings were too tight or pre-existing saturation existed. Retries may be an **amplifying factor** rather than the **initial trigger**.
 
-### 7.4. Giảm thiểu và so sau thay đổi
+### 7.4. Mitigation and Post-Change Comparison
 
-Vì tác động đang lớn, Incident Commander quyết định rollback retry policy theo runbook có sẵn lúc **11:20**. Người vận hành kiểm tra khả năng hoàn tác và tương thích với trạng thái giao dịch; thay đổi được ghi vào timeline. Nhóm khác tiếp tục giám sát completion SLI và các giao dịch pending.
+Because impact was large, the Incident Commander decided to roll back the retry policy per runbook at **11:20**. Operations verified reversibility and transaction state compatibility; the change was logged in the timeline. Others continued monitoring completion SLI and pending transactions.
 
-Từ **11:25 đến 11:35**, attempts/checkout giảm về gần một, p95 và lỗi giảm, completion SLI gần baseline. Sự thay đổi **phù hợp với dự đoán** của giả thuyết retry amplification và cho thấy giảm thiểu có hiệu quả. Nhưng có thể còn yếu tố khác diễn ra cùng lúc, chẳng hạn traffic chuyển vùng hoặc autoscaling; đội cần xem timeline của chúng trước khi khẳng định liên hệ nhân quả.
+From **11:25 to 11:35**, attempts/checkout dropped back near one, p95 and errors fell, and completion SLI neared baseline. The shift **matches predictions** of the retry amplification hypothesis and shows mitigation was effective. However, concurrent factors like traffic shifting or autoscaling could exist; the team must check their timelines before asserting causation.
 
-Đội kiểm tra order-worker, backlog, các giao dịch đang chờ và idempotency để bảo đảm không xác nhận trùng hoặc thu tiền lặp. Nếu còn nhóm bị lỗi, incident chưa thể được coi là phục hồi hoàn toàn, dù HTTP dashboard đã ổn.
+The team inspected order-worker, backlogs, pending transactions, and idempotency to ensure no duplicate confirmations or double charges occurred. If any cohort still fails, the incident cannot be considered fully recovered even if HTTP dashboards look fine.
 
-### 7.5. Cập nhật truyền thông có căn cứ
+### 7.5. Evidence-Grounded Status Updates
 
-**Ví dụ cập nhật lúc 11:15:**
+**Example update at 11:15:**
 
-> Chúng tôi ghi nhận tỷ lệ hoàn tất checkout tại region A giảm từ khoảng 11:02; alert được kích hoạt lúc 11:08. Lượng checkout đầu vào không tăng đáng kể, trong khi số lần gọi inventory trên mỗi checkout cao hơn baseline. Đội đang kiểm tra ảnh hưởng của chính sách retry mới và chuẩn bị biện pháp giảm thiểu theo quy trình. Nguyên nhân gốc chưa được xác nhận.
+> We observed checkout completion rates in region A declining since around 11:02; the alert triggered at 11:08. Inbound checkout volume has not risen significantly, while inventory calls per checkout are above baseline. The team is inspecting the impact of the new retry policy and preparing mitigation per procedure. Root cause is not yet confirmed.
 
-**Ví dụ cập nhật lúc 11:36:**
+**Example update at 11:36:**
 
-> Sau rollback chính sách retry, tỷ lệ hoàn tất checkout và độ trễ đã trở gần mức trước sự cố; các lần gọi inventory lặp lại cũng giảm. Chúng tôi đang đối soát số đơn pending còn lại và theo dõi ổn định trước khi xác nhận khôi phục hoàn toàn. Kết quả hiện ủng hộ retry amplification là yếu tố góp phần đáng kể, còn điều kiện gây lỗi đầu tiên cần điều tra thêm.
+> Following rollback of the retry policy, checkout completion rate and latency have returned near pre-incident levels; repeated inventory calls also dropped. We are reconciling remaining pending orders and monitoring stability before declaring full recovery. Current data supports retry amplification as a significant contributing factor, while the initial failure trigger requires further investigation.
 
-Cách truyền thông này phân biệt **đã thấy gì**, **đã làm gì** và **còn chưa biết gì**, tránh chuyển giả thuyết thành kết luận công khai khi bằng chứng chưa đủ.
+This communication separates **what was observed**, **what was done**, and **what remains unknown**, avoiding turning hypotheses into public conclusions before evidence suffices.
 
-## 8. Những bẫy thường gặp khi so sánh theo thời gian
+## 8. Common Traps in Time-Based Comparisons
 
-| Bẫy | Hệ quả | Cách phòng tránh |
+| Trap | Consequence | Prevention |
 | --- | --- | --- |
-| Dùng thời điểm alert làm T0 | Cửa sổ “trước” có thể đã chứa lỗi | Tìm lúc SLI đầu tiên lệch baseline, ghi độ bất định |
-| Trộn thời gian sự kiện với ingest | Sắp xếp sai trước/sau, kết luận đảo chiều | Chuẩn hóa timezone, xem clock skew và ingest lag |
-| So giờ cao điểm với thấp điểm | Lỗi giả do tải và cơ cấu request thay đổi | Đối chiếu cùng khung giờ/cohort, xem RPS và concurrency |
-| Chỉ nhìn đồ thị tổng | Lỗi chỉ ảnh hưởng region/version nhỏ bị che | Phân đoạn có ý nghĩa và kiểm tra kích thước mẫu |
-| Đọc p95 từ một cửa sổ rất ít request | Percentile không ổn định, dễ kết luận quá mức | Xem count, kích thước bucket, thời gian đo |
-| Lấy trung bình các p95 | Sai về mặt thống kê, che tail latency | Gộp histogram đúng cách khi cần tính p95 tổng |
-| Cho rằng “không có log” nghĩa là không lỗi | Logging pipeline có thể mất/trễ/sampled | Kiểm tra chất lượng nguồn và đối chiếu nguồn độc lập |
-| Tin số counter thô qua restart | Số counter giảm như lỗi hệ thống | Dùng rate/increase thích hợp và xem reset |
-| Quy nguyên nhân cho deploy gần nhất | Nhầm tương quan thời gian với nhân quả | Kiểm tra cohort, cơ chế, dự đoán và phản chứng |
-| Cho rằng rollback xong là tìm được root cause | Bỏ sót yếu tố gây lỗi ban đầu hoặc thay đổi đồng thời | Ghi mức tin cậy và giữ công việc điều tra sau phục hồi |
-| Chỉ xác nhận HTTP đã xanh | Bỏ sót backlog, thanh toán pending, lỗi bất đồng bộ | Xác minh hành trình người dùng và trạng thái nghiệp vụ cuối |
+| Using alert time as T0 | The "before" window may already contain errors | Find when SLI first deviated from baseline; note uncertainty |
+| Mixing event time with ingest time | Reverses before/after ordering, inverted conclusions | Standardize timezone; account for clock skew and ingest lag |
+| Comparing peak hour with off-peak | False regression from load and request-mix shifts | Compare same time slot/cohort; inspect RPS and concurrency |
+| Reading only aggregate graphs | Errors affecting a small region/version are masked | Segment meaningfully and verify sample sizes |
+| Reading p95 from very few requests | Unstable percentiles lead to over-claiming | Inspect counts, bucket sizes, and measurement window |
+| Averaging multiple p95s | Statistically invalid, hides tail latency | Merge histogram buckets properly to compute aggregate p95 |
+| Assuming "no logs" means no errors | Logging pipeline may drop, lag, or sample | Check source quality and cross-check independent sources |
+| Trusting raw counters across restarts | Counter drop looks like a system drop | Use `rate`/`increase` appropriately and watch for resets |
+| Blaming the closest deploy | Confuses temporal correlation with causation | Verify cohort, mechanism, predictions, and counter-evidence |
+| Assuming rollback proves root cause | Misses initial triggers or concurrent changes | Record confidence levels and keep post-recovery investigation |
+| Verifying only green HTTP status | Misses backlogs, pending payments, async failures | Verify user journey and final business state |
 
-## 9. Gắn phép so sánh vào Incident Command và postmortem
+## 9. Embedding Comparisons into Incident Command and Postmortems
 
-Trong incident đang diễn ra, đội có thể phân trách nhiệm như sau:
+During an active incident, responsibilities can be assigned as:
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibility |
 | --- | --- |
-| **Incident Commander** | Dùng mức tác động và bằng chứng theo thời gian để phân cấp, phối hợp giảm thiểu, quyết định khi nào xác nhận phục hồi |
-| **Investigator** | Xác lập T0 tạm thời, chọn cohort, so metrics/traces/logs, cập nhật giả thuyết và hạn chế của bằng chứng |
-| **Remediation lead** | Kiểm tra thay đổi, quyền hạn, compatibility, rollback và guardrails; thông báo thời điểm hành động thực sự có hiệu lực |
-| **Communications lead** | Cập nhật tác động, mốc bắt đầu, hành động, trạng thái và mức độ chắc chắn một cách nhất quán |
-| **Scribe** | Lưu timeline có nguồn, bảng trước/trong/sau, các lần đánh giá lại T0 và quyết định |
+| **Incident Commander** | Use impact and time-based evidence to classify severity, coordinate mitigation, decide when recovery is confirmed |
+| **Investigator** | Establish provisional T0, select cohorts, compare metrics/traces/logs, update hypotheses and evidence limits |
+| **Remediation lead** | Check changes, authority, compatibility, rollback, and guardrails; announce when actions actually take effect |
+| **Communications lead** | Consistently communicate impact, onset time, actions, status, and certainty |
+| **Scribe** | Maintain sourced timeline, before/during/after table, T0 revisions, and decisions |
 
-Một đội nhỏ có thể kiêm nhiệm, nhưng nên có **một timeline được duy trì rõ ràng**, trong đó không xóa bản ghi chưa chính xác mà đánh dấu đã sửa và lý do. Việc dịch T0 từ 11:08 về 11:02 có thể làm thay đổi đánh giá mức độ ảnh hưởng và chất lượng cảnh báo.
+A small team may combine roles, but should maintain **one clear timeline**, marking inaccuracies as corrected with reasons rather than deleting them. Moving T0 back from 11:08 to 11:02 can change both impact assessment and alert evaluation.
 
-Sau sự cố, dùng bảng trước/trong/sau để viết postmortem không đổ lỗi:
+Post-incident, use the before/during/after table to write a blameless postmortem:
 
 ```text
-Hành trình và tác động người dùng:
-T0 ước lượng, cách xác lập và độ bất định:
-Baseline và cửa sổ so sánh (kèm cohort và nguồn):
-Điểm phân kỳ đầu tiên được chứng minh:
-Thay đổi liên quan và cơ chế giả thuyết:
-Bằng chứng ủng hộ / làm yếu từng giả thuyết:
-Can thiệp giảm thiểu và guardrails:
-Kết quả trước / trong / sau và kiểm tra nghiệp vụ:
-Khoảng trống telemetry, timestamp hoặc sampling:
-Điều kiện khởi phát và yếu tố khuếch đại (nếu xác minh được):
-Cải tiến alert, dashboard, runbook và diễn tập; owner:
+User journey and impact:
+Estimated T0, derivation method, and uncertainty:
+Baseline and comparison windows (with cohorts and sources):
+Earliest proven divergence point:
+Related changes and hypothesized mechanisms:
+Supporting / weakening evidence per hypothesis:
+Mitigation interventions and guardrails:
+Before / during / after results and business checks:
+Telemetry, timestamp, or sampling gaps:
+Initial trigger and amplifying factors (if verified):
+Improvements to alerts, dashboards, runbooks, and drills; owners:
 ```
 
-Mục tiêu là hiểu cơ chế, giới hạn quan sát và quyết định trong bối cảnh lúc đó. Tránh quy trách nhiệm cá nhân chỉ vì một deployment gần T0; hệ thống cần được thiết kế để phát hiện, giảm blast radius, rollback và phục hồi an toàn.
+The goal is to understand mechanisms, observability limits, and decisions in context at the time. Avoid blaming individuals just because a deployment occurred near T0; systems must be designed to detect, limit blast radius, roll back, and recover safely.
 
-## 10. Checklist áp dụng trực tiếp
+## 10. Direct Application Checklist
 
-- [ ] Đã xác định **hành trình người dùng** và định nghĩa thành công nghiệp vụ.
-- [ ] Đã ghi riêng **T0 (có độ bất định)**, alert, acknowledgement, thay đổi hệ thống, giảm thiểu và xác nhận khôi phục.
-- [ ] Đã thống nhất múi giờ, event time và ingest time; biết clock skew và độ trễ telemetry nếu có.
-- [ ] Đã chọn baseline, cửa sổ incident và cửa sổ recovery có logic phù hợp.
-- [ ] Đã đối chiếu cùng route, region, kênh, version và loại tác vụ; kiểm tra traffic và số mẫu.
-- [ ] Đã đo user SLI, error rate, latency, throughput và backlog/trạng thái cuối nếu liên quan.
-- [ ] Đã kiểm tra dependencies, retry, queue, resource saturation và lịch sử thay đổi quanh T0.
-- [ ] Đã dùng metrics, logs và traces để chỉ ra **điểm phân kỳ**, đồng thời ghi hạn chế của nguồn.
-- [ ] Đã phát biểu giả thuyết có dự đoán/phản chứng; không coi trùng thời điểm là nguyên nhân.
-- [ ] Đã phối hợp hành động giảm thiểu có owner, guardrails, quyền hạn và timeline; ưu tiên an toàn người dùng.
-- [ ] Sau hành động, đã so cùng chỉ số/cohort và xác nhận **kết quả nghiệp vụ end-to-end**, backlog và dữ liệu tồn.
-- [ ] Đã ghi bằng chứng và diễn giải vào postmortem không đổ lỗi, đề xuất cải tiến runbook và diễn tập.
+- [ ] Identified the **user journey** and definition of business success.
+- [ ] Separately recorded **T0 (with uncertainty)**, alert, acknowledgement, system changes, mitigation, and recovery verification.
+- [ ] Standardized timezone, event time vs. ingest time; accounted for clock skew and telemetry lag if present.
+- [ ] Selected baseline, incident window, and recovery window with sound logic.
+- [ ] Compared identical route, region, channel, version, and task type; verified traffic and sample counts.
+- [ ] Measured user SLI, error rate, latency, throughput, and backlog/final state where relevant.
+- [ ] Checked dependencies, retries, queues, resource saturation, and change history around T0.
+- [ ] Used metrics, logs, and traces to pinpoint the **divergence point**, noting source limitations.
+- [ ] Stated hypotheses with predictions/refutations; did not equate temporal coincidence with causation.
+- [ ] Coordinated mitigation with owner, guardrails, authority, and timeline; prioritized user safety.
+- [ ] Post-action, compared the same metrics/cohorts and verified **end-to-end business outcomes**, backlog, and stuck data.
+- [ ] Fed evidence and interpretations into a blameless postmortem, proposing runbook and drill improvements.
 
-## 11. Câu hỏi tự kiểm tra và bài thực hành
+## 11. Self-Check Questions and Exercises
 
-**Bài 1 — T0 hay alert?** Alert phát lúc 15:12, nhưng funnel thanh toán cho thấy thành công bắt đầu giảm từ 15:05. Một deploy diễn ra lúc 15:00. Mốc nào nên dùng làm T0? Có thể kết luận deploy gây lỗi chưa?
+**Exercise 1 — T0 or alert?** An alert fires at 15:12, yet the payment funnel shows success began dropping at 15:05. A deploy occurred at 15:00. Which timestamp should be T0? Can we conclude the deploy caused the failure?
 
-**Gợi ý:** T0 tạm thời khoảng 15:05, cần xem độ phân giải và độ trễ dữ liệu. Alert là T_detect, deploy là T_change. Để liên hệ deploy với lỗi cần chứng minh cohort, cơ chế và các dấu hiệu phù hợp, không dựa riêng vào thứ tự thời gian.
+**Hint:** Provisional T0 is around 15:05, subject to data resolution and lag. Alert is `T_detect`, deploy is `T_change`. Linking the deploy to failure requires proving cohort exposure, mechanism, and matching signals, not relying on chronological order alone.
 
-**Bài 2 — Baseline không tương đương.** Người trực so checkout p95 lúc 02:00 với 12:00 và kết luận hệ thống chậm gấp ba. Cần bổ sung gì?
+**Exercise 2 — Non-equivalent baseline.** An on-call compares checkout p95 at 02:00 vs. 12:00 and concludes the system slowed down threefold. What is missing?
 
-**Gợi ý:** So cùng route, region/version, loại giao dịch và cùng loại khung giờ/tải; xem RPS, concurrency, số mẫu, phân bố và baseline lịch sử phù hợp. Độ trễ tăng theo tải không tự nó chứng minh lỗi phần mềm.
+**Hint:** Compare the same route, region/version, transaction type, and equivalent time-of-day/load conditions; inspect RPS, concurrency, sample size, distribution, and appropriate historical baselines. Latency rising with load does not by itself prove a software bug.
 
-**Bài 3 — Lỗi bị che bởi tổng thể.** HTTP 5xx toàn hệ thống không đổi, nhưng 20% checkout tại region A lỗi. Vì sao cần xem cohort?
+**Exercise 3 — Failure masked by aggregate.** System-wide HTTP 5xx is unchanged, yet 20% of checkouts in region A fail. Why inspect cohorts?
 
-**Gợi ý:** Tổng thể có thể che ảnh hưởng cục bộ; cần tính tử số/mẫu số theo region, version và hành trình, bảo đảm tập phân đoạn đủ request. Một sự cố tác động nghiêm trọng đến một nhóm nhỏ vẫn cần được phân cấp theo thực tế.
+**Hint:** Aggregates can mask localized impact; compute numerators/denominators by region, version, and journey, ensuring segments have enough requests. An incident severely impacting a smaller group still warrants classification based on actual impact.
 
-**Bài 4 — Không có log trước T0.** Bạn thấy log lỗi đầu tiên sau T0 ba phút, liệu có thể kết luận request lỗi chỉ bắt đầu sau đó?
+**Exercise 4 — No error logs before T0.** You see the first error log three minutes after T0; can you conclude failing requests only started then?
 
-**Gợi ý:** Không. Phải kiểm tra sampling, ingest lag, logging level, thời gian sự kiện, dịch vụ phát log và các đường lỗi trước khi instrumentation. Dùng SLI, traces và metric từ nguồn độc lập.
+**Hint:** No. Check sampling, ingest lag, logging level, event time, logging service, and pre-instrumentation failure paths. Use SLIs, traces, and metrics from independent sources.
 
-**Bài 5 — HTTP đã phục hồi nhưng đơn vẫn treo.** Sau rollback, p95 và 5xx về baseline; hàng nghìn đơn ở `pending`. Có thể đóng incident?
+**Exercise 5 — HTTP recovered but orders remain stuck.** After rollback, p95 and 5xx return to baseline; thousands of orders stay `pending`. Can the incident be closed?
 
-**Gợi ý:** Chưa. Cần kiểm tra queue/worker, retry/idempotency, đối soát trạng thái cuối, khả năng xử lý trùng và tỷ lệ hoàn thành hành trình. Đặt mốc T_recover theo tiêu chí nghiệp vụ đã thống nhất.
+**Hint:** Not yet. Check queues/workers, retry/idempotency, final-state reconciliation, duplicate-processing risks, and journey completion rate. Set `T_recover` per agreed business criteria.
 
 ---
 
-**Ghi nhớ:** So sánh trước và sau thời điểm bắt đầu sự cố là cách xác định **thay đổi nào xảy ra thật**, **ở đâu**, **khi nào** và **mức ảnh hưởng đến người dùng**. Hãy đo đúng T0, chọn baseline và cohort tương đương, liên kết nhiều nguồn bằng chứng, cảnh giác với trùng thời điểm và kiểm tra lại sau giảm thiểu. Từ đó Incident Command ra quyết định trên dữ liệu, truyền thông thận trọng và cải tiến hệ thống qua postmortem không đổ lỗi.
-
+**Remember:** Comparing state before and after incident onset establishes **what actually changed**, **where**, **when**, and **how users were affected**. Measure T0 accurately, pick equivalent baselines and cohorts, correlate multiple evidence sources, guard against temporal coincidence, and re-verify after mitigation. This enables Incident Command to make data-driven decisions, communicate carefully, and improve the system via blameless postmortems.

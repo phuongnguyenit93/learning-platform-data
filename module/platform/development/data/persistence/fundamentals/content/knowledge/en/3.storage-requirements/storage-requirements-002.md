@@ -1,105 +1,105 @@
-# Đánh giá tổng dung lượng và tốc độ tăng trưởng
+# Assessing Total Capacity and Growth Rate
 
-Khi thiết kế lưu trữ bền vững, câu hỏi “cơ sở dữ liệu cần bao nhiêu GB?” mới chỉ là điểm bắt đầu. Hệ thống còn cần biết **dung lượng sẽ tăng nhanh đến đâu**, có bao nhiêu bản sao, chỉ mục và dữ liệu trung gian, cần dự trữ bao nhiêu không gian để duy trì giao dịch, và khi nào phải mở rộng trước khi đạt giới hạn. Dự báo quá thấp gây lỗi ghi, chậm truy vấn và kéo dài khôi phục; dự báo quá cao làm tăng chi phí mà chưa giải quyết được nghẽn hiệu năng.
+When designing durable storage, asking "how many GB does the database need?" is only the starting point. The system also needs to know **how fast storage will grow**, how many replicas, indexes, and intermediate datasets exist, how much space must be reserved to sustain transactions, and when to scale before hitting limits. Under-forecasting causes write failures, slow queries, and prolonged recovery; over-forecasting inflates cost without solving performance bottlenecks.
 
-Bài học thuộc chương **Yêu cầu lưu trữ** trong module **DATA_PERSISTENCE_FUNDAMENTALS**. Trong quá trình thiết kế ranh giới persistence cho ứng dụng Java, người học sẽ lập mô hình dung lượng từ lược đồ và lưu lượng, đo thực tế bằng công cụ cơ sở dữ liệu, dự báo tăng trưởng, tính phần dự trữ cho chỉ mục, giao dịch, sao lưu và bản sao, rồi chuyển các con số thành ngưỡng giám sát và kế hoạch mở rộng. Phương pháp phù hợp với hệ quản trị quan hệ, đồng thời chỉ ra những phần cần tính riêng cho object storage, cache và hệ thống sự kiện.
+This lesson belongs to the **Storage Requirements** chapter of the **DATA_PERSISTENCE_FUNDAMENTALS** module. While designing persistence boundaries for Java applications, learners will model capacity from schemas and traffic, measure actual usage with database tools, forecast growth, budget headroom for indexes, transactions, backups, and replicas, and translate those numbers into monitoring thresholds and scaling plans. The approach applies to relational DBMSs while also highlighting what must be budgeted separately for object storage, caches, and event systems.
 
-## 1. Phải làm rõ “tổng dung lượng” là tổng của những gì
+## 1. Clarify What "Total Capacity" Sums Over
 
-Một hệ thống có thể lưu cùng dữ liệu ở nhiều nơi. Nếu chỉ cộng kích thước các bảng nghiệp vụ, kết quả thường thấp hơn đáng kể dung lượng cần vận hành.
+A system may store the same data in multiple places. Summing only the sizes of core business tables usually yields a figure far below the capacity required in operation.
 
-| Thành phần | Nội dung thường gặp | Cần tính ở đâu? |
+| Component | Typical contents | Where to account for it? |
 | --- | --- | --- |
-| Dữ liệu nghiệp vụ chính | Bảng khách hàng, đơn hàng, dòng hàng, lịch sử trạng thái | Dung lượng database chính |
-| Chỉ mục và cấu trúc hỗ trợ | B-tree, chỉ mục tìm kiếm trong DB, dữ liệu phục vụ truy vấn | Cùng database nhưng chiếm chỗ riêng |
-| Bảng dẫn xuất | Read model, bảng tổng hợp, materialized view, bảng denormalized | Database hoặc hệ chuyên dụng |
-| Dữ liệu nội bộ và khoảng trống phát sinh | Page header, row metadata, free space, phiên bản hàng cũ, TOAST, bloat | Dung lượng vật lý của engine |
-| Nhật ký giao dịch | WAL/redo/binlog, dữ liệu phục vụ recovery và replication | Đĩa/tầng lưu trữ theo cấu hình của engine |
-| Dữ liệu tạm trên đĩa | Sort/hash spill, bảng tạm, tệp staging, thao tác index/rebuild | Dung lượng dự phòng vận hành |
-| Replica | Bản sao nóng, bản sao đọc, hệ thống dự phòng | Tính theo từng nút/tầng lưu trữ |
-| Sao lưu | Full backup, incremental, snapshot, lưu trữ ngoài site, archive log | Dung lượng backup riêng |
-| Dữ liệu ngoài database | File đính kèm, hình ảnh, log ứng dụng, đối tượng phiên bản cũ | Object storage, file storage hoặc dịch vụ tương ứng |
+| Primary business data | Customer, order, line item, and status history tables | Primary database storage |
+| Indexes and supporting structures | B-trees, in-DB search indexes, query-serving structures | Same database, occupying separate space |
+| Derived tables | Read models, summary tables, materialized views, denormalized tables | Database or dedicated system |
+| Internal overhead and generated free space | Page headers, row metadata, free space, old row versions, TOAST, bloat | Engine physical footprint |
+| Transaction logs | WAL/redo/binlog, recovery and replication logs | Disk/storage tier per engine configuration |
+| Temporary disk data | Sort/hash spills, temp tables, staging files, index builds/rebuilds | Operational headroom |
+| Replicas | Hot standbys, read replicas, failover systems | Budget per node/storage tier |
+| Backups | Full backups, incrementals, snapshots, offsite storage, archive logs | Separate backup storage |
+| Out-of-database data | Attachments, images, application logs, old object versions | Object storage, file storage, or corresponding service |
 
-Cần thống nhất **ranh giới đo** trước khi tính:
+Agree on **measurement boundaries** before calculating:
 
-- **Logical payload:** lượng dữ liệu nghiệp vụ biểu diễn, ví dụ số bản ghi nhân kích thước dự kiến; chưa phản ánh đầy đủ chi phí engine.
-- **Database footprint:** các bảng, chỉ mục, TOAST, metadata và khoảng trống bên trong database. Với PostgreSQL, nhiều API kích thước đã bao gồm một số thành phần này.
-- **Allocated/used storage:** dung lượng thực tế phân bổ trên volume hoặc dịch vụ lưu trữ, có thể còn chứa WAL, temporary files và không gian được cấp phát.
-- **Provisioned capacity:** tổng không gian đã đặt mua/cấp cho mỗi nút, bao gồm phần trống cần dự phòng.
-- **Fleet/estate capacity:** tổng dung lượng của primary, standby, các replica, backup và kho dữ liệu khác. Phải nêu rõ đây là tổng phân bổ hay tổng dung lượng vật lý có tính hệ số nhân bản từ nhà cung cấp.
+- **Logical payload:** the amount of business data represented, e.g., record count times expected payload size; does not reflect full engine overhead.
+- **Database footprint:** tables, indexes, TOAST, metadata, and internal free space inside the database. In PostgreSQL, many size APIs already include several of these components.
+- **Allocated/used storage:** actual space allocated on the volume or storage service, which may also contain WAL, temporary files, and preallocated space.
+- **Provisioned capacity:** total space purchased/allocated per node, including required free headroom.
+- **Fleet/estate capacity:** total capacity across primary, standbys, replicas, backups, and other data stores. Always specify whether this is total allocated space or total physical space including provider replication factors.
 
-> **Không cộng trùng:** Nếu dùng `pg_total_relation_size` của PostgreSQL để đo một bảng thì số đó đã gồm bảng và chỉ mục tương ứng; không cộng thêm `pg_indexes_size` một lần nữa. Nếu nhà cung cấp báo dung lượng đã tính replication trong gói lưu trữ, không tự nhân hệ số bản sao lần thứ hai.
+> **Do not double count:** If using PostgreSQL `pg_total_relation_size` to measure a table, that number already includes the table and its indexes; do not add `pg_indexes_size` a second time. If a cloud provider reports capacity already accounting for storage-layer replication, do not multiply by a replica factor again.
 
-## 2. Quy đổi đơn vị để tránh sai số lớn
+## 2. Unit Conversion to Avoid Large Errors
 
-Hai hệ đơn vị dễ bị trộn:
+Two unit systems are frequently mixed up:
 
-| Đơn vị | Định nghĩa | Ghi chú |
+| Unit | Definition | Notes |
 | --- | ---: | --- |
-| B | 1 byte | Độ dài thực trong mã hóa (UTF-8 có ký tự nhiều byte) |
-| kB, MB, GB, TB | Bội số của 1.000 | Thường thấy trong thông số ổ đĩa, hóa đơn dịch vụ |
-| KiB, MiB, GiB, TiB | Bội số của 1.024 | Thường dùng trong công cụ hệ điều hành và tính toán |
-| 1 GiB | 1.073.741.824 B | Không bằng 1 GB |
-| 1 TiB | 1.024 GiB | Dùng thống nhất trong bảng dự báo ở bài này |
+| B | 1 byte | Actual encoded length (UTF-8 has multi-byte characters) |
+| kB, MB, GB, TB | Powers of 1,000 | Common in disk specs and service bills |
+| KiB, MiB, GiB, TiB | Powers of 1,024 | Common in OS tools and engineering calculations |
+| 1 GiB | 1,073,741,824 B | Not equal to 1 GB |
+| 1 TiB | 1,024 GiB | Used consistently in forecast tables in this lesson |
 
-Ví dụ, **100 GB** theo hệ thập phân chỉ bằng khoảng **93,13 GiB**. Khi so dự báo với dashboard nhà cung cấp, phải quy về một đơn vị trước khi kết luận còn bao nhiêu chỗ.
+For example, decimal **100 GB** is only about **93.13 GiB**. When comparing forecasts against a provider dashboard, normalize to a single unit before concluding how much space remains.
 
-Dung lượng dữ liệu trên đĩa cũng không bằng kích thước chuỗi JSON truyền qua API: cấu trúc trang, kiểu cột, các index, MVCC, dữ liệu nén và bản sao có thể khiến giá trị thực khác nhiều.
+Disk usage also does not equal the size of JSON strings sent over an API: page structures, column types, indexes, MVCC, compression, and replicas can make actual disk consumption very different.
 
-## 3. Thu thập đầu vào trước khi lập mô hình
+## 3. Gathering Inputs Before Modeling
 
-Tối thiểu cần khảo sát bốn nhóm thông tin.
+At a minimum, investigate four groups of inputs.
 
-### 3.1. Lược đồ và cách sử dụng dữ liệu
+### 3.1. Schema and Data Usage
 
-Với mỗi nhóm thực thể hoặc loại đối tượng, ghi:
+For each entity group or object type, record:
 
-- Số bản ghi hiện có và kích thước vật lý trung bình; lưu ý phân bố, bản ghi lớn và dữ liệu tùy chọn.
-- Tần suất sinh mới, cập nhật, xóa hoặc archive; phân biệt thêm bản ghi với thay đổi cùng một bản ghi.
-- Quan hệ 1–N: một đơn có bao nhiêu dòng hàng, bao nhiêu lần thay đổi trạng thái, bao nhiêu audit event?
-- Chỉ mục, khóa ngoại, bảng tổng hợp và phiên bản dữ liệu được engine giữ lại.
-- TTL, chính sách retention, partition, thời hạn lưu theo quy định và thời gian xóa thực sự.
-- Tệp đính kèm, object versions, bản xuất, staging và lưu trữ bên ngoài DB.
+- Current record count and average physical size; note distributions, large records, and optional fields.
+- Creation, update, deletion, and archival rates; distinguish inserting new records from mutating existing ones.
+- 1–N relationships: how many line items, status transitions, and audit events does one order produce?
+- Indexes, foreign keys, summary tables, and data versions retained by the engine.
+- TTL, retention policies, partitions, regulatory retention periods, and actual physical deletion timing.
+- Attachments, object versions, exports, staging, and off-DB storage.
 
-Một bản ghi nghiệp vụ có thể tạo nhiều dòng phụ. Ví dụ mỗi đơn hàng chứa trung bình bốn `order_lines`, hai `status_events` và một thông điệp outbox. Ước tính chỉ dựa trên bảng `orders` sẽ bỏ sót phần đáng kể.
+One business record can generate multiple child rows. For example, each order might contain on average four `order_lines`, two `status_events`, and one outbox message. Estimating from the `orders` table alone omits a significant share.
 
-### 3.2. Tải ghi và biến động theo thời gian
+### 3.2. Write Load and Variation Over Time
 
-Không chỉ lấy trung bình tháng. Thu thập theo ngày/tuần/quý, bao gồm:
+Do not rely only on monthly averages. Collect daily/weekly/quarterly figures, including:
 
-- Số đối tượng mới mỗi ngày và các mùa cao điểm.
-- Tỷ lệ cập nhật và kích thước dữ liệu phát sinh từ cập nhật: phiên bản hàng cũ, WAL, audit và CDC.
-- Tăng trưởng số người dùng, tenant, sản phẩm, địa bàn hoặc nguồn dữ liệu.
-- Các đợt import/backfill, migration hay khởi chạy dịch vụ mới làm tăng đột biến.
-- Lượng dữ liệu thực sự hết hạn hoặc rời khỏi tầng lưu trữ nhanh.
+- New objects per day and peak seasons.
+- Update rates and data generated by updates: old row versions, WAL, audit records, and CDC.
+- Growth in users, tenants, products, regions, or data sources.
+- Import/backfill waves, migrations, or new service launches causing sudden spikes.
+- Volume of data actually expiring or leaving the fast storage tier.
 
-**Tốc độ ghi** và **tăng trưởng dữ liệu ròng** là hai đại lượng khác nhau. Một hàng được cập nhật 1.000 lần có thể vẫn chỉ là một hàng nghiệp vụ ở trạng thái hiện tại, nhưng vẫn tạo nhiều WAL và phiên bản trung gian cần xử lý.
+**Write rate** and **net data growth** are different quantities. A row updated 1,000 times may remain a single business row in current state, yet still generate substantial WAL and intermediate versions requiring cleanup.
 
-### 3.3. Vận hành và mức phục vụ yêu cầu
+### 3.3. Operations and Required Service Levels
 
-Cần biết topology, mức sẵn sàng và giới hạn:
+Identify topology, availability targets, and limits:
 
-- Bao nhiêu primary, standby, read replica; dữ liệu có nhân bản liên vùng không?
-- Chính sách full/incremental backup, thời gian lưu backup, archived WAL, RPO/RTO.
-- Dung lượng volume tối đa, ngưỡng cảnh báo, thời gian mua/cấp thêm storage.
-- Thời gian thực hiện VACUUM, tạo chỉ mục, migration, backup, restore và chạy truy vấn nặng.
-- Giới hạn IOPS, throughput, CPU, bộ nhớ, network, dung lượng và chi phí; không giả định có chỗ trống là hệ thống chạy nhanh.
+- How many primaries, standbys, and read replicas exist; is data replicated cross-region?
+- Full/incremental backup policies, backup retention, archived WAL, and RPO/RTO.
+- Maximum volume size, alert thresholds, and lead time to procure/provision more storage.
+- Execution windows for VACUUM, index creation, migrations, backups, restores, and heavy queries.
+- Limits on IOPS, throughput, CPU, memory, network, capacity, and budget; never assume free disk space guarantees fast performance.
 
-### 3.4. Chất lượng dữ liệu đo
+### 3.4. Measurement Data Quality
 
-Gắn **thời điểm, nguồn, đơn vị và mức tin cậy** cho mọi con số. Kích thước dòng lấy từ 100 bản ghi thử nghiệm khác với kích thước đo trên hàng triệu bản ghi có TOAST và index. Một mô hình tốt hiển thị rõ đâu là số thực đo, đâu là giả định và khoảng bất định cần kiểm chứng.
+Attach **timestamp, source, unit, and confidence level** to every number. Row size measured from 100 test rows differs from size measured across millions of rows with TOAST and indexes. A sound model clearly marks what is measured, what is assumed, and the uncertainty range requiring verification.
 
-## 4. Lập công thức dung lượng dữ liệu nguồn
+## 4. Formulating Source Data Capacity
 
-Cho một nhóm bản ghi `i`:
+For a group of records `i`:
 
-- `N_i(t)`: số bản ghi đang được giữ tại thời điểm `t`.
-- `s_i(t)`: số byte vật lý trung bình cho phần dữ liệu cơ sở của mỗi bản ghi, theo cách đo đã chọn.
-- `A_i(t)`: số bản ghi thêm trong khoảng đo.
-- `R_i(t)`: số bản ghi thực sự rời khỏi tầng lưu trữ trong khoảng đo, do xóa/retention/archive.
-- `E_i(t)`: điều chỉnh do thay đổi kích thước bản ghi, schema hoặc nén.
+- `N_i(t)`: number of records retained at time `t`.
+- `s_i(t)`: average physical bytes for the base data of each record, under the chosen measurement method.
+- `A_i(t)`: records added during the measurement interval.
+- `R_i(t)`: records actually leaving the storage tier during the interval via deletion/retention/archival.
+- `E_i(t)`: adjustments due to changes in record size, schema, or compression.
 
-Mô hình cấp bản ghi:
+Record-level model:
 
 ```text
 N_i(t + Δt) = N_i(t) + A_i(t) - R_i(t)
@@ -107,147 +107,147 @@ N_i(t + Δt) = N_i(t) + A_i(t) - R_i(t)
 D_base(t) ≈ Σ [N_i(t) × s_i(t)] + D_other_base(t)
 ```
 
-Ở đây `D_other_base` có thể là dữ liệu không biểu diễn tốt bằng bản ghi cố định, chẳng hạn blob, file hoặc bảng ngoại lệ. Nếu một đối tượng tạo nhiều bản ghi liên quan, ước tính theo từng bảng hoặc định nghĩa **kích thước trung bình trên mỗi đối tượng nghiệp vụ** gồm tất cả các bản ghi con, tránh cộng hai lần.
+Here `D_other_base` can capture data not well represented by fixed-shape records, such as blobs, files, or exception tables. If one business object spawns multiple related records, estimate per table or define an **average size per business object** that includes all child records, avoiding double counting.
 
-Phần dữ liệu tăng ròng trong kỳ phải tính cả thay đổi kích thước:
+Net data growth in a period must also include size changes:
 
 ```text
 ΔD_base ≈ D_inserted - D_removed + ΔD_existing_rows + ΔD_schema
 ```
 
-Công thức này dùng để suy luận ở mức dự báo. DB có MVCC, free space và cơ chế quản lý page: số byte vật lý thật trên đĩa không nhất thiết giảm ngay khi xóa hàng, vì các page có thể được tái sử dụng thay vì trả về hệ điều hành.
+This formula supports forecast reasoning. In a DB with MVCC, free space, and page management, actual physical bytes on disk do not necessarily shrink immediately when rows are deleted, because pages may be reused rather than returned to the OS.
 
-### Tính kích thước theo một đơn hàng
+### Sizing per Order
 
-Giả sử phép đo/giả định ban đầu cho một đơn hoàn chỉnh:
+Suppose initial measurements/assumptions for one complete order are:
 
-| Phần dữ liệu | Số lượng trung bình/đơn | Kích thước ước tính | Đóng góp |
+| Data part | Avg count / order | Estimated size | Contribution |
 | --- | ---: | ---: | ---: |
-| Bản ghi đơn và snapshot thuộc tính | 1 | 1,0 KiB | 1,0 KiB |
-| Dòng hàng | 4 | 0,4 KiB/dòng | 1,6 KiB |
-| Lịch sử trạng thái cần giữ trong tầng này | 2 | 0,2 KiB/sự kiện | 0,4 KiB |
-| **Tổng dữ liệu cơ sở/đơn** | | | **3,0 KiB** |
+| Order record and attribute snapshot | 1 | 1.0 KiB | 1.0 KiB |
+| Order lines | 4 | 0.4 KiB/line | 1.6 KiB |
+| Status history kept in this tier | 2 | 0.2 KiB/event | 0.4 KiB |
+| **Total base data / order** | | | **3.0 KiB** |
 
-Đây là **con số minh họa** để học cách tính, chưa gồm chỉ mục, WAL, replica, backup và phần trống vận hành. Kích thước thực tế phải đo lại trên lược đồ, dữ liệu và engine của hệ thống đang thiết kế.
+These are **illustrative figures** for learning the math, excluding indexes, WAL, replicas, backups, and operational headroom. Actual sizes must be measured against the schema, data, and engine of the system being designed.
 
-Không cộng thêm một lần nữa bảng trạng thái hoặc audit nếu con số 3,0 KiB ở trên đã bao gồm chúng.
+Do not add status or audit tables again if the 3.0 KiB above already includes them.
 
-## 5. Từ dữ liệu cơ sở đến dung lượng cần cấp
+## 5. From Base Data to Provisioned Capacity
 
-Một mô hình đơn giản theo từng **nút database**:
+A simple per-**database-node** model:
 
 ```text
 D_live       = D_base + D_indexes + D_projections
 
 D_db         ≈ D_live × (1 + b)
-               (b = tỷ lệ overhead/bloat dự báo chưa được tính trong D_live)
+               (b = projected overhead/bloat ratio not already counted in D_live)
 
 D_peak       = D_db + D_WAL_reserve + D_temp_reserve + D_maintenance
 
 C_required   = D_peak / (1 - h)
-               (h = tỷ lệ dung lượng TRỐNG tối thiểu muốn giữ)
+               (h = minimum FREE space ratio to maintain)
 ```
 
-Ví dụ, để bảo đảm **ít nhất 30% dung lượng trống**, dùng `h = 0,30` và chia cho `0,70`. Nhân với `1,30` chỉ tạo khoảng 23,1% không gian trống so với capacity được cấp. Nên tính theo **ngưỡng sử dụng tối đa**, không nhầm với phần trăm tăng thêm trên số đang dùng.
+For example, to preserve **at least 30% free space**, use `h = 0.30` and divide by `0.70`. Multiplying by `1.30` only yields about 23.1% free space relative to provisioned capacity. Plan from the **maximum utilization threshold**, rather than confusing it with a markup percentage on used space.
 
-Mô hình trên là **phương pháp ước lượng**, không phải công thức cố định cho mọi hệ quản trị. Một số phép đo đã chứa bloat/metadata, một số nhà cung cấp cấp riêng WAL hoặc temp. Hãy loại bỏ hoặc điều chỉnh các số hạng đã được tính trong chỉ số đầu vào.
+This model is an **estimation method**, not a rigid formula for every DBMS. Some measurements already include bloat/metadata; some providers allocate WAL or temp separately. Remove or adjust terms already captured by your input metrics.
 
-### Các thành phần thường bị bỏ sót
+### Commonly Overlooked Components
 
-**Chỉ mục.** Index có thể chiếm tỷ lệ đáng kể so với dữ liệu bảng; kích thước phụ thuộc khóa, số hàng, độ chọn lọc, loại index và chiến lược truy vấn. Đo `pg_indexes_size` hoặc chỉ số tương đương trước khi giả định tỷ lệ.
+**Indexes.** Indexes can occupy a substantial share relative to table data; size depends on keys, row count, selectivity, index type, and query strategy. Measure `pg_indexes_size` or equivalent before assuming a ratio.
 
-**Bloat và khoảng trống bên trong DB.** Với engine MVCC, UPDATE/DELETE có thể giữ phiên bản cũ trước khi được thu hồi. VACUUM thông thường giúp tái sử dụng chỗ nhưng không luôn giảm kích thước file. Cần đo theo workload và trạng thái autovacuum, không mặc định mọi byte sẽ tự biến mất sau khi xóa.
+**Bloat and internal DB free space.** In MVCC engines, UPDATE/DELETE can retain old row versions until reclaimed. Routine VACUUM frees space for reuse without always shrinking file sizes. Measure under realistic workload and autovacuum behavior rather than assuming every deleted byte vanishes.
 
-**WAL và replication lag.** WAL có thể tăng vọt khi batch write, import hoặc tạo index; replica bị chậm/replication slot giữ log khiến đĩa đầy ngay cả khi bảng tăng chậm. Đặt ngân sách WAL theo **đỉnh phát sinh, tốc độ xử lý và thời gian giữ**.
+**WAL and replication lag.** WAL can spike during batch writes, imports, or index creation; slow replicas or retained replication slots can fill disks even when tables grow slowly. Budget WAL from **peak generation rate, processing speed, and retention duration**.
 
-**Sort/hash spill và thao tác bảo trì.** Truy vấn, tái tạo index hoặc thay đổi schema có thể cần thêm không gian tạm. Quy trình “tạo bảng mới rồi chuyển dữ liệu” có thể nhất thời cần gần một bản sao lớn của bảng liên quan.
+**Sort/hash spills and maintenance operations.** Queries, index rebuilds, or schema changes may require extra temporary space. A "create new table and swap" workflow can temporarily demand nearly another full copy of the table involved.
 
-**Dữ liệu dẫn xuất.** Materialized view và bảng tổng hợp tăng footprint nếu được lưu trong DB. Nếu nằm tại data warehouse/search engine, lập kế hoạch ở tầng đó thay vì cộng vào database chính.
+**Derived data.** Materialized views and summary tables increase footprint if stored in the DB. If they live in a data warehouse or search engine, plan them in that tier rather than adding them to the primary database.
 
-**Replica.** Nếu một primary và một standby đều giữ bản copy đầy đủ, tổng dung lượng provisioned cho hai nút xấp xỉ gấp đôi phần tính trên mỗi nút, nhưng mỗi nút vẫn cần headroom riêng. Replica có kích thước thực khác primary do thời điểm, engine và cấu hình.
+**Replicas.** If a primary and standby each hold a full copy, total provisioned storage across two nodes is roughly double the per-node estimate, yet each node still needs its own headroom. A replica's actual size can differ from the primary due to timing, engine behavior, and configuration.
 
-**Sao lưu.** Không cộng dung lượng backup vào filesystem primary nếu backup ở object storage riêng. Tính số full/incremental backup, WAL archive, retention, độ nén, phiên bản object và bản sao vùng; snapshot dùng block sharing có mô hình chi phí khác việc nhân kích thước full backup với số ngày.
+**Backups.** Do not add backup size onto the primary filesystem if backups live in separate object storage. Account for full/incremental backups, WAL archives, retention, compression, object versioning, and regional copies; block-sharing snapshots have a different cost curve than multiplying full backup size by days retained.
 
-## 6. Ví dụ đầy đủ: dự báo sau 12 tháng
+## 6. Full Example: 12-Month Forecast
 
-Giả sử một hệ thống đặt hàng Java/PostgreSQL có các giả định:
+Suppose a Java/PostgreSQL ordering system has the following assumptions:
 
-| Thông số | Giá trị giả định |
+| Parameter | Assumed value |
 | --- | ---: |
-| Số đơn hiện tại trong tầng lưu trữ đang xét | 2.000.000 đơn |
-| Đơn mới trung bình | 100.000 đơn/ngày |
-| Dữ liệu cơ sở/đơn, gồm dòng hàng và lịch sử cần giữ | 3,0 KiB/đơn |
-| Mô hình trong năm dự báo | Lưu các đơn hiện có và đơn mới; chưa archive hoặc xóa |
-| Thời gian dự báo | 365 ngày |
-| Chi phí chỉ mục thêm so với dữ liệu cơ sở | 40% |
-| Phần bloat/overhead ước tính sau khi cộng chỉ mục | 20% |
-| Dự phòng WAL và temp | Tính riêng theo workload thực tế |
-| Mức dung lượng trống mục tiêu | 30% |
-| Topology | 1 primary và 1 standby đầy đủ |
+| Current orders in the storage tier under review | 2,000,000 orders |
+| Average new orders | 100,000 orders/day |
+| Base data/order, including lines and retained history | 3.0 KiB/order |
+| Model during forecast year | Retain existing and new orders; no archival or deletion yet |
+| Forecast horizon | 365 days |
+| Additional index overhead relative to base data | 40% |
+| Estimated bloat/overhead after adding indexes | 20% |
+| WAL and temp reserve | Budgeted separately from actual workload |
+| Target free space | 30% |
+| Topology | 1 primary and 1 full standby |
 
-### Bước 1 — Dự báo số đơn
-
-```text
-N(365) = 2.000.000 + (100.000 × 365)
-       = 38.500.000 đơn
-```
-
-### Bước 2 — Dự báo dữ liệu cơ sở
+### Step 1 — Forecast Order Count
 
 ```text
-D_base = 38.500.000 × 3,0 KiB
-       = 115.500.000 KiB
-       ≈ 110,15 GiB
+N(365) = 2,000,000 + (100,000 × 365)
+       = 38,500,000 orders
 ```
 
-So sánh: dữ liệu cơ sở ở hiện tại là khoảng **5,72 GiB**; mỗi ngày thêm khoảng **0,286 GiB** dữ liệu cơ sở nếu tốc độ 100.000 đơn/ngày không đổi.
-
-### Bước 3 — Cộng chỉ mục và bloat
+### Step 2 — Forecast Base Data
 
 ```text
-D_indexes  ≈ 110,15 × 0,40 = 44,06 GiB
-D_live     ≈ 110,15 + 44,06 = 154,21 GiB
-
-D_db       ≈ 154,21 × 1,20 = 185,05 GiB
+D_base = 38,500,000 × 3.0 KiB
+       = 115,500,000 KiB
+       ≈ 110.15 GiB
 ```
 
-`185,05 GiB` là **ước lượng footprint database** trong phạm vi dữ liệu đã liệt kê, sau khi thêm chỉ mục và overhead/bloat giả định. Nó **chưa** bao gồm ngân sách cho WAL/temp/bảo trì nếu các thành phần đó nằm ngoài phép đo.
+For comparison, current base data is roughly **5.72 GiB**; each day adds roughly **0.286 GiB** of base data if the rate of 100,000 orders/day remains constant.
 
-### Bước 4 — Giữ 30% dung lượng trống
-
-Nếu tạm tính riêng phần footprint của DB và chưa cộng các khu vực dự phòng vận hành:
+### Step 3 — Add Indexes and Bloat
 
 ```text
-C_base_node ≈ 185,05 / (1 - 0,30)
-            ≈ 264,36 GiB / nút
+D_indexes  ≈ 110.15 × 0.40 = 44.06 GiB
+D_live     ≈ 110.15 + 44.06 = 154.21 GiB
+
+D_db       ≈ 154.21 × 1.20 = 185.05 GiB
 ```
 
-Với primary và standby đều cần footprint tương tự, tổng dung lượng cấp cho **hai nút** tối thiểu khoảng **528,72 GiB** trước khi cộng dự phòng WAL/temp và các nhu cầu khác của từng nút. **Không** hiểu 528,72 GiB là một volume duy nhất, và **không** xem đây là tổng dung lượng của cả hệ thống khi còn backup, file đính kèm, log và search index.
+`185.05 GiB` is the **estimated database footprint** within the listed scope after adding assumed indexes and overhead/bloat. It does **not** yet include WAL/temp/maintenance reserves if those reside outside the measurement.
 
-Để vận hành, cần đo `D_WAL_reserve`, `D_temp_reserve` và `D_maintenance` theo đỉnh tải. Sau đó tính lại:
+### Step 4 — Reserve 30% Free Space
+
+Considering only the DB footprint before adding operational reserves:
+
+```text
+C_base_node ≈ 185.05 / (1 - 0.30)
+            ≈ 264.36 GiB / node
+```
+
+With both primary and standby requiring similar footprints, total provisioned capacity across **two nodes** is at least roughly **528.72 GiB** before adding per-node WAL/temp reserves and other requirements. Do **not** treat 528.72 GiB as a single volume, and do **not** treat it as total system-wide capacity when backups, attachments, logs, and search indexes also exist.
+
+For operations, measure `D_WAL_reserve`, `D_temp_reserve`, and `D_maintenance` at peak load, then recompute:
 
 ```text
 C_required_node =
-    (185,05 GiB + WAL_reserve + temp_reserve + maintenance) / 0,70
+    (185.05 GiB + WAL_reserve + temp_reserve + maintenance) / 0.70
 ```
 
-Nếu các vùng này nằm trên volume khác, lập ngân sách độc lập với ngưỡng sử dụng của chính chúng.
+If those areas sit on separate volumes, budget them independently using their own utilization thresholds.
 
-### Bước 5 — Dùng ba kịch bản thay vì một con số
+### Step 5 — Use Three Scenarios Instead of One Number
 
-| Kịch bản | Giả định cần khảo sát | Ảnh hưởng đến dự báo |
+| Scenario | Assumptions to examine | Impact on forecast |
 | --- | --- | --- |
-| Cơ sở (*baseline*) | 100.000 đơn mới/ngày, kích thước 3 KiB/đơn | Khoảng 110,15 GiB dữ liệu cơ sở sau 365 ngày |
-| Tăng trưởng mạnh | Khách hàng/đơn mới tăng theo tháng, tỷ lệ bảng con hoặc tệp đính kèm tăng | Dữ liệu có thể tăng phi tuyến theo thời gian |
-| Tiết giảm/retention | Archive đơn cũ, phân vùng theo thời gian, xóa đúng thời hạn | Dung lượng tầng lưu trữ nhanh có thể tăng chậm lại hoặc ổn định |
+| Baseline | 100,000 new orders/day, 3 KiB/order | ~110.15 GiB base data after 365 days |
+| High growth | Customers/new orders grow monthly, more child rows or attachments | Data can grow nonlinearly over time |
+| Constrained/retention | Archive old orders, time-partition, delete on schedule | Fast storage tier may grow more slowly or plateau |
 
-Các giá trị 40% index và 20% bloat là **đầu vào để minh họa cách tính**, không phải hằng số ngành. Cần thay bằng phép đo trên workload và lược đồ thực.
+The 40% index and 20% bloat figures are **inputs to illustrate the calculation**, not industry constants. Replace them with measurements from your real workload and schema.
 
-## 7. Dự báo tốc độ tăng trưởng: tuyến tính, cộng dồn và retention
+## 7. Forecasting Growth Rates: Linear, Compounding, and Retention
 
-### 7.1. Tốc độ tăng ròng khác tốc độ thêm mới
+### 7.1. Net Growth Rate Differs from Ingestion Rate
 
-Với một kho dữ liệu:
+For a data store:
 
 ```text
 Net growth/day ≈ bytes inserted/day
@@ -256,71 +256,71 @@ Net growth/day ≈ bytes inserted/day
                + net change in indexes/metadata
 ```
 
-Phân biệt **logic đã xóa** và **vật lý đã thu hồi**. Trong một DB có MVCC, xóa 100 GiB dữ liệu logic không bảo đảm hệ điều hành thấy 100 GiB đĩa trống ngay. Phải thử phương án partition drop, vacuum, rebuild hoặc di chuyển dữ liệu với engine thực tế.
+Distinguish **logically deleted** from **physically reclaimed**. In an MVCC DB, logically deleting 100 GiB does not guarantee the OS immediately sees 100 GiB of free disk. Test partition drops, vacuum, rebuilds, or data migration on the actual engine.
 
-### 7.2. Tăng trưởng tuyến tính
+### 7.2. Linear Growth
 
-Khi mức thêm ròng trung bình ổn định:
+When average net additions are steady:
 
 ```text
 D(t) ≈ D_0 + g × t
 
-D_0 = footprint tại thời điểm bắt đầu
-g   = GiB tăng ròng/ngày hoặc GiB/tháng
-t   = số ngày hoặc tháng cùng đơn vị với g
+D_0 = footprint at start time
+g   = net GiB growth/day or GiB/month
+t   = days or months in the same unit as g
 ```
 
-Đo `g` bằng cách lấy **chênh lệch kích thước giữa các thời điểm**, có điều chỉnh sự kiện bất thường: tạo chỉ mục, thay đổi nén, xóa partition, import lại, tăng số replica hoặc dịch chuyển dữ liệu giữa tầng lưu trữ.
+Measure `g` by taking the **size delta between timestamps**, adjusted for discrete events: index builds, compression changes, partition drops, re-imports, adding replicas, or moving data across storage tiers.
 
-Tính tăng trưởng theo tốc độ nhập là hữu ích khi lên kế hoạch trước khi có dữ liệu lớn; tính theo chênh lệch dung lượng thực cho thấy engine vận hành như thế nào. Nên so hai cách để phát hiện giả định sai.
+Forecasting from ingestion rate is useful before large data accumulates; measuring actual size deltas reveals how the engine behaves in practice. Compare both methods to catch faulty assumptions.
 
-### 7.3. Lưu lượng tăng theo tỷ lệ
+### 7.3. Proportional Traffic Growth
 
-Nếu số bản ghi mới trung bình tháng tăng `r` so với tháng trước, thêm mới của tháng thứ `k` (đánh số từ 0) là:
+If monthly new records grow by rate `r` over the previous month, additions in month `k` (0-indexed) are:
 
 ```text
 A_k = A_0 × (1 + r)^k
 
-Tổng thêm mới trong m tháng:
+Total additions over m months:
 A_total = A_0 × Σ(k=0..m-1) (1 + r)^k
-        = A_0 × ((1 + r)^m - 1) / r, nếu r ≠ 0
+        = A_0 × ((1 + r)^m - 1) / r, if r ≠ 0
 ```
 
-Với 100.000 đơn/ngày, **quy ước 30 ngày/tháng** và tốc độ tăng lượng đơn mới 5% mỗi tháng:
+With 100,000 orders/day, a **30-day/month convention**, and 5% monthly growth in new order volume:
 
 ```text
-A_0 = 100.000 × 30 = 3.000.000 đơn trong tháng đầu
+A_0 = 100,000 × 30 = 3,000,000 orders in month 0
 m   = 12
-r   = 0,05
+r   = 0.05
 
-A_total ≈ 3.000.000 × ((1,05^12 - 1) / 0,05)
-        ≈ 47,75 triệu đơn mới trong 12 tháng
+A_total ≈ 3,000,000 × ((1.05^12 - 1) / 0.05)
+        ≈ 47.75 million new orders in 12 months
 ```
 
-So với 36 triệu đơn nếu **12 tháng đều 30 ngày** và lưu lượng không tăng, kịch bản tăng 5%/tháng tạo thêm khoảng **11,75 triệu đơn**. Với 3 KiB/đơn, đây là chênh lệch hơn **33 GiB dữ liệu cơ sở**, chưa cộng index và overhead. Đừng lấy 12 tháng × 30 ngày ở kịch bản này so trực tiếp với kịch bản 365 ngày ở mục trước mà không điều chỉnh số ngày.
+Compared to 36 million orders assuming **12 months of 30 days** with flat traffic, 5%/month growth generates roughly **11.75 million additional orders**. At 3 KiB/order, that is over **33 GiB more base data**, before indexes and overhead. Do not compare 12 months × 30 days in this scenario directly with the 365-day scenario above without adjusting day counts.
 
-Tăng trưởng người dùng không nhất thiết làm số bản ghi tăng cùng tỷ lệ: thay đổi hành vi, giới hạn nghiệp vụ, chu kỳ sống hoặc tỉ lệ bỏ đơn có thể làm hai đường tăng trưởng khác nhau.
+User growth does not always scale record count proportionally: changing user behavior, business limits, lifecycles, or cancellation rates can cause the two curves to diverge.
 
-### 7.4. Retention làm thay đổi hình dạng đường tăng trưởng
+### 7.4. Retention Changes the Shape of the Growth Curve
 
-Nếu hệ thống chỉ giữ dữ liệu online trong `R` ngày, lưu lượng ổn định `a` bản ghi/ngày và dữ liệu hết hạn thực sự được chuyển khỏi tầng đang đo, sau giai đoạn ổn định:
+If the system keeps data online for only `R` days, traffic is steady at `a` records/day, and expired data is physically removed from the measured tier, then at steady state:
 
 ```text
 N_online ≈ a × R
 D_online ≈ a × R × s
 ```
 
-Ví dụ 100.000 đơn/ngày, giữ 365 ngày online và 3 KiB dữ liệu cơ sở/đơn sẽ tạo khoảng **104,43 GiB** dữ liệu cơ sở ở trạng thái ổn định, **trước** chỉ mục, bloat và phần lưu trữ lịch sử ngoài tầng online.
+For example, 100,000 orders/day kept online for 365 days at 3 KiB base data/order yields roughly **104.43 GiB** of base data at steady state, **before** indexes, bloat, and historical storage outside the online tier.
 
-Nhưng nếu chỉ đánh dấu `deleted = true`, dữ liệu có thể vẫn nằm trên đĩa. Nếu archive đơn sang object storage thì chỗ trên primary chỉ giảm sau khi xử lý vật lý hoàn tất, và dung lượng archive vẫn cần được tính ở kho đích.
+However, merely setting `deleted = true` may keep the data on disk. Archiving orders to object storage frees primary space only after physical cleanup completes, and archive capacity must still be budgeted at the destination store.
 
-Không áp dụng retention cho dữ liệu nghiệp vụ có yêu cầu lưu hồ sơ dài hạn nếu chưa xác định chính sách pháp lý và quyền riêng tư. Retention phải được xem theo **từng loại dữ liệu**, không một con số chung cho toàn bộ database.
+Never apply retention deletion to business records with long-term recordkeeping obligations without verifying legal and privacy policies. Retention must be determined **per data type**, not as a single database-wide number.
 
-## 8. Đo dung lượng thực tế trong PostgreSQL
+## 8. Measuring Actual Capacity in PostgreSQL
 
-Phần này dùng PostgreSQL làm ví dụ cụ thể. Đối với MySQL, SQL Server hoặc cloud database, tìm bộ đo tương đương và kiểm tra rõ số liệu bao gồm các thành phần nào.
+This section uses PostgreSQL as a concrete example. For MySQL, SQL Server, or cloud databases, find equivalent metrics and verify exactly which components they include.
 
-### 8.1. Tổng dung lượng database
+### 8.1. Total Database Size
 
 ```sql
 SELECT
@@ -329,9 +329,9 @@ SELECT
     pg_size_pretty(pg_database_size(current_database())) AS readable_size;
 ```
 
-`pg_database_size` cho biết dung lượng database theo cách PostgreSQL đo, bao gồm các đối tượng trong database như bảng và chỉ mục. Nó **không đại diện cho toàn bộ volume của host**, và không nên xem là phép đo WAL/backup/replica. Cần kiểm tra dashboard đĩa hoặc công cụ của dịch vụ quản lý để biết phần dung lượng còn trống.
+`pg_database_size` reports database size as measured by PostgreSQL, including database objects such as tables and indexes. It **does not represent the entire host volume**, and should not be treated as a measure of WAL, backups, or replicas. Check disk dashboards or managed service metrics to see remaining free volume space.
 
-### 8.2. Những bảng chiếm nhiều dung lượng nhất
+### 8.2. Largest Tables
 
 ```sql
 SELECT
@@ -348,15 +348,15 @@ ORDER BY pg_total_relation_size(c.oid) DESC
 LIMIT 20;
 ```
 
-Lưu ý:
+Notes:
 
-- `pg_table_size` tính phần table cùng các cấu trúc như TOAST, không chỉ dữ liệu cột hữu hình.
-- `pg_indexes_size` cho biết tổng dung lượng index của relation đó.
-- `pg_total_relation_size` đã bao gồm table và index; không cộng lại các cột khi tổng hợp.
-- Với bảng partitioned, truy vấn trên chỉ liệt kê **các relation vật lý** (`relkind = 'r'`), thường là từng partition. Parent partitioned không trực tiếp chứa dữ liệu; muốn tổng theo bảng logic cần nhóm các partition đúng cây phân vùng.
-- Kích thước quan sát có thể bao gồm phần trống/bloat; nếu dùng làm đầu vào cho `D_db` thì không tự nhân thêm một tỷ lệ bloat cho phần **đã nằm trong số đo**, trừ khi dự báo phần tăng trong tương lai.
+- `pg_table_size` includes the table heap along with structures like TOAST, not just visible column data.
+- `pg_indexes_size` gives the total size of indexes on that relation.
+- `pg_total_relation_size` already includes table and indexes; do not sum columns again when aggregating.
+- For partitioned tables, the query above lists only **physical relations** (`relkind = 'r'`), typically individual partitions. The partitioned parent holds no data directly; to sum by logical table, group partitions across the partition tree.
+- Observed sizes may include free space/bloat; if used as input for `D_db`, do not multiply another bloat factor onto space **already captured in the measurement**, unless projecting future growth.
 
-### 8.3. Ước lượng số hàng và hàng chết
+### 8.3. Estimating Live and Dead Rows
 
 ```sql
 SELECT
@@ -371,11 +371,11 @@ ORDER BY n_dead_tup DESC
 LIMIT 20;
 ```
 
-`n_live_tup` và `n_dead_tup` là **ước lượng thống kê**, hữu ích để phát hiện xu hướng nhưng không thay `COUNT(*)` chính xác khi thật sự cần tính số hàng. Số bản ghi nhỏ hoặc có nhiều phiên bản ngoài dòng (TOAST) khiến phép lấy tổng kích thước chia số hàng mang sai số; hãy đo trên dữ liệu thực và đối chiếu từng nhóm cỡ bản ghi.
+`n_live_tup` and `n_dead_tup` are **statistical estimates**, useful for spotting trends but not a substitute for exact `COUNT(*)` when exact row counts are required. Small sample counts or heavy out-of-line storage (TOAST) make dividing total size by row count noisy; measure on real data and compare across record-size cohorts.
 
-### 8.4. Đo WAL và tốc độ tăng theo thời gian
+### 8.4. Measuring WAL and Growth Rate Over Time
 
-Ở phiên bản PostgreSQL có `pg_stat_wal`, có thể quan sát thống kê WAL tích lũy:
+In PostgreSQL versions with `pg_stat_wal`, cumulative WAL statistics can be observed:
 
 ```sql
 SELECT
@@ -384,29 +384,29 @@ SELECT
 FROM pg_stat_wal;
 ```
 
-`wal_bytes` là bộ đếm, **không phải dung lượng WAL hiện đang nằm trên đĩa**. Lấy chênh lệch giữa hai thời điểm khi bộ đếm chưa reset rồi chia số giây/phút/ngày mới có được tốc độ WAL phát sinh. Dung lượng `pg_wal` có thể còn phụ thuộc replication slots, archive và tốc độ consumer/standby.
+`wal_bytes` is a cumulative counter, **not the WAL size currently sitting on disk**. Take the delta between two timestamps without a counter reset and divide by elapsed seconds/minutes/days to obtain the WAL generation rate. Actual `pg_wal` disk usage can also depend on replication slots, archiving, and consumer/standby speed.
 
-Ví dụ cách thu thập metric vận hành:
+Example operational metric collection schedule:
 
 ```text
-Mỗi 1 giờ:
+Every 1 hour:
   - database_bytes
-  - used_bytes / free_bytes của volume DB và WAL
-  - size theo table/index quan trọng
-  - wal_bytes tích lũy + stats_reset
-  - số hàng mới/xóa, retry, import, backlog replication
+  - used_bytes / free_bytes of DB and WAL volumes
+  - size by key table/index
+  - cumulative wal_bytes + stats_reset
+  - inserted/deleted rows, retries, imports, replication backlog
 
-Mỗi ngày:
-  - tính delta GiB/ngày, xu hướng 7 ngày và 30 ngày
-  - phát hiện đột biến do migration, batch hoặc index
-  - cập nhật thời điểm dự báo chạm ngưỡng
+Every day:
+  - compute delta GiB/day, 7-day and 30-day trends
+  - detect spikes from migrations, batches, or index builds
+  - update projected date to reach thresholds
 ```
 
-Nếu bộ đếm reset, không được lấy chênh lệch âm như mức tăng âm. Khi dùng managed database, đối chiếu metric nhà cung cấp vì một số dịch vụ tách dung lượng WAL, tính I/O riêng hoặc cung cấp mức lưu trữ có khả năng tự mở rộng.
+If a counter resets, do not treat a negative delta as negative growth. On managed databases, cross-check provider metrics because some services separate WAL storage, meter I/O independently, or provide autoscaling storage tiers.
 
-## 9. Cách đưa số liệu vào code Java mà không “đo bằng trực giác”
+## 9. Bringing Metrics into Java Code Without Guessing
 
-Một bộ dự báo có thể nhận dữ liệu đầu vào từ số liệu đã đo và xuất dự báo GiB. Đoạn Java thuần sau tính **dữ liệu cơ sở** trước khi cộng các thành phần vận hành:
+A forecaster can take measured inputs and output a GiB projection. The following pure Java snippet computes **base data** before adding operational components:
 
 ```java
 import java.math.BigDecimal;
@@ -439,163 +439,163 @@ public final class BaseStorageForecast {
     }
 
     public static void main(String[] args) {
-        // Một đơn, gồm các bảng con đã tính vào trung bình, 3 KiB.
+        // One order, with child tables already included in the 3 KiB average.
         BigDecimal gib = projectedBaseGiB(
                 2_000_000, 100_000, 365, 3L * 1024
         );
-        System.out.println(gib); // 110.15 GiB dữ liệu cơ sở
+        System.out.println(gib); // 110.15 GiB base data
     }
 }
 ```
 
-Ưu điểm của việc tính bằng `BigDecimal` là tránh làm tròn sớm và tràn số ở phép nhân trung gian; tuy nhiên, **độ chính xác số học không bảo đảm độ đúng của giả định**. Giá trị `averageBytesPerRecord` phải phản ánh đúng các bản ghi liên quan, đơn vị và phạm vi đã chọn.
+Using `BigDecimal` avoids premature rounding and overflow in intermediate multiplications; however, **arithmetic precision does not guarantee assumption accuracy**. The `averageBytesPerRecord` value must accurately reflect all included child records, units, and chosen scope.
 
-Để đưa mô hình này vào vận hành, có thể quản lý đầu vào theo các trường:
+To operationalize this model, track inputs with structured fields:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| `measuredAt` | Thời điểm lấy mẫu |
-| `source` | SQL đo DB, dashboard storage, metric object storage hay ước lượng |
-| `environment` | Production/staging, khu vực, tenant hoặc shard |
-| `recordType` | Thực thể/bảng hoặc đơn vị nghiệp vụ |
-| `existingCount`, `avgBytes` | Dữ liệu đầu kỳ và kích thước đo |
-| `dailyInsert`, `dailyDelete` | Dòng dữ liệu vào/ra, cùng phạm vi đo |
-| `indexRatio`, `bloatAssumption` | Chỉ áp dụng cho các phần chưa có trong kích thước nguồn |
-| `retentionDays`, `forecastDate` | Chính sách lưu và chân trời dự báo |
-| `confidence` | Mức tin cậy/phạm vi bất định, gắn với phép đo |
+| `measuredAt` | Timestamp when sampled |
+| `source` | DB SQL measurement, storage dashboard, object storage metrics, or estimate |
+| `environment` | Production/staging, region, tenant, or shard |
+| `recordType` | Entity/table or business unit |
+| `existingCount`, `avgBytes` | Starting record count and measured size |
+| `dailyInsert`, `dailyDelete` | Inflow/outflow rates under the same measurement scope |
+| `indexRatio`, `bloatAssumption` | Applied only to components not already included in source size |
+| `retentionDays`, `forecastDate` | Retention policy and forecast horizon |
+| `confidence` | Confidence level / uncertainty range tied to the measurement |
 
-Tuyệt đối không để ứng dụng production chạy `COUNT(*)` trên mọi bảng lớn theo từng request chỉ để phục vụ dashboard dự báo. Thu thập theo lịch và dùng thống kê đã có khi đủ chính xác cho bài toán lập kế hoạch.
+Never let a production application run `COUNT(*)` across large tables on every request just to feed a forecasting dashboard. Collect metrics on a schedule and use existing statistics when accurate enough for planning.
 
-## 10. Từ tăng trưởng dung lượng đến yêu cầu hiệu năng
+## 10. From Storage Growth to Performance Requirements
 
-Hai hệ thống cùng chiếm 500 GiB có thể cần cấu hình rất khác:
+Two systems both occupying 500 GiB may need completely different configurations:
 
-- Hệ A có dữ liệu lịch sử chủ yếu chỉ đọc, ít truy vấn và ít cập nhật.
-- Hệ B có hàng nghìn cập nhật/giây, index nhiều, truy vấn ngẫu nhiên và WAL lớn.
+- System A holds mostly read-only historical data with light queries and few updates.
+- System B handles thousands of updates/second, many indexes, random lookups, and heavy WAL.
 
-Vì vậy, dung lượng chỉ là **một trục** của thiết kế. Cần ước tính đồng thời:
+Capacity is therefore only **one axis** of design. Estimate these concurrently:
 
-| Trục | Chỉ số cần quan sát | Hệ quả thiết kế |
+| Axis | Metrics to observe | Design consequence |
 | --- | --- | --- |
-| Không gian | GiB dùng, GiB trống, GiB tăng ròng/ngày | Cấp volume, retention, archive, phân vùng |
-| Lượng thao tác | Insert/update/delete/s, TPS, retry, batch size | WAL, autovacuum, contention, throughput |
-| Truy vấn | p95/p99 latency, rows scanned, cache hit, index use | Schema/index/partition, truy vấn tối ưu |
-| I/O | IOPS, MB/s, độ trễ read/write, fsync | Chọn storage tier và giới hạn độ đồng thời |
-| Khôi phục | Thời gian backup/restore, WAL replay, replication lag | RPO/RTO, topology, quy trình diễn tập |
-| Chi phí | Chi phí lưu trữ, I/O, backup, traffic liên vùng | Dữ liệu nóng/lạnh, nén, lifecycle policy |
+| Space | GiB used, GiB free, net GiB/day | Volume sizing, retention, archival, partitioning |
+| Operation volume | Inserts/updates/deletes/s, TPS, retries, batch size | WAL, autovacuum, contention, throughput |
+| Queries | p95/p99 latency, rows scanned, cache hit, index usage | Schema/index/partition design, query optimization |
+| I/O | IOPS, MB/s, read/write latency, fsync | Storage tier selection and concurrency limits |
+| Recovery | Backup/restore duration, WAL replay, replication lag | RPO/RTO, topology, drill procedures |
+| Cost | Storage, I/O, backup, cross-region traffic cost | Hot/cold tiering, compression, lifecycle policies |
 
-Dữ liệu tăng cũng khiến kế hoạch **tiến hóa schema** khó hơn. Tạo index đồng thời hoặc backfill trên bảng hàng trăm GiB có thể cần thêm I/O, CPU, WAL, không gian tạm và thời gian. Không giả định rằng “còn đủ GB” là “migration sẽ hoàn thành trong cửa sổ bảo trì”.
+Data growth also makes **schema evolution** harder. Concurrent index builds or backfills on multi-hundred-GiB tables require extra I/O, CPU, WAL, temporary space, and time. Never assume "enough free GB" means "the migration will finish within the maintenance window".
 
-Đối với Java, nên thiết kế truy vấn phân trang/keyset, batch có kích thước giới hạn, timeout và retry có kiểm soát. Nếu ingest tăng trưởng mạnh, đo thời gian commit, pool connections và backlog để xác định nghẽn thực sự ở database hay ở tầng ứng dụng.
+In Java, design keyset/cursor pagination, bounded batch sizes, timeouts, and controlled retries. If ingestion grows rapidly, measure commit duration, connection pool usage, and backlog to pinpoint whether the bottleneck is in the database or application tier.
 
-## 11. Ngưỡng cảnh báo và thời điểm phải mở rộng
+## 11. Alert Thresholds and When to Scale
 
-Nếu chỉ lên kế hoạch khi volume đạt 95%, hệ thống có thể không còn chỗ cho WAL, index rebuild hoặc tăng trưởng bất thường. Cách lập kế hoạch thực tế là đặt **ngưỡng hành động** trước ngưỡng nguy hiểm.
+If planning only starts when a volume hits 95%, the system may run out of space for WAL, index rebuilds, or traffic surges. Practical planning sets **action thresholds** ahead of danger thresholds.
 
-Một công thức dự báo thời gian tới ngưỡng:
+A formula for projected time to threshold:
 
 ```text
 time_to_threshold =
     (capacity × max_used_ratio - used_now) / net_growth_per_time
 
-Điều kiện: net_growth_per_time > 0
+Condition: net_growth_per_time > 0
 ```
 
-Ví dụ một volume có **250 GiB**, đang dùng **120 GiB**, tăng ròng **8 GiB/tháng**; tổ chức đặt ngưỡng lập kế hoạch ở **70%** dung lượng:
+Suppose a volume is **250 GiB**, currently using **120 GiB**, growing net **8 GiB/month**, and the organization sets a planning threshold at **70%** capacity:
 
 ```text
-Ngưỡng 70%           = 250 × 0,70 = 175 GiB
-Còn đến ngưỡng       = 175 - 120 = 55 GiB
-Thời gian dự báo     = 55 / 8 ≈ 6,9 tháng
+70% threshold       = 250 × 0.70 = 175 GiB
+Remaining headroom  = 175 - 120 = 55 GiB
+Projected time      = 55 / 8 ≈ 6.9 months
 ```
 
-Nếu mở rộng cần hai tháng làm thủ tục và thêm một tháng dự phòng triển khai/kiểm thử, kế hoạch phải được kích hoạt **trước thời điểm chạm ngưỡng ít nhất ba tháng**, và cập nhật lại khi tốc độ thực tế đổi.
+If expansion takes two months for procurement plus one month buffer for rollout/testing, the expansion plan must be triggered **at least three months before reaching the threshold**, and updated whenever actual growth changes.
 
-Ngưỡng 70% ở đây là lựa chọn minh họa theo bối cảnh; không có mức cố định cho mọi engine, cloud provider hay workload. Có hệ thống tự mở rộng volume nhưng giới hạn tăng vẫn có thể làm gián đoạn vận hành; có hệ thống cần nhiều không gian cho thao tác rebuild hơn thông thường.
+The 70% threshold here is an illustrative contextual choice; there is no universal number for every engine, cloud provider, or workload. Some systems support volume autoscaling yet still suffer operational disruption at scaling limits; others need extra room for rebuild operations.
 
-Một dashboard hữu ích có thể hiển thị:
+A useful dashboard displays:
 
-- Dung lượng đã sử dụng / đã cấp theo **từng volume, từng nút và từng tier**.
-- Tăng trưởng ròng 7, 30, 90 ngày; ngày dự báo vượt ngưỡng.
-- WAL phát sinh và WAL đang giữ; replication lag, archive failures.
-- 10–20 bảng/index tăng nhanh nhất, số lượng đối tượng và kích thước trung bình.
-- Tuổi dữ liệu theo retention, backlog xóa/archive và mức sử dụng kho lưu trữ lạnh.
-- Chi phí dự báo theo tháng và mức biến động giữa kịch bản cơ sở/cao/thấp.
+- Used / provisioned space **per volume, per node, and per tier**.
+- 7-, 30-, and 90-day net growth; projected threshold breach dates.
+- WAL generation and retained WAL; replication lag, archive failures.
+- Top 10–20 fastest-growing tables/indexes, object counts, and average sizes.
+- Data age relative to retention, deletion/archival backlog, and cold storage usage.
+- Projected monthly cost and variance across baseline/high/low scenarios.
 
-Nếu tốc độ tăng ròng bằng 0 hoặc âm, công thức thời gian chạm ngưỡng không dùng được theo cách trên; vẫn phải theo dõi **đỉnh dung lượng tạm** và sự kiện đột biến.
+If net growth is zero or negative, the time-to-threshold formula above does not apply; still monitor **peak temporary usage** and spike events.
 
-## 12. Sao lưu, bản sao và kế hoạch khôi phục
+## 12. Backups, Replicas, and Recovery Planning
 
-Dung lượng cho **backup** và **replication** là yêu cầu riêng:
+Capacity for **backups** and **replication** is a separate requirement:
 
-1. **Primary/standby:** tính footprint dự báo của mỗi nút; cộng dự phòng riêng cho WAL, temp, index maintenance và thời điểm failover.
-2. **Backup:** mô tả chiến lược full + incremental/differential + WAL archive, tần suất, retention và công nghệ nén/dedup. Dùng số liệu thực tế của các lần backup để dự báo.
-3. **Restore:** kiểm tra nơi phục hồi có đủ dung lượng và thời gian; phục hồi một DB 1 TiB có thể yêu cầu không gian vừa cho bản restore vừa cho WAL replay và kiểm tra.
-4. **Địa điểm dữ liệu:** backup khác vùng/khác tài khoản phục vụ mục tiêu khắc phục thảm họa; tránh nhầm dung lượng dự phòng với chính sách bảo vệ dữ liệu.
-5. **Bảo mật và quyền riêng tư:** mã hóa, phân quyền, retention, yêu cầu xóa dữ liệu và bản sao của dữ liệu nhạy cảm phải được tính cả ở backup, staging và kho lưu trữ lạnh.
+1. **Primary/standby:** calculate projected footprint per node; add dedicated reserves for WAL, temp, index maintenance, and failover windows.
+2. **Backups:** specify full + incremental/differential + WAL archive strategy, frequency, retention, and compression/dedup behavior. Forecast from actual backup measurements.
+3. **Restore:** verify the recovery target has enough capacity and time; restoring a 1 TiB DB may require room for both the restored dataset and WAL replay plus verification.
+4. **Data location:** cross-region/cross-account backups serve disaster recovery; do not confuse spare capacity with data protection policies.
+5. **Security and privacy:** encryption, access control, retention, deletion requests, and sensitive data copies must be accounted for in backups, staging, and cold storage.
 
-Đừng suy từ “DB hiện dùng 200 GiB” rằng “giữ 30 backup cần đúng 6.000 GiB”. Snapshot theo block, nén, incremental và tỷ lệ dữ liệu thay đổi quyết định dung lượng thực; ngược lại, giữ nhiều phiên bản đối tượng và WAL có thể khiến chi phí cao bất ngờ.
+Do not infer from "DB currently uses 200 GiB" that "keeping 30 backups needs exactly 6,000 GiB". Block-level snapshots, compression, incrementals, and data churn rate determine actual size; conversely, retaining many object versions and WAL segments can inflate costs unexpectedly.
 
-Các chỉ số mục tiêu nên được xác định rõ:
+Target metrics should be clearly defined:
 
-- **RPO:** mức mất dữ liệu tối đa chấp nhận được sau sự cố.
-- **RTO:** thời gian tối đa chấp nhận được để dịch vụ hoạt động trở lại.
-- **Backup/restore verification:** thử phục hồi định kỳ, kiểm tra tính toàn vẹn và quyền truy cập dữ liệu phục hồi.
+- **RPO:** maximum acceptable data loss after an incident.
+- **RTO:** maximum acceptable downtime before the service operates again.
+- **Backup/restore verification:** periodic restore drills verifying integrity and access permissions on restored data.
 
-Dung lượng lớn ảnh hưởng trực tiếp đến RTO: nhiều dữ liệu hơn thường cần thêm thời gian sao chép, kiểm tra và chạy lại log. Kế hoạch dung lượng vì thế phải đi cùng kế hoạch phục hồi.
+Large capacity directly impacts RTO: more data typically requires more time to copy, verify, and replay logs. Capacity planning must therefore go hand in hand with recovery planning.
 
-## 13. Giảm tăng trưởng mà vẫn giữ đúng nghiệp vụ
+## 13. Reducing Growth While Preserving Business Semantics
 
-Khi dự báo vượt ngưỡng, không chỉ có lựa chọn tăng dung lượng. Có thể cân nhắc:
+When forecasts exceed thresholds, adding capacity is not the only option. Consider:
 
-| Giải pháp | Khi phù hợp | Rủi ro/đánh đổi |
+| Approach | When appropriate | Risks / trade-offs |
 | --- | --- | --- |
-| Xóa dữ liệu tạm và staging theo TTL | File import, job trung gian, cache đã hết hạn | Phải không xóa công việc chưa hoàn tất; kiểm soát dữ liệu nhạy cảm |
-| Partition theo thời gian | Dữ liệu lớn có truy vấn và retention theo kỳ | Khóa, partition pruning, số partition và thao tác vận hành phức tạp hơn |
-| Archive dữ liệu lạnh | Lịch sử ít truy cập nhưng còn nghĩa vụ lưu | Truy vấn chậm hơn, cần quy trình tra cứu/phục hồi |
-| Giảm index dư hoặc sửa index kém hiệu quả | Workload ghi cao, nhiều index ít được dùng | Có thể làm chậm truy vấn quan trọng; cần đo thật |
-| Nén | Payload lớn hoặc dữ liệu lặp nhiều | Tốn CPU, thay đổi chi phí đọc và khả năng truy cập từng phần |
-| Tách file lớn khỏi bảng giao dịch | Blob/ảnh/video làm DB tăng mạnh | Thêm quản lý tham chiếu, quyền truy cập và vòng đời object |
-| Cải thiện schema và kiểu dữ liệu | Trường dư, payload lặp, lưu lịch sử không hợp lý | Migration cần kiểm soát, không làm mất thông tin lịch sử cần thiết |
-| Scale storage / phân mảnh dữ liệu (*sharding*) | Khi giới hạn nút hoặc workload đã xác nhận | Chi phí và độ phức tạp vận hành, giao dịch và truy vấn phân tán |
+| TTL cleanup of temp and staging data | Import files, intermediate jobs, expired cache | Must not delete in-flight work; control sensitive data |
+| Time-based partitioning | Large datasets queried and retained by period | Keys, partition pruning, partition count, and operational complexity |
+| Cold data archival | Infrequently accessed history with retention obligations | Slower lookups; requires retrieval/restore workflow |
+| Drop unused or inefficient indexes | Write-heavy workloads with underused indexes | May slow down critical queries; measure thoroughly |
+| Compression | Large payloads or repetitive data | CPU overhead, changes read cost and partial-access patterns |
+| Offload large files from transactional tables | Blobs/images/videos rapidly bloating the DB | Adds reference management, access control, and object lifecycle |
+| Improve schema and data types | Redundant fields, duplicated payloads, poorly modeled history | Migrations need care without losing needed history |
+| Scale storage / sharding | When node limits or workload bottlenecks are confirmed | Operational cost and complexity across distributed transactions/queries |
 
-Một index làm truy vấn nhanh hơn nhưng cũng tăng dung lượng và chi phí cập nhật. Thêm index vì “trống đĩa còn nhiều” có thể gây tác động đến tốc độ ghi, WAL và backup. Phải đánh giá chỉ mục theo workload, cấu trúc dữ liệu và giới hạn vận hành.
+An index speeds up queries yet increases storage and update cost. Adding indexes simply because "plenty of disk is free" can degrade write speed, WAL volume, and backup size. Evaluate indexes against workload, data shape, and operational limits.
 
-Không xóa dữ liệu nghiệp vụ có giá trị pháp lý chỉ để giải quyết áp lực dung lượng. Thiết kế retention cần xác định tầng lưu trữ phù hợp và trách nhiệm truy xuất lâu dài.
+Never delete legally required business records merely to relieve disk pressure. Retention design must identify appropriate storage tiers and long-term retrieval responsibilities.
 
-## 14. Mẫu quy trình đánh giá trước khi đưa hệ thống vào production
+## 14. Sample Pre-Production Assessment Workflow
 
-Có thể áp dụng quy trình gồm bảy bước:
+A seven-step workflow can be used:
 
-1. **Khoanh phạm vi:** liệt kê các database, bảng, index, projection, file/object, queue, replica và backup cần dự báo; nêu rõ đơn vị.
-2. **Đo hiện trạng:** lấy số bản ghi, kích thước vật lý, lịch sử 30–90 ngày, WAL, bloat, tệp đính kèm và chu kỳ backup. Ghi nguồn và thời điểm.
-3. **Dự báo dữ liệu nghiệp vụ:** mô hình số bản ghi theo ingest, cập nhật, quan hệ 1–N, retention và thay đổi schema.
-4. **Cộng phần vận hành:** index, projection, bloat dự kiến, WAL, temp, migration, replica và backup; kiểm tra không tính hai lần.
-5. **Chạy kịch bản:** cơ sở, cao điểm và kịch bản có archive; đặt chân trời 3, 6, 12, 24 tháng theo nhu cầu.
-6. **Chọn ngưỡng và hành động:** xác định headroom, dung lượng cần cấp cho từng nút, thời điểm mua thêm/scale, ngân sách và chủ sở hữu quyết định.
-7. **Đối chiếu định kỳ:** so forecast với số đo thực, giải thích sai lệch, điều chỉnh giả định, kiểm tra kế hoạch backup/restore và cập nhật sau mỗi đợt migration lớn.
+1. **Define scope:** list databases, tables, indexes, projections, files/objects, queues, replicas, and backups to forecast; specify units.
+2. **Measure baseline:** gather record counts, physical sizes, 30–90 day history, WAL, bloat, attachments, and backup cycles. Record sources and timestamps.
+3. **Forecast business data:** model record counts from ingestion, updates, 1–N relationships, retention, and schema changes.
+4. **Add operational overhead:** indexes, projections, expected bloat, WAL, temp, migrations, replicas, and backups; verify no double counting.
+5. **Run scenarios:** baseline, peak, and archival scenarios; set 3-, 6-, 12-, and 24-month horizons as needed.
+6. **Set thresholds and actions:** define headroom, required capacity per node, procurement/scaling lead times, budget, and decision owners.
+7. **Reconcile periodically:** compare forecasts with actuals, explain variances, adjust assumptions, test backup/restore plans, and update after major migrations.
 
-Đầu ra có thể là một bảng ngắn nhưng phải ghi đầy đủ phạm vi:
+The output can be a concise table covering the full scope:
 
-| Hạng mục | Hiện tại | Dự báo 12 tháng | Nguồn dữ liệu | Hành động |
+| Item | Current | 12-month forecast | Data source | Action |
 | --- | --- | --- | --- | --- |
-| Dữ liệu cơ sở | Kích thước đo/ước lượng | Theo ingest và retention | Bảng và sản lượng thực tế | Đối chiếu hàng tháng |
-| Index, projection, bloat | Dung lượng hiện đo | Tỷ lệ theo tăng trưởng đã kiểm chứng | Thống kê DB | Tối ưu khi thay đổi workload |
-| WAL/temp/maintenance | Đỉnh từng thành phần | Đỉnh theo tải và batch | Hệ thống giám sát | Giữ headroom theo workload |
-| Primary và replica | Dung lượng cấp từng nút | Theo `C_required` từng nút | Hạ tầng | Scale trước ngưỡng |
-| Backup và archive | Dung lượng theo chính sách | Theo full/incremental/retention | Backup service | Diễn tập phục hồi, theo dõi chi phí |
+| Base data | Measured/estimated size | By ingest and retention | Tables and actual throughput | Reconcile monthly |
+| Indexes, projections, bloat | Currently measured size | Verified growth ratios | DB statistics | Optimize when workload shifts |
+| WAL/temp/maintenance | Component peaks | Peaks under load and batches | Monitoring system | Maintain workload-based headroom |
+| Primary and replicas | Provisioned per node | Per-node `C_required` | Infrastructure | Scale before threshold |
+| Backups and archives | Policy-based size | Full/incremental/retention | Backup service | Run restore drills, track cost |
 
-**Các câu hỏi tự kiểm tra**
+**Self-check questions**
 
-1. Vì sao không thể lấy kích thước của một JSON rồi nhân số request để dự báo đầy đủ dung lượng DB?
-2. Khi dùng `pg_total_relation_size`, tại sao không cộng thêm `pg_indexes_size`?
-3. Vì sao cập nhật 1.000 lần lên cùng một hàng có thể phát sinh nhiều WAL nhưng không làm số hàng nghiệp vụ tăng 1.000?
-4. Nếu cần giữ 30% chỗ trống, vì sao phải chia dung lượng dự kiến cho `0,70`?
-5. Khi retention 365 ngày được áp dụng, điều kiện nào cần đúng để kích thước tầng online ổn định?
-6. Hai hệ thống đều có 500 GiB dữ liệu nhưng một hệ cập nhật nhiều, một hệ chủ yếu đọc: ngoài GB, cần đo gì?
-7. Dự báo lúc nào chạm ngưỡng cần kết hợp với thời gian cấp hạ tầng ra sao?
-8. Vì sao việc có bản backup không tự chứng minh RTO/RPO sẽ được đáp ứng?
-9. Làm thế nào phân biệt dữ liệu được xóa logic với dung lượng vật lý thực sự được giải phóng?
-10. Khi database đã có số đo dung lượng vật lý thực, việc cộng thêm tỷ lệ bloat có thể tạo sai lệch kiểu gì?
+1. Why can you not multiply one JSON payload size by request count to forecast full DB capacity?
+2. When using `pg_total_relation_size`, why should you not add `pg_indexes_size`?
+3. Why can updating the same row 1,000 times generate substantial WAL without increasing the business row count by 1,000?
+4. If you need 30% free space, why divide projected usage by `0.70`?
+5. With a 365-day retention policy, what condition must hold for the online tier size to stabilize?
+6. Two systems both hold 500 GiB of data, one write-heavy and one read-mostly: beyond GB, what must be measured?
+7. How should projected threshold dates be combined with infrastructure provisioning lead times?
+8. Why does having backups not automatically prove RTO/RPO will be met?
+9. How do you distinguish logically deleted data from physically reclaimed disk space?
+10. When a database already has measured physical disk usage, what distortion can adding another bloat multiplier cause?
 
-Đánh giá tổng dung lượng và tốc độ tăng trưởng là một **quy trình đo lường và cập nhật giả định liên tục**, không phải phép tính một lần tại thời điểm tạo schema. Khi xác định rõ phạm vi, dùng số liệu có đơn vị nhất quán, mô hình hóa tốc độ phát sinh và retention, tách phần dữ liệu khỏi chi phí vận hành, rồi đối chiếu định kỳ với thực tế, nhóm phát triển Java có thể lựa chọn mô hình dữ liệu, truy vấn, chỉ mục, giao dịch, backup và kế hoạch mở rộng dựa trên bằng chứng thay vì phỏng đoán.
+Assessing total capacity and growth rate is an **ongoing process of measuring and updating assumptions**, not a one-time calculation when creating the schema. By defining clear boundaries, using consistent units, modeling generation and retention rates, separating data from operational overhead, and reconciling periodically against reality, Java engineering teams can make data-model, query, index, transaction, backup, and scaling decisions grounded in evidence rather than guesswork.

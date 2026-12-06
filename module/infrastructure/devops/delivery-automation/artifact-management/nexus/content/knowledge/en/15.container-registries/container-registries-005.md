@@ -1,35 +1,35 @@
-# Đăng nhập, gắn tên image, đẩy và kéo image
+# Logging In, Tagging Images, Pushing, and Pulling Images
 
-> **Chương:** Container
-> **Học phần:** `DEVOPS_DELIVERY_AUTOMATION_ARTIFACT_MANAGEMENT_NEXUS`
-> **Bối cảnh:** Sonatype Nexus Repository quản lý, phân phối và kiểm soát artifact trong chuỗi build/phát hành. Bài thực hành Docker CLI với hosted, proxy và group repository, gồm xác thực, tag, push, pull, digest, TLS và tích hợp CI/CD.
+> **Chapter:** Container
+> **Module:** `DEVOPS_DELIVERY_AUTOMATION_ARTIFACT_MANAGEMENT_NEXUS`
+> **Context:** Sonatype Nexus Repository manages, distributes, and controls artifacts in build/release pipelines. This hands-on lesson covers Docker CLI with hosted, proxy, and group repositories, including authentication, tagging, pushing, pulling, digests, TLS, and CI/CD integration.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
-1. Phân biệt Docker repository với registry endpoint mà Docker CLI sử dụng.
-2. Xác định connector, hostname, port và TLS theo cấu hình Nexus/reverse proxy.
-3. Đăng nhập bằng credential/token đúng quyền.
-4. Gắn tag local image theo hostname/port và namespace.
-5. Push vào Docker hosted, pull từ hosted/proxy/group và kiểm tra manifest.
-6. Dùng digest thay cho tag có thể thay đổi trong release/deploy.
-7. Chẩn đoán lỗi auth, TLS, routing, privilege, rate limit và manifest/layer.
-8. Thiết kế CI/CD với credential tối thiểu và xác minh image sau publish.
+After this lesson, you will be able to:
+1. Distinguish a Docker repository from the registry endpoint used by the Docker CLI.
+2. Identify the connector, hostname, port, and TLS settings per Nexus/reverse proxy configuration.
+3. Log in using least-privilege credentials/tokens.
+4. Tag local images with hostname/port and namespace.
+5. Push to Docker hosted, pull from hosted/proxy/group, and inspect manifests.
+6. Use digests instead of mutable tags in releases/deployments.
+7. Diagnose auth, TLS, routing, privilege, rate limit, and manifest/layer errors.
+8. Design CI/CD pipelines with least-privilege credentials and post-publish image verification.
 
-## 2. Docker registry endpoint trong Nexus
+## 2. Docker Registry Endpoints in Nexus
 
-Docker CLI giao tiếp với **Docker Registry HTTP API**. Nexus lưu Docker image bằng repository kiểu **hosted**, cache registry ngoài bằng **proxy**, hoặc kết hợp qua **group**. Docker CLI cần một **Docker connector/endpoint** do administrator cấu hình.
+Docker CLI communicates via the **Docker Registry HTTP API**. Nexus stores Docker images in **hosted** repositories, caches external registries with **proxy** repositories, or combines them through **group** repositories. Docker CLI requires a **Docker connector/endpoint** configured by the administrator.
 
-| Kiểu endpoint | Ví dụ | Ý nghĩa |
+| Endpoint Type | Example | Meaning |
 | --- | --- | --- |
-| Hostname + connector port | `nexus.example.internal:18443` | Cổng HTTPS gắn với Docker repository |
-| Hostname khác | `registry.example.internal:5001` | DNS/reverse proxy tới connector |
-| Subdomain routing | `docker-hosted.example.internal` | Ingress định tuyến theo hostname |
-| Path-based routing | `nexus.example.internal` + Docker path đã cấu hình | Reverse proxy định tuyến nhiều repository |
+| Hostname + connector port | `nexus.example.internal:18443` | HTTPS port bound to a Docker repository |
+| Alternate hostname | `registry.example.internal:5001` | DNS/reverse proxy to connector |
+| Subdomain routing | `docker-hosted.example.internal` | Ingress routing by hostname |
+| Path-based routing | `nexus.example.internal` + configured Docker path | Reverse proxy routing multiple repositories |
 
-**Không dùng URL UI hoặc URL Maven làm Docker registry endpoint.** Maven có thể dùng URL dạng `https://nexus.example.internal/repository/maven-public/`; Docker CLI thường cần hostname (và port nếu có), dạng `host[:port]`. Cách ánh xạ repository name, connector hoặc path phụ thuộc cấu hình Nexus/reverse proxy.
+**Do not use UI URLs or Maven URLs as Docker registry endpoints.** Maven may use URLs like `https://nexus.example.internal/repository/maven-public/`; Docker CLI generally needs a hostname (and port if applicable) in the form `host[:port]`. How repository names, connectors, or paths map depends on the Nexus/reverse proxy setup.
 
-### 2.1. Kiến trúc logic
+### 2.1. Logical Architecture
 
 ```mermaid
 flowchart TB
@@ -44,35 +44,35 @@ flowchart TB
     GROUP --> PROXY
 ```
 
-Sơ đồ logic, không phải cấu hình connector cố định. Connector có thể gắn trực tiếp vào repository; ingress có thể định tuyến theo hostname hoặc path. Kiểm tra kiến trúc thực tế trước khi tạo lệnh Docker.
+Logical diagram, not a fixed connector configuration. Connectors can bind directly to repositories; ingress can route by hostname or path. Verify the actual architecture before crafting Docker commands.
 
-### 2.2. Hosted, proxy và group
+### 2.2. Hosted, Proxy, and Group
 
-| Loại | Mục đích | Thao tác thường dùng |
+| Type | Purpose | Typical Operations |
 | --- | --- | --- |
-| **Hosted** | Lưu image do tổ chức build/phát hành | Push và pull |
-| **Proxy** | Cache image từ registry remote như Docker Hub | Pull |
-| **Group** | Endpoint đọc hợp nhất nhiều Docker repository | Pull |
+| **Hosted** | Stores images built/released by the organization | Push and pull |
+| **Proxy** | Caches images from remote registries like Docker Hub | Pull |
+| **Group** | Unified read endpoint across multiple Docker repositories | Pull |
 
-Mô hình cơ bản là **push vào hosted** và **pull từ hosted/proxy/group**. Không mặc định group nhận push; writable group chỉ dùng khi edition/license và cấu hình Nexus hỗ trợ, có writable member rõ ràng. Khi chưa xác nhận, publish trực tiếp vào hosted.
+The foundational model is **push to hosted** and **pull from hosted/proxy/group**. Do not assume a group accepts pushes; writable groups are only used when supported by Nexus edition/license and configuration, with an explicit writable member. Unless confirmed, publish directly to hosted.
 
-## 3. Chuẩn bị trước khi chạy Docker CLI
+## 3. Preparation Before Running Docker CLI
 
-Nhận các thông tin từ Nexus administrator:
+Obtain the following details from the Nexus administrator:
 
-| Thông tin | Ví dụ | Mục đích |
+| Detail | Example | Purpose |
 | --- | --- | --- |
-| Docker hosted endpoint | `nexus.example.internal:18443` | Push image nội bộ |
-| Docker group endpoint | `nexus.example.internal:18445` | Pull qua group |
-| Docker proxy endpoint | `nexus.example.internal:18444` | Pull qua proxy |
-| TLS certificate/CA | CA nội bộ được tin cậy | Xác minh server |
-| Username/token | CI service account | Xác thực |
-| Namespace/project | `platform` hoặc `payments` | Phân loại image |
-| Repository policy | Quy tắc tag/release | Kiểm soát phát hành |
+| Docker hosted endpoint | `nexus.example.internal:18443` | Push internal images |
+| Docker group endpoint | `nexus.example.internal:18445` | Pull via group |
+| Docker proxy endpoint | `nexus.example.internal:18444` | Pull via proxy |
+| TLS certificate/CA | Trusted internal CA | Verify server |
+| Username/token | CI service account | Authentication |
+| Namespace/project | `platform` or `payments` | Image categorization |
+| Repository policy | Tag/release rules | Release control |
 
-Port là ví dụ; administrator phải cấu hình connector, firewall và reverse proxy.
+Ports are examples; administrators must configure connectors, firewalls, and reverse proxies.
 
-### 3.1. Kiểm tra client và endpoint
+### 3.1. Checking Client and Endpoint
 
 ```bash
 docker version
@@ -81,21 +81,21 @@ nslookup nexus.example.internal
 curl -I https://nexus.example.internal:18443/v2/
 ```
 
-Registry có thể trả `200 OK` hoặc `401 Unauthorized` kèm `WWW-Authenticate`; điều đó có thể bình thường với endpoint yêu cầu đăng nhập. Mục tiêu là xác nhận DNS, mạng, chứng chỉ và API phản hồi, không phải chứng minh account có quyền push. Không chia sẻ output `docker info` hoặc HTTP headers công khai nếu có thông tin nhạy cảm.
+The registry may return `200 OK` or `401 Unauthorized` with `WWW-Authenticate`; that can be normal for endpoints requiring login. The goal is to confirm DNS, networking, certificates, and API responsiveness—not to prove the account has push rights. Do not share `docker info` output or HTTP headers publicly if they contain sensitive data.
 
 ### 3.2. TLS
 
-Ưu tiên HTTPS với certificate có hostname khớp và chain tin cậy. Nếu Nexus dùng CA nội bộ, cài CA theo policy Docker Engine/host. Không tắt xác minh TLS hoặc dùng `curl -k`. Không đưa endpoint HTTPS vào danh sách insecure registry chỉ vì certificate chưa được cài đúng. HTTP chỉ nên dùng trong lab cô lập có phê duyệt.
+Prefer HTTPS with certificates matching the hostname and a trusted chain. If Nexus uses an internal CA, install the CA per Docker Engine/host policy. Do not disable TLS verification or use `curl -k`. Do not add an HTTPS endpoint to insecure registries simply because the certificate is not yet properly installed. HTTP should only be used in approved isolated labs.
 
-## 4. Đăng nhập (docker login)
+## 4. Logging In (docker login)
 
-Giả sử connector HTTPS của hosted là `nexus.example.internal:18443`:
+Assume the hosted HTTPS connector is `nexus.example.internal:18443`:
 
 ```bash
 docker login nexus.example.internal:18443
 ```
 
-Docker CLI hỏi username/password/token tương tác. Trong CI, dùng `--password-stdin`:
+Docker CLI prompts interactively for username/password/token. In CI, use `--password-stdin`:
 
 ```bash
 printf '%s' "$NEXUS_DOCKER_TOKEN" |
@@ -104,47 +104,47 @@ printf '%s' "$NEXUS_DOCKER_TOKEN" |
     --password-stdin
 ```
 
-- `NEXUS_DOCKER_USER` và `NEXUS_DOCKER_TOKEN` lấy từ secret manager.
-- Token chỉ có quyền push tới hosted/project cần thiết.
-- Không ghi token trong Dockerfile, build argument, Git, command history hoặc log.
-- Docker lưu thông tin xác thực trong credential store/config; runner cần logout hoặc hủy môi trường theo policy.
+- `NEXUS_DOCKER_USER` and `NEXUS_DOCKER_TOKEN` come from a secret manager.
+- The token only has push permission to the required hosted/project.
+- Never put tokens in Dockerfiles, build arguments, Git, command history, or logs.
+- Docker stores credentials in a credential store/config; runners should log out or destroy the environment per policy.
 
-Nếu dùng subdomain routing, endpoint có thể là `docker-hosted.example.internal`, không cần port. Dùng hostname administrator công bố, không thay bằng địa chỉ pod/Jetty.
+With subdomain routing, the endpoint might be `docker-hosted.example.internal` without a port. Use the hostname published by the administrator, never substituting a pod/Jetty address.
 
-### 4.1. Đăng nhập để pull từ group
+### 4.1. Logging In to Pull from a Group
 
-Nếu group endpoint là `nexus.example.internal:18445`:
+If the group endpoint is `nexus.example.internal:18445`:
 
 ```bash
 docker login nexus.example.internal:18445
 ```
 
-Login thành công không đồng nghĩa account có quyền đọc mọi repository/member. Cấu hình privilege phù hợp và kiểm thử bằng identity read-only giống production consumer, không dùng admin để kết luận.
+Login succeeding does not mean the account has read access to every repository/member. Configure appropriate privileges and test using a read-only identity matching production consumers, rather than testing with admin.
 
 ### 4.2. Docker Bearer Token Realm
 
-Nexus Repository 3 sử dụng cơ chế xác thực registry tương thích Docker. Administrator cần bật/cấu hình **Docker Bearer Token Realm** theo hướng dẫn phiên bản nếu mô hình auth yêu cầu. Khi gặp lỗi token, kiểm tra realm, reverse proxy header/path forwarding, TLS/hostname/port, token expiry và repository privilege. Không đưa token/password vào ticket hoặc log.
+Nexus Repository 3 uses a Docker-compatible registry authentication mechanism. Administrators must enable/configure **Docker Bearer Token Realm** per version guidance if the auth model requires it. When encountering token errors, inspect the realm, reverse proxy header/path forwarding, TLS/hostname/port, token expiry, and repository privileges. Never paste tokens/passwords into tickets or logs.
 
-## 5. Gắn tên image với Docker hosted (docker tag)
+## 5. Tagging Images for Docker Hosted (docker tag)
 
-### 5.1. Cấu trúc image reference
+### 5.1. Image Reference Structure
 
 ```text
 [registry-host[:port]/]namespace/image-name:tag
 nexus.example.internal:18443/platform/orders-api:1.7.3
 ```
 
-| Phần | Giá trị | Ý nghĩa |
+| Part | Value | Meaning |
 | --- | --- | --- |
 | Registry host | `nexus.example.internal` | Docker endpoint |
 | Port | `18443` | Connector/ingress port |
-| Namespace | `platform` | Nhóm/team/project |
-| Image | `orders-api` | Tên image |
-| Tag | `1.7.3` | Nhãn có thể thay đổi |
+| Namespace | `platform` | Group/team/project |
+| Image | `orders-api` | Image name |
+| Tag | `1.7.3` | Mutable label |
 
-Docker CLI nhận diện registry host khi thành phần đầu có dấu chấm, dấu hai chấm hoặc là `localhost`. Nếu bỏ host/port, Docker mặc định Docker Hub. Namespace không phải hostname registry.
+Docker CLI recognizes a registry host when the first component contains a dot, a colon, or is `localhost`. If host/port is omitted, Docker defaults to Docker Hub. A namespace is not a registry hostname.
 
-### 5.2. Tag local image
+### 5.2. Tagging a Local Image
 
 ```bash
 docker build -t orders-api:1.7.3 .
@@ -155,11 +155,11 @@ docker image inspect \
   nexus.example.internal:18443/platform/orders-api:1.7.3
 ```
 
-`docker tag` tạo tên tham chiếu khác cho cùng local image ID; không build lại và chưa upload lên Nexus. Trước push, xác minh image đúng commit/version/platform và không chứa `.env`, credential, private key hoặc file debug không được phép.
+`docker tag` creates another reference name for the same local image ID; it does not rebuild and has not uploaded to Nexus yet. Before pushing, verify the image matches the right commit/version/platform and contains no `.env`, credentials, private keys, or unauthorized debug files.
 
-### 5.3. Quy ước tag
+### 5.3. Tagging Conventions
 
-Ví dụ:
+Examples:
 
 ```text
 1.7.3
@@ -168,33 +168,33 @@ sha-<short-commit>
 build-<run-id>
 ```
 
-Khuyến nghị tag release theo SemVer/quy ước truy nguyên; ghi commit/build ID trong label/attestation; tránh chỉ dùng `latest`, `dev` hoặc `stable` cho production; không overwrite release ngoài quy trình; lưu digest registry trả về sau push.
+Recommended practice: tag releases using SemVer/traceable conventions; record commit/build IDs in labels/attestations; avoid using only `latest`, `dev`, or `stable` for production; do not overwrite releases outside process; save the digest returned by the registry after pushing.
 
-## 6. Đẩy image lên Docker hosted (docker push)
+## 6. Pushing Images to Docker Hosted (docker push)
 
-Sau khi login vào endpoint hosted và tag đúng hostname/port:
+After logging into the hosted endpoint and tagging with the right hostname/port:
 
 ```bash
 docker push nexus.example.internal:18443/platform/orders-api:1.7.3
 ```
 
-Docker có thể hiển thị layer với trạng thái `Preparing`, `Waiting`, `Pushed` hoặc `Layer already exists`. Khi push thành công, registry lưu manifest/layer; layer đã có có thể không cần tải lại.
+Docker may show layers with states `Preparing`, `Waiting`, `Pushed`, or `Layer already exists`. On a successful push, the registry stores the manifest/layers; existing layers do not need to be re-uploaded.
 
-**Không dùng URL group/proxy làm đích push** trừ khi writable group được hỗ trợ và cấu hình rõ. Mô hình thông thường publish trực tiếp vào Docker hosted.
+**Do not use a group/proxy URL as the push target** unless writable group is supported and explicitly configured. The standard model publishes directly to Docker hosted.
 
-### 6.1. Kiểm tra sau push
+### 6.1. Post-Push Verification
 
-Xác minh trên UI/API phù hợp với phiên bản:
-1. Repository là Docker hosted đúng endpoint.
-2. Namespace và image name khớp.
-3. Tag/version xuất hiện.
-4. Manifest/layer tải được bằng read identity.
-5. Digest khớp release record.
-6. Retention/cleanup không xóa image phục vụ deploy/rollback.
+Verify in the UI/API appropriate for the version:
+1. The repository is Docker hosted at the right endpoint.
+2. Namespace and image name match.
+3. Tag/version appears.
+4. Manifest/layers can be pulled with a read identity.
+5. Digest matches the release record.
+6. Retention/cleanup will not delete images needed for deployment/rollback.
 
-Không chỉ dựa vào search UI; pull lại bằng Docker client và xác minh digest.
+Do not rely solely on search UI; pull back with a Docker client and verify the digest.
 
-### 6.2. Push nhiều tag
+### 6.2. Pushing Multiple Tags
 
 ```bash
 docker tag orders-api:1.7.3 \
@@ -202,9 +202,9 @@ docker tag orders-api:1.7.3 \
 docker push nexus.example.internal:18443/platform/orders-api:sha-4f31c2a
 ```
 
-Nhiều tag có thể trỏ cùng digest. Build mới có thể di chuyển tag; ghi mapping tag → digest trong release manifest.
+Multiple tags can point to the same digest. Newer builds may move tags; record the tag → digest mapping in the release manifest.
 
-### 6.3. Image đa kiến trúc
+### 6.3. Multi-Architecture Images
 
 ```bash
 docker buildx build \
@@ -213,32 +213,32 @@ docker buildx build \
   --push .
 ```
 
-Registry và phiên bản Nexus/reverse proxy cần hỗ trợ manifest tương ứng. Kiểm tra image index/digest và từng platform; image chạy trên laptop AMD64 không chứng minh manifest ARM64 tồn tại.
+The registry and Nexus/reverse proxy versions must support the corresponding manifests. Inspect the image index/digest and each platform; an image running on an AMD64 laptop does not prove an ARM64 manifest exists.
 
-## 7. Kéo image từ hosted, proxy và group (docker pull)
+## 7. Pulling Images from Hosted, Proxy, and Group (docker pull)
 
-### 7.1. Pull từ hosted
+### 7.1. Pulling from Hosted
 
 ```bash
 docker pull nexus.example.internal:18443/platform/orders-api:1.7.3
 ```
 
-Đây là readback sau publish. Nên thực hiện trên runner/job riêng bằng read-only identity và so digest với release record trước deploy.
+This is a post-publish readback. Perform it on a separate runner/job using a read-only identity and compare the digest against the release record before deploying.
 
-### 7.2. Pull từ Docker Hub proxy
+### 7.2. Pulling from a Docker Hub Proxy
 
-Ví dụ proxy endpoint `nexus.example.internal:18444` và administrator đã cấu hình remote Docker Hub:
+Suppose the proxy endpoint is `nexus.example.internal:18444` and the administrator has configured the Docker Hub remote:
 
 ```bash
 docker login nexus.example.internal:18444
 docker pull nexus.example.internal:18444/library/alpine:3.20
 ```
 
-`library/` thường dùng cho Docker Hub official images không namespace. Mapping image name tới remote phụ thuộc Docker Index và connector/routing. Dùng endpoint/tên image administrator đã kiểm chứng. Proxy chỉ phục vụ nội dung đã cache hoặc tải được từ upstream; image chưa từng cache có thể không pull được khi upstream outage/rate limit.
+`library/` is commonly used for unnamespaced Docker Hub official images. Mapping image names to remotes depends on Docker Index and connector/routing settings. Use endpoints/image names verified by the administrator. A proxy only serves content already cached or fetchable from upstream; uncached images may fail to pull during upstream outages/rate limits.
 
-### 7.3. Pull từ Docker group
+### 7.3. Pulling from a Docker Group
 
-Giả sử group endpoint `nexus.example.internal:18445`:
+Assume the group endpoint is `nexus.example.internal:18445`:
 
 ```bash
 docker login nexus.example.internal:18445
@@ -246,38 +246,38 @@ docker pull nexus.example.internal:18445/platform/orders-api:1.7.3
 docker pull nexus.example.internal:18445/library/alpine:3.20
 ```
 
-Group có thể tìm image nội bộ qua hosted và image public qua proxy theo member order/format. Kiểm tra connector, namespace mapping, member order, quyền read và trạng thái proxy. **Group thường dùng cho pull; publisher nên push vào hosted.**
+The group can resolve internal images from hosted and public images from proxy per member order/format. Check connectors, namespace mappings, member order, read permissions, and proxy state. **Groups are typically used for pulls; publishers should push to hosted.**
 
-### 7.4. Pull theo digest
+### 7.4. Pulling by Digest
 
 ```bash
 docker pull \
-  nexus.example.internal:18445/platform/orders-api@sha256:<digest-thuc-te>
+  nexus.example.internal:18445/platform/orders-api@sha256:<actual-digest>
 ```
 
-`<digest-thuc-te>` là placeholder phải thay bằng digest registry xác nhận. Production nên dùng digest đã kiểm thử/ký duyệt. Nếu group trả manifest khác hosted, kiểm tra member order và nguồn thực tế.
+`<actual-digest>` is a placeholder that must be replaced with the registry-confirmed digest. Production should use tested/approved digests. If a group returns a manifest differing from hosted, check member order and the actual source.
 
-## 8. Xác minh image sau push
+## 8. Post-Push Image Verification
 
-### 8.1. Phân biệt tag, image ID và digest
+### 8.1. Distinguishing Tag, Image ID, and Digest
 
-- **Tag:** bí danh dễ đọc như `1.7.3`; có thể di chuyển.
-- **Image ID/config digest:** định danh cấu hình image local; không nhất thiết giống manifest digest trên registry.
-- **Manifest digest:** digest manifest/index trên registry; dùng pin nội dung phân phối.
-- **Layer digest:** digest từng layer; nhiều image có thể tái sử dụng layer.
+- **Tag:** a human-readable alias like `1.7.3`; can move.
+- **Image ID/config digest:** local image configuration identifier; does not necessarily match the registry manifest digest.
+- **Manifest digest:** manifest/index digest on the registry; used to pin distributed content.
+- **Layer digest:** digest of each layer; multiple images can reuse layers.
 
-Không so local image ID trực tiếp với registry manifest digest rồi kết luận image thay đổi.
+Do not compare local image IDs directly against registry manifest digests and conclude the image changed.
 
-### 8.2. Xem digest từ registry
+### 8.2. Viewing Digests from the Registry
 
 ```bash
 docker buildx imagetools inspect \
   nexus.example.internal:18443/platform/orders-api:1.7.3
 ```
 
-Có thể dùng công cụ OCI như `skopeo inspect` nếu đã cài. Kết quả có thể biểu diễn digest index hoặc manifest platform tùy image.
+OCI tools such as `skopeo inspect` can also be used if installed. Output may show an index digest or platform manifest digests depending on the image.
 
-### 8.3. Kiểm tra RepoDigests sau pull
+### 8.3. Checking RepoDigests After Pulling
 
 ```bash
 docker image inspect \
@@ -285,27 +285,27 @@ docker image inspect \
   nexus.example.internal:18443/platform/orders-api:1.7.3
 ```
 
-So digest với release record đã bảo vệ. Nếu không khớp, dừng deploy và điều tra tag, endpoint, manifest negotiation, multi-platform index và nguồn group.
+Compare the digest against the protected release record. On mismatch, halt deployment and investigate tags, endpoints, manifest negotiation, multi-platform indexes, and group sources.
 
-### 8.4. Digest không thay thế chữ ký/policy
+### 8.4. Digests Do Not Replace Signatures/Policies
 
-Digest chỉ xác định bytes, không chứng minh ai tạo image hoặc image an toàn. Production nên cân nhắc ký OCI image bằng cosign/signing service, verify identity, gắn SBOM/scan/provenance đúng digest, quét final image và giới hạn quyền push. Nexus không mặc nhiên tự ký hoặc xác minh mọi image; khả năng lưu OCI artifacts/signature cần kiểm tra theo phiên bản/tích hợp.
+Digests only identify bytes; they do not prove who created the image or that it is safe. Production should consider signing OCI images with cosign/signing services, verifying identities, attaching SBOMs/scans/provenance to the exact digest, scanning final images, and restricting push rights. Nexus does not automatically sign or verify all images by default; OCI artifact/signature storage capabilities must be verified by version/integration.
 
-## 9. Credential và CI/CD
+## 9. Credentials and CI/CD
 
-### 9.1. Tách identity
+### 9.1. Separating Identities
 
-| Identity | Endpoint | Quyền phù hợp |
+| Identity | Endpoint | Appropriate Permissions |
 | --- | --- | --- |
-| Build/publish CI | Docker hosted | Push project/repository cần thiết |
+| Build/publish CI | Docker hosted | Push to needed project/repository |
 | Verifier | Hosted/group read endpoint | Read-only |
-| Deployment runner | Group/hosted | Pull image đã duyệt |
-| Developer | Group/hosted | Read; publish nếu được cấp |
-| Nexus administrator | UI/API | Quản lý connector, repository, role, policy |
+| Deployment runner | Group/hosted | Pull approved images |
+| Developer | Group/hosted | Read; publish if granted |
+| Nexus administrator | UI/API | Manage connectors, repositories, roles, policies |
 
-Không dùng account admin chung cho build/deployment. Thu hồi token khi runner thay thế hoặc nghi ngờ bị lộ.
+Do not use shared admin accounts for build/deployment. Revoke tokens when runners are replaced or exposure is suspected.
 
-### 9.2. Pipeline shell mẫu
+### 9.2. Sample Shell Pipeline
 
 ```bash
 set -euo pipefail
@@ -325,54 +325,54 @@ docker push "$IMAGE:$TAG"
 docker logout "$REGISTRY"
 ```
 
-Ví dụ rút gọn. Production cần pin base image theo digest, chạy test/secret scan/SBOM/vulnerability gate, không truyền secret qua ARG/ENV, dùng BuildKit secrets khi cần, lưu digest/release record và verify image bằng read identity trước deploy. Dùng runner ephemeral hoặc credential store phù hợp; logout không xóa mọi bản credential đã bị log/cache.
+This is a simplified example. Production needs base image digest pinning, tests/secret scans/SBOM/vulnerability gates, avoiding secrets in `ARG`/`ENV`, using BuildKit secrets when needed, recording digests/release records, and verifying images with a read identity before deployment. Use ephemeral runners or proper credential stores; `logout` does not erase copies of credentials already logged/cached.
 
-### 9.3. Không để secret trong image
+### 9.3. Never Leave Secrets in Images
 
-Không copy `.npmrc`, Maven `settings.xml`, SSH key/cloud credential vào build context; không đưa password vào `ARG`/`ENV`; không in toàn bộ môi trường khi debug. Xóa file ở layer sau không xóa bytes của layer trước. Dùng `.dockerignore`, BuildKit secret mounts và token ngắn hạn. Nếu secret đã nằm trong layer được push, revoke/rotate và build image sạch.
+Do not copy `.npmrc`, Maven `settings.xml`, SSH keys, or cloud credentials into the build context; do not put passwords in `ARG`/`ENV`; do not print the entire environment when debugging. Deleting files in a later layer does not remove bytes from prior layers. Use `.dockerignore`, BuildKit secret mounts, and short-lived tokens. If a secret ends up in a pushed layer, revoke/rotate it and build a clean image.
 
-## 10. Connector và reverse proxy
+## 10. Connectors and Reverse Proxies
 
-Administrator cần xác minh connector port thuộc repository nào, port bind đúng interface, firewall cho phép client, TLS kết thúc ở đâu, external hostname khớp auth/token và ingress chuyển đúng `/v2/`, manifest, blob, token paths. Không trùng connector port và không trỏ registry hostname tới trang UI nếu thiếu Docker routing.
+Administrators must verify which repository owns a connector port, that the port binds to the right interface, that firewalls allow clients, where TLS terminates, that the external hostname matches auth/tokens, and that ingress forwards `/v2/`, manifests, blobs, and token paths accurately. Do not collide connector ports and do not point a registry hostname to the UI page without Docker routing.
 
-Một số triển khai dùng cùng hostname cho nhiều Docker repository qua path. Điều này cần reverse proxy/Nexus được cấu hình theo mô hình phiên bản hỗ trợ. Không tự ghép đường dẫn Maven `/repository/docker-hosted/` vào image name nếu chưa được cung cấp Docker path routing.
+Some deployments share one hostname across multiple Docker repositories via paths. This requires configuring the reverse proxy/Nexus per a supported version model. Do not prepend Maven paths like `/repository/docker-hosted/` to image names unless Docker path routing is provisioned.
 
-Docker push có thể truyền layer lớn. Reverse proxy cần body limit/timeout phù hợp. Khi gặp `413`, `502`, `504` hoặc connection reset, kiểm tra ingress và Nexus logs; đừng kết luận ngay là lỗi tag/quyền.
+Docker pushes can transfer large layers. Reverse proxies require suitable body limits/timeouts. When encountering `413`, `502`, `504`, or connection resets, inspect ingress and Nexus logs; do not immediately assume a tag/permission error.
 
-## 11. Xử lý lỗi thường gặp
+## 11. Common Troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Cách điều tra |
+| Symptom | Possible Cause | Investigation |
 | --- | --- | --- |
-| `unauthorized: authentication required` | Sai token, realm chưa bật, endpoint sai | Kiểm tra endpoint, Bearer Token Realm, credential |
-| `denied: requested access to the resource is denied` | Thiếu quyền push/read | Kiểm tra privilege, namespace, role và hosted target |
-| `x509: certificate signed by unknown authority` | Docker host chưa tin CA | Cài CA, kiểm tra chain |
-| Certificate hostname mismatch | SAN không chứa hostname client dùng | Dùng endpoint đúng hoặc certificate phù hợp |
-| `http: server gave HTTP response to HTTPS client` | HTTPS/HTTP hoặc routing sai | Kiểm tra connector/TLS |
-| `manifest unknown` | Sai image/tag, chưa push, mapping sai | Pull direct hosted, kiểm tra manifest |
-| `name unknown: repository ... not found` | Sai namespace/path hoặc quyền | Xác minh image name, connector, privilege |
-| Push `413 Request Entity Too Large` | Reverse proxy giới hạn body | Điều chỉnh giới hạn ingress theo policy |
-| Push `502/504`/timeout | Proxy/Nexus, timeout, storage I/O | Đối chiếu ingress/Nexus logs/backend |
-| Pull proxy `429 Too Many Requests` | Docker Hub quota/rate limit | Kiểm tra Docker Index, auth/quota/cache |
-| Proxy `503` | Upstream unavailable/auto-block | Kiểm tra trạng thái proxy/upstream |
-| Tag đúng nhưng digest khác | Tag bị ghi lại, group chọn member khác | So digest hosted/proxy/group |
-| `no space left on device` | Blob store/filesystem/PVC hoặc inode hết | Kiểm tra bytes/inodes, cleanup/quota |
-| Admin pull được nhưng CI fail | Role/privilege/token/realm | Thử identity CI và xem auth log |
-| Docker không gọi đúng `/v2/` | Connector/path routing sai | Test endpoint, hostname, port, rewrite |
-| Image chỉ chạy một kiến trúc | Thiếu image index/platform manifest | Kiểm tra Buildx inspect và `--platform` |
+| `unauthorized: authentication required` | Wrong token, realm not enabled, wrong endpoint | Check endpoint, Bearer Token Realm, credentials |
+| `denied: requested access to the resource is denied` | Missing push/read permission | Check privileges, namespace, roles, and hosted target |
+| `x509: certificate signed by unknown authority` | Docker host does not trust CA | Install CA, verify chain |
+| Certificate hostname mismatch | SAN missing client-used hostname | Use right endpoint or matching certificate |
+| `http: server gave HTTP response to HTTPS client` | HTTPS/HTTP mismatch or wrong routing | Check connector/TLS |
+| `manifest unknown` | Wrong image/tag, not pushed, wrong mapping | Pull directly from hosted, check manifest |
+| `name unknown: repository ... not found` | Wrong namespace/path or permission | Verify image name, connector, privileges |
+| Push `413 Request Entity Too Large` | Reverse proxy body limit | Adjust ingress limit per policy |
+| Push `502/504`/timeout | Proxy/Nexus timeout, storage I/O | Correlate ingress/Nexus logs/backend |
+| Proxy pull `429 Too Many Requests` | Docker Hub quota/rate limit | Check Docker Index, auth/quota/cache |
+| Proxy `503` | Upstream unavailable/auto-blocked | Check proxy/upstream status |
+| Right tag but different digest | Tag overwritten, group picked another member | Compare digests across hosted/proxy/group |
+| `no space left on device` | Blob store/filesystem/PVC or inodes full | Check bytes/inodes, cleanup/quotas |
+| Admin can pull but CI fails | Roles/privileges/token/realm | Test with CI identity and inspect auth logs |
+| Docker not hitting `/v2/` properly | Wrong connector/path routing | Test endpoint, hostname, port, rewrites |
+| Image only runs on one architecture | Missing image index/platform manifest | Check Buildx inspect and `--platform` |
 
-### 11.1. Khoanh vùng theo tầng
+### 11.1. Layer-by-Layer Isolation
 
-1. Endpoint: hostname, port, DNS, connector và `/v2/`.
+1. Endpoint: hostname, port, DNS, connector, and `/v2/`.
 2. TLS: CA, SAN, TLS termination, reverse proxy.
-3. Authentication: Bearer Token Realm, token, header forwarding.
-4. Authorization: role/privilege cho push hay pull.
+3. Authentication: Bearer Token Realm, tokens, header forwarding.
+4. Authorization: roles/privileges for push vs. pull.
 5. Image reference: registry prefix, namespace, image, tag/digest.
 6. Repository: hosted/proxy/group, member order, Docker Index, remote URL.
-7. Backend: blob store, disk/inode, DB, network và upstream rate limit.
-8. Client/cache: local image/layer, manifest/platform, credential helper.
-9. Xác minh: pull bằng read identity và so digest/release record.
+7. Backend: blob store, disk/inodes, DB, network, and upstream rate limits.
+8. Client/cache: local images/layers, manifests/platforms, credential helpers.
+9. Verification: pull with a read identity and compare digest/release record.
 
-### 11.2. Lệnh chẩn đoán
+### 11.2. Diagnostic Commands
 
 ```bash
 curl -i https://nexus.example.internal:18443/v2/
@@ -382,38 +382,38 @@ docker buildx imagetools inspect nexus.example.internal:18443/platform/orders-ap
 docker pull nexus.example.internal:18445/platform/orders-api:1.7.3
 ```
 
-Không gửi output chứa token/headers nhạy cảm. Lọc thông tin xác thực trước khi chia sẻ log verbose/debug.
+Do not share output containing sensitive tokens/headers. Redact credentials before sharing verbose/debug logs.
 
-## 12. Bài thực hành: đăng nhập, tag, push và pull
+## 12. Practical Exercise: Login, Tag, Push, and Pull
 
-### 12.1. Điều kiện lab
+### 12.1. Lab Prerequisites
 
-- Nexus lab có Docker hosted `docker-hosted` và connector HTTPS, ví dụ `nexus.example.internal:18443`.
-- Có thể có Docker proxy `dockerhub-proxy` và Docker group `docker-public` với endpoint riêng `18444`/`18445`.
-- Có image demo không chứa secret.
-- User lab có quyền push hosted và read hosted/group; không dùng admin mọi bước.
-- Docker Engine/CLI đã cài và host tin cậy TLS CA.
+- Nexus lab has Docker hosted `docker-hosted` and an HTTPS connector, e.g., `nexus.example.internal:18443`.
+- Optionally Docker proxy `dockerhub-proxy` and Docker group `docker-public` with separate endpoints `18444`/`18445`.
+- A demo image containing no secrets.
+- A lab user with push access to hosted and read access to hosted/group; do not use admin for every step.
+- Docker Engine/CLI installed and host trusting the TLS CA.
 
-Hostname/port là placeholder; thay bằng endpoint administrator cung cấp.
+Hostnames/ports are placeholders; substitute endpoints provided by the administrator.
 
-### 12.2. Bước A — Đăng nhập
+### 12.2. Step A — Log In
 
 ```bash
 docker login nexus.example.internal:18443
 ```
 
-Đăng nhập account lab; xác minh thành công và ghi endpoint. Không để password/token trong shell history/log.
+Log in with the lab account; verify success and record the endpoint. Do not leave passwords/tokens in shell history/logs.
 
-### 12.3. Bước B — Build và tag
+### 12.3. Step B — Build and Tag
 
-Dockerfile demo:
+Demo Dockerfile:
 
 ```dockerfile
 FROM nginx:1.27-alpine
 COPY ./site/ /usr/share/nginx/html/
 ```
 
-Production cần pin base image bằng digest sau kiểm định. Build/tag:
+Production must pin base images by digest after verification. Build/tag:
 
 ```bash
 docker build -t web-demo:1.0.0 .
@@ -421,15 +421,15 @@ docker tag web-demo:1.0.0 \
   nexus.example.internal:18443/lab/web-demo:1.0.0
 ```
 
-### 12.4. Bước C — Push hosted
+### 12.4. Step C — Push to Hosted
 
 ```bash
 docker push nexus.example.internal:18443/lab/web-demo:1.0.0
 ```
 
-Ghi tag, thời điểm, runner và commit. Xác minh image trong Docker hosted qua UI/API phù hợp.
+Record the tag, timestamp, runner, and commit. Verify the image in Docker hosted via the appropriate UI/API.
 
-### 12.5. Bước D — Pull bằng read identity
+### 12.5. Step D — Pull with a Read Identity
 
 ```bash
 docker logout nexus.example.internal:18443
@@ -437,115 +437,115 @@ docker login nexus.example.internal:18445
 docker pull nexus.example.internal:18445/lab/web-demo:1.0.0
 ```
 
-Nếu kiểm tra trực tiếp hosted, dùng hosted endpoint thay cho group.
+If testing hosted directly, use the hosted endpoint instead of the group.
 
-### 12.6. Bước E — Xác minh digest
+### 12.6. Step E — Verify Digest
 
 ```bash
 docker buildx imagetools inspect nexus.example.internal:18445/lab/web-demo:1.0.0
 docker image inspect --format '{{json .RepoDigests}}' nexus.example.internal:18445/lab/web-demo:1.0.0
 ```
 
-So digest với release record. Ghi rõ digest thuộc index hay platform manifest nếu đa kiến trúc.
+Compare the digest with the release record. Note whether the digest belongs to an index or a platform manifest if multi-architecture.
 
-### 12.7. Bước F — Thử proxy
+### 12.7. Step F — Test Proxy
 
 ```bash
 docker login nexus.example.internal:18444
 docker pull nexus.example.internal:18444/library/alpine:3.20
 ```
 
-Thử lại để quan sát cache. Nếu upstream tạm ngắt trong lab, so sánh image đã cache với image chưa từng pull. Không gây outage trên proxy production.
+Retry to observe caching. If upstream is temporarily disconnected in the lab, compare a cached image with an image never pulled before. Do not cause outages on production proxies.
 
-### 12.8. Phiếu kết quả
+### 12.8. Results Sheet
 
-| Bước | Kết quả cần ghi | Bằng chứng |
+| Step | Result to Record | Evidence |
 | --- | --- | --- |
-| Login hosted | Thành công/thất bại | Endpoint và log đã lọc secret |
-| Tag image | Tên tag đầy đủ | `docker image ls` |
-| Push hosted | Manifest/layer upload | Output Docker, Nexus hosted |
-| Pull bằng read account | Thành công | Output pull, endpoint |
-| Pull group | Đúng source/content | Digest và group config |
-| Pull proxy | Thành công/lỗi upstream | Remote state/cache |
-| Digest verification | Khớp/không khớp baseline | Registry digest/release record |
-| Cleanup runner | Credential được xử lý | CI job outcome |
+| Login hosted | Success/failure | Endpoint and secret-redacted logs |
+| Tag image | Full tag name | `docker image ls` |
+| Push hosted | Manifest/layer upload | Docker output, Nexus hosted |
+| Pull with read account | Success | Pull output, endpoint |
+| Pull group | Correct source/content | Digest and group config |
+| Pull proxy | Success/upstream error | Remote state/cache |
+| Digest verification | Matches/mismatches baseline | Registry digest/release record |
+| Runner cleanup | Credentials handled | CI job outcome |
 
-**Tiêu chí đạt:** push chỉ tới hosted; pull qua group/hosted bằng read identity; digest khớp release record; TLS được xác minh và secret không xuất hiện trong image/log.
+**Pass criteria:** pushes go only to hosted; pulls via group/hosted use a read identity; digest matches release record; TLS is verified; and secrets never appear in images/logs.
 
-## 13. Quy ước tag và vòng đời image
+## 13. Tagging Conventions and Image Lifecycle
 
-Quy ước nên gồm:
-- **Release tag:** version như `1.7.3`.
-- **Candidate tag:** `1.7.3-rc.2` cho staging.
-- **Commit tag:** `sha-4f31c2a` để truy nguyên.
-- **Floating tag:** `stable`, `latest`, `dev` cho môi trường phù hợp.
-- **Digest pin:** triển khai đúng bytes đã duyệt.
+Conventions should include:
+- **Release tag:** version such as `1.7.3`.
+- **Candidate tag:** `1.7.3-rc.2` for staging.
+- **Commit tag:** `sha-4f31c2a` for traceability.
+- **Floating tag:** `stable`, `latest`, `dev` for appropriate environments.
+- **Digest pin:** deploy the exact approved bytes.
 
-Docker cleanup phải thận trọng vì tag, manifest và layer có quan hệ tham chiếu. Xóa tag không nhất thiết giải phóng mọi layer ngay; compact/thu hồi phụ thuộc phiên bản/backend. Không xóa trực tiếp blob files.
+Docker cleanup requires care because tags, manifests, and layers have reference relationships. Deleting a tag does not necessarily free all layers immediately; compaction/reclamation depends on version/backend. Never delete blob files directly.
 
-## 14. Tình huống vận hành
+## 14. Operational Scenarios
 
-### 14.1. Login thành công nhưng push bị denied
+### 14.1. Login Succeeds but Push Is Denied
 
-CI login tới hosted thành công nhưng push `platform/orders-api:1.7.3` trả `denied`. Xác thực không chứng minh account có quyền ghi hosted path. Kiểm tra privilege upload, namespace, version policy và credential runner; không cấp admin.
+CI logs into hosted successfully, but pushing `platform/orders-api:1.7.3` returns `denied`. Authentication does not prove the account has write rights to the hosted path. Check upload privileges, namespace, version policy, and runner credentials; do not grant admin.
 
-### 14.2. Pull hosted được nhưng group lỗi
+### 14.2. Hosted Pull Works but Group Fails
 
-Kiểm tra group membership, thứ tự, connector/path mapping, tên image và read identity. Test direct hosted trước khi kết luận image bị mất.
+Check group membership, order, connector/path mapping, image name, and read identity. Test direct hosted before concluding the image is missing.
 
-### 14.3. Proxy Docker Hub trả 429
+### 14.3. Docker Hub Proxy Returns 429
 
-Kiểm tra Docker Index, remote authentication, quota, cache hit và runner có thực sự dùng Nexus. Xác minh tag/digest/platform đã cache; cân nhắc credential upstream và lịch build. Không khẳng định tăng cache age sẽ sửa mọi rate limit.
+Check Docker Index, remote authentication, quota, cache hits, and whether runners actually use Nexus. Verify cached tags/digests/platforms; consider upstream credentials and build schedules. Do not claim increasing cache age will solve all rate limits.
 
-### 14.4. Tag production còn nhưng digest thay đổi
+### 14.4. Production Tag Remains but Digest Changed
 
-Một account push lại tag `1.7.3`; CD pull tag nhận digest mới. Bảo vệ quyền push, deploy digest đã duyệt, kiểm tra audit log và phát hành version mới thay vì ghi đè âm thầm.
+An account re-pushed tag `1.7.3`; CD pulling the tag gets the new digest. Protect push permissions, deploy approved digests, inspect audit logs, and release a new version instead of silently overwriting.
 
-### 14.5. Reverse proxy chặn upload layer lớn
+### 14.5. Reverse Proxy Blocks Large Layer Uploads
 
-Push image lớn báo `413`. Kiểm tra body size limit, buffering, timeout và ingress logs. Điều chỉnh theo policy, xác minh trong lab.
+Pushing a large image returns `413`. Check body size limits, buffering, timeouts, and ingress logs. Adjust per policy and verify in the lab.
 
-### 14.6. Image chỉ chạy một kiến trúc
+### 14.6. Image Runs Only on One Architecture
 
-Kiểm tra image index, platform entries, digest từng kiến trúc và Buildx output. Publish index đầy đủ và deploy digest đã kiểm tra.
+Check the image index, platform entries, per-architecture digests, and Buildx output. Publish a complete index and deploy tested digests.
 
-## 15. Checklist triển khai
+## 15. Deployment Checklist
 
-- [ ] Docker hosted/proxy/group đúng vai trò.
-- [ ] Connector/hostname/port hoặc subdomain/path routing đã được cấp và kiểm thử.
-- [ ] Endpoint `/v2/` phản hồi; DNS/firewall/TLS hợp lệ.
-- [ ] Docker client tin CA; không tắt xác minh TLS.
-- [ ] Docker Bearer Token Realm và reverse proxy auth/header forwarding phù hợp.
-- [ ] CI publisher có quyền push hosted; verifier/CD chỉ cần read.
-- [ ] Image reference đúng `registry-host[:port]/namespace/name:tag`.
-- [ ] Push hosted; pull từ endpoint đã cấu hình.
-- [ ] Tag theo release policy; không overwrite ngoài quy trình.
-- [ ] Base image kiểm định/pin digest; final image không chứa secret.
-- [ ] Digest registry gắn với commit/build/provenance.
-- [ ] CD deploy digest đã duyệt, không chỉ `latest`.
-- [ ] Multi-architecture index/platform được kiểm tra.
-- [ ] Reverse proxy cho phép layer upload/download lớn và timeout phù hợp.
-- [ ] Đã test push, readback, pull group/proxy và auth/TLS trong lab.
-- [ ] Có retention/backup/cleanup cho manifest/layer phục vụ rollback.
-- [ ] Log không chứa token; runner ephemeral/cleanup đúng policy.
+- [ ] Docker hosted/proxy/group roles properly defined.
+- [ ] Connector/hostname/port or subdomain/path routing provisioned and tested.
+- [ ] `/v2/` endpoint responds; DNS/firewall/TLS valid.
+- [ ] Docker clients trust CA; TLS verification not disabled.
+- [ ] Docker Bearer Token Realm and reverse proxy auth/header forwarding properly configured.
+- [ ] CI publishers have push permission on hosted; verifiers/CD need read only.
+- [ ] Image references match `registry-host[:port]/namespace/name:tag`.
+- [ ] Push to hosted; pull from configured endpoints.
+- [ ] Tags follow release policy; no out-of-process overwrites.
+- [ ] Base images verified/digest-pinned; final images contain no secrets.
+- [ ] Registry digests tied to commits/builds/provenance.
+- [ ] CD deploys approved digests, not just `latest`.
+- [ ] Multi-architecture indexes/platforms verified.
+- [ ] Reverse proxy allows large layer uploads/downloads and adequate timeouts.
+- [ ] Push, readback, group/proxy pulls, and auth/TLS tested in lab.
+- [ ] Retention/backup/cleanup covers manifests/layers needed for rollback.
+- [ ] Logs contain no tokens; runners are ephemeral/cleaned up per policy.
 
-## 16. Tài liệu tham khảo
+## 16. References
 
-Đối chiếu theo phiên bản Nexus Repository, Docker Engine/CLI và ingress:
+Cross-reference according to Nexus Repository, Docker Engine/CLI, and ingress versions:
 
 1. [Sonatype — Docker Registry](https://help.sonatype.com/en/docker-registry.html): Docker hosted/proxy/group.
-2. [Sonatype — Docker Repository Configuration](https://help.sonatype.com/en/docker-repository-configuration.html): connector, Docker Index, remote storage.
-3. [Sonatype — Grouping Docker Repositories](https://help.sonatype.com/en/grouping-docker-repositories.html): Docker group và members.
-4. [Sonatype — Realms](https://help.sonatype.com/en/realms.html): authentication realms và Docker Bearer Token Realm.
-5. [Docker Docs — docker login](https://docs.docker.com/reference/cli/docker/login/): đăng nhập registry và `--password-stdin`.
-6. [Docker Docs — docker tag](https://docs.docker.com/reference/cli/docker/image/tag/): image reference và tag.
-7. [Docker Docs — docker push](https://docs.docker.com/reference/cli/docker/image/push/): push image.
-8. [Docker Docs — docker pull](https://docs.docker.com/reference/cli/docker/image/pull/): pull image.
-9. [OCI Distribution Specification](https://github.com/opencontainers/distribution-spec): Registry HTTP API, manifests và blobs.
-10. [Docker Docs — Buildx imagetools inspect](https://docs.docker.com/reference/cli/docker/buildx/imagetools/inspect/): kiểm tra manifest/index.
+2. [Sonatype — Docker Repository Configuration](https://help.sonatype.com/en/docker-repository-configuration.html): connectors, Docker Index, remote storage.
+3. [Sonatype — Grouping Docker Repositories](https://help.sonatype.com/en/grouping-docker-repositories.html): Docker groups and members.
+4. [Sonatype — Realms](https://help.sonatype.com/en/realms.html): authentication realms and Docker Bearer Token Realm.
+5. [Docker Docs — docker login](https://docs.docker.com/reference/cli/docker/login/): registry login and `--password-stdin`.
+6. [Docker Docs — docker tag](https://docs.docker.com/reference/cli/docker/image/tag/): image references and tags.
+7. [Docker Docs — docker push](https://docs.docker.com/reference/cli/docker/image/push/): pushing images.
+8. [Docker Docs — docker pull](https://docs.docker.com/reference/cli/docker/image/pull/): pulling images.
+9. [OCI Distribution Specification](https://github.com/opencontainers/distribution-spec): Registry HTTP API, manifests, and blobs.
+10. [Docker Docs — Buildx imagetools inspect](https://docs.docker.com/reference/cli/docker/buildx/imagetools/inspect/): inspecting manifests/indexes.
 
-## 17. Tổng kết
+## 17. Summary
 
-Để dùng Docker với Nexus, cần phân biệt **repository logic** với **Docker registry endpoint**. Docker CLI đăng nhập bằng hostname/port hoặc hostname qua ingress; image reference phải bắt đầu bằng endpoint đó. Pipeline thường **push vào Docker hosted**, còn developer/deployment runner **pull từ hosted, proxy hoặc group** theo nhu cầu. TLS, authentication và quyền repository cần được cấu hình riêng và kiểm chứng bằng identity thực tế.
+To use Docker with Nexus, distinguish **logical repositories** from **Docker registry endpoints**. Docker CLI logs in using a hostname/port or hostname via ingress; image references must start with that endpoint. Pipelines typically **push to Docker hosted**, while developers/deployment runners **pull from hosted, proxy, or group** as needed. TLS, authentication, and repository permissions must be configured separately and verified with real identities.
 
-Sau push, pull lại bằng account read-only và kiểm tra digest trên registry. Tag giúp chọn version nhưng có thể thay đổi; digest xác định manifest/index được phân phối. Endpoint rõ ràng, quyền tối thiểu, image được kiểm định, digest pinning và retention rollback giúp Nexus trở thành điểm phân phối container đáng tin cậy cho chuỗi build và triển khai.
+After pushing, pull back using a read-only account and check the digest on the registry. Tags help select versions but can change; digests identify the distributed manifest/index. Clear endpoints, least privilege, verified images, digest pinning, and rollback retention make Nexus a reliable container distribution hub for build and deployment pipelines.

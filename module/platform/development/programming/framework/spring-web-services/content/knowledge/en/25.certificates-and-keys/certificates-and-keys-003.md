@@ -1,33 +1,33 @@
-# CryptoFactoryBean và cấu hình Crypto cho WSS4J
+# CryptoFactoryBean and Crypto Configuration for WSS4J
 
-## 1. Bài toán: SOAP cần ký, xác minh và đôi khi mã hóa ở mức thông điệp
+## 1. The Problem: SOAP Needs Message-Level Signing, Verification, and Sometimes Encryption
 
-Giả sử một ứng dụng Spring Boot tích hợp với hệ thống thanh toán của đối tác qua **Spring Web Services (Spring-WS)**. XSD/WSDL mô tả `SubmitPaymentRequest`, `SubmitPaymentResponse` và SOAP Fault. JAXB chuyển Java DTO thành XML, `WebServiceTemplate` gửi request qua HTTPS và `@Endpoint` xử lý phía nhận.
+Suppose a Spring Boot application integrates with a partner's payment system via **Spring Web Services (Spring-WS)**. The XSD/WSDL defines `SubmitPaymentRequest`, `SubmitPaymentResponse`, and SOAP Faults. JAXB marshals Java DTOs to XML, `WebServiceTemplate` sends requests over HTTPS, and `@Endpoint` handles incoming messages on the server.
 
-Đối tác yêu cầu thêm **WS-Security**:
+The partner requires adding **WS-Security**:
 
-- Client phải gắn timestamp và **ký SOAP Body** bằng private key thuộc chứng chỉ client.
-- Server phải **xác minh chữ ký** từ chứng chỉ client nằm trong vùng tin cậy được cấu hình.
-- Response của server cũng có chữ ký để client xác minh trước khi dùng dữ liệu.
-- Một operation nhạy cảm còn yêu cầu **XML Encryption** cho nội dung thanh toán, với chứng chỉ công khai của bên nhận.
-- Các khóa/chứng chỉ phải được xoay vòng khi hết hạn hoặc bị thu hồi mà không làm ngưng toàn bộ tích hợp.
+- The client must attach a timestamp and **sign the SOAP Body** with the private key belonging to the client certificate.
+- The server must **verify the signature** against a client certificate within its configured trust boundary.
+- The server's response is also signed so the client can verify it before consuming the data.
+- A sensitive operation additionally requires **XML Encryption** of the payment payload using the recipient's public certificate.
+- Keys and certificates must rotate on expiration or revocation without taking down the entire integration.
 
-Trong kiến trúc này, `org.apache.wss4j.common.crypto.Crypto` của **Apache WSS4J** là abstraction giúp WSS4J truy cập material mật mã: khóa, chứng chỉ, chuỗi chứng chỉ và các thao tác tin cậy theo implementation. **`CryptoFactoryBean` của Spring-WS** giúp tạo/configure một WSS4J `Crypto` như **Spring bean**, thường từ Java keystore.
+In this architecture, **Apache WSS4J**'s `org.apache.wss4j.common.crypto.Crypto` abstraction gives WSS4J access to cryptographic material: keys, certificates, certificate chains, and implementation-specific trust operations. **Spring-WS's `CryptoFactoryBean`** creates and configures a WSS4J `Crypto` as a **Spring bean**, typically backed by a Java keystore.
 
-Bài học thuộc chương **Chứng chỉ và khóa** của module **SPRING_WEB_SERVICES**, tập trung vào đề mục **“CryptoFactoryBean và cấu hình Crypto cho WSS4J”**. Module theo hướng **SOAP contract-first** với XSD/WSDL, JAXB, endpoint/client, SOAP Fault, interceptor, XML security, WS-Security, chứng chỉ và kiểm thử tương thích để tích hợp hệ thống doanh nghiệp ổn định.
+This lesson belongs to the **Certificates and Keys** chapter of the **SPRING_WEB_SERVICES** module, focusing on **"CryptoFactoryBean and Crypto Configuration for WSS4J"**. The module follows a **contract-first SOAP** approach covering XSD/WSDL, JAXB, endpoints/clients, SOAP Faults, interceptors, XML security, WS-Security, certificates, and interoperability testing for reliable enterprise integrations.
 
-Sau bài học, bạn sẽ:
+After this lesson, you will be able to:
 
-1. Phân biệt private key, public key, certificate chain, trust anchor, keystore và truststore.
-2. Giải thích vai trò `Crypto`, `CryptoFactoryBean`, `Wss4jSecurityInterceptor` và password/alias.
-3. Cấu hình **outbound signature** và **inbound signature validation** đúng ranh giới trust.
-4. Phân biệt Crypto cho **ký**, **xác minh**, **mã hóa** và **giải mã**.
-5. Hiểu quan hệ giữa WS-Security và TLS/mTLS nhưng không đồng nhất hai lớp này.
-6. Thiết kế quản lý secrets, certificate rotation, lỗi fail-closed và kiểm thử chứng chỉ thực.
+1. Distinguish private keys, public keys, certificate chains, trust anchors, keystores, and truststores.
+2. Explain the roles of `Crypto`, `CryptoFactoryBean`, `Wss4jSecurityInterceptor`, and passwords/aliases.
+3. Configure **outbound signatures** and **inbound signature validation** with proper trust boundaries.
+4. Distinguish `Crypto` instances for **signing**, **verification**, **encryption**, and **decryption**.
+5. Understand the relationship between WS-Security and TLS/mTLS without conflating the two layers.
+6. Design secret management, certificate rotation, fail-closed error handling, and real certificate tests.
 
-**Phạm vi ví dụ:** các alias, tên keystore và URI dưới đây là dữ liệu thử nghiệm. Không sử dụng private key sản xuất, password thật hoặc certificate của đối tác trong tài liệu.
+**Example scope:** the aliases, keystore names, and URIs below are test data only. Never use production private keys, real passwords, or partner certificates in documentation.
 
-## 2. Lược đồ trách nhiệm của WSS4J Crypto
+## 2. Responsibility Diagram for WSS4J Crypto
 
 ```mermaid
 flowchart LR
@@ -41,21 +41,21 @@ flowchart LR
     H --> I["ds:Signature / xenc:EncryptedData / wsu:Timestamp"]
 ```
 
-**Ranh giới quan trọng:**
+**Key Boundaries:**
 
-| Thành phần | Trách nhiệm | Không đảm nhiệm |
+| Component | Responsibility | Not Responsible For |
 |---|---|---|
-| `Wss4jSecurityInterceptor` | Gọi WSS4J để secure outbound và validate inbound message | Không tự quyết định domain authorization |
-| `Crypto` (WSS4J) | Truy cập khóa/cert và chức năng xác minh trust theo provider | Không phải HTTP sender hay JAXB marshaller |
-| `CryptoFactoryBean` (Spring-WS) | Tạo bean `Crypto` từ cấu hình được cung cấp | Không tự xoay vòng certificate hoặc đọc secret manager |
-| `KeyStore` của JDK | Container cho private keys, certificate chains và trusted certificate entries | Không tự biết certificate nào thuộc đúng partner nghiệp vụ |
-| `WSPasswordCallback` hoặc password configuration | Cung cấp secret để lấy private key/UsernameToken khi được yêu cầu | Không thay thế credential vault/rotation policy |
-| `Trust material` | Định nghĩa chứng chỉ/CA được tin cậy để xác minh peer/signature | Không tự thực hiện authorization trên tài khoản thanh toán |
-| `SaajSoapMessageFactory` | Tạo/đọc SOAP Envelope và Header | Không xác minh chữ ký |
-| `Jaxb2Marshaller` | Java DTO ↔ XML Body payload | Không ký message mặc định |
-| `WebServiceMessageSender` | HTTP(S) transport, timeouts và TLS tùy implementation | Không tự ký XML Signature |
+| `Wss4jSecurityInterceptor` | Invokes WSS4J to secure outbound and validate inbound messages | Does not make domain authorization decisions |
+| `Crypto` (WSS4J) | Accesses keys/certs and provider-specific trust verification | Not an HTTP sender or JAXB marshaller |
+| `CryptoFactoryBean` (Spring-WS) | Builds a `Crypto` bean from provided configuration | Does not rotate certificates or query a secret manager on its own |
+| JDK `KeyStore` | Container for private keys, certificate chains, and trusted certificate entries | Does not know which certificate belongs to which business partner |
+| `WSPasswordCallback` or password config | Supplies secrets to unlock private keys/`UsernameToken` when requested | Does not replace credential vaults or rotation policies |
+| `Trust material` | Defines trusted certificates/CAs for verifying peers/signatures | Does not enforce authorization on payment accounts |
+| `SaajSoapMessageFactory` | Creates/parses SOAP Envelopes and Headers | Does not verify signatures |
+| `Jaxb2Marshaller` | Java DTO ↔ XML Body payload | Does not sign messages by default |
+| `WebServiceMessageSender` | HTTP(S) transport, timeouts, and TLS depending on implementation | Does not create XML Signatures |
 
-### 2.1. Hai hướng xử lý trong một client
+### 2.1. Two Processing Directions in a Client
 
 ```mermaid
 sequenceDiagram
@@ -67,89 +67,89 @@ sequenceDiagram
     A->>T: SubmitPaymentRequest JAXB
     T->>T: Marshal XML + SOAP message
     T->>W: Outbound securement
-    W->>K: Lấy client private key + certificate
-    K-->>W: Key material theo alias/policy
+    W->>K: Retrieve client private key + certificate
+    K-->>W: Key material per alias/policy
     W->>W: Timestamp + XML Signature
     T->>P: HTTPS + signed SOAP
     P-->>T: HTTPS + signed SOAP response
     T->>W: Inbound validation
-    W->>K: Xác minh cert chain / trust anchor
-    W-->>T: Chỉ tiếp tục nếu signature/policy hợp lệ
-    T-->>A: Unmarshalled response / an toàn để xử lý
+    W->>K: Verify cert chain / trust anchor
+    W-->>T: Proceed only if signature/policy valid
+    T-->>A: Unmarshalled response / safe to process
 ```
 
-Đây là **sơ đồ logic**, không phải cam kết thứ tự gọi từng method cho mọi phiên bản Spring-WS. Vị trí callback, security interceptor, XML transform và JAXB được xác định bởi pipeline cụ thể; **kiểm thử message thực** là bắt buộc.
+This is a **logical diagram**, not a guarantee of exact method call order across all Spring-WS versions. Callback order, security interceptors, XML transforms, and JAXB behavior depend on the specific pipeline; **testing actual messages** is mandatory.
 
-## 3. Nền tảng mật mã: private key, public key và chứng chỉ X.509
+## 3. Cryptographic Foundations: Private Keys, Public Keys, and X.509 Certificates
 
-### 3.1. Private key khác certificate
+### 3.1. A Private Key Differs from a Certificate
 
-Một cặp khóa bất đối xứng có:
+An asymmetric key pair consists of:
 
-- **Private key:** giữ bí mật, được dùng để tạo chữ ký hoặc giải mã dữ liệu được mã hóa tới public key tương ứng.
-- **Public key:** được phân phối cho bên nhận để xác minh chữ ký hoặc dùng mã hóa đến bên sở hữu private key.
-- **X.509 certificate:** gắn public key với identity và các thuộc tính như subject, issuer, serial, thời hạn, extensions và chữ ký của bên cấp chứng chỉ.
+- **Private key:** kept secret, used to generate signatures or decrypt data encrypted for the corresponding public key.
+- **Public key:** distributed to recipients to verify signatures or encrypt data for the private key holder.
+- **X.509 certificate:** binds a public key to an identity along with attributes such as subject, issuer, serial, validity period, extensions, and the issuer's signature.
 
-Một chứng chỉ X.509 **không chứa private key**. Có certificate của đối tác để xác minh chữ ký **không đồng nghĩa** bạn được phép ký thay đối tác.
+An X.509 certificate **does not contain a private key**. Holding a partner's certificate to verify signatures **does not grant** the ability to sign on the partner's behalf.
 
-### 3.2. Chuỗi chứng chỉ và trust anchor
+### 3.2. Certificate Chains and Trust Anchors
 
 ```mermaid
 flowchart TD
     A["Root CA certificate: trust anchor"] --> B["Intermediate CA certificate"]
     B --> C["Partner leaf X.509 certificate"]
-    C --> D["Public key dùng verify signature"]
+    C --> D["Public key used to verify signature"]
 ```
 
-Một đơn vị có thể pin **leaf certificate** cụ thể hoặc tin **CA chain** theo policy. Cách thiết lập ảnh hưởng mạnh tới rotation:
+An organization may pin a specific **leaf certificate** or trust a **CA chain** per policy. This choice strongly affects rotation:
 
-- Pin leaf giúp giới hạn đúng certificate nhưng cần cập nhật khi leaf certificate đổi.
-- Trust CA có thể linh hoạt hơn nhưng cần ràng buộc subject/SAN, issuer, key usage, certificate policy và identity partner theo yêu cầu.
-- Trong bối cảnh WS-Security, **một certificate hợp lệ theo chuỗi CA chưa đủ** để khẳng định signer có quyền thực hiện một operation hoặc thuộc đúng tenant.
+- Pinning the leaf limits trust to that exact certificate, yet requires updates whenever the leaf rotates.
+- Trusting a CA is more flexible, yet requires constraining subject/SAN, issuer, key usage, certificate policy, and partner identity as needed.
+- In WS-Security, **a certificate valid under a CA chain is not enough** to prove the signer is authorized for an operation or belongs to the right tenant.
 
-### 3.3. Các thuộc tính X.509 nên kiểm tra
+### 3.3. X.509 Attributes to Inspect
 
-| Thuộc tính | Ý nghĩa trong review |
+| Attribute | Meaning During Review |
 |---|---|
-| `Subject` / `SAN` | Identity được công bố; dùng theo policy của hệ thống |
-| `Issuer` | CA hoặc đơn vị cấp certificate |
-| `Serial number` | Định danh chứng chỉ trong phạm vi issuer |
-| `NotBefore / NotAfter` | Thời gian chứng chỉ có hiệu lực |
-| `KeyUsage` | Mục đích public key như digitalSignature/keyEncipherment |
-| `ExtendedKeyUsage` | Các mục đích bổ sung khi profile/policy yêu cầu |
-| `BasicConstraints` | Leaf hay CA; khả năng cấp chứng chỉ |
-| `Signature algorithm` | Thuật toán dùng ký certificate |
-| `Authority/Subject Key Identifier` | Thông tin nhận dạng khóa/chuỗi |
-| `Revocation information` | CRL/OCSP endpoints hoặc policy tương ứng |
+| `Subject` / `SAN` | Asserted identity; applied per system policy |
+| `Issuer` | CA or entity that issued the certificate |
+| `Serial number` | Certificate identifier within the issuer's scope |
+| `NotBefore / NotAfter` | Certificate validity window |
+| `KeyUsage` | Public key purpose such as `digitalSignature`/`keyEncipherment` |
+| `ExtendedKeyUsage` | Additional purposes when required by profile/policy |
+| `BasicConstraints` | Leaf vs CA; ability to sign child certificates |
+| `Signature algorithm` | Algorithm used to sign the certificate |
+| `Authority/Subject Key Identifier` | Key and chain linkage metadata |
+| `Revocation information` | CRL/OCSP endpoints or applicable policy |
 
-Không tự suy diễn identity business chỉ từ chuỗi `CN`; chính sách xác thực phải quy định certificate binding và cách xử lý certificate renewal.
+Do not infer business identity solely from a `CN` string; your authentication policy must specify certificate binding and how certificate renewal is handled.
 
-## 4. KeyStore và truststore: khác về chức năng, có thể cùng định dạng
+## 4. KeyStore and Truststore: Different Functions, Potentially the Same Format
 
-**Java KeyStore** là API/container lưu các loại entries. **Keystore** và **truststore** thường là cách gọi theo vai trò:
+**Java `KeyStore`** is an API/container storing multiple entry types. **Keystore** and **truststore** usually describe roles:
 
-| Vật chứa | Entry thường có | Vai trò điển hình |
+| Store | Typical Entry | Typical Role |
 |---|---|---|
-| Client signing keystore | `PrivateKeyEntry`: private key + certificate chain | Ký SOAP request outbound |
-| Partner verification store | `trustedCertEntry` hoặc trust material theo provider | Xác minh chữ ký SOAP từ đối tác |
-| Partner encryption cert store | Certificate/public key của đối tác | Mã hóa SOAP outbound cho đối tác |
-| Server decryption keystore | Private key của server + certificate chain | Giải mã message gửi tới server |
-| TLS truststore | Root/intermediate CA/cert của HTTPS server | Kiểm tra peer trong TLS handshake |
+| Client signing keystore | `PrivateKeyEntry`: private key + certificate chain | Outbound SOAP request signing |
+| Partner verification store | `trustedCertEntry` or provider trust material | Verifying partner SOAP signatures |
+| Partner encryption cert store | Partner's certificate/public key | Outbound SOAP encryption for partner |
+| Server decryption keystore | Server's private key + certificate chain | Decrypting messages sent to server |
+| TLS truststore | HTTPS server root/intermediate CA/cert | Verifying peer during TLS handshake |
 | TLS identity keystore | Private key + client TLS certificate | mTLS client authentication |
 
-Không có yêu cầu keystore và truststore phải là **hai file khác nhau**, nhưng phân tách vật lý/logical giúp giảm phạm vi quyền truy cập và tránh đưa private key tới nơi chỉ cần public certificate.
+There is no requirement that a keystore and truststore must be **two distinct file formats**, yet physical/logical separation reduces permission scope and keeps private keys away from places needing only public certificates.
 
-### 4.1. JKS và PKCS#12
+### 4.1. JKS and PKCS#12
 
-- **JKS:** định dạng truyền thống của Java KeyStore.
-- **PKCS#12** (`.p12`, `.pfx`): container chuẩn phổ biến có thể giữ private key/cert chain và được hỗ trợ rộng rãi.
-- **PKCS#11/HSM:** key material có thể nằm trong thiết bị/crypto provider; ứng dụng sử dụng abstraction mà **không xuất private key** ra file.
+- **JKS:** traditional Java KeyStore format.
+- **PKCS#12** (`.p12`, `.pfx`): widely supported standard container capable of holding private keys and cert chains.
+- **PKCS#11/HSM:** key material lives inside hardware or a crypto provider; the application uses the abstraction **without exporting private keys** to disk.
 
-Java `KeyStore.getDefaultType()` có thể khác giữa các JDK hoặc cấu hình; với ứng dụng quan trọng, phải kiểm tra **provider + store type** thực sự thay vì đoán từ extension `.jks` hoặc `.p12`.
+Java's `KeyStore.getDefaultType()` can vary across JDKs or configurations; for critical applications, verify the actual **provider + store type** instead of guessing from `.jks` or `.p12` extensions.
 
-### 4.2. Alias là tên entry, không phải certificate identity
+### 4.2. An Alias Is an Entry Name, Not a Certificate Identity
 
-Ví dụ một signing keystore có:
+For example, a signing keystore contains:
 
 ```text
 Alias: outbound-client-v1
@@ -157,81 +157,81 @@ Entry type: PrivateKeyEntry
 Certificate chain length: 2
 ```
 
-WSS4J cần biết **entry private key nào dùng để ký**. Trong một số cấu hình, alias được chọn qua `securementUsername` hoặc các thuộc tính/key resolver liên quan. Alias **không** tự là subject, hostname, SAN hay ID nghiệp vụ đã được tin cậy.
+WSS4J needs to know **which private key entry to sign with**. In typical configurations, the alias is chosen via `securementUsername` or related key-resolver properties. An alias is **not** automatically a subject, hostname, SAN, or trusted business ID.
 
-Một truststore có:
+A truststore contains:
 
 ```text
 Alias: partner-2026-verification
 Entry type: trustedCertEntry
 ```
 
-Alias đó chỉ là tên quản lý certificate entry. Nếu đối tác đổi certificate, alias vẫn có thể giữ hoặc thay; điều quyết định tin cậy là **certificate, trust policy và đối tượng được phép ký**.
+That alias is simply an administrative name for the certificate entry. If the partner rotates its certificate, the alias may stay or change; what governs trust is the **certificate, trust policy, and authorized signer mapping**.
 
-## 5. WSS4J `Crypto` thực hiện những gì?
+## 5. What Does WSS4J `Crypto` Do?
 
-Interface WSS4J hiện đại nằm ở:
+The modern WSS4J interface lives at:
 
 ```java
 import org.apache.wss4j.common.crypto.Crypto;
 ```
 
-Đây là abstraction được WSS4J dùng để tương tác key/certificate/trust. Ví dụ một implementation thường thấy là **Merlin** của Apache WSS4J:
+This is the abstraction WSS4J uses to interact with keys, certificates, and trust. A common implementation is Apache WSS4J's **Merlin**:
 
 ```text
 org.apache.wss4j.common.crypto.Merlin
 ```
 
-`Crypto` giúp WSS4J làm những việc như:
+`Crypto` enables WSS4J to:
 
-- Tìm certificate theo alias, issuer/serial hoặc đặc điểm nhận dạng được cấu hình.
-- Truy xuất private key từ keystore khi cần ký hoặc giải mã.
-- Xây dựng/truy xuất certificate chain.
-- Kiểm tra trust của một certificate/chain theo quy tắc provider và cấu hình.
+- Look up certificates by alias, issuer/serial, or configured identifiers.
+- Retrieve a private key from a keystore when signing or decrypting.
+- Construct or retrieve certificate chains.
+- Validate trust for a certificate/chain per provider rules and configuration.
 
-**Crypto không phải một thiết bị HSM**. Một implementation dùng keystore file có thể tải private key vào memory của JVM; một provider khác có thể dùng token/HSM. Không suy ra khóa “không thể xuất” chỉ vì API Java đặt tên `Crypto`.
+**`Crypto` is not an HSM device.** A file-backed implementation may load the private key into JVM memory; another provider may use a token/HSM. Never assume a key is "non-exportable" merely because the Java API is named `Crypto`.
 
-### 5.1. Nhiều vai trò, nhiều Crypto
+### 5.1. Multiple Roles, Multiple `Crypto` Instances
 
-Trong một tích hợp hai chiều, ít nhất có hai *vai trò* rõ:
+In a two-way integration, there are at least two distinct *roles*:
 
 ```text
 Outbound request signature:
-  Crypto có private key của CLIENT và certificate chain.
+  Crypto holds CLIENT's private key and certificate chain.
 
 Inbound response signature validation:
-  Crypto có trust material để kiểm tra certificate của PARTNER.
+  Crypto holds trust material to validate PARTNER's certificate.
 ```
 
-Nếu dùng WS-Security Encryption:
+If WS-Security Encryption is also used:
 
 ```text
 Outbound encryption:
-  Có certificate/public key của PARTNER.
+  Holds PARTNER's public certificate/key.
 
 Inbound decryption:
-  Có private key của CLIENT, được phép giải mã.
+  Holds CLIENT's private key authorized to decrypt.
 ```
 
-Trong code thực, một Crypto có thể đóng nhiều vai trò khi trust/key material và chính sách cho phép, nhưng **không nên dùng một keystore chứa mọi khóa để “cho dễ cấu hình”**. Quyền chỉ đọc public certificates khác quyền lấy private key.
+In real code, one `Crypto` can serve multiple roles if trust/key material and policy permit, yet **you should not throw every key into one keystore just "for simpler configuration"**. Read access to public certificates differs in sensitivity from access to private keys.
 
-### 5.2. `CryptoFactoryBean` giúp được gì?
+### 5.2. What Does `CryptoFactoryBean` Provide?
 
-`CryptoFactoryBean` là một Spring `FactoryBean`: bean được khai báo là factory nhưng **object mà Spring inject vào nơi yêu cầu `Crypto`** là sản phẩm do factory tạo ra.
+`CryptoFactoryBean` is a Spring `FactoryBean`: the bean is declared as a factory, yet **the object Spring injects wherever `Crypto` is requested** is the product created by the factory.
 
-Package thường gặp ở dòng Spring-WS/WSS4J2:
+Typical package in Spring-WS/WSS4J2:
 
 ```java
 import org.springframework.ws.soap.security.wss4j2.support.CryptoFactoryBean;
 ```
 
-Không nhầm với WSS4J `CryptoFactory` tự cung cấp cơ chế tạo `Crypto` từ properties, hoặc các package `wss4j` cũ thuộc thế hệ dùng WSS4J 1.x. **Kiểm tra artifact/Javadoc trong phiên bản Spring-WS thực tế** khi chuyển Spring Boot đời cũ sang stack Jakarta hiện đại.
+Do not confuse it with WSS4J's `CryptoFactory` (which builds `Crypto` from properties) or legacy `wss4j` packages from the WSS4J 1.x generation. **Verify the actual artifacts and Javadoc for your Spring-WS version**, especially when migrating older Spring Boot apps to modern Jakarta stacks.
 
-## 6. Tạo keystore/certificate thử nghiệm mà không đưa password vào command history
+## 6. Creating Test Keystores/Certificates Without Putting Passwords in Command History
 
-Để minh họa signing flow, có thể tạo **key pair và self-signed X.509 certificate riêng cho test** bằng `keytool` của JDK. Test certificate không dùng cho production.
+To demonstrate signing flows, you can generate a **test-only key pair and self-signed X.509 certificate** using the JDK's `keytool`. Test certificates must never be used in production.
 
-### 6.1. Tạo một PKCS#12 test keystore
+### 6.1. Creating a PKCS#12 Test Keystore
 
 ```bash
 keytool -genkeypair \
@@ -245,9 +245,9 @@ keytool -genkeypair \
   -keystore client-signing-test.p12
 ```
 
-`keytool` sẽ yêu cầu password tương tác nếu chưa được cung cấp. **Không đặt password thật trực tiếp ở tham số `-storepass` hoặc `-keypass` trong command history, file README hoặc CI logs.** Dữ liệu này chỉ dùng trong test, với secret do test harness cấp an toàn.
+`keytool` prompts interactively for passwords if omitted. **Never pass real passwords directly in `-storepass` or `-keypass` flags where they enter shell history, READMEs, or CI logs.** This data is for tests only, with secrets provided safely by the test harness.
 
-### 6.2. Xuất public certificate để chia sẻ trust
+### 6.2. Exporting the Public Certificate to Share Trust
 
 ```bash
 keytool -exportcert \
@@ -258,9 +258,9 @@ keytool -exportcert \
   -file client-public-test.pem
 ```
 
-File `client-public-test.pem` chỉ chứa **public certificate**; không chia sẻ `client-signing-test.p12` cho đối tác vì có private key. Dù public cert có thể chia sẻ, vẫn phải xác minh fingerprint/nguồn phát hành qua kênh đáng tin để chống thay thế certificate.
+`client-public-test.pem` contains **only the public certificate**; never share `client-signing-test.p12` with partners because it contains the private key. Even though a public cert is shareable, verify its fingerprint/origin over a trusted channel to prevent certificate substitution.
 
-### 6.3. Nhập certificate vào truststore test
+### 6.3. Importing the Certificate into a Test Truststore
 
 ```bash
 keytool -importcert \
@@ -270,9 +270,9 @@ keytool -importcert \
   -storetype PKCS12
 ```
 
-Khi import, xác minh fingerprint/issuer/subject với giá trị đã nhận qua kênh tin cậy. **Không tự trả lời “yes” với mọi chứng chỉ mà không đối chiếu**.
+When importing, cross-check the fingerprint/issuer/subject against values received via a trusted channel. **Never blindly answer "yes" to any certificate without verifying it.**
 
-### 6.4. Kiểm tra entries
+### 6.4. Inspecting Entries
 
 ```bash
 keytool -list -v \
@@ -284,20 +284,20 @@ keytool -list -v \
   -storetype PKCS12
 ```
 
-Kỳ vọng:
+Expected:
 
-| Store | Entry | Ý nghĩa |
+| Store | Entry | Meaning |
 |---|---|---|
-| `client-signing-test.p12` | `PrivateKeyEntry` tại alias ký | Có private key để tạo SOAP Signature |
-| `server-trust-test.p12` | `trustedCertEntry` | Có public certificate để xác minh signature |
+| `client-signing-test.p12` | `PrivateKeyEntry` at signing alias | Has private key to create SOAP Signatures |
+| `server-trust-test.p12` | `trustedCertEntry` | Has public certificate to verify signatures |
 
-Các lệnh trên chỉ là công cụ thao tác ban đầu. **Không cần chạy keytool hoặc tạo file test trong STEP 4 viết bài**; phần thực thi thuộc môi trường học/lab sau này.
+These commands are introductory CLI tools. **You do not need to run `keytool` or generate test files during STEP 4 of writing this lesson**; execution belongs to later lab exercises.
 
-## 7. Cấu hình `CryptoFactoryBean` cho khóa ký outbound
+## 7. Configuring `CryptoFactoryBean` for Outbound Signing Keys
 
-### 7.1. Bean từ Java keystore
+### 7.1. Bean Backed by a Java Keystore
 
-Ví dụ Spring-WS hiện đại dùng WSS4J2:
+Modern Spring-WS example using WSS4J2:
 
 ```java
 package com.example.payment.soap.security;
@@ -327,20 +327,20 @@ public class SoapSigningCryptoConfiguration {
 }
 ```
 
-**Ý nghĩa từng thiết lập:**
+**Meaning of Each Setting:**
 
-| Thiết lập | Ví dụ | Mục đích |
+| Setting | Example | Purpose |
 |---|---|---|
-| `setKeyStoreLocation(...)` | `Resource` trỏ file được cấp quyền | Xác định keystore WSS4J cần tải |
-| `setKeyStorePassword(...)` | Secret lấy từ runtime | Mở keystore; không phải certificate alias |
-| `setKeyStoreType("PKCS12")` | Store type theo file/provider | Bảo đảm Crypto mở đúng định dạng |
-| `@Bean("clientSigningCrypto")` | Spring factory bean name | Các interceptor có thể inject object `Crypto` được tạo |
+| `setKeyStoreLocation(...)` | `Resource` pointing to authorized file | Specifies the keystore WSS4J should load |
+| `setKeyStorePassword(...)` | Runtime-injected secret | Opens the keystore; not a certificate alias |
+| `setKeyStoreType("PKCS12")` | Store type matching file/provider | Ensures `Crypto` opens the right format |
+| `@Bean("clientSigningCrypto")` | Spring factory bean name | Interceptors can inject the produced `Crypto` object |
 
-**Quan trọng về phiên bản:** ví dụ minh họa API của dòng `wss4j2`; nếu dự án dùng Spring-WS/WSS4J đời khác, tên package hoặc setter có thể khác. Kiểm tra **chữ ký thật** của `CryptoFactoryBean` trong dependency đã khóa, không ghép tên setter từ WSS4J1 và WSS4J2.
+**Important version note:** this example illustrates the `wss4j2` API; if your project uses another Spring-WS/WSS4J generation, package names or setters may differ. Check the **exact signatures** of `CryptoFactoryBean` in your locked dependencies rather than mixing WSS4J1 and WSS4J2 setters.
 
-### 7.2. Spring `FactoryBean` được inject như thế nào?
+### 7.2. How Is a Spring `FactoryBean` Injected?
 
-`CryptoFactoryBean` triển khai cơ chế factory của Spring: tên `clientSigningCrypto` thông thường tham chiếu **sản phẩm là `Crypto`**, không phải chính factory object.
+`CryptoFactoryBean` implements Spring's factory mechanism: bean name `clientSigningCrypto` normally resolves to **the produced `Crypto` object**, not the factory itself.
 
 ```java
 import org.apache.wss4j.common.crypto.Crypto;
@@ -352,18 +352,18 @@ public SecurityService(
 }
 ```
 
-Đây là phần trích constructor của một service có field `Crypto signingCrypto`. Trong Spring, nếu cần truy cập **bản thân factory bean**, cú pháp tra cứu bean có thể dùng prefix `&` trong BeanFactory; tuy nhiên, cấu hình security interceptor nên inject **`Crypto`**, không cần lấy factory thủ công.
+This is a constructor excerpt from a service holding a `Crypto signingCrypto` field. In Spring, if you ever need the **factory bean itself**, BeanFactory lookups use the `&` prefix; however, security interceptor configuration should inject **`Crypto`** directly rather than fetching the factory manually.
 
-### 7.3. Không ghi password trực tiếp vào mã nguồn
+### 7.3. Never Hard-Code Passwords in Source Code
 
 Anti-pattern:
 
 ```java
-// KHÔNG DÙNG TRONG PRODUCTION.
+// DO NOT USE IN PRODUCTION.
 factory.setKeyStorePassword("changeit");
 ```
 
-Thay vào đó, dùng secret manager, mounted secrets hoặc biến môi trường được cung cấp bởi runtime:
+Instead, use a secret manager, mounted secrets, or runtime-provided environment variables:
 
 ```yaml
 partner:
@@ -375,15 +375,15 @@ partner:
       key-password: ${SOAP_SIGNING_KEY_PASSWORD}
 ```
 
-Các key `partner.soap.*` là **cấu hình tự định nghĩa** của ứng dụng, không phải properties auto-configuration mặc định của Spring-WS. **File YAML chỉ chứa tham chiếu**, không được commit password thật. Nếu environment variable không tồn tại, application phải **fail startup** hoặc báo secret resolution failure rõ ràng, không dùng giá trị mặc định nguy hiểm.
+The `partner.soap.*` keys are **application-defined properties**, not default Spring-WS auto-configuration keys. **The YAML file contains references only**; never commit real passwords. If an environment variable is missing, the application must **fail startup** or report a clear secret-resolution failure rather than falling back to unsafe defaults.
 
-**Lưu ý:** `store-password` mở keystore; `key-password` mở private key entry khi hai password khác nhau. Với một số định dạng/provider, chúng có thể giống nhau hoặc có hạn chế riêng. Đừng đoán và đừng đưa một mật khẩu vào tất cả nơi theo thói quen.
+**Note:** `store-password` opens the keystore; `key-password` unlocks the private key entry when the two differ. Depending on format/provider, they may match or have constraints. Never guess, and never reuse one password everywhere out of habit.
 
-### 7.4. Không giữ public/private key thành log metadata
+### 7.4. Avoid Exposing Public/Private Key Metadata in Logs
 
-`Resource#getURI()`, exception từ keystore provider hoặc diagnostic configuration có thể lộ mount path. Tránh đưa đường dẫn chi tiết của secret volume, password hoặc nội dung keystore vào SOAP Fault hoặc application log tập trung.
+`Resource#getURI()`, keystore provider exceptions, or diagnostic dumps can expose mount paths. Avoid placing detailed secret volume paths, passwords, or keystore contents into SOAP Faults or centralized application logs.
 
-Khi cần metrics, ghi:
+When emitting metrics, record:
 
 ```text
 crypto_role = client_signing
@@ -391,15 +391,15 @@ crypto_store_alias = current
 crypto_health = initialized
 ```
 
-Chỉ ghi **alias nội bộ đã sanitize** và trạng thái tổng hợp. Nếu alias hoặc certificate subject chứa dữ liệu nhạy cảm, mã hóa thành tên profile/ID nội bộ được cho phép.
+Log only **sanitized internal aliases** and aggregate status. If an alias or certificate subject contains sensitive details, map it to an approved internal profile/ID.
 
-## 8. Crypto cho xác minh chữ ký inbound của đối tác
+## 8. Crypto for Verifying Inbound Partner Signatures
 
-Crypto ký outbound có private key của mình; Crypto xác minh inbound cần **tin đúng signer được ủy quyền**. Hai vai trò không nên bị hoán đổi.
+Outbound signing `Crypto` holds your own private key; inbound verification `Crypto` needs to **trust the exact authorized signer**. These two roles must never be swapped.
 
-### 8.1. Cấu hình verification Crypto riêng
+### 8.1. Configuring a Dedicated Verification Crypto
 
-Giả sử partner public certificate hoặc CA đã được nhập vào `partner-verification.p12`:
+Suppose the partner's public certificate or CA has been imported into `partner-verification.p12`:
 
 ```java
 package com.example.payment.soap.security;
@@ -429,11 +429,11 @@ public class PartnerVerificationCryptoConfiguration {
 }
 ```
 
-Đây là ví dụ dùng một **Java keystore chứa trusted certificate entries** làm nguồn trust cho provider Crypto. Một số cấu hình WSS4J Merlin cho phép truststore riêng bằng properties và các setter tương ứng; hãy đối chiếu implementation/provider để chắc rằng **trust anchors được WSS4J thực sự sử dụng khi verify**. Không coi việc một file certificate có mặt trên classpath là bằng chứng WSS4J đã tin nó.
+This example uses a **Java keystore containing trusted certificate entries** as the trust source for the `Crypto` provider. Some WSS4J Merlin configurations allow a separate truststore via properties and setters; verify with your implementation/provider that **trust anchors are actually enforced by WSS4J during verification**. Never treat the presence of a certificate file on the classpath as proof that WSS4J trusts it.
 
-### 8.2. Xác minh chữ ký không chỉ bằng public key có trong message
+### 8.2. Never Verify a Signature Solely with a Public Key Embedded in the Message
 
-Một SOAP message có thể tự kèm certificate:
+A SOAP message can carry its own certificate:
 
 ```xml
 <wsse:BinarySecurityToken
@@ -444,20 +444,20 @@ Một SOAP message có thể tự kèm certificate:
 </wsse:BinarySecurityToken>
 ```
 
-Và chữ ký có `ds:KeyInfo` trỏ tới token đó. Để tránh mô hình “người gửi tự cung cấp khóa rồi tự được tin”, validator phải:
+And the signature's `ds:KeyInfo` points to that token. To prevent a "sender supplies their own key and automatically gets trusted" flaw, the validator must:
 
-1. Xác minh chữ ký XML đúng thuật toán/tham chiếu/canonicalization.
-2. Kiểm tra **trust** của certificate/signer theo truststore, pinning hoặc CA policy.
-3. Kiểm tra identity được chứng chỉ thể hiện đúng partner dự kiến.
-4. Kiểm tra certificate validity/revocation theo policy khi cần.
-5. Kiểm tra Body/headers quan trọng thực sự nằm trong vùng được ký.
-6. Chỉ sau đó map signer identity sang quyền nghiệp vụ.
+1. Verify the XML signature with the required algorithms, references, and canonicalization.
+2. Verify **trust** of the certificate/signer against the truststore, pinning, or CA policy.
+3. Verify that the identity represented by the certificate matches the expected partner.
+4. Verify certificate validity/revocation per policy as required.
+5. Verify that the Body and critical headers are actually covered by the signature.
+6. Only then map the signer identity to business permissions.
 
-**Có certificate trong SOAP Header không đồng nghĩa certificate đã được tin cậy.** Trong một số cấu hình, validator có thể xác minh tính toán chữ ký nhưng thiếu các ràng buộc identity hoặc trust mà business cần.
+**Having a certificate in the SOAP Header does not mean the certificate is trusted.** Under some settings, a validator may check cryptographic signature math while missing identity or trust constraints required by the business.
 
-### 8.3. Trust-all và implicit fallback là lỗi cấu hình
+### 8.3. Trust-All and Implicit Fallbacks Are Configuration Bugs
 
-Không làm:
+Never do this:
 
 ```text
 If certificate validation fails:
@@ -466,24 +466,24 @@ If certificate validation fails:
   continue processing payment
 ```
 
-Khi không mở được truststore, certificate hết hạn hoặc signer chưa được ủy quyền, **fail closed**. Chuyển thành security SOAP Fault chung chung, không trả toàn bộ đường dẫn store, alias hay nội dung chain ra caller.
+When the truststore fails to open, a certificate is expired, or the signer is unauthorized, **fail closed**. Return a generic security SOAP Fault without leaking store paths, aliases, or chain contents to the caller.
 
-## 9. `Wss4jSecurityInterceptor` sử dụng `Crypto` như thế nào?
+## 9. How `Wss4jSecurityInterceptor` Uses `Crypto`
 
-Spring-WS hỗ trợ tích hợp Apache WSS4J bằng `Wss4jSecurityInterceptor`. Package thường gặp ở stack WSS4J2:
+Spring-WS integrates Apache WSS4J via `Wss4jSecurityInterceptor`. Common package in WSS4J2 stacks:
 
 ```java
 import org.springframework.ws.soap.security.wss4j2.Wss4jSecurityInterceptor;
 ```
 
-Interceptor cấu hình hai nhóm hành vi:
+The interceptor configures two directions of behavior:
 
-- **Securement actions:** thêm bảo vệ cho **message outbound**, ví dụ `Timestamp` và `Signature`.
-- **Validation actions:** yêu cầu/kiểm tra bảo vệ của **message inbound**, ví dụ `Timestamp` và `Signature`.
+- **Securement actions:** add protection to **outbound messages**, such as `Timestamp` and `Signature`.
+- **Validation actions:** require and verify protection on **inbound messages**, such as `Timestamp` and `Signature`.
 
-Trên **SOAP client**, outbound là request tới đối tác, inbound là response nhận từ đối tác. Trên **SOAP server**, inbound là request từ đối tác, outbound là response về client.
+On a **SOAP client**, outbound is the request to the partner and inbound is the response from the partner. On a **SOAP server**, inbound is the request from the partner and outbound is the response back to the client.
 
-### 9.1. Client: ký request, xác minh response
+### 9.1. Client: Sign Request, Verify Response
 
 ```java
 package com.example.payment.soap.security;
@@ -510,13 +510,13 @@ public class PartnerSoapSecurityConfiguration {
         Wss4jSecurityInterceptor interceptor =
                 new Wss4jSecurityInterceptor();
 
-        // Outbound request: tạo Timestamp và XML Signature.
+        // Outbound request: create Timestamp and XML Signature.
         interceptor.setSecurementActions("Timestamp Signature");
         interceptor.setSecurementUsername(keyAlias);
         interceptor.setSecurementPassword(privateKeyPassword);
         interceptor.setSecurementSignatureCrypto(signingCrypto);
 
-        // Inbound response: yêu cầu và xác minh Timestamp/Signature.
+        // Inbound response: require and verify Timestamp/Signature.
         interceptor.setValidationActions("Timestamp Signature");
         interceptor.setValidationSignatureCrypto(verificationCrypto);
 
@@ -525,9 +525,9 @@ public class PartnerSoapSecurityConfiguration {
 }
 ```
 
-**Điều kiện tiên quyết:** keystore thực sự chứa một `PrivateKeyEntry` ở `keyAlias` và key password đúng; verification store/provider chứa certificate/CA đáng tin cậy của đối tác. `Timestamp`/`Signature` trong chuỗi actions phải phù hợp **WS-SecurityPolicy của đối tác**, không sao chép từ ví dụ cho mọi service.
+**Prerequisites:** the keystore genuinely holds a `PrivateKeyEntry` at `keyAlias` with the right key password; the verification store/provider holds the partner's trusted certificate/CA. `Timestamp`/`Signature` in the action string must match the **partner's WS-SecurityPolicy** rather than being copied blindly across services.
 
-### 9.2. Gắn vào `WebServiceTemplate`
+### 9.2. Wiring into `WebServiceTemplate`
 
 ```java
 package com.example.payment.soap.client;
@@ -566,11 +566,11 @@ public class PartnerSoapClientConfiguration {
 }
 ```
 
-Đây là **wiring của client**, không phải cấu hình hoàn chỉnh cho production. `paymentMarshaller`, message factory và HTTP sender phải được khai báo đúng JAXB package/SOAP version/transport. **Đăng ký một `Crypto` bean không tự bật chữ ký** nếu interceptor không được đưa vào chain của template.
+This is **client wiring**, not a full production setup. `paymentMarshaller`, message factory, and HTTP sender must still be configured with the right JAXB package, SOAP version, and transport. **Registering a `Crypto` bean does not automatically turn on signing** unless the interceptor is attached to the template's chain.
 
-### 9.3. Server: xác minh request trước khi gọi endpoint
+### 9.3. Server: Verify Request Before Invoking the Endpoint
 
-Server có thể cấu hình interceptor riêng:
+The server configures its own interceptor:
 
 ```java
 @Bean("serverRequestSecurity")
@@ -594,9 +594,9 @@ public Wss4jSecurityInterceptor serverRequestSecurity(
 }
 ```
 
-Đây là **snippet trong class `@Configuration`** có imports của `Crypto`, `Wss4jSecurityInterceptor`, `@Bean`, `@Qualifier` và `@Value` như ví dụ client. Phải đăng ký interceptor với **server endpoint chain** phù hợp, không chỉ tạo bean.
+This is a **snippet inside a `@Configuration` class** with imports for `Crypto`, `Wss4jSecurityInterceptor`, `@Bean`, `@Qualifier`, and `@Value` as in the client example. Register the interceptor with the **server endpoint chain**, not merely as an unreferenced bean.
 
-Một ví dụ với `WsConfigurer`:
+Example using `WsConfigurer`:
 
 ```java
 import java.util.List;
@@ -625,31 +625,31 @@ public class PaymentWsConfiguration implements WsConfigurer {
 }
 ```
 
-Nếu ứng dụng có nhiều endpoint mappings hoặc cấu hình security khác nhau theo SOAP operation, cần **kiểm tra interceptor thực sự áp dụng** cho mọi operation cần bảo vệ. Một endpoint không đi qua security chain là một bypass, kể cả khi `@Endpoint` trả response hợp lệ.
+If an application has multiple endpoint mappings or per-operation security requirements, **verify the interceptor actually applies** to every protected operation. Any endpoint bypassing the security chain is an exposure, even if `@Endpoint` returns valid responses.
 
-### 9.4. Đừng dùng một interceptor stateful cho mọi đối tác
+### 9.4. Never Mutate One Stateful Interceptor Across Partners
 
-Hầu hết `WebServiceTemplate` và interceptor nên được **cấu hình một lần** ở startup, không đổi alias, password hoặc truststore giữa các request:
+Most `WebServiceTemplate` and interceptor beans should be **configured once** at startup, never mutating aliases, passwords, or truststores between requests:
 
 ```java
-// ANTI-PATTERN: singleton interceptor bị mutate per request.
+// ANTI-PATTERN: singleton interceptor mutated per request.
 security.setSecurementUsername(currentPartnerAlias);
 return template.marshalSendAndReceive(request);
 ```
 
-Hai lời gọi đồng thời có thể dùng sai alias/khóa. Tạo **template/interceptor theo partner profile** hoặc chọn một cơ chế key resolution per-invocation được framework hỗ trợ rõ, có kiểm thử concurrency và không làm rò secret.
+Two concurrent calls can end up using each other's alias/key. Create **per-partner template/interceptor profiles** or use a framework-supported per-invocation key resolution mechanism tested under concurrency without leaking secrets.
 
-## 10. Signature key alias, password và cách certificate xuất hiện trong SOAP
+## 10. Signature Key Aliases, Passwords, and How Certificates Appear in SOAP
 
-Khi WSS4J ký request:
+When WSS4J signs a request:
 
-1. Chọn private key entry thích hợp.
-2. Truy xuất private key theo password/callback.
-3. Tính digest cho các XML nodes được ký.
-4. Tạo XML Signature với thuật toán/canonicalization theo policy.
-5. Thêm `wsse:Security` và thông tin `KeyInfo`/SecurityTokenReference để receiver tìm public certificate.
+1. Selects the appropriate private key entry.
+2. Unlocks the private key via password/callback.
+3. Computes digests over the signed XML nodes.
+4. Produces an XML Signature using policy-compliant algorithms and canonicalization.
+5. Adds `wsse:Security` and `KeyInfo`/`SecurityTokenReference` metadata so the receiver can locate the public certificate.
 
-### 10.1. Một SOAP Header signature (đã rút gọn)
+### 10.1. A SOAP Header Signature (Abbreviated)
 
 ```xml
 <soap:Envelope
@@ -673,50 +673,50 @@ Khi WSS4J ký request:
     </wsse:Security>
   </soap:Header>
   <soap:Body wsu:Id="body-id">
-    <!-- Payload do JAXB marshal theo XSD -->
+    <!-- Payload marshalled by JAXB per XSD -->
   </soap:Body>
 </soap:Envelope>
 ```
 
-Đây là **sơ đồ XML rút gọn**, không phải chữ ký hợp lệ có thể gửi. **Không tự dựng `ds:SignatureValue` bằng chuỗi**, không xóa/reorder references hoặc thay node đã ký sau khi WSS4J tạo chữ ký.
+This is an **abbreviated XML sketch**, not a valid transmittable signature. **Never manually assemble `ds:SignatureValue` as a string**, remove/reorder references, or alter signed nodes after WSS4J signs the message.
 
-### 10.2. Certificate KeyInfo được tham chiếu như thế nào?
+### 10.2. How Is Certificate KeyInfo Referenced?
 
-WS-Security có một số cách nhận diện khóa/chứng chỉ, như:
+WS-Security supports several ways of identifying keys/certificates, such as:
 
-- `BinarySecurityToken` kèm X.509 certificate, được `SecurityTokenReference` trỏ tới.
+- `BinarySecurityToken` carrying an X.509 certificate referenced by `SecurityTokenReference`.
 - `IssuerSerial` (issuer name + serial number).
-- `ThumbprintSHA1` theo profile tương ứng.
-- Một số hình thức key identifier khác tùy policy/version.
+- `ThumbprintSHA1` per matching profile.
+- Other key identifier forms depending on policy/version.
 
-Hình thức **KeyIdentifier** phải tương thích giữa client và server; không tự đổi sang kiểu “nhỏ hơn” nếu đối tác đang yêu cầu một kiểu cụ thể. Việc tham chiếu cert chỉ giúp receiver **tìm khóa cần dùng**, còn trust validation vẫn phải dựa trên policy.
+The **KeyIdentifier** format must match between client and server; never switch to a "smaller" format on your own if the partner requires a specific one. Certificate references only help the receiver **locate the key**; trust validation still depends on policy.
 
-### 10.3. Alias nhầm nhưng password đúng vẫn có thể sai
+### 10.3. Right Password with Wrong Alias Still Fails
 
-Nếu keystore chứa hai private keys:
+If a keystore holds two private keys:
 
 ```text
-outbound-client-v1 -> key/cert đời cũ
-outbound-client-v2 -> key/cert đời mới
+outbound-client-v1 -> older key/cert
+outbound-client-v2 -> newer key/cert
 ```
 
-và interceptor vẫn chọn `outbound-client-v1`, chữ ký có thể **hợp lệ về mặt toán học** nhưng server đã ngừng tin certificate đời cũ. Lúc đó lỗi là **certificate trust/rotation**, không phải XML syntax hay WSDL.
+and the interceptor still points to `outbound-client-v1`, the signature may be **mathematically valid**, yet the server has retired trust for the older certificate. That failure is **certificate trust/rotation**, not XML syntax or WSDL.
 
-Test phải kiểm tra **certificate nào đã thực sự ký request**, không chỉ `securementPassword` được inject khác rỗng.
+Tests must verify **which certificate actually signed the request**, not merely that an injected `securementPassword` is non-empty.
 
-## 11. Ký gì trong SOAP? XML Signature coverage và wrapping risk
+## 11. What Gets Signed in SOAP? XML Signature Coverage and Wrapping Risk
 
-Một XML Signature chỉ bảo vệ **những node được tham chiếu**, không mặc nhiên bảo vệ mọi byte của HTTP request hoặc toàn bộ SOAP Envelope.
+An XML Signature protects **only the referenced nodes**, not implicitly every byte of the HTTP request or the entire SOAP Envelope.
 
-### 11.1. Các mục thường cần ký
+### 11.1. Elements Commonly Required to Be Signed
 
-Tùy WS-SecurityPolicy, có thể cần ký:
+Depending on WS-SecurityPolicy, you may need to sign:
 
 - SOAP Body.
 - `wsu:Timestamp`.
-- WS-Addressing `wsa:Action`, `wsa:To`, `wsa:MessageID` khi policy yêu cầu.
-- Các header chứa partner identity, routing hoặc giao dịch quan trọng.
-- MIME attachments khi profile/policy bảo vệ file đính kèm.
+- WS-Addressing `wsa:Action`, `wsa:To`, `wsa:MessageID` when required by policy.
+- Headers carrying partner identity, routing, or critical transaction metadata.
+- MIME attachments when the profile/policy protects attachments.
 
 ```mermaid
 flowchart TD
@@ -728,122 +728,122 @@ flowchart TD
     F --> G["Signature References"]
     G --> C
     G --> D
-    G -. "Theo policy" .-> E
+    G -. "Per policy" .-> E
 ```
 
-### 11.2. Signature parts không được đoán từ JAXB class
+### 11.2. Signature Parts Cannot Be Guessed from JAXB Classes
 
-XSD/JAXB xác định payload XML, nhưng **không tự đảm bảo `ds:Reference` trỏ đúng Body/Header cần bảo vệ**. Spring-WS/WSS4J có các cấu hình signature parts, callback và policy theo từng phiên bản.
+XSD/JAXB defines the XML payload, yet **does not ensure `ds:Reference` targets the Body/Headers requiring protection**. Spring-WS/WSS4J provides signature-part settings, callbacks, and policies depending on version.
 
-Hướng cấu hình cần kiểm tra:
+Configuration points to check:
 
-1. SOAP 1.1 hay SOAP 1.2, vì namespace Body khác nhau.
-2. Ký **Content** hay **Element** theo yêu cầu bảo mật.
-3. Những phần tử WS-Addressing/WS-Security phải có ID và được ký.
-4. XSLT hoặc interceptor nào có thể sửa message **sau bước ký**.
-5. Endpoint sau verify sử dụng **đúng node đã được xác minh**.
+1. SOAP 1.1 vs SOAP 1.2, since Body namespaces differ.
+2. Signing **Content** vs **Element** per security requirement.
+3. Which WS-Addressing/WS-Security elements must carry IDs and be signed.
+4. Any XSLT or interceptor that might alter the message **after signing**.
+5. Ensuring the endpoint processes the **exact node that was verified**.
 
-**Không mặc định ký Body = ký cả HTTP `SOAPAction` hoặc MIME part.** HTTP header không phải XML node, và attachment signature có profile/transforms riêng.
+**Never assume signing the Body signs HTTP `SOAPAction` or MIME parts.** An HTTP header is not an XML node, and attachment signatures require separate profiles/transforms.
 
-### 11.3. Bảo vệ chống XML Signature Wrapping
+### 11.3. Defending Against XML Signature Wrapping
 
-Một vấn đề bảo mật riêng với XML Signature là attacker có thể đưa nhiều node tương tự nhau vào message: verifier xác minh một node, nhưng application xử lý node khác nếu routing/ID resolution không chặt.
+A distinct XML Signature threat occurs when an attacker injects multiple similar nodes into a message: the verifier validates one node while the application processes another if routing/ID resolution is loose.
 
-Để phòng vệ:
+To defend:
 
-- Dùng WSS4J/library đã cập nhật, có chính sách ID/reference và duplicate ID đúng.
-- Bắt buộc Body/headers thực sự được ký khi policy yêu cầu.
-- Kiểm tra XML schema và namespace, không xử lý node cùng local name ngoài vị trí hợp lệ.
-- Không tạo một secondary parser không kiểm chứng rồi đọc một node khác sau signature verification.
-- Test payload với duplicate IDs hoặc unsigned duplicate Body trong môi trường test cách ly.
+- Use up-to-date WSS4J/libraries with strict ID/reference handling and duplicate-ID checks.
+- Enforce that the Body and required headers are actually signed per policy.
+- Validate XML schema and namespaces, rejecting duplicate same-QName nodes outside expected positions.
+- Never run an unvalidated secondary parser that picks up a different node after signature verification.
+- Test payloads with duplicate IDs or an unsigned duplicate Body in an isolated test environment.
 
-Không thể xem một test `signature.verify() == true` là bằng chứng đủ về authorization và vùng dữ liệu mà ứng dụng đã xử lý.
+A test asserting `signature.verify() == true` is not sufficient proof of authorization or of which XML region the application processed.
 
-## 12. Crypto cho XML Encryption khác Crypto dùng ký SOAP
+## 12. Crypto for XML Encryption Differs from Crypto for SOAP Signing
 
-Một đối tác có thể yêu cầu mã hóa dữ liệu nhạy cảm trong SOAP Body. Ví dụ ứng dụng gửi số tài khoản hoặc thông tin thanh toán cho backend, nhưng muốn nội dung chỉ được **bên nhận có private key** giải mã.
+A partner may require encrypting sensitive data inside the SOAP Body—for instance, sending account numbers or payment details so only the **recipient holding the private key** can decrypt them.
 
-### 12.1. Trình tự khóa ở hai chiều
+### 12.1. Key Direction in Both Flows
 
 ```mermaid
 flowchart TD
-    A["Client plaintext payment SOAP Body"] --> B["Mã hóa bằng public cert của server"]
-    B --> C["xenc:EncryptedData trong SOAP"]
-    C --> D["Server nhận SOAP"]
-    D --> E["Giải mã bằng server private key"]
-    E --> F["Xác minh/chạy validation theo security policy"]
+    A["Client plaintext payment SOAP Body"] --> B["Encrypt with server's public cert"]
+    B --> C["xenc:EncryptedData in SOAP"]
+    C --> D["Server receives SOAP"]
+    D --> E["Decrypt with server's private key"]
+    E --> F["Verify/validate per security policy"]
     F --> G["Application service"]
 ```
 
-**Nguyên tắc crypto:**
+**Cryptographic Rules:**
 
-- **Ký outbound:** cần **private key của người gửi**; phía nhận dùng public certificate của người gửi để verify.
-- **Mã hóa outbound:** thường dùng **public certificate của người nhận**; phía nhận dùng private key tương ứng để decrypt.
-- **Xác minh inbound:** cần trust material của người gửi.
-- **Giải mã inbound:** cần private key của chính bên nhận.
+- **Outbound signing:** requires **sender's private key**; receiver uses sender's public certificate to verify.
+- **Outbound encryption:** typically uses **recipient's public certificate**; receiver uses matching private key to decrypt.
+- **Inbound verification:** requires trust material for the sender.
+- **Inbound decryption:** requires the recipient's own private key.
 
-| Action | Bên giữ private key | Bên cần public cert |
+| Action | Party Holding Private Key | Party Needing Public Cert |
 |---|---|---|
-| Client ký request | Client | Server để verify |
-| Server ký response | Server | Client để verify |
-| Client mã hóa request cho server | Server để decrypt | Client phải biết cert server |
-| Server mã hóa response cho client | Client để decrypt | Server phải biết cert client |
+| Client signs request | Client | Server to verify |
+| Server signs response | Server | Client to verify |
+| Client encrypts request for server | Server to decrypt | Client needs server's cert |
+| Server encrypts response for client | Client to decrypt | Server needs client's cert |
 
-**Đừng dùng private key của client để “mã hóa cho server”**. Public/private key của các bên phải được chọn theo **mục đích của operation** và WS-SecurityPolicy.
+**Do not use the client's private key to "encrypt for the server".** Public and private keys for each party must be chosen according to the **operation's purpose** and WS-SecurityPolicy.
 
-### 12.2. Các điểm cấu hình WSS4J thường dùng
+### 12.2. Common WSS4J Configuration Points
 
-Trong dòng WSS4J2, các vai trò liên quan thường được cấu hình bằng các setter:
+In WSS4J2, the corresponding roles are typically configured via these setters:
 
 ```java
-// Phác thảo bên gửi: certificate của BÊN NHẬN để mã hóa.
+// Sender sketch: RECIPIENT's certificate for encryption.
 interceptor.setSecurementActions("Timestamp Signature Encrypt");
 interceptor.setSecurementSignatureCrypto(ownSigningCrypto);
 interceptor.setSecurementEncryptionCrypto(recipientCrypto);
 interceptor.setSecurementEncryptionUser("recipient-certificate-alias");
 
-// Phác thảo bên nhận: private key của CHÍNH MÌNH để giải mã.
+// Receiver sketch: OWN private key for decryption.
 receiverInterceptor.setValidationActions(
         "Timestamp Signature Encrypt");
 receiverInterceptor.setValidationSignatureCrypto(senderTrustCrypto);
 receiverInterceptor.setValidationDecryptionCrypto(ownDecryptionCrypto);
 ```
 
-**Đây là các dòng minh họa**, không phải toàn bộ class cấu hình. Khi dùng thật còn cần signing alias/key password, password callback để WSS4J mở khóa giải mã, thuật toán mã hóa key/data, certificate reference, signature parts, action order và security policy. **Tên setter, thứ tự action và giá trị action** phải đối chiếu với bản Spring-WS/WSS4J đã khóa; test bằng message thật.
+**These lines are illustrative**, not a complete configuration class. Real usage also requires the signing alias/key password, a password callback for WSS4J to unlock decryption keys, key/data encryption algorithms, certificate references, signature parts, action order, and security policy. **Setter names, action order, and action values** must be checked against your locked Spring-WS/WSS4J version and tested with real messages.
 
-### 12.3. Ký rồi mã hóa hay mã hóa rồi ký?
+### 12.3. Sign Then Encrypt, or Encrypt Then Sign?
 
-WS-Security có nhiều cách kết hợp, ví dụ *sign-before-encrypt* và *encrypt-before-sign*. Chúng có ảnh hưởng đến:
+WS-Security supports different combinations, such as *sign-before-encrypt* and *encrypt-before-sign*. They affect:
 
-- Những XML nodes được ký là plaintext hay ciphertext.
-- Những headers được nhìn thấy ngoài lớp mã hóa.
-- Khả năng gateway trung gian đọc/routing message.
-- Chính sách xử lý SOAP Fault và logging.
-- Tương thích với WS-SecurityPolicy của đối tác.
+- Whether signed XML nodes are plaintext or ciphertext.
+- Which headers remain visible outside the encrypted layer.
+- Whether intermediate gateways can inspect/route messages.
+- SOAP Fault handling and logging policies.
+- Interoperability with the partner's WS-SecurityPolicy.
 
-**Không tự đảo `"Signature Encrypt"` thành `"Encrypt Signature"` chỉ để một test hết lỗi**, vì thay action order có thể làm thay đổi ý nghĩa bảo mật. Hãy đọc policy chính thức, kiểm tra thứ tự WSS4J xử lý và dùng interop tests với đối tác.
+**Never flip `"Signature Encrypt"` to `"Encrypt Signature"` just to make a test stop failing**, because changing action order changes the security semantics. Read the formal policy, check WSS4J processing order, and run interop tests with the partner.
 
-### 12.4. Crypto giải mã không nên là truststore public-only
+### 12.4. Decryption Crypto Must Not Be a Public-Only Truststore
 
-Nếu receiver cấu hình `validationDecryptionCrypto` bằng store **chỉ chứa `trustedCertEntry`**, WSS4J không có private key để giải mã. Có thể gặp lỗi kiểu *cannot find private key* hoặc *decryption failure*.
+If the receiver configures `validationDecryptionCrypto` with a store containing **only `trustedCertEntry` items**, WSS4J has no private key to decrypt with, causing errors like *cannot find private key* or *decryption failure*.
 
-Phải chuẩn bị `PrivateKeyEntry` của **recipient**, cùng password callback/credential phù hợp; tách rõ identity của recipient với signer của request.
+Prepare the **recipient's `PrivateKeyEntry`** along with a matching password callback/credential, keeping recipient identity distinct from request signer identity.
 
-## 13. Hai đường cấu hình: Spring `CryptoFactoryBean` và WSS4J `CryptoFactory`
+## 13. Two Configuration Paths: Spring `CryptoFactoryBean` vs WSS4J `CryptoFactory`
 
-**Không nên nhầm hai tên gần giống nhau.**
+**Do not confuse these two similar-sounding names.**
 
-| Thành phần | Thuộc thư viện | Đầu vào điển hình | Kết quả |
+| Component | Library | Typical Inputs | Result |
 |---|---|---|---|
-| `CryptoFactoryBean` | Spring-WS | Spring `Resource`, store password/type và cấu hình được hỗ trợ | Sản phẩm `Crypto` qua Spring FactoryBean |
-| `CryptoFactory` | Apache WSS4J | `Properties`, config file/crypto provider | Instance `Crypto` |
-| `Merlin` | Apache WSS4J | Key/trust stores và provider properties | Crypto implementation |
+| `CryptoFactoryBean` | Spring-WS | Spring `Resource`, store password/type, and supported config | `Crypto` product via Spring `FactoryBean` |
+| `CryptoFactory` | Apache WSS4J | `Properties`, config file/crypto provider | `Crypto` instance |
+| `Merlin` | Apache WSS4J | Key/trust stores and provider properties | `Crypto` implementation |
 
-Spring cách 1 giúp wiring rõ với `@Bean`/`@Qualifier`, còn cách 2 phù hợp khi cần cấu hình provider đặc biệt, chuyển từ hệ thống WSS4J cũ hoặc tích hợp HSM.
+Spring's approach gives clean `@Bean`/`@Qualifier` wiring, whereas WSS4J's factory suits specialized providers, migrations from older WSS4J setups, or HSM integrations.
 
-### 13.1. WSS4J Merlin properties (khung tham khảo)
+### 13.1. WSS4J Merlin Properties (Reference Skeleton)
 
-Các property thường gặp của WSS4J2 Merlin:
+Common WSS4J2 Merlin properties:
 
 ```properties
 org.apache.wss4j.crypto.provider=org.apache.wss4j.common.crypto.Merlin
@@ -852,11 +852,11 @@ org.apache.wss4j.crypto.merlin.keystore.alias=outbound-client-v1
 org.apache.wss4j.crypto.merlin.keystore.file=security/client-signing-test.p12
 ```
 
-**Không đưa password thật vào file `.properties` commit trong Git.** Nếu provider cần property password, hãy tạo `Properties` **ở runtime** từ secret manager hoặc dùng abstraction hỗ trợ secret loading. Cũng cần phân biệt resource path được provider đọc theo classpath hay filesystem.
+**Never commit real passwords in `.properties` files in Git.** If the provider needs a password property, construct `Properties` **at runtime** from a secret manager or use an abstraction supporting secret loading. Also note whether the provider resolves paths from classpath or filesystem.
 
-Các property name và provider behavior có thể khác giữa WSS4J 1.x và 2.x, nhất là phần **keystore/truststore/password callback**. Đừng trộn các ví dụ của hai dòng lớn vào cùng một stack.
+Property names and provider behavior can differ between WSS4J 1.x and 2.x, especially around **keystores, truststores, and password callbacks**. Never mix examples from the two major lines in the same stack.
 
-### 13.2. Khởi tạo qua API WSS4J (ví dụ hướng dẫn)
+### 13.2. Initializing via the WSS4J API (Illustrative Example)
 
 ```java
 import java.util.Properties;
@@ -874,111 +874,111 @@ properties.setProperty(
         "org.apache.wss4j.crypto.merlin.keystore.file",
         "security/client-signing-test.p12");
 
-// Bổ sung password/alias theo provider bằng một secret source tin cậy.
+// Add password/alias per provider from a trusted secret source.
 Crypto crypto = CryptoFactory.getInstance(properties);
 ```
 
-Đây là **mẫu cấu hình API**, không phải snippet đủ khởi chạy: nếu keystore có mật khẩu và Crypto provider yêu cầu nó, code phải cung cấp secret phù hợp trước khi đọc file. Đừng chạy đoạn code thiếu password rồi xử lý bằng fallback keystore trống.
+This is an **API configuration pattern**, not a runnable snippet: if the keystore has a password and the `Crypto` provider requires it, code must supply the secret before loading the file. Never run it missing a password and fall back to an empty keystore.
 
-### 13.3. Khi nào không nên tự dựng `Crypto`?
+### 13.3. When Should You Avoid Building a Custom `Crypto`?
 
-Nếu mục tiêu chỉ là ký và verify SOAP qua một PKCS#12/JKS đơn giản, `CryptoFactoryBean` có lợi:
+If the goal is simply SOAP signing and verification using a standard PKCS#12/JKS store, `CryptoFactoryBean` offers:
 
-- Bean lifecycle và dependency injection rõ ràng.
-- Tách profile signing, verifying, encryption.
-- Test Spring context fail khi store thiếu/sai.
-- Không lặp logic mở keystore ở nhiều endpoint.
+- Clean bean lifecycle and dependency injection.
+- Clear separation of signing, verification, and encryption profiles.
+- Spring context startup failures if a store is missing or invalid.
+- No duplicated keystore-loading code across endpoints.
 
-Chỉ chuyển sang custom WSS4J Crypto factory/provider khi có yêu cầu thật, như HSM/PKCS#11, trust policy chuyên biệt hoặc tương thích hệ thống legacy. Customization tăng bề mặt kiểm thử và quản lý key material.
+Switch to a custom WSS4J `Crypto` factory/provider only for real requirements such as HSM/PKCS#11, specialized trust policies, or legacy compatibility. Customization increases testing surface and key material management complexity.
 
-## 14. TLS/mTLS và WS-Security Crypto không phải một cấu hình
+## 14. TLS/mTLS and WS-Security Crypto Are Not the Same Configuration
 
-Một câu hỏi hay gặp: “Tôi đã cấu hình truststore cho HTTPS rồi, tại sao WSS4J vẫn báo không tin certificate trong SOAP?”
+A common question: "I already configured the truststore for HTTPS—why does WSS4J still say it doesn't trust the certificate in the SOAP message?"
 
-Vì đây là **hai luồng xác thực khác nhau**.
+Because these are **two separate authentication layers**.
 
 ```mermaid
 flowchart TD
-    A["WebServiceTemplate gọi HTTPS"] --> B["HTTP sender / JSSE SSLContext"]
-    B --> C["TLS truststore: xác minh HTTPS peer"]
+    A["WebServiceTemplate calls HTTPS"] --> B["HTTP sender / JSSE SSLContext"]
+    B --> C["TLS truststore: verifies HTTPS peer"]
     A --> D["Wss4jSecurityInterceptor"]
-    D --> E["WSS4J Crypto: verify SOAP signature"]
+    D --> E["WSS4J Crypto: verifies SOAP signature"]
     E --> F["WS-Security trust material"]
     C --> G["Transport connection established"]
     F --> H["SOAP message accepted if policy passes"]
 ```
 
-### 14.1. Bảng so sánh
+### 14.1. Comparison Table
 
-| Mục tiêu | HTTPS/mTLS | WS-Security signature/encryption |
+| Dimension | HTTPS/mTLS | WS-Security Signature/Encryption |
 |---|---|---|
-| Vị trí | TLS transport connection | SOAP XML message/headers |
-| Identity | Hostname/server cert, tùy chọn client cert | Signer certificate/Subject/claims theo policy |
-| Key material | JSSE `KeyManager`/`TrustManager`/SSLContext | WSS4J `Crypto`/keystore/trust |
-| Bảo vệ dữ liệu | Mã hóa kênh giữa hai TLS endpoints | XML Signature/Encryption theo references/parts |
-| Hệ thống trung gian | TLS có thể bị terminate rồi mở kết nối mới | Bảo vệ message xuyên nhiều hop khi signature còn nguyên |
-| HTTP SOAPAction | Được TLS bảo vệ trên kết nối; không là XML node | Không tự nằm trong XML Signature |
-| Authorization nghiệp vụ | Không tự đảm nhiệm | Cũng không tự đảm nhiệm |
+| Layer | TLS transport connection | SOAP XML message/headers |
+| Identity | Hostname/server cert, optional client cert | Signer certificate/Subject/claims per policy |
+| Key material | JSSE `KeyManager`/`TrustManager`/`SSLContext` | WSS4J `Crypto`/keystore/trust |
+| Data protection | Channel encryption between two TLS endpoints | XML Signature/Encryption over referenced parts |
+| Intermediaries | TLS may terminate and re-originate across hops | Message protection persists across hops while signature holds |
+| HTTP `SOAPAction` | Protected by TLS on the wire; not an XML node | Not automatically covered by XML Signature |
+| Business authorization | Not handled automatically | Also not handled automatically |
 
-### 14.2. Chứng chỉ có thể dùng chung không?
+### 14.2. Can Certificates Be Shared?
 
-Về mặt kỹ thuật, một tổ chức có thể dùng cùng key pair/certificate cho TLS và ký SOAP nếu key usage/policy cho phép. Nhưng thường nên **tách vai trò và vòng đời** để:
+Technically, an organization can reuse the same key pair/certificate for TLS and SOAP signing if key usage and policy permit. Usually, however, you should **separate roles and lifecycles** to:
 
-- Giảm blast radius khi một key bị lộ.
-- Tách hệ thống quản lý TLS rotation với WS-Security integration contracts.
-- Tránh nhầm certificate TLS có `serverAuth` với identity signer SOAP.
-- Phân quyền ai được đọc private key và ai chỉ được đọc trust material.
+- Shrink the blast radius if one key is compromised.
+- Decouple TLS rotation schedules from WS-Security integration contracts.
+- Avoid confusing a `serverAuth` TLS certificate with a SOAP signing identity.
+- Separate permissions for reading private keys vs reading trust material.
 
-Không quyết định dùng chung chỉ vì “ít file cấu hình hơn”. Chính sách bảo mật và PKI phải xác định.
+Do not share certificates merely for "fewer config files". Security and PKI policies must decide.
 
-### 14.3. Lỗi `SSLHandshakeException` không phải `FailedCheck` SOAP
+### 14.3. `SSLHandshakeException` Is Not a SOAP `FailedCheck`
 
-| Triệu chứng | Tầng có khả năng |
+| Symptom | Likely Layer |
 |---|---|
 | `javax.net.ssl.SSLHandshakeException` | JSSE/TLS: trust, hostname, mTLS, protocol/cipher |
-| `SoapFaultClientException` với security fault | SOAP/WS-Security: signature, timestamp, decryption, trust |
-| `WSSecurityException` trong server logs | WSS4J processing bên nhận |
+| `SoapFaultClientException` with security fault | SOAP/WS-Security: signature, timestamp, decryption, trust |
+| `WSSecurityException` in server logs | WSS4J processing on the receiver |
 | `Keystore was tampered with, or password was incorrect` | Store/provider/secret configuration |
-| `Cannot find key for alias` | WSS4J Crypto/alias/private key access |
+| `Cannot find key for alias` | WSS4J `Crypto`/alias/private key access |
 
-Hai loại truststore có thể dùng cùng định dạng JKS/PKCS#12, nhưng **chỗ inject khác nhau**. Không bật `javax.net.ssl.trustStore` trong JVM rồi giả định `setValidationSignatureCrypto` đã nhận truststore tương ứng.
+Both stores can use the same JKS/PKCS#12 format, yet **they are injected in different places**. Do not set `javax.net.ssl.trustStore` on the JVM and expect `setValidationSignatureCrypto` to inherit it.
 
-## 15. Password callbacks, private key access và HSM
+## 15. Password Callbacks, Private Key Access, and HSMs
 
-### 15.1. Có nhiều loại secret
+### 15.1. Multiple Kinds of Secrets
 
-| Secret | Vai trò |
+| Secret | Role |
 |---|---|
-| Keystore password | Mở container keystore |
-| Private key entry password | Lấy private key theo alias |
-| PKCS#11 token PIN | Truy cập key material trong token/HSM |
-| UsernameToken password | Xác thực WS-Security UsernameToken nếu policy yêu cầu |
-| TLS client key password | Mở private key dùng trong mTLS |
+| Keystore password | Opens the keystore container |
+| Private key entry password | Unlocks a private key by alias |
+| PKCS#11 token PIN | Accesses key material inside a token/HSM |
+| `UsernameToken` password | Authenticates WS-Security `UsernameToken` if required by policy |
+| TLS client key password | Unlocks the private key used in mTLS |
 
-Hai hoặc nhiều secret có thể trùng về giá trị trong một môi trường test, nhưng **không được suy ra chúng có cùng mục đích**.
+Two or more secrets may share the same value in a test environment, yet **never assume they serve the same purpose**.
 
-### 15.2. `setSecurementPassword` là ví dụ đơn giản, không phải thiết kế secret hoàn chỉnh
+### 15.2. `setSecurementPassword` Is a Simple Example, Not a Complete Secret Design
 
-Việc truyền một `String` password vào interceptor:
+Passing a `String` password into the interceptor:
 
 ```java
 interceptor.setSecurementPassword(privateKeyPassword);
 ```
 
-có thể phù hợp với ví dụ và một số stack. Trong production cần xem xét:
+works for examples and certain stacks. In production, consider:
 
-- Nguồn secret manager/vault và quyền đọc.
-- Secret được cấp lúc khởi động hay per operation.
-- Password callback handler do WSS4J yêu cầu cho key/UsernameToken.
-- Khả năng rotate/reload secret mà không mutate singleton sai cách.
-- Không in secret trong lỗi khởi tạo hay thread dump.
-- Không dùng giá trị mặc định như `"password"` hoặc `"changeit"`.
+- Secret manager/vault source and read permissions.
+- Whether secrets are provisioned at startup or per operation.
+- Password callback handlers required by WSS4J for keys/`UsernameToken`.
+- Rotating/reloading secrets without unsafely mutating singletons.
+- Preventing secret leakage in startup errors or thread dumps.
+- Never using defaults like `"password"` or `"changeit"`.
 
-Không có bảo đảm xóa hoàn toàn `String` bí mật khỏi heap trong Java; giảm thời gian tồn tại/privilege, áp dụng runtime protection và xem xét HSM khi có yêu cầu cao.
+Java provides no guarantee of completely wiping `String` secrets from the heap; minimize lifetime and privileges, apply runtime protections, and evaluate an HSM for strict requirements.
 
-### 15.3. `WSPasswordCallback` (ý tưởng callback)
+### 15.3. `WSPasswordCallback` (Callback Pattern)
 
-Trong WSS4J2, callback xử lý password có thể được xây dựng với `WSPasswordCallback` và `CallbackHandler`:
+In WSS4J2, a password callback can be built with `WSPasswordCallback` and `CallbackHandler`:
 
 ```java
 import java.io.IOException;
@@ -1015,57 +1015,57 @@ public final class ManagedKeyPasswordCallback
 }
 ```
 
-`KeyPasswordResolver` là interface do ứng dụng định nghĩa, truy vấn vault theo **alias và usage được phép**. Code minh họa không chứa implementation của resolver. Khi áp dụng cần kiểm tra **loại callback usage** mà WSS4J truyền để phân biệt signing/decryption/UsernameToken; không trả cùng một secret cho mọi request chỉ dựa trên alias text.
+`KeyPasswordResolver` is an application-defined interface querying the vault by **alias and allowed usage**. The example omits the resolver implementation. When applying this, inspect the **callback usage type** supplied by WSS4J to distinguish signing, decryption, and `UsernameToken`; never return the same secret for every request based solely on the alias text.
 
-Password callback phải fail closed nếu alias không được phép; không đưa identifier nội bộ, secret hoặc callback state ra SOAP Fault.
+The password callback must fail closed on unauthorized aliases and never leak internal identifiers, secrets, or callback state into SOAP Faults.
 
-### 15.4. HSM/PKCS#11 không phải `setKeyStoreLocation("hsm")`
+### 15.4. HSM/PKCS#11 Is Not `setKeyStoreLocation("hsm")`
 
-Nếu yêu cầu private key không được rời thiết bị, cần một crypto provider hỗ trợ PKCS#11/HSM. Bài toán bao gồm:
+If policy mandates that private keys never leave hardware, you need a crypto provider supporting PKCS#11/HSM. Considerations include:
 
-- Provider được cài và cấu hình đúng, token/slot, PIN và access controls.
-- Key alias/identifier mapping và khả năng ký/giải mã của provider.
-- Throughput/latency và lỗi token tạm thời.
-- Phân quyền và audit truy cập khóa.
-- Key rotation, failover và disaster recovery.
+- Properly installed and configured provider, token/slot, PIN, and access controls.
+- Key alias/identifier mapping and provider signing/decryption support.
+- Throughput/latency and transient token errors.
+- Key access authorization and auditing.
+- Key rotation, failover, and disaster recovery.
 
-`CryptoFactoryBean` tạo Crypto, nhưng **không tự chuyển mọi file keystore thành HSM**. Tùy khả năng abstraction/provider, có thể cần cấu hình Merlin/JCA provider chuyên biệt hoặc một `Crypto` implementation được hỗ trợ, kèm tests PKCS#11 thật.
+`CryptoFactoryBean` constructs a `Crypto`, yet **cannot automatically turn file keystores into an HSM**. Depending on abstraction/provider support, you may need specialized Merlin/JCA provider configuration or a supported `Crypto` implementation with real PKCS#11 tests.
 
-## 16. Thuật toán: tránh để mặc định quyết định chính sách bảo mật
+## 16. Algorithms: Never Let Defaults Dictate Security Policy
 
-Một thông điệp signed SOAP có nhiều thuật toán:
+A signed SOAP message involves multiple algorithms:
 
-- **Digest algorithm:** hash nội dung XML reference.
-- **Signature algorithm:** ký `SignedInfo` bằng private key.
-- **Canonicalization algorithm:** chuẩn hóa XML trước hashing/signing.
-- **Transformation algorithms:** chuẩn hóa/biến đổi nodes theo reference.
-- **Encryption algorithm:** mã hóa dữ liệu và/hoặc khóa khi dùng XML Encryption.
+- **Digest algorithm:** hashes referenced XML content.
+- **Signature algorithm:** signs `SignedInfo` with the private key.
+- **Canonicalization algorithm:** normalizes XML prior to hashing/signing.
+- **Transformation algorithms:** normalizes/transforms referenced nodes.
+- **Encryption algorithm:** encrypts data and/or keys when XML Encryption is used.
 
-### 16.1. Không nhầm `SHA1` trong KeyIdentifier với chữ ký SHA-1
+### 16.1. Do Not Confuse `SHA1` in a KeyIdentifier with SHA-1 Signatures
 
-Ví dụ tên `ThumbprintSHA1` chỉ mô tả phương thức nhận dạng certificate theo một profile; nó **không đồng nghĩa** chữ ký XML đang sử dụng thuật toán `RSA-SHA1`. Nhưng với hệ thống hiện đại, những thuật toán SHA-1 cho chữ ký/hashing và các scheme yếu cần được xem xét hạn chế theo security policy.
+For example, `ThumbprintSHA1` describes a certificate identification method in a profile; it **does not mean** the XML signature itself uses `RSA-SHA1`. Still, in modern systems, SHA-1 for signatures/hashing and weak schemes should be restricted per security policy.
 
-Các cấu hình như **RSA-SHA256**, các digest SHA-2 và thuật toán mã hóa được hỗ trợ theo policy thường được cân nhắc. **Không chọn thuật toán chỉ vì máy Java chấp nhận**: đối tác có thể bị ràng buộc bởi WS-SecurityPolicy, khả năng WSS4J/provider hoặc quy định nội bộ.
+Configurations like **RSA-SHA256**, SHA-2 digests, and policy-approved encryption algorithms are typically preferred. **Never pick an algorithm just because your JVM accepts it**: partners may be constrained by WS-SecurityPolicy, WSS4J/provider support, or internal regulations.
 
-### 16.2. Algorithm downgrade là lỗi interoperability và security
+### 16.2. Algorithm Downgrade Is an Interoperability and Security Bug
 
-Một client không nên “tự động thử SHA-1 nếu SHA-256 không chạy” mà không được phê duyệt. Nếu phía đối tác từ chối signature:
+A client must not "silently fall back to SHA-1 if SHA-256 fails" without approval. When a partner rejects a signature:
 
-1. Xác định algorithm URI từ policy và message capture.
-2. Kiểm tra keystore key algorithm/size.
-3. Kiểm tra JCA provider hỗ trợ algorithm.
-4. Kiểm tra WSS4J config/BSP profile.
-5. Từ chối khi policy không được đáp ứng, thay vì vô hiệu hóa validation.
+1. Identify the algorithm URIs from policy and captured messages.
+2. Check the keystore key algorithm and size.
+3. Check JCA provider support for the algorithms.
+4. Check WSS4J config and BSP profile.
+5. Reject when policy is not satisfied rather than disabling validation.
 
-### 16.3. BSP compliance và WS-SecurityPolicy
+### 16.3. BSP Compliance and WS-SecurityPolicy
 
-WS-I Basic Security Profile (BSP) và WS-SecurityPolicy đặt thêm quy tắc cho cấu trúc message, các token, reference, algorithm và timestamp. Một chữ ký XML có thể **hợp lệ về mặt mật mã** nhưng vi phạm profile interoperability.
+WS-I Basic Security Profile (BSP) and WS-SecurityPolicy impose extra rules on message structure, tokens, references, algorithms, and timestamps. An XML signature can be **cryptographically valid** yet violate interoperability profiles.
 
-Đừng tắt BSP compliance hoặc timestamp checks như một giải pháp mặc định. Chỉ điều chỉnh theo **hợp đồng được chấp thuận và phân tích rủi ro**, kèm negative tests chứng minh không mở rộng trust ngoài dự kiến.
+Never disable BSP compliance or timestamp checks as a default workaround. Only adjust them per **approved contract and risk analysis**, backed by negative tests proving trust is not broadened unintentionally.
 
-## 17. Timestamp, clock skew và replay protection
+## 17. Timestamps, Clock Skew, and Replay Protection
 
-`wsu:Timestamp` chứa thời gian tạo/hết hạn của SOAP message. Nó giúp bên nhận từ chối message quá cũ hoặc ở thời điểm không hợp lệ theo chính sách.
+`wsu:Timestamp` records creation and expiration times for a SOAP message, helping receivers reject stale or out-of-window messages per policy.
 
 ```xml
 <wsu:Timestamp
@@ -1076,137 +1076,137 @@ WS-I Basic Security Profile (BSP) và WS-SecurityPolicy đặt thêm quy tắc c
 </wsu:Timestamp>
 ```
 
-**Đây chỉ là ví dụ thời gian.** Trong một SOAP message thật, timestamp phải được tạo dựa trên clock thực, mức skew và TTL theo policy; không hardcode giá trị từ tài liệu.
+**These are example timestamps only.** In real SOAP messages, timestamps must be generated from the live clock, skew tolerances, and TTL per policy—never hard-code values from documentation.
 
-### 17.1. Những điều cần kiểm tra
+### 17.1. What to Verify
 
-- Timestamp tồn tại khi policy yêu cầu, có `Created`/`Expires` hợp lệ.
-- Không chấp nhận message đã hết hạn.
-- Có giới hạn clock skew được thỏa thuận; không cho phép chênh lệch vô hạn.
-- Timestamp được **ký** khi policy yêu cầu, chống attacker sửa thời hạn.
-- Replay cache/nonce/message identity được cấu hình khi cần.
-- Retry một operation có side effect phải có **idempotency key nghiệp vụ** riêng.
+- Timestamp is present when required by policy, with valid `Created`/`Expires`.
+- Expired messages are rejected.
+- An agreed clock-skew limit is enforced; never allow unbounded skew.
+- Timestamp is **signed** when required by policy so attackers cannot alter expiration.
+- Replay caches, nonces, or message-identity tracking are configured where needed.
+- Retries of side-effecting operations carry a dedicated **business idempotency key**.
 
-### 17.2. Timestamp không tự chống replay hoàn toàn
+### 17.2. A Timestamp Alone Does Not Fully Prevent Replay
 
-Một attacker có thể gửi lại **cùng một SOAP message đã ký** khi timestamp còn hiệu lực nếu hệ thống không có replay defense. Vì vậy policy có thể cần:
+An attacker can replay the **exact same signed SOAP message** while its timestamp remains valid if replay defenses are absent. Policies therefore often require:
 
-- Replay cache cho UsernameToken nonce hoặc message identity, tùy token type.
-- Các TTL/skew constraints hợp lý.
-- Deduplication ở lớp nghiệp vụ cho command có side effect.
-- Identity binding giữa signer, message và tài nguyên.
+- A replay cache for `UsernameToken` nonces or message identities, depending on token type.
+- Reasonable TTL and skew limits.
+- Business-layer deduplication for side-effecting commands.
+- Identity binding between signer, message, and resource.
 
-Không coi `wsu:Timestamp`, `wsa:MessageID` hoặc correlation ID tự là idempotency key của `SubmitPayment`.
+Never treat `wsu:Timestamp`, `wsa:MessageID`, or a correlation ID as `SubmitPayment`'s business idempotency key.
 
-## 18. Certificate rotation: thay khóa mà không tạo sự cố liên thông
+## 18. Certificate Rotation: Swapping Keys Without Breaking Interoperability
 
-Chứng chỉ và private keys đều có vòng đời. Một certificate có thể hết hạn, được cấp lại, đổi key pair hoặc bị thu hồi do nghi ngờ lộ private key.
+Certificates and private keys have finite lifecycles. A certificate may expire, be re-issued, re-keyed, or be revoked due to suspected key compromise.
 
-**CryptoFactoryBean không tự xoay vòng** certificate hay làm mới file đang dùng trong JVM theo lịch. Bean có thể đã tải keystore trong lúc startup; thay file trên đĩa **không đảm bảo** các instance Crypto/WSS4J đang dùng sẽ nhận material mới.
+**`CryptoFactoryBean` does not automatically rotate** certificates or reload files on a schedule inside the JVM. The bean may load the keystore at startup; replacing the file on disk **does not guarantee** running `Crypto`/WSS4J instances pick up the new material.
 
-### 18.1. Kế hoạch xoay vòng theo hai giai đoạn
+### 18.1. Two-Phase Rotation Plan
 
 ```mermaid
 flowchart TD
-    A["Inventory certificate hiện tại: v1"] --> B["Tạo key/cert v2 qua PKI"]
-    B --> C["Kiểm tra chain, policy, fingerprint qua kênh tin cậy"]
-    C --> D["Bên nhận trust cả v1 và v2 trong cửa sổ chuyển tiếp"]
-    D --> E["Bên gửi đổi signing alias sang v2"]
-    E --> F["Test ký/verify thực với đối tác"]
-    F --> G["Monitor traffic, failure, signer identity"]
-    G --> H["Sau cutoff: bỏ trust v1, thu hồi/xóa key v1 theo policy"]
+    A["Inventory current cert: v1"] --> B["Generate v2 key/cert via PKI"]
+    B --> C["Verify chain, policy, fingerprint via trusted channel"]
+    C --> D["Receiver trusts both v1 and v2 during overlap window"]
+    D --> E["Sender switches signing alias to v2"]
+    E --> F["Test live sign/verify with partner"]
+    F --> G["Monitor traffic, failures, signer identity"]
+    G --> H["After cutoff: remove v1 trust, revoke/delete v1 key per policy"]
 ```
 
-### 18.2. Phân biệt rotate signing với rotate verification
+### 18.2. Distinguishing Signing Rotation from Verification Rotation
 
-**Khi client đổi signing certificate:**
+**When the client rotates its signing certificate:**
 
-1. Client tạo private key/certificate mới.
-2. Server import/trust certificate/CA mới đúng policy.
-3. Client triển khai signing alias mới.
-4. Kiểm tra request ký bằng cert mới được server chấp nhận.
-5. Chỉ loại cert cũ sau thời gian overlap/cutoff được thống nhất.
+1. Client generates a new private key/certificate.
+2. Server imports/trusts the new certificate/CA per policy.
+3. Client deploys the new signing alias.
+4. Verify requests signed with the new cert are accepted by the server.
+5. Remove the old cert only after the agreed overlap/cutoff window.
 
-**Khi partner đổi certificate ký response:**
+**When the partner rotates its response-signing certificate:**
 
-1. Partner cung cấp certificate/chain mới qua kênh tin cậy.
-2. Client cập nhật verification trust material để tin cả certificate hợp lệ trong cửa sổ chuyển tiếp.
-3. Partner chuyển sang ký bằng key mới.
-4. Client giám sát validation failures, signer fingerprint và certificate expiry.
-5. Gỡ certificate cũ theo policy.
+1. Partner delivers the new certificate/chain over a trusted channel.
+2. Client updates verification trust material to accept both valid certificates during the overlap window.
+3. Partner switches signing to the new key.
+4. Client monitors validation failures, signer fingerprints, and certificate expiry.
+5. Remove the old certificate per policy.
 
-**Khi partner đổi certificate encryption:**
+**When the partner rotates its encryption certificate:**
 
-- Bên gửi phải dùng public cert mới của bên nhận tại thời điểm gửi.
-- Bên nhận cần giữ private key cũ tạm thời nếu còn messages hợp lệ đã mã hóa tới cert cũ cần xử lý.
-- Xác định cửa sổ decrypt backlog và cutoff; không xóa private key cũ trước khi hoàn tất migration nếu có nghiệp vụ chưa giải mã.
+- Sender must encrypt with the receiver's new public cert at send time.
+- Receiver must temporarily retain the old private key if valid in-flight messages encrypted to the old cert remain queued.
+- Define a backlog decryption window and cutoff; do not delete the old private key before migration finishes if undecrypted business payloads remain.
 
-### 18.3. Không rotate bằng cách thay field singleton giữa request
+### 18.3. Never Rotate by Mutating Singleton Fields Mid-Flight
 
 Anti-pattern:
 
 ```java
-// KHÔNG NÊN: thay key alias trên interceptor đang xử lý traffic.
+// DO NOT DO THIS: mutating key alias on a live interceptor handling traffic.
 interceptor.setSecurementUsername(nextAlias);
-// Những request cùng lúc có thể dùng cấu hình không đồng nhất.
+// Concurrent requests may run with inconsistent configuration.
 ```
 
-Hướng an toàn hơn:
+Safer approach:
 
-- Triển khai cấu hình **immutable theo version**.
-- Tạo Crypto/interceptor/template mới cùng key material mới.
-- Chuyển traffic qua canary/rolling deployment hoặc cơ chế profile switching đã được thiết kế.
-- Cho request đang chạy với version cũ hoàn tất rồi retire resources.
-- Đo tỷ lệ lỗi chứng chỉ trước/sau chuyển.
+- Deploy **versioned immutable configurations**.
+- Build new `Crypto`/interceptor/template instances with the new key material.
+- Shift traffic via canary/rolling deployment or a designed profile-switching mechanism.
+- Let in-flight requests on the old version drain before retiring resources.
+- Measure certificate error rates before and after cutover.
 
-Nếu dùng KMS/HSM hoặc dynamic provider hỗ trợ reload, phải kiểm chứng **hành vi atomicity/consistency theo invocation**, không suy từ việc thư viện có method reload.
+If using KMS/HSM or dynamic providers supporting reload, verify **per-invocation atomicity and consistency** rather than assuming safety just because a reload method exists.
 
-### 18.4. Theo dõi expiry trước khi đứt kết nối
+### 18.4. Monitoring Expiry Before Connections Break
 
-Một certificate inventory nên chứa:
+A certificate inventory should track:
 
-| Thuộc tính | Ví dụ |
+| Attribute | Example |
 |---|---|
 | Certificate purpose | SOAP request signing |
-| Partner/profile | payment-partner-a |
-| Cert fingerprint SHA-256 | Lấy từ certificate chính thức |
-| Alias | outbound-client-v2 |
-| NotAfter | Ngày giờ hết hạn thực |
-| Issuer / serial | Từ certificate chain |
+| Partner/profile | `payment-partner-a` |
+| SHA-256 cert fingerprint | Extracted from official certificate |
+| Alias | `outbound-client-v2` |
+| `NotAfter` | Actual expiration timestamp |
+| Issuer / serial | From certificate chain |
 | Key store owner | Platform security team |
-| Rotation lead time | Theo SLA/PKI policy |
+| Rotation lead time | Per SLA/PKI policy |
 | Distribution channels | Secret store, certificate management |
-| Break-glass plan | Quy trình ứng phó khi cert bị thu hồi |
+| Break-glass plan | Incident procedure if cert is revoked |
 
-Thông tin inventory không chứa private key hay password. Không dùng SHA-1 fingerprint làm security proof mới khi policy yêu cầu SHA-256. Alert phải kích hoạt **trước** ngày hết hạn đủ thời gian để đối tác cập nhật trust.
+Inventories must never store private keys or passwords. Do not use SHA-1 fingerprints as new verification proof when policy requires SHA-256. Trigger alerts **ahead of** expiration with enough lead time for partners to update trust.
 
-### 18.5. Revocation và clock validity
+### 18.5. Revocation and Time Validity
 
-`X509Certificate#checkValidity()` chỉ kiểm tra khoảng `NotBefore/NotAfter` với thời điểm hiện tại; nó **không tự chứng minh certificate chưa bị thu hồi**.
+`X509Certificate#checkValidity()` checks only `NotBefore/NotAfter` against the current time; it **does not prove the certificate has not been revoked**.
 
-Revocation có thể yêu cầu CRL/OCSP hoặc pinning/trust update theo chính sách PKI. WSS4J Crypto/provider **không nên bị mặc định coi là bật revocation enforcement** chỉ vì đọc được certificate chain.
+Revocation may require CRL/OCSP or pinning/trust updates per PKI policy. **Never assume WSS4J `Crypto`/providers enforce revocation by default** simply because they parse a certificate chain.
 
-Nếu OCSP/CRL được sử dụng, cần kiểm tra:
+If OCSP/CRL is enabled, verify:
 
-- Có cho phép outbound network tới endpoints cần thiết?
-- Cache/timeout khi revocation service down?
-- Soft-fail hay hard-fail theo security policy?
-- Trong môi trường offline, có CRL được cập nhật không?
-- Logs/Fault có lộ URL nội bộ, certificate chain hoặc secret không?
+- Is outbound network access permitted to the required endpoints?
+- What is the cache/timeout behavior if the revocation responder is down?
+- Does security policy require soft-fail or hard-fail?
+- In offline environments, are CRLs updated regularly?
+- Do logs/Faults leak internal URLs, certificate chains, or secrets?
 
-**Không bật egress tùy ý từ XML parser để “cho OCSP hoạt động”.** Revocation network của PKI và external entity resolution của XML là **hai luồng khác nhau**, cần quyền mạng tách biệt.
+**Never enable arbitrary egress in the XML parser just to "make OCSP work".** PKI revocation checks and XML external entity resolution are **two completely different flows** requiring separate network controls.
 
-## 19. Certificate và key lifecycle trong môi trường nhiều đối tác
+## 19. Certificate and Key Lifecycle in Multi-Partner Environments
 
-Một ứng dụng có thể gọi ERP A, ngân hàng B và hệ thống chứng từ C, mỗi bên có:
+A single application may call ERP A, bank B, and invoicing system C, each with its own:
 
-- Keystore signing identity riêng.
-- Trust anchors/certificate pinning riêng.
-- WS-Security action profile khác nhau.
-- SOAP version/WSDL binding khác nhau.
-- Certificate rotation và SLA khác nhau.
+- Signing identity keystore.
+- Trust anchors/certificate pinning.
+- WS-Security action profile.
+- SOAP version/WSDL binding.
+- Certificate rotation schedule and SLAs.
 
-### 19.1. Profile rõ ràng theo partner
+### 19.1. Explicit Per-Partner Profiles
 
 ```text
 Partner A
@@ -1222,9 +1222,9 @@ Partner B
   bankingSecurityInterceptorB
 ```
 
-**Không nối mọi CA/certificate của mọi partner vào một truststore chung** nếu policy cần tách tenant/partner. Nếu signer của Partner B được chấp nhận tại route của Partner A chỉ vì certificate chain được tin chung, hệ thống có thể bị nhầm identity.
+**Never merge every partner's CA/certificate into one shared truststore** when tenant/partner isolation is required. If Partner B's signer is accepted on Partner A's route merely because they share a trusted chain, identity confusion can occur.
 
-### 19.2. Chọn profile bằng allowlist, không bằng URL tùy ý
+### 19.2. Select Profiles via Allowlist, Not Arbitrary URLs
 
 ```java
 public enum PartnerProfile {
@@ -1233,19 +1233,19 @@ public enum PartnerProfile {
 }
 ```
 
-Application có thể dùng `PartnerProfile` đã được xác thực để chọn gateway/template được cấu hình sẵn. Không dùng:
+The application uses a validated `PartnerProfile` to pick preconfigured gateways/templates. Never do this:
 
 ```java
-// ANTI-PATTERN: partner đầu vào tự chỉ định keystore/endpoint.
+// ANTI-PATTERN: caller input supplies keystore/endpoint directly.
 String trustStore = request.getTrustStorePath();
 String endpoint = request.getEndpointUrl();
 ```
 
-Việc cho caller quyết định truststore path, keystore alias hoặc outbound URL có thể dẫn đến **confused deputy, SSRF hoặc dùng nhầm signer**.
+Letting callers specify truststore paths, keystore aliases, or outbound URLs invites **confused-deputy, SSRF, or wrong-signer vulnerabilities**.
 
-### 19.3. Mapper nghiệp vụ vẫn độc lập certificate
+### 19.3. Keep Business Mappers Independent of Certificates
 
-Phần domain như `PaymentCommand` hoặc `PaymentReceipt` không nên giữ `X509Certificate`, `Crypto` hoặc `Wss4jSecurityInterceptor`. Ranh giới đề xuất:
+Domain models such as `PaymentCommand` or `PaymentReceipt` should never hold `X509Certificate`, `Crypto`, or `Wss4jSecurityInterceptor`. Recommended boundary:
 
 ```mermaid
 flowchart LR
@@ -1258,33 +1258,33 @@ flowchart LR
     G --> H["Partner SOAP API"]
 ```
 
-Nhờ vậy có thể rotate certificate hoặc đổi WSS4J provider mà không làm domain model phụ thuộc mật mã.
+This lets you rotate certificates or swap WSS4J providers without coupling the domain model to cryptography.
 
-## 20. Các lớp kiểm thử: từ đọc keystore đến SOAP liên thông
+## 20. Testing Layers: From Keystore Loading to SOAP Interoperability
 
-**Không thể kết luận cấu hình WS-Security đúng chỉ vì `CryptoFactoryBean` khởi tạo được.** Một keystore đúng password vẫn có thể thiếu private key alias, certificate hết hạn hoặc được sử dụng sai mục đích.
+**Never assume WS-Security works just because `CryptoFactoryBean` initializes.** A keystore with the right password can still lack the signing alias, hold an expired certificate, or be wired to the wrong role.
 
-### 20.1. Bảng test coverage
+### 20.1. Test Coverage Table
 
-| Lớp test | Điều cần chứng minh |
+| Test Layer | What to Prove |
 |---|---|
 | Keystore unit | Store type/password, alias, `PrivateKeyEntry`, cert validity |
-| Crypto factory | Tạo được `Crypto` thực từ file/provider đúng |
-| Outbound WSS4J | SOAP request chứa Timestamp/Signature đúng profile |
-| Inbound WSS4J | Response signed/trusted được verify và chấp nhận |
-| Negative signature | Sửa byte/XML signed node phải bị từ chối |
-| Negative trust | Signer lạ với chữ ký toán học hợp lệ vẫn bị từ chối |
-| Negative validity | Cert hết hạn/not-yet-valid xử lý theo policy |
-| Negative key | Sai alias/password hoặc thiếu private key → fail-closed |
-| Negative timestamp | Hết hạn/future timestamp → reject theo policy |
-| XML parser | XXE/DTD/XInclude/external resource bị chặn trước security processing |
-| SOAP Fault | Lỗi bảo mật không lộ private key/path/stack trace |
-| TLS/mTLS | Peer certificate/hostname/client key được kiểm tra độc lập |
-| Integration interop | Client Spring-WS và partner/.NET/stack khác trao đổi đúng |
-| Rotation | v1/v2 overlap rồi retire có kiểm soát |
-| Concurrency | Không gửi nhầm signer/secret khi nhiều request song song |
+| Crypto factory | Real `Crypto` initializes from the right file/provider |
+| Outbound WSS4J | SOAP request includes Timestamp/Signature per profile |
+| Inbound WSS4J | Signed/trusted response is verified and accepted |
+| Negative signature | Modifying bytes/signed XML nodes is rejected |
+| Negative trust | Unknown signer with mathematically valid signature is rejected |
+| Negative validity | Expired/not-yet-valid cert handled per policy |
+| Negative key | Wrong alias/password or missing private key → fail-closed |
+| Negative timestamp | Expired/future timestamp → rejected per policy |
+| XML parser | XXE/DTD/XInclude/external resources blocked before security processing |
+| SOAP Fault | Security errors never leak private keys, paths, or stack traces |
+| TLS/mTLS | Peer certificate/hostname/client key verified independently |
+| Integration interop | Spring-WS client and partner/.NET/other stack interoperate |
+| Rotation | v1/v2 overlap followed by controlled retirement |
+| Concurrency | Parallel requests never mix up signers or secrets |
 
-### 20.2. JUnit 5: kiểm tra một PKCS#12 test fixture
+### 20.2. JUnit 5: Inspecting a PKCS#12 Test Fixture
 
 ```java
 package com.example.payment.soap.security;
@@ -1331,13 +1331,13 @@ class TestSigningKeyStoreTest {
 }
 ```
 
-Đây là **test cho keystore thử nghiệm** đã được tạo trước bằng `keytool`, không chạy được nếu fixture hoặc `TEST_SIGNING_STORE_PASSWORD` chưa được cấu hình. Test **không** chứng minh private key password đã đúng khi key entry dùng password khác store password; phần đó phải được kiểm bằng WSS4J signing test.
+This is a **test for a pre-generated `keytool` fixture**; it will not pass unless the fixture and `TEST_SIGNING_STORE_PASSWORD` are set up. It does **not** verify the private key password when the key entry password differs from the store password—cover that with a WSS4J signing test.
 
-Test cũng chưa xác minh KeyUsage/EKU, chain trust, revocation hoặc certificate gắn với đúng partner. Những thuộc tính đó cần policy checks riêng.
+It also does not check KeyUsage/EKU, chain trust, revocation, or partner identity binding; those require dedicated policy tests.
 
-### 20.3. Test Spring context tạo Crypto
+### 20.3. Testing Spring Context Creation of `Crypto`
 
-Một bean test khởi chạy cấu hình thật:
+A bean test starting the real configuration:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -1367,11 +1367,11 @@ class CryptoFactoryBeanContextTest {
 }
 ```
 
-Test này chỉ chứng minh Spring context tạo được hai `Crypto`. Với test profile, keystore/certificates và secrets phải là **fixtures riêng**, không dùng key production. **Một bean khác null không đồng nghĩa chữ ký đã hợp lệ**; cần integration tests.
+This test proves only that the Spring context builds both `Crypto` beans. Under the test profile, keystores, certificates, and secrets must be **dedicated fixtures**, never production keys. **A non-null bean does not mean signatures are valid**; integration tests are still required.
 
-### 20.4. Ký thử và xác minh bằng hai trust profiles độc lập
+### 20.4. Test Signing and Verification with Two Independent Trust Profiles
 
-Thiết kế môi trường test:
+Test environment setup:
 
 ```text
 CLIENT test:
@@ -1391,48 +1391,48 @@ CLIENT validation:
   Validates response signature
 ```
 
-Với bộ fixture này, test:
+With these fixtures, test:
 
-1. SOAP request đúng XSD + chữ ký client hợp lệ → endpoint được gọi.
-2. SOAP response đúng XSD + chữ ký server hợp lệ → client unmarshal thành công.
-3. Xóa `wsse:Security` khỏi request → server reject.
-4. Sửa một node đã ký (ví dụ `amount` trong `SubmitPaymentRequest`) → reject.
-5. Dùng cert của client **khác** không nằm trong trust policy → reject.
-6. Chữ ký dùng key hợp lệ nhưng `@Endpoint` không có quyền trên account → **authorization** reject.
-7. Response signed bằng cert chưa được tin → client reject, dù JAXB payload hợp lệ.
+1. Valid XSD SOAP request + valid client signature → endpoint invoked.
+2. Valid XSD SOAP response + valid server signature → client unmarshals cleanly.
+3. Strip `wsse:Security` from request → server rejects.
+4. Tamper with a signed node (e.g., `amount` in `SubmitPaymentRequest`) → rejected.
+5. Sign with **another** client's cert outside trust policy → rejected.
+6. Valid key signature yet `@Endpoint` caller lacks account permission → **authorization** rejects.
+7. Response signed by untrusted cert → client rejects even with valid JAXB payload.
 
-**Đừng lấy một message mẫu chưa ký rồi assert nó pass khi `validationActions="Timestamp Signature"` đang bật.** `MockWebServiceServer.withPayload(...)` trả payload XML nhưng không tự tạo chữ ký WSS4J. Test ở mức SOAP security cần một peer giả có khả năng **ký/verify thật**, hoặc các signed fixtures thích hợp với message factory.
+**Never feed an unsigned sample XML response and expect it to pass when `validationActions="Timestamp Signature"` is active.** `MockWebServiceServer.withPayload(...)` returns raw XML without generating a WSS4J signature. SOAP-security tests need a test peer that **actually signs/verifies**, or signed fixtures generated for your message factory.
 
-### 20.5. Test XML Signature không giống so chuỗi XML
+### 20.5. Testing XML Signatures Is Not String Matching
 
-Với chữ ký số, thay đổi whitespace, namespace prefixes, canonicalization, thuộc tính ID hoặc thứ tự nodes có thể ảnh hưởng digest, tùy transforms. Cần dùng **XML-aware assertions** và WSS4J validation, không chỉ:
+With digital signatures, changes to whitespace, namespace prefixes, canonicalization, ID attributes, or node order can affect digests depending on transforms. Use **XML-aware assertions** and real WSS4J validation, not just:
 
 ```java
 assertTrue(soapXml.contains("<ds:Signature>"));
 ```
 
-Prefix có thể khác; một tag `Signature` xuất hiện **không chứng minh chữ ký hợp lệ**. Negative tamper test và trust verification mới chứng minh behavior bảo mật thực.
+Prefixes can vary, and the mere presence of a `Signature` tag **does not prove the signature is valid**. Negative tamper tests and trust checks are what prove real security behavior.
 
-### 20.6. HTTP/SOAP integration test vẫn cần thiết
+### 20.6. HTTP/SOAP Integration Tests Remain Essential
 
-`MockWebServiceClient` kiểm tra inbound endpoint; `MockWebServiceServer` kiểm tra outbound template. Cả hai hữu ích nhưng có thể bypass network/TLS và một số transport behaviors.
+`MockWebServiceClient` tests inbound endpoints; `MockWebServiceServer` tests outbound templates. Both are valuable yet can bypass networking, TLS, and certain transport behaviors.
 
-Để kiểm tra đúng production path:
+To test the real production path:
 
-- Gửi SOAP 1.1/1.2 qua HTTP(S) tới local test server.
-- Xác minh Content-Type, SOAPAction/WS-Addressing headers theo WSDL.
-- Kiểm tra message được ký/verify trước application side effects.
-- Chạy với certificate truststore và mTLS đúng.
-- Chặn access file/network ngoài của XML parser.
-- Đo timeout/read/connect và SOAP Fault response.
+- Send SOAP 1.1/1.2 over HTTP(S) to a local test server.
+- Verify `Content-Type` and `SOAPAction`/WS-Addressing headers per WSDL.
+- Verify signatures/verification run before application side effects.
+- Run with real certificate truststores and mTLS.
+- Block external file/network access in the XML parser.
+- Measure connect/read timeouts and SOAP Fault responses.
 
-**SOAP signature không thay thế contract validation:** dù signature hợp lệ, JAXB payload sai XSD vẫn phải được từ chối ở appropriate layer.
+**SOAP signatures do not replace contract validation:** even with a valid signature, a JAXB payload violating the XSD must still be rejected at the proper layer.
 
-## 21. Contract-first: XSD/WSDL và WS-SecurityPolicy không thay thế nhau
+## 21. Contract-First: XSD/WSDL and WS-SecurityPolicy Do Not Replace Each Other
 
-**Contract-first** nghĩa là XML contract được thiết kế/chốt trước rồi JAXB code được sinh hoặc cấu hình để ánh xạ theo contract. Nhưng một XSD mô tả `SubmitPaymentRequest` **không tự nói** SOAP request bắt buộc phải có signature/encryption/timestamp.
+**Contract-first** means the XML contract is designed first and JAXB code is generated or configured to match it. However, an XSD describing `SubmitPaymentRequest` **does not specify** that SOAP requests require signatures, encryption, or timestamps.
 
-### 21.1. XSD mô tả dữ liệu thanh toán
+### 21.1. XSD Describing Payment Data
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -1464,12 +1464,12 @@ Prefix có thể khác; một tag `Signature` xuất hiện **không chứng min
 </xs:schema>
 ```
 
-XSD trên **chưa có business facets đầy đủ** như amount positive, currency ISO list hoặc ID constraints. Chúng phải được định nghĩa thêm theo hợp đồng thật. `xs:decimal` nên được JAXB mapping phù hợp với `BigDecimal`, tránh tự chuyển tiền sang `double`.
+This XSD **omits full business facets** such as positive amount constraints, ISO currency codes, or ID patterns—those belong in the real contract. `xs:decimal` should map to `BigDecimal` in JAXB; never convert money to `double`.
 
-### 21.2. WSDL binding công bố SOAPAction và endpoint
+### 21.2. WSDL Binding Declaring SOAPAction and Endpoint
 
 ```xml
-<!-- Trích đoạn minh họa; không phải WSDL hoàn chỉnh. -->
+<!-- Illustrative snippet; not a complete WSDL. -->
 <wsdl:binding
     name="PaymentsSoap11Binding"
     type="tns:PaymentsPortType">
@@ -1485,13 +1485,13 @@ XSD trên **chưa có business facets đầy đủ** như amount positive, curre
 </wsdl:binding>
 ```
 
-Ở đây `wsdl` là namespace WSDL 1.1; `soap` là `http://schemas.xmlsoap.org/wsdl/soap/`; `tns` là namespace của WSDL.
+Here `wsdl` is the WSDL 1.1 namespace, `soap` is `http://schemas.xmlsoap.org/wsdl/soap/`, and `tns` is the WSDL's target namespace.
 
-WSDL binding này xác định **SOAP version/binding và action transport**, nhưng một SOAP request không tự có `wsse:Security` chỉ vì nó theo WSDL. Hành vi an ninh có thể được công bố thêm bằng **WS-SecurityPolicy** hoặc thỏa thuận tích hợp riêng được tài liệu hóa.
+This WSDL binding establishes the **SOAP version/binding and transport action**, yet a SOAP request does not automatically carry `wsse:Security` merely by conforming to the WSDL. Security requirements are typically specified separately via **WS-SecurityPolicy** or a documented integration agreement.
 
-### 21.3. Chính sách an ninh cần tách thành điều kiện kiểm thử
+### 21.3. Security Policy Translated into Test Conditions
 
-Ví dụ một security profile có thể quy định:
+Example security profile requirements:
 
 ```text
 Operation: SubmitPayment
@@ -1510,75 +1510,75 @@ Transport:
   mTLS only if partner policy requires it
 ```
 
-Những dòng trên là **profile minh họa**, không phải một WS-SecurityPolicy XML document chuẩn. Để triển khai thật, lấy assertions và thuật toán từ policy chính thức: algorithm suite, signed parts, token references, timestamp/nonce, encryption requirements và trust/identity binding.
+These lines form an **illustrative profile**, not a formal WS-SecurityPolicy XML document. For real implementations, extract exact assertions and algorithms from the official policy: algorithm suite, signed parts, token references, timestamp/nonce rules, encryption requirements, and trust/identity binding.
 
-**Một cấu hình WSS4J có thể tạo chữ ký thành công nhưng vẫn không khớp policy đối tác** do phần tử được ký, thứ tự action, KeyIdentifier, algorithm hoặc certificate identity khác kỳ vọng. Kiểm thử liên thông bằng client độc lập giúp phát hiện.
+**A WSS4J configuration can produce a valid signature that still violates the partner's policy** due to differences in signed elements, action order, `KeyIdentifier`, algorithms, or certificate identity. Interop testing with an independent client catches these mismatches.
 
-### 21.4. Không để SOAP KeyStore điều khiển quyền thanh toán
+### 21.4. Never Let the SOAP KeyStore Dictate Payment Authorization
 
-Ví dụ hai client có chứng chỉ tin cậy từ cùng CA nhưng chỉ Client A được phép gọi `SubmitPayment` cho tài khoản của Tenant A. **Một signature hợp lệ của Client B không cho Client B quyền thanh toán thay A**.
+Suppose two clients hold trusted certificates from the same CA, yet only Client A is allowed to call `SubmitPayment` for Tenant A's account. **A valid signature from Client B does not authorize Client B to pay on A's behalf.**
 
-Luồng đúng:
+Right flow:
 
 ```mermaid
 flowchart TD
-    A["SOAP request"] --> B["Parser an toàn + WS-Security verify"]
+    A["SOAP request"] --> B["Safe parser + WS-Security verify"]
     B --> C["Signer certificate/trust/identity mapping"]
     C --> D["XSD/schema and request validation"]
-    D --> E["Authorization partner/tenant/account"]
+    D --> E["Partner/tenant/account authorization"]
     E --> F["Idempotency + domain service"]
     F --> G["Signed SOAP response"]
 ```
 
-Thứ tự cụ thể trong framework có thể khác, nhưng **không thực thi side effects** trước khi các bước xác minh bắt buộc hoàn tất. Đồng thời, XML parser phải an toàn ngay từ ingress vì một XML độc hại có thể được parse **trước** interceptor WS-Security.
+Exact ordering inside a framework may vary, yet **never execute side effects** before mandatory verification steps succeed. Likewise, the XML parser must be hardened at ingress because malicious XML can be parsed **before** the WS-Security interceptor runs.
 
-## 22. Chẩn đoán lỗi `CryptoFactoryBean` và WSS4J theo từng tầng
+## 22. Layered Diagnosis of `CryptoFactoryBean` and WSS4J Errors
 
-| Triệu chứng | Vùng nguyên nhân thường gặp | Hướng kiểm tra |
+| Symptom | Common Cause Area | Where to Inspect |
 |---|---|---|
-| `ClassNotFoundException` cho WSS4J2 classes | Thiếu dependency hoặc nhầm version | Spring-WS/WSS4J compatibility và package |
-| Không tìm thấy `CryptoFactoryBean` | Nhầm `wss4j` cũ với `wss4j2` | Kiểm tra artifact/API đang dùng |
-| Bean `Crypto` không được inject | Nhầm FactoryBean với sản phẩm hoặc qualifier | `@Bean` name, `@Qualifier`, context creation |
-| `FileNotFoundException` keystore | `Resource` sai/secret chưa mount | Mounted path, permission, startup configuration |
-| `IOException` khi load PKCS#12 | Store password sai/corrupt/type/provider | Keystore type, password, file integrity |
-| `UnrecoverableKeyException` | Key entry password sai | So store password và private key password |
-| Alias không tồn tại | `securementUsername` khác alias thật | `keytool -list` trên test/store an toàn |
-| Alias là `trustedCertEntry` | Không có private key để ký | Dùng `PrivateKeyEntry` cho signing/decryption |
-| Dùng verification truststore để ký | Chỉ có public cert | Tách Crypto theo role |
-| Server từ chối chứng chỉ đã ký | Cert không thuộc trust anchor/pin policy | Truststore, chain, signer identity |
-| Signature được tạo nhưng server báo invalid | Signed parts, canonicalization, transforms, action order | WSS4J config và captured XML references |
-| Response signed nhưng client vẫn fail | Client chưa trust partner signer hoặc response thiếu required actions | `validationSignatureCrypto`, timestamp, trust |
-| Chữ ký đúng toán học nhưng business reject | Authorization theo partner/tenant/account | Signer identity mapping và domain ACL |
-| `CertificateExpiredException` | Cert đã quá `NotAfter` | Certificate inventory, rotation/overlap |
-| `CertificateNotYetValidException` | Clock/cert `NotBefore` | Đồng bộ clock và validity |
-| Timestamp expired/future | Skew/TTL không khớp policy | NTP, timestamp configuration, signed timestamp |
-| Mã hóa được nhưng server không giải mã | Sai recipient cert hoặc thiếu private key | Encryption alias/recipient decryption Crypto |
-| Dùng action `Encrypt` sai profile | Action order/encryption config | WSS4J supported actions/WS-SecurityPolicy |
-| `wsse:Security` không xuất hiện | Interceptor không gắn vào chain | Client `setInterceptors` / server `WsConfigurer` |
-| `wsse:Security` có nhưng chưa đủ | Chưa ký Body/Timestamp, sai KeyIdentifier | Signed references, BSP compliance, policy |
-| XML Signature thay sau XSLT | Transform được chạy sau securement | Thứ tự interceptor/callback, sign last |
-| SOAP Fault tiết lộ file path | Exception resolver in raw error | Generic security Fault và redacted logs |
-| `SSLHandshakeException` | TLS trust/mTLS sai | JSSE SSLContext, hostname, cert chain |
-| SOAP Fault `FailedCheck` sau HTTPS thành công | WS-Security Crypto/trust/signature sai | Không nhầm TLS trust với WSS4J trust |
-| MTOM attachment bị thay nhưng Body signature vẫn pass | Attachment không được ký theo policy | Attachment Signature/Encryption profile |
-| Lỗi chỉ xuất hiện khi nhiều request cùng lúc | Interceptor/alias mutable per call | Immutable profiles, concurrency test |
-| Lỗi sau certificate rotation | Chưa overlap trust, alias vẫn cũ, Crypto không reload | Plan v1/v2 và rolling deployment |
-| HSM/token unavailable | PKCS#11 provider/session/permission | HSM diagnostics không lộ PIN/key |
+| `ClassNotFoundException` for WSS4J2 classes | Missing dependency or version mismatch | Spring-WS/WSS4J compatibility and packages |
+| `CryptoFactoryBean` not found | Confusing legacy `wss4j` with `wss4j2` | Check active artifacts/APIs |
+| `Crypto` bean not injected | Confusing `FactoryBean` with product, or wrong qualifier | `@Bean` name, `@Qualifier`, context wiring |
+| `FileNotFoundException` for keystore | Wrong `Resource` / secret unmounted | Mount path, permissions, startup config |
+| `IOException` loading PKCS#12 | Wrong store password, corrupt file, type/provider mismatch | Keystore type, password, file integrity |
+| `UnrecoverableKeyException` | Wrong key entry password | Compare store password vs private key password |
+| Alias not found | `securementUsername` differs from real alias | `keytool -list` on safe/test store |
+| Alias is `trustedCertEntry` | No private key for signing | Use `PrivateKeyEntry` for signing/decryption |
+| Verification truststore used for signing | Holds public certs only | Separate `Crypto` per role |
+| Server rejects signed certificate | Cert outside trust anchor/pinning policy | Truststore, chain, signer identity |
+| Signature generated yet server reports invalid | Signed parts, canonicalization, transforms, action order | WSS4J config and captured XML references |
+| Signed response yet client fails | Client lacks partner signer trust or response misses required actions | `validationSignatureCrypto`, timestamp, trust |
+| Signature mathematically valid yet business rejects | Partner/tenant/account authorization failure | Signer identity mapping and domain ACL |
+| `CertificateExpiredException` | Cert past `NotAfter` | Certificate inventory, rotation/overlap |
+| `CertificateNotYetValidException` | Clock skew / cert `NotBefore` | Clock sync and validity dates |
+| Timestamp expired/future | Skew/TTL mismatch with policy | NTP, timestamp settings, signed timestamp |
+| Encrypted yet server cannot decrypt | Wrong recipient cert or missing private key | Encryption alias / recipient decryption `Crypto` |
+| `Encrypt` action breaks profile | Action order / encryption config | WSS4J supported actions / WS-SecurityPolicy |
+| `wsse:Security` missing | Interceptor not wired into chain | Client `setInterceptors` / server `WsConfigurer` |
+| `wsse:Security` present yet incomplete | Body/Timestamp unsigned, wrong `KeyIdentifier` | Signed references, BSP compliance, policy |
+| XML Signature invalidated after XSLT | Transform ran after securement | Interceptor/callback ordering; sign last |
+| SOAP Fault leaks file path | Exception resolver prints raw errors | Generic security Fault and redacted logs |
+| `SSLHandshakeException` | TLS trust/mTLS failure | JSSE `SSLContext`, hostname, cert chain |
+| SOAP Fault `FailedCheck` after HTTPS succeeds | WS-Security `Crypto`/trust/signature failure | Do not confuse TLS trust with WSS4J trust |
+| MTOM attachment altered while Body signature passes | Attachments not signed per policy | Attachment Signature/Encryption profile |
+| Fails only under concurrent requests | Interceptor/alias mutated per call | Immutable profiles, concurrency tests |
+| Fails after certificate rotation | Missing trust overlap, stale alias, un-reloaded `Crypto` | v1/v2 plan and rolling deployment |
+| HSM/token unavailable | PKCS#11 provider/session/permissions | HSM diagnostics without leaking PINs/keys |
 
-### 22.1. Quy trình debug sáu bước
+### 22.1. Six-Step Debugging Workflow
 
-1. **Xác minh contract/policy:** SOAP version, action, XSD, WS-SecurityPolicy, signed parts và algorithms.
-2. **Xác minh key material:** path, store type, alias, entry type, cert chain, expiry và secret injection.
-3. **Xác minh Crypto bean:** bean được tạo thành công, đúng provider và role, truststore chứa đối tác mong muốn.
-4. **Xác minh interceptor chain:** securement chạy outbound; validation chạy inbound; không có endpoint bỏ qua interceptor.
-5. **Xác minh message on-wire:** `wsse:Security`, timestamp, signature references, KeyInfo/cert token và encryption parts.
-6. **Xác minh failure semantics:** unsigned/tampered/untrusted message bị từ chối, không business side effect và không lộ secret.
+1. **Verify contract/policy:** SOAP version, actions, XSD, WS-SecurityPolicy, signed parts, and algorithms.
+2. **Verify key material:** path, store type, alias, entry type, cert chain, expiry, and secret injection.
+3. **Verify `Crypto` bean:** bean initializes cleanly with right provider/role, truststore holds expected partner.
+4. **Verify interceptor chain:** securement runs outbound; validation runs inbound; no endpoint bypasses the interceptor.
+5. **Verify on-wire message:** `wsse:Security`, timestamp, signature references, `KeyInfo`/cert token, and encryption parts.
+6. **Verify failure semantics:** unsigned/tampered/untrusted messages are rejected with no business side effects and no secret leakage.
 
-Không bắt đầu bằng cách vô hiệu hóa `validationActions` hoặc trust checks. Nếu tắt kiểm tra để “gọi SOAP được”, bạn có thể đã bỏ rào chắn quan trọng nhất.
+Never start by disabling `validationActions` or trust checks. Turning off checks just to "make SOAP succeed" removes your primary security barrier.
 
-### 22.2. Mã lỗi phải được phân loại, không in raw private information
+### 22.2. Error Codes Must Be Categorized Without Logging Raw Private Details
 
-Một security failure nên được phân loại thành metadata an toàn, ví dụ:
+Classify security failures into safe metadata, e.g.:
 
 ```text
 category=WS_SECURITY_REJECTED
@@ -1587,7 +1587,7 @@ partnerAlias=partner-a
 correlation=integration-test-1001
 ```
 
-Không log:
+Never log:
 
 ```text
 key-store password
@@ -1598,136 +1598,136 @@ full keystore filesystem path if restricted
 unredacted certificate subject / identity when sensitive
 ```
 
-SOAP Fault nên dùng reason và fault detail theo hợp đồng với mô tả công khai an toàn; không trả provider stack traces, nội dung secret mount hoặc certificate chain riêng tư.
+SOAP Faults should use contract-compliant fault codes and safe public descriptions; never expose provider stack traces, secret mount details, or private certificate chains.
 
-## 23. Vận hành Crypto trong môi trường doanh nghiệp
+## 23. Operating Crypto in Enterprise Environments
 
-### 23.1. Secret injection và permissions
+### 23.1. Secret Injection and Permissions
 
-Một ứng dụng production cần:
+A production application must:
 
-- Mount secret bằng permission tối thiểu; chỉ application process được đọc.
-- Không commit keystore chứa private key vào Git/artifact công khai.
-- Không truyền password bằng command-line argument có thể lộ qua process listing.
-- Hạn chế quyền truy cập secret manager và audit mỗi lần truy xuất.
-- Tách profiles staging, test và production; không tái sử dụng private key giữa chúng.
-- Định nghĩa cách recovery nếu signing key bị mất và cách revoke nếu bị lộ.
+- Mount secrets with least-privilege permissions so only the application process can read them.
+- Never commit keystores containing private keys to Git or public artifacts.
+- Never pass passwords via command-line arguments visible in process listings.
+- Restrict secret manager access and audit every retrieval.
+- Isolate staging, test, and production profiles; never share private keys across them.
+- Define recovery procedures if a signing key is lost and revocation procedures if compromised.
 
-Đối với file-mounted keystore, kiểm tra **owner/permission/readonly policy**. Nếu container orchestration thay file bằng symlink trong quá trình rotate, verify cách Crypto/provider load/reload và đảm bảo không dùng một file đang được ghi dở.
+For file-mounted keystores, check **owner/permission/read-only policies**. If container orchestration swaps files via symlinks during rotation, verify how `Crypto`/providers load and reload files so partially written files are never read.
 
-### 23.2. Health check và fail-closed
+### 23.2. Health Checks and Fail-Closed Behavior
 
-Một health indicator có thể kiểm tra:
+A health indicator can verify:
 
-- Signing Crypto đã khởi tạo và alias tồn tại.
-- Certificate chưa hết hạn và còn thời gian rotation theo SLA.
-- Trust material có signer đúng dự kiến.
-- HSM provider đang sẵn sàng nếu bắt buộc.
+- Signing `Crypto` is initialized and the alias exists.
+- Certificates are unexpired and within SLA rotation lead time.
+- Trust material contains expected signers.
+- HSM provider is available when required.
 
-**Không đưa raw secret/certificate chain vào health endpoint public.** Hệ thống không nên đánh dấu “READY” nếu private key cần ký mọi request không thể đọc hoặc truststore đang trống theo policy.
+**Never expose raw secrets or certificate chains on a public health endpoint.** A service must not report "READY" if a private key required for signing requests is unreadable or a required truststore is empty.
 
-### 23.3. Metrics hữu ích
+### 23.3. Useful Metrics
 
-| Metric | Mục đích |
+| Metric | Purpose |
 |---|---|
-| `soap_ws_security_validation_failure_total{reason}` | Theo dõi signature/trust/timestamp failures |
-| `soap_ws_security_securement_failure_total{type}` | Phát hiện lỗi ký/mã hóa |
-| `soap_certificate_days_until_expiry{profile}` | Cảnh báo vòng đời chứng chỉ |
-| `soap_signature_latency_seconds{operation}` | Hiểu chi phí ký XML |
-| `soap_decryption_latency_seconds{profile}` | Hiểu chi phí encryption |
-| `soap_crypto_provider_unavailable_total` | Theo dõi lỗi HSM/keystore/provider |
-| `soap_outbound_request_total{partner,operation}` | Tỷ lệ request và lỗi theo integration |
+| `soap_ws_security_validation_failure_total{reason}` | Track signature/trust/timestamp failures |
+| `soap_ws_security_securement_failure_total{type}` | Detect signing/encryption errors |
+| `soap_certificate_days_until_expiry{profile}` | Alert on certificate lifecycle |
+| `soap_signature_latency_seconds{operation}` | Measure XML signing overhead |
+| `soap_decryption_latency_seconds{profile}` | Measure encryption overhead |
+| `soap_crypto_provider_unavailable_total` | Track HSM/keystore/provider outages |
+| `soap_outbound_request_total{partner,operation}` | Request and error rates per integration |
 
-**Metrics labels phải có cardinality hữu hạn.** Không đưa toàn bộ certificate subject, request body, password, MessageID tự do hoặc lỗi raw của provider vào labels.
+**Metric labels must have bounded cardinality.** Never put full certificate subjects, request bodies, passwords, arbitrary MessageIDs, or raw provider errors into labels.
 
-### 23.4. Backup và disaster recovery
+### 23.4. Backup and Disaster Recovery
 
-Keystore chứa private key không nên chỉ tồn tại trên một host:
+Keystores containing private keys should not exist solely on a single host:
 
-- Nếu dùng filesystem/Vault, cần backup được mã hóa và kiểm tra restore theo chính sách.
-- Nếu dùng HSM, dựa trên quy trình backup/quorum/replication của nhà cung cấp.
-- Có runbook cho mất key, revoke, đổi certificate và thông báo partner.
-- Định kỳ tập diễn tập rotation và khôi phục trong môi trường riêng.
+- If using filesystem/Vault, maintain encrypted backups and test restores per policy.
+- If using an HSM, follow the vendor's backup/quorum/replication procedures.
+- Maintain runbooks for key loss, revocation, certificate replacement, and partner notification.
+- Periodically rehearse rotation and recovery in isolated environments.
 
-Tuy nhiên, **không backup private key bừa bãi** vào object storage không được kiểm soát chỉ vì muốn dễ restore. Chính sách bảo vệ khóa có thể yêu cầu HSM non-exportable keys và quy trình thay khóa thay vì export backup.
+However, **do not indiscriminately back up private keys** to uncontrolled object storage just for easy restores. Key-protection policies may require non-exportable HSM keys and key-replacement procedures instead of exported backups.
 
-### 23.5. Logging và quyền riêng tư của người dùng SOAP
+### 23.5. Logging and SOAP User Privacy
 
-Một SOAP payment có thể chứa số tài khoản, mã khách hàng và dữ liệu giao dịch. **Không bật raw SOAP message tracing trên production** như một biện pháp debug thông thường; nó có thể ghi cả payload nhạy cảm lẫn security tokens.
+A SOAP payment message may contain account numbers, customer IDs, and transaction data. **Never enable raw SOAP message tracing in production** as routine debugging; it captures both sensitive payloads and security tokens.
 
-Khi cần chẩn đoán chữ ký:
+When diagnosing signatures:
 
-- Dùng synthetic signed fixtures trong môi trường test.
-- Log error category, signer profile alias và algorithm metadata được cho phép.
-- Kiểm tra signed XML reference paths mà không dump data.
-- Mask/redact token, PII và private material.
-- Đặt retention/access control cho logs/traces.
+- Use synthetic signed fixtures in a test environment.
+- Log approved error categories, signer profile aliases, and algorithm metadata.
+- Inspect signed XML reference paths without dumping payload data.
+- Mask/redact tokens, PII, and private material.
+- Enforce log/trace retention and access controls.
 
-### 23.6. Performance và tính đồng thời
+### 23.6. Performance and Concurrency
 
-XML Signature thường cần canonicalize/hash và ký các node XML. XML Encryption có thêm thao tác mã hóa đối xứng/bất đối xứng; khi SOAP message lớn hoặc chứa MTOM attachments, chi phí có thể đáng kể.
+XML Signature typically requires canonicalizing, hashing, and signing XML nodes. XML Encryption adds symmetric and asymmetric operations; for large SOAP messages or MTOM attachments, the cost can be substantial.
 
-Hãy đo:
+Measure:
 
-- p50/p95/p99 latency của ký và verify.
-- CPU/heap/GC với nhiều SOAP requests đồng thời.
-- Thời gian lấy private key từ HSM.
-- Max in-flight calls và thread pool saturation.
-- Failure rate khi HSM/token bị tắc hoặc hết session.
+- p50/p95/p99 latency for signing and verification.
+- CPU/heap/GC under high concurrent SOAP traffic.
+- Latency fetching private keys from an HSM.
+- Max in-flight calls and thread-pool saturation.
+- Failure rates when an HSM/token bottlenecks or exhausts sessions.
 
-Một `CryptoFactoryBean` trả về bean `Crypto` dùng chung không cho phép tự suy ra mọi implementation/provider/HSM client đều **thread-safe** theo cách sử dụng mong muốn. Kiểm tra contract/provider và test concurrency thực tế; tránh mutable alias/password trên interceptor dùng chung.
+`CryptoFactoryBean` returning a shared `Crypto` bean does not imply every implementation, provider, or HSM client is **thread-safe** under your usage pattern. Check provider contracts and run real concurrency tests; avoid mutable aliases/passwords on shared interceptors.
 
-## 24. Checklist cấu hình `CryptoFactoryBean`/WSS4J trước production
+## 24. Pre-Production Checklist for `CryptoFactoryBean` and WSS4J
 
-### Hợp đồng và thư viện
+### Contract and Dependencies
 
-- [ ] XSD/WSDL hợp lệ; các operation, SOAPAction, namespaces và SOAP version được chốt.
-- [ ] WS-SecurityPolicy xác định chính xác các actions, signed parts, algorithms và token references.
-- [ ] Spring-WS, Spring Framework, WSS4J, JAXB và SAAJ là các phiên bản tương thích.
-- [ ] Dùng đúng `wss4j2` `CryptoFactoryBean`/`Wss4jSecurityInterceptor`, không trộn API WSS4J1 cũ.
-- [ ] SOAP Body có QName/schema phù hợp; signature/encryption không che lỗi contract.
+- [ ] XSD/WSDL valid; operations, `SOAPAction`, namespaces, and SOAP version locked down.
+- [ ] WS-SecurityPolicy defines exact actions, signed parts, algorithms, and token references.
+- [ ] Spring-WS, Spring Framework, WSS4J, JAXB, and SAAJ versions are compatible.
+- [ ] Using `wss4j2` `CryptoFactoryBean`/`Wss4jSecurityInterceptor`, not mixing legacy WSS4J1 APIs.
+- [ ] SOAP Body has the right QName/schema; signing/encryption does not mask contract bugs.
 
-### Keystore và Crypto
+### Keystore and Crypto
 
-- [ ] Signing store có `PrivateKeyEntry` ở đúng alias, không chỉ `trustedCertEntry`.
-- [ ] Certificate chain, validity, KeyUsage và identity phù hợp profile.
-- [ ] Store type JKS/PKCS#12/provider được khai báo/kiểm chứng đúng.
-- [ ] Store password, key password, callback usage khác nhau khi policy yêu cầu.
-- [ ] Secrets đến từ vault/runtime bảo mật, không xuất hiện trong repository/log.
-- [ ] Verification Crypto dùng trust anchors phù hợp **đúng partner**.
-- [ ] Không chấp nhận certificate tự khai trong SOAP Header khi chưa kiểm tra trust.
-- [ ] Encryption Crypto có recipient public certificate đúng; decryption Crypto có private key đúng.
-- [ ] Revocation/pinning/chain policy đã được định nghĩa; không mặc định “tự động an toàn”.
-- [ ] Crypto initialization failure không được fallback thành insecure mode.
+- [ ] Signing store holds a `PrivateKeyEntry` at the target alias, not merely a `trustedCertEntry`.
+- [ ] Certificate chain, validity, KeyUsage, and identity match the profile.
+- [ ] Store type JKS/PKCS#12/provider explicitly configured and verified.
+- [ ] Store password, key password, and callback usage separated where required by policy.
+- [ ] Secrets sourced from a vault/secure runtime, absent from repositories and logs.
+- [ ] Verification `Crypto` uses trust anchors scoped to the **right partner**.
+- [ ] Self-asserted certificates inside SOAP Headers are never trusted without trust validation.
+- [ ] Encryption `Crypto` holds the right recipient public certificate; decryption `Crypto` holds the right private key.
+- [ ] Revocation, pinning, and chain policies defined; never assumed "secure by default".
+- [ ] `Crypto` initialization failures never fall back to insecure modes.
 
-### Spring-WS interceptor và message
+### Spring-WS Interceptors and Messages
 
-- [ ] `Wss4jSecurityInterceptor` thật sự nằm trong client và/hoặc server chain cần bảo vệ.
-- [ ] `securementActions`/`validationActions` đúng chiều request–response.
-- [ ] Private key alias và password callback đúng; không mutate interceptor per-call.
-- [ ] Timestamp, signature, encryption và key identifiers đúng policy.
-- [ ] Signature bảo vệ SOAP Body/headers cần thiết; kiểm tra duplicate IDs/wrapping.
-- [ ] Khi dùng WS-Addressing, `wsa:Action`/`To` có coverage đúng policy.
-- [ ] XML parser, JAXB, XSD validation và XSLT đã được harden.
-- [ ] Không có interceptor/XSLT thay XML đã ký sau securement hoặc trước verify sai policy.
-- [ ] SOAP Fault trên đường lỗi an toàn, không chứa raw keystore path/password/token.
+- [ ] `Wss4jSecurityInterceptor` is actively wired into the client and/or server chains requiring protection.
+- [ ] `securementActions`/`validationActions` match request–response directions.
+- [ ] Private key alias and password callback are accurate; interceptor never mutated per call.
+- [ ] Timestamp, signature, encryption, and key identifiers match policy.
+- [ ] Signatures cover SOAP Body and required headers; duplicate IDs and wrapping tested.
+- [ ] When using WS-Addressing, `wsa:Action`/`To` coverage matches policy.
+- [ ] XML parser, JAXB, XSD validation, and XSLT are hardened.
+- [ ] No interceptor/XSLT alters signed XML after securement or before verification against policy.
+- [ ] Error-path SOAP Faults are safe and omit raw keystore paths, passwords, and tokens.
 
-### Transport, rotation và vận hành
+### Transport, Rotation, and Operations
 
-- [ ] HTTPS/mTLS được cấu hình **riêng** với WSS4J Crypto, kiểm tra hostname và trust.
-- [ ] Certificate inventory và expiry alert có owner, SLA và runbook.
-- [ ] Có kế hoạch overlap trust v1/v2, cutoff, revoke và cleanup key cũ.
-- [ ] Không giả định thay file là Crypto đang dùng tự reload.
-- [ ] Có regression tests signing, verify, encryption, decryption và policy mismatch.
-- [ ] Có negative tests: unknown cert, expired cert, wrong alias, tampered signed data, replay.
-- [ ] Có HTTP/TLS test với partner stack độc lập và test concurrency.
-- [ ] Trạng thái lỗi được giám sát theo category, không dump SOAP raw hay private material.
+- [ ] HTTPS/mTLS configured **separately** from WSS4J `Crypto`, with hostname verification and trust checks.
+- [ ] Certificate inventory and expiry alerts have owners, SLAs, and runbooks.
+- [ ] Rotation plan covers v1/v2 trust overlap, cutoff, revocation, and old key cleanup.
+- [ ] Never assume swapping a file on disk auto-reloads live `Crypto` instances.
+- [ ] Regression tests cover signing, verification, encryption, decryption, and policy mismatches.
+- [ ] Negative tests cover unknown cert, expired cert, wrong alias, tampered signed data, and replay.
+- [ ] HTTP/TLS tests run against an independent partner stack plus concurrency tests.
+- [ ] Failures monitored by category without dumping raw SOAP messages or private material.
 
-## 25. Bài tập thực hành
+## 25. Hands-On Exercises
 
-### Bài tập 1 — Nhận diện đúng bốn loại material
+### Exercise 1 — Identify the Four Material Types
 
-Cho các file test:
+Given these test files:
 
 ```text
 client-signing-test.p12
@@ -1736,37 +1736,37 @@ server-trust-test.p12
 server-decryption-test.p12
 ```
 
-Hãy xác định:
+Determine:
 
-1. File nào có thể chứa **private key của client** để ký request?
-2. File nào chỉ nên chứa **public certificate của client** được chia sẻ cho server?
-3. Store nào được server dùng để **verify signature** của client?
-4. Store nào có **private key server** để giải mã request mã hóa cho server?
-5. Vì sao certificate public trong SOAP Header không tự tạo trust?
+1. Which file may hold the **client's private key** to sign requests?
+2. Which file should hold **only the client's public certificate** shared with the server?
+3. Which store does the server use to **verify the client's signature**?
+4. Which store holds the **server's private key** to decrypt requests encrypted for the server?
+5. Why does a public certificate inside a SOAP Header not establish trust on its own?
 
-Viết sơ đồ hai chiều request/response và đặt vai trò tương ứng cho mỗi `Crypto`.
+Draw a bidirectional request/response diagram and assign each `Crypto` role accordingly.
 
-### Bài tập 2 — Tạo hai `CryptoFactoryBean` trong Spring
+### Exercise 2 — Configure Two `CryptoFactoryBean` Beans in Spring
 
-Sử dụng fixture PKCS#12 test, cấu hình:
+Using PKCS#12 test fixtures, configure:
 
 ```text
-@Bean("clientSigningCrypto") -> private key/cert của client
+@Bean("clientSigningCrypto") -> client's private key/cert
 @Bean("partnerVerificationCrypto") -> trusted partner cert/CA
 ```
 
-Yêu cầu:
+Requirements:
 
-- Đọc store path và password qua test profile/secret injection.
-- Không hardcode password trong source.
-- Inject hai `Crypto` bằng `@Qualifier`.
-- Chạy context test fail khi store file sai, password sai hoặc store type không phù hợp.
-- Dùng `keytool -list` đối chiếu alias và entry type.
-- Giải thích vì sao mỗi Crypto có trust/key role riêng.
+- Load store paths and passwords via test profile/secret injection.
+- Never hard-code passwords in source code.
+- Inject both `Crypto` beans using `@Qualifier`.
+- Run context tests failing on wrong store file, wrong password, or wrong store type.
+- Run `keytool -list` to verify aliases and entry types.
+- Explain why each `Crypto` has a separate trust/key role.
 
-### Bài tập 3 — Ký SOAP request và xác minh response
+### Exercise 3 — Sign SOAP Requests and Verify Responses
 
-Thiết lập một `WebServiceTemplate` có `Jaxb2Marshaller`, `SaajSoapMessageFactory` và `Wss4jSecurityInterceptor`:
+Configure a `WebServiceTemplate` with `Jaxb2Marshaller`, `SaajSoapMessageFactory`, and `Wss4jSecurityInterceptor`:
 
 ```text
 Outbound actions: Timestamp Signature
@@ -1777,87 +1777,87 @@ Inbound actions:  Timestamp Signature
 Inbound Crypto:   partnerVerificationCrypto
 ```
 
-Gửi request `SubmitPaymentRequest` từ XSD mẫu đến một SOAP test server:
+Send a `SubmitPaymentRequest` from the sample XSD to a SOAP test server:
 
-1. Kiểm tra `wsse:Security` tồn tại.
-2. Kiểm tra Body và Timestamp được ký theo policy.
-3. Server verify signer nằm trong truststore.
-4. Response được server ký bằng key của server.
-5. Client chỉ unmarshal response sau khi WSS4J validation pass.
+1. Verify `wsse:Security` is present.
+2. Verify Body and Timestamp are signed per policy.
+3. Server verifies the signer is in its truststore.
+4. Server signs the response with the server's key.
+5. Client unmarshals the response only after WSS4J validation passes.
 
-Không dùng một response XML unsigned làm fixture khi client bắt buộc `Signature`. Hãy dùng test peer có ability ký response hoặc generated signed fixture phù hợp.
+Do not use an unsigned XML response fixture when the client requires `Signature`. Use a test peer capable of signing responses or an appropriately generated signed fixture.
 
-### Bài tập 4 — Tamper test chữ ký
+### Exercise 4 — Signature Tamper Testing
 
-Tạo một SOAP message **hợp lệ và được ký** bằng key test; sau đó thử từng thay đổi trong môi trường cách ly:
+Create a **valid, signed** SOAP message using test keys, then test each modification in an isolated environment:
 
-- Thay `amount` trong SOAP Body nhưng giữ nguyên `SignatureValue`.
-- Thay `clientRequestId` trong một node đã ký.
-- Thay `wsa:Action` sau ký khi policy quy định action phải ký.
-- Xóa hoặc sửa `wsu:Timestamp` đã ký.
-- Nhân đôi XML ID của node đã ký hoặc thêm node cùng QName ngoài vùng ký.
+- Change `amount` in the SOAP Body while keeping `SignatureValue` intact.
+- Change `clientRequestId` inside a signed node.
+- Change `wsa:Action` after signing when policy requires signing the action.
+- Remove or alter the signed `wsu:Timestamp`.
+- Duplicate the XML ID of a signed node or add another node with the same QName outside the signed region.
 
-Đặt assertions:
+Assertions:
 
-1. Message bị reject hoặc xử lý đúng theo policy.
-2. Không có business side effect trước security validation.
-3. SOAP Fault không trả raw exception/provider stack.
-4. Test xác minh **đúng signed reference**, không chỉ thấy một `ds:Signature` tag.
+1. The message is rejected or handled safely per policy.
+2. No business side effects occur prior to security validation.
+3. The SOAP Fault leaks no raw exceptions or provider stack traces.
+4. Tests verify the **exact signed references**, not merely the presence of a `ds:Signature` tag.
 
-### Bài tập 5 — Mã hóa và giải mã SOAP
+### Exercise 5 — SOAP Encryption and Decryption
 
-Đối tác yêu cầu mã hóa Body:
+Partner requires Body encryption:
 
-1. Tạo public certificate server test và private key server test.
-2. Client cấu hình Crypto dùng **public certificate server** để encrypt.
-3. Server cấu hình decryption Crypto dùng **private key server**.
-4. Test server giải mã thành đúng JAXB payload.
-5. Thay encryption recipient alias sang cert không khớp, xác nhận server reject.
-6. Kiểm tra action order theo WS-SecurityPolicy; không đảo signing/encryption tùy ý.
+1. Generate a test server public certificate and test server private key.
+2. Configure client `Crypto` with the **server's public certificate** for encryption.
+3. Configure server decryption `Crypto` with the **server's private key**.
+4. Verify the server decrypts the message into the expected JAXB payload.
+5. Switch the encryption recipient alias to a mismatched cert and confirm the server rejects it.
+6. Check action ordering against WS-SecurityPolicy; never reorder signing/encryption arbitrarily.
 
-Giải thích sự khác nhau giữa **private key ký outbound** và **private key giải mã inbound** trong cùng ứng dụng.
+Explain the difference between an **outbound signing private key** and an **inbound decryption private key** in the same application.
 
-### Bài tập 6 — Phân biệt TLS và WS-Security
+### Exercise 6 — Distinguishing TLS from WS-Security
 
-Tạo HTTPS test server với certificate test. Sau đó chạy bốn trường hợp:
+Stand up an HTTPS test server with a test certificate, then run four cases:
 
-| TLS | SOAP Signature | Kỳ vọng |
+| TLS | SOAP Signature | Expected |
 |---|---|---|
-| Hợp lệ | Hợp lệ, signer trusted | Pass nếu các policy khác thỏa |
-| Hợp lệ | Không có signature | Reject nếu WS-Security bắt buộc |
-| Hợp lệ | Signature hợp lệ toán học nhưng signer không trusted | Reject |
-| TLS certificate không được tin cậy | Signature SOAP hợp lệ | Kết nối TLS bị từ chối trước SOAP |
+| Valid | Valid, trusted signer | Passes if other policies match |
+| Valid | No signature | Rejected if WS-Security is required |
+| Valid | Mathematically valid signature, untrusted signer | Rejected |
+| Untrusted TLS certificate | Valid SOAP signature | TLS connection rejected before SOAP |
 
-Kết luận vì sao `javax.net.ssl.trustStore` không thay `validationSignatureCrypto` và ngược lại.
+Summarize why `javax.net.ssl.trustStore` does not replace `validationSignatureCrypto` and vice versa.
 
-### Bài tập 7 — Xoay vòng certificate không downtime
+### Exercise 7 — Zero-Downtime Certificate Rotation
 
-Giả sử client đang ký bằng `outbound-client-v1` nhưng certificate hết hạn sau 20 ngày. Thiết kế kế hoạch:
+Suppose the client signs with `outbound-client-v1`, expiring in 20 days. Design a plan:
 
-1. Tạo `outbound-client-v2` với key pair mới.
-2. Bên nhận trust certificate mới trước khi client chuyển traffic.
-3. Cấu hình hai profile immutable và rolling/canary deployment.
-4. Kiểm tra tỷ lệ xác minh, signer fingerprint và SOAP Fault.
-5. Chuyển 100% traffic sang v2.
-6. Sau cutoff, retire v1, cập nhật inventory và revoke theo policy.
+1. Generate `outbound-client-v2` with a new key pair.
+2. Receiver trusts the new certificate before the client shifts traffic.
+3. Configure two immutable profiles and a rolling/canary deployment.
+4. Monitor verification rates, signer fingerprints, and SOAP Faults.
+5. Shift 100% of traffic to v2.
+6. After cutoff, retire v1, update the inventory, and revoke per policy.
 
-Phân biệt rotation **signing certificate**, **verification truststore** và **encryption recipient certificate**. Với encryption, tính tới backlog messages cần private key đời cũ để decrypt.
+Distinguish rotating a **signing certificate**, a **verification truststore**, and an **encryption recipient certificate**. For encryption, account for backlogged messages still needing the old private key for decryption.
 
-### Bài tập 8 — Tách nhiều partner để tránh nhầm trust
+### Exercise 8 — Separating Multiple Partners to Prevent Trust Confusion
 
-Một ứng dụng gọi hai đối tác A và B, đều có certificates hợp lệ từ cùng một CA. Chứng minh:
+An application calls partners A and B, both holding valid certificates from the same CA. Prove:
 
-- Request từ A chỉ được xử lý ở endpoint/profile của A.
-- Certificate của B không được dùng để chứng minh quyền của A.
-- Không thay `securementUsername` trên một singleton interceptor khi request đồng thời.
-- Domain authorization vẫn kiểm tra tenant và account sau signature validation.
-- Các truststore/profiles có owner và chính sách rotation độc lập.
+- Requests from A are processed only under A's endpoint/profile.
+- B's certificate cannot authenticate requests on A's behalf.
+- `securementUsername` is never mutated on a singleton interceptor during concurrent requests.
+- Domain authorization still checks tenant and account after signature validation.
+- Truststores/profiles have independent owners and rotation policies.
 
-Thiết kế negative test cho signer B gọi operation chỉ dành cho A.
+Design a negative test where signer B invokes an operation restricted to A.
 
-### Bài tập 9 — Troubleshooting theo biểu hiện
+### Exercise 9 — Symptom-Based Troubleshooting
 
-Một SOAP client xuất hiện lần lượt:
+A SOAP client encounters these errors one by one:
 
 ```text
 1. UnrecoverableKeyException
@@ -1867,37 +1867,37 @@ Một SOAP client xuất hiện lần lượt:
 5. Cannot find certificate for alias
 ```
 
-Với mỗi lỗi, hãy xác định:
+For each error, identify:
 
-- Tầng gây lỗi: keystore, XML signature, TLS, timestamp hay alias.
-- Cấu hình cần kiểm tra đầu tiên.
-- Test độc lập chứng minh nguyên nhân.
-- Thông tin được phép log và điều phải che.
-- Có được retry không? Nếu có, điều kiện nào làm retry an toàn?
+- Failing layer: keystore, XML signature, TLS, timestamp, or alias.
+- First configuration setting to inspect.
+- Independent test proving root cause.
+- Details safe to log vs details that must be masked.
+- Whether retrying is safe, and under what conditions.
 
-Không sửa bằng cách tắt TLS verification hoặc `validationActions`.
+Never fix these by disabling TLS verification or `validationActions`.
 
-### Bài tập 10 — Từ XSD tới kiểm thử security contract
+### Exercise 10 — From XSD to Security Contract Testing
 
-Tạo XSD `SubmitPaymentRequest` tương tự phần 21; WSDL SOAP 1.1 document/literal với `soapAction` đã định nghĩa. Sau đó:
+Build a `SubmitPaymentRequest` XSD similar to section 21 and a SOAP 1.1 document/literal WSDL with a defined `soapAction`. Then:
 
-1. Generate JAXB request/response.
-2. Cấu hình Spring-WS client, endpoint và `CryptoFactoryBean` test.
-3. Công bố một security profile có Timestamp + Signature và signed Body.
-4. Chạy request hợp lệ; xác minh XML Body schema và WSS4J verification.
-5. Chạy request sai XSD nhưng có chữ ký hợp lệ: phải bị từ chối vì **contract validation**.
-6. Chạy request đúng XSD nhưng signer không trusted: phải bị từ chối vì **security validation**.
-7. Chạy request từ signer trusted nhưng không có quyền thanh toán: phải bị từ chối vì **authorization**.
-8. Chạy test timeout/retry để kiểm tra `clientRequestId`/idempotency, không đồng nhất với `wsu:Timestamp`.
+1. Generate JAXB request/response classes.
+2. Configure a Spring-WS client, endpoint, and test `CryptoFactoryBean`s.
+3. Publish a security profile requiring Timestamp + Signature and a signed Body.
+4. Send a valid request; verify XML Body schema and WSS4J verification.
+5. Send an XSD-invalid request with a valid signature: must fail **contract validation**.
+6. Send an XSD-valid request with an untrusted signer: must fail **security validation**.
+7. Send a request from a trusted signer lacking payment permission: must fail **authorization**.
+8. Run timeout/retry tests checking `clientRequestId`/idempotency, distinct from `wsu:Timestamp`.
 
-Mục tiêu là chứng minh **XSD/WSDL, WS-Security và business authorization** là ba lớp kiểm tra khác nhau, tất cả đều bắt buộc trong một SOAP operation nhạy cảm.
+The goal is to prove **XSD/WSDL, WS-Security, and business authorization** are three distinct validation layers, all mandatory for sensitive SOAP operations.
 
-## 26. Tổng kết
+## 26. Summary
 
-**`CryptoFactoryBean` giúp Spring-WS tạo và quản lý một bean `Crypto` của Apache WSS4J từ cấu hình keystore/provider.** `Crypto` cung cấp khả năng truy xuất khóa/chứng chỉ và kiểm tra trust, còn `Wss4jSecurityInterceptor` điều phối **securement outbound** và **validation inbound** theo WS-Security actions đã thống nhất với đối tác.
+**`CryptoFactoryBean` lets Spring-WS build and manage an Apache WSS4J `Crypto` bean from keystore/provider configuration.** `Crypto` provides key/certificate retrieval and trust checks, while `Wss4jSecurityInterceptor` orchestrates **outbound securement** and **inbound validation** per the WS-Security actions agreed with your partner.
 
-Điểm cần nhớ nhất là **đúng khóa cho đúng hướng và đúng mục đích**: private key của mình dùng ký outbound hoặc giải mã inbound; public certificate của đối tác dùng verify signature hoặc encrypt outbound, nhưng **xác minh chữ ký phải gắn với trust và identity policy**, không chỉ kiểm tra toán học. Signing alias, key password, KeyStore type, certificate chain và truststore là những chi tiết vận hành phải được test, không suy đoán.
+The central principle is **matching the right key to the right direction and purpose**: your private key signs outbound or decrypts inbound; a partner's public certificate verifies signatures or encrypts outbound—yet **signature verification must be paired with trust and identity policies**, not mere math checks. Signing aliases, key passwords, `KeyStore` types, certificate chains, and truststores are operational details that must be tested, never guessed.
 
-**TLS/mTLS và WS-Security là hai lớp khác nhau.** HTTPS bảo vệ kết nối; XML Signature/Encryption bảo vệ những phần SOAP message được chỉ định theo policy. XSD/WSDL vẫn quyết định XML contract, JAXB ánh xạ payload, endpoint/service thực thi validation và authorization, còn SOAP Fault chỉ nên công bố thông tin lỗi an toàn. Không ký rồi cho XSLT thay nội dung, không tin một certificate chỉ vì nó nằm trong SOAP Header và không xem timestamp như idempotency key.
+**TLS/mTLS and WS-Security are two distinct layers.** HTTPS secures the transport connection; XML Signature/Encryption secures designated SOAP message parts per policy. XSD/WSDL still governs the XML contract, JAXB marshals payloads, endpoints/services enforce validation and authorization, and SOAP Faults must expose only safe error details. Never sign and let XSLT mutate content afterward, never trust a certificate merely because it sits in the SOAP Header, and never treat a timestamp as an idempotency key.
 
-Một tích hợp doanh nghiệp ổn định cần thêm **certificate rotation có overlap, secret management, monitoring expiry, fail-closed configuration, kiểm thử chữ ký bị sửa, signer không đáng tin, SOAP Fault không lộ secret, interop test và kiểm thử concurrency**. Khi những điều này được chứng minh bằng test trên Spring-WS/WSS4J thật, `CryptoFactoryBean` không chỉ là cấu hình mở một file chứng chỉ, mà trở thành thành phần được kiểm soát trong ranh giới tin cậy của dịch vụ SOAP.
+A resilient enterprise integration further requires **overlapping certificate rotation, secret management, expiry monitoring, fail-closed configs, tamper tests, untrusted-signer tests, secret-safe SOAP Faults, interop testing, and concurrency tests**. Once verified against real Spring-WS/WSS4J behavior, `CryptoFactoryBean` becomes a well-controlled component within the SOAP service's trust boundary rather than just file-loading boilerplate.

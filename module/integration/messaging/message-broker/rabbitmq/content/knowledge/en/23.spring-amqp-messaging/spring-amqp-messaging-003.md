@@ -1,33 +1,33 @@
-# MessageConverter cho JSON và thống nhất hợp đồng dữ liệu trong Spring AMQP
+# MessageConverter for JSON and Data Contract Alignment in Spring AMQP
 
-Trong hệ thống RabbitMQ, producer có thể được viết bằng Java/Spring Boot còn consumer chạy bằng Java, Python hoặc một ngôn ngữ khác. Producer biết cách tạo đối tượng `OrderCreated` trong bộ nhớ, nhưng RabbitMQ **chỉ vận chuyển bytes và metadata**; broker không hiểu Java class, không kiểm tra JSON có đủ trường và không tự chuyển đối tượng thành một hợp đồng dữ liệu chung.
+In a RabbitMQ system, the producer might be written in Java/Spring Boot while the consumer runs in Java, Python, or another language. The producer knows how to instantiate an `OrderCreated` object in memory, but RabbitMQ **only transports bytes and metadata**; the broker does not understand Java classes, does not validate that JSON has all required fields, and does not automatically turn objects into a shared data contract.
 
-**`MessageConverter` của Spring AMQP** giúp chuyển đối tượng Java thành message gửi lên RabbitMQ và chuyển message nhận được thành đối tượng cho `@RabbitListener`. Để hai dịch vụ tương tác lâu dài, ngoài cấu hình converter còn phải thống nhất **cấu trúc JSON, tên sự kiện, version, kiểu dữ liệu, encoding, quy tắc tương thích và cách xử lý message không hợp lệ**.
+**Spring AMQP's `MessageConverter`** converts Java objects into messages sent to RabbitMQ and converts received messages into objects for `@RabbitListener`. For two services to interact reliably over time, beyond configuring the converter, they must agree on the **JSON structure, event name, version, data types, encoding, compatibility rules, and handling of invalid messages**.
 
-Bài học thuộc chương **Gửi nhận với Spring AMQP** của module RabbitMQ, sử dụng Spring Boot, `RabbitTemplate` và `@RabbitListener` trên giao thức **AMQP 0-9-1**. Đây là cách xử lý message body của Spring AMQP, khác với Java serialization thuần và không phải API riêng của RabbitMQ Streams.
+This lesson belongs to the **Messaging with Spring AMQP** chapter of the RabbitMQ module, using Spring Boot, `RabbitTemplate`, and `@RabbitListener` over the **AMQP 0-9-1** protocol. This is Spring AMQP's message body handling approach, distinct from raw Java serialization and not the dedicated API for RabbitMQ Streams.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt message body, message properties, application headers và Java DTO.
-- Hiểu `SimpleMessageConverter` mặc định và cách sử dụng JSON `MessageConverter`.
-- Cấu hình JSON converter cho `RabbitTemplate` và `@RabbitListener` trong Spring Boot.
-- Thiết kế một hợp đồng `orders.created` tự mô tả, có `eventId`, `schemaVersion` và payload rõ ràng.
-- Phân biệt `contentType`, `__TypeId__` và kiểu được suy ra từ tham số listener.
-- Xử lý message JSON đến từ dịch vụ không dùng Spring, kiểm soát mapping kiểu và hạn chế rủi ro deserialization.
-- Thay đổi schema mà vẫn hỗ trợ consumer cũ, phân loại lỗi chuyển đổi và tránh vòng lặp requeue vô hạn.
+- Distinguish message body, message properties, application headers, and Java DTOs.
+- Understand the default `SimpleMessageConverter` and how to use a JSON `MessageConverter`.
+- Configure a JSON converter for `RabbitTemplate` and `@RabbitListener` in Spring Boot.
+- Design a self-describing `orders.created` contract with `eventId`, `schemaVersion`, and a clear payload.
+- Distinguish `contentType`, `__TypeId__`, and types inferred from listener parameters.
+- Handle JSON messages arriving from non-Spring services, control type mapping, and mitigate deserialization risks.
+- Evolve schemas while still supporting older consumers, classify conversion errors, and avoid infinite requeue loops.
 
-## 2. Vì sao không nên gửi trực tiếp Java object như một định dạng liên dịch vụ?
+## 2. Why Shouldn't You Send Raw Java Objects as an Inter-Service Format?
 
-Một cách làm dễ gặp là để Spring dùng converter mặc định, gửi một đối tượng `Serializable` và mong dịch vụ khác giải mã đúng. Cách đó có những hạn chế:
+A common pitfall is letting Spring use the default converter, sending a `Serializable` object, and expecting another service to decode it properly. That approach has limitations:
 
-1. Consumer phải biết Java class, package, version class và cơ chế Java serialization tương thích.
-2. Dịch vụ Python/Node.js không thể dùng trực tiếp Java serialized bytes như JSON.
-3. Đổi tên class hoặc refactor package có thể làm hỏng việc đọc dữ liệu cũ.
-4. Java deserialization trên dữ liệu không đáng tin cậy có rủi ro bảo mật; không nên coi serialized Java object là chuẩn giao tiếp giữa các service.
+1. The consumer must know the exact Java class, package, class version, and compatible Java serialization mechanism.
+2. Python/Node.js services cannot directly consume Java serialized bytes the way they do JSON.
+3. Renaming a class or refactoring a package can break reading older data.
+4. Java deserialization on untrusted data poses security risks; serialized Java objects should not be treated as an inter-service communication standard.
 
-JSON là một lựa chọn phổ biến vì nội dung có thể kiểm tra bằng mắt, hỗ trợ nhiều ngôn ngữ và dễ xây dựng schema/contract test. Tuy nhiên **JSON chỉ giải quyết cách biểu diễn**, không tự xác định ngữ nghĩa nghiệp vụ hoặc bảo đảm tương thích ngược.
+JSON is a popular choice because its content is human-readable, supported across many languages, and straightforward for schema/contract testing. However, **JSON only solves representation**; it does not automatically define business semantics or guarantee backward compatibility.
 
 ```mermaid
 flowchart LR
@@ -39,47 +39,47 @@ flowchart LR
     CONV2 --> LISTEN["Billing @RabbitListener<br/>OrderCreatedV1 DTO"]
 ```
 
-**RabbitMQ không chạy MessageConverter.** Chuyển đổi chỉ diễn ra ở producer/consumer. Broker route message theo exchange, routing key và binding, độc lập với việc body có JSON hợp lệ hay không.
+**RabbitMQ does not run MessageConverter.** Conversion happens only on the producer/consumer side. The broker routes messages by exchange, routing key, and binding, independent of whether the body contains valid JSON.
 
-## 3. Những thành phần của một message cần phân biệt
+## 3. Message Parts You Need to Distinguish
 
-Một AMQP message thường có **body** và **properties**, trong đó có thể chứa **headers**. Khi Spring chuyển đổi message, các phần này phục vụ mục đích khác nhau:
+An AMQP message typically has a **body** and **properties**, which can include **headers**. When Spring converts a message, these parts serve different purposes:
 
-| Thành phần | Nội dung ví dụ | Công dụng |
+| Part | Example Content | Purpose |
 | --- | --- | --- |
-| Body | `{"eventId":"e-001","eventType":"orders.created",...}` | Dữ liệu nghiệp vụ theo schema JSON |
-| `contentType` | `application/json` | Gợi ý định dạng của body cho consumer |
-| `contentEncoding` | `UTF-8` nếu được chỉ định | Hỗ trợ giải mã bytes thành ký tự; phải thống nhất encoding |
-| Routing key | `orders.created` | Định tuyến qua exchange; **không nằm trong JSON body** |
-| `messageId` | `e-001` | Định danh message cho quan sát, dedup; không tự tạo exactly-once |
-| Header ứng dụng | `event-type=orders.created`, `schema-version=1` | Metadata ổn định, không phụ thuộc Java package |
-| Header Spring | `__TypeId__` và các header kiểu liên quan | Trợ giúp Spring converter khi chọn Java class để deserialize |
+| Body | `{"eventId":"e-001","eventType":"orders.created",...}` | Business data following the JSON schema |
+| `contentType` | `application/json` | Hints the body format to the consumer |
+| `contentEncoding` | `UTF-8` if specified | Helps decode bytes into characters; encoding must be agreed upon |
+| Routing key | `orders.created` | Routing through the exchange; **not inside the JSON body** |
+| `messageId` | `e-001` | Message identifier for observability and dedup; does not by itself create exactly-once |
+| Application header | `event-type=orders.created`, `schema-version=1` | Stable metadata, independent of Java packages |
+| Spring header | `__TypeId__` and related type headers | Assists Spring converter in picking a Java class for deserialization |
 
-Đừng coi `__TypeId__` chứa tên đầy đủ của Java class (ví dụ `com.example.orders.OrderCreatedV1`) là hợp đồng liên dịch vụ. Producer Java có thể thay package, trong khi dịch vụ khác không biết class đó. **Hợp đồng công khai nên dựa trên JSON schema và tên sự kiện/version ổn định.**
+Do not treat `__TypeId__` containing a fully qualified Java class name (such as `com.example.orders.OrderCreatedV1`) as an inter-service contract. The Java producer might change its package, while other services have no knowledge of that class. **Public contracts should rely on JSON schemas and stable event names/versions.**
 
-## 4. Spring AMQP xử lý message qua hai lớp chuyển đổi
+## 4. Spring AMQP Processes Messages Through Two Conversion Layers
 
-Với `RabbitTemplate.convertAndSend(...)`, converter biến một đối tượng Java thành `org.springframework.amqp.core.Message`; khi nhận, converter thực hiện chiều ngược lại.
+With `RabbitTemplate.convertAndSend(...)`, the converter turns a Java object into an `org.springframework.amqp.core.Message`; on receipt, the converter performs the reverse.
 
-Với một `@RabbitListener`, có thể có **hai giai đoạn**:
+With a `@RabbitListener`, there can be **two stages**:
 
-1. **AMQP message conversion:** từ bytes cùng AMQP properties sang đối tượng Java hay payload mà Spring Messaging hiểu. Giai đoạn này do `org.springframework.amqp.support.converter.MessageConverter` đảm nhiệm.
-2. **Method argument conversion:** từ payload đã chuyển đổi sang kiểu tham số của method listener nếu còn cần chuyển đổi. Đây là cơ chế của Spring Messaging/`ConversionService`.
+1. **AMQP message conversion:** from bytes and AMQP properties to a Java object or payload understood by Spring Messaging. This stage is handled by `org.springframework.amqp.support.converter.MessageConverter`.
+2. **Method argument conversion:** from the converted payload to the listener method's parameter type if further conversion is needed. This is handled by Spring Messaging/`ConversionService`.
 
-Hai interface tên gần giống nhau nhưng thuộc những package khác nhau; cần dùng đúng loại converter ở đúng giai đoạn.
+These two similarly named interfaces reside in different packages; make sure to use the right converter at the right stage.
 
-| Converter | Hành vi phổ biến | Khi nên dùng |
+| Converter | Common Behavior | When to Use |
 | --- | --- | --- |
-| `SimpleMessageConverter` | Nhận/gửi `String`, `byte[]`; hỗ trợ Java serialization trong những điều kiện nhất định | Payload text/bytes đơn giản, không yêu cầu chuyển DTO JSON |
-| `JacksonJsonMessageConverter` | Jackson 3 chuyển object ↔ JSON; Spring AMQP 4.x | Dự án Spring AMQP 4.x / Spring Boot tương ứng |
-| `Jackson2JsonMessageConverter` | Jackson 2 chuyển object ↔ JSON; thường gặp ở Spring AMQP 3.x | Dự án Spring AMQP 3.x |
-| `ContentTypeDelegatingMessageConverter` | Chọn converter theo `contentType` | Một hệ thống cần nhận nhiều định dạng khác nhau |
+| `SimpleMessageConverter` | Receives/sends `String`, `byte[]`; supports Java serialization under specific conditions | Simple text/bytes payloads without DTO JSON conversion |
+| `JacksonJsonMessageConverter` | Jackson 3 converts object ↔ JSON; Spring AMQP 4.x | Spring AMQP 4.x / matching Spring Boot projects |
+| `Jackson2JsonMessageConverter` | Jackson 2 converts object ↔ JSON; common in Spring AMQP 3.x | Spring AMQP 3.x projects |
+| `ContentTypeDelegatingMessageConverter` | Selects converter based on `contentType` | A system that needs to accept multiple different formats |
 
-**Lưu ý về phiên bản:** Spring AMQP 4.x giới thiệu `JacksonJsonMessageConverter` dựa trên Jackson 3; các API `Jackson2JsonMessageConverter` và `AbstractJackson2MessageConverter` từ thời Jackson 2 được đánh dấu deprecated for removal trong nhánh 4.x. Không sao chép import `JacksonJsonMessageConverter` vào dự án Spring AMQP 3.x chưa có class này. Hãy dùng phiên bản starter và thư viện do Spring Boot BOM tương ứng quản lý.
+**Version note:** Spring AMQP 4.x introduces `JacksonJsonMessageConverter` based on Jackson 3; the legacy Jackson 2 APIs `Jackson2JsonMessageConverter` and `AbstractJackson2MessageConverter` are marked deprecated for removal in the 4.x branch. Do not copy an import for `JacksonJsonMessageConverter` into a Spring AMQP 3.x project where the class does not exist. Use the starter and library versions managed by your corresponding Spring Boot BOM.
 
-## 5. Thiết kế hợp đồng JSON: sự kiện đơn hàng được tạo
+## 5. Designing a JSON Contract: Order Created Event
 
-Giả sử `order-service` publish sự kiện `orders.created` để `billing-service` lập hóa đơn. Ta thống nhất một **event envelope** với trường nhận dạng, version và phần dữ liệu cụ thể.
+Suppose `order-service` publishes an `orders.created` event so `billing-service` can create an invoice. We define an **event envelope** with identifying fields, version, and the specific data payload.
 
 ```json
 {
@@ -95,36 +95,36 @@ Giả sử `order-service` publish sự kiện `orders.created` để `billing-s
 }
 ```
 
-| Trường | Kiểu JSON | Ý nghĩa/quy tắc |
+| Field | JSON Type | Meaning / Rule |
 | --- | --- | --- |
-| `eventId` | string | ID duy nhất, ổn định khi retry, để idempotency |
-| `eventType` | string | Tên sự kiện ổn định: `orders.created` |
-| `schemaVersion` | integer | Version của contract JSON; bắt đầu từ `1` |
-| `occurredAt` | string | Thời gian xảy ra theo ISO 8601/RFC 3339, UTC (ký hiệu `Z`) |
-| `data.orderId` | string | Khóa đơn hàng của hệ thống phát sự kiện |
-| `data.amountMinor` | integer | Số tiền ở đơn vị nhỏ nhất của đồng tiền; tránh float cho tiền tệ |
-| `data.currency` | string | Mã tiền tệ ISO 4217, ví dụ `VND` |
+| `eventId` | string | Unique ID, stable across retries, for idempotency |
+| `eventType` | string | Stable event name: `orders.created` |
+| `schemaVersion` | integer | JSON contract version; starts at `1` |
+| `occurredAt` | string | Occurrence timestamp in ISO 8601/RFC 3339, UTC (`Z` suffix) |
+| `data.orderId` | string | Order key from the emitting system |
+| `data.amountMinor` | integer | Monetary amount in the currency's smallest unit; avoid floats for currency |
+| `data.currency` | string | ISO 4217 currency code, e.g., `VND` |
 
-Với `VND`, đơn vị nhỏ nhất thường có 0 chữ số thập phân, nên `129900` ở ví dụ là 129.900 VND. Với `USD`, giá trị `1299` sẽ biểu thị 12,99 USD nếu dùng cents. **Cách hiểu `amountMinor` phải được ghi trong contract**; không để consumer tự đoán.
+For `VND`, the smallest unit usually has 0 decimal places, so `129900` in the example represents 129,900 VND. For `USD`, a value of `1299` represents 12.99 USD when using cents. **How `amountMinor` is interpreted must be documented in the contract**; do not leave the consumer to guess.
 
-### 5.1. Hợp đồng cần mô tả cả ngoài JSON
+### 5.1. The Contract Must Also Describe Non-JSON Details
 
-Những thông tin sau cũng thuộc hợp đồng giao tiếp:
+The following details are also part of the communication contract:
 
 - Exchange: `orders.events`; routing key: `orders.created`.
-- `contentType=application/json`; body được mã hóa UTF-8.
-- `eventType` và `schemaVersion` là thông tin **trong body**; header chỉ là bản sao thuận tiện nếu hai phía đồng ý duy trì.
-- Thứ tự message giữa các queue/consumer không được mặc định bảo đảm trên toàn hệ thống.
-- Một `eventId` có thể được giao lại sau lỗi ack/connection hoặc được producer retry; consumer phải idempotent.
-- Các trường bắt buộc/không bắt buộc, giá trị mặc định, giới hạn độ dài, dạng thời gian và chính sách thay đổi schema.
+- `contentType=application/json`; body encoded in UTF-8.
+- `eventType` and `schemaVersion` live **in the body**; headers are only a convenient copy if both sides agree to maintain them.
+- Message ordering across queues/consumers is not guaranteed system-wide by default.
+- The same `eventId` may be redelivered after ack/connection errors or producer retries; the consumer must be idempotent.
+- Required/optional fields, default values, length limits, timestamp format, and schema evolution policy.
 
-**Quan trọng:** DTO Java là một cách triển khai contract, không phải nguồn chân lý duy nhất. Nên version hóa một schema/đặc tả độc lập với cấu trúc package Java khi nhiều team hay nhiều ngôn ngữ cùng trao đổi message.
+**Important:** A Java DTO is one implementation of the contract, not the single source of truth. Version a schema/specification independently of Java package structures when multiple teams or languages exchange messages.
 
-## 6. Cấu hình Spring Boot dùng JSON MessageConverter
+## 6. Configuring Spring Boot to Use a JSON MessageConverter
 
-Trong một dự án Spring Boot dùng `spring-boot-starter-amqp`, khai báo một bean Spring AMQP `MessageConverter`. Spring Boot sẽ gắn bean này vào `RabbitTemplate` được auto-configure và listener container factory mặc định khi phù hợp điều kiện tự cấu hình.
+In a Spring Boot project using `spring-boot-starter-amqp`, declare a Spring AMQP `MessageConverter` bean. Spring Boot attaches this bean to the auto-configured `RabbitTemplate` and default listener container factory when auto-configuration conditions are met.
 
-### 6.1. Ví dụ với Spring AMQP 4.x
+### 6.1. Example with Spring AMQP 4.x
 
 ```java
 package com.example.orders.config;
@@ -144,11 +144,11 @@ public class RabbitJsonConfig {
 }
 ```
 
-`JacksonJsonMessageConverter` sử dụng Jackson 3. Thông thường Spring Boot quản lý phiên bản dependency theo starter; nếu tự chọn version Spring AMQP/Jackson, phải bảo đảm chúng tương thích.
+`JacksonJsonMessageConverter` uses Jackson 3. Normally Spring Boot manages dependency versions via the starter; if selecting Spring AMQP/Jackson versions manually, ensure they are compatible.
 
-### 6.2. Dự án Spring AMQP 3.x
+### 6.2. Spring AMQP 3.x Projects
 
-Trong Spring AMQP 3.x, thay phần bean ở trên bằng:
+In Spring AMQP 3.x, replace the bean above with:
 
 ```java
 import org.springframework.amqp.support.converter.Jackson2JsonMessageConverter;
@@ -161,26 +161,26 @@ MessageConverter jsonMessageConverter() {
 }
 ```
 
-Đây là **lựa chọn theo phiên bản**, không đăng ký cả hai converter JSON và mong framework tự quyết định thứ tự. Cả hai ví dụ đều dùng interface Spring AMQP `org.springframework.amqp.support.converter.MessageConverter`.
+This is a **version-based choice**—do not register both JSON converters and expect the framework to pick the order. Both examples use the Spring AMQP `org.springframework.amqp.support.converter.MessageConverter` interface.
 
-### 6.3. Khi tạo `RabbitTemplate` hoặc listener factory riêng
+### 6.3. When Creating a Custom `RabbitTemplate` or Listener Factory
 
-Nếu bạn tự khởi tạo `RabbitTemplate` không thông qua Spring Boot auto-configuration, hãy truyền converter vào template:
+If you instantiate `RabbitTemplate` manually rather than relying on Spring Boot auto-configuration, pass the converter into the template:
 
 ```java
 RabbitTemplate template = new RabbitTemplate(connectionFactory);
 template.setMessageConverter(jsonMessageConverter);
 ```
 
-Với `SimpleRabbitListenerContainerFactory` tự tạo, cũng cần gọi `factory.setMessageConverter(jsonMessageConverter)`. Ngược lại, nếu dùng auto-configured template và container factory mặc định, bean `MessageConverter` thường được áp dụng tự động; đừng tạo bean thứ hai với cùng trách nhiệm mà không kiểm soát cấu hình.
+For a manually created `SimpleRabbitListenerContainerFactory`, you also need to call `factory.setMessageConverter(jsonMessageConverter)`. Conversely, if using the auto-configured template and default container factory, a `MessageConverter` bean is typically applied automatically; avoid creating a second bean with the same responsibility without controlling configuration.
 
-**Lỗi rất phổ biến:** Producer dùng JSON converter nhưng consumer lại đang sử dụng `SimpleMessageConverter` mặc định. Khi đó `@RabbitListener` mong một DTO có thể nhận `byte[]` hoặc chuyển đổi thất bại. Cần kiểm tra **converter đang được gắn vào cả hai phía**, không chỉ kiểm tra class có nằm trong classpath hay không.
+**Very common mistake:** The producer uses a JSON converter while the consumer still uses the default `SimpleMessageConverter`. In that case, a `@RabbitListener` expecting a DTO may receive `byte[]` or fail conversion. Check **the converter attached on both sides**, not just whether the class is on the classpath.
 
-## 7. Ví dụ hoàn chỉnh: publish DTO và nhận DTO
+## 7. Complete Example: Publishing and Receiving a DTO
 
-Các đoạn mã dưới đây mô tả các file Java trong cùng dự án Spring Boot AMQP 0-9-1. Dùng cấu hình converter Spring AMQP 4.x ở phần 6.1; với Spring AMQP 3.x, thay bean như phần 6.2. Ví dụ dùng các string thời gian ISO 8601 để thể hiện trực tiếp contract, tránh phụ thuộc cấu hình bổ sung cho kiểu ngày giờ trong JSON mapper.
+The snippets below describe Java files within the same Spring Boot AMQP 0-9-1 project. Use the Spring AMQP 4.x converter configuration from Section 6.1; for Spring AMQP 3.x, substitute the bean from Section 6.2. The example uses ISO 8601 time strings to represent the contract directly, avoiding extra configuration for date/time types in the JSON mapper.
 
-### 7.1. Java records biểu diễn contract
+### 7.1. Java Records Representing the Contract
 
 **`OrderCreatedData.java`**
 
@@ -208,9 +208,9 @@ public record OrderCreatedV1(
 }
 ```
 
-Java `record` phù hợp làm DTO bất biến trong ví dụ này. JSON mapper của Spring AMQP sẽ ánh xạ tên các record component sang các property JSON theo cấu hình mặc định. Nếu cần tùy biến đặt tên, ví dụ từ `orderId` sang `order_id`, hai team phải thống nhất naming strategy hoặc sử dụng annotation JSON tương ứng; không được đổi tùy tiện chỉ ở một phía.
+Java `record`s make suitable immutable DTOs in this example. Spring AMQP's JSON mapper maps record component names to JSON properties using default settings. If naming customization is needed—for instance, `orderId` to `order_id`—both teams must agree on a naming strategy or use corresponding JSON annotations; do not change it unilaterally on one side.
 
-### 7.2. Khai báo exchange, queue và binding
+### 7.2. Declaring the Exchange, Queue, and Binding
 
 **`RabbitTopologyConfig.java`**
 
@@ -251,11 +251,11 @@ public class RabbitTopologyConfig {
 }
 ```
 
-Spring Boot cấu hình `RabbitAdmin`/`AmqpAdmin` để có thể khai báo topology từ các bean `Queue`, `Exchange` và `Binding` khi kết nối được thiết lập. Việc queue tồn tại hay chưa, quyền trong vhost và tính tương thích của thuộc tính vẫn phải được kiểm tra riêng.
+Spring Boot configures `RabbitAdmin`/`AmqpAdmin` to declare topology from `Queue`, `Exchange`, and `Binding` beans when the connection is established. Whether the queue already exists, vhost permissions, and attribute compatibility must still be verified separately.
 
-Đây là queue **quorum** vì ví dụ nhắm tới dữ liệu nghiệp vụ quan trọng. Nếu bạn đã có queue cùng tên kiểu `classic`, khai báo lại có thể gây lỗi `406 PRECONDITION_FAILED`. Hãy dùng vhost test riêng; đổi kiểu queue cần migration có chủ đích.
+This is a **quorum** queue because the example targets critical business data. If a `classic` queue with the same name already exists, redeclaring it can trigger `406 PRECONDITION_FAILED`. Use a separate test vhost; changing queue types requires an intentional migration.
 
-### 7.3. Publisher dùng `convertAndSend`
+### 7.3. Publisher Using `convertAndSend`
 
 **`OrderCreatedPublisher.java`**
 
@@ -294,7 +294,7 @@ public class OrderCreatedPublisher {
                 "orders.created",
                 event,
                 message -> {
-                    // Metadata độc lập với Java FQCN, được các service cùng hiểu.
+                    // Metadata independent of Java FQCN, understood across services.
                     var properties = message.getMessageProperties();
                     properties.setMessageId(event.eventId());
                     properties.setHeader("event-type", event.eventType());
@@ -305,11 +305,11 @@ public class OrderCreatedPublisher {
 }
 ```
 
-`RabbitTemplate.convertAndSend` gọi JSON converter để tạo body là JSON bytes; converter cũng thiết lập `contentType` phù hợp. Đoạn `MessagePostProcessor` bổ sung `messageId` và header nghiệp vụ. Spring converter có thể thêm các header `__TypeId__` phục vụ ánh xạ Java type, nhưng **không dùng chúng như phần bắt buộc của contract giữa nhiều ngôn ngữ**.
+`RabbitTemplate.convertAndSend` invokes the JSON converter to produce a JSON byte body; the converter also sets the appropriate `contentType`. The `MessagePostProcessor` adds `messageId` and business headers. Spring converters may add `__TypeId__` headers for Java type mapping, but **do not rely on them as a required part of a polyglot contract**.
 
-**Chú ý về idempotency:** `eventId` trong ví dụ được tạo khi tạo sự kiện. Trong ứng dụng thực tế, nếu publish thất bại và cần retry **cùng một sự kiện**, phải giữ nguyên event object và `eventId` (ví dụ lưu bằng outbox) thay vì gọi lại method này để sinh một UUID khác. Nếu không, consumer sẽ không nhận ra hai lần gửi là cùng sự kiện.
+**Note on idempotency:** `eventId` in the example is generated when creating the event. In a real application, if publishing fails and **the exact same event** needs to be retried, preserve the original event object and `eventId` (e.g., stored via an outbox) instead of calling this method again to generate a different UUID. Otherwise, the consumer will not recognize the two deliveries as the same event.
 
-### 7.4. Consumer nhận trực tiếp DTO
+### 7.4. Consumer Receiving the DTO Directly
 
 **`BillingOrderCreatedListener.java`**
 
@@ -335,47 +335,47 @@ public class BillingOrderCreatedListener {
                 || event.data().orderId().isBlank()
                 || event.data().amountMinor() < 0) {
 
-            // Bản ghi không đáp ứng contract, cần cách ly để điều tra.
+            // Record fails contract validation; quarantine for investigation.
             throw new AmqpRejectAndDontRequeueException(
                     "Invalid orders.created v1 event");
         }
 
-        // Trong production: xử lý idempotent theo event.eventId(),
-        // ghi nghiệp vụ trong transaction rồi mới cho phép container ack.
+        // In production: idempotent processing by event.eventId(),
+        // persist business state inside a transaction before letting container ack.
         System.out.println("Create billing record for order "
                 + event.data().orderId());
     }
 }
 ```
 
-Với `@RabbitListener` đặt trên **method** có một tham số payload DTO cụ thể, Spring AMQP có thể suy ra kiểu `OrderCreatedV1` từ chữ ký listener. Vì vậy, ngay cả khi một publisher ngoài Spring không thêm `__TypeId__` nhưng có JSON phù hợp, consumer vẫn có cơ hội deserialize trực tiếp sang DTO.
+With `@RabbitListener` placed on a **method** taking a single concrete DTO payload parameter, Spring AMQP can infer the `OrderCreatedV1` type from the listener signature. Thus, even if a non-Spring publisher omits `__TypeId__` while sending matching JSON, the consumer can still deserialize directly into the DTO.
 
-Đoạn code chỉ minh họa luồng chuyển đổi và validation cơ bản, chưa triển khai database, transaction và idempotency. `AmqpRejectAndDontRequeueException` yêu cầu container từ chối message mà không requeue; message được đưa tới **dead-letter exchange** nếu queue có cấu hình DLX phù hợp, nếu không có thể bị loại bỏ. Phải chuẩn bị DLX/DLQ thực tế trước khi muốn cách ly message lỗi.
+This snippet only illustrates the conversion flow and basic validation; it does not implement database persistence, transactions, or idempotency. `AmqpRejectAndDontRequeueException` tells the container to reject the message without requeuing; the message goes to a **dead-letter exchange** if the queue has an appropriate DLX configured, or otherwise may be dropped. Set up an actual DLX/DLQ before expecting failed messages to be quarantined.
 
-## 8. Header kiểu `__TypeId__` và loại được suy ra từ listener
+## 8. The `__TypeId__` Type Header and Listener-Inferred Types
 
-Spring JSON converter có thể dùng header chứa thông tin kiểu, đặc biệt khi không biết class đích. Ví dụ mặc định ở một số cách dùng:
+Spring's JSON converter can use headers containing type information, especially when the target class is unknown. Default example in certain usages:
 
 ```text
 contentType: application/json
 __TypeId__: com.example.orders.contract.OrderCreatedV1
 ```
 
-Nếu consumer thuộc package khác, class name trong `__TypeId__` của producer không còn đúng ở phía consumer. Với listener có một payload tham số **concrete**, Spring AMQP mặc định ưu tiên **inferred type** từ method trước header `__TypeId__` trong những điều kiện được hỗ trợ.
+If the consumer resides in a different package, the producer's class name in `__TypeId__` is no longer valid on the consumer side. For listeners with a single **concrete** payload parameter, Spring AMQP by default prefers the **inferred type** from the method over the `__TypeId__` header under supported conditions.
 
-| Bối cảnh consumer | Nguồn xác định kiểu | Lưu ý |
+| Consumer Context | Type Resolution Source | Note |
 | --- | --- | --- |
-| `@RabbitListener` trên method có một tham số `OrderCreatedV1` | Thường suy ra `OrderCreatedV1` | Ít phụ thuộc Java FQCN từ producer |
-| Consumer gọi `RabbitTemplate.receiveAndConvert()` mà không chỉ rõ kiểu | Có thể cần `__TypeId__` hoặc mapper/default type | Thiếu metadata có thể chỉ nhận `Map` |
-| Listener nhận interface/abstract class | Có thể cần type header, custom mapper hoặc custom deserializer | Không mặc định đoán subtype chính xác |
-| `@RabbitListener` trên class, nhiều `@RabbitHandler` | Chọn handler dựa trên payload đã chuyển đổi | Không áp dụng kiểu suy ra như một method listener đơn |
-| Publisher không dùng Spring | Thường chỉ có JSON + `contentType` | Chuẩn hóa contract trước, không yêu cầu bên ngoài gửi Java class name |
+| `@RabbitListener` on method with one `OrderCreatedV1` parameter | Typically inferred as `OrderCreatedV1` | Minimal coupling to producer's Java FQCN |
+| Consumer calls `RabbitTemplate.receiveAndConvert()` without specifying type | May require `__TypeId__` or mapper/default type | Without metadata, may receive only a `Map` |
+| Listener accepts an interface/abstract class | May require type header, custom mapper, or custom deserializer | Does not automatically guess the exact subtype |
+| Class-level `@RabbitListener`, multiple `@RabbitHandler`s | Selects handler based on already-converted payload | Does not apply type inference like a single-method listener |
+| Non-Spring publisher | Usually only JSON + `contentType` | Standardize the contract first; do not require external senders to emit Java class names |
 
-Không được tin tưởng mù quáng vào class name do một publisher không đáng tin gửi trong header. Nếu ứng dụng dùng header-driven type mapping, hãy giới hạn các loại/package được phép hoặc khai báo mapping tên type ổn định. Tránh bật chế độ tin tất cả package (như `*`) khi không kiểm soát được nguồn gửi.
+Never blindly trust class names sent in headers by an untrusted publisher. If an application uses header-driven type mapping, restrict allowed types/packages or declare stable type name aliases. Avoid trusting all packages (such as `*`) when senders are not strictly controlled.
 
-### Mapping tên type ổn định (tùy chọn)
+### Stable Type Name Mapping (Optional)
 
-Khi cần nhiều loại sự kiện trong cùng một luồng và muốn dựa vào type header, có thể map alias nghiệp vụ sang DTO:
+When multiple event types share a single stream and you want to rely on a type header, map business aliases to DTOs:
 
 ```java
 import com.example.orders.contract.OrderCreatedV1;
@@ -392,41 +392,41 @@ JacksonJsonMessageConverter converter = new JacksonJsonMessageConverter();
 converter.setClassMapper(classMapper);
 ```
 
-Đây là minh họa cho **Spring AMQP 4.x**, không phải đoạn bổ sung bắt buộc vào ví dụ đã dùng method listener có kiểu cụ thể. Nếu producer dùng alias này, nó phải cấu hình mapper tương thích để header type thực sự chứa `orders.created.v1`. Contract version trong body vẫn giữ vai trò chính, còn sự lựa chọn dùng type headers cần được cả hai bên thống nhất rõ.
+This illustrates **Spring AMQP 4.x**, and is not a required addition to the concrete-parameter method listener example. If a producer uses this alias, it must configure a compatible mapper so the type header actually carries `orders.created.v1`. The contract version inside the body remains primary, and any reliance on type headers must be explicitly agreed upon by both sides.
 
-## 9. Producer không dùng Spring AMQP vẫn phải gửi đúng metadata
+## 9. Non-Spring AMQP Producers Must Still Send Proper Metadata
 
-Một service Python, Node.js hoặc Java Client thuần có thể publish cùng JSON ở phần 5 mà không biết DTO Java. Cần gửi:
+A Python, Node.js, or raw Java Client service can publish the exact JSON from Section 5 without knowing Java DTOs. It needs to send:
 
 ```text
 exchange: orders.events
 routingKey: orders.created
 properties.contentType: application/json
-properties.contentEncoding: UTF-8 (nếu gửi thuộc tính này)
+properties.contentEncoding: UTF-8 (if setting this property)
 properties.messageId: f722e1a7-831b-4aae-bc3d-6f21c1900010
 headers.event-type: orders.created
 headers.schema-version: 1
-body: UTF-8 bytes của JSON hợp đồng
+body: UTF-8 bytes of the contract JSON
 ```
 
-Theo tài liệu Spring AMQP, Jackson converter có hành vi tương thích nhất định với `contentType` bị bỏ trống hoặc mặc định `application/octet-stream`, nhưng **không nên dựa vào fallback** khi giao tiếp liên ngôn ngữ. Đặt `contentType=application/json` rõ ràng để người vận hành và mọi consumer hiểu đúng body.
+Per Spring AMQP documentation, the Jackson converter has fallback behavior when `contentType` is omitted or defaults to `application/octet-stream`, but **you should not rely on fallback** in cross-language communication. Set `contentType=application/json` explicitly so operators and all consumers interpret the body properly.
 
-Nếu `contentType` không được converter coi là JSON, nó có thể trả raw `byte[]` và listener mong DTO sẽ gặp lỗi chuyển đổi. Nếu có charset trong `contentType`, converter có thể sử dụng charset đó; khi không có, cơ chế fallback phụ thuộc version/cấu hình. Hợp đồng nên dùng UTF-8 nhất quán, tránh gửi JSON UTF-16 bất ngờ chỉ vì một service đang dùng charset mặc định của hệ điều hành.
+If `contentType` is not recognized as JSON by the converter, it may return raw `byte[]` and a listener expecting a DTO will fail conversion. If a charset is specified in `contentType`, the converter can use that charset; when absent, fallback depends on version and configuration. Contracts should consistently standardize on UTF-8 to avoid unexpectedly sending UTF-16 JSON simply due to an OS default charset.
 
-### Test tại tầng message trước khi test RabbitMQ
+### Testing at the Message Layer Before Testing RabbitMQ
 
-Có thể tạo một DTO, gọi `jsonMessageConverter.toMessage(event, new MessageProperties())`, rồi kiểm tra:
+You can instantiate a DTO, call `jsonMessageConverter.toMessage(event, new MessageProperties())`, and verify:
 
-1. `getBody()` giải mã UTF-8 ra JSON với các field đúng.
-2. `getMessageProperties().getContentType()` là `application/json` hoặc một media type JSON tương thích.
-3. `fromMessage(...)` tạo đối tượng thích hợp khi type header/target type được cấu hình đúng.
-4. Giá trị kiểu tiền, thời gian và version không bị thay đổi ngoài ý muốn.
+1. `getBody()` decodes as UTF-8 JSON with the right fields.
+2. `getMessageProperties().getContentType()` is `application/json` or a compatible JSON media type.
+3. `fromMessage(...)` yields the expected object when type headers/target type are properly configured.
+4. Money, timestamp, and version values are not unintentionally altered.
 
-Đây là kiểm tra codec; nó không thay kiểm thử routing, broker persistence, retry và ack của một ứng dụng thật.
+This is a codec check; it does not replace testing routing, broker persistence, retries, and acks in a real application.
 
-## 10. Thống nhất schema và phát triển hợp đồng theo thời gian
+## 10. Aligning Schemas and Evolving Contracts Over Time
 
-Việc hai ứng dụng cùng dùng JSON **không** bảo đảm hai ứng dụng cùng hiểu một sự kiện. Hãy xem ví dụ trước khi thay đổi:
+Two applications both using JSON **does not** guarantee they interpret an event identically. Consider an example before making changes:
 
 ```json
 {
@@ -442,47 +442,47 @@ Việc hai ứng dụng cùng dùng JSON **không** bảo đảm hai ứng dụn
 }
 ```
 
-Consumer cũ có thể còn đọc message **v1** từ queue khi producer mới đã triển khai. Vì thế phải đánh giá tương thích ở cả hai hướng:
+Older consumers may still be reading **v1** messages from the queue after a new producer is deployed. Compatibility must therefore be evaluated in both directions:
 
-- **Backward compatibility:** Consumer mới đọc được message do producer cũ phát ra.
-- **Forward compatibility:** Consumer cũ đọc được message do producer mới phát ra, trong giới hạn schema mà consumer hỗ trợ.
+- **Backward compatibility:** A new consumer can read messages emitted by an old producer.
+- **Forward compatibility:** An old consumer can read messages emitted by a new producer, within the schema scope the consumer supports.
 
-| Thay đổi đề xuất | Nguy cơ | Cách quản lý |
+| Proposed Change | Risk | Management Approach |
 | --- | --- | --- |
-| Thêm field tùy chọn `couponCode` | Consumer cũ có thể từ chối unknown property nếu cấu hình mapper nghiêm ngặt | Kiểm thử old consumer; cho phép bỏ qua field mới có chủ đích |
-| Thêm field bắt buộc `customerId` | Message cũ thiếu field, consumer mới không thể tự suy ra | Có default rõ ràng hoặc tạo schema version mới |
-| Đổi `amountMinor` từ integer sang string | Consumer parse sai hoặc không xử lý được | Xem là thay đổi phá vỡ contract, cần version hóa |
-| Đổi `orderId` thành `id` | Consumer cũ không tìm thấy `orderId` | Dùng giai đoạn song song hoặc phát version mới |
-| Đổi ý nghĩa `orders.created` thành “đã thanh toán” | Sai ngữ nghĩa nghiệp vụ dù JSON vẫn parse được | Tạo sự kiện khác như `orders.paid` |
-| Thay `currency` từ `VND` thành giá trị không chuẩn | Xử lý tiền tệ sai | Validate ISO 4217 và quy ước đơn vị |
-| Đổi định dạng `occurredAt` | Parse sai timezone | Giữ ISO 8601 UTC hoặc version hóa rõ |
+| Add optional field `couponCode` | Old consumers may reject unknown properties if mapper is configured strictly | Test old consumers; intentionally allow ignoring unknown fields |
+| Add required field `customerId` | Old messages lack the field; new consumer cannot infer it | Provide an explicit default or introduce a new schema version |
+| Change `amountMinor` from integer to string | Consumer parses incorrectly or fails | Treat as a breaking contract change; requires versioning |
+| Rename `orderId` to `id` | Old consumer cannot find `orderId` | Use a parallel transition period or emit a new version |
+| Change meaning of `orders.created` to "paid" | Wrong business semantics even though JSON still parses | Create a distinct event such as `orders.paid` |
+| Change `currency` from `VND` to a non-standard value | Incorrect currency processing | Validate ISO 4217 and unit conventions |
+| Change `occurredAt` format | Timezone parsing errors | Keep ISO 8601 UTC or version explicitly |
 
-### 10.1. Chiến lược version hóa
+### 10.1. Versioning Strategy
 
-Có nhiều cách nhưng **chọn một cách và công bố rõ trong contract**:
+Multiple strategies exist, but **pick one and publish it clearly in the contract**:
 
-1. Đặt `schemaVersion` trong body, luôn kiểm tra trước khi xử lý nghiệp vụ; có thể sao chép ra header để lọc/routing.
-2. Nếu thay đổi phá vỡ ngữ nghĩa, dùng eventType/version mới như `orders.created.v2` hoặc tạo queue/binding/handler riêng.
-3. Triển khai consumer có thể đọc version cũ và mới trước, rồi mới cho producer chuyển sang version mới.
-4. Duy trì khả năng xử lý message cũ tồn đọng và message trong DLQ đủ lâu trước khi loại bỏ handler cũ.
+1. Put `schemaVersion` in the body and always check it before business processing; optionally copy it to a header for filtering/routing.
+2. For semantically breaking changes, introduce a new eventType/version such as `orders.created.v2` or create dedicated queues/bindings/handlers.
+3. Deploy consumers capable of reading both old and new versions first, before switching producers to emit the new version.
+4. Keep support for older queued backlog messages and DLQ messages long enough before retiring old handlers.
 
-Không đổi tên Java class rồi tự cho rằng đã phát hành schema version mới. Cũng không nên chỉ nâng version header trong khi body vẫn mang cấu trúc khác.
+Do not rename a Java class and assume you have released a new schema version. Likewise, do not bump a version header alone while leaving the body structure incompatible.
 
-### 10.2. JSON Schema và contract test
+### 10.2. JSON Schema and Contract Tests
 
-Với nhiều đội phát triển, có thể quản lý **JSON Schema** trong repository hoặc schema registry, kèm ví dụ JSON chuẩn. Một contract test hữu ích cần:
+Across multiple teams, maintain **JSON Schemas** in a repository or schema registry alongside canonical JSON examples. Useful contract tests should:
 
-- Khẳng định producer thực sự sinh JSON đúng schema đã công bố.
-- Kiểm tra consumer hiện tại đọc được message từ version trước.
-- Kiểm tra unknown field, missing required field, `null`, empty string và giá trị vượt giới hạn.
-- Chứng minh message lỗi được cách ly, tránh retry vô hạn.
-- Chứng minh cùng `eventId` được giao lại không làm ghi dữ liệu nghiệp vụ lần thứ hai.
+- Verify the producer actually emits JSON conforming to the published schema.
+- Verify the current consumer can read messages from the previous version.
+- Test unknown fields, missing required fields, `null`, empty strings, and out-of-range values.
+- Prove malformed messages are quarantined rather than retried infinitely.
+- Prove redelivery of the same `eventId` does not write business data a second time.
 
-Trong hệ thống có nhiều ngôn ngữ, contract test bằng **raw JSON bytes** giúp phát hiện phụ thuộc ngầm vào metadata Spring `__TypeId__`.
+In polyglot systems, contract tests using **raw JSON bytes** help uncover hidden dependencies on Spring `__TypeId__` metadata.
 
-## 11. Validation không phải chức năng tự động của JSON converter
+## 11. Validation Is Not an Automatic Feature of a JSON Converter
 
-Converter chỉ có nhiệm vụ chuyển đổi representation; một payload JSON hợp lệ như sau vẫn có thể **sai nghiệp vụ**:
+A converter only translates representation; a syntactically valid JSON payload like this can still be **business-invalid**:
 
 ```json
 {
@@ -498,124 +498,124 @@ Converter chỉ có nhiệm vụ chuyển đổi representation; một payload J
 }
 ```
 
-Do đó, consumer cần tách:
+Therefore, consumers must distinguish:
 
-- **Lỗi cú pháp/codec**: JSON không parse được, content type sai, kiểu trường không phù hợp.
-- **Lỗi contract**: thiếu `eventId`, version không hỗ trợ, eventType không đúng, dữ liệu bắt buộc rỗng.
-- **Lỗi nghiệp vụ có thể retry**: database tạm mất kết nối, downstream 503, lock timeout.
-- **Lỗi nghiệp vụ vĩnh viễn**: dữ liệu không hợp lệ dù retry lại, có thể phải đưa vào DLQ để điều tra.
+- **Syntax/codec errors:** unparseable JSON, wrong content type, mismatched field types.
+- **Contract errors:** missing `eventId`, unsupported version, wrong eventType, blank required data.
+- **Retryable business errors:** temporary database disconnect, downstream 503, lock timeout.
+- **Permanent business errors:** invalid data regardless of retries, potentially routed to a DLQ for investigation.
 
-Bạn có thể dùng Bean Validation (thêm `spring-boot-starter-validation`, annotate DTO và `@Valid` tùy phiên bản) hoặc validate trong code như phần 7. **Deserialize thành công không có nghĩa dữ liệu đủ điều kiện để commit nghiệp vụ.**
+You can use Bean Validation (add `spring-boot-starter-validation`, annotate the DTO and use `@Valid` depending on version) or validate in code as in Section 7. **Successful deserialization does not mean the data is fit to commit to business state.**
 
-Đừng ném chung mọi exception vào retry vô hạn. Hãy phân loại lỗi theo khả năng hồi phục và cách xử lý, nhất là với sự kiện thanh toán và hóa đơn.
+Do not throw every exception indiscriminately into infinite retry. Classify errors by recoverability and handling strategy, especially for payment and billing events.
 
-## 12. Xử lý message hỏng, retry và dead-letter
+## 12. Handling Malformed Messages, Retries, and Dead-Letters
 
-Một message JSON sai cấu trúc có thể khiến converter ném exception **trước khi method `@RabbitListener` được gọi**, nên `try/catch` ở trong listener sẽ không bắt được trường hợp này. Spring AMQP có `ConditionalRejectingErrorHandler` mặc định để nhận diện một số lỗi fatal, trong đó có `MessageConversionException`, và reject mà không requeue theo chiến lược mặc định.
+A malformed JSON message can cause the converter to throw an exception **before the `@RabbitListener` method is ever invoked**, so a `try/catch` inside the listener will not catch it. Spring AMQP includes a default `ConditionalRejectingErrorHandler` to detect certain fatal errors, including `MessageConversionException`, and reject them without requeuing under its default strategy.
 
 ```mermaid
 flowchart TD
-    IN["Broker giao AMQP message"] --> C{"Chuyển JSON sang DTO?"}
-    C -->|"Lỗi converter / dữ liệu hỏng"| F["Fatal conversion error<br/>Container error handler"]
-    C -->|"Thành công"| V{"Validate contract?"}
-    V -->|"Sai version / field"| R["Reject without requeue"]
-    V -->|"Hợp lệ"| B{"Xử lý nghiệp vụ?"}
-    B -->|"Thành công"| A["Ack theo container"]
-    B -->|"Lỗi tạm thời"| RETRY["Retry có giới hạn"]
-    F --> DLX{"Queue có DLX?"}
+    IN["Broker delivers AMQP message"] --> C{"Convert JSON to DTO?"}
+    C -->|"Converter error / malformed data"| F["Fatal conversion error<br/>Container error handler"]
+    C -->|"Success"| V{"Validate contract?"}
+    V -->|"Wrong version / field"| R["Reject without requeue"]
+    V -->|"Valid"| B{"Process business logic?"}
+    B -->|"Success"| A["Ack per container"]
+    B -->|"Transient error"| RETRY["Bounded retry"]
+    F --> DLX{"Queue has DLX?"}
     R --> DLX
-    RETRY -->|"Hết retry"| DLX
-    DLX -->|"Có"| DLQ["DLQ để kiểm tra/replay"]
-    DLX -->|"Không"| DROP["Message có thể bị loại bỏ"]
+    RETRY -->|"Retries exhausted"| DLX
+    DLX -->|"Yes"| DLQ["DLQ for inspection/replay"]
+    DLX -->|"No"| DROP["Message may be dropped"]
 ```
 
-**Dead-letter không tự xuất hiện vì bạn đã khai báo JSON converter.** Muốn giữ message bị từ chối, cấu hình DLX/DLQ trong broker theo policy và đảm bảo đường route hợp lệ. Nếu không có dead lettering, một message bị reject không requeue có thể bị loại bỏ.
+**Dead-lettering does not appear automatically just because you declared a JSON converter.** To retain rejected messages, configure a DLX/DLQ on the broker according to policy and verify a valid route exists. Without dead-lettering, a message rejected without requeue may be discarded.
 
-Phân biệt:
+Distinguish clearly:
 
-- JSON sai syntax là lỗi cần xác minh từ producer, không nên thử lại hàng nghìn lần cùng bytes.
-- Database tạm không sẵn sàng là lỗi có thể retry; dùng backoff, giới hạn lần và chính sách xử lý khi hết lần.
-- Nếu listener đã ghi thành công rồi lỗi trước ack, message có thể được giao lại; xử lý theo `eventId` phải idempotent.
+- Malformed JSON syntax is an issue to investigate on the producer side, not something to retry thousands of times with the same bytes.
+- Temporary database unavailability is retryable; use backoff, attempt limits, and an exhaustion policy.
+- If the listener commits successfully and then fails before acking, the message can be redelivered; processing keyed by `eventId` must be idempotent.
 
-Publisher confirms, consumer acknowledgements, quorum queues và DLQ là những cơ chế **bổ sung độ tin cậy**; chúng không sửa một schema JSON bị thay đổi phá vỡ tương thích.
+Publisher confirms, consumer acknowledgements, quorum queues, and DLQs are **reliability mechanisms**; they do not fix a breaking JSON schema change.
 
-## 13. Cấu hình bảo mật và tính tương tác
+## 13. Security Configuration and Interoperability
 
-Với những message đến từ nguồn bên ngoài, nên:
+For messages arriving from external sources, you should:
 
-1. Kiểm soát ai được publish tới exchange và vhost, dùng TLS khi thích hợp.
-2. Giới hạn kích thước body; kiểm tra đầu vào, giới hạn chuỗi và cấu trúc lồng nhau.
-3. Không thực hiện Java native deserialization của dữ liệu không đáng tin nếu không có biện pháp kiểm soát phù hợp.
-4. Không tin header `__TypeId__` tùy ý để nạp bất kỳ Java class nào; ưu tiên listener DTO cụ thể hoặc allowlist type mapping.
-5. Không đưa mật khẩu, dữ liệu cá nhân hay payload chứa thông tin nhạy cảm vào log lỗi converter.
-6. Thiết lập `contentType`, encoding và schema version chính xác; kiểm thử với producer/consumer khác ngôn ngữ.
+1. Control who can publish to exchanges and vhosts, using TLS where appropriate.
+2. Limit body sizes; validate inputs and bound string lengths and nesting depth.
+3. Never perform Java native deserialization on untrusted data without proper safeguards.
+4. Do not trust arbitrary `__TypeId__` headers to load any Java class; prefer concrete listener DTOs or allowlisted type mappings.
+5. Avoid printing passwords, personal data, or sensitive payloads in converter error logs.
+6. Set `contentType`, encoding, and schema version accurately; test with producers/consumers in different languages.
 
-**Dữ liệu nhạy cảm** trong sự kiện nên được tối thiểu hóa theo mục đích. Chỉ gửi trường mà consumer thực sự cần để thực hiện nghiệp vụ.
+**Sensitive data** in events should be minimized according to purpose. Only include fields the consumer genuinely needs for its business logic.
 
-## 14. Chẩn đoán lỗi thường gặp
+## 14. Common Troubleshooting
 
-| Hiện tượng | Nguyên nhân khả dĩ | Hướng khắc phục |
+| Symptom | Likely Cause | Resolution |
 | --- | --- | --- |
-| `@RabbitListener(OrderCreatedV1)` nhận lỗi conversion | Template và listener dùng converter khác nhau, content type sai | Kiểm tra bean `MessageConverter` và container factory |
-| Consumer nhận `byte[]` thay vì DTO | Body/content type không được xử lý như JSON | Đặt `application/json` và cấu hình Jackson converter |
-| Có lỗi `ClassNotFoundException` theo package của producer | Converter cố dùng `__TypeId__` chứa FQCN không tồn tại | Suy luận kiểu từ listener concrete hoặc dùng alias mapping |
-| Không chọn được `@RabbitHandler` mong muốn | Class-level multi-method listener cần type đã deserialize trước | Dùng mapping type rõ ràng và kiểm tra payload sau conversion |
-| Một số message hỏng bị redeliver mãi | Retry/requeue chưa phân loại lỗi hoặc error handler bị thay | Kiểm tra `ConditionalRejectingErrorHandler` và DLX/DLQ |
-| Deserialize thành công nhưng dữ liệu trống hoặc sai | Thiếu validation / schema khác nhau | Validate contract trước khi xử lý nghiệp vụ |
-| Producer đổi tên field và consumer cũ lỗi | Schema change thiếu kiểm thử tương thích | Tạo version mới hoặc rollout tương thích |
-| Consumer ghi dữ liệu trùng | Replay/redelivery cùng eventId | Áp dụng idempotency bằng unique constraint/transaction |
-| JSON là string nhưng consumer nhận object map | Thiếu target type cụ thể hoặc type metadata | Kiểm tra inferred type và chữ ký `@RabbitListener` |
+| `@RabbitListener(OrderCreatedV1)` hits conversion error | Template and listener use different converters, wrong content type | Check `MessageConverter` bean and container factory |
+| Consumer receives `byte[]` instead of DTO | Body/content type not treated as JSON | Set `application/json` and configure Jackson converter |
+| `ClassNotFoundException` referencing producer package | Converter attempted to use `__TypeId__` containing absent FQCN | Infer type from concrete listener or use alias mapping |
+| Expected `@RabbitHandler` not selected | Class-level multi-method listener needs deserialized type beforehand | Use explicit type mapping and inspect payload post-conversion |
+| Malformed messages redeliver infinitely | Retry/requeue lacks error classification or error handler was replaced | Check `ConditionalRejectingErrorHandler` and DLX/DLQ |
+| Deserialization succeeds but fields are empty or wrong | Missing validation / schema mismatch | Validate contract before business processing |
+| Producer renames field and old consumer fails | Schema change lacked compatibility testing | Create a new version or perform a compatible rollout |
+| Consumer writes duplicate data | Replay/redelivery with same eventId | Enforce idempotency via unique constraint/transaction |
+| JSON is a string but consumer gets an object map | Missing concrete target type or type metadata | Check inferred type and `@RabbitListener` signature |
 
-## 15. Bài thực hành: kiểm chứng converter và hợp đồng dữ liệu
+## 15. Hands-on Lab: Verifying the Converter and Data Contract
 
-**Chuẩn bị:** Spring Boot có `spring-boot-starter-amqp`, RabbitMQ chạy trong vhost test, Java phù hợp Spring Boot version, Jackson converter tương ứng và Management UI (không bắt buộc). Nếu dùng Spring AMQP 4.x, áp dụng `JacksonJsonMessageConverter`; Spring AMQP 3.x dùng `Jackson2JsonMessageConverter`.
+**Prerequisites:** Spring Boot with `spring-boot-starter-amqp`, RabbitMQ running in a test vhost, Java compatible with your Spring Boot version, the matching Jackson converter, and Management UI (optional). For Spring AMQP 4.x, use `JacksonJsonMessageConverter`; for Spring AMQP 3.x, use `Jackson2JsonMessageConverter`.
 
-### Thực hành A — Luồng JSON thành công
+### Exercise A — Successful JSON Flow
 
-1. Tạo hai record `OrderCreatedData` và `OrderCreatedV1`.
-2. Khai báo bean JSON converter, topic exchange `orders.events`, queue `billing.orders.created.v1` và binding `orders.created`.
-3. Gửi sự kiện bằng `OrderCreatedPublisher.publishCreated("ORD-1001", 129900, "VND")`.
-4. Quan sát `BillingOrderCreatedListener.handle(OrderCreatedV1)` nhận DTO với `eventId`, `schemaVersion=1`, `orderId` và `amountMinor` chính xác.
-5. Kiểm tra raw message/body trong môi trường test: JSON UTF-8 và `contentType=application/json`.
+1. Create the two records `OrderCreatedData` and `OrderCreatedV1`.
+2. Declare the JSON converter bean, topic exchange `orders.events`, queue `billing.orders.created.v1`, and binding `orders.created`.
+3. Send an event via `OrderCreatedPublisher.publishCreated("ORD-1001", 129900, "VND")`.
+4. Observe `BillingOrderCreatedListener.handle(OrderCreatedV1)` receiving the DTO with accurate `eventId`, `schemaVersion=1`, `orderId`, and `amountMinor`.
+5. Inspect the raw message/body in the test environment: UTF-8 JSON and `contentType=application/json`.
 
-### Thực hành B — Tương tác với publisher không dùng Spring
+### Exercise B — Interacting with a Non-Spring Publisher
 
-1. Dùng RabbitMQ Management UI hoặc Java Client thuần publish **raw JSON** giống phần 5 tới exchange `orders.events`, routing key `orders.created`, `contentType=application/json`.
-2. Không thêm header `__TypeId__` của Spring.
-3. Xác nhận listener method với tham số `OrderCreatedV1` vẫn nhận được khi Spring JSON converter và chữ ký inferred type được cấu hình đúng.
-4. Thử thay `contentType` bằng `text/plain` và ghi nhận hành vi chuyển đổi/lỗi, sau đó sửa về định dạng hợp đồng.
+1. Use the RabbitMQ Management UI or a raw Java Client to publish **raw JSON** matching Section 5 to exchange `orders.events`, routing key `orders.created`, `contentType=application/json`.
+2. Do not add Spring's `__TypeId__` header.
+3. Verify the listener method with parameter `OrderCreatedV1` still receives it when the Spring JSON converter and inferred type signature are properly configured.
+4. Try changing `contentType` to `text/plain` and note the conversion behavior/error, then restore the contract format.
 
-### Thực hành C — Đổi version và schema
+### Exercise C — Schema and Version Changes
 
-1. Thêm field tùy chọn `couponCode` trong một message mới; kiểm tra consumer cũ có bỏ qua field hay báo lỗi với cấu hình mapper thực tế.
-2. Đổi `schemaVersion` từ 1 thành 2 nhưng chưa cập nhật listener; xác nhận chính sách reject/điều hướng DLQ.
-3. Bỏ `orderId` hoặc đổi `amountMinor` sang chuỗi chữ; đối chiếu lỗi mapping và lỗi validation.
-4. Gửi hai lần cùng `eventId`, rồi bổ sung bảng idempotency hoặc unique constraint để chứng minh không tạo bản ghi nghiệp vụ trùng.
-5. Thiết lập DLX/DLQ trong vhost test và xác nhận message hỏng được lưu để điều tra, thay vì lặp requeue vô hạn.
+1. Add an optional field `couponCode` to a new message; check whether the old consumer ignores the field or errors under your actual mapper settings.
+2. Change `schemaVersion` from 1 to 2 without updating the listener; verify the reject/DLQ routing policy.
+3. Omit `orderId` or change `amountMinor` to a non-numeric string; compare mapping errors against validation errors.
+4. Send the same `eventId` twice, then add an idempotency table or unique constraint to prove no duplicate business record is created.
+5. Set up a DLX/DLQ in the test vhost and confirm malformed messages are retained for investigation instead of looping infinitely via requeue.
 
-**Tiêu chí hoàn thành:** Bạn giải thích được converter xử lý phần nào của message, Spring chọn kiểu DTO như thế nào, vì sao consumer ngoài Spring không cần Java class name, và cách nâng schema mà vẫn không làm mất dữ liệu hoặc xử lý sai sự kiện.
+**Completion criteria:** You can explain which parts of a message the converter processes, how Spring chooses the DTO type, why non-Spring consumers do not need Java class names, and how to evolve schemas without losing data or misprocessing events.
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-Check Questions
 
-1. RabbitMQ có tự parse JSON và ánh xạ nó thành `OrderCreatedV1` không?
-2. Vì sao `SimpleMessageConverter` không phải lựa chọn tốt để trao đổi POJO Java giữa các ngôn ngữ?
-3. Spring AMQP 4.x và 3.x dùng JSON converter nào? Vì sao không hoán đổi import tùy ý?
-4. Sự khác biệt giữa `contentType`, routing key, `eventType` trong body và `__TypeId__` là gì?
-5. Vì sao một `@RabbitListener` có tham số DTO concrete vẫn có thể xử lý JSON không mang `__TypeId__`?
-6. Khi nào phải cấu hình type mapper/alias thay vì chỉ dựa vào kiểu suy luận từ method?
-7. Vì sao `eventId` cần giữ nguyên khi producer retry cùng một sự kiện?
-8. Thêm field tùy chọn có luôn tương thích với mọi consumer cũ không?
-9. Nếu một message sai JSON ngay từ bytes, `try/catch` nằm trong handler có bắt được lỗi conversion đó không?
-10. Reject không requeue có bảo đảm message được giữ trong DLQ không?
-11. Vì sao converter không thay thế schema validation, publisher confirm và consumer ack?
+1. Does RabbitMQ parse JSON and map it into `OrderCreatedV1` itself?
+2. Why is `SimpleMessageConverter` a poor choice for exchanging Java POJOs across languages?
+3. Which JSON converters do Spring AMQP 4.x and 3.x use? Why can't imports be swapped arbitrarily?
+4. What is the difference between `contentType`, routing key, `eventType` in the body, and `__TypeId__`?
+5. Why can a `@RabbitListener` with a concrete DTO parameter still process JSON lacking `__TypeId__`?
+6. When must you configure a type mapper/alias rather than relying solely on method type inference?
+7. Why must `eventId` remain unchanged when a producer retries the same event?
+8. Is adding an optional field always compatible with all legacy consumers?
+9. If a message has invalid JSON bytes from the start, can a `try/catch` inside the handler catch that conversion error?
+10. Does rejecting without requeue guarantee the message is saved in a DLQ?
+11. Why doesn't a converter replace schema validation, publisher confirms, and consumer acks?
 
-## Tài liệu tham khảo
+## References
 
-- [Spring AMQP — Message Converters](https://docs.spring.io/spring-amqp/reference/amqp/message-converters.html): `SimpleMessageConverter`, `JacksonJsonMessageConverter`, `contentType`, type mapper và cách xử lý charset.
-- [Spring AMQP 3.2 — Message Converters](https://docs.spring.io/spring-amqp/reference/3.2/amqp/message-converters.html): converter Jackson 2 trong các dự án Spring AMQP 3.x.
-- [Spring AMQP — Message Conversion for Annotated Methods](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-annotation-driven/conversion.html): hai giai đoạn chuyển đổi và suy luận kiểu trong `@RabbitListener`.
-- [Spring Boot — AMQP](https://docs.spring.io/spring-boot/4.0/reference/messaging/amqp.html): tự cấu hình `RabbitTemplate`, listener factory và việc sử dụng bean `MessageConverter`.
-- [Spring AMQP — Exception Handling](https://docs.spring.io/spring-amqp/reference/amqp/exception-handling.html): xử lý lỗi chuyển đổi, `ConditionalRejectingErrorHandler` và dead-letter.
-- [RabbitMQ — Consumers](https://www.rabbitmq.com/docs/consumers): giao message và acknowledgements.
+- [Spring AMQP — Message Converters](https://docs.spring.io/spring-amqp/reference/amqp/message-converters.html): `SimpleMessageConverter`, `JacksonJsonMessageConverter`, `contentType`, type mappers, and charset handling.
+- [Spring AMQP 3.2 — Message Converters](https://docs.spring.io/spring-amqp/reference/3.2/amqp/message-converters.html): Jackson 2 converters in Spring AMQP 3.x projects.
+- [Spring AMQP — Message Conversion for Annotated Methods](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-annotation-driven/conversion.html): two-stage conversion and type inference in `@RabbitListener`.
+- [Spring Boot — AMQP](https://docs.spring.io/spring-boot/4.0/reference/messaging/amqp.html): auto-configuration of `RabbitTemplate`, listener factories, and `MessageConverter` bean usage.
+- [Spring AMQP — Exception Handling](https://docs.spring.io/spring-amqp/reference/amqp/exception-handling.html): conversion error handling, `ConditionalRejectingErrorHandler`, and dead-lettering.
+- [RabbitMQ — Consumers](https://www.rabbitmq.com/docs/consumers): message delivery and acknowledgements.
 
-**Ghi nhớ:** `MessageConverter` biến đối tượng Java thành JSON bytes và ngược lại, còn **hợp đồng dữ liệu** quy định những bytes ấy có ý nghĩa gì. Hai dịch vụ tương tác bền vững khi thống nhất `contentType`, schema, event/version, encoding, quy tắc nâng cấp, idempotency và cách xử lý message sai; không phụ thuộc vào tên class của producer.
+**Takeaway:** `MessageConverter` converts Java objects to JSON bytes and back, while the **data contract** defines what those bytes mean. Two services interact reliably when they align on `contentType`, schema, event/version, encoding, upgrade rules, idempotency, and invalid message handling—without depending on producer class names.

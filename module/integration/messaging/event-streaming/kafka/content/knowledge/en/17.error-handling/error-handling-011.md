@@ -1,102 +1,102 @@
-# Kiểm soát retry storm và giới hạn tài nguyên phục hồi
+# Controlling Retry Storms and Limiting Recovery Resources
 
-## Retry có thể giúp phục hồi, nhưng retry không giới hạn có thể làm sự cố nặng hơn
+## Retries Help Recovery, Yet Unbounded Retries Worsen Incidents
 
-Kafka producer và consumer thường phải xử lý lỗi tạm thời như broker chuyển leader, request timeout, network chập chờn hoặc dịch vụ downstream quá tải. Retry giúp thao tác có cơ hội thành công khi lỗi biến mất. Tuy nhiên, nếu nhiều client cùng retry ngay lập tức, retry không giới hạn hoặc mỗi tầng ứng dụng tự retry độc lập, hệ thống có thể rơi vào **retry storm**: lượng request tăng đúng lúc năng lực phục vụ đang giảm.
+Kafka producers and consumers regularly encounter transient errors such as broker leader transitions, request timeouts, intermittent networks, or overloaded downstream services. Retries give operations a chance to succeed once glitches clear. However, when many clients retry immediately, retry infinitely, or retry independently at every application tier, the system can enter a **retry storm**: request volume surges right as service capacity shrinks.
 
-Retry storm thường tạo vòng lặp khuếch đại:
+Retry storms typically form an amplifying feedback loop:
 
-1. Một broker hoặc dịch vụ downstream bắt đầu chậm.
-2. Request timeout tăng, client retry.
-3. Retry chiếm connection, thread, CPU, buffer và băng thông.
-4. Request hợp lệ bị chậm thêm, timeout nhiều hơn.
-5. Nhiều client cùng retry khiến tải tăng theo cấp số nhân hoặc theo từng đợt đồng bộ.
+1. A broker or downstream service begins slowing down.
+2. Request timeouts climb, and clients retry.
+3. Retries consume connections, threads, CPU, buffers, and bandwidth.
+4. Healthy requests slow further, causing more timeouts.
+5. Many clients retry together, multiplying load exponentially or in synchronized bursts.
 
-Với hệ thống KAFKA, cần kiểm soát retry ở producer, consumer, listener container và tầng nghiệp vụ; đồng thời giới hạn concurrency, buffer, thời gian xử lý và tốc độ replay. Mục tiêu là phục hồi có kiểm soát, giữ consumer lag trong giới hạn và bảo vệ broker cũng như các dịch vụ phụ thuộc.
+In KAFKA systems, retries must be controlled across producers, consumers, listener containers, and business layers—while also bounding concurrency, buffers, processing duration, and replay rates. The goal is controlled recovery, bounded consumer lag, and protecting both brokers and downstream dependencies.
 
-## 1. Phân biệt các loại retry
+## 1. Distinguishing Retry Layers
 
-### 1.1 Retry nội bộ của Kafka producer
+### 1.1 Internal Kafka Producer Retries
 
-Kafka producer có cơ chế retry request khi gặp một số lỗi có thể phục hồi, ví dụ leader đang chuyển đổi hoặc request bị timeout. Client quản lý retry, sequence number và delivery deadline. Với idempotence được bật, retry ở tầng producer được thiết kế để tránh ghi trùng batch trong phạm vi bảo đảm của idempotent producer.
+The Kafka producer includes built-in request retries for recoverable failures such as leader transitions or request timeouts. The client manages retries, sequence numbers, and delivery deadlines. With idempotence enabled, producer-level retries are designed to prevent duplicate batch writes within the scope of idempotent producer guarantees.
 
-Các cấu hình quan trọng:
+Key configurations:
 
-| Cấu hình | Vai trò |
+| Configuration | Role |
 |---|---|
-| `delivery.timeout.ms` | Tổng thời gian tối đa để một record được gửi thành công, tính cả chờ batch và retry |
-| `request.timeout.ms` | Thời gian chờ phản hồi cho một request |
-| `retry.backoff.ms` | Khoảng nghỉ ban đầu giữa các lần retry |
-| `retry.backoff.max.ms` | Giới hạn trên của khoảng nghỉ retry ở các client hỗ trợ cấu hình này |
-| `enable.idempotence` | Bảo vệ khỏi duplicate do retry của producer trong phạm vi Kafka hỗ trợ |
-| `max.block.ms` | Giới hạn thời gian các thao tác như `send()` có thể block khi chờ metadata hoặc buffer |
-| `buffer.memory` | Bộ nhớ producer dành cho record đang chờ gửi |
+| `delivery.timeout.ms` | Total maximum time to deliver a record, including batch wait and retries |
+| `request.timeout.ms` | Wait time for an individual request response |
+| `retry.backoff.ms` | Initial wait interval between retries |
+| `retry.backoff.max.ms` | Upper bound for retry backoff on clients supporting this setting |
+| `enable.idempotence` | Protects against duplicates from producer retries within Kafka's supported scope |
+| `max.block.ms` | Bounds how long operations like `send()` can block waiting for metadata or buffers |
+| `buffer.memory` | Producer memory allocated for records awaiting transmission |
 
-`retries` không nên được xem như một ngân sách thời gian độc lập. `delivery.timeout.ms` là giới hạn tổng quan trọng đối với thời gian gửi một record. Cần bảo đảm `delivery.timeout.ms` không nhỏ hơn tổng `request.timeout.ms` và `linger.ms` theo ràng buộc của Kafka client.
+`retries` should not be treated as an independent time budget. `delivery.timeout.ms` is the primary overall time limit for sending a record. Ensure `delivery.timeout.ms` is at least `request.timeout.ms + linger.ms` per Kafka client constraints.
 
-Retry nội bộ của producer không thay thế retry nghiệp vụ. Nếu ứng dụng nhận lỗi cuối cùng rồi tự gửi lại record như một thao tác mới, đó là một lần gửi mới và có thể tạo duplicate nếu lần gửi trước thực tế đã được broker chấp nhận nhưng phản hồi bị mất. Dùng event ID/idempotency key và thiết kế consumer idempotent cho tình huống này.
+Internal producer retries do not replace business retries. If an application receives a terminal error and re-submits the record as a fresh send, that is a new send operation and can create duplicates if the prior send was actually accepted by the broker while the response was lost. Use event IDs/idempotency keys and idempotent consumers for this scenario.
 
-### 1.2 Retry ở consumer/listener
+### 1.2 Consumer/Listener Retries
 
-Consumer có thể gặp lỗi khi xử lý record, chẳng hạn database tạm thời không truy cập được, API downstream trả 503 hoặc rate limit. Retry ở listener thường chạy lại xử lý record hiện tại. Nếu retry block trên consumer thread quá lâu, consumer có thể không gọi `poll()` kịp thời và vượt `max.poll.interval.ms`, dẫn đến rebalance.
+Consumers can fail during record processing—for example, a database is temporarily unreachable, or a downstream API returns 503 or hits rate limits. Listener retries re-execute processing for the current record. If blocking retries hold the consumer thread too long, the consumer may fail to call `poll()` on time and exceed `max.poll.interval.ms`, triggering a rebalance.
 
-Retry ở tầng consumer cần quyết định:
+Consumer-layer retries must define:
 
-- Lỗi nào có thể retry: timeout, lỗi kết nối, HTTP 429/503, deadlock tạm thời.
-- Lỗi nào không nên retry: dữ liệu sai schema, vi phạm quy tắc nghiệp vụ, thiếu trường bắt buộc, quyền truy cập bị từ chối cho đến khi cấu hình được sửa.
-- Retry bao nhiêu lần, trong bao lâu và với backoff nào.
-- Khi hết ngân sách retry thì dừng, đưa vào DLT hay chuyển sang luồng xử lý thủ công.
+- Which errors are retryable: timeouts, connection errors, HTTP 429/503, transient deadlocks.
+- Which errors should not retry: schema-invalid payloads, business rule violations, missing required fields, or denied permissions until fixed.
+- How many times, for how long, and with what backoff to retry.
+- What happens when the retry budget exhausts: halt, move to DLT, or escalate manually.
 
-### 1.3 Retry ở tầng nghiệp vụ hoặc HTTP client
+### 1.3 Business-Layer or HTTP Client Retries
 
-Một record có thể đi qua nhiều tầng: Kafka listener, service, repository và HTTP client. Nếu mỗi tầng tự retry 3 lần, một record có thể tạo đến \(3 \times 3 \times 3 = 27\) lần gọi downstream. Đây là retry amplification.
+A single record can pass through multiple layers: Kafka listener, service, repository, and HTTP client. If every tier retries 3 times independently, one record can generate \(3 \times 3 \times 3 = 27\) downstream calls. This is retry amplification.
 
-Chọn một tầng chịu trách nhiệm chính cho retry của từng dependency. Các tầng thấp hơn có thể có retry rất hạn chế cho lỗi kết nối an toàn, nhưng tổng số attempt phải nằm trong một ngân sách chung và không vượt deadline của nghiệp vụ.
+Designate one layer as the primary retry owner per dependency. Lower layers may perform very limited retries for safe connection errors, yet total attempts must stay within one shared budget and never breach the business deadline.
 
-## 2. Phân loại lỗi trước khi retry
+## 2. Classify Errors Before Retrying
 
-Không phải lỗi nào cũng sẽ tự biến mất sau một khoảng chờ. Phân loại lỗi giúp tránh tiêu tốn tài nguyên vào những request chắc chắn thất bại.
+Not every error clears after waiting. Error classification prevents wasting resources on requests guaranteed to fail.
 
-| Nhóm lỗi | Ví dụ | Hành động gợi ý |
+| Error Category | Examples | Suggested Action |
 |---|---|---|
-| Lỗi tạm thời | Timeout, connection reset, leader transition | Retry có backoff và giới hạn |
-| Quá tải | HTTP 429, 503, throttling | Giảm tốc độ, tôn trọng `Retry-After` nếu có, retry có jitter |
-| Lỗi dữ liệu | JSON sai, schema không hợp lệ, thiếu key bắt buộc | Không retry; đưa DLT hoặc quarantine |
-| Lỗi nghiệp vụ vĩnh viễn | Trạng thái đơn hàng không cho phép chuyển bước | Không retry tự động; ghi nhận để xử lý nghiệp vụ |
-| Lỗi cấu hình/quyền | ACL denied, sai credential, topic không tồn tại do cấu hình | Dừng retry dày; cảnh báo và sửa cấu hình |
-| Lỗi không rõ nguyên nhân | Exception chưa phân loại | Retry rất hạn chế, log đủ ngữ cảnh và đưa vào điều tra |
+| Transient | Timeouts, connection resets, leader transitions | Bounded retry with backoff |
+| Overload | HTTP 429, 503, throttling | Slow down, honor `Retry-After` if present, retry with jitter |
+| Data errors | Malformed JSON, invalid schema, missing required key | Do not retry; route to DLT or quarantine |
+| Permanent business errors | Order state disallows transition | Do not auto-retry; record for business handling |
+| Config/permission errors | ACL denied, bad credentials, misconfigured missing topic | Stop tight retries; alert and fix configuration |
+| Unknown errors | Unclassified exception | Very bounded retry, log full context, and investigate |
 
-Phân loại theo exception cụ thể của client và dependency. Ví dụ, HTTP 401 thường cần sửa credential; retry liên tục không làm credential đúng hơn. HTTP 429 có thể yêu cầu giảm tốc độ thay vì tăng số request.
+Classify by specific client and dependency exceptions. For example, HTTP 401 typically requires fixing credentials; repeated retries will not validate bad credentials. HTTP 429 signals throttling down rather than sending more requests.
 
-Với Kafka producer, nhiều lỗi được client phân loại và retry tự động. Không tự retry lại mọi `KafkaException` bằng một vòng lặp chung. Một số lỗi là fatal hoặc cần tạo lại producer; một số lỗi chỉ có thể xử lý sau khi abort transaction. Tuân theo trạng thái và loại exception mà Kafka client đang dùng cung cấp.
+For Kafka producers, many errors are classified and retried automatically by the client. Do not wrap every `KafkaException` in a generic retry loop. Some errors are fatal or require recreating the producer; others require aborting the transaction first. Respect the states and exception types exposed by your Kafka client.
 
-## 3. Exponential backoff và jitter
+## 3. Exponential Backoff and Jitter
 
-### 3.1 Vì sao không retry ngay lập tức?
+### 3.1 Why Not Retry Immediately?
 
-Retry ngay lập tức tạo tải liên tục lên thành phần đang lỗi. Nếu hàng nghìn consumer cùng retry sau một timeout, chúng có thể gửi một đợt request mới cùng thời điểm. Khi request lại thất bại, đợt tiếp theo tiếp tục dồn vào hệ thống.
+Immediate retries sustain relentless pressure on a failing component. If thousands of consumers retry right after a timeout, they fire a synchronized wave of requests. When those fail too, the next wave hits together again.
 
-Exponential backoff tăng khoảng nghỉ sau mỗi lần thất bại. Một dạng cơ bản:
+Exponential backoff lengthens wait times after each failure. A standard form:
 
 \[
 delay_n = \min(maxDelay, initialDelay \times multiplier^n)
 \]
 
-Ví dụ `initialDelay=200 ms`, `multiplier=2`, `maxDelay=5 s` tạo các khoảng nghỉ cơ sở 200 ms, 400 ms, 800 ms, 1.6 s, 3.2 s, sau đó giữ ở mức tối đa 5 s.
+For example, `initialDelay=200 ms`, `multiplier=2`, and `maxDelay=5 s` produce base intervals of 200 ms, 400 ms, 800 ms, 1.6 s, 3.2 s, capped at 5 s thereafter.
 
-### 3.2 Jitter tránh đồng bộ retry
+### 3.2 Jitter Prevents Retry Synchronization
 
-Nếu mọi client dùng cùng một lịch backoff, chúng vẫn có thể retry cùng thời điểm. Jitter thêm độ ngẫu nhiên vào thời gian chờ.
+If every client shares the same backoff schedule, they still retry at identical moments. Jitter injects randomness into wait durations.
 
-Một lựa chọn là *full jitter*:
+One option is *full jitter*:
 
 \[
 delay_n = random(0, \min(maxDelay, initialDelay \times 2^n))
 \]
 
-Full jitter phân tán retry trong một khoảng thời gian, giảm khả năng hàng nghìn client cùng gửi request tại một mốc. Có thể dùng equal jitter hoặc decorrelated jitter tùy thư viện và đặc điểm tải.
+Full jitter spreads retries across a window, reducing the chance of thousands of clients firing at once. Equal jitter or decorrelated jitter can also be used depending on library support and load patterns.
 
-### 3.3 Ví dụ Java tạo full-jitter delay
+### 3.3 Java Example Generating Full-Jitter Delay
 
 ```java
 import java.time.Duration;
@@ -118,50 +118,50 @@ Duration fullJitterDelay(
 }
 ```
 
-Đoạn code là ví dụ cho attempt được đánh số từ 0. Trong production cần kiểm tra giá trị đầu vào, overflow và giới hạn delay. Không dùng `Thread.sleep()` trên Kafka consumer thread để thực hiện retry dài; hãy dùng retry topic hoặc cơ chế pause/scheduler phù hợp.
+This snippet assumes 0-indexed `attempt` counts. Production code should validate inputs, guard against overflow, and bound delays. Never use `Thread.sleep()` on a Kafka consumer thread for long retries; use retry topics or pause/scheduler mechanisms instead.
 
-### 3.4 Backoff phải nằm trong deadline
+### 3.4 Backoff Must Stay Within Deadlines
 
-Một request nghiệp vụ thường có deadline. Tổng thời gian retry phải nhỏ hơn thời gian còn lại của deadline:
+Business requests typically have deadlines. Total retry time must stay below remaining deadline time:
 
 \[
 T_{attempts} + T_{backoff} \leq T_{remaining}
 \]
 
-Nếu deadline còn 2 giây mà backoff tiếp theo là 5 giây, không nên tiếp tục retry. Dừng sớm, trả lỗi hoặc chuyển sang xử lý bất đồng bộ.
+If 2 seconds remain on a deadline while the next backoff is 5 seconds, do not keep retrying. Exit early, return an error, or offload to asynchronous handling.
 
-Khi dependency trả `Retry-After`, có thể dùng giá trị đó làm thời gian chờ tối thiểu, sau đó thêm jitter trong giới hạn deadline và chính sách của hệ thống.
+When a dependency returns `Retry-After`, use it as a minimum wait floor, then add jitter within deadline and policy bounds.
 
-## 4. Retry budget và giới hạn attempt
+## 4. Retry Budgets and Attempt Limits
 
-### 4.1 Giới hạn số lần thử
+### 4.1 Capping Attempt Counts
 
-Đặt `maxAttempts` cho từng loại lỗi. Cần làm rõ số attempt bao gồm lần gọi đầu tiên hay chỉ số lần retry. Ví dụ `maxAttempts=4` có thể nghĩa là 1 lần ban đầu và tối đa 3 lần retry.
+Set `maxAttempts` per failure category. Clarify whether `maxAttempts` includes the initial call or counts only retries. For example, `maxAttempts=4` may mean 1 initial attempt plus up to 3 retries.
 
-Giới hạn attempt ngăn một record lỗi giữ tài nguyên vô thời hạn. Tuy nhiên, chỉ giới hạn attempt chưa đủ: nếu mỗi attempt chờ lâu, thời gian xử lý vẫn có thể vượt SLA. Kết hợp giới hạn số lần với deadline tổng.
+Attempt limits keep failing records from holding resources forever. However, attempt limits alone are insufficient: if each attempt blocks for long timeouts, SLAs still break. Combine attempt caps with overall deadlines.
 
-### 4.2 Retry budget theo tỷ lệ lưu lượng
+### 4.2 Traffic-Ratio Retry Budgets
 
-Retry budget giới hạn lượng request retry so với request gốc trong một cửa sổ thời gian. Ví dụ minh họa: chỉ cho phép retry tối đa 10% số request gốc trong mỗi phút. Khi budget cạn, hệ thống ngừng retry hoặc chuyển sang hàng đợi phục hồi.
+A retry budget caps retries relative to original requests over a time window. For example, permit retries up to at most 10% of base requests per minute. Once exhausted, stop retrying or divert to a recovery queue.
 
-Tỷ lệ cụ thể phải dựa trên năng lực dependency. Không coi 10% là giá trị mặc định cho mọi hệ thống. Với một dependency đang quá tải, budget có thể phải giảm về gần 0 để bảo vệ nó.
+Exact ratios must match dependency capacity—never treat 10% as a universal default. For an overloaded dependency, budgets may need to drop near 0% to let it recover.
 
-### 4.3 Không nhân retry qua nhiều tầng
+### 4.3 Do Not Multiply Retries Across Tiers
 
-Nếu Kafka listener retry 5 lần và HTTP client retry 4 lần, một record có thể gây 20 request downstream. Tính tổng attempt của toàn bộ call chain, không chỉ một thư viện.
+If a Kafka listener retries 5 times and an HTTP client retries 4 times, one record can cause 20 downstream requests. Account for total attempts across the full call chain, not a single library in isolation.
 
-Thiết kế một ngân sách thống nhất:
+Establish one unified budget:
 
-- Kafka producer retry theo delivery deadline của producer.
-- Consumer retry theo policy của listener hoặc retry topic.
-- HTTP/database client retry rất hạn chế cho lỗi transient an toàn.
-- Tầng orchestration dừng retry khi deadline hoặc retry budget đã hết.
+- Kafka producer retries per producer delivery deadline.
+- Consumer retries per listener policy or retry topics.
+- HTTP/database clients perform minimal retries only for safe transient connection errors.
+- Orchestration layers halt retries once deadlines or retry budgets run out.
 
-## 5. Giới hạn retry trong Kafka producer
+## 5. Bounding Retries in the Kafka Producer
 
-### 5.1 Cấu hình Java producer
+### 5.1 Java Producer Configuration
 
-Ví dụ cấu hình giới hạn thời gian gửi và backoff:
+Example settings bounding send duration and backoff:
 
 ```java
 Properties props = new Properties();
@@ -181,38 +181,38 @@ props.put(ProducerConfig.MAX_BLOCK_MS_CONFIG, 10000);
 props.put(ProducerConfig.BUFFER_MEMORY_CONFIG, 33554432L);
 ```
 
-Các giá trị trên chỉ là ví dụ khởi đầu, không phải cấu hình tối ưu chung. Cần bảo đảm `delivery.timeout.ms >= request.timeout.ms + linger.ms`. Theo dõi tỷ lệ lỗi cuối cùng, record retry rate, request latency và producer buffer wait để biết retry có giúp phục hồi hay đang che giấu bottleneck.
+These values are starting examples, not universal defaults. Ensure `delivery.timeout.ms >= request.timeout.ms + linger.ms`. Monitor terminal error rates, record retry rates, request latency, and producer buffer waits to verify whether retries aid recovery or mask bottlenecks.
 
-### 5.2 Idempotence không phải idempotency nghiệp vụ
+### 5.2 Idempotence Is Not Business Idempotency
 
-Idempotent producer ngăn duplicate do retry protocol trong phạm vi producer ID/sequence được Kafka hỗ trợ. Nó không tự ngăn ứng dụng gửi lại cùng một event như một lần gửi mới sau restart hoặc sau khi kết quả commit không rõ ràng.
+An idempotent producer prevents duplicates from protocol retries within Kafka's producer ID/sequence scope. It does not prevent an application from re-sending the same event as a new send after restarts or ambiguous commit outcomes.
 
-Gắn event ID ổn định vào payload/header, lưu idempotency key ở consumer hoặc dùng upsert/deduplication tại hệ thống đích khi cần xử lý một event nhiều lần mà chỉ tạo một hiệu ứng nghiệp vụ.
+Attach stable event IDs in payloads/headers and store idempotency keys in consumers or use upserts/deduplication at target systems when reprocessing must yield a single business effect.
 
-### 5.3 Giới hạn buffer và thời gian block
+### 5.3 Bounding Buffers and Blocking Time
 
-Khi broker chậm, record có thể tích tụ trong producer buffer. Nếu buffer đầy, `send()` có thể block đến `max.block.ms` rồi ném lỗi. Tăng `buffer.memory` không giải quyết được tình trạng broker không theo kịp; nó chỉ trì hoãn thời điểm producer hết bộ nhớ và có thể làm tăng áp lực heap.
+When brokers slow down, records accumulate in producer buffers. Once full, `send()` can block up to `max.block.ms` before failing. Raising `buffer.memory` does not fix a slow broker; it only delays out-of-memory exhaustion and raises heap pressure.
 
-Giới hạn số producer instance, kích thước batch và tốc độ gửi theo năng lực cluster. Khi queue phía ứng dụng đầy, cần backpressure hoặc từ chối sớm thay vì giữ vô hạn record trong heap.
+Cap producer instance counts, batch sizes, and send rates to match cluster capacity. When application queues fill, apply backpressure or fail fast instead of buffering unboundedly on heap.
 
-## 6. Kiểm soát retry ở Kafka consumer
+## 6. Controlling Retries in Kafka Consumers
 
-### 6.1 Blocking retry trong listener
+### 6.1 Blocking Retry in Listeners
 
-Blocking retry thử lại record trong luồng xử lý hiện tại. Cách này dễ hiểu và giữ thứ tự trong partition nếu xử lý tuần tự, nhưng thời gian chờ cộng dồn có thể làm listener không poll đủ thường xuyên.
+Blocking retries re-execute records on the current processing thread. This is straightforward and preserves per-partition ordering under sequential execution, yet accumulated waits can starve `poll()`.
 
-Nếu thời gian xử lý và backoff vượt `max.poll.interval.ms`, consumer có thể bị loại khỏi group và gây rebalance. Cần cân đối:
+If processing plus backoff exceeds `max.poll.interval.ms`, the consumer can be evicted and trigger a rebalance. Balance:
 
-- `max.poll.records`: số record tối đa trong một lần poll.
-- `max.poll.interval.ms`: thời gian tối đa giữa các lần poll theo giao thức classic và client tương ứng.
-- Thời gian xử lý mỗi record.
-- Số lần retry và tổng backoff.
+- `max.poll.records`: max records returned per poll.
+- `max.poll.interval.ms`: max gap between polls under classic protocol and client semantics.
+- Per-record processing time.
+- Retry counts and total backoff.
 
-Không tăng `max.poll.interval.ms` vô hạn để che giấu listener bị kẹt. Trước tiên, giảm batch, giới hạn thời gian gọi downstream hoặc chuyển retry dài sang retry topic.
+Never raise `max.poll.interval.ms` indefinitely to hide hung listeners. First shrink batches, tighten downstream timeouts, or offload long retries to retry topics.
 
 ### 6.2 Spring Kafka `DefaultErrorHandler`
 
-Spring Kafka hỗ trợ retry blocking qua `DefaultErrorHandler` và `BackOff`. Ví dụ:
+Spring Kafka supports blocking retries via `DefaultErrorHandler` and `BackOff`. Example:
 
 ```java
 @Bean
@@ -233,15 +233,15 @@ DefaultErrorHandler kafkaErrorHandler(DeadLetterPublishingRecoverer recoverer) {
 }
 ```
 
-Ví dụ dùng exponential backoff không có jitter. Nếu nhiều consumer có thể thất bại cùng lúc, hãy cân nhắc custom `BackOff` có jitter hoặc chuyển sang retry topic để tránh đồng bộ. Phân loại exception theo nghiệp vụ; không đưa mọi lỗi vào danh sách retry mặc định.
+This example uses exponential backoff without jitter. When multiple consumers may fail concurrently, consider a custom `BackOff` with jitter or retry topics to avoid synchronized retries. Classify exceptions per domain logic; do not rely blindly on default retry lists for everything.
 
-Trong ví dụ này, `ExponentialBackOffWithMaxRetries(4)` giới hạn bốn lần retry sau lần xử lý ban đầu. Ở ví dụ `@RetryableTopic`, thuộc tính `attempts="4"` biểu thị tổng số lần thử, bao gồm lần đầu tiên. Hãy kiểm tra semantics của API đang dùng để tránh nhầm giữa retry count và total attempts.
+Here, `ExponentialBackOffWithMaxRetries(4)` caps retries at four after the initial attempt. In `@RetryableTopic`, `attempts="4"` counts total attempts including the initial run. Check API semantics carefully to avoid confusing retry count with total attempts.
 
-`DeadLetterPublishingRecoverer` có thể publish record sau khi hết retry. Cần bảo đảm producer dùng để publish DLT hoạt động ổn định, topic DLT có đủ partition/replication, và lỗi publish DLT được xử lý rõ ràng. Nếu không thể ghi DLT, không được âm thầm đánh dấu record đã xử lý.
+`DeadLetterPublishingRecoverer` can publish records after retries exhaust. Ensure the DLT producer is reliable, DLT topics have matching partitions/replication, and DLT publish failures surface explicitly. Never silently mark a record processed if DLT writing fails.
 
-### 6.3 Non-blocking retry với retry topic
+### 6.3 Non-Blocking Retry with Retry Topics
 
-Spring Kafka hỗ trợ `@RetryableTopic` để đưa record thất bại sang các topic retry có thời gian chờ, sau đó chuyển về listener hoặc DLT theo cấu hình.
+Spring Kafka supports `@RetryableTopic` to route failed records through delayed retry topics before returning to the listener or moving to a DLT per configuration.
 
 ```java
 @RetryableTopic(
@@ -255,155 +255,155 @@ public void listen(OrderEvent event) {
 }
 ```
 
-Tên annotation và khả năng cấu hình phụ thuộc phiên bản Spring Kafka. Ví dụ minh họa bốn lần thử tổng cộng và backoff; nếu cần jitter hoặc retry budget theo dependency, hãy bổ sung cơ chế riêng.
+Annotation names and options depend on Spring Kafka version. This illustrates four total attempts with exponential backoff; add custom logic if jitter or dependency retry budgets are needed.
 
-Retry topic giảm thời gian listener bị block, nhưng có đánh đổi:
+Retry topics reduce listener blocking, with trade-offs:
 
-- Record lỗi có thể được xử lý sau record mới hơn trong partition gốc.
-- Thứ tự toàn cục hoặc thứ tự theo key có thể thay đổi khi record đi qua retry topic.
-- Tạo thêm topic, consumer, storage và network traffic.
-- Cần kiểm soát vòng lặp retry, thời gian lưu và chính sách DLT.
+- Failing records may process after newer records from the source partition.
+- Global or per-key ordering can shift across retry topics.
+- Additional topics, consumers, storage, and network traffic are introduced.
+- Retry loops, retention, and DLT policies must be managed.
 
-Nếu thứ tự theo aggregate/key là bắt buộc, hãy thiết kế luồng retry để không cho phép record sau vượt record đang chờ xử lý, hoặc dùng trạng thái/sequence kiểm soát ở tầng nghiệp vụ.
+When strict per-aggregate/key ordering is mandatory, design retry flows so later records cannot overtake pending records, or enforce state/sequence guards at the business layer.
 
-## 7. Backpressure và giới hạn tài nguyên
+## 7. Backpressure and Resource Limits
 
-Retry storm không chỉ do số lần retry. Nó còn xảy ra khi hệ thống tiếp tục nhận việc nhanh hơn tốc độ xử lý và để queue tăng không giới hạn. Backpressure buộc upstream giảm tốc hoặc dừng nhận việc khi downstream không còn năng lực.
+Retry storms do not come solely from retry counts. They also erupt when applications keep accepting work faster than they process it and allow queues to grow unboundedly. Backpressure forces upstream intake to slow or pause when downstreams saturate.
 
-### 7.1 Bounded queue
+### 7.1 Bounded Queues
 
-Queue giữa Kafka listener và worker pool phải có dung lượng giới hạn. Nếu queue đầy:
+Queues between Kafka listeners and worker pools must have bounded capacity. When full:
 
-- Tạm dừng partition bằng `consumer.pause()` nếu dùng KafkaConsumer trực tiếp.
-- Tiếp tục gọi `poll()` định kỳ để duy trì consumer membership theo protocol/client.
-- Chỉ `resume()` khi queue xuống dưới ngưỡng an toàn.
-- Không nhận thêm record vào một queue không giới hạn.
+- Pause partitions via `consumer.pause()` if using `KafkaConsumer` directly.
+- Keep calling `poll()` periodically to maintain group membership per protocol/client.
+- Call `resume()` only after queue depth drops below a safe threshold.
+- Never push records into an unbounded queue.
 
-Với Spring Kafka, dùng cơ chế pause/resume của listener container phù hợp phiên bản thay vì thao tác trực tiếp vào KafkaConsumer từ thread khác.
+In Spring Kafka, use listener container pause/resume controls appropriate for your version rather than touching internal `KafkaConsumer` instances from background threads.
 
-### 7.2 Giới hạn concurrency
+### 7.2 Bounding Concurrency
 
-Concurrency cao không phải lúc nào cũng tăng throughput. Nếu database chỉ chịu được 100 request đồng thời mà consumer tạo 500 worker, connection pool sẽ cạn và retry càng làm tải tăng.
+Higher concurrency does not always increase throughput. If a database supports 100 concurrent queries while consumers spawn 500 workers, connection pools exhaust and retries worsen load.
 
-Giới hạn đồng thời theo năng lực dependency:
+Bound concurrency to match dependency capacity:
 
-| Tài nguyên | Giới hạn nên cân nhắc |
+| Resource | Bounds to Consider |
 |---|---|
-| Consumer worker | Số worker cố định, không tạo thread vô hạn |
-| Database | Connection pool, query timeout, semaphore theo loại truy vấn |
-| HTTP downstream | Max concurrent requests, connection pool và request deadline |
-| Producer | Số producer instance, buffer memory và tốc độ gửi |
-| Retry queue | Dung lượng tối đa và giới hạn tuổi record |
-| DLT/replay worker | Số partition/worker và tốc độ tái xử lý |
+| Consumer workers | Fixed worker count; never spawn unbounded threads |
+| Database | Connection pool size, query timeouts, per-query-type semaphores |
+| HTTP downstream | Max concurrent requests, connection pool, and request deadlines |
+| Producer | Producer instance count, buffer memory, and send rate |
+| Retry queues | Max capacity and record age limits |
+| DLT/replay workers | Partition/worker counts and replay throughput caps |
 
-Số consumer trong group không thể tăng mức song song xử lý của một topic vượt quá số partition được gán. Nếu mỗi partition cần ordering, xử lý tuần tự theo partition là ràng buộc quan trọng.
+Consumers in a group cannot parallelize a topic beyond its assigned partition count. When partitions require ordering, sequential per-partition processing is an essential constraint.
 
-### 7.3 Circuit breaker
+### 7.3 Circuit Breakers
 
-Circuit breaker ngăn gọi liên tục một dependency đang lỗi:
+Circuit breakers stop hammering failing dependencies:
 
-- **Closed:** request được phép đi qua; đo tỷ lệ lỗi và latency.
-- **Open:** tạm chặn request khi lỗi vượt ngưỡng; trả lỗi nhanh hoặc chuyển record sang cơ chế chờ.
-- **Half-open:** cho phép một số request thử nghiệm; nếu thành công thì đóng lại, nếu thất bại thì mở lại.
+- **Closed:** requests flow through; error rates and latencies are monitored.
+- **Open:** requests short-circuit once failures exceed thresholds; fail fast or defer records.
+- **Half-open:** permits limited probe requests; closes on success, re-opens on failure.
 
-Circuit breaker nên được đặt theo dependency và có ngưỡng phù hợp. Không mở circuit vô thời hạn mà không có quan sát; cần metric trạng thái và cảnh báo. Khi circuit mở, consumer cần chính sách rõ ràng: pause, retry topic, DLT hoặc dừng listener để tránh commit nhầm offset.
+Scope circuit breakers per dependency with realistic thresholds. Never leave circuits open silently without observability; emit state metrics and alerts. When open, consumers must follow a clear policy—pause, retry topic, DLT, or stop listener—to avoid miscommitting offsets.
 
-### 7.4 Rate limiter và load shedding
+### 7.4 Rate Limiters and Load Shedding
 
-Token bucket hoặc leaky bucket giới hạn tốc độ request theo giây. Khi downstream yêu cầu tối đa 500 request/s, consumer/replay worker phải tuân thủ giới hạn đó thay vì cố xử lý toàn bộ lag ngay lập tức.
+Token buckets or leaky buckets cap requests per second. If a downstream allows at most 500 requests/s, consumers and replay workers must respect that limit instead of dumping an entire lag spike at once.
 
-Load shedding từ chối hoặc trì hoãn công việc có ưu tiên thấp khi hệ thống quá tải. Ví dụ, xử lý event cập nhật trạng thái thanh toán có thể ưu tiên hơn event tạo báo cáo. Quy tắc ưu tiên phải rõ ràng để không làm mất dữ liệu nghiệp vụ.
+Load shedding rejects or defers lower-priority work during overload—for instance, prioritizing payment status updates over report generation. Priority rules must be explicit so critical business data is never dropped silently.
 
-## 8. Giới hạn kích thước batch và bộ nhớ consumer
+## 8. Bounding Batch Sizes and Consumer Memory
 
 ### 8.1 `max.poll.records`
 
-`max.poll.records` giới hạn số record trả về trong một lần `poll()`. Giảm giá trị có thể giảm thời gian xử lý một batch và giảm lượng công việc đang giữ trong ứng dụng, đổi lại tăng số lần poll và overhead.
+`max.poll.records` caps records returned per `poll()`. Lowering it shrinks batch duration and in-flight work in exchange for higher poll frequency and overhead.
 
-Chọn batch sao cho thời gian xử lý worst-case vẫn nằm trong ngân sách `max.poll.interval.ms`, có tính đến retry blocking nếu đang dùng. Không lấy thời gian trung bình làm căn cứ duy nhất; cần p95/p99.
+Size batches so worst-case duration fits inside `max.poll.interval.ms`, including any blocking retries. Never size solely from average durations; use p95/p99.
 
-### 8.2 Fetch limits
+### 8.2 Fetch Limits
 
-Các cấu hình như `fetch.max.bytes` và `max.partition.fetch.bytes` giới hạn dữ liệu fetch ở cấp request/partition. Đây không phải giới hạn cứng tuyệt đối trong mọi trường hợp vì Kafka có thể trả batch đầu tiên để consumer tiến triển dù batch vượt giới hạn cấu hình.
+Settings such as `fetch.max.bytes` and `max.partition.fetch.bytes` bound fetched data at request and partition levels. These are not absolute hard ceilings in every situation because Kafka may still return the first batch so consumers can make progress even if it exceeds the limit.
 
-Đặt fetch limit phù hợp với kích thước record batch lớn nhất dự kiến. Nếu đặt quá thấp so với batch hợp lệ, có thể tạo hành vi khó hiểu hoặc không giảm bộ nhớ như kỳ vọng.
+Size fetch limits to accommodate the largest expected valid record batch. Setting them below valid batch sizes causes confusing behavior and fails to curb memory as expected.
 
-### 8.3 Ước lượng bộ nhớ
+### 8.3 Estimating Memory Footprint
 
-Một ước lượng thô cho dữ liệu đang giữ trong ứng dụng:
+A rough estimate for in-flight application memory:
 
 \[
 Memory \approx ConcurrentRecords \times AverageRecordSize \times ExpansionFactor
 \]
 
-`ExpansionFactor` bao gồm object overhead, deserialization, queue và bản sao dữ liệu. Ví dụ 20.000 record, trung bình 4 KB, expansion factor 3 cần khoảng 240 MB cho phần payload/object liên quan, chưa tính heap nền, producer buffer, batch, cache và các request khác.
+`ExpansionFactor` accounts for object overhead, deserialization, queues, and copies. For example, 20,000 records averaging 4 KB with expansion factor 3 consumes roughly 240 MB for payloads/objects alone—excluding baseline heap, producer buffers, batches, caches, and concurrent requests.
 
-Đo heap thực tế bằng metrics/profiling. Giảm batch hoặc queue nếu heap tăng nhanh khi downstream chậm; tăng heap mà không giới hạn queue chỉ kéo dài thời gian trước khi hết bộ nhớ.
+Measure real heap usage via metrics and profiling. Shrink batches or queues if heap climbs rapidly during downstream slowdowns; expanding heap without bounding queues merely delays out-of-memory failures.
 
-## 9. Giới hạn tài nguyên cho replay và phục hồi
+## 9. Limiting Resources for Replays and Recovery
 
-Khi broker hoặc downstream phục hồi, consumer lag có thể rất lớn. Nếu tất cả consumer cùng tăng tốc tối đa để bắt kịp, chúng có thể làm database hoặc API vừa phục hồi lại quá tải.
+After broker or downstream recovery, consumer lag can be huge. If every consumer accelerates to maximum speed to catch up, they can immediately knock over the freshly recovered database or API.
 
-### 9.1 Phân biệt live traffic và replay traffic
+### 9.1 Separating Live Traffic and Replay Traffic
 
-Nếu có thể, dành worker pool hoặc quota riêng cho replay. Live traffic cần latency thấp; replay có thể chạy chậm hơn nhưng phải có throughput ổn định. Không để replay chiếm toàn bộ connection pool và CPU của luồng trực tiếp.
+Where possible, allocate separate worker pools or quotas for replays. Live traffic needs low latency; replays can run slower with steady throughput. Never let replays starve live traffic of connection pools and CPU.
 
-### 9.2 Giới hạn tốc độ catch-up
+### 9.2 Throttling Catch-Up Speed
 
-Đặt mục tiêu tốc độ replay theo năng lực downstream, ví dụ tối đa 300 record/s cho một partition hoặc tối đa 1.000 request/s cho toàn service. Đây là ví dụ minh họa; cần benchmark và quan sát database/HTTP latency.
+Set replay rate targets aligned with downstream capacity—for example, max 300 records/s per partition or 1,000 requests/s service-wide. These are illustrative figures; benchmark and monitor database/HTTP latencies.
 
-Theo dõi:
+Monitor:
 
-- Consumer lag theo partition và tuổi của record cũ nhất.
-- Tốc độ đọc, tốc độ xử lý và tốc độ commit.
-- Retry rate, DLT rate và tuổi record trong retry topic.
-- CPU, heap, GC, queue depth và thread utilization.
-- Database connection pool, lock wait, query latency.
-- HTTP 429/5xx, timeout, connection pool và circuit breaker state.
+- Per-partition consumer lag and oldest record age.
+- Read, processing, and commit rates.
+- Retry rates, DLT rates, and retry-topic record age.
+- CPU, heap, GC, queue depth, and thread utilization.
+- Database connection pool usage, lock waits, and query latency.
+- HTTP 429/5xx rates, timeouts, connection pools, and circuit breaker states.
 
-### 9.3 Tăng tốc từng bước
+### 9.3 Ramp Up Gradually
 
-Khi downstream vừa phục hồi, bắt đầu với concurrency và rate limit thấp. Tăng dần theo từng khoảng, chỉ khi p95/p99 latency, error rate và resource utilization ổn định. Nếu lỗi tăng hoặc queue phình ra, giảm tốc ngay.
+Once a downstream recovers, start with low concurrency and rate limits. Step up incrementally only while p95/p99 latency, error rates, and resource usage hold steady. Throttle back immediately if errors spike or queues swell.
 
-Không dùng một lần scale up lớn để giải quyết lag mà chưa xác nhận bottleneck. Thêm consumer không giúp nếu partition count đã giới hạn hoặc database là bottleneck.
+Never perform one huge scale-up to clear lag without confirming the bottleneck. Adding consumers will not help if partition counts already cap parallelism or the database is the bottleneck.
 
-## 10. Retry topic, DLT và chính sách lưu giữ
+## 10. Retry Topics, DLTs, and Retention Policies
 
-### 10.1 Retry topic phải có giới hạn
+### 10.1 Retry Topics Must Be Bounded
 
-Retry topic cần quy định số tầng retry, thời gian chờ, retention và số lần chuyển tiếp. Tránh cấu hình một topic retry quay lại topic gốc mà không có attempt header hoặc giới hạn vòng lặp; lỗi vĩnh viễn có thể luân chuyển vô hạn.
+Define retry tiers, wait durations, retention, and max forwarding hops. Never route a retry topic back to the source topic without attempt headers or loop caps; permanent failures would cycle forever.
 
-Mỗi lần chuyển retry nên mang metadata như:
+Each retry hop should carry metadata such as:
 
-- Số lần thử hoặc retry stage.
-- Thời điểm lỗi đầu tiên và lần thử gần nhất.
-- Exception class và mã lỗi đã chuẩn hóa.
-- Topic, partition, offset nguồn và event ID.
-- Trace/correlation ID để liên kết log.
+- Attempt count or retry stage.
+- Timestamps of first failure and latest attempt.
+- Exception class and standardized error code.
+- Source topic, partition, offset, and event ID.
+- Trace/correlation ID to link logs.
 
-Không đưa secret, credential hoặc dữ liệu nhạy cảm không cần thiết vào header/log.
+Never put secrets, credentials, or unnecessary sensitive data in headers or logs.
 
-### 10.2 Dead-letter topic không phải thùng rác vô hạn
+### 10.2 Dead-Letter Topics Are Not Infinite Trash Bins
 
-DLT lưu record không thể xử lý tự động sau chính sách retry. Cần có owner, cảnh báo, retention, quy trình sửa dữ liệu và replay. Nếu DLT tăng liên tục mà không có người xử lý, nó chỉ chuyển backlog từ topic chính sang một nơi khác.
+DLTs hold records that cannot be handled automatically after retry policies. They require owners, alerts, retention, data repair procedures, and replays. If a DLT grows unchecked with no owner, it merely shifts backlog from the main topic to another topic.
 
-Đặt retention theo thời gian điều tra và yêu cầu audit. Bảo đảm dung lượng đủ và kiểm tra quyền truy cập, vì DLT có thể chứa payload lỗi hoặc thông tin nghiệp vụ.
+Set retention matching investigation windows and audit policies. Ensure sufficient storage and strict ACLs, as DLTs can hold broken payloads and business data.
 
-### 10.3 Replay DLT an toàn
+### 10.3 Safe DLT Replays
 
-Trước khi replay:
+Before replaying:
 
-1. Xác định và sửa nguyên nhân khiến record thất bại.
-2. Chọn một tập record rõ ràng theo thời gian, partition, offset hoặc event ID.
-3. Kiểm tra idempotency ở consumer và downstream.
-4. Giới hạn tốc độ replay và concurrency.
-5. Theo dõi kết quả thành công/thất bại và tránh tạo vòng lặp DLT.
+1. Identify and fix the root cause of failure.
+2. Select an explicit scope by time, partition, offset, or event ID.
+3. Verify idempotency at consumers and downstreams.
+4. Throttle replay throughput and concurrency.
+5. Monitor success/failure outcomes and prevent DLT loops.
 
-Replay record cũ có thể tạo duplicate hoặc vi phạm thứ tự. Nếu nghiệp vụ cần thứ tự theo key, hãy xác định cách xử lý record mới hơn đã được áp dụng trước đó.
+Replaying historical records can produce duplicates or break ordering. If business logic requires per-key ordering, decide how to handle newer records already applied earlier.
 
-## 11. Ví dụ cấu hình Spring Boot tổng hợp
+## 11. Consolidated Spring Boot Configuration Example
 
-Ví dụ dưới đây minh họa một số giới hạn phía consumer:
+The following illustrates several consumer-side limits:
 
 ```yaml
 spring:
@@ -418,78 +418,78 @@ spring:
         max.partition.fetch.bytes: 1048576
 ```
 
-Các con số chỉ là ví dụ. Đo thời gian xử lý một batch với p99 và đặt `max.poll.interval.ms` đủ lớn cho trường hợp xấu có kiểm soát. Không tăng fetch/batch chỉ để giảm số request nếu heap hoặc downstream không đủ sức.
+These numbers are examples only. Measure batch processing times at p99 and size `max.poll.interval.ms` for controlled worst cases. Never inflate fetch/batch sizes merely to reduce request counts if heap or downstreams cannot sustain them.
 
-Đối với listener, cấu hình error handler với số retry hữu hạn và DLT; đối với downstream, cấu hình timeout, connection pool, concurrency limit và circuit breaker. Những giới hạn này cần được phối hợp để một record không được retry đồng thời ở nhiều tầng với tổng attempt vượt ngân sách.
+For listeners, configure error handlers with bounded retries and DLTs; for downstreams, configure timeouts, connection pools, concurrency caps, and circuit breakers. Coordinate all limits so a record never retries independently across layers past the end-to-end budget.
 
-## 12. Dashboard và cảnh báo retry storm
+## 12. Dashboards and Alerts for Retry Storms
 
-### 12.1 Metric cần theo dõi
+### 12.1 Key Metrics to Monitor
 
-| Nhóm | Metric gợi ý | Dấu hiệu bất thường |
+| Group | Suggested Metrics | Anomaly Indicators |
 |---|---|---|
-| Producer | Retry rate, record error rate, request latency, buffer wait | Retry tăng cùng buffer đầy hoặc delivery timeout |
-| Consumer | Lag, records consumed, poll interval, processing latency | Lag tăng và poll bị gián đoạn |
-| Retry | Attempts/record, retry topic rate, retry age | Retry rate tăng nhanh hơn traffic gốc |
-| DLT | DLT publish rate, DLT backlog/age | DLT tăng liên tục hoặc publish DLT lỗi |
-| Runtime | CPU, heap, GC pause, thread count, queue depth | CPU/heap/queue tăng đồng thời throughput giảm |
-| Dependency | HTTP 429/5xx, DB latency, pool utilization | Downstream quá tải hoặc connection pool cạn |
-| Broker | Request handler idle, network, disk, ISR | Broker thiếu tài nguyên hoặc replication chậm |
+| Producer | Retry rate, record error rate, request latency, buffer wait | Retries climb alongside full buffers or delivery timeouts |
+| Consumer | Lag, records consumed, poll interval, processing latency | Lag grows while polling stalls |
+| Retry | Attempts/record, retry topic rate, retry age | Retry rate grows faster than base traffic |
+| DLT | DLT publish rate, DLT backlog/age | DLT climbs steadily or DLT publishes fail |
+| Runtime | CPU, heap, GC pauses, thread count, queue depth | CPU/heap/queues rise while throughput drops |
+| Dependency | HTTP 429/5xx, DB latency, pool utilization | Downstream saturates or connection pool drains |
+| Broker | Request handler idle, network, disk, ISR | Broker resource exhaustion or lagging replication |
 
-### 12.2 Alert theo tỷ lệ và xu hướng
+### 12.2 Alert on Ratios and Trends
 
-Không chỉ cảnh báo theo số retry tuyệt đối. Khi traffic tăng gấp đôi, retry count tăng có thể bình thường. Theo dõi tỷ lệ retry trên request gốc, tỷ lệ lỗi cuối cùng, độ tuổi backlog và thời gian phục hồi.
+Do not alert solely on raw retry counts. When traffic doubles, raw retry counts naturally double too. Track retry ratio over base requests, terminal error ratio, backlog age, and recovery times.
 
-Ví dụ cảnh báo: retry rate vượt 15% trong 5 phút, consumer lag tăng liên tục 10 phút, DLT age vượt 30 phút hoặc connection pool sử dụng trên 90%. Các ngưỡng này chỉ minh họa; hãy hiệu chỉnh theo baseline và SLA.
+Example alerts: retry rate above 15% for 5 minutes, consumer lag rising continuously for 10 minutes, DLT age over 30 minutes, or connection pool utilization above 90%. These thresholds are illustrative; calibrate against baselines and SLAs.
 
-## 13. Quy trình xử lý khi retry storm xảy ra
+## 13. Runbook When a Retry Storm Strikes
 
-1. **Xác định nguồn lỗi:** broker, network, database, API hay logic record.
-2. **Ngăn khuếch đại:** giảm concurrency, hạ rate limit, mở circuit breaker hoặc tạm pause partition có vấn đề.
-3. **Giữ dữ liệu:** không commit offset nếu record chưa xử lý thành công; đảm bảo retry/DLT publish không làm mất record.
-4. **Giới hạn retry:** tạm dừng retry không cần thiết, giảm attempt hoặc tăng backoff có jitter.
-5. **Bảo vệ dependency:** giới hạn connection pool, worker, producer buffer và tốc độ replay.
-6. **Phục hồi theo giai đoạn:** khôi phục dependency, kiểm tra health rồi tăng throughput dần.
-7. **Xử lý backlog:** ưu tiên live traffic, chạy replay theo quota và theo dõi lag/age.
-8. **Đối soát:** kiểm tra duplicate, record ở retry/DLT, offset commit và side effect nghiệp vụ.
-9. **Rút kinh nghiệm:** xác định tầng retry gây amplification và cập nhật budget, timeout, alert.
+1. **Identify the fault source:** broker, network, database, API, or record logic.
+2. **Stop amplification:** lower concurrency, drop rate limits, open circuit breakers, or pause problematic partitions.
+3. **Preserve data:** never commit offsets for unfinished records; confirm retry/DLT writes lose no records.
+4. **Cap retries:** pause unnecessary retries, lower attempt counts, or lengthen jittered backoff.
+5. **Protect dependencies:** cap connection pools, workers, producer buffers, and replay rates.
+6. **Recover in phases:** restore the dependency, verify health, then ramp throughput gradually.
+7. **Drain backlog:** prioritize live traffic, replay within quotas, and track lag/age.
+8. **Reconcile:** verify duplicates, retry/DLT counts, offset commits, and business side effects.
+9. **Postmortem:** pinpoint which retry layers amplified load and update budgets, timeouts, and alerts.
 
-Không xóa retry topic hoặc DLT để làm dashboard sạch hơn. Không reset consumer offset về latest chỉ để giảm lag nếu chưa có quyết định nghiệp vụ về việc bỏ qua backlog.
+Never delete retry topics or DLTs just to make dashboards look clean. Never reset consumer offsets to `latest` merely to drop lag without an approved business decision to skip the backlog.
 
-## 14. Những lỗi thiết kế thường gặp
+## 14. Common Design Mistakes
 
-| Lỗi | Tác động | Cách khắc phục |
+| Mistake | Impact | Fix |
 |---|---|---|
-| Retry ngay lập tức | Tạo request burst khi dependency đang lỗi | Exponential backoff và jitter |
-| Retry vô hạn | Giữ thread, queue và connection không giới hạn | Max attempts, deadline và retry budget |
-| Mỗi tầng retry độc lập | Khuếch đại số request downstream | Một ngân sách retry chung cho call chain |
-| Retry lỗi dữ liệu vĩnh viễn | Tốn tài nguyên và làm lag tăng | Phân loại non-retryable, DLT/quarantine |
-| Blocking retry quá lâu | Consumer vượt poll interval và rebalance | Retry topic hoặc giảm batch/thời gian xử lý |
-| Queue không giới hạn | Heap tăng đến OOM khi downstream chậm | Bounded queue và backpressure |
-| Scale consumer vượt partition count | Tăng instance nhưng không tăng song song hữu ích | Điều chỉnh partition hoặc tối ưu consumer hiện có |
-| Replay không rate limit | Downstream vừa phục hồi lại bị quá tải | Quota riêng và tăng tốc từng bước |
-| DLT không có owner | Record lỗi tích tụ vô hạn | Alert, retention và quy trình replay |
-| Nghĩ idempotent producer chống mọi duplicate | Duplicate do application resend vẫn xảy ra | Event ID và idempotency nghiệp vụ |
+| Immediate retries | Triggers request bursts against failing dependencies | Exponential backoff and jitter |
+| Infinite retries | Exhausts threads, queues, and connections endlessly | Max attempts, deadlines, and retry budgets |
+| Independent retries per layer | Multiplies downstream request volume | Single shared retry budget across the call chain |
+| Retrying permanent data errors | Wastes resources and inflates lag | Non-retryable classification and DLT/quarantine |
+| Overly long blocking retries | Consumer misses poll interval and rebalances | Retry topics or shrink batch/processing time |
+| Unbounded queues | Heap grows until OOM during slowdowns | Bounded queues and backpressure |
+| Scaling consumers past partition counts | Adds instances with no useful parallelism | Adjust partitions or tune existing consumers |
+| Unthrottled replays | Immediately re-overloads recovering downstreams | Dedicated quotas and gradual ramp-up |
+| Unowned DLTs | Failing records pile up indefinitely | Alerts, retention, and replay workflows |
+| Assuming idempotent producers block all duplicates | Application-level resends still duplicate | Event IDs and business-level idempotency |
 
-## 15. Checklist production
+## 15. Production Checklist
 
-- Mỗi loại lỗi được phân loại retryable hoặc non-retryable.
-- Producer retry bị giới hạn bởi delivery deadline và backoff phù hợp.
-- Idempotence được bật khi phù hợp; event có ID ổn định cho deduplication nghiệp vụ.
-- Tổng retry attempts của mọi tầng không vượt retry budget.
-- Exponential backoff có jitter cho các client có thể đồng bộ retry.
-- Retry có deadline tổng, max attempts và hành vi khi budget cạn.
-- Consumer batch và thời gian xử lý phù hợp `max.poll.interval.ms`.
-- Retry dài dùng retry topic hoặc cơ chế bất đồng bộ phù hợp.
-- Retry topic có attempt metadata, retention và giới hạn vòng lặp.
-- DLT có owner, alert, retention và quy trình replay.
-- Worker pool, queue, connection pool, producer buffer và replay rate đều có giới hạn.
-- Có circuit breaker, rate limiter hoặc load shedding cho dependency quan trọng.
-- Dashboard theo dõi retry ratio, lag, queue depth, DLT age và downstream saturation.
-- Đã diễn tập broker failover, downstream outage, retry storm và replay backlog trong staging.
+- Every failure type is classified as retryable or non-retryable.
+- Producer retries are bounded by delivery deadlines and appropriate backoffs.
+- Idempotence is enabled where suitable; events carry stable IDs for business deduplication.
+- Total retry attempts across all tiers stay within the retry budget.
+- Exponential backoff includes jitter for clients that can synchronize retries.
+- Retries enforce overall deadlines, max attempts, and budget-exhaustion behavior.
+- Consumer batch sizes and processing times fit within `max.poll.interval.ms`.
+- Long retries use retry topics or suitable asynchronous mechanisms.
+- Retry topics enforce attempt metadata, retention, and loop caps.
+- DLTs have owners, alerts, retention, and replay workflows.
+- Worker pools, queues, connection pools, producer buffers, and replay rates are all bounded.
+- Circuit breakers, rate limiters, or load shedding protect critical dependencies.
+- Dashboards track retry ratios, lag, queue depth, DLT age, and downstream saturation.
+- Broker failovers, downstream outages, retry storms, and backlog replays have been rehearsed in staging.
 
-## Kết luận
+## Conclusion
 
-Kiểm soát retry storm cần phối hợp phân loại lỗi, exponential backoff có jitter, retry budget, deadline và giới hạn attempt. Kafka producer có retry nội bộ được ràng buộc bởi delivery timeout; consumer/listener cần tránh blocking retry quá lâu làm vượt poll interval. Với lỗi downstream kéo dài, retry topic và DLT giúp tách thời gian chờ khỏi luồng xử lý chính, nhưng phải quản lý thứ tự, retention và vòng lặp retry.
+Controlling retry storms requires coordinating error classification, exponential backoff with jitter, retry budgets, deadlines, and attempt limits. Kafka producers use internal retries bounded by delivery timeouts; consumers/listeners must avoid long blocking retries that blow past poll intervals. For prolonged downstream outages, retry topics and DLTs decouple waiting from the main flow, provided ordering, retention, and retry loops are carefully managed.
 
-Phục hồi an toàn còn cần bounded queue, giới hạn concurrency, backpressure, circuit breaker, rate limiter và quota riêng cho replay. Theo dõi retry ratio, consumer lag, DLT age, queue depth và sức khỏe dependency để phát hiện khuếch đại tải sớm. Khi hệ thống phục hồi, tăng tốc từng bước theo năng lực downstream và đối soát offset/side effect. Những giới hạn này giúp KAFKA phục hồi ổn định mà không biến lỗi tạm thời thành sự cố diện rộng.
+Safe recovery also depends on bounded queues, concurrency limits, backpressure, circuit breakers, rate limiters, and dedicated replay quotas. Monitor retry ratios, consumer lag, DLT age, queue depth, and dependency health to catch load amplification early. As systems recover, ramp throughput gradually in line with downstream capacity and reconcile offsets and side effects. These guardrails let KAFKA recover reliably without turning temporary glitches into widespread outages.

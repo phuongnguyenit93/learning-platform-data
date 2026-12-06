@@ -1,55 +1,55 @@
-# Bảo vệ bất biến trải trên nhiều bản ghi hoặc nhiều bảng
+# Protecting Invariants Spanning Multiple Rows or Tables
 
-Một bất biến dữ liệu là điều kiện phải luôn đúng sau các giao dịch hợp lệ. Khi điều kiện chỉ nằm trên một hàng, có thể dùng cập nhật có điều kiện, version hoặc constraint của hàng đó. Khi điều kiện phụ thuộc tổng hợp nhiều hàng hay nhiều bảng, việc từng hàng được cập nhật đúng chưa đủ để bảo vệ toàn bộ quy tắc.
+A data invariant is a condition that must always hold after valid transactions. When a condition applies to a single row, you can use conditional updates, versions, or constraints on that row. When a condition depends on aggregating across multiple rows or tables, updating individual rows correctly is not enough to protect the overall rule.
 
-Ví dụ “tổng số chỗ đã đặt không vượt sức chứa” không thể được bảo vệ chỉ bằng version của từng phiếu đặt. Hai giao dịch có thể chèn hai phiếu khác nhau, không xung đột trực tiếp trên cùng hàng, nhưng tổng cuối cùng vẫn vượt giới hạn. Cần tạo một cơ chế điều phối chung cho những giao dịch ảnh hưởng cùng bất biến.
+For example, "total reserved seats never exceed capacity" cannot be protected solely by a version on each reservation row. Two transactions can insert two distinct reservations without directly conflicting on the same row, yet the final total still breaches the limit. A shared coordination mechanism must be established for transactions affecting the same invariant.
 
-## 1. Nhận diện phạm vi bất biến
+## 1. Identifying the scope of an invariant
 
-| Bất biến | Phạm vi |
+| Invariant | Scope |
 |---|---|
-| Tồn kho của một hàng không âm | Một hàng |
-| Mỗi tenant có một SKU duy nhất | Nhiều hàng, có thể biểu đạt bằng unique constraint |
-| Phiếu đặt phải tham chiếu sự kiện tồn tại | Quan hệ giữa bảng, có thể biểu đạt bằng foreign key |
-| Tổng chỗ đặt đang hoạt động không vượt sức chứa | Nhiều hàng chi tiết và một cấu hình sức chứa |
-| Số quota đã dùng bằng tổng các khoản cấp phát | Nhiều hàng/bảng phải được cập nhật nhất quán |
-| Chuyển một khoản giữa hai tài khoản không làm thay đổi tổng | Nhiều hàng và có thể thêm bảng ghi nhận nghiệp vụ |
+| Inventory of a single item is non-negative | Single row |
+| Each tenant has a unique SKU | Multiple rows, expressible with a unique constraint |
+| Reservation must reference an existing event | Cross-table relationship, expressible with a foreign key |
+| Total active reservations do not exceed capacity | Multiple detail rows and a capacity configuration |
+| Used quota equals sum of allocations | Multiple rows/tables must be updated consistently |
+| Transfer between two accounts preserves total balance | Multiple rows and possibly an accompanying ledger table |
 
-Đầu tiên hãy tìm constraint DB có thể biểu đạt trực tiếp quy tắc: `NOT NULL`, `CHECK`, `UNIQUE`, foreign key hoặc cơ chế chuyên biệt mà DB hỗ trợ.
+First look for DB constraints that can directly express the rule: `NOT NULL`, `CHECK`, `UNIQUE`, foreign keys, or specialized mechanisms supported by the DB.
 
-Nhưng một `CHECK` thông thường trên một hàng không phải công cụ tổng quát để kiểm tra `SUM` của mọi hàng khác. Không viết một phép tổng hợp đa bảng vào constraint theo giả định mọi DB đều hỗ trợ và điều phối đồng thời như mong muốn.
+However, an ordinary single-row `CHECK` is not a general tool for checking the `SUM` across all other rows. Do not write a multi-table aggregation inside a constraint assuming every DB supports it and coordinates concurrency as desired.
 
-## 2. Transaction nguyên tử chưa đủ ngăn write skew
+## 2. Atomic transactions alone do not prevent write skew
 
-Giả sử sự kiện chỉ còn một chỗ và chưa có phiếu đặt:
+Suppose an event has one seat remaining and no reservations yet:
 
 ```text
-A: đọc tổng đã đặt = 0
-B: đọc tổng đã đặt = 0
-A: thấy 0 < 1, chèn phiếu đặt R1
-B: thấy 0 < 1, chèn phiếu đặt R2
-A: commit
-B: commit
+A: reads total reserved = 0
+B: reads total reserved = 0
+A: sees 0 < 1, inserts reservation R1
+B: sees 0 < 1, inserts reservation R2
+A: commits
+B: commits
 ```
 
-Mỗi transaction đều có thể nguyên tử: không có phiếu nào được ghi dở dang. Nhưng trạng thái cuối có hai chỗ đặt cho sức chứa một.
+Each transaction can be atomic: neither reservation is written partially. Yet the final state contains two reserved seats for a capacity of one.
 
 ```mermaid
 flowchart TD
-    A[Transaction A đọc cùng điều kiện] --> A1[Ghi hàng R1]
-    B[Transaction B đọc cùng điều kiện] --> B1[Ghi hàng R2]
-    A1 --> C[Không nhất thiết xung đột trên cùng hàng]
+    A[Transaction A reads same condition] --> A1[Writes row R1]
+    B[Transaction B reads same condition] --> B1[Writes row R2]
+    A1 --> C[Does not necessarily conflict on the same row]
     B1 --> C
-    C --> D[Bất biến tổng hợp có thể bị vi phạm]
+    C --> D[Aggregate invariant can be violated]
 ```
 
-Đây là lý do chỉ thêm `@Transactional` hoặc version vào từng phiếu mới không đủ. Cần phối hợp các giao dịch trên một tài nguyên chung, hoặc dùng cơ chế isolation/constraint có khả năng bảo vệ quy tắc đó.
+This is why simply adding `@Transactional` or adding a version to each newly inserted reservation is insufficient. Transactions must be coordinated on a shared resource, or use an isolation/constraint mechanism capable of enforcing that rule.
 
-## 3. Tạo một hàng điều phối cho mỗi phạm vi bất biến
+## 3. Create a coordinating row per invariant scope
 
-Một thiết kế thường dùng là duy trì số lượng đã cấp phát ngay trên hàng sức chứa. Mọi thao tác tạo/hủy phải thay đổi hàng này cùng bảng phiếu trong một transaction.
+A common design is maintaining the allocated count directly on the capacity row. Every create or cancel operation must update this row alongside the reservation table within one transaction.
 
-Ví dụ PostgreSQL:
+PostgreSQL example:
 
 ```sql
 CREATE TABLE event_capacity (
@@ -71,20 +71,20 @@ CREATE TABLE reservation (
 );
 ```
 
-Có hai điều kiện cần bảo vệ:
+There are two conditions to protect:
 
 ```text
 0 <= event_capacity.allocated <= event_capacity.capacity
 
 event_capacity.allocated
-  = SUM(quantity của reservation ACTIVE thuộc sự kiện)
+  = SUM(quantity of ACTIVE reservations for the event)
 ```
 
-CHECK trên bảng sức chứa bảo vệ điều kiện đầu. Điều kiện thứ hai cần giao thức cập nhật nhất quán giữa hai bảng; nó không được tạo ra tự động chỉ vì schema có foreign key.
+The `CHECK` on the capacity table guards the first condition. The second requires a consistent update protocol across both tables; it is not enforced automatically just because the schema has a foreign key.
 
-## 4. Cập nhật có điều kiện để giành quota nguyên tử
+## 4. Conditional update to claim quota atomically
 
-Mapper sức chứa:
+Capacity mapper:
 
 ```java
 public interface EventCapacityMapper {
@@ -109,20 +109,20 @@ XML:
 </mapper>
 ```
 
-Thay vì đọc SUM rồi quyết định trong Java, phép kiểm tra khả năng cấp phát nằm trong chính UPDATE của hàng chung. Các giao dịch cạnh tranh cùng sự kiện phải tương tác với cùng hàng theo cơ chế DB; nếu xung đột làm transaction bị hủy theo isolation, ứng dụng phải xử lý lỗi đó phù hợp.
+Instead of reading `SUM` and deciding in Java, the allocation check sits inside the `UPDATE` on the shared row. Competing transactions for the same event must interact with that same row per DB mechanics; if contention causes a transaction abort under the isolation level, the application must handle that error appropriately.
 
-Số dòng ảnh hưởng theo executor thực thi thông thường:
+Affected row count under a standard executing executor:
 
-- `1`: đã giành được quota trong transaction hiện tại.
-- `0`: điều kiện không được đáp ứng hoặc không có hàng sự kiện.
+- `1`: quota claimed in the current transaction.
+- `0`: condition was not met or the event row does not exist.
 
-Đây chưa phải “đã commit thành công”. Việc ghi phiếu và hoàn tất transaction vẫn còn phía sau.
+This does not mean "committed successfully" yet. Inserting the reservation and completing the transaction still follow.
 
-Không áp dụng logic số dòng này nguyên trạng với BATCH executor, nơi mapper có thể trả giá trị đánh dấu trước khi JDBC thực thi.
+Do not apply this row-count logic verbatim to a `BATCH` executor, where the mapper may return sentinel values before JDBC execution.
 
-## 5. Ghi phiếu trong cùng transaction
+## 5. Insert the reservation in the same transaction
 
-Mapper phiếu:
+Reservation mapper:
 
 ```java
 public interface ReservationMapper {
@@ -162,68 +162,68 @@ public class BookingService {
     )
     public void book(long reservationId, long eventId, int quantity) {
         if (quantity <= 0) {
-            throw new IllegalArgumentException("quantity phải lớn hơn 0");
+            throw new IllegalArgumentException("quantity must be greater than 0");
         }
 
         int allocated = capacities.tryAllocate(eventId, quantity);
         if (allocated != 1) {
             throw new IllegalStateException(
-                "Không thể cấp đủ chỗ cho yêu cầu"
+                "Unable to allocate enough seats for the request"
             );
         }
 
         int inserted = reservations.insert(reservationId, eventId, quantity);
         if (inserted != 1) {
-            throw new IllegalStateException("Không ghi được phiếu đặt");
+            throw new IllegalStateException("Failed to record reservation");
         }
     }
 }
 ```
 
-Các mapper phải gắn với factory/template dùng đúng datasource của transaction manager. Mã phiếu trong ví dụ do bên gọi cung cấp; dự án có thể chọn cơ chế định danh phù hợp.
+Both mappers must bind to a factory/template using the transaction manager's exact datasource. The reservation ID in this example is supplied by the caller; projects can choose an appropriate identifier mechanism.
 
-Nếu insert phiếu thất bại, exception runtime truyền ra làm Spring rollback cả lần tăng `allocated` theo quy tắc mặc định. Nhờ đó, không có quota bị giữ mà không có phiếu tương ứng.
+If the reservation insert fails, the propagating runtime exception causes Spring to roll back the `allocated` increment as well per default rules. Thus, no quota is held without a matching reservation.
 
-Không bắt duplicate của phiếu rồi trả về bình thường trong khi vẫn để transaction commit phần tăng `allocated`. Nếu muốn idempotency, cần thiết kế cách nhận diện yêu cầu và phạm vi rollback/đọc lại rõ ràng.
+Do not catch a duplicate reservation error and return normally while letting the transaction commit the `allocated` increment. If idempotency is desired, design request recognition and rollback/re-read scopes explicitly.
 
-## 6. Vì sao bộ đếm chung khác SUM trước khi INSERT?
+## 6. Why does a shared counter differ from SUM before INSERT?
 
-Với SUM trước insert, hai giao dịch có thể đọc cùng kết quả rồi chèn hai hàng khác nhau. Không có hàng chung buộc quyết định của chúng tương tác.
+With `SUM` before insert, two transactions can read the same result and insert two different rows. No shared row forces their decisions to interact.
 
-Với hàng `event_capacity`, cả hai phải cập nhật cùng `allocated` theo điều kiện. Ví dụ sức chứa một:
+With the `event_capacity` row, both must conditionally update the same `allocated` value. For capacity one:
 
 ```text
-A: tryAllocate(1) -> thành công trong transaction A
-B: tryAllocate(1) -> cạnh tranh cùng hàng
-A: insert phiếu và commit
-B: không được tăng allocated vượt capacity
+A: tryAllocate(1) -> succeeds inside transaction A
+B: tryAllocate(1) -> contends on the same row
+A: inserts reservation and commits
+B: cannot increment allocated beyond capacity
 ```
 
-Cách DB chờ hoặc báo conflict tùy isolation và hệ quản trị, nhưng constraint và điều kiện cập nhật không cho phép `allocated` vượt sức chứa.
+Whether the DB waits or reports a conflict depends on isolation and DBMS, yet the constraint and update condition prevent `allocated` from exceeding capacity.
 
-Tuy nhiên, tổng phiếu chỉ khớp allocated nếu mọi đường thay đổi phiếu tuân thủ giao thức. Một script chèn thẳng phiếu mà không tăng bộ đếm vẫn có thể phá điều kiện thứ hai.
+However, the sum of reservations matches `allocated` only if every write path touching reservations obeys the protocol. A script inserting reservations directly without incrementing the counter can still break the second condition.
 
-Hàng điều phối là một điểm bảo vệ chung, không phải một phép tự đồng bộ mọi bảng.
+A coordinating row is a shared safeguard, not an automatic multi-table synchronization feature.
 
-## 7. Hủy phiếu phải cập nhật cả hai phía đúng một lần
+## 7. Cancelling a reservation must update both sides exactly once
 
-Nếu hủy một phiếu ACTIVE, cần đổi trạng thái và trả lại đúng số quota đã giữ. Không lấy số lượng hoàn trả từ request nếu dữ liệu đã lưu mới là nguồn quyết định.
+When cancelling an ACTIVE reservation, transition its state and return the exact held quota. Do not take the refund quantity from the request if stored data is the source of truth.
 
-Một trình tự nhất quán có thể là:
+A consistent sequence can be:
 
 ```text
-Bắt đầu transaction
-  1. Khóa hàng event_capacity của eventId
-  2. Đọc/khóa phiếu thuộc chính eventId
-  3. Nếu đã CANCELLED: không trả quota thêm lần nữa
-  4. Nếu ACTIVE: đổi trạng thái thành CANCELLED
-  5. Giảm allocated theo quantity đã lưu
+Start transaction
+  1. Lock event_capacity row for eventId
+  2. Read/lock reservation belonging to that eventId
+  3. If already CANCELLED: do not refund quota again
+  4. If ACTIVE: change state to CANCELLED
+  5. Decrement allocated by stored quantity
 Commit
 ```
 
-Mọi đường tạo/hủy nên tuân thủ thứ tự tài nguyên nhất quán, ví dụ hàng sự kiện trước rồi phiếu. Nếu hủy khóa phiếu trước còn tạo giữ khóa sự kiện rồi chờ phiếu, hệ thống có thể tạo một chu trình chờ.
+All create/cancel paths should follow a consistent resource ordering, such as event row first then reservation row. If cancellation locks the reservation first while creation holds the event lock and waits on reservations, the system can form a wait cycle.
 
-Câu giảm cần có điều kiện bảo vệ và kiểm tra số dòng ảnh hưởng:
+The decrement statement needs protective predicates and row-count verification:
 
 ```sql
 UPDATE event_capacity
@@ -232,11 +232,11 @@ WHERE event_id = #{eventId}
   AND allocated >= #{storedQuantity};
 ```
 
-Nếu cập nhật không được đúng như mong muốn, rollback và chẩn đoán sự không nhất quán. Không tự ép `allocated` về 0 để che lỗi, vì điều đó có thể làm mất dấu vết quota của các phiếu còn hoạt động.
+If the update does not behave as expected, roll back and diagnose the inconsistency. Do not force `allocated` to 0 to hide the error, as that can erase quota tracking for remaining active reservations.
 
-## 8. Thay đổi sức chứa và số lượng cũng phải cùng giao thức
+## 8. Changing capacity and quantities must follow the same protocol
 
-Giảm sức chứa phải kiểm tra không xuống dưới số đã cấp phát:
+Reducing capacity must check that it does not drop below what is already allocated:
 
 ```sql
 UPDATE event_capacity
@@ -245,42 +245,42 @@ WHERE event_id = #{eventId}
   AND #{newCapacity} >= allocated;
 ```
 
-CHECK trong schema vẫn bảo vệ trường hợp cập nhật sai.
+The schema's `CHECK` constraint still guards against invalid updates.
 
-Thay đổi số lượng của một phiếu cần tính chênh lệch từ dữ liệu hiện tại và cập nhật cả phiếu lẫn quota trong cùng transaction. Nếu tăng thêm ba chỗ, phải giành được ba quota bổ sung; nếu giảm, trả lại đúng phần chênh lệch.
+Modifying a reservation's quantity requires computing the delta from current data and updating both the reservation and the quota in the same transaction. Increasing by three seats must claim three additional quota units; decreasing must return the exact difference.
 
-Chuyển phiếu từ sự kiện A sang B còn ảnh hưởng hai hàng sức chứa. Cần khóa/cập nhật theo một thứ tự toàn cục nhất quán, chẳng hạn theo event ID, rồi bảo đảm thất bại ở B rollback cả phần thay đổi ở A.
+Transferring a reservation from event A to B touches two capacity rows. Lock and update them in a globally consistent order, such as by event ID, and ensure failure on B rolls back changes on A.
 
-Không chỉ tối ưu đường tạo mới mà bỏ quên hủy, sửa, chuyển, import hoặc tác vụ quản trị. Bất biến chỉ mạnh bằng đường ghi ít được kiểm soát nhất.
+Do not optimize only the creation path while neglecting cancellations, edits, transfers, imports, or administrative jobs. An invariant is only as strong as the least-controlled write path.
 
-## 9. Dùng khóa hàng điều phối thay cho bộ đếm khi nào?
+## 9. When to lock the coordinating row instead of maintaining a counter?
 
-Một chiến lược khác là khóa một hàng cha luôn tồn tại, sau đó đọc dữ liệu chi tiết và kiểm tra tổng. Nó có thể phù hợp khi quyết định phức tạp, khó biểu đạt bằng một phép cập nhật bộ đếm.
+Another strategy is locking an always-existing parent row, then reading detail rows and checking the sum. This can fit when decisions are complex and hard to express via a single counter update.
 
-Ví dụ ý tưởng:
+Conceptual flow:
 
 ```text
-Khóa hàng sự kiện
-    -> đọc các phiếu cần tính
-    -> kiểm tra bất biến
-    -> ghi các thay đổi
+Lock event row
+    -> read relevant reservations
+    -> verify invariant
+    -> write changes
     -> commit
 ```
 
-Nhưng có các điều kiện quan trọng:
+However, there are crucial requirements:
 
-- Mọi transaction ảnh hưởng bất biến phải lấy cùng khóa theo giao thức.
-- Hàng điều phối phải tồn tại; khóa một hàng chưa có không có semantics chung cho mọi DB.
-- Truy vấn tổng sau khi lấy khóa phải quan sát dữ liệu phù hợp với giao thức.
-- Local cache và cache cấp hai không được thay thế một locking read cần đến DB.
+- Every transaction affecting the invariant must acquire the same lock per protocol.
+- The coordinating row must exist; locking a non-existent row lacks portable semantics across DBs.
+- The aggregate query after acquiring the lock must observe data consistent with the protocol.
+- Local and second-level caches must not replace a locking read that must hit the DB.
 
-Đặc biệt, lấy khóa không tự làm mới mọi snapshot đã tồn tại trong transaction. Một truy vấn SUM thông thường có thể nhìn dữ liệu theo isolation của transaction. Cần chọn cách đọc/isolation đúng, không giả định chờ được khóa là mọi SELECT sau đó luôn thấy commit mới nhất.
+In particular, acquiring a lock does not automatically refresh every snapshot already active in the transaction. A plain `SUM` query may observe data according to the transaction's isolation level. Choose the right read mode and isolation level rather than assuming waiting for a lock makes every subsequent SELECT see the latest commit.
 
-Duy trì một counter cập nhật nguyên tử có thể giảm nhu cầu tính lại tổng trong đường ghi, nhưng đổi lại phải bảo đảm counter được cập nhật đúng ở mọi nghiệp vụ.
+Maintaining an atomically updated counter can reduce recomputing sums on write paths, at the cost of ensuring every business flow updates that counter properly.
 
-## 10. Version phải đặt ở tài nguyên chung nếu dùng optimistic locking
+## 10. Place versions on the shared resource if using optimistic locking
 
-Version riêng trên từng phiếu không phát hiện hai transaction tạo hai phiếu khác nhau. Nếu muốn điều phối optimistic, có thể dùng version của hàng quota chung:
+Separate versions on individual reservations do not detect two transactions creating two different reservations. To coordinate optimistically, use a version on the shared quota row:
 
 ```sql
 UPDATE event_capacity
@@ -291,83 +291,83 @@ WHERE event_id = #{eventId}
   AND allocated <= capacity - #{quantity};
 ```
 
-Version là cơ chế phát hiện một quyết định được tính từ trạng thái cũ của cùng tài nguyên. Nếu cập nhật thất bại do conflict có thể phục hồi, cần kết thúc transaction rồi đọc lại và đánh giá toàn bộ đơn vị công việc trong attempt mới.
+A version detects that a decision was computed from a stale state of that shared resource. If an update fails due to a recoverable conflict, end the transaction, re-read, and re-evaluate the entire unit of work in a new attempt.
 
-Không chỉ thay version đầu vào rồi lặp câu UPDATE mà giữ nguyên những quyết định phụ thuộc dữ liệu cũ.
+Do not merely swap the input version and repeat the UPDATE while keeping decisions derived from stale data.
 
-Trong ví dụ counter đơn giản, điều kiện quota ngay trên UPDATE có thể đã đáp ứng mục tiêu mà không cần đọc version trước. Chọn version khi nó bảo vệ một phần quyết định thực sự cần đến, không thêm chỉ để có một trường concurrency.
+In the simple counter example, the quota condition directly in the UPDATE may already meet the goal without reading a version beforehand. Pick a version when it guards a decision that genuinely depends on it, not just to have a concurrency column.
 
-## 11. SERIALIZABLE là một lựa chọn có điều kiện
+## 11. SERIALIZABLE is a conditional option
 
-Một mức isolation có tính tuần tự phù hợp có thể bảo vệ các lịch thực thi mà isolation yếu hơn cho phép, kể cả những xung đột không chỉ là hai UPDATE cùng hàng. Nhưng ứng dụng phải sẵn sàng nhận serialization failure và retry toàn transaction.
+An appropriately serializable isolation level can prevent execution schedules permitted by weaker isolation levels, including conflicts beyond two UPDATEs on the same row. However, the application must be prepared to receive serialization failures and retry entire transactions.
 
-Cần kiểm tra:
+Verify:
 
-- DB cung cấp semantics gì cho mức isolation đó?
-- Những statement nào tham gia transaction?
-- Có đường ghi nào chạy ngoài transaction hoặc trên tài nguyên khác không?
-- Tỷ lệ conflict và chi phí retry có chấp nhận được không?
-- Tác dụng phụ ngoài JDBC có thể phát lại an toàn không?
+- What semantics does the DB provide for that isolation level?
+- Which statements participate in the transaction?
+- Do any write paths run outside the transaction or on other resources?
+- Are the conflict rate and retry cost acceptable?
+- Can external side effects outside JDBC be safely replayed?
 
-Không coi việc đổi một enum isolation là thay thế cho việc mô tả bất biến và kiểm thử cạnh tranh. Nó cũng không biến một transaction cục bộ thành transaction bao trùm nhiều database độc lập.
+Do not treat changing an isolation enum as a substitute for defining invariants and testing concurrency. Nor does it turn a local transaction into one spanning multiple independent databases.
 
-## 12. Cache không phải nơi phân xử quota
+## 12. Caches are not quota arbitrators
 
-Một cache tổng số đặt chỗ có thể hữu ích cho màn hình, nhưng không nên là nguồn quyết định cuối cùng cho một giới hạn nghiêm ngặt nếu nó có thể trễ.
+A cached reservation total can be useful for display, but must not serve as the final decision-maker for a strict limit if it can lag.
 
-Đường ghi cần dựa vào cơ chế điều phối của nguồn dữ liệu có quyền quyết định, chẳng hạn UPDATE có điều kiện trên hàng quota. Các truy vấn khóa phải thực sự xuống DB; với MyBatis, cần kiểm soát local cache và cache cấp hai phù hợp.
+Write paths must rely on the authoritative data source's coordination mechanism, such as conditional UPDATEs on the quota row. Locking queries must genuinely reach the DB; with MyBatis, configure local and second-level caches accordingly.
 
-Hai tiến trình có cache cấp hai mặc định riêng không tự đồng bộ được quota chỉ vì cùng mapper XML. Một khóa Java trong một JVM cũng không bảo vệ các instance khác.
+Two processes with separate default second-level caches do not synchronize quotas merely by sharing the same mapper XML. A Java lock inside one JVM also does not protect other instances.
 
-Nếu cache biểu diễn quota đã dùng, cần chính sách invalidation/độ trễ cho phần hiển thị. Không lấy việc màn hình hiển thị số còn lại làm bằng chứng rằng một giao dịch mới chắc chắn sẽ được cấp quota.
+If a cache displays used quota, establish an invalidation/staleness policy for the UI. Never take a UI display of remaining seats as proof that a new transaction is guaranteed to claim quota.
 
-## 13. Bất biến trải qua nhiều database
+## 13. Invariants spanning multiple databases
 
-Một transaction manager JDBC cục bộ không tự bảo đảm commit/rollback nguyên tử trên hai datasource độc lập. Nếu quota ở database A còn phiếu ở database B, ví dụ transaction cùng datasource ở trên không áp dụng nguyên trạng.
+A local JDBC transaction manager does not automatically ensure atomic commit/rollback across two independent datasources. If quota resides in database A and reservations in database B, the single-datasource transaction example above does not apply as-is.
 
-Các lựa chọn kiến trúc có thể gồm:
+Architectural options can include:
 
-- Đưa quyết định bất biến và dữ liệu tối thiểu cần thiết về một nguồn có quyền quyết định chung.
-- Phân bổ quota thành các phần ngân sách được kiểm soát cho từng phạm vi.
-- Sử dụng cơ chế giao dịch phân tán phù hợp nếu hệ thống hỗ trợ và yêu cầu.
-- Chọn quy trình eventual consistency với bù trừ nếu nghiệp vụ chấp nhận trạng thái trung gian.
+- Consolidating the invariant decision and minimal required data into one shared authoritative source.
+- Partitioning quota into controlled budget slices per scope.
+- Using an appropriate distributed transaction mechanism if supported and required by the system.
+- Choosing an eventual-consistency workflow with compensation if the business tolerates intermediate states.
 
-Bù trừ sau đó không đồng nghĩa bất biến nghiêm ngặt luôn đúng tại mọi thời điểm. Phải nêu rõ điều kiện nào được phép tạm thời và điều kiện nào không được phép vi phạm.
+Later compensation does not mean a strict invariant holds at every instant. State clearly which conditions may be temporarily relaxed and which must never be violated.
 
-## 14. Kiểm thử cạnh tranh theo bất biến cuối cùng
+## 14. Concurrency testing against final invariants
 
-Một test tốt không chỉ kiểm tra từng mapper trả đúng số dòng. Nó phải chạy các giao dịch độc lập cạnh tranh và kiểm tra trạng thái cuối.
+A good test checks more than individual mappers returning expected row counts. It runs competing independent transactions and inspects the final state.
 
-Ví dụ:
+Example:
 
 ```text
-Sức chứa = 1, allocated = 0
-Hai giao dịch cùng yêu cầu 1 chỗ
-Đợi cả hai kết thúc
-Kiểm tra:
-  allocated nằm trong [0, capacity]
-  tổng quantity ACTIVE bằng allocated
-  không có phiếu mồ côi hoặc cập nhật dở dang
+Capacity = 1, allocated = 0
+Two transactions both request 1 seat
+Wait for both to finish
+Verify:
+  allocated is within [0, capacity]
+  sum of ACTIVE reservation quantities equals allocated
+  no orphan reservations or partial updates
 ```
 
-Các ca cần kiểm tra:
+Cases to verify:
 
-| Kịch bản | Bất biến cần xác minh |
+| Scenario | Invariant to verify |
 |---|---|
-| Hai lần đặt cạnh tranh | Không vượt sức chứa |
-| Lỗi sau tăng quota, trước insert | Counter được rollback cùng transaction |
-| Insert bị duplicate | Không làm rò quota nếu transaction thất bại |
-| Hai lần hủy cùng phiếu | Không trả quota hai lần |
-| Hủy và đặt đồng thời | Counter và tổng phiếu vẫn khớp |
-| Giảm capacity khi có phiếu | Không giảm xuống dưới allocated |
-| Chuyển giữa hai sự kiện | Không rò quota ở một phía khi phía kia lỗi |
-| Retry sau conflict | Không tạo phiếu hoặc side effect trùng ngoài hợp đồng |
+| Two competing bookings | Does not exceed capacity |
+| Failure after quota increment, before insert | Counter rolls back with the transaction |
+| Duplicate reservation insert | Does not leak quota if transaction fails |
+| Two cancellations of the same reservation | Does not refund quota twice |
+| Concurrent cancel and book | Counter and reservation sum remain consistent |
+| Reducing capacity with existing bookings | Cannot drop below allocated |
+| Transfer between two events | No quota leak on one side if the other side fails |
+| Retry after conflict | No duplicate reservations or side effects outside contract |
 
-Dùng latch/barrier để điều phối test, có timeout hữu hạn và mỗi luồng có transaction/session riêng. Chạy trên DB mục tiêu để kiểm tra đúng isolation, constraint và lock semantics.
+Use latches/barriers for test coordination with finite timeouts, giving each thread its own transaction/session. Run against the target DB to verify real isolation, constraint, and lock semantics.
 
-## 15. Đối soát giúp phát hiện drift, không thay thế bảo vệ đường ghi
+## 15. Reconciliation catches drift; it does not replace write-path protection
 
-Có thể có một tác vụ đối soát:
+You can run a reconciliation job:
 
 ```sql
 SELECT event_id, SUM(quantity) AS actual_allocated
@@ -376,10 +376,10 @@ WHERE state = 'ACTIVE'
 GROUP BY event_id;
 ```
 
-Kết quả được so sánh với `event_capacity.allocated` theo một thời điểm/transaction phù hợp. Nó giúp phát hiện lỗi từ đường ghi cũ, script hoặc sự cố triển khai.
+Results are compared against `event_capacity.allocated` at an appropriate point or transaction. This helps uncover bugs from legacy write paths, scripts, or deployment incidents.
 
-Nhưng chạy đối soát mỗi đêm không đáp ứng một bất biến nghiêm ngặt trong ngày. Cơ chế này bổ sung quan sát và phục hồi, không thay thế giao thức cập nhật nguyên tử.
+However, nightly reconciliation does not satisfy a strict invariant during live traffic. It supplements observability and recovery rather than replacing an atomic update protocol.
 
-Khi đưa counter vào một hệ thống đã có dữ liệu, cần kiểm tra dữ liệu hiện tại, khởi tạo giá trị đúng và kiểm soát thời điểm chuyển các đường ghi sang giao thức mới. Một counter khởi tạo sai sẽ làm quyết định sau đó sai ngay cả khi từng UPDATE mới đều đúng.
+When introducing a counter into a system with existing data, audit existing rows, initialize accurate counts, and control the cutover of write paths to the new protocol. A wrongly initialized counter causes subsequent decisions to fail even when every new UPDATE is correct.
 
-Bảo vệ bất biến nhiều hàng/bảng cần một điểm điều phối rõ ràng và một giao thức mà mọi đường ghi tuân thủ. Constraint bảo vệ những phần DB biểu đạt được, transaction gắn các thay đổi thành một đơn vị, còn khóa hoặc cập nhật có điều kiện điều phối những quyết định cạnh tranh trên cùng bất biến.
+Protecting multi-row/multi-table invariants requires an explicit coordination point and a protocol followed by every write path. Constraints guard what the DB can express, transactions bind related changes into one unit, and locks or conditional updates coordinate competing decisions over the same invariant.

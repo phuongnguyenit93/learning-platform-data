@@ -1,54 +1,54 @@
-# Thứ tự xét các transition và trường hợp không khớp
+# Transition Evaluation Order and Unmatched Events
 
-## 1. Transition được chọn như thế nào?
+## 1. How Is a Transition Selected?
 
-Trong Spring Web Flow, một state có thể nhận nhiều event và mỗi event có thể dẫn tới một state tiếp theo khác nhau. Ví dụ, màn hình xem lại đơn hàng có thể nhận event confirm, edit hoặc cancel. Mỗi transition mô tả điều kiện để phản hồi một event và đích đến của luồng.
+In Spring Web Flow, a state can receive multiple events, and each event can lead to a different next state. For example, an order review screen might accept `confirm`, `edit`, or `cancel`. Each transition specifies the condition for responding to an event and the flow's target destination.
 
-Khi một event được phát sinh trong state hiện tại, Web Flow xét các transition được khai báo cho state đó. Với các transition event thông thường, **transition đầu tiên có criteria khớp sẽ được chọn**. Những transition nằm sau transition đã khớp không tiếp tục được xét cho event đó.
+When an event occurs in the current state, Web Flow evaluates the transitions declared for that state. For regular event transitions, **the first transition whose criteria match is selected**. Any transitions appearing after the matched one are not evaluated further for that event.
 
-Vì vậy, thứ tự khai báo có ảnh hưởng trực tiếp tới hành vi. Transition cụ thể nên được đặt trước transition tổng quát. Nếu đặt wildcard on="*" quá sớm, nó có thể nhận mọi event và che khuất các transition cụ thể phía sau.
+Therefore, declaration order directly affects behavior. Specific transitions must be placed before general transitions. Placing the `on="*"` wildcard too early can capture every event and shadow specific transitions declared after it.
 
-Bài học này thuộc chương **Event và transition** của module **SPRING_WEB_FLOW**. Trong một hành trình nhiều bước được mô hình hóa bằng state, event, transition và subflow, quy tắc chọn transition giúp điều hướng có thể dự đoán, tránh event bị xử lý sai và giúp flow phản hồi có kiểm soát khi nhận event không mong đợi. Quy tắc này cũng quan trọng khi tích hợp form binding, validation và xử lý lỗi trong Spring MVC.
+This lesson belongs to the **Events and Transitions** chapter of the **SPRING_WEB_FLOW** module. In a multi-step journey modeled with states, events, transitions, and subflows, transition selection rules keep navigation predictable, prevent events from being misrouted, and ensure the flow responds safely when receiving unexpected events. This rule is also essential when integrating form binding, validation, and error handling in Spring MVC.
 
-## 2. Event và criteria của transition
+## 2. Events and Transition Criteria
 
-Một event biểu diễn điều gì vừa xảy ra trong flow. Event có một ID để flow dùng khi đối chiếu transition. Event có thể xuất phát từ thao tác trên view, chẳng hạn người dùng bấm nút continue, hoặc từ một action trong flow trả về kết quả như success hay error.
+An event represents something that just happened in the flow. An event has an ID that the flow uses when matching transitions. Events can originate from view actions—such as a user clicking `continue`—or from an action inside the flow returning an outcome like `success` or `error`.
 
-Ví dụ, form xem lại đơn hàng có thể phát sinh các event:
+For example, an order review form might produce these events:
 
-| Event ID | Ý nghĩa nghiệp vụ | Hành vi mong muốn |
+| Event ID | Business Meaning | Desired Behavior |
 | --- | --- | --- |
-| confirm | Người dùng xác nhận đơn hàng | Chuyển tới bước hoàn tất |
-| edit | Người dùng muốn sửa thông tin giao hàng | Quay lại màn hình giao hàng |
-| cancel | Người dùng hủy quy trình | Đi tới trạng thái kết thúc hủy |
-| help | Người dùng yêu cầu trợ giúp | Hiển thị hướng dẫn |
-| Một ID ngoài dự kiến | View hoặc action phát ra event chưa được dự liệu | Đi tới nhánh xử lý event không mong đợi hoặc báo lỗi có kiểm soát |
+| `confirm` | User confirms the order | Move to the completion step |
+| `edit` | User wants to edit shipping details | Return to the shipping screen |
+| `cancel` | User cancels the workflow | Go to the cancelled end state |
+| `help` | User requests assistance | Display help guidance |
+| An unexpected ID | View or action emits an unforeseen event | Route to an unexpected-event handler or report a controlled error |
 
-Transition thường dùng thuộc tính on để chỉ event ID cần khớp và to để chỉ state đích:
+Transitions typically use the `on` attribute to specify the event ID to match and `to` to specify the target state:
 
 ~~~xml
 <transition on="confirm" to="complete"/>
 ~~~
 
-Trong ví dụ này, transition chỉ phù hợp khi event hiện tại có ID confirm. Việc khớp event ID không tự xác nhận rằng dữ liệu nghiệp vụ hợp lệ. Kiểm tra quyền, trạng thái đơn hàng và validation vẫn cần được thực hiện theo đúng trách nhiệm của action hoặc service.
+In this example, the transition matches only when the current event has ID `confirm`. Matching the event ID does not by itself validate business data. Permission checks, order state checks, and validation must still run in the appropriate actions or services.
 
-Một transition có thể dùng wildcard:
+A transition can use a wildcard:
 
 ~~~xml
 <transition on="*" to="unexpectedEvent"/>
 ~~~
 
-on="*" là tiêu chí tổng quát, có thể khớp event ID bất kỳ. Vì vậy, nó thường được dùng làm nhánh dự phòng cuối danh sách. Wildcard không có nghĩa là “bỏ qua event”; nó vẫn thực hiện transition tới state đích đã khai báo.
+`on="*"` is a catch-all criterion capable of matching any event ID. Consequently, it is normally placed as a fallback branch at the end of the list. A wildcard does not mean "ignore the event"; it still executes the transition to the declared target state.
 
-## 3. Quy tắc first-match và thứ tự khai báo
+## 3. The First-Match Rule and Declaration Order
 
-Giả sử state review có ba event hợp lệ và một nhánh dự phòng. Thứ tự khai báo nên là:
+Suppose the `review` state has three valid events and a fallback branch. The declaration order should be:
 
-1. Các event cụ thể, như confirm, edit, cancel.
-2. Các criteria cụ thể khác nếu state có sử dụng.
-3. Wildcard on="*" ở cuối để nhận event còn lại.
+1. Specific events, such as `confirm`, `edit`, and `cancel`.
+2. Other specific criteria if the state uses any.
+3. The `on="*"` wildcard at the end to catch remaining events.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <view-state id="review" view="checkout/review">
@@ -59,27 +59,27 @@ Ví dụ:
 </view-state>
 ~~~
 
-Khi event confirm đến, transition đầu tiên khớp và flow đi tới complete. Event edit khớp transition thứ hai và quay về shipping. Event cancel khớp transition thứ ba. Những event khác được chuyển tới unexpectedEvent.
+When `confirm` arrives, the first transition matches and the flow goes to `complete`. `edit` matches the second transition and returns to `shipping`. `cancel` matches the third. Any other events route to `unexpectedEvent`.
 
-Có thể biểu diễn việc chọn transition như sau:
+Transition selection can be visualized as follows:
 
 ~~~mermaid
 flowchart TD
-    A["State hiện tại nhận event"] --> B["Xét transition theo thứ tự khai báo"]
-    B --> C{"Criteria có khớp?"}
-    C -- "Không" --> D{"Còn transition?"}
-    D -- "Có" --> E["Chuyển sang transition kế tiếp"]
+    A["Current state receives event"] --> B["Evaluate transitions in declaration order"]
+    B --> C{"Do criteria match?"}
+    C -- "No" --> D{"More transitions?"}
+    D -- "Yes" --> E["Advance to next transition"]
     E --> B
-    C -- "Có" --> F["Chọn transition đầu tiên khớp"]
-    F --> G["Thực hiện transition và tới state đích"]
-    D -- "Không" --> H["Không có transition phù hợp"]
+    C -- "Yes" --> F["Pick the first matching transition"]
+    F --> G["Execute transition and move to target state"]
+    D -- "No" --> H["No matching transition"]
 ~~~
 
-Sơ đồ thể hiện nguyên tắc first-match: criteria không khớp thì tiếp tục xét; criteria đầu tiên khớp quyết định đường đi. Nếu không còn transition nào phù hợp, flow không có đường chuyển tiếp cho event đó.
+This diagram illustrates the first-match principle: if criteria do not match, keep checking; the first matching criteria determine the path. If no transitions match, the flow has no route for that event.
 
-### 3.1. Wildcard đặt sai vị trí
+### 3.1. Misplaced Wildcard
 
-Đoạn sau có lỗi về thứ tự:
+The snippet below has an ordering bug:
 
 ~~~xml
 <view-state id="review" view="checkout/review">
@@ -89,9 +89,9 @@ Sơ đồ thể hiện nguyên tắc first-match: criteria không khớp thì ti
 </view-state>
 ~~~
 
-Vì wildcard đứng đầu, event confirm cũng khớp transition đầu tiên. Transition tới complete không được chọn. Kết quả là event xác nhận đơn hàng lại đi vào nhánh event không mong đợi.
+Because the wildcard comes first, even `confirm` matches the first transition. The transition to `complete` is never chosen. As a result, confirming an order routes into the unexpected-event branch.
 
-Sửa bằng cách đưa wildcard xuống cuối:
+Fix it by moving the wildcard to the end:
 
 ~~~xml
 <view-state id="review" view="checkout/review">
@@ -101,24 +101,24 @@ Sửa bằng cách đưa wildcard xuống cuối:
 </view-state>
 ~~~
 
-Khi đọc một flow XML, hãy kiểm tra thứ tự từ trên xuống, đặc biệt khi có wildcard hoặc criteria rộng. Đừng chỉ nhìn thấy transition confirm tồn tại rồi kết luận event confirm chắc chắn tới đúng state.
+When reading flow XML, inspect transitions from top to bottom, especially when wildcards or broad criteria are present. Never glance at `confirm` existing somewhere in the block and assume `confirm` will definitely reach its target state.
 
-### 3.2. Transition trùng criteria
+### 3.2. Duplicate Transition Criteria
 
-Nếu hai transition cùng khớp một event ID, transition được khai báo trước sẽ thắng theo nguyên tắc first-match. Transition phía sau trở thành nhánh không thể được chọn cho event đó trong điều kiện criteria trùng nhau.
+If two transitions match the same event ID, the earlier transition wins under the first-match rule. The later transition becomes unreachable for that event whenever their criteria overlap.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <transition on="confirm" to="complete"/>
 <transition on="confirm" to="manualReview"/>
 ~~~
 
-Với event confirm, transition tới complete được chọn. Nếu muốn chuyển sang manualReview trong một số điều kiện nghiệp vụ, hãy mô hình hóa điều kiện đó một cách tường minh, ví dụ bằng action hoặc decision-state để xác định nhánh trước khi phát event/điều hướng. Không nên để hai transition cùng event ID rồi kỳ vọng Web Flow tự suy luận theo ý định nghiệp vụ.
+For the `confirm` event, the transition to `complete` is always chosen. If you want to route to `manualReview` under certain business conditions, model that condition explicitly—for example using an action or a `decision-state` to determine the branch before firing the event or routing. Never place two transitions with the same event ID and expect Web Flow to guess business intent.
 
-## 4. Trường hợp không có transition nào khớp
+## 4. When No Transition Matches
 
-Một state có thể nhận event mà không transition nào của state đó chấp nhận. Ví dụ, state chỉ khai báo confirm và cancel, nhưng view hoặc action lại phát event retry.
+A state may receive an event accepted by none of its transitions. For instance, the state declares only `confirm` and `cancel`, yet a view or action emits `retry`.
 
 ~~~xml
 <view-state id="review" view="checkout/review">
@@ -127,20 +127,20 @@ Một state có thể nhận event mà không transition nào của state đó c
 </view-state>
 ~~~
 
-Nếu event retry được gửi tới state này, không có criteria event nào khớp. Web Flow không tự đoán state đích, cũng không mặc nhiên bỏ qua event như thể xử lý thành công. Trong trường hợp event cần được điều hướng nhưng không có transition phù hợp, quá trình xử lý flow có thể phát sinh NoMatchingTransitionException.
+If `retry` is sent to this state, no event criteria match. Web Flow neither guesses a target state nor silently ignores the event as if it succeeded. When an event requires routing and no matching transition exists, flow processing can throw `NoMatchingTransitionException`.
 
-Hệ quả là request không đi tiếp theo một transition bình thường. Ngoại lệ có thể được xử lý bởi cơ chế xử lý lỗi của ứng dụng hoặc tầng tích hợp; nếu không có cách xử lý phù hợp, người dùng có thể nhận lỗi thay vì được đưa về một màn hình hợp lý.
+As a result, the request does not advance along a normal transition. The exception may be handled by the application's error-handling mechanism or integration layer; without proper handling, the user may see an error page instead of a sensible screen.
 
-Cần phân biệt hai trường hợp:
+Distinguish two cases:
 
-- **Không có transition khớp:** flow không tìm được đường đi cho event hiện tại.
-- **Có transition khớp nhưng xử lý thất bại:** transition đã được chọn, nhưng action, binding, validation hoặc logic nghiệp vụ trong quá trình xử lý có thể thất bại.
+- **No matching transition:** the flow found no route for the current event.
+- **Matching transition exists, but processing failed:** the transition was chosen, yet an action, binding, validation, or business logic step failed during execution.
 
-Hai trường hợp cần cách điều tra khác nhau. Với lỗi không khớp, hãy kiểm tra event ID, state hiện tại và danh sách transition. Với lỗi xử lý sau khi đã khớp, hãy kiểm tra action, validation, service và exception phát sinh.
+These two cases demand different investigations. For an unmatched event, inspect the event ID, current state, and transition list. For post-match failures, inspect actions, validation, services, and thrown exceptions.
 
-## 5. Thiết kế nhánh dự phòng cho event không mong đợi
+## 5. Designing a Fallback Branch for Unexpected Events
 
-Nếu state cần tiếp nhận event chưa biết trước, có thể khai báo wildcard ở cuối để đưa flow tới một state xử lý phù hợp:
+If a state needs to accept unforeseen events gracefully, you can place a wildcard at the end to route the flow to an appropriate handler state:
 
 ~~~xml
 <view-state id="review" view="checkout/review">
@@ -156,23 +156,23 @@ Nếu state cần tiếp nhận event chưa biết trước, có thể khai báo
 </view-state>
 ~~~
 
-State unexpectedEvent có thể hiển thị thông báo dễ hiểu và cung cấp lựa chọn quay lại hoặc bắt đầu lại. Tùy nghiệp vụ, nhánh này cũng có thể chuyển tới một action-state để ghi nhận sự kiện bất thường, sau đó quyết định có thể phục hồi hay cần kết thúc flow.
+`unexpectedEvent` can show a clear message and offer choices to go back or restart. Depending on requirements, this branch may also route through an `action-state` to record the anomalous event before deciding whether recovery is possible or the flow should terminate.
 
-Một nhánh dự phòng tốt nên đáp ứng các yêu cầu sau:
+A solid fallback branch should satisfy these criteria:
 
-- Không thực hiện thao tác nghiệp vụ quan trọng chỉ vì event không được nhận diện.
-- Không coi event lạ là xác nhận, thanh toán hoặc chấp thuận.
-- Hiển thị thông báo không tiết lộ chi tiết nội bộ.
-- Ghi log đủ để chẩn đoán, chẳng hạn flow ID, state hiện tại và event ID; tránh ghi dữ liệu cá nhân hoặc bí mật không cần thiết.
-- Cho phép người dùng quay lại bước an toàn hoặc bắt đầu lại khi phù hợp.
+- Never execute critical business operations simply because an event was unrecognized.
+- Never treat an unknown event as confirmation, payment, or approval.
+- Display a message that does not leak internal implementation details.
+- Log enough context for diagnostics—such as flow ID, current state, and event ID—while avoiding unnecessary personal data or secrets.
+- Let the user return to a safe step or restart when appropriate.
 
-Không phải state nào cũng cần wildcard. Nếu state chỉ có một tập event nhỏ và rõ ràng, để event ngoài hợp đồng phát hiện lỗi có thể hữu ích trong quá trình phát triển. Với flow phục vụ người dùng cuối, cần quyết định rõ ứng dụng muốn trả lỗi có kiểm soát hay cung cấp nhánh dự phòng. Quyết định này nên nhất quán trong toàn hành trình.
+Not every state needs a wildcard. If a state has a small, well-defined set of events, letting out-of-contract events fail loudly can be helpful during development. For user-facing production flows, decide explicitly whether the application returns a controlled error or provides a fallback branch, and keep that policy consistent across the journey.
 
-## 6. Event wildcard không thay thế xử lý exception
+## 6. Wildcard Events Do Not Replace Exception Handling
 
-Wildcard on="*" khớp event ID. Nó không phải cơ chế bắt mọi exception Java. Nếu một action ném exception, đó là tình huống lỗi trong quá trình thực thi, không đơn thuần là một event ID không được khai báo.
+The `on="*"` wildcard matches event IDs. It is not a mechanism for catching arbitrary Java exceptions. If an action throws an exception, that is an execution error, not simply an undeclared event ID.
 
-Spring Web Flow hỗ trợ tiêu chí transition theo exception bằng thuộc tính on-exception trong những trường hợp phù hợp. Ví dụ minh họa:
+Spring Web Flow supports exception-based transition criteria via the `on-exception` attribute where appropriate. Illustrative example:
 
 ~~~xml
 <transition
@@ -180,19 +180,19 @@ Spring Web Flow hỗ trợ tiêu chí transition theo exception bằng thuộc t
     to="invalidOrder"/>
 ~~~
 
-Transition trên mô tả nhánh cho loại exception cụ thể. Nó có ý nghĩa khác với:
+This transition defines a branch for a specific exception type. Its semantics differ from:
 
 ~~~xml
 <transition on="*" to="unexpectedEvent"/>
 ~~~
 
-Không nên dùng wildcard event để kỳ vọng bắt exception. Hãy thiết kế exception handling theo loại lỗi, phạm vi có thể phục hồi và chính sách của ứng dụng. Lỗi nghiệp vụ có thể phục hồi nên được trình bày thành thông báo phù hợp; lỗi hạ tầng hoặc lỗi lập trình cần được ghi nhận và xử lý theo chính sách lỗi chung.
+Do not rely on an event wildcard expecting it to catch exceptions. Design exception handling around error types, recoverability, and application policy. Recoverable business errors should be presented as helpful messages; infrastructure or programming bugs should be logged and handled by general error policies.
 
-## 7. Quan hệ với validation và form binding
+## 7. Relationship with Validation and Form Binding
 
-Trong một view-state, người dùng có thể gửi form và tạo event như submit. Transition có thể tồn tại và khớp event submit, nhưng binding hoặc validation vẫn có thể ngăn flow đi tiếp nếu dữ liệu không hợp lệ.
+In a `view-state`, a user can submit a form and raise an event such as `submit`. A transition may exist and match `submit`, yet binding or validation can still stop the flow from advancing if the data is invalid.
 
-Ví dụ rút gọn:
+Abbreviated example:
 
 ~~~xml
 <view-state id="shipping" view="checkout/shipping">
@@ -200,22 +200,22 @@ Ví dụ rút gọn:
 </view-state>
 ~~~
 
-Ví dụ giả định view-state đã có validator phù hợp trong cấu hình ứng dụng. Khi event continue khớp transition, Web Flow thực hiện binding và validation theo cấu hình; nếu dữ liệu không hợp lệ, flow giữ người dùng ở bước biểu mẫu để sửa dữ liệu. Đây không phải trường hợp “không có transition khớp”.
+This example assumes the `view-state` has a suitable validator configured in the application. When `continue` matches the transition, Web Flow performs binding and validation per configuration; if data is invalid, the flow keeps the user on the form step to fix inputs. That is not a "no matching transition" case.
 
-Khi chẩn đoán một form không chuyển màn hình, hãy kiểm tra theo thứ tự:
+When diagnosing why a form does not advance screens, check in order:
 
-1. Nút submit có phát đúng event ID mà flow khai báo không?
-2. Event có tới đúng flow execution và đúng view-state không?
-3. Transition tương ứng có bị một criteria tổng quát đứng trước che khuất không?
-4. Binding có chuyển dữ liệu vào model đúng không?
-5. Validation có lỗi khiến transition bị ngăn không?
-6. Action hoặc service có ném exception không?
+1. Does the submit button fire the exact event ID declared in the flow?
+2. Did the event reach the right flow execution and the right `view-state`?
+3. Is the intended transition shadowed by an earlier, broader criteria?
+4. Did binding populate the model correctly?
+5. Did validation errors prevent the transition?
+6. Did an action or service throw an exception?
 
-Cách kiểm tra này giúp phân biệt lỗi định tuyến event với lỗi dữ liệu biểu mẫu hoặc lỗi nghiệp vụ.
+This checklist separates event-routing issues from form-data errors or business failures.
 
-## 8. Event do action và decision-state
+## 8. Action-Emitted Events and `decision-state`
 
-Không phải mọi event đều đến từ thao tác người dùng. Một action trong flow có thể trả về event ID, ví dụ success, notFound hoặc failed. State chứa action có thể định tuyến theo các event đó. Quy tắc thứ tự transition vẫn quan trọng nếu nhiều criteria cùng có khả năng khớp.
+Not every event comes from user interaction. An action inside a flow can return event IDs such as `success`, `notFound`, or `failed`. The state holding that action can route based on those events. Transition ordering still matters if multiple criteria could match.
 
 ~~~xml
 <action-state id="loadOrder">
@@ -226,9 +226,9 @@ Không phải mọi event đều đến từ thao tác người dùng. Một act
 </action-state>
 ~~~
 
-Trong ví dụ, kết quả action success và notFound có đường đi cụ thể; event còn lại đi tới loadError. Wildcard được đặt cuối để không che hai event đã biết.
+In this example, `success` and `notFound` have dedicated paths; any other event routes to `loadError`. The wildcard sits at the end so it does not shadow the two known events.
 
-decision-state giải quyết một nhu cầu khác: chọn nhánh dựa trên biểu thức điều kiện thay vì chờ một event ID từ người dùng hoặc action. Ví dụ:
+`decision-state` addresses a different need: choosing a branch from a conditional expression rather than waiting for an event ID from a user or an action. Example:
 
 ~~~xml
 <decision-state id="checkEligibility">
@@ -238,57 +238,56 @@ decision-state giải quyết một nhu cầu khác: chọn nhánh dựa trên b
 </decision-state>
 ~~~
 
-Dùng decision-state khi cần phân nhánh theo dữ liệu hoặc điều kiện nghiệp vụ. Dùng transition khi cần phản hồi event trong state. Tách hai ý định này giúp flow dễ đọc và giảm việc tạo event giả chỉ để biểu diễn một phép so sánh.
+Use `decision-state` when branching on data or business conditions. Use transitions when responding to events in a state. Separating these two intents keeps flows readable and avoids inventing artificial events just to represent a comparison.
 
-## 9. Kiểm thử thứ tự và trường hợp không khớp
+## 9. Testing Ordering and Unmatched Cases
 
-Kiểm thử transition nên kiểm tra kết quả quan sát được: event nào được gửi, state nào được chọn và dữ liệu nào được giữ lại. Không chỉ kiểm tra rằng XML có chứa các dòng transition mong muốn.
+Transition tests should verify observable results: which event was sent, which state was entered, and what data was preserved—not just that the XML contains the desired lines.
 
-Một ma trận kiểm thử cho state review có thể như sau:
+A test matrix for the `review` state might look like this:
 
-| Event gửi vào | Transition mong đợi | State đích |
+| Sent Event | Expected Transition | Target State |
 | --- | --- | --- |
-| confirm | Transition cụ thể confirm | complete |
-| edit | Transition cụ thể edit | shipping |
-| cancel | Transition cụ thể cancel | cancelled |
-| help | Wildcard dự phòng | unexpectedEvent |
-| retry khi không có wildcard | Không có transition khớp | Kiểm tra lỗi không khớp |
+| `confirm` | Specific `confirm` transition | `complete` |
+| `edit` | Specific `edit` transition | `shipping` |
+| `cancel` | Specific `cancel` transition | `cancelled` |
+| `help` | Wildcard fallback | `unexpectedEvent` |
+| `retry` without wildcard | No matching transition | Verify unmatched-event error |
 
-Nên bổ sung các trường hợp sau:
+Also cover these cases:
 
-- Đặt wildcard trước transition cụ thể trong một fixture kiểm thử để chứng minh event cụ thể bị wildcard nhận trước; sau đó sửa thứ tự và xác nhận state đích đúng.
-- Khai báo hai transition có cùng event ID và xác nhận transition đầu tiên được chọn.
-- Gửi event không được khai báo khi không có wildcard và xác nhận cơ chế lỗi không khớp được quan sát đúng.
-- Gửi event không được khai báo khi có wildcard và xác nhận flow đi tới state dự phòng.
-- Gửi event hợp lệ nhưng dữ liệu form sai để chứng minh lỗi validation khác với lỗi không có transition.
-- Cho action phát event success, notFound và một event bất thường để kiểm tra từng nhánh.
+- Place a wildcard before a specific transition in a test fixture to confirm the specific event gets captured by the wildcard first; then fix the order and verify the proper target state.
+- Declare two transitions with the same event ID and verify the first one wins.
+- Send an undeclared event without a wildcard and confirm the unmatched-transition error mechanism is observed.
+- Send an undeclared event with a wildcard present and confirm the flow routes to the fallback state.
+- Send a valid event with invalid form data to prove validation failure differs from a missing transition.
+- Have an action emit `success`, `notFound`, and an unexpected event to verify each branch.
 
-Có thể sử dụng các tiện ích kiểm thử Spring Web Flow để khởi chạy flow, gửi event và xác nhận state hiện tại. Khi kiểm thử tích hợp Spring MVC, cần xác nhận tên event mà form thực sự gửi trùng với ID được khai báo trong flow.
+You can use Spring Web Flow's testing utilities to launch flows, fire events, and assert the current state. In Spring MVC integration tests, verify that the event name actually submitted by the form matches the ID declared in the flow.
 
-## 10. Quy trình điều tra khi flow đi sai nhánh
+## 10. Investigation Workflow When a Flow Takes the Wrong Branch
 
-Khi người dùng báo rằng nút “Xác nhận” lại đi tới màn hình lỗi, hoặc flow không chuyển bước, hãy kiểm tra theo trình tự:
+When users report that clicking "Confirm" lands on an error screen, or that the flow fails to advance, investigate in order:
 
-1. **Xác định state hiện tại.** Xem flow execution đang ở state nào tại thời điểm nhận request.
-2. **Xác định event ID thực tế.** Đối chiếu ID do view hoặc action phát ra với giá trị on trong XML. Kiểm tra chính tả và chữ hoa/chữ thường.
-3. **Liệt kê transition theo thứ tự.** Đọc từ trên xuống và tìm criteria đầu tiên có thể khớp.
-4. **Tìm criteria tổng quát.** Kiểm tra on="*" hoặc criteria rộng được khai báo trước transition cụ thể.
-5. **Xác nhận state đích.** Đảm bảo transition được chọn trỏ tới state tồn tại và phù hợp với flow.
-6. **Phân loại lỗi sau khi chọn.** Nếu transition đã khớp, kiểm tra binding, validation, action, service và exception.
-7. **Kiểm tra nhánh phục hồi.** Xác nhận event lạ hoặc lỗi nghiệp vụ được đưa tới thông báo, retry hay kết thúc phù hợp.
+1. **Identify the current state.** Check which state the flow execution is actually in when the request arrives.
+2. **Identify the actual event ID.** Compare the ID emitted by the view or action against `on` in XML, checking spelling and letter case.
+3. **List transitions in order.** Read top to bottom to find the first criteria that could match.
+4. **Look for broad criteria.** Check for `on="*"` or wide criteria declared ahead of specific transitions.
+5. **Verify the target state.** Ensure the chosen transition points to an existing state valid within the flow.
+6. **Classify post-match failures.** If the transition matched, inspect binding, validation, actions, services, and exceptions.
+7. **Inspect recovery branches.** Confirm unexpected events or business errors route to appropriate notices, retries, or termination states.
 
-Một log chẩn đoán hữu ích có thể ghi flow ID, state ID, event ID và correlation ID của request. Không ghi toàn bộ payload biểu mẫu hoặc thông tin xác thực vào log chỉ để tìm lỗi định tuyến.
+A helpful diagnostic log records flow ID, state ID, event ID, and request correlation ID. Never dump full form payloads or credentials into logs just to trace routing bugs.
 
-## 11. Nguyên tắc thiết kế dễ bảo trì
+## 11. Maintainable Design Principles
 
-- Đặt transition cụ thể trước transition tổng quát.
-- Chỉ dùng wildcard khi đã xác định rõ cách xử lý event chưa biết.
-- Không để hai transition trùng criteria nếu không có chủ đích rõ ràng; transition đầu tiên sẽ chi phối.
-- Đặt tên event theo hành động hoặc kết quả nghiệp vụ, dùng nhất quán giữa view, action và flow XML.
-- Dùng decision-state cho nhánh dựa trên điều kiện; dùng transition để phản hồi event.
-- Phân biệt event không khớp, validation thất bại và exception trong action.
-- Kiểm thử cả đường đi hợp lệ lẫn event ngoài dự kiến.
-- Khi thay đổi thứ tự transition, kiểm thử lại các event cụ thể và nhánh wildcard vì thứ tự có thể thay đổi kết quả runtime.
+- Place specific transitions before general transitions.
+- Use wildcards only when unexpected-event handling is deliberately designed.
+- Avoid two transitions with identical criteria unless intentional; the first transition governs.
+- Name events after business actions or outcomes, consistently across views, actions, and flow XML.
+- Use `decision-state` for condition-based branching; use transitions to react to events.
+- Distinguish unmatched events, validation failures, and action exceptions.
+- Test both valid paths and unexpected events.
+- Whenever transition ordering changes, re-test specific events and wildcard branches because order alters runtime results.
 
-Trong Spring Web Flow, transition là một phần của mô hình điều khiển hành trình. Khi hiểu quy tắc first-match và chủ động thiết kế nhánh không khớp, flow sẽ điều hướng rõ ràng hơn, dễ kiểm thử hơn và phản hồi an toàn hơn khi nhận event ngoài dự kiến.
-
+In Spring Web Flow, transitions are central to journey control. When you understand the first-match rule and intentionally design unmatched-event handling, flows route more predictably, are easier to test, and respond safely to unforeseen events.

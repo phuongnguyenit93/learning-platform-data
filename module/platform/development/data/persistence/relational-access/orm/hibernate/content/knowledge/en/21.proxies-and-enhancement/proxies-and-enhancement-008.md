@@ -1,22 +1,22 @@
-# Cấu hình enhancement trong quá trình build và kiểm tra mã đã được tăng cường
+# Configuring Enhancement During the Build and Verifying Enhanced Bytecode
 
-Hibernate có thể sử dụng **bytecode enhancement** để bổ sung hành vi vào class entity đã biên dịch. Quá trình này biến đổi bytecode để Hibernate có thể theo dõi truy cập thuộc tính, tải lazy attribute theo nhu cầu, phát hiện thay đổi theo cơ chế inline dirty tracking và hỗ trợ đồng bộ hai phía của association.
+Hibernate can use **bytecode enhancement** to add behavior to compiled entity classes. This process transforms bytecode so Hibernate can track attribute access, load lazy attributes on demand, detect changes via inline dirty tracking, and assist with bidirectional association synchronization.
 
-Với **build-time enhancement**, việc biến đổi diễn ra trong quá trình build sau khi mã Java/Kotlin được biên dịch. File source entity vẫn là mã nguồn thông thường; class được đóng gói vào ứng dụng mới là class đã được tăng cường.
+With **build-time enhancement**, the transformation takes place during the build after Java/Kotlin source is compiled. Entity source files remain ordinary source code; the classes packaged into the application are the enhanced classes.
 
-Một cấu hình enhancement chỉ có giá trị khi build thực sự chạy enhancer trên đúng output class và ứng dụng chạy đúng những class đã được biến đổi. Vì vậy, công việc không dừng ở việc thêm plugin vào Gradle hoặc Maven. Cần biết feature nào được bật, thời điểm plugin chạy, vị trí class output, cách kiểm tra bytecode và cách kiểm chứng hành vi ở runtime.
+An enhancement configuration is only valuable when the build actually runs the enhancer on the right output classes and the application executes those transformed classes. Therefore, the work does not stop at adding a plugin to Gradle or Maven. You must know which features are enabled, when the plugin executes, where output classes reside, how to inspect bytecode, and how to verify runtime behavior.
 
-Bài học tập trung vào ba việc:
+This lesson focuses on three tasks:
 
-1. Cấu hình Hibernate enhancement trong build Gradle hoặc Maven.
-2. Hiểu các feature lazy initialization, dirty tracking và association management.
-3. Xác minh class đã được enhance và ứng dụng thực sự sử dụng bytecode đó.
+1. Configuring Hibernate enhancement in Gradle or Maven builds.
+2. Understanding lazy initialization, dirty tracking, and association management features.
+3. Verifying that classes were enhanced and the application actually uses that bytecode.
 
-## 1. Bytecode enhancement là gì?
+## 1. What Is Bytecode Enhancement?
 
-Java source được biên dịch thành bytecode trong các file `.class`. Hibernate có thể biến đổi bytecode này để thêm các hook mà ORM sử dụng khi entity được đọc hoặc thay đổi.
+Java source is compiled into bytecode inside `.class` files. Hibernate can transform this bytecode to add hooks that the ORM uses when entities are read or modified.
 
-Quy trình tổng quát:
+General pipeline:
 
 ~~~mermaid
 flowchart TD
@@ -24,13 +24,13 @@ flowchart TD
     B --> C["Compiled entity .class"]
     C --> D["Hibernate bytecode enhancer"]
     D --> E["Enhanced entity .class"]
-    E --> F["Đóng gói vào JAR/WAR"]
-    F --> G["Ứng dụng chạy với enhanced classes"]
+    E --> F["Packaged into JAR/WAR"]
+    F --> G["Application runs with enhanced classes"]
 ~~~
 
-Enhancement không phải thao tác sửa source code. Build tool xử lý class đã biên dịch, ghi lại bytecode được tăng cường vào output tương ứng hoặc một output được cấu hình.
+Enhancement does not modify source code. The build tool processes compiled classes and writes enhanced bytecode back to the corresponding output or a configured output location.
 
-Ví dụ entity vẫn có thể viết bình thường:
+For example, the entity can still be written normally:
 
 ~~~java
 @Entity
@@ -46,50 +46,50 @@ public class Document {
 }
 ~~~
 
-Khi class được enhance với lazy initialization, Hibernate có thể can thiệp vào việc truy cập thuộc tính `content` để tải giá trị từ database khi cần, thay vì luôn tải nội dung lớn ngay lúc nạp entity.
+When the class is enhanced with lazy initialization, Hibernate can intercept accesses to the `content` attribute to load the value from the database on demand, rather than always loading large content immediately when hydrating the entity.
 
-### 1.1. Enhancement khác với proxy như thế nào?
+### 1.1. How Does Enhancement Differ from Proxies?
 
-**Proxy** thường là một đối tượng đại diện cho entity hoặc association chưa được tải. Khi ứng dụng truy cập dữ liệu cần thiết, proxy có thể kích hoạt truy vấn để lấy entity thật.
+A **proxy** is typically a placeholder object representing an unloaded entity or association. When the application accesses needed data, the proxy can trigger a query to retrieve the real entity.
 
-**Bytecode enhancement** biến đổi chính class entity để thêm khả năng hỗ trợ ORM. Các feature của enhancement có thể bổ sung hoặc thay đổi cách Hibernate thực hiện lazy loading và dirty tracking.
+**Bytecode enhancement** transforms the entity class itself to add ORM support capabilities. Enhancement features can supplement or alter how Hibernate implements lazy loading and dirty tracking.
 
-| Cơ chế | Nơi tác động | Ví dụ |
+| Mechanism | Target of effect | Example |
 | --- | --- | --- |
-| Entity proxy | Đối tượng đại diện cho entity | Lazy reference tới Customer |
-| Bytecode enhancement | Bytecode của class entity | Lazy basic attribute, inline dirty tracking |
-| Fetch plan | Cách truy vấn tải association | JOIN FETCH, EntityGraph, batch fetching |
+| Entity proxy | Placeholder object for an entity | Lazy reference to Customer |
+| Bytecode enhancement | Bytecode of the entity class | Lazy basic attribute, inline dirty tracking |
+| Fetch plan | How queries load associations | JOIN FETCH, EntityGraph, batch fetching |
 
-Enhancement không có nghĩa mọi association tự động lazy hoặc mọi truy vấn đều ít hơn. Mapping, fetch plan và code truy cập vẫn quyết định dữ liệu nào cần được tải.
+Enhancement does not mean every association becomes automatically lazy or every query becomes fewer. Mappings, fetch plans, and access patterns still dictate which data must be loaded.
 
-### 1.2. Enhancement thường được thực hiện khi nào?
+### 1.2. When Is Enhancement Typically Performed?
 
-Hibernate hỗ trợ enhancement theo những cách khác nhau tùy môi trường. Trong ứng dụng build bằng Gradle/Maven, **build-time enhancement** thường dễ kiểm soát vì bytecode được biến đổi trước khi đóng gói và chạy.
+Hibernate supports enhancement in different ways depending on the environment. In applications built with Gradle/Maven, **build-time enhancement** is usually easy to control because bytecode is transformed before packaging and execution.
 
-Các bước phổ biến:
+Common steps:
 
 1. Compile source.
-2. Chạy enhancer trên compiled entity classes.
-3. Chạy test hoặc đóng gói từ output đã enhance.
-4. Đưa artifact đó vào runtime.
+2. Run the enhancer on compiled entity classes.
+3. Run tests or package from the enhanced output.
+4. Deliver that artifact to runtime.
 
-Cần bảo đảm enhancer chạy sau compiler. Nếu plugin chỉ được khai báo nhưng không tham gia lifecycle/task thực tế, class có thể vẫn là bytecode nguyên bản.
+Ensure the enhancer runs after the compiler. If a plugin is merely declared without participating in the actual lifecycle/tasks, classes may remain untransformed original bytecode.
 
-## 2. Các feature chính của Hibernate enhancement
+## 2. Core Features of Hibernate Enhancement
 
-Hibernate có các tùy chọn enhancement thường gặp:
+Hibernate offers common enhancement options:
 
 - `enableLazyInitialization`
 - `enableDirtyTracking`
 - `enableAssociationManagement`
 
-Các tùy chọn này độc lập về mục đích. Không nhất thiết phải bật tất cả cho mọi ứng dụng.
+These options are independent in purpose. You do not necessarily have to enable all of them for every application.
 
-### 2.1. Lazy initialization
+### 2.1. Lazy Initialization
 
-Lazy attribute loading cho phép Hibernate trì hoãn tải một số thuộc tính persistent cho tới khi ứng dụng thực sự truy cập chúng.
+Lazy attribute loading allows Hibernate to defer loading certain persistent attributes until the application actually accesses them.
 
-Ví dụ:
+Example:
 
 ~~~java
 @Entity
@@ -114,38 +114,38 @@ public class Document {
 }
 ~~~
 
-`@LazyGroup` là annotation Hibernate. Hai thuộc tính trong cùng group có thể được tải cùng nhau khi group được khởi tạo. Các thuộc tính không khai báo group có thể thuộc group mặc định theo quy tắc Hibernate.
+`@LazyGroup` is a Hibernate annotation. Two attributes in the same group can be loaded together when the group is initialized. Attributes without a declared group may belong to a default group per Hibernate rules.
 
-Khi ứng dụng tải Document chỉ để hiển thị title, Hibernate có thể chưa cần tải content lớn. Khi code gọi `document.getContent()`, interceptor được enhancement hỗ trợ có thể yêu cầu provider tải lazy state.
+When the application loads Document solely to display `title`, Hibernate does not yet need to load large `content`. When code calls `document.getContent()`, the enhancement-backed interceptor can ask the provider to load lazy state.
 
-**Lưu ý:** `FetchType.LAZY` trên basic attribute là yêu cầu lazy mà provider có thể xem là hint theo hợp đồng JPA; khả năng lazy basic property của Hibernate cần bytecode enhancement phù hợp. Nếu không có enhancement, provider có thể tải field sớm hoặc không thực hiện property-level lazy như mong muốn.
+**Note:** `FetchType.LAZY` on a basic attribute is a laziness request that providers may treat as a hint under the JPA contract; Hibernate's lazy basic property support requires suitable bytecode enhancement. Without enhancement, the provider may load the field eagerly or fail to perform property-level lazy loading as desired.
 
-### 2.2. Inline dirty tracking
+### 2.2. Inline Dirty Tracking
 
-Dirty checking thông thường có thể so sánh trạng thái hiện tại của entity với snapshot mà Hibernate lưu khi entity được nạp hoặc đồng bộ.
+Traditional dirty checking can compare an entity's current state against a snapshot saved by Hibernate when the entity was loaded or synchronized.
 
-Với **inline dirty tracking**, enhancer bổ sung cơ chế đánh dấu thuộc tính thay đổi khi code cập nhật field. Hibernate có thể dùng thông tin đó để xác định field nào dirty, giảm một số chi phí so sánh snapshot.
+With **inline dirty tracking**, the enhancer adds a mechanism to mark an attribute as modified when code updates the field. Hibernate can use that information to identify dirty fields, reducing some snapshot comparison overhead.
 
-Ví dụ:
+Example:
 
 ~~~java
 Document document = em.find(Document.class, id);
 
-document.rename("Tài liệu mới");
-// Enhanced class có thể đánh dấu title là dirty.
+document.rename("New document");
+// Enhanced class can mark title as dirty.
 
 em.flush();
 ~~~
 
-Dirty tracking không làm UPDATE chạy ngay khi setter được gọi. Hibernate vẫn đồng bộ thay đổi theo flush mode và transaction. Enhancement giúp provider nhận biết thay đổi; flush/commit quyết định lúc SQL được thực thi và transaction được xác nhận.
+Dirty tracking does not run an UPDATE immediately when a setter is called. Hibernate still synchronizes changes according to flush mode and transaction. Enhancement helps the provider recognize changes; flush/commit decides when SQL executes and the transaction commits.
 
-Một lưu ý với các giá trị mutable: nếu một thuộc tính giữ tham chiếu tới object mutable rồi object đó bị sửa bên trong mà không có thao tác ghi field mà enhancer quan sát được, inline tracking có thể không nhận ra theo cách bạn mong đợi. Cần hiểu loại dữ liệu, custom type và chiến lược dirty checking đang dùng; không giả định inline tracking luôn thay thế mọi kiểm tra snapshot.
+A note on mutable values: if an attribute holds a reference to a mutable object and that object is modified internally without a field write observable by the enhancer, inline tracking may not detect it as expected. Understand the data types, custom types, and dirty checking strategy in use; do not assume inline tracking always replaces all snapshot checks.
 
-### 2.3. Bidirectional association management
+### 2.3. Bidirectional Association Management
 
-Với quan hệ hai chiều, code ứng dụng thường phải giữ hai phía của object graph đồng bộ.
+With bidirectional relationships, application code usually has to keep both sides of the object graph in sync.
 
-Ví dụ:
+Example:
 
 ~~~java
 @Entity
@@ -161,25 +161,25 @@ public class Department {
 }
 ~~~
 
-Nếu chỉ thêm Employee vào collection mà không cập nhật phía Employee.department, hai phía trong RAM có thể không nhất quán. Hibernate enhancement với association management có thể hỗ trợ tự đồng bộ hai phía cho các association được mapping phù hợp.
+If you only add Employee to the collection without updating `Employee.department`, the two sides in memory can become inconsistent. Hibernate enhancement with association management can assist by automatically synchronizing both sides for properly mapped associations.
 
-Tuy nhiên, feature này không thay thế việc thiết kế owning side, helper method và quy tắc domain. Hãy kiểm tra rõ cách ứng dụng thay đổi association, tránh để cả enhancer lẫn code nghiệp vụ thực hiện những thao tác phụ không mong muốn.
+However, this feature does not replace designing the owning side, helper methods, and domain rules. Check clearly how the application modifies associations, avoiding unwanted side effects from both enhancer and business code.
 
-### 2.4. Bảng so sánh feature
+### 2.4. Feature Comparison Table
 
-| Feature | Mục đích | Khi cân nhắc bật |
+| Feature | Purpose | When to consider enabling |
 | --- | --- | --- |
-| Lazy initialization | Trì hoãn tải lazy attributes | Entity có basic field lớn hoặc association cần lazy state |
-| Dirty tracking | Theo dõi field thay đổi theo kiểu inline | Workload nhiều managed entities hoặc muốn giảm chi phí snapshot comparison |
-| Association management | Hỗ trợ đồng bộ hai phía association | Mapping hai chiều được thiết kế rõ và muốn provider hỗ trợ giữ object graph nhất quán |
+| Lazy initialization | Defer loading lazy attributes | Entities have large basic fields or associations needing lazy state |
+| Dirty tracking | Track modified fields inline | Workloads with many managed entities or wanting to reduce snapshot comparison cost |
+| Association management | Assist bidirectional association synchronization | Bidirectional mappings are well-designed and provider help keeping the graph consistent is desired |
 
-Không bật một feature chỉ vì plugin cung cấp sẵn. Mỗi feature nên có use case, kiểm thử và hiểu biết về ảnh hưởng tới code hiện tại.
+Do not enable a feature simply because the plugin provides it. Each feature should have a use case, tests, and an understanding of its impact on existing code.
 
-## 3. Cấu hình build-time enhancement bằng Gradle
+## 3. Configuring Build-Time Enhancement with Gradle
 
-Hibernate cung cấp Gradle plugin có plugin ID `org.hibernate.orm`. Version của plugin nên **khớp với version Hibernate ORM runtime** mà ứng dụng sử dụng, để enhancer và runtime hiểu cùng định dạng/semantics bytecode.
+Hibernate provides a Gradle plugin with plugin ID `org.hibernate.orm`. The plugin version should **match the Hibernate ORM runtime version** used by the application, so the enhancer and runtime share the same bytecode format/semantics.
 
-Ví dụ Gradle Groovy DSL:
+Gradle Groovy DSL example:
 
 ~~~groovy
 plugins {
@@ -200,11 +200,11 @@ hibernate {
 }
 ~~~
 
-Thay `YOUR_HIBERNATE_VERSION` bằng version Hibernate ORM của dự án. Ví dụ cấu hình chỉ ra cấu trúc; không nên dùng một version plugin khác runtime nếu chưa xác nhận compatibility.
+Replace `YOUR_HIBERNATE_VERSION` with the project's Hibernate ORM version. The example shows structure; do not use a plugin version different from runtime without confirming compatibility.
 
 ### 3.1. Gradle Kotlin DSL
 
-Với file `build.gradle.kts`:
+For `build.gradle.kts`:
 
 ~~~kotlin
 plugins {
@@ -225,58 +225,58 @@ hibernate {
 }
 ~~~
 
-Gradle Kotlin DSL dùng cú pháp Kotlin, còn các thuộc tính enhancement vẫn có cùng ý nghĩa.
+Gradle Kotlin DSL uses Kotlin syntax, while the enhancement properties retain the same meaning.
 
-### 3.2. Dùng version catalog hoặc dependency management
+### 3.2. Using Version Catalogs or Dependency Management
 
-Trong dự án có version catalog, BOM hoặc convention plugin, hãy tập trung version Hibernate tại một nguồn quản lý chung. Mục tiêu là tránh trường hợp:
+In projects using version catalogs, BOMs, or convention plugins, centralize the Hibernate version in a single managed source. The goal is to prevent scenarios where:
 
-- Gradle enhancement plugin ở version A.
-- `hibernate-core` ở version B.
-- Một dependency transitively kéo Hibernate version C.
+- The Gradle enhancement plugin is on version A.
+- `hibernate-core` is on version B.
+- A transitive dependency pulls in Hibernate version C.
 
-Nếu dự án dùng Hibernate BOM hoặc Spring Boot dependency management, hãy kiểm tra version runtime thực tế bằng dependency insight, không chỉ nhìn khai báo trực tiếp.
+If the project uses a Hibernate BOM or Spring Boot dependency management, verify the actual runtime version with dependency insight rather than looking only at direct declarations.
 
-### 3.3. Enhancement trong multi-module Gradle
+### 3.3. Enhancement in Multi-Module Gradle
 
-Với dự án nhiều module, plugin cần được áp dụng ở module **thực sự biên dịch entity classes**. Nếu entity nằm trong module `domain`, chỉ cấu hình plugin ở module `application` có thể không biến đổi class trong dependency đã được build trước đó.
+In multi-module projects, the plugin must be applied to the module **that actually compiles the entity classes**. If entities reside in a `domain` module, configuring the plugin only in the `application` module may fail to transform classes in an already-built dependency.
 
-Hãy xác định:
+Verify:
 
-- Module nào chứa `@Entity`.
-- Module nào áp dụng Hibernate Gradle plugin.
-- Output class nào được đóng gói.
-- Module test/application có sử dụng đúng artifact đã enhance hay không.
+- Which module contains `@Entity`.
+- Which module applies the Hibernate Gradle plugin.
+- Which output classes get packaged.
+- Whether test/application modules consume the enhanced artifact.
 
-Không giả định plugin ở root project tự động enhance mọi subproject nếu chưa cấu hình áp dụng plugin và task cho từng module.
+Do not assume a plugin in the root project automatically enhances all subprojects without configuring plugin application and tasks per module.
 
-### 3.4. Kiểm tra task và lifecycle của Gradle
+### 3.4. Inspecting Gradle Tasks and Lifecycle
 
-Tên task và wiring có thể thay đổi theo plugin/phiên bản. Dùng:
+Task names and wiring can vary across plugin versions. Use:
 
 ~~~bash
 ./gradlew tasks --all
 ~~~
 
-để xem các task liên quan, và:
+to inspect related tasks, and:
 
 ~~~bash
 ./gradlew clean classes
 ~~~
 
-để chạy clean build và compile class. Hibernate Gradle plugin tích hợp enhancement vào lifecycle compile/classes theo cách của plugin; cần xác nhận task graph của dự án thay vì đoán từ tên task.
+to run a clean build and compile classes. The Hibernate Gradle plugin integrates enhancement into the compile/classes lifecycle in its own way; inspect your project's task graph rather than guessing from task names.
 
-Nếu dùng Kotlin, Scala hoặc source set tùy chỉnh, xác nhận output compile tương ứng đã nằm trong phạm vi enhancer.
+If using Kotlin, Scala, or custom source sets, confirm the corresponding compiled output falls within the enhancer's scope.
 
-## 4. Cấu hình enhancement bằng Maven
+## 4. Configuring Enhancement with Maven
 
-Với Maven, Hibernate cung cấp plugin:
+For Maven, Hibernate provides the plugin:
 
 `org.hibernate.orm.tooling:hibernate-enhance-maven-plugin`
 
-Plugin cần chạy sau khi source được compile, thường ở phase `process-classes`.
+The plugin must run after sources are compiled, typically in the `process-classes` phase.
 
-Ví dụ cấu hình trong `pom.xml`:
+Example configuration in `pom.xml`:
 
 ~~~xml
 <properties>
@@ -307,39 +307,39 @@ Ví dụ cấu hình trong `pom.xml`:
 </build>
 ~~~
 
-Thay cả hai placeholder bằng version Hibernate ORM phù hợp. Trong dự án có property/version management, nên dùng cùng một giá trị quản lý cho dependency và enhancer plugin để tránh lệch version.
+Replace both placeholders with the matching Hibernate ORM version. In projects with property/version management, use the same managed value for dependencies and the enhancer plugin to prevent version drift.
 
-### 4.1. Vì sao chọn process-classes?
+### 4.1. Why Choose process-classes?
 
-Maven lifecycle có thứ tự compile rồi mới tới process-classes. Enhancer cần class đã biên dịch để biến đổi bytecode, nên phase này là một điểm thích hợp.
+The Maven lifecycle runs `compile` before `process-classes`. The enhancer needs compiled classes to transform bytecode, making this phase an appropriate point.
 
-Có thể chạy:
+You can run:
 
 ~~~bash
 mvn clean process-classes
 ~~~
 
-hoặc:
+or:
 
 ~~~bash
 mvn clean verify
 ~~~
 
-`verify` đi qua các phase trước đó, bao gồm process-classes và test/package tùy lifecycle. Kiểm tra log Maven để xác nhận goal `enhance` thực sự được thực thi.
+`verify` traverses earlier phases, including `process-classes` and test/package depending on the lifecycle. Check Maven logs to confirm the `enhance` goal actually executed.
 
-### 4.2. Entity nằm trong test source
+### 4.2. Entities in Test Sources
 
-Thông thường entity production nằm trong `src/main/java` và được enhance trong process-classes. Nếu dự án có entity test fixture riêng trong `src/test/java`, cần xác định test classes có cần enhancement hay không và cấu hình phase/plugin execution tương ứng. Không giả định cấu hình main classes tự động enhance mọi test fixture.
+Normally production entities reside in `src/main/java` and are enhanced during `process-classes`. If a project has separate entity test fixtures in `src/test/java`, decide whether test classes need enhancement and configure phases/plugin executions accordingly. Do not assume main-class configuration automatically enhances all test fixtures.
 
-### 4.3. Multi-module Maven
+### 4.3. Multi-Module Maven
 
-Nếu entity nằm trong một module con, plugin phải được cấu hình và chạy trong module đó hoặc được kế thừa từ parent theo cấu trúc build. Chỉ khai báo plugin ở parent nhưng không có execution/configuration áp dụng phù hợp có thể không tạo enhancement ở nơi cần thiết.
+If entities reside in a submodule, the plugin must be configured and executed in that module or inherited from a parent per the build structure. Merely declaring the plugin in a parent without matching execution/configuration may not produce enhancement where needed.
 
-Kiểm tra artifact của module chứa entity, không chỉ artifact executable cuối cùng.
+Inspect the artifact of the module holding entities, not just the final executable artifact.
 
-## 5. Chọn feature nào để bật?
+## 5. Which Features Should You Enable?
 
-Một cấu hình tối thiểu có thể chỉ bật lazy initialization:
+A minimal configuration may enable only lazy initialization:
 
 ~~~groovy
 hibernate {
@@ -349,7 +349,7 @@ hibernate {
 }
 ~~~
 
-Nếu ứng dụng muốn dùng inline dirty tracking:
+If the application wants inline dirty tracking:
 
 ~~~groovy
 hibernate {
@@ -360,7 +360,7 @@ hibernate {
 }
 ~~~
 
-Nếu cần association management:
+If association management is needed:
 
 ~~~groovy
 hibernate {
@@ -372,69 +372,69 @@ hibernate {
 }
 ~~~
 
-Các cấu hình trên là ví dụ Gradle Groovy DSL. Với Maven/Kotlin DSL, dùng tên thuộc tính tương ứng trong cấu hình plugin.
+The configurations above are Gradle Groovy DSL examples. For Maven/Kotlin DSL, use the corresponding property names in the plugin configuration.
 
-### 5.1. Lazy initialization cần mapping lazy phù hợp
+### 5.1. Lazy Initialization Still Needs Suitable Lazy Mappings
 
-Bật enhancer không có nghĩa tất cả field tự chuyển thành lazy. Entity vẫn phải có mapping thể hiện thuộc tính cần tải trễ, ví dụ:
+Enabling the enhancer does not automatically turn all fields lazy. Entities must still carry mappings indicating which attributes should load lazily, for example:
 
 ~~~java
 @Basic(fetch = FetchType.LAZY)
 private String largeText;
 ~~~
 
-Hoặc association:
+Or associations:
 
 ~~~java
 @ManyToOne(fetch = FetchType.LAZY)
 private Customer customer;
 ~~~
 
-Lazy loading còn chịu tác động của query fetch join, EntityGraph, fetch profile, batch fetching, trạng thái persistence context và thời điểm ứng dụng truy cập thuộc tính.
+Lazy loading is also governed by query fetch joins, EntityGraphs, fetch profiles, batch fetching, persistence context state, and when the application accesses the attribute.
 
-### 5.2. Dirty tracking không thay đổi transaction semantics
+### 5.2. Dirty Tracking Does Not Alter Transaction Semantics
 
-Ngay cả khi entity enhanced và Hibernate đánh dấu field dirty ngay lúc field thay đổi, SQL vẫn phụ thuộc flush. Đừng hiểu dirty tracking là auto-save:
+Even when an entity is enhanced and Hibernate marks a field dirty immediately upon modification, SQL still depends on flush. Do not mistake dirty tracking for auto-save:
 
 ~~~java
-document.setTitle("Bản mới");
-// Chưa chắc SQL đã chạy.
+document.setTitle("New version");
+// SQL has not necessarily run yet.
 
 em.flush();
-// Đồng bộ pending changes.
+// Synchronizes pending changes.
 
 tx.commit();
-// Xác nhận transaction.
+// Commits the transaction.
 ~~~
 
-### 5.3. Association management không thay mapping ownership
+### 5.3. Association Management Does Not Change Mapping Ownership
 
-Nếu association có owning side là Employee.department, enhancer không biến phía inverse thành owning side theo ý muốn. Database vẫn được cập nhật theo quy tắc owning side của JPA. Hãy giữ mapping đúng và test việc thêm/bỏ association từ từng phía.
+If an association's owning side is `Employee.department`, the enhancer does not turn the inverse side into the owning side at will. The database is still updated according to JPA owning-side rules. Keep mappings accurate and test adding/removing associations from each side.
 
-## 6. Kiểm tra build có thực sự chạy enhancement không
+## 6. Verifying That the Build Actually Ran Enhancement
 
-Đây là bước quan trọng. Một file build chứa cấu hình plugin **không đủ chứng minh class đã được enhance**.
+This is a crucial step. A build file containing plugin configuration **is not enough to prove classes were enhanced**.
 
-Cần kiểm tra ở ít nhất hai mức:
+Verify at least at two levels:
 
-1. **Bytecode/build output:** class đã biên dịch có dấu hiệu được enhancer biến đổi hay không.
-2. **Runtime behavior:** ứng dụng đang load chính class enhanced và feature cần dùng hoạt động đúng hay không.
+1. **Bytecode/build output:** whether compiled classes show signs of enhancer transformation.
+2. **Runtime behavior:** whether the application loads those enhanced classes and the enabled features work properly.
 
-### 6.1. Xác định output directory
+### 6.1. Locating the Output Directory
 
-Thông thường:
+Typically:
 
-| Build tool | Output class phổ biến |
+| Build tool | Typical class output |
 | --- | --- |
 | Gradle Java | `build/classes/java/main` |
 | Gradle Kotlin | `build/classes/kotlin/main` |
 | Maven | `target/classes` |
 
-Đường dẫn có thể thay đổi nếu dự án dùng custom source set, Kotlin plugin, module layout hoặc output directory riêng.
+Paths may vary if the project uses custom source sets, Kotlin plugins, custom module layouts, or custom output directories.
 
-Sau khi chạy build, xác định đúng class entity trong output. Đừng kiểm tra source folder hoặc một thư mục IDE cũ rồi kết luận enhancement thành công.
+After building, locate the exact entity class in the output. Do not inspect the source folder or an old IDE directory and conclude enhancement succeeded.
 
-### 6.2. Clean build trước khi xác minh
+### 6.2. Clean Build Before Verifying
 
 Gradle:
 
@@ -448,13 +448,13 @@ Maven:
 mvn clean process-classes
 ~~~
 
-Clean giúp loại class output cũ chưa được enhance. Nếu chỉ build incremental, có thể khó biết class hiện tại là kết quả mới hay bytecode tồn từ lần build trước.
+Cleaning removes old unenhanced class outputs. With only incremental builds, it can be hard to tell whether a class is fresh output or leftover bytecode from an earlier build.
 
-Nếu build task không chạy enhancer, clean build cũng không tự sửa được cấu hình; nó chỉ làm trạng thái output rõ ràng hơn.
+If the build task fails to run the enhancer, a clean build will not fix the configuration itself; it just makes the output state clearer.
 
-## 7. Dùng javap để kiểm tra bytecode
+## 7. Using javap to Inspect Bytecode
 
-JDK cung cấp công cụ `javap` để xem cấu trúc class và bytecode.
+The JDK provides the `javap` tool to inspect class structure and bytecode.
 
 Gradle:
 
@@ -468,43 +468,43 @@ Maven:
 javap -p -classpath target/classes com.example.domain.Document
 ~~~
 
-Tùy version Hibernate và feature được bật, class enhanced có thể triển khai các interface/hook liên quan như:
+Depending on the Hibernate version and enabled features, an enhanced class may implement related interfaces/hooks such as:
 
 - `org.hibernate.engine.spi.Managed`
 - `org.hibernate.engine.spi.PersistentAttributeInterceptable`
 - `org.hibernate.engine.spi.SelfDirtinessTracker`
 
-Có thể thấy các method synthetic do enhancer tạo, thường có tiền tố `$$_hibernate_`, ví dụ hook interceptor, dirty attributes hoặc association management. **Tên interface và method cụ thể là chi tiết implementation, có thể thay đổi theo Hibernate version và feature.**
+You may see synthetic methods generated by the enhancer, often prefixed with `$$_hibernate_`, such as interceptor, dirty attribute, or association management hooks. **Specific interface and method names are implementation details that can change across Hibernate versions and features.**
 
-Đừng viết script kiểm tra cứng một danh sách method nội bộ rồi coi đó là API ổn định qua mọi version. Dùng javap để quan sát class output của đúng phiên bản dự án.
+Do not write brittle scripts asserting a hard-coded list of internal methods as a stable API across versions. Use `javap` to observe class output for your project's exact version.
 
-### 7.1. Xem bytecode chi tiết
+### 7.1. Viewing Detailed Bytecode
 
 ~~~bash
 javap -p -c -classpath build/classes/java/main com.example.domain.Document
 ~~~
 
-Tùy chọn `-c` hiển thị bytecode của method. Có thể kiểm tra getter/setter hoặc field access đã được biến đổi để gọi hook enhancement hay chưa.
+The `-c` option displays method bytecode. You can verify whether getters/setters or field accesses were transformed to invoke enhancement hooks.
 
-Đây là bằng chứng kỹ thuật mạnh hơn việc chỉ thấy plugin trong `build.gradle`. Tuy vậy, bytecode output cần được kết hợp với runtime test để chắc ứng dụng thực sự load đúng class đó.
+This is stronger technical evidence than merely seeing the plugin in `build.gradle`. Still, bytecode output must be paired with runtime tests to ensure the application actually loads those classes.
 
-### 7.2. Nếu javap không tìm thấy class
+### 7.2. If javap Cannot Find the Class
 
-Kiểm tra:
+Check:
 
-- Tên package/class đầy đủ.
-- Module đang đứng và output directory.
-- Source set là Java hay Kotlin.
-- Build đã chạy compile và enhancement chưa.
-- Class có được đóng gói từ output khác hay không.
+- Full package/class name.
+- Current module and output directory.
+- Whether the source set is Java or Kotlin.
+- Whether the build has executed compile and enhancement.
+- Whether the class is packaged from a different output location.
 
-Ví dụ class `com.example.domain.Document` phải được tìm trong classpath có root tương ứng với package path `com/example/domain/Document.class`.
+For example, `com.example.domain.Document` must be located in a classpath root matching the package path `com/example/domain/Document.class`.
 
-## 8. Kiểm tra bằng reflection và Hibernate SPI
+## 8. Verifying via Reflection and Hibernate SPI
 
-Trong test hoặc diagnostic code, có thể kiểm tra marker interfaces mà Hibernate dùng cho enhanced entity.
+In tests or diagnostic code, you can check marker interfaces that Hibernate uses on enhanced entities.
 
-Ví dụ:
+Example:
 
 ~~~java
 import org.hibernate.engine.spi.PersistentAttributeInterceptable;
@@ -522,13 +522,13 @@ System.out.println(supportsLazyInterception);
 System.out.println(supportsInlineDirtyTracking);
 ~~~
 
-Nếu feature tương ứng được bật và class được enhance, các interface phù hợp có thể xuất hiện. Tuy nhiên, đây là **Hibernate SPI**, không phải domain API mà business code nên phụ thuộc để vận hành.
+If the corresponding features are enabled and the class is enhanced, the appropriate interfaces may be present. However, this is a **Hibernate SPI**, not a domain API that business code should depend on for execution.
 
-Dùng kiểm tra này trong diagnostic/integration test gắn với version Hibernate cụ thể. Nếu upgrade ORM, cập nhật cách kiểm tra theo tài liệu và bytecode thực tế.
+Use this check in diagnostic/integration tests tied to a specific Hibernate version. When upgrading ORM, update checks according to documentation and actual bytecode.
 
-### 8.1. Reflection kiểm tra class được load từ đâu
+### 8.1. Using Reflection to Check Where a Class Was Loaded From
 
-Có thể in nguồn class:
+You can print the class origin:
 
 ~~~java
 Class<?> type = Document.class;
@@ -540,11 +540,11 @@ System.out.println(
 );
 ~~~
 
-Điều này giúp phát hiện runtime đang load class từ JAR/module output nào. Nếu build đã enhance `build/classes/...` nhưng test runner hoặc IDE lại load một class khác từ thư mục output cũ, hành vi có thể không như mong đợi.
+This helps detect which JAR/module output the runtime is loading classes from. If the build enhanced `build/classes/...` yet the test runner or IDE loads a different class from an old output directory, behavior may not match expectations.
 
-## 9. Kiểm tra lazy attribute thực sự hoạt động
+## 9. Verifying That Lazy Attributes Actually Work
 
-Một test nên kiểm tra hành vi, không chỉ marker interface.
+A test should verify behavior, not just marker interfaces.
 
 Entity:
 
@@ -572,7 +572,7 @@ public class Document {
 }
 ~~~
 
-Test ý tưởng:
+Test idea:
 
 ~~~java
 Document document = em.find(Document.class, documentId);
@@ -590,44 +590,44 @@ boolean loadedAfter =
       .isLoaded(document, "content");
 ~~~
 
-Trong một mapping và provider hỗ trợ lazy basic attribute, mục tiêu là `content` chưa loaded sau khi root entity được nạp, rồi được khởi tạo khi truy cập getter trong persistence context hợp lệ.
+In a mapping and provider supporting lazy basic attributes, the goal is for `content` to be unloaded after loading the root entity, and then initialized when accessing the getter within a valid persistence context.
 
-Có thể dùng SQL logging hoặc `StatementInspector` để xác nhận query phụ thực sự được phát khi đọc content. Kết quả còn phụ thuộc query ban đầu có fetch field này không, second-level cache, lazy group, transaction và provider.
+You can use SQL logging or `StatementInspector` to confirm the secondary query actually executes when reading content. Results also depend on whether the initial query fetched this field, second-level cache, lazy groups, transactions, and provider.
 
-### 9.1. Đừng để query ban đầu vô tình fetch thuộc tính
+### 9.1. Do Not Let the Initial Query Inadvertently Fetch the Attribute
 
-Nếu query dùng fetch plan lấy toàn bộ field/association hoặc một projection khác, field có thể đã được nạp. Khi đó test không chứng minh lazy loading không hoạt động; test đã yêu cầu dữ liệu ngay từ đầu.
+If the query uses a fetch plan retrieving all fields/associations or a different projection, the field may already be loaded. In that case, the test does not prove lazy loading failed; the test requested the data from the start.
 
-Thiết kế test với query rõ ràng, dữ liệu có kích thước đủ lớn để phân biệt hành vi và kiểm tra SQL.
+Design tests with explicit queries, data large enough to distinguish behavior, and SQL inspection.
 
-### 9.2. Persistence context phải còn sử dụng được
+### 9.2. The Persistence Context Must Still Be Usable
 
-Lazy attribute cần persistence context/session hợp lệ để tải state. Nếu entity detached hoặc session đã đóng trước khi getter kích hoạt lazy loading, có thể gặp lỗi lazy initialization ngoài session.
+Lazy attributes need a valid persistence context/session to load state. If the entity is detached or the session has closed before the getter triggers lazy loading, out-of-session lazy initialization errors can occur.
 
-Enhancement không loại bỏ yêu cầu về lifecycle của persistence context.
+Enhancement does not remove persistence context lifecycle requirements.
 
-## 10. Kiểm tra inline dirty tracking
+## 10. Verifying Inline Dirty Tracking
 
-Một test tích hợp có thể:
+An integration test can:
 
-1. Tải entity managed.
-2. Thay đổi một field persistent.
+1. Load a managed entity.
+2. Modify one persistent field.
 3. Flush.
-4. Quan sát SQL UPDATE và parameter.
-5. Kiểm tra version nếu entity có `@Version`.
-6. Đảm bảo field không đổi không bị ghi ngoài mapping/update strategy dự kiến.
+4. Observe SQL UPDATE and parameters.
+5. Check version if the entity has `@Version`.
+6. Ensure unchanged fields are not written beyond the expected mapping/update strategy.
 
-Nếu cần kiểm tra marker, Hibernate có interface `SelfDirtinessTracker` trong SPI; tùy phiên bản, có thể đọc dirty attribute names qua method synthetic/interface tương ứng. Vì method này là chi tiết SPI, không nên dùng trong logic nghiệp vụ.
+If marker inspection is needed, Hibernate has the `SelfDirtinessTracker` interface in its SPI; depending on version, dirty attribute names may be read via corresponding synthetic/interface methods. Because these methods are SPI details, do not use them in business logic.
 
-### 10.1. Thử cả mutable value
+### 10.1. Also Test Mutable Values
 
-Nếu entity có thuộc tính mutable, ví dụ custom value object hoặc cấu trúc có thể thay đổi bên trong, hãy kiểm tra việc thay đổi nội bộ mà không gọi setter có được nhận biết không. Inline tracking chủ yếu theo dõi thay đổi attribute mà enhancer quan sát; không nên mặc định nó phát hiện mọi thay đổi sâu của mọi object.
+If an entity has mutable attributes, such as custom value objects or internally mutable structures, test whether mutating internally without calling a setter is detected. Inline tracking primarily tracks attribute changes observed by the enhancer; do not assume it detects every deep mutation on every object.
 
-Nếu loại dữ liệu cần snapshot comparison hoặc custom mutability plan, cần cấu hình/test phù hợp.
+If a data type needs snapshot comparison or a custom mutability plan, configure and test accordingly.
 
-## 11. Kiểm tra association management
+## 11. Verifying Association Management
 
-Với association hai chiều:
+With bidirectional associations:
 
 ~~~java
 Department department = em.find(Department.class, departmentId);
@@ -636,19 +636,19 @@ Employee employee = em.find(Employee.class, employeeId);
 department.getEmployees().add(employee);
 ~~~
 
-Nếu bật association management enhancement và mapping phù hợp, Hibernate có thể hỗ trợ cập nhật phía đối ứng khi một bên được thay đổi. Hãy kiểm tra trong test:
+If association management enhancement is enabled and mappings match, Hibernate can help update the opposite side when one side is modified. Verify in tests:
 
-- Collection phía Department có chứa Employee.
-- `employee.getDepartment()` có trỏ về Department như mong đợi.
-- Owning side thực sự được đồng bộ.
-- Flush tạo đúng foreign key.
-- Reload trong persistence context mới vẫn có quan hệ đúng.
+- Department's collection contains Employee.
+- `employee.getDepartment()` points to Department as expected.
+- The owning side is actually synchronized.
+- Flush writes the proper foreign key.
+- Reloading in a fresh persistence context preserves the right relationship.
 
-Tuy nhiên, code domain nên có API thay đổi quan hệ rõ ràng, ví dụ `department.addEmployee(employee)`. Đừng phụ thuộc vào việc mọi cách sửa collection trực tiếp đều tự động phù hợp với invariant nghiệp vụ.
+Still, domain code should provide explicit relationship-mutating APIs such as `department.addEmployee(employee)`. Do not rely on every direct collection edit automatically satisfying business invariants.
 
-## 12. Kiểm tra artifact cuối cùng, không chỉ class output
+## 12. Inspecting the Final Artifact, Not Just Class Output
 
-Build có thể tạo class enhanced nhưng bước đóng gói lại lấy class từ một output khác. Vì vậy, nên xác minh JAR/WAR cuối cùng.
+A build may produce enhanced classes while the packaging step pulls classes from a different output. Therefore, verify the final JAR/WAR.
 
 Maven:
 
@@ -656,7 +656,7 @@ Maven:
 jar tf target/application.jar
 ~~~
 
-Với Spring Boot executable JAR, entity có thể nằm trong dependency JAR ở `BOOT-INF/lib` hoặc class ở `BOOT-INF/classes` tùy module/build. Có thể trích artifact và dùng `javap` với classpath phù hợp để kiểm tra.
+With a Spring Boot executable JAR, entities may sit inside a dependency JAR in `BOOT-INF/lib` or as classes in `BOOT-INF/classes` depending on module/build. You can extract the artifact and run `javap` with the appropriate classpath to inspect.
 
 Gradle:
 
@@ -664,28 +664,28 @@ Gradle:
 jar tf build/libs/application.jar
 ~~~
 
-Tên file và cấu trúc archive phụ thuộc packaging plugin. Điều cần xác nhận là **class được deploy chính là class đã enhance**, không phải bản compile chưa qua enhancer.
+File names and archive layouts depend on packaging plugins. What must be confirmed is that **deployed classes are the enhanced classes**, not pre-enhancer compiled versions.
 
-### 12.1. Kiểm tra classpath runtime
+### 12.1. Checking the Runtime Classpath
 
-Nếu entity nằm trong module domain riêng, application có thể dùng artifact đã publish/cache từ lần build cũ. Hãy xác định JAR mà runtime load qua `CodeSource`, sau đó kiểm tra chính artifact đó.
+If entities reside in a separate domain module, the application may consume a cached/published artifact from an earlier build. Identify which JAR runtime loads via `CodeSource`, then inspect that exact artifact.
 
-Một bài test chạy trong Gradle/Maven thường đáng tin hơn việc chỉ chạy main class từ IDE nếu IDE không gọi enhancer.
+Tests run via Gradle/Maven are usually more trustworthy than running a main class from an IDE if the IDE does not invoke the enhancer.
 
-## 13. Cấu hình trong CI và build reproducible
+## 13. Configuration in CI and Reproducible Builds
 
-Để enhancement không phụ thuộc máy developer:
+So enhancement does not depend on developer machines:
 
-- Khai báo plugin và version trong build script.
-- Đưa enhancement vào lifecycle/task chuẩn của build.
-- Chạy clean build trong CI.
-- Chạy integration tests sau enhancement.
-- Đóng gói từ output đã enhanced.
-- Không sửa thủ công class trong build output.
-- Không copy class chưa enhance đè lên class enhanced ở bước packaging.
-- Giữ plugin và Hibernate runtime cùng version tương thích.
+- Declare plugins and versions in build scripts.
+- Bind enhancement into standard build lifecycles/tasks.
+- Run clean builds in CI.
+- Run integration tests after enhancement.
+- Package from enhanced output.
+- Never manually edit classes in build outputs.
+- Never overwrite enhanced classes with unenhanced ones during packaging.
+- Keep plugin and Hibernate runtime versions compatible.
 
-Một pipeline minh họa:
+An illustrative pipeline:
 
 ~~~text
 Checkout source
@@ -705,81 +705,81 @@ Verify artifact
 Publish/deploy
 ~~~
 
-Nếu build incremental trên máy developer thành công nhưng CI clean build thất bại, hãy kiểm tra task dependency và phase execution. Enhancement phải là một phần của build reproducible, không phải thao tác IDE cá nhân.
+If incremental builds succeed on a developer machine yet CI clean builds fail, inspect task dependencies and phase execution. Enhancement must be part of a reproducible build, not a personal IDE step.
 
-## 14. Multi-module, test fixtures và IDE
+## 14. Multi-Module Builds, Test Fixtures, and IDEs
 
-### 14.1. Entity nằm trong module riêng
+### 14.1. Entities in a Separate Module
 
-Nếu module `domain-model` chứa entity còn `web-app` chỉ phụ thuộc module đó, cần enhance class trong `domain-model`. Cấu hình enhancer chỉ ở web-app có thể không biến đổi class dependency đã biên dịch và đóng gói trước.
+If `domain-model` contains entities while `web-app` merely depends on it, enhance classes inside `domain-model`. Configuring the enhancer solely in `web-app` may fail to transform classes in an already-compiled and packaged dependency.
 
-### 14.2. Test fixture cũng có thể chứa entity
+### 14.2. Test Fixtures Can Also Contain Entities
 
-Nếu integration test tạo entity class nằm trong `src/test/java`, enhancer main source không tự động xử lý class test. Chỉ thêm execution cho test output khi thực sự cần; tránh enhance lặp một class đã được xử lý.
+If integration tests define entity classes inside `src/test/java`, the main-source enhancer does not automatically process test classes. Only add an execution for test output when genuinely needed; avoid re-enhancing classes that were already processed.
 
-### 14.3. IDE có thể chạy class chưa enhance
+### 14.3. IDEs Can Run Unenhanced Classes
 
-Một số IDE compile Java trực tiếp ra output riêng mà không chạy Gradle/Maven enhancer. Khi test bằng IDE, class có thể chưa được tăng cường dù command-line build đã cấu hình đúng.
+Some IDEs compile Java directly to a separate output directory without invoking Gradle/Maven enhancers. When testing from the IDE, classes may be unenhanced even when the command-line build is configured properly.
 
-Cách xử lý:
+Solutions:
 
-- Dùng Gradle/Maven run configuration để chạy test cần enhancement.
-- Hoặc cấu hình IDE build delegate sang build tool.
-- Xác minh classpath thực tế trong test.
-- Clean output IDE cũ khi cần.
+- Use Gradle/Maven run configurations for tests requiring enhancement.
+- Or configure the IDE to delegate builds to the build tool.
+- Verify the actual classpath in tests.
+- Clean stale IDE outputs when needed.
 
-Đừng kết luận plugin lỗi chỉ từ một lần chạy IDE nếu IDE không thực hiện task enhancement.
+Do not conclude a plugin is broken from a single IDE run if the IDE does not execute enhancement tasks.
 
-## 15. Các lỗi thường gặp khi cấu hình
+## 15. Common Configuration Errors
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible cause | How to check |
 | --- | --- | --- |
-| Plugin khai báo nhưng class không có hook enhancement | Task/phase enhancer chưa chạy | Xem Gradle task graph hoặc Maven log |
-| Lazy basic attribute vẫn tải sớm | Thiếu enhancement, mapping/query đã fetch field hoặc provider xem LAZY là hint | Kiểm tra bytecode, SQL và fetch plan |
-| Dirty tracking marker không xuất hiện | Feature chưa bật hoặc class không được enhance | Kiểm tra plugin config và javap |
-| Runtime không có marker dù build output có | Runtime load JAR/class khác | In CodeSource, kiểm tra classpath |
-| Local chạy được, CI không | Build phụ thuộc IDE/incremental output | Chạy clean build và test trên CI |
-| Một module enhanced, module khác không | Plugin chỉ áp dụng ở module không chứa entity | Kiểm tra module chứa @Entity |
-| Test entity không enhanced | Enhancer chỉ xử lý main classes | Kiểm tra test output và execution phase |
-| Build lỗi sau nâng Hibernate | Plugin/runtime version không đồng bộ hoặc bytecode compatibility | Đồng bộ version và đọc lỗi enhancer |
-| Association hai chiều không nhất quán | Mapping/owning side hoặc feature chưa được bật/không áp dụng | Test thay đổi cả hai phía và reload |
-| Build chạy enhancer nhiều lần | Task/plugin execution bị cấu hình lặp | Kiểm tra task graph và Maven executions |
+| Plugin declared yet classes lack enhancement hooks | Enhancer task/phase did not run | Inspect Gradle task graph or Maven logs |
+| Lazy basic attribute still loads eagerly | Missing enhancement, mapping/query already fetches field, or provider treats LAZY as hint | Inspect bytecode, SQL, and fetch plan |
+| Dirty tracking marker absent | Feature disabled or class not enhanced | Inspect plugin config and `javap` |
+| Marker absent at runtime despite build output having it | Runtime loads a different JAR/class | Print `CodeSource`, check classpath |
+| Works locally, fails on CI | Build relies on IDE/incremental output | Run clean build and tests on CI |
+| One module enhanced, another is not | Plugin applied only to a module without entities | Check which module holds `@Entity` |
+| Test entities not enhanced | Enhancer processes only main classes | Check test output and execution phases |
+| Build fails after Hibernate upgrade | Plugin/runtime version mismatch or bytecode compatibility | Align versions and read enhancer errors |
+| Bidirectional associations inconsistent | Mapping/owning side or feature disabled/inapplicable | Test mutating both sides and reload |
+| Build runs enhancer multiple times | Duplicate task/plugin execution configured | Check task graph and Maven executions |
 
-## 16. Khi nào không nên bật tất cả feature ngay lập tức?
+## 16. When Should You Not Enable Every Feature Immediately?
 
-Enhancement tác động tới bytecode và cách Hibernate quan sát entity. Với dự án cũ hoặc domain model phức tạp, bật tất cả feature cùng lúc có thể làm khó xác định nguồn gốc thay đổi hành vi.
+Enhancement affects bytecode and how Hibernate observes entities. In older projects or complex domain models, enabling every feature simultaneously can make it hard to isolate behavioral changes.
 
-Một rollout thận trọng:
+A cautious rollout:
 
-1. Xác định use case cần enhancement.
-2. Bật một feature trước, thường là feature lazy property hoặc dirty tracking mà ứng dụng thực sự cần.
-3. Chạy clean build.
-4. Kiểm tra class bytecode.
-5. Viết integration test chứng minh behavior.
-6. Đo SQL, số lần load và hiệu năng.
-7. Bật feature tiếp theo nếu có lợi ích rõ.
-8. Chạy lại các test association/lifecycle.
+1. Identify the use case needing enhancement.
+2. Enable one feature first—usually lazy property or dirty tracking that the app genuinely needs.
+3. Run a clean build.
+4. Inspect class bytecode.
+5. Write integration tests proving the behavior.
+6. Measure SQL, load counts, and performance.
+7. Enable the next feature if there is clear benefit.
+8. Re-run association/lifecycle tests.
 
-Không phải ứng dụng nào cũng cần association management enhancement hoặc lazy basic attributes. Cấu hình tối thiểu dễ giải thích và vận hành hơn.
+Not every application needs association management enhancement or lazy basic attributes. A minimal configuration is easier to reason about and operate.
 
-## 17. Enhancement không thay thế fetch planning
+## 17. Enhancement Does Not Replace Fetch Planning
 
-Ngay cả khi lazy initialization được bật, query vẫn có thể tải association bằng:
+Even with lazy initialization enabled, a query can still load associations via:
 
 - `JOIN FETCH`.
 - `EntityGraph`.
-- Fetch profile.
+- Fetch profiles.
 - Batch fetching.
 - Subselect fetching.
-- EAGER mapping.
+- EAGER mappings.
 
-Nếu query đã fetch association, enhancement không thể làm dữ liệu đó “chưa được tải” trở lại. Enhancement bổ sung khả năng cho class; fetch plan quyết định query cụ thể cần lấy dữ liệu nào.
+If a query already fetched an association, enhancement cannot make that data "unloaded" again. Enhancement adds capabilities to classes; the fetch plan determines which data a specific query retrieves.
 
-Tương tự, lazy loading không đảm bảo tránh N+1. Nếu code lặp qua 100 entity và truy cập một lazy association chưa được batch fetch, vẫn có thể tạo nhiều truy vấn. Cần kết hợp enhancement với fetch plan và đo SQL.
+Similarly, lazy loading does not guarantee avoiding N+1. If code loops over 100 entities and accesses a lazy association that is not batch-fetched, many queries can still be emitted. Combine enhancement with fetch plans and SQL measurement.
 
-## 18. Một ví dụ kiểm chứng end-to-end
+## 18. An End-to-End Verification Example
 
-Giả sử dự án có entity:
+Suppose the project has an entity:
 
 ~~~java
 @Entity
@@ -814,7 +814,7 @@ public class Article {
 }
 ~~~
 
-Cấu hình build bật lazy initialization và dirty tracking. Test có thể thực hiện:
+The build configuration enables lazy initialization and dirty tracking. A test can execute:
 
 ~~~java
 @Test
@@ -834,7 +834,7 @@ void enhancedArticleSupportsLazyStateAndDirtyTracking() {
         .getPersistenceUnitUtil()
         .isLoaded(article, "body");
 
-    article.rename("Tiêu đề mới");
+    article.rename("New title");
     entityManager.flush();
 
     assertThat(body).isNotNull();
@@ -842,90 +842,90 @@ void enhancedArticleSupportsLazyStateAndDirtyTracking() {
 }
 ~~~
 
-Test minh họa cách quan sát lazy attribute. Assertion rằng `bodyLoaded` phải false chỉ nên thêm khi test query/fetch plan bảo đảm field chưa được nạp và môi trường thực sự hỗ trợ property-level lazy. Không nên ép assertion này trong test mà query đã fetch toàn bộ Article.
+The test illustrates how to observe a lazy attribute. Asserting that `bodyLoaded` must be false should only be added when the test query/fetch plan ensures the field was not pre-loaded and the environment genuinely supports property-level laziness. Do not force that assertion in a test whose query already fetched the full Article.
 
-Đối với dirty tracking, kiểm tra SQL UPDATE/version hoặc marker SPI theo phiên bản; không suy ra dirty tracking chỉ từ việc flush thành công, vì dirty checking snapshot thông thường cũng có thể tạo cùng UPDATE.
+For dirty tracking, check SQL UPDATE/version or version-appropriate SPI markers; do not infer dirty tracking solely from a successful flush, since standard snapshot dirty checking can produce the same UPDATE.
 
-### 18.1. Kiểm chứng bytecode riêng
+### 18.1. Separate Bytecode Verification
 
-Sau build, chạy `javap` trên Article trong output directory và xác nhận class có hook/interceptor phù hợp. Tiếp theo, in `CodeSource` trong test để chắc Article runtime là class từ output đã enhance.
+After building, run `javap` on Article in the output directory and verify the class has suitable hooks/interceptors. Next, print `CodeSource` in tests to confirm runtime Article comes from the enhanced output.
 
-Kết hợp build evidence, bytecode evidence và runtime behavior giúp phân biệt ba lỗi khác nhau: plugin không chạy, enhancer chạy sai class, hoặc runtime load nhầm artifact.
+Combining build evidence, bytecode evidence, and runtime behavior helps distinguish three separate failures: plugin did not run, enhancer processed the wrong classes, or runtime loaded the wrong artifact.
 
-## 19. Checklist triển khai
+## 19. Implementation Checklist
 
-### Cấu hình build
+### Build Configuration
 
-- [ ] Chọn Gradle hoặc Maven plugin đúng với Hibernate ORM.
-- [ ] Đồng bộ version enhancer và runtime.
-- [ ] Bật feature có use case cụ thể.
-- [ ] Đặt enhancer sau bước compile.
-- [ ] Cấu hình đúng module/source set chứa entity.
-- [ ] Tránh enhancement bị bỏ qua hoặc chạy lặp không chủ đích.
+- [ ] Choose Gradle or Maven plugin matching Hibernate ORM.
+- [ ] Align enhancer and runtime versions.
+- [ ] Enable features with concrete use cases.
+- [ ] Place the enhancer after the compile step.
+- [ ] Configure the exact module/source sets containing entities.
+- [ ] Avoid enhancement being skipped or unintentionally duplicated.
 
-### Xác minh class
+### Class Verification
 
-- [ ] Chạy clean build.
-- [ ] Xác định đúng output directory.
-- [ ] Dùng `javap -p` xem class/interface.
-- [ ] Dùng `javap -p -c` khi cần xem bytecode.
-- [ ] Kiểm tra marker interfaces/hook phù hợp version.
-- [ ] Xác minh classpath runtime và artifact cuối.
+- [ ] Run a clean build.
+- [ ] Locate the exact output directory.
+- [ ] Use `javap -p` to inspect classes/interfaces.
+- [ ] Use `javap -p -c` when needing to inspect bytecode.
+- [ ] Verify marker interfaces/hooks appropriate for the version.
+- [ ] Verify the runtime classpath and final artifact.
 
-### Xác minh behavior
+### Behavior Verification
 
-- [ ] Test lazy attribute với fetch plan không tải sẵn field.
-- [ ] Kiểm tra SQL khi lazy attribute được truy cập.
-- [ ] Test dirty tracking qua thay đổi field và flush.
-- [ ] Test association management nếu feature được bật.
-- [ ] Test lifecycle khi entity detached/session đóng.
-- [ ] Chạy test qua Gradle/Maven và CI clean build.
+- [ ] Test lazy attributes with a fetch plan that does not pre-load fields.
+- [ ] Inspect SQL when lazy attributes are accessed.
+- [ ] Test dirty tracking via field changes and flush.
+- [ ] Test association management if enabled.
+- [ ] Test lifecycle when entity is detached / session closed.
+- [ ] Run tests through Gradle/Maven and CI clean builds.
 
-## 20. Bài tập thực hành
+## 20. Hands-On Exercises
 
-### Bài 1 — Xác định build stage
+### Exercise 1 — Identifying the Build Stage
 
-Vì sao Hibernate enhancer cần xử lý class sau khi Java/Kotlin compiler tạo file `.class`? Nếu enhancer chạy trước compiler, nó có thể biến đổi entity nào?
+Why does the Hibernate enhancer need to process classes after the Java/Kotlin compiler creates `.class` files? If the enhancer ran before the compiler, which entities could it transform?
 
-### Bài 2 — Gradle
+### Exercise 2 — Gradle
 
-Viết cấu hình Gradle sử dụng plugin `org.hibernate.orm`, bật lazy initialization và dirty tracking. Vì sao version plugin nên khớp với `hibernate-core`?
+Write a Gradle configuration using the `org.hibernate.orm` plugin, enabling lazy initialization and dirty tracking. Why should the plugin version match `hibernate-core`?
 
-### Bài 3 — Maven
+### Exercise 3 — Maven
 
-Thêm `hibernate-enhance-maven-plugin` vào phase `process-classes`. Giải thích vì sao cấu hình plugin nhưng không có execution/goal phù hợp có thể khiến class không được enhance.
+Add `hibernate-enhance-maven-plugin` to the `process-classes` phase. Explain why configuring the plugin without an appropriate execution/goal can leave classes unenhanced.
 
-### Bài 4 — Bytecode
+### Exercise 4 — Bytecode
 
-Sau build, dùng `javap -p` và `javap -p -c` để kiểm tra một entity. Những interface hoặc method hook nào có thể xuất hiện? Vì sao không nên coi tên synthetic method là API ổn định?
+After building, use `javap -p` and `javap -p -c` to inspect an entity. Which interfaces or hook methods might appear? Why should synthetic method names not be treated as a stable API?
 
-### Bài 5 — Lazy attribute
+### Exercise 5 — Lazy Attributes
 
-Một field `@Basic(fetch = LAZY)` vẫn được tải ngay. Nêu ít nhất ba nguyên nhân có thể: thiếu enhancement, query đã fetch field, hoặc fetch configuration khác. Cách dùng SQL log và PersistenceUnitUtil để phân biệt?
+A `@Basic(fetch = LAZY)` field still loads immediately. State at least three possible causes: missing enhancement, query already fetched the field, or another fetch configuration. How do you use SQL logs and `PersistenceUnitUtil` to distinguish them?
 
-### Bài 6 — Dirty tracking
+### Exercise 6 — Dirty Tracking
 
-Một entity có inline dirty tracking nhưng UPDATE vẫn chỉ chạy khi flush. Giải thích vì sao enhancement không biến setter thành auto-commit.
+An entity has inline dirty tracking, yet UPDATE still only runs at flush. Explain why enhancement does not turn setters into auto-commit.
 
-### Bài 7 — IDE và CI
+### Exercise 7 — IDE and CI
 
-Build Gradle clean có enhancement, nhưng chạy test bằng IDE lại không thấy marker interface. Những classpath/build output nào cần kiểm tra?
+A clean Gradle build performs enhancement, yet running tests from the IDE shows no marker interfaces. Which classpaths/build outputs should you check?
 
-### Bài 8 — Multi-module
+### Exercise 8 — Multi-Module
 
-Entity nằm trong module `domain`, enhancer chỉ được cấu hình trong module `application`. Vì sao artifact domain có thể vẫn chứa class chưa enhanced? Cần đặt plugin ở đâu?
+Entities reside in the `domain` module, while the enhancer is configured only in the `application` module. Why might the domain artifact still hold unenhanced classes? Where should the plugin be placed?
 
-### Gợi ý trả lời
+### Suggested Answers
 
-- **Bài 1:** Enhancer biến đổi bytecode đã biên dịch; trước compile chưa có class entity để xử lý.
-- **Bài 2:** Dùng plugin và runtime cùng version tương thích để tránh enhancer tạo bytecode không phù hợp provider.
-- **Bài 3:** Plugin cần goal được gắn vào lifecycle phase sau compile.
-- **Bài 4:** Có thể thấy interface/hook Hibernate như PersistentAttributeInterceptable, SelfDirtinessTracker và method `$$_hibernate_...`; đây là chi tiết implementation theo version.
-- **Bài 5:** Kiểm tra enhancer, query fetch plan, trạng thái loaded và SQL thực tế.
-- **Bài 6:** Dirty tracking đánh dấu thay đổi; flush mới đồng bộ SQL và commit mới xác nhận transaction.
-- **Bài 7:** IDE có thể compile vào output khác và bỏ qua enhancer; kiểm tra CodeSource, classpath và build delegation.
-- **Bài 8:** Cần enhance trong module thực sự compile entity classes, sau đó đóng gói và sử dụng artifact đã enhance.
+- **Exercise 1:** The enhancer transforms compiled bytecode; before compilation, no entity `.class` files exist to process.
+- **Exercise 2:** Use matching compatible plugin and runtime versions to prevent the enhancer from emitting bytecode incompatible with the provider.
+- **Exercise 3:** The plugin needs a goal bound to a lifecycle phase after compilation.
+- **Exercise 4:** You may see Hibernate interfaces/hooks such as `PersistentAttributeInterceptable`, `SelfDirtinessTracker`, and `$$_hibernate_...` methods; these are version-specific implementation details.
+- **Exercise 5:** Check enhancer, query fetch plan, loaded state, and actual SQL.
+- **Exercise 6:** Dirty tracking marks changes; flush synchronizes SQL and commit confirms the transaction.
+- **Exercise 7:** The IDE may compile to a separate output directory and skip the enhancer; inspect `CodeSource`, classpath, and build delegation.
+- **Exercise 8:** Enhance inside the module that actually compiles entity classes, then package and consume the enhanced artifact.
 
 ---
 
-**Ghi nhớ:** Build-time enhancement biến đổi bytecode entity sau khi compile. Gradle/Maven phải chạy đúng plugin, đúng version và đúng module chứa entity. Hãy xác minh class output bằng `javap`, kiểm tra class runtime thực sự được load và viết integration test cho lazy loading, dirty tracking hoặc association management mà ứng dụng sử dụng. **Cấu hình plugin chỉ là khai báo; bytecode và hành vi runtime mới chứng minh enhancement đã có hiệu lực.**
+**Takeaway:** Build-time enhancement transforms entity bytecode after compilation. Gradle/Maven must run the right plugin, right version, and right module holding entities. Verify class output with `javap`, confirm which classes runtime actually loads, and write integration tests for lazy loading, dirty tracking, or association management used by the application. **Plugin configuration is only a declaration; bytecode and runtime behavior prove enhancement took effect.**

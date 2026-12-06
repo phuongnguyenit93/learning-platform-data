@@ -1,52 +1,52 @@
-# Dọn tệp tạm đúng layer và tránh tưởng đã xóa bí mật khỏi lịch sử
+# Cleaning Temporary Files in the Same Layer and Avoiding False Secret Deletion
 
-Một Dockerfile có thể tải gói cài đặt, tạo file tạm rồi xóa chúng trước khi container chạy. Lệnh `ls` trong container không còn nhìn thấy các file đó, nhưng Docker image vẫn có thể **mang nguyên dữ liệu ở layer trước**. Vì vậy, hai câu hỏi phải được kiểm tra riêng: **filesystem cuối cùng có sạch không** và **artifact image cùng lịch sử build có thực sự không chứa dữ liệu thừa hoặc bí mật không**.
+A Dockerfile may download installers, generate temporary files, and delete them before the container runs. Running `ls` inside the container no longer shows those files, yet the Docker image can still **carry their raw data in an earlier layer**. Therefore, two questions must be checked separately: **is the final filesystem clean**, and **are the image artifact and build history genuinely free of leftover data or secrets**?
 
-Đây là chủ đề trọng tâm của **Tối ưu bản dựng**: giảm kích thước image, giảm thời gian build/push/pull, tận dụng BuildKit cache mà không vô tình phân phối package cache, token, khóa SSH hoặc thông tin xác thực. Kiến thức này liên quan đến Docker Engine, image/layer, Dockerfile, BuildKit, registry, container runtime, Docker Compose và bảo mật chuỗi cung ứng. Một image gọn nhưng chứa secret vẫn nguy hiểm; một image đã xóa file trên lớp cuối vẫn có thể lớn và rò rỉ dữ liệu.
+This is a core topic in **Build Optimization**: reducing image size, speeding up build/push/pull times, and leveraging BuildKit caches without inadvertently distributing package caches, tokens, SSH keys, or credentials. It connects Docker Engine, images/layers, Dockerfiles, BuildKit, registries, container runtimes, Docker Compose, and supply-chain security. A small image containing a secret is still dangerous; an image whose final layer deleted a file can still be bloated and leak data.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao `RUN rm` ở layer sau **không thu hồi bytes** đã lưu ở layer trước.
-- Phân biệt image layer, snapshot/cache của builder, writable layer của container, volume và build context.
-- Tổ chức các bước cài đặt và dọn cache trong **cùng một `RUN`** khi thích hợp.
-- Dùng `.dockerignore`, BuildKit cache mount, secret mount, SSH mount và multi-stage build đúng mục tiêu.
-- Nhận diện đường rò rỉ qua `COPY`, `ARG`, `ENV`, `RUN`, history, image config, provenance, log và cache.
-- Kiểm tra image bằng `docker history`, `docker image inspect`, `docker image save` và biết giới hạn của từng công cụ.
-- Lập quy trình xử lý khi secret đã xuất hiện trong một image từng được phát hành.
+- Explain why `RUN rm` in a later layer **does not reclaim bytes** already stored in an earlier layer.
+- Distinguish image layers, builder snapshots/caches, container writable layers, volumes, and build contexts.
+- Combine installation and cache cleanup inside **a single `RUN`** when appropriate.
+- Use `.dockerignore`, BuildKit cache mounts, secret mounts, SSH mounts, and multi-stage builds purposefully.
+- Identify leak paths via `COPY`, `ARG`, `ENV`, `RUN`, history, image config, provenance, logs, and caches.
+- Inspect images with `docker history`, `docker image inspect`, and `docker image save`, while recognizing the limits of each tool.
+- Outline an incident-response procedure when a secret has appeared in a published image.
 
-## 1. Mô hình cần nhớ: image là tập hợp các diff bất biến
+## 1. Mental Model: An Image Is a Stack of Immutable Diffs
 
-Một image Docker gồm **metadata** và các filesystem layer được áp dụng theo thứ tự. Layer phía trên có thể thêm file, thay file hoặc thông báo xóa file của layer phía dưới. Layer phía dưới không vì thế bị sửa hoặc biến mất. Khi tạo container, runtime kết hợp các layer chỉ đọc của image và thêm một **writable layer** dành riêng cho container.
+A Docker image consists of **metadata** and ordered filesystem layers. An upper layer can add files, replace files, or mark files from a lower layer as deleted. Doing so neither edits nor erases the lower layer. When creating a container, the runtime combines the image's read-only layers and adds a **writable layer** dedicated to the container.
 
 ~~~mermaid
 flowchart BT
-    A["L0: base image"] --> B["L1: RUN tải file tạm 12 MiB"]
-    B --> C["L2: RUN rm file tạm"]
-    C --> D["Merged filesystem: không thấy file tạm"]
-    B --> E["Dữ liệu 12 MiB vẫn thuộc L1"]
-    C --> F["L2 lưu dấu xóa (whiteout)"]
-    E --> G["Image/registry vẫn có thể phân phối L1"]
+    A["L0: base image"] --> B["L1: RUN writes 12 MiB temp file"]
+    B --> C["L2: RUN rm temp file"]
+    C --> D["Merged filesystem: temp file hidden"]
+    B --> E["12 MiB payload still resides in L1"]
+    C --> F["L2 records deletion marker (whiteout)"]
+    E --> G["Image/registry may still distribute L1"]
     F --> G
 ~~~
 
-Trong định dạng filesystem layer OCI, yêu cầu xóa thường được diễn đạt bằng **whiteout**: bản diff của layer mới ghi dấu entry trước đó phải bị ẩn khỏi góc nhìn filesystem hợp nhất. Ví dụ `/tmp/.wh.archive.tar` có thể biểu thị việc xóa `/tmp/archive.tar` từ một layer bên dưới. Whiteout là cách biểu diễn **thay đổi**, không phải thao tác ghi đè hoặc xóa vật lý nội dung layer trước.
+In the OCI image layer format, a deletion is typically represented by a **whiteout**: the new layer's diff records that an earlier entry must be hidden from the merged filesystem view. For example, `/tmp/.wh.archive.tar` can signify deleting `/tmp/archive.tar` from a lower layer. A whiteout represents a **change**, not an overwrite or physical erasure of the previous layer's bytes.
 
-| Khái niệm | Có thể chứa gì? | Dọn bằng cách nào? |
+| Concept | What can it contain? | How is it cleaned? |
 | --- | --- | --- |
-| Image layer | File được tạo/sửa ở một bước đã commit | Thiết kế lại build và phát hành image không mang layer ấy |
-| Writable layer của container | File phát sinh khi container đang chạy | Xóa container khi dữ liệu không cần giữ; chú ý mount |
-| Bind mount/named volume | Dữ liệu bên ngoài lớp image | Quản lý/backup riêng theo vòng đời dữ liệu |
-| BuildKit cache | Snapshot trung gian và cache mount hỗ trợ build nhanh | Chính sách cache/garbage collection của builder; khác với xóa layer đã phát hành |
-| Build context | File gửi từ máy build vào builder | Giới hạn bằng `.dockerignore` và cách chọn context |
-| Registry artifact | Manifest, config, layer blobs, đôi khi có attestation | Quản lý tag/digest, retention và garbage collection của registry |
+| Image layer | Files created/modified in a committed step | Redesign the build and release an image without that layer |
+| Container writable layer | Files generated while the container runs | Remove the container when data need not persist; watch mounts |
+| Bind mount / named volume | Data outside image layers | Manage/back up separately per data lifecycle |
+| BuildKit cache | Intermediate snapshots and cache mounts speeding up builds | Builder cache/garbage-collection policies; distinct from removing a published layer |
+| Build context | Files sent from the build host to the builder | Restrict with `.dockerignore` and context selection |
+| Registry artifact | Manifest, config, layer blobs, sometimes attestations | Registry tag/digest governance, retention, and garbage collection |
 
-Lưu ý: **không phải mọi dòng Dockerfile tạo filesystem layer**. `ENV`, `CMD`, `USER` thường thay image config, còn `RUN` và `COPY` có thể tạo layer chứa diff filesystem. Một chỉ thị thay metadata vẫn có thể tạo dấu vết trong lịch sử build hoặc config, nên “layer kích thước 0 B” không đồng nghĩa “không có thông tin nhạy cảm”.
+Note: **not every Dockerfile line creates a filesystem layer**. `ENV`, `CMD`, and `USER` typically modify image config, while `RUN` and `COPY` can produce layers with filesystem diffs. Metadata-only instructions can still leave traces in build history or config, so "0 B layer size" does not mean "contains no sensitive information."
 
-## 2. Thí nghiệm có thể lặp lại: dọn muộn và dọn đúng layer
+## 2. Reproducible Experiment: Late Cleanup vs. Same-Layer Cleanup
 
-Chỉ dùng **dữ liệu ngẫu nhiên không nhạy cảm** để quan sát. Thí nghiệm tạo hai image cùng không còn file `payload.bin` trong filesystem cuối, nhưng một image vẫn giữ dữ liệu của file ở layer trước.
+Use only **non-sensitive random data** to observe this behavior. The experiment builds two images where `payload.bin` is absent from the final filesystem in both, yet one image still holds the file's bytes in an earlier layer.
 
-Tạo thư mục thực hành:
+Create the practice directory:
 
 ~~~text
 cleanup-lab/
@@ -54,17 +54,17 @@ cleanup-lab/
 └── Dockerfile.good
 ~~~
 
-### 2.1. Bản không tối ưu: hai RUN tách biệt
+### 2.1. Unoptimized Version: Two Separate RUNs
 
 `Dockerfile.bad`:
 
 ~~~dockerfile
 FROM alpine:3.21
 
-# Tạo khoảng 8 MiB dữ liệu ít nén được ở một layer.
+# Create ~8 MiB of poorly compressible data in one layer.
 RUN dd if=/dev/urandom of=/tmp/payload.bin bs=1M count=8
 
-# Xóa ở layer tiếp theo: merged filesystem không còn thấy file.
+# Delete in the next layer: merged filesystem no longer shows the file.
 RUN rm /tmp/payload.bin
 
 CMD ["sh"]
@@ -76,16 +76,16 @@ Build:
 docker build -f Dockerfile.bad -t cleanup-lab:bad .
 ~~~
 
-Tệp `/tmp/payload.bin` được ghi vào layer sau `RUN dd`. Lệnh `RUN rm` trong bước tiếp theo tạo một thay đổi xóa; nó **không quay lại sửa** nội dung layer đã được build. Hành vi này đúng dù `docker run cleanup-lab:bad ls /tmp` không thấy tên file nữa.
+`/tmp/payload.bin` is committed into the layer after `RUN dd`. `RUN rm` in the following step records a deletion diff; it **does not go back and rewrite** the already-built layer. This holds true even though `docker run cleanup-lab:bad ls /tmp` no longer lists the file.
 
-### 2.2. Bản tối ưu: tạo và xóa trong cùng RUN
+### 2.2. Optimized Version: Create and Delete in the Same RUN
 
 `Dockerfile.good`:
 
 ~~~dockerfile
 FROM alpine:3.21
 
-# File tạm chỉ tồn tại trong quá trình thực thi một RUN.
+# Temporary file exists only during execution of one RUN step.
 RUN dd if=/dev/urandom of=/tmp/payload.bin bs=1M count=8 \
     && rm /tmp/payload.bin
 
@@ -98,13 +98,13 @@ Build:
 docker build -f Dockerfile.good -t cleanup-lab:good .
 ~~~
 
-Trong một bước `RUN`, builder tạo snapshot/diff sau khi câu lệnh hoàn tất; file đã được tạo rồi xóa trong cùng bước nên **không cần xuất hiện trong filesystem diff cuối của bước đó**. Image tốt thường gần kích thước base image hơn.
+Within a single `RUN` step, the builder computes the snapshot/diff after the command finishes; because the file was created and deleted in the same step, it **does not appear in that step's final filesystem diff**. The good image stays much closer to the base image size.
 
-Đây là cách dọn **file tạm không nhạy cảm** để tối ưu kích thước; không được xem là cơ chế đưa secret vào build an toàn tuyệt đối. Secret có thể lộ qua build input, command metadata, log, cache trung gian hoặc artifact khác, dù file không còn trong một filesystem diff.
+This technique cleans up **non-sensitive temporary files** to optimize size; it must not be treated as a completely safe way to feed secrets into a build. Secrets can still leak through build inputs, command metadata, logs, intermediate caches, or other artifacts even when the file vanishes from a filesystem diff.
 
-### 2.3. Đối chiếu filesystem, history, image size
+### 2.3. Comparing Filesystem, History, and Image Size
 
-Chạy lần lượt:
+Run sequentially:
 
 ~~~bash
 docker run --rm cleanup-lab:bad sh -c 'test ! -e /tmp/payload.bin && echo absent'
@@ -116,46 +116,46 @@ docker image inspect --format '{{.Size}}' cleanup-lab:bad
 docker image inspect --format '{{.Size}}' cleanup-lab:good
 ~~~
 
-Cả hai container thường in `absent`, nhưng `history` và `Size` của image `bad` cho thấy một bước đã lưu dữ liệu lớn. Vì nội dung là ngẫu nhiên, nó khó nén hơn file toàn số 0, thuận lợi khi so sánh archive thực tế. Kích thước chính xác phụ thuộc phiên bản base image, builder, cách lưu/nén layer và mức chia sẻ dữ liệu.
+Both containers normally print `absent`, yet `history` and `Size` for `bad` reveal a step that stored significant data. Because the content was random bytes, it compresses poorly compared to all-zero files, making archive comparisons clear. Exact sizes vary by base image version, builder, layer storage/compression, and data sharing.
 
-| Quan sát | `cleanup-lab:bad` | `cleanup-lab:good` |
+| Observation | `cleanup-lab:bad` | `cleanup-lab:good` |
 | --- | --- | --- |
-| File trong container sau build | Không còn | Không còn |
-| Bước `RUN` tạo file | Layer chứa 8 MiB | Bước RUN không giữ lại file ở diff cuối |
-| Bước xóa file | Layer khác ghi dấu xóa | Cùng bước với tạo file |
-| `docker history` | Có bước thêm dữ liệu | Không cần lưu dữ liệu tạm vào image cuối |
-| Dung lượng image cuối | Thường lớn hơn | Thường nhỏ hơn đáng kể |
+| File inside container after build | Absent | Absent |
+| `RUN` step creating the file | Layer holds 8 MiB | Step diff does not retain the file |
+| File deletion step | Separate layer records deletion | Same step as creation |
+| `docker history` | Shows a step adding data | No need to store temp data in final image |
+| Final image size | Typically larger | Typically noticeably smaller |
 
-### 2.4. Image save khác container export
+### 2.4. `docker image save` Differs from Container Export
 
 ~~~bash
 docker image save --output bad-image.tar cleanup-lab:bad
 docker image save --output good-image.tar cleanup-lab:good
 ~~~
 
-`docker image save` xuất image cùng layer cần thiết, vì vậy archive `bad-image.tar` thường lớn hơn. Với Bash/zsh có thể kiểm tra bằng `ls -lh bad-image.tar good-image.tar`; với PowerShell dùng `Get-Item bad-image.tar, good-image.tar | Select-Object Name, Length`.
+`docker image save` exports the image along with its layers, so `bad-image.tar` is typically larger. In Bash/zsh you can check with `ls -lh bad-image.tar good-image.tar`; in PowerShell use `Get-Item bad-image.tar, good-image.tar | Select-Object Name, Length`.
 
-Ngược lại, `docker export` xuất **filesystem hợp nhất** của một container, không bảo toàn lịch sử layer của image. Nó có thể không thấy file đã bị whiteout. Vì thế **không dùng export, ls hoặc docker run để kết luận một secret đã biến mất khỏi image**.
+By contrast, `docker export` exports a container's **merged filesystem**, discarding image layer history. It may not reveal whiteout-hidden files. Therefore, **never use `export`, `ls`, or `docker run` to conclude a secret has disappeared from an image**.
 
-Chỉ dùng image thử nghiệm ở phần này khi tạo archive; không xuất/lưu một image thật nghi chứa secret vào nơi chia sẻ ngoài phạm vi được phép.
+Use only the test images from this section when creating archives; never export/save a real image suspected of containing secrets into unauthorized shared locations.
 
-## 3. Dọn file đúng thời điểm: các mẫu Dockerfile
+## 3. Cleaning Files at the Right Time: Dockerfile Patterns
 
-Hầu hết vấn đề phát sinh khi tải dependency, giải nén công cụ, dùng package manager hoặc copy artifact rồi dọn dẹp ở một layer khác.
+Most issues arise when downloading dependencies, unpacking tools, running package managers, or copying artifacts and cleaning up in a separate layer.
 
-### 3.1. Debian/Ubuntu: apt-get update và danh sách package
+### 3.1. Debian/Ubuntu: `apt-get update` and Package Lists
 
-Mẫu dễ gây dư layer:
+Pattern prone to bloated layers:
 
 ~~~dockerfile
-# Không tối ưu: danh sách apt được tạo ở layer trước.
+# Unoptimized: apt lists are committed in an earlier layer.
 FROM debian:bookworm-slim
 RUN apt-get update
 RUN apt-get install -y --no-install-recommends ca-certificates
 RUN rm -rf /var/lib/apt/lists/*
 ~~~
 
-Mẫu phù hợp hơn:
+Better pattern:
 
 ~~~dockerfile
 FROM debian:bookworm-slim
@@ -165,22 +165,22 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 ~~~
 
-`apt-get update` và `apt-get install` nên nằm trong cùng một `RUN` để tránh tận dụng danh sách package cũ không tương thích và để dọn file danh sách trước khi layer được commit. Dùng `--no-install-recommends` khi workload không cần các gói đề xuất, đồng thời kiểm tra dependency thực tế.
+`apt-get update` and `apt-get install` belong in the same `RUN` so stale cached package lists do not collide with installs and list files are removed before the layer commits. Use `--no-install-recommends` when the workload does not need recommended packages, and test actual dependencies.
 
-**Phân biệt hai loại dữ liệu:** danh sách dưới `/var/lib/apt/lists` không giống mọi cache của `apt` ở `/var/cache/apt`. Cấu hình base image và Dockerfile frontend có thể ảnh hưởng cache; trước khi thêm lệnh dọn khác, hãy kiểm tra đường dẫn package manager thực sự sử dụng.
+**Distinguish two types of data:** package lists under `/var/lib/apt/lists` are distinct from `apt` download caches in `/var/cache/apt`. Base image configurations and Dockerfile frontends can affect caching; before adding extra cleanup commands, verify which paths the package manager actually writes to.
 
-### 3.2. Alpine: ưu tiên apk --no-cache
+### 3.2. Alpine: Prefer `apk --no-cache`
 
 ~~~dockerfile
 FROM alpine:3.21
 RUN apk add --no-cache ca-certificates
 ~~~
 
-`apk add --no-cache` tránh giữ index cache thông thường của apk trong image theo cách cài đặt đó. Nếu cần tải tệp tạm hoặc build dependency riêng, vẫn phải quản lý file phát sinh. Không mặc định `--no-cache` áp dụng cho mọi loại cache của mọi lệnh.
+`apk add --no-cache` avoids retaining apk's ordinary index cache inside the image during that install pattern. If you download temporary archives or build custom dependencies, manage any generated files separately. Do not assume `--no-cache` covers every cache type of every command.
 
-### 3.3. pip và npm: cache của package manager khác dependency runtime
+### 3.3. pip and npm: Package-Manager Cache Differs from Runtime Dependencies
 
-Ví dụ cài Python package từ requirements đã được cung cấp:
+Example installing Python packages from a supplied requirements file:
 
 ~~~dockerfile
 FROM python:3.13-slim
@@ -190,9 +190,9 @@ RUN pip install --no-cache-dir -r requirements.txt
 COPY src/ ./src/
 ~~~
 
-`--no-cache-dir` giúp pip không ghi cache tải package không cần cho runtime, nhưng **các thư viện đã cài vẫn phải tồn tại**. Ví dụ này yêu cầu dự án có `requirements.txt` và thư mục `src`; không chạy độc lập nếu thiếu những file đó.
+`--no-cache-dir` keeps pip from writing unnecessary download cache for runtime, while **installed libraries must remain present**. This snippet requires the project to provide `requirements.txt` and `src/`; it will not run standalone without those files.
 
-Với npm, một mẫu khác cho ứng dụng Node có lockfile:
+For npm, another pattern for a Node app with a lockfile:
 
 ~~~dockerfile
 # syntax=docker/dockerfile:1
@@ -204,11 +204,11 @@ COPY src/ ./src/
 CMD ["node", "src/server.js"]
 ~~~
 
-`npm ci` dựa vào lockfile và thư mục dependency cần được giữ cho runtime; cache tải package dưới `/root/.npm` được đưa ra **BuildKit cache mount** thay vì chép vào layer đã commit. Mẫu này giả định ứng dụng chạy với quyền phù hợp, đã có `package-lock.json` và file `src/server.js`. Nếu chọn user không phải root cho các bước `RUN` sau này, phải cấp `uid/gid` phù hợp cho cache mount và đường dẫn ghi.
+`npm ci` relies on the lockfile, and the dependency directory must stay for runtime; package download cache under `/root/.npm` goes into a **BuildKit cache mount** instead of a committed layer. This pattern assumes appropriate runtime permissions, a `package-lock.json`, and `src/server.js`. If switching to a non-root user for later `RUN` steps, configure matching `uid/gid` on the cache mount and writable paths.
 
-### 3.4. Tải, giải nén và xóa archive
+### 3.4. Downloading, Unpacking, and Deleting Archives
 
-Mẫu kém:
+Poor pattern:
 
 ~~~dockerfile
 RUN curl -fsSL https://example.invalid/tool.tar.gz -o /tmp/tool.tar.gz
@@ -216,7 +216,7 @@ RUN tar -xzf /tmp/tool.tar.gz -C /opt/tool
 RUN rm /tmp/tool.tar.gz
 ~~~
 
-Mẫu hợp lý về **cách nhóm thao tác**:
+Sound pattern for **grouping operations**:
 
 ~~~dockerfile
 RUN curl -fsSL https://example.invalid/tool.tar.gz -o /tmp/tool.tar.gz \
@@ -224,52 +224,52 @@ RUN curl -fsSL https://example.invalid/tool.tar.gz -o /tmp/tool.tar.gz \
     && rm /tmp/tool.tar.gz
 ~~~
 
-Địa chỉ `.invalid` là ví dụ minh họa, **không tải được** và không dùng làm lệnh thực hành. Trong Dockerfile thật cần dùng nguồn tin cậy, kiểm tra checksum/chữ ký, có xử lý lỗi và dọn file khi thất bại phù hợp. Chỉ gộp thao tác trong một `RUN` không xác minh tính an toàn của nội dung đã tải.
+The `.invalid` domain is an illustrative placeholder, **cannot be downloaded**, and is not a runnable lab command. Real Dockerfiles require trusted sources, checksum/signature verification, and proper failure handling/cleanup. Simply grouping steps into one `RUN` does not verify the safety of downloaded content.
 
-## 4. Tối ưu layer không đồng nghĩa gộp tất cả lệnh
+## 4. Layer Optimization Does Not Mean Merging All Commands
 
-Mỗi lần thay Dockerfile, builder xem xét khả năng tái sử dụng cache. Nếu gộp toàn bộ thao tác thành một `RUN` khổng lồ, thay đổi nhỏ có thể làm mất cache của nhiều công đoạn và khó chẩn đoán.
+Each Dockerfile edit causes the builder to re-evaluate cache reuse. Merging every step into one monolithic `RUN` means a small edit invalidates too much work and makes logs hard to diagnose.
 
-Một thứ tự thường hợp lý:
+A generally sensible order:
 
-1. Chọn base image phù hợp và được duy trì.
-2. Cài dependency hệ thống tương đối ổn định, dọn file tạm của **chính bước cài đó**.
-3. Copy manifest/lockfile trước, cài dependency ứng dụng; tận dụng cache mount khi thích hợp.
-4. Copy mã nguồn thường xuyên thay đổi sau.
-5. Build/test artifact; tách stage nếu cần công cụ build nặng.
-6. Chỉ mang artifact runtime, đặt user không đặc quyền và metadata cần thiết ở image cuối.
+1. Select a suitable, maintained base image.
+2. Install relatively stable system dependencies, cleaning temporary files of **that exact install step**.
+3. Copy manifests/lockfiles first and install application dependencies; use cache mounts where suitable.
+4. Copy frequently changing source code afterward.
+5. Build/test artifacts; split into stages if heavy build tools are needed.
+6. Carry only runtime artifacts, configure a non-privileged user, and set required metadata in the final image.
 
 ~~~mermaid
 flowchart TD
-    A["Thay đổi Dockerfile hoặc build context"] --> B["BuildKit tra cache từng bước"]
-    B --> C{"Input của bước còn phù hợp cache?"}
-    C -->|Có| D["Tái sử dụng cache"]
-    C -->|Không| E["Chạy bước build mới"]
-    D --> F["Tạo artifact cuối"]
+    A["Dockerfile or build context change"] --> B["BuildKit checks step cache"]
+    B --> C{"Do step inputs still match cache?"}
+    C -->|Yes| D["Reuse cache"]
+    C -->|No| E["Run new build step"]
+    D --> F["Produce final artifact"]
     E --> F
-    F --> G["Kiểm tra image size, history và nội dung"]
+    F --> G["Inspect image size, history, and contents"]
 ~~~
 
-Ví dụ trước/sau:
+Before/after example:
 
 ~~~dockerfile
-# Kém về cache: mã nguồn thay đổi sẽ làm hỏng cache cài dependency.
+# Poor for cache: source changes break dependency-install cache.
 COPY . .
 RUN npm ci --omit=dev
 ~~~
 
 ~~~dockerfile
-# Tốt hơn khi có lockfile:
+# Better with a lockfile:
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev
 COPY src/ ./src/
 ~~~
 
-**Mục tiêu kép:** không đưa file thừa vào image **và** giảm số lần phải tải/cài dependency. Không cần một số lượng layer cố định cho mọi dự án; hiệu quả phải được kiểm chứng bằng thời gian build, cache hit, kích thước image, khả năng bảo trì và yêu cầu bảo mật.
+**Dual goal:** keep extraneous files out of the image **and** reduce how often dependencies must be redownloaded/reinstalled. There is no fixed target layer count for every project; effectiveness must be measured by build time, cache hit rate, image size, maintainability, and security requirements.
 
-## 5. Chặn dữ liệu ngay từ build context bằng .dockerignore
+## 5. Block Data Early from Build Context with .dockerignore
 
-Một anti-pattern nguy hiểm:
+A dangerous anti-pattern:
 
 ~~~dockerfile
 FROM alpine:3.21
@@ -277,9 +277,9 @@ COPY . /app
 RUN rm -f /app/.env /app/id_rsa
 ~~~
 
-Nếu hai file có mặt trong build context và không bị loại bỏ, bước `COPY` **đã lưu chúng ở layer trước**. Lệnh `RUN rm` chỉ ẩn chúng khỏi filesystem cuối; dữ liệu trong layer trước vẫn có thể trích xuất từ image.
+If both files sit in the build context without being ignored, the `COPY` step **already saved them into the earlier layer**. `RUN rm` merely hides them from the final filesystem; their bytes can still be extracted from the image.
 
-Tạo `.dockerignore` trước khi build:
+Create `.dockerignore` before building:
 
 ~~~dockerignore
 .git
@@ -299,31 +299,31 @@ tmp
 *.log
 ~~~
 
-Danh sách cần điều chỉnh theo dự án và build context thực tế. Không loại bỏ một thư mục build output nếu quy trình cần copy nó, nhưng **không để credential hoặc private key lọt vào context chỉ vì `COPY . .` dễ viết**. Với nhiều Dockerfile hoặc named build contexts, phải kiểm tra ngữ nghĩa và thứ tự quy tắc ignore tương ứng.
+Adapt the list to your project and real build context. Do not exclude a build output directory if your workflow needs to copy it, yet **never let credentials or private keys enter the context simply because `COPY . .` is convenient**. With multiple Dockerfiles or named build contexts, verify the semantics and precedence of each applicable ignore file.
 
-**Hai giới hạn quan trọng:** `.dockerignore` chỉ kiểm soát file thuộc build context được gửi tới builder; nó **không ngăn** lệnh `RUN` tải một file từ Internet, clone source có credential hoặc tạo secret từ `ARG`. Và việc đặt file vào `.dockerignore` **không xóa secret đã từng đi vào image phát hành trước đó**.
+**Two key limits:** `.dockerignore` filters only files in the build context sent to the builder; it **does not stop** a `RUN` command from downloading a file from the Internet, cloning authenticated source, or reading a secret from `ARG`. Nor does adding a file to `.dockerignore` **erase secrets already committed into a previously published image**.
 
-## 6. Bí mật có thể tồn tại ở đâu ngoài filesystem cuối?
+## 6. Where Else Can Secrets Persist Outside the Final Filesystem?
 
-Vấn đề bảo mật không chỉ nằm ở bytes của một file đã bị whiteout.
+The security problem goes beyond bytes hidden by whiteouts.
 
-| Đường rò rỉ | Ví dụ không an toàn | Vì sao `rm` không giải quyết? |
+| Leak vector | Unsafe example | Why `rm` fails to solve it |
 | --- | --- | --- |
-| Layer đã commit | `COPY .env /app/.env` rồi xóa ở `RUN` sau | Layer copy vẫn mang payload |
-| Image config | `ENV API_TOKEN=...` | Biến môi trường có thể ở metadata image |
-| Build arguments | `ARG TOKEN` rồi dùng trong lệnh build | Build args không phải kênh secret; có thể lộ trong history/metadata/provenance tùy build |
-| Lịch sử lệnh | `RUN echo "token-value" ...` | Command/giá trị có thể xuất hiện trong lịch sử, log hoặc metadata build |
-| Build logs | In token khi debug, `set -x`, lệnh verbose | Log độc lập với filesystem layer |
-| BuildKit cache | Bước trung gian hoặc cache được xuất tới nơi khác chứa dữ liệu nhạy cảm | Xóa file ở stage cuối không thu hồi mọi cache/snapshot |
-| Provenance/attestations | Một số chế độ ghi thông tin build arguments/nguồn | Artifact metadata có vòng đời khác file trong container |
-| Registry và bản sao | Image đã push và được pull nhiều nơi | Tag mới không xóa tất cả blob/bản sao của digest cũ |
+| Committed layer | `COPY .env /app/.env` then delete in later `RUN` | Copy layer still holds the payload |
+| Image config | `ENV API_TOKEN=...` | Environment variables can live in image metadata |
+| Build arguments | `ARG TOKEN` used in a build command | Build args are not a secret channel; may appear in history/metadata/provenance depending on build |
+| Command history | `RUN echo "token-value" ...` | Command/value can appear in build history, logs, or metadata |
+| Build logs | Printing tokens while debugging, `set -x`, verbose tools | Logs exist independently of filesystem layers |
+| BuildKit cache | Intermediate steps or exported caches containing sensitive data | Deleting a file in the final stage does not revoke all caches/snapshots |
+| Provenance/attestations | Some modes record build arguments/source info | Artifact metadata has a lifecycle separate from container files |
+| Registry and replicas | Images pushed and pulled across hosts | Moving a tag does not erase all blobs/copies of old digests |
 
-### 6.1. ENV và ARG không phải kho bí mật
+### 6.1. `ENV` and `ARG` Are Not Secret Vaults
 
-Hai mẫu **không được sử dụng với credential thật**:
+Two patterns **never to use with real credentials**:
 
 ~~~dockerfile
-# MẪU KHÔNG AN TOÀN — minh họa, không build với token thật.
+# UNSAFE PATTERN — illustrative only; never build with real tokens.
 FROM alpine:3.21
 ARG PRIVATE_TOKEN
 RUN echo "$PRIVATE_TOKEN" > /tmp/token
@@ -331,25 +331,25 @@ RUN rm /tmp/token
 ~~~
 
 ~~~dockerfile
-# MẪU KHÔNG AN TOÀN — giá trị ENV có thể tồn tại trong config.
+# UNSAFE PATTERN — ENV values can persist in config.
 FROM alpine:3.21
 ENV PRIVATE_TOKEN=do-not-store-credentials-here
 ~~~
 
-`ARG` dùng cho tham số build thông thường (ví dụ chọn phiên bản dependency, target), không phải bí mật. `ENV` đặt biến môi trường vào image config; dù một lệnh sau cố ghi đè biến bằng chuỗi rỗng, phiên bản trước có thể còn xuất hiện trong history/metadata hoặc cache. Không dùng `ENV SECRET=...` để cấp khóa cho ứng dụng production.
+`ARG` is for ordinary build parameters (e.g., dependency versions or targets), not secrets. `ENV` writes variables into the image config; even if a later command attempts to overwrite the variable with an empty string, earlier values may remain in history/metadata or caches. Never use `ENV SECRET=...` to pass keys to production apps.
 
-Khi muốn chẩn đoán image, các lệnh:
+When diagnosing an image, commands like:
 
 ~~~bash
 docker history --no-trunc cleanup-lab:bad
 docker image inspect --format '{{json .Config.Env}}' cleanup-lab:bad
 ~~~
 
-chỉ nên chạy và chia sẻ output của **image thí nghiệm không nhạy cảm**. Với image thật, output history và environment có thể chứa thông tin nội bộ; hãy lọc dữ liệu trước khi đưa vào log CI, ticket hoặc chat.
+should only be run and shared for **non-sensitive experimental images**. For real images, history and environment outputs can expose internal details; scrub outputs before pasting into CI logs, tickets, or chat.
 
-### 6.2. Multi-stage build giúp gì và không giúp gì?
+### 6.2. What Multi-Stage Builds Help With—and What They Do Not
 
-Multi-stage cho phép stage runtime chỉ nhận artifact cần chạy:
+Multi-stage builds let the runtime stage receive only runnable artifacts:
 
 ~~~dockerfile
 # syntax=docker/dockerfile:1
@@ -364,81 +364,81 @@ USER 10001:10001
 CMD ["cat", "/app/app.txt"]
 ~~~
 
-Image cuối không cần kế thừa toàn bộ công cụ và file tạm của stage `build`. Điều này giảm kích thước và phạm vi thành phần runtime. Tuy nhiên, **stage trung gian và cache builder vẫn có thể tồn tại hoặc được xuất đi**. Multi-stage không cho phép đưa secret vào stage build rồi xem là an toàn mặc định. Secrets phải được cấp đúng kênh và không được ghi vào file, log hoặc artifact.
+The final image need not inherit tools and temporary files from `build`. This shrinks image size and runtime footprint. However, **intermediate stages and builder caches can still exist or be exported**. Multi-stage builds do not make it safe to drop secrets into a build stage. Secrets must flow through proper channels and never be written to files, logs, or artifacts.
 
-### 6.3. BuildKit secret mount: dùng tạm thời mà không COPY
+### 6.3. BuildKit Secret Mount: Temporary Use Without COPY
 
-Tạo riêng `Dockerfile.secret`:
+Create a separate `Dockerfile.secret`:
 
 ~~~dockerfile
 # syntax=docker/dockerfile:1
 FROM alpine:3.21
 
-# File chỉ được mount cho đúng bước RUN có khai báo.
+# File is mounted only for the RUN step declaring it.
 RUN --mount=type=secret,id=lab_token,required=true \
     sh -c 'test -s /run/secrets/lab_token && echo "secret mount available"'
 
-# Bước tiếp theo không còn secret mount đó.
+# Subsequent steps no longer have that secret mount.
 RUN test ! -e /run/secrets/lab_token
 CMD ["sh", "-c", "echo build completed"]
 ~~~
 
-Với bài thực hành **chỉ dùng chuỗi giả**, tạo file `lab-token.txt` ở host chứa `synthetic-lab-value`; bảo đảm nó được loại khỏi build context bởi `.dockerignore`. Sau đó build:
+For this lab—**using only a synthetic string**—create `lab-token.txt` on the host containing `synthetic-lab-value`, ensuring `.dockerignore` excludes it from the build context. Then build:
 
 ~~~bash
 docker build --secret id=lab_token,src=lab-token.txt -f Dockerfile.secret -t cleanup-lab:secret .
 docker run --rm cleanup-lab:secret
 ~~~
 
-Trong bước đầu, BuildKit mount file vào `(mặc định) /run/secrets/lab_token` chỉ trong thời gian chạy lệnh đó. Bước tiếp theo chứng minh đường dẫn không còn được mount. Không lệnh nào trong ví dụ in **nội dung** của file; nó chỉ in thông báo nếu có file.
+In the first step, BuildKit mounts the file at `(default) /run/secrets/lab_token` strictly while that command runs. The next step verifies the path is no longer mounted. Nothing in this example prints the file's **contents**; it prints a message only confirming presence.
 
-Secret mount được thiết kế để không đưa giá trị secret vào filesystem layer cuối. Tuy nhiên, **lệnh sử dụng secret** vẫn có thể vô tình ghi nội dung ra artifact, output hoặc log, nên vẫn cần code review và kiểm tra đầu ra. Khi không có `required=true`, một secret không được truyền có thể không gây lỗi ngay tại bước mount; với secret bắt buộc, nên khai báo `required=true` để fail fast.
+Secret mounts are designed to keep secret values out of final filesystem layers. Still, **commands consuming the secret** can accidentally write its content to artifacts, stdout, or logs, so code review and output checks remain essential. Without `required=true`, omitting a secret may not immediately fail at mount time; for mandatory secrets, specify `required=true` to fail fast.
 
-**Lưu ý cách gõ:** các khối lệnh sử dụng `\` cuối dòng của Dockerfile là cú pháp Dockerfile, không phải cách nối dòng PowerShell. Các lệnh `docker build` trên host ở đây được viết một dòng nên phù hợp Bash/zsh/PowerShell có Docker CLI.
+**Typing note:** trailing `\` line continuations inside Dockerfile blocks follow Dockerfile syntax, not PowerShell line-continuation syntax. Host `docker build` commands here are written as single lines so they work across Bash, zsh, and PowerShell with Docker CLI.
 
-### 6.4. BuildKit SSH mount: thay vì COPY private key
+### 6.4. BuildKit SSH Mount: Instead of Copying Private Keys
 
-Khi cần truy cập Git repository qua SSH trong quá trình build, BuildKit có thể chuyển tiếp một SSH agent/key được cấp quyền bằng `--mount=type=ssh`, ví dụ:
+When accessing a Git repository over SSH during a build, BuildKit can forward an authorized SSH agent/key with `--mount=type=ssh`, for example:
 
 ~~~dockerfile
-# Cú pháp minh họa, cần có git/ssh client và known_hosts phù hợp.
+# Illustrative syntax; requires git/ssh client and proper known_hosts.
 RUN --mount=type=ssh git clone git@github.com:example/private-repo.git /src
 ~~~
 
-Lúc build có thể cấp `--ssh default` nếu môi trường có SSH agent phù hợp. Đây chỉ là cú pháp minh họa, **không phải lệnh hoàn chỉnh** khi chưa có client/agent/known_hosts, và không nên vô hiệu hóa host key verification để cho lệnh chạy. Không `COPY` private key vào image rồi xóa sau khi clone. Cân nhắc chọn fetch dependency ở CI hoặc cơ chế cấp credential được tổ chức quản lý.
+At build time you can pass `--ssh default` when the environment has a suitable SSH agent. This is illustrative syntax, **not a complete runnable command** without a client, agent, and `known_hosts`, and you should never disable host key verification just to make it pass. Never `COPY` a private key into an image and delete it after cloning. Consider fetching dependencies in CI or using an organization-managed credential mechanism.
 
-## 7. Phân biệt ba loại cache
+## 7. Distinguishing Three Types of Cache
 
-Thuật ngữ “cache” dễ gây nhầm vì nhiều lớp có chức năng khác nhau.
+The word "cache" causes confusion because multiple layers serve different roles.
 
-| Cache | Ví dụ | Có nằm trong image cuối? | Cách quản lý |
+| Cache | Example | Ends up in final image? | How to manage |
 | --- | --- | --- | --- |
-| Cache package manager **ghi trong layer** | `/root/.npm` do một `RUN npm ci` tạo | **Có thể có** nếu không dọn trong cùng bước hoặc dùng mount | Không ghi vào image, dọn đúng RUN, cache mount |
-| BuildKit **cache mount** | `RUN --mount=type=cache,target=/root/.npm` | Dữ liệu cache mount không tự commit thành image layer | Chính sách builder cache, chia sẻ/quyền truy cập |
-| BuildKit **layer/snapshot cache** | Kết quả build trung gian được dùng lại | Không phải mọi cache trung gian đều là layer của artifact cuối | Builder GC, export/import cache có kiểm soát |
+| Package-manager cache **written into a layer** | `/root/.npm` created by `RUN npm ci` | **Possibly yes** unless cleaned in the same step or mounted | Avoid committing to image; clean in same `RUN` or use cache mount |
+| BuildKit **cache mount** | `RUN --mount=type=cache,target=/root/.npm` | Cache mount data is not automatically committed as an image layer | Builder cache policy, sharing/access permissions |
+| BuildKit **layer/snapshot cache** | Intermediate build outputs reused across builds | Not all intermediate caches are layers of the final artifact | Builder GC, controlled cache export/import |
 
-Một lệnh `docker builder prune` hoặc `docker buildx prune` có thể giải phóng cache builder phù hợp nhưng **không thu hồi secret đã push lên registry** và có thể khiến các build sau chậm hơn. Trước khi dọn cache trên runner dùng chung, cần kiểm tra quyền sở hữu, chính sách retention và ảnh hưởng tới các dự án khác.
+Running `docker builder prune` or `docker buildx prune` frees builder caches, yet **neither revokes secrets pushed to a registry** nor leaves subsequent builds as fast. Before pruning caches on shared runners, verify ownership, retention policies, and impact on other projects.
 
-Với cache mount ghi bởi user không đặc quyền, BuildKit hỗ trợ một số tùy chọn `uid`, `gid`, `mode` khi tạo thư mục cache. Quyền này không đồng nghĩa tự động thay owner mọi file cũ được phục hồi từ cache khác. Cũng không nên chia sẻ một cache chứa thông tin xác thực giữa các job/nhóm không cùng mức tin cậy.
+For cache mounts accessed by non-root users, BuildKit supports `uid`, `gid`, and `mode` when creating the cache directory. Those flags do not automatically re-own pre-existing files from an older cache. Nor should caches holding credentials be shared across jobs or teams with different trust levels.
 
-## 8. Kiểm tra image trước khi phát hành
+## 8. Inspecting Images Before Release
 
-Một quy trình kiểm tra cần trả lời **ba vấn đề khác nhau**: (1) image cuối chạy đúng, (2) image không mang dữ liệu không cần thiết, (3) không có credential hoặc thông tin nhạy cảm trong artifact/hệ thống build.
+A pre-release verification flow must answer **three distinct questions**: (1) does the final image run properly, (2) is it free of unnecessary data, and (3) are there no credentials or sensitive data in the artifact or build system?
 
 ~~~mermaid
 flowchart TD
-    A["Dockerfile + context"] --> B["Review .dockerignore và inputs"]
-    B --> C["Build/test với BuildKit"]
-    C --> D["Kiểm tra runtime và chức năng"]
-    D --> E["Kiểm tra history, size, config, layer"]
-    E --> F["Quét image, dependency và secrets"]
-    F --> G{"Có rủi ro hoặc tệp thừa?"}
-    G -->|Có| H["Sửa nguồn build; rebuild sạch"]
+    A["Dockerfile + context"] --> B["Review .dockerignore and inputs"]
+    B --> C["Build/test with BuildKit"]
+    C --> D["Verify runtime and functionality"]
+    D --> E["Inspect history, size, config, layers"]
+    E --> F["Scan image, dependencies, and secrets"]
+    F --> G{"Risks or extra files found?"}
+    G -->|Yes| H["Fix build source; clean rebuild"]
     H --> C
-    G -->|Không| I["Phát hành image bằng digest"]
+    G -->|No| I["Release image by digest"]
 ~~~
 
-Với image bài thực hành:
+For the lab images:
 
 ~~~bash
 docker image inspect --format '{{.Id}} {{.Size}}' cleanup-lab:bad
@@ -449,80 +449,80 @@ docker system df
 docker system df -v
 ~~~
 
-Khi so sánh, lưu ý `docker image inspect .Size` là một thước đo dung lượng image theo metadata; dung lượng registry có thể khác do **compression**, chia sẻ layer và manifest đa nền tảng. `docker system df` mô tả cách Engine cục bộ dùng đĩa, không cho biết mọi bản sao ở registry hoặc máy khác.
+When comparing, note that `docker image inspect .Size` is one metadata-based size metric; registry transfer size can differ due to **compression**, layer sharing, and multi-platform manifests. `docker system df` reports local Engine disk usage, not copies stored in registries or on other hosts.
 
-**Lệnh kiểm tra không phải bằng chứng tuyệt đối:** một image có history “sạch” có thể chứa secret trong file; image không có `.env` ở filesystem cuối vẫn có thể chứa file trong layer cũ; một scan không phát hiện được mọi khóa bí mật tùy định dạng. Hãy kết hợp kiểm tra Dockerfile, context, provenance/attestations, file trong layer khi được phép và biện pháp quét bảo mật phù hợp.
+**Inspection commands are not absolute proof:** an image with "clean" history can hold secrets in files; an image without `.env` in its final filesystem can hold it in an earlier layer; a scanner may miss custom secret formats. Combine Dockerfile review, context checks, provenance/attestations, layer-content inspection when authorized, and appropriate security scans.
 
-### 8.1. Kiểm soát build context và artifact trong CI
+### 8.1. Controlling Build Context and Artifacts in CI
 
-Checklist hữu ích khi review pipeline:
+Useful pipeline review checklist:
 
-1. Build context chỉ chứa file phục vụ build; `.dockerignore` được review.
-2. Token chỉ được cấp cho bước cần dùng qua secret/SSH mount hoặc cơ chế tương đương của nền tảng.
-3. Không dùng `ARG`/`ENV` để truyền secret; không bật log verbose in credential.
-4. Build/test đúng image candidate, ghi nhận digest của artifact đã phát hành.
-5. Kiểm tra `history`, config, layer và thành phần dependency bằng công cụ phù hợp; không in kết quả nhạy cảm ra log công khai.
-6. Cấu hình retention và quyền truy cập đối với build cache, SBOM/provenance, registry, artifact CI.
-7. Trong triển khai, tham chiếu image bằng digest khi cần bảo đảm staging/production dùng cùng artifact đã được kiểm thử.
+1. Build context contains only files serving the build; `.dockerignore` is reviewed.
+2. Tokens are supplied only to steps needing them via secret/SSH mounts or an equivalent platform mechanism.
+3. No `ARG`/`ENV` carries secrets; verbose logging that prints credentials is disabled.
+4. Build and test the exact release candidate image, recording the published artifact digest.
+5. Inspect `history`, config, layers, and dependency manifests with appropriate tools; avoid printing sensitive results to public logs.
+6. Enforce retention and access controls on build caches, SBOMs/provenance, registries, and CI artifacts.
+7. During deployment, reference images by digest when guaranteeing staging and production run the exact tested artifact.
 
-### 8.2. --no-cache không làm secret “chưa từng tồn tại”
+### 8.2. `--no-cache` Does Not Make a Secret "Never Have Existed"
 
-`docker build --no-cache` buộc thực thi lại các bước build thay vì tái dùng layer cache tương ứng, nhưng không tự xóa mọi bản build cũ, các tag khác, registry blob, log hoặc cache đã xuất ở nơi khác. Nếu Dockerfile vẫn chứa lệnh `COPY .env`, build lại không có cache **vẫn tạo image không an toàn**. Sửa nguồn phát sinh rò rỉ trước, rồi mới rebuild và thay thế artifact.
+`docker build --no-cache` forces build steps to re-execute instead of reusing layer caches, yet it does not erase prior builds, other tags, registry blobs, logs, or externally exported caches. If the Dockerfile still runs `COPY .env`, rebuilding without cache **still produces an unsafe image**. Fix the leak source first, then rebuild and replace artifacts.
 
-## 9. Đã lỡ ghi secret vào layer: quy trình ứng phó
+## 9. Secret Accidentally Committed to a Layer: Incident-Response Workflow
 
-Giả sử image có đoạn:
+Suppose an image contained:
 
 ~~~dockerfile
-# MẪU NGUY HIỂM — không dùng với dữ liệu thật.
+# DANGEROUS PATTERN — never use with real data.
 COPY .env /app/.env
 RUN rm /app/.env
 ~~~
 
-Việc sửa Dockerfile là cần thiết nhưng **không đủ** nếu image cũ đã được lưu hoặc phát hành. Quy trình xử lý nên theo thứ tự ưu tiên:
+Fixing the Dockerfile is necessary yet **insufficient** if the old image was saved or published. Handle in priority order:
 
-1. **Thu hồi hoặc xoay vòng credential bị ảnh hưởng** theo quy trình ứng phó sự cố. Giả định secret có thể đã bị đọc nếu layer được phân phối; không chờ tới khi chứng minh có người đã trích xuất.
-2. **Xác định phạm vi:** image tag/digest, repository registry, pipeline CI, cache export, máy developer, runner, môi trường đã pull image và bản backup liên quan.
-3. **Sửa nguồn:** loại bỏ file khỏi context bằng ignore và copy chọn lọc; thay ARG/ENV bằng secret mount; đảm bảo bước RUN không copy/in giá trị secret.
-4. **Build và kiểm tra image mới**, bao gồm history, config, layer, scan; không dùng lại một digest bị nghi chứa secret.
-5. **Triển khai bản sạch**, cập nhật tham chiếu image ở các môi trường và xác minh image ID/digest thực tế của container đang chạy.
-6. **Dọn artifact cũ** theo chính sách registry, retention, garbage collection và quyền tổ chức; thu hồi credential vẫn là biện pháp chính vì không thể chắc chắn xóa mọi bản sao.
-7. **Rà soát quy trình CI và Git:** chặn tái diễn, kiểm tra logs và artifact; nếu secret cũng từng commit trong Git, phải xử lý cả nguồn đó theo quy trình kiểm soát thay đổi và phối hợp với đội bảo mật.
+1. **Revoke or rotate affected credentials** per incident-response procedures. Assume a secret was exposed if the layer was distributed; do not wait for proof of extraction.
+2. **Determine scope:** image tags/digests, registry repositories, CI pipelines, cache exports, developer workstations, runners, deployed hosts that pulled the image, and related backups.
+3. **Fix the source:** exclude files from context via ignore rules and selective copy; replace `ARG`/`ENV` with secret mounts; ensure `RUN` steps neither copy nor print secrets.
+4. **Build and verify the clean image**, including history, config, layers, and scans; never reuse a digest suspected of holding a secret.
+5. **Deploy the clean build**, update image references across environments, and confirm running container image IDs/digests.
+6. **Clean up old artifacts** per registry policies, retention, garbage collection, and organizational authority; credential revocation remains the primary control because deleting every copy cannot be guaranteed.
+7. **Audit CI and Git history:** prevent recurrence, check logs and artifacts; if the secret was also committed to Git, remediate repository history according to change-control policy in coordination with security teams.
 
-`docker rmi` hoặc đổi tag trên laptop chỉ thay dữ liệu cục bộ, không buộc mọi bản sao ở registry hoặc máy khác biến mất. Tương tự, xóa một tag ở registry không đồng nghĩa mọi digest/blob liên quan được xóa ngay, vì chính sách retention và garbage collection có thể còn giữ chúng.
+Running `docker rmi` or retagging on a laptop changes only local state and does not remove copies on registries or other machines. Similarly, deleting a tag on a registry does not immediately purge associated digests or blobs, as retention and garbage collection may keep them around.
 
-## 10. Các lỗi và hiểu nhầm thường gặp
+## 10. Common Errors and Misconceptions
 
-| Triệu chứng | Nguyên nhân/hiểu nhầm | Cách xử lý |
+| Symptom | Cause / misconception | Fix |
 | --- | --- | --- |
-| Image vẫn lớn sau `RUN rm -rf /tmp/...` | File đã được thêm vào layer trước | Tạo/dọn tạm trong cùng RUN hoặc multi-stage; kiểm tra history |
-| `ls` không còn file nên tưởng an toàn | Merged filesystem che layer trước | Kiểm tra artifact/layer; không suy từ runtime view |
-| `docker image save` lớn hơn dự kiến | Archive chứa các image layer, kể cả dữ liệu bị whiteout | So sánh bad/good, đánh giá diff và nguồn tạo file |
-| `docker export` không có file cũ | Export là merged filesystem, không bảo toàn history layer | Không dùng export để xác minh image không chứa secret |
-| Chuyển sang một RUN rất dài làm build chậm hơn | Cache bị invalidated cho quá nhiều bước | Giữ bước ổn định riêng; chỉ gộp thao tác tạo/dọn liên quan |
-| Vẫn thấy cache npm/pip trong image | Package manager ghi cache vào layer commit | Dùng `--no-cache-dir`, cache mount hoặc dọn đúng RUN |
-| Mẫu `RUN --mount=type=secret` báo thiếu file | Chưa truyền secret cần thiết hoặc sai `id` | Kiểm tra `--secret`, `required=true`, quyền đọc mount |
-| Secret mount đọc được với root nhưng lỗi non-root | Mount có `uid/gid/mode` không tương thích | Cấp đúng UID/GID/mode chỉ cho bước RUN cần |
-| Dùng `.dockerignore` nhưng image vẫn có file | File được tải/tạo bởi RUN hoặc đi qua context/stage khác | Kiểm tra mọi nguồn và bước COPY/RUN |
-| Image cuối không có secret, nhưng lịch sử vẫn có | ARG/ENV/RUN/metadata đã ghi giá trị | Xoay vòng secret, sửa nguồn, rebuild, rà soát registry/log/cache |
-| `docker builder prune` không giảm size của image đã push | Build cache cục bộ khác artifact registry | Xem size image, cache, layer sharing và retention riêng |
-| `docker build --no-cache` nhưng issue còn | Dockerfile/inputs vẫn không an toàn | Sửa nội dung build, không chỉ thay chế độ cache |
-| Multi-stage vẫn leak thông tin | Stage trung gian hoặc cache export chứa dữ liệu nhạy cảm | Không đưa secret vào stage; dùng mount và kiểm soát cache |
-| Build chạy local tốt nhưng CI lỗi permission | Cache mount hoặc backend dùng UID/GID khác | Kiểm tra user của RUN và quyền mount/cache |
+| Image remains large after `RUN rm -rf /tmp/...` | Files were added in an earlier layer | Create/clean temp files in the same `RUN` or use multi-stage; inspect history |
+| File missing from `ls`, assumed safe | Merged filesystem hides lower layers | Inspect artifacts/layers; never infer safety solely from runtime `ls` |
+| `docker image save` archive larger than expected | Archive contains all image layers, including whiteout-hidden data | Compare bad/good builds, examine diffs and file origins |
+| `docker export` lacks the old file | Export flattens the merged filesystem and drops layer history | Never use `export` to verify an image contains no secrets |
+| Merging into one giant `RUN` slowed builds | Cache invalidates across too many steps at once | Keep stable steps separate; group only paired create/cleanup work |
+| npm/pip cache still visible in image | Package manager wrote cache to a committed layer | Use `--no-cache-dir`, cache mount, or clean in the same `RUN` |
+| `RUN --mount=type=secret` fails with missing file | Secret was not supplied or wrong `id` | Verify `--secret`, `required=true`, and mount read permissions |
+| Secret mount works as root, fails as non-root | Incompatible `uid/gid/mode` on mount | Grant proper UID/GID/mode only for the `RUN` step needing it |
+| `.dockerignore` set yet file still in image | File was downloaded/created by `RUN` or came via another context/stage | Check every source and `COPY`/`RUN` step |
+| Final image lacks secret, yet history exposes it | `ARG`/`ENV`/`RUN`/metadata recorded the value | Rotate secret, fix source, rebuild, audit registry/logs/caches |
+| `docker builder prune` did not shrink pushed image | Local build cache differs from registry artifact | Check image size, caches, layer sharing, and retention separately |
+| `docker build --no-cache` yet issue persists | Dockerfile/inputs remain unsafe | Fix build contents, not just cache flags |
+| Multi-stage still leaks information | Intermediate stage or cache export held sensitive data | Keep secrets out of stages; use mounts and govern caches |
+| Build passes locally, fails permissions in CI | Cache mount or backend runs with different UID/GID | Check `RUN` user and mount/cache permissions |
 
-## 11. Bài thực hành cuối bài
+## 11. End-of-Lesson Practice
 
-### Bài A — Chứng minh dọn muộn không giải phóng layer
+### Exercise A — Prove Late Cleanup Fails to Free Layer Bytes
 
-1. Tạo `Dockerfile.bad` và `Dockerfile.good` ở phần 2 với dữ liệu ngẫu nhiên, không dùng secret thật.
-2. Build hai image `cleanup-lab:bad` và `cleanup-lab:good`.
-3. Chạy `test ! -e /tmp/payload.bin` trong cả hai container để xác minh file đều không còn xuất hiện.
-4. Dùng `docker history` và `docker image inspect .Size` đối chiếu dung lượng; giải thích vì sao khác nhau.
-5. Dùng `docker image save` xuất hai image **chỉ chứa dữ liệu thử nghiệm** và so sánh archive.
+1. Create `Dockerfile.bad` and `Dockerfile.good` from section 2 with random data—no real secrets.
+2. Build `cleanup-lab:bad` and `cleanup-lab:good`.
+3. Run `test ! -e /tmp/payload.bin` in both containers to verify the file is absent in both.
+4. Use `docker history` and `docker image inspect .Size` to compare sizes; explain why they differ.
+5. Use `docker image save` to export both **test-data-only** images and compare archive sizes.
 
-### Bài B — Sửa Dockerfile có cache và file thừa
+### Exercise B — Fix a Dockerfile with Cache and Leftover Files
 
-Đánh giá ví dụ:
+Evaluate this example:
 
 ~~~dockerfile
 FROM python:3.13-slim
@@ -534,39 +534,39 @@ RUN rm -rf /var/lib/apt/lists/* /app/.env /root/.cache/pip
 CMD ["python", "/app/main.py"]
 ~~~
 
-Hãy trình bày bản sửa theo các nguyên tắc:
+Present a revised version following these principles:
 
-- Không `COPY` `.env` vào image; lọc ngay tại build context, copy file chọn lọc.
-- Đặt `apt-get update`, `install` và dọn apt lists trong **cùng một RUN**.
-- Dùng `pip install --no-cache-dir` hoặc BuildKit cache mount đúng mục đích.
-- Xem xét multi-stage nếu compiler chỉ phục vụ build dependency, không cần ở runtime.
-- Đảm bảo lệnh runtime chạy với user/quyền phù hợp và ứng dụng vẫn đầy đủ dependency.
+- Never `COPY` `.env` into the image; filter at the build context and copy selectively.
+- Place `apt-get update`, `install`, and apt list cleanup inside **a single `RUN`**.
+- Use `pip install --no-cache-dir` or a BuildKit cache mount appropriately.
+- Consider multi-stage builds if the compiler is needed only to build dependencies, not at runtime.
+- Ensure runtime runs under a suitable user/permissions while keeping all required dependencies.
 
-### Bài C — Bí mật giả với BuildKit mount
+### Exercise C — Synthetic Secret with BuildKit Mount
 
-1. Tạo `Dockerfile.secret` ở phần 6.3; chỉ dùng một file `lab-token.txt` chứa giá trị **giả**, không phải credential có hiệu lực.
-2. Đảm bảo file này bị loại khỏi build context bởi `.dockerignore`.
-3. Build với `--secret id=lab_token,src=lab-token.txt`; xác minh lệnh `test -s` chạy được ở đúng bước mount.
-4. Xác minh bước `RUN` sau không còn `/run/secrets/lab_token`.
-5. Giải thích vì sao điều này khác với `COPY` token rồi `RUN rm`, và nêu ít nhất hai đường khác mà một lệnh bất cẩn vẫn có thể làm lộ secret.
+1. Create `Dockerfile.secret` from section 6.3; use only a `lab-token.txt` containing a **synthetic** value, not a live credential.
+2. Ensure `.dockerignore` excludes this file from the build context.
+3. Build with `--secret id=lab_token,src=lab-token.txt`; verify `test -s` succeeds in the mounted step.
+4. Verify the following `RUN` step no longer sees `/run/secrets/lab_token`.
+5. Explain why this differs from `COPY`ing a token and running `RUN rm`, and name at least two other ways a careless command could still leak the secret.
 
-### Bài D — Quyết định trong CI/CD
+### Exercise D — CI/CD Decision Making
 
-Đội vận hành phát hiện một token từng xuất hiện trong `ARG` và image đã push. Bạn hãy nêu thứ tự ưu tiên xử lý: thu hồi token, xác định digest và phạm vi phân phối, sửa build, phát hành image sạch, thay triển khai và rà soát log/cache/registry. Giải thích vì sao chỉ chạy `docker system prune` là chưa đủ.
+Operations discovers a token previously passed via `ARG` in a pushed image. State the priority order of response: revoking the token, identifying digests and distribution scope, fixing the build, publishing a clean image, replacing deployments, and auditing logs/caches/registries. Explain why running `docker system prune` alone is insufficient.
 
-### Dọn dữ liệu bài thực hành
+### Clean Up Lab Data
 
-Chỉ sau khi chắc chắn đó là image của riêng bài thực hành và không còn container phụ thuộc:
+Only after confirming these are strictly your lab images with no dependent containers:
 
 ~~~bash
 docker image rm cleanup-lab:bad cleanup-lab:good cleanup-lab:secret
 ~~~
 
-Nếu không thực hiện bài C, tag `cleanup-lab:secret` không tồn tại và Docker có thể báo không tìm thấy: chỉ xóa các image bạn thực sự đã tạo. File tar được xuất ra host phải được dọn riêng khi không cần. Không chạy lệnh prune trên builder dùng chung nếu chưa có quyền và không hiểu tác động.
+If you skipped Exercise C, tag `cleanup-lab:secret` will not exist and Docker will report it not found: remove only the images you actually built. Any tar archives exported to the host must be removed separately when no longer needed. Never run prune commands on a shared builder without authorization and clear understanding of the impact.
 
-**Tiêu chí hoàn thành:** bạn giải thích được layer bất biến và whiteout, chứng minh vì sao dọn trong RUN sau không loại bỏ bytes khỏi image, tổ chức cache/package manager hợp lý, dùng BuildKit secret mount thay vì ARG/ENV/COPY secret, và nêu được quy trình ứng phó khi artifact đã rò rỉ. Những kỹ năng này giúp xây dựng image nhỏ hơn, nhanh hơn và có bằng chứng bảo mật tốt hơn trước khi triển khai qua Docker Engine, Compose hoặc registry.
+**Completion criteria:** you can explain immutable layers and whiteouts, demonstrate why deleting in a later `RUN` fails to remove bytes from an image, structure caches and package managers cleanly, use BuildKit secret mounts instead of `ARG`/`ENV`/`COPY` secrets, and describe the response workflow when an artifact leaks. These skills help produce smaller, faster builds with stronger security evidence before deploying via Docker Engine, Compose, or registries.
 
-### Tài liệu tham khảo chính thức
+### Official References
 
 - [Docker: Understanding image layers](https://docs.docker.com/get-started/docker-concepts/building-images/understanding-image-layers/)
 - [Docker: Dockerfile best practices](https://docs.docker.com/build/building/best-practices/)

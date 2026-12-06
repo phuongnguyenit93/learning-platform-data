@@ -1,40 +1,40 @@
-# Phân biệt đối tượng miền, entity lưu trữ và DTO
+# Distinguishing Domain Objects, Persistence Entities, and DTOs
 
-## 1. Vì sao cùng một “đơn hàng” lại có nhiều kiểu đối tượng?
+## 1. Why Does the Same "Order" Have Multiple Object Types?
 
-Một API Java nhận yêu cầu đặt hàng, kiểm tra tồn kho, lưu dữ liệu và trả kết quả. Trên đường đi, cùng một khái niệm “đơn hàng” có thể xuất hiện dưới ba hình thức:
+A Java API receives an order placement request, checks inventory, saves data, and returns a response. Along the way, the same concept of an "order" can appear in three forms:
 
-- **Đối tượng miền** (*domain object*) biểu diễn quy tắc và trạng thái có ý nghĩa nghiệp vụ: đơn nào được xác nhận, khi nào được hủy, hàng còn đủ để đặt hay không.
-- **Entity lưu trữ** (*persistence entity*) biểu diễn dữ liệu theo cấu trúc và cơ chế của hệ lưu trữ: khóa chính, cột, quan hệ, phiên bản, quy tắc ánh xạ của JPA.
-- **DTO** (*Data Transfer Object*) là hình dạng dữ liệu dùng để giao tiếp qua một ranh giới: JSON từ client, kết quả API, thông điệp hoặc yêu cầu gửi sang hệ thống khác.
+- **Domain object:** represents rules and state with business meaning: which orders can be confirmed, when an order can be cancelled, whether enough stock exists to place it.
+- **Persistence entity:** represents data according to storage structure and mechanisms: primary keys, columns, relationships, versions, and JPA mapping rules.
+- **DTO (Data Transfer Object):** the data shape used to communicate across a boundary: JSON from a client, API responses, messages, or requests sent to another system.
 
-Ba đối tượng có thể chứa những trường giống nhau, chẳng hạn `id` và `status`, nhưng **đóng vai trò khác nhau**. Dùng một lớp Java cho cả ba vai trò là lựa chọn có thể chấp nhận trong một ứng dụng CRUD đơn giản; với nghiệp vụ phức tạp, nó dễ khiến quy tắc nghiệp vụ, lược đồ cơ sở dữ liệu và hợp đồng API bị gắn chặt vào nhau.
+All three objects may contain similar fields, such as `id` and `status`, yet **serve different roles**. Using a single Java class for all three roles is an acceptable choice in a simple CRUD application; with complex business logic, it easily couples business rules, database schemas, and API contracts together.
 
-Bài học thuộc chương **Ranh giới ứng dụng** của **DATA_PERSISTENCE_FUNDAMENTALS**. Mục tiêu là tổ chức persistence boundary trong Java sao cho dữ liệu được đọc, thay đổi và lưu bền vững đúng quy tắc, đồng thời hỗ trợ giao dịch, kiểm soát đồng thời, tiến hóa schema, bảo mật và tối ưu truy vấn.
+This lesson belongs to the **Application Boundaries** chapter of **DATA_PERSISTENCE_FUNDAMENTALS**. The goal is to structure persistence boundaries in Java so that data is read, mutated, and durably stored according to rules while supporting transactions, concurrency control, schema evolution, security, and query optimization.
 
-## 2. So sánh ba vai trò theo trách nhiệm
+## 2. Comparing the Three Roles by Responsibility
 
-| Tiêu chí | Đối tượng miền | Entity lưu trữ | DTO |
+| Criterion | Domain Object | Persistence Entity | DTO |
 | --- | --- | --- | --- |
-| Câu hỏi chính | “Nghiệp vụ cho phép điều gì?” | “Dữ liệu được lưu và cập nhật thế nào?” | “Bên kia ranh giới cần nhận/gửi trường nào?” |
-| Nội dung | Bất biến, hành vi, trạng thái miền, value object | Cột, khóa, quan hệ, ánh xạ ORM, phiên bản ghi | Trường đầu vào/đầu ra theo hợp đồng |
-| Phụ thuộc mong muốn | Java và khái niệm nghiệp vụ | JPA/JDBC, schema, ORM hoặc storage SDK | Hợp đồng API, serialization, validation giao tiếp |
-| Vòng đời | Theo use case hoặc aggregate | Theo persistence context/transaction hoặc thao tác lưu trữ | Theo request, response, message |
-| Thay đổi khi nào? | Khi quy tắc nghiệp vụ đổi | Khi mô hình lưu trữ hoặc cách truy vấn đổi | Khi API, sự kiện hoặc nhu cầu bên nhận đổi |
-| Ví dụ | `StockItem.reserve(2)` | `InventoryRow` có `@Entity`, `@Version` | `ReserveStockRequest`, `StockResponse` |
+| Primary question | "What does the business allow?" | "How is data stored and updated?" | "What fields must the other side of the boundary send/receive?" |
+| Contents | Invariants, behavior, domain state, value objects | Columns, keys, relationships, ORM mappings, write version | Input/output fields per contract |
+| Desired dependencies | Java and business concepts | JPA/JDBC, schema, ORM, or storage SDK | API contract, serialization, boundary validation |
+| Lifecycle | Per use case or aggregate | Per persistence context/transaction or storage operation | Per request, response, or message |
+| When does it change? | When business rules change | When storage model or query strategy changes | When API, events, or consumer needs change |
+| Example | `StockItem.reserve(2)` | `InventoryRow` with `@Entity`, `@Version` | `ReserveStockRequest`, `StockResponse` |
 
-**Đối tượng miền** không nhất thiết phải là một *entity* theo nghĩa Domain-Driven Design (DDD). Trong miền có thể có:
+A **domain object** does not have to be an *entity* in the Domain-Driven Design (DDD) sense. Inside a domain you may have:
 
-- **Domain entity:** có danh tính ổn định xuyên thời gian, ví dụ `Order` với `orderId`.
-- **Value object:** được nhận diện bằng giá trị, ví dụ `Money(currency, amount)` hoặc `Address`; thường thích hợp với tính bất biến (*immutability*).
-- **Aggregate:** nhóm đối tượng được thay đổi qua một ranh giới giữ bất biến chung, ví dụ `Order` cùng các dòng hàng của nó.
-- **Domain service:** quy tắc không thuộc tự nhiên vào một đối tượng đơn lẻ.
+- **Domain entity:** has a stable identity over time, such as `Order` with `orderId`.
+- **Value object:** identified by its values, such as `Money(currency, amount)` or `Address`; typically suited for *immutability*.
+- **Aggregate:** a cluster of objects modified through a single boundary preserving shared invariants, such as `Order` together with its line items.
+- **Domain service:** a rule that does not naturally belong to a single object.
 
-Từ **entity** trong `@Entity` của JPA chỉ nói rằng lớp được ORM quản lý như một đối tượng lưu trữ. Không phải mọi JPA entity đều là domain entity, và cũng không phải mọi domain entity phải có annotation JPA.
+The word **entity** in JPA's `@Entity` merely states that the class is managed by the ORM as a persistence object. Not every JPA entity is a domain entity, and not every domain entity needs JPA annotations.
 
-## 3. Nhìn toàn bộ đường đi của một request
+## 3. Tracing the Full Path of a Request
 
-Giả sử API đặt giữ sản phẩm có đường dẫn `POST /stock/{sku}/reserve`, nhận `quantity` và trả số lượng tồn kho còn lại. Một thiết kế có ranh giới rõ ràng:
+Suppose a product reservation API has the endpoint `POST /stock/{sku}/reserve`, receives `quantity`, and returns the remaining inventory count. A design with clear boundaries:
 
 ```mermaid
 flowchart LR
@@ -49,19 +49,19 @@ flowchart LR
     R --> C
 ```
 
-Các trách nhiệm quan trọng:
+Key responsibilities:
 
-1. **API boundary** giải mã JSON, xác thực người dùng, nhận dạng tenant, kiểm tra hình dạng dữ liệu và ánh xạ lỗi sang phản hồi.
-2. **Application use case** quyết định thứ tự các bước và ranh giới transaction: đọc tồn kho, yêu cầu domain kiểm tra, ghi kết quả, tạo response.
-3. **Domain** quyết định có được đặt giữ số lượng đã yêu cầu không; không cần biết SQL hay HTTP.
-4. **Repository interface** diễn đạt yêu cầu lưu/đọc theo ngôn ngữ mà use case cần.
-5. **Persistence adapter** chuyển dữ liệu giữa domain và hệ lưu trữ, thực hiện truy vấn và phối hợp với JPA.
+1. **API boundary** decodes JSON, authenticates the user, identifies the tenant, validates input shape, and maps errors to responses.
+2. **Application use case** decides step ordering and transaction boundaries: read inventory, ask the domain to validate, write results, and construct the response.
+3. **Domain** decides whether the requested quantity may be reserved; it needs no knowledge of SQL or HTTP.
+4. **Repository interface** expresses read/write needs in the language required by the use case.
+5. **Persistence adapter** translates data between the domain and storage, executes queries, and coordinates with JPA.
 
-Sơ đồ là một cách tổ chức thường dùng, **không phải quy tắc bắt buộc cho mọi ứng dụng**. Với hệ thống nhỏ, một mô hình dữ liệu dùng chung có thể giảm mã ánh xạ. Điều quan trọng là biết mình đang đánh đổi mức gắn kết nào và liệu bất biến, bảo mật, schema, API có thể tiến hóa an toàn hay không.
+This diagram is a common organizational pattern, **not a mandatory rule for every application**. For small systems, a shared data model can reduce mapping code. What matters is knowing what coupling trade-off you are making and whether invariants, security, schema, and API can evolve safely.
 
-## 4. Đối tượng miền: mô tả hành vi và bảo vệ bất biến
+## 4. Domain Object: Expressing Behavior and Protecting Invariants
 
-Trong ví dụ tồn kho, đối tượng miền cần giữ bất biến **`available >= 0`** và không cho đặt giữ số lượng không hợp lệ. Nó không cần mang `@Table`, `@Column` hay `@JsonProperty`.
+In the inventory example, the domain object must uphold the invariant **`available >= 0`** and forbid reserving invalid quantities. It does not need `@Table`, `@Column`, or `@JsonProperty`.
 
 ```java
 import java.util.Objects;
@@ -98,24 +98,24 @@ public record StockItem(UUID id, UUID tenantId, String sku, int available) {
 }
 ```
 
-Đặc điểm của mô hình:
+Characteristics of this model:
 
-- `reserve` là **hành vi nghiệp vụ**: các nơi gọi không cần tự lặp lại điều kiện kiểm tra tồn kho.
-- Bản ghi `record` là bất biến ở mức đối tượng Java; phương thức trả **một trạng thái mới**, không thay đổi trạng thái của bản ghi cũ.
-- `id` là danh tính ổn định của mặt hàng trong ứng dụng; `tenantId` và `sku` giúp đặt điều kiện truy cập. Việc sử dụng UUID làm ID là lựa chọn thiết kế, không phải yêu cầu của JPA hay DDD.
-- Exception miền `InsufficientStock` nói về **kết quả nghiệp vụ**, không nói về `SQLException` hay mã HTTP.
+- `reserve` is **domain behavior**: callers do not need to duplicate inventory check conditions everywhere.
+- The `record` is immutable at the Java object level; the method returns **a new state** without mutating the old record's state.
+- `id` is the item's stable identity in the application; `tenantId` and `sku` establish access scoping. Using a UUID as the ID is a design choice, not a JPA or DDD requirement.
+- The domain exception `InsufficientStock` speaks about **business outcome**, not `SQLException` or HTTP status codes.
 
-### Điều domain object chưa tự bảo đảm
+### What the Domain Object Cannot Guarantee Alone
 
-Nếu hai transaction cùng đọc `available = 1`, cả hai đều có thể gọi `reserve(1)` và tạo hai đối tượng mới có `available = 0`. Bất biến cục bộ của từng đối tượng vẫn đúng, nhưng **hai lần đặt giữ có thể bị ghi nhận cùng lúc** nếu tầng lưu trữ không kiểm soát cạnh tranh.
+If two transactions both read `available = 1`, both can call `reserve(1)` and produce two new objects with `available = 0`. Each object's local invariant holds, yet **two reservations could be committed concurrently** if the storage layer does not control contention.
 
-Domain bảo vệ quy tắc **trên trạng thái mà nó đã nhận**. Transaction, constraint và cơ chế đồng thời phải bảo vệ việc chuyển **từ trạng thái được đọc sang trạng thái được commit**.
+The domain protects rules **over the state it has received**. Transactions, constraints, and concurrency mechanisms must protect the transition **from the state read to the state committed**.
 
-Với giá trị tiền, thời gian hoặc tỷ lệ, hãy dùng kiểu phù hợp cho miền (ví dụ `BigDecimal` kết hợp mã tiền tệ và quy tắc làm tròn), thay vì để dữ liệu nội bộ bị chi phối bởi biểu diễn JSON hoặc kiểu cột một cách ngẫu nhiên.
+For monetary values, timestamps, or rates, use domain-appropriate types (such as `BigDecimal` paired with a currency code and rounding rules), rather than letting internal data be dictated arbitrarily by JSON representations or column types.
 
-## 5. Entity lưu trữ: phục vụ cơ chế persistence
+## 5. Persistence Entity: Serving the Persistence Mechanism
 
-Cùng dữ liệu tồn kho có thể được lưu trong bảng PostgreSQL:
+The same inventory data can be stored in a PostgreSQL table:
 
 ```sql
 CREATE TABLE inventory (
@@ -128,9 +128,9 @@ CREATE TABLE inventory (
 );
 ```
 
-Các trường `id`, `tenant_id` và `sku` mô tả danh tính và phạm vi dữ liệu; `CHECK` là lớp bảo vệ tại database. Cột `version` phục vụ **optimistic locking**, giúp phát hiện hai transaction cùng sửa một phiên bản cũ.
+The `id`, `tenant_id`, and `sku` fields describe identity and data scope; `CHECK` serves as a database-level defense layer. The `version` column supports **optimistic locking**, detecting two transactions concurrently editing a stale version.
 
-Ví dụ entity JPA cho bảng đó:
+Example JPA entity for that table:
 
 ```java
 import jakarta.persistence.Column;
@@ -168,7 +168,7 @@ public class InventoryRow {
     private long version;
 
     protected InventoryRow() {
-        // Constructor dùng cho JPA.
+        // Constructor used by JPA.
     }
 
     public UUID id() { return id; }
@@ -183,24 +183,24 @@ public class InventoryRow {
 }
 ```
 
-Entity lưu trữ chứa những chi tiết riêng của tầng persistence:
+The persistence entity contains details specific to the persistence layer:
 
-- `@Entity`, `@Id`, `@Column`, `@Version` là hợp đồng với JPA provider.
-- `version` là metadata quản lý xung đột của một hàng; không nhất thiết là khái niệm nghiệp vụ cần công bố cho người dùng.
-- `InventoryRow` có constructor được JPA truy cập và các trường để provider theo dõi thay đổi (*dirty checking*).
-- Bảng có constraint `CHECK` và `UNIQUE` để bảo vệ dữ liệu ngay cả khi một đường ghi khác không đi qua domain method.
+- `@Entity`, `@Id`, `@Column`, `@Version` are contracts with the JPA provider.
+- `version` is row conflict-management metadata; it is not necessarily a domain concept to publish to users.
+- `InventoryRow` has a JPA-accessible constructor and fields for the provider to track changes (*dirty checking*).
+- The table enforces `CHECK` and `UNIQUE` constraints to protect data even if another write path bypasses the domain method.
 
-Đoạn mã minh họa **đọc và cập nhật một bản ghi đã tồn tại**. Nó chưa có constructor hoặc factory phục vụ insert bản ghi mới; đường tạo mới cần quyết định ai cấp ID, thời điểm khởi tạo `version` và cách gán các trường bắt buộc.
+This snippet illustrates **reading and updating an existing record**. It does not yet include a constructor or factory for inserting new records; the creation path must decide who assigns the ID, when `version` is initialized, and how required fields are populated.
 
-### Vòng đời entity của JPA khác vòng đời domain object
+### JPA Entity Lifecycle Differs from Domain Object Lifecycle
 
-Một entity JPA có thể ở trạng thái *new/transient*, *managed*, *detached* hoặc *removed*. Khi `InventoryRow` đang được quản lý trong một persistence context, JPA có thể phát SQL `UPDATE` ở lúc flush/commit dù ứng dụng chỉ thay một thuộc tính Java. Đọc lại từ một context khác có thể tạo object Java khác nhưng cùng hàng database.
+A JPA entity can be in the *new/transient*, *managed*, *detached*, or *removed* state. When `InventoryRow` is managed inside a persistence context, JPA can emit a SQL `UPDATE` at flush/commit merely because an application changed a Java property. Reading from another context can yield a different Java object representing the same database row.
 
-Một domain `StockItem` không tự có khái niệm “đang managed bởi EntityManager”, “lazy proxy” hay “flush”. Nó được tạo từ dữ liệu đọc ở thời điểm nào thì mang trạng thái nghiệp vụ của thời điểm đó.
+A domain `StockItem` has no inherent concept of "being managed by `EntityManager`", "lazy proxy", or "flush". It simply carries the business state from the moment it was instantiated from read data.
 
-## 6. DTO: mô tả dữ liệu đi qua biên API
+## 6. DTO: Describing Data Crossing the API Boundary
 
-Giả sử client chỉ được yêu cầu số lượng muốn đặt giữ. Request DTO không nên nhận các trường nội bộ như `available`, `version`, `tenantId`, `isAdmin` hay khóa định danh do server kiểm soát.
+Suppose the client is only allowed to request the quantity to reserve. The Request DTO should not accept internal fields like `available`, `version`, `tenantId`, `isAdmin`, or server-controlled identifiers.
 
 ```java
 public record ReserveStockRequest(int quantity) {}
@@ -210,7 +210,7 @@ public record StockResponse(
         int availableAfterReservation) {}
 ```
 
-API có thể nhận:
+The API might receive:
 
 ```json
 {
@@ -218,7 +218,7 @@ API có thể nhận:
 }
 ```
 
-và trả:
+and return:
 
 ```json
 {
@@ -227,28 +227,28 @@ và trả:
 }
 ```
 
-Các DTO trên là **hợp đồng giao tiếp**, không phải nguồn xác thực bất biến cuối cùng:
+These DTOs are **communication contracts**, not the final source of invariant enforcement:
 
-- Tầng API có thể kiểm tra `quantity > 0` sớm để trả lỗi đầu vào rõ ràng; domain vẫn phải kiểm tra khi thực thi nghiệp vụ.
-- `tenantId` phải đến từ **ngữ cảnh xác thực đáng tin cậy**; không lấy tenant tùy ý từ JSON rồi coi đó là quyền truy cập.
-- Không trả một JPA entity trực tiếp chỉ vì nó “đã có đủ các trường”: điều đó có thể lộ thông tin nội bộ hoặc làm thay đổi API ngoài ý muốn khi bảng thêm cột.
-- DTO được version hoặc tiến hóa theo hợp đồng API độc lập với tiến hóa schema.
+- The API layer can validate `quantity > 0` early to return clear input errors; the domain must still validate when executing business logic.
+- `tenantId` must come from a **trusted authentication context**; never accept an arbitrary tenant from JSON and treat it as authorization.
+- Do not return a JPA entity directly just because it "already has all the fields": doing so can expose internal info or unintentionally change the API when columns are added to the table.
+- DTOs are versioned or evolved according to the API contract independently of schema evolution.
 
-**Request DTO và Response DTO nên tách nhau khi quyền ghi/đọc khác nhau.** Chẳng hạn client được gửi `quantity` nhưng không được gửi `availableAfterReservation`; một DTO dùng chung có thể dẫn tới lỗi mass assignment khi framework tự bind mọi trường.
+**Request DTOs and Response DTOs should be separated when read/write permissions differ.** For example, the client may send `quantity` but must not send `availableAfterReservation`; a shared DTO can lead to mass assignment bugs when a framework auto-binds all fields.
 
-### Validation ở ba vị trí
+### Validation in Three Places
 
-| Vị trí | Ví dụ cần kiểm tra | Vì sao |
+| Location | Example Check | Why |
 | --- | --- | --- |
-| DTO/API | `quantity` là số nguyên dương, JSON có định dạng hợp lệ | Phản hồi nhanh và thân thiện cho request sai |
-| Domain | `quantity <= available`, trạng thái sản phẩm cho phép đặt | Bảo vệ quy tắc nghiệp vụ ở mọi đường gọi |
-| Database | `CHECK (available >= 0)`, khóa duy nhất, optimistic locking | Ngăn dữ liệu sai khi có ghi cạnh tranh hoặc đường ghi khác |
+| DTO/API | `quantity` is a positive integer, valid JSON format | Fast, user-friendly feedback for malformed requests |
+| Domain | `quantity <= available`, product status permits reservation | Protects business rules across every call path |
+| Database | `CHECK (available >= 0)`, unique keys, optimistic locking | Prevents bad data under concurrent writes or alternate write paths |
 
-Không nên vì đã có validation trong DTO mà bỏ kiểm tra domain; cũng không nên vì có constraint DB mà bỏ giải thích lỗi hợp lý ở API.
+Do not drop domain checks simply because DTO validation exists; likewise, do not skip friendly API error explanations simply because DB constraints exist.
 
-## 7. Mapper: chuyển dữ liệu tại điểm gặp nhau của các ranh giới
+## 7. Mapper: Transforming Data Where Boundaries Meet
 
-Một mapper cho phép persistence entity cung cấp dữ liệu cho domain mà không kéo annotation JPA vào domain:
+A mapper lets a persistence entity supply data to the domain without pulling JPA annotations into the domain:
 
 ```java
 public final class StockMapper {
@@ -270,20 +270,20 @@ public final class StockMapper {
 }
 ```
 
-Trong ví dụ, mapper chỉ chép **thuộc tính nghiệp vụ được phép thay đổi**: số lượng còn. Nó không đụng tới `version` để JPA quản lý optimistic locking, không ghi lại `tenantId` hay `sku` và không nhận giá trị ghi trực tiếp từ request DTO.
+In this example, the mapper copies only the **business-mutable attribute**: remaining quantity. It leaves `version` untouched for JPA optimistic locking, does not overwrite `tenantId` or `sku`, and never accepts write values directly from a request DTO.
 
-Ánh xạ không phải lúc nào cũng là chép từng trường một:
+Mapping is not always a one-to-one field copy:
 
-- Một domain value object như `Money` có thể được lưu thành hai cột `amount` và `currency`.
-- Một domain aggregate có thể được lưu ở nhiều bảng, với thứ tự đọc/ghi phải giữ bất biến và khóa ngoại.
-- Response DTO có thể gộp dữ liệu hoặc chỉ chọn một phần; không cần phản ánh đúng cấu trúc bảng.
-- Có thể dùng MapStruct hoặc mapper thủ công. Với quy tắc ánh xạ quan trọng, mã tường minh dễ kiểm soát hơn ánh xạ tự động theo tên trường một cách không chọn lọc.
+- A domain value object like `Money` may be stored as two columns: `amount` and `currency`.
+- A domain aggregate may span multiple tables, with read/write ordering respecting invariants and foreign keys.
+- A Response DTO may aggregate data or pick a subset; it need not mirror table structure.
+- MapStruct or manual mappers can be used. For critical mapping rules, explicit code is easier to control than indiscriminate auto-mapping by field name.
 
-**Mapper không nên âm thầm thực hiện I/O hoặc commit transaction.** Nếu một phép map kích hoạt lazy-loading và truy vấn DB, chi phí sẽ khó đoán. Hãy thiết kế repository trả đủ dữ liệu cần cho use case và kiểm soát việc fetch.
+**Mappers should not silently perform I/O or commit transactions.** If a mapping step triggers lazy loading and DB queries, costs become unpredictable. Design repositories to return all data needed by the use case and control fetching explicitly.
 
-## 8. Repository port và persistence adapter
+## 8. Repository Port and Persistence Adapter
 
-Tầng ứng dụng có thể làm việc qua một interface nhỏ, dùng ngôn ngữ miền:
+The application layer can work through a small interface using domain language:
 
 ```java
 import java.util.Optional;
@@ -295,7 +295,7 @@ public interface StockRepository {
 }
 ```
 
-Adapter JPA triển khai interface, còn domain object không phải biết JPQL hay `EntityManager`:
+The JPA adapter implements the interface, while the domain object knows nothing about JPQL or `EntityManager`:
 
 ```java
 import jakarta.persistence.EntityManager;
@@ -331,21 +331,21 @@ public final class JpaStockRepository implements StockRepository {
             throw new IllegalStateException("Stock was removed");
         }
         StockMapper.copyChanges(item, row);
-        // Managed row sẽ được flush trong transaction do tầng ứng dụng quản lý.
+        // The managed row will be flushed within the transaction managed by the application layer.
     }
 }
 ```
 
-Ví dụ có hai giả định:
+This example carries two assumptions:
 
-1. `find` và `save` được gọi trong **cùng một transaction/persistence context**. Nếu sử dụng đối tượng domain được giữ lại qua nhiều transaction, phải bổ sung kiểm tra phiên bản và điều kiện cập nhật phù hợp; không thể dựa vào `EntityManager.find(...)` lúc save để chứng minh trạng thái domain cũ chưa bị thay đổi.
-2. Domain object `StockItem` chỉ có ID do repository cung cấp. Adapter kiểm tra `tenantId` và `sku` khi ghi; API vẫn phải xác thực tenant từ ngữ cảnh bảo mật. Với hệ thống đa tenant nghiêm ngặt có thể cần chính sách truy cập ở database, filter hoặc tách schema.
+1. `find` and `save` are called inside **the same transaction/persistence context**. If a domain object is held across multiple transactions, appropriate version checks and update conditions must be added; you cannot rely on `EntityManager.find(...)` at save time to prove the prior domain state has not changed.
+2. The `StockItem` domain object carries only the ID supplied by the repository. The adapter checks `tenantId` and `sku` on write; the API must still authenticate the tenant from the security context. Strict multi-tenant systems may also require database access policies, filters, or schema isolation.
 
-Trong một ứng dụng dùng JDBC trực tiếp, adapter có thể thay `EntityManager` bằng `PreparedStatement` và các câu SQL, trong khi `StockItem`, DTO và hợp đồng use case vẫn được giữ. Đó là một lợi ích của ranh giới được thiết kế rõ.
+In an application using direct JDBC, the adapter can replace `EntityManager` with `PreparedStatement` and SQL queries while `StockItem`, DTOs, and use-case contracts remain intact. That is one benefit of well-designed boundaries.
 
-## 9. Application use case: tổ chức transaction và trả DTO
+## 9. Application Use Case: Coordinating Transactions and Returning DTOs
 
-Use case định nghĩa **thứ tự thực thi**, không chuyển quy tắc tồn kho thành các biểu thức SQL rải rác trong controller:
+The use case defines the **execution sequence**, rather than scattering inventory rules as SQL expressions inside controllers:
 
 ```java
 import java.util.UUID;
@@ -376,44 +376,44 @@ public final class ReserveStockUseCase {
 }
 ```
 
-Khi Spring quản lý transaction thực sự cho lời gọi này, chuỗi xử lý là:
+When Spring genuinely manages the transaction for this call, the execution flow is:
 
 ```text
 HTTP request
-  -> giải mã và kiểm tra Request DTO
-  -> lấy tenant ID từ security context
-  -> gọi ReserveStockUseCase (transaction bắt đầu)
-     -> repository đọc hàng inventory
-     -> mapper tạo StockItem
-     -> StockItem.reserve(quantity) bảo vệ quy tắc nghiệp vụ
-     -> repository nạp managed InventoryRow và cập nhật available
+  -> decode and validate Request DTO
+  -> extract tenant ID from security context
+  -> call ReserveStockUseCase (transaction begins)
+     -> repository reads inventory row
+     -> mapper creates StockItem
+     -> StockItem.reserve(quantity) enforces business rule
+     -> repository loads managed InventoryRow and updates available
      -> transaction flush + COMMIT
-  -> trả StockResponse
+  -> return StockResponse
 ```
 
-Phương thức Java tạo `StockResponse` trước khi Spring thực hiện commit ở ranh giới interceptor; **caller thông thường chỉ nhận kết quả sau khi transaction interceptor kết thúc thành công**. Nếu flush/commit thất bại, framework có thể ném exception thay vì trả response thành công. Cần kiểm tra đúng transaction manager, đường gọi qua proxy/interceptor và cấu hình rollback. Một lời gọi nội bộ không đi qua proxy trong một số cấu hình Spring có thể bỏ qua annotation `@Transactional`.
+The Java method constructs `StockResponse` before Spring executes commit at the interceptor boundary; **ordinary callers only receive the result after the transaction interceptor finishes successfully**. If flush/commit fails, the framework can throw an exception instead of returning a success response. Verify the proper transaction manager, proxy/interceptor call path, and rollback configuration. An internal call bypassing the proxy in certain Spring configurations may ignore `@Transactional`.
 
-### Khi hai request cùng đặt giữ một sản phẩm
+### When Two Requests Reserve the Same Product Concurrently
 
-Giả sử tồn kho ban đầu là 1, hai transaction T1 và T2 cùng đọc 1, đều tạo domain `StockItem(available=0)`:
+Suppose initial stock is 1; two transactions T1 and T2 both read 1, and both create a domain `StockItem(available=0)`:
 
-| Bước | T1 | T2 |
+| Step | T1 | T2 |
 | --- | --- | --- |
-| 1 | Đọc `available=1, version=4` qua JPA | — |
-| 2 | — | Đọc `available=1, version=4` qua JPA |
-| 3 | Domain trả tồn kho mới bằng 0 | Domain trả tồn kho mới bằng 0 |
-| 4 | Flush cập nhật hàng, tăng `version` → 5; commit | — |
-| 5 | — | Thử flush dựa trên version 4 → xung đột optimistic locking |
+| 1 | Reads `available=1, version=4` via JPA | — |
+| 2 | — | Reads `available=1, version=4` via JPA |
+| 3 | Domain returns new stock of 0 | Domain returns new stock of 0 |
+| 4 | Flushes row update, increments `version` → 5; commits | — |
+| 5 | — | Attempts flush based on version 4 → optimistic locking conflict |
 
-Với `@Version` và provider hỗ trợ đúng, T2 không thể âm thầm ghi đè cập nhật của T1 như thể không có cạnh tranh. Nó có thể nhận `OptimisticLockException` hoặc exception được framework chuyển đổi; transaction phải rollback. Một lần thử lại **toàn bộ use case** sẽ đọc tồn kho 0 và từ chối đặt giữ.
+With `@Version` and a properly supporting provider, T2 cannot silently overwrite T1's update as if no contention existed. It will receive `OptimisticLockException` or a framework-translated exception; the transaction must roll back. Retrying the **entire use case** will read stock 0 and reject the reservation.
 
-Trong thực tế, thứ tự T1/T2 có thể đảo ngược. Một trong hai có thể phải chờ khóa rồi thất bại khi kiểm tra phiên bản; điều cần kiểm tra là **kết quả được commit**, không phải một thứ tự thread được giả định.
+In practice, T1/T2 ordering can reverse. One of them may wait on a lock and then fail the version check; what must be verified is **the committed outcome**, not an assumed thread ordering.
 
-**Lưu ý:** `@Version` bảo vệ xung đột trên hàng entity; nó không tự khử trùng lặp các yêu cầu nghiệp vụ. Nếu cùng request đến hai lần khi tồn kho còn nhiều, cả hai lần có thể thành công nếu không có cơ chế **idempotency key** hoặc business constraint. Với nghiệp vụ đặt giữ cần lưu phiếu đặt chỗ, hãy ghi phiếu đó và trừ kho trong cùng transaction, bảo vệ bằng định danh thao tác thích hợp.
+**Note:** `@Version` guards against conflicts on an entity row; it does not deduplicate business requests by itself. If the same request arrives twice while stock is plentiful, both attempts can succeed unless an **idempotency key** or business constraint is in place. For reservation workflows that record a reservation ticket, write that ticket and deduct inventory in the same transaction, guarded by an appropriate operation identifier.
 
-### Phương án SQL cập nhật có điều kiện
+### Conditional SQL Update Alternative
 
-Với trường hợp chỉ cần giảm một số lượng trên một hàng, persistence adapter còn có thể thực hiện một câu SQL nguyên tử:
+When only decrementing a quantity on a single row is needed, the persistence adapter can also execute an atomic SQL statement:
 
 ```sql
 UPDATE inventory
@@ -424,72 +424,72 @@ WHERE tenant_id = :tenant_id
   AND available >= :quantity;
 ```
 
-Nếu số hàng bị cập nhật là 0, repository cần phân biệt “không tồn tại” với “không đủ” theo hợp đồng. Đây là lựa chọn thích hợp khi ưu tiên cập nhật nguyên tử tại database, nhưng **logic nghiệp vụ và contract của repository** phải nói rõ hành vi để các luồng khác không tự trừ kho theo cách không nhất quán. Nếu dùng bulk update cùng JPA, chú ý nó có thể bỏ qua trạng thái managed entity và cơ chế optimistic locking tự động; cần quản lý version, flush/clear và persistence context cho đúng.
+If the updated row count is 0, the repository must distinguish "not found" from "insufficient stock" per contract. This is an appropriate option when favoring atomic database updates, but **business logic and the repository contract** must clearly specify the behavior so other flows do not deduct stock inconsistently. If using bulk updates alongside JPA, note that they can bypass managed entity state and automatic optimistic locking; manage versions, flush/clear, and the persistence context carefully.
 
-## 10. ID, equality và version không phải lúc nào cũng thuộc cùng một mô hình
+## 10. ID, Equality, and Version Do Not Always Belong to the Same Model
 
-Ba lớp có thể dùng định danh khác nhau vì phục vụ ranh giới khác nhau:
+The three layers can use different identifiers because they serve different boundaries:
 
-| Dữ liệu | Domain | Persistence | DTO |
+| Data | Domain | Persistence | DTO |
 | --- | --- | --- | --- |
-| Danh tính | `StockItem.id` hoặc khóa miền (`tenantId`, `sku`) | Khóa chính `id`, unique (`tenant_id`, `sku`) | Chỉ đưa ID ra khi hợp đồng API cần |
-| Phiên bản | Có thể ẩn khỏi domain, hoặc là concurrency token có chủ đích | `version`, `@Version`, điều kiện `WHERE version = ?` | Có thể lộ dạng ETag/If-Match cho cập nhật có điều kiện |
-| Thời gian | Thời điểm nghiệp vụ như “đã xác nhận lúc nào” | `created_at`, `updated_at`, audit columns | ISO-8601 hoặc định dạng theo API |
-| Quan hệ | Domain reference/aggregate member | Khóa ngoại, join table, lazy association | ID hoặc cấu trúc lồng theo nhu cầu client |
+| Identity | `StockItem.id` or domain key (`tenantId`, `sku`) | Primary key `id`, unique (`tenant_id`, `sku`) | Expose ID only when the API contract needs it |
+| Version | Can be hidden from domain, or an intentional concurrency token | `version`, `@Version`, `WHERE version = ?` condition | May be exposed as ETag/If-Match for conditional updates |
+| Timestamps | Business moments like "when confirmed" | `created_at`, `updated_at`, audit columns | ISO-8601 or API-specified format |
+| Relationships | Domain references/aggregate members | Foreign keys, join tables, lazy associations | IDs or nested structures per client needs |
 
-### Cẩn trọng với equality
+### Be Careful with Equality
 
-- Với **value object**, so sánh theo giá trị thường phù hợp.
-- Với **domain entity**, danh tính ổn định thường quan trọng hơn toàn bộ thuộc tính có thể thay đổi; hai trạng thái khác nhau của cùng đơn hàng vẫn thuộc cùng một entity miền.
-- Với **JPA entity**, cách viết `equals`/`hashCode` cần cân nhắc vòng đời entity, khóa được sinh sau persist, proxy và collection. Không mặc định dùng tất cả trường hoặc annotation tạo `equals` tự động cho entity có quan hệ lồng nhau.
-- Với **DTO**, equality nếu có thường theo các trường được truyền, nhưng DTO không phải nguồn quyết định identity nghiệp vụ.
+- For **value objects**, value-based equality is usually appropriate.
+- For **domain entities**, stable identity usually matters more than mutable attributes; two different states of the same order still belong to the same domain entity.
+- For **JPA entities**, implementing `equals`/`hashCode` requires care around entity lifecycle, post-persist generated keys, proxies, and collections. Do not default to using all fields or auto-generated `equals` annotations on entities with nested relationships.
+- For **DTOs**, equality if needed usually compares transmitted fields, though DTOs are not the authority for business identity.
 
-Nếu domain chọn `record StockItem`, record mặc định so sánh tất cả trường, bao gồm `available`. Điều đó phù hợp nếu coi record là **snapshot trạng thái**; nếu cần mô hình entity mutable với equality theo ID, hãy thiết kế lớp domain khác. Không suy từ tên “entity” rằng mọi object đều phải có cùng quy tắc equality.
+If the domain chooses `record StockItem`, records default to comparing all fields, including `available`. That fits if the record is treated as a **state snapshot**; if a mutable entity model with ID-based equality is needed, design a different domain class. Do not assume from the word "entity" that every object shares the same equality rules.
 
-## 11. Những ranh giới dễ bị phá vỡ
+## 11. Boundaries Easily Broken
 
-### 11.1. Trả trực tiếp JPA entity ra JSON
+### 11.1. Returning JPA Entities Directly as JSON
 
 ```java
-// Ví dụ cần cân nhắc kỹ:
+// Example requiring careful consideration:
 public InventoryRow getStock(UUID id) {
     return entityManager.find(InventoryRow.class, id);
 }
 ```
 
-Khi controller serialize trực tiếp entity:
+When a controller serializes an entity directly:
 
-- Thêm cột nội bộ vào entity có thể bất ngờ làm API thay đổi.
-- Quan hệ lazy có thể sinh thêm truy vấn, lỗi `LazyInitializationException` hoặc vòng tham chiếu khi serialize.
-- Những trường như thông tin nội bộ, version, audit hoặc dữ liệu nhạy cảm có thể bị công bố ngoài ý muốn.
-- Client có thể bị gắn chặt với chi tiết schema/ORM, khiến migration khó triển khai.
+- Adding an internal column to the entity can unexpectedly break or alter the API.
+- Lazy associations can trigger extra queries, `LazyInitializationException`, or circular serialization references.
+- Internal details, versions, audit fields, or sensitive data can be exposed unintentionally.
+- Clients become coupled to schema/ORM details, making migrations harder to ship.
 
-Không phải lúc nào việc trả entity cũng tạo lỗi ngay lập tức; vấn đề là **hợp đồng API không được quyết định chủ yếu bởi mapping lưu trữ**.
+Returning an entity does not always cause an immediate error; the issue is that **the API contract must not be dictated primarily by storage mappings**.
 
-### 11.2. Bind request DTO thẳng vào entity lưu trữ
+### 11.2. Binding a Request DTO Directly Into a Persistence Entity
 
 ```java
-// Không cho framework nhận toàn bộ InventoryRow trực tiếp từ JSON
-// rồi gọi entityManager.merge(row) khi client chỉ được đổi quantity.
+// Do not let the framework accept an entire InventoryRow straight from JSON
+// and call entityManager.merge(row) when the client may only change quantity.
 ```
 
-Nếu client gửi thêm `tenantId`, `available`, `version`, `role` hoặc `isApproved` và framework tự gán, ứng dụng có thể gặp **mass assignment** hoặc cập nhật trường không được phép. Hãy dùng request DTO có những trường đúng quyền ghi, kiểm tra thông tin xác thực và gọi hành vi miền được kiểm soát.
+If a client sends extra fields like `tenantId`, `available`, `version`, `role`, or `isApproved` and the framework auto-binds them, the application can suffer **mass assignment** or unauthorized field updates. Use a request DTO containing only writable fields, verify authentication context, and invoke controlled domain behavior.
 
-### 11.3. Đặt mọi rule vào controller hoặc SQL
+### 11.3. Placing Every Rule in Controllers or SQL
 
-Khi controller tự kiểm tra `available`, tự tính giá và tự thay đổi trạng thái bằng những đoạn SQL độc lập, các luồng API, batch và consumer dễ áp dụng quy tắc khác nhau. Một ranh giới miền giúp tập trung hành vi; đồng thời vẫn cần **constraint DB** bảo vệ ở nơi ghi.
+When controllers check `available`, calculate prices, and update statuses via ad-hoc SQL snippets, API paths, batch jobs, and consumers easily diverge in rules. A domain boundary centralizes behavior; meanwhile, **DB constraints** remain necessary to protect the write point.
 
-### 11.4. Ép mọi báo cáo phải đi qua aggregate đầy đủ
+### 11.4. Forcing Every Report Through Full Aggregates
 
-Không phải query đọc nào cũng cần khôi phục một aggregate miền. Một danh sách 10.000 đơn hàng để hiển thị mã, tổng tiền và trạng thái có thể được lấy bằng **DTO projection** trực tiếp từ query có chọn cột phù hợp. Điều đó giảm tải mapping, bộ nhớ và truy vấn không cần thiết.
+Not every read query needs to reconstruct a domain aggregate. A list of 10,000 orders displaying code, total, and status can be fetched via a **DTO projection** straight from a query selecting the right columns. This reduces mapping overhead, memory usage, and unnecessary queries.
 
-Mô hình miền đặc biệt hữu ích khi có **quyết định nghiệp vụ và thay đổi trạng thái**; DTO projection thường phù hợp cho luồng đọc có hình dạng kết quả rõ và không có hành vi miền.
+Domain models shine when **making business decisions and changing state**; DTO projections usually fit read paths with a well-defined result shape and no domain behavior.
 
-## 12. Khi một aggregate liên quan nhiều bảng
+## 12. When an Aggregate Spans Multiple Tables
 
-Trong ví dụ thật, đơn hàng gồm `orders`, `order_lines`, địa chỉ giao hàng và trạng thái thanh toán. Đối tượng miền `Order` có thể giữ quy tắc “đơn đã hủy không được xác nhận lại”, “tổng tiền bằng tổng dòng hàng sau các quy tắc giảm giá” và “không tạo dòng hàng có số lượng âm”.
+In real applications, an order involves `orders`, `order_lines`, shipping address, and payment status. The `Order` domain object can enforce "cancelled orders cannot be re-confirmed", "total equals sum of line items after discount rules", and "no line items with negative quantity".
 
-Phần lưu trữ có thể dùng:
+Persistence might look like:
 
 ```text
 Domain aggregate:
@@ -510,26 +510,26 @@ OrderDetailResponse(id, status, lines, total)
 OrderListItemResponse(id, status, total)
 ```
 
-Mapper phải xác định quan hệ nào được nạp, đối tượng nào được phép thay đổi và thứ tự persist phù hợp với khóa ngoại. Không nên bật cascade cho mọi quan hệ chỉ để “đỡ viết repository”: thao tác xóa/cập nhật xuyên aggregate có thể gây ảnh hưởng lớn nếu không hiểu ownership.
+The mapper must define which relationships are loaded, which objects may mutate, and persistence ordering consistent with foreign keys. Do not enable cascading on every relationship merely to "avoid writing repositories": cross-aggregate deletes/updates can cause severe side effects if ownership is misunderstood.
 
-Với các hành vi cần thay đổi nhiều bảng trong cùng một ranh giới nhất quán, transaction nên bao trùm các ghi liên quan. Một aggregate **không đồng nghĩa** mọi dữ liệu liên quan phải nằm chung một transaction hoặc chung một process; quy tắc nghiệp vụ phải quyết định giới hạn thay đổi nguyên tử.
+For actions modifying multiple tables within a single consistency boundary, the transaction should cover the related writes. An aggregate **does not mean** all linked data must share one transaction or one process; business rules must dictate atomic change boundaries.
 
-Nếu một use case cần cập nhật hai hệ lưu trữ độc lập, chỉ dùng `@Transactional` trên một JPA datasource không biến chúng thành một transaction phân tán. Có thể cần outbox, idempotency, reconciliation hoặc một giao thức phối hợp khác.
+If a use case updates two independent storage systems, `@Transactional` on a single JPA datasource does not make them a distributed transaction. Outbox, idempotency, reconciliation, or another coordination protocol may be required.
 
-## 13. Mapping và query có tác động trực tiếp tới hiệu năng
+## 13. Mapping and Queries Directly Impact Performance
 
-Ranh giới sạch không có nghĩa mọi lần đọc/ghi đều phải tạo nhiều đối tượng và nhiều truy vấn. Những vấn đề cần đo:
+Clean boundaries do not mean every read/write must allocate many objects and run many queries. Things to measure:
 
-| Vấn đề | Biểu hiện | Lựa chọn cải thiện |
+| Issue | Symptom | Improvement Option |
 | --- | --- | --- |
-| **N+1 queries** | Lấy N đơn rồi lazy-load từng tập dòng hàng | Fetch join, entity graph, batch fetching hoặc query projection tùy trường hợp |
-| **Over-fetching** | Chỉ cần tổng tiền nhưng tải mọi dòng hàng và quan hệ | Chọn cột cần thiết vào DTO read model |
-| **Lazy loading ngoài transaction** | Exception hoặc mở thêm truy vấn khi serialize response | Hoàn thành query/mapping trong boundary được kiểm soát |
-| **Chuyển đổi lặp** | Map qua nhiều object trung gian không cần thiết | Đơn giản hóa đường đọc nhưng giữ hợp đồng API rõ |
-| **Cập nhật mất dữ liệu** | Detached entity merge ghi đè trạng thái mới | @Version, update có điều kiện, transaction rõ |
-| **Batch lớn** | Persistence context giữ quá nhiều managed entity | Phân trang, batch flush/clear theo quy tắc, chọn đường ghi phù hợp |
+| **N+1 queries** | Fetch N orders then lazy-load each line-item collection | Fetch join, entity graph, batch fetching, or query projection per case |
+| **Over-fetching** | Only need order total, yet load every line item and relation | Select only required columns into a read-model DTO |
+| **Lazy loading outside transaction** | Exceptions or extra queries during response serialization | Complete queries/mapping inside a controlled boundary |
+| **Redundant conversions** | Mapping through unnecessary intermediate objects | Simplify the read path while keeping the API contract clear |
+| **Lost updates** | Merging detached entities overwrites newer state | `@Version`, conditional updates, explicit transactions |
+| **Large batches** | Persistence context holds too many managed entities | Pagination, controlled batch flush/clear, choose suitable write paths |
 
-Một query projection như:
+A query projection such as:
 
 ```sql
 SELECT sku, available
@@ -539,87 +539,87 @@ ORDER BY sku
 LIMIT :limit OFFSET :offset;
 ```
 
-có thể trả trực tiếp dữ liệu cho danh sách tồn kho nếu ứng dụng chỉ cần hiển thị. Tuy nhiên, phân trang theo `OFFSET` có thể tốn kém ở vị trí sâu và kết quả có thể dịch chuyển khi dữ liệu thay đổi; cân nhắc keyset pagination và yêu cầu nhất quán đọc của sản phẩm.
+can feed an inventory list directly if the application only needs display fields. However, `OFFSET` pagination can be costly at deep offsets and results may shift as data changes; consider keyset pagination and product read-consistency requirements.
 
-**Đừng tối ưu chỉ bằng số lượng class.** Hãy đo query count, thời gian transaction, memory allocation, latency và độ dễ tiến hóa trước khi quyết định có nên gộp hoặc tách mô hình.
+**Do not optimize solely by counting classes.** Measure query counts, transaction duration, memory allocation, latency, and ease of evolution before deciding whether to merge or split models.
 
-## 14. Tiến hóa schema và API mà không phá quy tắc miền
+## 14. Evolving Schema and API Without Breaking Domain Rules
 
-Giả sử nhóm vận hành muốn bổ sung `reserved` và `damaged` vào mô hình lưu trữ để phân biệt số sản phẩm có thể bán:
+Suppose the operations team wants to add `reserved` and `damaged` to the storage model to distinguish sellable inventory:
 
 ```text
-Trước:
+Before:
 inventory.available
 
-Sau:
+After:
 inventory.on_hand
 inventory.reserved
 inventory.damaged
 available_to_sell = on_hand - reserved - damaged
 ```
 
-Nếu cả API, domain và ORM đều trực tiếp coi `available` là một cột, thay đổi này có thể lan qua nhiều lớp cùng lúc. Với các ranh giới được thiết kế, adapter có thể chuyển từ dữ liệu lưu trữ mới sang thông tin miền `availableToSell` theo hợp đồng đã định, còn API có thể tiếp tục cung cấp trường ổn định cho client trong một thời gian.
+If API, domain, and ORM all treat `available` directly as one column, this change ripples across multiple layers at once. With well-designed boundaries, the adapter can compute domain `availableToSell` from the new storage fields per the defined contract, while the API continues exposing a stable field to clients for a transition period.
 
-Điều đó **không có nghĩa domain không cần thay đổi**. Khi nghiệp vụ định nghĩa lại thế nào là “có thể bán”, quy tắc miền cũng phải được xem xét. Mục tiêu của việc tách lớp là **đổi đúng nơi có trách nhiệm**, không che giấu thay đổi nghiệp vụ thật.
+This **does not mean the domain never changes**. When the business redefines what "sellable" means, domain rules must be reviewed too. The purpose of layering is to **change the right place with the right responsibility**, not hide real business changes.
 
-Quy trình triển khai thường cần:
+Rollout usually requires:
 
-1. **Expand:** thêm cột/bảng và cho phép phiên bản ứng dụng cũ, mới cùng hoạt động nếu có giai đoạn triển khai chồng lấp.
-2. **Migrate/backfill:** chuyển dữ liệu theo quy tắc xác định, kiểm tra sai lệch.
-3. **Switch:** ứng dụng mới sử dụng lược đồ mới; giữ API contract hoặc phát hành phiên bản API có chủ đích.
-4. **Contract:** xóa cột/đường đọc cũ sau khi chắc chắn không còn phụ thuộc.
+1. **Expand:** add columns/tables and allow old and new application versions to coexist during overlapping deployments.
+2. **Migrate/backfill:** populate data under deterministic rules and verify discrepancies.
+3. **Switch:** new application uses the new schema; keep the API contract or intentionally version the API.
+4. **Contract:** drop old columns/read paths after confirming no dependencies remain.
 
-Trong lúc migration, cần xem xét ràng buộc dữ liệu, dữ liệu cũ, rollback của bản triển khai, index và query plan. Mapper là một điểm tập trung giúp quản lý chuyển đổi, nhưng migration vẫn phải bảo vệ dữ liệu dưới tải thực.
+During migration, review data constraints, legacy rows, deployment rollbacks, indexes, and query plans. Mappers provide a central place to manage conversion, though migrations must still protect data under real load.
 
-## 15. Kiểm thử từng lớp theo trách nhiệm
+## 15. Testing Each Layer According to Its Responsibility
 
-**Domain tests:** có thể chạy không cần database. Ví dụ `reserve(3)` từ tồn kho 8 trả 5; `reserve(0)` và `reserve(9)` bị từ chối; đối tượng cũ không bị sửa. Kiểm tra quy tắc mà mọi đường gọi phải tuân thủ.
+**Domain tests:** run without a database. For example, `reserve(3)` from stock 8 returns 5; `reserve(0)` and `reserve(9)` are rejected; the old object is unmutated. Verifies rules every caller must obey.
 
-**Mapper tests:** kiểm tra ánh xạ đúng trường, null, enum, thời gian, money và danh tính; không vô tình chép các trường nhạy cảm từ request vào entity. Nếu mapping tự động, cần phát hiện khi thêm trường không được phép.
+**Mapper tests:** verify accurate field mapping, nulls, enums, timestamps, money, and identity; ensure sensitive fields are not accidentally copied from requests into entities. With automated mapping, detect unauthorized fields if added.
 
-**Persistence integration tests:** dùng DBMS thực tế hoặc môi trường tương thích về constraint/locking. Kiểm tra `UNIQUE`, `CHECK`, `@Version`, flush/commit, tenant scope, trạng thái transaction sau lỗi và khả năng rollback.
+**Persistence integration tests:** use a real DBMS or an environment matching constraint/locking behavior. Verify `UNIQUE`, `CHECK`, `@Version`, flush/commit, tenant scoping, transaction state on error, and rollback capability.
 
-**API contract tests:** request không được gửi các trường nội bộ; response chỉ có các trường công bố; kiểm tra validation và ánh xạ lỗi nghiệp vụ.
+**API contract tests:** requests cannot supply internal fields; responses contain only published fields; validate input errors and business error mapping.
 
-**Concurrency tests:** dùng hai transaction trên hai connection cùng đọc và cố cập nhật một hàng; xác minh chỉ một cập nhật hợp lệ khi điều kiện xung đột, transaction thua không để lại thay đổi dở dang. Với retry của cùng một yêu cầu, cần thêm idempotency key và constraint nghiệp vụ, vì optimistic locking **không** tự phát hiện hai lần thực hiện cùng ý định.
+**Concurrency tests:** use two transactions on two connections reading and attempting to update the same row; verify at most one valid update wins under conflict, and the losing transaction leaves no partial writes. For retries of the same request, add idempotency keys and business constraints, because optimistic locking **does not** automatically detect two executions of the same intent.
 
-### Những câu hỏi để đánh giá ranh giới
+### Questions to Evaluate Boundaries
 
-- Nếu đổi tên cột, cần sửa domain rule hay chỉ sửa adapter/mapper?
-- Nếu đổi response JSON, vì sao phải thay entity lưu trữ?
-- Nếu API mới chỉ đọc tổng hợp, có cần nạp toàn bộ aggregate không?
-- Ai đảm bảo `tenantId` đến từ ngữ cảnh xác thực và mọi truy vấn được giới hạn đúng tenant?
-- Nếu hai request cùng ghi, thành phần nào phát hiện version conflict và xử lý transaction?
-- Nếu thêm một kênh gọi mới như job hoặc consumer, nó có thể tái sử dụng use case và quy tắc miền không?
+- If a column is renamed, do domain rules change or only the adapter/mapper?
+- If the JSON response changes, why would the persistence entity have to change?
+- If a new API only reads aggregates/summaries, must it load the full aggregate?
+- Who guarantees `tenantId` comes from an authenticated context and every query scopes properly by tenant?
+- If two requests write concurrently, which component detects version conflicts and handles the transaction?
+- If a new entry point like a background job or consumer is added, can it reuse the use case and domain rules?
 
-## 16. Bài tập tự kiểm tra
+## 16. Self-Check Exercises
 
-**Tình huống 1.** Lớp `OrderEntity` có `@Entity`, `@OneToMany` và được controller trả nguyên vẹn dưới dạng JSON. Sau khi thêm cột `internalNote`, API bắt đầu trả trường đó. Ranh giới nào đang bị gắn chặt và sửa như thế nào?
+**Scenario 1.** `OrderEntity` has `@Entity` and `@OneToMany`, and the controller returns it raw as JSON. After adding an `internalNote` column, the API begins exposing that field. Which boundary is tightly coupled, and how do you fix it?
 
-**Tình huống 2.** Client gửi JSON gồm `quantity` và `tenantId`, rồi controller ánh xạ cả hai thẳng vào entity. Vì sao đây là rủi ro bảo mật? Tenant ID nên lấy từ đâu?
+**Scenario 2.** A client sends JSON containing `quantity` and `tenantId`, and the controller maps both straight onto the entity. Why is this a security risk? Where should `tenantId` come from?
 
-**Tình huống 3.** Hai transaction cùng gọi `StockItem.reserve(1)` với trạng thái ban đầu 1 và cùng thu được đối tượng mới có tồn kho 0. Đối tượng miền có sai không? Cơ chế nào phải phân xử khi lưu?
+**Scenario 3.** Two transactions both call `StockItem.reserve(1)` on initial stock 1 and both produce a new object with stock 0. Is the domain object wrong? Which mechanism must arbitrate at save time?
 
-**Tình huống 4.** Một màn hình danh sách 5.000 đơn hàng chỉ cần ID, trạng thái và tổng tiền. Có bắt buộc phải tải toàn bộ aggregate `Order` và quan hệ dòng hàng không?
+**Scenario 4.** A list screen of 5,000 orders only needs ID, status, and total amount. Is it mandatory to load the entire `Order` aggregate and its line-item relationships?
 
-**Tình huống 5.** Nhóm dùng `@Version` và cho rằng client gửi lại cùng request hai lần sẽ chắc chắn chỉ tạo một phiếu đặt hàng. Nhận định này đúng không?
+**Scenario 5.** A team uses `@Version` and assumes that a client sending the exact same request twice is guaranteed to create only one order ticket. Is this claim true?
 
-**Tình huống 6.** Schema thay đổi từ một cột `available` sang ba cột `on_hand`, `reserved` và `damaged`. Những lớp nào cần xem xét và làm sao triển khai mà không phá khách hàng dùng API cũ?
+**Scenario 6.** The schema changes from a single `available` column to three columns: `on_hand`, `reserved`, and `damaged`. Which classes need review, and how do you deploy without breaking clients on the old API?
 
-**Tình huống 7.** Một phương thức repository trả entity đang `managed`, nhưng sau khi ra khỏi transaction, controller mới truy cập collection `orderLines` được đánh dấu lazy. Có thể xảy ra điều gì?
+**Scenario 7.** A repository method returns a `managed` entity, and after exiting the transaction, the controller accesses a lazy `orderLines` collection. What can happen?
 
-**Gợi ý trả lời:**
+**Suggested answers:**
 
-1. API đang lộ trực tiếp persistence entity. Dùng response DTO quy định rõ trường được công bố, mapping trong boundary có kiểm soát.
-2. Client có thể tự chọn tenant và thay đổi dữ liệu không thuộc quyền. Tenant lấy từ ngữ cảnh xác thực đã được kiểm chứng; request DTO chỉ chứa trường được phép gửi.
-3. Domain bảo vệ quy tắc trên mỗi snapshot, còn transaction và database phải xử lý cạnh tranh bằng version check, khóa hoặc cập nhật có điều kiện.
-4. Không. DTO projection hoặc query read model có thể tiết kiệm query, dữ liệu tải và bộ nhớ.
-5. Sai. `@Version` phát hiện xung đột ghi đồng thời trên một entity; retry cùng ý định cần định danh thao tác và ràng buộc dữ liệu phù hợp.
-6. Adapter và mapper chắc chắn cần xem xét; domain có thể cần đổi nếu ngữ nghĩa nghiệp vụ đổi. Dùng migration nhiều bước và API contract có chủ đích.
-7. Có thể phát sinh truy vấn ngoài ranh giới hoặc lỗi lazy initialization; cần fetch/mapping dữ liệu cần dùng trong transaction phù hợp hoặc dùng projection.
+1. The API is exposing the persistence entity directly. Use a response DTO explicitly specifying published fields, mapped inside a controlled boundary.
+2. The client can forge a tenant and alter unauthorized data. Derive tenant from a verified authentication context; request DTOs must contain only allowed input fields.
+3. The domain enforces rules on each snapshot, while transactions and the database must resolve concurrency via version checks, locks, or conditional updates.
+4. No. A DTO projection or query read model saves queries, transferred data, and memory.
+5. False. `@Version` detects concurrent write conflicts on an entity; retries of the same intent require operation identifiers and appropriate data constraints.
+6. The adapter and mapper definitely need review; the domain may need updates if business semantics change. Use multi-step migrations and intentional API contracts.
+7. Out-of-boundary queries or lazy initialization errors can occur; fetch/map required data inside the proper transaction or use a projection.
 
-## Kết luận
+## Conclusion
 
-**Đối tượng miền** giữ quy tắc và bất biến nghiệp vụ; **entity lưu trữ** phục vụ mapping, identity và kiểm soát thay đổi ở database; **DTO** định nghĩa dữ liệu được nhận hoặc công bố qua ranh giới giao tiếp. Mapper và repository adapter kết nối các vai trò ấy, còn application use case điều phối transaction và chuyển trạng thái nghiệp vụ.
+**Domain objects** hold business rules and invariants; **persistence entities** serve mapping, identity, and change tracking at the database; **DTOs** define data accepted or published across communication boundaries. Mappers and repository adapters connect those roles, while application use cases coordinate transactions and business state transitions.
 
-Khi thiết kế persistence trong Java, hãy xác định **ai được phép thay đổi dữ liệu nào**, **bất biến được kiểm tra ở đâu**, **xung đột được phát hiện khi nào** và **hợp đồng API có cần biết cấu trúc bảng không**. Tách mô hình là công cụ giúp trả lời những câu hỏi đó rõ ràng; mức độ tách nên phù hợp với độ phức tạp nghiệp vụ, yêu cầu bảo mật, khả năng tiến hóa schema và chi phí hiệu năng thực tế.
+When designing persistence in Java, clarify **who may change which data**, **where invariants are checked**, **when conflicts are detected**, and **whether API contracts need to know table structures**. Model separation is a tool to answer these questions cleanly; the degree of separation should fit your business complexity, security requirements, schema evolution needs, and real performance costs.

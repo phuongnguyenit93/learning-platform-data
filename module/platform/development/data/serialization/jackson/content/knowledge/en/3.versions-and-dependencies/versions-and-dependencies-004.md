@@ -1,17 +1,17 @@
-# Vai trò của BOM và công cụ quản lý dependency
+# The Role of BOMs and Dependency Management Tools
 
-Một ứng dụng Java thường không chỉ dùng một thư viện Jackson. Tùy nhu cầu, ứng dụng có thể cần `jackson-databind`, `jackson-core`, `jackson-annotations`, module hỗ trợ `java.time`, module đọc YAML hoặc những module định dạng khác. Các thư viện này có quan hệ phụ thuộc với nhau và thường được phát hành theo cùng một dòng phiên bản.
+A Java application rarely uses just a single Jackson library. Depending on its needs, an application may require `jackson-databind`, `jackson-core`, `jackson-annotations`, a module supporting `java.time`, a YAML reading module, or other format modules. These libraries depend on one another and are generally released along the same version line.
 
-Nếu khai báo phiên bản riêng cho từng thư viện, cấu hình build dễ bị lệch: `jackson-databind` ở một phiên bản, `jackson-core` ở phiên bản khác, còn module ngày giờ lại ở một phiên bản thứ ba. BOM và công cụ quản lý dependency giúp tập trung chính sách phiên bản, để các thành phần tương thích được chọn đồng bộ và build có thể tái lập.
+If versions are declared separately for each library, the build configuration easily drifts: `jackson-databind` at one version, `jackson-core` at another, and the date/time module at a third. BOMs and dependency management tools centralize version policy so compatible components are selected consistently and builds remain reproducible.
 
-## 1. Dependency là gì và vì sao cần quản lý phiên bản?
+## 1. What is a dependency and why does version management matter?
 
-Một dependency là thư viện hoặc module mà project cần để biên dịch, kiểm thử hoặc chạy. Dependency có thể được khai báo trực tiếp hoặc được kéo vào gián tiếp bởi một dependency khác.
+A dependency is a library or module that a project needs to compile, test, or run. Dependencies can be declared directly or pulled in indirectly by another dependency.
 
-Ví dụ, khi project khai báo `jackson-databind`, dependency graph có thể có dạng khái quát:
+For example, when a project declares `jackson-databind`, the dependency graph may look conceptually like:
 
 ```text
-Ứng dụng
+Application
   |
   +-- jackson-databind
   |      +-- jackson-core
@@ -22,56 +22,56 @@ Ví dụ, khi project khai báo `jackson-databind`, dependency graph có thể c
   +-- jackson-dataformat-yaml
 ```
 
-Các cạnh trong graph biểu diễn quan hệ phụ thuộc; sơ đồ chỉ minh họa nhóm thư viện, không phải danh sách đầy đủ hoặc một cam kết về mọi cạnh phụ thuộc ở tất cả phiên bản.
+The edges in the graph represent dependency relationships; the diagram merely illustrates a group of libraries, not an exhaustive list or a guarantee of every dependency edge across all versions.
 
-Dependency được khai báo trực tiếp trong build file là **direct dependency**. Dependency được một thư viện khác kéo vào là **transitive dependency**. Project có thể không khai báo `jackson-core` trực tiếp nhưng vẫn nhận nó vì `jackson-databind` cần thư viện này.
+A dependency declared directly in the build file is a **direct dependency**. A dependency pulled in by another library is a **transitive dependency**. A project might not declare `jackson-core` directly yet still receive it because `jackson-databind` requires that library.
 
-Khi nhiều dependency yêu cầu các phiên bản khác nhau của cùng một artifact, công cụ build phải giải quyết xung đột. Nếu mỗi module Jackson được pin độc lập, graph có thể chứa những phiên bản không được kiểm thử cùng nhau. Hậu quả có thể là lỗi liên kết lớp hoặc phương thức khi chạy, lỗi serialize/deserialize, hoặc hành vi khác nhau giữa môi trường phát triển và CI.
+When multiple dependencies request different versions of the same artifact, the build tool must resolve the conflict. If each Jackson module is pinned independently, the graph can end up containing versions that were never tested together. The consequences can be class or method linkage errors at runtime, serialization/deserialization failures, or differing behavior between local development and CI.
 
-## 2. BOM là gì?
+## 2. What is a BOM?
 
-BOM là viết tắt của **Bill of Materials**. Trong hệ sinh thái Maven, BOM thường là một POM có `packaging` là `pom`, tập trung khai báo các phiên bản dependency tương thích trong phần `dependencyManagement`.
+BOM stands for **Bill of Materials**. In the Maven ecosystem, a BOM is typically a POM with `packaging` set to `pom`, centralizing compatible dependency version declarations inside a `dependencyManagement` section.
 
-Một BOM đóng vai trò như bảng quy ước phiên bản cho một nhóm thư viện. Với Jackson, BOM có thể quản lý phiên bản của `jackson-databind`, `jackson-core`, `jackson-annotations`, các datatype module và dataformat module thuộc cùng dòng phát hành.
+A BOM acts as a version alignment table for a group of libraries. For Jackson, the BOM can manage versions of `jackson-databind`, `jackson-core`, `jackson-annotations`, datatype modules, and dataformat modules belonging to the same release line.
 
-BOM chủ yếu cung cấp **metadata quản lý phiên bản**. Bản thân việc import BOM không có nghĩa là tất cả thư viện được liệt kê trong BOM sẽ tự động trở thành dependency có mặt trên classpath của ứng dụng. Project vẫn phải khai báo những thư viện thực sự cần dùng.
+A BOM primarily provides **version management metadata**. Importing a BOM by itself does not mean every library listed in the BOM automatically becomes a dependency on the application's classpath. The project must still declare the libraries it actually needs.
 
-Phân biệt hai việc:
+Distinguish two actions:
 
-- **Dependency declaration:** nói rằng project cần thư viện nào.
-- **Dependency management:** nói rằng khi thư viện đó được sử dụng, phiên bản hoặc chính sách chọn phiên bản nào nên được áp dụng.
+- **Dependency declaration:** states which libraries the project needs.
+- **Dependency management:** states which version or version selection policy should apply when a library is used.
 
-Đây là khác biệt quan trọng nhất khi đọc cấu hình BOM.
+This is the most important distinction when reading a BOM configuration.
 
-## 3. BOM của Jackson quản lý những gì?
+## 3. What does the Jackson BOM manage?
 
-Jackson được chia thành nhiều artifact. Một số artifact thường gặp:
+Jackson is divided into multiple artifacts. Some common artifacts:
 
-| Artifact | Vai trò |
+| Artifact | Role |
 |---|---|
-| `jackson-annotations` | Các annotation như `@JsonProperty`, `@JsonIgnore`, `@JsonCreator` |
-| `jackson-core` | Nền tảng streaming với parser và generator JSON |
-| `jackson-databind` | Ánh xạ giữa JSON và object Java |
-| `jackson-datatype-jsr310` | Hỗ trợ các kiểu ngày giờ trong `java.time` |
-| `jackson-dataformat-yaml` | Đọc và ghi dữ liệu YAML qua hệ sinh thái Jackson |
+| `jackson-annotations` | Annotations such as `@JsonProperty`, `@JsonIgnore`, `@JsonCreator` |
+| `jackson-core` | Streaming foundation with JSON parser and generator |
+| `jackson-databind` | Mapping between JSON and Java objects |
+| `jackson-datatype-jsr310` | Support for date/time types in `java.time` |
+| `jackson-dataformat-yaml` | Reading and writing YAML data through the Jackson ecosystem |
 
-Các artifact trên có thể nằm trong những Maven group khác nhau nhưng vẫn thuộc cùng hệ sinh thái Jackson. Vì vậy, chỉ nhìn `groupId` để kết luận rằng các module có thể dùng phiên bản tùy ý là không an toàn.
+The artifacts above may live in different Maven groups yet still belong to the same Jackson ecosystem. Therefore, looking solely at `groupId` and assuming modules can take arbitrary versions is unsafe.
 
-Khi dùng Jackson BOM, project chọn một phiên bản BOM làm mốc. BOM đó cung cấp các phiên bản tương ứng cho những artifact mà nó quản lý. Nhờ vậy, khi thêm một module Jackson mới, người phát triển thường chỉ cần khai báo tọa độ thư viện mà không phải tự tìm và nhập lại phiên bản riêng.
+When using the Jackson BOM, a project selects a BOM version as a baseline. That BOM provides the corresponding versions for the artifacts it manages. As a result, when adding a new Jackson module, developers typically only need to declare the library coordinates without manually looking up and entering a separate version.
 
-Phiên bản ghi trong ví dụ bên dưới chỉ nhằm minh họa cú pháp. Khi áp dụng vào project, hãy chọn một phiên bản Jackson còn được hỗ trợ và tương thích với baseline Java, Spring Boot cùng các thư viện khác của ứng dụng.
+Versions shown in the examples below are for syntax illustration only. When applying them to a project, pick a Jackson version that is still supported and compatible with the application's Java baseline, Spring Boot version, and other libraries.
 
-## 4. Quản lý dependency bằng Maven
+## 4. Managing dependencies with Maven
 
-Maven phân biệt phần khai báo dependency của project với phần quản lý phiên bản trong `dependencyManagement`.
+Maven separates the project's dependency declarations from version management in `dependencyManagement`.
 
-### 4.1. Import Jackson BOM
+### 4.1. Importing the Jackson BOM
 
-Đặt BOM trong `dependencyManagement` của `pom.xml`:
+Place the BOM inside `dependencyManagement` in `pom.xml`:
 
 ```xml
 <properties>
-    <!-- Phiên bản minh họa; thay bằng phiên bản đã được project phê duyệt. -->
+    <!-- Illustrative version; replace with a version approved by the project. -->
     <jackson.version>2.17.2</jackson.version>
 </properties>
 
@@ -88,18 +88,18 @@ Maven phân biệt phần khai báo dependency của project với phần quản
 </dependencyManagement>
 ```
 
-Các thành phần cần chú ý:
+Key elements to note:
 
-- `groupId` và `artifactId` xác định BOM cần import.
-- `version` chọn bộ metadata phiên bản.
-- `type` là `pom`, vì BOM là một POM metadata.
-- `scope` là `import`, cho Maven biết cần nhập các mục `dependencyManagement` của BOM vào cấu hình quản lý dependency hiện tại.
+- `groupId` and `artifactId` identify the BOM to import.
+- `version` selects the version metadata set.
+- `type` is `pom`, because a BOM is a metadata POM.
+- `scope` is `import`, telling Maven to import the BOM's `dependencyManagement` entries into the current dependency management configuration.
 
-`scope=import` được dùng cho dependency kiểu POM trong `dependencyManagement`; đây không phải scope runtime hay compile của thư viện ứng dụng.
+`scope=import` is used for POM-type dependencies inside `dependencyManagement`; it is not a runtime or compile scope for an application library.
 
-### 4.2. Khai báo thư viện mà project thực sự sử dụng
+### 4.2. Declaring libraries the project actually uses
 
-Sau khi import BOM, khai báo dependency trong phần `dependencies` bình thường:
+After importing the BOM, declare dependencies normally in the `dependencies` section:
 
 ```xml
 <dependencies>
@@ -120,41 +120,41 @@ Sau khi import BOM, khai báo dependency trong phần `dependencies` bình thư�
 </dependencies>
 ```
 
-Các dependency không cần khai báo `<version>` vì Maven lấy phiên bản được quản lý từ BOM. Project vẫn chỉ nhận các thư viện đã khai báo trực tiếp cùng những dependency bắc cầu của chúng; import BOM không tự thêm toàn bộ module Jackson vào classpath.
+The dependencies do not need `<version>` because Maven pulls the managed versions from the BOM. The project still receives only the directly declared libraries along with their transitive dependencies; importing the BOM does not automatically add every Jackson module to the classpath.
 
-Nếu một dependency có version được ghi trực tiếp trong `dependencies`, khai báo trực tiếp đó có thể làm lệch chính sách mà BOM đang cung cấp. Khi chủ đích là để BOM quản lý, nên bỏ version riêng khỏi các dependency thuộc BOM.
+If a dependency has a version specified directly in `dependencies`, that direct declaration can diverge from the policy the BOM provides. When the intent is to let the BOM manage versions, omit explicit versions from BOM-managed dependencies.
 
-### 4.3. BOM và dependencyManagement trong Maven
+### 4.3. BOM and dependencyManagement in Maven
 
-`dependencyManagement` có thể được viết trực tiếp trong POM của project hoặc nhận các quy tắc từ một BOM được import. Nó cung cấp mặc định quản lý cho dependency khi chúng xuất hiện trong dependency graph.
+`dependencyManagement` can be written directly in a project's POM or receive rules from an imported BOM. It provides default management for dependencies when they appear in the dependency graph.
 
-Nó không thay thế `dependencies`:
+It does not replace `dependencies`:
 
 ```xml
-<!-- Quản lý phiên bản, không tự thêm thư viện vào project. -->
+<!-- Manages versions, does not automatically add libraries to the project. -->
 <dependencyManagement>
     <dependencies>
-        <!-- Các quy tắc quản lý dependency nằm ở đây. -->
+        <!-- Dependency management rules go here. -->
     </dependencies>
 </dependencyManagement>
 
-<!-- Khai báo những thư viện project cần sử dụng. -->
+<!-- Declares the libraries the project needs to use. -->
 <dependencies>
-    <!-- Các dependency thực tế nằm ở đây. -->
+    <!-- Actual dependencies go here. -->
 </dependencies>
 ```
 
-Maven cũng có thể dùng `dependencyManagement` để quản lý phiên bản của dependency bắc cầu. Vì thế, một project có thể kiểm soát phiên bản của artifact được thư viện khác kéo vào mà không cần khai báo artifact đó như một dependency trực tiếp chỉ để đặt version.
+Maven can also use `dependencyManagement` to manage versions of transitive dependencies. Thus, a project can control the version of an artifact pulled in by another library without declaring that artifact as a direct dependency just to set its version.
 
-Khi nhiều BOM cùng quản lý một artifact, hoặc khi POM cha và POM con cùng khai báo chính sách cho artifact đó, cần xem xét thứ tự và độ ưu tiên của các quy tắc Maven. Không nên import nhiều BOM chồng lấn rồi giả định rằng BOM có version mới hơn luôn thắng. Hãy kiểm tra effective POM và dependency tree để biết Maven thực sự áp dụng phiên bản nào.
+When multiple BOMs manage the same artifact, or when a parent POM and child POM both declare policies for that artifact, inspect the order and precedence of Maven rules. Do not import multiple overlapping BOMs and assume the BOM with the higher version number always wins. Inspect the effective POM and dependency tree to see which version Maven actually applies.
 
-## 5. Quản lý dependency bằng Gradle
+## 5. Managing dependencies with Gradle
 
-Gradle có cơ chế platform để tiêu thụ BOM. Một platform đưa các dependency constraint vào quá trình giải quyết dependency của configuration.
+Gradle has a platform mechanism for consuming BOMs. A platform injects dependency constraints into a configuration's dependency resolution.
 
-### 5.1. Dùng platform với Jackson BOM
+### 5.1. Using platform with the Jackson BOM
 
-Ví dụ với Gradle Groovy DSL:
+Example with Gradle Groovy DSL:
 
 ```groovy
 dependencies {
@@ -166,7 +166,7 @@ dependencies {
 }
 ```
 
-Ví dụ Kotlin DSL có cách viết tương đương:
+The Kotlin DSL example has an equivalent syntax:
 
 ```kotlin
 dependencies {
@@ -178,28 +178,28 @@ dependencies {
 }
 ```
 
-`platform(...)` thêm các constraint của BOM vào dependency graph. Nó không tự khai báo tất cả module Jackson là dependency của project. Các dòng `implementation` vẫn thể hiện thư viện mà ứng dụng cần sử dụng.
+`platform(...)` adds the BOM's constraints to the dependency graph. It does not automatically declare all Jackson modules as project dependencies. The `implementation` lines still express the libraries the application needs to use.
 
-### 5.2. Platform và enforcedPlatform
+### 5.2. Platform and enforcedPlatform
 
-Gradle cung cấp hai cách tiêu thụ platform thường gặp:
+Gradle provides two common ways to consume a platform:
 
-- `platform(...)` đưa các version constraint từ BOM vào quá trình giải quyết. Đây thường là lựa chọn phù hợp để bắt đầu vì vẫn cho Gradle áp dụng quy tắc giải quyết phiên bản và các constraint khác trong graph.
-- `enforcedPlatform(...)` áp đặt phiên bản từ platform mạnh hơn, có thể ghi đè những yêu cầu phiên bản khác. Khi được công bố qua metadata của một thư viện, chính sách ép phiên bản có thể ảnh hưởng đến consumer của thư viện đó.
+- `platform(...)` introduces version constraints from the BOM into resolution. This is usually the right starting choice because it still allows Gradle to apply version resolution rules and other constraints in the graph.
+- `enforcedPlatform(...)` enforces versions from the platform more strongly and can override other version requests. When published via a library's metadata, an enforced version policy can affect consumers of that library.
 
-Không nên chọn `enforcedPlatform` chỉ vì muốn “chắc chắn mọi nơi cùng một version”. Nó có thể áp đặt quyết định lên cả dependency graph của module tiêu thụ. Hãy dùng khi project thực sự cần chính sách ép phiên bản và đã hiểu phạm vi ảnh hưởng.
+Do not choose `enforcedPlatform` just to "be sure every place uses the same version." It can impose decisions across the dependency graph of consuming modules. Use it only when the project genuinely requires strict version enforcement and its impact scope is understood.
 
-Nếu cần ràng buộc chặt một artifact, Gradle còn có dependency constraints và rich version constraints như `strictly`, `prefer` hoặc `reject`. Tuy nhiên, với một nhóm module Jackson phát hành cùng nhau, quản lý bằng BOM thường thể hiện ý định đồng bộ rõ ràng hơn việc đặt constraint thủ công cho từng artifact.
+If a single artifact needs tight constraints, Gradle also offers dependency constraints and rich version constraints such as `strictly`, `prefer`, or `reject`. However, for a suite of Jackson modules released together, managing them with a BOM expresses alignment intent much more clearly than placing manual constraints on each artifact.
 
-## 6. BOM của Spring Boot và BOM của Jackson
+## 6. Spring Boot BOM and Jackson BOM
 
-Trong ứng dụng Spring Boot, BOM của Spring Boot thường đã quản lý phiên bản cho nhiều thư viện bên thứ ba, trong đó có các module Jackson phù hợp với dòng Spring Boot đang dùng.
+In a Spring Boot application, Spring Boot's BOM typically already manages versions for many third-party libraries, including Jackson modules suited to the Spring Boot line in use.
 
-Ví dụ, với Maven, project có thể kế thừa `spring-boot-starter-parent`, hoặc import `spring-boot-dependencies` BOM nếu không dùng parent POM. Với Gradle, project có thể dùng cơ chế dependency management được cấu hình cùng Spring Boot hoặc native Gradle platform.
+For example, with Maven, a project may inherit from `spring-boot-starter-parent`, or import the `spring-boot-dependencies` BOM if not using a parent POM. With Gradle, a project can use the dependency management mechanism configured with Spring Boot or a native Gradle platform.
 
-Khi Spring Boot BOM đã quản lý Jackson, thông thường không cần import thêm Jackson BOM độc lập. Import thêm một BOM khác có thể tạo ra hai nguồn chính sách cùng quản lý `jackson-core`, `jackson-databind` hoặc các module khác. Nếu cần nâng Jackson ngoài phiên bản mà Spring Boot đang quản lý, phải xem xét ma trận tương thích của Spring Boot và toàn bộ Jackson module, sau đó cấu hình override có chủ đích.
+When the Spring Boot BOM already manages Jackson, it is usually unnecessary to import a separate Jackson BOM. Importing another BOM can create two policy sources both managing `jackson-core`, `jackson-databind`, or other modules. If Jackson must be upgraded beyond the version managed by Spring Boot, review Spring Boot's compatibility matrix and all Jackson modules, then configure an intentional override.
 
-Ví dụ Maven khi không kế thừa Spring Boot parent:
+Maven example when not inheriting from the Spring Boot parent:
 
 ```xml
 <dependencyManagement>
@@ -215,9 +215,9 @@ Ví dụ Maven khi không kế thừa Spring Boot parent:
 </dependencyManagement>
 ```
 
-Khi đó, các dependency do Spring Boot BOM quản lý có thể được khai báo không cần version riêng. Giá trị `${spring-boot.version}` phải được định nghĩa ở nơi phù hợp trong POM.
+With that in place, dependencies managed by the Spring Boot BOM can be declared without separate versions. The `${spring-boot.version}` value must be defined appropriately in the POM.
 
-Ví dụ Gradle native platform:
+Gradle native platform example:
 
 ```groovy
 dependencies {
@@ -226,64 +226,64 @@ dependencies {
 }
 ```
 
-Trong project thực tế, hãy tuân theo một cơ chế quản lý dependency nhất quán đã được cấu hình cho Spring Boot. Không thêm Jackson BOM thứ hai chỉ để lặp lại những phiên bản mà Boot BOM đã quản lý.
+In a real project, follow one consistent dependency management mechanism already configured for Spring Boot. Do not add a second Jackson BOM merely to repeat versions that the Boot BOM already manages.
 
-## 7. BOM khác gì version catalog và lockfile?
+## 7. How does a BOM differ from a version catalog and a lockfile?
 
-Ba khái niệm này thường xuất hiện cùng nhau nhưng giải quyết các vấn đề khác nhau.
+These three concepts often appear together yet solve different problems.
 
-| Cơ chế | Vai trò | Có tự thêm thư viện vào classpath không? |
+| Mechanism | Role | Automatically adds libraries to classpath? |
 |---|---|---|
-| BOM / platform | Cung cấp chính sách hoặc constraint phiên bản cho một nhóm dependency | Không; project vẫn khai báo dependency cần dùng |
-| Gradle version catalog | Đặt alias cho tọa độ, version và plugin để build file dễ đọc, tập trung hơn | Không; alias chỉ được dùng khi khai báo dependency/plugin |
-| Dependency lockfile | Ghi lại phiên bản đã được resolve để những lần build sau giữ kết quả ổn định theo lock | Không; lock không thay thế dependency declaration |
+| BOM / platform | Provides version policy or constraints for a group of dependencies | No; the project still declares needed dependencies |
+| Gradle version catalog | Defines aliases for coordinates, versions, and plugins to make build files cleaner and centralized | No; aliases are only used when declaring dependencies/plugins |
+| Dependency lockfile | Records resolved versions so subsequent builds maintain stable results per lock | No; locks do not replace dependency declarations |
 
-Ví dụ version catalog có thể đặt alias `jackson-databind` để build file không phải lặp lại chuỗi tọa độ. Nhưng alias tự nó không phải BOM và không tự đồng bộ mọi dependency bắc cầu của Jackson. Có thể khai báo alias cho chính BOM rồi đưa alias đó vào `platform(...)`.
+For example, a version catalog can define an alias `jackson-databind` so build files do not repeat coordinate strings. Yet an alias by itself is not a BOM and does not automatically align all transitive Jackson dependencies. You can define an alias for the BOM itself and pass that alias into `platform(...)`.
 
-Lockfile cũng có vai trò khác: BOM mô tả chính sách phiên bản mong muốn, còn lockfile ghi nhận kết quả đã được chọn cho một configuration hoặc dependency graph. Khi cập nhật BOM, lockfile có thể cần được cập nhật có kiểm soát để phản ánh graph mới.
+A lockfile also plays a distinct role: a BOM describes the desired version policy, whereas a lockfile records the result selected for a configuration or dependency graph. When updating a BOM, the lockfile may need a controlled update to reflect the new graph.
 
-## 8. Vì sao nên đồng bộ phiên bản các module Jackson?
+## 8. Why keep Jackson module versions synchronized?
 
-Jackson có các module phối hợp với nhau qua API và SPI. `jackson-databind` sử dụng nền tảng `jackson-core` và metadata từ `jackson-annotations`; các module như `jackson-datatype-jsr310` tích hợp vào Databind để cung cấp serializer/deserializer cho kiểu dữ liệu bổ sung.
+Jackson modules cooperate via APIs and SPIs. `jackson-databind` uses the `jackson-core` foundation and metadata from `jackson-annotations`; modules like `jackson-datatype-jsr310` plug into Databind to supply serializers/deserializers for additional data types.
 
-Nếu các module không thuộc cùng bộ phiên bản tương thích, có thể phát sinh các vấn đề như:
+If modules do not belong to the same compatible version set, issues such as the following can arise:
 
-- `NoSuchMethodError` hoặc `NoClassDefFoundError` khi runtime gặp API không có trong phiên bản class thực tế được nạp.
-- Module không đăng ký hoặc không hoạt động như mong đợi do khác biệt API/SPI.
-- Kết quả serialize/deserialize khác nhau giữa máy phát triển, môi trường kiểm thử và production vì dependency graph được resolve khác nhau.
-- Lỗi chỉ xuất hiện ở một nhánh code ít được kiểm thử, khiến việc truy nguyên khó hơn.
+- `NoSuchMethodError` or `NoClassDefFoundError` when runtime encounters an API missing from the actually loaded class version.
+- Modules failing to register or behave as expected due to API/SPI differences.
+- Serialization/deserialization results differing between developer machines, test environments, and production because the dependency graph resolves differently.
+- Bugs appearing only in a rarely tested code path, making root cause analysis harder.
 
-BOM giảm rủi ro lệch phiên bản bằng cách cung cấp bộ version đã được dự định sử dụng cùng nhau. BOM không bảo đảm mọi phiên bản của mọi thư viện bên ngoài đều tương thích; project vẫn phải chọn BOM phù hợp với Java, Spring Boot và các dependency còn lại.
+A BOM reduces version skew risk by supplying a version set intended to work together. A BOM does not guarantee that every version of every external library is compatible; the project must still pick a BOM compatible with Java, Spring Boot, and remaining dependencies.
 
-## 9. Kiểm tra dependency graph khi có xung đột
+## 9. Inspecting the dependency graph on conflicts
 
-Khi gặp lỗi runtime hoặc nghi ngờ một module Jackson đang bị kéo vào sai phiên bản, hãy xem dependency graph đã được công cụ build resolve.
+When encountering runtime errors or suspecting a Jackson module is being pulled in at the wrong version, inspect the dependency graph resolved by the build tool.
 
 ### 9.1. Maven
 
-Xem các dependency Jackson trong graph:
+View Jackson dependencies in the graph:
 
 ```bash
 ./mvnw dependency:tree -Dincludes=com.fasterxml.jackson
 ```
 
-Xem POM sau khi Maven hợp nhất parent POM, profile và dependency management:
+View the POM after Maven merges parent POMs, profiles, and dependency management:
 
 ```bash
 ./mvnw help:effective-pom
 ```
 
-`dependency:tree` cho biết dependency đến từ nhánh nào và phiên bản nào được chọn. `effective-pom` giúp kiểm tra BOM hoặc parent POM nào đang cung cấp quy tắc quản lý. Khi cần tập trung, có thể chuyển output effective POM vào file rồi tìm `jackson-databind`, `jackson-core` hoặc `jackson-bom`.
+`dependency:tree` shows which branch a dependency comes from and which version was selected. `effective-pom` helps verify which BOM or parent POM supplies the management rules. When focus is needed, redirect effective POM output to a file and search for `jackson-databind`, `jackson-core`, or `jackson-bom`.
 
 ### 9.2. Gradle
 
-Xem dependency graph của runtime:
+View the runtime dependency graph:
 
 ```bash
 ./gradlew dependencies --configuration runtimeClasspath
 ```
 
-Truy tìm lý do Gradle chọn một phiên bản cụ thể:
+Trace why Gradle selected a specific version:
 
 ```bash
 ./gradlew dependencyInsight \
@@ -291,58 +291,58 @@ Truy tìm lý do Gradle chọn một phiên bản cụ thể:
     --configuration runtimeClasspath
 ```
 
-`dependencyInsight` hữu ích vì nó cho thấy những yêu cầu phiên bản, constraint và lý do chọn phiên bản. Khi lỗi chỉ xuất hiện ở compile hoặc test, hãy kiểm tra configuration tương ứng như `compileClasspath` hoặc `testRuntimeClasspath` thay vì mặc định cho rằng `runtimeClasspath` đại diện cho mọi trường hợp.
+`dependencyInsight` is helpful because it reveals version requests, constraints, and the selection reason. When an error appears only at compile or test time, inspect the corresponding configuration such as `compileClasspath` or `testRuntimeClasspath` instead of assuming `runtimeClasspath` represents all cases.
 
-### 9.3. Quy trình xử lý xung đột
+### 9.3. Conflict resolution workflow
 
-Khi thấy Jackson module có phiên bản không đồng bộ, hãy lần lượt:
+When seeing out-of-sync Jackson module versions, proceed step by step:
 
-1. Xác định module nào có phiên bản khác và configuration nào đang sử dụng nó.
-2. Truy ngược dependency kéo phiên bản đó vào graph.
-3. Kiểm tra project đang dùng Jackson BOM hay Spring Boot BOM, và quy tắc nào thực sự có hiệu lực.
-4. Loại bỏ version khai báo riêng không cần thiết hoặc sửa chính sách BOM/constraint tại đúng nơi quản lý.
-5. Chạy lại dependency report để xác nhận graph đã chọn phiên bản mong muốn.
-6. Chạy compile và test liên quan để xác nhận thay đổi không làm hỏng tích hợp.
+1. Identify which module has a differing version and which configuration uses it.
+2. Trace back the dependency pulling that version into the graph.
+3. Check whether the project uses the Jackson BOM or Spring Boot BOM, and which rule is actually in effect.
+4. Remove unnecessary per-dependency versions or fix the BOM/constraint policy at the proper management source.
+5. Re-run the dependency report to confirm the graph selects the desired versions.
+6. Run compilation and relevant tests to confirm the change does not break integrations.
 
-Không nên giải quyết xung đột bằng cách thêm một dependency cùng artifact ở nhiều nơi với các version khác nhau. Cách đó làm cấu hình khó hiểu và không xử lý tận gốc nguồn version conflict.
+Do not resolve conflicts by adding the same artifact dependency in multiple places with different versions. That approach makes configuration confusing and fails to address the root source of version conflict.
 
-## 10. Những sai lầm thường gặp
+## 10. Common mistakes
 
-### 10.1. Nghĩ rằng import BOM sẽ thêm mọi thư viện
+### 10.1. Thinking importing a BOM adds all libraries
 
-Import BOM chỉ nhập chính sách quản lý. Nếu code sử dụng `JavaTimeModule`, project vẫn phải có dependency `jackson-datatype-jsr310` (trực tiếp hoặc thông qua một dependency khác phù hợp). Chỉ import BOM sẽ không cung cấp class `JavaTimeModule`.
+Importing a BOM only imports management policy. If code uses `JavaTimeModule`, the project still needs the `jackson-datatype-jsr310` dependency (directly or via another suitable dependency). Importing the BOM alone does not provide the `JavaTimeModule` class.
 
-### 10.2. Ghi version riêng cho từng module dù đã dùng BOM
+### 10.2. Setting individual versions per module despite using a BOM
 
-Khi project đã chọn BOM làm nguồn quản lý, việc pin version riêng cho một module có thể tạo ra lệch phiên bản. Chỉ override khi có lý do kỹ thuật rõ ràng và đã kiểm tra tính tương thích.
+Once a project selects a BOM as its management source, pinning an individual version on one module can introduce version skew. Override only with a clear technical reason and after verifying compatibility.
 
-### 10.3. Import nhiều BOM mà không kiểm tra thứ tự ưu tiên
+### 10.3. Importing multiple BOMs without checking precedence
 
-Một artifact có thể được nhiều BOM quản lý. Không nên suy luận kết quả chỉ từ thứ tự file hoặc số version nhìn thấy. Hãy dùng `effective-pom`, `dependency:tree` hoặc `dependencyInsight` để xác nhận kết quả thực tế.
+An artifact can be managed by multiple BOMs. Do not infer the outcome solely from file order or visible version numbers. Use `effective-pom`, `dependency:tree`, or `dependencyInsight` to confirm the actual result.
 
-### 10.4. Nhầm version catalog với dependency constraints
+### 10.4. Confusing a version catalog with dependency constraints
 
-Version catalog giúp đặt tên và tập trung khai báo. Nó không tự thay thế BOM hoặc cơ chế resolve phiên bản. Nếu cần đồng bộ cả nhóm artifact và dependency bắc cầu, hãy sử dụng platform/BOM hoặc constraints phù hợp.
+A version catalog helps name and centralize declarations. It does not replace a BOM or version resolution mechanism. When an entire artifact group and transitive dependencies need alignment, use an appropriate platform/BOM or constraints.
 
-### 10.5. Dùng enforcedPlatform như biện pháp chữa mọi xung đột
+### 10.5. Using enforcedPlatform as a cure-all for every conflict
 
-`enforcedPlatform` có thể áp đặt phiên bản lên graph rộng hơn dự kiến, đặc biệt khi metadata được truyền đến project tiêu thụ thư viện. Chỉ dùng khi chính sách ép phiên bản là yêu cầu thực sự; nếu không, ưu tiên `platform` và quản lý constraint rõ ràng.
+`enforcedPlatform` can enforce versions more broadly across the graph than expected, especially when metadata propagates to library consumers. Use it only when strict version enforcement is a genuine requirement; otherwise prefer `platform` and explicit constraint management.
 
-## 11. Chọn cách quản lý phù hợp cho project
+## 11. Choosing the right management approach for the project
 
-| Bối cảnh | Cách tiếp cận phù hợp |
+| Context | Appropriate approach |
 |---|---|
-| Project Java dùng trực tiếp nhiều Jackson module | Import Jackson BOM bằng Maven hoặc Gradle platform |
-| Project Spring Boot dùng các starter thông thường | Ưu tiên BOM/dependency management mà Spring Boot đã cung cấp |
-| Project cần thêm module Jackson nhưng giữ bộ version hiện tại | Khai báo module mới và để BOM hiện có quản lý version |
-| Project cần nâng riêng Jackson khỏi version do Spring Boot quản lý | Kiểm tra tương thích rồi override có chủ đích tại một nguồn quản lý tập trung |
-| Gradle build cần alias dependency dễ đọc | Dùng version catalog, có thể kết hợp với platform |
-| CI cần tái lập dependency graph | Kết hợp chính sách version với dependency locking phù hợp |
+| Java project directly using multiple Jackson modules | Import the Jackson BOM via Maven or Gradle platform |
+| Spring Boot project using standard starters | Prefer the BOM/dependency management already provided by Spring Boot |
+| Project needing to add a Jackson module while keeping the current version set | Declare the new module and let the existing BOM manage its version |
+| Project needing to upgrade Jackson independently of Spring Boot's managed version | Verify compatibility, then apply an intentional override at a single centralized management source |
+| Gradle build needing readable dependency aliases | Use a version catalog, optionally combined with a platform |
+| CI requiring reproducible dependency graphs | Combine version policy with appropriate dependency locking |
 
-Khi project có nhiều module Gradle hoặc nhiều POM Maven con, nên đặt chính sách version tại cấp quản lý chung phù hợp để các module không tự chọn những bộ Jackson khác nhau. Các module con vẫn khai báo đúng dependency mà chúng sử dụng; cấu hình trung tâm chịu trách nhiệm về version policy.
+When a project has multiple Gradle modules or multiple Maven child POMs, place the version policy at the appropriate shared management level so modules do not independently pick different Jackson sets. Child modules still declare the exact dependencies they use; the central configuration is responsible for version policy.
 
-## 12. Ghi nhớ
+## 12. Key takeaways
 
-BOM là metadata mô tả một bộ phiên bản dependency tương thích. Maven nhập BOM qua `dependencyManagement` với `type=pom` và `scope=import`; Gradle tiêu thụ BOM qua `platform(...)` hoặc `enforcedPlatform(...)`. Cả hai công cụ vẫn yêu cầu project khai báo các thư viện thực sự cần dùng.
+A BOM is metadata describing a compatible set of dependency versions. Maven imports a BOM via `dependencyManagement` with `type=pom` and `scope=import`; Gradle consumes a BOM via `platform(...)` or `enforcedPlatform(...)`. Both tools still require the project to declare the libraries it actually needs.
 
-Với Jackson, BOM giúp các module như Databind, Core, Annotations, datatype và dataformat đi cùng một chính sách phiên bản. Trong ứng dụng Spring Boot, hãy kiểm tra BOM của Spring Boot trước vì nó thường đã quản lý Jackson. Khi có xung đột, đọc dependency graph và effective configuration để tìm nguồn version thực tế, rồi sửa tại nguồn quản lý thay vì thêm các version rời rạc.
+With Jackson, a BOM keeps modules such as Databind, Core, Annotations, datatype, and dataformat under a single version policy. In Spring Boot applications, inspect Spring Boot's BOM first because it usually already manages Jackson. When conflicts occur, read the dependency graph and effective configuration to locate the true version source, then fix it at the management source rather than scattering piecemeal versions.

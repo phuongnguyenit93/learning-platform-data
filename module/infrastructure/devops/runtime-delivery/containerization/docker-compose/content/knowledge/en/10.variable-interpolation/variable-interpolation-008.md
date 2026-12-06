@@ -1,21 +1,21 @@
-# Kiểm tra mô hình đã nội suy bằng `docker compose config`
+# Inspecting the Interpolated Model with `docker compose config`
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Sau khi hoàn thành bài này, bạn có thể:
+After completing this lesson, you will be able to:
 
-- Giải thích Docker Compose nội suy biến vào cấu hình YAML như thế nào, biến được lấy từ đâu và giá trị mặc định hoạt động ra sao.
-- Sử dụng `docker compose config` để xem **mô hình cấu hình cuối cùng** sau khi chọn file, nội suy biến, ghép các file và chuẩn hóa cú pháp.
-- Dùng `--quiet` để kiểm tra hợp lệ, `--environment` để xem nguồn giá trị đang được dùng, `--variables` để kiểm tra biến được tham chiếu, cùng các tùy chọn xem service, image, network và volume.
-- Phân biệt biến dùng **cho Compose nội suy** với biến được thực sự **đưa vào container** qua `environment` hoặc `env_file`.
-- Xác định lỗi do biến chưa đặt, giá trị rỗng, sai nguồn `.env`, đường dẫn file, xung đột shell và override; ngăn tiết lộ secrets khi in cấu hình.
-- Áp dụng quy trình kiểm tra cấu hình có thể tái tạo cho môi trường phát triển, kiểm thử tích hợp và CI.
+- Explain how Docker Compose interpolates variables into YAML configuration, where variables come from, and how defaults work.
+- Use `docker compose config` to view the **final configuration model** after file selection, variable interpolation, file merging, and syntax normalization.
+- Use `--quiet` to validate, `--environment` to inspect active value sources, `--variables` to inspect referenced variables, plus options to inspect services, images, networks, and volumes.
+- Distinguish variables used **for Compose interpolation** from variables actually **passed into containers** via `environment` or `env_file`.
+- Identify errors caused by unset variables, empty values, wrong `.env` sources, file paths, shell conflicts, and overrides; prevent exposing secrets when printing configuration.
+- Apply a reproducible configuration-inspection workflow for development, integration testing, and CI.
 
-Bài thuộc chương **Nội suy cấu hình** của module **DEVOPS_DOCKER_COMPOSE**. Module hướng đến việc sử dụng Docker Compose để khai báo, vận hành ứng dụng nhiều container thông qua service, network, volume, biến môi trường, healthcheck; dựng stack phát triển hoặc kiểm thử tích hợp tái tạo được; xử lý phụ thuộc, secrets, dữ liệu bền vững và sự cố runtime. Bước kiểm tra bằng `config` giúp phát hiện sai lệch cấu hình **trước khi** thay đổi container đang chạy.
+This lesson belongs to the **Configuration Interpolation** chapter of the **DEVOPS_DOCKER_COMPOSE** module. The module focuses on using Docker Compose to declare and operate multi-container applications through services, networks, volumes, environment variables, and healthchecks; building reproducible development or integration-testing stacks; and handling dependencies, secrets, persistent data, and runtime issues. Checking with `config` catches configuration mismatches **before** altering running containers.
 
-## 1. Mô hình đã nội suy là gì?
+## 1. What Is the Interpolated Model?
 
-Một tệp `compose.yaml` có thể chứa biểu thức biến thay vì giá trị cố định:
+A `compose.yaml` file can contain variable expressions instead of fixed values:
 
 ```yaml
 services:
@@ -27,9 +27,9 @@ services:
       APP_MODE: "${APP_MODE:-development}"
 ```
 
-Đây là một **mẫu cấu hình**. Khi thực thi lệnh Compose, phần mềm lấy giá trị từ môi trường phù hợp, thay các biểu thức `${...}`, ghép tệp nếu có override rồi xây dựng mô hình thực tế.
+This is a **configuration template**. When executing a Compose command, the tool pulls values from eligible environments, replaces `${...}` expressions, merges override files if any, and constructs the actual model.
 
-Giả sử các giá trị cuối cùng dùng để nội suy là:
+Suppose the final values used for interpolation are:
 
 ```dotenv
 NGINX_TAG=alpine
@@ -37,7 +37,7 @@ WEB_PORT=8088
 APP_MODE=testing
 ```
 
-Các trường quan trọng của mô hình sau nội suy tương đương:
+Key fields of the post-interpolation model correspond to:
 
 ```yaml
 services:
@@ -53,35 +53,35 @@ services:
       APP_MODE: testing
 ```
 
-Cách biểu diễn cuối cùng (thứ tự trường, định dạng port và các giá trị mặc định khác) có thể khác giữa các phiên bản Compose. Điều cần xác minh là **giá trị về mặt ý nghĩa** đã đúng. `docker compose config` thực hiện việc này bằng cách đọc và xuất mô hình được Compose hiểu, thường ở dạng YAML chuẩn hóa.
+The final representation (field order, port format, and other default attributes) can vary across Compose versions. What you need to verify is that the **semantic values** are correct. `docker compose config` does this by reading and outputting the model as Compose understands it, typically in normalized YAML.
 
-### Phân biệt ba lớp kết quả
+### Distinguishing Three Result Layers
 
-| Lớp | Câu hỏi | Công cụ |
+| Layer | Question | Tool |
 | --- | --- | --- |
-| **Đầu vào** | File nào, biến shell nào, file `.env` nào đang được dùng? | Xác định `-f`, `--env-file`, working directory và môi trường shell. |
-| **Mô hình sau xử lý** | Compose sẽ hiểu image, port, environment, healthcheck, network, volume ra sao? | `docker compose config`. |
-| **Runtime** | Container thật có khởi động, nhận secret, có healthy và kết nối được DB không? | `docker compose up`, `ps`, `logs`, healthcheck và kiểm thử ứng dụng. |
+| **Inputs** | Which files, shell variables, and `.env` files are active? | Identify `-f`, `--env-file`, working directory, and shell environment. |
+| **Processed model** | How will Compose interpret image, port, environment, healthcheck, network, and volume? | `docker compose config`. |
+| **Runtime** | Do actual containers start, receive secrets, become healthy, and connect to the DB? | `docker compose up`, `ps`, `logs`, healthchecks, and application tests. |
 
-`config` kiểm tra lớp thứ hai. Lệnh thường **không cần Docker Engine đang chạy** khi chỉ xử lý cấu hình local, nhưng có thể cần đọc những file được tham chiếu. Nó không chứng minh registry có image, bind mount có quyền phù hợp trên daemon đích hay database hoạt động được.
+`config` inspects the second layer. The command usually **does not require Docker Engine to be running** when processing local configuration, though it may need to read referenced files. It does not prove that the registry has the image, bind mounts have proper permissions on the target daemon, or the database works.
 
-## 2. Cú pháp nội suy mà `config` xử lý
+## 2. Interpolation Syntax Processed by `config`
 
-Compose hỗ trợ biến trực tiếp `${VAR}` hoặc `$VAR`, cùng các toán tử kiểu shell trong biểu thức có ngoặc nhọn.
+Compose supports direct variables `${VAR}` or `$VAR`, along with shell-style operators inside curly braces.
 
-| Biểu thức | Nếu biến đã đặt giá trị `abc` | Nếu biến **không đặt** | Nếu biến đặt nhưng **rỗng** |
+| Expression | If variable is set to `abc` | If variable is **unset** | If variable is set but **empty** |
 | --- | --- | --- | --- |
-| `${VAR}` | `abc` | Cảnh báo rồi thay chuỗi rỗng nếu không có mặc định | Chuỗi rỗng |
+| `${VAR}` | `abc` | Warns and substitutes empty string if no default | Empty string |
 | `${VAR:-default}` | `abc` | `default` | `default` |
-| `${VAR-default}` | `abc` | `default` | Chuỗi rỗng |
-| `${VAR:?Thông báo}` | `abc` | Lỗi và dừng | Lỗi và dừng |
-| `${VAR?Thông báo}` | `abc` | Lỗi và dừng | Cho phép giá trị rỗng |
-| `${VAR:+replacement}` | `replacement` | Chuỗi rỗng | Chuỗi rỗng |
-| `${VAR+replacement}` | `replacement` | Chuỗi rỗng | `replacement` |
+| `${VAR-default}` | `abc` | `default` | Empty string |
+| `${VAR:?Message}` | `abc` | Errors and stops | Errors and stops |
+| `${VAR?Message}` | `abc` | Errors and stops | Empty value allowed |
+| `${VAR:+replacement}` | `replacement` | Empty string | Empty string |
+| `${VAR+replacement}` | `replacement` | Empty string | `replacement` |
 
-Giá trị `default` hay `replacement` trong bảng chỉ là chữ minh họa, không phải từ khóa của Docker. Sự khác nhau giữa `:-` và `-`, giữa `:?` và `?` chính là cách xử lý biến **đã khai báo nhưng giá trị rỗng**.
+`default` or `replacement` in the table are illustrative text, not Docker keywords. The difference between `:-` and `-`, and between `:?` and `?`, lies precisely in how **declared-but-empty** variables are handled.
 
-Một ví dụ cho môi trường thử nghiệm:
+Example for a test environment:
 
 ```yaml
 services:
@@ -89,24 +89,24 @@ services:
     image: "nginx:${NGINX_TAG:-alpine}"
     environment:
       APP_MODE: "${APP_MODE:-development}"
-      REQUIRED_REGION: "${DEPLOY_REGION:?Phải đặt DEPLOY_REGION}"
+      REQUIRED_REGION: "${DEPLOY_REGION:?Must set DEPLOY_REGION}"
 ```
 
-Nếu không có `DEPLOY_REGION` hoặc nó rỗng, lệnh `docker compose config --quiet` sẽ báo lỗi với thông điệp tương ứng trước khi chạy container. Dạng yêu cầu `:?` phù hợp với các thông số không được phép thiếu trong CI, chẳng hạn tên vùng triển khai, tag phát hành hoặc định danh database thử nghiệm.
+If `DEPLOY_REGION` is missing or empty, `docker compose config --quiet` fails with the corresponding message before running any container. The `:?` required form suits parameters that must never be absent in CI, such as deployment region, release tag, or test database identifier.
 
-### 2.1. Lựa chọn cú pháp phù hợp
+### 2.1. Choosing the Right Syntax
 
-- Dùng `${VAR:-fallback}` cho thông số có mặc định an toàn như cổng phát triển, mức log hoặc tag image cho bài lab.
-- Dùng `${VAR:?message}` cho giá trị **bắt buộc**; tránh lỗi khó chẩn đoán ở bước `up`.
-- Dùng `${VAR-default}` nếu giá trị rỗng mang ý nghĩa riêng và phải được giữ.
-- Có thể dùng nội suy lồng nhau, ví dụ `${TAG:-${DEFAULT_TAG:-alpine}}`, nhưng tránh làm YAML khó đọc.
-- Không suy luận rằng Compose hỗ trợ tất cả phép thay chuỗi của Bash; các dạng như `${VAR/foo/bar}` không thuộc cú pháp nội suy Compose chuẩn.
+- Use `${VAR:-fallback}` for parameters with safe defaults such as dev ports, log levels, or lab image tags.
+- Use `${VAR:?message}` for **mandatory** values; avoids hard-to-diagnose failures during `up`.
+- Use `${VAR-default}` if an empty value carries distinct meaning and must be preserved.
+- Nested interpolation is supported, e.g., `${TAG:-${DEFAULT_TAG:-alpine}}`, though avoid making YAML hard to read.
+- Do not assume Compose supports all Bash string manipulations; forms like `${VAR/foo/bar}` are not part of standard Compose interpolation syntax.
 
-### 2.2. Dấu `$` và các giá trị cần giữ nguyên
+### 2.2. `$` Signs and Values That Must Remain Literal
 
-Dùng `$$` nếu muốn Compose giữ dấu `$` cho shell/chương trình trong container thay vì nội suy ngay trên host.
+Use `$$` when you want Compose to preserve `$` for a shell/program inside the container instead of interpolating immediately on the host.
 
-Ví dụ:
+Example:
 
 ```yaml
 services:
@@ -115,9 +115,9 @@ services:
     command: ["/bin/sh", "-c", "echo $$HOSTNAME"]
 ```
 
-Compose xử lý `$$HOSTNAME` thành nội dung có dấu `$` dành cho shell trong container, để shell đó mới mở rộng biến `HOSTNAME` khi chạy. Nếu vô tình viết `$HOSTNAME`, Compose có thể cố lấy biến từ **môi trường shell của máy gọi Compose** và cho kết quả ngoài ý muốn.
+Compose turns `$$HOSTNAME` into content with a single `$` for the container shell, so that shell expands `HOSTNAME` at runtime. Accidentally writing `$HOSTNAME` lets Compose try pulling the variable from the **shell environment of the machine invoking Compose**, giving unintended results.
 
-Theo Compose Specification, nội suy áp dụng cho **giá trị YAML**, không tự áp dụng cho các **khóa** mapping. Với trường cho phép tên khóa tùy ý như `labels` hoặc `environment`, có thể dùng dạng danh sách `KEY=VALUE` nếu thực sự cần nội suy tên khóa:
+Per the Compose Specification, interpolation applies to **YAML values**, not automatically to mapping **keys**. For fields allowing arbitrary key names such as `labels` or `environment`, you can use `KEY=VALUE` list syntax when key interpolation is truly needed:
 
 ```yaml
 services:
@@ -127,36 +127,36 @@ services:
       - "${LABEL_NAME:-training.mode}=demo"
 ```
 
-Còn một khóa mapping viết `"${LABEL_NAME}": "demo"` không được nội suy như giá trị. Việc đặt tên biến có dấu ngoặc nhọn giúp giảm nhầm lẫn trong chuỗi chứa thêm ký tự.
+By contrast, a mapping key written `"${LABEL_NAME}": "demo"` is not interpolated like a value. Using curly braces around variable names reduces ambiguity inside strings containing extra characters.
 
-## 3. Compose lấy giá trị nội suy từ đâu?
+## 3. Where Does Compose Get Interpolation Values?
 
-Trước khi nội suy, Compose có thể lấy biến từ **môi trường shell**, file biến được chỉ định bằng `--env-file` hoặc file `.env` mặc định của project.
+Before interpolating, Compose can read variables from the **shell environment**, variable files specified with `--env-file`, or the project's default `.env` file.
 
-Thứ tự ưu tiên khái quát cho **giá trị dùng nội suy**:
+General precedence order for **interpolation values**:
 
-1. **Môi trường shell** của tiến trình gọi Docker Compose.
-2. **File được truyền qua `--env-file`**, nếu có; có thể có nhiều file và file sau ghi đè biến trùng tên của file trước.
-3. Khi không có `--env-file`, Compose dùng file `.env` mặc định theo cơ chế xác định thư mục project/current directory.
+1. **Shell environment** of the process invoking Docker Compose.
+2. **Files passed via `--env-file`**, if any; multiple files are allowed and later files override same-named variables from earlier files.
+3. Without `--env-file`, Compose uses the default `.env` file based on project/current directory resolution.
 
-Cần chú ý: cấu hình tên project, `COMPOSE_FILE` và working directory có thể ảnh hưởng nơi Compose tìm `.env`. Trong một số trường hợp Compose đọc `.env` ở thư mục lệnh được gọi và `.env` ở thư mục project được xác định lại, với mức ưu tiên khác nhau. Vì vậy, khi kết quả khác dự kiến, hãy xác định **đúng `-f`, `--project-directory`, `COMPOSE_FILE` và thư mục đang đứng**, thay vì mặc định mọi lệnh đều đọc `.env` cạnh tệp YAML bạn đang nhìn.
+Note: project name settings, `COMPOSE_FILE`, and working directory can affect where Compose looks for `.env`. In some cases Compose reads `.env` from both the command directory and the resolved project directory with different priorities. Therefore, when results differ from expectations, verify the **exact `-f`, `--project-directory`, `COMPOSE_FILE`, and current directory**, rather than assuming every invocation reads `.env` right next to the YAML file you are viewing.
 
-### 3.1. Ví dụ shell thắng file `.env`
+### 3.1. Example: Shell Beats `.env`
 
-`.env` đặt:
+`.env` sets:
 
 ```dotenv
 WEB_PORT=8088
 APP_MODE=development
 ```
 
-Trên Linux/macOS/WSL Bash:
+On Linux/macOS/WSL Bash:
 
 ```bash
 WEB_PORT=9090 docker compose config
 ```
 
-Port đã nội suy sẽ là **9090**, còn `APP_MODE` lấy từ file. Trong PowerShell:
+The interpolated port will be **9090**, while `APP_MODE` comes from the file. In PowerShell:
 
 ```powershell
 $env:WEB_PORT = "9090"
@@ -164,11 +164,11 @@ docker compose config
 Remove-Item Env:WEB_PORT
 ```
 
-Lệnh xóa biến ở cuối nhằm tránh làm ảnh hưởng các project hoặc phép thử kế tiếp. Khi chạy Compose trong Windows PowerShell và WSL Bash, đây là hai môi trường shell có thể có biến khác nhau.
+The final unset command avoids affecting subsequent projects or tests. When running Compose in both Windows PowerShell and WSL Bash, remember these are two separate shell environments that may hold different variables.
 
-### 3.2. Dùng `--env-file` cho từng môi trường
+### 3.2. Using `--env-file` per Environment
 
-Cấu trúc tham khảo:
+Reference layout:
 
 ```text
 example/
@@ -178,7 +178,7 @@ example/
     └── ci.env
 ```
 
-Tệp `env/dev.env`:
+`env/dev.env`:
 
 ```dotenv
 WEB_PORT=8088
@@ -186,7 +186,7 @@ APP_MODE=development
 NGINX_TAG=alpine
 ```
 
-Tệp `env/ci.env`:
+`env/ci.env`:
 
 ```dotenv
 WEB_PORT=18088
@@ -194,16 +194,16 @@ APP_MODE=integration
 NGINX_TAG=alpine
 ```
 
-Chạy từ thư mục `example`:
+Run from `example`:
 
 ```bash
 docker compose --env-file ./env/dev.env config
 docker compose --env-file ./env/ci.env config
 ```
 
-Cờ `--env-file` nằm **trước** lệnh con `config`. Đường dẫn `./env/dev.env` được tính theo **thư mục hiện tại tại thời điểm gọi lệnh**, không mặc định theo thư mục Dockerfile hoặc source code của service. Nếu file không tồn tại, Compose sẽ báo lỗi, không tự tạo.
+The `--env-file` flag goes **before** the `config` subcommand. The path `./env/dev.env` is resolved relative to the **current directory at the time of invocation**, not relative to a Dockerfile or service source directory. If the file does not exist, Compose errors rather than creating one.
 
-Có thể truyền nhiều file biến:
+Multiple variable files can be passed:
 
 ```bash
 docker compose \
@@ -212,19 +212,19 @@ docker compose \
   config --quiet
 ```
 
-Biến trùng tên ở `ci.env` được ưu tiên hơn ở `common.env`, nhưng **biến shell** cùng tên vẫn có ưu tiên cao hơn. Cách này hữu ích với cấu hình dùng chung + phần ghi đè cho CI; các file phải tồn tại trong lab thực tế trước khi gọi lệnh.
+Same-named variables in `ci.env` take priority over `common.env`, while **shell variables** with the same name still retain higher priority. This is useful for shared defaults plus CI overrides; the files must exist in your actual lab before invoking the command.
 
-### 3.3. Không nhầm `.env` với `env_file` của service
+### 3.3. Do Not Confuse `.env` with Service `env_file`
 
-| Thành phần | Mục tiêu | Ví dụ |
+| Component | Purpose | Example |
 | --- | --- | --- |
-| `.env` mặc định hoặc `--env-file` | Cấp biến để Compose **nội suy YAML** và một số thiết lập CLI. | `NGINX_TAG=alpine` → `image: nginx:alpine`. |
-| `environment` trong service | Cấp biến **vào container**. | `APP_MODE: "${APP_MODE:-dev}"`. |
-| `env_file` trong service | Đọc file biến để **đưa vào container**. | `env_file: ./env/runtime.env`. |
+| Default `.env` or `--env-file` | Supplies variables for Compose to **interpolate YAML** and certain CLI settings. | `NGINX_TAG=alpine` → `image: nginx:alpine`. |
+| `environment` in a service | Supplies variables **into the container**. | `APP_MODE: "${APP_MODE:-dev}"`. |
+| `env_file` in a service | Reads variable files to **pass into the container**. | `env_file: ./env/runtime.env`. |
 
-File `.env` có `APP_MODE=dev` **không tự làm** mọi container nhận biến `APP_MODE`. Service phải tham chiếu biến qua `environment`, hoặc cấp qua `env_file`.
+Having `APP_MODE=dev` in `.env` **does not automatically make** every container receive `APP_MODE`. Services must reference variables via `environment` or supply them via `env_file`.
 
-Ví dụ:
+Example:
 
 ```yaml
 services:
@@ -237,59 +237,59 @@ services:
       APP_MODE: "${APP_MODE:-local}"
 ```
 
-Nếu `./env/runtime.env` đặt `APP_MODE=runtime` nhưng biến nội suy `APP_MODE` là `local`, trường `environment` của service **ghi đè** giá trị từ `env_file`, nên container nhận `local`. Đây là **quy tắc ưu tiên biến bên trong container**, khác với quy tắc tìm biến cho nội suy.
+If `./env/runtime.env` sets `APP_MODE=runtime` while the interpolated variable `APP_MODE` is `local`, the service's `environment` field **overrides** the value from `env_file`, so the container receives `local`. This is the **container variable precedence rule**, separate from variable lookup for interpolation.
 
-Không dùng biến môi trường hoặc lệnh xuất cấu hình đầy đủ để chia sẻ mật khẩu thật. Với thông tin nhạy cảm khi chạy ứng dụng, cân nhắc Compose `secrets` hoặc secret store của môi trường.
+Never use environment variables or full config output commands to share real passwords. For sensitive runtime data, consider Compose `secrets` or an environment secret store.
 
-## 4. Các lệnh `docker compose config` nên biết
+## 4. `docker compose config` Commands to Know
 
-Chạy trong thư mục chứa file Compose, hoặc chỉ định file tường minh qua `-f`.
+Run from the directory containing the Compose file, or specify the file explicitly via `-f`.
 
-| Lệnh | Công dụng | Giới hạn/cảnh báo |
+| Command | Purpose | Limitations / warnings |
 | --- | --- | --- |
-| `docker compose config` | In mô hình Compose sau khi resolve và chuẩn hóa. | Có thể hiển thị giá trị môi trường đã nội suy, kể cả bí mật nếu cấu hình chứa. |
-| `docker compose config -q` / `--quiet` | Chỉ kiểm tra tính hợp lệ, không in mô hình. | Chưa xác nhận image tồn tại, engine chạy được hoặc ứng dụng healthy. |
-| `docker compose config --environment` | In những biến môi trường Compose sử dụng để nội suy. | **Có thể in dữ liệu nhạy cảm**; chỉ dùng ở môi trường kiểm tra có kiểm soát. |
-| `docker compose config --variables` | In các biến được tham chiếu trong mô hình và giá trị mặc định. | Dùng để rà soát yêu cầu biến; không thay thế kiểm tra giá trị hiệu lực. |
-| `docker compose config --format json` | Xuất mô hình dưới dạng JSON. | Phù hợp automation, cũng có rủi ro lộ giá trị nội suy. |
-| `docker compose config --services` | Liệt kê service sau khi Compose đọc mô hình. | Không phản ánh service nào đã running trên daemon. |
-| `docker compose config --images` | Liệt kê image references. | Không kiểm tra registry có image/tag hoặc quyền pull. |
-| `docker compose config --networks` | Liệt kê network model. | Không chứng minh network đã được tạo. |
-| `docker compose config --volumes` | Liệt kê tên volume trong model. | Không chứng minh volume đã có dữ liệu. |
-| `docker compose config --profiles` | Liệt kê tên profile được khai báo. | Cần áp dụng profile thực tế khi kiểm tra các service tùy chọn. |
-| `docker compose config --hash` | In hash cấu hình từng service. | Hữu ích đối chiếu thay đổi, nhưng không đồng nghĩa image/runtime hiện có tương thích. |
+| `docker compose config` | Prints the Compose model after resolution and normalization. | May display interpolated environment values, including secrets if configured. |
+| `docker compose config -q` / `--quiet` | Validates only, without printing the model. | Does not verify image existence, engine health, or application health. |
+| `docker compose config --environment` | Prints environment variables Compose uses for interpolation. | **May print sensitive data**; use only in controlled inspection environments. |
+| `docker compose config --variables` | Prints variables referenced in the model and default values. | Useful for auditing variable requirements; does not replace verifying effective values. |
+| `docker compose config --format json` | Outputs the model as JSON. | Suitable for automation, also risks exposing interpolated values. |
+| `docker compose config --services` | Lists services after Compose reads the model. | Does not reflect which services are currently running on the daemon. |
+| `docker compose config --images` | Lists image references. | Does not check whether the registry has the image/tag or pull permissions. |
+| `docker compose config --networks` | Lists network definitions in the model. | Does not prove networks have been created yet. |
+| `docker compose config --volumes` | Lists volume names in the model. | Does not prove volumes already contain data. |
+| `docker compose config --profiles` | Lists declared profile names. | Active profiles must still be applied when checking optional services. |
+| `docker compose config --hash` | Prints configuration hash per service. | Useful for diffing changes, does not guarantee current image/runtime compatibility. |
 
-Các tùy chọn khả dụng có thể khác theo phiên bản Compose CLI. Xác minh bằng `docker compose config --help` trên máy chạy dự án.
+Available options can vary by Compose CLI version. Verify with `docker compose config --help` on your target machine.
 
-### 4.1. Kiểm tra tĩnh trước mọi thao tác làm thay đổi stack
+### 4.1. Static Validation Before Any Stack-Mutating Operation
 
 ```bash
 docker compose config --quiet
 ```
 
-Nếu command kết thúc với exit code `0` thì mô hình đã vượt qua các bước validation mà phiên bản Compose CLI này thực hiện. Nếu exit code khác `0`, hãy đọc lỗi: thiếu biến yêu cầu, file `env_file` không tồn tại, YAML sai thụt lề, tham chiếu service/network sai hoặc giá trị port không hợp lệ.
+If the command exits with code `0`, the model passed all validation checks performed by this Compose CLI version. If it exits non-zero, read the error: missing required variable, nonexistent `env_file`, bad YAML indentation, invalid service/network reference, or invalid port value.
 
-`config --quiet` an toàn hơn về lượng dữ liệu xuất ra so với `config` đầy đủ, nhưng **không phải cơ chế che bí mật tuyệt đối** trong mọi lỗi hoặc công cụ xung quanh. Không truyền token/mật khẩu thật vào những tham số không cần thiết.
+`config --quiet` is safer in terms of printed output volume than full `config`, yet **it is not an absolute secret-masking mechanism** across every error or surrounding tool. Avoid passing real tokens/passwords into unnecessary parameters.
 
-### 4.2. Dùng `--environment` để giải thích “vì sao ra giá trị này?”
+### 4.2. Using `--environment` to Answer "Why Did This Value Come Out?"
 
-Ví dụ một máy cho ra port 8088 nhưng máy khác ra 9090. Sau khi kiểm tra file `.env`, hãy kiểm tra nguồn biến đã được Compose dùng:
+Suppose one machine yields port 8088 while another yields 9090. After checking `.env`, inspect the variable sources Compose used:
 
 ```bash
 docker compose config --environment
 ```
 
-Lệnh này có thể cho thấy biến `WEB_PORT` thực tế đang là `9090` do shell đặt. **Không đăng nguyên output** lên chat công khai khi trong môi trường có biến bí mật. Nếu cần chia sẻ thông tin chẩn đoán, chỉ ghi lại tên biến và kết luận nguồn ưu tiên.
+This command can reveal that `WEB_PORT` is actually `9090` set by the shell. **Never post raw output** in public chats when secrets exist in the environment. When sharing diagnostic findings, state only the variable name and source-precedence conclusion.
 
-### 4.3. Dùng `--variables` để tìm biến yêu cầu
+### 4.3. Using `--variables` to Find Required Variables
 
 ```bash
 docker compose config --variables
 ```
 
-Tùy phiên bản, kết quả mô tả tên các biến mà mô hình đang tham chiếu và giá trị mặc định nếu có. Dùng danh sách này để viết README nội bộ hoặc cấu hình biến CI, đặc biệt khi nhiều override dùng các biểu thức `${...}` khác nhau. Nó **không** thay thế việc chạy `config -q` với đúng các giá trị của môi trường thật.
+Depending on version, the output lists variable names referenced by the model and any defaults. Use this list to write internal READMEs or configure CI variables, especially when multiple overrides use different `${...}` expressions. It does **not** replace running `config -q` with real environment values.
 
-### 4.4. Những tùy chọn chẩn đoán chuyên sâu
+### 4.4. Advanced Diagnostic Options
 
 ```bash
 docker compose config --no-interpolate
@@ -298,20 +298,20 @@ docker compose config --no-path-resolution
 docker compose config --no-normalize
 ```
 
-Chúng có thể giúp cô lập nguyên nhân lỗi:
+These help isolate root causes:
 
-- `--no-interpolate`: bỏ bước nội suy, hỗ trợ nhìn lại cấu trúc biến đầu vào.
-- `--no-env-resolution`: bỏ bước resolve các service `env_file` khi quan sát mô hình.
-- `--no-path-resolution`: không chuyển đổi các đường dẫn cấu hình sang dạng đã resolve.
-- `--no-normalize`: không chuẩn hóa mô hình theo cách thông thường.
+- `--no-interpolate`: skips interpolation, letting you inspect the original variable placeholders.
+- `--no-env-resolution`: skips resolving service `env_file` entries when rendering the model.
+- `--no-path-resolution`: keeps configuration paths unresolved instead of normalizing them.
+- `--no-normalize`: skips standard model normalization.
 
-Chỉ dùng chúng **để chẩn đoán**. Kết quả từ `--no-interpolate` không đại diện cho cấu hình cuối cùng mà lệnh `up` thông thường sẽ dùng. Sau khi tìm nguyên nhân, quay lại `docker compose config --quiet` **không dùng các cờ bỏ qua** và chạy kiểm tra trên đúng bộ file/biến môi trường.
+Use these **strictly for diagnostics**. Output from `--no-interpolate` does not represent the final configuration used by `up`. Once the cause is found, return to `docker compose config --quiet` **without skip flags** and validate against the real file/variable set.
 
-## 5. Thực hành: tạo mô hình và kiểm chứng giá trị cuối cùng
+## 5. Hands-On: Generating the Model and Verifying Final Values
 
-### 5.1. Chuẩn bị tệp
+### 5.1. Prepare Files
 
-Tạo một thư mục riêng, ví dụ `compose-interpolation-lab`:
+Create a dedicated directory, e.g., `compose-interpolation-lab`:
 
 ```text
 compose-interpolation-lab/
@@ -321,7 +321,7 @@ compose-interpolation-lab/
     └── ci.env
 ```
 
-**Tệp `compose.yaml`:**
+**`compose.yaml`:**
 
 ```yaml
 name: "${PROJECT_NAME:-interpolation-lab}"
@@ -360,9 +360,9 @@ volumes:
   cache_data:
 ```
 
-Các trường dùng biến nội suy là `name`, `web.image`, `web.ports` và `web.environment.APP_MODE`. Các trường còn lại giúp mô hình giống một ứng dụng nhiều container: web kết nối cache qua network, cache có healthcheck và named volume để giữ dữ liệu.
+Fields using interpolation are `name`, `web.image`, `web.ports`, and `web.environment.APP_MODE`. The remaining fields make the model resemble a real multi-container app: `web` connects to `cache` over a network, and `cache` has a healthcheck and named volume for persistence.
 
-**Tệp `.env`:**
+**`.env`:**
 
 ```dotenv
 PROJECT_NAME=interpolation-lab
@@ -371,7 +371,7 @@ WEB_PORT=8088
 APP_MODE=development
 ```
 
-**Tệp `env/ci.env`:**
+**`env/ci.env`:**
 
 ```dotenv
 PROJECT_NAME=interpolation-ci
@@ -380,65 +380,65 @@ WEB_PORT=18088
 APP_MODE=integration
 ```
 
-Không cần tạo database hoặc secret để hoàn thành phần kiểm tra nội suy. Nginx image mặc định **không tự sử dụng** biến `APP_MODE` hay kết nối tới Redis; chúng chỉ được dùng để quan sát mô hình. Các tệp trong lab không chứa thông tin bí mật.
+You do not need to create databases or secrets to complete the interpolation checks. The default Nginx image **does not automatically use** `APP_MODE` or connect to Redis; they are solely for inspecting the model. None of the lab files contain sensitive data.
 
-### 5.2. Bước 1 — Kiểm tra cú pháp bằng `--quiet`
+### 5.2. Step 1 — Validate Syntax with `--quiet`
 
-Đứng tại thư mục `compose-interpolation-lab`:
+From `compose-interpolation-lab`:
 
 ```bash
 docker compose version
 docker compose config --quiet
 ```
 
-Kỳ vọng lệnh kiểm tra thành công. Nếu gặp lỗi, hãy kiểm tra YAML đã thụt lề đúng, file `.env` ở vị trí phù hợp, và không có biến shell đang ghi đè thành giá trị không hợp lệ.
+Validation should succeed. If it errors, check YAML indentation, `.env` placement, and ensure no shell variable is overriding values with something invalid.
 
-### 5.3. Bước 2 — Xem mô hình đã nội suy
+### 5.3. Step 2 — Inspect the Interpolated Model
 
 ```bash
 docker compose config
 ```
 
-Tìm những giá trị sau trong output:
+Locate these values in the output:
 
-| Vị trí | Giá trị dự kiến từ `.env` |
+| Location | Expected value from `.env` |
 | --- | --- |
 | Project name | `interpolation-lab` |
-| Image của `web` | `nginx:alpine` |
-| Host port của `web` | `8088` (target 80) |
+| `web` image | `nginx:alpine` |
+| `web` host port | `8088` (target 80) |
 | `web.environment.APP_MODE` | `development` |
 | `web.environment.CACHE_HOST` | `cache` |
-| Image của `cache` | `redis:7-alpine` |
-| Service healthcheck | Có trong `cache` |
-| Named volume | Có `cache_data` |
+| `cache` image | `redis:7-alpine` |
+| Service healthcheck | Present in `cache` |
+| Named volume | `cache_data` present |
 
-Kết quả `config` thường mở rộng `ports` dạng rút gọn thành mapping có `target`, `published`, `host_ip`; đừng kiểm tra bằng cách bắt buộc output có nguyên văn chuỗi `"127.0.0.1:8088:80"`.
+`config` output typically expands shorthand `ports` into a mapping with `target`, `published`, and `host_ip`; do not test by asserting the literal string `"127.0.0.1:8088:80"`.
 
-### 5.4. Bước 3 — So sánh với file biến cho CI
+### 5.4. Step 3 — Compare with the CI Variable File
 
 ```bash
 docker compose --env-file ./env/ci.env config --quiet
 docker compose --env-file ./env/ci.env config
 ```
 
-Kỳ vọng:
+Expected:
 
-- Project name thành `interpolation-ci`.
-- Port host thành `18088`.
-- `APP_MODE` thành `integration`.
-- Hai service `web` và `cache`, network và volume vẫn được khai báo.
+- Project name becomes `interpolation-ci`.
+- Host port becomes `18088`.
+- `APP_MODE` becomes `integration`.
+- Both `web` and `cache` services, network, and volume remain declared.
 
-**Đối chiếu nguồn biến:** nếu kết quả không thay đổi như kỳ vọng, kiểm tra biến shell `PROJECT_NAME`, `WEB_PORT` hoặc `APP_MODE` đang đặt; shell có ưu tiên cao hơn file `--env-file`. Trong CI, nên cố định nguồn biến và tránh tồn tại giá trị cũ không chủ ý.
+**Cross-check variable sources:** if values do not change as expected, check whether `PROJECT_NAME`, `WEB_PORT`, or `APP_MODE` is set in the shell; the shell takes higher priority than `--env-file`. In CI, pin variable sources and avoid lingering unintended values.
 
-### 5.5. Bước 4 — Kiểm tra shell override (Bash và PowerShell)
+### 5.5. Step 4 — Test Shell Overrides (Bash and PowerShell)
 
-Trên Linux/macOS/WSL Bash:
+On Linux/macOS/WSL Bash:
 
 ```bash
 WEB_PORT=19090 docker compose config
 ```
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ```powershell
 $env:WEB_PORT = "19090"
@@ -446,34 +446,34 @@ docker compose config
 Remove-Item Env:WEB_PORT
 ```
 
-Cả hai cách đều kiểm tra rằng host port hiệu lực là `19090`. Các biến khác vẫn lấy theo nguồn ưu tiên tương ứng.
+Both methods confirm that the effective host port becomes `19090`. Other variables continue using their respective highest-priority sources.
 
-### 5.6. Bước 5 — Kiểm tra lỗi do biến bắt buộc thiếu
+### 5.6. Step 5 — Test Error on Missing Required Variable
 
-Tạm thêm cho service `web` một trường môi trường:
+Temporarily add an environment field to `web`:
 
 ```yaml
 environment:
   APP_MODE: "${APP_MODE:-development}"
   CACHE_HOST: cache
-  REQUIRED_REGION: "${DEPLOY_REGION:?Phải đặt DEPLOY_REGION trước khi chạy}"
+  REQUIRED_REGION: "${DEPLOY_REGION:?Must set DEPLOY_REGION before running}"
 ```
 
-Sau khi chắc rằng shell và file `.env` **không chứa `DEPLOY_REGION`**, chạy:
+After verifying that neither your shell nor `.env` **contains `DEPLOY_REGION`**, run:
 
 ```bash
 docker compose config --quiet
 ```
 
-Kỳ vọng Compose **không chấp nhận mô hình** và báo lỗi yêu cầu `DEPLOY_REGION`. Đây là lỗi đúng chủ đích. Sau đó đặt biến thử bằng một trong các nguồn được hỗ trợ hoặc xóa trường này để trở về bài lab ban đầu.
+Expected: Compose **rejects the model** and prints the error requiring `DEPLOY_REGION`. This is intentional. Then supply the test variable via a supported source or remove this field to return to the original lab.
 
-Ví dụ Bash để cấp biến cho một lệnh:
+Bash example supplying the variable for one command:
 
 ```bash
 DEPLOY_REGION=lab docker compose config --quiet
 ```
 
-Ví dụ PowerShell:
+PowerShell example:
 
 ```powershell
 $env:DEPLOY_REGION = "lab"
@@ -481,11 +481,11 @@ docker compose config --quiet
 Remove-Item Env:DEPLOY_REGION
 ```
 
-Nếu muốn dùng giá trị kiểm thử ở CI, đưa `DEPLOY_REGION` vào kho biến CI đã được quản lý, thay vì yêu cầu người chạy tự nhớ xuất biến.
+If you need test values in CI, put `DEPLOY_REGION` in managed CI variables rather than relying on operators remembering to export it manually.
 
-### 5.7. Bước 6 — Chứng minh nội suy từ file override
+### 5.7. Step 6 — Demonstrate Interpolation from an Override File
 
-Tạo thêm `compose.override.lab.yaml`:
+Create `compose.override.lab.yaml`:
 
 ```yaml
 services:
@@ -496,27 +496,27 @@ services:
       - "127.0.0.1:${ALT_PORT:-18081}:80"
 ```
 
-Chạy:
+Run:
 
 ```bash
 docker compose -f compose.yaml -f compose.override.lab.yaml config
 ```
 
-Quan sát `APP_MODE` từ override trở thành `overlay` nếu không đặt `OVERRIDE_MODE`. Riêng `ports` dùng quy tắc merge danh sách của Compose: không mặc định rằng ánh xạ cổng từ base biến mất chỉ vì override thêm một port khác. **Đọc output thực tế** để kiểm tra danh sách cuối.
+Observe that `APP_MODE` from the override becomes `overlay` if `OVERRIDE_MODE` is unset. As for `ports`, Compose list-merging rules apply: do not assume the base port mapping disappears just because the override adds another port. **Read the actual output** to check the final list.
 
-Compose thực hiện nội suy **trong từng file trước khi merge**. Do đó hai biểu thức trong base và override được giải quyết theo nguồn biến của chúng trước khi Compose hợp nhất service; đừng nghĩ Compose ghép chuỗi YAML thô rồi mới nội suy một lần.
+Compose performs interpolation **in each file before merging**. Hence the expressions in base and override are resolved against their variable sources before Compose merges the service; do not think Compose concatenates raw YAML strings first and interpolates once afterward.
 
-### 5.8. Bước 7 — Kiểm tra JSON cho automation
+### 5.8. Step 7 — Inspect JSON Output for Automation
 
 ```bash
 docker compose --env-file ./env/ci.env config --format json
 ```
 
-Dạng JSON giúp script/CI phân tích mô hình có cấu trúc. Tuy nhiên script cần xác định chính xác trường muốn kiểm tra và chịu được các trường mặc định có thể thay đổi theo phiên bản Compose. **Không lưu toàn bộ JSON vào artifact công khai** nếu hệ thống thật có token, mật khẩu hoặc biến nội suy nhạy cảm.
+JSON format lets scripts/CI parse the structured model. However, scripts must target the exact fields they want to check and tolerate default fields that may change across Compose versions. **Do not store full JSON in public artifacts** if a real system contains tokens, passwords, or sensitive interpolated variables.
 
-### 5.9. Runtime là bước kiểm tra riêng (tùy chọn)
+### 5.9. Runtime Is a Separate Check (Optional)
 
-Khi Docker Engine đã chạy và có thể tải image:
+When Docker Engine is running and can pull images:
 
 ```bash
 docker compose up -d
@@ -524,33 +524,33 @@ docker compose ps
 docker compose logs --tail=50
 ```
 
-Stack này chạy Nginx và Redis. Bạn có thể mở `http://127.0.0.1:8088` trong trình duyệt nếu port chưa bị chiếm và shell không ghi đè giá trị. Điều này **không phải yêu cầu** để `docker compose config` xác minh nội suy.
+This stack runs Nginx and Redis. You can open `http://127.0.0.1:8088` in a browser if the port is free and the shell did not override it. This is **not required** for `docker compose config` to verify interpolation.
 
-Kết thúc lab:
+Clean up the lab:
 
 ```bash
 docker compose down
 ```
 
-`down` mặc định giữ named volume `cache_data`. Tránh dùng `down -v` nếu muốn giữ dữ liệu bền vững để thực hành sau.
+By default, `down` keeps the named volume `cache_data`. Avoid `down -v` if you want to preserve persistent data for later practice.
 
-## 6. Nội suy với nhiều Compose file: thứ tự xử lý
+## 6. Interpolation Across Multiple Compose Files: Processing Order
 
-Khi một dự án có file base và override, lệnh:
+When a project has base and override files, the command:
 
 ```bash
 docker compose -f compose.yaml -f compose.ci.yaml config
 ```
 
-thực hiện các việc về mặt logic:
+logically performs these steps:
 
-1. Xác định danh sách file theo thứ tự `-f` và nguồn biến nội suy phù hợp.
-2. Áp dụng nội suy vào **giá trị trong từng file**.
-3. Ghép các file theo quy tắc merge: trường mapping, scalar và danh sách có quy tắc kết hợp khác nhau.
-4. Giải quyết đường dẫn, mở rộng cú pháp rút gọn và kiểm tra tính nhất quán.
-5. Xuất mô hình theo định dạng đã chọn.
+1. Determines the file list in `-f` order and active interpolation sources.
+2. Applies interpolation to **values inside each file**.
+3. Merges the files according to merge rules: mappings, scalars, and lists follow different combination rules.
+4. Resolves paths, expands shorthand syntax, and validates consistency.
+5. Outputs the model in the chosen format.
 
-**Ví dụ minh họa khác biệt giữa nội suy và merge:**
+**Example illustrating interpolation vs. merge:**
 
 Base:
 
@@ -571,56 +571,56 @@ services:
       APP_MODE: "${APP_MODE:-ci}"
 ```
 
-Nếu không đặt `IMAGE_TAG` và `APP_MODE`, kết quả có `image: nginx:alpine`, `APP_MODE: ci`. Nếu shell đặt `APP_MODE=staging` thì override sẽ được nội suy thành `staging` **trước khi merge**, và trường đó trở thành giá trị cuối.
+If `IMAGE_TAG` and `APP_MODE` are unset, the result has `image: nginx:alpine`, `APP_MODE: ci`. If the shell sets `APP_MODE=staging`, the override is interpolated to `staging` **before merging**, and that field becomes the final value.
 
-### 6.1. Đường dẫn file cũng cần kiểm tra
+### 6.1. File Paths Must Also Be Checked
 
-Giả sử `compose.yaml` nằm ở gốc repo, còn `deploy/compose.ci.yaml` nằm trong thư mục con:
+Suppose `compose.yaml` sits at the repo root while `deploy/compose.ci.yaml` sits in a subdirectory:
 
 ```bash
 docker compose -f compose.yaml -f deploy/compose.ci.yaml config
 ```
 
-Các đường dẫn tương đối trong file override được xử lý theo **file Compose đầu tiên** trong cơ chế merge `-f`, trừ khi có thiết lập project directory phù hợp. `docker compose config` giúp quan sát các đường dẫn sau resolve; nếu file `env_file`/secret/config không tồn tại, Compose có thể báo lỗi trước khi chạy stack.
+Relative paths inside the override file are resolved relative to the **first Compose file** under `-f` merge rules, unless a matching project directory is set. `docker compose config` shows resolved paths; if an `env_file`/secret/config file does not exist, Compose may error before running the stack.
 
-Lệnh `config` không đảm bảo filesystem host của một remote Docker daemon sẽ có cùng đường dẫn; đó là vấn đề runtime của bind mount và context.
+`config` does not guarantee that a remote Docker daemon's host filesystem has the same paths; that is a runtime concern for bind mounts and contexts.
 
-## 7. Điều gì được kiểm tra, điều gì chưa được bảo đảm?
+## 7. What Is Verified vs. What Is Not Guaranteed?
 
-| Quan sát | Kết luận hợp lý | Không thể suy ra |
+| Observation | Valid conclusion | Cannot be inferred |
 | --- | --- | --- |
-| `config --quiet` trả exit code 0 | Mô hình hợp lệ với các phép kiểm tra Compose đã áp dụng. | Container chắc chắn chạy được. |
-| `config` in image `nginx:alpine` | Nội suy trường `image` đã cho giá trị đó. | Registry chắc chắn truy cập được. |
-| `config --services` in `web`, `cache` | Hai service có trong mô hình. | Chúng đã running/healthy trên Docker daemon. |
-| `config --environment` cho thấy `WEB_PORT=19090` | Đó là một giá trị đầu vào Compose có thể sử dụng để nội suy. | Port 19090 đang rảnh trên host. |
-| `config` có named volume | Cấu hình khai báo volume. | Volume đã có dữ liệu hoặc được backup. |
-| `config` có `depends_on.condition: service_healthy` | Compose hiểu quy tắc chờ healthcheck. | Healthcheck của database sẽ thực tế thành công. |
-| `config` có `secrets` | Service được khai báo quyền nhận secret. | Credential đó đã được mã hóa/lưu an toàn và ứng dụng dùng đúng. |
+| `config --quiet` exits with code 0 | Model is valid under the Compose checks applied. | Containers are guaranteed to run. |
+| `config` prints image `nginx:alpine` | Interpolation of `image` produced that value. | Registry is guaranteed reachable. |
+| `config --services` prints `web`, `cache` | Both services exist in the model. | They are running/healthy on the Docker daemon. |
+| `config --environment` shows `WEB_PORT=19090` | That is an input value Compose can use for interpolation. | Port 19090 is free on the host. |
+| `config` includes a named volume | Configuration declares the volume. | The volume already holds data or is backed up. |
+| `config` shows `depends_on.condition: service_healthy` | Compose understands the healthcheck wait rule. | The database healthcheck will actually pass. |
+| `config` includes `secrets` | Service is declared with permission to receive the secret. | Credential is encrypted/stored securely and used properly by the app. |
 
-Không dùng `docker compose up` để “thử xem nội suy thế nào” khi có thể dùng `config`: `up` thực sự có thể tạo, đổi, restart container và tác động tới dữ liệu. Đặc biệt ở staging/production, cần xác minh **đúng project, Docker context, bộ file và nguồn biến** trước khi chạy lệnh thay đổi stack.
+Do not run `docker compose up` just to "see how interpolation turns out" when `config` can tell you: `up` can create, replace, or restart containers and affect data. Especially in staging/production, verify the **exact project, Docker context, file set, and variable sources** before running stack-modifying commands.
 
-## 8. Xử lý lỗi nội suy thường gặp
+## 8. Troubleshooting Common Interpolation Errors
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible cause | Resolution |
 | --- | --- | --- |
-| Cảnh báo biến chưa đặt, sau đó image/port trống | Sử dụng `${VAR}` nhưng không có giá trị và không định nghĩa mặc định. | Dùng `:-` nếu có mặc định an toàn hoặc `:?` nếu bắt buộc; cấp biến đúng nguồn. |
-| `config --quiet` báo lỗi yêu cầu biến | Biểu thức `${VAR:?message}` không có giá trị hợp lệ. | Cấp biến non-empty từ shell/`--env-file` hoặc sửa yêu cầu có chủ đích. |
-| Dùng `${VAR-default}` nhưng giá trị rỗng vẫn được giữ | `VAR` đã được đặt thành chuỗi rỗng. | Nếu muốn fallback cả khi rỗng, dùng `${VAR:-default}`. |
-| `.env` đổi nhưng kết quả vẫn cũ | Shell có biến cùng tên; `--env-file` khác; đang ở thư mục hoặc project khác. | Xác định nguồn biến bằng `--environment` có kiểm soát; kiểm tra `-f`, project directory và môi trường shell. |
-| `config` báo file `env_file` không tìm thấy | File runtime environment không tồn tại hoặc đường dẫn bị resolve khác dự tính. | Phân biệt `--env-file` và `env_file`; kiểm tra working directory, file đầu tiên trong `-f` và đường dẫn. |
-| `config` hiển thị nhiều port hơn mong muốn | Override thêm port và Compose merge danh sách. | Đọc mô hình sau merge; tổ chức base/override hoặc dùng cơ chế override phù hợp phiên bản. |
-| Compose nhận `$VAR` thành chuỗi rỗng dù muốn shell container mở rộng | Thiếu escape `$$`. | Dùng `$$VAR` ở YAML khi muốn giữ `$VAR` cho container. |
-| Tên nhãn động không được nội suy | Đặt `${VAR}` ở khóa mapping, Compose chỉ nội suy giá trị. | Với labels/environment, dùng dạng danh sách `KEY=VALUE` phù hợp. |
-| `config` thành công nhưng app đọc biến khác | `.env` không tự đưa biến vào container; `environment`/`env_file` có ưu tiên riêng; ứng dụng có default riêng. | Kiểm tra cấu hình service và khi cần xem môi trường bên trong container sau `up`. |
-| `config` thành công nhưng `up` lỗi | Lỗi Engine, registry, mount, network, port, image architecture, healthcheck hoặc secret runtime. | Kiểm tra `docker info`, `ps`, `logs` và môi trường daemon đích. |
-| Log CI vô tình hiện mật khẩu sau `config` | In mô hình hoặc `--environment` chứa biến nhạy cảm. | Dùng `--quiet` cho validation; tránh echo toàn bộ environment, quản lý secret riêng. |
+| Warning about unset variable, then blank image/port | Used `${VAR}` with no value and no default defined. | Use `:-` for a safe default or `:?` if mandatory; supply variable via the right source. |
+| `config --quiet` fails with required-variable error | `${VAR:?message}` has no valid value. | Supply a non-empty value from shell/`--env-file` or intentionally revise the requirement. |
+| Used `${VAR-default}` yet empty value is preserved | `VAR` was set to an empty string. | If empty should also fall back, use `${VAR:-default}`. |
+| `.env` changed yet output keeps old values | Shell has same-named variable; different `--env-file`; wrong directory or project. | Check variable sources with `--environment` in a controlled manner; check `-f`, project directory, and shell env. |
+| `config` reports `env_file` not found | Runtime env file is missing or path resolved differently than expected. | Distinguish `--env-file` from `env_file`; check working directory, first `-f` file, and path. |
+| `config` shows more ports than expected | Override added a port and Compose merged the lists. | Inspect the post-merge model; organize base/override or use version-appropriate override syntax. |
+| Compose turns `$VAR` into empty string when container shell should expand it | Missing `$$` escape. | Use `$$VAR` in YAML to preserve `$VAR` for the container. |
+| Dynamic label name not interpolated | Placed `${VAR}` in a mapping key; Compose only interpolates values. | For labels/environment, use `KEY=VALUE` list syntax where appropriate. |
+| `config` succeeds yet app reads different variable | `.env` does not inject into containers; `environment`/`env_file` have their own precedence; app has defaults. | Inspect service config and, when needed, inspect inside the container after `up`. |
+| `config` succeeds yet `up` fails | Engine, registry, mount, network, port, image architecture, healthcheck, or runtime secret failure. | Check `docker info`, `ps`, `logs`, and target daemon environment. |
+| CI logs accidentally print password after `config` | Printed model or `--environment` containing sensitive variables. | Use `--quiet` for validation; avoid echoing entire environment, manage secrets separately. |
 
-## 9. Mẫu quy trình dành cho CI và nhóm DevOps
+## 9. Workflow Pattern for CI and DevOps Teams
 
-Với pipeline có base `compose.yaml`, override `compose.ci.yaml` và file biến `env/ci.env`, dùng **cùng nguồn** ở bước kiểm tra và bước chạy:
+With a pipeline using base `compose.yaml`, override `compose.ci.yaml`, and variable file `env/ci.env`, pass **the same sources** to both validation and execution steps:
 
 ```bash
-# Tham khảo: các file phải tồn tại và job đã chọn đúng working directory.
+# Reference: files must exist and the job must use the right working directory.
 docker compose \
   -f compose.yaml \
   -f compose.ci.yaml \
@@ -628,7 +628,7 @@ docker compose \
   -p integration_job \
   config --quiet
 
-# Khi đã xác minh đúng Docker context, image, secrets và test environment:
+# After verifying Docker context, images, secrets, and test environment:
 docker compose \
   -f compose.yaml \
   -f compose.ci.yaml \
@@ -637,31 +637,31 @@ docker compose \
   up -d
 ```
 
-Trong vận hành thật, cần kiểm tra thứ tự cờ dựa trên phiên bản CLI và áp dụng một khuôn lệnh thống nhất. Cờ `-f`, `--env-file` và `-p` là tùy chọn toàn cục, đứng trước subcommand. Sử dụng đúng những cờ này cho `ps`, `logs` và `down` khi dọn stack.
+In real operations, verify flag order against your CLI version and enforce a consistent command template. `-f`, `--env-file`, and `-p` are global options placed before the subcommand. Pass those exact same flags to `ps`, `logs`, and `down` when cleaning up the stack.
 
-Bộ bước nên có:
+Recommended step sequence:
 
-1. **Xác định đúng môi trường**: working directory, Docker context, project name, file Compose base/override và file biến nội suy.
-2. **Kiểm tra biến bắt buộc**: dùng `${VAR:?message}` trong YAML và `config --quiet` để thất bại sớm khi thiếu giá trị.
-3. **Xác minh mô hình**: xem `config --services`, `--images`, `--profiles`; có thể xem `config` đầy đủ trong môi trường nội bộ đã kiểm soát bí mật.
-4. **Chuẩn bị tài nguyên runtime**: registry credentials, secret files, volumes, network và các dependency cần thiết.
-5. **Khởi chạy và kiểm thử**: dùng `up -d`, `ps`, logs, healthcheck và test tích hợp; dọn đúng project.
-6. **Lưu bằng chứng thích hợp**: ghi tên file, version Compose, project, context và kết quả exit code; hạn chế lưu bản dump chứa dữ liệu nhạy cảm.
+1. **Identify the exact environment**: working directory, Docker context, project name, base/override Compose files, and interpolation variable files.
+2. **Validate mandatory variables**: use `${VAR:?message}` in YAML and `config --quiet` to fail early when values are missing.
+3. **Verify the model**: inspect `config --services`, `--images`, `--profiles`; full `config` can be checked internally with secret controls.
+4. **Prepare runtime resources**: registry credentials, secret files, volumes, networks, and required dependencies.
+5. **Start and test**: use `up -d`, `ps`, logs, healthchecks, and integration tests; clean up the right project.
+6. **Record appropriate evidence**: log filenames, Compose version, project, context, and exit code; avoid archiving dumps containing sensitive data.
 
-**Không coi `config --quiet` là kiểm tra tích hợp hoàn chỉnh.** Đây là cổng kiểm tra tĩnh hữu ích trước khi chạy application stack, không thay thế smoke test.
+**Do not treat `config --quiet` as a complete integration test.** It is a useful static gate before running an application stack, not a substitute for smoke tests.
 
-## 10. Bài tập tự đánh giá
+## 10. Self-Assessment Exercises
 
-### Câu 1 — Mặc định và giá trị rỗng
+### Question 1 — Defaults and Empty Values
 
-`.env` chứa:
+`.env` contains:
 
 ```dotenv
 APP_MODE=
 WEB_PORT=8080
 ```
 
-Compose chứa:
+Compose contains:
 
 ```yaml
 services:
@@ -672,62 +672,62 @@ services:
       MODE_B: "${APP_MODE-development}"
 ```
 
-**Hỏi:** `MODE_A` và `MODE_B` khác nhau thế nào?
+**Question:** How do `MODE_A` and `MODE_B` differ?
 
-**Đáp án:** `MODE_A` là `development` vì `:-` dùng fallback khi biến rỗng; `MODE_B` là chuỗi rỗng vì `-` chỉ fallback khi biến chưa được đặt.
+**Answer:** `MODE_A` is `development` because `:-` falls back when the variable is empty; `MODE_B` is an empty string because `-` falls back only when the variable is unset.
 
-### Câu 2 — Ưu tiên biến
+### Question 2 — Variable Precedence
 
-`.env` đặt `WEB_PORT=8088`, `env/ci.env` đặt `WEB_PORT=18088`, shell đang có `WEB_PORT=19090`. Bạn chạy:
+`.env` sets `WEB_PORT=8088`, `env/ci.env` sets `WEB_PORT=18088`, and the shell has `WEB_PORT=19090`. You run:
 
 ```bash
 docker compose --env-file ./env/ci.env config
 ```
 
-**Hỏi:** Port nào được nội suy? Phải kiểm tra bằng cách nào?
+**Question:** Which port is interpolated? How should you verify?
 
-**Đáp án:** `19090` vì biến shell ưu tiên cao hơn file `--env-file`. Xem trường `ports` trong `docker compose config`; dùng `--environment` để chẩn đoán có kiểm soát nếu cần.
+**Answer:** `19090`, because shell variables take higher priority than `--env-file` files. Inspect the `ports` field in `docker compose config`; use `--environment` in a controlled way to diagnose if needed.
 
-### Câu 3 — `.env` có nghĩa là container có biến?
+### Question 3 — Does `.env` Mean the Container Gets the Variable?
 
-`.env` chứa `TRACE=1`. Trong Compose, service `api` không có `environment` hoặc `env_file` nào liên quan.
+`.env` contains `TRACE=1`. In Compose, service `api` has no relevant `environment` or `env_file`.
 
-**Hỏi:** Có thể khẳng định container sẽ có `TRACE=1` không?
+**Question:** Can you conclude that the container will have `TRACE=1`?
 
-**Đáp án:** Không. `.env` phục vụ Compose nội suy. Chỉ khi cấu hình service đưa `TRACE` vào bằng `environment`/`env_file` (hoặc image có khai báo riêng), container mới nhận biến tương ứng.
+**Answer:** No. `.env` serves Compose interpolation. Only when the service configuration passes `TRACE` via `environment`/`env_file` (or the image defines its own `ENV`) will the container receive that variable.
 
-### Câu 4 — Kết quả `config` thành công
+### Question 4 — `config` Succeeds
 
-`docker compose config --quiet` trả mã 0, nhưng `docker compose up -d` báo không tải được image private.
+`docker compose config --quiet` returns exit code 0, yet `docker compose up -d` fails to pull a private image.
 
-**Hỏi:** Đây có phải lỗi nội suy không?
+**Question:** Is this an interpolation error?
 
-**Đáp án:** Chưa thể kết luận như vậy. `config` xác minh mô hình, còn lỗi tải image liên quan registry authentication, quyền repository, network hoặc image reference không tồn tại. Kiểm tra `image` sau nội suy và trạng thái `docker compose pull` trên đúng môi trường.
+**Answer:** Not necessarily. `config` validates the model, whereas image pull failures involve registry authentication, repository permissions, networking, or a nonexistent image reference. Check the post-interpolation `image` and `docker compose pull` status in the target environment.
 
-### Câu 5 — Nội suy trước hay sau merge?
+### Question 5 — Interpolation Before or After Merge?
 
-File base ghi `environment.APP_MODE: base`. Override ghi `environment.APP_MODE: "${APP_MODE:-ci}"`. Biến `APP_MODE` không đặt.
+The base file has `environment.APP_MODE: base`. The override has `environment.APP_MODE: "${APP_MODE:-ci}"`. `APP_MODE` is unset.
 
-**Hỏi:** `config` cuối cùng sẽ có giá trị nào?
+**Question:** What value will the final `config` have?
 
-**Đáp án:** `ci`. Compose nội suy giá trị trong từng file trước, sau đó file override ghi đè trường cùng tên trong mô hình khi merge.
+**Answer:** `ci`. Compose interpolates values in each file first, and then the override file overwrites the matching field in the model during merge.
 
-### Checklist hoàn thành
+### Completion Checklist
 
-- Tôi có thể giải thích ý nghĩa `${VAR}`, `:-`, `-`, `:?`, `?` và `$$`.
-- Tôi biết cách xác định nguồn biến shell, `--env-file` và `.env` cùng quy tắc ưu tiên.
-- Tôi phân biệt dữ liệu dùng để nội suy với `environment`/`env_file` trong container.
-- Tôi dùng `config --quiet` cho validation, `config` để kiểm tra giá trị cuối, `--environment` và `--variables` để chẩn đoán.
-- Tôi biết nội suy được xử lý theo **từng file trước merge** và các override có thể thay đổi kết quả.
-- Tôi không để output `config`, `--environment` hoặc file biến lộ credential thật trong log/tài liệu chia sẻ.
-- Tôi biết giới hạn của kiểm tra tĩnh và các bước runtime phải làm tiếp.
+- I can explain the meaning of `${VAR}`, `:-`, `-`, `:?`, `?`, and `$$`.
+- I know how to determine shell, `--env-file`, and `.env` variable sources along with precedence rules.
+- I distinguish interpolation data from container `environment`/`env_file`.
+- I use `config --quiet` for validation, `config` to inspect final values, and `--environment` / `--variables` for diagnostics.
+- I know interpolation is processed **per file before merging** and overrides can alter the outcome.
+- I prevent `config`, `--environment`, or env files from exposing real credentials in logs or shared docs.
+- I understand the limits of static checks and which runtime checks must follow.
 
-## Tài liệu tham khảo
+## References
 
-- [Docker Docs — docker compose config](https://docs.docker.com/reference/cli/docker/compose/config/) — parse, resolve, render cấu hình và các cờ `--quiet`, `--environment`, `--variables`, `--format`.
-- [Docker Docs — Variable interpolation](https://docs.docker.com/compose/how-tos/environment-variables/variable-interpolation/) — nguồn biến, ưu tiên, cú pháp biểu thức và `.env`/`--env-file`.
-- [Compose Specification — Interpolation](https://docs.docker.com/reference/compose-file/interpolation/) — `${VAR}`, nội suy giá trị, escape `$$` và quy tắc nội suy trước merge.
-- [Docker Docs — Environment variables precedence](https://docs.docker.com/compose/how-tos/environment-variables/envvars-precedence/) — ưu tiên của `environment`, `env_file` và image `ENV` bên trong container.
-- [Docker Docs — Set environment variables in containers](https://docs.docker.com/compose/how-tos/environment-variables/set-environment-variables/) — khác biệt giữa biến cấu hình và biến runtime.
-- [Docker Docs — Merge Compose files](https://docs.docker.com/compose/how-tos/multiple-compose-files/merge/) — cách ghép file và giải quyết đường dẫn.
-- [Docker Docs — Manage secrets securely](https://docs.docker.com/compose/how-tos/use-secrets/) — tránh đưa thông tin nhạy cảm vào biến và output cấu hình.
+- [Docker Docs — docker compose config](https://docs.docker.com/reference/cli/docker/compose/config/) — parse, resolve, render configuration, and flags `--quiet`, `--environment`, `--variables`, `--format`.
+- [Docker Docs — Variable interpolation](https://docs.docker.com/compose/how-tos/environment-variables/variable-interpolation/) — variable sources, precedence, expression syntax, and `.env`/`--env-file`.
+- [Compose Specification — Interpolation](https://docs.docker.com/reference/compose-file/interpolation/) — `${VAR}`, value interpolation, `$$` escaping, and pre-merge interpolation rules.
+- [Docker Docs — Environment variables precedence](https://docs.docker.com/compose/how-tos/environment-variables/envvars-precedence/) — precedence of `environment`, `env_file`, and image `ENV` inside containers.
+- [Docker Docs — Set environment variables in containers](https://docs.docker.com/compose/how-tos/environment-variables/set-environment-variables/) — differences between configuration variables and runtime variables.
+- [Docker Docs — Merge Compose files](https://docs.docker.com/compose/how-tos/multiple-compose-files/merge/) — how files are merged and paths resolved.
+- [Docker Docs — Manage secrets securely](https://docs.docker.com/compose/how-tos/use-secrets/) — avoiding sensitive data in variables and config output.

@@ -1,45 +1,45 @@
-# Đo độ trễ dữ liệu từ thời điểm phát sinh tới kết quả
+# Measuring Data Latency from Event Creation to Result Availability
 
-## 1. Bài toán vận hành: dữ liệu đúng nhưng đến muộn
+## 1. Operational Problem: Data Is Correct but Arrives Late
 
-Trong **DATA_PROCESSING**, một pipeline có thể đọc dữ liệu từ ứng dụng, cơ sở dữ liệu, file hoặc message broker; chuẩn hóa, lọc, biến đổi, join, gom nhóm rồi tổng hợp bằng Java Collections, Stream API hoặc hệ thống batch, streaming và xử lý phân tán. Kết quả cuối có thể đúng về giá trị nhưng vẫn **không còn kịp thời** đối với người dùng hoặc dịch vụ downstream.
+In **DATA_PROCESSING**, a pipeline can read data from applications, databases, files, or message brokers; normalize, filter, transform, join, group, and aggregate using Java Collections, the Stream API, or batch, streaming, and distributed processing systems. The final values may be accurate yet **no longer timely** for users or downstream services.
 
-Ví dụ, đơn hàng phát sinh lúc 10:00 nhưng báo cáo doanh thu chỉ nhìn thấy lúc 10:06. Bước `map` và `filter` có thể chỉ mất vài mili-giây; phần lớn thời gian thực tế nằm ở lịch chạy, broker queue, chờ cửa sổ đóng, checkpoint, ghi kho dữ liệu hoặc cập nhật chỉ mục. Chỉ đo thời gian chạy hàm xử lý sẽ không phát hiện vấn đề này.
+For example, an order occurs at 10:00, yet the revenue report only sees it at 10:06. The `map` and `filter` steps may take only a few milliseconds; most of the actual time is spent in scheduling delays, broker queues, waiting for windows to close, checkpoints, writing to the data store, or refreshing indexes. Measuring only the execution time of processing functions will miss this issue.
 
-Chủ đề của chương **Quan sát và vận hành** là đo và duy trì **độ trễ dữ liệu từ thời điểm phát sinh tới kết quả có thể sử dụng**. Sau bài học, người học có thể:
+The focus of **Operations and Observability** here is measuring and maintaining **data latency from event occurrence to usable results**. After this lesson, learners can:
 
-- Định nghĩa chính xác mốc phát sinh, tiếp nhận, xử lý, commit và kết quả khả dụng.
-- Tính độ trễ toàn luồng cùng các phần cấu thành, không nhầm với thời gian chạy một công đoạn.
-- Đo **data freshness**, phát hiện nguồn im lặng, backlog và dữ liệu chưa có đầu ra.
-- Thu thập metric, log, trace với giới hạn cardinality và nhận diện vấn đề lệch đồng hồ.
-- Thiết kế ngưỡng cảnh báo, truy nguyên sự cố, xác minh phục hồi cho batch, streaming và pipeline phân tán.
-- Kiểm tra rằng phép đo không bỏ sót dữ liệu bị lọc, retry, late event, backfill hoặc lỗi sink.
+- Precisely define occurrence, ingestion, processing, commit, and result visibility milestones.
+- Compute end-to-end latency and its components without confusing them with a single stage's runtime.
+- Measure **data freshness**, detect silent sources, backlogs, and missing outputs.
+- Collect metrics, logs, and traces with bounded cardinality and identify clock skew issues.
+- Design alert thresholds, trace incidents, and verify recovery for batch, streaming, and distributed pipelines.
+- Verify that measurements do not ignore filtered records, retries, late events, backfills, or sink failures.
 
-## 2. Vẽ dòng thời gian và đặt tên cho từng mốc
+## 2. Timeline Diagram and Milestone Naming
 
-Trước khi gắn instrumentation, cần có sơ đồ các mốc mà nhóm phát triển và nhóm vận hành cùng hiểu:
+Before adding instrumentation, establish a milestone diagram shared by both development and operations teams:
 
 ```mermaid
 flowchart LR
-    A["t0: sự kiện phát sinh"] --> B["t1: nguồn phát / publish"]
-    B --> C["t2: pipeline tiếp nhận"]
-    C --> D["t3: xử lý hoàn tất"]
-    D --> E["t4: sink xác nhận commit"]
-    E --> F["t5: kết quả đọc được"]
+    A["t0: event occurred"] --> B["t1: source emit / publish"]
+    B --> C["t2: pipeline ingest"]
+    C --> D["t3: processing complete"]
+    D --> E["t4: sink confirms commit"]
+    E --> F["t5: result readable"]
 ```
 
-| Mốc | Tên gợi ý | Ý nghĩa | Ai thường tạo timestamp? |
+| Milestone | Suggested name | Meaning | Who typically generates the timestamp? |
 | --- | --- | --- | --- |
-| `t0` | `occurredAt` / event time | Thời điểm sự kiện xảy ra theo hợp đồng nghiệp vụ | Hệ thống nguồn hoặc thiết bị phát sự kiện |
-| `t1` | `publishedAt` | Bản ghi được phát hoặc được xác nhận vào nguồn phân phối | Producer/CDC connector/broker tùy định nghĩa |
-| `t2` | `ingestedAt` | Pipeline nhận được bản ghi để bắt đầu xử lý | Consumer/source operator |
-| `t3` | `processedAt` | Hoàn thành bước biến đổi, join, tổng hợp thuộc phạm vi đo | Worker |
-| `t4` | `committedAt` | Sink xác nhận kết quả được ghi bền vững theo hợp đồng | Database/transaction/sink writer |
-| `t5` | `visibleAt` | Truy vấn/downstream có thể quan sát kết quả mới | Cơ chế xác minh visibility hoặc downstream |
+| `t0` | `occurredAt` / event time | Time the event happened per business contract | Source system or emitting device |
+| `t1` | `publishedAt` | Record emitted or confirmed in the distribution source | Producer/CDC connector/broker depending on definition |
+| `t2` | `ingestedAt` | Pipeline receives the record to begin processing | Consumer/source operator |
+| `t3` | `processedAt` | Transform, join, and aggregation within measurement scope complete | Worker |
+| `t4` | `committedAt` | Sink confirms the result is durably persisted per contract | Database/transaction/sink writer |
+| `t5` | `visibleAt` | Queries/downstream can observe the new result | Visibility probe or downstream verification |
 
-Không phải mọi pipeline đều có đủ sáu mốc. Hãy mô tả **mốc nào có thật, mốc nào được suy ra**, và trường hợp nào kết quả chỉ khả dụng sau refresh index, materialized view, batch publish hoặc checkpoint. Nếu API ghi thành công nhưng dữ liệu phải đợi thêm 20 giây mới xuất hiện trong báo cáo, `committedAt` và `visibleAt` khác nhau đáng kể.
+Not every pipeline has all six milestones. Document **which milestones are real and which are inferred**, and when results only become usable after index refreshes, materialized view updates, batch publishing, or checkpoints. If an API write succeeds but data takes another 20 seconds to appear in reports, `committedAt` and `visibleAt` differ significantly.
 
-Tất cả công thức dưới đây chỉ có ý nghĩa khi hai mốc nằm trên cùng đường nhân quả và cơ chế timestamp đủ tin cậy:
+All formulas below are meaningful only when both milestones lie on the same causal path and timestamps are sufficiently reliable:
 
 ```text
 Source-to-visible latency  = t5 - t0
@@ -50,96 +50,96 @@ Commit delay               = t4 - t3
 Visibility delay           = t5 - t4
 ```
 
-Các khoảng có thể chồng lấp trong pipeline bất đồng bộ hoặc một output được tạo từ nhiều input. Khi đó không được cộng duration các worker riêng lẻ rồi coi là latency đầu-cuối; phải đo trực tiếp mốc bắt đầu và kết thúc của đơn vị nghiệp vụ đang xét.
+Intervals can overlap in asynchronous pipelines or when one output derives from multiple inputs. In those cases, do not sum individual worker durations and call it end-to-end latency; measure the start and end milestones of the business unit under observation directly.
 
-### Ví dụ đối soát số đo
+### Measurement Reconciliation Example
 
-Giả sử một sự kiện đơn hàng có các mốc UTC như sau:
+Suppose an order event has the following UTC milestones:
 
-| Mốc | Timestamp | Hiệu so với mốc trước |
+| Milestone | Timestamp | Difference from previous |
 | --- | --- | ---: |
-| Phát sinh `t0` | 10:00:00.000 | — |
-| Publish `t1` | 10:00:00.090 | 90 ms |
-| Ingest `t2` | 10:00:00.160 | 70 ms |
-| Xử lý xong `t3` | 10:00:00.260 | 100 ms |
+| Occurred `t0` | 10:00:00.000 | — |
+| Published `t1` | 10:00:00.090 | 90 ms |
+| Ingested `t2` | 10:00:00.160 | 70 ms |
+| Processed `t3` | 10:00:00.260 | 100 ms |
 | Sink commit `t4` | 10:00:00.340 | 80 ms |
-| Đọc được `t5` | 10:00:00.420 | 80 ms |
+| Visible `t5` | 10:00:00.420 | 80 ms |
 
-Source-to-visible là **420 ms**. Nếu chỉ đo `t3 - t2`, nhóm phát triển báo **100 ms**, bỏ sót 320 ms ở phần phát, chuyển, commit và visibility. Với pipeline tuần tự, tổng các khoảng liên tiếp của **chính sự kiện đó** bằng 420 ms; không được áp dụng phép cộng tương tự cho p95/p99 của từng công đoạn trên nhiều sự kiện khác nhau.
+Source-to-visible is **420 ms**. Measuring only `t3 - t2` leads developers to report **100 ms**, missing 320 ms in publishing, delivery, commit, and visibility. For a sequential pipeline, consecutive intervals of **that exact event** sum to 420 ms; never apply the same summation to per-stage p95/p99 across different events.
 
-## 3. Sự kiện phát sinh là lúc nào? Chốt hợp đồng với nguồn
+## 3. When Did the Event Occur? Agree on the Source Contract
 
-Độ trễ source-to-visible phụ thuộc nhiều vào tính đúng của `t0`. Các nguồn có cách định nghĩa “phát sinh” khác nhau:
+Source-to-visible latency depends heavily on the accuracy of `t0`. Different sources define "occurrence" differently:
 
-| Loại nguồn | `t0` có thể là | Điều cần lưu ý |
+| Source type | `t0` can be | Things to watch out for |
 | --- | --- | --- |
-| API giao dịch | Lúc nghiệp vụ được xác nhận hoặc transaction commit | Không lấy thời gian UI mở form hay thời gian worker nhận request nếu không đúng nghiệp vụ |
-| CDC từ database | Thời điểm transaction nguồn commit hoặc mốc thay đổi đã quy ước | Timestamp sự kiện CDC, timestamp connector đọc và timestamp broker khác nhau |
-| Thiết bị/IoT | Lúc cảm biến đo giá trị | Đồng hồ thiết bị có thể lệch, mất mạng hoặc gửi dữ liệu tồn |
-| Kafka/event bus | Thời điểm producer tạo sự kiện theo hợp đồng | Broker timestamp có thể là create time hoặc log append time tùy cấu hình |
-| File/batch | Thời điểm nghiệp vụ của từng dòng, hoặc lúc hoàn tất file nếu chỉ biết ở cấp file | Mốc chạy batch thường muộn hơn thời điểm dữ liệu thực tế xuất hiện |
-| Backfill | Thời điểm sự kiện lịch sử thực sự diễn ra | Tuổi dữ liệu có thể nhiều ngày, dù job replay chỉ mất vài giây |
+| Transactional API | When the business action is confirmed or transaction commits | Do not use UI form open time or worker request receipt time if it misrepresents business time |
+| Database CDC | Source transaction commit time or agreed change point | CDC event timestamp, connector read timestamp, and broker timestamp differ |
+| Device/IoT | When the sensor measures the value | Device clocks can drift, lose connectivity, or flush buffered old data |
+| Kafka/event bus | When the producer creates the event per contract | Broker timestamp may be create time or log append time depending on config |
+| File/batch | Business time of each row, or file completion if only file-level is known | Batch run time is typically much later than when data actually appeared |
+| Backfill | When the historical event actually happened | Data age can be days old, even if the replay job takes only seconds |
 
-Nên giữ riêng tối thiểu **business event time**, **source capture/publish time** và **pipeline ingest time**. Trường `eventTime` không phải một đồng hồ vạn năng: backfill xảy ra hôm nay có thể chứa giao dịch từ năm trước; một nguồn chỉ lưu ngày nghiệp vụ không thể tạo timestamp chính xác đến mili-giây.
+Keep at least **business event time**, **source capture/publish time**, and **pipeline ingest time** separate. An `eventTime` field is not a universal clock: a backfill running today can contain transactions from last year; a source storing only a business date cannot yield millisecond-precision timestamps.
 
-Khuyến nghị đặt tên trường có nghĩa rõ ràng, lưu UTC dưới dạng `Instant` khi có thời điểm tuyệt đối và ghi rõ timezone nghiệp vụ khi cần phân nhóm theo ngày. Không lấy `LocalDateTime` không gắn timezone rồi trừ hai giá trị ở các máy khác nhau. Nếu chỉ có event date hoặc timestamp độ phân giải phút, phải ghi rõ độ bất định khi báo cáo latency.
+Recommend clear field names, store UTC as `Instant` for absolute timestamps, and document the business timezone when grouping by day. Never take two timezone-less `LocalDateTime` values from different machines and subtract them. If only an event date or minute-resolution timestamp exists, state the uncertainty when reporting latency.
 
-## 4. Ba đại lượng dễ nhầm: độ trễ, tuổi dữ liệu và độ mới kết quả
+## 4. Three Easily Confused Quantities: Latency, Data Age, and Freshness
 
-**Độ trễ theo từng sự kiện (event latency)** trả lời: một sự kiện cụ thể mất bao lâu từ lúc phát sinh đến khi kết quả tương ứng khả dụng?
+**Event latency** answers: how long did a specific event take from occurrence until its corresponding result became available?
 
-**Tuổi dữ liệu (data age)** trả lời: tại thời điểm quan sát, dữ liệu đang xem đã cũ bao lâu so với mốc nghiệp vụ gốc?
+**Data age** answers: at the time of observation, how old is the data being viewed relative to its original business timestamp?
 
-**Độ mới của kết quả (freshness)** trả lời: kết quả hiện được phục vụ đã bắt kịp nguồn đến thời điểm nào? Một số hệ thống đo bằng watermark, source offset/commit position hoặc timestamp mới nhất có bằng chứng đã xử lý hoàn tất, không nhất thiết bằng timestamp mới nhất xuất hiện trong một record.
+**Result freshness** answers: up to what source timestamp has the currently served result caught up? Some systems measure this using watermarks, source offsets/commit positions, or the latest timestamp proven fully processed—not necessarily the newest timestamp appearing in a single record.
 
-| Metric | Công thức minh họa | Diễn giải |
+| Metric | Illustrative formula | Interpretation |
 | --- | --- | --- |
-| `event_to_visible_seconds` | `visibleAt - occurredAt` | Mất bao lâu để kết quả của sự kiện trở nên khả dụng |
-| `ingest_to_commit_seconds` | `committedAt - ingestedAt` | Mất bao lâu trong phần pipeline đo được |
-| `data_age_seconds` | `now - occurredAt` của dữ liệu đang được đọc | Tuổi dữ liệu hiện tại; tăng khi xem lại dữ liệu cũ |
-| `freshness_lag_seconds` | `now - latest_completely_visible_source_time` | Kết quả còn tụt sau nguồn bao lâu, nếu mốc bao phủ thật sự tin cậy |
-| `source_silence_seconds` | `now - last_source_event_seen_at` | Nguồn không phát hoặc không có dữ liệu mới bao lâu |
-| `processing_backlog` | Số phần tử/offset còn chờ xử lý | Áp lực tồn đọng, không tự quy đổi thành giây |
+| `event_to_visible_seconds` | `visibleAt - occurredAt` | How long it took for the event's result to become available |
+| `ingest_to_commit_seconds` | `committedAt - ingestedAt` | Time spent within the measured pipeline portion |
+| `data_age_seconds` | `now - occurredAt` of data currently being read | Current data age; increases when reading older data |
+| `freshness_lag_seconds` | `now - latest_completely_visible_source_time` | How far results lag behind the source, if coverage milestone is truly trustworthy |
+| `source_silence_seconds` | `now - last_source_event_seen_at` | How long the source has emitted no new data |
+| `processing_backlog` | Number of items/offsets waiting to be processed | Pending work pressure, does not convert directly into seconds |
 
-**Bẫy quan trọng:** `max(eventTime)` của các record đã nhìn thấy **không bảo đảm** rằng mọi record có `eventTime` nhỏ hơn đều đã được xử lý. Nếu một bản ghi mới đến trước nhiều bản ghi cũ, chỉ lấy max timestamp rồi báo “fresh” có thể đánh lừa vận hành. Mốc `latest_completely_visible_source_time` cần có hợp đồng bao phủ: ví dụ watermark có ý nghĩa xác định, checkpoint/offset tiến độ trên từng partition và bằng chứng sink đã commit.
+**Critical trap:** `max(eventTime)` of observed records **does not guarantee** that all records with smaller `eventTime` have been processed. If a newer record arrives ahead of many older records, taking just the max timestamp and reporting "fresh" can mislead operations. `latest_completely_visible_source_time` requires a coverage contract: e.g., a deterministic watermark, per-partition progress checkpoints/offsets, and evidence of sink commit.
 
-Một nguồn hoàn toàn không có sự kiện mới cũng có thể khiến `now - last_event_time` tăng mãi, dù pipeline vẫn khỏe. Phải phân biệt **nguồn im lặng bình thường**, **nguồn ngừng gửi bất thường** và **pipeline kẹt** bằng heartbeat, lịch phát dự kiến, thời điểm quan sát từ broker và SLA của từng nguồn. Không có một biểu thức freshness duy nhất đúng cho mọi nguồn.
+A source with genuinely no new events can also cause `now - last_event_time` to grow indefinitely even while the pipeline is healthy. Distinguish **normally quiet sources**, **abnormally stopped sources**, and **stuck pipelines** using heartbeats, expected emission schedules, broker observation times, and per-source SLAs. No single freshness expression fits every source.
 
-## 5. Đồng hồ: đo duration trong máy và timestamp qua nhiều máy
+## 5. Clocks: Measuring Duration Locally vs. Timestamps Across Machines
 
-Java có hai nhóm đồng hồ sử dụng khác nhau:
+Java has two distinct clock groups:
 
-- `System.nanoTime()` phù hợp đo **khoảng thời gian** của một đoạn thực thi trong một JVM: `long elapsed = System.nanoTime() - start`. Không diễn giải số nano là timestamp UTC, không trừ giữa hai process khác nhau.
-- `Instant.now()` hoặc `Clock.instant()` phù hợp gắn **thời điểm UTC** vào event/log ở ranh giới dịch vụ. Khi trừ timestamp từ các máy khác nhau, độ chính xác phụ thuộc clock synchronization và độ chính xác của từng nguồn.
+- `System.nanoTime()` is suited for measuring **elapsed duration** of an execution segment within a single JVM: `long elapsed = System.nanoTime() - start`. Do not interpret nanoseconds as UTC timestamps, and do not subtract values across two processes.
+- `Instant.now()` or `Clock.instant()` is suited for attaching **UTC timestamps** to events/logs at service boundaries. When subtracting timestamps across different machines, accuracy depends on clock synchronization and each source's precision.
 
-Ví dụ, producer chạy nhanh hơn sink 2 giây. Một sự kiện thực sự mất 200 ms có thể bị đo thành **âm 1,8 giây** nếu lấy trực tiếp hai wall clock. Không được ép mọi duration âm về 0 rồi xem là hợp lệ: làm như vậy che lỗi đồng bộ đồng hồ hoặc hợp đồng timestamp.
+For example, suppose a producer clock runs 2 seconds ahead of the sink. An event that truly took 200 ms could be measured as **negative 1.8 seconds** if subtracting two wall clocks directly. Never clamp negative durations to 0 and treat them as valid: doing so hides clock synchronization bugs or timestamp contract violations.
 
-Cần xây dựng chính sách nhận diện:
+Build a detection policy:
 
-1. Theo dõi tình trạng đồng bộ clock của host và nguồn phát; ghi sai số/offset khi có công cụ hạ tầng hỗ trợ.
-2. Kiểm tra timestamp phát sinh lớn hơn thời điểm nhận một cách bất thường, timestamp không hợp lệ hoặc thứ tự nhân quả bị đảo.
-3. Gắn trạng thái `INVALID_TIMESTAMP`/`CLOCK_SKEW_SUSPECTED` và giữ dấu vết để điều tra; tách khỏi histogram latency hợp lệ theo quy ước.
-4. Không dùng `eventTime` để thay thế timestamp ingest hoặc dùng timestamp ingest để quyết định thứ tự nghiệp vụ nếu hệ thống có version/sequence đáng tin.
-5. Với xử lý qua nhiều worker, dùng trace context liên kết các stage và đo từng duration cục bộ, kết hợp wall clock có kiểm soát tại các mốc biên.
+1. Monitor host and source clock synchronization status; record skew/offset where infrastructure tooling supports it.
+2. Check for occurrence timestamps implausibly later than receipt timestamps, invalid timestamps, or inverted causal order.
+3. Tag `INVALID_TIMESTAMP`/`CLOCK_SKEW_SUSPECTED` and retain traces for investigation; separate them from valid latency histograms per convention.
+4. Do not use `eventTime` as a substitute for ingest timestamp, nor use ingest timestamp to determine business ordering if reliable versions/sequences exist.
+5. Across multiple workers, use trace context to link stages and measure local durations, combined with controlled wall-clock boundary milestones.
 
-Trong Java, tránh dùng `Duration.between` trên hai `LocalDateTime` thuộc timezone khác nhau. Đối với phép đo event-time kéo dài, thao tác bằng `Instant` và chuyển sang timezone nghiệp vụ khi cần hiển thị hoặc gom theo ngày.
+In Java, avoid `Duration.between` on two `LocalDateTime` instances in different timezones. For cross-stage event-time measurements, operate with `Instant` and convert to the business timezone only when displaying or grouping by date.
 
-## 6. Gắn correlation giữa input và kết quả
+## 6. Correlating Input and Output
 
-Với pipeline một sự kiện tạo một kết quả, có thể mang `eventId`/`correlationId` qua quá trình xử lý để biết đầu ra nào ứng với đầu vào nào. Với join/aggregate, một kết quả có thể phụ thuộc **nhiều** sự kiện; phải định nghĩa cách biểu diễn mốc nguồn:
+When a pipeline produces one output per event, carry `eventId`/`correlationId` through processing to map outputs to inputs. With joins/aggregations, one output can depend on **many** events; define how to represent the source milestone:
 
-- **Một-một:** kết quả của `eventId=E123`; latency tính từ `occurredAt(E123)` đến khi kết quả của E123 nhìn thấy.
-- **Một-nhiều:** cùng sự kiện tạo nhiều output; cần chọn lần output đầu, lần cuối, hoặc từng output với correlation tới E123.
-- **Nhiều-một:** kết quả tổng hợp phụ thuộc nhiều event; có thể đo từ **eventTime sớm nhất** (tuổi già nhất), từ **eventTime muộn nhất** (mức sẵn sàng cho cửa sổ), hoặc đo thời gian từ lúc cửa sổ đáng ra có thể kết thúc đến lúc công bố kết quả. Mỗi cách trả lời câu hỏi khác nhau.
-- **Join theo trạng thái:** kết quả phụ thuộc record bên trái và snapshot từ bên phải; cần lưu version/mốc tính hợp lệ của từng nguồn khi phân tích freshness kết quả.
+- **One-to-one:** result for `eventId=E123`; latency measured from `occurredAt(E123)` until E123's result is visible.
+- **One-to-many:** one event yields multiple outputs; choose first output, last output, or each output correlated back to E123.
+- **Many-to-one:** aggregated output depends on many events; can measure from **earliest eventTime** (oldest age), **latest eventTime** (window readiness), or from when the window should have closed to result publication. Each answers a different question.
+- **Stateful join:** output depends on a left-side record and a right-side snapshot; record versions/validity timestamps of both sources when analyzing result freshness.
 
-Ví dụ một window 10:00–10:05 có hàng trăm sự kiện. Một kết quả doanh thu có thể phát lần đầu lúc 10:05:10, rồi được hiệu chỉnh lúc 10:06:00 vì sự kiện đến muộn. Không được tuyên bố “kết quả cuối có latency 10 giây” nếu ở 10:05:10 output vẫn còn có thể thay đổi theo chính sách.
+For example, a 10:00–10:05 window contains hundreds of events. A revenue result may emit initially at 10:05:10, then be revised at 10:06:00 due to a late-arriving event. Do not claim "final result latency is 10 seconds" if at 10:05:10 the output can still change under policy.
 
-Với pipeline phân tán, trace/span giúp nối các đường đi để tìm chỗ chờ trên **critical path**. Span có thể lồng nhau hoặc chạy song song; không cộng tổng duration của tất cả span để ra độ trễ end-to-end. Bản ghi có thể bị fan-out, join lại hoặc bị filter hợp lệ; khi đó correlation và điểm hoàn tất phải phản ánh đúng semantics của nghiệp vụ.
+In distributed pipelines, traces/spans connect paths to locate bottlenecks along the **critical path**. Spans can nest or run in parallel; never sum durations of all spans to get end-to-end latency. Records may fan out, rejoin, or be legitimately filtered; correlation and completion points must reflect actual business semantics.
 
-## 7. Ví dụ Java 17: tính latency theo các mốc đã chuẩn hóa
+## 7. Java 17 Example: Computing Latency Across Standardized Milestones
 
-Ví dụ dưới đây mô phỏng một dữ liệu có event time, publish time, ingest time, sink commit time và thời điểm **đã kiểm chứng đọc được**. Các timestamp phải là mốc đã được ghi nhận từ các thành phần tương ứng; code không tự suy ra visibility chỉ từ việc gửi lệnh ghi.
+The example below models data with event time, publish time, ingest time, sink commit time, and **verified readable** time. Timestamps must be observed milestones from the respective components; the code does not infer visibility merely from issuing a write.
 
 ```java
 import java.time.Duration;
@@ -170,8 +170,8 @@ public class DataFreshnessExample {
         }
     }
 
-    // Dữ liệu có thể bị trễ, nhưng các mốc ghi nhận của cùng
-    // đường đi phải theo thứ tự nếu đồng hồ đủ chính xác.
+    // Data can be delayed, but recorded milestones along the same
+    // path must be ordered if clocks are sufficiently accurate.
     static Map<String, Duration> durations(VisibilityObservation o) {
         if (o.publishedAt().isBefore(o.occurredAt())
                 || o.ingestedAt().isBefore(o.publishedAt())
@@ -212,7 +212,7 @@ public class DataFreshnessExample {
 }
 ```
 
-Kết quả có thể xuất theo thứ tự bất kỳ vì `Map.copyOf` không cam kết thứ tự duyệt:
+Output order may vary because `Map.copyOf` does not guarantee iteration order:
 
 ```text
 source_to_visible = 420 ms
@@ -222,169 +222,169 @@ ingest_to_commit = 180 ms
 commit_to_visible = 80 ms
 ```
 
-Code dùng API Java 17 trở xuống và ném lỗi nếu các mốc không thỏa thứ tự đã chọn. Trong production, một số bản ghi được **backfill** hợp lệ, hoặc nguồn có clock skew, nên không nhất thiết ném lỗi toàn batch: hãy phân loại input, cách ly metric bất thường, ghi số lượng và điều tra. Điều kiện kiểm tra ở đây là một **hợp đồng minh họa**, không bao gồm tất cả khả năng timing của pipeline không đồng bộ.
+The code uses Java 17 APIs and throws an exception if milestones violate the chosen order. In production, some records are valid **backfills**, or sources have clock skew, so you do not necessarily fail an entire batch: classify inputs, isolate anomalous metrics, count them, and investigate. The check here is an **illustrative contract**, not covering every timing possibility of asynchronous pipelines.
 
-Đo thời gian riêng cho `normalize`, `filter`, `join` hoặc `aggregate` bằng `System.nanoTime()` quanh công việc thật sự thực thi (bao gồm terminal operation của Stream API). Những thời gian đó giúp tìm bottleneck **bên trong** pipeline, còn `source_to_visible` đánh giá mức độ kịp thời của kết quả đối với bên sử dụng.
+Measure `normalize`, `filter`, `join`, or `aggregate` individually with `System.nanoTime()` around the actual execution (including the Stream API terminal operation). Those timings pinpoint **internal** pipeline bottlenecks, whereas `source_to_visible` evaluates timeliness for consumers.
 
-## 8. Bắt đúng lúc “kết quả khả dụng”
+## 8. Capturing the True Moment "Results Are Available"
 
-Thành công của một lời gọi ghi chưa chắc là kết quả đã phục vụ được. Một số tình huống:
+A write call succeeding does not mean results are servable yet. Several common cases:
 
-| Sink | Mốc commit/ack | Cần xác minh nếu SLA nói “đọc được” |
+| Sink | Commit/ack milestone | What to verify if SLA says "readable" |
 | --- | --- | --- |
-| Database giao dịch | Transaction commit thành công | Query đúng isolation/replica; replication lag có thể còn |
-| Search index | API nhận thao tác cập nhật | Refresh index hoàn tất và search thực sự thấy document/version |
-| Object storage/file | Upload/rename/manifest hoàn tất theo giao thức | Người tiêu thụ nhìn thấy object/manifest hợp lệ và đủ dữ liệu |
-| Broker output topic | Producer nhận xác nhận theo cơ chế cấu hình | Consumer đích đã đọc và áp dụng bản ghi nếu SLA bao gồm downstream |
-| Materialized view | Job đã ghi state hoặc checkpoint | View/endpoint công bố snapshot tương ứng với version hoặc watermark cần đo |
-| Báo cáo batch | File báo cáo được tạo | Manifest/catalog/pointer được công bố và người đọc chọn bản mới |
+| Transactional database | Transaction commit succeeds | Query with proper isolation/replica; replication lag may remain |
+| Search index | API accepts update operation | Index refresh completes and searches actually see the document/version |
+| Object storage/file | Upload/rename/manifest completes per protocol | Consumers see a valid, complete object/manifest |
+| Output broker topic | Producer receives ack per configured setting | Downstream consumer has read and applied the record if SLA includes downstream |
+| Materialized view | Job wrote state or checkpoint | View/endpoint publishes snapshot matching the target version or watermark |
+| Batch report | Report file created | Manifest/catalog/pointer published and readers select the new version |
 
-Chọn một **điểm hoàn tất có thể quan sát**. Nếu hệ thống có nhiều replica, yêu cầu “đọc được trên replica bất kỳ” khác với “đọc được trên leader”. Nếu chỉ đo tới commit vì không có cách thăm dò visibility, hãy đặt tên là `source_to_commit` và công bố giới hạn; không gắn nhãn `source_to_visible` khi chưa đo thực sự.
+Choose an **observable completion point**. If a system has multiple replicas, "readable on any replica" differs from "readable on the leader." If you only measure up to commit because visibility cannot be probed, name it `source_to_commit` and document the limitation; do not label it `source_to_visible` when visibility was not actually measured.
 
-Không nhất thiết poll mỗi bản ghi cho tới khi thấy kết quả: chi phí thăm dò có thể làm hệ thống chậm. Có thể dùng sampling, synthetic canary với dữ liệu không nhạy cảm, change notification hoặc ack của downstream. Khi visibility được đo bằng poll mỗi 500 ms, độ phân giải quan sát cũng chỉ ở mức liên quan tới chu kỳ đó; cần ghi sai số và giới hạn.
+You do not have to poll every single record until it appears: polling overhead can slow the system down. Use sampling, synthetic canaries with non-sensitive data, change notifications, or downstream acks. When visibility is polled every 500 ms, observation resolution is bounded by that cycle; document the margin of error and limits.
 
-## 9. Batch: freshness phải tính cả thời gian chờ lịch chạy
+## 9. Batch: Freshness Must Include Schedule Wait Time
 
-Với batch, có thể ghi mốc ở **cấp file/job** và **cấp bản ghi**, nhưng hai loại đo không giống nhau:
+In batch, milestones can be recorded at **file/job level** and **record level**, though the two measurements differ:
 
 ```text
-Dữ liệu phát sinh -> nguồn tích lũy -> chờ lịch batch
-                 -> đọc/biến đổi/join/tổng hợp
-                 -> ghi output -> publish báo cáo
+Data occurs -> accumulates at source -> waits for batch schedule
+            -> read/transform/join/aggregate
+            -> write output -> publish report
 ```
 
-Ví dụ file giao dịch có bản ghi từ 09:00, batch được lên lịch 10:00, bắt đầu 10:03, hoàn thành commit lúc 10:05 và báo cáo đọc được lúc 10:06. Job duration khoảng 3 phút, nhưng bản ghi 09:00 có source-to-visible **66 phút**. Đây là lý do chỉ theo dõi thời gian chạy job có thể che khuất data freshness không đạt.
+For example, a transaction file contains records from 09:00, the batch is scheduled for 10:00, starts at 10:03, finishes committing at 10:05, and the report becomes readable at 10:06. Job duration is about 3 minutes, yet the 09:00 record has a source-to-visible latency of **66 minutes**. That is why monitoring only job runtime can conceal missed data freshness.
 
-Các metric nên có:
+Recommended metrics:
 
-- `scheduled_to_start_seconds`: job bị trì hoãn trong scheduler bao lâu.
-- `source_to_batch_start_seconds` hoặc tuổi bản ghi đầu vào theo phân bố: dữ liệu đã chờ trước khi job bắt đầu.
-- `batch_job_duration_seconds`: thời gian thực thi, kèm record count, bytes và schema.
-- `batch_publish_delay_seconds`: từ lúc job hoàn thành đến khi snapshot/report hiện ra.
-- `oldest_input_age_at_publish_seconds` và mốc bao phủ dữ liệu: kết quả được công bố bao gồm dữ liệu đến thời điểm nào.
+- `scheduled_to_start_seconds`: how long the job waited in the scheduler.
+- `source_to_batch_start_seconds` or distribution of input record ages: how long data waited before the job started.
+- `batch_job_duration_seconds`: execution time, along with record count, bytes, and schema.
+- `batch_publish_delay_seconds`: time from job completion until snapshot/report becomes visible.
+- `oldest_input_age_at_publish_seconds` and data coverage milestone: up to what timestamp the published result covers data.
 
-Nếu chỉ có timestamp file, không có từng event time, hãy báo cáo latency ở **độ hạt file/job**; không tự tạo độ chính xác cấp bản ghi. Với incremental batch, nên lưu tiến độ source offset/watermark và lần chạy gần nhất thành công để phát hiện job hoàn thành nhưng thực tế không ingest được dữ liệu mới.
+If only file timestamps are available without per-record event times, report latency at **file/job granularity**; do not fabricate record-level precision. For incremental batches, store source offset/watermark progress and last successful run time to detect jobs that complete without actually ingesting new data.
 
-## 10. Streaming: queue, watermark, late event và checkpoint
+## 10. Streaming: Queues, Watermarks, Late Events, and Checkpoints
 
-Streaming vận hành liên tục nên latency phụ thuộc cả tốc độ đến và khả năng xử lý bền vững:
+Streaming runs continuously, so latency depends on both arrival rate and sustainable processing capacity:
 
-- **Ingest lag:** message đã có ở broker nhưng consumer chưa đọc; đo theo offset/time khi nền tảng hỗ trợ.
-- **Queue wait/backpressure:** dữ liệu đã nhận nhưng chưa được worker xử lý; tăng khi bottleneck ở stage sau.
-- **State/window wait:** phép tổng hợp phải đợi watermark hoặc điều kiện nghiệp vụ trước khi chốt kết quả.
-- **Checkpoint/commit:** việc snapshot state và công bố output có thể làm tăng latency theo chu kỳ.
-- **Late data:** event tới sau ngưỡng watermark có thể bị bỏ, đưa sang side output hoặc hiệu chỉnh kết quả, tùy chính sách.
+- **Ingest lag:** messages present in the broker not yet read by the consumer; measure by offset/time where supported.
+- **Queue wait/backpressure:** data received but not yet processed by workers; rises when downstream stages bottleneck.
+- **State/window wait:** aggregations must wait for a watermark or business condition before finalizing results.
+- **Checkpoint/commit:** snapshotting state and committing output can introduce periodic latency spikes.
+- **Late data:** events arriving past the watermark threshold may be dropped, routed to side output, or trigger result corrections depending on policy.
 
-**Event time** và **processing time** khác nhau. Một event 10:03 tới lúc 10:07 vẫn có thể thuộc cửa sổ 10:00–10:05; nếu policy cho phép late update, kết quả cửa sổ có thể thay đổi sau 10:05. Phải ghi rõ:
+**Event time** and **processing time** differ. An event from 10:03 arriving at 10:07 may still belong to the 10:00–10:05 window; if policy permits late updates, window output can change after 10:05. Specify:
 
-1. `first_result_latency`: khoảng thời gian từ mốc được chọn đến output đầu tiên.
-2. `final_result_latency`: khoảng thời gian đến khi window đóng và kết quả cuối khả dụng.
-3. `lateness_seconds`: mức trễ đến của sự kiện so với event time/watermark theo định nghĩa.
-4. `late_dropped_total`, `late_updated_total` và số lượng side-output/quarantine.
-5. `watermark_progress` và độ trễ từng partition; watermark không tự chứng minh sink đã commit output.
+1. `first_result_latency`: duration from the chosen baseline to first output emission.
+2. `final_result_latency`: duration until the window closes and the final result is available.
+3. `lateness_seconds`: how late an event arrived relative to event time/watermark as defined.
+4. `late_dropped_total`, `late_updated_total`, and side-output/quarantine counts.
+5. `watermark_progress` and per-partition lag; watermarks alone do not prove the sink committed output.
 
-Với output aggregate, không áp dụng máy móc thời gian của **một event** cho cả window. Cần chọn mốc như window end, nguồn đã hoàn tất tới watermark nào hoặc record có event time muộn nhất được bao phủ, rồi ghi rõ chính sách.
+For aggregated outputs, do not mechanically apply a **single event's** timestamp to an entire window. Pick a milestone such as window end, the watermark up to which the source is complete, or the latest contributing event time covered, and document the policy.
 
-Một pipeline có thể đạt processing latency 5 ms nhưng final-window latency 60 giây vì cố ý đợi allowed lateness. Điều đó có thể **đúng theo thiết kế**; SLO phải phù hợp với mốc và semantics đã được yêu cầu.
+A pipeline can achieve 5 ms processing latency yet 60-second final-window latency because it intentionally waits for allowed lateness. That can be **correct by design**; SLOs must align with the required milestones and semantics.
 
-## 11. Distributed processing và dữ liệu đến từ nhiều nguồn
+## 11. Distributed Processing and Multi-Source Data
 
-Khi join dữ liệu từ nhiều nguồn, độ trễ kết quả thường bị chi phối bởi nhánh chậm hoặc thao tác đồng bộ cuối:
+When joining data across multiple sources, result latency is often governed by the slowest branch or final synchronization step:
 
 ```mermaid
 flowchart LR
-    A["Order stream"] --> J["Join theo key/time"]
+    A["Order stream"] --> J["Join by key/time"]
     B["Customer state"] --> J
     J --> T["Transform"]
     T --> G["Aggregate / materialize"]
-    G --> V["Kết quả khả dụng"]
+    G --> V["Result visible"]
 ```
 
-Nếu `Order` đã tới từ 10:00:01, còn trạng thái `Customer` cần thiết mãi 10:00:20 mới có, kết quả join không thể hình thành đầy đủ trước khi nguồn thứ hai sẵn sàng. Hệ thống nên có metric **tiến độ theo từng input**, thời gian chờ join/buffer, kích thước state và số record timeout/missing key.
+If an `Order` arrives at 10:00:01 while the needed `Customer` state arrives at 10:00:20, the complete join result cannot form until the second source is ready. The system should expose **per-input progress metrics**, join/buffer wait times, state size, and timeout/missing-key counts.
 
-Với xử lý phân tán, cần phân tích theo partition, worker và node. Một partition nóng hoặc một nhánh dữ liệu chậm có thể kéo dài end-to-end trong khi metric trung bình toàn cụm vẫn tốt. Tracing liên kết với data lineage có thể cho biết record nào đi qua stage nào; tuy nhiên không đưa `eventId` hay `customerId` làm nhãn Prometheus vì cardinality tăng mạnh.
+In distributed processing, analyze by partition, worker, and node. A hot partition or slow branch can stretch end-to-end latency while cluster-wide averages still look good. Tracing linked with data lineage shows which records traversed which stages; however, do not use `eventId` or `customerId` as Prometheus labels because cardinality explodes.
 
-Khi fan-in tạo kết quả từ nhiều input, có thể công bố cả:
+When fan-in builds an output from multiple inputs, you can publish all of:
 
-- `source_coverage_time`: mốc nguồn mà kết quả có thể khẳng định đã bao phủ **đầy đủ**.
-- `oldest_contributing_event_time`: tuổi lớn nhất của input tham gia.
-- `newest_contributing_event_time`: input mới nhất tham gia.
-- `materialization_time`: mốc kết quả được commit/hiển thị.
+- `source_coverage_time`: source timestamp up to which the output is guaranteed **completely** covered.
+- `oldest_contributing_event_time`: age of the oldest participating input.
+- `newest_contributing_event_time`: newest participating input.
+- `materialization_time`: when the result was committed/made visible.
 
-Những đại lượng này bổ sung nhau. Chỉ nhìn timestamp mới nhất có trong output có thể báo giả rằng kết quả đã bắt kịp nguồn dù một partition khác chưa được xử lý.
+These quantities complement one another. Looking only at the newest timestamp present in the output can falsely suggest results are caught up even while another partition remains unprocessed.
 
-## 12. Mô hình metric, log và trace phục vụ vận hành
+## 12. Metric, Log, and Trace Model for Operations
 
-Một hệ thống quan sát tốt phải trả lời ba câu hỏi: dữ liệu còn chậm bao nhiêu, chậm ở phần nào, và sự chậm đó có làm sai hoặc mất dữ liệu không?
+Good observability must answer three questions: how late is the data, where is it delayed, and is that delay corrupting or losing data?
 
-### Metric gợi ý
+### Suggested Metrics
 
-| Tên metric minh họa | Kiểu | Ý nghĩa |
+| Illustrative metric name | Type | Meaning |
 | --- | --- | --- |
-| `data_event_to_visible_seconds` | Histogram | Phân bố latency của các event có kết quả được xác nhận khả dụng |
-| `data_event_to_commit_seconds` | Histogram | Latency từ event time đến sink commit |
-| `data_ingest_to_commit_seconds` | Histogram | Thời gian pipeline từ ingest đến commit |
-| `data_queue_wait_seconds` | Histogram | Thời gian chờ queue trong pipeline |
-| `data_latest_covered_source_timestamp_seconds` | Gauge | Mốc thời gian nguồn đã được bao phủ đầy đủ theo hợp đồng |
-| `data_latest_visible_result_timestamp_seconds` | Gauge | Thời gian thực mới nhất một kết quả thành công trở nên khả dụng |
-| `data_source_last_seen_timestamp_seconds` | Gauge | Thời gian gần nhất thấy hoạt động/heartbeat của nguồn |
-| `data_input_events_total` | Counter | Số input nhận theo loại và outcome |
-| `data_output_committed_total` | Counter | Số output commit thành công |
-| `data_late_or_invalid_timestamp_total` | Counter | Late/invalid/clock skew theo nhóm hữu hạn |
-| `data_retries_total` / `data_sink_failures_total` | Counter | Retry và lỗi sink |
-| `data_partition_backlog` | Gauge | Backlog theo partition hoặc nhóm phân vùng có kiểm soát |
+| `data_event_to_visible_seconds` | Histogram | Latency distribution for events with confirmed visible results |
+| `data_event_to_commit_seconds` | Histogram | Latency from event time to sink commit |
+| `data_ingest_to_commit_seconds` | Histogram | Pipeline time from ingest to commit |
+| `data_queue_wait_seconds` | Histogram | In-pipeline queue wait time |
+| `data_latest_covered_source_timestamp_seconds` | Gauge | Source timestamp fully covered per contract |
+| `data_latest_visible_result_timestamp_seconds` | Gauge | Most recent wall-clock time a successful result became visible |
+| `data_source_last_seen_timestamp_seconds` | Gauge | Most recent time source activity/heartbeat was observed |
+| `data_input_events_total` | Counter | Input count by type and outcome |
+| `data_output_committed_total` | Counter | Successfully committed output count |
+| `data_late_or_invalid_timestamp_total` | Counter | Late/invalid/clock-skew counts across bounded categories |
+| `data_retries_total` / `data_sink_failures_total` | Counter | Retries and sink errors |
+| `data_partition_backlog` | Gauge | Backlog per partition or controlled partition group |
 
-Đây là tên và hợp đồng **minh họa**, không phụ thuộc một thư viện cụ thể. Chọn đơn vị thống nhất; với hệ metric kiểu Prometheus, latency thường đo bằng **seconds**, còn timestamp tuyệt đối có thể ghi bằng Unix seconds.
+These are **illustrative** names and contracts, independent of any specific library. Use consistent units; in Prometheus-style metric systems, latency is typically measured in **seconds** and absolute timestamps in Unix seconds.
 
-Histogram cần label cardinality thấp, chẳng hạn `pipeline`, `stage`, `source_type`, `outcome`, `environment`. Không dùng `eventId`, `orderId`, timestamp tuyệt đối, địa chỉ email hay raw URL làm label. Correlation ID đặt trong log/trace và áp dụng chính sách sampling, che thông tin nhạy cảm, thời hạn lưu trữ phù hợp.
+Histograms require low-cardinality labels such as `pipeline`, `stage`, `source_type`, `outcome`, `environment`. Do not use `eventId`, `orderId`, absolute timestamps, email addresses, or raw URLs as labels. Place correlation IDs in logs/traces and apply appropriate sampling, sensitive-data masking, and retention policies.
 
-### Log có cấu trúc và trace
+### Structured Logs and Traces
 
-Log cho một lần xử lý nên chứa các trường hữu ích như `traceId`, `pipeline`, `stage`, `sourcePartition`, `sourceOffset`, `schemaVersion`, `eventTime`, `ingestedAt`, `resultVersion`, `outcome`, `reason` và duration. Không ghi payload chứa thông tin cá nhân hoặc secret chỉ để quan sát latency.
+Processing logs should carry useful fields such as `traceId`, `pipeline`, `stage`, `sourcePartition`, `sourceOffset`, `schemaVersion`, `eventTime`, `ingestedAt`, `resultVersion`, `outcome`, `reason`, and duration. Do not log payloads containing personal information or secrets just to measure latency.
 
-Span/traces cho biết thời gian stage, network, queue wait, retry, read/write, commit và fan-in. Trong thời điểm lỗi, trace của một vài event chậm giúp tìm critical path; metric tổng hợp cho biết ảnh hưởng đến toàn hệ thống.
+Spans/traces reveal stage, network, queue wait, retry, read/write, commit, and fan-in times. During incidents, traces of a few slow events uncover the critical path; aggregated metrics show system-wide impact.
 
-**Chú ý chi phí:** nếu mỗi record ghi hàng chục log, pipeline có thể tự tạo bottleneck. Dùng metric tổng hợp cho luồng thường, sampling cho traces, log lỗi có điều kiện và chỉ tăng mức chi tiết khi điều tra.
+**Watch overhead:** logging dozens of lines per record can turn observability itself into a bottleneck. Use aggregated metrics for the steady path, sampling for traces, conditional error logging, and elevate verbosity only during active investigation.
 
-## 13. Đánh giá percentile và SLO mà không che giấu dữ liệu mất
+## 13. Evaluating Percentiles and SLOs Without Hiding Lost Data
 
-Giả sử mục tiêu nghiệp vụ là: **ít nhất 99% sự kiện hợp lệ phải có kết quả khả dụng trong vòng 60 giây từ lúc phát sinh**, trong khoảng đánh giá 15 phút. Đây là **SLO giả định** để minh họa, không phải ngưỡng bắt buộc cho mọi pipeline.
+Suppose the business objective is: **at least 99% of eligible events must have visible results within 60 seconds of occurrence**, evaluated over 15-minute windows. This is an **illustrative hypothetical SLO**, not a mandatory threshold for every pipeline.
 
-Định nghĩa rõ tập eligible event: dữ liệu có timestamp hợp lệ, trong loại luồng và trạng thái phải sinh output, không thuộc luồng backfill được đặc cách nếu hợp đồng tách backfill. Với input bị filter hợp lệ, quy định riêng “xử lý xong” theo outcome.
+Clearly define the eligible event set: data with valid timestamps, of a stream type and status expected to produce output, excluding exempted backfill streams if the SLO separates backfills. For legitimately filtered inputs, define "completed" explicitly per outcome.
 
 ```text
-Eligible events  = số sự kiện thuộc phạm vi SLO trong cửa sổ
-On-time events   = số eligible có output thật sự khả dụng <= 60s
-                   kể từ occurredAt
+Eligible events  = number of in-scope SLO events in the window
+On-time events   = number of eligible events with actually visible output <= 60s
+                   from occurredAt
 
 SLI on-time = On-time events / Eligible events
-SLO đạt nếu SLI on-time >= 0,99
+SLO met if SLI on-time >= 0.99
 ```
 
-**Denominator là trọng tâm:** không chỉ lấy các kết quả đã thành công rồi tính phần trăm nhanh. Nếu 10.000 event đến nhưng chỉ 9.000 output thành công, `p99` của 9.000 output có thể rất đẹp trong khi hệ thống đang mất 1.000 event. Cần đo số event **đang pending**, lỗi, timeout, bị từ chối, đi vào DLQ, duplicate và các record bị lọc hợp lệ theo hợp đồng.
+**The denominator is central:** do not take only succeeded outputs and compute fast percentiles. If 10,000 events arrive yet only 9,000 outputs succeed, `p99` over those 9,000 outputs may look great while the system is dropping 1,000 events. Track **pending**, errored, timed-out, rejected, DLQ, duplicate, and contractually filtered records.
 
-Một histogram `source_to_visible` chỉ ghi những sự kiện **đã có kết quả** là cần thiết nhưng không đủ để tính SLI của toàn bộ sự kiện đang chờ. Khi tới deadline 60 giây, sự kiện eligible chưa có output phải được tính là **chưa đạt** trong đánh giá deadline, trừ khi hợp đồng SLO cho phép loại trừ công khai và có lý do kiểm chứng. Cửa sổ đánh giá cần cân nhắc độ trễ ingest/báo cáo metric để tránh kết luận quá sớm.
+A `source_to_visible` histogram recording only events **that already produced output** is necessary but insufficient for computing an SLI across all waiting events. Once the 60-second deadline passes, eligible events still lacking output must count as **missed** in the deadline evaluation, unless the SLO contract explicitly and justifiably excludes them. Evaluation windows must also account for metric ingestion/reporting delay to avoid premature conclusions.
 
-Theo dõi cả p50, p95, p99, max và count trong cửa sổ đo. Không lấy trung bình p99 của từng worker rồi báo là p99 toàn cụm; cần gộp histogram tương thích hoặc tính trên tập sự kiện cùng hợp đồng. Dữ liệu backfill nhiều ngày có thể làm percentile source-to-visible cực lớn; gắn nhãn loại luồng có cardinality thấp để phân tích riêng nhưng không âm thầm xóa các sự kiện ấy khỏi báo cáo.
+Track p50, p95, p99, max, and count within the measurement window. Never average per-worker p99 values and report them as cluster-wide p99; merge compatible histograms or compute over events sharing the same contract. Multi-day backfill data can skew source-to-visible percentiles hugely; use a low-cardinality stream-type label to analyze separately without silently deleting those events from reports.
 
-## 14. Cảnh báo thông minh: kết hợp latency, freshness và tiến độ
+## 14. Smart Alerting: Combining Latency, Freshness, and Progress
 
-Một cảnh báo vận hành chỉ dựa vào p99 có hai điểm mù: không có event nào hoàn tất thì histogram có thể không phát mẫu; và một nguồn im lặng có thể làm hệ thống “trông khỏe” dù không còn dữ liệu mới.
+An operational alert based solely on p99 has two blind spots: if no events complete, the histogram may emit no samples; and a silent source can make the system "look healthy" even though no new data is arriving.
 
-Nên phối hợp các nhóm tín hiệu:
+Combine signal groups:
 
-| Tín hiệu | Điều kiện cần chú ý | Cần đối chiếu |
+| Signal | Condition to watch | Cross-check |
 | --- | --- | --- |
-| p95/p99 source-to-visible | Vượt ngưỡng nhiều cửa sổ liên tiếp | Count, errors, partial outputs, profile event, backfill |
-| Freshness lag theo mốc bao phủ | Tăng liên tục khi nguồn vẫn có dữ liệu | Watermark/offset từng partition, checkpoint, sink visibility |
-| Source silence | Không thấy dữ liệu hoặc heartbeat đúng lịch | Nguồn có thật sự được kỳ vọng phát ở thời điểm đó không |
-| Backlog/consumer lag | Tăng khi input rate cao hơn completed rate | Worker, partition skew, throttling, retry |
-| Sink/index visibility delay | Commit thành công nhưng downstream chưa đọc được | Replication, refresh, cache, version read-after-write |
-| Invalid timestamps | Duration âm hoặc event time tương lai nhiều bất thường | Clock skew, timezone, producer schema |
-| Data quality & completion | Input không đối soát được output/reject; DLQ tăng | Đếm dedup/filter, join cardinality, lỗi parser |
-| Checkpoint & state | Checkpoint lâu/lỗi, state restore chậm | Window latency, rebalance, GC, disk/network |
+| p95/p99 source-to-visible | Exceeds threshold for consecutive windows | Count, errors, partial outputs, event profile, backfills |
+| Freshness lag by coverage milestone | Steadily increasing while source still has data | Per-partition watermark/offset, checkpoints, sink visibility |
+| Source silence | No data or heartbeat seen on schedule | Is the source actually expected to emit at this time? |
+| Backlog/consumer lag | Growing when input rate exceeds completed rate | Workers, partition skew, throttling, retries |
+| Sink/index visibility delay | Commit succeeds yet downstream cannot read it | Replication, refresh, caches, read-after-write versions |
+| Invalid timestamps | Negative durations or implausible future event times | Clock skew, timezone, producer schema |
+| Data quality & completion | Inputs do not reconcile with outputs/rejects; DLQ grows | Dedup/filter counts, join cardinality, parser errors |
+| Checkpoint & state | Slow/failing checkpoints, slow state restore | Window latency, rebalances, GC, disk/network |
 
-Ví dụ biểu thức **PromQL minh họa cho classic histogram**, khi exporter tạo đúng các chuỗi `_bucket` theo quy ước:
+Example **illustrative PromQL expression for classic histograms**, assuming the exporter creates `_bucket` series per convention:
 
 ```promql
 histogram_quantile(
@@ -395,71 +395,71 @@ histogram_quantile(
 )
 ```
 
-Biểu thức này ước lượng p99 **trên các event đã quan sát thấy output** trong 5 phút. Không tự tính số event mất/chờ. Với loại histogram khác, câu truy vấn có thể khác và cần theo tài liệu của hệ thống metric đang dùng.
+This expression estimates p99 **over events whose outputs were observed** within 5 minutes. It does not count lost/pending events. For other histogram types, queries differ and must follow the metric system's documentation.
 
-Một metric freshness minh họa khi `data_latest_covered_source_timestamp_seconds` thật sự là thời điểm **nguồn đã được bao phủ đầy đủ**:
+An illustrative freshness metric when `data_latest_covered_source_timestamp_seconds` truly represents the timestamp up to which the **source is completely covered**:
 
 ```promql
 time() - data_latest_covered_source_timestamp_seconds
 ```
 
-Giá trị này là khoảng cách so với thời gian hiện tại, chịu ảnh hưởng clock skew và đặc tính nguồn. Đối với nguồn không phát liên tục, nó có thể tăng khi mọi thứ vẫn bình thường; phải ghép thêm `last_seen`/heartbeat, lịch phát và tiến độ nguồn. Nếu kết quả đến từ nhiều partition, không dùng `max` của một partition nhanh để che partition đang kẹt; cần điều kiện “mọi partition cần thiết đã tiến tới mốc nào”.
+This value is the distance from current time, affected by clock skew and source characteristics. For non-continuous sources, it can grow while everything is normal; pair it with `last_seen`/heartbeats, emission schedules, and source progress. When results span multiple partitions, do not use `max` of one fast partition to mask a stalled partition; require "all required partitions have advanced to milestone X."
 
-Các ngưỡng cảnh báo thực tế nên dựa trên SLO đã thống nhất, thời gian duy trì vi phạm, số lượng mẫu và mức độ hậu quả. Có thể dùng **burn rate** cho error budget nếu SLI on-time có denominator đáng tin; kết hợp dashboard và quy trình xử lý sự cố thay vì gửi một loạt alert rời rạc cho cùng nút thắt.
+Practical alert thresholds should come from agreed SLOs, breach duration, sample counts, and impact severity. **Burn rate** alerts work well on error budgets if the on-time SLI has a trustworthy denominator; tie alerts to dashboards and incident runbooks rather than firing disconnected pages for the same bottleneck.
 
-## 15. Kiểm thử hệ thống quan sát và tính đúng dữ liệu
+## 15. Testing Observability and Data Correctness
 
-Instrumentation cũng có thể sai. Hãy thiết kế bộ kiểm thử có mốc timestamp và output kỳ vọng, dùng clock inject được trong đơn vị Java, kết hợp integration test trên broker/database/sink.
+Instrumentation can also have bugs. Build test suites with controlled timestamps and expected outputs, using injectable clocks in Java unit tests combined with integration tests across brokers/databases/sinks.
 
-| Ca | Input/kịch bản | Kỳ vọng |
+| Case | Input/scenario | Expectation |
 | --- | --- | --- |
-| E01 – đường đi bình thường | `occurredAt`, `ingestedAt`, `committedAt`, `visibleAt` có quan hệ rõ | Duration đúng và histogram tăng count đúng |
-| E02 – producer clock nhanh | `occurredAt > ingestedAt` vượt ngưỡng chấp nhận | Có invalid timestamp/clock skew signal; không đưa âm vào histogram hợp lệ |
-| E03 – backfill | Event time cách hiện tại nhiều ngày | Phân loại backfill, giữ đầy đủ đối soát; không trộn sai vào SLO realtime |
-| E04 – sink commit chậm | Xử lý Java nhanh, DB commit chậm | `ingest_to_commit` tăng; trace cho thấy commit delay |
-| E05 – index refresh chậm | Sink trả ACK nhưng query chưa nhìn thấy output | `commit_to_visible` tăng; không báo output sẵn dùng sớm |
-| E06 – nguồn im lặng | Không nhận bản ghi và heartbeat dù có lịch phát | Source silence alert; không dựa vào histogram latency rỗng |
-| E07 – duplicate/replay | Cùng `eventId` gửi lại sau restart | Không cộng lại side effect; số event eligible/metric phân loại theo hợp đồng |
-| E08 – late event | Event tới sau watermark/window | Late counter và output cuối theo policy, mốc finalization đúng |
-| E09 – join thiếu dữ liệu | Đầu vào bên trái đợi nguồn bên phải | Truy ra thời gian chờ và missing-key policy |
-| E10 – checkpoint/worker restart | Worker chết sau sink commit trước offset commit | Output, progress và dedup không lệch; metric phục hồi có ý nghĩa |
-| E11 – nhiều partition | Một partition đứng yên, partition khác vẫn tiến | Freshness coverage phản ánh partition chậm; không báo đã bắt kịp |
-| E12 – filtered hợp lệ | Bản ghi không sinh output theo điều kiện filter | Được đếm vào filtered/completed theo đúng hợp đồng, không thành missing output |
+| E01 – normal path | `occurredAt`, `ingestedAt`, `committedAt`, `visibleAt` cleanly ordered | Accurate durations and histogram count increments |
+| E02 – fast producer clock | `occurredAt > ingestedAt` beyond tolerance | Invalid timestamp/clock skew signal emitted; negative values excluded from valid histogram |
+| E03 – backfill | Event time is days in the past | Classified as backfill, full reconciliation kept; not mixed into realtime SLO |
+| E04 – slow sink commit | Fast Java processing, slow DB commit | `ingest_to_commit` rises; trace shows commit delay |
+| E05 – slow index refresh | Sink ACKs yet queries do not see output | `commit_to_visible` rises; output not prematurely reported available |
+| E06 – silent source | No records or heartbeats received despite schedule | Source silence alert; does not rely on empty latency histogram |
+| E07 – duplicate/replay | Same `eventId` resent after restart | No duplicate side effects; eligible count/metrics classified per contract |
+| E08 – late event | Event arrives past watermark/window | Late counter and final output match policy, correct finalization milestone |
+| E09 – missing join data | Left input waits for right source | Wait time and missing-key policy observable |
+| E10 – checkpoint/worker restart | Worker dies after sink commit before offset commit | Outputs, progress, and dedup stay consistent; meaningful recovery metrics |
+| E11 – multi-partition | One partition stalls while others advance | Freshness coverage reflects slow partition; does not report caught up |
+| E12 – legitimately filtered | Record produces no output per filter rule | Counted under filtered/completed per contract, not as missing output |
 
-**Kiểm chứng dữ liệu:** trong batch/stream, số bản ghi đọc khác số bản ghi output nếu filter, join hoặc aggregate có thay đổi cardinality. Cần invariant cho mỗi công đoạn: số accepted/rejected/duplicate; số nhóm; tổng giá trị; key set; phiên bản đã xử lý; offset/checkpoint; kết quả vàng theo event time. Đo độ trễ không được thay thế kiểm thử đúng dữ liệu.
+**Data verification:** in batch/stream, read counts differ from output counts whenever filters, joins, or aggregations change cardinality. Enforce per-stage invariants: accepted/rejected/duplicate counts; group counts; value totals; key sets; processed versions; offsets/checkpoints; golden outputs by event time. Measuring latency must never replace data correctness testing.
 
-Kiểm tra với tải tăng và lỗi downstream: latency metric có còn được ghi khi timeout hay retry nhiều lần? Nếu sink down, đã có cảnh báo không tiến độ và pending quá deadline chưa? Sau khi phục hồi, các sự kiện đến trễ có được đưa vào báo cáo đúng outcome không?
+Test under elevated load and downstream failures: are latency metrics still recorded during timeouts or heavy retries? If the sink goes down, do no-progress and past-deadline-pending alerts fire? After recovery, are late events included in reports with the proper outcome?
 
-## 16. Quy trình điều tra khi freshness vượt ngưỡng
+## 16. Investigation Workflow When Freshness Breaches Threshold
 
-Giả sử dashboard cho biết báo cáo cập nhật chậm hơn 15 phút. Một quy trình vận hành có thể thực hiện theo thứ tự:
+Suppose a dashboard reports updates delayed by over 15 minutes. An operational procedure can proceed in order:
 
-1. **Xác nhận sự cố:** kiểm tra mốc dữ liệu cuối cùng thật sự nhìn thấy, mốc nguồn đã bao phủ, đồng hồ/timezone, loại nguồn và SLO. Xác định đây là thiếu event, nguồn ngừng phát, backfill hay pipeline chậm.
-2. **Kiểm tra nguồn:** có bản ghi mới hoặc heartbeat không; producer/CDC/file delivery có lỗi không; publish rate và timestamp có hợp lệ không.
-3. **Kiểm tra backlog:** consumer lag, queue depth, thời gian chờ, input rate so completed rate; xem từng partition hoặc key nóng, không chỉ trung bình toàn cụm.
-4. **Tìm bottleneck ở stage:** read/normalize/filter/join/group/aggregate, state store, network, JDBC connection, GC và CPU; dùng trace ca chậm để tìm critical path.
-5. **Kiểm tra sink và visibility:** sink write/commit có thành công không; replica/search index/materialized view đã công bố version mới chưa; có pending retry hoặc DLQ không.
-6. **Đối chiếu correctness:** đảm bảo không bỏ event, không trùng side effect, không sai version/window; kiểm tra checkpoint và khả năng replay nếu cần chạy bù.
-7. **Phục hồi có kiểm chứng:** giảm overload/backpressure theo quy trình, sửa nguồn hoặc downstream, để backlog rút dần rồi xác nhận **source coverage, visible output và SLO** đã trở lại mục tiêu.
-8. **Lưu bằng chứng:** incident timeline, phạm vi dữ liệu ảnh hưởng, trace/metric, kết quả đối soát và nguyên nhân để điều chỉnh alert/runbook.
+1. **Confirm the incident:** verify last truly visible data timestamp, covered source milestone, clocks/timezones, source type, and SLO. Determine whether this is missing events, stopped source, backfill, or slow pipeline.
+2. **Check the source:** are new records or heartbeats arriving; are producers/CDC/file deliveries failing; are publish rates and timestamps valid?
+3. **Check backlog:** consumer lag, queue depth, wait times, input rate vs. completed rate; inspect individual partitions or hot keys rather than cluster averages alone.
+4. **Find stage bottlenecks:** read/normalize/filter/join/group/aggregate, state store, network, JDBC connections, GC, and CPU; trace slow samples to pinpoint the critical path.
+5. **Check sink and visibility:** are sink writes/commits succeeding; have replicas/search indexes/materialized views published the new version; are there pending retries or DLQ spikes?
+6. **Verify correctness:** ensure no dropped events, no duplicate side effects, no wrong versions/windows; inspect checkpoints and replay readiness if catch-up is needed.
+7. **Controlled recovery:** relieve overload/backpressure per runbook, fix source or downstream, let backlog drain, and confirm **source coverage, visible output, and SLO** have returned to target.
+8. **Preserve evidence:** incident timeline, affected data scope, traces/metrics, reconciliation results, and root cause to tune alerts/runbooks.
 
-Bảng định hướng chẩn đoán:
+Diagnostic guide table:
 
-| Triệu chứng | Giả thuyết cần kiểm tra | Bằng chứng hữu ích |
+| Symptom | Hypothesis to check | Useful evidence |
 | --- | --- | --- |
-| Source silence tăng, consumer lag thấp | Nguồn không phát, connector hỏng hoặc nguồn chủ động im lặng | Producer/CDC heartbeat, scheduler, file arrival |
-| Consumer lag tăng, CPU cao | Thiếu năng lực xử lý hoặc partition nóng | Tốc độ đến/hoàn thành, partition skew, CPU/throttling |
-| Service time nhỏ, E2E lớn | Queue wait, lịch chạy hoặc visibility chậm | Timeline từng mốc, queue depth, output publish |
-| Sink commit thành công, output chưa đọc được | Replica/index refresh, cache, catalog publish | Read-after-write probe, replica lag, manifest version |
-| p99 giảm nhưng số output giảm | Error/timeout/rejection không được tính vào mẫu | Eligible input, completed, DLQ, retry và data quality |
-| Watermark đứng, nhiều event mới vẫn được đọc | Partition idle, event-time skew hoặc checkpoint | Watermark/partition tiến độ, late count, state/restore |
-| Latency âm hoặc bất thường nhiều ngày | Clock skew, timezone, backfill, timestamp format | Producer/host clock status, schema, eventTime contract |
+| Source silence grows, consumer lag low | Source not emitting, broken connector, or expected quiet period | Producer/CDC heartbeat, scheduler, file arrival |
+| Consumer lag grows, CPU high | Insufficient capacity or hot partition | Ingress/completion rate, partition skew, CPU/throttling |
+| Small service time, large E2E | Queue wait, schedule delay, or slow visibility | Per-milestone timeline, queue depth, output publish |
+| Sink commit succeeds, output unreadable | Replica/index refresh, cache, catalog publish | Read-after-write probe, replica lag, manifest version |
+| p99 drops while output count drops | Errors/timeouts/rejections omitted from samples | Eligible input, completed, DLQ, retries, and data quality |
+| Watermark stuck while new events keep reading | Idle partition, event-time skew, or checkpoint issue | Per-partition watermark progress, late counts, state/restore |
+| Negative latency or multi-day anomaly | Clock skew, timezone, backfill, timestamp format | Producer/host clock status, schema, eventTime contract |
 
-Không mặc định “tăng worker” là biện pháp đầu tiên. Nếu nút thắt ở sink hoặc nguồn gửi dữ liệu muộn, tăng worker có thể làm tình hình xấu hơn. Đưa ra thay đổi dựa trên chỗ đang chi phối độ trễ và đo lại cả hiệu năng lẫn kết quả nghiệp vụ.
+Do not default to "add more workers" as the first response. If the bottleneck is at the sink or late source delivery, adding workers can make matters worse. Base changes on what actually dominates latency and re-measure both performance and business results.
 
-## 17. Bài thực hành: từ timeline đến quyết định vận hành
+## 17. Practice Exercise: From Timeline to Operational Decisions
 
-Một pipeline nhận sự kiện thanh toán, chuẩn hóa, join thông tin khách hàng rồi tổng hợp doanh thu. Sau khi sinh event lúc **11:00:00.000 UTC**, hệ thống ghi:
+A pipeline receives payment events, normalizes them, joins customer info, and aggregates revenue. After an event occurs at **11:00:00.000 UTC**, the system records:
 
 ```text
 occurredAt    = 11:00:00.000
@@ -470,34 +470,34 @@ committedAt   = 11:00:02.400
 visibleAt     = 11:00:03.400
 ```
 
-Yêu cầu thực hành:
+Practice tasks:
 
-1. Tính source-to-visible, publish delay, delivery delay, ingest-to-commit và commit-to-visible theo mili-giây.
-2. Nếu SLO yêu cầu 99% kết quả khả dụng trong vòng 2 giây, bản ghi này có đạt không? Vì sao chỉ đọc processing service time không đủ?
-3. Kết quả được ghi vào database lúc 11:00:02.400 nhưng search index cập nhật muộn. Metric nào giúp tách vấn đề sink commit và visibility?
-4. Nếu nguồn đột ngột không phát bản ghi trong 30 phút và histogram trống, cần metric/cảnh báo nào để nhận diện sự cố?
-5. Nếu pipeline xử lý dữ liệu sự kiện của hôm qua do backfill, có nên trộn trực tiếp vào SLO realtime theo event time không? Những chỉ số nào vẫn phải bảo toàn?
-6. Nếu kết quả là tổng hợp cửa sổ 5 phút, nên chọn ranh giới nào khi công bố latency của kết quả **cuối**, và làm sao chứng minh mọi partition cần thiết đã được bao phủ?
+1. Compute source-to-visible, publish delay, delivery delay, ingest-to-commit, and commit-to-visible in milliseconds.
+2. If the SLO requires 99% of results visible within 2 seconds, does this record meet it? Why is looking only at processing service time insufficient?
+3. Results are written to the database at 11:00:02.400, yet the search index updates slowly. Which metric separates sink commit issues from visibility issues?
+4. If the source suddenly stops emitting records for 30 minutes and the histogram is empty, which metric/alert detects the incident?
+5. If the pipeline processes yesterday's events due to a backfill, should those be mixed directly into the realtime event-time SLO? Which numbers must still be preserved?
+6. If the output is a 5-minute window aggregation, which boundary should be used when publishing **final** result latency, and how do you prove all required partitions were covered?
 
-**Đối chiếu:** source-to-visible = **3.400 ms**; publish delay = **100 ms**; delivery delay = **2.000 ms**; ingest-to-commit = **300 ms**; commit-to-visible = **1.000 ms**. Bản ghi này không đạt deadline 2 giây, dù bước xử lý `processedAt - ingestedAt` chỉ **80 ms**. Cần kiểm tra delivery/broker lag và index refresh. Nếu 99% trong 2 giây là mục tiêu trên **tập sự kiện**, một sự kiện vi phạm chưa đủ kết luận toàn bộ cửa sổ SLO thất bại; phải tính đúng mẫu số, trường hợp pending và số sự kiện đúng hạn.
+**Reference check:** source-to-visible = **3,400 ms**; publish delay = **100 ms**; delivery delay = **2,000 ms**; ingest-to-commit = **300 ms**; commit-to-visible = **1,000 ms**. This record misses the 2-second deadline, even though processing `processedAt - ingestedAt` was only **80 ms**. Investigate delivery/broker lag and index refresh. Since 99% within 2 seconds is an **event-set** target, one violating event does not automatically fail the entire SLO window; compute the proper denominator, pending cases, and on-time event count.
 
-Nguồn im lặng cần heartbeat/lịch phát để phân biệt bình thường với bất thường. Backfill cần phân loại, ghi latency và số lượng đầy đủ, có SLO riêng nếu nghiệp vụ cho phép. Với window, kết quả cuối phải gắn với policy watermark/allowed lateness và bằng chứng sink đã công bố kết quả cuối của toàn bộ input cần thiết.
+Silent sources require heartbeats/emission schedules to distinguish normal from abnormal behavior. Backfills must be classified with full latency and count tracking, under a separate SLO if permitted by the business. For windows, final results must be tied to watermark/allowed-lateness policies and evidence that the sink published the final result covering all required inputs.
 
-## 18. Checklist đưa phép đo vào vận hành
+## 18. Operational Measurement Readiness Checklist
 
-Trước khi đánh dấu dashboard và cảnh báo là sẵn sàng, xác minh:
+Before marking dashboards and alerts ready, verify:
 
-1. **Đã định nghĩa mốc** occurred/published/ingested/processed/committed/visible và owner của từng timestamp.
-2. **Có hợp đồng dữ liệu** cho event time, source capture time, timezone, bản ghi backfill và độ chính xác timestamp.
-3. **Có đo end-to-end thật sự** trên output khả dụng; không suy từ API gửi/ghi thành công khi còn index/replica delay.
-4. **Có phân biệt** event latency, ingest-to-commit, data age, source silence, watermark/coverage và backlog.
-5. **Có xử lý clock skew** và timestamp bất thường; duration âm không bị âm thầm thay bằng 0.
-6. **Có metric count/outcome** cho success, filter, dedup, retry, timeout, rejection, DLQ và pending.
-7. **Có SLO denominator rõ ràng** và cơ chế phát hiện event quá deadline chưa có output.
-8. **Có partition/source-level progress** để một nhánh nhanh không che nguồn đang kẹt.
-9. **Có alert về nguồn im lặng**, checkpoint, sink visibility, chất lượng dữ liệu và latency đuôi.
-10. **Có chạy thử lỗi và phục hồi**, ghi nhận incident timeline, correctness và xác nhận dữ liệu đã bắt kịp.
+1. **Milestones defined:** occurred/published/ingested/processed/committed/visible and the owner of each timestamp.
+2. **Data contracts established:** for event time, source capture time, timezones, backfill records, and timestamp precision.
+3. **True end-to-end measurement:** against usable output; do not infer availability from a successful send/write API call when index/replica lag exists.
+4. **Quantities separated:** event latency, ingest-to-commit, data age, source silence, watermark/coverage, and backlog.
+5. **Clock skew handled:** plus anomalous timestamps; negative durations are never silently coerced to 0.
+6. **Count/outcome metrics present:** for success, filter, dedup, retry, timeout, rejection, DLQ, and pending.
+7. **Clear SLO denominator:** along with mechanisms to detect events past deadline without output.
+8. **Partition/source-level progress tracked:** so one fast branch cannot mask a stuck source.
+9. **Alerts configured:** for silent sources, checkpoints, sink visibility, data quality, and tail latency.
+10. **Failures and recovery tested:** documenting incident timeline, correctness checks, and confirming data caught up.
 
-## 19. Ghi nhớ
+## 19. Takeaways
 
-**Đo độ trễ dữ liệu từ thời điểm phát sinh tới kết quả** nghĩa là đo hành trình nghiệp vụ từ **event time có hợp đồng rõ ràng** đến **output thực sự khả dụng**, không chỉ bấm giờ quanh `map`, `filter`, `join` hay `collect`. Trong **DATA_PROCESSING**, cần liên kết timestamp nguồn, tiến độ ingest, stage, checkpoint và sink; phân biệt latency từng event với freshness/coverage toàn nguồn; giám sát cả dữ liệu đang chờ, lỗi, nguồn im lặng và phần đuôi phân bố. Một hệ thống quan sát tốt không chỉ báo “chậm bao nhiêu” mà còn giúp chứng minh dữ liệu đã đầy đủ, đúng và phục hồi được khi pipeline chịu tải hoặc gặp lỗi.
+**Measuring data latency from event creation to results** means measuring the business journey from a **contractually clear event time** to **actually usable output**, not merely timing `map`, `filter`, `join`, or `collect`. In **DATA_PROCESSING**, link source timestamps, ingest progress, stages, checkpoints, and sinks; distinguish per-event latency from source-wide freshness/coverage; and monitor pending data, errors, silent sources, and distribution tails. Good observability not only reports "how late," it also helps prove that data is complete, accurate, and recoverable when pipelines are under load or encounter failures.

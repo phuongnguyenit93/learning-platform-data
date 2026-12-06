@@ -1,12 +1,12 @@
-# Viết SQL động bằng script trong annotation
+# Writing Dynamic SQL with script in Annotations
 
-Một truy vấn tìm kiếm thường có các bộ lọc tùy chọn: nhóm sản phẩm, khoảng giá, từ khóa hoặc danh sách mã. Viết một câu SQL riêng cho mọi tổ hợp sẽ nhanh chóng tạo nhiều phương thức gần giống nhau. MyBatis cho phép đặt SQL động trong annotation bằng thẻ `<script>`, sau đó dùng các thẻ điều kiện để tạo câu SQL phù hợp với từng lời gọi.
+A search query often has optional filters: product category, price range, keyword, or a list of IDs. Writing a separate SQL query for every combination quickly produces many nearly identical methods. MyBatis lets you place dynamic SQL inside annotations using the `<script>` tag and conditional tags to build the right SQL for each call.
 
-Các giá trị vẫn được bind qua `#{...}`. Phần động quyết định cấu trúc SQL, còn dữ liệu đầu vào đi qua cơ chế tham số JDBC như ở truy vấn tĩnh.
+Values are still bound via `#{...}`. The dynamic portion decides the SQL structure, while input data passes through the same JDBC parameter mechanism as in static queries.
 
-## 1. Script trong annotation hoạt động như thế nào?
+## 1. How Does script Work Inside Annotations?
 
-Với language driver XML mặc định của MyBatis, một chuỗi SQL bắt đầu bằng `<script>` được xử lý như nội dung SQL động:
+With MyBatis's default XML language driver, a SQL string starting with `<script>` is processed as dynamic SQL content:
 
 ```java
 @Select("""
@@ -23,24 +23,24 @@ Với language driver XML mặc định của MyBatis, một chuỗi SQL bắt �
     """)
 ```
 
-Mỗi lần gọi mapper, MyBatis đánh giá biểu thức trong `test`, dựng SQL cuối cùng và tạo các tham số cần bind.
+On each mapper call, MyBatis evaluates expressions in `test`, constructs the final SQL, and builds the parameters to bind.
 
 ```text
-Tham số mapper
-    -> Đánh giá các nhánh script
-    -> Tạo SQL có các placeholder ?
-    -> Bind giá trị theo nhánh đã chọn
-    -> Chạy qua JDBC
-    -> Ánh xạ kết quả
+Mapper parameters
+    -> Evaluate script branches
+    -> Build SQL with ? placeholders
+    -> Bind values for chosen branches
+    -> Run via JDBC
+    -> Map results
 ```
 
-Ví dụ, nếu `categoryId = 10`, truy vấn có `WHERE category_id = ?`. Nếu `categoryId = null`, điều kiện đó không được đưa vào SQL.
+For example, if `categoryId = 10`, the query includes `WHERE category_id = ?`. If `categoryId = null`, that condition is omitted from the SQL.
 
-Không đặt một tài liệu mapper XML hoàn chỉnh vào annotation. Bên trong `<script>` là SQL và các dynamic SQL tag được language driver hỗ trợ, không phải `<mapper>` hay một phần tử `<select>` mới. Cơ chế khai báo `<sql>` và xử lý `<include>` trong file XML mapper cũng không nên được xem là có thể sao chép nguyên vào script annotation.
+Do not put a full XML mapper document inside an annotation. Inside `<script>` belong SQL and dynamic SQL tags supported by the language driver, not `<mapper>` or a nested `<select>` element. Nor should `<sql>` declarations and `<include>` usage from XML mapper files be assumed copy-pasteable directly into script annotations.
 
-## 2. Ví dụ hoàn chỉnh: tìm sản phẩm với bộ lọc tùy chọn
+## 2. Complete Example: Searching Products with Optional Filters
 
-Giả sử bảng `product` có các cột `id`, `category_id`, `display_name`, `unit_price`. Đối tượng kết quả là một JavaBean:
+Suppose the `product` table has columns `id`, `category_id`, `display_name`, and `unit_price`. The result object is a JavaBean:
 
 ```java
 package example.model;
@@ -81,7 +81,7 @@ public class ProductView {
 }
 ```
 
-Mapper dùng các tên tham số tường minh:
+The mapper uses explicit parameter names:
 
 ```java
 package example.persistence;
@@ -126,9 +126,9 @@ public interface ProductMapper {
 }
 ```
 
-Ví dụ dùng text block, có từ Java 15. Alias trong SQL giúp các cột `displayName`, `unitPrice` khớp tên thuộc tính Java mà không phụ thuộc vào việc có bật quy tắc chuyển dấu gạch dưới sang camel case hay không.
+The example uses text blocks, available since Java 15. SQL aliases match `displayName` and `unitPrice` to Java property names without depending on whether underscore-to-camel-case conversion is enabled.
 
-Một số lời gọi:
+Sample calls:
 
 ```java
 mapper.search(10L, null, null, null);
@@ -136,7 +136,7 @@ mapper.search(null, new BigDecimal("100000"), null, null);
 mapper.search(10L, null, new BigDecimal("500000"), "keyboard");
 ```
 
-Với lời gọi thứ ba, SQL có hình dạng:
+For the third call, the SQL takes the shape:
 
 ```sql
 SELECT id,
@@ -149,13 +149,13 @@ WHERE category_id = ?
 ORDER BY id
 ```
 
-Giá trị bind tương ứng là `10`, `500000`, `%keyboard%`. MyBatis không cần chèn các giá trị này trực tiếp vào chuỗi SQL.
+The bound values are `10`, `500000`, and `%keyboard%`. MyBatis does not need to splice these values directly into the SQL string.
 
-Nếu mọi bộ lọc đều vắng mặt, truy vấn ví dụ đọc toàn bộ sản phẩm theo thứ tự `id`. Đây phải là một quyết định của API. Với dữ liệu lớn, tầng dịch vụ có thể yêu cầu ít nhất một bộ lọc hoặc áp dụng phân trang theo thiết kế của hệ thống.
+When all filters are absent, the example query reads all products ordered by `id`. That must be an intentional API decision. With large datasets, the service layer may require at least one filter or apply pagination per system design.
 
-## 3. <if>: thêm từng điều kiện độc lập
+## 3. <if>: Adding Individual Conditions Independently
 
-Mỗi `<if>` được đánh giá riêng. Nếu ba điều kiện cùng đúng, cả ba đoạn SQL được đưa vào kết quả.
+Each `<if>` is evaluated independently. If three conditions are true, all three SQL fragments are included in the output.
 
 ```xml
 <if test="minPrice != null">
@@ -166,11 +166,11 @@ Mỗi `<if>` được đánh giá riêng. Nếu ba điều kiện cùng đúng, 
 </if>
 ```
 
-Kiểm tra `!= null` phù hợp với bộ lọc số tùy chọn vì `0` vẫn là một giá trị có ý nghĩa. Không nên viết điều kiện theo cách chỉ thêm bộ lọc khi giá trị được xem là đúng hoặc khác không, nếu giá bằng không là đầu vào hợp lệ.
+Checking `!= null` fits optional numeric filters because `0` is still a meaningful value. Do not write conditions that add the filter only when a value is truthy or non-zero if zero is valid input.
 
-Tương tự, một tham số `Boolean` tùy chọn có ba trạng thái: không lọc, lọc `true`, lọc `false`. Điều kiện kiểm tra sự hiện diện phải phân biệt `null` với `false`, thay vì chỉ kiểm tra giá trị đúng.
+Similarly, an optional `Boolean` parameter has three states: unfiltered, filter `true`, and filter `false`. Presence checks must distinguish `null` from `false` rather than testing truthiness alone.
 
-Nếu có nhiều tham số mapper, dùng `@Param` và để tên trong `test`, `#{...}` nhất quán:
+With multiple mapper parameters, use `@Param` and keep names consistent across `test` and `#{...}`:
 
 ```text
 @Param("minPrice")
@@ -178,13 +178,13 @@ Nếu có nhiều tham số mapper, dùng `@Param` và để tên trong `test`, 
     -> #{minPrice}
 ```
 
-Nếu đặt một đối tượng điều kiện dưới tên `filter`, đường dẫn tương ứng sẽ là `filter.minPrice`, không phải mặc nhiên vẫn là `minPrice`.
+If a criteria object is named `filter`, the corresponding path becomes `filter.minPrice`, not `minPrice` by default.
 
-Biểu thức trong `test` thuộc ngôn ngữ biểu thức OGNL mà MyBatis dùng cho dynamic SQL; nó không phải một đoạn Java được trình biên dịch Java kiểm tra như thân phương thức. Lỗi tên thuộc tính có thể chỉ xuất hiện khi script được đánh giá.
+Expressions in `test` use MyBatis's OGNL expression language for dynamic SQL; they are not Java code checked by the Java compiler like method bodies. Property-name typos may only appear when the script is evaluated.
 
-## 4. <where>: quản lý WHERE và AND/OR đầu tiên
+## 4. <where>: Managing WHERE and Leading AND/OR
 
-Cách ghép thủ công sau có vấn đề:
+Manual concatenation like this causes problems:
 
 ```xml
 WHERE
@@ -193,9 +193,9 @@ WHERE
 </if>
 ```
 
-Nếu không có bộ lọc, SQL kết thúc bằng `WHERE`. Nếu có bộ lọc, SQL có thể thành `WHERE AND ...`.
+If there are no filters, the SQL ends with a dangling `WHERE`. If a filter applies, the SQL can become `WHERE AND ...`.
 
-`<where>` giải quyết phần cấu trúc này:
+`<where>` handles this structural issue:
 
 ```xml
 <where>
@@ -208,25 +208,25 @@ Nếu không có bộ lọc, SQL kết thúc bằng `WHERE`. Nếu có bộ lọ
 </where>
 ```
 
-Nó chỉ thêm `WHERE` khi phần bên trong tạo nội dung và loại từ nối `AND` hoặc `OR` ở đầu theo quy tắc xử lý của nó. Nhờ đó, các nhánh có thể viết nhất quán với `AND` ở đầu.
+It inserts `WHERE` only when inner content produces output and strips leading `AND` or `OR` connectors according to its rules. As a result, branches can consistently start with `AND`.
 
-`<where>` không tự sửa mọi lỗi logic. Ví dụ:
+`<where>` does not fix every logical mistake. For example:
 
 ```sql
 category_id = ? AND display_name LIKE ? OR sku LIKE ?
 ```
 
-không có cùng nghĩa với:
+does not mean the same thing as:
 
 ```sql
 category_id = ? AND (display_name LIKE ? OR sku LIKE ?)
 ```
 
-Khi có nhóm điều kiện kết hợp `AND` và `OR`, người viết phải đặt dấu ngoặc theo đúng nghiệp vụ. Dynamic tag quản lý việc ghép chuỗi, không suy luận thứ tự ưu tiên mong muốn.
+When combining `AND` and `OR` conditions, authors must place parentheses according to business logic. Dynamic tags handle string assembly, not intended operator precedence.
 
-## 5. <choose>: chọn một nhánh thay vì cộng mọi nhánh
+## 5. <choose>: Picking One Branch Instead of Accumulating All Branches
 
-`<choose>`, `<when>`, `<otherwise>` thích hợp khi các lựa chọn loại trừ nhau. Ví dụ chọn cách sắp xếp từ một tập giá trị cho phép:
+`<choose>`, `<when>`, and `<otherwise>` suit mutually exclusive choices. For example, picking a sort order from an allowlist:
 
 ```xml
 ORDER BY
@@ -243,17 +243,17 @@ ORDER BY
 </choose>
 ```
 
-Để dùng đoạn này, phương thức mapper cần thêm tham số `@Param("sortKey") String sortKey`, đồng thời thay `ORDER BY id` trong script bằng phần chọn trên.
+To use this snippet, add `@Param("sortKey") String sortKey` to the mapper method and replace `ORDER BY id` in the script with the block above.
 
-`<choose>` lấy nhánh `<when>` đầu tiên thỏa điều kiện; nếu không có nhánh nào thỏa thì dùng `<otherwise>`. Đây là khác biệt với nhiều `<if>` độc lập, nơi nhiều nhánh có thể cùng được thêm.
+`<choose>` picks the first `<when>` whose condition holds; if none match, it falls back to `<otherwise>`. This differs from multiple independent `<if>` blocks, where several branches can all be appended.
 
-Các tên cột và hướng sắp xếp trong ví dụ đều do developer viết cố định. Không ghép trực tiếp giá trị request bằng `${sortKey}`. Tên cột không phải giá trị có thể bind bằng `#{sortKey}`, nên một tập lựa chọn SQL cố định là cách thể hiện rõ và dễ kiểm tra.
+Column names and sort directions here are hardcoded by the developer. Never interpolate a request value directly with `${sortKey}`. Column names cannot be bound with `#{sortKey}`, so a fixed set of SQL choices is clear and auditable.
 
-Cột `id` được thêm để phân định thứ tự khi nhiều sản phẩm cùng giá. Nếu thứ tự của các giá trị SQL `NULL` ảnh hưởng giao diện hoặc phân trang, cần xác định thêm quy tắc phù hợp với cơ sở dữ liệu đang dùng.
+The `id` column is added as a tie-breaker when products share the same price. If the ordering of SQL `NULL` values affects the UI or pagination, define additional rules appropriate for the database in use.
 
-## 6. <foreach>: tạo điều kiện IN
+## 6. <foreach>: Building IN Conditions
 
-Một danh sách mã cần được mở rộng thành nhiều placeholder, không phải một placeholder duy nhất:
+A list of IDs must expand into multiple placeholders, not a single placeholder:
 
 ```java
 @Select("""
@@ -282,54 +282,54 @@ Một danh sách mã cần được mở rộng thành nhiều placeholder, khô
 List<ProductView> findByIds(@Param("ids") List<Long> ids);
 ```
 
-Đoạn phương thức này được thêm vào `ProductMapper` của ví dụ đầu.
+This method snippet is added to `ProductMapper` from the first example.
 
-Với `ids = [3, 7, 9]`, phần điều kiện trở thành:
+With `ids = [3, 7, 9]`, the condition becomes:
 
 ```sql
 WHERE id IN (?, ?, ?)
 ```
 
-Các phần quan trọng:
+Key parts:
 
-| Thuộc tính | Ý nghĩa |
+| Attribute | Meaning |
 | --- | --- |
-| `collection="ids"` | Tên danh sách được lấy từ ngữ cảnh tham số |
-| `item="itemId"` | Tên biến đại diện cho từng phần tử |
-| `open="("`, `close=")"` | Dấu bao quanh danh sách |
-| `separator=","` | Dấu phân cách giữa các phần tử |
-| `#{itemId}` | Bind từng giá trị độc lập |
+| `collection="ids"` | Name of the list fetched from the parameter context |
+| `item="itemId"` | Variable representing each element |
+| `open="("`, `close=")"` | Delimiters surrounding the list |
+| `separator=","` | Separator between elements |
+| `#{itemId}` | Binds each value independently |
 
-### Quyết định rõ khi danh sách rỗng
+### Decide explicitly how empty lists behave
 
-Trong ví dụ, danh sách null hoặc rỗng có nghĩa là không có mã nào được yêu cầu, nên truy vấn dùng `1 = 0` và trả danh sách rỗng.
+In this example, a null or empty list means no IDs were requested, so the query uses `1 = 0` and returns an empty list.
 
-Không nên chỉ bỏ toàn bộ điều kiện `IN` khi collection rỗng nếu điều đó vô tình biến truy vấn thành lấy tất cả sản phẩm. Cũng không nên để SQL thành `id IN ()` hoặc còn lại một đoạn `id IN` chưa hoàn chỉnh.
+Do not simply drop the entire `IN` condition when the collection is empty if doing so accidentally turns the query into reading all products. Nor should SQL become `id IN ()` or leave a dangling `id IN`.
 
-Việc một tùy chọn cho phép `<foreach>` chấp nhận collection null không tự xác định được ý nghĩa nghiệp vụ của một collection rỗng và không sửa các phần SQL nằm bên ngoài vòng lặp. Xử lý tại nhánh bao quanh vẫn cần được thiết kế rõ.
+Any option allowing `<foreach>` to tolerate a null collection does not itself define the business meaning of an empty collection and does not fix SQL outside the loop. Handling at the enclosing branch must still be designed explicitly.
 
-Một danh sách rất lớn tạo nhiều placeholder và có thể chạm giới hạn tham số của driver hoặc cơ sở dữ liệu. Khi đó cần chia lô hoặc chọn chiến lược truy vấn khác theo hệ quản trị, không chỉ tiếp tục tăng kích thước collection.
+A very large list produces many placeholders and can hit driver or database parameter limits. In those cases, batch the requests or choose a different query strategy for your DBMS rather than letting collection sizes grow unbounded.
 
-`ORDER BY id` trong ví dụ sắp theo mã tăng dần, không bảo toàn thứ tự đầu vào của danh sách `ids`. Nếu API yêu cầu thứ tự đầu vào, đó là một yêu cầu bổ sung cần được triển khai riêng.
+`ORDER BY id` in the example sorts ascending by ID and does not preserve the input order of `ids`. If the API requires preserving input order, that is an additional requirement to implement separately.
 
-## 7. <bind>: tạo giá trị trung gian rồi vẫn bind như dữ liệu
+## 7. <bind>: Creating Intermediate Values and Still Binding Them as Data
 
-Trong truy vấn tìm kiếm, đoạn:
+In the search query, the block:
 
 ```xml
 <bind name="namePattern" value="'%' + keyword.trim() + '%'"/>
 AND display_name LIKE #{namePattern}
 ```
 
-tạo một biến tên `namePattern` trong ngữ cảnh dynamic SQL. Giá trị cuối cùng vẫn đi qua `#{namePattern}`, nên nó được bind vào JDBC thay vì ghép thành cú pháp SQL.
+creates a variable named `namePattern` inside the dynamic SQL context. The resulting value still passes through `#{namePattern}`, so it is bound via JDBC rather than spliced into SQL syntax.
 
-`<bind>` hữu ích để tránh lặp cùng một phép tạo giá trị trong nhiều chỗ, nhưng không phải một lớp xác thực nghiệp vụ. Tầng dịch vụ vẫn cần quyết định độ dài từ khóa, phạm vi tìm kiếm và việc có chấp nhận truy vấn quá rộng hay không.
+`<bind>` helps avoid repeating the same value-building expression across places, yet it is not a business-validation layer. The service layer must still enforce keyword length, search scope, and whether overly broad queries are allowed.
 
-Ngoài ra, bind parameter không làm ký tự `%` và `_` mất ý nghĩa wildcard của `LIKE`. Nếu người dùng nhập `%`, truy vấn mẫu có thể khớp phạm vi rộng. Nếu API yêu cầu tìm đúng ký tự, cần thiết kế quy tắc escape wildcard và mệnh đề `ESCAPE` phù hợp với cơ sở dữ liệu. Đây là yêu cầu ngữ nghĩa tìm kiếm, khác với việc phòng ghép dữ liệu thành SQL.
+Furthermore, parameter binding does not strip `%` and `_` of their wildcard meaning in `LIKE`. If a user inputs `%`, the pattern query can match broadly. If the API requires literal matching, design wildcard escaping and an `ESCAPE` clause supported by the database. That is a search-semantics requirement, distinct from preventing SQL syntax injection.
 
-## 8. <set>: cập nhật các trường được cung cấp
+## 8. <set>: Updating Provided Fields
 
-Script không chỉ dành cho `@Select`. Với `@Update`, `<set>` thêm `SET` và loại dấu phẩy thừa cuối danh sách phép gán:
+Scripts are not limited to `@Select`. With `@Update`, `<set>` adds `SET` and trims trailing commas from assignments:
 
 ```java
 import org.apache.ibatis.annotations.Update;
@@ -354,9 +354,9 @@ int updateFields(
         @Param("unitPrice") BigDecimal unitPrice);
 ```
 
-Phương thức này được đặt trong mapper đã có các import của ví dụ đầu, và thêm import `Update` ở đầu file.
+This method sits in the mapper that already has the imports from the first example, with `Update` imported at the top of the file.
 
-Cần bảo vệ hợp đồng đầu vào tại tầng dịch vụ trước khi gọi mapper:
+Protect the input contract at the service layer before calling the mapper:
 
 ```java
 if (displayName == null && unitPrice == null) {
@@ -372,19 +372,19 @@ if (unitPrice != null && unitPrice.signum() < 0) {
 int affectedRows = mapper.updateFields(id, displayName, unitPrice);
 ```
 
-Nếu mọi nhánh trong `<set>` đều bị bỏ, `<set>` không thể tự nghĩ ra một phép gán hợp lệ. SQL sẽ thiếu phần cập nhật cần thiết. Có thể từ chối đầu vào hoặc bỏ qua thao tác theo hợp đồng API, nhưng không để việc đó xảy ra tình cờ ở cơ sở dữ liệu.
+If every branch inside `<set>` is skipped, `<set>` cannot invent a valid assignment. The SQL will lack the required update assignments. You can reject the input or skip the operation per API contract, rather than letting that happen accidentally in the database.
 
-`WHERE id = #{id}` được giữ cố định trong ví dụ để phạm vi cập nhật luôn được xác định. Không đặt điều kiện định danh duy nhất vào một nhánh có thể bị loại nếu việc đó dẫn tới cập nhật toàn bảng.
+`WHERE id = #{id}` is kept fixed in the example so the update scope is always bounded. Do not place a unique identifier condition inside an optional branch if omitting it could update the entire table.
 
-### null nghĩa là bỏ qua hay gán NULL?
+### Does null mean skip or set to NULL?
 
-Trong script trên, `displayName = null` nghĩa là không cập nhật tên. Nó không có nghĩa là gán cột thành SQL `NULL`.
+In the script above, `displayName = null` means do not update the name. It does not mean setting the column to SQL `NULL`.
 
-Nếu API cần phân biệt “không gửi trường” với “gửi trường để xóa giá trị”, cần một mô hình patch có dấu hiệu hiện diện riêng. Chỉ một tham chiếu nullable không biểu diễn được cả hai ý nghĩa đó mà không có thêm quy ước.
+If the API must distinguish "field omitted" from "field sent to clear the value", use a patch model with explicit presence tracking. A single nullable reference cannot express both meanings without an additional convention.
 
-## 9. <trim> cho quy tắc ghép tùy chỉnh
+## 9. <trim> for Custom Trimming Rules
 
-`<where>` và `<set>` là các dạng ghép thường gặp. `<trim>` cho phép điều khiển chi tiết hơn phần tiền tố, hậu tố và phần cần loại bỏ:
+`<where>` and `<set>` cover common patterns. `<trim>` gives finer control over prefixes, suffixes, and strings to strip:
 
 ```xml
 <trim prefix="WHERE" prefixOverrides="AND |OR ">
@@ -397,7 +397,7 @@ Nếu API cần phân biệt “không gửi trường” với “gửi trườ
 </trim>
 ```
 
-Dạng tương đương cho phần cập nhật có thể dùng:
+An equivalent form for updates can use:
 
 ```xml
 <trim prefix="SET" suffixOverrides=",">
@@ -410,32 +410,32 @@ Dạng tương đương cho phần cập nhật có thể dùng:
 </trim>
 ```
 
-Khoảng trắng trong các mẫu override có ý nghĩa đối với việc nhận diện phần cần loại. Nếu `<where>` hoặc `<set>` đã diễn đạt đúng yêu cầu, dùng chúng thường dễ hiểu hơn một cấu hình trim tùy chỉnh.
+Whitespace in override patterns matters for matching what gets stripped. When `<where>` or `<set>` already expresses the intent, using them is usually clearer than a custom trim configuration.
 
-## 10. Escape XML trong chuỗi Java
+## 10. XML Escaping Inside Java Strings
 
-Script đi qua hai lớp cú pháp: chuỗi Java và XML của language driver. Text block giảm việc escape dấu nháy kép cho Java, nhưng không loại yêu cầu viết XML hợp lệ.
+Scripts pass through two syntax layers: Java strings and the language driver's XML parser. Text blocks reduce double-quote escaping in Java, yet they do not remove XML validity requirements.
 
-| Nội dung cần biểu diễn | Cách viết thường dùng trong script |
+| Content to Express | Common Syntax Inside Script |
 | --- | --- |
-| Dấu nhỏ hơn `<` | `&lt;` |
-| Toán tử nhỏ hơn hoặc bằng `<=` | `&lt;=` |
-| Dấu lớn hơn `>` | Có thể dùng `>` hoặc `&gt;` trong nội dung phù hợp |
-| Ký tự `&` | `&amp;` nếu là ký tự văn bản trong XML |
+| Less-than `<` | `&lt;` |
+| Less-than-or-equal `<=` | `&lt;=` |
+| Greater-than `>` | `>` or `&gt;` in appropriate content |
+| Ampersand `&` | `&amp;` when appearing as text in XML |
 
-Ví dụ:
+Example:
 
 ```xml
 AND unit_price &lt;= #{maxPrice}
 ```
 
-Sau khi XML được xử lý, SQL thực tế chứa `<=`, không phải chuỗi `&lt;=`.
+Once XML is parsed, the actual SQL contains `<=`, not the literal `&lt;=`.
 
-Có thể dùng CDATA cho một đoạn toán tử hoặc văn bản SQL khi phù hợp, nhưng không bọc toàn bộ các dynamic tag vào CDATA. Nếu `<if>` nằm trong CDATA, nó trở thành văn bản thay vì một phần tử động được xử lý.
+CDATA can be used for an operator or SQL text snippet when appropriate, but never wrap dynamic tags themselves inside CDATA. If `<if>` sits inside CDATA, it becomes plain text instead of a dynamic element.
 
-Với SQL annotation tĩnh không dùng `<script>`, không áp dụng máy móc mọi quy tắc escape của XML. Cần biết chuỗi đang được language driver xử lý theo hình thức nào.
+For static annotation SQL without `<script>`, do not mechanically apply XML escaping rules. Know how the language driver processes the string.
 
-### Dùng mảng chuỗi với Java cũ hơn
+### Using string arrays with older Java versions
 
 ```java
 @Select({
@@ -452,11 +452,11 @@ Với SQL annotation tĩnh không dùng `<script>`, không áp dụng máy móc 
 })
 ```
 
-Mỗi phần là một mảnh của cùng một script, không phải một câu truy vấn riêng. Đặt `<script>` ở đầu chuỗi script được cung cấp cho language driver; tránh thêm các ký tự hoặc khoảng trắng dẫn đầu ngoài dự kiến làm chuỗi không được nhận diện theo cách mong muốn.
+Each element is a piece of the same script, not a separate query. Place `<script>` at the very beginning of the script string passed to the language driver; avoid unintended leading characters or whitespace that prevent the string from being recognized as expected.
 
-## 11. Giữ dữ liệu đầu vào tách khỏi cấu trúc SQL
+## 11. Keep Input Data Separate from SQL Structure
 
-SQL động không đồng nghĩa nối mọi giá trị thành chuỗi. Trong ví dụ:
+Dynamic SQL does not mean concatenating all values into strings. In this example:
 
 ```xml
 <if test="categoryId != null">
@@ -464,62 +464,62 @@ SQL động không đồng nghĩa nối mọi giá trị thành chuỗi. Trong v
 </if>
 ```
 
-developer điều khiển cấu trúc `AND category_id = ...`; người gọi chỉ cung cấp giá trị được bind.
+the developer controls the structure `AND category_id = ...`; the caller supplies only the bound value.
 
-Không đổi thành:
+Do not change it to:
 
 ```xml
 AND category_id = ${categoryId}
 ```
 
-`${...}` thực hiện thay văn bản và không tạo tham số JDBC. Với dữ liệu không được kiểm soát phù hợp, nó có thể làm thay đổi cú pháp SQL. Thêm dấu nháy đơn quanh `${...}` không biến cơ chế thay văn bản thành bind parameter.
+`${...}` performs text substitution and creates no JDBC parameter. With improperly controlled data, it can alter SQL syntax. Wrapping `${...}` in single quotes does not convert text substitution into parameter binding.
 
-Đối với cấu trúc như tên cột sắp xếp hoặc một vài kiểu điều kiện, hãy viết các nhánh SQL cố định. Các biểu thức OGNL cũng nên được developer khai báo trong mapper, thay vì dựng một ngôn ngữ truy vấn tùy ý từ chuỗi request.
+For structural elements like sort columns or certain condition types, write fixed SQL branches. OGNL expressions should also be declared in the mapper by developers, rather than building an arbitrary query language out of request strings.
 
-## 12. Kiểm tra SQL được sinh và kết quả thực thi
+## 12. Inspecting Generated SQL and Execution Results
 
-Cần xác minh cả cấu trúc được sinh ra lẫn hành vi trên cơ sở dữ liệu. Việc interface Java biên dịch thành công chưa chứng minh mọi nhánh script tạo SQL hợp lệ.
+Verify both the generated structure and database behavior. A Java interface compiling successfully does not prove every script branch emits valid SQL.
 
-Một ma trận kiểm tra cho ví dụ tìm kiếm:
+A test matrix for the search example:
 
-| Đầu vào | Điều cần xác nhận |
+| Input | What to Verify |
 | --- | --- |
-| Mọi bộ lọc null | Không có `WHERE` rỗng; phạm vi truy vấn đúng hợp đồng |
-| Chỉ có `categoryId` | Một điều kiện và một tham số bind |
-| Chỉ có `minPrice = 0` | Bộ lọc vẫn được thêm vì 0 là giá trị hợp lệ |
-| Có cả min và max | Hai điều kiện, đúng thứ tự và giá trị bind |
-| Từ khóa null hoặc trắng | Không thêm điều kiện `LIKE` |
-| Từ khóa có dấu nháy đơn | Được bind như dữ liệu |
-| Danh sách mã null hoặc rỗng | Trả kết quả rỗng theo chính sách, không đọc toàn bảng |
-| Danh sách có nhiều mã | Đủ placeholder, không thiếu dấu phân cách |
-| Cập nhật một trường | Không có dấu phẩy thừa trước `WHERE` |
-| Cập nhật không có trường nào | Bị xử lý theo chính sách trước khi gọi SQL |
+| All filters null | No empty `WHERE`; query scope matches contract |
+| Only `categoryId` | One condition and one bound parameter |
+| Only `minPrice = 0` | Filter is still added because 0 is a valid value |
+| Both min and max | Two conditions in expected order and bound values |
+| Null or blank keyword | No `LIKE` condition added |
+| Keyword with single quote | Bound as data |
+| Null or empty ID list | Returns empty result per policy, does not scan full table |
+| Multi-ID list | Enough placeholders, no missing separators |
+| Update one field | No trailing comma before `WHERE` |
+| Update zero fields | Handled per policy before reaching SQL |
 
-Có thể dùng `MappedStatement.getBoundSql(...)` để kiểm tra hình dạng SQL và danh sách parameter mapping của từng nhánh mà không thực thi truy vấn. Khi tự tạo map tham số cho dạng kiểm tra này, các khóa phải khớp những tên mà script dùng.
+You can use `MappedStatement.getBoundSql(...)` to inspect the SQL shape and parameter mappings for each branch without executing the query. When constructing a parameter map manually for such checks, keys must match the names the script uses.
 
-Kiểm tra `BoundSql` không thay thế được kiểm thử tích hợp: nó chưa chứng minh SQL hợp lệ với dialect, kiểu JDBC hay schema thật. Với các nhánh quan trọng, cần gọi mapper trên cơ sở dữ liệu phù hợp và xác nhận dữ liệu kết quả hoặc số dòng bị tác động.
+Inspecting `BoundSql` does not replace integration testing: it does not prove SQL is valid for your dialect, JDBC types, or real schema. For critical branches, call the mapper against an appropriate database and assert returned data or affected row counts.
 
-Khi bật logging, hãy đọc cả SQL và giá trị tham số cần thiết để chẩn đoán. Không suy ra lỗi chỉ từ một dòng SQL chứa `?`; placeholder là kết quả bình thường của bind parameter.
+When logging is enabled, read both the SQL and parameter values together when diagnosing. Do not infer an error merely from seeing `?` in SQL logs; placeholders are the normal output of parameter binding.
 
-## 13. Những lỗi thường gặp
+## 13. Common Errors
 
-| Biểu hiện | Điểm cần kiểm tra |
+| Symptom | What to Check |
 | --- | --- |
-| `<if>` không được xử lý như mong muốn | Thiếu hoặc đặt sai phần mở đầu `<script>`, hay dùng language driver khác |
-| Lỗi parse XML | Dấu `<` hoặc `&` chưa escape, tag chưa đóng, thuộc tính XML không hợp lệ |
-| Không tìm được tham số | Tên trong OGNL hoặc `#{...}` không khớp với `@Param` và đường dẫn thuộc tính |
-| `WHERE AND ...` | Ghép điều kiện thủ công hoặc cấu trúc `<where>` không đúng |
-| `IN ()` hoặc còn đoạn `IN` dở dang | Chưa xử lý collection rỗng ở đúng cấp cấu trúc |
-| `UPDATE` không có phép gán | Mọi nhánh `<set>` đều bị loại và chưa có guard đầu vào |
-| Truy vấn trả quá nhiều dữ liệu | Bộ lọc bị bỏ ngoài dự kiến hoặc chính sách mặc định quá rộng |
-| SQL đúng nhưng kết quả sai logic | Thiếu dấu ngoặc AND/OR, so sánh NULL sai hoặc ngữ nghĩa wildcard chưa rõ |
+| `<if>` not processed as expected | Missing or misplaced opening `<script>`, or different language driver in use |
+| XML parse error | Unescaped `<` or `&`, unclosed tag, invalid XML attribute |
+| Parameter not found | Name in OGNL or `#{...}` mismatches `@Param` and property paths |
+| `WHERE AND ...` | Manual condition concatenation or malformed `<where>` structure |
+| `IN ()` or dangling `IN` | Empty collection not handled at the right structural level |
+| `UPDATE` without assignments | All `<set>` branches skipped with no input guard |
+| Query returns too much data | Filter accidentally skipped or default scope too broad |
+| SQL valid, logic wrong | Missing `AND`/`OR` parentheses, wrong NULL comparisons, or unclear wildcard semantics |
 
-Nếu `minPrice` lớn hơn `maxPrice`, script vẫn có thể tạo SQL hợp lệ nhưng trả rỗng. Tầng dịch vụ nên quyết định từ chối khoảng giá sai hay chấp nhận tập rỗng; language driver không tự kiểm tra quy tắc đó.
+If `minPrice` exceeds `maxPrice`, the script can still generate valid SQL that returns empty results. The service layer should decide whether to reject inverted ranges or allow empty sets; the language driver does not enforce that rule automatically.
 
-## 14. Khi nào nên chuyển khỏi script annotation?
+## 14. When Should You Move Out of Annotation Scripts?
 
-Script annotation phù hợp khi câu SQL và các nhánh vẫn đủ ngắn để đọc cùng phương thức mapper. Nếu phải theo dõi quá nhiều lớp `<choose>`, `<foreach>`, nhóm điều kiện và mapping phức tạp, việc đặt toàn bộ vào annotation làm review khó hơn.
+Annotation scripts work well while the SQL and branches stay short enough to read alongside the mapper method. Once you must trace many nested `<choose>`, `<foreach>`, condition groups, and complex mappings, putting everything inside annotations hurts reviewability.
 
-Có thể chuyển sang XML mapper để tổ chức các mảnh SQL và result map, hoặc dùng SQL provider khi việc sinh SQL bằng Java phù hợp với dự án. Dù chọn hình thức nào, vẫn phải giải quyết cùng các yêu cầu: tên tham số rõ, SQL `NULL` có ý nghĩa xác định, collection rỗng có chính sách, phạm vi cập nhật được bảo vệ và dữ liệu được bind đúng cách.
+At that stage, move to XML mappers to organize SQL fragments and result maps, or use a SQL provider when generating SQL in Java fits the project. Regardless of format, the same requirements apply: clear parameter names, defined SQL `NULL` semantics, explicit policies for empty collections, guarded update scopes, and proper data binding.
 
-Một script tốt tạo SQL hợp lệ cho từng nhánh đầu vào được cho phép, đồng thời giữ rõ ranh giới giữa cấu trúc truy vấn do ứng dụng quyết định và giá trị dữ liệu do người gọi cung cấp.
+A good script emits valid SQL for every permitted input branch while keeping a crisp boundary between application-controlled query structure and caller-supplied data values.

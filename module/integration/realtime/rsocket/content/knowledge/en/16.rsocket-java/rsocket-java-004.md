@@ -1,24 +1,24 @@
-# Tạo phía kết nối bằng RSocketConnector
+# Creating a Client Connection with RSocketConnector
 
-Trong RSocket Java, **RSocketConnector** là điểm khởi đầu để tạo một kết nối từ phía client đến responder. Connector cấu hình transport, thông tin SETUP, MIME type, keepalive, leasing, resumption và cách client xử lý các request ngược từ peer. Sau khi kết nối thành công, ứng dụng nhận được một đối tượng RSocket để gọi request-response, fire-and-forget, request-stream hoặc request-channel.
+In RSocket Java, **RSocketConnector** is the starting point for establishing a connection from a client to a responder. The connector configures the transport, SETUP information, MIME types, keepalive, leasing, resumption, and how the client handles reverse requests from the peer. Once connected successfully, the application receives an RSocket object to invoke request-response, fire-and-forget, request-stream, or request-channel.
 
-Bài học này tập trung vào việc tạo và quản lý kết nối ở tầng RSocket Java. Đây là nền tảng để triển khai client/server Java và Spring Boot qua TCP hoặc WebSocket, trao đổi hai chiều, kiểm soát vòng đời kết nối và chuẩn bị cho các tính năng realtime.
+This lesson focuses on creating and managing connections at the RSocket Java layer. It forms the foundation for implementing Java and Spring Boot clients/servers over TCP or WebSocket, bidirectional exchange, connection lifecycle control, and preparing for realtime features.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vai trò của RSocketConnector và phân biệt nó với RSocketRequester.
-- Chọn ClientTransport phù hợp cho TCP hoặc WebSocket.
-- Cấu hình SETUP payload, data MIME type, metadata MIME type và keepalive.
-- Tạo kết nối bất đồng bộ bằng connect và sử dụng RSocket API.
-- Đăng ký SocketAcceptor phía client để nhận request ngược từ server.
-- Quản lý đóng kết nối, lỗi kết nối, resumption và leasing.
-- Kiểm thử quá trình kết nối và các interaction sau khi kết nối thành công.
+- Explain the role of RSocketConnector and distinguish it from RSocketRequester.
+- Choose an appropriate ClientTransport for TCP or WebSocket.
+- Configure the SETUP payload, data MIME type, metadata MIME type, and keepalive.
+- Create connections asynchronously using connect and use the RSocket API.
+- Register a client-side SocketAcceptor to receive reverse requests from the server.
+- Manage connection closing, connection errors, resumption, and leasing.
+- Test the connection process and interactions after connecting successfully.
 
-## 1. RSocketConnector nằm ở đâu trong kiến trúc?
+## 1. Where Does RSocketConnector Sit in the Architecture?
 
-RSocket là giao thức giao tiếp hai chiều. Sau khi kết nối được thiết lập, cả hai peer đều có thể gửi request theo các mô hình interaction được hỗ trợ. Ở phía client Java, RSocketConnector cấu hình quá trình bắt tay và tạo một phiên RSocket.
+RSocket is a bidirectional communication protocol. Once a connection is established, both peers can send requests using the supported interaction models. On the Java client side, RSocketConnector configures the handshake process and creates an RSocket session.
 
-Một luồng kết nối cơ bản:
+A basic connection flow:
 
 ~~~mermaid
 flowchart TD
@@ -35,28 +35,28 @@ flowchart TD
     H --> L[Request-channel]
 ~~~
 
-Các thành phần chính:
+Key components:
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| RSocketConnector | Cấu hình và khởi tạo kết nối phía client |
-| ClientTransport | Chọn cách truyền dữ liệu, ví dụ TCP hoặc WebSocket |
-| SETUP frame | Trao đổi cấu hình ban đầu giữa hai peer |
-| SocketAcceptor | Xử lý các request mà peer gửi ngược về client |
-| RSocket | API dùng sau khi kết nối được thiết lập |
-| RSocketRequester | API cấp cao của Spring để gửi object, route và metadata |
+| RSocketConnector | Configures and initiates client-side connections |
+| ClientTransport | Selects how data is transported, such as TCP or WebSocket |
+| SETUP frame | Exchanges initial configuration between the two peers |
+| SocketAcceptor | Handles requests that the peer sends back to the client |
+| RSocket | API used after the connection is established |
+| RSocketRequester | High-level Spring API for sending objects, routes, and metadata |
 
-RSocketConnector là API mức thấp của RSocket Java. Nó làm việc trực tiếp với Payload và RSocket. RSocketRequester của Spring xây dựng trên tầng này và bổ sung chuyển đổi DTO, route, metadata cùng các API thuận tiện hơn.
+RSocketConnector is the low-level API of RSocket Java. It works directly with Payload and RSocket. Spring's RSocketRequester builds on top of this layer and adds DTO conversion, routing, metadata, and more convenient APIs.
 
-Chọn RSocketConnector khi cần kiểm soát chi tiết kết nối hoặc làm việc trực tiếp với protocol API. Chọn RSocketRequester khi ứng dụng Spring chủ yếu trao đổi object và muốn framework quản lý serialization.
+Choose RSocketConnector when you need fine-grained control over the connection or want to work directly with the protocol API. Choose RSocketRequester when a Spring application primarily exchanges objects and wants the framework to manage serialization.
 
-## 2. Chọn ClientTransport
+## 2. Choosing a ClientTransport
 
-Connector không tự quyết định địa chỉ mạng. Ứng dụng cung cấp một ClientTransport để chỉ rõ nơi và cách kết nối.
+The connector does not decide the network address on its own. The application supplies a ClientTransport to specify where and how to connect.
 
-### Kết nối TCP
+### TCP Connection
 
-TCP phù hợp với giao tiếp giữa các dịch vụ hoặc ứng dụng Java trong mạng backend:
+TCP is suitable for communication between services or Java applications within a backend network:
 
 ~~~java
 ClientTransport transport =
@@ -67,11 +67,11 @@ Mono<RSocket> connection =
         .connect(transport);
 ~~~
 
-TcpClientTransport tạo transport kết nối tới host và port. Transport quản lý việc thiết lập kết nối mạng; RSocketConnector tiếp tục thực hiện quá trình SETUP của RSocket trên transport đó.
+TcpClientTransport creates a transport that connects to a host and port. The transport manages establishing the network connection; RSocketConnector then performs the RSocket SETUP handshake over that transport.
 
-### Kết nối WebSocket
+### WebSocket Connection
 
-WebSocket hữu ích khi RSocket cần đi qua hạ tầng web hoặc giao tiếp với ứng dụng trình duyệt:
+WebSocket is useful when RSocket must traverse web infrastructure or communicate with browser applications:
 
 ~~~java
 ClientTransport transport =
@@ -84,33 +84,33 @@ Mono<RSocket> connection =
         .connect(transport);
 ~~~
 
-Địa chỉ WebSocket phải trỏ tới endpoint đã được server cấu hình để phục vụ RSocket. Khi đi qua mạng không tin cậy, dùng WSS thay cho WS để mã hóa đường truyền và xác minh máy chủ.
+The WebSocket address must point to the endpoint configured by the server to serve RSocket. When traversing untrusted networks, use WSS instead of WS to encrypt the link and verify the server.
 
-### So sánh transport
+### Transport Comparison
 
-| Tiêu chí | TCP | WebSocket |
+| Criterion | TCP | WebSocket |
 |---|---|---|
-| Địa chỉ | Host và port | URI và endpoint path |
-| Thường dùng | Service-to-service, backend | Web app, gateway, môi trường web |
-| Overhead | Ít lớp đóng gói hơn | Có lớp WebSocket framing |
-| Tương thích hạ tầng web | Cần hỗ trợ TCP trực tiếp | Dễ đi qua proxy hỗ trợ WebSocket |
-| Bảo vệ đường truyền | TLS tùy cấu hình transport | WSS dùng TLS |
+| Address | Host and port | URI and endpoint path |
+| Common use | Service-to-service, backend | Web apps, gateways, web environments |
+| Overhead | Fewer encapsulation layers | Has WebSocket framing layer |
+| Web infrastructure compatibility | Requires direct TCP support | Easily traverses WebSocket-capable proxies |
+| Transport protection | TLS depending on transport configuration | WSS uses TLS |
 
-Cùng một RSocket interaction có thể chạy trên các transport khác nhau nếu cả hai phía hỗ trợ transport đó và thống nhất cấu hình kết nối.
+The same RSocket interaction can run over different transports if both sides support that transport and agree on connection configuration.
 
-## 3. Cấu hình SETUP trước khi kết nối
+## 3. Configuring SETUP Before Connecting
 
-Khi mở một kết nối RSocket mới, requester gửi SETUP frame. Frame này cung cấp thông tin để hai phía thống nhất cách diễn giải payload và duy trì kết nối.
+When opening a new RSocket connection, the requester sends a SETUP frame. This frame provides information so both sides agree on how to interpret payloads and maintain the connection.
 
-Các thông tin quan trọng gồm:
+Key details include:
 
-- Data MIME type: định dạng của vùng data trong payload.
-- Metadata MIME type: định dạng metadata được dùng trên kết nối.
-- Setup payload: thông tin ban đầu do client gửi cho server.
-- Keepalive interval và max lifetime: cấu hình kiểm tra trạng thái kết nối.
-- Các cờ tính năng như leasing hoặc resumption khi được bật.
+- Data MIME type: format of the data region in payloads.
+- Metadata MIME type: metadata format used on the connection.
+- Setup payload: initial information sent by the client to the server.
+- Keepalive interval and max lifetime: configuration for checking connection liveness.
+- Feature flags such as leasing or resumption when enabled.
 
-Ví dụ cấu hình connector:
+Example connector configuration:
 
 ~~~java
 RSocketConnector connector = RSocketConnector.create()
@@ -131,33 +131,33 @@ RSocketConnector connector = RSocketConnector.create()
     );
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- Setup payload gửi thông tin nhận diện client ở thời điểm mở kết nối.
-- Data MIME type cho biết data payload dùng JSON.
-- Metadata MIME type khai báo Composite Metadata để một payload có thể mang nhiều mục metadata độc lập.
-- Keepalive gửi tín hiệu định kỳ và xác định khoảng thời gian tối đa chờ peer còn hoạt động.
+- Setup payload sends client identification information at connection open time.
+- Data MIME type indicates that payload data uses JSON.
+- Metadata MIME type declares Composite Metadata so a single payload can carry multiple independent metadata entries.
+- Keepalive sends periodic signals and defines the maximum time to wait for an active peer.
 
-Setup payload không phải request nghiệp vụ. Nó được gửi một lần trong quá trình thiết lập kết nối. Nếu cần gửi route, tenant hoặc correlation ID cho từng request, hãy truyền metadata theo từng payload.
+The setup payload is not a business request. It is sent once during connection establishment. If you need to send a route, tenant, or correlation ID per request, pass metadata on each individual payload.
 
-### Data MIME type và metadata MIME type
+### Data MIME Type and Metadata MIME Type
 
-Hai MIME type có vai trò riêng:
+The two MIME types have distinct roles:
 
-| MIME type | Mô tả | Ví dụ |
+| MIME type | Description | Example |
 |---|---|---|
-| Data MIME type | Cách giải mã nội dung nghiệp vụ | application/json |
-| Metadata MIME type | Cách giải mã vùng metadata | message/x.rsocket.composite-metadata.v0 |
-| Routing entry MIME type | Định dạng route trong Composite Metadata | message/x.rsocket.routing.v0 |
-| Authentication entry MIME type | Định dạng thông tin xác thực | message/x.rsocket.authentication.v0 |
+| Data MIME type | How business content is decoded | application/json |
+| Metadata MIME type | How the metadata region is decoded | message/x.rsocket.composite-metadata.v0 |
+| Routing entry MIME type | Route format within Composite Metadata | message/x.rsocket.routing.v0 |
+| Authentication entry MIME type | Authentication information format | message/x.rsocket.authentication.v0 |
 
-Nếu client khai báo JSON nhưng server giải mã data theo một định dạng khác, quá trình deserialize có thể thất bại hoặc tạo dữ liệu sai. Hai phía phải thống nhất MIME type và codec.
+If the client declares JSON while the server decodes data in another format, deserialization can fail or produce corrupted data. Both sides must agree on MIME types and codecs.
 
-Nếu chỉ dùng một loại metadata đơn giản, có thể khai báo metadata MIME type tương ứng. Nếu request cần route cùng authentication, tracing hoặc metadata tùy chỉnh, Composite Metadata thường phù hợp hơn.
+If only a single simple metadata type is used, you can declare the corresponding metadata MIME type. If requests need routing alongside authentication, tracing, or custom metadata, Composite Metadata is generally more appropriate.
 
-## 4. Tạo kết nối bằng connect
+## 4. Creating a Connection with connect
 
-Phương thức connect nhận ClientTransport và trả về Mono<RSocket>:
+The connect method accepts a ClientTransport and returns Mono<RSocket>:
 
 ~~~java
 Mono<RSocket> connection =
@@ -167,9 +167,9 @@ Mono<RSocket> connection =
         );
 ~~~
 
-Mono biểu diễn một thao tác bất đồng bộ: kết nối có thể thành công và phát một RSocket, hoặc kết thúc bằng lỗi. Chỉ khi có subscriber thì quá trình kết nối mới được thực thi.
+Mono represents an asynchronous operation: connecting may succeed and emit an RSocket, or terminate with an error. Only when there is a subscriber does the connection process execute.
 
-Ví dụ sử dụng kết nối để gửi một request-response:
+Example of using the connection to send a request-response:
 
 ~~~java
 Mono<String> response =
@@ -195,21 +195,21 @@ Mono<String> response =
         );
 ~~~
 
-Ví dụ này tạo kết nối, gửi một request và đóng socket sau khi interaction kết thúc. Nó phù hợp để minh họa vòng đời một lần gọi. Ứng dụng realtime thường giữ kết nối lâu hơn và tái sử dụng socket cho nhiều request thay vì kết nối lại cho mỗi thao tác.
+This example opens a connection, sends one request, and closes the socket after the interaction ends. It works well for illustrating a single-call lifecycle. Realtime applications usually keep connections open longer and reuse the socket across many requests instead of reconnecting for every operation.
 
-Không gọi block trong event-loop hoặc trong một pipeline reactive đang phục vụ request. Nếu cần chờ kết nối trong một chương trình khởi động đơn giản, có thể block ở ranh giới bootstrap; trong ứng dụng reactive, hãy compose Mono<RSocket> vào lifecycle của ứng dụng.
+Do not call block on an event loop or inside a reactive pipeline serving requests. If you need to await connection in a simple startup program, you can block at the bootstrap boundary; in reactive applications, compose Mono<RSocket> into the application lifecycle.
 
-### Kết nối là một tài nguyên có vòng đời
+### A Connection Is a Resource with a Lifecycle
 
-Khi connect thành công, ứng dụng chịu trách nhiệm quản lý RSocket:
+Once connect succeeds, the application is responsible for managing the RSocket:
 
-- Tái sử dụng kết nối cho các interaction phù hợp.
-- Theo dõi trạng thái đóng hoặc lỗi.
-- Dừng phát request mới khi kết nối không còn khả dụng.
-- Gọi dispose khi ứng dụng không còn sử dụng kết nối.
-- Không giữ Payload hoặc ByteBuf quá vòng đời sở hữu của chúng.
+- Reuse the connection for appropriate interactions.
+- Monitor closed or error states.
+- Stop issuing new requests when the connection is no longer available.
+- Call dispose when the application no longer uses the connection.
+- Do not hold a Payload or ByteBuf beyond its ownership lifecycle.
 
-RSocket cung cấp onClose để quan sát khi kết nối đóng. Có thể kết hợp với logging và metrics để theo dõi vòng đời:
+RSocket provides onClose to observe when the connection closes. It can be combined with logging and metrics to track lifecycle:
 
 ~~~java
 connection.subscribe(socket -> {
@@ -219,17 +219,17 @@ connection.subscribe(socket -> {
         )
         .subscribe();
 
-    // Đưa socket vào thành phần quản lý kết nối của ứng dụng.
+    // Pass socket to the application's connection management component.
 });
 ~~~
 
-Trong ứng dụng thực tế, nên để một thành phần quản lý kết nối sở hữu subscription và đóng socket khi application context dừng. Tránh tạo nhiều subscription độc lập từ cùng một Mono kết nối mà không có chủ đích, vì mỗi lần thực thi có thể tạo một kết nối riêng.
+In a real application, a connection management component should own the subscription and close the socket when the application context stops. Avoid creating multiple independent subscriptions from the same connection Mono unintentionally, as each execution can create a separate connection.
 
-## 5. Cấu hình SocketAcceptor ở phía client
+## 5. Configuring a Client-Side SocketAcceptor
 
-RSocket là giao thức hai chiều. Sau khi kết nối được thiết lập, server cũng có thể khởi tạo request gửi về client. Để nhận các request ngược đó, client cung cấp SocketAcceptor cho connector.
+RSocket is a bidirectional protocol. After a connection is established, the server can also initiate requests back to the client. To receive those reverse requests, the client provides a SocketAcceptor to the connector.
 
-Ví dụ cấu hình một handler đơn giản:
+Example configuring a simple handler:
 
 ~~~java
 RSocketConnector connector = RSocketConnector.create()
@@ -253,17 +253,17 @@ RSocketConnector connector = RSocketConnector.create()
     );
 ~~~
 
-SocketAcceptor được gọi trong quá trình thiết lập kết nối. Nó nhận thông tin SETUP và một RSocket đại diện cho phía gửi, sau đó trả về RSocket handler mà peer có thể gọi.
+SocketAcceptor is invoked during connection establishment. It receives the SETUP information and an RSocket representing the sending side, then returns an RSocket handler that the peer can invoke.
 
-Trong ví dụ, client cung cấp một implementation xử lý request-response ngược. Phía server có thể dùng RSocket phía gửi để gọi request-response tới client sau khi kết nối đã sẵn sàng.
+In this example, the client provides an implementation handling reverse request-response. The server can use its sending RSocket to send request-response calls to the client once the connection is ready.
 
-Nếu client chỉ cần gọi server và không cần server gọi ngược, có thể dùng acceptor mặc định hoặc không cấu hình handler tùy phiên bản thư viện.
+If the client only needs to call the server and does not need the server to call back, you can use the default acceptor or omit configuring a handler depending on the library version.
 
-Không nhầm SocketAcceptor của RSocketConnector với handler phía server. Acceptor ở connector thuộc phía client và xử lý interaction do peer khởi tạo ngược về client.
+Do not confuse RSocketConnector's SocketAcceptor with the server-side handler. The acceptor on the connector belongs to the client side and handles interactions initiated back toward the client by the peer.
 
-## 6. Gọi các interaction sau khi kết nối
+## 6. Invoking Interactions After Connecting
 
-Sau khi nhận được RSocket, ứng dụng có thể dùng các API tương ứng với bốn mô hình interaction:
+After obtaining an RSocket, the application can use the APIs corresponding to the four interaction models:
 
 ~~~java
 Mono<Payload> oneResponse =
@@ -287,25 +287,25 @@ Flux<Payload> channel =
     );
 ~~~
 
-| API | Mô hình | Kiểu trả về |
+| API | Model | Return type |
 |---|---|---|
-| requestResponse | Một request, tối đa một response | Mono<Payload> |
-| fireAndForget | Một request, không có response payload | Mono<Void> |
-| requestStream | Một request, nhiều response | Flux<Payload> |
-| requestChannel | Một stream request và một stream response | Flux<Payload> |
+| requestResponse | One request, at most one response | Mono<Payload> |
+| fireAndForget | One request, no response payload | Mono<Void> |
+| requestStream | One request, multiple responses | Flux<Payload> |
+| requestChannel | One request stream and one response stream | Flux<Payload> |
 
-Payload là kiểu dữ liệu mức thấp. Ứng dụng cần mã hóa data và metadata theo MIME type đã khai báo. Khi nhận Payload, hãy giải mã nội dung và release đúng lúc để tránh rò rỉ bộ nhớ do reference counting.
+Payload is a low-level data type. The application must encode data and metadata according to the declared MIME types. When receiving a Payload, decode its contents and release it at the right time to avoid memory leaks from reference counting.
 
-Nếu sử dụng Spring RSocketRequester, framework có thể chuyển đổi DTO và metadata giúp ứng dụng. Không cần thao tác Payload trực tiếp trừ khi cần kiểm soát protocol ở tầng thấp.
+If using Spring's RSocketRequester, the framework can convert DTOs and metadata for the application. You do not need to manipulate Payload directly unless you need low-level protocol control.
 
-## 7. Keepalive và phát hiện kết nối không còn hoạt động
+## 7. Keepalive and Detecting Dead Connections
 
-RSocket có KEEPALIVE frame để peer kiểm tra kết nối còn hoạt động hay không. Connector cấu hình hai khoảng thời gian:
+RSocket has KEEPALIVE frames so peers can check whether a connection is still alive. The connector configures two intervals:
 
-- Keepalive interval: khoảng cách giữa các lần gửi keepalive.
-- Max lifetime: khoảng thời gian tối đa mà peer có thể không gửi keepalive trước khi kết nối được xem là không còn hoạt động.
+- Keepalive interval: the interval between keepalive transmissions.
+- Max lifetime: the maximum duration a peer can go without sending keepalive before the connection is considered dead.
 
-Ví dụ:
+Example:
 
 ~~~java
 RSocketConnector connector = RSocketConnector.create()
@@ -315,13 +315,13 @@ RSocketConnector connector = RSocketConnector.create()
     );
 ~~~
 
-Nếu không nhận được keepalive trong giới hạn max lifetime, kết nối có thể bị đóng. Giá trị cần cân bằng giữa khả năng phát hiện kết nối lỗi và chi phí gửi tín hiệu định kỳ.
+If no keepalive is received within max lifetime, the connection may be closed. Values should balance failure detection speed against the overhead of sending periodic signals.
 
-Keepalive không phải heartbeat nghiệp vụ. Nó không báo rằng một request cụ thể đã được xử lý, cũng không thay thế response payload. Nếu ứng dụng cần biết một thiết bị hoặc tiến trình còn hoạt động, hãy thiết kế heartbeat ở tầng nghiệp vụ riêng.
+Keepalive is not a business heartbeat. It does not indicate that a specific request was processed, nor does it replace response payloads. If the application needs to know whether a device or process is healthy, design a separate business-level heartbeat.
 
-## 8. Leasing: chỉ khởi tạo request khi có quota
+## 8. Leasing: Initiating Requests Only When Quota Is Available
 
-Connector có thể bật leasing để requester tuân thủ hạn ngạch do responder cấp:
+The connector can enable leasing so the requester obeys quotas issued by the responder:
 
 ~~~java
 RSocketConnector connector = RSocketConnector.create()
@@ -330,90 +330,90 @@ RSocketConnector connector = RSocketConnector.create()
     );
 ~~~
 
-Khi leasing được bật, connector gửi cờ hỗ trợ leasing trong SETUP và quản lý số request được phép khởi tạo theo LEASE frame từ peer.
+When leasing is enabled, the connector sends the leasing support flag in SETUP and manages the number of requests allowed to be initiated based on LEASE frames from the peer.
 
-maxPendingRequests giới hạn số request chờ lease ở phía requester. Nó không phải quota mà server cấp. Server cần cấu hình LeaseSender để phát TTL và số request phù hợp với năng lực.
+maxPendingRequests limits the number of requests waiting for a lease on the requester side. It is not the quota granted by the server. The server must configure a LeaseSender to issue TTLs and request counts appropriate for its capacity.
 
-Leasing kiểm soát số interaction mới trong một khoảng thời gian. Backpressure vẫn điều tiết số response item mà requester yêu cầu trong một stream. Hai cơ chế giải quyết hai vấn đề khác nhau.
+Leasing controls how many new interactions can start within a time window. Backpressure still regulates how many response items the requester requests within a stream. The two mechanisms solve different problems.
 
-## 9. Resumption và khả năng phục hồi kết nối
+## 9. Resumption and Connection Recovery
 
-Kết nối TCP hoặc WebSocket có thể bị gián đoạn tạm thời. RSocket hỗ trợ resumption để hai peer có thể tiếp tục một session nếu cả hai phía được cấu hình và còn giữ đủ trạng thái cần thiết.
+TCP or WebSocket connections can experience temporary interruptions. RSocket supports resumption so two peers can continue a session if both sides are configured and retain sufficient required state.
 
-Có thể bật khả năng resumption trên connector:
+Resumption can be enabled on the connector:
 
 ~~~java
 RSocketConnector connector = RSocketConnector.create()
     .resume();
 ~~~
 
-Resumption khác với việc tạo một kết nối mới:
+Resumption differs from creating a new connection:
 
-| Cơ chế | Hành vi |
+| Mechanism | Behavior |
 |---|---|
-| Reconnect | Tạo một kết nối/session mới sau khi kết nối cũ thất bại |
-| Resumption | Cố gắng khôi phục session RSocket trước đó và tiếp tục interaction theo trạng thái đã lưu |
+| Reconnect | Creates a new connection/session after the old connection fails |
+| Resumption | Attempts to restore the previous RSocket session and continue interactions from saved state |
 
-Resumption cần sự hỗ trợ từ cả hai peer và phụ thuộc vào thời gian giữ session, resume token, buffer và cấu hình của implementation. Nếu session đã hết hạn hoặc dữ liệu cần tiếp tục không còn trong buffer, resumption có thể thất bại.
+Resumption requires support from both peers and depends on session retention time, resume tokens, buffers, and implementation configuration. If the session has expired or required continuation data is no longer in the buffer, resumption can fail.
 
-Không giả định bật resume là mọi request nghiệp vụ sẽ được thực hiện đúng một lần. Với lệnh ghi, vẫn cần idempotency key và cơ chế khôi phục trạng thái nghiệp vụ. Với stream sự kiện, cần cursor hoặc sequence number để xử lý trùng lặp và khoảng dữ liệu bị bỏ lỡ.
+Do not assume that enabling resume guarantees every business request executes exactly once. For write commands, you still need idempotency keys and business state recovery mechanisms. For event streams, you need cursors or sequence numbers to handle duplicates and missed data gaps.
 
-Nếu resumption không thành công, ứng dụng có thể tạo kết nối mới theo chính sách retry/backoff. Retry tạo session mới không đồng nghĩa tiếp tục chính xác vị trí stream cũ.
+If resumption fails, the application can create a new connection according to a retry/backoff policy. Retrying by creating a new session does not mean resuming at the exact position of the old stream.
 
-## 10. Fragmentation và payload lớn
+## 10. Fragmentation and Large Payloads
 
-RSocket có thể chia payload lớn thành nhiều fragment khi cấu hình fragmentation phù hợp. RSocketConnector có thể cấu hình kích thước fragment tối đa thông qua API fragment của phiên bản thư viện.
+RSocket can split large payloads into multiple fragments when fragmentation is configured appropriately. RSocketConnector can configure the maximum fragment size via the library version's fragment API.
 
-Fragmentation giúp truyền payload lớn qua giới hạn frame của transport, nhưng không thay thế việc kiểm soát kích thước dữ liệu. Ứng dụng vẫn cần:
+Fragmentation helps transmit large payloads across transport frame limits, but it does not replace data size control. The application still needs to:
 
-- Giới hạn kích thước request và response.
-- Chọn kích thước fragment phù hợp với transport.
-- Tránh tạo object lớn không cần thiết.
-- Xử lý timeout và cancellation khi truyền dữ liệu lâu.
-- Kiểm thử trường hợp payload vượt giới hạn và peer không hỗ trợ cấu hình tương ứng.
+- Limit request and response sizes.
+- Choose a fragment size suitable for the transport.
+- Avoid creating unnecessarily large objects.
+- Handle timeouts and cancellation during long transfers.
+- Test oversized payloads and peers that do not support the corresponding configuration.
 
-Với dữ liệu lớn hoặc luồng liên tục, cân nhắc request-stream hoặc request-channel thay vì đóng gói toàn bộ dữ liệu thành một payload đơn lẻ.
+For large data or continuous streams, consider request-stream or request-channel instead of packing all data into a single payload.
 
-## 11. Interceptor và quan sát kết nối
+## 11. Interceptors and Connection Observability
 
-RSocket Java cho phép đăng ký interceptor để quan sát hoặc bổ sung hành vi ở các tầng khác nhau. Interceptor có thể phục vụ:
+RSocket Java allows registering interceptors to observe or augment behavior at different layers. Interceptors can serve to:
 
-- Ghi nhận thời điểm kết nối được tạo và đóng.
-- Đo thời gian request-response.
-- Gắn trace context.
-- Ghi nhận lỗi transport hoặc lỗi interaction.
-- Thu thập số lượng stream đang hoạt động.
+- Record when connections are created and closed.
+- Measure request-response durations.
+- Attach trace context.
+- Record transport errors or interaction errors.
+- Collect the count of active streams.
 
-Không ghi payload nhạy cảm, access token hoặc dữ liệu cá nhân vào log. Nên dùng correlation ID và trace ID để nối log giữa client, server và dịch vụ downstream.
+Do not log sensitive payloads, access tokens, or personal data. Use correlation IDs and trace IDs to link logs across client, server, and downstream services.
 
-Các metric hữu ích:
+Useful metrics:
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Connection attempts | Số lần thử tạo kết nối |
-| Connection success/failure | Số kết nối thành công và thất bại |
-| Connection lifetime | Thời gian một kết nối tồn tại |
-| Active interactions | Số interaction đang hoạt động |
-| Request latency | Thời gian hoàn tất request |
-| Reconnect/resume attempts | Số lần phục hồi |
-| Keepalive timeout | Số lần kết nối bị đóng do thiếu keepalive |
-| Payload size | Kích thước data và metadata |
+| Connection attempts | Number of connection creation attempts |
+| Connection success/failure | Number of successful and failed connections |
+| Connection lifetime | How long a connection stays open |
+| Active interactions | Number of currently active interactions |
+| Request latency | Time to complete a request |
+| Reconnect/resume attempts | Number of recovery attempts |
+| Keepalive timeout | Number of connections closed due to missing keepalives |
+| Payload size | Size of data and metadata |
 
-Interceptor nên nhẹ và không block event-loop. Nếu cần gửi log hoặc metrics tới hệ thống ngoài, hãy dùng pipeline bất đồng bộ và giới hạn hàng đợi.
+Interceptors should be lightweight and never block the event loop. If logs or metrics must be shipped to external systems, use an asynchronous pipeline with bounded queues.
 
-## 12. Xử lý lỗi khi connect
+## 12. Handling Errors During Connect
 
-Kết nối có thể thất bại trước khi RSocket session được tạo. Nguyên nhân thường gặp:
+Connections can fail before an RSocket session is created. Common causes include:
 
-- Host hoặc port không đúng.
-- Server chưa chạy hoặc không lắng nghe.
-- TCP/WebSocket handshake thất bại.
-- Server từ chối SETUP do MIME type hoặc cấu hình không tương thích.
-- Authentication hoặc setup validation thất bại.
-- Timeout trong quá trình kết nối.
-- Transport bị đóng giữa lúc bắt tay.
+- Incorrect host or port.
+- Server not running or not listening.
+- TCP/WebSocket handshake failure.
+- Server rejecting SETUP due to incompatible MIME types or configuration.
+- Authentication or setup validation failure.
+- Timeout during connection establishment.
+- Transport closing mid-handshake.
 
-Có thể xử lý lỗi bằng Reactor:
+Errors can be handled with Reactor:
 
 ~~~java
 Mono<RSocket> connection =
@@ -426,7 +426,7 @@ Mono<RSocket> connection =
         );
 ~~~
 
-Nếu muốn retry, chỉ retry lỗi có khả năng tạm thời và đặt giới hạn cùng backoff:
+If retrying, retry only potentially transient errors and configure limits with backoff:
 
 ~~~java
 Mono<RSocket> connection =
@@ -440,27 +440,27 @@ Mono<RSocket> connection =
         );
 ~~~
 
-Không retry vô hạn với khoảng chờ cố định. Khi server đang quá tải, retry dồn dập có thể làm tình hình nặng hơn. Có thể kết hợp jitter, giới hạn số lần thử và circuit breaker ở tầng ứng dụng.
+Do not retry indefinitely with a fixed delay. When the server is overloaded, aggressive retries can worsen the situation. You can combine jitter, attempt limits, and an application-level circuit breaker.
 
-Phân biệt lỗi connect với lỗi interaction sau khi kết nối. Nếu connect thành công nhưng request-response phát lỗi, vấn đề có thể nằm ở route, payload, quyền truy cập hoặc xử lý nghiệp vụ.
+Distinguish connect errors from interaction errors after connecting. If connect succeeds but request-response emits an error, the issue may lie in the route, payload, permissions, or business processing.
 
-## 13. Bảo mật kết nối
+## 13. Connection Security
 
-RSocketConnector thiết lập kết nối nhưng không tự thay thế chính sách bảo mật của ứng dụng. Khi triển khai qua mạng không tin cậy:
+RSocketConnector establishes connections, but it does not replace application security policies. When deploying over untrusted networks:
 
-- Dùng TLS cho TCP hoặc WSS cho WebSocket.
-- Xác minh chứng thư và danh tính máy chủ.
-- Dùng authentication metadata theo extension hoặc cơ chế Spring Security phù hợp.
-- Không xem setup payload hoặc metadata do client gửi là bằng chứng đã xác thực.
-- Giới hạn kích thước payload và metadata.
-- Không ghi credential vào log.
-- Kiểm tra quyền truy cập trên từng route và tài nguyên.
+- Use TLS for TCP or WSS for WebSocket.
+- Verify server certificates and identity.
+- Use authentication metadata via an extension or an appropriate Spring Security mechanism.
+- Do not treat client-sent setup payloads or metadata as authenticated proof.
+- Limit payload and metadata sizes.
+- Never log credentials.
+- Check permissions on every route and resource.
 
-Setup payload có thể chứa thông tin phiên bản hoặc nhận diện client, nhưng không nên chứa secret dạng rõ. Authentication cần được xử lý bằng cơ chế bảo mật được thiết kế cho mục đích đó.
+The setup payload may carry version info or client identifiers, but should not hold plaintext secrets. Authentication must be handled by a security mechanism designed for that purpose.
 
-## 14. Kết hợp RSocketConnector với Spring RSocketRequester
+## 14. Combining RSocketConnector with Spring RSocketRequester
 
-Nếu ứng dụng dùng Spring, có thể cấu hình RSocketConnector thông qua RSocketRequester.Builder:
+If the application uses Spring, you can configure RSocketConnector via RSocketRequester.Builder:
 
 ~~~java
 RSocketRequester requester = RSocketRequester.builder()
@@ -478,9 +478,9 @@ RSocketRequester requester = RSocketRequester.builder()
     .tcp("localhost", 7000);
 ~~~
 
-RSocketRequester quản lý chuyển đổi DTO, route và metadata. Callback rsocketConnector cho phép tùy chỉnh các thiết lập thấp hơn của kết nối.
+RSocketRequester manages DTO conversion, routing, and metadata. The rsocketConnector callback lets you customize lower-level connection settings.
 
-Sau đó gửi request bằng API Spring:
+Then send requests using the Spring API:
 
 ~~~java
 Mono<OrderView> order = requester
@@ -489,15 +489,15 @@ Mono<OrderView> order = requester
     .retrieveMono(OrderView.class);
 ~~~
 
-Đây là cách phù hợp khi phần lớn ứng dụng làm việc với DTO. Dùng RSocketConnector trực tiếp khi cần API RSocket mức thấp, tự quản lý Payload hoặc triển khai hành vi kết nối đặc biệt.
+This is well suited when most of the application works with DTOs. Use RSocketConnector directly when you need the low-level RSocket API, manual Payload management, or custom connection behavior.
 
-## 15. Kiểm thử tạo và quản lý kết nối
+## 15. Testing Connection Creation and Management
 
-Kiểm thử nên tách phần cấu hình connector, transport và interaction.
+Tests should separate connector configuration, transport, and interactions.
 
-### Kiểm thử kết nối thành công
+### Testing Successful Connection
 
-Với một server test đang lắng nghe, tạo connector và xác nhận Mono phát ra RSocket:
+With a test server listening, create a connector and verify the Mono emits an RSocket:
 
 ~~~java
 StepVerifier.create(
@@ -511,9 +511,9 @@ StepVerifier.create(
 .verifyComplete();
 ~~~
 
-### Kiểm thử server không sẵn sàng
+### Testing Unavailable Server
 
-Khi transport không kết nối được, Mono phải kết thúc bằng lỗi thay vì phát RSocket:
+When the transport cannot connect, the Mono must terminate with an error rather than emitting an RSocket:
 
 ~~~java
 StepVerifier.create(
@@ -524,53 +524,52 @@ StepVerifier.create(
 .verify();
 ~~~
 
-### Kiểm thử vòng đời
+### Testing Lifecycle
 
-Ngoài kết nối thành công, hãy xác nhận:
+Beyond successful connection, verify:
 
-- Client dispose socket thì tài nguyên transport được giải phóng.
-- onClose phát tín hiệu khi kết nối đóng.
-- Keepalive timeout được phát hiện theo cấu hình.
-- SETUP payload và MIME type được hai phía hiểu thống nhất.
-- Client acceptor xử lý được request ngược nếu ứng dụng cần giao tiếp hai chiều.
-- Resumption hoạt động khi cả hai peer hỗ trợ và session còn hiệu lực.
-- Lỗi connect và lỗi interaction được phân biệt trong log/metric.
+- When the client disposes the socket, transport resources are released.
+- onClose signals when the connection closes.
+- Keepalive timeouts are detected as configured.
+- SETUP payload and MIME types are understood consistently by both sides.
+- The client acceptor handles reverse requests if the application uses bidirectional communication.
+- Resumption works when both peers support it and the session remains valid.
+- Connect errors and interaction errors are distinguished in logs/metrics.
 
-Kiểm thử integration nên chạy với transport thực tế mà hệ thống sẽ dùng. Một test TCP không chứng minh endpoint WebSocket cũng đã được cấu hình đúng.
+Integration tests should run with the actual transport the system will use. A TCP test does not prove a WebSocket endpoint is configured correctly.
 
-## 16. Quy trình tạo kết nối trong ứng dụng
+## 16. Connection Setup Workflow in an Application
 
-Khi triển khai client RSocket, hãy thực hiện theo thứ tự:
+When implementing an RSocket client, proceed in order:
 
-1. Chọn transport và địa chỉ endpoint.
-2. Thống nhất data MIME type và metadata MIME type với server.
-3. Xác định setup payload cần gửi khi mở session.
-4. Cấu hình keepalive theo đặc tính mạng và yêu cầu phát hiện kết nối lỗi.
-5. Quyết định có cần client SocketAcceptor cho request ngược không.
-6. Bật leasing hoặc resumption nếu hệ thống cần và cả hai peer hỗ trợ.
-7. Gọi connect bất đồng bộ và xử lý lỗi thiết lập.
-8. Tái sử dụng RSocket cho các interaction trong vòng đời phù hợp.
-9. Theo dõi onClose, dispose khi shutdown và thu thập metrics.
-10. Kiểm thử transport, SETUP, interaction, cancellation và phục hồi.
+1. Choose the transport and endpoint address.
+2. Agree on data MIME type and metadata MIME type with the server.
+3. Define the setup payload to send when opening the session.
+4. Configure keepalive according to network characteristics and dead-connection detection requirements.
+5. Decide whether a client SocketAcceptor is needed for reverse requests.
+6. Enable leasing or resumption if required by the system and supported by both peers.
+7. Call connect asynchronously and handle setup errors.
+8. Reuse the RSocket for interactions over an appropriate lifecycle.
+9. Monitor onClose, dispose on shutdown, and collect metrics.
+10. Test transport, SETUP, interactions, cancellation, and recovery.
 
-RSocketConnector cung cấp quyền kiểm soát quá trình tạo kết nối phía client. Khi transport, SETUP, MIME type và lifecycle được cấu hình nhất quán, ứng dụng có thể sử dụng một session RSocket lâu dài cho nhiều kiểu interaction và giao tiếp hai chiều.
+RSocketConnector provides control over client-side connection establishment. When transport, SETUP, MIME types, and lifecycle are configured consistently, an application can use a long-lived RSocket session for multiple interaction types and bidirectional communication.
 
-## Ghi nhớ
+## Key Takeaways
 
-- RSocketConnector tạo kết nối RSocket phía client thông qua ClientTransport.
-- connect trả về Mono<RSocket>, vì vậy quá trình kết nối là bất đồng bộ và chỉ chạy khi có subscription.
-- SETUP khai báo MIME type, setup payload, keepalive và các tính năng kết nối.
-- SocketAcceptor trên connector xử lý request do peer gửi ngược về client.
-- RSocket là API mức thấp; RSocketRequester của Spring bổ sung chuyển đổi DTO, route và metadata.
-- Keepalive kiểm tra trạng thái kết nối, không thay thế heartbeat nghiệp vụ.
-- Leasing giới hạn interaction mới; resumption cố gắng khôi phục session cũ.
-- Luôn quản lý dispose/onClose, lỗi connect, timeout và bảo mật transport.
+- RSocketConnector establishes client-side RSocket connections through a ClientTransport.
+- connect returns Mono<RSocket>, so connection establishment is asynchronous and only runs when subscribed.
+- SETUP declares MIME types, setup payload, keepalive, and connection capabilities.
+- SocketAcceptor on the connector handles requests sent back to the client by the peer.
+- RSocket is a low-level API; Spring's RSocketRequester adds DTO conversion, routing, and metadata.
+- Keepalive checks connection liveness and does not replace a business heartbeat.
+- Leasing limits new interactions; resumption attempts to restore a previous session.
+- Always manage dispose/onClose, connect errors, timeouts, and transport security.
 
-## Tài liệu tham khảo
+## References
 
 - [RSocket Protocol](https://rsocket.io/about/protocol/)
 - [RSocket Java](https://github.com/rsocket/rsocket-java)
 - [RSocket Java — RSocketConnector](https://javadoc.io/doc/io.rsocket/rsocket-core/latest/io/rsocket/core/RSocketConnector.html)
 - [RSocket Java — RSocket](https://javadoc.io/doc/io.rsocket/rsocket-core/latest/io/rsocket/core/RSocket.html)
 - [Spring Framework — RSocket](https://docs.spring.io/spring-framework/reference/rsocket.html)
-

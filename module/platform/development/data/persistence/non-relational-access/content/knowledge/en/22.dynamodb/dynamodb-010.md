@@ -1,102 +1,102 @@
-# Thao tác chưa được xử lý trong batch và chiến lược retry
+# Unprocessed Operations in Batches and Retry Strategies
 
-> **Module:** `DATA_PERSISTENCE_NON_RELATIONAL_ACCESS` — khảo sát cách ứng dụng Java truy cập các kho NoSQL dạng document, key-value, wide-column và graph với MongoDB, Redis, Cassandra, Neo4j, đồng thời đánh giá driver, đọc/ghi, chỉ mục, nhất quán, giao dịch, mở rộng và xử lý lỗi.  
-> **Chương:** DynamoDB. Bài học tập trung vào **các thao tác bị trả lại vì chưa được xử lý trong một batch**, cách đọc `UnprocessedItems` từ `BatchWriteItem` và `UnprocessedKeys` từ `BatchGetItem`, cũng như chiến lược **retry đúng tập con, có exponential backoff + jitter, giới hạn tài nguyên và đối soát kết quả chưa rõ** trong AWS SDK for Java v2.
+> **Module:** `DATA_PERSISTENCE_NON_RELATIONAL_ACCESS` — exploring how Java applications access NoSQL document, key-value, wide-column, and graph stores using MongoDB, Redis, Cassandra, and Neo4j, while evaluating drivers, reads/writes, indexing, consistency, transactions, scaling, and error handling.  
+> **Chapter:** DynamoDB. This lesson focuses on **operations returned as unprocessed inside a batch**, reading `UnprocessedItems` from `BatchWriteItem` and `UnprocessedKeys` from `BatchGetItem`, and strategies for **retrying only the remaining subset with exponential backoff + full jitter, resource budgets, and reconciling unknown outcomes** in AWS SDK for Java v2.
 
-Một dịch vụ Java muốn import 25 bản ghi sản phẩm bằng `BatchWriteItem`. DynamoDB tiếp nhận request và trả về HTTP thành công, nhưng bên trong response có **5 write requests chưa được xử lý**. Nếu Java chỉ kiểm tra “không có exception” rồi báo đã nhập đủ 25 bản ghi, hệ thống thiếu dữ liệu. Nếu Java retry **toàn bộ 25 requests** thay vì chỉ 5 requests còn lại, 20 thao tác đã hoàn thành sẽ bị gửi lại không cần thiết; một số `PutRequest` có thể ghi đè cập nhật mới của dịch vụ khác.
+A Java service wants to import 25 product records using `BatchWriteItem`. DynamoDB accepts the request and returns HTTP success, yet the response contains **5 unprocessed write requests**. If Java only checks "no exception thrown" and reports all 25 imported, data goes missing. If Java retries **all 25 requests** instead of only the remaining 5, 20 already-completed operations get resent unnecessarily; a `PutRequest` among them can even overwrite fresher updates from another service.
 
-Một tình huống khác: `BatchGetItem` yêu cầu 20 khóa, trả 17 item và 2 **unprocessed keys**; khóa thứ 20 không có record tương ứng. Nếu Java nhầm unprocessed với “không tồn tại”, API sẽ kết luận thiếu dữ liệu dù chưa đọc xong.
+Another scenario: `BatchGetItem` requests 20 keys, returning 17 items and 2 **unprocessed keys**; the 20th key has no matching record. If Java confuses unprocessed with "does not exist", the API concludes data is missing before finishing the read.
 
-**Nguyên tắc cốt lõi:** Một batch DynamoDB thường là **tập các thao tác độc lập**, không phải transaction all-or-nothing. Phải phân biệt **đã xử lý**, **chưa xử lý**, **không tìm thấy**, **lỗi có kết quả không xác định** và **đã hết ngân sách retry**. Khi retry chỉ gửi lại phần chưa xử lý *được server xác nhận rõ*; khi response bị mất, cần thêm chính sách idempotency hoặc đối soát.
+**Core principle:** A DynamoDB batch is typically a **collection of independent operations**, not an all-or-nothing transaction. You must distinguish **processed**, **unprocessed**, **not found**, **errors with unknown outcome**, and **exhausted retry budgets**. Retry only the subset *explicitly confirmed unprocessed by the server*; when the response itself is lost, apply idempotency or reconciliation policies.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt `BatchWriteItem` (nhiều Put/Delete) và `BatchGetItem` (nhiều Get theo primary key); hiểu đây không phải API query/filter hay giao dịch nhiều item.
-2. Nhận diện phản hồi thành công nhưng còn `UnprocessedItems`/`UnprocessedKeys`.
-3. Phân biệt unprocessed request với item không tồn tại và với exception/timeout có outcome chưa rõ.
-4. Chia request theo giới hạn số item/byte, phân phối partition keys và tránh gửi batch quá lớn vào một hot partition.
-5. Viết Java SDK v2 để retry **chỉ tập con được trả lại**, có giới hạn số attempt, elapsed time, backoff, full jitter và cancellation.
-6. Hiểu trách nhiệm của SDK retry policy với throttling exception khác trách nhiệm của ứng dụng xử lý unprocessed subset.
-7. Đánh giá tính idempotent của `PutRequest`/`DeleteRequest` khi retry, nhất là khi dữ liệu có concurrent writers hoặc side effect ở hệ khác.
-8. Dùng `ConsistentRead` phù hợp cho `BatchGetItem`, khôi phục thứ tự kết quả và phân biệt thiếu record sau khi các key đã thực sự được xử lý.
-9. Thiết kế partial result/queue/dead-letter/reconciliation và metrics để không âm thầm mất bản ghi.
-10. Viết integration/fault tests cho partial success, throughput throttling, retry exhaustion, timeout, payload lớn và API contract.
+1. Distinguish `BatchWriteItem` (multiple Puts/Deletes) and `BatchGetItem` (multiple primary-key Gets), understanding they are neither query/filter APIs nor multi-item transactions.
+2. Recognize successful responses that still return `UnprocessedItems`/`UnprocessedKeys`.
+3. Separate unprocessed requests from non-existent items and from exceptions/timeouts with unknown outcomes.
+4. Chunk requests within item/byte limits, spread partition keys, and avoid blasting one hot partition with oversized batches.
+5. Write AWS SDK v2 Java code retrying **only the returned subset**, enforcing attempt caps, elapsed time deadlines, backoff, full jitter, and cancellation.
+6. Distinguish the SDK retry policy's responsibility on throttling exceptions from the application's responsibility for unprocessed subsets.
+7. Assess idempotency of `PutRequest`/`DeleteRequest` under retries, especially with concurrent writers or cross-store side effects.
+8. Apply `ConsistentRead` properly on `BatchGetItem`, restore response ordering, and identify missing records only after all keys are processed.
+9. Design partial results, queues, dead-letter queues, reconciliation, and metrics so records are never silently dropped.
+10. Write integration/fault tests for partial success, throughput throttling, retry exhaustion, timeouts, large payloads, and API contracts.
 
-## 2. Vì sao DynamoDB có thể không xử lý hết một batch?
+## 2. Why Can DynamoDB Leave Part of a Batch Unprocessed?
 
-DynamoDB là dịch vụ NoSQL được phân phối theo các partition. Trong một batch, các item có thể nằm ở các partition và bảng khác nhau. Việc gộp request tiết kiệm số lời gọi API, nhưng **không gộp mọi thao tác vào một giao dịch chung**.
+DynamoDB is a NoSQL service distributed across partitions. Inside one batch, items can span multiple partitions and tables. Bundling requests saves API call overhead without **merging everything into one shared transaction**.
 
-Các nguyên nhân điển hình khiến một phần request không được xử lý ngay:
+Typical reasons a subset of requests is not processed immediately:
 
-- **Throttling:** năng lực đọc/ghi hiện có của bảng, index hoặc partition không đáp ứng tại thời điểm đó, kể cả trong chế độ on-demand.
-- **Hot partition:** nhiều keys cùng tập trung vào một partition key/đường truy cập nóng, dù tổng năng lực bảng có vẻ còn.
-- **Giới hạn kích thước response:** `BatchGetItem` có thể dừng một phần khi đạt ngưỡng trả dữ liệu của một lần gọi hoặc giới hạn theo partition.
-- **Lỗi xử lý tạm thời:** một vài request con chưa thể phục vụ và được trả lại để thử sau.
-- **Lưu lượng tăng đột ngột:** queue/worker chạy đồng thời nhiều batch và tự làm áp lực cao hơn.
+- **Throttling:** current read/write capacity of the table, index, or partition cannot absorb the burst at that moment, even in on-demand mode.
+- **Hot partition:** multiple keys target the same hot partition key or access range, even when aggregate table capacity looks plentiful.
+- **Response size limit:** `BatchGetItem` can stop partially when hitting per-call response byte thresholds or per-partition caps.
+- **Transient processing limits:** a few sub-requests could not be served immediately and are returned to retry later.
+- **Traffic spikes:** concurrent queues/workers firing batches simultaneously amplify pressure.
 
-**Không suy từ việc có unprocessed keys rằng tất cả các item còn lại đều bị lỗi dữ liệu.** Thông thường đây là tín hiệu điều tiết tải/đọc-ghi chưa hoàn tất. Việc trả `UnprocessedItems`/`UnprocessedKeys` cho phép client quyết định thời điểm gửi lại mà không cần gửi lại những request đã được xác nhận xử lý.
+**Never infer from unprocessed keys that all remaining items contain data errors.** Usually this signals load throttling or incomplete read/write capacity. Returning `UnprocessedItems`/`UnprocessedKeys` lets the client back off and resend only what remains without duplicating acknowledged operations.
 
-### 2.1. Mô hình tư duy
+### 2.1. Mental Model
 
 ```mermaid
 flowchart TD
-    A["Java gửi batch N thao tác"] --> B["DynamoDB xử lý theo keys/partitions"]
-    B --> C["Phần đã xử lý"]
+    A["Java sends batch of N operations"] --> B["DynamoDB processes across keys/partitions"]
+    B --> C["Processed subset"]
     B --> D["UnprocessedItems / UnprocessedKeys"]
-    C --> E["Đọc kết quả hoặc ghi nhận tiến độ"]
-    D --> F{"Còn ngân sách retry?"}
-    F -->|Có| G["Backoff + full jitter"]
-    G --> H["Gửi chỉ phần unprocessed"]
+    C --> E["Collect results or record progress"]
+    D --> F{"Retry budget remaining?"}
+    F -->|Yes| G["Backoff + full jitter"]
+    G --> H["Resend only unprocessed subset"]
     H --> B
-    F -->|Không| I["PARTIAL/FAILED + lưu pending"]
-    B --> J["Exception / mất response"]
-    J --> K["Outcome có thể UNKNOWN;\nkhông suy pending subset"]
+    F -->|No| I["PARTIAL/FAILED + persist pending"]
+    B --> J["Exception / lost response"]
+    J --> K["Outcome may be UNKNOWN;\ncannot infer pending subset"]
 ```
 
-Luồng retry này chỉ dùng phản hồi partial có thông tin rõ ràng. Nhánh **exception/mất response** phải được xử lý khác, vì lúc đó client có thể không biết thao tác nào đã được áp dụng.
+This retry loop applies only to clear partial responses. The **exception/lost response** branch requires separate handling because the client cannot tell which operations applied.
 
-## 3. Phân biệt ba loại lời gọi
+## 3. Distinguishing Three Call Types
 
-| API | Đầu vào | Kết quả cần theo dõi | Hạn chế chính |
+| API | Input | Results to Track | Key Constraints |
 | --- | --- | --- | --- |
-| `BatchWriteItem` | `PutRequest`/`DeleteRequest` theo bảng | `UnprocessedItems` | Không có update từng thuộc tính hay condition expression; không atomic cả batch |
-| `BatchGetItem` | `KeysAndAttributes` theo bảng | `Responses`, `UnprocessedKeys` | Chỉ đọc bằng primary key, không phải Query theo secondary index |
-| `TransactWriteItems` | Giao dịch với Put/Update/Delete/ConditionCheck theo ràng buộc API | Thành công hoặc lỗi transaction theo hợp đồng | Mục tiêu atomicity/conditions, chi phí và giới hạn khác batch write |
+| `BatchWriteItem` | `PutRequest`/`DeleteRequest` per table | `UnprocessedItems` | No per-attribute updates or condition expressions; not whole-batch atomic |
+| `BatchGetItem` | `KeysAndAttributes` per table | `Responses`, `UnprocessedKeys` | Reads by primary key only; cannot Query secondary indexes |
+| `TransactWriteItems` | Transaction with Put/Update/Delete/ConditionCheck per API constraints | Success or transaction error per contract | Built for atomicity/conditions; different cost and limits from batch writes |
 
-**Phản ví dụ:** Ứng dụng cần “chỉ ghi trạng thái PAID nếu order đang PENDING” không thể dùng `BatchWriteItem` kèm `ConditionExpression`, vì API đó không hỗ trợ điều kiện từng thao tác. Dùng `UpdateItem`/`PutItem` với condition thích hợp, hoặc `TransactWriteItems` nếu bất biến bao trùm nhiều item được DynamoDB transaction hỗ trợ.
+**Counterexample:** An application needing "write status PAID only if order is currently PENDING" cannot use `BatchWriteItem` with `ConditionExpression`, because that API lacks per-item conditions. Use conditional `UpdateItem`/`PutItem`, or `TransactWriteItems` if invariants span multiple DynamoDB items.
 
-### 3.1. Giới hạn quan trọng của BatchWriteItem
+### 3.1. Key Limits of `BatchWriteItem`
 
-Trong các giới hạn DynamoDB được tài liệu hóa cho API này:
+Per documented DynamoDB limits for this API:
 
-- Mỗi request có tối đa **25** thao tác Put/Delete, tính gộp qua tất cả các bảng.
-- Tổng kích thước request tối đa khoảng **16 MB**; kích thước JSON/AttributeValue khi truyền có thể lớn hơn dữ liệu lưu trữ thực tế.
-- Một item riêng lẻ không vượt quá giới hạn DynamoDB item thường dùng là **400 KB**.
-- Không được gửi nhiều thao tác trên **cùng một item** trong một batch, ví dụ Put và Delete cùng key, hoặc hai Put cùng key.
-- `PutRequest` ghi item đầy đủ và có thể thay thế item đã tồn tại; `DeleteRequest` xóa theo primary key.
-- Không hỗ trợ `UpdateItem`, condition expression hoặc kết quả old-item như API ghi đơn lẻ.
-- Các Put/Delete riêng lẻ có atomicity theo item; **toàn bộ batch không atomic**.
-- WCU, chi phí index và quota vẫn tính theo hoạt động thực tế; gom batch không miễn phí capacity.
+- Up to **25** Put/Delete operations per request across all tables combined.
+- Total request size up to roughly **16 MB**; wire JSON/AttributeValue representation can exceed stored item size.
+- Individual items cannot exceed DynamoDB's standard **400 KB** item limit.
+- Never submit two operations targeting **the same item** in one batch (e.g., Put and Delete on the same key, or two Puts on the same key).
+- `PutRequest` writes a full item and can overwrite existing items; `DeleteRequest` deletes by primary key.
+- Does not support `UpdateItem`, condition expressions, or old-item return values like single-item write APIs.
+- Individual Puts/Deletes are item-atomic; **the whole batch is not atomic**.
+- WCUs, index costs, and quotas still apply to actual writes; batching does not make capacity free.
 
-Nếu batch vi phạm cấu trúc request hoặc validation rules, DynamoDB có thể **từ chối cả lời gọi** bằng validation error; đây **không** phải “partial success” cần retry phần còn lại.
+If a batch violates request structure or validation rules, DynamoDB can **reject the entire call** with a validation error; that is **not** a "partial success" to retry partially.
 
-### 3.2. Giới hạn quan trọng của BatchGetItem
+### 3.2. Key Limits of `BatchGetItem`
 
-- Mỗi request chứa tối đa **100 primary keys** trên các bảng.
-- Tổng dữ liệu response cho một lời gọi có giới hạn khoảng **16 MB**; còn có giới hạn trả khoảng **1 MB trên một partition** trong những trường hợp được dịch vụ mô tả.
-- Các item lớn hoặc một tập keys tập trung có thể làm một phần keys bị trả về `UnprocessedKeys`.
-- Không yêu cầu cùng một primary key hai lần trong một request; không dùng `BatchGetItem` để query trên GSI.
-- Có thể bật `ConsistentRead=true` theo cấu hình từng bảng/request; mặc định các lần đọc thường eventual consistent. Tính nhất quán mạnh trên base table vẫn có phạm vi/điều kiện của DynamoDB, không tạo snapshot xuyên hàng trăm item.
-- `Responses` **không cam kết giữ thứ tự theo danh sách keys đầu vào**.
-- Key được xử lý nhưng record không tồn tại **không xuất hiện** trong danh sách items trả về.
+- Up to **100 primary keys** across tables per request.
+- Total response data capped at roughly **16 MB**; per-partition limits around **1 MB** also apply in documented cases.
+- Large items or clustered keys can cause some keys to return in `UnprocessedKeys`.
+- Never request the same primary key twice in one request; never use `BatchGetItem` to query a GSI.
+- `ConsistentRead=true` can be enabled per table/request; reads default to eventual consistency. Base-table strong consistency follows DynamoDB's scope and never forms a multi-hundred-item snapshot.
+- `Responses` **does not promise preserving input key order**.
+- Keys processed where no record exists **are omitted** from returned items.
 
-Các giới hạn trên là tiền đề để **chunk** input trước khi gửi; với dữ liệu lớn sát ngưỡng 16 MB, chỉ chia theo số lượng chưa chắc đủ. Đo bytes và cân nhắc giảm batch size.
+These limits dictate **chunking** inputs before sending; for large items near 16 MB, counting keys alone is insufficient. Measure bytes and shrink batch sizes as needed.
 
-## 4. BatchWriteItem: hiểu UnprocessedItems trước khi viết retry
+## 4. `BatchWriteItem`: Understanding `UnprocessedItems` Before Coding Retries
 
-Ví dụ một batch chứa 5 PutRequests:
+Suppose a batch carries 5 PutRequests:
 
 ```text
 Input:
@@ -112,15 +112,15 @@ DynamoDB response:
     Put product-105
   ]
 
-Kết luận:
-  product-101, 102, 104: requests đã được xử lý theo response
-  product-103, 105: CHƯA được xử lý trong lần gọi này
-  Tổng batch: chưa hoàn thành
+Conclusion:
+  product-101, 102, 104: requests were processed per response
+  product-103, 105: NOT processed in this call
+  Overall batch: incomplete
 ```
 
-Không có một Boolean `applied` riêng cho mỗi PutRequest. Phần **đã xử lý** được suy ra từ tập yêu cầu gốc trừ tập unprocessed trong response hoàn chỉnh. Không đồng nhất “đã xử lý” với “quy trình nghiệp vụ toàn hệ đã hoàn tất”.
+There is no per-PutRequest `applied` boolean. The **processed** subset is inferred as original requests minus unprocessed entries in a complete response. Never equate "request processed" with "entire system workflow finished".
 
-### 4.1. Ví dụ request AWS JSON rút gọn
+### 4.1. Simplified AWS JSON Request Example
 
 ```json
 {
@@ -149,7 +149,7 @@ Không có một Boolean `applied` riêng cho mỗi PutRequest. Phần **đã x�
 }
 ```
 
-Nếu response trả về:
+If the response returns:
 
 ```json
 {
@@ -169,9 +169,9 @@ Nếu response trả về:
 }
 ```
 
-thì retry **chính phần `UnprocessedItems`**, không tạo một request mới chứa lại cả PRODUCT#101. Trong AWS SDK v2, `BatchWriteItemResponse.unprocessedItems()` có dạng map theo tên bảng, giá trị là danh sách `WriteRequest`.
+then retry **only `UnprocessedItems`**, without building a new request re-sending PRODUCT#101. In AWS SDK v2, `BatchWriteItemResponse.unprocessedItems()` returns a map from table name to `List<WriteRequest>`.
 
-### 4.2. Vì sao HTTP thành công chưa đủ?
+### 4.2. Why HTTP Success Is Insufficient
 
 ```text
 HTTP 200
@@ -180,24 +180,24 @@ BatchWriteItemResponse {
 }
 ```
 
-Đây là **partial completion**, không phải “ghi xong”. Nếu controller chỉ làm:
+This is **partial completion**, not "writes done". If a controller writes:
 
 ```java
 dynamoDb.batchWriteItem(request);
-return "IMPORT_COMPLETED"; // Sai khi chưa kiểm tra unprocessedItems
+return "IMPORT_COMPLETED"; // Wrong without checking unprocessedItems
 ```
 
-thì request từ client có thể được báo thành công trong khi dữ liệu chưa đủ.
+the client gets told the import succeeded while records were dropped.
 
-### 4.3. Put/Delete độc lập và ghi đè sau retry
+### 4.3. Independent Puts/Deletes and Overwrites on Retry
 
-`PutRequest` cho cùng primary key có thể thay thế item hiện tại. Nếu producer A ghi phiên bản cũ, mất response, rồi retry **sau khi** producer B đã cập nhật phiên bản mới, bản ghi cũ của A có thể ghi đè B. Do BatchWriteItem **không hỗ trợ condition/version guard**, chỉ được retry mù khi **hợp đồng dữ liệu cho phép replay**. Với update có concurrency/version, chuyển sang conditional `PutItem`/`UpdateItem` hoặc thiết kế khóa dữ liệu theo version/bất biến thích hợp.
+`PutRequest` at an existing primary key replaces the item. If producer A writes an old version, loses the response, and retries **after** producer B wrote a newer version, A's stale payload overwrites B. Because `BatchWriteItem` **lacks condition/version guards**, blind retries are safe only when **data contracts allow replay**. For versioned concurrent updates, switch to conditional `PutItem`/`UpdateItem` or design versioned/invariant-safe keys.
 
-`DeleteRequest` lặp lại thường không làm phát sinh lỗi “item đã bị xóa”, nhưng nếu một writer khác **tái tạo item cùng key** giữa hai attempts, Delete retry có thể xóa item mới. “Idempotent nếu trạng thái không bị thay đổi bởi người khác” là một giả định quan trọng, không phải bảo đảm exactly-once.
+Repeating `DeleteRequest` does not raise an "already deleted" error, yet if another writer **recreates the item at that key** between attempts, a retried Delete wipes the new item. "Idempotent if state hasn't changed externally" is a fragile assumption, not an exactly-once guarantee.
 
-## 5. BatchGetItem: Responses, UnprocessedKeys và NotFound
+## 5. `BatchGetItem`: `Responses`, `UnprocessedKeys`, and `NotFound`
 
-Giả sử Java cần các keys A, B, C, D:
+Suppose Java requests keys A, B, C, and D:
 
 ```text
 Input:
@@ -207,16 +207,16 @@ Response:
   Responses: [Item A, Item B]
   UnprocessedKeys: [Key D]
 
-Kết luận:
-  A, B: tìm được ở lần gọi này
-  D: CHƯA đọc -> phải retry hoặc báo PARTIAL
-  C: được xử lý nhưng không có item trong response
-     -> không tìm thấy theo hợp đồng lần đọc đó
+Conclusion:
+  A, B: found on this call
+  D: NOT YET read -> must retry or report PARTIAL
+  C: processed yet absent from response
+     -> not found under this read's contract
 ```
 
-Bản ghi “không tìm thấy” không nhất thiết nghĩa là “chưa từng tồn tại”: có thể bị delete, TTL đã xử lý, đọc eventual chưa thấy cập nhật mới hoặc đang ở miền consistency khác. Nhưng **không được** trộn “D chưa đọc” với “C đã đọc nhưng không thấy”.
+"Not found" does not necessarily mean "never existed": it may have been deleted, purged by TTL, missed by eventual consistency, or live under another consistency scope. Still, **never mix "D unread" with "C read and missing"**.
 
-### 5.1. Phản hồi ví dụ rút gọn
+### 5.1. Simplified Response Example
 
 ```json
 {
@@ -243,15 +243,15 @@ Bản ghi “không tìm thấy” không nhất thiết nghĩa là “chưa t�
 }
 ```
 
-Phản hồi có thể không có item cho key B/C vì chúng chưa tồn tại, dù `UnprocessedKeys` chỉ liệt kê D. Vì response không bảo đảm thứ tự, ứng dụng phải **đặt map theo composite primary key** thay vì ghép item thứ i với key thứ i trong input.
+The response can omit B and C because they do not exist while `UnprocessedKeys` lists only D. Because output ordering is unspecified, applications must **index returned items by composite primary key** rather than matching item `i` to input key `i`.
 
-### 5.2. UnprocessedKeys có dạng cấu hình đọc, không chỉ danh sách key thô
+### 5.2. `UnprocessedKeys` Holds Read Settings, Not Just Raw Key Lists
 
-`BatchGetItemResponse.unprocessedKeys()` là map từ tên bảng tới `KeysAndAttributes`, có thể mang theo metadata như keys, projection và consistent-read settings theo phản hồi. Khi retry, nên dùng **chính cấu hình từ server trả về** thay vì chỉ lấy keys rồi vô tình làm mất `ConsistentRead`/`ProjectionExpression`/`ExpressionAttributeNames`.
+`BatchGetItemResponse.unprocessedKeys()` maps table names to `KeysAndAttributes`, preserving metadata such as keys, projections, and consistent-read settings. When retrying, pass **the exact object returned by the server** instead of extracting bare keys and accidentally dropping `ConsistentRead`, `ProjectionExpression`, or `ExpressionAttributeNames`.
 
-### 5.3. Một kết quả đúng cần đủ ba tập
+### 5.3. Complete Result Classification Needs Three Sets
 
-Một batch get có thể có:
+A batch get produces:
 
 ```text
 REQUESTED = {A, B, C, D}
@@ -260,7 +260,7 @@ PENDING   = {D}
 MISSING   = {C}
 ```
 
-Sau retry D thành công nhưng không tìm thấy:
+After retrying D succeeds and returns no item:
 
 ```text
 FOUND = {A, B}
@@ -268,110 +268,110 @@ PENDING = {}
 MISSING = {C, D}
 ```
 
-Chỉ khi `PENDING` rỗng mới có cơ sở phát biểu “đã đọc xong tất cả keys được yêu cầu” trong phạm vi các lần đọc. Dữ liệu có thể thay đổi giữa các lần gọi, nên đó **không phải snapshot nhất quán** của cả tập A–D.
+Only when `PENDING` is empty can you state "all requested keys were read" across those attempts. Data may still shift between attempts, so it **is not a consistent snapshot** across A–D.
 
-## 6. Bảng quyết định: response partial khác exception ra sao?
+## 6. Decision Table: Partial Responses vs Exceptions
 
-| Tình huống | Thông tin đã có | Quyết định an toàn |
+| Situation | Known Information | Safe Decision |
 | --- | --- | --- |
-| `BatchWriteItem` trả `UnprocessedItems=[]` | Mọi write requests trong lời gọi đã được xử lý theo response | Hoàn thành batch, còn phải xét workflow bên ngoài |
-| `BatchWriteItem` trả N requests còn lại | Biết chính xác tập write chưa được xử lý trong lời gọi | Retry **chỉ N requests** với backoff |
-| `BatchGetItem` trả `UnprocessedKeys=[]` | Mọi keys trong lời gọi đã được xử lý | Phân biệt items trả về với missing |
-| `BatchGetItem` có K unprocessed | Biết K keys chưa được đọc | Retry K keys, chưa đánh dấu chúng missing |
-| Server trả validation error rõ ràng | Request không hợp lệ theo quy tắc API | Sửa dữ liệu/shape, không retry mù |
-| Throttle exception không có partial response | Không có danh sách subset được xác nhận | Dùng SDK retry policy + backoff theo semantics lỗi; đối soát nếu là write và không chắc outcome |
-| Client timeout/mất response sau khi gửi | Server có thể đã xử lý một phần/toàn bộ | **UNKNOWN**; dựa vào idempotency/reconciliation trước khi gửi lại writes |
-| Hết ngân sách attempts | Còn pending có thể được trả rõ ràng | Trả `PARTIAL`, lưu pending durably hoặc chuyển recovery workflow |
-| Đọc item còn thiếu sau mọi keys đã xử lý | Key được đọc nhưng không có record | Trả `NOT_FOUND` theo read consistency policy |
+| `BatchWriteItem` returns `UnprocessedItems=[]` | All writes in call were processed per response | Batch complete; still evaluate external workflows |
+| `BatchWriteItem` returns N remaining requests | Exact subset not yet processed in call | Retry **only those N requests** with backoff |
+| `BatchGetItem` returns `UnprocessedKeys=[]` | All keys in call were processed | Separate returned items from missing |
+| `BatchGetItem` has K unprocessed | Exact K keys not yet read | Retry K keys; never mark them missing yet |
+| Server returns clear validation error | Request invalid per API rules | Fix data/shape; do not retry blindly |
+| Throttle exception without partial response | No confirmed processed subset | Use SDK retry + backoff per error semantics; reconcile writes if outcome unsure |
+| Client timeout/lost response post-send | Server may have processed some or all | **UNKNOWN**; rely on idempotency/reconciliation before resending writes |
+| Attempts budget exhausted | Pending subset explicitly returned | Return `PARTIAL`, persist pending durably, or trigger recovery workflow |
+| Item missing after all keys processed | Key read and no record present | Return `NOT_FOUND` per read consistency policy |
 
-Đừng tạo một biến `success=true` chỉ vì không ném exception. **Successful API call, successful item processing và successful business workflow là ba tầng trạng thái khác nhau.**
+Never maintain a single `success=true` flag just because no exception was thrown. **Successful API call, successful item processing, and successful business workflow are three distinct layers.**
 
-## 7. Thuật toán retry: chỉ phần unprocessed, có backoff và jitter
+## 7. Retry Algorithm: Unprocessed Subset Only, with Backoff and Jitter
 
-Với một **partial response xác định**:
+For a **confirmed partial response**:
 
 ```text
-pending := original request subset (<= giới hạn API)
+pending := original request subset (<= API limits)
 attempt := 0
-deadline := tổng thời gian được phép
+deadline := total allowed duration
 
-while pending không rỗng:
-    nếu cancel/deadline/attempt budget hết:
-        trả PARTIAL, kèm pending có thể khôi phục
+while pending is non-empty:
+    if canceled/deadline/attempt budget exhausted:
+        return PARTIAL with recoverable pending
     attempt += 1
-    response := gửi pending tới DynamoDB
-    ghi nhận items processed trong response
-    pending := response.UnprocessedItems hoặc response.UnprocessedKeys
-    nếu pending rỗng:
-        trả COMPLETED
-    nếu còn ngân sách:
-        chờ exponential backoff + full jitter
+    response := send pending to DynamoDB
+    record items processed from response
+    pending := response.UnprocessedItems or response.UnprocessedKeys
+    if pending is empty:
+        return COMPLETED
+    if budget remains:
+        sleep exponential backoff + full jitter
 ```
 
-**Hai điều không được làm:**
+**Two things never to do:**
 
-- **Busy loop:** gọi lại ngay lập tức khi `UnprocessedItems` còn 5 item, lặp hàng nghìn lần mỗi giây và làm throttling nặng hơn.
-- **Retry full input:** khi server đã cho biết 20 item thành công và 5 item chưa xử lý, gửi lại cả 25 vừa tốn capacity vừa có thể ghi đè dữ liệu.
+- **Busy loops:** immediately resending 5 `UnprocessedItems` thousands of times per second worsens throttling.
+- **Full-input retries:** when the server confirmed 20 succeeded and 5 remain, resending all 25 wastes capacity and risks overwriting newer data.
 
-### 7.1. Exponential backoff
+### 7.1. Exponential Backoff
 
-Một dạng thời gian trần sau lần retry k:
+A ceiling formula after retry `k`:
 
 \[
 \operatorname{cap}_k =
 \min(\operatorname{maxDelay}, \operatorname{baseDelay} \times 2^{k-1})
 \]
 
-Ví dụ với `baseDelay=100 ms` và `maxDelay=2.000 ms`:
+Example with `baseDelay=100 ms` and `maxDelay=2,000 ms`:
 
-| Số lần thất bại liên tiếp | Delay cap minh họa |
+| Consecutive Failures | Illustrative Delay Cap |
 | --- | --- |
 | 1 | 100 ms |
 | 2 | 200 ms |
 | 3 | 400 ms |
 | 4 | 800 ms |
-| 5 | 1.600 ms |
-| 6 trở lên | 2.000 ms |
+| 5 | 1,600 ms |
+| 6+ | 2,000 ms |
 
-Không phải mọi request đều ngủ đúng cap. **Full jitter** lấy một giá trị ngẫu nhiên trong khoảng từ 0 đến cap:
+Not every request should sleep the full cap. **Full jitter** picks a random sleep between 0 and the cap:
 
 \[
 \operatorname{sleep}_k \sim U(0,\operatorname{cap}_k)
 \]
 
-Điều này giảm khả năng hàng trăm workers cùng dậy đúng một lúc và tạo thác retry (*thundering herd*). Các con số chỉ để minh họa; production phải đo throttling, p95/p99, ngân sách API và khả năng tiêu thụ thực tế.
+This prevents hundreds of workers waking up simultaneously in a *thundering herd*. Numbers above are illustrative; production must tune against real throttling, p95/p99, API budgets, and capacity.
 
-### 7.2. Backoff không thay thế rate limiting
+### 7.2. Backoff Does Not Replace Rate Limiting
 
-Nếu 100 workers đồng thời gửi nhiều batch mỗi giây, mỗi worker tự retry có jitter nhưng **tổng tải** vẫn vượt năng lực. Cần đồng thời:
+If 100 workers concurrently fire batches every second, even with jittered retries **total load** still exceeds capacity. Combine backoff with:
 
-- Giới hạn **số batch in-flight** và tổng read/write throughput theo bảng.
-- Điều tiết theo partition/hot key khi có thể.
-- Giảm batch concurrency khi tỷ lệ unprocessed tăng.
-- Có queue/buffer giúp làm phẳng burst.
-- Ưu tiên request tương tác người dùng hơn job backfill nếu cùng chia sẻ capacity.
-- Đo thực tế thay vì cứ tăng maxAttempts để “chắc sẽ thành công”.
+- Limiting **in-flight batches** and total read/write throughput per table.
+- Throttling by partition/hot key where possible.
+- Reducing batch concurrency as the unprocessed ratio climbs.
+- Queuing/buffering to smooth bursts.
+- Prioritizing interactive user requests over background backfills sharing capacity.
+- Measuring actual metrics rather than raising `maxAttempts` hoping it will "eventually pass".
 
-### 7.3. Budget là kết hợp attempts và elapsed time
+### 7.3. Budgets Combine Attempts and Elapsed Time
 
-`maxAttempts=6` không nói gì về tổng thời gian nếu network timeout từng lần 20 giây. Dùng:
+`maxAttempts=6` says nothing about wall-clock duration if each attempt hits a 20-second network timeout. Configure:
 
 ```text
 maxAttempts           = 6
-overallDeadline       = 8 giây     (ví dụ)
-sdkApiCallTimeout     = nhỏ hơn deadline còn lại
+overallDeadline       = 8 seconds   (example)
+sdkApiCallTimeout     = less than remaining deadline
 baseBackoff           = 100 ms
-maxBackoff            = 2.000 ms
+maxBackoff            = 2,000 ms
 maxConcurrentBatches  = 4
 ```
 
-Tất cả là **số ví dụ**, không áp mặc định cho mọi workload. Khi deadline hết, trả pending cho bước xử lý bền vững; **không âm thầm bỏ các operations còn lại**.
+All values are **illustrative**, not universal defaults. When the deadline expires, hand remaining pending items to durable recovery; **never silently drop leftover operations**.
 
-## 8. AWS SDK for Java v2: tạo một batch ghi đúng cấu trúc
+## 8. AWS SDK for Java v2: Building a Properly Structured Write Batch
 
-Ví dụ dùng `software.amazon.awssdk.services.dynamodb.DynamoDbClient` và các model `BatchWriteItemRequest`, `WriteRequest`, `PutRequest`.
+Example using `software.amazon.awssdk.services.dynamodb.DynamoDbClient` and `BatchWriteItemRequest`, `WriteRequest`, `PutRequest`.
 
-### 8.1. Chuẩn bị PutRequest
+### 8.1. Preparing `PutRequest`
 
 ```java
 import java.util.List;
@@ -404,11 +404,11 @@ List<WriteRequest> operations = List.of(
 );
 ```
 
-`pk` và `sk` là tên thuộc tính của **composite primary key** được giả định trong bảng mẫu. Nếu bảng chỉ có partition key, điều chỉnh item/key tương ứng.
+`pk` and `sk` are assumed attribute names of the sample table's **composite primary key**. Adapt items/keys if the table uses only a partition key.
 
-**Trước khi gửi:** xác minh `operations.size() <= 25`, tất cả items không vượt giới hạn, cùng item không xuất hiện hai lần, kiểu PK/SK đúng schema và các write đã được cấp quyền. Với import lớn, chunk đầu vào thành batch tối đa 25 thao tác và cân nhắc kích thước payload; không dùng `subList(0,25)` rồi bỏ phần còn lại.
+**Before sending:** confirm `operations.size() <= 25`, all items stay within size limits, no item appears twice, PK/SK types match the schema, and writes are authorized. For large imports, split inputs into batches of at most 25 operations while tracking payload bytes—never take `subList(0,25)` and drop the rest.
 
-### 8.2. Gửi request và đọc unprocessed
+### 8.2. Sending the Request and Inspecting Unprocessed Items
 
 ```java
 import java.util.Map;
@@ -416,7 +416,7 @@ import software.amazon.awssdk.services.dynamodb.DynamoDbClient;
 import software.amazon.awssdk.services.dynamodb.model.BatchWriteItemRequest;
 import software.amazon.awssdk.services.dynamodb.model.ReturnConsumedCapacity;
 
-// dynamoDb: DynamoDbClient được inject/khởi tạo bởi ứng dụng.
+// dynamoDb: DynamoDbClient injected/initialized by application.
 String tableName = "ProductCatalog";
 
 var request = BatchWriteItemRequest.builder()
@@ -424,21 +424,21 @@ var request = BatchWriteItemRequest.builder()
     .returnConsumedCapacity(ReturnConsumedCapacity.TOTAL)
     .build();
 
-// Giả định dynamoDb và operations đã được khởi tạo hợp lệ.
+// Assumes dynamoDb and operations are validly initialized.
 var response = dynamoDb.batchWriteItem(request);
 
 var unprocessed = response.unprocessedItems();
 if (!unprocessed.isEmpty()) {
-    // Chưa hoàn thành: chuyển toàn bộ map còn lại
-    // vào vòng retry có backoff và deadline.
+    // Incomplete: pass remaining map into a retry loop
+    // with backoff and deadline.
 }
 ```
 
-Code trên **chỉ minh họa request/response shape**, không phải ví dụ chạy độc lập: các biến `dynamoDb` và `operations` được cung cấp từ đoạn thiết lập trước/tầng ứng dụng. Khi triển khai hãy inject `DynamoDbClient` đúng vòng đời và dùng hàm retry hoàn chỉnh ở phần tiếp theo, không gọi response rồi bỏ pending.
+This snippet **illustrates request/response shape only**, not a standalone runnable program: `dynamoDb` and `operations` come from earlier setup/application code. In real implementations, inject `DynamoDbClient` with proper lifecycle and call the complete retry loop below instead of ignoring pending items.
 
-## 9. Java hoàn chỉnh: retry phần UnprocessedItems của BatchWriteItem
+## 9. Complete Java: Retrying `UnprocessedItems` of `BatchWriteItem`
 
-Ví dụ sau nhận **một batch đã chunk** (tối đa 25 operations trên tổng các bảng) và trả về số lần gọi cùng phần pending nếu hết ngân sách. Nó không che giấu partial completion thành success.
+The example takes **one already-chunked batch** (at most 25 operations across all tables) and returns attempt counts plus any remaining pending operations if budget runs out. It never hides partial completion behind success.
 
 ```java
 import java.util.List;
@@ -490,10 +490,10 @@ final class DynamoBatchWriter {
             try {
                 response = client.batchWriteItem(request);
             } catch (SdkException error) {
-                // Không có partial response hợp lệ -> không biết
-                // chắc thao tác nào đã commit khi lỗi xảy ra
-                // sau lúc gửi. Phân loại validation/throttle/
-                // network trước khi quyết định cách phục hồi.
+                // No valid partial response -> unknown which
+                // writes committed if failure occurred after send.
+                // Classify validation/throttle/network before
+                // deciding recovery.
                 throw new IllegalStateException(
                     "Batch call failed; classify and reconcile outcome",
                     error
@@ -541,27 +541,27 @@ final class DynamoBatchWriter {
 }
 ```
 
-**Đọc kỹ giới hạn của ví dụ:**
+**Note the example's boundaries carefully:**
 
-- Chỉ nhận một chunk `<=25`; caller phải tách input lớn và giới hạn concurrency.
-- Nếu response hợp lệ, `pending` được thay bằng **chính `response.unprocessedItems()`**; các writes đã xử lý không được gửi lại trong vòng retry này.
-- Khi hết attempt, trả `stillPending` để ứng dụng **lưu bền vững** hoặc bàn giao cho recovery worker; caller **phải** kiểm tra `completed()`.
-- Khi exception không có partial response, ví dụ chủ động ném `IllegalStateException` để caller **phân loại**: validation error rõ ràng khác network timeout sau khi gửi. **Không** tự gửi lại original batch trong nhánh đó khi chưa xác định retry safety.
-- Trong production còn cần **overall deadline**, cancellation, API call timeouts, tổng số in-flight, tracing, phân loại SDK exceptions và log/metrics không lộ PII.
-- `processedCount` đếm request được server xác nhận xử lý từ response; **không** phải số item nghiệp vụ mới tạo (Put có thể overwrite, Delete có thể nhắm key không tồn tại).
-- Ví dụ là sync API; khi dùng async/reactive, dùng scheduler/backpressure thay vì `Thread.sleep` trên event-loop thread.
+- Accepts a single chunk `<=25`; callers must split larger inputs and cap concurrency.
+- On a valid response, `pending` is replaced by **exact `response.unprocessedItems()`**; processed writes are never resent in this retry loop.
+- Once attempts run out, returns `stillPending` so the app can **persist durably** or hand off to recovery workers; callers **must** check `completed()`.
+- On exceptions lacking partial responses, the sample intentionally throws `IllegalStateException` so callers **classify**: clear validation errors differ from post-send network timeouts. **Never** resend the original batch blindly in that branch without proving retry safety.
+- Production code also requires an **overall deadline**, cancellation, API call timeouts, global in-flight caps, tracing, SDK exception classification, and PII-safe logs/metrics.
+- `processedCount` counts requests confirmed processed by responses; **not** newly created business items (Put can overwrite; Delete can target absent keys).
+- This uses the sync API; in async/reactive services, use schedulers/backpressure rather than `Thread.sleep` on event-loop threads.
 
-### 9.1. Vì sao không tự retry mọi exception?
+### 9.1. Why Not Automatically Retry Every Exception?
 
-Một lỗi `ProvisionedThroughputExceededException`/`ThrottlingException` do server không thể phục vụ có thể được **SDK retry policy** xử lý an toàn theo loại lỗi. Nhưng khi **network timeout sau khi gửi**, Java không thể biết item nào đã được xử lý; với các writes không idempotent theo hợp đồng business, retry vô điều kiện có thể phá dữ liệu. Phương án production phải **phân loại lỗi** và xem write semantics; không coi catch mọi `DynamoDbException` là “server chắc chắn chưa ghi”.
+A `ProvisionedThroughputExceededException`/`ThrottlingException` where the server refused service may be handled safely by **SDK retry policies** per error type. Yet on a **post-send network timeout**, Java cannot know which items executed; for writes lacking business idempotency, blind retries corrupt data. Production code must **classify errors** and inspect write semantics; never catch `DynamoDbException` assuming "the server definitely did not write".
 
-### 9.2. ReturnConsumedCapacity để làm gì?
+### 9.2. What Is `ReturnConsumedCapacity` For?
 
-`returnConsumedCapacity(TOTAL)` yêu cầu response cung cấp thông tin capacity đã tiêu thụ theo mức chỉ định. Có thể dùng dữ liệu đó kết hợp CloudWatch để đo áp lực đọc/ghi. **Không** suy ra “đã xử lý đúng X writes” chỉ từ tổng WCU; Delete, Put, index, kích thước item và khả năng ghi đè có chi phí khác nhau. Dùng `UnprocessedItems` để xác định phần chưa xử lý.
+`returnConsumedCapacity(TOTAL)` asks the response to report consumed capacity at the requested detail level. Combine it with CloudWatch to gauge read/write pressure. **Never** infer "exactly X writes processed" from total WCU alone; Deletes, Puts, indexes, item sizes, and overwrites carry different costs. Rely on `UnprocessedItems` to identify remaining writes.
 
-## 10. Java SDK v2: BatchGetItem và UnprocessedKeys
+## 10. Java SDK v2: `BatchGetItem` and `UnprocessedKeys`
 
-`BatchGetItem` nhận `Map<String, KeysAndAttributes>` theo bảng. Ví dụ đọc 3 khóa sản phẩm:
+`BatchGetItem` accepts `Map<String, KeysAndAttributes>` per table. Example reading 3 product keys:
 
 ```java
 import java.util.List;
@@ -598,13 +598,13 @@ var request = BatchGetItemRequest.builder()
     .requestItems(Map.of("ProductCatalog", readSpec))
     .build();
 
-// response.responses(): các items đã đọc và tìm thấy.
-// response.unprocessedKeys(): các keys CHƯA được xử lý.
+// response.responses(): items read and found.
+// response.unprocessedKeys(): keys NOT YET processed.
 ```
 
-Ở đây `projectionExpression` cố ý bao gồm **cả PK/SK** để Java có thể ánh xạ item trả về tới key gốc. Nếu chỉ trả `name` mà không có key, rất khó phân biệt chính xác bản ghi nào được trả vì **BatchGetItem không giữ thứ tự đầu vào**.
+Here `projectionExpression` intentionally includes **both PK and SK** so Java can map each returned item back to its requested key. Returning only `name` without keys makes identifying records unreliable because **`BatchGetItem` does not preserve input order**.
 
-### 10.1. Retry UnprocessedKeys có thể giữ cấu hình đọc
+### 10.1. Retrying `UnprocessedKeys` Preserves Read Settings
 
 ```java
 var response = dynamoDb.batchGetItem(request);
@@ -617,20 +617,20 @@ if (!nextReadSpec.isEmpty()) {
         .requestItems(nextReadSpec)
         .build();
 
-    // Thực hiện nextRequest sau backoff,
-    // KHÔNG quên gộp các items đã trả về ở lần trước.
+    // Execute nextRequest after backoff,
+    // remembering to merge items returned in prior calls.
 }
 ```
 
-Với response hợp lệ, `UnprocessedKeys` là dữ liệu để retry; không cần tự đoán keys nào chưa được đọc dựa vào items không xuất hiện, vì một key **đã xử lý nhưng không có item** cũng không nằm trong `Responses`.
+With a valid response, `UnprocessedKeys` tells you what to retry; never guess which keys went unread based on absent items, because a key that **was processed yet had no item** is also absent from `Responses`.
 
-### 10.2. ConsistentRead không tạo transaction multi-item
+### 10.2. `ConsistentRead` Does Not Create a Multi-Item Transaction
 
-Dùng `consistentRead(true)` có thể yêu cầu đọc mạnh trên bảng phù hợp, nhưng không biến toàn bộ nhiều Get thành snapshot nguyên tử tại cùng một thời điểm. Một writer có thể thay đổi Product#101 giữa lần Get đầu và retry của Product#103. Nếu ứng dụng cần invariant “tất cả kết quả thuộc cùng một phiên bản”, phải có **versioning/snapshot model/transaction-read** phù hợp với phạm vi yêu cầu.
+Setting `consistentRead(true)` requests strong reads on eligible tables, yet does not turn multiple Gets into an atomic snapshot at one instant. Another writer can modify Product#101 between the first attempt and retrying Product#103. When invariants require "all results belong to the same version", use a **versioning/snapshot model or transactional read** matching requirements.
 
-## 11. Java hoàn chỉnh: gom Responses và retry UnprocessedKeys
+## 11. Complete Java: Merging `Responses` and Retrying `UnprocessedKeys`
 
-Ví dụ cho **một chunk tối đa 100 distinct primary keys**, trả kết quả đã tìm được và danh sách keys còn pending. Đừng suy missing từ một response partial.
+Example for **one chunk of up to 100 distinct primary keys**, returning found items plus any remaining pending keys. Never infer missing from a partial response.
 
 ```java
 import java.util.HashMap;
@@ -732,19 +732,19 @@ static Map<String, List<Map<String, AttributeValue>>> snapshot(
 }
 ```
 
-Mã dùng `fullJitterMillis` của ví dụ trước và giữ các item trả về **theo từng bảng** qua `foundByTable`. Các methods/records được đặt trong lớp Java phù hợp, với imports cần thiết; đây không phải chương trình có `main` độc lập. Production còn phải giữ danh sách keys gốc theo bảng, tổng deadline, xử lý lỗi theo loại, quyền đọc và SDK retry policy.
+This reuses `fullJitterMillis` from the previous example and retains returned items **per table** via `foundByTable`. Methods/records belong inside an appropriate Java class with required imports; this is not a standalone `main` program. Production code also tracks the original per-table key list, overall deadlines, typed error handling, read permissions, and SDK retry policies.
 
-### 11.1. Lập bảng trạng thái sau khi retry xong
+### 11.1. Building a Status Table After Retries Complete
 
-Sau khi `completed()==true`:
+Once `completed()==true`:
 
-1. Tạo `Map<CompositeKey, Item>` từ các item được trả về, mỗi key ghép đủ partition+sort key.
-2. Duyệt **danh sách primary keys gốc** theo thứ tự mong muốn.
-3. Nếu map có item thì `FOUND`; nếu không có thì `NOT_FOUND` theo read policy.
-4. Nếu `completed()==false`, mọi key trong `stillPending` là `PENDING`, **không được** báo NOT_FOUND.
-5. Nếu các lần đọc diễn ra trong thời gian dài, nêu rõ kết quả không phải snapshot multi-item.
+1. Build a `Map<CompositeKey, Item>` from returned items, keying by full partition+sort key.
+2. Iterate the **original primary key list** in the desired order.
+3. If the map holds the item, status is `FOUND`; otherwise `NOT_FOUND` per read policy.
+4. If `completed()==false`, any key in `stillPending` is `PENDING`—**never** report `NOT_FOUND`.
+5. If reads spanned noticeable time, clarify results are not a multi-item snapshot.
 
-### 11.2. Ví dụ ánh xạ khóa ổn định
+### 11.2. Stable Key Indexing Example
 
 ```java
 record ProductKey(String pk, String sk) {}
@@ -761,8 +761,8 @@ static ProductKey productKey(
     return new ProductKey(pk.s(), sk.s());
 }
 
-// Các item không có thứ tự đảm bảo: index lại trước khi
-// tạo response cho danh sách key theo thứ tự caller muốn.
+// Returned items have no guaranteed order: index first before
+// building responses in caller's requested key order.
 Map<ProductKey, Map<String, AttributeValue>> byKey =
     new HashMap<>();
 for (var item : result.foundByTable()
@@ -771,90 +771,90 @@ for (var item : result.foundByTable()
 }
 ```
 
-`result` là `ReadBatchResult` ở ví dụ trước. Với primary key kiểu Number/Binary, phải ánh xạ phù hợp thay vì mặc định `.s()`. Một bảng có partition key đơn không cần `sk`; code phải theo schema thật.
+`result` is the `ReadBatchResult` from the previous example. For Number/Binary primary keys, map accordingly instead of assuming `.s()`. A table with only a partition key needs no `sk`; match your actual schema.
 
-## 12. Bẫy retry: AWS SDK retry và retry unprocessed là hai tầng
+## 12. Retry Trap: AWS SDK Retries and Unprocessed Retries Are Two Layers
 
-AWS SDK for Java v2 có **retry strategy** cho các lỗi phù hợp của API call, như một số throttling/transient errors. Nhưng **response HTTP thành công có `UnprocessedItems`** không phải ngoại lệ cần SDK tự sửa cho toàn bộ batch.
+AWS SDK for Java v2 runs a **retry strategy** for eligible API call failures like throttling or transient errors. Yet **an HTTP success response carrying `UnprocessedItems`** is not an exception for the SDK to automatically fix across the whole batch.
 
 ```text
-Tầng 1 — SDK:
-  Gửi một API call.
-  Có thể retry call khi nhận loại exception được retry.
-  Chính sách standard/adaptive, token budget, backoff,
-  timeout phụ thuộc client config.
+Layer 1 — SDK:
+  Sends one API call.
+  May retry the call on retryable exceptions.
+  Standard/adaptive policy, token bucket, backoff,
+  and timeouts depend on client config.
 
-Tầng 2 — Ứng dụng:
-  Nhận BatchWriteItemResponse / BatchGetItemResponse.
-  Đọc UnprocessedItems / UnprocessedKeys.
-  Retry chính subset còn lại với backoff + budget.
-  Theo dõi partial completion và business outcome.
+Layer 2 — Application:
+  Receives BatchWriteItemResponse / BatchGetItemResponse.
+  Reads UnprocessedItems / UnprocessedKeys.
+  Retries only the remaining subset with backoff + budget.
+  Tracks partial completion and business outcomes.
 ```
 
-Nếu tầng 1 cho phép quá nhiều attempts, rồi tầng 2 cũng thử 20 lần, tổng số lời gọi mạng có thể lớn hơn mong đợi. Cần đặt **ngân sách retry tổng**, không chỉ `maxAttempts` của một vòng.
+If Layer 1 allows many attempts and Layer 2 loops 20 times, total network requests explode. Set a **combined retry budget**, not just `maxAttempts` on one loop.
 
-### 12.1. Standard và adaptive retry không phải bảo đảm exactly-once
+### 12.1. Standard and Adaptive Retries Are Not Exactly-Once Guarantees
 
-Các chế độ retry SDK có thể hỗ trợ backoff, jitter, retry quotas hoặc rate adaptation tùy phiên bản/cấu hình. Chúng **không biết business operation ID** của hệ thống và không thể tự phát hiện “PutRequest cũ sẽ ghi đè phiên bản mới”. Chỉ bật adaptive retry khi hiểu cách client được dùng/chia sẻ giữa các resources và đặc điểm throttling.
+SDK retry modes support backoff, jitter, retry quotas, or rate adaptation depending on version and config. They **know nothing about business operation IDs** and cannot detect that "an old PutRequest will overwrite a newer version". Enable adaptive retry only when you understand how clients are shared across resources and how throttling behaves.
 
-### 12.2. Một timeout có thể xảy ra sau khi DynamoDB đã ghi
+### 12.2. A Timeout Can Occur After DynamoDB Has Written
 
 ```mermaid
 sequenceDiagram
     participant A as Java SDK
     participant D as DynamoDB
-    participant W as Writer khác
+    participant W as Other writer
     A->>D: BatchWriteItem Put product-101 v7
-    D->>D: Put thành công
-    D--xA: Response mất trên mạng
+    D->>D: Put succeeds
+    D--xA: Response lost on network
     W->>D: Update product-101 v8
     A->>D: Retry Put product-101 v7
-    D-->>A: 200, UnprocessedItems rỗng
-    Note over A,D: Batch đã "thành công" nhưng v7 ghi đè v8
+    D-->>A: 200, UnprocessedItems empty
+    Note over A,D: Batch "succeeded" yet v7 overwrote v8
 ```
 
-Khi nhận `UnprocessedItems` từ response hợp lệ, DynamoDB đã xác định chúng **chưa được xử lý trong lần đó**. Khi **không có response**, Java không có sự phân biệt rõ ràng này.
+When receiving `UnprocessedItems` in a valid response, DynamoDB confirmed those items **were not processed in that attempt**. When **no response arrives**, Java lacks that distinction.
 
-Vì vậy, retry sau timeout chỉ an toàn khi **write semantics cho phép replay** hoặc có đối soát/condition phù hợp. Không sử dụng việc response bị mất như bằng chứng rằng mọi PutRequest chắc chắn chưa chạy.
+Therefore, retrying after a timeout is safe only when **write semantics permit replay** or when reconciliation/conditions apply. Never treat a lost response as proof that none of the PutRequests ran.
 
-## 13. Idempotency: put cùng giá trị chưa đủ trong hệ đồng thời
+## 13. Idempotency: Same-Value Put Is Not Enough Under Concurrency
 
-Một thao tác được gọi là idempotent khi lặp lại cùng ý định không tạo thêm business effect không mong muốn. Với DynamoDB:
+An operation is idempotent if repeating the same intent causes no unwanted extra business effect. In DynamoDB:
 
-| Thao tác | Điều có thể trông idempotent | Nguy cơ thực tế |
+| Operation | What Looks Idempotent | Real Risk |
 | --- | --- | --- |
-| `PutRequest` cùng item, không có writer khác | Trạng thái cuối giống nhau nếu gửi lại y hệt | Ghi đè cập nhật mới; stream/changefeed hoặc side effect ở consumers có thể phát sinh lại |
-| `DeleteRequest` cùng key, không có writer khác | Key cuối vẫn không tồn tại | Xóa item được tạo lại giữa các attempts |
-| `BatchGetItem` theo key | Chỉ đọc, retry không ghi | Giá trị có thể đổi giữa hai attempts; không có snapshot |
-| `UpdateItem ADD/SET` có condition | Có thể bảo vệ version/state bằng điều kiện | Không dùng được như WriteRequest bên trong BatchWriteItem |
-| Ghi unique event/item version | Có thể replay an toàn theo immutable key | Cần kiểm tra uniqueness/domain và retention |
+| `PutRequest` same item, no other writers | Same final state when replayed identically | Overwrites newer concurrent updates; streams/changefeeds or downstream side effects may refire |
+| `DeleteRequest` same key, no other writers | Key stays absent | Deletes an item recreated between attempts |
+| `BatchGetItem` by key | Read-only, retry writes nothing | Values can mutate between attempts; no snapshot |
+| Conditional `UpdateItem ADD/SET` | Guards version/state with conditions | Cannot be used as a `WriteRequest` inside `BatchWriteItem` |
+| Writing unique event/item version | Safely replayable under immutable keys | Requires checking uniqueness/domain and retention |
 
-### 13.1. Khi dữ liệu có optimistic version
+### 13.1. When Data Has Optimistic Versioning
 
-Giả sử Product có `version`. Thao tác:
+Suppose Product carries `version`. Operation:
 
 ```text
-Writer A muốn thay v7 bằng v8 nếu version vẫn là 7.
-Writer B có thể đã tạo v9.
+Writer A wants to replace v7 with v8 if version is still 7.
+Writer B may already have written v9.
 ```
 
-Không dùng BatchWriteItem Put để thực hiện CAS vì API không có `ConditionExpression`. Dùng `UpdateItem` hoặc `PutItem` có `ConditionExpression = version = :expected` với AWS SDK, xử lý `ConditionalCheckFailedException` như conflict nghiệp vụ, không retry vô hạn.
+Never use `BatchWriteItem` Put to perform CAS because the API lacks `ConditionExpression`. Use `UpdateItem` or `PutItem` with `ConditionExpression = version = :expected` in the AWS SDK, treating `ConditionalCheckFailedException` as a business conflict instead of retrying infinitely.
 
-Ví dụ rút gọn CQL-like pseudocode:
+Abbreviated CQL-style pseudocode:
 
 ```text
 UpdateItem:
   Key = PRODUCT#101
   UpdateExpression = SET #name=:newName, #version=:v8
   ConditionExpression = #version=:v7
-  => nếu version đã thành 9, không ghi đè.
+  => if version already became 9, do not overwrite.
 ```
 
-DynamoDB không dùng CQL; đây chỉ là **mô tả biểu thức API** để so sánh với BatchWriteItem.
+DynamoDB does not use CQL; this is simply an **expression illustration** contrasted against `BatchWriteItem`.
 
-### 13.2. Operation ID phải giữ ổn định
+### 13.2. Operation IDs Must Remain Stable
 
-Nếu một import job có `jobId=job-42` và mỗi item có `logicalId=PRODUCT#101`, lưu trạng thái:
+If an import job has `jobId=job-42` and each item has `logicalId=PRODUCT#101`, persist state:
 
 ```text
 jobId
@@ -866,48 +866,48 @@ lastErrorCategory
 nextRetryAt
 ```
 
-Cho phép worker đối soát item theo business ID và version. **Không** dùng mỗi HTTP retry làm một operation ID mới nếu business muốn “thực hiện cùng import đúng một lần”.
+This lets workers reconcile items by business ID and version. **Never** mint a new operation ID on each HTTP retry if business rules require "execute this import once".
 
-### 13.3. Ghi DynamoDB và phát message không cùng transaction
+### 13.3. Writing to DynamoDB and Publishing Messages Are Not One Transaction
 
 ```text
-BatchWriteItem thành công 23/25
-Java publish "ImportDone" vào Redis Stream
-Hai items còn pending chưa được xử lý
+BatchWriteItem succeeds 23/25
+Java publishes "ImportDone" to Redis Stream
+Two pending items have not been processed yet
 ```
 
-Đây là lỗi nghiệp vụ. Chỉ publish completed khi toàn bộ items đã được xác nhận/đối soát theo chính sách; hoặc publish partial result rõ ràng cùng danh sách pending và để recovery xử lý. Nếu MongoDB là source of truth, cân nhắc outbox và consumer idempotent thay vì coi batch write là bước commit cuối cho toàn hệ thống.
+This is a business bug. Publish completion only once every item is confirmed/reconciled per policy—or emit an explicit partial result with the pending list for recovery. If MongoDB is authoritative, prefer outboxes and idempotent consumers rather than treating a batch write as a system-wide commit.
 
-## 14. Throughput, partition key và vì sao retry mãi không hiệu quả
+## 14. Throughput, Partition Keys, and Why Endless Retries Fail
 
-Một batch 25 PutRequests rải đều trên nhiều partition keys có thể xử lý tốt hơn 25 writes cùng tập trung vào một partition key nóng. DynamoDB có phân chia vật lý/logic theo key và chính sách capacity, nhưng **một hot key/access pattern** vẫn có thể tạo bottleneck.
+A batch of 25 PutRequests spread across many partition keys processes far better than 25 writes hitting one hot partition key. DynamoDB distributes storage/capacity logically and physically by key, yet **one hot key/access pattern** still bottlenecks.
 
-### 14.1. Provisioned và on-demand đều có giới hạn
+### 14.1. Both Provisioned and On-Demand Have Limits
 
-- **Provisioned mode:** năng lực RCU/WCU được cấu hình; Auto Scaling có độ trễ, không miễn nhiễm burst.
-- **On-demand mode:** tự điều chỉnh throughput trong nhiều tình huống, nhưng có giới hạn theo bảng/partition và đặc điểm tăng tải đột biến.
-- **Global secondary indexes:** mỗi write có thể gây thêm công việc/index update; throttling ở index có thể ảnh hưởng write path.
-- **Throttling:** không chỉ do “đạt giới hạn bảng”; còn có thể do hot partition, quota hoặc index.
+- **Provisioned mode:** explicit RCU/WCU capacity; Auto Scaling reacts with lag and is not immune to bursts.
+- **On-demand mode:** adapts throughput automatically in many cases, yet remains bound by table/partition ceilings and burst ramp characteristics.
+- **Global secondary indexes:** every write can trigger extra index updates; index throttling backs up the write path.
+- **Throttling:** does not mean only "table limit reached"; hot partitions, quotas, or indexes also throttle.
 
-Không chuyển mọi vấn đề thành “tăng maxAttempts từ 6 lên 60”. Nếu workload không giảm tốc độ, retry lặp lại có thể làm nghẽn nặng hơn.
+Never turn every issue into "bump maxAttempts from 6 to 60". Unless producers slow down, repeated retries deepen congestion.
 
-### 14.2. Batch size không bằng throughput
+### 14.2. Batch Size Does Not Equal Throughput
 
-Bảng so sánh cần đo:
+Strategies to measure:
 
-| Chiến lược | Lợi ích | Rủi ro |
+| Strategy | Benefit | Risk |
 | --- | --- | --- |
-| 1 write/request | Quan sát outcome theo từng item dễ hơn | Nhiều HTTP calls |
-| 25 writes/batch | Ít lời gọi, throughput cao khi phân phối tốt | Response partial, cần retry; write overwrite nếu không có condition |
-| Batch size 10 | Ít công việc mỗi lần, dễ điều tiết | Nhiều requests hơn |
-| Rất nhiều batches đồng thời | Có thể tận dụng capacity rảnh | Throttling, retries, p99 tăng; khó kiểm soát hot partitions |
-| Batch + limiter theo key | Giảm tập trung ghi nóng | Phức tạp hơn về điều phối và fairness |
+| 1 write/request | Easy per-item outcome tracking | Many HTTP calls |
+| 25 writes/batch | Fewer calls, high throughput when well distributed | Partial responses needing retries; overwrites without conditions |
+| Batch size 10 | Smaller work units, easier throttling control | More requests |
+| High concurrent batches | Can utilize idle capacity | Throttling, retries, higher p99; hard to tame hot partitions |
+| Batches + per-key rate limiter | Reduces hot-key concentration | Higher coordination and fairness complexity |
 
-Không có một batch size tốt nhất cho mọi bảng. Chọn theo số lượng, kích thước item, key distribution, indexes, deadline và metrics.
+No single batch size fits every table. Tune by count, item size, key distribution, indexes, deadlines, and metrics.
 
-### 14.3. Đọc Capacity và CloudWatch metrics
+### 14.3. Reading Capacity and CloudWatch Metrics
 
-Các tín hiệu hữu ích:
+Useful signals:
 
 ```text
 ConsumedReadCapacityUnits
@@ -915,145 +915,145 @@ ConsumedWriteCapacityUnits
 ThrottledRequests / ReadThrottleEvents / WriteThrottleEvents
 SuccessfulRequestLatency
 SystemErrors / UserErrors
-ReturnedItemCount (đối với loại API phù hợp)
+ReturnedItemCount (for applicable APIs)
 ```
 
-Tên/chỉ số cụ thể phụ thuộc API và metrics của AWS; phải đối chiếu tài liệu/region và cấu hình hiện hành. Ngoài CloudWatch, ứng dụng Java cần **metrics riêng** của batch/unprocessed vì dashboard server không tự biết import job nào còn thiếu item.
+Exact metric names depend on the AWS API and configuration; verify against current docs/Region/setup. Alongside CloudWatch, Java needs **application-level batch/unprocessed metrics** because server dashboards do not know which import job is missing items.
 
-## 15. Retry có trách nhiệm: giới hạn công việc theo job và shard
+## 15. Responsible Retries: Bounding Work by Job and Shard
 
-Một import gồm 1 triệu items có thể chia thành nhiều batches. Nếu mỗi batch tự retry không giới hạn:
+An import of 1 million items splits into many batches. If every batch retries unboundedly:
 
 ```text
-1.000.000 items / 25 ~= 40.000 batch calls ban đầu
-+ requests còn unprocessed được retry
+1,000,000 items / 25 ~= 40,000 initial batch calls
++ unprocessed retry requests
 + SDK-internal retries
-+ cả các worker khác cùng đọc/ghi
++ other concurrent readers/writers
 ```
 
-Tải thực lớn hơn 40.000 calls. Cần điều phối:
+Actual load easily exceeds 40,000 calls. Coordinate via:
 
-1. **Chia input thành chunks** theo số lượng/bytes, kiểm tra duplicate key trong một chunk.
-2. **Phân phối key hợp lý** và tránh nhiều workers cùng tranh một hot partition/key.
-3. **Giới hạn global concurrency**/rate per table và queue length.
-4. **Giữ trạng thái riêng từng chunk**: total, confirmed processed, pending, unknown, attempts, deadline.
-5. **Retry phần unprocessed** theo backoff + jitter.
-6. **Khi vượt budget**, chuyển remaining requests vào queue/recovery store **có durability**, không mất khi JVM chết.
-7. **Đối soát cuối job** qua key/version/source of truth, không chỉ cộng số HTTP 200.
-8. **Cập nhật tiến độ** chỉ khi có kết quả xác định; phân biệt partial/unknown trong API.
-9. **Lưu event ID/operation ID** để worker restart không tạo một workflow mới.
-10. **Đặt cảnh báo** khi pending age, retry rate hoặc job deadline vượt giới hạn.
+1. **Chunking inputs** by item count and bytes, checking for duplicate keys within each chunk.
+2. **Spreading keys evenly** and stopping multiple workers from fighting over one hot partition/key.
+3. **Capping global concurrency**/per-table rates and queue lengths.
+4. **Tracking per-chunk state:** total, confirmed processed, pending, unknown, attempts, deadline.
+5. **Retrying unprocessed items** with backoff + jitter.
+6. **When budget runs out**, moving remaining requests into a **durable** queue/recovery store that survives JVM restarts.
+7. **Final job reconciliation** against keys/versions/source of truth, not merely counting HTTP 200 responses.
+8. **Updating progress** only on definitive outcomes; distinguish partial/unknown in APIs.
+9. **Persisting event/operation IDs** so worker restarts do not spawn duplicate workflows.
+10. **Alerting** when pending age, retry rate, or job deadlines breach thresholds.
 
-### 15.1. Trạng thái job tối thiểu
+### 15.1. Minimum Job States
 
 ```text
-PENDING     : Chưa gửi hoặc đang đợi retry.
-IN_PROGRESS : Có worker đang thực hiện.
-PARTIAL     : Đã xác nhận một phần, còn unprocessed.
-UNKNOWN     : Không biết outcome một request đã gửi.
-COMPLETED   : Tất cả keys/operations đạt yêu cầu và được đối soát.
-FAILED      : Lỗi terminal hoặc hết ngân sách, cần người/scheduler xử lý.
+PENDING     : Not sent yet or awaiting retry.
+IN_PROGRESS : Actively being executed by a worker.
+PARTIAL     : Partially confirmed with unprocessed items remaining.
+UNKNOWN     : Outcome of a sent request could not be verified.
+COMPLETED   : All keys/operations succeeded and reconciled.
+FAILED      : Terminal failure or exhausted budget needing operator/scheduler intervention.
 ```
 
-**Quan trọng:** `PARTIAL` và `UNKNOWN` không thể thay nhau. Trong PARTIAL có response chỉ ra tập con chưa xử lý; trong UNKNOWN không có thông tin đủ để kết luận phần nào chắc chắn thành công.
+**Important:** `PARTIAL` and `UNKNOWN` are not interchangeable. In `PARTIAL`, responses identified the unprocessed subset; in `UNKNOWN`, evidence is missing to know which writes succeeded.
 
-### 15.2. Dead-letter và quarantine
+### 15.2. Dead-Letter Queues and Quarantine
 
-Request bị validation error, schema sai hoặc business conflict không nên retry vô hạn như throttling. Đưa vào quarantine/DLQ cùng nguyên nhân, ID ổn định, owner và hướng xử lý. Nhưng đừng xóa bản gốc/pending trước khi đã lưu thành công DLQ; nếu thao tác lưu DLQ và ACK queue gốc ở hai hệ khác nhau, cũng có cửa sổ mất/nhân đôi — cần idempotency của recovery workflow.
+Requests failing validation, schema checks, or business conflicts should not be retried endlessly like throttling. Route them to quarantine/DLQ with reason, stable ID, owner, and remediation path. Never delete the original/pending item before durable DLQ storage succeeds; if DLQ writes and original-queue ACKs span two systems, handle the loss/duplicate window via idempotent recovery.
 
-## 16. Khi nào cần bỏ batch để dùng API khác?
+## 16. When to Abandon Batches for Another API
 
-Một số yêu cầu có **bản chất không phù hợp** BatchWriteItem/BatchGetItem:
+Some needs are **fundamentally incompatible** with `BatchWriteItem`/`BatchGetItem`:
 
-| Yêu cầu | Thay thế phù hợp |
+| Requirement | Appropriate Alternative |
 | --- | --- |
-| Chỉ ghi nếu item chưa tồn tại | `PutItem` với `attribute_not_exists(...)` |
-| Chỉ tăng version khi đúng expected version | `UpdateItem`/`PutItem` có `ConditionExpression` |
-| Thay đổi nhiều items theo transaction | `TransactWriteItems` trong phạm vi giới hạn và điều kiện hỗ trợ |
-| Đọc nhiều item như một transaction read | `TransactGetItems` khi cần và phù hợp phạm vi |
-| Tìm tất cả orders theo status/range | `Query` trên PK/SK hoặc index đã thiết kế; không BatchGet theo filter |
-| Quét toàn bảng | `Scan` có pagination/segment và giới hạn tải, khi thật sự cần |
-| Backfill item lớn/khối lượng cực lớn | Quy trình export/import/ETL có checkpoint và capacity planning |
-| Đọc từ GSI | `Query`/`Scan` trên index, không BatchGet bằng GSI key |
-| Exactly-once business effect qua hai services | Operation ledger/outbox/reconciliation, không chỉ thay API |
+| Write only if item absent | `PutItem` with `attribute_not_exists(...)` |
+| Increment version only when matching expected version | Conditional `UpdateItem`/`PutItem` with `ConditionExpression` |
+| Mutate multiple items transactionally | `TransactWriteItems` within supported limits and conditions |
+| Read multiple items as a transactional snapshot | `TransactGetItems` when required and within scope |
+| Find all orders by status/range | `Query` by PK/SK or designed index; never BatchGet with filters |
+| Scan entire table | Paginated/segmented rate-limited `Scan` when truly needed |
+| Backfill massive/large items | Checkpointed export/import/ETL pipelines with capacity planning |
+| Read from a GSI | `Query`/`Scan` on the index, never BatchGet by GSI key |
+| Exactly-once business effect across two services | Operation ledger/outbox/reconciliation, not just swapping APIs |
 
-DynamoDB transactions có giới hạn thao tác/bytes và semantics riêng; không mặc định mọi job nhập triệu items có thể thay bằng **một** transaction khổng lồ.
+DynamoDB transactions carry action/byte limits and specific semantics; never assume a million-item import job can become **one** giant transaction.
 
-## 17. Ví dụ tình huống tổng hợp: nhập 200 sản phẩm
+## 17. End-to-End Example: Importing 200 Products
 
-Giả sử một import job cần ghi 200 sản phẩm, mỗi product có một unique PK và payload đã validate.
+Suppose an import job must write 200 products, each with a unique PK and validated payload.
 
-### 17.1. Chia thành chunks
+### 17.1. Splitting into Chunks
 
 ```text
 200 items / 25 = 8 batches
-Batch 1..8: 25 requests mỗi batch
+Batches 1..8: 25 requests each
 ```
 
-Với batch 3:
+For batch 3:
 
 ```text
-Attempt 1: gửi 25
+Attempt 1: send 25
 Response: 20 processed, 5 UnprocessedItems
 
-Attempt 2: chờ 0..100 ms, gửi đúng 5
+Attempt 2: wait 0..100 ms, send exact 5
 Response: 3 processed, 2 UnprocessedItems
 
-Attempt 3: chờ 0..200 ms, gửi đúng 2
+Attempt 3: wait 0..200 ms, send exact 2
 Response: 2 processed, 0 UnprocessedItems
 
-Kết quả batch 3: completed, 25 processed
-Số operations gửi qua mạng = 25 + 5 + 2 = 32
-Không gửi lại 20 operations đã hoàn thành ở attempt 1
+Batch 3 result: completed, 25 processed
+Network operations sent = 25 + 5 + 2 = 32
+Never resent the 20 operations completed on attempt 1
 ```
 
-Nếu Attempt 3 hết overall deadline trước khi gửi, batch 3 là `PARTIAL` với 2 requests pending, **không** phải completed.
+If Attempt 3 runs past the overall deadline before sending, batch 3 ends as `PARTIAL` with 2 pending requests—**not** completed.
 
-### 17.2. Một phép đếm chưa đủ cho đối soát
+### 17.2. Counting Alone Is Insufficient for Reconciliation
 
-Bất kể callback Java đã thấy `processedCount=25`, nếu một writer khác đồng thời xóa/thay Product#101, trạng thái cuối có thể khác payload import. Tùy policy, job có thể cần so sánh `sourceVersion`/hash hoặc gửi write có condition; khi đó BatchWriteItem không còn phù hợp cho cập nhật có ràng buộc version.
+Even though Java counted `processedCount=25`, if another writer concurrently deleted or overwrote Product#101, final state may differ from the import payload. Per policy, jobs may compare `sourceVersion`/hashes or issue conditional writes, at which point `BatchWriteItem` no longer fits versioned updates.
 
-### 17.3. Nếu khách hàng gọi lại endpoint import
+### 17.3. If the Client Retries the Import Endpoint
 
-Nếu client gửi lại **toàn bộ job** sau timeout, các batches trước có thể đã hoàn thành. Hệ phải:
+If a client resends **the entire job** after a timeout, earlier batches may already have finished. The system must:
 
-- Nhận diện cùng `jobId`, không coi mỗi request là import mới.
-- Đọc tiến độ đã lưu và danh sách pending/unknown.
-- Không tự retry những writes có thể overwrite dữ liệu mới hơn.
-- Trả trạng thái job hiện tại hoặc tiếp tục reconciliation theo policy.
-- Chỉ báo COMPLETED khi outcome đạt yêu cầu nghiệp vụ.
+- Recognize the same `jobId` rather than treating each call as a fresh import.
+- Load saved progress and pending/unknown lists.
+- Avoid blindly retrying writes that could overwrite newer data.
+- Return current job status or resume reconciliation per policy.
+- Report `COMPLETED` only once all business criteria are met.
 
-## 18. Kiểm thử: chứng minh xử lý partial và retry
+## 18. Testing: Proving Partial Handling and Retries
 
-Không đủ để unit test “mock trả unprocessed rỗng thì hàm thoát”. Cần test nhiều cấp:
+Unit testing "when mock returns empty unprocessed, method exits" is inadequate. Test across layers:
 
-| Kịch bản | Cách kiểm thử | Kết quả kỳ vọng |
+| Scenario | How to Test | Expected Result |
 | --- | --- | --- |
-| BatchWrite hoàn tất | Mock/service trả `UnprocessedItems={}` | COMPLETED, không retry |
-| BatchWrite partial | 25 writes, 5 unprocessed | Attempt tiếp chỉ chứa đúng 5 writes |
-| Partial nhiều vòng | 25 → 5 → 2 → 0 | Không gửi lại 20/3 processed |
-| Hết attempt | 25 → 5 lặp đến max | Trả PARTIAL + đủ 5 requests pending |
-| BatchGet partial | Keys A–D, D unprocessed | Retry D, không gắn D=NOT_FOUND |
-| BatchGet missing | C đã đọc nhưng không có item | C=NOT_FOUND khi kết quả đủ |
-| BatchGet order | Response B,A thay vì A,B | Mapper ghép theo PK/SK |
-| BatchGet quá 100 keys | 101 keys | Client chia chunks, không gửi request sai |
-| BatchWrite quá 25 | 26 WriteRequests | Client chia chunks, không gửi sai |
-| Duplicate key trong batch | Hai Put cùng key | Validate trước, không retry validation error |
-| Payload vượt giới hạn | Item >400 KB / request >16 MB | Fail validation, không retry vô hạn |
-| Provisioned throttle | Hạn chế capacity trên môi trường test được phép | Backoff/jitter, không busy-loop |
-| Hot partition | Nhiều writes cùng PK pattern | Thấy unprocessed/latency; rate limiter giảm tải |
-| Retry exhaustion | Giới hạn attempts=3 | Không báo COMPLETED |
-| Client cancelled | Thread interrupt/worker shutdown | Không mất pending; dừng có kiểm soát |
-| Timeout trước response | Chặn response sau khi service đã xử lý | UNKNOWN, không coi toàn bộ request chưa ghi |
-| Put ghi đè đồng thời | Writer B cập nhật sau A | Thấy rủi ro retry A; chuyển conditional write nếu cần |
-| Delete key tái tạo | Delete A, writer tái tạo, retry Delete | Đánh giá idempotency không an toàn |
-| ConsistentRead | Get với consistentRead true | Retry giữ read spec, không đổi sang default vô tình |
-| Read result giữa các attempts | Product thay đổi khi retry | Không tuyên bố snapshot multi-item |
-| SDK + application retries | SDK tự retry throttling, app retry subset | Tổng attempts/deadline nằm trong budget |
-| Recovery sau JVM crash | Lưu pending durably rồi restart worker | Không mất jobs, xử lý idempotent |
-| Multi-store workflow | DynamoDB ghi một phần, Redis publish | Không gửi event “completed” sai |
+| BatchWrite complete | Mock/service returns `UnprocessedItems={}` | COMPLETED, no retries |
+| BatchWrite partial | 25 writes, 5 unprocessed | Next attempt sends only exact 5 writes |
+| Multi-round partial | 25 → 5 → 2 → 0 | Never resends the 20/3 processed |
+| Exhausted attempts | 25 → 5 repeating until max | Returns PARTIAL + all 5 pending requests |
+| BatchGet partial | Keys A–D, D unprocessed | Retries D, never marks D=NOT_FOUND |
+| BatchGet missing | C read with no item | C=NOT_FOUND once complete |
+| BatchGet ordering | Response B,A instead of A,B | Mapper correlates by PK/SK |
+| BatchGet > 100 keys | 101 keys | Client chunks instead of sending invalid request |
+| BatchWrite > 25 | 26 WriteRequests | Client chunks cleanly |
+| Duplicate key in batch | Two Puts same key | Validated beforehand; validation error not retried |
+| Oversized payload | Item >400 KB / request >16 MB | Fails validation; never retried endlessly |
+| Provisioned throttling | Restrict capacity in permitted test env | Backoff/jitter without busy loops |
+| Hot partition | Heavy writes sharing PK pattern | Observes unprocessed/latency; rate limiter eases pressure |
+| Retry exhaustion | `maxAttempts=3` | Never reports COMPLETED |
+| Client canceled | Thread interrupt/worker shutdown | Pending preserved; controlled stop |
+| Post-send timeout | Drop response after service processed write | UNKNOWN; never assumes entire request unwritten |
+| Concurrent Put overwrite | Writer B updates after A | Highlights A's retry risk; switches to conditional write if needed |
+| Recreated key Delete | Delete A, writer recreates, retry Delete | Evaluates unsafe replay idempotency |
+| ConsistentRead | Get with consistentRead true | Retries preserve read spec without reverting to default |
+| Mutating data across attempts | Product changes between retries | Never claims multi-item snapshot |
+| SDK + app retries | SDK retries throttles, app retries subsets | Total attempts/deadline stay within budget |
+| Recovery after JVM crash | Persist pending durably then restart worker | No lost jobs; idempotent recovery |
+| Multi-store workflow | Partial DynamoDB write, Redis publish | Never emits false "completed" event |
 
-### 18.1. Unit test bắt buộc: retry đúng subset
+### 18.1. Mandatory Unit Test: Retrying Exact Subset
 
 ```text
 Given:
@@ -1063,7 +1063,7 @@ Given:
   attempt3 response unprocessed = []
 
 When:
-  writeChunk() chạy
+  writeChunk() runs
 
 Then:
   request1 = [A, B, C, D, E]
@@ -1071,13 +1071,13 @@ Then:
   request3 = [E]
   attempts = 3
   completed = true
-  A/C/D không được gửi lại ở attempt 2
-  B không được gửi lại ở attempt 3
+  A/C/D are not resent in attempt 2
+  B is not resent in attempt 3
 ```
 
-Với write không có condition, test này bảo vệ **thuật toán** và giảm retry thừa, nhưng không chứng minh business idempotency trong mọi concurrency scenario.
+For unconditional writes, this test proves the **algorithm** and avoids redundant retries, though it does not prove business idempotency across concurrent writers.
 
-### 18.2. Unit test bắt buộc: key chưa đọc khác với key không tồn tại
+### 18.2. Mandatory Unit Test: Unread Key Differs from Non-Existent Key
 
 ```text
 Given:
@@ -1092,36 +1092,36 @@ Given:
 Then:
   A = FOUND
   B = NOT_FOUND
-  C = NOT_FOUND sau khi Attempt2 đã xử lý C
-  C không được báo missing ở giữa Attempt1/Attempt2
+  C = NOT_FOUND after Attempt2 processed C
+  C is never reported missing between Attempt1 and Attempt2
 ```
 
-### 18.3. Fault injection và kiểm tra side effects
+### 18.3. Fault Injection and Side-Effect Verification
 
-Trên staging được phép, sử dụng network proxy để chặn response sau khi `BatchWriteItem` đã được DynamoDB xử lý; tạo concurrent update mới trước khi worker retry. Kỳ vọng hệ phát hiện **UNKNOWN** và không cho phép bản ghi cũ overwrite bản ghi mới khi business yêu cầu CAS. Không thực hiện thử nghiệm phá dữ liệu trên bảng production.
+In an authorized staging environment, use a network proxy to drop the response after DynamoDB executes `BatchWriteItem`; introduce a newer concurrent update before the worker retries. Expect the system to detect **UNKNOWN** and prevent stale records from overwriting newer records where business rules require CAS. Never run destructive tests on production tables.
 
-## 19. Giám sát và cảnh báo
+## 19. Monitoring and Alerting
 
-| Metric ứng dụng | Ý nghĩa | Điều kiện cảnh báo |
+| Application Metric | Meaning | Alert Condition |
 | --- | --- | --- |
-| `dynamodb_batch_calls_total` | Số API calls được thực hiện | Bùng nổ so với ingress |
-| `dynamodb_batch_items_requested` | Số operations/keys đề nghị | Không khớp số nguồn sau chunking |
-| `dynamodb_batch_items_processed` | Số operations xác nhận processed từ response | Thấp hơn nhu cầu kéo dài |
-| `dynamodb_batch_unprocessed_count` | Số requests còn lại sau mỗi call | Tăng liên tục/hot partition |
-| `dynamodb_batch_get_missing_count` | Số keys đã được đọc nhưng không có item | Drift với nguồn sự thật |
-| `dynamodb_batch_retry_attempts` | Số retries ở tầng app | Retry storm, vượt budget |
-| `dynamodb_sdk_retry_attempts` | Số retries của SDK nếu quan sát được | Chồng nhiều tầng retry |
-| `dynamodb_batch_unknown_outcomes` | Timeout/connection error chưa thể xác minh | Cần reconciliation |
-| `dynamodb_batch_pending_age` | Thời gian item chờ retry | Vượt SLO của job |
-| `dynamodb_batch_deadletter_total` | Lỗi terminal/quarantine | Xu hướng tăng bất thường |
-| `dynamodb_batch_latency_p95_p99` | Độ trễ API/processing | Vượt mục tiêu hoặc tăng do throttling |
-| `dynamodb_read_write_capacity` | Capacity đã dùng và throttling | Gần giới hạn/partition nóng |
-| `dynamodb_inflight_batches` | Số batch gọi đồng thời | Vượt mức quản lý |
-| `import_job_completion_ratio` | Batches/items completed theo policy | Job kẹt ở PARTIAL/UNKNOWN |
+| `dynamodb_batch_calls_total` | API calls issued | Spike relative to ingress |
+| `dynamodb_batch_items_requested` | Operations/keys requested | Mismatch with chunked source count |
+| `dynamodb_batch_items_processed` | Operations confirmed processed from responses | Sustained drop below demand |
+| `dynamodb_batch_unprocessed_count` | Requests remaining after each call | Continuous rise / hot partition |
+| `dynamodb_batch_get_missing_count` | Keys read with no item | Drift against source of truth |
+| `dynamodb_batch_retry_attempts` | Application-layer retries | Retry storm / budget breach |
+| `dynamodb_sdk_retry_attempts` | SDK-layer retries if observable | Multi-layer retry stacking |
+| `dynamodb_batch_unknown_outcomes` | Unverified timeouts/connection errors | Reconciliation required |
+| `dynamodb_batch_pending_age` | Age of batch items awaiting retry | Breaches job SLO |
+| `dynamodb_batch_deadletter_total` | Terminal/quarantined errors | Abnormal upward trend |
+| `dynamodb_batch_latency_p95_p99` | API/processing latency | Exceeds target or rises from throttling |
+| `dynamodb_read_write_capacity` | Consumed capacity and throttling | Approaching limits / hot partitions |
+| `dynamodb_inflight_batches` | Concurrent batch calls | Exceeds configured concurrency cap |
+| `import_job_completion_ratio` | Batches/items completed per policy | Jobs stuck in PARTIAL/UNKNOWN |
 
-Các tên ở bảng là **metric logic đề xuất trong ứng dụng**, không phải khẳng định mọi tên đã tồn tại trong CloudWatch. Tránh dùng raw primary key, tenant ID hoặc user ID làm metric labels cardinality cao; log cần bảo vệ PII và AWS credentials.
+Metric names in this table are **suggested application-level logical metrics**, not assertions that every name exists built into CloudWatch. Avoid raw primary keys, tenant IDs, or user IDs in high-cardinality metric labels; protect PII and AWS credentials in logs.
 
-### 19.1. Một record log hữu ích
+### 19.1. A Useful Log Record
 
 ```text
 jobId=job-42
@@ -1137,40 +1137,40 @@ outcome=PARTIAL
 nextRetryAt=...
 ```
 
-Không log toàn bộ item payload, access keys hoặc dữ liệu khách hàng. Ghi ID truy vết phù hợp policy, và tách exception details ra log truy cập hạn chế khi có thông tin nhạy cảm.
+Never log full item payloads, access keys, or customer PII. Include safe correlation IDs per policy, and isolate sensitive exception details to restricted-access logs.
 
-## 20. Sai lầm thường gặp
+## 20. Common Mistakes
 
-1. **Chỉ kiểm tra HTTP 200 rồi báo success.** Phải đọc `UnprocessedItems`/`UnprocessedKeys`.
-2. **Retry toàn bộ batch sau partial response.** Gửi lại các writes đã xử lý không cần thiết và có thể gây overwrite.
-3. **Busy loop không backoff.** Làm throttling nặng hơn.
-4. **Dùng delay cố định không jitter khi nhiều workers.** Tạo retry đồng pha.
-5. **Chỉ có maxAttempts, không có deadline.** Tổng thời gian có thể vượt SLA.
-6. **Chỉ có backoff, không có global concurrency control.** Nguồn tải chưa được giải quyết.
-7. **Nhầm `UnprocessedKeys` với missing records.** Báo NOT_FOUND khi chưa đọc.
-8. **Dựa vào thứ tự BatchGet response.** Có thể map sai key và dữ liệu.
-9. **Bỏ cấu hình `ConsistentRead`/`ProjectionExpression` khi retry.** Thay đổi read semantics.
-10. **Dùng BatchGet để query GSI.** API chỉ lấy theo primary key được chỉ định.
-11. **Cho rằng BatchWriteItem hỗ trợ condition/update.** Nó chỉ chứa Put/Delete theo API.
-12. **Nghĩ batch write atomic all-or-nothing.** Partial success là hành vi hợp lệ.
-13. **Coi Put cùng payload tuyệt đối idempotent.** Concurrent writer có thể bị ghi đè; downstream side effects có thể lặp.
-14. **Coi Delete lặp luôn an toàn.** Key có thể được tạo lại.
-15. **Retry mọi timeout như chắc chắn chưa ghi.** Outcome có thể UNKNOWN.
-16. **Bỏ qua SDK internal retry.** Ngân sách gọi mạng có thể tăng theo cấp số nhân.
-17. **Cho phép duplicate key trong một batch.** Request có thể bị validation error.
-18. **Không tính kích thước request/response.** Vượt byte limit hoặc gây partial read.
-19. **Không quan sát hot partition/GSI throttling.** Tăng attempts không khắc phục.
-20. **Bỏ pending khi JVM crash.** Partial results cần trạng thái durable/recovery.
-21. **Publish “ImportDone” trước khi đủ items.** Multi-store workflow không atomic.
-22. **Không test partial/missing/unknown riêng biệt.** Happy path không chứng minh tính đúng đắn.
+1. **Checking only HTTP 200 and reporting success.** Always inspect `UnprocessedItems`/`UnprocessedKeys`.
+2. **Retrying the full batch after a partial response.** Resends completed writes unnecessarily and risks overwrites.
+3. **Busy loops with no backoff.** Amplifies throttling.
+4. **Fixed delays without jitter across many workers.** Causes synchronized retry storms.
+5. **Enforcing only `maxAttempts` without deadlines.** Total duration can breach SLAs.
+6. **Using backoff without global concurrency control.** Underlying load remains unchecked.
+7. **Confusing `UnprocessedKeys` with missing records.** Falsely reports NOT_FOUND before reading.
+8. **Relying on BatchGet response order.** Corrupts key-to-data mapping.
+9. **Dropping `ConsistentRead`/`ProjectionExpression` on retries.** Silently changes read semantics.
+10. **Using BatchGet to query a GSI.** The API reads only by specified base primary keys.
+11. **Assuming BatchWriteItem supports conditions or updates.** It only accepts Puts/Deletes.
+12. **Thinking batch writes are atomic all-or-nothing.** Partial success is normal behavior.
+13. **Treating same-payload Puts as strictly idempotent.** Concurrent writers can be overwritten and downstream events refired.
+14. **Treating repeated Deletes as always safe.** Recreated keys can be deleted unexpectedly.
+15. **Retrying every timeout as definitely unwritten.** Outcomes may be UNKNOWN.
+16. **Ignoring SDK internal retries.** Network calls can multiply exponentially.
+17. **Allowing duplicate keys inside one batch.** Triggers validation rejections.
+18. **Ignoring request/response byte limits.** Triggers rejections or forced partial reads.
+19. **Ignoring hot partitions/GSI throttling.** Raising attempts won't cure localized bottlenecks.
+20. **Losing pending state on JVM crash.** Partial results need durable state/recovery.
+21. **Publishing "ImportDone" before all items complete.** Multi-store workflows are not atomic.
+22. **Not testing partial, missing, and unknown separately.** Happy paths never prove resilience.
 
-## 21. Bài tập thực hành
+## 21. Hands-on Exercises
 
-**Bối cảnh:** Java service import ProductCatalog vào DynamoDB, giữ đơn hàng trong MongoDB, dùng Redis cache và phát event cho Cassandra/Neo4j projections. Một import có 1.000 sản phẩm; một số ghi có thể bị throttling và một số product bị thay đổi đồng thời bởi dịch vụ khác.
+**Context:** A Java service imports `ProductCatalog` into DynamoDB, stores orders in MongoDB, caches in Redis, and emits events for Cassandra/Neo4j projections. One import holds 1,000 products; some writes hit throttling while other services concurrently modify certain products.
 
-### Bài tập A — Phân loại phản hồi
+### Exercise A — Classifying Responses
 
-Cho các phản hồi:
+Given these responses:
 
 ```text
 BatchWriteItem:
@@ -1183,34 +1183,34 @@ BatchGetItem:
   unprocessed = [Key D]
 ```
 
-Hãy nêu chính xác tập **processed, unprocessed, found, missing**. Cho biết lời gọi tiếp theo gửi những key nào và vì sao không thể ghép response theo index.
+State the exact **processed, unprocessed, found, and missing** sets. Specify which keys the next call must send and why responses cannot be matched by index.
 
-### Bài tập B — Cài đặt Java SDK v2
+### Exercise B — Java SDK v2 Implementation
 
-Viết `writeChunk` và `readChunk` cho nhiều bảng:
+Implement multi-table `writeChunk` and `readChunk`:
 
-- Validate giới hạn 25 writes/100 gets và tổng byte payload dự kiến.
-- Chia input lớn, phát hiện duplicate primary keys trong batch.
-- Retry đúng subset từ response.
-- Dùng exponential backoff + full jitter, tổng deadline và bounded concurrency.
-- Lưu pending bền vững khi hết attempt.
-- Với get, trả `Map<table, Map<CompositeKey, Result>>` thay vì mất tên bảng.
-- Phân loại `NOT_FOUND` khác `PENDING` và `UNKNOWN`.
-- Không dùng Thread.sleep trên event-loop thread trong async implementation.
+- Validate limits of 25 writes / 100 gets and estimated payload byte caps.
+- Chunk large inputs and catch duplicate primary keys within a batch.
+- Retry only the subset returned by the response.
+- Apply exponential backoff + full jitter, overall deadline, and bounded concurrency.
+- Persist pending items durably when attempts run out.
+- For reads, return `Map<table, Map<CompositeKey, Result>>` without dropping table names.
+- Separate `NOT_FOUND` from `PENDING` and `UNKNOWN`.
+- Never block event-loop threads with `Thread.sleep` in async implementations.
 
-### Bài tập C — Idempotency và conflict
+### Exercise C — Idempotency and Conflicts
 
-Writer A gửi Put bản ghi `PRODUCT#101 version=7`, nhận timeout; writer B cập nhật `version=8`. Giải thích:
+Writer A sends Put for `PRODUCT#101 version=7` and times out; writer B updates `version=8`. Explain:
 
-1. Retry BatchWrite Put version=7 có rủi ro gì?
-2. Vì sao `UnprocessedItems` có response thì khác timeout không response?
-3. Nên chuyển sang `PutItem`/`UpdateItem` có condition nào?
-4. Operation ID/sourceVersion cần lưu và đối soát ra sao?
-5. Khi nào Delete retry cũng không an toàn?
+1. What is the risk of retrying BatchWrite Put version=7?
+2. Why does an `UnprocessedItems` response differ from a timeout without a response?
+3. Which conditional `PutItem`/`UpdateItem` should you switch to?
+4. How should Operation ID and `sourceVersion` be stored and reconciled?
+5. When is retrying a Delete also unsafe?
 
-### Bài tập D — Kiểm soát throughput
+### Exercise D — Controlling Throughput
 
-Có 40 workers, mỗi worker gửi batch 25 writes vào một bảng on-demand. Tỷ lệ UnprocessedItems tăng từ 1% lên 30%. Thiết kế một policy:
+40 workers each send batches of 25 writes to an on-demand table. `UnprocessedItems` jumps from 1% to 30%. Design a policy specifying:
 
 ```text
 maxConcurrentBatches
@@ -1223,44 +1223,43 @@ pendingQueueCapacity
 alertThreshold
 ```
 
-Giải thích vì sao chỉ tăng attempts không cải thiện throughput nếu đang hot partition. Đề xuất metrics để quyết định giảm concurrency hoặc điều chỉnh partition-key design.
+Explain why raising attempts alone will not increase throughput under a hot partition. Propose metrics to decide whether to throttle concurrency or redesign partition keys.
 
-### Bài tập E — Tích hợp nhiều kho
+### Exercise E — Multi-Store Integration
 
-Một import ghi thành công 980/1.000 items vào DynamoDB và 20 items còn pending. Java sắp phát event `CatalogImportCompleted` vào Redis Streams.
+An import writes 980/1,000 items to DynamoDB with 20 still pending. Java is about to publish `CatalogImportCompleted` to Redis Streams.
 
-- Vì sao chưa được phát completed?
-- Nếu MongoDB là source of truth, outbox và reconciliation nên nằm ở đâu?
-- Nếu worker crash sau ghi 980 items, cần lưu những trạng thái nào?
-- Nếu phát event rồi timeout, consumer dùng event ID và version ra sao để không nhân effect?
-- Quyết định khi nào chuyển từ PARTIAL sang COMPLETED dựa trên bằng chứng nào?
+- Why must completion not be published yet?
+- If MongoDB is authoritative, where should outboxes and reconciliation live?
+- If the worker crashes after writing 980 items, what state must be persisted?
+- If publishing times out after emitting, how do consumers use event IDs and versions to avoid duplicate effects?
+- What evidence justifies moving from PARTIAL to COMPLETED?
 
-**Tiêu chí chấm:** Người học không chỉ biết gọi `BatchWriteItem`/`BatchGetItem`, mà phải xử lý đúng **partial response, retry subset, deadline/backoff, NOT_FOUND vs PENDING, idempotency và ranh giới giao dịch liên hệ các store**.
+**Grading criteria:** learners must not only invoke `BatchWriteItem`/`BatchGetItem`, but also properly handle **partial responses, subset retries, deadlines/backoff, `NOT_FOUND` vs `PENDING`, idempotency, and cross-store transaction boundaries**.
 
-## 22. Checklist trước khi triển khai batch DynamoDB
+## 22. Pre-Deployment Checklist for DynamoDB Batches
 
-- [ ] Đã xác định request là `BatchWriteItem` hay `BatchGetItem`, không nhầm với Query/Scan/transaction.
-- [ ] Chia requests theo giới hạn số operations/keys và kích thước bytes; validate duplicate primary keys.
-- [ ] `BatchWriteItem` chỉ Put/Delete, không giả định hỗ trợ Update/ConditionExpression.
-- [ ] `BatchGetItem` đọc theo primary key, không truy vấn GSI.
-- [ ] Sau mỗi response, luôn kiểm tra `UnprocessedItems`/`UnprocessedKeys`.
-- [ ] Không báo COMPLETED khi còn pending dù HTTP 200.
-- [ ] Chỉ retry subset được response xác nhận chưa xử lý; không gửi lại cả input.
-- [ ] Với Get, lưu các items trả về qua các attempts và ghép theo PK/SK, không theo thứ tự.
-- [ ] Phân biệt NOT_FOUND, PENDING, PARTIAL, UNKNOWN và lỗi terminal.
-- [ ] Khi retry Get, giữ `ConsistentRead`/`ProjectionExpression`/các tùy chọn.
-- [ ] Có exponential backoff + jitter, attempts budget, elapsed deadline và cancellation.
-- [ ] Có global concurrency/rate limiting, tránh hot partition và retry storm.
-- [ ] Biết SDK retry strategy có thể đã retry một API call trước khi trả response/exception.
-- [ ] Không coi timeout write là bằng chứng không thao tác nào đã được xử lý.
-- [ ] Đã quyết định semantics replay/overwriting của Put và Delete dưới concurrent writes.
-- [ ] Khi cần CAS/unique condition, chuyển sang PutItem/UpdateItem/TransactWriteItems phù hợp.
-- [ ] Lưu `jobId`/`operationId` và pending bền vững để recovery sau crash.
-- [ ] Có idempotent downstream consumer/outbox hoặc reconciliation khi tác động nhiều store.
-- [ ] Theo dõi partial ratio, unprocessed age, SDK/app retries, consumed capacity, throttling và p95/p99.
-- [ ] Không log payload PII, primary keys nhạy cảm hay AWS credentials ở metrics/log không phù hợp.
-- [ ] Đã test partial responses nhiều vòng, timeouts, hot keys, lỗi validation, key missing và concurrency.
-- [ ] Đã kiểm tra giới hạn/SDK behavior theo region, chế độ bảng và phiên bản thư viện thực tế.
+- [ ] Confirmed whether request requires `BatchWriteItem` or `BatchGetItem`, not Query/Scan/transaction.
+- [ ] Chunked requests within operation/key and byte limits; validated against duplicate primary keys.
+- [ ] `BatchWriteItem` uses only Put/Delete without assuming Update or `ConditionExpression` support.
+- [ ] `BatchGetItem` reads by primary key, never querying a GSI.
+- [ ] Every response checks `UnprocessedItems`/`UnprocessedKeys`.
+- [ ] Never reports COMPLETED while pending items remain, even on HTTP 200.
+- [ ] Retries **only the subset confirmed unprocessed** by the response; never resends full input.
+- [ ] For Gets, accumulates returned items across attempts and correlates by PK/SK, never order.
+- [ ] Distinguishes `NOT_FOUND`, `PENDING`, `PARTIAL`, `UNKNOWN`, and terminal failures.
+- [ ] BatchGet retries preserve `ConsistentRead`/`ProjectionExpression`/read options.
+- [ ] Configured exponential backoff + jitter, attempt caps, elapsed deadline, and cancellation.
+- [ ] Enforced global concurrency/rate limiting to avoid hot partitions and retry storms.
+- [ ] Accounted for SDK retry strategies potentially retrying an API call before returning.
+- [ ] Never treats write timeouts as proof zero operations executed.
+- [ ] Evaluated replay/overwrite semantics of Puts and Deletes under concurrent writers.
+- [ ] Switched to conditional `PutItem`/`UpdateItem`/`TransactWriteItems` where CAS/uniqueness is required.
+- [ ] Persisted `jobId`/`operationId` and pending items durably for crash recovery.
+- [ ] Built idempotent downstream consumers/outboxes or reconciliation for multi-store effects.
+- [ ] Monitoring partial ratio, unprocessed age, SDK/app retries, consumed capacity, throttling, and p95/p99.
+- [ ] Redacted PII payloads, sensitive primary keys, and AWS credentials from metrics/logs.
+- [ ] Tested multi-round partial responses, timeouts, hot keys, validation failures, missing keys, and concurrency.
+- [ ] Verified limits and SDK behaviors against actual Region, table mode, and library version.
 
-**Tiêu chí hoàn thành:** Khi DynamoDB trả về một batch chưa xử lý hết, Java phải **(1)** giữ nguyên bằng chứng của phần đã xử lý, **(2)** retry đúng `UnprocessedItems` hoặc `UnprocessedKeys` với backoff/jitter và deadline, **(3)** phân biệt key chưa đọc với item không tồn tại, **(4)** không làm hỏng dữ liệu khi Put/Delete được gửi lại sau timeout hoặc concurrent update, và **(5)** lưu trạng thái PARTIAL/UNKNOWN để phục hồi thay vì báo thành công giả. Một batch được gọi thành công chỉ là bước đầu; **tính đúng đắn là kết quả của việc theo dõi từng thao tác, ngân sách retry và ranh giới nghiệp vụ rõ ràng**.
-
+**Completion criteria:** Whenever DynamoDB returns a partially processed batch, Java must **(1)** retain confirmation of processed items, **(2)** retry only `UnprocessedItems` or `UnprocessedKeys` with jittered backoff and deadlines, **(3)** distinguish unread keys from absent items, **(4)** prevent data corruption when Puts/Deletes resend after timeouts or concurrent updates, and **(5)** persist PARTIAL/UNKNOWN states for recovery rather than reporting false success. Calling a batch API successfully is only step one; **correctness comes from per-operation tracking, retry budgets, and clear business boundaries**.

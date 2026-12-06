@@ -1,20 +1,20 @@
-# Đánh giá mất kết nối, đầy dung lượng và lỗi lưu trữ
+# Assessing Connectivity Loss, Capacity Exhaustion, and Storage Errors
 
-Một API báo “database unavailable”, nhưng người dùng có thể đang gặp ít nhất ba sự cố rất khác nhau: **đường kết nối tới dữ liệu bị gián đoạn**, **không gian lưu trữ/giới hạn tài nguyên đã cạn**, hoặc **hệ thống lưu trữ không còn đọc/ghi đáng tin cậy**. Các tình huống có thể nối tiếp nhau: một replication slot bị kẹt giữ WAL làm đầy filesystem; database từ chối ghi; connection pool ứng dụng dồn ứ; khách hàng cuối cùng chỉ thấy timeout. Nếu chẩn đoán nhầm là lỗi mạng và tăng retry, đội ứng cứu có thể làm cạn thêm kết nối và dung lượng. Nếu xóa các file WAL để “giải phóng chỗ”, có thể làm hỏng khả năng phục hồi dữ liệu.
+An API may report "database unavailable," yet users could be experiencing at least three very different incidents: **the network path to data is broken**, **storage space or resource limits are exhausted**, or **the storage subsystem can no longer read/write reliably**. These situations can cascade: a stalled replication slot retains WAL and fills the filesystem; the database rejects writes; application connection pools back up; customers ultimately see timeouts. Misdiagnosing this as a network glitch and raising retries can exhaust more connections and disk. Deleting WAL files to "free up space" can destroy data recoverability.
 
-Bài thuộc chương **Sự cố dữ liệu** của module **DEVOPS_INCIDENT_MANAGEMENT**. Mục tiêu là phát hiện và phân cấp tác động theo hành trình dịch vụ, tổ chức Incident Command, xác định điểm nghẽn, giảm thiểu an toàn, bảo vệ dữ liệu còn nguyên vẹn, xác nhận khôi phục, truyền thông khẩn cấp, viết postmortem không đổ lỗi, cải tiến runbook và thực hành diễn tập.
+This lesson belongs to the **Data Incidents** chapter of the **DEVOPS_INCIDENT_MANAGEMENT** module. Its goal is to detect and classify impact by service journey, organize Incident Command, locate bottlenecks, mitigate safely, protect intact data, verify recovery, handle emergency communication, write blameless postmortems, refine runbooks, and run drills.
 
-> **Nguyên tắc:** “Không kết nối được” **không chứng minh dữ liệu đã mất**. “Ổ đầy” **không cho phép xóa tùy ý**. “Pod Running” hoặc “database trả lời lại” **không chứng minh ghi bền vững, dữ liệu đúng hoặc backlog đã được xử lý**. Phải phân biệt triệu chứng ở ứng dụng, mạng, dịch vụ dữ liệu, filesystem/volume và thiết bị lưu trữ, rồi chọn thao tác có quyền và có khả năng kiểm chứng.
+> **Principle:** "Cannot connect" **does not prove data was lost**. "Disk full" **does not authorize arbitrary file deletion**. "Pod Running" or "database responding again" **does not prove durable writes, accurate data, or cleared backlogs**. Separate symptoms across applications, networks, data services, filesystems/volumes, and storage hardware, then select authorized and verifiable actions.
 
-Những mức SEV, ngưỡng, tên dịch vụ, câu lệnh quan sát và tình huống trong bài **chỉ để đào tạo**, không phải chính sách hay hướng dẫn thực thi sản xuất đã được phê duyệt. Mọi thao tác thay đổi đường ghi, xóa dữ liệu, resize disk, restart database, failover, restore hoặc thay đổi quyền phải theo runbook, thẩm quyền, yêu cầu bảo mật và quy trình quản lý thay đổi tương ứng.
+SEV levels, thresholds, service names, observation commands, and scenarios in this lesson are **for training only**, not approved production policies or execution instructions. Any changes to write paths, data deletion, disk resizing, DB restarts, failovers, restores, or permissions must follow your runbooks, authority, security requirements, and change-management processes.
 
-## 1. Nhìn từ người dùng xuống tầng lưu trữ
+## 1. Looking from Users Down to the Storage Layer
 
-### 1.1. Đường đi của một giao dịch dữ liệu
+### 1.1. Path of a Data Transaction
 
 ```mermaid
 flowchart TD
-    U["Người dùng / Client"] --> G["Gateway / Load Balancer"]
+    U["User / Client"] --> G["Gateway / Load Balancer"]
     G --> A["Application / Connection pool"]
     A --> N["DNS / Network / TLS / Auth"]
     N --> P["DB endpoint / Proxy"]
@@ -26,70 +26,70 @@ flowchart TD
     DB --> Q["Outbox / Queue / Search / Warehouse"]
 ```
 
-Một lỗi tại tầng thấp có thể biểu hiện ở nhiều tầng cao. Ví dụ thao tác ghi dữ liệu chậm do fsync hoặc I/O lỗi có thể làm transaction mở lâu, cạn connection pool, khiến gateway timeout. Khi đó sửa cấu hình gateway không xử lý được nguồn lỗi.
+A low-level fault can surface across many higher layers. For instance, slow writes caused by fsync or I/O errors hold transactions open longer, exhausting connection pools and causing gateway timeouts. Tweaking gateway configs cannot fix the root fault.
 
-### 1.2. Phân loại theo nơi đứt gãy
+### 1.2. Classifying by Failure Point
 
-| Nhóm | Điểm lỗi có thể có | Triệu chứng | Điều chưa thể kết luận |
+| Category | Possible Fault Points | Symptoms | What Cannot Yet Be Concluded |
 |---|---|---|---|
-| **Mất kết nối** | DNS, route, network, TLS, proxy, auth, DB listener | Connection refused, connect timeout, reset, handshake lỗi | Tập dữ liệu đã mất hoặc disk hỏng |
-| **Cạn kết nối** | Pool ứng dụng, proxy/server session limit | Pending acquisition tăng, pool timeout, quá nhiều client | Mạng có lỗi hoặc DB storage đầy |
-| **Đầy dung lượng** | Filesystem bytes, volume, tablespace, WAL, temp, object quota | `ENOSPC`, “No space left”, allocation error, write reject | Toàn bộ DB không còn đọc được hoặc không còn dữ liệu |
-| **Hết inode/quota** | Inode, per-user/project quota, container ephemeral storage | Không tạo được file mới dù còn GB, quota exceeded | Disk vật lý hết byte |
-| **Lỗi lưu trữ** | Block device, filesystem, cloud volume, controller, object store | `EIO`, read-only remount, fsync error, timeout, corruption | Có thể sửa bằng xóa file hoặc restart |
-| **Replica/đường đọc phụ** | Standby, cache, read model, CDC | Đọc cũ, không thấy ghi, replica lag | Ghi đã ACK ở nguồn chuẩn biến mất |
+| **Connectivity loss** | DNS, routing, network, TLS, proxy, auth, DB listener | Connection refused, connect timeout, reset, handshake error | Dataset is lost or disk failed |
+| **Connection exhaustion** | App pools, proxy/server session limits | Rising pending acquires, pool timeouts, too many clients | Network is broken or DB storage is full |
+| **Capacity exhaustion** | Filesystem bytes, volumes, tablespaces, WAL, temp, object quotas | `ENOSPC`, "No space left", allocation errors, write rejections | Entire DB is unreadable or data is gone |
+| **Inode/quota exhaustion** | Inodes, per-user/project quotas, container ephemeral storage | Cannot create new files despite free GBs, quota exceeded | Physical disk ran out of bytes |
+| **Storage errors** | Block devices, filesystems, cloud volumes, controllers, object stores | `EIO`, read-only remount, fsync error, timeouts, corruption | Fixable by deleting files or restarting |
+| **Replica / secondary read path** | Standbys, caches, read models, CDC | Stale reads, unseen writes, replica lag | Source-ACKed writes vanished |
 
-Phân loại **nhiều nhãn khi cần**: primary disk full và standby replication lag tăng có thể đồng thời gây mất write availability lẫn suy giảm freshness.
+Apply **multiple labels when needed**: a full primary disk plus growing standby replication lag can simultaneously break write availability and degrade freshness.
 
-### 1.3. Bốn chiều tác động luôn phải kiểm tra
+### 1.3. Four Impact Dimensions Always to Check
 
-- **Availability:** người dùng đọc/ghi qua đường phục vụ có hoàn tất đúng thời hạn không?
-- **Durability/completeness:** những thao tác đã được xác nhận commit còn bền vững và có thể phục hồi không?
-- **Correctness:** dữ liệu đang đọc/ghi có đúng bất biến, trạng thái, tenant và quan hệ nghiệp vụ không?
-- **Freshness:** bản sao, cache, CDC, báo cáo có cập nhật đủ mới cho người sử dụng không?
+- **Availability:** do user reads/writes on the serving path finish on time?
+- **Durability/completeness:** do committed writes remain durable and recoverable?
+- **Correctness:** does read/written data obey invariants, states, tenants, and business relationships?
+- **Freshness:** are replicas, caches, CDC pipelines, and reports fresh enough for users?
 
-Không thể dùng một metric như `DB up`, `disk_used_percent` hoặc `pod Ready` để thay toàn bộ bốn câu hỏi.
+Never substitute a single metric like `DB up`, `disk_used_percent`, or `pod Ready` for all four questions.
 
-## 2. Triage đầu tiên: đóng khung thời gian và hậu quả
+## 2. Initial Triage: Framing Time and Consequences
 
-### 2.1. Mô tả sự cố bằng hành trình người dùng
+### 2.1. Describing the Incident in User Journey Terms
 
-Một mô tả hữu ích:
+A useful description:
 
-> “Từ 10:12 ICT, 14% yêu cầu tạo đơn của tenant nhóm A timeout. Các request bị kẹt khi chờ kết nối tới database. Trên primary, filesystem chứa transaction log đang gần giới hạn; chưa biết các yêu cầu timeout đã commit hay chưa.”
+> "Since 10:12 ICT, 14% of order-creation requests for tenant group A have timed out. Requests stall while waiting to connect to the database. On the primary, the transaction-log filesystem is nearing its limit; we do not yet know whether timed-out requests committed."
 
-Tốt hơn nhiều so với “DB chết” vì đã phân biệt **hậu quả**, **tín hiệu** và **chưa biết**.
+This beats "DB is dead" because it separates **consequence**, **signal**, and **unknowns**.
 
-Trong vòng triage đầu, ghi:
+During initial triage, capture:
 
-1. **Hành trình và deadline:** checkout, chuyển tiền, xác thực, báo cáo, cập nhật tồn kho, ingest event.
-2. **Đọc hay ghi:** read-only vẫn dùng được? ghi đã được từ chối hay bị timeout sau commit?
-3. **Phạm vi:** tenant, vùng, shard, AZ, phiên bản app, endpoint, loại giao dịch.
-4. **Từ khi nào:** first failure, peak impact, latest known good và sự kiện thay đổi gần đó.
-5. **Chất lượng telemetry:** tín hiệu còn cập nhật không, sample count và độ bao phủ có đủ không?
-6. **Rủi ro dữ liệu:** có commit đã ACK, transaction pending, backup/replica và RPO chưa kiểm chứng?
-7. **Đường tác động phụ:** queue, CDC, WAL retention, payment partner, email, billing hoặc job đang chạy.
-8. **Người có quyền:** IC, service owner, DBA, storage/SRE, network, business/security khi phù hợp.
+1. **Journey and deadlines:** checkout, transfers, authentication, reporting, inventory updates, event ingestion.
+2. **Reads vs. writes:** do reads still work? Are writes rejected outright or timing out post-commit?
+3. **Scope:** tenants, regions, shards, AZs, app versions, endpoints, transaction types.
+4. **Timeline:** first failure, peak impact, latest known good, and nearby changes.
+5. **Telemetry quality:** are signals updating, with adequate sample counts and coverage?
+6. **Data risk:** ACKed commits, pending transactions, unverified backups/replicas, and RPO?
+7. **Secondary paths:** queues, CDC, WAL retention, payment partners, emails, billing, or active jobs.
+8. **Authorized roles:** IC, service owner, DBA, storage/SRE, network, business/security as needed.
 
-### 2.2. Mốc sự cố có thể lệch nhau
+### 2.2. Incident Milestones Can Diverge
 
-Một timeline ví dụ:
+Illustrative timeline:
 
-| Mốc | Giờ giả định | Ý nghĩa |
+| Milestone | Assumed Time | Meaning |
 |---|---|---|
-| Storage dùng 92% | 10:02 | Tín hiệu cảnh báo sớm; chưa chắc đã gây tác động |
-| WAL tăng bất thường | 10:07 | Có thể liên quan replication slot/transaction load |
-| Ghi đầu tiên thất bại | 10:12 | Bằng chứng availability bị ảnh hưởng |
-| Client timeout | 10:13 | Hậu quả người dùng đã xuất hiện |
-| IC tiếp nhận | 10:15 | Bắt đầu điều phối incident |
-| Tạm dừng batch phụ có quyền | 10:18 | Mitigation không đồng nghĩa disk đã an toàn |
-| Chứng minh ghi mới thành công | 10:26 | Cần đối soát pending và độ bền sau thời điểm này |
+| Storage at 92% | 10:02 | Early warning signal; not necessarily impacting users yet |
+| Abnormal WAL growth | 10:07 | Possibly tied to replication slots or transaction load |
+| First failed write | 10:12 | Evidence that availability is impacted |
+| Client timeouts | 10:13 | User-facing consequences emerge |
+| IC engaged | 10:15 | Incident coordination begins |
+| Authorized pause of secondary batch | 10:18 | Mitigation does not mean disk is safe yet |
+| Verified new writes succeed | 10:26 | Must still reconcile pending work and durability past this time |
 
-**Mốc hết 5xx không tự là mốc kết thúc tổn hại dữ liệu**. Một số giao dịch timeout trước đó có thể đã commit; backlog phía sau có thể vẫn đang tăng.
+**When 5xx stops does not mark the end of data harm.** Earlier timed-out transactions may have committed, and downstream backlogs may still be climbing.
 
-## 3. Phân biệt lỗi kết nối bằng giai đoạn thất bại
+## 3. Distinguishing Connectivity Errors by Failure Stage
 
-### 3.1. Connect, authenticate, acquire và execute khác nhau
+### 3.1. Connect, Authenticate, Acquire, and Execute Are Distinct
 
 ```text
 Client request
@@ -103,238 +103,238 @@ Client request
   -> receive result/commit acknowledgement
 ```
 
-Một hệ thống có thể đo thứ tự khác nhau: pool acquisition có thể xảy ra trước việc tạo connection mới; proxy có thể dùng session pooling, transaction pooling hoặc multiplexing. Điều quan trọng là **instrumentation định nghĩa rõ khoảng thời gian đo**.
+Systems measure slightly different sequences: pool acquisition can precede opening a new connection; proxies may use session pooling, transaction pooling, or multiplexing. What matters is **instrumentation defining exact measurement boundaries**.
 
-| Triệu chứng | Khả năng liên quan | Kiểm tra độc lập |
+| Symptom | Likely Layer | Independent Verification |
 |---|---|---|
-| `name resolution failed` hoặc chỉ một vùng resolve sai | DNS, resolver cache, endpoint failover | Bản ghi DNS tại vùng, TTL, resolver telemetry |
-| `connection refused` | Listener/proxy không nhận, firewall reject, endpoint sai | Endpoint thực, listener health, network policy và port |
-| `connect timeout` | Route, firewall drop, network partition, saturation hoặc server chưa xử lý accept | Traceroute theo chính sách, TCP telemetry, network flow, server logs |
-| `TLS handshake error` | Chứng chỉ, trust chain, phiên bản TLS, clock skew | Cert validity, client/server versions, handshake logs |
-| `authentication failed` | Secret/credential, quyền, token expiry, auth backend | Audit xác thực, rotation timeline, không lộ secret |
-| `pool acquire timeout` | Connection bị giữ lâu, leak, pool limit, proxy/DB limit | Active/idle/pending, hold time, connection budget |
-| `statement timeout` | Query chậm, lock/I/O hoặc DB bị nghẽn | Query/wait events, execution vs lock wait |
-| `connection reset after commit attempt` | Mạng/proxy/DB đóng kết nối sau khi lệnh có thể đã commit | Transaction ID/idempotency key, server audit và đối soát |
+| `name resolution failed` or wrong resolution in one region | DNS, resolver caches, endpoint failover | Regional DNS records, TTLs, resolver telemetry |
+| `connection refused` | Listener/proxy not accepting, firewall reject, wrong endpoint | Actual endpoint, listener health, network policy, and ports |
+| `connect timeout` | Routing, firewall drops, network partition, saturation, or accept queue full | Policy-compliant traceroute, TCP telemetry, network flows, server logs |
+| `TLS handshake error` | Certificates, trust chains, TLS versions, clock skew | Cert validity, client/server versions, handshake logs |
+| `authentication failed` | Secrets/credentials, permissions, expired tokens, auth backend | Auth audits, rotation timelines—never leak secrets |
+| `pool acquire timeout` | Long-held connections, leaks, pool caps, proxy/DB limits | Active/idle/pending counts, hold time, connection budget |
+| `statement timeout` | Slow queries, locks/I/O, or DB congestion | Query/wait events, execution vs. lock wait |
+| `connection reset after commit attempt` | Network/proxy/DB closed connection after command may have committed | Transaction IDs/idempotency keys, server audits, reconciliation |
 
-**Không thay câu “connect timeout” bằng “DB down”.** Có thể database vẫn phục vụ những client khác hoặc sự cố chỉ ở một path mạng.
+**Never replace "connect timeout" with "DB down."** The database may still serve other clients while only one network path is broken.
 
-### 3.2. Cạm bẫy kiểm tra một điểm duy nhất
+### 3.2. Single-Point Testing Traps
 
-- Lệnh kết nối từ bastion thành công không chứng minh **pod ứng dụng ở vùng khác** cũng kết nối được.
-- DNS resolve được không chứng minh **TLS/auth/SQL** hoạt động.
-- Port mở không chứng minh **transaction commit** được.
-- Database trả `SELECT 1` không chứng minh tablespace ghi còn dung lượng.
-- Một replica đọc thành công không chứng minh primary ghi khỏe.
-- Một health check liên tục vẫn xanh dù connection pool phục vụ người dùng đã cạn.
+- Connecting successfully from a bastion does not prove **application pods in another region** can connect.
+- Successful DNS resolution does not prove **TLS, auth, or SQL** works.
+- An open TCP port does not prove **transactions can commit**.
+- `SELECT 1` succeeding does not prove write tablespaces have free space.
+- Reading from a replica does not prove the primary can write.
+- A green continuous health check does not mean user-facing connection pools aren't exhausted.
 
-Bài kiểm tra end-to-end nên xuất phát từ **đúng đường mạng, role, tenant, quyền và thao tác nghiệp vụ** đang bị ảnh hưởng, sử dụng dữ liệu kiểm thử an toàn theo policy.
+End-to-end checks should originate from the **affected network path, role, tenant, permissions, and business operation**, using policy-approved test data.
 
-## 4. Cạn connection pool có thể giống hệt lỗi mạng
+## 4. Connection Pool Exhaustion Can Look Exactly Like Network Failure
 
-### 4.1. Ba nơi có thể hết kết nối
+### 4.1. Three Places Connections Run Out
 
-| Tầng | Giới hạn | Đo thế nào |
+| Layer | Limit | How to Measure |
 |---|---|---|
-| **Application pool** | Số connection mà một process/pod được mượn đồng thời | `active/borrowed`, `idle`, `pending`, acquisition wait, hold time |
-| **Connection proxy** | Client sessions, server sessions, queue của proxy | Pool/client/server metrics và wait queue của proxy |
-| **DB server** | Session/process/connection capacity, reserved slots | Số session theo app, errors khi mở connection, resource budget |
+| **Application pool** | Simultaneous connections one process/pod may borrow | `active/borrowed`, `idle`, `pending`, acquisition waits, hold times |
+| **Connection proxy** | Client sessions, server sessions, proxy wait queues | Proxy pool/client/server metrics and wait queues |
+| **DB server** | Session/process/connection limits, reserved slots | Sessions per app, connection-creation errors, resource budget |
 
-Một DB có thể có nhiều slot trống nhưng app vẫn hết pool vì **mượn connection quá lâu** hoặc không trả. Ngược lại tăng pool của 20 pod có thể làm server hết slot thực.
+A DB may have plenty of spare slots while apps starve due to **long holds** or leaks. Conversely, raising pools across 20 pods can exhaust actual server slots.
 
-### 4.2. Ví dụ tính giới hạn lý thuyết
+### 4.2. Theoretical Ceiling Example
 
 ```text
 20 pods x 18 connections/pod = 360 potential app connections
 
-DB max_connections = 300 (giả định)
-Còn service khác + admin/reserved connections
-=> Trần app > ngân sách server nếu các pool mở đồng thời
+DB max_connections = 300 (assumed)
+Plus other services + admin/reserved connections
+=> App ceiling > server budget if all pools open simultaneously
 ```
 
-Đây là **trần lý thuyết**, không phải số đang mở thực tế. Với PgBouncer hoặc proxy, số server sessions có thể khác số client connections, tùy mode. Không mặc định tăng `max_connections`: mỗi session tốn memory/tài nguyên, và thêm concurrency có thể tăng lock/I/O contention.
+This is a **theoretical ceiling**, not active open count. With PgBouncer or proxies, server sessions differ from client connections depending on pool mode. Never blindly raise `max_connections`: every session costs memory/resources, and added concurrency can worsen lock or I/O contention.
 
-### 4.3. Cách xác minh
+### 4.3. How to Verify
 
-1. Đo acquisition wait và pending trên **các pod đang lỗi**, không chỉ trung bình toàn deployment.
-2. So số borrowed/idle với DB session thực và proxy telemetry.
-3. Xem các transaction chờ lock hoặc storage I/O giữ connection lâu.
-4. Kiểm tra retry storm, autoscale, job/batch mở pool riêng, connection leak.
-5. Phân biệt connection đã mượn nhưng **DB ở trạng thái `idle`** với connection thật sự rảnh ở app.
-6. Chỉ đổi pool/concurrency/admission control khi đã đánh giá tác động và có người có quyền.
+1. Measure acquisition waits and pending counts on **failing pods specifically**, not just deployment averages.
+2. Compare borrowed/idle counts against actual DB sessions and proxy telemetry.
+3. Check for transactions stuck on locks or storage I/O holding connections open.
+4. Check retry storms, autoscales, independent pools in jobs/batches, and connection leaks.
+5. Distinguish a borrowed app connection appearing **`idle` on the DB** from one actually free in the app.
+6. Adjust pools, concurrency, or admission controls only after assessing impact with authorized owners.
 
-Pool saturation đôi khi là **hậu quả của disk write latency**. Nếu không nhìn đường ghi dưới DB, giảm acquire timeout chỉ làm ứng dụng thất bại sớm hơn.
+Pool saturation is often a **downstream symptom of disk write latency**. Ignoring DB storage while shrinking acquire timeouts only makes apps fail faster.
 
-## 5. “Đầy dung lượng” không chỉ là một tỷ lệ phần trăm
+## 5. "Out of Space" Is Not Just One Percentage Metric
 
-### 5.1. Phân biệt các loại giới hạn
+### 5.1. Distinguishing Resource Limits
 
-| Tài nguyên | Ví dụ thiếu | Cách biểu hiện |
+| Resource | Shortage Example | Symptom |
 |---|---|---|
-| **Filesystem bytes** | Volume chứa data/WAL/log gần 100% | Không cấp phát thêm block; `ENOSPC` |
-| **Inode** | Hàng triệu file nhỏ, hết inode nhưng còn byte | Không tạo thêm file hoặc directory entry |
-| **User/project quota** | Quota của user/pod/namespace chạm ngưỡng | `EDQUOT` / quota exceeded, dù filesystem còn dung lượng |
-| **Container ephemeral storage** | Local logs/tmp/layers vượt giới hạn | Eviction, crash, write failure, node pressure |
-| **Persistent volume/PVC capacity** | Volume của DB không còn free blocks | Ghi DB thất bại, PVC pressure |
-| **Tablespace** | Một tablespace riêng đầy, tablespace khác còn trống | Chỉ những bảng/index trên tablespace đó lỗi |
-| **WAL/transaction log** | WAL giữ lại do slot/replica/backup lag | Filesystem WAL đầy, commit có thể thất bại |
-| **Temp/sort spill** | Query lớn ghi file tạm ở filesystem hạn chế | Query lỗi/tắt, không nhất thiết data volume đầy |
-| **Backup/snapshot retention** | Snapshot, local backup, archive giữ quá nhiều | Dung lượng còn lại giảm, khả năng khôi phục phụ thuộc retention |
-| **Object storage quota/limit** | Bucket/account limit, request/throttle, multipart upload chưa hoàn thành | Upload/write bị từ chối hoặc chậm, lỗi khác tùy nhà cung cấp |
-| **Thin-provisioned storage** | Guest volume thấy còn chỗ nhưng pool backend cạn | I/O/write failure, không thể suy từ `df` trong guest |
+| **Filesystem bytes** | Data/WAL/log volume near 100% | Cannot allocate blocks; `ENOSPC` |
+| **Inodes** | Millions of tiny files exhaust inodes despite free bytes | Cannot create new files or directory entries |
+| **User/project quota** | User/pod/namespace hits configured cap | `EDQUOT` / quota exceeded despite free filesystem space |
+| **Container ephemeral storage** | Local logs/tmp/layers exceed cap | Evictions, crashes, write failures, node pressure |
+| **Persistent volume / PVC capacity** | DB volume out of free blocks | DB write failures, PVC pressure |
+| **Tablespace** | One tablespace full while others have space | Only tables/indexes on that tablespace fail |
+| **WAL / transaction logs** | WAL retained by stalled slots/replicas/backups | WAL filesystem fills; commits may fail |
+| **Temp / sort spills** | Large queries spill temp files to constrained mount | Queries fail/abort without data volume being full |
+| **Backup/snapshot retention** | Snapshots, local backups, or archives accumulate | Free capacity drops; recoverability hinges on retention |
+| **Object storage quotas/limits** | Bucket/account caps, request throttles, incomplete multiparts | Uploads/writes rejected or throttled; errors vary by provider |
+| **Thin-provisioned storage** | Guest sees free space while backend pool runs dry | I/O or write failures invisible to guest `df` |
 
-**Không lấy filesystem của shell đang đứng làm đại diện cho database.** Đường data, WAL, temp, logs, backups và persistent volumes có thể nằm trên mount/thiết bị khác nhau.
+**Never treat the shell's current filesystem as representative of the database.** Data, WAL, temp, logs, backups, and persistent volumes often sit on separate mounts and devices.
 
-### 5.2. Sự khác nhau giữa dung lượng logic và vật lý
+### 5.2. Logical vs. Physical Capacity Differences
 
-- `df -h` là cách xem dung lượng filesystem theo mount, không cho biết thiết bị backend có đủ physical blocks hay không.
-- `df -i` xem inode, không phát hiện quota của cloud provider.
-- `du` đo phần dữ liệu có thể đi qua theo đường thư mục và quyền; có thể không trùng với `df` vì file đã bị unlink nhưng process còn giữ handle, snapshots, filesystem metadata hoặc reserved blocks.
-- Database statistics có thể cho biết kích thước object logic nhưng **không phải free space của mọi mount**.
-- Một Kubernetes PVC hiển thị requested size không tự chứng minh filesystem đã được resize, node backend khỏe, hoặc quota object storage còn.
+- `df -h` shows per-mount filesystem capacity, not whether the backend storage pool has physical blocks left.
+- `df -i` inspects inodes, not cloud-provider quotas.
+- `du` sums reachable directory space under current permissions; it can diverge from `df` due to unlinked-yet-open file handles, snapshots, filesystem metadata, or reserved blocks.
+- Database statistics report logical object sizes, **not free space across mounts**.
+- A Kubernetes PVC showing a requested size does not prove the node filesystem resized, the backend is healthy, or object quotas remain.
 
-Nếu `df` báo gần đầy nhưng `du` không giải thích được, **không xóa ngẫu nhiên**. Hỏi storage/DB owner để kiểm tra open handles, mount, snapshots và backend accounting.
+If `df` shows nearly full while `du` cannot explain it, **never delete files at random**. Engage storage/DB owners to check open handles, mounts, snapshots, and backend accounting.
 
-## 6. Vì sao WAL, replication slot và temp files gây sự cố
+## 6. Why WAL, Replication Slots, and Temp Files Trigger Incidents
 
-### 6.1. WAL là thành phần phục hồi, không phải log ứng dụng thông thường
+### 6.1. WAL Is a Recovery Mechanism, Not Routine Application Logs
 
-Trong các DB dùng write-ahead log, dữ liệu được ghi log bền vững theo cơ chế để hỗ trợ recovery/replication. WAL có thể tăng vì:
+In WAL-based databases, durable logs support crash recovery and replication. WAL grows rapidly when:
 
-- Ghi/update/delete hoặc bulk import tăng đột biến.
-- Một replica/CDC subscriber chậm hoặc mất kết nối.
-- Replication slot chưa được tiêu thụ, giữ WAL chưa thể thu hồi.
-- Archive hoặc backup process bị lỗi làm WAL không được xử lý theo cấu hình.
-- Một transaction hoặc snapshot dài ảnh hưởng giữ tài nguyên và maintenance.
-- Workload tạo nhiều index/table changes trong một batch/migration.
+- Writes, updates, deletes, or bulk imports spike.
+- A replica or CDC subscriber lags or disconnects.
+- An unconsumed replication slot prevents WAL recycling.
+- Archiving or backup processes fail, blocking WAL reclamation.
+- Long-running transactions or snapshots hold back cleanup and maintenance.
+- Batches/migrations rewrite many indexes or tables.
 
-Khi filesystem chứa WAL đầy, hậu quả có thể lan tới **khả năng commit và khởi động an toàn**. Tuyệt đối **không xóa thủ công file WAL trong thư mục dữ liệu** hoặc chỉnh checkpoint/slot để “giải phóng gấp” khi chưa có runbook và DBA xác nhận hậu quả về durability/RPO.
+When the WAL filesystem fills, **commits and safe restarts are endangered**. **Never manually delete WAL files inside the data directory** or alter checkpoints/slots for "quick relief" without a runbook and DBA sign-off on durability/RPO impact.
 
-### 6.2. Sơ đồ chuỗi lan truyền
+### 6.2. Propagation Chain Diagram
 
 ```mermaid
 flowchart TD
-    A["Replica / CDC consumer mất tiến độ"] --> B["WAL retention / slot giữ log"]
-    B --> C["WAL filesystem free space giảm"]
-    C --> D["DB write/fsync fail hoặc chậm"]
-    D --> E["Transaction giữ connection lâu / rollback"]
-    E --> F["App pool pending và timeout tăng"]
-    F --> G["Client retry tăng thêm tải"]
-    G --> H["Hậu quả người dùng và nguy cơ mất/nhân đôi thao tác"]
-    B --> I["Cần đánh giá RPO, replication, retention"]
+    A["Replica / CDC consumer stalls"] --> B["WAL retention / slot holds logs"]
+    B --> C["WAL filesystem free space drops"]
+    C --> D["DB write/fsync fails or slows"]
+    D --> E["Transactions hold connections / roll back"]
+    E --> F["App pool pending & timeouts climb"]
+    F --> G["Client retries amplify load"]
+    G --> H["User harm and risk of lost/duplicate ops"]
+    B --> I["Requires RPO, replication, retention review"]
 ```
 
-Đường này **không phải định luật cho mọi DB**, nhưng là một cơ chế thường cần nghĩ tới. Giải quyết chỉ ở connection pool có thể che dấu disk pressure đang tăng.
+This path is **not a universal law for every DB**, yet it is a classic mechanism to watch for. Tuning connection pools alone masks mounting disk pressure.
 
-### 6.3. Temp files và query spills
+### 6.3. Temp Files and Query Spills
 
-Một query sort/hash lớn có thể sinh file tạm, nhất là khi thiếu memory hoặc plan/giới hạn không phù hợp. Nếu temp filesystem riêng đầy:
+Large sorts or hashes spill temporary files when memory or plans fall short. If a dedicated temp filesystem fills:
 
-- Truy vấn có thể lỗi trong khi các bảng dữ liệu nguồn còn đầy đủ.
-- Batch/report có thể bị gián đoạn, tạo backlog.
-- Retry query nặng có thể tiếp tục làm tình trạng tệ hơn.
-- Quá tải I/O có thể ảnh hưởng giao dịch trên cùng thiết bị.
+- Queries fail even though source data tables remain intact.
+- Batches/reports break, creating backlogs.
+- Retrying heavy queries compounds the exhaustion.
+- Heavy I/O can starve live transactions sharing the device.
 
-Có thể **hoãn workload báo cáo hoặc giảm concurrency theo quyền** để chặn tăng thêm, nhưng không xóa temp files đang được DB quản lý bằng tay. Cần owner xác nhận lifecycle của file và recovery sau query failure.
+You may **defer reports or throttle concurrency under authority** to stop growth, but never manually delete DB-managed temp files. Have owners confirm file lifecycles and post-failure cleanup.
 
-### 6.4. Inode và quota: tỷ lệ GB không đủ
+### 6.4. Inodes and Quotas: Free GBs Are Insufficient
 
-Filesystem có thể báo 40% dung lượng nhưng đã hết inode vì dữ liệu tạo hàng triệu file nhỏ. Một namespace có thể chạm project quota dù volume vật lý rộng. Do đó cần xem **bytes, inode, quota và nơi thực tế đặt dữ liệu**. Mỗi nguồn có giới hạn, quyền truy cập và cách mở rộng khác nhau.
+A filesystem at 40% byte usage can still run out of inodes if millions of small files exist. A namespace can hit project quotas despite abundant physical storage. Check **bytes, inodes, quotas, and exact data placement**—each has distinct limits, permissions, and expansion procedures.
 
-## 7. Lỗi I/O và filesystem: dấu hiệu cần bảo toàn thay vì retry bừa
+## 7. I/O and Filesystem Errors: Preserve Evidence Instead of Retrying Blindly
 
-### 7.1. Các lỗi lưu trữ không cùng nghĩa
+### 7.1. Storage Errors Carry Different Meanings
 
-| Hiện tượng | Diễn giải khả dĩ | Điều cần làm trước khi chữa |
+| Symptom | Possible Interpretation | Required Steps Before Fixing |
 |---|---|---|
-| `ENOSPC` / “No space left” | Thiếu block/inode hoặc hạn mức tương ứng | Xác định mount/quota và tác nhân tăng dung lượng |
-| `EDQUOT` | Quota vượt giới hạn | Kiểm tra policy quota, namespace/project/user |
-| `EIO` / I/O error | Thiết bị, filesystem, backend hoặc đường I/O lỗi | Bảo toàn chứng cứ, kiểm tra volume health, data integrity |
-| Filesystem **read-only** ngoài ý muốn | Hệ thống có thể tự bảo vệ sau lỗi hoặc cấu hình bị thay đổi | Xác minh nguyên nhân, tránh remount ghi thiếu kiểm tra |
-| I/O latency/timeout tăng | Storage throttling, volume/backend quá tải hoặc network storage | Latency, queue depth, IOPS/throughput và error trend |
-| Checksum/page corruption | Khả năng dữ liệu vật lý bị hỏng, cần xác minh nguồn chuẩn | DBA/storage owner, snapshot/backup được kiểm chứng |
-| Volume detached/unmounted | PVC/device/attach controller hoặc topology trục trặc | Xem trạng thái volume và rủi ro nhiều writer |
-| Object store trả lỗi/throttle | Quota, request limit, auth, endpoint hoặc backend | Phân biệt 403/429/5xx, retry policy và trạng thái object |
+| `ENOSPC` / "No space left" | Out of blocks, inodes, or corresponding limits | Identify exact mount/quota and growth source |
+| `EDQUOT` | Quota exceeded | Check quota policy, namespace/project/user |
+| `EIO` / I/O error | Hardware, filesystem, backend, or I/O path fault | Preserve evidence, check volume health and data integrity |
+| Unexpected **read-only** filesystem | System self-protected after error or config changed | Determine root cause; never remount RW without checks |
+| Spiking I/O latency/timeouts | Storage throttling, overloaded backend, or network storage | Inspect latency, queue depth, IOPS/throughput, error trends |
+| Checksum/page corruption | Potential physical data damage; verify against source of truth | Engage DBA/storage owner; check verified snapshots/backups |
+| Volume detached/unmounted | PVC/device/attach controller or topology fault | Check volume state and multi-writer risks |
+| Object store errors/throttles | Quotas, rate limits, auth, endpoints, or backend faults | Separate 403/429/5xx, retry policies, object states |
 
-**Lỗi I/O không phải cứ tăng retry là an toàn.** Với ghi dữ liệu, cần hiểu transaction đã được commit hay chưa; với object upload, có thể có multipart upload hoặc object version đã hình thành một phần theo semantics provider.
+**Never assume adding retries for I/O errors is safe.** For writes, verify whether transactions committed; for object uploads, partial multipart uploads or object versions may exist depending on provider semantics.
 
-### 7.2. Đọc được dữ liệu không chứng minh vẫn ghi bền vững được
+### 7.2. Being Able to Read Does Not Prove Durable Writes Work
 
-Một database có thể vẫn trả SELECT từ cache hoặc dữ liệu đã đọc trước đó, trong khi fsync/ghi WAL thất bại. Kiểm tra availability phải tách **read path** và **write path**; việc thử ghi vào production chỉ thực hiện bằng **synthetic transaction đã được thiết kế sẵn**, có quyền và cleanup được phê duyệt. Không tự tạo bản ghi “test” trên dữ liệu thật rồi xóa thủ công.
+A database may serve `SELECT`s from cache or warm pages while `fsync`/WAL writes fail. Availability checks must test **read and write paths separately**; production write checks should run only via **pre-designed synthetic transactions** with approved privileges and cleanup. Never insert ad-hoc "test" records into real tables and manually delete them later.
 
-### 7.3. Sự khác nhau giữa corruption và không khả dụng
+### 7.3. Distinguishing Corruption from Unavailability
 
-- **Không thể đọc vì I/O timeout** chưa đủ chứng minh dữ liệu trên disk đã hỏng.
-- **Có checksum mismatch hoặc page corruption được xác minh** là bằng chứng liên quan tính toàn vẹn vật lý, cần DBA xử lý.
-- **Replica còn đọc được** không tự chứng minh replica có toàn bộ commit đã ACK.
-- **Backup tồn tại** không chứng minh backup nhất quán/khôi phục được.
-- **Disk health xanh** từ một provider vẫn có thể đi kèm lỗi ứng dụng do quota/mount/connection.
+- **Unreadable due to I/O timeouts** does not prove on-disk data is corrupted.
+- **Verified checksum mismatches or page corruption** are physical integrity evidence requiring DBA handling.
+- **Readable replicas** do not prove replicas hold every ACKed commit.
+- **Existing backups** do not prove backups are consistent or restorable.
+- **Green disk health** from a cloud provider can coexist with app errors due to quotas, mounts, or connections.
 
-Khi nghi corruption, ưu tiên bảo vệ bản có thể dùng được, log và bản sao; không chạy filesystem repair “online” hoặc ghi đè thiết bị mà chưa có kế hoạch được chủ hệ thống phê duyệt.
+When corruption is suspected, prioritize preserving usable copies, logs, and replicas; never run "online" filesystem repairs or overwrite devices without an owner-approved plan.
 
-## 8. Bằng chứng ở hệ điều hành và Kubernetes: chỉ quan sát
+## 8. OS and Kubernetes Evidence: Read-Only Observation
 
-### 8.1. Lệnh Linux có tính quan sát
+### 8.1. Observational Linux Commands
 
-Các lệnh dưới đây chỉ để minh họa cách đặt câu hỏi; **không mặc định môi trường Windows, container hoặc cloud đều có những lệnh này**. Thực thi theo quyền truy cập và runbook, ưu tiên snapshot từ nền tảng giám sát khi lệnh có thể tiêu tốn tài nguyên.
+These commands illustrate what questions to ask; **never assume Windows, containers, or cloud environments expose all of them**. Run only within access permissions and runbooks, preferring monitoring platform snapshots when commands add load.
 
 ```bash
-# Xem filesystem và mount đang gắn, không xóa dữ liệu
+# View mounted filesystems and space without deleting data
 df -h
 df -i
 
-# Xem thiết bị/volume theo khả năng của host
+# View block devices/volumes as supported by host
 lsblk
 
-# Xem mount và kiểu filesystem
+# View mounts and filesystem types
 mount
 ```
 
-**Cách đọc:** cần biết **mount chính xác của data, WAL, temp, log, snapshot và backup**. `df -h` còn free bytes nhưng `df -i` 100% có thể lý giải lỗi tạo file. Trên môi trường container, mount trong pod và mount node có thể khác; thông tin guest filesystem không thay cho backend cloud capacity.
+**How to read:** identify the **exact mounts for data, WAL, temp, logs, snapshots, and backups**. Free bytes in `df -h` paired with 100% in `df -i` explains file-creation failures. Inside containers, pod mounts differ from node mounts; guest filesystem stats never substitute for cloud backend capacity.
 
-Nếu công cụ `iostat` và quyền truy cập được cung cấp, có thể xem các chỉ số đọc/ghi, hàng đợi và thời gian chờ theo thiết bị; **không suy ngay một ngưỡng `await` cố định là lỗi** vì đặc điểm volume/SSD/network storage khác nhau.
+If `iostat` and permissions are available, inspect device read/write throughput, queues, and wait times; **never equate one fixed `await` threshold with failure**, as SSD, local, and network volumes differ.
 
-### 8.2. Quan sát Kubernetes bằng thao tác đọc
+### 8.2. Read-Only Kubernetes Observation
 
 ```bash
-# Chỉ dùng tại cluster và namespace được ủy quyền
+# Use only on authorized clusters and namespaces
 kubectl get pods -n <namespace>
 kubectl get pvc -n <namespace>
 kubectl describe pvc <pvc-name> -n <namespace>
 kubectl get events -n <namespace>
 ```
 
-Trong thực tế phải thay placeholder bằng giá trị được phép và không tự sửa PVC. Các lệnh có thể yêu cầu quyền RBAC, và kết quả `Bound` không chứng minh filesystem đã được mở rộng ở node, app mount đúng, hay volume backend không có lỗi.
+Replace placeholders with authorized values and never edit PVCs ad hoc. Commands require RBAC privileges, and `Bound` status does not prove the node filesystem resized, the app mounted it properly, or the storage backend is error-free.
 
-Các dấu hiệu cần xem trong dữ liệu nền tảng:
+Platform signals to inspect:
 
-- PVC/volume actual capacity và resize state.
-- Events: mount/attach failure, node disk pressure, eviction, write errors.
-- Container restart và ephemeral storage usage.
-- Storage-class/volume topology và lỗi multi-attach.
-- Latency, IOPS/throughput/throttling theo volume.
-- Readiness/liveness và log ứng dụng **không được dùng một mình** để kết luận khả năng ghi bền vững.
+- Actual PVC/volume capacity and resize state.
+- Events: mount/attach failures, node disk pressure, evictions, write errors.
+- Container restarts and ephemeral storage usage.
+- Storage-class/volume topology and multi-attach errors.
+- Per-volume latency, IOPS, throughput, and throttling.
+- Readiness/liveness and app logs **alone cannot prove durable write capability**.
 
-### 8.3. Lệnh không nên ứng biến trong incident
+### 8.3. Commands Never to Improvise Mid-Incident
 
-Không chạy tùy tiện các kiểu thao tác sau chỉ để làm dashboard xanh:
+Never run actions like these hastily just to turn dashboards green:
 
-- Xóa file trong **database data directory, WAL, journal, checkpoint**.
-- Xóa backup, snapshot, audit log, replication slot hoặc DLQ thiếu phân tích/approval.
-- `fsck` hoặc sửa filesystem trên thiết bị đang mount và ghi.
-- Format/reinitialize, force attach vào hai writer hoặc remount read-write khi có lỗi I/O.
-- Restart/failover hàng loạt trước khi biết durability, leader fencing và RPO.
-- Tăng disk quota/pool bằng một cách vượt thẩm quyền hoặc gây cạnh tranh tài nguyên.
-- Bỏ qua retry/offset/event đã ACK để làm số backlog giảm.
+- Deleting files in the **database data directory, WAL, journal, or checkpoints**.
+- Deleting backups, snapshots, audit logs, replication slots, or DLQs without analysis and approval.
+- Running `fsck` or filesystem repair on a mounted, active read-write device.
+- Formatting/reinitializing, force-attaching a volume to two writers, or remounting read-write during I/O errors.
+- Mass-restarting or failing over before verifying durability, leader fencing, and RPO.
+- Raising disk quotas/pools beyond authority or triggering resource contention.
+- Skipping retries, offsets, or ACKed events to shrink backlog metrics.
 
-Mọi thay đổi production cần kế hoạch hậu quả, quyền và xác minh. Các thao tác quan sát cũng nên **giới hạn tải, tần suất và dữ liệu nhạy cảm**.
+Every production change requires a consequence analysis, approval, and verification plan. Even observational commands must **bound load, frequency, and sensitive data exposure**.
 
-## 9. PostgreSQL: những truy vấn đọc giúp định vị ảnh hưởng
+## 9. PostgreSQL: Read Queries to Locate Impact
 
-### 9.1. Phạm vi và hạn chế
+### 9.1. Scope and Limitations
 
-Các ví dụ PostgreSQL sử dụng SELECT và view/hàm thống kê, giả định phiên bản có các cột tương ứng và **quyền giám sát hợp lệ**. Chúng không phải script chuẩn cho mọi phiên bản hoặc dịch vụ managed. Dữ liệu `pg_stat_activity` và `pg_replication_slots` có thể cần quyền riêng. Đọc snapshot tại một thời điểm **không đo được trend** và không chứng minh data correctness.
+These PostgreSQL `SELECT` examples assume matching columns and **valid monitoring privileges**. They are not universal scripts across versions or managed services. `pg_stat_activity` and `pg_replication_slots` may require elevated roles. Point-in-time snapshots **do not show trends** and do not prove data correctness.
 
-### 9.2. Xem session và transaction chờ đợi
+### 9.2. Inspecting Waiting Sessions and Transactions
 
 ```sql
 SELECT
@@ -350,7 +350,7 @@ ORDER BY sessions DESC
 LIMIT 50;
 ```
 
-Nếu cần xem transaction lâu đang giữ kết nối:
+To inspect long transactions holding connections:
 
 ```sql
 SELECT
@@ -367,9 +367,9 @@ ORDER BY xact_start
 LIMIT 50;
 ```
 
-Không kết luận disk đầy chỉ vì session chờ I/O; cũng không kết luận network lỗi chỉ vì session biến mất. Cần đối chiếu app acquisition latency, DB logs, filesystem/volume và sự kiện hạ tầng cùng thời điểm.
+Do not conclude the disk is full just because sessions wait on I/O; nor conclude network failure simply because sessions disappear. Correlate app acquire latency, DB logs, filesystem/volume metrics, and infra events over the same window.
 
-### 9.3. Đo kích thước database logic
+### 9.3. Measuring Logical Database Size
 
 ```sql
 SELECT
@@ -378,9 +378,9 @@ SELECT
     pg_size_pretty(pg_database_size(current_database())) AS database_size;
 ```
 
-Kích thước database logic **không phải free space của filesystem**. Nó có thể không phản ánh hết WAL, archive, backup, temp files và volume khác. Khi DB không truy cập được, không ép chạy truy vấn này; dùng telemetry từ tầng storage/managed service.
+Logical DB size **is not filesystem free space**. It can exclude WAL, archives, backups, temp files, and other volumes. When the DB is unreachable, never force this query; inspect storage/managed-service telemetry instead.
 
-### 9.4. Phát hiện slot có nguy cơ giữ WAL
+### 9.4. Detecting Slots Risking WAL Retention
 
 ```sql
 SELECT
@@ -393,12 +393,12 @@ FROM pg_replication_slots
 ORDER BY slot_name;
 ```
 
-- `restart_lsn` gợi ý WAL cũ nhất có thể cần giữ cho slot.
-- `confirmed_flush_lsn` có ngữ nghĩa với logical slot, có thể NULL ở slot physical.
-- `active=false` chỉ là snapshot; cần lịch sử tiến độ, nguồn phụ thuộc và retention.
-- Một slot lâu không tiến có thể giữ WAL, nhưng **không được drop slot tùy tiện** để giải phóng dung lượng; sẽ ảnh hưởng khả năng tiếp tục CDC/replication.
+- `restart_lsn` indicates the oldest WAL the primary may need to keep for that slot.
+- `confirmed_flush_lsn` applies to logical slots and may be NULL for physical slots.
+- `active=false` is just a snapshot; inspect progress history, dependent consumers, and retention.
+- An unadvancing slot retains WAL, yet **never drop slots arbitrarily** to free space—it can break CDC/replication continuity.
 
-### 9.5. Phân biệt primary có standby nào đang nhận WAL
+### 9.5. Seeing Which Standbys Receive WAL from Primary
 
 ```sql
 SELECT
@@ -413,26 +413,26 @@ FROM pg_stat_replication
 ORDER BY application_name;
 ```
 
-Một standby mất kết nối có thể **không xuất hiện** trong kết quả. `replay_lag` có thể NULL khi không có hoạt động phù hợp, **không được diễn giải NULL=0**. Lag theo tiến độ WAL **không phải bằng chứng các order đã được nhân bản đúng theo nghiệp vụ**.
+Disconnected standbys may **vanish** from results. `replay_lag` can be NULL when idle; **never read NULL as 0**. WAL progress lag **does not prove orders replicated accurately in business terms**.
 
-### 9.6. Gắn metric DB với storage và người dùng
+### 9.6. Correlating DB Metrics with Storage and Users
 
-Đối chiếu theo cùng cửa sổ:
+Compare within the same window:
 
-| Nguồn | Dấu hiệu | Điều xác minh tiếp |
+| Source | Signals | Follow-Up Verification |
 |---|---|---|
-| App trace | Connect/acquire/query/commit wait | Giai đoạn nào thực sự nghẽn? |
-| DB sessions | Wait event, transaction age, số connection | Có lock/I/O, connection holding hoặc capacity pressure? |
-| DB/storage logs | fsync/write/ENOSPC/EIO | Mount/volume nào, lỗi mới hay lặp lại? |
-| Filesystem/volume | Free bytes/inode/quota, latency/IO errors | Có tăng/giảm, backend capacity có đủ? |
-| WAL/replication | Slot progress, backlog, receiver health | Có rủi ro RPO, WAL retention hoặc replica stale? |
-| Business SLI | Giao dịch commit, đọc đúng, hậu quả người dùng | Đã phục hồi thực sự chưa? |
+| App traces | Connect/acquire/query/commit waits | Which stage is truly bottlenecked? |
+| DB sessions | Wait events, transaction age, session counts | Locks/I/O, held connections, or capacity limits? |
+| DB/storage logs | `fsync`/write/`ENOSPC`/`EIO` | Which mount/volume; new or recurring errors? |
+| Filesystem/volume | Free bytes/inodes/quotas, latency/I/O errors | Growing/shrinking; sufficient backend capacity? |
+| WAL/replication | Slot progress, backlogs, receiver health | RPO risk, WAL retention, or stale replicas? |
+| Business SLIs | Committed transactions, accurate reads, user impact | Has recovery actually occurred? |
 
-## 10. Tính tốc độ cạn dung lượng thay vì chỉ nhìn “% used”
+## 10. Calculating Time-to-Full Instead of Watching "% Used" Alone
 
-### 10.1. Bài toán dung lượng có yếu tố thời gian
+### 10.1. Time-Aware Capacity Calculation
 
-Giả sử WAL filesystem 500 GiB, hiện còn 35 GiB khả dụng; mỗi phút WAL được tạo 2 GiB và được tái sử dụng/archived thực tế 1 GiB trong điều kiện hiện tại.
+Suppose a 500 GiB WAL filesystem has 35 GiB free; WAL is generated at 2 GiB/min while archived/recycled at 1 GiB/min under current conditions:
 
 ```text
 net_growth_rate = produced_per_minute - reclaimed_per_minute
@@ -442,295 +442,295 @@ approx_time_to_full = free_space / net_growth_rate
                     = 35 GiB / 1 GiB/min = 35 minutes
 ```
 
-Đây chỉ là **ước lượng theo tốc độ ổn định**, không phải dự báo chính xác hoặc lời hứa thời điểm hết chỗ. Khi workload thay đổi, backup lỗi tiếp, retention tăng hoặc filesystem reserved space xuất hiện, thời gian có thể ngắn hơn nhiều. Nếu tốc độ tăng ròng không dương, công thức “time to full” không áp dụng.
+This is a **steady-state estimate**, not an exact forecast or guarantee of when disk hits zero. Workload surges, archival failures, retention changes, or filesystem reserved blocks can shorten it sharply. If net growth rate is non-positive, "time to full" does not apply.
 
-### 10.2. Những số cần theo dõi song song
+### 10.2. Metrics to Watch in Parallel
 
-- **Free space thực sự có thể cấp phát** bởi DB trên đúng mount, không chỉ total capacity.
-- **Rate of growth** và **rate of reclamation** theo cửa sổ ổn định, phân biệt batch/peak.
-- **Inode available** và quota còn lại.
-- **WAL bytes retained** do các consumers/slots/archiver, và backlog theo thời gian.
-- **Volume expansion lead time** và giới hạn provider/storage class đã được phê duyệt.
-- **Headroom cho recovery**: restart, checkpoint, repair, compaction hoặc replay có thể cần thêm dung lượng.
-- **Nguồn log/metrics còn mới**: dashboard tự đứng khi ingest log thất bại có thể che giai đoạn cuối.
+- **Free space actually allocatable** by the DB on the target mount, not total capacity.
+- **Growth rate** and **reclamation rate** over stable windows, separating batches/peaks.
+- **Available inodes** and remaining quotas.
+- **Retained WAL bytes** held by consumers/slots/archivers, plus backlog trends.
+- **Volume expansion lead time** and approved provider/storage-class limits.
+- **Recovery headroom:** restarts, checkpoints, repairs, compactions, or replays may require extra space.
+- **Freshness of logs/metrics:** a dashboard stalling during log-ingest failure can hide the final cliff.
 
-Không chờ filesystem đạt 100% mới chuyển cấp; mức ưu tiên hành động tùy **hậu quả, rủi ro không thể đảo ngược và tốc độ cạn dung lượng**.
+Never wait for 100% filesystem usage before escalating; action priority hinges on **consequence, irreversibility, and time-to-full**.
 
-## 11. Cây quyết định: tách lỗi kết nối, dung lượng và I/O
+## 11. Decision Tree: Separating Connectivity, Capacity, and I/O Errors
 
 ```mermaid
 flowchart TD
-    A["User báo DB/storage unavailable hoặc chậm"] --> B["Xác định read/write journey, tenant, vùng và commit uncertainty"]
-    B --> C{"Lỗi trước khi SQL tới DB?"}
-    C -->|"Có/khả nghi"| D["Xem DNS, TCP, TLS, Auth, Pool/proxy và DB listener"]
-    C -->|"Không/chưa rõ"| E["Xem DB wait, filesystem, volume, WAL và I/O errors"]
-    D --> F{"Pool acquire/DB slots cạn?"}
-    F -->|"Có"| G["Phân biệt leak, long transaction, retry, connection budget"]
-    F -->|"Không"| H["So network/auth/DNS/endpoint theo đúng client path"]
-    E --> I{"ENOSPC/EDQUOT hoặc bytes/inodes/quota chạm giới hạn?"}
-    I -->|"Có"| J["Khoanh mount, WAL/temp/log/PVC và nguồn tăng; giữ chứng cứ"]
-    I -->|"Không"| K{"EIO/read-only/latency bất thường?"}
-    K -->|"Có"| L["Kích hoạt DBA/storage owner; bảo vệ dữ liệu và kiểm tra integrity"]
-    K -->|"Không"| M["Xem lock/CPU/IO, replica hoặc đường phụ khác"]
-    G --> N["IC chọn mitigation nhỏ nhất có quyền"]
+    A["Users report DB/storage unavailable or slow"] --> B["Identify read/write journeys, tenants, regions, commit uncertainty"]
+    B --> C{"Errors before SQL reaches DB?"}
+    C -->|"Yes / suspected"| D["Check DNS, TCP, TLS, Auth, Pool/proxy, DB listener"]
+    C -->|"No / unclear"| E["Check DB waits, filesystems, volumes, WAL, I/O errors"]
+    D --> F{"Pool acquire or DB slots exhausted?"}
+    F -->|"Yes"| G["Separate leaks, long transactions, retries, connection budget"]
+    F -->|"No"| H["Verify network/auth/DNS/endpoints along exact client path"]
+    E --> I{"ENOSPC/EDQUOT or bytes/inodes/quota at limit?"}
+    I -->|"Yes"| J["Pinpoint mount, WAL/temp/log/PVC, growth source; preserve evidence"]
+    I -->|"No"| K{"EIO/read-only/abnormal latency?"}
+    K -->|"Yes"| L["Engage DBA/storage owner; protect data and check integrity"]
+    K -->|"No"| M["Inspect locks/CPU/IO, replicas, or secondary paths"]
+    G --> N["IC selects smallest authorized mitigation"]
     H --> N
     J --> N
     L --> N
     M --> N
-    N --> O["Xác minh no new harm, user journey, WAL, integrity và backlog"]
-    O --> P{"Các recovery gates đạt?"}
-    P -->|"Chưa"| B
-    P -->|"Đạt / residual được giao owner"| Q["Monitoring/resolved theo policy, postmortem"]
+    N --> O["Verify no new harm, user journeys, WAL, integrity, backlogs"]
+    O --> P{"Recovery gates met?"}
+    P -->|"No"| B
+    P -->|"Yes / residual owned"| Q["Monitoring/resolved per policy, postmortem"]
 ```
 
-Đây là **cây định hướng**, không phải các nhánh loại trừ nhau. Một disk bị lỗi có thể đồng thời gây query timeout và connection pool saturation. Cần giữ một danh sách **observed / suspected / unknown** và cập nhật khi có bằng chứng.
+This is a **guiding tree**, not mutually exclusive branches. A failing disk can simultaneously trigger query timeouts and connection pool exhaustion. Maintain a list of **observed / suspected / unknown** items and update it as evidence arrives.
 
-## 12. Chọn mitigation an toàn theo loại sự cố
+## 12. Choosing Safe Mitigations by Incident Type
 
-### 12.1. Ma trận khống chế
+### 12.1. Containment Matrix
 
-| Nhánh | Điều có thể làm theo runbook được ủy quyền | Rủi ro/trade-off |
+| Branch | Authorized Runbook Actions | Risks / Trade-offs |
 |---|---|---|
-| DNS/route/proxy lỗi | Kiểm tra endpoint, route dự phòng hoặc failback theo thiết kế | DNS cache, session cũ, split-brain nếu route sai writer |
-| Auth/TLS lỗi | Khôi phục credential/cert/config từ nguồn đáng tin theo quyền | Không bỏ qua TLS/auth để “sửa nhanh”; nguy cơ bảo mật |
-| Pool saturation | Giới hạn concurrency/retry, kiểm tra leak/long transaction, thay routing có kiểm soát | Giảm throughput, tăng timeout nếu giới hạn sai |
-| Filesystem gần đầy do batch | Hoãn/tạm dừng nguồn tăng dung lượng không trọng yếu | Backlog và deadline nghiệp vụ; cần phân biệt job còn chạy |
-| WAL retention/slot | Phối hợp DBA/CDC owner sửa consumer và kế hoạch giữ/giải phóng WAL hợp lệ | Drop slot/skip offset có thể mất đường khôi phục dữ liệu |
-| Temp/log chiếm chỗ | Xác định nguồn, quản lý retention/rotation theo policy, giảm query lớn | Không xóa DB-managed temp/WAL; snapshot evidence trước cleanup |
-| PVC/volume thiếu capacity | Đánh giá resize đã được phê duyệt và giới hạn backend | Resize không sửa corruption; filesystem expansion có bước riêng |
-| I/O error/storage degraded | Bảo vệ bản tốt, kiểm tra replica/backup, chuyển workload theo kế hoạch | Failover có thể thiếu commit đã ACK; ghi tiếp có thể tăng hại |
-| Object store quota/throttle | Giảm request, backoff có jitter, xử lý quota theo chủ dịch vụ | Retention/multipart uploads, retry/idempotency, deadline |
-| Recovery workload gây thêm pressure | Hạn chế tải phụ, xác định cửa sổ an toàn để repair | Dừng quá rộng gây mất availability, cần phối hợp nghiệp vụ |
+| DNS/route/proxy failure | Verify endpoints, failover routes, or failback per design | DNS caches, stale sessions, split-brain if misrouted |
+| Auth/TLS failure | Restore credentials/certs/configs from trusted source per policy | Never disable TLS/auth as a "quick fix"; security risk |
+| Pool saturation | Cap concurrency/retries, fix leaks/long transactions, controlled routing | Cuts throughput; raises timeouts if capped wrongly |
+| Filesystem filling from batch | Defer/pause non-critical space-consuming sources | Backlogs and business deadlines; watch still-running jobs |
+| WAL retention/slots | Coordinate with DBA/CDC owner to fix consumers and valid WAL retention | Dropping slots / skipping offsets risks losing data recovery |
+| Temp/logs consuming space | Identify sources, apply policy retention/rotation, throttle heavy queries | Never delete DB-managed temp/WAL; snapshot evidence first |
+| PVC/volume low capacity | Evaluate approved resize and backend limits | Resizing won't fix corruption; filesystem expand needs its own step |
+| I/O errors / degraded storage | Protect good copies, check replicas/backups, shift load per plan | Failover risks dropping ACKed commits; continued writes worsen damage |
+| Object store quota/throttle | Throttle requests, backoff with jitter, handle quotas with owner | Retention/multipart states, retry/idempotency, deadlines |
+| Recovery workload adds pressure | Throttle secondary load; pick safe repair windows | Overly broad pauses cut availability; align with business |
 
-**Một biện pháp containment có thể làm dịch vụ degraded một cách có chủ đích** để bảo vệ tính đúng đắn hoặc dữ liệu. Cần ghi phạm vi, người phê duyệt, thời điểm và ảnh hưởng khách hàng.
+**Containment may intentionally degrade the service** to protect correctness or data. Log scope, approver, timestamp, and customer impact.
 
-### 12.2. “Tăng dung lượng” chưa đủ để khôi phục
+### 12.2. "Adding Disk Space" Is Not Full Recovery
 
-Resize thành công có thể cho DB ghi lại, nhưng:
+A successful resize may let the DB write again, yet:
 
-- Một transaction trước đó đã rollback hoặc dở dang.
-- WAL archive/replication vẫn kẹt; disk lại đầy sau một giờ.
-- Dữ liệu nhập vào trước lỗi có thể thiếu/trùng do retry.
-- Replica/CDC chưa bắt kịp, dashboard vẫn stale.
-- Batch phụ đang bị pause có thể chưa được xử lý.
-- Filesystem hoặc storage backend có I/O errors tồn dư.
+- Earlier transactions rolled back or left partial state.
+- WAL archiving or replication remains stuck; the disk will fill again in an hour.
+- Pre-error inputs may be missing or duplicated by retries.
+- Replicas/CDC still lag; dashboards remain stale.
+- Paused secondary batches await processing.
+- The filesystem or storage backend retains residual I/O errors.
 
-Do đó phải **đo tốc độ tăng sau resize**, kiểm tra nguồn gốc, đối soát giao dịch và xác nhận SLI nghiệp vụ.
+Therefore **measure post-resize growth rates**, address root causes, reconcile transactions, and verify business SLIs.
 
-### 12.3. Restart/failover không phải nút chữa mọi lỗi
+### 12.3. Restart/Failover Is Not a Cure-All Button
 
-- Restart DB có thể làm gián đoạn thêm và mất ngữ cảnh in-flight nếu chưa thu chứng cứ.
-- Failover sang standby async thiếu WAL có thể dẫn đến **mất một phần ghi đã ACK**.
-- Cluster leader cũ phải được fence đúng để tránh **hai writer**.
-- Failover không giải quyết quota/sai cấu hình đang dùng chung ở mọi node.
-- Read-only/degraded mode có thể hữu ích nhưng chưa phục hồi write availability.
+- Restarting the DB causes extra disruption and erases in-flight context if evidence wasn't captured.
+- Failing over to an async standby missing WAL can **lose ACKed writes**.
+- Old cluster leaders must be fenced properly to prevent **dual writers**.
+- Failover won't fix shared quotas or misconfigurations across nodes.
+- Read-only/degraded mode helps contain harm but does not restore write availability.
 
-Chỉ dùng theo **phương án đã thử, có thẩm quyền và kiểm chứng RPO/RTO**, không chạy chỉ để thay đổi màu health check.
+Execute only under **tested plans, authority, and verified RPO/RTO**—never merely to turn health checks green.
 
-## 13. Bảo toàn dữ liệu, transaction và khả năng khôi phục
+## 13. Preserving Data, Transactions, and Recoverability
 
-### 13.1. Khi client timeout, trạng thái commit có thể chưa biết
+### 13.1. On Client Timeouts, Commit State May Be Unknown
 
-Giả sử:
+Suppose:
 
-1. Client gửi `CreatePayment` với `payment_intent_id=P-801`.
-2. DB commit thành công nhưng network reset trước khi response về client.
-3. Client thấy timeout và gửi retry.
-4. Nếu ứng dụng không có idempotency đúng, retry có thể tạo giao dịch trùng.
+1. Client sends `CreatePayment` with `payment_intent_id=P-801`.
+2. DB commits successfully, yet the network resets before the response returns.
+3. Client sees a timeout and retries.
+4. Without proper idempotency, the retry creates a duplicate transaction.
 
-Hoặc request có thể thất bại **trước commit** và cần xử lý lại. Hai trường hợp giống nhau ở client nhưng cần quyết định khác nhau.
+Alternatively, the request failed **pre-commit** and needs reprocessing. Both look identical to the client yet require opposite actions.
 
-Với thao tác nhạy cảm, phải đối soát **transaction ID, idempotency key, source log, outbox và trạng thái đối tác** trước khi cho retry/replay hàng loạt. Không tự nói “mọi request timeout đều rollback” hoặc “mọi request timeout đều commit”.
+For sensitive operations, reconcile **transaction IDs, idempotency keys, source logs, outboxes, and partner states** before bulk retries/replays. Never assume "all timed-out requests rolled back" or "all timed-out requests committed."
 
-### 13.2. RPO, RTO và tính nhất quán
+### 13.2. RPO, RTO, and Consistency
 
-- **RPO** là mục tiêu mất dữ liệu tối đa có thể chấp nhận theo thời gian; cần kiểm tra **tập commit đã ACK** so với bản phục hồi.
-- **RTO** là mục tiêu khôi phục khả năng phục vụ đã định nghĩa, có thể gồm trạng thái data correctness.
-- **Backup present** khác **backup restorable**: cần thử restore theo quy trình và xác minh mốc nhất quán.
-- **Replica connected** khác **replica fully caught up**; receive, flush và replay là các mốc khác nhau.
-- **Data restored** khác **user journey recovered** nếu index, cache, queue hoặc đối tác còn sai/chậm.
+- **RPO** is the maximum acceptable time-window of data loss; compare **ACKed commits** against recovery copies.
+- **RTO** is the defined target time to restore service functionality, potentially including data correctness.
+- **Backup present** differs from **backup restorable**: run test restores per procedure and verify consistency points.
+- **Replica connected** differs from **replica caught up**: receive, flush, and replay are distinct milestones.
+- **Data restored** differs from **user journey recovered** if indexes, caches, queues, or partners remain wrong/stale.
 
-Ví dụ standby đã replay tới 10:10 nhưng primary có ACK ghi đến 10:12 trước khi mất. Promote standby có thể gây rủi ro thiếu các ghi trong khoảng đó nếu không có log để replay; không lấy đồng hồ đơn thuần làm bằng chứng chính xác cho số giao dịch mất.
+For instance, the standby replayed up to 10:10 while the primary ACKed writes until 10:12 before failing. Promoting the standby risks missing writes in that gap if logs cannot be replayed; never rely on wall-clock subtraction alone as exact proof of lost transactions.
 
-### 13.3. Điều cần giữ trước khi can thiệp
+### 13.3. What to Preserve Before Intervening
 
-- Incident ID, timeline và điểm known-good/first failure/last bad commit.
-- Ảnh chụp log/metrics app, network, DB, storage, volume health và số mẫu.
-- Transaction IDs, commit markers, WAL/CDC positions và queue checkpoints.
-- Inventory primary/replica/volume/mount, topology, lease/epoch nếu có.
-- Trạng thái backup, snapshot, retention và khả năng restore được thử.
-- Những object/bảng/tenant đã xác nhận thiếu hoặc sai, phạm vi nghi ngờ.
-- Quyết định dừng job, thay route, resize, failover hoặc restore, người có quyền.
-- Các thao tác ảnh hưởng dữ liệu người dùng, billing hoặc quyền truy cập.
+- Incident ID, timeline, and known-good / first-failure / last-bad-commit markers.
+- Snapshots of app, network, DB, storage, and volume health logs/metrics with sample counts.
+- Transaction IDs, commit markers, WAL/CDC positions, and queue checkpoints.
+- Inventory of primaries, replicas, volumes, mounts, topology, and leases/epochs.
+- Backup, snapshot, retention, and restore-test status.
+- Confirmed missing/corrupted objects/tables/tenants and suspect scope.
+- Decisions to stop jobs, reroute, resize, fail over, or restore, plus approvers.
+- Actions affecting user data, billing, or access permissions.
 
-Chứng cứ nhạy cảm phải lưu ở kho có quyền hạn; không sao chép database dumps, token hoặc danh sách người dùng vào kênh thông báo rộng.
+Sensitive evidence belongs in access-controlled repositories; never paste DB dumps, tokens, or user lists into broad channels.
 
-## 14. Incident Commander: tổ chức các workstream đúng thẩm quyền
+## 14. Incident Commander: Organizing Authorized Workstreams
 
-### 14.1. Phân vai
+### 14.1. Role Assignment
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibilities |
 |---|---|
-| **Incident Commander (IC)** | Tác động, severity tạm thời, ưu tiên, người phê duyệt, nhịp cập nhật, quyết định cấp nguồn lực |
-| **Application/Service On-call** | Request tracing, pool, retry/idempotency, trải nghiệm người dùng và rollback app nếu phù hợp |
-| **DBA/Data Owner** | WAL/transaction, primary/standby, durability, database state, backup/restore và quyền sửa dữ liệu |
-| **Storage/Infrastructure SRE** | Filesystem/mount, PVC, volume, quota, I/O errors, capacity và thao tác backend có quyền |
-| **Network/Platform Owner** | DNS/TCP/TLS/proxy/routing, endpoint và tác động theo vùng |
-| **Impact/Observability Lead** | SLI, mẫu số, thời gian, telemetry coverage, phân nhóm và mức chắc chắn |
-| **Business/Security Owner** | Hậu quả giao dịch tiền/quyền/đối tác, deadline, chấp thuận thao tác nhạy cảm |
-| **Comms/Scribe** | Timeline, quyết định, thông báo, bằng chứng và handoff |
+| **Incident Commander (IC)** | Impact, provisional severity, priorities, approvers, update cadence, resource decisions |
+| **Application/Service On-call** | Request tracing, pools, retries/idempotency, user experience, and app rollback if appropriate |
+| **DBA/Data Owner** | WAL/transactions, primary/standbys, durability, DB state, backup/restore, data-fix authority |
+| **Storage/Infrastructure SRE** | Filesystems/mounts, PVCs, volumes, quotas, I/O errors, capacity, authorized backend ops |
+| **Network/Platform Owner** | DNS/TCP/TLS/proxies/routing, endpoints, and regional impact |
+| **Impact/Observability Lead** | SLIs, denominators, timelines, telemetry coverage, breakdowns, confidence levels |
+| **Business/Security Owner** | Financial/permission/partner impact, deadlines, sensitive-action approvals |
+| **Comms/Scribe** | Timeline, decisions, notifications, evidence, and handoffs |
 
-IC không nhất thiết là người có quyền resize, terminate session hoặc promote replica. Kỹ sư có quyền CLI cũng không tự có thẩm quyền **đổi trạng thái dữ liệu hoặc làm gián đoạn nghiệp vụ toàn vùng**.
+The IC does not automatically hold privilege to resize disks, kill sessions, or promote replicas. Engineers with CLI access likewise lack unilateral authority to **alter data states or disrupt region-wide operations**.
 
-### 14.2. Phân biệt khống chế khẩn và phục hồi phá dữ liệu
+### 14.2. Separating Emergency Containment from Data-Altering Recovery
 
-**Thao tác khống chế** đã được ủy quyền có thể gồm dừng một batch đang ghi sai hoặc giảm retry để bảo vệ hệ thống. **Thao tác khôi phục** như restore DB, drop slot, xóa snapshot, remount, failover hoặc merge dữ liệu cần cổng kỹ thuật, nghiệp vụ và bảo mật phù hợp.
+Authorized **containment** may include pausing a bad batch or throttling retries to protect systems. **Recovery operations** like DB restores, dropping slots, deleting snapshots, remounting, failing over, or merging data require appropriate technical, business, and security gates.
 
-Nếu primary approver không ACK trong cửa sổ cần ngăn hại, chuyển cấp theo **secondary/backup/emergency policy**. Break-glass chỉ được dùng khi **điều kiện, phạm vi và người thực thi đã được cấp quyền trước**, có audit và hậu kiểm.
+If a primary approver misses the harm-prevention window, escalate via **secondary/backup/emergency policy**. Break-glass applies only when **conditions, scope, and operators are pre-authorized**, audited, and reviewed post-incident.
 
-### 14.3. Quyết định cần ghi trong bridge
+### 14.3. What to Log in Bridge Decisions
 
-- Lựa chọn: giảm concurrency, pause job, mở rộng volume, route qua replica, hay chỉ quan sát thêm?
-- Bằng chứng: tại sao biện pháp nhắm đúng nguyên nhân hoặc rủi ro?
-- Tác động phụ: người dùng nào bị từ chối, WAL/queue/replica thay đổi thế nào?
-- Trạng thái commit: có ghi đã ACK mà chưa xác minh không?
-- Người có quyền phê duyệt và người thực thi.
-- Tiêu chí thành công và trigger rollback/tái escalation.
-- Mốc kiểm tra tiếp, bao gồm **telemetry freshness**.
+- Choice: throttle concurrency, pause job, expand volume, reroute reads, or keep observing?
+- Evidence: why the action addresses the root cause or risk?
+- Side effects: which users are rejected, and how do WAL/queues/replicas shift?
+- Commit state: are there unverified ACKed writes?
+- Approver and operator per authority.
+- Success criteria and rollback / re-escalation triggers.
+- Next checkpoint, including **telemetry freshness**.
 
-## 15. Tám tình huống đối chiếu thực tế
+## 15. Eight Real-World Comparison Scenarios
 
-### Tình huống A — DNS lỗi một vùng, database vẫn khỏe
+### Scenario A — Regional DNS Failure While Database Is Healthy
 
-**Quan sát:** API vùng A không resolve endpoint DB đúng, vùng B vẫn ghi được. DB primary health bình thường; storage metrics ổn.
+**Observation:** Region A APIs cannot resolve the DB endpoint; Region B writes normally. Primary DB health and storage look fine.
 
-**Phân loại:** **Mất kết nối theo vùng**, chưa có chứng cứ mất dữ liệu.
+**Classification:** **Regional connectivity loss**, no evidence of data loss.
 
-**Kiểm tra:** DNS từ đúng runtime client, resolver/cache/TTL, route và thời điểm thay đổi cấu hình. Không chỉ kiểm tra từ bastion.
+**Checks:** DNS from the affected client runtime, resolver caches/TTLs, routing, and config-change timestamps. Never test only from a bastion.
 
-**Mitigation:** Network/platform owner phục hồi cấu hình hoặc endpoint theo quyền; không restore DB vì lỗi DNS.
+**Mitigation:** Network/platform owner restores configs/endpoints per authority; never restore the DB over a DNS bug.
 
-**Xác minh:** Read/write journey từ vùng A thành công; request đã timeout trước đó được đối soát nếu có thể đã commit.
+**Verification:** Region A read/write journeys succeed; earlier timed-out requests reconciled if commits were possible.
 
-### Tình huống B — Pool đầy vì một transaction giữ connection lâu
+### Scenario B — Pool Full Because One Transaction Holds Connections
 
-**Quan sát:** 16/16 connection pool đang borrowed, pending acquire tăng; database còn server slots, một nhóm request chờ lock hoặc storage I/O.
+**Observation:** 16/16 pool connections borrowed, pending acquires climb; DB has free server slots while a group of requests waits on locks or storage I/O.
 
-**Phân loại:** **Cạn pool ứng dụng**, có thể là hậu quả của lock/I/O; không mặc định mạng lỗi.
+**Classification:** **App pool exhaustion**, likely downstream of locks/I/O; do not default to network failure.
 
-**Kiểm tra:** Borrow/hold time, DB wait events, transaction age, retry storm và connection budget qua các pods.
+**Checks:** Borrow/hold times, DB wait events, transaction ages, retry storms, and cross-pod connection budgets.
 
-**Mitigation:** Giảm tải/retry phù hợp, xử lý transaction gây giữ lâu theo owner; không chỉ tăng pool size.
+**Mitigation:** Throttle load/retries properly and resolve the long-holding transaction with its owner; never just raise pool size.
 
-**Xác minh:** Acquisition wait giảm, journey thành công và không có giao dịch trùng từ retry.
+**Verification:** Acquire waits drop, journeys pass, and zero duplicate transactions stem from retries.
 
-### Tình huống C — WAL đầy vì logical replication slot đứng
+### Scenario C — WAL Full Due to Stalled Logical Replication Slot
 
-**Quan sát:** Primary filesystem chứa WAL từ 88% lên 99%; một logical consumer không còn tiến độ, replication slot vẫn giữ WAL. Ghi bắt đầu báo `ENOSPC`.
+**Observation:** Primary WAL filesystem climbs from 88% to 99%; a logical consumer stalled while its slot keeps retaining WAL. Writes fail with `ENOSPC`.
 
-**Phân loại:** **Đầy dung lượng làm mất khả dụng ghi**, nguy cơ freshness/durability từ CDC, chưa chứng minh toàn bộ dữ liệu đã mất.
+**Classification:** **Capacity exhaustion breaking write availability**, with CDC freshness/durability risks; not proof all data was lost.
 
-**Kiểm tra:** Mount, free bytes/inodes, slot state, consumer health, rate of WAL generation và khả năng retention.
+**Checks:** Mounts, free bytes/inodes, slot states, consumer health, WAL generation rate, and retention headroom.
 
-**Mitigation:** DBA + CDC owner khống chế tải tạo WAL hoặc đưa consumer về trạng thái hoạt động an toàn, cân nhắc capacity theo policy; **không xóa `pg_wal` hoặc drop slot tùy tiện**.
+**Mitigation:** DBA + CDC owner throttle WAL generation or safely restore consumer progress, weighing capacity per policy; **never delete `pg_wal` or drop slots arbitrarily**.
 
-**Xác minh:** Free space ổn định, WAL retention không còn tăng mất kiểm soát, write commits thành công và CDC đối soát đủ event.
+**Verification:** Free space stabilizes, WAL retention stops growing uncontrollably, write commits pass, and CDC reconciles all events.
 
-### Tình huống D — Đủ GB nhưng hết inode
+### Scenario D — Free GBs Remain Yet Inodes Exhausted
 
-**Quan sát:** Ổ còn 300 GiB free, nhưng ứng dụng không tạo được file nhỏ mới; `df -i` cho thấy inode cạn.
+**Observation:** Volume shows 300 GiB free, yet the app cannot create small files; `df -i` shows 100% inode usage.
 
-**Phân loại:** **Hết inode**, không phải thiếu bytes thuần túy.
+**Classification:** **Inode exhaustion**, not raw byte exhaustion.
 
-**Kiểm tra:** Filesystem/mount đúng, inode trend, job tạo hàng triệu file, quota và nguồn có thể giảm tạo file.
+**Checks:** Exact filesystem/mount, inode trends, jobs creating millions of files, quotas, and reducible file producers.
 
-**Mitigation:** Tạm dừng nguồn tạo file không trọng yếu theo quyền; quản lý retention/cleanup do owner phê duyệt, giữ chứng cứ và tránh xóa file DB-managed.
+**Mitigation:** Pause non-critical file-creating sources under authority; apply owner-approved cleanup/retention while preserving evidence and avoiding DB-managed files.
 
-**Xác minh:** Inode available, create/write path hợp lệ, không tạo file trùng hoặc mất job sau retry.
+**Verification:** Inodes available, create/write paths succeed, no duplicate files or lost jobs post-retry.
 
-### Tình huống E — Container ephemeral storage đầy, PVC database còn chỗ
+### Scenario E — Container Ephemeral Storage Full While DB PVC Has Space
 
-**Quan sát:** Node eviction tăng vì ứng dụng ghi logs vào local disk; PVC chứa DB vẫn nhiều chỗ. Ứng dụng restart liên tục gây connection resets.
+**Observation:** Node evictions spike because apps write logs to local disk; the DB PVC has ample space. App restarts trigger connection resets.
 
-**Phân loại:** **Ephemeral storage pressure ở tầng ứng dụng**, gây mất kết nối tới DB gián tiếp.
+**Classification:** **App-layer ephemeral storage pressure**, indirectly breaking DB connectivity.
 
-**Kiểm tra:** Container ephemeral usage, pod events, volume mounts, logs/rotation và PVC actual capacity.
+**Checks:** Container ephemeral usage, pod events, volume mounts, log rotation, and actual PVC capacity.
 
-**Mitigation:** Platform owner khống chế log growth/retention và triển khai capacity/rotation theo policy; không nâng DB PVC sai mục tiêu.
+**Mitigation:** Platform owner caps log growth/retention and fixes rotation/capacity per policy; never resize the DB PVC needlessly.
 
-**Xác minh:** Pod ổn định, connection errors giảm, user journey hoạt động; logging/audit vẫn đầy đủ và không bị xóa tùy tiện.
+**Verification:** Pods stabilize, connection errors drop, user journeys pass, and audit/logs remain intact without reckless deletion.
 
-### Tình huống F — Filesystem chuyển read-only sau lỗi I/O
+### Scenario F — Filesystem Remounted Read-Only After I/O Errors
 
-**Quan sát:** DB bắt đầu báo I/O error, mount trở thành read-only; SELECT từ cache có thể còn chạy nhưng ghi thất bại.
+**Observation:** DB logs I/O errors and the mount switches read-only; cached `SELECT`s may still work while writes fail.
 
-**Phân loại:** **Lỗi lưu trữ cần điều tra integrity**, tác động write availability và có nguy cơ dữ liệu.
+**Classification:** **Storage fault requiring integrity investigation**, breaking write availability with data risk.
 
-**Kiểm tra:** Device/volume health, filesystem events, DB durability logs, primary/replica, backup và commit ACK.
+**Checks:** Device/volume health, filesystem events, DB durability logs, primary/replicas, backups, and ACKed commits.
 
-**Mitigation:** DBA/storage owner bảo vệ bản tốt và log, đánh giá failover/restore theo quyền. Không ép remount read-write hoặc chạy filesystem repair online thiếu phương án.
+**Mitigation:** DBA/storage owner protect good copies and logs, evaluating failover/restore under authority. Never force read-write remounts or online filesystem repairs without a plan.
 
-**Xác minh:** Storage ổn định, read/write hợp lệ, tính toàn vẹn dữ liệu được đối soát và RPO thực được ghi nhận.
+**Verification:** Storage healthy, reads/writes valid, data integrity reconciled, and actual RPO logged.
 
-### Tình huống G — Object storage throttle làm ingest backlog
+### Scenario G — Object Storage Throttling Creates Ingest Backlog
 
-**Quan sát:** API tải file nhận nhiều lỗi quota/rate limit hoặc 5xx từ object store; queue upload tăng, database metadata vẫn cập nhật.
+**Observation:** File-upload API hits quota/rate limits or 5xx from object storage; upload queues grow while DB metadata keeps updating.
 
-**Phân loại:** Có thể **không hoàn tất lưu object** trong khi metadata/DB đã nhận, tạo nguy cơ completeness; chưa chắc object đã mất.
+**Classification:** Potentially **incomplete object persistence** while DB metadata committed, risking completeness—not proof objects are lost.
 
-**Kiểm tra:** Provider error class, object version/ETag theo hợp đồng, multipart state, request rate, source retry/idempotency và backlog retention.
+**Checks:** Provider error classes, contract object versions/ETags, multipart states, request rates, retries/idempotency, and backlog retention.
 
-**Mitigation:** Giới hạn concurrency, retry/backoff có jitter, xử lý quota theo chủ dịch vụ; không ghi metadata “đã lưu” trước khi storage success được xác nhận theo semantics thiết kế.
+**Mitigation:** Cap concurrency, apply backoff with jitter, coordinate quotas with service owners; never mark metadata "saved" before storage confirms success per semantics.
 
-**Xác minh:** Object đủ và đúng hash/size nếu yêu cầu, metadata nhất quán, không duplicate/missing và backlog giảm.
+**Verification:** Objects complete with accurate hashes/sizes as required, metadata consistent, zero duplicates/missing items, and backlog draining.
 
-### Tình huống H — Failover lúc mất kết nối nhưng standby thiếu commit
+### Scenario H — Failover During Connectivity Loss When Standby Lacks Commits
 
-**Quan sát:** Primary mất mạng; standby có vẻ khỏe và có thể promote nhưng lag vài commit. Một commit đã ACK là giao dịch tiền trọng yếu.
+**Observation:** Primary drops off network; standby looks healthy and promotable yet trails by several commits. One ACKed commit is a critical payment.
 
-**Phân loại:** **Mất khả dụng + rủi ro durability khi failover**; số byte/giây lag nhỏ không bảo đảm hậu quả nhỏ.
+**Classification:** **Unavailability + failover durability risk**; tiny byte/second lag does not ensure tiny consequences.
 
-**Kiểm tra:** Timeline/epoch, receive/flush/replay, commit semantics, transaction IDs, khả năng lấy WAL còn thiếu và cơ chế fence primary cũ.
+**Checks:** Timelines/epochs, receive/flush/replay, commit semantics, transaction IDs, missing-WAL recovery options, and old-primary fencing.
 
-**Mitigation:** Quyết định failover theo thẩm quyền và RPO, không chỉ “đổi primary để hết đỏ”. Bảo toàn log/nhánh có thể chứa ghi hợp lệ.
+**Mitigation:** Decide failover with proper authority and RPO weighing—never just "switch primary to clear alerts." Preserve logs/branches holding valid writes.
 
-**Xác minh:** Một writer hợp lệ, các ACKed commits được đối soát hoặc có phương án cho phần thiếu, dữ liệu và user journeys đúng.
+**Verification:** Single valid writer, ACKed commits reconciled or gaps addressed via approved plan, accurate data and user journeys.
 
-## 16. Mẫu truyền thông tránh khẳng định vượt chứng cứ
+## 16. Communication Templates Avoiding Unsubstantiated Claims
 
-### 16.1. Bảng diễn đạt
+### 16.1. Phrasing Table
 
-| Không nên khẳng định | Cách nói dựa bằng chứng |
+| Avoid Claiming | Evidence-Based Phrasing |
 |---|---|
-| “Database mất dữ liệu” khi network timeout | “Đường kết nối tới database gián đoạn; đang đối soát trạng thái các giao dịch đã được xác nhận” |
-| “Đã hết lỗi” khi vừa tăng disk | “Dung lượng khả dụng đã tăng; đang theo dõi tốc độ phát sinh WAL và xác minh giao dịch ghi mới” |
-| “Ổ hỏng hoàn toàn” khi có một `EIO` | “Phát hiện lỗi I/O trên đường lưu trữ; đang xác định phạm vi và tính toàn vẹn dữ liệu” |
-| “Không mất dữ liệu vì còn replica” | “Replica có dữ liệu ứng viên; đang xác minh tiến độ sao chép và commit ACK trước khi kết luận RPO” |
-| “Không còn rủi ro vì DB trả SELECT 1” | “Kết nối đọc đơn giản thành công; vẫn cần kiểm chứng đường ghi, business correctness và backlog” |
-| “WAL quá lớn nên xóa là xong” | “WAL đang được giữ lại; DBA đang xác định nguồn giữ và phương án bảo toàn khả năng replay” |
-| “Mọi request timeout đều thất bại” | “Một số request timeout có thể đã commit; đang đối soát bằng transaction ID/idempotency key” |
+| "Database lost data" on network timeout | "Database connectivity is interrupted; reconciling status of acknowledged transactions" |
+| "Errors resolved" right after expanding disk | "Available storage increased; monitoring WAL growth and verifying new write transactions" |
+| "Disk completely dead" from one `EIO` | "Detected I/O errors on storage path; determining scope and data integrity" |
+| "No data loss because replica exists" | "Replica holds candidate data; checking replication progress and ACKed commits before concluding RPO" |
+| "No risk left because DB returns SELECT 1" | "Basic read connection succeeded; still verifying write paths, business correctness, and backlogs" |
+| "WAL is huge so just delete it" | "WAL is being retained; DBA identifying retention source and preserving replayability" |
+| "All timed-out requests failed" | "Some timed-out requests may have committed; reconciling via transaction IDs / idempotency keys" |
 
-### 16.2. Mẫu cập nhật nội bộ
+### 16.2. Internal Update Template
 
-> **10:24 ICT — Incident dữ liệu đơn hàng — Đang giảm thiểu**
+> **10:24 ICT — Order data incident — Mitigating**
 >
-> **Đã xác nhận:** Từ 10:12, tỷ lệ lỗi ghi đơn hàng tăng ở vùng A. Filesystem chứa transaction log của primary gần đầy; replication slot liên quan consumer báo cáo chưa tiến triển theo các mẫu gần nhất.
+> **Confirmed:** Since 10:12, order write errors rose in Region A. Primary transaction-log filesystem is nearly full; the reporting consumer's replication slot shows no recent progress.
 >
-> **Đang điều tra:** Có giao dịch đã commit nhưng response timeout không; WAL retention còn phụ thuộc consumer nào; nguy cơ volume backend hoặc replica bị ảnh hưởng.
+> **Investigating:** Whether timed-out transactions committed; which consumers depend on WAL retention; whether backend volumes or replicas are impacted.
 >
-> **Mitigation:** Đã giảm batch không trọng yếu theo quyền và giới hạn retry; DBA và storage owner đang đánh giá capacity/slot mà không xóa WAL. Đường đọc vẫn phục vụ một phần.
+> **Mitigation:** Throttled non-critical batches under authority and capped retries; DBA and storage owner assessing capacity/slots without deleting WAL. Reads remain partially available.
 >
-> **Trạng thái dữ liệu:** Chưa có kết luận toàn bộ dữ liệu an toàn hay mất. Data owner đối soát transaction IDs trong cửa sổ 10:12–10:24.
+> **Data state:** Full safety or loss not yet concluded. Data owner reconciling transaction IDs in the 10:12–10:24 window.
 >
-> **Cập nhật tiếp:** Sau khi xác minh dung lượng ổn định, ghi end-to-end và tiến độ consumer.
+> **Next update:** After verifying stable headroom, end-to-end writes, and consumer progress.
 
-Với khách hàng, nên nêu **hành trình nào bị gián đoạn**, có hướng dẫn retry đã được nghiệp vụ phê duyệt hay chưa, và **mốc cập nhật tiếp theo**. Không đưa đường dẫn storage nội bộ, secret, thông tin khách hàng hoặc nguyên nhân chưa kiểm chứng ra kênh rộng.
+For customers, state **which journeys are disrupted**, whether business-approved retry guidance applies, and **the next update time**. Never share internal storage paths, secrets, customer info, or unverified causes broadly.
 
-## 17. Hồ sơ incident và runbook minh họa
+## 17. Illustrative Incident Record and Runbook
 
-### 17.1. YAML ghi đủ ba loại tín hiệu và quyền hành động
+### 17.1. YAML Recording All Three Signal Types and Authorities
 
-Ví dụ chỉ để học cách ghi nhận, **không phải schema production**:
+Learning sample only—**not a production schema**:
 
 ```yaml
 incident_id: INC-STORAGE-CONNECTIVITY-EXAMPLE
@@ -738,16 +738,16 @@ module: DEVOPS_INCIDENT_MANAGEMENT
 state: mitigating
 
 classification:
-  current_severity: "Theo policy của tổ chức"
+  current_severity: "Per organization policy"
   provisional: true
   confidence: medium
-  peak_severity: "Lưu khi đã đánh giá"
+  peak_severity: "Logged upon assessment"
   data_loss_status: unknown
 
 impact:
   journey: create_order
   region: A
-  affected_tenants: "Đang đối chiếu"
+  affected_tenants: "Reconciling"
   eligible_requests_window: "10:12-10:24 ICT"
   write_failures_confirmed: true
   acked_transactions_reconciled: false
@@ -761,23 +761,23 @@ connectivity:
 
 storage:
   primary_volume: "DB WAL filesystem"
-  free_bytes: "Theo metric còn mới"
-  free_inodes: "Đang kiểm tra"
-  quota_status: "Đang kiểm tra"
-  backend_io_health: "Đang kiểm tra"
+  free_bytes: "Per fresh metric"
+  free_inodes: "Checking"
+  quota_status: "Checking"
+  backend_io_health: "Checking"
   filesystem_read_only: unknown
   wal_growth_trend: increasing
   wal_retention_cause: "Suspected inactive CDC slot"
   replica_progress: under_review
 
 containment:
-  source_of_risky_growth: "Batch/slot đang được điều tra"
-  approved_action: "Giảm tải batch không trọng yếu"
+  source_of_risky_growth: "Batch/slot under investigation"
+  approved_action: "Throttled non-critical batch load"
   executed_by: authorized-oncall
   approval_ref: "Decision-D019"
   audit_preserved: true
   manual_wal_deletion: prohibited
-  next_review: "Khi có số liệu capacity và CDC mới"
+  next_review: "Once fresh capacity and CDC figures arrive"
 
 response_roles:
   incident_commander: ic-oncall
@@ -797,9 +797,9 @@ recovery_gates:
   residual_work_has_owner: pending
 ```
 
-Các nhãn `pending` và `unknown` là có chủ ý; không biến thành `false` hoặc `0` khi thiếu nguồn đo. Trong hồ sơ thực cần timestamps tuyệt đối có timezone, ID chứng cứ, giới hạn chia sẻ và trạng thái phê duyệt.
+`pending` and `unknown` labels are deliberate; never turn them into `false` or `0` when metrics are missing. Real records need timezone-aware timestamps, evidence IDs, sharing restrictions, and approvals.
 
-### 17.2. Mã giả triage có cổng dữ liệu
+### 17.2. Data-Gated Triage Pseudocode
 
 ```text
 impact = assess_read_write_user_journeys()
@@ -829,91 +829,91 @@ verify_write_read_correctness_and_freshness_end_to_end()
 review_severity_communication_and_next_decision_time()
 ```
 
-Mã giả không tự thực thi một thao tác thay đổi production nào. **Không đặt “số lỗi đã giảm” thay cho “dữ liệu đã phục hồi và đúng”**.
+This pseudocode executes no production changes. **Never substitute "error counts dropped" for "data is recovered and accurate."**
 
-## 18. Cổng phục hồi: xác nhận có thể dùng dữ liệu tin cậy
+## 18. Recovery Gates: Verifying Data Can Be Trusted
 
-### 18.1. Bảng kiểm recovery
+### 18.1. Recovery Checklist Table
 
-| Cổng | Cần chứng minh | Không đủ |
+| Gate | Must Prove | Insufficient |
 |---|---|---|
-| **G1 — Connectivity** | Client runtime từng lỗi kết nối/auth/pool tới đúng nguồn và route theo ngưỡng | Một lần telnet/bastion `SELECT 1` |
-| **G2 — Capacity headroom** | Free bytes/inode/quota đúng mount đủ dự phòng, tốc độ tăng không vượt khả năng xử lý | Disk percent giảm một lần sau resize |
-| **G3 — Storage health** | Không có I/O errors mới, backend/volume ổn định qua cửa sổ phù hợp | Pod Running hoặc cloud volume “available” |
-| **G4 — Durability** | Các transaction đã ACK trong cửa sổ được đối soát; backup/replica có bằng chứng RPO | Có sẵn file backup nhưng chưa thử |
-| **G5 — Data correctness** | Bất biến nghiệp vụ, key/version, trạng thái và quyền truy cập phù hợp | API trả 200 hoặc SELECT thành công |
-| **G6 — Replication/freshness** | WAL/CDC/replica/backlog tiến triển an toàn; consumer đọc dữ liệu đủ mới | Một metric lag bằng 0 |
-| **G7 — User journey** | Đọc/ghi end-to-end theo nhóm bị ảnh hưởng thành công ổn định | DB heartbeat xanh trong vài phút |
-| **G8 — Handoff** | Những giao dịch pending/khôi phục lâu dài có owner, hạn và trigger tái escalation | Ticket tự động resolved |
+| **G1 — Connectivity** | Previously failing client runtimes connect/auth/pool to right source and route within thresholds | One telnet/bastion `SELECT 1` |
+| **G2 — Capacity headroom** | Free bytes/inodes/quotas on right mounts have headroom; growth stays within processing capacity | One-time disk % drop post-resize |
+| **G3 — Storage health** | Zero new I/O errors; backend/volumes stable over an adequate window | Pod Running or cloud volume "available" |
+| **G4 — Durability** | Window-ACKed transactions reconciled; backups/replicas prove RPO | Backup file exists untested |
+| **G5 — Data correctness** | Business invariants, keys/versions, states, and access permissions match | API 200 or `SELECT` succeeds |
+| **G6 — Replication/freshness** | WAL/CDC/replicas/backlogs progress safely; consumers see fresh data | One lag metric at 0 |
+| **G7 — User journeys** | End-to-end reads/writes for affected cohorts pass steadily | DB heartbeat green for a few minutes |
+| **G8 — Handoff** | Pending transactions / long-term recovery items have owners, deadlines, and re-escalation triggers | Ticket auto-resolved |
 
-Một incident có thể **được khống chế** khi nguồn ghi phá hủy đã dừng nhưng **chưa phục hồi** khi còn giao dịch chưa xác minh hoặc volume tiếp tục báo EIO. Đóng incident và chuyển các việc tồn dư sang remediation dài hạn phải theo chính sách, không giấu bất định.
+An incident may be **contained** when destructive growth stops, yet **not recovered** while transactions remain unverified or volumes keep throwing `EIO`. Closing and handing off residual items must follow policy without hiding uncertainty.
 
-### 18.2. Điều kiện tăng hoặc giảm mức nghiêm trọng
+### 18.2. Escalation and Downgrade Conditions
 
-- **Nâng mức** nếu xác nhận mất commit đã ACK, I/O corruption, primary/replica đều có lỗi, disk đầy gây ngừng ghi trọng yếu, hoặc lỗi lan qua vùng/tenant.
-- **Giữ mức** nếu write path đã hoạt động lại nhưng còn tính đúng đắn/durability chưa xác minh.
-- **Chuyển monitoring/giảm tác động hiện tại** khi SLI người dùng, storage health, backlog và dữ liệu được kiểm chứng trong phạm vi policy.
-- **Tái escalation** nếu WAL lại tăng nhanh, volume quota chạm ngưỡng, EIO trở lại, retry storm tăng hoặc phát hiện giao dịch mất/trùng.
+- **Escalate** upon confirmed loss of ACKed commits, I/O corruption, dual primary/replica failures, full disk halting critical writes, or multi-region/tenant spread.
+- **Hold** if writes resume while correctness/durability remain unverified.
+- **Move to monitoring / lower current impact** once user SLIs, storage health, backlogs, and data are verified within policy.
+- **Re-escalate** if WAL climbs rapidly again, volume quotas near caps, `EIO` returns, retry storms spike, or lost/duplicate transactions appear.
 
-IC ghi lý do, bằng chứng, người có quyền và **mức severity đỉnh** trong lịch sử nếu chính sách yêu cầu.
+The IC logs rationale, evidence, approvers, and **historical peak severity** if policy requires.
 
-## 19. Postmortem không đổ lỗi và diễn tập
+## 19. Blameless Postmortems and Drills
 
-### 19.1. Sáu bài tabletop
+### 19.1. Six Tabletop Drills
 
-**Bài tập A — Connect timeout theo vùng.** API vùng A không kết nối được DB, vùng B bình thường. Nhóm tách DNS/TLS/network/pool khỏi storage, xác định phép đo ngay từ pod bị ảnh hưởng và cách đối soát những request timeout.
+**Exercise A — Regional Connect Timeouts.** Region A APIs cannot reach the DB; Region B works. Separate DNS/TLS/network/pools from storage, measure from affected pods, and plan timed-out request reconciliation.
 
-**Bài tập B — WAL disk gần đầy.** CDC subscriber ngừng, replication slot giữ WAL tăng liên tục. Nhóm phải chống phản xạ xóa WAL/slot, tính tốc độ cạn chỗ, chọn containment và kiểm tra RPO.
+**Exercise B — WAL Disk Nearly Full.** CDC subscriber stalled while replication slot retains growing WAL. Resist deleting WAL/slots, compute time-to-full, select containment, and verify RPO.
 
-**Bài tập C — Còn GB nhưng hết inode.** Filesystem báo 200 GiB trống nhưng tạo file thất bại. Nhóm xác minh inode/quota/mount và đánh giá job tạo file, không resize volume sai chỗ.
+**Exercise C — Free GBs Yet Zero Inodes.** Filesystem shows 200 GiB free while file creation fails. Verify inodes/quotas/mounts and file-producing jobs instead of blindly resizing volumes.
 
-**Bài tập D — Read-only filesystem vì EIO.** DB đọc được một phần nhưng không commit; standby có thể thiếu giao dịch. Nhóm bảo toàn chứng cứ, đánh giá failover fencing và phục hồi an toàn.
+**Exercise D — Read-Only Filesystem from EIO.** DB serves partial reads without commits; standby may lag commits. Preserve evidence, weigh failover fencing, and plan safe recovery.
 
-**Bài tập E — Resize xong nhưng retry trùng giao dịch.** Database đã ghi được, nhưng client gửi lại các giao dịch timeout. Nhóm cần idempotency, transaction IDs và đối soát payment state trước khi mở toàn bộ retry.
+**Exercise E — Resize Done Yet Retries Duplicate Transactions.** DB accepts writes again, and clients resend timed-out calls. Apply idempotency, transaction IDs, and payment reconciliation before unleashing retries.
 
-**Bài tập F — Object quota và backlog.** Upload object bị throttle trong khi metadata DB ghi “đã nhận”. Nhóm phân biệt accepted/committed/visible, lựa chọn retry an toàn và xử lý tính nhất quán metadata–object.
+**Exercise F — Object Quotas and Backlog.** Object uploads throttle while DB metadata marks "saved." Separate accepted/committed/visible, select safe retries, and reconcile metadata–object consistency.
 
-Mỗi nhóm trình bày **hậu quả người dùng, tập đã xác nhận và chưa biết, lớp lỗi, quyền ra quyết định, nguồn chứng cứ, mitigation, điều kiện phục hồi và thông điệp cho stakeholder**. Chấm theo lập luận và sự an toàn, không chỉ tên một lệnh Linux.
+Each team presents **user consequences, confirmed vs. unknown sets, fault layer, authority, evidentiary sources, mitigation, recovery gates, and stakeholder messaging**. Grade on reasoning and safety, not naming one Linux command.
 
-### 19.2. Câu hỏi postmortem
+### 19.2. Postmortem Questions
 
-- Alert có theo dõi **bytes, inodes, quota, WAL retention và tốc độ tăng** thay vì chỉ `disk_used_percent` không?
-- Đội có biết chính xác **mount chứa data/WAL/temp/log/backup**, cả trên container và host không?
-- Vì sao connection timeout bị coi là “DB down” trước khi phân đoạn DNS/TLS/pool?
-- Có telemetry freshness để tránh dashboard đứng bị hiểu là không còn lỗi?
-- Có guardrail/owner cho replication slots và backup archive failure không?
-- DB/storage health và write success có được đo end-to-end, không chỉ heartbeat?
-- RPO/failover/restore có được diễn tập và đối soát transaction đã ACK không?
-- Retry/idempotency có được thiết kế để chịu mất response sau commit không?
-- Có thao tác emergency nào thiếu quyền phê duyệt hoặc vô tình xóa chứng cứ?
-- Người trực có bị thiếu thông tin tài nguyên vì inventory volume/owner chưa rõ không?
-- Handoff có nêu backlog, mount, rủi ro tồn dư và ngưỡng gọi lại?
-- Có hành động có **owner, hạn và tiêu chí nghiệm thu** sau postmortem không?
+- Did alerts monitor **bytes, inodes, quotas, WAL retention, and growth rate** rather than `disk_used_percent` alone?
+- Did responders know **exact mounts for data/WAL/temp/logs/backups** across containers and hosts?
+- Why were connection timeouts labeled "DB down" before isolating DNS/TLS/pools?
+- Did telemetry freshness prevent stalled dashboards from masking errors?
+- Were guardrails/owners assigned for replication slots and backup archive failures?
+- Were DB/storage health and write success measured end-to-end rather than heartbeats?
+- Had RPO/failover/restores been drilled with ACKed-transaction reconciliation?
+- Were retries/idempotency designed to survive lost responses post-commit?
+- Did any emergency actions bypass approvals or accidentally delete evidence?
+- Did responders lack resource clarity due to missing volume/owner inventories?
+- Did handoffs specify backlogs, mounts, residual risks, and re-escalation thresholds?
+- Did postmortem actions receive **owners, due dates, and acceptance criteria**?
 
-Cải tiến có thể gồm dashboard per-volume/mount, cảnh báo inode/quota/WAL growth, kiểm thử backup restore, replication slot retention monitoring, connection-pool tracing, I/O health checks, capacity forecasting, idempotency drills, runbook lưu chứng cứ và lịch diễn tập. Tập trung vào **điều kiện hệ thống và quá trình quyết định**, không quy lỗi cho cá nhân vì đã thiếu công cụ hoặc thông tin.
+Improvements may include per-volume/mount dashboards, inode/quota/WAL growth alerts, backup restore tests, replication slot retention alerts, pool tracing, I/O health checks, capacity forecasting, idempotency drills, evidence-preservation runbooks, and drill calendars. Focus on **system conditions and decision processes**, never blaming individuals who lacked tools or information.
 
-## 20. Checklist ứng cứu kết nối, dung lượng và lỗi lưu trữ
+## 20. Checklist for Connectivity, Capacity, and Storage Error Response
 
-- [ ] Xác định **hành trình người dùng, read/write impact, tenant/vùng và thời điểm**.
-- [ ] Phân biệt **DNS/TCP/TLS/auth/proxy/pool/DB query** trước khi gọi chung “mất kết nối”.
-- [ ] Xác minh từ **đúng runtime bị ảnh hưởng**, không chỉ bastion hoặc health check.
-- [ ] Đo **app pool active/idle/pending/hold time** và ngân sách DB/proxy connections.
-- [ ] Phân loại **filesystem bytes, inode, quota, PVC, ephemeral storage, WAL, temp và object storage**.
-- [ ] Xác định chính xác **mount, volume, tablespace hoặc bucket** đang gặp lỗi.
-- [ ] Theo dõi **free headroom và tốc độ tăng ròng**, không chỉ % used một thời điểm.
-- [ ] Kiểm tra **EIO, read-only filesystem, volume latency/IOPS, backend health**.
-- [ ] Xác định **WAL/CDC/replication slots/backup retention** có đang giữ log không.
-- [ ] Không xóa **WAL, DB data, backup/snapshot, replication slot hoặc DLQ** thiếu kế hoạch và quyền.
-- [ ] Không tự remount, fsck, format, restart/failover nếu chưa phân tích durability và hậu quả.
-- [ ] Bảo toàn **audit, transaction IDs, WAL positions, snapshots, logs và topology**.
-- [ ] Kiểm tra **commit uncertainty** với giao dịch timeout, dùng idempotency/đối soát trước retry.
-- [ ] Ghi **confirmed/suspected/unknown**, độ tươi telemetry và phần phạm vi chưa kiểm tra.
-- [ ] Đã phân cấp SEV theo **hậu quả và khả năng khôi phục**, không theo một metric dung lượng.
-- [ ] Giao owner **IC, app, DB, storage, network, business/security và comms** phù hợp.
-- [ ] Mọi containment/resize/failover có **người phê duyệt, phạm vi, rủi ro, rollback và bằng chứng hiệu lực**.
-- [ ] Sau mitigation, xác minh **read/write end-to-end, free space ổn định, không EIO mới, dữ liệu đúng và đầy đủ**.
-- [ ] Đối soát **replication, CDC, queue backlog, RPO và giao dịch pending**.
-- [ ] Truyền thông rõ **điều đã xác nhận, rủi ro chưa biết, tác động hiện tại và lần cập nhật tiếp**.
-- [ ] Có **owner/hạn cho việc tồn dư, trigger tái escalation**, postmortem và diễn tập không đổ lỗi.
+- [ ] Identified **user journeys, read/write impacts, tenants/regions, and timestamps**.
+- [ ] Separated **DNS/TCP/TLS/auth/proxy/pool/DB queries** before calling it generic "connectivity loss."
+- [ ] Verified from the **exact affected runtime**, not only bastions or health checks.
+- [ ] Measured **app pool active/idle/pending/hold times** and DB/proxy connection budgets.
+- [ ] Distinguished **filesystem bytes, inodes, quotas, PVCs, ephemeral storage, WAL, temp, and object storage**.
+- [ ] Pinpointed the **exact mount, volume, tablespace, or bucket** failing.
+- [ ] Tracked **free headroom and net growth rate**, not a single % used point.
+- [ ] Checked **EIO, read-only filesystems, volume latency/IOPS, and backend health**.
+- [ ] Checked whether **WAL/CDC/replication slots/backup retention** are holding logs.
+- [ ] Never deleted **WAL, DB data, backups/snapshots, replication slots, or DLQs** without plans and authority.
+- [ ] Avoided ad-hoc remounts, `fsck`, formatting, restarts, or failovers without durability and impact analysis.
+- [ ] Preserved **audits, transaction IDs, WAL positions, snapshots, logs, and topology**.
+- [ ] Checked **commit uncertainty** on timed-out transactions using idempotency/reconciliation before retrying.
+- [ ] Recorded **confirmed/suspected/unknown**, telemetry freshness, and unchecked scope.
+- [ ] Classified SEV by **consequences and recoverability**, not a single capacity metric.
+- [ ] Assigned **IC, app, DB, storage, network, business/security, and comms** owners appropriately.
+- [ ] Every containment/resize/failover has **approver, scope, risks, rollback, and verification evidence**.
+- [ ] Post-mitigation verified **end-to-end reads/writes, stable free space, zero new EIO, accurate and complete data**.
+- [ ] Reconciled **replication, CDC, queue backlogs, RPO, and pending transactions**.
+- [ ] Communicated **confirmed facts, unknown risks, current impact, and next update time**.
+- [ ] Assigned **owners/deadlines for residual work, re-escalation triggers**, blameless postmortem, and drills.
 
-**Ghi nhớ:** Một lỗi kết nối có thể là mạng, pool hoặc hệ quả từ I/O; một disk “còn chỗ” vẫn có thể hết inode hoặc quota; một DB đã trả lời lại vẫn có thể thiếu giao dịch hoặc đang giữ WAL đến mức sắp đầy lần nữa. Hãy xác định **điểm nghẽn, nguồn chuẩn, phạm vi tác động, quyền thao tác và bằng chứng khôi phục**, bảo vệ dữ liệu/WAL trước khi sửa, rồi chỉ tuyên bố phục hồi khi **người dùng có thể đọc và ghi kết quả đúng, đầy đủ, bền vững**.
+**Remember:** A connectivity error may be network, pool, or downstream of I/O; a disk with "free space" can still be out of inodes or quotas; a responsive DB may still lack transactions or hold WAL right back toward another full disk. Identify the **bottleneck, system of record, blast radius, action authority, and recovery evidence**, protect data/WAL before fixing, and declare recovery only when **users can read and write accurate, complete, and durable results**.

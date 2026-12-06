@@ -1,547 +1,547 @@
-# Kiểm tra khả năng truy cập công cụ khi hệ thống chính bị gián đoạn
+# Testing Tool Accessibility When Primary Systems Are Disrupted
 
-> **Chương:** Chuẩn bị ứng phó  
-> **Học phần:** DEVOPS_INCIDENT_MANAGEMENT — Quản lý sự cố dịch vụ
+> **Chapter:** Response Preparation  
+> **Module:** DEVOPS_INCIDENT_MANAGEMENT — Service Incident Management
 
-**Tình huống mở đầu:** 02:05, người dùng không thể đăng nhập vào nền tảng thương mại điện tử. Cùng lúc, hệ thống đăng nhập một lần (SSO) của nhân viên lỗi, khiến người trực không mở được dashboard, hệ thống quản lý incident, trang runbook và bảng điều khiển cloud. Pager vẫn gửi thông báo nhưng liên kết trong cảnh báo đều dẫn tới trang yêu cầu SSO. Người trực biết phương án khôi phục nhưng không thể lấy dữ kiện và không có đường điều khiển được phê duyệt. Nhóm ứng phó gặp **sự cố kép**: sản phẩm bị gián đoạn và công cụ để sửa sản phẩm cũng không sẵn sàng.
+**Opening scenario:** At 02:05, users cannot log into the e-commerce platform. Simultaneously, the staff single sign-on (SSO) system fails, blocking on-call engineers from opening dashboards, the incident management tool, runbook pages, and cloud consoles. Pagers still send alerts, yet links inside every alert point to an SSO login screen. Responders know the recovery procedure, but cannot pull facts or reach an approved control path. The team faces a **dual outage**: the product is disrupted and the tools needed to fix it are also unavailable.
 
-Vì vậy, ở giai đoạn **chuẩn bị ứng phó**, không đủ để hỏi “đã có dashboard và runbook chưa?”. Cần chứng minh: **khi hệ thống hoặc phụ thuộc chính không hoạt động, người trực có còn liên lạc được, xem được bằng chứng đáng tin cậy, dùng được quyền phù hợp, thực thi phương án giảm thiểu an toàn và ghi lại hành động không?**
+Therefore, during **response preparation**, asking "do we have dashboards and runbooks?" is not enough. You must prove: **when primary systems or dependencies fail, can on-call responders still communicate, view trustworthy evidence, obtain valid permissions, execute safe mitigations, and record their actions?**
 
-Bài học thuộc phạm vi **DEVOPS_INCIDENT_MANAGEMENT**: việc kiểm thử này giúp phát hiện và phân cấp sự cố đúng lúc, tổ chức Incident Command, điều tra, giảm thiểu, xác nhận khôi phục, truyền thông khẩn cấp và cung cấp bằng chứng cho postmortem không đổ lỗi. Chủ đề ở đây là **kiểm tra khả năng truy cập và sử dụng công cụ trong điều kiện suy giảm**, không chỉ là cấu hình tài khoản khẩn hoặc mua thêm một công cụ dự phòng.
+This lesson belongs to **DEVOPS_INCIDENT_MANAGEMENT**: this testing ensures timely detection and triage, Incident Command organization, investigation, mitigation, recovery verification, emergency communication, and evidence for blameless postmortems. The focus here is **testing tool accessibility and usability under degraded conditions**, not just provisioning an emergency account or buying another backup tool.
 
-**Kết quả học tập:** Sau bài, người học có thể:
+**Learning outcomes:** After this lesson, learners will be able to:
 
-1. Phân biệt công cụ **có thể mở**, **có thể xác thực**, **có quyền**, **có dữ liệu đáng tin** và **có thể hoàn thành tác vụ ứng phó**.
-2. Lập bản đồ các phụ thuộc của bộ công cụ vận hành, nhận diện **điểm lỗi chung** với sản phẩm đang cần khôi phục.
-3. Xác định những tác vụ tối thiểu phải tiếp tục làm được khi mất SSO, DNS, VPN, region, chat, telemetry, IAM/PAM hoặc control plane.
-4. Thiết kế bộ tình huống kiểm thử gồm điều kiện đầu vào, bước xác minh, tiêu chí đạt/không đạt, bằng chứng và điều kiện dừng an toàn.
-5. Diễn tập chuyển sang kênh/công cụ dự phòng, duy trì Incident Command, nhật ký và kiểm soát truy cập.
-6. Kiểm tra khôi phục cả công cụ lẫn hành trình người dùng, xác nhận thu hồi quyền đặc biệt và đồng bộ dữ kiện sau sự cố.
-7. Duy trì tính sẵn sàng bằng số đo, lịch diễn tập, quản lý thay đổi và hành động cải tiến có trách nhiệm rõ.
+1. Distinguish tools that are **openable**, **authenticable**, **authorized**, **displaying trustworthy data**, and **able to complete response tasks**.
+2. Map dependencies of the operational toolset, identifying **common-mode failure points** shared with the product needing recovery.
+3. Define minimum tasks that must remain possible when losing SSO, DNS, VPN, a region, chat, telemetry, IAM/PAM, or the control plane.
+4. Design test cases with entry preconditions, verification steps, pass/fail criteria, evidence, and safe stop conditions.
+5. Drill failing over to backup channels/tools while maintaining Incident Command, timelines, and access controls.
+6. Verify recovery of both tools and user journeys, confirm special privilege revocation, and reconcile post-incident records.
+7. Sustain readiness through metrics, drill schedules, change management, and clearly owned improvement actions.
 
-## 1. Định nghĩa đúng “truy cập công cụ được”
+## 1. Defining "Tools Are Accessible" Properly
 
-Việc mở thành công một URL không chứng minh đội ứng phó làm được việc. Một dashboard có thể tải trang nhưng truy vấn lỗi; cloud console có thể đăng nhập nhưng không có quyền rollback; chat có thể hoạt động nhưng người trực không tìm được IC hoặc kênh incident.
+Successfully loading a URL does not prove the response team can do its job. A dashboard may load while queries fail; a cloud console may allow login without rollback rights; chat may work while responders cannot find the IC or incident channel.
 
-### 1.1. Sáu mức kiểm tra từ truy cập tới hành động
+### 1.1. Six Check Levels from Access to Action
 
-| Mức | Điều kiện kiểm tra | Ví dụ đạt | Ví dụ chưa đạt |
+| Level | Check condition | Pass example | Fail example |
 | --- | --- | --- | --- |
-| **1 — Tìm được** | Người trực xác định đúng công cụ, liên kết và quy trình trong tình huống giả lập | Từ alert tìm được runbook và route liên hệ khẩn | Link dự phòng nằm trong wiki không mở được |
-| **2 — Kết nối được** | DNS, mạng, proxy, VPN/bastion hoặc đường quay số cho phép tới dịch vụ | Mở được địa chỉ đích qua đường dự phòng đã duyệt | Trình duyệt báo timeout do DNS dùng chung bị lỗi |
-| **3 — Xác thực được** | Danh tính và phương thức xác thực hoạt động trong kịch bản | Dùng phương thức đăng nhập dự phòng được phê duyệt | Mọi lối vào vẫn chuyển hướng tới SSO đang gián đoạn |
-| **4 — Đủ quyền** | Người trực có đúng quyền đọc hoặc thao tác cần thiết | Xem được metric production và mở đúng role khôi phục giới hạn | Đăng nhập thành công nhưng gặp Access Denied khi thực hiện runbook |
-| **5 — Dữ kiện và thao tác hữu dụng** | Dữ liệu đủ mới, đúng phạm vi; chức năng cần dùng hoạt động | Truy vấn được metric đúng region và xác minh thay đổi an toàn | Trang dashboard hiện dữ liệu cũ mà không cảnh báo |
-| **6 — Có thể kiểm chứng và kiểm toán** | Có dấu vết về người thực hiện, quyết định, kết quả, quyền được thu hồi | Timeline, change ID và log truy cập có thể đối chiếu | Thao tác bằng tài khoản dùng chung nhưng không biết ai làm |
+| **1 — Findable** | Responder locates the right tool, link, and procedure in simulation | Finds runbook and emergency contact route from alert | Backup link sits inside an unreachable wiki |
+| **2 — Reachable** | DNS, network, proxy, VPN/bastion, or dial-in reaches the service | Opens target address via approved backup path | Browser times out due to broken shared DNS |
+| **3 — Authenticatable** | Identity and authentication methods work in the scenario | Logs in via approved backup auth method | Every entry redirects to the failing SSO |
+| **4 — Authorized** | Responder holds exact needed read or operational permissions | Views prod metrics and opens scoped recovery role | Logs in successfully yet hits Access Denied on runbook |
+| **5 — Usable data & actions** | Data is fresh and properly scoped; needed functions work | Queries metrics for right region and verifies safe change | Dashboard shows stale pre-outage data without warning |
+| **6 — Verifiable & auditable** | Trail exists of actor, decision, outcome, and revoked access | Timeline, change ID, and access logs reconcile cleanly | Action taken via shared account with unknown actor |
 
-**Đạt kiểm thử** nghĩa là hoàn tất **tác vụ đầu-cuối đã định nghĩa** trong kịch bản lỗi, không chỉ “URL trả HTTP 200”. Một công cụ có thể đạt cho tác vụ **xem số liệu** nhưng không đạt cho tác vụ **thay đổi production**; kết quả phải ghi rõ phạm vi.
+**Passing a test** means completing a **defined end-to-end task** under failure conditions, not just "URL returns HTTP 200". A tool might pass for **viewing metrics** yet fail for **changing production**; record exact scope in test results.
 
-### 1.2. Phân biệt các loại đường truy cập
+### 1.2. Distinguishing Access Path Types
 
-- **Read path:** Xem cảnh báo, dashboard, log/trace, topology, lịch trực và runbook.
-- **Communication path:** Gọi người trực, huy động IC, kết nối cầu họp, cập nhật bên liên quan.
-- **Control path:** Thực hiện rollback, chỉnh traffic, cô lập workload, xử lý failover hoặc thao tác phục hồi được phép.
-- **Evidence path:** Ghi nhật ký quyết định, thay đổi, bằng chứng và hậu kiểm.
-- **Recovery verification path:** Chạy kiểm tra đầu-cuối, theo dõi backlog và tính đúng đắn dữ liệu sau giảm thiểu.
+- **Read path:** View alerts, dashboards, logs/traces, topology, on-call schedules, and runbooks.
+- **Communication path:** Page responders, mobilize IC, join bridges, update stakeholders.
+- **Control path:** Run rollbacks, adjust traffic, isolate workloads, handle failover, or perform permitted recovery steps.
+- **Evidence path:** Log decisions, changes, evidence, and post-incident review data.
+- **Recovery verification path:** Run end-to-end checks, monitor backlogs, and verify data correctness after mitigation.
 
-Nếu mất một trong năm đường, tổ chức vẫn có thể bắt đầu điều tra nhưng **không thể khẳng định sẵn sàng ứng phó hoàn chỉnh**. Ví dụ có quyền rollback nhưng không quan sát được tác động sau rollback là rủi ro đáng kể; có bridge nhưng không có nơi ghi timeline sẽ làm khó điều phối và hậu kiểm.
+Losing any of the five paths still lets teams start investigating, yet **prevents claiming complete response readiness**. Holding rollback rights without seeing rollback impact is a high risk; having a bridge without a timeline tracker impairs coordination and review.
 
-## 2. Bản đồ phụ thuộc của bộ công cụ ứng phó
+## 2. Dependency Map of the Response Toolset
 
-### 2.1. Công cụ vận hành là một hệ thống có phụ thuộc
+### 2.1. Operational Tools Are Systems with Dependencies Too
 
-Một bộ công cụ thường gồm:
+A typical toolset includes:
 
-| Chức năng | Công cụ/nguồn thường gặp | Phụ thuộc cần xem |
+| Function | Common tools / sources | Dependencies to check |
 | --- | --- | --- |
-| **Nhận cảnh báo** | Alert manager, paging, SMS/voice/push | Metric pipeline, Internet, vendor paging, định tuyến service ID |
-| **Định vị trách nhiệm** | Service catalog, on-call schedule | SSO, IAM, DNS, lịch trực, đường truy cập dự phòng |
-| **Họp và điều phối** | Chat, conference bridge, incident tracker | IdP, mạng, domain, quyền mời/host |
-| **Đọc số liệu** | Metrics, logs, traces, dashboard | Collector, backend lưu trữ, query API, quyền xem và đồng hồ hệ thống |
-| **Tìm runbook** | Wiki, repository, tài liệu offline được quản lý | Git/hosting, SSO, VPN, quyền truy cập tài liệu |
-| **Điều khiển hạ tầng** | Cloud console/API, Kubernetes, bastion, GitOps/CI/CD | AuthN/AuthZ, IAM/PAM, control plane, mạng quản trị, runner |
-| **Dữ liệu và khôi phục** | Database console, công cụ backup/restore, object storage | Storage, KMS/keys, quyền owner dữ liệu, mạng và tính toàn vẹn |
-| **Thông báo bên ngoài** | Status page, hệ thống email/CRM | Quyền công bố, provider, quy trình duyệt |
-| **Chứng cứ và kiểm toán** | Incident timeline, audit log, SIEM | Pipeline ingest, nguồn thời gian, nơi lưu, quyền xem |
+| **Receiving alerts** | Alert manager, paging, SMS/voice/push | Metric pipeline, Internet, paging vendor, service ID routing |
+| **Locating accountability** | Service catalog, on-call schedule | SSO, IAM, DNS, schedules, backup access paths |
+| **Meeting & coordination** | Chat, conference bridge, incident tracker | IdP, network, domains, invite/host permissions |
+| **Reading telemetry** | Metrics, logs, traces, dashboards | Collectors, storage backends, query APIs, read rights, clocks |
+| **Finding runbooks** | Wikis, repositories, managed offline docs | Git/hosting, SSO, VPN, document access rights |
+| **Infrastructure control** | Cloud console/API, Kubernetes, bastion, GitOps/CI/CD | AuthN/AuthZ, IAM/PAM, control plane, admin network, runners |
+| **Data & recovery** | Database console, backup/restore tools, object storage | Storage, KMS/keys, data owner rights, network, integrity |
+| **External notices** | Status page, email/CRM systems | Publishing rights, providers, approval workflows |
+| **Evidence & audit** | Incident timeline, audit logs, SIEM | Ingest pipelines, time sources, storage, read permissions |
 
-Chỉ liệt kê tên công cụ là chưa đủ. **Đầu vào của kiểm thử phải là quan hệ phụ thuộc thật**: để vào console cần SSO nào, để truy vấn log cần gateway nào, để chạy CI/CD cần runner và secret nào, để gọi IC cần mạng di động hay provider nào.
+Simply listing tool names is not enough. **Test inputs must reflect real dependencies**: which SSO unlocks the console, which gateway reaches logs, which runner and secrets drive CI/CD, and which mobile network or provider calls the IC.
 
-### 2.2. Điểm lỗi chung (common-mode failure)
+### 2.2. Common-Mode Failures
 
-Một phụ thuộc có thể nằm trên cả đường phục vụ khách hàng và đường ứng phó. Ví dụ Identity Provider dùng cho người mua và đăng nhập vào:
+One dependency can sit on both customer-serving paths and response paths. For instance, an Identity Provider authenticates buyers and also protects internal logins:
 
 ~~~mermaid
 flowchart TB
     IDP["SSO / Identity Provider"]
-    USER["Khách hàng đăng nhập"] --> IDP
+    USER["Customer login"] --> IDP
     ONCALL["On-call"] --> IDP
-    DASH["Dashboard"] -->|"xác thực qua"| IDP
-    CHAT["Chat / Incident Tracker"] -->|"xác thực qua"| IDP
-    PAM["PAM / JIT Access"] -->|"xác thực qua"| IDP
-    CONSOLE["Cloud & Cluster Control"] -->|"cấp quyền qua"| PAM
-    RUNBOOK["Runbook trên wiki"] --> IDP
+    DASH["Dashboards"] -->|"authenticates via"| IDP
+    CHAT["Chat / Incident Tracker"] -->|"authenticates via"| IDP
+    PAM["PAM / JIT Access"] -->|"authenticates via"| IDP
+    CONSOLE["Cloud & Cluster Control"] -->|"grants rights via"| PAM
+    RUNBOOK["Runbooks on wiki"] --> IDP
 ~~~
 
-Sơ đồ thể hiện **chiều phụ thuộc từ bên sử dụng đến bên cung cấp**, không phải hướng lưu lượng chính xác của từng request. Khi IdP hỏng, những công cụ phụ thuộc vào nó có thể mất chức năng dù máy chủ của chúng không lỗi. Nếu cả “tài khoản dự phòng” cũng phải vào vault bằng chính IdP này, phương án dự phòng chưa độc lập.
+The diagram shows **dependency direction from consumer to provider**, not exact per-request traffic flow. When the IdP fails, every dependent tool can stop working even if its own servers are healthy. If even the "backup account" requires entering a vault gated by that same IdP, the backup is not independent.
 
-**Độc lập không chỉ là khác tên nhà cung cấp.** Hai công cụ khác nhau vẫn có thể cùng sử dụng DNS, một region cloud, cùng tổ chức IAM, mạng văn phòng, cùng kênh xác thực hoặc cùng nhà cung cấp hạ tầng. Phải kiểm tra **failure domain** và khả năng mất đồng thời.
+**Independence means more than different vendor names.** Two separate products may share DNS, a cloud region, an IAM org, office networking, an auth channel, or an underlying hosting provider. Check **failure domains** and simultaneous outage risk.
 
-### 2.3. Control plane khác data plane
+### 2.3. Control Plane Differs from Data Plane
 
-- **Data plane:** Phần trực tiếp xử lý traffic/dữ liệu người dùng; có thể tiếp tục chạy khi quản trị bị lỗi.
-- **Control plane:** Phần thay đổi, cấu hình, lập lịch, triển khai, phân phối quyền hoặc điều khiển dịch vụ.
-- **Observability plane:** Đường thu thập/truy vấn tín hiệu giám sát; có thể suy giảm độc lập với đường phục vụ traffic.
-- **Collaboration plane:** Paging, chat, cầu họp, ticket và truyền thông.
+- **Data plane:** Directly processes user traffic/data; may keep running while management tools fail.
+- **Control plane:** Alters, configures, schedules, deploys, distributes rights, or steers services.
+- **Observability plane:** Collects/queries monitoring signals; can degrade independently of traffic-serving paths.
+- **Collaboration plane:** Paging, chat, bridges, tickets, and comms.
 
-Mất control plane có thể chưa làm mọi request hiện tại thất bại nhưng **ngăn deploy, autoscale, rollback hoặc failover**. Đặc biệt: **CLI thường gọi cùng API với cloud console**; thay giao diện đồ họa bằng dòng lệnh **không tự tạo tính độc lập**. Kiểm thử phải xác minh backend API, credential, mạng và quyền của đường thay thế.
+Losing the control plane may leave current requests working while **blocking deploys, autoscale, rollbacks, or failovers**. Notably, **CLIs usually call the same APIs as cloud consoles**; swapping a GUI for a terminal **does not create independence**. Tests must verify underlying APIs, credentials, networking, and permissions of alternate paths.
 
-### 2.4. Ma trận phụ thuộc sơ bộ
+### 2.4. Preliminary Dependency Matrix
 
-| Tác vụ | SSO | DNS nội bộ | VPN/Bastion | Cloud Control Plane | Hệ thống log | Kênh chat |
+| Task | SSO | Internal DNS | VPN / Bastion | Cloud Control Plane | Log System | Chat Channel |
 | --- | --- | --- | --- | --- | --- | --- |
-| Nhận page qua ứng dụng | Có thể | Không nhất thiết | Thường không | Không | Nguồn alert có thể phụ thuộc | Không |
-| Tra cứu người đang trực | Thường có | Có thể | Có thể | Không | Không | Có thể |
-| Xem dashboard | Thường có | Có | Có thể | Không | Tùy metric backend | Không |
-| Đọc runbook trực tuyến | Thường có | Có | Có thể | Không | Không | Không |
-| Rollback qua GitOps | Có thể | Có | Có thể | Có thể | Không bắt buộc để chạy | Không, nhưng cần phối hợp |
-| Kiểm chứng kết quả rollback | Có thể | Có thể | Có thể | Không nhất thiết | Có thể là nguồn quan trọng | Không |
+| Receive app page | Possibly | Not necessarily | Usually no | No | Alert source may depend | No |
+| Look up current on-call | Usually yes | Possibly | Possibly | No | No | Possibly |
+| View dashboards | Usually yes | Yes | Possibly | No | Depends on metric backend | No |
+| Read online runbooks | Usually yes | Yes | Possibly | No | No | No |
+| Roll back via GitOps | Possibly | Yes | Possibly | Possibly | Not required to run | No, though coordination needed |
+| Verify rollback outcome | Possibly | Possibly | Possibly | Not necessarily | Likely an important source | No |
 
-Đây chỉ là **mẫu phân tích**; cần điền theo hệ thống thật và đánh dấu **đã kiểm chứng, chưa rõ, khác theo vùng/phiên bản**. Một dấu “không” trong bảng không có nghĩa đường đi độc lập tuyệt đối nếu chưa phân tích đủ DNS, mạng và quyền.
+This is an **analysis template**; populate it for your real stack and mark **verified, unknown, or varies by region/version**. A "No" in the table never guarantees absolute independence without tracing DNS, networking, and permissions.
 
-## 3. Chọn tác vụ tối thiểu phải làm được khi có incident
+## 3. Selecting Minimum Tasks That Must Work During Incidents
 
-Không cần mọi chức năng quản trị vẫn hoạt động trong mọi kịch bản. Nhưng phải xác định **những thao tác cần nhất để bảo vệ người dùng và phục hồi an toàn**.
+Not every admin feature must work in every outage. Still, define **the most essential actions to protect users and recover safely**.
 
-### 3.1. Bộ tác vụ tối thiểu
+### 3.1. Minimum Task Set
 
-1. **Phát hiện/nhận thông tin:** On-call nhận được cảnh báo hoặc phản ánh có mã dịch vụ và dấu hiệu tác động.
-2. **Gọi người có thể hành động:** Tìm lịch trực hiện tại, huy động primary/backup và IC khi phù hợp.
-3. **Thiết lập điểm điều phối:** Có kênh incident và cầu họp hoặc phương án tương đương; chia sẻ trạng thái chính thức.
-4. **Xác minh phạm vi:** Đọc được ít nhất một nguồn dữ kiện đáng tin về ảnh hưởng người dùng, phân đoạn và thời gian.
-5. **Đọc hướng dẫn:** Mở được runbook, sơ đồ phụ thuộc, danh bạ và điều kiện an toàn của biện pháp.
-6. **Có quyền phù hợp:** Người được ủy quyền có thể xác thực và thực hiện tác vụ khôi phục cần thiết theo quyền, không mặc nhiên dùng quyền cao nhất.
-7. **Triển khai biện pháp giảm thiểu:** Thao tác được phê duyệt, có giới hạn phạm vi và đường hoàn tác.
-8. **Đo lại kết quả:** Kiểm tra end-to-end, dữ liệu, backlog, vùng người dùng bị ảnh hưởng và tác động phụ.
-9. **Duy trì nhật ký/truyền thông:** Ghi quyết định, bằng chứng, timeline và cập nhật cho đúng đối tượng.
-10. **Trở về trạng thái bình thường:** Thu hồi phiên đặc quyền, đối chiếu nhật ký dự phòng và đóng kênh ứng phó theo chính sách.
+1. **Detect / receive info:** On-call receives alerts or reports containing service ID and impact clues.
+2. **Call capable responders:** Locate current rotation, mobilize primary/backup and IC as appropriate.
+3. **Establish coordination point:** Open incident channel and bridge (or equivalent); share official status.
+4. **Verify scope:** Read at least one trustworthy source on user impact, segments, and timing.
+5. **Read guidance:** Open runbooks, dependency maps, directories, and mitigation safety preconditions.
+6. **Hold proper permissions:** Authorized responder authenticates and executes scoped recovery actions without defaulting to maximum privilege.
+7. **Apply mitigation:** Approved action with bounded scope and rollback plan.
+8. **Re-measure outcome:** Run end-to-end checks, check data, backlogs, affected segments, and side effects.
+9. **Maintain log / comms:** Record decisions, evidence, timeline, and update right audiences.
+10. **Return to normal:** Revoke elevated sessions, reconcile backup logs, and close incident channels per policy.
 
-Với mỗi tác vụ, chỉ định **owner, nguồn chính, nguồn dự phòng, giới hạn và phép kiểm tra thực tế**. Một bản danh sách “có backup” nhưng không chỉ ra backup dành cho **tác vụ nào** rất khó được nghiệm thu.
+For every task, assign **owner, primary path, backup path, constraints, and practical test**. A checklist saying "has backup" without specifying backup for **which task** is hard to sign off.
 
-### 3.2. Ví dụ phân loại mức quan trọng
+### 3.2. Example Criticality Classification
 
-| Tác vụ | Khi không làm được | Mức ưu tiên kiểm thử |
+| Task | When unavailable | Test priority |
 | --- | --- | --- |
-| Gọi người trực và IC | Không có người phối hợp, chậm tuyên bố incident | Rất cao |
-| Xác minh trải nghiệm người dùng | Có nguy cơ phân cấp sai và tuyên bố khôi phục sai | Rất cao |
-| Đọc runbook cho failover dữ liệu | Thao tác rủi ro cao thiếu điều kiện an toàn | Rất cao |
-| Rollback thay đổi ứng dụng | Mất một phương án giảm thiểu quan trọng | Cao, phụ thuộc chiến lược khôi phục |
-| Gửi email báo cáo nội bộ định kỳ | Truyền thông có thể trễ nhưng còn kênh khác | Theo yêu cầu vận hành |
-| Xem dashboard chi tiết cho tính năng tùy chọn | Có thể dùng metric tổng hợp hoặc kiểm tra khác | Theo tác động thực tế |
+| Page on-call and IC | Nobody coordinates, incident declaration delayed | Very high |
+| Verify user experience | Risks wrong triage and false recovery claims | Very high |
+| Read data failover runbook | High-risk actions lack safety preconditions | Very high |
+| Roll back app change | Loses a key mitigation lever | High, depends on recovery strategy |
+| Send periodic internal summary emails | Comms delayed, though other channels exist | Per operational need |
+| View detailed dashboard for optional feature | Aggregate metrics or alternate checks work | Per actual impact |
 
-Mức ưu tiên **không đồng nhất với severity**. Đây là ưu tiên **chuẩn bị năng lực**; severity vẫn được đánh giá theo ảnh hưởng của sự cố đang diễn ra.
+Priority here **is not severity**. This is **readiness investment priority**; severity still depends on ongoing incident impact.
 
-## 4. Xác định kịch bản gián đoạn cần kiểm tra
+## 4. Identifying Disruption Scenarios to Test
 
-### 4.1. Không chỉ kiểm tra một kịch bản mất SSO
+### 4.1. Test More Than Just SSO Outages
 
-| Kịch bản | Dấu hiệu ở bộ công cụ | Điều phải kiểm chứng |
+| Scenario | Symptom on toolset | What to verify |
 | --- | --- | --- |
-| **SSO/Identity lỗi** | Không tạo được phiên mới; phiên cũ có thể vẫn dùng | Đường nhận page, danh bạ, runbook, quyền khẩn có thực sự độc lập? |
-| **DNS hoặc certificate lỗi** | URL không phân giải hoặc TLS thất bại | Đường thay thế được duyệt có phụ thuộc cùng DNS/CA không? |
-| **VPN/bastion/mạng văn phòng lỗi** | Không vào được mạng quản trị | Đường quản trị ngoài băng được phê duyệt có hoạt động không? |
-| **Một cloud region/AZ lỗi** | Công cụ và sản phẩm cùng nằm trong vùng hỏng | Catalog, bridge, observability và quyền điều khiển ở failure domain nào? |
-| **Control plane suy giảm** | Console/CLI hoặc deploy API lỗi | Có phương án giảm thiểu khác trong giới hạn đã chuẩn bị? |
-| **PAM/secret vault lỗi** | Không nâng quyền hoặc lấy chứng thực theo đường thường | Quy trình khẩn có thể được kích hoạt, giám sát và thu hồi? |
-| **Metrics/logging lỗi** | Dashboard trống, dữ liệu cũ, trace thiếu | Còn nguồn xác minh độc lập và cách ghi bằng chứng không? |
-| **Chat/tracker/bridge lỗi** | Không tạo kênh, họp hoặc ghi timeline | Kênh dự phòng, host dự phòng, nhật ký tạm và nhập bù? |
-| **Paging provider lỗi** | Không gửi cuộc gọi hoặc không cập nhật ACK | Có đường liên hệ khác và bản danh bạ tối thiểu có bảo vệ? |
-| **Vendor portal lỗi** | Không mở được ticket hỗ trợ khẩn | Có tuyến liên hệ theo hợp đồng và owner nội bộ? |
-| **Thiết bị/MFA của người trực lỗi** | Người có quyền không thể xác thực | Phương thức xác thực dự phòng đủ mạnh và người trực thay thế? |
-| **Lỗi đồng thời** | SSO và chat hoặc region và logging cùng hỏng | Phương án độc lập thực chất, không chỉ là nhiều link cùng miền |
+| **SSO / Identity outage** | No new sessions; old ones may linger | Are paging, directory, runbooks, and emergency rights truly independent? |
+| **DNS or certificate failure** | URLs fail to resolve or TLS breaks | Do approved alternate paths share the same DNS/CA? |
+| **VPN / bastion / office network down** | Cannot enter admin network | Does the approved out-of-band admin path work? |
+| **Cloud region / AZ outage** | Tools and product sit in the failing zone | Which failure domains hold catalog, bridge, observability, and control? |
+| **Control plane degradation** | Console/CLI or deploy APIs fail | Are alternate bounded mitigations prepared? |
+| **PAM / secret vault failure** | Normal elevation or secret fetch blocked | Can emergency workflows trigger, be audited, and revoke? |
+| **Metrics / logging failure** | Empty dashboards, stale data, missing traces | Are independent verification signals and evidence methods ready? |
+| **Chat / tracker / bridge failure** | Cannot spin up channels, calls, or timelines | Backup channels, backup hosts, temp logs, and backfill? |
+| **Paging provider failure** | Pages fail to deliver or ACKs do not sync | Alternate contact path and protected minimal directory? |
+| **Vendor portal outage** | Cannot file emergency support tickets | Contracted phone/backup contact and internal owner? |
+| **Responder device / MFA failure** | Authorized person cannot authenticate | Strong registered backup auth factor and alternate responder? |
+| **Concurrent failures** | SSO + chat or region + logging fail together | Truly independent backups, not just multiple links on one domain |
 
-Để chọn kịch bản, dùng **lịch sử sự cố, kiến trúc phụ thuộc, rủi ro dữ liệu, giờ cao điểm và những thay đổi gần đây**. Không nhất thiết diễn tập tất cả kịch bản bằng fault injection thực; tabletop và kiểm thử không phá hủy có thể kiểm chứng nhiều bước nguy hiểm.
+Use **incident history, dependency architecture, data risk, peak windows, and recent changes** to choose scenarios. Not every scenario needs live fault injection; tabletops and non-destructive tests validate many risky steps safely.
 
-### 4.2. Phạm vi kịch bản phải cụ thể
+### 4.2. Scenario Scope Must Be Specific
 
-Ví dụ “SSO hỏng” còn mơ hồ. Cần nói rõ:
+Saying "SSO fails" is too vague. Specify:
 
-- Không đăng nhập mới được nhưng session cũ có thể sống, hay toàn bộ token bị từ chối?
-- Một region, một tenant IAM hay cả tổ chức?
-- DNS vẫn hoạt động hay cũng lỗi?
-- Kênh pager có bị ảnh hưởng bởi SSO không?
-- Có người được cấp quyền trước hay phải nâng JIT trong lúc sự cố?
-- Đường quan sát có đủ mới để xác nhận rollback không?
+- Are only new logins blocked while old sessions survive, or are all tokens rejected?
+- One region, one IAM tenant, or the entire org?
+- Is DNS still up or also failing?
+- Is the pager affected by SSO?
+- Does someone hold pre-granted access, or is mid-incident JIT required?
+- Are observability signals fresh enough to verify rollback?
 
-Nếu diễn tập chỉ dùng phiên đăng nhập từ trước, kết quả **không chứng minh một người trực mới nhận ca có thể truy cập khi SSO lỗi**. Phải kiểm tra đúng điều kiện đầu vào đã định.
+If a drill relies on a pre-existing logged-in session, it **fails to prove an incoming responder can access tools when SSO breaks**. Match entry preconditions strictly.
 
-## 5. Thiết kế phương án dự phòng theo chức năng
+## 5. Designing Function-by-Function Backup Plans
 
-### 5.1. Một bảng phương án, không phải danh sách URL
+### 5.1. An Actionable Plan Table, Not Just a List of URLs
 
-| Chức năng | Đường chính | Đường dự phòng có thể xem xét | Điều kiện an toàn |
+| Function | Primary path | Backup options to consider | Safety conditions |
 | --- | --- | --- | --- |
-| Paging | Ứng dụng và voice của provider A | Kênh gọi khác có route đã kiểm chứng | Không phơi bày số cá nhân ngoài hệ thống được phép |
-| Danh bạ | Catalog qua SSO | Bản liên hệ tối thiểu có custody hoặc truy cập độc lập | Có owner cập nhật, quyền đọc giới hạn, kiểm soát phiên |
-| Phối hợp | Chat chính | Conference/đường nhắn khác được phê duyệt | Xác nhận thành phần và kênh chính hiện tại |
-| Runbook | Wiki/repository qua SSO | Snapshot offline được kiểm soát hoặc phương thức độc lập | Có phiên bản, ngày xác minh, không chứa secrets |
-| Telemetry | Dashboard trung tâm | SLI từ edge, synthetic test, chỉ số từ hệ thống khác | Hiển thị tuổi dữ liệu và phạm vi đo |
-| Điều khiển | Console/GitOps/PAM thường | Quy trình khôi phục khác đã được thiết kế và thử | Không vượt quyền, không giả định CLI độc lập với API |
-| Nhật ký | Incident tracker | Mẫu log dự phòng có bảo vệ | Timestamp, người ghi, nhập bù và kiểm toán |
-| Truyền thông | Status page chính | Kênh được phê duyệt khác qua Communications | Có người duyệt và một thông điệp nhất quán |
+| Paging | Provider A app and voice | Alternate contact path with verified route | Never expose personal phones outside authorized systems |
+| Directory | Catalog behind SSO | Minimal contact list under custody or independent access | Update owner, restricted read rights, session control |
+| Coordination | Primary chat | Approved alternate conference/messaging | Confirm participants and current primary channel |
+| Runbooks | Wiki/repo behind SSO | Controlled offline snapshot or independent method | Versioned, verified date, zero embedded secrets |
+| Telemetry | Central dashboard | Edge SLIs, synthetic tests, alternate system metrics | Display data age and measurement coverage |
+| Control | Normal console/GitOps/PAM | Pre-designed, tested alternate recovery workflow | Never bypass authority; never assume CLI differs from API |
+| Logging | Incident tracker | Protected backup log template | Timestamps, scribe, backfill, and audit |
+| External comms | Primary status page | Approved alternate channel via Comms | Authorized approver and consistent message |
 
-**Dự phòng phải có chủ đích:** Một công cụ thứ hai chỉ có ý nghĩa nếu **đáp ứng cùng tác vụ cốt lõi**, **có đường truy cập thật** và **không cùng điểm lỗi đang xét**.
+**Backups must be intentional:** A second tool only counts if it **handles the same core task**, **has a real working path**, and **avoids the target failure domain**.
 
-### 5.2. Đặt “đường đi tối thiểu” cho mỗi tình huống
+### 5.2. Defining a "Minimum Viable Path" per Scenario
 
-Ví dụ khi SSO lỗi, đường tối thiểu có thể là:
+For an SSO outage, the minimum path might be:
 
 ~~~mermaid
 flowchart LR
-    ALERT["Alert / khách hàng báo lỗi"] --> PAGE["Paging độc lập đủ dùng"]
+    ALERT["Alert / user report"] --> PAGE["Sufficiently independent paging"]
     PAGE --> OWNER["On-call + IC"]
-    OWNER --> BRIDGE["Kênh phối hợp dự phòng"]
-    BRIDGE --> EVIDENCE["Số liệu ảnh hưởng còn truy cập được"]
-    EVIDENCE --> RUNBOOK["Runbook dự phòng được kiểm chứng"]
-    RUNBOOK --> ACCESS["Quyền khôi phục được ủy quyền"]
-    ACCESS --> ACTION["Biện pháp giảm thiểu an toàn"]
-    ACTION --> VERIFY["Kiểm chứng hành trình & dữ liệu"]
-    VERIFY --> RECORD["Nhật ký và nhập bù"]
+    OWNER --> BRIDGE["Backup coordination channel"]
+    BRIDGE --> EVIDENCE["Still-accessible impact metrics"]
+    EVIDENCE --> RUNBOOK["Verified backup runbook"]
+    RUNBOOK --> ACCESS["Authorized recovery rights"]
+    ACCESS --> ACTION["Safe mitigation measure"]
+    ACTION --> VERIFY["Verify journey & data"]
+    VERIFY --> RECORD["Log and backfill"]
 ~~~
 
-Đường đi trên là **quy trình điều phối**, không phải chỉ dẫn kỹ thuật để vượt hệ thống bảo mật. Điểm quan trọng là mỗi mũi nối phải được **chứng minh bằng thử nghiệm**, không chỉ vẽ trong sơ đồ.
+This flow is a **coordination process**, not instructions to bypass security controls. What matters is **proving every arrow via testing**, not merely drawing it.
 
-### 5.3. Biện pháp dự phòng có thể giảm chức năng
+### 5.3. Backup Measures May Degrade Functionality
 
-Khi logging trung tâm lỗi, có thể dựa vào synthetic transaction và metric khác để ước lượng ảnh hưởng trước mắt, nhưng **không được tuyên bố biết đầy đủ root cause hoặc tính đúng đắn dữ liệu**. Khi công cụ deploy không hoạt động, có thể lựa chọn giảm tải, cô lập một tuyến lỗi hoặc tạm dừng chức năng đã được phê duyệt, nhưng chỉ nếu đường đó thật sự hoạt động và an toàn.
+When central logging breaks, synthetic checks and edge metrics can estimate immediate impact, yet **you cannot claim full root-cause certainty or data integrity**. When deploy tools fail, shedding load, isolating a broken route, or pausing an approved feature may work—if that control path actually functions safely.
 
-**Degraded operations** (vận hành suy giảm) cần ghi rõ:
+**Degraded operations** must document:
 
-1. Chức năng nào vẫn làm được?
-2. Chức năng hoặc bằng chứng nào đang thiếu?
-3. Rủi ro còn lại là gì?
-4. Ai chấp nhận rủi ro và giới hạn thời gian?
-5. Tín hiệu nào buộc phải dừng thay đổi hoặc chuyển cấp?
+1. Which capabilities still work?
+2. Which capabilities or evidence are missing?
+3. What residual risks remain?
+4. Who accepts the risk and for how long?
+5. Which signals force halting changes or escalating?
 
-Nếu không còn cách quan sát kết quả thay đổi, nhiều thao tác có rủi ro cao **phải được hoãn hoặc áp dụng kiểm soát bổ sung**, thay vì làm mù rồi hy vọng khôi phục.
+If you lose all ability to observe change results, high-risk actions **must be postponed or given extra controls**, rather than flying blind and hoping recovery works.
 
-## 6. Xây dựng quy trình kiểm thử nhiều lớp
+## 6. Building a Multi-Layer Test Procedure
 
-Kiểm thử một công cụ nên đi từ **khả năng tìm đường** tới **khả năng hoàn thành công việc và ghi chứng cứ**. Cần dùng danh tính và thiết bị đại diện cho **người trực thực tế**, không chỉ tài khoản admin của người thiết kế hệ thống.
+Tool tests should progress from **discoverability** to **completing tasks and recording evidence**. Use identities and devices representing **actual on-call responders**, not the system architect's admin account.
 
-### 6.1. Lớp A — Discoverability
+### 6.1. Layer A — Discoverability
 
-- Từ cảnh báo hiện có, có tìm được service ID, owner, lịch trực, runbook và đường dự phòng không?
-- Người mới được đưa vào ca có biết **khi nào** được dùng đường dự phòng và cần gọi ai?
-- Có thể tìm thông tin khi wiki chính hoặc SSO không mở được không?
-- Tài liệu dự phòng có phiên bản, ngày kiểm chứng và người phụ trách không?
+- From an existing alert, can responders find service ID, owner, rotation, runbook, and backup path?
+- Do newly onboarded responders know **when** to invoke backups and whom to call?
+- Can docs be found when the main wiki or SSO will not open?
+- Do backup docs carry versions, verification dates, and owners?
 
-**Bằng chứng:** ID cảnh báo thử, liên kết hoặc bản ghi đã kiểm chứng, thời gian người trực tìm đúng quy trình và ảnh chụp không có dữ liệu nhạy cảm.
+**Evidence:** Test alert ID, verified links/records, lookup time, and sanitized screenshots without sensitive data.
 
-### 6.2. Lớp B — Connectivity và authentication
+### 6.2. Layer B — Connectivity and Authentication
 
-- Đường mạng thay thế thực sự truy cập được từ thiết bị được phép?
-- DNS/TLS, mạng quản trị, VPN/bastion dự phòng có dùng cùng thành phần đang giả lập lỗi?
-- Người trực có thể xác thực bằng cơ chế được phê duyệt khi phiên đăng nhập cũ hết hạn không?
-- MFA hoặc thiết bị dự phòng còn hiệu lực không?
+- Is the alternate network path actually reachable from permitted devices?
+- Do backup DNS/TLS, admin networks, or VPN/bastions depend on the simulated broken component?
+- Can responders authenticate via approved backups after old sessions expire?
+- Are backup MFA methods or hardware tokens valid?
 
-Không “thử nhanh” bằng cách tắt TLS validation hoặc bỏ MFA. Nếu một đường chỉ hoạt động khi vô hiệu hóa kiểm soát an ninh, ghi **FAIL** và thiết kế lại.
+Never "quick-test" by disabling TLS validation or skipping MFA. If a path only works by turning off security controls, record **FAIL** and redesign.
 
-### 6.3. Lớp C — Authorization và quyền thao tác
+### 6.3. Layer C — Authorization and Operational Rights
 
-- Người trực có quyền **đọc đúng dữ liệu** phục vụ triage không?
-- Với tác vụ cần JIT/PAM, có cách cấp, phê duyệt và thu hồi khi hệ thống chính lỗi không?
-- Với quyền break-glass, có đúng điều kiện kích hoạt, phạm vi, người giám sát và dấu vết?
-- Quyền có giới hạn tài nguyên, môi trường và thời hạn hay quá rộng?
+- Does on-call hold rights to **read the exact data** needed for triage?
+- For JIT/PAM actions, do grant, approval, and revocation work when primary tools fail?
+- For break-glass, are activation criteria, scope, monitors, and trails intact?
+- Are rights bounded by resource, environment, and duration rather than over-broad?
 
-Nên kiểm tra bằng **tác vụ vô hại hoặc đọc-only**, hoặc trong sandbox có mô hình quyền tương đương. Việc chạy thao tác thay đổi production trong diễn tập phải được phê duyệt riêng, có stop condition và kế hoạch hoàn tác.
+Test using **harmless or read-only tasks**, or in a sandbox mirroring production permissions. Running live production edits in drills requires separate approval, stop conditions, and rollback plans.
 
-### 6.4. Lớp D — Dữ liệu có ý nghĩa
+### 6.4. Layer D — Meaningful Data
 
-- Dashboard có hiển thị rõ **last update** và thời gian trễ/độ mới của số liệu?
-- Log/trace đang thu thập ở tất cả region liên quan hay chỉ ở vùng còn khỏe?
-- Synthetic test có đo **kết quả người dùng** hay chỉ kiểm tra HTTP 200?
-- Có nguồn quan sát khác để đối chiếu nếu nguồn chính mất không?
-- Người trực có biết giới hạn của dữ liệu còn lại và không nhầm “không thấy lỗi” với “đã khôi phục”?
+- Do dashboards clearly display **last update** and ingestion/query lag?
+- Are logs/traces arriving from all relevant regions, or only healthy ones?
+- Do synthetic tests measure **user outcomes** or merely HTTP 200?
+- Are alternate observability sources available for cross-checking if primary telemetry drops?
+- Do responders recognize remaining data limits and avoid confusing "no errors seen" with "recovered"?
 
-**Thành công giả:** Truy cập dashboard được nhưng mọi đồ thị đứng yên ở thời điểm trước sự cố. Bài test phải phân biệt **khả dụng của giao diện** và **tính hữu dụng của dữ liệu**.
+**False pass:** A dashboard loads fine while every graph is frozen pre-outage. Tests must distinguish **UI availability** from **data usefulness**.
 
-### 6.5. Lớp E — Tác vụ đầu-cuối và tính đúng đắn
+### 6.5. Layer E — End-to-End Tasks and Correctness
 
-Một kịch bản hoàn chỉnh cần chứng minh rằng người trực:
+A complete scenario must prove responders can:
 
-1. Tạo/nhận incident ID và gọi đúng owner/IC.
-2. Mở được nguồn xác minh ảnh hưởng khách hàng.
-3. Mở được runbook và hiểu giới hạn an toàn.
-4. Có đúng quyền để **mô phỏng hoặc thực hiện một tác vụ được cho phép**.
-5. Ghi người phê duyệt, phạm vi và kết quả thao tác.
-6. Xác minh trải nghiệm người dùng, dữ liệu/backlog và các phân đoạn đã bị ảnh hưởng.
-7. Thu hồi quyền nếu được nâng, và đồng bộ nhật ký dự phòng vào nguồn chuẩn.
+1. Create/receive an incident ID and reach the right owner/IC.
+2. Open a source verifying customer impact.
+3. Open a runbook and understand safety limits.
+4. Hold exact rights to **simulate or run an allowed action**.
+5. Record approver, scope, and action outcome.
+6. Verify user experience, data/backlogs, and previously affected segments.
+7. Revoke elevated rights and sync backup logs into canonical records.
 
-Không phải mọi bài test đều cần gây lỗi production. **Tabletop kết hợp kiểm tra quyền đọc, đường dự phòng và thao tác thử an toàn** có thể đủ để xác nhận nhiều giả định; đánh dấu rõ phần chưa được kiểm chứng trong điều kiện lỗi thực.
+Not every test requires breaking production. **Tabletops paired with read checks, backup-path tests, and safe test actions** verify many assumptions; explicitly mark anything unverified under live outage conditions.
 
-## 7. Thiết kế ma trận kiểm thử và tiêu chí PASS/FAIL
+## 7. Designing a Test Matrix and PASS/FAIL Criteria
 
-### 7.1. Một test case tốt cần những trường nào?
+### 7.1. Fields Every Good Test Case Needs
 
-| Trường | Câu hỏi cần được trả lời |
+| Field | Question to answer |
 | --- | --- |
-| **test_id / version** | Đây là phiên bản nào của tình huống? |
-| **mục tiêu tác vụ** | Người trực cần hoàn thành việc gì, không chỉ mở được URL? |
-| **failure condition** | Phụ thuộc nào giả lập mất; trạng thái phiên, vùng và mạng ra sao? |
-| **đối tượng kiểm tra** | Người trực mới, IC dự phòng, SME, Communications hay vendor liaison? |
-| **đường chính / dự phòng** | Đường nào được kỳ vọng còn hoạt động; mức độc lập được chứng minh thế nào? |
-| **điều kiện tiên quyết** | Quyền, kênh phê duyệt, thiết bị thử, dữ liệu test và phạm vi an toàn? |
-| **các bước quan sát được** | Xác minh reachability, AuthN, AuthZ, dữ liệu, hành động, audit |
-| **acceptance criteria** | Điều kiện PASS cụ thể, có giới hạn thời gian phù hợp RTO |
-| **stop conditions** | Khi nào dừng để tránh ảnh hưởng khách hàng và bảo mật? |
-| **evidence / owner** | Ai lưu bằng chứng, ai xử lý FAIL và kiểm thử lại? |
+| **test_id / version** | Which scenario version is this? |
+| **task goal** | What must on-call accomplish, beyond loading a URL? |
+| **failure condition** | Which dependency is simulated down; session, region, network state? |
+| **test persona** | New on-call, backup IC, SME, Comms, or vendor liaison? |
+| **primary / backup path** | Which path should work; how is independence proven? |
+| **preconditions** | Permissions, approval channels, test devices, test data, safety bounds? |
+| **observable steps** | Check reachability, AuthN, AuthZ, data, action, audit |
+| **acceptance criteria** | Concrete PASS conditions with time limits aligned to RTO |
+| **stop conditions** | When to abort to protect customers and security? |
+| **evidence / owner** | Who archives evidence, fixes FAILs, and re-tests? |
 
-**Một test case chỉ ghi “backup chat có hoạt động không?” là quá mơ hồ.** Cần định nghĩa: trong giả định SSO không khả dụng, on-call A và IC B có thể mở hội nghị dự phòng, xác nhận người tham gia, trao đổi trạng thái và ghi biên bản trong thời hạn mục tiêu hay không.
+**A test case saying "does backup chat work?" is too vague.** Specify: assuming SSO is down, can on-call A and IC B open the backup bridge, verify attendees, share status, and log minutes within target time?
 
-### 7.2. Ma trận ví dụ cho một hệ thống thanh toán
+### 7.2. Example Matrix for a Payment System
 
-| Test ID | Gián đoạn giả lập | Tác vụ cần duy trì | Phép kiểm tra có thể chứng minh | Tiêu chí đạt |
+| Test ID | Simulated outage | Task to sustain | Provable check | Pass criteria |
 | --- | --- | --- | --- | --- |
-| **T01** | SSO không cấp phiên mới | Tìm runbook và gọi IC | Người trực mới dùng đường dự phòng được duyệt | Truy cập đúng tài liệu/đầu mối, không dùng phiên cũ làm bằng chứng duy nhất |
-| **T02** | Chat chính không mở | Điều phối nhiều đội | Mở bridge/kênh thay thế, phân công và ghi timeline | Có trạng thái chung, owner và mốc cập nhật |
-| **T03** | Dashboard trung tâm mất ingest | Đo impact | Đọc SLI độc lập, synthetic test có kiểm soát | Thấy tuổi dữ liệu, đo đúng hành trình và nhận biết vùng mù |
-| **T04** | VPN/bastion chính lỗi | Kiểm tra control path | Truy cập qua phương thức quản trị đã duyệt | Xác thực mạnh, đủ quyền, không mở cổng trái phép |
-| **T05** | PAM/JIT lỗi | Có quyền khôi phục trong ngoại lệ | Thử quy trình khẩn theo vai trò và điều kiện | Có phê duyệt/ủy quyền, audit, phạm vi, thu hồi được |
-| **T06** | Region A lỗi | Tiếp tục điều phối và xem telemetry | Công cụ điều phối/quan sát ngoài vùng lỗi | Liên kết và dữ liệu còn dùng được theo phạm vi đã ghi |
-| **T07** | Cloud console lỗi | Đánh giá phương án control path | So sánh API/CLI hoặc đường thay thế và phụ thuộc thật | Không tuyên bố PASS nếu backend control plane cùng lỗi |
-| **T08** | Incident tracker lỗi | Giữ timeline | Mẫu ghi chép dự phòng, thử nhập bù | Không mất người quyết định, timestamp hay nguồn chứng cứ |
-| **T09** | Paging vendor lỗi | Gọi người trực cần thiết | Dùng tuyến liên lạc dự phòng được kiểm soát | Đúng người xác nhận và chuyển giao trách nhiệm |
-| **T10** | SSO + logging cùng lỗi | Khôi phục có kiểm soát | Tabletop giới hạn thao tác và ghi chứng cứ bù | Biết thao tác nào được phép, thao tác nào phải hoãn |
+| **T01** | SSO blocks new sessions | Find runbook and call IC | New responder uses approved backup path | Reaches right docs/contacts without relying on old sessions |
+| **T02** | Main chat won't open | Coordinate across teams | Open backup bridge/channel, assign tasks, log timeline | Shared status, owners, and update cadence intact |
+| **T03** | Central metrics lose ingest | Measure impact | Read independent SLIs, controlled synthetics | Shows data age, measures journey, notes blind spots |
+| **T04** | Main VPN/bastion down | Check control path | Connect via approved alternate admin method | Strong auth, right rights, no unauthorized ports |
+| **T05** | PAM/JIT down | Obtain recovery rights in exception | Test role-scoped emergency workflow | Approval/authority, audit, scope, and revocation work |
+| **T06** | Region A down | Sustain coordination and telemetry | Tools/observability outside failed zone | Links and data usable within documented bounds |
+| **T07** | Cloud console down | Evaluate control path options | Compare API/CLI or alternate path real dependencies | Never mark PASS if backend control plane also fails |
+| **T08** | Incident tracker down | Keep timeline | Backup log template and backfill test | Preserves decision-makers, timestamps, and evidence |
+| **T09** | Paging vendor down | Reach needed on-call staff | Use controlled backup contact route | Right responder ACKs and accepts handoff |
+| **T10** | SSO + logging both down | Controlled recovery | Tabletop bounding actions and compensating evidence | Clear which actions proceed and which wait |
 
-Ma trận là **ví dụ**. Không nên ký duyệt “khả năng sẵn sàng” nếu chỉ thực hiện T01 nhưng các nhánh có nguy cơ lớn khác vẫn **NOT TESTED**.
+This matrix is an **example**. Never sign off "readiness" after passing only T01 while higher-risk branches remain **NOT TESTED**.
 
-### 7.3. Quy tắc chấm trạng thái
+### 7.3. Status Scoring Rules
 
-- **PASS:** Hoàn thành tác vụ theo điều kiện kiểm thử, có bằng chứng đủ để tái hiện và không vi phạm điều kiện an toàn.
-- **PASS WITH LIMITATIONS:** Hoàn thành một phần chức năng nhưng có giới hạn được đánh giá/chấp thuận, ví dụ chỉ đọc được metric tổng hợp thay vì trace chi tiết.
-- **FAIL:** Không đạt điều kiện tối thiểu, sử dụng đường không được phép hoặc không thể kiểm chứng kết quả.
-- **BLOCKED:** Chưa thể thử do điều kiện bên ngoài (chưa có tài khoản thử, vendor không hỗ trợ), có owner và kế hoạch xử lý.
-- **NOT TESTED:** Chưa có bằng chứng; **không** tự tính là PASS.
+- **PASS:** Completed task under test conditions with reproducible evidence and zero safety violations.
+- **PASS WITH LIMITATIONS:** Partially completed with assessed/accepted limits, e.g., reading aggregate metrics instead of detailed traces.
+- **FAIL:** Missed minimum criteria, used unauthorized paths, or could not verify results.
+- **BLOCKED:** Cannot test yet due to external blockers (no test account, vendor unavailable); has owner and resolution plan.
+- **NOT TESTED:** No evidence yet; **never** auto-counted as PASS.
 
-Mỗi kết quả phải kèm ngày, môi trường, danh tính vai trò người thử, trạng thái các phụ thuộc, phiên bản runbook và đường dẫn chứng cứ. **PASS ở staging không tương đương chứng minh production khi SSO production lỗi**; ghi mức độ tương đồng và giới hạn suy rộng.
+Every result must record date, environment, tester role identity, dependency states, runbook version, and evidence links. **Passing in staging does not prove production works when production SSO breaks**; document similarity and extrapolation limits.
 
-## 8. An toàn khi diễn tập và giới hạn của fault injection
+## 8. Drill Safety and Fault-Injection Boundaries
 
-Mục tiêu của bài học là **xác minh khả năng ứng phó**, không tạo thêm incident thật. Phương pháp diễn tập cần tỷ lệ với rủi ro.
+The goal is **verifying response capability**, not causing real outages. Drill methods must stay proportional to risk.
 
-### 8.1. Các mức diễn tập
+### 8.1. Drill Tiers
 
-| Mức | Cách tiến hành | Phù hợp để xác minh | Giới hạn |
+| Tier | Execution method | Good for verifying | Limitations |
 | --- | --- | --- | --- |
-| **Tabletop** | Giả lập kịch bản và quyết định bằng lời/tài liệu | Điều kiện kích hoạt, vai trò, chuyển cấp, quy trình fallback | Không chứng minh dịch vụ/kết nối thật hoạt động |
-| **Walkthrough** | Người trực thực sự tìm tài liệu, gọi route test, mở kênh thử | Discoverability, quyền đọc, link, handoff | Chưa xác minh khôi phục trong tình huống lỗi thật |
-| **Non-destructive technical test** | Truy vấn read-only, test identity/route trong sandbox hoặc phạm vi an toàn | AuthN/AuthZ, API/query, audit, quyền tạm thời | Có thể khác production và phụ thuộc thực |
-| **Controlled game day** | Giả lập suy giảm với phạm vi/giới hạn được duyệt | Quan sát hành vi của quy trình và công cụ khi điều kiện thay đổi | Cần chuẩn bị kỹ, người giám sát, tiêu chí dừng |
-| **Production resilience exercise** | Kiểm thử hạ tầng production với ràng buộc nghiêm ngặt | Một số giả định quan trọng chỉ có thể chứng minh trong môi trường thật | Rủi ro cao, cần phê duyệt, canary, rollback và giám sát liên tục |
+| **Tabletop** | Walk through scenarios and decisions verbally/on paper | Triggers, roles, escalations, fallback workflows | Does not prove live services/connections work |
+| **Walkthrough** | Responders actually look up docs, test routes, open test channels | Discoverability, read access, links, handoffs | Does not verify recovery under live faults |
+| **Non-destructive technical test** | Read-only queries, sandbox or safe-scope identity/route tests | AuthN/AuthZ, APIs/queries, audit, temp rights | May differ from live production dependencies |
+| **Controlled game day** | Simulate degradation within approved bounds/limits | Observe tool and process behavior as conditions shift | Needs thorough prep, observers, stop criteria |
+| **Production resilience exercise** | Test live prod infrastructure under strict constraints | Key assumptions only provable in production | High risk; needs approvals, canary, rollback, active monitoring |
 
-**Không tự ý ngắt SSO/VPN, tắt audit, xóa chứng thực hay phá hoại telemetry production để thử.** Có thể dùng mô phỏng mạng, môi trường test, phương thức kiểm tra read-only, fault injection ở phạm vi được duyệt và tabletop cho các bước không an toàn.
+**Never arbitrarily cut prod SSO/VPN, disable audits, delete credentials, or break prod telemetry to test.** Use network simulations, test environments, read-only checks, approved scoped fault injection, and tabletops for unsafe steps.
 
-### 8.2. Trước khi chạy một game day
+### 8.2. Before Running a Game Day
 
-1. Có **người sở hữu bài test, người duyệt và người giám sát**, liên hệ khẩn ngoài hệ thống bị giả lập lỗi.
-2. Xác định rõ **blast radius được phép**, hệ thống, region, người dùng giả lập, thời gian và những tài nguyên tuyệt đối không chạm tới.
-3. Nêu **giả thuyết** và đầu ra quan sát được, không chỉ “thử cho biết”.
-4. Kiểm tra alert/incident thật không bị bỏ lỡ hoặc bị suppression ngoài ý muốn.
-5. Chuẩn bị cách **dừng test, hoàn tác và xác nhận trạng thái bình thường**.
-6. Bảo đảm các thao tác với dữ liệu thanh toán, quyền riêng tư hoặc an ninh có người có thẩm quyền và quy trình riêng.
-7. Thông báo trước cho các bên liên quan theo chính sách; không tạo nhầm lẫn với sự cố thật.
-8. Chỉ dùng **tài khoản thử và dữ liệu thử** khi có thể; không đặt secrets thực vào tài liệu test.
+1. Assign **test owner, approver, and observer** with emergency contacts outside the simulated failing tool.
+2. Define **permitted blast radius**, systems, regions, test users, duration, and off-limits resources.
+3. State **hypotheses** and observable outputs, not just "let's try and see".
+4. Verify real production alerts/incidents will not be missed or accidentally suppressed.
+5. Prepare ways to **abort, revert, and confirm normal state**.
+6. Ensure actions touching payments, privacy, or security have authorized owners and workflows.
+7. Notify stakeholders per policy; prevent confusion with real outages.
+8. Use **test accounts and test data** wherever possible; keep real secrets out of test docs.
 
-### 8.3. Điều kiện dừng
+### 8.3. Stop Conditions
 
-Dừng bài thử khi xảy ra một trong các tình huống:
+Abort the test immediately if any occur:
 
-- SLI người dùng suy giảm vượt phạm vi được duyệt hoặc ảnh hưởng sang region/tenant thật không dự kiến;
-- Không còn cách quan sát và khôi phục an toàn;
-- Xuất hiện rủi ro mất dữ liệu, giao dịch trùng hoặc truy cập vượt quyền;
-- Logging/cảnh báo an ninh ngừng hoạt động ngoài điều kiện test;
-- Người giám sát hoặc người có quyền ra lệnh dừng không còn liên lạc được;
-- Có incident production độc lập xảy ra, cần trả nguồn lực cho ứng phó thực.
+- User SLIs degrade past approved bounds or spill into unintended live regions/tenants;
+- loss of safe observation and recovery paths;
+- emerging risk of data loss, duplicate transactions, or privilege escalation;
+- security logging/alerting stops outside test parameters;
+- observer or abort-authority becomes unreachable;
+- an unrelated real production incident occurs requiring full team focus.
 
-**Bằng chứng một bài test đã dừng an toàn** quan trọng không kém PASS của chức năng. Ghi trạng thái cuối, quyền đã thu hồi, tài nguyên đã hoàn tác và bất kỳ tác động nào còn tồn.
+**Evidence of a safe test abort** matters as much as a functional PASS. Record final state, revoked rights, reverted resources, and any lingering side effects.
 
-## 9. Bài thử cụ thể: SSO gián đoạn
+## 9. Specific Test: SSO Disruption
 
-### 9.1. Mục tiêu
+### 9.1. Objective
 
-Chứng minh rằng một người trực **không có phiên SSO sẵn từ trước** vẫn có thể tham gia xử lý incident đăng nhập production: tìm owner/IC, xem runbook, truy cập nguồn dữ liệu ảnh hưởng, sử dụng một đường khôi phục được ủy quyền và ghi lại hoạt động.
+Prove that an on-call responder **with no pre-existing SSO session** can still join a production login incident: locate owner/IC, read runbooks, inspect impact data, use an authorized recovery path, and log activity.
 
-**Không cần cố tình làm hỏng SSO thật.** Có thể diễn tập giới hạn tình huống bằng tài khoản/thí nghiệm hoặc môi trường kiểm thử phù hợp; ghi chính xác bước nào chỉ được mô phỏng.
+**No need to intentionally break live SSO.** Simulate constraints using test accounts or suitable test environments; document exactly which steps were simulated.
 
-### 9.2. Các phép kiểm tra
+### 9.2. Verification Steps
 
-| Bước | Tác vụ | Bằng chứng đạt | Dấu hiệu FAIL |
+| Step | Task | Pass evidence | Fail indicator |
 | --- | --- | --- | --- |
-| **1** | Người trực không dùng session cũ, tìm hồ sơ khẩn | Truy cập được bản chỉ mục trong phạm vi cho phép | Chỉ mở được do tab SSO đã đăng nhập sẵn |
-| **2** | Gọi người trực dự phòng hoặc IC | Có xác nhận và thời điểm nhận việc | Danh bạ dự phòng nằm sau chính SSO hỏng |
-| **3** | Thiết lập kênh điều phối | Bridge/kênh thay thế có host và người tham gia | Link có nhưng mọi người phải qua IdP hỏng |
-| **4** | Đọc runbook đã xác minh | Biết phiên bản, giới hạn và người phê duyệt | Bản offline cũ không có điều kiện an toàn |
-| **5** | Xác minh impact | Có nguồn chỉ số đủ mới, thể hiện độ trễ dữ liệu | Dashboard tải giao diện nhưng metric đóng băng |
-| **6** | Kiểm tra quyền khôi phục | Trình diễn luồng AuthN và scope đã duyệt, ưu tiên read-only | Đòi dùng mật khẩu dùng chung, bỏ MFA hoặc cấp root vô hạn |
-| **7** | Ghi audit và kết thúc thử | Có request/session reference, người thực hiện, kết quả, revoke | Mở phiên đặc quyền xong không kiểm tra thu hồi |
-| **8** | Tái nhập trạng thái | Timeline phản ánh những gì làm được/chưa thử | Báo cáo “khôi phục được” dù chưa kiểm tra control path |
+| **1** | On-call without old session locates emergency docs | Accesses index within permitted scope | Only opens via pre-logged-in SSO tab |
+| **2** | Pages backup on-call or IC | Confirmed ACK and takeover timestamp | Backup directory sits behind the broken SSO |
+| **3** | Opens coordination channel | Alternate bridge/channel has host and participants | Link exists yet forces everyone through broken IdP |
+| **4** | Reads verified runbook | Knows version, limits, and approver | Stale offline copy lacks safety preconditions |
+| **5** | Verifies impact | Fresh metric source showing data lag | Dashboard UI loads while metrics freeze |
+| **6** | Checks recovery rights | Demonstrates approved AuthN flow and scope, read-only first | Requires shared passwords, skipping MFA, or unbounded root |
+| **7** | Logs audit and closes test | Request/session ref, actor, outcome, revocation | Opens privileged session without checking revocation |
+| **8** | Reconciles state | Timeline reflects what worked vs. untested | Reports "recoverable" without testing control path |
 
-**Kết quả phải ghi hai chiều:** công cụ nào vẫn dùng được, công cụ nào không; phương án backup nào hoạt động, phương án nào phụ thuộc vòng. Nếu quyền emergency access chỉ được kiểm tra trong sandbox, ghi **TESTED IN SANDBOX**, không thay bằng tuyên bố chắc chắn rằng production đã được kiểm chứng.
+**Record results both ways:** which tools worked vs. failed; which backups held vs. hit circular dependencies. If emergency access ran only in a sandbox, label **TESTED IN SANDBOX** rather than claiming production is verified.
 
-### 9.3. Câu hỏi vận hành
+### 9.3. Operational Questions
 
-- Khi session cũ hết hạn, đường dự phòng có còn hoạt động?
-- Nếu người giữ chứng thực khẩn nghỉ hoặc mất thiết bị, có secondary custody/approver hợp lệ?
-- Audit có thể ghi độc lập với IdP đang lỗi không, hoặc có kiểm soát bù được chấp thuận?
-- Người trực có biết **điều kiện kích hoạt** break-glass thay vì coi nó như lối tắt?
-- Sau khi SSO phục hồi, cách trở về đường thường và thu hồi quyền đặc biệt ra sao?
+- When old sessions expire, do backup paths keep working?
+- If emergency credential custodians are away or lose devices, are valid secondary custodians/approvers ready?
+- Can audits record independently of the failing IdP, or are approved compensating controls ready?
+- Do responders know **break-glass triggers** rather than treating it as a shortcut?
+- Once SSO recovers, how do teams return to normal paths and revoke special rights?
 
-## 10. Bài thử cụ thể: Mất khả năng quan sát
+## 10. Specific Test: Loss of Observability
 
-### 10.1. Khi dashboard xanh không có nghĩa là dịch vụ khỏe
+### 10.1. When a Green Dashboard Does Not Mean Healthy Service
 
-Hệ thống metrics có thể mất ingest, log collector bị cô lập hoặc trace sampling không đại diện cho traffic. Trong những trường hợp này, cần kiểm tra **sức khỏe của chính hệ thống quan sát**:
+Metric pipelines can drop ingest, log collectors can isolate, or trace sampling can misrepresent traffic. In those cases, inspect **the health of observability itself**:
 
-| Kiểm tra | Nội dung |
+| Check | Content |
 | --- | --- |
-| **Freshness** | Timestamp mới nhất của dữ liệu, độ trễ thu thập và độ trễ query |
-| **Coverage** | Region, cluster, version, service và nhóm người dùng nào có số liệu |
-| **Integrity** | Metric có bị ghi trùng, thiếu dữ liệu, thay đổi mẫu số hay drop sample không |
-| **Independent signal** | Synthetic test, edge logs, kết quả nghiệp vụ, phản ánh người dùng hoặc metric từ hệ thống khác |
-| **Actionability** | Dữ liệu đủ để phân cấp ảnh hưởng và kiểm tra hiệu quả biện pháp không |
+| **Freshness** | Latest data timestamp, collection lag, and query lag |
+| **Coverage** | Which regions, clusters, versions, services, and user cohorts have data |
+| **Integrity** | Are metrics duplicated, gapped, shifting denominators, or dropping samples? |
+| **Independent signal** | Synthetic tests, edge logs, business outcomes, user reports, or alternate system metrics |
+| **Actionability** | Enough data to triage impact and verify mitigation effectiveness |
 
-**Không đặt cảnh báo chỉ trên dữ liệu của chính hệ thống đang có thể bị mất.** Khi giám sát bị suy giảm, cần có một tín hiệu sức khỏe của pipeline hoặc kiểm thử độc lập đủ để phát hiện vùng mù.
+**Never place alerts solely inside the very pipeline that might fail.** Under degraded monitoring, maintain a pipeline health signal or independent probe capable of surfacing blind spots.
 
-### 10.2. Chọn phép kiểm chứng thay thế theo mục tiêu
+### 10.2. Picking Alternate Checks by Goal
 
-| Cần xác minh | Nguồn dự phòng khả dĩ | Điều không thể suy ra |
+| What to verify | Possible backup source | What cannot be inferred |
 | --- | --- | --- |
-| Người dùng mở được trang | Synthetic HTTP/client journey từ điểm độc lập | HTTP 200 không chứng minh thanh toán/tạo đơn đúng |
-| Hành trình tạo đơn thành công | Giao dịch tổng hợp an toàn và số liệu nghiệp vụ | Một giao dịch test không đại diện mọi region/tenant |
-| Nhiều vùng bị ảnh hưởng? | Edge hoặc load balancer metrics phân vùng | Không thấy lỗi ở edge chưa chứng minh backend/data đúng |
-| Job nền đang chạy? | Broker age/lag, số sự kiện hoàn tất, kiểm tra business outcome | Queue còn consumer không đồng nghĩa không mất hoặc lặp sự kiện |
-| Dữ liệu nhất quán? | Đối soát có kiểm soát, kiểm tra bản ghi đã cam kết | API báo thành công chưa chứng minh không có giao dịch trùng |
+| Can users load pages? | Synthetic HTTP/client journey from independent vantage point | HTTP 200 does not prove payment/order logic works |
+| Are orders completing? | Safe synthetic transactions and business outcome counts | One test transaction does not cover all regions/tenants |
+| Are multiple regions hit? | Edge or load balancer metrics split by region | Clean edge metrics do not prove backend/DB integrity |
+| Are background jobs running? | Broker age/lag, completed event counts, business outcome checks | Active consumers do not preclude dropped or duplicate events |
+| Is data consistent? | Controlled reconciliation checking committed records | API success does not prove zero duplicate charges |
 
-Một bài diễn tập mất observability cần yêu cầu người trực nói rõ **có thể kết luận điều gì, điều gì vẫn chưa biết**. Nếu không còn nguồn tin cậy để xác nhận an toàn của một thay đổi nguy cơ cao, phải chuyển cấp hoặc tạm dừng theo chính sách.
+An observability-loss drill must require responders to state **what can be concluded vs. what remains unknown**. Without reliable signals to confirm safety of a high-risk edit, pause or escalate per policy.
 
-## 11. Bài thử cụ thể: Mất mạng quản trị hoặc control plane
+## 11. Specific Test: Loss of Admin Network or Control Plane
 
-### 11.1. Những đường đi dễ bị nhầm
+### 11.1. Paths Commonly Confused
 
-Giả sử cloud console không mở được. Người trực thử CLI và CLI báo lỗi API tương tự. **Đây không phải hai đường điều khiển độc lập** nếu cùng backend control plane. Một đường fallback phải được kiểm tra từ **thiết bị, định danh, mạng, API đến quyền**.
+Suppose the cloud console fails to open. The responder tries the CLI and hits the same API error. **These are not two independent control paths** if they hit the same backend control plane. Test backup paths end-to-end across **device, identity, network, API, and permissions**.
 
-Trong một hệ thống Kubernetes:
+In Kubernetes environments:
 
-- Workload có thể đang phục vụ traffic, nhưng không thể tạo pod mới nếu control plane không hoạt động.
-- Đường kết nối trực tiếp tới node có thể không được cho phép hoặc tăng rủi ro an ninh; không tự biến nó thành giải pháp khẩn.
-- GitOps runner có thể đang nằm trong chính cluster hoặc phụ thuộc cloud API bị lỗi.
-- Cấu hình rollback có thể dùng được nhưng dữ liệu mới đã migration khiến phiên bản cũ không an toàn.
+- Workloads may keep serving traffic while new pods cannot schedule if the control plane fails.
+- Direct SSH/node access may be prohibited or increase security risk; never improvise it as an emergency path.
+- GitOps runners may live inside the failing cluster or rely on the broken cloud API.
+- Rollback configs may apply while already-migrated data makes old code unsafe.
 
-### 11.2. Kiểm thử có kiểm soát
+### 11.2. Controlled Testing
 
-1. Chọn một **tác vụ rõ**: quan sát trạng thái deploy hoặc diễn tập rollback trong sandbox.
-2. Vẽ chuỗi phụ thuộc của console, API/CLI, GitOps/CI và đường phê duyệt.
-3. Kiểm tra khi mất DNS hoặc VPN chính, đường điều khiển được phép nào còn truy cập?
-4. Kiểm tra quyền read-only trước và quyền thực thi theo runbook trong phạm vi test.
-5. Đánh giá nếu control plane chính mất, **biện pháp suy giảm khác** (giảm tải qua edge độc lập, tạm dừng phát hành, chuyển hướng traffic đã chuẩn bị) có khả thi hay không.
-6. Xác nhận mọi phương án có **giới hạn an toàn, tính nhất quán dữ liệu và phép kiểm chứng**.
+1. Pick one **explicit task**: inspect deploy state or rehearse rollback in a sandbox.
+2. Diagram dependencies across console, API/CLI, GitOps/CI, and approval paths.
+3. Verify which permitted control paths stay reachable if main DNS or VPN fails.
+4. Test read-only permissions first, then runbook execution within test bounds.
+5. Evaluate whether, if the main control plane drops, **alternate degradation steps** (shedding load at an independent edge, freezing releases, pre-planned traffic shifts) are feasible.
+6. Confirm every option carries **safety bounds, data consistency, and verification checks**.
 
-Một số kịch bản có thể **không có phương án thao tác kỹ thuật an toàn** khi backend quản lý của nhà cung cấp mất. Khi đó kết quả đúng là ghi **giới hạn đã biết**, kích hoạt liên hệ vendor, điều phối ảnh hưởng và tập trung tránh làm sự cố lan rộng, thay vì tự nhận “luôn có đường dự phòng”.
+Some scenarios may have **no safe technical action path** while a provider's management backend is down. In that case, the honest outcome is recording **known limits**, escalating to the vendor, managing impact, and preventing spread—never claiming "we always have a backup".
 
-## 12. Bài thử cụ thể: Công cụ phối hợp và nhật ký không hoạt động
+## 12. Specific Test: Coordination Tools and Logs Unavailable
 
-### 12.1. Kịch bản
+### 12.1. Scenario
 
-Trong major incident, chat chính bị gián đoạn, conference bridge bị chặn do cùng SSO, còn incident tracker không ghi được sự kiện. Các đội kỹ thuật vẫn có quyền quan sát và thao tác.
+During a major incident, main chat fails, the conference bridge is blocked by the same SSO, and the incident tracker stops accepting events. Engineering teams still hold observability and operational rights.
 
-**Mục tiêu:** Duy trì một **người điều phối được xác nhận**, một **kênh liên lạc thay thế**, một **nguồn trạng thái tạm thời** và một **timeline không mất mốc**.
+**Goal:** Maintain one **confirmed coordinator**, one **alternate comms channel**, one **interim status source**, and one **gap-free timeline**.
 
-### 12.2. Thực hành chuyển kênh
+### 12.2. Practicing Channel Failover
 
-| Bước | Hành động | Điều phải xác minh |
+| Step | Action | What to verify |
 | --- | --- | --- |
-| **1** | IC hoặc duty coordinator xác nhận công cụ chính lỗi | Có bằng chứng và thời điểm, không chỉ do một người không vào được |
-| **2** | Kích hoạt bridge/kênh thay thế đã chuẩn bị | Host dự phòng, danh sách người cần có, quyền tham gia phù hợp |
-| **3** | Công bố kênh chính mới theo đường liên hệ được duyệt | Primary/backup và nhóm phụ thuộc đều nhận, ACK/tiếp nhận |
-| **4** | Scribe mở mẫu nhật ký dự phòng được kiểm soát | Có incident ID, timestamp offset, vai trò và nguồn bằng chứng |
-| **5** | Tiếp tục điều phối quyết định | Thay đổi production có owner, phê duyệt, kết quả và rủi ro |
-| **6** | Công cụ chính khôi phục, đối chiếu nhập bù | Không mất dòng timeline; ghi thời điểm gốc và thời điểm nhập bù |
-| **7** | Chốt một nguồn chính, đóng đường tạm | Người tham gia biết dùng kênh nào, dữ liệu nhạy cảm được bảo vệ |
+| **1** | IC or duty coordinator confirms main tools are down | Timestamped evidence, not just one person's network glitch |
+| **2** | Activates prepared alternate bridge/channel | Backup host, attendee list, right join permissions |
+| **3** | Announces new primary channel via approved routes | Primary/backup and dependencies receive and ACK |
+| **4** | Scribe opens controlled backup log template | Incident ID, timezone offsets, roles, evidence sources |
+| **5** | Continues coordinating decisions | Prod edits record owners, approvals, outcomes, risks |
+| **6** | Main tools recover; reconciles and backfills | Zero lost entries; preserves original and backfill timestamps |
+| **7** | Locks one canonical source, closes temp channel | Participants know active channel; sensitive info protected |
 
-**Sai lầm phổ biến:** Mỗi đội tạo một tài liệu timeline tạm khác nhau rồi không ai biết bản nào chuẩn. Cần một **Scribe hoặc người được giao quyền** chịu trách nhiệm thu thập, nhập bù, giải quyết sự kiện trùng và lưu bản gốc theo chính sách.
+**Common mistake:** Each team starts its own temporary timeline doc and nobody knows which is authoritative. Assign one **Scribe or delegated owner** to collect, backfill, deduplicate, and archive originals per policy.
 
-### 12.3. Mẫu nhật ký dự phòng
+### 12.3. Backup Log Template
 
 ~~~markdown
-# Incident tạm: INC-EXAMPLE-2026-31
+# Interim Incident Log: INC-EXAMPLE-2026-31
 
-Nguồn ghi tạm: bản được phê duyệt khi tracker chính không hoạt động
-Thời điểm bắt đầu: 2026-11-20T02:20:00+07:00
-IC: Vai trò duty-incident-commander
-Scribe: Người ghi được phân công
-Kênh điều phối hiện tại: bridge dự phòng đã phê duyệt
-Severity: SEV-2 tạm thời; cần đánh giá lại theo ảnh hưởng
-Impact đã biết: người dùng đăng nhập ở region A thất bại
-Những điều chưa biết: phạm vi theo tenant, thời điểm bắt đầu chính xác
+Interim source: approved backup while main tracker is unavailable
+Start time: 2026-11-20T02:20:00+07:00
+IC: duty-incident-commander role
+Scribe: Assigned recorder
+Current coordination channel: approved backup bridge
+Severity: Provisional SEV-2; re-evaluate by impact
+Known impact: user logins failing in Region A
+Unknowns: per-tenant scope, exact onset time
 
 ## Timeline
-| Occurred at | Recorded at | Loại | Nội dung | Owner | Bằng chứng |
+| Occurred at | Recorded at | Type | Summary | Owner | Evidence |
 | --- | --- | --- | --- | --- | --- |
-| 02:14 ICT | 02:21 ICT | Observation | Login success giảm | On-call | SLI nguồn B |
-| 02:18 ICT | 02:21 ICT | Decision | Tuyên bố incident | IC | Policy record |
-| 02:24 ICT | 02:24 ICT | Action | Chuyển bridge dự phòng | Coordinator | Kênh test ID |
+| 02:14 ICT | 02:21 ICT | Observation | Login success dropped | On-call | SLI source B |
+| 02:18 ICT | 02:21 ICT | Decision | Declared incident | IC | Policy record |
+| 02:24 ICT | 02:24 ICT | Action | Switched to backup bridge | Coordinator | Test channel ID |
 
-## Các việc còn mở
-| Việc | Người nhận | Mốc phản hồi | Rủi ro |
+## Open Items
+| Task | Assignee | Check-in time | Risk |
 | --- | --- | --- | --- |
-| Kiểm tra quyền khôi phục | IAM on-call | 02:30 ICT | Không mở quyền rộng |
-| Xác minh ảnh hưởng người dùng | Identity on-call | 02:30 ICT | Dữ liệu region chưa đầy đủ |
+| Check recovery permissions | IAM on-call | 02:30 ICT | Do not open broad rights |
+| Verify user impact | Identity on-call | 02:30 ICT | Incomplete regional data |
 
-Nhập bù vào incident tracker sau khi công cụ chính khôi phục; giữ timestamp gốc.
+Backfill into incident tracker once main tool recovers; preserve original timestamps.
 ~~~
 
-Mẫu không chứa secrets hay dữ liệu cá nhân. Nếu phải tạm ghi offline, cần bảo vệ thiết bị/tệp và chuyển vào kho đúng quyền. **Ghi tạm không tương đương audit API đầy đủ**; phải nêu rõ giới hạn nguồn chứng cứ.
+The template holds no secrets or personal data. If forced offline temporarily, protect the device/file and move it into a permissioned store. **Interim logs do not equal full API auditing**; note evidence limitations explicitly.
 
-## 13. Giữ kiểm soát an ninh trong chế độ khẩn
+## 13. Maintaining Security Controls in Emergency Mode
 
-Khả năng truy cập công cụ là điều kiện khôi phục, nhưng không được đạt bằng cách tạo một điểm yếu không kiểm soát.
+Tool accessibility enables recovery, yet must never create an uncontrolled security hole.
 
-### 13.1. Các kiểm soát phải được chứng minh
+### 13.1. Controls That Must Be Proven
 
-| Rủi ro | Điều cần kiểm thử |
+| Risk | What to test |
 | --- | --- |
-| **Tài khoản khẩn không có người quản lý** | Có owner, approver dự phòng và đường custody rõ |
-| **Dùng chung chứng thực** | Có thể xác định người thực sự sử dụng và không chuyển token qua chat |
-| **Mất xác thực mạnh** | Còn phương thức AuthN độc lập, đủ an toàn và đã đăng ký |
-| **Quyền vượt phạm vi** | Role chỉ đủ tài nguyên/khả năng cần thiết hoặc có kiểm soát bù được phê duyệt |
-| **Không có audit** | Có log trực tiếp hoặc cơ chế chứng cứ bù cùng quy trình nhập/đối chiếu |
-| **Không thu hồi quyền** | Có cách đóng phiên, revoke và rotate khi policy yêu cầu |
-| **Runbook dự phòng chứa bí mật** | Snapshot được bảo vệ, tài liệu không chứa mật khẩu/OTP/khóa API |
-| **Vendor tham gia kênh rộng** | Có quyền theo mục đích và phạm vi, bridge riêng nếu cần |
+| **Unmanaged emergency accounts** | Defined owner, backup approver, and clear custody |
+| **Shared credentials** | Attributable individual actor; no tokens pasted in chat |
+| **Lost strong AuthN** | Independent, secure, registered backup AuthN method |
+| **Over-scoped permissions** | Role restricted to needed resources/actions or approved compensating checks |
+| **Missing audit** | Direct logs or compensating evidence workflow plus backfill/reconciliation |
+| **Unrevoked access** | Session termination, revocation, and rotation per policy |
+| **Backup runbooks leaking secrets** | Protected snapshots containing zero passwords/OTPs/API keys |
+| **Vendors in broad channels** | Purpose-scoped access and dedicated bridge if needed |
 
-**Không thực hiện kiểm thử bằng việc phát tán thông tin đăng nhập thật hoặc cố vượt MFA.** Với break-glass, diễn tập phải do IAM/Security và owner cho phép; tốt nhất kiểm tra read-only hoặc trong môi trường an toàn với cơ chế tương đương.
+**Never test by broadcasting live credentials or trying to defeat MFA.** Break-glass drills require IAM/Security and owner approval; prefer read-only checks or safe equivalent sandboxes.
 
-### 13.2. Khi công cụ ghi audit cũng lỗi
+### 13.2. When Audit Tools Also Fail
 
-Chính sách phải định nghĩa:
+Policy must specify:
 
-- Những thao tác nào **không được làm** nếu thiếu khả năng truy vết tối thiểu.
-- Những hành động phục hồi thiết yếu nào có **ủy quyền trước và kiểm soát bù**.
-- Ai ghi bằng chứng bổ sung, timestamp, người làm, tài nguyên và kết quả.
-- Khi telemetry/audit trở lại, ai đối chiếu sự kiện để phát hiện khác biệt.
-- Thời hạn hậu kiểm, thu hồi quyền và xử lý phát hiện bất thường.
+- Which actions are **prohibited** without minimum traceability.
+- Which essential recovery steps carry **pre-authorization and compensating controls**.
+- Who logs backup evidence, timestamps, actors, resources, and outcomes.
+- Once telemetry/audit returns, who reconciles events for discrepancies.
+- Deadlines for post-use review, revocation, and anomaly follow-up.
 
-Không ghi kết luận “không có thay đổi bất thường” nếu trong thời gian đó audit hoàn toàn không có dữ liệu. Ghi **mức chắc chắn thực tế** và các khoảng trống còn lại.
+Never write "no anomalous changes occurred" if audit data was completely absent during that window. Record **actual certainty levels** and remaining gaps.
 
-## 14. Bản ghi kiểm thử và bằng chứng nghiệm thu
+## 14. Test Records and Acceptance Evidence
 
-### 14.1. Một bản ghi có cấu trúc
+### 14.1. Structured Test Record
 
-YAML sau là **định dạng minh họa**, không phải schema bắt buộc của hệ thống quản lý game day.
+The YAML below is an **illustrative format**, not a mandatory schema for any game-day tool.
 
 ~~~yaml
 test_id: access-when-sso-down-001
-title: Kiem tra bo cong cu ung pho khi SSO khong cap session moi
+title: Verify response toolset when SSO stops issuing new sessions
 version: "1.0-example"
 owner_team: reliability-operations
 reviewers:
@@ -606,195 +606,195 @@ result:
   follow_up_due: null
 ~~~
 
-Các trường như **independent contact path** và **fresh user impact evidence** chỉ được đánh dấu đạt khi **thử thực tế theo điều kiện đã mô tả**, không chỉ vì có liên kết trong tài liệu.
+Fields like **independent contact path** and **fresh user impact evidence** only pass after **live verification under stated preconditions**, never merely because a link sits in a doc.
 
-### 14.2. Ví dụ bảng kết quả
+### 14.2. Example Result Table
 
-| ID | Kết quả giả định | Bằng chứng | Giới hạn / hành động |
+| ID | Hypothetical outcome | Evidence | Limitations / actions |
 | --- | --- | --- | --- |
-| T01 — SSO lỗi | **FAIL** | Người trực mới không mở được runbook vì snapshot dự phòng nằm sau SSO | Tạo đường đọc dự phòng có kiểm soát và chạy lại |
-| T02 — Chat lỗi | **PASS** | IC và hai đội tham gia bridge thay thế, timeline được ghi | Kiểm tra lại quyền host định kỳ |
-| T03 — Metrics lỗi | **PASS WITH LIMITATIONS** | Synthetic login hoạt động nhưng không có dữ liệu về một nhóm tenant | Bổ sung nguồn đo cho phân đoạn bị thiếu |
-| T05 — PAM lỗi | **BLOCKED** | Chưa có tài khoản thử được IAM duyệt | IAM owner chuẩn bị bài thử có giới hạn và chốt lịch |
-| T08 — Tracker lỗi | **PASS** | Nhật ký tạm được nhập bù, mốc sự kiện còn nguyên | Kiểm tra audit của bản nhập bù |
+| T01 — SSO down | **FAIL** | New responder could not open runbook because backup snapshot sat behind SSO | Build controlled backup read path and re-test |
+| T02 — Chat down | **PASS** | IC and two teams joined alternate bridge, timeline logged | Periodically re-check host permissions |
+| T03 — Metrics down | **PASS WITH LIMITATIONS** | Synthetic login ran, yet lacked data for one tenant cohort | Add measurement for missing segment |
+| T05 — PAM down | **BLOCKED** | Test account not yet approved by IAM | IAM owner prepares scoped test and sets date |
+| T08 — Tracker down | **PASS** | Interim log backfilled cleanly, timestamps intact | Verify backfill audit trail |
 
-Đây là **kết quả ví dụ**, không chứng nhận một hệ thống thật. Cần giữ dữ liệu FAIL/BLOCKED/NOT TESTED và quản lý action item, không ẩn chúng khỏi báo cáo readiness.
+These are **sample results**, not certifying any live system. Keep FAIL/BLOCKED/NOT TESTED items visible and track follow-ups instead of hiding them from readiness reports.
 
-## 15. Diễn tập tích hợp: một sự cố làm sản phẩm và công cụ cùng suy giảm
+## 15. Integrated Drill: One Outage Degrades Product and Tools Together
 
-### 15.1. Bối cảnh
+### 15.1. Context
 
-Nền tảng đặt lịch khám gồm Appointment API, Identity, Slot Database, Payment Adapter, Notification Worker và một dashboard tập trung. **Identity production** dùng chung với SSO nội bộ. Lúc 09:05 tại region A, người dùng đăng nhập thất bại tăng. Người trực nhận được page trên điện thoại nhưng:
+A medical booking platform has Appointment API, Identity, Slot Database, Payment Adapter, Notification Worker, and a central dashboard. **Production Identity** shares internal SSO. At 09:05 in Region A, user login failures spike. On-call gets paged on mobile, yet:
 
-- Dashboard và incident tracker yêu cầu đăng nhập lại qua SSO.
-- Trang runbook nằm trên wiki cùng IdP.
-- Cloud console yêu cầu SSO và JIT từ PAM nội bộ.
-- Công cụ synthetic ở một region khác vẫn phát được tín hiệu, nhưng chưa đo toàn bộ tenant.
-- Một kênh họp dự phòng tồn tại, song người trực mới chưa từng thử đăng nhập/được mời.
+- Dashboards and the incident tracker demand fresh SSO login.
+- Runbook pages sit on a wiki behind the same IdP.
+- Cloud console requires SSO and JIT from internal PAM.
+- A synthetic probe in another region still emits signals, though it misses some tenants.
+- A backup bridge exists, yet the new responder was never invited or tested logging in.
 
-### 15.2. Vai trò và kịch bản inject
+### 15.2. Roles and Inject Script
 
-| Inject | Thời điểm bài tập | Câu hỏi buộc phải trả lời |
+| Inject | Exercise time | Mandatory questions |
 | --- | --- | --- |
-| **A — Báo động** | 09:05 | Alert còn đến đúng primary/backup không; ai nhận điều phối ban đầu? |
-| **B — Mất phiên mới** | 09:07 | Người trực mới không có session cũ sẽ lấy runbook ở đâu? |
-| **C — Kênh chat không mở** | 09:09 | Ai kích hoạt bridge thay thế, ai là host/host dự phòng và Scribe? |
-| **D — Số liệu chưa đầy đủ** | 09:12 | SLI nào vẫn đáng tin; tenant/region nào là vùng mù? |
-| **E — PAM không cấp JIT** | 09:15 | Đường quyền khẩn có thỏa điều kiện và độc lập với SSO không? |
-| **F — Đề xuất failover** | 09:18 | Dữ liệu vùng dự phòng có sẵn sàng? Ai phê duyệt, điều kiện dừng? |
-| **G — Tracker khôi phục** | 09:25 | Ai nhập bù nhật ký, giữ thời điểm gốc, xử lý những dòng trùng? |
-| **H — SLI phục hồi** | 09:33 | Người dùng đã đăng nhập lại được chưa; còn session/token lỗi hay backlog? |
-| **I — Đóng phiên khẩn** | 09:40 | Quyền đặc biệt đã revoke/rotate theo policy và audit đầy đủ chưa? |
+| **A — Alert** | 09:05 | Do alerts still reach primary/backup; who takes initial coordination? |
+| **B — Lost new sessions** | 09:07 | Without an old session, where does the new responder get runbooks? |
+| **C — Chat won't open** | 09:09 | Who triggers the backup bridge, who acts as host/backup host and Scribe? |
+| **D — Partial telemetry** | 09:12 | Which SLIs remain trustworthy; which tenants/regions are blind spots? |
+| **E — PAM won't grant JIT** | 09:15 | Does the emergency path meet conditions and stay independent of SSO? |
+| **F — Failover proposed** | 09:18 | Is backup region data ready? Who approves, what are stop conditions? |
+| **G — Tracker recovers** | 09:25 | Who backfills logs, keeps original times, resolves duplicates? |
+| **H — SLI recovers** | 09:33 | Can users log in again; any lingering broken sessions/tokens or backlogs? |
+| **I — Close emergency session** | 09:40 | Are special rights revoked/rotated per policy with full audit? |
 
-Các mốc và tỷ lệ trong bài tập là giả định. Không cần tạo lỗi thực trên hệ thống y tế/production để hoàn thành bài; có thể dùng tabletop kết hợp tài khoản thử, công cụ dự phòng và truy vấn an toàn.
+Timestamps and figures are hypothetical. No real outage on medical/production systems is needed; combine tabletops with test accounts, backup tools, and safe queries.
 
-### 15.3. Kết quả mong đợi
+### 15.3. Expected Outcomes
 
-Một nhóm hoàn thành tốt sẽ:
+A well-performing team will:
 
-1. Tuyên bố hoặc đánh giá incident theo **tác động người dùng**, không vì không mở được một dashboard mà tự suy severity.
-2. Giữ **một IC, một kênh chính, một nơi ghi timeline**, kể cả khi chuyển công cụ.
-3. Dùng nguồn telemetry độc lập nhưng **ghi vùng mù** và yêu cầu kiểm chứng bổ sung.
-4. Không tự coi CLI hay break-glass là phương án an toàn khi chưa kiểm thử quyền, backend và audit.
-5. Chọn phương án giảm thiểu phù hợp runbook, ràng buộc dữ liệu và thẩm quyền.
-6. Xác nhận đăng nhập người dùng đầu-cuối, không chỉ endpoint healthcheck.
-7. Thu hồi quyền đặc biệt, nhập bù nhật ký, báo cáo hạn chế và giao owner cải tiến.
+1. Declare or triage based on **user impact**, not automatically guessing severity because a dashboard won't open.
+2. Maintain **one IC, one main channel, one timeline**, even while switching tools.
+3. Use independent telemetry while **documenting blind spots** and requesting extra checks.
+4. Never assume CLI or break-glass is safe without verifying rights, backends, and audit.
+5. Pick mitigations matching runbooks, data bounds, and authority.
+6. Verify end-to-end user logins, not just healthcheck endpoints.
+7. Revoke special rights, backfill logs, report limits, and assign improvement owners.
 
-### 15.4. Ví dụ kết luận diễn tập
+### 15.4. Example Drill Summary
 
-> **Phạm vi đã thử:** Lỗi tạo phiên SSO mới trong môi trường kiểm soát. Pager và bridge dự phòng hoạt động; người trực mới truy cập runbook dự phòng thành công. Dữ liệu synthetic đủ kiểm chứng luồng đăng nhập mẫu nhưng chưa bao phủ tenant doanh nghiệp. Đường JIT chưa được thử khi PAM thật gián đoạn; do đó năng lực control path được xếp **NOT TESTED** cho kịch bản này. IAM chịu trách nhiệm thiết kế bài thử tiếp theo; nhóm observability bổ sung phép đo tenant. Không có thay đổi production được thực hiện.
+> **Tested scope:** New SSO session creation failure in a controlled environment. Pager and backup bridge worked; new responder successfully opened the backup runbook. Synthetic data verified sample login flows yet missed enterprise tenants. JIT paths were not tested under real PAM loss; therefore control-path readiness is rated **NOT TESTED** for this scenario. IAM owns designing the follow-up test; observability will add tenant coverage. Zero production changes were executed.
 
-Một kết luận **có giới hạn minh bạch** hữu ích hơn một chứng nhận “hệ thống dự phòng hoạt động 100%” thiếu bằng chứng.
+A summary with **transparent limits** beats an unverified claim that "backup systems work 100%".
 
-## 16. Chỉ số sẵn sàng và báo cáo cho Incident Command
+## 16. Readiness Metrics and Reporting to Incident Command
 
-### 16.1. Chỉ số định lượng
+### 16.1. Quantitative Metrics
 
-| Chỉ số | Định nghĩa tham khảo | Điều cần tránh |
+| Metric | Reference definition | What to avoid |
 | --- | --- | --- |
-| **Critical-task coverage** | Số tác vụ ứng phó tối thiểu có đường kiểm thử đạt / tổng tác vụ quan trọng | Đếm số công cụ thay vì tác vụ |
-| **Independent-path coverage** | Tác vụ có đường thay thế đã xác nhận không cùng điểm lỗi theo kịch bản / tổng tác vụ cần backup | Tin rằng khác vendor tức là độc lập |
-| **Time to first usable signal** | Từ khi phát hiện/tuyên bố tới lúc có nguồn đo impact đủ mới | Chỉ đo thời gian mở dashboard |
-| **Time to coordination** | Từ tuyên bố đến khi IC/owner có một trạng thái chung và kênh hoạt động | Tính lúc tạo phòng nhưng không ai vào được |
-| **Time to authorized action** | Từ lúc xác định nhu cầu thao tác tới khi người có quyền và dữ kiện đủ an toàn để hành động | Đề cao tốc độ bằng mọi giá, bỏ audit |
-| **Fallback test pass rate** | Bài test đạt theo mục tiêu / bài test đã thực hiện, tách rõ NOT TESTED | Loại FAIL khỏi mẫu số hoặc gộp PASS có giới hạn |
-| **Stale-data detection** | Lần mất ingest được người trực nhận biết đúng / tổng tình huống thử | Mặc định dashboard có trang tải là khỏe |
-| **Audit and revoke completion** | Phiên khẩn có audit/thu hồi được xác minh / tổng phiên được mở | Coi đóng incident là đã đóng session |
-| **Handoff fidelity** | Các mốc/việc quan trọng được giữ đúng khi chuyển kênh/ca | Chỉ kiểm tra danh sách người tham dự |
-| **Time to restore tools** | Thời gian phục hồi chức năng công cụ vận hành đã suy giảm | Nhầm phục hồi công cụ với phục hồi người dùng |
+| **Critical-task coverage** | Minimum response tasks with passing tested paths / total critical tasks | Counting tools instead of tasks |
+| **Independent-path coverage** | Tasks with confirmed non-SPOF backups for scenario / total tasks needing backup | Assuming different vendor equals independent |
+| **Time to first usable signal** | From detection/declaration to fresh impact signal | Measuring only dashboard load time |
+| **Time to coordination** | From declaration to IC/owners sharing one live status and channel | Counting room creation before anyone can join |
+| **Time to authorized action** | From identifying need to authorized actor holding safe evidence to act | Chasing speed at all costs by skipping audit |
+| **Fallback test pass rate** | Passing tests / executed tests, separating NOT TESTED | Dropping FAILs or lumping limited passes |
+| **Stale-data detection** | Ingest drops spotted accurately by on-call / total test prompts | Assuming a loaded dashboard page is healthy |
+| **Audit & revoke completion** | Emergency sessions with verified audit/revocation / total opened sessions | Equating incident closure with session closure |
+| **Handoff fidelity** | Milestones/tasks preserved across channel/shift swaps / total handoffs | Checking attendance lists alone |
+| **Time to restore tools** | Recovery duration of degraded operational tooling | Confusing tool recovery with user recovery |
 
-**Time to authorized action** phải báo cùng với **độ đúng quyền, kết quả kiểm chứng và giới hạn an toàn**, tránh tạo động lực mở sẵn quyền cao nhất để đạt KPI nhanh.
+Report **time to authorized action** alongside **permission accuracy, verification outcomes, and safety bounds**, avoiding pressure to leave max rights permanently open just to game speed metrics.
 
-### 16.2. Cách báo cáo readiness
+### 16.2. How to Report Readiness
 
-Một báo cáo ngắn cho owner và IC nên có:
+A concise brief for owners and ICs should cover:
 
-- **Nhóm dịch vụ/hành trình và môi trường** được thử.
-- **Kịch bản mất phụ thuộc** và giả định điều kiện.
-- **Các tác vụ PASS, PASS WITH LIMITATIONS, FAIL, BLOCKED, NOT TESTED**.
-- **Thời điểm kiểm thử và bằng chứng** (không công bố bí mật).
-- **Khoảng trống lớn nhất ảnh hưởng khả năng khôi phục**, mức tác động và các biện pháp tạm thời.
-- **Action item có owner, hạn, điều kiện nghiệm thu lại**.
+- **Covered services/journeys and environments** tested.
+- **Simulated dependency outages** and condition assumptions.
+- **Tasks rated PASS, PASS WITH LIMITATIONS, FAIL, BLOCKED, NOT TESTED**.
+- **Test dates and evidence** (publishing zero secrets).
+- **Largest gaps hurting recovery**, impact levels, and interim workarounds.
+- **Action items with owners, due dates, and re-acceptance criteria**.
 
-Không nên báo “đã kiểm thử DR” nếu thực tế chỉ thử link runbook. Khả năng truy cập công cụ là **một lớp của readiness**, không thay thế thử nghiệm failover, khôi phục dữ liệu, bảo đảm tính đúng đắn hoặc quyền truyền thông.
+Never report "DR tested" if only runbook links were checked. Tool accessibility is **one readiness layer**, not a substitute for testing failover, data recovery, correctness guarantees, or comms authority.
 
-## 17. Duy trì kết quả sau mỗi thay đổi
+## 17. Sustaining Results After Every Change
 
-Khả năng truy cập dự phòng có thể hỏng sau một thay đổi tưởng như nhỏ: bật SSO mới cho một wiki, chuyển tài khoản owner, đổi nhà cung cấp paging, thay cấu hình VPN hoặc đổi region lưu log. Vì vậy cần quy tắc **kiểm thử lại theo sự kiện**.
+Backup accessibility can break after seemingly minor changes: enabling new SSO on a wiki, changing owner accounts, switching paging vendors, tweaking VPN configs, or moving log storage regions. Enforce **event-driven re-testing**.
 
-| Thay đổi | Nguy cơ mới | Bài kiểm tra cần thực hiện |
+| Change | New risk | Test to run |
 | --- | --- | --- |
-| Đổi IdP/MFA/PAM | Đường khẩn phụ thuộc xác thực mới | Không dùng session cũ, thử tài khoản/đường dự phòng |
-| Chuyển wiki/runbook | Offline snapshot lỗi thời, link không mở | Tìm tài liệu theo service ID và kiểm tra phiên bản |
-| Thay alert route/on-call | Page đến nhầm người hoặc không ACK | Page test, backup, route khi công cụ chính lỗi |
-| Chuyển cloud region | Công cụ/telemetry cùng nằm trong vùng lỗi | Kiểm tra failure domain và quyền tại vùng dự phòng |
-| Đổi log collector/metrics | Mất hoặc trễ dữ liệu mà không rõ | Freshness, independent signal, synthetic journey |
-| Thêm phương thức thanh toán | Kịch bản recovery cần dữ liệu/đội mới | Kiểm thử đối soát, quyền và phụ thuộc vendor |
-| Đổi CI/CD hoặc GitOps | Khôi phục rollback phụ thuộc runner mới | Thử đường thao tác, quyền, audit và phiên bản |
-| Thay đổi quyền/nhân sự | Không ai được phê duyệt hoặc giữ tài khoản khẩn | Kiểm tra role, approver dự phòng, custody và revoke |
+| Change IdP / MFA / PAM | Emergency path tied to new auth | Drop old sessions; test backup accounts/paths |
+| Migrate wiki / runbooks | Stale offline snapshots, broken links | Look up docs by service ID and verify versions |
+| Change alert routes / on-call | Pages hit wrong people or miss ACKs | Test pages, backups, and routes when primary tools fail |
+| Move cloud region | Tools/telemetry share failing region | Verify failure domains and backup-region rights |
+| Change log collectors / metrics | Silent data loss or lag | Freshness, independent signals, synthetic journeys |
+| Add payment method | Recovery needs new data/teams | Test reconciliation, rights, and vendor dependencies |
+| Change CI/CD or GitOps | Rollback tied to new runners | Test execution path, rights, audit, and versions |
+| Change permissions / staff | Missing approvers or emergency custodians | Check roles, backup approvers, custody, and revoke |
 
-Ngoài kiểm thử theo thay đổi, đội có thể thực hiện **tabletop định kỳ và diễn tập kỹ thuật theo mức rủi ro**. Lịch 30/90/180 ngày nếu được dùng chỉ là ví dụ; chu kỳ thật dựa trên tốc độ thay đổi, hậu quả gián đoạn và yêu cầu quản trị.
+Alongside change-triggered tests, run **periodic tabletops and risk-scaled technical drills**. Intervals like 30/90/180 days are examples only; real schedules depend on change velocity, outage consequences, and governance needs.
 
-Sau incident hoặc game day:
+After an incident or game day:
 
-1. So sánh **đường dự kiến trên sơ đồ** với **đường thực sự dùng được**.
-2. Xác định điểm chậm do tìm công cụ, AuthN, AuthZ, dữ liệu trễ, thiếu phê duyệt hay thiếu người.
-3. Tách **lỗi quan sát** khỏi **thiếu khả năng thao tác** và **quy trình chuyển cấp**.
-4. Viết postmortem không đổ lỗi; không quy kết cá nhân vì một bước chỉ có trên giấy.
-5. Giao hành động cải tiến, cập nhật runbook/ma trận test, rồi **kiểm tra lại đúng kịch bản đã FAIL**.
+1. Compare the **planned diagram path** with the **actually usable path**.
+2. Pinpoint delays from tool lookup, AuthN, AuthZ, stale data, missing approvals, or staffing.
+3. Separate **observability gaps** from **execution-path gaps** and **escalation workflows**.
+4. Run a blameless postmortem; never blame individuals for paper-only steps.
+5. Assign improvements, update runbooks/test matrices, and **re-test the exact FAILED scenario**.
 
-## 18. Sai lầm phổ biến
+## 18. Common Mistakes
 
-1. **Chỉ thử mở URL:** Không kiểm tra xác thực, quyền, dữ liệu mới và khả năng hành động. Cần thử theo tác vụ đầu-cuối.
-2. **Dùng phiên đăng nhập cũ để chứng minh SSO dự phòng:** Khi session hết hạn, người trực mới có thể vẫn bị khóa. Phải thử đúng điều kiện mất phiên mới.
-3. **Gọi CLI là phương án thay thế cho cloud console:** Nếu cùng API/control plane, lỗi vẫn xảy ra. Phân tích backend và failure domain.
-4. **Cho rằng hai sản phẩm khác hãng luôn độc lập:** Có thể dùng chung DNS, cloud region hoặc IdP. Kiểm tra chuỗi phụ thuộc thực.
-5. **Tài liệu dự phòng không có người cập nhật:** Link vẫn tồn tại nhưng lệnh và điều kiện an toàn đã cũ. Ghi phiên bản, owner và chu kỳ review.
-6. **Dùng tài khoản admin thường trực để tránh chậm phê duyệt:** Tăng rủi ro bị chiếm quyền và thao tác nhầm. Dùng quyền tối thiểu, JIT hoặc break-glass được kiểm soát.
-7. **Nhầm giao diện có số liệu với số liệu đủ mới:** Kết luận khôi phục từ metric đứng yên. Đo freshness, coverage và independent signal.
-8. **Chỉ diễn tập failover ứng dụng mà không thử đường phê duyệt:** Trong incident, không ai có quyền thực thi. Thử cả identity, quyền và audit.
-9. **Cố thử outage production không kiểm soát:** Tạo tác động khách hàng và làm mất khả năng khôi phục. Chọn mức test phù hợp, có stop condition.
-10. **Dùng bridge dự phòng nhưng không có nhật ký:** Quyết định bị mất khi công cụ chính phục hồi. Có Scribe, timestamp và nhập bù.
-11. **Không thu hồi quyền sau bài test:** Phiên khẩn vẫn mở, tạo bề mặt tấn công. Cần kiểm tra revoke và rotation theo policy.
-12. **Đánh dấu PASS cho các bước chưa thử:** Tạo cảm giác an toàn giả. Dùng BLOCKED/NOT TESTED và owner kế hoạch thử tiếp.
-13. **Chỉ kiểm tra tài khoản của kiến trúc sư hệ thống:** Người trực mới hoặc ca cuối tuần có quyền khác. Dùng persona/ca đại diện.
-14. **Chỉ đo khả dụng của công cụ, không đo outcome người dùng:** Có thể làm việc được trên console nhưng không khôi phục dịch vụ. Phải xác nhận SLI, dữ liệu và backlog.
-15. **Quy lỗi cá nhân vì quy trình khẩn không dùng được:** Làm người trực ngại báo khoảng trống. Cải thiện kiến trúc, tài liệu, đào tạo và quyền dự phòng.
+1. **Testing only URL opens:** Ignores AuthN, AuthZ, fresh data, and actionable tasks. Test end-to-end tasks.
+2. **Using old sessions to prove SSO backups:** Once sessions expire, incoming shifts remain locked out. Test with zero prior sessions.
+3. **Treating CLI as backup to cloud console:** If they hit the same API/control plane, both break together. Trace backends and failure domains.
+4. **Assuming two vendors are automatically independent:** They may share DNS, cloud regions, or IdPs. Trace real dependency chains.
+5. **Leaving backup docs unowned:** Links survive while commands and safety rules rot. Track versions, owners, and review cycles.
+6. **Using standing admin accounts to skip approval lag:** Raises compromise and mistake risks. Use least privilege, JIT, or controlled break-glass.
+7. **Confusing populated charts with fresh metrics:** Declaring recovery from frozen graphs. Verify freshness, coverage, and independent signals.
+8. **Drilling app failover without testing approvals:** Nobody can execute during real outages. Test identity, rights, and audit together.
+9. **Running uncontrolled production fault tests:** Causes customer outages and breaks recovery. Pick safe tiers with explicit stop conditions.
+10. **Using backup bridges without logs:** Decisions vanish when main tools return. Keep a Scribe, timestamps, and backfill rules.
+11. **Forgetting to revoke post-test rights:** Lingering privileged sessions expand attack surface. Verify revocation and policy-mandated rotation.
+12. **Marking untested steps as PASS:** Breeds false confidence. Mark BLOCKED/NOT TESTED with assigned follow-up owners.
+13. **Testing only with the architect's account:** Newcomers or weekend shifts hold different rights. Test using representative personas.
+14. **Measuring tool uptime instead of user outcomes:** Consoles work while user journeys stay broken. Verify SLIs, data, and backlogs.
+15. **Blaming individuals when emergency workflows fail:** Discourages reporting gaps. Fix architecture, docs, training, and backup rights.
 
-## 19. Bài tập thực hành
+## 19. Practical Exercise
 
-**Bối cảnh:** Một nền tảng bán vé có dịch vụ Login, Booking, Payment Adapter, Ticket Issuer và Notification Worker. Đội DevOps có pager, chat, incident tracker, dashboard, wiki runbook, hệ thống CI/CD, cloud console, PAM và vault. Các công cụ đều đăng nhập qua SSO; dashboard còn phụ thuộc collector ở region A; CI runner nằm ở cluster ứng dụng; Ticket Issuer dùng KMS để ký vé.
+**Context:** A ticketing platform has Login, Booking, Payment Adapter, Ticket Issuer, and Notification Worker. DevOps uses pager, chat, incident tracker, dashboards, wiki runbooks, CI/CD, cloud console, PAM, and vault. Everything authenticates via SSO; dashboards also rely on a collector in Region A; CI runners sit inside the app cluster; Ticket Issuer calls KMS to sign tickets.
 
-Trong một chiến dịch bán vé, giả sử xảy ra các sự kiện:
+During a ticket sale campaign, assume these events occur:
 
-- **A:** Login và SSO nội bộ cùng lỗi; ca trực mới chưa có session cũ.
-- **B:** Collector metric region A dừng, dashboard vẫn hiển thị dữ liệu trước đó.
-- **C:** CI runner không chạy được vì cluster cần khôi phục cũng đang lỗi.
-- **D:** Pager vendor hoạt động chập chờn; một người trực đã ACK nhưng không vào được PAM.
-- **E:** KMS không phục vụ yêu cầu ký vé; backend Booking vẫn trả HTTP 202 Accepted.
-- **F:** Chat và tracker khôi phục sau 20 phút dùng cầu họp/nhật ký tạm.
+- **A:** Login and internal SSO fail together; incoming shift holds no old sessions.
+- **B:** Region A metric collector stops; dashboards keep displaying earlier values.
+- **C:** CI runner cannot run because the cluster needing recovery is itself failing.
+- **D:** Paging vendor behaves intermittently; one responder ACKs yet cannot enter PAM.
+- **E:** KMS rejects ticket-signing requests; Booking backend keeps returning HTTP 202 Accepted.
+- **F:** Chat and tracker recover after 20 minutes on backup bridges/interim logs.
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Vẽ **đồ thị phụ thuộc** của ít nhất tám công cụ/nguồn vận hành. Đánh dấu điểm lỗi chung và quan hệ vòng.
-2. Lập bảng **tác vụ tối thiểu → đường chính → đường dự phòng → owner → bằng chứng kiểm tra** cho paging, runbook, telemetry, thao tác khôi phục và nhật ký.
-3. Viết ba test case có **failure condition, persona, steps, acceptance criteria, stop condition và evidence** cho A, B và C.
-4. Giải thích tại sao một phiên SSO đã đăng nhập từ hôm trước **không chứng minh** đường truy cập khẩn ở A đạt yêu cầu.
-5. Với B, đề xuất hai nguồn tín hiệu khác có thể kiểm tra sức khỏe thật và cách nhận biết giới hạn dữ liệu.
-6. Với C, cho biết vì sao thử “rollback bằng CLI” có thể vẫn thất bại; nêu điều kiện để ghi **FAIL hoặc NOT TESTED** thay vì hứa có phương án khôi phục.
-7. Với D, phân biệt **đã ACK**, **đã tiếp nhận điều tra**, **đã có quyền** và **đã thực hiện biện pháp**; thiết kế tuyến chuyển cấp hợp lệ.
-8. Với E, xác định tiêu chí kết quả người dùng cuối cùng: vé có được phát hành/ký hợp lệ trong thời hạn hay không, không chỉ có HTTP 202.
-9. Với F, trình bày cách **nhập bù timeline, giữ mốc thời gian gốc và kiểm tra bản ghi trùng**.
-10. Xây dựng tabletop 30 phút có inject, người chủ trì, người ghi, phạm vi an toàn và ba hành động cải tiến có owner/hạn/nghiệm thu lại.
+1. Draw a **dependency graph** covering at least eight operational tools/sources. Highlight common-mode points and circular dependencies.
+2. Build a table **minimum task → primary path → backup path → owner → verification evidence** for paging, runbooks, telemetry, recovery execution, and logging.
+3. Write three test cases with **failure condition, persona, steps, acceptance criteria, stop condition, and evidence** for A, B, and C.
+4. Explain why an SSO session logged in from the previous day **does not prove** emergency access passes in A.
+5. For B, propose two alternate signals to verify true health and explain how to spot data limits.
+6. For C, show why "rollback via CLI" might still fail; state criteria for recording **FAIL or NOT TESTED** rather than promising recovery readiness.
+7. For D, distinguish **ACKed**, **engaged**, **authorized**, and **mitigated**; design a valid escalation path.
+8. For E, define end-user outcome criteria: whether valid tickets are issued/signed within SLA, not merely HTTP 202.
+9. For F, describe **timeline backfill, preserving original timestamps, and duplicate-entry checks**.
+10. Design a 30-minute tabletop with injects, moderator, scribe, safety bounds, and three improvement actions with owners/due dates/re-acceptance criteria.
 
-**Gợi ý đối chiếu:**
+**Comparison hints:**
 
-- Bằng chứng truy cập công cụ phải đi tới mức **dữ liệu đúng và thao tác có thể kiểm chứng**, không dừng ở đăng nhập.
-- SSO và CI runner đặt trong cùng miền lỗi với sản phẩm là **common-mode dependency** cần xử lý ngay từ thiết kế.
-- Khi chưa kiểm chứng CLI/runner/permission trong bối cảnh control plane hỏng, không được đánh dấu PASS.
-- Nếu hệ thống ký vé không hoạt động thì luồng “vé hợp lệ được phát hành” chưa thành công dù API đã chấp nhận yêu cầu.
-- Khi phải dùng quyền khẩn, cơ chế AuthN/AuthZ, phê duyệt, audit, revoke và quyền dữ liệu vẫn có hiệu lực.
-- Nếu mất một nguồn metric, phải ghi vùng mù và **không tuyên bố đã khôi phục hoàn toàn** chỉ vì dashboard còn xanh.
+- Evidence of tool accessibility must reach **accurate data and verifiable action**, not stop at login.
+- Putting SSO and CI runners inside the same failure domain as the product creates **common-mode dependencies** requiring design fixes.
+- Without verifying CLI/runners/permissions under control-plane failure, never mark PASS.
+- If ticket signing is down, the "valid ticket issued" journey is failing even when APIs accept requests.
+- Even under emergency access, AuthN/AuthZ, approvals, audit, revocation, and data controls remain binding.
+- When one metric source fails, note blind spots and **never declare full recovery** just because dashboards look green.
 
-## 20. Checklist nghiệm thu khả năng truy cập công cụ khi gián đoạn
+## 20. Acceptance Checklist for Tool Accessibility During Outages
 
-- [ ] Xác định được **tác vụ ứng phó tối thiểu** theo hành trình người dùng và rủi ro dịch vụ.
-- [ ] Mỗi tác vụ có **đường chính, đường dự phòng, owner và điều kiện kích hoạt**.
-- [ ] Đã vẽ **phụ thuộc giữa SSO, DNS, VPN, PAM, vault, cloud control plane, observability, pager, chat, tracker và runbook**.
-- [ ] Đã nhận diện **common-mode failure** và xác minh mức độc lập thật của đường dự phòng.
-- [ ] Người trực mới có thể **tìm đúng tài liệu và danh bạ** khi không có phiên đăng nhập cũ.
-- [ ] Có phép kiểm tra **kết nối, xác thực, đủ quyền, dữ liệu còn mới, tác vụ hữu dụng và audit**.
-- [ ] Đường truy cập khẩn tuân theo **phê duyệt, xác thực mạnh, scope, thời hạn, giám sát và thu hồi**; không chia sẻ secrets.
-- [ ] Có khả năng **gọi primary/backup và IC**, mở kênh/bridge dự phòng nếu hệ thống phối hợp chính lỗi.
-- [ ] Có nguồn quan sát thay thế để đánh giá **ảnh hưởng người dùng và tính đúng đắn kết quả**, nêu rõ các vùng mù.
-- [ ] Không coi **CLI, công cụ thứ hai hoặc snapshot runbook** là độc lập nếu vẫn dùng chung hạ tầng lỗi.
-- [ ] Bài test có **mục tiêu, giả định, phạm vi, role, acceptance criteria, stop condition và bằng chứng**.
-- [ ] Diễn tập không gây gián đoạn ngoài phạm vi phê duyệt; có **người ra lệnh dừng và phương án hoàn tác**.
-- [ ] Kết quả được ghi trung thực thành **PASS, PASS WITH LIMITATIONS, FAIL, BLOCKED hoặc NOT TESTED**.
-- [ ] Có mẫu **nhật ký dự phòng**, người ghi, timestamp có timezone và quy trình nhập bù khi công cụ chính trở lại.
-- [ ] Sau kiểm thử, các **quyền/tài khoản/phiên đặc biệt** được thu hồi và hậu kiểm đúng chính sách.
-- [ ] Tiêu chí khôi phục không chỉ là công cụ hoạt động lại mà còn là **hành trình người dùng, dữ liệu, queue/backlog và phân đoạn ảnh hưởng**.
-- [ ] Có lịch kiểm thử theo thay đổi và theo rủi ro; action item có **owner, hạn và bước nghiệm thu lại**.
-- [ ] Các phát hiện được đưa vào **runbook, bản đồ phụ thuộc, chính sách ứng phó và postmortem không đổ lỗi**.
+- [ ] Defined **minimum response tasks** aligned to user journeys and service risks.
+- [ ] Every task has a **primary path, backup path, owner, and activation criteria**.
+- [ ] Mapped **dependencies across SSO, DNS, VPN, PAM, vault, cloud control plane, observability, pager, chat, tracker, and runbooks**.
+- [ ] Identified **common-mode failures** and verified true independence of backup paths.
+- [ ] Newcomers can **find the right docs and directories** with zero pre-existing login sessions.
+- [ ] Tests verify **connectivity, authentication, sufficient rights, fresh data, usable actions, and audit**.
+- [ ] Emergency paths enforce **approval, strong AuthN, scope, expiration, monitoring, and revocation**; zero secret sharing.
+- [ ] Can **page primary/backup and IC**, and spin up backup channels/bridges if main collaboration tools fail.
+- [ ] Alternate observability sources assess **user impact and outcome correctness**, explicitly noting blind spots.
+- [ ] Never treat **CLI, a second tool, or runbook snapshots** as independent if they share failing infrastructure.
+- [ ] Tests define **goals, assumptions, scope, roles, acceptance criteria, stop conditions, and evidence**.
+- [ ] Drills avoid unapproved disruption; include **abort authority and revert plans**.
+- [ ] Outcomes recorded honestly as **PASS, PASS WITH LIMITATIONS, FAIL, BLOCKED, or NOT TESTED**.
+- [ ] Exists a **backup log template**, scribe, timezone-aware timestamps, and backfill process when primary tools return.
+- [ ] Post-test, **special privileges/accounts/sessions** are revoked and audited per policy.
+- [ ] Recovery criteria cover not just tools returning, but **user journeys, data, queues/backlogs, and affected segments**.
+- [ ] Change-driven and risk-scaled test schedules exist; action items have **owners, due dates, and re-verification steps**.
+- [ ] Findings feed into **runbooks, dependency maps, response policies, and blameless postmortems**.
 
-**Ghi nhớ:** Sự sẵn sàng không được chứng minh bằng số công cụ dự phòng hay số tài khoản quản trị đã tạo. Nó được chứng minh khi, **trong một tình huống gián đoạn đã mô tả rõ**, đội vẫn có thể **phát hiện → gọi người → phối hợp → đọc dữ kiện đáng tin → có quyền hợp lệ → giảm thiểu an toàn → xác minh khôi phục → lưu chứng cứ và thu hồi quyền**. Những giới hạn chưa kiểm thử phải được công khai để Incident Command ra quyết định dựa trên thực tế thay vì một cảm giác an toàn giả.
+**Key takeaway:** Readiness is not proven by counting backup tools or admin accounts created. It is proven when, **under a clearly specified outage scenario**, the team can still **detect → page → coordinate → read trustworthy facts → obtain valid rights → mitigate safely → verify recovery → preserve evidence and revoke access**. Unverified limits must remain visible so Incident Command decides on reality rather than a false sense of security.

@@ -1,78 +1,78 @@
-# Vai trò của Jinja2 trong biểu thức và mẫu cấu hình Ansible
+# The Role of Jinja2 in Ansible Expressions and Configuration Templates
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao Ansible cần **Jinja2** để biến cùng một playbook thành cấu hình phù hợp cho từng host và môi trường.
-- Phân biệt **biểu thức Jinja2** dùng trong giá trị biến, tham số module và điều kiện với **tệp template `.j2`** dùng để tạo nội dung tệp hoàn chỉnh.
-- Đọc và sử dụng ba loại dấu phân cách `{{ ... }}`, `{% ... %}` và `{# ... #}`; áp dụng filter, test, điều kiện và vòng lặp ở mức phù hợp.
-- Hiểu dữ liệu template lấy từ inventory, `group_vars`, `host_vars`, role và facts; hiểu việc render template thường xảy ra ở **control node**.
-- Tạo một ví dụ có thể thực hành: cùng một template tạo cấu hình JSON khác nhau cho hai máy nhưng vẫn giữ kết quả ổn định khi chạy lại.
-- Kiểm tra trước thay đổi, phát hiện lỗi biến/kiểu dữ liệu, tránh làm lộ bí mật và phân biệt kết xuất đúng cú pháp với cấu hình ứng dụng đúng ngữ nghĩa.
+- Explain why Ansible needs **Jinja2** to turn the same playbook into configurations tailored to each host and environment.
+- Distinguish between **Jinja2 expressions** used in variable values, module parameters, and conditionals, and **`.j2` template files** used to generate complete file contents.
+- Read and use the three delimiter types `{{ ... }}`, `{% ... %}`, and `{# ... #}`; apply filters, tests, conditionals, and loops appropriately.
+- Understand how template data is sourced from inventory, `group_vars`, `host_vars`, roles, and facts; understand that template rendering typically occurs on the **control node**.
+- Build a hands-on example: a single template generating different JSON configurations for two hosts while preserving idempotent results across re-runs.
+- Preview changes, detect variable/type errors, avoid exposing secrets, and distinguish syntactically valid output from semantically valid application configuration.
 
-## 1. Vì sao Jinja2 xuất hiện trong Ansible?
+## 1. Why Does Jinja2 Exist in Ansible?
 
-Một nhóm DevOps quản lý nhiều máy chủ thường cần giống nhau về **cách cấu hình**, nhưng khác nhau ở **giá trị cấu hình**. Chẳng hạn:
+A DevOps team managing multiple servers often needs the same **configuration structure**, but different **configuration values**. For example:
 
-| Thuộc tính | Máy `web01` | Máy `web02` |
+| Attribute | Host `web01` | Host `web02` |
 | --- | --- | --- |
-| Môi trường | `dev` | `dev` |
-| Tên logic | `web01` | `web02` |
-| Cổng ứng dụng | `8080` | `8080` |
-| Danh sách backend | Lấy từ biến của nhóm `web` | Lấy từ cùng biến của nhóm `web` |
-| Tên node hiển thị trong cấu hình | `web01` | `web02` |
+| Environment | `dev` | `dev` |
+| Logical name | `web01` | `web02` |
+| Application port | `8080` | `8080` |
+| Backend list | Read from `web` group variables | Read from the same `web` group variables |
+| Node name shown in config | `web01` | `web02` |
 
-Nếu tạo riêng một file cấu hình cho từng máy, nội dung sẽ bị sao chép và dễ sai lệch. Nếu ghi cứng các giá trị này trong playbook, việc đổi môi trường từ `dev` sang `production` có thể kéo theo sửa nhiều task.
+If you create a separate configuration file for each server, content gets duplicated and easily drifts. If you hardcode these values in the playbook, switching environments from `dev` to `production` can require editing many tasks.
 
-**Jinja2 là công cụ kết xuất biểu thức và template** giúp Ansible lấy dữ liệu từ biến rồi tạo ra giá trị hoặc tệp cấu hình phù hợp với từng host. Phần “cách làm” nằm trong playbook, role hoặc template; phần “dữ liệu” có thể nằm trong inventory, biến theo nhóm/máy hoặc các nguồn được Ansible cung cấp.
+**Jinja2 is an expression and template rendering engine** that lets Ansible take data from variables and produce values or configuration files tailored to each host. The "how-to" logic lives in the playbook, role, or template; the "data" can live in the inventory, group/host variables, or other sources provided by Ansible.
 
-Ví dụ đơn giản:
+Simple example:
 
 ```jinja2
-Máy đang quản lý: {{ inventory_hostname }}
+Managed host: {{ inventory_hostname }}
 ```
 
-Trên `web01`, kết quả có thể là:
+On `web01`, the result would be:
 
 ```text
-Máy đang quản lý: web01
+Managed host: web01
 ```
 
-Cùng một câu biểu thức khi áp dụng cho `web02` sẽ thành `Máy đang quản lý: web02`. `inventory_hostname` là biến đặc biệt của Ansible đại diện cho **tên host trong inventory**; nó không nhất thiết trùng DNS hoặc địa chỉ `ansible_host` dùng để kết nối.
+The same expression applied to `web02` becomes `Managed host: web02`. `inventory_hostname` is a special Ansible variable representing the **host name in the inventory**; it does not necessarily match DNS or the `ansible_host` address used for connecting.
 
-### 1.1. Vai trò của Jinja2 trong luồng tự động hóa
+### 1.1. The Role of Jinja2 in the Automation Flow
 
 ```mermaid
 flowchart LR
-    A["Inventory và group_vars/host_vars"] --> C["Biến của host hiện tại"]
-    B["Playbook / role / .j2"] --> D["Bộ kết xuất Jinja2 trên control node"]
+    A["Inventory and group_vars/host_vars"] --> C["Variables of current host"]
+    B["Playbook / role / .j2"] --> D["Jinja2 renderer on control node"]
     C --> D
-    D --> E["Giá trị tham số module hoặc nội dung tệp"]
-    E --> F["Module Ansible áp dụng lên managed node"]
-    F --> G["Trạng thái cấu hình mong muốn"]
+    D --> E["Module parameter values or file content"]
+    E --> F["Ansible module applies to managed node"]
+    F --> G["Desired configuration state"]
 ```
 
-Ansible thường kết xuất Jinja2 ở **control node** trước khi truyền tham số hoặc nội dung cần thiết sang managed node. Với module `ansible.builtin.template`, file `.j2` được xử lý từ phía Ansible, sau đó nội dung kết xuất được chuyển và áp dụng trên máy đích.
+Ansible typically renders Jinja2 on the **control node** before passing the required parameters or content to the managed node. With the `ansible.builtin.template` module, the `.j2` file is processed on the Ansible side, and then the rendered content is transferred and applied on the target machine.
 
-Điều này quan trọng vì:
+This matters because:
 
-- Máy đích **không cần cài Jinja2** chỉ để nhận tệp từ module `template`. Trong mô hình Linux thông thường, các module Ansible vẫn có thể cần **Python** trên managed node.
-- Một biểu thức dùng `lookup(...)` hoặc đọc biến môi trường thông qua lookup có thể chạy trên **control node**, không phải tự động đọc tệp hay biến môi trường ở managed node.
-- Cùng một template được render **theo ngữ cảnh từng host**: giá trị `group_vars`, `host_vars`, facts và biến đặc biệt có thể khác nhau.
+- Target machines **do not need Jinja2 installed** just to receive a file from the `template` module. In a standard Linux setup, Ansible modules may still require **Python** on the managed node.
+- An expression using `lookup(...)` or reading environment variables via lookup may execute on the **control node**, rather than automatically reading files or environment variables on the managed node.
+- The same template is rendered **per-host context**: values from `group_vars`, `host_vars`, facts, and special variables can differ.
 
-## 2. Ba dấu phân cách cơ bản của Jinja2
+## 2. Three Basic Jinja2 Delimiters
 
-| Cú pháp | Vai trò | Ví dụ |
+| Syntax | Role | Example |
 | --- | --- | --- |
-| `{{ expression }}` | Đánh giá biểu thức và chèn giá trị vào kết quả | `{{ app_port }}` |
-| `{% statement %}` | Câu lệnh điều khiển template như `if`, `for` | `{% if app_enabled %}` |
-| `{# comment #}` | Chú thích trong template, không xuất hiện trong kết quả | `{# Chú thích của tác giả #}` |
+| `{{ expression }}` | Evaluates an expression and inserts its value into the output | `{{ app_port }}` |
+| `{% statement %}` | Template control statements such as `if`, `for` | `{% if app_enabled %}` |
+| `{# comment #}` | Template comment, omitted from the output | `{# Author note #}` |
 
-Ví dụ:
+Example:
 
 ```jinja2
-{# Tạo thông tin cho từng máy #}
+{# Generate info for each host #}
 Node: {{ inventory_hostname }}
 {% if app_enabled %}
 Application: enabled
@@ -81,18 +81,18 @@ Application: disabled
 {% endif %}
 ```
 
-Nếu `app_enabled` là boolean `true` và tên host là `web01`, phần nội dung quan trọng được tạo sẽ tương đương:
+If `app_enabled` is boolean `true` and the hostname is `web01`, the rendered content will be equivalent to:
 
 ```text
 Node: web01
 Application: enabled
 ```
 
-Jinja2 còn hỗ trợ truy cập thuộc tính, khóa dictionary, toán tử và các bộ lọc. Tuy nhiên, khả năng được dùng ở một vị trí cụ thể còn phụ thuộc **ngữ cảnh Ansible**: biểu thức đặt trong `when` có quy tắc viết khác với biểu thức nằm giữa một đoạn văn bản template.
+Jinja2 also supports attribute access, dictionary keys, operators, and filters. However, what is allowed in a given spot also depends on the **Ansible context**: an expression placed inside `when` follows different syntax rules than an expression inside plain template text.
 
-### 2.1. Truy cập dictionary và list
+### 2.1. Accessing Dictionaries and Lists
 
-Giả sử có biến:
+Suppose you have the variable:
 
 ```yaml
 app:
@@ -104,7 +104,7 @@ app:
     - api02
 ```
 
-Một số biểu thức thường gặp:
+Common expressions:
 
 ```jinja2
 {{ app.name }}
@@ -113,55 +113,55 @@ Một số biểu thức thường gặp:
 {{ app.backends | length }}
 ```
 
-Kết quả theo thứ tự là `edge-api`, `8080`, `api01` và `2`. Với khóa có tên đặc biệt, trùng tên phương thức của dictionary hoặc do dữ liệu bên ngoài cung cấp, cách truy cập `dict['key']` thường rõ ràng hơn `dict.key`.
+The results, in order, are `edge-api`, `8080`, `api01`, and `2`. For keys with special names, names that collide with dictionary methods, or data from external sources, bracket access `dict['key']` is usually clearer than `dict.key`.
 
-Không nên truy cập một khóa có thể thiếu mà không có chính sách dự phòng. Nếu dữ liệu cần thiết để chạy dịch vụ, nên **báo lỗi và kiểm tra schema** thay vì im lặng thay bằng giá trị bất kỳ.
+Avoid accessing a potentially missing key without a fallback policy. If data is required to run the service, **fail with an error and validate the schema** rather than silently substituting an arbitrary value.
 
-## 3. Biểu thức Jinja2 trong playbook khác gì tệp template?
+## 3. How Do Jinja2 Expressions in Playbooks Differ from Template Files?
 
-Jinja2 được dùng ở hai mức thường gặp.
+Jinja2 is used at two common levels.
 
-### 3.1. Mức biểu thức: tạo giá trị cho tham số task
+### 3.1. Expression Level: Generating Values for Task Parameters
 
-Ví dụ playbook có biến:
+Example playbook with variables:
 
 ```yaml
 ---
-- name: Minh họa giá trị động trong task
+- name: Demonstrate dynamic values in tasks
   hosts: web
   gather_facts: false
   vars:
     deployment_environment: dev
   tasks:
-    - name: Tạo thư mục theo môi trường
+    - name: Create directory for the environment
       ansible.builtin.file:
         path: "/srv/apps/{{ deployment_environment }}"
         state: directory
         mode: "0755"
       become: true
 
-    - name: Hiển thị tên node
+    - name: Display node name
       ansible.builtin.debug:
-        msg: "Đang xử lý {{ inventory_hostname }}"
+        msg: "Processing {{ inventory_hostname }}"
 ```
 
-Ở đây, `path` và `msg` là **tham số của module**, được Ansible kết xuất thành chuỗi chứa giá trị của host hiện tại. Không cần tạo file `.j2` cho một vài giá trị như thế này.
+Here, `path` and `msg` are **module parameters**, which Ansible renders into strings containing the values for the current host. There is no need to create a `.j2` file for just a couple of values like this.
 
-Đặt giá trị YAML bắt đầu bằng `{{ ... }}` trong dấu nháy:
+Quote YAML values that begin with `{{ ... }}`:
 
 ```yaml
-# Đúng, YAML phân tích được:
+# Correct, parseable by YAML:
 dest: "{{ app_directory }}/config.yml"
 ```
 
-Nếu để nguyên biểu thức ở đầu giá trị không có dấu nháy, parser YAML có thể diễn giải các ký tự `{` như cấu trúc YAML và báo lỗi. Bên trong tên tệp hay chuỗi phức tạp, dùng dấu nháy cũng giúp người đọc nhận diện ranh giới của giá trị.
+If an expression at the start of a value is left unquoted, the YAML parser may interpret the `{` characters as YAML syntax and raise an error. Inside filenames or complex strings, quoting also helps readers see the boundaries of the value.
 
-### 3.2. Mức template: tạo cả nội dung tệp cấu hình
+### 3.2. Template Level: Generating Complete Configuration File Content
 
-Với file cấu hình dài, module phù hợp là `ansible.builtin.template`:
+For longer configuration files, the appropriate module is `ansible.builtin.template`:
 
 ```yaml
-- name: Kết xuất cấu hình ứng dụng
+- name: Render application configuration
   ansible.builtin.template:
     src: app-config.json.j2
     dest: /etc/myapp/config.json
@@ -170,37 +170,37 @@ Với file cấu hình dài, module phù hợp là `ansible.builtin.template`:
     mode: "0644"
 ```
 
-Trong ví dụ, `src` là nguồn template mà Ansible tìm trên **control node** theo quy tắc đường dẫn của playbook/role; `dest` là đường dẫn tệp được tạo trên **managed node**.
+In this example, `src` is the template source that Ansible locates on the **control node** according to playbook/role path rules; `dest` is the file path created on the **managed node**.
 
-So sánh:
+Comparison:
 
-| Nhu cầu | Cách thường dùng |
+| Need | Common Approach |
 | --- | --- |
-| Giá trị đường dẫn, tên gói, thông điệp, điều kiện của task | Biểu thức Jinja2 trong playbook |
-| Tệp nội dung giống nhau trên mọi host, không cần thay biến | `ansible.builtin.copy` |
-| Tệp dài có giá trị khác theo host/môi trường, có `if` hoặc `for` | `ansible.builtin.template` với file `.j2` |
-| Cần sinh dữ liệu cấu trúc YAML/JSON từ dictionary | Template kết hợp các filter serialize như `to_json`/`to_nice_yaml` |
+| Paths, package names, messages, task conditionals | Jinja2 expressions in the playbook |
+| Files with identical content on all hosts, no variable substitution | `ansible.builtin.copy` |
+| Longer files with host/environment-specific values, using `if` or `for` | `ansible.builtin.template` with a `.j2` file |
+| Generating structured YAML/JSON data from a dictionary | Template combined with serialization filters like `to_json`/`to_nice_yaml` |
 
-Một file có đuôi `.j2` là **quy ước đặt tên** dễ hiểu, không phải bắt buộc về mặt cú pháp để module `template` hoạt động. Đặt đuôi này giúp người review nhận ra file sẽ được render trước khi chép tới máy.
+The `.j2` file extension is a **naming convention** for readability, not a syntactic requirement for the `template` module to work. Using this extension helps reviewers recognize that the file will be rendered before being copied to hosts.
 
-## 4. Filters, tests và phép biến đổi dữ liệu
+## 4. Filters, Tests, and Data Transformations
 
-Một **filter** nhận giá trị ở bên trái dấu `|` rồi biến đổi, định dạng hoặc chọn lọc. Một **test** kiểm tra điều kiện bằng cú pháp `is` hoặc `is not`.
+A **filter** takes the value on the left of `|` and transforms, formats, or selects from it. A **test** checks a condition using `is` or `is not`.
 
-| Biểu thức | Ý nghĩa | Lưu ý |
+| Expression | Meaning | Notes |
 | --- | --- | --- |
-| `{{ app_name | upper }}` | Chuyển chuỗi thành chữ hoa | Phù hợp nhãn hiển thị, hiếm khi dùng tùy tiện cho tên dịch vụ |
-| `{{ app_port | int }}` | Chuyển giá trị thành số nguyên | Cần kiểm tra miền giá trị hợp lệ, không dùng làm validate toàn diện |
-| `{{ backends | length }}` | Đếm số phần tử | Đảm bảo đầu vào là list hoặc kiểu có độ dài phù hợp |
-| `{{ labels | join(',') }}` | Ghép các phần tử thành một chuỗi | Thứ tự các phần tử có ý nghĩa |
-| `{{ timeout | default(30) }}` | Dùng `30` khi biến chưa được định nghĩa | Không tự thay `0` hoặc `false` đã định nghĩa |
-| `{{ app_enabled | bool }}` | Chuyển sang boolean theo cơ chế Ansible | Hữu ích nếu biến đến từ nguồn chuỗi, cần nguồn dữ liệu nhất quán |
-| `{{ app_config | to_nice_yaml }}` | Kết xuất dữ liệu dưới dạng YAML | Chú ý quyền đọc file đích và thông tin nhạy cảm |
-| `{{ app_name | to_json }}` | Serialize thành chuỗi JSON có nháy/escape hợp lệ | Thích hợp tạo JSON, hạn chế lỗi khi tên có dấu nháy |
-| `app_port is defined` | Kiểm tra biến đã có giá trị được định nghĩa hay chưa | Dùng trong `when` hoặc `assert` |
-| `app_enabled is boolean` | Kiểm tra kiểu dữ liệu có phải boolean | Phù hợp kiểm tra schema trước khi ghi file |
+| `{{ app_name | upper }}` | Converts string to uppercase | Suitable for display labels; rarely used arbitrarily for service names |
+| `{{ app_port | int }}` | Converts value to integer | Requires valid range checks; not a substitute for full validation |
+| `{{ backends | length }}` | Counts elements | Ensure input is a list or a type with a meaningful length |
+| `{{ labels | join(',') }}` | Joins elements into a single string | Element order matters |
+| `{{ timeout | default(30) }}` | Uses `30` when variable is undefined | Does not automatically replace defined `0` or `false` |
+| `{{ app_enabled | bool }}` | Converts to boolean using Ansible rules | Useful if variable comes from a string source; ensure consistent data sources |
+| `{{ app_config | to_nice_yaml }}` | Renders data as YAML | Watch target file permissions and sensitive information |
+| `{{ app_name | to_json }}` | Serializes into a valid quoted/escaped JSON string | Ideal for generating JSON; prevents errors when names contain quotes |
+| `app_port is defined` | Checks whether a variable has a defined value | Used in `when` or `assert` |
+| `app_enabled is boolean` | Checks whether the data type is boolean | Suitable for schema checks before writing files |
 
-Ví dụ:
+Example:
 
 ```yaml
 vars:
@@ -209,11 +209,11 @@ vars:
   app_enabled: true
 
 tasks:
-  - name: In thông điệp dùng filter
+  - name: Print message using filters
     ansible.builtin.debug:
       msg: "{{ app_name | upper }}:{{ app_port | int }}"
 
-  - name: Kiểm tra cổng nằm trong khoảng hợp lệ
+  - name: Check that port is within valid range
     ansible.builtin.assert:
       that:
         - app_port is number
@@ -221,47 +221,47 @@ tasks:
         - app_port <= 65535
 ```
 
-Đoạn trên minh họa phần `vars`/`tasks` thuộc một play; muốn chạy thực tế phải đặt trong play có `hosts`. Filter chuyển kiểu **không thay thế kiểm tra kiểu và miền giá trị**. Ví dụ, `int` có thể nhận đầu vào không mong đợi; dùng `assert` khi cấu hình phải tuân thủ schema nghiêm ngặt.
+The snippet above illustrates the `vars`/`tasks` sections of a play; to run it in practice, place it inside a play with `hosts`. Type-casting filters **do not replace type and range validation**. For instance, `int` can accept unexpected input; use `assert` when configuration must adhere to a strict schema.
 
-### 4.1. `default` và giá trị rỗng không giống nhau
+### 4.1. `default` and Empty Values Are Not the Same
 
 ```jinja2
 {{ optional_timeout | default(30) }}
 {{ optional_timeout | default(30, true) }}
 ```
 
-- Với mặc định `default(30)`, giá trị dự phòng được dùng nếu biến **không được định nghĩa**.
-- Với `default(30, true)`, các giá trị *falsy* như `0`, `false` hoặc chuỗi rỗng cũng có thể bị thay bằng `30`.
+- With the default `default(30)`, the fallback value is used if the variable is **undefined**.
+- With `default(30, true)`, *falsy* values such as `0`, `false`, or an empty string can also be replaced with `30`.
 
-Trong cấu hình hạ tầng, `0` hoặc `false` đôi khi có ý nghĩa rất cụ thể, ví dụ **tắt** một chức năng. Vì thế không nên chọn tham số thứ hai `true` nếu muốn giữ nguyên giá trị hợp lệ đã khai báo.
+In infrastructure configuration, `0` or `false` sometimes carries a very specific meaning, such as **disabling** a feature. Therefore, do not pass the second parameter `true` if you want to preserve valid declared values.
 
-### 4.2. Điều kiện `when` không cần cặp `{{ }}`
+### 4.2. `when` Conditionals Do Not Need `{{ }}`
 
-Trong playbook, điều kiện được đánh giá trực tiếp là biểu thức Jinja2:
+In playbooks, conditionals are evaluated directly as Jinja2 expressions:
 
 ```yaml
-- name: Chỉ chạy khi chức năng được bật
+- name: Run only when the feature is enabled
   ansible.builtin.debug:
-    msg: "Ứng dụng đang bật"
+    msg: "Application is enabled"
   when: app_enabled | bool
 ```
 
-Tránh viết:
+Avoid writing:
 
 ```yaml
-# Không khuyến khích: đặt dấu {{ }} bên trong when
+# Discouraged: putting {{ }} inside when
 when: "{{ app_enabled }}"
 ```
 
-`when` là trường diễn giải điều kiện, vì vậy cách viết trực tiếp `when: app_enabled | bool` rõ nghĩa hơn và tránh cảnh báo kiểu “conditional statements should not include jinja2 templating delimiters”.
+`when` is a conditional evaluation field, so writing `when: app_enabled | bool` directly is clearer and avoids warnings such as "conditional statements should not include jinja2 templating delimiters".
 
-Tương tự, các điều kiện của `failed_when`, `changed_when` và nhiều trường điều kiện khác nhận biểu thức trực tiếp; hãy kiểm tra ngữ cảnh của từng keyword thay vì cố gắng thêm `{{ }}` khắp nơi.
+Similarly, `failed_when`, `changed_when`, and several other conditional fields take expressions directly; check the context of each keyword instead of putting `{{ }}` everywhere.
 
-## 5. Câu lệnh `if` và `for` trong template
+## 5. `if` and `for` Statements in Templates
 
-Một file template có thể chọn nhánh hoặc tạo nhiều dòng từ list.
+A template file can branch or generate multiple lines from a list.
 
-Giả sử dữ liệu:
+Suppose the data is:
 
 ```yaml
 web_enabled: true
@@ -272,7 +272,7 @@ web_backends:
     port: 8080
 ```
 
-Template minh họa `upstream.conf.j2`:
+Illustrative template `upstream.conf.j2`:
 
 ```jinja2
 {% if web_enabled %}
@@ -282,11 +282,11 @@ upstream app_backend {
 {% endfor %}
 }
 {% else %}
-# Backend đã tắt theo cấu hình của môi trường
+# Backends disabled per environment configuration
 {% endif %}
 ```
 
-Kết quả khi `web_enabled=true`:
+Result when `web_enabled=true`:
 
 ```nginx
 upstream app_backend {
@@ -295,13 +295,13 @@ upstream app_backend {
 }
 ```
 
-Đây là **đoạn cấu hình Nginx minh họa**, chưa phải file Nginx hoàn chỉnh hoặc cấu hình site có thể chạy độc lập. Khi đưa vào ứng dụng thật phải xác nhận vị trí include, syntax, tên upstream, cổng, DNS và yêu cầu reload dịch vụ.
+This is an **illustrative Nginx configuration snippet**, not a complete Nginx file or standalone runnable site config. When deploying to a real application, verify the include location, syntax, upstream name, ports, DNS, and service reload requirements.
 
-Không nên đẩy quá nhiều logic nghiệp vụ vào `if`/`for` trong template. Nếu điều kiện lồng nhau dày đặc hoặc cần ghép dữ liệu phức tạp, hãy chuẩn hóa và kiểm tra dữ liệu trong biến/task, rồi để template thực hiện vai trò chính là **kết xuất**.
+Avoid pushing too much business logic into `if`/`for` inside templates. If conditionals are deeply nested or require complex data merging, normalize and validate the data in variables/tasks, and let the template focus on its primary role of **rendering**.
 
-### 5.1. Kiểm soát khoảng trắng và dòng trống
+### 5.1. Controlling Whitespace and Blank Lines
 
-Jinja2 hỗ trợ các dấu `-` ở ranh giới block, ví dụ:
+Jinja2 supports `-` markers on block boundaries, for example:
 
 ```jinja2
 {% for item in items -%}
@@ -309,15 +309,15 @@ name={{ item }}
 {% endfor -%}
 ```
 
-Dấu `-` dùng để loại bớt khoảng trắng/dòng mới ở các vị trí liên quan. Module `template` của Ansible thông thường có các tùy chọn `trim_blocks` và `lstrip_blocks`; cách xử lý khoảng trắng có thể ảnh hưởng nội dung thực của cấu hình.
+The `-` marker trims whitespace/newlines around the corresponding positions. Ansible's `template` module normally exposes `trim_blocks` and `lstrip_blocks` options; whitespace handling can affect the actual contents of the configuration.
 
-Với YAML, JSON, Nginx hoặc các định dạng nhạy cảm dấu cách, **không dùng whitespace control bằng cảm tính**: nó có thể nối hai dòng lại với nhau hoặc phá indentation. Hãy xem file đã render, dùng `--diff` với dữ liệu không nhạy cảm và kiểm tra cú pháp bằng công cụ của ứng dụng.
+For YAML, JSON, Nginx, or other whitespace-sensitive formats, **do not guess with whitespace control**: it can merge two lines together or break indentation. Inspect the rendered file, use `--diff` on non-sensitive data, and validate syntax using the application's own tool.
 
-## 6. Bài thực hành: một template JSON cho nhiều máy web
+## 6. Hands-on Lab: One JSON Template for Multiple Web Servers
 
-Mục tiêu: dùng một file `app-config.json.j2` để tạo cấu hình JSON cho hai máy Ubuntu, trong đó `node` lấy từ inventory và các trường khác được lấy từ biến của nhóm `web`. Ví dụ chỉ tạo tệp demo, không thay đổi cấu hình hệ thống của một ứng dụng đang chạy.
+Goal: use one `app-config.json.j2` file to generate JSON configurations for two Ubuntu hosts, where `node` comes from inventory and the remaining fields come from `web` group variables. The example only creates demo files and does not alter the system configuration of any running application.
 
-### 6.1. Cấu trúc dự án
+### 6.1. Project Structure
 
 ```text
 ansible-jinja-demo/
@@ -332,9 +332,9 @@ ansible-jinja-demo/
         └── app-config.json.j2
 ```
 
-Bạn cần một control node đã cài Ansible; hai máy Ubuntu/Debian thử nghiệm có kết nối SSH, Python 3 tương thích và tài khoản `deploy` có thể dùng `sudo`. Dùng các địa chỉ thực tế thay cho IP tài liệu ở ví dụ.
+You need a control node with Ansible installed; two test Ubuntu/Debian machines with SSH access, compatible Python 3, and a `deploy` account allowed to use `sudo`. Replace the documentation IPs in the example with real addresses.
 
-Tệp `inventories/dev/hosts.yml`:
+File `inventories/dev/hosts.yml`:
 
 ```yaml
 ---
@@ -350,9 +350,9 @@ all:
           ansible_user: deploy
 ```
 
-Địa chỉ `192.0.2.31` và `192.0.2.32` thuộc dải dành cho tài liệu, không đại diện máy có thể kết nối ngoài thực tế.
+Addresses `192.0.2.31` and `192.0.2.32` belong to a documentation IP range and do not represent real reachable hosts.
 
-Tệp `inventories/dev/group_vars/web.yml`:
+File `inventories/dev/group_vars/web.yml`:
 
 ```yaml
 ---
@@ -367,11 +367,11 @@ app_backends:
     address: 10.20.0.12
 ```
 
-Các biến áp dụng cho cả nhóm `web`, nhưng biến đặc biệt `inventory_hostname` sẽ khác giữa `web01` và `web02`.
+These variables apply to the entire `web` group, while the special variable `inventory_hostname` differs between `web01` and `web02`.
 
-### 6.2. Viết file template
+### 6.2. Writing the Template File
 
-Tạo `playbooks/templates/app-config.json.j2`:
+Create `playbooks/templates/app-config.json.j2`:
 
 ```jinja2
 {
@@ -384,29 +384,29 @@ Tạo `playbooks/templates/app-config.json.j2`:
 }
 ```
 
-Lý do chọn cách viết này:
+Why this is written this way:
 
-1. `to_json` serialize chuỗi, list và dictionary sang JSON hợp lệ, tự xử lý dấu nháy/escape bên trong giá trị.
-2. `app_port | int` xuất cổng dạng số, không đặt trong dấu nháy JSON.
-3. `app_enabled | bool | to_json` tạo literal boolean JSON như `true` hoặc `false`, không tạo chuỗi `"True"`.
-4. `inventory_hostname` tạo khác biệt theo host ngay cả khi biến nhóm giống nhau.
-5. `app_backends | to_json` serialize toàn bộ list một cách ổn định, tránh lỗi dấu phẩy thừa khi tự viết vòng lặp sinh JSON.
+1. `to_json` serializes strings, lists, and dictionaries into valid JSON, automatically handling quotes and escapes inside values.
+2. `app_port | int` outputs the port as a number, without JSON quotes.
+3. `app_enabled | bool | to_json` produces a JSON boolean literal such as `true` or `false`, not the string `"True"`.
+4. `inventory_hostname` differentiates per host even when group variables are identical.
+5. `app_backends | to_json` serializes the entire list consistently, avoiding trailing comma errors from manual loop-based JSON generation.
 
-**Không tự viết `"app": "{{ app_name }}"` khi giá trị có thể chứa dấu nháy hoặc ký tự escape JSON**. Jinja2 không tự làm cho mọi chuỗi trở thành JSON an toàn; dùng filter serialize có chủ đích giúp tệp đích đúng định dạng.
+**Do not manually write `"app": "{{ app_name }}"` when values may contain quotes or JSON escape characters**. Jinja2 does not automatically make arbitrary strings JSON-safe; using serialization filters intentionally keeps the target file well-formed.
 
-### 6.3. Playbook render và kiểm tra JSON
+### 6.3. Playbook to Render and Validate JSON
 
-Tạo `playbooks/site.yml`:
+Create `playbooks/site.yml`:
 
 ```yaml
 ---
-- name: Tạo cấu hình JSON demo theo từng máy
+- name: Generate per-host demo JSON configuration
   hosts: web
   gather_facts: false
   become: true
 
   tasks:
-    - name: Kiểm tra dữ liệu bắt buộc trước khi render
+    - name: Validate required data before rendering
       ansible.builtin.assert:
         that:
           - app_name is string
@@ -416,9 +416,9 @@ Tạo `playbooks/site.yml`:
           - app_enabled is boolean
           - app_backends is sequence
           - app_backends is not string
-        fail_msg: "Biến cấu hình không đạt yêu cầu"
+        fail_msg: "Configuration variables do not meet requirements"
 
-    - name: Tạo thư mục chứa cấu hình demo
+    - name: Create directory for demo configuration
       ansible.builtin.file:
         path: /etc/ansible-jinja-demo
         state: directory
@@ -426,7 +426,7 @@ Tạo `playbooks/site.yml`:
         group: root
         mode: "0755"
 
-    - name: Kết xuất template thành cấu hình JSON
+    - name: Render template into JSON configuration
       ansible.builtin.template:
         src: app-config.json.j2
         dest: /etc/ansible-jinja-demo/config.json
@@ -436,44 +436,44 @@ Tạo `playbooks/site.yml`:
         validate: "/usr/bin/python3 -m json.tool %s"
 ```
 
-`assert` kiểm tra các điều kiện tối thiểu trước khi tạo tệp. Nó chưa kiểm tra cấu trúc từng phần tử của `app_backends`; khi triển khai thực tế nên bổ sung kiểm tra khóa `name`, `address`, tính hợp lệ của địa chỉ và những ràng buộc nghiệp vụ khác.
+`assert` checks minimal preconditions before creating the file. It does not validate the structure of each element in `app_backends`; in real deployments, add checks for `name`, `address`, address validity, and other business constraints.
 
-`validate` yêu cầu module `template` gọi lệnh kiểm tra trên **managed node** bằng một tệp tạm thời thay cho `%s` trước khi đưa nội dung vào `dest`. Trong ví dụ, `python3 -m json.tool` chỉ xác nhận JSON parse được; nó **không kiểm tra** các trường có được ứng dụng thật hỗ trợ hay không. Đường dẫn `/usr/bin/python3` phải tồn tại trên máy đích; nếu Python nằm vị trí khác, hãy điều chỉnh lệnh xác minh theo thực tế. Module `template` quản lý tệp theo trạng thái nên thường không ghi lại khi nội dung và metadata đã khớp.
+`validate` instructs the `template` module to run the verification command on the **managed node** using a temporary file in place of `%s` before moving the content to `dest`. In this example, `python3 -m json.tool` only verifies that the JSON can be parsed; it **does not verify** whether the fields are supported by a real application. `/usr/bin/python3` must exist on the target host; if Python lives elsewhere, adjust the validation command accordingly. The `template` module manages files declaratively by state, so it normally skips rewriting when content and metadata already match.
 
-### 6.4. Xác định máy đích, kiểm tra và chạy
+### 6.4. Identifying Target Hosts, Checking, and Running
 
-Từ gốc `ansible-jinja-demo/`:
+From the `ansible-jinja-demo/` root:
 
 ```bash
-# Kiểm tra nhóm máy trong inventory.
+# Inspect host groups in the inventory.
 ansible-inventory -i inventories/dev/hosts.yml --graph
 
-# Kiểm tra syntax playbook (chưa render mọi giá trị runtime).
+# Check playbook syntax (does not render all runtime values).
 ansible-playbook -i inventories/dev/hosts.yml \
   playbooks/site.yml --syntax-check
 
-# Xem playbook sẽ nhắm tới những host nào.
+# Preview which hosts the playbook will target.
 ansible-playbook -i inventories/dev/hosts.yml \
   playbooks/site.yml --list-hosts
 
-# Xem trước thay đổi trên web01 khi module hỗ trợ.
+# Preview changes on web01 where supported by modules.
 ansible-playbook -i inventories/dev/hosts.yml \
   playbooks/site.yml --limit web01 --check --diff
 
-# Áp dụng thật trên máy thử nghiệm đã được phép quản lý.
+# Apply for real on an authorized test host.
 ansible-playbook -i inventories/dev/hosts.yml \
   playbooks/site.yml --limit web01
 
-# Sau khi xác minh, áp dụng cho cả nhóm web.
+# After verification, apply to the whole web group.
 ansible-playbook -i inventories/dev/hosts.yml \
   playbooks/site.yml
 ```
 
-Nếu thư mục đích chưa tồn tại, `--check` có thể không tạo thư mục thật và task `template` phía sau không mô phỏng đầy đủ. Đó là giới hạn của check mode khi task sau phụ thuộc trạng thái do task trước tạo; cần chạy thử thực tế trên máy thử nghiệm có thể khôi phục.
+If the destination directory does not exist yet, `--check` will not actually create the directory and the subsequent `template` task may not simulate fully. That is a check-mode limitation when a later task depends on state created by an earlier task; test for real on a recoverable test host.
 
-### 6.5. Kết quả dự kiến
+### 6.5. Expected Output
 
-Trên `web01`, nội dung `/etc/ansible-jinja-demo/config.json` sẽ tương đương:
+On `web01`, the contents of `/etc/ansible-jinja-demo/config.json` will be equivalent to:
 
 ```json
 {
@@ -489,30 +489,30 @@ Trên `web01`, nội dung `/etc/ansible-jinja-demo/config.json` sẽ tương đ�
 }
 ```
 
-Trên `web02`, cấu hình tương tự nhưng khóa `node` là `"web02"`. Ansible có thể ghi JSON `backends` trên một dòng thay vì nhiều dòng như bản trình bày ở đây; **cấu trúc dữ liệu** tương đương mới là điều quan trọng.
+On `web02`, the configuration is similar except the `node` key is `"web02"`. Ansible may write the `backends` JSON on a single line instead of multiple lines as formatted here; an equivalent **data structure** is what matters.
 
-Để kiểm tra sau khi tạo, có thể đọc file từ host bằng một task chuyên dụng hoặc kết nối SSH qua quy trình vận hành được phép; nếu dùng `ansible.builtin.slurp` để lấy file về control node, dữ liệu trả về được mã hóa base64 trong kết quả, **không phải mã hóa bảo mật**. Không in nội dung file bí mật vào log.
+To verify after creation, you can read the file from the host via a dedicated task or connect over SSH through an authorized operational workflow; if you use `ansible.builtin.slurp` to fetch the file to the control node, the returned data is base64-encoded in the result, **not security-encrypted**. Do not print secret file contents into logs.
 
-Khi chạy playbook lần nữa với cùng dữ liệu và file không bị thay đổi ngoài Ansible, task `template` thường báo `ok` vì kết quả render không thay đổi. Đây là biểu hiện của **idempotence** (tính lặp lại có kiểm soát).
+When re-running the playbook with the same data and no external edits to the file, the `template` task typically reports `ok` because the rendered result has not changed. This demonstrates **idempotence** (controlled repeatability).
 
-## 7. Biến, precedence và dữ liệu hiệu lực
+## 7. Variables, Precedence, and Effective Data
 
-Template chỉ nhìn thấy biến theo **ngữ cảnh host và lần chạy**. Một giá trị như `app_port` có thể đến từ role defaults, `group_vars`, `host_vars`, play vars hoặc extra vars; Ansible giải quyết xung đột dựa trên quy tắc **variable precedence** rồi mới dùng giá trị hiệu lực để render.
+Templates only see variables in the **host and run context**. A value such as `app_port` may come from role defaults, `group_vars`, `host_vars`, play vars, or extra vars; Ansible resolves conflicts using **variable precedence** rules before using the effective value for rendering.
 
-Ví dụ trong `inventories/dev/host_vars/web02.yml`:
+Example in `inventories/dev/host_vars/web02.yml`:
 
 ```yaml
 ---
 app_port: 8081
 ```
 
-Khi đó `web01` thường dùng `8080` từ biến nhóm, `web02` dùng `8081` từ biến riêng của host, giả sử không có nguồn ưu tiên cao hơn ghi đè. Template `app-config.json.j2` vẫn giữ nguyên.
+Then `web01` typically uses `8080` from group vars, while `web02` uses `8081` from host-specific vars, assuming no higher-precedence source overrides it. The `app-config.json.j2` template itself stays unchanged.
 
-### 7.1. Không dựa vào hợp nhất dictionary ngầm
+### 7.1. Do Not Rely on Implicit Dictionary Merging
 
-Nếu biến là dictionary lồng nhau, ví dụ `app_config.http.port`, việc định nghĩa lại cùng tên dictionary ở `host_vars` có thể thay toàn bộ dictionary từ `group_vars` theo hành vi mặc định của Ansible. Jinja2 **không tự động khôi phục các khóa con đã mất**.
+If a variable is a nested dictionary, such as `app_config.http.port`, redefining the same dictionary name in `host_vars` can replace the entire dictionary from `group_vars` under Ansible's default behavior. Jinja2 **does not automatically restore missing child keys**.
 
-Khi muốn ghép có chủ đích, nên tách tên nguồn và dùng filter:
+When you want intentional merging, separate source variable names and use a filter:
 
 ```jinja2
 {{
@@ -526,59 +526,59 @@ Khi muốn ghép có chủ đích, nên tách tên nguồn và dùng filter:
 }}
 ```
 
-Đây là ví dụ về **biểu thức tạo dữ liệu mới**, không phải lời khuyên bật merge toàn cục. Chọn `list_merge` theo ý nghĩa của danh sách: với allowlist bảo mật, `replace` có thể phù hợp hơn `append` vì nối thêm vô ý sẽ mở rộng phạm vi truy cập.
+This is an example of **an expression constructing new data**, not advice to enable global merging. Choose `list_merge` according to what the list represents: for a security allowlist, `replace` can be safer than `append` because unintentional appending widens access scope.
 
-### 7.2. Facts, magic variables và lookup
+### 7.2. Facts, Magic Variables, and Lookups
 
-- `inventory_hostname` lấy tên host trong inventory, có sẵn mà không cần `gather_facts`.
-- `ansible_facts` thường chứa dữ liệu thu thập từ managed node; nếu `gather_facts: false` mà không có facts từ nguồn khác, truy cập dữ liệu OS có thể thất bại.
-- Lookup plugin, chẳng hạn `lookup('ansible.builtin.env', 'MY_SETTING')`, đọc giá trị từ môi trường nơi lookup được thực thi trên **control node**. Nó không đọc trực tiếp biến môi trường của máy đích.
+- `inventory_hostname` reads the host name in the inventory and is available without `gather_facts`.
+- `ansible_facts` typically contains data gathered from the managed node; if `gather_facts: false` and no facts are available from another source, accessing OS data may fail.
+- Lookup plugins, such as `lookup('ansible.builtin.env', 'MY_SETTING')`, read values from the environment where the lookup runs on the **control node**. They do not directly read environment variables on the target machine.
 
-Nếu template cần biết OS hoặc package manager, hãy quyết định rõ có thu thập facts hay dùng biến inventory. Không dùng `default` để che mọi lỗi missing facts, vì có thể khiến cấu hình được render với giả định sai.
+If a template needs to know the OS or package manager, decide explicitly whether to gather facts or use inventory variables. Do not use `default` to mask all missing-facts errors, as that can cause configurations to be rendered under false assumptions.
 
-## 8. Các giới hạn và lỗi phổ biến
+## 8. Common Limitations and Pitfalls
 
-### 8.1. Biến chưa được định nghĩa
+### 8.1. Undefined Variables
 
-Ví dụ:
+Example:
 
 ```jinja2
 Port: {{ service_port }}
 ```
 
-Nếu `service_port` chưa được khai báo, Ansible có thể báo lỗi undefined variable khi render. Nếu cổng là bắt buộc, hãy khai báo nguồn biến và dùng `assert`. Nếu cổng tùy chọn, dùng chính sách rõ:
+If `service_port` is not declared, Ansible may raise an undefined variable error during rendering. If the port is required, declare the variable source and use `assert`. If the port is optional, use a clear policy:
 
 ```jinja2
 Port: {{ service_port | default(8080) }}
 ```
 
-Không áp dụng giá trị mặc định tùy tiện cho khóa bí mật hoặc cài đặt ảnh hưởng an ninh.
+Do not apply arbitrary default values to secret keys or security-sensitive settings.
 
-### 8.2. Sai kiểu dữ liệu khi render YAML hoặc JSON
+### 8.2. Wrong Data Types When Rendering YAML or JSON
 
-Giá trị từ inventory có thể là string, number, boolean hoặc list; việc viết `"{{ app_enabled }}"` trong JSON thường tạo **chuỗi** thay vì boolean. Với JSON, dùng `to_json` cho giá trị cần serialize; với YAML, cân nhắc `to_nice_yaml` và kiểm tra schema của ứng dụng.
+Values from inventory may be strings, numbers, booleans, or lists; writing `"{{ app_enabled }}"` in JSON usually produces a **string** instead of a boolean. For JSON, use `to_json` for values that need serialization; for YAML, consider `to_nice_yaml` and check the application's schema.
 
-Trường hợp cần giữ kiểu số, nên validate đầu vào là number rồi serialize theo cấu trúc dữ liệu. Việc sử dụng `| int` không biến đầu vào không hợp lệ thành cấu hình đúng về ngữ nghĩa.
+Where a numeric type must be preserved, validate that the input is a number and serialize it according to the data structure. Using `| int` does not turn invalid input into semantically valid configuration.
 
-### 8.3. Nhầm điều kiện với chuỗi template
+### 8.3. Confusing Conditionals with Template Strings
 
-Viết `when: "{{ app_enabled }}"` là cách không khuyến khích. Đúng hơn là `when: app_enabled | bool`. Ngược lại, để đưa giá trị vào chuỗi `msg` hoặc nội dung file, dùng `{{ app_enabled }}` hay filter phù hợp.
+Writing `when: "{{ app_enabled }}"` is discouraged. Better is `when: app_enabled | bool`. Conversely, to insert a value into a `msg` string or file content, use `{{ app_enabled }}` or an appropriate filter.
 
-### 8.4. Kết quả thay đổi mỗi lần chạy
+### 8.4. Output Changes on Every Run
 
-Một template tự đưa timestamp hiện tại hoặc số ngẫu nhiên vào nội dung sẽ tạo khác biệt mỗi lần render, kể cả khi cấu hình nghiệp vụ không thay đổi. Ví dụ dùng `{{ lookup('ansible.builtin.pipe', 'date') }}` bên trong file quản lý có thể khiến task `template` liên tục báo `changed` và kích hoạt handler không cần thiết.
+A template that injects the current timestamp or a random number into its output will produce differences on every render, even when the business configuration has not changed. For example, using `{{ lookup('ansible.builtin.pipe', 'date') }}` inside a managed file can make the `template` task continuously report `changed` and trigger handlers unnecessarily.
 
-Với file cấu hình cần ổn định, không dùng dữ liệu thay đổi theo lần chạy trừ khi đó là yêu cầu thiết kế. Nếu cần metadata build, ghi giá trị version/commit được cố định cho đợt triển khai.
+For configuration files that must remain stable, avoid run-dependent data unless required by design. If build metadata is needed, record a fixed version/commit value for the deployment.
 
-### 8.5. Khoảng trắng làm sai định dạng
+### 8.5. Whitespace Breaking Formatting
 
-Cú pháp `{%- ... -%}` có thể bỏ khoảng trắng quanh block. Với nội dung YAML, Python, Nginx hoặc các file yêu cầu indentation, một thay đổi nhỏ trong whitespace control có thể làm file không parse được. Kiểm tra file thực sau render hoặc dùng tùy chọn `validate` phù hợp.
+Syntax such as `{%- ... -%}` can strip whitespace around blocks. In YAML, Python, Nginx, or other indentation-sensitive files, a small whitespace control mistake can make the file unparseable. Inspect the actual rendered file or use an appropriate `validate` option.
 
-### 8.6. Hai engine cùng dùng cú pháp `{{ }}`
+### 8.6. Two Engines Both Using `{{ }}` Syntax
 
-Một template Jinja2 đôi khi cần chứa nguyên văn cú pháp của Helm, Go template hoặc hệ thống khác, ví dụ `{{ .Values.name }}`. Nếu Ansible cố render đoạn này như Jinja2, nó có thể báo lỗi.
+A Jinja2 template sometimes needs to contain literal syntax for Helm, Go templates, or another system, such as `{{ .Values.name }}`. If Ansible tries to render this as Jinja2, it may fail.
 
-Trong file `.j2`, dùng block `raw` để giữ cú pháp nguyên văn:
+In `.j2` files, use a `raw` block to preserve syntax literally:
 
 ```jinja2
 {% raw %}
@@ -586,63 +586,63 @@ Trong file `.j2`, dùng block `raw` để giữ cú pháp nguyên văn:
 {% endraw %}
 ```
 
-Kết quả giữ nguyên `{{ .Values.name }}` cho công cụ downstream xử lý. Chỉ dùng `raw` trên đoạn cần bảo toàn; biến Ansible nằm trong block này cũng sẽ **không được render**.
+The output preserves `{{ .Values.name }}` for the downstream tool to process. Only use `raw` on sections that need to be preserved; Ansible variables inside this block will **not be rendered**.
 
-### 8.7. Bí mật và nội dung không đáng tin
+### 8.7. Secrets and Untrusted Content
 
-Jinja2 **không tự động bảo vệ mọi định dạng đầu ra**. Trong HTML, có thể cần escape dữ liệu bằng filter `e` khi đưa nội dung do người dùng kiểm soát vào trang. Trong JSON, dùng `to_json`. Khi tạo shell command, tránh ghép chuỗi lệnh trực tiếp từ dữ liệu không tin cậy; ưu tiên module Ansible có tham số cấu trúc và kiểm soát input.
+Jinja2 **does not automatically protect every output format**. In HTML, you may need to escape data with the `e` filter when inserting user-controlled content into a page. In JSON, use `to_json`. When building shell commands, avoid directly concatenating strings from untrusted data; prefer Ansible modules with structured parameters and input validation.
 
-Nếu template chứa password, token, private key hay các bí mật khác, cần giới hạn quyền đọc file đích (ví dụ `mode: "0600"` khi phù hợp), quản lý nguồn bí mật bằng Ansible Vault hoặc secret manager, cân nhắc `no_log: true` và tránh `--diff`/`debug` khiến nội dung xuất hiện trong CI log. Vault bảo vệ dữ liệu lúc lưu trữ ở dạng mã hóa; một khi giá trị được giải mã để render, cần bảo vệ cả runtime và file đầu ra.
+If a template contains passwords, tokens, private keys, or other secrets, restrict target file permissions (e.g., `mode: "0600"` where appropriate), manage secret sources with Ansible Vault or a secret manager, consider `no_log: true`, and avoid `--diff`/`debug` that exposes contents in CI logs. Vault protects data at rest in encrypted form; once values are decrypted for rendering, both runtime and output files must also be protected.
 
-Cũng cần kiểm soát ai được sửa template: template có khả năng gọi filter/lookup trong môi trường Ansible, vì vậy không nên coi việc render template từ nguồn không đáng tin là một sandbox an toàn.
+Also control who can edit templates: templates can invoke filters/lookups within the Ansible environment, so rendering templates from untrusted sources must not be treated as a safe sandbox.
 
-## 9. Kiểm tra thay đổi trước khi vận hành nhiều máy
+## 9. Checking Changes Before Operating on Many Hosts
 
-Một quy trình phù hợp với DevOps là:
+A sound DevOps workflow is:
 
-1. Xem đúng **inventory** và tập host sẽ nhận cấu hình, đặc biệt khi inventory động lấy host từ cloud/API.
-2. Kiểm tra **cú pháp playbook**, biến bắt buộc và schema của dữ liệu.
-3. Xem trước thay đổi bằng `--check --diff` khi module hỗ trợ và đầu ra không chứa bí mật.
-4. Chạy thật trên **một host thử nghiệm**, xác minh file đã render có cú pháp đúng và ứng dụng đọc được cấu hình.
-5. Sau khi kết quả đạt yêu cầu, áp dụng theo nhóm nhỏ rồi kiểm tra tính idempotent ở lần chạy sau.
+1. Verify the exact **inventory** and set of hosts that will receive the configuration, especially with dynamic inventories pulling hosts from cloud/APIs.
+2. Check **playbook syntax**, required variables, and data schemas.
+3. Preview changes with `--check --diff` when modules support it and the output contains no secrets.
+4. Run for real on **a single test host**, verifying that the rendered file has valid syntax and the application can read the configuration.
+5. Once results are satisfactory, roll out to a small group and verify idempotence on a subsequent run.
 
 ```mermaid
 flowchart LR
-    A["Biến inventory / host"] --> B["Render Jinja2 theo từng host"]
-    B --> C["Kiểm tra cú pháp dữ liệu"]
-    C --> D["Áp dụng template"]
-    D --> E["Kiểm tra chức năng và cấu hình thực"]
-    E --> F["Mở rộng triển khai theo đợt"]
+    A["Inventory / host variables"] --> B["Render Jinja2 per host"]
+    B --> C["Validate data syntax"]
+    C --> D["Apply template"]
+    D --> E["Verify functionality and live configuration"]
+    E --> F["Expand rollout in batches"]
 ```
 
-**Phân biệt ba lớp kiểm tra:**
+**Distinguishing three verification layers:**
 
-| Lớp | Ví dụ công cụ | Chứng minh được gì? |
+| Layer | Example Tools | What It Proves |
 | --- | --- | --- |
-| Phân tích playbook | `ansible-playbook --syntax-check` | Một phần lỗi cú pháp/cấu trúc và tham chiếu tĩnh |
-| Kết xuất dữ liệu | `ansible.builtin.template`, `assert`, `validate` | Các biến có thể render, file đích đạt một số yêu cầu định dạng/schema |
-| Hành vi hệ thống | Kiểm tra dịch vụ, API, log, health check | Ứng dụng có thực sự hoạt động theo mục tiêu vận hành hay không |
+| Playbook parsing | `ansible-playbook --syntax-check` | Certain syntax/structural errors and static references |
+| Data rendering | `ansible.builtin.template`, `assert`, `validate` | Variables render and the target file meets certain formatting/schema checks |
+| System behavior | Service checks, APIs, logs, health checks | Whether the application actually operates according to operational goals |
 
-`--syntax-check` không render đầy đủ mọi file template theo giá trị runtime, và file JSON hợp lệ chưa chắc chứa cổng hoặc backend đúng. Với cấu hình production, ba lớp kiểm tra này bổ sung cho nhau.
+`--syntax-check` does not fully render all template files with runtime values, and a valid JSON file does not guarantee the port or backend is right. For production configurations, these three verification layers complement one another.
 
-## 10. Bài tập thực hành
+## 10. Practice Exercises
 
-**Bài 1 — Phân biệt cú pháp.** Trong file `.j2`, `{{ app_name }}`, `{% if app_enabled %}` và `{# ghi chú #}` khác nhau như thế nào? Phần nào được xuất ra nội dung kết quả?
+**Exercise 1 — Distinguishing Syntax.** In a `.j2` file, how do `{{ app_name }}`, `{% if app_enabled %}`, and `{# note #}` differ? Which parts appear in the output?
 
-**Bài 2 — Điều kiện.** Một playbook có biến `app_enabled: false`. Viết `when` để chỉ chạy task khi biến đó là true. Vì sao không cần đặt dấu `{{ }}` trong `when`?
+**Exercise 2 — Conditionals.** A playbook has the variable `app_enabled: false`. Write a `when` clause to run the task only when that variable is true. Why do you not need `{{ }}` in `when`?
 
-**Bài 3 — Giá trị mặc định.** Với `retry_count: 0`, cho biết khác biệt giữa `retry_count | default(3)` và `retry_count | default(3, true)`. Trường hợp nào có thể làm sai ý nghĩa cấu hình?
+**Exercise 3 — Default Values.** Given `retry_count: 0`, state the difference between `retry_count | default(3)` and `retry_count | default(3, true)`. Which case can distort configuration meaning?
 
-**Bài 4 — Template theo host.** Với `web01` và `web02` cùng thuộc nhóm `web`, dùng `inventory_hostname` và `app_port` để tạo một đoạn JSON có các khóa `node` và `port`. Nếu `web02` có `host_vars` đặt cổng `8081`, output hai máy khác nhau thế nào?
+**Exercise 4 — Per-Host Template.** With `web01` and `web02` both in the `web` group, use `inventory_hostname` and `app_port` to generate a JSON snippet with keys `node` and `port`. If `web02` has `host_vars` setting port `8081`, how does the output differ between the two hosts?
 
-**Bài 5 — Tạo file có vòng lặp.** Cho biến `app_backends` là list hai dictionary chứa `host` và `port`. Viết một vòng lặp Jinja2 tạo các dòng `server IP:PORT;`, sau đó nêu bước cần kiểm tra trước khi đưa đoạn này vào cấu hình Nginx thật.
+**Exercise 5 — Generating a File with a Loop.** Given variable `app_backends` as a list of two dictionaries containing `host` and `port`, write a Jinja2 loop generating `server IP:PORT;` lines, then list the checks required before putting this snippet into a real Nginx configuration.
 
-**Bài 6 — Bảo vệ bí mật.** Một template tạo file chứa token API. Hãy nêu cách quản lý biến, quyền file đích và log khi review hoặc chạy `--diff`.
+**Exercise 6 — Protecting Secrets.** A template creates a file containing an API token. Explain how to manage the variable, target file permissions, and logs during reviews or `--diff` runs.
 
-**Bài 7 — Idempotence.** Task `template` báo `changed` ở mọi lần chạy dù biến trong Git không đổi. Hãy chỉ ra các nguyên nhân có thể như dữ liệu runtime không ổn định, chỉnh file thủ công hoặc whitespace khác biệt; đề xuất cách xác minh.
+**Exercise 7 — Idempotence.** A `template` task reports `changed` on every run even though variables in Git have not changed. Identify potential causes such as unstable runtime data, manual file edits, or whitespace differences; propose how to investigate.
 
-**Gợi ý đối chiếu:** (1) expression chèn giá trị, statement điều khiển render, comment bị loại khỏi đầu ra. (2) `when: app_enabled | bool`. (3) biểu thức thứ nhất giữ `0`, biểu thức thứ hai đổi thành `3`; có thể sai nếu `0` mang ý nghĩa tắt retry. (4) `node` khác theo tên inventory, `port` khác nếu biến host ưu tiên hơn biến nhóm. (5) dùng `{% for ... %}` và `{{ ... }}`, kiểm tra cú pháp và reload/handler theo quy trình. (6) Vault/secret manager, file permission chặt, `no_log` và tránh diff bí mật. (7) kiểm tra giá trị đầu vào, file đã render và thay đổi thực tế trên host.
+**Reference Answers:** (1) expression inserts a value, statement controls rendering, comment is stripped from output. (2) `when: app_enabled | bool`. (3) the first preserves `0`, the second turns it into `3`; wrong if `0` means disabling retries. (4) `node` differs by inventory name, `port` differs because host vars take precedence over group vars. (5) use `{% for ... %}` and `{{ ... }}`, verify syntax and reload/handler per workflow. (6) Vault/secret manager, strict file permissions, `no_log`, and avoiding diffing secrets. (7) check input values, rendered file, and actual changes on the host.
 
-## Tổng kết
+## Summary
 
-Jinja2 giúp Ansible kết hợp **logic cấu hình có thể tái sử dụng** với **dữ liệu khác nhau theo host và môi trường**. Biểu thức Jinja2 tạo giá trị cho tham số module và điều kiện, còn tệp `.j2` kết hợp với `ansible.builtin.template` giúp sinh nội dung cấu hình hoàn chỉnh. Sử dụng filter, test, `if` và `for` có chủ đích; serialize dữ liệu theo định dạng đầu ra, kiểm soát biến và khoảng trắng, xác minh file đã render cùng hậu điều kiện của ứng dụng. Khi tổ chức qua inventory, playbook, roles và collections, cách làm này giúp đội DevOps giảm sao chép cấu hình, kiểm soát thay đổi trước khi chạy và vận hành nhiều máy một cách nhất quán.
+Jinja2 lets Ansible combine **reusable configuration logic** with **per-host and per-environment data**. Jinja2 expressions compute values for module parameters and conditionals, while `.j2` files combined with `ansible.builtin.template` generate complete configuration content. Use filters, tests, `if`, and `for` deliberately; serialize data for the target output format, control variables and whitespace, and verify both the rendered file and application postconditions. When organized across inventory, playbooks, roles, and collections, this approach helps DevOps teams reduce configuration duplication, preview changes before execution, and operate many servers consistently.

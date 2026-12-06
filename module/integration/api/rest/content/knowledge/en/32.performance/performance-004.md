@@ -1,100 +1,100 @@
-# Kích thước payload, chọn trường và nén phản hồi
+# Payload Size, Field Selection, and Response Compression
 
-## 1. Bài toán: response đúng nhưng quá nặng
+## 1. The Problem: An Accurate Response That Is Too Heavy
 
-Trong module **INTEGRATION_API_REST**, hợp đồng của REST API không chỉ là resource, URI, HTTP method và status code. Một response đúng về nghiệp vụ vẫn có thể làm trải nghiệm kém nếu **payload quá lớn**, khiến thời gian truyền, parse JSON, cấp phát bộ nhớ và vẽ giao diện tăng cao.
+In the **INTEGRATION_API_REST** module, a REST API contract goes beyond resources, URIs, HTTP methods, and status codes. A functionally correct response can still degrade user experience if the **payload is too large**, inflating network transfer time, JSON parsing, memory allocation, and UI rendering.
 
-Ví dụ hệ thống SaaS có Product API:
+Consider a SaaS Product API:
 
-- **GET /api/v1/products?limit=20&cursor=...** trả một trang danh sách.
-- **GET /api/v1/products/{id}** trả chi tiết sản phẩm.
-- **GET /api/v1/products/{id}?fields=id,name,priceMinor,currency** chỉ lấy một tập trường đã được phép.
-- **POST /api/v1/products** và **PATCH /api/v1/products/{id}** thay đổi dữ liệu, chịu ràng buộc validation và quyền.
-- Client có thể là browser SPA, Java HTTP client hoặc mobile app qua API gateway.
+- **GET /api/v1/products?limit=20&cursor=...** returns one page of a collection.
+- **GET /api/v1/products/{id}** returns product details.
+- **GET /api/v1/products/{id}?fields=id,name,priceMinor,currency** fetches only an authorized subset of fields.
+- **POST /api/v1/products** and **PATCH /api/v1/products/{id}** mutate data under validation and authorization rules.
+- Clients may be a browser SPA, a Java HTTP client, or a mobile app behind an API gateway.
 
-Nếu mỗi item trong danh sách chứa mô tả dài, hàng trăm ảnh, reviews và metadata nội bộ, request một trang 20 item có thể nặng nhiều MB dù UI chỉ dùng **id, name, priceMinor và currency**. Bật gzip có thể giảm số bytes trên mạng nhưng **không chữa việc DB đọc dư, JSON serializer phải xử lý nhiều object, browser parse JSON dư hay dữ liệu bị lộ**.
+If every list item includes long descriptions, hundreds of images, reviews, and internal metadata, a single 20-item page can weigh several megabytes even when the UI only renders **id, name, priceMinor, and currency**. Turning on gzip shrinks bytes over the wire, yet **does not fix over-reading in the DB, object churn in the JSON serializer, excess JSON parsing in the browser, or data exposure**.
 
-**Mục tiêu bài học:** bạn sẽ biết đo kích thước payload, xây dựng budget cho list/detail; thiết kế **sparse fieldsets/projection**, tránh overfetching và N+1; thiết lập **Content-Encoding** phù hợp với **Accept-Encoding** (gzip, Brotli khi hỗ trợ); xử lý cache, ETag, Vary, HTTP security; và kiểm thử thực tế bằng Java/Spring, HTTP/curl, JUnit và OpenAPI.
+**Lesson objectives:** you will learn to measure payload sizes and define budgets for list/detail endpoints; design **sparse fieldsets/projections** to avoid overfetching and N+1; configure **Content-Encoding** matching **Accept-Encoding** (gzip, and Brotli where supported); handle caching, ETag, Vary, and HTTP security; and test end-to-end with Java/Spring, HTTP/curl, JUnit, and OpenAPI.
 
-### 1.1. Ba nhóm tối ưu không thay thế nhau
+### 1.1. Three Complementary Optimizations That Do Not Replace One Another
 
-| Cách làm | Đổi điều gì? | Giảm được | Không tự giải quyết |
+| Approach | What changes? | Reduces | Does not solve alone |
 | --- | --- | --- | --- |
-| **Pagination/bounded collection** | Giảm số resource một request | DB work, JSON count, bytes, parse | Item vẫn có thể quá nặng |
-| **Field selection / DTO projection** | Giảm trường/association trong representation | Object materialization, serialization, parse, wire bytes | Dữ liệu còn lại có thể lặp và cần nén |
-| **HTTP compression** | Giữ cùng nội dung logic nhưng mã hóa bytes trên mạng | Transfer bytes, network time ở liên kết yếu | DB query, overfetching, parsing JSON sau giải nén |
+| **Pagination / bounded collections** | Fewer resources per request | DB work, JSON item count, bytes, parsing | Individual items may still be huge |
+| **Field selection / DTO projection** | Fewer fields/associations in the representation | Object materialization, serialization, parsing, wire bytes | Remaining text may still be repetitive and benefit from compression |
+| **HTTP compression** | Same logical content, encoded wire bytes | Transfer bytes, network time on slow links | DB queries, overfetching, post-decompression JSON parsing |
 
-Đôi khi **pagination + DTO projection + compression** đều cần, nhưng mỗi thành phần có chi phí và tác động contract khác nhau. **Performance tối ưu là giảm công việc tổng thể mà không làm sai dữ liệu hoặc bypass authorization.**
+Often **pagination + DTO projection + compression** are all needed, yet each carries distinct costs and contract effects. **Sound performance optimization reduces overall work without corrupting data or bypassing authorization.**
 
-## 2. Đo đúng những loại kích thước khác nhau
+## 2. Measuring the Different Types of Size Properly
 
-Một JSON response có ít nhất bốn con số khác nhau:
+A JSON response involves at least four distinct numbers:
 
-1. **Kích thước dữ liệu nguồn:** số rows/columns, object được đọc từ DB/cache và dữ liệu lấy qua upstream; còn có N+1/joins.
-2. **Serialized JSON bytes (uncompressed):** bytes sau khi server chuyển DTO thành JSON UTF-8, gồm key names, dấu câu, escapes và các chuỗi Unicode.
-3. **Encoded body bytes (wire body):** bytes body sau nén gzip/br hoặc identity; có thể được stream theo chunks, không nhất thiết biết trước Content-Length.
-4. **End-to-end response cost:** header/TLS/HTTP framing + latency + CPU encode/decode + client JSON parse + allocation; bytes giảm **không luôn kéo latency giảm**.
+1. **Source data size:** rows/columns and objects read from DB/cache and upstream services, including any N+1 queries or joins.
+2. **Serialized JSON bytes (uncompressed):** UTF-8 bytes after converting DTOs to JSON, including key names, punctuation, escapes, and Unicode strings.
+3. **Encoded body bytes (wire body):** bytes after gzip/br or identity encoding; may be streamed in chunks without a known upfront Content-Length.
+4. **End-to-end response cost:** headers/TLS/HTTP framing + latency + encode/decode CPU + client JSON parsing + allocations; fewer bytes **do not always lower latency**.
 
-Ví dụ **minh họa, không phải số đo production**:
+**Illustrative** comparison (not production measurements):
 
-| Phương án | JSON chưa nén | Body truyền qua mạng | Các chi phí còn lại |
+| Option | Uncompressed JSON | Wire body | Remaining costs |
 | --- | ---: | ---: | --- |
-| Trả object graph dư thừa | 1.200 KB | 180 KB gzip | DB + serializer + browser parse 1.200 KB |
-| Chọn trường cần thiết | 150 KB | 48 KB gzip | DB + serializer + parse nhỏ hơn |
-| Chọn trường, không nén | 150 KB | 150 KB identity | Không tốn CPU gzip; có thể tốt trên mạng nhanh |
-| Một response JSON rất nhỏ | 400 B | Có thể còn lớn hơn nếu gzip | Header/compression overhead áp đảo |
+| Returning bloated object graph | 1,200 KB | 180 KB gzip | DB + serializer + browser parsing of 1,200 KB |
+| Selecting only required fields | 150 KB | 48 KB gzip | Smaller DB + serializer + parsing cost |
+| Selecting fields, uncompressed | 150 KB | 150 KB identity | Zero gzip CPU; may win on fast networks |
+| Very small JSON response | 400 B | May grow larger with gzip | Header/compression overhead dominates |
 
-**Tỷ lệ giảm bytes** = 1 − (encoded body bytes / uncompressed body bytes). Với 150 KB → 48 KB, giảm khoảng 68%. Nhưng đây không phải bằng chứng p95 giảm 68%: request có thể chủ yếu chờ DB hoặc network RTT.
+**Byte reduction ratio** = 1 − (encoded body bytes / uncompressed body bytes). Going from 150 KB → 48 KB is roughly a 68% reduction. Yet that does not prove p95 drops by 68%: requests may spend most of their time waiting on the DB or network RTT.
 
-### 2.1. Metrics phải đo theo endpoint và trạng thái
+### 2.1. Metrics Broken Down by Endpoint and Status
 
-Nên tách theo **route template + method + status class + representation profile**, không dùng raw IDs gây nổ cardinality.
+Split metrics by **route template + method + status class + representation profile**; avoid raw IDs that cause cardinality explosions.
 
-| Metric | Câu hỏi |
+| Metric | Question answered |
 | --- | --- |
-| **uncompressed response bytes p50/p95** | API đang serialize bao nhiêu dữ liệu logic? |
-| **wire response bytes p50/p95** | Nén/caching giúp gì cho đường mạng? |
-| **compression ratio / compression CPU** | Lợi ích nén có đáng chi phí CPU không? |
-| **server handler + serialization duration** | Bottleneck trước khi phát bytes nằm ở đâu? |
-| **TTFB, download duration, total latency p95/p99** | Mạng hay ứng dụng chậm? |
-| **DB rows, query count, N+1, pool pending** | Chọn trường đã giảm I/O hay chỉ cắt JSON ở cuối? |
-| **client JSON parse time, heap, long tasks** | Payload đã nhẹ đối với mobile/browser chưa? |
-| **Cache hit/miss, 304 rate, CDN hit** | Tiết kiệm transfer do cache hay nén? |
+| **uncompressed response bytes p50/p95** | How much logical data is the API serializing? |
+| **wire response bytes p50/p95** | How much are compression and caching saving on the network? |
+| **compression ratio / compression CPU** | Does the byte savings justify CPU cost? |
+| **server handler + serialization duration** | Where is the bottleneck before bytes leave the server? |
+| **TTFB, download duration, total latency p95/p99** | Is the network or the application slow? |
+| **DB rows, query count, N+1, pool pending** | Did field selection reduce I/O or merely strip JSON at the end? |
+| **client JSON parse time, heap, long tasks** | Is the payload light enough for mobile/browsers? |
+| **Cache hit/miss, 304 rate, CDN hit** | Are transfer savings coming from caching or compression? |
 
-HTTP/2 **HPACK** và HTTP/3 **QPACK** nén **headers**, khác với gzip/Brotli cho **response body**. Đừng suy ra HTTP/2 tự nén nội dung JSON.
+HTTP/2 **HPACK** and HTTP/3 **QPACK** compress **headers**, unlike gzip/Brotli for **response bodies**. Do not assume HTTP/2 automatically compresses JSON bodies.
 
-## 3. Thiết kế payload budget và các mức representation
+## 3. Designing Payload Budgets and Representation Tiers
 
-Đừng bật nén rồi coi response "nhỏ". Trước hết định nghĩa **ngân sách kích thước** cho từng operation, phù hợp thiết bị/mạng và mục tiêu SLO.
+Do not just turn on compression and assume responses are "small". First define a **size budget** per operation matching target devices, networks, and SLOs.
 
-Ví dụ ngân sách **giả định để thực hành**:
+**Hypothetical** budgets for practice:
 
-| Operation | Mục đích | Budget khởi điểm |
+| Operation | Purpose | Starting budget |
 | --- | --- | --- |
-| GET /products?limit=20 | Card danh sách | ≤100 KB JSON chưa nén/page |
-| GET /products/{id} | Chi tiết cơ bản | ≤40 KB JSON chưa nén |
-| GET /products/{id}?include=reviews | Chi tiết có reviews | Reviews phân trang riêng, không nhúng vô hạn |
-| POST /products | Kết quả tạo resource | 201 + Location + body tối thiểu hoặc full theo contract |
-| GET /export-jobs/{id}/result | File xuất dữ liệu | Streaming, quota rows/bytes, lifecycle riêng |
+| GET /products?limit=20 | List cards | ≤100 KB uncompressed JSON/page |
+| GET /products/{id} | Basic detail | ≤40 KB uncompressed JSON |
+| GET /products/{id}?include=reviews | Detail with reviews | Reviews paginated separately, never embedded unboundedly |
+| POST /products | Resource creation result | 201 + Location + minimal or full body per contract |
+| GET /export-jobs/{id}/result | Data export file | Streaming, row/byte quotas, dedicated lifecycle |
 
-**Budget không phải giới hạn HTTP chung cho mọi endpoint.** File download, export và media streaming có hợp đồng khác JSON API. Khi payload vượt budget, đừng truncate JSON giữa chừng; cần đổi representation, pagination, projection hoặc trả lỗi rõ theo hợp đồng.
+**Budgets are not universal HTTP limits for all endpoints.** File downloads, exports, and media streams have different contracts from JSON APIs. When a payload exceeds budget, never truncate JSON mid-stream; change the representation, pagination, or projection, or return a contract-defined error.
 
-### 3.1. Chọn endpoint/shape phù hợp màn hình
+### 3.1. Choosing Endpoints and Shapes That Fit the Screen
 
-Một số lựa chọn:
+Common options:
 
-- **Summary DTO** cho collection, **Detail DTO** cho item; không dùng một entity đầy đủ cho mọi route.
-- **Sparse fieldsets** khi client có nhiều nhu cầu thật sự khác nhau và có thể kiểm soát tập field.
-- **Resource con và pagination** cho collection như reviews, comments, attachments.
-- **include/expand** có allowlist và budget nếu cần bớt round trips; chỉ expand quan hệ có quyền, không expand vô hạn.
-- **Compression** cho representation text đủ lớn, sau khi định nghĩa shape.
-- **304 Not Modified** cho conditional GET hợp lệ; khi representation không đổi, không truyền lại body.
+- **Summary DTO** for collections, **Detail DTO** for single items; do not reuse one full entity across all routes.
+- **Sparse fieldsets** when clients genuinely have diverse needs and field sets can be controlled.
+- **Sub-resources and pagination** for collections like reviews, comments, and attachments.
+- **Allowlisted, budgeted include/expand** to trim round-trips when warranted; expand only authorized relations and never unboundedly.
+- **Compression** for sufficiently large text representations after shaping the payload.
+- **304 Not Modified** for valid conditional GETs; when the representation is unchanged, send no body at all.
 
-**Một request lớn không tự tốt hơn nhiều request nhỏ.** Cần cân bằng số round trips, HTTP/2 multiplexing, cache granularity, chính sách tải trước và memory trên client. Với mọi biến thể, đo p95 và bytes thực tế.
+**One giant request is not automatically better than multiple smaller requests.** Balance round-trips, HTTP/2 multiplexing, cache granularity, prefetch policies, and client memory. Measure p95 and actual bytes for every variant.
 
-## 4. Sparse fieldsets: thiết kế hợp đồng chọn trường
+## 4. Sparse Fieldsets: Designing the Field-Selection Contract
 
-Một cách phổ biến là tham số **fields**:
+A common pattern uses a **fields** parameter:
 
 ~~~http
 GET /api/v1/products/11111111-1111-4111-8111-111111111111?fields=id,name,priceMinor,currency HTTP/1.1
@@ -115,38 +115,38 @@ Cache-Control: private, no-store
 }
 ~~~
 
-Hợp đồng cần trả lời trước khi implement:
+Contract questions to settle before implementation:
 
-1. **Không có fields**: dùng representation mặc định ổn định hay toàn bộ field được phép? Nên dùng **default projection có chủ đích**, không expose mọi thuộc tính mới của entity.
-2. **Fields hợp lệ**: allowlist có version; có field bắt buộc như **id**; không được chọn passwordHash, privateCost hoặc internalNotes chỉ bằng cách đổi query.
-3. **Unknown/unauthorized field**: trả **400** khi field không tồn tại, **403/404 hoặc 400 chung** theo privacy policy khi field bị cấm; không để error liệt kê toàn bộ field bí mật.
-4. **Trường rỗng vs không được yêu cầu**: field bị omit không đồng nghĩa field có giá trị **null**, collection rỗng hoặc lỗi upstream. Client phải phân biệt.
-5. **Canonical order**: các request fields=id,name và fields=name,id có thể cùng projection để tăng cache hit, nhưng canonicalization phải nhất quán.
-6. **Giới hạn số field/độ sâu/expand**: đừng cho client biến một field selector thành truy vấn graph vô hạn.
-7. **Tài liệu hóa**: projection làm thay đổi properties xuất hiện trong JSON; generated SDK có thể kỳ vọng required fields. Thiết kế schema/profiles và contract test tương thích.
+1. **When `fields` is omitted:** return a stable default representation or all allowed fields? Prefer an **intentional default projection** rather than exposing every new entity column automatically.
+2. **Valid fields:** versioned allowlist; mandatory fields such as **id**; never allow selecting `passwordHash`, `privateCost`, or `internalNotes` via query parameters.
+3. **Unknown or unauthorized fields:** return **400** for nonexistent fields, and **403/404 or generic 400** per privacy policy for restricted fields; never echo a list of all secret fields in error messages.
+4. **Empty vs. unrequested fields:** an omitted field does not mean **null**, an empty collection, or an upstream error. Clients must distinguish them.
+5. **Canonical ordering:** `fields=id,name` and `fields=name,id` can map to the same projection to improve cache hits, provided canonicalization is consistent.
+6. **Field count, depth, and expand caps:** never let clients turn a field selector into an unbounded graph query.
+7. **Documentation:** projections change which properties appear in JSON; generated SDKs may expect required fields. Design schema profiles and contract tests accordingly.
 
-### 4.1. Ngữ nghĩa HTTP của field selection
+### 4.1. HTTP Semantics of Field Selection
 
-Với query parameter fields, mỗi URI query khác nhau có thể đại diện một **selected representation** khác nhau. Cache phải tính cả query đầy đủ/canonicalized; không dùng cache key chỉ theo path. Nếu chọn field bằng header tùy biến như **X-Fields**, response cacheable cần **Vary: X-Fields** thích hợp, bên cạnh Accept-Encoding và các Vary khác.
+With a `fields` query parameter, each distinct query string can represent a different **selected representation**. Caches must include the full/canonicalized query string rather than keying by path alone. If fields are selected via a custom header such as **X-Fields**, cacheable responses need **Vary: X-Fields** alongside `Accept-Encoding` and other relevant `Vary` headers.
 
-**Chọn field không phải là authorization.** A được phép yêu cầu id,name không có nghĩa A được yêu cầu id,internalCost. Sử dụng **BOLA/BOPLA**: kiểm quyền xem resource và kiểm quyền đọc từng property/association.
+**Field selection is not authorization.** Being allowed to request `id,name` does not imply being allowed to request `id,internalCost`. Enforce **BOLA/BOPLA**: verify resource access and per-property/association read permissions.
 
-### 4.2. Không làm lộ trường qua lỗi và metadata
+### 4.2. Preventing Field Leakage Through Errors and Metadata
 
-Các đường rò thường gặp:
+Common leaks:
 
-- Trả DTO mặc định rồi chỉ ẩn field trong UI, nhưng JSON vẫn chứa **email, internalCost, token**.
-- Cho fields=owner.email,adminNotes hoặc expand=tenant.users mà không kiểm ACL.
-- Thông báo 400 kèm danh sách **mọi field có thể chọn**, kể cả field không được phép biết.
-- Trả count/facets của dữ liệu nằm ngoài scope người gọi.
-- Cache projection dành cho admin rồi phát lại cho reader vì key không có tenant/scope.
-- Trả ETag/Last-Modified hoặc Content-Length của dữ liệu nhạy cảm bị che theo cách tạo side channel.
+- Returning the full default DTO and hiding fields only in the UI while JSON still ships **email, internalCost, token**.
+- Allowing `fields=owner.email,adminNotes` or `expand=tenant.users` without ACL checks.
+- Returning a `400` message listing **every selectable field**, including restricted ones.
+- Returning counts or facets over out-of-scope data.
+- Caching an admin projection and serving it to a reader because the cache key omitted tenant/scope.
+- Returning `ETag`, `Last-Modified`, or `Content-Length` of masked sensitive data in ways that create a side channel.
 
-Cách an toàn là **field-level allowlist theo role/scope, resource-level ACL, DTO explicit và cache isolation**; không serialize JPA entity nguyên vẹn rồi dựa vào tên field ở frontend để bảo vệ dữ liệu.
+The safe pattern is **role/scope-based field allowlists, resource ACLs, explicit DTOs, and isolated caches**; never serialize raw JPA entities and rely on frontend field filtering for data protection.
 
-## 5. Field selection phải đi qua DB và service, không chỉ JSON serializer
+## 5. Field Selection Must Reach the DB and Service, Not Just the JSON Serializer
 
-Giả sử DB có 50 cột và entity Product liên kết 1.000 review rows. Nếu backend luôn fetch Product + reviews rồi dùng Jackson bỏ bớt field trong output, **wire bytes giảm nhưng DB query, heap và CPU mapping có thể không giảm**.
+Suppose a table has 50 columns and `Product` links to 1,000 review rows. If the backend still fetches `Product` plus reviews and relies on Jackson to omit fields on output, **wire bytes drop while DB queries, heap, and mapping CPU stay high**.
 
 ~~~mermaid
 flowchart TD
@@ -159,10 +159,10 @@ flowchart TD
   G --> H[HTTP response with cache/ETag policy]
 ~~~
 
-**Tối ưu bền vững:** push projection xuống repository/index query khi đáng giá, nhưng vẫn bảo đảm query **tenant-bound và ACL-bound**.
+**Sustainable optimization:** push projections down to repository/index queries when worthwhile while keeping queries **tenant-bound and ACL-bound**.
 
 ~~~sql
--- Ví dụ SQL cho summary với trusted tenant và scope người gọi.
+-- Example SQL for summary with trusted tenant and caller scope.
 SELECT p.id, p.name, p.price_minor, p.currency
 FROM products p
 WHERE p.id = :productId
@@ -181,9 +181,9 @@ WHERE p.id = :productId
   );
 ~~~
 
-**trustedTenant/viewer** đến từ principal đã xác thực; không lấy từ query/body để tự nâng quyền. Predicate ACL trong SQL chỉ là một ví dụ policy; sản phẩm thật có thể có field classification/consent và quyền đọc giá riêng.
+**trustedTenant/viewer** come from the authenticated principal; never accept them from query/body to escalate privileges. The SQL ACL predicate illustrates one policy; real systems may enforce field classification, consent, and separate price visibility rules.
 
-### 5.1. Spring Data JPA projection cho trường cố định
+### 5.1. Spring Data JPA Projections for Fixed Field Sets
 
 ~~~java
 public interface ProductSummaryView {
@@ -209,23 +209,23 @@ public interface ProductRepository extends JpaRepository<Product, UUID> {
 }
 ~~~
 
-Đây là minh họa **projection theo tenant**, chưa đủ cho mọi ACL của hệ thống: service/repository phải thêm predicate owner/ACL/visibility tương ứng với policy thật **trước** khi trả row. Không chỉ kiểm tenant trong query rồi coi việc truy cập object private của user khác là được phép.
+This demonstrates a **tenant-scoped projection**, which is not sufficient for every ACL rule: services/repositories must add owner/ACL/visibility predicates matching real policy **before** returning rows. Never check only tenant in the query and assume accessing another user's private object is acceptable.
 
-**JPA projection** tránh materialize toàn bộ entity ở nhiều trường hợp; với join/collection cần cẩn thận duplicate rows, N+1 và phép phân trang trên fetch join. **Đừng fetch join collection rồi phân trang trong memory** chỉ để tạo một response nhỏ.
+**JPA projections** avoid hydrating full entities in many cases; with joins/collections, still watch out for duplicate rows, N+1 queries, and pagination over fetch joins. **Do not fetch-join collections and paginate in memory** just to build a small response.
 
-### 5.2. SQL động không được ghép raw field name
+### 5.2. Dynamic SQL Must Never Concatenate Raw Field Names
 
 ~~~java
-// KHÔNG AN TOÀN:
+// UNSAFE:
 // String sql = "SELECT " + request.getParameter("fields")
 //     + " FROM products WHERE ...";
 ~~~
 
-Tên cột không thể bind như giá trị SQL parameter thông thường. Nếu thật sự cần **dynamic SQL projection**, ánh xạ mỗi field contract sang một **fragment cố định do server định nghĩa** rồi ghép từ allowlist; giá trị filter/tenant vẫn dùng prepared parameters. Đối với trường hợp đơn giản, **2–3 static DTO projections** thường an toàn và dễ tối ưu hơn một DSL tùy ý.
+Column names cannot be bound like standard SQL parameter values. If **dynamic SQL projections** are genuinely needed, map each contract field name to a **fixed server-defined SQL fragment** from an allowlist; filter and tenant values still use prepared parameters. For simpler endpoints, **2–3 static DTO projections** are usually safer and easier to optimize than an arbitrary query DSL.
 
-## 6. Spring MVC: validate fields và trả DTO rõ ràng
+## 6. Spring MVC: Validating Fields and Returning Explicit DTOs
 
-Ví dụ minh họa **Spring Boot 3 / Java 17+**. Ứng dụng giả định có **CallerResolver, AuthorizedProductReader** và quyền field do chính ứng dụng triển khai.
+Illustrative **Spring Boot 3 / Java 17+** example. Assumes application-defined **CallerResolver**, **AuthorizedProductReader**, and field permissions.
 
 ~~~java
 public record Caller(UUID userId, UUID tenantId, Set<String> scopes) {
@@ -252,7 +252,7 @@ public class ProductProjectionService {
     public Map<String, Object> get(
             Caller caller, UUID id, String requestedFields) {
 
-        // Hàm này phải enforce tenant + object ACL tại DB/service.
+        // Must enforce tenant + object ACL at DB/service layer.
         ProductRow row = reader.requireVisible(caller, id);
 
         Set<String> fields;
@@ -270,7 +270,7 @@ public class ProductProjectionService {
             }
         }
 
-        // Required field của hợp đồng luôn xuất hiện.
+        // Contract-required field is always included.
         Set<String> selected = new HashSet<>(fields);
         selected.add("id");
 
@@ -292,13 +292,13 @@ public class ProductProjectionService {
             result.put("description", row.description());
         }
 
-        // internalCost không nằm trong allowlist nên không thể serialize.
+        // internalCost is not in the allowlist and can never be serialized.
         return result;
     }
 }
 ~~~
 
-Ví dụ controller:
+Controller example:
 
 ~~~java
 @RestController
@@ -331,18 +331,18 @@ public class ProductController {
 }
 ~~~
 
-**Giới hạn có chủ đích của skeleton:**
+**Intentional limitations of this skeleton:**
 
-- **AuthorizedProductReader** và các exception/CallerResolver là abstractions phải định nghĩa; ví dụ không phải project độc lập chạy ngay.
-- Service lấy **ProductRow đầy đủ** trước khi chọn fields; nó minh họa **an toàn serialize/allowlist**, **chưa tiết kiệm DB I/O**. Bản production chuyển sang repository projection tương ứng ở mục 5 khi đã đo.
-- Price permission được kiểm trước khi trả giá; nếu người dùng có quyền xem product nhưng không xem giá, API phải thống nhất default projection với quyền. Ví dụ default có price và sẽ trả 403 với reader không có permission giá. Có thể định nghĩa default theo scope để không gây bất ngờ.
-- Không để fields tự mang **tenantId, ownerId, passwordHash, internalCost**, và không tin client tự tuyên bố có quyền.
-- Đối với collection, áp **limit + authorized query** trước projection; xử lý tổng số item/cursor có cùng ACL, không lọc quyền sau LIMIT.
-- Với API nhiều variant, cân nhắc **record DTO** hoặc Jackson views cụ thể; tránh phản chiếu entity bằng reflection theo tên client yêu cầu.
+- **AuthorizedProductReader**, exceptions, and **CallerResolver** are abstractions to implement; this snippet is not a standalone runnable project.
+- The service loads a **full ProductRow** before picking fields; it demonstrates **serialization allowlist safety**, **not DB I/O savings yet**. Production code should switch to repository projections from section 5 once measured.
+- Price permission is checked before returning price; if users can read a product without reading price, align the default projection with permissions. For example, a default including price would return 403 for readers lacking price scope; consider scope-aware defaults to avoid surprises.
+- Never allow `fields` to expose **tenantId, ownerId, passwordHash, internalCost**, and never trust client-asserted permissions.
+- For collections, apply **limit + authorized query** prior to projection; compute item totals and cursors under the same ACL rather than filtering permissions after `LIMIT`.
+- For APIs with a few fixed variants, prefer **record DTOs** or specific Jackson views; avoid reflection-based getter invocation from client-supplied names.
 
-## 7. Pagination, include và tránh tăng graph vô hạn
+## 7. Pagination, Include, and Preventing Unbounded Graph Expansion
 
-Sparse field selection giải quyết **columns**, nhưng không tự giới hạn **số rows, số associations hoặc nested depth**. Một endpoint có thể bị quá tải bởi:
+Sparse field selection addresses **columns**, but does not automatically cap **rows, associations, or nesting depth**. An endpoint can still be overwhelmed by:
 
 ~~~http
 GET /api/v1/products?limit=100000&include=reviews,images,variants
@@ -350,22 +350,22 @@ GET /api/v1/products/{id}?include=reviews.comments.author
 GET /api/v1/products/{id}?fields=id,variants.reviews.comments
 ~~~
 
-**Phòng vệ:**
+**Defenses:**
 
-- Limit mặc định và hard cap; ưu tiên **cursor/keyset pagination** khi tập dữ liệu lớn và có cập nhật đồng thời.
-- Include/expand là **allowlist riêng**, giới hạn số quan hệ và độ sâu, không tự recursive theo tên field từ user.
-- Mỗi collection con có pagination độc lập; trả link tới **/products/{id}/reviews?limit=...** thay vì nhúng hàng nghìn review.
-- Bắt buộc **authorization từng relation**; được đọc product không mặc định được đọc review private, owner contact hay internal notes.
-- Với DB, hạn chế N+1 bằng batch fetch/projection; không fetch join nhiều collection rồi phân trang trong memory.
-- Rate limiting/response size guards phải xét **chi phí query**, không chỉ bytes response cuối. Tăng nén không cứu một SQL query quét hàng triệu rows.
+- Enforce default and hard-capped limits; prefer **cursor/keyset pagination** on large, concurrently updated datasets.
+- Use a **separate allowlist** for `include/expand`, capping relationship count and nesting depth; never recurse arbitrarily on user-provided field names.
+- Paginate child collections independently; link to `/products/{id}/reviews?limit=...` rather than embedding thousands of reviews.
+- Enforce **per-relation authorization**; permission to read a product does not grant access to private reviews, owner contacts, or internal notes.
+- In the DB, prevent N+1 via batch fetching/projections; never fetch-join multiple collections and paginate in memory.
+- Rate limits and response-size guards must consider **query cost**, not merely final response bytes. Compression cannot rescue an SQL query scanning millions of rows.
 
-**Ví dụ hợp đồng:** GET /products?limit=20 trả summary DTO; GET /products/{id} trả detail đã bounded; chỉ dùng include=images nếu client cần và có quota ảnh. Payload lớn như export phải dùng **asynchronous job/streaming** thay vì mở rộng list endpoint vô hạn.
+**Contract example:** `GET /products?limit=20` returns summary DTOs; `GET /products/{id}` returns bounded details; allow `include=images` only when needed and with image quotas. Large payloads like exports should use **asynchronous jobs/streaming** rather than widening list endpoints indefinitely.
 
-## 8. Content negotiation và nén HTTP response
+## 8. Content Negotiation and HTTP Response Compression
 
-Nén nội dung HTTP là **content coding**, do server và client thương lượng qua **Accept-Encoding**; response dùng **Content-Encoding** để mô tả coding đã chọn. Đây là một cơ chế khác với **Accept** (media type JSON/XML) và **Transfer-Encoding** (cách truyền message trên một hop).
+HTTP payload compression is a **content coding** negotiated between server and client via **Accept-Encoding**; responses declare the chosen coding with **Content-Encoding**. This is distinct from **Accept** (media types like JSON/XML) and **Transfer-Encoding** (per-hop message framing).
 
-Client thông báo những coding có thể giải mã:
+The client advertises supported codings:
 
 ~~~http
 GET /api/v1/products?limit=50 HTTP/1.1
@@ -375,7 +375,7 @@ Accept-Encoding: br, gzip;q=0.9, identity;q=0.5
 Authorization: Bearer <token>
 ~~~
 
-Nếu origin/gateway hỗ trợ Brotli và chọn **br**:
+If the origin/gateway supports Brotli and selects **br**:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -387,7 +387,7 @@ Cache-Control: private, no-store
 (binary Brotli-encoded JSON body)
 ~~~
 
-Nếu hệ thống chỉ hỗ trợ gzip và chọn gzip:
+If the system supports only gzip and selects gzip:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -399,60 +399,60 @@ Cache-Control: private, no-store
 (binary gzip-encoded JSON body)
 ~~~
 
-**Hai response chứa cùng thông tin JSON logic nhưng body bytes khác.** Client giải mã theo Content-Encoding **trước** khi parse JSON. Server không nên gửi Content-Encoding: gzip rồi thực tế phát JSON UTF-8 chưa nén; browser và Java client sẽ báo lỗi decode.
+**Both responses convey the same logical JSON, yet carry different wire bytes.** Clients decode according to `Content-Encoding` **before** parsing JSON. A server must never send `Content-Encoding: gzip` while actually transmitting uncompressed UTF-8 JSON; browsers and Java clients will fail decoding.
 
-### 8.1. q-value và identity
+### 8.1. q-Values and Identity
 
-- **Accept-Encoding: gzip, br**: client thông báo có thể nhận gzip/Brotli; server chọn thuật toán nó hỗ trợ và được client chấp nhận.
-- **Accept-Encoding: gzip;q=1, br;q=0.8**: client ưu tiên gzip theo trọng số nếu cả hai có thể đáp ứng; server còn xét thuật toán sẵn có và policy.
-- **Accept-Encoding: identity**: muốn dữ liệu không nén.
-- **Accept-Encoding: gzip;q=0, identity;q=1**: không chấp nhận gzip, cho phép identity.
-- Nếu **identity** chưa bị cấm rõ ràng, server thông thường có thể trả body không nén; không coi việc client gửi Accept-Encoding là bắt buộc phải nén.
-- Khi client **từ chối identity và mọi coding khả dụng**, cần xử lý theo negotiation/HTTP semantics, có thể trả **406 Not Acceptable** theo trường hợp, không cố gửi coding client cấm.
+- **Accept-Encoding: gzip, br**: the client accepts gzip/Brotli; the server picks an algorithm it supports and the client accepts.
+- **Accept-Encoding: gzip;q=1, br;q=0.8**: the client prefers gzip by weight if both are available; the server also considers available algorithms and policy.
+- **Accept-Encoding: identity**: requests uncompressed data.
+- **Accept-Encoding: gzip;q=0, identity;q=1**: rejects gzip, allows identity.
+- Unless **identity** is explicitly disallowed, a server may ordinarily return an uncompressed body; sending `Accept-Encoding` does not obligate the server to compress.
+- When a client **rejects identity and all available codings**, handle according to negotiation/HTTP semantics—such as returning **406 Not Acceptable** where appropriate—never forcing a coding the client forbade.
 
-**Accept-Encoding** từ browser thường do browser tự điều khiển; frontend fetch không nên tự đặt header rồi kỳ vọng thay cơ chế giải nén của browser. Với Java HttpClient, kiểm API/version để biết client có tự yêu cầu hoặc tự giải mã coding hay không.
+In browsers, **Accept-Encoding** is normally controlled by the browser itself; frontend `fetch` code should not try to override browser decompression. For Java `HttpClient`, check the API/version to confirm whether it automatically requests or decodes content codings.
 
-### 8.2. Các thuật toán phổ biến và giới hạn
+### 8.2. Common Algorithms and Trade-Offs
 
-| Coding | Ưu điểm thường gặp | Chi phí/rủi ro |
+| Coding | Common advantages | Costs / risks |
 | --- | --- | --- |
-| **identity** | Không tốn CPU nén, thích hợp payload rất nhỏ hoặc đã nén | Nhiều bytes nếu JSON lặp |
-| **gzip** | Hỗ trợ rộng, tỷ lệ tốt với JSON/text | CPU encode/decode, gzip level cao tăng CPU |
-| **br (Brotli)** | Có thể nén text tốt hơn gzip ở nhiều trường hợp | Encode đắt hơn ở một số mức, support phụ thuộc gateway/container |
-| **zstd** | Nén/giải nén nhanh trong nhiều workload, có hỗ trợ ở một số HTTP stacks | Chỉ dùng khi client/server/CDN thực hỗ trợ content coding tương ứng |
+| **identity** | Zero compression CPU; ideal for tiny or pre-compressed payloads | More bytes for repetitive JSON |
+| **gzip** | Wide support, strong ratios for JSON/text | Encode/decode CPU; high gzip levels raise CPU cost |
+| **br (Brotli)** | Often compresses text better than gzip | Higher encode cost at some levels; support varies by gateway/container |
+| **zstd** | Fast compression/decompression on many workloads; supported in some stacks | Use only when client, server, and CDN genuinely support that content coding |
 
-**Không giả định mọi servlet container đều hỗ trợ br/zstd chỉ vì client gửi Accept-Encoding.** Nhiều ứng dụng Spring Boot bật gzip ở embedded container, còn Brotli nếu có được thực hiện tại reverse proxy/CDN. Đo trên artifact runtime thật.
+**Do not assume every servlet container supports br/zstd just because clients send `Accept-Encoding`.** Many Spring Boot apps enable gzip in the embedded container while Brotli, if used, is handled by a reverse proxy/CDN. Measure on the real runtime artifact.
 
-Với **JPEG, PNG, MP4, ZIP, gzip file**, nhiều dữ liệu đã được nén; nén thêm thường đem lại ít lợi ích, đôi khi tăng kích thước và CPU. **SVG, HTML, CSS, JSON, text/plain** thường nén tốt hơn. PDF tùy nội dung có thể đã chứa streams nén, cần đo thay vì luôn nén.
+For **JPEG, PNG, MP4, ZIP, or gzip files**, data is already compressed; re-compressing yields little benefit and can even increase size and CPU. **SVG, HTML, CSS, JSON, and text/plain** typically compress well. PDFs vary depending on embedded compressed streams; measure instead of compressing blindly.
 
-## 9. Khi nào nên nén và nơi nào sở hữu việc nén?
+## 9. When to Compress and Where Compression Belongs
 
-Nén không phải "bật là càng nhiều càng tốt": nên dựa vào **Content-Type, kích thước, CPU budget, thiết bị và đường đi qua gateway**.
+Compression is not "always turn it up to maximum": base it on **Content-Type, payload size, CPU budget, client devices, and gateway topology**.
 
-| Tình huống | Cách chọn |
+| Scenario | Recommended choice |
 | --- | --- |
-| JSON 200–500 B | Thường ưu tiên identity vì gzip header/CPU overhead |
-| JSON nhiều KB, nhiều key lặp | Thử gzip và đo ratio/CPU/latency |
-| HTML/CSS/JS asset tĩnh | Có thể precompress và cache edge khi phù hợp |
-| Ảnh/video/ZIP đã nén | Bỏ qua hoặc thử nghiệm trước |
-| SSE/stream thời gian thực | Tránh buffering do middleware nén khiến event đến trễ |
-| File tải bằng byte ranges | Phải bảo toàn semantics Range/Content-Range trên representation được chọn |
-| Response có secret cùng input attacker kiểm soát | Đánh giá compression side channel trước khi bật |
-| Response lỗi nhỏ | Đo/áp threshold, không ép gzip vì chỉ có 200 bytes |
+| 200–500 B JSON | Usually prefer identity due to gzip header/CPU overhead |
+| Multi-KB JSON with repeated keys | Test gzip and measure ratio/CPU/latency |
+| Static HTML/CSS/JS assets | Can precompress and edge-cache where appropriate |
+| Already-compressed images/video/ZIP | Skip or benchmark first |
+| Real-time SSE/streams | Avoid middleware compression buffering that delays events |
+| Files downloaded via byte ranges | Preserve Range/Content-Range semantics for the selected representation |
+| Responses combining secrets with attacker-controlled input | Evaluate compression side channels before enabling |
+| Small error responses | Measure/enforce threshold; do not gzip a 200-byte error |
 
-### 9.1. Chọn một điểm chịu trách nhiệm chính
+### 9.1. Pick One Primary Owner for Compression
 
-Có hai cách triển khai phổ biến:
+Two common deployment models:
 
-**Nén tại Spring/embedded server:** Spring Boot cấu hình container, server xem Accept-Encoding và response type/size; gateway chuyển tiếp đúng headers/body, không tự nén lại.
+**Compress at Spring/embedded server:** Spring Boot configures the container, checking `Accept-Encoding` and response type/size; the gateway forwards headers/body transparently without re-compressing.
 
-**Nén tại gateway/CDN:** backend trả identity, gateway quyết định gzip/br theo client và cache policy. Ưu điểm là gom logic, tận dụng edge; nhưng gateway phải xử lý **Vary, Content-Length, ETag, CORS và lỗi 4xx/5xx** đúng.
+**Compress at gateway/CDN:** the backend returns identity, and the gateway applies gzip/br per client and cache policy. This centralizes logic and leverages edge caching, but the gateway must handle **Vary, Content-Length, ETag, CORS, and 4xx/5xx errors** correctly.
 
-**Anti-pattern:** nén hai lần rồi trả Content-Encoding: gzip chỉ một lần, hoặc gateway đổi bytes nhưng giữ **Content-Length** và strong **ETag** không còn đúng representation. Cũng không bỏ Content-Encoding khi body vẫn còn encoded.
+**Anti-pattern:** compressing twice while emitting `Content-Encoding: gzip` once, or having the gateway alter bytes while leaving a stale **Content-Length** or strong **ETag** for the wrong representation. Never strip `Content-Encoding` while the body remains encoded.
 
-### 9.2. Spring Boot 3: cấu hình gzip ở embedded container
+### 9.2. Spring Boot 3: Configuring gzip on the Embedded Container
 
-Ví dụ **application.yml** theo các thuộc tính cấu hình Spring Boot thông dụng:
+Example **application.yml** using common Spring Boot properties:
 
 ~~~yaml
 server:
@@ -468,30 +468,30 @@ server:
     min-response-size: 2KB
 ~~~
 
-Giải thích:
+Notes:
 
-- **enabled** bật response compression mà container hỗ trợ; không tự đảm bảo Brotli.
-- **mime-types** là những loại representation có thể được cân nhắc nén.
-- **min-response-size** tránh nén quá nhiều response rất nhỏ; threshold nên được đo, không nên copy như một giá trị tối ưu phổ quát.
-- Cấu hình thực tế còn phụ thuộc embedded container, compression level/defaults, transfer handling, upstream gateway và status. Phải **test qua HTTP socket thật** thay vì chỉ đọc YAML.
-- Một số deployment nén tại ingress/CDN: **không bật chồng** mà thiếu kiểm thử negotiation và validator.
+- **enabled** turns on response compression supported by the container; it does not guarantee Brotli.
+- **mime-types** lists media types eligible for compression.
+- **min-response-size** prevents compressing tiny responses; measure your threshold rather than treating 2KB as universally optimal.
+- Actual behavior depends on the embedded container, compression level defaults, transfer handling, upstream gateway, and status codes. Always **test over a real HTTP socket** rather than relying solely on YAML inspection.
+- If your deployment compresses at ingress/CDN, **do not stack compression** without verifying negotiation and validators.
 
-**Không tự nén trong controller bằng GZIPOutputStream** rồi set header/Content-Length tùy tiện. Container/proxy chuẩn thường xử lý stream, flush, transfer và ETag an toàn hơn nếu được cấu hình đồng nhất.
+**Never compress manually inside a controller with `GZIPOutputStream`** and set arbitrary headers/`Content-Length`. Standard containers and proxies manage streaming, flushing, transfer framing, and ETags far more reliably when configured consistently.
 
-### 9.3. Spring WebClient/RestClient nhận compressed response
+### 9.3. Spring WebClient/RestClient Receiving Compressed Responses
 
-Khi gọi upstream, HTTP client có thể quảng cáo Accept-Encoding và/hoặc tự giải mã tùy transport:
+When calling upstreams, HTTP clients may advertise `Accept-Encoding` and/or auto-decode depending on transport:
 
-- **RestClient + Apache HttpClient 5**: kiểm behavior content compression của Apache client theo configuration thực, nhất là khi đã disable decoder hoặc có gateway ở giữa.
-- **WebClient + Reactor Netty**: kiểm option compression/decoder và giữ limit kích thước sau giải nén ở đúng layer.
-- **JDK HttpClient**: không suy rằng thêm Accept-Encoding đồng nghĩa Java tự decompress mọi coding; kiểm bằng binary-body test, dùng thư viện giải mã thích hợp nếu cần.
-- Client không được parse gzip bytes như JSON khi transport **chưa giải nén**, cũng không được decompress hai lần khi transport đã giải mã.
+- **RestClient + Apache HttpClient 5**: check Apache client's content compression behavior under your exact configuration, especially if content decoding was disabled or an intermediary proxy sits in between.
+- **WebClient + Reactor Netty**: inspect compression/decoder options and enforce post-decompression size limits at the right layer.
+- **JDK HttpClient**: do not assume adding `Accept-Encoding` makes Java auto-decompress every coding; verify with binary-body tests and use an appropriate decoding stream when needed.
+- Clients must neither parse raw gzip bytes as JSON when the transport **did not decompress**, nor decompress twice when the transport already decoded them.
 
-Bảo vệ **response body max size sau decompression**. Một response nhỏ trên mạng vẫn có thể bung thành JSON khổng lồ trong heap; compressed byte limit và decoded byte limit là hai giới hạn khác nhau.
+Enforce a **max response body size after decompression**. A small wire payload can still expand into massive JSON on the heap; compressed byte limits and decoded byte limits are separate safeguards.
 
-## 10. Cache, Vary và ETag cho các biến thể
+## 10. Caching, Vary, and ETags Across Variants
 
-Một URL có thể được trả dưới dạng **identity, gzip hoặc br** tùy **Accept-Encoding**. Cache trung gian phải biết response nào áp dụng cho request nào.
+A single URL may be served as **identity, gzip, or br** depending on **Accept-Encoding**. Intermediate caches must know which cached response applies to which request.
 
 ~~~http
 GET /api/v1/products/123 HTTP/1.1
@@ -509,17 +509,17 @@ Cache-Control: public, max-age=60
 (compressed representation)
 ~~~
 
-**Ví dụ ETag chỉ minh họa**, không phải pattern bắt buộc và không phù hợp với dữ liệu private nếu chưa có cache authorization policy. **Vary: Accept-Encoding** làm cache phân biệt variants theo request header. Nếu API còn negotiation theo Accept, ngôn ngữ hay header field selector, cần phối hợp **Vary** phù hợp.
+**The ETag format above is illustrative**, not mandatory, and is unsuitable for private data without a cache authorization policy. **Vary: Accept-Encoding** lets caches key variants by request header. If the API also negotiates on `Accept`, language, or a field-selector header, combine `Vary` values accordingly.
 
-### 10.1. ETag phải phản ánh đúng selected representation
+### 10.1. ETags Must Reflect the Selected Representation
 
-**Strong ETag** đại diện cho một representation ở mức đủ để so khớp mạnh. Nếu bytes của **gzip** khác **identity**, không nên dùng **cùng strong ETag** cho hai content-coded representations; đặc biệt nguy hiểm với **Range** và cache. Có thể tính validator riêng cho các biến thể encoded.
+A **strong ETag** identifies a representation byte-for-byte closely enough for strong comparison. Because **gzip** bytes differ from **identity** bytes, do not share the **same strong ETag** across differently encoded representations—especially dangerous with **Range** and caches. Compute distinct validators for encoded variants.
 
-**Weak ETag** (bắt đầu bằng W/) có thể biểu diễn tương đương về ngữ nghĩa trong những trường hợp phù hợp, nhưng **không dùng làm strong validator cho If-Match** và byte range. Nếu data API hỗ trợ PATCH với If-Match để tránh lost update, cần phân biệt **validator của representation** với **version của resource nghiệp vụ**, bảo đảm contract concurrency nhất quán.
+A **weak ETag** (prefixed with `W/`) can express semantic equivalence where appropriate, yet **must not be used as a strong validator for `If-Match`** or byte ranges. If an API supports `PATCH` with `If-Match` to prevent lost updates, distinguish the **representation validator** from the **business resource version** to keep concurrency contracts sound.
 
-Đối với **fields=id,name** và **fields=id,name,priceMinor**, JSON representation khác: ETag của bản này không tự dùng cho bản kia. Ngoài content encoding, ETag còn phụ thuộc projection, locale, visibility và policy nếu những yếu tố ấy làm thay đổi nội dung được chọn.
+For `fields=id,name` versus `fields=id,name,priceMinor`, the JSON representations differ: one's ETag does not apply to the other. Beyond content encoding, ETags depend on projection, locale, visibility, and policy whenever those alter selected content.
 
-### 10.2. Conditional GET và 304
+### 10.2. Conditional GET and 304
 
 ~~~http
 GET /api/v1/products/123?fields=id,name HTTP/1.1
@@ -528,7 +528,7 @@ Accept-Encoding: gzip
 If-None-Match: "fields-id-name-gzip-v8"
 ~~~
 
-Khi representation đã chọn vẫn hợp lệ và caller **vẫn được phép đọc**:
+When the selected representation is still valid and the caller is **still authorized to read it**:
 
 ~~~http
 HTTP/1.1 304 Not Modified
@@ -537,78 +537,78 @@ Vary: Accept-Encoding
 Cache-Control: private, max-age=0, must-revalidate
 ~~~
 
-Ví dụ 304 này giả định endpoint **cho phép private cache lưu representation và bắt buộc revalidate**. Với response dùng **no-store** vì dữ liệu quá nhạy cảm, browser/shared cache không nên lưu representation để tái sử dụng; không thiết kế 304 làm tối ưu cache cho trường hợp đó. Response **304 không chứa message body**. Không dùng 304 để bỏ qua xác thực, tenant ACL hoặc để client dùng cache của người khác. Một **200 compressed** và một **304 no body** phải được đo riêng, không tính 304 là JSON payload 0 B từ tính năng compression.
+This 304 example assumes the endpoint **permits private caches to store the representation and requires revalidation**. For responses marked `no-store` due to sensitivity, browsers and shared caches should not store representations for reuse; do not design 304 caching around `no-store` responses. A **304 response carries no message body**. Never use 304 to skip authentication, tenant ACL checks, or serve one user's cache to another. Measure **compressed 200** and **bodyless 304** responses separately rather than counting 304 as a 0-byte JSON compression win.
 
-### 10.3. Cache theo quyền của người gọi
+### 10.3. Caching Respecting Caller Permissions
 
-Đối với Product API SaaS chứa giá riêng, contract hoặc thông tin tùy quyền:
+For a SaaS Product API containing private pricing, contracts, or role-restricted data:
 
-- Dùng **Cache-Control: private, no-store** cho response nhạy cảm khi phù hợp.
-- Nếu có cache ứng dụng/Redis, key theo **tenant, user/permission context, fields, locale/filter, version**, không chỉ productId.
-- Không phát lại variant admin cho reader vì cùng URI nhưng Authorization khác.
-- Không để user đổi fields query nhưng CDN cache theo path và bỏ query.
-- Không cache response 401/403/404 riêng tư bằng chính sách public ngoài ý định.
+- Use **Cache-Control: private, no-store** for sensitive responses where appropriate.
+- If using an application/Redis cache, key by **tenant, user/permission context, fields, locale/filter, and version**, not `productId` alone.
+- Never serve an admin variant to a reader sharing the same URI with a different `Authorization` header.
+- Never let users change `fields` while a CDN caches by path alone and ignores query strings.
+- Never accidentally cache private 401/403/404 responses under a public caching policy.
 
-**no-store không cấm server có cache nội bộ được kiểm soát**, nhưng HTTP cache directive không tự thực hiện DB/Redis authorization policy.
+**`no-store` does not forbid controlled internal server caches**, yet HTTP cache directives never enforce DB/Redis authorization policies for you.
 
-## 11. Compression, Range, HEAD, streaming và lỗi HTTP
+## 11. Compression, Range, HEAD, Streaming, and HTTP Errors
 
-Mỗi endpoint có semantics riêng:
+Each endpoint shape has distinct semantics:
 
-| Tình huống | Điều cần giữ đúng |
+| Scenario | What must remain valid |
 | --- | --- |
-| **HEAD /products/{id}** | Metadata tương ứng selected representation của GET, không có body |
-| **304 Not Modified** | Không có body; gửi headers validator/cache cần thiết |
-| **204 No Content** | Không có message body; không gửi gzip stream rỗng để "nén" |
-| **206 Partial Content** | Dùng cho Range của representation, không phải JSON thiếu trường |
-| **Response streaming** | Không serialize toàn bộ vào RAM để tính kích thước rồi mới stream |
-| **SSE** | Tránh compressor buffer khiến events đến muộn; flush đúng |
-| **Binary/file downloads** | Xem Content-Disposition, Range, checksum, already-compressed |
-| **Error responses** | application/problem+json, status/headers vẫn đúng khi gateway nén |
-| **CORS** | Browser phải đọc được response đúng origin; compression không thay CORS |
+| **HEAD /products/{id}** | Metadata matching the selected GET representation, with no body |
+| **304 Not Modified** | No body; include required validator/cache headers |
+| **204 No Content** | No message body; never emit an empty gzip stream to "compress" it |
+| **206 Partial Content** | Used for byte Ranges of a representation, not sparse JSON fields |
+| **Response streaming** | Do not buffer the entire payload in RAM just to compute length before streaming |
+| **SSE** | Prevent compressor buffering that delays events; flush appropriately |
+| **Binary/file downloads** | Check `Content-Disposition`, `Range`, checksums, and already-compressed formats |
+| **Error responses** | `application/problem+json`, status, and headers stay intact when compressed by gateway |
+| **CORS** | Browsers can read responses for allowed origins; compression does not alter CORS rules |
 
-Nếu client yêu cầu **Range: bytes=...**, byte ranges áp trên selected representation ở tầng HTTP. Khi content coding thay đổi bytes của representation, **Content-Range, Content-Length và validator** phải phản ánh variant chính xác. Với media/video/download đã nén, nhiều hệ thống **không gzip thêm** để giữ Range đơn giản, nhưng quyết định cần kiểm thử end-to-end.
+When a client sends **Range: bytes=...**, byte ranges apply to the selected HTTP representation. When content coding alters representation bytes, **Content-Range, Content-Length, and validators** must match the exact variant. For pre-compressed media/video/downloads, systems often **skip gzip** to keep Range handling straightforward, though choices should be verified end-to-end.
 
-**Transfer-Encoding: chunked** là message framing của HTTP/1.1, không phải gzip. **Content-Length** nếu có là số bytes của body đã encoded trong message đang truyền; với streaming có thể không được biết trước hoặc không gửi header này. Khi proxy nén/giải nén lại, nó phải điều chỉnh/loại bỏ Content-Length không còn đúng và giữ integrity.
+**Transfer-Encoding: chunked** is HTTP/1.1 message framing, not gzip. **Content-Length**, when present, gives the byte length of the encoded body on the wire; when streaming, it may be unknown upfront and omitted. Whenever a proxy compresses or decompresses, it must update or remove any invalidated `Content-Length` and preserve integrity.
 
-## 12. Rủi ro bảo mật khi chọn trường và nén
+## 12. Security Risks in Field Selection and Compression
 
-### 12.1. BOLA/BOPLA: field selection không cấp thêm quyền
+### 12.1. BOLA/BOPLA: Field Selection Grants No Extra Permissions
 
-Giả sử user A đọc được product nhưng không có quyền **internalCost**. Request:
+Suppose user A can read a product, yet lacks permission for **internalCost**. Request:
 
 ~~~http
 GET /api/v1/products/123?fields=id,name,internalCost HTTP/1.1
 Authorization: Bearer <token-reader>
 ~~~
 
-Phải bị từ chối hoặc áp chính sách chỉ trả field được phép **có thông báo rõ**. Không trả internalCost, dù dữ liệu đã nằm trong entity/cache. Truy vấn search, sort, facets và include cũng phải dùng **allowlist theo quyền**, vì ngay cả khi response không chứa field bí mật, việc lọc/sắp xếp trên field đó có thể rò thông tin.
+The request must be rejected or restricted to allowed fields **with clear contract behavior**. Never return `internalCost`, even if present in the entity or cache. Search, sort, facets, and `include` must likewise enforce **permission-scoped allowlists**, because filtering or sorting on a hidden field can still leak its values.
 
-**Không dùng reflection tùy ý**, ví dụ map request fields trực tiếp thành getter của entity rồi serialize: vừa có nguy cơ BOPLA vừa mở ra độ sâu/chi phí object graph không giới hạn.
+**Never use arbitrary reflection**, such as mapping requested field names directly to entity getters for serialization: that introduces both BOPLA risks and unbounded object-graph traversal costs.
 
-### 12.2. Compression side channel
+### 12.2. Compression Side Channels
 
-Nếu response **đồng thời chứa secret phản hồi về cho browser (ví dụ CSRF token hoặc dữ liệu session) và chuỗi attacker có thể điều khiển**, độ dài của body nén có thể rò thông tin về secret khi attacker quan sát được nhiều lần (họ attack họ **BREACH-like compression oracle**). Rủi ro phụ thuộc mô hình ứng dụng/origin và khả năng quan sát độ dài, không phải mọi JSON dùng gzip đều dễ bị khai thác.
+If a response **simultaneously contains a secret returned to the browser (e.g., CSRF token or session data) and attacker-controlled strings**, compressed body length can leak secret bytes across repeated observations (**BREACH-style compression oracle** attacks). Actual exploitability depends on the origin/app model and length observability, not every gzipped JSON API.
 
-Biện pháp tùy threat model:
+Mitigations depending on threat model:
 
-- Tránh đưa **secret và dữ liệu attacker-controlled** vào cùng compressed response; tách response nếu khả thi.
-- Với response rất nhạy cảm, cân nhắc **không nén** hoặc dùng thiết kế giảm khả năng quan sát độ dài; không tin chỉ giảm compression level đã loại bỏ side channel.
-- Dùng CSRF protections, cookie attributes, origin/authorization checks và token design phù hợp; **CORS không loại bỏ mọi kênh quan sát**.
-- Không phản chiếu dữ liệu đầu vào chứa secret vào error/log/body.
-- Kiểm cả **compression tại CDN/gateway**, vì tắt ở Spring nhưng bật ở edge vẫn còn rủi ro.
+- Avoid mixing **secrets and attacker-controlled inputs** in the same compressed response; split responses where feasible.
+- For highly sensitive responses, consider **disabling compression** or reducing length observability; do not assume lowering compression level eliminates the side channel.
+- Apply proper CSRF protections, cookie attributes, origin/authorization checks, and token design; **CORS does not eliminate all length-observation channels**.
+- Never reflect raw untrusted inputs near secrets in errors, logs, or bodies.
+- Check **compression at CDN/gateway** too: disabling gzip in Spring while leaving it active at the edge leaves the risk intact.
 
-### 12.3. Compression bombs và input bodies
+### 12.3. Compression Bombs and Request Bodies
 
-Khi API nhận request có **Content-Encoding: gzip** (nếu server thực sự hỗ trợ), một body nén 1 MB có thể bung thành hàng trăm MB JSON. Cần giới hạn **compressed bytes, uncompressed bytes, nesting depth, collection counts, CPU và thời gian giải nén**. Nếu server không hỗ trợ content coding của request, trả lỗi như **415 Unsupported Media Type** theo contract thay vì parse bytes lạ như JSON.
+If an API accepts **Content-Encoding: gzip** requests (when explicitly supported), a 1 MB compressed body can expand into hundreds of megabytes of JSON. Enforce limits on **compressed bytes, uncompressed bytes, nesting depth, collection counts, CPU, and decompression time**. If the server does not support the request's content coding, return an error like **415 Unsupported Media Type** per contract instead of parsing compressed binary as JSON.
 
-Response nén từ upstream cũng cần decoded-size cap để tránh memory exhaustion. Không suy rằng **Content-Length nhỏ** thì sau giải nén cũng nhỏ. Với XML/JSON parser, đặt các hạn mức an toàn độc lập với transport.
+Compressed responses from upstreams likewise need a decoded-size cap to prevent heap exhaustion. Never infer from a small **Content-Length** that the decoded payload is small. Configure parser safety limits independently of transport.
 
-## 13. Nén ảnh hưởng latency và CPU thế nào?
+## 13. How Compression Affects Latency and CPU
 
-Ở mạng yếu, truyền 50 KB thay vì 200 KB có thể giảm đáng kể download time. Nhưng khi server CPU saturation, nén hàng nghìn JSON response mỗi giây ở compression level nặng có thể làm **p99 tệ hơn**, tăng GC/thread contention và gây queue.
+On slow networks, sending 50 KB instead of 200 KB can sharply cut download time. Yet when server CPU nears saturation, compressing thousands of JSON responses per second at high compression levels can **worsen p99**, increase GC/thread contention, and build queues.
 
-Một mô hình hiệu năng đơn giản:
+A simple performance mental model:
 
 ~~~text
 Response total time
@@ -619,30 +619,30 @@ Response total time
   + client decompression + JSON parse + render
 ~~~
 
-Các bước có thể **overlap/pipeline/stream**, nên không thể cộng cứng mọi thành phần cho mọi request. Cần đo riêng ở CPU-limited, network-limited, mobile-limited scenarios.
+Stages can **overlap, pipeline, or stream**, so components cannot simply be summed rigidly for every request. Measure separately across CPU-bound, network-bound, and mobile-bound scenarios.
 
-### 13.1. Thử nhiều tổ hợp thay vì chỉ bật/tắt gzip
+### 13.1. Test Multiple Combinations Rather Than Just Toggling gzip
 
-| Variant | Tối ưu được kiểm tra |
+| Variant | Optimization tested |
 | --- | --- |
-| Full DTO + identity | Baseline hiện tại |
-| Full DTO + gzip | Hiệu quả nén thuần túy |
-| Summary DTO + identity | Lợi ích giảm dữ liệu trước network |
-| Summary DTO + gzip | Kết hợp projection và compression |
-| Summary DTO + br (nếu có hỗ trợ) | So br với gzip về CPU/wire bytes/p95 |
-| Summary DTO + conditional GET 304 | Lợi ích cache validation cho dữ liệu không đổi |
+| Full DTO + identity | Current baseline |
+| Full DTO + gzip | Pure compression impact |
+| Summary DTO + identity | Benefit of trimming data before the network |
+| Summary DTO + gzip | Combined projection and compression |
+| Summary DTO + br (if supported) | Compare br vs. gzip for CPU, wire bytes, and p95 |
+| Summary DTO + conditional GET 304 | Cache validation benefit for unchanged data |
 
-So sánh **same route, same fixture, same user permissions, same load profile**. Ghi cả average và **p95/p99**, bytes uncompressed/wire, CPU, memory, DB queries và client decode/parse cost. Có thể gzip thắng về bytes nhưng thua về latency khi CPU bị quá tải; khi đó giảm level, tăng threshold, chuyển compression ra edge hoặc bỏ nén với một số type/response.
+Compare under **identical route, fixture, user permissions, and load profile**. Record both averages and **p95/p99**, uncompressed/wire bytes, CPU, memory, DB queries, and client decode/parse cost. Gzip can win on bytes while losing on latency when CPU is saturated; in that case lower compression level, raise the size threshold, offload compression to the edge, or skip compression for certain types/responses.
 
-**Đo khi load generator đạt target arrival rate**; nếu VUs hoặc CPU generator bão hòa, kết quả về server có thể sai. Tách warm/cold cache, HTTP/1.1 vs HTTP/2, network RTT và TLS reuse.
+**Measure only when the load generator sustains the target arrival rate**; if VUs or generator CPU saturate, server numbers will mislead. Separate warm vs. cold caches, HTTP/1.1 vs. HTTP/2, network RTT, and TLS reuse.
 
-## 14. Kiểm thử nén và field selection qua HTTP thực
+## 14. Testing Compression and Field Selection Over Real HTTP
 
-**MockMvc** kiểm routing, validation, controller và Spring Security, nhưng thường **không chạy qua embedded HTTP connector** chịu trách nhiệm gzip. Vì vậy cần **@SpringBootTest(webEnvironment = RANDOM_PORT)** hoặc endpoint staging qua gateway để kiểm body bytes đã được mã hóa thực sự.
+**MockMvc** exercises routing, validation, controllers, and Spring Security, yet typically **bypasses the embedded HTTP connector** that applies gzip. Use **@SpringBootTest(webEnvironment = RANDOM_PORT)** or a staging endpoint behind the gateway to verify actual encoded bytes on the wire.
 
-### 14.1. JUnit 5 + JDK HttpClient kiểm gzip
+### 14.1. JUnit 5 + JDK HttpClient Testing gzip
 
-Tạo product fixture có description dài, ổn định, dễ nén và vượt ngưỡng 2 KB. Ví dụ dưới đây dùng JDK HttpClient với explicit Accept-Encoding và lấy binary response:
+Seed a product fixture with a long, stable, compressible description exceeding the 2 KB threshold. This example uses JDK HttpClient with an explicit `Accept-Encoding` header to inspect binary bytes:
 
 ~~~java
 @SpringBootTest(webEnvironment =
@@ -695,11 +695,11 @@ class CompressionHttpIT {
 }
 ~~~
 
-Các lớp **TestTokenFactory/TestIds** là test fixtures tự xây; bổ sung imports JUnit, SpringBootTest, java.net.http, ByteArrayInputStream, GZIPInputStream. Test yêu cầu **JSON cùng nội dung giữa hai GET** và server thật sự nén; nếu JSON có timestamp thay đổi từng request hoặc response quá nhỏ, so bytes không hợp lệ.
+**TestTokenFactory/TestIds** are project-defined test fixtures; add imports for JUnit, SpringBootTest, `java.net.http`, `ByteArrayInputStream`, and `GZIPInputStream`. The test assumes **identical JSON content across both GETs** and actual server compression; if JSON includes per-request timestamps or is below the threshold, byte comparison fails.
 
-Một số HTTP libraries **tự động decompress**; phải biết cách lấy encoded body để kiểm byte thực. JDK HttpClient/transport cũng cần được kiểm theo phiên bản và cấu hình đang chạy, đừng suy đoán từ việc chỉ thêm header.
+Some HTTP libraries **auto-decompress**; know how to retrieve raw encoded bytes to verify wire payloads. Verify JDK HttpClient/transport behavior under your active runtime version and config rather than assuming from headers alone.
 
-### 14.2. REST Assured kiểm fieldset và BOPLA
+### 14.2. REST Assured Testing Fieldsets and BOPLA
 
 ~~~java
 @Test
@@ -723,9 +723,9 @@ void sparseFieldsetDoesNotExposeHiddenData() {
 }
 ~~~
 
-Dùng token reader **không có products:price:read** để thử fields=id,priceMinor và xác minh 403 như skeleton mục 6. Với product thuộc tenant khác, kiểm 403/404 và **không có metadata nhạy cảm**. Response JSON đúng chưa chứng minh SQL projection tối ưu; cần đo DB query count/rows và heap.
+Test with a reader token **lacking `products:price:read`** requesting `fields=id,priceMinor` and verify `403` as designed in section 6. For a product in another tenant, verify `403/404` and **no sensitive metadata leaks**. Correct response JSON alone does not prove SQL projections are optimal; verify DB query counts, rows, and heap too.
 
-### 14.3. Kiểm qua curl và browser
+### 14.3. Inspecting with curl and Browsers
 
 ~~~bash
 curl -i --compressed \
@@ -738,40 +738,40 @@ curl -i \
   'https://api.example.test/api/v1/products/123?fields=id,name'
 ~~~
 
-**curl --compressed** yêu cầu encoding mà curl hỗ trợ và thường tự giải nén khi hiển thị, nên body nhìn thấy **không phải raw gzip bytes**. Muốn đo wire bytes chính xác, dùng capture/download không tự decode và ghi rõ có tính header/TLS/framing không. Trong browser, fetch thường cung cấp nội dung **đã giải nén** cho JavaScript; không coi độ dài chuỗi JS là số bytes trên mạng.
+**`curl --compressed`** advertises encodings curl supports and typically auto-decompresses output for display, so the printed body is **not raw gzip bytes**. To measure exact wire bytes, capture/download without auto-decoding and note whether headers, TLS, or framing are included. In browsers, `fetch` hands **decompressed** content to JavaScript; never treat JS string length as wire byte count.
 
-## 15. Ma trận kiểm thử HTTP, hiệu năng và an toàn
+## 15. HTTP, Performance, and Security Test Matrix
 
-| ID | Tình huống | Tiêu chí |
+| ID | Scenario | Criteria |
 | --- | --- | --- |
-| P01 | GET default projection | Chỉ field hợp đồng mặc định |
-| P02 | fields=id,name | Không có price/internalCost |
-| P03 | Field lạ, rỗng hoặc quá giới hạn | 400/contract error, không truy vấn vô hạn |
-| P04 | Field bí mật hoặc thiếu scope giá | Không lộ BOPLA |
-| P05 | Resource tenant khác | Không lộ dữ liệu, 403/404 theo policy |
-| P06 | Pagination + fieldsets | Limit/cursor/ACL đúng, không N+1 |
-| P07 | include/expand quá sâu | Bounded/reject rõ |
-| C01 | JSON lớn, Accept-Encoding: gzip | Có Content-Encoding gzip và decoded JSON đúng |
-| C02 | Accept-Encoding: identity | Không gửi gzip |
-| C03 | JSON nhỏ hoặc media đã nén | Không ép gzip vô ích |
-| C04 | Client chỉ hỗ trợ br, backend chỉ gzip | Không gửi coding client không nhận |
-| C05 | Gateway và Spring cùng cấu hình nén | Không double gzip/sai Content-Length |
-| C06 | Vary: Accept-Encoding + cache | Không reuse sai variant |
-| C07 | Strong ETag: gzip, identity, các fieldsets | Validator đúng selected representation |
-| C08 | 304/204 | Không có message body |
-| C09 | Range/206 cho file | Content-Range/bytes/validator nhất quán |
-| S01 | Cache user A/admin sang user B | Không phát lại data trái quyền |
-| S02 | JSON nén nhỏ bung thành rất lớn | Decoded size/depth/CPU caps |
-| S03 | Secret cùng input attacker-controlled | Compression side-channel review |
-| M01 | Full vs summary + identity/gzip | So raw/wire bytes, p95, CPU, DB work |
-| M02 | HTTP/1.1 vs HTTP/2; warm/cold cache | Kết quả tách cấu hình |
-| M03 | Tải cao/cpu saturation | Nén không làm p99 xấu vượt SLO |
+| P01 | GET default projection | Only contract-defined default fields |
+| P02 | `fields=id,name` | No `price` or `internalCost` |
+| P03 | Unknown, empty, or over-limit fields | `400`/contract error, no unbounded query |
+| P04 | Secret field or missing price scope | Zero BOPLA leakage |
+| P05 | Cross-tenant resource | No data leaked, `403/404` per policy |
+| P06 | Pagination + fieldsets | Valid limit/cursor/ACL, no N+1 |
+| P07 | Deeply nested `include/expand` | Bounded or cleanly rejected |
+| C01 | Large JSON, `Accept-Encoding: gzip` | `Content-Encoding: gzip` and decoded JSON matches |
+| C02 | `Accept-Encoding: identity` | Gzip not sent |
+| C03 | Tiny JSON or already-compressed media | No pointless gzip |
+| C04 | Client supports only `br`, backend only `gzip` | Never send a coding the client disallowed |
+| C05 | Both gateway and Spring configure compression | No double gzip or broken `Content-Length` |
+| C06 | `Vary: Accept-Encoding` + cache | Never serve the wrong cached variant |
+| C07 | Strong ETag: gzip, identity, different fieldsets | Validator matches selected representation |
+| C08 | 304 / 204 | Zero message body |
+| C09 | Range / 206 for files | Consistent `Content-Range`, bytes, and validators |
+| S01 | User A / admin cache accessed by user B | Never replay unauthorized data |
+| S02 | Tiny compressed JSON expanding hugely | Decoded size, depth, and CPU caps hold |
+| S03 | Secret alongside attacker-controlled input | Compression side-channel review |
+| M01 | Full vs. summary + identity/gzip | Compare raw/wire bytes, p95, CPU, DB work |
+| M02 | HTTP/1.1 vs. HTTP/2; warm vs. cold cache | Results separated per configuration |
+| M03 | High load / CPU saturation | Compression does not push p99 past SLO |
 
-Các case cần **dữ liệu synthetic, nhiều tenant/role, body sizes đa dạng** và kiểm đúng response trạng thái lỗi, không chỉ happy path. Với nén, cần assert **cả encoded bytes, nội dung sau decode và headers**.
+Test cases should use **synthetic data, multiple tenants/roles, and varied body sizes**, and assert error responses as well as happy paths. For compression, assert **encoded bytes, decoded content, and headers**.
 
-## 16. OpenAPI 3.1: hợp đồng cho sparse fields
+## 16. OpenAPI 3.1: Contract for Sparse Fields
 
-OpenAPI mô tả request/response và security, nhưng không tự kiểm quyền field hay tối ưu SQL:
+OpenAPI documents requests, responses, and security, yet does not enforce field permissions or optimize SQL by itself:
 
 ~~~yaml
 openapi: 3.1.0
@@ -791,13 +791,13 @@ paths:
         - in: query
           name: fields
           description: >
-            CSV tên field được phép, id luôn hiện diện.
-            Field ngoài quyền sẽ bị từ chối.
+            CSV of allowed field names; id is always present.
+            Unauthorized fields are rejected.
           schema: { type: string, maxLength: 150 }
           example: id,name,priceMinor,currency
       responses:
         '200':
-          description: Product theo projection đã authorize
+          description: Product matching authorized projection
           headers:
             ETag:
               schema: { type: string }
@@ -809,12 +809,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ProductProjection'
-        '400': { description: Field selector không hợp lệ }
-        '401': { description: Chưa xác thực }
-        '403': { description: Không có quyền xem field/resource }
-        '404': { description: Product không được công bố }
-        '406': { description: Không có representation chấp nhận được }
-        '429': { description: Vượt quota }
+        '400': { description: Invalid field selector }
+        '401': { description: Unauthenticated }
+        '403': { description: Unauthorized for field or resource }
+        '404': { description: Product not visible }
+        '406': { description: No acceptable representation }
+        '429': { description: Quota exceeded }
 components:
   securitySchemes:
     bearerAuth: { type: http, scheme: bearer }
@@ -831,77 +831,77 @@ components:
         description: { type: string }
 ~~~
 
-Với projection linh hoạt, **id** là trường required; các field khác có thể vắng vì client không yêu cầu. Nếu list endpoint luôn trả summary cố định, nên có **schema ProductSummary riêng** chặt hơn. JSON Schema không thể thay field-level permission của server.
+With flexible projections, **id** is required while other fields may be omitted because the client did not request them. If a list endpoint always returns a fixed summary, define a **dedicated tighter `ProductSummary` schema**. JSON Schema never replaces server-side field-level permissions.
 
-**Accept-Encoding/Content-Encoding là cơ chế HTTP**, không phải query param bắt buộc. OpenAPI không tự áp compression/ETag/caching đúng. Trong production cần thêm response schemas cho lỗi, cursor collection, scopes theo role, conditional requests và các ví dụ nén/không nén.
+**`Accept-Encoding`/`Content-Encoding` are HTTP mechanisms**, not required query parameters. OpenAPI does not enforce valid compression, ETags, or caching on its own. Production specs should also include error schemas, cursor collection schemas, role scopes, conditional request headers, and compressed/uncompressed examples.
 
-## 17. Benchmark: so projection và nén bằng số liệu thực
+## 17. Benchmarking: Comparing Projection and Compression with Real Data
 
-Một benchmark tái hiện được phải dùng cùng **fixtures, identity, method, routing, load profile và cache state**:
+A reproducible benchmark requires identical **fixtures, identity, method, routing, load profile, and cache state**:
 
-1. Seed sản phẩm nhỏ, trung bình và lớn (ví dụ raw JSON 1 KB/10 KB/100 KB), cả text lặp lẫn text khó nén.
-2. Đo **Full DTO + identity**, **Full DTO + gzip**, **Summary DTO + identity**, **Summary DTO + gzip**, và br khi stack hỗ trợ.
-3. Warm-up phù hợp, rồi phát tải có **arrival rate ổn định**, ghi đạt bao nhiêu RPS và dropped iterations.
-4. Đo **DB rows/query count, uncompressed JSON bytes, wire body bytes, server CPU, p95/p99, browser/mobile decode/parse**.
-5. Thử một network latency/bandwidth profile riêng; so kết quả qua HTTP/1.1 vs HTTP/2 và cache cold/warm.
-6. Lặp lại trên cùng git commit/config và ghi artifact/report; không suy từ một lần chạy ngắn ra p99 production.
+1. Seed small, medium, and large products (e.g., 1 KB / 10 KB / 100 KB raw JSON), covering both repetitive and incompressible text.
+2. Measure **Full DTO + identity**, **Full DTO + gzip**, **Summary DTO + identity**, **Summary DTO + gzip**, and `br` where supported.
+3. Warm up adequately, then drive a **steady arrival-rate** load, recording achieved RPS and dropped iterations.
+4. Capture **DB rows/query count, uncompressed JSON bytes, wire body bytes, server CPU, p95/p99, and browser/mobile decode/parse time**.
+5. Test a constrained network latency/bandwidth profile separately; compare HTTP/1.1 vs. HTTP/2 and cold vs. warm caches.
+6. Repeat on the same git commit/config and archive artifacts/reports; never extrapolate production p99 from one brief run.
 
-| Biến thể | Raw KB | Wire KB | p95 ms | CPU% | DB queries | Nhận định |
+| Variant | Raw KB | Wire KB | p95 ms | CPU% | DB queries | Assessment |
 | --- | ---: | ---: | ---: | ---: | ---: | --- |
 | Full + identity | — | — | — | — | — | Baseline |
-| Full + gzip | — | — | — | — | — | Nén đơn thuần |
-| Summary + identity | — | — | — | — | — | Giảm dữ liệu |
-| Summary + gzip | — | — | — | — | — | Kết hợp |
-| Summary + br | — | — | — | — | — | Chỉ khi hỗ trợ |
+| Full + gzip | — | — | — | — | — | Compression alone |
+| Summary + identity | — | — | — | — | — | Data reduction |
+| Summary + gzip | — | — | — | — | — | Combined |
+| Summary + br | — | — | — | — | — | Only where supported |
 | Summary + 304 | — | 0 body | — | — | — | Conditional cache |
 
-**Đừng lấy trung bình p95 từ các pods rồi gọi là p95 toàn hệ thống.** Cần histogram/distribution phù hợp; cũng đừng gọi compression tốt khi bytes giảm nhưng CPU và p99 tệ hơn. Kiểm load generator có thực sự đạt target trước khi kết luận.
+**Never average p95s across pods and report it as system-wide p95.** Aggregate histograms/distributions properly; and never declare compression a win when bytes shrink while CPU and p99 get worse. Confirm the load generator actually met target offered load before concluding.
 
-## 18. Những anti-pattern phổ biến
+## 18. Common Anti-Patterns
 
-| Sai lầm | Tác hại | Cách khắc phục |
+| Mistake | Harm | Fix |
 | --- | --- | --- |
-| Serialize JPA entity nguyên vẹn | Overfetch, lộ BOPLA, N+1 | Explicit summary/detail DTO |
-| @JsonIgnore được coi là DB projection | DB vẫn đọc cột dư | Repository projection |
-| Cho fields biến thành raw SQL | Injection, lộ schema | Allowlist server-defined columns |
-| Cho include/expand không giới hạn | Query/JSON graph bùng nổ | Bound depth, page và quota |
-| Gzip mọi response vài trăm bytes | Tăng overhead CPU/bytes | Threshold và MIME types |
-| Gzip lại ZIP/PNG/MP4 | Ít lợi ích, tốn CPU | Bỏ qua already-compressed |
-| Double gzip tại Spring và gateway | Sai Content-Encoding/Length | Ownership rõ |
-| Strong ETag giống cho gzip/identity | Range/cache có thể sai | Validator theo variant |
-| Quên Vary: Accept-Encoding | CDN đưa sai coding | Negotiation-aware cache |
-| Cache theo productId không tenant | Rò dữ liệu riêng tư | Scope/permission cache key |
-| Chỉ tắt gzip tại Spring để chống BREACH | Edge vẫn có thể nén | Review cả đường đi |
-| Test gzip chỉ qua MockMvc | Không chạy server compression | RANDOM_PORT/raw bytes |
-| Đo chỉ Content-Length | Chunked/stream/proxy làm sai | Đo thực bytes từng tầng |
+| Serializing full JPA entities | Overfetching, BOPLA leaks, N+1 | Explicit summary/detail DTOs |
+| Treating `@JsonIgnore` as a DB projection | DB still reads unused columns | Repository projections |
+| Turning `fields` into raw SQL | SQL injection, schema disclosure | Server-defined column allowlist |
+| Unbounded `include/expand` | Query and JSON graph explosion | Cap depth, page size, and quotas |
+| Gzipping every tiny response | Extra CPU and byte overhead | Enforce thresholds and MIME types |
+| Re-gzipping ZIP/PNG/MP4 | Minimal gain, wasted CPU | Skip already-compressed formats |
+| Double gzip in Spring and gateway | Broken `Content-Encoding`/`Content-Length` | Single clear compression owner |
+| Sharing strong ETag across gzip/identity | Broken Range requests and caches | Per-variant validators |
+| Forgetting `Vary: Accept-Encoding` | CDN serves wrong encoding | Negotiation-aware caching |
+| Keying cache by `productId` without tenant | Private data leakage | Scope- and permission-aware cache keys |
+| Turning off gzip only in Spring for BREACH | Edge may still compress | Audit the entire delivery path |
+| Testing gzip only with MockMvc | Bypasses server compression layer | `RANDOM_PORT` / raw byte checks |
+| Measuring only `Content-Length` | Chunked/streaming/proxies distort it | Measure actual bytes per layer |
 
-## 19. Bài thực hành: tối ưu Product API an toàn
+## 19. Hands-On Exercise: Safely Optimizing the Product API
 
-**Bối cảnh:** Spring Boot 3 + PostgreSQL + gateway, Product API đa tenant có id/name/price/currency/description/reviews/images. Trang list chỉ cần bốn trường nhưng currently tải toàn entity, 20 items tạo response lớn.
+**Context:** Spring Boot 3 + PostgreSQL + gateway; a multi-tenant Product API exposes `id/name/price/currency/description/reviews/images`. The list view needs only four fields yet currently loads full entities, producing huge 20-item responses.
 
-**Nhiệm vụ (100 điểm):**
+**Tasks (100 points):**
 
-1. **Thiết kế – 25:** xác định payload budget list/detail, phân biệt JSON/wire bytes; chọn summary/detail DTO, limit/cursor và fieldset allowlist.
-2. **Java/Spring – 30:** implement GET detail với fields, kiểm tenant + object ACL + field permission; dùng repository projection để giảm DB work, không chỉ ẩn JSON.
-3. **HTTP/bảo mật – 25:** configure gzip threshold và gateway ownership; trình bày identity/gzip, Vary/ETag/Cache-Control, 304 so với 206; test unauthorized fields, cache isolation và sensitive compression.
-4. **Đo/kiểm thử – 20:** ít nhất 12 test ở mục 15, so Full/Summary × identity/gzip về bytes, p95, CPU, DB queries; giải thích vì sao bytes giảm chưa chắc p99 tốt hơn.
+1. **Design – 25:** define list/detail payload budgets, distinguishing JSON vs. wire bytes; select summary/detail DTOs, limits/cursors, and a fieldset allowlist.
+2. **Java/Spring – 30:** implement GET detail with `fields`, enforcing tenant + object ACL + field permissions; use repository projections to cut DB work rather than merely hiding JSON properties.
+3. **HTTP/Security – 25:** configure gzip threshold and gateway ownership; demonstrate identity/gzip, `Vary`/`ETag`/`Cache-Control`, and 304 vs. 206; test unauthorized fields, cache isolation, and sensitive compression.
+4. **Measurement/Testing – 20:** implement at least 12 tests from section 15, comparing Full/Summary × identity/gzip across bytes, p95, CPU, and DB queries; explain why fewer bytes do not guarantee better p99.
 
-**Gợi ý:** ưu tiên bounded collections và SQL projection, rồi đo gzip cho JSON đủ lớn. Field selector chỉ lấy field được phép, không có internalCost. ETag và cache phải theo representation và caller scope; tránh dùng shared cache cho data riêng. Không tuyên bố tối ưu thành công nếu query vẫn N+1 hoặc CPU compression làm latency tăng.
+**Hint:** prioritize bounded collections and SQL projections first, then evaluate gzip for sufficiently large JSON. Field selectors must return only permitted fields and never `internalCost`. ETags and caches must align with representation and caller scope; avoid shared caches for private data. Never claim optimization success if queries still exhibit N+1 or compression CPU degrades latency.
 
-## 20. Checklist và tài liệu chuẩn
+## 20. Checklist and References
 
-- [ ] Đo riêng DB work, raw JSON bytes, encoded body, p95/p99 và client parse.
-- [ ] Dùng DTO summary/detail, projection DB, tránh N+1.
-- [ ] Collection có limit/cursor; include/expand có depth/size caps.
-- [ ] Sparse fieldsets có allowlist, required IDs, field-level ACL.
-- [ ] Compression negotiation đúng Accept-Encoding/Content-Encoding, MIME, threshold.
-- [ ] Spring/gateway/CDN không nén trùng, không phát headers sai.
-- [ ] Vary, ETag, conditional GET/304, Range/206 theo variant.
-- [ ] Không ép gzip lên stream nhỏ, ảnh/video/ZIP đã nén.
-- [ ] Có protection chống compression side channel và decompression bomb.
-- [ ] Test qua HTTP thật, có raw/decoded bytes, nhiều tenant và quota.
-- [ ] Benchmark được lặp, ghi CPU, latency, bytes và DB cost.
+- [ ] Measure DB work, raw JSON bytes, encoded body bytes, p95/p99, and client parse cost separately.
+- [ ] Use summary/detail DTOs and DB projections; avoid N+1 queries.
+- [ ] Enforce limits/cursors on collections; cap depth and size on `include/expand`.
+- [ ] Enforce allowlists, required IDs, and field-level ACLs on sparse fieldsets.
+- [ ] Negotiate compression accurately via `Accept-Encoding`/`Content-Encoding`, MIME types, and size thresholds.
+- [ ] Prevent double compression and mismatched headers across Spring, gateway, and CDN.
+- [ ] Align `Vary`, `ETag`, conditional GET/304, and Range/206 per variant.
+- [ ] Avoid forcing gzip on small streams or already-compressed images/video/ZIPs.
+- [ ] Protect against compression side channels and decompression bombs.
+- [ ] Test over real HTTP, checking raw/decoded bytes, multiple tenants, and quotas.
+- [ ] Run repeatable benchmarks capturing CPU, latency, bytes, and DB cost.
 
-**Ghi nhớ:** giảm lượng dữ liệu không cần thiết trước, nén phù hợp sau. API nhanh nhưng vẫn phải **đúng hợp đồng HTTP, đúng quyền và đo được cải thiện thực sự**.
+**Remember:** eliminate unnecessary data first, then compress appropriately. A fast API must still satisfy **HTTP contracts, authorization rules, and verifiable improvements**.
 
-**Tham khảo:** RFC 9110 (Content-Encoding, Accept-Encoding, Range, 206/304), RFC 9111 (HTTP Caching, Vary), Spring Boot Server Compression/Spring MVC/Data/Security, OpenAPI 3.1, MDN Content Negotiation/Content-Encoding, OWASP API Security (BOLA/BOPLA/resource consumption) và tài liệu về BREACH/compression side channels.
+**References:** RFC 9110 (Content-Encoding, Accept-Encoding, Range, 206/304), RFC 9111 (HTTP Caching, Vary), Spring Boot Server Compression/Spring MVC/Data/Security documentation, OpenAPI 3.1, MDN Content Negotiation/Content-Encoding, OWASP API Security (BOLA/BOPLA/resource consumption), and literature on BREACH/compression side channels.

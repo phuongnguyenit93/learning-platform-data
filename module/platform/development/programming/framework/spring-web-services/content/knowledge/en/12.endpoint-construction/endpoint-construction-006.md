@@ -1,37 +1,37 @@
-# Tiêm dịch vụ nghiệp vụ và giữ endpoint gọn, dễ kiểm thử
+# Injecting Business Services and Keeping Endpoints Lean and Testable
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Trong chương **Xây dựng endpoint** thuộc module **SPRING_WEB_SERVICES**, chúng ta thiết kế SOAP endpoint theo hướng **contract-first**: hợp đồng XML được xác định bằng XSD/WSDL, các kiểu dữ liệu được ánh xạ qua JAXB, còn Spring Web Services (Spring-WS) xử lý SOAP Envelope, chọn endpoint, áp dụng interceptor và tạo SOAP response hoặc SOAP Fault.
+In the **Endpoint Construction** chapter of the **SPRING_WEB_SERVICES** module, we design SOAP endpoints using the **contract-first** approach: the XML contract is defined in XSD/WSDL, data types are mapped via JAXB, and Spring Web Services (Spring-WS) handles the SOAP Envelope, endpoint selection, interceptors, and producing SOAP responses or SOAP Faults.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vì sao **SOAP endpoint là lớp biên giao tiếp**, không phải nơi chứa mọi quy tắc nghiệp vụ, truy vấn database và logic bảo mật.
-2. Dùng **constructor injection** để tiêm application/business service và các mapper cần thiết vào lớp `@Endpoint`; phân biệt tiêm dependency với tự khởi tạo dependency bằng `new`.
-3. Tách đúng trách nhiệm của **XSD/JAXB model**, **SOAP adapter**, **application service**, **domain model** và **repository/infrastructure**.
-4. Thiết kế service interface có ý nghĩa nghiệp vụ; đặt validation, phân quyền, transaction, idempotency và xử lý exception đúng tầng.
-5. Viết một ví dụ `@PayloadRoot`/`@RequestPayload`/`@ResponsePayload` dễ hiểu, cho ra XML phù hợp hợp đồng.
-6. Kiểm thử endpoint bằng **JUnit + Mockito** mà không cần khởi động Spring, kiểm thử nghiệp vụ độc lập và kiểm thử SOAP mapping bằng **`MockWebServiceClient`**.
-7. Phân biệt **unit test của phương thức Java** với **contract test qua MessageDispatcher** và **integration test qua HTTP/TLS/WS-Security thực tế**.
-8. Nhận diện anti-pattern: endpoint ôm nhiều logic, dùng field injection, giữ trạng thái request ở singleton, lộ JAXB vào domain, nuốt exception hoặc trả SOAP Fault không đúng hợp đồng.
+1. Explain why a **SOAP endpoint is a communication boundary**, not the place for all business rules, database queries, and security logic.
+2. Use **constructor injection** to inject application/business services and needed mappers into an `@Endpoint` class; distinguish dependency injection from instantiating dependencies via `new`.
+3. Separate responsibilities cleanly across the **XSD/JAXB model**, **SOAP adapter**, **application service**, **domain model**, and **repository/infrastructure**.
+4. Design business-meaningful service interfaces; place validation, authorization, transactions, idempotency, and exception handling in the right layers.
+5. Write a clear `@PayloadRoot`/`@RequestPayload`/`@ResponsePayload` example producing contract-compliant XML.
+6. Unit-test the endpoint with **JUnit + Mockito** without starting Spring, test business logic independently, and test SOAP mapping with **`MockWebServiceClient`**.
+7. Distinguish **Java method unit tests** from **contract tests through `MessageDispatcher`** and **real HTTP/TLS/WS-Security integration tests**.
+8. Identify anti-patterns: bloated endpoints, field injection, request state stored in singletons, leaking JAXB into the domain, swallowing exceptions, or returning non-compliant SOAP Faults.
 
-## 1. Endpoint là “cổng vào SOAP”, không phải toàn bộ ứng dụng
+## 1. The Endpoint Is the "SOAP Entryway," Not the Entire Application
 
-SOAP endpoint nhận thông điệp từ **Spring-WS `MessageDispatcher`**, trích payload theo hợp đồng, gọi nghiệp vụ rồi tạo response. Trong kiến trúc này, các thành phần liên quan có vai trò:
+A SOAP endpoint receives messages from **Spring-WS `MessageDispatcher`**, extracts the payload per the contract, invokes business logic, and produces a response. Within this architecture, each component has a clear role:
 
-| Thành phần | Trách nhiệm nên có | Không nên kiêm nhiệm |
+| Component | Intended Responsibility | Should Not Take On |
 | --- | --- | --- |
-| **XSD/WSDL** | Mô tả phần tử, kiểu XML, operation, binding và fault được công bố. | Chứa thuật toán tính giá, SQL hoặc cấu hình private key. |
-| **JAXB generated model** | Ánh xạ dữ liệu XML request/response sang Java và ngược lại. | Trở thành domain entity hoặc nơi chứa toàn bộ business rule. |
-| **`@Endpoint`** | Chọn request payload, chuyển đổi rất mỏng, gọi application service, trả response. | Trực tiếp query database, gọi nhiều downstream service, mở transaction dài, xử lý chữ ký thủ công. |
-| **Mapper/assembler** | Chuyển JAXB request/response ↔ command/result/domain DTO khi cần. | Tự đọc repository hoặc quyết định ai được xem đơn hàng. |
-| **Application service** | Điều phối use case nghiệp vụ, giao dịch, phân quyền theo actor đã được xác thực, quy tắc idempotency. | Biết chi tiết SOAP Envelope hay HTTP header nếu không cần thiết. |
-| **Domain model/domain service** | Biểu diễn nghiệp vụ và quy tắc bất biến của đơn hàng. | Phụ thuộc annotation Spring-WS hoặc cấu trúc WSDL. |
-| **Repository/adapter hạ tầng** | Đọc/ghi dữ liệu, gọi cơ sở dữ liệu hoặc hệ thống khác. | Thao tác trực tiếp với `SoapMessage` nếu không phải adapter SOAP client chuyên biệt. |
-| **SOAP interceptor/security stack** | Kiểm tra schema, WS-Security, audit/correlation, chính sách chung. | Thay application service ra quyết định nghiệp vụ phức tạp. |
-| **Exception resolver** | Chuyển exception thích hợp sang SOAP Fault. | Trả stack trace/SQL/token ra cho đối tác. |
+| **XSD/WSDL** | Describes published XML elements, types, operations, bindings, and faults. | Pricing algorithms, SQL, or private key configuration. |
+| **JAXB generated model** | Maps XML request/response data to Java and back. | Becoming a domain entity or holding all business rules. |
+| **`@Endpoint`** | Selects request payload, performs thin conversion, calls application service, returns response. | Direct DB queries, calling multiple downstream services, opening long transactions, manual signature verification. |
+| **Mapper/assembler** | Converts JAXB request/response ↔ command/result/domain DTO when needed. | Reading repositories directly or deciding who can view an order. |
+| **Application service** | Orchestrates business use cases, transactions, authorization for the authenticated actor, idempotency rules. | Knowing SOAP Envelope or HTTP header details unnecessarily. |
+| **Domain model/domain service** | Expresses business concepts and order invariants. | Depending on Spring-WS annotations or WSDL structure. |
+| **Repository/infrastructure adapter** | Reads/writes data, calls databases or external systems. | Manipulating `SoapMessage` directly unless it is a dedicated SOAP client adapter. |
+| **SOAP interceptor/security stack** | Schema validation, WS-Security, audit/correlation, cross-cutting policies. | Making complex business decisions in place of the application service. |
+| **Exception resolver** | Translates appropriate exceptions into SOAP Faults. | Returning stack traces/SQL/tokens to partners. |
 
-### 1.1. Luồng phụ thuộc mong muốn
+### 1.1. Desired Dependency Flow
 
 ```mermaid
 flowchart LR
@@ -44,27 +44,27 @@ flowchart LR
     R --> RI[Infrastructure implementation]
     E -->|JAXB response| WS
     WS --> C
-    X["XSD / WSDL contract"] -. quy định XML .-> C
-    X -. quy định payload .-> E
-    S["Schema / WS-Security interceptor"] -. kiểm tra .-> WS
+    X["XSD / WSDL contract"] -. defines XML .-> C
+    X -. defines payload .-> E
+    S["Schema / WS-Security interceptor"] -. validates .-> WS
 ```
 
-**Hướng phụ thuộc** đáng chú ý:
+Key **dependency directions**:
 
-- Endpoint **biết** application service qua một interface phù hợp, không nhất thiết biết database hay SOAP client của downstream.
-- Application/domain **không cần biết** `org.springframework.ws.*`, `SoapMessage`, `wsdl:operation` hoặc lớp JAXB generated.
-- Mapper là cầu nối giữa **contract model** và **kiểu nghiệp vụ**.
-- Những quy tắc giao thức như SOAP version, `mustUnderstand`, WS-Security và HTTP/TLS được giải quyết ở **lớp biên** tương ứng, không tự suy ra từ việc một Java method nhận được object.
+- The endpoint **knows** the application service via a clean interface, without needing to know the database or downstream SOAP clients.
+- The application/domain **does not need to know** `org.springframework.ws.*`, `SoapMessage`, `wsdl:operation`, or generated JAXB classes.
+- The mapper bridges the **contract model** and **business types**.
+- Protocol rules such as SOAP version, `mustUnderstand`, WS-Security, and HTTP/TLS are resolved at their respective **boundary layers**, never assumed merely because a Java method received an object.
 
-**Endpoint gọn** không có nghĩa endpoint tuyệt đối không được có một dòng kiểm tra null hay gán trường response. Nó có nghĩa endpoint không giữ **quy tắc có thể tái sử dụng** hoặc **trạng thái nghiệp vụ phức tạp**, để những quy tắc đó có thể kiểm thử độc lập.
+A **lean endpoint** does not mean an endpoint can never contain a single null check or response field assignment. It means the endpoint holds no **reusable rules** or **complex business state**, allowing those rules to be tested independently.
 
-## 2. Ví dụ xuyên suốt: dịch vụ SOAP tra cứu đơn hàng
+## 2. Running Example: An Order Lookup SOAP Service
 
-Xét một hệ thống doanh nghiệp công bố thao tác **GetOrder**. Client gửi mã đơn hàng, server tìm đơn hàng và trả tình trạng cùng tổng tiền.
+Consider an enterprise system publishing a **GetOrder** operation. The client sends an order ID; the server looks up the order and returns its status and total amount.
 
-### 2.1. XSD hợp đồng
+### 2.1. Contract XSD
 
-Schema mẫu này dùng namespace `urn:example:orders:v1`, các element request/response ở cấp global, và pattern mã đơn hàng `ORD-` theo sau sáu chữ số:
+This sample schema uses namespace `urn:example:orders:v1`, global request/response elements, and an order ID pattern of `ORD-` followed by six digits:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -101,11 +101,11 @@ Schema mẫu này dùng namespace `urn:example:orders:v1`, các element request/
 </xs:schema>
 ```
 
-Đây là một **XSD minh họa đầy đủ** cho payload đơn giản. Trong hệ thống thật có thể bổ sung enumeration cho `status`, giới hạn số chữ số tiền, mã tiền tệ, mã lỗi hoặc phần tử fault detail. Các phần tử toàn cục được JAXB/XJC ánh xạ thành lớp Java hoặc factory tương ứng.
+This is a **complete illustrative XSD** for a simple payload. Real systems may add an enumeration for `status`, monetary digit constraints, currency codes, error codes, or fault detail elements. Global elements are mapped by JAXB/XJC to corresponding Java classes or factories.
 
-WSDL 1.1 công bố operation `GetOrder` với input part tham chiếu `tns:GetOrderRequest`, output part tham chiếu `tns:GetOrderResponse` theo namespace dữ liệu đã khai báo; SOAP binding và service port được định nghĩa riêng trong WSDL. **WSDL contract và Java endpoint phải khớp QName**, nhưng Spring-WS không dùng tên method Java để tự suy ra toàn bộ hợp đồng đã được phê duyệt.
+A WSDL 1.1 publishes operation `GetOrder` with its input part referencing `tns:GetOrderRequest` and output part referencing `tns:GetOrderResponse` in the declared data namespace; SOAP binding and service port are defined separately in the WSDL. **The WSDL contract and Java endpoint must match QNames**, though Spring-WS does not infer the entire approved contract merely from a Java method name.
 
-### 2.2. SOAP request
+### 2.2. SOAP Request
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -121,7 +121,7 @@ WSDL 1.1 công bố operation `GetOrder` với input part tham chiếu `tns:GetO
 </soap:Envelope>
 ```
 
-### 2.3. SOAP response mong đợi
+### 2.3. Expected SOAP Response
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -138,18 +138,18 @@ WSDL 1.1 công bố operation `GetOrder` với input part tham chiếu `tns:GetO
 </soap:Envelope>
 ```
 
-Phần Header trong ví dụ đang rỗng. Một dịch vụ production có thể yêu cầu WS-Security, correlation ID hoặc WS-Addressing theo hợp đồng và chính sách đã thỏa thuận. **Không dùng ví dụ Header rỗng để bỏ qua yêu cầu bảo mật thật**.
+The Header in this example is empty. Production services may require WS-Security, correlation IDs, or WS-Addressing per agreed contracts and policies. **Never use an empty Header example as an excuse to skip real security requirements.**
 
-## 3. Tổ chức mã nguồn theo ranh giới
+## 3. Organizing Source Code Along Boundaries
 
-Một cấu trúc hợp lý cho Spring Boot + Spring-WS, có thể điều chỉnh tùy quy mô:
+A sensible structure for Spring Boot + Spring-WS, adaptable by scale:
 
 ```text
 src/
 ├── main/
 │   ├── resources/
 │   │   ├── xsd/orders-v1.xsd
-│   │   └── wsdl/orders.wsdl              # nếu công bố WSDL tĩnh
+│   │   └── wsdl/orders.wsdl              # if publishing a static WSDL
 │   └── java/com/example/orders/
 │       ├── OrdersApplication.java
 │       ├── soap/
@@ -158,7 +158,7 @@ src/
 │       │   ├── fault/SoapFaultConfiguration.java
 │       │   └── config/WebServiceConfiguration.java
 │       ├── contract/generated/
-│       │   ├── GetOrderRequest.java       # XJC sinh (đường dẫn thực tùy package)
+│       │   ├── GetOrderRequest.java       # generated by XJC (actual path varies by package)
 │       │   └── GetOrderResponse.java
 │       ├── application/
 │       │   ├── OrderLookupService.java
@@ -168,7 +168,7 @@ src/
 │       │   └── OrderNotFoundException.java
 │       └── persistence/
 │           ├── OrderRepository.java
-│           └── ...                        # implementation JPA/JDBC
+│           └── ...                        # JPA/JDBC implementation
 └── test/
     └── java/com/example/orders/
         ├── soap/endpoint/OrderEndpointTest.java
@@ -176,15 +176,15 @@ src/
         └── application/DefaultOrderLookupServiceTest.java
 ```
 
-Trong build XJC thông thường, mã sinh nằm ở `target/generated-sources/jaxb` hoặc `build/generated/...` thay vì được viết thủ công vào `src/main/java`. Cấu trúc trên minh họa **ranh giới package**, không yêu cầu commit các file Java generated. Điều quan trọng là **không trộn** code generator với nghiệp vụ.
+In a standard XJC build, generated sources live in `target/generated-sources/jaxb` or `build/generated/...` rather than being hand-written into `src/main/java`. The layout above illustrates **package boundaries**, not a requirement to commit generated Java files. What matters is **never mixing** generator output with business logic.
 
-Trong các code block Java bên dưới, chúng ta lần lượt định nghĩa các kiểu ở các package tương ứng. Đoạn mã dùng Java 17+ (có `record`) và kiểu JAXB thuộc thế hệ `jakarta.xml.bind` phù hợp với các nhánh Spring-WS hiện đại. Các kiểu request/response do XJC sinh ra được **giả định** có method setter/getter như schema và binding tương ứng; cần kiểm tra nguồn sinh thực tế trước khi copy vào dự án.
+In the Java code blocks below, we define types across their respective packages. The code uses Java 17+ (`record`) and `jakarta.xml.bind` JAXB types matching modern Spring-WS branches. XJC-generated request/response types are **assumed** to have getters/setters matching the schema and binding; verify your actual generated sources before copying into a project.
 
-## 4. Bước 1 — Định nghĩa hợp đồng application service
+## 4. Step 1 — Defining the Application Service Contract
 
-Điều đầu tiên endpoint cần là **use case** rõ ràng: “trả thông tin đơn hàng theo mã”.
+The first thing the endpoint needs is a clear **use case**: "look up order details by ID."
 
-### 4.1. Kiểu trả về thuộc domain/application
+### 4.1. Domain/Application Return Type
 
 ```java
 package com.example.orders.domain;
@@ -198,11 +198,11 @@ public record OrderSummary(
 }
 ```
 
-`OrderSummary` không import `jakarta.xml.bind.*` hay `org.springframework.ws.*`. Nó có thể được dùng bởi use case khác (REST adapter, batch job, message consumer) mà không buộc các use case đó hiểu SOAP.
+`OrderSummary` imports neither `jakarta.xml.bind.*` nor `org.springframework.ws.*`. It can be shared by other use cases (REST adapters, batch jobs, message consumers) without forcing them to understand SOAP.
 
-Với dự án lớn, domain model có thể có value object `OrderId`, enum `OrderStatus` và các bất biến rõ ràng. Bản mẫu dùng `String`/`BigDecimal` để tập trung vào **ranh giới dependency**.
+In larger projects, the domain model might include an `OrderId` value object, an `OrderStatus` enum, and explicit invariants. This sample uses `String`/`BigDecimal` to keep the focus on **dependency boundaries**.
 
-### 4.2. Application service interface
+### 4.2. Application Service Interface
 
 ```java
 package com.example.orders.application;
@@ -214,16 +214,16 @@ public interface OrderLookupService {
 }
 ```
 
-Interface này diễn đạt **khả năng nghiệp vụ**, không diễn đạt hạ tầng:
+This interface expresses **business capability**, not infrastructure:
 
-- Tên `findById` mô tả ý định truy vấn đơn hàng.
-- Đầu vào là `String orderId`, không phải `GetOrderRequest` từ JAXB.
-- Đầu ra là `OrderSummary`, không phải `GetOrderResponse`.
-- Không có `SoapHeader`, `MessageContext` hay `SoapFault`.
+- The name `findById` communicates order-lookup intent.
+- Input is `String orderId`, not JAXB `GetOrderRequest`.
+- Output is `OrderSummary`, not `GetOrderResponse`.
+- No `SoapHeader`, `MessageContext`, or `SoapFault`.
 
-Một interface không phải lúc nào cũng bắt buộc trong mọi ứng dụng nhỏ. Nhưng khi application service là ranh giới do nhiều adapter cùng dùng, interface giúp thay implementation và **tiêm test double** dễ dàng. Điều cần tránh là tạo interface chỉ để có interface rồi không đạt lợi ích nào.
+An interface is not mandatory in every tiny app. However, when an application service serves as a boundary shared across adapters, an interface makes swapping implementations and **injecting test doubles** effortless. Avoid creating interfaces solely for ceremony with no real benefit.
 
-### 4.3. Exception nghiệp vụ độc lập giao thức
+### 4.3. Protocol-Independent Business Exception
 
 ```java
 package com.example.orders.domain;
@@ -242,13 +242,13 @@ public class OrderNotFoundException extends RuntimeException {
 }
 ```
 
-Không gắn `@SoapFault` trực tiếp vào exception domain trong ví dụ này. Lý do: **business exception** nên biểu diễn tình huống nghiệp vụ; lớp SOAP adapter mới quyết định tình huống đó tương ứng Fault code, reason và detail nào theo WSDL. Nếu adapter khác dùng HTTP/REST hoặc batch job, nó có thể biểu diễn cùng exception theo cách khác.
+We do not attach `@SoapFault` directly onto the domain exception in this example. Why: a **business exception** models a business situation; the SOAP adapter layer decides which Fault code, reason, and detail that situation maps to under the WSDL. Another adapter using HTTP/REST or batch jobs can represent the same exception differently.
 
-Mã đơn hàng được giữ để phục vụ quan sát nội bộ và test, nhưng phản hồi công khai không nên tùy tiện đưa chi tiết định danh/nhật ký có thể nhạy cảm vào SOAP Fault.
+The order ID is kept for internal observability and testing, though public replies should never expose potentially sensitive identifiers or log details in SOAP Faults arbitrarily.
 
-## 5. Bước 2 — Triển khai application service và tiêm repository
+## 5. Step 2 — Implementing the Application Service and Injecting the Repository
 
-### 5.1. Repository port
+### 5.1. Repository Port
 
 ```java
 package com.example.orders.persistence;
@@ -261,9 +261,9 @@ public interface OrderRepository {
 }
 ```
 
-Đây là interface mức ứng dụng minh họa. Trong dự án thực, implementation có thể dùng Spring Data JPA, JDBC, một API bên ngoài hoặc cache. **Không yêu cầu SOAP endpoint biết lựa chọn này**.
+This is an illustrative application-level port. In a real project, the implementation might use Spring Data JPA, JDBC, an external API, or a cache. **The SOAP endpoint does not need to know this choice.**
 
-### 5.2. Service implementation
+### 5.2. Service Implementation
 
 ```java
 package com.example.orders.application;
@@ -295,21 +295,21 @@ public class DefaultOrderLookupService implements OrderLookupService {
 }
 ```
 
-Trong thiết kế này:
+In this design:
 
-1. `OrderRepository` được **tiêm qua constructor**; service không tự viết `new JdbcTemplate(...)` hoặc khởi tạo kết nối DB.
-2. Mọi quyết định “đơn hàng không tồn tại” nằm ở application service, thay vì endpoint tự kiểm tra `Optional`.
-3. `@Transactional(readOnly = true)` biểu thị ý định một use case chỉ đọc; việc quản lý transaction thực sự cần **transaction manager và cơ sở hạ tầng Spring phù hợp**. Nó không tự tạo transaction nếu project chưa có hạ tầng giao dịch.
-4. Endpoint chỉ biết `OrderLookupService`. Thay repository JPA bằng implementation khác không đòi sửa SOAP endpoint.
-5. Unit test của service có thể cấp repository giả/mock mà không cần SOAP Envelope.
+1. `OrderRepository` is **constructor-injected**; the service does not write `new JdbcTemplate(...)` or open DB connections itself.
+2. The "order does not exist" decision lives in the application service, rather than the endpoint checking `Optional` itself.
+3. `@Transactional(readOnly = true)` expresses read-only use-case intent; real transaction management requires a **transaction manager and Spring transaction infrastructure**. It does not create transactions without transaction infrastructure configured.
+4. The endpoint only knows `OrderLookupService`. Swapping a JPA repository for another implementation requires zero edits to the SOAP endpoint.
+5. Service unit tests can pass a fake/mock repository without any SOAP Envelope.
 
-**Một lưu ý về transaction:** `@Transactional` thường áp dụng thông qua Spring proxy; nếu bạn gọi một method `@Transactional` từ method khác của cùng object bằng `this.method()`, proxy có thể không được đi qua. Transaction nên đặt ở **ranh giới use case** và kiểm thử integration khi tính nguyên tử/rollback thực sự quan trọng.
+**Transaction note:** `@Transactional` is typically applied via a Spring proxy; if you invoke an `@Transactional` method from another method on the same object via `this.method()`, the proxy may be bypassed. Place transactions at the **use-case boundary** and run integration tests whenever atomicity/rollback genuinely matters.
 
-Nếu chưa có database trong bài tập, có thể triển khai một `OrderRepository` in-memory để học hoặc dùng stub ở test. Không thêm cả JPA + database chỉ để chứng minh constructor injection.
+If there is no database in an exercise, use an in-memory `OrderRepository` for learning or a stub in tests. Never add JPA + a database just to demonstrate constructor injection.
 
-## 6. Bước 3 — Mapper từ domain model sang JAXB response
+## 6. Step 3 — Mapping from Domain Model to JAXB Response
 
-Một SOAP adapter cần tạo response đúng XSD. Nếu chỉ có hai trường, có thể đặt phép gán đơn giản ngay trong endpoint; nhưng khi mapping nhiều kiểu, nhiều phiên bản XSD hoặc chuyển đổi ngày/tiền tệ, hãy tách một **mapper không chứa nghiệp vụ**.
+The SOAP adapter must build an XSD-compliant response. With only two fields, simple assignments inside the endpoint might suffice; once mapping involves multiple types, multiple XSD versions, or date/currency conversions, extract a **logic-free mapper**.
 
 ```java
 package com.example.orders.soap.mapper;
@@ -332,32 +332,32 @@ public class OrderSoapMapper {
 }
 ```
 
-Ý nghĩa:
+Key properties:
 
-- Mapper phụ thuộc vào **JAXB contract model** và **domain DTO**, nhưng application service không phụ thuộc JAXB.
-- Mapper không query DB, không gọi API khác, không quyết định quyền truy cập.
-- Mapper có thể được unit test bằng dữ liệu thuần.
-- Nếu XSD/WSDL đổi từ v1 sang v2, có thể tạo adapter/mapper phiên bản mới, giữ logic nghiệp vụ ổn định.
-- Nếu kiểu JAXB sinh từ schema không có `@XmlRootElement` mà yêu cầu `JAXBElement<T>` từ `ObjectFactory`, endpoint/mapper phải dùng loại wrapper phù hợp với generator và adapter thực tế.
+- The mapper depends on the **JAXB contract model** and **domain DTO**, while the application service stays independent of JAXB.
+- The mapper performs no DB queries, external API calls, or access-control checks.
+- The mapper can be unit-tested with pure data.
+- If the XSD/WSDL evolves from v1 to v2, you can add a new versioned adapter/mapper while keeping business logic stable.
+- If schema-generated JAXB types lack `@XmlRootElement` and require `JAXBElement<T>` from `ObjectFactory`, the endpoint/mapper must use the wrapper expected by your generator and active adapter.
 
-**Không sửa tay lớp JAXB generated** để đưa logic nghiệp vụ vào getter hoặc setter. Đầu vào XSD/XJB và code generator mới là nguồn của model XML.
+**Never hand-edit generated JAXB classes** to inject business logic into getters or setters. XSD/XJB inputs and the code generator remain the source of the XML model.
 
-### 6.1. Mapper nên kiểm tra gì?
+### 6.1. What Should the Mapper Handle?
 
-Mapper nên chịu trách nhiệm **chuyển đổi biểu diễn**, chẳng hạn:
+The mapper should own **representation conversions**, such as:
 
-- Đổi enum domain thành mã chuỗi XML đã thỏa thuận.
-- Chuyển value object `OrderId` thành `String` đúng format.
-- Giữ tiền dưới dạng `BigDecimal` thay vì `double`.
-- Chuyển dữ liệu ngày/giờ sang kiểu JAXB XML phù hợp và thống nhất timezone.
-- Tạo `JAXBElement<T>` khi contract cần global element wrapper.
-- Xác định cách biểu diễn field tùy chọn, `minOccurs=0` và `xsi:nil`.
+- Converting domain enums into agreed XML string codes.
+- Formatting an `OrderId` value object into the expected `String`.
+- Preserving money as `BigDecimal` instead of `double`.
+- Converting date/time values to the right JAXB XML type with consistent timezones.
+- Creating `JAXBElement<T>` when the contract needs a global element wrapper.
+- Handling optional fields, `minOccurs=0`, and `xsi:nil`.
 
-Nếu cần kiểm tra “khách hàng có được xem đơn này không?” hoặc “số tiền có hợp lệ theo chính sách kinh doanh?”, đó là **nghiệp vụ/phân quyền**, không phải logic mapping đơn thuần.
+Checking "may this customer view this order?" or "is this amount valid under business rules?" is **business/authorization logic**, not mapping.
 
-## 7. Bước 4 — Endpoint chỉ điều phối use case
+## 7. Step 4 — The Endpoint Only Orchestrates the Use Case
 
-### 7.1. Endpoint gọn bằng constructor injection
+### 7.1. Lean Endpoint Using Constructor Injection
 
 ```java
 package com.example.orders.soap.endpoint;
@@ -405,15 +405,15 @@ public class OrderEndpoint {
 }
 ```
 
-Chỉ hai hành động: **gọi use case** rồi **tạo XML response**. Endpoint không biết bảng SQL, connection pool, retry downstream, transaction hoặc chi tiết kỹ thuật WS-Security.
+Just two steps: **invoke the use case** and **build the XML response**. The endpoint knows nothing about SQL tables, connection pools, downstream retries, transactions, or WS-Security mechanics.
 
-Trong Spring hiện đại, khi bean có **một constructor**, thường **không cần** gắn `@Autowired` lên constructor đó. Spring sẽ resolve `OrderLookupService` và `OrderSoapMapper` từ ApplicationContext. `@Endpoint` giúp Spring nhận diện class là endpoint component nếu nằm trong phạm vi component scan; mapping `@PayloadRoot` giúp `MessageDispatcher` chọn method theo QName.
+In modern Spring, when a bean has a **single constructor**, `@Autowired` on that constructor is usually **unnecessary**. Spring resolves `OrderLookupService` and `OrderSoapMapper` from the `ApplicationContext`. `@Endpoint` registers the class as an endpoint component under component scanning; `@PayloadRoot` lets `MessageDispatcher` select the method by QName.
 
-Nếu có **nhiều implementation của `OrderLookupService`** trong context, Spring cần cơ chế chọn bean rõ ràng (ví dụ `@Primary`, `@Qualifier` hoặc cấu hình riêng); nếu không, ứng dụng có thể gặp lỗi ambiguity ngay lúc khởi động — tốt hơn là âm thầm chọn sai service.
+If **multiple `OrderLookupService` implementations** exist in the context, Spring needs explicit disambiguation (e.g., `@Primary`, `@Qualifier`, or explicit bean wiring); otherwise, startup fails with a bean ambiguity error—far better than silently picking the wrong service.
 
-### 7.2. Vì sao code này dễ kiểm thử?
+### 7.2. Why Is This Code Easy to Test?
 
-Do dependency được truyền vào constructor, test có thể **tự tạo endpoint** mà không dùng Spring:
+Because dependencies are passed through the constructor, tests can **instantiate the endpoint directly** without Spring:
 
 ```java
 OrderLookupService fake = id ->
@@ -424,48 +424,48 @@ OrderEndpoint endpoint =
         new OrderEndpoint(fake, new OrderSoapMapper());
 ```
 
-Test quyết định service trả gì, endpoint không tự truy cập database. Lúc chạy production, Spring cung cấp `DefaultOrderLookupService` và `OrderSoapMapper` như bean thật.
+The test controls what the service returns, and the endpoint touches no database. In production, Spring supplies `DefaultOrderLookupService` and `OrderSoapMapper` as managed beans.
 
-### 7.3. “Gọn” không đồng nghĩa dồn mọi việc vào service khổng lồ
+### 7.3. "Lean" Does Not Mean Dumping Everything into a Giant Service
 
-Nếu chuyển toàn bộ parsing XML, HTTP, authorization, transaction, DB, mapping và third-party calls vào một class `OrderService` 3.000 dòng, chỉ là **di chuyển monolith** từ endpoint sang service. Hãy tiếp tục tách:
+Moving all XML parsing, HTTP handling, authorization, transactions, DB queries, mapping, and third-party calls into one 3,000-line `OrderService` merely **relocates the monolith** from the endpoint to the service. Continue separating:
 
-- **Use case/application service**: điều phối một hành động nghiệp vụ.
-- **Domain services/value objects**: quy tắc nghiệp vụ có thể tái sử dụng.
-- **Repository/gateway ports**: trừu tượng hóa truy xuất DB và hệ thống ngoài.
-- **Infrastructure adapters**: thực thi truy cập DB, SOAP client, queue.
-- **SOAP mapper**: chuyển dữ liệu domain và JAXB.
-- **Cross-cutting policies**: interceptor, authentication, tracing và transaction ở lớp phù hợp.
+- **Use case/application service**: orchestrates a single business action.
+- **Domain services/value objects**: reusable business rules.
+- **Repository/gateway ports**: abstractions over DB access and external systems.
+- **Infrastructure adapters**: implement DB access, SOAP clients, queues.
+- **SOAP mapper**: converts between domain types and JAXB.
+- **Cross-cutting policies**: interceptors, authentication, tracing, and transactions in their proper layers.
 
-Tên lớp và số lượng interface phụ thuộc độ phức tạp, nhưng **mỗi phần có lý do thay đổi tương đối độc lập**.
+Class names and interface counts depend on complexity, yet **each piece has an independent reason to change**.
 
-## 8. Những anti-pattern khiến endpoint khó bảo trì
+## 8. Anti-Patterns That Make Endpoints Hard to Maintain
 
-### 8.1. Anti-pattern: endpoint trực tiếp đọc database
+### 8.1. Anti-Pattern: Endpoint Reads the Database Directly
 
-**Ví dụ cố ý thiết kế xấu (chỉ minh họa, không phải class hoàn chỉnh):**
+**Intentionally poor design example (illustrative only, not a complete class):**
 
 ```java
 @PayloadRoot(namespace = NS, localPart = "GetOrderRequest")
 @ResponsePayload
 public GetOrderResponse getOrder(@RequestPayload GetOrderRequest request) {
     Connection connection = dataSource.getConnection();
-    // SQL trong endpoint, tự quản lý connection, mapping trực tiếp ResultSet.
-    // Thêm kiểm tra quyền, retry, log XML và tạo SOAP Fault tại đây...
+    // SQL inside endpoint, manual connection handling, direct ResultSet mapping.
+    // Plus permission checks, retries, XML logging, and manual SOAP Fault creation...
     return response;
 }
 ```
 
-Nhược điểm:
+Drawbacks:
 
-- Test endpoint phải có database hoặc phải mock quá nhiều chi tiết JDBC.
-- Thay schema DB kéo theo thay lớp SOAP; khó tái sử dụng use case.
-- Trộn transaction, security và fault mapping làm code khó đọc, dễ rò rỉ connection.
-- Một lỗi thay đổi XSD có thể ảnh hưởng tới toàn bộ logic truy xuất dữ liệu.
+- Testing the endpoint requires a database or mocking massive amounts of JDBC plumbing.
+- DB schema changes force edits in the SOAP layer; use cases cannot be reused.
+- Mixing transactions, security, and fault mapping makes code unreadable and risks connection leaks.
+- An XSD change can ripple into data-access logic.
 
-Hướng sửa: đưa truy xuất qua `OrderRepository`, quy tắc use case qua `OrderLookupService`, endpoint chỉ điều phối.
+Fix: route persistence through `OrderRepository`, use-case rules through `OrderLookupService`, and keep the endpoint purely orchestrating.
 
-### 8.2. Anti-pattern: tự `new` dependency ở endpoint
+### 8.2. Anti-Pattern: Instantiating Dependencies with `new` in the Endpoint
 
 ```java
 @Endpoint
@@ -475,11 +475,11 @@ public class BadOrderEndpoint {
 }
 ```
 
-Đoạn này là minh họa phụ thuộc cứng, với `SomeConcreteOrderLookupService` giả định. Việc tự khởi tạo tạo ra **coupling** với implementation, có thể bỏ qua các proxy Spring như `@Transactional`/security, và làm khó thay service bằng fake/mock.
+This illustrates hard coupling with a hypothetical `SomeConcreteOrderLookupService`. Direct instantiation creates **tight coupling** to a concrete class, bypasses Spring proxies such as `@Transactional`/security, and prevents swapping in fakes/mocks.
 
-Hướng sửa là **constructor injection** của interface/use case phù hợp. Không có nghĩa tuyệt đối không bao giờ dùng `new` — tạo đối tượng dữ liệu nhỏ, thuần như `new GetOrderResponse()` trong mapper là hoàn toàn hợp lý.
+Fix: **constructor injection** of the right interface/use case. That does not mean never using `new`—creating small, pure data objects like `new GetOrderResponse()` inside a mapper is completely appropriate.
 
-### 8.3. Anti-pattern: field injection
+### 8.3. Anti-Pattern: Field Injection
 
 ```java
 @Endpoint
@@ -490,17 +490,17 @@ public class BadOrderEndpoint {
 }
 ```
 
-Field injection có thể chạy nhưng khiến dependency không rõ ngay trong constructor, khó tạo đối tượng ở unit test thuần Java, khó bảo đảm bất biến `final` và có thể tạo trạng thái chưa được khởi tạo nếu dùng sai.
+Field injection compiles and runs, yet hides dependencies from the constructor, makes instantiating the class in plain Java unit tests awkward, prevents `final` immutability, and risks uninitialized state if misused.
 
-Constructor injection làm dependency **hiện rõ, bắt buộc và có thể thay thế** trong test; nên ưu tiên cho thành phần production mới.
+Constructor injection makes dependencies **explicit, mandatory, and substitutable** in tests; prefer it for all new production components.
 
-### 8.4. Anti-pattern: giữ trạng thái request trong field
+### 8.4. Anti-Pattern: Storing Request State in a Field
 
 ```java
 @Endpoint
 public class UnsafeOrderEndpoint {
 
-    private String currentOrderId; // Trạng thái mutable dùng chung!
+    private String currentOrderId; // Shared mutable state!
 
     @PayloadRoot(namespace = NS, localPart = "GetOrderRequest")
     @ResponsePayload
@@ -508,68 +508,68 @@ public class UnsafeOrderEndpoint {
             @RequestPayload GetOrderRequest request) {
 
         currentOrderId = request.getOrderId();
-        // Hai request đồng thời có thể ghi đè lẫn nhau.
-        return null; // Chỉ minh họa lỗi thiết kế.
+        // Concurrent requests can overwrite each other.
+        return null; // Illustrates design flaw only.
     }
 }
 ```
 
-Bean `@Endpoint` thường có **singleton scope**. Nhiều request có thể xử lý đồng thời trên cùng một instance; field mutable như `currentOrderId` gây race condition và rò dữ liệu giữa các request.
+`@Endpoint` beans are typically **singleton-scoped**. Concurrent requests execute on the same instance; mutable fields like `currentOrderId` cause race conditions and cross-request data leaks.
 
-Giữ dữ liệu request trong **biến cục bộ**, truyền nó cho service qua tham số, hoặc qua request-scoped/context đã được cấu hình phù hợp khi thật sự cần. Không giữ `MessageContext`, token hay đối tượng JAXB của request trong field singleton.
+Keep request data in **local variables**, pass it to services via parameters, or use properly configured request-scoped contexts when genuinely needed. Never store `MessageContext`, tokens, or request JAXB objects in singleton fields.
 
-### 8.5. Anti-pattern: nuốt exception và trả thành công giả
+### 8.5. Anti-Pattern: Swallowing Exceptions and Returning Fake Success
 
 ```java
 try {
     return mapper.toResponse(service.findById(id));
 } catch (Exception ex) {
-    return new GetOrderResponse(); // Có vẻ thành công nhưng thiếu dữ liệu!
+    return new GetOrderResponse(); // Looks like success, missing data!
 }
 ```
 
-Điều này khiến client nhận payload không hợp lệ hoặc phản hồi sai ý nghĩa, làm mất tín hiệu lỗi nghiệp vụ. Không catch `Exception` chỉ để trả một response rỗng.
+This sends clients invalid payloads or misleading responses while erasing business error signals. Never catch `Exception` just to return an empty response.
 
-Hướng sửa: để exception domain đi đến `EndpointExceptionResolver` có mapping rõ ràng; với lỗi hệ thống không mong muốn, dùng fallback an toàn và logging/metrics nội bộ.
+Fix: let domain exceptions propagate to an `EndpointExceptionResolver` with explicit mappings; for unexpected system errors, use safe fallbacks and internal logging/metrics.
 
-## 9. Quy tắc đặt validation, phân quyền và transaction đúng chỗ
+## 9. Rules for Placing Validation, Authorization, and Transactions Properly
 
-Một request SOAP thường cần nhiều loại kiểm tra. Chúng **không nên** được viết chồng chéo trong một method endpoint.
+A SOAP request usually undergoes multiple checks. They **should not** be stacked inside a single endpoint method.
 
-| Quy tắc | Tầng nên chịu trách nhiệm chính | Ví dụ |
+| Rule | Primary Responsible Layer | Example |
 | --- | --- | --- |
-| XML well-formed và SOAP version | SOAP message factory / transport | Envelope có namespace SOAP 1.1 hay 1.2 phù hợp? |
-| XSD validation | SOAP schema-validation interceptor | `orderId` khớp `ORD-[0-9]{6}`? |
-| WS-Security Header và chữ ký | Security interceptor/WSS4J | Token, timestamp, signature, certificate hợp lệ? |
-| TLS/mTLS | Transport/gateway | Hai đầu kết nối có chứng chỉ phù hợp? |
-| Quyền truy cập đơn hàng | Application/domain service | Người gọi đã xác thực có quyền xem đơn thuộc tenant đó? |
-| Quy tắc nghiệp vụ | Domain/application | Order đã bị khóa? Có thể hủy hay không? |
-| Transaction/consistency | Application service | Đọc dữ liệu nhất quán; cập nhật nhiều bảng nguyên tử khi cần. |
-| XML response mapping | SOAP mapper | Đúng kiểu JAXB, namespace và field order? |
-| SOAP Fault | EndpointExceptionResolver/security stack | Lỗi không tìm thấy, lỗi xác thực, lỗi schema phản hồi đúng nghĩa. |
+| Well-formed XML and SOAP version | SOAP message factory / transport | Does the Envelope have the right SOAP 1.1 or 1.2 namespace? |
+| XSD validation | SOAP schema-validation interceptor | Does `orderId` match `ORD-[0-9]{6}`? |
+| WS-Security Headers and signatures | Security interceptor/WSS4J | Are token, timestamp, signature, and certificate valid? |
+| TLS/mTLS | Transport/gateway | Do both peers present valid certificates? |
+| Order access authorization | Application/domain service | Is the authenticated caller allowed to view orders in this tenant? |
+| Business rules | Domain/application | Is the order locked? Can it be cancelled? |
+| Transactions/consistency | Application service | Consistent reads; atomic multi-table updates when needed. |
+| XML response mapping | SOAP mapper | Correct JAXB types, namespaces, and field order? |
+| SOAP Faults | `EndpointExceptionResolver`/security stack | Meaningful not-found, authentication, and schema errors. |
 
-### 9.1. XSD validation không thay nghiệp vụ
+### 9.1. XSD Validation Does Not Replace Business Rules
 
-XSD ở ví dụ giới hạn `orderId` theo pattern. Nhưng:
+The sample XSD restricts `orderId` by pattern. However:
 
-- JAXB có thể tạo Java `String` dù schema có pattern.
-- Nếu runtime chưa bật schema validation, việc unmarshalling thành object không chắc thực thi mọi XSD facet.
-- “Đơn hàng có tồn tại?” là câu hỏi nghiệp vụ, **không thể suy ra từ XSD**.
-- “Ai có quyền xem đơn?” phải dựa trên **danh tính đã xác thực và chính sách phân quyền**, không tin ngay giá trị người gửi tự khai báo.
+- JAXB may bind a Java `String` despite the schema pattern.
+- If schema validation is not enabled at runtime, unmarshalling into an object does not enforce every XSD facet.
+- "Does the order exist?" is a business question that **cannot be answered by an XSD**.
+- "Who may view the order?" must rely on **an authenticated identity and authorization policy**, never blindly trusting a caller-supplied value.
 
-Có thể dùng `PayloadValidatingInterceptor` với schema đã được phê duyệt. **Không** chuyển toàn bộ ứng dụng thành “endpoint tự chạy SAX parser và tự kiểm tra regex cho mọi field”.
+You can configure `PayloadValidatingInterceptor` with approved schemas. **Do not** turn the application into "every endpoint runs a custom SAX parser and regex checks on every field."
 
-### 9.2. Security và identity không phải tham số không đáng tin
+### 9.2. Security and Identity Are Not Untrusted Parameters
 
-Giả sử request XML chứa:
+Suppose the request XML contains:
 
 ```xml
 <ord:requesterId>admin</ord:requesterId>
 ```
 
-Không dùng chuỗi này làm bằng chứng người gọi là admin. `requesterId` là **dữ liệu do client gửi**, có thể bị giả mạo. Service cần nhận **authenticated actor context** từ security layer được tin cậy (thông qua API/context được thiết kế rõ ràng), hoặc application service tự lấy actor từ thành phần xác thực của ứng dụng.
+Never treat this string as proof the caller is an admin. `requesterId` is **client-supplied data** and can be spoofed. Services must receive an **authenticated actor context** from a trusted security layer (via an explicit API/context), or the application service must resolve the actor from the application's authentication mechanism.
 
-Một thiết kế dùng actor tường minh có thể là:
+A design with an explicit actor might look like:
 
 ```java
 public interface OrderLookupService {
@@ -577,11 +577,11 @@ public interface OrderLookupService {
 }
 ```
 
-Trong đó `AuthenticatedActor` là kiểu application do hệ thống tạo **sau khi xác thực**, không tạo trực tiếp từ một field trong SOAP Body. SOAP endpoint chỉ làm cầu nối lấy identity đã xác minh và chuyển cho use case.
+Here `AuthenticatedActor` is an application type constructed **after authentication**, never directly from a field in the SOAP Body. The SOAP endpoint merely bridges the verified identity to the use case.
 
-### 9.3. Transaction thuộc ranh giới use case
+### 9.3. Transactions Belong at the Use-Case Boundary
 
-Với một thao tác **ghi dữ liệu** như `SubmitOrder`, application service thường là nơi phối hợp kiểm tra và cập nhật:
+For a **write operation** like `SubmitOrder`, the application service coordinates checks and updates:
 
 ```java
 @Service
@@ -595,39 +595,39 @@ public class SubmitOrderService {
 
     @Transactional
     public SubmitOrderResult submit(SubmitOrderCommand command) {
-        // Kiểm tra quyền/điều kiện nghiệp vụ theo thiết kế.
-        // Ghi dữ liệu và bảo đảm tính nhất quán của một use case.
-        // Không chứa các thao tác SOAP/JAXB ở đây.
+        // Check permissions and business preconditions per design.
+        // Persist data and maintain use-case consistency.
+        // No SOAP/JAXB operations belong here.
         return doSubmit(command);
     }
 }
 ```
 
-Đây là **khung minh họa**, không biên dịch độc lập vì `SubmitOrderResult`, `SubmitOrderCommand`, `doSubmit` và repo implementation chưa được định nghĩa.
+This is an **illustrative skeleton** and will not compile standalone because `SubmitOrderResult`, `SubmitOrderCommand`, `doSubmit`, and repository implementations are omitted.
 
-Với service thực tế, transaction chỉ bao quanh các thay đổi cần tính nhất quán, không kéo dài vô hạn qua SOAP/network call. Nếu use case có gọi đối tác qua SOAP, cân nhắc timeout, retry, outbox/saga, idempotency và ranh giới giao dịch phù hợp. **Không có distributed transaction tự động** chỉ vì một endpoint được gắn `@Transactional`.
+In real services, wrap transactions only around changes needing consistency, never spanning unbounded SOAP/network calls. When a use case invokes partners over SOAP, consider timeouts, retries, outbox/sagas, idempotency, and appropriate transaction boundaries. **There is no automatic distributed transaction** just because an endpoint is annotated `@Transactional`.
 
-### 9.4. Idempotency khi client SOAP retry
+### 9.4. Idempotency When SOAP Clients Retry
 
-Một client có thể gửi lại request do mất kết nối trước khi nhận response. Với thao tác ghi, nếu endpoint tự thêm record mỗi lần mà không có idempotency, có thể phát sinh đơn hàng trùng.
+A client may resend a request after losing its connection before receiving a response. On write operations, inserting a fresh record on every attempt without idempotency creates duplicate orders.
 
-Khuyến nghị:
+Recommendations:
 
-- Hợp đồng có request ID/idempotency key phù hợp.
-- Use case kiểm tra key theo principal/tenant và phạm vi nghiệp vụ; dữ liệu được lưu có ràng buộc duy nhất khi cần.
-- Retry policy chỉ kích hoạt trong trường hợp đủ an toàn.
-- Không tin rằng SOAPAction, `mustUnderstand` hoặc chỉ một header correlation là cơ chế chống lặp hoàn chỉnh.
-- Đặt logic idempotency vào application service hoặc thành phần domain/infrastructure chuyên trách, **không sao chép** trong mọi endpoint.
+- Include an appropriate request ID/idempotency key in the contract.
+- Have the use case check the key scoped by principal/tenant and business context, backed by uniqueness constraints where needed.
+- Trigger retry policies only when safe.
+- Never assume `SOAPAction`, `mustUnderstand`, or a lone correlation header is a complete deduplication mechanism.
+- Place idempotency logic in the application service or dedicated domain/infrastructure component—**do not duplicate** it across every endpoint.
 
-## 10. SOAP Fault nên được tạo ở lớp biên
+## 10. SOAP Faults Should Be Built at the Boundary Layer
 
-Khi service ném `OrderNotFoundException`, endpoint nên để lỗi đi tiếp qua cơ chế xử lý lỗi đã cấu hình, thay vì tự tạo XML `<soap:Fault>` bằng cách nối chuỗi.
+When the service throws `OrderNotFoundException`, the endpoint should let the error flow through the configured error-handling mechanism instead of concatenating `<soap:Fault>` XML manually.
 
-### 10.1. Exception nghiệp vụ không cần phụ thuộc SOAP
+### 10.1. Business Exceptions Need No SOAP Dependency
 
-Ở phần 4, `OrderNotFoundException` là exception Java thuần. Lớp SOAP adapter có thể ánh xạ nó sang Fault.
+In section 4, `OrderNotFoundException` is a plain Java exception. The SOAP adapter layer maps it to a Fault.
 
-Ví dụ `SoapFaultMappingExceptionResolver`:
+Example `SoapFaultMappingExceptionResolver`:
 
 ```java
 package com.example.orders.soap.fault;
@@ -661,15 +661,15 @@ public class SoapFaultConfiguration {
 }
 ```
 
-Ví dụ chọn mã **SOAP 1.1 Client** cho tình huống đơn hàng không tồn tại như một **quy ước tích hợp cụ thể**; với SOAP 1.2, tên mã tương ứng là **Sender**. Việc chọn lỗi nghiệp vụ là Client/Sender hay theo profile khác phải thống nhất với các bên trong hợp đồng, không phải một quy luật tuyệt đối cho mọi `NotFound`.
+This example maps a missing order to **SOAP 1.1 Client** as a **specific integration convention**; in SOAP 1.2, the corresponding fault code is **Sender**. Whether a business error uses Client/Sender or another profile must be agreed upon in the contract, not treated as a universal rule for every `NotFound`.
 
-**Cẩn thận với thứ tự resolver:** resolver chuyên biệt chỉ nên xử lý những exception nó nhận diện; fallback trả lỗi Server/Receiver phải được xếp phù hợp để không nuốt lỗi nghiệp vụ.
+**Watch resolver ordering:** specialized resolvers should handle only exceptions they recognize; fallback Server/Receiver fault mappings must be ordered appropriately so they do not swallow business exceptions.
 
-### 10.2. Khi WSDL khai báo fault detail
+### 10.2. When the WSDL Declares a Fault Detail
 
-Nếu WSDL định nghĩa một typed fault `OrderNotFoundFault` chứa `code` và `message`, mapping đơn giản ở trên **không tự sinh** phần tử detail XML theo XSD. Cần bổ sung logic fault detail ở resolver chuyên biệt hoặc cơ chế khác phù hợp, rồi test trên wire.
+If the WSDL defines a typed fault `OrderNotFoundFault` containing `code` and `message`, the simple mapping above **does not automatically generate** an XSD-compliant XML detail element. Add detail-building logic in a customized resolver or equivalent mechanism and verify on the wire.
 
-Ví dụ SOAP 1.1 Fault với detail:
+Illustrative SOAP 1.1 Fault with detail:
 
 ```xml
 <soap:Envelope
@@ -690,17 +690,17 @@ Ví dụ SOAP 1.1 Fault với detail:
 </soap:Envelope>
 ```
 
-Bản tin trên là **minh họa định dạng**, không phải output đã được tạo bởi cấu hình resolver trước đó. Muốn bảo đảm typed fault, phải có XSD/WSDL cho `OrderNotFoundFault` và code thực sự ghi detail.
+This message only **illustrates the format**; it is not generated by the basic resolver configuration shown earlier. To guarantee typed faults, define `OrderNotFoundFault` in the XSD/WSDL and explicitly populate the detail element in code.
 
-**Không để exception message tự do** (đặc biệt `SQLException`, stack trace, SQL query, token hoặc thông tin hệ thống) chảy thẳng ra `faultstring`. Ghi log nguyên nhân chi tiết ở kênh nội bộ có kiểm soát, còn client nhận lỗi đủ ổn định để xử lý.
+**Never let arbitrary exception messages** (especially `SQLException`, stack traces, SQL queries, tokens, or system details) flow directly into `faultstring`. Log detailed causes to controlled internal channels while returning stable, actionable errors to clients.
 
-## 11. Unit test endpoint bằng JUnit và Mockito — không cần Spring Context
+## 11. Unit-Testing Endpoints with JUnit and Mockito — Without Spring Context
 
-Một endpoint phụ thuộc qua constructor có thể được tạo bằng `new` trong unit test. Đây là cấp độ test **nhanh** và rất hữu ích khi phát triển.
+An endpoint with constructor dependencies can be instantiated with `new` in unit tests. This test level is **fast** and highly effective during development.
 
-### 11.1. Unit test thành công
+### 11.1. Happy-Path Unit Test
 
-Giả sử dự án đã có JUnit Jupiter, Mockito Jupiter và các generated JAXB classes.
+Assuming the project includes JUnit Jupiter, Mockito Jupiter, and generated JAXB classes:
 
 ```java
 package com.example.orders.soap.endpoint;
@@ -760,22 +760,22 @@ class OrderEndpointTest {
 }
 ```
 
-Kiểm thử này xác minh:
+This test verifies:
 
-- Endpoint **ủy quyền** cho service đã tiêm, không tự truy cập repository.
-- Request JAXB được chuyển thành tham số use case đúng.
-- Response được mapper tạo với nội dung dự kiến.
-- Không có yêu cầu tạo Spring ApplicationContext hoặc dựng HTTP server.
+- The endpoint **delegates** to the injected service without accessing any repository directly.
+- The JAXB request is translated into the expected use-case parameter.
+- The mapper builds the response with expected values.
+- No Spring `ApplicationContext` or HTTP server startup is needed.
 
-**Giới hạn:** test này **không** xác minh `@PayloadRoot` có match SOAP Body, JAXB marshalled XML đúng QName, schema validation, WS-Security hoặc xử lý SOAP Fault thực. Cần test ở tầng tiếp theo.
+**Limitation:** this test **does not** verify that `@PayloadRoot` matches the SOAP Body, JAXB marshals XML with the right QName, schema validation executes, WS-Security runs, or real SOAP Faults work. Those require the next testing tier.
 
-### 11.2. Unit test lỗi nghiệp vụ
+### 11.2. Unit-Testing Business Error Propagation
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.Mockito.when;
 
-// Thêm trong OrderEndpointTest ở trên:
+// Add inside OrderEndpointTest above:
 @Test
 void propagatesDomainExceptionToSoapFaultBoundary() {
     when(orderLookupService.findById("ORD-999999"))
@@ -790,13 +790,13 @@ void propagatesDomainExceptionToSoapFaultBoundary() {
 }
 ```
 
-Đây là test **phương thức endpoint**: lỗi domain được chuyển tiếp để tầng resolver có thể xử lý. Không nên ép endpoint bắt exception và trả response thành công giả.
+This tests the **endpoint method**: the domain error propagates cleanly so the resolver layer can handle it. Never force the endpoint to catch exceptions and return fake success responses.
 
-**Lưu ý:** mã `OrderNotFoundException` cần import vào class test đầy đủ. Đoạn thêm này là phần rút gọn, không đứng độc lập với test class ở mục trước.
+**Note:** `OrderNotFoundException` must be imported into the complete test class. This snippet is an excerpt and not standalone outside the preceding test class.
 
-### 11.3. Có thể dùng fake thay Mockito
+### 11.3. Using a Fake Instead of Mockito
 
-Nếu muốn giảm dependency test:
+To minimize test dependencies:
 
 ```java
 OrderLookupService fakeService = orderId ->
@@ -810,13 +810,13 @@ OrderEndpoint endpoint = new OrderEndpoint(
         new OrderSoapMapper());
 ```
 
-Đây là **fake đơn giản bằng lambda** vì `OrderLookupService` có đúng một abstract method. Nó hữu ích khi chỉ cần xác nhận kết quả; Mockito phù hợp hơn khi cần kiểm tra tương tác cụ thể như số lần gọi hoặc argument.
+This is a **simple lambda fake** because `OrderLookupService` has a single abstract method. It works cleanly when verifying returned results; Mockito fits better when asserting exact interactions like invocation counts or arguments.
 
-## 12. Unit test business service độc lập SOAP
+## 12. Unit-Testing the Business Service Independently of SOAP
 
-Đừng chỉ test endpoint. Vì business logic nằm ở `DefaultOrderLookupService`, cần kiểm thử **use case** trực tiếp với repository test double.
+Do not test only the endpoint. Because business logic lives in `DefaultOrderLookupService`, test the **use case** directly with a repository test double.
 
-Ví dụ:
+Example:
 
 ```java
 package com.example.orders.application;
@@ -874,11 +874,11 @@ class DefaultOrderLookupServiceTest {
 }
 ```
 
-Với cấu trúc này, test service không có SOAP/JAXB dependency trong logic kiểm thử; việc dùng XSD/WSDL hoặc WS-Security **không làm thay đổi** test của use case đơn giản.
+With this structure, service tests have zero SOAP/JAXB dependencies; switching XSD/WSDL or WS-Security **does not break** unit tests of simple use cases.
 
-Mặt khác, test tạo service trực tiếp bằng `new` **không kiểm chứng proxy `@Transactional`, rollback, isolation hoặc security method interceptor**. Những thuộc tính đó cần test với Spring context và hạ tầng transaction phù hợp.
+On the other hand, instantiating the service directly with `new` **does not verify `@Transactional` proxies, rollbacks, isolation, or method security interceptors**. Those behaviors require testing with a Spring context and real transaction infrastructure.
 
-### 12.1. Test mapper riêng khi mapping phức tạp
+### 12.1. Testing the Mapper Separately When Mappings Grow Complex
 
 ```java
 @Test
@@ -896,15 +896,15 @@ void mapsDomainOrderToJaxbResponse() {
 }
 ```
 
-Đây là đoạn test method cần imports JUnit/JAXB/domain. Nếu mapping có timestamp/timezone, enum, `xsi:nil` hoặc kiểu XML không trực tiếp tương ứng Java, test cả trường hợp biên.
+This test method excerpt requires JUnit/JAXB/domain imports. When mappings involve timestamps/timezones, enums, `xsi:nil`, or XML types without direct Java counterparts, test edge cases explicitly.
 
-## 13. Contract test qua `MockWebServiceClient`
+## 13. Contract Testing via `MockWebServiceClient`
 
-Unit test endpoint chưa đi qua `MessageDispatcher`. Để xác nhận **SOAP payload root → endpoint mapping → adapter → response XML**, dùng **Spring-WS Test** với `MockWebServiceClient`. Công cụ này có thể tạo request và xác minh response trong ApplicationContext mà **không mở HTTP socket**.
+Endpoint unit tests do not traverse `MessageDispatcher`. To verify **SOAP payload root → endpoint mapping → adapter → response XML**, use **Spring-WS Test** with `MockWebServiceClient`. It dispatches requests and asserts responses inside an `ApplicationContext` **without opening an HTTP socket**.
 
-### 13.1. Ví dụ test cấu hình endpoint và stub service
+### 13.1. Example Testing Endpoint Configuration and a Stub Service
 
-Dưới đây là một ví dụ dùng Spring Test, JUnit 5, Spring-WS Test và các class đã định nghĩa ở trên. Để dễ đọc, một số import không liên quan trực tiếp đến trọng tâm được trình bày đầy đủ trong phần code.
+Below is an example using Spring Test, JUnit 5, Spring-WS Test, and the classes defined above. For clarity, relevant imports are shown in full.
 
 ```java
 package com.example.orders.soap.endpoint;
@@ -978,24 +978,24 @@ class OrderSoapDispatchTest {
 }
 ```
 
-**Điều kiện để test chạy trong project thật:**
+**Prerequisites for running in a real project:**
 
-- Dự án có `spring-ws-test`, Spring Test/JUnit, JAXB API + runtime phù hợp và `@EnableWs`/`MessageDispatcher` được cấu hình.
-- `GetOrderRequest`/`GetOrderResponse` đã được XJC sinh đúng schema và JAXB argument/return handlers của adapter hỗ trợ chúng.
-- `OrderEndpoint` và `OrderSoapMapper` được import vào test context; trong ứng dụng chạy thật có thể dùng component scanning.
-- Test stub trả một đơn hàng hợp lệ; bài test **không** khởi động DB hay gọi đối tác.
-- Với các nhánh Spring Boot/Spring-WS khác nhau, phải kiểm tra dependency/runtime Jakarta và API test theo phiên bản được chọn.
+- Project includes `spring-ws-test`, Spring Test/JUnit, compatible JAXB API + runtime, and `@EnableWs`/`MessageDispatcher` configured.
+- `GetOrderRequest`/`GetOrderResponse` are generated by XJC matching the schema and supported by the adapter's JAXB argument/return handlers.
+- `OrderEndpoint` and `OrderSoapMapper` are imported into the test context; in the real application, component scanning may register them.
+- The test stub returns a valid order; this test **does not** start a DB or call external partners.
+- Across Spring Boot/Spring-WS branches, verify Jakarta dependencies/runtime and test APIs for your chosen version.
 
-Nếu test thất bại, hãy phân biệt **không map được QName**, **adapter không xử lý kiểu JAXB**, **output XML sai XSD** hoặc **service nghiệp vụ thất bại**. Không sửa WSDL tùy tiện khi nguyên nhân là thiếu JAXB provider.
+If the test fails, distinguish **QName failed to map**, **adapter cannot handle JAXB type**, **output XML violates XSD**, or **business service failed**. Never tweak the WSDL arbitrarily when the real cause is a missing JAXB provider.
 
-### 13.2. Kiểm thử Fault do business service
+### 13.2. Testing Faults from the Business Service
 
-Có thể thay stub `orderLookupService()` ở test configuration để ném `OrderNotFoundException` cho `ORD-999999`, đồng thời import `SoapFaultConfiguration`. Khi đó:
+Replace the `orderLookupService()` stub in the test configuration to throw `OrderNotFoundException` for `ORD-999999` and import `SoapFaultConfiguration`. Then:
 
 ```java
 import static org.springframework.ws.test.server.ResponseMatchers.clientOrSenderFault;
 
-// Giả sử client/context đã có, resolver được đăng ký
+// Assumes client/context exist and resolver is registered
 String notFoundXml = """
     <ord:GetOrderRequest xmlns:ord="urn:example:orders:v1">
         <ord:orderId>ORD-999999</ord:orderId>
@@ -1006,26 +1006,26 @@ client.sendRequest(withPayload(new StringSource(notFoundXml)))
       .andExpect(clientOrSenderFault("Order not found"));
 ```
 
-Đây là **khung bổ sung**, không phải một test đứng độc lập. Test này chỉ đúng khi stub thực sự ném exception và resolver đã được đưa vào ApplicationContext; nếu không nó sẽ nhận response bình thường. Để xác nhận typed Fault theo WSDL, thêm matcher kiểm tra **SOAP Fault detail** đúng namespace và phần tử hợp đồng.
+This is a **supplementary excerpt**, not a standalone test. It passes only when the stub actually throws the exception and the resolver is registered in the `ApplicationContext`; otherwise a normal response is returned. To verify WSDL typed Faults, add matchers checking the **SOAP Fault detail** namespace and contract element.
 
-### 13.3. Đừng nhầm với test qua HTTP thật
+### 13.3. Do Not Confuse This with Real HTTP Testing
 
-`MockWebServiceClient` kiểm tra MessageDispatcher và các endpoint/resolver/interceptor đã đăng ký trong Spring context. Nó **không chứng minh**:
+`MockWebServiceClient` tests `MessageDispatcher` and the endpoints/resolvers/interceptors registered in the Spring context. It **does not prove**:
 
-- Servlet mapping/url hoặc reverse proxy đúng.
-- TLS/mTLS/chứng chỉ và cipher suite đúng.
-- HTTP Content-Type, SOAPAction và chunked/streaming thực được gateway chấp nhận.
-- Hệ thống bên ngoài dùng thư viện SOAP khác vẫn interoperable.
-- Kích thước message ở tầng proxy/HTTP hay network timeout được thực thi.
-- Toàn bộ WS-Security policy đã được cấu hình nếu test context không đưa security interceptor vào.
+- Servlet mappings/URLs or reverse proxies are correct.
+- TLS/mTLS/certificates and cipher suites are valid.
+- Real HTTP `Content-Type`, `SOAPAction`, and chunked/streaming behavior are accepted by gateways.
+- External systems using different SOAP libraries interoperate cleanly.
+- Proxy/HTTP message size limits or network timeouts are enforced.
+- Full WS-Security policies are active if the test context omits security interceptors.
 
-Vì vậy, pipeline cần **unit test nhanh**, **SOAP dispatch test**, và **integration/conformance test qua HTTP/TLS thực** ở môi trường phù hợp.
+Therefore, your pipeline needs **fast unit tests**, **SOAP dispatch tests**, and **integration/conformance tests over real HTTP/TLS** in an appropriate environment.
 
-## 14. Cấu hình endpoint và validation trong Spring-WS
+## 14. Configuring Endpoints and Validation in Spring-WS
 
-Cơ chế Spring-WS có thể có `MessageDispatcherServlet` để nhận SOAP/HTTP, `@EnableWs` để bật annotation-driven endpoint mapping/adapter, XSD validation và security interceptors.
+A Spring-WS setup typically combines `MessageDispatcherServlet` for SOAP/HTTP, `@EnableWs` for annotation-driven endpoint mappings/adapters, XSD validation, and security interceptors.
 
-Ví dụ cấu hình rút gọn đăng ký schema validator:
+Abbreviated configuration registering a schema validator:
 
 ```java
 import java.util.List;
@@ -1058,22 +1058,22 @@ public class SoapEndpointConfiguration implements WsConfigurer {
 }
 ```
 
-**Chú ý khi đưa vào code thực:** `setSchema(Resource)` nhận `ClassPathResource`, còn `setXsdSchema(...)` nhận đối tượng kiểu `XsdSchema`. Không nhầm hai API. Cấu hình Servlet, WSDL/XSD publication và JAXB phải được bổ sung phù hợp ứng dụng thực tế.
+**Note when adopting in real code:** `setSchema(Resource)` accepts a `ClassPathResource`, whereas `setXsdSchema(...)` accepts an `XsdSchema` object. Do not mix up the two APIs. Servlet registration, WSDL/XSD publication, and JAXB setup must also be configured for the real application.
 
-Ở ứng dụng Spring Boot hoàn chỉnh, có thể cần config Servlet, WSDL/XSD publication và các bean liên quan. Chỉ thêm interceptor vào một config không đồng nghĩa runtime bảo mật hoặc SOAP endpoint đã được triển khai đầy đủ.
+In a complete Spring Boot application, you may need servlet configuration, WSDL/XSD exposure, and related beans. Adding an interceptor to one config class does not by itself mean the full security runtime or SOAP endpoint is deployed.
 
-### 14.1. Validation ở schema và ở use case khác nhau
+### 14.1. Schema Validation vs. Use-Case Validation
 
-- `PayloadValidatingInterceptor` kiểm tra shape, thứ tự, kiểu XML, facet XSD và tạo lỗi thích hợp khi invalid.
-- Service có thể kiểm tra điều kiện dữ liệu vượt quá khả năng XSD hoặc không phụ thuộc SOAP, ví dụ tồn tại order, trạng thái chuyển đổi, quyền theo tenant.
-- Với response, schema validation giúp phát hiện mapper hoặc domain output không còn khớp WSDL.
-- XML parser và gateway vẫn phải giới hạn kích thước, entity expansion, DTD/external entities; XSD validation một mình không ngăn mọi XML resource exhaustion.
+- `PayloadValidatingInterceptor` checks XML shape, element ordering, XML types, and XSD facets, emitting appropriate faults when invalid.
+- The service checks data conditions beyond XSD capabilities or independent of SOAP, such as order existence, state transitions, and tenant permissions.
+- On responses, schema validation detects when mappers or domain output drift from the WSDL.
+- XML parsers and gateways must still enforce size limits, entity expansion limits, and DTD/external entity blocks; XSD validation alone does not prevent all XML resource exhaustion.
 
-## 15. Tránh rò rỉ các dependency SOAP vào use case
+## 15. Preventing SOAP Dependencies from Leaking into Use Cases
 
-### 15.1. Hai thiết kế để so sánh
+### 15.1. Two Designs to Compare
 
-**Phụ thuộc sai chiều:**
+**Inverted dependencies:**
 
 ```text
 DefaultOrderLookupService
@@ -1083,9 +1083,9 @@ DefaultOrderLookupService
    └── ServletRequest
 ```
 
-Nếu service nhận thẳng `GetOrderRequest` và trả `GetOrderResponse`, nó bị gắn vào version của hợp đồng SOAP. Mỗi lần XSD đổi package/field, nghiệp vụ lại phải biên dịch lại và unit tests phụ thuộc vào generator.
+If the service directly accepts `GetOrderRequest` and returns `GetOrderResponse`, it becomes locked to one SOAP contract version. Whenever the XSD changes packages or fields, business logic must recompile and unit tests depend on generated classes.
 
-**Ranh giới đề xuất:**
+**Recommended boundary:**
 
 ```text
 OrderEndpoint (SOAP adapter)
@@ -1095,36 +1095,36 @@ OrderEndpoint (SOAP adapter)
           └── OrderSummary (domain DTO)
 ```
 
-Điểm mạnh: khi có REST endpoint hoặc batch use case, có thể tái sử dụng `OrderLookupService` mà không phát sinh SOAP dependency. Khi WSDL v2 khác v1, tạo `OrderV2Endpoint` và mapper khác nhưng giữ service nếu nghiệp vụ không đổi.
+Advantage: when adding a REST endpoint or batch use case, `OrderLookupService` is reusable without pulling in SOAP dependencies. When WSDL v2 diverges from v1, add `OrderV2Endpoint` and a new mapper while keeping the service intact if business rules have not changed.
 
-### 15.2. Khi nào dùng thẳng JAXB ở service có thể chấp nhận?
+### 15.2. When Is Using JAXB Directly in Services Acceptable?
 
-Trong một demo cực nhỏ hoặc ứng dụng đơn mục đích, truyền JAXB object thẳng vào service có thể giảm boilerplate. Nhưng đây là **trade-off có chủ đích**:
+In a tiny demo or single-purpose utility, passing JAXB objects directly into the service can trim boilerplate. Still, this is an **intentional trade-off**:
 
-- Đơn giản ban đầu, ít mapper.
-- Sau này khó thay XSD hoặc sử dụng nghiệp vụ ở giao diện khác.
-- Unit test business phải phụ thuộc generated classes.
-- JAXB có thể chứa trạng thái `null`, `JAXBElement`, `XMLGregorianCalendar` và cấu trúc chỉ có ý nghĩa trên wire.
+- Simpler initially, fewer mappers.
+- Harder later to evolve XSDs or reuse business logic across other interfaces.
+- Business unit tests couple to generated classes.
+- JAXB models may carry `null` states, `JAXBElement`, `XMLGregorianCalendar`, and wire-only structures.
 
-Với tích hợp doanh nghiệp nhiều đối tác/phiên bản, ưu tiên **tách contract model khỏi domain model**; độ phức tạp về sau thường giảm.
+For enterprise integrations with multiple partners or versions, prefer **separating the contract model from the domain model**; long-term complexity is usually lower.
 
-### 15.3. Tách mapping không tạo “quyền” thay đổi hợp đồng
+### 15.3. Separating Mapping Does Not Grant "Permission" to Alter the Contract
 
-Mapper là một thành phần trong ứng dụng. Nó không được phép tự đổi XML namespace, SOAP binding, kiểu ngày, định dạng tiền hoặc yêu cầu WS-Security so với hợp đồng đang công bố.
+The mapper is an internal application component. It must never unilaterally change XML namespaces, SOAP bindings, date types, currency formats, or WS-Security requirements from the published contract.
 
-Khi sửa XSD/WSDL, cần tái sinh JAXB có thể lặp lại, review diff, chạy contract tests và đánh giá tương thích client cũ. Endpoint gọn giúp việc này **rõ ranh giới** hơn, nhưng không thay thế quy trình versioning.
+When updating XSD/WSDL, regenerate JAXB reproducibly, review diffs, run contract tests, and evaluate backward compatibility for existing clients. Keeping endpoints lean **clarifies boundaries**, though it never replaces proper versioning discipline.
 
-## 16. Xử lý trường hợp thực tế có nhiều dependency
+## 16. Handling Real-World Cases with Many Dependencies
 
-Một use case `SubmitOrder` có thể cần:
+A `SubmitOrder` use case might need:
 
-- `InventoryPort` kiểm tra tồn kho.
-- `PricingService` tính giá theo chính sách.
-- `OrderRepository` lưu đơn.
-- `EventPublisher` tạo event sau commit.
-- `AuthorizationService` quyết định quyền thao tác của actor đã xác thực.
+- `InventoryPort` to check stock.
+- `PricingService` to compute pricing per policy.
+- `OrderRepository` to persist the order.
+- `EventPublisher` to emit post-commit events.
+- `AuthorizationService` to verify the authenticated actor's permissions.
 
-Không nên tiêm cả năm dependency trực tiếp vào SOAP endpoint:
+Never inject all five dependencies directly into the SOAP endpoint:
 
 ```text
 SubmitOrderEndpoint
@@ -1136,7 +1136,7 @@ SubmitOrderEndpoint
           └── AuthorizationService
 ```
 
-Endpoint chỉ biết một **use case interface**:
+The endpoint knows only a single **use-case interface**:
 
 ```java
 public interface SubmitOrderUseCase {
@@ -1146,58 +1146,58 @@ public interface SubmitOrderUseCase {
 }
 ```
 
-SOAP mapper biến `SubmitOrderRequest` JAXB thành `SubmitOrderCommand` và tạo `SubmitOrderResponse` từ `SubmitOrderResult`. Service triển khai use case quyết định trình tự kiểm tra/cập nhật. Điều này cũng tránh việc endpoint v1 và v2 vô tình thực hiện nghiệp vụ theo hai thuật toán khác nhau.
+The SOAP mapper converts JAXB `SubmitOrderRequest` to `SubmitOrderCommand` and builds `SubmitOrderResponse` from `SubmitOrderResult`. The use-case service controls the order of checks and updates. This also prevents v1 and v2 endpoints from accidentally executing business logic with two divergent algorithms.
 
-**Chú ý bảo mật:** actor phải được xây dựng từ identity đã qua xác thực, không đơn giản lấy chuỗi `userId` trong request. Việc ký XML/WS-Security phải được xác minh trước hiệu ứng nghiệp vụ theo chính sách.
+**Security note:** construct the actor from an authenticated identity rather than simply reading a `userId` string from the request. XML/WS-Security signing must be verified before business side effects per policy.
 
-## 17. Observability khi endpoint mỏng
+## 17. Observability When Endpoints Are Lean
 
-Endpoint gọn không có nghĩa thiếu tracing hoặc metric. Tốt nhất là xử lý chính sách chung ở lớp thích hợp:
+A lean endpoint does not mean lacking tracing or metrics. Cross-cutting policies belong in their appropriate layers:
 
-- **Correlation ID**: đọc hoặc sinh theo chính sách, kiểm tra input không đáng tin; không để client tự chọn ID gây log injection.
-- **Latency**: đo thời gian xử lý SOAP, thời gian service và các downstream calls.
-- **Error metrics**: phân biệt schema invalid, SOAP Fault nghiệp vụ, WS-Security failure, timeout, DB failure.
-- **Audit**: ghi hành động quan trọng với actor đã xác minh và metadata tối thiểu cần thiết.
-- **Security logging**: không log nguyên token, private key, credentials hoặc toàn bộ SOAP body nếu chứa dữ liệu nhạy cảm.
+- **Correlation ID**: extract or generate per policy, validating untrusted input; never let clients inject arbitrary IDs that enable log injection.
+- **Latency**: measure SOAP handling time, service execution time, and downstream call latencies.
+- **Error metrics**: distinguish schema violations, business SOAP Faults, WS-Security failures, timeouts, and DB failures.
+- **Audit**: record critical actions with the verified actor and minimal necessary metadata.
+- **Security logging**: never log raw tokens, private keys, credentials, or entire SOAP bodies containing sensitive data.
 
-Không để mỗi endpoint viết lại hàng chục dòng `try/catch + Stopwatch + log XML`. Có thể dùng interceptor/tracing layer cho phần chung và metric ở service/domain khi cần đo use case.
+Avoid repeating dozens of lines of `try/catch + Stopwatch + log XML` in every endpoint. Use interceptors/tracing layers for cross-cutting concerns and service/domain metrics for use-case measurements.
 
-### 17.1. Timeouts và retry
+### 17.1. Timeouts and Retries
 
-Với endpoint gọi một SOAP client downstream:
+When an endpoint invokes a downstream SOAP client:
 
-- Cấu hình timeout ở **SOAP client transport**, không chờ HTTP thread vô hạn.
-- Retry theo tính idempotent của thao tác, không lặp bừa các lệnh ghi.
-- Tránh giữ database transaction mở trong lúc chờ nhiều downstream calls, trừ khi có lý do thiết kế và kiểm soát nhất quán rõ ràng.
-- Tách lỗi giao tiếp khỏi lỗi domain; resolver trả Fault theo contract và không lộ thông tin nhạy cảm.
+- Configure timeouts on the **SOAP client transport**, never blocking HTTP threads indefinitely.
+- Retry only according to the operation's idempotency—never blindly retry writes.
+- Avoid holding database transactions open while waiting on multiple downstream calls unless justified by an explicit consistency design.
+- Separate communication errors from domain errors; resolvers return contract-compliant Faults without leaking sensitive details.
 
-Mục tiêu là endpoint không biết mọi chi tiết vận hành, nhưng ứng dụng vẫn có **chính sách xử lý thất bại nhất quán**.
+The goal is keeping operational plumbing out of the endpoint while preserving **consistent failure handling** across the application.
 
-## 18. Chẩn đoán lỗi theo ranh giới phụ thuộc
+## 18. Diagnosing Failures Along Dependency Boundaries
 
-| Triệu chứng | Vùng cần điều tra | Cách kiểm tra |
+| Symptom | Area to Investigate | How to Check |
 | --- | --- | --- |
-| `No qualifying bean of type OrderLookupService` | Dependency injection / bean registration | `@Service`/`@Bean`, component scan, package cấu hình, profile. |
-| `NoUniqueBeanDefinitionException` | Nhiều implementation service | `@Qualifier`/`@Primary` hoặc cấu hình một bean đúng. |
-| Null dependency khi gọi unit test | Endpoint dùng field injection hoặc test không khởi tạo dependency | Dùng constructor injection và fake/mock tường minh. |
-| Endpoint mapping không chạy | `@PayloadRoot` và WSDL QName | XML namespace/local name, `@Endpoint` bean và `@EnableWs`. |
-| JAXB error/unexpected element | SOAP adapter / generated model | Namespace/schema, `@XmlRootElement`/`ObjectFactory`, JAXB runtime/provider. |
-| `No adapter for endpoint` | Spring-WS EndpointAdapter | Method signature, argument resolver, JAXB support, bean config. |
-| Response XML sai thứ tự/kiểu | Mapper hoặc XSD/JAXB generation | Test marshalling/response schema validation. |
-| Domain test phải khởi động database và SOAP servlet | Service bị phụ thuộc hạ tầng | Tách repository interface và domain DTO; dùng mock/fake. |
-| `@Transactional` không có tác dụng | Proxy/transaction manager | Kiểm tra bean qua Spring context, self-invocation, transaction manager. |
-| SOAP Fault không có typed detail | Fault resolver/WSDL | Thêm logic ghi `SoapFaultDetail` và test XML. |
-| XML hợp lệ nhưng caller không có quyền | Application authorization | Xác thực actor, tenant/resource permissions. |
-| WS-Security fault chỉ xuất hiện trên môi trường thật | Security interceptor/TLS/chứng chỉ | Test signed messages, truststore, timestamp, role/header. |
-| Một số request có dữ liệu của request khác | Mutable singleton endpoint | Bỏ field lưu request, giữ biến cục bộ. |
-| Client retry tạo bản ghi trùng | Use case idempotency | Request key, ràng buộc duy nhất, transaction, replay policy. |
-| Đổi XSD làm service phải sửa khắp nơi | Coupling JAXB/domain | Đưa chuyển đổi vào SOAP mapper/adapter. |
+| `No qualifying bean of type OrderLookupService` | Dependency injection / bean registration | `@Service`/`@Bean`, component scan, configuration packages, profiles. |
+| `NoUniqueBeanDefinitionException` | Multiple service implementations | `@Qualifier`/`@Primary` or configure a single active bean. |
+| Null dependency in unit test | Endpoint uses field injection or test forgot to supply dependency | Switch to constructor injection and explicit fake/mock. |
+| Endpoint mapping does not trigger | `@PayloadRoot` and WSDL QName | XML namespace/local name, `@Endpoint` bean, and `@EnableWs`. |
+| JAXB error / unexpected element | SOAP adapter / generated model | Namespace/schema, `@XmlRootElement`/`ObjectFactory`, JAXB runtime/provider. |
+| `No adapter for endpoint` | Spring-WS `EndpointAdapter` | Method signature, argument resolvers, JAXB support, bean configuration. |
+| Response XML has wrong element order/type | Mapper or XSD/JAXB generation | Marshalling tests / response schema validation. |
+| Domain test requires starting DB and SOAP servlet | Service coupled to infrastructure | Extract repository interfaces and domain DTOs; use mocks/fakes. |
+| `@Transactional` has no effect | Proxy / transaction manager | Check Spring context bean wiring, self-invocation, transaction manager. |
+| SOAP Fault lacks typed detail | Fault resolver / WSDL | Add `SoapFaultDetail` writing logic and test XML output. |
+| Valid XML yet caller lacks permission | Application authorization | Verify actor authentication and tenant/resource permissions. |
+| WS-Security fault appears only in production | Security interceptor / TLS / certificates | Test signed messages, truststore, timestamps, roles/headers. |
+| Requests leak data from other requests | Mutable singleton endpoint | Remove request-holding fields; use local variables. |
+| Client retries create duplicate records | Use-case idempotency | Request keys, uniqueness constraints, transactions, replay policies. |
+| XSD change forces edits everywhere | JAXB/domain coupling | Isolate translations inside the SOAP mapper/adapter. |
 
-**Quy trình điều tra đề xuất:**
+**Recommended investigation sequence:**
 
 ```text
 SOAP Envelope / HTTP
-  → XSD/WSDL QName và binding
+  → XSD/WSDL QName and binding
   → Spring-WS EndpointMapping
   → EndpointAdapter + JAXB
   → Endpoint constructor dependencies
@@ -1206,39 +1206,39 @@ SOAP Envelope / HTTP
   → Response mapper / SOAP Fault resolver
 ```
 
-Tìm nơi đầu tiên **không đúng trách nhiệm** trước khi thêm annotation hoặc dependency ngẫu nhiên.
+Locate the first boundary **failing its responsibility** rather than adding annotations or dependencies at random.
 
-## 19. Checklist code review cho một SOAP endpoint mới
+## 19. Code Review Checklist for a New SOAP Endpoint
 
-- [ ] XSD/WSDL là nguồn contract; payload QName trong `@PayloadRoot` khớp phần tử XSD toàn cục.
-- [ ] Class có `@Endpoint` và constructor injection; các dependency chính là `final`.
-- [ ] Endpoint chỉ làm nhiệm vụ biên giao tiếp: nhận request, gọi use case, trả JAXB response.
-- [ ] Endpoint không trực tiếp query DB, quản lý connection, giữ transaction dài hoặc gọi nhiều downstream API.
-- [ ] Không có mutable request state trong field singleton.
-- [ ] JAXB generated model không trở thành domain entity mặc định; có mapper riêng khi mapping đủ phức tạp.
-- [ ] Application service mô tả đúng use case, domain exception không phụ thuộc SOAP nếu không có lý do rõ ràng.
-- [ ] Business authorization dùng **actor đã xác thực**, không tin vào userId tự khai báo.
-- [ ] XSD validation và WS-Security được thực thi ở tầng phù hợp, không suy ra từ việc unmarshalling.
-- [ ] Transaction, idempotency, timeout và retry được thiết kế ở use case/infrastructure.
-- [ ] Exception resolver tạo SOAP Fault an toàn, đúng SOAP version; typed fault detail tuân thủ WSDL nếu có.
-- [ ] Unit test endpoint dùng fake/mock business service mà không cần Spring context.
-- [ ] Unit test application service dùng fake/mock repository; test business rule và lỗi.
-- [ ] `MockWebServiceClient` kiểm thử payload QName, JAXB serialization, resolver, interceptor khi có.
-- [ ] Kiểm thử HTTP/TLS/WS-Security và đối tác độc lập được thực hiện ngoài unit test.
-- [ ] Log/metrics đủ để điều tra nhưng không lộ token, chữ ký, mật khẩu hoặc XML nhạy cảm.
-- [ ] Khi sửa XSD/WSDL, có bài test tương thích request/response/Fault và kế hoạch versioning.
+- [ ] XSD/WSDL is the contract source; payload QName in `@PayloadRoot` matches the global XSD element.
+- [ ] Class has `@Endpoint` and constructor injection; primary dependencies are `final`.
+- [ ] Endpoint performs only boundary duties: accept request, invoke use case, return JAXB response.
+- [ ] Endpoint does not query the DB directly, manage connections, hold long transactions, or fan out to multiple downstream APIs.
+- [ ] No mutable request state is stored in singleton fields.
+- [ ] JAXB generated models do not double as domain entities; a dedicated mapper handles non-trivial mapping.
+- [ ] Application service expresses a clear use case; domain exceptions carry no SOAP coupling without clear justification.
+- [ ] Business authorization uses an **authenticated actor**, never trusting self-declared userIds.
+- [ ] XSD validation and WS-Security are enforced at their proper layers, never assumed from unmarshalling alone.
+- [ ] Transactions, idempotency, timeouts, and retries are designed in the use-case/infrastructure layers.
+- [ ] Exception resolvers build safe SOAP Faults matching the SOAP version; typed fault details follow the WSDL when defined.
+- [ ] Endpoint unit tests use a fake/mock business service with no Spring context.
+- [ ] Application service unit tests use a fake/mock repository, testing business rules and failures.
+- [ ] `MockWebServiceClient` verifies payload QNames, JAXB serialization, resolvers, and interceptors where present.
+- [ ] Real HTTP/TLS/WS-Security and partner interoperability tests run beyond unit tests.
+- [ ] Logs/metrics suffice for diagnostics without exposing tokens, signatures, passwords, or sensitive XML.
+- [ ] XSD/WSDL updates include request/response/Fault compatibility tests and a versioning plan.
 
-## 20. Bài tập thực hành và đáp án
+## 20. Practice Exercises and Answers
 
-### Bài 1 — Tìm vi phạm Single Responsibility
+### Exercise 1 — Spotting Single Responsibility Violations
 
-Một `@Endpoint` có method 250 dòng gồm `JdbcTemplate`, tính giảm giá, kiểm tra role người dùng từ `request.getUserId()`, parse SOAP Header và tự tạo `<soap:Fault>`. Những trách nhiệm nào nên chuyển ra ngoài?
+An `@Endpoint` has a 250-line method containing `JdbcTemplate`, discount calculation, checking user roles from `request.getUserId()`, parsing SOAP Headers, and building `<soap:Fault>` manually. Which responsibilities should move out?
 
-**Đáp án gợi ý:** Truy xuất DB → repository; giảm giá → domain/application service; quyền → service dùng identity đã xác thực; SOAP Header/WS-Security → SOAP adapter/interceptor hoặc security stack phù hợp; tạo SOAP Fault → exception resolver; biến đổi request/response → mapper nếu phức tạp. Endpoint chỉ điều phối use case.
+**Suggested answer:** DB access → repository; discount calculation → domain/application service; authorization → service using an authenticated identity; SOAP Headers/WS-Security → SOAP adapter/interceptor or security stack; SOAP Fault creation → exception resolver; request/response conversion → mapper when non-trivial. The endpoint only orchestrates the use case.
 
-### Bài 2 — Constructor injection
+### Exercise 2 — Constructor Injection
 
-Vì sao đoạn sau khó unit test?
+Why is the following hard to unit-test?
 
 ```java
 @Endpoint
@@ -1248,75 +1248,74 @@ class OrderEndpoint {
 }
 ```
 
-**Đáp án:** Dependency không xuất hiện trong constructor, field không dễ thiết lập qua `new OrderEndpoint()` và có thể null nếu không tạo bean qua Spring. Dùng constructor injection giúp tạo endpoint bằng service fake/mock trong test mà không cần context.
+**Answer:** The dependency is hidden from the constructor, the field cannot easily be set via `new OrderEndpoint()`, and it remains `null` outside a Spring container. Constructor injection lets tests construct the endpoint with a fake/mock service without booting Spring.
 
-### Bài 3 — Giữ tính tương thích XSD
+### Exercise 3 — Preserving XSD Compatibility
 
-Trong WSDL v2, response thêm trường `currency` tùy chọn. Nếu endpoint đang return một `GetOrderResponse` generated từ XSD v1, điều gì phải làm?
+In WSDL v2, the response adds an optional `currency` field. If the endpoint currently returns a `GetOrderResponse` generated from XSD v1, what must change?
 
-**Đáp án:** Xem diff XSD/WSDL, tái sinh JAXB v2 nếu cần, cập nhật SOAP mapper (không sửa tay generated class), kiểm thử XML response theo XSD mới, xem client cũ có chấp nhận phần tử mới không. Business service có thể giữ nguyên nếu domain DTO đã có currency hoặc bổ sung nó theo nhu cầu nghiệp vụ.
+**Answer:** Review the XSD/WSDL diff, regenerate v2 JAXB classes if needed, update the SOAP mapper (never hand-editing generated classes), test XML responses against the new XSD, and check whether older clients accept the new element. The business service can remain unchanged if the domain DTO already carries currency, or be extended if business rules require it.
 
-### Bài 4 — Đơn hàng không tồn tại
+### Exercise 4 — Order Not Found
 
-Service ném `OrderNotFoundException`; endpoint không catch. Test unit endpoint kỳ vọng điều gì và test SOAP kỳ vọng điều gì?
+The service throws `OrderNotFoundException`; the endpoint does not catch it. What should the endpoint unit test expect, and what should the SOAP test expect?
 
-**Đáp án:** Unit test direct call nên xác minh exception được chuyển tiếp. Contract test qua `MockWebServiceClient` với resolver đã đăng ký phải thấy SOAP Fault đúng code/reason (và detail theo WSDL nếu được triển khai). Hai test kiểm chứng hai ranh giới khác nhau.
+**Answer:** The direct-call unit test should verify the exception propagates. The contract test via `MockWebServiceClient` with a registered resolver should observe a SOAP Fault with the right code/reason (and WSDL detail if implemented). Each test validates a different boundary.
 
-### Bài 5 — XSD validation và logic domain
+### Exercise 5 — XSD Validation and Domain Logic
 
-XSD yêu cầu `orderId` theo `ORD-[0-9]{6}`. Request `ORD-42` gửi tới endpoint, schema validator đã bật. Có cần domain service bắt buộc được gọi để báo “không tìm thấy” không?
+The XSD requires `orderId` to match `ORD-[0-9]{6}`. Request `ORD-42` arrives with schema validation enabled. Must the domain service be called to report "not found"?
 
-**Đáp án:** Không. Request có thể bị interceptor schema validation từ chối **trước endpoint** vì sai pattern. “Sai cấu trúc” khác “mã hợp lệ nhưng không tồn tại”; kiểm thử hai trường hợp riêng.
+**Answer:** No. The request can be rejected by the schema-validation interceptor **before reaching the endpoint** due to the pattern violation. "Malformed structure" differs from "valid format that does not exist"; test both cases separately.
 
-### Bài 6 — Singleton state
+### Exercise 6 — Singleton State
 
-Vì sao không nên có `private GetOrderRequest currentRequest;` trong `@Endpoint`?
+Why should you avoid `private GetOrderRequest currentRequest;` inside `@Endpoint`?
 
-**Đáp án:** Endpoint thường là singleton; hai thread xử lý đồng thời có thể ghi đè trạng thái, gây race condition và rò dữ liệu. Dùng biến cục bộ/parameter hoặc context có scope thích hợp.
+**Answer:** Endpoints are normally singletons; concurrent request threads can overwrite the field, causing race conditions and cross-request data leaks. Use local variables/parameters or an appropriately scoped context.
 
-### Bài 7 — Mocking và phạm vi test
+### Exercise 7 — Mocking and Test Scope
 
-Một test `new OrderEndpoint(fake, new OrderSoapMapper())` pass. Có thể kết luận rằng SOAPAction, WS-Security và `@PayloadRoot` đã hoạt động không?
+A test `new OrderEndpoint(fake, new OrderSoapMapper())` passes. Can you conclude that `SOAPAction`, WS-Security, and `@PayloadRoot` all work?
 
-**Đáp án:** Không. Đây chỉ là unit test Java method. Phải thêm `MockWebServiceClient` để xác minh MessageDispatcher, mapping và serialization; thêm kiểm thử qua HTTP/TLS thật cho gateway, SOAPAction/Content-Type và security integration.
+**Answer:** No. That only unit-tests the Java method. Add `MockWebServiceClient` tests to verify `MessageDispatcher`, mapping, and serialization, plus real HTTP/TLS tests for gateways, `SOAPAction`/`Content-Type`, and security integration.
 
-### Bài 8 — Phân quyền ở đâu?
+### Exercise 8 — Where Does Authorization Live?
 
-Client gửi `requesterId="admin"` trong SOAP Body. Endpoint có nên truyền chuỗi này thành actor đã xác thực cho `OrderLookupService` không?
+A client sends `requesterId="admin"` in the SOAP Body. Should the endpoint pass that string as the authenticated actor to `OrderLookupService`?
 
-**Đáp án:** Không. Đó là trường do client tự khai báo. Actor phải được xác minh qua security layer (TLS/mTLS, WS-Security hoặc cơ chế thống nhất); service dùng danh tính đã được xác thực và kiểm tra quyền với resource/tenant cụ thể.
+**Answer:** No. That is a self-declared client field. The actor must be verified by the security layer (TLS/mTLS, WS-Security, or agreed authentication mechanism); the service uses the verified identity to check permissions against specific resources/tenants.
 
-### Bài 9 — Transaction khi gọi SOAP client
+### Exercise 9 — Transactions Across Outbound SOAP Calls
 
-Use case mở transaction DB rồi gọi ba SOAP service bên ngoài, mỗi cuộc gọi có thể mất hàng chục giây. Vì sao đây là thiết kế rủi ro?
+A use case opens a DB transaction and then invokes three external SOAP services, each taking up to tens of seconds. Why is this design risky?
 
-**Đáp án:** Transaction DB bị giữ lâu, có thể tăng lock contention, timeout và cạn connection; SOAP calls không tự tham gia cùng một distributed transaction. Cần thiết kế ranh giới nhỏ, timeout, retry/idempotency, outbox hoặc saga theo yêu cầu consistency; endpoint không nên tự ôm điều phối này.
+**Answer:** The DB transaction stays open too long, increasing lock contention, timeouts, and connection pool exhaustion; SOAP calls do not automatically participate in a distributed transaction. Use narrow transaction boundaries, timeouts, retries/idempotency, outbox, or sagas based on consistency needs; the endpoint should never own this orchestration.
 
-### Bài 10 — Thay đổi mapping mà business không đổi
+### Exercise 10 — Changing Mapping Without Changing Business Logic
 
-Đối tác yêu cầu đổi `GetOrderRequest` thành `LookupOrderRequest` và namespace v2. Có nhất thiết sửa `DefaultOrderLookupService` không?
+A partner asks to rename `GetOrderRequest` to `LookupOrderRequest` and move to a v2 namespace. Must `DefaultOrderLookupService` necessarily change?
 
-**Đáp án:** Không nhất thiết. Contract adapter v2 phải cập nhật mapping QName và JAXB mapper; use case `findById` có thể giữ nguyên nếu ý nghĩa nghiệp vụ không đổi. Tuy nhiên, cần quản lý phiên bản XSD/WSDL và kiểm thử cả client cũ/mới.
+**Answer:** Not necessarily. The v2 contract adapter updates QName mappings and the JAXB mapper; the `findById` use case can remain intact if business semantics are unchanged. Still, version the XSD/WSDL properly and test both old and new clients.
 
-## 21. Tài liệu tham khảo
+## 21. Reference Materials
 
-Đối chiếu API theo **đúng nhánh Spring-WS/Spring Boot trong dự án**; dưới đây là các tài liệu chính thức về endpoint, unit/integration testing và exception handling:
+Always cross-check APIs against the **exact Spring-WS/Spring Boot branch used in your project**; below are official references on endpoints, unit/integration testing, and exception handling:
 
-1. [Spring Web Services Reference — Implementing endpoints](https://docs.spring.io/spring-ws/docs/4.1.4/reference/html/) — `@Endpoint`, `@PayloadRoot`, `@RequestPayload`, `@ResponsePayload`, mapping và XML handling.
-2. [Spring-WS API — Endpoint annotations](https://docs.spring.io/spring-ws/docs/4.1.4/api/org/springframework/ws/server/endpoint/annotation/package-summary.html) — annotation và cách dùng ở server.
-3. [Spring-WS API — MockWebServiceClient](https://docs.spring.io/spring-ws/docs/4.1.x/api/org/springframework/ws/test/server/MockWebServiceClient.html) — kiểm thử MessageDispatcher không cần HTTP socket.
-4. [Spring-WS API — RequestCreators](https://docs.spring.io/spring-ws/docs/4.1.x/api/org/springframework/ws/test/server/RequestCreators.html) — tạo request theo XML payload/Envelope.
-5. [Spring-WS API — PayloadValidatingInterceptor](https://docs.spring.io/spring-ws/docs/4.1.4/api/org/springframework/ws/server/endpoint/interceptor/AbstractValidatingInterceptor.html) — `setSchema(Resource)` và cách kiểm tra payload XSD.
-6. [Spring-WS API — SoapFaultMappingExceptionResolver](https://docs.spring.io/spring-ws/docs/4.1.4/api/org/springframework/ws/soap/server/endpoint/SoapFaultMappingExceptionResolver.html) — ánh xạ exception thành SOAP Fault.
-7. [Spring Framework — Dependency Injection](https://docs.spring.io/spring-framework/reference/core/beans/dependencies/factory-collaborators.html) — dependency injection, constructor arguments và wiring.
-8. [Spring Framework — Declarative Transaction Management](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative.html) — transaction boundaries, proxy và `@Transactional`.
-9. [Spring Boot Reference — Web Services](https://docs.spring.io/spring-boot/reference/io/webservices.html) — starter, auto-configuration, WSDL/XSD exposure và `WebServiceTemplate`.
+1. [Spring Web Services Reference — Implementing endpoints](https://docs.spring.io/spring-ws/docs/4.1.4/reference/html/) — `@Endpoint`, `@PayloadRoot`, `@RequestPayload`, `@ResponsePayload`, mapping, and XML handling.
+2. [Spring-WS API — Endpoint annotations](https://docs.spring.io/spring-ws/docs/4.1.4/api/org/springframework/ws/server/endpoint/annotation/package-summary.html) — server-side annotations and usage.
+3. [Spring-WS API — MockWebServiceClient](https://docs.spring.io/spring-ws/docs/4.1.x/api/org/springframework/ws/test/server/MockWebServiceClient.html) — testing `MessageDispatcher` without an HTTP socket.
+4. [Spring-WS API — RequestCreators](https://docs.spring.io/spring-ws/docs/4.1.x/api/org/springframework/ws/test/server/RequestCreators.html) — constructing requests from XML payloads/Envelopes.
+5. [Spring-WS API — PayloadValidatingInterceptor](https://docs.spring.io/spring-ws/docs/4.1.4/api/org/springframework/ws/server/endpoint/interceptor/AbstractValidatingInterceptor.html) — `setSchema(Resource)` and XSD payload validation.
+6. [Spring-WS API — SoapFaultMappingExceptionResolver](https://docs.spring.io/spring-ws/docs/4.1.4/api/org/springframework/ws/soap/server/endpoint/SoapFaultMappingExceptionResolver.html) — mapping exceptions to SOAP Faults.
+7. [Spring Framework — Dependency Injection](https://docs.spring.io/spring-framework/reference/core/beans/dependencies/factory-collaborators.html) — dependency injection, constructor arguments, and wiring.
+8. [Spring Framework — Declarative Transaction Management](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative.html) — transaction boundaries, proxies, and `@Transactional`.
+9. [Spring Boot Reference — Web Services](https://docs.spring.io/spring-boot/reference/io/webservices.html) — starter, auto-configuration, WSDL/XSD exposure, and `WebServiceTemplate`.
 
-**Ghi chú áp dụng:** Ví dụ tập trung vào kiến trúc, giả định mã JAXB đã được sinh đúng từ XSD và dependency cần thiết đã có. Các đoạn code rút gọn/anti-pattern được đánh dấu rõ, không phải toàn bộ project có thể chạy ngay. Trước khi dùng trong production, kiểm tra API, package Jakarta và cơ chế test theo phiên bản đã chốt, đồng thời bật validation/security theo hợp đồng doanh nghiệp.
+**Usage note:** these examples focus on architecture, assuming JAXB classes are cleanly generated from XSD and required dependencies exist. Abbreviated snippets and anti-patterns are clearly labeled and are not runnable standalone projects. Before deploying to production, verify APIs, Jakarta packages, and test mechanisms for your chosen versions, and enable validation/security per your enterprise contract.
 
-## Tổng kết
+## Summary
 
-Một SOAP endpoint dễ bảo trì nên trả lời **“Tôi nhận payload nào, gọi use case nào và trả response nào?”** thay vì tự giải quyết mọi câu hỏi về cơ sở dữ liệu, giao dịch, phân quyền và kết nối hệ thống ngoài. **Constructor injection** làm dependency rõ ràng và cho phép thay service thật bằng fake/mock trong unit test; **mapper** tách JAXB contract model khỏi domain; **application service** tập trung business rule và ranh giới transaction.
+A maintainable SOAP endpoint should answer **"Which payload do I accept, which use case do I invoke, and which response do I return?"** rather than solving database queries, transactions, authorization, and external calls itself. **Constructor injection** keeps dependencies explicit and lets unit tests swap real services for fakes/mocks; the **mapper** isolates the JAXB contract model from the domain; and the **application service** centralizes business rules and transaction boundaries.
 
-Trong Spring Web Services theo hướng **contract-first**, cần kết hợp ba lớp kiểm chứng: **unit test endpoint/service**, **SOAP dispatch test bằng `MockWebServiceClient`**, và **integration/conformance test qua HTTP/TLS/WS-Security thực**. Endpoint gọn là điều kiện giúp tổ chức kiểm thử như vậy thuận lợi, nhưng hợp đồng XSD/WSDL, SOAP Fault, XML security và authorization vẫn phải được thực thi đầy đủ tại những tầng chịu trách nhiệm.
-
+In **contract-first** Spring Web Services, combine three verification layers: **endpoint/service unit tests**, **SOAP dispatch tests with `MockWebServiceClient`**, and **real HTTP/TLS/WS-Security integration/conformance tests**. Keeping endpoints lean makes this layered testing straightforward, while ensuring XSD/WSDL contracts, SOAP Faults, XML security, and authorization are enforced thoroughly at their responsible layers.

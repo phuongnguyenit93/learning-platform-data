@@ -1,583 +1,583 @@
-# Phân biệt diễn tập bàn giấy, mô phỏng và thử lỗi có kiểm soát
+# Distinguishing Tabletop Exercises, Simulations, and Controlled Fault Injection
 
-09:00 UTC. Một nhóm vận hành bắt đầu buổi diễn tập xử lý major incident. Facilitator đọc tình huống: tỷ lệ lỗi API tăng, khách hàng không hoàn tất giao dịch và một dependency đang chập chờn. Incident Commander (IC) yêu cầu cập nhật impact, Technical Lead đề xuất mitigation, Communications Lead chuẩn bị thông báo. Sau 20 phút thảo luận, nhóm nhận ra chưa thống nhất ai có quyền phê duyệt thay đổi, kênh liên lạc dự phòng nằm trong hệ thống đang lỗi và không ai biết khi nào cần dừng một thao tác có thể ảnh hưởng dữ liệu.
+09:00 UTC. An operations team begins a major incident response drill. The facilitator reads the scenario: API error rates are rising, customers cannot complete transactions, and a dependency is flapping. The Incident Commander (IC) requests an impact update, the Technical Lead proposes a mitigation, and the Communications Lead prepares a notice. After 20 minutes of discussion, the team realizes they have not agreed on who has authority to approve changes, their backup communication channel runs on the failing system, and nobody knows when to halt an operation that could affect data.
 
-Buổi này là diễn tập bàn giấy (tabletop). Nó giúp nhóm bộc lộ khoảng trống về vai trò, quyết định, thông tin và phối hợp mà không cần chạm vào hệ thống thật. Nếu mục tiêu là xác nhận người trực có thể dùng dashboard, lệnh, quyền truy cập và runbook, nhóm cần một bài mô phỏng (simulation) với môi trường và dữ liệu kiểm thử. Nếu muốn kiểm tra hệ thống thực sự phản ứng ra sao khi network delay, broker outage hoặc một dependency bị ngắt, nhóm cần thử lỗi có kiểm soát (controlled fault injection) với giới hạn, phê duyệt và cơ chế dừng rõ ràng.
+This session is a tabletop exercise. It helps the team surface gaps in roles, decisions, information, and coordination without touching live systems. If the goal is to verify that on-call engineers can use dashboards, commands, access permissions, and runbooks, the team needs a simulation using a test environment and test data. If they want to test how the system actually reacts to network delay, a broker outage, or a severed dependency, they need controlled fault injection with clear boundaries, approvals, and stop mechanisms.
 
-Ba hình thức có thể cùng xuất hiện trong chương trình readiness, nhưng chúng trả lời các câu hỏi khác nhau. Một cuộc thảo luận tốt không chứng minh command chạy đúng. Một mô phỏng thành công không chứng minh production chịu được lỗi thật. Một lần inject lỗi không có mục tiêu và giới hạn có thể gây outage thay vì tạo ra bằng chứng.
+All three formats can coexist within a readiness program, but they answer different questions. A good discussion does not prove a command works. A successful simulation does not prove production can withstand real failures. Injecting a fault without clear objectives and boundaries can cause an outage instead of generating evidence.
 
-**Chọn hình thức diễn tập theo điều cần chứng minh, mức độ chân thực cần thiết và rủi ro có thể chấp nhận.** Bắt đầu từ mục tiêu, xây dựng scenario và acceptance criteria, chọn môi trường phù hợp, đặt safety boundary, rồi mới quyết định có cần mô phỏng hay inject lỗi hay không. Mọi hình thức đều cần facilitator, observer, người có quyền dừng và một vòng debrief biến phát hiện thành hành động cải tiến.
+**Choose the exercise format based on what needs to be proven, the level of realism required, and the acceptable risk.** Start from the objective, build the scenario and acceptance criteria, choose an appropriate environment, set safety boundaries, and only then decide whether simulation or fault injection is needed. Every format requires a facilitator, observers, someone with stop authority, and a debrief loop that turns findings into improvement actions.
 
-Bài học thuộc chương **Diễn tập và đào tạo** của mô-đun **DEVOPS_INCIDENT_MANAGEMENT**. Mô-đun xây dựng năng lực quản lý sự cố dịch vụ từ phát hiện, phân cấp mức độ ảnh hưởng và tổ chức Incident Command đến điều tra, giảm thiểu, xác nhận khôi phục; đồng thời rèn luyện truyền thông khẩn cấp, postmortem không đổ lỗi, cải tiến runbook và diễn tập ứng phó. Bài này giúp lựa chọn và tổ chức tabletop, simulation hoặc controlled fault injection để kiểm tra khả năng ứng phó theo mức độ an toàn và bằng chứng cần thu thập.
+This lesson belongs to the **Drills and Training** chapter of the **DEVOPS_INCIDENT_MANAGEMENT** module. The module builds service incident management capability from detection, impact severity classification, and establishing Incident Command through investigation, mitigation, and recovery verification, while practicing emergency communication, blameless postmortems, runbook improvement, and response drills. This lesson helps you select and run tabletops, simulations, or controlled fault injection to test response readiness according to safety levels and required evidence.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt mục đích, phạm vi và giới hạn của tabletop, simulation và controlled fault injection.
-2. Chọn hình thức phù hợp với câu hỏi readiness cần trả lời.
-3. Xác định mục tiêu, phạm vi, giả định, người tham gia và tiêu chí thành công trước buổi diễn tập.
-4. Thiết kế scenario và inject theo diễn biến hợp lý, không biến buổi tập thành câu đố.
-5. Phân công facilitator, controller, observer, safety officer và người tham gia.
-6. Thiết lập quyền, môi trường, dữ liệu, change control và điều kiện dừng.
-7. Tổ chức tabletop để kiểm tra command, decision rights, escalation và truyền thông.
-8. Tổ chức simulation để kiểm tra quy trình, công cụ, quyền truy cập và thao tác trong môi trường an toàn.
-9. Tổ chức fault injection để kiểm tra resilience, failure detection, containment và recovery.
-10. Phân biệt lỗi của quy trình/hệ thống với lỗi do thiết kế exercise hoặc thiếu dữ liệu.
-11. Đo lường kết quả bằng evidence, timing, decision quality, task completion và safety indicators.
-12. Debrief không đổ lỗi, phân loại finding và giao action có owner, deadline, acceptance criteria.
-13. Xác định khi nào cần retest, regression hoặc tăng mức độ chân thực.
-14. Duy trì lịch diễn tập và kiểm tra lại sau thay đổi hệ thống hoặc sau incident thực tế.
+1. Distinguish the purpose, scope, and limits of tabletops, simulations, and controlled fault injection.
+2. Select the format that matches the readiness question to be answered.
+3. Define objectives, scope, assumptions, participants, and success criteria before an exercise.
+4. Design coherent scenarios and injects without turning the session into a guessing game.
+5. Assign facilitator, controller, observer, safety officer, and participant roles.
+6. Establish permissions, environment, data, change controls, and stop conditions.
+7. Run tabletops to test command, decision rights, escalation, and communication.
+8. Run simulations to test procedures, tools, access permissions, and execution in a safe environment.
+9. Run fault injection to test resilience, failure detection, containment, and recovery.
+10. Distinguish process/system failures from exercise design flaws or missing data.
+11. Measure results using evidence, timing, decision quality, task completion, and safety indicators.
+12. Conduct blameless debriefs, classify findings, and assign actions with owners, deadlines, and acceptance criteria.
+13. Determine when retesting, regression checks, or higher realism is needed.
+14. Maintain an exercise schedule and re-verify after system changes or real incidents.
 
-## 2. Ba hình thức diễn tập trả lời ba loại câu hỏi
+## 2. Three Exercise Formats Answer Three Types of Questions
 
-### 2.1. Diễn tập bàn giấy — Tabletop exercise
+### 2.1. Tabletop Exercise
 
-Tabletop là buổi thảo luận có điều phối dựa trên scenario. Facilitator cung cấp thông tin theo từng mốc; người tham gia nói họ sẽ làm gì, ai có quyền quyết định, cần liên hệ ai, cần thêm evidence nào và sẽ truyền thông ra sao.
+A tabletop is a facilitated discussion based on a scenario. The facilitator provides information at scheduled checkpoints; participants explain what they would do, who holds decision authority, whom to contact, what evidence they need, and how they would communicate.
 
-Tabletop phù hợp để kiểm tra:
-- Incident Command và role clarity.
-- Severity assessment và escalation.
-- Decision rights, delegation và approval.
-- Stakeholder mapping và communication cadence.
-- Handoff, continuity và fallback.
-- Phối hợp giữa kỹ thuật, nghiệp vụ, Security, Support và lãnh đạo.
-- Runbook có hướng dẫn quyết định và điểm dừng đủ rõ không.
+Tabletops are suited to testing:
+- Incident Command and role clarity.
+- Severity assessment and escalation.
+- Decision rights, delegation, and approvals.
+- Stakeholder mapping and communication cadence.
+- Handoffs, continuity, and fallbacks.
+- Coordination across engineering, business, Security, Support, and leadership.
+- Whether runbooks clearly guide decisions and stop points.
 
-Tabletop thường không chứng minh:
-- Lệnh có chạy được hay không.
-- Người trực có đúng quyền trên hệ thống hay không.
-- Dashboard, bridge, webhook hoặc paging integration có hoạt động.
-- Hệ thống có chịu được network partition, broker outage hoặc load spike.
+Tabletops typically do not prove:
+- Whether commands actually execute.
+- Whether on-call engineers have the right system permissions.
+- Whether dashboards, bridges, webhooks, or paging integrations work.
+- Whether the system survives network partitions, broker outages, or load spikes.
 
-### 2.2. Diễn tập mô phỏng — Simulation
+### 2.2. Simulation
 
-Simulation tạo một môi trường giả lập hoặc staging để người tham gia thực hiện nhiệm vụ gần với công việc thật. Họ có thể dùng dashboard, terminal sandbox, incident tool test tenant, paging simulator, synthetic event hoặc runbook trên dữ liệu giả.
+A simulation provides a simulated or staging environment where participants execute tasks close to real work. They can use dashboards, sandbox terminals, incident tool test tenants, paging simulators, synthetic events, or runbooks against synthetic data.
 
-Simulation phù hợp để kiểm tra:
-- Findability và usability của runbook.
-- Quyền truy cập và quy trình xác thực.
-- Kỹ năng triage, thu thập evidence và chọn nhánh.
-- Thao tác, workflow và integration trong môi trường an toàn.
-- Kết quả sau mitigation và recovery verification.
-- Handoff giữa người và hệ thống.
+Simulations are suited to testing:
+- Runbook findability and usability.
+- Access permissions and authentication workflows.
+- Triage skills, evidence gathering, and branch selection.
+- Hands-on execution, workflows, and integrations in a safe environment.
+- Post-mitigation outcomes and recovery verification.
+- Handoffs between people and systems.
 
-Simulation chỉ chứng minh hành vi trong môi trường đã mô phỏng. Nếu staging khác production về topology, data volume, identity, quota hoặc dependency, cần ghi rõ giới hạn.
+A simulation only proves behavior in the simulated environment. If staging differs from production in topology, data volume, identity, quotas, or dependencies, document those limitations clearly.
 
-### 2.3. Thử lỗi có kiểm soát — Controlled fault injection
+### 2.3. Controlled Fault Injection
 
-Controlled fault injection chủ động tạo một lỗi hoặc điều kiện suy giảm có giới hạn để quan sát hệ thống và đội ứng phó. Ví dụ: delay một request trong test environment, làm một consumer dừng, trả HTTP 503 từ mock provider, chặn một dependency trong staging hoặc tạo synthetic event out-of-order.
+Controlled fault injection intentionally introduces a bounded fault or degraded condition to observe the system and response team. Examples include delaying requests in a test environment, stopping a consumer, returning HTTP 503 from a mock provider, blocking a dependency in staging, or generating out-of-order synthetic events.
 
-Hình thức này phù hợp để kiểm tra:
-- Detection và alert routing.
-- Failure isolation và blast-radius containment.
-- Timeout, retry, circuit breaker và backpressure.
-- Redundancy, failover và degraded mode.
-- Recovery, backlog drain và reconciliation.
-- Cách con người và automation phối hợp khi dependency lỗi.
+This format is suited to testing:
+- Detection and alert routing.
+- Failure isolation and blast-radius containment.
+- Timeouts, retries, circuit breakers, and backpressure.
+- Redundancy, failover, and degraded modes.
+- Recovery, backlog drain, and reconciliation.
+- How humans and automation coordinate when a dependency fails.
 
-Fault injection có thể làm hệ thống suy giảm thật trong phạm vi thử nghiệm. Nó đòi hỏi risk assessment, authority, safety controller, stop condition, rollback/restore và kế hoạch thông báo. Không phải cứ ngắt một dependency là đã có một chaos engineering program; controlled fault injection là một kỹ thuật thử nghiệm cần hypothesis, giới hạn và quan sát có chủ đích.
+Fault injection can genuinely degrade the system within the test scope. It requires risk assessment, authority, a safety controller, stop conditions, rollback/restore plans, and a notification plan. Simply disconnecting a dependency does not constitute a chaos engineering program; controlled fault injection is an experimental technique requiring a hypothesis, boundaries, and purposeful observation.
 
-### 2.4. Bảng so sánh
+### 2.4. Comparison Table
 
-| Tiêu chí | Tabletop | Simulation | Controlled fault injection |
+| Criterion | Tabletop | Simulation | Controlled Fault Injection |
 | --- | --- | --- | --- |
-| Câu hỏi chính | Nhóm sẽ quyết định và phối hợp thế nào? | Người và quy trình có thực hiện được không? | Hệ thống/đội phản ứng ra sao khi lỗi được tạo ra? |
-| Môi trường | Phòng họp hoặc virtual room | Lab, sandbox, staging, test tenant | Lab/staging; production chỉ theo chương trình và phê duyệt riêng |
-| Thực thi hệ thống | Không hoặc rất hạn chế | Có thao tác trên môi trường giả lập | Có tạo lỗi/điều kiện suy giảm thực |
-| Bằng chứng | Decision, role, timeline, communication | Task result, access, command output, workflow | Telemetry, failure detection, containment, recovery |
-| Rủi ro vận hành | Thấp nếu không gửi thông báo thật | Thấp đến trung bình tùy môi trường | Cao hơn; phụ thuộc scope và failure mode |
-| Kiểm tra tool integration | Chỉ qua thảo luận hoặc demo | Có thể kiểm tra | Có thể kiểm tra dưới lỗi thực |
-| Kiểm tra resilience | Gián tiếp | Một phần | Trực tiếp trong phạm vi inject |
-| Cần stop mechanism | Dừng discussion/terminate exercise | Dừng task/reset environment | Bắt buộc có kill/rollback/containment |
-| Kết luận có thể rút ra | Quy trình và quyết định có rõ không | Người dùng có thực hiện được trong môi trường test không | Failure behavior đã quan sát trong điều kiện cụ thể |
+| Primary question | How will the team decide and coordinate? | Can people and procedures execute? | How do the system and team react when a fault is injected? |
+| Environment | Meeting room or virtual room | Lab, sandbox, staging, test tenant | Lab/staging; production only under dedicated program and approval |
+| System execution | None or very limited | Hands-on operations in simulated environment | Injects real fault/degraded conditions |
+| Evidence | Decisions, roles, timeline, communication | Task results, access, command output, workflow | Telemetry, failure detection, containment, recovery |
+| Operational risk | Low if no real notifications are sent | Low to medium depending on environment | Higher; depends on scope and failure mode |
+| Tests tool integration | Discussion or demo only | Can be tested | Can be tested under real fault |
+| Tests resilience | Indirectly | Partially | Directly within inject scope |
+| Stop mechanism needed | Pause discussion/terminate exercise | Stop task/reset environment | Mandatory kill/rollback/containment |
+| Valid conclusion | Whether procedures and decisions are clear | Whether users can execute in test environment | Failure behavior observed under specific conditions |
 
-### 2.5. Các hình thức bổ trợ
+### 2.5. Complementary Formats
 
-- **Walkthrough:** đi từng bước qua runbook hoặc kiến trúc; hữu ích trước tabletop nhưng không thay thế simulation.
-- **Game day:** một buổi thực hành có mục tiêu vận hành, thường kết hợp simulation và fault injection; cần scope và authority rõ.
-- **Chaos engineering:** chương trình thử nghiệm liên tục, dựa trên giả thuyết về trạng thái ổn định, có blast-radius control và học hỏi lặp lại. Một fault injection đơn lẻ không tự động là chaos engineering.
-- **Live incident rehearsal:** diễn tập vai trò, kênh và handoff gần với ca trực thật; không nên giả mạo incident production hoặc gây page thật ngoài phạm vi được duyệt.
+- **Walkthrough:** stepping through a runbook or architecture; useful before a tabletop but does not replace a simulation.
+- **Game day:** a practice session with operational goals, often combining simulation and fault injection; requires clear scope and authority.
+- **Chaos engineering:** a continuous experimentation program based on steady-state hypotheses, with blast-radius controls and iterative learning. A one-off fault injection is not automatically chaos engineering.
+- **Live incident rehearsal:** rehearsing roles, channels, and handoffs close to a real on-call shift; must not spoof production incidents or trigger real pages outside approved scope.
 
-## 3. Chọn hình thức theo mục tiêu readiness
+## 3. Selecting the Format by Readiness Objective
 
-### 3.1. Decision matrix
+### 3.1. Decision Matrix
 
-| Mục tiêu cần xác nhận | Hình thức ưu tiên | Bằng chứng cần có |
+| Readiness Objective to Verify | Preferred Format | Required Evidence |
 | --- | --- | --- |
-| IC biết khi nào nâng severity và gọi thêm vai trò | Tabletop | Decision timeline, authority và escalation |
-| Business Owner biết cách chốt workaround | Tabletop | Decision brief và decision record |
-| Support dùng đúng customer script | Tabletop hoặc simulation | Version, audience, ACK và response |
-| Người trực tìm đúng dashboard và runbook | Simulation | Task completion, link/access evidence |
-| Automation tạo incident record đúng một lần | Simulation/integration test | Correlation ID, record count, audit |
-| Consumer xử lý duplicate event an toàn | Simulation + fault injection | Idempotency evidence, single business effect |
-| Failover khi broker unavailable | Controlled fault injection | Detection, fallback, recovery/reconciliation |
-| Team xử lý mất kênh chat | Tabletop trước, simulation sau | Role/phone tree, bridge, manual log |
-| Service chịu được dependency timeout | Fault injection | Timeout, retry budget, circuit breaker, user impact |
-| Data recovery không mất/nhân đôi giao dịch | Simulation; fault injection chỉ khi an toàn | Reconciliation và data integrity evidence |
+| IC knows when to raise severity and engage additional roles | Tabletop | Decision timeline, authority, and escalation |
+| Business Owner knows how to approve a workaround | Tabletop | Decision brief and decision record |
+| Support uses the right customer script | Tabletop or simulation | Version, audience, ACK, and response |
+| On-call locates the right dashboard and runbook | Simulation | Task completion, link/access evidence |
+| Automation creates an incident record exactly once | Simulation/integration test | Correlation ID, record count, audit |
+| Consumer handles duplicate events safely | Simulation + fault injection | Idempotency evidence, single business effect |
+| Failover when broker is unavailable | Controlled fault injection | Detection, fallback, recovery/reconciliation |
+| Team handles loss of chat channel | Tabletop first, simulation second | Role/phone tree, bridge, manual log |
+| Service tolerates dependency timeout | Fault injection | Timeouts, retry budget, circuit breaker, user impact |
+| Data recovery loses or duplicates no transactions | Simulation; fault injection only when safe | Reconciliation and data integrity evidence |
 
-### 3.2. Chọn mức tối thiểu đủ trả lời câu hỏi
+### 3.2. Choose the Minimum Format That Answers the Question
 
-Dùng tabletop trước nếu chưa rõ authority, objective hoặc stakeholder. Dùng simulation khi cần chứng minh task và tool. Chỉ dùng fault injection khi câu hỏi liên quan tới phản ứng trước lỗi thực và có cách tạo lỗi an toàn, quan sát được, giới hạn được và khôi phục được.
+Use a tabletop first if authority, objectives, or stakeholders are unclear. Use a simulation when you need to prove tasks and tools work. Use fault injection only when the question concerns reaction to real faults and you can inject them safely, observably, within bounds, and recoverably.
 
-Không chọn fault injection chỉ vì nó có vẻ “thực tế hơn”. Một phép thử không có safety plan tạo ra nhiều rủi ro hơn bằng chứng.
+Do not pick fault injection just because it seems "more realistic." A test without a safety plan creates more risk than evidence.
 
-### 3.3. Chọn theo risk
+### 3.3. Choosing by Risk
 
-- Thay đổi liên quan dữ liệu, payment, identity hoặc security cần kiểm soát chặt hơn.
-- Failure mode có blast radius rộng cần môi trường cô lập hoặc staged scope.
-- Dependency bên thứ ba cần mock/sandbox hoặc phối hợp provider; không tự gây lỗi hệ thống của họ.
-- Thao tác destructive cần dry-run/mock và review command, không cần chạy thật để chứng minh runbook có warning.
-- Nếu không thể quan sát outcome hoặc dừng an toàn, không thực hiện fault injection.
+- Changes involving data, payments, identity, or security require stricter controls.
+- Failure modes with a wide blast radius require isolated environments or staged scope.
+- Third-party dependencies require mocks/sandboxes or provider coordination; never induce faults in their systems on your own.
+- Destructive commands require dry-runs/mocks and command reviews; you do not need to run them for real to verify a runbook warning.
+- If you cannot observe outcomes or stop safely, do not run fault injection.
 
-## 4. Thiết kế chương trình theo các mức tăng dần
+## 4. Designing a Progressive Program
 
-Có thể dùng mô hình tiến triển sau:
+You can use the following progression model:
 
-1. **Walkthrough:** xác nhận tài liệu, role và thuật ngữ.
-2. **Tabletop:** kiểm tra decision, escalation và communication.
-3. **Simulation:** thực hiện task trong sandbox/staging.
-4. **Controlled fault injection:** tạo lỗi giới hạn để xác nhận detection, containment và recovery.
-5. **Game day tích hợp:** phối hợp nhiều team và nhiều failure mode trong một cửa sổ được phê duyệt.
-6. **Production resilience exercise:** chỉ khi có mục tiêu rõ, authority, risk acceptance, blast-radius controls, observability và rollback/stop đã được kiểm chứng.
+1. **Walkthrough:** confirm documentation, roles, and terminology.
+2. **Tabletop:** verify decisions, escalation, and communication.
+3. **Simulation:** execute tasks in a sandbox/staging environment.
+4. **Controlled fault injection:** create bounded faults to verify detection, containment, and recovery.
+5. **Integrated game day:** coordinate multiple teams and failure modes within an approved window.
+6. **Production resilience exercise:** only with clear objectives, authority, risk acceptance, blast-radius controls, observability, and verified rollback/stop controls.
 
-Không cần mọi service đi đến mức cuối. Mức độ cần thiết phụ thuộc criticality, lịch sử incident, dependency và chi phí/rủi ro của phép thử.
+Not every service needs to reach the final stage. The required level depends on criticality, incident history, dependencies, and test cost/risk.
 
-## 5. Đặt mục tiêu và giả thuyết trước khi diễn tập
+## 5. Setting Objectives and Hypotheses Before the Exercise
 
-### 5.1. Mục tiêu không nên quá rộng
+### 5.1. Avoid Overly Broad Objectives
 
-Mục tiêu yếu:
-> Kiểm tra khả năng xử lý major incident của toàn tổ chức.
+Weak objective:
+> Test the entire organization's ability to handle a major incident.
 
-Mục tiêu rõ:
-> Xác nhận IC có thể kích hoạt command structure, xác định đúng Business Owner cho quyết định tạm dừng retry, mở kênh dự phòng và duy trì một decision log trong 15 phút đầu của tình huống payment confirmation degraded.
+Clear objective:
+> Verify that the IC can activate the command structure, identify the right Business Owner to decide on pausing retries, open a backup channel, and maintain a decision log within the first 15 minutes of a degraded payment confirmation scenario.
 
-Hoặc:
-> Xác nhận consumer khi nhận lại cùng event ID sau crash không tạo incident record hoặc page trùng, đồng thời phát cảnh báo khi backlog vượt ngưỡng đã định trong staging.
+Or:
+> Verify that when a consumer receives the same event ID again after a crash, it does not create duplicate incident records or pages, and triggers an alert when backlog exceeds the defined threshold in staging.
 
-### 5.2. Hypothesis cho fault injection
+### 5.2. Hypothesis for Fault Injection
 
-Một giả thuyết có cấu trúc:
-- Nếu dependency X không phản hồi trong khoảng đã định,
-- circuit breaker và retry budget sẽ ngăn request amplification,
-- critical event sẽ được lưu hoặc chuyển sang fallback,
-- người trực nhận được tín hiệu và có thể kích hoạt manual process,
-- sau khi dependency phục hồi, backlog được xử lý và reconcile mà không tạo duplicate action.
+A structured hypothesis:
+- If dependency X stops responding for a defined interval,
+- the circuit breaker and retry budget will prevent request amplification,
+- critical events will be persisted or routed to fallback,
+- on-call responders will receive a signal and can trigger the manual process,
+- after the dependency recovers, the backlog drains and reconciles without creating duplicate actions.
 
-Nêu trước trạng thái ổn định cần bảo vệ, metric và ngưỡng chấp nhận. Nếu không biết trạng thái ổn định, chưa đủ cơ sở để inject lỗi.
+State the steady state to protect, metrics, and acceptance thresholds beforehand. If you do not know the steady state, you are not ready to inject faults.
 
-### 5.3. Acceptance criteria
+### 5.3. Acceptance Criteria
 
-Ví dụ:
-- IC được chỉ định và roster critical ACK.
-- Incident record chỉ được tạo một lần trong correlation scope.
-- Paging được delivery/ACK trong response objective của tổ chức.
-- Không có event mất hoặc duplicate business action ngoài giới hạn đã định.
-- Circuit breaker mở khi condition đạt threshold và phục hồi đúng policy.
-- Fallback được kích hoạt trong thời gian mục tiêu.
-- Manual action được đánh dấu để automation không lặp.
-- Recovery và reconciliation đạt tiêu chí.
-- Không có customer impact ngoài scope exercise.
-- Không có safety stop bị bỏ qua.
+Examples:
+- IC is assigned and critical roster acknowledges.
+- Exactly one incident record is created within the correlation scope.
+- Paging is delivered/ACKed within the organization's response objective.
+- Zero lost events or duplicate business actions beyond defined limits.
+- Circuit breaker opens when condition meets threshold and recovers per policy.
+- Fallback is activated within the target timeframe.
+- Manual actions are tagged so automation does not repeat them.
+- Recovery and reconciliation meet criteria.
+- Zero customer impact outside exercise scope.
+- Zero bypassed safety stops.
 
-Acceptance criteria phải được viết trước. Không thay tiêu chuẩn sau khi biết kết quả.
+Acceptance criteria must be written upfront. Never change standards after seeing the results.
 
-## 6. Scenario và inject
+## 6. Scenarios and Injects
 
-### 6.1. Scenario gồm những gì?
+### 6.1. What Makes Up a Scenario?
 
-- Bối cảnh service và business process.
-- Trigger ban đầu: alert, customer report hoặc provider notification.
+- Service context and business process.
+- Initial trigger: alert, customer report, or provider notification.
 - Incident ID/test marker.
-- Facts ban đầu và unknowns.
-- Mức severity dự kiến hoặc thông tin để người tham gia tự đánh giá.
-- Vai trò và quyền của người tham gia.
-- Dependency và điều kiện môi trường.
-- Inject timeline: thông tin mới được đưa vào khi nào.
+- Initial facts and unknowns.
+- Expected severity level or details for participants to assess themselves.
+- Participant roles and permissions.
+- Dependencies and environmental conditions.
+- Inject timeline: when new information is introduced.
 - Expected decisions/actions/evidence.
-- Safety boundaries và stop conditions.
-- Kết thúc và tiêu chí debrief.
+- Safety boundaries and stop conditions.
+- End state and debrief criteria.
 
-### 6.2. Inject là thông tin hoặc điều kiện mới
+### 6.2. Injects Are New Information or Conditions
 
-Inject có thể là:
-- Một metric tăng hoặc giảm.
-- Một customer report mới.
-- Một dependency trả timeout.
-- Một responder không ACK.
-- Một vendor đưa ra ETA không chắc chắn.
-- Một dashboard không truy cập được.
-- Một event duplicate/out-of-order.
-- Một mitigation gây side effect.
-- Một thông tin mới làm thay đổi severity hoặc business impact.
+An inject can be:
+- A rising or falling metric.
+- A new customer report.
+- A dependency returning timeouts.
+- A responder failing to ACK.
+- A vendor providing an uncertain ETA.
+- An inaccessible dashboard.
+- A duplicate/out-of-order event.
+- A mitigation causing a side effect.
+- New information that alters severity or business impact.
 
-Inject phải phục vụ mục tiêu. Không đưa tình tiết bất ngờ chỉ để làm người tham gia thất bại.
+Injects must serve the objective. Do not introduce surprise twists just to make participants fail.
 
-### 6.3. Phân biệt inject tabletop và fault injection
+### 6.3. Distinguishing Tabletop Injects from Fault Injection
 
-- Trong tabletop, facilitator **nói hoặc gửi thông tin giả lập**; hệ thống thật không bị thay đổi.
-- Trong simulation, facilitator có thể **đưa dữ liệu synthetic vào môi trường test** hoặc điều khiển trạng thái mô phỏng.
-- Trong controlled fault injection, controller **tạo điều kiện lỗi có thật trong phạm vi được phê duyệt**, ví dụ delay traffic staging hoặc dừng một consumer test.
+- In a tabletop, the facilitator **states or sends simulated information**; real systems are untouched.
+- In a simulation, the facilitator may **feed synthetic data into a test environment** or control simulated state.
+- In controlled fault injection, the controller **creates real fault conditions within approved bounds**, such as delaying staging traffic or stopping a test consumer.
 
-Ghi rõ loại inject trong exercise plan để observer biết đang đo phản ứng của con người, tool hay hệ thống.
+Clearly state the inject type in the exercise plan so observers know whether they are measuring human, tool, or system responses.
 
-## 7. Vai trò và trách nhiệm
+## 7. Roles and Responsibilities
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibility |
 | --- | --- |
-| Exercise Sponsor | Phê duyệt mục tiêu, phạm vi, nguồn lực và risk acceptance theo authority |
-| Exercise Director | Chịu trách nhiệm tổng thể, quyết định bắt đầu/hoãn/kết thúc |
-| Facilitator/Controller | Đưa scenario/inject, giữ nhịp, không gợi ý đáp án |
-| Safety Officer | Theo dõi boundary, có quyền dừng độc lập |
-| Technical Operator | Thực hiện fault injection theo change plan đã duyệt |
-| Participants | Thực hiện vai trò như trong incident, tuân thủ safety rule |
-| Observer/Evaluator | Ghi hành vi, timestamp, decision, evidence và deviation |
-| Scribe | Ghi timeline, decisions, actions và communications |
-| Service/Business Owner | Xác nhận domain outcome và acceptance criteria |
-| Communications Lead | Quản lý thông báo exercise và audience theo plan |
-| Recovery/Reset Owner | Khôi phục môi trường, xác minh cleanup và state |
+| Exercise Sponsor | Approves objectives, scope, resources, and risk acceptance per authority |
+| Exercise Director | Holds overall accountability; decides start/postpone/end |
+| Facilitator/Controller | Delivers scenario/injects, manages pacing, does not hint at answers |
+| Safety Officer | Monitors boundaries; holds independent stop authority |
+| Technical Operator | Executes fault injection per approved change plan |
+| Participants | Perform incident roles and follow safety rules |
+| Observer/Evaluator | Records behaviors, timestamps, decisions, evidence, and deviations |
+| Scribe | Records timeline, decisions, actions, and communications |
+| Service/Business Owner | Confirms domain outcomes and acceptance criteria |
+| Communications Lead | Manages exercise notifications and audience per plan |
+| Recovery/Reset Owner | Restores the environment, verifies cleanup and state |
 
-Với tabletop nhỏ, một người có thể kiêm facilitator và scribe. Với fault injection có rủi ro, safety officer không nên đồng thời là người duy nhất thực hiện inject và đánh giá thành công.
+In small tabletops, one person may combine facilitator and scribe. In risky fault injections, the safety officer should not simultaneously be the sole person executing the inject and evaluating success.
 
-## 8. Safety boundary và quyền dừng
+## 8. Safety Boundaries and Stop Authority
 
-### 8.1. Trước khi bắt đầu
+### 8.1. Before Starting
 
-- Phê duyệt mục tiêu, môi trường, service, region, tenant và thời gian.
-- Xác định hệ thống và người dùng có thể bị ảnh hưởng.
-- Kiểm tra blast radius và dependency dùng chung.
-- Xác định test data, test identity và quyền tối thiểu.
-- Có baseline, dashboard, alert và telemetry.
-- Có stop mechanism và người có quyền kích hoạt.
-- Có rollback/restore/reset plan đã kiểm tra.
-- Thông báo các nhóm có thể nhận alert hoặc page.
-- Ngăn notification, email, SMS, payment hoặc customer action thật ngoài scope.
-- Có contact path khi exercise control plane bị mất.
-- Định nghĩa cách xác nhận môi trường đã sạch sau test.
+- Approve objectives, environment, service, region, tenant, and timeframe.
+- Identify systems and users that could be affected.
+- Check blast radius and shared dependencies.
+- Define test data, test identities, and least-privilege permissions.
+- Verify baselines, dashboards, alerts, and telemetry.
+- Verify stop mechanisms and who holds activation authority.
+- Verify a tested rollback/restore/reset plan.
+- Notify teams that might receive alerts or pages.
+- Prevent real notifications, emails, SMS, payments, or customer actions outside scope.
+- Establish a contact path if the exercise control plane goes down.
+- Define how to confirm the environment is clean after testing.
 
-### 8.2. Stop conditions
+### 8.2. Stop Conditions
 
-Dừng ngay khi:
-- Traffic hoặc side effect vượt scope.
-- Có dấu hiệu customer impact thật.
-- Data integrity hoặc security control bị ảnh hưởng ngoài kế hoạch.
-- Mất khả năng quan sát hoặc điều khiển inject.
-- Một dependency production không dự kiến bị tác động.
-- Có incident thật xảy ra trong cùng môi trường.
-- Rollback/restore không còn khả thi.
-- Safety Officer, Exercise Director hoặc authority yêu cầu dừng.
-- Người tham gia không phân biệt được exercise với incident thật.
+Stop immediately when:
+- Traffic or side effects exceed scope.
+- Signs of real customer impact appear.
+- Data integrity or security controls are unexpectedly affected.
+- Visibility or control over the inject is lost.
+- An unintended production dependency is impacted.
+- A real incident occurs in the same environment.
+- Rollback/restore is no longer viable.
+- The Safety Officer, Exercise Director, or an authority requests a stop.
+- Participants cannot tell the exercise apart from a real incident.
 
-Stop không phải thất bại. Một lần dừng đúng lúc là bằng chứng guardrail hoạt động.
+Stopping is not a failure. A timely stop is proof that guardrails work.
 
-### 8.3. Quy tắc cho production exercise
+### 8.3. Rules for Production Exercises
 
-Production exercise chỉ được xem xét khi:
-- Có mục tiêu không thể kiểm chứng đủ trong staging.
-- Có owner và approver theo change/risk policy.
-- Có scope nhỏ, thời gian giới hạn và kill switch.
-- Có telemetry và người giám sát đủ năng lực.
-- Có rollback/mitigation đã thử.
-- Có communication plan và incident escalation path.
-- Có phương án dừng nếu hệ thống thật có dấu hiệu bất thường.
-- Có review sau exercise và xác nhận không còn side effect.
+Production exercises should only be considered when:
+- An objective cannot be adequately verified in staging.
+- Named owners and approvers sign off under change/risk policy.
+- Scope is small, time-boxed, and protected by a kill switch.
+- Capable telemetry and monitoring personnel are active.
+- Rollback/mitigation has been tested.
+- Communication plans and incident escalation paths are ready.
+- A stop plan exists if the live system shows anomalies.
+- Post-exercise review confirms no lingering side effects.
 
-Không gây lỗi bất ngờ trên production chỉ để “xem hệ thống chịu được đến đâu”. Không thử phá hệ thống bên thứ ba hoặc môi trường không thuộc quyền kiểm soát.
+Never inject unexpected faults into production just to "see how much the system can take." Never attempt to break third-party systems or environments outside your control.
 
-## 9. Tabletop: kiểm tra command và quyết định
+## 9. Tabletop: Testing Command and Decisions
 
-### 9.1. Cách tổ chức
+### 9.1. How to Organize
 
-1. Chọn 1–3 mục tiêu cụ thể.
-2. Xác định người tham gia theo vai trò thực tế.
-3. Chuẩn bị timeline và inject cards.
-4. Giới thiệu quy tắc: đây là exercise, không có đánh giá cá nhân.
-5. Đưa inject theo từng mốc; yêu cầu người tham gia nói quyết định, owner và thông tin cần.
-6. Ghi decision, assumption, blocker và thời gian.
-7. Kết thúc bằng debrief.
-8. Chuyển finding thành action.
+1. Select 1–3 specific objectives.
+2. Identify participants matching real-world roles.
+3. Prepare the timeline and inject cards.
+4. State ground rules: this is an exercise, with no individual performance grading.
+5. Deliver injects at checkpoints; ask participants to state decisions, owners, and needed information.
+6. Record decisions, assumptions, blockers, and timestamps.
+7. Conclude with a debrief.
+8. Convert findings into actions.
 
-### 9.2. Tabletop nên kiểm tra
+### 9.2. What Tabletops Should Test
 
-- Ai tuyên bố incident và xác định severity?
-- Ai là IC, deputy và scribe?
-- Ai có authority cho rollback/workaround/containment?
-- Khi nào gọi Business Owner, Security, Legal hoặc Executive?
-- Nếu contact không ACK thì escalation ra sao?
-- Ai phát thông báo cho Support/customer?
-- Kênh chính lỗi thì fallback là gì?
-- Khi nào nhóm dừng thay đổi và đánh giá lại?
-- Recovery được xác nhận bằng evidence nào?
-- Ai quyết định stand-down và postmortem owner?
+- Who declares the incident and classifies severity?
+- Who serves as IC, deputy, and scribe?
+- Who holds authority for rollback/workaround/containment?
+- When are Business Owner, Security, Legal, or Executives engaged?
+- How does escalation work if a contact does not ACK?
+- Who issues updates to Support/customers?
+- What is the fallback if the primary channel fails?
+- When does the team halt changes and reassess?
+- What evidence confirms recovery?
+- Who decides stand-down and postmortem ownership?
 
-### 9.3. Ví dụ inject cards
+### 9.3. Sample Inject Cards
 
-| Thời điểm | Inject | Câu hỏi facilitator |
+| Time | Inject | Facilitator Question |
 | --- | --- | --- |
-| T+0 | Alert 5xx tăng ở một region | Ai nhận alert và mở incident? |
-| T+5 | Business report cho biết giao dịch pending | Ai đánh giá business impact? |
-| T+10 | Technical mitigation có nguy cơ ảnh hưởng dữ liệu | Ai phê duyệt và điều kiện dừng? |
-| T+15 | IC không liên lạc được với primary Business Owner | Backup/delegate là ai? |
-| T+20 | Chat nội bộ không truy cập được | Kênh dự phòng và source of truth? |
-| T+25 | Metric kỹ thuật xanh nhưng reconciliation còn unknown | Có thể tuyên bố recovery chưa? |
+| T+0 | Alert: 5xx spikes in one region | Who receives the alert and opens the incident? |
+| T+5 | Business report shows transactions pending | Who assesses business impact? |
+| T+10 | Technical mitigation risks affecting data | Who approves and what are the stop conditions? |
+| T+15 | IC cannot reach primary Business Owner | Who is the backup/delegate? |
+| T+20 | Internal chat becomes inaccessible | What is the backup channel and source of truth? |
+| T+25 | Technical metrics turn green while reconciliation is unknown | Can recovery be declared yet? |
 
-## 10. Simulation: kiểm tra thao tác và công cụ
+## 10. Simulation: Testing Execution and Tooling
 
-### 10.1. Môi trường
+### 10.1. Environment
 
-Simulation có thể dùng:
-- Staging giống production ở mức cần thiết.
-- Incident management test tenant.
-- Mock paging provider.
+Simulations may use:
+- Staging matching production where required.
+- An incident management test tenant.
+- A mock paging provider.
 - Synthetic monitoring events.
-- Dashboard với dữ liệu giả.
-- Sandbox terminal/container.
-- Fake customer records hoặc transaction IDs.
-- Simulated vendor portal.
+- Dashboards populated with synthetic data.
+- Sandbox terminals/containers.
+- Fake customer records or transaction IDs.
+- A simulated vendor portal.
 - Role-based test accounts.
 
-Không dùng customer data thật nếu không có authority và mục đích rõ. Kiểm tra trước rằng staging không gửi traffic, page hoặc giao dịch tới production.
+Do not use real customer data without explicit authority and purpose. Verify beforehand that staging does not send traffic, pages, or transactions to production.
 
-### 10.2. Task-based simulation
+### 10.2. Task-Based Simulation
 
-Mỗi task cần:
-- Role được giao.
-- Input và trạng thái ban đầu.
-- Mục tiêu và expected output.
-- Tool/permission được phép dùng.
+Each task requires:
+- Assigned role.
+- Inputs and initial state.
+- Objective and expected output.
+- Permitted tools/permissions.
 - Acceptance criteria.
 - Stop condition.
-- Evidence cần ghi.
+- Evidence to record.
 
-Ví dụ:
-> Dùng incident tool test tenant để tạo incident từ synthetic critical event. Xác nhận service, severity, region và correlation ID. Gửi page tới mock on-call, ghi delivery/ACK state và chứng minh gửi lại cùng event không tạo incident hoặc page trùng.
+Example:
+> Use the incident tool test tenant to create an incident from a synthetic critical event. Confirm service, severity, region, and correlation ID. Send a page to the mock on-call receiver, record delivery/ACK state, and prove that resending the same event does not create duplicate incidents or pages.
 
-### 10.3. Quan sát
+### 10.3. Observation
 
-Observer ghi:
-- Người tham gia tìm đúng tài liệu/tool không.
-- Có xác nhận environment và identity không.
-- Có chọn đúng nhánh và authority không.
-- Có hoàn thành task theo acceptance criteria không.
-- Có cần trợ giúp không và trợ giúp ở bước nào.
-- Có side effect hoặc lỗi safety không.
-- Kết quả có evidence độc lập không.
+Observers record:
+- Whether participants locate the right docs/tools.
+- Whether they verify environment and identity.
+- Whether they select the right branch and authority.
+- Whether they complete the task per acceptance criteria.
+- Whether assistance was needed and at which step.
+- Any side effects or safety errors.
+- Whether results have independent evidence.
 
-Không dẫn người tham gia tới nút hoặc command đúng khi đang đo khả năng sử dụng. Nếu cần can thiệp vì safety, dừng task và ghi lý do.
+Do not guide participants toward the right button or command when measuring usability. If safety intervention is required, stop the task and record the reason.
 
-## 11. Controlled fault injection: kiểm tra phản ứng trước lỗi
+## 11. Controlled Fault Injection: Testing Reaction to Faults
 
-### 11.1. Các failure mode có thể thử
+### 11.1. Testable Failure Modes
 
-Trong lab/staging và theo kế hoạch được duyệt:
-- Network latency hoặc packet loss có giới hạn.
-- Một dependency trả timeout/5xx.
-- Broker unavailable hoặc throttling.
-- Consumer bị dừng hoặc restart.
-- Duplicate/out-of-order event.
-- Credential test hết hạn hoặc signature invalid.
-- Paging/collaboration mock provider không phản hồi.
-- Queue backlog synthetic tăng.
-- DNS/service discovery test record lỗi.
-- Một node test bị cô lập.
-- Storage/replication delay giả lập.
-- Monitoring signal bị trễ hoặc thiếu.
+In lab/staging under an approved plan:
+- Bounded network latency or packet loss.
+- A dependency returning timeouts/5xx.
+- Broker unavailability or throttling.
+- Stopping or restarting a consumer.
+- Duplicate/out-of-order events.
+- Expired test credentials or invalid signatures.
+- Unresponsive mock paging/collaboration provider.
+- Rising synthetic queue backlog.
+- Failing test DNS/service discovery records.
+- Isolating a test node.
+- Simulated storage/replication delay.
+- Delayed or missing monitoring signals.
 
-Chọn một failure mode mỗi lượt nếu mục tiêu cần xác định quan hệ nhân quả. Kết hợp nhiều lỗi chỉ khi đang kiểm tra một scenario tích hợp cụ thể và có đủ observability.
+Select one failure mode per run if the objective requires establishing causality. Combine multiple faults only when testing a specific integrated scenario with adequate observability.
 
-### 11.2. Hypothesis, steady state và guardrail
+### 11.2. Hypothesis, Steady State, and Guardrails
 
-Trước inject:
-- Viết hypothesis có thể bác bỏ.
-- Định nghĩa steady state: user journey, error/latency, capacity, data integrity, event delivery.
-- Chọn metric và baseline.
-- Xác định blast radius.
-- Đặt threshold dừng và thời gian inject tối đa.
-- Xác định expected detection và recovery behavior.
-- Nêu residual risk và điều kiện rollback.
+Before injecting:
+- Write a falsifiable hypothesis.
+- Define steady state: user journey, errors/latency, capacity, data integrity, event delivery.
+- Select metrics and baselines.
+- Define the blast radius.
+- Set stop thresholds and maximum inject duration.
+- Define expected detection and recovery behavior.
+- State residual risks and rollback conditions.
 
-Ví dụ:
-> Khi test broker bị unavailable trong staging, producer phải giữ critical event theo durability policy hoặc chuyển sang fallback; queue age không vượt giới hạn của test; khi broker phục hồi, event được xử lý đúng một lần về mặt nghiệp vụ. Dừng inject nếu test environment ảnh hưởng shared service hoặc telemetry không còn đáng tin.
+Example:
+> When the test broker becomes unavailable in staging, the producer must retain critical events per durability policy or switch to fallback; queue age must not exceed test limits; when the broker recovers, events are processed exactly once from a business perspective. Stop injection if the test environment affects shared services or telemetry becomes unreliable.
 
-### 11.3. Cách inject an toàn
+### 11.3. How to Inject Safely
 
-1. Xác nhận đúng environment, target và test identity.
-2. Ghi baseline và xác nhận telemetry.
-3. Thông báo controller và participants theo plan.
-4. Bật inject trong phạm vi nhỏ.
-5. Quan sát signal, blast radius và phản ứng.
-6. Dừng khi đạt duration/criteria hoặc stop condition.
-7. Khôi phục dependency/test state.
-8. Kiểm tra backlog, duplicate, data integrity và residual side effects.
-9. Đóng exercise và ghi evidence.
+1. Verify environment, target, and test identity.
+2. Record baseline and confirm telemetry.
+3. Notify controller and participants per plan.
+4. Enable inject within small bounds.
+5. Observe signals, blast radius, and reactions.
+6. Stop upon reaching duration/criteria or stop condition.
+7. Restore dependency/test state.
+8. Verify backlog, duplicates, data integrity, and residual side effects.
+9. Close the exercise and record evidence.
 
-### 11.4. Không inject lỗi tùy tiện
+### 11.4. Do Not Inject Faults Recklessly
 
-Không:
-- Kill production database hoặc broker để thử phản xạ.
-- Revoke credential thật không có rotation/restore plan.
-- Purge queue hoặc replay transaction thật.
-- Tạo traffic gây tải vượt quota của bên thứ ba.
-- Tắt logging, audit hoặc security control để “mô phỏng attacker”.
-- Gửi page/SMS/customer notification thật ngoài scope.
-- Chạy test khi không có người có quyền dừng.
-- Tiếp tục inject sau khi đã chạm stop condition.
+Do not:
+- Kill a production database or broker to test reflexes.
+- Revoke real credentials without a rotation/restore plan.
+- Purge queues or replay real transactions.
+- Generate load that exceeds third-party quotas.
+- Disable logging, audit, or security controls to "simulate an attacker."
+- Send real pages/SMS/customer notifications outside scope.
+- Run tests without someone holding stop authority.
+- Continue injecting after hitting a stop condition.
 
-## 12. Kết hợp ba hình thức trong một chương trình
+## 12. Combining All Three Formats in a Program
 
-Một chương trình có thể đi theo chuỗi:
+A program can follow a progression:
 
-| Giai đoạn | Hình thức | Mục tiêu | Kết quả chuyển tiếp |
+| Phase | Format | Objective | Transition Output |
 | --- | --- | --- | --- |
-| 1. Align | Walkthrough | Xác nhận scope, role, tài liệu | Scenario và authority rõ |
-| 2. Decide | Tabletop | Kiểm tra command, decisions, comms | Finding về process/ownership |
-| 3. Execute | Simulation | Kiểm tra runbook, access, tooling | Finding về usability/operation |
-| 4. Resilience | Fault injection | Kiểm tra detection, containment, recovery | Evidence về failure behavior |
-| 5. Integrate | Game day | Kiểm tra phối hợp end-to-end | Readiness gaps và action |
-| 6. Improve | Retest/tabletop | Xác nhận cải tiến | Approval theo scope |
+| 1. Align | Walkthrough | Confirm scope, roles, docs | Clear scenario and authority |
+| 2. Decide | Tabletop | Test command, decisions, comms | Process/ownership findings |
+| 3. Execute | Simulation | Test runbooks, access, tooling | Usability/operational findings |
+| 4. Resilience | Fault injection | Test detection, containment, recovery | Evidence on failure behavior |
+| 5. Integrate | Game day | Test end-to-end coordination | Readiness gaps and actions |
+| 6. Improve | Retest/tabletop | Confirm improvements | Scope-based approval |
 
-Không chuyển sang mức rủi ro cao hơn khi findings critical ở mức trước chưa được xử lý hoặc safety boundary chưa đáng tin.
+Do not advance to a higher risk level while critical findings from the previous level remain unresolved or safety boundaries are unreliable.
 
-## 13. Đo lường và đánh giá kết quả
+## 13. Measuring and Evaluating Results
 
-### 13.1. Tabletop metrics
+### 13.1. Tabletop Metrics
 
-- Time to identify IC và critical roles.
+- Time to identify IC and critical roles.
 - Time to classify severity.
 - Decision latency.
-- Tỷ lệ decision có owner/authority và rationale.
+- Percentage of decisions with owner/authority and rationale.
 - Critical stakeholder acknowledgement.
 - Handoff completeness.
-- Số assumption chưa được kiểm chứng.
-- Số conflict hoặc authority gap.
+- Number of unverified assumptions.
+- Number of conflicts or authority gaps.
 
-### 13.2. Simulation metrics
+### 13.2. Simulation Metrics
 
-- Task completion và independent completion.
+- Task completion and independent completion.
 - Time on task.
 - Wrong-branch/incorrect-target count.
 - Assistance count.
-- Access/permission failure.
+- Access/permission failures.
 - Evidence completeness.
 - Stop/escalation correctness.
 - Recovery verification result.
 
-### 13.3. Fault injection metrics
+### 13.3. Fault Injection Metrics
 
 - Time to detect.
 - Time to contain.
 - Error/latency/queue behavior.
 - Retry amplification.
 - Failover/fallback activation time.
-- Data integrity and reconciliation gap.
-- Recovery time và backlog drain.
+- Data integrity and reconciliation gaps.
+- Recovery time and backlog drain.
 - Blast-radius containment.
 - Unexpected side effect count.
 - Time to return to steady state.
 
-### 13.4. Đánh giá theo bằng chứng, không chỉ điểm số
+### 13.4. Evaluate by Evidence, Not Scores Alone
 
-Một exercise có thể đạt nhiều chỉ số nhưng vẫn không đạt nếu xảy ra critical safety violation. Ví dụ: recovery time thấp nhưng test đã tạo side effect ngoài scope. Báo cáo phải giữ cả kết quả tích cực và giới hạn.
+An exercise may hit many metrics yet still fail if a critical safety violation occurred. For example, recovery time was low, but the test caused out-of-scope side effects. Reports must preserve both positive outcomes and limitations.
 
-Không dùng số lần inject hoặc số lỗi phát hiện để xếp hạng team. Một nhóm phát hiện nhiều vấn đề có thể đang có văn hóa báo cáo tốt hơn, không phải kém hơn.
+Do not use inject counts or detected flaw counts to rank teams. A team uncovering more issues may simply have a healthier reporting culture, not poorer performance.
 
-## 14. Debrief và chuyển phát hiện thành cải tiến
+## 14. Debriefing and Turning Findings into Improvements
 
-### 14.1. Debrief theo cấu trúc
+### 14.1. Structured Debrief
 
-1. **What was expected?** Mục tiêu và acceptance criteria.
-2. **What happened?** Timeline và hành vi quan sát.
-3. **Why did it happen?** Tooling, process, dependency, role, assumption.
-4. **What worked?** Control, decision, communication, fallback.
-5. **What was unsafe or unclear?** Stop, authority, data, blast radius.
-6. **What changes?** Action, owner, due date, acceptance criteria.
-7. **How to retest?** Scenario và bằng chứng cần thu.
+1. **What was expected?** Objectives and acceptance criteria.
+2. **What happened?** Timeline and observed behaviors.
+3. **Why did it happen?** Tooling, process, dependencies, roles, assumptions.
+4. **What worked?** Controls, decisions, communication, fallbacks.
+5. **What was unsafe or unclear?** Stops, authority, data, blast radius.
+6. **What changes?** Actions, owners, due dates, acceptance criteria.
+7. **How to retest?** Scenario and evidence to collect.
 
-### 14.2. Finding record
+### 14.2. Finding Record
 
-| Trường | Nội dung |
+| Field | Content |
 | --- | --- |
-| Finding ID | Mã duy nhất |
-| Exercise/scenario | Buổi và nhánh liên quan |
-| Expected | Kết quả dự kiến |
-| Observed | Hành vi/kết quả thực tế |
-| Evidence | Timestamp, metric, record, note |
-| Risk | Impact nếu xảy ra thật |
+| Finding ID | Unique identifier |
+| Exercise/scenario | Related session and branch |
+| Expected | Expected result |
+| Observed | Actual behavior/result |
+| Evidence | Timestamp, metric, record, notes |
+| Risk | Impact if it occurs in reality |
 | Category | People/role, process, tooling, data, security, resilience |
-| Severity | Critical/High/Medium/Low theo policy |
-| Owner | Vai trò chịu trách nhiệm |
-| Due date | Mốc hoàn thành |
-| Acceptance criteria | Cách chứng minh đã sửa |
-| Retest | Scenario và kết quả xác nhận |
+| Severity | Critical/High/Medium/Low per policy |
+| Owner | Accountable role |
+| Due date | Target completion date |
+| Acceptance criteria | How fix is proven |
+| Retest | Scenario and confirmation result |
 
-### 14.3. Blameless debrief
+### 14.3. Blameless Debrief
 
-Ghi “runbook không nêu owner backup nên nhóm không thể escalation” thay vì “người trực không biết gọi ai”. Ghi “automation retry tạo page trùng khi ACK bị mất” thay vì “operator bấm nút hai lần”. Mục tiêu là hiểu điều kiện tạo ra hành vi và cải thiện guardrail.
+Record "runbook did not list backup owner, preventing escalation" rather than "on-call didn't know who to call." Record "automation retry created duplicate pages when ACK was lost" rather than "operator clicked twice." The goal is to understand the conditions shaping behavior and strengthen guardrails.
 
-### 14.4. Đóng finding
+### 14.4. Closing Findings
 
-Finding chỉ đóng khi:
-- Có thay đổi cụ thể.
-- Owner cung cấp evidence.
-- Acceptance criteria đạt.
-- Retest phù hợp đã hoàn thành.
-- Residual risk được chấp thuận đúng authority.
-- Tài liệu, tool và training liên quan được cập nhật.
+A finding closes only when:
+- A concrete change exists.
+- The owner provides evidence.
+- Acceptance criteria are met.
+- An appropriate retest is completed.
+- Residual risk is accepted by the proper authority.
+- Related docs, tools, and training are updated.
 
-## 15. Ví dụ tích hợp: major incident payment và automation suy giảm
+## 15. Integrated Example: Major Payment Incident and Degraded Automation
 
-Tình huống giả định.
+Hypothetical scenario.
 
-### 15.1. Mục tiêu
+### 15.1. Objectives
 
-- IC xác định đúng severity và command roles.
-- Event alert tạo một incident record.
-- Paging tới on-call và có ACK.
-- Khi collaboration API lỗi, nhóm chuyển sang kênh dự phòng.
-- Duplicate event không tạo page/action trùng.
-- Khi provider phục hồi, event và manual action được reconcile.
+- IC determines severity and command roles accurately.
+- Alert event creates a single incident record.
+- On-call is paged and ACKs.
+- When collaboration API fails, the team switches to the backup channel.
+- Duplicate events do not create duplicate pages/actions.
+- When the provider recovers, events and manual actions are reconciled.
 
-### 15.2. Tabletop trước
+### 15.2. Tabletop First
 
-Facilitator cung cấp:
-- Alert timeout payment confirmation.
-- Một số giao dịch pending.
-- Business Owner không ACK.
-- Chat nội bộ unavailable.
+The facilitator provides:
+- Payment confirmation timeout alert.
+- Some transactions pending.
+- Business Owner does not ACK.
+- Internal chat is unavailable.
 
-Nhóm phải xác định authority, fallback, customer guidance và decision log. Không thao tác trên hệ thống.
+The team must establish authority, fallback, customer guidance, and a decision log. No system interaction occurs.
 
-### 15.3. Simulation tiếp theo
+### 15.3. Simulation Next
 
-Trong test tenant:
-- Phát synthetic alert.
-- Xác nhận incident record và correlation ID.
-- Gửi page tới mock provider.
-- Tạo duplicate event.
-- Kiểm tra deduplication.
-- Giao action và xác nhận ACK.
-- Chạy recovery checklist.
+In a test tenant:
+- Emit a synthetic alert.
+- Verify incident record and correlation ID.
+- Send page to mock provider.
+- Generate duplicate event.
+- Verify deduplication.
+- Assign action and confirm ACK.
+- Run recovery checklist.
 
-### 15.4. Controlled fault injection cuối
+### 15.4. Controlled Fault Injection Last
 
-Trong staging được phê duyệt:
-- Làm collaboration mock API trả timeout.
-- Xác nhận fallback được kích hoạt.
-- Consumer nhận duplicate event sau timeout.
-- Kiểm tra incident record không nhân đôi.
-- Khôi phục mock provider.
-- Drain backlog và reconcile manual actions.
-- Xác nhận event-to-action latency và audit.
+In approved staging:
+- Make the collaboration mock API return timeouts.
+- Verify fallback activation.
+- Consumer receives duplicate event after timeout.
+- Confirm incident record is not duplicated.
+- Restore mock provider.
+- Drain backlog and reconcile manual actions.
+- Verify event-to-action latency and audit trail.
 
-### 15.5. Kết luận hợp lệ
+### 15.5. Valid Conclusion
 
-Có thể kết luận:
-> Tabletop xác nhận command team đã xác định được fallback và decision authority trong scenario. Simulation xác nhận alert-to-incident-to-page hoạt động trong test tenant. Fault injection staging xác nhận collaboration timeout không làm mất incident record và duplicate event không tạo action trùng trong phạm vi test. Chưa có bằng chứng về hành vi của provider production hoặc mọi failure mode khác.
+You may conclude:
+> The tabletop confirmed the command team identified fallback and decision authority in the scenario. The simulation verified alert-to-incident-to-page behavior in the test tenant. Staging fault injection verified that collaboration timeouts do not drop incident records and duplicate events do not create duplicate actions within the test scope. There is no evidence yet regarding production provider behavior or all other failure modes.
 
-Không được kết luận “incident response production đã được chứng minh hoàn toàn”.
+You must not conclude "production incident response is fully proven."
 
-## 16. Mẫu exercise plan
+## 16. Sample Exercise Plan
 
 ~~~yaml
 exercise:
@@ -628,9 +628,9 @@ exercise:
     findings: []
 ~~~
 
-Các tên và giá trị chỉ là ví dụ; phải thay bằng môi trường, authority và threshold đã được phê duyệt.
+Names and values are examples; replace them with approved environments, authorities, and thresholds.
 
-## 17. Runbook cho facilitator/controller
+## 17. Facilitator/Controller Runbook
 
 ~~~markdown
 # Incident response exercise controller runbook
@@ -691,150 +691,149 @@ Các tên và giá trị chỉ là ví dụ; phải thay bằng môi trường, 
 - Retest plan:
 ~~~
 
-## 18. Các anti-patterns thường gặp
+## 18. Common Anti-Patterns
 
-| Anti-pattern | Hậu quả | Cách khắc phục |
+| Anti-Pattern | Consequence | Fix |
 | --- | --- | --- |
-| Gọi mọi buổi thảo luận là simulation | Nhầm bằng chứng và mức độ chân thực | Ghi rõ hình thức, môi trường và giới hạn |
-| Chọn fault injection vì “thực tế hơn” | Tăng rủi ro không cần thiết | Bắt đầu từ câu hỏi readiness |
-| Không có acceptance criteria | Không biết exercise thành công hay không | Định nghĩa trước |
-| Scenario tiết lộ root cause | Người tham gia chỉ làm theo đáp án | Cung cấp facts ban đầu và inject theo thời gian |
-| Facilitator gợi ý nhánh đúng | Mất tính độc lập | Prompt trung lập và observer |
-| Dùng production mà không có stop control | Có thể tạo incident thật | Lab/staging hoặc approved production plan |
-| Không thông báo monitoring/on-call | Exercise bị nhầm thành incident | Dùng test marker và coordination |
-| Chỉ đo thời gian | Nhanh nhưng sai vẫn được coi là tốt | Đo correctness, safety và evidence |
-| Dừng inject nhưng không reconcile | Test để lại backlog/side effect | Recovery owner và closeout checklist |
-| Không có quyền dừng độc lập | Áp lực hoàn thành lấn át an toàn | Safety Officer có quyền stop |
-| Ghi finding không có owner | Không có cải tiến | Action owner, due date, acceptance |
-| Tuyên bố production-ready từ staging | Kết luận vượt bằng chứng | Ghi rõ environment và coverage |
+| Calling every discussion a simulation | Confuses evidence and realism level | State format, environment, and limits |
+| Picking fault injection because it's "more realistic" | Introduces unnecessary risk | Start from the readiness question |
+| Lacking acceptance criteria | Cannot tell if exercise succeeded | Define upfront |
+| Scenario reveals root cause | Participants just follow the answer | Provide initial facts and time-paced injects |
+| Facilitator hints at the right branch | Loses independence | Neutral prompts and observers |
+| Using production without stop controls | Risks causing a real incident | Lab/staging or approved production plan |
+| Not notifying monitoring/on-call | Exercise mistaken for real incident | Use test markers and coordination |
+| Measuring time only | Fast but wrong actions appear good | Measure correctness, safety, and evidence |
+| Stopping inject without reconciling | Test leaves backlog/side effects | Recovery owner and closeout checklist |
+| Lacking independent stop authority | Pressure to finish overrides safety | Safety Officer holds stop authority |
+| Recording findings without owners | No improvement happens | Action owner, due date, acceptance |
+| Declaring production-ready from staging | Conclusions exceed evidence | Specify environment and coverage |
 
-## 19. Checklist lựa chọn và tổ chức diễn tập
+## 19. Exercise Selection and Execution Checklist
 
-**Trước khi chọn hình thức**
-- [ ] Mục tiêu readiness cụ thể.
-- [ ] Bằng chứng cần thu được xác định.
-- [ ] Tabletop, simulation hay fault injection phù hợp câu hỏi.
-- [ ] Rủi ro và blast radius đã đánh giá.
-- [ ] Acceptance criteria được viết trước.
+**Before Selecting Format**
+- [ ] Readiness objective is specific.
+- [ ] Evidence to collect is defined.
+- [ ] Tabletop, simulation, or fault injection matches the question.
+- [ ] Risks and blast radius are assessed.
+- [ ] Acceptance criteria are written upfront.
 
-**Trước khi thực hiện**
-- [ ] Sponsor/authority phê duyệt.
-- [ ] Facilitator, observer và safety officer được chỉ định.
-- [ ] Environment, data, identity và scope đã xác minh.
-- [ ] Stop/rollback/reset plan được kiểm tra.
-- [ ] Monitoring, on-call và stakeholder được thông báo.
-- [ ] Scenario, inject và timeline sẵn sàng.
+**Before Execution**
+- [ ] Sponsor/authority approval obtained.
+- [ ] Facilitator, observers, and safety officer assigned.
+- [ ] Environment, data, identity, and scope verified.
+- [ ] Stop/rollback/reset plan tested.
+- [ ] Monitoring, on-call, and stakeholders notified.
+- [ ] Scenario, injects, and timeline ready.
 
-**Trong diễn tập**
-- [ ] Không gợi ý đáp án.
-- [ ] Ghi timestamp, decision, action và evidence.
-- [ ] Theo dõi safety boundary liên tục.
-- [ ] Dừng ngay khi stop condition xuất hiện.
-- [ ] Phân biệt exercise action với incident thật.
+**During Exercise**
+- [ ] Do not hint at answers.
+- [ ] Record timestamps, decisions, actions, and evidence.
+- [ ] Continuously monitor safety boundaries.
+- [ ] Stop immediately when a stop condition occurs.
+- [ ] Distinguish exercise actions from real incidents.
 
-**Sau diễn tập**
-- [ ] Inject được tắt.
-- [ ] Environment được khôi phục.
-- [ ] Backlog và side effect được reconcile.
-- [ ] Debrief không đổ lỗi.
-- [ ] Findings có owner/deadline/acceptance criteria.
-- [ ] Retest và report có scope/limitation.
-- [ ] Runbook/training được cập nhật.
+**After Exercise**
+- [ ] Injects disabled.
+- [ ] Environment restored.
+- [ ] Backlog and side effects reconciled.
+- [ ] Blameless debrief held.
+- [ ] Findings have owners/deadlines/acceptance criteria.
+- [ ] Retest and report include scope/limitations.
+- [ ] Runbooks/training updated.
 
-## 20. Bài tập thực hành và đáp án gợi ý
+## 20. Practice Exercises and Suggested Answers
 
-### Bài tập 1 — Chọn hình thức
+### Exercise 1 — Choosing a Format
 
-Mục tiêu là kiểm tra Business Owner có biết quyết định tạm dừng retry giao dịch pending hay không.
+The objective is to test whether the Business Owner knows how to decide on pausing retries for pending transactions.
 
-**Đáp án gợi ý:** Tabletop là bước đầu phù hợp vì trọng tâm là authority, facts, options và communication. Simulation có thể bổ sung nếu cần kiểm tra decision workflow trong incident tool. Không cần fault injection.
+**Suggested Answer:** A tabletop is the right first step because the focus is authority, facts, options, and communication. A simulation can follow if you need to test the decision workflow in the incident tool. Fault injection is unnecessary.
 
-### Bài tập 2 — Runbook có dùng được không?
+### Exercise 2 — Does the Runbook Work?
 
-Mục tiêu là xác nhận người trực mới có thể tìm dashboard, chạy query read-only và chọn nhánh triage.
+The objective is to confirm a new on-call engineer can locate dashboards, run read-only queries, and pick a triage branch.
 
-**Đáp án gợi ý:** Simulation trong staging hoặc sandbox. Dùng test account, synthetic data, acceptance criteria và observer. Tabletop không chứng minh quyền và command hoạt động.
+**Suggested Answer:** Simulation in staging or a sandbox. Use a test account, synthetic data, acceptance criteria, and an observer. A tabletop does not prove permissions or commands work.
 
-### Bài tập 3 — Broker outage
+### Exercise 3 — Broker Outage
 
-Mục tiêu là xác nhận critical event không bị mất khi broker tạm unavailable.
+The objective is to confirm critical events are not lost when the broker is temporarily unavailable.
 
-**Đáp án gợi ý:** Controlled fault injection trong môi trường cô lập. Đặt hypothesis, durability expectations, timeout, fallback, stop condition và reconciliation. Không tắt broker production để thử nếu chưa có authority và safety plan riêng.
+**Suggested Answer:** Controlled fault injection in an isolated environment. Define the hypothesis, durability expectations, timeouts, fallback, stop conditions, and reconciliation. Do not shut down a production broker to test without dedicated authority and a safety plan.
 
-### Bài tập 4 — Hai nhóm cùng hiểu nhầm quyền
+### Exercise 4 — Two Teams Misunderstand Authority
 
-IC nghĩ Technical Lead được phê duyệt rollback; Technical Lead cho rằng Business Owner phải chốt.
+The IC thinks the Technical Lead approves rollbacks; the Technical Lead thinks the Business Owner must decide.
 
-**Đáp án gợi ý:** Tabletop để làm rõ delegation và decision path. Cập nhật authority matrix và runbook trước khi simulation kiểm tra workflow.
+**Suggested Answer:** Tabletop to clarify delegation and decision paths. Update the authority matrix and runbook before using a simulation to verify the workflow.
 
-### Bài tập 5 — Fault injection gây side effect
+### Exercise 5 — Fault Injection Causes Side Effects
 
-Trong staging exercise, synthetic event gửi nhầm notification tới email thật.
+During a staging exercise, synthetic events accidentally send notifications to real email addresses.
 
-**Đáp án gợi ý:** Dừng inject, cô lập notification connector, thông báo safety controller và owner, xác định recipients/impact, thu thập evidence, cleanup theo policy. Sửa test isolation rồi retest. Không tiếp tục chỉ vì staging được cho là an toàn.
+**Suggested Answer:** Stop the inject, isolate the notification connector, notify the safety controller and owner, identify recipients/impact, collect evidence, and clean up per policy. Fix test isolation, then retest. Do not continue simply because staging is assumed safe.
 
-### Bài tập 6 — Dashboard xanh nhưng user journey lỗi
+### Exercise 6 — Green Dashboard, Failing User Journey
 
-Trong simulation, service health dashboard xanh nhưng synthetic checkout fail.
+In a simulation, the service health dashboard is green while synthetic checkout fails.
 
-**Đáp án gợi ý:** Acceptance criteria cần cả technical signals và business/user journey. Ghi finding về observability và không tuyên bố recovery.
+**Suggested Answer:** Acceptance criteria require both technical signals and business/user journeys. Log an observability finding and do not declare recovery.
 
-### Bài tập 7 — Người tham gia không biết mình đang diễn tập
+### Exercise 7 — Participants Unaware of Exercise
 
-Một responder nhận page thật từ test.
+A responder receives a real page from a test.
 
-**Đáp án gợi ý:** Dừng phần liên quan, xác minh có incident thật hay không, sử dụng exercise marker và thông báo monitoring/on-call trước khi tiếp tục. Không phát page production nếu không được duyệt.
+**Suggested Answer:** Stop the relevant portion, verify whether a real incident exists, apply exercise markers, and notify monitoring/on-call before resuming. Never send production pages without approval.
 
-### Bài tập 8 — Staging khác production
+### Exercise 8 — Staging Differs from Production
 
-Simulation PASS nhưng staging dùng identity provider và network khác production.
+Simulation passes, but staging uses a different identity provider and network than production.
 
-**Đáp án gợi ý:** Kết luận chỉ áp dụng cho staging. Ghi dependency chưa kiểm chứng; cân nhắc contract test, configuration parity review hoặc một exercise có scope khác được phê duyệt. Không tự động nâng kết quả thành production PASS.
+**Suggested Answer:** Conclusions apply only to staging. Document unverified dependencies; consider contract tests, configuration parity reviews, or another approved scoped exercise. Never automatically promote staging results to a production PASS.
 
-### Bài tập 9 — Không có stop condition
+### Exercise 9 — Missing Stop Condition
 
-Team muốn inject network partition nhưng không xác định cách phục hồi khi controller mất kết nối.
+A team wants to inject a network partition but has not defined how to recover if the controller loses connectivity.
 
-**Đáp án gợi ý:** Không bắt đầu. Bổ sung out-of-band control, watchdog/lease hoặc cơ chế tự hết hạn đã thử, stop owner và recovery path. Nếu không thể dừng an toàn, chọn simulation.
+**Suggested Answer:** Do not start. Add out-of-band controls, a tested watchdog/lease or auto-expiry mechanism, a stop owner, and a recovery path. If it cannot be stopped safely, choose a simulation instead.
 
-### Bài tập 10 — Exercise hoàn thành nhưng finding không đóng
+### Exercise 10 — Exercise Completed, Finding Unclosed
 
-Tabletop phát hiện thiếu backup IC; action được tạo nhưng chưa retest.
+A tabletop reveals a missing backup IC; an action is created but not yet retested.
 
-**Đáp án gợi ý:** Finding vẫn mở. Cập nhật role/delegate, runbook và contact; chạy tabletop lại để xác nhận người tham gia tìm đúng backup và kích hoạt đúng escalation.
+**Suggested Answer:** Keep the finding open. Update role/delegate definitions, runbooks, and contacts; re-run a tabletop to confirm participants locate the backup and trigger escalation properly.
 
-### Diễn tập tổng hợp 45 phút
+### 45-Minute Integrated Exercise
 
-- **Phút 0–5:** Facilitator công bố mục tiêu, scope, safety và role.
-- **Phút 5–15:** Tabletop: alert tăng, impact lan, IC xác định severity và authority.
-- **Phút 15–25:** Simulation: tạo incident test record, page mock on-call, giao action và xác nhận ACK.
-- **Phút 25–35:** Controlled fault injection staging: collaboration mock API timeout và event duplicate.
-- **Phút 35–40:** Khôi phục dependency, reconcile event/action và xác nhận source of truth.
-- **Phút 40–45:** Debrief, finding, owner và retest plan.
+- **Minutes 0–5:** Facilitator states objectives, scope, safety, and roles.
+- **Minutes 5–15:** Tabletop: alert escalates, impact spreads, IC determines severity and authority.
+- **Minutes 15–25:** Simulation: create test incident record, page mock on-call, assign action, confirm ACK.
+- **Minutes 25–35:** Staging controlled fault injection: collaboration mock API timeout and duplicate events.
+- **Minutes 35–40:** Restore dependency, reconcile events/actions, confirm source of truth.
+- **Minutes 40–45:** Debrief, findings, owners, and retest plan.
 
-Chỉ chạy phần fault injection nếu approval, environment và safety gate đã PASS. Nếu chưa, dùng inject giả lập trong simulation và ghi rõ không có fault thực được tạo.
+Run the fault injection segment only if approvals, environment, and safety gates PASS. Otherwise, use simulated injects in the simulation segment and note that no live faults were generated.
 
-## 21. Đo lường readiness theo chu kỳ
+## 21. Measuring Readiness Periodically
 
-Một chương trình diễn tập nên theo dõi:
-- Tỷ lệ critical service có exercise plan và owner.
-- Tỷ lệ runbook critical đã được người độc lập kiểm chứng.
-- Tỷ lệ exercise đạt acceptance criteria theo từng hình thức.
-- Decision latency và critical role ACK trong tabletop.
-- Task completion, wrong branch và access failure trong simulation.
-- Time to detect/contain/recover và blast-radius control trong fault injection.
-- Số finding critical/high còn mở.
-- Tỷ lệ action hoàn thành và được retest.
-- Tỷ lệ exercise bị dừng vì safety condition và nguyên nhân.
-- Coverage của dependency, provider và fallback path.
+An exercise program should track:
+- Percentage of critical services with an exercise plan and owner.
+- Percentage of critical runbooks independently verified.
+- Percentage of exercises meeting acceptance criteria by format.
+- Decision latency and critical role ACK in tabletops.
+- Task completion, wrong branches, and access failures in simulations.
+- Time to detect/contain/recover and blast-radius control in fault injections.
+- Count of open critical/high findings.
+- Action completion and retest rates.
+- Percentage of exercises stopped due to safety conditions and their causes.
+- Coverage of dependencies, providers, and fallback paths.
 
-Không gộp tất cả thành một readiness score duy nhất. Một service có tabletop tốt nhưng chưa test integration phải được ghi nhận đúng mức. Một exercise bị stop vì safety controller phát hiện nguy cơ có thể là kết quả tích cực về governance.
+Do not collapse everything into a single readiness score. A service with a strong tabletop but untested integrations must be reported accurately. An exercise stopped because the safety controller spotted a risk can be a positive governance outcome.
 
-## 22. Ghi nhớ
+## 22. Key Takeaways
 
-Tabletop kiểm tra con người, quyết định, vai trò và phối hợp. Simulation kiểm tra người và quy trình có thể thực hiện task trong môi trường mô phỏng hay không. Controlled fault injection kiểm tra hệ thống và đội ứng phó trước một lỗi được tạo có chủ đích, trong phạm vi và điều kiện an toàn đã phê duyệt. Chọn hình thức theo câu hỏi cần trả lời, không theo độ phức tạp hoặc vẻ chân thực.
+Tabletops test people, decisions, roles, and coordination. Simulations test whether people and procedures can execute tasks in a simulated environment. Controlled fault injection tests the system and response team against an intentional fault within approved scope and safety conditions. Choose the format based on the question to answer—not complexity or perceived realism.
 
-Mỗi exercise cần objective, hypothesis khi phù hợp, scenario, acceptance criteria, owner, facilitator, observer và safety authority. Fault injection cần baseline, blast-radius limit, telemetry, stop condition, rollback/restore và reconciliation. Không để exercise gửi thông báo hoặc tạo side effect thật ngoài scope. Debrief phải tập trung vào điều kiện hệ thống, công cụ, quy trình và quyền hạn; findings phải có owner, deadline, evidence và retest.
+Every exercise requires objectives, a hypothesis when applicable, a scenario, acceptance criteria, an owner, a facilitator, observers, and safety authority. Fault injection requires baselines, blast-radius limits, telemetry, stop conditions, rollback/restore, and reconciliation. Never let an exercise send real notifications or cause real side effects outside scope. Debriefs must focus on systemic conditions, tooling, procedures, and authority; findings must have owners, deadlines, evidence, and retests.
 
-**Diễn tập tốt không phải là buổi tập mà mọi thứ đều diễn ra suôn sẻ. Đó là buổi tập tạo ra bằng chứng đáng tin, phát hiện khoảng trống trước khi incident thật xảy ra và giúp tổ chức sửa được những khoảng trống đó một cách an toàn.**
-
+**A good exercise is not one where everything goes smoothly. It is one that produces reliable evidence, uncovers gaps before a real incident happens, and helps the organization close those gaps safely.**

@@ -1,22 +1,22 @@
-# Kiểm thử hợp đồng cũ, mới bằng bộ thông điệp đã được lưu làm mẫu
+# Testing Old and New Contracts Using a Saved Message Corpus
 
-## 1. Vì sao cần bộ thông điệp SOAP đã lưu?
+## 1. Why Do We Need a Saved Corpus of SOAP Messages?
 
-Một dịch vụ SOAP contract-first thường được nhiều đối tác sử dụng trong thời gian dài. Client có thể được generate từ WSDL cũ, chạy trên Java, .NET hoặc ESB khác nhau. Khi server thay XSD, WSDL, namespace, SOAPAction, header hay Fault detail, client đang hoạt động có thể đột nhiên không còn tương thích dù ứng dụng server vẫn build thành công.
+A contract-first SOAP service is often used by many partners over a long period. Clients may have been generated from older WSDLs and run on Java, .NET, or various ESBs. When the server changes an XSD, WSDL, namespace, `SOAPAction`, header, or Fault detail, existing clients can suddenly become incompatible even when the server application still builds cleanly.
 
-**Message corpus** là tập hợp request, response, SOAP Fault và metadata được lưu có kiểm soát làm mẫu. Khi thay đổi contract hoặc implementation, team chạy lại corpus để kiểm tra hành vi cũ và đánh giá tương thích giữa producer/consumer ở các phiên bản khác nhau.
+A **message corpus** is a curated collection of requests, responses, SOAP Faults, and metadata archived as sample fixtures. When changing a contract or implementation, the team replays the corpus to check legacy behavior and evaluate compatibility between producers/consumers across versions.
 
-Module **SPRING_WEB_SERVICES** học phát triển SOAP contract-first, thiết kế XSD/WSDL, JAXB/OXM, endpoint và SOAP client, SOAP Fault, interceptor, XML security, WS-Security, chứng chỉ và kiểm thử tương thích. Bài thuộc chương **Kiểm thử tích hợp**, hướng dẫn xây dựng và vận hành message corpus để kiểm thử hợp đồng cũ và mới.
+The **SPRING_WEB_SERVICES** module covers contract-first SOAP development, XSD/WSDL design, JAXB/OXM, endpoints and SOAP clients, SOAP Faults, interceptors, XML security, WS-Security, certificates, and compatibility testing. This lesson belongs to the **Integration Testing** chapter and walks through building and operating a message corpus to test old and new contracts.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể phân biệt schema/contract/regression/compatibility tests; lập manifest cho fixture; so XML theo QName và semantics; kiểm SOAP 1.1/1.2, SOAPAction, headers, Fault, WS-Security, MTOM; xây old/new matrix; bảo vệ fixture khỏi PII/credentials; chạy corpus trong Spring-WS và CI; quản lý golden baseline có review.
+After this lesson, you will be able to distinguish schema/contract/regression/compatibility tests; construct a fixture manifest; compare XML by QName and semantics; test SOAP 1.1/1.2, `SOAPAction`, headers, Faults, WS-Security, and MTOM; build an old/new matrix; protect fixtures from PII/credentials; run the corpus in Spring-WS and CI; and manage reviewed golden baselines.
 
-## 2. Corpus khác gì thư mục XML mẫu?
+## 2. How Does a Corpus Differ from a Folder of Sample XMLs?
 
-Một thư mục XML chỉ trở thành corpus hữu ích khi mỗi fixture có **ý nghĩa kiểm thử và expected behavior**. Mỗi message cần biết contract version, WSDL/XSD, direction (request/response/Fault), SOAP version, operation, root QName, headers, security, attachments, expected outcome và nguồn dữ liệu.
+An XML folder becomes a useful corpus only when every fixture carries **testing intent and expected behavior**. Each message must identify its contract version, WSDL/XSD, direction (request/response/Fault), SOAP version, operation, root QName, headers, security, attachments, expected outcome, and data origin.
 
-Cấu trúc tham khảo:
+Reference structure:
 
 ~~~text
 soap-message-corpus/
@@ -35,25 +35,25 @@ soap-message-corpus/
     mtom/upload-request.mime
 ~~~
 
-Đây là layout gợi ý. Fixture cần được version cùng manifest/schema identity; không suy version chỉ từ tên file.
+This is a suggested layout. Fixtures must be versioned alongside the manifest/schema identity; never infer version solely from file names.
 
-## 3. Các loại kiểm thử cần phân biệt
+## 3. Types of Tests to Distinguish
 
-| Loại test | Câu hỏi | Ví dụ |
+| Test Type | Question | Example |
 | --- | --- | --- |
-| Schema validation | XML có đúng XSD? | Required element, type, cardinality |
-| Contract test | Message đúng WSDL binding? | QName, SOAPAction, Fault |
-| Regression test | Behavior đã chấp nhận có bị hỏng? | JAXB mapping cũ vẫn đúng |
-| Backward compatibility | Producer mới hiểu message consumer cũ? | v1 client gọi server v2 |
-| Forward compatibility | Consumer mới đọc message producer cũ? | v2 client đọc response v1 |
-| Interoperability | Stack khác nhau trao đổi đúng? | Java với .NET |
-| End-to-end | Toàn pipeline hoạt động? | TLS, WSS4J, endpoint, database |
+| Schema validation | Does XML conform to the XSD? | Required element, type, cardinality |
+| Contract test | Does the message match the WSDL binding? | QName, `SOAPAction`, Fault |
+| Regression test | Was previously accepted behavior broken? | Legacy JAXB mapping still works |
+| Backward compatibility | Does the new producer understand old consumer messages? | v1 client calling v2 server |
+| Forward compatibility | Does the new consumer read old producer messages? | v2 client reading v1 response |
+| Interoperability | Do different stacks exchange cleanly? | Java with .NET |
+| End-to-end | Does the entire pipeline work? | TLS, WSS4J, endpoint, database |
 
-XML hợp lệ theo XSD vẫn có thể sai SOAP binding. Mock test pass không chứng minh mTLS, proxy, MIME wire format hoặc interoperability thật.
+XML that is valid against the XSD can still violate the SOAP binding. Passing mock tests does not prove mTLS, proxies, MIME wire formats, or real interoperability.
 
-## 4. Golden message là baseline có chủ đích
+## 4. Golden Messages Are Intentional Baselines
 
-**Golden fixture** là message đã được review và chấp nhận làm baseline. Ví dụ request v1:
+A **golden fixture** is a message reviewed and accepted as a baseline. Example v1 request:
 
 ~~~xml
 <soapenv:Envelope
@@ -71,9 +71,9 @@ XML hợp lệ theo XSD vẫn có thể sai SOAP binding. Mock test pass không 
 </soapenv:Envelope>
 ~~~
 
-Đây là fixture giả lập; cần validate bằng WSDL/XSD thật trước khi chấp nhận. Golden không bất biến vĩnh viễn. Có thể thay khi contract mới được duyệt hoặc fixture cũ sai; mỗi baseline update cần lý do, semantic diff, compatibility evidence và review. Không update expected snapshot chỉ để làm CI xanh.
+This is a synthetic fixture; validate it against the real WSDL/XSD before accepting. Golden baselines are not immutable forever. They can change when a new contract is approved or an old fixture was wrong; every baseline update needs a rationale, semantic diff, compatibility evidence, and review. Never update expected snapshots just to make CI green.
 
-## 5. Manifest mô tả fixture
+## 5. Manifest Describing Fixtures
 
 ~~~yaml
 corpusVersion: 1
@@ -102,15 +102,15 @@ fixtures:
       faultCode: CLIENT
 ~~~
 
-Đây là manifest schema do dự án định nghĩa, không phải chuẩn Spring-WS. Validate manifest, ID uniqueness, fixture existence và đường dẫn nằm trong corpus root. Metadata tối thiểu gồm fixture ID, file, direction, contract, SOAP version, operation, QName, expected outcome, sensitivity/source, schema digest và tags.
+This is a project-defined manifest schema, not a Spring-WS standard. Validate the manifest, ID uniqueness, fixture existence, and that paths stay inside the corpus root. Minimum metadata includes fixture ID, file, direction, contract, SOAP version, operation, QName, expected outcome, sensitivity/origin, schema digest, and tags.
 
-## 6. QName và namespace là một phần contract
+## 6. QNames and Namespaces Are Part of the Contract
 
-XML prefix không phải danh tính element. Hai payload dùng prefix khác nhưng cùng namespace URI/local name có thể cùng expanded QName. Ngược lại, giữ prefix nhưng đổi namespace URI từ v1 sang v2 là QName khác, có thể khiến endpoint Spring-WS định tuyến bằng @PayloadRoot không còn match.
+An XML prefix is not an element's identity. Two payloads with different prefixes but the same namespace URI/local name have the same expanded QName. Conversely, keeping the prefix while changing the namespace URI from v1 to v2 yields a different QName, which can cause a Spring-WS endpoint routed by `@PayloadRoot` to stop matching.
 
-Kiểm namespace URI, local name, element qualification, XSD sequence/order, cardinality, xsi:nil, absent/empty distinction và namespace của SOAP Envelope/Fault. Không phụ thuộc prefix trừ khi cần test workaround cho một consumer cụ thể.
+Verify namespace URI, local name, element qualification, XSD sequence/order, cardinality, `xsi:nil`, absent/empty distinction, and SOAP Envelope/Fault namespaces. Do not depend on prefixes unless specifically testing a workaround for a particular consumer.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <a:CreateShipmentRequest xmlns:a="urn:example:shipment:v1">
@@ -125,144 +125,144 @@ Ví dụ:
 </shipment:CreateShipmentRequest>
 ~~~
 
-Hai fragments có cùng QName root nếu namespace URI và local name giống nhau.
+Both fragments share the same root QName because the namespace URI and local name match.
 
-## 7. XSD/WSDL evolution và breaking changes
+## 7. XSD/WSDL Evolution and Breaking Changes
 
-| Thay đổi | Rủi ro |
+| Change | Risk |
 | --- | --- |
-| Thêm optional response element | Thường tương thích nhưng phải thử client cũ |
-| Thêm required request element | Client cũ không gửi, breaking |
-| Đổi namespace | QName đổi, thường breaking |
-| Đổi type string sang integer | Binding/serialization thay đổi |
-| Thu hẹp enum | Client gửi giá trị cũ có thể bị reject |
-| Mở rộng enum | Consumer strict có thể reject giá trị mới |
-| minOccurs 0 thành 1 | Field trở thành required |
-| Đổi nillable/absent semantics | JAXB mapping thay đổi |
-| Đổi element order | XSD sequence có thể reject message cũ |
-| Xóa Fault detail | Client error mapping có thể hỏng |
-| Đổi SOAPAction/binding | Routing có thể thất bại |
+| Add optional response element | Usually compatible, though old clients must be tested |
+| Add required request element | Old clients omit it, breaking |
+| Change namespace | QName changes, usually breaking |
+| Change type `string` to `integer` | Binding/serialization changes |
+| Narrow enum | Clients sending old values may be rejected |
+| Widen enum | Strict consumers may reject new values |
+| `minOccurs` 0 to 1 | Field becomes required |
+| Change `nillable`/absent semantics | JAXB mapping changes |
+| Change element order | XSD `sequence` may reject old messages |
+| Remove Fault detail | Client error mapping may break |
+| Change `SOAPAction`/binding | Routing may fail |
 
-Không có quy tắc “thêm field luôn tương thích”. Code generator, XSD validator và deserializer có thể xử lý unknown fields khác nhau. Compatibility phải được kiểm với consumer implementations và policy đã công bố.
+There is no rule that "adding a field is always compatible." Code generators, XSD validators, and deserializers handle unknown fields differently. Compatibility must be tested against actual consumer implementations and published policies.
 
-## 8. Backward compatibility: client cũ với server mới
+## 8. Backward Compatibility: Old Client with New Server
 
-Backward compatibility thường có nghĩa producer/server mới vẫn hiểu message từ consumer/client cũ và trả response mà client cũ có thể xử lý.
+Backward compatibility typically means the new producer/server still understands messages from old consumers/clients and returns responses that old clients can process.
 
-| Message/client | Server cũ | Server mới |
+| Message/Client | Old Server | New Server |
 | --- | --- | --- |
 | Request v1 | Baseline | Backward compatibility |
-| Request v2 | Không nhất thiết hỗ trợ | Native v2 |
-| Invalid request v1 | Reject theo contract | Vẫn reject tương ứng |
-| WS-Security v1 | Policy v1 | Không âm thầm nới policy |
+| Request v2 | Not necessarily supported | Native v2 |
+| Invalid request v1 | Rejected per contract | Still rejected accordingly |
+| WS-Security v1 | Policy v1 | Must not silently weaken policy |
 
-Test QName routing, SOAP version, WSS4J actions, JAXB mapping, business command và response/Fault shape. Kiểm response server mới bằng consumer model cũ: server có thể nhận request v1 nhưng serialize response mới khiến client cũ lỗi.
+Test QName routing, SOAP version, WSS4J actions, JAXB mapping, business commands, and response/Fault shape. Verify new server responses using the old consumer model: a server might accept a v1 request yet serialize a new response that breaks old clients.
 
-## 9. Forward compatibility: client mới với server cũ
+## 9. Forward Compatibility: New Client with Old Server
 
-Forward compatibility thường mô tả consumer/client mới xử lý message từ producer/server cũ, hữu ích trong rolling deployments.
+Forward compatibility typically describes a new consumer/client handling messages from an old producer/server, useful during rolling deployments.
 
-| Response/message | Consumer cũ | Consumer mới |
+| Response/Message | Old Consumer | New Consumer |
 | --- | --- | --- |
 | Response v1 | Baseline | Forward compatibility |
-| Response v2 | Có thể không hỗ trợ | Native v2 |
-| Fault v1 | Baseline | Client mới map lỗi cũ |
-| Missing optional field | Theo contract | Phải xử lý rõ |
+| Response v2 | May not be supported | Native v2 |
+| Fault v1 | Baseline | New client maps legacy errors |
+| Missing optional field | Per contract | Must handle explicitly |
 
-Client v2 có thể đọc response v1 thiếu field mới nếu semantics cho phép. Không tự gán default business-critical nếu contract không định nghĩa. Compatibility window phải nêu version được hỗ trợ, deprecation deadline, endpoint routing và thời điểm retire.
+A v2 client can read a v1 response missing a new field if semantics allow. Do not invent business-critical defaults unless defined by the contract. The compatibility window must state supported versions, deprecation deadlines, endpoint routing, and retirement dates.
 
-## 10. Ma trận old/new producer-consumer
+## 10. Old/New Producer-Consumer Matrix
 
-| Producer | Consumer | Mục đích |
+| Producer | Consumer | Purpose |
 | --- | --- | --- |
 | Old | Old | Historical baseline |
 | New | Old | Backward compatibility |
 | Old | New | Forward compatibility |
 | New | New | Native contract |
-| New | Unsupported old client | Rejection có kiểm soát |
+| New | Unsupported old client | Controlled rejection |
 
-Test report cần ghi rõ ai phát và ai nhận message. Với request, consumer thường tạo request/provider nhận; với response, provider phát/consumer nhận. Chỉ ghi old/new passed mà không nêu direction dễ gây hiểu sai.
+Test reports must specify who sends and who receives the message. For requests, the consumer generates the request and the provider receives it; for responses, the provider emits and the consumer receives. Recording only "old/new passed" without stating direction causes confusion.
 
-## 11. SOAP 1.1, SOAP 1.2 và Fault fixtures
+## 11. SOAP 1.1, SOAP 1.2, and Fault Fixtures
 
-Envelope namespaces khác nhau:
+Envelope namespaces differ:
 
-- SOAP 1.1: http://schemas.xmlsoap.org/soap/envelope/
-- SOAP 1.2: http://www.w3.org/2003/05/soap-envelope
+- SOAP 1.1: `http://schemas.xmlsoap.org/soap/envelope/`
+- SOAP 1.2: `http://www.w3.org/2003/05/soap-envelope`
 
-Ngoài namespace, content type, action parameter, binding và Fault structure cũng khác. SOAP 1.1 Fault có faultcode/faultstring/detail; SOAP 1.2 Fault có Code/Reason/Detail theo cấu trúc namespace riêng.
+Beyond namespaces, content types, action parameters, bindings, and Fault structures also differ. SOAP 1.1 Faults have `faultcode`/`faultstring`/`detail`; SOAP 1.2 Faults have `Code`/`Reason`/`Detail` in their own namespace structure.
 
-Corpus cần fixtures cho Sender/Client, Receiver/Server, authentication/authorization, business validation, transient dependency failure và sanitized internal error. Test protocol, Fault QName/code, public reason, detail element QName/fields, HTTP status/content type và client exception mapping. Không lộ stack trace, SQL, secret, file path hoặc tenant data. Không gom mọi lỗi thành một generic Fault fixture.
+The corpus needs fixtures for Sender/Client, Receiver/Server, authentication/authorization, business validation, transient dependency failures, and sanitized internal errors. Test protocol, Fault QName/code, public reason, detail element QName/fields, HTTP status/content type, and client exception mapping. Never expose stack traces, SQL, secrets, file paths, or tenant data. Never collapse all errors into one generic Fault fixture.
 
-## 12. WS-Addressing và custom headers
+## 12. WS-Addressing and Custom Headers
 
-Nếu contract dùng WS-Addressing, kiểm Action, To, MessageID, RelatesTo và Fault addressing. MessageID có thể đổi mỗi attempt nên semantic compare cần normalize hoặc dùng fixture value cố định.
+If the contract uses WS-Addressing, verify `Action`, `To`, `MessageID`, `RelatesTo`, and addressing Faults. `MessageID` may change per attempt, so semantic comparison should normalize it or use a fixed fixture value.
 
-Với custom headers, kiểm QName, namespace version, mustUnderstand, signed coverage, unknown-header behavior và mapping. Header Role/TenantId do client gửi không tự tạo authority hoặc chứng minh identity. Nếu header được ký, test certificate trust và message parts thực sự được ký.
+For custom headers, check QName, namespace version, `mustUnderstand`, signed coverage, unknown-header behavior, and mapping. Client-sent `Role`/`TenantId` headers do not grant authority or prove identity on their own. When headers are signed, test certificate trust and which message parts are actually signed.
 
-## 13. WS-Security fixtures không nên replay vô hạn
+## 13. WS-Security Fixtures Should Not Be Replayed Indefinitely
 
-WS-Security có UsernameToken, Timestamp, XML Signature và Encryption. Raw production envelopes không phù hợp làm golden tests vì timestamp hết hạn, nonce bị replay cache từ chối, signature phụ thuộc signed bytes, certificate hết hạn và secret không được lưu trong repo.
+WS-Security involves `UsernameToken`, `Timestamp`, XML Signature, and Encryption. Raw production envelopes are unsuitable as golden tests because timestamps expire, nonces are rejected by replay caches, signatures depend on exact signed bytes, certificates expire, and secrets must never be stored in repositories.
 
-Tách **business payload fixtures** khỏi security runtime headers. Mỗi test tạo UsernameToken, nonce, timestamp và signature mới bằng test-only credentials rồi gửi qua WSS4J. Khi test signature verification, giữ nguyên fixture đã ký; nếu sửa nội dung phải ký lại bằng test key.
+Separate **business payload fixtures** from runtime security headers. Each test generates fresh `UsernameToken`, nonce, timestamp, and signature using test-only credentials and sends via WSS4J. When testing signature verification, preserve the signed fixture intact; if content changes, re-sign with test keys.
 
-Security replay cache chống replay message/token; nó không thay business idempotency hoặc contract corpus.
+A security replay cache prevents replaying messages/tokens; it does not replace business idempotency or a contract corpus.
 
-## 14. So sánh XML theo semantics
+## 14. Semantic XML Comparison
 
-Raw string comparison dễ fail do prefix, indentation, line endings, attribute order hoặc XML declaration. Dùng XML parser an toàn, QName/XPath assertions, XSD validation hoặc semantic projection.
+Raw string comparison easily fails due to prefixes, indentation, line endings, attribute ordering, or XML declarations. Use a hardened XML parser, QName/XPath assertions, XSD validation, or semantic projections.
 
-Không normalize mọi whitespace: text nodes, mixed content và xml:space preserve có thể có ý nghĩa. XML canonicalization có rules riêng và không tương đương business normalization.
+Do not blindly normalize all whitespace: text nodes, mixed content, and `xml:space="preserve"` can be meaningful. XML canonicalization has its own rules and is not equivalent to business normalization.
 
-So theo lớp:
+Compare by layer:
 
 1. Envelope: SOAP version, Header, Body, Fault.
 2. Contract: QName, cardinality, XSD types.
-3. Business payload: fields và domain semantics.
-4. Security: token, signature, timestamp, trust policy.
+3. Business payload: fields and domain semantics.
+4. Security: tokens, signatures, timestamps, trust policy.
 5. Transport: content type, action, status, MIME attachments.
 
-Không dùng một comparator duy nhất cho cả năm lớp.
+Do not use a single comparator across all five layers.
 
-## 15. XSD validation và JAXB generated models
+## 15. XSD Validation and JAXB-Generated Models
 
-Validate fixture theo đúng schema version và import/include closure. Kiểm entrypoint, resolver/catalog và namespace; không cho parser tải external schema tùy tiện.
+Validate fixtures against the exact schema version and import/include closure. Check the entrypoint, resolver/catalog, and namespaces; prevent parsers from fetching arbitrary external schemas.
 
-JAXB model phải generate từ đúng version XSD. Regenerate code không tự chứng minh compatibility. Corpus nên có fixtures cho element absent, xsi:nil, empty element, optional/required, unknown enum, repeated element/order, date/time và choice/substitution groups nếu có.
+JAXB models must be generated from the exact XSD version. Regenerating code does not by itself prove compatibility. The corpus should include fixtures for absent elements, `xsi:nil`, empty elements, optional/required fields, unknown enums, repeated elements/order, date/time, and `choice`/substitution groups where applicable.
 
-JAXB provider có thể biểu diễn absent và nil khác nhau. Test object mapping chứ không chỉ XML validation.
+JAXB providers may represent absent and nil differently. Test object mapping, not only XML validation.
 
-## 16. SOAPAction và HTTP transport
+## 16. SOAPAction and HTTP Transport
 
-WSDL binding có thể định nghĩa SOAPAction (SOAP 1.1) hoặc action parameter trong content type (SOAP 1.2). Wire-level tests cần kiểm HTTP method/path, Content-Type/charset, SOAPAction, envelope version, HTTP status cho success/Fault, redirect/proxy, compression/chunking nếu dùng và TLS hostname/SAN/mTLS.
+WSDL bindings may define `SOAPAction` (SOAP 1.1) or the `action` parameter in `Content-Type` (SOAP 1.2). Wire-level tests must verify HTTP method/path, `Content-Type`/charset, `SOAPAction`, envelope version, HTTP status for success/Faults, redirects/proxies, compression/chunking if used, and TLS hostname/SAN/mTLS.
 
-Mock payload không xác minh HTTP headers. Dùng HTTP server fixture, transport recorder hoặc partner sandbox.
+Mock payloads do not verify HTTP headers. Use an HTTP server fixture, transport recorder, or partner sandbox.
 
-## 17. MTOM và MIME attachments
+## 17. MTOM and MIME Attachments
 
-Một SOAP body có xop:Include không đủ nếu thiếu MIME parts. MTOM corpus cần giữ multipart/related content type/boundary, SOAP part, Content-ID, XOP href, attachment content type/length, binary bytes/checksum và policy MTOM.
+A SOAP body containing `xop:Include` is insufficient without its MIME parts. An MTOM corpus must retain `multipart/related` content type/boundary, SOAP part, `Content-ID`, XOP `href`, attachment content type/length, binary bytes/checksum, and MTOM policy.
 
-Boundary có thể đổi theo lần serialize; semantic compare nên map MIME parts theo Content-ID và kiểm bytes/checksum, không so raw multipart string. Dùng synthetic attachments, giới hạn số parts/size/memory và có thể tách smoke suite với extended attachment suite.
+Boundaries may vary per serialization; semantic comparison should match MIME parts by `Content-ID` and check bytes/checksums rather than comparing raw multipart strings. Use synthetic attachments, bound part count/size/memory, and optionally separate a smoke suite from an extended attachment suite.
 
-## 18. Sanitize dữ liệu trước khi lưu corpus
+## 18. Sanitizing Data Before Archiving in the Corpus
 
-Production capture có thể chứa PII, account/order IDs, Authorization, UsernameToken, SAML assertions, certificate metadata, correlation IDs, hostnames, IPs và attachment documents. Không commit raw production SOAP messages chỉ vì cần regression tests.
+Production captures can contain PII, account/order IDs, `Authorization`, `UsernameToken`, SAML assertions, certificate metadata, correlation IDs, hostnames, IPs, and attachment documents. Never commit raw production SOAP messages merely because regression tests are needed.
 
-Data-minimize, dùng synthetic values, review redaction và xác định quyền sử dụng. Thay string tùy tiện có thể làm signature, XSD pattern, checksum hoặc cross-field relationship hỏng. Tách structural fixtures không có credentials; sanitized business fixture được ký lại bằng test keys; restricted forensic captures lưu ngoài source corpus với access/retention riêng.
+Data-minimize, use synthetic values, review redaction, and confirm usage rights. Replacing strings arbitrarily can break signatures, XSD patterns, checksums, or cross-field relationships. Separate structural fixtures without credentials; re-sign sanitized business fixtures with test keys; store restricted forensic captures outside the source corpus with separate access/retention controls.
 
-Không lưu test secret trong fixture; dùng test keystore/provider tách biệt.
+Never store test secrets inside fixtures; use a separate test keystore/provider.
 
-## 19. Metadata bảo mật và versioning baseline
+## 19. Security Metadata and Baseline Versioning
 
-Manifest có thể ghi sensitivity, source, redaction đã làm, usesTestCertificate, containsRuntimeSignature và review date. Đây là metadata dự án tự định nghĩa; không đánh dấu sanitized theo cảm tính.
+The manifest can record `sensitivity`, `source`, applied redactions, `usesTestCertificate`, `containsRuntimeSignature`, and review date. These are project-defined metadata; never mark a fixture sanitized by guesswork.
 
-Version hóa cùng nhau WSDL/XSD/policy dependencies, fixtures/manifest, runner/comparator và expected outcomes. Có thể lưu SHA-256 digest để xác định artifact bytes; digest không chứng minh contract đã được approve.
+Version WSDL/XSD/policy dependencies, fixtures/manifest, runner/comparator, and expected outcomes together. You can store SHA-256 digests to identify artifact bytes; a digest does not prove the contract was approved.
 
-Mỗi baseline update cần nêu fixture ID, contract version, behavior thay đổi, old/new matrix, sanitizer change và reviewer. Không tự động ghi actual output thành golden snapshot trong CI.
+Every baseline update should state fixture ID, contract version, changed behavior, old/new matrix, sanitizer changes, and reviewer. Never automatically overwrite golden snapshots with actual output in CI.
 
-## 20. Nhiều contract versions và anti-corruption mapping
+## 20. Multiple Contract Versions and Anti-Corruption Mapping
 
-Nếu v1/v2 cùng tồn tại, giữ JAXB DTO theo từng version:
+If v1/v2 coexist, keep JAXB DTOs per version:
 
 ~~~text
 SOAP v1 DTO -> V1 mapper -> Application command
@@ -271,11 +271,11 @@ Application result -> V1 response mapper -> v1 response
 Application result -> V2 response mapper -> v2 response
 ~~~
 
-Fixture v1/v2 có thể cùng đại diện một business intent. Test mapper để không mất semantics. Không để generated DTO mới lan vào domain service và vô tình đổi logic cũ.
+v1/v2 fixtures can represent the same business intent. Test mappers so semantics are not lost. Never let new generated DTOs leak into domain services and accidentally alter legacy logic.
 
-## 21. Corpus runner
+## 21. Corpus Runner
 
-Runner nên nạp manifest, validate metadata/digest, resolve path trong corpus root, parse XML an toàn, validate XSD, gửi message tới in-memory context hoặc HTTP integration endpoint, kiểm response/Fault, so semantic output và tạo fixture-level report.
+The runner should load the manifest, validate metadata/digests, resolve paths inside the corpus root, parse XML safely, validate XSD, send messages to an in-memory context or HTTP integration endpoint, verify responses/Faults, compare semantic output, and produce fixture-level reports.
 
 ~~~java
 public interface SoapCorpusCase {
@@ -286,11 +286,11 @@ public interface SoapCorpusCase {
 }
 ~~~
 
-Đây là abstraction dự án tự định nghĩa, không phải Spring-WS API. Path cần được resolve trong corpus root và bảo vệ directory traversal. Runner phải fail nếu manifest thiếu, XML không parse được hoặc schema không tồn tại; không nuốt exception rồi báo pass.
+This is a project-defined abstraction, not a Spring-WS API. Paths must resolve within the corpus root with directory-traversal protection. The runner must fail if the manifest is missing, XML fails to parse, or a schema is missing; never swallow exceptions and report pass.
 
-## 22. MockWebServiceServer kiểm SOAP client
+## 22. MockWebServiceServer for Testing SOAP Clients
 
-Spring-WS có MockWebServiceServer để kiểm request tạo bởi WebServiceTemplate và trả response fixture:
+Spring-WS provides `MockWebServiceServer` to verify requests built by `WebServiceTemplate` and return response fixtures:
 
 ~~~java
 import static org.springframework.ws.test.client.RequestMatchers.payload;
@@ -312,11 +312,11 @@ GetShipmentStatusResponse response =
 server.verify();
 ~~~
 
-Đây là mẫu API định hướng; template/client/JAXB classes cần cấu hình trong test. payload matcher kiểm payload; nếu cần full Envelope, headers, SOAPAction, MTOM hoặc WS-Security cần custom matcher/transport tests. MockWebServiceServer không chứng minh TCP reset, TLS, proxy hoặc cross-runtime interoperability.
+This is an illustrative API pattern; templates/clients/JAXB classes must be configured in tests. The `payload` matcher inspects the payload; if full Envelope, headers, `SOAPAction`, MTOM, or WS-Security checks are needed, add custom matchers/transport tests. `MockWebServiceServer` does not prove TCP resets, TLS, proxies, or cross-runtime interoperability.
 
-## 23. MockWebServiceClient kiểm SOAP server
+## 23. MockWebServiceClient for Testing SOAP Servers
 
-Spring-WS có MockWebServiceClient gửi payload vào application context:
+Spring-WS provides `MockWebServiceClient` to send payloads into the application context:
 
 ~~~java
 import static org.springframework.ws.test.server.RequestCreators.withPayload;
@@ -335,17 +335,17 @@ client.sendRequest(withPayload(new ClassPathResource(
         "corpus/v1/create-response.xml")));
 ~~~
 
-Context phải có đúng MessageDispatcher, endpoints, interceptors, marshaller và exception resolvers. Nếu kiểm WS-Security, xác nhận request đi qua WSS4J interceptor; payload-only test bỏ Envelope/Header không chứng minh security chain.
+The context must contain the real `MessageDispatcher`, endpoints, interceptors, marshaller, and exception resolvers. When testing WS-Security, ensure requests pass through `Wss4jSecurityInterceptor`; payload-only tests omitting Envelope/Headers do not prove the security chain.
 
-Có cả positive và negative fixtures: required field thiếu, unknown namespace, mustUnderstand header không hỗ trợ, XML quá lớn, token invalid/expired và unauthorized resource.
+Include both positive and negative fixtures: missing required fields, unknown namespaces, unsupported `mustUnderstand` headers, oversized XML, invalid/expired tokens, and unauthorized resources.
 
-## 24. Security negative corpus và parser hardening
+## 24. Security Negative Corpus and Parser Hardening
 
-Có thể lưu negative fixtures cho malformed XML, DTD/external entity, XInclude, deep nesting, huge text, duplicate IDs, signature wrapping, invalid timestamp/replay, malformed MIME boundary và attachment quá lớn.
+Archive negative fixtures for malformed XML, DTD/external entities, XInclude, deep nesting, huge text nodes, duplicate IDs, signature wrapping, invalid timestamps/replays, malformed MIME boundaries, and oversized attachments.
 
-Chạy trong sandbox có resource limits, network-deny harness và expected rejection. Với XXE/SSRF, dùng mock resolver/blocked network để xác minh parser không truy cập host ngoài. Không replay payload khai thác vào production.
+Run inside a sandbox with resource limits, a network-deny harness, and expected rejections. For XXE/SSRF, use mock resolvers/blocked networking to confirm the parser never contacts external hosts. Never replay exploit payloads against production.
 
-## 25. CI pipeline nhiều tầng
+## 25. Multi-Tier CI Pipeline
 
 ~~~mermaid
 flowchart TD
@@ -361,11 +361,11 @@ flowchart TD
     J --> K[Compatibility report]
 ~~~
 
-Gợi ý phân tầng: PR fast chạy manifest/schema/in-memory corpus; nightly/merge chạy old/new matrix, DB, security và transport; release candidate chạy TLS/mTLS, attachment, cross-runtime và partner sandbox. Nếu skip fixtures, report phải nêu ID/lý do/pipeline chạy sau. Không báo pass toàn suite khi một phần bị skip mà không nêu.
+Suggested tiering: fast PR checks run manifest/schema/in-memory corpus; nightly/merge runs the old/new matrix, DB, security, and transport; release candidates run TLS/mTLS, attachments, cross-runtime, and partner sandbox tests. If fixtures are skipped, reports must state IDs/reasons/follow-up pipelines. Never report full-suite pass when part of the suite was skipped silently.
 
-## 26. Report incompatibility và review golden update
+## 26. Reporting Incompatibilities and Reviewing Golden Updates
 
-Ví dụ report:
+Example report:
 
 ~~~text
 Fixture: v1-create-valid
@@ -380,105 +380,105 @@ Classification: BREAKING
 Evidence: corpus report + WSDL/XSD digest
 ~~~
 
-Classification có thể là COMPATIBLE, CONDITIONALLY_COMPATIBLE, BREAKING hoặc UNVERIFIED. Không đổi breaking thành compatible chỉ bằng cách sửa expected snapshot.
+Classification can be `COMPATIBLE`, `CONDITIONALLY_COMPATIBLE`, `BREAKING`, or `UNVERIFIED`. Never turn a breaking change into compatible simply by editing expected snapshots.
 
-Quy trình fixture update: thêm/sửa có mô tả; validate XML/manifest/schema; review sanitizer; hiển thị semantic diff; chạy old/new matrix; contract owner review; chỉ cập nhật baseline khi behavior được chấp thuận; giữ fixture versions còn được hỗ trợ.
+Fixture update process: add/edit with description; validate XML/manifest/schema; review sanitizer; inspect semantic diff; run old/new matrix; contract owner review; update baseline only when behavior is approved; retain fixture versions still under support.
 
-## 27. Anti-pattern
+## 27. Anti-Patterns
 
-- So raw XML string: prefix/indentation gây false failure. So QName/semantics.
-- Chỉ validate XSD: bỏ sót binding, Fault, security, business mapping. Thêm test theo lớp.
-- Chỉ lưu happy path: thiếu Fault/edge/security fixtures. Lưu negative cases.
-- Commit production capture: lộ PII/token. Sanitize/review.
-- Replay signed envelope vô hạn: timestamp/nonce hết hạn. Generate headers mới.
-- Auto-update golden: che breaking changes. Cần semantic diff/approval.
-- Chỉ test new/new: bỏ sót client cũ. Chạy old/new matrix.
-- Fixture thiếu schema version: không biết validate bằng XSD nào. Gắn artifact identity.
-- Tách MTOM XML khỏi binary: mất MIME/CID. Giữ multipart fixture.
-- Nuốt lỗi runner: CI xanh giả. Missing fixture/schema phải fail.
-- Coi thêm field luôn non-breaking: strict clients/enums/sequence có thể fail. Test consumer.
-- Log raw XML: lộ dữ liệu. Report XPath/metadata đã redacted.
+- Raw XML string comparison: prefixes/indentation cause false failures. Compare QName/semantics.
+- XSD validation alone: misses bindings, Faults, security, and business mappings. Add layered tests.
+- Archiving only happy paths: lacks Fault/edge/security fixtures. Archive negative cases.
+- Committing production captures: leaks PII/tokens. Sanitize and review.
+- Replaying signed envelopes forever: timestamps/nonces expire. Generate fresh headers.
+- Auto-updating golden files: hides breaking changes. Require semantic diff/approval.
+- Testing only new/new: misses legacy clients. Run the old/new matrix.
+- Fixtures missing schema version: unclear which XSD validates them. Attach artifact identity.
+- Separating MTOM XML from binaries: loses MIME/CID. Keep multipart fixtures.
+- Swallowing runner errors: false-green CI. Missing fixtures/schemas must fail.
+- Assuming adding fields is always non-breaking: strict clients/enums/sequences can fail. Test consumers.
+- Logging raw XML: leaks data. Report redacted XPath/metadata.
 
-## 28. Quy trình triển khai đề xuất
+## 28. Recommended Implementation Workflow
 
-1. Liệt kê contract versions, endpoints/bindings và consumer owners.
-2. Thu thập synthetic/sandbox messages; xin phê duyệt trước khi giữ capture.
-3. Sanitize PII, tokens, security material, hostnames và attachments.
-4. Tạo manifest ghi fixture ID, direction, operation, contract và SOAP version.
-5. Version WSDL/XSD cùng imports/includes và digest.
-6. Validate fixture bằng đúng schema version.
-7. Tách semantic compare khỏi security/transport validation.
-8. Tạo negative fixtures cho Fault/header/invalid field/security.
-9. Xây old/new matrix theo compatibility promise.
-10. Dùng MockWebServiceServer/MockWebServiceClient cho in-memory tests.
-11. Bổ sung HTTP/TLS/MTOM integration khi cần wire-level evidence.
-12. Dùng test credentials và runtime-generated WS-Security headers.
-13. Chạy fast/nightly/release-candidate suite trong CI.
-14. Report fixture-level outcome, không log raw SOAP.
-15. Review golden updates và deprecate fixture theo contract lifecycle.
+1. Inventory contract versions, endpoints/bindings, and consumer owners.
+2. Collect synthetic/sandbox messages; obtain approval before retaining captures.
+3. Sanitize PII, tokens, security material, hostnames, and attachments.
+4. Create a manifest recording fixture ID, direction, operation, contract, and SOAP version.
+5. Version WSDL/XSD together with imports/includes and digests.
+6. Validate fixtures against the exact schema version.
+7. Separate semantic comparison from security/transport validation.
+8. Create negative fixtures for Faults/headers/invalid fields/security.
+9. Build the old/new matrix per the compatibility promise.
+10. Use `MockWebServiceServer`/`MockWebServiceClient` for in-memory tests.
+11. Add HTTP/TLS/MTOM integration where wire-level evidence is needed.
+12. Use test credentials and runtime-generated WS-Security headers.
+13. Run fast/nightly/release-candidate suites in CI.
+14. Report fixture-level outcomes without logging raw SOAP.
+15. Review golden updates and deprecate fixtures along the contract lifecycle.
 
-## 29. Bài tập thực hành
+## 29. Hands-On Exercises
 
-1. **Tạo corpus v1:** tạo WSDL/XSD cho GetShipmentStatus/CreateShipment; lưu request, response, Fault và manifest.
-2. **Đổi namespace v2:** chạy v1 request với server v2; xác định route/reject và compatibility strategy.
-3. **Optional response element:** thêm estimatedDeliveryAt optional, thử consumer v1; sau đó thêm required field để thấy breaking change.
-4. **Absent/nil/empty:** tạo ba fixtures và kiểm XSD/JAXB mapping.
-5. **SOAP Fault 1.1/1.2:** kiểm code/reason/detail và exception mapping.
-6. **Semantic comparator:** đổi prefix/indentation phải pass; đổi namespace URI phải fail.
-7. **WS-Security:** tạo timestamp/nonce/signature mới bằng test keys và kiểm replay.
-8. **MTOM:** kiểm Content-ID, XOP, checksum, boundary normalization và size limit.
-9. **Old/new matrix:** report cả hai chiều consumer/provider.
-10. **CI baseline review:** tạo QName regression, sau đó review update với compatibility evidence.
+1. **Create v1 corpus:** create WSDL/XSD for `GetShipmentStatus`/`CreateShipment`; store request, response, Fault, and manifest.
+2. **Switch to v2 namespace:** run v1 requests against v2 server; determine routing/rejection and compatibility strategy.
+3. **Optional response element:** add optional `estimatedDeliveryAt` and test v1 consumers; then add a required field to observe a breaking change.
+4. **Absent/nil/empty:** create three fixtures and verify XSD/JAXB mapping.
+5. **SOAP Fault 1.1/1.2:** verify code/reason/detail and exception mapping.
+6. **Semantic comparator:** changing prefix/indentation must pass; changing namespace URI must fail.
+7. **WS-Security:** generate fresh timestamp/nonce/signature using test keys and test replay.
+8. **MTOM:** verify `Content-ID`, XOP, checksums, boundary normalization, and size limits.
+9. **Old/new matrix:** report both consumer/provider directions.
+10. **CI baseline review:** introduce a QName regression, then review the update with compatibility evidence.
 
-## 30. Checklist trước khi phát hành
+## 30. Pre-Release Checklist
 
-- [ ] Corpus có manifest và fixture IDs ổn định.
-- [ ] Fixture ghi direction, operation, contract version và SOAP version.
-- [ ] WSDL/XSD dependency closure được version hóa.
-- [ ] Request/response/Fault validate bằng schema đúng version.
-- [ ] QName được kiểm theo namespace URI/local name.
-- [ ] SOAP 1.1/1.2, content type và action được kiểm riêng.
-- [ ] Optional/required/nillable/absent/empty/enum/cardinality có fixture.
-- [ ] Fault detail QName/code được version hóa.
-- [ ] WS-Addressing/custom headers/mustUnderstand có test.
-- [ ] WS-Security dùng test credentials và runtime timestamp/nonce/signature.
-- [ ] Không lưu production envelope hoặc commit secret/token.
-- [ ] Production-derived fixtures được sanitize và review.
-- [ ] MTOM giữ MIME parts, Content-ID và binary checksum.
-- [ ] XML comparison theo semantic layers.
-- [ ] Volatile fields normalize có chủ đích.
-- [ ] Old consumer + new producer được test.
-- [ ] New consumer + old producer được test theo compatibility promise.
-- [ ] New/new baseline và negative cases đều chạy.
-- [ ] Mock tests không bị coi là thay HTTP/TLS interoperability.
-- [ ] Missing fixture/schema làm test fail, không silently skip.
-- [ ] Golden update có semantic diff, review và evidence.
-- [ ] CI report fixture-level failures/skips.
-- [ ] Logs không chứa PII/credentials/raw sensitive SOAP.
-- [ ] Có retention/deprecation policy.
+- [ ] Corpus has a manifest and stable fixture IDs.
+- [ ] Fixtures record direction, operation, contract version, and SOAP version.
+- [ ] WSDL/XSD dependency closure is versioned.
+- [ ] Requests/responses/Faults validate against the right schema version.
+- [ ] QNames are verified by namespace URI/local name.
+- [ ] SOAP 1.1/1.2, content types, and actions are tested separately.
+- [ ] Optional/required/nillable/absent/empty/enum/cardinality cases have fixtures.
+- [ ] Fault detail QNames/codes are versioned.
+- [ ] WS-Addressing/custom headers/`mustUnderstand` have tests.
+- [ ] WS-Security uses test credentials and runtime timestamps/nonces/signatures.
+- [ ] No raw production envelopes or secrets/tokens committed.
+- [ ] Production-derived fixtures are sanitized and reviewed.
+- [ ] MTOM preserves MIME parts, `Content-ID`, and binary checksums.
+- [ ] XML comparison runs across semantic layers.
+- [ ] Volatile fields are intentionally normalized.
+- [ ] Old consumer + new producer is tested.
+- [ ] New consumer + old producer is tested per compatibility promise.
+- [ ] Both new/new baseline and negative cases run.
+- [ ] Mock tests are not treated as substitutes for HTTP/TLS interoperability.
+- [ ] Missing fixtures/schemas fail tests rather than silently skipping.
+- [ ] Golden updates include semantic diffs, review, and evidence.
+- [ ] CI reports fixture-level failures/skips.
+- [ ] Logs contain no PII/credentials/raw sensitive SOAP.
+- [ ] Retention/deprecation policy exists.
 
-## 31. Tài liệu tham khảo
+## 31. References
 
-- [Spring Web Services — Reference](https://docs.spring.io/spring-ws/reference/): contract-first, WSDL/XSD, endpoints, interceptors và clients.
-- [Spring Web Services — Testing](https://docs.spring.io/spring-ws/reference/testing.html): MockWebServiceServer, MockWebServiceClient và test support.
-- [WebServiceTemplate Javadoc](https://docs.spring.io/spring-ws/docs/current/api/org/springframework/ws/client/core/WebServiceTemplate.html): marshal/send/receive và fault handling.
-- [W3C — XML Schema 1.1](https://www.w3.org/TR/xmlschema11-1/): element/type/cardinality, nil và validation.
-- [W3C — Namespaces in XML](https://www.w3.org/TR/xml-names/): namespace URI, prefix và expanded QName.
-- [W3C — SOAP 1.2](https://www.w3.org/TR/soap12-part1/): Envelope, processing model và Fault.
-- [W3C — SOAP 1.1](https://www.w3.org/TR/2000/NOTE-SOAP-20000508/): Envelope, binding và Fault.
+- [Spring Web Services — Reference](https://docs.spring.io/spring-ws/reference/): contract-first, WSDL/XSD, endpoints, interceptors, and clients.
+- [Spring Web Services — Testing](https://docs.spring.io/spring-ws/reference/testing.html): `MockWebServiceServer`, `MockWebServiceClient`, and testing support.
+- [WebServiceTemplate Javadoc](https://docs.spring.io/spring-ws/docs/current/api/org/springframework/ws/client/core/WebServiceTemplate.html): marshal/send/receive and fault handling.
+- [W3C — XML Schema 1.1](https://www.w3.org/TR/xmlschema11-1/): elements/types/cardinality, nil, and validation.
+- [W3C — Namespaces in XML](https://www.w3.org/TR/xml-names/): namespace URI, prefix, and expanded QName.
+- [W3C — SOAP 1.2](https://www.w3.org/TR/soap12-part1/): Envelope, processing model, and Fault.
+- [W3C — SOAP 1.1](https://www.w3.org/TR/2000/NOTE-SOAP-20000508/): Envelope, binding, and Fault.
 - [W3C — XML Canonicalization](https://www.w3.org/TR/xml-c14n11/): canonical XML.
 - [W3C — SOAP MTOM](https://www.w3.org/TR/soap12-mtom/): MTOM/XOP.
-- [OASIS — WS-Security 1.1.1](https://docs.oasis-open.org/wss-m/wss/v1.1.1/os/wss-SOAPMessageSecurity-v1.1.1-os.html): SOAP tokens, signatures và encryption.
-- [OWASP — Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): redaction và bảo vệ log.
+- [OASIS — WS-Security 1.1.1](https://docs.oasis-open.org/wss-m/wss/v1.1.1/os/wss-SOAPMessageSecurity-v1.1.1-os.html): SOAP tokens, signatures, and encryption.
+- [OWASP — Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): redaction and log protection.
 - [OWASP — Secrets Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html): secret lifecycle/access control.
 - [IETF RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): HTTP semantics.
 
-Ví dụ dùng Spring-WS theo hướng minh họa. Đối chiếu Spring-WS, JAXB provider, WSS4J, SOAP stack và WSDL/XSD thực tế. Manifest, runner và comparator là thành phần dự án tự xây, không phải tính năng tự động của Spring-WS.
+Examples use Spring-WS illustratively. Cross-check against your actual Spring-WS, JAXB provider, WSS4J, SOAP stack, and WSDL/XSD. The manifest, runner, and comparator are project-built components, not automatic features of Spring-WS.
 
-## 32. Tổng kết
+## 32. Summary
 
-**Message corpus biến các tương tác SOAP đã được chấp thuận thành một mạng lưới regression và compatibility tests có thể chạy lại.** Một fixture hữu ích phải xác định contract version, operation/QName, SOAP version, expected outcome và mức độ sanitize.
+**A message corpus turns approved SOAP interactions into a repeatable safety net of regression and compatibility tests.** A useful fixture must specify contract version, operation/QName, SOAP version, expected outcome, and sanitization level.
 
-Khi phát hành contract mới, kiểm cả hai chiều theo compatibility promise: **consumer cũ với producer mới** để đánh giá backward compatibility và **consumer mới với producer cũ** để đánh giá forward compatibility. XSD/WSDL là nền tảng, nhưng còn phải kiểm binding/action, namespace, headers, Fault, JAXB semantics, WS-Security, MTOM và transport.
+When releasing a new contract, test both directions per your compatibility promise: **old consumer with new producer** to evaluate backward compatibility, and **new consumer with old producer** to evaluate forward compatibility. XSD/WSDL are the foundation, yet you must also verify bindings/actions, namespaces, headers, Faults, JAXB semantics, WS-Security, MTOM, and transport.
 
-Trong **SPRING_WEB_SERVICES**, kết hợp MockWebServiceServer/MockWebServiceClient cho in-memory tests với HTTP/TLS/partner integration khi cần. So theo QName và business semantics, bảo vệ corpus khỏi PII/credentials, review mọi golden baseline update và report rõ fixture pass/fail/skip. Khi corpus được version hóa và chạy trong CI, mỗi thay đổi WSDL/XSD có evidence tương thích trước khi đến hệ thống đối tác.
+In **SPRING_WEB_SERVICES**, pair `MockWebServiceServer`/`MockWebServiceClient` for in-memory tests with HTTP/TLS/partner integration where needed. Compare by QName and business semantics, protect the corpus from PII/credentials, review every golden baseline update, and report fixture pass/fail/skip clearly. When the corpus is versioned and executed in CI, every WSDL/XSD change carries compatibility evidence before reaching partner systems.

@@ -1,57 +1,57 @@
-# Phân biệt cờ phát hành, cờ vận hành, thử nghiệm và phân quyền
+# Distinguishing Release, Ops, Experiment, and Permission Flags
 
-> **Chương: Cờ tính năng.** Trong module `DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY`, người học so sánh Recreate, Rolling Update, Blue-Green và Canary theo downtime, tài nguyên và mức rủi ro; thực hành chuyển lưu lượng, kiểm tra sức khỏe, quan sát bản phát hành, bảo đảm tương thích dữ liệu và rollback trên Kubernetes hoặc cloud. Bài này phân biệt bốn loại feature flag theo mục đích: **release flag điều khiển thời điểm đưa chức năng ra mắt; ops flag điều khiển hành vi vận hành; experiment flag phân nhóm để đo tác động; permission flag biểu diễn quyền sử dụng tính năng**.
+> **Chapter: Feature Flags.** In module `DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY`, learners compare Recreate, Rolling Update, Blue-Green, and Canary by downtime, resources, and risk level; practice traffic shifting, health checks, release observation, data compatibility, and rollback on Kubernetes or the cloud. This lesson distinguishes four types of feature flags by purpose: **release flags control when a feature launches; ops flags control operational behavior; experiment flags group users to measure impact; permission flags represent entitlement to use a feature**.
 
-## 1. Feature flag là gì?
+## 1. What Is a Feature Flag?
 
-Feature flag (cờ tính năng, feature toggle) là một cơ chế cho phép ứng dụng quyết định có bật một hành vi hoặc nhánh chức năng tại thời điểm chạy hay không. Quyết định có thể dựa trên cấu hình, môi trường, user, tenant, vùng địa lý, phiên bản, tỷ lệ phân bổ hoặc điều kiện nghiệp vụ.
+A feature flag (also called a feature toggle) is a mechanism that allows an application to decide at runtime whether to enable a behavior or functional branch. The decision can be based on configuration, environment, user, tenant, geographic region, version, allocation percentage, or business rules.
 
-Ví dụ, cùng một image ứng dụng có thể:
+For example, the same application image can:
 
-- Giữ màn hình thanh toán mới tắt trong production dù code đã được deploy.
-- Tạm tắt chức năng xuất báo cáo khi hệ thống lưu trữ gặp sự cố.
-- Cho 10% người dùng vào trải nghiệm mới để đo tỷ lệ hoàn tất.
-- Chỉ cho tenant có gói Enterprise dùng một tính năng nâng cao.
+- Keep a new checkout screen turned off in production even though the code is already deployed.
+- Temporarily disable report exporting when the storage system encounters an issue.
+- Route 10% of users into a new experience to measure completion rates.
+- Allow only tenants on the Enterprise plan to use an advanced feature.
 
-Feature flag tách **việc triển khai code** khỏi **việc kích hoạt hành vi**. CI/CD có thể đưa code lên môi trường trước; đội sản phẩm/vận hành bật chức năng sau khi đã kiểm tra điều kiện. Tuy nhiên, flag không thay thế deployment strategy, health check, data migration, access control hay rollback.
+Feature flags decouple **code deployment** from **behavior activation**. CI/CD can push code to an environment first; product or operations teams turn the feature on after verifying conditions. However, flags do not replace deployment strategies, health checks, data migrations, access control, or rollbacks.
 
-Một feature flag thường có:
+A feature flag typically has:
 
-- **Key:** định danh ổn định, ví dụ `checkout.new_flow`.
-- **Type/purpose:** release, ops, experiment hoặc permission.
-- **Default/fallback:** giá trị khi không lấy được cấu hình hoặc không có rule phù hợp.
-- **Targeting rules:** điều kiện theo môi trường, user, tenant, region hoặc thuộc tính khác.
-- **Variation/value:** kết quả có thể là boolean, string, number hoặc cấu trúc được schema kiểm soát.
-- **Owner:** nhóm/người chịu trách nhiệm.
-- **Lifecycle metadata:** ngày tạo, ngày review/expiry, trạng thái và kế hoạch xóa.
-- **Audit history:** ai thay đổi, lúc nào, giá trị trước/sau và lý do.
+- **Key:** a stable identifier, e.g., `checkout.new_flow`.
+- **Type/purpose:** release, ops, experiment, or permission.
+- **Default/fallback:** the value used when configuration cannot be fetched or no rule matches.
+- **Targeting rules:** conditions by environment, user, tenant, region, or other attributes.
+- **Variation/value:** result can be boolean, string, number, or a schema-validated structure.
+- **Owner:** accountable team or person.
+- **Lifecycle metadata:** creation date, review/expiry date, status, and removal plan.
+- **Audit history:** who changed it, when, before/after values, and reason.
 
-Không phải flag nào cũng nên là boolean. Experiment có thể có các biến thể A/B/C; permission có thể cần entitlement; ops flag có thể điều khiển ngưỡng hoặc chế độ suy giảm. Hãy dùng kiểu dữ liệu rõ ràng và schema được kiểm tra thay vì nhồi nhiều ý nghĩa vào một chuỗi tùy ý.
+Not every flag should be a boolean. Experiments may have A/B/C variants; permissions may require entitlements; ops flags may control thresholds or degraded modes. Use explicit data types and validated schemas instead of cramming multiple meanings into an arbitrary string.
 
-## 2. Bốn loại flag có mục tiêu khác nhau
+## 2. Four Flag Types with Different Goals
 
-| Loại flag | Câu hỏi chính | Ví dụ | Vòng đời thường gặp |
+| Flag Type | Primary Question | Example | Typical Lifecycle |
 | --- | --- | --- | --- |
-| **Release flag** | Khi nào và cho ai chức năng mới được phát hành? | Bật luồng checkout mới cho 5% rồi tăng dần | Tạm thời; thường xóa sau khi phát hành hoàn tất |
-| **Ops flag** | Khi nào cần thay đổi hành vi để bảo vệ độ ổn định? | Tắt xuất PDF khi dịch vụ render quá tải | Có thể tạm thời hoặc dài hạn; cần owner/on-call và kiểm thử |
-| **Experiment flag** | Biến thể nào được phân cho nhóm thử nghiệm để đo tác động? | A/B hai cách trình bày nút đăng ký | Có thời hạn theo experiment; cần phân nhóm và phân tích |
-| **Permission flag** | Ai/tenant nào được phép sử dụng năng lực này? | Tenant có entitlement `advanced_analytics` | Có thể lâu dài; cần đồng bộ với hệ thống quyền và hợp đồng |
+| **Release flag** | When and to whom is the new feature released? | Enable new checkout flow for 5%, then expand gradually | Temporary; usually removed after launch completes |
+| **Ops flag** | When must behavior change to protect stability? | Disable PDF export when the rendering service is overloaded | Can be temporary or long-lived; needs owner/on-call and testing |
+| **Experiment flag** | Which variant is assigned to a test group to measure impact? | A/B test two signup button layouts | Time-bound to the experiment; needs stable assignment and analysis |
+| **Permission flag** | Which user/tenant is allowed to use this capability? | Tenants with the `advanced_analytics` entitlement | Usually long-lived; must stay synced with entitlements and contracts |
 
-Tên gọi giữa các nền tảng có thể khác nhau. Một số hệ thống gọi permission flag là entitlement hoặc feature access; một số gộp release và experiment vào nhóm rollout. Điều quan trọng là phân loại theo mục đích, rủi ro và trách nhiệm vận hành.
+Naming differs across platforms. Some systems call permission flags entitlements or feature access; some group release and experiment under rollouts. What matters is classifying by purpose, risk, and operational ownership.
 
-## 3. Release flag — kiểm soát thời điểm phát hành chức năng
+## 3. Release Flags — Controlling Feature Launch Timing
 
-Release flag cho phép deploy code mới nhưng chưa bật hành vi mới cho toàn bộ người dùng. Nhóm có thể bật nội bộ, cho một số tenant thử, sau đó mở rộng theo tỷ lệ hoặc cohort.
+Release flags allow deploying new code without enabling the new behavior for all users. Teams can enable internally, let selected tenants try it, and then expand by percentage or cohort.
 
-### 3.1. Khi nào dùng?
+### 3.1. When to Use
 
-- Tách merge/deploy khỏi thời điểm launch sản phẩm.
-- Giảm blast radius bằng cách bật cho nhóm nhỏ.
-- Kết hợp với Canary để kiểm tra metric và nghiệp vụ.
-- Chuẩn bị chức năng trước ngày ra mắt.
-- Tắt nhanh chức năng mới nếu phát hiện lỗi, trong khi giữ phần ứng dụng còn lại hoạt động.
+- Decouple merge/deploy from product launch timing.
+- Reduce blast radius by enabling for a small group.
+- Combine with Canary releases to inspect technical and business metrics.
+- Stage features ahead of a launch date.
+- Quickly turn off a new feature if bugs appear while keeping the rest of the application running.
 
-### 3.2. Ví dụ
+### 3.2. Example
 
 ```typescript
 if (flags.isEnabled("checkout.new_flow", {
@@ -65,45 +65,45 @@ if (flags.isEnabled("checkout.new_flow", {
 return renderLegacyCheckout();
 ```
 
-Ví dụ chỉ minh họa cách rẽ nhánh. Trong ứng dụng thực tế, SDK phải được khởi tạo có fallback rõ, context được lấy từ danh tính đã xác thực, và cả hai nhánh cần được kiểm thử.
+This example only illustrates branching. In a real application, the SDK must initialize with an explicit fallback, context must come from authenticated identity, and both branches must be tested.
 
-### 3.3. Điều cần chú ý
+### 3.3. Key Considerations
 
-- Hai nhánh phải cùng tồn tại an toàn trong thời gian rollout.
-- Database schema/API/event phải tương thích với cả nhánh mới và cũ.
-- Flag tắt không có nghĩa code mới chưa được deploy hoặc chưa thể bị gọi qua endpoint khác.
-- Cần xác định ai có quyền bật flag ở production và ai chịu trách nhiệm rollback.
-- Khi launch hoàn tất, xóa nhánh cũ và flag để tránh giữ hai đường code mãi mãi.
+- Both branches must coexist safely during rollout.
+- Database schemas/APIs/events must be compatible with both old and new branches.
+- A disabled flag does not mean new code is undeployed or unreachable via another endpoint.
+- Define who has permission to enable the flag in production and who owns rollback.
+- Once launch completes, delete the old branch and flag to avoid maintaining two code paths forever.
 
-Release flag là cơ chế điều khiển hành vi ứng dụng. Canary traffic routing là cơ chế định tuyến request tới các phiên bản khác nhau. Có thể kết hợp hai cơ chế, nhưng chúng không đồng nghĩa: một request có thể đến cùng một image mới nhưng flag vẫn tắt; hoặc request được route tới Canary nhưng flag nội bộ chưa bật.
+A release flag controls application behavior. Canary traffic routing directs requests to different versions. The two can be combined, but they are not synonymous: a request may reach the new image while the flag remains off, or reach Canary while internal flags are still disabled.
 
-## 4. Ops flag — bảo vệ hệ thống khi vận hành
+## 4. Ops Flags — Protecting the System in Operations
 
-Ops flag (operational toggle) cho phép đội vận hành thay đổi hành vi của hệ thống khi tải, dependency hoặc sự cố vượt giới hạn. Mục tiêu chính là duy trì dịch vụ ở mức chấp nhận được.
+Ops flags (operational toggles) allow operations teams to alter system behavior when load, dependencies, or incidents exceed limits. The main goal is to keep the service running at an acceptable level.
 
-Ví dụ:
+Examples:
 
-- Tắt tạo thumbnail kích thước lớn khi CPU image processing quá tải.
-- Chuyển báo cáo sang chế độ chỉ đọc khi database đang phục hồi.
-- Giảm số worker xử lý tác vụ nền để bảo vệ database.
-- Tạm tắt gợi ý sản phẩm nếu dịch vụ recommendation không đáp ứng.
-- Bật chế độ degraded response để API cốt lõi tiếp tục hoạt động khi dịch vụ phụ trợ lỗi.
+- Disable large thumbnail generation when image-processing CPU is overloaded.
+- Switch reporting to read-only mode while the database is recovering.
+- Reduce background worker concurrency to protect the database.
+- Temporarily turn off product recommendations if the recommendation service is unresponsive.
+- Enable degraded responses so core APIs continue working when auxiliary services fail.
 
-### 4.1. Ops flag nên có hành vi an toàn rõ ràng
+### 4.1. Ops Flags Need Clear Safe Behavior
 
-| Thuộc tính | Câu hỏi cần xác định |
+| Attribute | Question to Answer |
 | --- | --- |
-| Trigger | Ai hoặc metric nào kích hoạt flag? |
-| Scope | Ảnh hưởng endpoint, tenant, region hay toàn hệ thống? |
-| Default | Khi flag service mất kết nối, ứng dụng chọn hành vi nào? |
-| Duration | Flag được giữ bao lâu và ai phải xem xét tắt? |
-| Recovery | Điều kiện nào cho phép bật lại chức năng? |
-| Observability | Metric nào xác nhận chế độ degraded đang có tác dụng? |
-| Authority | On-call, SRE hay hệ thống tự động có quyền thay đổi? |
+| Trigger | Who or which metric activates the flag? |
+| Scope | Does it affect an endpoint, tenant, region, or the whole system? |
+| Default | When the flag service disconnects, which behavior does the app pick? |
+| Duration | How long is the flag kept active and who reviews turning it back? |
+| Recovery | What conditions permit re-enabling the feature? |
+| Observability | Which metrics confirm the degraded mode is taking effect? |
+| Authority | Does on-call, SRE, or automation have permission to change it? |
 
-Ops flag thường cần thao tác nhanh và có thể cần quyền on-call riêng. Tuy nhiên, không nên để một cờ tùy ý tắt kiểm tra bảo mật, audit hoặc các invariant dữ liệu. Ops flag phải có phạm vi giới hạn, log thay đổi và quy trình khôi phục.
+Ops flags often require fast action and dedicated on-call permissions. However, never let an arbitrary flag disable security checks, auditing, or data invariants. Ops flags must have bounded scope, change logging, and a recovery procedure.
 
-### 4.2. Ví dụ circuit breaker/degraded mode
+### 4.2. Circuit Breaker / Degraded Mode Example
 
 ```typescript
 const recommendationsEnabled =
@@ -121,41 +121,41 @@ if (!recommendationsEnabled) {
 return recommendationService.getFor(user.id);
 ```
 
-Đây là ví dụ về tắt một chức năng phụ trợ để giữ luồng chính. Với dependency quan trọng, nên dùng circuit breaker, timeout, bulkhead và retry policy phù hợp; một ops flag thủ công không thay thế các cơ chế phục hồi tự động.
+This illustrates disabling an auxiliary feature to preserve the main flow. For critical dependencies, pair this with appropriate circuit breakers, timeouts, bulkheads, and retry policies; a manual ops flag does not replace automated resilience mechanisms.
 
-### 4.3. Ops flag không phải nút chữa mọi sự cố
+### 4.3. Ops Flags Are Not a Cure-All
 
-Nếu flag tắt không được truyền tới tất cả instance, một số Pod vẫn có thể chạy chức năng cũ. Nếu cache cấu hình lâu, thời gian phản ứng có thể chậm. Nếu nhánh tắt làm ứng dụng mất dữ liệu cần thiết, sự cố có thể nặng hơn. Hãy diễn tập flag trong tình huống mất kết nối tới flag provider, restart Pod và rollout.
+If a disable signal fails to reach all instances, some Pods may keep running the old path. If config caches live too long, reaction time slows down. If the disabled branch drops essential data, the incident can worsen. Rehearse ops flags under flag-provider disconnection, Pod restarts, and rollouts.
 
-## 5. Experiment flag — phân nhóm để đo tác động
+## 5. Experiment Flags — Grouping Users to Measure Impact
 
-Experiment flag (cờ thử nghiệm) gán người dùng hoặc đơn vị phân tích vào các biến thể để đo ảnh hưởng của một thay đổi. Ví dụ:
+Experiment flags assign users or analysis units to variants to measure the impact of a change. For example:
 
-- A: nút đăng ký ở vị trí hiện tại.
-- B: nút đăng ký ở vị trí mới.
-- C: cùng giao diện B nhưng thay đổi nội dung hướng dẫn.
+- A: signup button in its current position.
+- B: signup button in a new position.
+- C: same layout as B with updated helper copy.
 
-Mục tiêu không chỉ là “bật cho một số người”, mà là tạo một phép so sánh có thiết kế: giả thuyết, đơn vị randomization, metric chính, guardrail, thời gian chạy và quy tắc kết luận.
+The goal is not merely "turning something on for some people," but constructing a designed comparison: hypothesis, randomization unit, primary metric, guardrails, run duration, and conclusion rules.
 
-### 5.1. Các thành phần cần có
+### 5.1. Essential Components
 
-1. **Hypothesis:** thay đổi dự kiến ảnh hưởng chỉ số nào và theo hướng nào.
-2. **Randomization unit:** user, tenant, session hoặc account; chọn theo đơn vị chịu tác động.
-3. **Variants:** control và treatment, có định nghĩa rõ.
-4. **Assignment:** phân nhóm ổn định để cùng một đơn vị không nhảy variant.
-5. **Primary metric:** chỉ số chính dùng đánh giá giả thuyết.
-6. **Guardrails:** lỗi, latency, refund, churn hoặc chỉ số bảo vệ.
-7. **Sample size/duration:** đủ dữ liệu và bao phủ chu kỳ sử dụng phù hợp.
-8. **Analysis plan:** cách xử lý outlier, multiple testing, missing data và segment.
+1. **Hypothesis:** which metric is expected to move and in what direction.
+2. **Randomization unit:** user, tenant, session, or account; chosen by the unit experiencing the effect.
+3. **Variants:** control and treatment, clearly defined.
+4. **Assignment:** stable grouping so the same unit does not jump between variants.
+5. **Primary metric:** main indicator used to evaluate the hypothesis.
+6. **Guardrails:** errors, latency, refunds, churn, or protective metrics.
+7. **Sample size/duration:** enough data spanning appropriate usage cycles.
+8. **Analysis plan:** how to handle outliers, multiple testing, missing data, and segments.
 
-### 5.2. Ví dụ phân nhóm
+### 5.2. Grouping Example
 
 ```text
 Experiment: signup_button_copy
 Randomization unit: authenticated user
 
-Control (A): 50% -> "Đăng ký"
-Treatment (B): 50% -> "Bắt đầu miễn phí"
+Control (A): 50% -> "Sign up"
+Treatment (B): 50% -> "Start free"
 
 Primary metric:
   signup_completed / eligible_users
@@ -166,42 +166,42 @@ Guardrails:
   account_duplicate_rate
 ```
 
-Không nên kết luận B tốt hơn chỉ vì tỷ lệ click cao hơn. Nếu metric mục tiêu là hoàn tất đăng ký, cần đo từ đầu đến cuối. Cũng phải kiểm tra guardrail để tránh tăng conversion nhưng đồng thời tăng tài khoản lỗi hoặc gian lận.
+Do not declare B superior just because click-through rate is higher. If the target metric is signup completion, measure end-to-end. Check guardrails as well to avoid boosting conversions while increasing failed or fraudulent accounts.
 
-### 5.3. Experiment flag khác release flag
+### 5.3. How Experiment Flags Differ from Release Flags
 
-Release flag thường trả lời “có nên bật chức năng mới cho nhóm này không?” và có thể được mở rộng cho tất cả khi launch thành công.
+Release flags usually ask "should we turn this new feature on for this group?" and expand to everyone once launch succeeds.
 
-Experiment flag trả lời “biến thể nào tạo ra kết quả tốt hơn?” và cần giữ assignment, control/treatment, metric, phân tích và quy tắc dừng. Kết thúc thí nghiệm không tự động có nghĩa variant thắng; kết quả có thể inconclusive hoặc gây hại guardrail.
+Experiment flags ask "which variant produces better outcomes?" and must preserve assignment, control/treatment separation, metrics, analysis, and stopping rules. Ending an experiment does not automatically mean a variant won; results can be inconclusive or harm guardrails.
 
-Không thay đổi assignment giữa experiment chỉ để tăng tỷ lệ một variant. Nếu cần thay đổi phân bổ, ghi rõ protocol change và đánh giá ảnh hưởng đến tính hợp lệ thống kê.
+Do not alter assignments mid-experiment just to boost traffic to one variant. If an allocation change is unavoidable, record a protocol change and assess its impact on statistical validity.
 
-## 6. Permission flag — quyền sử dụng tính năng
+## 6. Permission Flags — Feature Usage Entitlements
 
-Permission flag (feature permission/entitlement) xác định một user hoặc tenant có quyền dùng một năng lực sản phẩm hay không.
+Permission flags (feature permissions/entitlements) determine whether a user or tenant is entitled to use a product capability.
 
-Ví dụ:
+Examples:
 
-- Tenant có gói Enterprise được sử dụng analytics nâng cao.
-- Tài khoản đã mua add-on được phép export dữ liệu.
-- Một tổ chức được cấp quyền dùng API tích hợp riêng.
-- Người dùng có vai trò phù hợp được truy cập chức năng quản trị.
+- Tenants on the Enterprise plan can use advanced analytics.
+- Accounts that purchased an add-on can export data.
+- An organization is granted access to a custom integration API.
+- Users with a matching role can access administrative functions.
 
-Permission flag thường gắn với subscription, entitlement, role hoặc policy. Nó có thể tồn tại lâu hơn release flag và cần đồng bộ với hệ thống billing, identity hoặc authorization.
+Permission flags are typically tied to subscriptions, entitlements, roles, or policies. They outlive release flags and must synchronize with billing, identity, or authorization systems.
 
-### 6.1. Permission flag không thay thế authorization
+### 6.1. Permission Flags Do Not Replace Authorization
 
-Đây là ranh giới bảo mật quan trọng:
+This is a critical security boundary:
 
-- Feature permission cho biết năng lực có được cấp cho tenant/user hay không.
-- Authentication xác định danh tính.
-- Authorization quyết định danh tính đó có được phép thực hiện hành động cụ thể trên tài nguyên cụ thể hay không.
+- Feature permission indicates whether a capability is granted to a tenant/user.
+- Authentication verifies identity.
+- Authorization decides whether that identity may perform a specific action on a specific resource.
 
-Một flag như `tenant.has_advanced_analytics = true` không đủ để cho phép bất kỳ user nào trong tenant đọc mọi báo cáo. Server vẫn phải kiểm tra role, scope, ownership, resource-level policy và các quy tắc truy cập.
+A flag such as `tenant.has_advanced_analytics = true` is not sufficient to let every user in that tenant read every report. The server must still enforce role, scope, ownership, resource-level policies, and access rules.
 
-Không dựa vào flag ở frontend để bảo vệ API. UI có thể ẩn nút, nhưng endpoint server vẫn phải thực hiện authorization ở mỗi request. Client có thể sửa JavaScript, cookie hoặc request body.
+Never rely on frontend flags to protect APIs. The UI may hide a button, but the server endpoint must still perform authorization on every request. Clients can alter JavaScript, cookies, or request bodies.
 
-### 6.2. Ví dụ kiểm tra entitlement và quyền
+### 6.2. Entitlement and Authorization Check Example
 
 ```typescript
 async function exportReport(request, principal) {
@@ -226,142 +226,142 @@ async function exportReport(request, principal) {
 }
 ```
 
-Ở đây entitlement kiểm tra tenant được cấp tính năng; authorization kiểm tra người dùng hiện tại có quyền export report cụ thể hay không. Hai kiểm tra cùng cần thiết.
+Here, entitlement checks whether the tenant has the feature granted; authorization checks whether the current user is allowed to export that specific report. Both checks are required.
 
-### 6.3. Quy tắc khi entitlement không truy cập được
+### 6.3. Rules When Entitlements Are Unreachable
 
-Với quyền sử dụng tính năng, cần chọn chính sách rõ:
+For feature usage rights, choose an explicit policy:
 
-- Nếu không xác minh được entitlement, mặc định từ chối thao tác nhạy cảm (fail closed) hoặc dùng bản cache còn hiệu lực theo policy.
-- Không dùng cache vô thời hạn cho quyền có thể bị thu hồi.
-- Có version, timestamp và TTL cho entitlement snapshot.
-- Ghi audit khi cấp, thu hồi hoặc thay đổi gói.
-- Phân biệt lỗi provider với trường hợp user thực sự không có quyền.
+- If entitlement cannot be verified, default to denying sensitive operations (fail closed) or use a policy-approved valid cache.
+- Do not cache revocable permissions indefinitely.
+- Include version, timestamp, and TTL on entitlement snapshots.
+- Audit grants, revocations, and plan changes.
+- Distinguish provider errors from a user genuinely lacking permission.
 
-Đối với authorization bảo vệ dữ liệu nhạy cảm, không được fail open chỉ vì flag service lỗi. Có thể cần cache ngắn có kiểm soát hoặc policy engine cục bộ, nhưng quyết định phải dựa trên mô hình đe dọa và quy định của hệ thống.
+For authorization protecting sensitive data, never fail open just because the flag service failed. A short controlled cache or local policy engine may be appropriate, but the decision must be grounded in your threat model and compliance rules.
 
-## 7. Bảng so sánh sâu bốn loại flag
+## 7. Detailed Comparison of the Four Flag Types
 
-| Tiêu chí | Release | Ops | Experiment | Permission |
+| Criterion | Release | Ops | Experiment | Permission |
 | --- | --- | --- | --- | --- |
-| Mục tiêu | Kiểm soát launch | Bảo vệ vận hành | Đo tác động biến thể | Cấp quyền dùng năng lực |
-| Đơn vị targeting | User, tenant, region, % | Môi trường, service, endpoint, scope sự cố | User/tenant/session theo randomization | User, tenant, plan, role/entitlement |
-| Người sở hữu | Product + Engineering | SRE/On-call/Service owner | Product/Experiment owner + Data | Product/Commercial + Security/Identity |
-| Thời gian sống | Thường ngắn | Tùy tình huống; cần review | Theo thời hạn experiment | Thường dài hạn, gắn vòng đời gói/quyền |
-| Giá trị điển hình | Boolean/variant | Boolean hoặc ngưỡng/chế độ | Variant A/B/C | Entitlement/policy |
-| Rủi ro chính | Hai nhánh code tồn tại lâu, launch sai nhóm | Tắt nhầm chức năng, degraded mode gây lỗi phụ | Bias, sample sai, kết luận sai | Lộ dữ liệu hoặc cấp quyền vượt phạm vi |
-| Cần audit? | Có | Có, đặc biệt thay đổi khẩn cấp | Có, gồm assignment và protocol | Bắt buộc theo chính sách quyền |
-| Khi kết thúc | Xóa flag và code path cũ | Tắt, giữ nếu là control vận hành có owner | Chốt kết quả, archive và dọn | Thu hồi theo entitlement lifecycle |
+| Goal | Control launch | Protect operations | Measure variant impact | Grant capability access |
+| Targeting unit | User, tenant, region, % | Environment, service, endpoint, incident scope | Randomized user/tenant/session | User, tenant, plan, role/entitlement |
+| Owner | Product + Engineering | SRE/On-call/Service owner | Product/Experiment owner + Data | Product/Commercial + Security/Identity |
+| Lifespan | Usually short | Situational; needs review | Experiment duration | Usually long-lived, tied to plan/permission lifecycle |
+| Typical value | Boolean/variant | Boolean or threshold/mode | Variant A/B/C | Entitlement/policy |
+| Key risks | Long-lived dual code paths, launching to wrong group | Wrongly disabling a function, degraded mode causing secondary bugs | Bias, bad sample, wrong conclusions | Data exposure or over-broad access |
+| Audit needed? | Yes | Yes, especially emergency changes | Yes, including assignment and protocol | Mandatory per access policy |
+| On completion | Remove flag and old code path | Turn off, keep if owned operational control | Lock outcome, archive, and clean up | Revoke per entitlement lifecycle |
 
-Một flag có thể mang nhiều đặc tính. Ví dụ, release flag có thể dùng để experiment; ops flag có thể có targeting theo region. Tuy nhiên, nên có một mục đích chính và metadata thể hiện trách nhiệm. Tránh tái sử dụng cùng một key cho launch, emergency kill switch và quyền truy cập vì quy tắc default, owner và audit của chúng khác nhau.
+A single flag can exhibit traits of multiple categories—for example, a release flag used in an experiment, or an ops flag targeted by region. However, each flag should have one primary purpose and metadata indicating accountability. Avoid reusing the same key for launches, emergency kill switches, and access permissions because their default, owner, and audit rules differ.
 
-## 8. Chọn default và hành vi khi flag provider lỗi
+## 8. Choosing Defaults and Behavior When the Flag Provider Fails
 
-Ứng dụng có thể đánh giá flag từ SDK local cache, remote provider, file cấu hình hoặc service nội bộ. Khi provider không kết nối được, phải xác định hành vi cho từng loại:
+Applications can evaluate flags from local SDK caches, remote providers, config files, or internal services. When the provider is unreachable, define behavior per type:
 
-| Loại flag | Fallback thường cân nhắc | Lý do |
+| Flag Type | Common Fallback Consideration | Rationale |
 | --- | --- | --- |
-| Release | Giữ nhánh ổn định/tắt tính năng mới | Tránh vô tình phát hành chức năng chưa được phê duyệt |
-| Ops | Chọn chế độ an toàn đã định nghĩa cho từng chức năng | Một số ops flag bật là bảo vệ, một số flag tắt mới là bảo vệ; không có default chung |
-| Experiment | Giữ assignment đã lưu hoặc dùng control | Tránh user đổi variant và làm sai dữ liệu đo |
-| Permission | Dùng entitlement cache còn hiệu lực theo policy hoặc từ chối | Tránh cấp quyền chỉ vì không kiểm tra được |
+| Release | Keep stable branch / disable new feature | Avoid accidentally launching an unapproved feature |
+| Ops | Pick a defined safe mode per function | Some ops flags protect when enabled, others when disabled; no universal default |
+| Experiment | Keep stored assignment or use control | Prevent users switching variants and skewing measurement data |
+| Permission | Use policy-valid entitlement cache or deny | Avoid granting access simply because verification failed |
 
-Không áp dụng quy tắc “mọi flag đều false khi lỗi”. Với ops flag `payments.read_only_mode`, false có thể cho phép ghi trong lúc provider lỗi; true có thể an toàn hơn. Default phải được định nghĩa theo ý nghĩa từng flag và kiểm thử trong tình huống outage.
+Do not apply a blanket "all flags default to false on error" rule. For an ops flag like `payments.read_only_mode`, `false` allows writes during a provider outage whereas `true` may be safer. Defaults must be defined per flag semantics and tested under outage conditions.
 
-### 8.1. Cache và cập nhật cấu hình
+### 8.1. Caching and Configuration Updates
 
-Nếu SDK cache flag:
+If the SDK caches flags:
 
-- Xác định TTL và thời gian tối đa cấu hình cũ có thể còn hiệu lực.
-- Xử lý event cập nhật bị mất hoặc đến sai thứ tự.
-- Có cách refresh/reconcile sau khi kết nối trở lại.
-- Ghi nhận version/config revision được mỗi instance dùng.
-- Tránh mỗi request gọi remote provider đồng bộ nếu gây tăng latency hoặc tạo điểm lỗi mới.
+- Define TTL and the maximum duration stale configuration may remain active.
+- Handle lost or out-of-order update events.
+- Provide refresh/reconciliation once connectivity returns.
+- Record the config version/revision used by each instance.
+- Avoid synchronous remote provider calls per request if doing so adds latency or creates a new failure point.
 
-Với kill switch cần phản ứng nhanh, phải đo end-to-end propagation từ lúc bật tới khi mọi instance áp dụng. Không chỉ dựa vào việc dashboard hiển thị trạng thái mới.
+For fast-acting kill switches, measure end-to-end propagation from trigger time until every instance applies it. Do not rely solely on a dashboard showing the new state.
 
-### 8.2. Thay đổi flag phải có kiểm soát
+### 8.2. Flag Changes Must Be Controlled
 
-Một thay đổi production nên ghi:
+Production changes should record:
 
-- Flag key và environment.
-- Giá trị trước/sau, targeting rule và phạm vi ảnh hưởng.
-- Người hoặc automation thực hiện.
-- Lý do/ticket/incident.
-- Thời gian áp dụng và thời hạn review.
-- Kết quả quan sát sau thay đổi.
+- Flag key and environment.
+- Before/after values, targeting rules, and blast radius.
+- Human or automation actor.
+- Reason/ticket/incident ID.
+- Application timestamp and review deadline.
+- Post-change observation results.
 
-Quyền thay đổi release, ops, experiment và permission flag có thể khác nhau. Đặc biệt, permission flag không được phép cấp quyền rộng chỉ qua một dashboard mà thiếu phê duyệt/authorization phù hợp.
+Change permissions for release, ops, experiment, and permission flags can differ. In particular, permission flags must never grant broad access via a dashboard without proper approval/authorization.
 
-## 9. Quản lý vòng đời và technical debt của flag
+## 9. Flag Lifecycle Management and Technical Debt
 
-Flag tạm thời nếu không được dọn sẽ làm tăng số nhánh code và số tổ hợp cần kiểm thử. Với (n) flag boolean độc lập, số tổ hợp lý thuyết là (2^n). Mười flag có thể tạo 1.024 tổ hợp; thực tế có thể giảm bằng ràng buộc nhưng độ phức tạp vẫn tăng nhanh.
+Unremoved temporary flags multiply code branches and test combinations. With $n$ independent boolean flags, the theoretical number of combinations is $2^n$. Ten flags yield 1,024 combinations; constraints may reduce real states, yet complexity still grows rapidly.
 
-### 9.1. Vòng đời release flag
+### 9.1. Release Flag Lifecycle
 
-1. Tạo flag có owner, purpose, default và ngày review.
-2. Deploy code chứa cả nhánh mới và cũ.
-3. Kiểm thử hai nhánh và tương thích dữ liệu.
-4. Bật nội bộ, sau đó rollout theo cohort/traffic.
-5. Theo dõi guardrail và rollback nếu cần.
-6. Khi launch hoàn tất, chuyển mặc định sang nhánh mới.
-7. Xóa flag, code path cũ, test và cấu hình không còn dùng.
+1. Create flag with owner, purpose, default, and review date.
+2. Deploy code containing both old and new branches.
+3. Test both branches and data compatibility.
+4. Enable internally, then roll out by cohort/traffic.
+5. Monitor guardrails and roll back if needed.
+6. Once launch completes, switch default to the new branch.
+7. Remove the flag, old code path, obsolete tests, and unused config.
 
-### 9.2. Vòng đời ops flag
+### 9.2. Ops Flag Lifecycle
 
-Ops flag có thể là control lâu dài, ví dụ giới hạn tính năng phụ trợ. Nếu giữ lâu, cần tài liệu về trigger, owner, default, runbook, metric và diễn tập. Nếu là flag tạm thời để xử lý một incident, cần ticket và thời hạn dọn sau incident.
+Ops flags can be long-lived controls, such as throttling auxiliary features. If kept long-term, document trigger, owner, default, runbook, metrics, and drills. If created temporarily to handle an incident, attach a ticket and post-incident cleanup deadline.
 
-### 9.3. Vòng đời experiment flag
+### 9.3. Experiment Flag Lifecycle
 
-Kết thúc experiment cần:
+Concluding an experiment requires:
 
-- Chốt metric và kết luận: thắng, thua hoặc inconclusive.
-- Ghi variant được chọn và lý do.
-- Chuyển code sang hành vi cuối cùng.
-- Archive assignment/result theo retention.
-- Xóa flag và nhánh variant không dùng.
+- Locking metrics and concluding: win, loss, or inconclusive.
+- Recording the chosen variant and rationale.
+- Updating code to the final behavior.
+- Archiving assignments/results per retention policy.
+- Removing the flag and unused variant branches.
 
-Không để experiment hết hạn nhưng vẫn âm thầm phân nhóm người dùng.
+Do not let an expired experiment continue silently bucketing users.
 
-### 9.4. Vòng đời permission flag
+### 9.4. Permission Flag Lifecycle
 
-Permission/entitlement thường không xóa theo ngày launch. Cần quản lý theo vòng đời gói, hợp đồng, user lifecycle và chính sách thu hồi. Khi tenant hủy gói, entitlement phải được cập nhật và cache phải hết hiệu lực trong thời gian cam kết.
+Permissions/entitlements are not removed on launch day. Manage them alongside plan, contract, user lifecycle, and revocation policies. When a tenant cancels a plan, entitlements must update and caches must expire within the committed timeframe.
 
-## 10. Kiểm thử các loại flag
+## 10. Testing Flag Types
 
-### 10.1. Test theo loại
+### 10.1. Testing by Type
 
-| Loại | Ca kiểm thử cần có |
+| Type | Required Test Cases |
 | --- | --- |
-| Release | Flag off/on, targeting đúng nhóm, fallback, hai nhánh code, migration compatibility |
-| Ops | Kích hoạt khi dependency lỗi, propagation, restart, provider outage, recovery |
-| Experiment | Assignment ổn định, sample ratio, không đổi variant giữa phiên, event/metric đúng |
-| Permission | Không có entitlement, có entitlement, role thiếu, tenant khác, thu hồi quyền, provider lỗi |
+| Release | Flag off/on, accurate cohort targeting, fallback, both code paths, migration compatibility |
+| Ops | Trigger on dependency failure, propagation, restarts, provider outage, recovery |
+| Experiment | Stable assignment, sample ratio, no mid-session variant switching, accurate events/metrics |
+| Permission | Missing entitlement, valid entitlement, missing role, cross-tenant, revocation, provider failure |
 
-### 10.2. Test tổ hợp có chủ đích
+### 10.2. Deliberate Combination Testing
 
-Không cần kiểm thử mọi tổ hợp nếu số flag lớn, nhưng phải xác định các tổ hợp quan trọng:
+You do not need to test every combination when flag counts are high, but identify critical interactions:
 
-- Release flag on trong khi ops flag đang degraded.
-- Permission flag on nhưng user không có role phù hợp.
-- Experiment treatment kết hợp với release flag off.
-- Provider mất kết nối trong khi ops kill switch vừa được thay đổi.
-- Một Pod dùng config revision cũ trong lúc Pod khác đã nhận revision mới.
-- Rollback code nhưng flag state vẫn giữ giá trị của release mới.
+- Release flag ON while an ops flag is degraded.
+- Permission flag ON while the user lacks the required role.
+- Experiment treatment combined with a release flag OFF.
+- Provider disconnection right after an ops kill switch changes.
+- One Pod holding an old config revision while another Pod holds the new revision.
+- Code rollback while remote flag state retains values from the new release.
 
-Flag state có thể thay đổi độc lập với image. Khi rollback image, cần quyết định flag nào giữ nguyên, flag nào phải đảo lại và ai chịu trách nhiệm. Đừng giả định rollback deployment tự rollback remote flag configuration.
+Flag state can change independently of the image. When rolling back an image, decide which flags stay as-is, which must be inverted, and who is responsible. Never assume rolling back a deployment automatically rolls back remote flag configuration.
 
-### 10.3. Kiểm tra targeting và quyền riêng tư
+### 10.3. Targeting and Privacy Checks
 
-- Không dùng dữ liệu nhạy cảm làm targeting attribute nếu không có cơ sở hợp lệ.
-- Chuẩn hóa giá trị tenant/region/plan để tránh rule không khớp.
-- Không tin context do client tự khai báo.
-- Kiểm tra user không thể tự sửa header/cookie để bật flag hoặc đổi permission.
-- Giới hạn log để không ghi PII/token.
+- Do not use sensitive data as targeting attributes without valid justification.
+- Normalize tenant/region/plan values to avoid mismatched rules.
+- Never trust client-declared context.
+- Verify users cannot tamper with headers/cookies to enable flags or alter permissions.
+- Limit logs to avoid recording PII/tokens.
 
-## 11. Ví dụ cấu hình flag có metadata
+## 11. Example Flag Configuration with Metadata
 
-Một cấu trúc nội bộ có thể lưu metadata như sau:
+An internal structure might store metadata like this:
 
 ```yaml
 flags:
@@ -405,81 +405,81 @@ flags:
     auditChanges: true
 ```
 
-Đây là schema minh họa, không phải định dạng chuẩn của mọi flag provider. Trong production, cần schema validation, quyền thay đổi theo loại, audit và cơ chế rollout config. Trường `default`/`fallback` phải được diễn giải nhất quán bởi SDK; permission `default: deny` không thay thế authorization trên từng tài nguyên.
+This is an illustrative schema, not a universal format across all flag providers. In production, enforce schema validation, type-based change permissions, auditing, and config rollout controls. The `default`/`fallback` fields must be interpreted consistently by the SDK; `default: deny` on a permission flag does not replace per-resource authorization.
 
-## 12. Feature flag và chiến lược deployment phối hợp ra sao?
+## 12. How Feature Flags Coordinate with Deployment Strategies
 
-| Chiến lược deployment | Vai trò của flag | Ví dụ phối hợp |
+| Deployment Strategy | Role of Flag | Coordination Example |
 | --- | --- | --- |
-| Recreate | Có thể giữ chức năng mới tắt trong lúc bảo trì và bật sau khi smoke test | Deploy image mới trong cửa sổ bảo trì, xác minh rồi bật release flag |
-| Rolling Update | Cho phép code mới đã nằm trên một số Pod nhưng chưa mở hành vi mới | Kiểm tra tương thích trước, rollout Pod, bật flag theo môi trường/cohort |
-| Blue-Green | Cho phép kiểm thử Green với feature mới tắt trước cutover | Deploy Green, kiểm tra, chuyển routing, bật flag theo release gate |
-| Canary | Có thể bật tính năng mới cho cohort Canary hoặc kết hợp routing theo version | Route một phần traffic tới Canary và chỉ bật feature flag cho cohort tương ứng |
-| Traffic mirroring | Shadow có thể chạy code mới ở chế độ read-only để so sánh | Mirror request, tắt side effect bằng ops/release flag và quyền DB |
+| Recreate | Keep new feature off during maintenance and enable after smoke test | Deploy new image in maintenance window, verify, then enable release flag |
+| Rolling Update | Allow new code on some Pods without exposing new behavior yet | Verify compatibility first, roll out Pods, enable flag by environment/cohort |
+| Blue-Green | Allow testing Green with new features disabled prior to cutover | Deploy Green, verify, switch routing, enable flag per release gate |
+| Canary | Enable new feature for Canary cohort or combine with version routing | Route a traffic slice to Canary and enable feature flag only for the matching cohort |
+| Traffic mirroring | Shadow can run new code in read-only mode for comparison | Mirror requests, disable side effects via ops/release flag and DB permissions |
 
-Lưu ý: flag và router là hai lớp điều khiển khác nhau. Nếu request được route vào Canary nhưng flag release tắt, code mới có thể vẫn chạy nhánh cũ. Nếu router đưa request về Stable nhưng user vẫn có permission flag, Stable phải có khả năng xử lý hoặc trả lỗi rõ ràng. Cần quản lý compatibility giữa routing, flag state và schema.
+Note: flags and routers are two separate control layers. If a request routes to Canary while the release flag is off, the new code may still execute the legacy branch. If the router shifts traffic back to Stable while a user holds a permission flag, Stable must handle it or return a clear error. Manage compatibility across routing, flag state, and schemas.
 
-## 13. Bài thực hành: phân loại và quản lý bốn flag
+## 13. Lab: Classifying and Managing Four Flags
 
-### Bối cảnh
+### Scenario
 
-Một nền tảng SaaS chuẩn bị triển khai:
+A SaaS platform prepares to roll out:
 
-1. Luồng thanh toán mới được bật dần cho 5% user.
-2. Chức năng xuất báo cáo nặng có thể tắt khi database quá tải.
-3. Hai nội dung nút đăng ký cần thử nghiệm A/B trong hai tuần.
-4. Tính năng phân tích nâng cao chỉ dành cho tenant có gói Enterprise.
+1. A new checkout flow gradually enabled for 5% of users.
+2. Heavy report exporting that can be turned off when the database is overloaded.
+3. Two signup button copy variants to A/B test over two weeks.
+4. Advanced analytics reserved exclusively for Enterprise-plan tenants.
 
-### Nhiệm vụ
+### Tasks
 
-1. Phân loại từng flag theo release, ops, experiment và permission.
-2. Xác định owner, default, fallback và thời hạn review.
-3. Chọn targeting unit phù hợp: user, tenant hay environment.
-4. Định nghĩa metric/guardrail cho từng flag.
-5. Xác định hành vi khi flag provider mất kết nối.
-6. Giải thích vì sao permission flag ở frontend không đủ bảo vệ API.
-7. Lập kế hoạch xóa release/experiment flag sau khi kết thúc.
+1. Classify each flag as release, ops, experiment, or permission.
+2. Define owner, default, fallback, and review timeline.
+3. Choose the appropriate targeting unit: user, tenant, or environment.
+4. Define metrics/guardrails for each flag.
+5. Define behavior when the flag provider loses connectivity.
+6. Explain why a frontend permission flag is insufficient to protect an API.
+7. Plan removal of the release and experiment flags upon completion.
 
-### Gợi ý lời giải
+### Suggested Solution
 
-| Tính năng | Loại | Owner gợi ý | Fallback/điều kiện |
+| Feature | Type | Suggested Owner | Fallback / Conditions |
 | --- | --- | --- | --- |
-| Thanh toán mới 5% | Release | Checkout team | Tắt nhánh mới; rollout theo cohort, có metric thanh toán |
-| Tắt export khi DB quá tải | Ops | SRE/Reporting on-call | Chế độ degraded/read-only đã thử nghiệm |
-| A/B nội dung nút | Experiment | Growth + Data | Giữ assignment ổn định, control khi không xác định được variant |
-| Analytics Enterprise | Permission | Entitlements + Security | Không xác minh được entitlement thì từ chối hoặc dùng cache còn hiệu lực theo policy; server vẫn kiểm tra authorization |
+| New checkout 5% | Release | Checkout team | Disable new branch; cohort rollout with payment metrics |
+| Disable export on DB overload | Ops | SRE/Reporting on-call | Tested degraded/read-only mode |
+| A/B button copy | Experiment | Growth + Data | Keep assignment stable, control when variant cannot be determined |
+| Enterprise Analytics | Permission | Entitlements + Security | Deny if entitlement cannot be verified or use policy-valid cache; server still enforces authorization |
 
-Với thanh toán, cần tương thích dữ liệu và idempotency trước khi mở rộng. Với export, ops flag phải giảm tải thật và không làm mất yêu cầu đã được xác nhận. Với A/B, randomization unit nên là user hoặc tenant tùy workflow; không đổi variant giữa phiên. Với Analytics, kiểm tra entitlement và authorization tách biệt.
+For checkout, ensure data compatibility and idempotency before expanding. For export, the ops flag must genuinely shed load without dropping already-confirmed requests. For A/B, randomization unit should be user or tenant depending on workflow; never switch variants mid-session. For Analytics, keep entitlement and authorization checks separate.
 
-## 14. Checklist trước khi tạo hoặc thay đổi flag
+## 14. Checklist Before Creating or Modifying a Flag
 
-### Thiết kế
+### Design
 
-- [ ] Mục đích chính được phân loại: release, ops, experiment hay permission.
-- [ ] Có owner và người phê duyệt.
-- [ ] Key, type, data type, default và fallback rõ ràng.
-- [ ] Targeting unit và context có nguồn đáng tin cậy.
-- [ ] Có ngày review/expiry nếu flag tạm thời.
+- [ ] Primary purpose is classified: release, ops, experiment, or permission.
+- [ ] Owner and approver are assigned.
+- [ ] Key, type, data type, default, and fallback are explicit.
+- [ ] Targeting unit and context come from trusted sources.
+- [ ] Review/expiry date is set if temporary.
 
-### Vận hành và an toàn
+### Operations and Safety
 
-- [ ] Biết propagation/cache TTL tới từng instance.
-- [ ] Đã thử provider outage và restart.
-- [ ] Có audit trail và quyền thay đổi phù hợp.
-- [ ] Ops flag có runbook, trigger và recovery condition.
-- [ ] Permission flag được kiểm tra ở server; authorization vẫn thực hiện theo tài nguyên/hành động.
-- [ ] Không dùng flag thay thế security policy hoặc data invariant.
+- [ ] Propagation/cache TTL to each instance is known.
+- [ ] Provider outages and restarts have been tested.
+- [ ] Audit trail and proper change permissions are in place.
+- [ ] Ops flags have runbooks, triggers, and recovery conditions.
+- [ ] Permission flags are checked server-side; authorization still runs per resource/action.
+- [ ] Flags are not used in place of security policies or data invariants.
 
-### Đo lường và bảo trì
+### Measurement and Maintenance
 
-- [ ] Release flag có metric/guardrail và rollback path.
-- [ ] Experiment có hypothesis, assignment unit, primary metric và duration.
-- [ ] Có test cho hai nhánh và các tổ hợp quan trọng.
-- [ ] Có kế hoạch xóa flag/nhánh code hoặc review định kỳ.
-- [ ] Flag state được quản lý riêng với image deployment và được ghi revision.
+- [ ] Release flags have metrics/guardrails and a rollback path.
+- [ ] Experiments have hypotheses, assignment units, primary metrics, and durations.
+- [ ] Both branches and key combinations are tested.
+- [ ] A plan exists to remove flags/code branches or perform periodic reviews.
+- [ ] Flag state is managed separately from image deployment and tracked by revision.
 
-## Ghi nhớ
+## Key Takeaways
 
-Hãy chọn loại flag theo câu hỏi mà nó giải quyết: **release** kiểm soát thời điểm launch, **ops** bảo vệ hệ thống khi vận hành, **experiment** phân nhóm để đo tác động, còn **permission** xác định entitlement sử dụng tính năng. Mỗi loại có owner, vòng đời, fallback và yêu cầu audit khác nhau.
+Choose flag types based on the question they answer: **release** controls launch timing, **ops** protects runtime operations, **experiment** groups users to measure impact, and **permission** determines feature usage entitlement. Each type has distinct ownership, lifecycle, fallback, and audit requirements.
 
-Đặc biệt, permission flag không thay thế authentication/authorization; ops flag không thay thế circuit breaker; experiment flag không thay thế thiết kế thống kê; release flag không thay thế deployment và data compatibility. Khi quản lý đúng mục đích và dọn flag đúng hạn, feature flag giúp triển khai linh hoạt mà không tạo một mạng lưới nhánh code và quyền truy cập khó kiểm soát.
+Specifically, permission flags do not replace authentication/authorization; ops flags do not replace circuit breakers; experiment flags do not replace statistical design; release flags do not replace deployment and data compatibility. When governed by purpose and retired on schedule, feature flags enable flexible delivery without creating an unmanageable web of code branches and access rules.

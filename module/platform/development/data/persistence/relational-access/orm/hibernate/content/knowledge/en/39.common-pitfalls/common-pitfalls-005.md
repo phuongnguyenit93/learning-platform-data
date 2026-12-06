@@ -1,24 +1,24 @@
-# Chỉ sửa phía không quản lý liên kết rồi kỳ vọng khóa ngoại tự đổi
+# Modifying Only the Non-Owning Side of an Association and Expecting Foreign Keys to Update
 
-Trong một quan hệ hai chiều của JPA/Hibernate, hai object có thể cùng tham chiếu nhau trong Java, nhưng **chỉ một phía sở hữu việc ghi quan hệ xuống database**. Với mapping phổ biến `@OneToMany(mappedBy = "order")` và `@ManyToOne`, phía `@ManyToOne` của entity con thường là owning side vì nó ánh xạ cột foreign key. Collection `order.lines` là inverse side: nó giúp điều hướng từ cha sang con, nhưng tự nó không quyết định giá trị `order_id` được ghi.
+In a JPA/Hibernate bidirectional relationship, two objects can reference each other in Java, yet **only one side owns writing the relationship to the database**. With the common `@OneToMany(mappedBy = "order")` and `@ManyToOne` mapping, the child's `@ManyToOne` side is usually the owning side because it maps the foreign key column. The `order.lines` collection is the inverse side: it enables navigation from parent to children, but by itself does not determine the `order_id` value persisted.
 
-Một lỗi thường gặp:
+A frequent mistake:
 
 ```java
 order.getLines().add(line);
 ```
 
-Lập trình viên thấy `line` nằm trong collection của `order`, nên kỳ vọng Hibernate tự đổi `order_lines.order_id`. Nhưng nếu `line.getOrder()` vẫn trỏ tới parent cũ hoặc vẫn là `null`, owning side chưa đổi. Hibernate có thể không phát câu `UPDATE` cần thiết, hoặc INSERT child với FK không đúng và để database từ chối.
+Seeing `line` inside `order`'s collection, a developer expects Hibernate to update `order_lines.order_id` automatically. Yet if `line.getOrder()` still points to the old parent or remains `null`, the owning side has not changed. Hibernate may skip the required `UPDATE`, or INSERT the child with an incorrect FK that the database rejects.
 
-Chiều ngược lại cũng cần chú ý: chỉ gọi `line.setOrder(order)` có thể làm foreign key được cập nhật, nhưng collection `order.getLines()` đang nằm trong Persistence Context có thể vẫn chưa phản ánh thay đổi. Vì vậy, với quan hệ hai chiều, domain method nên cập nhật đồng thời cả hai phía Java; owning side mới là phía quyết định quan hệ được ghi xuống DB.
+The reverse direction also needs care: calling only `line.setOrder(order)` may update the foreign key, while the `order.getLines()` collection sitting in the Persistence Context still does not reflect the change. Therefore, for bidirectional relationships, domain methods should update both Java sides simultaneously; the owning side is what determines the relationship persisted to the DB.
 
-Bài học giải thích cách xác định owning/inverse side cho `@OneToMany`, `@ManyToOne`, `@OneToOne`, `@ManyToMany` và các kiểu join table; cách viết helper methods; sự khác nhau giữa ownership, cascade và `orphanRemoval`; ảnh hưởng của `merge`, flush và persistence context; cùng cách kiểm thử để chứng minh foreign key thực sự thay đổi.
+This lesson explains how to identify owning vs. inverse sides for `@OneToMany`, `@ManyToOne`, `@OneToOne`, `@ManyToMany`, and join-table variants; how to write helper methods; the differences between ownership, cascade, and `orphanRemoval`; the impact of `merge`, flush, and the persistence context; and how to write tests proving the foreign key actually changed.
 
 ---
 
-## 1. Phân biệt object reference và quan hệ trong database
+## 1. Distinguishing Object References from Database Relationships
 
-Giả sử schema:
+Suppose the schema is:
 
 ```sql
 CREATE TABLE purchase_orders (
@@ -37,36 +37,36 @@ CREATE TABLE order_lines (
 );
 ```
 
-Trong database, quan hệ được biểu diễn bởi giá trị:
+In the database, the relationship is represented by a value:
 
 ```text
 order_lines.order_id -> purchase_orders.id
 ```
 
-Trong Java, có thể biểu diễn hai chiều:
+In Java, it can be represented bidirectionally:
 
 ```text
 PurchaseOrder.lines  ----> OrderLine
 PurchaseOrder        <---- OrderLine.order
 ```
 
-Hai reference Java không tự động là hai lệnh SQL. Hibernate dựa trên mapping để xác định property nào ghi FK hoặc join table.
+Two Java references do not automatically translate into two SQL commands. Hibernate inspects the mapping to determine which property writes the FK or join table.
 
-Có ba trạng thái cần tách biệt:
+Three states must be separated:
 
-1. **Java object graph:** các field và collections đang trỏ tới object nào trong bộ nhớ.
-2. **Persistence Context:** Hibernate đang theo dõi state nào của các entity managed.
-3. **Database state:** FK/join-table rows thực sự có giá trị gì sau khi SQL chạy và transaction commit.
+1. **Java object graph:** which objects fields and collections currently point to in memory.
+2. **Persistence Context:** what state Hibernate is tracking for managed entities.
+3. **Database state:** what values the FK/join-table rows actually hold after SQL executes and the transaction commits.
 
-Một object graph nhìn đúng không chứng minh database relationship đã đổi. Và database relationship đã đổi cũng không bảo đảm mọi collection đang managed lập tức được đồng bộ lại.
+An object graph that looks right does not prove the database relationship changed. Conversely, a changed database relationship does not guarantee every already-managed collection is immediately synchronized.
 
-## 2. Owning side là gì?
+## 2. What Is the Owning Side?
 
-**Owning side** là phía association mapping mà JPA dùng để xác định thay đổi quan hệ cần ghi xuống database. Tùy loại quan hệ, phía này thường khai báo `@JoinColumn` hoặc `@JoinTable`.
+The **owning side** is the side of an association mapping that JPA uses to determine relationship changes to persist to the database. Depending on the relationship type, this side usually declares `@JoinColumn` or `@JoinTable`.
 
-**Inverse side** là phía tham chiếu lại owning side bằng `mappedBy`. Nó cung cấp navigation trong object model nhưng không sở hữu cập nhật FK/join table.
+The **inverse side** is the side that points back to the owning side via `mappedBy`. It provides navigation in the object model, but does not own updating the FK/join table.
 
-Ví dụ bidirectional one-to-many:
+Bidirectional one-to-many example:
 
 ```java
 // Parent
@@ -79,27 +79,27 @@ private List<OrderLine> lines = new ArrayList<>();
 private PurchaseOrder order;
 ```
 
-Ở đây:
-- `OrderLine.order` là owning side.
-- `PurchaseOrder.lines` là inverse side.
-- `mappedBy = "order"` trỏ tới **tên thuộc tính Java** `order` trên `OrderLine`.
-- `mappedBy` không phải tên cột SQL `order_id`.
+Here:
+- `OrderLine.order` is the owning side.
+- `PurchaseOrder.lines` is the inverse side.
+- `mappedBy = "order"` points to the **Java attribute name** `order` on `OrderLine`.
+- `mappedBy` is not the SQL column name `order_id`.
 
-Khi đổi parent của một `OrderLine`, phải thay `OrderLine.order` để Hibernate có thông tin ghi `order_id` mới.
+When changing an `OrderLine`'s parent, `OrderLine.order` must be updated so Hibernate knows to write the new `order_id`.
 
-### 2.1. Quy tắc ghi nhớ
+### 2.1. Rule of Thumb
 
-Với mapping hai chiều phổ biến:
+For common bidirectional mappings:
 
-| Association | Owning side thường gặp | Inverse side |
+| Association | Typical owning side | Inverse side |
 | --- | --- | --- |
 | `@ManyToOne` / `@OneToMany` | `@ManyToOne` | `@OneToMany(mappedBy=...)` |
-| `@OneToOne` | Side khai báo FK `@JoinColumn` | Side có `mappedBy` |
-| `@ManyToMany` | Side khai báo `@JoinTable` hoặc không có `mappedBy` | Side có `mappedBy` |
+| `@OneToOne` | Side declaring FK `@JoinColumn` | Side with `mappedBy` |
+| `@ManyToMany` | Side declaring `@JoinTable` or without `mappedBy` | Side with `mappedBy` |
 
-Đây là quy tắc theo mapping cụ thể. Không kết luận mọi `@OneToMany` đều là inverse side: một unidirectional `@OneToMany` có thể sở hữu quan hệ qua `@JoinColumn` hoặc `@JoinTable`. Phần sau sẽ chỉ rõ ngoại lệ này.
+This rule applies to these specific mappings. Do not conclude that every `@OneToMany` is an inverse side: a unidirectional `@OneToMany` can own the relationship via `@JoinColumn` or `@JoinTable`. A later section covers this exception explicitly.
 
-## 3. Lỗi điển hình: chỉ thêm child vào inverse collection
+## 3. Classic Mistake: Adding the Child Only to the Inverse Collection
 
 Mapping:
 
@@ -147,7 +147,7 @@ public class OrderLine {
 }
 ```
 
-Code lỗi:
+Buggy code:
 
 ```java
 PurchaseOrder order = em.find(PurchaseOrder.class, orderId);
@@ -158,13 +158,13 @@ order.getLines().add(line);
 em.flush();
 ```
 
-Nếu `line.order` vẫn trỏ tới parent khác, Hibernate thấy owning side chưa đổi. Collection inverse có thể đã thay đổi trong Java, nhưng FK trong `order_lines` vẫn theo `line.order`.
+If `line.order` still points to another parent, Hibernate sees that the owning side has not changed. The inverse collection changed in Java, yet the FK in `order_lines` still follows `line.order`.
 
-Nếu child mới có `order == null`, việc thêm vào collection inverse không tự điền `order_id`. Tùy schema/mapping, INSERT có thể gửi `NULL` và bị `NOT NULL`/FK constraint từ chối.
+If a new child has `order == null`, adding it to the inverse collection does not populate `order_id`. Depending on schema/mapping, the INSERT may send `NULL` and be rejected by `NOT NULL`/FK constraints.
 
-### 3.1. Điều gì thực sự xảy ra?
+### 3.1. What Actually Happens?
 
-Giả sử ban đầu:
+Suppose initially:
 
 ```text
 Order A (id=10)
@@ -173,34 +173,34 @@ Order B (id=20)
 Line X (id=100, order_id=10)
 ```
 
-Code chỉ làm:
+Code only runs:
 
 ```java
 orderB.getLines().add(lineX);
 ```
 
-Object graph có thể trông như:
+The object graph looks like:
 
 ```text
-Order A.lines: [Line X]  // có thể vẫn giữ X nếu chưa remove
+Order A.lines: [Line X]  // may still hold X if not removed
 Order B.lines: [Line X]
 Line X.order: Order A
 ```
 
-Mapping vẫn chỉ ra `Line X.order = Order A`, nên FK tiếp tục là `10`.
+The mapping still indicates `Line X.order = Order A`, so the FK stays `10`.
 
-Ngay cả khi code cũng remove `Line X` khỏi collection A, nhưng không đổi `Line X.order`, owning side vẫn trỏ tới A. Collection không ghi FK thay cho child.
+Even if the code also removes `Line X` from collection A without changing `Line X.order`, the owning side still points to A. The collection does not write the FK on behalf of the child.
 
-## 4. Chỉ sửa owning side cũng có thể để object graph không nhất quán
+## 4. Updating Only the Owning Side Can Leave the Object Graph Inconsistent
 
-Đoạn sau có thể cập nhật FK:
+The following updates the FK:
 
 ```java
 line.setOrder(orderB);
 em.flush();
 ```
 
-Vì `line.order` là owning side, Hibernate có thể phát:
+Because `line.order` is the owning side, Hibernate can emit:
 
 ```sql
 UPDATE order_lines
@@ -208,16 +208,16 @@ SET order_id = 20
 WHERE id = 100;
 ```
 
-Nhưng nếu `orderA.lines` và `orderB.lines` đã được load trước đó trong cùng Persistence Context:
-- `orderA.lines` có thể vẫn chứa `line`.
-- `orderB.lines` có thể chưa chứa `line`.
-- `line.order` lại trỏ tới `orderB`.
+However, if `orderA.lines` and `orderB.lines` were loaded earlier in the same Persistence Context:
+- `orderA.lines` may still contain `line`.
+- `orderB.lines` may not contain `line` yet.
+- `line.order` points to `orderB`.
 
-Database có thể đúng sau flush, trong khi hai collection Java đang stale.
+The database may be right after flush, while both Java collections are stale.
 
-Đó là lý do nên cập nhật cả hai phía bằng một method miền nghiệp vụ. **Owning side quyết định SQL; helper method giữ object graph nhất quán.**
+That is why both sides should be updated via a domain business method. **The owning side drives SQL; the helper method keeps the object graph consistent.**
 
-## 5. Helper method cho bidirectional `@OneToMany` / `@ManyToOne`
+## 5. Helper Methods for Bidirectional `@OneToMany` / `@ManyToOne`
 
 Parent:
 
@@ -310,90 +310,90 @@ public class OrderLine {
 }
 ```
 
-Các điểm quan trọng:
-- `addLine()` thêm vào collection và set owning side.
-- `removeLine()` bỏ khỏi collection và cập nhật reference trong memory.
-- Setter/assign method của owning side nên được giới hạn quyền truy cập để code ngoài aggregate không tùy tiện làm hai phía lệch nhau.
-- `getLines()` không cho caller thay đổi collection trực tiếp.
-- `orphanRemoval=true` có thể xóa child khi nó bị loại khỏi quan hệ sở hữu; đây là semantics riêng, không phải điều kiện để FK update hoạt động.
+Key points:
+- `addLine()` adds to the collection and sets the owning side.
+- `removeLine()` removes from the collection and clears the in-memory reference.
+- The owning side's setter/assign method should have restricted visibility so code outside the aggregate cannot arbitrarily desynchronize the two sides.
+- `getLines()` prevents callers from mutating the collection directly.
+- `orphanRemoval=true` can delete the child when removed from the owning relationship; this is separate semantics, not a requirement for FK updates to work.
 
-Ví dụ cần imports và các constructor/field khác theo ứng dụng. Khi dùng `orphanRemoval`, hãy test riêng thao tác remove và quy tắc reparenting; không dùng helper trên như một API chuyển child từ parent này sang parent khác nếu mapping coi child là orphan ngay khi bị tháo khỏi parent cũ.
+The example requires imports and other constructors/fields per application. When using `orphanRemoval`, test removal and reparenting rules separately; do not treat the helper above as a child-transfer API between parents if the mapping considers a child an orphan immediately upon removal from the old parent.
 
-## 6. Tại sao helper nên nằm ở entity/aggregate?
+## 6. Why Should Helpers Live on the Entity/Aggregate?
 
-Nếu mọi service đều phải nhớ hai dòng:
+If every service has to remember two lines:
 
 ```java
 order.getLines().add(line);
 line.setOrder(order);
 ```
 
-thì sớm muộn sẽ có một call site chỉ làm một phía.
+sooner or later a call site will update only one side.
 
-Đóng gói trong:
+Encapsulating it in:
 
 ```java
 order.addLine(line);
 ```
 
-giúp:
-- Giữ hai phía Java đồng bộ.
-- Đặt validation ở đúng nơi.
-- Ngăn add trùng.
-- Kiểm soát child thuộc parent nào.
-- Tập trung xử lý orphan/removal.
-- Giảm lỗi khi nhiều use cases thao tác cùng association.
+helps:
+- Keep both Java sides synchronized.
+- Place validation in the right spot.
+- Prevent duplicate additions.
+- Enforce which parent a child belongs to.
+- Centralize orphan/removal handling.
+- Reduce bugs when multiple use cases manipulate the same association.
 
-Nếu dự án dùng domain service thay vì entity method, service vẫn cần một operation duy nhất chịu trách nhiệm cập nhật cả hai phía. Điều quan trọng là invariant được giữ tại một điểm có thể kiểm soát.
+If the project uses domain services rather than entity methods, the service still needs a single operation responsible for updating both sides. What matters is enforcing the invariant at one controllable point.
 
-## 7. `mappedBy` không có nghĩa parent collection ghi foreign key
+## 7. `mappedBy` Does Not Mean the Parent Collection Writes Foreign Keys
 
-Xem:
+Look at:
 
 ```java
 @OneToMany(mappedBy = "order")
 private List<OrderLine> lines;
 ```
 
-`mappedBy = "order"` nói rằng quan hệ được map bởi thuộc tính `order` của child. Hibernate dùng thông tin mapping đó để biết collection là inverse.
+`mappedBy = "order"` states that the relationship is mapped by the `order` attribute on the child. Hibernate uses that mapping metadata to know the collection is inverse.
 
-Không có chuyện `mappedBy` chỉ ra một cột khác để Hibernate tự suy luận khi collection đổi. Nó liên kết hai Java attributes của một association bidirectional.
+`mappedBy` does not point to another column for Hibernate to infer updates when the collection changes. It links the two Java attributes of a bidirectional association.
 
-Nếu đổi tên field child:
+If the child field is renamed:
 
 ```java
 private PurchaseOrder purchaseOrder;
 ```
 
-thì phải đổi:
+you must update:
 
 ```java
 @OneToMany(mappedBy = "purchaseOrder")
 ```
 
-Nếu vẫn giữ `mappedBy = "order"`, metadata có thể lỗi khi bootstrap vì attribute đó không tồn tại.
+If `mappedBy = "order"` remains, metadata bootstrap can fail because that attribute does not exist.
 
-### 7.1. `mappedBy` không phải `@JoinColumn`
+### 7.1. `mappedBy` Is Not `@JoinColumn`
 
-Sai cách hiểu:
+Misconception:
 
 ```java
 @OneToMany(mappedBy = "order_id")
 ```
 
-nếu `order_id` chỉ là tên database column.
+when `order_id` is only the database column name.
 
-Đúng theo mapping ví dụ:
+Correct per the example mapping:
 
 ```java
 @OneToMany(mappedBy = "order")
 ```
 
-vì `order` là persistent attribute trên child.
+because `order` is the persistent attribute on the child.
 
-## 8. Unidirectional `@OneToMany` là ngoại lệ quan trọng
+## 8. Unidirectional `@OneToMany` Is an Important Exception
 
-Không có `mappedBy`:
+Without `mappedBy`:
 
 ```java
 @Entity
@@ -409,28 +409,28 @@ public class PurchaseOrder {
 }
 ```
 
-Trong mapping unidirectional này, association được khai báo ở parent và `@JoinColumn` xác định FK trong bảng child. Parent-side collection là phía sở hữu association theo mapping.
+In this unidirectional mapping, the association is declared on the parent and `@JoinColumn` specifies the FK in the child table. The parent-side collection owns the association per the mapping.
 
-Vì vậy, quy tắc “ManyToOne luôn là owning side” chỉ áp dụng cho quan hệ bidirectional phổ biến có `mappedBy` ở `@OneToMany`. Nếu không có `mappedBy`, hãy đọc mapping thực tế.
+Therefore, the rule "ManyToOne is always the owning side" only applies to standard bidirectional relationships with `mappedBy` on `@OneToMany`. When `mappedBy` is absent, read the actual mapping.
 
-### 8.1. SQL có thể khác mapping bidirectional
+### 8.1. SQL Can Differ from Bidirectional Mapping
 
-Với một số Hibernate mapping unidirectional one-to-many bằng FK, provider có thể:
+With some Hibernate unidirectional one-to-many FK mappings, the provider may:
 - Insert child rows.
-- Sau đó phát UPDATE để gán FK.
-- Hoặc dùng SQL shape khác theo mapping/provider version.
+- Then issue `UPDATE` to assign the FK.
+- Or use a different SQL shape depending on mapping/provider version.
 
-Không viết test phụ thuộc cứng vào số câu UPDATE nội bộ nếu không phải contract cần giữ. Hãy xác nhận FK cuối cùng đúng và collection round-trip đầy đủ.
+Do not write brittle tests asserting exact internal `UPDATE` counts unless that is a required contract. Verify that the final FK is correct and the collection round-trips properly.
 
-### 8.2. Khi nào chọn unidirectional?
+### 8.2. When to Choose Unidirectional?
 
-Nếu domain không cần đi từ child về parent trong object model, unidirectional mapping có thể đơn giản hơn. Nếu child luôn cần biết parent và nhiều use cases truy cập theo cả hai chiều, bidirectional mapping thường tự nhiên hơn.
+If the domain does not need to navigate from child to parent in the object model, a unidirectional mapping can be simpler. If the child always needs to know its parent and many use cases traverse both ways, bidirectional mapping is usually more natural.
 
-Không thêm quan hệ hai chiều chỉ vì “ORM cần”; nó làm tăng trách nhiệm giữ state nhất quán.
+Do not add bidirectional relationships just because "the ORM needs them"; it adds responsibility for keeping state consistent.
 
-## 9. `@OneToOne`: phía nào sở hữu?
+## 9. `@OneToOne`: Which Side Owns?
 
-Ví dụ hồ sơ và tài khoản:
+Account and profile example:
 
 ```java
 @Entity
@@ -470,30 +470,30 @@ class UserProfile {
 }
 ```
 
-`UserProfile.account` sở hữu FK `account_id`. `UserAccount.profile` là inverse side vì `mappedBy = "account"`.
+`UserProfile.account` owns the FK `account_id`. `UserAccount.profile` is the inverse side because of `mappedBy = "account"`.
 
-Nếu chỉ làm:
+If you only do:
 
 ```java
 account.setProfile(profile);
 ```
 
-nhưng không set `profile.account`, FK có thể không được cập nhật.
+without setting `profile.account`, the FK may not be updated.
 
-### 9.1. Unique constraint mới bảo đảm one-to-one ở database
+### 9.1. Only a Unique Constraint Guarantees One-to-One in the Database
 
-Annotation `@OneToOne` mô tả cardinality cho ORM. Database cũng cần unique constraint/index trên FK để ngăn nhiều profiles cùng tham chiếu một account:
+The `@OneToOne` annotation describes cardinality for the ORM. The database also needs a unique constraint/index on the FK to prevent multiple profiles from referencing the same account:
 
 ```sql
 ALTER TABLE user_profiles
 ADD CONSTRAINT uk_user_profiles_account UNIQUE (account_id);
 ```
 
-Test mapping và test constraint riêng. Một association Java có thể được khai báo one-to-one nhưng dữ liệu DB vẫn vi phạm nếu schema không có uniqueness.
+Test mappings and constraints separately. A Java association can be declared one-to-one while DB data violates it if the schema lacks uniqueness.
 
-## 10. `@ManyToMany`: join table do owning side quản lý
+## 10. `@ManyToMany`: Join Table Managed by the Owning Side
 
-Ví dụ Student và Course:
+Student and Course example:
 
 ```java
 @Entity
@@ -535,25 +535,25 @@ class Course {
 }
 ```
 
-Ở đây:
-- `Student.courses` là owning side vì khai báo `@JoinTable`.
-- `Course.students` là inverse side vì `mappedBy = "courses"`.
-- Thay đổi owning collection điều khiển rows trong `student_courses`.
-- Chỉ thêm Student vào `course.students` không yêu cầu Hibernate tạo join-table row.
+Here:
+- `Student.courses` is the owning side because it declares `@JoinTable`.
+- `Course.students` is the inverse side because of `mappedBy = "courses"`.
+- Mutating the owning collection controls rows in `student_courses`.
+- Adding `Student` only to `course.students` does not instruct Hibernate to insert join-table rows.
 
-Helper nên được thiết kế ở một domain service hoặc một aggregate boundary rõ ràng nếu cả hai entity không cùng ownership. Tránh để hai entity gọi lẫn nhau vô hạn hoặc expose mutable collections.
+Helpers should live in a domain service or clear aggregate boundary when both entities do not share ownership. Avoid letting two entities call each other recursively or exposing mutable collections.
 
-### 10.1. Đừng cascade REMOVE tới shared many-to-many target
+### 10.1. Do Not Cascade REMOVE to Shared Many-to-Many Targets
 
-Student và Course thường có lifecycle độc lập. Xóa một Student thường chỉ nên xóa membership rows, không xóa Course được nhiều Student dùng chung.
+`Student` and `Course` usually have independent lifecycles. Deleting a `Student` should typically delete only membership rows, not delete a `Course` shared by many students.
 
-Không dùng `CascadeType.REMOVE`/`ALL` một cách máy móc trên many-to-many.
+Do not apply `CascadeType.REMOVE`/`ALL` mechanically on many-to-many relationships.
 
-## 11. `@JoinTable` và `@JoinColumn` cho biết nơi lưu liên kết
+## 11. `@JoinTable` and `@JoinColumn` Show Where Links Are Stored
 
-Hai dạng mapping phổ biến:
+Two common mapping styles:
 
-**Foreign key ở bảng child:**
+**Foreign key on the child table:**
 
 ```java
 @ManyToOne
@@ -561,7 +561,7 @@ Hai dạng mapping phổ biến:
 private PurchaseOrder order;
 ```
 
-**Join table riêng:**
+**Separate join table:**
 
 ```java
 @ManyToMany
@@ -573,18 +573,18 @@ private PurchaseOrder order;
 private Set<Course> courses;
 ```
 
-Khi sửa association, hãy hỏi:
-1. FK nằm ở bảng nào?
-2. Join table nào lưu membership?
-3. Property nào khai báo mapping sở hữu cột đó?
-4. Có `mappedBy` không?
-5. Method đang sửa đúng owning property chưa?
+When modifying an association, ask:
+1. Which table holds the FK?
+2. Which join table stores membership?
+3. Which property declares the mapping that owns that column?
+4. Is `mappedBy` present?
+5. Is the method mutating the right owning property?
 
-Đây là cách nhanh nhất để chẩn đoán “collection đã đổi nhưng SQL không đổi”.
+This is the fastest way to diagnose "the collection changed, yet SQL did not."
 
-## 12. Cascade không quyết định owning side
+## 12. Cascade Does Not Determine the Owning Side
 
-Một mapping:
+A mapping:
 
 ```java
 @OneToMany(
@@ -594,37 +594,37 @@ Một mapping:
 private List<OrderLine> lines;
 ```
 
-không làm `lines` trở thành owning side. Cascade trả lời câu hỏi **thao tác lifecycle nào được lan truyền**; ownership trả lời câu hỏi **phía nào ghi association**.
+does not make `lines` the owning side. Cascade answers **which lifecycle operations propagate**; ownership answers **which side writes the association**.
 
-| Cơ chế | Câu hỏi được trả lời |
+| Mechanism | Question answered |
 | --- | --- |
-| Owning side | Property nào quyết định FK/join-table update? |
-| `CascadeType.PERSIST` | Persist parent có lan truyền persist tới child không? |
-| `CascadeType.MERGE` | Merge parent có lan truyền merge tới child không? |
-| `CascadeType.REMOVE` | Remove parent có lan truyền remove tới child không? |
-| `orphanRemoval` | Child bị tách khỏi quan hệ private ownership có bị remove không? |
-| Database FK | DB có cho phép reference tới parent không tồn tại không? |
+| Owning side | Which property determines FK/join-table updates? |
+| `CascadeType.PERSIST` | Does persisting the parent propagate persist to children? |
+| `CascadeType.MERGE` | Does merging the parent propagate merge to children? |
+| `CascadeType.REMOVE` | Does removing the parent propagate remove to children? |
+| `orphanRemoval` | Is a child detached from private ownership removed? |
+| Database FK | Does the DB permit referencing a non-existent parent? |
 
-Thêm `CascadeType.ALL` không sửa lỗi chỉ cập nhật inverse side. Nếu owning field vẫn giữ giá trị cũ, cascade không tự suy ra ý định đổi FK.
+Adding `CascadeType.ALL` does not fix updating only the inverse side. If the owning field retains its old value, cascade does not infer an intent to change the FK.
 
-## 13. `CascadeType.PERSIST`: child được lưu, nhưng FK vẫn phải đúng
+## 13. `CascadeType.PERSIST`: Child Is Saved, Yet the FK Must Still Be Set
 
-Giả sử parent mới và child mới:
+Suppose a new parent and new child:
 
 ```java
 PurchaseOrder order = new PurchaseOrder();
 OrderLine line = new OrderLine("SKU-A");
 
-order.getLines().add(line); // chỉ inverse side
+order.getLines().add(line); // inverse side only
 em.persist(order);
 em.flush();
 ```
 
-`cascade = PERSIST` có thể làm Hibernate persist child. Nhưng nếu child owning field `order` chưa được gán, cascade không tự thay thế việc cập nhật association owner.
+`cascade = PERSIST` may cause Hibernate to persist the child. Yet if the child's owning field `order` is unset, cascade does not replace updating the association owner.
 
-Với FK `NOT NULL`, flush có thể thất bại. Nếu FK nullable, child có thể được lưu với `order_id = NULL`, khiến dữ liệu không biểu diễn quan hệ mong muốn.
+With a `NOT NULL` FK, flush can fail. If the FK is nullable, the child may be saved with `order_id = NULL`, leaving data that does not represent the intended relationship.
 
-Cách đúng là gọi helper:
+The right way is calling the helper:
 
 ```java
 order.addLine(line);
@@ -632,41 +632,41 @@ em.persist(order);
 em.flush();
 ```
 
-Test phải kiểm tra FK thực tế sau reload, không chỉ `order.getLines().contains(line)`.
+Tests must verify the actual FK after reload, not just `order.getLines().contains(line)`.
 
-## 14. `CascadeType.MERGE`: merge detached graph không chữa mọi inconsistency
+## 14. `CascadeType.MERGE`: Merging a Detached Graph Does Not Fix Every Inconsistency
 
-`merge()` sao chép state từ detached object sang một managed instance và **trả về instance managed đó**:
+`merge()` copies state from a detached object into a managed instance and **returns that managed instance**:
 
 ```java
 PurchaseOrder managed = em.merge(detachedOrder);
 ```
 
-Object truyền vào không tự trở thành managed. Vì vậy, code nên tiếp tục làm việc với `managed`.
+The passed-in object does not automatically become managed. Therefore, code should continue working with `managed`.
 
-Nếu detached graph có:
+If the detached graph has:
 ```text
 detachedOrder.lines contains line
 line.order still points to old order
 ```
 
-thì graph đã không nhất quán trước merge. Cascade MERGE không phải một quy tắc nghiệp vụ để tự chọn bên nào là ý định đúng. Owning side mapping vẫn quyết định association state được đồng bộ.
+then the graph was already inconsistent before merge. Cascade MERGE is not a business rule that guesses which side reflects the true intent. Owning-side mapping still governs which association state is synchronized.
 
-### 14.1. Test merge bằng cả hai chiều
+### 14.1. Testing Merge in Both Directions
 
-Một test detached graph nên:
-1. Load parent và child.
-2. Detach/đóng EntityManager.
-3. Thay đổi association qua domain helper trên detached graph.
-4. Mở transaction mới và gọi `merge`.
-5. Dùng object được trả về từ merge.
+A detached-graph test should:
+1. Load parent and child.
+2. Detach/close the `EntityManager`.
+3. Change the association via the domain helper on the detached graph.
+4. Open a new transaction and call `merge`.
+5. Use the object returned by `merge`.
 6. Flush/commit.
-7. Reload bằng EntityManager mới.
-8. Assert FK và collections hai phía.
+7. Reload with a fresh `EntityManager`.
+8. Assert the FK and both sides' collections.
 
-Đừng chỉ assert detached object graph sau `merge`; nó không chứng minh database đã đổi.
+Do not assert only on the detached object graph after `merge`; that does not prove the database changed.
 
-## 15. `orphanRemoval` là lifecycle rule, không phải cách ghi owning side thay thế
+## 15. `orphanRemoval` Is a Lifecycle Rule, Not an Alternative Way to Write the Owning Side
 
 Mapping:
 
@@ -679,28 +679,28 @@ Mapping:
 private List<OrderLine> lines;
 ```
 
-Nếu bỏ child khỏi collection, `orphanRemoval=true` có thể làm child được remove tại flush. Nhưng nó không có nghĩa bất kỳ thay đổi nào của inverse collection sẽ được diễn giải như một FK reassignment.
+If a child is removed from the collection, `orphanRemoval=true` can schedule the child for removal on flush. However, it does not mean arbitrary changes to the inverse collection will be interpreted as FK reassignment.
 
-Phân biệt:
-- **Xóa child khỏi aggregate:** có thể là orphan removal.
-- **Chuyển child sang parent khác:** là thay đổi association/ownership, cần workflow phù hợp.
-- **Đổi owning reference:** quyết định FK mới.
-- **Cascade REMOVE:** lan truyền remove khi parent bị remove.
+Distinguish:
+- **Deleting a child from an aggregate:** may be orphan removal.
+- **Moving a child to another parent:** an association/ownership change requiring an appropriate workflow.
+- **Changing the owning reference:** determines the new FK.
+- **Cascade REMOVE:** propagates removal when the parent is removed.
 
-### 15.1. Reparenting với orphanRemoval cần đặc biệt thận trọng
+### 15.1. Special Caution When Reparenting with orphanRemoval
 
-Nếu child bị bỏ khỏi parent cũ trong một association có orphan removal, provider có thể coi nó là orphan cần xóa. Không giả định sau đó thêm child vào parent mới sẽ biến thao tác thành move an toàn.
+If a child is removed from the old parent in an association with orphan removal, the provider may treat it as an orphan to delete. Do not assume that subsequently adding the child to a new parent turns the operation into a safe move.
 
-Nếu domain cần chuyển child:
-- Cân nhắc không dùng orphanRemoval cho association đó.
-- Tạo một command move có semantics rõ.
-- Dùng surrogate child ID nếu identity cần độc lập.
-- Kiểm thử chính xác Hibernate version và transaction behavior.
-- Nếu không cho phép move, từ chối ngay ở domain layer.
+If the domain needs to move children:
+- Consider not using `orphanRemoval` on that association.
+- Create a move command with explicit semantics.
+- Use a surrogate child ID if identity must be independent.
+- Test the exact Hibernate version and transaction behavior.
+- If moves are disallowed, reject them right in the domain layer.
 
-## 16. `mappedBy` và field access/property access
+## 16. `mappedBy` and Field Access vs. Property Access
 
-Hibernate đọc mapping từ persistent attributes. Với field access:
+Hibernate reads mappings from persistent attributes. With field access:
 
 ```java
 @Access(AccessType.FIELD)
@@ -711,22 +711,22 @@ class OrderLine {
 }
 ```
 
-`mappedBy = "order"` tham chiếu field persistent `order`.
+`mappedBy = "order"` references the persistent field `order`.
 
-Với property access, annotation nằm trên getter và tên property theo JavaBeans conventions. Đừng trộn access strategy tùy tiện giữa ID và association mapping; điều đó có thể khiến provider không nhận attribute như bạn nghĩ.
+With property access, annotations sit on getters and property names follow JavaBeans conventions. Do not mix access strategies arbitrarily between IDs and association mappings; doing so can prevent the provider from recognizing attributes as expected.
 
-Khi đổi tên field/getter:
-- Cập nhật `mappedBy`.
-- Cập nhật JPQL paths.
-- Cập nhật entity graphs.
-- Cập nhật criteria queries.
-- Cập nhật tests/reflection code.
+When renaming fields/getters:
+- Update `mappedBy`.
+- Update JPQL paths.
+- Update entity graphs.
+- Update criteria queries.
+- Update tests/reflection code.
 
-Tên cột SQL có thể giữ nguyên dù tên property Java đổi, nhưng `mappedBy` vẫn cần trỏ đúng property.
+SQL column names can stay unchanged even when Java property names change, yet `mappedBy` must still point to the right property.
 
-## 17. `insertable=false, updatable=false` không biến một field thành owning side
+## 17. `insertable=false, updatable=false` Does Not Turn a Field into the Owning Side
 
-Một số mapping dùng chung column:
+Some mappings share a column:
 
 ```java
 @Column(name = "order_id", insertable = false, updatable = false)
@@ -737,27 +737,27 @@ private Long orderId;
 private PurchaseOrder order;
 ```
 
-Ở đây scalar `orderId` là read-only view của cùng column; association `order` mới điều khiển ghi FK.
+Here, the scalar `orderId` is a read-only view of the same column; the `order` association controls writing the FK.
 
-Nếu code chỉ làm:
+If code only runs:
 
 ```java
 line.setOrderId(newOrderId);
 ```
 
-thì không có UPDATE FK vì column mapping này không insertable/updatable.
+no FK UPDATE happens because that column mapping is neither insertable nor updatable.
 
-Cập nhật association:
+Update the association:
 
 ```java
 line.setOrder(newOrder);
 ```
 
-và kiểm tra mapping trùng column đúng theo design. Không cho hai writable attributes cùng ghi một column.
+and ensure overlapping column mappings match the design. Do not allow two writable attributes to write to the same column.
 
-## 18. `@MapsId`: association cung cấp một phần khóa chính
+## 18. `@MapsId`: Association Supplies Part of the Primary Key
 
-Với dependent entity có khóa dẫn xuất:
+For a dependent entity with a derived key:
 
 ```java
 @EmbeddedId
@@ -769,18 +769,18 @@ private OrderLineId id;
 private PurchaseOrder order;
 ```
 
-Association `order` vừa là owning side của FK vừa cung cấp thành phần `orderId` trong embedded ID.
+The `order` association is both the owning side of the FK and the source of the `orderId` component in the embedded ID.
 
-Nếu chỉ sửa collection inverse:
-- `OrderLine.order` chưa đổi.
-- FK chưa đổi.
-- Derived ID có thể chưa được đồng bộ theo parent mới.
+If only the inverse collection is changed:
+- `OrderLine.order` has not changed.
+- The FK has not changed.
+- The derived ID may not be synchronized to the new parent.
 
-Với `@MapsId`, thay parent còn có thể đồng nghĩa thay primary key. Primary key của entity đã persistent không nên bị thay như một thuộc tính thông thường. Nếu domain cho phép chuyển, cân nhắc delete/create hoặc surrogate ID; không chỉ set reference rồi hy vọng Hibernate di chuyển row.
+With `@MapsId`, changing the parent can also mean changing the primary key. A persistent entity's primary key should not be mutated like an ordinary property. If the domain permits moving, consider delete/create or a surrogate ID; do not simply set the reference and expect Hibernate to relocate the row.
 
-## 19. `@OneToMany` có `@JoinColumn`: xác định owner theo mapping thực tế
+## 19. `@OneToMany` with `@JoinColumn`: Determine Owner from Actual Mapping
 
-Ví dụ:
+Example:
 
 ```java
 @OneToMany
@@ -788,16 +788,16 @@ Ví dụ:
 private List<Employee> employees;
 ```
 
-Không có `mappedBy`. Association được khai báo ở parent và `@JoinColumn` xác định FK trong bảng employee. Đây không phải trường hợp bidirectional `mappedBy` mà child `@ManyToOne` là owner.
+There is no `mappedBy`. The association is declared on the parent and `@JoinColumn` specifies the FK in the `employee` table. This is not the bidirectional `mappedBy` case where the child `@ManyToOne` is the owner.
 
-Nếu chuyển sang bidirectional:
+If converting to bidirectional:
 
 ```java
 @OneToMany(mappedBy = "department")
 private List<Employee> employees;
 ```
 
-và:
+and:
 
 ```java
 @ManyToOne
@@ -805,13 +805,13 @@ và:
 private Department department;
 ```
 
-thì child association mới là owner.
+then the child association becomes the owner.
 
-Đây là lý do không nên học thuộc “OneToMany luôn inverse” mà không đọc mapping annotations cụ thể.
+This is why you should not memorize "OneToMany is always inverse" without reading the specific mapping annotations.
 
-## 20. Kiểm tra SQL được phát khi đổi association
+## 20. Inspecting SQL Emitted When Changing Associations
 
-Với bidirectional `OrderLine.order` là owner, khi chuyển Line#100 từ Order#10 sang Order#20, SQL mong đợi về mặt logic:
+With bidirectional `OrderLine.order` as owner, when moving `Line#100` from `Order#10` to `Order#20`, the logical expected SQL is:
 
 ```sql
 UPDATE order_lines
@@ -819,7 +819,7 @@ SET order_id = 20
 WHERE id = 100;
 ```
 
-SQL thực tế có thể thêm version predicate:
+Actual SQL may include a version predicate:
 
 ```sql
 UPDATE order_lines
@@ -827,18 +827,18 @@ SET order_id = ?, version = ?
 WHERE id = ? AND version = ?;
 ```
 
-Nếu chỉ sửa inverse collection, thường không có UPDATE FK tương ứng.
+If only the inverse collection was modified, there is usually no corresponding FK UPDATE.
 
-Đừng assert SQL string đầy đủ nếu không cần; alias, placeholder, version columns và statement ordering có thể thay đổi. Hãy assert:
-- Có đúng FK cuối cùng.
-- Không tạo duplicate child.
-- Parent cũ không còn child.
-- Parent mới có child.
-- Constraint được giữ.
+Do not assert exact full SQL strings unnecessarily; aliases, placeholders, version columns, and statement ordering can vary. Assert:
+- The final FK is right.
+- No duplicate child is created.
+- The old parent no longer has the child.
+- The new parent has the child.
+- Constraints remain intact.
 
-## 21. Kiểm thử cơ bản: helper method ghi đúng FK
+## 21. Basic Test: Helper Method Writes the Right FK
 
-Một integration test nên có transaction thật:
+An integration test should use a real transaction:
 
 ```java
 @Test
@@ -887,11 +887,11 @@ void addingLineThroughHelperPersistsOwningSide() {
 }
 ```
 
-Fixture cần ID strategy, schema và imports tương ứng. Việc verify trong EntityManager mới giúp tránh chỉ kiểm tra các references đang có sẵn trong bộ nhớ.
+The fixture needs matching ID strategy, schema, and imports. Verifying in a fresh `EntityManager` avoids checking only references already sitting in memory.
 
-## 22. Test chứng minh chỉ sửa inverse side không đổi FK
+## 22. Test Proving Modifying Only the Inverse Side Does Not Change the FK
 
-Có thể tạo hai orders và một line thuộc Order A, commit. Sau đó trong transaction mới:
+You can create two orders and one line belonging to Order A, then commit. Afterward, in a new transaction:
 
 ```java
 PurchaseOrder orderA = em.find(PurchaseOrder.class, orderAId);
@@ -901,43 +901,43 @@ OrderLine line = em.find(OrderLine.class, lineId);
 orderA.getLines().remove(line);
 orderB.getLines().add(line);
 
-// Cố ý không thay line.order (owning side).
+// Intentionally leave line.order (owning side) unchanged.
 em.flush();
 ```
 
-Sau đó kiểm tra qua native SQL hoặc context mới rằng `order_lines.order_id` vẫn là `orderAId`.
+Then verify via native SQL or a fresh context that `order_lines.order_id` is still `orderAId`.
 
-Test này có mục tiêu minh họa lỗi. Trong code production, collection getter nên có thể read-only; test có thể dùng một fixture cố ý expose collection hoặc một method sai riêng để chứng minh behavior. Không đưa API mutable sai này vào domain chỉ để test.
+This test is meant to demonstrate the bug. In production code, collection getters should ideally be read-only; tests can use a fixture that intentionally exposes the collection or a dedicated wrong method to demonstrate behavior. Do not put bad mutable APIs into the domain just for testing.
 
-### 22.1. Không kết luận từ một lần `find()` trong cùng Persistence Context
+### 22.1. Do Not Conclude from a Single `find()` in the Same Persistence Context
 
-Nếu entity/collection đã được load, `find()` có thể trả cùng managed instance. Dùng `clear()` khi chỉ cần ép load lại trong cùng transaction, hoặc tốt hơn đóng context và mở một transaction/context mới khi kiểm tra committed state.
+If an entity/collection was already loaded, `find()` can return the same managed instance. Use `clear()` when you only need to force a reload within the same transaction, or better yet, close the context and open a fresh transaction/context when verifying committed state.
 
-## 23. Test owning side thay đổi nhưng collection cũ stale
+## 23. Test Changing Only the Owning Side Leaves the Old Collection Stale
 
-Một test khác có thể chỉ gọi:
+Another test can call only:
 
 ```java
 line.setOrder(orderB);
 em.flush();
 ```
 
-Sau flush:
-- DB FK có thể đã đổi sang Order B.
-- `orderA.getLines()` trong memory có thể vẫn chứa line.
-- `orderB.getLines()` có thể chưa chứa line.
+After flush:
+- The DB FK may have switched to Order B.
+- `orderA.getLines()` in memory may still contain `line`.
+- `orderB.getLines()` may not contain `line` yet.
 
-Sau `em.clear()`/EntityManager mới, collections sẽ được load theo FK mới (nếu mapping/filter không thay đổi).
+After `em.clear()`/a fresh `EntityManager`, collections will load according to the new FK (assuming mappings/filters do not change).
 
-Test này cho thấy hai invariant khác nhau:
-1. Owning-side write đúng.
-2. Object graph hai chiều đồng bộ.
+This test demonstrates two distinct invariants:
+1. Owning-side writes are right.
+2. Bidirectional object graphs stay synchronized.
 
-Production code nên giữ cả hai bằng helper method, không chỉ dựa vào việc DB cuối cùng đúng.
+Production code should preserve both via helper methods rather than relying only on the DB eventually being right.
 
-## 24. Test chuyển child giữa hai parents
+## 24. Testing Moving a Child Between Two Parents
 
-Nếu association không dùng orphanRemoval và domain cho phép reparent:
+If the association does not use `orphanRemoval` and the domain permits reparenting:
 
 ```java
 public void moveLineTo(
@@ -955,88 +955,88 @@ public void moveLineTo(
 }
 ```
 
-Đây chỉ là phác thảo; các helper nội bộ phải tránh orphan semantics ngoài ý muốn và cần quản lý hai aggregate theo transaction boundary phù hợp.
+This is only a sketch; internal helpers must avoid unintended orphan semantics and manage both aggregates within an appropriate transaction boundary.
 
 Test:
-1. Tạo Order A, Order B và Line X thuộc A.
+1. Create Order A, Order B, and Line X belonging to A.
 2. Commit.
-3. Load cả ba trong context mới.
-4. Gọi move operation.
+3. Load all three in a fresh context.
+4. Call the move operation.
 5. Flush/commit.
 6. Reload.
-7. Assert FK trỏ B.
-8. Assert A không còn X.
-9. Assert B có X.
-10. Assert không có duplicate rows.
+7. Assert the FK points to B.
+8. Assert A no longer has X.
+9. Assert B has X.
+10. Assert no duplicate rows exist.
 
-Nếu child ID chứa `orderId` bằng `@MapsId`, không dùng workflow UPDATE FK đơn giản vì parent change có thể đổi primary key.
+If the child ID includes `orderId` via `@MapsId`, do not use a simple FK `UPDATE` workflow because changing the parent can change the primary key.
 
-## 25. Test `@ManyToMany` join-table ownership
+## 25. Testing `@ManyToMany` Join-Table Ownership
 
-Giả sử `Student.courses` là owner. Test:
-1. Persist Student và Course.
-2. Gọi helper `student.enroll(course)` cập nhật cả hai collections.
+Suppose `Student.courses` is the owner. Test:
+1. Persist `Student` and `Course`.
+2. Call `student.enroll(course)` updating both collections.
 3. Flush/commit.
 4. Query `student_courses`.
-5. Reload cả Student và Course.
-6. Assert cả hai sides đều chứa đối tượng còn lại.
+5. Reload both `Student` and `Course`.
+6. Assert both sides contain the other object.
 
-Sau đó tạo một test âm có chủ đích: chỉ sửa `course.students` inverse collection. Join table không nên được kỳ vọng thay đổi.
+Then write a deliberate negative test: mutate only the inverse `course.students` collection. The join table should not be expected to change.
 
-Không assert chỉ `course.getStudents().contains(student)` trong context đã sửa collection; đó là assertion trên memory state, không phải database membership.
+Do not assert only `course.getStudents().contains(student)` in the same context where the collection was mutated; that checks in-memory state, not database membership.
 
-## 26. Test `@OneToOne` owning side và unique constraint
+## 26. Testing `@OneToOne` Owning Side and Unique Constraints
 
-Với `UserProfile.account` là owner:
-- Set `account.profile` nhưng bỏ qua `profile.account`: FK không được ghi như mong muốn.
-- Set `profile.account` nhưng không đồng bộ `account.profile`: FK có thể đúng nhưng object graph stale.
-- Dùng helper đồng bộ cả hai.
-- Tạo hai profiles cùng account: unique constraint phải từ chối.
-- Xóa profile theo policy: kiểm tra FK/row state.
+With `UserProfile.account` as owner:
+- Setting `account.profile` while skipping `profile.account`: the FK is not written as desired.
+- Setting `profile.account` without syncing `account.profile`: the FK may be right yet the object graph is stale.
+- Using a helper syncs both.
+- Creating two profiles for the same account: the unique constraint must reject it.
+- Deleting a profile per policy: inspect FK/row state.
 
-Test unique constraint ở database, vì chỉ Java validation không chống được hai transactions cạnh tranh.
+Test the unique constraint against the database, because Java validation alone cannot prevent two concurrent transactions.
 
-## 27. Flush, commit và transaction rollback
+## 27. Flush, Commit, and Transaction Rollback
 
-Association update thường được gửi SQL tại flush:
+Association updates usually send SQL on flush:
 - explicit `em.flush()`.
-- auto-flush trước query phù hợp.
-- flush khi transaction commit.
+- auto-flush before relevant queries.
+- flush on transaction commit.
 
-Nhưng flush không phải commit. Nếu:
+However, flush is not commit. If:
 1. `line.setOrder(orderB)`.
-2. `em.flush()` phát UPDATE FK.
-3. Code ném exception.
-4. Transaction rollback.
+2. `em.flush()` emits the FK UPDATE.
+3. Code throws an exception.
+4. The transaction rolls back.
 
-thì database committed state vẫn có thể là Order A.
+then the committed database state can still be Order A.
 
-Test cần phân biệt:
-- SQL update đã được phát.
-- FK thay đổi trong transaction hiện tại.
-- Transaction commit thành công.
-- Transaction khác nhìn thấy FK mới.
+Tests must distinguish:
+- SQL update was emitted.
+- FK changed within the current transaction.
+- Transaction committed successfully.
+- Another transaction sees the new FK.
 
-Không kiểm tra bằng một dòng SQL log rồi kết luận liên kết đã được đổi bền vững.
+Do not inspect a single SQL log line and conclude the association was durably updated.
 
-## 28. `clear()` và EntityManager mới khác nhau thế nào?
+## 28. How Do `clear()` and a Fresh EntityManager Differ?
 
 `em.clear()`:
-- Detach mọi managed entities trong Persistence Context hiện tại.
-- Buộc lần truy cập sau cần load lại nếu transaction/context vẫn hoạt động.
-- Không commit transaction.
-- Không tạo connection hoặc transaction mới.
+- Detaches all managed entities in the current Persistence Context.
+- Forces subsequent accesses to reload if the transaction/context is still active.
+- Does not commit the transaction.
+- Does not create a new connection or transaction.
 
-EntityManager mới:
-- Có Persistence Context mới.
-- Khi kết hợp transaction mới, phù hợp để xác nhận committed state.
-- Tránh nhầm lẫn do L1 cache cũ.
+Fresh `EntityManager`:
+- Has a new Persistence Context.
+- When combined with a new transaction, is suitable for verifying committed state.
+- Avoids confusion from stale L1 cache.
 
-Với test association, ưu tiên commit transaction rồi dùng EntityManager mới để xác minh FK và collections.
+For association tests, prefer committing the transaction and then opening a fresh `EntityManager` to verify FKs and collections.
 
-## 29. Bulk JPQL/native SQL không đồng bộ object graph tự động
+## 29. Bulk JPQL/Native SQL Does Not Synchronize the Object Graph Automatically
 
-Ví dụ:
+Example:
 
 ```java
 em.createQuery("""
@@ -1049,48 +1049,48 @@ em.createQuery("""
     .executeUpdate();
 ```
 
-Bulk DML đi theo đường query execution, không cập nhật từng managed entity đang có trong Persistence Context theo dirty checking thông thường.
+Bulk DML takes the query execution path and does not update individual managed entities sitting in the Persistence Context via standard dirty checking.
 
-Nếu `line`, `orderA` hoặc `orderB` đã managed:
-- Field/collection có thể stale.
-- Entity callbacks không chạy như per-entity mutation.
-- Envers không nhất thiết ghi lịch sử từng row như managed updates.
-- Cần clear/refresh phù hợp sau bulk operation.
-- Native SQL còn cần tự giữ FK, tenant, version và cache semantics.
+If `line`, `orderA`, or `orderB` are already managed:
+- Fields/collections can become stale.
+- Entity callbacks do not run like per-entity mutations.
+- Envers does not necessarily record per-row history like managed updates.
+- Appropriate `clear`/refresh is needed after bulk operations.
+- Native SQL also requires maintaining FK, tenant, version, and cache semantics manually.
 
-Khi có thể, dùng managed entity và helper method cho một association update thông thường. Dùng bulk DML khi có lý do rõ và quản lý state sau đó.
+When possible, use managed entities and helper methods for ordinary association updates. Use bulk DML when there is a clear reason and manage state afterward.
 
-## 30. Association update với optimistic locking
+## 30. Association Updates with Optimistic Locking
 
-Nếu child có:
+If the child has:
 
 ```java
 @Version
 private long version;
 ```
 
-Hibernate có thể phát UPDATE với version predicate. Nếu transaction khác đã thay đổi child, thao tác chuyển parent có thể gặp optimistic locking failure.
+Hibernate can emit an `UPDATE` with a version predicate. If another transaction has modified the child, moving the parent can hit an optimistic locking failure.
 
-Test concurrency:
-1. T1 và T2 cùng load Line X với version 4.
-2. T1 chuyển X sang Order B và commit, version tăng.
-3. T2 chuyển X sang Order C với version cũ.
-4. T2 flush/commit và nhận optimistic locking conflict.
-5. Reload trong context mới, xác nhận X vẫn thuộc B.
+Concurrency test:
+1. T1 and T2 both load Line X at version 4.
+2. T1 moves X to Order B and commits, incrementing version.
+3. T2 moves X to Order C with the old version.
+4. T2 flushes/commits and receives an optimistic locking conflict.
+5. Reload in a fresh context and confirm X still belongs to B.
 
-Nếu chỉ parent có `@Version`, đừng mặc định child FK update tự kiểm tra parent version. Version bảo vệ entity được versioning theo mapping; test aggregate concurrency contract riêng.
+If only the parent has `@Version`, do not assume child FK updates automatically check the parent version. Versioning protects the versioned entity per mapping; test aggregate concurrency contracts separately.
 
-## 31. Constraint database là lớp bảo vệ cuối
+## 31. Database Constraints Are the Final Safeguard
 
-Một association mapping đúng vẫn cần DDL đúng:
-- FK đảm bảo target tồn tại.
-- NOT NULL nếu association bắt buộc.
-- UNIQUE cho one-to-one.
-- Composite FK cho tenant-aware references.
-- Join-table composite/unique key để ngăn duplicate membership.
-- Index trên FK cho joins và deletes phù hợp workload.
+Even a right association mapping needs right DDL:
+- FKs ensure targets exist.
+- `NOT NULL` when the association is required.
+- `UNIQUE` for one-to-one.
+- Composite FKs for tenant-aware references.
+- Join-table composite/unique keys to prevent duplicate membership.
+- Indexes on FKs for joins and deletes suited to workload.
 
-Ví dụ join table:
+Join-table example:
 
 ```sql
 CREATE TABLE student_courses (
@@ -1102,27 +1102,27 @@ CREATE TABLE student_courses (
 );
 ```
 
-Hibernate annotations không thay thế migrations/constraints. Raw SQL hoặc một ứng dụng khác có thể ghi vào cùng database; DB constraints phải bảo vệ invariant độc lập với ORM.
+Hibernate annotations do not replace migrations/constraints. Raw SQL or other applications may write to the same database; DB constraints must protect invariants independently of the ORM.
 
-## 32. Trường hợp FK nullable và non-nullable
+## 32. Nullable vs. Non-Nullable FK Cases
 
-Nếu `order_id NOT NULL`, child không thể tồn tại độc lập. Test cần xác nhận:
-- Persist child thiếu parent bị từ chối.
-- Xóa association không được phép nếu domain yêu cầu parent.
-- `optional=false` và `nullable=false` khớp business/schema semantics.
-- Reparenting có transaction hợp lệ.
+If `order_id NOT NULL`, the child cannot exist independently. Tests should verify:
+- Persisting a child missing a parent is rejected.
+- Clearing the association is disallowed if the domain requires a parent.
+- `optional=false` and `nullable=false` match business/schema semantics.
+- Reparenting occurs inside a valid transaction.
 
-Nếu FK nullable:
-- `line.order = null` có thể là trạng thái hợp lệ.
-- Nhưng domain cần định nghĩa child có thể orphan thật hay không.
-- `orphanRemoval` có thể xóa child thay vì giữ FK null.
-- Query/report phải xử lý rows không có parent.
+If the FK is nullable:
+- `line.order = null` can be a valid state.
+- However, the domain must define whether a child can genuinely become an orphan.
+- `orphanRemoval` may delete the child instead of leaving the FK `null`.
+- Queries/reports must handle rows without parents.
 
-`optional=false` là mapping-level requirement; database `NOT NULL` là enforcement ở DB. Nên đồng bộ cả hai khi quan hệ bắt buộc.
+`optional=false` is a mapping-level requirement; database `NOT NULL` is DB-level enforcement. Align both when a relationship is mandatory.
 
-## 33. Composite FK và quan hệ nhiều tenant
+## 33. Composite FKs and Multi-Tenant Relationships
 
-Giả sử Customer có PK `(tenant_id, customer_no)`. Order tham chiếu bằng cả hai columns. Nếu code chỉ đổi `order.customer` inverse property hoặc chỉ đổi `customerNo` scalar read-only, FK composite có thể vẫn cũ hoặc không nhất quán.
+Suppose `Customer` has PK `(tenant_id, customer_no)`. `Order` references it using both columns. If code changes only an inverse `order.customer` property or changes only a read-only `customerNo` scalar, the composite FK can stay old or become inconsistent.
 
 Mapping:
 
@@ -1141,36 +1141,36 @@ Mapping:
 private Customer customer;
 ```
 
-Owning association là `order.customer`. Khi chuyển customer, thay association đó; không chỉ thay một component của composite FK.
+The owning association is `order.customer`. When switching customers, replace that association; do not mutate only one component of a composite FK.
 
-Test hai tenants có cùng `customer_no` để chứng minh DB không cho cross-tenant reference. Nếu `tenant_id` cũng được map thành scalar field trên Order, tránh hai writable mappings cùng điều khiển một column; dùng `insertable=false, updatable=false` cho read-only view hoặc một mapping ownership rõ ràng.
+Test two tenants sharing the same `customer_no` to prove the DB prevents cross-tenant references. If `tenant_id` is also mapped as a scalar field on `Order`, avoid two writable mappings controlling the same column; use `insertable=false, updatable=false` for the read-only view or maintain one clear mapping owner.
 
-## 34. Vì sao query thấy kết quả khác sau khi sửa association?
+## 34. Why Do Queries Return Different Results After Modifying an Association?
 
-Có thể do:
-- Chỉ inverse collection đổi trong memory.
-- Owning side đổi nhưng inverse collection stale.
-- Entity đã được load trong L1 cache.
-- Query chạy trước auto-flush theo flush mode/configuration.
-- Bulk/native SQL thay DB nhưng không đồng bộ managed state.
-- Transaction rollback.
-- Đang đọc replica hoặc datasource khác.
-- Filter/tenant/soft-delete predicate ẩn target.
+Possible causes:
+- Only the inverse collection changed in memory.
+- The owning side changed yet the inverse collection is stale.
+- The entity was already loaded in the L1 cache.
+- The query ran before auto-flush per flush mode/configuration.
+- Bulk/native SQL altered the DB without synchronizing managed state.
+- The transaction rolled back.
+- Reading from a replica or different datasource.
+- A filter/tenant/soft-delete predicate hides the target.
 
-Khi debug, kiểm tra theo thứ tự:
-1. Đọc mapping và xác định owner.
-2. Xem giá trị owning property trước flush.
-3. Gọi flush và xem SQL/exception.
-4. Query FK bằng SQL trong cùng transaction để biết state tại DB transaction.
+When debugging, check in order:
+1. Read the mapping and identify the owner.
+2. Inspect the owning property's value before flush.
+3. Call flush and inspect SQL/exceptions.
+4. Query the FK via SQL in the same transaction to see the state inside the DB transaction.
 5. Commit.
-6. Mở EntityManager mới và reload hai phía.
-7. Xác nhận datasource/schema/tenant.
+6. Open a fresh `EntityManager` and reload both sides.
+7. Confirm datasource/schema/tenant.
 
-Đừng bắt đầu bằng cách thêm cascade hoặc gọi `refresh()` ngẫu nhiên; những thao tác đó không sửa sai ownership mapping.
+Do not start by adding cascade or calling `refresh()` randomly; those operations do not fix association ownership mistakes.
 
-## 35. Một bộ helper methods nên định nghĩa invariant rõ
+## 35. A Set of Helper Methods Should Define Clear Invariants
 
-Một aggregate có thể cung cấp:
+An aggregate can expose:
 
 ```java
 public void addLine(OrderLine line) { ... }
@@ -1180,21 +1180,21 @@ public void removeLine(OrderLine line) { ... }
 public boolean containsLine(OrderLine line) { ... }
 ```
 
-Các invariant nên xác định:
-- Child có được thuộc nhiều parents không?
-- Có cho reparent không?
-- Child đã persistent có được chuyển parent không?
-- Xóa khỏi collection là physical delete, soft delete hay detach?
-- FK nullable hay bắt buộc?
-- Có orphanRemoval không?
-- Parent/child có shared lifecycle không?
-- Có version/tenant constraints không?
+Invariants should define:
+- Can a child belong to multiple parents?
+- Is reparenting allowed?
+- Can an already-persistent child change parents?
+- Is removing from the collection a physical delete, soft delete, or detach?
+- Is the FK nullable or mandatory?
+- Is `orphanRemoval` enabled?
+- Do parent and child share a lifecycle?
+- Are there version/tenant constraints?
 
-Method name nên phản ánh nghiệp vụ. `removeLine()` có thể nghĩa “hủy dòng” chứ không nhất thiết là “đặt FK null”. Nếu cần deactivate/soft-delete, hãy có method riêng với semantics rõ.
+Method names should reflect business semantics. `removeLine()` might mean "cancel line" rather than "set FK to null." If deactivate/soft-delete is needed, provide a dedicated method with clear semantics.
 
-## 36. Không để mutable collection phá invariant
+## 36. Do Not Let Mutable Collections Break Invariants
 
-Nếu getter trả collection mutable:
+If a getter returns a mutable collection:
 
 ```java
 public List<OrderLine> getLines() {
@@ -1202,7 +1202,7 @@ public List<OrderLine> getLines() {
 }
 ```
 
-bất kỳ caller nào cũng có thể:
+any caller can do:
 
 ```java
 order.getLines().add(line);
@@ -1210,9 +1210,9 @@ order.getLines().clear();
 order.getLines().remove(line);
 ```
 
-mà bỏ qua helper. Với bidirectional association, đây là nguồn lỗi thường gặp.
+and bypass the helper. For bidirectional associations, this is a common source of bugs.
 
-Có thể trả read-only view:
+You can return a read-only view:
 
 ```java
 public List<OrderLine> getLines() {
@@ -1220,13 +1220,13 @@ public List<OrderLine> getLines() {
 }
 ```
 
-hoặc dùng DTO/read-only accessor. Hibernate vẫn quản lý collection field nội bộ theo mapping.
+or use DTOs/read-only accessors. Hibernate still manages the internal collection field per mapping.
 
-Không thay collection field trực tiếp bằng một collection mới tùy tiện sau khi entity đã managed; Hibernate dùng persistent collection wrappers để theo dõi changes.
+Do not replace the collection field directly with a new collection instance arbitrarily once the entity is managed; Hibernate uses persistent collection wrappers to track changes.
 
-## 37. Test cả state trước và sau reload
+## 37. Test State Both Before and After Reload
 
-Một bộ assertions tốt cho quan hệ bidirectional:
+A good set of assertions for bidirectional relationships:
 
 ```java
 assertSame(orderB, line.getOrder());
@@ -1234,9 +1234,9 @@ assertTrue(orderB.getLines().contains(line));
 assertFalse(orderA.getLines().contains(line));
 ```
 
-Đây là assertions trong memory ngay sau helper.
+These are in-memory assertions immediately after the helper.
 
-Sau commit, reload trong context mới và assert lại:
+After commit, reload in a fresh context and assert again:
 
 ```java
 assertEquals(orderBId, reloadedLine.getOrder().getId());
@@ -1250,202 +1250,202 @@ assertFalse(
 );
 ```
 
-Hai nhóm kiểm tra trả lời hai câu hỏi khác nhau:
-- Helper có giữ object graph nhất quán không?
-- ORM có ghi association đúng vào database không?
+These two sets of checks answer two different questions:
+- Does the helper keep the object graph consistent?
+- Does the ORM persist the association accurately to the database?
 
-## 38. Những lỗi thường gặp và cách xử lý
+## 38. Common Pitfalls and How to Fix Them
 
-| Triệu chứng | Nguyên nhân | Hướng xử lý |
+| Symptom | Cause | Fix |
 | --- | --- | --- |
-| Child xuất hiện trong parent collection nhưng FK không đổi | Chỉ sửa inverse side | Cập nhật owning property |
-| Child mới bị lỗi NOT NULL khi flush | `ManyToOne` owning field vẫn null | Set child parent qua helper trước persist |
-| FK đổi nhưng collection cũ vẫn chứa child | Chỉ sửa owning side | Đồng bộ cả hai phía |
-| Parent mới không thấy child trong memory | Inverse collection chưa được cập nhật | Helper cập nhật parent collection |
-| Thêm `CascadeType.ALL` nhưng FK vẫn cũ | Cascade không quyết định ownership | Sửa association owner |
-| `mappedBy` bootstrap lỗi | Trỏ tới tên column hoặc field sai | Dùng tên persistent attribute |
-| `@OneToOne` FK không đổi | Chỉ sửa inverse property | Set owning side có `@JoinColumn` |
-| `@ManyToMany` không tạo join row | Chỉ sửa collection inverse | Cập nhật collection owning side |
-| `@OneToMany` không có `mappedBy` nhưng bị kết luận inverse | Bỏ qua `@JoinColumn`/`@JoinTable` mapping | Đọc association mapping đầy đủ |
-| `orphanRemoval` xóa child khi move | Child bị coi là orphan ở parent cũ | Thiết kế move riêng hoặc thay lifecycle mapping |
-| `merge()` không đổi như mong đợi | Detached graph inconsistent hoặc bỏ qua object trả về | Đồng bộ graph, dùng managed result |
-| `clear()` không làm transaction commit | Nhầm detach với commit | Commit và mở transaction mới |
-| Native UPDATE đúng nhưng entity stale | Bulk SQL bypass Persistence Context | Clear/refresh sau khi xử lý transaction |
-| FK sai tenant | Composite FK thiếu tenant component | Dùng composite FK và test cross-tenant |
-| Duplicate many-to-many rows | Join table thiếu PK/UNIQUE | Thêm constraint `(owner_id,target_id)` |
-| `find()` vẫn trả association cũ | L1/L2 cache hoặc transaction snapshot | Context mới, kiểm tra cache/datasource |
-| UPDATE không chạy ngay sau setter | Hibernate trì hoãn tới flush | Flush ở điểm test phù hợp |
-| FK update rollback | Transaction thất bại sau flush | Verify committed state sau rollback |
-| Parent remove không xóa child | Cascade/remove policy không phù hợp | Xác định ORM cascade hay DB FK action |
-| DB cascade xóa child nhưng callback không chạy | Database tự cascade ngoài ORM | Không dựa Java lifecycle callback |
-| `@MapsId` child đổi parent gây lỗi | Parent ID là một phần primary key | Không mutate persistent identity |
+| Child appears in parent collection yet FK does not change | Only inverse side modified | Update owning property |
+| New child fails `NOT NULL` on flush | `ManyToOne` owning field still `null` | Set child parent via helper before persist |
+| FK changes yet old collection still holds child | Only owning side modified | Sync both sides |
+| New parent does not see child in memory | Inverse collection not updated | Helper updates parent collection |
+| Added `CascadeType.ALL` yet FK stays old | Cascade does not determine ownership | Update association owner |
+| `mappedBy` bootstrap error | Points to column name or wrong field | Use persistent attribute name |
+| `@OneToOne` FK unchanged | Only inverse property modified | Set owning side having `@JoinColumn` |
+| `@ManyToMany` inserts no join row | Only inverse collection modified | Update owning-side collection |
+| `@OneToMany` without `mappedBy` assumed inverse | Overlooked `@JoinColumn`/`@JoinTable` mapping | Read full association mapping |
+| `orphanRemoval` deletes child during move | Child treated as orphan on old parent | Design dedicated move or change lifecycle mapping |
+| `merge()` does not update as expected | Inconsistent detached graph or ignored return value | Sync graph, use managed result |
+| `clear()` does not commit transaction | Confused detach with commit | Commit and open new transaction |
+| Native UPDATE right yet entities stale | Bulk SQL bypasses Persistence Context | Clear/refresh per transaction boundary |
+| Wrong-tenant FK | Composite FK missing tenant component | Use composite FK and test cross-tenant |
+| Duplicate many-to-many rows | Join table lacks PK/UNIQUE | Add `(owner_id, target_id)` constraint |
+| `find()` still returns old association | L1/L2 cache or transaction snapshot | Fresh context, inspect cache/datasource |
+| UPDATE does not run right after setter | Hibernate defers until flush | Flush at appropriate test point |
+| FK update rolled back | Transaction failed after flush | Verify committed state after rollback |
+| Parent remove does not delete child | Cascade/remove policy mismatch | Clarify ORM cascade vs. DB FK action |
+| DB cascade deletes child yet callback skips | Database cascades outside ORM | Do not rely on Java lifecycle callbacks |
+| `@MapsId` child changing parent errors | Parent ID is part of primary key | Do not mutate persistent identity |
 
-## 39. Quy trình chẩn đoán lỗi “sửa collection nhưng FK không đổi”
+## 39. Diagnostic Process for "Updated Collection Yet FK Did Not Change"
 
-**Bước 1 — Xác định cột lưu quan hệ.** FK nằm ở bảng child hay association nằm trong join table?
+**Step 1 — Identify the column storing the link.** Does the FK live on the child table or is the association in a join table?
 
-**Bước 2 — Đọc annotation.** Có `mappedBy` không? `@JoinColumn`/`@JoinTable` nằm ở property nào?
+**Step 2 — Read annotations.** Is `mappedBy` present? Which property holds `@JoinColumn`/`@JoinTable`?
 
-**Bước 3 — Xác định owning side.** Property nào thực sự điều khiển FK/join table?
+**Step 3 — Identify the owning side.** Which property actually controls the FK/join table?
 
-**Bước 4 — Kiểm tra giá trị owning property.** Child có đang trỏ tới parent mong muốn không?
+**Step 4 — Inspect the owning property's value.** Does the child point to the intended parent?
 
-**Bước 5 — Kiểm tra helper.** Method add/remove có đồng bộ cả hai sides Java không?
+**Step 5 — Inspect helpers.** Do add/remove methods synchronize both Java sides?
 
-**Bước 6 — Tách cascade.** Cascade chỉ truyền lifecycle operation; không dùng nó để thay ownership.
+**Step 6 — Separate cascade.** Cascade only propagates lifecycle operations; do not use it to replace ownership.
 
-**Bước 7 — Flush.** Xác nhận Hibernate phát SQL hay có constraint/optimistic-lock exception.
+**Step 7 — Flush.** Confirm whether Hibernate emits SQL or raises a constraint/optimistic-lock exception.
 
-**Bước 8 — Kiểm tra DB transaction.** Query FK/join table bằng connection phù hợp.
+**Step 8 — Inspect the DB transaction.** Query the FK/join table using an appropriate connection.
 
-**Bước 9 — Commit và reload.** Dùng EntityManager mới để xác nhận committed relationship.
+**Step 9 — Commit and reload.** Use a fresh `EntityManager` to confirm the committed relationship.
 
-**Bước 10 — Kiểm tra edge cases.** Orphan removal, reparenting, composite FK, soft delete, tenant và cache.
+**Step 10 — Check edge cases.** Orphan removal, reparenting, composite FKs, soft delete, tenant, and caches.
 
-## 40. Bài tập tình huống
+## 40. Scenario Exercises
 
-### Bài 1 — `mappedBy`
+### Exercise 1 — `mappedBy`
 
-`PurchaseOrder.lines` khai báo `mappedBy = "order"`. Field nào điều khiển `order_id`?
+`PurchaseOrder.lines` declares `mappedBy = "order"`. Which field controls `order_id`?
 
-**Đáp án:** `OrderLine.order`, phía `@ManyToOne` owning side.
+**Answer:** `OrderLine.order`, the `@ManyToOne` owning side.
 
-### Bài 2 — Chỉ sửa collection
+### Exercise 2 — Mutating only the collection
 
-Code `orderB.getLines().add(line)` nhưng `line.getOrder()` vẫn là orderA. FK sẽ trỏ đâu sau flush?
+Code executes `orderB.getLines().add(line)` while `line.getOrder()` is still `orderA`. Where will the FK point after flush?
 
-**Đáp án:** Theo owning side `line.order`, vẫn là orderA; inverse collection không tự đổi FK.
+**Answer:** According to the owning side `line.order`, still `orderA`; the inverse collection does not change the FK on its own.
 
-### Bài 3 — Chỉ sửa child reference
+### Exercise 3 — Mutating only the child reference
 
-`line.setOrder(orderB)` đã flush thành công. Vì sao `orderA.getLines()` có thể vẫn chứa line?
+`line.setOrder(orderB)` flushed successfully. Why might `orderA.getLines()` still contain `line`?
 
-**Đáp án:** Collection inverse đã load trong Persistence Context chưa được helper đồng bộ.
+**Answer:** The inverse collection already loaded in the Persistence Context was not synchronized by a helper.
 
-### Bài 4 — Cascade ALL
+### Exercise 4 — Cascade ALL
 
-Thêm `CascadeType.ALL` vào parent collection có sửa lỗi chỉ cập nhật inverse side không?
+Does adding `CascadeType.ALL` to the parent collection fix updating only the inverse side?
 
-**Đáp án:** Không. Cascade điều khiển lifecycle propagation, không đổi property ownership.
+**Answer:** No. Cascade controls lifecycle propagation, not property ownership.
 
-### Bài 5 — New child
+### Exercise 5 — New child
 
-Parent có `cascade=PERSIST`; thêm child mới vào inverse collection nhưng child parent vẫn null. Có chắc FK được gán không?
+The parent has `cascade=PERSIST`; a new child is added to the inverse collection while the child's parent remains `null`. Is the FK guaranteed to be populated?
 
-**Đáp án:** Không. Cascade có thể persist child nhưng không tự suy ra owning reference; FK có thể null và bị constraint từ chối.
+**Answer:** No. Cascade can persist the child yet does not infer the owning reference; the FK may be `null` and rejected by constraints.
 
-### Bài 6 — `mappedBy` value
+### Exercise 6 — `mappedBy` value
 
-Database column là `order_id`, child property là `purchaseOrder`. Giá trị `mappedBy` nên là gì?
+The database column is `order_id`, and the child property is `purchaseOrder`. What should `mappedBy` be?
 
-**Đáp án:** `purchaseOrder`, tên persistent Java attribute.
+**Answer:** `purchaseOrder`, the persistent Java attribute name.
 
-### Bài 7 — OneToOne
+### Exercise 7 — OneToOne
 
-`UserAccount.profile` dùng `mappedBy="account"`, `UserProfile.account` dùng `@JoinColumn`. Bên nào owner?
+`UserAccount.profile` uses `mappedBy="account"`, and `UserProfile.account` uses `@JoinColumn`. Which side is the owner?
 
-**Đáp án:** `UserProfile.account`.
+**Answer:** `UserProfile.account`.
 
-### Bài 8 — ManyToMany
+### Exercise 8 — ManyToMany
 
-`Course.students` dùng `mappedBy="courses"`, `Student.courses` khai báo `@JoinTable`. Bên nào ghi membership?
+`Course.students` uses `mappedBy="courses"`, and `Student.courses` declares `@JoinTable`. Which side writes membership?
 
-**Đáp án:** `Student.courses`.
+**Answer:** `Student.courses`.
 
-### Bài 9 — Unidirectional OneToMany
+### Exercise 9 — Unidirectional OneToMany
 
-`@OneToMany` không có `mappedBy`, khai báo `@JoinColumn` trên parent. Có thể gọi nó là inverse side như bidirectional mapping không?
+`@OneToMany` has no `mappedBy` and declares `@JoinColumn` on the parent. Can it be called an inverse side like in a bidirectional mapping?
 
-**Đáp án:** Không. Parent collection sở hữu association trong mapping unidirectional này.
+**Answer:** No. The parent collection owns the association in this unidirectional mapping.
 
-### Bài 10 — Orphan removal
+### Exercise 10 — Orphan removal
 
-Remove child khỏi collection có `orphanRemoval=true`. Có phải đây là cách an toàn để chuyển child sang parent khác không?
+Removing a child from a collection with `orphanRemoval=true`. Is this a safe way to move a child to another parent?
 
-**Đáp án:** Không mặc định. Child có thể bị coi là orphan và bị remove; cần move workflow/mapping riêng.
+**Answer:** Not by default. The child may be treated as an orphan and removed; a dedicated move workflow/mapping is needed.
 
-### Bài 11 — Merge
+### Exercise 11 — Merge
 
-`em.merge(detachedOrder)` trả về object nào cần tiếp tục thao tác?
+`em.merge(detachedOrder)` returns which object for continued manipulation?
 
-**Đáp án:** Object managed được trả về; object truyền vào vẫn detached.
+**Answer:** The returned managed object; the passed-in object remains detached.
 
-### Bài 12 — Read-only scalar FK
+### Exercise 12 — Read-only scalar FK
 
-`orderId` được map `insertable=false, updatable=false`, association `order` ghi cùng column. Gán `orderId` có cập nhật FK không?
+`orderId` is mapped `insertable=false, updatable=false`, while the `order` association writes the same column. Does setting `orderId` update the FK?
 
-**Đáp án:** Không. Association owning mapping mới điều khiển ghi.
+**Answer:** No. The owning association mapping controls writes.
 
-### Bài 13 — Flush
+### Exercise 13 — Flush
 
-`line.setOrder(orderB); em.flush();` rồi rollback. FK có đổi bền vững không?
+`line.setOrder(orderB); em.flush();` followed by rollback. Does the FK change durably?
 
-**Đáp án:** Không nếu rollback thành công; flush không phải commit.
+**Answer:** No if rollback succeeds; flush is not commit.
 
-### Bài 14 — Clear
+### Exercise 14 — Clear
 
-Gọi `em.clear()` sau UPDATE association có tương đương commit không?
+Does calling `em.clear()` after an association UPDATE equate to committing?
 
-**Đáp án:** Không. Nó chỉ detach managed entities.
+**Answer:** No. It only detaches managed entities.
 
-### Bài 15 — Native SQL
+### Exercise 15 — Native SQL
 
-JDBC đổi `order_id`, nhưng Java collection vẫn cũ. Vì sao?
+JDBC updates `order_id`, yet the Java collection still shows old data. Why?
 
-**Đáp án:** Native/JDBC update không đồng bộ Persistence Context; cần clear/refresh/reload theo transaction boundary.
+**Answer:** Native/JDBC updates do not synchronize the Persistence Context; clear/refresh/reload per transaction boundary.
 
-### Bài 16 — Composite FK
+### Exercise 16 — Composite FK
 
-Order tham chiếu Customer bằng `(tenant_id, customer_no)`. Chỉ đổi `customerNo` scalar có đủ không?
+`Order` references `Customer` by `(tenant_id, customer_no)`. Is changing only the `customerNo` scalar enough?
 
-**Đáp án:** Không. Cập nhật owning association và giữ cả hai components nhất quán.
+**Answer:** No. Update the owning association and keep both components consistent.
 
-### Bài 17 — Shared many-to-many
+### Exercise 17 — Shared many-to-many
 
-Xóa Student có nên cascade REMOVE tới Course không?
+Should deleting a `Student` cascade `REMOVE` to `Course`?
 
-**Đáp án:** Thường không; chỉ xóa membership row, Course có lifecycle độc lập.
+**Answer:** Usually no; delete only membership rows, as `Course` has an independent lifecycle.
 
-### Bài 18 — FK NOT NULL
+### Exercise 18 — FK NOT NULL
 
-Child không có parent và FK NOT NULL. Lỗi thường xuất hiện ở đâu?
+A child has no parent and the FK is `NOT NULL`. Where does the error usually surface?
 
-**Đáp án:** Khi INSERT/UPDATE được thực thi, thường tại flush hoặc commit tùy timing/constraint semantics.
+**Answer:** When INSERT/UPDATE executes, typically at flush or commit depending on timing/constraint semantics.
 
-### Bài 19 — Version
+### Exercise 19 — Version
 
-Hai transactions cùng chuyển một child sang hai parents khác nhau. `@Version` giúp gì?
+Two transactions concurrently move the same child to two different parents. How does `@Version` help?
 
-**Đáp án:** Có thể phát hiện stale update trên child nếu child được versioning và update qua ORM; cần test hai transactions thực.
+**Answer:** It can detect stale updates on the child if the child is versioned and updated through the ORM; test with two real transactions.
 
-### Bài 20 — Kiểm chứng đúng
+### Exercise 20 — Proper verification
 
-Sau khi helper chạy, assertion nào chứng minh DB relationship đã đúng?
+After a helper runs, which assertion proves the DB relationship is right?
 
-**Đáp án:** Commit rồi mở EntityManager mới, reload child/parents và xác nhận FK/collections; có thể kiểm tra FK bằng SQL trực tiếp.
+**Answer:** Commit and open a fresh `EntityManager`, reload the child/parents, and verify FKs/collections; you can also inspect the FK via direct SQL.
 
-## 41. Tài liệu tham khảo chính thức
+## 41. Official References
 
-- [Jakarta Persistence 3.2 Specification](https://jakarta.ee/specifications/persistence/3.2/jakarta-persistence-spec-3.2.html): owning side, inverse side, bidirectional relationships, `mappedBy`, join columns, join tables, cascade và orphan removal.
-- [Jakarta Persistence API — `OneToMany`](https://jakarta.ee/specifications/persistence/3.2/apidocs/jakarta.persistence/jakarta/persistence/onetomany): `mappedBy`, cascade và orphan-removal contract.
-- [Jakarta Persistence API — `ManyToOne`](https://jakarta.ee/specifications/persistence/3.2/apidocs/jakarta.persistence/jakarta/persistence/manytoone): many-to-one mapping và optionality.
-- [Jakarta Persistence API — `OneToOne`](https://jakarta.ee/specifications/persistence/3.2/apidocs/jakarta.persistence/jakarta/persistence/onetoone): owning/inverse mapping cho one-to-one.
-- [Jakarta Persistence API — `ManyToMany`](https://jakarta.ee/specifications/persistence/3.2/apidocs/jakarta.persistence/jakarta/persistence/manytomany): join table và `mappedBy`.
+- [Jakarta Persistence 3.2 Specification](https://jakarta.ee/specifications/persistence/3.2/jakarta-persistence-spec-3.2.html): owning side, inverse side, bidirectional relationships, `mappedBy`, join columns, join tables, cascade, and orphan removal.
+- [Jakarta Persistence API — `OneToMany`](https://jakarta.ee/specifications/persistence/3.2/apidocs/jakarta.persistence/jakarta/persistence/onetomany): `mappedBy`, cascade, and orphan-removal contract.
+- [Jakarta Persistence API — `ManyToOne`](https://jakarta.ee/specifications/persistence/3.2/apidocs/jakarta.persistence/jakarta/persistence/manytoone): many-to-one mapping and optionality.
+- [Jakarta Persistence API — `OneToOne`](https://jakarta.ee/specifications/persistence/3.2/apidocs/jakarta.persistence/jakarta/persistence/onetoone): owning/inverse mapping for one-to-one.
+- [Jakarta Persistence API — `ManyToMany`](https://jakarta.ee/specifications/persistence/3.2/apidocs/jakarta.persistence/jakarta/persistence/manytomany): join table and `mappedBy`.
 - [Jakarta Persistence API — `JoinColumn`](https://jakarta.ee/specifications/persistence/3.2/apidocs/jakarta.persistence/jakarta/persistence/joincolumn): FK column mapping.
 - [Jakarta Persistence API — `JoinTable`](https://jakarta.ee/specifications/persistence/3.2/apidocs/jakarta.persistence/jakarta/persistence/jointable): association join-table mapping.
 - [Jakarta Persistence API — `MapsId`](https://jakarta.ee/specifications/persistence/3.2/apidocs/jakarta.persistence/jakarta/persistence/mapsid): derived identity from an association.
 - [Hibernate ORM User Guide — Associations](https://docs.hibernate.org/orm/7.2/userguide/html_single/#associations): Hibernate relationship mappings and association management.
 - [Hibernate ORM User Guide — Cascading](https://docs.hibernate.org/orm/7.2/userguide/html_single/#pc-cascade): lifecycle cascade and orphan removal.
-- [Hibernate ORM User Guide — Persistence Context](https://docs.hibernate.org/orm/7.2/userguide/html_single/#pc): managed entities, dirty checking and persistence context behavior.
-- [Spring Data JPA — Persisting Entities](https://docs.spring.io/spring-data/jpa/reference/jpa/entity-persistence.html): `save`, `persist` and `merge` integration.
-- [PostgreSQL Documentation — Constraints](https://www.postgresql.org/docs/current/ddl-constraints.html): foreign keys, unique constraints and referential integrity.
+- [Hibernate ORM User Guide — Persistence Context](https://docs.hibernate.org/orm/7.2/userguide/html_single/#pc): managed entities, dirty checking, and persistence context behavior.
+- [Spring Data JPA — Persisting Entities](https://docs.spring.io/spring-data/jpa/reference/jpa/entity-persistence.html): `save`, `persist`, and `merge` integration.
+- [PostgreSQL Documentation — Constraints](https://www.postgresql.org/docs/current/ddl-constraints.html): foreign keys, unique constraints, and referential integrity.
 
-**Ghi chú phiên bản:** Association ownership và `mappedBy` là contract Jakarta Persistence, nhưng SQL shape, collection synchronization details, flush timing và một số edge cases phụ thuộc Hibernate version, mapping access strategy và DBMS. Ví dụ SQL dùng tên bảng/cột minh họa. Hãy xác nhận bằng integration tests với đúng Hibernate version, migrations và database triển khai.
+**Version note:** Association ownership and `mappedBy` are Jakarta Persistence contracts, while SQL shape, collection synchronization details, flush timing, and certain edge cases depend on Hibernate version, mapping access strategy, and DBMS. SQL examples use illustrative table/column names. Verify with integration tests against your exact Hibernate version, migrations, and target database.
 
-## Kết luận
+## Conclusion
 
-Khi quan hệ bidirectional dùng `@OneToMany(mappedBy = "order")` kết hợp `@ManyToOne`, collection ở parent là inverse side còn reference `OrderLine.order` là owning side. Chỉ thêm hoặc xóa child khỏi collection không đủ để đổi `order_id`; chỉ sửa child reference có thể ghi FK đúng nhưng để collection Java ở parent stale. Một helper method nên cập nhật cả hai phía, còn Hibernate dựa vào owning side để đồng bộ quan hệ xuống database.
+When a bidirectional relationship uses `@OneToMany(mappedBy = "order")` paired with `@ManyToOne`, the collection on the parent is the inverse side while the `OrderLine.order` reference is the owning side. Adding or removing a child solely from the collection is not enough to change `order_id`; modifying only the child reference can write the FK right while leaving the Java collection on the parent stale. A helper method should update both sides, while Hibernate relies on the owning side to synchronize the relationship to the database.
 
-Đừng dùng cascade như cách sửa ownership. `CascadeType` quyết định lifecycle operations được lan truyền; `orphanRemoval` quyết định xử lý child bị tách khỏi quan hệ sở hữu; FK và unique constraints bảo vệ dữ liệu ở database. Đồng thời, luôn đọc mapping thực tế: unidirectional `@OneToMany` có `@JoinColumn` là một trường hợp khác với bidirectional mapping dùng `mappedBy`.
+Do not use cascade as a way to fix ownership. `CascadeType` determines which lifecycle operations propagate; `orphanRemoval` determines handling of children removed from an owning relationship; FK and unique constraints protect data in the database. Also, always read the actual mapping: a unidirectional `@OneToMany` with `@JoinColumn` differs from a bidirectional mapping using `mappedBy`.
 
-Khi kiểm tra lỗi, hãy flush, commit và reload bằng Persistence Context mới; xác nhận FK hoặc join-table rows thay vì chỉ nhìn object graph đang có trong memory. Quy tắc đó giúp phát hiện sớm lỗi inverse-side updates, stale collections, cascade assumptions và các association sai tenant.
+When verifying bugs, flush, commit, and reload using a fresh Persistence Context; check the FK or join-table rows rather than looking only at the object graph in memory. That discipline catches inverse-side updates, stale collections, cascade assumptions, and cross-tenant association bugs early.

@@ -1,12 +1,12 @@
-# Ánh xạ mô hình builder và cấu hình bước tạo đối tượng
+# Mapping the Builder Pattern and Configuring Object Construction Steps
 
-Khi một lớp Java dùng Builder Pattern, đối tượng thường được tạo qua một chuỗi lời gọi như `builder().name(...).active(...).build()`. Jackson có thể sử dụng chính mô hình này để tạo object khi đọc JSON. Cách làm đặc biệt phù hợp với lớp bất biến (immutable), lớp có nhiều thuộc tính tùy chọn hoặc lớp cần kiểm tra dữ liệu trước khi được tạo hoàn chỉnh.
+When a Java class uses the Builder Pattern, instances are typically constructed through a chain of calls like `builder().name(...).active(...).build()`. Jackson can use this exact pattern to instantiate objects when reading JSON. This approach fits immutable classes, classes with many optional properties, or classes that must validate data before full instantiation.
 
-Để Jackson hiểu builder, cần chỉ rõ builder class trên kiểu đích bằng `@JsonDeserialize(builder = ...)`, sau đó mô tả quy ước tên phương thức và phương thức kết thúc bằng `@JsonPOJOBuilder`.
+For Jackson to understand a builder, specify the builder class on the target type with `@JsonDeserialize(builder = ...)`, then describe method naming conventions and the build method with `@JsonPOJOBuilder`.
 
-## 1. Vì sao cần ánh xạ builder?
+## 1. Why Map a Builder?
 
-Với JavaBean truyền thống, Jackson thường tạo object bằng constructor không tham số rồi gán từng thuộc tính qua setter hoặc field:
+With traditional JavaBeans, Jackson usually instantiates an object using a no-arg constructor and sets each property via setters or fields:
 
 ```java
 User user = new User();
@@ -14,15 +14,15 @@ user.setId(42L);
 user.setName("An");
 ```
 
-Cách này đơn giản, nhưng lớp phải cho phép trạng thái được thiết lập từng phần. Trong một số mô hình, ta muốn:
+This is simple, but the class must allow partially populated state. In some models, we want:
 
-- Các thuộc tính là `final`, không có setter công khai.
-- Object chỉ được tạo khi đã thu thập đủ dữ liệu cần thiết.
-- Kiểm tra các bất biến nghiệp vụ tại một điểm duy nhất.
-- Có nhiều thuộc tính tùy chọn mà constructor nhiều tham số sẽ khó sử dụng.
-- Tách bước thu thập dữ liệu khỏi bước tạo object cuối cùng.
+- Fields to be `final`, with no public setters.
+- The object to be created only once all required data is collected.
+- Business invariants validated at a single point.
+- Many optional properties where a multi-parameter constructor would be unwieldy.
+- Separation between the data-collection step and final object construction.
 
-Builder Pattern đáp ứng các nhu cầu đó:
+The Builder Pattern addresses these needs:
 
 ```java
 User user = User.builder()
@@ -32,35 +32,35 @@ User user = User.builder()
     .build();
 ```
 
-Tuy nhiên, Jackson không tự động suy ra mọi builder chỉ từ tên phương thức `builder()`. Ta cần cấu hình để Jackson biết lớp builder nào sẽ nhận các thuộc tính JSON và phương thức nào sẽ tạo object đích.
+However, Jackson does not automatically infer every builder merely from a `builder()` method name. You must configure Jackson so it knows which builder class receives JSON properties and which method constructs the target object.
 
-## 2. Hai annotation chính
+## 2. Two Key Annotations
 
-Hai annotation thường được dùng cùng nhau:
+Two annotations are commonly used together:
 
-| Annotation | Package trong Jackson 2.x | Vai trò |
+| Annotation | Package in Jackson 2.x | Role |
 |---|---|---|
-| `@JsonDeserialize(builder = ...)` | `com.fasterxml.jackson.databind.annotation` | Chỉ định builder class được dùng để deserialize kiểu đích |
-| `@JsonPOJOBuilder` | `com.fasterxml.jackson.databind.annotation` | Cấu hình quy ước tên mutator và tên phương thức hoàn tất builder |
+| `@JsonDeserialize(builder = ...)` | `com.fasterxml.jackson.databind.annotation` | Specifies the builder class used to deserialize the target type |
+| `@JsonPOJOBuilder` | `com.fasterxml.jackson.databind.annotation` | Configures mutator naming conventions and the builder's final build method name |
 
-Cấu trúc tổng quát:
+General structure:
 
 ```java
 @JsonDeserialize(builder = User.Builder.class)
 public class User {
-    // Trạng thái và hành vi của object đích
+    // State and behavior of the target object
 
     @JsonPOJOBuilder(withPrefix = "")
     public static class Builder {
-        // Các phương thức nhận giá trị từ JSON
+        // Methods receiving values from JSON
         public User build() {
-            // Tạo object đích
+            // Create the target object
         }
     }
 }
 ```
 
-Jackson thực hiện luồng sau:
+Jackson executes the following flow:
 
 ```text
 JSON input
@@ -69,22 +69,22 @@ JSON input
 Deserialize User
     |
     v
-Tạo User.Builder
+Instantiate User.Builder
     |
-    +--> Ánh xạ từng JSON property vào builder mutator
-    |
-    v
-Gọi phương thức build()
+    +--> Map each JSON property to a builder mutator
     |
     v
-Tạo User hoàn chỉnh
+Invoke build() method
+    |
+    v
+Complete User instance
 ```
 
-Jackson làm việc với builder trong quá trình đọc JSON. Object đích chỉ được tạo khi phương thức build được gọi.
+Jackson interacts with the builder while reading JSON. The target object is created only when the build method is invoked.
 
-## 3. Ví dụ đầy đủ với immutable class
+## 3. Complete Example with an Immutable Class
 
-Xét lớp `User` có ba thuộc tính: `id`, `name` và `active`. Các thuộc tính là `final`, constructor của lớp được giữ private và không có setter.
+Consider a `User` class with three properties: `id`, `name`, and `active`. Fields are `final`, the class constructor is private, and there are no setters.
 
 ```java
 import com.fasterxml.jackson.databind.annotation.JsonDeserialize;
@@ -152,7 +152,7 @@ public final class User {
 }
 ```
 
-Đọc JSON bằng `ObjectMapper`:
+Reading JSON with `ObjectMapper`:
 
 ```java
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -174,7 +174,7 @@ System.out.println(user.getName());
 System.out.println(user.isActive());
 ```
 
-Kết quả:
+Output:
 
 ```text
 42
@@ -182,21 +182,21 @@ An
 true
 ```
 
-Điều cần chú ý:
+Key points to note:
 
-1. `@JsonDeserialize(builder = User.Builder.class)` đặt trên lớp đích `User`. Jackson biết phải dùng `Builder` khi đọc JSON thành `User`.
-2. `Builder` là lớp lồng nhau `static`, có constructor không tham số mặc định để Jackson tạo instance.
-3. Các phương thức `id(...)`, `name(...)`, `active(...)` nhận giá trị và trả lại chính builder để hỗ trợ fluent API.
-4. `@JsonPOJOBuilder(withPrefix = "")` cho Jackson biết các phương thức không có tiền tố như `name(...)` cũng là mutator của property.
-5. `build()` trả về object `User` hoàn chỉnh. Việc kiểm tra `name` trong `build()` bảo đảm object được tạo ra thỏa mãn quy tắc mà lớp yêu cầu.
+1. `@JsonDeserialize(builder = User.Builder.class)` goes on the target class `User`. Jackson knows to use `Builder` when reading JSON into `User`.
+2. `Builder` is a `static` nested class with a default no-arg constructor so Jackson can instantiate it.
+3. The methods `id(...)`, `name(...)`, and `active(...)` receive values and return the builder itself to support a fluent API.
+4. `@JsonPOJOBuilder(withPrefix = "")` tells Jackson that unprefixed methods like `name(...)` are property mutators.
+5. `build()` returns the complete `User` object. Checking `name` inside `build()` ensures the constructed object satisfies the class's requirements.
 
-Không cần constructor không tham số hoặc setter trên `User`. Jackson tạo builder, điền dữ liệu vào builder, rồi gọi `build()`.
+No no-arg constructor or setters are needed on `User`. Jackson creates the builder, populates data into the builder, and invokes `build()`.
 
-## 4. Cấu hình tiền tố phương thức bằng withPrefix
+## 4. Configuring Method Prefixes with withPrefix
 
-`@JsonPOJOBuilder` có thuộc tính `withPrefix` để xác định tiền tố của các phương thức nhận dữ liệu.
+`@JsonPOJOBuilder` has a `withPrefix` attribute specifying the prefix of mutator methods.
 
-Mặc định, `withPrefix` là `"with"`. Do đó, builder theo kiểu:
+By default, `withPrefix` is `"with"`. Therefore, a builder written like:
 
 ```java
 public static class Builder {
@@ -216,7 +216,7 @@ public static class Builder {
 }
 ```
 
-có thể dùng annotation mặc định:
+can use the default annotation:
 
 ```java
 @JsonPOJOBuilder
@@ -225,7 +225,7 @@ public static class Builder {
 }
 ```
 
-Nếu builder dùng tiền tố `set`, khai báo:
+If the builder uses a `set` prefix, declare:
 
 ```java
 @JsonPOJOBuilder(withPrefix = "set")
@@ -246,17 +246,17 @@ public static class Builder {
 }
 ```
 
-Nếu phương thức không có tiền tố, như `id(...)` hoặc `name(...)`, dùng:
+If methods have no prefix, such as `id(...)` or `name(...)`, use:
 
 ```java
 @JsonPOJOBuilder(withPrefix = "")
 ```
 
-Giá trị `withPrefix` phải khớp với quy ước thực tế của builder. Nếu Jackson đang tìm `withName(...)` nhưng lớp chỉ có `name(...)`, property có thể không được nhận diện như mong muốn.
+The `withPrefix` value must match the builder's actual convention. If Jackson looks for `withName(...)` while the class only defines `name(...)`, the property may not be detected as intended.
 
-## 5. Cấu hình tên phương thức hoàn tất bằng buildMethodName
+## 5. Configuring the Build Method Name with buildMethodName
 
-Mặc định, Jackson gọi phương thức có tên `build` để lấy object đích. Nếu builder dùng tên khác như `create`, cần khai báo `buildMethodName`:
+By default, Jackson calls a method named `build` to obtain the target object. If the builder uses another name such as `create`, specify `buildMethodName`:
 
 ```java
 @JsonPOJOBuilder(
@@ -275,20 +275,20 @@ public static class Builder {
 }
 ```
 
-Có thể tổng hợp các cấu hình:
+Summary of configurations:
 
-| Builder convention | Cấu hình |
+| Builder Convention | Configuration |
 |---|---|
-| `withName(...)` và `build()` | `@JsonPOJOBuilder` |
-| `name(...)` và `build()` | `@JsonPOJOBuilder(withPrefix = "")` |
-| `setName(...)` và `build()` | `@JsonPOJOBuilder(withPrefix = "set")` |
-| `setName(...)` và `create()` | `@JsonPOJOBuilder(withPrefix = "set", buildMethodName = "create")` |
+| `withName(...)` and `build()` | `@JsonPOJOBuilder` |
+| `name(...)` and `build()` | `@JsonPOJOBuilder(withPrefix = "")` |
+| `setName(...)` and `build()` | `@JsonPOJOBuilder(withPrefix = "set")` |
+| `setName(...)` and `create()` | `@JsonPOJOBuilder(withPrefix = "set", buildMethodName = "create")` |
 
-Phương thức hoàn tất phải trả về đúng kiểu object mà builder chịu trách nhiệm tạo. Nếu tên hoặc kiểu trả về không khớp, quá trình deserialize có thể thất bại khi Jackson tìm hoặc gọi build method.
+The completion method must return the exact object type the builder is responsible for constructing. If the name or return type mismatches, deserialization may fail when Jackson looks up or invokes the build method.
 
-## 6. Ánh xạ tên JSON vào builder mutator
+## 6. Mapping JSON Names to Builder Mutators
 
-Tên phương thức builder không nhất thiết giống tên key trong JSON. Có thể dùng `@JsonProperty` trên mutator để xác định tên JSON chuẩn:
+Builder method names do not have to match JSON key names. You can place `@JsonProperty` on a mutator to specify the canonical JSON name:
 
 ```java
 @JsonPOJOBuilder(withPrefix = "")
@@ -307,7 +307,7 @@ public static class Builder {
 }
 ```
 
-Nếu cần chấp nhận tên cũ, có thể dùng `@JsonAlias` ngay trên builder mutator:
+If legacy names must be accepted, place `@JsonAlias` directly on the builder mutator:
 
 ```java
 @JsonPOJOBuilder(withPrefix = "")
@@ -327,15 +327,15 @@ public static class Builder {
 }
 ```
 
-Như vậy, các key `display_name`, `name` và `full_name` đều có thể cập nhật cùng một giá trị builder. Khi serialize object đích, Jackson sử dụng property của lớp đích theo metadata serialization của lớp đó; cấu hình alias ở builder không làm cho JSON đầu ra phát ra nhiều tên.
+Thus, `display_name`, `name`, and `full_name` all update the same builder value. When serializing the target object, Jackson inspects the target class's properties using its serialization metadata; alias configuration on the builder does not emit multiple names in JSON output.
 
-Có thể kết hợp quy tắc đặt tên toàn lớp với builder, nhưng cần kiểm tra mapper và annotation thực tế. Khi hợp đồng có tên đặc biệt, khai báo `@JsonProperty` trên mutator thường giúp ý định ánh xạ rõ ràng hơn.
+Class-wide naming rules can be combined with builders, though you should test against the actual mapper and annotations. When the contract uses special names, declaring `@JsonProperty` on the mutator usually makes mapping intent clearer.
 
-## 7. Xử lý thuộc tính JSON không biết trong builder
+## 7. Handling Unknown JSON Properties in a Builder
 
-Nếu JSON chứa key mà builder không có mutator tương ứng, hành vi mặc định thường chịu ảnh hưởng của `DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES`. Với cấu hình mặc định phổ biến, Jackson báo lỗi thay vì âm thầm bỏ qua key không biết.
+If JSON contains a key for which the builder has no matching mutator, default behavior is usually governed by `DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES`. Under common defaults, Jackson throws an error instead of silently ignoring unknown keys.
 
-Nếu hợp đồng cho phép bỏ qua các trường mở rộng, có thể đặt `@JsonIgnoreProperties(ignoreUnknown = true)` trên builder:
+If the contract allows ignoring extension fields, annotate the builder with `@JsonIgnoreProperties(ignoreUnknown = true)`:
 
 ```java
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
@@ -344,11 +344,11 @@ import com.fasterxml.jackson.databind.annotation.JsonPOJOBuilder;
 @JsonPOJOBuilder(withPrefix = "")
 @JsonIgnoreProperties(ignoreUnknown = true)
 public static class Builder {
-    // Builder properties và build()
+    // Builder properties and build()
 }
 ```
 
-Ví dụ payload có thêm trường `trace_id` mà lớp không cần dùng:
+Example payload with an extra `trace_id` field that the class does not use:
 
 ```json
 {
@@ -358,11 +358,11 @@ Ví dụ payload có thêm trường `trace_id` mà lớp không cần dùng:
 }
 ```
 
-Nếu builder được cấu hình bỏ qua unknown property, Jackson vẫn có thể tạo object từ các thuộc tính đã biết. Chỉ bật hành vi này khi API thực sự muốn cho phép trường mở rộng; nếu cần phát hiện client gửi sai tên property, nên giữ chế độ báo lỗi để lỗi hợp đồng không bị che giấu.
+If the builder is configured to ignore unknown properties, Jackson can still construct the object from known properties. Enable this only when the API intentionally allows extra fields; if you need to catch clients sending misspelled property names, keep strict failure enabled so contract mismatches are not hidden.
 
-## 8. Giá trị mặc định và kiểm tra dữ liệu trong build()
+## 8. Default Values and Data Validation in build()
 
-Builder thường có thể đặt giá trị mặc định cho thuộc tính tùy chọn:
+Builders commonly set default values for optional properties:
 
 ```java
 @JsonPOJOBuilder(withPrefix = "")
@@ -398,32 +398,32 @@ public static class Builder {
 }
 ```
 
-Nếu JSON không chứa `active` hoặc `retryCount`, giá trị khởi tạo trong builder được giữ nguyên. Nếu JSON có chứa các key đó, mutator tương ứng cập nhật giá trị.
+If JSON omits `active` or `retryCount`, the builder's initialized values remain intact. If JSON includes those keys, the corresponding mutators update the values.
 
-Cần phân biệt trường hợp thiếu thuộc tính với trường hợp thuộc tính có giá trị null:
+Distinguish missing properties from properties with null values:
 
-- Thuộc tính bị thiếu: mutator có thể không được gọi, nên giá trị mặc định trong builder còn nguyên.
-- Thuộc tính xuất hiện với `null`: mutator có thể được gọi với null đối với kiểu tham chiếu; với kiểu primitive, hành vi phụ thuộc cấu hình coercion/null handling của Jackson.
-- Thuộc tính có giá trị cụ thể: builder nhận giá trị đã được Jackson chuyển đổi theo kiểu tham số.
+- Missing property: the mutator may not be called, so the builder default stays untouched.
+- Property present with `null`: the mutator may be called with null for reference types; for primitives, behavior depends on Jackson's coercion and null-handling configuration.
+- Property with a concrete value: the builder receives the value converted by Jackson to the parameter type.
 
-Vì vậy, nếu cần phân biệt "không được gửi" và "được gửi null", builder có thể dùng wrapper hoặc kiểu biểu diễn trạng thái rõ ràng, thay vì chỉ dựa vào một field tham chiếu có giá trị null.
+Therefore, if you need to distinguish "not sent" from "explicitly sent as null", the builder can use a wrapper or an explicit state representation rather than relying solely on a reference field being null.
 
-Validation nên đặt tại bước tạo object hoặc trong một lớp domain factory được builder gọi tới. Đừng giả định Jackson tự động chạy Bean Validation chỉ vì nó gọi build method; việc tích hợp validation cần được ứng dụng thực hiện rõ ràng.
+Place validation at object construction or inside a domain factory called by the builder. Do not assume Jackson automatically runs Bean Validation simply because it calls the build method; validation integration must be wired explicitly by the application.
 
-## 9. Builder và các cách khởi tạo object khác
+## 9. Builders vs. Other Object-Creation Approaches
 
-Jackson hỗ trợ nhiều cách tạo object. Nên chọn cách đơn giản nhất đáp ứng được mô hình dữ liệu.
+Jackson supports multiple ways to create objects. Choose the simplest option that satisfies the data model.
 
-| Cách khởi tạo | Cách Jackson sử dụng | Khi phù hợp |
+| Creation Approach | How Jackson Uses It | When It Fits |
 |---|---|---|
-| Constructor không tham số + setter/field | Tạo object rồi gán từng property | DTO mutable, cấu trúc đơn giản |
-| `@JsonCreator` constructor/factory | Truyền các giá trị JSON vào tham số creator | Lớp bất biến có ít tham số |
-| Builder | Tạo builder, gọi mutator, sau đó gọi build method | Lớp có nhiều thuộc tính, giá trị tùy chọn và quy tắc tạo object |
-| Record | Dùng canonical constructor của record | DTO bất biến, dữ liệu có cấu trúc cố định |
+| No-arg constructor + setters/fields | Create object then assign each property | Mutable DTOs, simple structures |
+| `@JsonCreator` constructor/factory | Pass JSON values into creator parameters | Immutable classes with few parameters |
+| Builder | Create builder, call mutators, then call build method | Classes with many properties, optional defaults, and construction rules |
+| Record | Invoke the record's canonical constructor | Immutable DTOs with fixed data structure |
 
-### 9.1. So với @JsonCreator
+### 9.1. Compared to @JsonCreator
 
-Với lớp ít thuộc tính, constructor creator thường gọn hơn builder:
+For classes with few properties, a creator constructor is usually more concise than a builder:
 
 ```java
 public class Point {
@@ -448,19 +448,19 @@ public class Point {
 }
 ```
 
-Builder hữu ích hơn khi constructor có nhiều tham số hoặc có nhiều thuộc tính tùy chọn. Nó cũng tạo một điểm rõ ràng để kiểm tra các điều kiện liên thuộc tính trước khi trả về object hoàn chỉnh.
+A builder becomes more valuable when a constructor would take many parameters or have many optional properties. It also provides a clear point to verify cross-property conditions before returning the final object.
 
-### 9.2. Builder không thay thế cơ chế serialize
+### 9.2. Builders Do Not Replace Serialization Mechanisms
 
-`@JsonDeserialize(builder = ...)` điều khiển cách Jackson đọc JSON để tạo object. Khi ghi object ra JSON, Jackson vẫn introspect lớp đích theo getter, field, annotation và cấu hình serialization thông thường.
+`@JsonDeserialize(builder = ...)` controls how Jackson reads JSON to construct the object. When writing the object out to JSON, Jackson still introspects the target class via getters, fields, annotations, and standard serialization settings.
 
-Do đó, một lớp có builder nhưng không có getter/field mà Jackson nhận diện được có thể deserialize thành công nhưng serialize ra thiếu thuộc tính hoặc không có thuộc tính nào. Nếu cần hỗ trợ cả hai chiều, hãy thiết kế metadata serialization trên lớp đích và kiểm thử riêng.
+Consequently, a class with a builder but no Jackson-recognizable getters or fields may deserialize successfully yet serialize with missing properties or no properties at all. When both directions must be supported, design serialization metadata on the target class and test it separately.
 
-## 10. Dùng Lombok Builder với Jackson
+## 10. Using Lombok Builders with Jackson
 
-Nếu dự án dùng Lombok để sinh builder, chỉ có `@Builder` thường chưa đủ để Jackson biết builder đó là cơ chế deserialize. Lombok cung cấp `@Jacksonized` để kết nối builder sinh tự động với Jackson.
+If a project uses Lombok to generate builders, `@Builder` alone is usually not enough for Jackson to recognize the builder as a deserialization mechanism. Lombok provides `@Jacksonized` to connect generated builders with Jackson.
 
-Ví dụ:
+Example:
 
 ```java
 import lombok.Builder;
@@ -477,19 +477,19 @@ public class Customer {
 }
 ```
 
-- `@Builder` sinh builder API.
-- `@Value` tạo lớp theo hướng immutable với field final và getter.
-- `@Jacksonized` bổ sung metadata Jackson cần để deserialize thông qua builder được Lombok sinh ra, bao gồm cấu hình builder prefix tương ứng.
+- `@Builder` generates the builder API.
+- `@Value` makes the class immutable with final fields and getters.
+- `@Jacksonized` adds the Jackson metadata required to deserialize through the Lombok-generated builder, including the matching builder prefix configuration.
 
-Cần dùng phiên bản Lombok có hỗ trợ `@Jacksonized` và kiểm tra annotation được sinh ra nếu dự án có cấu hình builder tùy chỉnh. Khi builder dùng tên phương thức hoặc prefix riêng, hãy bảo đảm metadata Jackson do Lombok sinh ra phản ánh đúng convention đó.
+Use a Lombok version supporting `@Jacksonized` and inspect the generated annotations if the project uses custom builder settings. When builders use custom method names or prefixes, ensure Lombok's generated Jackson metadata reflects that convention.
 
-Nếu không dùng Lombok, cấu hình `@JsonDeserialize` và `@JsonPOJOBuilder` thủ công như các ví dụ trước vẫn là cách trực tiếp và dễ kiểm soát.
+If not using Lombok, manually configuring `@JsonDeserialize` and `@JsonPOJOBuilder` as in the earlier examples remains direct and easy to control.
 
-## 11. Kiểm thử builder deserialization
+## 11. Testing Builder Deserialization
 
-Nên kiểm tra cả trường hợp JSON đầy đủ, thuộc tính tùy chọn bị thiếu, dữ liệu không hợp lệ và chiều serialize của object đã tạo.
+Test complete JSON payloads, missing optional properties, invalid data, and serialization of the constructed object.
 
-Ví dụ JUnit:
+JUnit example:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -550,35 +550,34 @@ class UserBuilderTest {
 }
 ```
 
-Test thứ ba chỉ minh họa rằng lỗi từ bước tạo object được truyền ra ngoài quá trình deserialize; trong test thực tế, có thể kiểm tra chính xác exception Jackson bọc quanh lỗi validation theo phiên bản và cấu hình đang dùng.
+The third test simply illustrates that failures from the construction step propagate out of deserialization; in real tests, you can assert the exact Jackson wrapper exception around the validation error according to your version and configuration.
 
-Nên có thêm test serialize để xác nhận các getter của lớp đích tạo ra JSON đúng hợp đồng. Không nên chỉ kiểm tra rằng `readValue` không ném exception; cần xác nhận giá trị từng thuộc tính và trạng thái mặc định.
+Add serialization tests as well to confirm the target class's getters emit JSON matching the contract. Do not only assert that `readValue` throws no exception; verify every property value and default state.
 
-## 12. Lỗi thường gặp khi cấu hình builder
+## 12. Common Mistakes When Configuring Builders
 
-**Quên `@JsonDeserialize(builder = ...)`.** Jackson vẫn dùng cơ chế tạo object mặc định và có thể thất bại nếu lớp đích không có constructor/setter phù hợp.
+**Forgetting `@JsonDeserialize(builder = ...)`.** Jackson keeps using its default object-creation mechanism and may fail if the target class lacks a suitable constructor or setters.
 
-**Quên `@JsonPOJOBuilder`.** Jackson áp dụng quy ước builder mặc định. Nếu method prefix hoặc tên build method khác mặc định, các method có thể không được nhận diện.
+**Forgetting `@JsonPOJOBuilder`.** Jackson applies default builder conventions. If the method prefix or build method name differs from defaults, methods may go unrecognized.
 
-**Sai `withPrefix`.** Builder dùng `name(...)` nhưng annotation để mặc định `with`; Jackson không ánh xạ đúng mutator. Hãy dùng `withPrefix = ""` hoặc đổi tên method theo convention.
+**Wrong `withPrefix`.** The builder uses `name(...)`, while the annotation leaves the default `with`; Jackson fails to map mutators properly. Use `withPrefix = ""` or rename methods to match the convention.
 
-**Sai `buildMethodName`.** Builder có `create()` nhưng Jackson vẫn tìm `build()`. Khai báo đúng `buildMethodName = "create"`.
+**Wrong `buildMethodName`.** The builder has `create()`, yet Jackson looks for `build()`. Declare `buildMethodName = "create"` explicitly.
 
-**Builder không thể được Jackson tạo.** Hãy bảo đảm builder class và constructor của nó có mức truy cập phù hợp. Một nested builder thường nên là `public static` và có constructor không tham số có thể truy cập.
+**Builder cannot be instantiated by Jackson.** Ensure the builder class and its constructor have proper accessibility. A nested builder should normally be `public static` with an accessible no-arg constructor.
 
-**Mutator không trả về builder.** Fluent builder thường trả về `this`; nếu method trả về kiểu không phù hợp với mô hình builder hoặc không đúng signature mà Jackson nhận diện, hãy kiểm tra lại API mutator.
+**Mutator does not return the builder.** Fluent builders normally return `this`; if a method returns a type incompatible with the builder model or lacks the signature Jackson recognizes, review the mutator API.
 
-**Thiếu giá trị nhưng không có default hoặc validation.** Field primitive nhận giá trị mặc định như 0/false; field tham chiếu nhận null. Nếu đó không phải trạng thái hợp lệ, hãy kiểm tra trong build method và phát sinh lỗi có ngữ cảnh.
+**Missing values without defaults or validation.** Primitive fields get defaults like 0/false; reference fields get null. If that is not a valid state, validate inside the build method and raise a contextual error.
 
-**Chỉ kiểm thử deserialize.** Builder annotation không tự bảo đảm serialization có cùng tên hoặc đủ property. Hãy kiểm tra riêng JSON đầu ra từ object đã tạo.
+**Testing only deserialization.** Builder annotations do not guarantee serialization uses the same names or includes every property. Verify serialized output from the constructed object separately.
 
-## 13. Ghi nhớ
+## 13. Key Takeaways
 
-- Dùng `@JsonDeserialize(builder = MyType.Builder.class)` trên lớp đích để Jackson tạo object thông qua builder.
-- Dùng `@JsonPOJOBuilder` để cấu hình tiền tố mutator và tên phương thức hoàn tất.
-- Mặc định builder dùng prefix `with` và build method `build`; fluent method không tiền tố cần `withPrefix = ""`.
-- Builder có thể giữ trạng thái tạm, giá trị mặc định và validation trước khi tạo immutable object.
-- `@JsonProperty` và `@JsonAlias` có thể đặt trên mutator để ánh xạ tên JSON chuẩn hoặc tên cũ.
-- `@JsonDeserialize(builder = ...)` điều khiển chiều đọc; serialization vẫn dựa trên metadata của lớp đích.
-- Với Lombok, kết hợp `@Builder` và `@Jacksonized` để sinh cấu hình tích hợp Jackson.
-
+- Place `@JsonDeserialize(builder = MyType.Builder.class)` on the target class so Jackson constructs objects through the builder.
+- Use `@JsonPOJOBuilder` to configure the mutator prefix and completion method name.
+- By default, builders use prefix `with` and build method `build`; unprefixed fluent methods require `withPrefix = ""`.
+- Builders can hold temporary state, default values, and validation before creating an immutable object.
+- `@JsonProperty` and `@JsonAlias` can be placed on mutators to map canonical or legacy JSON names.
+- `@JsonDeserialize(builder = ...)` governs reading; serialization still relies on the target class's metadata.
+- With Lombok, combine `@Builder` and `@Jacksonized` to generate Jackson integration metadata.

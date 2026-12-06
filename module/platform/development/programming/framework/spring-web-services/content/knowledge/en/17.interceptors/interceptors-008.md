@@ -1,18 +1,18 @@
-# PayloadTransformingInterceptor và chuyển đổi hợp đồng bằng XSLT
+# PayloadTransformingInterceptor and Contract Transformation with XSLT
 
-## 1. Bối cảnh: giữ dịch vụ SOAP mới mà vẫn phục vụ đối tác dùng hợp đồng cũ
+## 1. Context: Keeping a New SOAP Service While Serving Legacy Contract Partners
 
-Một doanh nghiệp nâng cấp dịch vụ đặt hàng từ hợp đồng SOAP v1 sang v2. Phía v1 gửi `PlaceOrderRequest`, còn v2 dùng `SubmitOrderRequest` với các tên trường và namespace khác nhau. Nhóm triển khai muốn:
+An enterprise upgrades its order service from SOAP contract v1 to v2. V1 clients send `PlaceOrderRequest`, whereas v2 uses `SubmitOrderRequest` with different element names and namespaces. The implementation team wants to:
 
-- Tiếp tục phục vụ client v1 trong thời gian chuyển đổi.
-- Xử lý nghiệp vụ ở một application service chung.
-- Không sao chép toàn bộ mã xử lý đơn hàng thành hai nhánh khó bảo trì.
-- Công bố XSD/WSDL chính xác cho cả client cũ lẫn client mới.
-- Giữ các cơ chế SOAP Fault, XML security, WS-Security và kiểm thử liên thông.
+- Continue serving v1 clients during the migration period.
+- Execute business logic in a single shared application service.
+- Avoid duplicating all order-processing code into two hard-to-maintain branches.
+- Publish accurate XSD/WSDL contracts for both legacy and new clients.
+- Preserve SOAP Faults, XML security, WS-Security, and interoperability testing.
 
-Một cách giải quyết là dùng **`PayloadTransformingInterceptor`** của **Spring Web Services (Spring-WS)**. Interceptor này áp dụng **XSLT** lên **SOAP payload**: request v1 được chuyển thành dạng XML v2 **trước khi method endpoint xử lý**, còn response v2 được chuyển ngược về dạng v1 **sau khi method endpoint trả kết quả**.
+One solution is **Spring Web Services (Spring-WS)** **`PayloadTransformingInterceptor`**. This interceptor applies **XSLT** to the **SOAP payload**: v1 requests are transformed into v2 XML **before the endpoint method processes them**, and v2 responses are transformed back into v1 **after the endpoint method returns**.
 
-Ví dụ client cũ gửi:
+For example, a legacy client sends:
 
 ```xml
 <legacy:PlaceOrderRequest
@@ -27,7 +27,7 @@ Ví dụ client cũ gửi:
 </legacy:PlaceOrderRequest>
 ```
 
-Endpoint nghiệp vụ hiện đại muốn đọc:
+The modern business endpoint expects to read:
 
 ```xml
 <ord:SubmitOrderRequest
@@ -42,90 +42,90 @@ Endpoint nghiệp vụ hiện đại muốn đọc:
 </ord:SubmitOrderRequest>
 ```
 
-**Đề bài trực tiếp:** hiểu `PayloadTransformingInterceptor`, cấu hình stylesheet ở đúng điểm trong pipeline Spring-WS và biết **giới hạn của nó**. Đặc biệt, việc chuyển XML không tự thay đổi WSDL, SOAP version, thông tin xác thực hay Fault contract.
+**Direct goal:** understand `PayloadTransformingInterceptor`, configure stylesheets at the right point in the Spring-WS pipeline, and recognize **its limitations**. In particular, transforming XML does not automatically alter the WSDL, SOAP version, authentication credentials, or Fault contracts.
 
-Trong module **SPRING_WEB_SERVICES**, đây là phần của chương **Interceptor**, gắn với phát triển SOAP contract-first, JAXB code generation, endpoint và SOAP client, XSD/WSDL, SOAP Fault, interceptor, XML/WS-Security, chứng chỉ và interoperability testing.
+In the **SPRING_WEB_SERVICES** module, this belongs to the **Interceptors** chapter and connects with contract-first SOAP development, JAXB code generation, endpoints and SOAP clients, XSD/WSDL, SOAP Faults, interceptors, XML/WS-Security, certificates, and interoperability testing.
 
-**Mục tiêu sau bài học:** người học có thể thiết kế sơ đồ chuyển đổi request/response, viết XSLT 1.0, cấu hình interceptor theo operation legacy, kiểm soát thứ tự validation/security, xác minh bằng `MockWebServiceClient` và nhận diện khi nào cần một compatibility gateway hoặc mapper Java thay thế.
+**Lesson outcomes:** you will be able to design request/response transformation mappings, write XSLT 1.0 stylesheets, scope the interceptor to legacy operations, control validation/security order, verify with `MockWebServiceClient`, and recognize when a compatibility gateway or Java mapper is needed instead.
 
-## 2. `PayloadTransformingInterceptor` thực sự làm gì?
+## 2. What Does `PayloadTransformingInterceptor` Actually Do?
 
-`PayloadTransformingInterceptor` nằm trong package:
+`PayloadTransformingInterceptor` resides in package:
 
 ```java
 org.springframework.ws.server.endpoint.interceptor
         .PayloadTransformingInterceptor
 ```
 
-Đây là một implementation của `org.springframework.ws.server.EndpointInterceptor`, dựa trên cơ chế biến đổi XML bằng XSLT. Nó có hai thuộc tính chính:
+It implements `org.springframework.ws.server.EndpointInterceptor` using XSLT-based XML transformation. It has two main properties:
 
-| Thuộc tính Java/bean | Nhiệm vụ | Thời điểm |
+| Java/Bean Property | Role | Timing |
 |---|---|---|
-| `requestXslt` / `setRequestXslt(Resource)` | Chuyển XML payload của request | `handleRequest(...)` trước khi endpoint được invoke |
-| `responseXslt` / `setResponseXslt(Resource)` | Chuyển XML payload của response bình thường | `handleResponse(...)` sau khi endpoint xử lý |
+| `requestXslt` / `setRequestXslt(Resource)` | Transforms the request XML payload | `handleRequest(...)` before the endpoint is invoked |
+| `responseXslt` / `setResponseXslt(Resource)` | Transforms the normal response XML payload | `handleResponse(...)` after the endpoint completes |
 
-Có thể chỉ cấu hình một chiều request hoặc response; chiều không có stylesheet được giữ nguyên. Nhưng **phải có ít nhất một trong hai** để interceptor có ý nghĩa và khởi tạo hợp lệ.
+You may configure only one direction (request or response); the unconfigured direction passes through unchanged. However, **at least one of the two must be set** for the interceptor to be meaningful and initialize properly.
 
-Các hook của interceptor:
+Interceptor hooks:
 
-| Hook | Hành vi của `PayloadTransformingInterceptor` |
+| Hook | `PayloadTransformingInterceptor` Behavior |
 |---|---|
-| `handleRequest(MessageContext, Object)` | Áp dụng request XSLT nếu được cấu hình; thông thường trả `true` để tiếp tục chuỗi |
-| `handleResponse(MessageContext, Object)` | Áp dụng response XSLT nếu được cấu hình; thông thường trả `true` |
-| `handleFault(MessageContext, Object)` | **Không chuyển SOAP Fault** theo mặc định |
-| `afterCompletion(MessageContext, Object, Exception)` | Không thêm logic cleanup riêng theo mặc định |
-| `afterPropertiesSet()` | Chuẩn bị các stylesheet khi bean được khởi tạo |
+| `handleRequest(MessageContext, Object)` | Applies request XSLT if configured; normally returns `true` to continue chain |
+| `handleResponse(MessageContext, Object)` | Applies response XSLT if configured; normally returns `true` |
+| `handleFault(MessageContext, Object)` | **Does not transform SOAP Faults** by default |
+| `afterCompletion(MessageContext, Object, Exception)` | Performs no special cleanup by default |
+| `afterPropertiesSet()` | Prepares stylesheets during bean initialization |
 
-Điều này tạo ra ba sự thật quan trọng:
+This yields three critical truths:
 
-1. Interceptor biến đổi **payload XML**, không phải hợp đồng WSDL được công bố.
-2. Interceptor chỉ được gọi sau khi Spring-WS đã tìm được **endpoint phù hợp**.
-3. Chuyển đổi response bình thường không đồng nghĩa với chuyển đổi **Fault**.
+1. The interceptor transforms **XML payloads**, not published WSDL contracts.
+2. The interceptor runs only after Spring-WS has located an **eligible endpoint**.
+3. Transforming normal responses does not equate to transforming **Faults**.
 
-Vì vậy, nếu consumer cũ cần một fault detail v1 riêng, **phải thiết kế và xử lý Fault bằng cơ chế khác**, không kỳ vọng `responseXslt` tự làm việc đó.
+Therefore, if legacy consumers require a distinct v1 fault detail, **design and handle Faults with another mechanism** rather than expecting `responseXslt` to handle them automatically.
 
-### 2.1. Không nhầm với `PayloadValidatingInterceptor`
+### 2.1. Do Not Confuse with `PayloadValidatingInterceptor`
 
-| Thành phần | Câu hỏi nó giải quyết |
+| Component | Question It Answers |
 |---|---|
-| `PayloadTransformingInterceptor` | “XML này cần chuyển thành hình dạng nào trước/sau endpoint?” |
-| `PayloadValidatingInterceptor` | “Payload hiện tại có hợp lệ theo schema được cấu hình không?” |
-| `Wss4jSecurityInterceptor` | “SOAP security token/signature/timestamp có đáp ứng policy không?” |
-| `PayloadLoggingInterceptor` | “Cần quan sát payload ra sao?” (cần redaction nếu nhạy cảm) |
-| `SoapFaultMappingExceptionResolver` | “Exception được biểu diễn thành SOAP Fault thế nào?” |
+| `PayloadTransformingInterceptor` | "What shape must this XML be transformed into before/after the endpoint?" |
+| `PayloadValidatingInterceptor` | "Is the current payload valid against the configured schema?" |
+| `Wss4jSecurityInterceptor` | "Do SOAP security tokens/signatures/timestamps satisfy policy?" |
+| `PayloadLoggingInterceptor` | "How should payloads be observed?" (requires redaction if sensitive) |
+| `SoapFaultMappingExceptionResolver` | "How are exceptions represented as SOAP Faults?" |
 
-Transform **không mặc nhiên validate** cả input và output. Một XML tạo được sau XSLT có thể đúng cú pháp nhưng sai `xs:sequence`, thiếu phần tử bắt buộc hoặc chứa state ngoài enum XSD.
+Transformation **does not implicitly validate** either input or output. XML produced by XSLT may be well-formed yet violate `xs:sequence`, omit required elements, or carry values outside an XSD enum.
 
-## 3. Vị trí trong pipeline: endpoint mapping diễn ra trước XSLT
+## 3. Pipeline Position: Endpoint Mapping Runs Before XSLT
 
-Đây là chi tiết quyết định tính đúng đắn của kiến trúc.
+This detail determines architectural correctness.
 
 ```mermaid
 flowchart TD
-    C["Client legacy gửi PlaceOrderRequest v1"] --> M["MessageDispatcherServlet / SOAP message factory"]
-    M --> E["EndpointMapping kiểm tra QName gốc v1"]
+    C["Legacy client sends PlaceOrderRequest v1"] --> M["MessageDispatcherServlet / SOAP message factory"]
+    M --> E["EndpointMapping checks original v1 root QName"]
     E --> I["Interceptor.handleRequest: XSLT v1 → v2"]
-    I --> A["EndpointAdapter / JAXB unmarshalling payload v2"]
+    I --> A["EndpointAdapter / JAXB unmarshalling v2 payload"]
     A --> P["Endpoint method / application service"]
-    P --> R["JAXB marshal response chuẩn v2"]
+    P --> R["JAXB marshals canonical v2 response"]
     R --> O["Interceptor.handleResponse: XSLT v2 → v1"]
-    O --> F["SOAP response với payload v1"]
+    O --> F["SOAP response with v1 payload"]
 ```
 
-**Trình tự chính xác về mặt ý tưởng:**
+**Conceptually exact sequence:**
 
-1. `MessageDispatcherServlet` tiếp nhận request SOAP; message factory parse Envelope và cung cấp payload.
-2. Spring-WS **chọn endpoint dựa trên thông điệp gốc**, ví dụ QName `{urn:example:orders:legacy:v1}PlaceOrderRequest`.
-3. Sau khi chọn endpoint, chuỗi `EndpointInterceptor` chạy `handleRequest`. `PayloadTransformingInterceptor` chuyển payload v1 thành v2.
-4. `DefaultMethodEndpointAdapter` cùng argument resolver/JAXB đọc **payload đã được chuyển**, sau đó gọi Java method.
-5. Method tạo response v2.
-6. `handleResponse` chuyển payload response v2 về response v1, rồi Spring-WS xuất thông điệp về client.
+1. `MessageDispatcherServlet` receives the SOAP request; the message factory parses the Envelope and exposes the payload.
+2. Spring-WS **selects the endpoint using the original message**, e.g., QName `{urn:example:orders:legacy:v1}PlaceOrderRequest`.
+3. After endpoint selection, the `EndpointInterceptor` chain executes `handleRequest`. `PayloadTransformingInterceptor` converts the v1 payload into v2.
+4. `DefaultMethodEndpointAdapter` together with argument resolvers/JAXB reads the **transformed payload** and invokes the Java method.
+5. The method builds a v2 response.
+6. `handleResponse` converts the v2 response payload back to v1, and Spring-WS writes the message back to the client.
 
-**Hệ quả:** đừng viết một method chỉ có `@PayloadRoot(namespace = V2, localPart = "SubmitOrderRequest")` rồi mong request `PlaceOrderRequest` v1 được interceptor biến thành v2 để mapper nhận diện. Request v1 **không đến được interceptor** nếu chưa có endpoint mapping tương ứng.
+**Consequence:** never write only `@PayloadRoot(namespace = V2, localPart = "SubmitOrderRequest")` and expect v1 `PlaceOrderRequest` to be transformed into v2 so the mapper recognizes it. The v1 request **never reaches the interceptor** without a matching endpoint mapping.
 
-Điểm khởi đầu cần có là **mapping cho QName cũ**, hoặc một compatibility mapping/gateway được thiết kế riêng cho v1.
+The starting point must be a **mapping for the legacy QName**, or a dedicated compatibility mapping/gateway for v1.
 
-### 3.1. Sơ đồ trình tự và ranh giới trách nhiệm
+### 3.1. Sequence Diagram and Responsibility Boundaries
 
 ```mermaid
 sequenceDiagram
@@ -134,37 +134,37 @@ sequenceDiagram
     participant X as PayloadTransformingInterceptor
     participant J as JAXB endpoint adapter
     participant B as Application service
-    CL->>D: SOAP Body có PlaceOrderRequest (QName v1)
-    D->>D: Chọn method mapping QName v1
+    CL->>D: SOAP Body with PlaceOrderRequest (v1 QName)
+    D->>D: Select method mapped to v1 QName
     D->>X: handleRequest()
-    X-->>D: Payload SubmitOrderRequest (QName v2)
-    D->>J: Invoke endpoint với payload v2
+    X-->>D: Payload SubmitOrderRequest (v2 QName)
+    D->>J: Invoke endpoint with v2 payload
     J->>B: SubmitOrderCommand
     B-->>J: OrderReceipt
     J-->>D: Payload SubmitOrderResponse v2
     D->>X: handleResponse()
     X-->>D: Payload PlaceOrderResponse v1
-    D-->>CL: SOAP Body có response v1
+    D-->>CL: SOAP Body with v1 response
 ```
 
-Không phải mỗi ô là một Java bean độc lập: sơ đồ dùng để hiểu thứ tự và vị trí đổi XML. SOAP Header và transport vẫn phải tuân theo policy hiện hành, không tự được v1↔v2 chỉ vì Body đã chuyển.
+Not every box is an independent Java bean: the diagram clarifies ordering and where XML changes. SOAP Headers and transport still follow active policies and are not automatically converted between v1 and v2 just because the Body transformed.
 
-## 4. Thiết kế hai hợp đồng trước khi viết stylesheet
+## 4. Designing Both Contracts Before Writing Stylesheets
 
-Trong hướng **contract-first**, phải chốt cấu trúc v1/v2 và hành vi operation trước. Ta dùng ví dụ tối giản:
+In **contract-first**, lock down v1/v2 structures and operation semantics first. We use a minimal example:
 
-| Khái niệm | Legacy v1 | Canonical v2 |
+| Concept | Legacy v1 | Canonical v2 |
 |---|---|---|
 | Request root QName | `{urn:example:orders:legacy:v1}PlaceOrderRequest` | `{urn:example:orders:canonical:v2}SubmitOrderRequest` |
 | External order ID | `externalRef` | `clientReference` |
-| Danh sách hàng | `items/item` | `lines/line` |
-| Mã hàng | `sku` | `productCode` |
-| Số lượng | `qty` | `quantity` |
+| Item list | `items/item` | `lines/line` |
+| Product code | `sku` | `productCode` |
+| Quantity | `qty` | `quantity` |
 | Response root QName | `PlaceOrderResponse` | `SubmitOrderResponse` |
-| Mã xác nhận | `receiptNo` | `orderId` |
-| Trạng thái | `status` | `state` |
+| Confirmation ID | `receiptNo` | `orderId` |
+| Status | `status` | `state` |
 
-### 4.1. Phác thảo XSD cho request v1
+### 4.1. Sketching the v1 Request XSD
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -204,7 +204,7 @@ Trong hướng **contract-first**, phải chốt cấu trúc v1/v2 và hành vi 
 </xs:schema>
 ```
 
-### 4.2. Phác thảo XSD cho request v2
+### 4.2. Sketching the v2 Request XSD
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -244,13 +244,13 @@ Trong hướng **contract-first**, phải chốt cấu trúc v1/v2 và hành vi 
 </xs:schema>
 ```
 
-Hai schema này minh họa **cấu trúc payload**; WSDL đầy đủ còn cần message, portType, binding, service address, action và các Fault được thỏa thuận. Trong thực tế, schema nên định nghĩa constraint cho mã, enum trạng thái và idempotency theo nghiệp vụ.
+These two schemas illustrate **payload structure**; complete WSDLs also need messages, portTypes, bindings, service addresses, actions, and agreed Faults. In real systems, schemas should define code constraints, status enums, and business idempotency.
 
-**Một vấn đề không thể giải bằng XSLT:** nếu v2 cần một field bắt buộc như `currency` mà v1 không mang và không có policy mặc định tin cậy, không thể tự bịa giá trị. Cần thỏa thuận contract, bổ sung nguồn đã xác thực hoặc thiết kế adapter có lỗi rõ ràng.
+**A problem XSLT cannot solve:** if v2 requires a mandatory field such as `currency` that v1 omits and no trusted default policy exists, you cannot invent values arbitrarily. Negotiate the contract, derive from an authenticated source, or design an adapter that fails explicitly.
 
-## 5. Stylesheet chuyển request v1 sang v2
+## 5. Stylesheet Transforming v1 Requests to v2
 
-Đặt stylesheet trong mã nguồn được quản lý version, ví dụ:
+Store stylesheets in version-controlled source directories, e.g.:
 
 ```text
 src/main/resources/
@@ -263,9 +263,9 @@ src/main/resources/
       canonical-response-to-v1.xsl
 ```
 
-Nên coi XSLT là một **artifact gắn với cặp phiên bản hợp đồng**, không đặt tên mơ hồ như `convert.xsl`. Khi v3 ra đời, nhóm có thể bổ sung mapping v1→v3 hoặc v2→v3 và kiểm soát thay đổi tương thích riêng.
+Treat XSLT as an **artifact bound to a specific pair of contract versions**, avoiding vague names like `convert.xsl`. When v3 arrives, teams can add v1→v3 or v2→v3 mappings and manage compatibility separately.
 
-### 5.1. XSLT 1.0 cho request
+### 5.1. XSLT 1.0 for Requests
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -313,7 +313,7 @@ Nên coi XSLT là một **artifact gắn với cặp phiên bản hợp đồng*
 </xsl:stylesheet>
 ```
 
-Kết quả:
+Output:
 
 ```xml
 <o:SubmitOrderRequest xmlns:o="urn:example:orders:canonical:v2">
@@ -327,24 +327,24 @@ Kết quả:
 </o:SubmitOrderRequest>
 ```
 
-### 5.2. Phân tích những phần dễ gây lỗi
+### 5.2. Analyzing Common Pitfalls
 
-- `l:PlaceOrderRequest` là QName theo **namespace URI**, không yêu cầu client thật sự dùng prefix `l`. Client dùng `legacy` hay `ns1` vẫn được nếu URI khớp.
-- Các path XPath 1.0 như `l:items/l:item` **phải có prefix** khi XML input có namespace. Unprefixed `item` thông thường chọn element không có namespace và sẽ không khớp.
-- `xsl:value-of` tạo text node với escape XML, không phải thao tác ghép raw markup; nó không tự validate field.
-- `xsl:for-each` giữ thứ tự document trừ khi có `xsl:sort`; điều này có thể quan trọng đối với `xs:sequence` và thứ tự line.
-- `xsl:message terminate="yes"` là cách phát hiện root không mong đợi, tránh việc stylesheet lặng lẽ sinh XML rỗng.
-- Nếu input có `items` thiếu `item`, stylesheet có thể tạo `<o:lines/>`, nhưng XSD v2 minh họa yêu cầu ít nhất một line. **Schema validation trước/sau vẫn bắt buộc** khi dữ liệu không tin cậy.
+- `l:PlaceOrderRequest` matches by **namespace URI**, not requiring real clients to use prefix `l`. Clients using `legacy` or `ns1` work whenever the URI matches.
+- XPath 1.0 paths like `l:items/l:item` **must use prefixes** when input XML has a namespace. Unprefixed `item` selects no-namespace elements and will not match.
+- `xsl:value-of` creates text nodes with XML escaping rather than raw markup concatenation; it does not validate field values.
+- `xsl:for-each` preserves document order unless `xsl:sort` is used; this can matter for `xs:sequence` and line ordering.
+- `xsl:message terminate="yes"` catches unexpected roots instead of silently emitting empty XML.
+- If input contains `items` with zero `item` elements, the stylesheet produces `<o:lines/>`, yet our sample v2 XSD requires at least one line. **Pre/post schema validation remains mandatory** on untrusted data.
 
-### 5.3. Đừng để XSLT tự sửa số tiền hoặc timezone
+### 5.3. Never Let XSLT Rewrite Money Amounts or Timezones
 
-Chuyển tên phần tử `qty` → `quantity` là phép chuyển tương đối cơ học. Nhưng phép tính `xs:decimal` cho tiền bằng XSLT 1.0 có thể dùng số dấu phẩy động không phù hợp yêu cầu precision. Với ngày giờ, thay `+07:00` bằng `Z` bằng thao tác chuỗi sẽ thay đổi **ý nghĩa thời điểm**, không chỉ format.
+Renaming `qty` → `quantity` is mechanical. However, `xs:decimal` arithmetic on money in XSLT 1.0 can use floating-point numbers unsuitable for financial precision. With datetimes, string-replacing `+07:00` with `Z` changes the **instant in time**, not merely its format.
 
-Nếu cần cộng thuế, chuyển đổi tiền tệ, làm tròn, đổi giờ theo vùng, hoặc quyết định trạng thái nghiệp vụ, đặt logic ở application/domain service hoặc dùng kiểu số/ngày giờ với semantics được kiểm soát và test biên. Interceptor không nên trở thành một engine nghiệp vụ khó audit.
+If you must add taxes, convert currencies, round numbers, shift timezones, or decide business states, place that logic in application/domain services or typed numeric/date mappers with edge-case tests. Interceptors should not turn into hard-to-audit business engines.
 
-## 6. Stylesheet chuyển response v2 sang v1
+## 6. Stylesheet Transforming v2 Responses to v1
 
-Endpoint xử lý nghiệp vụ trả XML v2:
+The business endpoint returns v2 XML:
 
 ```xml
 <o:SubmitOrderResponse xmlns:o="urn:example:orders:canonical:v2">
@@ -353,7 +353,7 @@ Endpoint xử lý nghiệp vụ trả XML v2:
 </o:SubmitOrderResponse>
 ```
 
-Client cũ chờ XML v1:
+Legacy clients expect v1 XML:
 
 ```xml
 <l:PlaceOrderResponse xmlns:l="urn:example:orders:legacy:v1">
@@ -399,13 +399,13 @@ Stylesheet `canonical-response-to-v1.xsl`:
 </xsl:stylesheet>
 ```
 
-**Điều kiện cần thiết:** `state` và `status` phải có cùng ý nghĩa hoặc có một bảng quy đổi được phê duyệt. Nếu canonical v2 thêm `PAYMENT_PENDING` mà legacy v1 không hiểu, không được mặc định trả `RECEIVED` chỉ để client parse thành công.
+**Essential requirement:** `state` and `status` must share the same semantics or follow an approved translation table. If canonical v2 adds `PAYMENT_PENDING` which legacy v1 does not understand, never silently return `RECEIVED` just so the client parses cleanly.
 
-Hai stylesheet request và response **không phải phép nghịch đảo tổng quát**. Khi một phía có field được gộp/bỏ, transform ngược có thể mất thông tin. Đánh giá tương thích theo **semantics và dữ liệu**, không chỉ theo XML syntax.
+The request and response stylesheets **are not general inverses of one another**. When either side merges or drops fields, reverse transformations lose data. Evaluate compatibility by **semantics and data**, not XML syntax alone.
 
-## 7. Cấu hình bean `PayloadTransformingInterceptor` trong Spring-WS
+## 7. Configuring `PayloadTransformingInterceptor` Beans in Spring-WS
 
-### 7.1. Java configuration đơn giản
+### 7.1. Simple Java Configuration
 
 ```java
 package com.example.orders.soap.config;
@@ -433,11 +433,11 @@ public class LegacyTransformBeanConfiguration {
 }
 ```
 
-Đây là cấu hình bean; **đăng ký bean không đồng nghĩa tự động đưa nó vào mọi endpoint chain**. Phải gắn interceptor với endpoint mapping hoặc `WsConfigurer` đúng như kiến trúc triển khai. Khi Spring khởi tạo bean, `afterPropertiesSet()` chuẩn bị stylesheet theo vòng đời Spring.
+This defines the bean; **declaring a bean does not automatically add it to every endpoint chain**. Attach the interceptor to the appropriate endpoint mapping or `WsConfigurer` per your deployment architecture. When Spring initializes the bean, `afterPropertiesSet()` prepares the stylesheets in the Spring lifecycle.
 
-### 7.2. Tương đương bằng XML bean definition
+### 7.2. Equivalent Spring XML Bean Definition
 
-Nếu dự án legacy dùng Spring XML configuration, cấu hình có thể là:
+If a legacy project uses Spring XML configuration:
 
 ```xml
 <bean id="legacyOrderTransformer"
@@ -449,11 +449,11 @@ Nếu dự án legacy dùng Spring XML configuration, cấu hình có thể là:
 </bean>
 ```
 
-Hai tên property **chính xác** là `requestXslt` và `responseXslt`. Tránh viết `requestXsl`/`responseXsl` hoặc tự suy đoán tên từ framework XSLT khác.
+The exact property names are `requestXslt` and `responseXslt`. Avoid writing `requestXsl`/`responseXsl` or guessing names from other XSLT frameworks.
 
-### 7.3. Chỉ chuyển một chiều
+### 7.3. One-Way Transformation Only
 
-Một số tình huống chỉ muốn chỉnh response cho client legacy, ví dụ endpoint đã nhận đúng input nhưng client cũ cần output khác:
+In some cases you only want to reshape responses for legacy clients—for example, when the endpoint accepts the input directly yet legacy clients expect a different output shape:
 
 ```java
 PayloadTransformingInterceptor interceptor =
@@ -462,15 +462,15 @@ interceptor.setResponseXslt(new ClassPathResource(
         "xslt/orders/canonical-response-to-v1.xsl"));
 ```
 
-Khi đó request không đổi. Ngược lại, chỉ có `requestXslt` thì response không đổi. Sự lựa chọn phải căn cứ trên **hợp đồng đã công bố**: một legacy request QName khác v2 thường cần cả hai chiều hoặc một thiết kế mapping riêng.
+Here the request stays untouched. Conversely, setting only `requestXslt` leaves the response untouched. Base this choice on **published contracts**: a legacy request QName differing from v2 typically requires both directions or a dedicated mapping design.
 
-## 8. Chỉ áp dụng interceptor cho operation legacy
+## 8. Applying the Interceptor Only to Legacy Operations
 
-Nếu cứ đăng ký `PayloadTransformingInterceptor` toàn cục, một `SubmitOrderRequest` v2 hợp lệ cũng có thể bị stylesheet v1→v2 từ chối vì root không đúng. Điều này làm hỏng client mới.
+Registering `PayloadTransformingInterceptor` globally causes valid v2 `SubmitOrderRequest` messages to fail the v1→v2 stylesheet due to an unexpected root element, breaking new clients.
 
-Giải pháp là gắn interceptor vào **mapping phục vụ thông điệp v1**. Spring-WS có cơ chế **smart interceptor** hỗ trợ lọc theo QName payload.
+The solution is attaching the interceptor to **mappings serving v1 messages**. Spring-WS provides **smart interceptors** that filter by payload QName.
 
-### 8.1. Ví dụ cấu hình có điều kiện theo QName
+### 8.1. Conditional Configuration Example by QName
 
 ```java
 package com.example.orders.soap.config;
@@ -507,32 +507,32 @@ public class LegacyWsConfigurer implements WsConfigurer {
 }
 ```
 
-Với các phiên bản Spring-WS có hai API trên, `PayloadRootSmartSoapEndpointInterceptor` chỉ ủy quyền sang transform khi **payload request có namespace URI và local name** được khai báo. Điều này tránh tác động đến endpoint canonical v2.
+In Spring-WS versions providing both APIs, `PayloadRootSmartSoapEndpointInterceptor` delegates to the transformer only when the **request payload has the declared namespace URI and local name**, leaving canonical v2 endpoints untouched.
 
-**Chi tiết cấu hình quan trọng:**
+**Important configuration details:**
 
-- Bean `legacyOrderTransformer` được tạo ở **`LegacyTransformBeanConfiguration` riêng**, không constructor-inject từ cùng config đang tạo nó gây vòng phụ thuộc.
-- Chỉ có **một cơ chế kích hoạt `@EnableWs`/SOAP servlet được kiểm soát** trong ứng dụng; tránh đăng ký trùng với auto-configuration của Spring Boot.
-- Nếu có nhiều operation v1 (`CancelOrderRequest`, `GetOrderRequest`), cần định nghĩa phạm vi match phù hợp, hoặc có transformer/mapping riêng cho từng operation.
-- Có thể tổ chức interceptor ở cấp endpoint mapping phục vụ riêng v1 thay vì gắn smart interceptor toàn cục; lựa chọn phụ thuộc cách project đăng ký mapping.
-- Sau khi tích hợp, kiểm tra qua `MockWebServiceClient` rằng request v1 thật được transform, v2 không bị transform và endpoint được chọn đúng.
+- Bean `legacyOrderTransformer` lives in a **separate `LegacyTransformBeanConfiguration`**, avoiding circular dependencies with the config registering it.
+- Keep **one controlled activation of `@EnableWs`/SOAP servlet** in the application; avoid duplicate registration alongside Spring Boot auto-configuration.
+- If multiple v1 operations exist (`CancelOrderRequest`, `GetOrderRequest`), define appropriate match scopes or dedicated transformers/mappings per operation.
+- You can also scope interceptors on a v1-only endpoint mapping instead of a global smart interceptor; choose based on how your project registers mappings.
+- After wiring, verify with `MockWebServiceClient` that v1 requests transform, v2 requests do not, and the right endpoint runs.
 
-### 8.2. Không lọc theo QName sau khi đã thay đổi QName một cách vô ý
+### 8.2. Do Not Accidentally Filter by QName After the QName Changed
 
-Một chuỗi nhiều smart interceptors có thể gặp lỗi khó thấy:
+A chain with multiple smart interceptors can hit a subtle bug:
 
-1. Interceptor A lọc `PlaceOrderRequest` v1 rồi transform thành `SubmitOrderRequest` v2.
-2. Interceptor B đặt sau A nhưng cũng lọc theo QName v1; khi B kiểm tra request hiện tại, payload **có thể đã thành v2**, nên B bị bỏ qua.
+1. Interceptor A matches v1 `PlaceOrderRequest` and transforms it into v2 `SubmitOrderRequest`.
+2. Interceptor B sits after A and also filters by v1 QName; when B inspects the request, the payload **may already be v2**, causing B to skip.
 
-Vì vậy, khi cần nhiều bước validation/transform, đừng mặc định mọi bộ lọc “legacy-only” có thể đặt tùy ý quanh các transformer. Hãy kiểm tra thời điểm bộ lọc đọc QName, hoặc gắn cả chuỗi vào **mapping đã chọn theo QName gốc** và kiểm thử đầy đủ thứ tự. Đây là một trong những lý do nên tránh cấu hình interceptor quá phức tạp chỉ để duy trì một hợp đồng cũ.
+Thus, when combining multiple validation/transform steps, never assume "legacy-only" filters can be arranged arbitrarily around transformers. Verify when each filter inspects the QName, or attach the entire chain to a **mapping selected by the original QName** and test exact ordering. This is another reason to avoid overly complex interceptor chains just to preserve a legacy contract.
 
-## 9. Chữ ký `@Endpoint` khi mapping v1 nhưng payload đã biến thành v2
+## 9. `@Endpoint` Signature When Mapping Is v1 but Payload Became v2
 
-Đây là nơi dễ nhầm nhất trong thực hành.
+This is the easiest spot to get confused in practice.
 
-### 9.1. Endpoint cho v1 nhưng nhận JAXB DTO v2
+### 9.1. V1-Mapped Endpoint Receiving v2 JAXB DTOs
 
-Giả sử `SubmitOrderRequest` và `SubmitOrderResponse` được JAXB/XJC sinh từ XSD v2. Một endpoint có thể định tuyến theo **QName v1** nhưng xử lý **đối tượng v2 sau XSLT**:
+Assume `SubmitOrderRequest` and `SubmitOrderResponse` are generated by JAXB/XJC from the v2 XSD. An endpoint can route by **v1 QName** while handling **post-XSLT v2 objects**:
 
 ```java
 package com.example.orders.soap.endpoint;
@@ -572,16 +572,16 @@ public class LegacyOrderEndpoint {
 }
 ```
 
-**Đọc đúng từng lớp:**
+**Read each layer accurately:**
 
-- Annotation `@PayloadRoot` định danh **request QName ban đầu** để Spring-WS tìm được method.
-- Argument `@RequestPayload SubmitOrderRequest` là kiểu **đã qua transform**; JAXB unmarshal payload mới sau `handleRequest`.
-- Giá trị method trả `SubmitOrderResponse` được marshal thành **XML v2**.
-- `handleResponse` chuyển response XML đó thành **PlaceOrderResponse v1** trước khi gửi về client legacy.
+- `@PayloadRoot` identifies the **initial request QName** so Spring-WS locates the method.
+- `@RequestPayload SubmitOrderRequest` is the **post-transform** type; JAXB unmarshals the new payload produced by `handleRequest`.
+- The returned `SubmitOrderResponse` is marshalled into **v2 XML**.
+- `handleResponse` transforms that response XML into **v1 `PlaceOrderResponse`** before sending it back to the legacy client.
 
-Nếu JAXB generated class không mang `@XmlRootElement` hoặc có dạng `JAXBElement<T>`, code endpoint/marshaller phải điều chỉnh theo output thực tế của XJC. Không sửa trực tiếp generated code để “đánh lừa” endpoint mapping.
+If JAXB generated classes lack `@XmlRootElement` or use `JAXBElement<T>`, adapt the endpoint/marshaller to match actual XJC output. Never edit generated classes directly to "trick" endpoint mapping.
 
-### 9.2. Endpoint canonical v2 không đi qua XSLT legacy
+### 9.2. Canonical v2 Endpoint Bypasses Legacy XSLT
 
 ```java
 @Endpoint
@@ -610,129 +610,129 @@ public class CanonicalOrderEndpoint {
 }
 ```
 
-Ví dụ minh họa hai QName request khác nhau có thể cùng tồn tại và cùng sử dụng một application service độc lập SOAP. Các class `OrderApplicationService` và `OrderContractMapper` là thành phần dự án tự viết; chúng phải được triển khai, kiểm tra business validation/authorization và trả XML đúng XSD. Phần mã này không phải project đầy đủ độc lập.
+This illustrates how two different request QNames can coexist and share a SOAP-independent application service. `OrderApplicationService` and `OrderContractMapper` are project-authored classes that must be implemented, enforce business validation/authorization, and return XSD-valid XML. These snippets are not a standalone runnable project.
 
-### 9.3. Mối quan hệ với WSDL
+### 9.3. Relationship to WSDL
 
-Chữ ký Java không thay thế public WSDL:
+Java signatures do not replace published WSDLs:
 
-| Client | WSDL/XSD công bố | Request QName trên dây | Response QName trên dây |
+| Client | Published WSDL/XSD | Request QName on Wire | Response QName on Wire |
 |---|---|---|---|
-| Client v1 | `LegacyOrders.wsdl` + XSD v1 | `PlaceOrderRequest` | `PlaceOrderResponse` |
-| Client v2 | `CanonicalOrders.wsdl` + XSD v2 | `SubmitOrderRequest` | `SubmitOrderResponse` |
+| V1 client | `LegacyOrders.wsdl` + v1 XSD | `PlaceOrderRequest` | `PlaceOrderResponse` |
+| V2 client | `CanonicalOrders.wsdl` + v2 XSD | `SubmitOrderRequest` | `SubmitOrderResponse` |
 
-JAXB DTO v2 là chi tiết phía server. Client v1 **không phải biết** `SubmitOrderRequest` hay namespace v2 đã tồn tại trong quá trình xử lý nội bộ. Nếu WSDL v1 đã công bố SOAP Fault detail kiểu v1, server cũng phải tiếp tục tuân contract lỗi đó.
+V2 JAXB DTOs are a server-internal detail. A v1 client **must never need to know** that `SubmitOrderRequest` or the v2 namespace exists internally. If the v1 WSDL publishes v1-typed SOAP Fault details, the server must continue honoring that error contract too.
 
-## 10. Thứ tự interceptor: validation, transform và security
+## 10. Interceptor Ordering: Validation, Transform, and Security
 
-`EndpointInterceptor` có các hook theo vòng đời:
+`EndpointInterceptor` hooks follow lifecycle rules:
 
-- `handleRequest` chạy theo thứ tự cấu hình trên đường **đi vào**.
-- `handleResponse`/`handleFault` chạy theo **thứ tự ngược lại** trên đường đi ra đối với những interceptor tham gia thành công.
-- `afterCompletion` dành cho cleanup sau xử lý endpoint theo vòng đời được API quy định.
+- `handleRequest` runs in configured order on the **inbound** path.
+- `handleResponse`/`handleFault` run in **reverse order** on the outbound path for interceptors that participated successfully.
+- `afterCompletion` runs cleanup after endpoint processing per API lifecycle rules.
 
-Do đó, sắp xếp interceptor phải tính **cả hai chiều**, không chỉ xem request.
+Accordingly, ordering must consider **both directions**, not just inbound requests.
 
-### 10.1. Chuỗi mong muốn khi có hai schema
+### 10.1. Desired Chain with Two Schemas
 
 ```mermaid
 flowchart LR
-    A["Request v1"] --> V1["Validate XSD v1"]
+    A["v1 Request"] --> V1["Validate v1 XSD"]
     V1 --> T["XSLT v1 → v2"]
-    T --> V2["Validate XSD v2"]
+    T --> V2["Validate v2 XSD"]
     V2 --> E["Endpoint"]
-    E --> R2["Response v2"]
-    R2 --> VR2["Validate XSD v2"]
+    E --> R2["v2 Response"]
+    R2 --> VR2["Validate v2 XSD"]
     VR2 --> TR["XSLT v2 → v1"]
-    TR --> VR1["Validate XSD v1"]
-    VR1 --> OUT["Response v1"]
+    TR --> VR1["Validate v1 XSD"]
+    VR1 --> OUT["v1 Response"]
 ```
 
-Về lý thuyết, một danh sách interceptor **[validator v1, transformer, validator v2]** có thể phù hợp:
+Conceptually, an interceptor list **[v1 validator, transformer, v2 validator]** aligns with:
 
 ```text
 handleRequest:  validate-v1 -> transform-v1-to-v2 -> validate-v2
-endpoint:       xử lý payload v2
+endpoint:       process v2 payload
 handleResponse: validate-v2 -> transform-v2-to-v1 -> validate-v1
 ```
 
-Nhưng phải cấu hình **phạm vi áp dụng thực tế** (mapping legacy) và kiểm tra smart interceptor có đánh giá QName trước/sau transform. Không sao chép ví dụ này thành danh sách global rồi để validator v1 kiểm tra mọi request v2. Khi cần, đưa validation đầu vào/đầu ra vào compatibility adapter với những bước kiểm tra tường minh.
+However, configure **actual scoping** (legacy mapping) carefully and verify how smart interceptors evaluate QNames before/after transformation. Never copy this list globally so that the v1 validator inspects v2 requests. When needed, place input/output validation inside a compatibility adapter with explicit checks.
 
-### 10.2. Sắp xếp với WS-Security
+### 10.2. Ordering with WS-Security
 
-Khi dùng WS-Security để xác minh chữ ký của SOAP Body v1, phải **xác minh thông điệp gốc trước khi đổi Body bằng XSLT**. Ở chiều trả, nếu server ký response, phải **transform sang response v1 trước khi ký**, nếu không chữ ký có thể không còn hợp lệ.
+When using WS-Security to verify signatures on the v1 SOAP Body, you must **verify the original message before altering the Body via XSLT**. Outbound, if the server signs responses, you must **transform to v1 response before signing**, otherwise the signature will break.
 
-Một trật tự mục tiêu thường gặp:
+A common target ordering:
 
 ```text
 Inbound:
-  TLS/mTLS -> parse XML an toàn -> verify WS-Security
-  -> validate XML v1 -> transform -> validate XML v2 -> endpoint
+  TLS/mTLS -> safe XML parse -> verify WS-Security
+  -> validate v1 XML -> transform -> validate v2 XML -> endpoint
 
-Outbound (response bình thường):
-  endpoint -> validate XML v2 -> transform -> validate XML v1
+Outbound (normal response):
+  endpoint -> validate v2 XML -> transform -> validate v1 XML
   -> WS-Security sign -> HTTP response
 ```
 
-Vì response interceptors chạy ngược thứ tự request, **security interceptor nếu xử lý verify inbound và sign outbound** có thể được đặt ở trước transformer trên inbound để tạo thứ tự mong muốn theo cả hai chiều. Tuy nhiên hành vi chính xác phụ thuộc chính sách và các interceptor/provider được cấu hình. Hãy kiểm thử bằng request/response được ký thật, đừng chỉ dựa vào sơ đồ.
+Because response interceptors run in reverse order of requests, a **security interceptor handling inbound verification and outbound signing** placed before the transformer inbound yields the right sequence in both directions. Exact behavior still depends on policies and configured interceptors/providers—test with actually signed requests/responses rather than relying on diagrams.
 
-**Không quên SOAP Header:** `PayloadTransformingInterceptor` tập trung vào **payload Body**, không tự đổi namespace, policy hay phiên bản của `wsse:Security`, `wsa:Action`, `mustUnderstand`, SOAP Envelope hoặc HTTP `SOAPAction`. Nếu v1 và v2 khác cả security/WS-Addressing, cần thêm adapter giao thức riêng.
+**Do not forget SOAP Headers:** `PayloadTransformingInterceptor` targets the **Body payload** and does not automatically update namespaces, policies, or versions of `wsse:Security`, `wsa:Action`, `mustUnderstand`, SOAP Envelope, or HTTP `SOAPAction`. If v1 and v2 differ in security or WS-Addressing as well, add a dedicated protocol adapter.
 
-## 11. SOAP Fault không được chuyển bởi `PayloadTransformingInterceptor`
+## 11. SOAP Faults Are Not Transformed by `PayloadTransformingInterceptor`
 
-Đây là giới hạn cần ghi nhớ khi triển khai compatibility layer.
+This is a critical limitation when implementing a compatibility layer.
 
-`PayloadTransformingInterceptor` áp dụng `responseXslt` cho **normal response** qua `handleResponse`. `handleFault` của lớp này **không thực hiện chuyển đổi Fault** theo mặc định.
+`PayloadTransformingInterceptor` applies `responseXslt` to **normal responses** via `handleResponse`. Its `handleFault` **does not transform Faults** by default.
 
-Vì vậy, nếu endpoint v2 ném exception và Spring-WS tạo SOAP Fault có detail v2, client v1 có thể:
+Thus, if a v2 endpoint throws an exception and Spring-WS generates a SOAP Fault with v2 details, a v1 client may:
 
-- Không nhận ra QName của fault detail.
-- Không ánh xạ được fault code theo client stub.
-- Không hiểu error enum hoặc tên trường mới.
-- Thất bại ngay trong SOAP unmarshal, mặc dù request bình thường đã được chuyển đúng.
+- Fail to recognize the fault detail QName.
+- Fail to map the fault code in its client stub.
+- Misunderstand new error enums or field names.
+- Fail during SOAP unmarshalling, even though normal requests transformed fine.
 
-### 11.1. Cách thiết kế Fault cho legacy client
+### 11.1. Designing Faults for Legacy Clients
 
-| Loại lỗi | Cách tiếp cận |
+| Error Type | Approach |
 |---|---|
-| XML v1 sai XSD | Trả lỗi request không hợp lệ theo fault policy/WSDL v1 |
-| Transformer không ánh xạ được input v1 | Phân biệt caller error với lỗi cấu hình nội bộ; trả Fault an toàn |
-| Nghiệp vụ trả `ORDER_DUPLICATE` | Chuyển thành error code/detail v1 đã công bố nếu v1 có khái niệm tương đương |
-| Nghiệp vụ trả trạng thái mới không thể biểu diễn ở v1 | Thỏa thuận fallback có nghĩa hoặc thiết kế Fault v1 rõ ràng |
-| Lỗi database/internal | SOAP Server/Receiver Fault phù hợp, không lộ SQL/stack trace |
-| WS-Security signature/token sai | Từ chối ở security layer, theo SOAP/HTTP policy |
+| V1 XML violates XSD | Return invalid-request error per v1 fault policy/WSDL |
+| Transformer fails to map v1 input | Distinguish caller errors from internal config bugs; return safe Fault |
+| Business returns `ORDER_DUPLICATE` | Map to published v1 error code/detail if an equivalent concept exists |
+| Business returns a new state unrepresentable in v1 | Agree on a meaningful fallback or explicit v1 Fault |
+| Database/internal error | Appropriate SOAP Server/Receiver Fault without leaking SQL/stack traces |
+| Invalid WS-Security signature/token | Reject at security layer per SOAP/HTTP policy |
 
-Nếu cần typed SOAP Fault khác nhau theo hợp đồng, có thể dùng **exception resolver tùy chỉnh**, một facade riêng cho v1 hoặc gateway có trách nhiệm chuyển lỗi rõ ràng. Không nên nhét XML `soap:Fault` thô vào `responseXslt` rồi kỳ vọng interceptor tự gọi nó khi Fault xuất hiện.
+When contracts need distinct typed SOAP Faults, use a **custom exception resolver**, a dedicated v1 facade, or a gateway responsible for explicit error translation. Never stuff raw `soap:Fault` XML into `responseXslt` expecting the interceptor to invoke it on Faults.
 
-### 11.2. SOAP 1.1 và SOAP 1.2 có Fault khác nhau
+### 11.2. SOAP 1.1 and SOAP 1.2 Have Different Fault Structures
 
-SOAP 1.1 sử dụng `faultcode`, `faultstring`, `detail`; SOAP 1.2 sử dụng `Code`, `Reason` và `Detail`. Việc thay `PlaceOrderRequest` thành `SubmitOrderRequest` trong payload **không làm đổi SOAP 1.1 sang SOAP 1.2**. Nếu hai WSDL dùng SOAP binding khác version, đó là bài toán ở message factory/transport/compatibility gateway, không phải XSLT payload đơn thuần.
+SOAP 1.1 uses `faultcode`, `faultstring`, and `detail`; SOAP 1.2 uses `Code`, `Reason`, and `Detail`. Changing `PlaceOrderRequest` to `SubmitOrderRequest` inside the payload **does not convert SOAP 1.1 to SOAP 1.2**. If the two WSDLs use different SOAP binding versions, handle that at the message factory, transport, or compatibility gateway—not via payload XSLT alone.
 
-## 12. XML security: stylesheet cũng cần được kiểm soát
+## 12. XML Security: Stylesheets Must Also Be Controlled
 
-XSLT là ngôn ngữ biến đổi XML, nhưng stylesheet có thể tạo thêm nhu cầu tải tài nguyên ngoài:
+XSLT is an XML transformation language, yet stylesheets can introduce external resource fetches:
 
-- `document('https://...')` tải nội dung XML từ URL.
-- `xsl:include` hoặc `xsl:import` tải stylesheet khác.
-- DTD/external entities trong XML hoặc stylesheet.
-- Extension functions của processor có thể truy cập Java, filesystem hoặc network tùy provider.
-- XPath nặng và output khổng lồ có thể tiêu tốn CPU/heap.
+- `document('https://...')` fetching XML from URLs.
+- `xsl:include` or `xsl:import` loading other stylesheets.
+- DTD/external entities in XML or stylesheets.
+- Processor extension functions accessing Java, filesystem, or network depending on provider.
+- Expensive XPath and huge outputs consuming CPU/heap.
 
-Nếu client hoặc đối tác có thể chọn một stylesheet tùy ý, ứng dụng có nguy cơ **SSRF, đọc file nội bộ, lộ bí mật và denial of service**. Ngay cả stylesheet do nhóm phát triển viết cũng cần kiểm soát import và phiên bản XSLT processor.
+If clients or partners could supply arbitrary stylesheets, the application faces **SSRF, local file disclosure, secret leakage, and denial of service**. Even developer-written stylesheets must control imports and XSLT processor versions.
 
-### 12.1. Các quy tắc tối thiểu
+### 12.1. Baseline Rules
 
-1. **Đóng gói XSLT được review vào classpath**; không nhận stylesheet từ SOAP request, query string hoặc URL do client cung cấp.
-2. **Kiểm soát `TransformerFactory` provider** và chế độ secure processing; xác minh các feature thực sự có hiệu lực.
-3. **Tắt external DTD và stylesheet resolution** khi mapping không cần đọc bên ngoài.
-4. Nếu phải dùng `xsl:include/import` hợp lệ, dùng resolver/catalog có allowlist tài nguyên được duyệt; không cho phép URL tùy ý.
-5. **Chặn XXE tại parser/SOAP message factory**, giới hạn payload trước khi transform và validation; không nghĩ XSLT sẽ tự sửa request XML độc hại.
-6. Đặt giới hạn CPU, thời gian, kích thước output và đồng thời xử lý, phù hợp SLO.
-7. **Fail closed** khi provider không hỗ trợ thiết lập bảo mật bắt buộc; chạy negative tests với DTD, external entity và `document()`.
+1. **Bundle reviewed XSLTs on the classpath**; never accept stylesheets from SOAP requests, query strings, or client-supplied URLs.
+2. **Control the `TransformerFactory` provider** and enable secure processing; verify features actually take effect.
+3. **Disable external DTD and stylesheet resolution** when mappings need no external lookups.
+4. If legitimate `xsl:include/import` is needed, use a resolver/catalog with an allowlist of reviewed resources; forbid arbitrary URLs.
+5. **Block XXE at the parser/SOAP message factory**, and bound payload sizes before transformation and validation; never assume XSLT neutralizes malicious XML.
+6. Enforce CPU, time, output-size, and concurrency limits aligned with SLOs.
+7. **Fail closed** if the provider lacks required security settings; run negative tests with DTDs, external entities, and `document()`.
 
-### 12.2. Ví dụ JAXP compiler với chính sách external access
+### 12.2. JAXP Compiler Example with External Access Policy
 
-Đoạn sau là **một lựa chọn khi cần viết custom transform service/interceptor** hoặc kiểm chứng processor bên ngoài `PayloadTransformingInterceptor`:
+The following is an **option when writing a custom transform service/interceptor** or validating processors outside `PayloadTransformingInterceptor`:
 
 ```java
 import javax.xml.XMLConstants;
@@ -754,53 +754,53 @@ public final class SafeXsltCompiler {
 }
 ```
 
-Trong production, caller phải đóng `InputStream` bằng `try-with-resources`, sử dụng XSLT được phê duyệt, lựa chọn provider phù hợp và không bỏ qua exception nếu thiết lập bảo mật thất bại.
+In production, callers must close `InputStream` with `try-with-resources`, load approved XSLTs, choose an appropriate provider, and never swallow exceptions if security configuration fails.
 
-**Điểm dễ hiểu sai:** ví dụ JAXP này **không tự cấu hình** `TransformerFactory` mà `PayloadTransformingInterceptor` của Spring-WS đang sử dụng. Lớp đó kế thừa các cơ chế quản lý transformer riêng của Spring-XML; khi cần chính sách bảo mật bắt buộc, hãy xác minh cách provider/factory được khởi tạo trong version thực tế, cân nhắc custom factory/transform adapter được kiểm soát, và chứng minh bằng test. Đừng chỉ thêm bean `SafeXsltCompiler` rồi tuyên bố interceptor built-in đã được harden.
+**Common pitfall:** this JAXP snippet **does not automatically configure** the `TransformerFactory` used internally by Spring-WS's `PayloadTransformingInterceptor`. That class inherits Spring-XML's own transformer management; when mandatory security policies apply, inspect how providers/factories initialize in your active version, consider a controlled custom factory/transform adapter, and prove it with tests. Never add a `SafeXsltCompiler` bean and assume the built-in interceptor is hardened.
 
-### 12.3. XSLT 1.0, 2.0, 3.0 và processor
+### 12.3. XSLT 1.0, 2.0, 3.0, and Processors
 
-Ví dụ stylesheet ở bài dùng **XSLT 1.0** để tương thích với JAXP processors thông dụng. Các lệnh như `xsl:for-each-group` hoặc các hàm XPath 2.0/3.x không được bảo đảm hoạt động chỉ nhờ đổi `version="3.0"`. Nếu chọn Saxon hay processor riêng, phải khóa phiên bản, kiểm tra license/tính năng cần thiết, security configuration và interoperability trên cùng JVM production.
+Stylesheet examples in this lesson use **XSLT 1.0** for compatibility with standard JAXP processors. Instructions like `xsl:for-each-group` or XPath 2.0/3.x functions are not guaranteed to work merely by changing `version="3.0"`. If choosing Saxon or another processor, pin its version, verify licensing/features, security settings, and interoperability on your production JVM.
 
-## 13. Stateless interceptor và concurrency
+## 13. Stateless Interceptors and Concurrency
 
-`PayloadTransformingInterceptor` là bean Spring thường được dùng đồng thời bởi nhiều SOAP request. Hãy tránh “nâng cấp” nó bằng các field mutable lưu dữ liệu của invocation:
+`PayloadTransformingInterceptor` is a Spring bean typically shared concurrently by many SOAP requests. Avoid "enhancing" it with mutable fields holding invocation state:
 
 ```java
-// ANTI-PATTERN: field của singleton biến thành trạng thái request hiện tại.
+// ANTI-PATTERN: singleton field turned into current request state.
 private String currentPartnerId;
 private String currentOrderId;
 ```
 
-Một request của partner A có thể ghi đè bởi partner B khi xử lý đồng thời. Đối với XSLT, quy tắc chung của JAXP là:
+Partner A's request can be overwritten by Partner B concurrently. For XSLT, JAXP's general rules are:
 
-- `Templates` đã compile có thể được cache và dùng lại giữa các thread.
-- `Transformer` có trạng thái và nên **tạo mới theo lần chuyển đổi**.
-- Các parameter, URI resolver hoặc error listener có thể chứa dữ liệu của request; không chia sẻ mutable instance tùy tiện.
+- Compiled `Templates` are thread-safe and reusable across threads.
+- `Transformer` instances are stateful and should be **created per transformation**.
+- Parameters, URI resolvers, or error listeners can hold request data; never share mutable instances arbitrarily.
 
-Interceptor tích hợp sẵn quản lý stylesheet và transformer theo cơ chế riêng của lớp; khi mở rộng hoặc tạo custom wrapper, cần giữ nguyên tắc này và kiểm thử concurrency. Không đưa identity/secret của một đối tác làm XSLT global parameter rồi quên xóa; nên chuyển metadata theo request qua context hoặc command rõ ràng.
+The built-in interceptor manages stylesheets and transformers internally; when extending or wrapping it, preserve this rule and test concurrency. Never pass one partner's identity/secret as a shared XSLT parameter and forget to clear it; pass per-request metadata explicitly through context or commands.
 
-### 13.1. Chi phí memory
+### 13.1. Memory Costs
 
-Một SOAP message dùng SAAJ có thể đã được parse thành cây XML trong bộ nhớ. XSLT có thể tạo thêm cây/buffer trung gian; JAXB unmarshal và marshal lại tạo object graph. Vì vậy:
+A SOAP message using SAAJ may already sit in memory as an XML tree. XSLT can allocate intermediate trees/buffers; JAXB unmarshalling and marshalling create object graphs as well:
 
-| Khâu | Chi phí có thể có |
+| Stage | Potential Cost |
 |---|---|
-| SAAJ/message factory | Node XML, attributes, namespace, SOAP Header/Body |
-| XSLT request | Đọc DOM/Source và sinh representation payload v2 |
-| JAXB | Generated DTO và object domain |
-| XSLT response | Payload v2 thành payload v1, buffer/output |
-| Schema validation/WS-Security | Thêm lượt duyệt XML, canonicalization/chữ ký |
+| SAAJ/message factory | XML nodes, attributes, namespaces, SOAP Header/Body |
+| Request XSLT | Reading DOM/Source and generating v2 payload representation |
+| JAXB | Generated DTOs and domain objects |
+| Response XSLT | v2 payload to v1 payload, buffers/outputs |
+| Schema validation/WS-Security | Extra XML passes, canonicalization/signing |
 
-Không giả định XSLT sẽ streaming chỉ vì `Source` là `StreamSource`. Processor có thể phải xây dựng cây để thực thi XPath; phiên bản Spring-WS/interceptor cũng có thể buffer message để thay payload.
+Do not assume XSLT streams merely because `Source` is a `StreamSource`. Processors often build an in-memory tree to evaluate XPath; Spring-WS/interceptor versions may also buffer messages to swap payloads.
 
-Với payload lớn, đo heap/GC và latency p95/p99 dưới tải; áp dụng giới hạn size/concurrency, phân trang, batch hoặc một protocol thích hợp hơn nếu contract cho phép.
+For large payloads, measure heap/GC and p95/p99 latency under load; apply size/concurrency limits, pagination, batching, or a better-suited protocol when contracts permit.
 
-## 14. Kiểm thử stylesheet độc lập trước khi nối vào Spring-WS
+## 14. Testing Stylesheets Independently Before Wiring into Spring-WS
 
-Trước khi khởi chạy server, nên test hai stylesheet như các **hàm chuyển đổi XML**. Điều này giúp phân biệt lỗi XPath/namespace với lỗi mapping/endpoint.
+Before booting the server, test both stylesheets as **pure XML transformation functions**. This isolates XPath/namespace bugs from mapping/endpoint issues.
 
-### 14.1. Ví dụ JUnit 5 cho request stylesheet
+### 14.1. JUnit 5 Example for the Request Stylesheet
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -860,29 +860,29 @@ class LegacyOrderXsltTest {
 }
 ```
 
-Test này dùng Java text blocks (Java 15+); với Java 17+ trong Spring Boot hiện đại có thể dùng trực tiếp. **Lưu ý bảo mật:** XML đầu vào ở đây là chuỗi fixture tin cậy. Với XML không tin cậy, chỉ `StreamSource` trên chuỗi mà không kiểm soát parser thực thi **chưa đủ để chứng minh chống XXE**. Cần test parser/message factory và chặn external access ở toàn bộ ingress pipeline.
+This test uses Java text blocks (Java 15+); modern Spring Boot on Java 17+ supports them directly. **Security note:** the XML input here is a trusted fixture string. On untrusted XML, passing a `StreamSource` over a string without controlling the underlying parser **is not sufficient proof against XXE**. Test your parser/message factory and block external access across the entire ingress pipeline.
 
-### 14.2. Negative cases cho XSLT
+### 14.2. Negative Cases for XSLT
 
-| Input | Kỳ vọng |
+| Input | Expected Behavior |
 |---|---|
-| `PlaceOrderRequest` v1 hợp lệ | Output `SubmitOrderRequest` v2 đúng namespace |
-| Cùng URI v1 nhưng prefix khác | Output tương đương, không phụ thuộc prefix |
-| Local name đúng nhưng namespace sai | Không tạo output hợp lệ; phát lỗi theo policy |
-| Root `CancelOrderRequest` đưa vào stylesheet đặt hàng | `xsl:message terminate="yes"` hoặc lỗi rõ ràng |
-| `qty=0` | Bị XSD/validation từ chối, không tự sửa thành 1 |
-| `sku` chứa ký tự XML phải escape | XML output vẫn well-formed, nội dung không bị injection |
-| `items` rỗng | Output phải bị validation v2 từ chối nếu `line` bắt buộc |
-| XSLT thử `document()` URL ngoài | Tài nguyên ngoài bị từ chối trong security tests |
-| XSLT bị thiếu hoặc syntax sai | Lỗi ở startup/khởi tạo, không để nhận traffic rồi hỏng |
+| Valid v1 `PlaceOrderRequest` | Outputs v2 `SubmitOrderRequest` with exact namespace |
+| Same v1 URI with different prefix | Equivalent output, independent of prefix |
+| Right local name, wrong namespace | Does not emit valid output; fails per policy |
+| `CancelOrderRequest` root passed to order stylesheet | `xsl:message terminate="yes"` or explicit failure |
+| `qty=0` | Rejected by XSD/validation, never silently coerced to 1 |
+| `sku` containing XML characters needing escaping | Output XML stays well-formed without injection |
+| Empty `items` | Output rejected by v2 validation if `line` is required |
+| XSLT attempts `document()` external URL | External resource blocked in security tests |
+| Missing or syntactically invalid XSLT | Fails at startup/initialization rather than failing live traffic |
 
-Test biến đổi đơn lẻ mới chứng minh stylesheet đúng một phần; cần thêm schema validation, SOAP message-level tests và bảo mật.
+Unit-testing standalone transformations only proves part of correctness; add schema validation, SOAP message-level tests, and security tests.
 
-## 15. Test Spring-WS bằng `MockWebServiceClient`
+## 15. Testing Spring-WS with `MockWebServiceClient`
 
-`MockWebServiceClient` của `spring-ws-test` gửi payload XML qua dispatcher/application context, giúp kiểm tra **mapping legacy, interceptor, JAXB argument resolver và response**.
+`spring-ws-test`'s `MockWebServiceClient` sends XML payloads through the dispatcher/application context, testing **legacy mapping, interceptors, JAXB argument resolvers, and responses**.
 
-Một dạng cấu trúc test:
+Sample test structure:
 
 ```java
 import static org.springframework.ws.test.server.RequestCreators.withPayload;
@@ -927,187 +927,187 @@ class LegacyOrderEndpointIntegrationTest {
 }
 ```
 
-Test này giả định đã có đầy đủ XSD, generated classes, endpoint, mapper, application service fake trả `ORD-9001` và interceptor bean wired đúng. Không thể chỉ copy snippet rồi chạy mà thiếu những fixture/dependency đó.
+This test assumes XSDs, generated classes, endpoints, mappers, a stubbed application service returning `ORD-9001`, and properly wired interceptor beans already exist. You cannot copy this snippet alone and run it without those fixtures/dependencies.
 
-### 15.1. Cần kiểm tra cả canonical v2 không bị biến đổi
+### 15.1. Also Verify Canonical v2 Is Untouched
 
-Một test v1 pass **chưa đủ**. Thêm request trực tiếp `SubmitOrderRequest` v2, kiểm tra:
+A passing v1 test **is not enough**. Send a direct v2 `SubmitOrderRequest` and verify:
 
-- Request được mapping vào endpoint canonical v2.
-- Không bị XSLT legacy từ chối root hoặc đổi cấu trúc.
-- Response trả `SubmitOrderResponse` v2 như WSDL v2.
-- Hai loại consumer cùng gọi được application logic nhưng không trộn schema.
+- The request maps to the canonical v2 endpoint.
+- Legacy XSLT neither rejects its root nor alters its structure.
+- The response returns v2 `SubmitOrderResponse` per v2 WSDL.
+- Both consumer versions execute shared application logic without mixing schemas.
 
-Điều này xác nhận filter `PayloadRootSmartSoapEndpointInterceptor` hoặc endpoint-mapping riêng thực sự giới hạn đúng phạm vi legacy.
+This confirms `PayloadRootSmartSoapEndpointInterceptor` or a dedicated endpoint mapping truly confines transformation to legacy traffic.
 
-### 15.2. Kiểm tra Fault bằng test riêng
+### 15.2. Testing Faults Separately
 
-`PayloadTransformingInterceptor` không tự chuyển Fault. Test một tình huống `ORDER_NOT_FOUND` hoặc duplicate:
+`PayloadTransformingInterceptor` does not transform Faults on its own. Test an `ORDER_NOT_FOUND` or duplicate scenario:
 
-1. Gửi request v1 hợp lệ.
-2. Business service phát lỗi nghiệp vụ.
-3. Xác minh Fault code, reason, detail QName và cấu trúc đúng **WSDL/Fault contract v1**.
-4. Xác minh không xuất raw Java exception, SQL query, chứng chỉ hoặc secret.
+1. Send a valid v1 request.
+2. Have the business service throw a business error.
+3. Verify Fault code, reason, detail QName, and structure conform to the **v1 WSDL/Fault contract**.
+4. Verify no raw Java exceptions, SQL queries, certificates, or secrets leak.
 
-Nếu kết quả là fault detail v2, cần sửa exception resolver/compatibility adapter, **không** sửa `responseXslt` rồi kỳ vọng `handleFault` sẽ gọi nó.
+If v2 fault details appear, fix your exception resolver or compatibility adapter—**do not** edit `responseXslt` expecting `handleFault` to call it.
 
-### 15.3. Test HTTP/interop thật
+### 15.3. Real HTTP/Interoperability Testing
 
-`MockWebServiceClient` không chứng minh transport, TLS, SOAPAction hay WSDL URL công bố. Một lượt test liên thông nên gồm:
+`MockWebServiceClient` does not prove transport, TLS, SOAPAction, or published WSDL URLs. An interoperability pass should cover:
 
-- Java/.NET client sinh từ **WSDL v1** gửi request, đọc response/Fault v1.
-- Client v2 dùng WSDL v2 gửi request không qua XSLT.
-- Kiểm tra SOAP 1.1/1.2, media type `text/xml`/`application/soap+xml`, SOAPAction/action đúng binding.
-- Kiểm tra WS-Security signed request và response, chứng chỉ/truststore thật trong test environment.
-- Đọc WSDL qua reverse proxy/API gateway và kiểm tra endpoint URI public.
-- Negative tests với DTD/XXE, namespace sai, payload quá lớn và mapping không bảo toàn dữ liệu.
+- Java/.NET clients generated from **v1 WSDL** sending requests and reading v1 responses/Faults.
+- V2 clients using v2 WSDL without passing through XSLT.
+- SOAP 1.1/1.2 media types (`text/xml`/`application/soap+xml`) and binding-compliant SOAPActions/actions.
+- WS-Security signed requests and responses with real test certificates/truststores.
+- Fetching WSDL behind reverse proxies/API gateways and verifying public endpoint URIs.
+- Negative tests for DTD/XXE, wrong namespaces, oversized payloads, and lossy mappings.
 
-## 16. Những lỗi thực tế thường gặp
+## 16. Common Real-World Errors
 
-| Triệu chứng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Fix |
 |---|---|---|
-| Request v1 không đến interceptor | Chỉ khai báo `@PayloadRoot` theo QName v2 | Có mapping QName v1 trước transform |
-| Request v2 bị lỗi “unexpected legacy root” | Đăng ký transformer global | Giới hạn theo QName/mapping legacy |
-| XSLT không lấy được field | XPath thiếu namespace prefix | Dùng `l:PlaceOrderRequest/l:items/l:item` |
-| Output có text nhưng sai QName | Literal result element không có namespace v2 | Khai báo `o:` đúng URI và validate XSD |
-| Bean interceptor tồn tại nhưng không có hiệu lực | Chưa gắn vào endpoint mapping/`WsConfigurer` | Kiểm tra interceptor chain trong integration test |
-| Client v1 nhận `SubmitOrderResponse` v2 | Thiếu `responseXslt` hoặc pipeline không chạy | Kiểm tra `handleResponse` và expected legacy payload |
-| Client v1 không đọc được SOAP Fault | `handleFault` mặc định không chuyển đổi | Dùng v1 fault resolver/compatibility mapping |
-| Validator legacy thất bại sau XSLT | Thứ tự hoặc phạm vi validator sai | Xác định input/output v1/v2 và chiều đảo response |
-| Smart interceptor thứ hai bị bỏ qua | QName request đã đổi trước khi bộ lọc kiểm tra | Gắn chuỗi tại mapping gốc hoặc thiết kế adapter rõ ràng |
-| XSLT chứa `document()` đọc URL nội bộ | External access không được khóa | Harden provider/stylesheet và test SSRF |
-| SOAP signature lỗi sau transform | Biến đổi Body đã ký hoặc ký sai thời điểm | Verify inbound trước transform; sign outbound sau transform |
-| SOAP Header/action vẫn là v1 | Interceptor chỉ chuyển Body payload | Bổ sung mapping WS-Addressing/action theo WSDL/policy |
-| Timezone/decimal sai nghĩa | Dùng transform text/number không kiểm soát | Áp dụng domain mapper và contract tests cho precision/timezone |
-| Interceptor chậm khi batch lớn | DOM/SAAJ + XSLT + JAXB tạo buffer/cây | Giới hạn size, benchmark, phân trang hoặc đổi kiến trúc |
-| Nâng XSD v2 khiến v1 lỗi | Không cập nhật stylesheet đã version hóa | CI test v1↔v2, review schema và migration plan |
+| V1 requests never reach interceptor | Only v2 `@PayloadRoot` QName declared | Map v1 QName before transform |
+| V2 requests fail with "unexpected legacy root" | Transformer registered globally | Scope by legacy QName/mapping |
+| XSLT fails to read fields | XPath missing namespace prefixes | Use `l:PlaceOrderRequest/l:items/l:item` |
+| Output has text yet wrong QName | Literal result elements lack v2 namespace | Declare `o:` with exact URI and validate XSD |
+| Interceptor bean exists yet has no effect | Not attached to endpoint mapping/`WsConfigurer` | Verify interceptor chain in integration tests |
+| V1 client receives v2 `SubmitOrderResponse` | Missing `responseXslt` or pipeline skipped | Check `handleResponse` and expected legacy payload |
+| V1 client cannot parse SOAP Fault | Default `handleFault` does not transform | Use v1 fault resolver/compatibility mapping |
+| Legacy validator fails after XSLT | Wrong validator order or scope | Align v1/v2 input/output and reverse response direction |
+| Second smart interceptor skipped | Request QName changed before filter ran | Attach chain to original mapping or build explicit adapter |
+| XSLT calls `document()` on internal URLs | External access not disabled | Harden provider/stylesheets and run SSRF tests |
+| SOAP signature invalid after transform | Signed Body altered or signed at wrong stage | Verify inbound before transform; sign outbound after transform |
+| SOAP Headers/action stay v1 | Interceptor transforms Body payload only | Add WS-Addressing/action mapping per WSDL/policy |
+| Wrong timezone/decimal semantics | Uncontrolled text/number transforms | Use domain mappers and contract tests for precision/timezones |
+| Interceptor slow on large batches | DOM/SAAJ + XSLT + JAXB allocate buffers/trees | Cap sizes, benchmark, paginate, or redesign |
+| V2 XSD upgrade breaks v1 | Versioned stylesheets not updated | CI v1↔v2 tests, schema reviews, and migration plans |
 
-## 17. Khi nào dùng interceptor, khi nào dùng endpoint/gateway riêng?
+## 17. When to Use an Interceptor vs. a Separate Endpoint/Gateway?
 
-`PayloadTransformingInterceptor` không phải giải pháp duy nhất. Chọn theo mức khác biệt hợp đồng:
+`PayloadTransformingInterceptor` is not the only option. Choose by how far contracts diverge:
 
-| Tình huống | Hướng thường phù hợp |
+| Situation | Typically Appropriate Approach |
 |---|---|
-| Hai hợp đồng có cùng semantics, chủ yếu đổi tên/nhóm XML | `PayloadTransformingInterceptor` + XSLT |
-| Chỉ một field cần chuyển `XMLGregorianCalendar` sang `LocalDate` | JAXB adapter hoặc mapper Java |
-| SOAP legacy và canonical khác cả operation semantics, authentication hoặc fault policy | Compatibility endpoint/facade riêng |
-| V1 SOAP 1.1, v2 SOAP 1.2, khác SOAP Header/WSDL binding | Adapter giao thức hoặc gateway có cấu hình message-level rõ |
-| Mapping cần DB lookup, chính sách giá, transaction hoặc authorization | Application service/mapper, không thực hiện trong XSLT |
-| Payload cực lớn, cần streaming hoặc xử lý theo record | Đánh giá SAX/StAX, batch/pagination hoặc thiết kế hợp đồng khác |
-| Nhiều khách hàng có phiên bản độc lập và lifecycle dài | Tách adapter/gateway và versioned contract artifacts |
+| Both contracts share semantics, mostly renaming/regrouping XML | `PayloadTransformingInterceptor` + XSLT |
+| Only one field needs `XMLGregorianCalendar` to `LocalDate` | JAXB adapter or Java mapper |
+| Legacy and canonical SOAP differ in operation semantics, auth, or fault policy | Dedicated compatibility endpoint/facade |
+| V1 uses SOAP 1.1, v2 uses SOAP 1.2, differing SOAP Headers/WSDL bindings | Protocol adapter or message-level gateway |
+| Mapping needs DB lookups, pricing rules, transactions, or authorization | Application service/mapper, never XSLT |
+| Huge payloads requiring streaming or per-record processing | Evaluate SAX/StAX, batching/pagination, or revised contract |
+| Many clients with independent versions and long lifecycles | Separate adapters/gateways and versioned contract artifacts |
 
-Ưu điểm của interceptor là **trong suốt với business endpoint** khi mapping được cấu hình đúng. Nhược điểm là sự khác biệt giữa QName dùng để tìm method và QName sau transform có thể làm code khó hiểu. Cần tài liệu kiến trúc, test và ownership rõ ràng để người bảo trì không vô tình đổi `@PayloadRoot` v1 thành v2.
+The interceptor's advantage is being **transparent to the business endpoint** once mappings are configured cleanly. Its downside is that having one QName for method routing and a different QName post-transform can confuse maintainers. Maintain clear architecture docs, tests, and ownership so nobody accidentally rewrites `@PayloadRoot` from v1 to v2.
 
-## 18. Quy trình áp dụng trong dự án
+## 18. Project Adoption Workflow
 
 ```mermaid
 flowchart TD
-    A["Có hai hợp đồng SOAP v1/v2"] --> B["Đối chiếu XSD/WSDL và semantics"]
-    B --> C{"Mapping giữ được nghĩa?"}
-    C -->|Không| D["Thương lượng contract hoặc xây facade có business logic"]
-    C -->|Có| E["Viết hai stylesheet request/response"]
-    E --> F["Tạo interceptor: requestXslt + responseXslt"]
-    F --> G["Mapping QName v1, giới hạn interceptor cho legacy"]
-    G --> H["Thiết kế validation/security theo cả hai chiều"]
+    A["Two SOAP contracts v1/v2 exist"] --> B["Compare XSD/WSDL and semantics"]
+    B --> C{"Does mapping preserve meaning?"}
+    C -->|No| D["Negotiate contract or build facade with business logic"]
+    C -->|Yes| E["Write request/response stylesheets"]
+    E --> F["Create interceptor: requestXslt + responseXslt"]
+    F --> G["Map v1 QName; scope interceptor to legacy"]
+    G --> H["Design bidirectional validation/security"]
     H --> I["JAXB endpoint + application service"]
     I --> J["Unit XSLT + XSD + MockWebServiceClient"]
-    J --> K["Interop WSDL, Fault, WS-Security, concurrency"]
-    K --> L["Version, CI, monitoring và deprecation policy"]
+    J --> K["Interop WSDL, Faults, WS-Security, concurrency"]
+    K --> L["Versioning, CI, monitoring, and deprecation policy"]
 ```
 
-Các bước có thể làm theo thứ tự:
+Steps to follow in order:
 
-1. **Định nghĩa phạm vi tương thích:** client nào ở v1, client nào ở v2, khi nào kết thúc hỗ trợ v1.
-2. **Khóa hợp đồng XSD/WSDL:** xác định operation QName, request/response/fault, SOAPAction, security policy và schema version.
-3. **Lập bảng mapping:** xem xét cardinality, nil/optional, enum, decimal, timezone và dữ liệu bắt buộc không tồn tại trong v1.
-4. **Viết stylesheet XSLT 1.0 có namespace tường minh:** test root, dữ liệu, số lượng item và lỗi không hỗ trợ.
-5. **Khai báo `PayloadTransformingInterceptor`:** dùng `requestXslt`, `responseXslt` theo đúng chiều.
-6. **Giữ mapping QName v1 ban đầu:** gắn interceptor chỉ cho legacy operation; không ảnh hưởng v2.
-7. **Sắp xếp validation và security:** kiểm tra XSD đầu vào và đầu ra, verify signature trước transform, sign sau transform.
-8. **Duy trì Fault v1:** test riêng vì transformer tích hợp không xử lý `handleFault`.
-9. **Chạy test ba mức:** stylesheet unit, Spring-WS dispatcher và client khác công nghệ qua HTTP thực.
-10. **Theo dõi và nâng cấp:** ghi metric transform failure, invalid schema, fault category, performance; review mapping khi có XSD mới.
+1. **Define compatibility scope:** which clients use v1, which use v2, and v1 end-of-support timeline.
+2. **Lock down XSD/WSDL contracts:** operation QNames, request/response/faults, SOAPAction, security policies, and schema versions.
+3. **Create a mapping table:** cover cardinality, nil/optional fields, enums, decimals, timezones, and required v2 fields absent from v1.
+4. **Write namespace-explicit XSLT 1.0 stylesheets:** test roots, values, item counts, and unsupported inputs.
+5. **Declare `PayloadTransformingInterceptor`:** configure `requestXslt` and `responseXslt` in the proper directions.
+6. **Keep original v1 QName mapping:** scope the interceptor to legacy operations only; avoid affecting v2.
+7. **Order validation and security:** validate ingress and egress XSDs; verify signatures before transform, sign after transform.
+8. **Maintain v1 Faults:** test separately because the built-in transformer does not handle `handleFault`.
+9. **Run three-tier tests:** stylesheet unit tests, Spring-WS dispatcher tests, and cross-stack clients over real HTTP.
+10. **Monitor and evolve:** track transform failures, invalid schemas, fault categories, and performance; review mappings on every XSD change.
 
-### Checklist trước khi cho đối tác legacy tích hợp
+### Pre-Integration Checklist for Legacy Partners
 
-- [ ] XSD/WSDL v1 và v2 được lưu, công bố và version hóa độc lập.
-- [ ] Endpoint có mapping **request QName gốc v1**, không phụ thuộc transform để được chọn.
-- [ ] `requestXslt` chuyển v1 → v2, `responseXslt` chuyển v2 → v1.
-- [ ] Interceptor chỉ chạy trên operation legacy, không làm hỏng endpoint canonical.
-- [ ] Request/response XML qua XSLT vẫn hợp lệ theo schema tương ứng.
-- [ ] Fault detail v1 được xử lý riêng; không dựa vào `handleFault` của transformer.
-- [ ] XML parser và XSLT processor bị giới hạn external entities/resources.
-- [ ] WS-Security chữ ký/timestamp và TLS/mTLS được xác minh đúng thứ tự.
-- [ ] Không đưa business logic, authorization hoặc dữ liệu bí mật vào stylesheet.
-- [ ] Đã test concurrency, heap/latency, retry/idempotency với payload đại diện.
-- [ ] Golden XML, client v1/v2, WSDL/public endpoint và SOAPAction đã được kiểm thử.
+- [ ] V1 and v2 XSD/WSDLs are stored, published, and versioned independently.
+- [ ] Endpoint maps the **original v1 request QName**, not relying on transformation to be selected.
+- [ ] `requestXslt` transforms v1 → v2 and `responseXslt` transforms v2 → v1.
+- [ ] Interceptor runs only on legacy operations without disrupting canonical endpoints.
+- [ ] Pre/post-XSLT request/response XML remains valid against respective schemas.
+- [ ] V1 Fault details are handled separately without relying on transformer `handleFault`.
+- [ ] XML parsers and XSLT processors restrict external entities/resources.
+- [ ] WS-Security signatures/timestamps and TLS/mTLS verify in the right order.
+- [ ] No business logic, authorization, or secrets are placed in stylesheets.
+- [ ] Concurrency, heap/latency, retries, and idempotency are tested with representative payloads.
+- [ ] Golden XMLs, v1/v2 clients, WSDLs/public endpoints, and SOAPActions are verified.
 
-## 19. Bài tập thực hành
+## 19. Practice Exercises
 
-### Bài tập 1 — XSLT request và response
+### Exercise 1 — Request and Response XSLT
 
-Dùng hai schema và stylesheet ở phần 4–6:
+Using the schemas and stylesheets from sections 4–6:
 
-1. Tạo XML request có ba `item`, biến đổi và xác nhận có ba `line`.
-2. Thay prefix legacy bằng `x` nhưng giữ namespace URI, so output QName và giá trị.
-3. Thêm SKU có ký tự đặc biệt cần escape XML; bảo đảm output well-formed.
-4. Tạo canonical response và biến đổi thành legacy response đúng `receiptNo`/`status`.
-5. Thử root `CancelOrderRequest`; transform phải thất bại, không trả XML rỗng như thành công.
+1. Build an XML request with three `item` elements, transform it, and verify three `line` elements appear.
+2. Change the legacy prefix to `x` while preserving the namespace URI; compare output QNames and values.
+3. Include a SKU containing special XML characters requiring escaping; ensure output remains well-formed.
+4. Create a canonical response and transform it into a legacy response with matching `receiptNo`/`status`.
+5. Pass a `CancelOrderRequest` root; the transform must fail rather than returning empty XML as success.
 
-### Bài tập 2 — Chọn endpoint trước khi transform
+### Exercise 2 — Endpoint Selection Before Transformation
 
-Tạo hai endpoint:
+Create two endpoints:
 
-- Method v1 có `@PayloadRoot(namespace = LEGACY_NS, localPart = "PlaceOrderRequest")` và parameter JAXB `SubmitOrderRequest` v2 sau transform.
-- Method v2 có `@PayloadRoot(namespace = CANONICAL_NS, localPart = "SubmitOrderRequest")`, xử lý trực tiếp v2.
+- A v1 method with `@PayloadRoot(namespace = LEGACY_NS, localPart = "PlaceOrderRequest")` taking post-transform v2 JAXB `SubmitOrderRequest`.
+- A v2 method with `@PayloadRoot(namespace = CANONICAL_NS, localPart = "SubmitOrderRequest")` handling v2 directly.
 
-Đăng ký interceptor có điều kiện cho v1. Dùng `MockWebServiceClient` xác minh mỗi QName chọn đúng method. Thử chỉ khai báo method v2 và gửi v1 để giải thích vì sao transformer không có cơ hội chạy.
+Register a conditional interceptor for v1. Use `MockWebServiceClient` to verify each QName selects the right method. Try declaring only the v2 method and sending v1 to explain why the transformer never gets a chance to run.
 
-### Bài tập 3 — Validation và thứ tự interceptor
+### Exercise 3 — Validation and Interceptor Ordering
 
-Vẽ hai đường:
+Sketch both flows:
 
 ```text
 request: v1 schema -> XSLT -> v2 schema -> endpoint
 response: endpoint -> v2 schema -> XSLT -> v1 schema
 ```
 
-Thiết kế cấu hình interceptor/validation phù hợp và chứng minh bằng test. Thử đặt cả hai validator ở phạm vi global hoặc đặt smart QName filter không đúng chỗ; ghi lại lỗi. Sau đó đưa WS-Security verify/sign vào sơ đồ sao cho chữ ký không bị vô hiệu do biến đổi Body.
+Design matching interceptor/validation configuration and prove it with tests. Try registering both validators globally or misplacing the smart QName filter and document the failures. Then add WS-Security verify/sign into the diagram so Body transformation never invalidates signatures.
 
-### Bài tập 4 — SOAP Fault và security
+### Exercise 4 — SOAP Faults and Security
 
-Cho application service ném `DuplicateOrderException`. Định nghĩa cách client v1 nhận lỗi `ORDER_ALREADY_EXISTS` trong typed fault detail v1. Kiểm tra:
+Have the application service throw `DuplicateOrderException`. Define how v1 clients receive `ORDER_ALREADY_EXISTS` inside a typed v1 fault detail. Verify:
 
-1. XSLT response mặc định không xử lý `handleFault`.
-2. Exception resolver tạo Fault phù hợp WSDL v1.
-3. Lỗi không lộ tên class Java, token hoặc stack trace.
-4. Request có chữ ký sai bị từ chối trước side effect.
-5. Payload XML/XSLT cố tải external URL bị chặn trong test security.
+1. Default response XSLT does not run in `handleFault`.
+2. An exception resolver creates a Fault conforming to v1 WSDL.
+3. Errors expose no Java class names, tokens, or stack traces.
+4. Requests with invalid signatures are rejected before side effects.
+5. XML payloads/XSLTs attempting to fetch external URLs are blocked in security tests.
 
-### Bài tập 5 — Quyết định kiến trúc
+### Exercise 5 — Architectural Decision
 
-Đối tác yêu cầu nâng cấp từ v1 sang v3, bổ sung `currency`, `requestedDeliveryAt`, mã thuế và trạng thái đa bước. Hãy lập bảng:
+A partner requests upgrading from v1 to v3, adding `currency`, `requestedDeliveryAt`, tax codes, and multi-step statuses. Build a table covering:
 
-- Field nào chuyển bằng XSLT không mất nghĩa?
-- Field nào cần business default đã phê duyệt?
-- Field nào không thể suy ra từ v1 và phải từ chối/đàm phán?
-- Có nên tiếp tục thêm stylesheet hay xây facade riêng?
-- Cách version hóa, chạy contract tests và kế hoạch ngừng hỗ trợ v1?
+- Which fields convert cleanly via XSLT without losing semantics?
+- Which fields need approved business defaults?
+- Which fields cannot be derived from v1 and must be rejected/negotiated?
+- Should you keep adding stylesheets or build a dedicated facade?
+- How will you version contracts, run contract tests, and plan v1 deprecation?
 
-### Bài tập 6 — Tải và khả năng tương thích
+### Exercise 6 — Load and Compatibility
 
-Chạy test với 100, 1.000 và 10.000 line hàng, có/không có XSD validation và WS-Security ký Body. Đo CPU, heap, GC và latency p95 khi nhiều SOAP request đồng thời. Kết luận dựa trên số liệu: giới hạn payload, timeout, phân trang/batch hay thay thiết kế thay vì giả định XSLT luôn streaming.
+Run tests with 100, 1,000, and 10,000 order lines, with and without XSD validation and Body WS-Security signing. Measure CPU, heap, GC, and p95 latency under concurrent SOAP requests. Base your conclusions on metrics—payload caps, timeouts, pagination/batching, or redesign—rather than assuming XSLT always streams.
 
-## 20. Tổng kết
+## 20. Summary
 
-**`PayloadTransformingInterceptor` là cầu nối chuyển đổi XML payload bằng XSLT ở ranh giới endpoint Spring-WS.** `requestXslt` xử lý request trước khi gọi method; `responseXslt` xử lý response bình thường sau khi method trả kết quả. Cơ chế này đặc biệt hữu ích khi duy trì contract SOAP v1 bên cạnh v2 mà không nhân đôi business logic.
+**`PayloadTransformingInterceptor` acts as an XSLT XML payload bridge at the Spring-WS endpoint boundary.** `requestXslt` transforms requests before invoking the method; `responseXslt` transforms normal responses afterward. This mechanism is especially useful for maintaining a v1 SOAP contract alongside v2 without duplicating business logic.
 
-Để triển khai đúng, luôn nhớ **endpoint mapping diễn ra trước interceptor**, nên cần mapping QName legacy; hạn chế transformer đúng phạm vi; xác minh schema trước và sau biến đổi; bảo vệ XML/WS-Security và thứ tự ký/xác minh; đồng thời **xử lý SOAP Fault riêng** vì transformer không chuyển Fault theo mặc định.
+To implement it properly, always remember **endpoint mapping occurs before interceptors**, so legacy QName mapping is mandatory; scope the transformer narrowly; validate schemas before and after transformation; protect XML/WS-Security and sign/verify ordering; and **handle SOAP Faults separately** because the transformer does not convert Faults by default.
 
-Giữ **XSD/WSDL là nguồn hợp đồng**, **JAXB/mapper** chuyển payload sang Java, **application service** chịu trách nhiệm nghiệp vụ/quyền/idempotency, còn **interceptor và SOAP client** chịu phần tương thích giao thức. Một hệ thống tích hợp doanh nghiệp ổn định phải được kiểm thử bằng XML fixture, Spring-WS dispatcher, client độc lập, negative security cases và tải đại diện, chứ không chỉ bởi việc stylesheet chạy không ném exception.
+Keep **XSD/WSDL as the contract source**, **JAXB/mappers** translating payloads to Java, **application services** owning business logic/authorization/idempotency, and **interceptors and SOAP clients** handling protocol compatibility. A reliable enterprise integration is verified with XML fixtures, the Spring-WS dispatcher, independent clients, negative security tests, and representative load—not merely by seeing a stylesheet run without throwing an exception.
 
-### Tham khảo API chính thức
+### Official API References
 
-- [Spring-WS — PayloadTransformingInterceptor API](https://docs.spring.io/spring-ws/docs/4.1.1/api/org/springframework/ws/server/endpoint/interceptor/PayloadTransformingInterceptor.html): các thuộc tính `requestXslt`, `responseXslt` và hook request/response/fault.
-- [Spring-WS — EndpointInterceptor API](https://docs.spring.io/spring-ws/docs/4.0.9/api/org/springframework/ws/server/EndpointInterceptor.html): thời điểm endpoint mapping, vòng đời và thứ tự interceptor.
-- [Spring-WS — PayloadRootSmartSoapEndpointInterceptor API](https://docs.spring.io/spring-ws/docs/4.1.4/api/org/springframework/ws/soap/server/endpoint/interceptor/PayloadRootSmartSoapEndpointInterceptor.html): giới hạn interceptor theo payload QName.
+- [Spring-WS — PayloadTransformingInterceptor API](https://docs.spring.io/spring-ws/docs/4.1.1/api/org/springframework/ws/server/endpoint/interceptor/PayloadTransformingInterceptor.html): `requestXslt`, `responseXslt`, and request/response/fault hooks.
+- [Spring-WS — EndpointInterceptor API](https://docs.spring.io/spring-ws/docs/4.0.9/api/org/springframework/ws/server/EndpointInterceptor.html): endpoint mapping timing, lifecycle, and interceptor order.
+- [Spring-WS — PayloadRootSmartSoapEndpointInterceptor API](https://docs.spring.io/spring-ws/docs/4.1.4/api/org/springframework/ws/soap/server/endpoint/interceptor/PayloadRootSmartSoapEndpointInterceptor.html): scoping interceptors by payload QName.

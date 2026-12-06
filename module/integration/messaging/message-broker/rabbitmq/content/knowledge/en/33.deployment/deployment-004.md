@@ -1,8 +1,8 @@
-# DNS, hostname và địa chỉ mà client có thể truy cập
+# DNS, Hostnames, and Addresses Clients Can Actually Reach
 
-## 1. Bối cảnh: broker chạy rồi, vì sao ứng dụng vẫn không kết nối được?
+## 1. Context: The Broker Is Running, So Why Can't the Application Connect?
 
-Một nhóm triển khai RabbitMQ trên ba máy `mq-1`, `mq-2` và `mq-3`. Lệnh `rabbitmqctl cluster_status` hiển thị đủ ba node. Trong container của broker, `rabbitmq-diagnostics ping` trả lời thành công. Tuy nhiên, `Order Service` chạy trên laptop hoặc một Kubernetes namespace khác liên tục báo:
+A team deploys RabbitMQ across three machines: `mq-1`, `mq-2`, and `mq-3`. `rabbitmqctl cluster_status` shows all three nodes. Inside the broker container, `rabbitmq-diagnostics ping` succeeds. Yet `Order Service`, running on a laptop or in another Kubernetes namespace, keeps reporting:
 
 ```text
 java.net.UnknownHostException: rabbitmq
@@ -11,54 +11,54 @@ com.rabbitmq.client.AuthenticationFailureException: ACCESS_REFUSED
 javax.net.ssl.SSLHandshakeException: No subject alternative DNS name matching ...
 ```
 
-Bốn lỗi này có thể xuất hiện ở **bốn tầng khác nhau**: DNS, kết nối TCP/listener, xác thực AMQP và xác minh danh tính TLS. Việc broker khỏe trong cluster không chứng minh đường từ **process của client** đến đúng AMQP endpoint đã hoạt động.
+These four errors occur at **four distinct layers**: DNS, TCP/listener connectivity, AMQP authentication, and TLS identity verification. A healthy broker inside the cluster does not prove the path from the **client process** to the right AMQP endpoint works.
 
-Bài thuộc chương **Triển khai** của module `INTEGRATION_MESSAGING_MESSAGE_BROKER_RABBITMQ`. Module hướng đến xây dựng hệ thống nhắn tin bất đồng bộ với exchange, queue, binding, routing và Java/Spring AMQP, đi kèm publisher confirms, consumer acknowledgements, retry, dead-letter, quorum queues, giới hạn tải, bảo mật và vận hành cụm.
+This lesson belongs to the **Deployment** chapter of module `INTEGRATION_MESSAGING_MESSAGE_BROKER_RABBITMQ`. The module focuses on building asynchronous messaging systems with exchanges, queues, bindings, routing, and Java/Spring AMQP, along with publisher confirms, consumer acknowledgements, retries, dead-lettering, quorum queues, load limits, security, and cluster operations.
 
-**Sau bài học, bạn có thể:**
+**After this lesson, you will be able to:**
 
-1. Phân biệt **OS hostname**, **Erlang nodename**, **địa chỉ broker lắng nghe** và **hostname/port mà AMQP client phải dùng**.
-2. Xác định khi nào dùng `localhost`, tên Docker Compose service, Kubernetes Service DNS, headless Service, FQDN hoặc load balancer.
-3. Giải thích các loại lỗi `UnknownHostException`, `Connection refused`, `timeout`, `ACCESS_REFUSED` và lỗi TLS hostname verification.
-4. Cấu hình Java Client và Spring Boot/Spring AMQP truy cập đúng endpoint, có phương án reconnect khi node thay đổi.
-5. Thiết kế DNS/TLS/NetworkPolicy/health checks hợp lý cho môi trường nhiều node và nhiều hệ thống.
-6. Thực hiện checklist preflight, thử nghiệm thực tế từ client runtime và lập runbook khi triển khai/đổi địa chỉ broker.
+1. Distinguish **OS hostname**, **Erlang nodename**, **broker listen address**, and **the hostname/port an AMQP client must use**.
+2. Identify when to use `localhost`, a Docker Compose service name, Kubernetes Service DNS, a headless Service, an FQDN, or a load balancer.
+3. Explain `UnknownHostException`, `Connection refused`, `timeout`, `ACCESS_REFUSED`, and TLS hostname verification errors.
+4. Configure Java Client and Spring Boot/Spring AMQP to hit the right endpoint with a reconnect plan when nodes change.
+5. Design sensible DNS/TLS/NetworkPolicy/health checks for multi-node and multi-system environments.
+6. Execute a preflight checklist, run real tests from the client runtime, and write a runbook for deploying/changing broker addresses.
 
-## 2. Bốn tên/địa chỉ hay bị nhầm lẫn
+## 2. Four Names/Addresses Commonly Confused
 
-| Khái niệm | Ví dụ | Ai dùng? | Không đồng nghĩa với |
+| Concept | Example | Who Uses It? | Not Synonymous With |
 | --- | --- | --- | --- |
-| **OS hostname** | `mq-1` | Hệ điều hành, DNS, công cụ quản trị. | AMQP endpoint public cho tất cả clients. |
-| **Erlang/RabbitMQ nodename** | `rabbit@mq-1` hoặc `rabbit@mq-1.internal.example` | RabbitMQ nodes và Erlang CLI/distribution. | Username RabbitMQ hoặc AMQP connection URI. |
-| **Listener bind address** | `0.0.0.0:5672`, `10.0.0.12:5671` | Broker mở socket trên interface/port. | Hostname mà client từ nơi khác phân giải được. |
-| **Client-facing hostname/endpoint** | `amqp.internal.example:5671` | Java Client, Spring AMQP, load balancer, DNS của ứng dụng. | Bắt buộc phải bằng nodename của queue leader. |
-| **Broker management endpoint** | `https://mq-admin.internal.example:15671` | Người vận hành, Management API/UI nếu plugin bật. | AMQP endpoint để publish/consume. |
+| **OS hostname** | `mq-1` | OS, DNS, admin tools | Public AMQP endpoint for all clients |
+| **Erlang/RabbitMQ nodename** | `rabbit@mq-1` or `rabbit@mq-1.internal.example` | RabbitMQ nodes and Erlang CLI/distribution | RabbitMQ username or AMQP connection URI |
+| **Listener bind address** | `0.0.0.0:5672`, `10.0.0.12:5671` | Broker opening socket on interface/port | Hostname resolvable by remote clients |
+| **Client-facing hostname/endpoint** | `amqp.internal.example:5671` | Java Client, Spring AMQP, load balancer, app DNS | Required to equal the queue leader's nodename |
+| **Broker management endpoint** | `https://mq-admin.internal.example:15671` | Operators, Management API/UI if plugin enabled | AMQP endpoint for publish/consume |
 
-Ví dụ một node có thể có:
+For example, one node might have:
 
 ```text
 OS hostname:               mq-1
 RabbitMQ nodename:         rabbit@mq-1.internal.example
-AMQP listener (trên node): 0.0.0.0:5672
-TLS listener (trên node):  0.0.0.0:5671
-Service DNS cho Java:      orders-mq.internal.example
+AMQP listener (on node):   0.0.0.0:5672
+TLS listener (on node):    0.0.0.0:5671
+Service DNS for Java:      orders-mq.internal.example
 External Load Balancer:    orders-mq.internal.example:5671
 Management API:            mq-admin.internal.example:15671
 ```
 
-Những giá trị này có thể liên quan nhau nhưng **không bắt buộc giống nhau**. `0.0.0.0` nghĩa là socket bind trên mọi interface IPv4 phù hợp; nó **không** phải hostname để client kết nối. `rabbit@mq-1...` là node identity dùng cho cluster, **không** phải `spring.rabbitmq.host`.
+These values may relate, yet **do not have to match**. `0.0.0.0` means binding the socket on all appropriate IPv4 interfaces; it is **not** a hostname clients connect to. `rabbit@mq-1...` is a cluster node identity, **not** `spring.rabbitmq.host`.
 
-### Không có “advertised.listeners” kiểu Kafka cho AMQP 0-9-1
+### No Kafka-Style `advertised.listeners` for AMQP 0-9-1
 
-RabbitMQ không tự yêu cầu Java AMQP 0-9-1 client khám phá toàn bộ cluster nodes từ broker và thay đổi host theo một cấu hình `advertised.listeners` kiểu Kafka. Client kết nối tới **địa chỉ mà ứng dụng được cấu hình**, một danh sách addresses hoặc một proxy/LB. Khi node mất, client muốn reconnect đến node khác phải có **đường truy cập thực sự**, cấu hình địa chỉ/độ bền connection phù hợp và xử lý recovery.
+RabbitMQ does not require a Java AMQP 0-9-1 client to discover all cluster nodes from the broker and switch hosts via a Kafka-style `advertised.listeners` setting. Clients connect to the **address configured in the application**, a list of addresses, or a proxy/LB. When a node fails, reconnecting to another node requires **actual network reachability**, suitable address/resilience settings, and recovery handling.
 
-RabbitMQ broker có thể route publish/consume từ node mà client đang kết nối đến nơi đặt queue leader trong cluster. Do đó Java client **không nhất thiết** phải biết nodename của leader; client chỉ cần một endpoint khỏe, có quyền truy cập đúng vhost và cluster vẫn phục vụ queue tương ứng.
+The RabbitMQ broker routes publishes/consumes from whichever node the client connected to toward where the queue leader sits in the cluster. Hence a Java client **does not necessarily** need to know the leader's nodename; it only needs one healthy endpoint with access to the right vhost while the cluster continues serving that queue.
 
-## 3. Bản đồ đường đi từ ứng dụng tới RabbitMQ
+## 3. Path Map from Application to RabbitMQ
 
 ```mermaid
 flowchart LR
-    A["Spring Boot / Java app"] --> DNS["DNS resolver của môi trường client"]
+    A["Spring Boot / Java app"] --> DNS["Client environment's DNS resolver"]
     DNS --> E["Client-facing endpoint: amqp.internal.example:5671"]
     E --> LB["TCP Load Balancer / Service"]
     LB --> N1["Broker mq-1"]
@@ -70,43 +70,43 @@ flowchart LR
     N2 --> Q["Quorum queue leader/member(s)"]
 ```
 
-Sơ đồ thể hiện **ba mặt phẳng độc lập**:
+The diagram shows **three independent planes**:
 
-1. **DNS:** từ nơi client chạy, tên dịch vụ phải được phân giải đúng thành địa chỉ có thể route.
-2. **TCP/TLS/AMQP:** port, firewall, listener, chứng chỉ và user/vhost phải đúng.
-3. **Cluster/queue:** broker nodes liên lạc được với nhau và queue cần dùng có leader/majority healthy.
+1. **DNS:** from where the client runs, the service name must resolve to a routable address.
+2. **TCP/TLS/AMQP:** ports, firewalls, listeners, certificates, and user/vhost must match.
+3. **Cluster/queue:** broker nodes must reach one another and the target queue must have a healthy leader/majority.
 
-Một health check TCP chỉ chứng minh mặt phẳng thứ hai ở mức socket; nó không đảm bảo quorum queue đủ majority, binding chính xác hoặc consumer đã xử lý message.
+A TCP health check only proves the second plane at socket level; it does not ensure a quorum queue has majority, bindings are correct, or consumers processed messages.
 
-## 4. DNS resolution phụ thuộc vị trí client
+## 4. DNS Resolution Depends on Where the Client Lives
 
-Tên `rabbitmq` không có nghĩa toàn cục. Trong Docker Compose, đó có thể là DNS service name **chỉ tồn tại trong network của Compose**. Trong Kubernetes, `rabbitmq.default.svc.cluster.local` có thể tồn tại **chỉ trong cluster DNS**. Trên máy phát triển, tên `localhost` trỏ về **chính máy/process network namespace của client**, không phải broker từ xa.
+The name `rabbitmq` has no global meaning. In Docker Compose, it may be a service DNS name **existing only inside the Compose network**. In Kubernetes, `rabbitmq.default.svc.cluster.local` may exist **only inside cluster DNS**. On a dev laptop, `localhost` points to **the client's own machine/network namespace**, not a remote broker.
 
-| Client ở đâu? | Broker ở đâu? | Tên/địa chỉ thường phù hợp | Nhầm lẫn phổ biến |
+| Where Is the Client? | Where Is the Broker? | Typically Appropriate Name/Address | Common Mistake |
 | --- | --- | --- | --- |
-| Ứng dụng chạy trực tiếp trên máy có broker | Cùng host và listener cho loopback | `localhost:5672` (lab) | Dùng `localhost` trên máy khác. |
-| Container ứng dụng cùng Docker Compose network | Container `rabbitmq` | `rabbitmq:5672` | Dùng `localhost` từ container ứng dụng. |
-| Ứng dụng trên host truy cập container broker có publish ports | Docker host | `localhost:5672` nếu map port tương ứng | Dùng tên service `rabbitmq` từ host không có DNS nội bộ. |
-| Pod ứng dụng trong Kubernetes | RabbitMQ qua ClusterIP Service | `rabbitmq.<ns>.svc.cluster.local:5672` | Dùng pod IP thay vì Service DNS ổn định. |
-| Pod RabbitMQ cần tìm peer trong StatefulSet | Headless Service riêng | Tên DNS riêng của từng pod, nếu deployment/operator thiết kế như vậy | Dùng client-facing LB làm Erlang nodename. |
-| Ứng dụng ngoài Kubernetes | Broker trong Kubernetes | FQDN private/public tới LoadBalancer/Ingress TCP/proxy | Dùng `*.svc.cluster.local` từ máy ngoài cluster mà không có DNS/routing. |
-| Ứng dụng ở mạng VPN khác | Broker nội bộ | Private FQDN có DNS/routing/ACL phù hợp | Tên resolve thành private IP mà mạng client không route được. |
+| App directly on broker host | Same host, listener allows loopback | `localhost:5672` (lab) | Using `localhost` from another host |
+| App container in same Docker Compose network | `rabbitmq` container | `rabbitmq:5672` | Using `localhost` inside app container |
+| App on host reaching containerized broker with published ports | Docker host | `localhost:5672` if port mapped | Using service name `rabbitmq` from host lacking internal DNS |
+| App Pod in Kubernetes | RabbitMQ via ClusterIP Service | `rabbitmq.<ns>.svc.cluster.local:5672` | Using Pod IP instead of stable Service DNS |
+| RabbitMQ Pod finding StatefulSet peers | Dedicated headless Service | Per-pod DNS name if deployment/operator designs so | Using client-facing LB as Erlang nodename |
+| App outside Kubernetes | Broker inside Kubernetes | Private/public FQDN to LoadBalancer/TCP ingress/proxy | Using `*.svc.cluster.local` from outside cluster without DNS/routing |
+| App on another VPN | Internal broker | Private FQDN with proper DNS/routing/ACLs | Name resolves to private IP unroutable from client network |
 
-**Kiểm tra DNS từ chính nơi Java process chạy.** `nslookup` trên laptop hoạt động không chứng minh `getent hosts` trong pod ứng dụng cũng trả được kết quả. Container, VM, pod và máy host có thể dùng DNS servers, search domains, network policies và split-horizon DNS khác nhau.
+**Verify DNS from the exact runtime where the Java process runs.** `nslookup` working on your laptop does not prove `getent hosts` works inside the application Pod. Containers, VMs, Pods, and hosts can have different DNS servers, search domains, network policies, and split-horizon DNS.
 
-### 4.1. FQDN, short name, CNAME, A/AAAA
+### 4.1. FQDN, Short Name, CNAME, A/AAAA
 
-- **FQDN** như `mq-1.internal.example` cho phép định danh ổn định hơn khi nhiều mạng có search suffix khác nhau.
-- **Short name** như `mq-1` chỉ phân giải đúng nếu DNS suffix hoặc host mapping được cấu hình.
-- **A record** ánh xạ hostname → IPv4; **AAAA record** → IPv6. Nếu DNS trả IPv6 mà listener/network chỉ hỗ trợ IPv4, client có thể thử địa chỉ không dùng được trước khi fallback.
-- **CNAME** cho phép bí danh dịch vụ trỏ tới một tên canonical khác; không tự chứng minh IP đích khỏe hoặc TLS certificate hợp lệ.
-- **TTL DNS** điều khiển thời gian cache đề xuất, nhưng JVM, container runtime, OS và proxy có caching riêng. Không dùng TTL thấp như một cam kết chuyển tuyến tức thời.
+- **FQDNs** like `mq-1.internal.example` provide stable identification across networks with different search suffixes.
+- **Short names** like `mq-1` only resolve if DNS suffixes or host mappings are configured.
+- **A records** map hostname → IPv4; **AAAA records** → IPv6. If DNS returns IPv6 while listeners/networks only support IPv4, clients may try unusable addresses before falling back.
+- **CNAMEs** create service aliases pointing to canonical names; they do not guarantee the target IP is healthy or that TLS certificates match.
+- **DNS TTL** governs suggested caching duration, yet JVMs, container runtimes, OS resolvers, and proxies cache separately. Never treat a low TTL as an instant traffic-cutover guarantee.
 
-Trên client Java, việc thiết lập connection mới thường phải resolve hostname ở lần kết nối đó; **connection TCP đã mở không tự chuyển sang IP khác khi DNS record thay đổi**. Muốn chuyển endpoint đang sử dụng cần kế hoạch drain/reconnect/rolling restart theo kiến trúc.
+On a Java client, establishing a new connection resolves the hostname at connect time; **an already-open TCP connection does not migrate to a new IP when a DNS record changes**. Switching endpoints for active connections requires planned drain/reconnect/rolling restarts.
 
-### 4.2. Node names: dùng shortname hay longname nhất quán
+### 4.2. Node Names: Use Shortnames or Longnames Consistently
 
-RabbitMQ nodename thường mang dạng `rabbit@hostname`. Với môi trường có FQDN, tổ chức có thể chọn longnames:
+RabbitMQ nodenames follow `rabbit@hostname`. Where FQDNs are used, teams can choose longnames:
 
 ```text
 rabbit@mq-1.internal.example
@@ -114,67 +114,67 @@ rabbit@mq-2.internal.example
 rabbit@mq-3.internal.example
 ```
 
-Các node và CLI cần thống nhất cơ chế **shortname/longname**, hostname resolution và Erlang cookie. Môi trường dùng longnames có thể cần cấu hình `RABBITMQ_USE_LONGNAME=true` và nodename tương ứng theo version/packaging. Kiểm tra bằng `rabbitmq-diagnostics status` và `rabbitmqctl cluster_status`.
+Nodes and CLI tools must agree on **shortname/longname** mode, hostname resolution, and the Erlang cookie. Longname setups typically require `RABBITMQ_USE_LONGNAME=true` and matching nodenames per version/packaging. Verify with `rabbitmq-diagnostics status` and `rabbitmqctl cluster_status`.
 
-**Không tự đổi hostname/nodename của một node đang chứa data** chỉ để làm đẹp DNS hoặc đổi cách đánh địa chỉ. Node identity có quan hệ với metadata/storage/cluster membership; đổi tùy tiện có thể khiến broker không nhận state cũ hoặc xuất hiện như một node mới. Phải theo quy trình migrate/replace node được phiên bản/Operator hỗ trợ.
+**Never rename the hostname/nodename of a node holding data** just to tidy up DNS or change addressing. Node identity is bound to metadata/storage/cluster membership; arbitrary renames can prevent the broker from recognizing prior state or make it appear as a blank node. Follow version/Operator-supported node replacement or migration procedures.
 
-## 5. Listener, port, firewall và NAT: DNS đúng vẫn có thể không kết nối
+## 5. Listeners, Ports, Firewalls, and NAT: Valid DNS Can Still Fail to Connect
 
-RabbitMQ cần listener phù hợp và mạng cho phép client đi tới listener ấy. Các port mặc định phổ biến:
+RabbitMQ needs an appropriate listener and network paths letting clients reach it. Common default ports:
 
-| Port | Giao thức/chức năng | Đối tượng truy cập | Cảnh báo |
+| Port | Protocol / Function | Who Accesses | Warning |
 | --- | --- | --- | --- |
-| `5672/TCP` | AMQP 0-9-1 không TLS theo cấu hình thường gặp. | Java/Spring client trong mạng lab hoặc vùng tin cậy theo chính sách. | Không truyền credential plaintext qua mạng không tin cậy. |
-| `5671/TCP` | AMQP over TLS nếu listener TLS được bật. | Java/Spring AMQPS client. | DNS name/SAN/CA/hostname verification phải khớp. |
-| `15672/TCP` | Management HTTP nếu plugin và listener phù hợp được bật. | UI/HTTP API. | Không dùng như port AMQP; kiểm soát tài khoản và mạng. |
-| `15671/TCP` | Management HTTPS khi cấu hình listener HTTPS. | UI/HTTP API qua TLS. | Không tự bật chỉ vì `5671` đang hoạt động. |
-| `15692/TCP` | Prometheus plugin HTTP metrics nếu được bật/cấu hình. | Prometheus scraper. | Không tùy tiện expose ra internet. |
-| `5552/TCP` | RabbitMQ Stream protocol mặc định phổ biến khi plugin/listener bật. | Stream clients. | Không phải AMQP 0-9-1. |
-| `4369/TCP` | EPMD cho Erlang node discovery. | RabbitMQ peers/CLI tương ứng. | **Không** mở public để “sửa lỗi client 5672”. |
-| `25672/TCP` | Erlang distribution thường gặp của RabbitMQ nodes. | Cluster peers/CLI. | Có thể đổi theo port configuration; thuộc mạng nội bộ cụm. |
+| `5672/TCP` | Plaintext AMQP 0-9-1 in common configs | Java/Spring clients in labs or policy-approved trusted networks | Never pass plaintext credentials over untrusted networks |
+| `5671/TCP` | AMQP over TLS if TLS listener enabled | Java/Spring AMQPS clients | DNS name/SAN/CA/hostname verification must match |
+| `15672/TCP` | Management HTTP if plugin and listener enabled | UI/HTTP API | Not an AMQP port; restrict accounts and network |
+| `15671/TCP` | Management HTTPS when HTTPS listener configured | UI/HTTP API over TLS | Not automatically enabled just because `5671` works |
+| `15692/TCP` | Prometheus plugin HTTP metrics if enabled | Prometheus scraper | Never expose casually to the Internet |
+| `5552/TCP` | Default RabbitMQ Stream protocol when enabled | Stream clients | Not AMQP 0-9-1 |
+| `4369/TCP` | EPMD for Erlang node discovery | RabbitMQ peers/CLI | **Never** open publicly to "fix client 5672 errors" |
+| `25672/TCP` | Common RabbitMQ Erlang distribution port | Cluster peers/CLI | Configurable; belongs on internal cluster network |
 
-Các port trên là **giá trị phổ biến, không phải trạng thái mặc định đã bật trong mọi deployment**. Hãy đọc listeners thật từ node:
+These ports are **common values, not guaranteed defaults in every deployment**. Read actual listeners from the node:
 
 ```bash
 rabbitmq-diagnostics listeners
 rabbitmq-diagnostics status
 ```
 
-Trên broker có `listeners.tcp.default = 5672`, một cấu hình minh họa trong `rabbitmq.conf`:
+On a broker with `listeners.tcp.default = 5672`, an illustrative `rabbitmq.conf` snippet:
 
 ```ini
-# Mẫu dành cho mạng lab/private; production cần chính sách TLS/firewall.
+# Example for lab/private network; production requires TLS/firewall policies.
 listeners.tcp.default = 5672
 ```
 
-Nếu cần TLS, phải **cấu hình listener TLS và chứng chỉ** theo đúng phiên bản RabbitMQ, không chỉ đổi Java port từ 5672 sang 5671. Trường hợp cần AMQP qua proxy, xác định rõ TLS termination tại proxy hay TLS pass-through đến broker; nó ảnh hưởng hostname trong chứng chỉ, client trust store và khả năng nhìn thấy danh tính client.
+For TLS, **configure the TLS listener and certificates** per your RabbitMQ version—do not just change the Java port from 5672 to 5671. When placing AMQP behind a proxy, clarify whether TLS terminates at the proxy or passes through to the broker; that affects certificate hostnames, client truststores, and client identity visibility.
 
-### 5.1. Ba lớp địa chỉ trên cùng một kết nối
+### 5.1. Three Address Layers on One Connection
 
 ```text
-Tên app được cấu hình:   orders-mq.internal.example:5671
-DNS trả về:              10.20.30.10
+App configured target:   orders-mq.internal.example:5671
+DNS returns:             10.20.30.10
 Load Balancer VIP:       10.20.30.10:5671
 Broker backend:          10.20.4.21:5671 (mq-1)
-Node Erlang identity:    rabbit@mq-1.internal.example
+Erlang node identity:    rabbit@mq-1.internal.example
 ```
 
-App **không cần cấu hình** `rabbit@mq-1.internal.example` để publish. Nó cần TCP/TLS tới `orders-mq.internal.example:5671`. Nếu VIP route tới backend đúng nhưng security group chặn 5671, DNS vẫn có thể trả lời thành công. Nếu LB gửi tới backend dùng sai certificate hoặc backend không có listener TLS, TCP mở nhưng TLS handshake vẫn có thể thất bại.
+The app **does not configure** `rabbit@mq-1.internal.example` to publish. It needs TCP/TLS to `orders-mq.internal.example:5671`. If the VIP routes to the right backend yet a security group blocks 5671, DNS still succeeds. If the LB forwards to a backend with the wrong certificate or no TLS listener, TCP opens yet the TLS handshake fails.
 
-### 5.2. NAT và port mapping không thay đổi bên trong container
+### 5.2. NAT and Port Mapping Do Not Change Inside the Container
 
-Khi Docker dùng `ports: ["127.0.0.1:5673:5672"]`:
+When Docker uses `ports: ["127.0.0.1:5673:5672"]`:
 
-- **Host** có thể kết nối `127.0.0.1:5673`.
-- **Container khác trong cùng Docker network** thường dùng `rabbitmq:5672`.
-- `5673` là host-side published port; **bên trong broker vẫn nghe `5672`**.
-- Một máy ở ngoài host **không** kết nối được host-mapped port bị bind vào `127.0.0.1` của Docker host; nếu muốn truy cập từ xa, cần ingress/listener an toàn và firewall policy tương ứng.
+- The **host** connects to `127.0.0.1:5673`.
+- **Other containers on the same Docker network** use `rabbitmq:5672`.
+- `5673` is the host-side published port; **inside the container the broker still listens on `5672`**.
+- Machines outside the host **cannot** reach a port bound to the Docker host's `127.0.0.1`; remote access requires a proper ingress/listener and firewall policy.
 
-Đừng dùng `host.docker.internal`, `localhost` hoặc host IP theo thói quen mà không xét vị trí của process client. Những tên đó có semantics khác nhau theo Docker Desktop, Linux và network mode.
+Avoid using `host.docker.internal`, `localhost`, or host IPs out of habit without checking where the client process runs. Those names behave differently across Docker Desktop, Linux, and network modes.
 
-## 6. Docker Compose: tên service chỉ dùng trong network phù hợp
+## 6. Docker Compose: Service Names Only Work on the Right Network
 
-Ví dụ nhỏ có RabbitMQ và một Java service dùng cùng Compose network. File `compose.yaml` **chỉ dành cho lab**:
+Small example with RabbitMQ and a Java service sharing a Compose network. **Lab-only** `compose.yaml`:
 
 ```yaml
 services:
@@ -210,47 +210,47 @@ volumes:
   rabbitmq-data:
 ```
 
-Trong network Compose mặc định, service `orders` có thể phân giải `rabbitmq`, dù container broker có `hostname: mq-lab`. **Docker Compose service name** là tên phù hợp cho container client trong cùng network. Khi chạy `Order Service` trực tiếp trên host thay vì trong Compose, thông thường cấu hình là `localhost:5672` theo host port mapping ở ví dụ, không phải `rabbitmq:5672`.
+On the default Compose network, `orders` resolves `rabbitmq` even though the broker container has `hostname: mq-lab`. The **Docker Compose service name** is the right target for containers in the same network. When running `Order Service` directly on the host instead of in Compose, configure `localhost:5672` per the host port mapping above, not `rabbitmq:5672`.
 
-Những lưu ý:
+Notes:
 
-- `rabbitmq:4-management` chỉ minh họa image family; production nên **pin phiên bản đã kiểm thử/digest**, cấu hình volume, monitoring, TLS và update policy. Không giả định tag trôi là nguồn triển khai bất biến.
-- `RABBITMQ_DEFAULT_USER/PASS` thường phục vụ **bootstrap** của broker mới. Thay environment vars trên volume đã có data **không bảo đảm** cập nhật password cho user đang tồn tại; rotation credential cần quy trình riêng.
-- Không commit file `.env` chứa password thật, dù Compose có cú pháp `${...}`. Secret store, CI variables và quyền Docker host vẫn cần bảo vệ.
-- `depends_on: condition: service_healthy` giúp chờ broker process có tín hiệu health, nhưng **không** bảo đảm topology, user/vhost, quorum và business flow đã sẵn sàng. Ứng dụng vẫn cần reconnect/retry an toàn.
-- Đừng đổi `hostname`/volume của broker có data chỉ để thuận tiện DNS; RabbitMQ nodename và state phải được quản lý nhất quán.
+- `rabbitmq:4-management` only illustrates an image family; production should **pin a tested version/digest**, volumes, monitoring, TLS, and update policies. Never treat moving tags as immutable deployment sources.
+- `RABBITMQ_DEFAULT_USER/PASS` serve **initial bootstrap** of a fresh broker. Changing env vars against a volume that already holds data **does not update** existing user passwords; credential rotation requires a separate workflow.
+- Never commit `.env` files containing real passwords, even with Compose `${...}` syntax. Secret stores, CI variables, and Docker host permissions still require protection.
+- `depends_on: condition: service_healthy` waits for the broker process health signal, yet **does not** guarantee topology, users/vhosts, quorum, or business flows are ready. Applications still need safe reconnect/retry logic.
+- Never alter `hostname`/volumes of a broker holding data just for DNS convenience; RabbitMQ nodenames and state must be managed consistently.
 
-### 6.1. Kiểm tra từ đúng container
+### 6.1. Inspecting from the Right Container
 
 ```bash
-# Tên service rabbitmq nên được giải quyết từ container orders.
+# Service name rabbitmq should resolve from the orders container.
 docker compose exec orders getent hosts rabbitmq
 
-# Kiểm tra broker đã mở AMQP listener nào.
+# Inspect which AMQP listeners the broker opened.
 docker compose exec rabbitmq rabbitmq-diagnostics listeners
 
-# Từ host (theo port mapping ở ví dụ).
+# From host (matching port mapping in example).
 curl --fail --silent --show-error http://127.0.0.1:15672/
 ```
 
-`getent` có thể **không được cài** trong minimal/distroless image; lúc đó dùng `nslookup`, một Java diagnostic hoặc debug container được phép. Lệnh `curl` ở port Management HTTP có thể trả response/redirect/auth challenge tùy broker/plugin; một trang login hiển thị **không** chứng minh AMQP handshake và quyền publish thành công.
+`getent` may **not be installed** in minimal/distroless images; use `nslookup`, a Java diagnostic, or an authorized debug container instead. `curl` against the Management HTTP port can return a response/redirect/auth challenge depending on broker/plugins; a login page appearing **does not** prove AMQP handshakes or publish permissions work.
 
-Nếu container orders không có sẵn (image demo chưa build), dùng một container debug trên **cùng network được ủy quyền**, không kết luận DNS nội bộ từ host. Không dùng password trong URL/lệnh chụp màn hình để thử Management API.
+If the `orders` container is unavailable (demo image unbuilt), use an authorized debug container on the **same network** rather than inferring internal DNS from the host. Never pass passwords in URLs or screenshot commands when testing the Management API.
 
-## 7. Kubernetes: Service DNS cho client, DNS riêng cho cluster members
+## 7. Kubernetes: Client Service DNS vs. Per-Member Peer DNS
 
-Trong Kubernetes, có hai nhu cầu độc lập:
+Kubernetes involves two independent needs:
 
-1. **Client discovery:** một Service đại diện cho các RabbitMQ pods đủ điều kiện nhận AMQP connections.
-2. **Peer discovery/ổn định danh tính:** RabbitMQ pods/StatefulSet có địa chỉ riêng ổn định để các nodes tìm và nhận diện nhau.
+1. **Client discovery:** a Service representing eligible RabbitMQ Pods receiving AMQP connections.
+2. **Peer discovery/identity stability:** stable per-Pod/StatefulSet addresses so RabbitMQ nodes can locate and identify one another.
 
-Ví dụ namespace `messaging` và ba pods `mq-0`, `mq-1`, `mq-2`. Một tên DNS client-facing có thể là:
+Assume namespace `messaging` and three Pods `mq-0`, `mq-1`, `mq-2`. A client-facing DNS name might be:
 
 ```text
 rabbitmq-amqp.messaging.svc.cluster.local
 ```
 
-Tên riêng của một pod trong StatefulSet/headless Service **có thể** là:
+An individual Pod's DNS name in a StatefulSet/headless Service **might** be:
 
 ```text
 mq-0.rabbitmq-nodes.messaging.svc.cluster.local
@@ -258,9 +258,9 @@ mq-1.rabbitmq-nodes.messaging.svc.cluster.local
 mq-2.rabbitmq-nodes.messaging.svc.cluster.local
 ```
 
-Các tên pod FQDN trên chỉ đúng nếu **StatefulSet name, serviceName, headless Service và DNS** được cấu hình tương ứng. Kubernetes namespace, search path và endpoint readiness cũng ảnh hưởng việc DNS record xuất hiện.
+Those Pod FQDNs hold only if the **StatefulSet name, `serviceName`, headless Service, and DNS** match. Kubernetes namespaces, search paths, and endpoint readiness also affect whether DNS records appear.
 
-### 7.1. Mẫu Service dành cho AMQP clients
+### 7.1. Sample Service for AMQP Clients
 
 ```yaml
 apiVersion: v1
@@ -279,9 +279,9 @@ spec:
       protocol: TCP
 ```
 
-Ví dụ này **không triển khai RabbitMQ**, không tạo StatefulSet, không bật TLS listener và không kiểm tra quorum. Nó chỉ định nghĩa Service AMQPS trỏ tới các pods có label `app: rabbitmq` và port `5671`. Nếu các pods không có listener TLS, kết nối vẫn lỗi dù DNS/Service có sẵn.
+This example **does not deploy RabbitMQ**, create a StatefulSet, enable a TLS listener, or check quorum. It only defines an AMQPS Service targeting Pods with label `app: rabbitmq` on port `5671`. If Pods lack a TLS listener, connections still fail even with valid DNS/Service.
 
-### 7.2. Headless Service phục vụ nhận diện từng pod
+### 7.2. Headless Service for Per-Pod Identification
 
 ```yaml
 apiVersion: v1
@@ -302,28 +302,28 @@ spec:
       targetPort: 25672
 ```
 
-Đây chỉ là **hình minh họa cơ chế headless DNS** để từng pod có địa chỉ có thể tìm được; không phải bộ manifests triển khai cluster hoàn chỉnh. Các hình thức RabbitMQ peer discovery/operator có thể yêu cầu cấu hình **khác**, bao gồm service labels, readiness policy, security, TLS, DNS records và đặc điểm startup. Nếu dùng **RabbitMQ Cluster Operator**, hãy để operator quản lý Service/StatefulSet/peer discovery theo API được hỗ trợ; không ghi đè thủ công rồi mong reconciliation giữ nguyên thay đổi.
+This only **illustrates the headless DNS mechanism** giving each Pod a discoverable address; it is not a complete cluster deployment manifest. RabbitMQ peer discovery/operators may require **different** configurations—service labels, readiness policies, security, TLS, DNS records, and startup behavior. When using the **RabbitMQ Cluster Operator**, let the operator manage Services/StatefulSets/peer discovery via its supported API; never hand-edit them expecting reconciliation to preserve your edits.
 
-**Đừng đưa client ứng dụng vào headless peer Service chỉ vì nó trả nhiều pod IPs.** Client có thể thấy một pod chưa readiness hoặc thay đổi IP; client-facing Service/LB và health policy nên được thiết kế tách biệt. Trong nội bộ RabbitMQ, peer discovery thường có những yêu cầu đặc biệt lúc bootstrap, nên **readiness cho peers** cũng không nhất thiết giống **readiness cho client traffic**.
+**Do not point application clients at the headless peer Service just because it returns multiple Pod IPs.** Clients could hit an unready Pod or stale IP; client-facing Services/LBs and health policies must stay separate. Internally, RabbitMQ peer discovery has special bootstrap needs, so **peer readiness** does not always match **client-traffic readiness**.
 
-### 7.3. Pod ở namespace khác và máy ở ngoài cluster
+### 7.3. Pods in Other Namespaces and Machines Outside the Cluster
 
-Trong pod cùng namespace, `rabbitmq-amqp` có thể phân giải qua Kubernetes search suffix; khác namespace nên dùng tối thiểu `rabbitmq-amqp.messaging` hoặc FQDN `rabbitmq-amqp.messaging.svc.cluster.local`.
+From a Pod in the same namespace, `rabbitmq-amqp` may resolve via Kubernetes search suffixes; across namespaces, use at least `rabbitmq-amqp.messaging` or FQDN `rabbitmq-amqp.messaging.svc.cluster.local`.
 
-Một process ở **ngoài Kubernetes** thường không truy cập được ClusterIP/private `*.svc.cluster.local`. Khi cần kết nối từ mạng doanh nghiệp hoặc đám mây khác, cần Service `LoadBalancer`, VPN/private route, TCP ingress/controller hoặc một proxy được quản lý; DNS client-facing phải phân giải tới **địa chỉ mạng thực sự reachable** từ nơi client chạy.
+A process **outside Kubernetes** usually cannot reach a ClusterIP or private `*.svc.cluster.local`. Connecting from a corporate network or another cloud requires a `LoadBalancer` Service, VPN/private routing, TCP ingress/controller, or managed proxy; client-facing DNS must resolve to an **address actually reachable** from the client's network.
 
-**Không tự công bố Management, Erlang distribution hoặc AMQP plaintext ra internet.** Mỗi endpoint cần TLS, authentication, least-privilege permissions, firewall/NetworkPolicy và audit theo chính sách.
+**Never expose Management, Erlang distribution, or plaintext AMQP to the public Internet.** Every endpoint needs TLS, authentication, least-privilege permissions, firewalls/NetworkPolicies, and policy-compliant auditing.
 
-## 8. Spring Boot/Spring AMQP: cấu hình địa chỉ kết nối chính xác
+## 8. Spring Boot / Spring AMQP: Configuring Connection Addresses Correctly
 
-Spring Boot thường cung cấp các thuộc tính `spring.rabbitmq.*` cho RabbitMQ AMQP 0-9-1. Chọn **một trong các mô hình** phù hợp:
+Spring Boot exposes `spring.rabbitmq.*` properties for RabbitMQ AMQP 0-9-1. Pick **one** suitable pattern:
 
-### 8.1. Một endpoint ổn định qua Service hoặc Load Balancer
+### 8.1. Single Stable Endpoint via Service or Load Balancer
 
-Ví dụ RabbitMQ có AMQP over TLS trên `rabbitmq-amqp.messaging.svc.cluster.local:5671`:
+Suppose RabbitMQ serves AMQP over TLS on `rabbitmq-amqp.messaging.svc.cluster.local:5671`:
 
 ```yaml
-# application.yml của ứng dụng Spring Boot 3.x.
+# application.yml for a Spring Boot 3.x application.
 spring:
   rabbitmq:
     host: rabbitmq-amqp.messaging.svc.cluster.local
@@ -342,19 +342,19 @@ spring:
       mandatory: true
 ```
 
-Điều kiện tiên quyết: broker/backend đúng vhost `orders`, listener TLS đã cấu hình, client trust CA tương ứng và chứng chỉ TLS hợp lệ cho **hostname được dùng để kết nối**. `verify-hostname: true` là yêu cầu quan trọng; **không tắt nó để che sai hostname/certificate**.
+Prerequisites: the broker/backend has vhost `orders`, TLS listener is configured, client trusts the corresponding CA, and the TLS certificate is valid for **the hostname used to connect**. `verify-hostname: true` is critical; **never disable it to mask a hostname/certificate mismatch**.
 
-Trong deployment thực tế:
+In real deployments:
 
-- `RABBITMQ_USERNAME`/`RABBITMQ_PASSWORD` phải lấy từ secret store/secret injection.
-- `connection-timeout` áp dụng cho giai đoạn tạo connection theo ngữ nghĩa client/library; nó không phải SLA cho business processing.
-- Heartbeat chỉ giúp phát hiện connection chết theo cơ chế AMQP; không làm queue mất quorum trở thành khả dụng.
-- `mandatory`/returns và publisher confirms xác định kết quả publish tốt hơn, **không** tự đảm bảo consumer đã commit nghiệp vụ.
-- Nếu `spring.rabbitmq.addresses` cũng được đặt, nó có thể được ưu tiên thay các trường `host`/`port`; kiểm tra cấu hình thực tế thay vì nhìn một file duy nhất.
+- `RABBITMQ_USERNAME`/`RABBITMQ_PASSWORD` must come from a secret store/injection.
+- `connection-timeout` governs connection establishment per client/library semantics; it is not a business-processing SLA.
+- Heartbeats help detect dead connections at the AMQP layer; they cannot make a quorum-less queue available.
+- `mandatory`/returns and publisher confirms clarify publish outcomes, yet **do not** prove the consumer committed business work.
+- If `spring.rabbitmq.addresses` is also set, it can take precedence over `host`/`port`; inspect effective configuration rather than reading a single file.
 
-### 8.2. Nhiều node addresses cho connection/recovery
+### 8.2. Multiple Node Addresses for Connection/Recovery
 
-Với môi trường Java có thể đi tới các broker nodes riêng biệt, Spring Boot có thể dùng:
+Where Java clients can directly reach individual broker nodes, Spring Boot can use:
 
 ```yaml
 spring:
@@ -369,35 +369,35 @@ spring:
     publisher-confirm-type: correlated
 ```
 
-Danh sách `addresses` cho connection factory biết **những endpoint có thể thử khi mở/reconnect**. Nó không tạo ba kết nối active đồng thời cho cùng một `RabbitTemplate`, không xác định queue leader và không tự đồng bộ client với `rabbitmqctl cluster_status`.
+The `addresses` list tells the connection factory **which endpoints to try when opening/reconnecting**. It does not open three simultaneous active connections for one `RabbitTemplate`, does not locate queue leaders, and does not sync clients with `rabbitmqctl cluster_status`.
 
-Các địa chỉ trong ví dụ phải:
+Each address in this list must:
 
-1. Có DNS record giải được từ **runtime của ứng dụng**.
-2. Có listener AMQPS và TLS certificate được tin cậy với **hostname tương ứng** (hoặc có cơ chế TLS termination hợp lệ).
-3. Có network route/firewall cho phép kết nối TCP tới port 5671.
-4. Thuộc cùng RabbitMQ cluster/vhost/schema mà ứng dụng kỳ vọng; không trộn hai clusters độc lập trong một danh sách như chúng là một cluster.
+1. Have a DNS record resolvable from the **application runtime**.
+2. Have an AMQPS listener and trusted TLS certificate valid for **that hostname** (or valid TLS termination).
+3. Have network routes/firewalls permitting TCP to port 5671.
+4. Belong to the same expected RabbitMQ cluster/vhost/schema; never mix two independent clusters in one list as though they were one cluster.
 
-Nếu dùng một TCP load balancer ổn định, `host`/`port` đơn thường đơn giản hơn; nếu cần mô hình danh sách node, phải kiểm thử behavior phiên bản Spring AMQP/Java Client khi một địa chỉ lỗi hoặc DNS/IP thay đổi.
+When using a stable TCP load balancer, single `host`/`port` is simpler; if using a node list, test your Spring AMQP/Java Client version's behavior when one address fails or DNS/IPs change.
 
-### 8.3. Những trường hợp cấu hình gây lỗi
+### 8.3. Common Misconfigurations That Cause Failures
 
-| Cấu hình | Triệu chứng | Giải thích |
+| Configuration | Symptom | Explanation |
 | --- | --- | --- |
-| `host: localhost` trong Pod | `Connection refused` hoặc kết nối nhầm service. | `localhost` là network namespace của **pod/container**, không phải cluster RabbitMQ ở pod khác. |
-| `host: rabbitmq` trong VM ngoài Docker | `UnknownHostException`. | Docker service DNS không tồn tại trong DNS của VM. |
-| `host: rabbitmq-amqp.messaging.svc.cluster.local` trên laptop không có cluster DNS | `UnknownHostException`. | Tên `svc.cluster.local` thường chỉ dành cho Kubernetes internal DNS. |
-| `addresses` gồm các nodes trên private IP không route được | Timeout trên một hoặc nhiều attempts. | Client cần **reachability**, không chỉ biết tên cluster member. |
-| SSL bật nhưng broker chỉ nghe `5672` plaintext | TLS handshake fail/connection reset. | Client dùng sai protocol/port. |
-| SSL tắt nhưng client kết nối `5671` TLS | Handshake/protocol error. | Hai bên không cùng giao thức. |
-| Vhost `/` trong app nhưng queue ở `orders` | Queue “không tồn tại” hoặc access errors. | Vhost là không gian logic riêng. |
-| `addresses` còn node đã decommission | Kết nối lại lâu hoặc failure rate cao. | Cần update config/address list và rollover clients. |
+| `host: localhost` inside a Pod | `Connection refused` or connects to wrong local service | `localhost` is **that Pod/container's** network namespace, not RabbitMQ in another Pod |
+| `host: rabbitmq` on a VM outside Docker | `UnknownHostException` | Docker service DNS does not exist in the VM's DNS |
+| `host: rabbitmq-amqp.messaging.svc.cluster.local` on laptop without cluster DNS | `UnknownHostException` | `svc.cluster.local` generally exists only inside Kubernetes DNS |
+| `addresses` listing unroutable private node IPs | Timeouts on one or more attempts | Clients need **reachability**, not just cluster member names |
+| SSL enabled while broker only listens on `5672` plaintext | TLS handshake failure/connection reset | Client speaks TLS to a plaintext port |
+| SSL disabled while client connects to `5671` TLS | Handshake/protocol error | Protocol mismatch between client and broker |
+| Vhost `/` in app while queues live in `orders` | Queue "not found" or access errors | Vhosts are isolated logical spaces |
+| `addresses` retains decommissioned node | Slow reconnects or higher failure rate | Update config/address list and roll clients |
 
-**Không đưa user/password vào AMQP URI** khi đã có cấu hình properties riêng, trừ khi hệ thống có secret reference/encoding/redaction phù hợp. URI có thể chứa thông tin nhạy cảm trong stack traces, logs, process arguments hoặc dashboard.
+**Never embed username/password in an AMQP URI** when separate properties are available, unless secret references/encoding/redaction are strictly handled. URIs frequently leak credentials into stack traces, logs, process arguments, or dashboards.
 
-## 9. RabbitMQ Java Client: chọn address và kiểm tra kết nối
+## 9. RabbitMQ Java Client: Selecting Addresses and Testing Connectivity
 
-Ví dụ Java Client 5.x mở connection đến một trong ba nodes dùng TLS và default trust manager đã được hệ thống cung cấp. File `RabbitConnectionCheck.java`:
+Java Client 5.x example opening a connection to one of three nodes using TLS and the system's default trust manager. File `RabbitConnectionCheck.java`:
 
 ```java
 package example.deployment;
@@ -425,7 +425,7 @@ public final class RabbitConnectionCheck {
         factory.setAutomaticRecoveryEnabled(true);
         factory.setNetworkRecoveryInterval(5_000);
 
-        // Trust store hệ thống phải tin CA ký certificate của broker/LB.
+        // System truststore must trust the CA that signed the broker/LB cert.
         factory.useSslProtocol(SSLContext.getDefault());
         factory.enableHostnameVerification();
 
@@ -439,7 +439,7 @@ public final class RabbitConnectionCheck {
                 factory.newConnection(endpoints, "deployment-connectivity-check");
         try {
             System.out.println("AMQP connection established");
-            // Cần test exchange/queue/permissions và business flow riêng.
+            // Test exchanges/queues/permissions and business flows separately.
         } finally {
             connection.close();
         }
@@ -455,41 +455,41 @@ public final class RabbitConnectionCheck {
 }
 ```
 
-**Cách đọc ví dụ:**
+**How to read this example:**
 
-- `ConnectionFactory.newConnection(endpoints, ...)` chọn một endpoint khả dụng theo hành vi của Java Client/version và kết nối; **không** mở cùng lúc ba connections để publish ba bản của mỗi message.
-- `SSLContext.getDefault()` dùng cấu hình trust mặc định của JVM; nếu broker dùng private CA, cần cấp trust store đúng cách, không dùng “trust all certificates” trong production.
-- `enableHostnameVerification()` yêu cầu TLS peer name khớp hostname client dùng; cả ba backend names phải được chứng chỉ/chains hỗ trợ nếu client truy cập trực tiếp từng node.
-- `automaticRecovery` giúp khôi phục connection/topology theo khả năng của client, nhưng **không tự phát lại mọi publish chưa nhận confirm**. Ứng dụng phải xử lý unknown outcomes, bounded retry và idempotency.
-- Connection thành công chỉ chứng minh DNS/TCP/TLS/AMQP auth/vhost ở mức kết nối. Một account có thể kết nối nhưng thiếu `write` trên exchange hoặc `read` trên queue.
+- `ConnectionFactory.newConnection(endpoints, ...)` picks one available endpoint per Java Client/version behavior and connects; it does **not** open three connections to publish three copies of every message.
+- `SSLContext.getDefault()` uses JVM default trust configuration; if the broker uses a private CA, provide a proper truststore—never use "trust all certificates" in production.
+- `enableHostnameVerification()` requires the TLS peer certificate name to match the client-connected hostname; all three backend names must be covered by certificates/chains if accessed directly.
+- `automaticRecovery` recovers connections/topology within client capabilities, yet **does not automatically replay unconfirmed publishes**. Applications must handle unknown outcomes, bounded retries, and idempotency.
+- A successful connection only proves DNS/TCP/TLS/AMQP auth/vhost at connection level. An account may connect yet lack `write` on an exchange or `read` on a queue.
 
-Nếu có một LB tên `orders-mq.internal.example` thay vì ba node endpoints, thay `endpoints` bằng một `Address("orders-mq.internal.example", 5671)`; cert phải khớp tên LB khi TLS passthrough hoặc termination được thiết kế phù hợp. Đừng sửa hostname verification để vượt lỗi `No subject alternative DNS name`.
+If using an LB named `orders-mq.internal.example` instead of three node endpoints, replace `endpoints` with a single `Address("orders-mq.internal.example", 5671)`; certificates must match the LB name when TLS terminates or passes through appropriately. Never disable hostname verification to bypass `No subject alternative DNS name`.
 
-### 9.1. Java DNS cache và reconnect
+### 9.1. Java DNS Caching and Reconnect
 
-JVM có thể cache kết quả DNS theo security properties/runtime settings. Khi đổi record, các kết nối đã mở vẫn có thể dùng socket cũ; new connections có thể chịu ảnh hưởng DNS caching của JVM, resolver/OS và proxy.
+The JVM can cache DNS lookups per security properties/runtime settings. When records change, open connections keep using old sockets; new connections can still be affected by JVM, OS/resolver, and proxy DNS caches.
 
-Trong môi trường dynamic infrastructure:
+In dynamic infrastructure:
 
-- Cấu hình FQDN ổn định qua Service/LB nếu có thể.
-- Đảm bảo **reconnection logic** thực sự tạo connection mới và không tự giữ một IP literal cũ.
-- Kiểm tra effective DNS/cache TTL của chính JVM và hạ tầng trước khi điều chỉnh; không áp một con số TTL “chuẩn RabbitMQ” cho mọi ứng dụng.
-- Kết hợp rollout/connection drain theo thời điểm thay đổi backend.
-- Không hardcode Pod IP hoặc container IP trong code Java.
+- Use a stable FQDN via Service/LB whenever possible.
+- Ensure **reconnection logic** actually opens a fresh connection rather than pinning a cached IP literal.
+- Verify effective DNS/cache TTL in your exact JVM and infrastructure before tuning; never apply a blanket "RabbitMQ standard TTL" to every app.
+- Coordinate rollouts/connection draining when changing backends.
+- Never hardcode Pod IPs or container IPs in Java code.
 
-### 9.2. TLS certificate xác định tính hợp lệ theo tên kết nối
+### 9.2. TLS Certificates Validate Against the Connected Name
 
-Một chứng chỉ chỉ có SAN `DNS:mq-1.internal.example` **không** tự hợp lệ khi client kết nối `orders-mq.internal.example`. Nếu dùng hostname của load balancer, phải:
+A certificate containing only SAN `DNS:mq-1.internal.example` is **not** automatically valid when clients connect to `orders-mq.internal.example`. When using a load balancer hostname, you must:
 
-1. Cấp cert cho **tên LB** tại điểm TLS được terminate; hoặc
-2. Có cấu trúc cert trên backend phù hợp với hostname client xác minh khi TLS passthrough; hoặc
-3. Thiết kế TLS proxy/forwarding và trust chain đúng cơ chế bảo mật đã duyệt.
+1. Issue a certificate for the **LB name** at the TLS termination point; or
+2. Configure backend certificates matching the client-verified hostname under TLS pass-through; or
+3. Design TLS proxy/forwarding and trust chains per approved security architecture.
 
-Certificate Common Name (CN) không phải giải pháp thay SAN trong các hệ thống TLS hiện đại. Đừng dựa vào một cert chỉ có CN và hy vọng mọi Java Client chấp nhận; thiết kế phải dùng SAN và hostname verification phù hợp.
+Certificate Common Name (CN) is not a substitute for SAN in modern TLS stacks. Never rely on a CN-only certificate hoping every Java Client accepts it; always use SANs and proper hostname verification.
 
-## 10. Load balancer: tính sẵn sàng của TCP không phải của queue
+## 10. Load Balancers: TCP Availability Is Not Queue Availability
 
-Một TCP LB thường có một hostname/VIP ổn định, phân bổ **những connection mới** tới các RabbitMQ nodes được đánh giá healthy. Nó không tự load-balance **mỗi message** trên connection đã mở, vì AMQP client thường giữ connection/channels lâu dài.
+A TCP LB typically exposes one stable hostname/VIP and distributes **new connections** across healthy RabbitMQ nodes. It does not load-balance **individual messages** over an open connection because AMQP clients keep long-lived connections/channels.
 
 ```mermaid
 flowchart LR
@@ -503,76 +503,76 @@ flowchart LR
     M1 --- M3
 ```
 
-### 10.1. TCP health check chỉ kiểm tra một phần
+### 10.1. TCP Health Checks Only Verify Part of the Stack
 
-| Check | Điều chứng minh | Điều **không** chứng minh |
+| Check | What It Proves | What It Does **Not** Prove |
 | --- | --- | --- |
-| DNS trả record | Tên được resolver phân giải. | IP reachable, TLS đúng, broker còn healthy. |
-| TCP connect port 5671 thành công | Socket listener/proxy chấp nhận kết nối. | TLS handshake, user/vhost/queue readiness. |
-| TLS handshake và hostname verification | Chứng chỉ và kênh TLS hợp lệ. | AMQP auth/permission hoặc queue có quorum. |
-| AMQP connection/open vào vhost | Username/password/vhost được chấp nhận. | Exchange/queue/binding và business routing đúng. |
-| Publish + correlated confirm/return | Broker xác nhận publish theo contract. | Consumer/DB side effect đã commit. |
-| Consume + business processing/ACK | Đường xử lý end-to-end hoạt động. | Mọi queue khác của cluster có đủ majority. |
+| DNS returns a record | Name resolved by resolver | IP reachable, TLS valid, broker healthy |
+| TCP connect to 5671 succeeds | Socket listener/proxy accepts connections | TLS handshake, user/vhost/queue readiness |
+| TLS handshake & hostname verification | Certificate and TLS channel valid | AMQP auth/permissions or queue quorum |
+| AMQP connection/open to vhost | Username/password/vhost accepted | Exchanges/queues/bindings and business routing right |
+| Publish + correlated confirm/return | Broker accepted publish per contract | Consumer/DB side effect committed |
+| Consume + business processing/ACK | End-to-end processing path works | All other cluster queues have majority |
 
-Nếu một quorum queue mất majority nhưng các broker nodes vẫn nhận TCP, LB có thể tiếp tục gửi connection tới chúng. **Không gọi TCP check “application-ready”**. Cần thêm queue-specific/application health và alerting, nhưng cũng phải cẩn trọng không làm LB loại tất cả nodes chỉ vì một queue nghiệp vụ bị lỗi.
+If a quorum queue loses majority while broker nodes still accept TCP, the LB can keep sending connections to them. **Do not call a TCP check "application-ready".** Add queue-specific/application health checks and alerting, while being careful not to let the LB pull every node out of rotation merely because one business queue has an issue.
 
-### 10.2. Drain khi bảo trì một node
+### 10.2. Draining During Single-Node Maintenance
 
-Trong bảo trì có kế hoạch:
+During planned maintenance:
 
-1. Loại backend node khỏi danh sách **nhận kết nối mới** hoặc đưa vào LB drain mode.
-2. Quan sát các AMQP connections cũ; chúng có thể tồn tại rất lâu, nên chỉ LB drain **không** đảm bảo node đã hết traffic.
-3. Dùng cơ chế maintenance/drain của RabbitMQ version và kế hoạch chuyển leader/replicas theo đúng queue type, nếu cần.
-4. Đợi các publishers hoàn thành confirms trong phạm vi có thể, consumers xử lý deliveries unacked và ứng dụng sẵn sàng reconnect.
-5. Khi cần ngắt connection cũ, làm có kiểm soát: consumer redelivery và publisher confirm outcome unknown có thể xảy ra.
-6. Kiểm tra client thực sự reconnect vào node khác, publish/consume vẫn đúng và backlog không vượt SLO.
+1. Remove the backend node from receiving **new connections** or put it into LB drain mode.
+2. Observe existing AMQP connections; they can stay open indefinitely, so LB drain alone **does not** mean traffic stopped.
+3. Use your RabbitMQ version's maintenance/drain mechanism and shift queue leaders/replicas per queue type if needed.
+4. Let publishers finish in-flight confirms where possible, consumers finish unacked deliveries, and apps prepare to reconnect.
+5. When closing old connections, do so cleanly: consumer redelivery and unknown publisher confirm outcomes can still happen.
+6. Confirm clients actually reconnected to another node, publish/consume still works, and backlog stays within SLO.
 
-**Không xóa RabbitMQ node khỏi cluster chỉ vì LB không còn gửi kết nối mới tới nó.** Cluster membership, quorum queue members và stream replicas phải được xử lý trước khi decommission node.
+**Never remove a RabbitMQ node from the cluster solely because the LB stopped sending new connections to it.** Cluster membership, quorum queue members, and stream replicas must be handled before decommissioning a node.
 
-## 11. Quy trình chẩn đoán theo từng tầng, bắt đầu từ client
+## 11. Layered Diagnostic Procedure, Starting from the Client
 
-Một lỗi “không kết nối được RabbitMQ” cần được chia theo lớp. **Không** bắt đầu bằng `rabbitmqctl reset`, xóa volume, tạo cluster mới hoặc thay credential khi chưa biết lỗi ở đâu.
+"Cannot connect to RabbitMQ" must be diagnosed layer by layer. **Never** start with `rabbitmqctl reset`, deleting volumes, recreating the cluster, or rotating credentials before locating the failing layer.
 
-### Tầng 1 — Tên có được phân giải từ nơi client chạy?
+### Layer 1 — Does the Name Resolve from Where the Client Runs?
 
-Trong container/pod Linux có công cụ phù hợp:
+In a Linux container/Pod with suitable tools:
 
 ```bash
 getent hosts orders-mq.internal.example
 
-# Tùy image, có thể dùng nslookup hoặc dig nếu chúng được cài sẵn.
+# Depending on image, nslookup or dig may be available.
 nslookup orders-mq.internal.example
 ```
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ```powershell
 Resolve-DnsName orders-mq.internal.example
 ```
 
-Đầu ra cần chỉ tới IP/VIP đúng môi trường. Nếu DNS trả nhiều A/AAAA records, đối chiếu từng địa chỉ với backend/hạ tầng thật. `UnknownHostException` thường liên quan tới không resolve được hostname hoặc DNS thất bại; nhưng phải kiểm tra **ở process namespace của client**, không chỉ ở máy cá nhân.
+Output should match the environment's expected IP/VIP. If DNS returns multiple A/AAAA records, check every address against real backends/infrastructure. `UnknownHostException` typically points to failed hostname resolution or DNS failure; always test inside the **client's process namespace**, not just on your laptop.
 
-### Tầng 2 — Có route TCP tới đúng port?
+### Layer 2 — Is There a TCP Route to the Right Port?
 
-Trong image Linux có `nc`:
+In Linux images with `nc`:
 
 ```bash
 nc -vz orders-mq.internal.example 5671
 ```
 
-Trên Windows:
+On Windows:
 
 ```powershell
 Test-NetConnection orders-mq.internal.example -Port 5671
 ```
 
-Nếu DNS hoạt động nhưng TCP timeout, kiểm tra network route, VPN, firewall, security group, Kubernetes NetworkPolicy, Service/Endpoints, LB backend và port mapping. Nếu **connection refused**, kiểm tra đúng IP/port, broker listener đã bật chưa và proxy/LB có backend lắng nghe không.
+If DNS works yet TCP times out, check network routes, VPNs, firewalls, security groups, Kubernetes NetworkPolicies, Services/Endpoints, and LB backends. If **connection refused**, check IP/port, whether the broker listener is enabled, and whether the proxy/LB has listening backends.
 
-**TCP connect thành công không chứng minh AMQP đúng:** một HTTP/TLS listener khác cũng có thể mở port, hoặc proxy chấp nhận kết nối trước khi phát hiện broker không khỏe.
+**TCP connect succeeding does not prove AMQP works:** another HTTP/TLS listener could be on that port, or a proxy may accept connections before discovering backends are down.
 
-### Tầng 3 — TLS handshake và certificate hostname
+### Layer 3 — TLS Handshake and Certificate Hostname
 
-Từ máy có OpenSSL phù hợp:
+From a host with OpenSSL:
 
 ```bash
 openssl s_client \
@@ -582,13 +582,13 @@ openssl s_client \
   -CAfile /path/to/ca.pem
 ```
 
-Đây là công cụ **kiểm tra TLS**, không phải AMQP authenticated client. Xác minh certificate chain được tin cậy, SAN chứa hostname, thời hạn, issuer và cipher/TLS version được phép. Nếu dùng một internal CA, `-CAfile` phải trỏ tới certificate CA được duyệt; đừng bỏ hostname verification hay dùng trust-all.
+This is a **TLS check tool**, not an authenticated AMQP client. Verify a trusted certificate chain, SAN containing the hostname, validity period, issuer, and permitted ciphers/TLS versions. With an internal CA, `-CAfile` must point to the approved CA cert; never disable hostname verification or use trust-all.
 
-Nếu LB terminate TLS và tiếp tục kết nối plaintext hoặc TLS tới backend, phải kiểm tra **cả hai chặng** theo sơ đồ hạ tầng. Chứng chỉ của LB có thể khớp `orders-mq.internal.example` nhưng chặng LB → broker vẫn có lỗi hoặc không được bảo vệ theo chính sách.
+If an LB terminates TLS and connects plaintext or TLS to backends, check **both hops** per your infrastructure diagram. The LB cert may match `orders-mq.internal.example` while the LB → broker hop still fails or violates policy.
 
-### Tầng 4 — Broker có listener và AMQP authentication hoạt động?
+### Layer 4 — Are Broker Listeners and AMQP Auth Working?
 
-Trên broker được phép quản trị:
+On an authorized broker node:
 
 ```bash
 rabbitmq-diagnostics listeners
@@ -596,46 +596,46 @@ rabbitmq-diagnostics status
 rabbitmqctl cluster_status
 ```
 
-Tại client, mở một connection AMQP thực bằng Java/Spring hoặc một client test **được ủy quyền** với username/password/vhost đúng. Các kết quả cần được phân biệt:
+From the client, open a real AMQP connection via Java/Spring or an **authorized** test client using the exact username/password/vhost. Distinguish outcomes:
 
-- **TLS thành công, AMQP auth bị từ chối:** kiểm tra user, secret version, virtual host, authentication backend và loopback restriction.
-- **AMQP connection thành công, publish thất bại:** kiểm tra quyền `write`, exchange, routing key/binding, queue type và topology owner.
-- **AMQP connection thành công, consumer không nhận:** kiểm tra quyền `read`, queue name/vhost, số lượng consumers, backlog, binding và availability/quorum.
-- **Một broker node kết nối được nhưng queue vẫn lỗi:** cluster membership và quorum queue voting members có thể chưa healthy; health check ứng dụng phải đi xa hơn TCP.
+- **TLS succeeds, AMQP auth refused:** check user, secret version, virtual host, auth backend, and loopback restrictions.
+- **AMQP connection succeeds, publish fails:** check `write` permissions, exchange existence, routing keys/bindings, queue types, and topology owner.
+- **AMQP connection succeeds, consumer receives nothing:** check `read` permissions, queue name/vhost, consumer counts, backlog, bindings, and availability/quorum.
+- **One broker node connects yet queues fail:** cluster membership and quorum queue voting members may be unhealthy; app health checks must look beyond TCP.
 
-### Tầng 5 — Xác minh kết quả nghiệp vụ, không dừng tại connect
+### Layer 5 — Verify Business Outcome, Do Not Stop at Connect
 
-Với event test có `eventId` riêng:
+Using a test event with a unique `eventId`:
 
-1. Publish vào exchange/routing key đúng, ghi `messageId` và `correlationId`.
-2. Theo dõi publisher confirm và returned message (nếu mandatory).
-3. Xác minh consumer đọc từ queue đích, không phải một queue nhầm vhost.
-4. Xác minh xử lý/commit và consumer acknowledgement theo contract.
-5. Xem retries, DLQ, queue ready/unacked và latency end-to-end.
+1. Publish to the target exchange/routing key with `messageId` and `correlationId`.
+2. Observe publisher confirm and returned messages (if mandatory).
+3. Verify the consumer reads from the target queue, not a queue in the wrong vhost.
+4. Verify business processing/commit and consumer acknowledgement per contract.
+5. Inspect retries, DLQ, queue ready/unacked counts, and end-to-end latency.
 
-Khi test chạm production, **không phát dữ liệu giả có side effect nghiệp vụ**. Dùng namespace/vhost/queue test riêng hoặc luồng synthetic được hệ thống hỗ trợ và đánh dấu rõ.
+When testing near production, **never emit fake data with real business side effects**. Use a dedicated test namespace/vhost/queue or a clearly marked, explicitly supported synthetic flow.
 
-## 12. Lệnh quan sát Docker/Kubernetes không phá trạng thái
+## 12. Non-Destructive Docker/Kubernetes Inspection Commands
 
 ### 12.1. Docker Compose
 
 ```bash
-# Xem service/port mapping và process trạng thái.
+# View service/port mappings and process states.
 docker compose ps
 
-# Xem broker listeners và identity.
+# View broker listeners and identity.
 docker compose exec rabbitmq rabbitmq-diagnostics listeners
 docker compose exec rabbitmq rabbitmq-diagnostics status
 
-# Nếu service orders có sẵn getent:
+# If the orders service has getent installed:
 docker compose exec orders getent hosts rabbitmq
 ```
 
-Nếu một container app thuộc Compose project/network khác, tên `rabbitmq` có thể không resolve. Kiểm tra **network attachment** và project service DNS, không cố sửa vấn đề bằng cách hardcode IP container.
+If an app container sits in a different Compose project/network, `rabbitmq` may not resolve. Check **network attachments** and project service DNS rather than hardcoding container IPs.
 
-### 12.2. Kubernetes Services, EndpointSlices và pods
+### 12.2. Kubernetes Services, EndpointSlices, and Pods
 
-Các lệnh ví dụ giả định namespace `messaging` có Service `rabbitmq-amqp`, RabbitMQ pods có label `app=rabbitmq`:
+Commands assume namespace `messaging` with Service `rabbitmq-amqp` and RabbitMQ Pods labeled `app=rabbitmq`:
 
 ```bash
 kubectl -n messaging get svc rabbitmq-amqp
@@ -646,207 +646,207 @@ kubectl -n messaging get pods -l app=rabbitmq -o wide
 kubectl -n messaging get networkpolicy
 ```
 
-Nếu một Service resolve được nhưng **không có ready endpoints**, kube-proxy/LB không có backend hợp lệ. Tìm nguyên nhân ở readiness, selector labels, pod status và operator configuration. Một Pod có port mở nhưng không đủ quorum có thể vẫn đáp ứng một TCP health probe; cần quyết định readiness policy dựa trên yêu cầu ứng dụng.
+If a Service resolves yet has **no ready endpoints**, kube-proxy/LBs have no valid backends. Check readiness, selector labels, Pod status, and operator config. A Pod with an open port lacking quorum can still pass a TCP health probe; design readiness policies around application needs.
 
-Từ một pod ứng dụng giả định ở namespace `orders`:
+From a hypothetical app Pod in namespace `orders`:
 
 ```bash
 kubectl -n orders exec deploy/orders -- \
   getent hosts rabbitmq-amqp.messaging.svc.cluster.local
 ```
 
-Đây là mẫu lệnh, chỉ chạy khi deployment `orders` thực sự tồn tại và image có `getent`. Với distroless/minimal image, dùng **debugging phương án được tổ chức cho phép** (ví dụ ephemeral debug container) mà không làm thay đổi image production chỉ để cài network tools.
+This is a sample command—run it only if deployment `orders` exists and the image includes `getent`. For distroless/minimal images, use an **organization-approved debugging method** (such as an ephemeral debug container) instead of altering production images just to add network utilities.
 
-Kubernetes NetworkPolicy có thể hạn chế cả egress từ namespace `orders` lẫn ingress vào pods RabbitMQ ở `messaging`. Với CNI/network platform đang chạy, xác minh policy được thực thi và traffic thực tế, không suy từ sự tồn tại của một YAML rule.
+Kubernetes NetworkPolicies can block both egress from `orders` and ingress into RabbitMQ Pods in `messaging`. Confirm with your actual CNI/network platform that policies are enforced and traffic flows rather than assuming a YAML rule alone guarantees behavior.
 
-## 13. Các lỗi thường gặp và cách phân biệt
+## 13. Common Errors and How to Distinguish Them
 
-| Triệu chứng | Nguyên nhân có khả năng | Cách điều tra/khắc phục |
+| Symptom | Probable Cause | Investigation / Fix |
 | --- | --- | --- |
-| `java.net.UnknownHostException: rabbitmq` | Tên Docker Compose không tồn tại trong DNS của process. | Tìm đúng host context; dùng Service/LB FQDN khi client chạy ngoài Compose. |
-| `UnknownHostException` với `*.svc.cluster.local` từ laptop | Không có cluster DNS/split DNS. | Dùng endpoint ngoài cluster qua VPN/LB được cấp phép. |
-| DNS resolve thành IP cũ | TTL/cache trên JVM/OS/resolver hoặc record chưa đổi. | Kiểm tra cả authoritative DNS và DNS trong runtime, kết nối mới, DNS cache. |
-| DNS trả đúng VIP nhưng connect timeout | Firewall, NetworkPolicy, routing, VPN hoặc LB không phục vụ. | Test TCP từ client, Service/EndpointSlices, security rules. |
-| `Connection refused` tại `localhost:5672` trong container ứng dụng | Không có broker listener trong chính container đó. | Dùng tên Compose service hoặc Kubernetes Service DNS đúng. |
-| Container host mở `5673` nhưng service nội bộ thử `5673` | Nhầm host port với container port. | Dùng `rabbitmq:5672` từ container cùng network. |
-| TCP thành công nhưng TLS handshake fail | Sai protocol/port, CA không được tin, cert hết hạn hoặc SNI/SAN sai. | Kiểm tra TLS mode, CA, `openssl s_client` và client hostname. |
-| `No subject alternative DNS name matching` | Client dùng alias/LB name không nằm trong cert SAN. | Cấp certificate đúng tên kết nối hoặc sửa FQDN theo thiết kế; không disable verification. |
-| `ACCESS_REFUSED - Login was refused` | User/password sai, vhost sai, account không tồn tại, guest loopback restriction, backend auth khác. | Đối chiếu secret/backend/vhost; không in password ra logs. |
-| `NOT_ALLOWED - access to vhost refused` | Tài khoản không có quyền vào vhost đích. | Kiểm tra user permissions và vhost đúng môi trường. |
-| Connection mở, `basic.publish` bị từ chối | User thiếu write permission, exchange chưa có hoặc topology sai. | Kiểm tra permissions/write/exchange/routing. |
-| RabbitAdmin khai báo queue bị lỗi | Account runtime thiếu configure, queue arguments không khớp. | Tách topology provisioning hoặc sửa đúng mismatch; không tự cấp admin. |
-| Spring dùng host khác so với `application.yml` | `addresses`, env vars hoặc ConfigMap/secret override property. | Kiểm tra **effective configuration** an toàn, không expose password. |
-| LB tiếp tục gửi tới Pod không sẵn sàng | Health check/EndpointSlice/selector thiếu điều kiện phù hợp. | Kiểm tra readiness/health policy và broker/application SLO. |
-| Client vẫn kết nối IP cũ sau thay DNS | Connection TCP lâu dài không tự chuyển; JVM/proxy cache DNS. | Drain/reconnect/rolling rollout, xác minh connection endpoints. |
-| `cluster_status` đúng nhưng Java không truy cập | Node internal network khỏe, client DNS/firewall/credential riêng bị lỗi. | Debug từ process client theo các tầng 1–5. |
-| Xóa Pod mới khiến queue quorum không hoạt động | Queue chưa đủ voting members, leader/recovery vấn đề. | Kiểm tra queue placement/quorum health trước khi coi là DNS lỗi. |
-| Management UI hoạt động nhưng AMQP không | Các plugin/listeners/ports khác nhau. | Kiểm tra AMQP listener riêng, không dùng 15672 cho Java AMQP. |
-| Java dùng IPv6 rồi timeout | DNS AAAA, network route, listener chỉ IPv4. | Kiểm tra records/socket bind/IPv6 support đúng runtime; đừng hardcode IPv4 vô điều kiện. |
-| Broker chạy trên host mới nhưng nodename thay đổi | Data volume/nodename mismatch, peer resolution sai. | Dùng operator/playbook replace node; không tự reset state production. |
+| `java.net.UnknownHostException: rabbitmq` | Docker Compose name absent in process DNS | Check host context; use Service/LB FQDN outside Compose |
+| `UnknownHostException` for `*.svc.cluster.local` from laptop | No cluster DNS/split DNS | Use approved external endpoint via VPN/LB |
+| DNS resolves to stale IP | JVM/OS/resolver TTL/cache or un-updated record | Check authoritative DNS and runtime DNS, new connections, DNS cache |
+| DNS returns right VIP, connect times out | Firewall, NetworkPolicy, routing, VPN, or LB down | Test TCP from client, Service/EndpointSlices, security rules |
+| `Connection refused` on `localhost:5672` in app container | No broker listener inside that container | Use Compose service name or Kubernetes Service DNS |
+| Host maps `5673` yet internal service tries `5673` | Confusing host port with container port | Use `rabbitmq:5672` from containers on same network |
+| TCP succeeds, TLS handshake fails | Wrong protocol/port, untrusted CA, expired cert, or SNI/SAN mismatch | Check TLS mode, CA, `openssl s_client`, and client hostname |
+| `No subject alternative DNS name matching` | Client uses alias/LB name missing from cert SAN | Issue certificate for connected name or align FQDN; never disable verification |
+| `ACCESS_REFUSED - Login was refused` | Wrong user/password/vhost, missing account, `guest` loopback restriction, auth backend | Verify secret/backend/vhost; never print passwords to logs |
+| `NOT_ALLOWED - access to vhost refused` | Account lacks permission on target vhost | Check user permissions and environment vhost |
+| Connection opens, `basic.publish` rejected | User lacks write permission, missing exchange, or bad topology | Check permissions/write/exchange/routing |
+| `RabbitAdmin` fails declaring queue | Runtime account lacks configure, mismatched queue args | Separate topology provisioning or fix mismatch; never grant admin |
+| Spring connects to host different from `application.yml` | `addresses`, env vars, or ConfigMap/Secret overrides property | Check **effective configuration** safely without exposing passwords |
+| LB keeps routing to unready Pod | Missing readiness/EndpointSlice/selector condition | Check readiness/health policy and broker/app SLOs |
+| Client stays on old IP after DNS change | Long-lived TCP connections do not auto-migrate; JVM/proxy DNS cache | Drain/reconnect/rolling rollout; verify connection endpoints |
+| `cluster_status` healthy yet Java cannot connect | Node internal network healthy while client DNS/firewall/credentials fail | Debug from client process across layers 1–5 |
+| Deleting Pod breaks quorum queue | Queue lacks voting members, leader/recovery issue | Check queue placement/quorum health before blaming DNS |
+| Management UI works yet AMQP fails | Different plugins/listeners/ports | Check AMQP listener separately; never point Java AMQP at 15672 |
+| Java tries IPv6 and times out | DNS AAAA record, routing, IPv4-only listener | Align DNS records/socket bind/IPv6 support; avoid blindly hardcoding IPv4 |
+| Broker runs on new host with changed nodename | Data volume/nodename mismatch, broken peer resolution | Use operator/node-replacement playbook; never reset production state |
 
-### Phân biệt lỗi 403 HTTP và lỗi AMQP
+### Distinguishing HTTP 403 vs. AMQP Errors
 
-Management API có authorization/tags/permissions riêng theo tài nguyên. Một user đăng nhập được Management UI có thể **chưa được cấp write permission** cho exchange cần publish; một AMQP user hợp lệ cũng không nhất thiết có quyền dùng Management UI. Kiểm tra đúng giao thức và role, không copy nguyên quyền administrator cho mọi service.
+Management API uses its own authorization/tags/permissions on management resources. A user able to log into the Management UI may still **lack `write` permission** on the target exchange; a valid AMQP user likewise does not automatically have Management UI access. Check per protocol and role rather than copying administrator rights to every service.
 
-## 14. Thay đổi DNS, hostname hoặc node: kế hoạch chuyển đổi không gián đoạn
+## 14. Changing DNS, Hostnames, or Nodes: Zero-Disruption Cutover Plan
 
-Giả sử hiện tại Java services kết nối `amqp-old.internal.example:5671` và hệ thống muốn chuyển sang `orders-mq.internal.example:5671`. Không nên chỉ sửa DNS rồi tuyên bố tất cả connections đã đổi: AMQP dùng TCP connection lâu dài, DNS caching và load balancer có thể giữ phiên cũ.
+Suppose Java services currently connect to `amqp-old.internal.example:5671` and need to move to `orders-mq.internal.example:5671`. You cannot simply flip DNS and declare all connections migrated: AMQP uses persistent TCP connections, and DNS caching plus load balancers can preserve old sessions.
 
-### 14.1. Trước thay đổi: ghi nhận baseline
+### 14.1. Before the Change: Capture Baseline
 
-1. Xác định **mục tiêu**: đổi alias client-facing, thay LB, đổi backend node hay thay cả RabbitMQ cluster? Bốn việc này có phạm vi ảnh hưởng khác nhau.
-2. Kiểm tra cluster, quorum/stream replicas, queue leaders, memory/disk alarms và publisher/consumer backlog.
-3. Liệt kê các ứng dụng, batch jobs, scripts, monitoring agents và integrations đang dùng hostname cũ.
-4. Kiểm tra DNS từ từng client environment, network route, port listener, TLS certificate SAN và secret/vhost/permissions.
-5. Xác định TTL/caching behavior của DNS resolvers và JVMs, LB connection draining, retry budgets và expected connection lifetime.
-6. Chuẩn bị rollback target, cửa sổ theo dõi, người chịu trách nhiệm, cảnh báo confirm latency/error rate.
+1. Clarify the **scope**: changing a client-facing alias, replacing an LB, swapping a backend node, or migrating to a new RabbitMQ cluster? Those four carry very different blast radii.
+2. Inspect cluster status, quorum/stream replicas, queue leaders, memory/disk alarms, and publisher/consumer backlogs.
+3. Inventory all applications, batch jobs, scripts, monitoring agents, and integrations using the old hostname.
+4. Test DNS from every client environment, network routes, port listeners, TLS cert SANs, and secrets/vhosts/permissions.
+5. Check DNS TTL/caching on resolvers and JVMs, LB connection draining, retry budgets, and expected connection lifetimes.
+6. Prepare rollback targets, monitoring windows, owners, and confirm-latency/error-rate alerts.
 
-### 14.2. Chuyển một alias client-facing
+### 14.2. Switching a Client-Facing Alias
 
-Quy trình mẫu cho hai endpoints đều hợp lệ:
+Sample workflow when both endpoints are valid:
 
 ```mermaid
 flowchart TD
-    A["Cấu hình hostname mới + cert SAN"] --> B["DNS phân giải được từ clients"]
+    A["Configure new hostname + cert SAN"] --> B["Verify DNS resolves from clients"]
     B --> C["Test TCP + TLS + AMQP login"]
-    C --> D["Canary Spring Boot/Java trên endpoint mới"]
-    D --> E{"Publish/consume/confirm ổn?"}
-    E -->|Không| F["Dừng rollout, điều tra và rollback canary"]
-    E -->|Có| G["Rolling rollout phần còn lại"]
-    G --> H["Drain connections dùng endpoint cũ"]
-    H --> I{"Không còn client phụ thuộc cũ?"}
-    I -->|Chưa| J["Kiểm kê batch jobs, stale config, DNS cache"]
+    C --> D["Canary Spring Boot/Java on new endpoint"]
+    D --> E{"Publish/consume/confirm healthy?"}
+    E -->|No| F["Halt rollout, investigate & roll back canary"]
+    E -->|Yes| G["Rolling rollout for remaining clients"]
+    G --> H["Drain connections still on old endpoint"]
+    H --> I{"Zero clients left on old endpoint?"}
+    I -->|Not yet| J["Audit batch jobs, stale configs, DNS caches"]
     J --> H
-    I -->|Đã xong| K["Thu hồi alias/backend cũ theo phê duyệt"]
+    I -->|Done| K["Retire old alias/backend per approval"]
 ```
 
-**Tại sao cần canary?** Vì DNS lookup thành công không chứng minh certificate của từng backend khớp tên mới. Một broker có thể chấp nhận TCP/TLS và login nhưng user/vhost hoặc topology bị sai. Canary phải thử **một publish/consume có event ID test** hoặc các kiểm tra được tổ chức cho phép.
+**Why canary?** Because DNS resolution succeeding does not prove every backend's certificate matches the new name. A broker can accept TCP/TLS and login yet fail on user/vhost or topology. The canary should exercise **a test-ID publish/consume** or approved synthetic checks.
 
-### 14.3. Chuyển backend node thay vì đổi public alias
+### 14.3. Replacing a Backend Node Instead of Changing the Public Alias
 
-Nếu `orders-mq.internal.example` đang trỏ LB và chỉ thay `mq-3` bằng `mq-4`, **giữ client DNS ổn định** thường đơn giản hơn:
+If `orders-mq.internal.example` points to an LB and you are replacing `mq-3` with `mq-4`, **keeping client DNS unchanged** is usually simpler:
 
-1. Provision node mới với hostname/nodename, data volume và RabbitMQ/Erlang version hợp lệ.
-2. Join/peer discovery theo quy trình version/operator.
-3. Kiểm tra queue members/replicas và tính sẵn sàng sau khi thêm node.
-4. Đưa node mới vào backend LB khi listener/TLS/AMQP health đạt yêu cầu.
-5. Drain node cũ, di chuyển queue members/leader và client connections có kiểm soát.
-6. Loại membership cũ theo runbook RabbitMQ, không tự `reset` node đang chứa dữ liệu cần thiết.
-7. Xem lại DNS, monitoring targets, network allowlists và cert lifecycle.
+1. Provision the new node with valid hostname/nodename, data volume, and RabbitMQ/Erlang versions.
+2. Join via your version/operator peer discovery workflow.
+3. Verify queue members/replicas and availability after adding the node.
+4. Add the new node to the LB backend pool once listener/TLS/AMQP health passes.
+5. Drain the old node, shifting queue members/leaders and client connections cleanly.
+6. Remove old cluster membership per RabbitMQ runbook—never arbitrarily `reset` a node holding needed data.
+7. Audit DNS, monitoring targets, network allowlists, and cert lifecycles.
 
-Đây là **một đợt thay node**, không phải việc “DNS record update” đơn thuần. Nếu queue replication và membership bị bỏ qua, việc đổi backend có thể làm mất quorum dù người dùng vẫn resolve được hostname LB.
+This is a **node replacement operation**, not a simple "DNS record update." Skipping queue replication and membership handling can break quorum even while users resolve the LB hostname fine.
 
-### 14.4. Rollback khi endpoint mới lỗi
+### 14.4. Rollback If the New Endpoint Fails
 
-- **Lỗi DNS/route/TLS trước canary:** giữ nguyên endpoint cũ, sửa cấu hình, không thay toàn bộ clients.
-- **Canary mở connection nhưng publish lỗi:** kiểm tra quyền `write`, exchange/vhost/queue bindings; quay canary về endpoint cũ nếu nó còn khỏe và security policy cho phép.
-- **Sau rollout có reconnect storm:** giảm tốc độ rollout, điều chỉnh bounded backoff/jitter, kiểm tra DNS cache, LB health và cluster resources.
-- **Endpoint cũ đã decommission:** không tự dựng lại node cũ từ data volume hoặc reset cluster theo suy đoán. Dùng kế hoạch khôi phục đã được phê duyệt; nếu cần tạo endpoint mới, provision đúng identity/cert/queue placement.
+- **DNS/route/TLS failure before canary:** keep the old endpoint, fix config, do not roll all clients.
+- **Canary connects yet publish fails:** check `write` permissions and exchange/vhost/queue bindings; revert canary to the old endpoint if healthy and policy allows.
+- **Reconnect storm during rollout:** slow rollout cadence, enforce bounded backoff/jitter, inspect DNS caching, LB health, and cluster resources.
+- **Old endpoint already decommissioned:** never blindly bring back the old node from stale volumes or reset the cluster by guesswork. Follow an approved recovery plan; if standing up a new endpoint, provision identity/certs/queue placement properly.
 
-Khi rollback, **publisher confirm chưa rõ kết quả** vẫn là một rủi ro. Không chuyển endpoint rồi tự retry mọi message bằng ID mới; giữ logical `eventId` và để consumer idempotent để xử lý duplicate.
+During rollback, **unconfirmed publishes** remain a hazard. Never switch endpoints and retry messages under brand-new IDs; preserve logical `eventId` and rely on consumer idempotency for duplicates.
 
-## 15. Kết nối nhiều vùng mạng và nhiều cluster khác nhau
+## 15. Cross-Network Connectivity and Multiple Clusters
 
-Không phải mọi nơi dùng RabbitMQ chung đều cần chung **cluster membership**. Nếu service ở Region B cần giao tiếp với RabbitMQ Region A qua WAN, lựa chọn:
+Not every system using RabbitMQ needs to share **cluster membership**. When a service in Region B must talk to RabbitMQ in Region A over a WAN, evaluate:
 
-| Mô hình | Khi phù hợp | Điều cần đảm bảo |
+| Model | When Suitable | What Must Be Ensured |
 | --- | --- | --- |
-| **Client B kết nối broker A qua private DNS/VPN** | Một workload phụ thuộc broker ở A, latency chấp nhận được. | Private DNS, TLS, firewall, retry, liên vùng outage và backlog. |
-| **Client B dùng LB của cluster A** | Cần endpoint ổn định khi node A thay đổi. | LB TCP health/drain, hostname SAN, queue availability và reconnect. |
-| **Mỗi region có RabbitMQ cluster riêng, kết nối Shovel/Federation/bridge** | Muốn cô lập lỗi và có luồng event giữa các hệ thống. | Cấu hình routing theo hướng, at-least-once/idempotency, retry/DLQ, capacity WAN. |
-| **Một RabbitMQ cluster kéo rộng qua WAN** | Chỉ sau đánh giá rất kỹ RTT/partition/quorum và hướng dẫn version. | Network stability, majority, replication và operational blast radius; thường không phải lựa chọn mặc định. |
+| **Client B connects to Broker A over private DNS/VPN** | One workload depends on Broker A and latency is acceptable | Private DNS, TLS, firewalls, retries, cross-region outages and backlogs |
+| **Client B uses Cluster A's LB** | Need stable endpoint across Node A changes | LB TCP health/drain, SAN hostname, queue availability, reconnects |
+| **Dedicated cluster per region, connected via Shovel/Federation/bridge** | Fault isolation and cross-system event flows | Directional routing, at-least-once/idempotency, retry/DLQ, WAN capacity |
+| **One RabbitMQ cluster stretched over WAN** | Only after rigorous review of RTT/partitions/quorum and version docs | Network stability, majority, replication, operational blast radius; rarely the default |
 
-**Không đưa addresses của hai cluster độc lập vào một `spring.rabbitmq.addresses` list** để “failover” application một cách tự động. Cùng vhost name ở hai clusters không có nghĩa chúng có cùng message data, queues hoặc consumer state; một lần reconnect ngẫu nhiên có thể đưa publisher vào hệ thống khác mà không có replication contract.
+**Never put addresses from two independent clusters into one `spring.rabbitmq.addresses` list** for automatic application "failover." Identical vhost names across two clusters do not mean identical message data, queues, or consumer state; a random reconnect would route publishers into a separate system lacking a replication contract.
 
-### 15.1. DNS split-horizon và quyền truy cập
+### 15.1. Split-Horizon DNS and Access Control
 
-Một tên `orders-mq.example` có thể trả private IP cho clients trong VPN và public IP cho máy bên ngoài nếu tổ chức cấu hình split-horizon DNS. Điều đó có thể hợp lệ, nhưng cần:
+One name `orders-mq.example` might resolve to private IPs inside a VPN and public IPs externally under split-horizon DNS. That can be valid, provided you:
 
-- Xác minh DNS view **từ mỗi mạng** và route tới đúng listener.
-- Bảo đảm TLS SAN/trust chain phù hợp với cùng hostname hoặc hostname của từng view.
-- Không để client từ môi trường test vô tình trỏ vào production vì cùng short name.
-- Tách vhost/user credentials theo môi trường, bảo vệ quyền `configure/write/read`.
-- Kiểm tra failover của DNS/proxy và giá trị cache trên JVM thật.
+- Verify DNS views **from every network** and routes to the matching listeners.
+- Ensure TLS SANs/trust chains match the hostname across views.
+- Prevent test clients from accidentally hitting production due to colliding short names.
+- Isolate vhosts/user credentials by environment, enforcing `configure/write/read` permissions.
+- Test DNS/proxy failover and real JVM caching.
 
-Trong hệ thống nhiều namespace/cloud accounts, **FQDN và môi trường phải rõ ràng**, tránh tên ngắn `rabbitmq` trùng nhau khiến application publish nhầm cluster. Lỗi publish nhầm môi trường có thể nguy hiểm hơn một `Connection refused` dễ phát hiện.
+Across multi-namespace/multi-account setups, **keep FQDNs and environments unambiguous** so generic short names like `rabbitmq` never cause apps to publish into the wrong cluster. Publishing to the wrong environment can be far worse than an obvious `Connection refused`.
 
-## 16. Bảo mật trong thiết kế DNS và client endpoints
+## 16. Security in DNS and Client Endpoint Design
 
-### 16.1. Đường truy cập tối thiểu
+### 16.1. Least-Privilege Access Paths
 
-- Listener AMQP chỉ expose vào mạng mà ứng dụng cần; với WAN/public network cần TLS và kiểm soát firewall/LB.
-- Management API, Prometheus endpoint, EPMD/Erlang distribution và AMQP là **những bề mặt truy cập khác nhau**. Không tự công bố tất cả cùng một rule.
-- Dùng tài khoản service riêng theo ứng dụng/vhost, không dùng `guest` để kết nối từ xa. Tài khoản `guest` mặc định thường chỉ được phép từ loopback và không nên tắt bảo vệ này để giải quyết lỗi auth.
-- Cấp `read`/`write`/`configure` tối thiểu theo tên queue/exchange, tách quyền topology provision khỏi runtime.
-- Dùng secret manager/Kubernetes Secret với RBAC/encryption/rotation, không ghi password vào Docker image, Java source hoặc logs.
-- Bảo vệ **Erlang cookie** riêng với AMQP password; không đưa cookie vào cấu hình Spring Boot.
+- Expose AMQP listeners only to networks applications need; WAN/public paths require TLS and firewall/LB controls.
+- Management API, Prometheus endpoint, EPMD/Erlang distribution, and AMQP are **distinct attack surfaces**. Never expose them all under one rule.
+- Use dedicated per-app/per-vhost service accounts; never use `guest` remotely. The default `guest` loopback restriction should not be disabled to work around auth failures.
+- Scope `read`/`write`/`configure` permissions strictly by queue/exchange name, separating topology provisioning from runtime.
+- Store secrets in a secret manager/Kubernetes Secret with RBAC/encryption/rotation; never hardcode passwords in Docker images, Java sources, or logs.
+- Keep the **Erlang cookie** separate from AMQP passwords; never place the cookie in Spring Boot configs.
 
-### 16.2. TLS và hostname validation
+### 16.2. TLS and Hostname Validation
 
-| Mục tiêu | Thiết kế | Anti-pattern |
+| Goal | Proper Design | Anti-Pattern |
 | --- | --- | --- |
-| Xác minh server thực | Certificate SAN khớp hostname client kết nối, CA được tin cậy. | Tắt verify-hostname hoặc trust-all certificates. |
-| Bảo mật đường truyền | TLS listener, cipher/protocol policy hợp lệ. | Chạy plaintext AMQP qua internet chỉ vì `5672` mở. |
-| Thay backend an toàn | Cert/LB/SNI tương thích trước khi DNS/endpoint đổi. | Chuyển `CNAME` tới backend không có SAN phù hợp. |
-| Giới hạn quyền | User theo app/vhost, least-privilege broker permissions. | Dùng một admin credential cho cả publisher và consumer. |
-| Phân cách môi trường | Hostnames, DNS views, secrets và vhosts phân biệt rõ. | `rabbitmq` trỏ tùy môi trường mà không có inventory. |
+| Verify authentic server | Certificate SAN matches client-connected hostname; CA trusted | Disabling `verify-hostname` or trusting all certificates |
+| Protect data in transit | TLS listener with valid cipher/protocol policy | Running plaintext AMQP over Internet just because `5672` is open |
+| Safe backend swaps | Compatible certs/LB/SNI ready before DNS/endpoint change | Pointing a `CNAME` to a backend lacking matching SAN |
+| Restrict permissions | App/vhost-scoped users, least-privilege broker ACLs | Sharing one admin credential for publishers and consumers |
+| Isolate environments | Distinct hostnames, DNS views, secrets, and vhosts | Ambiguous `rabbitmq` name with no inventory |
 
-Nên thử **hostname verification bằng chính Java Client hoặc Spring AMQP** ngoài công cụ OpenSSL, vì trust store/hostname verification của JVM có thể khác bộ CA mà OpenSSL đọc. Một OpenSSL handshake thành công không đảm bảo JVM có CA phù hợp.
+Always verify **hostname validation using the actual Java Client or Spring AMQP** in addition to OpenSSL, because the JVM truststore/hostname verifier may differ from OpenSSL's CA bundle. A passing OpenSSL handshake does not guarantee the JVM has the right CA.
 
-### 16.3. Ngăn rò thông tin qua lỗi kết nối
+### 16.3. Prevent Credential Leakage in Connection Error Logs
 
-Trong structured logs, có thể ghi service, endpoint hostname, cổng, vhost, environment, error class và correlation ID để điều tra; **không** ghi:
+Structured logs may record service, endpoint hostname, port, vhost, environment, error class, and correlation ID; **never** log:
 
-- `amqp://user:password@host` có credential.
-- Spring `Environment` hoặc toàn bộ config values chưa redact.
-- PEM private key, client certificate key, Erlang cookie, access tokens.
-- Body message chứa dữ liệu nghiệp vụ nhạy cảm chỉ để “test connectivity”.
+- `amqp://user:password@host` URIs containing credentials.
+- Unredacted Spring `Environment` dumps or raw config blocks.
+- PEM private keys, client cert keys, Erlang cookies, or access tokens.
+- Message bodies carrying sensitive business data solely to "test connectivity."
 
-Nếu connection fails do hostname, log hostname/port/exception type, không dump toàn bộ TLS connection URI kèm secret.
+If connection fails due to hostname issues, log hostname/port/exception type—never dump the full TLS connection URI with secrets.
 
-## 17. Ma trận kiểm thử triển khai: đúng từ DNS tới business flow
+## 17. Deployment Test Matrix: From DNS to Business Flow
 
-Các ca lỗi giả lập nên chạy trong **lab/staging cô lập**, tránh vô tình cắt network hoặc ngừng broker production. Với test làm thay đổi LB/DNS, cần có rollback và kiểm tra TTL/caching thực tế.
+Run simulated fault tests in **isolated lab/staging environments**, avoiding accidental network cuts or broker outages in production. For LB/DNS tests, prepare rollbacks and measure real TTL/caching behavior.
 
-| Ca | Mô phỏng / thao tác | Kết quả phải kiểm chứng |
+| Case | Simulation / Action | Expected Verification |
 | --- | --- | --- |
-| **T1 — Localhost đúng ngữ cảnh** | Java chạy trên host, RabbitMQ container publish `127.0.0.1:5672` tới host. | Kết nối qua host-mapped port khi broker lab hoạt động. |
-| **T2 — Localhost sai ngữ cảnh** | Java chạy trong container khác, dùng `localhost:5672`. | Thất bại đúng kỳ vọng; sửa thành tên Compose service. |
-| **T3 — Compose DNS** | Container orders resolve `rabbitmq`. | DNS trả IP của container broker và AMQP connection thành công. |
-| **T4 — Compose host-port** | Dùng `127.0.0.1:5672` từ Docker host trong ví dụ. | Host truy cập được; client ngoài host không tự truy cập được bind loopback. |
-| **T5 — Kubernetes Service DNS** | Pod orders resolve `rabbitmq-amqp.messaging.svc.cluster.local`. | Service record đúng; EndpointSlices có ready backends và TCP reachable. |
-| **T6 — Missing Service endpoint** | Lab tạo Service selector không khớp labels. | DNS có thể vẫn tồn tại nhưng connection lỗi; không đổ lỗi cho RabbitMQ auth. |
-| **T7 — Cross-namespace DNS** | Pod ở `orders` truy cập Service ở `messaging`. | Dùng tên có namespace/FQDN phù hợp thay vì short name nhầm. |
-| **T8 — Outside cluster DNS** | Laptop không có cluster DNS thử `*.svc.cluster.local`. | Nhận biết scope DNS; dùng private LB/VPN/proxy được phép. |
-| **T9 — TCP bị chặn** | Chặn port AMQPS trong network lab. | DNS vẫn resolve; connect timeout/refused được phân loại đúng. |
-| **T10 — Wrong port/protocol** | Java SSL kết nối 5672 plaintext hoặc Java non-SSL tới 5671. | TLS/AMQP handshake không thành công; sửa listener và client mode. |
-| **T11 — TLS SAN mismatch** | Kết nối qua LB alias không có trong cert SAN. | Java hostname verification từ chối; không disable security để pass test. |
-| **T12 — CA chưa tin cậy** | Java JVM trust store chưa có CA của broker. | TLS fails; cài trust chain hợp lệ rồi thử lại. |
-| **T13 — Sai vhost/credentials** | Test account hợp lệ ở vhost A nhưng không được vào vhost B. | Phân biệt login/vhost permission với DNS/TCP failure. |
-| **T14 — Login được nhưng publish sai quyền** | User không có `write` vào exchange test. | Connection mở, channel/publish bị từ chối theo quyền; không coi connect là success. |
-| **T15 — Queue không có binding** | Publish mandatory tới exchange test với routing key không có binding. | Nhận returned outcome theo contract; không coi publisher confirm ACK là business delivered. |
-| **T16 — Một backend LB bị ngắt** | Tắt node lab hoặc loại backend khỏi LB. | New connections chọn backend còn khỏe, existing connections phục hồi theo cơ chế client; unknown confirms được theo dõi. |
-| **T17 — DNS record đổi** | Trong lab, đổi endpoint alias sang LB mới. | Client có new connection tới đích mới; existing connection không bị kỳ vọng tự di chuyển. |
-| **T18 — JVM DNS caching** | Lab thay record khi ứng dụng đang chạy. | Ghi effective cache/reconnect behavior; không chỉ đo authoritative TTL. |
-| **T19 — Node hostname rename** | *Chỉ lập kế hoạch trên dữ liệu giả*, mô phỏng node được thay thế đúng playbook. | Phân biệt reconfigure client endpoint với thay RabbitMQ nodename và storage state. |
-| **T20 — Quorum không sẵn sàng** | Trong cluster test, làm mất majority của một quorum queue. | AMQP connect vẫn có thể thành công, nhưng publish/consume queue đó không còn đáp ứng như trước. |
-| **T21 — Client reconnect + duplicate** | Đóng connection khi publisher confirm đang chờ. | Retry giữ logical `eventId`; consumer idempotent; không suy unknown là chưa publish. |
-| **T22 — Rolling endpoint rollout** | Chuyển một canary rồi toàn bộ replicas sang endpoint mới. | Metrics/errors trong ngưỡng, không còn kết nối cũ cần thiết và rollback đã được kiểm thử. |
+| **T1 — `localhost` in right context** | Java on host, RabbitMQ container publishes `127.0.0.1:5672` to host | Connects over host-mapped port while lab broker runs |
+| **T2 — `localhost` in wrong context** | Java in another container using `localhost:5672` | Fails as expected; fixed using Compose service name |
+| **T3 — Compose DNS** | `orders` container resolves `rabbitmq` | DNS returns broker container IP and AMQP connects |
+| **T4 — Compose host-port** | Use `127.0.0.1:5672` from Docker host in example | Host reaches broker; remote clients cannot hit loopback bind |
+| **T5 — Kubernetes Service DNS** | `orders` Pod resolves `rabbitmq-amqp.messaging.svc.cluster.local` | Valid Service record; EndpointSlices have ready backends and TCP reachable |
+| **T6 — Missing Service endpoints** | Lab Service selector matches no Pod labels | DNS exists yet connection fails; not blamed on RabbitMQ auth |
+| **T7 — Cross-namespace DNS** | Pod in `orders` accesses Service in `messaging` | Uses namespace-qualified/FQDN name instead of wrong short name |
+| **T8 — Outside-cluster DNS** | Laptop without cluster DNS tries `*.svc.cluster.local` | Recognizes DNS scope; uses approved private LB/VPN/proxy |
+| **T9 — TCP blocked** | Block AMQPS port in lab network | DNS still resolves; connect timeout/refused classified accurately |
+| **T10 — Wrong port/protocol** | Java SSL hits 5672 plaintext or non-SSL hits 5671 | TLS/AMQP handshake fails; align listener and client mode |
+| **T11 — TLS SAN mismatch** | Connect via LB alias missing from cert SAN | Java hostname verification rejects; security not disabled to pass |
+| **T12 — Untrusted CA** | JVM truststore lacks broker CA | TLS fails; install valid trust chain and retest |
+| **T13 — Wrong vhost/credentials** | Account valid on vhost A rejected on vhost B | Separate login/vhost permissions from DNS/TCP failure |
+| **T14 — Login works, publish denied** | User lacks `write` on test exchange | Connection opens, channel/publish rejected; connect alone not counted as success |
+| **T15 — Unbound queue** | Mandatory publish to test exchange with unbound routing key | Receives returned outcome per contract; confirm ACK not mistaken for delivery |
+| **T16 — One LB backend dropped** | Stop lab node or drain backend from LB | New connections hit healthy backends, existing ones recover per client; track unknown confirms |
+| **T17 — DNS record updated** | In lab, switch endpoint alias to new LB | New connections reach new target; existing connections not expected to auto-migrate |
+| **T18 — JVM DNS caching** | Change record while app runs in lab | Record effective cache/reconnect behavior, not just authoritative TTL |
+| **T19 — Node hostname rename** | *Plan only on dummy data*; simulate node replacement per playbook | Distinguish reconfiguring client endpoints from changing RabbitMQ nodename/storage state |
+| **T20 — Quorum unavailable** | In test cluster, break majority of a quorum queue | AMQP connect may succeed while publish/consume on that queue stalls |
+| **T21 — Client reconnect + duplicate** | Drop connection while publisher confirm is pending | Retry preserves logical `eventId`; idempotent consumer; unknown not assumed unpublished |
+| **T22 — Rolling endpoint rollout** | Shift canary then all replicas to new endpoint | Metrics/errors within bounds, old connections drained, rollback tested |
 
-### 17.1. Đợi trạng thái thật, không chỉ sleep vài giây
+### 17.1. Wait for Real State, Not Arbitrary Sleeps
 
-Nếu viết integration test Java/Spring AMQP, dùng Testcontainers hoặc một cluster lab phù hợp; các assertions cần chờ **điều kiện có thể quan sát**, chẳng hạn:
+When writing Java/Spring AMQP integration tests using Testcontainers or a lab cluster, assert against **observable conditions**, such as:
 
-- Test DNS: resolver trả đúng hostname/IP có thể route từ app runtime.
-- Test AMQP: connection đến vhost bằng account test thành công; một publish tới exchange test được xác nhận/không returned.
-- Test consumer: một `eventId` riêng đã được xử lý và commit tại consumer theo contract.
-- Test failover: sau khi một backend lab bị ngắt, một **new connection** hoạt động trên backend khác, cùng lúc xác minh timeout/unknown handling.
+- DNS check: resolver returns routable hostname/IP from the app runtime.
+- AMQP check: test account connects to vhost; test publish is confirmed and unreturned.
+- Consumer check: unique `eventId` is processed and committed by the consumer per contract.
+- Failover check: after dropping a lab backend, a **new connection** works on another backend while timeout/unknown handling is verified.
 
-Ví dụ pseudocode sử dụng Awaitility để chờ một kết quả nghiệp vụ, không thay thế setup của một dự án cụ thể:
+Pseudocode using Awaitility to await a business outcome (not a drop-in standalone test):
 
 ```java
 String eventId = UUID.randomUUID().toString();
-publisher.publish(eventId); // publisher test gửi vào topology test
+publisher.publish(eventId); // test publisher sends into test topology
 
 await()
     .atMost(Duration.ofSeconds(20))
@@ -856,9 +856,9 @@ await()
             .isTrue());
 ```
 
-`UUID`, `Duration`, `await`, `assertThat`, `publisher` và repository cần imports/dependencies và setup của ứng dụng test, đoạn trên không phải test chạy độc lập. **ACK broker hoặc confirm không thể được suy ra** chỉ từ repository test; hãy có các assertions riêng đúng sự kiện và boundary khi cần.
+`UUID`, `Duration`, `await`, `assertThat`, `publisher`, and repository require your test project's imports/dependencies and setup. **Broker ACK or confirm cannot be inferred** from a repository check alone; keep separate assertions at each boundary as needed.
 
-### 17.2. Mẫu báo cáo sau mỗi kịch bản
+### 17.2. Post-Scenario Report Template
 
 ```text
 Scenario ID / time window:
@@ -867,7 +867,7 @@ Client configured host / port / SSL enabled:
 DNS answer (redact sensitive infrastructure detail if needed):
 Network route / TCP connectivity:
 TLS SAN / CA / hostname verification outcome:
-AMQP virtual-host / account role (không ghi password):
+AMQP virtual-host / account role (never record password):
 Broker listener / backend selected:
 RabbitMQ cluster status / quorum queue status:
 Publish confirm / returned / consume/business outcome:
@@ -875,125 +875,125 @@ Reconnect attempts / latency / errors / DLQ:
 Rollback action / final status:
 ```
 
-Không đưa IP/tên nội bộ nhạy cảm vào báo cáo public nếu chính sách tổ chức hạn chế. Với production, công cụ kiểm tra có thể được chạy từ một debug pod có quyền hạn rõ thay vì chạy một bản scan diện rộng ngoài network cần thiết.
+Do not put sensitive internal IPs/names into public reports if organizational policy restricts them. In production, diagnostic tools should run from a specifically authorized debug Pod rather than running broad scans across unrelated networks.
 
-## 18. Bài tập thực hành
+## 18. Hands-On Exercises
 
-### Bài A — Ba process, ba cách hiểu `localhost`
+### Exercise A — Three Processes, Three Meanings of `localhost`
 
-Giả sử RabbitMQ ở trong Docker container `rabbitmq`, port 5672 được map lên host `127.0.0.1:5673`. Ứng dụng Java chạy ở ba nơi: (1) ngay trên Docker host, (2) một container khác **trong cùng Compose network**, (3) một VM ở máy khác. Hãy chọn địa chỉ đúng:
+Suppose RabbitMQ runs in Docker container `rabbitmq` with port 5672 mapped to host `127.0.0.1:5673`. A Java app runs in three places: (1) directly on the Docker host, (2) another container **on the same Compose network**, (3) a separate VM. Pick the right address:
 
-| Client | Gợi ý địa chỉ | Lý do |
+| Client | Suggested Address | Reason |
 | --- | --- | --- |
-| Trên Docker host | `127.0.0.1:5673`. | Dùng published host port. |
-| Container cùng Compose network | `rabbitmq:5672`. | Docker service DNS tới container port. |
-| VM khác | Cần endpoint mạng được publish an toàn (thường private LB/VPN) thay vì `localhost` của VM. | Host đang chỉ bind loopback, không reachable từ VM. |
+| On Docker host | `127.0.0.1:5673` | Uses published host port |
+| Container on same Compose network | `rabbitmq:5672` | Docker service DNS to container port |
+| Separate VM | Needs a securely published network endpoint (usually private LB/VPN), not the VM's `localhost` | Host bound loopback only, unreachable from VM |
 
-**Thực hành:** dùng `getent`/`nslookup` và một Java connection check ở từng runtime. Xác nhận lỗi có thể là DNS, TCP hoặc auth; không chỉ xem `docker compose ps`.
+**Practice:** use `getent`/`nslookup` and a Java connection check from each runtime. Confirm errors can arise at DNS, TCP, or auth—never stop at `docker compose ps`.
 
-### Bài B — Kubernetes DNS và Service
+### Exercise B — Kubernetes DNS and Services
 
-Trong Kubernetes lab namespace `messaging`:
+In Kubernetes lab namespace `messaging`:
 
-1. Provision RabbitMQ bằng Operator/deployment được hỗ trợ.
-2. Xác định Service client-facing và headless Service (nếu dùng StatefulSet/peer discovery).
-3. Liệt kê DNS đầy đủ của Service, của từng node/pod và kiểu IP của Service.
-4. Từ pod ứng dụng namespace khác, kiểm tra DNS, TCP, TLS và AMQP bằng account test.
-5. Tạo một `NetworkPolicy` thử nghiệm chỉ trong namespace lab để thấy DNS có thể hoạt động nhưng TCP bị chặn.
-6. Xác minh sau khi mở rule đúng, ứng dụng kết nối và publish/consume có confirm/ACK phù hợp.
+1. Provision RabbitMQ via a supported Operator/deployment.
+2. Identify the client-facing Service and headless Service (if using StatefulSet/peer discovery).
+3. List full DNS names of the Service, individual nodes/Pods, and the Service IP type.
+4. From an app Pod in another namespace, verify DNS, TCP, TLS, and AMQP with a test account.
+5. Apply a temporary `NetworkPolicy` in the lab namespace to observe DNS succeeding while TCP is blocked.
+6. Restore the proper rule and confirm the app connects and publishes/consumes with confirm/ACK.
 
-**Câu hỏi:** Nếu Service có tên DNS nhưng EndpointSlices không có ready backends, người vận hành nên điều tra thành phần nào trước? Vì sao không nên thử sửa bằng cách đổi Erlang cookie?
+**Question:** If a Service has a DNS name yet EndpointSlices show zero ready backends, what should an operator inspect first? Why shouldn't you try to fix it by changing the Erlang cookie?
 
-### Bài C — Chứng chỉ TLS theo DNS alias
+### Exercise C — TLS Certificates for DNS Aliases
 
-Giả định client dùng `amqp.internal.example`, nhưng broker cert chỉ có SAN `mq-1.internal.example`. Trình bày ít nhất hai thiết kế đúng: TLS termination tại LB với cert cho `amqp.internal.example`, hoặc chứng chỉ backend có SAN hợp lệ cho hostname client dùng khi TLS pass-through. Dùng `openssl s_client` và Java hostname verification để chứng minh; **không tắt hostname verification**.
+Assume clients connect to `amqp.internal.example`, yet the broker cert only lists SAN `mq-1.internal.example`. Outline at least two valid designs: TLS termination at the LB with a cert for `amqp.internal.example`, or backend certificates containing a SAN covering the client-connected hostname under TLS pass-through. Prove it using `openssl s_client` and Java hostname verification; **never disable hostname verification**.
 
-### Bài D — DNS cutover không mất tín hiệu nghiệp vụ
+### Exercise D — Zero-Data-Loss DNS Cutover
 
-Trong lab, triển khai `amqp-old.internal.example` và `orders-mq.internal.example` trỏ tới hai endpoint có cùng topology/trạng thái phù hợp theo kiến trúc test. Viết kế hoạch:
+In a lab, deploy `amqp-old.internal.example` and `orders-mq.internal.example` pointing to two endpoints sharing compatible topology/state per your test architecture. Plan:
 
-1. Canary Spring Boot chuyển hostname mới và xác nhận connectivity/TLS/auth/vhost.
-2. Publish `eventId` riêng, quan sát publisher confirm/returns.
-3. Kiểm tra consumer xử lý và commit; theo dõi ready/unacked và DLQ.
-4. Rolling rollout có giám sát reconnect; không kỳ vọng TCP connection cũ tự chuyển theo DNS TTL.
-5. Khi có lỗi, rollback canary/đợt rollout; giữ logical event IDs để chống trùng.
-6. Thu hồi endpoint cũ chỉ sau khi inventory không còn clients/jobs phụ thuộc.
+1. Canary Spring Boot on the new hostname and confirm connectivity/TLS/auth/vhost.
+2. Publish a unique `eventId`, observing publisher confirms/returns.
+3. Verify consumer processing and commit; watch ready/unacked and DLQ.
+4. Perform a rolling rollout while monitoring reconnects; do not expect old TCP connections to migrate on DNS TTL.
+5. On error, roll back the canary/rollout batch; keep logical event IDs for deduplication.
+6. Retire the old endpoint only after inventory shows zero remaining clients/jobs depending on it.
 
-**Lưu ý:** Nếu hai endpoints thực ra thuộc **hai cluster độc lập**, phải thiết kế đồng bộ/di chuyển messages và trạng thái nghiệp vụ, không chỉ đổi DNS rồi coi các queues giống nhau.
+**Note:** If the two endpoints actually belong to **two independent clusters**, you must plan message/state synchronization or migration—never just flip DNS and assume queues are shared.
 
-### Bài E — Phân loại bảy thông báo lỗi
+### Exercise E — Classifying Seven Error Messages
 
-Ghép từng lỗi với lớp nguyên nhân cần kiểm tra đầu tiên:
+Match each error to the first cause layer to inspect:
 
 1. `UnknownHostException` → DNS/resolver.
 2. `Connection refused` → TCP listener/port/backend.
 3. `Connect timed out` → network route/firewall/LB.
 4. `SSLHandshakeException`/SAN mismatch → TLS/certificate hostname.
 5. `ACCESS_REFUSED` → AMQP authentication/authorization.
-6. `PRECONDITION_FAILED` khi redeclare queue → queue arguments/type/topology, không phải DNS.
-7. Publisher confirm timeout trong khi TCP vẫn mở → broker/queue/replication/load hoặc network/connection bất định; kiểm tra pending confirms và queue availability.
+6. `PRECONDITION_FAILED` on queue redeclare → queue arguments/type/topology, not DNS.
+7. Publisher confirm timeout while TCP stays open → broker/queue/replication/load or uncertain network/connection; inspect pending confirms and queue availability.
 
-Giải thích vì sao thay `spring.rabbitmq.host` hoặc thêm password vào logs không giải quyết đúng mọi lỗi trên.
+Explain why changing `spring.rabbitmq.host` or printing passwords to logs fails to solve these properly.
 
-## 19. Checklist trước khi đưa RabbitMQ endpoint vào production
+## 19. Pre-Production Checklist for RabbitMQ Endpoints
 
-### DNS và network
+### DNS and Networking
 
-- [ ] Có sơ đồ nơi client chạy, nơi broker chạy, DNS server/vùng mạng và FQDN sử dụng.
-- [ ] OS hostname, Erlang nodename, listener bind address và client endpoint được ghi rõ, **không nhầm vai trò**.
-- [ ] RabbitMQ node names resolvable/ổn định theo yêu cầu cluster peer discovery.
-- [ ] Client-facing DNS phân giải đúng **từ process runtime**, không chỉ từ laptop của người vận hành.
-- [ ] Tên service Kubernetes/Compose chỉ được dùng trong mạng/namespace thích hợp.
-- [ ] Có TCP route, đúng port listener, firewall/security group/NetworkPolicy và LB backend readiness.
-- [ ] IPv4/IPv6, DNS CNAME/A/AAAA, caching và hostname search suffix đã được thử với JVM thật.
-- [ ] Không hardcode pod/container IP vào ứng dụng khi có Service/LB ổn định.
+- [ ] Diagram documents where clients run, where brokers run, DNS servers/zones, and FQDNs used.
+- [ ] OS hostname, Erlang nodename, listener bind address, and client endpoint explicitly documented **without role confusion**.
+- [ ] RabbitMQ node names resolvable/stable per cluster peer discovery rules.
+- [ ] Client-facing DNS resolves properly **from the client process runtime**, not just an operator laptop.
+- [ ] Kubernetes/Compose service names used only inside their valid network/namespace scopes.
+- [ ] TCP routes, listener ports, firewalls/security groups/NetworkPolicies, and LB backend readiness verified.
+- [ ] IPv4/IPv6, CNAME/A/AAAA records, caching, and search suffixes tested with the real JVM.
+- [ ] No hardcoded Pod/container IPs in application code when a stable Service/LB exists.
 
-### TLS, credentials và protocol
+### TLS, Credentials, and Protocol
 
-- [ ] AMQP TCP hay AMQPS được chọn rõ, listener broker tương ứng thật sự tồn tại.
-- [ ] Client TLS verify hostname và trust CA, SAN hợp lệ cho hostname được cấu hình.
-- [ ] Nếu qua proxy/LB, rõ điểm TLS termination/pass-through và bảo mật của chặng tới backend.
-- [ ] Account AMQP, vhost và `configure/write/read` permissions theo nguyên tắc least privilege.
-- [ ] Secret không nằm trong Git, command-line URL hoặc logs; Erlang cookie tách khỏi password của client.
-- [ ] Management API, Prometheus, EPMD/distribution ports không được expose ngoài phạm vi cần thiết.
+- [ ] AMQP TCP vs. AMQPS explicitly chosen; matching broker listener actually exists.
+- [ ] Client TLS verifies hostname and trusts CA; SAN covers the configured hostname.
+- [ ] If behind proxy/LB, TLS termination/pass-through point and backend-hop security are clear.
+- [ ] AMQP accounts, vhosts, and `configure/write/read` permissions follow least privilege.
+- [ ] Secrets kept out of Git, command-line URLs, and logs; Erlang cookie kept separate from client passwords.
+- [ ] Management API, Prometheus, and EPMD/distribution ports restricted to required networks only.
 
-### Tính sẵn sàng và vận hành
+### Availability and Operations
 
-- [ ] RabbitMQ nodes đang running, không có resource alarms/partitions không mong muốn.
-- [ ] Quorum queue quan trọng có leader/majority/replica health phù hợp, không chỉ TCP health.
-- [ ] Load balancer đã được test với new connections, failover và draining connections cũ.
-- [ ] Java/Spring AMQP reconnect theo endpoint list/LB, không kỳ vọng DNS TTL tự di chuyển connection.
-- [ ] Publish confirms, mandatory returns, consume ACK, idempotency, retry/DLQ đã được kiểm chứng khi failover.
-- [ ] Có monitoring về connection errors, auth/TLS failures, reconnect churn, queue ready/unacked, DLQ và p99 latency.
-- [ ] Runbook đổi DNS/backend/node, canary, rollback và khôi phục message unknown outcomes được chuẩn bị.
-- [ ] Không decommission node chỉ vì nó đã bị loại khỏi LB; cluster/quorum/stream state có quy trình riêng.
+- [ ] RabbitMQ nodes running with zero unexpected resource alarms or partitions.
+- [ ] Critical quorum queues have healthy leaders/majority/replicas, not just TCP health.
+- [ ] Load balancer tested for new connections, failover, and draining old connections.
+- [ ] Java/Spring AMQP reconnect uses endpoint lists/LBs without expecting DNS TTL to move live connections.
+- [ ] Publisher confirms, mandatory returns, consumer ACKs, idempotency, and retry/DLQ verified across failover.
+- [ ] Monitoring tracks connection errors, auth/TLS failures, reconnect churn, queue ready/unacked, DLQ, and p99 latency.
+- [ ] Runbooks ready for DNS/backend/node swaps, canaries, rollbacks, and recovering unknown-outcome messages.
+- [ ] Nodes never decommissioned solely because they were removed from the LB; cluster/quorum/stream state follows its own procedure.
 
-## 20. Câu hỏi tự đánh giá
+## 20. Self-Assessment Questions
 
-1. OS hostname, RabbitMQ nodename, listener bind address và AMQP client hostname khác nhau như thế nào?
-2. Vì sao `0.0.0.0:5672` không phải một hostname mà Java client nên kết nối?
-3. Spring Boot có thể connect `rabbitmq:5672` trong Docker Compose nhưng lại báo `UnknownHostException` khi chạy trên host vì sao?
-4. `localhost` trong một Kubernetes Pod trỏ đến broker RabbitMQ ở Pod khác hay chính Pod đó?
-5. Khác biệt giữa host-mapped port `5673` và container port `5672` là gì?
-6. Vì sao `rabbitmq-amqp.messaging.svc.cluster.local` thường không dùng trực tiếp được từ laptop ngoài Kubernetes?
-7. Kubernetes ClusterIP Service và headless Service phục vụ hai mục đích DNS khác nhau như thế nào?
-8. Một Service DNS resolve được nhưng không có ready EndpointSlices thì chuyện gì có thể xảy ra?
-9. Java client có tự khám phá toàn bộ cluster membership từ `rabbitmqctl cluster_status` hoặc một `advertised.listeners` không?
-10. `spring.rabbitmq.addresses` có đồng nghĩa một `RabbitTemplate` sẽ mở ba connections đồng thời không?
-11. Vì sao không nên đưa addresses của hai RabbitMQ clusters độc lập vào cùng một danh sách failover như thể chúng chung dữ liệu?
-12. Bật `spring.rabbitmq.ssl.enabled` có đủ nếu broker chưa bật TLS listener không?
-13. TLS certificate có SAN `mq-1.internal.example` có nhất thiết hợp lệ cho alias `amqp.internal.example` không?
-14. Tại sao không tắt hostname verification chỉ để bỏ lỗi `SSLHandshakeException`?
-15. Nếu DNS record đã đổi, vì sao AMQP connection cũ vẫn tiếp tục đi tới IP cũ?
-16. RabbitMQ TCP LB health check thành công có chứng minh một quorum queue đủ majority không?
-17. Tại sao một user login được vào RabbitMQ vẫn có thể không publish vào exchange cụ thể?
-18. `guest` loopback restriction liên quan thế nào đến việc client chạy từ container/VM khác?
-19. Nếu cluster có ba nodes healthy nhưng ứng dụng ở VLAN khác timeout, nên điều tra ở những tầng nào?
-20. Khi decommission broker node, tại sao phải xử lý queue replica/leader trước khi xóa khỏi cluster?
-21. Trong failover, publisher chưa nhận confirm có thể kết luận broker chưa nhận message không?
-22. Khi thay DNS alias, cần những bằng chứng nào trước khi thu hồi endpoint cũ?
-23. Vì sao xác minh Management UI thành công không thay được phép thử AMQP publish/consume?
-24. Những rủi ro nào khi đổi nodename của RabbitMQ node đã có persistent data?
-25. Kiểm tra nào phải được thực hiện **từ đúng runtime client** thay vì trên máy người vận hành?
+1. How do OS hostname, RabbitMQ nodename, listener bind address, and AMQP client hostname differ?
+2. Why isn't `0.0.0.0:5672` a hostname a Java client should connect to?
+3. Why can Spring Boot connect to `rabbitmq:5672` inside Docker Compose yet throw `UnknownHostException` when run on the host?
+4. Does `localhost` inside a Kubernetes Pod point to a RabbitMQ broker in another Pod or that Pod itself?
+5. What is the difference between host-mapped port `5673` and container port `5672`?
+6. Why is `rabbitmq-amqp.messaging.svc.cluster.local` usually unreachable directly from a laptop outside Kubernetes?
+7. How do a Kubernetes ClusterIP Service and a headless Service serve two different DNS purposes?
+8. If a Service DNS name resolves yet has zero ready EndpointSlices, what happens?
+9. Does a Java client automatically discover full cluster membership from `rabbitmqctl cluster_status` or an `advertised.listeners` setting?
+10. Does `spring.rabbitmq.addresses` mean one `RabbitTemplate` opens three connections simultaneously?
+11. Why must you never mix addresses of two independent RabbitMQ clusters into one failover list as if they shared data?
+12. Is enabling `spring.rabbitmq.ssl.enabled` sufficient if the broker has not enabled a TLS listener?
+13. Is a TLS certificate with SAN `mq-1.internal.example` automatically valid for alias `amqp.internal.example`?
+14. Why must you never disable hostname verification simply to bypass `SSLHandshakeException`?
+15. When a DNS record changes, why do existing AMQP connections keep talking to the old IP?
+16. Does a passing RabbitMQ TCP LB health check prove a quorum queue has majority?
+17. Why can a user log into RabbitMQ yet still be rejected publishing to a specific exchange?
+18. How does the `guest` loopback restriction affect clients connecting from another container or VM?
+19. If a three-node cluster is healthy yet an app in another VLAN times out, which layers should you inspect?
+20. When decommissioning a broker node, why must queue replicas/leaders be handled before removing it from the cluster?
+21. During failover, if a publisher hasn't received a confirm yet, can it conclude the broker never received the message?
+22. During a DNS alias cutover, what evidence is needed before retiring the old endpoint?
+23. Why does verifying Management UI login not replace an AMQP publish/consume test?
+24. What risks come with changing the nodename of a RabbitMQ node that already holds persistent data?
+25. Which checks must run **from the exact client runtime** rather than an operator's workstation?
 
-**Tiêu chí hoàn thành:** người học xác định đúng DNS scope, OS hostname, RabbitMQ Erlang nodename, listener address và client-facing AMQP endpoint; cấu hình được Spring Boot/Java Client truy cập broker qua Docker Compose, Kubernetes Service hoặc TCP Load Balancer; xác minh TLS SAN/CA, username/vhost/permissions; phân loại và xử lý lỗi DNS → TCP → TLS → AMQP → queue/business; và lập được quy trình đổi endpoint, drain, reconnect, rollback an toàn. Một triển khai chỉ được xem là thành công khi **client runtime thật sự publish/consume đúng queue và xác nhận kết quả nghiệp vụ**, không chỉ khi `cluster_status` hoặc trang Management UI báo healthy.
+**Completion criteria:** learners accurately distinguish DNS scope, OS hostname, RabbitMQ Erlang nodename, listener address, and client-facing AMQP endpoint; configure Spring Boot/Java Client to reach brokers via Docker Compose, Kubernetes Services, or TCP Load Balancers; verify TLS SAN/CA and username/vhost/permissions; diagnose and isolate DNS → TCP → TLS → AMQP → queue/business errors; and establish safe endpoint cutover, drain, reconnect, and rollback procedures. A deployment is only considered successful when the **real client runtime actually publishes/consumes on the right queue and confirms business outcomes**, not merely when `cluster_status` or the Management UI reports healthy.

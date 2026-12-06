@@ -1,8 +1,8 @@
-# Kiểm thử chống trùng khi retry sau timeout
+# Testing Duplicate Prevention on Retry After Timeout
 
-## 1. Timeout không trả lời câu hỏi “server đã ghi chưa?”
+## 1. A Timeout Does Not Answer “Did the Server Write?”
 
-Một khách hàng gửi `POST /v1/orders` để đặt hàng. Primary database đã commit đơn `o-42`, nhưng kết nối mạng đứt **trước khi client nhận `201 Created`**. Client chỉ nhìn thấy timeout và gửi lại request. Nếu server chạy lệnh INSERT lần nữa, khách hàng có hai đơn dù chỉ muốn đặt một lần.
+A customer sends `POST /v1/orders` to place an order. The primary database commits order `o-42`, but the network connection drops **before the client receives `201 Created`**. The client observes only a timeout and retries the request. If the server executes INSERT again, the customer gets two orders despite intending only one.
 
 ~~~mermaid
 sequenceDiagram
@@ -10,34 +10,34 @@ sequenceDiagram
     participant A as REST API
     participant D as Primary DB
     C->>A: POST /v1/orders + Idempotency-Key K
-    A->>D: INSERT order + ledger K (một transaction)
-    D-->>A: COMMIT thành công
-    Note over A,C: Response bị mất / client timeout
-    C--xA: Không nhận được 201
-    C->>A: Retry POST với cùng key K và payload
-    A->>D: Tra ledger K theo actor/tenant/operation
-    D-->>A: COMPLETED + outcome đã lưu
-    A-->>C: Replay 201 + cùng Location/body
-    Note over C,D: Chỉ một order được tạo
+    A->>D: INSERT order + ledger K (single transaction)
+    D-->>A: COMMIT succeeded
+    Note over A,C: Response lost / client timeout
+    C--xA: Never receives 201
+    C->>A: Retry POST with same key K and payload
+    A->>D: Look up ledger K by actor/tenant/operation
+    D-->>A: COMPLETED + stored outcome
+    A-->>C: Replay 201 + same Location/body
+    Note over C,D: Only one order created
 ~~~
 
-**Timeout là kết quả quan sát ở phía gọi, không phải kết quả transaction.** Nó có thể xảy ra trước khi request tới server, lúc đang xử lý, sau commit hoặc trong đường response trở về. Không được khẳng định “timeout nên chắc chắn rollback”, cũng không được retry bằng khóa mới cho cùng ý định nghiệp vụ.
+**A timeout is a caller-side observation, not a transaction outcome.** It can occur before the request reaches the server, during processing, after commit, or on the response return path. Never assume “timeout means rollback”, and never retry with a new key for the same business intent.
 
-Bài thuộc chương **Kiểm thử** của module **INTEGRATION_API_REST**: học REST resource, URI, HTTP methods/status, hợp đồng dữ liệu, phân trang/cache, idempotency, OpenAPI, xác thực, phân quyền, xử lý lỗi và kiểm thử Java/Spring. Trọng tâm ở đây là **cách chứng minh chống trùng dưới failure injection và concurrency**, không chỉ thêm header rồi gọi thử hai lần.
+This lesson belongs to the **Testing** chapter of the **INTEGRATION_API_REST** module: covering REST resources, URIs, HTTP methods/statuses, data contracts, pagination/caching, idempotency, OpenAPI, authentication, authorization, error handling, and Java/Spring testing. The focus here is **proving duplicate prevention under fault injection and concurrency**, rather than merely attaching a header and calling an endpoint twice.
 
-Sau bài học, bạn sẽ biết thiết kế test oracle về side effect, xây dữ liệu/transaction ledger, mô phỏng lỗi trước và sau commit, kiểm thử retry cùng key/khác payload, race condition, lỗi ở downstream, và đưa các tình huống này vào Spring Boot/JUnit/HTTP integration tests.
+After this lesson, you will know how to design side-effect test oracles, build persistent ledger/transaction schemas, simulate pre-commit and post-commit faults, test retries with same key / different payloads, race conditions, downstream failures, and incorporate these scenarios into Spring Boot/JUnit/HTTP integration tests.
 
-## 2. Định nghĩa chính xác bất biến và hợp đồng retry
+## 2. Precisely Defining Invariants and Retry Contracts
 
-Một test có ý nghĩa cần bắt đầu bằng **điều phải luôn đúng**:
+A meaningful test begins with **what must always hold true**:
 
-> Trong phạm vi `(tenant, actor, operation, idempotency key)` và một ý định nghiệp vụ xác định, tối đa **một** side effect tạo đơn được commit; mọi retry hợp lệ có kết quả nhất quán, kể cả khi response đầu bị mất.
+> Within a `(tenant, actor, operation, idempotency key)` scope and a single business intent, at most **one** order-creation side effect commits; all valid retries yield a consistent outcome, even if the first response is lost.
 
-Ở đây “một lần” là **hiệu ứng nghiệp vụ**; server có thể nhận và xử lý nhiều HTTP request, nhiều lần đọc ledger, hoặc nhiều lần trả response. Không tuyên bố mạng phân tán có “exactly once delivery” chỉ vì dùng `Idempotency-Key`.
+Here “once” refers to the **business effect**; the server may receive and process multiple HTTP requests, perform multiple ledger reads, or return multiple responses. Never claim “exactly-once delivery” over distributed networks simply because `Idempotency-Key` is used.
 
-### 2.1. Một hợp đồng HTTP cụ thể để kiểm thử
+### 2.1. A Concrete HTTP Contract to Test
 
-Ví dụ API quy định header `Idempotency-Key` là **opaque key** do client tạo cho mỗi ý định tạo order, có thể theo cú pháp Structured Field String nếu API chọn theo đặc tả idempotency-key tương ứng:
+Suppose the API specifies `Idempotency-Key` as a client-generated **opaque key** per order-creation intent, optionally using Structured Field String syntax if adopted by the corresponding specification:
 
 ~~~http
 POST /v1/orders HTTP/1.1
@@ -55,50 +55,50 @@ Cache-Control: no-store
 {"id":"o-42","productId":"sku-7","quantity":2,"status":"CREATED"}
 ~~~
 
-Khi request giống hệt ý định được gửi lại với **cùng key**, server trong ví dụ trả **201, cùng `Location` và body đã lưu**. Header phụ như `Idempotency-Replayed: true` có thể được thêm **nếu API tự định nghĩa**; không giả định header này được chuẩn hóa hoặc bắt buộc ở mọi server.
+When a request with identical intent is retried with the **same key**, the server in this example returns **201 with the same `Location` and stored body**. Extra headers like `Idempotency-Replayed: true` may be added **if defined by the API**; do not assume this header is standardized or required by every server.
 
-| Tình huống | Kết quả hợp đồng mẫu | Test cần chứng minh |
+| Scenario | Sample Contract Outcome | What Tests Must Prove |
 |---|---|---|
-| Lần đầu, commit thành công | `201` + `Location`/JSON | Tạo đúng một order và một ledger completed |
-| Retry cùng key, payload cùng ý định sau commit | Replay `201` + response cũ | Không thêm order/event/payment |
-| Cùng key, payload khác | `422 Unprocessable Content` | Không thêm side effect, không thay outcome cũ |
-| Cùng key trong lúc request đầu chưa kết thúc | `409 Conflict` + `Retry-After` **hoặc** chờ ngắn theo policy | Không có hai transaction cùng tạo đơn |
-| Key mới cho **ý định mới** | `201` mới nếu nghiệp vụ cho phép | Không vô tình gộp hai đơn hợp lệ |
-| Không gửi key ở operation bắt buộc | `400` theo hợp đồng | Từ chối trước khi ghi |
-| Đã hết thời gian lưu key | Theo chính sách TTL/cửa sổ dedupe đã công bố | Không hứa replay vô hạn |
+| First request, commit succeeds | `201` + `Location`/JSON | Exactly one order and one completed ledger entry created |
+| Retry same key, same-intent payload after commit | Replay `201` + prior response | Zero additional orders/events/payments |
+| Same key, different payload | `422 Unprocessable Content` | Zero extra side effects, original outcome intact |
+| Same key while first request still in flight | `409 Conflict` + `Retry-After` **or** brief wait per policy | Never two transactions creating orders |
+| New key for **new intent** | Fresh `201` if business rules allow | Do not accidentally merge two legitimate orders |
+| Missing key on required operation | `400` per contract | Rejected before any write |
+| Key retention expired | Per published TTL/dedupe window | Do not promise infinite replay |
 
-**201/409/422 là lựa chọn hợp đồng của ví dụ**, không có nghĩa mọi dịch vụ phải dùng cùng status/body; API có thể trả 200 khi replay, 202 trong lúc xử lý hoặc response bất đồng bộ. Test phải phản ánh **OpenAPI và chính sách đã công bố**. `Retry-After` có thể là giây hoặc HTTP-date, client phải giới hạn retry/deadline.
+**201/409/422 are contract choices for this example**, not universal mandates for every service; an API may return 200 on replay, 202 while processing, or async responses. Tests must match **published OpenAPI and policies**. `Retry-After` may be seconds or HTTP-date; clients must bound retries and deadlines.
 
-### 2.2. Scope: khóa không phải định danh toàn cục
+### 2.2. Scope: Keys Are Not Global Identifiers
 
-Chỉ lưu key `K` rồi kiểm unique toàn hệ thống dễ tạo **cross-tenant collision/denial of service**: user A có thể chiếm key user B định sử dụng. Một scope phổ biến:
+Storing only key `K` with a global unique check invites **cross-tenant collisions/denial of service**: user A could claim keys user B intends to use. A common scope:
 
 ~~~text
-tenantId  = lấy từ principal/tenant membership đã xác thực
-actorId   = chủ ý định (subject hoặc client service identity đáng tin)
+tenantId  = derived from verified principal/tenant membership
+actorId   = intent owner (subject or trusted service client identity)
 operation = "POST /v1/orders" (route template/canonical operation ID)
-key       = opaque string client cung cấp, được validate giới hạn length/charset
-hash      = fingerprint của method + operation + body canonical theo contract
+key       = client-supplied opaque string, validated for length/charset
+hash      = fingerprint of method + operation + canonical body per contract
 ~~~
 
-Không dùng raw `Authorization`, email, tên user hay `jti` làm key chính: token refresh làm thay đổi dữ liệu, và log/storage key có thể lộ PII. Không tin `tenantId` hoặc `actorId` do client tự gửi trong body/header; **scope bắt nguồn từ security context được xác minh**.
+Never use raw `Authorization`, email, username, or `jti` as the primary scope key: token refreshes change values, and storage/log keys can leak PII. Never trust client-supplied `tenantId` or `actorId` in bodies/headers; **scope derives from the verified security context**.
 
-### 2.3. Fingerprint phải gắn với ý định, không chỉ chuỗi JSON
+### 2.3. Fingerprints Must Bind to Intent, Not Just JSON Text
 
-Hai payload biểu diễn cùng nội dung có thể khác khoảng trắng hoặc thứ tự property; ngược lại, hai request có cùng body nhưng khác operation/tenant **không cùng ý định**. Server cần chính sách rõ:
+Two payloads expressing the same intent can differ in whitespace or property ordering; conversely, identical bodies on different operations or tenants **do not share intent**. The server needs an explicit policy:
 
-- Với DTO có field cố định, tạo fingerprint từ **các field đã validate và chuẩn hóa** như `productId, quantity, currency, destination` theo thứ tự cố định.
-- Nếu tính hash từ raw bytes, phải công bố rằng khác whitespace/field order cũng có thể được xem là payload khác.
-- Không âm thầm bỏ field có ảnh hưởng nghiệp vụ (ví dụ địa chỉ giao hàng), nếu không retry cùng key nhưng thay address vẫn có thể nhận nhầm outcome.
-- Dùng hash cryptographic phù hợp; không lưu raw body có PII chỉ để so sánh, không dùng log hash làm định danh người dùng lâu dài.
+- For fixed-schema DTOs, compute fingerprints from **validated, normalized fields** like `productId, quantity, currency, destination` in a fixed order.
+- If hashing raw bytes, document that differing whitespace or field order counts as a different payload.
+- Never silently omit business-significant fields (such as delivery address), otherwise a retry with the same key and altered address falsely receives the old outcome.
+- Use an appropriate cryptographic hash; never store raw PII bodies solely for comparison, and never use log hashes as long-term user identifiers.
 
-**Thử lại cùng key nhưng payload khác** phải cho lỗi rõ ràng, không tạo thêm đơn và không trả outcome cũ như thể request mới đã thành công.
+**Retrying the same key with a different payload** must fail clearly without creating another order or returning the old outcome as if the new request succeeded.
 
-## 3. Ledger và transaction là cơ sở để test chống trùng
+## 3. Ledgers and Transactions Are the Foundation of Duplicate-Prevention Tests
 
-Một `ConcurrentHashMap` trong Spring singleton có thể ngăn hai request trong **một JVM**, nhưng không bảo đảm khi có nhiều Pod, restart hoặc failover. Để test retry sau timeout một cách thực chất, trạng thái dedupe phải **bền vững và có ràng buộc duy nhất** ở nơi giữ bất biến nghiệp vụ.
+A `ConcurrentHashMap` in a Spring singleton prevents duplicates within **one JVM**, yet fails across multiple Pods, restarts, or failovers. To test retries after timeouts meaningfully, deduplication state must be **durable with uniqueness enforced** where business invariants live.
 
-### 3.1. PostgreSQL: unique constraint và outcome bền vững
+### 3.1. PostgreSQL: Unique Constraints and Durable Outcomes
 
 ~~~sql
 CREATE TABLE orders (
@@ -131,29 +131,29 @@ CREATE INDEX idx_idempotency_expiry
     ON api_idempotency (expires_at);
 ~~~
 
-Trong mẫu **tạo order và ledger cùng một database**, một transaction nên làm:
+In the **order and ledger in one database** pattern, one transaction performs:
 
 ~~~text
 BEGIN;
   INSERT ledger (K, requestHash, IN_PROGRESS)
     ON CONFLICT DO NOTHING
-    -- unique constraint tranh chấp sẽ serialize competing inserts
-  nếu claim thành công:
+    -- unique constraint contention serializes competing inserts
+  if claim succeeded:
       INSERT orders
       UPDATE ledger -> COMPLETED + orderId + 201 + Location + body snapshot
-  nếu claim thất bại:
-      SELECT ledger sau khi winner commit
-      kiểm requestHash, replay outcome hoặc trả mismatch
+  if claim failed:
+      SELECT ledger after winner commits
+      check requestHash, replay outcome or return mismatch
 COMMIT;
 ~~~
 
-**Bất biến commit:** không có trạng thái “ledger COMPLETED nhưng order chưa commit” hay “order đã commit nhưng ledger chưa ghi” nếu hai bảng cùng transaction và adapter không mở transaction khác. Thứ tự trong transaction có thể khác, nhưng **atomic commit** phải bao trọn cả hai. Với PostgreSQL, `INSERT ... ON CONFLICT DO NOTHING` có thể **chờ transaction đang giữ unique key** rồi xác định winner; một `SELECT` tiếp theo dưới `READ COMMITTED` sẽ thấy row mới commit. Nếu test dùng isolation/snapshot khác, phải kiểm tra hành vi DB đó thay vì suy từ mock.
+**Commit invariant:** no state like “ledger COMPLETED without committed order” or “order committed without ledger record” can exist when both tables share one transaction and no adapter opens a separate transaction. Ordering inside the transaction may vary, yet **atomic commit** must wrap both. In PostgreSQL, `INSERT ... ON CONFLICT DO NOTHING` **blocks on the transaction holding the unique key** to determine the winner; a subsequent `SELECT` under `READ COMMITTED` sees the newly committed row. If tests use different isolation/snapshots, verify that DB's actual behavior rather than inferring from mocks.
 
-**Snapshot outcome có chủ đích:** nếu retry đọc trực tiếp `orders` đã đổi từ `CREATED` sang `PAID`, response replay không còn giống request ban đầu. Lưu `http_status, location, response_json` (hoặc một outcome đủ tái tạo có version) để quyết định replay ổn định. Không lưu secret/JWT/headers nhạy cảm trong ledger. Không cache bất biến response chứa URL ký có TTL ngắn mà không thiết kế lại replay/renewal.
+**Intentional outcome snapshots:** if retries read directly from `orders` after its status changed from `CREATED` to `PAID`, replayed responses no longer match the original request. Persist `http_status, location, response_json` (or a versioned reconstructible outcome) for stable replays. Never store secrets/JWTs/sensitive headers in the ledger. Never immutably cache responses containing short-TTL signed URLs without designing replay/renewal.
 
-### 3.2. Vì sao test “2 POST, 1 row” vẫn có thể sai?
+### 3.2. Why a “2 POSTs, 1 Row” Test Can Still Be Wrong
 
-Một flow kém có thể chạy:
+A flawed flow might run:
 
 ~~~text
 T1: SELECT ledger(K) -> absent
@@ -164,59 +164,59 @@ T1: INSERT ledger K
 T2: INSERT ledger K -> unique violation
 ~~~
 
-Nếu T2 đã commit order o2 **trước** khi ghi ledger trong transaction độc lập, unique constraint ledger không cứu được side effect. Test phải **đếm order hoặc dòng nghiệp vụ thật**, không chỉ đếm ledger. Nếu side effect là gửi email, tạo payment ở provider hoặc phát event, kiểm tra các tác dụng ấy riêng.
+If T2 already committed order o2 **before** writing the ledger in a separate transaction, the ledger's unique constraint cannot undo the side effect. Tests must **count actual orders or business rows**, not just ledger rows. If side effects include sending emails, charging payment providers, or emitting events, verify those effects individually.
 
-### 3.3. Hai kiểu trạng thái IN_PROGRESS
+### 3.3. Two Styles of IN_PROGRESS State
 
-| Thiết kế | Hành vi khi request thứ hai tới | Cách test |
+| Design | Behavior When Second Request Arrives | How to Test |
 |---|---|---|
-| **Atomic synchronous transaction**: ledger IN_PROGRESS chưa commit, complete trong cùng transaction | Competing insert có thể chờ unique lock đến commit/rollback rồi replay/tự claim | Hai HTTP request đồng thời, DB row count và timeout DB |
-| **Durable operation state**: ledger IN_PROGRESS đã commit, worker xử lý về sau | Server thấy state và có thể trả `409` hoặc `202`, rồi retry/poll | Test lease, crash/recovery, event outbox, completion và duplicate worker |
+| **Atomic synchronous transaction**: IN_PROGRESS ledger uncommitted, completed in same transaction | Competing insert waits on unique lock until commit/rollback, then replays/claims | Two concurrent HTTP requests, DB row count, and DB timeouts |
+| **Durable operation state**: IN_PROGRESS ledger committed, processed later by worker | Server sees state and may return `409` or `202`, then retry/poll | Lease tests, crash/recovery, outbox events, completion, duplicate workers |
 
-Không trộn hai kiểu rồi giả định `IN_PROGRESS` luôn phải trả HTTP 409: ở kiểu synchronous, transaction khác có thể **không nhìn thấy** row chưa commit; chỉ khi được xử lý theo policy mới trả 409. Nếu giữ database transaction mở trong lúc gọi payment gateway vài giây, hệ thống có thể lock dài và quá tải; đó là lý do dùng **durable operation + outbox + provider idempotency** cho side effect bên ngoài.
+Do not mix both styles and assume `IN_PROGRESS` always yields HTTP 409: in the synchronous style, concurrent transactions **cannot see** uncommitted rows; 409 appears only under explicit durable-state handling. Holding a DB transaction open across multi-second payment-gateway calls causes long locks and saturation; that is why external side effects use **durable operations + outbox + provider idempotency**.
 
-## 4. Ma trận lỗi theo điểm cắt: các test phải làm chủ thời điểm
+## 4. Fault Matrix by Cut Point: Tests Must Control Timing
 
-Điểm quan trọng nhất là biết **fault xảy ra trước hay sau primary commit**:
+The single most critical factor is whether **the fault occurs before or after primary commit**:
 
-| Điểm cắt | Ghi đã commit? | Lần retry được phép làm gì? | Test oracle |
+| Cut Point | Write Committed? | What Retry May Do | Test Oracle |
 |---|---|---|---|
-| F1: client chưa gửi đủ request | Chưa chắc server nhận | Có thể gửi lại cùng K | ≤1 order, không assumption “server chưa nhận” |
-| F2: server validate rồi crash trước DB transaction | Chưa | Retry có thể tạo order một lần | 1 order, ledger completed |
-| F3: đã claim ledger **chưa commit**, crash/rollback | Chưa | Retry claim K rồi tạo một lần | Không có order/ledger mồ côi sau rollback |
-| F4: order + ledger commit, **response bị mất** | **Rồi** | Replay outcome, không tạo mới | **1 order**, cùng Location/body |
-| F5: hai request K đồng thời khi chưa commit | Một winner được commit | Loser chờ/replay/409 theo contract | Không duplicate, không deadlock kéo dài |
-| F6: commit xong rồi process restart/failover | Rồi nếu storage bền vững | Replay sau restart | Ledger tồn tại, business count vẫn 1 |
-| F7: cùng K, đổi quantity/product/address | Có thể đã có K | Từ chối payload mismatch | `422`, không sửa order/outcome đầu |
-| F8: key mới cho cùng body | Hai ý định theo API contract | Có thể tạo mới (trừ business unique rule) | Không khẳng định dedupe mọi POST không có K |
-| F9: key từ tenant B trùng key tenant A | Hai scope độc lập | Không lộ outcome A hoặc chặn B oan | Không cross-tenant replay |
-| F10: key hết retention, retry đến muộn | Không còn dedupe record | Theo contract có thể tạo lại | Test expiry, client deadline, rủi ro duplicate |
-| F11: payment provider timeout sau nhận tiền | Outcome ngoài DB chưa biết | Query/reconcile hoặc retry với **provider key cũ** | Không charge hai lần |
-| F12: rate limiter/proxy từ chối trước app | Không có business side effect | `429`/`503` theo policy | Ledger không bị ghi vô cớ |
+| F1: client failed to finish sending request | Unknown if server received | May resend with same K | ≤1 order, never assume “server never received it” |
+| F2: server validated then crashed before DB transaction | No | Retry may create order once | 1 order, completed ledger |
+| F3: claimed ledger **uncommitted**, crash/rollback | No | Retry claims K and creates once | Zero orphan orders/ledgers after rollback |
+| F4: order + ledger committed, **response lost** | **Yes** | Replay outcome, do not recreate | **1 order**, identical Location/body |
+| F5: two concurrent K requests before commit | One winner commits | Loser waits/replays/409 per contract | No duplicates, no prolonged deadlocks |
+| F6: committed then process restarts/fails over | Yes if storage durable | Replay after restart | Ledger persists, business count stays 1 |
+| F7: same K, changed quantity/product/address | K may already exist | Reject payload mismatch | `422`, original order/outcome untouched |
+| F8: new key for identical body | Two intents per API contract | May create new order (barring business unique rule) | Never claim dedupe across POSTs lacking K |
+| F9: tenant B reuses tenant A's key | Two independent scopes | Never expose A's outcome or block B | Zero cross-tenant replays |
+| F10: key past retention, late retry | Dedupe record purged | May recreate per contract | Test expiry, client deadlines, duplicate risk |
+| F11: payment provider times out after charging | External outcome unknown | Query/reconcile or retry with **old provider key** | Never double-charge |
+| F12: rate limiter/proxy rejects before app | Zero business side effects | `429`/`503` per policy | Ledger not written needlessly |
 
-Test kiểu “gọi `Thread.sleep(1000)` rồi hy vọng trùng race” dễ flaky. Dùng **`CountDownLatch`/barrier, test hooks có kiểm soát, transaction blocking, network proxy/fault injection**, và luôn đặt timeout tối đa. Fault injection phải nằm ở **điểm cắt được quan sát**: ngắt socket trước khi server nhận không chứng minh tình huống **commit xong mới mất response**.
+Tests that “call `Thread.sleep(1000)` hoping to hit a race” are flaky. Use **`CountDownLatch`/barriers, controlled test hooks, transaction blocking, and network proxies/fault injection**, always with hard timeouts. Fault injection must target the **observed cut point**: closing a socket before the server receives the request does not prove **post-commit response loss**.
 
-### 4.1. Ba mức kiểm thử khác nhau
+### 4.1. Three Distinct Testing Levels
 
 ~~~mermaid
 flowchart TB
-    U["Unit: decision/fingerprint/state machine"]
+    U["Unit: decisions/fingerprints/state machine"]
     I["Integration: Spring + Postgres + unique constraint"]
     E["End-to-end: HTTP client + proxy/drop response + server restart"]
     U --> I --> E
 ~~~
 
-- **Unit:** kiểm canonical fingerprint, route scope, request mismatch, state transitions, backoff/deadline; nhanh nhưng không chứng minh DB atomicity.
-- **HTTP/DB integration:** gọi Spring MVC bằng `MockMvc` hoặc HTTP test server, dùng PostgreSQL thật/test container; kiểm row count, saved outcome, transaction rollback và concurrency.
-- **Network/failure end-to-end:** điều khiển client read timeout, proxy drop response sau khi server commit, kill/restart app, lỗi DB/network và downstream; phân biệt request thành công trên server với kết quả client nhìn thấy.
+- **Unit:** tests canonical fingerprints, route scopes, request mismatches, state transitions, and backoff/deadlines; fast, yet proves nothing about DB atomicity.
+- **HTTP/DB integration:** invokes Spring MVC via `MockMvc` or an HTTP test server with real PostgreSQL/Testcontainers; verifies row counts, stored outcomes, rollbacks, and concurrency.
+- **Network/failure end-to-end:** triggers client read timeouts, proxy response drops after server commit, app kill/restart, DB/network errors, and downstream faults; distinguishes server-side commit success from client-observed failures.
 
-Đừng chỉ assert HTTP status: test phải xem **tác dụng phụ đã commit**. Đồng thời đừng dùng mọi test như một e2e chậm; chọn bộ deterministic ở tầng thấp và chỉ vài test fault thực ở tầng cao.
+Never assert HTTP status alone: verify **committed side effects**. At the same time, avoid turning every test into a slow E2E test; keep deterministic suites at lower layers and targeted real fault tests at higher layers.
 
-## 5. Java/Spring: mẫu service đủ rõ để kiểm thử transaction
+## 5. Java/Spring: Service Sample Clear Enough to Test Transactions
 
-Ví dụ sau dùng **Java 17+, Spring Boot 3.x, Spring MVC, Spring JDBC, PostgreSQL** và Spring Security Resource Server. Mục tiêu là nhìn thấy **ranh giới transaction**, không phải triển khai một thư viện idempotency hoàn chỉnh. Các lớp `Actor`, `PayloadMismatchException`, `KeyParser` và DTO là kiểu của ứng dụng.
+The example below uses **Java 17+, Spring Boot 3.x, Spring MVC, Spring JDBC, PostgreSQL**, and Spring Security Resource Server. The goal is exposing **transaction boundaries**, not shipping a full idempotency framework. `Actor`, `PayloadMismatchException`, `KeyParser`, and DTOs are application types.
 
-### 5.1. DTO và kết quả đã lưu
+### 5.1. DTOs and Persisted Outcomes
 
 ~~~java
 record Actor(UUID tenantId, UUID subjectId) {}
@@ -233,9 +233,9 @@ record StoredOutcome(String requestHash, String state,
                      int httpStatus, String location, String responseJson) {}
 ~~~
 
-HTTP contract xác định **business intention** qua product/quantity (ứng dụng thực còn có shipping, currency, voucher…). `Actor` được rút ra từ JWT **đã xác minh** và membership; không tin tenant lấy từ JSON. Fingerprint hash phải dựa vào **cùng representation canonical mà server xử lý**, không bỏ các field có ảnh hưởng side effect.
+The HTTP contract defines **business intent** via product/quantity (production systems also include shipping, currency, vouchers, etc.). `Actor` comes from a **verified** JWT and membership check; never trust tenant values from JSON. Fingerprint hashes must cover the **exact canonical representation processed by the server**, never dropping side-effect-bearing fields.
 
-### 5.2. Một transaction claim K, tạo đơn và đóng ledger
+### 5.2. One Transaction Claims K, Creates Order, and Closes Ledger
 
 ~~~java
 @Service
@@ -258,7 +258,7 @@ class OrderCreationService {
         if (key == null || key.length() < 8 || key.length() > 128) {
             throw new IllegalArgumentException("Invalid idempotency key");
         }
-        // Ứng dụng phải parse/chuẩn hóa header theo contract trước khi gọi.
+        // Application must parse/normalize the header per contract before calling.
         String hash = fingerprint(body);
 
         List<Long> claimed = jdbc.query("""
@@ -287,8 +287,8 @@ class OrderCreationService {
                 actor.tenantId(), actor.subjectId(), key);
 
             if (prior.isEmpty()) {
-                // Ví dụ có thể do cleanup/failover race;
-                // cần policy bounded retry/reconciliation riêng.
+                // E.g., cleanup/failover race;
+                // requires bounded retry/reconciliation policy.
                 throw new RetryableLedgerRaceException();
             }
             StoredOutcome old = prior.get(0);
@@ -328,7 +328,7 @@ class OrderCreationService {
     }
 
     private String fingerprint(CreateOrderRequest input) {
-        // Ví dụ canonical: validate trước, không bỏ field nghiệp vụ.
+        // Canonical example: validate first, never omit business fields.
         String canonical = "POST|/v1/orders|"
             + input.productId() + "|" + input.quantity();
         try {
@@ -344,18 +344,18 @@ class OrderCreationService {
         try {
             return json.writeValueAsString(order);
         } catch (JsonProcessingException invalid) {
-            // RuntimeException khiến transaction rollback cả order và K.
+            // RuntimeException rolls back both order and K.
             throw new IllegalStateException("Cannot encode response", invalid);
         }
     }
 }
 ~~~
 
-Các exceptions chưa định nghĩa là **domain/test placeholders** và cần `@RestControllerAdvice` ánh xạ theo HTTP contract. Đây là lộ trình **single-database transaction**: `@Transactional` phải chạy qua Spring proxy và dùng **primary `JdbcTemplate` cùng transaction manager**; nếu mở connection riêng để ghi ledger, bảo đảm atomicity mất. Không bọc lời gọi provider bên ngoài trong transaction này.
+Undefined exceptions are **domain/test placeholders** requiring `@RestControllerAdvice` mapping per HTTP contract. This is a **single-database transaction** path: `@Transactional` must execute through a Spring proxy using the **primary `JdbcTemplate` sharing the same transaction manager**; opening a separate connection for the ledger breaks atomicity. Never wrap external provider calls inside this transaction.
 
-**Chú ý race:** khi hai transactions cùng insert unique key, PostgreSQL có thể chờ winner. Sau khi winner commit, loser mới đi vào nhánh “không claim” và đọc stored outcome dưới `READ COMMITTED`. Một transaction `REPEATABLE READ` đã mở snapshot sớm có thể không thấy row vừa commit: cần handling serialization/retry nhất quán. Test với **PostgreSQL thực**, không suy ra tính đúng từ H2 hoặc một repository mock.
+**Race note:** when two transactions insert the same unique key simultaneously, PostgreSQL waits for the winner. After the winner commits, the loser enters the “not claimed” branch and reads the stored outcome under `READ COMMITTED`. A `REPEATABLE READ` transaction with an earlier snapshot would not see the newly committed row, requiring consistent serialization/retry handling. Test against **real PostgreSQL**, never inferring correctness from H2 or mocked repositories.
 
-### 5.3. HTTP controller và error mapping
+### 5.3. HTTP Controller and Error Mapping
 
 ~~~java
 @RestController
@@ -383,7 +383,7 @@ class OrderCreationController {
 }
 ~~~
 
-Spring `ResponseEntity<String>` với `application/json` trong ví dụ ghi **JSON string đã serialize sẵn** vào response, không phải serialize String thành JSON string lần nữa; phải kiểm chính xác runtime/message converter trong integration test. `KeyParser` là adapter **giả định**, cần giới hạn length/charset, xử lý Structured Field String nếu là cú pháp công bố và từ chối header lỗi. `ActorFactory` chỉ dùng token đã verify, với `orders.write`/tenant permission được kiểm riêng.
+Spring `ResponseEntity<String>` with `application/json` here writes a **pre-serialized JSON string** into the response rather than double-encoding a String as a JSON string; verify exact runtime/message-converter behavior in integration tests. `KeyParser` is an **illustrative** adapter that must enforce length/charset limits, parse Structured Field Strings if published, and reject malformed headers. `ActorFactory` accepts only verified tokens, with `orders.write`/tenant permissions enforced separately.
 
 ~~~java
 @RestControllerAdvice
@@ -400,13 +400,13 @@ class OrderApiErrors {
 }
 ~~~
 
-Tùy policy, `RequestStillProcessingException` trả `409` + `Retry-After` hoặc `202` với operation URI. Không để exception chứa SQL, token, tenant ID hoặc request body bị đưa thẳng vào `ProblemDetail.detail`. `401/403` do Spring Security filter phát sinh trước MVC cần entry point/access denied handler riêng nếu muốn Problem Details thống nhất.
+Depending on policy, `RequestStillProcessingException` returns `409` + `Retry-After` or `202` with an operation URI. Never expose SQL, tokens, tenant IDs, or request bodies inside `ProblemDetail.detail`. `401/403` emitted by Spring Security filters before MVC need dedicated entry points/access denied handlers for uniform Problem Details.
 
-**Ví dụ có giới hạn rõ:** chưa xử lý TTL cleanup, write failover, optimistic version, distributed trace, duplicate provider calls và request payload phức tạp; đây là những trường hợp cần thêm test và cơ chế tương ứng ở các mục sau. Mục tiêu của mã là **có chỗ kiểm đếm được order và ledger trong cùng transaction**, không phải mô phỏng “exactly once” mọi side effect.
+**Explicit scope of this sample:** TTL cleanup, write failover, optimistic versioning, distributed tracing, duplicate provider calls, and complex payloads are omitted here and require corresponding mechanisms and tests in later sections. The code's purpose is **making order and ledger counts observable inside one transaction**, not pretending “exactly once” for all side effects.
 
-## 6. HTTP integration test với PostgreSQL: replay và payload mismatch
+## 6. HTTP Integration Tests with PostgreSQL: Replay and Payload Mismatch
 
-Test cần dùng **database có cùng ngữ nghĩa unique/transaction như production**. PostgreSQL Testcontainers phù hợp để thử `ON CONFLICT`, lock, rollback và isolation; H2 hoặc mocks không thay được kiểm chứng race tại database.
+Tests require a **database with the same uniqueness/transaction semantics as production**. PostgreSQL Testcontainers fits testing `ON CONFLICT`, locks, rollbacks, and isolation; H2 or mocks cannot verify database race behavior.
 
 ### 6.1. Spring Boot + Testcontainers
 
@@ -472,11 +472,11 @@ class IdempotencyHttpIT {
 }
 ~~~
 
-Đây là **khung test có thể triển khai**: cần dependencies Spring Boot Test, Security Test, Testcontainers PostgreSQL/JUnit Jupiter và Flyway/Liquibase hoặc migration SQL Mục 3; import chuẩn của JUnit/Mockito/Spring được lược. `ActorFactory` thực của dự án phải map principal test thành đúng tenant/actor và resource server phải có filter bảo vệ `orders.write`. Test `jwt()` **mô phỏng một principal đã xác thực**, không chứng minh JWT signature/issuer/audience verification; test riêng ở security integration.
+This is an **implementable test skeleton**: it requires Spring Boot Test, Security Test, Testcontainers PostgreSQL/JUnit Jupiter dependencies, and Flyway/Liquibase or Section 3's SQL migration; standard JUnit/Mockito/Spring imports are omitted. The project's real `ActorFactory` must map the test principal to tenant/actor, and the resource server must protect `orders.write`. `jwt()` **simulates an authenticated principal** without proving JWT signature/issuer/audience checks; test those separately in security integration tests.
 
-**Không đánh dấu `@Transactional` trên lớp test** khi kiểm atomicity qua HTTP/concurrency; test transaction bao bên ngoài có thể rollback dữ liệu hoặc khiến query quan sát những trạng thái khác production. Làm sạch fixture có chủ đích và chạy không song song trên cùng DB/schema khi dùng `DELETE` toàn bảng.
+**Do not annotate the test class with `@Transactional`** when verifying HTTP/concurrency atomicity; wrapping the test in an outer transaction can roll back data or expose states differing from production. Clean up fixtures explicitly and avoid parallel execution on the same DB/schema when running full-table `DELETE`s.
 
-### 6.2. Retry sau khi server đã commit nhưng “client không nhận response”
+### 6.2. Retry After Server Commit When “Client Missed Response”
 
 ~~~java
 @Test
@@ -487,8 +487,8 @@ void replayAfterLostResponseCreatesOnlyOneOrder() throws Exception {
         """;
 
     MvcResult first = submit(key, payload);
-    // Mô phỏng phía client KHÔNG dùng response lần đầu.
-    // Server đã xử lý xong/commit khi request MockMvc hoàn tất.
+    // Simulates client NOT using the first response.
+    // Server has already completed/committed when MockMvc returns.
     assertEquals(1L, orderCount());
     assertEquals(1L, completedLedgerCount());
 
@@ -502,14 +502,14 @@ void replayAfterLostResponseCreatesOnlyOneOrder() throws Exception {
     assertEquals("true",
                  retry.getResponse().getHeader("Idempotency-Replayed"));
 
-    assertEquals(1L, orderCount());          // Bất biến nghiệp vụ
-    assertEquals(1L, completedLedgerCount()); // Outcome bền vững
+    assertEquals(1L, orderCount());          // Business invariant
+    assertEquals(1L, completedLedgerCount()); // Durable outcome
 }
 ~~~
 
-Test trên **chứng minh replay sau một request đã hoàn tất và commit**, tương đương client bỏ qua response. Nó **chưa tạo TCP timeout hoặc mất response thật** vì `MockMvc` không mở socket. Đặt tên/ghi chú chính xác, sau đó bổ sung e2e fault test ở Mục 8 để kiểm “commit xong nhưng response bị drop”.
+This test **proves replay after a completed, committed request**, equivalent to a client discarding the response. It **does not create a real TCP timeout or dropped response** because `MockMvc` opens no socket. Document that limitation accurately, then add the E2E fault test in Section 8 to verify “committed yet response dropped”.
 
-### 6.3. Cùng key nhưng request khác phải từ chối
+### 6.3. Same Key with Different Request Must Be Rejected
 
 ~~~java
 @Test
@@ -530,7 +530,7 @@ void sameKeyDifferentPayloadIsRejectedWithoutSideEffect()
     assertEquals(1L, orderCount());
     assertEquals(1L, completedLedgerCount());
 
-    // Retry bản đầu sau mismatch vẫn lấy lại outcome ban đầu.
+    // Retrying the original after mismatch still retrieves the original outcome.
     MvcResult original = submit(key, """
         {"productId":"sku-7","quantity":2}
         """);
@@ -539,21 +539,21 @@ void sameKeyDifferentPayloadIsRejectedWithoutSideEffect()
 }
 ~~~
 
-Không chỉ assert `422`: sau mismatch phải giữ outcome cũ và không thay quantity/order. Thêm biến thể test **thứ tự JSON property/whitespace** theo canonicalization policy; nếu server canonicalize payload, cùng dữ liệu nghiệp vụ nên tạo fingerprint giống nhau. Với nullable field/default, test cả omission vs explicit null theo ý nghĩa mà API đã công bố.
+Never assert `422` alone: verify the prior outcome stays intact and quantity/order did not change. Add test variants for **JSON property ordering and whitespace** per your canonicalization policy; if the server canonicalizes payloads, identical business data should yield matching fingerprints. For nullable/default fields, test omission vs explicit null per published API semantics.
 
-### 6.4. Cross-tenant và cross-actor không được replay nhầm
+### 6.4. Cross-Tenant and Cross-Actor Must Never Replay Incorrectly
 
-Lặp lại key của tenant A bằng principal tenant B không được đọc `Location`/body của A, dù key có thể đoán được. Nếu hai tenant tạo order hợp lệ với cùng key, mỗi scope có outcome riêng. Cũng kiểm user A1 và A2 trong cùng tenant nếu policy scope tới actor; nếu service quyết định scope theo tenant để cùng một job/organization intent, test phải phản ánh quyết định đó và phân quyền replay phù hợp.
+Replaying tenant A's key using tenant B's principal must never read A's `Location`/body, even if keys are guessable. When two tenants place valid orders with the same key, each scope keeps its own outcome. Also test users A1 and A2 in the same tenant if policy scopes to actor; if the service scopes by tenant for shared org intents, tests must verify that policy and enforce replay authorization properly.
 
-**Không chỉ đổi `tenant_id` trong request body** để mô phỏng tenant khác: phải gửi principal khác đã xác thực. Test data isolation phải đọc trực tiếp DB hoặc qua adapter scoped, không suy từ khác `Location` khi ID ngẫu nhiên.
+**Never simulate another tenant merely by changing `tenant_id` in the request body**: send a different authenticated principal. Data-isolation tests must inspect the DB directly or via scoped adapters rather than assuming distinct random-ID `Location`s mean isolation.
 
-### 6.5. Test phản hồi khi thiếu hoặc sai Idempotency-Key
+### 6.5. Testing Missing or Invalid Idempotency-Key Responses
 
-Nếu endpoint bắt buộc key, kiểm request không header, key rỗng, dài vượt ngưỡng, cú pháp không hợp lệ và nhiều header trùng lặp. Tất cả phải bị từ chối **trước side effect**, không rơi về một key mặc định `null` khiến mọi user chia chung quota. Với key quá dài, cần giới hạn input để tránh tấn công tăng cardinality/memory/DB row; lỗi nên là Problem Details an toàn, không echo key thô.
+If the endpoint requires the key, test missing headers, empty keys, oversized keys, invalid syntax, and duplicate headers. All must be rejected **before side effects**, never collapsing onto a default `null` key shared across users. Cap key length to prevent high-cardinality/memory/DB row attacks; errors should be safe Problem Details without echoing raw keys.
 
-## 7. Kiểm thử tranh chấp đồng thời, rollback và restart
+## 7. Testing Concurrency, Rollbacks, and Restarts
 
-### 7.1. N request cùng key, một side effect
+### 7.1. N Requests with Same Key, One Side Effect
 
 ~~~java
 @Test
@@ -596,66 +596,66 @@ void concurrentSameKeyRequestsCommitAtMostOneOrder()
 }
 ~~~
 
-Phương thức này đặt **barrier lúc bắt đầu request**, tạo contention và kiểm bất biến. Nhưng CPU scheduling có thể khiến request đầu hoàn tất trước khi request khác tới unique index; vì vậy để **chứng minh chính xác case “concurrent while IN_PROGRESS”**, nên có test hook tại **sau khi claim key, trước commit**:
+This places a **barrier at request start**, creating contention and checking invariants. However, CPU scheduling might let the first request finish before others reach the unique index; therefore, to **precisely prove “concurrent while IN_PROGRESS”**, add a test hook **after claiming the key and before commit**:
 
 ~~~text
-Winner T1: claim K -> signal claimedLatch -> CHỜ releaseLatch
-Loser  T2: gửi cùng K trong lúc T1 đang giữ unique lock
-Assert    : không có hai order được commit, T2 không phá lock
-Release   : cho T1 insert order, hoàn thành ledger và commit
-T2        : chờ rồi replay hoặc trả 409 theo policy
-Assert    : đúng một order/outbox event, không deadlock/500
+Winner T1: claim K -> signal claimedLatch -> WAIT releaseLatch
+Loser  T2: sends same K while T1 holds unique lock
+Assert    : no two orders commit, T2 cannot break lock
+Release   : let T1 insert order, complete ledger, and commit
+T2        : waits then replays or returns 409 per policy
+Assert    : exactly one order/outbox event, zero deadlocks/500s
 ~~~
 
-Hook chỉ dành cho **test profile**, có deadline và bị vô hiệu ở production. Với PostgreSQL cần quan sát lock/transaction bằng instrumentation phù hợp, không ép test bằng `Thread.sleep` rồi mặc định race đã xảy ra.
+Hooks belong strictly in a **test profile**, with bounded deadlines and disabled in production. On PostgreSQL, observe locks/transactions using proper instrumentation rather than forcing `Thread.sleep` and assuming a race occurred.
 
-### 7.2. Crash trước commit và rollback phải trả key về trạng thái dùng được
+### 7.2. Pre-Commit Crash and Rollback Must Leave Key Usable
 
-Nếu transaction đầu insert ledger, insert order rồi ném exception **trước commit**, cả hai insert phải rollback. Test có thể kích hoạt fault hook sau insert order:
+If the first transaction inserts the ledger, inserts the order, and then throws an exception **before commit**, both inserts must roll back. A test can trigger a fault hook right after inserting the order:
 
 ~~~text
-Given: chưa có key K và order
-When : POST(K) -> server cố ý throw RuntimeException trước commit
+Given: neither key K nor order exists
+When : POST(K) -> server intentionally throws RuntimeException before commit
 Then : count(orders)=0, count(api_idempotency for K)=0
-When : retry POST(K) không fault
+When : retry POST(K) without fault
 Then : 201 + count(orders)=1, ledger COMPLETED=1
 ~~~
 
-Nếu app tạo order trong transaction riêng, row order vẫn tồn tại sau rollback ledger: test này bắt được lỗi. Khi dùng outbox, row outbox cũng phải rollback nếu đi theo transaction order. Nếu email/push đã gửi ra ngoài trước commit, không thể rollback side effect ấy; cần chuyển phát qua outbox hoặc thiết kế chống trùng phía downstream.
+If the app created the order in a separate transaction, the order row would linger after ledger rollback: this test catches that bug. With an outbox, outbox rows must also roll back alongside the order transaction. If emails/pushes were already sent externally before commit, they cannot roll back; move dispatch to an outbox or design downstream deduplication.
 
-### 7.3. Restart hoặc failover không được làm mất dedupe
+### 7.3. Restarts or Failovers Must Not Lose Deduplication
 
-Với Spring Boot chạy nhiều instances, phát POST(K) cho instance A, quan sát commit, **terminate/restart A**, retry qua instance B rồi assert vẫn một order. Đây là test quan trọng hơn mock cache: một `Map` trong JVM sẽ mất trạng thái khi restart. Cần xác minh database unique/ledger còn nguyên và không bị cleanup job xóa sớm.
+With multiple Spring Boot instances, send POST(K) to instance A, verify commit, **kill/restart A**, retry via instance B, and assert only one order exists. This matters far more than mocked caches: an in-memory JVM `Map` loses state on restart. Confirm the unique DB ledger survives and was not prematurely purged by cleanup jobs.
 
-Đối với DB failover, test thêm trường hợp primary đã ACK commit nhưng failover target **chưa nhận WAL**, vì kết quả còn phụ thuộc **durability/RPO/replication mode**. Không cam kết đúng một side effect xuyên mất commit nếu kiến trúc không cung cấp atomic durability tương ứng; cần thiết kế đối soát bằng business reference và kiểm thử theo RPO thực.
+For DB failovers, also test when the primary ACKs commit before the failover target **receives the WAL**, as outcomes depend on **durability/RPO/replication mode**. Never promise exactly-once side effects across lost commits unless the architecture guarantees synchronous durability; design business-reference reconciliation and test against real RPO.
 
-## 8. Timeout qua TCP thật: phải làm mất response sau commit
+## 8. Real TCP Timeouts: Losing Responses After Commit
 
-`MockMvc` có thể chứng minh retry/replay, nhưng không tạo socket timeout. Để tái hiện đúng sự cố:
+`MockMvc` proves retry/replay logic, yet cannot produce socket timeouts. To reproduce the failure accurately:
 
-1. Khởi chạy API trên cổng thật bằng `@SpringBootTest(webEnvironment = RANDOM_PORT)` và database integration; đặt HTTP client qua proxy kiểm soát (ví dụ Toxiproxy hoặc một fault proxy của test harness).
-2. Đưa **barrier sau transaction commit, trước khi response flush** vào test-only adapter/filter. Đợi `committedSignal` từ server thay vì giả định commit sau N mili giây.
-3. Cho client gửi POST(K), quan sát server đã commit, sau đó proxy **drop/cut đường response** hoặc giữ response vượt client read deadline.
-4. Client nhận `HttpTimeoutException`/connection reset; **không suy server rollback**. Kiểm DB bằng query độc lập: đúng một order, ledger K completed.
-5. Client gửi lại cùng key/payload qua đường HTTP bình thường. Assert Location/body replay, không tạo order/charge/outbox thêm.
+1. Start the API on a real port via `@SpringBootTest(webEnvironment = RANDOM_PORT)` with database integration; route an HTTP client through a controllable proxy (e.g., Toxiproxy or a test-harness fault proxy).
+2. Insert a **barrier after transaction commit and before response flush** in a test-only adapter/filter. Wait on `committedSignal` from the server instead of guessing commit after N milliseconds.
+3. Have the client send POST(K), observe the server committed, then make the proxy **drop/cut the response path** or stall past the client read deadline.
+4. Client receives `HttpTimeoutException`/connection reset; **never assume server rollback**. Query the DB independently: one order, ledger K completed.
+5. Client retries the same key/payload over a healthy HTTP path. Assert replayed Location/body and zero additional orders/charges/outbox rows.
 
 ~~~text
 POST K ─────▶ HTTP proxy ─────▶ Spring API ─────▶ Primary COMMIT
-Client đợi...            server đã ghi order + ledger
-       ╳  proxy DROP RESPONSE sau commit
+Client waiting...        server wrote order + ledger
+       ╳  proxy DROPS RESPONSE after commit
 Client timeout
-POST K ─────▶ proxy (bình thường) ─────▶ ledger replay 201
+POST K ─────▶ proxy (healthy) ─────▶ ledger replays 201
 COUNT(order)=1; COUNT(completed ledger K)=1
 ~~~
 
-**Điểm đo “sau commit” phải thật:** callback trong method `@Transactional` **trước khi proxy commit** không chứng minh commit đã xong. Có thể dùng test hook tại layer **ngoài transaction proxy** sau khi service trả thành công, hoặc `TransactionSynchronization.afterCommit()` rồi phối hợp không ghi response trước khi fault được kích hoạt. Dùng signal/barrier thay vì `sleep(200)`.
+**The “post-commit” hook point must be real:** a callback inside a `@Transactional` method **before the proxy commits** does not prove commit finished. Place the test hook at a layer **outside the transaction proxy** after the service returns cleanly, or use `TransactionSynchronization.afterCommit()` while holding response flush until the fault fires. Use signals/barriers rather than `sleep(200)`.
 
-Network fault test có thể tốn tài nguyên/flaky; giữ ít ca nhưng đáng tin, timeout có giới hạn và thu dọn proxy/session. Dùng real HTTP client vì `MockMvc.perform(...)` không mô phỏng lỗi TCP. Một response bị drop **trước commit** kiểm nhánh khác, không thay thế case F4.
+Network fault tests can be heavier and prone to flakiness; keep a small, reliable set with bounded timeouts and proxy/session cleanup. Use a real HTTP client because `MockMvc.perform(...)` does not simulate TCP faults. Dropping a response **before commit** tests a different branch and does not substitute for F4.
 
-### 8.1. Java HttpClient: retry cùng key, không tạo key mới
+### 8.1. Java HttpClient: Retry Same Key, Never Mint a New Key
 
 ~~~java
-String key = UUID.randomUUID().toString(); // Tạo một lần mỗi ý định
+String key = UUID.randomUUID().toString(); // Created once per intent
 String body = """
     {"productId":"sku-7","quantity":2}
     """;
@@ -678,29 +678,29 @@ for (int attempt = 1; attempt <= 3; attempt++) {
         HttpResponse<String> response = client.send(
             request, HttpResponse.BodyHandlers.ofString());
         if (response.statusCode() == 201) {
-            // Parse/validate Location, body và finish.
+            // Parse/validate Location, body and finish.
             break;
         }
         if (response.statusCode() == 422) {
             throw new IllegalStateException("Key/payload mismatch");
         }
-        // 409 in-progress/429/503 chỉ retry nếu contract và
-        // Retry-After + budget còn cho phép; branch implementation omitted.
+        // 409 in-progress/429/503 retry only if contract and
+        // Retry-After + budget allow; branch implementation omitted.
         break;
     } catch (HttpTimeoutException timeout) {
         if (attempt == 3) throw timeout;
-        // Lên lịch retry có jitter/deadline; giữ nguyên key và payload.
+        // Schedule retry with jitter/deadline; keep key and payload intact.
     }
 }
 ~~~
 
-Đây là **khung nguyên tắc**: `credentialProvider` cần triển khai thực, client phải xử lý `InterruptedException` (restore interrupt khi thích hợp), network exceptions khác, HTTP 409/429/503 và scheduling delay có giới hạn. Trong Spring WebFlux dùng `WebClient` với policy retry có điều kiện, không `block()` trên event-loop hoặc retry mọi `onError` vô điều kiện. Token có thể refresh giữa lần gọi, nhưng **idempotency key của cùng ý định vẫn giữ nguyên**; server scope định danh actor ổn định thay vì chuỗi token.
+This is a **conceptual skeleton**: `credentialProvider` needs real implementation, and the client must handle `InterruptedException` (restoring interrupt status as needed), other network exceptions, HTTP 409/429/503, and bounded retry delays. In Spring WebFlux, configure conditional retry policies on `WebClient`—never `block()` on the event loop or retry all `onError` unconditionally. Tokens may refresh between attempts, yet the **idempotency key for the same intent remains unchanged**; the server scopes by stable actor identity rather than token strings.
 
-**Không retry `401/403` như lỗi timeout**: đó là vấn đề credential/quyền. `409` chỉ retry nếu API cho biết request K đang xử lý; conflict trạng thái nghiệp vụ khác không được retry mù. Với `429/503`, `Retry-After` là gợi ý; client vẫn phải tôn trọng deadline, retry budget, jitter và hủy request khi người dùng không còn cần.
+**Never retry `401/403` like timeouts**: those indicate credential/permission failures. Retry `409` only if the API signals request K is in progress; never blindly retry other business-state conflicts. On `429/503`, `Retry-After` is advisory; clients must still respect retry budgets, jitter, and cancellation when users abort.
 
-## 9. Side effect bên ngoài: không thể rollback một lần đã charge
+## 9. External Side Effects: Cannot Roll Back a Completed Charge
 
-Ví dụ checkout có bước ghi DB và gọi payment provider. Nếu thanh toán bị charge rồi response của provider timeout, server **không biết chắc payment thành công hay thất bại**. Một transaction PostgreSQL không thể rollback giao dịch mà provider đã xử lý.
+Suppose checkout writes to the DB and calls a payment provider. If payment is charged and the provider response times out, the server **does not know whether payment succeeded or failed**. A PostgreSQL transaction cannot roll back a transaction the provider already settled.
 
 ~~~mermaid
 sequenceDiagram
@@ -713,119 +713,119 @@ sequenceDiagram
     A->>D: TX: order + ledger + outbox event
     D-->>A: COMMIT
     A-->>C: 202 Accepted + operation URI
-    W->>D: Lấy outbox event, có thể nhận lại
+    W->>D: Poll outbox event, may redeliver
     W->>P: Charge + provider idempotency key P-K
-    P-->>W: Response timeout dù charge đã xảy ra
-    W->>P: Reconcile hoặc retry cùng P-K
-    P-->>W: Trả lại outcome cũ
+    P-->>W: Response timeout even though charge happened
+    W->>P: Reconcile or retry with same P-K
+    P-->>W: Return prior outcome
     W->>D: Mark payment/order done
 ~~~
 
-Ở đây **API key K** bảo vệ việc nhận một yêu cầu checkout, còn **provider key P-K** bảo vệ side effect ở provider. Thường derivation là stable ID của logical payment attempt hoặc một key được lưu cùng operation; **không tạo P-K mới mỗi lần outbox worker retry**. Key không được log giá trị thô nếu nó là credential/bí mật.
+Here **API key K** protects intake of one checkout request, whereas **provider key P-K** protects the external side effect at the provider. Typically it derives deterministically from the logical payment attempt ID or is persisted with the operation; **never generate a fresh P-K on each outbox worker retry**. Never log raw keys if they act as credentials/secrets.
 
-### 9.1. Test outbox delivery lặp
+### 9.1. Testing Repeated Outbox Delivery
 
-1. Gửi một checkout K, assert **một order, một logical payment instruction, một outbox event** commit.
-2. Worker nhận event lần đầu, provider mock ghi nhận charge nhưng cố ý trả timeout.
-3. Cho worker nhận **chính event ấy** lần thứ hai, kiểm nó gửi **cùng provider key** hoặc reconcile payment theo business reference.
-4. Provider mock có idempotency ledger trả outcome cũ, assert **một charge thật** và operation chuyển trạng thái đúng.
-5. Nếu callback/webhook từ provider được gửi lặp, verify handler có inbox/dedup event ID hoặc state transition idempotent; không phát hai lần `ORDER_PAID`.
+1. Submit checkout K; assert **one order, one logical payment instruction, and one outbox event** committed.
+2. Worker picks up the event the first time; mock provider records the charge yet intentionally times out.
+3. Redeliver **the exact same event** to the worker; verify it sends the **same provider key** or reconciles payment by business reference.
+4. Mock provider's idempotency ledger returns the prior outcome; assert **one real charge** and proper operation state transition.
+5. If provider callbacks/webhooks arrive multiple times, verify the handler uses an inbox/dedup event ID or idempotent state transitions without emitting `ORDER_PAID` twice.
 
-**Không chỉ dùng `verify(providerClient, times(1)).charge(...)`** nếu thiết kế cho phép nhiều HTTP retries nhưng provider dedupe chúng. Điều cần chứng minh là **số charge nghiệp vụ**, không phải tuyệt đối một lần gọi HTTP. Ngược lại, nếu nhà cung cấp **không hỗ trợ idempotency/reconciliation**, không được hứa at-most-once charge chỉ nhờ ledger API; phải có business-specific safeguard hoặc chấp nhận và vận hành xử lý trường hợp không thể phân giải.
+**Never rely solely on `verify(providerClient, times(1)).charge(...)`** if the design permits multiple HTTP retries deduplicated by the provider. What matters is **business charge count**, not strictly one HTTP attempt. Conversely, if a provider **lacks idempotency/reconciliation**, never promise at-most-once charging from an API ledger alone; add business-specific safeguards or operational handling for unresolvable cases.
 
-### 9.2. Trạng thái IN_PROGRESS bền vững cần recovery
+### 9.2. Durable IN_PROGRESS State Requires Recovery
 
-Khi operation worker có `IN_PROGRESS` đã commit, một worker có thể chết trước khi chuyển COMPLETED. Test cần kiểm:
+When an operation worker commits `IN_PROGRESS`, a worker may crash before reaching COMPLETED. Tests must verify:
 
-- **Lease expiry:** một worker mới được claim sau lease timeout; tránh hai worker cùng sở hữu operation lâu dài.
-- **Fencing/version:** worker cũ tỉnh lại sau pause không được ghi đè outcome của worker mới bằng state cũ.
-- **Outbox at-least-once:** cùng event được deliver nhiều lần vẫn không nhân đôi charge/order/email.
-- **Ambiguous downstream outcome:** timeout không tự chuyển thành FAILED rồi charge lại với key khác; phải query/reconcile.
-- **Client replay:** GET operation hoặc POST(K) trong lúc xử lý trả `202`/`409` theo hợp đồng, không tạo operation thứ hai.
+- **Lease expiry:** a new worker claims the work after lease timeout; two workers never own an operation concurrently for long.
+- **Fencing/versioning:** an old worker waking up after a pause cannot overwrite the newer worker's outcome with stale state.
+- **Outbox at-least-once:** redelivering the same event never duplicates charges, orders, or emails.
+- **Ambiguous downstream outcomes:** timeouts never auto-transition to FAILED and recharge under a new key; they must query/reconcile.
+- **Client replay:** GET operation or POST(K) while processing returns `202`/`409` per contract without creating a second operation.
 
-Các test recovery có thể dùng fake clock điều khiển lease, test DB locks và controlled fake provider. Đừng tự coi **exactly once event delivery** là điều kiện bắt buộc; thường cần thiết kế **at-least-once delivery + idempotent consumer**.
+Recovery tests can use fake clocks for leases, real DB locks, and controlled fake providers. Never assume **exactly-once event delivery** is guaranteed; design for **at-least-once delivery + idempotent consumers**.
 
-## 10. TTL, cache, key reuse và điều kiện biên
+## 10. TTL, Caching, Key Reuse, and Boundary Conditions
 
-### 10.1. Khóa hết hạn không đồng nghĩa business action biến mất
+### 10.1. Key Expiration Does Not Erase the Business Action
 
-Ledger `expires_at` chỉ định **retention của kết quả dedupe**, không phải thời gian sống của đơn. Sau khi cleanup xóa K, request với K cũ có thể tạo order mới nếu API không có business unique constraint riêng. Hãy công bố retention và thiết kế **client retry horizon nhỏ hơn thời gian giữ key**, đồng thời tính đến offline retries, queue delay và vận hành.
+Ledger `expires_at` controls **dedupe-record retention**, not the lifetime of the order. After cleanup deletes K, a request reusing old K can create a new order unless separate business unique constraints block it. Publish retention windows and ensure **client retry horizons are shorter than key retention**, factoring in offline retries, queue delays, and operations.
 
-Test với **Clock được inject hoặc điều khiển job cleanup**, không dùng `Thread.sleep(24h)`:
+Test using an **injected Clock or controllable cleanup job**, never `Thread.sleep(24h)`:
 
 ~~~text
 T0       : POST K -> order o1, ledger K COMPLETED
-T0 + 1h  : retry K -> replay o1; count=1
-T0 + TTL : cleanup chỉ xóa bản COMPLETED đã hết hạn
-T0 + TTL+: retry K -> behavior theo contract (có thể tạo o2)
-Assert   : không còn lời hứa "cùng K mãi mãi = cùng order"
+T0 + 1h  : retry K -> replays o1; count=1
+T0 + TTL : cleanup deletes only expired COMPLETED rows
+T0 + TTL+: retry K -> behavior per contract (may create o2)
+Assert   : never promise "same K forever = same order"
 ~~~
 
-Không xóa **IN_PROGRESS còn đang thực sự xử lý** chỉ vì wall-clock TTL; nếu worker treo, cần lease/recovery rõ ràng. Dùng timestamp trong DB/clock thống nhất để tránh các instance lệch giờ khiến key hết hạn sớm. Cleanup chạy đồng thời request phải có lock/transaction logic để không tạo khoảng trống dedupe ngay khi một attempt vẫn có tác dụng.
+Never delete **genuinely active IN_PROGRESS** entries based solely on wall-clock TTL; hung workers require explicit leases/recovery. Use consistent DB/clock timestamps so clock skew across instances does not expire keys early. Cleanup running concurrently with live requests needs locking/transaction guards to prevent dedupe gaps while an attempt is still active.
 
-### 10.2. Reverse proxy/cache có thể làm test đánh lạc hướng
+### 10.2. Reverse Proxies/Caches Can Mislead Tests
 
-HTTP POST thường không được replay từ cache thông thường theo cách mặc định, nhưng gateway, app-layer caching hoặc SDK retry middleware có thể ảnh hưởng đường đi. Nếu thấy cùng body khi retry, chưa chứng minh ledger đúng: response có thể đến từ fake client, in-memory cache hoặc reverse proxy. Trong test:
+Ordinary caches do not normally replay HTTP POSTs, yet gateways, app-layer caches, or SDK retry middleware can interfere. Observing the same response body on retry does not prove the ledger worked: the response may come from a fake client, in-memory cache, or reverse proxy. In tests:
 
-- Ghi nhận **đã có HTTP request thứ hai tới server** (mà không log token/payload).
-- Tắt hoặc kiểm soát cache trên test path; test server restart để loại cache RAM.
-- Kiểm database/outbox/provider effect bằng **nguồn dữ liệu độc lập**, không chỉ body.
-- Với nhiều app instances, retry đi qua instance khác để kiểm storage share.
+- Confirm **a second HTTP request actually reached the server** (without logging tokens/payloads).
+- Disable or control caching on test paths; test server restarts to rule out RAM caches.
+- Verify database/outbox/provider effects via **independent data sources**, not response bodies alone.
+- With multiple app instances, route retries to a different instance to verify shared storage.
 
-### 10.3. Business uniqueness là lớp khác với request dedupe
+### 10.3. Business Uniqueness Is Separate from Request Deduplication
 
-Nếu nghiệp vụ không cho một giỏ hàng checkout hai lần, thêm constraint `UNIQUE(tenant_id, cart_id, logical_checkout_id)` hoặc state transition có điều kiện, **kể cả khi client gửi key mới do bug**. Nhưng đừng áp unique theo `productId+quantity` làm cấm người dùng cố ý mua hai đơn giống nhau. Test rõ “cùng ý định” khác với “hai ý định hợp lệ nhưng body giống nhau”.
+If business rules forbid checking out the same cart twice, add `UNIQUE(tenant_id, cart_id, logical_checkout_id)` or conditional state transitions **even if a buggy client mints a new key**. Conversely, do not place uniqueness on `productId+quantity` that blocks customers intentionally buying two identical orders. Explicitly test “same intent” vs “two valid intents with identical bodies”.
 
-## 11. Bảo mật, quan sát và tiêu chí qua cổng chất lượng
+## 11. Security, Observability, and Quality-Gate Criteria
 
-**Idempotency-Key không phải bearer token và không cấp quyền xem order.** Dù biết key K của tenant khác, attacker không được replay hoặc nhận `Location`/body của họ. Server phải xác thực actor và kiểm tenant/operation scope trước khi tra ledger hay trả outcome. Chỉ lưu **digest/fingerprint** của request có field nhạy cảm; cân nhắc HMAC hoặc cơ chế tokenization nếu hash của dữ liệu ít entropy có thể bị brute-force offline.
+**Idempotency-Key is not a bearer token and grants zero read access to orders.** Even if an attacker guesses tenant A's key K, they must never replay or receive A's `Location`/body. Authenticate actors and verify tenant/operation scope before querying the ledger or returning outcomes. Store only **digests/fingerprints** of requests with sensitive fields; consider HMAC or tokenization if low-entropy payload hashes could be brute-forced offline.
 
-| Tín hiệu cần đo | Điều chứng minh / cảnh báo | Tránh làm |
+| Signal to Measure | What It Proves / Alerts | Avoid |
 |---|---|---|
-| `idempotency_claimed_total` | Bao nhiêu ý định mới được nhận | Không dùng raw key/actor làm label |
-| `idempotency_replayed_total` | Retry thành công từ ledger | Không log response chứa PII |
-| `idempotency_mismatch_total` | Key reuse sai payload | Không log raw body để “debug” |
-| `idempotency_in_progress_total` | Client va vào request đang xử lý | Không suy mọi 409 là abuse |
-| `idempotency_lock_wait_duration` | Contention/DB lock kéo dài | Giới hạn đuôi p99, deadline |
-| `order_duplicate_business_violation_total` | Bất biến bị phá, cần cảnh báo | Không dùng status 201 làm thay row count |
-| `outbox_retries_total`/`provider_reconcile_total` | Tác dụng ngoài cần retry/đối soát | Không coi retry HTTP là duplicate charge |
+| `idempotency_claimed_total` | Rate of new intents accepted | Never use raw keys/actors as labels |
+| `idempotency_replayed_total` | Successful retries served from ledger | Never log PII-containing responses |
+| `idempotency_mismatch_total` | Key reused with altered payload | Never log raw bodies “for debugging” |
+| `idempotency_in_progress_total` | Clients hitting in-flight requests | Never treat all 409s as abuse |
+| `idempotency_lock_wait_duration` | Lock contention/long DB waits | Bound p99 tail and deadlines |
+| `order_duplicate_business_violation_total` | Invariant breached, page on-call | Never substitute 201 status for row counts |
+| `outbox_retries_total`/`provider_reconcile_total` | External effects needing retry/reconciliation | Never equate HTTP retries with duplicate charges |
 
-Khi phát hiện mismatch hoặc lỗi unknown, response công khai có `type/title/code/status` trung tính theo RFC 9457; không đính kèm JWT, email, địa chỉ giao hàng, SQL, storage key hoặc payload hash. Dùng correlation ID do server tạo, log với retention/access control phù hợp. Rate limiting có thể tính cả retries, nhưng cần policy không khóa oan client đang phục hồi sau lỗi; không tự miễn quota mọi request có Idempotency-Key (attacker có thể spam key mới).
+On mismatches or unknown errors, public responses emit neutral RFC 9457 `type/title/code/status`; omit JWTs, emails, shipping addresses, SQL, storage keys, or payload hashes. Use server-generated correlation IDs and access-controlled log retention. Rate limiting may count retries, provided policies avoid locking out recovering clients; never exempt all `Idempotency-Key` requests from quotas (attackers can spam fresh keys).
 
-**Tiêu chí pass cho test chống trùng:**
+**Passing criteria for duplicate-prevention tests:**
 
-1. Bất biến **business row/outbox/provider side effect** được kiểm đếm.
-2. Có ca **commit rồi mất response** thật hoặc giả lập có tín hiệu commit rõ, không chỉ timeout trước request.
-3. Có concurrency/rollback/restart/cross-tenant/mismatch test và tất cả đều bounded timeout.
-4. Client **giữ nguyên key và payload cho cùng intent**, không che HTTP 401/403/422 thành retry vô hạn.
-5. Hệ thống định nghĩa rõ TTL, in-progress, ambiguous downstream và recovery; test phù hợp.
+1. Invariants over **business rows, outbox records, and provider side effects** are directly counted.
+2. Tests include **commit-then-lost-response** (real or simulated with explicit commit signaling), not just pre-request timeouts.
+3. Concurrency, rollback, restart, cross-tenant, and mismatch tests all exist with bounded timeouts.
+4. Clients **keep keys and payloads fixed per intent**, never masking HTTP 401/403/422 as infinite retries.
+5. TTL, in-progress, ambiguous downstream, and recovery policies are clearly defined and tested.
 
-## 12. Bài tập: checkout bị timeout và cách chấm
+## 12. Exercise: Checkout Timeout and Grading Rubric
 
-**Bối cảnh:** `POST /v1/checkouts` nhận `cartId` và idempotency key K. API commit order và outbox event, trả `202 Location: /v1/operations/p-19`. Payment provider có hỗ trợ idempotency key. Client timeout đúng lúc server đã commit, rồi retry hai lần: lần 1 cùng K, lần 2 do bug tạo K2.
+**Context:** `POST /v1/checkouts` accepts `cartId` and idempotency key K. The API commits an order and outbox event, returning `202 Location: /v1/operations/p-19`. The payment provider supports idempotency keys. The client times out right after server commit, then retries twice: attempt 1 with K, attempt 2 with K2 due to a bug.
 
-**Yêu cầu thực hành:** thiết kế test tự động và nêu invariants đối với đơn, operation, event và charge; chỉ rõ 202/409/422/429/503 cần xử lý thế nào; mô tả cách xác minh fault sau commit không bị nhầm với lỗi trước commit.
+**Task:** design automated tests and state invariants for orders, operations, events, and charges; specify how 202/409/422/429/503 must be handled; explain how to verify post-commit faults are not confused with pre-commit failures.
 
-**Gợi ý lời giải:**
+**Guidance solution:**
 
-- Với **hai POST dùng K**, chỉ một order/operation/outbox event được tạo; retry trả outcome đã lưu hoặc trạng thái đang xử lý theo hợp đồng, không lấy timeout làm bằng chứng rollback.
-- Với **K2 cho cùng cart**, request-level idempotency không bảo vệ được; thêm business constraint/state transition một checkout trên một logical cart intent, hoặc quyết định rõ liệu một cart được phép checkout nhiều lần. Test K2 không tạo thêm charge khi nghiệp vụ cấm.
-- Worker có thể gọi provider lại sau timeout nhưng **giữ cùng provider payment key**, assert provider tạo tối đa một charge; xử lý webhook lặp và reconciliation.
-- `422` là key/payload mismatch, không tự retry; `409` chỉ có thể retry nếu subtype **in progress** theo hợp đồng; `429/503` theo `Retry-After` và deadline; `202` là job chưa hoàn tất, theo dõi operation URI. `401/403` không được retry mù.
-- E2E test có barrier **sau DB commit, trước response flush**, proxy drop response và client timeout; kiểm row DB trước khi retry; unit test service đơn thuần không đủ chứng minh fault timing này.
+- For **two POSTs with K**, only one order/operation/outbox event is created; retry returns the stored outcome or in-progress status per contract, never treating timeout as rollback.
+- For **K2 on the same cart**, request-level idempotency cannot protect it; add a business constraint/state transition allowing one checkout per logical cart intent, or define explicitly whether a cart allows multiple checkouts. Test that K2 creates zero extra charges when forbidden.
+- Workers may retry the provider after timeout **reusing the same provider payment key**, asserting at most one provider charge; handle duplicate webhooks and reconciliation.
+- `422` is key/payload mismatch—do not retry; `409` retries only for **in-progress** subtypes per contract; `429/503` follow `Retry-After` and deadlines; `202` means job pending—poll the operation URI. Never blindly retry `401/403`.
+- E2E tests use a barrier **after DB commit and before response flush**, proxy response drops, and client timeouts, inspecting DB rows before retrying; service unit tests alone cannot prove this fault timing.
 
-**Checklist trước khi merge:**
+**Pre-merge checklist:**
 
-- [ ] Khóa được scope theo **trusted tenant/actor/operation**, fingerprint gắn toàn bộ field ảnh hưởng nghiệp vụ.
-- [ ] Schema có **unique constraint** và ledger + order commit atomically; response replay giữ nguyên semantics.
-- [ ] Test replay `201`, mismatch `422`, in-progress `409/202` theo hợp đồng, thiếu/sai key trước ghi.
-- [ ] Test **lost response after commit**, rollback before commit, concurrency, restart, TTL và actor/tenant khác.
-- [ ] Đếm **orders, outbox records, provider charges**, không chỉ HTTP/ledger.
-- [ ] Client giữ cùng key khi retry cùng intent, có timeout/deadline/jitter/budget; không retry vô hạn.
-- [ ] External provider có idempotency/reconciliation; worker hỗ trợ at-least-once delivery, lease/fencing.
-- [ ] Security, Problem Details và log không phản chiếu token/key/PII hoặc lộ outcome tenant khác.
-- [ ] Test trên PostgreSQL/engine production tương đương; có ít nhất một test fault qua HTTP socket thật.
+- [ ] Keys scoped by **trusted tenant/actor/operation**; fingerprints cover all business-significant fields.
+- [ ] Schema enforces **unique constraints**, and ledger + order commit atomically; replayed responses preserve semantics.
+- [ ] Tests cover `201` replay, `422` mismatch, `409/202` in-progress per contract, and missing/invalid keys rejected before writes.
+- [ ] Tests cover **lost response after commit**, pre-commit rollback, concurrency, restarts, TTL expiry, and cross-actor/tenant isolation.
+- [ ] Assertions count **orders, outbox records, and provider charges**, not just HTTP/ledger rows.
+- [ ] Clients preserve keys on retries for the same intent with timeouts/deadlines/jitter/budgets; no infinite retries.
+- [ ] External providers support idempotency/reconciliation; workers handle at-least-once delivery and lease/fencing.
+- [ ] Security, Problem Details, and logs never echo tokens/keys/PII or leak other tenants' outcomes.
+- [ ] Tested on PostgreSQL or production-equivalent engine, with at least one fault test over a real HTTP socket.
 
-**Tham khảo:** [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110), [RFC 9457 — Problem Details](https://www.rfc-editor.org/rfc/rfc9457), [Spring Testing MVC](https://docs.spring.io/spring-framework/reference/testing/spring-mvc-test-framework.html), [Spring Transaction Management](https://docs.spring.io/spring-framework/reference/data-access/transaction.html), [PostgreSQL — Unique Indexes](https://www.postgresql.org/docs/current/indexes-unique.html), [Testcontainers Java](https://java.testcontainers.org/).
+**References:** [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110), [RFC 9457 — Problem Details](https://www.rfc-editor.org/rfc/rfc9457), [Spring Testing MVC](https://docs.spring.io/spring-framework/reference/testing/spring-mvc-test-framework.html), [Spring Transaction Management](https://docs.spring.io/spring-framework/reference/data-access/transaction.html), [PostgreSQL — Unique Indexes](https://www.postgresql.org/docs/current/indexes-unique.html), [Testcontainers Java](https://java.testcontainers.org/).
 
-**Kết luận:** Một test chống trùng tốt không dừng ở việc gọi lại POST với cùng header. Nó phải **đặt lỗi tại đúng thời điểm**, đặc biệt **commit xong nhưng response bị mất**, rồi chứng minh **không có side effect nghiệp vụ thứ hai** trong database và cả downstream. Unique constraint, transaction, ledger outcome, retry cùng ý định, fault injection có barrier và kiểm thử multi-tenant/concurrency tạo thành bằng chứng đáng tin cậy cho REST API Java/Spring.
+**Conclusion:** Good duplicate-prevention tests do not stop at resending POST with the same header. They **inject faults at exact cut points**—especially **post-commit lost responses**—and prove **zero duplicate business side effects** in both the database and downstream systems. Unique constraints, transactions, ledger outcomes, intent-preserving retries, barrier-driven fault injection, and multi-tenant/concurrency tests together provide trustworthy evidence for Java/Spring REST APIs.

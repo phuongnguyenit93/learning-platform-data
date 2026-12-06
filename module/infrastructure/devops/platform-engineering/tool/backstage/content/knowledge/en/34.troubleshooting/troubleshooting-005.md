@@ -1,43 +1,43 @@
-# Điều tra entity không xuất hiện, processing lỗi hoặc nguồn bị trùng
+# Investigating Missing Entities, Processing Errors, or Duplicate Sources
 
-Software Catalog chỉ hữu ích khi entity được đăng ký từ nguồn đáng tin cậy, xử lý thành công và duy trì được quan hệ chính xác với các thành phần khác. Trong thực tế, developer có thể không tìm thấy service vừa đăng ký, trang Catalog hiển thị lỗi processing, owner hoặc dependency không resolve, hoặc cùng một entity xuất hiện từ nhiều repository/location. Những triệu chứng này thường bắt nguồn từ các giai đoạn khác nhau của luồng ingestion nên cần điều tra theo từng lớp.
+The Software Catalog is only useful when entities are registered from trusted sources, processed cleanly, and maintain accurate relationships with other components. In practice, developers may fail to find a newly registered service, the Catalog page may display processing errors, owners or dependencies may fail to resolve, or the same entity may originate from multiple repositories/locations. These symptoms typically stem from different stages of the ingestion pipeline and must be investigated layer by layer.
 
-Bài học này thuộc chương **Xử lý sự cố** của module DEVOPS_BACKSTAGE. Module hướng dẫn xây dựng developer portal với Backstage, kết hợp Software Catalog, metadata sở hữu, Software Templates và TechDocs thành trải nghiệm tự phục vụ; đồng thời thực hành phát triển plugin, tích hợp công cụ DevOps, quản lý danh tính và triển khai portal an toàn. Bài học tập trung điều tra entity không xuất hiện, processing lỗi hoặc nguồn bị trùng; xác định điểm hỏng từ location/provider đến parser, processor và relation; khôi phục nguồn metadata có thẩm quyền; và xác minh Catalog sau khi sửa.
+This lesson belongs to the **Troubleshooting** chapter of the DEVOPS_BACKSTAGE module. The module guides building a developer portal with Backstage, combining the Software Catalog, ownership metadata, Software Templates, and TechDocs into a self-service experience; while practicing plugin development, DevOps tool integration, identity management, and secure portal deployment. This lesson focuses on investigating missing entities, processing errors, or duplicate sources; pinpointing failures from locations/providers through parsers, processors, and relations; restoring the authoritative metadata source; and verifying the Catalog after fixes.
 
-## 1. Mục tiêu điều tra
+## 1. Investigation Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Mô tả luồng dữ liệu từ Catalog location/provider tới entity được hiển thị.
-2. Phân biệt entity không được ingest, entity có processing error và entity có relation chưa resolve.
-3. Điều tra lỗi YAML, schema, entity reference, quyền truy cập repository và discovery filter.
-4. Nhận diện nhiều nguồn khai báo cùng entity reference.
-5. Xác định nguồn sự thật và xử lý duplicate mà không tạo thêm entity giả.
-6. Điều tra entity stale/orphan và chu kỳ refresh.
-7. Dùng Backstage UI, Catalog API và backend logs để thu thập bằng chứng.
-8. Sửa metadata qua nguồn quản lý chính thức và xác minh kết quả.
-9. Bảo vệ Catalog ingestion khỏi nguồn không đáng tin và metadata chứa secret.
+1. Describe the data flow from Catalog location/provider to the displayed entity.
+2. Distinguish an un-ingested entity, an entity with processing errors, and an entity with unresolved relations.
+3. Investigate YAML, schema, entity reference, repository access permission, and discovery filter errors.
+4. Identify multiple sources declaring the same entity reference.
+5. Determine the source of truth and resolve duplicates without creating fake entities.
+6. Investigate stale/orphan entities and refresh cycles.
+7. Use the Backstage UI, Catalog API, and backend logs to collect evidence.
+8. Fix metadata through the officially managed source and verify results.
+9. Protect Catalog ingestion from untrusted sources and secret-bearing metadata.
 
-## 2. Bối cảnh: service vừa đăng ký nhưng không xuất hiện
+## 2. Context: Newly Registered Service Does Not Appear
 
-Đội Commerce vừa tạo repository Java Spring Boot có file catalog-info.yaml cho service order-service. Developer đăng ký repository qua Catalog Import và thấy thông báo hoàn tất. Tuy nhiên, khi tìm trong Catalog, entity không xuất hiện. Một đồng nghiệp khác lại nhìn thấy entity có owner Unknown, còn trang entity cũ vẫn trỏ tới repository đã archive.
+The Commerce team recently created a Java Spring Boot repository containing a `catalog-info.yaml` file for `order-service`. A developer registered the repository via Catalog Import and saw a completion message. However, searching the Catalog returns no entity. Meanwhile, another colleague sees an entity whose owner is `Unknown`, while an old entity page still points to an archived repository.
 
-Có thể tồn tại nhiều lỗi độc lập:
+Multiple independent issues may exist:
 
-- Repository URL không được Catalog backend truy cập.
-- File descriptor nằm sai branch hoặc sai path.
-- Catalog location đã được đăng ký nhưng parser không đọc được YAML.
-- Entity descriptor thiếu field bắt buộc hoặc dùng kind không hợp lệ.
-- Entity được tạo nhưng owner reference trỏ tới Group chưa tồn tại.
-- Hai repository cùng khai báo Component có cùng namespace/name.
-- Discovery provider tiếp tục phát hiện repository cũ.
-- Một entity bị orphan sau khi location nguồn bị xóa.
+- The repository URL is unreachable by the Catalog backend.
+- The descriptor file is on the wrong branch or wrong path.
+- The Catalog location was registered, yet the parser cannot read the YAML.
+- The entity descriptor lacks required fields or uses an invalid kind.
+- The entity was created, but its owner reference points to a non-existent Group.
+- Two repositories both declare a Component with the same namespace/name.
+- A discovery provider continues discovering an old repository.
+- An entity became orphaned after its source location was deleted.
 
-Thông báo Import thành công thường chỉ xác nhận một bước trong workflow. Cần kiểm tra entity đã được ingest, xử lý và lưu hay chưa.
+An Import success message often confirms only one step in the workflow. Verify whether the entity was actually ingested, processed, and stored.
 
-## 3. Hiểu luồng ingestion của Software Catalog
+## 3. Understanding the Software Catalog Ingestion Flow
 
-Một mô hình tổng quát:
+A general model:
 
 ~~~mermaid
 flowchart TD
@@ -54,179 +54,179 @@ flowchart TD
     F --> W["Conflict / stale / orphan"]
 ~~~
 
-Các thành phần chính:
+Key components:
 
-- **Source:** repository, URL, file hoặc hệ thống danh tính chứa metadata.
-- **Location:** chỉ dẫn để Catalog biết cần đọc descriptor ở đâu.
-- **Entity Provider:** thành phần đồng bộ entity từ nguồn bên ngoài như repository discovery hoặc directory.
-- **Parser/Reader:** lấy nội dung và phân tích descriptor.
-- **Validator:** kiểm tra cấu trúc và schema của entity.
-- **Processor:** chuẩn hóa entity, xử lý annotation và tạo relation từ reference.
-- **Catalog storage/stitching:** lưu entity và tổng hợp quan hệ/trạng thái.
-- **Catalog API/UI:** cung cấp entity cho portal.
+- **Source:** repository, URL, file, or identity system holding metadata.
+- **Location:** pointer telling the Catalog where to read a descriptor.
+- **Entity Provider:** component syncing entities from external sources like repository discovery or directories.
+- **Parser/Reader:** fetches content and parses the descriptor.
+- **Validator:** checks entity structure and schema.
+- **Processor:** normalizes entities, processes annotations, and emits relations from references.
+- **Catalog storage/stitching:** stores entities and aggregates relations/statuses.
+- **Catalog API/UI:** serves entities to the portal.
 
-Không phải mọi cấu hình đều dùng cùng một đường ingestion. Static location, Catalog Import và Entity Provider có cách quản lý nguồn khác nhau. Khi điều tra, xác định entity đến từ đường nào trước khi sửa.
+Not all setups use the exact same ingestion path. Static locations, Catalog Import, and Entity Providers manage sources differently. During investigation, identify which path the entity originates from before making edits.
 
-## 4. Phân biệt năm nhóm triệu chứng
+## 4. Distinguishing Five Symptom Categories
 
-| Triệu chứng | Dấu hiệu | Lớp cần điều tra |
+| Symptom | Indicator | Layer to Investigate |
 | --- | --- | --- |
-| Entity không xuất hiện | Không tìm thấy theo kind/name | Registration, provider discovery, source access, parse |
-| Processing error | Entity hoặc location có lỗi xử lý | YAML, schema, reader, processor, reference |
-| Relation thiếu | Entity tồn tại nhưng owner/API/dependency không liên kết | Entity reference và entity đích |
-| Duplicate/conflict | Nhiều nguồn khai báo cùng định danh | Source ownership, location/provider overlap |
-| Stale/orphan | Entity không cập nhật hoặc còn tồn tại sau khi nguồn biến mất | Refresh, provider reconciliation, orphan lifecycle |
+| Entity missing | Cannot find by kind/name | Registration, provider discovery, source access, parse |
+| Processing error | Entity or location shows processing errors | YAML, schema, reader, processor, reference |
+| Missing relations | Entity exists, yet owner/API/dependency fails to link | Entity references and target entities |
+| Duplicate/conflict | Multiple sources emit the same identifier | Source ownership, location/provider overlap |
+| Stale/orphan | Entity stops updating or persists after source disappears | Refresh, provider reconciliation, orphan lifecycle |
 
-Không dùng cùng một cách sửa cho cả năm nhóm. Ví dụ, thêm lại location sẽ không giải quyết duplicate nếu hai location vẫn cùng phát một entity reference.
+Do not apply the same fix to all five categories. For instance, re-adding a location will not fix a duplicate if two locations continue emitting the same entity reference.
 
-## 5. Xác định entity identity trước khi tìm duplicate
+## 5. Identify Entity Identity Before Searching for Duplicates
 
-Catalog định danh entity dựa trên tổ hợp:
+The Catalog identifies entities via the combination:
 
 ~~~text
 kind + namespace + metadata.name
 ~~~
 
-Ví dụ:
+Examples:
 
-| Entity reference | Định danh |
+| Entity Reference | Identity |
 | --- | --- |
-| component:default/order-service | Component, namespace default, name order-service |
-| component:commerce/order-service | Component, namespace commerce, name order-service |
-| resource:default/order-service | Resource, namespace default, name order-service |
+| `component:default/order-service` | Component, namespace `default`, name `order-service` |
+| `component:commerce/order-service` | Component, namespace `commerce`, name `order-service` |
+| `resource:default/order-service` | Resource, namespace `default`, name `order-service` |
 
-Ba entity trên không cùng một định danh vì kind hoặc namespace khác nhau. Ngược lại, hai descriptor cùng khai báo Component trong namespace default với name order-service sẽ cùng trỏ tới một entity identity dù repository hoặc URL khác nhau.
+The three entities above do not share an identity because their kind or namespace differs. Conversely, two descriptors both declaring a Component in namespace `default` named `order-service` refer to the exact same entity identity regardless of differing repositories or URLs.
 
-### Kiểm tra identity
+### Verify Identity
 
-1. Xác nhận kind.
-2. Xác nhận namespace; nếu không khai báo, kiểm tra namespace mặc định.
-3. Xác nhận metadata.name.
-4. Chuẩn hóa entity reference theo định dạng Catalog.
-5. Tìm mọi location/provider có thể phát identity đó.
+1. Confirm `kind`.
+2. Confirm `namespace`; if omitted, verify the default namespace.
+3. Confirm `metadata.name`.
+4. Normalize the entity reference per Catalog format.
+5. Find all locations/providers capable of emitting that identity.
 
-Đừng đổi namespace hoặc name chỉ để hết cảnh báo duplicate. Việc đổi identity có thể làm hỏng link, relation, template output, TechDocs association hoặc tham chiếu từ service khác.
+Do not change `namespace` or `name` merely to silence duplicate warnings. Changing identity can break links, relations, template outputs, TechDocs associations, or references from other services.
 
-## 6. Entity không xuất hiện: kiểm tra theo thứ tự
+## 6. Entity Missing: Check in Order
 
-### Bước 1 — Xác nhận nguồn đăng ký
+### Step 1 — Confirm Registration Source
 
-Hỏi:
+Ask:
 
-- Entity được đăng ký qua Catalog Import, static location hay discovery provider?
-- Repository hoặc URL nào là nguồn?
-- Branch/ref nào được đọc?
-- Descriptor nằm ở path nào?
-- Location có còn tồn tại trong cấu hình/provider không?
-- Có bị xóa hoặc bị policy từ chối không?
+- Was the entity registered via Catalog Import, static location, or discovery provider?
+- Which repository or URL is the source?
+- Which branch/ref is being read?
+- At which path does the descriptor live?
+- Does the location still exist in config/provider?
+- Was it deleted or rejected by policy?
 
-Lưu lại URL nguồn, thời điểm đăng ký và identity của người thực hiện.
+Record the source URL, registration time, and actor identity.
 
-### Bước 2 — Kiểm tra nguồn có thể truy cập
+### Step 2 — Check Source Accessibility
 
-Catalog backend là thành phần đọc repository, không phải browser của người dùng. Developer có thể mở repository private trong trình duyệt nhưng backend vẫn không có credential.
+The Catalog backend reads the repository—not the user's browser. A developer may view a private repository in their browser while the backend still lacks credentials.
 
-Kiểm tra:
+Check:
 
-- DNS và TLS từ network của Backstage backend.
-- Repository private/public và quyền đọc.
-- Credential/integration được cấu hình cho backend.
-- URL đúng định dạng và trỏ tới nội dung thô mà reader hỗ trợ.
-- Branch/ref và path đúng chữ hoa/chữ thường.
-- Rate limit hoặc API quota của Git provider.
-- Proxy/firewall/egress policy.
+- DNS and TLS from the Backstage backend's network.
+- Repository visibility (private/public) and read permissions.
+- Credentials/integrations configured for the backend.
+- URL formatting and whether it points to raw content supported by the reader.
+- Case sensitivity of branch/ref and path.
+- Git provider rate limits or API quotas.
+- Proxy/firewall/egress policies.
 
-Không gửi token cá nhân qua chat hoặc đưa token vào URL. Dùng integration credential hoặc secret store của backend theo policy.
+Never send personal tokens over chat or embed tokens in URLs. Use backend integration credentials or secret stores per policy.
 
-### Bước 3 — Xác minh file descriptor
+### Step 3 — Verify Descriptor File
 
-Kiểm tra:
+Check:
 
-- Tên file đúng với discovery convention nếu provider yêu cầu.
-- File nằm trong branch/path đã đăng ký.
-- Nội dung là YAML hợp lệ.
-- Có một entity descriptor đúng cấu trúc.
-- File không rỗng hoặc bị merge conflict.
-- Encoding là UTF-8 và không có ký tự bất thường ở đầu file.
+- Filename matches discovery conventions if required by the provider.
+- File resides on the registered branch/path.
+- Content is valid YAML.
+- Contains a well-formed entity descriptor.
+- File is not empty and free of merge conflicts.
+- Encoding is UTF-8 without stray characters at the start of the file.
 
-### Bước 4 — Kiểm tra Catalog processing
+### Step 4 — Check Catalog Processing
 
-Mở Catalog UI và xem trạng thái processing/location. Kiểm tra backend logs theo timestamp, location URL, entity reference hoặc request/correlation ID. Phân biệt lỗi đọc source, parse YAML, validation schema và processor.
+Open the Catalog UI and inspect processing/location status. Check backend logs by timestamp, location URL, entity reference, or request/correlation ID. Distinguish source read, YAML parse, schema validation, and processor errors.
 
-### Bước 5 — Refresh và xác minh
+### Step 5 — Refresh and Verify
 
-Sau khi sửa nguồn, yêu cầu refresh theo cơ chế được portal cho phép hoặc chờ provider poll/reconciliation. Sau đó xác minh qua Catalog API và UI. Không kết luận chỉ dựa trên việc file trong Git đã đổi.
+After fixing the source, trigger a refresh using a portal-permitted mechanism or wait for provider polling/reconciliation. Then verify via the Catalog API and UI. Never conclude based solely on the file changing in Git.
 
-## 7. Lỗi repository URL và private source
+## 7. Repository URL and Private Source Errors
 
-Một URL có thể mở được trong browser nhưng backend không thể đọc do:
+A URL may open in a browser yet remain unreadable by the backend because:
 
-- Browser dùng session đăng nhập cá nhân.
-- Repository yêu cầu token nhưng backend chưa có integration.
-- URL là trang HTML thay vì raw descriptor.
-- Git provider redirect sang login hoặc URL mới.
-- Backend egress bị chặn.
-- TLS certificate chain không được trust.
-- URL trỏ tới branch/tag đã bị xóa.
-- Provider discovery chỉ quét một số organization/project.
+- The browser uses a personal login session.
+- The repository requires a token while the backend lacks an integration.
+- The URL is an HTML page rather than a raw descriptor.
+- The Git provider redirects to a login page or new URL.
+- Backend egress is blocked.
+- The TLS certificate chain is untrusted.
+- The URL points to a deleted branch/tag.
+- The discovery provider scans only selected organizations/projects.
 
-### Phân biệt lỗi 401, 403 và 404
+### Distinguishing 401, 403, and 404
 
-| Tình trạng | Ý nghĩa thường gặp | Hướng kiểm tra |
+| Status | Common Meaning | Where to Check |
 | --- | --- | --- |
-| 401 Unauthorized | Thiếu hoặc credential không hợp lệ | Backend integration, token expiry, auth flow |
-| 403 Forbidden | Đã nhận diện nhưng không đủ quyền hoặc bị policy chặn | Repository permission, org policy, API scope |
-| 404 Not Found | Sai path/ref hoặc provider che giấu repository không được phép đọc | Repo slug, branch, file path, access |
-| 429 Too Many Requests | Bị rate limit | Poll frequency, provider quota, backoff |
-| 5xx | Git provider/proxy/backend gặp lỗi | Provider status, network, retry và logs |
+| 401 Unauthorized | Missing or invalid credential | Backend integration, token expiry, auth flow |
+| 403 Forbidden | Authenticated, but insufficient permission or policy-blocked | Repository permission, org policy, API scope |
+| 404 Not Found | Wrong path/ref, or provider hides unreadable private repo | Repo slug, branch, file path, access |
+| 429 Too Many Requests | Rate-limited | Poll frequency, provider quota, backoff |
+| 5xx | Git provider/proxy/backend failure | Provider status, network, retries, and logs |
 
-Status code là tín hiệu, không phải kết luận cuối cùng. Một số Git provider trả 404 cho tài nguyên private mà caller không được phép xem.
+Status codes are signals, not final conclusions. Some Git providers return 404 for private resources the caller is unauthorized to view.
 
-### Checklist nguồn private
+### Private Source Checklist
 
-- [ ] Backstage backend có integration đúng host.
-- [ ] Credential thuộc service identity được quản lý.
-- [ ] Credential chỉ có quyền đọc repository cần thiết.
-- [ ] URL target không chứa token hoặc password.
-- [ ] Backend có network route tới Git provider.
-- [ ] Branch và path được provider hỗ trợ.
-- [ ] Rate limit và retry policy được quan sát.
-- [ ] Audit log ghi được hoạt động đọc source.
+- [ ] Backstage backend has an integration for the right host.
+- [ ] Credential belongs to a managed service identity.
+- [ ] Credential holds read access only to needed repositories.
+- [ ] Target URL contains no tokens or passwords.
+- [ ] Backend has network connectivity to the Git provider.
+- [ ] Branch and path are supported by the provider.
+- [ ] Rate limits and retry policies are respected.
+- [ ] Audit logs record source read activity.
 
-## 8. Lỗi YAML và entity schema
+## 8. YAML and Entity Schema Errors
 
-Một file YAML hợp lệ về cú pháp chưa chắc là một entity hợp lệ theo Catalog schema.
+A syntactically valid YAML file is not necessarily a valid entity per the Catalog schema.
 
-Ví dụ descriptor Component tối thiểu:
+Example minimal Component descriptor:
 
 ~~~yaml
 apiVersion: backstage.io/v1alpha1
 kind: Component
 metadata:
   name: order-service
-  description: Spring Boot service xử lý đơn hàng
+  description: Spring Boot service handling orders
 spec:
   type: service
   lifecycle: production
   owner: group:default/team-commerce
 ~~~
 
-Các lỗi thường gặp:
+Common mistakes:
 
-- Thiếu apiVersion hoặc dùng API version không được hỗ trợ.
-- kind sai chính tả hoặc không đúng entity kind.
-- metadata.name không tuân thủ quy tắc định danh.
-- spec bị thiếu hoặc sai kiểu dữ liệu.
-- owner là chuỗi tự do thay vì entity reference.
-- providesApis/dependsOn dùng scalar khi schema yêu cầu array.
-- YAML indentation sai.
-- Dùng tab thay spaces.
-- Giá trị có dấu hai chấm hoặc ký tự đặc biệt nhưng không quote đúng.
-- Copy nhiều descriptor vào một file nhưng cấu trúc không đúng.
+- Missing `apiVersion` or using an unsupported API version.
+- Misspelled `kind` or invalid entity kind.
+- `metadata.name` violates naming rules.
+- Missing `spec` or wrong field data types.
+- `owner` is a free-form string instead of an entity reference.
+- `providesApis`/`dependsOn` given a scalar when schema requires an array.
+- Wrong YAML indentation.
+- Using tabs instead of spaces.
+- Values containing colons or special characters left unquoted.
+- Pasting multiple descriptors into one file improperly.
 
-### Ví dụ lỗi indentation
+### Indentation Error Example
 
-Sai:
+Incorrect:
 
 ~~~yaml
 spec:
@@ -234,7 +234,7 @@ type: service
   lifecycle: production
 ~~~
 
-Đúng:
+Correct:
 
 ~~~yaml
 spec:
@@ -242,21 +242,21 @@ spec:
   lifecycle: production
 ~~~
 
-### Kiểm tra trước khi đăng ký
+### Pre-Registration Checks
 
-- Dùng YAML parser/validator trong CI hoặc editor.
-- Kiểm tra schema của entity kind.
-- Kiểm tra field bắt buộc và kiểu dữ liệu.
-- Kiểm tra entity reference với Catalog hiện có.
-- Review thay đổi metadata cùng pull request.
+- Run YAML parsers/validators in CI or your editor.
+- Check the schema for the entity kind.
+- Check required fields and data types.
+- Cross-check entity references against the existing Catalog.
+- Review metadata changes in pull requests.
 
-Không tự thêm field lạ để né schema error. Đối chiếu với entity model và phiên bản Backstage mà portal đang chạy.
+Do not invent unfamiliar fields to bypass schema errors. Match the entity model and Backstage version your portal runs.
 
-## 9. Lỗi entity reference và relation không resolve
+## 9. Unresolved Entity References and Relations
 
-Entity có thể xuất hiện bình thường nhưng relation owner, system hoặc dependency không được tạo vì reference sai hoặc entity đích chưa có.
+An entity may appear normally, yet owner, system, or dependency relations fail to materialize because references are wrong or target entities do not exist yet.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 apiVersion: backstage.io/v1alpha1
@@ -274,64 +274,64 @@ spec:
     - resource:default/orders-db
 ~~~
 
-Các reference trên chỉ tạo relation mong muốn khi entity đích tương ứng tồn tại và được Catalog xử lý.
+These references create the intended relations only if the corresponding target entities exist and are processed by the Catalog.
 
-### Kiểm tra owner
+### Verify Owner
 
-1. Mở Group reference.
-2. Xác nhận kind là Group, namespace và name đúng.
-3. Kiểm tra directory provider có đồng bộ Group đó không.
-4. Kiểm tra Group không bị disable/removed theo nguồn.
-5. Xác nhận owner relation trên Component.
+1. Inspect the Group reference.
+2. Confirm `kind` is `Group`, and namespace/name are accurate.
+3. Check whether the directory provider syncs that Group.
+4. Check that the Group was not disabled/removed at the source.
+5. Confirm the `owner` relation on the Component.
 
-### Kiểm tra System/API/Resource
+### Verify System/API/Resource
 
-- System reference phải trỏ tới System entity.
-- providesApis phải trỏ tới API entity.
-- dependsOn phải dùng đúng kind của entity đích.
-- consumesApis chỉ dùng khi Component thực sự tiêu thụ API.
-- Namespace phải khớp; không tự giả định mọi entity đều nằm ở default.
+- `system` reference must point to a `System` entity.
+- `providesApis` must point to `API` entities.
+- `dependsOn` must specify the exact kind of the target entity.
+- `consumesApis` is used only when the Component actually consumes the API.
+- Namespaces must match; never assume all entities live in `default`.
 
-Một relation thiếu không nhất thiết có nghĩa toàn bộ entity bị invalid. Kiểm tra entity processing status riêng với relation graph.
+A missing relation does not necessarily mean the entire entity is invalid. Inspect entity processing status separately from the relation graph.
 
-## 10. Entity xuất hiện nhưng có processing error
+## 10. Entity Appears with Processing Errors
 
-Processing error có thể phát sinh ở nhiều giai đoạn:
+Processing errors can arise at multiple stages:
 
-| Giai đoạn | Ví dụ lỗi | Bằng chứng cần xem |
+| Stage | Example Error | Evidence to Inspect |
 | --- | --- | --- |
 | Read source | URL timeout, 401, TLS error | Backend logs, source URL, integration |
-| Parse | YAML syntax error, unsupported document | Parser error và file line |
-| Validate | Schema thiếu field hoặc sai type | Validation message và entity kind |
-| Process | Annotation/processor không xử lý được | Processor name, error stack, plugin config |
-| Resolve reference | Entity đích không tồn tại hoặc sai kind | Entity reference và Catalog search |
-| Stitch/store | Conflict, ownership hoặc storage issue | Entity status, provider logs, backend database health |
+| Parse | YAML syntax error, unsupported document | Parser error and line number |
+| Validate | Missing schema field or wrong type | Validation message and entity kind |
+| Process | Annotation/processor cannot handle input | Processor name, error stack, plugin config |
+| Resolve reference | Target entity missing or wrong kind | Entity reference and Catalog search |
+| Stitch/store | Conflict, ownership, or storage error | Entity status, provider logs, backend DB health |
 
-### Quy tắc điều tra
+### Investigation Rules
 
-1. Ghi nguyên văn processing error và timestamp.
-2. Xác định entity reference/location liên quan.
-3. Tìm lỗi đầu tiên trong chuỗi logs; lỗi sau có thể chỉ là hệ quả.
-4. Xác định processor/plugin nào tạo lỗi.
-5. Kiểm tra cấu hình và phiên bản plugin tương ứng.
-6. Tạo bản sửa nhỏ trong nguồn metadata.
-7. Refresh/reconcile rồi xác minh lại.
+1. Record the verbatim processing error and timestamp.
+2. Identify the related entity reference/location.
+3. Find the first error in the log chain; subsequent errors may be cascading consequences.
+4. Identify which processor/plugin emitted the error.
+5. Inspect the corresponding plugin configuration and version.
+6. Apply a minimal fix in the metadata source.
+7. Refresh/reconcile and re-verify.
 
-Không xóa entity rồi đăng ký lại ngay khi gặp processing error. Làm vậy có thể che mất bằng chứng và gây thêm location hoặc duplicate.
+Do not delete an entity and re-register it immediately upon seeing a processing error. Doing so can destroy evidence and create extra locations or duplicates.
 
-## 11. Duplicate entity: nguyên nhân và dấu hiệu
+## 11. Duplicate Entities: Causes and Indicators
 
-Duplicate thường xuất hiện khi nhiều location/provider phát cùng entity identity. Ví dụ:
+Duplicates typically arise when multiple locations/providers emit the same entity identity. Examples:
 
-- Developer đăng ký repository trực tiếp qua Catalog Import.
-- Platform team đồng thời khai báo URL đó trong static locations.
-- GitHub discovery provider cũng quét repository và phát hiện catalog-info.yaml.
-- Một repository catalog copy descriptor của repository ứng dụng.
-- Fork hoặc archived repository vẫn chứa descriptor cùng name/namespace.
+- A developer registers a repository directly via Catalog Import.
+- The platform team simultaneously lists that URL in static locations.
+- A GitHub discovery provider also scans the repository and discovers `catalog-info.yaml`.
+- A centralized catalog repository copies an application repository's descriptor.
+- A fork or archived repository still holds a descriptor with the same name/namespace.
 
-### Ví dụ
+### Example
 
-Repository ứng dụng:
+Application repository:
 
 ~~~yaml
 apiVersion: backstage.io/v1alpha1
@@ -345,203 +345,203 @@ spec:
   owner: group:default/team-commerce
 ~~~
 
-Repository catalog khác lại khai báo một Component cùng identity nhưng owner và metadata khác. Hai nguồn có thể tạo conflict hoặc kết quả không xác định theo cách cấu hình/provider/version của Catalog.
+Another catalog repository declares a Component with the same identity but a different owner and metadata. The two sources can produce conflicts or indeterminate results depending on Catalog configuration/providers/version.
 
-### Dấu hiệu cần kiểm tra
+### Indicators to Check
 
-- Entity status báo conflict hoặc processing issue.
-- Entity metadata có managed-by location/origin annotations khác nhau.
-- Cùng entity reference xuất hiện trong nhiều nguồn đăng ký.
-- Entity liên tục đổi metadata sau refresh.
-- Owner/description/repository link không nhất quán.
-- Xóa một location nhưng entity vẫn được nguồn khác phát lại.
+- Entity status reports conflict or processing issues.
+- Entity metadata carries differing `managed-by` location/origin annotations.
+- The same entity reference appears across multiple registration sources.
+- Entity metadata keeps flipping after refreshes.
+- Owner/description/repository links are inconsistent.
+- Deleting one location still leaves the entity re-emitted by another source.
 
-Các annotation managed-by có thể do Catalog tự quản lý. Dùng chúng làm manh mối truy vết nguồn; không chỉnh tay hoặc copy vào descriptor như cách ép Catalog chọn một nguồn.
+`managed-by` annotations may be managed automatically by the Catalog. Use them as clues to trace the source; do not edit or copy them into descriptors manually to force the Catalog to pick a source.
 
-## 12. Quy trình giải quyết duplicate an toàn
+## 12. Safe Duplicate Resolution Procedure
 
-1. Xác định entity identity chính xác: kind, namespace, name.
-2. Liệt kê tất cả location/provider có thể phát identity đó.
-3. So sánh nội dung descriptor, owner, source repository và lifecycle.
-4. Xác định nguồn sự thật được tổ chức công nhận.
-5. Chọn một đường quản lý entity nhất quán.
-6. Loại bỏ đăng ký trùng hoặc điều chỉnh provider scope bằng thay đổi được review.
-7. Nếu thực sự là hai thành phần độc lập, xác định identity riêng có ý nghĩa và cập nhật references.
+1. Determine exact entity identity: kind, namespace, name.
+2. List every location/provider capable of emitting that identity.
+3. Compare descriptor contents, owner, source repository, and lifecycle.
+4. Identify the organizationally recognized source of truth.
+5. Choose a single consistent management path for the entity.
+6. Remove duplicate registrations or narrow provider scope via a reviewed change.
+7. If they are truly two distinct components, assign meaningful separate identities and update references.
 8. Refresh/reconcile.
-9. Xác minh entity, owner, relations và source annotations.
-10. Theo dõi thêm một chu kỳ refresh để bảo đảm duplicate không quay lại.
+9. Verify entity, owner, relations, and source annotations.
+10. Monitor an additional refresh cycle to confirm the duplicate does not return.
 
-### Chọn nguồn sự thật
+### Choosing the Source of Truth
 
-Nguồn authoritative có thể là:
+The authoritative source can be:
 
-- Repository của service chứa catalog-info.yaml.
-- Repository catalog do platform team quản lý.
-- Directory/provider đồng bộ Group và User.
-- Discovery provider có quy tắc ownership rõ.
+- The service repository containing `catalog-info.yaml`.
+- A centralized catalog repository managed by the platform team.
+- A directory/provider syncing Groups and Users.
+- A discovery provider with clear ownership rules.
 
-Không có quy tắc bắt buộc mọi tổ chức phải dùng một loại source. Điều quan trọng là mỗi entity có owner nguồn rõ ràng và không bị nhiều cơ chế cùng quản lý.
+No universal rule forces every organization to pick one source type. What matters is that each entity has a clear source owner and is not concurrently managed by overlapping mechanisms.
 
-### Khi nào đổi entity name hoặc namespace?
+### When to Rename an Entity or Namespace
 
-Chỉ đổi khi mô hình tổ chức hoặc ranh giới phần mềm thực sự thay đổi, không phải để né duplicate. Trước khi đổi:
+Rename only when the organizational model or software boundary genuinely changes—never to dodge a duplicate. Before renaming:
 
-- Liệt kê entity references đang trỏ tới identity cũ.
-- Cập nhật Component, API, Resource và System liên quan.
-- Kiểm tra link từ TechDocs, template và plugin.
-- Xác định redirect/migration hoặc thời gian duy trì entity cũ nếu cần.
-- Thông báo owner và người dùng portal.
+- List entity references pointing to the old identity.
+- Update related Components, APIs, Resources, and Systems.
+- Check links from TechDocs, templates, and plugins.
+- Plan redirects/migrations or an overlap window if needed.
+- Notify owners and portal users.
 
-## 13. Static location, Catalog Import và discovery provider
+## 13. Static Locations, Catalog Import, and Discovery Providers
 
-Ba cách đưa metadata vào Catalog có lifecycle khác nhau.
+The three ways of feeding metadata into the Catalog have distinct lifecycles.
 
-### Static catalog location
+### Static Catalog Location
 
-Location được khai báo trong cấu hình backend. Ưu điểm là platform team kiểm soát nguồn; nhược điểm là thay đổi cấu hình có thể cần deploy backend và dễ bị trùng nếu đồng thời bật discovery.
+Locations are declared in backend config. Pros: the platform team controls the source; cons: config changes may require backend redeploys and easily collide if discovery is enabled concurrently.
 
-Kiểm tra:
+Check:
 
 - Location target.
 - URL type/reader support.
-- Backend credential.
-- Config environment thực tế.
-- Có cùng target ở nhiều config file/overlay không.
-- Thời điểm backend load config.
+- Backend credentials.
+- Actual config environment.
+- Whether the same target appears across multiple config files/overlays.
+- When the backend loads configuration.
 
 ### Catalog Import
 
-Developer đăng ký descriptor qua giao diện. Cần kiểm tra:
+Developers register descriptors through the UI. Check:
 
-- User có quyền register location không.
-- Target URL có nằm trong allowed hosts/policy không.
-- URL trỏ đúng file descriptor.
-- Location được lưu và gắn với entity nào.
-- Có location cũ hoặc đăng ký lặp không.
+- Whether the user is authorized to register locations.
+- Whether the target URL is in allowed hosts/policies.
+- Whether the URL points to the exact descriptor file.
+- Which location was saved and attached to which entity.
+- Whether stale locations or duplicate registrations exist.
 
-Catalog Import không nên trở thành cơ chế bỏ qua review ownership hoặc security policy.
+Catalog Import should never become a bypass around ownership review or security policy.
 
-### Discovery provider
+### Discovery Provider
 
-Provider quét repository theo organization/project, branch và path đã cấu hình. Kiểm tra:
+Providers scan repositories based on configured organizations/projects, branches, and paths. Check:
 
 - Organization/project scope.
 - Repository allowlist/denylist.
-- Branch mặc định.
-- File pattern và path.
-- Repository visibility và permission.
+- Default branch.
+- File patterns and paths.
+- Repository visibility and permissions.
 - Polling/webhook status.
-- Pagination/rate limit.
-- Provider reconciliation và cách xử lý repository bị archive.
+- Pagination/rate limits.
+- Provider reconciliation and how archived repositories are handled.
 
-Nếu một repository bị phát hiện bởi cả discovery và import thủ công, cần thống nhất một đường quản lý.
+If a repository is picked up by both discovery and manual import, consolidate onto a single management path.
 
-## 14. Entity Provider và nguồn dữ liệu bên ngoài
+## 14. Entity Providers and External Data Sources
 
-Một số Catalog entity được phát từ provider thay vì location thủ công, ví dụ:
+Some Catalog entities are emitted by providers rather than manual locations, such as:
 
 - GitHub/GitLab repository discovery.
-- LDAP hoặc identity directory.
-- Kubernetes inventory.
-- Cloud resource inventory.
-- Hệ thống service registry.
+- LDAP or identity directories.
+- Kubernetes inventories.
+- Cloud resource inventories.
+- Service registry systems.
 
-Khi entity không xuất hiện:
+When an entity is missing:
 
-1. Xác nhận provider đã được đăng ký trong backend.
-2. Kiểm tra provider có chạy/được schedule không.
-3. Kiểm tra credential và scope.
-4. Kiểm tra filter, pagination và API quota.
-5. Xem provider logs và số entity đã emit.
-6. Kiểm tra provider có phát entity đúng kind/namespace/name không.
-7. Kiểm tra reconciliation có xóa entity không còn trong nguồn theo policy.
+1. Confirm the provider is registered in the backend.
+2. Check whether the provider is running/scheduled.
+3. Check credentials and scopes.
+4. Check filters, pagination, and API quotas.
+5. Inspect provider logs and emitted entity counts.
+6. Verify the provider emits entities with the right kind/namespace/name.
+7. Check whether reconciliation deletes entities absent from the source per policy.
 
-Không sửa descriptor tĩnh nếu entity thực tế do provider quản lý. Cần sửa nguồn dữ liệu hoặc provider config.
+Never edit a static descriptor if the entity is actually provider-managed. Fix the source data or provider config instead.
 
-## 15. Entity stale và orphan
+## 15. Stale and Orphan Entities
 
-Entity stale là metadata không còn phản ánh nguồn hiện tại. Entity orphan thường là entity không còn được quản lý bởi location/provider hoặc không còn được tham chiếu theo cơ chế Catalog của phiên bản đang chạy.
+A stale entity has metadata no longer reflecting its current source. An orphan entity is typically one no longer managed by any location/provider or no longer referenced according to the active Catalog version's mechanics.
 
-Triệu chứng:
+Symptoms:
 
-- Repository đã archive nhưng Component vẫn còn.
-- Owner đã đổi nhưng Catalog hiển thị owner cũ.
-- API definition không cập nhật sau release.
-- Resource đã retire nhưng vẫn xuất hiện trong dependency graph.
-- Location bị xóa nhưng entity chưa biến mất.
+- Repository was archived, yet the Component remains.
+- Owner changed, yet Catalog displays the old owner.
+- API definition did not update after release.
+- Retired resource still appears in the dependency graph.
+- Location was removed, yet the entity has not disappeared.
 
-### Kiểm tra lifecycle
+### Inspect Lifecycle
 
-- Entity đến từ static location hay provider?
-- Nguồn còn tồn tại và có quyền đọc không?
-- Provider có reconciliation/removal semantics nào?
-- Có entity khác còn tham chiếu tới nó không?
-- Có policy giữ entity retired để tra cứu không?
-- Có cache hoặc refresh delay không?
+- Did the entity come from a static location or a provider?
+- Does the source still exist and remain readable?
+- What reconciliation/removal semantics does the provider implement?
+- Do other entities still reference it?
+- Is there a policy retaining retired entities for lookup?
+- Is there caching or refresh delay?
 
-Không xóa entity chỉ vì repository bị archive. Có thể cần đánh dấu lifecycle phù hợp, chuyển ownership hoặc giữ metadata lịch sử theo policy.
+Do not delete an entity solely because a repository was archived. You may need to mark an appropriate lifecycle, transfer ownership, or retain historical metadata per policy.
 
-### Xử lý stale entity
+### Handling Stale Entities
 
-1. So sánh Catalog metadata với nguồn authoritative.
-2. Xác định entity còn được sử dụng hay không.
-3. Cập nhật descriptor hoặc provider source.
-4. Nếu retire, cập nhật lifecycle/ownership và quan hệ phụ thuộc.
-5. Thực hiện removal theo quy trình được phép.
-6. Kiểm tra entity references còn trỏ tới identity đã xóa không.
+1. Compare Catalog metadata with the authoritative source.
+2. Determine whether the entity is still in use.
+3. Update the descriptor or provider source.
+4. If retiring, update lifecycle/ownership and dependent relations.
+5. Execute removal via authorized procedures.
+6. Check whether any entity references still point to the deleted identity.
 
-## 16. Catalog API hỗ trợ điều tra
+## 16. Using the Catalog API for Investigation
 
-Catalog REST API hữu ích để xác nhận entity theo identity, thay vì chỉ dựa vào kết quả tìm kiếm UI.
+The Catalog REST API helps confirm entities by exact identity instead of relying solely on UI search results.
 
-Ví dụ lấy Component:
+Example fetching a Component:
 
 ~~~bash
 curl -sS \
   http://localhost:7007/api/catalog/entities/by-name/component/default/order-service
 ~~~
 
-Tìm entity theo kind:
+Filter entities by kind:
 
 ~~~bash
 curl -sS \
   'http://localhost:7007/api/catalog/entities?filter=kind=component'
 ~~~
 
-Tìm Group owner:
+Look up an owner Group:
 
 ~~~bash
 curl -sS \
   http://localhost:7007/api/catalog/entities/by-name/group/default/team-commerce
 ~~~
 
-Các endpoint trên minh họa instance local. API query/filter và authentication có thể thay đổi theo phiên bản/cấu hình Backstage. Tham chiếu API documentation của đúng bản đang chạy khi dùng trong automation.
+These endpoints illustrate a local instance. API queries/filters and authentication may vary by Backstage version/config. Refer to documentation for your exact running version when automating.
 
-### Kiểm tra entity response
+### Inspecting Entity Responses
 
-Quan sát:
+Observe:
 
-- kind.
-- metadata.name và namespace.
-- metadata.annotations.
-- spec.owner/system/providesApis/dependsOn.
-- relations được Catalog suy ra.
-- status/processing information nếu API trả về.
-- source/managed-by metadata.
+- `kind`.
+- `metadata.name` and `namespace`.
+- `metadata.annotations`.
+- `spec.owner`/`system`/`providesApis`/`dependsOn`.
+- Relations inferred by the Catalog.
+- Status/processing information if returned by the API.
+- Source/`managed-by` metadata.
 
-Nếu API trả 404, xác minh lại identity và nguồn ingestion. Nếu API trả entity nhưng UI không hiển thị, kiểm tra filter, permission, entity kind hoặc frontend query.
+If the API returns 404, re-verify identity and ingestion source. If the API returns the entity while the UI hides it, check filters, permissions, entity kind, or frontend queries.
 
-### Dùng query có kiểm soát
+### Use Scoped Queries
 
-Không export toàn bộ Catalog nếu chỉ cần điều tra một entity. Dùng filter theo kind, namespace hoặc metadata phù hợp; hạn chế dữ liệu nhạy cảm và tuân thủ quyền truy cập.
+Do not dump the entire Catalog just to inspect a single entity. Filter appropriately by kind, namespace, or metadata; limit sensitive exposure and respect access permissions.
 
-## 17. Backend logs và correlation
+## 17. Backend Logs and Correlation
 
-Khi điều tra lỗi processing, backend logs thường cung cấp thông tin mà UI không hiển thị đầy đủ.
+When investigating processing failures, backend logs often reveal details omitted from the UI.
 
-Tìm theo:
+Search by:
 
-- Thời điểm import/refresh.
+- Import/refresh timestamp.
 - Location URL.
 - Entity reference.
 - Provider name.
@@ -549,7 +549,7 @@ Tìm theo:
 - Error class/message.
 - Request/correlation ID.
 
-### Ví dụ log giả định
+### Hypothetical Log Example
 
 ~~~text
 catalog processing failed
@@ -559,286 +559,286 @@ stage=parse
 error=YAML mapping values are not allowed in this context
 ~~~
 
-Log này hướng tới lỗi YAML parser. Nếu stage là read, kiểm tra URL/credential/network. Nếu stage là processor, xác định plugin processor và input metadata. Không chỉ tìm chuỗi order-service vì có thể có nhiều entity cùng tên ở namespace khác.
+This log points to a YAML parser error. If `stage` is `read`, check URL/credentials/network. If `stage` is `processor`, identify the processor plugin and input metadata. Do not search solely for the string `order-service`, as multiple entities may share that name across different namespaces.
 
-### Bảo vệ log
+### Securing Logs
 
-- Không log access token, private key hoặc credential.
-- Redact header Authorization và query secret.
-- Hạn chế quyền đọc log backend.
-- Giữ timestamp/timezone và correlation ID.
-- Tuân thủ retention của tổ chức.
+- Never log access tokens, private keys, or credentials.
+- Redact `Authorization` headers and query secrets.
+- Restrict access to backend logs.
+- Preserve timestamps/timezones and correlation IDs.
+- Comply with organizational retention policies.
 
-## 18. Security khi ingest metadata
+## 18. Security During Metadata Ingestion
 
-Catalog ingestion là một trust boundary: backend đọc nội dung từ repository hoặc URL và có thể hiển thị metadata cho nhiều người dùng portal.
+Catalog ingestion is a trust boundary: the backend reads content from repositories or URLs and may display metadata to many portal users.
 
-Rủi ro:
+Risks:
 
-- URL độc hại hoặc không được phép khiến backend truy cập mạng nội bộ.
-- Repository không đáng tin khai báo owner hoặc annotation gây hiểu nhầm.
-- Metadata vô tình chứa secret hoặc PII.
-- Discovery provider quét quá rộng.
-- Import permission cho phép user đăng ký nguồn tùy ý.
-- Backend credential có quyền rộng hơn cần thiết.
+- Malicious or unauthorized URLs causing the backend to probe internal networks.
+- Untrusted repositories declaring misleading owners or annotations.
+- Metadata inadvertently containing secrets or PII.
+- Discovery providers scanning too broadly.
+- Import permissions letting users register arbitrary sources.
+- Backend credentials holding broader access than necessary.
 
-### Kiểm soát đề xuất
+### Recommended Controls
 
-- Giới hạn allowed locations/hosts theo policy.
-- Dùng backend integration credential có least privilege.
-- Kiểm soát repository discovery scope.
-- Yêu cầu review descriptor và owner changes.
-- Không đưa secret vào catalog-info.yaml.
-- Audit thao tác register/refresh và thay đổi provider config.
-- Tách quyền đăng ký location khỏi quyền quản trị backend.
-- Theo dõi URL reader/egress để giảm SSRF risk.
-- Cập nhật Backstage và plugin theo quy trình patching.
+- Restrict allowed locations/hosts by policy.
+- Use least-privilege backend integration credentials.
+- Scope repository discovery tightly.
+- Require reviews for descriptor and owner changes.
+- Keep secrets out of `catalog-info.yaml`.
+- Audit location registration/refresh actions and provider config changes.
+- Separate location registration privileges from backend administration privileges.
+- Monitor URL readers/egress to mitigate SSRF risks.
+- Patch Backstage and plugins on a regular schedule.
 
-Không tin một owner reference chỉ vì metadata tự khai báo. Với workflow cấp quyền, xác minh owner/identity qua nguồn authoritative và permission policy riêng.
+Do not trust an owner reference solely because metadata asserts it. For access-granting workflows, verify ownership/identity through authoritative sources and dedicated permission policies.
 
-## 19. Sửa lỗi theo nguồn sự thật
+## 19. Fixing at the Source of Truth
 
-Trước khi sửa, xác định nơi dữ liệu được quản lý.
+Before making fixes, confirm where data is managed.
 
-| Nguồn | Sửa ở đâu | Tránh làm |
+| Source | Where to Fix | What to Avoid |
 | --- | --- | --- |
-| Repository descriptor | Pull request trong repo sở hữu | Chỉnh entity trực tiếp trong database Catalog |
-| Static locations | Config repository/deployment config | Thêm location thứ hai để ép refresh |
-| Discovery provider | Provider scope, credentials, filters | Tạo descriptor duplicate |
-| Identity directory | Directory/source of truth | Tạo Group/User giả trong repo ứng dụng |
-| API contract repository | Source contract và review | Chỉ sửa bản hiển thị trong Catalog |
-| Kubernetes/cloud provider | Runtime source/provider config | Sửa entity sinh tự động bằng tay |
+| Repository descriptor | Pull request in owning repo | Editing entity directly in Catalog database |
+| Static locations | Config repository/deployment config | Adding a second location to force refresh |
+| Discovery provider | Provider scope, credentials, filters | Creating duplicate descriptors |
+| Identity directory | Directory/source of truth | Creating fake Groups/Users in app repos |
+| API contract repository | Source contract with review | Editing only the rendered Catalog copy |
+| Kubernetes/cloud provider | Runtime source/provider config | Hand-editing auto-generated entities |
 
-Nếu entity được provider quản lý, manual edit có thể bị lần sync sau ghi đè. Ghi lại source, owner và remediation PR.
+If an entity is provider-managed, manual edits will be overwritten on the next sync. Record the source, owner, and remediation PR.
 
-## 20. Quy trình khắc phục entity không xuất hiện
+## 20. Missing Entity Remediation Procedure
 
-1. Xác nhận entity reference mong muốn.
-2. Xác định đường ingestion: location, import hay provider.
-3. Kiểm tra source URL, branch/path và quyền đọc từ backend.
-4. Xác minh descriptor tồn tại và YAML parse được.
-5. Kiểm tra schema của kind.
-6. Kiểm tra backend logs và processing stage.
-7. Khắc phục source hoặc provider config.
-8. Refresh/reconcile theo cơ chế của hệ thống.
-9. Query entity qua Catalog API.
-10. Xác minh UI, owner và relations.
-11. Ghi lại root cause và preventive action.
+1. Confirm the expected entity reference.
+2. Identify the ingestion path: location, import, or provider.
+3. Check source URL, branch/path, and backend read access.
+4. Verify the descriptor exists and parses as YAML.
+5. Validate the kind's schema.
+6. Inspect backend logs and processing stages.
+7. Fix the source or provider config.
+8. Refresh/reconcile per system mechanism.
+9. Query the entity via the Catalog API.
+10. Verify UI, owner, and relations.
+11. Document root cause and preventive actions.
 
-## 21. Quy trình khắc phục duplicate entity
+## 21. Duplicate Entity Remediation Procedure
 
-1. Chuẩn hóa kind, namespace và name để xác định identity.
-2. Tìm location/provider đang phát identity đó.
-3. So sánh descriptor và managed-by metadata.
-4. Xác định owner/source authoritative.
-5. Thống nhất một đường quản lý.
-6. Sửa source/config qua pull request hoặc change được review.
+1. Normalize `kind`, `namespace`, and `name` to establish identity.
+2. Locate all locations/providers emitting that identity.
+3. Compare descriptors and `managed-by` metadata.
+4. Identify the authoritative owner/source.
+5. Consolidate onto one management path.
+6. Update source/config via pull request or reviewed change.
 7. Refresh/reconcile.
-8. Kiểm tra conflict status và relation graph.
-9. Chờ thêm một chu kỳ provider refresh.
-10. Xác minh duplicate không xuất hiện lại.
+8. Inspect conflict status and the relation graph.
+9. Wait an extra provider refresh cycle.
+10. Verify the duplicate does not reappear.
 
-Nếu hai thành phần thực sự độc lập, tạo identity khác có ý nghĩa và cập nhật tất cả references. Không đổi name chỉ để che duplicate.
+If two components are genuinely independent, create distinct meaningful identities and update all references. Never rename merely to mask a duplicate.
 
-## 22. Tình huống thực hành A — Entity không xuất hiện sau Catalog Import
+## 22. Practice Scenario A — Entity Missing After Catalog Import
 
-**Bối cảnh:** Developer đăng ký repository order-service. UI báo location đã được tạo nhưng không tìm thấy Component.
+**Context:** A developer registers the `order-service` repository. UI reports the location was created, yet no Component is found.
 
-### Điều tra
+### Investigation
 
-1. Ghi lại location URL và thời điểm import.
-2. Xác minh branch là main và file nằm ở root repository.
-3. Kiểm tra backend integration có quyền đọc repository private.
-4. Kiểm tra Catalog location/processing status.
-5. Đọc backend log để phân biệt 401/403, 404, parse hoặc validation.
-6. Xác minh entity kind/name/namespace.
-7. Sửa source descriptor hoặc quyền đọc đúng nguyên nhân.
-8. Refresh và query entity bằng Catalog API.
+1. Record location URL and import timestamp.
+2. Verify the branch is `main` and the file sits at the repository root.
+3. Check whether the backend integration has read access to the private repository.
+4. Check Catalog location/processing status.
+5. Read backend logs to distinguish 401/403, 404, parse, or validation errors.
+6. Verify entity kind/name/namespace.
+7. Fix source descriptor or read permissions per root cause.
+8. Refresh and query the entity via the Catalog API.
 
-### Kết quả mong đợi
+### Expected Outcome
 
-- Location được đọc thành công.
-- Component xuất hiện với identity đúng.
-- Owner reference resolve.
-- Processing không còn lỗi.
-- Repository link trỏ đúng source.
+- Location is read cleanly.
+- Component appears with the right identity.
+- Owner reference resolves.
+- Processing errors are cleared.
+- Repository link points to the right source.
 
-## 23. Tình huống thực hành B — Owner Unknown và dependency thiếu
+## 23. Practice Scenario B — Owner Unknown and Missing Dependencies
 
-**Bối cảnh:** order-service xuất hiện nhưng Owner hiển thị Unknown, API và database không xuất hiện trong relation graph.
+**Context:** `order-service` appears, yet Owner shows `Unknown`, and its API and database are missing from the relation graph.
 
-### Điều tra
+### Investigation
 
-1. Đọc spec.owner, spec.system, providesApis và dependsOn.
-2. Kiểm tra entity reference có đúng kind/namespace/name không.
-3. Tìm Group, System, API và Resource tương ứng qua Catalog API.
-4. Kiểm tra Group có được identity provider đồng bộ không.
-5. Kiểm tra API/Resource descriptor đã được đăng ký chưa.
-6. Đối chiếu processing status và relation graph.
-7. Sửa reference hoặc đăng ký entity đích từ nguồn có thẩm quyền.
-8. Refresh và xác minh relation.
+1. Inspect `spec.owner`, `spec.system`, `providesApis`, and `dependsOn`.
+2. Check whether entity references use valid kind/namespace/name.
+3. Look up corresponding Group, System, API, and Resource via the Catalog API.
+4. Check whether the Group is synced by the identity provider.
+5. Check whether API/Resource descriptors are registered.
+6. Cross-check processing status and relation graph.
+7. Fix references or register target entities from authoritative sources.
+8. Refresh and verify relations.
 
-### Kết quả mong đợi
+### Expected Outcome
 
-- Owner là Group hợp lệ.
-- Component thuộc đúng System.
-- providesApi trỏ tới API entity thực tế.
-- dependsOn trỏ tới Resource tồn tại.
-- Không có reference giả để làm đẹp trang Catalog.
+- Owner is a valid Group.
+- Component belongs to the right System.
+- `providesApis` points to real API entities.
+- `dependsOn` points to existing Resources.
+- No fake references added merely to tidy up the Catalog page.
 
-## 24. Tình huống thực hành C — Hai repository cùng khai báo order-service
+## 24. Practice Scenario C — Two Repositories Declare `order-service`
 
-**Bối cảnh:** order-service được đăng ký qua Catalog Import. Sau đó GitHub discovery provider phát hiện cùng repository; platform-catalog cũng có bản copy descriptor với cùng identity nhưng owner khác.
+**Context:** `order-service` was registered via Catalog Import. Later, a GitHub discovery provider scans the same repository; `platform-catalog` also holds a copy of the descriptor with the same identity but a different owner.
 
-### Điều tra
+### Investigation
 
-1. Chuẩn hóa identity component:default/order-service.
-2. Liệt kê import location, static location và discovery provider.
-3. Xem managed-by source annotations và backend logs.
-4. So sánh owner, repository URL, lifecycle và dependencies.
-5. Hỏi platform/service owner để xác định nguồn authoritative.
-6. Chọn repository ứng dụng hoặc catalog repo làm nguồn duy nhất.
-7. Gỡ đường đăng ký trùng hoặc thu hẹp provider scope qua change được review.
+1. Normalize identity `component:default/order-service`.
+2. List the import location, static location, and discovery provider.
+3. Inspect `managed-by` source annotations and backend logs.
+4. Compare owners, repository URLs, lifecycles, and dependencies.
+5. Consult platform/service owners to confirm the authoritative source.
+6. Pick either the application repository or catalog repo as the sole source.
+7. Remove duplicate registrations or narrow provider scope via a reviewed change.
 8. Refresh/reconcile.
-9. Xác minh entity có metadata đúng và conflict đã hết.
-10. Chờ một chu kỳ discovery để chắc duplicate không quay lại.
+9. Verify the entity displays correct metadata and conflicts are gone.
+10. Wait one discovery cycle to ensure duplicates do not return.
 
-### Kết quả mong đợi
+### Expected Outcome
 
-- Một entity identity có nguồn quản lý rõ ràng.
-- Owner và repository link nhất quán.
-- Không còn conflict do nhiều nguồn phát cùng identity.
-- Các relation hiện hữu vẫn resolve.
+- A single entity identity with a clear management source.
+- Consistent owner and repository links.
+- No remaining conflicts from multiple emitters.
+- Existing relations still resolve.
 
-## 25. Tình huống thực hành D — Entity cũ còn sau khi repository archive
+## 25. Practice Scenario D — Old Entity Remains After Repository Archival
 
-**Bối cảnh:** repository legacy đã archive nhưng Component vẫn xuất hiện và developer nghĩ Catalog bị stale.
+**Context:** A legacy repository was archived, yet the Component remains and developers assume the Catalog is stale.
 
-### Điều tra
+### Investigation
 
-1. Xác định entity do static location, manual import hay provider quản lý.
-2. Kiểm tra source còn được cấu hình hoặc provider còn phát entity không.
-3. Xác định entity có cần giữ để tra cứu hay phải retire.
-4. Kiểm tra service thay thế và dependency references.
-5. Trao đổi với owner về lifecycle/retirement.
-6. Cập nhật source metadata hoặc provider reconciliation theo policy.
-7. Xác minh entity không bị xóa ngoài ý muốn và relation được cập nhật.
+1. Determine whether the entity is managed by static location, manual import, or provider.
+2. Check if the source is still configured or the provider still emits the entity.
+3. Determine whether the entity must be kept for reference or retired.
+4. Inspect replacement services and dependency references.
+5. Align with the owner on lifecycle/retirement.
+6. Update source metadata or provider reconciliation per policy.
+7. Verify the entity is not deleted unintentionally and relations are updated.
 
-Không xóa entity chỉ vì repository archived. Portal có thể cần giữ thông tin service đã retired để hỗ trợ incident, audit hoặc migration.
+Do not delete entities simply because repositories are archived. The portal may need retired service metadata for incidents, audits, or migrations.
 
-## 26. Dashboard và chỉ số sức khỏe Catalog
+## 26. Catalog Health Dashboards and Metrics
 
-Để phát hiện sớm lỗi ingestion, platform team nên quan sát:
+To catch ingestion issues early, platform teams should monitor:
 
-- Số location/provider đang hoạt động.
-- Số entity được emit/ingest theo provider.
-- Processing error count và loại lỗi.
-- Thời gian từ source change tới Catalog refresh.
-- Repository fetch failure và API rate limit.
+- Active locations/providers count.
+- Entities emitted/ingested per provider.
+- Processing error count and error categories.
+- Time from source change to Catalog refresh.
+- Repository fetch failures and API rate limits.
 - Entity conflict/duplicate count.
-- Orphan/stale entity count theo policy.
+- Orphan/stale entity count per policy.
 - Provider reconciliation duration.
-- Catalog API latency/error.
-- Số location import bị từ chối theo permission/policy.
+- Catalog API latency/errors.
+- Location imports rejected by permission/policy.
 
-### Alert có thể hành động
+### Actionable Alerts
 
-| Alert | Ý nghĩa | Hành động |
-| --- | --- | --- |
-| Provider không emit entity mới | Discovery/sync có thể bị kẹt | Kiểm tra provider schedule, credential, quota |
-| Processing error tăng | Source/schema/plugin regression | Xem top error và entity/location |
-| Repository fetch 401/403 tăng | Credential hoặc permission đổi | Kiểm tra integration và least privilege |
-| Duplicate/conflict tăng | Nhiều nguồn cùng phát entity | Kiểm tra location/provider overlap |
-| Refresh delay tăng | Catalog metadata có thể stale | Kiểm tra backend load và provider queue |
-| Catalog API error tăng | UI/automation không đọc được catalog | Kiểm tra backend/storage và dependency |
+| Alert | Meaning | Action |
+|---|---|---|
+| Provider emits no new entities | Discovery/sync may be stuck | Check provider schedule, credentials, quota |
+| Processing errors rise | Source/schema/plugin regression | Inspect top errors and entity/location |
+| Repository fetch 401/403 spikes | Credential or permission changed | Check integration and least privilege |
+| Duplicates/conflicts rise | Multiple sources emitting same entity | Check location/provider overlap |
+| Refresh delay rises | Catalog metadata may be stale | Check backend load and provider queue |
+| Catalog API errors rise | UI/automation cannot read catalog | Check backend/storage and dependencies |
 
-Không đặt alert chỉ theo tổng error count nếu không có entity/provider context. Cần dashboard drill-down để owner biết phải xử lý ở đâu.
+Do not alert solely on total error count without entity/provider context. Dashboards need drill-down so owners know where to act.
 
-## 27. Runbook điều tra Catalog
+## 27. Catalog Investigation Runbook
 
 ### Triage
 
-1. Ghi entity reference hoặc location URL.
-2. Xác định triệu chứng: missing, processing error, relation missing, duplicate hay stale.
-3. Ghi timestamp, actor và lần refresh gần nhất.
-4. Thu thập Catalog UI state, API response và backend logs.
-5. Không xóa location/entity trước khi lưu bằng chứng.
+1. Record entity reference or location URL.
+2. Classify symptom: missing, processing error, missing relation, duplicate, or stale.
+3. Record timestamp, actor, and last refresh time.
+4. Collect Catalog UI state, API response, and backend logs.
+5. Do not delete locations/entities before preserving evidence.
 
-### Phân loại
+### Categorize
 
-1. Xác định đường ingestion.
-2. Kiểm tra source access.
-3. Kiểm tra YAML/parser/schema.
-4. Kiểm tra entity reference/processor.
-5. Kiểm tra duplicate source và provider scope.
-6. Kiểm tra refresh/orphan lifecycle.
+1. Identify ingestion path.
+2. Check source access.
+3. Check YAML/parser/schema.
+4. Check entity references/processors.
+5. Check duplicate sources and provider scope.
+6. Check refresh/orphan lifecycle.
 
-### Khắc phục
+### Remediate
 
-1. Chọn nguồn sự thật.
-2. Tạo thay đổi nhỏ trong đúng source/config.
-3. Review owner, permission và security impact.
+1. Select the source of truth.
+2. Make a minimal change in the right source/config.
+3. Review owner, permission, and security impact.
 4. Refresh/reconcile.
-5. Query Catalog API và xác minh UI.
-6. Kiểm tra relation và source annotations.
-7. Chờ chu kỳ refresh tiếp theo để xác nhận lỗi không quay lại.
+5. Query Catalog API and verify UI.
+6. Inspect relations and source annotations.
+7. Wait for the next refresh cycle to confirm the error does not recur.
 
-### Đóng sự cố
+### Close Incident
 
-1. Ghi root cause và contributing factors.
-2. Ghi source PR/config change.
-3. Lưu trước/sau processing status.
-4. Ghi entity reference và owner xác nhận.
-5. Bổ sung CI validation, provider filter hoặc alert còn thiếu.
-6. Cập nhật runbook nếu có bước mới.
+1. Document root cause and contributing factors.
+2. Record source PR/config change.
+3. Save before/after processing status.
+4. Record entity reference and owner confirmation.
+5. Add missing CI validation, provider filters, or alerts.
+6. Update the runbook if new steps emerged.
 
-## 28. Bảng kiểm nghiệm thu sau khắc phục
+## 28. Post-Remediation Acceptance Table
 
-| Hạng mục | Điều kiện đạt |
+| Item | Pass Criteria |
 | --- | --- |
-| Identity | Kind, namespace và name đúng |
-| Source | Một nguồn authoritative được xác định |
-| Access | Backend đọc được repository/URL bằng identity phù hợp |
-| Descriptor | YAML parse và schema validation thành công |
-| Processing | Không còn processing error liên quan |
-| Owner | Reference tới Group/User tồn tại |
+| Identity | Kind, namespace, and name are right |
+| Source | One authoritative source identified |
+| Access | Backend reads repository/URL with proper identity |
+| Descriptor | YAML parses and schema validation passes |
+| Processing | No relevant processing errors remain |
+| Owner | Reference to Group/User exists |
 | Relations | System/API/Resource references resolve |
-| Duplicate | Không còn nguồn khác phát cùng identity ngoài thiết kế |
-| Refresh | Metadata cập nhật sau refresh/reconcile |
-| UI/API | Entity được tìm thấy và response đúng |
-| Security | Không có secret/PII không cần thiết trong metadata/log |
-| Lifecycle | Orphan/stale entity được xử lý theo policy |
+| Duplicate | No unintended duplicate sources emit the same identity |
+| Refresh | Metadata updates after refresh/reconcile |
+| UI/API | Entity is found and responds accurately |
+| Security | No unnecessary secrets/PII in metadata/logs |
+| Lifecycle | Orphan/stale entities handled per policy |
 
-## 29. Những sai lầm thường gặp
+## 29. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách làm tốt hơn |
+| Mistake | Consequence | Better Practice |
 | --- | --- | --- |
-| Đăng ký lại location ngay khi entity chưa xuất hiện | Tạo thêm source và có thể duplicate | Điều tra location/processing hiện tại trước |
-| Chỉ kiểm tra repository trong browser | Bỏ sót backend thiếu credential/network | Kiểm tra từ Backstage backend |
-| Xem YAML parse được là entity hợp lệ | Schema validation vẫn có thể fail | Kiểm tra schema theo kind |
-| Sửa entity trực tiếp trong Catalog storage | Lần refresh ghi đè và mất source of truth | Sửa repository/provider nguồn |
-| Tạo Group giả để owner hết Unknown | Ownership sai và khó audit | Đồng bộ Group từ directory authoritative |
-| Đổi entity name để né conflict | Hỏng references và link | Tìm và loại bỏ source duplicate |
-| Xóa entity stale ngay | Mất lịch sử và làm gãy dependency | Xác định retirement policy và owner |
-| Bỏ qua managed-by metadata | Không tìm ra nguồn phát entity | Dùng source annotations/logs để truy vết |
-| Cho phép import URL tùy ý | Tăng SSRF và metadata injection risk | Allowed locations và permission policy |
-| Log token để debug 401 | Lộ credential | Redact và kiểm tra integration an toàn |
+| Re-registering location immediately when entity is missing | Creates extra sources and potential duplicates | Investigate current location/processing first |
+| Checking repository only in browser | Misses backend credential/network failures | Verify from the Backstage backend |
+| Treating valid YAML syntax as valid entity | Schema validation can still fail | Validate schema per kind |
+| Editing entity directly in Catalog storage | Overwritten on next refresh, breaks source of truth | Fix source repository/provider |
+| Creating fake Group to clear `Unknown` owner | Wrong ownership and breaks auditing | Sync Group from authoritative directory |
+| Renaming entity to avoid conflict | Breaks references and links | Find and remove duplicate source |
+| Immediately deleting stale entities | Loses history and breaks dependencies | Clarify retirement policy and owner |
+| Ignoring `managed-by` metadata | Fails to trace entity origin | Use source annotations/logs to trace |
+| Allowing arbitrary URL imports | Increases SSRF and metadata injection risk | Enforce allowed locations and permission policy |
+| Logging tokens to debug 401 | Exposes credentials | Redact and inspect integrations safely |
 
-## 30. Tiêu chí hoàn thành bài thực hành
+## 30. Lab Completion Criteria
 
-Người học hoàn thành bài khi có thể:
+Learners complete the lab when they can:
 
-1. Vẽ và giải thích luồng Catalog ingestion.
-2. Phân loại entity missing, processing error, relation missing, duplicate và stale/orphan.
-3. Xác định entity identity theo kind/namespace/name.
-4. Điều tra repository access, branch/path, YAML và schema.
-5. Dùng Catalog UI/API và backend logs để tìm nguyên nhân.
-6. Phân biệt lỗi location với lỗi Entity Provider.
-7. Xác định nhiều nguồn phát cùng entity reference.
-8. Chọn nguồn sự thật và loại bỏ duplicate an toàn.
-9. Khôi phục owner, API, System và Resource relations.
-10. Xử lý entity stale/orphan theo lifecycle policy.
-11. Áp dụng access control, allowed locations và secret redaction.
-12. Viết runbook và kiểm tra Catalog sau khi refresh/reconcile.
+1. Diagram and explain the Catalog ingestion flow.
+2. Classify missing entity, processing error, missing relation, duplicate, and stale/orphan cases.
+3. Identify entity identity by kind/namespace/name.
+4. Investigate repository access, branch/path, YAML, and schema.
+5. Use Catalog UI/API and backend logs to locate root causes.
+6. Distinguish location errors from Entity Provider errors.
+7. Identify multiple sources emitting the same entity reference.
+8. Select the source of truth and remove duplicates safely.
+9. Restore owner, API, System, and Resource relations.
+10. Handle stale/orphan entities per lifecycle policy.
+11. Enforce access control, allowed locations, and secret redaction.
+12. Write a runbook and verify the Catalog after refresh/reconcile.
 
-Khi entity không xuất hiện hoặc bị lỗi, hãy xác định chính xác giai đoạn ingestion đang thất bại trước khi sửa. Một nguồn metadata có thể đọc được nhưng sai schema; một entity có thể tồn tại nhưng relation chưa resolve; và một entity đúng vẫn có thể bị nhiều provider cùng phát. Truy vết bằng entity identity, source location, provider logs và processing status giúp sửa đúng nguồn sự thật, giữ Catalog nhất quán và tránh tạo thêm duplicate trong developer portal.
+When an entity does not appear or has errors, pinpoint the exact failing ingestion stage before making edits. A metadata source may be readable yet fail schema validation; an entity may exist while relations stay unresolved; and a valid entity may still be emitted by multiple overlapping providers. Tracing via entity identity, source location, provider logs, and processing status ensures you fix the true source, keep the Catalog consistent, and prevent extra duplicates in the developer portal.

@@ -1,78 +1,78 @@
-# TTL, hết hạn và chính sách loại bỏ khi bộ nhớ đạt giới hạn
+# TTL, Expiration, and Eviction Policies When Memory Reaches Its Limit
 
-## 1. Vì sao một khóa Redis có thể biến mất dù ứng dụng không xóa?
+## 1. Why Can a Redis Key Disappear Even When the Application Did Not Delete It?
 
-Trong Redis, `SET` thành công không có nghĩa giá trị sẽ tồn tại mãi mãi. Một khóa có thể biến mất vì **hết hạn (expiration)**, **bị loại bỏ do áp lực bộ nhớ (eviction)**, **bị ứng dụng xóa**, **bị ghi đè/đổi tên**, hoặc **bị mất trong một sự cố nếu cấu hình lưu bền và sao chép không bảo vệ được dữ liệu**.
+In Redis, a successful `SET` does not mean a value will live forever. A key can disappear due to **expiration**, **memory-pressure eviction**, **application deletion**, **overwriting/renaming**, or **loss during an outage if persistence and replication do not protect the data**.
 
-Giả sử dịch vụ Java lưu trạng thái vận chuyển vào Redis:
+Suppose a Java service writes shipment status into Redis:
 
 ```redis
 SET tracking:shipment:S-101 "IN_TRANSIT" EX 300
 ```
 
-Redis trả `OK`. Năm phút sau, ứng dụng gọi `GET tracking:shipment:S-101` và nhận `nil`. Điều đó có thể hoàn toàn đúng theo hợp đồng: khóa này là **cache có TTL năm phút**, nên sau khi hết hạn ứng dụng phải đọc lại từ nguồn có thẩm quyền. Nhưng nếu một khóa khác là biên nhận giao dịch không được phép mất, việc Redis loại bỏ khóa do `maxmemory-policy allkeys-lru` là **lỗi thiết kế vòng đời**.
+Redis replies `OK`. Five minutes later, the application calls `GET tracking:shipment:S-101` and receives `nil`. That may be completely valid by contract: this key is a **five-minute TTL cache**, so after expiration the application must read from the authoritative source again. Yet if another key is a transaction receipt that must never be lost, Redis evicting that key under `maxmemory-policy allkeys-lru` is a **lifecycle design bug**.
 
-Bài thuộc chương **Redis lưu trữ** trong module **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS**, nơi thực hành thiết kế truy cập NoSQL bằng Java, so sánh MongoDB, Redis, Cassandra và Neo4j, đồng thời cân nhắc consistency, durability, index và lỗi. Trọng tâm bài này là **TTL, cơ chế hết hạn, giới hạn bộ nhớ và các chính sách eviction của Redis**. Mục tiêu là biết **dữ liệu nào được phép biến mất, tại sao biến mất, cách ứng dụng phản ứng và cách kiểm thử được hành vi ấy**.
+This lesson belongs to the **Redis Storage** chapter of the **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS** module, which practices NoSQL access design in Java, compares MongoDB, Redis, Cassandra, and Neo4j, and weighs consistency, durability, indexing, and failure handling. The focus here is **TTL, expiration mechanics, memory limits, and Redis eviction policies**. The goal is knowing **which data may vanish, why it vanished, how applications react, and how to test that behavior**.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Cấu hình TTL theo giây/millisecond và phân biệt khóa tồn tại, không có TTL và không còn tồn tại.
-2. Hiểu Redis dùng **passive/lazy expiration** và **active expiration**; không hứa xóa vật lý đúng từng millisecond.
-3. Giải thích tám nhóm chính sách `maxmemory-policy` và lựa chọn cho từng workload.
-4. Viết thao tác Java bằng Lettuce hoặc Spring Data Redis bảo đảm gắn TTL **cùng lần ghi** khi cần.
-5. Tránh cache stampede, cache avalanche, dữ liệu stale và thao tác refresh làm mất TTL.
-6. Phân biệt expiration/eviction với persistence, replication, failover và lỗi kết quả ghi chưa xác định.
-7. Quan sát `expired_keys`, `evicted_keys`, memory pressure, hit/miss và kiểm thử các trường hợp biên.
+1. Configure TTLs in seconds/milliseconds and distinguish keys that exist, have no TTL, or no longer exist.
+2. Understand that Redis uses **passive/lazy expiration** and **active expiration** without promising millisecond-exact physical deletion.
+3. Explain all eight `maxmemory-policy` groups and select among them per workload.
+4. Write Java operations in Lettuce or Spring Data Redis that attach TTLs **atomically with the write** when required.
+5. Prevent cache stampedes, cache avalanches, stale data, and refreshes that strip TTLs.
+6. Distinguish expiration/eviction from persistence, replication, failover, and uncertain write outcomes.
+7. Monitor `expired_keys`, `evicted_keys`, memory pressure, hit/miss rates, and test edge cases.
 
-## 2. Vòng đời một key: expire, evict, delete và mất dữ liệu là bốn đường khác nhau
+## 2. Lifecycle of a Key: Expire, Evict, Delete, and Data Loss Are Four Different Paths
 
-Một cách nhìn đơn giản:
+A simplified view:
 
 ```mermaid
 flowchart TD
-    WRITE[Java ghi key vào Redis] --> ACTIVE[Key đang tồn tại]
-    ACTIVE -->|TTL tới hạn| EXP[Expired]
-    ACTIVE -->|Memory pressure và policy cho phép| EVICT[Evicted]
-    ACTIVE -->|DEL/UNLINK hoặc overwrite| REMOVE[Deleted or replaced]
-    ACTIVE -->|Crash/failover mất phần ghi chưa bền| LOSS[Lost after failure]
-    EXP --> MISS[GET có thể trả nil]
+    WRITE[Java writes key to Redis] --> ACTIVE[Key exists]
+    ACTIVE -->|TTL reached| EXP[Expired]
+    ACTIVE -->|Memory pressure and policy permits| EVICT[Evicted]
+    ACTIVE -->|DEL/UNLINK or overwrite| REMOVE[Deleted or replaced]
+    ACTIVE -->|Crash/failover drops unpersisted write| LOSS[Lost after failure]
+    EXP --> MISS[GET may return nil]
     EVICT --> MISS
     REMOVE --> MISS
     LOSS --> MISS
-    MISS --> READ[Ứng dụng quyết định đọc nguồn / báo lỗi / tái tạo]
+    MISS --> READ[App decides to read source / report error / rebuild]
 ```
 
-Phản hồi `nil` **không mang theo nguyên nhân** khóa biến mất. Redis `GET` không trả “MISS_BECAUSE_TTL”, “MISS_BECAUSE_EVICTION” hay “MISS_BECAUSE_RESTART”. Muốn chẩn đoán cần kết hợp hợp đồng nghiệp vụ, lệnh kiểm tra, metrics, log và thông tin vận hành.
+A `nil` reply **carries no reason** for why the key is missing. Redis `GET` does not return "MISS_BECAUSE_TTL", "MISS_BECAUSE_EVICTION", or "MISS_BECAUSE_RESTART." Diagnosing requires combining business contracts, inspection commands, metrics, logs, and operational context.
 
-| Cơ chế | Điều kiện phát sinh | Có cần TTL không? | Có liên quan `maxmemory` không? |
+| Mechanism | Condition | Requires TTL? | Involves `maxmemory`? |
 | --- | --- | --- | --- |
-| **Expiration** | Đã qua thời điểm hết hạn của key | Có | Có thể xảy ra dù Redis còn dư bộ nhớ |
-| **Eviction** | Bộ nhớ vượt ngưỡng quản lý và policy chọn key để bỏ | Tùy policy: `volatile-*` yêu cầu key có TTL; `allkeys-*` không yêu cầu | Có |
-| **Explicit deletion** | `DEL`, `UNLINK`, ghi đè, logic ứng dụng | Không | Không bắt buộc |
-| **Data loss sau sự cố** | Ghi không sống sót theo AOF/RDB/replication/failure model | Không | Không nhất thiết |
-| **Không tồn tại từ đầu** | Key chưa từng được tạo hoặc key name/scope không đúng | Không | Không |
+| **Expiration** | Key passed its expiration timestamp | Yes | Can occur even with abundant free RAM |
+| **Eviction** | Memory exceeded managed threshold and policy picked key | Depends on policy: `volatile-*` requires TTL; `allkeys-*` does not | Yes |
+| **Explicit deletion** | `DEL`, `UNLINK`, overwrite, app logic | No | Not necessarily |
+| **Post-incident data loss** | Write did not survive per AOF/RDB/replication/failure model | No | Not necessarily |
+| **Never existed** | Key was never created or key name/scope is wrong | No | No |
 
-Nếu người dùng đăng nhập bị mất session, nguyên nhân có thể là TTL được cố ý đặt ngắn, eviction do áp lực RAM, session lưu chưa bền trước failover hoặc ứng dụng vô tình dùng key sai. Không nên “sửa” tất cả bằng cách tăng TTL: tăng TTL còn làm **tăng tập dữ liệu còn sống và áp lực eviction**.
+If a logged-in user loses their session, the cause could be an intentionally short TTL, RAM-pressure eviction, unpersisted session state before failover, or the app accidentally querying the wrong key. Never "fix" everything by simply raising TTLs: longer TTLs **increase the live dataset and eviction pressure**.
 
-### 2.1. Phân loại dữ liệu trước khi cấu hình Redis
+### 2.1. Classify Data Before Configuring Redis
 
-| Loại dữ liệu | Có thể tự hết hạn? | Có thể bị evict? | Cách khôi phục |
+| Data Type | Can Auto-Expire? | Can Be Evicted? | How to Recover |
 | --- | --- | --- | --- |
-| Cache danh mục sản phẩm | Có, sau thời gian cache hợp lý | Có nếu dữ liệu tái tạo được | Đọc lại MongoDB hoặc nguồn có thẩm quyền |
-| Cache chi tiết đơn hàng | Có, theo chính sách độ mới | Có thể, nếu API hỗ trợ miss | Đọc nguồn chính; không xem miss là “không có đơn” |
-| Session đăng nhập | Có, theo chính sách phiên | Chỉ khi nghiệp vụ chấp nhận mất phiên đột ngột | Đăng nhập lại hoặc phục hồi session theo kiến trúc |
-| Rate-limit counter | Có, theo cửa sổ kiểm soát | Cần cân nhắc: evict sớm có thể phá chính sách hạn mức | Thiết kế khóa/cửa sổ/độ tin cậy phù hợp |
-| Idempotency receipt giao dịch | Chỉ được xóa sau cửa sổ bảo vệ retry/đối soát | **Không nên** cho eviction tùy ý nếu đây là bằng chứng duy nhất | Receipt bền tại nguồn đủ bảo đảm |
-| Queue/event chưa xử lý | Có retention sau khi đáp ứng contract, không phải TTL tùy tiện | Eviction có thể làm mất công việc | Lưu event/job bền và có replay/checkpoint |
-| Graph projection/cached report | Có thể theo TTL/refresh policy | Có thể nếu rebuild được | Tạo lại từ sự kiện/nguồn |
+| Product catalog cache | Yes, after reasonable cache lifetime | Yes, if reconstructible | Re-read MongoDB or authoritative source |
+| Order detail cache | Yes, per freshness policy | Yes, if API tolerates misses | Read primary source; never equate miss with "no order" |
+| Login session | Yes, per session policy | Only if business accepts abrupt logouts | Re-login or restore session per architecture |
+| Rate-limit counter | Yes, per control window | Weigh carefully: early eviction breaks rate policy | Design keys/windows/reliability appropriately |
+| Transaction idempotency receipt | Delete only after retry/reconciliation window | **Should not** allow arbitrary eviction if sole proof | Durable receipt at source with sufficient guarantees |
+| Unprocessed queue/event | Retention after meeting contract, not arbitrary TTL | Eviction can drop work | Persist events/jobs durably with replay/checkpoints |
+| Graph projection / cached report | Yes, per TTL/refresh policy | Yes, if rebuildable | Regenerate from events/source |
 
-Đây là ví dụ chính sách, không phải quy tắc bắt buộc. **Một key được gọi là “cache” chỉ khi việc mất toàn bộ key thật sự không làm mất thông tin duy nhất hoặc phá bất biến.**
+These are policy examples, not universal mandates. **A key deserves the label "cache" only when losing all keys truly loses no unique information and breaks no invariants.**
 
-## 3. TTL là gì? Tương quan giữa relative TTL và absolute expiry
+## 3. What Is TTL? Relative TTL vs. Absolute Expiration
 
-`TTL` (*time to live*) là khoảng sống còn lại của một key trước khi Redis coi nó là hết hạn. Redis cũng hỗ trợ chỉ định **thời điểm hết hạn tuyệt đối**.
+`TTL` (*time to live*) is the remaining lifetime of a key before Redis considers it expired. Redis also supports specifying an **absolute expiration timestamp**.
 
-Ví dụ Redis CLI:
+Redis CLI example:
 
 ```redis
 SET product:42:summary '{"price":250000}' EX 120
@@ -80,22 +80,22 @@ TTL product:42:summary
 PTTL product:42:summary
 ```
 
-- `EX 120` gắn thời gian sống khoảng 120 giây.
-- `TTL` trả số giây còn lại theo độ phân giải giây.
-- `PTTL` trả số millisecond còn lại.
-- Khi thời điểm hết hạn tới, key không nên được xem như còn hiệu lực ngay cả khi bộ nhớ chưa được thu hồi vật lý.
+- `EX 120` attaches roughly 120 seconds of lifetime.
+- `TTL` returns remaining seconds at second resolution.
+- `PTTL` returns remaining milliseconds.
+- Once expiration passes, the key should no longer be treated as valid even before memory is physically reclaimed.
 
-Thời gian TTL **không phải thời gian kể từ lần truy cập gần nhất**, trừ khi ứng dụng hoặc cấu hình cấp cao chủ động làm mới expiration khi truy cập.
+TTL is **not time since last access**, unless the application or advanced configuration explicitly refreshes expiration upon reads.
 
-### 3.1. Các giá trị đặc biệt của `TTL`/`PTTL`
+### 3.1. Special Return Values of `TTL`/`PTTL`
 
-| Kết quả | Ý nghĩa | Hướng xử lý Java |
+| Result | Meaning | Java Handling |
 | --- | --- | --- |
-| Số không âm | Khóa tồn tại và có thời gian sống còn lại | Có thể tính/hiển thị TTL, chú ý độ phân giải |
-| `-1` | Khóa **tồn tại nhưng không có expiration** | Kiểm tra xem hợp đồng có cho phép sống vô hạn không |
-| `-2` | Khóa **không tồn tại** | Cache miss hoặc trạng thái khác; không tự đoán nguyên nhân |
+| Non-negative integer | Key exists with remaining lifetime | Can compute/display TTL, watching resolution |
+| `-1` | Key **exists with no expiration** | Check whether contract allows immortal keys |
+| `-2` | Key **does not exist** | Cache miss or other state; never guess cause |
 
-Ví dụ:
+Example:
 
 ```redis
 SET demo:ttl "value" EX 30
@@ -106,62 +106,62 @@ DEL demo:ttl
 TTL demo:ttl
 ```
 
-Dự kiến: lệnh `TTL` đầu trả số giây còn lại; sau `PERSIST` trả `-1`; sau `DEL` trả `-2`. Con số đầu tiên không nhất thiết đúng bằng 30 vì thời gian đã trôi qua.
+Expected: the first `TTL` returns remaining seconds; after `PERSIST`, it returns `-1`; after `DEL`, it returns `-2`. The first number need not equal exactly 30 because time elapsed.
 
-Một phản hồi `-2` **không chứng minh key đã từng hết hạn**: nó cũng có thể chưa từng tồn tại hoặc vừa bị xóa/evict. Nếu use case cần biết lịch sử, phải thiết kế receipt hoặc event log riêng.
+Returning `-2` **does not prove the key ever expired**: it might never have existed or was just deleted/evicted. If a use case needs history, design a separate receipt or event log.
 
-### 3.2. Những lệnh liên quan tới thời điểm hết hạn
+### 3.2. Expiration-Related Commands
 
-| Lệnh | Chức năng |
+| Command | Function |
 | --- | --- |
-| `EXPIRE key seconds` | Gắn hạn tương đối theo giây |
-| `PEXPIRE key milliseconds` | Gắn hạn tương đối theo millisecond |
-| `EXPIREAT key unixSeconds` | Gắn mốc hết hạn tuyệt đối theo epoch seconds |
-| `PEXPIREAT key unixMilliseconds` | Gắn mốc hết hạn tuyệt đối theo epoch milliseconds |
-| `TTL key` / `PTTL key` | Đọc thời gian sống còn lại |
-| `EXPIRETIME key` / `PEXPIRETIME key` | Đọc thời điểm hết hạn tuyệt đối trên Redis hỗ trợ lệnh (ví dụ Redis 7+) |
-| `PERSIST key` | Bỏ expiration, giữ key nếu còn tồn tại |
-| `SET key value EX ...` | Ghi giá trị và gắn TTL trong cùng một lệnh |
-| `SET key value PX ...` | Ghi giá trị và gắn TTL millisecond trong một lệnh |
-| `SET key value KEEPTTL` | Thay giá trị nhưng giữ TTL đã có |
-| `GETEX key EX ...` | Đọc và đồng thời cập nhật TTL trên phiên bản Redis hỗ trợ (Redis 6.2+) |
+| `EXPIRE key seconds` | Attach relative expiry in seconds |
+| `PEXPIRE key milliseconds` | Attach relative expiry in milliseconds |
+| `EXPIREAT key unixSeconds` | Attach absolute expiry in epoch seconds |
+| `PEXPIREAT key unixMilliseconds` | Attach absolute expiry in epoch milliseconds |
+| `TTL key` / `PTTL key` | Read remaining lifetime |
+| `EXPIRETIME key` / `PEXPIRETIME key` | Read absolute expiry timestamp on supporting Redis (e.g., Redis 7+) |
+| `PERSIST key` | Strip expiration, keeping key if present |
+| `SET key value EX ...` | Write value and attach TTL in one command |
+| `SET key value PX ...` | Write value and attach millisecond TTL in one command |
+| `SET key value KEEPTTL` | Replace value while keeping existing TTL |
+| `GETEX key EX ...` | Read and simultaneously update TTL on supporting Redis (Redis 6.2+) |
 
-Không giả định mọi deployment đều chạy cùng bản Redis. Khi triển khai một câu lệnh mới, phải kiểm tra phiên bản server, client, Redis Enterprise/managed service nếu dùng và chính sách ACL.
+Do not assume every deployment runs the same Redis version. Before adopting a newer command, verify server version, client library, Redis Enterprise/managed service support, and ACL policies.
 
-### 3.3. Đặt thời điểm tuyệt đối và đồng hồ hệ thống
+### 3.3. Setting Absolute Timestamps and System Clocks
 
-Redis ghi nhận expiration theo thời gian tuyệt đối khi lưu trạng thái. Nếu đồng hồ server bị nhảy tiến mạnh hoặc hạ tầng có skew lớn, key có thể bị coi là hết hạn bất ngờ. Đồng bộ đồng hồ và theo dõi NTP là một phần vận hành quan trọng.
+Redis records expiration as an absolute timestamp when storing state. If the server clock jumps forward sharply or infrastructure suffers severe skew, keys may expire unexpectedly. Clock synchronization and NTP monitoring are vital operations tasks.
 
-Với các deadline nghiệp vụ như “mã xác minh hết hiệu lực đúng 12:00 UTC”, không nên chỉ dựa vào việc key còn tồn tại làm cơ chế kiểm soát duy nhất nếu cần bằng chứng kiểm toán. Nên lưu mốc `expiresAt` ở nguồn đủ tin cậy và kiểm tra nó trong quy trình xác thực; Redis có thể làm lớp hỗ trợ truy cập nhanh. Nếu expiry liên quan tới giao dịch tiền/đơn hàng, xác định nguồn có thẩm quyền và failover behavior.
+For business deadlines like "verification code expires strictly at 12:00 UTC," never rely solely on key existence when audit proof is required. Persist `expiresAt` in a sufficiently reliable source and check it during verification; Redis can serve as a fast-access layer. If expiry governs monetary or order transitions, define the authoritative source and failover behavior.
 
-## 4. `SET` và `EXPIRE`: lưu và gắn TTL phải xét tính nguyên tử
+## 4. `SET` and `EXPIRE`: Saving and Setting TTL Requires Atomicity
 
-Một implementation dễ gặp:
+A common flawed implementation:
 
 ```redis
 SET otp:user-101 "123456"
 EXPIRE otp:user-101 300
 ```
 
-Nếu kết nối hoặc process lỗi giữa hai lệnh, `SET` đã thành công nhưng `EXPIRE` chưa chạy. Key OTP có thể còn **không có TTL**; đó là lỗi an toàn nghiêm trọng nếu hệ thống dựa vào việc hết hạn để ngăn dùng lại mã.
+If the connection or process fails between commands, `SET` succeeded while `EXPIRE` never ran. The OTP key can linger **with no TTL**; that is a severe security bug if the system relies on expiration to prevent code reuse.
 
-Phương án khi cần ghi một giá trị kèm TTL:
+The right approach when writing a value with TTL:
 
 ```redis
 SET otp:user-101 "123456" EX 300
 ```
 
-Đây là **một lệnh Redis**, nên server thực thi việc ghi giá trị và gắn TTL như một thao tác nguyên tử ở phạm vi một key của lệnh tương ứng. Tương tự:
+This is **one Redis command**, so the server executes value storage and TTL assignment atomically within the command's single-key scope. Similarly:
 
 ```redis
 SET checkout:attempt:OP-101 "PENDING" PX 15000
 ```
 
-Lệnh thứ hai đặt TTL 15.000 ms, chỉ minh họa về TTL; không nên dùng một key PENDING sống 15 giây làm receipt idempotency cuối cùng cho một giao dịch có thể retry qua nhiều ngày.
+The second command sets a 15,000 ms TTL, purely illustrating TTL; never use a 15-second `PENDING` key as the final idempotency receipt for a transaction that may retry across days.
 
-### 4.1. `SET` thông thường có thể làm mất TTL cũ
+### 4.1. Plain `SET` Can Erase an Existing TTL
 
-Giả sử:
+Suppose:
 
 ```redis
 SET cache:order:101 "OLD" EX 120
@@ -170,19 +170,19 @@ SET cache:order:101 "NEW"
 TTL cache:order:101
 ```
 
-Lệnh `SET` không kèm chính sách TTL thường **loại bỏ expiration cũ** vì nó thay thế giá trị của key. Sau đó `TTL` trả `-1`, và cache có thể sống mãi (trừ khi bị evict/xóa). Đây là lỗi hay gặp khi viết hàm `refreshCache` nhưng quên TTL.
+A plain `SET` without a TTL policy typically **strips the old expiration** because it replaces the key's value. Afterward `TTL` returns `-1`, leaving the cache immortal (unless evicted/deleted). This is a frequent bug when implementing `refreshCache` and forgetting the TTL.
 
-Nếu cần gia hạn TTL khi refresh giá trị, ghi `SET key value EX duration`. Nếu muốn **giữ hạn cũ** dù đổi value:
+To renew TTL when refreshing, use `SET key value EX duration`. To **keep the old deadline** despite replacing the value:
 
 ```redis
 SET cache:order:101 "NEW" KEEPTTL
 ```
 
-Nhưng `KEEPTTL` không phải lựa chọn mặc định đúng cho mọi case. Nếu key chỉ còn 1 giây sống, bạn ghi giá trị mới rồi giữ TTL cũ thì dữ liệu mới cũng sẽ mất sau khoảng 1 giây; hãy chọn theo hợp đồng cache.
+Yet `KEEPTTL` is not automatically right for every case. If a key only had 1 second left, writing a fresh value while preserving the old TTL causes the new data to vanish in roughly 1 second; choose according to your cache contract.
 
-### 4.2. Những lệnh sửa giá trị không nhất thiết làm mất TTL
+### 4.2. Commands That Modify Values Without Necessarily Dropping TTL
 
-Các thao tác thay đổi **nội dung** của một key mà không thay thế toàn bộ key thường giữ expiration. Ví dụ:
+Operations mutating the **contents** of a key without replacing the whole key typically preserve expiration. For example:
 
 ```redis
 HSET cart:101 itemCount 2
@@ -191,13 +191,13 @@ HSET cart:101 totalItems 3
 TTL cart:101
 ```
 
-Trường hợp `HSET` sửa field của hash thường không tự xóa TTL đang gắn **cho hash key**. Các lệnh như `INCR` hoặc `LPUSH` cũng có quy tắc giữ expiration khi thay đổi giá trị đang tồn tại, khác với `SET` thay thế key.
+Modifying a Hash field via `HSET` normally does not clear the TTL attached **to the Hash key**. Commands like `INCR` or `LPUSH` also follow rules preserving expiration on existing keys, unlike `SET` replacing a key.
 
-Tuy nhiên, đừng suy đoán theo tên lệnh. Khi kết hợp `RENAME`, `RESTORE`, `SET` hoặc thư viện cấp cao, cần kiểm tra contract riêng. Unit test phải xác nhận `TTL` sau thao tác sửa, nhất là khi thay đổi version hoặc refactor lớp cache.
+Even so, do not guess from command names alone. When combining `RENAME`, `RESTORE`, `SET`, or high-level libraries, inspect each contract. Unit/integration tests must assert `TTL` after updates, especially across upgrades or cache-layer refactors.
 
-### 4.3. Chỉ đặt TTL khi đủ điều kiện: NX, XX, GT, LT
+### 4.3. Conditional TTL Assignment: NX, XX, GT, LT
 
-Redis hỗ trợ các tùy chọn có điều kiện cho lệnh `EXPIRE` trên phiên bản hỗ trợ:
+Redis supports conditional options on `EXPIRE` in supporting versions:
 
 ```redis
 EXPIRE cache:order:101 300 NX
@@ -206,78 +206,78 @@ EXPIRE cache:order:101 600 GT
 EXPIRE cache:order:101 30 LT
 ```
 
-- `NX`: chỉ đặt hạn khi key chưa có expiration.
-- `XX`: chỉ đặt hạn khi key đã có expiration.
-- `GT`: chỉ thay hạn nếu thời điểm hết hạn mới **lớn hơn** hạn hiện tại.
-- `LT`: chỉ thay hạn nếu thời điểm hết hạn mới **nhỏ hơn** hạn hiện tại.
+- `NX`: set expiry only when the key has no expiration yet.
+- `XX`: set expiry only when the key already has an expiration.
+- `GT`: update expiry only if the new expiration timestamp is **greater than** the current expiry.
+- `LT`: update expiry only if the new expiration timestamp is **less than** the current expiry.
 
-Các tùy chọn phải được dùng theo đúng hỗ trợ phiên bản và không kết hợp tùy tiện. Với `GT/LT`, key không có expiration được xem như có hạn vô cực theo ngữ nghĩa so sánh. Nếu ứng dụng đặt “hạn tối đa không được kéo dài thêm”, `GT` là sai ý định; cần kiểm thử cả trường hợp key chưa tồn tại hoặc không có TTL.
+Use these options only where supported by server version and never combine them arbitrarily. For `GT`/`LT`, a key without expiration is treated as having infinite expiry under comparison semantics. If the app intends "cap expiry so it cannot be extended further," `GT` has the opposite effect; test cases where keys are absent or lack TTLs.
 
-### 4.4. `GETEX` và thời gian sống trượt
+### 4.4. `GETEX` and Sliding Expiration
 
 ```redis
 GETEX session:101 EX 1800
 ```
 
-Lệnh này đọc giá trị và làm mới expiration về 30 phút kể từ thao tác, theo cú pháp Redis hỗ trợ. Phù hợp cho mô hình **sliding expiration** khi nghiệp vụ muốn phiên hoạt động kéo dài theo lần truy cập.
+This command reads the value and resets expiration to 30 minutes from the operation, per supported Redis syntax. It fits **sliding expiration** models when business logic extends active sessions on access.
 
-Nhưng:
+However:
 
-- `GET` thường không tự gia hạn TTL.
-- `GETEX` thay đổi state của key, gây ghi/replication và làm thay đổi vòng đời.
-- Nếu mọi lần xem dữ liệu đều reset TTL, một key có thể tồn tại lâu hơn kỳ vọng của retention.
-- Đối với session có **hạn tuyệt đối** (ví dụ tối đa 24 giờ kể từ đăng nhập), cần áp đặt thêm `absoluteExpiresAt`; sliding expiration không được vượt hạn tuyệt đối.
-- Khi server thiếu bộ nhớ, TTL mới không bảo vệ key khỏi eviction dưới policy cho phép.
+- Regular `GET` does not refresh TTL.
+- `GETEX` mutates key state, triggering writes/replication and altering lifecycle.
+- If every read resets TTL, a key can outlive expected retention policies.
+- For sessions with a **hard absolute cap** (such as 24 hours max from login), also enforce `absoluteExpiresAt`; sliding expiration must never exceed the hard limit.
+- Under memory pressure, a refreshed TTL does not shield the key from eviction if policy permits.
 
-Không bật sliding expiration chỉ để tăng cache hit ratio khi nghiệp vụ cần dữ liệu tự hết hạn đúng khoảng thời gian cố định.
+Never turn on sliding expiration just to boost cache hit ratios when business rules require fixed-interval expiry.
 
-## 5. Redis hết hạn key như thế nào?
+## 5. How Does Redis Expire Keys?
 
-Redis có hai cơ chế bổ trợ:
+Redis uses two complementary mechanisms:
 
-1. **Passive/lazy expiration**: khi client truy cập key đã qua hạn, Redis có thể kiểm tra và xử lý key như đã hết hạn; tránh trả giá trị cũ cho request đọc.
-2. **Active expiration**: Redis chủ động kiểm tra và thu hồi những key có expiration đã đến hạn ngay cả khi không ai truy cập chúng, bằng công việc nền theo cơ chế của phiên bản Redis.
+1. **Passive/lazy expiration**: when a client accesses an expired key, Redis checks and handles it as expired, preventing stale reads.
+2. **Active expiration**: Redis periodically checks and reclaims keys whose expiration has passed even when nobody accesses them, via background work per Redis version mechanics.
 
-Điều này có hai hệ quả:
+This yields two consequences:
 
-- **Hết hạn về mặt logic** và **thu hồi bộ nhớ vật lý** không nhất thiết xảy ra chính xác cùng millisecond.
-- Số lượng lớn key hết hạn cùng một thời điểm có thể tạo áp lực CPU, bộ nhớ và độ trễ trước/sau thời điểm đó.
+- **Logical expiration** and **physical memory reclamation** do not necessarily occur in the exact same millisecond.
+- Large numbers of keys expiring simultaneously can spike CPU, memory, and latency around that timestamp.
 
-### 5.1. “TTL = 60” không có nghĩa delete xảy ra đúng giây thứ 60
+### 5.1. "TTL = 60" Does Not Mean Deletion Happens at Exactly Second 60
 
-Khi mốc hết hạn đã qua, ứng dụng không nên coi key còn hợp lệ. Redis cố gắng thu hồi key chủ động hoặc khi có thao tác truy cập. Nhưng một monitor nhìn vào lượng RAM có thể chưa thấy bộ nhớ giảm ngay tức thì, do cách quét expiration và bộ cấp phát bộ nhớ.
+Once the deadline passes, applications should not consider the key valid. Redis tries to reclaim keys proactively or on access. Still, a monitor watching RAM may not see memory drop immediately due to expiration scanning intervals and the memory allocator.
 
-Đừng viết integration test kiểu “ngủ chính xác 1.000 ms rồi chắc chắn metric RAM phải giảm X byte”. Hãy kiểm tra **ngữ nghĩa đọc** và dùng khoảng chờ hợp lý cho việc giải phóng bộ nhớ/metric.
+Never write integration tests like "sleep exactly 1,000 ms then assert RAM dropped by X bytes." Test **read semantics** and allow reasonable wait windows for memory/metric reclamation.
 
-Trong những phiên bản Redis phù hợp, cấu hình `active-expire-effort` ảnh hưởng mức nỗ lực của công việc hết hạn chủ động, đánh đổi CPU và tỷ lệ expired keys còn nằm trong cấu trúc. Thay đổi cấu hình này phải dựa trên số liệu và kiểm thử; không coi tăng effort là giải pháp thay cho TTL hợp lý hoặc giới hạn RAM.
+In supporting Redis versions, `active-expire-effort` tunes how aggressively background expiration runs, trading CPU for fewer expired keys lingering in data structures. Adjust it only with metrics and testing; never treat raising effort as a substitute for sensible TTLs or RAM sizing.
 
-### 5.2. Keyspace notifications cho `expired` không phải hàng đợi sự kiện bền
+### 5.2. `expired` Keyspace Notifications Are Not a Durable Event Queue
 
-Redis có thể công bố keyspace/keyevent notifications nếu đã bật cấu hình. Tuy nhiên, những thông báo đó sử dụng cơ chế kiểu Pub/Sub theo khả năng Redis, **không phải event log bền có thể replay**.
+Redis can emit keyspace/keyevent notifications when enabled. However, these notifications use Redis's Pub/Sub mechanism and are **not a durable replayable event log**.
 
-Quan trọng:
+Important:
 
-- Thông báo `expired` xuất hiện khi Redis thực sự xử lý việc hết hạn, không bảo đảm đúng tức thì theo timestamp TTL.
-- Nếu consumer không kết nối vào thời điểm phát, thông báo có thể bị mất.
-- Không dùng notification làm nguồn duy nhất để kích hoạt chuyển tiền, hoàn đơn, hủy hợp đồng hoặc audit bắt buộc.
-- Nếu cần workflow khi một deadline đến hạn, lưu deadline/operation tại nguồn có thẩm quyền và sử dụng scheduler/job hoặc durable queue có khả năng kiểm tra lại.
+- `expired` notifications fire when Redis actually processes the expiration, not guaranteed at the exact TTL millisecond.
+- If consumers are disconnected when emitted, notifications can be lost.
+- Never use notifications as the sole trigger for money transfers, order refunds, contract cancellations, or mandatory audits.
+- When workflows must fire at a deadline, persist the deadline/operation in an authoritative store and run a recoverable scheduler/job or durable queue.
 
-Ví dụ chức năng “tự hủy đơn chưa thanh toán sau 15 phút” không nên chỉ dựa vào việc cache `pending-order:<id>` tự hết hạn và listener bắt được notification. Phải có **quy trình có thể khôi phục**, kiểm tra trạng thái đơn khi thực thi và xử lý retry/idempotency.
+For example, "auto-cancel unpaid orders after 15 minutes" should not rely solely on `pending-order:<id>` expiring and a listener catching the notification. You need a **recoverable process** that checks order state upon execution and handles retries/idempotency.
 
-### 5.3. Replication và expiration
+### 5.3. Replication and Expiration
 
-Trong triển khai có replica, expiration phải được xem xét cùng replication. Master điều phối việc hết hạn và truyền thay đổi xóa phù hợp cho replicas; replica có thể có hành vi đọc key đã hết hạn theo đồng hồ logic ngay cả khi việc xóa vật lý/propagation đang diễn ra.
+In deployments with replicas, expiration interacts with replication. The primary coordinates expiration and propagates deletions to replicas; replicas may behave as if keys expired logically by clock even while physical removal/propagation is in flight.
 
-Vì thế:
+Therefore:
 
-- Không lấy việc key còn trong replica hoặc cache gần người dùng làm chứng cứ deadline nghiệp vụ chưa đến.
-- Không giả định mọi replica thu hồi RAM cùng lúc.
-- Khi failover, cần kiểm tra TTL còn lại, đồng hồ các node, độ trễ replication và dữ liệu được khôi phục.
-- TTL không đảm bảo một ghi đã ACK sống sót qua failover; đó là câu hỏi khác về AOF/RDB, replication và durability.
+- Never treat a key lingering on a replica or client-side cache as proof a business deadline hasn't passed.
+- Never assume all replicas reclaim RAM simultaneously.
+- During failover, check remaining TTLs, node clocks, replication lag, and recovered state.
+- TTL does not guarantee an ACKed write survives failover; that is a separate AOF/RDB, replication, and durability question.
 
-## 6. TTL là vòng đời, không tự là bằng chứng độ mới
+## 6. TTL Governs Lifetime, Not Proof of Freshness
 
-Một cache key tồn tại với TTL còn 200 giây **không chứng minh giá trị đang là phiên bản mới nhất**.
+A cache key sitting with 200 seconds of TTL left **does not prove its value is the latest version**.
 
 Timeline:
 
@@ -290,43 +290,43 @@ t4  Redis GET returns version 7, TTL remains 240 seconds
 t5  Consumer invalidates/refreshes, Redis eventually returns version 8
 ```
 
-Tại `t4`, key chưa hết hạn, nhưng đã **stale** so với nguồn có thẩm quyền. TTL kiểm soát tối đa khoảng thời gian một key được giữ **tính từ lần gắn TTL**, không chứng minh dữ liệu tại thời điểm cache fill đã mới nhất hoặc invalidation luôn chạy đúng.
+At `t4`, the key has not expired yet, yet it is **stale** relative to the authoritative source. TTL caps only how long a key stays **from when the TTL was attached**, not whether the value during cache fill was up to date or whether invalidation ran reliably.
 
-Một cache có `EX 300` cũng không đảm bảo “dữ liệu cũ tối đa 5 phút” trong mọi hệ thống: nếu cache fill từ replica vốn đã chậm, source record có thể cũ từ trước; nếu có nhiều lần refresh sai, TTL còn kéo dài hơn. Muốn cam kết độ mới, cần phiên bản nguồn, mốc cập nhật có ngữ nghĩa rõ và chính sách đọc phù hợp.
+Even `EX 300` does not guarantee "data is at most 5 minutes stale" in every architecture: if cache fill reads from a lagging replica, the record started stale; if faulty refreshes reset TTL, it persists longer. Guaranteeing freshness requires source versions, clear update watermarks, and matching read policies.
 
-### 6.1. TTL phù hợp với nghiệp vụ nào?
+### 6.1. Which Business Cases Fit TTL?
 
-| Use case | TTL là công cụ gì? | Điều cần thêm nếu yêu cầu cao |
+| Use Case | What Role Does TTL Play? | What Else Is Needed for Strict Requirements? |
 | --- | --- | --- |
-| Danh sách gợi ý | Giới hạn thời gian giữ bản kết quả | Quy tắc refresh, version triển khai |
-| Cache giá có thể thay đổi | Giảm gánh nặng đọc nguồn | Invalidation khi giá đổi; không dùng cache cũ để chốt tiền |
-| Trạng thái giao hàng công khai | Chấp nhận hiển thị trễ trong phạm vi chính sách | Version/watermark và nguồn chính cho thao tác xác nhận |
-| OTP | Phụ trợ thực thi hạn hiệu lực ngắn | Hạn tuyệt đối, chống dùng lại, bảo mật và nguồn xác thực |
-| Session | Hạn không hoạt động hoặc hạn tuyệt đối | Quản lý refresh an toàn, quyền và chính sách đăng xuất |
-| Rate limit | Xác định cửa sổ kiểm soát | Thao tác nguyên tử, eviction policy không phá hạn mức |
-| Idempotency receipt | Giữ dấu vết để chặn retry lặp | Retention dài đủ, lưu bền, không eviction tùy ý |
+| Recommendation lists | Caps how long result snapshots live | Refresh rules, deployment version |
+| Mutable price cache | Reduces load on source | Invalidation on price change; never settle payments from stale cache |
+| Public delivery tracking | Accepts bounded display lag per policy | Version/watermark and canonical source for confirmation actions |
+| OTP | Auxiliary enforcement of short validity | Hard expiry, single-use guard, security, authoritative verification |
+| Session | Inactivity or absolute timeout | Safe refresh management, permissions, logout handling |
+| Rate limit | Defines control window | Atomic ops, non-disruptive eviction policy |
+| Idempotency receipt | Retains trace to block duplicate retries | Sufficiently long retention, durable storage, no arbitrary eviction |
 
-**TTL ngắn không phải luôn là “an toàn hơn”**: nó có thể làm tăng số lần đọc nguồn và cache stampede. TTL dài không phải luôn “tiết kiệm hơn”: nó tăng tập dữ liệu còn sống và rủi ro stale. Cần cân bằng freshness, hiệu năng, RAM và tính đúng.
+**Shorter TTL is not always "safer"**: it can raise source read traffic and cache stampedes. Longer TTL is not always "cheaper": it enlarges the live dataset and staleness exposure. Balance freshness, performance, RAM, and correctness.
 
-## 7. TTL theo loại dữ liệu Redis: thời hạn nằm ở cấp nào?
+## 7. TTL by Redis Data Type: What Level Does Expiration Apply To?
 
-Redis hỗ trợ nhiều cấu trúc dữ liệu: String, Hash, List, Set, Sorted Set, Stream, v.v. Theo mô hình truyền thống, expiration gắn với **key chứa cấu trúc**, không tự gắn riêng cho từng phần tử của List/Set/Sorted Set.
+Redis supports Strings, Hashes, Lists, Sets, Sorted Sets, Streams, and more. Under the traditional model, expiration attaches to the **key holding the structure**, not independently to each element of a List, Set, or Sorted Set.
 
-| Cấu trúc | Ví dụ | Ý nghĩa của `EXPIRE` |
+| Structure | Example | Meaning of `EXPIRE` |
 | --- | --- | --- |
-| String | `order:101:summary` | Toàn bộ giá trị string hết hạn |
-| Hash | `session:101` gồm nhiều field | Toàn bộ hash key hết hạn |
-| List | `jobs:pending` | Cả danh sách hết hạn, không phải riêng một job |
-| Set | `online:users` | Cả set hết hạn |
-| Sorted Set | `leaderboard:hourly` | Cả sorted set hết hạn |
-| Stream | `events:shipment:101` | Cả stream key hết hạn |
-| JSON/module-specific | Tùy module Redis triển khai | Kiểm tra contract của module và key-level TTL |
+| String | `order:101:summary` | Entire string value expires |
+| Hash | `session:101` with multiple fields | Entire hash key expires |
+| List | `jobs:pending` | Whole list expires, not individual jobs |
+| Set | `online:users` | Whole set expires |
+| Sorted Set | `leaderboard:hourly` | Whole sorted set expires |
+| Stream | `events:shipment:101` | Whole stream key expires |
+| JSON/module-specific | Depends on Redis module | Verify module contract and key-level TTL |
 
-Nếu một Sorted Set chứa sự kiện cần giữ **mỗi phần tử 24 giờ tính từ khi ghi**, `EXPIRE feed:key 86400` chỉ hạn định **cả key**, không tự xóa những member cũ hơn 24 giờ khi có member mới đến.
+If a Sorted Set holds events where **each element must live 24 hours from write time**, `EXPIRE feed:key 86400` only bounds **the whole key**, without pruning members older than 24 hours when new members arrive.
 
-### 7.1. Retention theo từng member cần thao tác riêng
+### 7.1. Per-Member Retention Requires Explicit Operations
 
-Ví dụ lưu timestamp làm score trong Sorted Set:
+Example storing timestamps as scores in a Sorted Set:
 
 ```redis
 ZADD device:events:100 1732871700 "EVT-101"
@@ -334,76 +334,76 @@ ZADD device:events:100 1732871800 "EVT-102"
 ZREMRANGEBYSCORE device:events:100 -inf 1732871750
 ```
 
-Lệnh `ZREMRANGEBYSCORE` loại những member có score không vượt ngưỡng được chọn; application phải tính ngưỡng thời gian phù hợp với epoch seconds (ví dụ). Đây là **chính sách retention theo member** được ứng dụng thực thi, khác hoàn toàn `EXPIRE` cho cả key.
+`ZREMRANGEBYSCORE` removes members with scores up to the chosen cutoff; the application computes the epoch-second threshold. This is **application-enforced per-member retention**, completely distinct from `EXPIRE` on the whole key.
 
-Với Redis Streams, xem xét `XTRIM` và retention/max length theo khả năng stream, cùng consumer groups/pending entries. Không đặt TTL ngắn lên toàn bộ stream chứa job chưa xử lý rồi kỳ vọng từng job sẽ được hoàn thành.
+For Redis Streams, evaluate `XTRIM` and stream max-length/min-ID retention alongside consumer groups and pending entries. Never set a short TTL on an entire stream holding unprocessed jobs expecting individual jobs to finish safely.
 
-### 7.2. Ngoại lệ cần hiểu: hash field expiration ở Redis mới
+### 7.2. Notable Exception: Hash Field Expiration in Newer Redis
 
-Những phiên bản Redis mới (từ Redis 7.4 trong triển khai hỗ trợ) có các lệnh **hash field expiration** như `HEXPIRE`/`HPEXPIRE`, cho phép gắn expiration lên **field của hash**. Đây là khả năng bổ sung, **không có nghĩa List/Set/ZSet member tự động có TTL độc lập**.
+Newer Redis versions (from Redis 7.4 in supporting deployments) offer **hash field expiration** commands such as `HEXPIRE`/`HPEXPIRE`, allowing TTLs on **individual hash fields**. This is an added capability and **does not mean List/Set/ZSet members gain independent TTLs automatically**.
 
-Khi dùng hash field expiration, phải kiểm tra phiên bản Redis, client library và cấu trúc dữ liệu, nhất là khi ứng dụng có nhiều service chạy bản client khác nhau. Không giả định `EXPIRE hash:key` và `HEXPIRE hash:key field` là cùng một phạm vi xóa.
+When using hash field expiration, check Redis server versions, client libraries, and data structures—especially when multiple services run different client versions. Never assume `EXPIRE hash:key` and `HEXPIRE hash:key field` operate on the same scope.
 
-## 8. `maxmemory` và lý do Redis cần chính sách eviction
+## 8. `maxmemory` and Why Redis Needs Eviction Policies
 
-Khi nhiều key được giữ trong RAM, Redis cần một giới hạn bộ nhớ vận hành. `maxmemory` cấu hình ngưỡng để Redis áp dụng chính sách xử lý khi bộ nhớ vượt giới hạn; `maxmemory-policy` xác định có thể chọn key để evict hay từ chối thao tác tiêu thụ thêm RAM.
+When many keys live in RAM, Redis needs an operational memory ceiling. `maxmemory` sets the threshold triggering Redis's memory management policy when exceeded; `maxmemory-policy` decides whether keys can be evicted or RAM-growing commands rejected.
 
-Ví dụ cấu hình:
+Example config:
 
 ```conf
 maxmemory 512mb
 maxmemory-policy allkeys-lru
 ```
 
-Các giá trị chỉ để minh họa, **không phải cấu hình production mặc định**. Cần cấp bộ nhớ cho hệ điều hành, Redis overhead, buffers, replication/AOF, fragmentation, đặc tính container và tải đột biến.
+These numbers are illustrative, **not production defaults**. Reserve memory for the OS, Redis overhead, buffers, replication/AOF, fragmentation, container overhead, and traffic bursts.
 
-Một số điểm phải phân biệt:
+Important distinctions:
 
-- `maxmemory` không đồng nghĩa với kích thước ổ đĩa lưu AOF/RDB.
-- `maxmemory` không phải lời hứa RSS của process sẽ luôn thấp hơn đúng ngưỡng ấy.
-- Thuật toán eviction dùng số liệu bộ nhớ của Redis theo quy tắc riêng; một số buffer/overhead có thể được tính khác với `used_memory`.
-- Một lệnh lớn, replication buffer hoặc bộ cấp phát có thể làm RAM process tăng đáng kể ngoài lượng dữ liệu key thuần.
-- Nếu **không có key hợp lệ để evict** trong policy hiện tại, Redis có thể từ chối lệnh tăng bộ nhớ bằng lỗi kiểu `OOM command not allowed...`.
+- `maxmemory` does not equal disk size for AOF/RDB.
+- `maxmemory` is not a promise that process RSS stays strictly under that threshold.
+- Eviction algorithms inspect Redis memory accounting per its internal rules; some buffers/overhead are counted differently from `used_memory`.
+- Large commands, replication buffers, or allocator behavior can push process RAM well above pure key-value bytes.
+- If **no eligible key exists to evict** under the active policy, Redis can reject memory-increasing commands with errors like `OOM command not allowed...`.
 
-### 8.1. Noeviction không có nghĩa “Redis không bao giờ xóa key”
+### 8.1. `noeviction` Does Not Mean "Redis Never Deletes Keys"
 
-Cấu hình:
+Configuration:
 
 ```conf
 maxmemory 512mb
 maxmemory-policy noeviction
 ```
 
-`noeviction` nghĩa là **không chủ động evict key theo cơ chế maxmemory**. Nhưng key có TTL vẫn hết hạn, ứng dụng vẫn có thể gọi `DEL`, và dữ liệu vẫn có thể bị mất do sự cố khi persistence/replication không đủ.
+`noeviction` means **no proactive key eviction due to `maxmemory`**. Yet keys with TTLs still expire, applications can still call `DEL`, and data can still be lost in incidents if persistence/replication are inadequate.
 
-Khi bộ nhớ quá ngưỡng, các lệnh cần thêm RAM có thể bị lỗi. Một số lệnh chỉ đọc hoặc giải phóng bộ nhớ vẫn có thể chạy theo ngữ nghĩa của Redis. Vì thế không thể suy rằng noeviction luôn tốt: nó bảo vệ khỏi **eviction ngẫu nhiên** nhưng đổi lại là **write availability** khi RAM không đủ.
+Once memory hits the limit, commands needing extra RAM can fail. Read-only or memory-freeing commands may continue per Redis semantics. So `noeviction` is not universally "better": it guards against **arbitrary eviction** at the expense of **write availability** when RAM runs out.
 
-Với dữ liệu giao dịch không được phép mất, `noeviction` chỉ là **một điều kiện cần xem xét**, không thay thế AOF, replication, backup, ranh giới nguyên tử và giới hạn dung lượng.
+For transaction data that must never vanish, `noeviction` is only **one factor to evaluate**, not a substitute for AOF, replication, backups, atomic boundaries, and capacity planning.
 
-### 8.2. Eviction không đợi mọi key hết TTL
+### 8.2. Eviction Does Not Wait for TTLs to Expire
 
-Nếu Redis gần đầy RAM nhưng nhiều key còn TTL rất dài, policy `allkeys-lru` có thể chọn một key **chưa hết hạn** để bỏ. Đây là hành vi đúng của eviction; nó làm tăng cache misses nhưng cho phép các ghi mới tiếp tục trong giới hạn tài nguyên.
+If Redis nears full RAM while many keys still have long TTLs left, `allkeys-lru` can evict a key that **has not yet expired**. That is normal eviction behavior; it raises cache misses while letting new writes continue within resource bounds.
 
-Ngược lại, một key đã hết hạn có thể còn chiếm RAM trong một khoảng do cơ chế active expiration; Redis cần tiếp tục thu hồi. **Expiration** và **eviction** là hai cơ chế phối hợp nhưng không cùng điều kiện kích hoạt.
+Conversely, an expired key may temporarily occupy RAM due to active expiration cadence until reclaimed. **Expiration** and **eviction** cooperate yet trigger on different conditions.
 
-## 9. Các chính sách `maxmemory-policy` cần biết
+## 9. `maxmemory-policy` Options You Must Know
 
-Redis có nhiều chính sách lựa chọn ứng viên khi vượt `maxmemory`. Tên policy phản ánh **tập key được phép chọn** và **tiêu chí chọn**:
+Redis offers several policies to pick candidates once `maxmemory` is exceeded. Policy names encode **the eligible key set** and **the selection criterion**:
 
-| Policy | Tập ứng viên eviction | Cách lựa chọn/ý nghĩa |
+| Policy | Eligible Eviction Set | Selection / Meaning |
 | --- | --- | --- |
-| `noeviction` | Không chọn key để evict theo maxmemory | Trả lỗi với các lệnh thêm bộ nhớ không được đáp ứng |
-| `allkeys-lru` | Tất cả key | Ưu tiên key ít được dùng gần đây theo LRU **xấp xỉ** |
-| `allkeys-lfu` | Tất cả key | Ưu tiên key có tần suất truy cập thấp theo LFU **xấp xỉ** |
-| `allkeys-random` | Tất cả key | Chọn ngẫu nhiên, không xét mức hữu ích |
-| `volatile-lru` | Chỉ key đang có expiration | Ưu tiên LRU xấp xỉ trong tập có TTL |
-| `volatile-lfu` | Chỉ key đang có expiration | Ưu tiên LFU xấp xỉ trong tập có TTL |
-| `volatile-random` | Chỉ key đang có expiration | Chọn ngẫu nhiên trong tập có TTL |
-| `volatile-ttl` | Chỉ key đang có expiration | Ưu tiên key có thời điểm hết hạn gần hơn theo cơ chế chọn của Redis |
+| `noeviction` | None evicted for `maxmemory` | Returns errors on memory-allocating commands that cannot fit |
+| `allkeys-lru` | All keys | Prefers least recently used keys via **approximate** LRU |
+| `allkeys-lfu` | All keys | Prefers least frequently accessed keys via **approximate** LFU |
+| `allkeys-random` | All keys | Picks randomly without considering utility |
+| `volatile-lru` | Only keys with an expiration | Approximate LRU among keys that have TTLs |
+| `volatile-lfu` | Only keys with an expiration | Approximate LFU among keys that have TTLs |
+| `volatile-random` | Only keys with an expiration | Random among keys that have TTLs |
+| `volatile-ttl` | Only keys with an expiration | Prefers keys with nearer expirations per Redis selection |
 
-### 9.1. `allkeys-*` khác `volatile-*` ở tập ứng viên
+### 9.1. `allkeys-*` vs. `volatile-*` Candidate Sets
 
-Giả sử Redis có:
+Suppose Redis contains:
 
 ```text
 A: cache:product:1      TTL=300s
@@ -412,45 +412,45 @@ C: idempotency:OP-101   no TTL
 D: critical:counter     no TTL
 ```
 
-- `allkeys-lru` hoặc `allkeys-lfu` **có thể evict cả C và D** nếu thuật toán chọn chúng, dù chúng không có TTL.
-- `volatile-lru`, `volatile-lfu` hoặc `volatile-ttl` chỉ chọn những key có expiration như A/B trong ví dụ.
-- Nếu không còn key nào có TTL nhưng Redis vẫn cần giải phóng bộ nhớ, nhóm `volatile-*` **không có ứng viên phù hợp** và các lệnh làm tăng bộ nhớ có thể nhận OOM như noeviction.
-- `noeviction` không xóa A/B vì áp lực bộ nhớ, nhưng A/B vẫn hết hạn theo TTL.
+- `allkeys-lru` or `allkeys-lfu` **can evict C and D** if chosen by the algorithm, despite having no TTL.
+- `volatile-lru`, `volatile-lfu`, or `volatile-ttl` choose only keys with expirations like A/B.
+- If no keys with TTL remain and Redis still needs RAM, `volatile-*` **has no eligible candidates** and memory-growing commands can fail with OOM like `noeviction`.
+- `noeviction` never removes A/B for memory pressure, yet A/B still expire at their TTLs.
 
-Không nên nghĩ `volatile-lru` “luôn bảo vệ hoàn toàn key vĩnh viễn trong mọi sự cố”. Nó chỉ không chọn những key đó theo **chính sách eviction**; crash, xóa nhầm và lỗi persistence vẫn là các rủi ro khác.
+Never think `volatile-lru` "completely protects permanent keys across every failure." It only excludes them from **eviction selection**; crashes, accidental deletions, and persistence errors remain separate risks.
 
-### 9.2. LRU là gần đây, LFU là tần suất
+### 9.2. LRU Is Recency, LFU Is Frequency
 
-- **LRU (Least Recently Used):** thường hợp lý khi những gì được truy cập gần đây dễ tiếp tục được truy cập. Một sản phẩm có “sóng” nhu cầu thay đổi theo chiến dịch có thể phù hợp với LRU.
-- **LFU (Least Frequently Used):** hữu ích khi một nhóm key được truy cập rất thường xuyên và cần bảo vệ “hot keys” qua nhiều đợt dữ liệu mới. Redis dùng bộ đếm tần suất xấp xỉ và cơ chế decay; không phải một phép đếm tuyệt đối truy cập từ lúc hệ thống bắt đầu.
-- **Random:** đơn giản, có thể phù hợp khi phân bố truy cập không có tính cục bộ rõ hoặc chi phí duy trì heuristic không đem lại lợi ích tương xứng.
-- **TTL-based:** cân nhắc khi key gần đến hạn thường ít giá trị hơn, nhưng đây chỉ là giả định nghiệp vụ, không phải đặc tính luôn đúng.
+- **LRU (Least Recently Used):** fits when recently accessed keys are likely to be accessed again soon. Products with campaign-driven demand waves often fit LRU.
+- **LFU (Least Frequently Used):** helps when a core set of keys sees consistently high access frequency and needs "hot keys" shielded across waves of new entries. Redis uses an approximate frequency counter with decay, not an exact lifetime access count.
+- **Random:** simple; works when access has little locality or heuristic tracking is unnecessary.
+- **TTL-based:** worth considering when soon-to-expire keys carry less value, though that is merely a business assumption, not universally true.
 
-Redis LRU/LFU dùng thuật toán lấy mẫu/xấp xỉ thay vì duy trì danh sách chính xác của toàn bộ key cho mọi truy cập. Các tham số như `maxmemory-samples` và cấu hình LFU ảnh hưởng tradeoff CPU/memory/độ chính xác; chỉ chỉnh khi đã đo trong workload thật.
+Redis LRU/LFU use sampling/approximation instead of maintaining an exact global list on every access. Settings like `maxmemory-samples` and LFU parameters trade CPU/memory for accuracy; tune them only after measuring real workloads.
 
-### 9.3. Eviction là mất dữ liệu theo lựa chọn chính sách
+### 9.3. Eviction Is Policy-Driven Data Loss
 
-Nếu Redis là cache có nguồn tái tạo được, eviction có thể là **tác dụng bình thường**: request sau đó miss và tải lại. Nếu Redis giữ một **counter giới hạn thanh toán**, evict key có thể làm quota bị đặt lại và phá chính sách. Nếu Redis giữ **operation receipt duy nhất**, eviction có thể khiến retry bị coi là thao tác mới, làm phát sinh hai tác dụng.
+When Redis caches reconstructible sources, eviction is **normal operation**: the next request misses and reloads. When Redis holds a **payment-limit counter**, evicting the key can reset the quota and break policy. When Redis holds a **unique operation receipt**, eviction can cause retries to look brand new and trigger duplicate effects.
 
-Không nên đưa dữ liệu có yêu cầu sống còn khác nhau vào cùng một instance Redis có chính sách allkeys eviction rồi dựa vào naming convention để bảo vệ key quan trọng. Key prefix không tạo một hàng rào miễn eviction.
+Never mix data with conflicting survival guarantees on a single Redis instance using an `allkeys` eviction policy and expect key naming conventions to protect critical keys. Key prefixes do not create an eviction shield.
 
-## 10. Chọn policy theo đường đọc/ghi và khả năng tái tạo dữ liệu
+## 10. Choosing Policies by Read/Write Paths and Reconstructibility
 
-Một bảng quyết định:
+A decision table:
 
-| Workload | Chính sách thường đáng thử | Lý do và điều kiện |
+| Workload | Policy Often Worth Testing | Rationale and Conditions |
 | --- | --- | --- |
-| Redis dùng **thuần cache**, mọi key tái tạo được | `allkeys-lru` hoặc `allkeys-lfu` | Cho phép dùng gần hết RAM cho cache, evict phần ít hữu ích |
-| Cache theo phiên có TTL, một số key không có TTL | Cân nhắc `volatile-lru` nhưng xem nguy cơ OOM | Key không TTL không bị eviction, nhưng có thể chiếm hết RAM |
-| Cache với TTL thể hiện giá trị giảm dần | `volatile-ttl` nếu phù hợp | Chọn key gần hết hạn, không phản ánh hotness |
-| Dữ liệu session mà bị xóa đột ngột là vấn đề nghiêm trọng | Đánh giá `noeviction` và capacity/HA | Hết TTL vẫn hợp lệ; OOM làm ghi session mới thất bại |
-| Counter/rate limit yêu cầu không mất khi thiếu RAM | Không dựa vào eviction tự do; thường `noeviction` hoặc kho riêng | Phải chấp nhận xử lý lỗi OOM và bảo đảm durability theo yêu cầu |
-| Idempotency receipt có tác dụng tiền/tồn kho | Tránh eviction; cân nhắc lưu tại nguồn có thẩm quyền ngoài cache | Marker mất có thể tạo duplicate effect |
-| Queue/job chưa hoàn tất | Không đặt policy có thể bỏ job tùy ý | Cần durable queue/stream và kiểm soát retention riêng |
+| Redis as **pure cache**, all keys rebuildable | `allkeys-lru` or `allkeys-lfu` | Uses RAM fully for caching, evicting less useful entries |
+| TTL session cache plus some TTL-less keys | Evaluate `volatile-lru` while watching OOM risk | TTL-less keys avoid eviction, yet can fill all RAM |
+| Cache where TTL mirrors declining value | `volatile-ttl` if appropriate | Picks soon-to-expire keys, ignoring hotness |
+| Session data where sudden drops are severe | Evaluate `noeviction` plus capacity/HA | TTL expiration still valid; OOM fails new session writes |
+| Counters/rate limits that must not drop under RAM shortage | Avoid free eviction; typically `noeviction` or dedicated store | Must handle OOM errors and match durability needs |
+| Idempotency receipts guarding money/inventory | Prevent eviction; consider authoritative store outside cache | Lost markers can cause duplicate side effects |
+| Incomplete queues/jobs | Never use policies that drop jobs arbitrarily | Requires durable queue/stream and explicit retention |
 
-**Không có một policy tốt nhất cho mọi hệ thống.** Nếu đa dạng workload, nên cân nhắc **tách Redis deployment/instance theo lớp dữ liệu**: cache được phép evict, session/rate-limit có RPO riêng, và dữ liệu có thẩm quyền cần cơ chế phù hợp hơn. Redis Cluster chia dữ liệu theo hash slot/node không tự tạo vùng bảo vệ nghiệp vụ cho từng key.
+**There is no single best policy for all systems.** For mixed workloads, consider **separating Redis deployments/instances by data tier**: evictable caches, sessions/rate-limits with specific RPOs, and authoritative state using stricter safeguards. Redis Cluster partitions by hash slot/node without creating per-key business protection zones.
 
-### 10.1. Ví dụ sai: volatile policy nhưng mọi key cache không có TTL
+### 10.1. Bad Example: `volatile` Policy When Cache Keys Have No TTL
 
 ```text
 maxmemory = 512mb
@@ -460,11 +460,11 @@ cache:product:2  -> no TTL
 cache:product:3  -> no TTL
 ```
 
-Khi Redis đầy bộ nhớ, **không có ứng viên eviction** cho nhóm `volatile-*`. Hệ thống có thể bắt đầu trả OOM dù nghĩ mình đã bật chính sách LRU.
+When Redis fills RAM, **`volatile-*` finds zero eviction candidates**. The system can start throwing OOM errors despite thinking an LRU policy was enabled.
 
-Nếu đúng là cache tái tạo được, `allkeys-lru` thường là một phương án đáng thử, hoặc bảo đảm mọi cache key có TTL. Không khắc phục bằng cách liên tục tăng `maxmemory` mà không xác định tại sao key có hoặc không có TTL.
+If it is genuinely a rebuildable cache, `allkeys-lru` is usually better to evaluate, or ensure every cache key receives a TTL. Never patch this by endlessly increasing `maxmemory` without checking why keys lack TTLs.
 
-### 10.2. Ví dụ sai: dùng allkeys-lru cho dữ liệu có giá trị duy nhất
+### 10.2. Bad Example: `allkeys-lru` for Unique-Value Data
 
 ```text
 idempotency:payment:OP-101 -> APPLIED, no TTL
@@ -472,15 +472,15 @@ cache:popular-products     -> ...
 maxmemory-policy           -> allkeys-lru
 ```
 
-Tại thời điểm RAM cạn, Redis có thể evict receipt `OP-101`. Một retry từ client sau timeout không tìm thấy key và có thể tạo tác dụng thanh toán lần hai.
+When RAM runs tight, Redis can evict receipt `OP-101`. A client retry after a timeout fails to find the key and may trigger a second payment side effect.
 
-Vấn đề **không** nằm ở thuật toán LRU chọn “sai”; chính hệ thống đã cho phép Redis loại bỏ một key đáng ra không được mất. Phải chuyển receipt sang nơi có durability/retention phù hợp hoặc tách workload và thay chính sách; vẫn cần idempotency tại nguồn thực thi effect.
+The fault **does not** lie in LRU picking the "wrong" key; the architecture allowed Redis to discard a key that had to survive. Move receipts to storage with proper durability/retention or separate workloads and change policies—while still enforcing idempotency where side effects occur.
 
-## 11. Đo dung lượng Redis: key payload chỉ là một phần bộ nhớ
+## 11. Sizing Redis Memory: Key Payloads Are Only Part of RAM
 
-Redis giữ key/value, hash tables, metadata, allocator overhead, replication/AOF buffers, client output buffers và các cấu trúc nội bộ. Số byte JSON được cache **không bằng** lượng RAM process sử dụng.
+Redis stores keys/values, hash tables, metadata, allocator overhead, replication/AOF buffers, client output buffers, and internal structures. Cached JSON bytes **do not equal** total process RAM used.
 
-Dùng lệnh chẩn đoán:
+Diagnostic commands:
 
 ```redis
 INFO memory
@@ -492,32 +492,32 @@ CONFIG GET maxmemory
 CONFIG GET maxmemory-policy
 ```
 
-Không nên chạy hàng triệu `MEMORY USAGE` hay `KEYS *` trên production để thống kê dung lượng. Nếu cần lấy mẫu keys, dùng cơ chế quét có kiểm soát như `SCAN`, và hiểu `SCAN` có thể trả lặp/không có snapshot khi keyspace thay đổi.
+Never run millions of `MEMORY USAGE` calls or `KEYS *` in production to measure memory. To sample keys, use controlled scanning like `SCAN`, keeping in mind `SCAN` can return duplicates and provides no snapshot while keys mutate.
 
-| Metric hoặc cấu hình | Giải thích |
+| Metric or Setting | Explanation |
 | --- | --- |
-| `used_memory` | Bộ nhớ Redis allocator báo dùng cho dữ liệu/cấu trúc theo cách tính của Redis |
-| `used_memory_rss` | Bộ nhớ vật lý process theo hệ điều hành |
-| `used_memory_peak` | Đỉnh sử dụng bộ nhớ đã quan sát |
-| `mem_fragmentation_ratio` | Chỉ báo memory fragmentation/overhead, phải đọc trong ngữ cảnh |
-| `maxmemory` | Ngưỡng cho cơ chế quản lý bộ nhớ |
-| `maxmemory_policy` | Chính sách được áp dụng khi thiếu RAM |
-| `evicted_keys` | Số keys bị loại theo eviction trong khoảng đời metric |
-| `expired_keys` | Số keys được xử lý hết hạn trong khoảng đời metric |
-| `keyspace_hits / keyspace_misses` | Hiệu quả truy cập cache theo định nghĩa của Redis |
-| `dbN:keys,expires,avg_ttl` | Thống kê keyspace và TTL theo database khi có |
+| `used_memory` | Memory reported by Redis allocator for data/structures per Redis accounting |
+| `used_memory_rss` | Physical process memory reported by the operating system |
+| `used_memory_peak` | Peak observed memory consumption |
+| `mem_fragmentation_ratio` | Indicator of fragmentation/overhead; interpret in context |
+| `maxmemory` | Ceiling for memory management policies |
+| `maxmemory_policy` | Policy applied under RAM shortage |
+| `evicted_keys` | Count of keys evicted over the metric lifetime |
+| `expired_keys` | Count of keys expired via TTL over the metric lifetime |
+| `keyspace_hits / keyspace_misses` | Cache access efficiency per Redis definitions |
+| `dbN:keys,expires,avg_ttl` | Keyspace and TTL stats per database when present |
 
-`evicted_keys` tăng là bằng chứng bộ nhớ đã gây eviction, khác với `expired_keys` tăng do TTL. Cả hai đều có thể làm tăng cache misses. Cần đo **rate** theo thời gian, không so sánh trực tiếp tổng tích lũy qua những process đã restart.
+Rising `evicted_keys` proves memory pressure caused evictions, distinct from `expired_keys` rising due to TTLs. Both can increase cache misses. Measure **rates** over time rather than comparing cumulative totals across process restarts.
 
-### 11.1. Vì sao RSS có thể vẫn cao sau khi nhiều key hết hạn?
+### 11.1. Why Can RSS Stay High After Many Keys Expire?
 
-Bộ cấp phát có thể giữ các vùng nhớ để sử dụng lại; fragmention, pages trong allocator và buffer có thể khiến `used_memory_rss` không giảm ngay theo `used_memory`. Điều này không nhất thiết nghĩa Redis vẫn phục vụ những key đã hết hạn.
+Allocators retain freed arenas for reuse; fragmentation, allocator pages, and buffers can keep `used_memory_rss` from dropping immediately alongside `used_memory`. This does not imply Redis still serves expired keys.
 
-Phải xem `used_memory`, `used_memory_rss`, fragmentation và memory pressure trên host/container cùng lúc. Không lấy mỗi RSS để kết luận TTL không hoạt động.
+Inspect `used_memory`, `used_memory_rss`, fragmentation, and host/container memory pressure together. Never conclude TTL is broken from RSS alone.
 
-### 11.2. Ước lượng capacity theo tốc độ ghi và TTL
+### 11.2. Estimating Capacity from Write Rate and TTL
 
-Với một cache mà mỗi key được ghi một lần và tự hết hạn, một phép ước lượng sơ bộ:
+For a cache where each key is written once and expires naturally, a rough estimate:
 
 \[
 \text{live keys} \approx \text{new keys per second}\times \text{TTL seconds}
@@ -527,29 +527,28 @@ Với một cache mà mỗi key được ghi một lần và tự hết hạn, m
 \text{dataset bytes} \approx \text{live keys}\times \text{average bytes per key and value}
 \]
 
-Đây chỉ là **ước lượng thô**: còn phụ thuộc cập nhật lặp, phân phối TTL, kích thước giá trị, key metadata, số index/collections khác, buffers, replication, fragmentation và cache hit patterns. Nếu key được refresh TTL liên tục, công thức theo tốc độ tạo key mới có thể không còn phù hợp.
+This is only a **rough estimate**: actual usage depends on repeated updates, TTL distribution, value sizes, key metadata, secondary indexes/collections, buffers, replication, fragmentation, and cache hit patterns. If keys have TTLs refreshed continuously, new-key-rate formulas break down.
 
-Ví dụ minh họa: nếu có 2.000 key mới mỗi giây với TTL 300 giây thì khoảng 600.000 key đồng thời chưa hết hạn trong điều kiện ổn định đơn giản. Kích thước RAM thực tế phải đo bằng Redis ở workload đại diện, không tính bằng đúng `600.000 × JSON bytes` rồi đặt `maxmemory` sát mức đó.
+Illustrative example: 2,000 new keys/sec with a 300-second TTL gives roughly 600,000 concurrent live keys under simple steady state. Actual RAM must be measured in Redis on a representative workload rather than multiplying `600,000 × JSON bytes` and setting `maxmemory` right at that figure.
 
-### 11.3. Kích thước dữ liệu và bộ nhớ đột biến
+### 11.3. Data Sizes and Memory Spikes
 
-Ngoài dataset ổn định, cần dự trù:
+Beyond steady-state datasets, reserve capacity for:
 
-- Truy vấn lệnh có thể tạo giá trị lớn trong RAM.
-- Copy-on-write khi tạo RDB snapshot/AOF rewrite, tùy môi trường.
-- Buffer replication và client chậm nhận dữ liệu.
-- Thời gian active expire xử lý nhiều key hết cùng lúc.
-- Số connection, Lua scripts và các thao tác phức tạp.
-- Overhead container, kernel và giới hạn `memory.max` của hạ tầng.
+- Commands producing large temporary results in RAM.
+- Copy-on-write during RDB snapshots/AOF rewrites, depending on environment.
+- Replication buffers and slow-reading clients.
+- Active expiration waves processing many simultaneous expirations.
+- Connections, Lua scripts, and complex operations.
+- Container, kernel, and infrastructure `memory.max` limits.
 
-Cần có **headroom** để Redis sống trong giới hạn host/container. `maxmemory=100% RAM` có nguy cơ khiến process bị OOM killer trước khi cơ chế eviction cứu được hệ thống trong mọi tình huống.
+Maintain **headroom** so Redis fits safely inside host/container caps. Setting `maxmemory = 100% RAM` risks the OS OOM killer terminating the process before eviction can save it.
 
+## 12. Java with Lettuce: Attaching TTL Alongside Writes
 
-## 12. Java với Lettuce: gắn TTL cùng thao tác ghi
+**Lettuce** is a Java Redis client supporting sync and async execution. For cache data, an adapter can use `SETEX` or `SET key value EX` to **write and set TTL in a single command**, rather than calling `SET` then `EXPIRE`.
 
-**Lettuce** là Redis client Java hỗ trợ đồng bộ và bất đồng bộ. Với dữ liệu cache, một adapter có thể dùng `SETEX` hoặc `SET key value EX` để **ghi và gắn TTL trong một lệnh**, thay vì gọi `SET` rồi `EXPIRE`.
-
-Ví dụ dùng Lettuce synchronous API:
+Example using Lettuce synchronous API:
 
 ```java
 import io.lettuce.core.RedisClient;
@@ -567,14 +566,14 @@ final class LettuceTtlExample {
             RedisCommands<String, String> commands =
                 connection.sync();
 
-            // SETEX: ghi giá trị và TTL trong một lệnh Redis.
+            // SETEX: write value and TTL in one Redis command.
             String result = commands.setex(
                 "cache:product:42",
                 120,
                 "{\"price\":250000}"
             );
 
-            System.out.println(result);       // Thường là "OK".
+            System.out.println(result);       // Typically "OK".
             System.out.println(
                 commands.ttl("cache:product:42")
             );
@@ -588,11 +587,11 @@ final class LettuceTtlExample {
 }
 ```
 
-Đoạn mã chỉ mang tính minh họa trên Redis local. Trong ứng dụng web chạy lâu, nên **quản lý một RedisClient/connection phù hợp ở tầng ứng dụng**, tận dụng kết nối/pool theo nhu cầu, không tạo mới client và kết nối mỗi HTTP request.
+This snippet illustrates local Redis usage. In long-lived web apps, **manage a shared RedisClient/connections appropriately at the application tier**, reusing connections/pools as needed instead of creating a new client and connection per HTTP request.
 
-### 12.1. Đọc TTL và diễn giải ba trạng thái
+### 12.1. Reading TTL and Interpreting the Three States
 
-Một hàm chẩn đoán có thể phân loại rõ:
+A diagnostic helper can classify states clearly:
 
 ```java
 enum KeyExpiryState {
@@ -629,23 +628,23 @@ final class TtlClassifier {
 }
 ```
 
-Không diễn giải `ttl <= 0` thành “đã hết hạn”: `TTL=0` có thể nghĩa là key còn sống nhưng dưới một giây theo phép đo giây, còn `-1` là key **không có hạn**, hoàn toàn ngược ý nghĩa.
+Never interpret `ttl <= 0` as "expired": `TTL=0` can mean the key is still alive with under one second remaining in second-level reporting, whereas `-1` means the key **has no expiry**—the exact opposite meaning.
 
-Trong logic nghiệp vụ, `MISSING` cũng không nói vì sao key mất. Nếu dùng cache, hãy đọc lại nguồn chính; nếu key là bằng chứng thanh toán/idempotency, việc thiếu key có thể phải dẫn tới nhánh **chưa thể xác minh** chứ không được coi là “thao tác chưa từng được thực hiện”.
+In business logic, `MISSING` still does not explain why the key vanished. For caches, re-read the canonical source; for payment/idempotency evidence, a missing key may require branching to **unverified** rather than assuming "the operation never ran."
 
-### 12.2. Timeout của lệnh `SETEX` không chứng minh key chưa được ghi
+### 12.2. A `SETEX` Timeout Does Not Prove the Key Was Not Written
 
-Giả sử server xử lý `SETEX` xong, nhưng response bị mất. Lettuce có thể báo timeout ở phía Java, trong khi key và TTL thực tế đã tồn tại.
+Suppose the server completes `SETEX`, yet the response is lost. Lettuce can report a timeout in Java while both the key and TTL actually exist in Redis.
 
-Với cache tái tạo được, ghi lại cùng value/TTL thường có thể chấp nhận theo hợp đồng độ mới. Nhưng với biến đếm, token một lần, receipt hoặc thao tác có side effect, không được retry mù chỉ từ lỗi socket. Cần idempotency và đối soát ở nguồn thích hợp.
+For rebuildable caches, rewriting the same value/TTL is usually acceptable under freshness policies. For counters, single-use tokens, receipts, or side-effecting operations, never retry blindly purely from a socket error. Require idempotency and reconciliation at an appropriate source.
 
-Nếu dùng Redis Cluster, key cần được định tuyến đúng hash slot theo driver; một script thao tác nhiều key phải tuân theo ràng buộc **các key liên quan cùng slot**. Không ghép chuỗi nhiều lệnh rồi mặc định chúng trở thành một transaction nguyên tử.
+Under Redis Cluster, keys must route to the right hash slot via the driver; multi-key scripts must obey **same-slot** constraints. Never chain multiple commands assuming they become an atomic transaction.
 
-## 13. Spring Data Redis: TTL trong adapter
+## 13. Spring Data Redis: TTL in Adapters
 
-Spring Data Redis cung cấp `StringRedisTemplate` và `RedisTemplate`, giúp tầng ứng dụng dùng API Java thay cho Redis CLI.
+Spring Data Redis provides `StringRedisTemplate` and `RedisTemplate`, giving the application tier Java APIs instead of raw Redis CLI.
 
-Ví dụ adapter đơn giản cho cache trạng thái giao hàng:
+Simple adapter example for a shipment status cache:
 
 ```java
 import java.time.Duration;
@@ -714,20 +713,20 @@ final class ShipmentStatusCache {
 }
 ```
 
-`opsForValue().set(key, status, CACHE_TTL)` sử dụng thao tác được Spring Data Redis thực thi với expiration theo hợp đồng của client; **không tách thủ công thành hai lệnh SET rồi EXPIRE**.
+`opsForValue().set(key, status, CACHE_TTL)` issues an operation with expiration per client contract; **never split it manually into separate SET then EXPIRE calls**.
 
-Cần chú ý:
+Watch out for:
 
-- `authenticatedTenantId` phải đến từ security context đã kiểm tra, không tin vào query parameter bất kỳ.
-- `status` ở ví dụ là string; hệ thống thật có thể cần lưu cả `version`, `updatedAt` hoặc một DTO có codec ổn định.
-- Key name nên không chứa PII, token nhạy cảm hoặc dữ liệu có thể tạo key dài vô hạn; giới hạn/ký hiệu/encode từng segment.
-- `redis.getExpire()` có thể trả `null` hoặc ném exception tùy API/trạng thái kết nối; không đồng nhất lỗi hạ tầng với key thiếu.
-- `delete` trả `false` nếu key không bị xóa trong thao tác đang xét; nó không chứng minh dữ liệu nguồn nghiệp vụ chưa tồn tại.
-- TTL ba phút ở ví dụ là **giá trị minh họa**, phải xác định qua yêu cầu độ mới/khả dụng.
+- `authenticatedTenantId` must come from a verified security context, never an arbitrary query parameter.
+- `status` here is a plain string; real systems may store `version`, `updatedAt`, or a DTO with a stable codec.
+- Key names must exclude PII, sensitive tokens, or unbounded strings; bound/escape/encode each segment.
+- `redis.getExpire()` can return `null` or throw exceptions depending on API/connection state; never conflate infra errors with missing keys.
+- `delete` returning `false` means the key was not removed in that call; it does not prove the underlying business entity does not exist.
+- The three-minute TTL here is **illustrative** and must follow freshness/availability requirements.
 
-### 13.1. Cache-aside ở tầng ứng dụng
+### 13.1. Cache-Aside at the Application Tier
 
-Tình huống cơ bản:
+Basic flow:
 
 ```java
 import java.util.Optional;
@@ -765,13 +764,13 @@ final class ShipmentTrackingService {
 }
 ```
 
-Đây là **cache-aside tối giản**, đúng với màn hình chấp nhận một mức eventual consistency. Nó chưa xử lý race condition giữa cache miss/DB read và cập nhật dữ liệu, không có negative caching hoặc single-flight, cũng chưa phân loại timeout/connection failure của Redis.
+This is **minimal cache-aside**, suitable for views tolerating eventual consistency. It does not yet address races between cache miss/DB read and updates, lacks negative caching or single-flight, and does not classify Redis timeout/connection failures.
 
-Không dùng đoạn code này để quyết định **hoàn tiền**, **chuyển trạng thái**, **kiểm tra số dư** nếu cache cũ không được phép ảnh hưởng hành động. Các đường đọc có yêu cầu read-your-writes hoặc kiểm tra điều kiện giao dịch phải dùng nguồn và chính sách phù hợp.
+Never use this snippet to decide **refunds**, **state transitions**, or **balance checks** if stale cache could affect correctness. Paths requiring read-your-writes or transactional checks must use appropriate sources and policies.
 
-### 13.2. Dùng Spring Cache có TTL theo cache name
+### 13.2. Using Spring Cache with Per-Cache-Name TTLs
 
-Khi ứng dụng sử dụng `@Cacheable`, có thể cấu hình TTL theo từng cache:
+When using `@Cacheable`, TTLs can be configured per cache:
 
 ```java
 import java.time.Duration;
@@ -800,11 +799,11 @@ class RedisCachePolicy {
 }
 ```
 
-Đây là cấu hình minh họa một TTL mặc định. Trong production, cần xác định serializer cho key/value với schema version, bảo vệ dữ liệu nhạy cảm, cache prefix theo tenant và cách invalidate. Serializer mặc định của một hệ thống có thể không phù hợp với khả năng đọc qua các phiên bản hoặc yêu cầu bảo mật; không nên mặc định rằng annotation tự an toàn.
+This illustrates a single default TTL. Production requires defining key/value serializers with schema versions, protecting sensitive data, tenant-scoped prefixes, and invalidation rules. Default serializers may fail cross-version reads or security needs; never assume annotations are safe automatically.
 
-### 13.3. `@Cacheable` và TTL không biến projection thành nguồn mới nhất
+### 13.3. `@Cacheable` and TTL Do Not Make Projections Authoritative
 
-Một phương thức:
+A method:
 
 ```java
 @org.springframework.cache.annotation.Cacheable(
@@ -818,26 +817,26 @@ public ProductCard loadProduct(
 }
 ```
 
-có thể đọc từ cache trong thời hạn TTL. Nhưng:
+can read from cache for the TTL duration. However:
 
-- Khi sản phẩm đổi giá, kết quả đã cache có thể cũ cho đến khi invalidation/refresh.
-- `@CacheEvict` sau lệnh update không tự giải quyết mọi race với giao dịch nguồn chưa commit hoặc các request đang đọc song song.
-- TTL do cấu hình cache đặt có thể khác TTL một đoạn code `StringRedisTemplate` ghi trực tiếp vào cùng key.
-- Nếu đa tenant, key phải bao gồm scope và quyền đọc; cache không phải cơ chế phân quyền.
-- Khi Spring Cache được bật **time-to-idle** ở phiên bản hỗ trợ, cách đọc có thể refresh hạn qua `GETEX`; phải hiểu khác biệt so với TTL cố định.
+- When a product's price changes, cached results stay stale until invalidation/refresh.
+- `@CacheEvict` after an update does not resolve races with uncommitted source transactions or concurrent readers.
+- Cache configuration TTLs can differ from TTLs written directly to the same key via `StringRedisTemplate`.
+- In multi-tenant setups, keys must include tenant scope and read permissions; caches are not authorization.
+- When Spring Cache enables **time-to-idle** in supported versions, reads may refresh expiry via `GETEX`; understand how that differs from fixed TTL.
 
-Chỉ chọn `@Cacheable` khi method phù hợp với cache semantics và kết quả được phép stale trong khoảng/chính sách đã công bố.
+Only use `@Cacheable` when the method fits cache semantics and staleness within the published window is allowed.
 
-## 14. Thời hạn cache cần có chiến lược refresh và invalidation
+## 14. Cache Lifetimes Need Refresh and Invalidation Strategies
 
-Một chính sách cache hoàn chỉnh có ít nhất bốn quyết định:
+A complete cache policy covers at least four decisions:
 
-1. **Khi nào tạo key?** Cache-aside trên miss, preload hoặc write-through.
-2. **Khi nào hết hạn?** TTL cố định, sliding expiration hay absolute deadline.
-3. **Khi nào vô hiệu trước TTL?** Khi dữ liệu nguồn thay đổi, schema mới hoặc quyền bị thu hồi.
-4. **Làm gì sau miss/error?** Đọc source, trả giá trị stale đã chứng minh đủ điều kiện, chờ có deadline, hoặc trả lỗi.
+1. **When to create the key?** Cache-aside on miss, preloading, or write-through.
+2. **When does it expire?** Fixed TTL, sliding expiration, or absolute deadline.
+3. **When to invalidate before TTL?** When source data changes, schema updates, or permissions are revoked.
+4. **What to do on miss/error?** Read source, serve approved stale fallback, wait within deadline, or fail explicitly.
 
-Một kiến trúc điển hình:
+A typical architecture:
 
 ```mermaid
 flowchart TD
@@ -854,36 +853,36 @@ flowchart TD
     INVALIDATE --> CACHE
 ```
 
-Với một dịch vụ yêu cầu đọc trạng thái vừa thay đổi chính xác, có thể **bỏ qua cache** hoặc yêu cầu `version >= minVersion` từ nguồn đủ điều kiện. TTL **không thay** read preference/read concern/causal context của MongoDB, consistency level của Cassandra hoặc bookmarks ở Neo4j.
+For services requiring exact reads of recently changed status, **bypass the cache** or require `version >= minVersion` from a qualified source. TTL **does not replace** MongoDB read preferences/read concerns/causal sessions, Cassandra consistency levels, or Neo4j bookmarks.
 
-### 14.1. Race condition: invalidation xong mà cache lại chứa bản cũ
+### 14.1. Race Condition: Cache Re-Populated with Stale Data After Invalidation
 
-Xem timeline:
+Examine the timeline:
 
 ```text
-t0  Thread A: Redis cache miss cho order 101.
-t1  Thread A: đọc MongoDB -> status=IN_TRANSIT, version=7.
-t2  Thread B: cập nhật MongoDB -> DELIVERED, version=8.
-t3  Thread B: xóa cache order 101 (invalidation).
+t0  Thread A: Redis cache miss for order 101.
+t1  Thread A: reads MongoDB -> status=IN_TRANSIT, version=7.
+t2  Thread B: updates MongoDB -> DELIVERED, version=8.
+t3  Thread B: deletes cache order 101 (invalidation).
 t4  Thread A: SET cache order 101 = IN_TRANSIT, version=7, EX 300.
-t5  Thread C: đọc cache và thấy version=7 (cũ).
+t5  Thread C: reads cache and sees version=7 (stale).
 ```
 
-Ở `t4`, cache chứa bản cũ **sau khi đã invalidation thành công**. TTL 300 giây chỉ giới hạn thời gian tồn tại của dữ liệu cũ, không sửa được race. Đây là lỗi kinh điển khi có cache fill cạnh tranh với update.
+At `t4`, the cache holds stale data **after a successful invalidation**. A 300-second TTL only bounds how long stale data survives; it never prevents the race. This is a classic bug when cache fills race with updates.
 
-Các hướng giảm rủi ro:
+Mitigations:
 
-- Cache record có **version nguồn**, chỉ cho ghi nếu không thấp hơn version hiện tại theo một thao tác đồng bộ phù hợp.
-- Dùng cơ chế invalidation/refresh dựa trên event có sequence và chống event cũ ghi đè.
-- Với use case nhạy cảm, không lấy cache làm nguồn quyết định; đọc từ nguồn có thẩm quyền.
-- Dùng thao tác cập nhật có điều kiện/atomic trên Redis nếu cache cần giữ version; phải xem xét TTL và khi key bị evict, vì mất version cũng mất hàng rào so sánh.
-- Kiểm thử đúng lịch interleaving A/B và dữ liệu thay đổi nhanh, không chỉ test cache miss đơn.
+- Store **source version** in the cache record and permit writes only if not lower than the current cached version via synchronized/atomic logic.
+- Drive invalidations/refreshes from sequenced events that reject older updates.
+- For sensitive use cases, never rely on cache for decisions; read the authoritative source.
+- Use conditional/atomic Redis updates when caching versions; account for TTL and eviction, since losing the key loses the version barrier.
+- Test actual A/B interleavings and rapid mutations, not just single cache misses.
 
-Một giải pháp double-delete không có bằng chứng đồng bộ vẫn có cửa sổ race và chưa chắc đáp ứng mọi cam kết consistency.
+Unsynchronized double-delete tricks still leave a race window and cannot satisfy every consistency promise.
 
-### 14.2. Cache stampede và thundering herd
+### 14.2. Cache Stampede and Thundering Herd
 
-Khi một key nóng hết hạn, nhiều request đồng thời nhận miss:
+When a hot key expires, concurrent requests all hit misses:
 
 ```text
 1000 requests --> GET hot-key --> nil
@@ -891,21 +890,21 @@ Khi một key nóng hết hạn, nhiều request đồng thời nhận miss:
               --> database overload / timeout
 ```
 
-Điều này gọi là **cache stampede**. Một TTL rất ngắn có thể làm miss thường xuyên; TTL giống nhau cho hàng trăm nghìn key có thể tạo **cache avalanche** khi chúng hết hạn đồng loạt.
+This is a **cache stampede**. Very short TTLs trigger frequent misses; identical TTLs across hundreds of thousands of keys can cause a **cache avalanche** when they expire together.
 
-Các giải pháp thường dùng:
+Common mitigations:
 
-- **TTL jitter**: phân tán thời điểm hết hạn trong phạm vi ngân sách độ mới cho phép.
-- **Single-flight/request coalescing** trong một process hoặc across instances nếu có cơ chế đồng bộ đáng tin.
-- **Prewarming** hoặc refresh chủ động các key nóng trước khi hết TTL.
-- **Stale-while-revalidate** nếu nghiệp vụ cho phép trả dữ liệu đã cũ trong thời gian ngắn, có giới hạn cứng.
-- **Negative caching** cho kết quả không tìm thấy, với TTL ngắn và invalidation khi nguồn có dữ liệu mới.
-- **Rate limit/bulkhead** cho cache refill, tránh dồn tải về nguồn chính khi Redis lỗi.
-- **Graceful degradation**: khi source và cache đều không đáp ứng, trả lỗi rõ ràng thay vì bịa kết quả.
+- **TTL jitter**: spread expiration times within the allowed freshness budget.
+- **Single-flight/request coalescing** within a process, or cross-instance with reliable coordination.
+- **Prewarming** or proactive refresh of hot keys before TTL expires.
+- **Stale-while-revalidate** if business rules allow briefly serving stale values under hard bounds.
+- **Negative caching** for not-found outcomes, with short TTLs and invalidation when new records appear.
+- **Rate limits/bulkheads** on cache refills to avoid hammering the primary store when Redis fails.
+- **Graceful degradation**: when both source and cache fail, return clear errors rather than fabricating data.
 
-### 14.3. TTL jitter không được vượt ngân sách độ mới
+### 14.3. TTL Jitter Must Not Exceed Freshness Budgets
 
-Nếu cache có TTL tối đa cho phép 300 giây, đừng thêm ngẫu nhiên `0..60` giây vào TTL rồi vẫn tuyên bố “không quá 5 phút”. Có thể giảm TTL ngẫu nhiên trong cửa sổ được phép:
+If a cache allows a maximum 300-second TTL, never add random `0..60` seconds and keep claiming "at most 5 minutes stale." Instead, subtract random jitter within the allowed window:
 
 ```java
 import java.time.Duration;
@@ -922,28 +921,28 @@ final class CacheTtlPolicy {
 }
 ```
 
-Jitter **không làm dữ liệu mới hơn** nếu dữ liệu nạp vào cache vốn đã stale. Nó chỉ làm giảm xác suất nhiều key cùng hết hạn và chia tải refresh.
+Jitter **does not make stale source data fresher**. It simply reduces synchronized expirations and spreads refresh load.
 
-### 14.4. Negative caching cần giới hạn và kiểm tra quyền
+### 14.4. Negative Caching Needs Bounds and Permission Checks
 
-Nếu người dùng truy vấn một sản phẩm không tồn tại, cache sentinel `NOT_FOUND` trong vài giây có thể giảm số lần query vô ích khi nhiều request lặp. Nhưng:
+If users query a non-existent product, caching a `NOT_FOUND` sentinel for a few seconds can cut wasted queries under repeated hits. However:
 
-- Sản phẩm có thể được tạo ngay sau đó; cache negative phải có TTL ngắn hoặc invalidation.
-- `NOT_FOUND` phải phân biệt với lỗi database timeout, lỗi quyền và lỗi mapping.
-- Với môi trường đa tenant, không dùng chung negative key giữa các tenant nếu điều đó làm lộ sự tồn tại hoặc ngăn truy cập sai.
-- Không cache một ngoại lệ kết nối như kết quả “không tồn tại”.
+- The product may be created immediately afterward; negative caches require short TTLs or invalidation.
+- `NOT_FOUND` must be separated from database timeouts, permission errors, and mapping bugs.
+- In multi-tenant environments, never share negative keys across tenants if that leaks existence or blocks valid access.
+- Never cache a connection exception as "does not exist."
 
-Một cache miss hoặc kết quả negative **không được dùng làm bằng chứng thao tác ghi trước đó chưa commit**.
+A cache miss or negative entry **must never be used as proof that an earlier write failed to commit**.
 
-### 14.5. Khóa làm mới cache chỉ giải quyết cạnh tranh hiệu năng
+### 14.5. Cache-Refresh Locks Only Mitigate Performance Contention
 
-Một lock ngắn hạn thường dùng:
+A commonly used short lease:
 
 ```redis
 SET lock:cache:product:42 "random-owner-token" NX PX 3000
 ```
 
-`NX` giúp chỉ một request tạo lock nếu key chưa tồn tại, `PX` giới hạn thời gian lock trong ví dụ. Khi release, phải kiểm tra owner token rồi xóa atomically (ví dụ Lua script so sánh giá trị) để không xóa lock của request khác đã nhận sau khi lock cũ hết hạn.
+`NX` lets only one caller acquire the lock if absent, while `PX` bounds lock duration here. On release, verify the owner token and delete atomically (e.g., Lua comparing values) so you do not delete a lock acquired by another caller after the old lease expired.
 
 ```lua
 -- KEYS[1] = lock key, ARGV[1] = owner token
@@ -953,145 +952,145 @@ end
 return 0
 ```
 
-Cơ chế này là **tối ưu cache refill**: nếu lock hết hạn sớm, có thể có hai request cùng tải nguồn. Không dùng mẫu lock đơn giản này làm bằng chứng duy nhất cho một transaction tài chính exactly-once hoặc thao tác cần fencing trong hạ tầng phân tán.
+This is a **cache-refill optimization**: if the lock expires early, two callers may both query the source. Never rely on this simple lock pattern as sole proof for exactly-once financial transactions or operations needing distributed fencing.
 
-## 15. Eviction và persistence/replication xử lý hai rủi ro khác nhau
+## 15. Eviction and Persistence/Replication Address Different Risks
 
-Dữ liệu Redis có thể được bảo vệ trước restart bằng RDB hoặc AOF tùy cấu hình, và có thể được sao chép tới replica. Những cơ chế đó **không tự cấm eviction**.
+Redis data can be protected across restarts by RDB or AOF per configuration, and replicated to replicas. Those features **do not automatically disable eviction**.
 
-| Cơ chế | Bảo vệ hoặc quản lý điều gì? | Điều nó không thay thế |
+| Mechanism | What Does It Protect or Manage? | What Does It Not Replace? |
 | --- | --- | --- |
-| TTL | Quy định giá trị còn hợp lệ bao lâu | Độ mới so với nguồn, durability, quyền truy cập |
-| Eviction policy | Quyết định key nào có thể bỏ khi thiếu RAM | Sao lưu/khôi phục, hạn nghiệp vụ |
-| RDB snapshot | Khả năng tái tạo trạng thái từ snapshot theo chu kỳ | Mọi ghi mới nhất, dữ liệu bị xóa nhầm sau snapshot |
-| AOF | Nhật ký ghi để tái lập state theo chế độ fsync | Bản sao ngoài failure domain, tuyệt đối không mất ghi |
-| Replication | Có bản sao phục vụ HA/read trong điều kiện cho phép | Backup độc lập, ngữ nghĩa strong consistency tự động |
-| Backup/restore | Phục hồi sau mất dữ liệu hoặc thao tác sai | Độ sẵn sàng tức thời, giới hạn memory trên node đang chạy |
+| TTL | Defines how long a value stays valid | Source freshness, durability, access control |
+| Eviction policy | Picks which keys to drop under RAM shortage | Backups/recovery, business retention |
+| RDB snapshot | Rebuilds state from periodic snapshots | Latest post-snapshot writes, accidental deletes |
+| AOF | Logs writes to rebuild state per fsync mode | Off-failure-domain copies, zero-loss guarantees |
+| Replication | Keeps copies for HA/reads where permitted | Independent backups, automatic strong consistency |
+| Backup/restore | Recovers from data loss or bad operations | Instant availability, memory bounds on live nodes |
 
-Nếu Redis lưu cache sản phẩm tái tạo được, việc mất cache sau failover có thể chấp nhận, nhưng **cache stampede sau failover** cần được chuẩn bị. Nếu Redis lưu session hoặc receipt, phải xem xét RPO/RTO và tính bền của dữ liệu tại lúc ACK; eviction và TTL phải tuân thủ ràng buộc dữ liệu.
+If Redis holds rebuildable product caches, losing cache on failover is acceptable, though **post-failover cache stampedes** need planning. If Redis holds sessions or receipts, evaluate RPO/RTO and write durability at ACK time; eviction and TTL must obey data constraints.
 
-### 15.1. `WAIT` không đảm bảo một key không bị evict
+### 15.1. `WAIT` Does Not Prevent Eviction
 
-`WAIT` hỗ trợ chờ sự xác nhận replication theo điều kiện lệnh Redis và kết nối, còn `WAITAOF` ở các phiên bản hỗ trợ có ngữ nghĩa chờ điều kiện AOF. Những cơ chế này **không cấm** `allkeys-lru` loại bỏ key khi Redis đầy.
+`WAIT` waits for replication acknowledgments per Redis command/connection conditions, while `WAITAOF` in supporting versions waits for AOF conditions. Neither **prevents** `allkeys-lru` from evicting keys when Redis fills up.
 
-Không lẫn **đã được replica nhận** với **được giữ lại theo vòng đời**, và cũng không tự xem replica acknowledgment là fsync trên mọi node. Một hệ thống trả ACK mạnh hơn nhưng policy vẫn cho eviction receipt quan trọng có thể làm mất khả năng retry đúng sau đó.
+Never confuse **received by replica** with **retained across lifecycle**, nor equate replica ACK with fsync on every node. Even with stronger ACKs, an eviction policy that can drop vital receipts still breaks later retry correctness.
 
-### 15.2. Failover khi key còn TTL
+### 15.2. Failover While Keys Still Have TTLs
 
-Redis thường lưu deadline expiration để khi phục hồi từ persistence hoặc replication, key vẫn bị xét theo hạn tương ứng chứ không mặc định được thêm lại toàn bộ TTL từ lúc restart.
+Redis generally stores expiration deadlines so that upon recovery from persistence or replication, keys continue honoring their target deadlines rather than resetting full TTLs from restart time.
 
-Cần kiểm thử:
+Verify through testing:
 
-1. Ghi một key TTL 120 giây.
-2. Đọc TTL trước khi tạo sự cố.
-3. Đổi vai trò/restart có kiểm soát trong môi trường test.
-4. Đọc key và TTL sau phục hồi.
-5. Kiểm tra key không “sống lại vô hạn” hoặc bị reset TTL sai hợp đồng.
-6. Với mất ghi chưa bền, ghi nhận rõ đó là rủi ro durability chứ không tự gắn nhãn “expired”.
+1. Write a key with a 120-second TTL.
+2. Read TTL before inducing failure.
+3. Perform controlled failover/restart in test.
+4. Read key and TTL after recovery.
+5. Verify the key does not "live forever" or reset its TTL against contract.
+6. For unpersisted write loss, classify it accurately as a durability loss rather than labeling it "expired."
 
-Đồng hồ node và trạng thái replication ảnh hưởng kết quả thực tế. Không dùng một lần failover thành công để suy rằng mọi policy/bản sao giữ TTL y hệt trong mọi sự cố.
+Node clocks and replication state shape real behavior. Never generalize one successful failover test into proof that every policy/replica preserves TTL identically under all failures.
 
-## 16. Redis Cluster, nhiều tenant và giới hạn bộ nhớ theo node
+## 16. Redis Cluster, Multi-Tenancy, and Per-Node Memory Limits
 
-Trong Redis Cluster, dữ liệu được chia theo hash slot lên các master/node. Mỗi node quản lý bộ nhớ và eviction theo cấu hình của nó. Vì vậy:
+In Redis Cluster, keys are sharded across hash slots on masters/nodes. Each node enforces memory limits and eviction locally. Hence:
 
-- Một shard có hot keys/dataset lớn có thể chịu memory pressure dù tổng RAM trên cả cluster còn dư.
-- Key tenant A và tenant B có thể nằm trên cùng node; `allkeys-lru` không biết tenant nào có nghiệp vụ quan trọng hơn.
-- Một `maxmemory-policy` thống nhất trên toàn cluster là **mục tiêu quản trị cấu hình** cần kiểm chứng từng node, không phải cơ chế tự phân loại key theo giá trị.
-- Những Lua scripts hoặc giao dịch nhiều key phải tuân thủ giới hạn hash slot.
-- Rebalancing, failover và eviction nên được quan sát theo node, không chỉ trung bình toàn cluster.
+- One shard holding hot keys or large data can hit memory pressure even while cluster-wide RAM looks plentiful.
+- Keys from tenant A and tenant B can share a node; `allkeys-lru` cannot tell which tenant's data matters more.
+- A cluster-wide `maxmemory-policy` is a **configuration management goal** to verify per node, not an automatic value-aware classifier.
+- Multi-key Lua scripts or transactions must respect hash slot constraints.
+- Monitor rebalancing, failover, and eviction per node rather than only cluster averages.
 
-Nếu cần một cache cho dữ liệu có TTL ngắn và một store cho receipt không được phép evict, dùng **deployment riêng hoặc kiến trúc lưu trữ có phân tách rõ** thường dễ bảo vệ hơn việc đặt tiền tố key khác nhau trong cùng một memory pool.
+When you need both short-TTL evictable caches and non-evictable receipts, **separate deployments or storage tiers** are far safer than relying on distinct prefixes inside one shared memory pool.
 
-### 16.1. Không nhầm giới hạn bộ nhớ của container và `maxmemory`
+### 16.1. Do Not Confuse Container Memory Limits with `maxmemory`
 
-Nếu container bị giới hạn bộ nhớ, hãy dành headroom cho Redis overhead, fragmentation, snapshot copy-on-write, buffers và process khác. Khi OS/container kill process do vượt RAM, chuyện đã xảy ra **ngoài** cơ chế eviction logic của Redis. `maxmemory` là công cụ quản lý dataset và memory usage theo cách tính Redis; nó không tự đảm bảo RSS dưới container limit trong mọi thời điểm.
+In memory-capped containers, leave headroom for Redis overhead, fragmentation, snapshot copy-on-write, buffers, and auxiliary processes. When the OS/container kills the process for exceeding RAM, that happens **outside** Redis's eviction logic. `maxmemory` manages dataset/memory usage under Redis accounting; it does not guarantee RSS stays below container caps at all times.
 
-Đồng thời, nếu Redis bật `noeviction`, ứng dụng phải có đường xử lý **OOM write failures**. Đây là một phần thiết kế availability, không nên để lỗi bị chuyển thành cache miss rồi truy vấn DB vô hạn.
+Meanwhile, with `noeviction` enabled, applications must handle **OOM write failures**. That is part of availability design—never translate write errors into cache misses that flood the primary DB endlessly.
 
-## 17. Quan sát expiration và eviction trong vận hành
+## 17. Observing Expiration and Eviction in Operations
 
-Nên xây dashboard theo **từng Redis instance/node, cache namespace và use case**, trong giới hạn metric có thể thu được.
+Build dashboards broken down by **Redis instance/node, cache namespace, and use case**, within available metric limits.
 
-Các phép đo:
+Measurements:
 
-| Metric hoặc tín hiệu | Câu hỏi |
+| Metric or Signal | Question |
 | --- | --- |
-| `expired_keys` / tốc độ tăng | Bao nhiêu key hết hạn hợp lệ do TTL? Có đột biến đồng thời không? |
-| `evicted_keys` / tốc độ tăng | Redis có loại key vì thiếu RAM? Policy có đúng loại workload không? |
-| `keyspace_hits/misses` | Tỷ lệ cache hit thay đổi thế nào trước/sau eviction? |
-| `used_memory` so với `maxmemory` | Dataset đã chạm ngưỡng gây eviction/ OOM chưa? |
-| `used_memory_rss` / fragmentation | Có overhead hoặc fragmentation ngoài dự kiến không? |
-| `instantaneous_ops_per_sec` | Tải redis có tăng do miss/refill hoặc script không? |
-| Latency `p95/p99` | Expire storm hoặc bộ nhớ gây ảnh hưởng tail latency không? |
-| Lỗi OOM | Lệnh ghi bị từ chối trong `noeviction`/`volatile-*`? |
-| Load/timeout nguồn có thẩm quyền | Cache miss đang khuếch đại lưu lượng nguồn chính không? |
-| TTL histogram (mẫu có kiểm soát) | Có key đáng ra phải hết hạn nhưng đang `TTL=-1` không? |
-| `connected_clients` / client buffers | Client chậm và output buffer có tạo pressure không? |
-| Replication/persistence state | Cache miss do failover/mất dữ liệu hay eviction? |
+| `expired_keys` / growth rate | How many keys expired normally via TTL? Are there simultaneous spikes? |
+| `evicted_keys` / growth rate | Is Redis dropping keys due to RAM shortage? Does policy fit workload? |
+| `keyspace_hits/misses` | How do hit ratios shift before/after evictions? |
+| `used_memory` vs. `maxmemory` | Is dataset nearing eviction or OOM thresholds? |
+| `used_memory_rss` / fragmentation | Is there unexpected allocator overhead or fragmentation? |
+| `instantaneous_ops_per_sec` | Did Redis load jump from miss/refill loops or scripts? |
+| `p95/p99` latency | Are expire storms or memory pressure hurting tail latency? |
+| OOM errors | Are writes rejected under `noeviction`/`volatile-*`? |
+| Authoritative source load/timeouts | Are cache misses amplifying primary DB traffic? |
+| TTL histogram (controlled sampling) | Are keys meant to expire showing `TTL=-1`? |
+| `connected_clients` / client buffers | Are slow clients and output buffers creating memory pressure? |
+| Replication/persistence health | Are misses caused by failover/data loss or eviction? |
 
-`INFO stats` và `INFO memory` hỗ trợ quan sát nhưng số field chính xác có thể khác theo phiên bản Redis. Kiểm tra lệnh/metric theo deployment.
+`INFO stats` and `INFO memory` provide visibility, though exact field names can vary by Redis version. Verify commands/metrics against your live deployment.
 
-### 17.1. Cảnh báo đúng nguyên nhân
+### 17.1. Alerting on the Right Root Cause
 
-Một số tình huống:
+Common scenarios:
 
-- **`evicted_keys` tăng mạnh, hits giảm, DB traffic tăng:** khả năng memory pressure/eviction đang làm giảm cache effectiveness.
-- **`expired_keys` tăng theo chu kỳ mỗi giờ, DB traffic cùng tăng:** có thể nhiều key được tạo cùng lúc với TTL giống nhau; đánh giá jitter/prewarm.
-- **`used_memory` gần `maxmemory`, write OOM tăng, evicted_keys=0:** policy có thể noeviction hoặc volatile nhưng thiếu key có TTL.
-- **`TTL=-1` cho cache keys vốn phải có 5 phút:** có thể một đường ghi `SET` đã làm mất expiration hoặc migration tạo key không TTL.
-- **RSS cao nhưng used_memory giảm:** có thể liên quan fragmentation/allocator; không nhất thiết expired key vẫn đọc được.
-- **Key miss tăng sau failover:** xem replica replication lag và persistence, không tự kết luận TTL quá ngắn.
+- **`evicted_keys` spikes, hits drop, DB traffic rises:** memory pressure/eviction is degrading cache effectiveness.
+- **`expired_keys` spikes hourly alongside DB traffic:** many keys likely share batch creation times and identical TTLs; check jitter/prewarming.
+- **`used_memory` near `maxmemory`, write OOMs rising, `evicted_keys=0`:** policy is likely `noeviction` or `volatile-*` lacking TTL keys.
+- **`TTL=-1` on keys meant to expire in 5 minutes:** a plain `SET` write path likely stripped expiration or a migration wrote TTL-less keys.
+- **High RSS while `used_memory` fell:** likely fragmentation/allocator retention rather than expired keys still being served.
+- **Misses jump after failover:** check replication lag and persistence rather than blaming short TTLs.
 
-Không gắn toàn bộ key name, user ID hoặc token nhạy cảm thành label metric vì cardinality cao và rủi ro lộ thông tin. Có thể log mẫu có kiểm soát để điều tra.
+Never put full key names, user IDs, or sensitive tokens in metric labels due to high cardinality and leak risks. Use controlled sample logging for debugging.
 
-### 17.2. Khi nào cần điều chỉnh TTL và policy?
+### 17.2. When Should TTL and Policy Be Tuned?
 
-Thay cấu hình dựa trên kết quả có thể đo:
+Adjust settings based on measurable results:
 
-1. Xác định KPI: cache hit ratio, DB QPS, p95/p99, RAM, lỗi OOM và số key bị evict.
-2. Đo baseline theo tải và thời điểm cao điểm.
-3. Thử thay TTL/jitter hoặc policy trong môi trường đại diện.
-4. So sánh không chỉ Redis latency mà cả nguồn dữ liệu chính và chất lượng dữ liệu trả về.
-5. Đánh giá khả năng mất key quan trọng, sự cố failover, CPU và chi phí RAM.
-6. Rollout có kiểm soát và có đường hoàn nguyên.
+1. Define KPIs: cache hit ratio, DB QPS, p95/p99, RAM, OOM errors, and evicted key counts.
+2. Measure baselines under normal and peak load.
+3. Test TTL/jitter or policy tweaks in a representative environment.
+4. Compare not just Redis latency but source DB load and response quality.
+5. Assess critical-key loss risk, failovers, CPU, and RAM cost.
+6. Roll out carefully with a rollback path.
 
-Không chọn `allkeys-lfu` chỉ vì nghe tối ưu hơn LRU. Redis dùng cơ chế xấp xỉ; hiệu quả phụ thuộc phân phối truy cập thực tế, kích thước item và thời điểm hotness thay đổi.
+Never pick `allkeys-lfu` merely because it sounds smarter than LRU. Redis uses approximations; real efficiency depends on actual access distributions, item sizes, and how fast hotness shifts.
 
-## 18. Ma trận kiểm thử TTL, eviction và các trường hợp lỗi
+## 18. Test Matrix for TTL, Eviction, and Failure Cases
 
-Bộ test phải bao gồm **ngữ nghĩa key**, **hiệu năng khi thiếu RAM**, **khả năng phục hồi** và **tính đúng nghiệp vụ**. Nên chạy với Redis disposable/test cluster thay vì thay `CONFIG SET maxmemory` trên hệ thống production.
+Test suites must verify **key semantics**, **performance under low RAM**, **recoverability**, and **business correctness**. Run against disposable/test Redis instances rather than altering `CONFIG SET maxmemory` in production.
 
-| ID | Thí nghiệm | Điều cần xác minh |
+| ID | Experiment | What to Verify |
 | --- | --- | --- |
-| T1 | `SET key EX 2` rồi `TTL` | Có TTL dương/không âm phù hợp, cuối cùng `GET=nil` |
-| T2 | `SET key` không kèm TTL | `TTL=-1` |
-| T3 | `PERSIST` trên key còn sống | Expiration bị gỡ, key vẫn có value |
-| T4 | `DEL` một key | `TTL=-2`, không suy nguyên nhân từ kết quả đó |
-| T5 | Ghi `SET EX` rồi thay bằng `SET` thường | TTL cũ bị mất; test phát hiện regression |
-| T6 | Ghi `SET EX` rồi `SET KEEPTTL` | TTL không bị reset/loại bỏ |
-| T7 | `HSET` trên hash có TTL | TTL key được giữ theo ngữ nghĩa lệnh |
-| T8 | `GETEX EX` trên session | TTL được gia hạn theo sliding policy; có giới hạn tuyệt đối riêng |
-| T9 | Có nhiều key hết hạn đồng thời | Read không trả key expired; đo expire storm/latency |
-| T10 | `noeviction` với RAM bị giới hạn | Lệnh tăng bộ nhớ có thể báo OOM; expired keys vẫn hết hạn |
-| T11 | `allkeys-lru` chịu memory pressure | `evicted_keys` tăng, có thể mất key không TTL |
-| T12 | `volatile-lru` nhưng không key nào có TTL | Có thể OOM dù policy tên LRU |
-| T13 | `volatile-ttl` nhiều TTL khác nhau | Quan sát ưu tiên key gần hạn; không khẳng định exact global ordering |
-| T14 | `allkeys-lfu` có hot/cold keys | Đo hit ratio so LRU dưới tải lệch |
-| T15 | Cache miss 500 request cùng lúc | Tải nguồn, latency và hiệu quả single-flight/jitter |
-| T16 | Cache fill old version sau invalidation new version | Không cho cache cũ phá read-your-writes của use case quan trọng |
-| T17 | Redis restart/failover khi key còn TTL | TTL hợp đồng vẫn hợp lý theo cơ chế lưu bền/replication |
-| T18 | AOF/RDB không bảo vệ một ghi vừa ACK | Phân biệt mất dữ liệu do crash và eviction |
-| T19 | Key receipt/idempotency trong workload cache | Không được evict nếu đây là bằng chứng cần giữ |
-| T20 | TTL của Sorted Set chứa nhiều sự kiện | Cả key hết hạn, không tự hết hạn mỗi member |
-| T21 | `ZREMRANGEBYSCORE` theo ngưỡng | Member cũ bị trim đúng, member mới còn |
-| T22 | Keyspace notification `expired` đến muộn/mất | Workflow quan trọng không phụ thuộc notification duy nhất |
-| T23 | Nhập payload rất lớn, client chậm | RAM overhead, buffer và giới hạn container vẫn an toàn |
-| T24 | Redis Cluster phân bố skewed hot keys | Theo dõi mỗi shard thay vì nhìn tổng toàn cluster |
+| T1 | `SET key EX 2` then `TTL` | Appropriate non-negative TTL, eventually `GET=nil` |
+| T2 | `SET key` without TTL | `TTL=-1` |
+| T3 | `PERSIST` on live key | Expiration stripped, value remains |
+| T4 | `DEL` a key | `TTL=-2`, without inferring cause from `-2` |
+| T5 | `SET EX` overwritten by plain `SET` | Old TTL lost; test catches regression |
+| T6 | `SET EX` followed by `SET KEEPTTL` | TTL preserved/not dropped |
+| T7 | `HSET` on Hash with TTL | Key TTL preserved per command semantics |
+| T8 | `GETEX EX` on session | TTL extends per sliding policy; separate hard cap enforced |
+| T9 | Many keys expiring simultaneously | Reads do not return expired keys; measure expire storm/latency |
+| T10 | `noeviction` with capped RAM | Memory-growing writes can fail OOM; expired keys still expire |
+| T11 | `allkeys-lru` under memory pressure | `evicted_keys` rises, TTL-less keys can vanish |
+| T12 | `volatile-lru` with zero TTL keys | Can hit OOM despite LRU policy name |
+| T13 | `volatile-ttl` with varied TTLs | Observes bias toward sooner-expiring keys; no claim of exact global order |
+| T14 | `allkeys-lfu` with hot/cold keys | Compare hit ratio vs. LRU under skewed load |
+| T15 | 500 concurrent cache misses | Source load, latency, and single-flight/jitter effectiveness |
+| T16 | Stale cache fill after fresh invalidation | Stale cache cannot break read-your-writes on critical paths |
+| T17 | Redis restart/failover with active TTL keys | Contracted TTLs stay reasonable per persistence/replication |
+| T18 | AOF/RDB fails to save a just-ACKed write | Separate crash data loss from eviction |
+| T19 | Receipt/idempotency key inside cache workload | Cannot be evicted if required as evidence |
+| T20 | TTL on Sorted Set of multiple events | Whole key expires, not per-member auto-expiry |
+| T21 | `ZREMRANGEBYSCORE` by cutoff | Older members pruned properly, newer ones remain |
+| T22 | `expired` keyspace notification delayed/lost | Critical workflows do not rely on notification alone |
+| T23 | Huge payloads, slow clients | RAM overhead, buffers, and container limits stay safe |
+| T24 | Redis Cluster skewed hot keys | Monitor per shard rather than cluster totals |
 
-### 18.1. Kiểm thử expiration không phụ thuộc chính xác millisecond
+### 18.1. Testing Expiration Without Exact Millisecond Timing
 
-Ví dụ pseudocode Java:
+Java pseudocode example:
 
 ```java
 void keyEventuallyExpires(RedisCommands<String, String> redis)
@@ -1114,99 +1113,99 @@ void keyEventuallyExpires(RedisCommands<String, String> redis)
 }
 ```
 
-Trong Java, `assert` chỉ hoạt động khi bật assertions `-ea`; với test thật dùng JUnit/AssertJ. Thời gian chờ sáu giây là minh họa để tránh flaky test dưới tải nhỏ; phải chạy trong môi trường đã được kiểm soát về đồng hồ và Redis. Không kiểm tra một mốc chính xác 2.000 ms rồi kết luận lỗi nếu scheduler/độ trễ khác.
+In Java, `assert` executes only with `-ea`; real tests should use JUnit/AssertJ. The six-second wait illustrates avoiding flaky tests under small loads; run in an environment with controlled clocks and Redis. Never assert at exact 2,000 ms boundaries and declare a failure due to scheduler/jitter variance.
 
-### 18.2. Kiểm thử policy memory-pressure phải dùng Redis riêng
+### 18.2. Memory-Pressure Policy Tests Must Use Isolated Redis
 
-Một thí nghiệm eviction cần Redis dành riêng cho test, với giới hạn `maxmemory` đủ để process khởi động nhưng thấp hơn tổng dataset sẽ nạp. Kịch bản:
+An eviction experiment requires a dedicated test Redis instance with `maxmemory` high enough to start yet below the total dataset loaded:
 
-1. Chạy một instance Redis disposable, không có dữ liệu người dùng.
-2. Thiết lập `maxmemory` và `maxmemory-policy` được chọn cho thí nghiệm.
-3. Ghi trước một tập key có TTL và một tập key không TTL, với payload kiểm soát.
-4. Tăng tải đến khi xảy ra eviction hoặc OOM.
-5. Ghi `INFO stats`, `INFO memory`, `TTL` và kết quả `GET`.
-6. So sánh `allkeys-*`, `volatile-*` và `noeviction` qua từng lần reset môi trường.
-7. Đo cả kết quả nghiệp vụ khi key cần giữ bị mất; không chỉ metric Redis.
+1. Launch a disposable Redis instance free of user data.
+2. Set the target `maxmemory` and `maxmemory-policy` for the experiment.
+3. Pre-load a set of TTL keys and TTL-less keys with controlled payloads.
+4. Increase load until eviction or OOM occurs.
+5. Record `INFO stats`, `INFO memory`, `TTL`, and `GET` outcomes.
+6. Compare `allkeys-*`, `volatile-*`, and `noeviction` across clean resets.
+7. Measure business outcomes when critical keys vanish, not only Redis metrics.
 
-Không dùng `KEYS *` trên production để tìm key nào bị evict: bản thân key đã evict không còn trong keyspace. Có thể dùng bộ dữ liệu test có danh sách key nguồn để đối chiếu; trong production cần metrics/log/audit phù hợp nếu phải truy dấu từng key.
+Never run `KEYS *` in production to discover which key got evicted: an evicted key is already gone from the keyspace. Test suites can cross-check against a seeded source key list; production requires metrics/logs/audits if per-key tracing is needed.
 
-### 18.3. Khi gặp lỗi OOM, ứng dụng nên phản ứng thế nào?
+### 18.3. How Should Applications React to OOM Errors?
 
-Nếu Redis chỉ là cache, một write OOM có thể được phép **bỏ qua thao tác cache fill** nhưng vẫn trả kết quả đọc từ nguồn, với metric/cảnh báo; không để lỗi cache làm thay đổi kết quả nghiệp vụ khi có nguồn còn hoạt động.
+When Redis is strictly a cache, a write OOM can be allowed to **skip cache fill** while still returning the source read, with metrics/alerts; never let cache write failures alter business outcomes while the source is healthy.
 
-Nếu Redis là nơi duy nhất ghi nhận một state quan trọng, **không thể coi OOM write failure là thành công**. API phải báo lỗi có căn cứ hoặc kết quả chưa xác định tùy giai đoạn gửi/nhận, bảo vệ idempotency và tránh thực hiện hiệu ứng tiếp theo dựa trên giả định ghi đã được lưu.
+When Redis is the sole recorder of critical state, **an OOM write failure cannot be treated as success**. The API must return a justified error or unknown outcome depending on send/receive phase, guard idempotency, and avoid executing downstream effects assuming the write succeeded.
 
-Nếu một command ghi MongoDB thành công nhưng bước cập nhật cache Redis bị OOM, trạng thái đúng có thể là **source committed, cache update failed**, cần invalidation/replay để hội tụ. Không rollback nghiệp vụ bằng cách tuyên bố MongoDB write thất bại chỉ vì Redis cache đầy.
+If a MongoDB write commits while the subsequent Redis cache update hits OOM, the accurate state is **source committed, cache update failed**, requiring invalidation/replay to converge. Never roll back or declare a MongoDB write failed simply because Redis cache is full.
 
-## 19. Những anti-pattern và cách sửa
+## 19. Anti-Patterns and Fixes
 
-| Anti-pattern | Hậu quả | Cách sửa |
+| Anti-Pattern | Consequence | Fix |
 | --- | --- | --- |
-| `SET` rồi `EXPIRE` tách rời cho OTP/session | Lỗi giữa hai lệnh tạo key không TTL | Ghi `SET ... EX/PX` atomically |
-| Update cache bằng `SET` không có TTL | Key sống vô hạn ngoài ý định | Đặt TTL mới hoặc dùng `KEEPTTL` có chủ đích |
-| Coi `TTL=-1` là hết hạn | Key thực ra đang sống không có expiry | Phân loại -1/-2/giá trị không âm |
-| Dựa vào keyspace expired event để chuyển tiền | Event đến muộn/mất, không có replay | Durable workflow, scheduler và trạng thái nguồn |
-| Dùng Redis TTL làm bằng chứng freshness | Key vẫn còn nhưng dữ liệu có thể cũ | Version/invalidation/nguồn có thẩm quyền |
-| Dùng `volatile-lru` cho cache không TTL | Không có ứng viên eviction, OOM | allkeys policy nếu được phép evict hoặc gắn TTL hợp lệ |
-| Dùng `allkeys-lru` cho idempotency receipt duy nhất | Marker có thể mất trước retry | Lưu receipt bền hoặc tách workload |
-| Nghĩ `noeviction` cấm mọi loại mất key | TTL/DEL/crash vẫn xảy ra | Tách expiration, durability và eviction |
-| Tăng TTL để “giải quyết” mọi cache miss | Tăng stale data và áp lực RAM | Đo source QPS, freshness, capacity và policy |
-| Cùng TTL cho toàn bộ key tạo theo batch | Hết hạn đồng loạt, cache avalanche | TTL jitter/prewarm trong ngân sách độ mới |
-| Cache miss -> mọi request cùng đọc nguồn | Stampede làm quá tải DB | Single-flight, giới hạn đồng thời, prewarm |
-| Negative-cache một DB timeout | Sai “không tồn tại”, che lỗi vận hành | Chỉ cache kết quả not-found xác định |
-| Gắn TTL cho Stream chứa job đang chờ | Có thể mất cả stream trước khi job xử lý | Retention/ack/checkpoint theo workflow |
-| Nghĩ Sorted Set member có TTL riêng | Member cũ còn đến khi trim toàn key | Trim theo score hoặc mô hình khác |
-| Chỉ xem `used_memory` mà bỏ RSS/buffers | Container vẫn có nguy cơ OOM killer | Headroom, theo dõi RSS/replication buffers |
-| Dùng một policy cho mọi tenant và loại dữ liệu | Eviction không phân biệt độ quan trọng | Tách Redis deployment và giới hạn workload |
-| Trả cache miss khi Redis timeout | Che lỗi hệ thống, tạo tải nguồn đột biến | Fallback theo policy, observability và deadline |
-| Retry cache/transaction không idempotent sau timeout | Có thể lặp side effect | Operation ID, đối soát và nguyên tử phù hợp |
+| Separate `SET` then `EXPIRE` for OTP/session | Crash between commands leaves TTL-less key | Write atomically via `SET ... EX/PX` |
+| Updating cache via plain `SET` without TTL | Key lives indefinitely unintentionally | Supply new TTL or intentional `KEEPTTL` |
+| Treating `TTL=-1` as expired | Key is actually alive with no expiry | Classify `-1`, `-2`, and non-negative values |
+| Relying on keyspace `expired` events for money transfers | Delayed/lost events, no replay | Durable workflows, schedulers, canonical state |
+| Using Redis TTL as proof of freshness | Key exists while data is stale | Versioning, invalidation, authoritative reads |
+| `volatile-lru` for TTL-less caches | Zero eviction candidates, OOM | Use `allkeys` if evictable, or attach valid TTLs |
+| `allkeys-lru` for sole idempotency receipts | Marker vanishes before retry | Persist durable receipts or separate workloads |
+| Thinking `noeviction` prevents all key loss | TTL/DEL/crashes still occur | Separate expiration, durability, and eviction |
+| Increasing TTL to "solve" cache misses | Raises stale data and RAM pressure | Measure source QPS, freshness, capacity, policy |
+| Same TTL for batch-created keys | Simultaneous expiry, cache avalanche | TTL jitter/prewarming within freshness budget |
+| Cache miss -> all requests query source | Stampede overloads DB | Single-flight, concurrency caps, prewarm |
+| Negative-caching a DB timeout | False "not found," hides outages | Cache only confirmed not-found results |
+| Attaching TTL to a Stream of pending jobs | Entire stream can expire mid-work | Workflow-driven retention/ack/checkpoints |
+| Assuming Sorted Set members expire individually | Old members remain until whole key trims | Trim by score or change model |
+| Watching `used_memory` while ignoring RSS/buffers | Container still faces OOM killer | Budget headroom, monitor RSS/replication buffers |
+| Sharing one policy across tenants/data classes | Eviction ignores business criticality | Separate Redis deployments and bound workloads |
+| Returning cache miss on Redis timeout | Masks infra errors, triggers source spike | Policy-driven fallback, observability, deadlines |
+| Retrying non-idempotent cache/tx ops after timeout | Duplicate side effects | Operation IDs, reconciliation, proper atomicity |
 
-## 20. Bài thực hành: thiết kế Redis cho hệ thống giao vận
+## 20. Hands-On Exercise: Designing Redis for a Logistics System
 
-Một ứng dụng Java dùng MongoDB làm **nguồn có thẩm quyền** lưu đơn hàng, Redis phục vụ cache, Cassandra giữ lịch sử sự kiện và Neo4j làm projection quan hệ. Có ba nhu cầu Redis khác nhau:
+A Java app uses MongoDB as the **authoritative source** for orders, Redis for caching, Cassandra for event history, and Neo4j for relationship projections. There are three distinct Redis needs:
 
-1. **Tracking cache**: trạng thái đơn giao cho khách; dữ liệu có thể trễ trong một ngân sách nhất định và tái tạo từ MongoDB.
-2. **OTP/session**: có thời hạn hết hiệu lực rõ, không được sống vô hạn nếu lệnh gắn TTL thất bại.
-3. **Idempotency receipt**: dùng để nhận biết một yêu cầu hoàn tiền đã được áp dụng; không được biến mất chỉ vì bộ nhớ cache đầy.
+1. **Tracking cache**: shipment status for customers; data may lag within a budget and rebuilds from MongoDB.
+2. **OTP/session**: strict expiration, must never live forever if TTL attachment fails.
+3. **Idempotency receipt**: detects whether a refund request already applied; must not disappear merely because cache RAM filled up.
 
-Môi trường có Redis Cluster, 4 master và một đợt cao điểm tạo hàng trăm nghìn key cùng lúc.
+The environment runs Redis Cluster with 4 masters, and a peak wave creates hundreds of thousands of keys simultaneously.
 
-**Nhiệm vụ:**
+**Tasks:**
 
-1. Xác định Redis có phải là nguồn có thẩm quyền cho từng loại key hay không, hậu quả khi mất key và nguồn khôi phục.
-2. Chọn TTL và policy cho tracking cache; giải thích vì sao `allkeys-lru` hoặc `allkeys-lfu` có thể phù hợp khi **toàn bộ key** trong instance tái tạo được.
-3. Thiết kế key và ghi OTP bằng một lệnh `SET ... EX`; cần thêm hạn tuyệt đối hay không?
-4. Giải thích vì sao idempotency receipt không nên được lưu chung dưới `allkeys-lru` nếu đó là bằng chứng duy nhất; đề xuất nguồn bền và retention đủ dài.
-5. Viết `ShipmentStatusCache` bằng Spring Data Redis hoặc Lettuce, có `get`, `set with TTL`, `TTL` và `invalidate`.
-6. Chứng minh race cache fill cũ sau invalidation; đề xuất version/nguồn đọc phù hợp cho màn hình xác nhận giao hàng.
-7. Đo `expired_keys`, `evicted_keys`, cache hit/miss, used_memory/RSS, p95/p99, OOM và tải MongoDB khi cache gặp sự cố.
-8. Xây test với `noeviction`, `volatile-lru`, `allkeys-lru` và `volatile-ttl` trên Redis disposable, chỉ rõ tập key nào có thể bị bỏ.
-9. Giải thích vì sao `EXPIRE` trên Stream hoặc Sorted Set không phải TTL riêng cho mỗi event.
-10. Đề xuất cách tránh avalanche khi hàng nghìn key có cùng hạn, mà không vượt ngân sách staleness.
-11. Chạy thử failover trong môi trường kiểm soát, kiểm tra TTL còn lại và phân biệt mất ghi chưa bền với expiry.
-12. Nếu Redis cache OOM nhưng MongoDB đã commit, ứng dụng sẽ báo kết quả nghiệp vụ và xử lý invalidation tiếp theo thế nào?
+1. Determine whether Redis is authoritative for each key type, consequences of key loss, and recovery source.
+2. Pick TTLs and policies for tracking cache; explain why `allkeys-lru` or `allkeys-lfu` can fit when **every key** in that instance is rebuildable.
+3. Design keys and write OTPs with one `SET ... EX`; is an absolute expiry also needed?
+4. Explain why idempotency receipts must not share `allkeys-lru` if they are sole proof; propose a durable source and sufficient retention.
+5. Implement `ShipmentStatusCache` using Spring Data Redis or Lettuce with `get`, `set with TTL`, `TTL`, and `invalidate`.
+6. Demonstrate a stale cache-fill race after invalidation; propose versioning/read routing for delivery confirmation screens.
+7. Measure `expired_keys`, `evicted_keys`, cache hit/miss, `used_memory`/RSS, p95/p99, OOMs, and MongoDB load during cache outages.
+8. Build tests comparing `noeviction`, `volatile-lru`, `allkeys-lru`, and `volatile-ttl` on disposable Redis, identifying which keys can be dropped.
+9. Explain why `EXPIRE` on a Stream or Sorted Set is not per-event TTL.
+10. Propose how to prevent avalanches when thousands of keys share an expiration without exceeding the staleness budget.
+11. Run controlled failovers, check remaining TTLs, and separate unpersisted write loss from expiration.
+12. If Redis cache hits OOM after MongoDB committed, how should the app report business status and handle subsequent invalidation?
 
-**Tiêu chí đánh giá:** lời giải phải tách đúng **lý do key biến mất**, **ngữ nghĩa thời gian sống**, **điều kiện memory pressure**, **rủi ro dữ liệu không thể tái tạo**, và **chiến lược xử lý lỗi**. Không có cấu hình duy nhất áp dụng cho cả cache, OTP và idempotency receipt.
+**Evaluation criteria:** solutions must cleanly separate **why keys disappear**, **lifetime semantics**, **memory-pressure behavior**, **risks to non-reconstructible data**, and **error-handling strategies**. No single config fits cache, OTP, and idempotency receipts alike.
 
-## 21. Checklist trước khi triển khai TTL và eviction trong Redis
+## 21. Checklist Before Deploying TTL and Eviction in Redis
 
-1. **Phân loại dữ liệu:** key nào có thể mất/rebuild, key nào là state duy nhất hay bằng chứng nghiệp vụ?
-2. **Định nghĩa TTL chính xác:** fixed TTL, sliding, absolute deadline hay không expire? Có thời hạn tối đa không?
-3. **Đặt TTL atomically:** dùng `SET EX/PX` hoặc API tương đương, không để cửa sổ SET rồi EXPIRE khi cần bảo đảm.
-4. **Kiểm tra refresh:** `SET` có làm mất TTL? Có dùng `KEEPTTL` đúng ý nghĩa không?
-5. **Hiểu `TTL -1/-2`:** không có expiry khác với key mất.
-6. **Biết phạm vi TTL:** key-level cho String/Hash/List/Set/ZSet/Stream, ngoại lệ hash field expiry ở phiên bản hỗ trợ.
-7. **Chọn policy đúng:** allkeys/volatile, LRU/LFU/random/TTL hoặc noeviction theo khả năng mất key.
-8. **Không có key quan trọng bị evict:** tách instance/nguồn hoặc thay thiết kế trước khi bật allkeys.
-9. **Dự trù bộ nhớ:** `maxmemory` có headroom cho allocator, buffers, snapshot và container limit.
-10. **Phân biệt expiration và eviction:** metric `expired_keys` khác `evicted_keys`; theo dõi cả OOM.
-11. **Không dựa vào expired notifications cho workflow bắt buộc:** có durable scheduler/event/đối soát.
-12. **Cache freshness có chính sách riêng:** TTL không đủ cho read-your-writes; xem version/invalidation.
-13. **Ngăn stampede/avalanche:** jitter, coalescing, prewarm, deadline và fallback có giới hạn.
-14. **Có chiến lược failover và recovery:** RDB/AOF/replication không thay eviction/TTL và ngược lại.
-15. **Test trên dữ liệu đại diện:** hot key, nhiều tenant, mảng/Stream, TTL đồng loạt, skew shard và lỗi mạng.
-16. **Bảo mật key và metric:** không gắn PII/secret vào key prefix công khai hay label metrics, kiểm soát tenant và ACL.
-17. **Ứng dụng xử lý miss và error khác nhau:** `nil` hợp lệ khác Redis timeout, OOM và lỗi parse dữ liệu.
-18. **Đã xác nhận RPO/RTO nếu Redis là state quan trọng:** không dùng việc `SET OK` làm chứng cứ sống sót mọi lỗi.
+1. **Classify data:** which keys can drop/rebuild vs. unique state or business proof?
+2. **Define exact TTLs:** fixed TTL, sliding, absolute deadline, or non-expiring? Is there a hard cap?
+3. **Set TTL atomically:** use `SET EX/PX` or equivalents; avoid `SET` then `EXPIRE` windows when guarantees matter.
+4. **Verify refreshes:** does `SET` erase TTL? Is `KEEPTTL` used intentionally?
+5. **Understand `TTL -1/-2`:** no expiry differs from missing key.
+6. **Know TTL scope:** key-level for String/Hash/List/Set/ZSet/Stream, noting hash-field expiry on supporting versions.
+7. **Pick the right policy:** `allkeys`/`volatile`, LRU/LFU/random/TTL, or `noeviction` matching data loss tolerance.
+8. **Protect vital keys from eviction:** isolate instances/sources or redesign before enabling `allkeys`.
+9. **Size memory properly:** leave `maxmemory` headroom for allocators, buffers, snapshots, and container limits.
+10. **Separate expiration and eviction:** `expired_keys` differs from `evicted_keys`; also track OOMs.
+11. **Avoid relying on `expired` notifications for mandatory workflows:** use durable schedulers/events/reconciliation.
+12. **Set explicit cache freshness rules:** TTL does not satisfy read-your-writes; use versions/invalidation.
+13. **Prevent stampedes/avalanches:** jitter, coalescing, prewarming, deadlines, and bounded fallbacks.
+14. **Plan failover and recovery:** RDB/AOF/replication do not replace eviction/TTL and vice versa.
+15. **Test on representative datasets:** hot keys, multi-tenancy, lists/Streams, synchronized TTLs, shard skew, network faults.
+16. **Secure keys and metrics:** exclude PII/secrets from public prefixes and metric labels; enforce tenant scoping and ACLs.
+17. **Handle misses and errors differently:** valid `nil` differs from Redis timeouts, OOMs, and parse errors.
+18. **Verify RPO/RTO when Redis holds critical state:** never treat `SET OK` as proof of surviving every failure.
 
-**Kết luận:** TTL trả lời câu hỏi **“khóa còn hợp lệ đến khi nào?”**, còn eviction trả lời **“khi Redis thiếu RAM, khóa nào được phép bỏ?”**. Hai cơ chế độc lập với durability, replication và độ mới của nguồn nghiệp vụ. Một dịch vụ Java dùng Redis tốt sẽ **gắn TTL đúng cách, chọn `maxmemory-policy` theo khả năng mất dữ liệu, kiểm soát cache refresh, quan sát expiration/eviction và kiểm thử cả trường hợp key biến mất lẫn Redis từ chối ghi**.
+**Conclusion:** TTL answers **"how long is this key valid?"**, while eviction answers **"when Redis runs short on RAM, which keys may be dropped?"** Both operate independently of durability, replication, and canonical freshness. A well-engineered Java service using Redis **attaches TTLs correctly, picks `maxmemory-policy` per data-loss tolerance, controls cache refreshes, monitors expiration/eviction, and tests both disappearing keys and write rejections**.

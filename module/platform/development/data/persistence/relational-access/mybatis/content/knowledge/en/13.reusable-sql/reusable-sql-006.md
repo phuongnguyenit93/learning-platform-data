@@ -1,62 +1,62 @@
-# Tái sử dụng điều kiện mà không che mất quy tắc truy vấn
+# Reusing Conditions Without Hiding Query Rules
 
-Trong MYBATIS, ứng dụng chủ động viết SQL và khai báo cách ánh xạ tham số, kết quả về Java. Khi một màn hình có truy vấn danh sách và truy vấn đếm, hoặc nhiều thao tác đọc cùng áp dụng một phạm vi dữ liệu, việc lặp lại điều kiện dễ dẫn đến sửa một nơi nhưng bỏ sót nơi khác. Fragment `<sql>` và `<include>` giúp chia sẻ những phần đó.
+In MYBATIS, the application actively writes SQL and declares how parameters and results map to Java. When a screen has a list query and a count query, or multiple read operations apply the same data scope, duplicating conditions easily leads to updating one place and missing another. `<sql>` fragments and `<include>` help share those parts.
 
-Tuy nhiên, tái sử dụng không chỉ là chuyển một chuỗi `WHERE` sang nơi khác. Nếu fragment giấu điều kiện bắt buộc, phụ thuộc alias, tự thêm JOIN hoặc mang các nhánh đặc biệt của nhiều use case, người đọc có thể không còn hiểu một statement thực sự chọn dữ liệu nào.
+However, reuse is not merely moving a `WHERE` string somewhere else. If a fragment hides mandatory conditions, depends on aliases, adds JOINs on its own, or carries special branches for multiple use cases, readers may no longer understand which data a statement actually selects.
 
-Bài học thuộc chương **Tái sử dụng SQL**, tập trung vào cách chia sẻ điều kiện mà vẫn giữ quy tắc truy vấn nhìn thấy được. Nội dung kết nối SQL động, Mapper, resultMap, kiểm thử và tối ưu truy vấn, áp dụng khi dùng SqlSession trực tiếp hoặc tích hợp Spring Boot.
+This lesson belongs to the **Reusable SQL** chapter and focuses on sharing conditions while keeping query rules visible. The content connects dynamic SQL, Mappers, resultMaps, testing, and query optimization, applying whether using `SqlSession` directly or integrating MyBatis into Spring Boot.
 
-## 1. Mục tiêu
+## 1. Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt phạm vi bắt buộc, bộ lọc tùy chọn và điều kiện riêng của từng thao tác.
-- Xác định hợp đồng của một fragment điều kiện.
-- Dùng chung điều kiện giữa danh sách và câu đếm mà không trộn sắp xếp/phân trang.
-- Giữ alias, tham số và nhóm AND/OR rõ ràng.
-- Nhận biết khi cùng biểu thức cần ý nghĩa khác nhau ở WHERE hoặc ON.
-- Kiểm chứng những statement phụ thuộc khi sửa fragment chung.
+- Distinguish mandatory scope, optional filters, and operation-specific conditions.
+- Define the contract of a condition fragment.
+- Share conditions between a list query and a count query without mixing in sorting/pagination.
+- Keep aliases, parameters, and AND/OR grouping clear.
+- Recognize when the same expression has different meanings in WHERE versus ON.
+- Verify dependent statements when modifying a shared fragment.
 
-## 2. Cùng vài dòng SQL chưa chắc cùng một quy tắc
+## 2. A few identical lines of SQL do not necessarily mean the same rule
 
-Hai câu truy vấn đều có:
+Two queries both contain:
 
 ```sql
 status = ?
 ```
 
-nhưng một câu lọc trạng thái sản phẩm, câu kia lọc trạng thái đơn hàng. Chúng giống cú pháp mà không nhất thiết có cùng hợp đồng tham số, tập giá trị hoặc ý nghĩa nghiệp vụ.
+but one filters product status while the other filters order status. They look syntactically alike without necessarily sharing the same parameter contract, value set, or business meaning.
 
-Một ranh giới tái sử dụng có ích thường gắn với một quy tắc có thể đặt tên:
+A useful reuse boundary typically corresponds to a nameable rule:
 
 ```text
-Phạm vi sản phẩm trong tenant.
-Chỉ những sản phẩm chưa xóa mềm.
-Các bộ lọc của tìm kiếm danh mục sản phẩm.
-Đơn hàng có ít nhất một dòng phù hợp.
+Product scope within a tenant.
+Only non-soft-deleted products.
+Catalog product search filters.
+Orders that have at least one matching line item.
 ```
 
-Tên như `commonWhere`, `condition1` hoặc `allFilters` không cho biết những quy tắc nào đang được áp dụng. Khi cần mở fragment mới biết truy vấn có bỏ sản phẩm xóa mềm hay không, tên tốt giúp người đọc biết nơi cần kiểm tra; một tên mơ hồ dễ làm phụ thuộc đó bị bỏ qua.
+Names such as `commonWhere`, `condition1`, or `allFilters` do not tell which rules are applied. When you have to open a fragment just to know whether a query excludes soft-deleted products, a good name tells readers where to check; a vague name makes that dependency easy to overlook.
 
-Tái sử dụng nên dựa trên ý nghĩa và phạm vi ổn định, không chỉ dựa trên những dòng văn bản trùng nhau.
+Reuse should be based on stable meaning and scope, not merely on matching lines of text.
 
-## 3. Phân loại điều kiện trước khi chia fragment
+## 3. Classifying conditions before splitting fragments
 
-| Nhóm điều kiện | Ví dụ | Cách xử lý cần có |
+| Condition group | Example | Required handling |
 | --- | --- | --- |
-| Phạm vi bắt buộc | `tenant_id = #{tenantId}` | Không biến thành tùy chọn khi đầu vào thiếu |
-| Chính sách hiển thị của một nhóm truy vấn | `deleted_at IS NULL` | Đặt tên rõ và dùng ở đúng các thao tác |
-| Bộ lọc tùy chọn | trạng thái, giá, từ khóa | Có hợp đồng null/rỗng và tham số riêng |
-| Điều kiện riêng | id cần đọc, phiên bản khi cập nhật | Thường nằm rõ tại statement sở hữu thao tác |
-| Hình dạng kết quả | sắp xếp, giới hạn, tổng hợp | Không nhét vào fragment lọc dùng chung chỉ vì tiện |
+| Mandatory scope | `tenant_id = #{tenantId}` | Do not turn into optional when input is missing |
+| Visibility policy of a query group | `deleted_at IS NULL` | Name clearly and use in the right operations |
+| Optional filters | status, price, keyword | Have a clear null/empty contract and dedicated parameters |
+| Specific conditions | ID to read, version on update | Usually belong directly on the statement owning the operation |
+| Result shaping | sorting, limits, aggregation | Do not stuff into shared filter fragments merely for convenience |
 
-Một điều kiện như xóa mềm có thể bắt buộc với truy vấn công khai nhưng không áp dụng cho màn hình phục hồi. Không gọi nó là quy tắc chung của mọi truy vấn nếu thực tế có các nhóm hợp đồng khác nhau.
+A condition like soft delete may be mandatory for public queries yet not apply to a recovery screen. Do not label it a universal rule for all queries if different contract groups exist in practice.
 
-## 4. Ví dụ hoàn chỉnh: tìm kiếm và đếm sản phẩm
+## 4. Complete example: searching and counting products
 
-### 4.1. Schema và hợp đồng
+### 4.1. Schema and contract
 
-Ví dụ dùng cú pháp phân trang PostgreSQL để giữ phần SQL cụ thể. Với hệ quản trị khác, điều chỉnh phần giới hạn theo dialect tương ứng.
+The example uses PostgreSQL pagination syntax to keep the SQL concrete. For other database engines, adjust the limit clause to the corresponding dialect.
 
 ```sql
 CREATE TABLE product (
@@ -71,21 +71,21 @@ CREATE TABLE product (
 );
 ```
 
-Các quy tắc của nhóm truy vấn danh sách này:
+Rules for this list query group:
 
 ```text
-Luôn ở trong một tenant được phép truy cập.
-Không lấy sản phẩm đã xóa mềm.
-Có thể lọc status, giá tối thiểu và một chuỗi text.
-Text khớp chính xác SKU hoặc tên sản phẩm.
-Filter null nghĩa là không có bộ lọc tùy chọn.
-Danh sách có thứ tự id tăng và có giới hạn/offset.
-Câu đếm đếm toàn bộ sản phẩm phù hợp, không áp dụng giới hạn trang.
+Always stay within an authorized tenant.
+Do not fetch soft-deleted products.
+Can filter by status, minimum price, and a text string.
+Text matches exact SKU or product name.
+A null filter means no optional filters.
+The list is ordered by ascending id with limit/offset.
+The count query counts all matching products without applying page limits.
 ```
 
-Chuỗi trắng được chuẩn hóa hoặc từ chối trước Mapper. `text` trong ví dụ dùng so sánh bằng để tập trung vào hợp đồng tái sử dụng; nếu thay bằng LIKE, cần định nghĩa thêm mẫu và quy tắc wildcard.
+Blank strings are normalized or rejected before the Mapper. `text` in the example uses equality comparison to keep focus on the reuse contract; if replaced with LIKE, pattern and wildcard rules must also be defined.
 
-### 4.2. Đối tượng bộ lọc
+### 4.2. Filter object
 
 ```java
 package com.example.catalog;
@@ -110,7 +110,7 @@ public class ProductSearchFilter {
 }
 ```
 
-### 4.3. Đối tượng phần tử danh sách
+### 4.3. List item object
 
 ```java
 package com.example.catalog;
@@ -164,7 +164,7 @@ public interface ProductQueryMapper {
 }
 ```
 
-Danh sách và câu đếm nhận cùng tên tham số của bộ lọc. Limit và offset chỉ thuộc phương thức danh sách, không là những dữ liệu mà fragment lọc được phép đòi hỏi.
+The list and count methods take the same parameter name for the filter. Limit and offset belong only to the list method and are not data that filter fragments may demand.
 
 ### 4.5. Mapper XML
 
@@ -242,40 +242,40 @@ Danh sách và câu đếm nhận cùng tên tham số của bộ lọc. Limit v
 </mapper>
 ```
 
-Ngay tại mỗi statement, người đọc thấy ba quyết định được áp dụng: phạm vi tenant, bỏ xóa mềm và bộ lọc tìm kiếm. Phần sắp xếp/giới hạn chỉ có ở danh sách, còn cách đếm vẫn nhìn thấy trong câu đếm.
+Right at each statement, readers see the three decisions applied: tenant scope, soft-delete exclusion, and search filters. Sorting/limiting appears only in the list query, while the counting method remains visible in the count query.
 
-Các fragment ngắn trong ví dụ phục vụ những nơi đã có nhu cầu chia sẻ. Nếu một quy tắc chỉ dùng một lần và việc tách không giúp hiểu thêm, có thể giữ trực tiếp tại statement.
+The short fragments in the example serve places where sharing is already needed. If a rule is used only once and extracting it does not aid clarity, keep it directly in the statement.
 
-## 5. Hợp đồng của fragment cần nói rõ phần nó sở hữu
+## 5. A fragment's contract must state what it owns
 
-Ví dụ `productSearchConditions` có hợp đồng:
+For example, `productSearchConditions` has the contract:
 
 ```text
-Ngữ cảnh:
-    Alias p đã có trong FROM hoặc JOIN.
-    Tham số filter có tên đúng và có thể null.
+Context:
+    Alias p is already present in FROM or JOIN.
+    Parameter filter has the exact name and may be null.
 
-Nội dung:
-    Chỉ tạo các điều kiện tùy chọn nối bằng AND.
-    Một nhóm text tự giữ ngoặc OR của nó.
+Contents:
+    Only generates optional conditions joined with AND.
+    A text group preserves its own OR parentheses.
 
-Không sở hữu:
-    WHERE bên ngoài.
-    Phạm vi tenant.
-    Quy tắc bỏ xóa mềm.
+Does not own:
+    Outer WHERE.
+    Tenant scope.
+    Soft-delete exclusion rule.
     ORDER BY, LIMIT, OFFSET.
-    Danh sách cột trả về hoặc resultMap.
+    Returned column list or resultMap.
 ```
 
-Các fragment scope trong ví dụ cũng bắt đầu bằng AND. `<where>` ở statement ngoài sở hữu từ khóa WHERE và xử lý tiền tố đầu phù hợp.
+The scope fragments in the example also start with AND. `<where>` on the outer statement owns the WHERE keyword and trims the leading prefix appropriately.
 
-Không đặt một fragment có `WHERE` bên trong một `<where>` khác. Không dùng một fragment bắt đầu bằng AND ở ngữ cảnh không có mệnh đề hoặc cơ chế ghép tương ứng.
+Do not place a fragment containing `WHERE` inside another `<where>`. Do not use an AND-prefixed fragment in a context lacking a preceding clause or corresponding trimming mechanism.
 
-Những quy ước này cần được giữ khi sửa fragment. Việc thêm `ORDER BY` vào fragment điều kiện có thể làm danh sách sinh hai mệnh đề sắp xếp và câu đếm mang cấu trúc không phù hợp.
+These conventions must be preserved when editing fragments. Adding `ORDER BY` into a condition fragment can cause the list query to generate two sort clauses and the count query to carry an unsuitable structure.
 
-## 6. Giữ điều kiện bắt buộc thật sự bắt buộc
+## 6. Keeping mandatory conditions truly mandatory
 
-Một cách dễ làm sai:
+An easy mistake to make:
 
 ```xml
 <sql id="optionalTenant">
@@ -285,9 +285,9 @@ Một cách dễ làm sai:
 </sql>
 ```
 
-Nếu thiếu tenant, fragment không tạo điều kiện. Nó biến dữ liệu bắt buộc thành tùy chọn thay vì báo lỗi hoặc xử lý theo hợp đồng.
+If tenant is missing, the fragment produces no condition. It turns required data into optional data instead of failing or handling per contract.
 
-Với ví dụ chính, lớp dịch vụ cần kiểm tra trước Mapper:
+For the main example, the service layer must validate before the Mapper:
 
 ```java
 if (tenantId == null) {
@@ -298,15 +298,15 @@ if (limit <= 0 || limit > maximumPageSize || offset < 0) {
 }
 ```
 
-`maximumPageSize` là giới hạn ứng dụng đã xác định. Tenant phải đến từ hoặc được xác nhận bởi ngữ cảnh quyền truy cập phù hợp, không chỉ là một số có mặt trong request.
+`maximumPageSize` is an application-defined limit. The tenant must come from or be verified by the appropriate access-control context, not merely be a number present in the request.
 
-Việc đặt fragment tên rõ không tự cưỡng chế mọi Mapper trong hệ thống dùng nó. Một statement quên include vẫn là một lỗi cần được phát hiện qua tổ chức mã, review và kiểm thử phạm vi dữ liệu.
+Naming a fragment clearly does not automatically enforce that every Mapper in the system uses it. A statement forgetting an include is still a bug that must be caught through code organization, reviews, and data-scope testing.
 
-Nếu một nhóm truy vấn cần quy tắc bắt buộc khác, hãy đặt tên và tổ chức nhóm đó rõ ràng. Không thêm một cờ tùy ý để mọi người có thể tắt phạm vi truy vấn chung mà không nhìn thấy quyết định đó tại nơi gọi.
+If a group of queries needs different mandatory rules, name and organize that group explicitly. Do not add an arbitrary flag allowing callers to turn off shared query scope without that decision being visible at the call site.
 
-## 7. Một nhóm OR nên tự giữ ranh giới logic
+## 7. An OR group should guard its own logic boundaries
 
-Fragment text trong ví dụ chứa:
+The text fragment in the example contains:
 
 ```sql
 AND (
@@ -315,9 +315,9 @@ AND (
 )
 ```
 
-Dấu ngoặc là một phần hợp đồng của nhóm. Không để statement ngoài phải biết bên trong fragment có OR rồi tự nhớ thêm ngoặc.
+Parentheses are part of the group's contract. Do not force outer statements to know there is an OR inside the fragment and remember to add parentheses themselves.
 
-Nếu bỏ ngoặc:
+If parentheses are omitted:
 
 ```sql
 WHERE p.tenant_id = ?
@@ -326,30 +326,30 @@ WHERE p.tenant_id = ?
    OR p.product_name = ?
 ```
 
-nhánh tên có thể làm điều kiện khác không còn áp dụng cho toàn nhóm như mong đợi. Câu SQL vẫn có thể hợp lệ nên chỉ kiểm tra nạp Mapper sẽ không phát hiện được lỗi ý nghĩa.
+the name branch can cause the other conditions to no longer apply to the whole group as expected. The SQL may still be valid, so simply checking Mapper loading will not catch the semantic bug.
 
-Khi fragment được ghép vào một biểu thức lớn hơn, cần xác định nó là:
+When a fragment is composed into a larger expression, identify whether it is:
 
-- Một điều kiện AND hoàn chỉnh.
-- Một nhóm OR đã đóng ngoặc.
-- Hay chỉ một biểu thức để statement ngoài tự ghép.
+- A complete AND condition.
+- A parenthesized OR group.
+- Or just an expression for the outer statement to combine.
 
-Không dùng cùng một fragment như cả ba loại mà chưa có hợp đồng cấu trúc rõ.
+Do not use the same fragment as all three without an explicit structural contract.
 
-## 8. Alias và tham số là phụ thuộc cần nhìn thấy
+## 8. Aliases and parameters are dependencies that must be visible
 
-### 8.1. Alias bảng
+### 8.1. Table aliases
 
-Các fragment chính dùng `p`. Statement gọi phải khai báo `FROM product p` hoặc một nguồn tương thích.
+The main fragments use `p`. Calling statements must declare `FROM product p` or a compatible source.
 
-Nếu một truy vấn dùng `FROM product item`, fragment không tự đổi `p.status` thành `item.status`.
+If a query uses `FROM product item`, the fragment does not automatically rewrite `p.status` into `item.status`.
 
-Có hai lựa chọn:
+There are two options:
 
-1. Chuẩn hóa alias trong những statement chia sẻ điều kiện.
-2. Dùng thuộc tính tĩnh của `<include>` khi alias thật sự cần thay đổi.
+1. Standardize aliases across statements sharing conditions.
+2. Use a static `<include>` property when the alias genuinely needs to vary.
 
-Ví dụ cho lựa chọn thứ hai:
+Example of the second option:
 
 ```xml
 <sql id="productTenantScopeByAlias">
@@ -357,7 +357,7 @@ Ví dụ cho lựa chọn thứ hai:
 </sql>
 ```
 
-Nơi dùng:
+Usage site:
 
 ```xml
 <include refid="productTenantScopeByAlias">
@@ -365,42 +365,42 @@ Nơi dùng:
 </include>
 ```
 
-`p` là giá trị cấu hình tĩnh do Mapper cung cấp. Không chuyển nó thành một chuỗi identifier tùy ý đến từ người dùng.
+`p` is a static configuration value supplied by the Mapper. Do not turn it into an arbitrary identifier string coming from users.
 
-### 8.2. Tên và ý nghĩa tham số
+### 8.2. Parameter names and meanings
 
-Cả hai phương thức ví dụ có `@Param("filter")`. Fragment đọc `filter.status` vì cùng hợp đồng tham số.
+Both example methods have `@Param("filter")`. The fragment reads `filter.status` based on the same parameter contract.
 
-Nếu một statement dùng tham số tên `criteria`, fragment không tự tìm dữ liệu dưới tên mới. Đừng sửa bằng cách thêm một lớp chuyển tên quá phức tạp khi có thể thống nhất hợp đồng Mapper hoặc giữ điều kiện cục bộ dễ đọc hơn.
+If a statement uses a parameter named `criteria`, the fragment does not automatically look up data under the new name. Do not fix this by adding an overly complex name-remapping layer when aligning the Mapper contract or keeping the condition local is easier to read.
 
-Ngay cả khi cùng tên `status`, cần chắc chắn đó là trạng thái sản phẩm cùng miền giá trị. Một fragment dùng chung giữa nhiều loại đối tượng chỉ vì cùng có trường status dễ che khác biệt nghiệp vụ.
+Even when using the same name `status`, make sure it is product status from the same value domain. A fragment shared across multiple entity types just because both have a `status` field easily hides business differences.
 
-## 9. Chia sẻ điều kiện không tự bảo đảm câu đếm đúng
+## 9. Sharing conditions does not automatically guarantee a correct count
 
-Trong ví dụ không có join làm tăng số hàng, mỗi hàng của bảng `product` tương ứng một sản phẩm nên `COUNT(*)` trên cùng điều kiện có ý nghĩa rõ.
+In the example without row-multiplying joins, each row in `product` corresponds to one product, so `COUNT(*)` on the same conditions has a clear meaning.
 
-Nếu thêm quan hệ nhãn một–nhiều:
+If a one-to-many tag relationship is added:
 
 ```sql
 FROM product p
 JOIN product_tag pt ON pt.product_id = p.id
 ```
 
-một sản phẩm có thể xuất hiện nhiều hàng. Dùng cùng fragment WHERE chưa làm `COUNT(*)` tự trở thành số sản phẩm duy nhất.
+one product can appear across multiple rows. Using the same WHERE fragment does not automatically make `COUNT(*)` equal the number of distinct products.
 
-Các hướng cần cân nhắc theo hợp đồng:
+Approaches to consider depending on the contract:
 
-- Dùng EXISTS nếu chỉ cần kiểm tra sản phẩm có nhãn phù hợp.
-- Đếm đủ khóa cha khác nhau bằng cấu trúc phù hợp.
-- Thiết kế tập cha trước khi phân trang/lấy quan hệ.
+- Use EXISTS if you only need to check whether the product has a matching tag.
+- Count distinct parent keys using an appropriate construct.
+- Build the parent set before paginating/fetching relationships.
 
-Fragment lọc có thể được chia sẻ trong một thiết kế đúng, nhưng JOIN, tổng hợp và đơn vị đếm vẫn do statement chịu trách nhiệm.
+Filter fragments can be shared in a sound design, but JOINs, aggregation, and counting units remain the statement's responsibility.
 
-Ngoài ra, câu đếm và danh sách là hai lần đọc. Nếu dữ liệu thay đổi giữa hai statement, dùng cùng điều kiện không tự bảo đảm chúng thấy cùng một ảnh chụp. Yêu cầu nhất quán cần được giải quyết bằng ranh giới giao dịch, mức cô lập và chính sách của ứng dụng.
+Additionally, count and list are two separate reads. If data changes between the two statements, sharing conditions does not guarantee they see the same snapshot. Consistency requirements must be addressed with transaction boundaries, isolation levels, and application policy.
 
-## 10. Điều kiện ở ON và WHERE có thể có nghĩa khác nhau
+## 10. Conditions in ON and WHERE can have different meanings
 
-Xét một truy vấn đơn hàng cần giữ cha dù chưa có khách hàng đang hoạt động:
+Consider an order query that must preserve parents even when there is no active customer:
 
 ```sql
 FROM purchase_order o
@@ -409,7 +409,7 @@ LEFT JOIN customer c
    AND c.status = 'ACTIVE'
 ```
 
-Đưa cùng biểu thức trạng thái xuống WHERE:
+Moving the same status expression down to WHERE:
 
 ```sql
 FROM purchase_order o
@@ -418,26 +418,26 @@ LEFT JOIN customer c
 WHERE c.status = 'ACTIVE'
 ```
 
-có thể loại các đơn không có khách hàng phù hợp. Hai truy vấn không có cùng hợp đồng về đối tượng cha.
+can drop orders without a matching customer. The two queries do not have the same contract regarding parent entities.
 
-Vì vậy, một fragment chứa `AND c.status = ...` không nên được dùng ở bất kỳ nơi nào chỉ vì cú pháp nối bằng AND đều có thể chạy.
+Therefore, a fragment containing `AND c.status = ...` should not be used anywhere merely because AND-joined syntax works.
 
-Cần đặt tên và mô tả theo mục đích:
+Name and describe according to purpose:
 
 ```text
-Điều kiện giới hạn phía khách hàng được join.
-Điều kiện chỉ chọn đơn hàng có khách hàng phù hợp.
+Condition restricting the joined customer side.
+Condition selecting only orders that have a matching customer.
 ```
 
-Nếu không có một hợp đồng dùng chung đủ rõ giữa hai nơi, giữ biểu thức ngắn trực tiếp có thể làm ý nghĩa truy vấn dễ đánh giá hơn.
+If there is no clear shared contract between the two places, keeping the short expression inline can make the query's meaning easier to evaluate.
 
-## 11. Không dùng bộ lọc đọc tùy chọn thay cho phạm vi ghi
+## 11. Do not use optional read filters in place of write scope
 
-Một bộ lọc tìm kiếm có thể cho phép mọi thuộc tính null. Khi đó danh sách vẫn hợp lệ và trả nhiều sản phẩm trong tenant.
+A search filter may allow all properties to be null. In that case, a list query is still valid and returns many products within the tenant.
 
-Nếu dùng nguyên fragment đó cho DELETE hoặc UPDATE, thiếu bộ lọc có thể làm thao tác ghi rộng hơn yêu cầu “sửa/xóa những bản ghi đã chọn”.
+If that same fragment is used for DELETE or UPDATE, missing filters can make the write operation broader than "update/delete selected records."
 
-Ví dụ cần tránh về thiết kế:
+Design hazard to avoid:
 
 ```xml
 <delete id="deleteSelected">
@@ -449,47 +449,47 @@ Ví dụ cần tránh về thiết kế:
 </delete>
 ```
 
-Đây là minh họa nguy cơ hợp đồng; cú pháp alias cho DELETE còn phụ thuộc dialect. Vấn đề cốt lõi là khi filter null, điều kiện lựa chọn tùy chọn biến mất và thao tác có thể bao phủ toàn tenant.
+This illustrates a contract hazard; alias syntax for DELETE also depends on dialect. The core issue is that when filter is null, optional selection conditions vanish and the operation can cover the entire tenant.
 
-Một thao tác ghi cần xác định độc lập:
+A write operation must independently define:
 
-- Khóa hoặc tập khóa bắt buộc.
-- Ý nghĩa danh sách null/rỗng.
-- Điều kiện trạng thái/phiên bản nếu nghiệp vụ yêu cầu.
-- Quyền thực hiện và số dòng tác động mong đợi.
-- Giao dịch khi thao tác gồm nhiều statement.
+- Required key or set of keys.
+- Meaning of null/empty lists.
+- Status/version conditions if required by business logic.
+- Execution permissions and expected affected row count.
+- Transactions when the operation spans multiple statements.
 
-Có thể chia sẻ một phần phạm vi ổn định như tenant nếu đúng hợp đồng, nhưng không suy ra rằng toàn bộ bộ lọc đọc là đủ để giới hạn ghi.
+A stable scope piece such as tenant can be shared if it matches the contract, but do not infer that an entire read filter is sufficient to constrain writes.
 
-## 12. Khi nào nên tách hoặc giữ điều kiện cục bộ?
+## 12. When to extract or keep conditions local
 
-### 12.1. Có ngoại lệ nghiệp vụ rõ
+### 12.1. Clear business exceptions exist
 
-Màn hình phục hồi cần xem sản phẩm đã xóa mềm, trong khi danh sách thông thường loại chúng. Có thể tổ chức statement phục hồi chỉ dùng tenant scope và điều kiện riêng về xóa mềm của nó.
+A recovery screen needs to view soft-deleted products, whereas the normal list excludes them. The recovery statement can be organized to use only tenant scope and its own soft-delete condition.
 
-Không thêm nhiều cờ như `ignoreDeleted`, `adminMode`, `showAll` vào một fragment khổng lồ nếu những cờ đó làm người đọc khó nhận ra quy tắc của từng truy vấn.
+Do not add many flags such as `ignoreDeleted`, `adminMode`, `showAll` to a giant fragment if those flags make it hard for readers to recognize each query's rules.
 
-### 12.2. Khác alias hoặc dữ liệu nguồn đáng kể
+### 12.2. Significant differences in aliases or source data
 
-Nếu muốn tái sử dụng đòi truyền tên bảng, nhiều tên cột, toán tử và các đoạn SQL nguyên chuỗi, lợi ích giảm lặp có thể không bù cho chi phí hiểu cấu trúc.
+If reuse requires passing table names, multiple column names, operators, and raw SQL strings, the benefit of reduced duplication may not outweigh the cost of understanding the structure.
 
-Chia sẻ một quy tắc cùng ý nghĩa khác với xây một bộ ghép SQL tổng quát bằng chuỗi.
+Sharing a rule with the same meaning differs from building a generic string-based SQL assembler.
 
-### 12.3. Điều kiện ngắn nhưng làm rõ một thao tác đặc biệt
+### 12.3. Short conditions that clarify a specific operation
 
-`AND p.id = #{id}` hoặc `AND version = #{expectedVersion}` thường dễ hiểu khi nằm ngay trong statement sở hữu thao tác. Không cần tách mọi dòng trùng thành fragment.
+`AND p.id = #{id}` or `AND version = #{expectedVersion}` is usually easier to understand right inside the statement owning the operation. Not every repeated line needs to be extracted into a fragment.
 
-### 12.4. Chuỗi include quá sâu
+### 12.4. Overly deep include chains
 
-Một statement gọi fragment tổng, fragment tổng gọi nhiều tầng khác, mỗi tầng lại có ngoại lệ khiến người đọc phải lần qua nhiều nơi để biết điều kiện thật.
+A statement calls a master fragment, which calls multiple layers, each with exceptions, forcing readers to trace through many places to know the actual conditions.
 
-Giữ số tầng đủ nhỏ để có thể đọc một truy vấn như một hợp đồng hoàn chỉnh. Khi nhóm truy vấn có nhiều biến thể, cân nhắc tách Mapper hoặc các fragment theo mục đích thực tế thay vì chỉ thêm tầng trung gian.
+Keep nesting shallow enough to read a query as a complete contract. When a query group has many variants, consider splitting Mappers or fragments by actual purpose instead of just adding intermediate layers.
 
-## 13. Kiểm chứng quy tắc chung và quy tắc riêng
+## 13. Verifying shared rules and specific rules
 
-Các đoạn dưới đây là hướng dẫn kiểm thử trong ứng dụng, giả định schema, fixture và framework kiểm thử đã được chuẩn bị.
+The snippets below are application testing guidelines, assuming schema, fixtures, and a testing framework are prepared.
 
-### 13.1. Dữ liệu làm lộ phạm vi và chính sách xóa mềm
+### 13.1. Data that exposes missing scope and soft-delete policy
 
 ```sql
 INSERT INTO product (
@@ -516,9 +516,9 @@ INSERT INTO product (
 VALUES (40, 8, 'KB-001', 'Bàn phím', 'ACTIVE', 100, NULL);
 ```
 
-Một sản phẩm đã xóa mềm và một sản phẩm tenant khác cùng khớp tên được đặt vào fixture để kiểm tra những quy tắc không được phép biến mất.
+A soft-deleted product and a product from another tenant with the same matching name are included in the fixture to test rules that must never disappear.
 
-### 13.2. Danh sách và câu đếm chia sẻ cùng tập phù hợp
+### 13.2. List and count share the same matching set
 
 ```java
 ProductSearchFilter filter = new ProductSearchFilter();
@@ -532,9 +532,9 @@ assertEquals(1, items.size());
 assertEquals(Long.valueOf(10L), items.get(0).getId());
 ```
 
-Dòng 30 bị loại do xóa mềm và dòng 40 bị loại do tenant. Nếu nhóm OR thiếu ngoặc hoặc một statement quên scope, fixture có thể làm lộ lỗi.
+Row 30 is excluded by soft delete and row 40 by tenant. If the OR group lacks parentheses or a statement forgets scope, the fixture can expose the bug.
 
-### 13.3. Giới hạn chỉ áp dụng cho danh sách
+### 13.3. Limit applies only to the list
 
 ```java
 List<ProductSummary> items = mapper.search(7L, null, 1, 0L);
@@ -545,87 +545,87 @@ assertEquals(Long.valueOf(10L), items.get(0).getId());
 assertEquals(2L, total);
 ```
 
-Không kỳ vọng `total == items.size()` cho mọi trang. Câu đếm mô tả tập cha phù hợp trước khi phân trang.
+Do not expect `total == items.size()` for every page. The count describes the matching parent set before pagination.
 
-### 13.4. Những ca cần có theo phạm vi dùng chung
+### 13.4. Cases needed for shared scope
 
-| Ca | Điều cần xác nhận |
+| Case | What to confirm |
 | --- | --- |
-| Filter null hoặc rỗng | Tenant và xóa mềm vẫn được áp dụng |
-| Mỗi bộ lọc riêng lẻ | Đúng đường dẫn tham số và biểu thức |
-| Nhiều bộ lọc cùng có | Các nhóm kết hợp đúng logic |
-| Text khớp tên ở tenant khác | Ngoặc OR giữ phạm vi bắt buộc |
-| Trang đầu, offset vượt cuối | Danh sách theo trang, total vẫn theo tập phù hợp |
-| Thêm điều kiện vào fragment chung | Cả danh sách và count có hành vi mong muốn |
-| Một truy vấn ngoại lệ có chủ đích | Không vô tình nhận chính sách của nhóm khác |
-| Truy vấn có join làm tăng hàng | Đơn vị đếm và phân trang đúng hợp đồng |
+| Null or empty filter | Tenant and soft delete are still applied |
+| Each individual filter | Correct parameter path and expression |
+| Multiple filters present together | Groups combine with correct logic |
+| Text matching name in another tenant | OR parentheses preserve mandatory scope |
+| First page, offset past end | List follows page, total still follows matching set |
+| Adding a condition to a shared fragment | Both list and count behave as intended |
+| An intentional exception query | Does not accidentally inherit another group's policy |
+| Query with row-multiplying join | Counting unit and pagination match contract |
 
-Nếu chỉ gọi một statement trong test, chưa xác nhận các statement khác include fragment trong đúng ngữ cảnh. Nếu chỉ kiểm tra SQL không báo lỗi, chưa xác nhận các quy tắc dữ liệu được giữ.
+Calling only one statement in tests does not verify that other statements include the fragment in the right context. Checking only that SQL throws no error does not verify data rules are preserved.
 
-## 14. Quan sát SQL thực tế khi chẩn đoán
+## 14. Inspecting actual SQL when diagnosing
 
-Khi một điều kiện dường như bị thiếu hoặc thừa, có thể quan sát BoundSql của đúng statement đã nạp hoặc SQL log phù hợp trong môi trường kiểm thử.
+When a condition appears missing or extra, inspect `BoundSql` for the loaded statement or appropriate SQL logs in the test environment.
 
-Lần theo:
+Trace:
 
 ```text
-Statement ngoài
-    → danh sách include
-    → fragment và thuộc tính tĩnh nếu có
-    → các if/choose theo tham số runtime
-    → SQL cùng placeholder cuối cùng
-    → dữ liệu cơ sở dữ liệu trả về
+Outer statement
+    → include list
+    → fragments and static properties if any
+    → if/choose based on runtime parameters
+    → SQL with final placeholders
+    → data returned by the database
 ```
 
-Những câu hỏi có ích:
+Helpful questions:
 
-- Alias mà fragment dùng có trong FROM/JOIN không?
-- Có đúng một WHERE ở phạm vi đó không?
-- Mỗi nhóm OR có ngoặc đúng không?
-- Phạm vi tenant và xóa mềm có xuất hiện trong cả hai statement không?
-- Câu đếm có vô tình nhận ORDER BY/LIMIT không?
-- Fragment có giả định một tham số chỉ tồn tại ở một phương thức không?
-- Hai statement có cùng WHERE nhưng khác số hàng do join không?
+- Is the alias used by the fragment present in FROM/JOIN?
+- Is there exactly one WHERE in that scope?
+- Does every OR group have proper parentheses?
+- Do tenant scope and soft delete appear in both statements?
+- Did the count query accidentally inherit ORDER BY/LIMIT?
+- Does the fragment assume a parameter that exists only on one method?
+- Do two statements have the same WHERE but different row counts due to joins?
 
-Không nên sao chép SQL sang một chỗ khác rồi chỉ kiểm tra bản sao, vì nó có thể lệch Mapper mà ứng dụng thực sự chạy. Cũng không cần ghi mọi giá trị nhạy cảm vào log để xác nhận cấu trúc điều kiện.
+Do not copy SQL elsewhere and test only the copy, as it can drift from the Mapper the application actually runs. Nor is it necessary to log every sensitive value just to verify condition structure.
 
-## 15. Quy trình thay đổi một điều kiện dùng chung
+## 15. Process for changing a shared condition
 
-Một thay đổi như thêm quy tắc trạng thái hoặc xóa mềm cần được nhìn như thay đổi hợp đồng cho các nơi phụ thuộc:
+A change such as adding a status or soft-delete rule should be treated as a contract change for dependents:
 
-1. Xác định fragment sở hữu quy tắc nào và các statement đang dùng nó.
-2. Phân biệt yêu cầu áp dụng cho mọi nơi với yêu cầu chỉ thuộc một use case.
-3. Giữ tên, tham số và quy ước prefix/AND/ngoặc thống nhất.
-4. Kiểm tra danh sách, count và các biến thể có join hoặc tổng hợp khác nhau.
-5. Kiểm tra cả dữ liệu phải được giữ và dữ liệu phải bị loại.
-6. Nếu một nơi cần ngoại lệ, công bố ngoại lệ rõ thay vì tạo một cờ ngầm khó lần theo.
+1. Identify which rule the fragment owns and which statements use it.
+2. Distinguish requirements applying everywhere from requirements specific to one use case.
+3. Keep naming, parameters, and prefix/AND/parenthesis conventions consistent.
+4. Check list, count, and variants with different joins or aggregations.
+5. Verify both data that must be kept and data that must be excluded.
+6. If one place needs an exception, state the exception explicitly rather than creating a hidden flag hard to trace.
 
-Khi một quy tắc không còn chung, tách nó là một thay đổi hợp lý. Không duy trì một fragment trung tâm chỉ để giữ số dòng lặp ở mức thấp nhất.
+When a rule is no longer shared, splitting it is a reasonable change. Do not maintain a central fragment solely to keep duplicated line counts at a minimum.
 
-## 16. Bài tập thực hành
+## 16. Practice exercises
 
-### Bài tập 1: phân chia điều kiện
+### Exercise 1: classifying conditions
 
-Một truy vấn đơn hàng có tenant, xóa mềm, trạng thái, id cụ thể và ORDER BY. Hãy xác định phần nào là phạm vi bắt buộc, bộ lọc tùy chọn, điều kiện riêng và hình dạng kết quả. Chọn những phần đáng dùng chung giữa danh sách và câu đếm.
+An order query has tenant, soft delete, status, specific ID, and ORDER BY. Identify which parts are mandatory scope, optional filters, specific conditions, and result shaping. Choose which parts are worth sharing between list and count queries.
 
-### Bài tập 2: bảo vệ nhóm OR
+### Exercise 2: guarding an OR group
 
-Tạo fragment tìm theo mã hoặc tên. Viết một fixture có dòng tenant khác khớp tên và một dòng xóa mềm khớp mã, rồi kiểm tra các quy tắc bắt buộc vẫn áp dụng cho toàn nhóm.
+Create a fragment searching by code or name. Write a fixture with a row in another tenant matching the name and a soft-deleted row matching the code, then verify mandatory rules still apply to the entire group.
 
-### Bài tập 3: count có join
+### Exercise 3: count with join
 
-Một sản phẩm có ba nhãn. Danh sách và count cùng dùng fragment WHERE nhưng count đang dùng `COUNT(*)` sau join nhãn. Hãy giải thích vì sao tái sử dụng điều kiện chưa đủ và đề xuất một cấu trúc chọn sản phẩm phù hợp.
+A product has three tags. List and count share a WHERE fragment, yet count uses `COUNT(*)` after joining tags. Explain why condition reuse is not enough and propose a suitable product-selection structure.
 
-### Bài tập 4: ngoại lệ phục hồi
+### Exercise 4: recovery exception
 
-Thiết kế một truy vấn phục hồi xem sản phẩm đã xóa mềm trong tenant. Chọn những fragment được chia sẻ với tìm kiếm thông thường và những điều kiện cần giữ riêng để ý nghĩa truy vấn hiện rõ.
+Design a recovery query viewing soft-deleted products within a tenant. Choose which fragments are shared with normal search and which conditions stay separate so query intent remains clear.
 
-### Bài tập 5: đọc và ghi khác hợp đồng
+### Exercise 5: different contracts for reads and writes
 
-Một fragment tìm kiếm cho phép filter null. Hãy phân tích điều gì xảy ra nếu dùng nó làm toàn bộ điều kiện một lệnh xóa các id đã chọn, rồi thiết kế lại phạm vi lệnh ghi.
+A search fragment allows a null filter. Analyze what happens if it is used as the sole condition of a command deleting selected IDs, then redesign the write command's scope.
 
-## 17. Ghi nhớ
+## 17. Takeaways
 
-Chia sẻ điều kiện có ích khi các statement thật sự dùng chung một quy tắc có tên và hợp đồng rõ. Giữ phạm vi bắt buộc, bộ lọc tùy chọn và quyết định riêng của từng truy vấn nhìn thấy được ngay tại nơi ghép SQL.
+Sharing conditions is valuable when statements genuinely share a named rule with a clear contract. Keep mandatory scope, optional filters, and per-query decisions visible right at the SQL composition site.
 
-Một fragment đúng vẫn cần ngữ cảnh đúng về alias, tham số, JOIN, nhóm logic, đơn vị đếm và phạm vi ghi. Kiểm chứng các nơi phụ thuộc bằng dữ liệu đủ phân biệt để việc giảm lặp không che mất ý nghĩa truy vấn.
+A sound fragment still needs the right context for aliases, parameters, JOINs, logic grouping, counting units, and write scope. Verify dependents with sufficiently discriminating data so reducing duplication never obscures query meaning.

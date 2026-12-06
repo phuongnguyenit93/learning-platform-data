@@ -1,64 +1,64 @@
-# Quản lý quy mô tài nguyên, khả năng tăng trưởng và giới hạn dịch vụ của cụm
+# Managing Resource Scale, Growth Capacity, and Cluster Service Limits
 
-> **Chương:** Vận hành control plane
+> **Chapter:** Control plane operations
 >
-> **Phạm vi module:** `DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES` — Nắm cơ chế điều phối Kubernetes từ Pod, Deployment và Service đến networking, lưu trữ, scheduling, RBAC và autoscaling. Thực hành triển khai, cập nhật, giám sát và khắc phục sự cố workload trên cluster theo nguyên tắc trạng thái mong muốn và vận hành an toàn.
+> **Module scope:** `DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES` — Master Kubernetes orchestration from Pods, Deployments, and Services to networking, storage, scheduling, RBAC, and autoscaling. Practice deploying, updating, monitoring, and troubleshooting cluster workloads under desired-state and safe-operations principles.
 
-## 1. Mục tiêu và bối cảnh
+## 1. Objectives and context
 
-Khi một cụm Kubernetes tăng từ vài chục lên hàng nghìn Pod, câu hỏi vận hành không còn chỉ là “còn bao nhiêu CPU?”. Cụm phải xử lý **tài nguyên để chạy workload**, **khả năng điều phối của control plane**, **giới hạn số đối tượng và dịch vụ hạ tầng**, đồng thời duy trì không gian dự phòng để nâng cấp, phục hồi sau lỗi và xử lý lưu lượng cao điểm.
+When a Kubernetes cluster grows from dozens to thousands of Pods, operational planning is no longer just "how much CPU is left?" The cluster must sustain **workload compute resources**, **control plane orchestration throughput**, **object counts and infrastructure service limits**, while keeping headroom for upgrades, failure recovery, and peak traffic.
 
-Ví dụ, một nhóm có thể thêm node nhưng Deployment vẫn không scale được vì hết địa chỉ IP cấp cho Pod, namespace chạm `ResourceQuota`, API server bị giới hạn lưu lượng hoặc backend storage không cấp thêm volume. Ngược lại, ứng dụng không thiếu CPU nhưng vẫn mất khả dụng vì DNS hoặc dataplane mạng không chịu nổi số lượng kết nối.
+For example, a team might add worker nodes yet still fail to scale a Deployment because Pod IP addresses are exhausted, the namespace hits `ResourceQuota`, the API server throttles traffic, or the storage backend stops provisioning volumes. Conversely, an application with plenty of CPU can still lose availability when DNS or the network dataplane cannot handle connection scale.
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt **capacity**, **utilization**, **requests/limits**, **quota** và **giới hạn quy mô**; hiểu giới hạn của node, workload, control plane và dịch vụ phụ trợ.
-2. Thu thập baseline từ `kubectl`, metrics và hệ thống giám sát để lập ngân sách tài nguyên có tính đến dự phòng, rollout và sự cố.
-3. Thiết lập `ResourceQuota` và `LimitRange` theo namespace; nhận biết lỗi khi Deployment/HPA vượt hạn mức.
-4. Lập kế hoạch tăng trưởng theo CPU, RAM, Pod slots, IP, storage, đối tượng API, tốc độ yêu cầu và độ trễ điều phối.
-5. Chọn cách mở rộng phù hợp: tăng replicas, thêm node, tăng năng lực control plane hoặc phân chia workload ra nhiều cluster.
-6. Thực hành kiểm tra giới hạn trong namespace riêng mà không thay đổi thành phần hệ thống của cluster.
+1. Distinguish **capacity**, **utilization**, **requests/limits**, **quotas**, and **scalability limits** across nodes, workloads, control plane, and supporting services.
+2. Gather baselines from `kubectl`, metrics, and monitoring to plan resource budgets including failover, rollout, and burst headroom.
+3. Configure namespace `ResourceQuota` and `LimitRange`; diagnose failures when Deployments/HPA hit limits.
+4. Plan growth across CPU, RAM, Pod slots, IPs, storage, API objects, request rates, and orchestration latency.
+5. Select the right scaling lever: adding replicas, adding nodes, scaling control plane capacity, or sharding workloads across multiple clusters.
+6. Practice testing limits in an isolated namespace without altering cluster system components.
 
-**Ranh giới vận hành:** Bắt đầu bằng quan sát và thay đổi ở namespace kiểm thử. Không mặc định quyền can thiệp `kube-system`, API server, scheduler, controller-manager hoặc etcd. Với managed Kubernetes, nhà cung cấp chịu trách nhiệm nhiều phần control plane; giới hạn và cách nâng cấp phải đối chiếu phiên bản Kubernetes, CNI, CSI, loại node và hạn mức dịch vụ của nhà cung cấp.
+**Operational boundary:** start by observing and modifying a test namespace only. Never assume access to modify `kube-system`, the API server, scheduler, controller-manager, or etcd. In managed Kubernetes, the provider operates much of the control plane; verify limits and upgrade paths against the specific Kubernetes version, CNI, CSI, node types, and provider service quotas.
 
-## 2. Mô hình các lớp năng lực của cluster
+## 2. Layered cluster capacity model
 
-Một cluster có nhiều loại “sức chứa” độc lập. Mở rộng thành công đòi hỏi tất cả các lớp cần thiết còn đủ dư địa.
+A cluster has multiple independent "capacities." Successful scaling requires sufficient headroom across every needed layer.
 
 ```mermaid
 flowchart TD
-    U["Nhu cầu: user traffic, jobs, tenants"] --> W["Workload: replicas, CPU/RAM, rollout"]
-    W --> N["Node pool: allocatable, pod slots, disk"]
+    U["Demand: user traffic, jobs, tenants"] --> W["Workloads: replicas, CPU/RAM, rollouts"]
+    W --> N["Node pools: allocatable, pod slots, disk"]
     W --> C["Control plane: API, scheduler, controllers, etcd"]
-    N --> D["Dịch vụ nền: CNI/IP, DNS, storage, load balancing"]
+    N --> D["Backing services: CNI/IPs, DNS, storage, load balancing"]
     C --> D
-    D --> S["Khả dụng và hiệu năng nhìn từ client"]
-    Q["Chính sách: quota, LimitRange, RBAC, admission"] -.-> W
+    D --> S["Availability and performance seen by clients"]
+    Q["Policies: quotas, LimitRange, RBAC, admission"] -.-> W
     Q -.-> C
 ```
 
-| Lớp | Năng lực cần quy hoạch | Dấu hiệu chạm giới hạn | Đơn vị/nguồn số liệu |
+| Layer | Capacity to plan | Symptoms at limit | Metrics/data sources |
 |---|---|---|---|
-| Workload / namespace | Số Pod, CPU/RAM requests, memory limits, số PVC/Service, burst và rollout | `FailedCreate` do quota, Pod `Pending` hoặc OOMKilled | ResourceQuota, LimitRange, Deployment events |
-| Worker node | `allocatable` CPU/RAM, Pod slots, disk, thiết bị đặc biệt, topology | `Insufficient cpu/memory`, `Too many pods`, DiskPressure | Node status, kubelet, scheduler events |
-| Control plane | API throughput/latency, số watch/list, scheduling throughput, controller queues, dữ liệu etcd | API `429`/`5xx`, tăng độ trễ, controller không bắt kịp desired state | API server, scheduler, controller-manager, etcd metrics |
-| Network / Service | IP cho Pod/Service, DNS throughput, băng thông, conntrack, load balancer, endpoint | Không cấp được Pod IP, DNS timeout, kết nối lỗi, LB không tạo được | CNI, CoreDNS, dataplane, cloud quota |
-| Storage | Dung lượng, throughput/IOPS, số volume gắn mỗi node, provisioning speed | PVC `Pending`, attach/mount timeout, latency cao | CSI, StorageClass, backend storage |
-| Quản trị / nhà cung cấp | Giới hạn tài nguyên API, số node/cluster, tài nguyên cloud và chính sách tổ chức | Yêu cầu tạo mới bị từ chối, đạt giới hạn dịch vụ | Tài liệu phiên bản, quota console, audit/events |
+| Workload / namespace | Pod count, CPU/RAM requests, memory limits, PVCs/Services, burst and rollouts | `FailedCreate` on quota, Pods `Pending` or `OOMKilled` | ResourceQuota, LimitRange, Deployment events |
+| Worker node | `allocatable` CPU/RAM, Pod slots, disk, specialized devices, topology | `Insufficient cpu/memory`, `Too many pods`, `DiskPressure` | Node status, kubelet, scheduler events |
+| Control plane | API throughput/latency, watch/list counts, scheduling rate, controller queues, etcd data | API `429`/`5xx`, rising latency, controllers lagging behind desired state | API server, scheduler, controller-manager, etcd metrics |
+| Network / Service | Pod/Service IPs, DNS throughput, bandwidth, conntrack, load balancers, endpoints | Unable to assign Pod IPs, DNS timeouts, connection errors, LB creation fails | CNI, CoreDNS, dataplane, cloud quotas |
+| Storage | Capacity, throughput/IOPS, volumes attached per node, provisioning speed | PVCs `Pending`, attach/mount timeouts, high latency | CSI, StorageClass, storage backend |
+| Governance / provider | API resource limits, node/cluster limits, cloud quotas, organizational policies | Creation requests rejected, service limits reached | Version docs, quota console, audit/events |
 
-**Phân biệt năm khái niệm thường bị nhầm:**
+**Distinguishing five commonly confused concepts:**
 
-- **`capacity`** là năng lực danh nghĩa của máy hoặc dịch vụ; **`allocatable`** là phần Kubernetes cho phép Pod sử dụng sau khi trừ phần dự trữ của hệ thống/kubelet.
-- **`requests`** là cơ sở scheduler cân nhắc đặt Pod và tính quota ở một số loại tài nguyên; **`limits`** là giới hạn thực thi cho container (CPU có thể bị throttling, memory có thể gây OOM kill). CPU thực tế thấp ở thời điểm quan sát không chứng minh có thể schedule thêm Pod nếu requests đã kín.
-- **`ResourceQuota`** giới hạn tổng tiêu thụ được khai báo hoặc số đối tượng trong **namespace**; nó không tự động tăng khả năng cung cấp của node.
-- **`LimitRange`** đặt mặc định và ngưỡng min/max cho từng container/Pod/PVC tùy cấu hình; nó không thay thế hạn mức tổng của ResourceQuota.
-- **Giới hạn khả năng mở rộng** là giới hạn chịu tải của toàn hệ, gồm thành phần Kubernetes, hạ tầng nền, phiên bản và quota của nhà cung cấp. Không nên áp một con số “tối đa bao nhiêu Pod/node” cho mọi cụm.
+- **`capacity`** is the nominal hardware/service resource on a machine; **`allocatable`** is the portion Kubernetes allows Pods to consume after system/kubelet reservations.
+- **`requests`** guide the scheduler when placing Pods and count toward certain quotas; **`limits`** enforce container execution caps (CPU may be throttled; memory may trigger OOM kills). Low live CPU usage does not prove more Pods can schedule if requests are already saturated.
+- **`ResourceQuota`** caps total declared consumption or object counts within a **namespace**; it does not expand node supply.
+- **`LimitRange`** sets defaults and min/max bounds per container/Pod/PVC depending on config; it does not replace total ResourceQuota caps.
+- **Scalability limits** reflect the load envelope of the whole stack—Kubernetes components, underlying infrastructure, versions, and provider quotas. Avoid quoting a single "maximum Pods/nodes" number for every cluster.
 
-## 3. Đọc sức chứa hiện tại và lập baseline
+## 3. Reading current capacity and establishing a baseline
 
-### 3.1. Xác minh cluster, các node và tài nguyên đã phân phối
+### 3.1. Verifying the cluster, nodes, and allocated resources
 
-Trước khi đo, xác nhận context:
+Before measuring, confirm context:
 
 ```bash
 kubectl config current-context
@@ -68,27 +68,27 @@ kubectl get nodes \
   -o custom-columns=NAME:.metadata.name,CPU:.status.allocatable.cpu,MEMORY:.status.allocatable.memory,PODS:.status.allocatable.pods
 ```
 
-`kubectl get nodes` hiển thị năng lực mà kubelet báo cho scheduler. Để tìm node mất dư địa hoặc có sự kiện scheduling:
+`kubectl get nodes` shows the capacity kubelet advertises to the scheduler. To spot full nodes or scheduling events:
 
 ```bash
-NODE="ten-node-can-kiem-tra"
+NODE="node-name-to-inspect"
 kubectl describe node "$NODE"
 kubectl get pods -A -o wide
 kubectl get events -A --sort-by=.metadata.creationTimestamp
 ```
 
-Thay giá trị biến `NODE` bằng tên node kiểm thử cụ thể. Lệnh `describe node` thường có mục **Allocated resources**, phản ánh tổng requests/limits được khai báo trên node, gồm cả Pod hệ thống; đó là tổng tài nguyên **đã đặt trước**, không phải mức CPU/RAM tức thời.
+Replace `NODE` with a real node name. `describe node` includes **Allocated resources**, reflecting total declared requests/limits on that node including system Pods; that is **reserved** capacity, not instantaneous CPU/RAM usage.
 
-Nếu cụm cài Metrics Server và bạn có RBAC tương ứng:
+If Metrics Server is installed and RBAC permits:
 
 ```bash
 kubectl top nodes
 kubectl top pods -A --containers
 ```
 
-`kubectl top` phản ánh mức sử dụng gần thời điểm đo, hữu ích để đối chiếu với requests nhưng không thay thế các số liệu theo thời gian của Prometheus hoặc cloud monitoring. Nếu `top` báo `Metrics API not available`, ghi nhận thiếu nguồn đo thay vì giả định tài nguyên bằng 0.
+`kubectl top` shows recent point-in-time usage useful for comparing against requests, though it does not replace time-series monitoring in Prometheus or cloud metrics. If `top` returns `Metrics API not available`, note the missing metric source rather than assuming zero usage.
 
-Kiểm tra giới hạn ở tầng namespace và autoscaling:
+Check namespace limits and autoscaling objects:
 
 ```bash
 kubectl get resourcequota,limitrange -A
@@ -97,171 +97,171 @@ kubectl get hpa,pdb -A
 kubectl get storageclasses
 ```
 
-Với một namespace cụ thể:
+For a specific namespace:
 
 ```bash
-NS="namespace-can-kiem-tra"
+NS="namespace-to-inspect"
 kubectl -n "$NS" describe resourcequota
 kubectl -n "$NS" describe limitrange
 kubectl -n "$NS" get deploy,sts,ds,pods,svc,pvc -o wide
 ```
 
-Lệnh đọc có thể bị RBAC chặn; trong môi trường được phân quyền tối thiểu, chỉ thu thập phần dữ liệu được cấp phép. Những truy vấn liệt kê toàn cluster có thể trả về nhiều đối tượng: ưu tiên namespace, label selector và khoảng thời gian phù hợp, nhất là khi cụm rất lớn.
+Read commands can be blocked by RBAC; under least privilege, collect only authorized scopes. Cluster-wide queries can return huge payloads: prefer namespace filters, label selectors, and bounded windows on large clusters.
 
-### 3.2. Tính ngân sách tài nguyên có dự phòng
+### 3.2. Calculating a resource budget with headroom
 
-Đối với một loại tài nguyên như CPU, cách tính đầu tiên:
-
-```text
-khả_năng_phân_bổ_mới
-  ≈ tổng_node_allocatable
-    − tổng_requests_Pod_hiện_có
-    − ngân_sách_dự_phòng_cho_sự_cố_và_tăng_trưởng
-```
-
-Trong phép tính này, `tổng_requests_Pod_hiện_có` phải **bao gồm DaemonSet và workload hệ thống** nếu chúng đang chạy trên node; không trừ cùng một Pod hệ thống hai lần. Với RAM, dùng `memory requests` để tính placement và theo dõi thêm memory working set/giới hạn vì tải memory ít đàn hồi hơn CPU. Ngoài tổng cluster, luôn kiểm tra **dư địa từng node**, vị trí zone, `taints`, `affinity`, yêu cầu volume và tài nguyên mở rộng như GPU.
-
-**Ví dụ minh họa (không phải khuyến nghị tỷ lệ chung):** Cụm có 4 node, mỗi node `allocatable` 3,5 vCPU; tổng là 14 vCPU. Pod ứng dụng request 9 vCPU, Pod hệ thống request 1 vCPU. Nếu dành 2,8 vCPU làm ngân sách dự phòng (20% tổng allocatable), năng lực nhận thêm theo phép cộng trừ tổng chỉ còn:
+For a resource such as CPU, a first-order calculation is:
 
 ```text
-14 − 9 − 1 − 2,8 = 1,2 vCPU
+schedulable_headroom
+  ≈ total_node_allocatable
+    − existing_Pod_requests
+    − failure_and_growth_reserve
 ```
 
-Kết quả **1,2 vCPU** chưa bảo đảm scheduler đặt được Pod cần 1 vCPU: có thể không node nào còn một khối CPU trống đủ lớn; anti-affinity hoặc topology còn có thể thu hẹp lựa chọn. “Còn tài nguyên tổng” và “đặt được replica mới” là hai câu hỏi khác nhau.
+Here, `existing_Pod_requests` must **include DaemonSets and system workloads** running on nodes; do not subtract the same system Pods twice. For RAM, plan placement using `memory requests` while also tracking memory working set/limits since memory is far less compressible than CPU. Beyond cluster totals, always inspect **per-node headroom**, zone distribution, `taints`, `affinity`, volume constraints, and extended resources like GPUs.
 
-Khi lập ngân sách, tính cả:
+**Illustrative example (not a universal percentage recommendation):** A cluster has 4 nodes, each with `3.5 vCPU` allocatable (`14 vCPU` total). Application Pods request `9 vCPU`, system Pods request `1 vCPU`. If `2.8 vCPU` is held as reserve (20% of total allocatable), aggregate remaining headroom is:
 
-- Pod tăng đột biến theo HPA hoặc các job chạy cùng giờ.
-- Pod bổ sung trong RollingUpdate theo `maxSurge` và Pod chờ kết thúc theo termination grace period.
-- Tổn thất một node hoặc cả một zone theo yêu cầu chịu lỗi; không tận dụng 100% sức chứa khi cần failover.
-- DaemonSet trên node mới, Pod DNS/observability, registry image pull, persistent volume và các khoản dự trữ không hiển thị qua Pod requests.
-- `pod slots` và địa chỉ IP cấp cho Pod: còn CPU nhưng hết slot hoặc hết IP vẫn không scale được.
+```text
+14 − 9 − 1 − 2.8 = 1.2 vCPU
+```
 
-### 3.3. Số Pod tối đa và giới hạn dịch vụ không phải một hằng số
+Even **1.2 vCPU** in aggregate does not guarantee the scheduler can place one `1 vCPU` Pod: no single node might have a contiguous 1 vCPU block free, and anti-affinity or topology rules can narrow options further. "Total free cluster resources" and "able to schedule a new replica" are two separate questions.
 
-Trường `.status.allocatable.pods` của mỗi Node phản ánh số Pod tối đa node báo cho scheduler. Giá trị chịu ảnh hưởng `maxPods` của kubelet, CNI, địa chỉ IP và cấu hình nhà cung cấp. Đừng tự áp một ngưỡng Pod/node cố định cho mọi cụm; phải xác nhận trên node thực tế.
+When budgeting, include:
 
-Tương tự, việc dùng `Service` không có nghĩa có thể tạo vô hạn địa chỉ ClusterIP, NodePort hoặc LoadBalancer. Các giới hạn có thể đến từ dải `service-cluster-ip-range`, dải port NodePort, quota load balancer của cloud, kết nối/conntrack, bộ nhớ dataplane, băng thông và CoreDNS. Với Service có rất nhiều backend, Kubernetes dùng `EndpointSlice` để phân phối danh sách endpoint hiệu quả hơn một đối tượng Endpoints quá lớn; tuy vậy từng thành phần tiêu thụ các thay đổi endpoint vẫn có giới hạn và độ trễ xử lý.
+- HPA burst replicas or concurrent scheduled jobs.
+- Extra Pods created during RollingUpdate `maxSurge` and Pods terminating during grace periods.
+- Losing a node or entire zone per fault-tolerance targets; never run at 100% utilization if failover is required.
+- DaemonSets on new nodes, DNS/observability Pods, image pull space, persistent volumes, and overhead not visible in Pod requests.
+- `pod slots` and Pod IP addresses: spare CPU still cannot scale Pods if slots or IPs run out.
 
-Không nên ghi các “giới hạn mặc định” dưới dạng con số tuyệt đối nếu chưa kiểm tra phiên bản, kubelet/CNI/CSI và cấu hình managed cluster của môi trường đích.
+### 3.3. Max Pods and service limits are not fixed constants
 
-## 4. Quy hoạch riêng cho control plane
+`.status.allocatable.pods` on each Node reports the maximum Pods that node advertises to the scheduler. It is shaped by kubelet's `maxPods`, CNI, IP availability, and provider configs. Never apply a hardcoded Pod/node ceiling across all clusters; verify on live nodes.
 
-### 4.1. Control plane phải xử lý cả trạng thái lẫn tốc độ thay đổi
+Likewise, `Services` cannot allocate unlimited ClusterIPs, NodePorts, or LoadBalancers. Limits arise from `service-cluster-ip-range`, NodePort ranges, cloud LB quotas, conntrack/connection tables, dataplane memory, bandwidth, and CoreDNS. For Services with huge backend counts, Kubernetes uses `EndpointSlice` to distribute endpoint lists more efficiently than monolithic `Endpoints` objects; still, components consuming endpoint updates face processing limits and latency.
 
-Control plane không trực tiếp phục vụ HTTP request nghiệp vụ của ứng dụng, nhưng lại quyết định việc **khởi tạo, cập nhật, đặt chỗ, phục hồi và công bố** phần lớn trạng thái trong cluster.
+Never state "default limits" as absolutes without checking the target environment's Kubernetes version, kubelet/CNI/CSI setup, and managed cluster config.
 
-| Thành phần | Công việc tạo tải | Khi quá tải sẽ thấy |
+## 4. Dedicated capacity planning for the control plane
+
+### 4.1. The control plane must handle both state size and churn rate
+
+The control plane does not serve end-user business HTTP requests directly, yet it governs **creation, updates, scheduling, recovery, and publication** of nearly all cluster state.
+
+| Component | Work generating load | Observable symptoms when overloaded |
 |---|---|---|
-| `kube-apiserver` | API `LIST`/`WATCH`/`GET`/`PATCH`/`CREATE`, xác thực, authorization, admission, serialization | Request latency tăng, `429 Too Many Requests`, timeout, watcher reconnect |
-| `etcd` | Lưu trạng thái cluster, ghi/đọc object, duy trì quorum và đồng bộ thành viên | Ghi API chậm, database/latency tăng, alarm hoặc suy giảm khả năng điều khiển |
-| `kube-scheduler` | Xử lý Pod Pending, lọc node, chấm điểm node, bind Pod | Hàng đợi scheduling dài, Pod chờ đặt lên node dù nhìn sơ bộ còn tài nguyên |
-| `kube-controller-manager` | Reconcile Deployment/ReplicaSet, node, endpoints và nhiều controller khác | Desired state và actual state lệch lâu, workqueue backlog |
-| Admission webhooks / API extensions | Policy checks, CRD validation/conversion, custom controllers | `CREATE`/`UPDATE` chậm hoặc bị từ chối; controller lặp lại lỗi |
+| `kube-apiserver` | `LIST`/`WATCH`/`GET`/`PATCH`/`CREATE`, authn, authz, admission, serialization | Request latency spikes, `429 Too Many Requests`, timeouts, watcher reconnects |
+| `etcd` | Persisting cluster state, object reads/writes, maintaining quorum and member sync | Slow API writes, DB/latency growth, alarms or degraded control capability |
+| `kube-scheduler` | Processing Pending Pods, filtering/scoring nodes, binding Pods | Growing scheduling queues, Pods waiting despite apparent cluster capacity |
+| `kube-controller-manager` | Reconciling Deployments/ReplicaSets, nodes, endpoints, and other controllers | Desired and actual state diverge persistently, workqueue backlogs |
+| Admission webhooks / API extensions | Policy checks, CRD validation/conversion, custom controllers | `CREATE`/`UPDATE` slow or rejected; controllers repeat errors |
 
-Vì vậy, capacity planning phải xem hai trục:
+Capacity planning must therefore evaluate two axes:
 
-1. **Quy mô trạng thái**: bao nhiêu Node, Pod, Secret, ConfigMap, Service, EndpointSlice, custom resource; mỗi object lớn cỡ nào và có bao nhiêu watcher quan tâm.
-2. **Tốc độ biến động**: bao nhiêu Pod tạo/xóa mỗi phút, request/giây tới API, thời gian rollout hàng loạt, mức cập nhật status/events và số lượng controller đang reconcile.
+1. **State scale**: counts of Nodes, Pods, Secrets, ConfigMaps, Services, EndpointSlices, custom resources; average object size; and active watcher fanout.
+2. **Churn rate**: Pods created/deleted per minute, API requests/sec, mass rollout concurrency, status/event update rates, and active reconciling controllers.
 
-Hai cluster có cùng số Pod vẫn có mức tải control plane rất khác nếu một cluster tạo hàng nghìn Job ngắn hạn và thường xuyên cập nhật CRD, còn cluster kia chỉ duy trì Deployment ổn định.
+Two clusters with identical Pod counts face vastly different control plane load if one churns thousands of short-lived Jobs and mutates CRDs continuously while the other maintains steady Deployments.
 
-### 4.2. Những tín hiệu nên đặt lên dashboard
+### 4.2. Signals to put on a dashboard
 
-| Tín hiệu | Vì sao cần | Cách diễn giải khi tăng |
+| Signal | Why it matters | How to interpret increases |
 |---|---|---|
-| API request rate theo verb/resource/client | Phát hiện client gọi quá thường xuyên, `LIST` dày hoặc reconcile loop | Phân tích thay đổi gần đây của controller/tool thay vì chỉ thêm CPU |
-| API latency p50/p95/p99, tỷ lệ `429` và `5xx` | Quan sát thời gian điều khiển và request bị từ chối | Tách lỗi RBAC, webhook, queue và storage latency |
-| API Priority and Fairness (APF) queue/reject | Thấy lưu lượng bị xếp hàng hoặc từ chối theo priority level | Kiểm tra đối tượng tạo burst và cấu hình phân luồng được hỗ trợ |
-| Scheduler pending pods và scheduling attempt latency | Đánh giá tốc độ đặt Pod | Đối chiếu với resource requests, node labels, taints, affinity và PVC |
-| Controller workqueue depth, retries, reconcile latency | Phát hiện chậm hội tụ trạng thái mong muốn | Tìm lỗi liên tục, object conflict hoặc dependency chậm |
-| etcd commit/fsync latency, DB size, leader/quorum health | Đánh giá storage nền của Kubernetes API | Kiểm tra I/O, network giữa member, object churn, disk và backup |
-| Controller/admission webhook error rate và latency | Phát hiện thành phần mở rộng gây nghẽn API | Kiểm tra `timeoutSeconds`, failure policy và độ sẵn sàng webhook |
-| Thời gian từ Pod tạo đến `Ready` | Chỉ số trải nghiệm vận hành có liên hệ workload | Phân rã thời gian scheduling, image pull, startup và readiness |
+| API request rate by verb/resource/client | Detects chatty clients, frequent `LIST`s, or tight reconcile loops | Audit recent controller/tool changes before merely adding CPU |
+| API latency p50/p95/p99, `429` and `5xx` rates | Tracks control responsiveness and rejections | Separate RBAC, webhook, queue, and storage latency |
+| API Priority and Fairness (APF) queue/rejects | Shows queuing or rejections per priority level | Inspect burst sources and supported flow-control config |
+| Scheduler pending Pods & scheduling attempt latency | Measures Pod placement speed | Correlate with requests, node labels, taints, affinity, and PVCs |
+| Controller workqueue depth, retries, reconcile latency | Catches slow convergence toward desired state | Look for persistent errors, object conflicts, or slow dependencies |
+| etcd commit/fsync latency, DB size, leader/quorum health | Evaluates the API's backing store | Check I/O, inter-member networking, object churn, disks, and backups |
+| Controller/admission webhook error rate & latency | Spots extensions bottlenecking the API | Check `timeoutSeconds`, failure policies, and webhook availability |
+| Time from Pod creation to `Ready` | Workload-linked operational SLI | Break down scheduling, image pull, startup, and readiness times |
 
-Trong một stack Prometheus, tên metric thường gặp có thể gồm `apiserver_request_total`, `apiserver_request_duration_seconds`, `apiserver_flowcontrol_rejected_requests_total`, `scheduler_pending_pods` và `workqueue_depth`; tên/nhãn/điểm scrape cụ thể phụ thuộc phiên bản và cách triển khai. Metric etcd và controller-manager có thể được cung cấp qua endpoint riêng và không có quyền đọc trong managed cluster.
+In a Prometheus stack, common metric names may include `apiserver_request_total`, `apiserver_request_duration_seconds`, `apiserver_flowcontrol_rejected_requests_total`, `scheduler_pending_pods`, and `workqueue_depth`; exact names/labels/targets depend on versions and deployment setups. Etcd and controller-manager metrics may sit on dedicated endpoints inaccessible in managed clusters.
 
-Có thể kiểm tra sức khỏe API server theo cách đọc (nếu có quyền truy cập đường dẫn không phải resource):
+Read-only API health checks (if non-resource URL access is permitted):
 
 ```bash
 kubectl get --raw='/readyz?verbose'
 kubectl get --raw='/livez?verbose'
 ```
 
-`readyz` và `livez` là tín hiệu sức khỏe thành phần tại thời điểm truy vấn; chúng **không** thay thế SLO về API request latency, số request bị từ chối hay tốc độ tạo Pod. Trên dịch vụ managed, một số endpoint hoặc thông tin control plane bị hạn chế; hãy dùng dashboard/metric của nhà cung cấp thay thế. Không viết script polling dày vào `readyz` hoặc `/metrics` vì chính việc quan sát có thể tăng tải.
+`readyz` and `livez` report component health at query time; they **do not** replace SLOs for API request latency, rejections, or Pod creation speed. On managed services, some endpoints or control plane internals are restricted; use provider dashboards/metrics instead. Never write tight polling loops against `readyz` or `/metrics`, as observation itself adds load.
 
-### 4.3. Mở rộng control plane đúng lớp
+### 4.3. Scaling the control plane at the right layer
 
-Với cluster tự quản, năng lực API server có thể phụ thuộc số instance, CPU/RAM, endpoint load balancing, authn/authz, webhook và tốc độ storage. Với etcd, khả năng sẵn sàng phụ thuộc **quorum và I/O ổn định**, không đơn giản là “cứ thêm member thì nhanh hơn”: việc tăng số member còn làm tăng chi phí đồng thuận. Một topology 3 member có thể chịu mất 1 member; 5 member có thể chịu mất 2 member khi quorum vẫn tồn tại, nhưng quyết định số member phải theo thiết kế HA và hướng dẫn vận hành etcd đang dùng.
+In self-managed clusters, API server capacity depends on instance count, CPU/RAM, endpoint load balancing, authn/authz, webhooks, and storage speed. For etcd, availability depends on **quorum and stable I/O**, not "more members equals faster": adding members raises consensus overhead. A 3-member topology tolerates 1 loss and 5 members tolerate 2 losses while keeping quorum, yet member count must follow HA design and etcd operational guides.
 
-Thêm worker node **không tự tăng** throughput API server, etcd hoặc admission webhook. Tương tự, tăng API server replica không khắc phục etcd ghi chậm hoặc controller tạo quá nhiều request. Nên tìm nút nghẽn thực tế rồi chọn thay đổi:
+Adding worker nodes **does not automatically increase** API server, etcd, or admission webhook throughput. Likewise, adding API server replicas will not cure slow etcd writes or noisy controllers. Locate the actual bottleneck and pick the right fix:
 
-- Giảm `LIST` quét toàn cụm và cập nhật status quá dày; dùng cache/informer/watch, lọc theo namespace/label/resourceVersion khi phù hợp.
-- Tối ưu controller tùy biến, concurrency, rate limiter, retry có backoff; tránh vòng `PATCH` liên tục trên cùng object.
-- Phân bổ ưu tiên API hợp lý với APF ở môi trường được phép quản trị; không tùy tiện tăng toàn bộ client QPS vì có thể khuếch đại nghẽn.
-- Kiểm tra độ trễ admission webhook và chiến lược failure policy theo mức độ quan trọng của policy; không vô hiệu hóa kiểm soát bảo mật chỉ để tăng throughput.
-- Với self-managed cluster, đánh giá tài nguyên control plane, lưu trữ etcd, quorum và phương án backup/restore trước thay đổi.
-- Với managed cluster, xác nhận giới hạn chính thức, metrics được cung cấp và quy trình nâng cấp/tăng quy mô của nhà cung cấp.
+- Reduce cluster-wide `LIST` scans and overly frequent status updates; use caches/informers/watches, filtering by namespace/label/`resourceVersion` where appropriate.
+- Tune custom controllers, concurrency, rate limiters, and backoff retries; avoid continuous `PATCH` loops on the same object.
+- Allocate API priorities cleanly with APF where administrable; avoid raising client QPS across the board since that can amplify congestion.
+- Review admission webhook latency and failure policies according to policy criticality; never disable security controls just for throughput.
+- For self-managed clusters, evaluate control plane sizing, etcd storage, quorum, and backup/restore before changes.
+- For managed clusters, confirm official limits, exposed metrics, and provider scaling/upgrade procedures.
 
-**Chốt thiết kế:** Capacity ở control plane được đánh giá bằng **tốc độ hội tụ và độ trễ** khi có burst tạo/sửa/xóa object, không chỉ bằng việc nhìn biểu đồ CPU.
+**Design takeaway:** Control plane capacity is judged by **convergence speed and latency** during bursts of object creates/updates/deletes, not just by glancing at CPU charts.
 
-## 5. Giới hạn tài nguyên và dịch vụ: kiểm soát ở đâu?
+## 5. Resource and service limits: where are controls enforced?
 
-### 5.1. ResourceQuota, LimitRange và cơ chế lập lịch
+### 5.1. ResourceQuota, LimitRange, and scheduling
 
-`ResourceQuota` và `LimitRange` đều thuộc namespace nhưng giải quyết bài toán khác nhau:
+`ResourceQuota` and `LimitRange` are both namespace-scoped yet solve different problems:
 
-| Cơ chế | Phạm vi | Ví dụ | Không làm được |
+| Mechanism | Scope | Examples | What it cannot do |
 |---|---|---|---|
-| `ResourceQuota` | Tổng ngân sách hoặc số đối tượng trong một namespace | `pods: 20`, `requests.cpu: 4`, `services: 5` | Tự tạo node mới hoặc bảo đảm tổng quota toàn cụm có đủ capacity |
-| `LimitRange` | Mặc định/min/max cho Pod, container hoặc PVC | Mặc định request 100m/64Mi, cấm một container request quá mức | Giới hạn tổng số replica của cả namespace |
-| `requests` / `limits` | Từng container/Pod theo cấu hình | CPU request 100m; memory limit 128Mi | Bảo đảm latency hoặc tránh overload khi hệ thống khác gặp lỗi |
-| Scheduler | Đặt Pod trên node đủ điều kiện | Từ chối đặt nếu thiếu allocatable CPU/RAM, Pod slots hoặc ràng buộc topology | Tự động tăng node nếu không có cluster autoscaler/provisioner |
-| HPA | Thay đổi số replica theo metric và chính sách scale | Giữ CPU utilization mục tiêu | Vượt ResourceQuota, giải quyết IP exhaustion hoặc cấp node khi cluster autoscaling không sẵn sàng |
-| Node autoscaler/provisioner | Bổ sung hoặc thu bớt node theo Pod chưa schedule và khả năng hạ tầng | Thêm worker node cho pending capacity | Giải quyết trực tiếp quá tải API server, quota namespace hoặc hạn mức cloud đã chạm |
+| `ResourceQuota` | Total budget or object count in one namespace | `pods: 20`, `requests.cpu: 4`, `services: 5` | Provision new nodes or guarantee aggregate cluster quotas fit physical capacity |
+| `LimitRange` | Default/min/max bounds per Pod, container, or PVC | Default request `100m`/`64Mi`, block oversized single containers | Cap total replicas across the whole namespace |
+| `requests` / `limits` | Per container/Pod config | CPU request `100m`; memory limit `128Mi` | Guarantee latency or prevent overload if external systems fail |
+| Scheduler | Places Pods on eligible nodes | Rejects placement when allocatable CPU/RAM, Pod slots, or topology fail | Automatically add nodes without a cluster autoscaler/provisioner |
+| HPA | Scales replicas per metrics and policy | Maintains target CPU utilization | Bypass ResourceQuota, fix IP exhaustion, or add nodes if autoscaling is unavailable |
+| Node autoscaler/provisioner | Adds/removes nodes based on unschedulable Pods and infra limits | Adds worker nodes for pending capacity | Directly resolve API server overload, namespace quotas, or exhausted cloud quotas |
 
-Khi `ResourceQuota` giới hạn `requests.cpu`, điều đang bị kiểm soát là **tổng CPU request được khai báo và tính vào quota**, không phải CPU tức thời đo từ `kubectl top`. Nếu quota tài nguyên tính toán được bật, Pod thường phải khai báo requests/limits phù hợp hoặc nhận defaults từ LimitRange thì mới được chấp nhận. Đặt request quá thấp để “vượt” capacity là cách làm nguy hiểm vì có thể khiến scheduler đặt nhiều Pod lên node hơn mức tải thực.
+When `ResourceQuota` caps `requests.cpu`, it enforces **total declared CPU requests counted against quota**, not instantaneous CPU measured by `kubectl top`. When compute quotas are active, Pods usually must declare requests/limits or inherit defaults from a LimitRange to be admitted. Setting artificially tiny requests to "cheat" capacity is dangerous because the scheduler may overpack nodes beyond real load.
 
-Đối với Service, ResourceQuota có thể kiểm soát số lượng `services` và các biến thể như `services.loadbalancers` hoặc `services.nodeports`, nhưng việc có quota cho phép tạo đối tượng **không bảo đảm** cloud provider còn địa chỉ IP public, LoadBalancer hay tài nguyên mạng. Giới hạn admission và giới hạn hạ tầng là hai cổng kiểm soát khác nhau.
+For Services, ResourceQuota can cap `services` and variants like `services.loadbalancers` or `services.nodeports`, yet having quota headroom **does not guarantee** the cloud provider has free public IPs, LoadBalancers, or network capacity. Admission caps and infrastructure limits are two separate gates.
 
-### 5.2. Bản đồ các giới hạn cần tra trước khi mở rộng
+### 5.2. Limit checklist before scaling
 
-| Nhu cầu tăng trưởng | Cần kiểm tra trước | Vấn đề thường xảy ra |
+| Growth need | Pre-check items | Common failure modes |
 |---|---|---|
-| Tăng Deployment lên nhiều replica | Namespace quota, requests, PDB, node capacity, HPA max, topology spread, surge | `FailedCreate`, `Pending`, rollout không đủ Ready |
-| Thêm worker node | Node quota cloud, subnet/IP, node pool min/max, bootstrap, DaemonSet overhead | Node mới không `Ready` hoặc Pod không nhận IP |
-| Tạo hàng loạt Job/CronJob | Pod quota, API request burst, controller throughput, TTL/retention | Tích tụ Job/Pod objects, API và scheduler queue |
-| Tăng số Service hoặc exposed endpoints | Dải ClusterIP, NodePort, LB quota, DNS, EndpointSlice, dataplane | LB provisioning fail, DNS/conntrack quá tải |
-| Tăng số PVC/volume | StorageClass, CSI provisioner, capacity, quota storage, volume attachment limit | PVC `Pending`, `FailedAttachVolume` |
-| Tăng số CRD/custom controller | Số/object size, watch cardinality, reconciliation, webhook availability | API latency, etcd growth, webhook timeout |
-| Tăng tenant/namespace | Tổng quota đã cấp, policy, RBAC, APF, observability/cardinality | Hạn mức “trên giấy” vượt capacity thực tế |
+| Scale Deployment to many replicas | Namespace quotas, requests, PDBs, node capacity, HPA max, topology spread, surge | `FailedCreate`, `Pending`, rollout short on Ready Pods |
+| Add worker nodes | Cloud node quotas, subnet/IPs, node pool min/max, bootstrap, DaemonSet overhead | New nodes stay NotReady or Pods receive no IPs |
+| Launch large batches of Jobs/CronJobs | Pod quotas, API request bursts, controller throughput, TTL/retention | Accumulation of Job/Pod objects, API and scheduler queues |
+| Increase Services or exposed endpoints | ClusterIP range, NodePorts, LB quotas, DNS, EndpointSlices, dataplane | LB provisioning failures, DNS/conntrack overload |
+| Increase PVCs/volumes | StorageClass, CSI provisioner, capacity, storage quotas, volume attach limits | PVCs `Pending`, `FailedAttachVolume` |
+| Add CRDs/custom controllers | Object count/size, watch cardinality, reconciliation, webhook health | API latency, etcd growth, webhook timeouts |
+| Onboard more tenants/namespaces | Total granted quotas, policies, RBAC, APF, observability cardinality | "Paper" quotas exceeding real cluster capacity |
 
-Quota của các namespace có thể được thiết lập tổng cộng **lớn hơn capacity hiện có**; Kubernetes không biến mọi quota thành tài nguyên vật lý được dành riêng. Nếu muốn cam kết năng lực cho các team, phải lập kế hoạch tổng requests có thể hoạt động đồng thời, mức overcommit có chủ đích và thứ tự ưu tiên khi thiếu năng lực.
+Summed namespace quotas can easily **exceed physical cluster capacity**; Kubernetes does not turn every quota into reserved hardware. If teams need capacity guarantees, plan total concurrent requests, intentional overcommit ratios, and priority ordering during contention.
 
-## 6. Lab: chạm giới hạn namespace và quan sát controller
+## 6. Lab: hitting a namespace quota and observing controllers
 
-### 6.1. Chuẩn bị và mục tiêu đo
+### 6.1. Preparation and measurement goals
 
-Lab này chỉ tạo **một namespace kiểm thử**, một `ResourceQuota`, một `LimitRange`, một Deployment NGINX và một ClusterIP Service. Chúng ta cố tăng Deployment từ 3 lên 7 Pod trong khi quota chỉ cho tối đa 6 Pod. Qua đó quan sát được sự khác biệt giữa:
+This lab creates only **one test namespace**, a `ResourceQuota`, a `LimitRange`, an NGINX Deployment, and a ClusterIP Service. We deliberately scale the Deployment from 3 to 7 Pods while the quota allows at most 6 Pods, observing the difference between:
 
-- **Desired state:** số replica người vận hành yêu cầu và API server đã chấp nhận vào Deployment.
-- **Actual state:** số Pod controller thực sự tạo được sau khi admission quota áp dụng.
-- **Availability:** số replica Ready và khả năng client tiếp tục sử dụng Service.
+- **Desired state:** replica count requested by the operator and accepted into the Deployment by the API server.
+- **Actual state:** Pod count the controller successfully creates after quota admission checks run.
+- **Availability:** Ready replica count and whether clients can continue reaching the Service.
 
-Lab cần quyền tạo namespace; tạo/đọc Deployment, Pod, Service, ResourceQuota, LimitRange; quyền scale Deployment và xem Events. Trên cluster thực tế chỉ có RBAC cấp namespace, nhờ người quản trị cấp sẵn namespace riêng rồi **bỏ tài nguyên Namespace** trong manifest. Không sửa quota của team đang chạy workload thật.
+The lab requires permissions to create a namespace; create/read Deployments, Pods, Services, ResourceQuotas, LimitRanges; scale Deployments; and read Events. In environments with only namespace-scoped RBAC, ask an admin for a dedicated namespace and **omit the Namespace resource** from the manifest. Never modify quotas on namespaces running real team workloads.
 
-Kiểm tra context lần nữa:
+Verify context again:
 
 ```bash
 kubectl config current-context
 kubectl get nodes
 ```
 
-Chỉ tiếp tục nếu đây là cluster sandbox/staging được phép chạy thử, có đủ tài nguyên cho ít nhất **6 Pod nhỏ** để có thể quan sát quota chặn Pod thứ bảy, và có thể xóa namespace sau bài. Nếu cluster chỉ chứa được 3–5 Pod thì kết quả có thể phản ánh giới hạn node thay vì quota.
+Proceed only on an authorized sandbox/staging cluster with capacity for at least **6 small Pods** so you observe the quota blocking the seventh Pod rather than hitting node capacity first, and ensure you can delete the namespace afterward. If the cluster holds only 3–5 Pods, results will reflect node limits instead of quota.
 
-### 6.2. Tạo tài nguyên mẫu
+### 6.2. Create sample resources
 
-Lưu nội dung dưới vào file `capacity-lab.yaml` trong thư mục thao tác:
+Save the manifest below as `capacity-lab.yaml` in your working directory:
 
 ```yaml
 apiVersion: v1
@@ -357,9 +357,9 @@ spec:
       targetPort: http
 ```
 
-Ở baseline, 3 Pod có tổng requests là 300m CPU và 192Mi RAM; tổng limits là 750m CPU và 384Mi RAM. Các mức này **nhỏ hơn** quota tương ứng. Quota `pods: 6` cho phép tăng tối đa sáu Pod tính vào quota của namespace, nếu không có Pod khác cũng được tạo ở đây. Trên từng container, `LimitRange` giới hạn CPU tối đa 500m, memory tối đa 256Mi; container mẫu đều nằm trong ngưỡng.
+At baseline, 3 Pods sum to 300m CPU and 192Mi RAM requests, and 750m CPU and 384Mi RAM limits—all **below** their quotas. Quota `pods: 6` permits up to six quota-counted Pods in the namespace assuming no other Pods exist there. Per container, `LimitRange` caps CPU at 500m and memory at 256Mi; our template fits cleanly within bounds.
 
-Triển khai:
+Deploy:
 
 ```bash
 export NS=cp-capacity-lab
@@ -370,17 +370,17 @@ kubectl -n "$NS" describe resourcequota team-budget
 kubectl -n "$NS" describe limitrange container-budget
 ```
 
-Trước khi gây lỗi quota, cần kiểm tra `READY 3/3` và xác nhận ba Pod không bị `ImagePullBackOff`, `Pending` hoặc `CrashLoopBackOff`. Nếu node không đủ tài nguyên, sửa điều kiện cluster sandbox hoặc dừng lab: đây là lỗi capacity nền, không phải lỗi quota đang muốn minh họa.
+Before triggering the quota error, verify `READY 3/3` and confirm none of the three Pods hit `ImagePullBackOff`, `Pending`, or `CrashLoopBackOff`. If nodes lack resources, fix sandbox capacity or stop the lab—that would be an underlying capacity failure rather than the quota demonstration.
 
-### 6.3. Cố tình yêu cầu quá quota
+### 6.3. Deliberately request beyond quota
 
-Giữ một terminal theo dõi trạng thái:
+Keep one terminal watching status:
 
 ```bash
 kubectl -n "$NS" get deployment,replicaset,pods -w
 ```
 
-Trong terminal thứ hai, yêu cầu 7 replica:
+In a second terminal, request 7 replicas:
 
 ```bash
 kubectl -n "$NS" scale deployment/capacity-demo --replicas=7
@@ -390,9 +390,9 @@ kubectl -n "$NS" get endpointslices -l kubernetes.io/service-name=capacity-demo
 kubectl -n "$NS" get events --sort-by=.metadata.creationTimestamp
 ```
 
-**Dự kiến:** Lệnh `scale` chấp nhận yêu cầu thay đổi `Deployment.spec.replicas` thành 7 vì bản thân đối tượng Deployment không vượt quota Pod tại thời điểm ghi. Controller cố tạo Pod mới; quota chỉ cho phép số Pod tính quota tăng đến 6. Yêu cầu tạo Pod thứ bảy bị admission từ chối. Deployment có thể hiển thị desired 7 nhưng số replica có thể tạo/Ready không vượt 6; trong Events/`describe replicaset` thường xuất hiện `FailedCreate` hoặc thông báo `exceeded quota: team-budget`.
+**Expected behavior:** `scale` succeeds in updating `Deployment.spec.replicas` to 7 because the Deployment object itself does not breach Pod quota at write time. The controller tries to create new Pods; quota allows quota-counted Pods up to 6. Creating the seventh Pod is rejected at admission. The Deployment shows 7 desired while created/Ready replicas cannot exceed 6; Events/`describe replicaset` typically show `FailedCreate` with `exceeded quota: team-budget`.
 
-Xác minh ReplicaSet và Deployment cụ thể:
+Inspect the ReplicaSet and Deployment specifically:
 
 ```bash
 kubectl -n "$NS" get deploy capacity-demo \
@@ -402,13 +402,13 @@ kubectl -n "$NS" get rs -l app=capacity-demo
 kubectl -n "$NS" describe resourcequota team-budget
 ```
 
-Nếu không thấy đúng hành vi, kiểm tra các khả năng: namespace chứa Pod khác, quota chưa áp dụng, node thiếu năng lực trước khi đạt quota, Pod chưa qua readiness hoặc admission policy khác đã từ chối tài nguyên. Sự kiện có thể đến trễ và vòng reconcile sẽ thử lại; **không** khẳng định Pod cuối bị quota chặn chỉ dựa vào một ảnh chụp `kubectl get pods`.
+If you do not see this behavior, check whether other Pods exist in the namespace, quota failed to apply, nodes ran out of capacity before quota, Pods failed readiness, or another admission policy blocked creation. Events can arrive slightly delayed and the reconcile loop retries; **never** conclude the seventh Pod was blocked by quota from a single instantaneous `kubectl get pods` snapshot.
 
-Một điểm quan trọng: `kubectl scale` thành công nghĩa là API đã lưu **mong muốn** của Deployment, không có nghĩa controller đã thực hiện được. Các endpoint Ready của Service vẫn có thể tồn tại cho những Pod đã được tạo; quota từ chối Pod mới không tự xóa backend cũ. HPA cũng có thể yêu cầu số replica cao hơn quota; khi ấy thiếu Pod mới là triệu chứng của một **giới hạn chính sách**, không phải lỗi tính toán HPA.
+Important note: `kubectl scale` succeeding means the API persisted the Deployment's **desired state**, not that the controller achieved it. Existing Service Ready endpoints remain for already-created Pods; quota rejecting new Pods does not tear down healthy backends. HPA can likewise request more replicas than quota allows; missing Pods then indicate a **policy limit**, not an HPA math bug.
 
-### 6.4. Khôi phục và rút ra bài học rollout
+### 6.4. Recover and draw rollout lessons
 
-Đưa Deployment về 3 replica:
+Scale the Deployment back to 3 replicas:
 
 ```bash
 kubectl -n "$NS" scale deployment/capacity-demo --replicas=3
@@ -416,120 +416,120 @@ kubectl -n "$NS" rollout status deployment/capacity-demo --timeout=180s
 kubectl -n "$NS" get deploy,pods,quota -o wide
 ```
 
-Với `maxSurge: 1` và `maxUnavailable: 0`, RollingUpdate cần chỗ cho Pod mới trước khi loại Pod cũ. Nếu quota vừa đúng bằng số replica đang chạy (ví dụ cả 6/6 Pod đã chiếm hết quota), một lần cập nhật image có thể bị **kẹt surge** dù workload vẫn có đủ Pod Ready hiện tại. Do đó ngân sách quota và node capacity phải bao gồm **headroom cho upgrade/rollout**, không chỉ số replica ở steady state. Trong production, việc điều chỉnh chiến lược rollout phải cân nhắc SLO, PDB, termination và thời gian khởi động.
+With `maxSurge: 1` and `maxUnavailable: 0`, RollingUpdate needs room for a new Pod before terminating an old one. If quota is completely full at steady-state replica count (e.g., 6/6 Pods already consuming quota), an image update can **stall on surge** even though existing Pods remain Ready. Therefore, both quota budgets and node capacity must include **upgrade/rollout headroom**, not just steady-state replicas. In production, tuning rollout strategies must balance SLOs, PDBs, termination, and startup durations.
 
-Khi hoàn thành, dừng terminal theo dõi bằng `Ctrl+C`. Xóa namespace lab **chỉ sau khi xác nhận namespace này không chứa tài nguyên của người khác**:
+When finished, stop the watch terminal with `Ctrl+C`. Delete the lab namespace **only after confirming it holds no one else's resources**:
 
 ```bash
 kubectl delete namespace cp-capacity-lab
 ```
 
-Không điều chỉnh quota của namespace thật để “chứng minh” thất bại. Kết quả cần ghi lại gồm: quota hard/used trước khi scale, desired replicas, Ready replicas, số Pod thực, Events từ ReplicaSet và thời gian khôi phục.
+Never alter quotas on real namespaces just to "prove" a failure. Record: hard/used quota before scaling, desired replicas, Ready replicas, actual Pod count, ReplicaSet Events, and recovery duration.
 
-### 6.5. Mở rộng lab nếu có metrics và node autoscaling
+### 6.5. Extending the lab with metrics and node autoscaling
 
-Nếu cluster kiểm thử có Metrics Server, có thể so sánh `kubectl top pods` với requests của Pod để thấy quota tính theo **cấu hình được khai báo** chứ không theo CPU tức thời. Nếu cụm có autoscaler cho node, tạo Pod với requests lớn hơn dung lượng mỗi node (nhưng vẫn trong phạm vi an toàn của lab) để nghiên cứu `Unschedulable`; cần làm thành bài thử riêng và **không** kết luận autoscaler phải sửa lỗi khi bị ResourceQuota từ chối tạo Pod.
+If the test cluster has Metrics Server, compare `kubectl top pods` against Pod requests to see that quota counts **declared requests** rather than live CPU usage. If the cluster has a node autoscaler, create a Pod whose requests exceed any single node's capacity (still safely within lab rules) to study `Unschedulable`; keep that as a separate test and **do not** expect a node autoscaler to fix ResourceQuota rejections.
 
-Trong những bài thử lớn hơn, thay đổi **một biến mỗi lần**: replica count, requests, lượng Pod đồng thời, số Service hay tốc độ ghi API. Không tăng tất cả cùng lúc, vì rất khó phân biệt quota, scheduler, node allocator, API server và dịch vụ cloud nào đã đạt ngưỡng trước.
+In larger experiments, vary **one variable at a time**: replica count, requests, concurrent Pod count, Services, or API write rate. Never raise everything simultaneously, or you cannot tell whether quota, scheduler, node allocator, API server, or cloud services hit their limit first.
 
-## 7. Dự báo tăng trưởng và quyết định cách mở rộng
+## 7. Forecasting growth and choosing scaling strategies
 
-### 7.1. Chuyển nhu cầu nghiệp vụ thành yêu cầu hạ tầng
+### 7.1. Translating business demand into infrastructure needs
 
-Một bảng capacity planning có thể xuất phát từ lưu lượng hiện tại và mức tăng dự kiến. Ví dụ:
+A capacity planning table can start from current traffic and projected growth. Example:
 
-| Biến đầu vào | Giá trị minh họa | Cách dùng |
+| Input variable | Illustrative value | How it is used |
 |---|---:|---|
-| Lưu lượng đỉnh hiện tại | 600 request/s | Baseline từ load test hoặc telemetry |
-| Tốc độ đỉnh mỗi Pod đáp ứng SLO | 150 request/s | Đo tại latency/error rate cho phép, không phải throughput tối đa khi lỗi |
-| Hệ số tăng trưởng dự kiến | 1,5 lần | Kịch bản từ 600 lên 900 request/s |
-| Số Pod cần để chịu tải mới | 6 Pod | `ceil(900 / 150)` |
-| Số replica muốn chịu mất 1 Pod | 7 Pod | Để còn 6 Pod phục vụ khi một Pod lỗi; cần kiểm chứng tải lại khi failover |
-| Requests mỗi Pod | 250m CPU, 256Mi RAM | Cần thiết cho lập lịch; điều chỉnh từ số đo có độ tin cậy |
-| Nhu cầu requests cho 7 Pod | 1,75 vCPU; 1,75Gi RAM | Chưa tính rollout surge, nền tảng và headroom |
+| Current peak traffic | 600 req/s | Baseline from load tests or telemetry |
+| Peak rate per Pod meeting SLO | 150 req/s | Measured within acceptable latency/errors, not max crash throughput |
+| Projected growth factor | 1.5× | Scenario growing from 600 to 900 req/s |
+| Pods needed for new load | 6 Pods | `ceil(900 / 150)` |
+| Replicas to tolerate losing 1 Pod | 7 Pods | Keeps 6 Pods serving if one fails; re-verify load during failover |
+| Requests per Pod | 250m CPU, 256Mi RAM | Required for scheduling; tuned from reliable measurements |
+| Request demand for 7 Pods | 1.75 vCPU; 1.75Gi RAM | Before rollout surge, platform overhead, and headroom |
 
-Với ví dụ này, **7 replica là mục tiêu minh họa**, không phải kết quả bảo đảm từ Kubernetes. Cần kiểm chứng rằng sáu replica còn lại thực sự duy trì SLO khi một Pod hoặc node mất, cùng với giới hạn DNS, connection pool, database và tốc độ autoscale. Nếu các Pod cùng nằm trên một node, mất node có thể làm mất nhiều hơn một replica.
+In this example, **7 replicas is an illustrative target**, not a guarantee from Kubernetes. Verify that six surviving replicas truly sustain SLOs when a Pod or node fails, alongside DNS, connection pools, databases, and autoscale speed. If Pods co-locate on one node, losing that node removes more than one replica.
 
-Một cách diễn đạt ngân sách tối thiểu ở mức workload:
+Minimum workload budget formula:
 
 ```text
-replica_cho_lưu_lượng = ceil(RPS_đỉnh_dự_báo / RPS_mỗi_Pod_đáp_ứng_SLO)
-replica_cần_chạy = replica_cho_lưu_lượng + replica_dự_phòng_theo_failure_domain
-pod_slots_cần_chừa = replica_cần_chạy + pod_tăng_tạm_thời_do_rolling_update
+traffic_replicas = ceil(projected_peak_RPS / SLO_compliant_RPS_per_Pod)
+running_replicas = traffic_replicas + failure_domain_spare_replicas
+pod_slots_needed = running_replicas + rolling_update_surge_pods
 ```
 
-Nếu mục tiêu là chịu mất nguyên một zone, `replica_dự_phòng_theo_failure_domain` không thể đơn giản là “+1”; phải tính số Pod lớn nhất có thể cùng mất ở zone đó, topology spread và capacity của zone còn lại. HPA cũng có độ trễ đo metric, ra quyết định và khởi chạy Pod; ngân sách dự phòng cần chịu được giai đoạn trước khi autoscaling có hiệu lực.
+If the goal is surviving an entire zone outage, `failure_domain_spare_replicas` cannot simply be "+1"; calculate the maximum Pods co-located in one zone, topology spread, and surviving zones' capacity. HPA also incurs metric, decision, and Pod startup delays; spare capacity must absorb load before autoscaling takes effect.
 
-### 7.2. Chọn mở rộng theo điểm nghẽn thật
+### 7.2. Scale the actual bottleneck
 
 ```mermaid
 flowchart TD
-    A["Workload không đạt SLO hoặc Pod không tăng được"] --> B{"Có Pod Pending / FailedCreate?"}
-    B -->|Có| C{"Event báo quota?"}
-    C -->|Có| D["Rà soát ResourceQuota, request, headroom rollout"]
-    C -->|Không| E{"Scheduler báo thiếu capacity?"}
-    E -->|Có| F["Kiểm tra node allocatable, pod slots, IP, volume; cân nhắc node autoscaler"]
-    E -->|Không| G["Kiểm tra policy, image pull, CNI, CSI, webhook"]
-    B -->|Không| H{"Pod Ready nhưng client lỗi/chậm?"}
-    H -->|Có| I["Kiểm tra app, dependency, DNS, network, storage; xem API control plane khi rollout chậm"]
-    H -->|Không| J["Kiểm tra metric, mục tiêu HPA, load test và quan sát theo thời gian"]
+    A["Workload misses SLO or Pods stop scaling"] --> B{"Pods Pending / FailedCreate?"}
+    B -->|Yes| C{"Events report quota?"}
+    C -->|Yes| D["Review ResourceQuota, requests, rollout headroom"]
+    C -->|No| E{"Scheduler reports insufficient capacity?"}
+    E -->|Yes| F["Check node allocatable, pod slots, IPs, volumes; consider node autoscaler"]
+    E -->|No| G["Check policies, image pulls, CNI, CSI, webhooks"]
+    B -->|No| H{"Pods Ready yet clients error/slow?"}
+    H -->|Yes| I["Inspect app, dependencies, DNS, network, storage; check API control plane if rollouts lag"]
+    H -->|No| J["Review metrics, HPA targets, load tests, and trends over time"]
 ```
 
-| Tình trạng | Thay đổi phù hợp | Khi nào không hiệu quả |
+| Condition | Appropriate change | When ineffective |
 |---|---|---|
-| Pod quá tải CPU trong khi node còn chỗ | Tối ưu app, tăng replicas qua HPA hoặc chủ động scale | Dependency/database mới là bottleneck |
-| Pod Pending vì thiếu allocatable/pod slots | Điều chỉnh requests hoặc thêm node/node pool có capacity | Quota namespace chặn ngay từ admission |
-| Hết Pod IP hoặc LB quota | Mở rộng subnet/IP pool, chỉnh CNI hoặc yêu cầu tăng quota cloud theo thiết kế | Chỉ thêm CPU/RAM cho node |
-| API server chậm khi tạo hàng loạt Pod | Giảm churn, quan sát APF/webhook/etcd, nâng năng lực control plane theo nhà cung cấp | Chỉ thêm worker node |
-| Quá nhiều Job/CRD/Events | Điều chỉnh concurrency, retention, controller và quy mô quan sát | Chỉ mở rộng frontend |
-| Cluster tăng trưởng vượt giới hạn topology/tổ chức | Phân nhóm workload, tách cluster hoặc vùng failure domain có chủ đích | Tăng tất cả tài nguyên trên một cluster vô hạn |
+| Pods CPU-throttled while nodes have headroom | Optimize app, scale replicas via HPA or proactively | Downstream DB/dependency is the real bottleneck |
+| Pods Pending for allocatable/pod slots | Tune requests or add nodes/node pools with capacity | Namespace quota blocks creation at admission |
+| Exhausted Pod IPs or LB quotas | Expand subnets/IP pools, adjust CNI, or request cloud quota per design | Simply adding node CPU/RAM |
+| API server slow during mass Pod creation | Reduce churn, inspect APF/webhooks/etcd, scale control plane per provider | Simply adding worker nodes |
+| Too many Jobs/CRDs/Events | Tune concurrency, retention, controllers, and observability scope | Simply scaling frontend replicas |
+| Cluster outgrows topology/org limits | Group workloads, split clusters or failure domains deliberately | Scaling one cluster infinitely |
 
-Tách cluster làm giảm một phần blast radius và phân chia quota/vòng đời, nhưng đem lại chi phí vận hành: nhiều control plane, quản lý RBAC/policy, GitOps, networking, observability và dữ liệu xuyên cluster. Quyết định này cần dựa trên dữ liệu về giới hạn thực tế, rủi ro và yêu cầu tổ chức.
+Splitting clusters lowers blast radius and isolates quotas/lifecycles, at the cost of higher operational overhead: multiple control planes, RBAC/policy sync, GitOps, networking, observability, and cross-cluster data. Base that decision on hard limit evidence, risk, and organizational requirements.
 
-### 7.3. Kế hoạch thu thập số liệu theo thời gian
+### 7.3. Time-series metric collection plan
 
-Một lần `kubectl top` không đủ cho dự báo. Nên lưu biểu đồ 7 ngày, 30 ngày và giai đoạn tải đỉnh theo chu kỳ nghiệp vụ, với:
+One `kubectl top` snapshot cannot support forecasting. Retain 7-day, 30-day, and business peak charts covering:
 
-- CPU/RAM **requests**, **limits**, usage và hiệu năng thực tế; so sánh theo namespace, workload và node pool.
-- Số Pod active/ready/pending, thời gian schedule, thời gian khởi động, số lần OOM/eviction, tỷ lệ rollout thất bại.
-- Số Node Ready/allocatable, số Pod slots trống, IP pool còn lại theo subnet/CNI, số volume còn gắn thêm được.
-- Tổng số object theo kind và tốc độ create/update/delete, API request theo client và verb, thời gian xử lý webhook, API `429`/`5xx`.
-- DNS query latency/error, network drops, service endpoint churn, LB provisioning time, throughput và latency storage.
-- Dự báo ngân sách theo tăng trưởng, đỉnh, chi phí, reserve cho N-1 node/zone và thời gian cần thiết để nhà cung cấp cấp thêm quota.
+- CPU/RAM **requests**, **limits**, actual usage, and performance by namespace, workload, and node pool.
+- Active/ready/pending Pods, scheduling latency, startup times, OOM/eviction counts, and rollout failure rates.
+- Ready/allocatable Nodes, free Pod slots, remaining subnet/CNI IPs, and remaining volume attachment slots.
+- Object counts by kind and create/update/delete rates, API requests by client and verb, webhook durations, API `429`/`5xx`.
+- DNS query latency/errors, network drops, endpoint churn, LB provisioning times, storage throughput/latency.
+- Budget projections across growth, peaks, cost, N−1 node/zone reserves, and cloud quota lead times.
 
-Ví dụ PromQL **minh họa**, chỉ dùng khi có kube-state-metrics phát đúng các metric/nhãn này:
+**Illustrative** PromQL example, usable only when `kube-state-metrics` emits these exact metrics/labels:
 
 ```promql
-# Tỷ lệ CPU requests trên tổng node allocatable.
+# Ratio of CPU requests to total node allocatable capacity.
 sum(kube_pod_container_resource_requests{resource="cpu",unit="core"})
 /
 sum(kube_node_status_allocatable{resource="cpu",unit="core"})
 ```
 
-Metric hoặc nhãn có thể thay đổi theo bản kube-state-metrics và pipeline scrape. Đây là tỷ lệ requests/allocatable ở phạm vi các series được thu thập, **không** phải CPU utilization và cũng không đảm bảo từng node còn khối tài nguyên đủ để schedule Pod mới. Nếu nguồn chỉ scrape một số namespace/node, mẫu số và tử số có thể không cùng phạm vi.
+Metrics and labels vary with `kube-state-metrics` versions and scrape pipelines. This measures requests/allocatable across scraped series—**not** CPU utilization, nor does it guarantee individual nodes hold contiguous blocks for new Pods. Partial scrapes across namespaces/nodes can also skew numerator vs. denominator.
 
-## 8. Chẩn đoán khi cluster không tăng được quy mô
+## 8. Diagnosing when a cluster stops scaling
 
-Sử dụng tín hiệu gần điểm lỗi nhất. Không bắt đầu bằng việc tăng quota hoặc tăng kích thước node nếu chưa biết thành phần nào từ chối yêu cầu.
+Use signals nearest the failure point. Never start by bumping quotas or node sizes before knowing which component rejected the request.
 
-| Triệu chứng | Kiểm tra đầu tiên | Nguyên nhân có thể | Hành động kiểm soát |
+| Symptom | First check | Possible root cause | Controlled action |
 |---|---|---|---|
-| Deployment desired 12 nhưng Ready 8 | `kubectl describe deploy`, `get rs`, Events, quota | Quota Pod/requests, Pod chưa Ready, rollout blocked | Xử lý đúng loại giới hạn; tránh ép xóa Pod đang phục vụ |
-| `FailedCreate: exceeded quota` | `describe resourcequota`, tính `hard - used` | Namespace hết ngân sách cho Pod hoặc tài nguyên | Xem quyền ưu tiên, giảm requests không hợp lý hoặc đề xuất tăng quota có capacity đi kèm |
-| Pod `Pending: Insufficient cpu/memory` | `describe pod`, `describe node`, requests | Scheduler không thấy node đủ điều kiện | Thêm capacity, giảm requests dư thừa theo số đo, rà soát affinity |
-| `Too many pods` hoặc không cấp được Pod IP | Node `allocatable.pods`, CNI logs, pool IP | Vượt Pod slots, subnet/IP hoặc quota giao diện mạng | Điều chỉnh node pool/CNI/subnet có kiểm soát |
-| PVC `Pending` / `FailedAttachVolume` | `describe pvc`, Events, CSI | Thiếu storage class/capacity, volume attachment limit | Bổ sung capacity, điều chỉnh placement hoặc yêu cầu quota storage |
-| Service tạo được nhưng LB `Pending` | `describe service`, cloud controller logs | Hết IP public, LB quota hoặc sai cấu hình | Xin quota/tài nguyên mạng, kiểm tra provider và annotations |
-| DNS lookup timeout | CoreDNS logs/metrics, CoreDNS replicas, network policy | DNS quá tải, upstream DNS lỗi hoặc policy chặn | Giảm truy vấn lặp, scale/tối ưu DNS đúng mức, kiểm tra kết nối |
-| API `429`, `5xx`, request latency tăng | API metrics, APF queues, webhook/etcd latency | API bị burst, request xếp hàng, webhook/etcd chậm | Xác định client gây tải, giảm churn, khắc phục thành phần nghẽn |
-| Pod được schedule rất chậm | Scheduler metrics, `Pending` reasons, Node conditions | Queue lớn, plugin scheduling nặng, quá nhiều ràng buộc | Kiểm tra queue, policy scheduling, node capacity/topology |
-| HPA báo desired cao nhưng Pod không tăng | `describe hpa`, Deployment/ReplicaSet Events | Quota, node capacity, metric lỗi, maxReplicas hoặc policy | Kiểm tra từng lớp thay vì ép HPA vượt giới hạn |
+| Deployment desired 12 yet Ready 8 | `kubectl describe deploy`, `get rs`, Events, quotas | Pod/request quota, unready Pods, blocked rollout | Address the specific limit; avoid force-deleting serving Pods |
+| `FailedCreate: exceeded quota` | `describe resourcequota`, compute `hard - used` | Namespace exhausted Pod or resource budget | Prioritize workloads, trim inflated requests, or request quota backed by capacity |
+| Pod `Pending: Insufficient cpu/memory` | `describe pod`, `describe node`, requests | Scheduler finds no eligible node | Add capacity, right-size excessive requests from telemetry, review affinity |
+| `Too many pods` or Pod IP allocation failure | Node `allocatable.pods`, CNI logs, IP pools | Exceeded Pod slots, subnet/IPs, or ENI/network quotas | Expand node pools/CNI/subnets under change control |
+| PVC `Pending` / `FailedAttachVolume` | `describe pvc`, Events, CSI | Missing storage class/capacity, volume attach limit | Add capacity, adjust placement, or request storage quota |
+| Service created yet LB `Pending` | `describe service`, cloud controller logs | Exhausted public IPs, LB quota, or bad annotations | Request network quotas, check provider config/annotations |
+| DNS lookup timeouts | CoreDNS logs/metrics, replicas, network policies | DNS overload, broken upstream DNS, or policy block | Reduce repetitive lookups, scale/tune DNS, verify network path |
+| API `429`, `5xx`, request latency spikes | API metrics, APF queues, webhook/etcd latency | API bursts, queued requests, slow webhooks/etcd | Identify noisy client, reduce churn, fix bottleneck |
+| Pods schedule very slowly | Scheduler metrics, `Pending` reasons, Node conditions | Deep queue, heavy scheduling plugins, overly tight constraints | Inspect queues, scheduling policies, node capacity/topology |
+| HPA desires higher count yet Pods stay flat | `describe hpa`, Deployment/ReplicaSet Events | Quotas, node capacity, metric errors, `maxReplicas`, or policies | Inspect each layer instead of forcing HPA past bounds |
 
-### 8.1. Chuỗi kiểm tra ngắn khi Deployment không đạt số replica
+### 8.1. Short check sequence when a Deployment misses replica count
 
 ```bash
-NS="namespace-can-kiem-tra"
-DEPLOY="deployment-can-kiem-tra"
+NS="namespace-to-inspect"
+DEPLOY="deployment-to-inspect"
 
 kubectl -n "$NS" get deployment "$DEPLOY" -o wide
 kubectl -n "$NS" describe deployment "$DEPLOY"
@@ -538,70 +538,70 @@ kubectl -n "$NS" describe resourcequota
 kubectl -n "$NS" get events --sort-by=.metadata.creationTimestamp
 ```
 
-Nếu Pod đã tạo nhưng Pending, chọn **một Pod cụ thể** từ `get pods` rồi xem:
+If Pods were created yet remain Pending, inspect **one specific Pod** from `get pods`:
 
 ```bash
-POD="pod-pending-can-kiem-tra"
+POD="pending-pod-to-inspect"
 kubectl -n "$NS" describe pod "$POD"
 kubectl get nodes \
   -o custom-columns=NAME:.metadata.name,CPU:.status.allocatable.cpu,MEMORY:.status.allocatable.memory,PODS:.status.allocatable.pods
 ```
 
-Đọc dòng `Events` của Pod để phân biệt thiếu tài nguyên, node selector/taint, PVC hay lỗi admission. Nếu Deployment không tạo được Pod mới, sự kiện thường nằm ở **ReplicaSet/Deployment**, không nằm trên một Pod chưa từng tồn tại.
+Read Pod `Events` to distinguish insufficient resources, node selectors/taints, PVCs, or admission failures. If the Deployment failed to create new Pods at all, events appear on the **ReplicaSet/Deployment**, not on a Pod that was never created.
 
-### 8.2. Chuỗi kiểm tra khi API/control plane chậm
+### 8.2. Check sequence when API/control plane slows down
 
-1. Xác định **tác động quan sát được**: request API p95 tăng, rollout dài hơn, Pod schedule chậm hay người dùng cuối gặp lỗi HTTP? Các triệu chứng này không đồng nghĩa.
-2. Kiểm tra API `429`/`5xx`, request rate theo client/verb, APF queue và thời điểm thay đổi controller hoặc workload.
-3. Đối chiếu admission webhook latency/error, etcd storage/IO, scheduler queue và controller workqueue.
-4. Xác định giải pháp có thể quay lui: giảm batch concurrency, sửa controller phát request vòng lặp, giới hạn tốc độ của job/CI, tăng năng lực theo cơ chế được hỗ trợ.
-5. Đo lại trước/sau bằng cùng cửa sổ và loại traffic; ghi nhận thay đổi độ trễ, số request lỗi, thời gian converge và backlog.
+1. Identify the **observable impact**: did p95 API requests spike, rollouts lengthen, Pod scheduling slow, or end users see HTTP errors? These symptoms are not synonymous.
+2. Check API `429`/`5xx`, request rates by client/verb, APF queues, and timing against controller/workload changes.
+3. Correlate admission webhook latency/errors, etcd storage/I/O, scheduler queues, and controller workqueues.
+4. Select a reversible mitigation: lower batch concurrency, fix looping controllers, throttle CI/job bursts, or scale via supported mechanisms.
+5. Re-measure before/after across equivalent windows and traffic; record changes in latency, errors, convergence time, and backlogs.
 
-Trên managed control plane, không có quyền vào etcd/kube-apiserver Pods là tình huống bình thường. Dùng metrics và log do provider cung cấp hoặc mở support case với các mốc thời gian, request ID và bằng chứng đã thu thập.
+On managed control planes, having no access to etcd or `kube-apiserver` Pods is normal. Use provider-supplied metrics and logs, or open a support case with collected timestamps, request IDs, and evidence.
 
-## 9. Quy trình thay đổi capacity an toàn
+## 9. Safe capacity change workflow
 
-Một đề xuất mở rộng nên đi qua các bước tuần tự:
+A scaling proposal should move sequentially through:
 
-1. **Định nghĩa SLO và failure domain:** Ví dụ thời gian tạo Pod, API p99, số request lỗi, khả năng chịu mất một worker hoặc zone.
-2. **Chốt baseline:** Tổng allocatable/requests, usage theo thời gian, Pod slots, IP, storage, object count, control plane metrics và quota hiện hành.
-3. **Lập dự báo:** Traffic peak, tốc độ tăng object, HPA max, rollout surge, N-1 node/zone và thời gian scale-out.
-4. **Xác nhận ràng buộc:** RBAC, ResourceQuota, LimitRange, PDB, affinity, subnet/IP, cloud quotas, chi phí và giới hạn chính thức của phiên bản/provider.
-5. **Thay đổi theo đợt nhỏ:** Bắt đầu ở môi trường staging, lưu manifest bằng GitOps/IaC nếu quy trình tổ chức yêu cầu; giữ cách quay lui rõ ràng.
-6. **Quan sát cả thời gian chuyển tiếp:** Không chỉ nhìn trạng thái sau khi ổn định; đo API latency, Pod Ready, request error, scheduling time và tiến độ rollout.
-7. **Ghi nhận quyết định:** Ai thay đổi, vì sao, khi nào dừng tăng, cách rollback, kết quả so với mục tiêu và ngưỡng cảnh báo cho lần tăng trưởng kế tiếp.
+1. **Define SLOs and failure domains:** e.g., Pod creation time, API p99, error rates, surviving one worker or zone loss.
+2. **Lock in baseline:** total allocatable/requests, historical usage, Pod slots, IPs, storage, object counts, control plane metrics, and current quotas.
+3. **Forecast demand:** peak traffic, object growth rate, HPA max, rollout surge, N−1 node/zone, and scale-out lead time.
+4. **Verify constraints:** RBAC, ResourceQuota, LimitRange, PDBs, affinity, subnets/IPs, cloud quotas, cost, and official version/provider ceilings.
+5. **Change in small batches:** start in staging, track manifests in GitOps/IaC if required by org policy, and keep rollback clear.
+6. **Watch transitions too:** do not inspect only steady state afterward; track API latency, Pod Ready, request errors, scheduling time, and rollout progress during the change.
+7. **Record decisions:** who changed what, why, stop criteria, rollback steps, actual vs. target results, and alert thresholds for the next growth wave.
 
-**Ví dụ ngưỡng cảnh báo** cần điều chỉnh theo SLO riêng của cluster:
+**Example alert thresholds** to calibrate to cluster SLOs:
 
-| Cảnh báo | Ý nghĩa vận hành | Phản ứng gợi ý |
-|---|---|---|
-| CPU requests / allocatable tăng liên tục và gần ngưỡng reserve đã cam kết | Sắp thiếu năng lực đặt Pod/failover | Dự báo ngày hết dư địa; thêm capacity trước cao điểm |
-| Pod Pending tồn tại lâu với lý do `Insufficient` | Có workload không đặt được | Phân nhóm theo node pool, requests và autoscaler |
-| ResourceQuota `used` gần `hard` | Sắp bị từ chối tạo object | Xác định nhu cầu thực, thêm quota có ngân sách vật lý |
-| API `429`/`5xx` hoặc p99 vượt SLO | Điều khiển cluster suy giảm | Xem client burst, APF, webhook, etcd; thực hiện runbook control plane |
-| Pod/IP/volume attachment slots gần hết | CPU còn nhưng tài nguyên phụ trợ sắp cạn | Đặt kế hoạch subnet/CNI/CSI/instance thay vì chỉ tăng CPU |
+| Alert | Operational meaning | Suggested response |
+| --- | --- | --- |
+| CPU requests / allocatable trending toward committed reserve threshold | Running low on Pod placement/failover headroom | Forecast exhaustion date; add capacity ahead of peak |
+| Pods stuck Pending with `Insufficient` reasons | Workloads cannot be placed | Break down by node pool, requests, and autoscaler |
+| ResourceQuota `used` approaching `hard` | Object creation will soon be rejected | Validate real demand; raise quota backed by physical capacity |
+| API `429`/`5xx` or p99 breaching SLO | Cluster control degrading | Inspect client bursts, APF, webhooks, etcd; run control plane runbook |
+| Pod/IP/volume attachment slots nearing exhaustion | CPU remains yet auxiliary limits are nearly spent | Plan subnet/CNI/CSI/instance adjustments rather than adding CPU |
 
-Không có một ngưỡng % cố định áp dụng mọi loại cluster: cluster có workload stateful, startup chậm hoặc mức yêu cầu N-1 zone phải dành reserve khác với cluster batch có thể trì hoãn.
+No fixed percentage threshold fits all clusters: clusters with stateful, slow-starting workloads or strict N−1 zone requirements need different reserves than deferrable batch clusters.
 
-### 9.1. Những sai lầm nên tránh
+### 9.1. Mistakes to avoid
 
-- **Tính requests = usage:** Nếu Pod đang dùng 50m CPU nhưng request 500m, scheduler vẫn xem 500m là nhu cầu đặt chỗ; phải điều chỉnh requests dựa trên dữ liệu đủ dài và SLO, không đo một mẫu rồi giảm ngay.
-- **Coi quota là sức chứa đã cấp:** Team có quota 20 CPU không có nghĩa cluster vật lý còn 20 CPU trống; nhiều namespace có thể được cấp quota vượt tổng sức chứa.
-- **Chỉ nhìn CPU/RAM:** Pod slots, IP, storage, topology, network và API throughput cũng có thể là nút nghẽn đầu tiên.
-- **Giả định HPA tự giải quyết mọi quá tải:** HPA yêu cầu replica; việc tạo Pod vẫn phụ thuộc admission, scheduler, node provisioner và khả năng backend chịu tăng tải.
-- **Bỏ quên rollout surge và PDB:** Đủ chỗ cho steady state nhưng thiếu chỗ cho RollingUpdate hoặc drain là cách làm upgrade bị kẹt.
-- **Tăng số replica control plane/etcd tùy tiện:** Thao tác này khác nhau giữa self-managed và managed cluster, có thể làm tăng chi phí quorum, latency hoặc rủi ro vận hành.
-- **Dùng một “giới hạn Kubernetes tối đa” chung:** Giới hạn được hỗ trợ phụ thuộc phiên bản, kiến trúc, provider/CNI/CSI, dải IP và bài kiểm thử quy mô của chính môi trường đó.
+- **Equating requests with usage:** if a Pod uses 50m CPU while requesting 500m, the scheduler still reserves 500m; right-size requests from long-term data and SLOs rather than cutting after one sample.
+- **Treating quotas as reserved capacity:** a team holding a 20-CPU quota does not mean the physical cluster has 20 free CPUs; sum of quotas often exceeds physical capacity.
+- **Watching only CPU/RAM:** Pod slots, IPs, storage, topology, networking, and API throughput frequently bottleneck first.
+- **Assuming HPA solves every overload:** HPA requests replicas; Pod creation still depends on admission, scheduler, node provisioners, and backend scalability.
+- **Forgetting rollout surge and PDBs:** fitting steady state without room for RollingUpdate or drains stalls upgrades.
+- **Scaling control plane/etcd replicas casually:** mechanics differ across self-managed and managed clusters and can raise quorum cost, latency, or operational risk.
+- **Applying a generic "Kubernetes max limit":** supported ceilings depend on version, architecture, provider/CNI/CSI, IP ranges, and environment-specific scale testing.
 
-## 10. Câu hỏi tự kiểm tra
+## 10. Self-check questions
 
-1. Một cụm còn 30% CPU usage nhưng tất cả Pod mới đều Pending với `Insufficient cpu`. Hãy giải thích bằng `requests`, `allocatable` và phân bố tài nguyên theo node.
-2. Vì sao tổng `ResourceQuota.requests.cpu` của các namespace có thể lớn hơn tổng node allocatable? Cần điều kiện gì nếu muốn cam kết tài nguyên cho từng team?
-3. Deployment có 6 Pod Ready, quota `pods: 6` và `maxSurge: 1`. Điều gì có thể xảy ra khi cập nhật image với `maxUnavailable: 0`?
-4. Trong lab, vì sao `kubectl scale --replicas=7` có thể thành công nhưng Pod thứ bảy không được tạo? Sự kiện lỗi nằm ở đâu?
-5. Khi tăng node mà `FailedCreatePodSandBox` liên quan địa chỉ IP vẫn xảy ra, những lớp nào cần kiểm tra trước khi tăng CPU/RAM?
-6. Hai cụm có số Pod bằng nhau nhưng cụm A tạo/xóa hàng nghìn Job mỗi phút, còn cụm B ổn định. Cụm nào có khả năng tạo tải API/etcd lớn hơn và cần đo metric nào?
-7. Tại sao tăng node autoscaler không khắc phục được quota namespace, API server bị `429` hoặc admission webhook timeout?
-8. Nếu yêu cầu chịu mất một zone, vì sao phép tính “replica cho traffic + 1” có thể thiếu an toàn?
+1. A cluster sits at 30% CPU usage yet all new Pods stay Pending with `Insufficient cpu`. Explain using `requests`, `allocatable`, and per-node distribution.
+2. Why can the sum of namespace `ResourceQuota.requests.cpu` exceed total node allocatable? What is required to guarantee resources per team?
+3. A Deployment has 6 Ready Pods, quota `pods: 6`, and `maxSurge: 1`. What can happen during an image update with `maxUnavailable: 0`?
+4. In the lab, why did `kubectl scale --replicas=7` succeed while the seventh Pod was never created? Where are the failure events recorded?
+5. When adding nodes still leaves `FailedCreatePodSandBox` IP errors occurring, which layers must you check before adding CPU/RAM?
+6. Two clusters have identical Pod counts, yet Cluster A creates/deletes thousands of Jobs per minute while Cluster B is steady. Which imposes heavier API/etcd load, and which metrics should you measure?
+7. Why cannot a node autoscaler fix namespace quotas, API server `429`s, or admission webhook timeouts?
+8. If required to survive losing an entire zone, why can "traffic replicas + 1" be unsafe?
 
-**Kết quả mong đợi:** Người học có thể thu thập baseline, tính headroom theo cả requests và failure domain, phân biệt chính sách quota với giới hạn vật lý/điều khiển, chẩn đoán nút nghẽn bằng sự kiện và metrics, thực hành tình huống chạm quota rồi hoàn nguyên. Khả năng tăng trưởng của Kubernetes là bài toán phối hợp giữa **workload, scheduler, node, control plane và dịch vụ nền**, cần được chứng minh bằng SLO và dữ liệu đo trong môi trường thực tế.
+**Expected outcome:** learners can capture baselines, compute headroom across both requests and failure domains, distinguish policy quotas from physical/control limits, diagnose bottlenecks via events and metrics, practice hitting quotas cleanly, and revert safely. Kubernetes scalability is a coordinated problem across **workloads, scheduler, nodes, control plane, and backing services**, proven through real-environment SLOs and measurements.

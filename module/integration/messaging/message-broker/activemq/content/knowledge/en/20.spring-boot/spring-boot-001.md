@@ -1,64 +1,64 @@
-# Chọn spring-boot-starter-activemq hoặc spring-boot-starter-artemis
+# Choosing spring-boot-starter-activemq or spring-boot-starter-artemis
 
-> **Chương:** Spring Boot  
-> **Phạm vi:** Tích hợp Java JMS với Apache ActiveMQ Classic hoặc Apache ActiveMQ Artemis. Bài tập trung vào **quyết định chọn Spring Boot starter, sự tương thích client–protocol–broker và cấu hình tự động của Spring Boot**; không mở rộng sang toàn bộ cơ chế queue/topic, acknowledgment hoặc DLQ.
+> **Chapter:** Spring Boot  
+> **Scope:** Java JMS integration with Apache ActiveMQ Classic or Apache ActiveMQ Artemis. This article focuses on **deciding which Spring Boot starter to choose, client–protocol–broker compatibility, and Spring Boot auto-configuration**; it does not expand into the full queue/topic mechanism, acknowledgment, or DLQ.
 
-## 1. Chọn theo **broker và wire protocol**, không theo tên sản phẩm
+## 1. Choose by **broker and wire protocol**, not by product name
 
-Hai starter đều cho phép ứng dụng viết code bằng `JmsTemplate`, `@JmsListener` và các interface `jakarta.jms.*` (ở Spring Boot 3.x). Nhưng **JMS là API**, còn giao thức trao đổi giữa client và broker là chuyện khác.
+Both starters allow the application to write code using `JmsTemplate`, `@JmsListener`, and `jakarta.jms.*` interfaces (in Spring Boot 3.x). However, **JMS is an API**, whereas the wire protocol between client and broker is a separate matter.
 
-| Trường hợp | Nên chọn | Client/provider thường được đưa vào classpath | Đường kết nối cần có |
+| Case | Recommended choice | Client/provider typically brought onto classpath | Required connection path |
 | --- | --- | --- | --- |
-| Broker là **Apache ActiveMQ Classic**, dùng **OpenWire** | `spring-boot-starter-activemq` | ActiveMQ Classic JMS client tương thích Jakarta trong Boot 3.x | Classic `transportConnector` OpenWire |
-| Broker là **Apache ActiveMQ Artemis**, dùng **Artemis CORE** | `spring-boot-starter-artemis` | Artemis Jakarta JMS client / Artemis CORE protocol | Artemis `acceptor` bật `CORE` |
-| Broker Artemis có bật **OpenWire**, ứng dụng đã dùng Classic client | Có thể giữ `starter-activemq` nếu đã kiểm thử tương thích | Classic OpenWire client | Artemis acceptor hỗ trợ `OPENWIRE` |
-| Broker chỉ mở **AMQP 1.0** cho JMS | Không tự giả định một trong hai starter sẽ nói AMQP | Thường dùng **Qpid JMS** và cấu hình `ConnectionFactory` phù hợp | AMQP acceptor/listener |
-| Chưa biết broker/provider | **Xác minh trước**, chưa chọn starter bằng cách thử ngẫu nhiên | Cần xác định broker version, protocol và port | Broker logs/cấu hình listener và client handshake |
+| Broker is **Apache ActiveMQ Classic**, using **OpenWire** | `spring-boot-starter-activemq` | Jakarta-compatible ActiveMQ Classic JMS client in Boot 3.x | Classic OpenWire `transportConnector` |
+| Broker is **Apache ActiveMQ Artemis**, using **Artemis CORE** | `spring-boot-starter-artemis` | Artemis Jakarta JMS client / Artemis CORE protocol | Artemis `acceptor` with `CORE` enabled |
+| Artemis broker has **OpenWire** enabled, application already uses Classic client | Can keep `starter-activemq` if compatibility has been tested | Classic OpenWire client | Artemis acceptor supporting `OPENWIRE` |
+| Broker only exposes **AMQP 1.0** for JMS | Do not assume either starter speaks AMQP | Typically use **Qpid JMS** and configure an appropriate `ConnectionFactory` | AMQP acceptor/listener |
+| Broker/provider is unknown | **Verify first**, do not choose a starter by trial and error | Need to identify broker version, protocol, and port | Broker logs/listener configuration and client handshake |
 
 ```mermaid
 flowchart TD
-    A["Ứng dụng Spring Boot cần JMS"] --> B{"Broker đang dùng?"}
+    A["Spring Boot application needs JMS"] --> B{"Which broker is used?"}
     B -->|"ActiveMQ Classic"| C["starter-activemq\nClassic JMS / OpenWire"]
-    B -->|"Artemis"| D{"Protocol client cần dùng?"}
+    B -->|"Artemis"| D{"Which client protocol is needed?"}
     D -->|"CORE"| E["starter-artemis\nArtemis JMS / CORE"]
-    D -->|"OpenWire tương thích"| F["starter-activemq\nkiểm thử compatibility"]
-    D -->|"AMQP 1.0"| G["Qpid JMS + cấu hình riêng\nkhông chọn chỉ theo tên starter"]
+    D -->|"OpenWire compatible"| F["starter-activemq\ntest compatibility"]
+    D -->|"AMQP 1.0"| G["Qpid JMS + custom config\ndo not choose by starter name alone"]
 ```
 
-**Quy tắc ưu tiên:** nếu triển khai mới với **Artemis và native CORE**, dùng `spring-boot-starter-artemis`. Nếu đang kết nối **Classic bằng OpenWire**, dùng `spring-boot-starter-activemq`. Việc Artemis hỗ trợ OpenWire **không** khiến hai starter tương đương về client, HA, failover, các options URI hay hành vi mở rộng.
+**Priority rule:** for new deployments with **Artemis and native CORE**, use `spring-boot-starter-artemis`. When connecting to **Classic via OpenWire**, use `spring-boot-starter-activemq`. The fact that Artemis supports OpenWire **does not** make the two starters equivalent in client behavior, HA, failover, URI options, or extended features.
 
-### Port `61616` không cho biết provider
+### Port `61616` does not tell you the provider
 
-Classic và Artemis đều có thể lắng nghe ở `tcp://localhost:61616`. Cùng cổng TCP **không** có nghĩa client dùng đúng giao thức. Kiểm tra loại broker và listener:
+Both Classic and Artemis can listen on `tcp://localhost:61616`. The same TCP port **does not** mean the client is using the right protocol. Check the broker type and listener:
 
-- Classic: cấu hình `transportConnector` như `tcp://0.0.0.0:61616`, thường là OpenWire.
-- Artemis: `acceptor` có thể cho phép `CORE`, `AMQP`, `OPENWIRE` hoặc nhiều protocol trên cùng một cổng.
-- TLS, authentication, mạng container/Kubernetes và advertised connectors phải được kiểm thử riêng.
+- Classic: `transportConnector` configuration such as `tcp://0.0.0.0:61616`, typically OpenWire.
+- Artemis: `acceptor` can allow `CORE`, `AMQP`, `OPENWIRE`, or multiple protocols on the same port.
+- TLS, authentication, container/Kubernetes networking, and advertised connectors must be tested separately.
 
-Nếu client TCP kết nối được nhưng broker báo handshake/protocol lỗi, **đừng chữa bằng cách đổi tùy tiện `spring.activemq.*` sang `spring.artemis.*`**; hãy xác minh đúng jar client, protocol và cổng.
+If the client connects over TCP but the broker reports a handshake/protocol error, **do not fix it by arbitrarily switching `spring.activemq.*` to `spring.artemis.*`**; verify the right client JAR, protocol, and port.
 
-## 2. Ma trận tương thích phiên bản trước khi thêm dependency
+## 2. Version compatibility matrix before adding dependencies
 
-Các ví dụ dưới đây nhắm **Spring Boot 3.x, Java 17+**, sử dụng `jakarta.jms.*`. Với Spring Boot 4.x hoặc stack cũ, kiểm tra BOM/auto-configuration của chính version đang chạy trước khi sao chép cấu hình; không trộn API chỉ vì tên interface giống nhau.
+The examples below target **Spring Boot 3.x, Java 17+**, using `jakarta.jms.*`. For Spring Boot 4.x or older stacks, check the BOM/auto-configuration of the exact version you are running before copying configurations; do not mix APIs just because interface names look the same.
 
-| Lớp | Spring Boot 3.x + Classic | Spring Boot 3.x + Artemis |
+| Layer | Spring Boot 3.x + Classic | Spring Boot 3.x + Artemis |
 | --- | --- | --- |
-| Spring abstraction | `spring-jms`, `JmsTemplate`, `@JmsListener` | Giống nhau |
-| API JMS trong Java code | `jakarta.jms.*` | `jakarta.jms.*` |
-| Provider | ActiveMQ Classic Jakarta-compatible client do starter/BOM chọn | Artemis Jakarta JMS client do starter/BOM chọn |
-| Factory của provider (khi tự cấu hình) | `org.apache.activemq.ActiveMQConnectionFactory` | `org.apache.activemq.artemis.jms.client.ActiveMQConnectionFactory` |
+| Spring abstraction | `spring-jms`, `JmsTemplate`, `@JmsListener` | Same |
+| JMS API in Java code | `jakarta.jms.*` | `jakarta.jms.*` |
+| Provider | ActiveMQ Classic Jakarta-compatible client selected by starter/BOM | Artemis Jakarta JMS client selected by starter/BOM |
+| Provider factory (when configuring manually) | `org.apache.activemq.ActiveMQConnectionFactory` | `org.apache.activemq.artemis.jms.client.ActiveMQConnectionFactory` |
 | Boot configuration namespace | `spring.activemq.*` | `spring.artemis.*` |
-| Mục đích tiêu biểu | Classic OpenWire | Artemis native CORE |
+| Typical target | Classic OpenWire | Artemis native CORE |
 
-**Lỗi migration phổ biến:** ví dụ `javax.jms.Connection` của ActiveMQ Classic 5.x cũ **không thay thế** được `jakarta.jms.Connection` mà Spring Boot 3/Spring Framework 6 mong đợi. Tương tự, đặt tùy tiện `activemq-client` cũ cạnh starter có thể gây `ClassNotFoundException`, lỗi bean type hoặc xung đột classpath.
+**Common migration error:** for example, `javax.jms.Connection` from legacy ActiveMQ Classic 5.x **cannot replace** `jakarta.jms.Connection` expected by Spring Boot 3/Spring Framework 6. Similarly, arbitrarily placing an old `activemq-client` alongside the starter can cause `ClassNotFoundException`, bean type errors, or classpath conflicts.
 
-**Khuyến nghị versioning:** để **Spring Boot BOM/parent** quản lý phiên bản starter và JMS provider; không tự pin một phiên bản `activemq-client(-jakarta)` hoặc `artemis-jakarta-client` khác khi chưa kiểm chứng compatibility. Maven/Gradle có thể cho thấy dependency tree, nhưng một jar có mặt trong tree chưa chứng minh được broker handshake và message flow chạy đúng.
+**Versioning recommendation:** let the **Spring Boot BOM/parent** manage starter and JMS provider versions; do not manually pin a different `activemq-client(-jakarta)` or `artemis-jakarta-client` version without verifying compatibility. Maven/Gradle can show the dependency tree, but a JAR appearing in the tree does not prove that broker handshake and message flow work properly.
 
-## 3. Maven và Gradle: chọn **một** starter
+## 3. Maven and Gradle: choose **one** starter
 
-Giả sử dự án đã dùng Spring Boot parent/BOM 3.x và Java 17+.
+Assume the project already uses Spring Boot parent/BOM 3.x and Java 17+.
 
-### 3.1. Nếu broker là ActiveMQ Classic
+### 3.1. If the broker is ActiveMQ Classic
 
 Maven `pom.xml`:
 
@@ -77,9 +77,9 @@ dependencies {
 }
 ```
 
-Starter cung cấp dependency cho Spring JMS và ActiveMQ Classic client tương thích với dòng Spring Boot. **Không** cần khai báo thêm `spring-boot-starter-artemis` hoặc một version provider thứ hai chỉ để gọi `JmsTemplate`.
+The starter provides the dependencies for Spring JMS and the ActiveMQ Classic client compatible with the Spring Boot line. You do **not** need to declare `spring-boot-starter-artemis` or a second provider version just to call `JmsTemplate`.
 
-### 3.2. Nếu broker là Artemis
+### 3.2. If the broker is Artemis
 
 Maven `pom.xml`:
 
@@ -98,15 +98,15 @@ dependencies {
 }
 ```
 
-Starter này chọn đường kết nối Artemis native, **không biến ứng dụng thành broker**. Với broker **đặt bên ngoài** ứng dụng, cấu hình `spring.artemis.mode=native` rõ ràng.
+This starter selects the native Artemis connection path; it **does not turn the application into a broker**. For a broker **external** to the application, configure `spring.artemis.mode=native` explicitly.
 
-> **Không gắn cả hai starter vào cùng một executable jar chỉ để đổi broker bằng profile.** Khi cả hai provider/auto-configuration đều có mặt, việc Spring tạo `ConnectionFactory` nào có thể không như bạn nghĩ, hoặc xuất hiện điều kiện auto-configuration bị vô hiệu hóa. Nếu cần hai broker khác provider, hãy tạo **hai factory được đặt tên, hai `JmsTemplate`/listener factory được cấu hình tường minh**, hoặc tách ứng dụng/module. Đây là bài toán tích hợp đa broker, không phải lựa chọn starter thông thường.
+> **Do not bundle both starters into the same executable JAR just to switch brokers by profile.** When both providers/auto-configurations are present, which `ConnectionFactory` Spring creates may not be what you expect, or auto-configuration conditions may be disabled. If you need two brokers with different providers, create **two named factories, two explicitly configured `JmsTemplate`/listener factories**, or separate applications/modules. That is a multi-broker integration problem, not a standard starter selection.
 
-## 4. Cấu hình `application.yml`: hai namespace không thể hoán đổi
+## 4. `application.yml` configuration: two non-interchangeable namespaces
 
 ### 4.1. Classic: `spring.activemq.*`
 
-Ví dụ file cấu hình của ứng dụng dùng **chỉ `starter-activemq`**:
+Example configuration file for an application using **only `starter-activemq`**:
 
 ```yaml
 spring:
@@ -115,16 +115,16 @@ spring:
     user: ${BROKER_USER}
     password: ${BROKER_PASSWORD}
   jms:
-    pub-sub-domain: false  # JmsTemplate dùng Queue mặc định
+    pub-sub-domain: false  # JmsTemplate uses Queue by default
 ```
 
-Giả định broker Classic OpenWire đã chạy; `BROKER_USER`/`BROKER_PASSWORD` được cung cấp từ môi trường. Thực tế production cần bổ sung TLS và quyền trên queue theo chính sách broker; không hardcode mật khẩu thật.
+Assume a Classic OpenWire broker is running; `BROKER_USER`/`BROKER_PASSWORD` are supplied from the environment. Production requires adding TLS and queue permissions per broker policy; do not hardcode real passwords.
 
-Ở Classic, cấu hình `broker-url` là **URI của Classic client transport**. Chẳng hạn `failover:(tcp://a:61616,tcp://b:61616)?...` là cú pháp của Classic Failover Transport, **không phải cú pháp failover Artemis native**.
+In Classic, `broker-url` is the **Classic client transport URI**. For example, `failover:(tcp://a:61616,tcp://b:61616)?...` is Classic Failover Transport syntax, **not Artemis native failover syntax**.
 
 ### 4.2. Artemis: `spring.artemis.*`
 
-Ví dụ cấu hình tương đương với **chỉ `starter-artemis`**:
+Equivalent configuration example with **only `starter-artemis`**:
 
 ```yaml
 spring:
@@ -134,28 +134,28 @@ spring:
     user: ${BROKER_USER}
     password: ${BROKER_PASSWORD}
   jms:
-    pub-sub-domain: false  # JmsTemplate dùng Queue mặc định
+    pub-sub-domain: false  # JmsTemplate uses Queue by default
 ```
 
-`mode: native` nói rõ ứng dụng nối tới **broker bên ngoài**. Artemis embedded là một lựa chọn cho một số môi trường test/dev khi có dependency server nhúng và cấu hình phù hợp; **không** giả định thêm starter tức là production sẽ tự khởi động broker cục bộ.
+`mode: native` explicitly states that the application connects to an **external broker**. Embedded Artemis is an option for some test/dev environments when embedded server dependencies and appropriate configuration are present; do **not** assume adding the starter means production will automatically start a local broker.
 
-### 4.3. Thuộc tính nào dùng chung, thuộc tính nào riêng?
+### 4.3. Which properties are shared, and which are provider-specific?
 
-| Cấu hình | Phạm vi | Ý nghĩa |
+| Configuration | Scope | Meaning |
 | --- | --- | --- |
-| `spring.activemq.broker-url` | **Classic starter** | URI broker/transport của ActiveMQ Classic |
-| `spring.activemq.user/password` | **Classic starter** | Credential cho Classic provider |
-| `spring.artemis.broker-url` | **Artemis starter** | URI connector của Artemis client |
-| `spring.artemis.mode=native` | **Artemis starter** | Yêu cầu kết nối tới broker bên ngoài |
-| `spring.artemis.user/password` | **Artemis starter** | Credential cho Artemis client |
-| `spring.jms.pub-sub-domain` | **Spring JMS dùng chung** | Default destination domain: `false` = Queue; `true` = Topic |
-| `spring.jms.cache.*` | **Spring JMS dùng chung** | Tùy chọn caching JMS connections/sessions nếu Spring Boot cấu hình caching factory |
+| `spring.activemq.broker-url` | **Classic starter** | ActiveMQ Classic broker/transport URI |
+| `spring.activemq.user/password` | **Classic starter** | Credentials for Classic provider |
+| `spring.artemis.broker-url` | **Artemis starter** | Artemis client connector URI |
+| `spring.artemis.mode=native` | **Artemis starter** | Requires connecting to an external broker |
+| `spring.artemis.user/password` | **Artemis starter** | Credentials for Artemis client |
+| `spring.jms.pub-sub-domain` | **Shared Spring JMS** | Default destination domain: `false` = Queue; `true` = Topic |
+| `spring.jms.cache.*` | **Shared Spring JMS** | Caching options for JMS connections/sessions if Spring Boot configures a caching factory |
 
-**Cạm bẫy:** đặt `spring.activemq.broker-url` trong ứng dụng chỉ có `starter-artemis` thường không cấu hình được Artemis ConnectionFactory. Spring Boot có thể dùng giá trị mặc định hoặc không tạo connection như mong đợi. Kiểm tra cả **namespace properties** và **dependency thực tế**, không chỉ nhìn một file YAML.
+**Pitfall:** setting `spring.activemq.broker-url` in an application that only has `starter-artemis` usually fails to configure the Artemis ConnectionFactory. Spring Boot may fall back to defaults or fail to connect as expected. Check both **property namespaces** and **actual dependencies**, not just one YAML file.
 
-## 5. Code Java giống nhau sau khi chọn đúng starter
+## 5. Java code stays the same once the right starter is chosen
 
-Giá trị của Spring JMS nằm ở chỗ business code phụ thuộc **`JmsTemplate` và `@JmsListener`**, không phụ thuộc package ConnectionFactory của provider. Ví dụ dưới đây chạy được với **một trong hai** starter sau khi có broker đúng protocol và queue `orders.demo`.
+The value of Spring JMS is that business code depends on **`JmsTemplate` and `@JmsListener`**, not on the provider's ConnectionFactory package. The example below runs with **either** starter once a broker with the right protocol and the `orders.demo` queue are available.
 
 File `MessagingDemoApplication.java`:
 
@@ -209,48 +209,48 @@ class OrderCreatedListener {
     public void onMessage(String jsonBody) {
         System.out.println("Received JSON: " + jsonBody);
 
-        // Production: parse/validate schema và xử lý idempotent.
-        // Không coi việc log ra là hoàn thành nghiệp vụ.
+        // Production: parse/validate schema and process idempotently.
+        // Do not treat logging as business completion.
     }
 }
 ```
 
-**Các giả định cụ thể:**
+**Specific assumptions:**
 
-- Bài dùng `@EnableJms` để kích hoạt infrastructure cho `@JmsListener` một cách tường minh.
-- `JmsTemplate.convertAndSend(..., MessagePostProcessor)` tạo `TextMessage` cho `String` theo converter mặc định và thêm các JMS properties trước khi gửi.
-- `@JmsListener` trong ví dụ nhận body dưới dạng `String`. Nếu muốn điều khiển raw JMS message hoặc tùy chỉnh converter, phải cấu hình/định nghĩa kiểu tham số phù hợp.
-- Cả sender và listener cùng chạy trong một process chỉ để **kiểm chứng đường gửi–nhận**, không phải kiến trúc bắt buộc.
-- Queue `orders.demo` phải tồn tại hoặc broker phải cho phép auto-create phù hợp. Ở production nên chủ động provision destination và kiểm soát quyền thay vì dựa vào việc ứng dụng tự tạo.
-- `spring.jms.pub-sub-domain=false` dành cho queue trong ví dụ. Khi cần Topic, phải kiểm tra domain của `JmsTemplate`/**listener container factory**; không phải chỉ đổi tên destination thành `events.topic`.
+- The example uses `@EnableJms` to explicitly activate the infrastructure for `@JmsListener`.
+- `JmsTemplate.convertAndSend(..., MessagePostProcessor)` creates a `TextMessage` for `String` using the default converter and adds JMS properties before sending.
+- `@JmsListener` in the example receives the body as a `String`. If you want raw JMS message control or a custom converter, you must configure/define the appropriate parameter types.
+- Both sender and listener run in the same process purely to **verify the send–receive path**, not as a mandatory architecture.
+- The `orders.demo` queue must exist or the broker must allow appropriate auto-creation. In production, proactively provision destinations and control permissions rather than relying on the application creating them automatically.
+- `spring.jms.pub-sub-domain=false` applies to queues in the example. When a Topic is needed, you must verify the domain of both `JmsTemplate` and the **listener container factory**; it is not just a matter of renaming the destination to `events.topic`.
 
-Không cần import `org.apache.activemq.ActiveMQConnectionFactory` hay `org.apache.activemq.artemis.jms.client.ActiveMQConnectionFactory` trong đoạn nghiệp vụ. Khi thay broker theo hướng migration được kiểm chứng, phần code này có thể giữ nguyên; phần **starter, URI, cấu hình listener, tính năng HA và vận hành broker** vẫn phải điều chỉnh.
+There is no need to import `org.apache.activemq.ActiveMQConnectionFactory` or `org.apache.activemq.artemis.jms.client.ActiveMQConnectionFactory` in the business code. When migrating brokers through a verified plan, this code can remain unchanged; **starter, URI, listener configuration, HA features, and broker operations** still have to be adjusted.
 
-## 6. Spring Boot auto-configuration làm gì và khi nào nó dừng hoạt động?
+## 6. What does Spring Boot auto-configuration do, and when does it back off?
 
-Khi có starter tương ứng, Spring Boot thông thường:
+With the corresponding starter present, Spring Boot typically:
 
-1. Nhìn thấy thư viện Spring JMS và **provider client** trên classpath.
-2. Đọc `spring.activemq.*` **hoặc** `spring.artemis.*` để tạo `jakarta.jms.ConnectionFactory`.
-3. Tích hợp `ConnectionFactory` vào Spring JMS, có thể dùng `CachingConnectionFactory` nếu được cấu hình.
-4. Tạo `JmsTemplate` và hạ tầng listener container factory phù hợp theo các bean/conditions có sẵn.
-5. Cho phép code dùng `JmsTemplate` và `@JmsListener` mà không tự tạo raw connection/session cho từng request.
+1. Sees Spring JMS and the **provider client** libraries on the classpath.
+2. Reads `spring.activemq.*` **or** `spring.artemis.*` to create a `jakarta.jms.ConnectionFactory`.
+3. Integrates the `ConnectionFactory` into Spring JMS, potentially wrapping it in a `CachingConnectionFactory` if configured.
+4. Creates `JmsTemplate` and the appropriate listener container factory infrastructure based on available beans/conditions.
+5. Lets code use `JmsTemplate` and `@JmsListener` without manually creating raw connections/sessions per request.
 
-Đây là **conditional auto-configuration**, không phải điều kiện “có tên starter thì chắc chắn đủ mọi bean”. Có ba nguyên nhân phổ biến làm kết quả khác:
+This is **conditional auto-configuration**, not a guarantee that "having a starter name ensures every bean exists." Three common reasons change the outcome:
 
-- Bạn đã tự tạo một `ConnectionFactory` bean: auto-configuration có thể **back off**, để bean của bạn trở thành nguồn sự thật.
-- Bạn có **nhiều ConnectionFactory**/JmsTemplate: injection theo type có thể mơ hồ; cần `@Qualifier` và listener container factory được đặt tên.
-- Bạn thêm cả Classic và Artemis provider vào classpath: điều kiện phát hiện provider và thứ tự auto-config có thể khác dự đoán; đừng dùng cả hai chỉ để thử tìm endpoint chạy được.
+- You defined your own `ConnectionFactory` bean: auto-configuration may **back off**, leaving your bean as the source of truth.
+- You have **multiple `ConnectionFactory`**/JmsTemplate beans: injection by type becomes ambiguous; `@Qualifier` and named listener container factories are needed.
+- You added both Classic and Artemis providers to the classpath: provider detection conditions and auto-config ordering may differ from expectations; do not include both just to probe which endpoint works.
 
-### Caching khác pooling
+### Caching vs. pooling
 
-Spring `CachingConnectionFactory` thường cache một số session/producer/consumer resources để giảm chi phí tạo lại đối tượng. Một **JMS pool** do thư viện tương ứng cung cấp quản lý nhiều physical connections và giới hạn concurrency theo cách khác. Không bật pooling/caching hai tầng tùy tiện, nhất là khi ứng dụng có nhiều listener đồng thời hoặc dùng durable subscription gắn với client ID.
+Spring `CachingConnectionFactory` typically caches a number of session/producer/consumer resources to reduce object creation overhead. A **JMS pool** provided by a pooling library manages multiple physical connections and limits concurrency differently. Do not arbitrarily stack two layers of pooling/caching, especially when the application has many concurrent listeners or uses durable subscriptions tied to a client ID.
 
-Đối với bài lựa chọn starter, điều quan trọng trước tiên là chọn **đúng provider**; sau đó mới benchmark sizing connection pool, listener concurrency, prefetch, transaction và redelivery theo workload.
+For starter selection, the priority is choosing **the right provider** first; only then benchmark connection pool sizing, listener concurrency, prefetch, transactions, and redelivery against your workload.
 
-## 7. Chuyển Classic → Artemis: đổi starter có đủ không?
+## 7. Moving Classic → Artemis: is changing the starter enough?
 
-**Không.** Nếu mục tiêu là thay broker Classic bằng Artemis **CORE**, chuyển:
+**No.** If the goal is replacing a Classic broker with Artemis **CORE**, change:
 
 ```text
 BEFORE                                 AFTER
@@ -258,34 +258,34 @@ spring-boot-starter-activemq           spring-boot-starter-artemis
 spring.activemq.*                      spring.artemis.*
 Classic OpenWire URI                   Artemis CORE URI
 Classic broker/transportConnector      Artemis broker/acceptor
-javax.jms.* (nếu app rất cũ)          jakarta.jms.* trên Boot 3.x
+javax.jms.* (if very old app)          jakarta.jms.* on Boot 3.x
 ```
 
-Nhưng còn phải đánh giá:
+You must also evaluate:
 
-| Hạng mục | Vì sao cần kiểm chứng |
+| Item | Why verification is needed |
 | --- | --- |
-| Queue/topic và naming | Classic và Artemis có mô hình address/queue, auto-create và mapping riêng |
-| Durable subscriptions | ClientID, subscription name, shared/unshared và tên destination cần giữ semantics |
-| Message properties và selectors | JMS chuẩn tương đối portable, nhưng extension của provider không được bảo đảm |
-| Failover/reconnect URI | Classic `failover:(...)` không chuyển nguyên sang Artemis CORE |
-| Redelivery và DLQ | Classic có các quy tắc Poison ACK/client policy khác Artemis broker settings |
-| Transactions và persistence | Cần kiểm thử kết quả commit, retry, durability và duplicate |
-| Message body/serialization | `ObjectMessage` và trusted packages có thể khác; ưu tiên text/bytes có schema |
-| Connection pools | Thư viện pool, client ID, caching và số session có thể cần cấu hình lại |
+| Queue/topic and naming | Classic and Artemis have distinct address/queue models, auto-create behavior, and mappings |
+| Durable subscriptions | ClientID, subscription name, shared/unshared, and destination names must preserve semantics |
+| Message properties and selectors | Standard JMS is fairly portable, but provider extensions are not guaranteed |
+| Failover/reconnect URI | Classic `failover:(...)` does not translate verbatim to Artemis CORE |
+| Redelivery and DLQ | Classic has Poison ACK/client policy rules that differ from Artemis broker settings |
+| Transactions and persistence | Commit, retry, durability, and duplicate outcomes must be tested |
+| Message body/serialization | `ObjectMessage` and trusted packages may differ; prefer text/bytes with a schema |
+| Connection pools | Pooling libraries, client ID, caching, and session counts may need reconfiguration |
 
-**Hai lộ trình khác nhau:**
+**Two different paths:**
 
-- **Giữ Classic client, đổi broker thành Artemis OpenWire:** có thể ít thay đổi code/starter hơn, nhưng vẫn phải bật OpenWire trên Artemis và kiểm thử đầy đủ compatibility, routing, transaction, durable subscription và broker HA. Đây không phải đường Artemis native CORE.
-- **Đổi cả broker và provider sang Artemis native:** cập nhật starter/URI/properties, có quyền dùng Artemis client features; cần nghiệm thu behavior của app, không chỉ compile.
+- **Keep the Classic client, swap the broker to Artemis OpenWire:** may require fewer code/starter changes, but still requires enabling OpenWire on Artemis and thoroughly testing compatibility, routing, transactions, durable subscriptions, and broker HA. This is not the Artemis native CORE path.
+- **Switch both broker and provider to Artemis native:** update starter/URI/properties, gain access to Artemis client features; requires behavioral acceptance testing of the app, not just compilation.
 
-Đổi starter **không** tự di chuyển backlog/journal hoặc durable subscriptions từ broker cũ sang broker mới. Việc migration dữ liệu là một kế hoạch riêng.
+Changing the starter **does not** automatically migrate backlog/journal data or durable subscriptions from the old broker to the new broker. Data migration requires a separate plan.
 
-## 8. Kiểm chứng lựa chọn starter: ba tầng bắt buộc
+## 8. Verifying starter selection: three mandatory layers
 
 ### 8.1. Dependency/classpath
 
-Trước khi chạy, mở **dependency tree của chính ứng dụng** bằng build tool (đây là lệnh thực hành, không cần chạy trong bài biên soạn):
+Before running, inspect **your application's own dependency tree** using the build tool (these are hands-on commands, not executed during authoring):
 
 ```bash
 # Maven
@@ -295,95 +295,95 @@ mvn dependency:tree
 ./gradlew dependencies --configuration runtimeClasspath
 ```
 
-Kỳ vọng:
+Expected:
 
-- Với Classic, có `spring-boot-starter-activemq` và client Jakarta tương thích của Classic theo Boot BOM, **không kéo thêm Artemis JMS client** không cần thiết.
-- Với Artemis, có `spring-boot-starter-artemis` và Artemis Jakarta client, **không kéo thêm Classic OpenWire client** không cần thiết.
-- Không còn hai họ API `javax.jms.*` và `jakarta.jms.*` bị trộn vào cùng đường đi Spring Boot JMS.
+- For Classic, `spring-boot-starter-activemq` and Classic's Jakarta-compatible client per the Boot BOM are present, **without pulling in the Artemis JMS client** unnecessarily.
+- For Artemis, `spring-boot-starter-artemis` and the Artemis Jakarta client are present, **without pulling in the Classic OpenWire client** unnecessarily.
+- Both `javax.jms.*` and `jakarta.jms.*` API families are not mixed on the Spring Boot JMS path.
 
-Để chứng minh dependency **thực sự** được dùng, quan sát auto-configuration condition report/log startup và loại `ConnectionFactory` được tạo. Spring có thể bọc provider factory trong `CachingConnectionFactory`, nên tên class của bean wrapper **không** tự cho biết provider nằm bên dưới.
+To prove which dependency is **actually** used, inspect the auto-configuration condition report/startup logs and the type of `ConnectionFactory` created. Spring may wrap the provider factory in `CachingConnectionFactory`, so the wrapper bean's class name **alone** does not reveal the underlying provider.
 
-### 8.2. Handshake và credentials
+### 8.2. Handshake and credentials
 
-Kiểm tra thực tế:
+Actual checks:
 
-1. Broker **đúng loại** chạy và listen ở URI cấu hình.
-2. Port và protocol khớp, TLS/certificate hợp lệ nếu bật bảo mật.
-3. Tài khoản có quyền **send** và **consume** trên `orders.demo`.
-4. Startup không có lỗi tạo `ConnectionFactory`, handshake, authentication hay listener.
-5. ApplicationRunner gửi một message; `@JmsListener` nhận và log cùng `eventId`.
+1. A broker of the **right type** is running and listening on the configured URI.
+2. Port and protocol match, and TLS/certificates are valid if security is enabled.
+3. The account has **send** and **consume** permissions on `orders.demo`.
+4. Startup completes with no `ConnectionFactory` creation, handshake, authentication, or listener errors.
+5. `ApplicationRunner` sends a message; `@JmsListener` receives and logs the same `eventId`.
 
-**Thành công của TCP connect hoặc dependency build không chứng minh được JMS end-to-end.** Phải quan sát message đi qua broker bằng client thực tế.
+**TCP connect or dependency build success does not prove end-to-end JMS.** You must observe a message traversing the broker with a real client.
 
-### 8.3. Kết quả mong đợi theo từng lựa chọn
+### 8.3. Expected outcomes by choice
 
-| Starter | Broker test | Kết quả kỳ vọng |
+| Starter | Test broker | Expected outcome |
 | --- | --- | --- |
-| `starter-activemq` | Classic OpenWire đúng URI | App gửi/nhận `orders.demo` qua JMS |
-| `starter-artemis` | Artemis CORE đúng URI, `mode=native` | App gửi/nhận `orders.demo` qua JMS |
-| `starter-artemis` | Classic chỉ hỗ trợ OpenWire | **Không** mong đợi handshake Artemis CORE thành công |
-| `starter-activemq` | Artemis chỉ bật CORE, tắt OpenWire | **Không** mong đợi Classic OpenWire handshake thành công |
-| `starter-activemq` | Artemis bật OpenWire | Có thể chạy, nhưng phải test semantics/compatibility |
-| Một trong hai starter | Broker chỉ bật AMQP 1.0 | Không mặc nhiên tương thích; cần AMQP JMS provider |
+| `starter-activemq` | Classic OpenWire with valid URI | App sends/receives on `orders.demo` over JMS |
+| `starter-artemis` | Artemis CORE with valid URI, `mode=native` | App sends/receives on `orders.demo` over JMS |
+| `starter-artemis` | Classic supporting OpenWire only | Do **not** expect Artemis CORE handshake to succeed |
+| `starter-activemq` | Artemis with CORE enabled, OpenWire disabled | Do **not** expect Classic OpenWire handshake to succeed |
+| `starter-activemq` | Artemis with OpenWire enabled | May work, but semantics/compatibility must be tested |
+| Either starter | Broker with AMQP 1.0 enabled only | Not compatible by default; requires an AMQP JMS provider |
 
-## 9. Chẩn đoán cấu hình sai nhanh
+## 9. Quick misconfiguration diagnostics
 
-| Triệu chứng | Nguyên nhân nên kiểm tra trước | Cách khắc phục |
+| Symptom | Cause to check first | Fix |
 | --- | --- | --- |
-| `ConnectionFactory` không được tạo | Thiếu starter, đã có custom bean, xung đột auto-config | Kiểm tra BOM, dependency tree và condition report |
-| App kết nối sai host dù đã đặt URL | Dùng `spring.activemq.*` cho Artemis hoặc ngược lại | Sửa namespace phù hợp starter |
-| `ConnectException: Connection refused` | Broker không listen, sai hostname/port, Docker `localhost` | Kiểm tra listener, DNS/network/port mapping |
-| Socket mở nhưng handshake lỗi | Classic OpenWire nối CORE-only hoặc Artemis CORE nối OpenWire-only | Chọn đúng provider và bật đúng protocol |
-| `NoSuchMethodError` / `ClassCastException` liên quan JMS | Jar provider tự pin sai hoặc trộn `javax.jms`/`jakarta.jms` | Để Boot BOM quản lý và loại trừ dependency cũ |
-| `@JmsListener` không nhận | Thiếu listener infrastructure, queue chưa tồn tại, quyền, selector hoặc destination type sai | Kiểm tra `@EnableJms`, listener factory, queue/topic và broker metrics |
-| Producer log “sent” nhưng queue không thấy | Gửi nhầm destination, auto-create, transaction chưa commit hoặc consumer nhận ngay | Kiểm tra destination thực tế và message/consumer metrics |
-| Đổi profile nhưng vẫn dùng provider cũ | Cả hai starter vẫn có trong runtime classpath | Tách dependency theo build/module thay vì chỉ đổi YAML |
-| Chạy được local, production fail | Local embedded/auto-create khác native broker, TLS/ACL khác | Luôn test với broker ngoài dùng cấu hình giống production |
+| `ConnectionFactory` not created | Missing starter, custom bean present, auto-config conflict | Check BOM, dependency tree, and condition report |
+| App connects to wrong host despite URL set | Using `spring.activemq.*` for Artemis or vice versa | Fix namespace to match the starter |
+| `ConnectException: Connection refused` | Broker not listening, wrong hostname/port, Docker `localhost` | Check listener, DNS/network/port mapping |
+| Socket opens but handshake fails | Classic OpenWire connecting to CORE-only or Artemis CORE to OpenWire-only | Pick matching provider and enable the right protocol |
+| `NoSuchMethodError` / `ClassCastException` related to JMS | Manually pinned wrong provider JAR or mixed `javax.jms`/`jakarta.jms` | Let Boot BOM manage versions and exclude legacy dependencies |
+| `@JmsListener` does not receive | Missing listener infrastructure, queue missing, permissions, selector, or wrong destination type | Check `@EnableJms`, listener factory, queue/topic, and broker metrics |
+| Producer logs "sent" but queue shows nothing | Sent to wrong destination, auto-create, uncommitted transaction, or consumer consumed immediately | Check actual destination and message/consumer metrics |
+| Switched profile but still uses old provider | Both starters remain on the runtime classpath | Separate dependencies per build/module instead of only switching YAML |
+| Works locally, fails in production | Local embedded/auto-create differs from native broker, TLS/ACL differences | Always test against an external broker with production-like settings |
 
-## 10. Bài thực hành có tiêu chí nghiệm thu
+## 10. Hands-on lab with acceptance criteria
 
-**Môi trường:** Java 17+, Spring Boot 3.x, Maven hoặc Gradle; một broker Classic test và một broker Artemis test ở các cổng rõ ràng. Không dùng chung dữ liệu broker production.
+**Environment:** Java 17+, Spring Boot 3.x, Maven or Gradle; one test Classic broker and one test Artemis broker on explicit ports. Never share production broker data.
 
-1. **Classic:** chỉ thêm `spring-boot-starter-activemq`; đặt `spring.activemq.broker-url` tới Classic OpenWire. Chạy `MessagingDemoApplication`, kiểm tra `eventId` được gửi và nhận.
-2. **Artemis:** ở một build/module riêng hoặc sau khi loại sạch Classic starter, chỉ thêm `spring-boot-starter-artemis`; đặt `spring.artemis.mode=native`, `broker-url` tương ứng. Chạy lại **cùng Java code**, kiểm tra message đi qua Artemis CORE.
-3. **Sai namespace:** với Artemis starter, thử đặt nhầm `spring.activemq.broker-url`; quan sát URL cấu hình không được áp dụng như mong muốn. Khôi phục đúng YAML.
-4. **Sai protocol:** thử Classic client tới Artemis CORE-only acceptor (và ngược lại) trong lab; phân biệt TCP reachability với JMS handshake.
-5. **Kiểm tra classpath:** xác định không còn client JMS cũ `javax.jms` ở đường Spring Boot 3.x; quan sát condition report khi thêm custom `ConnectionFactory`.
-6. **Queue vs Topic:** giữ starter không đổi, cấu hình domain và listener factory cho topic đúng cách; không kết luận đổi `pub-sub-domain` trên template tự chuyển mọi listener queue thành topic.
-7. **Không dùng auto-create:** cấu hình broker từ chối tạo queue tự động, chạy app trước khi provision `orders.demo`; kiểm tra lỗi và tạo queue đúng policy.
-8. **Migration check:** nếu dùng Artemis OpenWire compatibility, thử cùng Java business code trên Classic client rồi đánh giá properties/transaction/durable subscriptions thực tế; ghi rõ đó **không** phải Artemis native client.
+1. **Classic:** add only `spring-boot-starter-activemq`; set `spring.activemq.broker-url` to Classic OpenWire. Run `MessagingDemoApplication` and verify `eventId` is sent and received.
+2. **Artemis:** in a separate build/module or after cleanly removing the Classic starter, add only `spring-boot-starter-artemis`; set `spring.artemis.mode=native` and the corresponding `broker-url`. Run **the same Java code** again and verify the message traverses Artemis CORE.
+3. **Wrong namespace:** with the Artemis starter, deliberately set `spring.activemq.broker-url` by mistake; observe that the configured URL is not applied as intended. Restore the correct YAML.
+4. **Wrong protocol:** try a Classic client against an Artemis CORE-only acceptor (and vice versa) in the lab; distinguish TCP reachability from JMS handshake.
+5. **Classpath check:** verify no legacy `javax.jms` JMS client remains on the Spring Boot 3.x path; inspect the condition report when adding a custom `ConnectionFactory`.
+6. **Queue vs. Topic:** keep the starter unchanged, configure domain and listener factory properly for a topic; do not conclude that changing `pub-sub-domain` on the template automatically turns every queue listener into a topic listener.
+7. **No auto-create:** configure the broker to reject automatic queue creation, run the app before provisioning `orders.demo`; observe the error and create the queue per policy.
+8. **Migration check:** if using Artemis OpenWire compatibility, run the same Java business code on the Classic client and evaluate actual properties/transactions/durable subscriptions; clearly document that it is **not** the Artemis native client.
 
-**Tiêu chí PASS:** ứng dụng dùng **đúng một starter** cho broker/protocol đã chọn, chỉ có một `ConnectionFactory` được autoconfigure theo ý định, producer và consumer trao đổi được một message có `eventId`, và các test sai protocol/namespace được phân loại đúng.
+**PASS criteria:** the application uses **exactly one starter** for the chosen broker/protocol, only one `ConnectionFactory` is auto-configured as intended, producer and consumer exchange a message containing `eventId`, and wrong-protocol/wrong-namespace tests are classified accurately.
 
-### Câu hỏi tự kiểm tra
+### Self-check questions
 
-1. **Hai starter đều dùng `JmsTemplate` thì có hoán đổi được không?** — Không; khác provider, giao thức và cấu hình.
-2. **Broker Artemis native CORE thì ưu tiên starter nào?** — `spring-boot-starter-artemis`.
-3. **Broker Classic OpenWire thì ưu tiên starter nào?** — `spring-boot-starter-activemq`.
-4. **Port `61616` có chứng minh đang dùng OpenWire không?** — Không.
-5. **Boot 3.x dùng `javax.jms.*` hay `jakarta.jms.*` trong ví dụ hiện đại?** — `jakarta.jms.*`.
-6. **Chỉ đổi `spring.profiles.active` khi cả hai starter vẫn nằm trên classpath có đảm bảo chọn đúng provider không?** — Không.
-7. **`spring.artemis.mode=native` nhằm làm gì?** — Nối broker Artemis bên ngoài thay vì nhầm với embedded mode.
-8. **Đổi starter có tự migration backlog của broker cũ không?** — Không.
+1. **Both starters use `JmsTemplate`, so are they interchangeable?** — No; providers, protocols, and configurations differ.
+2. **For an Artemis native CORE broker, which starter is preferred?** — `spring-boot-starter-artemis`.
+3. **For a Classic OpenWire broker, which starter is preferred?** — `spring-boot-starter-activemq`.
+4. **Does port `61616` prove OpenWire is being used?** — No.
+5. **Does Boot 3.x use `javax.jms.*` or `jakarta.jms.*` in modern examples?** — `jakarta.jms.*`.
+6. **Does only changing `spring.profiles.active` when both starters are on the classpath guarantee selecting the right provider?** — No.
+7. **What is `spring.artemis.mode=native` for?** — Connecting to an external Artemis broker instead of mistakenly using embedded mode.
+8. **Does switching starters automatically migrate the old broker's backlog?** — No.
 
-## 11. Checklist chọn starter trước production
+## 11. Pre-production starter selection checklist
 
-- [ ] Xác nhận **loại broker, version, wire protocol và listener/port** thực tế.
+- [ ] Verified actual **broker type, version, wire protocol, and listener/port**.
 - [ ] Classic OpenWire → `spring-boot-starter-activemq`; Artemis CORE → `spring-boot-starter-artemis`.
-- [ ] Không chọn hai starter trong cùng classpath khi chỉ cần một broker/provider.
-- [ ] Spring Boot 3.x dùng `jakarta.jms.*`; không trộn thư viện legacy `javax.jms.*`.
-- [ ] Quản lý provider version bằng Spring Boot BOM và kiểm tra dependency tree.
-- [ ] Dùng đúng namespace `spring.activemq.*` hoặc `spring.artemis.*`.
-- [ ] Với Artemis external broker, cấu hình `spring.artemis.mode=native` rõ ràng.
-- [ ] Đã kiểm chứng `JmsTemplate`/`@JmsListener` end-to-end trên broker thật.
-- [ ] Đã đánh giá queue/topic provisioning, authentication, TLS và quyền truy cập.
-- [ ] Đã kiểm thử những tính năng phụ thuộc provider nếu migration Classic ↔ Artemis.
-- [ ] Không nhầm chọn starter với việc tạo embedded broker, bật HA hoặc chuyển dữ liệu.
+- [ ] Do not include both starters on the same classpath when only one broker/provider is needed.
+- [ ] Spring Boot 3.x uses `jakarta.jms.*`; no legacy `javax.jms.*` libraries mixed in.
+- [ ] Provider versions managed by the Spring Boot BOM and verified via dependency tree.
+- [ ] Correct namespace used: `spring.activemq.*` or `spring.artemis.*`.
+- [ ] For external Artemis brokers, `spring.artemis.mode=native` is explicitly configured.
+- [ ] End-to-end `JmsTemplate`/`@JmsListener` verified against a real broker.
+- [ ] Queue/topic provisioning, authentication, TLS, and access permissions evaluated.
+- [ ] Provider-dependent features tested when migrating Classic ↔ Artemis.
+- [ ] Do not confuse choosing a starter with running an embedded broker, enabling HA, or migrating data.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Boot — Messaging: JMS](https://docs.spring.io/spring-boot/reference/messaging/jms.html): ActiveMQ Classic/Artemis starters, cấu hình và auto-configuration.
-- [Spring Boot — Common Application Properties](https://docs.spring.io/spring-boot/appendix/application-properties/index.html): `spring.activemq.*`, `spring.artemis.*` và `spring.jms.*` theo phiên bản Boot.
-- [Spring Framework — JMS Integration](https://docs.spring.io/spring-framework/reference/integration/jms.html): `JmsTemplate`, listener containers và cấu hình JMS.
-- [Apache ActiveMQ Classic — JMS Client](https://activemq.apache.org/components/classic/documentation/jms-client): client Java và OpenWire.
-- [Apache ActiveMQ Artemis — Using JMS](https://artemis.apache.org/components/artemis/documentation/latest/using-jms.html): Artemis JMS provider, CORE và Jakarta JMS.
+- [Spring Boot — Messaging: JMS](https://docs.spring.io/spring-boot/reference/messaging/jms.html): ActiveMQ Classic/Artemis starters, configuration, and auto-configuration.
+- [Spring Boot — Common Application Properties](https://docs.spring.io/spring-boot/appendix/application-properties/index.html): `spring.activemq.*`, `spring.artemis.*`, and `spring.jms.*` by Boot version.
+- [Spring Framework — JMS Integration](https://docs.spring.io/spring-framework/reference/integration/jms.html): `JmsTemplate`, listener containers, and JMS configuration.
+- [Apache ActiveMQ Classic — JMS Client](https://activemq.apache.org/components/classic/documentation/jms-client): Java client and OpenWire.
+- [Apache ActiveMQ Artemis — Using JMS](https://artemis.apache.org/components/artemis/documentation/latest/using-jms.html): Artemis JMS provider, CORE, and Jakarta JMS.

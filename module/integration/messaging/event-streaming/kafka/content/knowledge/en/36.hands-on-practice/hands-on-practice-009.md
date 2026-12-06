@@ -1,25 +1,25 @@
-# Pipeline CDC, Outbox và consumer khử trùng
+# CDC Pipeline, Outbox, and Deduplicating Consumer
 
-Trong một ứng dụng đặt hàng, thao tác tạo đơn hàng thường phải cập nhật database và phát sự kiện Kafka. Nếu ứng dụng commit database trước rồi gửi Kafka, process có thể dừng giữa hai thao tác và làm mất event. Nếu gửi Kafka trước rồi database rollback, consumer có thể nhận một sự kiện cho đơn hàng chưa tồn tại. Đây là lỗi dual-write: hai hệ thống độc lập không cùng một transaction.
+In an ordering application, creating an order typically requires updating a database and publishing a Kafka event. If the application commits the database first and then sends to Kafka, the process can crash between the two operations and lose the event. If it sends to Kafka first and the database rolls back, consumers may receive an event for an order that does not exist. This is the dual-write problem: two independent systems not sharing a single transaction.
 
-Bài thực hành này xây dựng pipeline **Transactional Outbox + Change Data Capture (CDC)** bằng PostgreSQL, Debezium, Kafka Connect và Spring Kafka. Ứng dụng ghi đơn hàng và event vào cùng một transaction database; Debezium đọc thay đổi từ WAL và chuyển event sang Kafka; consumer ghi projection bằng cơ chế khử trùng dựa trên event id.
+This hands-on lab builds a **Transactional Outbox + Change Data Capture (CDC)** pipeline using PostgreSQL, Debezium, Kafka Connect, and Spring Kafka. The application writes the order and the event in the same database transaction; Debezium reads changes from the WAL and streams events to Kafka; the consumer writes projections using event-ID-based deduplication.
 
-Bài thuộc chương **Thực hành tổng hợp** của module **KAFKA**. Sau khi hoàn thành, người học có thể:
+This lesson belongs to the **Hands-on Practice** chapter of the **KAFKA** module. After completing it, you will be able to:
 
-- Giải thích vì sao dual-write có thể làm mất hoặc phát thừa sự kiện.
-- Tạo bảng outbox và ghi event trong cùng transaction với dữ liệu nghiệp vụ.
-- Cấu hình PostgreSQL logical replication và Debezium Outbox Event Router.
-- Định tuyến event theo aggregate type và dùng aggregate id làm Kafka key.
-- Viết consumer Spring Kafka có khả năng xử lý lại cùng event mà không nhân đôi tác dụng phụ.
-- Kiểm thử rollback, CDC, ordering, duplicate delivery và phục hồi connector.
+- Explain why dual-write can lose or over-publish events.
+- Create an outbox table and write events in the same transaction as business data.
+- Configure PostgreSQL logical replication and the Debezium Outbox Event Router.
+- Route events by aggregate type and use the aggregate ID as the Kafka key.
+- Write a Spring Kafka consumer capable of reprocessing the same event without duplicating side effects.
+- Test rollbacks, CDC, ordering, duplicate delivery, and connector recovery.
 
-## 1. Kiến trúc và luồng dữ liệu
+## 1. Architecture and Data Flow
 
-Pipeline thực hành gồm bốn thành phần:
+The lab pipeline consists of four components:
 
     Spring Boot Order Service
           |
-          | Một transaction PostgreSQL
+          | Single PostgreSQL transaction
           v
     +-----------------------------+
     | orders                      |
@@ -38,30 +38,30 @@ Pipeline thực hành gồm bốn thành phần:
           v
     Spring Kafka Consumer
           |
-          | Một transaction ở database consumer
+          | Single consumer database transaction
           v
     +-----------------------------+
     | processed_events            |
     | order_projection            |
     +-----------------------------+
 
-Ứng dụng không gửi event trực tiếp sau khi lưu đơn hàng. Nó ghi một hàng vào outbox trong cùng transaction với đơn hàng. Khi transaction commit, cả hai hàng cùng xuất hiện; khi rollback, cả hai cùng biến mất. Debezium đọc thay đổi đã commit từ log database và xuất event sang Kafka.
+The application does not publish the event directly after saving the order. It inserts a row into the outbox in the same transaction as the order. When the transaction commits, both rows appear together; when it rolls back, both disappear together. Debezium reads committed changes from the database log and emits events to Kafka.
 
-Consumer vẫn phải chịu được duplicate delivery. Connector có thể phát lại một số bản ghi sau khi restart, mất kết nối hoặc khôi phục offset. Outbox giải quyết tính nguyên tử giữa database nguồn và ý định phát event; nó không tự tạo bảo đảm end-to-end exactly-once cho mọi hệ thống đích.
+Consumers must still tolerate duplicate delivery. The connector may replay some records after a restart, connection loss, or offset recovery. Outbox solves atomicity between the source database and the intent to emit an event; it does not by itself create end-to-end exactly-once guarantees for all target systems.
 
-### Công nghệ và điều kiện tiên quyết
+### Technologies and Prerequisites
 
-- Java 17 trở lên và Spring Boot/Spring Kafka.
-- PostgreSQL có bật logical replication.
-- Kafka broker và Kafka Connect worker đang chạy.
-- Debezium PostgreSQL connector và Outbox Event Router SMT đã được cài trong Kafka Connect.
-- Một database riêng cho projection của consumer, hoặc schema riêng được quản lý bằng transaction độc lập.
+- Java 17 or higher and Spring Boot/Spring Kafka.
+- PostgreSQL with logical replication enabled.
+- Running Kafka broker and Kafka Connect worker.
+- Debezium PostgreSQL connector and Outbox Event Router SMT installed in Kafka Connect.
+- A separate database for consumer projections, or a separate schema managed in an independent transaction.
 
-Các ví dụ dùng PostgreSQL, JSONB và Debezium 2.x. Tên thuộc tính hoặc cách cài plugin có thể khác theo phiên bản Debezium, Kafka Connect và Spring Kafka. Hãy dùng tài liệu đúng phiên bản đang triển khai, đồng thời giữ cùng một phiên bản connector trên mọi worker trong distributed Connect cluster.
+The examples use PostgreSQL, JSONB, and Debezium 2.x. Property names or plugin installation steps may differ across Debezium, Kafka Connect, and Spring Kafka versions. Consult documentation matching your deployed versions and keep the same connector version across all workers in a distributed Connect cluster.
 
-## 2. Tạo cấu trúc database nguồn
+## 2. Create the Source Database Schema
 
-Tạo bảng đơn hàng và outbox trong cùng database:
+Create the orders and outbox tables in the same database:
 
     CREATE TABLE orders (
         id UUID PRIMARY KEY,
@@ -81,24 +81,24 @@ Tạo bảng đơn hàng và outbox trong cùng database:
         timestamp TIMESTAMPTZ NOT NULL DEFAULT now()
     );
 
-Các cột outbox theo quy ước của Outbox Event Router:
+Outbox columns follow Outbox Event Router conventions:
 
-| Cột | Vai trò |
+| Column | Role |
 |---|---|
-| id | Định danh duy nhất của event |
-| aggregatetype | Nhóm aggregate dùng để định tuyến topic |
-| aggregateid | Định danh aggregate, được dùng làm Kafka key |
-| type | Loại event, ví dụ OrderCreated |
-| payload | Nội dung event |
-| timestamp | Thời điểm tạo event |
+| id | Unique identifier of the event |
+| aggregatetype | Aggregate group used for topic routing |
+| aggregateid | Aggregate identifier, used as the Kafka key |
+| type | Event type, e.g., OrderCreated |
+| payload | Event content |
+| timestamp | Event creation timestamp |
 
-Trong ví dụ này, aggregatetype có giá trị orders, vì vậy topic đích là orders.events. aggregateid là order id, nên các event của cùng một đơn hàng có cùng Kafka key. Cần giữ tên cột và kiểu dữ liệu phù hợp với cấu hình SMT; nếu đổi tên cột, phải cập nhật connector config tương ứng.
+In this example, `aggregatetype` is `orders`, so the target topic is `orders.events`. `aggregateid` is the order ID, so events belonging to the same order share the same Kafka key. Keep column names and data types aligned with the SMT configuration; if you rename columns, update the connector config accordingly.
 
-Không cần tạo một bảng riêng cho mỗi loại event. Một outbox table có thể lưu nhiều aggregate type và event type, miễn là schema và chính sách phân quyền phù hợp.
+You do not need a separate table per event type. One outbox table can store multiple aggregate types and event types, provided the schema and access policies fit.
 
-## 3. Ghi đơn hàng và outbox trong cùng transaction
+## 3. Write the Order and Outbox in the Same Transaction
 
-Định nghĩa event có event id ổn định. Đưa event id vào payload để consumer dễ khử trùng; Outbox Event Router cũng có thể chuyển id của outbox thành metadata/header theo cấu hình:
+Define an event with a stable event ID. Include the event ID in the payload so the consumer can deduplicate easily; the Outbox Event Router can also propagate the outbox ID as metadata/headers depending on configuration:
 
     public record OrderCreated(
             UUID eventId,
@@ -109,7 +109,7 @@ Không cần tạo một bảng riêng cho mỗi loại event. Một outbox tabl
             Instant occurredAt) {
     }
 
-Service ghi đơn hàng và outbox:
+Service writing the order and outbox:
 
     @Service
     public class OrderService {
@@ -168,38 +168,38 @@ Service ghi đơn hàng và outbox:
         }
     }
 
-Đoạn code giả định OrderRepository và JdbcTemplate dùng cùng PostgreSQL DataSource và cùng transaction manager. Không đặt thao tác ghi outbox trong transaction độc lập như REQUIRES_NEW. Nếu hai thao tác dùng hai transaction khác nhau, lỗi dual-write vẫn còn.
+The code assumes `OrderRepository` and `JdbcTemplate` share the same PostgreSQL `DataSource` and transaction manager. Do not place the outbox write in an independent transaction such as `REQUIRES_NEW`. If the two operations use different transactions, the dual-write bug remains.
 
-Việc serialize payload diễn ra trước khi transaction commit. Nếu serialize thất bại, exception runtime làm transaction rollback; đơn hàng không được lưu một mình. Tương tự, nếu insert outbox thất bại, transaction cũng rollback phần ghi đơn hàng.
+Payload serialization happens before the transaction commits. If serialization fails, the runtime exception rolls back the transaction; the order is not persisted alone. Likewise, if the outbox insert fails, the transaction rolls back the order write as well.
 
-Không gọi KafkaTemplate.send() trong service này để phát cùng event. Debezium sẽ đọc outbox từ WAL sau khi transaction nguồn commit. Tránh gửi đồng thời bằng cả CDC và KafkaTemplate vì như vậy tạo hai đường phát và có thể nhân đôi event.
+Do not call `KafkaTemplate.send()` in this service to emit the same event. Debezium will read the outbox from the WAL once the source transaction commits. Avoid publishing via both CDC and `KafkaTemplate` simultaneously, as doing so creates two emission paths and can duplicate events.
 
-## 4. Bật logical replication trên PostgreSQL
+## 4. Enable Logical Replication on PostgreSQL
 
-Debezium PostgreSQL connector sử dụng logical decoding để đọc thay đổi. Trên PostgreSQL, cấu hình máy chủ cần đáp ứng tối thiểu:
+The Debezium PostgreSQL connector uses logical decoding to read changes. On PostgreSQL, server configuration must meet at least:
 
     wal_level = logical
     max_replication_slots = 10
     max_wal_senders = 10
 
-Giá trị thực tế cần dựa trên số connector và tải hệ thống. Thay đổi một số tham số có thể cần restart PostgreSQL. Không áp dụng trực tiếp lên production nếu chưa đánh giá cửa sổ bảo trì và dung lượng WAL.
+Actual values should be sized based on the number of connectors and system load. Changing some parameters may require restarting PostgreSQL. Do not apply directly to production without evaluating maintenance windows and WAL storage capacity.
 
-Tạo user riêng cho connector, cấp quyền kết nối, đọc bảng và quyền replication theo phiên bản PostgreSQL:
+Create a dedicated user for the connector, granting connection, table read, and replication privileges according to your PostgreSQL version:
 
     CREATE ROLE debezium LOGIN REPLICATION PASSWORD 'use-a-secret-store';
     GRANT CONNECT ON DATABASE orders TO debezium;
     GRANT USAGE ON SCHEMA public TO debezium;
     GRANT SELECT ON TABLE public.outbox_events TO debezium;
 
-Debezium cũng cần quyền tạo hoặc sử dụng publication và replication slot. Cách cấp quyền cụ thể phụ thuộc phiên bản PostgreSQL, cấu hình publication và cách vận hành connector. Trong môi trường production, ưu tiên tạo publication/slot theo quy trình quản trị có kiểm soát thay vì cấp quyền superuser cho connector.
+Debezium also needs permissions to create or use a publication and replication slot. Exact privilege requirements depend on the PostgreSQL version, publication configuration, and how the connector is operated. In production environments, prefer creating publications/slots via controlled administrative procedures rather than granting superuser privileges to the connector.
 
-Nếu connector được phép tự tạo publication, cấu hình publication theo danh sách bảng được capture. Nếu tự tạo publication, bảo đảm bảng outbox nằm trong publication đó. Tên slot và publication phải duy nhất trong cluster và không được dùng chung cho hai connector độc lập.
+If the connector is allowed to auto-create publications, configure the publication to cover only the captured table list. If creating the publication manually, ensure the outbox table is included in that publication. Slot and publication names must be unique within the cluster and must not be shared across two independent connectors.
 
-## 5. Cấu hình Debezium PostgreSQL Connector
+## 5. Configure the Debezium PostgreSQL Connector
 
-Trước khi tạo connector, xác nhận plugin Debezium và Outbox Event Router SMT đã có trên mọi Kafka Connect worker. Một worker thiếu plugin có thể làm task không khởi động dù REST API đã nhận cấu hình.
+Before creating the connector, verify that the Debezium plugin and Outbox Event Router SMT are installed on every Kafka Connect worker. One worker missing the plugin can prevent tasks from starting even though the REST API accepted the configuration.
 
-Ví dụ cấu hình connector:
+Example connector configuration:
 
     {
       "name": "orders-outbox-connector",
@@ -229,37 +229,37 @@ Ví dụ cấu hình connector:
       }
     }
 
-Các điểm cần hiểu:
+Key points to understand:
 
-- database.hostname, database.port, database.user, database.password và database.dbname xác định database nguồn. Không lưu mật khẩu thật trong file cấu hình được commit vào Git.
-- topic.prefix là định danh connector trong các topic CDC nội bộ của Debezium. Event Router định tuyến event outbox theo aggregatetype.
-- plugin.name=pgoutput sử dụng logical decoding tích hợp của PostgreSQL.
-- slot.name và publication.name xác định tài nguyên logical replication.
-- table.include.list giới hạn bảng được capture trong bài thực hành.
-- transforms.outbox.* cấu hình Outbox Event Router: lấy id làm event id, aggregateid làm Kafka key, type làm event type và payload làm value.
-- table.expand.json.payload=true yêu cầu SMT mở rộng JSON payload để consumer nhận nội dung JSON theo dạng dữ liệu, thay vì coi payload như chuỗi JSON lồng bên trong.
+- `database.hostname`, `database.port`, `database.user`, `database.password`, and `database.dbname` identify the source database. Never store real passwords in configuration files committed to Git.
+- `topic.prefix` identifies the connector in Debezium's internal CDC topics. The Event Router routes outbox events by `aggregatetype`.
+- `plugin.name=pgoutput` uses PostgreSQL's built-in logical decoding.
+- `slot.name` and `publication.name` identify the logical replication resources.
+- `table.include.list` restricts captured tables in this lab.
+- `transforms.outbox.*` configures the Outbox Event Router: taking `id` as the event ID, `aggregateid` as the Kafka key, `type` as the event type, and `payload` as the value.
+- `table.expand.json.payload=true` tells the SMT to expand the JSON payload so consumers receive structured JSON content rather than an escaped JSON string nested inside.
 
-Với cấu hình trên, hàng outbox có aggregatetype là orders được định tuyến đến topic orders.events. Giá trị aggregateid được dùng làm key. Hãy tạo topic trước trong môi trường cần kiểm soát cấu hình; không phụ thuộc vào auto topic creation ở production.
+With this configuration, outbox rows with `aggregatetype` equal to `orders` are routed to the `orders.events` topic, and `aggregateid` becomes the key. Pre-create topics in environments where configuration control matters; do not rely on auto topic creation in production.
 
-Thuộc tính publication.autocreate.mode có thể khác hoặc không có ở các phiên bản Debezium cũ. Nếu dùng phiên bản không hỗ trợ, tạo publication theo hướng dẫn của connector rồi đặt chế độ tự tạo phù hợp. Kiểm tra chính xác tên thuộc tính của phiên bản connector đang chạy.
+The `publication.autocreate.mode` property may differ or be unavailable in older Debezium versions. If using an unsupported version, create the publication per the connector's instructions and set the appropriate auto-create mode. Verify the exact property names for your running connector version.
 
-Đăng ký connector qua Kafka Connect REST API:
+Register the connector via the Kafka Connect REST API:
 
     curl -X POST http://localhost:8083/connectors \
       -H "Content-Type: application/json" \
       --data @orders-outbox-connector.json
 
-Kiểm tra trạng thái:
+Check status:
 
     curl http://localhost:8083/connectors/orders-outbox-connector/status
 
-Connector và task cần ở trạng thái RUNNING. Nếu task FAILED, xem trace trong response và log của Connect worker; lỗi thường gặp gồm thiếu plugin, quyền publication/slot, sai thông tin kết nối, không truy cập được database hoặc cấu hình SMT không hợp lệ.
+Both connector and task should be in `RUNNING` state. If the task is `FAILED`, check the stack trace in the response and the Connect worker logs; common causes include missing plugins, publication/slot permissions, incorrect connection details, unreachable database, or invalid SMT configuration.
 
-Khi connector chạy lần đầu, chế độ snapshot có thể đọc dữ liệu đang có trong bảng được capture. Bài lab nên bắt đầu với outbox table rỗng hoặc có kế hoạch rõ ràng cho các hàng cũ; nếu không, event lịch sử có thể được phát lại trong quá trình khởi tạo connector.
+When the connector starts for the first time, snapshot mode may read existing rows in the captured table. Start the lab with an empty outbox table or have a clear plan for existing rows; otherwise, historical events may be emitted during connector initialization.
 
-## 6. Tạo topic và kiểm tra key/order
+## 6. Create the Topic and Verify Key/Ordering
 
-Tạo topic đích với số partition phù hợp và replication factor theo môi trường:
+Create the target topic with an appropriate partition count and replication factor for your environment:
 
     kafka-topics.sh \
       --bootstrap-server localhost:9092 \
@@ -268,15 +268,15 @@ Tạo topic đích với số partition phù hợp và replication factor theo m
       --partitions 6 \
       --replication-factor 1
 
-Replication factor 1 chỉ phù hợp với broker đơn trong lab cục bộ. Trong môi trường nhiều broker, chọn replication factor và min.insync.replicas theo yêu cầu độ bền dữ liệu.
+Replication factor 1 is only suitable for a single broker in a local lab. In multi-broker environments, choose replication factor and `min.insync.replicas` according to data durability requirements.
 
-Event Router dùng aggregateid làm key. Vì vậy, mọi event có cùng order id được đưa vào cùng partition khi số partition và quy tắc partitioning không đổi. Kafka bảo đảm thứ tự trong partition, không có thứ tự tổng thể giữa sáu partition.
+The Event Router uses `aggregateid` as the key. Thus, all events sharing the same order ID go to the same partition as long as partition count and partitioning rules do not change. Kafka guarantees ordering within a partition, with no global order across the six partitions.
 
-Nếu tăng số partition của topic, phép ánh xạ key sang partition có thể thay đổi. Event cũ và mới của cùng order có thể đi vào partition khác nhau sau thay đổi đó. Nếu thứ tự xuyên suốt theo aggregate là yêu cầu bắt buộc, phải có kế hoạch thay đổi partition và kiểm thử trước khi áp dụng.
+If you increase the topic's partition count, key-to-partition mapping may change. Old and new events for the same order may land in different partitions afterward. If end-to-end ordering per aggregate is mandatory, plan partition changes and test thoroughly before applying.
 
-## 7. Consumer Spring Kafka có idempotency
+## 7. Idempotent Spring Kafka Consumer
 
-Consumer ghi projection vào database đích. Tạo bảng lưu event đã xử lý và bảng projection:
+The consumer writes projections to the target database. Create a table for processed events and a projection table:
 
     CREATE TABLE processed_events (
         event_id UUID PRIMARY KEY,
@@ -292,7 +292,7 @@ Consumer ghi projection vào database đích. Tạo bảng lưu event đã xử 
         updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
     );
 
-Consumer DTO có thể dùng cùng cấu trúc payload:
+The consumer DTO can share the same payload structure:
 
     public record OrderCreated(
             UUID eventId,
@@ -303,7 +303,7 @@ Consumer DTO có thể dùng cùng cấu trúc payload:
             Instant occurredAt) {
     }
 
-Service xử lý một lần theo event id:
+Service processing once per event ID:
 
     @Service
     public class OrderProjectionService {
@@ -346,9 +346,9 @@ Service xử lý một lần theo event id:
         }
     }
 
-Việc insert vào processed_events và cập nhật order_projection nằm trong cùng transaction database. Nếu cập nhật projection thất bại, insert event id cũng rollback. Khi event được giao lại, consumer có thể thử lại từ đầu. Nếu transaction đã commit nhưng Kafka offset chưa commit, lần giao lại sẽ gặp event id đã tồn tại và không lặp tác dụng phụ.
+Inserting into `processed_events` and updating `order_projection` happen inside the same database transaction. If the projection update fails, the `event_id` insert also rolls back. When the event is redelivered, the consumer can retry from scratch. If the transaction committed while the Kafka offset remained uncommitted, redelivery finds the existing `event_id` and skips duplicating the side effect.
 
-Listener gọi service:
+The listener invokes the service:
 
     @KafkaListener(
             topics = "orders.events",
@@ -357,7 +357,7 @@ Listener gọi service:
         orderProjectionService.applyOnce(event);
     }
 
-Cấu hình JSON deserializer cần trỏ về DTO đã kiểm soát. Ví dụ với Spring Boot:
+The JSON deserializer must be configured to target the controlled DTO. Example in Spring Boot:
 
     spring:
       kafka:
@@ -370,26 +370,26 @@ Cấu hình JSON deserializer cần trỏ về DTO đã kiểm soát. Ví dụ v
             spring.json.trusted.packages: com.example.events
             spring.json.use.type.headers: false
 
-Đảm bảo Jackson có module Java Time nếu DTO chứa Instant. Chỉ tin cậy package event cần thiết; không mở trusted packages cho mọi kiểu class. Chọn acknowledgment mode và error handler để offset chỉ được commit sau khi listener/service xử lý thành công theo chính sách ứng dụng. Không bật auto commit theo thời gian cho luồng cần kiểm soát chính xác thời điểm xác nhận.
+Ensure Jackson has the Java Time module registered if the DTO contains `Instant`. Trust only the required event packages; never open trusted packages to all classes. Select an acknowledgment mode and error handler so offsets are committed only after the listener/service succeeds per application policy. Do not enable time-based auto commit for flows requiring exact control over acknowledgment timing.
 
-Khử trùng ở database consumer chỉ bảo vệ các tác dụng phụ nằm trong cùng transaction database đó. Nếu consumer gọi API thanh toán hoặc gửi email, thao tác bên ngoài không rollback cùng database. Khi cần chống lặp cho hệ thống ngoài, truyền event id làm idempotency key tới dịch vụ đích hoặc ghi tiếp một outbox ở consumer để phát lệnh ra ngoài theo quy trình bền vững.
+Deduplication in the consumer database only protects side effects within that same database transaction. If the consumer calls a payment API or sends an email, those external calls do not roll back with the database. When deduplication is needed for external systems, pass `eventId` as an idempotency key to the target service or write a downstream outbox on the consumer side to dispatch external commands reliably.
 
-## 8. Chạy bài thực hành
+## 8. Run the Lab
 
-Thực hiện theo thứ tự:
+Execute in order:
 
-1. Khởi chạy PostgreSQL, Kafka broker và Kafka Connect; xác nhận connector plugin có trên worker.
-2. Bật logical replication và tạo database user, publication/slot theo cấu hình lab.
-3. Tạo bảng orders và outbox_events; tạo topic orders.events.
-4. Khởi động Order Service và đăng ký Debezium connector.
-5. Kiểm tra connector/task ở trạng thái RUNNING.
-6. Khởi động consumer projection và xác nhận database đích đã có bảng processed_events, order_projection.
-7. Gọi API tạo một đơn hàng.
-8. Kiểm tra database nguồn có một hàng orders và một hàng outbox_events với cùng order id trong payload.
-9. Đọc topic orders.events; xác nhận event có event id, order id và key tương ứng.
-10. Kiểm tra database consumer có một event id và một projection cho đơn hàng đó.
+1. Start PostgreSQL, the Kafka broker, and Kafka Connect; confirm the connector plugin is present on workers.
+2. Enable logical replication and create the database user and publication/slot according to lab configuration.
+3. Create the `orders` and `outbox_events` tables; create the `orders.events` topic.
+4. Start the Order Service and register the Debezium connector.
+5. Verify the connector and task are in `RUNNING` state.
+6. Start the projection consumer and verify the target database has `processed_events` and `order_projection` tables.
+7. Call the API to create an order.
+8. Verify the source database has one `orders` row and one `outbox_events` row with the same order ID in its payload.
+9. Read the `orders.events` topic; confirm the event carries the matching event ID, order ID, and key.
+10. Verify the consumer database has one `processed_events` entry and one projection row for that order.
 
-Có thể đọc topic bằng console consumer để quan sát key và value:
+You can read the topic with the console consumer to inspect keys and values:
 
     kafka-console-consumer.sh \
       --bootstrap-server localhost:9092 \
@@ -398,70 +398,70 @@ Có thể đọc topic bằng console consumer để quan sát key và value:
       --property print.key=true \
       --property key.separator=" : "
 
-Nếu topic đã có dữ liệu từ các lần chạy trước, dùng group id mới hoặc giới hạn phép đọc để không nhầm dữ liệu cũ với event vừa tạo. Trong môi trường dùng dữ liệu thật, không dùng from-beginning tùy tiện vì có thể in ra payload nhạy cảm.
+If the topic already contains data from previous runs, use a new group ID or limit consumption so old records are not confused with newly generated events. In environments with real data, avoid running `--from-beginning` casually because it can print sensitive payloads.
 
-## 9. Kịch bản kiểm thử bắt buộc
+## 9. Mandatory Test Scenarios
 
-| Kịch bản | Cách thực hiện | Kết quả mong đợi |
+| Scenario | How to execute | Expected outcome |
 |---|---|---|
-| Commit thành công | Tạo một đơn hàng bình thường | Cả orders và outbox_events có dữ liệu; Kafka nhận một event logic |
-| Rollback nguồn | Gây exception runtime sau khi lưu order và trước khi transaction commit | Cả order và outbox row đều không tồn tại; không có event được phát từ transaction đó |
-| Event trùng | Gửi lại cùng payload với cùng eventId | processed_events chỉ có một hàng cho event id; projection không bị áp dụng lặp |
-| Hai event cùng aggregate | Tạo hai event tuần tự cho cùng order id | Cùng Kafka key và cùng partition; offset tăng theo thứ tự broker ghi |
-| Hai aggregate khác nhau | Tạo event cho hai order id | Có thể ở cùng hoặc khác partition; không yêu cầu thứ tự toàn cục |
-| Connector restart | Tạm dừng connector, tạo event rồi khởi động lại connector | Event được chuyển tiếp sau khi connector phục hồi; consumer chịu được khả năng giao lại |
-| Consumer restart sau DB commit | Cho service commit database rồi dừng consumer trước khi offset được xác nhận | Kafka có thể giao lại event; idempotency ngăn cập nhật trùng |
-| Schema/payload lỗi | Đưa một event sai cấu trúc vào topic thử nghiệm | Consumer báo lỗi có ngữ cảnh; record được retry hoặc cách ly theo error policy |
+| Successful commit | Create an order normally | Both `orders` and `outbox_events` have rows; Kafka receives one logical event |
+| Source rollback | Throw a runtime exception after saving the order and before transaction commit | Neither `orders` nor `outbox_events` has rows; no event is emitted from that transaction |
+| Duplicate event | Resend the same payload with the same `eventId` | `processed_events` has only one row for that event ID; projection is not re-applied |
+| Two events on same aggregate | Create two sequential events for the same order ID | Same Kafka key and same partition; offsets increase in broker write order |
+| Two different aggregates | Create events for two order IDs | May land on the same or different partitions; no global ordering required |
+| Connector restart | Pause connector, create event, then restart connector | Event is forwarded once connector recovers; consumer tolerates possible redelivery |
+| Consumer restart after DB commit | Let service commit database, then stop consumer before offset is acknowledged | Kafka may redeliver the event; idempotency prevents duplicate updates |
+| Malformed schema/payload | Inject a malformed event into a test topic | Consumer logs contextual error; record is retried or quarantined per error policy |
 
-Với bài rollback, tạo một nhánh test hoặc endpoint chỉ dùng trong môi trường lab để cố ý ném exception runtime sau khi ghi outbox. Không tạo endpoint gây lỗi này trong production.
+For the rollback test, create a lab-only test branch or endpoint to intentionally throw a runtime exception after writing the outbox. Never expose such a fault-injection endpoint in production.
 
-Để xác minh event trùng, có thể phát lại cùng event id vào topic thử nghiệm hoặc gọi handler hai lần bằng cùng DTO. Kết quả phải thể hiện một bản ghi processed_events và một tác dụng phụ nghiệp vụ. Không tạo event id mới cho lần retry của cùng một event logic.
+To verify duplicate handling, republish the same event ID to a test topic or invoke the handler twice with the same DTO. The outcome must show one `processed_events` row and one business side effect. Never generate a new event ID when retrying the same logical event.
 
-## 10. Vận hành, retention và phục hồi
+## 10. Operations, Retention, and Recovery
 
-### Theo dõi connector và WAL
+### Monitoring the Connector and WAL
 
-Theo dõi connector/task state, lỗi task, thời gian xử lý, lượng WAL giữ lại bởi replication slot và dung lượng database. Nếu connector dừng lâu, replication slot có thể giữ WAL chưa được xác nhận, làm đĩa PostgreSQL tăng nhanh. Cần cảnh báo slot lag và có quy trình xử lý connector bị mất khả năng phục hồi; xóa slot đang hoạt động hoặc reset offset một cách tùy tiện có thể làm mất khả năng tiếp tục CDC đúng điểm.
+Monitor connector/task state, task errors, processing duration, WAL retained by the replication slot, and database disk usage. If the connector stays stopped for a long time, the replication slot can retain unacknowledged WAL and fill PostgreSQL disk quickly. Set alerts on slot lag and have a runbook for unrecoverable connectors; arbitrarily deleting active slots or resetting offsets can break CDC resumption at the exact position.
 
-### Dọn outbox
+### Cleaning Up the Outbox
 
-Outbox table sẽ tăng theo số event. Thiết kế retention và cleanup dựa trên thời gian lưu cần thiết, tiến độ connector, khả năng snapshot lại và yêu cầu điều tra. Không xóa ngay sau khi insert chỉ vì đã thấy event trên Kafka trong một lần quan sát. Một quy trình cleanup an toàn cần biết connector đã đọc đến đâu và có cách khôi phục nếu connector phải snapshot hoặc tái tạo slot.
+The outbox table grows with event volume. Design retention and cleanup based on required retention duration, connector progress, re-snapshot needs, and investigation requirements. Never delete immediately upon insert just because you saw the event on Kafka once. A safe cleanup process needs to know how far the connector has read and have a recovery plan if the connector must re-snapshot or recreate its slot.
 
-Có thể phân vùng bảng theo thời gian hoặc dùng job xóa theo lô khi quy mô lớn. Dọn dữ liệu theo lô nhỏ để tránh transaction dài và bloat. Giữ event id và metadata cần thiết ở hệ thống đích để vẫn điều tra được sau khi outbox đã được dọn.
+At large scale, you can partition the table by time or use a batched deletion job. Clean up in small batches to avoid long transactions and table bloat. Retain event IDs and necessary metadata in downstream systems so investigations remain possible after outbox cleanup.
 
-### Retention của Kafka và replay
+### Kafka Retention and Replay
 
-Retention của topic phải đủ dài cho thời gian consumer gián đoạn và cửa sổ replay. Nếu consumer bị dừng lâu hơn retention, Kafka có thể xóa event trước khi consumer đọc. DLT và outbox không thay thế kế hoạch backup/retention cho dữ liệu nghiệp vụ.
+Topic retention must be long enough to cover consumer outages and replay windows. If a consumer is down longer than retention, Kafka may delete events before the consumer reads them. Neither a DLT nor an outbox replaces backup/retention planning for business data.
 
-Khi replay, giữ nguyên event id để consumer nhận ra cùng một event. Nếu muốn áp dụng một thay đổi nghiệp vụ mới, tạo một event mới với id mới và quan hệ nguồn gốc rõ ràng; không sửa event cũ rồi phát lại dưới cùng định danh.
+When replaying, keep the original event ID so consumers recognize the same event. If you need to apply a new business change, emit a new event with a new ID and clear provenance; never mutate an old event and replay it under the same identifier.
 
-## 11. Lỗi thường gặp và cách chẩn đoán
+## 11. Common Errors and Diagnostics
 
-| Triệu chứng | Nguyên nhân có thể | Kiểm tra |
+| Symptom | Possible cause | What to check |
 |---|---|---|
-| Connector task FAILED ngay khi khởi động | Thiếu plugin, sai config hoặc không kết nối được PostgreSQL | Connect worker log, connector status và REST config |
-| Không thấy event trên topic | Table không nằm trong publication/include list, transaction chưa commit hoặc SMT route sai | Kiểm tra outbox row, publication, slot, connector task và topic đích |
-| Topic sai tên | aggregatetype hoặc route replacement không đúng | Đối chiếu giá trị aggregatetype với cấu hình route |
-| Key Kafka rỗng | Sai tên cột aggregate id hoặc mapping key của SMT | Kiểm tra table.field.event.key và dữ liệu aggregateid |
-| Consumer deserialize lỗi | Payload không được mở rộng thành JSON hoặc DTO không khớp | Kiểm tra table.expand.json.payload, byte/value và JSON deserializer |
-| Event bị xử lý hai lần | Connector phát lại hoặc consumer commit offset sau DB commit thất bại | Kiểm tra event id và processed_events |
-| Outbox table tăng nhanh | Không có cleanup hoặc connector lag | Theo dõi slot lag, WAL và chính sách retention |
-| PostgreSQL hết dung lượng | Replication slot giữ WAL quá lâu | Khôi phục connector/slot theo runbook và giải phóng dung lượng an toàn |
-| Thứ tự theo order bị sai | Key không ổn định, consumer xử lý song song hoặc tăng số partition | Kiểm tra key, partition, concurrency và cách thay đổi partition |
+| Connector task `FAILED` right at startup | Missing plugin, wrong config, or cannot connect to PostgreSQL | Connect worker logs, connector status, and REST config |
+| Events do not appear on topic | Table missing from publication/include list, uncommitted transaction, or wrong SMT routing | Check outbox row, publication, slot, connector task, and target topic |
+| Wrong topic name | Wrong `aggregatetype` or route replacement | Compare `aggregatetype` values against route configuration |
+| Empty Kafka key | Wrong aggregate ID column name or SMT key mapping | Check `table.field.event.key` and `aggregateid` data |
+| Consumer deserialization error | Payload not expanded to JSON or DTO mismatch | Check `table.expand.json.payload`, raw bytes/value, and JSON deserializer |
+| Event processed twice | Connector redelivery or consumer committed offset after DB commit failure | Check event ID and `processed_events` |
+| Outbox table grows rapidly | Missing cleanup or connector lag | Monitor slot lag, WAL, and retention policy |
+| PostgreSQL runs out of disk space | Replication slot retaining WAL too long | Recover connector/slot per runbook and safely reclaim space |
+| Per-order ordering violated | Unstable key, parallel consumer processing, or increased partition count | Check key, partition, concurrency, and partition change history |
 
-Không xóa replication slot, publication hoặc connector offset chỉ để làm trạng thái chuyển sang RUNNING. Trước khi reset, cần xác định điểm WAL đã xử lý, dữ liệu còn trong outbox và chiến lược snapshot/replay; reset sai có thể bỏ sót hoặc phát lại lượng lớn event.
+Never delete a replication slot, publication, or connector offset just to turn status back to `RUNNING`. Before resetting, determine the processed WAL position, remaining outbox rows, and snapshot/replay strategy; resetting improperly can skip or replay large volumes of events.
 
-## 12. Tiêu chí hoàn thành
+## 12. Completion Criteria
 
-- [ ] Ghi order và outbox event trong cùng một transaction database.
-- [ ] Kiểm chứng rollback không để lại order hoặc outbox row.
-- [ ] PostgreSQL logical replication và Debezium connector hoạt động.
-- [ ] Outbox Event Router định tuyến theo aggregate type.
-- [ ] Kafka key lấy từ aggregate id.
-- [ ] Consumer xử lý event trong transaction database đích.
-- [ ] Bảng processed_events ngăn cùng event id tạo tác dụng phụ hai lần.
-- [ ] Test duplicate delivery và consumer restart đều cho kết quả đúng.
-- [ ] Kiểm tra ordering trong cùng partition và hiểu giới hạn khi tăng partition.
-- [ ] Có kế hoạch giám sát connector, replication slot, WAL, outbox cleanup và Kafka retention.
+- [ ] Order and outbox event written in the same database transaction.
+- [ ] Verified rollback leaves neither an order nor an outbox row.
+- [ ] PostgreSQL logical replication and Debezium connector are operational.
+- [ ] Outbox Event Router routes by aggregate type.
+- [ ] Kafka key is derived from aggregate ID.
+- [ ] Consumer processes events within a target database transaction.
+- [ ] `processed_events` table prevents the same event ID from causing duplicate side effects.
+- [ ] Duplicate delivery and consumer restart tests both produce correct outcomes.
+- [ ] Verified ordering within a partition and understood limitations when increasing partitions.
+- [ ] Established monitoring plan for connector, replication slot, WAL, outbox cleanup, and Kafka retention.
 
-Kết quả của bài thực hành là một pipeline CDC có thể phục hồi: database nguồn lưu trạng thái nghiệp vụ và ý định phát event một cách nguyên tử; Debezium chuyển event sang Kafka; consumer khử trùng trước khi cập nhật trạng thái đích. Khi vận hành đúng, hệ thống có thể chịu được restart và giao lại bản tin mà không phụ thuộc vào một lần gửi duy nhất.
+The outcome of this lab is a resilient CDC pipeline: the source database atomically records business state and emission intent; Debezium streams events to Kafka; the consumer deduplicates before updating target state. Operated properly, the system tolerates restarts and message redeliveries without depending on single-delivery assumptions.

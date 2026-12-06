@@ -1,25 +1,25 @@
-# Điều kiện cho thuộc tính lồng nhau có thể null
+# Conditions for Nullable Nested Properties
 
-Trong MYBATIS, ứng dụng chủ động viết SQL và khai báo cách ánh xạ tham số, kết quả về Java. Đầu vào của một truy vấn thường là một cấu trúc có nhiều tầng: bộ lọc đơn hàng chứa khách hàng, khách hàng chứa bộ lọc địa chỉ, hoặc một đối tượng khoảng thời gian chứa hai mốc. Mỗi tầng có thể chưa được cung cấp và mang giá trị `null`.
+In MYBATIS, the application deliberately writes SQL and declares how parameters and results map to Java. A query's input is often a multi-layered structure: an order filter containing a buyer, the buyer containing an address filter, or a time-range object containing two bounds. Any layer may be omitted and hold `null`.
 
-Bài học thuộc chương **SQL động**, tập trung vào cách viết điều kiện cho các đường dẫn thuộc tính như `filter.buyer.address.city`. Mục tiêu là tạo đúng SQL cho từng trạng thái đầu vào, giữ ý nghĩa của bộ lọc tùy chọn và không để việc thiếu dữ liệu bắt buộc biến thành một truy vấn rộng ngoài dự kiến.
+This lesson belongs to the **Dynamic SQL** chapter, focusing on writing conditions for property paths like `filter.buyer.address.city`. The goal is to generate accurate SQL for each input state, preserve optional filter semantics, and avoid letting missing mandatory data turn into an unexpectedly broad query.
 
-Nội dung kết nối Mapper, tham số có tên, ánh xạ kết quả và kiểm thử trong ứng dụng Java hoặc Spring Boot. Các cấu trúc lồng nhau ở đây thuộc **đầu vào truy vấn**; chúng không tự tạo `association` hay `collection` ở kết quả.
+The content connects Mappers, named parameters, result mapping, and testing in Java or Spring Boot applications. The nested structures here belong to **query input**; they do not automatically create `association` or `collection` mappings on the output.
 
-## 1. Mục tiêu
+## 1. Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Kiểm tra các đối tượng trung gian trước khi đọc thuộc tính sâu hơn.
-- Dùng tính ngắn mạch của biểu thức OGNL trong `test`.
-- Giữ đường dẫn giữa `test`, `#{...}` và `@Param` nhất quán.
-- Phân biệt đối tượng vắng mặt, đối tượng rỗng và giá trị SQL `NULL`.
-- Tách bộ lọc tùy chọn khỏi điều kiện bắt buộc.
-- Chọn mô hình đầu vào và ca kiểm thử bao phủ các tầng có thể null.
+- Check intermediate objects before reading deeper properties.
+- Use short-circuiting of OGNL expressions inside `test`.
+- Keep paths consistent across `test`, `#{...}`, and `@Param`.
+- Distinguish an absent object, an empty object, and an SQL `NULL` value.
+- Separate optional filters from mandatory conditions.
+- Choose input models and test cases covering all nullable layers.
 
-## 2. Đường dẫn lồng nhau có nhiều điểm có thể vắng mặt
+## 2. Nested Paths Have Multiple Points That May Be Absent
 
-Xét cấu trúc:
+Consider the structure:
 
 ```text
 filter
@@ -32,25 +32,25 @@ filter
         toExclusive
 ```
 
-Để đọc `filter.buyer.address.city`, có các trạng thái khác nhau:
+To read `filter.buyer.address.city`, different states can occur:
 
-| Trạng thái | Có thể đọc gì một cách có chủ đích? |
+| State | What Can Be Deliberately Read? |
 | --- | --- |
-| `filter == null` | Chưa có bộ lọc |
-| `filter.buyer == null` | Có filter nhưng chưa có nhóm khách hàng |
-| `filter.buyer.address == null` | Có nhóm khách hàng nhưng chưa có nhóm địa chỉ |
-| `city == null` | Có các đối tượng trung gian nhưng chưa có bộ lọc thành phố |
-| `city` là chuỗi có dữ liệu | Có thể thêm điều kiện thành phố theo hợp đồng |
+| `filter == null` | No filter provided |
+| `filter.buyer == null` | Filter present, but no buyer group |
+| `filter.buyer.address == null` | Buyer group present, but no address group |
+| `city == null` | Intermediate objects present, but no city filter |
+| `city` is a non-empty string | City condition can be added per contract |
 
-Một test chỉ nhìn thuộc tính cuối:
+A test that only inspects the leaf property:
 
 ```xml
 <if test="filter.buyer.address.city != null">
 ```
 
-không thể hiện đầy đủ các điểm có thể null trên đường đi. Không nên dựa vào một giả định rằng mọi cơ chế truy cập thuộc tính sẽ luôn tự lan truyền null theo cùng cách.
+does not account for all points along the path that could be null. Do not rely on an assumption that every property-access mechanism automatically propagates null in the same way.
 
-Cách rõ ràng:
+Clear approach:
 
 ```xml
 <if test="filter != null
@@ -61,47 +61,47 @@ Cách rõ ràng:
 </if>
 ```
 
-Đọc từ ngoài vào trong: có filter, có buyer, có address, rồi mới xét city.
+Read from outer to inner: `filter` exists, `buyer` exists, `address` exists, and only then check `city`.
 
-## 3. Ngắn mạch trong test khác với thứ tự lọc hàng SQL
+## 3. Short-Circuiting in test Differs from SQL Row-Filtering Order
 
-Biểu thức `test` dùng OGNL để đánh giá tham số Java. Với phép `and`, khi vế trái sai thì phần bên phải không cần được đánh giá để kết luận toàn biểu thức sai.
+`test` expressions use OGNL to evaluate Java parameters. With `and`, when the left operand is false, the right operand does not need to be evaluated to conclude the whole expression is false.
 
-Ví dụ:
+Example:
 
 ```text
 filter != null and filter.buyer != null
 ```
 
-Nếu `filter` null, biểu thức dừng ở kiểm tra đầu tiên. Vì vậy, thứ tự các guard có ý nghĩa:
+If `filter` is null, evaluation stops at the first check. Therefore, guard order matters:
 
 ```xml
-<!-- Guard ở trước truy cập phụ thuộc vào nó -->
+<!-- Guard precedes the access that depends on it -->
 <if test="filter != null and filter.buyer != null">
     ...
 </if>
 ```
 
-Không đảo thành đọc `filter.buyer` trước rồi mới kiểm tra `filter != null` phía sau.
+Do not invert this to read `filter.buyer` first and check `filter != null` afterward.
 
-Cũng không thay `and` bằng `or` trong một chuỗi bảo vệ null. Biểu thức `filter != null or filter.buyer != null` không mô tả điều kiện rằng cả đối tượng ngoài lẫn đối tượng con đều phải hiện diện.
+Nor should you replace `and` with `or` in a null-guard chain. The expression `filter != null or filter.buyer != null` does not express that both the outer object and child object must be present.
 
-Đây là việc tạo SQL từ tham số, trước khi JDBC thực thi statement. Nó khác với giả định thứ tự đánh giá các biểu thức `AND` ở cơ sở dữ liệu. Không suy ra rằng thứ tự văn bản của điều kiện SQL là một cơ chế ngắn mạch có thể dùng giống hệt để bảo vệ mọi phép tính trong truy vấn.
+This happens during SQL generation from parameters, before JDBC executes the statement. It differs from assuming evaluation order of `AND` expressions in a database. Do not infer that textual order of SQL conditions is a short-circuit mechanism usable identically to guard arbitrary calculations inside a query.
 
-## 4. Mô hình đầu vào cho ví dụ tìm đơn hàng
+## 4. Input Model for the Order Search Example
 
-Hợp đồng của ví dụ:
+Example contract:
 
 ```text
-tenantId bắt buộc.
-filter null nghĩa là không thêm bộ lọc tùy chọn.
-Mỗi nhóm con null nghĩa là không lọc theo nhóm đó.
-Thuộc tính cuối null nghĩa là không dùng điều kiện đó.
-Chuỗi rỗng/khoảng trắng được chuẩn hóa hoặc xử lý trước Mapper.
-Khoảng thời gian dùng đầu bao gồm, cuối không bao gồm.
+tenantId is mandatory.
+null filter means no optional filters added.
+Any null sub-group means do not filter by that group.
+Any null leaf property means do not apply that condition.
+Empty/whitespace strings are normalized or handled before the Mapper.
+Time range uses inclusive start and exclusive end.
 ```
 
-### 4.1. Bộ lọc địa chỉ
+### 4.1. Address Filter
 
 ```java
 package com.example.order;
@@ -119,7 +119,7 @@ public class AddressFilter {
 }
 ```
 
-### 4.2. Bộ lọc khách hàng
+### 4.2. Buyer Filter
 
 ```java
 package com.example.order;
@@ -146,7 +146,7 @@ public class BuyerFilter {
 }
 ```
 
-### 4.3. Khoảng thời gian
+### 4.3. Time Range
 
 ```java
 package com.example.order;
@@ -175,7 +175,7 @@ public class CreatedRange {
 }
 ```
 
-### 4.4. Bộ lọc ngoài cùng
+### 4.4. Outermost Filter
 
 ```java
 package com.example.order;
@@ -202,11 +202,11 @@ public class OrderSearchFilter {
 }
 ```
 
-Các lớp không tự khởi tạo mọi đối tượng con. Điều này giữ rõ trạng thái một nhóm chưa được cung cấp. Có thể chọn chính sách khởi tạo khác, nhưng test và validation phải thống nhất với mô hình đó.
+The classes do not pre-instantiate all child objects. That keeps the "group not supplied" state clear. A different initialization policy can be chosen, provided tests and validation remain consistent with that model.
 
-## 5. Schema và Mapper cho ví dụ hoàn chỉnh
+## 5. Schema and Mapper for the Complete Example
 
-### 5.1. Schema minh họa
+### 5.1. Illustrative Schema
 
 ```sql
 CREATE TABLE postal_address (
@@ -231,9 +231,9 @@ CREATE TABLE purchase_order (
 );
 ```
 
-Đây là schema rút gọn để tập trung vào đường dẫn bộ lọc. Nếu khách hàng/địa chỉ cũng được phân vùng theo tenant, cần đưa phạm vi đó vào schema, quan hệ và điều kiện join theo thiết kế ứng dụng; không chỉ dựa vào các id từ đầu vào.
+This is a trimmed schema to focus on filter paths. If buyers/addresses are also tenant-partitioned, bring that scope into the schema, relationships, and join conditions per application design rather than relying solely on input IDs.
 
-### 5.2. DTO kết quả phẳng
+### 5.2. Flat Result DTO
 
 ```java
 package com.example.order;
@@ -260,9 +260,9 @@ public class OrderSummary {
 }
 ```
 
-Bộ lọc lồng nhau nhưng kết quả vẫn có thể là DTO phẳng. MyBatis không buộc hai cấu trúc phải có cùng hình dạng.
+Filters are nested, yet the result can still be a flat DTO. MyBatis does not force the two structures to share the same shape.
 
-### 5.3. Mapper interface
+### 5.3. Mapper Interface
 
 ```java
 package com.example.order;
@@ -278,7 +278,7 @@ public interface OrderMapper {
 }
 ```
 
-### 5.4. Mapper XML bảo vệ mọi đường dẫn được dùng
+### 5.4. Mapper XML Guarding Every Used Path
 
 ```xml
 <?xml version="1.0" encoding="UTF-8" ?>
@@ -340,13 +340,13 @@ public interface OrderMapper {
 </mapper>
 ```
 
-Các toán tử nhỏ hơn được escape theo cú pháp XML. Khi thực thi, cơ sở dữ liệu nhận toán tử so sánh SQL tương ứng.
+Less-than and greater-than operators are escaped per XML syntax. At execution time, the database receives the corresponding SQL comparison operators.
 
-Kiểu thời gian cần phù hợp với driver, TypeHandler và quy ước của ứng dụng. Ví dụ dùng `TIMESTAMP` và `LocalDateTime`, không mặc nhiên biểu diễn một thời điểm có múi giờ.
+Time types must match the driver, TypeHandler, and application conventions. The example uses `TIMESTAMP` and `LocalDateTime`, not implicitly representing an instant with a time zone.
 
-## 6. Test nào bảo vệ placeholder nào?
+## 6. Which test Protects Which Placeholder?
 
-Mỗi nhánh nên được đọc như một hợp đồng cục bộ:
+Each branch should be read as a local contract:
 
 ```xml
 <if test="filter != null
@@ -356,9 +356,9 @@ Mỗi nhánh nên được đọc như một hợp đồng cục bộ:
 </if>
 ```
 
-Test xác nhận đủ các đối tượng cần thiết để đoạn SQL sử dụng giá trị đó. Khi nhánh bị bỏ, placeholder bên trong không nằm trong SQL động cuối cùng.
+The test verifies all objects needed for the SQL fragment to use that value. When the branch is skipped, the inner placeholder is absent from the final dynamic SQL.
 
-Không dùng guard của một đường dẫn để bảo vệ một đường dẫn khác sâu hơn:
+Do not use a guard for one path to protect another deeper path:
 
 ```xml
 <if test="filter != null and filter.buyer != null">
@@ -366,13 +366,13 @@ Không dùng guard của một đường dẫn để bảo vệ một đường 
 </if>
 ```
 
-Ở đây chưa xác nhận `address` và chưa nói rõ `city` có phải giá trị được cung cấp hay không. Bộ lọc khách hàng tồn tại không đồng nghĩa bộ lọc địa chỉ đã tồn tại.
+Here `address` has not been verified and it is unclear whether `city` was supplied. The existence of a buyer filter does not imply an address filter exists.
 
-Cũng không nên viết một guard rất rộng ngoài cùng rồi dùng các trường con bất kỳ mà không kiểm tra lại từng cấp phụ thuộc.
+Nor should you write one very broad outer guard and then use arbitrary child fields without checking each dependent level.
 
-## 7. Có thể lồng if để giảm lặp đường dẫn
+## 7. Nesting if Can Reduce Path Repetition
 
-Phần khách hàng trong ví dụ có thể viết lại:
+The buyer section in the example can be rewritten:
 
 ```xml
 <if test="filter != null">
@@ -390,37 +390,37 @@ Phần khách hàng trong ví dụ có thể viết lại:
 </if>
 ```
 
-Đây là phương án thay thế cho các nhánh tương ứng, không thêm lặp cả hai cách trong cùng statement.
+This is an alternative to the corresponding branches; do not duplicate both styles in the same statement.
 
-| Cách tổ chức | Điểm thuận lợi | Điều cần giữ |
+| Organization Style | Advantage | What to Watch |
 | --- | --- | --- |
-| Một test gồm chuỗi guard | Mỗi nhánh tự thể hiện đủ điều kiện | Có thể lặp đường dẫn dài |
-| Nhiều if lồng nhau | Chia sẻ guard cho một nhóm | Dễ tăng độ sâu và khó di chuyển nhánh |
+| Single test with guard chain | Each branch is self-contained with full conditions | Long paths can repeat |
+| Nested `if` blocks | Shares guards for a group | Increases nesting depth and makes moving branches error-prone |
 
-Khi di chuyển một `<if>` ra khỏi nhóm ngoài, nó có thể mất những guard trước đó. Hãy đánh giá lại cả đường dẫn thay vì chỉ sao chép test nhỏ bên trong.
+When moving an `<if>` out of an outer group, it can lose prior guards. Re-evaluate the entire path rather than merely copying the small inner test.
 
-Với cấu trúc quá sâu, một bộ lọc phẳng hoặc một bước chuẩn bị dữ liệu có thể dễ bảo trì hơn. Không cần giữ hình dạng JSON gốc đến tận Mapper nếu nó khiến SQL khó đọc.
+For overly deep structures, a flat filter or a data-preparation step may be easier to maintain. There is no need to keep raw JSON shape all the way into the Mapper if it makes SQL hard to read.
 
-## 8. Thử các trạng thái để thấy SQL thay đổi
+## 8. Testing States to Observe SQL Changes
 
-### 8.1. Không có filter
+### 8.1. No Filter
 
 ```java
 mapper.search(7L, null);
 ```
 
-SQL chỉ có điều kiện tenant và thứ tự. Không có nhánh buyer/city/range được thêm.
+SQL has only the tenant condition and ordering. No buyer/city/range branches are added.
 
-### 8.2. Có filter nhưng không có buyer
+### 8.2. Filter Present, No Buyer
 
 ```java
 OrderSearchFilter filter = new OrderSearchFilter();
 mapper.search(7L, filter);
 ```
 
-Theo hợp đồng ví dụ, kết quả có cấu trúc bộ lọc giống trường hợp không có filter. Tuy nhiên, hai trạng thái vẫn có thể được phân biệt ở lớp API nếu nghiệp vụ cần.
+Under the example contract, the filter structure matches the no-filter case. Still, the two states can be distinguished at the API layer if business logic requires it.
 
-### 8.3. Có buyer nhưng chưa có address
+### 8.3. Buyer Present, No Address
 
 ```java
 BuyerFilter buyer = new BuyerFilter();
@@ -432,9 +432,9 @@ filter.setBuyer(buyer);
 mapper.search(7L, filter);
 ```
 
-SQL thêm `AND b.id = ?`, không thêm điều kiện city.
+SQL adds `AND b.id = ?` and omits the city condition.
 
-### 8.4. Có thành phố nhưng không có buyer id
+### 8.4. City Present, No Buyer ID
 
 ```java
 AddressFilter address = new AddressFilter();
@@ -449,27 +449,27 @@ filter.setBuyer(buyer);
 mapper.search(7L, filter);
 ```
 
-SQL thêm `AND a.city = ?`. Không cần buyer id có dữ liệu mới được tìm theo thành phố của khách hàng, vì trong hợp đồng này hai tiêu chí có thể được cung cấp độc lập.
+SQL adds `AND a.city = ?`. Buyer ID does not need to be populated in order to filter by buyer city, because in this contract the two criteria can be supplied independently.
 
-Nếu nghiệp vụ yêu cầu city chỉ hợp lệ khi có buyer id, đó là một quy tắc validation hoặc lựa chọn truy vấn khác cần được công bố. Không đưa thêm một guard phụ thuộc ngoài ý muốn chỉ vì các field nằm trong cùng đối tượng.
+If business logic requires `city` to be valid only when `buyer.id` is present, that is a validation rule or different query option that must be declared explicitly. Do not introduce an unintended dependent guard merely because fields sit in the same object.
 
-## 9. Null trong bộ lọc khác với NULL ở dữ liệu
+## 9. Null in Filter Differs from NULL in Data
 
-Có ba trạng thái dễ nhầm:
+There are three easily confused states:
 
-| Trạng thái | Ý nghĩa trong ví dụ |
+| State | Meaning in Example |
 | --- | --- |
-| `filter.buyer == null` | Không có điều kiện tùy chọn về khách hàng |
-| `filter.buyer.address.city == null`, khi các cấp ngoài tồn tại | Không thêm điều kiện thành phố |
-| Cột `a.city` trong một hàng SQL là NULL | Dữ liệu hoặc quan hệ phía cơ sở dữ liệu không có giá trị thành phố |
+| `filter.buyer == null` | No optional buyer condition |
+| `filter.buyer.address.city == null`, while outer layers exist | Do not add city condition |
+| Column `a.city` in an SQL row is NULL | Database row or relation lacks a city value |
 
-Bỏ điều kiện không có nghĩa chỉ lấy các hàng `IS NULL`. Nếu mục tiêu là “đơn hàng chưa có khách hàng”, cần biểu đạt trực tiếp:
+Omitting a condition does not mean fetching only `IS NULL` rows. If the goal is "orders without a buyer", express it directly:
 
 ```sql
 o.buyer_id IS NULL
 ```
 
-Nếu mục tiêu là “khách hàng có địa chỉ nhưng thành phố chưa được điền”, điều kiện cần phân biệt sự tồn tại của khách hàng/địa chỉ với giá trị city:
+If the goal is "buyer has an address, but city is unfilled", the condition must distinguish existence of the buyer/address from the city value:
 
 ```sql
 b.id IS NOT NULL
@@ -477,27 +477,27 @@ AND a.id IS NOT NULL
 AND a.city IS NULL
 ```
 
-Những yêu cầu này cần các lựa chọn đầu vào rõ ràng, không suy ra từ mọi đường dẫn null.
+These requirements need explicit input options rather than inferring from any null path.
 
-Tương tự, thêm `AND a.city = #{...}` với giá trị null không thay cho `IS NULL`; so sánh bằng với SQL NULL không có cùng ngữ nghĩa.
+Similarly, adding `AND a.city = #{...}` with a null value does not substitute for `IS NULL`; equality comparison against SQL NULL does not share the same semantics.
 
-## 10. JOIN tùy chọn không bảo đảm cha luôn được giữ khi có bộ lọc
+## 10. Optional JOIN Does Not Preserve Parent Rows When Filtered
 
-Truy vấn ví dụ dùng `LEFT JOIN` để khi không có bộ lọc buyer/city, đơn hàng chưa có các quan hệ đó vẫn được giữ.
+The example query uses `LEFT JOIN` so that when no buyer/city filter is applied, orders lacking those relations are still returned.
 
-Khi người dùng yêu cầu `city = 'Da Nang'`, điều kiện trong `WHERE` loại những hàng có `a.city` null. Đây là hành vi đúng cho hợp đồng “chỉ chọn các đơn có thành phố khớp”.
+When the user requests `city = 'Da Nang'`, the condition in `WHERE` filters out rows where `a.city` is null. That is the right behavior for the contract "select only orders with a matching city".
 
-Đừng chuyển mọi điều kiện vào `ON` chỉ để giữ số đơn hàng. Nếu đặt điều kiện city vào `ON` mà không có điều kiện lọc cha tương ứng, các đơn không khớp vẫn có thể được trả về với phần địa chỉ null, làm đổi ý nghĩa tìm kiếm.
+Do not move every condition into `ON` just to keep order counts unchanged. Placing the city condition in `ON` without a corresponding parent filter can still return non-matching orders with null address columns, altering search semantics.
 
-Guard null ở Java quyết định điều kiện có xuất hiện hay không. `JOIN`, `ON`, `WHERE` quyết định điều kiện đó tác động đến hàng SQL như thế nào. Cần kiểm tra cả hai tầng.
+Java null guards decide whether a condition appears. `JOIN`, `ON`, and `WHERE` decide how that condition affects SQL rows. Inspect both layers.
 
-## 11. Chuẩn hóa và validation ở ranh giới ứng dụng
+## 11. Normalization and Validation at the Application Boundary
 
-### 11.1. Chuỗi rỗng không tự trở thành null
+### 11.1. Empty Strings Do Not Become null Automatically
 
-Test chỉ dùng `city != null` vẫn thêm điều kiện nếu city là `""` hoặc `"   "`.
+A test using only `city != null` still adds the condition if `city` is `""` or `"   "`.
 
-Có thể chuẩn hóa trước Mapper:
+You can normalize before the Mapper:
 
 ```java
 if (filter != null
@@ -513,13 +513,13 @@ if (filter != null
 }
 ```
 
-Hoặc ứng dụng có thể từ chối chuỗi trống thay vì bỏ bộ lọc. Hãy chọn một chính sách và giữ cùng ý nghĩa giữa API, validation và XML.
+Or the application may reject blank strings instead of dropping the filter. Pick one policy and keep the meaning consistent across API, validation, and XML.
 
-Không thêm lời gọi xử lý chuỗi vào `test` trước khi xác nhận đối tượng chứa chuỗi và chính chuỗi đó khác null.
+Do not add string-method calls inside `test` before verifying both the enclosing object and the string itself are non-null.
 
-### 11.2. Khoảng thời gian cần quy tắc hợp lệ
+### 11.2. Time Ranges Need Validity Rules
 
-Các guard chỉ kiểm tra mốc có được cung cấp, chưa xác nhận khoảng có ý nghĩa:
+Guards only check whether bounds were supplied, not whether the range makes sense:
 
 ```java
 if (filter != null && filter.getCreatedRange() != null) {
@@ -528,32 +528,32 @@ if (filter != null && filter.getCreatedRange() != null) {
     if (range.getFromInclusive() != null
             && range.getToExclusive() != null
             && !range.getFromInclusive().isBefore(range.getToExclusive())) {
-        throw new IllegalArgumentException("Khoảng thời gian không hợp lệ");
+        throw new IllegalArgumentException("Invalid time range");
     }
 }
 ```
 
-Hợp đồng ví dụ từ chối khoảng có đầu bằng hoặc sau cuối. Nếu API muốn cho phép khoảng rỗng, cần quyết định khác có chủ đích.
+The example contract rejects ranges where start is equal to or after end. If an API wants to allow empty ranges, make that an explicit decision.
 
-Quy tắc đầu bao gồm/cuối không bao gồm giúp biểu đạt khoảng liên tiếp rõ ràng, nhưng không tự chuyển múi giờ hoặc diễn giải một ngày theo lịch cho ứng dụng.
+The inclusive-start / exclusive-end convention expresses contiguous intervals cleanly, though it does not convert time zones or interpret calendar dates for the application.
 
-### 11.3. Điều kiện bắt buộc không được biến thành tùy chọn
+### 11.3. Mandatory Conditions Must Not Become Optional
 
-Trước lời gọi Mapper:
+Before the Mapper call:
 
 ```java
 if (tenantId == null) {
-    throw new IllegalArgumentException("Thiếu tenantId");
+    throw new IllegalArgumentException("Missing tenantId");
 }
 ```
 
-Không đặt tenant trong một `<if test="tenantId != null">` nếu thiếu tenant là lỗi của yêu cầu. Bỏ điều kiện bắt buộc để tránh null có thể làm phạm vi truy vấn rộng hơn; guard null không phải lý do để chấp nhận mọi thiếu sót đầu vào.
+Do not place tenant inside `<if test="tenantId != null">` if missing tenant is a request error. Dropping a mandatory condition to avoid null can widen query scope; null guards are not a reason to tolerate missing mandatory input.
 
-## 12. Các kiểu giá trị cuối cần được kiểm tra đúng cách
+## 12. Leaf Value Types Must Be Checked Properly
 
-### 12.1. Boolean nullable
+### 12.1. Nullable Boolean
 
-Giả sử một mô hình khác có `filter.owner.enabled` kiểu `Boolean`:
+Suppose another model has `filter.owner.enabled` of type `Boolean`:
 
 ```xml
 <if test="filter != null
@@ -563,15 +563,15 @@ Giả sử một mô hình khác có `filter.owner.enabled` kiểu `Boolean`:
 </if>
 ```
 
-Ví dụ giả định tham số/schema có các thành phần đó. Giá trị false vẫn cần được liên kết; không dùng chính giá trị cờ làm test nếu null mới mang nghĩa không lọc.
+The example assumes the parameter and schema contain those components. The value `false` must still be bound; do not use the flag's own truthiness as the test when `null` means do not filter.
 
-### 12.2. Số 0
+### 12.2. Numeric Value 0
 
-Với thuộc tính số nullable, dùng kiểm tra hiện diện như `!= null` và validation miền giá trị. Không kiểm tra `!= ''` như với chuỗi hoặc dùng số như một cờ boolean khi 0 có ý nghĩa hợp lệ.
+For nullable numeric properties, use presence checks such as `!= null` alongside domain validation. Do not check `!= ''` as with strings, or treat a number as a boolean flag when `0` has valid meaning.
 
-### 12.3. Collection bên trong đối tượng nullable
+### 12.3. Collection Inside a Nullable Object
 
-Một ví dụ mở rộng:
+An extended example:
 
 ```xml
 <if test="filter != null
@@ -589,41 +589,41 @@ Một ví dụ mở rộng:
 </if>
 ```
 
-Cần bổ sung thuộc tính `ids` nếu sử dụng ví dụ. Cấu trúc trên có nghĩa null/rỗng thì bỏ bộ lọc; nếu đây là danh sách các khách hàng được chọn và rỗng phải trả rỗng, cần chính sách khác như chặn trước hoặc một nhánh điều kiện sai.
+An `ids` property would need to be added to use this example. This structure means null/empty omits the filter; if this is a list of selected buyers where empty must return empty, use a different policy such as blocking early or an always-false branch.
 
-Kiểm tra đủ cấp null không tự chọn ý nghĩa đúng cho danh sách rỗng.
+Checking enough null levels does not automatically choose the right semantics for an empty list.
 
-## 13. Tên tham số và tính ổn định của đối tượng đầu vào
+## 13. Parameter Names and Input Object Stability
 
-### 13.1. Đường dẫn phải khớp @Param
+### 13.1. Paths Must Match @Param
 
-Với:
+With:
 
 ```java
 search(@Param("filter") OrderSearchFilter filter, ...)
 ```
 
-thì `filter.buyer.id` bắt đầu từ tên đã đặt. Nếu đổi annotation sang `criteria`, cần đổi cả `test` lẫn `#{criteria.buyer.id}` tương ứng.
+`filter.buyer.id` starts from the declared name. If the annotation changes to `criteria`, update both `test` and `#{criteria.buyer.id}` accordingly.
 
-Nếu phương thức chỉ nhận trực tiếp một JavaBean không bọc `@Param`, đường dẫn thường bắt đầu từ thuộc tính của JavaBean, chẳng hạn `buyer.id`. Không tự thêm tên biến Java vào XML mà chưa xác định cách MyBatis nhận đối tượng tham số.
+If the method directly takes a single JavaBean without `@Param`, paths typically start from the JavaBean's properties, such as `buyer.id`. Do not inject a Java variable name into XML without confirming how MyBatis receives the parameter object.
 
-### 13.2. Không coi mọi ngôn ngữ biểu thức là giống nhau
+### 13.2. Do Not Treat All Expression Languages as Identical
 
-`test` dùng OGNL theo cơ chế MyBatis, không phải Java, JavaScript hoặc Spring EL. Không mặc nhiên đưa cú pháp truy cập null tùy chọn của một ngôn ngữ khác vào Mapper rồi kỳ vọng nó được hỗ trợ.
+`test` uses OGNL per MyBatis's mechanism, not Java, JavaScript, or Spring EL. Do not assume optional-chaining syntax from another language works in the Mapper and expect it to be supported.
 
-Chuỗi guard `!= null and ...` dễ đọc và thể hiện rõ các điểm phụ thuộc.
+A `!= null and ...` guard chain is readable and makes every dependency point explicit.
 
-### 13.3. Getter nên là thao tác đọc ổn định
+### 13.3. Getters Should Be Stable Read Operations
 
-MyBatis có thể truy cập thuộc tính trong lúc tạo SQL và xử lý tham số. Getter không nên vừa trả giá trị vừa thay cấu trúc bộ lọc, gọi dịch vụ ngoài hoặc làm phát sinh thay đổi khó dự đoán.
+MyBatis may access properties while generating SQL and binding parameters. Getters should not mutate filter structure while returning values, call external services, or cause unpredictable changes.
 
-Không để luồng khác sửa `filter.buyer` hoặc các đối tượng con khi cùng yêu cầu đang tạo/thực thi statement. Một guard đúng tại thời điểm đánh giá không phải cơ chế đồng bộ hóa một đồ thị tham số đang bị thay đổi đồng thời.
+Do not let another thread mutate `filter.buyer` or child objects while the same request is building or executing the statement. A guard that passes at evaluation time is not a synchronization mechanism for a concurrently mutated parameter graph.
 
-Chuẩn bị bộ lọc hợp lệ, ổn định trước lời gọi Mapper giúp quan hệ giữa test và giá trị được liên kết dễ kiểm chứng hơn.
+Preparing a valid, immutable-in-use filter before calling the Mapper makes the relationship between `test` and bound values easier to verify.
 
-## 14. Giảm độ sâu khi mô hình quá khó đọc
+## 14. Reducing Depth When Models Become Hard to Read
 
-Có thể chọn một kiểu đầu vào phẳng cho Mapper:
+You can choose a flat input type for the Mapper:
 
 ```text
 OrderSearchCriteria
@@ -633,9 +633,9 @@ OrderSearchCriteria
     createdToExclusive
 ```
 
-Lớp dịch vụ chuyển yêu cầu lồng nhau sang kiểu này sau validation. XML khi đó có ít đường dẫn và ít điểm có thể null hơn.
+The service layer maps nested requests to this type after validation. XML then has fewer paths and fewer nullable points.
 
-Một lựa chọn khác là thêm một phương thức kiểm tra nhỏ trên bộ lọc:
+Another option is adding a small check method on the filter:
 
 ```java
 public boolean hasBuyerCity() {
@@ -645,7 +645,7 @@ public boolean hasBuyerCity() {
 }
 ```
 
-Nếu phương thức nằm trong `OrderSearchFilter`, một test có thể là:
+If this method resides on `OrderSearchFilter`, a test can be:
 
 ```xml
 <if test="filter != null and filter.hasBuyerCity()">
@@ -653,35 +653,35 @@ Nếu phương thức nằm trong `OrderSearchFilter`, một test có thể là:
 </if>
 ```
 
-Đây là phương án thay thế cho guard dài, không phải cơ chế MyBatis tự tạo. Phương thức phải thuần đọc, có ý nghĩa rõ ràng và giữ cùng chính sách với phần SQL. Nếu nó còn kiểm tra chuỗi trắng hoặc quyền hạn ngầm, người đọc cần biết những điều đó thay vì chỉ thấy một tên quá tổng quát.
+This is an alternative to a long guard chain, not something MyBatis generates automatically. The method must be pure read-only, clearly named, and aligned with the SQL policy. If it also checks blank strings or hidden permissions, readers need to know rather than seeing an overly generic name.
 
-Không nhất thiết tạo lớp mới hoặc phương thức mới cho mọi đường dẫn ngắn. Chọn cách làm hợp đồng dễ hiểu và giảm những quy tắc bị nhân bản.
+You do not need to create new classes or helper methods for every short path. Pick what keeps contracts understandable and avoids duplicating rules.
 
-## 15. Kiểm thử các tầng có thể null
+## 15. Testing Nullable Layers
 
-Các kiểm tra dưới đây là hướng dẫn thực hành, giả định framework kiểm thử, Mapper và dữ liệu đã được chuẩn bị.
+The tests below are practical guidance assuming a testing framework, Mapper, and data are prepared.
 
-Một bộ dữ liệu đại diện có thể là:
+A representative dataset might be:
 
-| Đơn | Tenant | Buyer | Address/city | created_at |
+| Order | Tenant | Buyer | Address/city | created_at |
 | --- | --- | --- | --- | --- |
 | 100 | 7 | 20 | Da Nang | 2026-01-01 09:00 |
 | 101 | 7 | 21 | Ha Noi | 2026-01-02 09:00 |
-| 102 | 7 | NULL | Không có | 2026-01-03 09:00 |
+| 102 | 7 | NULL | None | 2026-01-03 09:00 |
 | 200 | 8 | 20 | Da Nang | 2026-01-01 09:00 |
 
-Chuẩn bị thêm một buyer không có address hoặc một address có city null nếu hợp đồng sử dụng những trạng thái đó.
+Also prepare a buyer without an address or an address with a null city if the contract uses those states.
 
-### 15.1. Filter null vẫn giữ tenant
+### 15.1. null Filter Still Preserves Tenant
 
 ```java
 List<OrderSummary> orders = mapper.search(7L, null);
 assertEquals(3, orders.size());
 ```
 
-Không có đơn tenant 8 xuất hiện. Số lượng ba ở đây phụ thuộc fixture đã nạp như bảng minh họa.
+No tenant 8 orders appear. The count of three here depends on the loaded fixture shown in the table.
 
-### 15.2. Có thành phố ở tầng sâu
+### 15.2. City Populated at Deep Layer
 
 ```java
 AddressFilter address = new AddressFilter();
@@ -698,71 +698,71 @@ assertEquals(1, orders.size());
 assertEquals(Long.valueOf(100L), orders.get(0).getId());
 ```
 
-Ca này cũng xác nhận thiếu buyer id không tự làm bỏ điều kiện city.
+This case also confirms missing `buyer.id` does not drop the city condition.
 
-### 15.3. Ma trận cần bao phủ
+### 15.3. Matrix to Cover
 
-| Đầu vào | Kỳ vọng theo hợp đồng mẫu |
+| Input | Expectation per Sample Contract |
 | --- | --- |
-| filter null | Không có điều kiện tùy chọn |
-| filter có nhưng buyer null | Không có điều kiện buyer/city |
-| buyer có, id null, address null | Không có điều kiện buyer/city |
-| buyer id có, address null | Chỉ thêm điều kiện id |
-| address có, city null | Không thêm điều kiện city |
-| city có, id null | Lọc theo city |
-| buyer id và city đều có | Cả hai điều kiện cùng tham gia |
-| range null | Không thêm điều kiện thời gian |
-| range có, hai mốc null | Không thêm điều kiện thời gian |
-| Chỉ có một mốc | Chỉ thêm một biên phù hợp |
-| Có hai mốc hợp lệ | Lọc theo cả hai biên |
-| Mốc cuối bằng created_at của dòng | Dòng bị loại do biên cuối không bao gồm |
-| Chuỗi trắng hoặc khoảng ngược | Được chuẩn hóa/từ chối đúng chính sách |
+| null filter | No optional conditions |
+| filter present, buyer null | No buyer/city conditions |
+| buyer present, id null, address null | No buyer/city conditions |
+| buyer id present, address null | Only id condition added |
+| address present, city null | No city condition added |
+| city present, id null | Filters by city |
+| both buyer id and city present | Both conditions participate |
+| range null | No time conditions added |
+| range present, both bounds null | No time conditions added |
+| Only one bound present | Only matching bound added |
+| Both valid bounds present | Filters by both bounds |
+| End bound equals row's created_at | Row excluded due to exclusive end bound |
+| Whitespace string or inverted range | Normalized/rejected per policy |
 
-Cần kiểm tra dữ liệu được lọc đúng, không chỉ kiểm tra “không ném lỗi”. Một guard quá chặt có thể tránh mọi lỗi truy cập null bằng cách bỏ luôn một điều kiện đáng lẽ phải được thêm.
+Verify filtered data accurately, not just "no exception thrown". An overly strict guard can avoid every null-access error by silently dropping a condition that should have been included.
 
-Nếu có cấu trúc lồng nhau ở kết quả, kiểm thử ánh xạ kết quả là một phạm vi bổ sung. Nó không thay cho việc kiểm tra cấu trúc đầu vào và SQL động này.
+If results have nested structures, testing result mapping is an additional scope. It does not replace testing these input structures and dynamic SQL.
 
-## 16. Những lỗi thường gặp
+## 16. Common Mistakes
 
-| Hiện tượng | Nguyên nhân cần xem |
+| Symptom | Cause to Inspect |
 | --- | --- |
-| Chỉ lỗi khi thiếu một nhóm con | Chưa bảo vệ một đối tượng trung gian |
-| Có guard nhưng vẫn đọc đường dẫn chưa sẵn sàng | Guard đặt sau truy cập hoặc bảo vệ sai nhánh |
-| XML thêm điều kiện khi không có giá trị | Chỉ kiểm tra đối tượng ngoài, chưa xét thuộc tính cuối |
-| Có city nhưng không lọc | Guard vô tình yêu cầu thêm buyer id dù hợp đồng không cần |
-| Filter rỗng làm query quá rộng | Thông tin bắt buộc bị coi là tùy chọn |
-| Muốn tìm dữ liệu null nhưng nhận mọi dòng | Đã coi null ở đầu vào là yêu cầu IS NULL, trong khi XML bỏ điều kiện |
-| Sai tên thuộc tính | Đường dẫn không khớp @Param hoặc getter JavaBean |
-| Cột NULL trong LEFT JOIN làm mất dòng | Điều kiện WHERE đang lọc những dòng đó theo logic SQL |
-| Nhiều if khó đọc | Mô hình đầu vào quá sâu hoặc các nhóm phụ thuộc chưa rõ |
-| Cùng đầu vào nhưng tham số thay đổi bất thường | Getter có tác dụng phụ hoặc đối tượng bị sửa đồng thời |
+| Fails only when a sub-group is absent | Intermediate object unguarded |
+| Guard exists yet still reads unready path | Guard placed after access or protecting wrong branch |
+| XML adds condition without a value | Only checked outer object, missed leaf property |
+| City present yet not filtering | Guard accidentally requires `buyer.id` even though contract does not |
+| Empty filter makes query too broad | Mandatory information treated as optional |
+| Wanted to match null data yet got all rows | Treated input null as `IS NULL` request while XML dropped condition |
+| Wrong property name | Path mismatches `@Param` or JavaBean getter |
+| NULL column in `LEFT JOIN` drops rows | `WHERE` condition filters out those rows per SQL logic |
+| Many hard-to-read `if`s | Input model too deep or dependent groups unclear |
+| Same input produces erratic parameters | Getter has side effects or object mutated concurrently |
 
-Không giải quyết các lỗi đường dẫn bằng cách đổi `#{...}` thành `${...}`. Thay đổi đó làm mất cơ chế ràng buộc giá trị mà không sửa hợp đồng truy cập thuộc tính.
+Do not solve path errors by switching `#{...}` to `${...}`. That removes value binding without fixing the property-access contract.
 
-## 17. Bài tập thực hành
+## 17. Practice Exercises
 
-### Bài tập 1: guard theo từng cấp
+### Exercise 1: Level-by-Level Guard
 
-Cho đường dẫn `filter.owner.department.code`. Liệt kê mọi đối tượng trung gian có thể null và viết một `<if>` có chuỗi guard từ ngoài vào trong.
+Given the path `filter.owner.department.code`, list every intermediate object that can be null and write an `<if>` with an outer-to-inner guard chain.
 
-### Bài tập 2: so sánh hai cách tổ chức
+### Exercise 2: Comparing Two Organizations
 
-Viết lại cùng nhóm điều kiện bằng một test dài và các if lồng nhau. Chọn cách dễ hiểu hơn khi có ba trường cuối trong cùng department và giải thích những guard sẽ mất nếu chuyển một nhánh ra ngoài nhóm.
+Rewrite the same condition group using one long test and nested `if`s. Pick the clearer style when there are three leaf fields inside `department` and explain which guards are lost if a branch is moved outside the group.
 
-### Bài tập 3: null đầu vào và SQL NULL
+### Exercise 3: Input null vs. SQL NULL
 
-Một bộ lọc địa chỉ có city null. Thiết kế riêng lựa chọn “không lọc city” và “chỉ tìm địa chỉ có city NULL”. Nêu điều kiện SQL và cách phân biệt địa chỉ không tồn tại với địa chỉ có trường city null.
+An address filter has a null `city`. Design separate options for "do not filter city" and "only find addresses with NULL city". Specify the SQL conditions and how to distinguish a missing address from an address whose `city` field is null.
 
-### Bài tập 4: khoảng thời gian tùy chọn
+### Exercise 4: Optional Time Range
 
-Cho `filter.timeRange.startInclusive`, `endExclusive`. Viết guard, placeholder, validation và dữ liệu nằm chính xác ở biên đầu/cuối để kiểm tra hợp đồng.
+Given `filter.timeRange.startInclusive` and `endExclusive`, write guards, placeholders, validation, and data sitting exactly on the start/end bounds to verify the contract.
 
-### Bài tập 5: chọn mô hình đầu vào
+### Exercise 5: Choosing an Input Model
 
-Một yêu cầu có năm tầng đối tượng trước khi đến mã phòng ban. Đề xuất cách chuyển sang tiêu chí truy vấn phẳng hoặc một hàm kiểm tra nhỏ, rồi giải thích cách giữ ý nghĩa null và phạm vi bắt buộc nhất quán.
+A request has five object levels before reaching a department code. Propose how to convert it to flat query criteria or a small helper method, and explain how to keep null semantics and mandatory scope consistent.
 
-## 18. Ghi nhớ
+## 18. Summary
 
-Với thuộc tính lồng nhau có thể null, hãy kiểm tra từng đối tượng cần đi qua từ ngoài vào trong. Dùng guard ngắn mạch trong `test`, giữ đường dẫn placeholder khớp tham số và xác định rõ khi nào một bộ lọc được xem là đã cung cấp.
+For nullable nested properties, check every object traversed from outer to inner. Use short-circuit guards in `test`, keep placeholder paths aligned with parameters, and define clearly when a filter counts as provided.
 
-Null ở đầu vào không tự mang nghĩa SQL IS NULL. Giữ validation, điều kiện bắt buộc và logic JOIN/WHERE rõ ràng, rồi kiểm tra từng trạng thái bằng dữ liệu có thể làm lộ cả lỗi truy cập lẫn lỗi bỏ nhầm điều kiện.
+Input null does not mean SQL `IS NULL` automatically. Keep validation, mandatory conditions, and `JOIN`/`WHERE` logic explicit, and test each state with data capable of exposing both access errors and accidentally dropped conditions.

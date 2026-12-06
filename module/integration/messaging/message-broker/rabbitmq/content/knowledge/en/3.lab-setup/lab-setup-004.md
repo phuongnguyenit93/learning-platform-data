@@ -1,123 +1,123 @@
-# Tạo tài khoản thực hành và giới hạn truy cập của tài khoản guest
+# Creating a Lab Account and Restricting the Guest Account
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao RabbitMQ có tài khoản `guest` mặc định nhưng chỉ cho phép kết nối từ loopback của node RabbitMQ.
-- Tạo người dùng và virtual host riêng để học exchange, queue, binding và routing.
-- Phân biệt xác thực với phân quyền, quyền `configure`/`write`/`read` với tag truy cập giao diện quản trị.
-- Kết nối ứng dụng Java hoặc Spring AMQP bằng tài khoản lab thay vì dùng chung tài khoản quản trị.
-- Kiểm tra lỗi thường gặp khi đăng nhập, truy cập vhost và thao tác lên tài nguyên chưa được cấp quyền.
+- Explain why RabbitMQ ships with a default `guest` account that only allows connections from the RabbitMQ node's loopback address.
+- Create a dedicated user and virtual host for practicing exchanges, queues, bindings, and routing.
+- Distinguish authentication from authorization, and `configure`/`write`/`read` permissions from Management UI access tags.
+- Connect Java or Spring AMQP applications using a lab account instead of sharing an administrative account.
+- Diagnose common errors involving login, vhost access, and operations on unauthorized resources.
 
-## 1. Vì sao nên dùng tài khoản lab riêng?
+## 1. Why Use a Dedicated Lab Account?
 
-RabbitMQ là một **message broker**: ứng dụng gửi (*publisher*) công bố thông điệp, broker định tuyến qua exchange/binding đến queue và ứng dụng nhận (*consumer*) xử lý thông điệp. Trong hệ thống tích hợp bất đồng bộ, broker thường phục vụ nhiều ứng dụng. Mỗi ứng dụng nên có danh tính và phạm vi quyền rõ ràng để tránh thao tác nhầm lên tài nguyên của dịch vụ khác.
+RabbitMQ is a **message broker**: sending applications (*publishers*) publish messages, the broker routes them via exchanges/bindings to queues, and receiving applications (*consumers*) process the messages. In asynchronous integration systems, a broker often serves multiple applications. Each application should have a clear identity and permission scope to avoid accidentally interfering with another service's resources.
 
-Hai khái niệm cần phân biệt:
+Two concepts must be distinguished:
 
-1. **Authentication — xác thực:** broker nhận diện ai đang kết nối, ví dụ thông qua username và password.
-2. **Authorization — phân quyền:** broker quyết định người dùng đã xác thực có được kết nối vào virtual host, khai báo queue, publish vào exchange hoặc consume từ queue hay không.
+1. **Authentication:** the broker identifies who is connecting, for example via username and password.
+2. **Authorization:** the broker decides whether an authenticated user may connect to a virtual host, declare queues, publish to an exchange, or consume from a queue.
 
-Một client có thể xác thực đúng nhưng vẫn nhận `ACCESS_REFUSED` vì thiếu quyền trên một queue/exchange. Ngược lại, biết tên queue không có nghĩa được phép đọc thông điệp trong đó.
+A client can authenticate validly and still receive `ACCESS_REFUSED` because it lacks permission on a specific queue or exchange. Conversely, knowing a queue name does not grant permission to read messages from it.
 
-Trong bài này ta sẽ tạo một **virtual host** `rabbitmq_lab` và một **user** `lab_student`, sau đó cấp quyền chỉ cho các tài nguyên có tên bắt đầu bằng `lab.`. Cách thiết lập này đủ để thực hành các ví dụ Java Client/Spring AMQP, đồng thời minh họa nguyên tắc **ít quyền nhất** (*least privilege*).
+In this lesson we will create a **virtual host** `rabbitmq_lab` and a **user** `lab_student`, then grant permissions only for resources whose names start with `lab.`. This setup is sufficient for running Java Client/Spring AMQP examples while demonstrating the **least privilege** principle.
 
-## 2. Tài khoản mặc định `guest`
+## 2. The Default `guest` Account
 
-Các cài đặt RabbitMQ phổ biến thường có một user mặc định tên `guest`, mật khẩu `guest`; user này thường có tag `administrator` và quyền rộng trên vhost mặc định `/`. Vì thông tin đăng nhập được biết rộng rãi, RabbitMQ **mặc định chỉ cho phép `guest` kết nối từ địa chỉ loopback của chính node RabbitMQ**.
+Standard RabbitMQ installations typically include a default user named `guest` with password `guest`; this user usually carries the `administrator` tag and broad permissions on the default `/` vhost. Because these credentials are widely known, RabbitMQ **by default only allows `guest` to connect from the RabbitMQ node's own loopback address**.
 
-### 2.1. Hiểu đúng từ “localhost”
+### 2.1. Understanding "localhost" Properly
 
-| Nơi chạy client | `guest` có được kết nối theo mặc định? | Giải thích |
+| Where the Client Runs | Is `guest` Allowed to Connect by Default? | Explanation |
 |---|---|---|
-| Cùng node RabbitMQ, kết nối đến loopback `127.0.0.1` | Thường có | Broker thấy nguồn kết nối là loopback |
-| Máy khác trong cùng LAN | Không | Nguồn không phải loopback của broker |
-| Container hoặc máy ảo khác | Không, nếu broker thấy nguồn không phải loopback | Mỗi môi trường có không gian mạng riêng |
-| Trình duyệt trên máy host qua cổng Docker publish | Không nên giả định có | NAT/proxy có thể làm địa chỉ nguồn broker nhìn thấy khác loopback |
-| Node khác trong cụm RabbitMQ | Không, nếu địa chỉ nguồn không phải loopback của node nhận | Tư cách thành viên cluster không miễn giới hạn tài khoản |
+| Same RabbitMQ node, connecting to loopback `127.0.0.1` | Usually yes | The broker sees the source address as loopback |
+| Another machine on the same LAN | No | Source is not the broker's loopback |
+| Another container or virtual machine | No, if the broker sees a non-loopback source | Each environment has its own network namespace |
+| Browser on the host machine via Docker published ports | Should not be assumed yes | NAT/proxying can make the source address seen by the broker differ from loopback |
+| Another node in a RabbitMQ cluster | No, if the source address is not the receiving node's loopback | Cluster membership does not bypass account restrictions |
 
-Giới hạn này thuộc chính sách `loopback_users` của broker, không phải tính năng riêng của Java Client hay Spring AMQP. Nó áp dụng cho tình huống client kết nối đến node RabbitMQ qua những đường đi mạng khác nhau.
+This restriction belongs to the broker's `loopback_users` policy, not a specific feature of the Java Client or Spring AMQP. It applies whenever clients reach a RabbitMQ node across different network paths.
 
-Ví dụ, RabbitMQ chạy trong Docker trên laptop. Dù người dùng mở `http://localhost:15672` ở máy host, request có thể đi qua Docker NAT, nên broker có thể xem đó là kết nối không thuộc loopback của container. Khi đó đăng nhập `guest` có thể bị từ chối dù giao diện web đã tải xong.
+For example, suppose RabbitMQ runs inside Docker on a laptop. Even when a user opens `http://localhost:15672` on the host machine, the request may traverse Docker NAT, causing the broker to view it as a non-loopback connection relative to the container. Consequently, logging in as `guest` may be rejected even though the web UI loaded.
 
-**Không nên nới chính sách để cho `guest` đăng nhập từ xa chỉ nhằm khắc phục lỗi lab.** Đặc biệt không được mở cổng RabbitMQ cho mạng ngoài khi vẫn giữ mật khẩu mặc định. Hướng phù hợp là **tạo tài khoản mới với mật khẩu riêng và cấp quyền cần thiết**.
+**Do not relax the policy to allow remote `guest` logins merely as a quick lab workaround.** In particular, never expose RabbitMQ ports externally while keeping default passwords. The right approach is to **create a new account with its own password and grant the needed permissions**.
 
-## 3. Chuẩn bị RabbitMQ để thực hành
+## 3. Preparing RabbitMQ for Practice
 
-Bài học giả định bạn có một RabbitMQ node hoạt động và quyền chạy `rabbitmqctl` trên node đó. Có thể dùng RabbitMQ cài trực tiếp, container hoặc môi trường lab đã chuẩn bị ở bài trước.
+This lesson assumes you have a running RabbitMQ node and permission to run `rabbitmqctl` on that node. You can use a native RabbitMQ install, a container, or the lab environment prepared in previous lessons.
 
-Nếu chưa có broker và muốn dùng Docker trên máy cá nhân, ví dụ sau khởi tạo RabbitMQ với Management UI và **chỉ công bố hai cổng trên loopback của host**:
+If you don't have a broker yet and want to use Docker on a personal machine, the following example starts RabbitMQ with the Management UI and **exposes the two ports only on the host's loopback**:
 
 ```powershell
 docker run -d --name rabbitmq-lab --hostname rabbitmq-lab -p 127.0.0.1:5672:5672 -p 127.0.0.1:15672:15672 rabbitmq:4-management
 ```
 
-| Cổng | Vai trò |
+| Port | Role |
 |---|---|
-| `5672/TCP` | AMQP 0-9-1 listener, thường dùng cho RabbitMQ Java Client/Spring AMQP |
-| `15672/TCP` | Giao diện quản trị HTTP khi plugin `rabbitmq_management` được bật |
+| `5672/TCP` | AMQP 0-9-1 listener, typically used by RabbitMQ Java Client/Spring AMQP |
+| `15672/TCP` | HTTP Management UI when the `rabbitmq_management` plugin is enabled |
 
-Ví dụ dùng image có hậu tố `management` để có Management UI. Nếu máy đã có RabbitMQ hoặc container `rabbitmq-lab`, **không tạo thêm container trùng tên/cổng**; dùng môi trường hiện có.
+This example uses the `-management` image variant so the Management UI is available. If your machine already has RabbitMQ or a `rabbitmq-lab` container, **do not create another container with the same name or ports**; use the existing environment.
 
-Kiểm tra broker:
+Verify the broker:
 
 ```powershell
 docker ps
 docker exec rabbitmq-lab rabbitmq-diagnostics ping
 ```
 
-Các lệnh phía dưới dùng `docker exec rabbitmq-lab` vì ví dụ đặt tên container như vậy. Nếu RabbitMQ cài trực tiếp, chạy phần lệnh `rabbitmqctl` ngay trên host/node. Nếu container có tên khác, thay đúng tên container của bạn.
+Commands below use `docker exec rabbitmq-lab` because the example names the container that way. If RabbitMQ is installed natively, run the `rabbitmqctl` part directly on the host/node. If your container has a different name, substitute your container name.
 
-### Mô hình xác thực và phân quyền
+### Authentication and Authorization Flow
 
 ```mermaid
 flowchart TD
-    A[Java / Spring AMQP client] -->|Tên user + mật khẩu| B[(RabbitMQ)]
-    B --> C{Xác thực hợp lệ?}
-    C -->|Không| D[Từ chối đăng nhập]
-    C -->|Có| E{Có quyền vào vhost?}
-    E -->|Không| F[Từ chối truy cập vhost]
-    E -->|Có| G{Có quyền trên exchange / queue?}
-    G -->|Có| H[Cho phép publish / consume / declare]
-    G -->|Không| I[ACCESS_REFUSED]
+    A[Java / Spring AMQP client] -->|Username + password| B[(RabbitMQ)]
+    B --> C{Valid credentials?}
+    C -->|No| D[Login rejected]
+    C -->|Yes| E{Authorized for vhost?}
+    E -->|No| F[Vhost access rejected]
+    E -->|Yes| G{Authorized on exchange / queue?}
+    G -->|Yes| H[Allow publish / consume / declare]
+    G -->|No| I[ACCESS_REFUSED]
 ```
 
-**Virtual host (vhost)** là không gian logic dành cho exchange, queue, binding và quyền truy cập. Vhost không phải một máy ảo hay cluster độc lập; các vhost vẫn sử dụng chung tài nguyên của broker/cluster.
+A **virtual host (vhost)** is a logical namespace for exchanges, queues, bindings, and access permissions. A vhost is not a virtual machine or an independent cluster; vhosts still share the underlying broker/cluster resources.
 
-## 4. Tạo virtual host và tài khoản thực hành
+## 4. Creating a Virtual Host and Lab Account
 
-Ta sử dụng các giá trị minh họa:
+We will use these illustrative values:
 
-| Đối tượng | Giá trị | Mục đích |
+| Object | Value | Purpose |
 |---|---|---|
-| Vhost | `rabbitmq_lab` | Cô lập tài nguyên lab |
-| User | `lab_student` | Danh tính học viên hoặc ứng dụng demo |
-| Exchange | `lab.events` | Nơi publisher gửi thông điệp |
-| Queue | `lab.hello` | Nơi consumer nhận thông điệp |
-| Phạm vi tên được thao tác | `^lab[.].*` | Chỉ cho phép tài nguyên mang tiền tố `lab.` |
+| Vhost | `rabbitmq_lab` | Isolate lab resources |
+| User | `lab_student` | Learner or demo application identity |
+| Exchange | `lab.events` | Target where publishers send messages |
+| Queue | `lab.hello` | Queue where consumers receive messages |
+| Allowed name scope | `^lab[.].*` | Permit only resources prefixed with `lab.` |
 
-### Bước 1 — Tạo vhost
+### Step 1 — Create the Vhost
 
 ```powershell
 docker exec rabbitmq-lab rabbitmqctl add_vhost rabbitmq_lab
 docker exec rabbitmq-lab rabbitmqctl list_vhosts
 ```
 
-Vhost `rabbitmq_lab` tách tài nguyên thực hành khỏi vhost mặc định `/`. Tạo vhost không tự động cấp quyền cho mọi user.
+The `rabbitmq_lab` vhost separates lab resources from the default `/` vhost. Creating a vhost does not automatically grant permissions to all users.
 
-### Bước 2 — Tạo user với mật khẩu riêng
+### Step 2 — Create the User with a Dedicated Password
 
 ```powershell
-docker exec rabbitmq-lab rabbitmqctl add_user lab_student "THAY_BANG_MAT_KHAU_MANH"
+docker exec rabbitmq-lab rabbitmqctl add_user lab_student "REPLACE_WITH_STRONG_PASSWORD"
 docker exec rabbitmq-lab rabbitmqctl list_users
 ```
 
-**Hãy thay** `THAY_BANG_MAT_KHAU_MANH` bằng mật khẩu thực hành mạnh do bạn đặt, không dùng lại `guest`/`guest`. Cú pháp trên minh họa cách truyền mật khẩu qua CLI; mật khẩu trong đối số lệnh có thể xuất hiện trong lịch sử terminal hoặc danh sách tiến trình. Với môi trường dùng chung/sản xuất, dùng cách cấp bí mật an toàn phù hợp phiên bản RabbitMQ, không lưu mật khẩu thật vào mã nguồn, bài lab chia sẻ hoặc repository.
+**Replace** `REPLACE_WITH_STRONG_PASSWORD` with a strong practice password of your choice—never reuse `guest`/`guest`. The syntax above illustrates passing a password via CLI; command-line passwords may appear in terminal history or process lists. In shared/production environments, use secure secret-provisioning mechanisms supported by your RabbitMQ version, and never store real passwords in source code, shared labs, or repositories.
 
-Sau khi thêm user, `list_users` cho biết user và tag, **không hiển thị mật khẩu**. User vừa tạo chưa nhất thiết được truy cập vào bất kỳ vhost nào.
+After adding the user, `list_users` shows the user and tags, **not the password**. A newly created user does not necessarily have access to any vhost yet.
 
-### Bước 3 — Cấp quyền trên đúng vhost
+### Step 3 — Grant Permissions on the Right Vhost
 
 ```powershell
 docker exec rabbitmq-lab rabbitmqctl set_permissions -p rabbitmq_lab lab_student "^lab[.].*" "^lab[.].*" "^lab[.].*"
@@ -125,54 +125,54 @@ docker exec rabbitmq-lab rabbitmqctl list_user_permissions lab_student
 docker exec rabbitmq-lab rabbitmqctl list_permissions -p rabbitmq_lab
 ```
 
-Thứ tự tham số của `set_permissions` là:
+The argument order for `set_permissions` is:
 
 ```text
 rabbitmqctl set_permissions -p <vhost> <user> <configure-regex> <write-regex> <read-regex>
 ```
 
-| Quyền | Mục đích thường gặp | Ví dụ trong lab |
+| Permission | Typical Purpose | Lab Example |
 |---|---|---|
-| `configure` | Khai báo/xóa/chỉnh các tài nguyên mà thao tác đòi quyền cấu hình | Khai báo queue `lab.hello` hoặc exchange `lab.events` |
-| `write` | Publish tới exchange và một số thao tác binding | Gửi message đến `lab.events` |
-| `read` | Đọc/consume từ queue và một số thao tác binding | Consumer đọc `lab.hello` |
+| `configure` | Declare/delete/modify resources where operations require configure rights | Declaring queue `lab.hello` or exchange `lab.events` |
+| `write` | Publish to exchanges and certain binding operations | Sending messages to `lab.events` |
+| `read` | Read/consume from queues and certain binding operations | Consumer reading `lab.hello` |
 
-Quyền được kiểm tra **theo thao tác trên từng tài nguyên**; một thao tác như tạo binding có thể cần kết hợp quyền trên cả exchange và queue. Người dùng chỉ được cấp quyền cho vhost `rabbitmq_lab`, không tự động có quyền trong vhost `/`.
+Permissions are checked **per operation on each resource**; an action like creating a binding may require combined permissions on both the exchange and the queue. The user is only granted permissions on `rabbitmq_lab`, not automatically on `/`.
 
-Regex `^lab[.].*` khớp tên bắt đầu bằng `lab.` như `lab.events` hay `lab.hello`. Nó **không khớp** `orders.events` hoặc `private.queue`. Dấu `[.]` chỉ một dấu chấm thật; nếu dùng dấu `.` đơn lẻ trong regex thì nó có thể khớp bất kỳ ký tự nào.
+The regex `^lab[.].*` matches names starting with `lab.` such as `lab.events` or `lab.hello`. It **does not match** `orders.events` or `private.queue`. Using `[.]` matches a literal dot; an unescaped `.` in regex would match any character.
 
-Một lab hoàn toàn cô lập đôi khi dùng ba regex `.*` để cấp mọi quyền trong vhost. Tuy nhiên, giới hạn theo tên như bài này giúp học cách tránh cấp quá rộng. Với hệ thống thật, có thể tách user chỉ gửi vào exchange định trước và user chỉ đọc queue định trước, thay vì cấp quyền khai báo tài nguyên cho cả hai.
+A completely isolated lab sometimes uses three `.*` regexes to allow everything in a vhost. However, scoping by name as shown here teaches you how to avoid over-permissioning. In real systems, you can separate a user that only publishes to predefined exchanges from a user that only consumes from predefined queues, instead of giving both topology-declaration rights.
 
-### Bước 4 — Cho phép truy cập Management UI
+### Step 4 — Allow Management UI Access
 
 ```powershell
 docker exec rabbitmq-lab rabbitmqctl set_user_tags lab_student management
 docker exec rabbitmq-lab rabbitmqctl list_users
 ```
 
-Tag `management` cho phép user sử dụng những chức năng Management UI mà tag này hỗ trợ. **Tag không thay thế quyền `configure`/`write`/`read`**. User không cần `administrator` chỉ để gửi/nhận thông điệp; không nên cấp tag quản trị cao cho ứng dụng nghiệp vụ.
+The `management` tag lets the user access the Management UI features permitted for that tag. **Tags do not replace `configure`/`write`/`read` permissions.** A user does not need `administrator` just to send and receive messages; business applications should not be granted high-privilege admin tags.
 
-Nếu đang dùng một bản cài đặt không bật plugin Management, gán tag cũng không khiến giao diện web tự xuất hiện. Phải bảo đảm `rabbitmq_management` được bật và cổng web được truy cập theo chính sách mạng.
+If you are using an installation without the Management plugin enabled, assigning the tag will not make the web UI appear on its own. Make sure `rabbitmq_management` is enabled and the web port is reachable per network policy.
 
-## 5. Kiểm tra tài khoản bằng Management UI
+## 5. Verifying the Account in the Management UI
 
-Với cấu hình Docker mẫu, mở địa chỉ:
+With the sample Docker configuration, open:
 
 `http://localhost:15672`
 
-Đăng nhập bằng username `lab_student` và **mật khẩu bạn đã tạo**, không dùng `guest`. Chọn vhost `rabbitmq_lab` để thao tác; tạo một exchange kiểu `direct` tên `lab.events` và một queue tên `lab.hello`, sau đó tạo binding từ exchange đến queue với routing key `lab.hello`.
+Sign in with username `lab_student` and **the password you created**, not `guest`. Select vhost `rabbitmq_lab`; create a `direct` exchange named `lab.events` and a queue named `lab.hello`, then create a binding from the exchange to the queue with routing key `lab.hello`.
 
-**Kết quả mong đợi:** user đăng nhập được vào giao diện, thấy những tài nguyên được phép của `rabbitmq_lab` và tạo được topology có tên thuộc phạm vi `lab.`. User không tự nhiên có quyền vào vhost `/`; khi cố tạo queue `private.queue` trong `rabbitmq_lab`, quyền `configure` không khớp nên broker từ chối.
+**Expected outcome:** the user signs in to the UI, sees the permitted resources of `rabbitmq_lab`, and can create topology within the `lab.` scope. The user does not automatically have access to `/`; when attempting to create `private.queue` in `rabbitmq_lab`, the `configure` permission does not match so the broker rejects it.
 
-Một số lỗi phân quyền khi làm việc qua AMQP sẽ khiến **channel bị đóng**; nếu đang thử nghiệm qua Java, hãy mở channel mới trước lần thử tiếp theo.
+Some authorization errors over AMQP will **close the channel**; if experimenting via Java, open a new channel before the next attempt.
 
-Nếu trang quản trị không mở được, hãy kiểm tra container, port mapping, plugin Management, tường lửa và listener trước khi kết luận sai mật khẩu. Nếu truy cập được trang nhưng đăng nhập thất bại, xem username/password và log broker. Nếu đăng nhập thành công mà thao tác không được, kiểm tra **vhost** và **regex của quyền**.
+If the management UI fails to load, inspect the container, port mapping, Management plugin, firewall, and listeners before assuming a wrong password. If the page loads but login fails, check username/password and broker logs. If login succeeds yet operations fail, check the **vhost** and **permission regexes**.
 
-## 6. Kết nối bằng RabbitMQ Java Client
+## 6. Connecting with the RabbitMQ Java Client
 
-Để kiểm tra tài khoản thực hành, có thể dùng thư viện `com.rabbitmq:amqp-client` trong một dự án Java. Chương trình dưới đây sử dụng AMQP 0-9-1 để tạo exchange/queue, binding, publish một thông điệp và đọc lại thông điệp đó.
+To test the lab account, you can use `com.rabbitmq:amqp-client` in a Java project. The program below uses AMQP 0-9-1 to declare an exchange/queue, create a binding, publish a message, and read it back.
 
-Đầu tiên, đặt biến môi trường `RABBITMQ_PASSWORD` bằng mật khẩu của `lab_student` trong môi trường chạy ứng dụng. Không hardcode mật khẩu trong source code.
+First, set the `RABBITMQ_PASSWORD` environment variable to `lab_student`'s password in the app's runtime environment. Never hardcode passwords in source code.
 
 ```java
 import com.rabbitmq.client.BuiltinExchangeType;
@@ -188,7 +188,7 @@ public class RabbitMqLabConnection {
     public static void main(String[] args) throws Exception {
         String password = System.getenv("RABBITMQ_PASSWORD");
         if (password == null || password.isBlank()) {
-            throw new IllegalStateException("Chua dat RABBITMQ_PASSWORD");
+            throw new IllegalStateException("RABBITMQ_PASSWORD is not set");
         }
 
         ConnectionFactory factory = new ConnectionFactory();
@@ -213,12 +213,12 @@ public class RabbitMqLabConnection {
                     "Xin chao RabbitMQ".getBytes(StandardCharsets.UTF_8)
             );
             channel.waitForConfirmsOrDie(5_000);
-            System.out.println("Broker da xac nhan publish");
+            System.out.println("Broker confirmed publish");
 
             GetResponse response = channel.basicGet("lab.hello", false);
             if (response != null) {
                 String body = new String(response.getBody(), StandardCharsets.UTF_8);
-                System.out.println("Da nhan: " + body);
+                System.out.println("Received: " + body);
                 channel.basicAck(response.getEnvelope().getDeliveryTag(), false);
             }
         }
@@ -226,19 +226,19 @@ public class RabbitMqLabConnection {
 }
 ```
 
-**Giải thích các bước quan trọng:**
+**Explanation of key steps:**
 
-- `factory.setVirtualHost("rabbitmq_lab")` đảm bảo client dùng đúng không gian tài nguyên đã phân quyền. Kết nối vào vhost mặc định `/` bằng user này có thể bị từ chối do chưa được cấp quyền.
-- `exchangeDeclare`, `queueDeclare` và `queueBind` cần các quyền tương ứng trên những tài nguyên `lab.*`.
-- `basicPublish` gửi thông điệp vào exchange theo routing key `lab.hello`. Binding chuyển thông điệp đến queue.
-- `confirmSelect` + `waitForConfirmsOrDie` là một ví dụ **publisher confirm**: broker xác nhận việc publish ở phạm vi tương ứng, **không chứng minh một consumer đã thực thi nghiệp vụ**.
-- `basicGet("lab.hello", false)` đọc một thông điệp bằng chế độ xác nhận thủ công; `basicAck` xác nhận sau khi chương trình xử lý xong phần minh họa. Trong ứng dụng thực tế, chỉ ack sau khi kết quả nghiệp vụ đã được lưu an toàn và cần tính đến xử lý trùng khi thông điệp được phát lại.
+- `factory.setVirtualHost("rabbitmq_lab")` ensures the client operates in the authorized resource namespace. Connecting to the default `/` vhost with this user would be rejected because no permissions were granted there.
+- `exchangeDeclare`, `queueDeclare`, and `queueBind` require the corresponding permissions on `lab.*` resources.
+- `basicPublish` sends the message to the exchange with routing key `lab.hello`. The binding routes the message to the queue.
+- `confirmSelect` + `waitForConfirmsOrDie` demonstrates **publisher confirms**: the broker confirms handling the publish within that scope, which **does not prove a consumer executed business logic**.
+- `basicGet("lab.hello", false)` reads one message using manual acknowledgement; `basicAck` acknowledges after the demo prints it. In real applications, only ack after business results are safely persisted and account for duplicate processing upon redelivery.
 
-Chương trình chỉ minh họa kết nối/quyền trong lab, chưa triển khai retry, dead-letter, giới hạn tải, xử lý lỗi nghiệp vụ hay cấu hình chịu lỗi của quorum queue. Các phần này thuộc những bài thực hành chuyên sâu tiếp theo.
+This program only demonstrates lab connectivity and permissions; it does not implement retries, dead-lettering, load limiting, business error handling, or quorum queue fault tolerance. Those topics belong to subsequent advanced lessons.
 
-### Cấu hình tương ứng cho Spring AMQP
+### Equivalent Configuration for Spring AMQP
 
-Trong ứng dụng Spring Boot có dependency `spring-boot-starter-amqp`, cấu hình `application.yml` có thể viết như sau:
+In a Spring Boot app with the `spring-boot-starter-amqp` dependency, `application.yml` can be configured as follows:
 
 ```yaml
 spring:
@@ -250,32 +250,32 @@ spring:
     virtual-host: rabbitmq_lab
 ```
 
-`RabbitTemplate`, `@RabbitListener` và những bean khai báo queue/exchange của Spring AMQP sẽ sử dụng thông tin kết nối này. Nếu Spring Boot chạy **trong container khác**, `localhost` là chính container ứng dụng, không phải container RabbitMQ: hãy thay bằng tên dịch vụ RabbitMQ trên Docker network chung hoặc hostname có thể định tuyến đến broker.
+`RabbitTemplate`, `@RabbitListener`, and Spring AMQP's queue/exchange declaration beans will use these connection settings. If Spring Boot runs **in another container**, `localhost` refers to the app container itself, not the RabbitMQ container: replace it with the RabbitMQ service name on the shared Docker network or a routable hostname.
 
-## 7. Thực hành kiểm tra quyền được cấp và bị từ chối
+## 7. Testing Granted and Denied Permissions
 
-Sau khi xác minh user hoạt động, hãy thực hiện từng thử nghiệm bằng `lab_student`:
+After verifying the user works, perform each test as `lab_student`:
 
-| Thử nghiệm | Kết quả dự kiến | Bài học |
+| Test | Expected Result | Takeaway |
 |---|---|---|
-| Đăng nhập UI với đúng username/password | Thành công nếu Management bật và tag hợp lệ | Xác thực và quyền truy cập giao diện |
-| Kết nối AMQP vào `rabbitmq_lab` | Thành công | User có quyền ở vhost phù hợp |
-| Khai báo exchange `lab.events` | Thành công | `configure` regex khớp |
-| Khai báo queue `lab.hello` | Thành công | `configure` regex khớp |
-| Publish vào `lab.events` | Thành công nếu exchange tồn tại | `write` regex khớp |
-| Đọc queue `lab.hello` | Thành công nếu queue tồn tại và có thông điệp | `read` regex khớp |
-| Khai báo queue `orders.private` | Bị từ chối | `configure` regex không khớp |
-| Kết nối tới vhost `/` khi chưa cấp quyền | Bị từ chối | Quyền thuộc từng vhost |
-| Dùng `guest` từ máy khác node RabbitMQ | Bị từ chối theo mặc định | Hạn chế loopback của user mặc định |
+| Log in to UI with valid username/password | Succeeds if Management is enabled and tag is valid | Authentication and UI access rights |
+| Connect via AMQP to `rabbitmq_lab` | Succeeds | User has permissions in the target vhost |
+| Declare exchange `lab.events` | Succeeds | `configure` regex matches |
+| Declare queue `lab.hello` | Succeeds | `configure` regex matches |
+| Publish to `lab.events` | Succeeds if exchange exists | `write` regex matches |
+| Read queue `lab.hello` | Succeeds if queue exists and holds a message | `read` regex matches |
+| Declare queue `orders.private` | Rejected | `configure` regex does not match |
+| Connect to vhost `/` without permissions | Rejected | Permissions are per-vhost |
+| Use `guest` from another host/container | Rejected by default | Default user's loopback restriction |
 
-**Phân biệt nhóm lỗi:**
+**Distinguishing error categories:**
 
-- *Không thể mở kết nối TCP:* sai hostname/cổng, broker chưa chạy, firewall, network, listener hoặc TLS.
-- *Đăng nhập bị từ chối:* sai thông tin xác thực, user chưa được tạo hoặc chính sách `guest`/loopback đang chặn.
-- *Đúng mật khẩu nhưng vhost không hợp lệ hoặc không có quyền:* kiểm tra `set_permissions -p ...`.
-- *Kết nối được nhưng `ACCESS_REFUSED` khi declare/publish/consume:* kiểm tra tên tài nguyên thực tế, regex `configure`/`write`/`read` và thao tác yêu cầu quyền nào.
+- *Cannot open TCP connection:* wrong hostname/port, broker stopped, firewall, network, listener, or TLS.
+- *Login rejected:* wrong credentials, user does not exist, or `guest`/loopback policy blocking.
+- *Correct password, but vhost invalid or unauthorized:* check `set_permissions -p ...`.
+- *Connected, but `ACCESS_REFUSED` on declare/publish/consume:* check the actual resource name, `configure`/`write`/`read` regexes, and which permission the operation requires.
 
-### Lệnh CLI để quan sát trạng thái
+### CLI Commands to Inspect State
 
 ```powershell
 docker exec rabbitmq-lab rabbitmqctl list_users
@@ -285,56 +285,56 @@ docker exec rabbitmq-lab rabbitmqctl list_permissions -p rabbitmq_lab
 docker exec rabbitmq-lab rabbitmqctl list_queues -p rabbitmq_lab name messages consumers
 ```
 
-`list_queues` cho biết những queue có trên vhost và số thông điệp/consumer tương ứng. Nếu không tìm thấy `lab.hello`, kiểm tra chương trình có khai báo đúng queue, đúng vhost và đã chạy thành công chưa.
+`list_queues` lists queues in the vhost along with their message and consumer counts. If `lab.hello` is missing, verify the program declared the right queue in the right vhost and ran successfully.
 
-## 8. Nguyên tắc bảo mật khi vượt khỏi môi trường lab
+## 8. Security Principles Beyond the Lab Environment
 
-Các thao tác trong bài chỉ là bước đầu để học phân quyền; khi đưa RabbitMQ vào hệ thống tích hợp thật, cần:
+The steps here are a starting point for learning authorization; when bringing RabbitMQ into real integration systems, you must:
 
-1. **Không dùng `guest` cho ứng dụng từ xa.** Mỗi dịch vụ hoặc nhóm nhiệm vụ nên có user/credentials riêng để có thể thu hồi quyền mà không làm hỏng ứng dụng khác.
-2. **Không cấp `administrator` theo thói quen.** Một publisher chỉ gửi vào exchange đã tồn tại có thể không cần `configure` hoặc tag quản trị. Consumer chỉ đọc queue thường không cần quyền tạo mọi tài nguyên.
-3. **Thiết kế vhost theo ranh giới môi trường/ứng dụng.** Vhost cô lập logic và quyền truy cập nhưng không cấp CPU/đĩa riêng hay bảo vệ khỏi mọi ảnh hưởng tải trên cùng cluster.
-4. **Lưu mật khẩu an toàn.** Dùng mật khẩu mạnh và secret manager hoặc cơ chế cấp secret phù hợp. Tránh commit mật khẩu, token, connection URI chứa secret vào Git và tránh in ra log.
-5. **Giới hạn truy cập mạng.** Chỉ mở listener AMQP và Management đến những nơi thực sự cần; ràng buộc IP, firewall và load balancer phù hợp.
-6. **Cấu hình TLS khi cần.** Authentication bằng mật khẩu không đồng nghĩa thông tin được mã hóa trên đường truyền. Trên mạng không đáng tin cậy, cần TLS và kiểm tra chứng chỉ.
-7. **Giám sát truy cập và vận hành.** Quan sát lỗi đăng nhập, số connection/channel, quyền bất thường, backlog queue, consumer acknowledgement, publisher confirm và độ trễ xử lý.
-8. **Thử nghiệm trong cụm.** Xác minh các node dùng cùng cấu hình xác thực/phân quyền thích hợp, cách client khôi phục kết nối và hành vi khi node không sẵn sàng.
+1. **Never use `guest` for remote applications.** Each service or role should have its own user/credentials so permissions can be revoked without breaking other apps.
+2. **Do not grant `administrator` out of habit.** A publisher sending to an existing exchange may not need `configure` or admin tags. A consumer only reading a queue generally does not need permission to create arbitrary resources.
+3. **Design vhosts around environment/application boundaries.** Vhosts isolate logic and permissions, but do not isolate CPU/disk or prevent noisy-neighbor load impacts on the same cluster.
+4. **Store passwords securely.** Use strong passwords and a secret manager or proper secret provisioning. Avoid committing passwords, tokens, or connection URIs with secrets to Git, and avoid printing them in logs.
+5. **Restrict network access.** Expose AMQP and Management listeners only where genuinely needed; apply IP bindings, firewalls, and load balancers appropriately.
+6. **Configure TLS when needed.** Password authentication does not encrypt traffic in transit. Over untrusted networks, use TLS and certificate validation.
+7. **Monitor access and operations.** Track login failures, connection/channel counts, unexpected permissions, queue backlogs, consumer acknowledgements, publisher confirms, and processing latency.
+8. **Test in a cluster.** Verify all nodes share consistent auth/authorization configs, how clients recover connections, and behavior during node unavailability.
 
-### Dọn tài nguyên khi không còn dùng
+### Cleaning Up Resources When Done
 
-Chỉ khi đã xác minh không có ứng dụng hoặc bài học nào còn cần `rabbitmq_lab`, có thể xóa **tài khoản và vhost lab của riêng bạn**:
+Only after verifying no application or lesson still needs `rabbitmq_lab`, you may delete **your own lab user and vhost**:
 
 ```powershell
 docker exec rabbitmq-lab rabbitmqctl delete_user lab_student
 docker exec rabbitmq-lab rabbitmqctl delete_vhost rabbitmq_lab
 ```
 
-**Cảnh báo:** xóa vhost sẽ xóa exchange, queue, binding và thông điệp thuộc vhost đó. Không chạy lệnh dọn nếu chuẩn bị học các bài gửi/nhận, publisher confirm, consumer acknowledgement hoặc retry trong cùng môi trường.
+**Warning:** deleting a vhost deletes all exchanges, queues, bindings, and messages inside that vhost. Do not run cleanup commands if you are about to practice send/receive, publisher confirms, consumer acknowledgements, or retries in the same environment.
 
-## 9. Câu hỏi tự kiểm tra
+## 9. Self-Check Questions
 
-**Câu 1.** RabbitMQ chạy trong Docker trên máy cá nhân, tại sao có lúc đăng nhập `guest` qua `localhost:15672` không thành công?
+**Q1.** When RabbitMQ runs in Docker on a personal machine, why might logging in as `guest` via `localhost:15672` sometimes fail?
 
-**Gợi ý:** Broker có thể nhìn thấy nguồn kết nối qua mạng Docker/NAT, không phải loopback của node RabbitMQ.
+**Hint:** The broker may see the connection originating through Docker networking/NAT rather than the RabbitMQ node's loopback.
 
-**Câu 2.** Vì sao cấp tag `management` chưa đủ để user khai báo queue?
+**Q2.** Why is granting the `management` tag not enough for a user to declare queues?
 
-**Gợi ý:** Tag quản lý khả năng truy cập giao diện; quyền `configure` trong vhost được kiểm tra riêng.
+**Hint:** Tags govern Management UI access; `configure` permissions inside the vhost are checked separately.
 
-**Câu 3.** Regex `^lab[.].*` có cho phép tạo queue `orders.invoice` không?
+**Q3.** Does the regex `^lab[.].*` allow creating queue `orders.invoice`?
 
-**Đáp án:** Không. Queue đó không bắt đầu bằng tiền tố `lab.`.
+**Answer:** No. That queue does not begin with the `lab.` prefix.
 
-**Câu 4.** Ứng dụng Spring Boot dùng đúng tài khoản nhưng báo thiếu quyền khi publish vào `orders.events`. Nên kiểm tra gì?
+**Q4.** A Spring Boot application uses the right credentials yet gets a permission error when publishing to `orders.events`. What should you inspect?
 
-**Gợi ý:** Kiểm tra vhost, exchange có tồn tại không và regex `write` có khớp tên `orders.events` không. Theo cấu hình bài này, tên đó nằm ngoài phạm vi quyền.
+**Hint:** Check the vhost, whether the exchange exists, and whether the `write` regex matches `orders.events`. Under this lesson's configuration, that name falls outside the permitted scope.
 
-**Câu 5.** Khi publish thành công và broker trả publisher confirm, có thể coi consumer đã cập nhật cơ sở dữ liệu chưa?
+**Q5.** Once a publish succeeds and the broker returns a publisher confirm, can we assume the consumer has updated the database?
 
-**Đáp án:** Chưa. Confirm liên quan đến giai đoạn broker xử lý publish, còn việc xử lý nghiệp vụ và xác nhận nhận thông điệp là các bước khác.
+**Answer:** No. Confirms cover the broker accepting the publish; business processing and consumer acknowledgement are separate stages.
 
-## 10. Tổng kết
+## 10. Summary
 
-RabbitMQ kiểm tra **danh tính người kết nối**, sau đó kiểm tra **vhost** và **quyền thao tác** trước khi cho phép khai báo, publish hoặc consume. Quyền `configure`, `write`, `read` được áp dụng bằng regex theo vhost; tag như `management` điều khiển chức năng giao diện và không tự cấp quyền tài nguyên.
+RabbitMQ checks **client identity**, then checks the **vhost** and **operation permissions** before permitting declarations, publishes, or consumes. `configure`, `write`, and `read` permissions are enforced via regex per vhost; tags such as `management` control web UI capabilities and do not automatically grant resource permissions.
 
-User mặc định `guest` có giới hạn loopback để tránh bị lạm dụng từ xa. Với phòng lab, cách làm phù hợp là tạo **user riêng, mật khẩu riêng, virtual host riêng và quyền đủ dùng**, rồi kết nối bằng RabbitMQ Java Client hoặc Spring AMQP. Đây là nền tảng cho các bài tiếp theo về exchange, routing, publisher confirm, consumer acknowledgements, retry/dead-letter, quorum queue và vận hành RabbitMQ.
+The default `guest` user has a loopback restriction to prevent remote abuse. For labs, the right practice is to create a **dedicated user, dedicated password, dedicated virtual host, and least-privilege permissions**, then connect using the RabbitMQ Java Client or Spring AMQP. This forms the basis for upcoming lessons on exchanges, routing, publisher confirms, consumer acknowledgements, retries/dead-lettering, quorum queues, and RabbitMQ operations.

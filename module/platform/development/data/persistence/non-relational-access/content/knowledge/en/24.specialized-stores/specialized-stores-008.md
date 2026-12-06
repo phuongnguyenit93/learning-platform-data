@@ -1,49 +1,49 @@
-# Đóng gói SDK riêng và công bố rõ giới hạn nhất quán với độ bền
+# Wrapping Vendor SDKs and Explicitly Exposing Consistency and Durability Limits
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Giải thích vì sao **SDK của một kho chuyên dụng** (vector, time-series, search, geospatial...) không nên lộ trực tiếp tới controller và service nghiệp vụ Java.
-- Thiết kế **port/adapter** theo từng đường đọc, ghi, truy vấn và xóa; phân biệt **capability thực tế của nhà cung cấp** với điều ứng dụng mong muốn.
-- Phân biệt rõ **write acknowledgment**, **durability**, **replica consistency**, **read-your-writes**, **index/search visibility**, **retention** và **restore/recovery**.
-- Công bố contract cho dữ liệu có thể trễ hoặc chưa rõ kết quả, thay vì đổi timeout hay `not found` thành khẳng định “dữ liệu không tồn tại”.
-- Xây dựng Java DTO, typed result, exception mapping, retry policy, stable operation ID, version, tombstone và checkpoint phù hợp khi SDK có thể retry hoặc request bị phát lại.
-- Đánh giá **ANN/vector retrieval**: độ mới của embedding khác với **độ chính xác xấp xỉ (recall)**, nên “không tìm thấy” không nhất thiết là “không có dữ liệu”.
-- Tổ chức pipeline **source of truth → outbox/CDC → specialized store**, dùng đối soát và metric để bảo đảm projection cuối cùng hội tụ.
-- Kiểm thử fault injection, failover, replica lag, soft delete, TTL, checkpoint, restore và quyền truy cập tenant trên hệ thống phân tán.
+- Explain why a **specialized store's SDK** (vector, time-series, search, geospatial...) should not be exposed directly to Java controllers and business services.
+- Design **ports/adapters** per read, write, query, and delete path, separating **actual provider capabilities** from what the application desires.
+- Clearly distinguish **write acknowledgment**, **durability**, **replica consistency**, **read-your-writes**, **index/search visibility**, **retention**, and **restore/recovery**.
+- Publish contracts for potentially delayed or indeterminate data instead of turning timeouts or `not found` into assertions that "the data does not exist".
+- Build Java DTOs, typed results, exception mappings, retry policies, stable operation IDs, versions, tombstones, and checkpoints when SDKs may retry or requests replay.
+- Evaluate **ANN/vector retrieval**: embedding freshness differs from **approximate recall**, so "not found" does not necessarily mean "data absent".
+- Organize pipelines **source of truth → outbox/CDC → specialized store**, using reconciliation and metrics so projections eventually converge.
+- Test fault injection, failover, replica lag, soft deletes, TTLs, checkpoints, restores, and tenant authorization in distributed systems.
 
-## 1. Bài toán: một SDK thuận tiện có thể che giấu nhiều lời hứa sai
+## 1. The Problem: A Convenient SDK Can Hide Many False Promises
 
-Module **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS** khảo sát cách ứng dụng Java truy cập MongoDB, Redis, Cassandra, Neo4j và những kho dữ liệu NoSQL khác; đồng thời lựa chọn driver và thiết kế đọc/ghi theo index, nhất quán, giao dịch, khả năng mở rộng và xử lý lỗi.
+The **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS** module explores how Java applications access MongoDB, Redis, Cassandra, Neo4j, and other NoSQL stores, choosing drivers and designing reads/writes around indexes, consistency, transactions, scalability, and error handling.
 
-Ở chương **Kho chuyên dụng**, một dịch vụ có thể tích hợp thêm:
+In the **Specialized Stores** chapter, a service may also integrate:
 
-- **Vector database** để tìm tài liệu tương đồng ngữ nghĩa bằng embedding.
-- **Time-series database** để đọc điểm đo theo thời gian và tính rollup.
-- **Search engine** để full-text search, filter, ranking, faceting.
-- **Geospatial hoặc analytical store** cho truy vấn khoảng cách, vùng hoặc phân tích.
+- A **vector database** for semantic similarity search using embeddings.
+- A **time-series database** for time-indexed measurements and rollups.
+- A **search engine** for full-text search, filtering, ranking, and faceting.
+- A **geospatial or analytical store** for distance, region, or analytical queries.
 
-Giả sử Java service ghi hồ sơ sản phẩm vào MongoDB (nguồn có thẩm quyền), rồi gọi SDK vector store:
+Suppose a Java service writes product records to MongoDB (authoritative source), then calls a vector store SDK:
 
 ~~~java
 var response = vectorSdk.upsert(namespace, id, embedding, metadata);
 return ResponseEntity.ok("Saved");
 ~~~
 
-Code trên có thể **biên dịch được** với một SDK tương ứng, nhưng trả lời được rất ít câu hỏi quan trọng:
+This code **compiles** with a matching SDK, yet answers very few critical questions:
 
-1. `upsert` trả thành công nghĩa là request đã tới gateway, được xếp hàng, được ghi trên primary, được replication hay được flush ra lưu trữ bền vững?
-2. Một `query` thực hiện ngay sau `upsert` có thấy vector mới không?
-3. Việc truy vấn ANN không trả `id` có phải là bằng chứng vector chưa được lưu?
-4. Khi socket timeout, server đã áp dụng ghi hay chưa?
-5. Khi index bị xóa/restore hoặc embedding model thay đổi, caller biết projection đang thiếu dữ liệu thế nào?
-6. Nếu lần cập nhật cũ đến sau lần mới, SDK có từ chối ghi đè không?
-7. Khi xóa tài liệu nguồn, việc xóa vector được bảo đảm đến đâu?
+1. Does `upsert` returning success mean the request reached the gateway, was queued, written to primary, replicated, or flushed to durable storage?
+2. Will a `query` immediately following `upsert` see the new vector?
+3. If an ANN query omits `id`, does that prove the vector wasn't saved?
+4. On a socket timeout, did the server apply the write or not?
+5. When an index is deleted/restored or an embedding model changes, how do callers know the projection is missing data?
+6. If an older update arrives after a newer one, will the SDK refuse to overwrite?
+7. When a source document is deleted, how guaranteed is vector deletion?
 
-**Một lời gọi SDK không tự định nghĩa được hợp đồng nhất quán và độ bền.** Ứng dụng phải thiết kế hợp đồng ở lớp riêng và xác minh giới hạn thực của từng provider/version/topology.
+**An SDK call cannot itself define consistency and durability contracts.** Applications must define contracts at a dedicated boundary and verify real limits per provider, version, and topology.
 
-### 1.1. Sai lầm kiến trúc thường gặp
+### 1.1. Common Architectural Mistake
 
 ~~~text
 REST Controller -> VendorVectorClient.upsert(...)
@@ -53,17 +53,17 @@ DocumentService -> VendorVectorClient.delete(...)
 AdminJob -> VendorVectorClient.scroll(...)
 ~~~
 
-Khi client vendor bị dùng ở mọi tầng:
+When a vendor client leaks across all layers:
 
-- `response.success()` dễ bị hiểu thành “đã bền vững và searchable”.
-- Mỗi caller tự retry và tự xử lý lỗi khác nhau.
-- Có nơi trả 404 khi vector search trả rỗng, nơi khác retry vô hạn.
-- Lỗi thông tin tenant, namespace và SDK exception có thể rò vào HTTP API.
-- Đổi version/client/provider buộc sửa cả business code.
+- `response.success()` is easily misread as "durable and searchable".
+- Every caller implements its own inconsistent retries and error handling.
+- Some places return 404 on an empty vector search while others retry infinitely.
+- Tenant, namespace, and SDK exception details can leak into HTTP APIs.
+- Upgrading client versions or switching providers forces edits across business code.
 
-Mục tiêu không phải chỉ “bọc một method”; cần tạo **boundary biểu đạt đúng semantics**, kể cả những thứ provider không thể bảo đảm.
+The goal is not merely "wrapping a method"; it is creating a **boundary that expresses true semantics**, including what the provider cannot guarantee.
 
-### 1.2. Kiến trúc mong muốn
+### 1.2. Target Architecture
 
 ~~~mermaid
 flowchart TB
@@ -84,48 +84,48 @@ flowchart TB
     W --> P3
 ~~~
 
-Ứng dụng dùng các port có ngôn ngữ nghiệp vụ. Adapter dùng SDK thật, ánh xạ lỗi, ghi nhận bằng chứng ACK, giới hạn tài nguyên, không tự ý nâng cấp eventual consistency thành strong consistency.
+The application depends on domain-language ports. Adapters invoke real SDKs, map errors, record ACK evidence, and cap resources without artificially upgrading eventual consistency into strong consistency.
 
-## 2. Từ vựng chính xác: “nhất quán” và “độ bền” không đồng nghĩa
+## 2. Precise Vocabulary: "Consistency" and "Durability" Are Not Synonyms
 
-### 2.1. Sáu khái niệm dễ bị trộn lẫn
+### 2.1. Six Concepts Frequently Conflated
 
-| Khái niệm | Câu hỏi đúng | Điều không được suy ra |
+| Concept | Right Question | What Must Not Be Inferred |
 | --- | --- | --- |
-| **Acknowledgment (ACK)** | Provider đã trả xác nhận cho request ở bước nào? | Mọi replica, index hoặc backup đã theo kịp |
-| **Write durability** | Dữ liệu đã qua những cơ chế chống mất mát nào? | Một query bất kỳ thấy dữ liệu ngay |
-| **Read consistency** | Read thấy phiên bản nào, từ replica nào? | Dữ liệu đã nằm trên durable media |
-| **Read-your-writes** | Một caller có thấy chính ghi vừa ACK không, với điều kiện gì? | Mọi caller/region/index đều thấy |
-| **Search visibility** | Tài liệu/vector đã vào tập dữ liệu truy vấn được chưa? | Search xấp xỉ chắc chắn trả đúng item |
-| **Recovery / retention** | Sau crash/restore/TTL, dữ liệu nào còn? | Bản sao hiện tại là backup độc lập |
+| **Acknowledgment (ACK)** | At which stage did the provider acknowledge the request? | That all replicas, indexes, or backups have caught up |
+| **Write durability** | Which loss-prevention mechanisms has the data passed through? | That any arbitrary query immediately sees it |
+| **Read consistency** | Which version is read, and from which replica? | That data already sits on durable media |
+| **Read-your-writes** | Under what conditions does a caller see its own ACKed write? | That all callers, regions, or indexes see it |
+| **Search visibility** | Has the document/vector entered the queryable index set? | That approximate search will definitely return the exact item |
+| **Recovery / retention** | After crash/restore/TTL, what data remains? | That live replicas act as independent backups |
 
-Với một kho dữ liệu, nhiều bảo đảm có thể cùng đúng **ở các phạm vi khác nhau**. Ví dụ: ghi được ACK trên một primary nhưng một read replica vẫn chậm; hoặc dữ liệu đã bền vững nhưng index phục vụ tìm kiếm chưa refresh.
+Within a single store, different guarantees can hold **at different scopes**. For example, a write is ACKed on primary while a read replica lags; or data is durable on disk while the search index has not yet refreshed.
 
-### 2.2. Nhất quán là tập các thuộc tính, không phải một công tắc
+### 2.2. Consistency Is a Set of Properties, Not a Binary Switch
 
-Các khái niệm thường gặp:
+Common concepts:
 
-- **Eventual consistency:** khi ngừng cập nhật và không có lỗi kéo dài, các bản sao/projection được kỳ vọng dần hội tụ theo contract; **không có bound cụ thể** trừ khi provider/SLO công bố.
-- **Strong/linearizable read trong một phạm vi:** một lần đọc phù hợp semantics thời gian thực đối với các ghi đã hoàn tất theo mô hình nhà cung cấp; có thể chỉ áp dụng cho từng key, operation, region hoặc API.
-- **Read-your-writes:** đọc sau ghi của cùng caller nhìn thấy ghi của mình khi giữ các điều kiện causal/session/routing cần thiết.
-- **Monotonic reads:** các lần đọc liên tiếp của cùng observer không lùi về phiên bản cũ hơn, khi hệ thực sự hỗ trợ hoặc ứng dụng giữ version barrier.
-- **Causal consistency:** các thao tác có quan hệ nhân quả được quan sát theo trật tự phù hợp; không đồng nghĩa mọi hệ khác nhau cùng transaction.
-- **Snapshot consistency:** nhiều read cùng tham chiếu một snapshot nhất quán; không được giả định cho các page hoặc store khác nhau.
+- **Eventual consistency:** once updates stop and absent prolonged faults, replicas/projections are expected to converge per contract; **no specific time bound exists** unless a provider/SLO states one.
+- **Strong/linearizable reads within a scope:** reads honor real-time semantics relative to completed writes under the provider's model; may apply only per key, operation, region, or API.
+- **Read-your-writes:** a caller's reads observe its own prior writes when required causal/session/routing conditions hold.
+- **Monotonic reads:** successive reads by the same observer never step backward to older versions when supported by the system or enforced via application version barriers.
+- **Causal consistency:** causally related operations are observed in matching order; does not create shared transactions across distinct systems.
+- **Snapshot consistency:** multiple reads observe one consistent snapshot; never assumed across separate pages or separate stores.
 
-Không đặt một enum `STRONG` rồi mặc định tất cả vector query, time-series aggregation và search index có cùng semantics.
+Never invent a single `STRONG` enum and assume every vector query, time-series aggregation, and search index obeys the same semantics.
 
-### 2.3. Độ bền là câu hỏi về thất bại nào hệ chịu được
+### 2.3. Durability Asks Which Failures the System Survives
 
-Những cơ chế thường được quảng bá:
+Commonly advertised mechanisms:
 
-- Ghi vào **bộ nhớ đệm** trên node.
-- Ghi vào **write-ahead log/commit log/translog**.
-- Đồng bộ lên **durable media**.
-- **Replicate** tới các node/availability zone.
-- **Snapshot/backup** ra vùng lưu trữ độc lập.
-- **Cross-region replication** hoặc disaster recovery.
+- Writing to an in-memory **buffer** on a node.
+- Appending to a **write-ahead log / commit log / translog**.
+- Syncing to **durable media**.
+- **Replicating** across nodes or availability zones.
+- **Snapshotting / backing up** to independent storage.
+- **Cross-region replication** or disaster recovery.
 
-Mỗi cơ chế xử lý một nhóm failure mode khác nhau:
+Each mechanism addresses a distinct class of failure modes:
 
 ~~~text
 Process crash
@@ -134,12 +134,12 @@ Process crash
     != region outage
     != accidental delete
     != logical corruption
-    != restore từ backup cũ
+    != restore from an older backup
 ~~~
 
-Không suy từ “3 replicas” rằng bản ghi vẫn có thể phục hồi sau khi một operator xóa nhầm mọi bản sao và xóa cả snapshot; replication **không tự thay thế** backup/point-in-time recovery.
+Do not infer from "3 replicas" that records remain recoverable after an operator accidentally deletes all copies and snapshots; replication **does not automatically replace** backups and point-in-time recovery.
 
-### 2.4. ACK không đồng nghĩa searchable
+### 2.4. ACK Does Not Mean Searchable
 
 ~~~mermaid
 sequenceDiagram
@@ -149,20 +149,20 @@ sequenceDiagram
     participant I as Index refresh / replica
     A->>G: upsert id=v42
     G->>W: validate / append / enqueue
-    W-->>G: write ACK theo provider contract
+    W-->>G: write ACK per provider contract
     G-->>A: response success
-    Note over A,G: Chỉ biết bằng chứng ACK ở mức đã công bố
+    Note over A,G: Only knows ACK evidence at documented level
     W->>I: asynchronous index / replication
-    I-->>A: sau đó mới có thể read/search visible
+    I-->>A: only later becomes read/search visible
 ~~~
 
-Đây là một mô hình tổng quát. Một số provider hỗ trợ chế độ đồng bộ/flush/wait-for-ready mạnh hơn; provider khác chỉ báo “accepted for processing”. **Chỉ ghi nhận bảo đảm nào đã xác minh từ API, cấu hình và thực nghiệm.**
+This is a general model. Some providers support stronger synchronous/flush/wait-for-ready modes; others report only "accepted for processing". **Only claim guarantees verified by APIs, configuration, and empirical tests.**
 
-## 3. Vì sao kho chuyên dụng cần hợp đồng riêng?
+## 3. Why Do Specialized Stores Require Explicit Contracts?
 
-### 3.1. Vector store: kết quả truy vấn phụ thuộc nhiều thứ hơn dữ liệu tồn tại
+### 3.1. Vector Stores: Query Results Depend on More Than Data Existence
 
-Một truy vấn vector:
+A vector query:
 
 ~~~text
 semanticSearch(
@@ -174,22 +174,22 @@ semanticSearch(
 )
 ~~~
 
-trả rỗng có thể bởi:
+can return empty because:
 
-1. Không có dữ liệu phù hợp trong namespace.
-2. Dữ liệu chưa được index/search-visible.
-3. Vector vừa ghi nhưng thuộc model version khác hoặc số chiều khác.
-4. Metadata filter loại tất cả candidates.
-5. Tìm kiếm **Approximate Nearest Neighbor (ANN)** bỏ sót candidate dù nó tồn tại.
-6. Score threshold quá cao.
-7. Replica/region đang chậm hoặc shard chưa sẵn sàng.
-8. TTL/deletion policy đã loại dữ liệu.
+1. No matching data exists in the namespace.
+2. Data is not yet indexed/search-visible.
+3. Vectors were written under a different model version or dimension count.
+4. Metadata filters excluded every candidate.
+5. **Approximate Nearest Neighbor (ANN)** search missed the candidate even though it exists.
+6. The score threshold is too high.
+7. A replica/region is lagging or a shard is unavailable.
+8. TTL/deletion policies already purged the data.
 
-Vì vậy **`topK=[]` không có nghĩa dữ liệu gốc không tồn tại**. ANN **recall** là vấn đề độ chính xác thuật toán truy hồi, tách khỏi consistency giữa bản sao.
+Hence **`topK=[]` does not prove source data is absent**. ANN **recall** is an algorithmic retrieval accuracy property, separate from replica consistency.
 
-### 3.2. Time-series store: điểm đo theo thời gian sự kiện hay thời gian ghi?
+### 3.2. Time-Series Stores: Points Indexed by Event Time vs Write Time?
 
-Một thiết bị có:
+A device reports:
 
 ~~~text
 eventTime     = 2026-11-29T08:30:00Z
@@ -198,122 +198,122 @@ sourceVersion = 117
 value         = 43.2
 ~~~
 
-Một query đọc cửa sổ 08:30 có thể thay đổi sau khi sự kiện đến muộn. Nếu hệ rollup mỗi phút, aggregated value có thể trễ hơn raw events; một lần write ACK không chứng minh mọi rollup đã cập nhật.
+A query reading the 08:30 window can change later when delayed events arrive. If the system computes per-minute rollups, aggregated values can lag behind raw events; a write ACK does not prove all rollups updated.
 
-Khái niệm cần công bố:
+Explicitly document:
 
-- Raw write ACK và dữ liệu đã vào index/query engine hay chưa.
-- Late-arriving data window và out-of-order handling.
-- Retention của raw samples vs downsample/rollup.
-- Duplicate point semantics: overwrite, merge, append hay reject theo provider.
-- Timezone, timestamp precision và series/tag cardinality.
-- Replica/cluster failover và phạm vi read consistency thực tế.
+- Raw write ACK vs availability in query/index engines.
+- Late-arriving data windows and out-of-order handling.
+- Retention of raw samples vs downsampled/rollup tiers.
+- Duplicate-point semantics: overwrite, merge, append, or reject per provider.
+- Timezone, timestamp precision, and series/tag cardinality.
+- Replica/cluster failover and actual read consistency scope.
 
-### 3.3. Search engine: write ACK, refresh và full-text search
+### 3.3. Search Engines: Write ACK, Refresh, and Full-Text Search
 
-Một `index` thành công có thể không hiện ra trong `_search` cho đến sau refresh. Bulk request có thể **HTTP 200 nhưng một số items status=400/409/429**. `refresh=wait_for` nếu được hỗ trợ chỉ giải quyết một phần **search visibility**, không có nghĩa mọi replica/backup hoàn tất mọi bước.
+A successful `index` call may stay invisible in `_search` until refresh. Bulk requests can return **HTTP 200 with individual items having status 400/409/429**. `refresh=wait_for`, where supported, addresses only part of **search visibility**—not completion across every replica or backup.
 
-Adapter search phải phân biệt **request-level failure**, **per-item failure** và **index visibility**, không chỉ trả `boolean success`.
+Search adapters must distinguish **request-level failure**, **per-item failure**, and **index visibility**, never returning just `boolean success`.
 
-### 3.4. Geospatial/analytical stores: phép đo còn là dữ liệu suy diễn
+### 3.4. Geospatial / Analytical Stores: Measurements Can Also Be Derived Data
 
-Một geospatial index có thể dùng cấu trúc cell/tiles và độ chính xác không gian khác nhau. Một analytical store có thể xử lý micro-batch hoặc ingest streaming và trả kết quả theo watermark.
+Geospatial indexes may use cell/tile grids with varying spatial tolerances. Analytical stores may ingest via micro-batches or streaming and answer queries relative to watermarks.
 
-Cần ghi rõ:
+Document explicitly:
 
-- Độ chính xác/tolerance của phép tính hoặc truy vấn.
-- Data freshness và checkpoint ingestion.
-- Query timeout, max result size và resource quota.
-- Sự thay đổi schema, sampling, materialized view, rollup.
+- Calculation or query precision/tolerance.
+- Data freshness and ingestion checkpoints.
+- Query timeouts, maximum result sizes, and resource quotas.
+- Schema changes, sampling, materialized views, and rollups.
 
-Không coi “không có điểm trong vùng” ở một index trễ hoặc thuật toán approximate là chứng minh không có thiết bị thực tại vùng đó.
+Never treat "no points in region" from a lagging index or approximate algorithm as proof no device physically exists there.
 
-### 3.5. Tách ba trục chất lượng
+### 3.5. Separating Three Quality Axes
 
-| Trục | Ví dụ ở vector store | Ví dụ ở time-series |
+| Axis | Vector Store Example | Time-Series Example |
 | --- | --- | --- |
-| **Freshness/consistency** | Vector v42 đã searchable chưa? | Reading lúc 08:30 đã được ingest chưa? |
-| **Durability/recoverability** | Sau node loss/restore vector còn không? | Raw points có được restore trong RPO không? |
-| **Quality/accuracy** | ANN recall, embedding model | Rollup accuracy, sampling và late events |
+| **Freshness / consistency** | Is vector v42 searchable yet? | Has the 08:30 reading been ingested yet? |
+| **Durability / recoverability** | After node loss/restore, do vectors survive? | Can raw points be restored within RPO? |
+| **Quality / accuracy** | ANN recall, embedding model | Rollup accuracy, sampling, and late events |
 
-Một nhà cung cấp đạt 99,9% recall không tự hứa dữ liệu vừa upsert đã visible; một nhà cung cấp ghi bền vững cũng không tự bảo đảm model embedding trả kết quả chính xác.
+A provider delivering 99.9% recall does not promise newly upserted items are immediately visible; durable storage does not guarantee the embedding model ranks accurately.
 
-## 4. Capability matrix: không đánh đồng các nhà cung cấp
+## 4. Capability Matrix: Do Not Treat Providers Identically
 
-### 4.1. Tạo bảng khả năng trước khi code
+### 4.1. Build a Capability Table Before Writing Code
 
-Các câu hỏi phải trả lời **cho từng provider, phiên bản và topology**:
+Questions to verify **for each provider, version, and topology**:
 
-| Capability | Câu hỏi cần xác minh |
+| Capability | Questions to Verify |
 | --- | --- |
-| Primary key lookup | Có đọc chính xác theo ID không, và read consistency là gì? |
-| Query/read consistency | Có chế độ strong, session/causal, hoặc chỉ eventual? Phạm vi? |
-| Write acknowledgment | Trả success khi enqueue, primary commit, quorum, flush, hay điều kiện khác? |
-| Async indexing | Search visibility có delay/watermark hoặc wait-for-visible API không? |
-| Conditional mutation | Có version/CAS/compare-and-set không? |
-| Idempotency token | Provider có giữ token không; giữ bao lâu và theo scope nào? |
-| Bulk errors | Có trả kết quả **từng item** không? Nếu lỗi transport thì sao? |
-| Duplicate writes | Upsert trùng ID overwrite, append hay tạo thêm bản ghi? |
-| Delete semantics | Delete ACK, tombstone, TTL, backup/restore có khác nhau không? |
-| Replica/region | Ghi/đọc đặt ở node/region nào; replication đồng bộ hay bất đồng bộ? |
-| Backup and restore | RPO/RTO, frequency và restore test? |
-| Ingest/query quotas | Item size, vector dimensions, rate, bytes, concurrency, timeout? |
+| Primary key lookup | Is exact ID read supported, and at what read consistency? |
+| Query/read consistency | Are strong, session/causal, or only eventual reads offered? Scope? |
+| Write acknowledgment | Succeeds upon enqueue, primary commit, quorum, flush, or something else? |
+| Async indexing | Does search visibility have delay/watermarks or wait-for-visible APIs? |
+| Conditional mutation | Are version/CAS/compare-and-set supported? |
+| Idempotency token | Does the provider track tokens; for how long and at what scope? |
+| Bulk errors | Are **per-item** outcomes returned? What happens on transport errors? |
+| Duplicate writes | Does upserting the same ID overwrite, append, or create duplicates? |
+| Delete semantics | Do delete ACKs, tombstones, TTLs, and backups/restores behave differently? |
+| Replicas/regions | Where do reads/writes execute; is replication sync or async? |
+| Backup and restore | RPO/RTO, frequency, and restore drills? |
+| Ingest/query quotas | Item size, vector dimensions, rate, bytes, concurrency, timeouts? |
 | Security | Namespace/tenant isolation, RBAC, encryption, network policies? |
-| Observability | Có request ID, operation status, lag, cursor/watermark, SDK metrics? |
+| Observability | Request IDs, operation status, lag, cursors/watermarks, SDK metrics? |
 
-Một capability chỉ đánh dấu **Supported** sau khi đọc tài liệu nhà cung cấp và **kiểm tra với cấu hình của hệ thống**. Nếu chưa chắc chắn, ghi **Unknown/Not guaranteed**, không tự điền `true`.
+Mark a capability **Supported** only after reading provider docs and **testing against your exact deployment configuration**. If uncertain, record **Unknown/Not guaranteed**—never fill in `true` by guesswork.
 
-### 4.2. Ma trận ví dụ minh họa, không phải bảng tuyên bố sản phẩm thật
+### 4.2. Illustrative Matrix—Not Real Product Claims
 
-| Tên adapter giả định | Primary key lookup | Strong read | Async search | Conditional version | Backup do ai chịu trách nhiệm |
+| Hypothetical Adapter | Primary Key Lookup | Strong Read | Async Search | Conditional Version | Who Owns Backups? |
 | --- | --- | --- | --- | --- | --- |
-| `VectorProviderA` | Có | **Chưa xác minh** | Có | Chưa xác minh | Cần kiểm tra gói/dịch vụ |
-| `TelemetryProviderB` | Theo series/time key | Theo contract | Có thể có rollup lag | Theo series semantics | Cần kiểm tra |
-| `SearchProviderC` | Có | Không dùng một bảo đảm chung cho mọi API | Có | OCC trên một số thao tác | Cần kiểm tra |
+| `VectorProviderA` | Yes | **Unverified** | Yes | Unverified | Check service tier/plan |
+| `TelemetryProviderB` | By series/time key | Per contract | May have rollup lag | Per series semantics | Check plan |
+| `SearchProviderC` | Yes | No uniform guarantee across all APIs | Yes | OCC on select operations | Check plan |
 
-Các nhãn trên là **placeholder kiến trúc**. Không gán bảo đảm thực cho Pinecone, Qdrant, Milvus, Weaviate, Elasticsearch, OpenSearch, InfluxDB hoặc bất kỳ dịch vụ cụ thể nào khi chưa xác nhận version và deployment.
+These labels are **architectural placeholders**. Never assign real guarantees to Pinecone, Qdrant, Milvus, Weaviate, Elasticsearch, OpenSearch, InfluxDB, or any specific service without verifying exact version and deployment.
 
-### 4.3. Khi provider thiếu capability
+### 4.3. When a Provider Lacks a Capability
 
-Nếu một vector provider không cung cấp atomic version guard theo document:
+If a vector provider lacks atomic per-document version guards:
 
-- Serialize writes **theo aggregate key** ở một pipeline có ownership rõ.
-- Dùng source version trong metadata để nhận diện stale projection.
-- Có job đối soát/repair từ nguồn.
-- Giới hạn duplicate/reorder trong outbox/consumer.
-- Công bố rằng pipeline **không có strict per-document CAS tại sink**.
+- Serialize writes **by aggregate key** in a single-owner pipeline.
+- Store source versions in metadata to detect stale projections.
+- Run reconciliation/repair jobs from the authoritative source.
+- Limit duplicates/reordering in the outbox/consumer.
+- Document explicitly that the pipeline **lacks strict per-document CAS at the sink**.
 
-Không nên viết một lớp Java tên `StronglyConsistentVectorRepository` chỉ vì ứng dụng đã tự retry hoặc tăng thời gian chờ; tên không tạo ra khả năng mà server thiếu.
+Do not name a Java class `StronglyConsistentVectorRepository` just because the app retries or sleeps longer; a class name cannot manufacture capabilities the server lacks.
 
-## 5. Viết hợp đồng người dùng có thể kiểm chứng
+## 5. Writing Verifiable User-Facing Contracts
 
-### 5.1. Một câu “eventual consistency” quá mơ hồ
+### 5.1. "Eventually Consistent" Alone Is Too Vague
 
-So sánh:
+Compare:
 
-> Dữ liệu đồng bộ gần như ngay lập tức và được lưu an toàn.
+> Data synchronizes almost instantaneously and is stored safely.
 
-với:
+with:
 
-> Sau khi API lưu hồ sơ nguồn trả thành công, bản ghi MongoDB là có thẩm quyền. Cập nhật vector/search được gửi qua outbox và có thể xuất hiện trễ; chỉ số lag và watermark dùng để quan sát. Tìm kiếm có thể thiếu kết quả mới cho đến khi projection bắt kịp. Hệ thống không dùng kết quả tìm kiếm làm bằng chứng hồ sơ nguồn không tồn tại. Thời gian trễ mục tiêu phải được đo bằng SLO riêng; không được mặc định là bảo đảm của vendor.
+> Once the source-record API returns success, the MongoDB document is authoritative. Vector/search updates propagate via an outbox and may appear with lag; lag and watermark metrics are tracked. Searches may omit recent updates until the projection catches up. The system never uses search results as proof a source record does not exist. Target lag must be measured via a dedicated SLO and is not an automatic vendor guarantee.
 
-Câu thứ hai **kiểm chứng được**, thể hiện đúng phạm vi và cơ chế fallback.
+The second statement is **testable**, stating exact scope and fallback rules.
 
-### 5.2. Contract theo từng operation
+### 5.2. Per-Operation Contracts
 
-| Operation | Kết quả phải công bố | Hành vi cần tránh |
+| Operation | Outcome to Expose | Behavior to Avoid |
 | --- | --- | --- |
-| `saveSource` | Source commit outcome, version/operation ID | Đồng nhất với searchable |
-| `enqueueProjection` | Event đã được durable handoff chưa | Gọi là đã index |
-| `upsertVector` | Provider ACK/accepted/unknown, requested version | Gọi là đã replicate/back up đầy đủ khi chưa có bằng chứng |
-| `fetchVectorById` | Found, miss observed, unavailable, version khi có | Suy từ miss rằng authoritative entity bị xóa |
-| `semanticSearch` | Candidates, model/index version, freshness evidence khi có | Cam kết exact nearest neighbors từ ANN |
-| `queryTelemetry` | Window/aggregation/late-data semantics | Ngầm hứa snapshot khi dùng streaming ingestion |
-| `deleteProjection` | Delete/tombstone status và SLA xóa khỏi query | Ngầm hứa mọi backup đã xóa |
+| `saveSource` | Source commit outcome, version/operation ID | Equating with searchable |
+| `enqueueProjection` | Whether event achieved durable handoff | Calling it indexed |
+| `upsertVector` | Provider ACK/accepted/unknown, requested version | Claiming fully replicated/backed up without evidence |
+| `fetchVectorById` | Found, miss observed, unavailable, version if present | Inferring from miss that the authoritative entity was deleted |
+| `semanticSearch` | Candidates, model/index version, freshness evidence if available | Promising exact nearest neighbors from ANN |
+| `queryTelemetry` | Window/aggregation/late-data semantics | Implying a frozen snapshot under streaming ingest |
+| `deleteProjection` | Delete/tombstone status and query-removal SLA | Claiming all backups were erased |
 
-### 5.3. Các SLO phải tách biệt
+### 5.3. Separate Each SLO
 
-Một ví dụ **được đội dự án tự chọn, không phải bảo đảm mặc định của store**:
+An example **chosen by the project team, not a default store guarantee**:
 
 ~~~text
 Source commit:
@@ -335,36 +335,36 @@ Retrieval quality:
   Recall@10 >= 0.92 on a fixed offline evaluation dataset.
 ~~~
 
-Những chỉ số này độc lập: đạt RPO không có nghĩa đạt recall; đạt p99 source write không có nghĩa index lag bằng 0.
+These metrics are independent: meeting RPO does not mean meeting recall; hitting p99 source writes does not mean index lag is zero.
 
-### 5.4. Định nghĩa rõ điểm bắt đầu/điểm kết thúc của đồng hồ
+### 5.4. Clearly Define Clock Start and End Points
 
-Với `projection_lag_seconds`:
+For `projection_lag_seconds`:
 
 ~~~text
-start: timestamp transaction nguồn commit hoặc outbox event createdAt đáng tin
-end: thời điểm projection đã qua kiểm tra query visibility tương ứng
+start: source transaction commit timestamp or trusted outbox event createdAt
+end: timestamp when projection passes matching query-visibility verification
 ~~~
 
-Nếu dùng event timestamp do producer có clock skew làm `start`, số đo có thể âm hoặc phóng đại. Có thể lưu cả `sourceCommittedAt`, `enqueuedAt`, `attemptedAt`, `indexedAckAt`, `visibleAt`, và nêu rõ nguồn đồng hồ.
+Using a producer event timestamp with clock skew as `start` can produce negative or inflated measurements. Store `sourceCommittedAt`, `enqueuedAt`, `attemptedAt`, `indexedAckAt`, and `visibleAt`, stating each clock's source.
 
-### 5.5. Không dùng “eventually consistent” để né trách nhiệm
+### 5.5. Never Use "Eventually Consistent" as an Excuse
 
-Trong vận hành phải định nghĩa:
+In operations, define:
 
-- **SLO lag** và cảnh báo khi vượt.
-- SLA xử lý DLQ.
-- Cách xác định projection còn thiếu dữ liệu.
-- Mức độ lỗi có thể trả partial results.
-- Fallback khi search store unavailable.
-- Quy trình rebuild/restore.
-- Ranh giới bảo mật với dữ liệu đã bị thu hồi quyền.
+- **Lag SLOs** and alerts when breached.
+- DLQ triage SLAs.
+- How to detect projections missing records.
+- Which error levels permit partial results.
+- Fallbacks when the search store is unavailable.
+- Rebuild/restore procedures.
+- Security boundaries for records whose permissions were revoked.
 
-Eventual consistency là mô tả hành vi, không phải lý do để lặng lẽ bỏ qua lỗi đồng bộ.
+Eventual consistency describes system behavior—it is never an excuse to silently ignore sync failures.
 
-## 6. Ranh giới SDK trong kiến trúc Java
+## 6. SDK Boundaries in Java Architecture
 
-### 6.1. Các tầng đề xuất
+### 6.1. Recommended Layering
 
 ~~~text
 domain/
@@ -386,16 +386,16 @@ infrastructure/
   reconciliation/ProjectionRepairJob
 ~~~
 
-Đây là sơ đồ tổ chức **minh họa**, không yêu cầu tạo các thư mục/tệp trong bài này. Nguyên tắc:
+This package layout is **illustrative**, not requiring you to create these exact directories/files in this lesson. Principles:
 
-- **Domain/Application** chỉ biết DTO, command và contract đáng tin.
-- **Infrastructure adapter** hiểu SDK classes, API keys, query syntax, retry-specific exceptions.
-- **Composition root** cấu hình provider, credentials, region/namespace/index, timeout, pool.
-- **Observability** ghi bằng chứng và metrics, không thay đổi correctness contract.
+- **Domain/Application** sees only DTOs, commands, and honest contracts.
+- **Infrastructure adapters** encapsulate SDK classes, API keys, query syntax, and retry-specific exceptions.
+- **Composition root** wires providers, credentials, regions/namespaces/indexes, timeouts, and pools.
+- **Observability** records evidence and metrics without altering correctness contracts.
 
-### 6.2. Không làm “God Repository” đa năng
+### 6.2. Avoid a Catch-All "God Repository"
 
-Phản ví dụ:
+Anti-pattern:
 
 ~~~java
 interface GenericNoSqlRepository {
@@ -405,9 +405,9 @@ interface GenericNoSqlRepository {
 }
 ~~~
 
-Nó làm mất thông tin loại khóa, lỗi, retry và consistency. Một phương thức `boolean save` không thể cho biết **accepted async**, **ACK có giới hạn**, **unknown outcome** hay **rejected**.
+It erases key types, errors, retryability, and consistency semantics. A `boolean save` cannot distinguish **accepted async**, **bounded ACK**, **unknown outcome**, or **rejected**.
 
-Thiết kế tốt hơn là **port theo use case** và kiểu dữ liệu:
+A better design defines **use-case-specific ports** and typed DTOs:
 
 ~~~java
 interface ManualVectorIndex {
@@ -418,37 +418,37 @@ interface ManualVectorIndex {
 }
 ~~~
 
-Các kiểu sẽ được định nghĩa ở mục tiếp theo. Một số store không hỗ trợ fetch-by-ID hoặc vector indexing theo cùng semantics; adapter phải **từ chối unsupported capability rõ ràng** thay vì cố giả lập bằng full scan.
+The result types are defined in the next section. Some stores do not support fetch-by-ID or vector indexing with matching semantics; adapters must **explicitly reject unsupported capabilities** instead of emulating them with full scans.
 
-### 6.3. Khi nào cho phép vendor-specific extension?
+### 6.3. When Are Vendor-Specific Extensions Allowed?
 
-Có thể cần tính năng riêng như:
+Specialized features may be needed, such as:
 
-- Vector search với hybrid BM25 + dense embedding.
-- Graph traversal đặc thù.
-- Time-series downsampling hoặc interpolation.
-- Search engine point-in-time cursor.
+- Hybrid BM25 + dense embedding vector search.
+- Specialized graph traversals.
+- Time-series downsampling or interpolation.
+- Search engine point-in-time cursors.
 
-Không cần ép tất cả vào một interface `search(String)`. Định nghĩa **extension port** riêng theo nhu cầu thật, có capability requirement được test; consumer chỉ phụ thuộc extension khi có feature gate và fallback thích hợp.
+Do not force everything into a generic `search(String)`. Define a dedicated **extension port** for real needs with tested capability requirements; consumers depend on it only behind feature gates and suitable fallbacks.
 
-### 6.4. Điều không nên bọc kín đến mức không còn thông tin
+### 6.4. Do Not Wrap Everything So Tightly That Vital Information Disappears
 
-Đừng chuyển mọi lỗi SDK thành `StorageException("Failed")`. Adapter vẫn cần đưa ra các **khía cạnh quan trọng về contract**:
+Never collapse every SDK failure into `StorageException("Failed")`. Adapters still need to surface **contract-critical distinctions**:
 
-- Lỗi validation vs authorization vs throttling.
-- Retryable hoặc không retryable theo operation.
-- Unknown outcome khi write timeout sau khi đã gửi.
-- Source/index version, request ID và watermark được phép công bố.
-- Khả năng thiếu dữ liệu do replica/index lag.
-- Số items thành công/thất bại trong bulk.
+- Validation vs authorization vs throttling errors.
+- Retryable vs non-retryable per operation.
+- Unknown outcome when a write times out after transmission.
+- Exposeable source/index version, request ID, and watermark.
+- Possibility of missing data due to replica/index lag.
+- Per-item success/failure counts in bulk calls.
 
-Mục đích abstraction là **không rò lớp vendor**, chứ không phải **giấu sự thật phân tán**.
+Abstraction hides **vendor coupling**, not **distributed reality**.
 
-## 7. Mô hình kết quả có kiểu trong Java
+## 7. Typed Result Models in Java
 
-### 7.1. Tách outcome ghi khỏi tính bền vững được chứng minh
+### 7.1. Separate Write Outcome from Proven Durability
 
-Ví dụ Java 17:
+Java 17 example:
 
 ~~~java
 import java.util.Objects;
@@ -482,17 +482,17 @@ record WriteIndeterminate(
         String reason) implements WriteResult {}
 ~~~
 
-**Ý nghĩa:**
+**Semantics:**
 
-- `WriteAcknowledged` = provider đã trả xác nhận theo **hợp đồng ACK đã biết**. **Không tự hàm ý** durable-to-disk/quorum/searchable.
-- `WriteAcceptedAsync` = nhận việc để xử lý sau theo provider contract, **chưa hoàn tất projection**.
-- `WriteRetrySuggested` = policy đề xuất thử lại khi phù hợp; `mayHaveApplied=true` buộc retry phải replay-safe.
-- `WriteRejected` = lỗi được xác định không nên tự retry nguyên payload (schema/permission/invalid input).
-- `WriteIndeterminate` = không đủ bằng chứng kết luận outcome; cần đối soát hoặc retry có bảo vệ.
+- `WriteAcknowledged` = provider confirmed per **documented ACK contract**. It does **not automatically imply** durable-to-disk, quorum, or searchable.
+- `WriteAcceptedAsync` = queued for later processing per provider contract; **projection not yet complete**.
+- `WriteRetrySuggested` = policy recommends retrying where appropriate; `mayHaveApplied=true` requires replay-safe retries.
+- `WriteRejected` = deterministic error that must not be retried verbatim (schema/permission/invalid input).
+- `WriteIndeterminate` = insufficient evidence to determine outcome; requires reconciliation or guarded retry.
 
-Một `WriteAcknowledged` là **bằng chứng quan sát được**, không phải chứng chỉ “an toàn trước mọi thiên tai”. Điều kiện durability phải ghi trong tài liệu capability và chạy test backup/restore riêng.
+A `WriteAcknowledged` is **observed evidence**, not a certificate of "immune to every disaster". Durability conditions belong in capability docs and separate backup/restore drills.
 
-### 7.2. Tách read miss, chưa thấy và unavailable
+### 7.2. Separate Read Miss, Not Ready, and Unavailable
 
 ~~~java
 sealed interface ReadResult<T>
@@ -515,22 +515,22 @@ record ReadUnavailable<T>(
         String safeErrorCategory) implements ReadResult<T> {}
 ~~~
 
-`ReadMissObserved` chỉ nói **lần đọc trong scope đã chọn không trả item**. Nó không mặc định chứng minh authoritative source không có dữ liệu.
+`ReadMissObserved` states only that **this read in the chosen scope returned no item**. It does not by itself prove the authoritative source lacks the record.
 
-`ReadNotReady` chỉ được tạo khi **thực sự có bằng chứng phiên bản/watermark có ý nghĩa** (ví dụ projection đang ở v40 trong khi caller yêu cầu ít nhất v42). Không tự tạo `observedVersion=0` khi provider không trả được version; lúc đó phải báo giới hạn nhận biết.
+`ReadNotReady` should be returned only when **meaningful version/watermark evidence actually exists** (e.g., projection sits at v40 while caller requires at least v42). Never fabricate `observedVersion=0` when the provider cannot expose versions; instead surface the observability limitation.
 
-### 7.3. Cẩn trọng với số phiên bản không cùng nguồn
+### 7.3. Be Careful with Version Numbers from Different Domains
 
 ~~~text
-sourceVersion = 42 (thứ tự sự kiện của Product p-01)
-providerIndexGeneration = 8 (lần rebuild index)
-embeddingModelVersion = 3 (mô hình ML)
-storageInternalVersion = 1045 (phiên bản engine)
+sourceVersion = 42 (event order of Product p-01)
+providerIndexGeneration = 8 (index rebuild counter)
+embeddingModelVersion = 3 (ML model)
+storageInternalVersion = 1045 (engine version)
 ~~~
 
-Bốn giá trị **không thể so sánh trực tiếp**. Không lấy `max(1045,42)` và nói projection đã bắt kịp; phải dùng **cùng miền phiên bản** và xác định scope (theo document, tenant hay global).
+These four numbers **cannot be compared directly**. Never compute `max(1045,42)` and claim the projection caught up; compare only within the **same version domain** and explicit scope (per document, tenant, or global).
 
-### 7.4. Dùng sealed results để buộc caller xét từng trường hợp
+### 7.4. Use Sealed Results to Force Callers to Handle Each Case
 
 ~~~java
 String presentForUser(ReadResult<String> result) {
@@ -538,27 +538,27 @@ String presentForUser(ReadResult<String> result) {
         return String.valueOf(found.value());
     }
     if (result instanceof ReadNotReady<String>) {
-        return "Dữ liệu đang đồng bộ";
+        return "Data is synchronizing";
     }
     if (result instanceof ReadMissObserved<String>) {
-        return "Chưa tìm thấy trong kho tra cứu hiện tại";
+        return "Not found in current search store";
     }
     if (result instanceof ReadUnavailable<String>) {
-        return "Kho tra cứu tạm thời không khả dụng";
+        return "Search store temporarily unavailable";
     }
     throw new IllegalStateException("Unknown read outcome");
 }
 ~~~
 
-Ví dụ chỉ để phân biệt semantics; trong HTTP API thật, status code và disclosure phụ thuộc quy định bảo mật, localization và contract. Với dữ liệu nhạy cảm, không để một read miss lộ sự tồn tại của tài liệu thuộc tenant khác.
+This example merely distinguishes semantics; in real HTTP APIs, status codes and disclosure depend on security, localization, and API contracts. For sensitive data, never let a read miss reveal whether a document exists in another tenant.
 
-### 7.5. Vì sao `Optional<T>` đôi khi không đủ?
+### 7.5. Why `Optional<T>` Is Sometimes Insufficient
 
-`Optional.empty()` có thể phù hợp cho **Get by ID trên một nguồn đáng tin** khi contract thực sự xác nhận not-found. Với một vector index eventual và ANN query, empty có thể có nhiều nguyên nhân như refresh lag, model mismatch, recall và filter. Adapter không nên biến mọi tình huống thành `Optional.empty()` rồi để application hiểu đó là “xóa”.
+`Optional.empty()` works well for **Get-by-ID against an authoritative source** when the contract confirms absence. Against an eventual vector index and ANN query, empty can stem from refresh lag, model mismatch, recall loss, or filtering. Adapters should not collapse all of those into `Optional.empty()` for the application to interpret as "deleted".
 
-## 8. Tạo port theo nghiệp vụ, không theo tên thư viện
+## 8. Designing Ports Around Business Operations, Not Library Names
 
-### 8.1. Command và query bất biến
+### 8.1. Immutable Commands and Queries
 
 ~~~java
 import java.time.Instant;
@@ -619,11 +619,11 @@ record SearchResult(
         boolean approximate) {}
 ~~~
 
-`UpsertManualVector` là command bất biến tương đối (list/map được defensive copy), thích hợp để retry. Trong production phải kiểm tra thêm **embedding dimension**, payload bytes, namespace quota, allowed metadata keys, `operationId` uniqueness và tenant authorization; một generic DTO không tự thay kiểm soát của ứng dụng.
+`UpsertManualVector` is a relatively immutable command (list/map defensively copied), suitable for retries. In production, also validate **embedding dimensions**, payload bytes, namespace quotas, allowed metadata keys, `operationId` uniqueness, and tenant authorization; a generic DTO alone does not enforce application controls.
 
-`SemanticQuery` nên có validation tương tự, nhưng ví dụ giữ đơn giản để tập trung vào ranh giới contract. `minScore` không có ý nghĩa tương đương giữa mọi provider/metric; adapter có thể cần chuẩn hóa score hoặc công bố rõ hệ số similarity/distance.
+`SemanticQuery` needs similar validation, kept concise here to highlight contract boundaries. `minScore` does not carry uniform meaning across all providers/metrics; adapters may normalize scores or state the similarity/distance convention explicitly.
 
-### 8.2. Port vector
+### 8.2. Vector Port
 
 ~~~java
 interface VectorIndexPort {
@@ -636,9 +636,9 @@ interface VectorIndexPort {
 }
 ~~~
 
-Port này giả định provider được chọn có **lookup theo ID**. Nếu không hỗ trợ, không thực hiện `topK=100000` để mô phỏng lookup một item; nên tách `VectorLookupPort` thành optional capability hoặc chọn provider phù hợp.
+This port assumes the chosen provider supports **lookup by ID**. If unsupported, never emulate single-item lookup via `topK=100000`; split `VectorLookupPort` into an optional capability or choose a supporting provider.
 
-### 8.3. Port time-series
+### 8.3. Time-Series Port
 
 ~~~java
 import java.time.Instant;
@@ -671,9 +671,9 @@ interface TimeSeriesPort {
 }
 ~~~
 
-`append` là tên nghiệp vụ, **không cam kết** provider thật chỉ append: có nơi deduplicate theo timestamp/tag, có nơi overwrite, có nơi dùng immutable event ID. Adapter phải áp đúng semantics và mô tả rõ khả năng duplicate/out-of-order. `TelemetryRead` phải công bố **raw vs downsampled** cùng retention, không trả dữ liệu aggregate rồi gọi là raw exact samples.
+`append` is a business verb, **not a guarantee** that the real provider only appends: some deduplicate by timestamp/tags, some overwrite, some rely on immutable event IDs. Adapters must obey true store semantics and disclose duplicate/out-of-order behavior. `TelemetryRead` must declare **raw vs downsampled** and retention, never returning aggregated numbers disguised as raw exact samples.
 
-### 8.4. Port search projection
+### 8.4. Search Projection Port
 
 ~~~java
 record SearchUpdate(
@@ -695,24 +695,24 @@ interface SearchProjectionPort {
 }
 ~~~
 
-Một bulk có thể **thành công một phần**. `bulkApply` không được trả một `boolean` cho cả batch. Lỗi HTTP request không có body có thể khiến outcome của toàn batch là `WriteIndeterminate` theo từng event nếu đã có khả năng request được áp dụng.
+A bulk call can **partially succeed**. `bulkApply` must never return a single `boolean` for the whole batch. A transport failure dropping the HTTP response body may render every item in the batch `WriteIndeterminate` if the request could already have applied.
 
-### 8.5. Không trộn consistency option không hợp lệ vào mọi port
+### 8.5. Never Mix Unsupported Consistency Flags into Every Port
 
-Phản ví dụ:
+Anti-pattern:
 
 ~~~java
 ReadResult<?> read(
     String id, boolean strongConsistency);
 ~~~
 
-Với một provider không hỗ trợ strong read, caller `strongConsistency=true` vẫn phải nhận được một kết quả hợp lệ? Không: đó là một yêu cầu **không được hỗ trợ**, cần validation/explicit unsupported response. Cách rõ hơn là **hai method khác contract** hoặc một typed capability request được kiểm tra tại startup.
+If a provider does not support strong reads, should a caller passing `strongConsistency=true` still receive a normal result? No—that is an **unsupported requirement**, needing validation or an explicit unsupported response. Clearer designs use **distinct methods with explicit contracts** or typed capability checks verified at startup.
 
-## 9. Adapter Java: chuyển câu trả lời SDK thành semantics của ứng dụng
+## 9. Java Adapter: Translating SDK Replies into Application Semantics
 
-### 9.1. Một seam mô phỏng SDK, không phải API của nhà cung cấp thật
+### 9.1. A Seam Simulating an SDK, Not a Real Vendor API
 
-Để code độc lập vendor, ví dụ sau dùng `VendorVectorSdk` **là interface tự định nghĩa trong adapter**, không phải class có sẵn của Pinecone/Qdrant/Milvus/Weaviate. Khi tích hợp sản phẩm thật, infrastructure code chuyển request/response SDK tương ứng sang seam này.
+To keep the code vendor-neutral, the example defines `VendorVectorSdk` as an **interface internal to the adapter**, not an actual class from Pinecone/Qdrant/Milvus/Weaviate. When integrating a real product, infrastructure code translates SDK requests/responses across this seam.
 
 ~~~java
 import java.time.Duration;
@@ -747,9 +747,9 @@ interface VendorVectorSdk {
 }
 ~~~
 
-Một adapter thực có thể có các lớp riêng để tạo vector/query. Mục tiêu là **gom thư viện và API có thể thay đổi vào infrastructure**, không dạy một signature SDK giả như API chính thức.
+Real adapters may use dedicated builders for vectors and queries. The point is **containing volatile libraries and APIs inside infrastructure**, not teaching a fictional SDK signature as an official API.
 
-### 9.2. Mapping acknowledgment và lỗi theo bằng chứng
+### 9.2. Mapping Acknowledgments and Errors by Evidence
 
 ~~~java
 import java.time.Duration;
@@ -783,8 +783,8 @@ final class VendorVectorIndexAdapter {
             int status = reply.providerStatus();
 
             if (status == 200 || status == 201) {
-                // ACK ở cấp API đã được kiểm chứng,
-                // KHÔNG tự khẳng định mọi replica / backup.
+                // API-level ACK observed;
+                // does NOT claim all replicas or backups.
                 return new WriteAcknowledged(
                     command.operationId(),
                     reply.requestId(),
@@ -807,14 +807,14 @@ final class VendorVectorIndexAdapter {
                     "VALIDATION_OR_AUTHORIZATION",
                     "The document cannot be accepted");
             }
-            // Chưa có bằng chứng kết quả và lỗi nào đã áp dụng.
+            // No sufficient evidence of applied outcome or error.
             return new WriteIndeterminate(
                 command.operationId(),
                 "Unclassified provider response: " + status);
 
         } catch (RuntimeException failure) {
-            // Trong adapter thật: phân loại SDK exceptions.
-            // Mọi transport timeout sau khi gửi cần xem là unknown.
+            // In a real adapter: classify exact SDK exceptions.
+            // Any transport timeout after transmission is indeterminate.
             return new WriteIndeterminate(
                 command.operationId(),
                 "Vendor call did not yield a trusted result");
@@ -823,23 +823,23 @@ final class VendorVectorIndexAdapter {
 }
 ~~~
 
-**Quan trọng:** đoạn mapping status là **ví dụ một protocol trả status dạng HTTP-like**, không phải quy tắc đúng cho mọi SDK. Trên sản phẩm thật, phải kiểm tra ý nghĩa của `200/201/202/429/503` và exception **theo contract riêng**. Nếu SDK exception xảy ra **trước khi gửi request** (ví dụ validation local), có thể map thành `WriteRejected`, không nhất thiết `Indeterminate`. Nếu timeout sau gửi, phải bảo vệ replay; không nói chắc server chưa ghi.
+**Important:** this status mapping illustrates an **HTTP-like status protocol**, not universal rules across every SDK. In real products, verify the exact semantics of `200/201/202/429/503` and exceptions **per the vendor contract**. If an SDK exception occurs **before sending the request** (e.g., local validation), map it to `WriteRejected`, not `WriteIndeterminate`. If a timeout occurs after sending, guard replays; never claim the server definitely did not write.
 
-### 9.3. Không che mất lỗi do code nội bộ
+### 9.3. Never Swallow Internal Programming Bugs
 
-Trong production, không nên catch mọi `RuntimeException` như ví dụ minh họa rồi báo `Indeterminate`: lỗi `NullPointerException` do bug Java cũng bị che. Adapter nên:
+In production, never catch broad `RuntimeException` like the minimal illustration above and report `WriteIndeterminate`: a Java `NullPointerException` bug would be hidden. Adapters should:
 
-1. Validate command **trước khi gọi SDK**.
-2. Bắt **nhóm exception của chính SDK/transport** đã được kiểm chứng.
-3. Map timeout/throttling/conflict/schema/security riêng.
-4. Để lỗi lập trình không mong đợi nổi lên và có tracing.
-5. Đảm bảo log correlation và không lộ PII/secret.
+1. Validate commands **before calling the SDK**.
+2. Catch **specific verified SDK/transport exceptions**.
+3. Map timeouts, throttling, conflicts, schema errors, and security errors separately.
+4. Let unexpected programming bugs surface with tracing.
+5. Maintain correlation logs without leaking PII or secrets.
 
-Đây là điểm cần hoàn thiện khi thay seam giả bằng SDK thật.
+This refinement is essential when replacing the mock seam with a real SDK.
 
-### 9.4. Chỉ dùng trạng thái `ReadNotReady` khi có version evidence
+### 9.4. Return `ReadNotReady` Only with Version Evidence
 
-Nếu `fetchById` trả miss nhưng source đang ở v42, adapter không được tự bịa rằng “index đã ở v41”. Một dạng đọc:
+If `fetchById` returns a miss while the source is at v42, the adapter must never invent "index is at v41". A read mapper:
 
 ~~~java
 ReadResult<VectorDocument> mapRead(
@@ -866,73 +866,73 @@ ReadResult<VectorDocument> mapRead(
 }
 ~~~
 
-Ví dụ thể hiện mapping read response; `"model-version-must-come-from-provider"` là placeholder để nhắc **không tự tạo model version**. Production phải lấy nó từ namespace schema/projection metadata được kiểm tra, hoặc biểu diễn unknown; không dùng chuỗi placeholder làm giá trị thật.
+This example shows read-response mapping; `"model-version-must-come-from-provider"` is a reminder placeholder **never to fabricate model versions**. Production must obtain it from verified namespace schema/projection metadata or represent it as unknown, rather than shipping a placeholder string.
 
-Không trả `ReadFound` nếu tenant scope hoặc namespace provider không khớp; bảo đảm caller chỉ đọc đúng namespace đã được authorize.
+Never return `ReadFound` if tenant scope or provider namespace mismatches; guarantee callers read only their authorized namespace.
 
-### 9.5. Lifecycle: client dùng lâu, request dùng ngắn
+### 9.5. Lifecycle: Long-Lived Clients, Short-Lived Requests
 
-SDK client thường quản lý connection pool, TLS, retry và threads; nên:
+SDK clients typically manage connection pools, TLS, retries, and threads; therefore:
 
-- Khởi tạo khi ứng dụng start và validate credentials/config.
-- Đóng theo application lifecycle, không mỗi HTTP request.
-- Chọn region, namespace/index, tenant prefix qua cấu hình kiểm soát.
-- Áp timeout, concurrency cap, memory limit phù hợp.
-- Kiểm tra version tương thích và thay đổi API khi nâng SDK.
-- Không chia sẻ đối tượng session/cursor nếu SDK quy định không thread-safe.
+- Initialize at application startup and validate credentials/config.
+- Close on application shutdown, never per HTTP request.
+- Select region, namespace/index, and tenant prefixes from controlled config.
+- Enforce appropriate timeouts, concurrency caps, and memory limits.
+- Check API and compatibility changes before upgrading SDKs.
+- Never share session/cursor objects across threads if SDK docs mark them non-thread-safe.
 
-Không khẳng định **mọi** SDK client thread-safe; phải xem tài liệu của lớp cụ thể.
+Never assume **every** SDK object is thread-safe; read the documentation for each specific class.
 
-## 10. Khi read path cần nhiều mức độ tin cậy
+## 10. When Read Paths Require Different Guarantees
 
-### 10.1. Ba nhu cầu không nên dùng cùng method
+### 10.1. Three Requirements Should Not Share One Method
 
-Trong cùng một ứng dụng:
+Within a single application:
 
-| Nhu cầu | Read path phù hợp | Contract |
+| Need | Suitable Read Path | Contract |
 | --- | --- | --- |
-| Gợi ý 10 tài liệu tương tự | Vector ANN index | Approximate, có thể stale |
-| Hiển thị tiêu đề/metadata mới nhất cho document ID | Source hoặc cache có version | Freshness rõ, không tự tin search projection |
-| Quyết định người dùng còn quyền tải tài liệu hay không | Authoritative permission store | Fail closed hoặc strong/conditional path phù hợp |
+| Suggest 10 similar documents | Vector ANN index | Approximate, potentially stale |
+| Show latest title/metadata by document ID | Authoritative source or versioned cache | Explicit freshness, never rely blindly on search projection |
+| Decide whether user may still download document | Authoritative permission store | Fail closed or appropriate strong/conditional path |
 
-Không dùng ANN search để trả lời câu hỏi nhị phân “document X tồn tại không?”. Nếu provider có exact fetch theo ID, đó cũng chỉ là read của **projection** nếu nguồn có thẩm quyền nằm ở store khác.
+Never use ANN search to answer the binary question "does document X exist?". Even if a provider offers exact fetch-by-ID, that still reads only a **projection** when the authority lives in another store.
 
-### 10.2. Dùng source version làm barrier khi cần read-your-writes
+### 10.2. Using Source Version as a Barrier When Read-Your-Writes Is Needed
 
-Luồng:
+Flow:
 
 ~~~text
 Source write:
-  MongoDB commit document version=42.
-  API trả sourceVersion=42 cho client.
+  MongoDB commits document version=42.
+  API returns sourceVersion=42 to client.
 
-Client yêu cầu search freshness >= 42:
-  Java kiểm lookup/projection version.
-  Nếu projection v40, không trả "đã đồng bộ".
-  Nếu chưa có version evidence, báo chưa xác minh được.
-  Khi deadline hết, trả NotReady/partial theo API contract.
+Client requests search freshness >= 42:
+  Java checks lookup/projection version.
+  If projection is v40, do not report "synchronized".
+  If no version evidence exists, report unverifiable.
+  When deadline expires, return NotReady/partial per API contract.
 ~~~
 
-Nếu một provider hỗ trợ chính thức **watermark/visibility token**, có thể áp dụng barrier tương ứng. Nếu không, có thể đối chiếu document metadata cho lookup theo ID hoặc chờ một trạng thái do pipeline lưu. **Không giả rằng đọc từ replica bất kỳ có thể xác nhận một version global chỉ từ một local result.**
+If a provider natively offers a **watermark/visibility token**, apply that barrier. Otherwise, compare document metadata for ID lookups or wait on pipeline-recorded status. **Never assume reading from an arbitrary replica confirms a global version solely from one local result.**
 
-### 10.3. Fallback có giới hạn
+### 10.3. Bounded Fallbacks
 
 ~~~mermaid
 flowchart TB
-    A[User hỏi tài liệu có sẵn?] --> B{Dạng yêu cầu?}
-    B -->|Tìm nội dung liên quan| V[Vector/search index]
-    B -->|Xác minh ID hoặc quyền| S[Authoritative source]
-    V --> C{Có kết quả phù hợp?}
-    C -->|Có| D[Hydrate/cross-check quyền tại source khi cần]
-    C -->|Không| E[Trả không có gợi ý ở lần tìm này]
-    S --> F[Trả trạng thái theo consistency contract nguồn]
+    A[User asks if doc available?] --> B{Request type?}
+    B -->|Find related content| V[Vector/search index]
+    B -->|Verify ID or permissions| S[Authoritative source]
+    V --> C{Relevant hits found?}
+    C -->|Yes| D[Hydrate/cross-check permissions at source as needed]
+    C -->|No| E[Return no suggestions for this query]
+    S --> F[Return status per source consistency contract]
 ~~~
 
-Không auto fallback một semantic search thành **scan toàn bộ MongoDB** để “đảm bảo chắc chắn”, vì có thể khiến một request mất phút và gây tải không kiểm soát.
+Never auto-fall back a semantic search to a **full MongoDB collection scan** "just to be sure", as that can stall requests for minutes and cause uncontrolled load.
 
-### 10.4. Partial results và stale data phải có ngôn ngữ riêng
+### 10.4. Partial Results and Stale Data Need Explicit Vocabulary
 
-API có thể trả:
+An API might return:
 
 ~~~json
 {
@@ -948,27 +948,27 @@ API có thể trả:
 }
 ~~~
 
-Đây là **envelope minh họa**, không phải schema bắt buộc của provider. `hasCompleteCoverage=false` có thể do ANN approximate, index lag hoặc cả hai; nên mô tả các nguyên nhân khác nhau nếu API cần phục vụ ra quyết định chuyên môn.
+This is an **illustrative envelope**, not a mandatory provider schema. `hasCompleteCoverage=false` may stem from ANN approximation, index lag, or both; distinguish those causes whenever the API supports critical decisions.
 
-## 11. Ghi có retry: ngăn tác động lặp và overwrite cũ
+## 11. Retried Writes: Preventing Duplicate Effects and Stale Overwrites
 
-### 11.1. Một lần timeout không chứng minh write chưa thực hiện
+### 11.1. A Timeout Does Not Prove the Write Failed
 
 ~~~mermaid
 sequenceDiagram
     participant J as Java service
     participant P as Provider
     J->>P: upsert(docId, version=42)
-    P->>P: nhận và áp ghi theo contract
-    P--xJ: response bị mất
+    P->>P: receives and applies write per contract
+    P--xJ: response lost
     Note over J: Outcome unknown
-    J->>P: retry cùng docId, version=42
-    Note over J,P: Chỉ an toàn nếu replay semantics được bảo vệ
+    J->>P: retry same docId, version=42
+    Note over J,P: Safe only if replay semantics are protected
 ~~~
 
-Retry cùng `_id` với payload giống nhau có thể phù hợp với một **deterministic full-state upsert**, nhưng nếu một writer khác đã ghi v43 giữa hai lần, retry v42 có nguy cơ **overwrite dữ liệu mới hơn** khi sink không có version guard.
+Retrying the same `_id` with an identical payload can work for a **deterministic full-state upsert**, yet if another writer committed v43 in between, a v42 retry risks **overwriting newer data** when the sink lacks version guards.
 
-### 11.2. Operation ID và document ID khác nhau
+### 11.2. Operation ID and Document ID Serve Different Roles
 
 ~~~text
 documentId = "factory-a|manual-17"
@@ -976,25 +976,25 @@ operationId = "event-550e8400-..."
 sourceVersion = 42
 ~~~
 
-- `documentId`: định danh entity hiện trạng trong index.
-- `operationId`: định danh một lệnh/sự kiện cụ thể cho retry, DLQ, audit.
-- `sourceVersion`: thứ tự bản cập nhật của cùng entity.
+- `documentId`: identifies the current entity in the index.
+- `operationId`: identifies one specific command/event for retries, DLQs, and audits.
+- `sourceVersion`: update sequence of that entity.
 
-Không sinh `operationId` mới mỗi lần retry. Không dùng `operationId` làm document ID nếu mục đích là giữ **một** document hiện trạng; khi dùng event-history index thì cách định danh có thể khác.
+Never mint a new `operationId` on retry. Never use `operationId` as `documentId` when maintaining **one** current entity document; event-history indexes follow different keying rules.
 
-### 11.3. Các phương án chống stale replay
+### 11.3. Defenses Against Stale Replays
 
-1. **Native conditional/version write** nếu provider hỗ trợ và contract đã kiểm chứng.
-2. **Single in-flight per aggregate key** trong worker, với xử lý retry/ordering.
-3. **Source-side generation/tombstone** và sink đọc state authoritative trước sửa.
-4. **Reconciliation** định kỳ hoặc khi phát hiện version gap.
-5. **Event ledger/operation receipt** bền vững nếu phải bảo đảm mỗi operation chỉ gây hiệu ứng một lần.
+1. **Native conditional/versioned writes** where supported and contract-verified by the provider.
+2. **Single in-flight per aggregate key** in the worker, with ordering and retry controls.
+3. **Source-side generation/tombstone** checks re-reading authoritative state before mutating.
+4. **Periodic reconciliation** or triggered repair upon detecting version gaps.
+5. **Durable event ledger / operation receipts** when every operation must apply at most once.
 
-Không tuyên bố phương án 2 là tuyệt đối đủ khi có nhiều workers, replay sau crash hoặc migration song song. Nếu không có atomic version guard tại sink, cần công bố giới hạn khả năng chống overwrite và kiểm tra repair.
+Do not claim Option 2 alone suffices across multiple workers, crash replays, or parallel migrations. Without atomic version guards at the sink, explicitly document the overwrite limitation and verify repair jobs.
 
-### 11.4. Non-idempotent operations
+### 11.4. Non-Idempotent Operations
 
-Một script hoặc phép tính:
+Operations like:
 
 ~~~text
 increment counter by 1
@@ -1002,11 +1002,11 @@ append point without event dedup
 create document with randomly generated ID
 ~~~
 
-có thể tăng/ghi lặp khi retry. Đối với analytics chính xác, giữ counter/số liệu authoritative ở store có giao dịch/idempotency phù hợp, rồi **index full current value** sang specialized store theo sourceVersion.
+can double-apply on retries. For exact analytics, maintain authoritative counters/totals in a store with suitable transactions/idempotency, then **index the full current value** to the specialized store tagged with `sourceVersion`.
 
-### 11.5. Backoff và retry budget
+### 11.5. Backoff and Retry Budgets
 
-Một retry policy có thể:
+An illustrative retry policy:
 
 ~~~text
 maxAttempts = 6
@@ -1017,34 +1017,34 @@ perRequestDeadline = 2 seconds for interactive calls
 workerRetryAge = 15 minutes for background projection
 ~~~
 
-Đây là giá trị **minh họa**, không phải default áp cho mọi vendor. Không retry 400 schema mismatch, 401/403 permission hoặc invalid dimensions như thể đó là overload. Với 429/503/timeout, retry có thể hợp lệ sau khi xác nhận replay-safety, còn nguồn/projection phải có trách nhiệm durable handoff.
+These are **illustrative values**, not universal defaults across vendors. Never retry HTTP 400 schema mismatches, 401/403 permissions, or invalid dimensions as if they were transient overload. For 429/503/timeouts, retries may be valid once replay safety is established, while the source/projection keeps durable handoff ownership.
 
-### 11.6. Một policy Java không nhân đôi retry SDK
+### 11.6. Java Policy Must Not Multiply SDK Retries
 
-SDK có thể tự retry; application lại retry; queue worker cũng retry:
+The SDK may retry internally, the app may retry, and the queue worker may also retry:
 
 ~~~text
 SDK maxAttempts=3
 App maxAttempts=4
 Queue maxAttempts=5
 
-Worst-case attempts có thể bị nhân rất lớn nếu không có tổng budget.
+Worst-case attempts multiply rapidly without a unified budget.
 ~~~
 
-Phải thống nhất:
+Align explicitly:
 
-- Lớp nào retry và lớp nào chỉ phân loại.
-- Cách ghi lại `attempt` không nhầm SDK attempts với business operations.
-- Global deadline, concurrency và circuit breaker.
-- Số request/bytes thật sự phát ra khi provider đang lỗi.
+- Which layer retries vs merely classifies.
+- How `attempt` is logged without conflating SDK attempts with business retries.
+- Global deadlines, concurrency caps, and circuit breakers.
+- Actual requests/bytes emitted while a provider is degraded.
 
-Không hạ timeouts đến mức mọi request timeout rồi spam retry, hoặc tăng timeout vô hạn che mất backlog.
+Do not shrink timeouts until everything times out and floods retries, nor set infinite timeouts that mask backlogs.
 
-## 12. Ghi chéo nhiều kho: outbox, CDC, reconciliation
+## 12. Cross-Store Writes: Outbox, CDC, and Reconciliation
 
-### 12.1. Không có transaction tự động xuyên MongoDB và vector store
+### 12.1. No Automatic Transaction Across MongoDB and a Vector Store
 
-Phản ví dụ:
+Anti-pattern:
 
 ~~~java
 mongoRepository.save(product);
@@ -1052,11 +1052,11 @@ vectorSdk.upsert(vector);
 return success();
 ~~~
 
-Nếu MongoDB commit rồi vector store timeout, hai kho có thể không đồng bộ. Nếu vector đã apply nhưng response mất, retry có thể đè state mới. Nếu đổi thứ tự, vector có thể tồn tại nhưng source rollback.
+If MongoDB commits and the vector store times out, the two stores diverge. If the vector write applied before the response dropped, retries can overwrite newer state. If reordered, the vector can exist even after the source rolls back.
 
-**Không** đặt lời gọi external SDK trong callback transaction của Neo4j/MongoDB/Cassandra rồi giả rằng rollback sẽ đảo cả tác động external.
+**Never** place external SDK calls inside a Neo4j/MongoDB/Cassandra transaction callback assuming a rollback undoes external side effects.
 
-### 12.2. Mô hình outbox
+### 12.2. Outbox Pattern
 
 ~~~mermaid
 flowchart LR
@@ -1070,11 +1070,11 @@ flowchart LR
     X --> D[Reconciliation / DLQ metrics]
 ~~~
 
-Một transaction **ở nguồn** có thể lưu entity và outbox event cùng nhau khi database hỗ trợ mô hình đó. Consumer nhận event có thể bị gọi lại; specialized sink cần xử lý at-least-once.
+A transaction **at the source** persists both entity and outbox event together when supported by that database. Consumers can receive events multiple times; specialized sinks must tolerate at-least-once delivery.
 
-Nếu **specialized store là nguồn có thẩm quyền** cho một nghiệp vụ cụ thể, outbox/watermark phải được thiết kế theo khả năng ghi của **chính nguồn đó**; không tự áp MongoDB pattern vào mọi provider.
+If a **specialized store itself is the authoritative source** for a workload, design outbox/watermarks using that store's native write capabilities rather than forcing MongoDB patterns onto every provider.
 
-### 12.3. Khi nào được advance checkpoint?
+### 12.3. When Can Checkpoints Advance?
 
 ~~~text
 Source events:
@@ -1083,152 +1083,152 @@ Source events:
   offset 103 -> vector success
 ~~~
 
-Không ack/commit offset 104 nếu 102 chưa được xử lý hoặc chưa có durable handoff riêng. Với Kafka partition, commit offset phải là **tiến độ liên tục**; nếu có hole, cần chờ hoặc ghi bền vững vào retry queue/DLQ có ownership và khả năng recovery.
+Never commit offset 104 if 102 has not been handled or durably handed off. In Kafka partitions, committed offsets represent **contiguous progress**; if a hole exists, wait or durably persist into a retry queue/DLQ with clear ownership and recovery.
 
-Crash có thể xảy ra giữa index ACK, durable handoff và source checkpoint. Do đó **replay phải an toàn**.
+Crashes can occur between index ACK, durable handoff, and source checkpointing. Therefore **replays must be safe**.
 
-### 12.4. Event out-of-order và generation
+### 12.4. Out-of-Order Events and Generations
 
 ~~~text
 Product v11: active
 Product v12: deleted
-Product v10: update cũ đến muộn
+Product v10: stale update arrives late
 ~~~
 
-Nếu consumer v10 upsert lại sau delete v12, search/vector projection có thể tạo lại tài liệu đã bị xóa (**resurrection**). Bảo vệ bằng:
+If a consumer upserts v10 after delete v12, the search/vector projection can resurrect the deleted document (**resurrection**). Defenses:
 
-- Stable per-aggregate source version hoặc generation.
-- Conditional write/version guard ở sink nếu có.
-- Logical tombstone với metadata tối thiểu khi phù hợp retention/privacy.
-- Per-key ordering và reconciliation khi stale event.
-- Không bỏ qua version của delete khi backfill index mới.
+- Stable per-aggregate source version or generation.
+- Conditional write/version guard at the sink if supported.
+- Logical tombstones with minimal metadata where retention/privacy allow.
+- Per-key ordering and reconciliation on stale events.
+- Never omit delete versions when backfilling a new index.
 
-### 12.5. Chọn nguồn để sửa lệch
+### 12.5. Use the Authoritative Source to Repair Drift
 
-Trong mô hình MongoDB là authority:
+In a MongoDB-authoritative model:
 
 ~~~text
 MongoDB says p-01 version=50, deleted=true
 Vector index has p-01 version=48, active=true
 ~~~
 
-Reconciliation phải chọn version 50 ở nguồn, không tự đẩy version 48 của index trở lại MongoDB. Một adapter có thể báo `STALE_PROJECTION` nhưng **không tự cập nhật nguồn có thẩm quyền** ngoài quyền của nó.
+Reconciliation trusts version 50 from the source—never pushing the index's version 48 back into MongoDB. An adapter can report `STALE_PROJECTION`, but **must never mutate the authoritative source** outside its proper scope.
 
-### 12.6. Read model khác quyền truy cập
+### 12.6. Read Models Differ from Access Control
 
-Nếu search/vector index chưa cập nhật khi người dùng bị thu hồi quyền, việc client chỉ kiểm `metadata.allowed=true` trong projection có thể rò rỉ dữ liệu. Với dữ liệu nhạy cảm, hãy:
+If the search/vector index lags behind an access revocation, trusting `metadata.allowed=true` in the projection leaks data. For sensitive resources:
 
-- Chỉ index các trường được phép.
-- Lọc tenant từ security context.
-- Kiểm tra authorization authoritative khi hydrate/download.
-- Thiết kế SLO/priority riêng cho revoke/delete events.
-- Fail closed nếu không thể xác minh quyền theo contract.
+- Index only authorized fields.
+- Filter tenant from security context.
+- Verify authoritative permissions when hydrating/downloading.
+- Give revoke/delete events dedicated priority/SLOs.
+- Fail closed if authorization cannot be verified per contract.
 
-Không dùng eventual permission projection làm lớp kiểm soát truy cập duy nhất cho tài nguyên bảo mật cao.
+Never rely on an eventually consistent permission projection as the sole access-control layer for high-sensitivity resources.
 
-## 13. Durability cần được mô tả theo failure mode cụ thể
+## 13. Durability Must Be Described per Failure Mode
 
-### 13.1. Bảng câu hỏi về write ACK và recovery
+### 13.1. Write ACK and Recovery Questionnaire
 
-| Tình huống | Bằng chứng cần có |
+| Scenario | Required Evidence |
 | --- | --- |
-| Process ghi chết sau ACK | Durable log/storage nào cho phép khôi phục? |
-| Một node chết | Replica/erasure coding placement và failover? |
-| Một availability zone mất | Số vùng độc lập và write quorum? |
-| Region outage | Cross-region copy, RPO/RTO cụ thể? |
-| Người vận hành xóa namespace/index nhầm | Backup độc lập và restore quyền/điểm khôi phục? |
-| Mapping/schema/embedding model bị nâng sai | Versioned index, rollback và replay source? |
-| TTL/retention chạy | Dữ liệu nào bị loại khỏi raw/index/backup? |
-| Replica chậm và stale read | Đọc kiểm tra tiến độ/version bằng cách nào? |
-| Restore từ snapshot cũ | Các events sau snapshot được replay từ đâu? |
+| Writer process crashes after ACK | Which durable log/storage allows recovery? |
+| Single node dies | Replica/erasure-coding placement and failover? |
+| Availability zone outage | Independent zones and write quorum? |
+| Region outage | Cross-region copy and concrete RPO/RTO? |
+| Operator accidentally deletes namespace/index | Independent backups, restore permissions, and recovery points? |
+| Bad mapping/schema/embedding upgrade | Versioned indexes, rollback, and source replay? |
+| TTL/retention runs | What is purged across raw, index, and backups? |
+| Slow replica / stale read | How do reads verify progress or version? |
+| Restore from old snapshot | Where are post-snapshot events replayed from? |
 
-Không dùng một cột `durable: true` chung cho mọi tình huống.
+Never use a blanket `durable: true` column for all scenarios.
 
-### 13.2. RPO và RTO
+### 13.2. RPO and RTO
 
-- **RPO (Recovery Point Objective):** mức mất dữ liệu theo thời gian mà business chấp nhận trong một disaster scenario.
-- **RTO (Recovery Time Objective):** thời gian mục tiêu để phục hồi dịch vụ/khả năng hoạt động sau sự cố được định nghĩa.
+- **RPO (Recovery Point Objective):** maximum time-window of data loss a business tolerates in a defined disaster scenario.
+- **RTO (Recovery Time Objective):** target time to restore service/operation after a defined incident.
 
-Ví dụ:
-
-~~~text
-RPO = 15 phút
-RTO = 2 giờ
-
-Nghĩa là mục tiêu cho kịch bản thảm họa đã nêu,
-không phải promise "mọi ACK trước đó chắc chắn vẫn còn".
-~~~
-
-Muốn công bố bảo đảm mạnh hơn, cần xác minh replication/backup contract và thử nghiệm khôi phục end-to-end. RPO/RTO **không** đo bằng cách chỉ gọi `healthCheck` trên replica còn sống.
-
-### 13.3. Replication và backup giải quyết các vấn đề khác nhau
+Example:
 
 ~~~text
-Replicas: phục vụ tính sẵn sàng / phân tải / chịu lỗi node.
-Backups: phục hồi sau mất mát logic, xóa nhầm, corruption
-         hoặc một số sự cố vượt replication domain.
+RPO = 15 minutes
+RTO = 2 hours
+
+These are targets for the specified disaster scenario,
+not a promise that "every prior ACK is guaranteed intact".
 ~~~
 
-Nếu một lệnh delete sai được replicate tới tất cả node, replica không phải bản sao lịch sử để undo. Với specialized store là **projection có thể rebuild**, nguồn authoritative và outbox retention có thể là cách khôi phục tốt hơn backup index; nhưng phải đo **thời gian rebuild**, throughput nguồn và event log retention trước khi bỏ hẳn backups.
+To claim stronger guarantees, verify replication/backup contracts and run end-to-end restore drills. RPO/RTO are **not** measured merely by calling `healthCheck` on a surviving replica.
 
-### 13.4. TTL không phải delete có xác nhận trên mọi bản sao
+### 13.3. Replication and Backups Solve Different Problems
 
-Một document có TTL đến hạn có thể biến mất khỏi query trong một số thời điểm, còn tombstone/compaction/backup retention xử lý sau theo provider. Ngược lại, việc đã `delete` một item trong current index không có nghĩa:
+~~~text
+Replicas: serve availability / read scaling / node fault tolerance.
+Backups: recover from logical loss, accidental deletion, corruption,
+         or failures exceeding the replication domain.
+~~~
 
-- Đã xóa bản backup.
-- Đã xóa logs/DLQ.
-- Đã xóa các vector index thế hệ cũ.
-- Mọi reader và cache đều đã thấy delete.
+If an accidental delete replicates across every node, replicas offer no history to undo it. For a specialized store acting as a **rebuildable projection**, the authoritative source and outbox retention may recover better than index backups—provided you actually measure **rebuild time**, source throughput, and log retention before skipping backups.
 
-Khi có yêu cầu bảo mật/quyền riêng tư, cần data lineage và quy trình deletion toàn hệ, không chỉ gọi `sdk.delete(id)`.
+### 13.4. TTL Is Not Verified Erasure Across All Copies
 
-### 13.5. Chứng minh bằng restore drill
+An expired TTL document may disappear from queries at some point while tombstones, compaction, and backups clear later per provider. Conversely, calling `delete` on the current index does not mean:
 
-Một thử nghiệm:
+- Backups were scrubbed.
+- Logs/DLQs were scrubbed.
+- Older vector index generations were scrubbed.
+- Every reader and cache observed the deletion.
 
-1. Lưu một tập dữ liệu test có sourceVersion rõ.
-2. Xác nhận provider đã trả ACK và projection searchable theo contract.
-3. Mô phỏng loss phù hợp môi trường test hoặc restore snapshot vào namespace riêng.
-4. So sánh IDs, sourceVersion, deletes và một số checksums.
-5. Replay events sau snapshot theo checkpoint.
-6. Đo RPO/RTO thực tế và backlog đến khi projection hội tụ.
+When privacy/compliance rules apply, enforce end-to-end data lineage and deletion workflows rather than merely `sdk.delete(id)`.
 
-Chỉ công bố mức độ bền vững mà tổ chức có **bằng chứng vận hành** và hợp đồng provider hỗ trợ.
+### 13.5. Prove via Restore Drills
 
-## 14. Ma trận lỗi SDK: không gom tất cả vào “not found”
+An exercise:
 
-### 14.1. Phân loại từ tầng transport đến nghiệp vụ
+1. Persist a test dataset with explicit `sourceVersion`s.
+2. Confirm provider ACKs and search visibility per contract.
+3. Simulate loss in an isolated test environment or restore a snapshot to a separate namespace.
+4. Compare IDs, `sourceVersion`s, deletes, and checksums.
+5. Replay post-snapshot events from the checkpoint.
+6. Measure real RPO/RTO and time until projection convergence.
 
-| Loại | Ví dụ | Ý nghĩa | Xử lý |
+Claim only the durability levels backed by **operational evidence** and provider contracts.
+
+## 14. SDK Error Matrix: Never Collapse Everything into "Not Found"
+
+### 14.1. Classification from Transport to Business Layer
+
+| Category | Example | Meaning | Action |
 | --- | --- | --- | --- |
-| **Local validation** | Vector sai số chiều, null ID, timestamp không hợp lệ | Chưa nên gọi SDK | Từ chối command, sửa payload |
-| **Provider validation** | 400, invalid filter, unknown collection | Payload/config sai | Sửa schema/index/transform |
-| **Authentication** | 401 | Credential sai/hết hạn | Alert, refresh credential theo chính sách |
-| **Authorization** | 403 | Principal không đủ quyền | Fail closed, không fallback sang namespace khác |
-| **Not found** | 404 cho exact lookup | Vắng item **trong read scope** | Trả `ReadMissObserved`, không suy source deleted |
-| **Conflict** | 409/version mismatch | Cạnh tranh/stale write hoặc duplicate | Đối soát ID/version, không retry mù |
-| **Throttling** | 429/quota exceeded | Provider quá tải/budget | Backoff, jitter, giảm fan-out |
-| **Transient failure** | 502/503/504, shard unavailable | Có thể tạm thời | Retry có điều kiện và deadline |
-| **Transport timeout** | Socket reset sau khi gửi | **Write outcome unknown** | Replay-safe retry hoặc reconcile |
-| **Client cancellation** | Caller timeout/ngắt kết nối | Không chứng minh server hủy xong | Theo dõi operation outcome riêng |
-| **Protocol/correlation error** | Thiếu per-item response | Không thể map kết quả tin cậy | Không ACK source; điều tra |
-| **Programming bug** | `NullPointerException` do adapter code | Lỗi implementation | Fail/alert; không che thành timeout |
+| **Local validation** | Wrong vector dims, null ID, invalid timestamp | Do not call SDK | Reject command, fix payload |
+| **Provider validation** | 400, invalid filter, unknown collection | Bad payload/config | Fix schema/index/transform |
+| **Authentication** | 401 | Bad/expired credentials | Alert, refresh credentials per policy |
+| **Authorization** | 403 | Principal lacks access | Fail closed, never fall back to another namespace |
+| **Not found** | 404 on exact lookup | Item absent **in read scope** | Return `ReadMissObserved`, never infer source deleted |
+| **Conflict** | 409 / version mismatch | Concurrent/stale write or duplicate | Reconcile ID/version, do not retry blindly |
+| **Throttling** | 429 / quota exceeded | Provider overloaded / budget hit | Backoff, jitter, reduce fan-out |
+| **Transient failure** | 502/503/504, shard unavailable | Potentially temporary | Conditional retry within deadline |
+| **Transport timeout** | Socket reset after send | **Write outcome unknown** | Replay-safe retry or reconcile |
+| **Client cancellation** | Caller timed out / disconnected | Does not prove server aborted | Track operation outcome separately |
+| **Protocol / correlation error** | Missing per-item response | Cannot map outcomes reliably | Do not ACK source; investigate |
+| **Programming bug** | `NullPointerException` in adapter | Implementation bug | Fail/alert; never disguise as timeout |
 
-Không dùng một phương thức:
+Avoid patterns like:
 
 ~~~java
 try {
     return sdk.fetch(id);
 } catch (Exception any) {
-    return Optional.empty();  // Sai: lỗi và vắng mặt khác nhau.
+    return Optional.empty();  // Wrong: error and absence are different.
 }
 ~~~
 
-Một lần read timeout **không** phải xác nhận rằng item không tồn tại. Với write timeout, không tự trả `FAILED_NOT_WRITTEN` nếu request có thể đã áp dụng.
+A read timeout **is not** confirmation that an item does not exist. On a write timeout, never report `FAILED_NOT_WRITTEN` if the server may have applied it.
 
-### 14.2. Mapping exception phải phụ thuộc SDK cụ thể
+### 14.2. Exception Mapping Must Be SDK-Specific
 
-Một provider có thể trả `ThrottledException`, provider khác là HTTP 429 trong `ApiException`, hoặc callback `onError`. Đừng dựa trên string match thông báo lỗi:
+One provider throws `ThrottledException`, another returns HTTP 429 in `ApiException`, another invokes `onError`. Never match error message strings:
 
 ~~~java
 if (exception.getMessage().contains("429")) {
@@ -1236,11 +1236,11 @@ if (exception.getMessage().contains("429")) {
 }
 ~~~
 
-Ưu tiên **exception type, status code, structured error code** và document contract; nếu không phân loại được, dùng trạng thái bảo thủ (`unknown`/unavailable) cùng telemetry, không tự hứa retry sẽ an toàn.
+Prefer **exception types, status codes, structured error codes**, and documented contracts; if unclassifiable, default conservatively to `unknown`/unavailable with telemetry rather than assuming retries are safe.
 
-### 14.3. Partial failure của bulk
+### 14.3. Partial Bulk Failures
 
-Nếu SDK có bulk:
+When an SDK supports bulk requests:
 
 ~~~text
 bulk request:
@@ -1250,7 +1250,7 @@ bulk request:
   op D -> 409 stale source version
 ~~~
 
-Không trả một `WriteAcknowledged` duy nhất cho A/B/C/D. Port phải **trả outcome cho từng operation**, giữ mapping theo operation ID/vị trí và chỉ retry **subset phù hợp**. Giao thức bulk có thể khác giữa các provider, nhưng quyết định domain cần thống nhất:
+Never return a single `WriteAcknowledged` covering A/B/C/D. The port must **return per-operation outcomes**, preserving mapping by operation ID/index and retrying only the **eligible subset**. Bulk protocols differ across providers, yet domain decisions stay unified:
 
 ~~~text
 A: APPLIED
@@ -1259,24 +1259,24 @@ C: RETRY_PENDING (durable)
 D: RECONCILE_OR_SUPERSEDED
 ~~~
 
-Nếu toàn HTTP response mất, không có bằng chứng để suy ra A/B/C/D riêng; coi là **unknown outcomes** cho các commands có thể đã được gửi.
+If the entire HTTP response drops, there is no evidence for individual A/B/C/D outcomes; treat all potentially sent commands as **indeterminate**.
 
-### 14.4. Retry còn phải xét operation semantics
+### 14.4. Retries Also Depend on Operation Semantics
 
-| Operation | Có thể replay vô điều kiện? | Bảo vệ |
+| Operation | Unconditionally Replayable? | Safeguard |
 | --- | --- | --- |
-| Read by ID | Thường được, nhưng kết quả có thể khác sau mutation | Deadline, freshness label |
-| Deterministic upsert | Không nếu stale event có thể overwrite | Source version/conditional write |
-| Append telemetry | Tùy duplicate point semantics | Stable event ID/dedup/sequence |
-| Increment/accumulate | Thường không | Event ledger hoặc nguồn tính tổng authoritative |
-| Delete | Có thể replay khi desired state là absent, nhưng cần xét tombstone | Version/generation/retention |
-| Bulk mix nhiều types | Không coi cả batch đồng nhất | Per-item classification |
+| Read by ID | Usually yes, though results change after mutations | Deadlines, freshness labels |
+| Deterministic upsert | No if stale event can overwrite newer state | Source version / conditional write |
+| Append telemetry | Depends on duplicate-point semantics | Stable event ID / dedupe / sequence |
+| Increment / accumulate | Usually no | Event ledger or authoritative aggregator |
+| Delete | Replayable when desired state is absent, mind tombstones | Version/generation/retention |
+| Mixed-type bulk | Never treat entire batch identically | Per-item classification |
 
-Đặt `idempotent=true` trên driver (nếu SDK có option) không tự tạo **idempotency nghiệp vụ** cho một phép tăng counter.
+Setting `idempotent=true` on a driver (if offered) does not create **business idempotency** for an increment operation.
 
-## 15. Vector retrieval: consistency, embedding version và ANN recall
+## 15. Vector Retrieval: Consistency, Embedding Versions, and ANN Recall
 
-### 15.1. Mô hình hai giai đoạn: biến đổi nội dung và lập chỉ mục
+### 15.1. Two-Stage Model: Transformation and Indexing
 
 ~~~mermaid
 sequenceDiagram
@@ -1288,41 +1288,41 @@ sequenceDiagram
     E-->>S: embedding model manual-v3
     S->>V: upsert embedding v42
     V-->>S: accepted/ACK
-    Note over V: index visibility có thể trễ
+    Note over V: index visibility may lag
     A->>V: ANN query topK=10
     V-->>A: candidates / scores
-    Note over A: Không có candidate không chứng minh source absent
+    Note over A: Absent candidate does not prove source absent
 ~~~
 
-Vector store có thể chứa document v42 nhưng query vector được tạo bằng model `manual-v2`. Cùng chiều embedding **không bảo đảm** hai model dùng cùng semantic space. Version mô hình, normalization, distance metric và metadata phải nằm trong contract.
+The vector store may hold document v42 while queries are embedded with `manual-v2`. Matching embedding dimensions **never guarantees** two models share a semantic space. Model version, normalization, distance metric, and metadata belong in the contract.
 
-### 15.2. Các kiểm tra ở adapter
+### 15.2. Adapter-Level Checks
 
-- Namespace và tenant scope đúng.
-- Vector dimension bằng schema của index/collection.
-- Mọi phần tử số hữu hạn (không `NaN`/`Infinity`).
-- Embedding model version tương thích index.
-- Distance metric (`cosine`, `dot`, `euclidean`...) phù hợp với cách build/query embedding.
-- `topK` có cận để tránh payload và latency quá lớn.
-- Metadata filter được allowlist và dùng query DSL có tham số an toàn.
-- Response score/distance được map đúng chiều (lớn hơn tốt hơn hay nhỏ hơn tốt hơn).
-- Nếu provider hỗ trợ exact lookup và read timestamp, ghi lại bằng chứng tương ứng.
+- Correct namespace and tenant scope.
+- Vector dimensions match the index/collection schema.
+- All components finite (no `NaN`/`Infinity`).
+- Embedding model version compatible with the index.
+- Distance metric (`cosine`, `dot`, `euclidean`...) matches index/query embedding contract.
+- `topK` bounded to avoid oversized payloads and high latency.
+- Metadata filters allowlisted and constructed via safe parameterized DSLs.
+- Response score/distance mapped with proper sort direction (higher-is-better vs lower-is-better).
+- When exact lookups or read timestamps exist, capture corresponding evidence.
 
-### 15.3. ANN recall không phải consistency
+### 15.3. ANN Recall Is Not Consistency
 
-Với ground truth có 10 documents gần nhất, ANN chỉ trả 9 đúng documents:
+When ground truth has 10 nearest documents and ANN returns 9 of them:
 
 \[
 \operatorname{Recall@10} = \frac{9}{10} = 0.9
 \]
 
-Đó là một phép đo **retrieval quality** trên một test set với relevance/ground truth rõ. Một lần ANN bỏ sót document trong top 10 **không chứng minh** document chưa được replication hoặc chưa index.
+This measures **retrieval quality** over a test set with known relevance/ground truth. ANN missing a document in the top 10 **does not prove** the document failed replication or indexing.
 
-Đồng thời, một document đã index nhưng **không matching filter** sẽ bị loại như thiết kế, không phải lỗi durability.
+Likewise, an indexed document that **fails the filter** is excluded by design—not a durability failure.
 
-### 15.4. Mức độ mới của embedding
+### 15.4. Embedding Freshness
 
-Một search hit nên mang (nếu schema hỗ trợ):
+A search hit should carry (when supported by schema):
 
 ~~~json
 {
@@ -1337,31 +1337,31 @@ Một search hit nên mang (nếu schema hỗ trợ):
 }
 ~~~
 
-`sourceVersion=42` là version của **document nguồn**, không phải cam kết index toàn cầu đã tới offset 42. Nếu người dùng cần document phiên bản 43, ứng dụng có thể **hydrate từ nguồn** hoặc trả đang đồng bộ, thay vì công bố 42 là “hiện tại”.
+`sourceVersion=42` identifies the **source document's version**, not a global guarantee that the index caught up to offset 42 everywhere. If a user requires version 43, the app can **hydrate from source** or indicate synchronization in progress, instead of claiming 42 is current.
 
-### 15.5. Không dùng vector index làm authorization database
+### 15.5. Never Use a Vector Index as an Authorization Database
 
-Search result có thể chứa tài liệu mà quyền đã bị rút ở nguồn nhưng projection chưa bắt kịp. Với dữ liệu nhạy cảm, cần kiểm tra quyền khi trả nội dung/hydrate, cùng SLO xử lý revocation và cơ chế fail closed.
+Search hits can include documents whose permissions were revoked at the source while the projection lags. For sensitive data, re-verify permissions when returning content/hydrating, enforce revocation SLAs, and fail closed.
 
-### 15.6. Bài toán nâng cấp embedding model
+### 15.6. Upgrading Embedding Models
 
-Khi chuyển `manual-v3` sang `manual-v4`:
+When moving from `manual-v3` to `manual-v4`:
 
-1. Tạo collection/index generation riêng.
-2. Re-embed tài liệu từ nguồn đã được kiểm duyệt.
-3. Kiểm tra dimension, metric, analyzer/filter semantics.
-4. Đánh giá Recall@K/quality trên bộ dữ liệu cố định.
-5. Reconcile source versions và tombstones.
-6. Dùng feature gate/alias chuyển từng phần traffic đọc.
-7. Giữ rollback/migration window, không truy vấn model v4 trên vector v3 mà giả tương thích.
+1. Provision a separate collection/index generation.
+2. Re-embed documents from verified sources.
+3. Verify dimensions, metric, and analyzer/filter semantics.
+4. Measure Recall@K/quality on a pinned dataset.
+5. Reconcile source versions and tombstones.
+6. Shift read traffic gradually via feature gates/aliases.
+7. Maintain a rollback/migration window; never query `v4` against `v3` vectors pretending compatibility.
 
-Migrate index không đơn giản là một lần SDK upsert thành công; cần **data completeness + freshness + retrieval quality**.
+Index migration is never just a successful SDK upsert; it requires **data completeness + freshness + retrieval quality**.
 
-## 16. Time-series: ghi điểm đo, đến muộn, rollup và retention
+## 16. Time-Series: Point Ingestion, Lateness, Rollups, and Retention
 
-### 16.1. Khóa điểm đo và duplicate semantics
+### 16.1. Measurement Point Keys and Duplicate Semantics
 
-Một time-series point:
+A time-series point:
 
 ~~~json
 {
@@ -1374,9 +1374,9 @@ Một time-series point:
 }
 ~~~
 
-Một số time-series engines xác định điểm duy nhất theo **measurement + tags + timestamp**, không tự theo `eventId`; engine khác có document ID hoặc append semantics riêng. Nếu hai events cùng timestamp/tags, một provider có thể merge/overwrite fields thay vì lưu hai rows. Adapter cần có **policy duplicate** và test trên store thật.
+Some time-series engines identify unique points by **measurement + tags + timestamp**, not by `eventId`; others have document IDs or distinct append semantics. When two events share timestamp and tags, a provider may merge/overwrite fields instead of storing two rows. Adapters need an explicit **duplicate policy** tested against the real store.
 
-### 16.2. Event time khác ingest time
+### 16.2. Event Time Differs from Ingest Time
 
 ~~~text
 observedAt = 08:30:00
@@ -1384,11 +1384,11 @@ ingestedAt = 08:32:12
 query at   = 08:31:00
 ~~~
 
-Ở 08:31, query event-time window có thể chưa thấy điểm dù thiết bị đã đo. Một truy vấn lại lúc 08:33 có thể trả nhiều điểm hơn **cho cùng cửa sổ thời gian**; đây là hệ quả late ingestion, không tự là “database trả kết quả sai”.
+At 08:31, an event-time window query will not yet see the point even though the device already recorded it. Re-querying at 08:33 returns more points **for the exact same time window**; this reflects late ingestion, not necessarily a "broken database".
 
-### 16.3. Raw samples khác aggregate/rollup
+### 16.3. Raw Samples Differ from Aggregates/Rollups
 
-Ví dụ:
+Example:
 
 ~~~text
 raw readings:
@@ -1400,22 +1400,22 @@ rollup 1-minute:
   min=43.2, max=44.1, avg=43.633...
 ~~~
 
-Rollup có thể cập nhật bất đồng bộ hoặc chỉ nhận data trước watermark. Nếu late event 08:30:03=42.0 tới sau lúc rollup tạm tính, `min`/`avg` có thể phải cập nhật lại hoặc hệ công bố không sửa cửa sổ đã đóng.
+Rollups may update asynchronously or include only points prior to a watermark. If a late event `08:30:03=42.0` arrives after provisional computation, `min`/`avg` must either update or the system must document that closed windows are frozen.
 
-**Không** trả rollup rồi nói đó là dữ liệu “raw exact” hoặc snapshot của mọi sự kiện đã từng xảy ra nếu retention/lateness policy không cho phép.
+**Never** return rollups labeled as "raw exact" or a complete snapshot of every event if retention/lateness policies exclude late arrivals.
 
-### 16.4. Cửa sổ, độ chính xác timestamp và timezone
+### 16.4. Windows, Timestamp Precision, and Timezones
 
-Adapter phải thống nhất:
+Adapters must standardize:
 
-- `Instant` (UTC) cho timestamp.
-- `[fromInclusive, untilExclusive)` cho range API nếu hợp nghiệp vụ.
-- Conversion sang precision của provider: ns/us/ms; tránh truncate không khai báo.
-- Downsampling interval/timezone rõ, nhất là lịch theo timezone doanh nghiệp.
-- Max range và max points per request để tránh scan hàng tỷ samples.
-- Pagination cursor/backpressure khi export dữ liệu lớn.
+- `Instant` (UTC) for timestamps.
+- `[fromInclusive, untilExclusive)` for range APIs where appropriate.
+- Explicit conversion to provider precision (ns/us/ms), avoiding silent truncation.
+- Explicit downsampling intervals and timezones, especially business calendars.
+- Max range and max points per request to avoid scanning billions of samples.
+- Pagination cursors/backpressure for large exports.
 
-### 16.5. TTL và retention
+### 16.5. TTL and Retention
 
 ~~~text
 Raw retention = 7 days
@@ -1423,17 +1423,17 @@ Raw retention = 7 days
 Hourly aggregate retention = 2 years
 ~~~
 
-Đây là **ví dụ policy**. Query 30 ngày trước có thể đọc aggregated data nhưng không còn raw points. API cần trường `aggregationPolicy`, `resolution` hoặc route riêng, không âm thầm trả hourly average khi caller yêu cầu raw 1-second readings.
+This is an **example policy**. Querying 30 days back can read aggregated data while raw points no longer exist. APIs need `aggregationPolicy`, `resolution`, or separate routes—never silently returning hourly averages when callers ask for 1-second raw readings.
 
-### 16.6. Độ bền của stream chưa chắc là độ bền của archive
+### 16.6. Stream Durability Does Not Equal Archive Durability
 
-Một stream/buffer chịu tải cao có thể ACK trước khi ghi storage dài hạn theo provider contract. Nếu cần mục tiêu RPO nghiêm ngặt, phải kiểm tra durable log, replication, flush, backup và restore. Với điểm đo có giá trị pháp lý hoặc billing, source event log/ledger có thể là authority, còn time-series engine phục vụ truy vấn.
+A high-throughput stream/buffer may ACK before flushing to long-term storage per provider contract. For strict RPOs, inspect durable logs, replication, flush behavior, backups, and restores. For legally binding or billing measurements, an event log/ledger may be authoritative while the time-series engine serves queries.
 
-## 17. Capability detection, configuration và fail-fast
+## 17. Capability Detection, Configuration, and Fail-Fast
 
-### 17.1. Không để môi trường tự đoán “strong read”
+### 17.1. Never Let Environments Guess "Strong Read"
 
-Một cấu hình **minh họa**:
+An **illustrative** configuration:
 
 ~~~yaml
 specializedStore:
@@ -1455,13 +1455,13 @@ specializedStore:
     requestDeadlineMillis: 1500
 ~~~
 
-Đây chỉ là **ví dụ hợp đồng giả định**, không phải cấu hình chung hoặc default có sẵn trong bất kỳ SDK nào. Các giá trị `false` và diễn giải ACK phải được duy trì từ tài liệu/quan sát thực tế của provider, không khai báo tùy tiện để đạt review.
+This is strictly a **hypothetical contract example**, not a universal configuration or built-in SDK default. Setting `false` and ACK interpretations must derive from verified provider docs and observations—never tweaked arbitrarily to pass reviews.
 
-### 17.2. Fail startup khi capability bắt buộc không có
+### 17.2. Fail Startup When Required Capabilities Are Missing
 
-Giả sử nghiệp vụ tài chính yêu cầu `strongReadById` và `atomicCompareAndSet`. Nếu provider không hỗ trợ, startup/feature validation nên **từ chối enable tính năng đó** thay vì cố gắng dùng eventual reads và lập trình “sleep 50 ms”.
+Suppose a financial workflow requires `strongReadById` and `atomicCompareAndSet`. If the configured provider lacks them, startup/feature validation should **refuse to enable the feature** instead of running on eventual reads with `"sleep 50 ms"`.
 
-Ví dụ model Java:
+Java model example:
 
 ~~~java
 record StoreCapabilities(
@@ -1494,22 +1494,22 @@ final class CapabilityValidator {
 }
 ~~~
 
-`StoreCapabilities` cần được lấy từ **khả năng đã xác minh**, không chỉ hardcode `true`. Với SDK/protocol có giới hạn theo collection, namespace, index type hoặc region, cần ánh xạ capability **theo phạm vi**.
+`StoreCapabilities` must come from **verified facts**, not hardcoded `true`. Where SDKs/protocols restrict capabilities by collection, namespace, index type, or region, map capabilities **per scope**.
 
-### 17.3. Fallback phải được công bố và giới hạn
+### 17.3. Fallbacks Must Be Explicit and Bounded
 
-Nếu vector store offline:
+If the vector store goes offline:
 
-- **Semantic search** có thể trả `DEPENDENCY_UNAVAILABLE` hoặc kết quả cache cũ nếu contract chấp nhận stale.
-- **Exact entity lookup** có thể fallback về nguồn authoritative.
-- **Những quyết định quyền/bảo mật** phải dùng nguồn đáng tin hoặc fail closed.
-- **Export toàn bộ dữ liệu** không nên tự chạy full scan trong request tương tác.
+- **Semantic search** may return `DEPENDENCY_UNAVAILABLE` or stale cached results if the contract allows.
+- **Exact entity lookups** can fall back to the authoritative source.
+- **Permission/security checks** must use the authoritative source or fail closed.
+- **Full data exports** should never degrade into interactive full scans.
 
-Fallback không được biến một lỗi provider thành **truy vấn quét vô hạn** trên MongoDB/Cassandra/Neo4j.
+Fallbacks must never turn a provider outage into an **unbounded full scan** against MongoDB, Cassandra, or Neo4j.
 
-### 17.4. Contract phải versioned
+### 17.4. Contracts Must Be Versioned
 
-Khi thay provider hoặc nâng từ `sdk-v1` lên `sdk-v2`:
+When switching providers or upgrading `sdk-v1` to `sdk-v2`:
 
 ~~~text
 contractVersion=2
@@ -1520,23 +1520,23 @@ contractVersion=2
   visibilitySlo: measured
 ~~~
 
-Thay đổi từ `writeAcknowledged` thành `acceptedAsync` là thay đổi semantics của application API, cần xem là breaking/feature-gated nếu caller đang dựa vào hành vi cũ. Đừng đổi class SDK rồi mặc định business contract giữ nguyên.
+Changing `writeAcknowledged` to `acceptedAsync` alters application API semantics and must be treated as breaking/feature-gated if callers depend on prior behavior. Never swap SDK classes assuming business contracts remain unchanged.
 
-## 18. Deadline, backpressure, quota và circuit breaker
+## 18. Deadlines, Backpressure, Quotas, and Circuit Breakers
 
-### 18.1. Ba ngân sách cần tách
+### 18.1. Three Budgets to Separate
 
-| Ngân sách | Ví dụ | Tại sao cần |
+| Budget | Example | Why Needed |
 | --- | --- | --- |
-| **Per-SDK request timeout** | 1 giây | Không treo một RPC vô hạn |
-| **Overall application deadline** | 2 giây | Không thử thêm sau khi caller hết thời gian |
-| **Background retry age** | 15 phút | Cho phép projection retry ngoài HTTP lifecycle |
+| **Per-SDK request timeout** | 1 second | Prevents a single RPC from hanging indefinitely |
+| **Overall application deadline** | 2 seconds | Stops retrying once caller budget expires |
+| **Background retry age** | 15 minutes | Permits projection retries outside HTTP lifecycles |
 
-Một SDK có internal retries có thể sử dụng hết deadline khi caller đã ngắt. Timeout sau gửi không chứng minh server đã hủy operation; workflow async phải có cơ chế đối soát.
+An SDK with internal retries can exhaust the deadline even after the caller disconnects. A post-send timeout does not prove the server aborted the operation; async workflows need reconciliation.
 
-### 18.2. Bound fan-out
+### 18.2. Bound Fan-Out
 
-Giả sử một endpoint yêu cầu:
+Suppose an endpoint requests:
 
 ~~~text
 10 devices
@@ -1545,75 +1545,75 @@ x 8 time-series shards
 = 560 logical reads
 ~~~
 
-Một lời gọi application API có thể làm **560 requests tới provider**. Dùng futures không giới hạn chỉ chuyển bottleneck từ thread blocking sang I/O/memory/throttling. Hard cap các chiều fan-out trước khi mở SDK calls, queue có giới hạn, semaphore per tenant/provider và backpressure khi overload.
+One application API call can trigger **560 provider requests**. Unbounded futures merely shift bottlenecks from thread blocking to I/O, memory, and throttling. Hard-cap fan-out dimensions before issuing SDK calls, use bounded queues, per-tenant/provider semaphores, and backpressure under load.
 
-### 18.3. Circuit breaker không thay source reconciliation
+### 18.3. Circuit Breakers Do Not Replace Source Reconciliation
 
-Circuit breaker giúp giảm áp lực lên dependency đang lỗi. Khi breaker mở:
+Circuit breakers relieve pressure on failing dependencies. When a breaker opens:
 
-- Read có thể fail fast hoặc dùng cached result **được ghi nhãn stale**.
-- Write projection có thể lưu durable event và đợi worker sau.
-- Không mark index success khi chưa hề gửi request.
-- Không mất outbox event chỉ vì circuit breaker từ chối gọi.
+- Reads can fail fast or serve cached results **explicitly labeled stale**.
+- Projection writes can remain as durable events awaiting workers later.
+- Never mark indexing successful when no request was sent.
+- Never drop outbox events merely because the circuit breaker rejected calls.
 
-Breaker trạng thái CLOSED/HALF_OPEN/OPEN không nói gì về durability của một record; nó là cơ chế điều phối tải và tính sẵn sàng.
+Breaker states (`CLOSED`/`HALF_OPEN`/`OPEN`) say nothing about record durability; they govern load shedding and availability.
 
-### 18.4. Đừng biến 429 thành vòng phản hồi dương
+### 18.4. Never Turn 429s into a Positive Feedback Loop
 
 ~~~text
 Provider 429
-  -> app retry ngay
-  -> tăng concurrency
-  -> provider 429 nhiều hơn
+  -> app retries immediately
+  -> increases concurrency
+  -> more provider 429s
   -> backlog + OOM
 ~~~
 
-Giải pháp: exponential backoff + jitter, giảm in-flight, giữ queue bounded/durable, quan sát pressure metric và cảnh báo. Tự động tăng số workers khi provider đang reject thường phản tác dụng.
+Mitigation: exponential backoff + jitter, shrink in-flight limits, maintain bounded/durable queues, monitor pressure metrics, and alert. Auto-scaling worker concurrency while a provider rejects requests usually backfires.
 
-### 18.5. Tăng timeout không tạo consistency
+### 18.5. Increasing Timeouts Does Not Create Consistency
 
-Chờ thêm 200 ms có thể **tăng xác suất** read nhìn thấy một projection eventual, nhưng không tạo bảo đảm `read-your-writes` hay strong read nếu provider không hỗ trợ. Khi cần bảo đảm cụ thể, dùng source-of-truth read hoặc visibility barrier đã được kiểm chứng, có deadline và trường hợp `NotReady`.
+Waiting an extra 200 ms may **raise the odds** an eventual projection becomes visible, but does not establish `read-your-writes` or strong reads when unsupported by the provider. Where guarantees are required, read from the source of truth or use a verified visibility barrier with a deadline and `ReadNotReady` handling.
 
-## 19. Bảo mật và quản trị dữ liệu trong adapter
+## 19. Security and Data Governance in Adapters
 
-### 19.1. Tenant, namespace và index là quyền hạn
+### 19.1. Tenants, Namespaces, and Indexes Are Access Boundaries
 
-Một namespace:
+A namespace:
 
 ~~~text
 manuals/factory-a/manual-v3
 ~~~
 
-chứa tenant và embedding model. Không lấy nguyên `namespace` hoặc `targetCollection` do caller có thể sửa, rồi dùng một API key có quyền tất cả collections để truy cập. Adapter tạo namespace từ:
+encodes tenant and embedding model. Never accept raw `namespace` or `targetCollection` from caller input and query with a global super-key. Adapters construct namespaces from:
 
-1. Tenant đã xác thực.
-2. Model/index generation được allowlist.
-3. Cấu hình authoritative.
-4. Quy tắc encoding không va chạm.
+1. Authenticated tenant.
+2. Allowlisted model/index generation.
+3. Authoritative config.
+4. Collision-free encoding rules.
 
-### 19.2. Secret, TLS, region và retention
+### 19.2. Secrets, TLS, Regions, and Retention
 
-- Credentials từ secret manager/workload identity; không hardcode.
-- TLS với certificate validation; không tắt kiểm tra để vượt staging lỗi.
-- Region/data residency được xác định theo tenant và quy định.
-- RBAC/permissions giới hạn read/write/delete theo collection/index/namespace khi provider hỗ trợ.
-- Encryption in transit và at rest theo contract đã xác minh.
-- Log/error payload được scrub và giữ theo retention.
-- Backup/DLQ/event log có quyền và retention riêng, không coi delete index là xóa mọi bản sao dữ liệu.
+- Load credentials via secret managers / workload identities; never hardcode.
+- Enforce TLS with certificate validation; never disable checks to work around staging errors.
+- Enforce region/data residency per tenant and regulation.
+- Scope RBAC/permissions per collection/index/namespace where supported.
+- Verify encryption in transit and at rest per contract.
+- Scrub and apply retention to logs/error payloads.
+- Apply separate permissions and retention to backups/DLQs/event logs; never treat index deletion as erasing all copies.
 
-### 19.3. Embedding có thể lộ thông tin
+### 19.3. Embeddings Can Leak Information
 
-Embedding không mặc nhiên là dữ liệu vô hại. Nó có thể mã hóa dấu vết nội dung nhạy cảm và bị khai thác qua similarity search/inference trong một số tình huống. Thiết kế cần:
+Embeddings are not automatically harmless. They can encode traces of sensitive text exploitable via similarity probing or inversion in certain scenarios. Design controls:
 
-- Không index dữ liệu bị cấm hoặc không có quyền xử lý.
-- Xem embedding và metadata thuộc phạm vi phân loại dữ liệu phù hợp.
-- Cân nhắc masking/PII reduction trước embedding.
-- Kiểm soát tenancy và role của vector queries.
-- Hỗ trợ xóa và audit cả embedding generation cũ.
+- Never index prohibited or unauthorized data.
+- Classify embeddings and metadata at appropriate sensitivity levels.
+- Consider masking/PII reduction prior to embedding.
+- Enforce tenancy and roles on vector queries.
+- Support erasure and auditing across older embedding generations too.
 
-### 19.4. Không log raw exceptions khi chứa thông tin nhạy cảm
+### 19.4. Never Log Raw Exceptions Containing Sensitive Data
 
-SDK exception có thể mang raw request payload, URL có token, metadata filter, document ID và tenant. Log:
+SDK exceptions can carry raw request payloads, signed URLs with tokens, metadata filters, document IDs, and tenants. Log:
 
 ~~~text
 provider=vector-a
@@ -1624,26 +1624,26 @@ attempt=2
 schemaGeneration=manual-v3
 ~~~
 
-nhưng không dùng nguyên embedding hoặc source document làm metric label. Dùng low-cardinality dimensions cho metrics, correlation ID đã bảo vệ cho trace.
+and never place raw embeddings or source documents into metric labels. Use low-cardinality dimensions for metrics and protected correlation IDs for traces.
 
-## 20. Migration và đổi SDK: dữ liệu không tự chuyển đúng
+## 20. Migrations and SDK Upgrades: Data Does Not Migrate Itself
 
-### 20.1. Khi thay SDK vẫn cùng provider
+### 20.1. Upgrading SDK Versions for the Same Provider
 
-Các phiên bản SDK có thể thay đổi:
+SDK upgrades can alter:
 
-- Retry mặc định, timeout, connection pooling.
-- Cách parse HTTP status và exception categories.
+- Default retries, timeouts, and connection pooling.
+- HTTP status parsing and exception hierarchies.
 - Bulk response ordering/context.
-- Cách serialize timestamp/vector floating point.
-- Authentication và region routing.
-- Pagination/cursor contract.
+- Timestamp and floating-point vector serialization.
+- Authentication and region routing.
+- Pagination/cursor contracts.
 
-Cần có **contract tests** chạy trên adapter mới, không chỉ sửa import cho code biên dịch.
+Run **contract tests** against the new adapter rather than merely fixing imports until code compiles.
 
-### 20.2. Khi thay provider hoặc index generation
+### 20.2. Switching Providers or Index Generations
 
-Một kế hoạch:
+A migration plan:
 
 ~~~text
 Current: VectorStore A, index/manual-v3
@@ -1661,61 +1661,61 @@ Target:  VectorStore B, index/manual-v4
 10. Cut over with rollback and retention plan.
 ~~~
 
-Không dùng “đọc toàn bộ vector từ store A rồi chép sang B” nếu embedding model hoặc metadata mapping thay đổi; khi cần, phải **re-embed từ source**. Cũng không chỉ đếm số upsert ACK để chứng minh index mới có đủ tài liệu.
+Never "copy all vectors from Store A to Store B" if the embedding model or metadata mapping changed; **re-embed from source** when required. Nor rely solely on upsert ACK counts to prove the new index is complete.
 
-### 20.3. Khả năng khôi phục phụ thuộc event retention
+### 20.3. Recoverability Depends on Event Retention
 
-Nếu source event log chỉ giữ 3 ngày nhưng backfill 7 ngày, events phát trong giai đoạn backfill có thể bị loại khỏi log trước khi consumer xử lý. Phải kiểm tra:
+If the source event log retains only 3 days while backfill takes 7 days, events emitted during backfill can expire before consumers process them. Verify:
 
-- Checkpoint resume còn hợp lệ.
-- Retention dài hơn thời gian backfill + outage dự kiến.
-- Có cơ chế snapshot watermark để bắt delta.
-- Có reconciliation từ source sau khi cutover.
+- Resume checkpoints remain valid.
+- Log retention exceeds backfill duration plus expected outage margins.
+- Snapshot watermarks capture exact deltas.
+- Post-cutover source reconciliation catches discrepancies.
 
-Một khoản tiết kiệm nhỏ ở event retention có thể làm mất khả năng rebuild projection đáng tin.
+Saving a small amount on event retention can forfeit reliable projection rebuilds.
 
-### 20.4. Dual-write có cửa sổ lỗi
+### 20.4. Dual-Write Has Failure Windows
 
 ~~~text
 upsert provider A -> ACK
 upsert provider B -> TIMEOUT
 ~~~
 
-Không dùng 2 SDK calls trong một controller rồi tuyên bố atomic. Với migration, dùng source version, durable outbox và theo dõi tiến độ A/B độc lập. Khi B timeout, dùng idempotency/version-aware reconciliation; không tự đánh dấu B fail chắc chắn hoặc phát operation mới vô điều kiện.
+Never run two SDK calls in a controller and claim atomicity. For migrations, rely on source versions, durable outboxes, and independent A/B progress tracking. When B times out, use idempotent/version-aware reconciliation—never declare B definitely failed or emit a brand-new operation unconditionally.
 
-### 20.5. Rủi ro khi đổi mô hình dữ liệu giữa runtime
+### 20.5. Runtime Data-Model Mismatch Risk
 
-Nếu reader query model-v4 nhưng writer vẫn upsert model-v3, cả hai API có thể trả success nhưng search relevance sụp đổ. Chọn model generation qua versioned namespace/alias và contract rõ; có compatibility gate trước rollout, không dựa vào chung vector dimensions để mặc định hai embeddings tương đương.
+If readers query `model-v4` while writers still upsert `model-v3`, both APIs may succeed while search relevance collapses. Scope model generations via versioned namespaces/aliases and explicit contracts; enforce compatibility gates pre-rollout instead of assuming matching dimensions mean compatible embeddings.
 
-## 21. Quan sát hệ thống: chứng minh giới hạn nhất quán và độ bền
+## 21. Observability: Proving Consistency and Durability Limits
 
-### 21.1. Phân biệt telemetry của request và telemetry của dữ liệu
+### 21.1. Separate Request Telemetry from Data Telemetry
 
-Một SDK có thể báo **latency thấp** trong khi projection **trễ nhiều phút**. Vì vậy:
+An SDK can report **low latency** while the projection is **minutes behind**. Track both:
 
-| Nhóm | Metric | Mục tiêu |
+| Group | Metric | Purpose |
 | --- | --- | --- |
-| Transport | `sdk_request_latency_seconds` p50/p95/p99 | Độ trễ lời gọi SDK |
+| Transport | `sdk_request_latency_seconds` p50/p95/p99 | Latency of SDK calls |
 | Transport | `sdk_requests_total{outcome}` | ACK, accepted async, rejected, unknown |
-| Failure | `sdk_errors_total{category}` | 400/401/403/409/429/5xx/timeout theo class |
-| Retry | `sdk_retry_attempts_total` | Phát hiện retry storm |
-| Load | `sdk_inflight_requests` | Backpressure/concurrency |
-| Load | `sdk_queue_depth` | Backlog worker |
-| Data | `projection_lag_seconds` | Thời gian source đến projection |
-| Data | `projection_version_gap` | Chênh version có ý nghĩa theo entity |
-| Data | `missing_projection_count` | Source có mà index không có trong mẫu đối soát |
-| Data | `stale_projection_count` | Index thấp hơn source version |
-| Data | `unauthorized_hit_filtered_total` | Hits phải loại sau kiểm tra nguồn/quyền |
-| Data | `ann_recall_at_k` | Chất lượng truy hồi trên benchmark |
-| Recovery | `backup_restore_duration_seconds` | Thời gian khôi phục thử nghiệm |
-| Recovery | `recovered_data_gap_seconds` | Mất mát theo thời gian qua restore drill |
-| Lifecycle | `dlq_pending_events` | Events cần sửa trước khi có thể index |
+| Failure | `sdk_errors_total{category}` | 400/401/403/409/429/5xx/timeout by class |
+| Retry | `sdk_retry_attempts_total` | Detect retry storms |
+| Load | `sdk_inflight_requests` | Backpressure / concurrency |
+| Load | `sdk_queue_depth` | Worker backlog |
+| Data | `projection_lag_seconds` | Source-to-projection delay |
+| Data | `projection_version_gap` | Meaningful entity version lag |
+| Data | `missing_projection_count` | Items present at source, missing in reconciliation sample |
+| Data | `stale_projection_count` | Index lagging behind source version |
+| Data | `unauthorized_hit_filtered_total` | Hits dropped after source permission check |
+| Data | `ann_recall_at_k` | Retrieval quality on benchmark |
+| Recovery | `backup_restore_duration_seconds` | Time to complete restore drills |
+| Recovery | `recovered_data_gap_seconds` | Time-window data loss observed in restore drills |
+| Lifecycle | `dlq_pending_events` | Events needing intervention before indexing |
 
-Độ trễ SDK request khác **time-to-search-visible**, và backup thành công khác **restore được**.
+SDK request latency differs from **time-to-search-visible**, and backup job success differs from **verified restorability**.
 
-### 21.2. Không dùng nhãn cardinality cao
+### 21.2. Never Use High-Cardinality Labels
 
-Không gắn raw:
+Never emit raw:
 
 ~~~text
 tenantId
@@ -1726,7 +1726,7 @@ operationId
 access token
 ~~~
 
-làm metric labels. Thay bằng:
+as metric labels. Use:
 
 ~~~text
 provider=vector-a
@@ -1737,9 +1737,9 @@ outcome=UNKNOWN
 schemaGeneration=manual-v3
 ~~~
 
-Correlation ID có thể nằm trong trace/log được bảo vệ theo quy định, không làm metric time-series bùng cardinality.
+Correlation IDs belong in protected traces and logs, not exploding time-series metric cardinality.
 
-### 21.3. Trace một operation xuyên kho
+### 21.3. Tracing an Operation Across Stores
 
 ~~~text
 traceId=...
@@ -1752,47 +1752,47 @@ traceId=...
   checkpoint: durable outcome persisted
 ~~~
 
-Đừng log một dòng `indexed=true` trước khi adapter thực sự có bằng chứng phù hợp. **Request ID của provider** giúp điều tra, nhưng không tự là bằng chứng replication hoặc restore.
+Never log `indexed=true` before the adapter has real supporting evidence. **Provider request IDs** aid debugging, but do not prove replication or restorability.
 
-### 21.4. Định nghĩa cảnh báo có hành động
+### 21.4. Define Actionable Alerts
 
-Ví dụ:
+Examples:
 
-1. `projection_lag_seconds` vượt SLO liên tục: kiểm tra queue/ingest pressure.
-2. `WriteIndeterminate` tăng: kiểm network/timeouts và reconciliation.
-3. `THROTTLED` tăng: giảm concurrency, đo hot partitions/quotas.
-4. `dlq_pending_events` tăng: kiểm schema transform, dimension/model mismatch.
-5. `stale_projection_count` tăng: kiểm event ordering, source versions.
-6. Backup restore drill không đạt RPO/RTO: chặn khẳng định durability theo mục tiêu.
-7. `ann_recall_at_k` giảm sau model/index migration: rollback hoặc thử lại cấu hình.
-8. Quyền đã bị thu hồi nhưng search vẫn lộ hits: xử lý như **sự cố bảo mật**, không chỉ eventual lag thông thường.
+1. `projection_lag_seconds` persistently exceeds SLO: inspect queue/ingest pressure.
+2. `WriteIndeterminate` rises: inspect network/timeouts and reconciliation.
+3. `THROTTLED` rises: reduce concurrency, inspect hot partitions/quotas.
+4. `dlq_pending_events` rises: inspect schema transforms, dimension/model mismatches.
+5. `stale_projection_count` rises: inspect event ordering and source versions.
+6. Backup restore drill fails RPO/RTO: block durability claims against targets.
+7. `ann_recall_at_k` drops post-migration: roll back or retune configuration.
+8. Revoked permissions still expose search hits: treat as a **security incident**, not routine eventual lag.
 
-### 21.5. Đo thời gian trong cùng miền
+### 21.5. Measure Time Within Compatible Domains
 
-Một source version chỉ có thể so sánh với version cùng aggregate/version domain. Tương tự, latency đo giữa timestamp các máy lệch đồng hồ có thể âm. Có thể dùng:
+A source version compares only within the same aggregate/version domain. Similarly, subtracting wall-clock timestamps across skewed servers can go negative. Use:
 
-- Monotonic clock cho duration trong cùng process.
-- Server timestamps có nguồn và uncertainty rõ.
-- Event time và ingest time tách biệt.
-- End-to-end probe tạo item test và đợi visibility theo bounded policy.
+- Monotonic clocks for in-process durations.
+- Server timestamps with documented sources and uncertainty.
+- Separate event time and ingest time.
+- End-to-end synthetic probes that write a test item and measure bounded visibility lag.
 
-Một SLO không được chứng minh bằng việc chọn những timestamps không cùng ý nghĩa.
+An SLO is never proven by subtracting mismatched clocks.
 
-## 22. Kiểm thử hợp đồng SDK, tính nhất quán và độ bền
+## 22. Testing SDK Contracts, Consistency, and Durability
 
-### 22.1. Ba tầng kiểm thử bổ sung cho nhau
+### 22.1. Three Complementary Testing Layers
 
-| Tầng | Kiểm thử gì | Không chứng minh được |
+| Layer | What It Tests | What It Cannot Prove |
 | --- | --- | --- |
-| Unit test với fake SDK | DTO, typed outcome, parsing, retry classification, tenant scope | Replica lag, actual durability/backup |
-| Integration test với provider/version thật | SDK interaction, exact read, index visibility, mapping, constraint, error semantics | Disaster recovery toàn region nếu chỉ chạy một node |
-| Failure/recovery drill | Node loss, network partition, restore, replay, RPO/RTO, source reconciliation | Không suy ra mọi failure mode sẽ giống một lần thử |
+| Unit tests with fake SDK | DTOs, typed outcomes, parsing, retry classification, tenant scoping | Replica lag, real durability/backups |
+| Integration tests with real provider/version | SDK behavior, exact reads, index visibility, mapping, constraints, error semantics | Region-wide DR if running a single node |
+| Failure/recovery drills | Node loss, network partitions, restores, replays, RPO/RTO, source reconciliation | Every future outage won't match a single drill |
 
-Không coi unit test có `fakeSdk.success=true` là bằng chứng “vector đã durable”.
+Never treat a unit test with `fakeSdk.success=true` as proof that "vectors are durable".
 
-### 22.2. Unit test cho kết quả ACK
+### 22.2. Unit Tests for ACK Outcomes
 
-Ví dụ cho `VendorVectorIndexAdapter` ở mục 9 (JUnit 5):
+Example for `VendorVectorIndexAdapter` from Section 9 (JUnit 5):
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -1868,119 +1868,119 @@ class VendorAdapterTest {
 }
 ~~~
 
-Các tests này chỉ xác nhận **contract của adapter minh họa**. Trên SDK thật, phải viết integration tests cho trạng thái response/exceptions và phạm vi `write ACK` đúng của provider.
+These tests verify only the **illustrative adapter's contract**. Against a real SDK, write integration tests for exact response codes/exceptions and the provider's true `write ACK` scope.
 
-### 22.3. Ma trận integration tests
+### 22.3. Integration Test Matrix
 
-| Tình huống | Đầu ra đúng |
+| Scenario | Correct Outcome |
 | --- | --- |
-| Upsert mới với ID ổn định | Trả trạng thái ACK/accepted phù hợp, không hứa visibility quá mức |
-| Upsert trả 202 | `WriteAcceptedAsync` và tracking/progress contract |
-| Upsert timeout sau gửi | `WriteIndeterminate`, operation ID không đổi |
-| SDK báo 429 | Retry có budget/jitter, không spam |
-| Vector sai dimension | Rejected/permanent, không infinite retry |
-| Exact read từ eventual replica ngay sau write | Miss có thể quan sát; không map source deleted |
-| Provider có visibility token | Barrier test đúng namespace/version |
-| ANN trả 0 hits dù exact ID lookup có | Không coi là mất durability; kiểm recall/filters |
-| Search visibility sau ACK | Đo latency thực, không kiểm tra ngay rồi kết luận failed |
-| Time-series late event | Event-time query có thể thay đổi theo policy |
-| Hai điểm cùng timestamp/tags | Duplicate/overwrite semantics được xác minh |
-| TTL raw hết hạn | API không trả raw giả từ rollup |
-| Một bulk item lỗi | Trả per-item outcome, chỉ retry subset |
-| Retry stale v41 sau v42 | Không overwrite mới hơn hoặc phát hiện divergence để repair |
-| Delete v43 rồi stale upsert v42 | Không resurrect do version/tombstone policy |
-| Cross-tenant ID tương tự | Không truy cập data tenant khác |
-| SDK upgrade | Contract compatibility tests vẫn PASS |
-| Provider không hỗ trợ strong read | Required capability bị từ chối |
-| Search quota/topK exceeded | Validation/bounded work theo contract |
+| New upsert with stable ID | Appropriate ACK/accepted status, no overstated visibility |
+| Upsert returns 202 | `WriteAcceptedAsync` and tracking/progress contract |
+| Post-send upsert timeout | `WriteIndeterminate`, operation ID unchanged |
+| SDK reports 429 | Budgeted retry with jitter, no storm |
+| Vector dimension mismatch | Rejected/permanent, no infinite retry |
+| Exact read from eventual replica right after write | Miss possible; never mapped as source deleted |
+| Provider exposes visibility token | Barrier tested for namespace/version |
+| ANN returns 0 hits while exact ID lookup succeeds | Not treated as durability loss; check recall/filters |
+| Search visibility after ACK | Measured real latency; don't assert immediately and call it failed |
+| Time-series late event | Event-time query updates per policy |
+| Two points sharing timestamp/tags | Duplicate/overwrite semantics verified |
+| Raw TTL expired | API does not return fake raw data from rollups |
+| One bulk item fails | Per-item outcomes returned; only eligible subset retried |
+| Stale retry v41 after v42 | Does not overwrite newer version, or divergence caught for repair |
+| Delete v43 then stale upsert v42 | No resurrection per version/tombstone policy |
+| Identical ID across tenants | Never accesses other tenant's data |
+| SDK upgrade | Contract compatibility tests pass |
+| Provider lacks strong reads | Required capability rejected |
+| Search quota / topK exceeded | Validation/bounded work enforced per contract |
 
-### 22.4. Fault injection
+### 22.4. Fault Injection
 
-Trong môi trường được cấp phép:
+In an authorized environment:
 
 ~~~text
 case A:
-  Provider nhận write rồi mất response.
-  Java phải trả UNKNOWN/INDETERMINATE, không báo chắc FAILED.
+  Provider applies write then drops response.
+  Java must return UNKNOWN/INDETERMINATE, never definite FAILED.
 
 case B:
-  Event v42 ghi trước v41, có retry v41.
-  Final source projection không được lùi về v41.
+  Event v42 writes before v41, then v41 retries.
+  Final source projection must not regress to v41.
 
 case C:
-  Projection index bị restore về snapshot cũ.
-  Replay events và tombstones từ source checkpoint.
+  Projection index restored to an old snapshot.
+  Replay events and tombstones from source checkpoint.
 
 case D:
-  Một replica phục vụ read trễ hơn.
-  Caller có requiredVersion, phải biết chưa đủ hoặc fallback.
+  A replica serves lagging reads.
+  Caller specifying requiredVersion detects lag or falls back.
 
 case E:
-  Quá tải trả 429.
-  Bounded queue/backoff không tạo retry storm.
+  Overload returns 429.
+  Bounded queues/backoff prevent retry storms.
 ~~~
 
-Không gây failover/chaos trên production nếu không có kế hoạch vận hành và quyền rõ. Kiểm tra **end state/invariant**, không chỉ tên exception.
+Never induce failovers or chaos in production without operational plans and authorization. Assert **end states and invariants**, not merely exception class names.
 
-### 22.5. Đo restore thực thay vì dựa vào mô tả
+### 22.5. Measure Real Restores Instead of Trusting Descriptions
 
-Một runbook rehearsal:
+A runbook rehearsal:
 
-1. Chọn namespace/index test và nguồn dữ liệu test có version.
-2. Tạo điểm khôi phục/snapshot theo provider.
-3. Ghi thêm events sau snapshot, gồm delete và re-create hợp lệ.
-4. Restore vào môi trường test riêng; không ghi đè dữ liệu khác.
-5. Replay events/CDC sau snapshot trong phạm vi được phép.
-6. So sánh entity count, sourceVersion và checksum trên mẫu.
-7. Đo time-to-query-ready và source-to-search lag.
-8. Đánh giá RPO/RTO và điều kiện dừng rollback.
+1. Pick an isolated test namespace/index and versioned test source data.
+2. Create a restore point/snapshot per provider.
+3. Write additional post-snapshot events, including deletes and valid re-creations.
+4. Restore into an isolated test environment without overwriting other data.
+5. Replay post-snapshot events/CDC within permitted scope.
+6. Compare entity counts, `sourceVersion`s, and checksums across samples.
+7. Measure time-to-query-ready and source-to-search lag.
+8. Assess RPO/RTO and rollback-stop criteria.
 
-Một bản snapshot có file tồn tại **không chứng minh** restore được, cũng không chứng minh events xảy ra sau snapshot tự được phục hồi.
+An existing snapshot file **does not prove** restorability, nor that post-snapshot events recover automatically.
 
-### 22.6. Test quyền truy cập với index trễ
+### 22.6. Testing Access Control with a Lagging Index
 
-1. Một tài liệu thuộc tenant A được index và searchable.
-2. Source thu hồi quyền truy cập với user X.
-3. Cố ý trì hoãn projection permission event.
-4. User X gọi semantic search/hydrate.
-5. API **không trả nội dung nhạy cảm** cho X nếu contract yêu cầu kiểm tra nguồn authoritative.
+1. Index a Tenant A document so it is searchable.
+2. Revoke User X's access at the source.
+3. Intentionally delay the projection's permission event.
+4. User X calls semantic search/hydration.
+5. The API **must not expose sensitive content** to X when the contract mandates authoritative source checks.
 
-Đây là test bảo mật, không chỉ test consistency; một độ trễ projection hợp lệ về mặt dữ liệu **không được** trở thành chấp nhận được về mặt rò rỉ quyền.
+This is a security test, not merely a consistency test; acceptable data projection lag **must never** justify authorization leaks.
 
-## 23. Case study: trợ lý bảo trì thiết bị dựa trên nhiều kho
+## 23. Case Study: Multi-Store Equipment Maintenance Assistant
 
-### 23.1. Bối cảnh
+### 23.1. Context
 
-Một công ty vận hành nhà máy dùng:
+A manufacturing company operates:
 
-| Store | Dữ liệu | Vai trò |
+| Store | Data | Role |
 | --- | --- | --- |
-| MongoDB | Hồ sơ thiết bị, quyền truy cập, phiên bản tài liệu | **Authoritative** cho metadata/hồ sơ |
-| Cassandra | Telemetry raw/đã phân vùng theo thời gian | Lưu sự kiện và truy vấn theo device/time |
-| Redis | Cache trạng thái ngắn hạn | Tăng tốc, có thể stale |
-| Neo4j | Quan hệ device–site–technician | Graph, có transaction riêng |
-| Vector store | Embeddings của sổ tay và hướng dẫn sửa chữa | Semantic search projection |
-| Time-series store chuyên dụng | Downsample/rollup nhiệt độ, rung | Analytical projection |
-| Java service | Điều phối API, adapter, outbox, authorization | Hợp đồng nghiệp vụ |
+| MongoDB | Equipment records, permissions, doc versions | **Authoritative** for metadata/records |
+| Cassandra | Raw/time-partitioned telemetry | Stores events and queries by device/time |
+| Redis | Short-lived alert state cache | Speedup, potentially stale |
+| Neo4j | Device–site–technician relationships | Graph, independent transactions |
+| Vector store | Embeddings of manuals and repair guides | Semantic search projection |
+| Dedicated time-series store | Downsampled/rolled-up temperature, vibration | Analytical projection |
+| Java service | API orchestration, adapters, outbox, authorization | Business contracts |
 
-Hệ thống muốn trả lời:
+The system must answer:
 
-> “Máy bơm `pump-07` rung mạnh trong 30 phút gần đây, tìm hướng dẫn sửa phù hợp và kiểm tra ai được phép xem.”
+> "`pump-07` vibrated heavily over the last 30 minutes—find relevant repair manuals and check who is authorized to view them."
 
-### 23.2. Các yêu cầu có mức tin cậy khác nhau
+### 23.2. Requests Have Different Trust Requirements
 
-| Câu hỏi | Đường dữ liệu | Giới hạn phải công bố |
+| Question | Data Path | Limits to Disclose |
 | --- | --- | --- |
-| Đọc 30 phút readings | Cassandra/time-series | Có thể có late events; raw vs rollup |
-| Tìm 5 manual tương tự | Vector ANN | Có thể thiếu/stale/approximate |
-| Kiểm tra thiết bị thuộc site nào | Neo4j hoặc authoritative state tùy thiết kế | Causal/replica và graph projection lag |
-| Xác nhận quyền tải manual | MongoDB/authorization authority | Không dựa vào vector metadata cũ |
-| Xác nhận manual mới upload đã được searchable | Projection version/watermark hoặc test query visibility | Source commit != vector upsert != visible |
+| Read 30 minutes of readings | Cassandra/time-series | Possible late events; raw vs rollup |
+| Find 5 similar manuals | Vector ANN | Potentially incomplete/stale/approximate |
+| Check which site owns the device | Neo4j or authoritative state per design | Causal/replica and graph projection lag |
+| Verify manual download rights | MongoDB/authorization authority | Never trust stale vector metadata |
+| Confirm newly uploaded manual is searchable | Projection version/watermark or visibility probe | Source commit != vector upsert != visible |
 
-### 23.3. Luồng ghi manual
+### 23.3. Manual Write Flow
 
 ~~~text
-Admin upload manual m-17 (version 42)
+Admin uploads manual m-17 (version 42)
   |
   v
 Validate metadata/access + MongoDB commit
@@ -1994,9 +1994,9 @@ Embedding generation -> vector command with stable opId
   v
 VectorIndexPort.upsert()
   |
-  +-- ACK -> ghi nhận stage ở provider
-  +-- 202 -> chờ trạng thái async
-  +-- 429 -> retry queue bounded
+  +-- ACK -> record provider stage
+  +-- 202 -> track async status
+  +-- 429 -> bounded retry queue
   +-- 400 dimension mismatch -> DLQ + schema fix
   +-- timeout -> UNKNOWN, reconcile/replay-safe
   |
@@ -2004,12 +2004,12 @@ VectorIndexPort.upsert()
 Visibility validation / source-version reconciliation
   |
   v
-Projection lags/quality metrics + API freshness status
+Projection lag/quality metrics + API freshness status
 ~~~
 
-Không đánh dấu `manualSearchReady=true` trong MongoDB ngay sau khi gửi SDK call nếu sản phẩm cần **đã searchable**. Cần có một cơ chế xác nhận visibility đáng tin theo khả năng của provider.
+Never mark `manualSearchReady=true` in MongoDB right after dispatching the SDK call if the product requires **confirmed searchability**. Establish reliable visibility confirmation matched to provider capabilities.
 
-### 23.4. Luồng query bảo mật
+### 23.4. Secure Query Flow
 
 ~~~text
 User -> GET /manuals/semantic-search
@@ -2024,76 +2024,76 @@ VectorStore ANN search (maxTopK bounded)
 Candidate IDs, scores, sourceVersions
   |
   v
-Source authoritative fetch/permission filter
+Authoritative source fetch / permission filter
   |
   v
-Return safe snippets + approximate/freshness label
+Return safe snippets + approximate/freshness labels
 ~~~
 
-Vector metadata filter theo tenant vẫn cần thiết để giảm dữ liệu ngoài scope, nhưng **không đủ** nếu quyền manual vừa thay đổi ở nguồn và vector projection chưa bắt kịp.
+Tenant vector metadata filters are still necessary to bound scope, yet **insufficient** when manual permissions recently changed at source and the vector projection lags.
 
-### 23.5. Một sự cố điển hình
+### 23.5. A Typical Incident
 
-Giả sử:
+Suppose:
 
 ~~~text
 10:00:00  Manual m-17 v42 uploaded, MongoDB ACK.
-10:00:01  Vector upsert accepted, trả 202.
-10:00:02  User search, ANN không trả m-17.
-10:00:03  Indexer retry từ 429, sau đó ACK.
-10:00:05  Index refresh hoàn thành.
-10:00:08  User search lại, nhận m-17.
+10:00:01  Vector upsert accepted, returns 202.
+10:00:02  User searches, ANN does not return m-17.
+10:00:03  Indexer retries after 429, then gets ACK.
+10:00:05  Index refresh completes.
+10:00:08  User searches again, receives m-17.
 ~~~
 
-Không có bằng chứng rằng v42 **chưa từng được lưu** chỉ vì 10:00:02 ANN không trả. Cần phân biệt async accepted, retry outcome, search visibility và retrieval quality.
+There was no evidence at 10:00:02 that v42 **had never been saved** merely because ANN didn't return it. Separate async acceptance, retry outcomes, search visibility, and retrieval quality.
 
-Nếu một lúc khác vector query trả m-17 v42 nhưng MongoDB đã cập nhật v43 và thu hồi quyền, endpoint vẫn phải kiểm nguồn trước khi công bố nội dung.
+If later a vector query returns `m-17 v42` while MongoDB already moved to `v43` and revoked access, the endpoint must still check the source before serving content.
 
-### 23.6. Khi index vector mất toàn bộ
+### 23.6. If the Vector Index Is Completely Lost
 
-Quy trình:
+Recovery steps:
 
-1. Tái tạo collection theo embedding model/schema được quản lý.
-2. Lấy danh sách manual hiện hành từ MongoDB với checkpoint.
-3. Recompute embedding nếu cần (hoặc dùng embedding snapshot có kiểm chứng).
-4. Replay outbox events mới hơn snapshot, gồm deletes.
-5. Giữ version guard và generation.
-6. Đánh giá completeness, Recall@K, permission filtering.
-7. Mở lại traffic theo feature gate khi đủ SLO.
+1. Recreate the collection under the managed embedding model/schema.
+2. Snapshot active manuals from MongoDB with a checkpoint.
+3. Recompute embeddings if needed (or load verified embedding snapshots).
+4. Replay post-snapshot outbox events, including deletes.
+5. Enforce version guards and generations.
+6. Verify completeness, Recall@K, and permission filtering.
+7. Reopen traffic behind feature gates once SLOs pass.
 
-Hệ không nhất thiết mất dữ liệu nghiệp vụ nếu vector store chỉ là projection có thể rebuild, **nhưng vẫn có thể mất khả năng search trong RTO**, phát sinh chi phí tái tính embedding và không đạt RPO của projection nếu event log retention thiếu.
+The business does not lose authoritative data if the vector store is a rebuildable projection, **yet search remains down during RTO**, re-embedding incurs cost, and projection RPO can still fail if event log retention was too short.
 
-### 23.7. Điều gì thực sự được bảo đảm?
+### 23.7. What Is Actually Guaranteed?
 
-Contract đề xuất:
+Proposed contract:
 
 ~~~text
 Source metadata:
-  MongoDB là authoritative, có operation ID và sourceVersion.
+  MongoDB is authoritative, carrying operation IDs and sourceVersion.
 
 Vector index:
   Best-effort near-real-time projection, ANN approximate.
-  Không dùng làm source-of-truth cho quyền/xóa.
+  Not source of truth for permissions or deletions.
 
 Time-series analytics:
-  Rollup có late-data window và raw retention riêng.
+  Rollups have explicit late-data windows and separate raw retention.
 
 Cross-store:
-  Không có ACID transaction chung.
-  Outbox/retry/reconciliation đảm bảo trách nhiệm xử lý event.
+  No shared ACID transactions.
+  Outbox/retry/reconciliation ensures eventual event processing accountability.
 
 Durability:
-  Theo hợp đồng và restore drills từng store.
-  Không suy mọi ACK đã được backup hoặc visible.
+  Per store contract and restore drills.
+  Never infer every ACK is backed up or search-visible.
 ~~~
 
-Đây là **mẫu tuyên bố kiến trúc**; cần thay bằng capability/SLO thực tế đã được xác minh trước khi dùng làm cam kết sản phẩm.
+This is an **architectural statement template**; replace with verified store capabilities and SLOs before issuing product commitments.
 
-## 24. Bài tập thực hành và đáp án
+## 24. Exercises and Solutions
 
-### 24.1. Phân biệt bốn kết quả ghi
+### 24.1. Distinguishing Four Write Outcomes
 
-Adapter trả lần lượt:
+An adapter returns:
 
 ~~~text
 A: WriteAcknowledged(op-1, req-101, version 42)
@@ -2102,59 +2102,59 @@ C: WriteRetrySuggested(op-3, THROTTLED, mayHaveApplied=true)
 D: WriteIndeterminate(op-4, TRANSPORT_TIMEOUT)
 ~~~
 
-**Hỏi:** Những operations nào chắc chắn đã searchable và bền vững qua region disaster?
+**Question:** Which operations are definitely searchable and durable across a region disaster?
 
-**Đáp án:** **Không operation nào** có đủ bằng chứng chỉ từ bốn kết quả trên. A là ACK theo provider contract; B mới accepted async; C/D chưa chắc outcome. Search visibility, durability scope và restore khả năng phải được xác minh riêng.
+**Answer:** **None of them** have enough evidence from those four outcomes alone. A is an ACK per provider contract; B is only asynchronously accepted; C/D have unknown outcomes. Search visibility, durability scope, and recoverability must be verified separately.
 
-### 24.2. Vector query trả rỗng
+### 24.2. Empty Vector Query
 
-**Hỏi:** `semanticSearch(topK=10)` trả 0 hits có đủ để trả API `404 Manual does not exist` không?
+**Question:** Is `semanticSearch(topK=10)` returning 0 hits enough to return HTTP `404 Manual does not exist`?
 
-**Đáp án:** Không. Có thể do ANN recall, score threshold, filter, embedding model mismatch, index lag hoặc thật sự chưa có dữ liệu. Với exact ID/existence, dùng authoritative source hoặc exact lookup theo contract.
+**Answer:** No. Possible causes include ANN recall, score thresholds, filters, embedding model mismatches, index lag, or genuine absence. For exact ID/existence checks, read the authoritative source or an exact lookup per contract.
 
-### 24.3. Timeout sau upsert
+### 24.3. Post-Upsert Timeout
 
-**Hỏi:** Có nên tạo `UUID.randomUUID()` mới rồi upsert lại manual m-17 không?
+**Question:** Should you generate a fresh `UUID.randomUUID()` and re-upsert manual `m-17`?
 
-**Đáp án:** Không nếu cùng business operation. Giữ stable operation ID, deterministic document ID, source version và replay-safe write; với provider thiếu version guard, cần serialize per-key và reconciliation.
+**Answer:** Not for the same business operation. Keep a stable operation ID, deterministic document ID, source version, and replay-safe writes; if the provider lacks version guards, serialize per key and reconcile.
 
-### 24.4. Dữ liệu mới hơn có thể bị ghi đè
+### 24.4. Newer Data Can Be Overwritten
 
 ~~~text
-Worker 1 gửi document v42.
-Worker 2 gửi document v43.
-Worker 1 timeout và retry v42 sau v43.
+Worker 1 sends document v42.
+Worker 2 sends document v43.
+Worker 1 times out and retries v42 after v43.
 ~~~
 
-**Hỏi:** Chỉ dùng `_id` ổn định đã đủ chưa?
+**Question:** Is a stable `_id` alone sufficient?
 
-**Đáp án:** Chưa. `_id` ổn định tránh tạo document trùng, nhưng ordinary upsert có thể overwrite v43 bằng v42. Cần version guard, ordering, hoặc repair có kiểm chứng và contract thừa nhận giới hạn sink.
+**Answer:** No. A stable `_id` prevents duplicate documents, but unconditional upserts can overwrite v43 with v42. Use version guards, ordering, or verified repair jobs, and document sink limitations explicitly.
 
-### 24.5. Read miss và read unavailable
+### 24.5. Read Miss vs Read Unavailable
 
-**Hỏi:** Adapter có được `catch (Exception) { return Optional.empty(); }` không?
+**Question:** May an adapter do `catch (Exception) { return Optional.empty(); }`?
 
-**Đáp án:** Không. Phân biệt missing theo scope, not-ready có version evidence, unavailable và unknown outcome. Nếu che timeout thành missing, các caller có thể xóa hoặc tạo trùng dữ liệu.
+**Answer:** No. Distinguish scoped misses, version-evidenced not-ready, unavailable, and indeterminate outcomes. Masking timeouts as missing leads callers to delete or duplicate records.
 
-### 24.6. Two-region durability
+### 24.6. Two-Region Durability
 
-**Hỏi:** Provider có ba replicas nên có thể tuyên bố “không mất dữ liệu khi cả region hỏng” không?
+**Question:** Because a provider runs three replicas, can you claim "zero data loss if an entire region fails"?
 
-**Đáp án:** Không. Cần biết replicas đặt ở đâu, đồng bộ cách nào, ACK ở mức nào, backup/cross-region copy, RPO/RTO và restore drills. Ba replicas trong cùng failure domain không tự bảo vệ region outage.
+**Answer:** No. You must inspect replica placement, sync/async mode, ACK level, backups/cross-region copies, RPO/RTO, and restore drills. Three replicas in one failure domain do not survive a regional outage.
 
-### 24.7. Time-series late event
+### 24.7. Time-Series Late Event
 
-**Hỏi:** Vì sao cùng query 08:30–09:00 có thể trả số lượng điểm khác nhau khi chạy lúc 09:01 và 09:10?
+**Question:** Why can querying `08:30–09:00` return different point counts at `09:01` vs `09:10`?
 
-**Đáp án:** Sự kiện đo ở 08:35 có thể đến sau vì network/device offline; rollup cũng có watermark/lateness. Cần contract event-time, ingest-time, late-data window và resolution/raw retention.
+**Answer:** An event observed at `08:35` may arrive late due to network/device downtime; rollups also obey watermarks/lateness. Explicit contracts are needed for event time, ingest time, late-data windows, and raw/rollup retention.
 
-### 24.8. Vector model migration
+### 24.8. Vector Model Migration
 
-**Hỏi:** Vì sao cùng dimension 768 không đủ để dùng query model-v4 trên index model-v3?
+**Question:** Why is matching 768 dimensions insufficient to query `model-v4` against a `model-v3` index?
 
-**Đáp án:** Hai mô hình có thể tạo các không gian embedding khác nhau dù dimension bằng nhau. Cần generation/version, re-embed và benchmark relevance/recall trước cutover.
+**Answer:** Two models construct different embedding spaces even at identical dimensions. Use generations/versions, re-embedding, and relevance/recall benchmarks before cutover.
 
-### 24.9. Checkpoint source event
+### 24.9. Source Event Checkpointing
 
 ~~~text
 Offset 101 applied.
@@ -2162,43 +2162,43 @@ Offset 102 retryable 429.
 Offset 103 applied.
 ~~~
 
-**Hỏi:** Có thể commit offset 104 không?
+**Question:** Can you commit offset 104?
 
-**Đáp án:** Không chỉ vì 101/103 thành công. Phải xử lý 102 hoặc durable handoff sang retry queue có ownership/trách nhiệm rõ, rồi mới checkpoint theo semantics nguồn.
+**Answer:** Not merely because 101 and 103 succeeded. Either resolve 102 or durably hand it off to an owned retry queue before advancing checkpoints per source semantics.
 
-### 24.10. Quyền truy cập bị thu hồi
+### 24.10. Access Revoked
 
-**Hỏi:** Vector index trả metadata `allowed=true`, source vừa revoke quyền. Có thể tải manual không?
+**Question:** The vector index payload says `allowed=true`, while the source just revoked access. May the manual be downloaded?
 
-**Đáp án:** Với contract yêu cầu authorization authoritative, **không**. Phải kiểm quyền tại nguồn/authorization service hoặc fail closed; index lag không phải quyền truy cập.
+**Answer:** Under contracts requiring authoritative authorization, **no**. Verify permissions at the source/authorization service or fail closed; index lag never grants access.
 
-### 24.11. SDK đổi version
+### 24.11. SDK Version Upgrade
 
-**Hỏi:** Nếu client mới tự retry 3 lần nhưng application vẫn retry 5 lần, cần kiểm tra gì?
+**Question:** If a new client internally retries 3 times while the app still retries 5 times, what must be checked?
 
-**Đáp án:** Tổng attempts, deadline và tăng tải khi 429/timeout; phân biệt internal retry với business replay, update config và contract tests.
+**Answer:** Total attempts, deadlines, and load amplification during 429s/timeouts; separate internal retries from business replays, update configuration, and run contract tests.
 
-### 24.12. Restore drill
+### 24.12. Restore Drill
 
-**Hỏi:** Snapshot được tạo 02:00, crash 02:15, restore 03:00; có thể tuyên bố RPO=0 chỉ vì restore thành công không?
+**Question:** A snapshot ran at 02:00, a crash happened at 02:15, and restore finished at 03:00; can you declare `RPO=0` just because restore succeeded?
 
-**Đáp án:** Không. Cần đối soát các writes 02:00–02:15 và nguồn event log có thể replay. RPO đo dữ liệu cuối cùng mất/không phục hồi được trong kịch bản cụ thể, không chỉ thời gian snapshot job hoàn tất.
+**Answer:** No. Reconcile writes between `02:00–02:15` and replayable event logs. RPO measures net lost/unrecoverable data over a disaster scenario, not how long snapshot restoration took.
 
-### 24.13. Thiết kế một Java port
+### 24.13. Designing a Java Port
 
-**Đề bài:** Hãy thiết kế `DeviceManualSearchPort` trả 10 candidates và ghi rõ model, index generation, approximate flag, freshness evidence. Yêu cầu source authorization check trước khi công bố nội dung.
+**Prompt:** Design `DeviceManualSearchPort` returning 10 candidates with explicit model, index generation, approximate flag, and freshness evidence. Require a source authorization check before exposing content.
 
-**Gợi ý:** Trả `SearchResult` chứa `List<SearchHit>`, metadata và trạng thái freshness; service hydrate bằng source authority rồi filter quyền. Không trả vendor SDK response trực tiếp từ controller.
+**Hint:** Return a `SearchResult` carrying `List<SearchHit>`, metadata, and freshness state; the service hydrates from source authority and filters permissions. Never return raw vendor SDK responses directly from controllers.
 
-### 24.14. Viết ma trận capability
+### 24.14. Writing a Capability Matrix
 
-**Đề bài:** So sánh hai provider ứng viên về exact ID lookup, version guard, read-your-writes, visibility token, 429/timeout semantics, backups và data residency.
+**Prompt:** Compare two candidate providers on exact ID lookup, version guards, read-your-writes, visibility tokens, 429/timeout semantics, backups, and data residency.
 
-**Gợi ý:** Dùng trạng thái `Verified/Unsupported/Unknown`, ghi link tài liệu, ngày kiểm tra, version, deployment. Không điền `true` theo quảng cáo chung thiếu scope.
+**Hint:** Use `Verified/Unsupported/Unknown`, recording doc links, verification date, version, and deployment. Never mark `true` from unverified marketing claims lacking scope.
 
-### 24.15. Bài tập tổng hợp
+### 24.15. Synthesis Exercise
 
-Thiết kế pipeline:
+Design a pipeline:
 
 ~~~text
 MongoDB source -> outbox -> Java worker
@@ -2206,68 +2206,68 @@ MongoDB source -> outbox -> Java worker
   -> Search API + authorization
 ~~~
 
-Yêu cầu:
+Requirements:
 
-1. Mỗi event có sourceVersion và operationId ổn định.
-2. SDK calls có typed results và error classification.
-3. Retry có bound, backoff, queue/durable handoff.
-4. Không checkpoint vượt unresolved event.
-5. Late update không được ghi đè newer projection.
-6. Search kết quả rỗng không thành bằng chứng source absent.
-7. Có quy trình delete, tombstone và restore.
-8. Có integration/fault tests và SLO riêng cho lag/quality/recovery.
+1. Every event carries `sourceVersion` and a stable `operationId`.
+2. SDK calls return typed outcomes and error classifications.
+3. Retries enforce bounds, backoff, and durable queue handoff.
+4. Checkpoints never advance past unresolved events.
+5. Late updates never overwrite newer projections.
+6. Empty search results never count as proof of source absence.
+7. Clear deletion, tombstone, and restore workflows exist.
+8. Integration/fault tests and separate lag/quality/recovery SLOs are defined.
 
-**Tiêu chí đạt:** bản thiết kế phải nêu được **điều gì được bảo đảm, bằng chứng gì, phạm vi nào và xử lý ra sao khi chưa biết kết quả**. Chỉ vẽ `Service -> SDK -> Database` không đáp ứng yêu cầu.
+**Pass criteria:** the design explicitly states **what is guaranteed, backed by what evidence, within which scope, and how indeterminate outcomes are handled**. Drawing `Service -> SDK -> Database` does not meet requirements.
 
-## 25. Checklist review trước khi tích hợp SDK kho chuyên dụng
+## 25. Pre-Integration Review Checklist for Specialized Store SDKs
 
-1. **Source of truth được xác định** cho từng entity và invariant.
-2. **Không expose vendor SDK types** trực tiếp lên controller/application domain.
-3. **Port được thiết kế theo use case**, không phải `execute(Object)`.
-4. **Capability matrix được xác minh** cho đúng provider/version/topology.
-5. **Không khai báo strong read nếu provider không hỗ trợ**.
-6. **ACK được mô tả đúng bước**: accepted/committed/replicated/visible theo contract.
-7. **Durability có phạm vi failure modes và RPO/RTO**, không chỉ `durable=true`.
-8. **Replication không bị nhầm là backup**.
-9. **Search visibility được tách khỏi write ACK**.
-10. **ANN recall được tách khỏi consistency/freshness**.
-11. **Vector model, metric, dimension và namespace versioned**.
-12. **Time-series raw, rollup, late events, timezone và retention rõ ràng**.
-13. **Read miss không che timeout hoặc stale projection**.
-14. **Typed outcomes phân biệt success, accepted, retryable, rejected, unknown**.
-15. **Operation ID và document ID được định nghĩa đúng vai trò**.
-16. **Source version ngăn stale event khi có hỗ trợ**; thiếu guard thì công bố giới hạn.
-17. **Retry chỉ lỗi phù hợp, có budget/jitter/deadline**.
-18. **Kiểm soát SDK internal retries** để không nhân vô hạn attempts.
-19. **Non-idempotent append/increment có dedup hoặc nguồn authoritative**.
-20. **Bulk có per-item outcomes**, không chỉ một cờ batch success.
-21. **Outbox/CDC checkpoint không vượt events chưa được durable-handled**.
-22. **Tombstone/delete và rebuild xử lý out-of-order events**.
-23. **API phải báo partial/stale/not-ready khi phù hợp**, không lặng lẽ nói data absent.
-24. **Auth, tenant namespace và IAM/RBAC không phụ thuộc input tự do**.
-25. **Quyền truy cập nhạy cảm được xác minh tại authority** khi cần.
-26. **TLS, credential management, data residency, PII retention được kiểm tra**.
-27. **SDK lifecycle, connection pool, timeout và concurrency có cận**.
-28. **Fallback không tự mở rộng thành scan/quét tất cả dữ liệu**.
-29. **Metrics đo transport, data lag, retrieval quality và recovery riêng**.
-30. **Có contract tests, provider integration tests và fault injection**.
-31. **Restore drill kiểm chứng RPO/RTO và source replay**.
-32. **Migration có versioned schema/index và rollback plan**, không chỉ update SDK dependency.
+1. **Authoritative sources identified** per entity and invariant.
+2. **Never expose vendor SDK types** directly to controllers or application domain.
+3. **Ports designed around use cases**, not `execute(Object)`.
+4. **Capability matrix verified** for the exact provider, version, and topology.
+5. **Never claim strong reads if unsupported by the provider**.
+6. **ACKs documented at the exact step**: accepted, committed, replicated, or visible per contract.
+7. **Durability scoped to failure modes and RPO/RTO**, never just `durable=true`.
+8. **Replication never confused with backups**.
+9. **Search visibility separated from write ACKs**.
+10. **ANN recall separated from consistency/freshness**.
+11. **Vector models, metrics, dimensions, and namespaces versioned**.
+12. **Time-series raw, rollups, late events, timezones, and retention clear**.
+13. **Read misses never disguise timeouts or stale projections**.
+14. **Typed outcomes separate acknowledged, accepted, retryable, rejected, and unknown**.
+15. **Operation ID and document ID assigned distinct roles**.
+16. **Source versions block stale events where supported**; missing guards have documented limits.
+17. **Retries only on eligible errors, bounded by budget/jitter/deadline**.
+18. **SDK internal retries controlled** so attempts don't multiply unboundedly.
+19. **Non-idempotent appends/increments protected by dedupe or authoritative sources**.
+20. **Bulk calls return per-item outcomes**, not a single batch flag.
+21. **Outbox/CDC checkpoints never advance past unhandled events**.
+22. **Tombstones/deletes and rebuilds handle out-of-order events**.
+23. **APIs report partial/stale/not-ready appropriately**, never silently claiming data absent.
+24. **Auth, tenant namespaces, and IAM/RBAC never trust unverified user inputs**.
+25. **Sensitive permissions verified against the authority** when needed.
+26. **TLS, credential management, data residency, and PII retention verified**.
+27. **SDK lifecycles, connection pools, timeouts, and concurrency bounded**.
+28. **Fallbacks never widen into full-corpus scans**.
+29. **Metrics measure transport, data lag, retrieval quality, and recovery separately**.
+30. **Contract tests, provider integration tests, and fault injection implemented**.
+31. **Restore drills verify RPO/RTO and source replay**.
+32. **Migrations include versioned schemas/indexes and rollback plans**, not merely bumped SDK dependencies.
 
-## 26. Kết luận
+## 26. Conclusion
 
-**Đóng gói SDK của kho chuyên dụng** không chỉ là che tên lớp của nhà cung cấp sau một interface Java. Giá trị cốt lõi là **biến những hành vi phân tán khó nhìn thành hợp đồng rõ ràng**: một lần ghi có thể đã được chấp nhận nhưng chưa searchable; một read miss có thể là projection trễ; một kết quả ANN có thể bỏ sót ứng viên dù dữ liệu đã tồn tại; một ACK không chứng minh mọi backup hay region đã có dữ liệu. Độ **nhất quán**, **độ bền**, **độ mới** và **chất lượng truy hồi** phải được đánh giá tách biệt.
+**Wrapping a specialized store's SDK** is not merely hiding vendor class names behind a Java interface. Its real value is **turning opaque distributed behaviors into explicit contracts**: a write may be accepted yet not yet searchable; a read miss may reflect projection lag; an ANN query can skip true candidates despite the data existing; an ACK proves neither backups nor cross-region safety. **Consistency**, **durability**, **freshness**, and **retrieval quality** must be evaluated independently.
 
-Port/adapter nên dùng **kiểu kết quả có nghĩa**, source version, operation ID ổn định và error mapping theo từng SDK; retry cần có budget, idempotency và đường đối soát. Khi kết nối MongoDB, Redis, Cassandra, Neo4j với vector/time-series/search store, hãy xác định **nguồn có thẩm quyền**, dùng outbox/CDC, checkpoint an toàn và reconciliation thay vì giả định transaction xuyên kho. Mọi cam kết về read-your-writes, write ACK, replica recovery hay RPO/RTO chỉ nên được công bố khi **provider capability, cấu hình triển khai và kiểm thử khôi phục** đều hỗ trợ. Một lớp Java abstraction tốt không hứa quá mức: nó giúp người dùng và các tầng nghiệp vụ biết **điều gì đã xảy ra, điều gì chưa thể xác minh và cần làm gì tiếp theo**.
+Ports and adapters should return **meaningful typed results**, `sourceVersion`s, stable `operationId`s, and SDK-specific error mappings; retries need budgets, idempotency, and reconciliation. When connecting MongoDB, Redis, Cassandra, and Neo4j with vector, time-series, and search stores, designate **authoritative sources** and rely on outboxes/CDC, safe checkpoints, and reconciliation rather than assuming cross-store transactions. Any claims around read-your-writes, write ACKs, replica recovery, or RPO/RTO must be grounded in **verified provider capabilities, deployment configuration, and recovery drills**. A sound Java abstraction never overpromises: it tells callers and business layers **what happened, what could not be verified, and what to do next**.
 
-## Tài liệu tham khảo và hướng kiểm chứng
+## References and Verification Guides
 
-- [Apache Cassandra documentation](https://cassandra.apache.org/doc/latest/) — consistency level, replica behavior, durability và repair theo bản phát hành.
-- [MongoDB consistency and read/write concerns](https://www.mongodb.com/docs/manual/reference/read-concern/) — read concern, write concern và replica semantics.
-- [Elasticsearch Java API Client](https://www.elastic.co/docs/reference/elasticsearch/clients/java) — SDK, Bulk API, index/search và refresh behavior.
-- [OpenSearch documentation](https://docs.opensearch.org/latest/) — search/index APIs và cơ chế xử lý lỗi theo bản triển khai.
-- [Redis persistence documentation](https://redis.io/docs/latest/operate/oss_and_stack/management/persistence/) — RDB/AOF durability và trade-offs.
-- [Neo4j Java Driver documentation](https://neo4j.com/docs/java-manual/current/) — transactions, retries, bookmarks và session lifecycle.
-- [AWS DynamoDB read consistency](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/HowItWorks.ReadConsistency.html) — phạm vi strong/eventual read theo bảng và chỉ mục.
+- [Apache Cassandra documentation](https://cassandra.apache.org/doc/latest/) — consistency levels, replica behavior, durability, and repair by release.
+- [MongoDB consistency and read/write concerns](https://www.mongodb.com/docs/manual/reference/read-concern/) — read concern, write concern, and replica semantics.
+- [Elasticsearch Java API Client](https://www.elastic.co/docs/reference/elasticsearch/clients/java) — SDK, Bulk API, index/search, and refresh behavior.
+- [OpenSearch documentation](https://docs.opensearch.org/latest/) — search/index APIs and error handling by release.
+- [Redis persistence documentation](https://redis.io/docs/latest/operate/oss_and_stack/management/persistence/) — RDB/AOF durability and trade-offs.
+- [Neo4j Java Driver documentation](https://neo4j.com/docs/java-manual/current/) — transactions, retries, bookmarks, and session lifecycles.
+- [AWS DynamoDB read consistency](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/HowItWorks.ReadConsistency.html) — scope of strong/eventual reads across tables and indexes.
 
-Các đường dẫn trên là tài liệu nền để kiểm chứng khái niệm tương ứng; **khả năng của vector/time-series provider cụ thể phải được xác minh trực tiếp theo phiên bản, loại deployment, account/region, topology và gói dịch vụ đang sử dụng**, không nội suy từ các kho NoSQL khác.
+These links provide foundational references for their respective concepts; **capabilities of any specific vector or time-series provider must be verified directly for your exact version, deployment type, account/region, topology, and service tier**, rather than extrapolated from other NoSQL stores.

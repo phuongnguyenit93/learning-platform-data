@@ -1,35 +1,35 @@
-# AckMode, manual acknowledgment và ranh giới commit offset
+# AckMode, Manual Acknowledgment, and Offset Commit Boundaries
 
-## Mục tiêu
+## Objectives
 
-Spring Kafka listener container quản lý `KafkaConsumer`, vòng lặp `poll()` và việc commit offset. Listener chỉ cần xử lý record hoặc batch; container quyết định thời điểm ghi nhận vị trí đọc dựa trên `AckMode`, acknowledgment và error handler. Nếu chọn sai ranh giới commit, ứng dụng có thể bỏ qua record chưa xử lý, đọc lại side effect đã hoàn tất hoặc làm retry không đúng ý định.
+The Spring Kafka listener container manages `KafkaConsumer`, the `poll()` loop, and offset commits. The listener only needs to process records or batches; the container decides when to persist the read position based on `AckMode`, acknowledgments, and the error handler. Choosing the wrong commit boundary can cause an application to skip unprocessed records, replay completed side effects, or trigger unintended retries.
 
-Bài học này tập trung vào cách Spring Kafka xác nhận record đã xử lý, sự khác nhau giữa các `AckMode`, cách dùng `Acknowledgment` và cách phối hợp commit offset với transaction, retry, batch và rebalance.
+This lesson focuses on how Spring Kafka confirms processed records, the differences among `AckMode` options, how to use `Acknowledgment`, and how to coordinate offset commits with transactions, retries, batches, and rebalances.
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích committed offset là vị trí tiếp theo cần đọc, không phải offset của record cuối cùng.
-- So sánh `RECORD`, `BATCH`, `TIME`, `COUNT`, `COUNT_TIME`, `MANUAL` và `MANUAL_IMMEDIATE`.
-- Chọn acknowledgment boundary cho record listener và batch listener.
-- Dùng `Acknowledgment.acknowledge()` sau khi xử lý nghiệp vụ hoàn tất.
-- Hiểu partial batch acknowledgment, `nack()` và `asyncAcks`.
-- Cấu hình Spring Boot và `ConcurrentKafkaListenerContainerFactory`.
-- Phối hợp acknowledgment với retry, DLT và transactional listener container.
-- Thiết kế idempotency để xử lý cửa sổ crash giữa side effect và offset commit.
+- Explain why the committed offset is the next position to read, not the offset of the last record.
+- Compare `RECORD`, `BATCH`, `TIME`, `COUNT`, `COUNT_TIME`, `MANUAL`, and `MANUAL_IMMEDIATE`.
+- Choose acknowledgment boundaries for record listeners and batch listeners.
+- Call `Acknowledgment.acknowledge()` after business processing finishes.
+- Understand partial batch acknowledgment, `nack()`, and `asyncAcks`.
+- Configure Spring Boot and `ConcurrentKafkaListenerContainerFactory`.
+- Coordinate acknowledgments with retries, DLT, and transactional listener containers.
+- Design idempotency to handle the crash window between side effects and offset commits.
 
-## 1. Acknowledgment và commit offset là hai khái niệm liên quan
+## 1. Acknowledgment and Offset Commit Are Related Concepts
 
-Kafka consumer lưu committed offset cho từng partition trong consumer group. Giá trị commit là **next offset**: vị trí tiếp theo mà group cần đọc khi khởi động hoặc nhận lại partition.
+Kafka consumers store committed offsets per partition within a consumer group. The committed value is the **next offset**: the next position the group needs to read upon startup or when reassigned a partition.
 
-Ví dụ consumer xử lý record offset 40 thành công. Vị trí tiếp theo cần đọc là 41, vì vậy committed offset phải là 41. Nếu commit 40, record 40 có thể được đọc lại sau restart.
+For example, a consumer successfully processes record offset 40. The next position to read is 41, so the committed offset must be 41. If 40 were committed, record 40 could be read again after a restart.
 
-| Record đã xử lý | Committed offset | Ý nghĩa |
+| Processed Record | Committed Offset | Meaning |
 |---:|---:|---|
-| 40 | 41 | Lần sau đọc từ 41 |
-| 41 | 42 | Lần sau đọc từ 42 |
-| 42 | 43 | Lần sau đọc từ 43 |
+| 40 | 41 | Next read starts at 41 |
+| 41 | 42 | Next read starts at 42 |
+| 42 | 43 | Next read starts at 43 |
 
-Trong Spring Kafka, listener không nhất thiết gọi API commit trực tiếp. Container theo dõi kết quả xử lý và thực hiện commit theo `AckMode`. Khi listener gọi `acknowledge()`, đó là tín hiệu cho container biết phần dữ liệu tương ứng đã được xử lý; thời điểm commit thực tế phụ thuộc mode và cấu hình container.
+In Spring Kafka, listeners do not necessarily call the commit API directly. The container tracks processing results and commits according to `AckMode`. When a listener calls `acknowledge()`, it signals the container that the corresponding data has been processed; actual commit timing depends on the mode and container configuration.
 
 ```mermaid
 sequenceDiagram
@@ -38,67 +38,67 @@ sequenceDiagram
     participant L as @KafkaListener
     C->>K: poll()
     K-->>C: record offset 40
-    C->>L: gọi listener(record)
-    L-->>C: xử lý thành công / acknowledge
+    C->>L: invoke listener(record)
+    L-->>C: processed successfully / acknowledge
     C->>K: commit next offset = 41
-    Note over K,C: Group tiếp tục từ offset 41
+    Note over K,C: Group continues from offset 41
 ```
 
-Acknowledgment không có nghĩa side effect và offset đã được commit trong cùng một transaction. Nếu database commit xong nhưng Kafka offset commit thất bại, record có thể được giao lại. Vì vậy consumer thường cần idempotency hoặc inbox/deduplication theo event ID.
+Acknowledgment does not mean side effects and offsets were committed in the same transaction. If the database commits yet the Kafka offset commit fails, the record may be redelivered. Consumers therefore usually need idempotency or inbox/deduplication by event ID.
 
-## 2. `AckMode` điều khiển thời điểm commit
+## 2. `AckMode` Controls Commit Timing
 
-`AckMode` được cấu hình trong listener container. Khi không dùng Kafka transaction, các mode phổ biến hoạt động như sau:
+`AckMode` is configured on the listener container. When not using Kafka transactions, common modes behave as follows:
 
-| AckMode | Ranh giới commit | Phù hợp với |
+| AckMode | Commit Boundary | Best Suited For |
 |---|---|---|
-| `RECORD` | Sau khi listener xử lý thành công từng record | Record listener cần commit sát từng record |
-| `BATCH` | Sau khi tất cả record trả về từ một lần `poll()` được xử lý thành công | Mặc định thường dùng; throughput tốt khi xử lý batch an toàn |
-| `TIME` | Khi khoảng thời gian từ lần commit trước đạt ngưỡng và các record đang chờ đã xử lý xong | Gom commit theo thời gian |
-| `COUNT` | Khi số record kể từ lần commit trước đạt ngưỡng | Gom commit theo số record |
-| `COUNT_TIME` | Khi đạt ngưỡng count hoặc time, điều kiện nào đến trước | Cân bằng tần suất commit và tải |
-| `MANUAL` | Listener gọi `acknowledge()`; container gom acknowledgment và commit sau khi các record của poll liên quan hoàn tất | Ứng dụng quyết định record nào đã xử lý xong |
-| `MANUAL_IMMEDIATE` | Commit ngay khi `acknowledge()` được gọi trên consumer thread | Cần commit tường minh ngay tại listener thread |
+| `RECORD` | After the listener successfully processes each record | Record listeners needing commits close to each record |
+| `BATCH` | After all records returned from a `poll()` are successfully processed | Common default; good throughput when batch processing is safe |
+| `TIME` | When elapsed time since the previous commit hits the threshold and pending records are finished | Coalescing commits by time |
+| `COUNT` | When the number of records since the previous commit hits the threshold | Coalescing commits by record count |
+| `COUNT_TIME` | When either the count or time threshold is reached first | Balancing commit frequency and load |
+| `MANUAL` | Listener calls `acknowledge()`; container gathers acknowledgments and commits once related poll records finish | Application decides which records are finished |
+| `MANUAL_IMMEDIATE` | Commits immediately when `acknowledge()` is called on the consumer thread | Explicit immediate commits from the listener thread |
 
-`RECORD` áp dụng cho record listener. Với batch listener, container chỉ nhận kết quả của cả batch; nếu muốn xác nhận một phần batch, dùng cơ chế partial batch acknowledgment được hỗ trợ ở phiên bản Spring Kafka phù hợp.
+`RECORD` applies to record listeners. For batch listeners, the container only sees the outcome of the entire batch; to confirm part of a batch, use the partial batch acknowledgment mechanism supported in compatible Spring Kafka versions.
 
-`TIME`, `COUNT` và `COUNT_TIME` không thay thế xử lý lỗi. Chúng chỉ điều chỉnh khi container commit các record đã xử lý thành công. Nếu listener ném exception, error handler quyết định retry/recover; container không nên tiến offset qua record chưa có kết quả cuối cùng.
+`TIME`, `COUNT`, and `COUNT_TIME` do not replace error handling. They only adjust when the container commits successfully processed records. If a listener throws an exception, the error handler governs retries/recovery; the container must not advance offsets past records without a final outcome.
 
 ### 2.1. `RECORD`
 
-Container commit sau khi mỗi lần gọi record listener hoàn tất bình thường. Nếu một poll trả nhiều record, commit có thể xảy ra nhiều lần trong batch poll đó. Đây là lựa chọn dễ hiểu khi cần ranh giới xử lý theo từng record, đổi lại có thể tăng số lần commit so với `BATCH`.
+The container commits after each record listener invocation returns normally. If a poll returns multiple records, commits can happen multiple times for that poll batch. This is easy to reason about when per-record boundaries are desired, at the cost of potentially more commits compared to `BATCH`.
 
 ### 2.2. `BATCH`
 
-Container commit sau khi tất cả record được trả về trong lần `poll()` đã xử lý thành công. Với record listener, container gọi listener lần lượt cho từng record rồi commit batch. Với batch listener, listener nhận danh sách record và khi method trả về bình thường, batch được xem là xử lý thành công.
+The container commits after all records returned by a `poll()` have been processed successfully. For record listeners, the container invokes the listener sequentially for each record and then commits the batch. For batch listeners, the listener receives the list of records and when the method returns normally, the batch is considered successful.
 
-Nếu listener xử lý được một phần rồi ném exception, cần error handler hoặc batch failure API để chỉ ra record lỗi. Nếu container không xác định được điểm lỗi, nó có thể phải retry nhiều record hơn, kể cả record đã chạy trước đó. Side effect cần idempotent.
+If the listener processes part of the batch and throws an exception, an error handler or batch failure API is needed to pinpoint the failing record. If the container cannot locate the failure point, it may have to retry more records, including previously executed ones. Side effects must be idempotent.
 
-### 2.3. `TIME`, `COUNT` và `COUNT_TIME`
+### 2.3. `TIME`, `COUNT`, and `COUNT_TIME`
 
-Các mode này gom commit để giảm overhead:
+These modes batch commits to reduce overhead:
 
-- `TIME`: commit khi đã qua khoảng `ackTime` kể từ lần commit trước.
-- `COUNT`: commit khi số record kể từ lần commit trước đạt `ackCount`.
-- `COUNT_TIME`: commit khi đạt một trong hai điều kiện.
+- `TIME`: commits once `ackTime` has elapsed since the previous commit.
+- `COUNT`: commits once the record count since the previous commit reaches `ackCount`.
+- `COUNT_TIME`: commits when either condition is met.
 
-Ví dụ cấu hình `COUNT_TIME` với count 500 và time 2 giây: nếu đủ 500 record trước, container commit theo ngưỡng count; nếu chưa đủ nhưng đã qua 2 giây, container commit theo ngưỡng thời gian. Các record phải hoàn tất xử lý trước khi được đưa vào commit.
+For example, configuring `COUNT_TIME` with count 500 and time 2 seconds: if 500 records arrive first, the container commits on count; if fewer arrive but 2 seconds pass, the container commits on time. Records must finish processing before being included in a commit.
 
-Không nên tăng ngưỡng quá cao chỉ để giảm commit request. Nếu process crash trước lần commit tiếp theo, các record đã xử lý kể từ committed offset gần nhất có thể được giao lại.
+Do not raise thresholds excessively just to reduce commit requests. If the process crashes before the next commit, records processed since the last committed offset can be redelivered.
 
 ### 2.4. `MANUAL`
 
-Listener chủ động gọi `Acknowledgment.acknowledge()` sau khi xử lý thành công. Container ghi nhận acknowledgment và commit sau khi các record thuộc poll liên quan đã hoàn tất theo semantics của container. Vì vậy `MANUAL` không nhất thiết commit ngay tại dòng gọi `acknowledge()`.
+The listener explicitly calls `Acknowledgment.acknowledge()` after processing succeeds. The container records the acknowledgment and commits once the records from the associated poll finish according to container semantics. Thus `MANUAL` does not necessarily commit immediately on the `acknowledge()` line.
 
 ### 2.5. `MANUAL_IMMEDIATE`
 
-Nếu listener gọi `acknowledge()` ngay trên consumer thread, container commit ngay. Nếu acknowledgment được gọi từ thread khác, nó được điều phối theo cơ chế của container và có thể được gom lại; không nên trộn hai cách gọi trong cùng listener nếu muốn thời điểm commit xác định.
+If the listener calls `acknowledge()` directly on the consumer thread, the container commits immediately. If called from another thread, it is coordinated via the container's mechanism and may be queued; avoid mixing both invocation styles in the same listener when deterministic commit timing is needed.
 
-Với `MANUAL_IMMEDIATE`, hãy gọi acknowledgment trên listener/consumer thread trừ khi đã thiết kế rõ luồng asynchronous acknowledgment và hiểu semantics của phiên bản Spring Kafka đang dùng.
+With `MANUAL_IMMEDIATE`, invoke acknowledgment on the listener/consumer thread unless you have explicitly designed an asynchronous acknowledgment flow and understand the semantics of your Spring Kafka version.
 
-## 3. Cấu hình Spring Boot
+## 3. Spring Boot Configuration
 
-Ví dụ cấu hình record listener dùng manual acknowledgment:
+Example configuration for a record listener using manual acknowledgment:
 
 ```yaml
 spring:
@@ -115,11 +115,11 @@ spring:
       ack-mode: manual
 ```
 
-Spring Kafka listener container thường tắt Kafka auto commit nếu ứng dụng không cấu hình `enable.auto.commit` rõ ràng. Dù vậy, nên đặt `false` tường minh để thể hiện rằng container quản lý commit offset.
+Spring Kafka listener containers generally disable Kafka auto-commit if the application does not configure `enable.auto.commit` explicitly. Even so, set it to `false` explicitly to make clear that the container manages offset commits.
 
-`isolation.level` là ví dụ khi topic có transactional producer; nó độc lập với `AckMode`. `read_committed` điều khiển record nào consumer được nhìn thấy, còn `AckMode` điều khiển thời điểm commit vị trí đọc.
+`isolation.level` is shown as an example when topics have transactional producers; it is independent of `AckMode`. `read_committed` controls which records the consumer can see, whereas `AckMode` controls when read positions are committed.
 
-Đổi sang commit ngay sau mỗi acknowledgment trên listener thread:
+Switching to immediate commit after each acknowledgment on the listener thread:
 
 ```yaml
 spring:
@@ -128,11 +128,11 @@ spring:
       ack-mode: manual_immediate
 ```
 
-Không nên chọn `MANUAL_IMMEDIATE` chỉ vì tên gọi có vẻ nhanh hơn. Chọn mode theo ranh giới nghiệp vụ và khả năng chấp nhận duplicate khi có lỗi.
+Do not choose `MANUAL_IMMEDIATE` simply because its name sounds faster. Choose the mode based on business boundaries and duplicate tolerance during failures.
 
-## 4. Cấu hình `ConcurrentKafkaListenerContainerFactory`
+## 4. Configuring `ConcurrentKafkaListenerContainerFactory`
 
-Khi cần cấu hình riêng container factory, đặt AckMode qua `ContainerProperties`:
+When configuring a dedicated container factory, set `AckMode` via `ContainerProperties`:
 
 ```java
 @Configuration
@@ -155,7 +155,7 @@ public class KafkaListenerConfiguration {
 }
 ```
 
-Listener sử dụng factory:
+Listener using the factory:
 
 ```java
 @KafkaListener(
@@ -169,13 +169,13 @@ public void onOrder(OrderEvent event, Acknowledgment acknowledgment) {
 }
 ```
 
-`concurrency=3` tạo các consumer child riêng trong listener container; mỗi consumer có thread sở hữu riêng. Nó không chia sẻ một `KafkaConsumer` cho ba thread. Số partition và group assignment vẫn giới hạn số consumer thực sự nhận dữ liệu.
+`concurrency=3` creates separate child consumers inside the listener container; each consumer has its own dedicated thread. It does not share one `KafkaConsumer` across three threads. Partition counts and group assignments still bound how many consumers actively receive data.
 
-`setSyncCommits(true)` yêu cầu container dùng `commitSync()` cho các commit thông thường. Commit sync có thể block tới khi broker trả kết quả hoặc timeout; có thể điều chỉnh `syncCommitTimeout`. Nếu dùng async commit, cần theo dõi callback/error handling và hiểu thứ tự commit.
+`setSyncCommits(true)` instructs the container to use `commitSync()` for regular commits. Synchronous commits block until the broker responds or times out; `syncCommitTimeout` can be adjusted. If using async commits, monitor callbacks/error handling and understand commit ordering.
 
-## 5. Manual acknowledgment cho record listener
+## 5. Manual Acknowledgment for Record Listeners
 
-Manual acknowledgment phù hợp khi listener cần thực hiện một bước nghiệp vụ hoặc kiểm tra trước khi xác nhận record.
+Manual acknowledgment fits cases where the listener performs business work or checks before confirming the record.
 
 ```java
 @KafkaListener(topics = "orders.events", groupId = "orders-service")
@@ -185,16 +185,16 @@ public void onOrder(
 
     orderService.apply(record.value());
 
-    // Chỉ xác nhận sau khi xử lý nghiệp vụ thành công.
+    // Acknowledge only after business processing succeeds.
     acknowledgment.acknowledge();
 }
 ```
 
-Nếu `orderService.apply()` ném exception, dòng `acknowledge()` không chạy. Exception được chuyển tới error handler của container để retry/recover theo cấu hình. Không bắt exception rồi vẫn acknowledge, trừ khi ứng dụng đã thực hiện một quyết định skip/recovery có chủ đích.
+If `orderService.apply()` throws an exception, `acknowledge()` is not reached. The exception passes to the container's error handler for retry/recovery as configured. Do not catch exceptions and still acknowledge unless the application made an intentional skip/recovery decision.
 
-### 5.1. Commit sau transaction database
+### 5.1. Committing After a Database Transaction
 
-Khi listener cập nhật database, cần bảo đảm transaction database hoàn tất trước khi acknowledgment được gửi. Một cách rõ ràng là gọi một service bean khác có `@Transactional`; khi method proxy trả về thành công, transaction database đã commit rồi listener mới acknowledge.
+When a listener updates a database, ensure the database transaction finishes before sending the acknowledgment. A clean pattern is calling another `@Transactional` service bean; once the proxied method returns normally, the database transaction has committed and the listener can acknowledge.
 
 ```java
 @Service
@@ -202,7 +202,7 @@ public class OrderProjectionService {
 
     @Transactional
     public void apply(OrderEvent event) {
-        // Update projection và inbox/event ID trong cùng DB transaction.
+        // Update projection and inbox/event ID in the same DB transaction.
         inboxRepository.insertIfAbsent(event.eventId());
         orderRepository.apply(event);
     }
@@ -218,19 +218,19 @@ public class OrderListener {
 
     @KafkaListener(topics = "orders.events", groupId = "orders-service")
     public void onOrder(OrderEvent event, Acknowledgment acknowledgment) {
-        projectionService.apply(event); // DB transaction commit khi method trả về
-        acknowledgment.acknowledge();  // Sau đó mới xác nhận Kafka offset
+        projectionService.apply(event); // DB transaction commits upon method return
+        acknowledgment.acknowledge();  // Then acknowledge the Kafka offset
     }
 }
 ```
 
-Ví dụ giả định `OrderProjectionService` là bean được Spring proxy và `inboxRepository.insertIfAbsent()` có unique constraint theo event ID. Nếu database commit thành công nhưng Kafka commit thất bại, record có thể được giao lại; inbox/idempotency giúp lần giao lại không lặp side effect.
+This assumes `OrderProjectionService` is a Spring-proxied bean and `inboxRepository.insertIfAbsent()` enforces a unique constraint on event ID. If the database commit succeeds while the Kafka commit fails, the record can be redelivered; inbox/idempotency ensures redelivery does not duplicate side effects.
 
-Không gọi `acknowledge()` trước khi transaction database commit. Nếu offset được commit trước rồi database transaction rollback, record có thể bị bỏ qua vĩnh viễn trong consumer group.
+Do not call `acknowledge()` before the database transaction commits. If the offset commits first and the database transaction rolls back, the record can be permanently skipped by the consumer group.
 
-### 5.2. Skip có chủ đích
+### 5.2. Intentional Skips
 
-Nếu record là duplicate đã được inbox ghi nhận, listener có thể bỏ qua side effect mới và acknowledge. Nếu record bị loại theo business rule, hãy ghi audit hoặc metric trước khi acknowledge nếu yêu cầu vận hành cần truy vết.
+If a record is a duplicate already recorded by the inbox, the listener can skip new side effects and acknowledge. If a record is dropped due to business rules, write an audit log or metric before acknowledging when operations require traceability.
 
 ```java
 @KafkaListener(topics = "orders.events", groupId = "orders-service")
@@ -246,82 +246,82 @@ public void onOrder(OrderEvent event, Acknowledgment acknowledgment) {
 }
 ```
 
-Đoạn code minh họa luồng; kiểm tra `wasProcessed()` rồi mới ghi có thể gặp race. Production nên thực hiện insert-if-absent và update projection trong cùng transaction database, như ví dụ trên. Acknowledgment chỉ xảy ra sau khi transaction trả về.
+This snippet illustrates the flow; checking `wasProcessed()` before writing can suffer from race conditions. Production code should perform insert-if-absent and update the projection in the same database transaction, as shown earlier. Acknowledgment happens only after the transaction returns.
 
-### 5.3. Không acknowledge trong `finally`
+### 5.3. Never Acknowledge Inside `finally`
 
-Mẫu sau không an toàn:
+The following pattern is unsafe:
 
 ```java
 try {
     process(record);
 } finally {
-    acknowledgment.acknowledge(); // Sai: lỗi vẫn làm offset tiến
+    acknowledgment.acknowledge(); // Wrong: errors still advance the offset
 }
 ```
 
-`finally` chạy cả khi xử lý thành công lẫn thất bại. Acknowledge trong khối này có thể xác nhận record mà side effect chưa hoàn tất. Chỉ acknowledge tại nhánh đã có kết quả cuối cùng.
+`finally` runs on both success and failure. Acknowledging in this block can confirm a record whose side effects never completed. Acknowledge only on branches with a finalized outcome.
 
-## 6. Manual acknowledgment và xử lý bất đồng bộ
+## 6. Manual Acknowledgment and Asynchronous Processing
 
-Mặc định, listener xử lý record trên consumer thread và acknowledge trước khi listener trả về. Nếu chuyển công việc sang executor rồi return ngay, container có thể coi listener đã hoàn tất tùy mode, trong khi worker chưa xử lý xong. Đây là cách dễ tạo mất dữ liệu.
+By default, listeners process records on the consumer thread and acknowledge before returning. Offloading work to an executor and returning immediately can cause the container to treat the listener as complete depending on mode, while the worker has not yet finished. This is an easy way to lose data.
 
-Ví dụ không an toàn:
+Unsafe example:
 
 ```java
 @KafkaListener(topics = "orders.events")
 public void onOrder(OrderEvent event, Acknowledgment ack) {
     executor.submit(() -> projectionService.apply(event));
-    ack.acknowledge(); // Worker có thể chưa chạy xong
+    ack.acknowledge(); // Worker might still be running
 }
 ```
 
-Chỉ dùng asynchronous acknowledgment khi đã cấu hình và hiểu `asyncAcks`, hoặc dùng async listener return type mà Spring Kafka hỗ trợ trong phiên bản đang dùng. Không tự đưa `KafkaConsumer` hoặc API consumer ra worker thread.
+Only use asynchronous acknowledgments when `asyncAcks` is configured and understood, or when using an async listener return type supported by your Spring Kafka version. Never pass `KafkaConsumer` or consumer APIs to worker threads.
 
 ### 6.1. `asyncAcks`
 
-Từ Spring Kafka 2.8, container hỗ trợ acknowledgment ngoài thứ tự với `asyncAcks=true` trong các manual ack mode. Container ghi nhận các acknowledgment đến không theo thứ tự và trì hoãn commit cho đến khi các offset còn thiếu trong poll được acknowledge. Trong thời gian còn gap, consumer bị pause để tránh nhận thêm dữ liệu vượt qua ranh giới chưa hoàn tất.
+Since Spring Kafka 2.8, containers support out-of-order acknowledgments with `asyncAcks=true` in manual ack modes. The container records out-of-order acknowledgments and delays commits until any missing offsets in the poll have been acknowledged. While gaps exist, the consumer is paused to avoid fetching further data past unfinished boundaries.
 
-Ví dụ cấu hình:
+Example configuration:
 
 ```java
 factory.getContainerProperties().setAckMode(ContainerProperties.AckMode.MANUAL);
 factory.getContainerProperties().setAsyncAcks(true);
 ```
 
-Khi dùng `asyncAcks`:
+When using `asyncAcks`:
 
-- Worker có thể báo acknowledgment hoàn tất không theo thứ tự của record trong poll.
-- Container chỉ commit khi các gap trước đó đã được lấp đầy.
-- Nếu process crash trước khi toàn bộ poll batch được acknowledge/commit, một số record đã xử lý có thể được giao lại.
-- `nack()` không tương thích với `asyncAcks`.
-- Cần bounded worker pool và backpressure; không dispatch vô hạn.
+- Workers can acknowledge completions out of poll order.
+- The container commits only once earlier gaps are filled.
+- If the process crashes before the entire poll batch is acknowledged/committed, some already-processed records may be redelivered.
+- `nack()` is incompatible with `asyncAcks`.
+- A bounded worker pool and backpressure are required; do not dispatch unboundedly.
 
-`asyncAcks` không tự tạo exactly-once side effect. Database/API vẫn cần idempotency. Nếu ordering nghiệp vụ trong cùng partition quan trọng, đừng xử lý song song các event của cùng aggregate chỉ vì container hỗ trợ out-of-order acknowledgment.
+`asyncAcks` does not provide exactly-once side effects on its own. Databases/APIs still require idempotency. If business ordering within a partition matters, do not process events for the same aggregate concurrently just because the container supports out-of-order acknowledgments.
 
-### 6.2. Khi nào không nên dùng `asyncAcks`?
+### 6.2. When Not to Use `asyncAcks`
 
-Nếu listener xử lý nhanh và tuần tự, manual acknowledgment thông thường dễ vận hành hơn. Dùng `asyncAcks` khi công việc thực sự cần worker concurrency và có thể chấp nhận cơ chế pause/commit gap. Hãy đo queue depth, processing latency, pause duration và duplicate sau restart trước khi triển khai rộng.
+If a listener runs fast and sequentially, standard manual acknowledgment is easier to operate. Use `asyncAcks` when the workload genuinely requires worker concurrency and can accept pause/commit-gap mechanics. Measure queue depth, processing latency, pause duration, and post-restart duplicates before rolling out broadly.
 
-## 7. `nack()` và xử lý lại phần chưa hoàn tất
+## 7. `nack()` and Reprocessing Unfinished Portions
 
-`Acknowledgment.nack()` cho phép listener báo một record hoặc phần batch không thể xử lý và yêu cầu container redeliver từ vị trí đó sau thời gian chờ. Với record listener, các record trước điểm lỗi trong poll có thể được commit; record lỗi và các record sau đó được seek để đọc lại.
+`Acknowledgment.nack()` lets a listener report that a record or part of a batch could not be processed and ask the container to redeliver from that position after a wait period. For record listeners, records prior to the failure point in the poll may be committed; the failed record and subsequent records are sought to be read again.
 
-Với batch listener, API `nack(index, sleep)` chỉ ra index đầu tiên chưa xử lý thành công; phần trước index được xác nhận, phần lỗi và phía sau được đọc lại theo container semantics. Tên overload có thể khác theo phiên bản Spring Kafka (`long` hoặc `Duration`); dùng API của dependency đang chạy.
+For batch listeners, `nack(index, sleep)` specifies the first index that failed; items before the index are acknowledged, while the failing item and later ones are re-read according to container semantics. Overload parameter types vary by Spring Kafka version (`long` or `Duration`); use the API provided by your runtime dependency.
 
-Các giới hạn quan trọng:
+Key constraints:
 
-- Gọi `nack()` trên listener/consumer thread.
-- Chỉ gọi một lần cho một lần giao và không acknowledge cùng record sau khi đã nack.
-- Thời gian sleep phải phù hợp với `max.poll.interval.ms` và cấu hình container.
-- `nack()` không dùng được với `asyncAcks`.
-- Nếu side effect của record đã xảy ra trước khi nack, lần redelivery có thể lặp side effect; cần idempotency.
+- Call `nack()` on the listener/consumer thread.
+- Call it at most once per delivery, and do not also acknowledge the same record after nacking.
+- Sleep duration must align with `max.poll.interval.ms` and container configuration.
+- `nack()` cannot be used with `asyncAcks`.
+- If side effects occurred before nacking, redelivery can repeat side effects; idempotency is required.
 
-Không dùng `nack()` như cách thay thế chung cho retry topic hoặc DLT. Với lỗi tạm thời ngắn hạn, backoff có thể phù hợp; với poison record hoặc lỗi lâu dài, cần retry có giới hạn rồi recover sang DLT để không chặn partition vô thời hạn.
+Do not use `nack()` as a general substitute for retry topics or DLTs. For brief transient failures, short backoff may fit; for poison records or prolonged failures, use bounded retries and recover to a DLT so partitions are not blocked indefinitely.
 
-## 8. Batch listener và acknowledgment boundary
+## 8. Batch Listeners and Acknowledgment Boundaries
 
-Batch listener nhận nhiều record trong một lần gọi. Với `AckMode.BATCH`, container chỉ commit khi listener xử lý thành công toàn bộ batch. Nếu listener xử lý 99 record rồi lỗi ở record thứ 100, batch có thể được giao lại theo error handler; 99 record trước đó có thể chạy lại.
+Batch listeners receive multiple records in one invocation. With `AckMode.BATCH`, the container commits only when the listener succeeds across the entire batch. If the listener processes 99 records and fails on the 100th, the batch may be redelivered per the error handler; those first 99 records may run again.
 
 ```java
 @KafkaListener(topics = "orders.events", groupId = "orders-batch")
@@ -332,11 +332,11 @@ public void onBatch(List<ConsumerRecord<String, OrderEvent>> records) {
 }
 ```
 
-Nếu method trả về bình thường, container coi batch đã xử lý xong theo AckMode. Nếu exception thoát ra, error handler xử lý retry/recover. Không bắt exception trong vòng lặp rồi return bình thường nếu record lỗi chưa được giải quyết.
+If the method returns normally, the container considers the batch finished per AckMode. If an exception escapes, the error handler manages retry/recovery. Do not catch exceptions inside the loop and return normally if failing records remain unresolved.
 
-### 8.1. Manual ack cho cả batch
+### 8.1. Manual Ack for an Entire Batch
 
-Với `AckMode.MANUAL`, listener có thể acknowledge sau khi toàn bộ batch đã xử lý thành công:
+With `AckMode.MANUAL`, the listener can acknowledge after the whole batch finishes successfully:
 
 ```java
 @KafkaListener(topics = "orders.events", groupId = "orders-batch")
@@ -352,13 +352,13 @@ public void onBatch(
 }
 ```
 
-Nếu một record ném exception, lời gọi acknowledge không xảy ra và error handler quyết định retry/recover. Vì vậy các side effect trước record lỗi có thể được thực hiện lại; dùng event ID/inbox để bảo vệ.
+If a record throws an exception, `acknowledge()` is skipped and the error handler governs retry/recovery. Side effects prior to the failing record may execute again; protect them using event IDs/inbox.
 
-### 8.2. Partial batch acknowledgment
+### 8.2. Partial Batch Acknowledgment
 
-Từ Spring Kafka 3.0.10, batch listener có thể gọi `Acknowledgment.acknowledge(index)` để xác nhận một prefix của batch. Cơ chế này yêu cầu `AckMode.MANUAL_IMMEDIATE`, phải gọi trên listener thread và index phải nằm trong batch, tăng đơn điệu qua các lần acknowledge.
+Since Spring Kafka 3.0.10, batch listeners can call `Acknowledgment.acknowledge(index)` to confirm a prefix of the batch. This requires `AckMode.MANUAL_IMMEDIATE`, must be called on the listener thread, and the index must lie within the batch and increase monotonically across acknowledgments.
 
-Ví dụ cấu hình:
+Example configuration:
 
 ```yaml
 spring:
@@ -368,7 +368,7 @@ spring:
       ack-mode: manual_immediate
 ```
 
-Ví dụ listener:
+Example listener:
 
 ```java
 @KafkaListener(topics = "orders.events", groupId = "orders-batch")
@@ -380,21 +380,21 @@ public void onBatch(
         projectionService.apply(records.get(index).value());
 
         if (index == 4 && index < records.size() - 1) {
-            // Xác nhận prefix từ đầu batch đến index 4 (bao gồm index 4).
+            // Confirm prefix from start of batch through index 4 (inclusive).
             acknowledgment.acknowledge(index);
         }
     }
 
-    // Xác nhận phần còn lại sau khi mọi record đã xử lý thành công.
+    // Confirm remaining records after all have succeeded.
     acknowledgment.acknowledge(records.size() - 1);
 }
 ```
 
-Partial acknowledgment xác nhận prefix theo thứ tự của batch, không cho phép commit các index tùy ý out-of-order. Nếu lỗi xảy ra sau lần partial ack, phần đã xác nhận có thể không được giao lại; phần còn lại được xử lý theo container/error handler. Các side effect trước ranh giới ack vẫn cần idempotent nếu có cửa sổ crash trước commit.
+Partial acknowledgment confirms prefixes in batch order, not arbitrary out-of-order indexes. If an error occurs after a partial ack, the confirmed prefix may not be redelivered; the remainder is handled by the container/error handler. Side effects before an ack boundary still require idempotency in case of crashes before commit.
 
-### 8.3. Batch listener và `BatchListenerFailedException`
+### 8.3. Batch Listeners and `BatchListenerFailedException`
 
-Nếu listener xác định được record lỗi, có thể ném `BatchListenerFailedException` với index hoặc record tương ứng. `DefaultErrorHandler` dùng thông tin này để xử lý phần trước và retry/recover từ điểm lỗi thay vì retry toàn bộ batch một cách mù quáng.
+When the listener knows which record failed, it can throw `BatchListenerFailedException` with the corresponding index or record. `DefaultErrorHandler` uses this information to handle prior records and retry/recover from the failure point rather than blindly retrying the entire batch.
 
 ```java
 @KafkaListener(topics = "orders.events", groupId = "orders-batch")
@@ -404,7 +404,7 @@ public void onBatch(List<ConsumerRecord<String, OrderEvent>> records) {
             projectionService.apply(records.get(index).value());
         } catch (Exception ex) {
             throw new BatchListenerFailedException(
-                    "Không xử lý được batch record tại index " + index,
+                    "Failed to process batch record at index " + index,
                     ex,
                     index);
         }
@@ -412,13 +412,13 @@ public void onBatch(List<ConsumerRecord<String, OrderEvent>> records) {
 }
 ```
 
-Constructor overload có thể khác theo phiên bản; sử dụng overload nhận index hoặc record trong API hiện có. Nếu không xác định index lỗi, container có thể retry toàn batch. Vì vậy handler batch nên idempotent.
+Constructor overloads vary by version; use the overload accepting index or record available in your API. If the failing index is not specified, the container may retry the entire batch, so batch handlers should be idempotent.
 
-## 9. Error handler quyết định retry và recovery
+## 9. Error Handler Governs Retries and Recovery
 
-`AckMode` xác định thời điểm commit cho phần đã xử lý. `CommonErrorHandler`/`DefaultErrorHandler` xác định việc xử lý khi listener ném exception: retry, backoff, recover, seek và cách container tiếp tục.
+`AckMode` governs commit timing for completed work. `CommonErrorHandler`/`DefaultErrorHandler` governs what happens when a listener throws an exception: retries, backoff, recovery, seeks, and how the container proceeds.
 
-Ví dụ cấu hình `DefaultErrorHandler` với retry có giới hạn và DLT recoverer:
+Example configuring `DefaultErrorHandler` with bounded retries and a DLT recoverer:
 
 ```java
 @Bean
@@ -437,21 +437,21 @@ DefaultErrorHandler kafkaErrorHandler(KafkaTemplate<Object, Object> template) {
 }
 ```
 
-Trong ví dụ, `FixedBackOff(1000, 2)` cấu hình hai lần retry sau lần giao đầu, mỗi lần cách nhau một giây. Exception không retryable được chuyển thẳng tới recoverer. Chỉ coi record đã recover khi publish DLT thành công; nếu send DLT thất bại, không được tiến input offset như thể recovery đã hoàn tất. Kiểm tra `failIfSendResultIsError`, `ackAfterHandle` và `commitRecovered` theo AckMode/phiên bản Spring Kafka đang dùng.
+Here, `FixedBackOff(1000, 2)` configures two retries after the initial delivery, spaced one second apart. Non-retryable exceptions go straight to the recoverer. Consider a record recovered only when DLT publishing succeeds; if sending to the DLT fails, do not advance the input offset as if recovery succeeded. Check `failIfSendResultIsError`, `ackAfterHandle`, and `commitRecovered` for your AckMode and Spring Kafka version.
 
-### 9.1. Commit sau recovery
+### 9.1. Committing After Recovery
 
-Với error handler, cần xác định rõ ai chịu trách nhiệm xác nhận record sau khi recover:
+With error handlers, clarify what component confirms the offset after recovery:
 
-- `ackAfterHandle` điều khiển việc container commit sau khi error handler xử lý exception và trả về bình thường.
-- `commitRecovered` hỗ trợ commit offset của record được recover trong các cấu hình được hỗ trợ; với manual acknowledgment, điều kiện thường yêu cầu `MANUAL_IMMEDIATE`.
-- Nếu dùng Kafka transaction, recovery và offset có thể cần nằm trong transaction theo cấu hình transactional container.
+- `ackAfterHandle` controls whether the container commits after the error handler processes an exception and returns normally.
+- `commitRecovered` enables committing offsets of recovered records in supported setups; with manual acknowledgment, this often requires `MANUAL_IMMEDIATE`.
+- When using Kafka transactions, recovery and offsets may need to participate in the transaction per transactional container configuration.
 
-Không bật các cờ này theo mẫu copy-paste. Kiểm tra AckMode, transactional/non-transactional container và tài liệu của đúng phiên bản. Quy tắc chung vẫn là: recovery phải hoàn tất trước khi input offset được xác nhận.
+Do not copy-paste these flags blindly. Check your AckMode, transactional/non-transactional container settings, and exact version documentation. The general rule remains: recovery must succeed before the input offset is confirmed.
 
-## 10. Kafka transaction và listener acknowledgment
+## 10. Kafka Transactions and Listener Acknowledgment
 
-Nếu listener container được cấu hình với Kafka transaction manager, container có thể đưa output records và input offsets vào cùng Kafka transaction. Khi listener xử lý thành công, transaction commit; khi listener ném exception, transaction abort và input offsets không được commit trong transaction đó.
+When a listener container is configured with a Kafka transaction manager, the container can include output records and input offsets in the same Kafka transaction. If the listener succeeds, the transaction commits; if the listener throws an exception, the transaction aborts and input offsets are not committed in that transaction.
 
 ```mermaid
 sequenceDiagram
@@ -468,59 +468,59 @@ sequenceDiagram
     K-->>C: Commit success
 ```
 
-Đây là nền tảng cho Kafka-to-Kafka exactly-once processing khi producer transactional, offsets được commit trong transaction và downstream consumer dùng `read_committed`. `AckMode` không tự tạo transaction; cần cấu hình `KafkaTransactionManager`/producer factory có `transactional.id` và listener container tương ứng.
+This underpins Kafka-to-Kafka exactly-once processing when the producer is transactional, offsets commit within the transaction, and downstream consumers use `read_committed`. `AckMode` does not create transactions by itself; you must configure `KafkaTransactionManager`/a producer factory with `transactional.id` and the corresponding listener container.
 
-Kafka transaction không tự bao gồm transaction PostgreSQL, HTTP request, email hay hệ thống ngoài Kafka. Nếu listener cập nhật database rồi Kafka transaction abort, database side effect có thể đã tồn tại trong khi record được giao lại. Dùng inbox/outbox, idempotency hoặc quy trình đối soát cho phần ngoài Kafka.
+Kafka transactions do not automatically encompass PostgreSQL transactions, HTTP requests, emails, or other external systems. If a listener updates a database and the Kafka transaction aborts, the database side effect may remain while the record is redelivered. Use inbox/outbox, idempotency, or reconciliation for anything outside Kafka.
 
-## 11. Rebalance và acknowledgment chưa commit
+## 11. Rebalances and Uncommitted Acknowledgments
 
-Partition có thể được thu hồi khi consumer rời group, mất heartbeat, vượt `max.poll.interval.ms` hoặc group thay đổi. Khi rebalance, offset chưa commit không được coi là đã xử lý bền vững. Consumer mới có thể nhận lại record từ committed offset gần nhất.
+Partitions can be revoked when a consumer leaves the group, misses heartbeats, exceeds `max.poll.interval.ms`, or when group membership changes. During a rebalance, uncommitted offsets are not durably recorded. The new owner may receive records starting from the last committed offset.
 
-Với manual acknowledgment:
+With manual acknowledgment:
 
-- Nếu listener chưa acknowledge record, record có thể được giao lại sau rebalance.
-- Nếu side effect đã xong nhưng commit chưa hoàn tất, side effect có thể chạy lại.
-- Nếu listener acknowledge nhưng commit thất bại hoặc response không tới client, kết quả commit có thể không xác định.
-- Nếu acknowledgment đến từ worker thread, cần `asyncAcks` và lifecycle phù hợp; worker hoàn tất muộn sau revoke phải được xử lý idempotent.
+- If the listener has not acknowledged a record, it may be redelivered after a rebalance.
+- If side effects completed before the commit finished, side effects may run again.
+- If the listener acknowledged but the commit failed or the response was lost, the commit outcome may be ambiguous.
+- If acknowledgments arrive from worker threads, `asyncAcks` and proper lifecycle handling are needed; late worker completions after revocation must remain idempotent.
 
-Giữ thời gian xử lý mỗi poll trong giới hạn `max.poll.interval.ms`. Manual acknowledgment không cho phép listener block vô hạn mà không poll. Nếu cần xử lý dài, cân nhắc retry topic, worker pool có bounded queue và async acknowledgment đúng cách.
+Keep per-poll processing within `max.poll.interval.ms`. Manual acknowledgment does not permit blocking the listener indefinitely without polling. For long-running work, consider retry topics, bounded worker pools, and proper async acknowledgments.
 
-## 12. Commit sync, async và kết quả không xác định
+## 12. Sync Commits, Async Commits, and Ambiguous Outcomes
 
-Container có thể commit bằng `commitSync()` hoặc `commitAsync()` tùy `syncCommits`.
+Containers can commit via `commitSync()` or `commitAsync()` depending on `syncCommits`.
 
-| Cách commit | Đặc điểm | Điều cần lưu ý |
+| Commit Style | Characteristics | Considerations |
 |---|---|---|
-| Sync commit | Chờ broker phản hồi | Dễ xác định lỗi tại điểm commit nhưng làm listener thread chờ |
-| Async commit | Gửi request và nhận callback | Giảm thời gian chờ; phải quan sát callback và tránh commit out-of-order |
+| Sync commit | Waits for broker response | Easy to detect commit errors at the commit point, but blocks the listener thread |
+| Async commit | Sends request and receives callback | Reduces wait time; must monitor callbacks and avoid out-of-order commits |
 
-Một timeout không luôn chứng minh broker chưa lưu offset. Có thể broker đã ghi commit nhưng response bị mất. Ứng dụng nên chấp nhận khả năng record được giao lại và bảo vệ side effect bằng idempotency.
+A timeout does not always mean the broker failed to store the offset. The broker may have committed while the response was lost. Applications should tolerate redelivery and protect side effects with idempotency.
 
-Nếu commit async nhiều lần, commit cũ hoàn tất sau commit mới có thể làm offset lùi nếu ứng dụng không serialize/điều phối commit. Container Spring Kafka quản lý commit theo semantics của nó; khi tự dùng consumer API, không gửi các commit map không đồng bộ mà không kiểm soát thứ tự.
+If committing asynchronously multiple times, an older commit completing after a newer one could roll offsets backward unless commits are serialized/coordinated. Spring Kafka containers manage commits according to their own semantics; when using the consumer API directly, never fire uncoordinated async commit maps out of order.
 
-## 13. Chọn AckMode theo tình huống
+## 13. Choosing AckMode by Scenario
 
-| Nhu cầu | Gợi ý | Lý do |
+| Requirement | Recommendation | Reason |
 |---|---|---|
-| Record listener xử lý nhanh, tuần tự | `RECORD` hoặc `BATCH` | Chọn giữa commit từng record và commit theo poll batch |
-| Muốn listener tự xác nhận sau khi service nghiệp vụ thành công | `MANUAL` | Ranh giới ack nằm trong code listener |
-| Cần commit ngay tại listener thread sau từng record | `MANUAL_IMMEDIATE` | Commit tại thời điểm gọi ack trên consumer thread |
-| Batch listener xử lý nguyên batch | `BATCH` hoặc `MANUAL` | Chỉ commit khi batch/ack boundary hoàn tất |
-| Batch listener xác nhận prefix đã xong | `MANUAL_IMMEDIATE` + partial batch ack (Spring Kafka 3.0.10+) | Commit phần liên tục đã xử lý |
-| Xử lý worker song song và ack out-of-order | Manual mode + `asyncAcks` | Container đợi gap được lấp đầy; cần idempotency và backpressure |
-| Retry ngắn cho record lỗi | Error handler/backoff, có thể kết hợp `nack()` | Không commit qua record lỗi |
-| Consume-transform-produce exactly-once trong Kafka | Transactional listener container | Output và input offsets cùng transaction |
-| Ghi DB rồi ack Kafka | DB transaction hoàn tất trước ack, inbox/idempotency | DB và Kafka không tự atomic với nhau |
+| Fast, sequential record listener | `RECORD` or `BATCH` | Choose between per-record commits and poll-batch commits |
+| Listener confirms only after business service succeeds | `MANUAL` | Ack boundary lives in listener code |
+| Immediate commit on listener thread per record | `MANUAL_IMMEDIATE` | Commits when ack is called on the consumer thread |
+| Batch listener processing whole batches | `BATCH` or `MANUAL` | Commits only when the batch/ack boundary completes |
+| Batch listener confirming finished prefixes | `MANUAL_IMMEDIATE` + partial batch ack (Spring Kafka 3.0.10+) | Commits contiguous processed prefixes |
+| Parallel worker processing with out-of-order acks | Manual mode + `asyncAcks` | Container waits for gaps to close; requires idempotency and backpressure |
+| Short retries for failing records | Error handler/backoff, optionally with `nack()` | Avoids committing past failing records |
+| Kafka-to-Kafka consume-transform-produce exactly-once | Transactional listener container | Output and input offsets share a transaction |
+| Write DB then ack Kafka | DB transaction completes before ack, plus inbox/idempotency | DB and Kafka are not automatically atomic |
 
-Không có một AckMode tối ưu cho mọi workload. Hãy chọn theo chi phí commit, độ lớn poll batch, yêu cầu ordering, retry policy và mức duplicate mà side effect có thể chịu được.
+No single AckMode is optimal for every workload. Choose based on commit cost, poll batch size, ordering requirements, retry policy, and how much duplicate execution side effects can tolerate.
 
-## 14. Thực hành: quan sát các AckMode
+## 14. Lab: Observing AckModes
 
-Lab sử dụng topic `orders-lab`, consumer group `ack-lab` và một listener Spring Kafka. Gửi ít nhất 20 record để mỗi lần poll có thể nhận nhiều record.
+This lab uses topic `orders-lab`, consumer group `ack-lab`, and a Spring Kafka listener. Send at least 20 records so each poll can return multiple records.
 
-### 14.1. Thử `BATCH`
+### 14.1. Testing `BATCH`
 
-Đặt:
+Set:
 
 ```yaml
 spring:
@@ -533,112 +533,112 @@ spring:
       ack-mode: batch
 ```
 
-Ghi log topic, partition, offset ở listener. Quan sát committed offset bằng:
+Log topic, partition, and offset in the listener. Inspect committed offsets using:
 
 ```bash
 bin/kafka-consumer-groups.sh --bootstrap-server localhost:9092 \
   --describe --group ack-lab
 ```
 
-Xác nhận offset chỉ tiến sau khi các record trong poll batch đã xử lý thành công.
+Confirm offsets advance only after all records in the poll batch succeed.
 
-### 14.2. Thử `RECORD`
+### 14.2. Testing `RECORD`
 
-Đổi `ack-mode: record`. Tạo delay ngắn giữa các record và quan sát committed offset tiến theo từng lần listener hoàn tất. So sánh số lần commit và throughput với `BATCH`.
+Switch to `ack-mode: record`. Add a brief delay between records and observe committed offsets advancing after each listener completion. Compare commit counts and throughput against `BATCH`.
 
-### 14.3. Thử `MANUAL`
+### 14.3. Testing `MANUAL`
 
-Đổi `ack-mode: manual`, thêm tham số `Acknowledgment`. Chỉ gọi `acknowledge()` sau khi xử lý. Thử ném exception trước dòng ack và quan sát record được retry theo error handler; sau đó xử lý thành công và xác nhận offset tiến.
+Switch to `ack-mode: manual` and add an `Acknowledgment` parameter. Call `acknowledge()` only after processing. Throw an exception before the ack line to observe retries per the error handler; then let processing succeed and confirm the offset advances.
 
-### 14.4. Thử crash sau side effect trước ack
+### 14.4. Testing a Crash After Side Effect Before Ack
 
-Cho listener cập nhật một bảng database, sau đó tạm dừng trước `acknowledge()`. Kill process trong cửa sổ này rồi khởi động lại cùng group. Record có thể được giao lại. Thêm inbox table có unique constraint theo event ID và chạy lại để xác nhận side effect không bị nhân đôi.
+Have the listener update a database table, then pause before `acknowledge()`. Kill the process during this window and restart it in the same group. The record may be redelivered. Add an inbox table with a unique constraint on event ID and repeat the test to verify side effects are not duplicated.
 
-### 14.5. Thử partial batch acknowledgment
+### 14.5. Testing Partial Batch Acknowledgment
 
-Dùng batch listener, `AckMode.MANUAL_IMMEDIATE` và Spring Kafka 3.0.10 trở lên. Xác nhận prefix qua `acknowledge(index)`, sau đó tạo lỗi ở phần còn lại. Quan sát committed offset và record được giao lại. Lặp lại với crash ngay sau partial ack để thấy phần đã xác nhận và phần chưa xác nhận có ranh giới khác nhau.
+Use a batch listener, `AckMode.MANUAL_IMMEDIATE`, and Spring Kafka 3.0.10 or newer. Confirm a prefix via `acknowledge(index)`, then trigger an error in the remaining items. Observe committed offsets and redelivered records. Repeat with a crash right after partial ack to see the distinct boundary between confirmed and unconfirmed records.
 
-Ghi kết quả cho từng mode: số commit, committed offset, record được giao lại khi crash và thời gian xử lý batch.
+Record results for each mode: commit count, committed offset, redelivered records on crash, and batch processing duration.
 
-## 15. Monitoring và troubleshooting
+## 15. Monitoring and Troubleshooting
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Offset không tiến dù listener xử lý thành công | Manual mode chưa gọi acknowledge hoặc commit bị lỗi | Kiểm tra code ack, commit callback và container logs |
-| Offset tiến nhưng dữ liệu nghiệp vụ thiếu | Ack xảy ra trước khi DB transaction commit hoặc exception bị nuốt | Đặt ack sau transaction; không acknowledge trong `finally` |
-| Record bị xử lý lặp sau restart | Crash sau side effect trước commit | Inbox/deduplication và idempotent handler |
-| `MANUAL_IMMEDIATE` không commit ngay như kỳ vọng | Ack được gọi từ thread khác hoặc trộn thread | Gọi trên listener thread hoặc thiết kế `asyncAcks` rõ ràng |
-| Consumer pause sau async ack | Có acknowledgment gap chưa được lấp | Kiểm tra worker thất bại/mất callback và in-flight tasks |
-| Batch bị giao lại nhiều lần | Listener không chỉ ra record lỗi hoặc retry toàn batch | Dùng `BatchListenerFailedException`/partial batch ack |
-| DLT đã có record nhưng input vẫn đọc lại | Crash sau DLT publish trước input commit | Dedupe DLT theo source identity hoặc dùng Kafka transaction |
-| Rebalance thường xuyên | Listener xử lý lâu, poll interval vượt ngưỡng | Giảm batch, tối ưu xử lý hoặc tách worker có backpressure |
-| Commit timeout nhưng offset có thể đã tiến | Response bị mất sau broker commit | Chấp nhận redelivery và idempotency |
-| Side effect trong cùng partition sai thứ tự | Worker xử lý song song và hoàn tất out-of-order | Tuần tự hóa theo partition/aggregate |
+| Offset does not advance despite listener success | Manual mode missed acknowledge or commit failed | Check ack code, commit callbacks, and container logs |
+| Offset advances while business data is missing | Ack happened before DB transaction commit or exception was swallowed | Move ack after transaction; never acknowledge in `finally` |
+| Records processed repeatedly after restart | Crash after side effect before commit | Inbox/deduplication and idempotent handlers |
+| `MANUAL_IMMEDIATE` does not commit immediately as expected | Ack called from another thread or mixed threads | Call on listener thread or design `asyncAcks` properly |
+| Consumer pauses after async ack | Unfilled acknowledgment gap exists | Inspect failed workers/lost callbacks and in-flight tasks |
+| Batch redelivered repeatedly | Listener fails to identify failing record or retries entire batch | Use `BatchListenerFailedException`/partial batch ack |
+| Record appears in DLT while input still re-reads | Crash after DLT publish before input commit | Dedupe DLT by source identity or use Kafka transactions |
+| Frequent rebalances | Listener takes too long, poll interval exceeded | Reduce batch size, optimize processing, or offload to bounded workers |
+| Commit timeout yet offset advanced | Response lost after broker commit | Tolerate redelivery with idempotency |
+| Out-of-order side effects within the same partition | Parallel workers finish out of order | Serialize per partition/aggregate |
 
-Metric nên theo dõi:
+Metrics to monitor:
 
-- Listener processing latency và batch size.
-- Commit latency, commit failure và commit frequency.
-- Consumer lag theo partition và oldest record age.
-- Retry count, recover/DLT count và error handler invocation.
-- Số acknowledgment pending, async ack gap và thời gian pause.
-- Rebalance count/duration, `max.poll.interval` violation.
-- Duplicate event count và idempotency conflict.
+- Listener processing latency and batch size.
+- Commit latency, commit failures, and commit frequency.
+- Consumer lag per partition and oldest record age.
+- Retry count, recover/DLT count, and error handler invocations.
+- Pending acknowledgments, async ack gaps, and pause duration.
+- Rebalance count/duration and `max.poll.interval` violations.
+- Duplicate event count and idempotency conflicts.
 
-## 16. Sai lầm thường gặp
+## 16. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Nghĩ `acknowledge()` luôn commit ngay | Offset có thể chỉ được queue lại theo `MANUAL` | Chọn đúng giữa `MANUAL` và `MANUAL_IMMEDIATE` |
-| Acknowledge trước khi DB commit | Record có thể bị bỏ qua dù DB rollback | Gọi service transaction xong rồi mới ack |
-| Bắt mọi exception rồi return | Container xem listener thành công và có thể commit | Chỉ return khi đã recover/skip có chủ đích; lỗi chưa xử lý phải throw |
-| Acknowledge trong `finally` | Commit cả record xử lý thất bại | Ack sau nhánh thành công/recovery |
-| Dùng `MANUAL_IMMEDIATE` từ worker tùy ý | Thời điểm commit phụ thuộc thread/container | Ack trên listener thread hoặc dùng asyncAcks đúng cách |
-| Dùng `asyncAcks` mà không theo dõi gap | Consumer pause kéo dài và lag tăng | Theo dõi worker completion và xử lý lỗi callback |
-| Dùng `nack()` cùng `asyncAcks` | Cấu hình không được hỗ trợ | Chọn một cơ chế phù hợp |
-| Cho rằng batch listener commit từng record với `RECORD` | Ranh giới ack không phù hợp loại listener | Dùng BATCH/manual/partial batch ack |
-| Nhầm AckMode với error handler | Lỗi không retry hoặc recover như mong muốn | Cấu hình error handler/backoff/DLT riêng |
-| Nghĩ Kafka transaction bao gồm database | Side effect ngoài Kafka có thể không rollback | Inbox/outbox/idempotency hoặc saga |
+| Assuming `acknowledge()` always commits immediately | Offsets may simply be queued under `MANUAL` | Choose correctly between `MANUAL` and `MANUAL_IMMEDIATE` |
+| Acknowledging before DB commit | Records can be skipped even though DB rolled back | Finish the transactional service call before acking |
+| Catching all exceptions and returning | Container treats listener as successful and may commit | Return only on intentional recovery/skip; rethrow unhandled errors |
+| Acknowledging inside `finally` | Commits even failed records | Ack only in success/recovery branches |
+| Calling `MANUAL_IMMEDIATE` from arbitrary workers | Commit timing depends on thread/container | Ack on listener thread or configure `asyncAcks` properly |
+| Using `asyncAcks` without monitoring gaps | Prolonged consumer pauses and rising lag | Monitor worker completion and handle callback errors |
+| Combining `nack()` with `asyncAcks` | Unsupported configuration | Pick one compatible mechanism |
+| Expecting batch listeners to commit per record with `RECORD` | Ack boundary does not match listener type | Use BATCH/manual/partial batch ack |
+| Confusing AckMode with error handler | Errors fail to retry or recover as expected | Configure error handler/backoff/DLT separately |
+| Thinking Kafka transactions cover databases | Non-Kafka side effects may not roll back | Use inbox/outbox/idempotency or sagas |
 
-## 17. Checklist production
+## 17. Production Checklist
 
-- [ ] `enable.auto.commit=false` để container quản lý commit.
-- [ ] AckMode phù hợp với record listener hay batch listener.
-- [ ] Listener chỉ acknowledge sau khi side effect bền vững hoàn tất.
-- [ ] Database transaction hoàn tất trước Kafka acknowledgment.
-- [ ] Side effect idempotent theo event ID để chịu được redelivery.
-- [ ] Manual ack không bị gọi trong `finally` hoặc sau khi nuốt exception.
-- [ ] `MANUAL_IMMEDIATE` được gọi trên listener thread nếu cần commit tức thời.
-- [ ] `asyncAcks` có bounded worker pool, gap tracking và backpressure.
-- [ ] Không kết hợp `nack()` với `asyncAcks`.
-- [ ] Batch listener có error handling xác định record/index lỗi.
-- [ ] Partial batch ack chỉ dùng với phiên bản và điều kiện được hỗ trợ.
-- [ ] DLT publish thành công trước khi input offset được xác nhận.
-- [ ] Transactional container được cấu hình producer/transaction manager đúng.
-- [ ] Theo dõi commit failure, lag, retry, DLT, rebalance và duplicate.
-- [ ] Đã kiểm thử crash trước/sau side effect, ack và commit.
+- [ ] `enable.auto.commit=false` so the container manages commits.
+- [ ] AckMode matches record vs. batch listener.
+- [ ] Listener acknowledges only after durable side effects complete.
+- [ ] Database transactions commit before Kafka acknowledgment.
+- [ ] Side effects are idempotent by event ID to survive redelivery.
+- [ ] Manual ack is never called in `finally` or after swallowing exceptions.
+- [ ] `MANUAL_IMMEDIATE` is called on the listener thread if immediate commit is required.
+- [ ] `asyncAcks` has a bounded worker pool, gap tracking, and backpressure.
+- [ ] `nack()` is not combined with `asyncAcks`.
+- [ ] Batch listeners have error handling that identifies failing records/indexes.
+- [ ] Partial batch ack is only used on supported versions and conditions.
+- [ ] DLT publishing succeeds before input offsets are confirmed.
+- [ ] Transactional containers have proper producer/transaction manager configuration.
+- [ ] Commit failures, lag, retries, DLT, rebalances, and duplicates are monitored.
+- [ ] Crashes before/after side effects, acks, and commits have been tested.
 
-## 18. Câu hỏi tự kiểm tra
+## 18. Self-Check Questions
 
-1. Vì sao committed offset là vị trí tiếp theo cần đọc?
-2. `RECORD` khác `BATCH` ở ranh giới commit nào?
-3. Vì sao `MANUAL` không đồng nghĩa commit ngay khi gọi `acknowledge()`?
-4. Điều kiện nào làm `MANUAL_IMMEDIATE` commit ngay?
-5. Vì sao phải acknowledge sau khi database transaction hoàn tất?
-6. Nếu DB commit thành công nhưng Kafka commit thất bại, điều gì có thể xảy ra?
-7. `asyncAcks` xử lý acknowledgment out-of-order như thế nào?
-8. Vì sao `nack()` không tương thích với `asyncAcks`?
-9. Batch listener có thể chỉ rõ record lỗi bằng API nào?
-10. Partial batch acknowledgment yêu cầu AckMode và phiên bản nào?
-11. Kafka transaction bảo vệ input offset và output record ra sao?
-12. Những metric nào giúp phát hiện acknowledgment gap hoặc commit failure?
+1. Why is the committed offset the next position to read?
+2. How do `RECORD` and `BATCH` differ in commit boundaries?
+3. Why does `MANUAL` not mean committing immediately upon calling `acknowledge()`?
+4. Under what condition does `MANUAL_IMMEDIATE` commit immediately?
+5. Why must acknowledgment happen after the database transaction finishes?
+6. If the DB commit succeeds but the Kafka commit fails, what can happen?
+7. How does `asyncAcks` handle out-of-order acknowledgments?
+8. Why is `nack()` incompatible with `asyncAcks`?
+9. Which API lets a batch listener pinpoint the failing record?
+10. Which AckMode and version does partial batch acknowledgment require?
+11. How do Kafka transactions protect input offsets and output records?
+12. Which metrics help detect acknowledgment gaps or commit failures?
 
-## Tài liệu tham khảo
+## References
 
-- [Spring for Apache Kafka — Message Listener Containers](https://docs.spring.io/spring-kafka/reference/kafka/receiving-messages/message-listener-container.html): AckMode, commit timing, manual acknowledgment, asyncAcks và container properties.
-- [Spring for Apache Kafka — Annotation Error Handling](https://docs.spring.io/spring-kafka/reference/kafka/annotation-error-handling.html): DefaultErrorHandler, retry, recovery và batch listener failure.
-- [Spring for Apache Kafka — Transactions](https://docs.spring.io/spring-kafka/reference/kafka/transactions.html): transactional listener container, KafkaTransactionManager và offset commit trong transaction.
-- [Spring for Apache Kafka — Batch Listeners](https://docs.spring.io/spring-kafka/reference/kafka/receiving-messages/listener-annotation.html): record/batch listener và acknowledgment API.
-- [Apache Kafka — Consumer API](https://kafka.apache.org/documentation/#consumerapi): committed offsets, commitSync/commitAsync và consumer position.
+- [Spring for Apache Kafka — Message Listener Containers](https://docs.spring.io/spring-kafka/reference/kafka/receiving-messages/message-listener-container.html): AckMode, commit timing, manual acknowledgment, asyncAcks, and container properties.
+- [Spring for Apache Kafka — Annotation Error Handling](https://docs.spring.io/spring-kafka/reference/kafka/annotation-error-handling.html): DefaultErrorHandler, retries, recovery, and batch listener failures.
+- [Spring for Apache Kafka — Transactions](https://docs.spring.io/spring-kafka/reference/kafka/transactions.html): transactional listener containers, KafkaTransactionManager, and transactional offset commits.
+- [Spring for Apache Kafka — Batch Listeners](https://docs.spring.io/spring-kafka/reference/kafka/receiving-messages/listener-annotation.html): record/batch listeners and acknowledgment APIs.
+- [Apache Kafka — Consumer API](https://kafka.apache.org/documentation/#consumerapi): committed offsets, commitSync/commitAsync, and consumer positions.
 
-> AckMode xác định ranh giới commit do container quản lý; manual acknowledgment cho listener quyền chọn thời điểm xử lý đã hoàn tất. Hãy đặt acknowledgment sau side effect bền vững, commit theo đúng batch/partition boundary và thiết kế idempotency cho mọi cửa sổ redelivery.
+> AckMode defines the commit boundary managed by the container; manual acknowledgment gives the listener control over when processing is complete. Place acknowledgments after durable side effects, commit at appropriate batch/partition boundaries, and design idempotency for every redelivery window.

@@ -1,57 +1,57 @@
-# Xây dựng image
+# Image Builds
 
-## Kết hợp build với image và hiểu tên image đầu ra
+## Combining `build` with `image` and Understanding Output Image Names
 
-Khi khai báo một service trong Docker Compose, bạn có thể viết **image** để dùng image đã được tạo sẵn, viết **build** để tạo image từ Dockerfile, hoặc đặt **cả image và build** nhằm tự xây dựng image nhưng gắn cho kết quả một tên/tag rõ ràng. Ba cách viết này đều dẫn đến việc Docker Engine sử dụng **image** để tạo container, nhưng khác nhau về nguồn image, chính sách pull/build, cách gắn tên và quy trình phát hành.
+When declaring a service in Docker Compose, you can specify **`image`** to use a pre-built image, **`build`** to build an image from a Dockerfile, or **both `image` and `build`** to build an image yourself while assigning a clear name/tag to the output. All three patterns lead to Docker Engine using an **image** to create containers, yet they differ in image source, pull/build policy, naming, and release workflow.
 
-Trong module **DEVOPS_DOCKER_COMPOSE**, mục tiêu là dựng và vận hành ứng dụng nhiều container với service, network, volume, biến môi trường, healthcheck, phụ thuộc, secrets và dữ liệu bền vững. Việc chọn nguồn image và hiểu tên image đầu ra giúp nhóm có thể dựng lại cùng một stack phát triển hoặc kiểm thử tích hợp, xác định container đang chạy artifact nào, phát hành đúng image lên registry và xử lý lỗi khi mã nguồn đã thay đổi nhưng ứng dụng vẫn chạy phiên bản cũ.
+In the **DEVOPS_DOCKER_COMPOSE** module, the goal is to build and operate multi-container applications with services, networks, volumes, environment variables, healthchecks, dependencies, secrets, and persistent data. Choosing the right image source and understanding output image names helps teams rebuild identical development or integration testing stacks, identify which artifact a container is running, publish the right image to a registry, and troubleshoot situations where source code changed yet the application still runs an older version.
 
-Bài này tập trung vào câu hỏi thực tế: **Nếu một service có cả build và image, Compose build ra image tên gì? Nếu chỉ có build thì tên nào được sinh? Làm sao kiểm soát việc Compose pull hay build, và chứng minh image được container sử dụng?**
+This lesson focuses on the practical questions: **If a service has both `build` and `image`, what image name does Compose build? If it only has `build`, what name is generated? How do you control whether Compose pulls or builds, and prove which image a container is running?**
 
-### 1. Mục tiêu học tập
+### 1. Learning Objectives
 
-Sau bài này, bạn sẽ có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **service name**, **image reference**, **tag**, **image ID**, **container ID** và **project name**.
-2. Mô tả ba cách khai báo **image**, **build**, **image + build** và cách Compose lựa chọn nguồn.
-3. Giải thích quy tắc tên image build đầu ra: tên do **image** chỉ định hoặc tên mặc định theo **project-service**.
-4. Dùng **pull_policy: build** khi muốn Compose chủ động build từ source thay vì tìm image cùng tag từ registry.
-5. Kiểm tra image/tag thực tế bằng **docker compose images**, **docker image ls** và trạng thái service bằng **docker compose ps**.
-6. Hiểu vì sao build lại image chưa đồng nghĩa container đang chạy đã dùng image mới; biết áp dụng **up --build** khi cần.
-7. Tránh nhầm tên image local với tên image có thể push/pull từ registry.
+1. Distinguish **service name**, **image reference**, **tag**, **image ID**, **container ID**, and **project name**.
+2. Describe the three declaration patterns—**`image`**, **`build`**, and **`image` + `build`**—and how Compose selects the source.
+3. Explain output image naming rules: explicit names given by **`image`** or default names derived from **`project-service`**.
+4. Use **`pull_policy: build`** when you want Compose to actively build from source rather than looking for an image with the same tag in a registry.
+5. Inspect actual images/tags using **`docker compose images`** and **`docker image ls`**, and check service status with **`docker compose ps`**.
+6. Understand why rebuilding an image does not mean a running container already uses the new image; apply **`up --build`** when appropriate.
+7. Avoid confusing local image names with image names ready to push/pull from a registry.
 
-### 2. Nắm rõ các đối tượng được đặt tên
+### 2. Understanding Named Entities
 
 ~~~mermaid
 flowchart TB
     C["compose.yaml: service api"] -->|"build.context"| D["Dockerfile + build context"]
-    D --> B["Builder tạo image"]
-    I["image: demo-compose-api:dev"] -->|"đặt tên/tag"| B
+    D --> B["Builder creates image"]
+    I["image: demo-compose-api:dev"] -->|"assigns name/tag"| B
     B --> IMG["Image: tag + image ID"]
-    IMG --> CON["Docker Engine tạo container"]
+    IMG --> CON["Docker Engine creates container"]
     C --> CON
-    CON --> S["Compose quản lý service api"]
+    CON --> S["Compose manages service api"]
 ~~~
 
-Các tên sau có vai trò riêng:
+Each name plays a distinct role:
 
-| Khái niệm | Ví dụ | Ý nghĩa |
+| Concept | Example | Meaning |
 |---|---|---|
-| **Project name** | **image-output-lab** | Phạm vi tài nguyên mà Compose quản lý; ảnh hưởng tên tài nguyên mặc định |
-| **Service name** | **api**, **worker** | Khóa dưới **services**; dùng trong lệnh **docker compose build api**, DNS nội bộ và quan hệ phụ thuộc |
-| **Image repository** | **demo-compose-api** | Phần tên image, có thể có registry/namespace |
-| **Image tag** | **dev** | Nhãn tham chiếu tới một phiên bản image; có thể trỏ lại nội dung khác theo thời gian |
-| **Image ID** | Mã định danh dạng **sha256:...** | Định danh nội dung image mà Docker đã tạo/lưu; khác tên và tag |
-| **Container ID** | Mã định danh container do Docker tạo | Xác định một container cụ thể được tạo từ image |
-| **Container name** | Tên Compose tạo từ project/service/replica | Dùng để nhận diện container, không phải tên image |
+| **Project name** | **image-output-lab** | Scope of resources managed by Compose; affects default resource names |
+| **Service name** | **api**, **worker** | Key under **`services`**; used in **`docker compose build api`**, internal DNS, and dependency relationships |
+| **Image repository** | **demo-compose-api** | Name portion of the image, which may include registry/namespace |
+| **Image tag** | **dev** | Label pointing to an image version; can be repointed to different content over time |
+| **Image ID** | Identifier of the form **sha256:...** | Content identifier created/stored by Docker; distinct from name and tag |
+| **Container ID** | Container identifier assigned by Docker | Identifies one specific container created from an image |
+| **Container name** | Name generated by Compose from project/service/replica | Used to identify the container, not the image name |
 
-**Đừng suy image name từ container name.** Một image có thể tạo nhiều container. Một service có thể tạo lại container mà vẫn dùng cùng image. Ngược lại, một tag như **demo-compose-api:dev** có thể được gán cho image mới sau lần build tiếp theo; container đang chạy từ image cũ không tự biến thành container dùng image mới.
+**Do not infer the image name from the container name.** One image can back many containers. A service can recreate its container while keeping the same image. Conversely, a tag such as **demo-compose-api:dev** can be reassigned to a newer image on the next build; an already-running container from the old image does not automatically become a container running the new image.
 
-Với Docker Compose v2, khi không khai báo **container_name**, Compose đặt tên container theo thông tin project, service và replica. Bạn không cần tự chỉ định **container_name** để điều khiển tên image; đặt **container_name** thủ công còn hạn chế một số cách scale service.
+With Docker Compose v2, when **`container_name`** is omitted, Compose names containers from the project, service, and replica. You do not need to set **`container_name`** manually to control the image name; manually setting **`container_name`** also restricts certain service scaling options.
 
-### 3. Ba cách khai báo nguồn image
+### 3. Three Ways to Declare an Image Source
 
-#### 3.1. Chỉ dùng **image**
+#### 3.1. Using **`image`** Only
 
 ~~~yaml
 services:
@@ -59,11 +59,11 @@ services:
     image: redis:7-alpine
 ~~~
 
-Compose sử dụng image được tham chiếu là **redis:7-alpine**, từ local image store hoặc registry theo trạng thái hiện tại và chính sách pull. Không có **build** nên Compose không có Dockerfile của riêng service này để tự đóng gói mã nguồn.
+Compose uses the referenced image **redis:7-alpine**, from the local image store or registry depending on current state and pull policy. Without **`build`**, Compose has no Dockerfile for this service to package source code itself.
 
-Cách này thường phù hợp với database, cache, proxy và image ứng dụng đã được pipeline CI build, kiểm thử và phát hành.
+This approach is typically suitable for databases, caches, proxies, and application images already built, tested, and published by a CI pipeline.
 
-#### 3.2. Chỉ dùng **build**
+#### 3.2. Using **`build`** Only
 
 ~~~yaml
 services:
@@ -73,17 +73,17 @@ services:
       dockerfile: Dockerfile
 ~~~
 
-Compose biết **cách tạo image** nhưng bạn chưa chỉ định tên image. Với Compose v2 hiện đại, image do Compose build thường được tag mặc định theo dạng:
+Compose knows **how to build the image**, yet you have not specified an image name. With modern Compose v2, an image built by Compose is typically tagged by default as:
 
 ~~~text
 <project-name>-<service-name>
 ~~~
 
-Ví dụ project tên **image-output-lab**, service tên **worker** thì image đầu ra thường được hiển thị là **image-output-lab-worker:latest**. Đây là tên do Compose sinh theo project và service, không phải tên lấy từ **FROM** trong Dockerfile.
+For example, if the project is named **image-output-lab** and the service is **worker**, the output image is normally displayed as **image-output-lab-worker:latest**. This name is generated by Compose from the project and service, not taken from **`FROM`** inside the Dockerfile.
 
-Tên mặc định phụ thuộc project name thực tế. Nếu dùng **-p other-lab** hoặc đặt **COMPOSE_PROJECT_NAME** với độ ưu tiên phù hợp, phần project trong tên mặc định có thể thay đổi. Với một số phiên bản/cấu hình khác, cách hiển thị tài nguyên có thể khác; hãy kiểm chứng bằng lệnh CLI trên máy của bạn.
+The default name depends on the active project name. Passing **`-p other-lab`** or setting **`COMPOSE_PROJECT_NAME`** with appropriate precedence changes the project prefix in the default name. Across some versions or configurations, resource naming may vary; verify with CLI commands on your machine.
 
-#### 3.3. Kết hợp **image + build**
+#### 3.3. Combining **`image` + `build`**
 
 ~~~yaml
 services:
@@ -95,31 +95,31 @@ services:
     pull_policy: build
 ~~~
 
-Khai báo này thể hiện hai ý khác nhau:
+This declaration expresses two separate intentions:
 
-- **build:** chỉ ra **nguồn và cách tạo** image, gồm build context, Dockerfile và tùy chọn build.
-- **image:** chỉ ra **tên và tag đích** cho image được build và được service dùng, ở ví dụ này là **demo-compose-api:dev**.
-- **pull_policy: build:** yêu cầu Compose build image theo nguồn **build** thay vì ưu tiên sử dụng một image cùng tên có sẵn qua thao tác pull.
+- **`build`:** specifies the **source and instructions** for creating the image, including build context, Dockerfile, and build options.
+- **`image`:** specifies the **target name and tag** for the built image and for the service to run—in this example, **demo-compose-api:dev**.
+- **`pull_policy: build`:** instructs Compose to build the image from **`build`** rather than preferring to pull an existing image with the same tag.
 
-Lệnh **docker compose build api** sẽ tạo image và gắn tên **demo-compose-api:dev** cho kết quả. Sau khi build và tạo container, **docker compose images** cho biết image mà container service đang dùng.
+Running **`docker compose build api`** builds the image and tags the result as **demo-compose-api:dev**. After building and creating containers, **`docker compose images`** reports the image each service container is running.
 
-**Điểm dễ nhầm:** **image** trong cấu hình **không tự động đẩy image lên registry**. Nó chỉ đặt reference/tag dùng cho image. Muốn push cần registry đích, quyền truy cập và thao tác publish riêng. Với ví dụ **demo-compose-api:dev** không có hostname registry, đừng hiểu đây là một artifact đã được upload.
+**Common misconception:** Specifying **`image`** in configuration **does not automatically push the image to a registry**. It only sets the reference/tag used for the image. Pushing requires a target registry, credentials, and an explicit publish step. In the **demo-compose-api:dev** example without a registry hostname, do not mistake it for an uploaded artifact.
 
-### 4. Quy tắc tên image đầu ra và yếu tố project name
+### 4. Output Image Naming Rules and Project Name Effects
 
-Có thể tóm tắt quy tắc thường gặp:
+Common rules summarized:
 
-| Khai báo service | Tên image dự kiến | Ai quyết định tên? |
+| Service Declaration | Expected Image Name | What Decides the Name? |
 |---|---|---|
-| **image: redis:7-alpine** | **redis:7-alpine** | Giá trị trường **image** |
-| **build: ./api** với project **shop**, service **api** | **shop-api:latest** | Compose tạo tên mặc định theo project-service |
-| **image: shop/api:dev** + **build: ./api** | **shop/api:dev** | Giá trị trường **image** |
-| **image: registry.example.com/team/api:1.2.0** + **build: ./api** | **registry.example.com/team/api:1.2.0** | Giá trị trường **image**, chứa registry/namespace/tag |
-| **build: ./api** với **-p ci-run-42**, service **api** | **ci-run-42-api:latest** | Project name được ghi đè bằng tham số **-p** |
+| **`image: redis:7-alpine`** | **redis:7-alpine** | Value of the **`image`** field |
+| **`build: ./api`** with project **shop**, service **api** | **shop-api:latest** | Compose generates default name from project-service |
+| **`image: shop/api:dev`** + **`build: ./api`** | **shop/api:dev** | Value of the **`image`** field |
+| **`image: registry.example.com/team/api:1.2.0`** + **`build: ./api`** | **registry.example.com/team/api:1.2.0** | Value of the **`image`** field, including registry/namespace/tag |
+| **`build: ./api`** with **`-p ci-run-42`**, service **api** | **ci-run-42-api:latest** | Project name overridden via the **`-p`** flag |
 
-Một project Compose có thể được đặt tên bằng trường top-level **name**, biến **COMPOSE_PROJECT_NAME** hoặc tham số **-p**. Trong các cách này, **-p** khi gọi CLI có độ ưu tiên cao nhất, kế đến là biến môi trường **COMPOSE_PROJECT_NAME**, rồi tên khai báo trong Compose. Khi không có các cách trên, Compose chọn tên theo ngữ cảnh thư mục/tệp cấu hình.
+A Compose project can be named via the top-level **`name`** field, the **`COMPOSE_PROJECT_NAME`** environment variable, or the **`-p`** CLI flag. Among these, **`-p`** on the CLI has highest precedence, followed by **`COMPOSE_PROJECT_NAME`**, and then the **`name`** field in the Compose file. When none are set, Compose derives a name from the configuration directory/file context.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 name: image-output-lab
@@ -133,18 +133,18 @@ services:
     build: ./app
 ~~~
 
-Với project name **image-output-lab**:
+With project name **image-output-lab**:
 
-- Image build của **api** có tag đích **demo-compose-api:dev**.
-- Image build của **worker** thường có tag mặc định **image-output-lab-worker:latest**.
-- Nếu gọi **docker compose -p alternate-lab build worker**, tên mặc định cho worker theo project mới thường là **alternate-lab-worker:latest**.
-- Tag **demo-compose-api:dev** của API vẫn giữ nguyên khi đổi project name vì nó được chỉ định tường minh. Điều này có thể gây va chạm tag nếu nhiều project cùng build tới một tên trên một Docker Engine.
+- The built image for **api** receives the target tag **demo-compose-api:dev**.
+- The built image for **worker** typically receives the default tag **image-output-lab-worker:latest**.
+- If you run **`docker compose -p alternate-lab build worker`**, the default name for `worker` under the new project is typically **alternate-lab-worker:latest**.
+- The API's **demo-compose-api:dev** tag stays unchanged when switching project names because it was explicitly declared. This can cause tag collisions if multiple projects build to the same name on a single Docker Engine.
 
-**Khuyến nghị:** Với artifact cần chia sẻ, kiểm soát hoặc publish, đặt **image** tường minh theo quy ước nhóm và phiên bản rõ ràng. Với lab local đơn giản, để Compose tự đặt tên theo project-service là đủ. Không tạo nhiều stack cùng ghi vào một tag như **api:dev** nếu bạn muốn phân biệt chính xác artifact từng stack.
+**Recommendation:** For artifacts meant to be shared, audited, or published, set **`image`** explicitly following team conventions and clear versioning. For simple local labs, letting Compose auto-name via project-service is sufficient. Do not let multiple stacks overwrite the same tag like **api:dev** if you need to accurately distinguish artifacts per stack.
 
-### 5. Vì sao **pull_policy** quan trọng khi kết hợp image và build?
+### 5. Why **`pull_policy`** Matters When Combining `image` and `build`
 
-Một cấu hình có cả hai trường nhưng không ghi rõ chính sách:
+A configuration specifying both fields without an explicit policy:
 
 ~~~yaml
 services:
@@ -154,9 +154,9 @@ services:
       context: ./api
 ~~~
 
-Có thể gây bất ngờ: theo quy tắc của Compose Build Specification, khi không có **pull_policy**, Compose có thể **thử lấy image** được chỉ định trước; nếu image không tìm thấy ở registry hoặc cache thích hợp thì mới build từ source theo quy định áp dụng. Nếu registry có image cùng tag, kết quả của **up** có thể không phải build mới từ source bạn vừa sửa.
+can behave surprisingly: per the Compose Build Specification, without **`pull_policy`**, Compose may **attempt to pull** the specified image first, and only build from source if no matching image is found in the registry or appropriate cache per applicable rules. If the registry holds an image under that tag, **`up`** may run that instead of a fresh build from your edited source.
 
-Để biểu đạt ý định build local rõ ràng trong lab, dùng:
+To express local building intent clearly in this lab, use:
 
 ~~~yaml
 services:
@@ -167,33 +167,33 @@ services:
     pull_policy: build
 ~~~
 
-Các kiểu chính sách cần phân biệt:
+Policy types to distinguish:
 
-| Cách cấu hình | Ý định chính | Thích hợp |
+| Configuration | Primary Intent | Suitable For |
 |---|---|---|
-| **pull_policy: build** | Yêu cầu Compose build image từ source | Phát triển local, pipeline xây dựng image |
-| **pull_policy: always** | Yêu cầu Compose lấy image từ registry | Môi trường dùng artifact đã phát hành, không cần build lại local |
-| **pull_policy: missing** | Sử dụng image local khi có, pull khi thiếu theo chính sách áp dụng | Môi trường muốn tận dụng image đã lưu local |
-| Không khai báo **pull_policy** khi có cả **image** và **build** | Dùng hành vi mặc định theo Compose Specification | Chỉ phù hợp khi nhóm đã hiểu/kiểm soát rõ kết quả |
+| **`pull_policy: build`** | Instructs Compose to build the image from source | Local development, image build pipelines |
+| **`pull_policy: always`** | Instructs Compose to pull the image from the registry | Environments consuming published artifacts without local builds |
+| **`pull_policy: missing`** | Uses local image if present, pulls if absent per applicable policy | Environments aiming to reuse locally cached images |
+| Omitting **`pull_policy`** when both **`image`** and **`build`** exist | Uses default Compose Specification behavior | Only suitable when the team clearly understands and controls the outcome |
 
-**Phiên bản công cụ:** Tùy chọn **pull_policy** và các giá trị cụ thể được hỗ trợ theo phiên bản Compose. Hãy kiểm tra **docker compose version** và tài liệu đúng phiên bản nếu schema báo trường/giá trị chưa được hỗ trợ. Dùng Compose v2 hiện đại cho các ví dụ dưới đây.
+**Tooling versions:** Support for **`pull_policy`** and specific values depends on your Compose version. Check **`docker compose version`** and version-specific docs if schema validation rejects the field or value. Use modern Compose v2 for the examples below.
 
-Bạn cũng có thể chủ động yêu cầu build bằng **docker compose build api** hoặc **docker compose up -d --build api**. Đừng dựa vào việc cùng lúc khai báo hai trường để suy ra rằng Compose sẽ luôn build mới ở mọi câu lệnh.
+You can also explicitly trigger a build with **`docker compose build api`** or **`docker compose up -d --build api`**. Do not rely solely on having both fields present to assume Compose will always rebuild on every command.
 
-### 6. Bài lab: hai service, hai kiểu tên image đầu ra
+### 6. Lab: Two Services, Two Output Image Naming Patterns
 
-Ta tạo một ứng dụng gồm:
+We will create an application containing:
 
-- **api:** cung cấp HTTP endpoint, có **image + build + pull_policy: build**, image tên **demo-compose-api:dev**.
-- **worker:** gọi API định kỳ, chỉ khai báo **build**, image mặc định có dạng **image-output-lab-worker:latest**.
+- **api:** exposes an HTTP endpoint, configured with **`image` + `build` + `pull_policy: build`**, image named **demo-compose-api:dev**.
+- **worker:** polls the API periodically, configured with **`build`** only, resulting in a default image like **image-output-lab-worker:latest**.
 
-Hai service dùng **cùng build context** để dễ so sánh, nhưng được build với **build argument** khác nhau. Cách này phục vụ bài học về tên image; với ứng dụng thực tế, nếu API và worker thật sự dùng cùng image, bạn có thể tạo một artifact có tên rồi tái sử dụng image đó cho nhiều service để tránh build trùng lặp.
+Both services share the **same build context** for easy comparison, yet build with different **build arguments**. This setup serves the lesson on image naming; in real applications, if the API and worker genuinely share the exact same image, you can build one named artifact and reuse that image across both services to avoid duplicate builds.
 
-#### 6.1. Chuẩn bị thư mục và công cụ
+#### 6.1. Prepare Directory and Tools
 
-Cần Docker Engine, Docker Compose plugin v2, kết nối Internet cho lần tải base image đầu tiên, trình soạn thảo và cổng TCP **8080** của host còn trống.
+You need Docker Engine, Docker Compose plugin v2, Internet access for the initial base image pull, a text editor, and an available host TCP port **8080**.
 
-Kiểm tra:
+Verify:
 
 ~~~bash
 docker version
@@ -201,7 +201,7 @@ docker compose version
 docker info
 ~~~
 
-Tạo thư mục:
+Create the directory layout:
 
 ~~~text
 image-output-lab/
@@ -213,11 +213,11 @@ image-output-lab/
     └── worker.py
 ~~~
 
-Chạy tất cả lệnh Compose trong bài **từ thư mục image-output-lab**.
+Run all Compose commands in this lesson **from the `image-output-lab` directory**.
 
-#### 6.2. Viết API và worker bằng thư viện chuẩn Python
+#### 6.2. Write API and Worker Using Python's Standard Library
 
-Tạo **app/app.py**:
+Create **app/app.py**:
 
 ~~~python
 import json
@@ -253,7 +253,7 @@ if __name__ == "__main__":
     ThreadingHTTPServer(("0.0.0.0", 8000), Handler).serve_forever()
 ~~~
 
-Tạo **app/worker.py**:
+Create **app/worker.py**:
 
 ~~~python
 import os
@@ -275,9 +275,9 @@ while True:
     time.sleep(10)
 ~~~
 
-API trả lại **BUILD_LABEL** đã được đóng vào image ở lúc build. Worker cũng in **BUILD_LABEL** của chính image mình. Worker dùng hostname **api** để gọi API qua DNS network nội bộ Compose; nó không gọi **localhost:8000** vì localhost của worker trỏ về container worker.
+The API returns the **`BUILD_LABEL`** baked into the image at build time. The worker also prints its own image's **`BUILD_LABEL`**. The worker calls **`api`** via internal Compose network DNS; it does not call **`localhost:8000`** because `localhost` inside the worker points to the worker container itself.
 
-Tạo **app/Dockerfile**:
+Create **app/Dockerfile**:
 
 ~~~dockerfile
 FROM python:3.12-slim
@@ -292,17 +292,17 @@ EXPOSE 8000
 CMD ["python", "-u", "app.py"]
 ~~~
 
-Trong Dockerfile:
+In the Dockerfile:
 
-- **FROM python:3.12-slim** chọn base image.
-- **ARG BUILD_LABEL** nhận giá trị từ **build.args** khi build; giá trị mặc định là **local**.
-- **ENV BUILD_LABEL=$BUILD_LABEL** đưa nhãn build vào metadata image và môi trường của container được tạo từ image đó.
-- **COPY** đóng gói hai file Python vào image.
-- **CMD** là lệnh mặc định cho API; service worker sẽ ghi đè bằng **command** trong Compose.
+- **`FROM python:3.12-slim`** selects the base image.
+- **`ARG BUILD_LABEL`** receives a value from **`build.args`** at build time; default is **`local`**.
+- **`ENV BUILD_LABEL=$BUILD_LABEL`** writes the build label into image metadata and container runtime environments created from it.
+- **`COPY`** packages both Python files into the image.
+- **`CMD`** sets the default command for the API; the `worker` service overrides it using **`command`** in Compose.
 
-**Không dùng ARG/ENV để truyền mật khẩu thực.** Build argument và image environment có thể bị quan sát trong metadata, cache, log hoặc khi inspect image/container. Ở đây **BUILD_LABEL** chỉ là nhãn công khai phục vụ quan sát.
+**Never use `ARG`/`ENV` to pass real passwords.** Build arguments and image environment variables can be inspected in metadata, caches, logs, or via image/container inspection. Here **`BUILD_LABEL`** is solely a public label for observation.
 
-Tạo **app/.dockerignore**:
+Create **app/.dockerignore**:
 
 ~~~text
 .git/
@@ -313,11 +313,11 @@ __pycache__/
 secrets/
 ~~~
 
-Tệp này giúp giảm nội dung gửi đến builder và hạn chế vô tình đưa tệp không liên quan vào image. Build context vẫn là **./app**; Dockerfile chỉ **COPY** được những tài nguyên builder truy cập trong context phù hợp.
+This file reduces content sent to the builder and prevents accidentally copying unrelated files into the image. The build context remains **`./app`**; the Dockerfile can only **`COPY`** resources the builder accesses within that valid context.
 
-#### 6.3. Khai báo Compose với hai cách đặt tên
+#### 6.3. Compose Declaration with Two Naming Approaches
 
-Tạo **compose.yaml**:
+Create **compose.yaml**:
 
 ~~~yaml
 name: image-output-lab
@@ -358,20 +358,20 @@ services:
         condition: service_healthy
 ~~~
 
-Đọc từng quyết định trong cấu hình:
+Review each configuration choice:
 
-| Service | Khai báo nguồn | Image được dự kiến tạo | Lệnh chạy container |
+| Service | Source Declaration | Expected Output Image | Container Command |
 |---|---|---|---|
-| **api** | **image + build**, có **pull_policy: build** | **demo-compose-api:dev** | **CMD** mặc định từ Dockerfile: **python -u app.py** |
-| **worker** | Chỉ **build**, không có **image** | **image-output-lab-worker:latest** | **command** ghi đè CMD: **python -u worker.py** |
+| **api** | **`image` + `build`**, with **`pull_policy: build`** | **demo-compose-api:dev** | Default **`CMD`** from Dockerfile: **`python -u app.py`** |
+| **worker** | **`build`** only, no **`image`** | **image-output-lab-worker:latest** | **`command`** overrides CMD: **`python -u worker.py`** |
 
-Hai service được Compose đặt trong default network, nên worker gọi **http://api:8000/** mà không cần publish cổng API cho worker. Trường **ports** của API chỉ phục vụ truy cập từ máy host tới **127.0.0.1:8080**. Healthcheck của API dùng **/health**; worker chờ API **healthy** tại giai đoạn khởi động nhờ **depends_on**.
+Compose places both services on the default network, allowing `worker` to call **`http://api:8000/`** without publishing the API port to the worker. The API's **`ports`** field only serves host access at **`127.0.0.1:8080`**. The API healthcheck queries **`/health`**; `worker` waits for `api` to become **`healthy`** at startup via **`depends_on`**.
 
-Phần **environment.APP_MESSAGE** là cấu hình runtime. Khác với **build.args.BUILD_LABEL**, nó được truyền lúc container được tạo và không yêu cầu build image mới nếu chỉ thay đổi nội dung biến này. Bài lab chưa có cơ sở dữ liệu và volume; ở stack có dữ liệu thật, cần quản lý volume, secrets, backup và migration độc lập với thao tác build image.
+**`environment.APP_MESSAGE`** is runtime configuration. Unlike **`build.args.BUILD_LABEL`**, it is injected when the container is created and does not require rebuilding the image if only its value changes. This lab omits databases and volumes; in stateful stacks, manage volumes, secrets, backups, and migrations independently of image build operations.
 
-#### 6.4. Build, chạy và kiểm tra image thực tế
+#### 6.4. Build, Run, and Verify Actual Images
 
-Chạy:
+Run:
 
 ~~~bash
 docker compose config --quiet
@@ -381,30 +381,30 @@ docker compose ps
 docker compose images
 ~~~
 
-**Kỳ vọng:**
+**Expected:**
 
-- **config --quiet** không báo lỗi.
-- **config --services** liệt kê **api** và **worker**.
-- **up -d --build** build image được khai báo và chạy hai service.
-- **ps** cho biết container của API và worker. Sau các chu kỳ healthcheck, API chuyển sang **healthy**.
-- **images** hiển thị image mà container của mỗi service đang dùng. Bạn sẽ nhận diện image/tag **demo-compose-api:dev** cho API và image dự kiến **image-output-lab-worker:latest** cho worker.
+- **`config --quiet`** exits without errors.
+- **`config --services`** lists **`api`** and **`worker`**.
+- **`up -d --build`** builds the declared images and runs both services.
+- **`ps`** displays the API and worker containers. After healthcheck intervals, `api` transitions to **`healthy`**.
+- **`images`** displays the image used by each service's container. You will see **`demo-compose-api:dev`** for `api` and the expected **`image-output-lab-worker:latest`** for `worker`.
 
-Kiểm tra thêm local image store:
+Also inspect the local image store:
 
 ~~~bash
 docker image ls demo-compose-api
 docker image ls image-output-lab-worker
 ~~~
 
-Một trong các lệnh hữu ích nhất sau build là **docker compose images**, vì nó liên hệ **container của project** với image được dùng. **docker image ls** cho thấy các reference trong local image store, kể cả những image hiện không được project chạy.
+One of the most useful post-build commands is **`docker compose images`**, because it links the **project's containers** to their active images. **`docker image ls`** shows references in the local image store, including images not currently run by the project.
 
-Gọi API từ máy host:
+Call the API from the host:
 
 ~~~bash
 curl http://127.0.0.1:8080/
 ~~~
 
-Nếu PowerShell ánh xạ **curl** sang lệnh khác, hãy dùng **curl.exe**. Phản hồi mong đợi:
+If PowerShell aliases **`curl`** to another command, use **`curl.exe`**. Expected response:
 
 ~~~json
 {
@@ -414,19 +414,19 @@ Nếu PowerShell ánh xạ **curl** sang lệnh khác, hãy dùng **curl.exe**. 
 }
 ~~~
 
-Quan sát worker:
+Observe the worker:
 
 ~~~bash
 docker compose logs --tail=20 worker
 ~~~
 
-Một dòng log sẽ có **worker_build_label=worker-v1** và nội dung **api_response** là JSON API đã trả về. Như vậy ta kiểm tra được **hai image khác tag**, và thấy worker có thể truy cập API bằng tên service.
+A log line will show **`worker_build_label=worker-v1`** and **`api_response`** containing the JSON returned by the API. This verifies **two distinct tagged images** and demonstrates that `worker` reaches `api` by service name.
 
-### 7. Nhận diện image ID và container ID
+### 7. Identifying Image ID vs. Container ID
 
-Đừng chỉ dựa vào tag khi kiểm tra artifact. Tag như **demo-compose-api:dev** là một tên có thể được gắn lại cho image mới. Sau khi build, Docker quản lý image bằng **image ID**; container được tạo từ một image cụ thể và có **container ID** riêng.
+Do not rely solely on tags when inspecting artifacts. A tag like **demo-compose-api:dev** is a mutable label that can be reassigned to a newer image. Once built, Docker tracks the image by its **image ID**; a container created from an image gets its own **container ID**.
 
-Các lệnh quan sát:
+Inspection commands:
 
 ~~~bash
 docker compose images
@@ -435,32 +435,32 @@ docker compose ps -q api
 docker compose ps -q worker
 ~~~
 
-- **docker compose images** hiển thị repository/tag/image ID cho image đang được các container của project dùng.
-- **docker image inspect** trả metadata image, trong đó có **Id**, các giá trị **Env** và thông tin cấu hình.
-- **docker compose ps -q api** trả container ID của service API; đó **không phải** image ID.
-- Sau khi tạo lại API từ image mới, container ID có thể thay đổi; tag image vẫn có thể giữ nguyên là **demo-compose-api:dev**.
+- **`docker compose images`** prints the repository, tag, and image ID for images used by the project's containers.
+- **`docker image inspect`** returns image metadata, including **`Id`**, **`Env`** values, and configuration details.
+- **`docker compose ps -q api`** prints the container ID of the `api` service; that is **not** the image ID.
+- After recreating the API from a new image, the container ID changes while the image tag may remain **demo-compose-api:dev**.
 
-**Điểm quan trọng:** image ID khác với **registry digest** trong image reference **repository@sha256:...**. Image ID thường xác định image config trong local store, còn digest của registry là tham chiếu nội dung được registry phát hành. Chúng có vai trò khác nhau và không nên xem hai chuỗi này là một.
+**Key distinction:** An image ID differs from a **registry digest** in an image reference like **`repository@sha256:...`**. The image ID typically identifies the image config in the local store, whereas a registry digest refers to content published by a registry. They serve different roles and should not be treated as the same string.
 
-### 8. Thực hành đổi build argument nhưng giữ nguyên tên image
+### 8. Lab: Changing a Build Argument While Keeping the Image Name Unchanged
 
-Đây là thí nghiệm trọng tâm để hiểu tag có thể trỏ tới image mới.
+This experiment is central to understanding how a tag can point to a new image.
 
-Trong service **api** của **compose.yaml**, đổi:
+In the **`api`** service of **`compose.yaml`**, change:
 
 ~~~yaml
 args:
   BUILD_LABEL: "api-v1"
 ~~~
 
-thành:
+to:
 
 ~~~yaml
 args:
   BUILD_LABEL: "api-v2"
 ~~~
 
-Sau đó:
+Then run:
 
 ~~~bash
 docker compose config --quiet
@@ -470,14 +470,14 @@ docker image ls demo-compose-api
 curl http://127.0.0.1:8080/
 ~~~
 
-Kỳ vọng **build_label** trong JSON chuyển sang **api-v2**. **Tên/tag** được khai báo trong Compose vẫn là **demo-compose-api:dev**. Tuy nhiên nội dung cấu hình image thay đổi (vì **ENV BUILD_LABEL** nhận build argument mới), nên kết quả build sẽ là image mới với ID tương ứng. Compose tạo lại container API khi cần để chạy image mới.
+Expect **`build_label`** in the JSON response to change to **`api-v2`**. The **name/tag** declared in Compose stays **`demo-compose-api:dev`**. However, the image configuration content changed (because **`ENV BUILD_LABEL`** received the new build argument), producing a new image with a corresponding new ID. Compose recreates the API container as needed to run the new image.
 
-**Có hai tầng thay đổi:**
+**Two levels of change occurred:**
 
-1. **Image đầu ra đổi nội dung:** builder build lại với **BUILD_LABEL=api-v2**, nhưng vẫn gắn tag **demo-compose-api:dev** cho kết quả.
-2. **Container phải dùng image mới:** lệnh **up --build** vừa yêu cầu build, vừa cập nhật container của API khi image khác. **docker compose build api** một mình chỉ tạo image, không tự thay container API đang chạy.
+1. **Output image content changed:** the builder rebuilt with **`BUILD_LABEL=api-v2`** while still tagging the output **`demo-compose-api:dev`**.
+2. **Container must adopt the new image:** **`up --build`** both requested the build and updated the API container once the image differed. Running **`docker compose build api`** alone builds the image without replacing the running API container.
 
-Nếu muốn kiểm chứng riêng bước build không thay container:
+To verify independently that building alone does not alter the container:
 
 ~~~bash
 docker compose ps -q api
@@ -485,41 +485,41 @@ docker compose build api
 docker compose ps -q api
 ~~~
 
-Khi không có tiến trình khác thao tác trên project, hai lần **ps -q api** cho cùng ID vì **build** không phải lệnh recreate container. Để đưa image vừa build vào service, chạy:
+With nothing else acting on the project, both **`ps -q api`** calls return the same ID because **`build`** does not recreate containers. To switch the service to the newly built image, run:
 
 ~~~bash
 docker compose up -d api
 ~~~
 
-**Không dùng docker compose restart api để kỳ vọng nhận image mới.** Restart giữ container hiện tại, nên không áp dụng image mới được build sau khi container đã tạo.
+**Do not run `docker compose restart api` expecting it to pick up a new image.** Restarting reuses the existing container and does not apply an image built after container creation.
 
-Một điểm thực tế: nếu bạn build lại mà các đầu vào không đổi và builder sử dụng cache, image ID có thể không đổi. Do đó không nên coi mỗi lần gọi **build** là một phiên bản image mới về nội dung.
+A practical note: if you rebuild with unchanged inputs and the builder uses cache, the image ID may remain unchanged. Therefore, do not treat every **`build`** invocation as producing a new content version.
 
-### 9. Thực hành đổi project name để quan sát tên mặc định
+### 9. Lab: Changing the Project Name to Observe Default Naming
 
-Project name ảnh hưởng tới image do Compose tự đặt tên cho service **chỉ build**. Ví dụ lệnh dưới đây build **worker** dưới tên project khác mà không khởi chạy project đó:
+The project name affects images auto-named by Compose for **build-only** services. For example, the command below builds **`worker`** under a different project name without starting that project:
 
 ~~~bash
 docker compose -p alt-image-lab build worker
 docker image ls alt-image-lab-worker
 ~~~
 
-Kỳ vọng xuất hiện image có repository gần dạng **alt-image-lab-worker**. Bởi worker không khai báo **image**, Compose sinh tên theo project name **alt-image-lab** và service name **worker**. Lệnh **-p** được chỉ định tường minh nên ghi đè **name: image-output-lab** của tệp Compose trong lần gọi đó.
+Expect an image with a repository like **`alt-image-lab-worker`**. Because `worker` declares no **`image`** field, Compose generates the name from project name **`alt-image-lab`** and service name **`worker`**. Passing **`-p`** explicitly overrides **`name: image-output-lab`** in the Compose file for that invocation.
 
-Nếu thực hiện với API:
+If you do the same for API:
 
 ~~~bash
 docker compose -p alt-image-lab build api
 docker image ls demo-compose-api
 ~~~
 
-Tên đích của API **vẫn là demo-compose-api:dev** vì trường **image** đã định nghĩa rõ. Hãy cẩn thận: build từ nhiều project tới **cùng tag tường minh** trên một Docker Engine có thể làm tag đó trỏ tới image được build gần nhất. Đừng dùng các lệnh minh họa này đồng thời với quy trình phát hành thật mà không có quy ước tag độc lập.
+The API's target name **remains `demo-compose-api:dev`** because **`image`** is explicitly defined. Be careful: building from multiple projects to the **same explicit tag** on one Docker Engine causes that tag to point to whichever build ran last. Never run illustrative commands like these alongside real release workflows without distinct tagging conventions.
 
-**Lưu ý thao tác:** Đổi **-p** tạo một namespace project khác; nếu tiếp tục chạy **up** với project mới, container/network/volume mặc định cũng được đặt tên trong phạm vi project mới, và cổng host có thể bị xung đột với stack cũ. Trong thí nghiệm này chỉ cần **build**, không chạy thêm stack thứ hai.
+**Operational note:** Changing **`-p`** creates a separate project namespace; if you proceed to run **`up`** under the new project, default containers, networks, and volumes are also scoped to the new project, and host ports may collide with the older stack. In this experiment only **`build`** is needed—do not start a second stack.
 
-### 10. Nội suy tên image bằng biến môi trường
+### 10. Interpolating Image Names with Environment Variables
 
-Trong quy trình thực tế, tên image thường thay đổi theo nhánh, commit, build number hoặc phiên bản release. Compose có thể nội suy biến môi trường trong trường **image**:
+In real workflows, image names often vary by branch, commit, build number, or release version. Compose can interpolate environment variables in the **`image`** field:
 
 ~~~yaml
 services:
@@ -530,49 +530,49 @@ services:
     pull_policy: build
 ~~~
 
-Nếu shell hoặc tệp **.env** dùng cho Compose cung cấp:
+If your shell or Compose **`.env`** file provides:
 
 ~~~dotenv
 APP_TAG=rc-1
 ~~~
 
-thì tên image hiệu lực thành **demo-compose-api:rc-1**. Kiểm tra bằng:
+then the effective image name becomes **`demo-compose-api:rc-1`**. Verify with:
 
 ~~~bash
 docker compose config
 ~~~
 
-**Điểm phân biệt quan trọng:**
+**Key distinctions:**
 
-- **APP_TAG** trong biểu thức tên image điều khiển **tên/tag của artifact build**.
-- **build.args** điều khiển **giá trị chuyển vào Dockerfile khi build**.
-- **environment** điều khiển **biến của tiến trình runtime bên trong container**.
-- Một biến có trong **.env** không tự xuất hiện trong container nếu service không truyền nó qua **environment** hoặc **env_file**.
+- **`APP_TAG`** inside the image expression controls the **name/tag of the built artifact**.
+- **`build.args`** controls **values passed into the Dockerfile during build**.
+- **`environment`** controls **runtime process variables inside the container**.
+- A variable present in **`.env`** does not automatically enter the container unless the service passes it via **`environment`** or **`env_file`**.
 
-Nếu CI phải truyền tag bắt buộc, có thể dùng cú pháp nội suy yêu cầu biến:
+If CI must supply a mandatory tag, use required-variable interpolation syntax:
 
 ~~~yaml
 image: "registry.example.com/team/api:${CI_TAG:?CI_TAG is required}"
 ~~~
 
-Khi **CI_TAG** chưa được đặt hoặc rỗng, Compose sẽ báo lỗi thay vì vô tình đẩy/triển khai một image thiếu tag mong muốn. Tên **registry.example.com** chỉ là địa chỉ minh họa; cần thay bằng registry hợp lệ của tổ chức.
+When **`CI_TAG`** is unset or empty, Compose fails immediately rather than accidentally pushing or deploying an untagged or misnamed image. **`registry.example.com`** is an illustrative address only; replace it with your organization's valid registry.
 
-Không đưa thông tin bí mật vào tên/tag image hoặc build arguments. Dùng secret mount lúc build hoặc cơ chế quản lý secrets phù hợp cho dữ liệu nhạy cảm.
+Do not embed secrets in image names/tags or build arguments. Use build-time secret mounts or an appropriate secret management mechanism for sensitive data.
 
-### 11. Đặt tên image để publish và triển khai
+### 11. Naming Images for Publishing and Deployment
 
-Một quy trình thường gặp:
+A typical workflow:
 
 ~~~mermaid
 flowchart LR
-    SRC["Source + Dockerfile"] --> B["CI build image"]
-    B --> T["Tag bằng phiên bản/commit"]
-    T --> TEST["Kiểm thử image"]
-    TEST --> PUSH["Push vào registry"]
-    PUSH --> DEPLOY["Staging/production pull image đã phát hành"]
+    SRC["Source + Dockerfile"] --> B["CI builds image"]
+    B --> T["Tag with version/commit"]
+    T --> TEST["Test image"]
+    TEST --> PUSH["Push to registry"]
+    PUSH --> DEPLOY["Staging/production pulls published image"]
 ~~~
 
-Trong môi trường build/CI, có thể dùng cả **image** và **build** để chỉ định tên artifact phát hành:
+In build/CI environments, you can combine **`image`** and **`build`** to designate the release artifact name:
 
 ~~~yaml
 services:
@@ -583,17 +583,17 @@ services:
     pull_policy: build
 ~~~
 
-Sau khi build và kiểm thử thành công, đội CI có thể sử dụng **docker compose push api** hoặc lệnh Docker push phù hợp để phát hành image. Việc push yêu cầu registry tồn tại, tài khoản có quyền ghi và Docker đã được xác thực. Chỉ có trường **image** trong Compose không tự thực hiện push.
+After building and testing successfully, CI can run **`docker compose push api`** or an appropriate Docker push command to publish the image. Pushing requires an existing registry, write permissions, and Docker authentication. Merely setting **`image`** in Compose does not push automatically.
 
-**Phân biệt hai trường hợp:**
+**Distinguishing the cases:**
 
-| Cấu hình | Có tên image rõ ràng để push qua Compose? | Hướng vận hành |
+| Configuration | Clear Image Name for `compose push`? | Operational Path |
 |---|---|---|
-| **build** không có **image** | Không có reference registry tường minh; lệnh push của Compose có thể bỏ qua service/cảnh báo | Thêm **image** theo quy ước registry nếu muốn phát hành |
-| **image + build** trỏ tới registry/team/tag | Có, nếu đã build và có quyền publish | Build, kiểm thử, xác thực registry, push rồi triển khai |
-| **image** không có **build** | Tham chiếu artifact đã có | Pull và chạy artifact, không có source để build từ Compose |
+| **`build`** without **`image`** | No explicit registry reference; Compose push may skip the service or warn | Add **`image`** matching registry conventions to publish |
+| **`image` + `build`** pointing to registry/team/tag | Yes, once built and authorized to publish | Build, test, authenticate with registry, push, then deploy |
+| **`image`** without **`build`** | References an existing artifact | Pull and run the artifact; no source configured for Compose to build |
 
-Để môi trường staging/production dùng đúng artifact được kiểm thử, một phương án phổ biến là cấu hình triển khai **chỉ có image**, trỏ đến tag release bất biến theo quy trình hoặc digest đã xác minh:
+To ensure staging/production run the exact tested artifact, a common pattern is an **`image`-only** deployment configuration pointing to a release tag considered immutable by process or a verified digest:
 
 ~~~yaml
 services:
@@ -601,72 +601,72 @@ services:
     image: registry.example.com/team/orders-api:1.4.2
 ~~~
 
-Mẫu trên chỉ minh họa tên image; sẽ không pull thành công nếu registry/repository/tag đó không tồn tại hoặc không có quyền. Thay tag bằng digest có thể tăng mức cố định nội dung image được tham chiếu, nhưng vẫn cần kiểm soát cập nhật bảo mật.
+The snippet above only illustrates an image name; pulling fails if that registry/repository/tag does not exist or lacks permissions. Replacing the tag with a digest further locks down the referenced image content, though security updates must still be managed.
 
-### 12. Những nhầm lẫn phổ biến
+### 12. Common Misconceptions
 
-| Nhận định dễ nhầm | Điều đúng cần nhớ |
+| Misconception | Accurate Rule to Remember |
 |---|---|
-| “Có **build** thì Compose lúc nào cũng build từ source khi **up**.” | Khi có cả **image** và **build**, cần xem **pull_policy** và lệnh đang gọi; không mặc định mọi đường chạy đều build mới. |
-| “**image** chỉ dùng cho image tải từ registry.” | **image** cũng có thể là tên/tag đầu ra cho image build local. |
-| “Dockerfile quyết định tên image theo dòng FROM.” | **FROM** chỉ chọn base image; tên image build đầu ra do Compose hoặc lệnh build/tag quyết định. |
-| “Chỉ có build thì image không có tên.” | Compose v2 thường gắn tên mặc định theo **project-service**. |
-| “Đổi project name luôn đổi image name.” | Chỉ rõ với tên Compose tự sinh; tên trong trường **image** vẫn là tên đã khai báo. |
-| “Build lại xong container đang chạy tự cập nhật.” | **build** không tự thay container. Cần **up** để service chạy image mới khi phù hợp. |
-| “Image tag là image ID cố định.” | Tag có thể được chuyển sang image mới; image ID phản ánh nội dung image. |
-| “Đặt image trỏ registry sẽ tự push.” | Push là bước riêng, cần quyền và thao tác rõ ràng. |
-| “build.args và environment giống nhau.” | Một cái truyền dữ liệu cho builder/Dockerfile, một cái truyền cấu hình runtime cho container. |
-| “Chỉ cần dùng tag latest để luôn có bản đúng.” | Tag có thể di chuyển và không nói lên mức tương thích; cần pin/kiểm thử theo quy trình. |
+| "Having **`build`** means Compose always builds from source on **`up`**." | When both **`image`** and **`build`** exist, check **`pull_policy`** and the command being run; do not assume every path triggers a fresh build. |
+| "**`image`** is only for images pulled from a registry." | **`image`** can also name/tag a locally built image. |
+| "The Dockerfile determines the output image name from `FROM`." | **`FROM`** only picks the base image; Compose or build/tag commands set the output image name. |
+| "A build-only service produces an unnamed image." | Compose v2 normally assigns a default name of **`project-service`**. |
+| "Changing the project name always changes the image name." | This applies only to Compose-generated names; an explicit **`image`** field retains its declared name. |
+| "Once rebuilt, running containers automatically update." | **`build`** does not replace containers. Run **`up`** so the service adopts the new image when appropriate. |
+| "An image tag is a fixed image ID." | Tags can move to newer images; the image ID reflects image content. |
+| "Setting **`image`** to a registry pushes automatically." | Pushing is a separate step requiring credentials and an explicit command. |
+| "**`build.args`** and **`environment`** are the same." | One passes build-time inputs to the builder/Dockerfile; the other passes runtime config to the container. |
+| "Just using the `latest` tag guarantees the right version." | Tags are mutable and say nothing about compatibility; pin and test according to workflow policy. |
 
-### 13. Xử lý lỗi liên quan tên image và build
+### 13. Troubleshooting Image Names and Builds
 
-| Dấu hiệu | Nguyên nhân có thể | Bước xử lý |
+| Symptom | Possible Cause | Resolution Step |
 |---|---|---|
-| **pull access denied** hoặc **manifest unknown** | Image/tag không tồn tại, registry thiếu quyền hoặc Compose đang cố pull thay vì build | Kiểm tra **image**, **pull_policy**, quyền registry; dùng **build** rõ ràng nếu ý định là build local |
-| Lệnh **docker compose images** không có service mong đợi | Container service chưa được tạo/chạy trong project đang chọn | Xác nhận project name và **docker compose ps**; chạy **up** khi cần |
-| Image worker có tên khác tài liệu | Project name thực tế khác, dùng **-p**, **COMPOSE_PROJECT_NAME**, hoặc Compose phiên bản khác | Xem project name đang dùng và **docker image ls** |
-| Hai project build cùng tag **demo-compose-api:dev** | Trường **image** tường minh trùng tên, không phân biệt theo project | Đặt tag/repository theo dự án, branch, commit hoặc môi trường |
-| Sửa code nhưng HTTP trả code cũ | Chưa build image mới hoặc container chưa được tạo lại từ image mới | **docker compose up -d --build api**; kiểm tra build context và kết quả HTTP |
-| **failed to read dockerfile** | Sai **build.context** hoặc **build.dockerfile** | Xác nhận Dockerfile tồn tại đúng đường dẫn tương đối từ context |
-| **COPY ... not found** | Tệp ngoài context, đường dẫn COPY sai hoặc bị **.dockerignore** loại | Xem **context**, cấu trúc thư mục, **.dockerignore** |
-| **Additional property pull_policy is not allowed** | Plugin Compose cũ, khóa sai cấp hoặc schema không hiểu | Kiểm tra **docker compose version**, đặt **pull_policy** dưới đúng service và cập nhật plugin nếu cần |
-| Push thất bại hoặc service không có image để push | Chỉ có **build** hoặc registry chưa đúng/quyền thiếu | Khai báo **image** dạng registry/repository/tag; xác thực quyền ghi |
-| Tên tag đúng nhưng image ID khác mong đợi | Tag đã được build lại/pull lại, hoặc đầu vào build thay đổi | Kiểm tra **docker compose images**, **docker image inspect**, quy trình tag/pin |
-| Image build thành công nhưng container **unhealthy** | Lỗi runtime, healthcheck hoặc dependency | **docker compose ps**, **docker compose logs**, kiểm tra endpoint và kết nối |
+| **`pull access denied`** or **`manifest unknown`** | Image/tag does not exist, missing registry credentials, or Compose is trying to pull instead of build | Check **`image`**, **`pull_policy`**, and registry access; set **`build`** policy explicitly if local builds are intended |
+| **`docker compose images`** misses an expected service | Service container has not been created/started in the active project | Confirm project name and **`docker compose ps`**; run **`up`** as needed |
+| Worker image has a different name than documented | Active project name differs due to **`-p`**, **`COMPOSE_PROJECT_NAME`**, or Compose version | Check the active project name and **`docker image ls`** |
+| Two projects overwrite the same **`demo-compose-api:dev`** tag | Explicit **`image`** collides without project differentiation | Namespace tags/repositories per project, branch, commit, or environment |
+| Edited code yet HTTP returns old behavior | Image was not rebuilt or container was not recreated from the new image | Run **`docker compose up -d --build api`**; check build context and HTTP response |
+| **`failed to read dockerfile`** | Incorrect **`build.context`** or **`build.dockerfile`** | Confirm the Dockerfile exists at the path relative to the context |
+| **`COPY ... not found`** | File is outside the context, wrong COPY path, or excluded by **`.dockerignore`** | Inspect **`context`**, directory layout, and **`.dockerignore`** |
+| **`Additional property pull_policy is not allowed`** | Older Compose plugin, wrong YAML indentation level, or unsupported schema | Check **`docker compose version`**, nest **`pull_policy`** under the service, and upgrade the plugin if needed |
+| Push fails or service has no image to push | Service has **`build`** only, or invalid registry / missing permissions | Declare **`image`** in `registry/repository:tag` form; verify write permissions |
+| Tag name is right, yet image ID is unexpected | Tag was rebuilt/re-pulled or build inputs changed | Inspect **`docker compose images`**, **`docker image inspect`**, and tagging/pinning rules |
+| Image builds cleanly yet container is **`unhealthy`** | Runtime, healthcheck, or dependency failure | Check **`docker compose ps`**, **`docker compose logs`**, endpoints, and connectivity |
 
-Quy trình điều tra thường hiệu quả:
+An effective investigation workflow:
 
-1. Kiểm tra **docker compose version** và **docker compose config --quiet**.
-2. Xem **compose.yaml**: service có **image**, **build** và **pull_policy** nào?
-3. Chạy build rõ ràng bằng **docker compose build <service>** nếu cần theo dõi đầu ra builder.
-4. Quan sát image/tag bằng **docker image ls** và **docker image inspect**.
-5. Chạy **docker compose up -d <service>** hoặc **up -d --build** theo mục tiêu.
-6. So kết quả **docker compose images**, **docker compose ps**, log và phản hồi ứng dụng.
+1. Check **`docker compose version`** and **`docker compose config --quiet`**.
+2. Inspect **`compose.yaml`**: what are the service's **`image`**, **`build`**, and **`pull_policy`**?
+3. Run an explicit build with **`docker compose build <service>`** if you need to watch builder output.
+4. Inspect images/tags with **`docker image ls`** and **`docker image inspect`**.
+5. Run **`docker compose up -d <service>`** or **`up -d --build`** as appropriate.
+6. Compare **`docker compose images`**, **`docker compose ps`**, logs, and application responses.
 
-Trước khi chia sẻ log build/inspect, cần loại thông tin nhạy cảm nếu có. Không giải quyết lỗi tag bằng cách xóa bừa volume chứa dữ liệu ứng dụng.
+Before sharing build/inspect logs, strip any sensitive values if present. Never fix tagging issues by blindly deleting volumes containing application data.
 
-### 14. Dữ liệu bền vững, secrets và những thứ image không giải quyết
+### 14. Persistent Data, Secrets, and What Images Do Not Solve
 
-Image đóng gói filesystem và metadata ở thời điểm build. Nó **không thay thế** các cấu hình runtime quan trọng:
+An image packages a filesystem and metadata at build time. It **does not replace** critical runtime configurations:
 
-- **Environment:** cấu hình biến của tiến trình container. Thay **environment** thường cần cập nhật/recreate container, không bắt buộc build lại image.
-- **Network:** kết nối giữa các service dựa vào tên service và network Compose, độc lập với tên tag của image.
-- **Volume:** dữ liệu cần tồn tại qua recreate phải được lưu ở nơi phù hợp. **Build lại image không phải thao tác sao lưu dữ liệu**.
-- **Secrets:** password/token nên được cấp qua cơ chế thích hợp ở build-time hoặc runtime, tránh đưa vào image layer, build args hay tag.
-- **Healthcheck và depends_on:** hỗ trợ đánh giá độ sẵn sàng và thứ tự khởi tạo; không thay đổi cách đặt tên image.
-- **Restart/recreate:** restart container cũ không đưa image mới vào sử dụng; recreate container có thể làm mất dữ liệu nằm trong lớp ghi container cũ, trong khi named volume có vòng đời độc lập.
+- **Environment:** variables configuring container processes. Changing **`environment`** typically requires updating/recreating containers without necessarily rebuilding the image.
+- **Network:** inter-service connectivity relies on service names and Compose networks, independent of image tag names.
+- **Volume:** data that must survive container recreation must reside in an appropriate volume. **Rebuilding an image is not a data backup operation.**
+- **Secrets:** passwords/tokens should be delivered via proper build-time or runtime mechanisms rather than embedded in image layers, build args, or tags.
+- **Healthchecks and `depends_on`:** help evaluate readiness and startup ordering; they do not affect image naming.
+- **Restart/recreate:** restarting an old container does not pick up a new image; recreating a container discards data in its old writable layer, whereas named volumes have independent lifecycles.
 
-Kết thúc bài lab:
+End the lab:
 
 ~~~bash
 docker compose down
 ~~~
 
-Lệnh này xóa container/network của project nhưng thông thường giữ image đã build hoặc pull. Bạn vẫn có thể nhìn thấy **demo-compose-api:dev** và **image-output-lab-worker:latest** qua **docker image ls** sau khi **down**. Nếu muốn dọn image thừa, cần xác định đúng image không còn được sử dụng và áp dụng quy trình dọn dẹp riêng. Không dùng **down -v** để xóa image; cờ này liên quan đến volume và có thể làm mất dữ liệu.
+This removes project containers and networks while preserving built or pulled images by default. You will still see **`demo-compose-api:dev`** and **`image-output-lab-worker:latest`** in **`docker image ls`** after **`down`**. To clean up unused images, identify unused images carefully and run a separate cleanup procedure. Do not use **`down -v`** to delete images; that flag affects volumes and can cause data loss.
 
-### 15. Bài tập thực hành và tiêu chí hoàn thành
+### 15. Practice Exercises and Completion Criteria
 
-**Bài 1 – Dự đoán tên image.** Với project **inventory** và cấu hình:
+**Exercise 1 – Predict Image Names.** Given project **`inventory`** and configuration:
 
 ~~~yaml
 services:
@@ -682,27 +682,27 @@ services:
     image: redis:7-alpine
 ~~~
 
-Hãy điền tên image dự kiến cho ba service. Đáp án: **api → acme/inventory-api:test**; **worker → inventory-worker:latest** theo cách đặt tên mặc định thông dụng của Compose v2; **redis → redis:7-alpine**. Các thư mục **./api** và **./worker** phải có Dockerfile phù hợp mới build được.
+Fill in the expected image names for all three services. Answer: **`api → acme/inventory-api:test`**; **`worker → inventory-worker:latest`** per standard Compose v2 default naming; **`redis → redis:7-alpine`**. Both **`./api`** and **`./worker`** must contain valid Dockerfiles to build.
 
-**Bài 2 – Quan sát cùng một tag qua hai lần build.** Chạy lab với **BUILD_LABEL=api-v1**, ghi image ID của API; đổi build argument thành **api-v2**, chạy **docker compose up -d --build api** và ghi image ID lần nữa. Xác nhận response đổi từ **api-v1** sang **api-v2** trong khi tag vẫn là **demo-compose-api:dev**. Giải thích sự khác nhau giữa **image reference** và **image ID**.
+**Exercise 2 – Observe One Tag Across Two Builds.** Run the lab with **`BUILD_LABEL=api-v1`**, record the API's image ID; change the build argument to **`api-v2`**, run **`docker compose up -d --build api`**, and record the image ID again. Confirm the response changes from **`api-v1`** to **`api-v2`** while the tag stays **`demo-compose-api:dev`**. Explain the difference between **`image reference`** and **`image ID`**.
 
-**Bài 3 – Thay project name.** Chạy **docker compose -p alt-image-lab build worker** và so tên image worker với lần build bằng project name mặc định. Vì sao tên image API tường minh không thay đổi dù project name khác?
+**Exercise 3 – Change Project Name.** Run **`docker compose -p alt-image-lab build worker`** and compare the worker image name with the default-project build. Why did the explicit API image name stay unchanged despite the different project name?
 
-**Bài 4 – Tại sao source mới không xuất hiện?** Một đồng đội sửa **app.py**, chạy **docker compose build api** rồi chỉ chạy **docker compose restart api**. Hãy giải thích vì sao container có thể vẫn chạy image cũ và chọn lệnh áp dụng image mới. Đáp án gợi ý: **docker compose up -d api**, hoặc gộp build và cập nhật bằng **docker compose up -d --build api**.
+**Exercise 4 – Why Isn't New Code Appearing?** A teammate edited **`app.py`**, ran **`docker compose build api`**, and then ran only **`docker compose restart api`**. Explain why the container may still run the old image and identify the command to apply the new image. Suggested answer: **`docker compose up -d api`**, or combine build and update via **`docker compose up -d --build api`**.
 
-**Bài 5 – Chọn chiến lược publish.** Nhóm CI muốn push image API vào registry dưới tag gắn với commit. Hãy giải thích vì sao service cần **image** tường minh, tại sao cần quyền registry và cách staging sử dụng cùng artifact sau khi kiểm thử. Trình bày thêm lý do không đưa secret trong **build.args**.
+**Exercise 5 – Choose a Publish Strategy.** The CI team wants to push the API image to a registry tagged by commit. Explain why the service needs an explicit **`image`**, why registry permissions are required, and how staging consumes the exact same tested artifact. Also explain why secrets should never be passed in **`build.args`**.
 
-**Bài 6 – Chẩn đoán hành vi pull ngoài ý muốn.** Service có cả **image** và **build** nhưng không có **pull_policy**. Người học chạy **up** và thấy Compose thử pull tag từ registry. Hãy đề xuất sửa để môi trường phát triển build từ source một cách rõ ràng và chỉ ra lệnh kiểm chứng. Đáp án: khai báo **pull_policy: build** trong service (với Compose v2 tương thích), dùng **docker compose up -d --build api** hoặc **docker compose build api**, sau đó xem image và phản hồi ứng dụng.
+**Exercise 6 – Diagnose Unexpected Pull Behavior.** A service declares both **`image`** and **`build`** without **`pull_policy`**. A developer runs **`up`** and sees Compose attempt to pull the tag from the registry. Propose a fix so development explicitly builds from source and state the verification command. Answer: declare **`pull_policy: build`** on the service (on a compatible Compose v2 version), run **`docker compose up -d --build api`** or **`docker compose build api`**, then inspect the image and application response.
 
-**Checklist tự đánh giá:**
+**Self-assessment checklist:**
 
-- [ ] Phân biệt được service name, project name, tag, image ID và container ID.
-- [ ] Biết **build** chọn nguồn và **image** có thể là tên của image vừa build.
-- [ ] Dự đoán được tên mặc định **project-service** cho build-only service.
-- [ ] Giải thích được vai trò của **pull_policy** khi image và build cùng tồn tại.
-- [ ] Chạy được lab hai service, kiểm tra image đầu ra và phản hồi API.
-- [ ] Thay build argument, áp dụng image mới và chứng minh tag có thể giữ nguyên khi image ID thay đổi.
-- [ ] Không nhầm build với up/recreate, và không đưa secret vào image/build arg/tag.
-- [ ] Nêu được quy tắc chọn image có tên registry rõ ràng cho CI/CD và image đã phát hành cho môi trường triển khai.
+- [ ] Distinguish service name, project name, tag, image ID, and container ID.
+- [ ] Know that **`build`** chooses the build source and **`image`** can name the built image.
+- [ ] Predict the default **`project-service`** name for build-only services.
+- [ ] Explain the role of **`pull_policy`** when both `image` and `build` are present.
+- [ ] Run the two-service lab and inspect output images and API responses.
+- [ ] Change a build argument, apply the new image, and prove a tag can stay the same while the image ID changes.
+- [ ] Avoid confusing `build` with `up`/recreate, and keep secrets out of images, build args, and tags.
+- [ ] State the rules for choosing registry-qualified image names in CI/CD and released images for deployment environments.
 
-**Kết quả mong đợi:** Bạn có thể kết hợp **build** với **image** để tạo artifact có tên/tag dự đoán được, hiểu tại sao Compose sinh tên **project-service** khi chỉ có **build**, và dùng lệnh CLI để xác minh image nào thực sự được container chạy. Kiến thức này giúp quản lý chính xác việc build, kiểm thử và phát hành từng service trong stack Compose nhiều container có thể tái tạo.
+**Expected outcome:** You can combine **`build`** and **`image`** to produce artifacts with predictable names/tags, understand why Compose generates **`project-service`** names for **`build`**-only services, and use CLI commands to verify which image a container actually runs. This knowledge ensures accurate building, testing, and releasing per service in reproducible multi-container Compose stacks.

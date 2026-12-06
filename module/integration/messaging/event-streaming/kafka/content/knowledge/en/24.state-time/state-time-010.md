@@ -1,19 +1,19 @@
-# Suppress, cache và thời điểm phát kết quả tổng hợp
+# Suppress, Caching, and When Aggregation Results Are Emitted
 
-Kafka Streams thường phát ra một bản cập nhật mỗi khi KTable thay đổi. Với một phép aggregation, một key có thể được cập nhật hàng trăm lần trong một cửa sổ thời gian. Downstream nhận toàn bộ các thay đổi đó có thể tốn network, I/O và chi phí xử lý, trong khi một số use case chỉ cần kết quả cuối cùng của cửa sổ hoặc muốn giới hạn tần suất phát cập nhật.
+Kafka Streams typically emits an update whenever a `KTable` changes. In an aggregation, a single key can be updated hundreds of times within a time window. Downstream systems receiving all those changes can incur heavy network, I/O, and processing costs, whereas some use cases only need the final result of a window or want to rate-limit updates.
 
-Kafka Streams có hai cơ chế liên quan nhưng giải quyết hai mục đích khác nhau:
+Kafka Streams has two related mechanisms that solve different purposes:
 
-- **KTable cache** gom và hợp nhất các cập nhật trong bộ đệm để giảm số lần ghi/forward. Đây chủ yếu là tối ưu hiệu năng.
-- **Suppression** là một toán tử DSL có semantics rõ ràng về thời điểm phát record. Nó có thể giữ các cập nhật cho đến khi cửa sổ đóng hoặc giới hạn tần suất phát theo key.
+- **KTable cache** buffers and coalesces updates to reduce writes/forwards. This is primarily a performance optimization.
+- **Suppression** is a DSL operator with explicit semantics controlling when records are emitted. It can hold updates until a window closes or rate-limit emissions per key.
 
-Muốn chọn đúng cơ chế, cần hiểu stream-time, window end, grace period, late event và giới hạn buffer. Suppression không phải bộ hẹn giờ theo đồng hồ máy; thời điểm phát của nó gắn với tiến triển thời gian trong stream.
+Choosing the right mechanism requires understanding stream-time, window end, grace periods, late events, and buffer limits. Suppression is not a wall-clock timer; its emission timing is tied to time progression inside the stream.
 
-## 1. KTable phát cập nhật như thế nào?
+## 1. How Does `KTable` Emit Updates?
 
-KTable biểu diễn trạng thái mới nhất theo key. Khi aggregation nhận record mới, state store được cập nhật và KTable có thể phát ra một changelog record chứa giá trị mới.
+A `KTable` represents the latest state per key. When an aggregation receives a new record, the state store updates and the `KTable` can emit a changelog record containing the new value.
 
-Ví dụ đếm số đơn hàng theo customer:
+Example counting orders per customer:
 
 ~~~text
 Input events:
@@ -29,17 +29,17 @@ customer-7 -> 3
 customer-7 -> 4
 ~~~
 
-Mỗi dòng là một trạng thái mới của cùng key. Nếu downstream chỉ cần số lượng cuối cùng sau 5 phút, phát cả bốn update có thể không cần thiết.
+Each line represents a new state for the same key. If downstream only needs the final count after 5 minutes, emitting all four updates may be unnecessary.
 
-KTable update stream có semantics upsert:
+`KTable` update streams have upsert semantics:
 
-- Record có key và value khác null: tạo hoặc cập nhật trạng thái của key.
-- Record có key và value null: tombstone, biểu thị xóa trạng thái của key.
-- KTable downstream giữ giá trị mới nhất mà nó nhận được cho từng key.
+- Record with key and non-null value: creates or updates the key's state.
+- Record with key and `null` value: tombstone, representing deletion of the key's state.
+- Downstream `KTable`s retain the latest value received for each key.
 
-### 1.1. KTable không phải một snapshot bất biến
+### 1.1. A `KTable` Is Not an Immutable Snapshot
 
-KTable là một luồng thay đổi trạng thái. Một phép aggregation như count() có thể cập nhật liên tục:
+A `KTable` is a stream of state changes. An aggregation like `count()` can update continuously:
 
 ~~~java
 KTable<String, Long> counts =
@@ -48,48 +48,48 @@ KTable<String, Long> counts =
         .count();
 ~~~
 
-Nếu bốn event của customer-7 lần lượt đến, KTable có thể tạo bốn update như ví dụ. Consumer của topic đầu ra có thể nhận nhiều giá trị cho cùng key và phải hiểu đây là các bản cập nhật trạng thái.
+If four events for `customer-7` arrive sequentially, the `KTable` can produce four updates as shown above. Consumers of the output topic may receive multiple values for the same key and must interpret them as state updates.
 
-Nếu downstream ghi database bằng upsert, nhận nhiều update có thể vẫn đúng nhưng làm tăng write load. Nếu downstream gửi thông báo cho người dùng, phát mọi intermediate value có thể gây spam.
+If downstream writes to a database via upsert, receiving multiple updates may remain correct yet increase write load. If downstream sends user notifications, emitting every intermediate value can cause spam.
 
-## 2. KTable cache: gom cập nhật để giảm I/O
+## 2. `KTable` Cache: Coalescing Updates to Reduce I/O
 
-Kafka Streams có cache cho state store. Khi cache bật, các cập nhật cho cùng key có thể được coalesce trước khi flush xuống state store hoặc forward tới downstream processor.
+Kafka Streams provides caching for state stores. When caching is enabled, updates for the same key can be coalesced before flushing to the state store or forwarding to downstream processors.
 
-Ví dụ trong một khoảng cache flush:
+Example during a cache flush interval:
 
 ~~~text
-Updates từ aggregation:
+Updates from aggregation:
 customer-7 -> 1
 customer-7 -> 2
 customer-7 -> 3
 customer-7 -> 4
 
-Giá trị được giữ trong cache:
+Value held in cache:
 customer-7 -> 4
 
-Sau flush:
+After flush:
 customer-7 -> 4
 ~~~
 
-Cache có thể giảm số lần ghi RocksDB và số lượng update được truyền qua topology. Đây là tối ưu hiệu năng, không phải cam kết chỉ phát một kết quả cuối cùng.
+Caching can reduce RocksDB writes and update traffic across the topology. It is a performance optimization, not a guarantee to emit only a single final result.
 
-### 2.1. Cache được flush khi nào?
+### 2.1. When Is the Cache Flushed?
 
-Cache có thể được flush khi:
+The cache can be flushed when:
 
-- Bộ đệm đạt ngưỡng dung lượng.
-- Kafka Streams thực hiện commit theo chu kỳ.
-- Các điều kiện nội bộ của state store yêu cầu flush.
-- Application đóng hoặc chuyển trạng thái theo lifecycle.
+- The buffer reaches its capacity limit.
+- Kafka Streams performs a periodic commit.
+- Internal state store conditions require a flush.
+- The application closes or transitions states per lifecycle.
 
-commit.interval.ms có ảnh hưởng đến nhịp commit và flush. Tuy nhiên, không nên hiểu nó là một lịch phát kết quả chính xác theo đồng hồ tường. Cache cũng có thể flush sớm khi đầy.
+`commit.interval.ms` influences the commit and flush cadence. However, do not treat it as an exact wall-clock emission schedule. The cache can also flush early when full.
 
-Nếu cache flush sau mỗi nhóm update, downstream vẫn có thể nhận nhiều bản cập nhật trước khi window đóng.
+If the cache flushes after each batch of updates, downstream can still receive multiple updates before the window closes.
 
-### 2.2. Cấu hình cache của state store
+### 2.2. Configuring the State Store Cache
 
-Với các phiên bản Kafka Streams hiện đại, cấu hình cache state store dùng property statestore.cache.max.bytes. Ví dụ:
+In modern Kafka Streams versions, state store cache size is configured via `statestore.cache.max.bytes`. Example:
 
 ~~~java
 Properties props = new Properties();
@@ -112,17 +112,17 @@ props.put(
 );
 ~~~
 
-Property cache giới hạn dung lượng bộ đệm state store theo cấu hình của Kafka Streams. Cần đọc tài liệu đúng phiên bản vì các bản cũ có thể dùng tên cấu hình cache.max.bytes.buffering, hiện đã được thay thế/deprecate trong các phiên bản mới.
+The cache property limits state store buffer capacity as configured in Kafka Streams. Check the documentation for your exact version, as older releases used `cache.max.bytes.buffering`, which has been replaced/deprecated in newer versions.
 
-Ngân sách cache được cấu hình ở cấp Kafka Streams client và được chia sẻ giữa các stream thread của instance đó; không hiểu con số 64 MB trong ví dụ là 64 MB cho từng state store riêng lẻ. Khi chạy nhiều instance, mỗi instance có ngân sách cache riêng.
+The cache budget is configured at the Kafka Streams client level and shared among the instance's stream threads; do not misread 64 MB in the example as 64 MB per individual state store. When running multiple instances, each instance has its own cache budget.
 
-Đặt cache bằng 0 sẽ tắt caching. Tắt cache có thể làm các update được forward thường xuyên hơn, tăng write amplification và downstream traffic. Chỉ nên tắt khi cần semantics quan sát từng update hoặc sau khi đo tác động.
+Setting cache size to `0` disables caching. Disabling caching causes updates to forward more frequently, increasing write amplification and downstream traffic. Only disable it when every update must be observed or after measuring the impact.
 
-### 2.3. Cache không biết khi nào window đã kết thúc
+### 2.3. The Cache Does Not Know When a Window Ends
 
-Cache chỉ gom cập nhật trong thời gian chúng nằm trong bộ đệm. Nó không biết nghiệp vụ yêu cầu đợi đến cuối cửa sổ 5 phút.
+The cache only coalesces updates while they remain in the buffer. It has no awareness that business logic expects waiting until the end of a 5-minute window.
 
-Ví dụ:
+Example:
 
 ~~~text
 10:00:10  customer-7 -> 1
@@ -133,81 +133,81 @@ Ví dụ:
 10:05:00  window end
 ~~~
 
-Downstream vẫn có thể nhận update tại 10:00:30 và 10:01:30, trước khi window kết thúc. Cache không thay thế được final-result semantics.
+Downstream can still receive updates at 10:00:30 and 10:01:30 prior to window end. Caching cannot substitute for final-result semantics.
 
-## 3. Suppression là gì?
+## 3. What Is Suppression?
 
-Suppression là một toán tử trên KTable, được cấu hình qua suppress() và Suppressed. Nó giữ các update trong buffer và chỉ phát theo chính sách thời gian đã chọn.
+Suppression is an operator on `KTable`, configured via `suppress()` and `Suppressed`. It holds updates in a buffer and emits them only according to the chosen time policy.
 
-Hai chính sách thường gặp:
+Two common policies:
 
-- untilWindowCloses(...): giữ kết quả windowed aggregation cho đến khi window đóng, bao gồm grace period.
-- untilTimeLimit(...): giới hạn tần suất phát update theo key trong một khoảng stream-time.
+- `untilWindowCloses(...)`: holds windowed aggregation results until the window closes, including its grace period.
+- `untilTimeLimit(...)`: rate-limits updates per key over a stream-time interval.
 
-Suppression thay đổi thời điểm downstream nhìn thấy update. Vì vậy, đây là một phần semantics của topology, không chỉ là tối ưu cache.
+Suppression changes when downstream observes updates. Therefore, it is part of topology semantics rather than merely a cache optimization.
 
-### 3.1. So sánh cache và suppression
+### 3.1. Comparing Cache and Suppression
 
-| Tiêu chí | KTable cache | Suppression |
+| Criterion | KTable Cache | Suppression |
 |---|---|---|
-| Mục đích | Giảm state-store write và update traffic | Điều khiển thời điểm phát kết quả |
-| Biết window end | Không | Có với untilWindowCloses |
-| Giới hạn tần suất theo key | Không có bảo đảm rõ ràng | Có với untilTimeLimit |
-| Bảo đảm final result | Không | Có với untilWindowCloses nếu buffer strict |
-| Có thể flush sớm | Có khi cache đầy/commit | Tùy BufferConfig |
-| Cấu hình | State store cache và commit | Suppressed.BufferConfig |
-| Tác động | Tối ưu hiệu năng | Thay đổi output timing/semantics |
+| Purpose | Reduce state-store writes and update traffic | Control when results are emitted |
+| Aware of window end | No | Yes, with `untilWindowCloses` |
+| Rate-limits per key | No clear guarantee | Yes, with `untilTimeLimit` |
+| Guarantees final result | No | Yes, with `untilWindowCloses` if buffer is strict |
+| Can flush early | Yes, when cache fills/commits | Depends on `BufferConfig` |
+| Configuration | State store cache and commit | `Suppressed.BufferConfig` |
+| Effect | Performance optimization | Changes output timing/semantics |
 
-Hai cơ chế có thể cùng tồn tại. Cache giảm lượng update mà suppression phải nhận; suppression tiếp tục giữ kết quả cho đến thời điểm được chỉ định.
+Both mechanisms can coexist. Caching reduces the volume of updates sent into suppression; suppression continues holding results until the designated emission point.
 
-## 4. Stream-time, event-time và wall-clock time
+## 4. Stream-Time, Event-Time, and Wall-Clock Time
 
-Để hiểu suppression, cần phân biệt ba khái niệm thời gian.
+To understand suppression, distinguish three time concepts.
 
-- **Event timestamp:** timestamp gắn với record, thường được trích xuất từ event hoặc metadata Kafka.
-- **Stream-time:** khái niệm thời gian tiến triển trong task dựa trên timestamp của các record đã xử lý.
-- **Wall-clock time:** thời gian thực của máy đang chạy application.
+- **Event timestamp:** timestamp attached to a record, usually extracted from the event or Kafka metadata.
+- **Stream-time:** time progression inside a task driven by timestamps of processed records.
+- **Wall-clock time:** real time on the machine running the application.
 
-Kafka Streams dùng timestamp extractor để lấy timestamp cho record. Stream-time tiến triển khi task xử lý record có timestamp mới. Nó không đơn giản là thời gian hiện tại của máy.
+Kafka Streams uses a timestamp extractor to obtain record timestamps. Stream-time advances as the task processes records with newer timestamps. It is not simply the machine's current clock.
 
-Ví dụ:
+Example:
 
 ~~~text
-Máy hiện tại: 10:10:00
+Machine clock: 10:10:00
 
-Record đã xử lý:
+Processed records:
 10:00:00
 10:00:05
 10:00:12
 
-Stream-time xấp xỉ timestamp lớn nhất đã quan sát:
+Stream-time approximates max observed timestamp:
 10:00:12
 ~~~
 
-Nếu không có record mới, stream-time có thể không tiến thêm dù wall-clock tiếp tục chạy.
+Without new records, stream-time may not advance even as wall-clock keeps running.
 
-### 4.1. Suppression không phải timer theo wall-clock
+### 4.1. Suppression Is Not a Wall-Clock Timer
 
-Giả sử một window kết thúc lúc 10:05 và grace period là 1 phút. Nếu không có record nào mới được xử lý để đẩy stream-time qua ngưỡng đóng window, kết quả final có thể chưa được phát dù đồng hồ máy đã chỉ 10:10.
+Suppose a window ends at 10:05 with a 1-minute grace period. If no new records are processed to push stream-time past the window closure threshold, the final result may not be emitted even though the host clock reads 10:10.
 
-Khi record mới có timestamp đủ lớn được xử lý, stream-time tiến lên và các window đủ điều kiện đóng mới được phát.
+Once a new record with a sufficiently high timestamp is processed, stream-time advances and eligible closed windows are emitted.
 
-Điều này quan trọng với topic ít traffic hoặc partition bị idle. Không được thiết kế SLA theo kiểu “đúng 5 phút sau record đầu tiên chắc chắn có output” nếu dùng suppression dựa trên stream-time.
+This matters for low-traffic topics or idle partitions. Never design SLAs promising "output guaranteed exactly 5 minutes after the first record" when relying on stream-time suppression.
 
-### 4.2. Timestamp extractor quyết định thời gian của stream
+### 4.2. `TimestampExtractor` Defines Stream Time
 
-Kafka Streams có thể lấy timestamp từ:
-- Timestamp do producer ghi vào Kafka record.
-- Field timestamp trong payload thông qua custom TimestampExtractor.
-- WallclockTimestampExtractor, nếu ứng dụng chủ động chọn semantics này.
+Kafka Streams can obtain timestamps from:
+- Timestamps written by producers into Kafka records.
+- Timestamp fields in payloads via a custom `TimestampExtractor`.
+- `WallclockTimestampExtractor`, if the application intentionally chooses those semantics.
 
-Dùng timestamp nghiệp vụ giúp window theo event-time. Dùng wall-clock extractor có thể làm timestamp record phản ánh thời gian xử lý, nhưng stream-time vẫn tiến triển thông qua record được xử lý; suppression không biến thành một scheduler độc lập chạy khi không có input.
+Using business timestamps produces event-time windows. Using the wall-clock extractor makes record timestamps reflect processing time, yet stream-time still advances only as records are processed; suppression does not turn into an independent scheduler running when there is no input.
 
-Nếu timestamp bị sai, nằm quá xa trong tương lai hoặc không đơn điệu theo dữ liệu thực tế, window closure và suppression timing có thể bất thường.
+If timestamps are malformed, far in the future, or non-monotonic relative to actual data, window closure and suppression timing can behave unexpectedly.
 
-## 5. Window end và grace period
+## 5. Window End and Grace Period
 
-Windowed aggregation chia record thành các cửa sổ thời gian. Ví dụ tumbling window 5 phút:
+Windowed aggregations partition records into time windows. Example 5-minute tumbling windows:
 
 ~~~text
 Window A: [10:00, 10:05)
@@ -215,23 +215,23 @@ Window B: [10:05, 10:10)
 Window C: [10:10, 10:15)
 ~~~
 
-Window thường được biểu diễn theo khoảng nửa mở: bắt đầu được tính, kết thúc không được tính. Record có timestamp đúng 10:05 thuộc window kế tiếp.
+Windows are typically represented as half-open intervals: start inclusive, end exclusive. A record with timestamp exactly 10:05 belongs to the next window.
 
-Grace period là khoảng thời gian cho phép record đến muộn sau window end mà vẫn được chấp nhận vào window cũ.
+The grace period is the interval after window end during which late-arriving records are still accepted into the older window.
 
-Ví dụ:
+Example:
 
-- Window: 10:00 đến trước 10:05.
-- Grace: 1 phút.
-- Record timestamp 10:04:50 vẫn thuộc window.
-- Record timestamp 10:05:30 có thể được chấp nhận vào window cũ nếu đến khi stream-time chưa vượt ngưỡng grace.
-- Khi stream-time đã đi qua window end cộng grace, window đủ điều kiện đóng và suppression có thể phát kết quả cuối.
+- Window: 10:00 up to before 10:05.
+- Grace: 1 minute.
+- Record timestamp 10:04:50 still belongs to the window.
+- Record timestamp 10:05:30 can be accepted into the old window if arriving before stream-time exceeds the grace threshold.
+- Once stream-time passes window end plus grace, the window becomes eligible to close and suppression can emit the final result.
 
-Grace period không phải thời gian chờ tính từ lúc record đầu tiên tới. Nó gắn với thời điểm kết thúc của window.
+Grace period is not a wait duration measured from when the first record arrives. It is tied to the window's end time.
 
-### 5.1. Cấu hình window có grace
+### 5.1. Configuring a Window with Grace
 
-Ví dụ 5 phút tumbling window với grace 1 phút:
+Example 5-minute tumbling window with 1-minute grace:
 
 ~~~java
 TimeWindows windows =
@@ -261,26 +261,26 @@ KTable<Windowed<String>, Long> counts =
         );
 ~~~
 
-selectKey() thay key từ orderId sang customerId. groupByKey() kích hoạt repartition cần thiết để các event cùng customer được xử lý trên cùng partition trước khi aggregation.
+`selectKey()` changes the key from `orderId` to `customerId`. `groupByKey()` triggers the repartitioning needed so events for the same customer execute on the same partition before aggregation.
 
-### 5.2. Grace càng dài, final output càng muộn
+### 5.2. Longer Grace Means Later Final Output
 
-Grace dài cho phép chấp nhận event đến muộn lâu hơn, nhưng cũng kéo dài thời gian giữ state và suppression buffer.
+Longer grace accepts late events for longer, yet also extends state and suppression buffer retention.
 
-| Grace period | Lợi ích | Chi phí |
+| Grace Period | Benefit | Cost |
 |---|---|---|
-| 0 | Final result có thể phát sớm hơn | Event đến muộn dễ bị loại |
-| 30 giây | Chấp nhận trễ ngắn | Giữ state/buffer lâu hơn 30 giây |
-| 5 phút | Phù hợp nguồn có độ trễ lớn hơn | Output final muộn, buffer lớn hơn |
-| 1 giờ | Chấp nhận dữ liệu rất trễ | Tăng state, storage và thời gian phục hồi |
+| 0 | Final results can emit sooner | Late events easily dropped |
+| 30 seconds | Tolerates short delays | Holds state/buffer 30 seconds longer |
+| 5 minutes | Fits higher-latency sources | Final output delayed, larger buffer |
+| 1 hour | Tolerates very late data | Increases state, storage, and recovery time |
 
-Chọn grace dựa trên phân phối độ trễ thực tế của nguồn, không chọn chỉ vì muốn output xuất hiện sớm.
+Choose grace from real source delay distributions, not simply to make outputs appear early.
 
-## 6. untilWindowCloses: chỉ phát kết quả cuối cùng của window
+## 6. `untilWindowCloses`: Emitting Only the Final Window Result
 
-Với windowed KTable, untilWindowCloses() giữ các update cho đến khi stream-time đi qua window end cộng grace. Khi đó, nó phát giá trị cuối cùng cho từng key-window.
+For a windowed `KTable`, `untilWindowCloses()` holds updates until stream-time passes window end plus grace. At that point, it emits the final value for each key-window.
 
-Ví dụ:
+Example:
 
 ~~~java
 KTable<Windowed<String>, Long> finalCounts =
@@ -293,9 +293,9 @@ KTable<Windowed<String>, Long> finalCounts =
     );
 ~~~
 
-Đây là strict buffer: nếu buffer đầy, application dừng thay vì phát sớm một giá trị trung gian. Nhờ vậy, semantics “chỉ phát sau khi window đóng” được giữ.
+This is a strict buffer: if the buffer fills up, the application shuts down rather than prematurely emitting an intermediate value. Thus, the "emit only after window closes" semantics are preserved.
 
-Đầu ra:
+Output:
 
 ~~~java
 finalCounts
@@ -309,11 +309,11 @@ finalCounts
     );
 ~~~
 
-Output key là Windowed<String>, chứa customerId và thông tin window. Downstream có thể dùng key này để phân biệt kết quả của customer-7 trong từng window.
+The output key is `Windowed<String>`, containing `customerId` and window metadata. Downstream can use this key to distinguish `customer-7`'s results across individual windows.
 
-### 6.1. Ví dụ diễn tiến
+### 6.1. Progression Example
 
-Window 10:00–10:05, grace 1 phút:
+Window 10:00–10:05, 1-minute grace:
 
 ~~~text
 Event timestamp 10:00:10 -> count 1
@@ -321,35 +321,35 @@ Event timestamp 10:01:00 -> count 2
 Event timestamp 10:03:20 -> count 3
 Event timestamp 10:04:50 -> count 4
 
-KTable trung gian:
+Intermediate KTable:
 customer-7@[10:00,10:05) -> 1
 customer-7@[10:00,10:05) -> 2
 customer-7@[10:00,10:05) -> 3
 customer-7@[10:00,10:05) -> 4
 
-Khi stream-time đi qua 10:06:
+When stream-time passes 10:06:
 customer-7@[10:00,10:05) -> 4
 ~~~
 
-Downstream chỉ nhận một kết quả final cho key-window. Các update trung gian không được phát qua suppression operator.
+Downstream receives only one final result per key-window. Intermediate updates are not emitted through the suppression operator.
 
-### 6.2. untilWindowCloses chỉ áp dụng cho windowed table
+### 6.2. `untilWindowCloses` Applies Only to Windowed Tables
 
-Không thể dùng untilWindowCloses() cho KTable không có window key. Nếu cần giới hạn tần suất phát của KTable thông thường, xem untilTimeLimit().
+You cannot use `untilWindowCloses()` on a non-windowed `KTable`. To rate-limit emissions from a regular `KTable`, see `untilTimeLimit()`.
 
-Cũng cần phân biệt final của một window với final của một entity trong toàn bộ vòng đời. Một customer có thể có kết quả final ở nhiều window khác nhau.
+Also distinguish final for a single window from final for an entity across its entire lifetime. One customer can have final results across many distinct windows.
 
-### 6.3. Final là final theo grace policy
+### 6.3. Final Means Final Under the Grace Policy
 
-Sau khi window đóng, event đến muộn hơn ngưỡng grace không được bổ sung vào kết quả final của window đó theo semantics windowed aggregation. Nếu nghiệp vụ cần sửa lại kết quả sau thời điểm này, phải có một quy trình correction/reconciliation riêng, hoặc chọn grace đủ dài ngay từ đầu.
+Once a window closes, events arriving past the grace threshold are not added to that window's final result under windowed aggregation semantics. If business logic requires amending results afterward, you need a separate correction/reconciliation workflow, or a sufficiently long grace period from the start.
 
-Không dùng suppression để che giấu dữ liệu trễ. Cần đo late-record drop và xác định có cần backfill hay không.
+Do not use suppression to hide late data. Measure late-record drops and determine whether backfill is needed.
 
-## 7. untilTimeLimit: giới hạn tần suất update theo key
+## 7. `untilTimeLimit`: Rate-Limiting Updates per Key
 
-untilTimeLimit() phù hợp với KTable không windowed hoặc use case cần giới hạn số lần phát update trong một khoảng stream-time.
+`untilTimeLimit()` fits non-windowed `KTable`s or use cases needing to cap update emissions within a stream-time span.
 
-Ví dụ:
+Example:
 
 ~~~java
 KTable<String, Long> throttledCounts =
@@ -363,48 +363,48 @@ KTable<String, Long> throttledCounts =
     );
 ~~~
 
-Với mỗi key, suppression giữ update trong khoảng thời gian giới hạn rồi phát giá trị mới nhất. Các update tiếp theo đến trong khoảng chờ thay thế giá trị đang buffer; chúng không nhất thiết khởi động lại bộ đếm thời gian của chu kỳ hiện tại.
+For each key, suppression holds updates for the time limit and then emits the latest value. Subsequent updates arriving during the wait replace the buffered value; they do not necessarily reset the current cycle's timer.
 
-Sau khi một update được phát, các update mới có thể bắt đầu chu kỳ suppression tiếp theo.
+After an update is emitted, new updates can start the next suppression cycle.
 
-### 7.1. untilTimeLimit không phải final window result
+### 7.1. `untilTimeLimit` Is Not a Final Window Result
 
-Giả sử customer-7 được cập nhật liên tục:
+Suppose `customer-7` updates continuously:
 
 ~~~text
 Stream-time 10:00:00 -> customer-7 = 10
 Stream-time 10:00:05 -> customer-7 = 11
 Stream-time 10:00:10 -> customer-7 = 12
-Stream-time 10:00:30 -> phát customer-7 = 12
+Stream-time 10:00:30 -> emits customer-7 = 12
 Stream-time 10:00:35 -> customer-7 = 13
-Stream-time 10:01:00 -> phát customer-7 = 13
+Stream-time 10:01:00 -> emits customer-7 = 13
 ~~~
 
-Đây là rate limiting/debounce theo key. Giá trị được phát là snapshot mới nhất ở thời điểm suppression cho phép phát, không phải kết quả cuối cùng của một window nghiệp vụ.
+This is per-key rate limiting/debouncing. The emitted value is the latest snapshot when suppression permits emission, not the final result of a business window.
 
-Nếu cần một kết quả duy nhất khi window kết thúc, hãy dùng untilWindowCloses().
+If you need a single result when a window finishes, use `untilWindowCloses()`.
 
-### 7.2. Thời gian của untilTimeLimit cũng dựa trên stream-time
+### 7.2. `untilTimeLimit` Timing Also Relies on Stream-Time
 
-Nếu stream-time không tiến triển vì không có record mới, update đang được giữ có thể chưa được phát dù wall-clock đã vượt 30 giây.
+If stream-time does not advance because no new records arrive, buffered updates may remain held even after 30 wall-clock seconds pass.
 
-Nếu nghiệp vụ cần gửi thông báo đúng giờ wall-clock ngay cả khi topic idle, cần một cơ chế scheduler/punctuation hoặc hệ thống điều phối riêng. Không giả định untilTimeLimit() là cron timer.
+If business logic must send notifications on exact wall-clock schedules even when topics are idle, use a separate scheduler/punctuation or orchestration system. Never assume `untilTimeLimit()` is a cron timer.
 
-## 8. BufferConfig và hành vi khi buffer đầy
+## 8. `BufferConfig` and Behavior When the Buffer Fills
 
-Suppression cần buffer để giữ update chưa được phát. Buffer có thể tăng khi:
-- Có nhiều key/window đang mở.
-- Grace period dài.
-- Input throughput cao.
-- Stream-time không tiến triển.
-- Downstream hoặc task không xử lý kịp.
-- Có nhiều cửa sổ chồng lấp như hopping windows.
+Suppression needs a buffer to hold unemitted updates. The buffer can grow when:
+- Many keys/windows are open.
+- Grace period is long.
+- Input throughput is high.
+- Stream-time stalls.
+- Downstream or tasks fall behind.
+- Many overlapping windows exist, such as hopping windows.
 
-Cần chọn giới hạn buffer theo dung lượng, cardinality và thời gian giữ.
+Choose buffer limits based on capacity, cardinality, and hold duration.
 
-### 8.1. Unbounded buffer
+### 8.1. Unbounded Buffer
 
-Ví dụ:
+Example:
 
 ~~~java
 Suppressed.untilWindowCloses(
@@ -412,13 +412,13 @@ Suppressed.untilWindowCloses(
 );
 ~~~
 
-Unbounded không đặt giới hạn buffer. Nó tránh việc buffer đầy làm thay đổi semantics, nhưng có thể khiến tài nguyên tăng không kiểm soát khi số key/window lớn hoặc stream-time bị kẹt.
+Unbounded places no limit on the buffer. It prevents a full buffer from altering semantics, yet can cause uncontrolled resource growth when key/window counts are large or stream-time stalls.
 
-Không dùng unbounded trong production mà không có capacity estimate, monitoring và giới hạn hạ tầng phù hợp.
+Do not use `unbounded` in production without capacity estimates, monitoring, and appropriate infrastructure limits.
 
-### 8.2. Strict buffer: dừng khi đầy
+### 8.2. Strict Buffer: Shut Down When Full
 
-Ví dụ:
+Example:
 
 ~~~java
 Suppressed.BufferConfig strictBuffer =
@@ -427,9 +427,9 @@ Suppressed.BufferConfig strictBuffer =
         .shutDownWhenFull();
 ~~~
 
-Khi đạt giới hạn, strict buffer phát sinh lỗi và Kafka Streams dừng xử lý theo chính sách shutdown của stream thread/application thay vì phát sớm record. Điều này bảo toàn yêu cầu final-only nhưng làm topology ngừng tiến triển cho đến khi nguyên nhân được xử lý hoặc capacity được điều chỉnh.
+Upon hitting the limit, a strict buffer raises an error and Kafka Streams stops processing per stream-thread/application shutdown policies rather than emitting records early. This preserves final-only guarantees, yet halts topology progress until the root cause is resolved or capacity is adjusted.
 
-Có thể giới hạn theo số record:
+You can also bound by record count:
 
 ~~~java
 Suppressed.BufferConfig strictByCount =
@@ -438,11 +438,11 @@ Suppressed.BufferConfig strictByCount =
         .shutDownWhenFull();
 ~~~
 
-Chọn maxBytes thường phản ánh dung lượng tốt hơn khi kích thước record biến động mạnh. maxRecords dễ hiểu nhưng 500.000 record nhỏ và 500.000 record lớn có chi phí rất khác nhau.
+Choosing `maxBytes` usually reflects memory consumption better when record sizes vary widely. `maxRecords` is intuitive, yet 500,000 tiny records and 500,000 large records have very different costs.
 
-### 8.3. Eager buffer: phát sớm khi đầy
+### 8.3. Eager Buffer: Emit Early When Full
 
-Với use case chấp nhận update sớm, có thể cấu hình:
+For use cases accepting early updates, configure:
 
 ~~~java
 Suppressed.BufferConfig eagerBuffer =
@@ -451,42 +451,42 @@ Suppressed.BufferConfig eagerBuffer =
         .emitEarlyWhenFull();
 ~~~
 
-Khi buffer đầy, suppression có thể phát một số record sớm để giải phóng chỗ. Điều này có thể phá vỡ kỳ vọng “chỉ phát kết quả final” nếu dùng cho window-close suppression.
+When full, suppression can emit some records early to free space. This breaks the "emit only final results" expectation if used for window-close suppression.
 
-untilWindowCloses() yêu cầu strict buffer config để không làm suy yếu finality. Không dùng eager policy cho bài toán cần final-only output.
+`untilWindowCloses()` requires a strict buffer config so finality is not weakened. Never use an eager policy when final-only output is required.
 
-### 8.4. Tính capacity theo số key và window đang mở
+### 8.4. Sizing Capacity by Open Key-Windows
 
-Ước lượng sơ bộ:
+Rough initial estimate:
 
 \[
 BufferBytes \approx ActiveKeyWindows \times AverageBufferedRecordBytes
 \]
 
-Ví dụ:
-- 200.000 key-window đang mở.
-- Mỗi buffered record trung bình 300 byte.
-- Buffer payload xấp xỉ 60 MB, chưa tính overhead store/index/serialization.
+Example:
+- 200,000 open key-windows.
+- Each buffered record averages 300 bytes.
+- Buffer payload is approximately 60 MB, before store/index/serialization overhead.
 
-Đây chỉ là ước lượng ban đầu. Đo trên dữ liệu thực tế và để headroom cho peak traffic, skew và late event.
+This is only a starting estimate. Measure on real data and leave headroom for peak traffic, skew, and late events.
 
-## 9. Suppression buffer và phục hồi
+## 9. Suppression Buffers and Recovery
 
-Suppression là stateful operation. Buffer giữ các update chưa đủ điều kiện phát, nên cần tính tới:
-- Dung lượng buffer.
-- Changelog/restore behavior theo cấu hình store và phiên bản.
-- Thời gian phục hồi sau restart.
-- Disk và network khi restore.
-- Standby replica nếu application sử dụng.
-- Trạng thái window/grace tại thời điểm restart.
+Suppression is a stateful operation. Its buffer holds unemitted updates, so you must account for:
+- Buffer size.
+- Changelog/restore behavior per store config and version.
+- Recovery duration after restart.
+- Disk and network during restoration.
+- Standby replicas if used by the application.
+- Window/grace state at the moment of restart.
 
-Không giả định buffer là một hàng đợi vô hình không tốn tài nguyên. Hãy kiểm tra state store và internal topic liên quan trong topology thực tế, đặc biệt khi dùng nhiều key-window hoặc grace dài.
+Do not treat the buffer as a free invisible queue. Inspect the associated state stores and internal topics in your actual topology, especially with many key-windows or long grace.
 
-Sau restart, application phải phục hồi state và tiếp tục xử lý sao cho kết quả final không bị mất hoặc phát lặp ngoài semantics đã thiết kế. Kiểm thử crash/restart khi buffer đang chứa nhiều update trước khi đưa vào production.
+After restarts, the application must recover state and resume so final results are neither lost nor duplicated outside designed semantics. Test crash/restart scenarios while the buffer holds many updates before going to production.
 
-## 10. Kết hợp cache và suppression
+## 10. Combining Caching and Suppression
 
-Cache và suppression có thể cùng được dùng:
+Caching and suppression can be used together:
 
 ~~~text
 Input events
@@ -496,10 +496,10 @@ Windowed aggregation
     |
     v
 State store cache
-    |  coalesce các update gần nhau
+    |  coalesces nearby updates
     v
 Suppression buffer
-    |  giữ tới khi window đóng + grace
+    |  holds until window closes + grace
     v
 Final result
     |
@@ -507,11 +507,11 @@ Final result
 Kafka output topic
 ~~~
 
-Cache giảm số update trung gian được forward tới suppression. Suppression bảo đảm downstream chỉ nhận kết quả theo policy đã chọn.
+Caching reduces intermediate updates forwarded to suppression. Suppression ensures downstream receives results only per the selected policy.
 
-Không nên tắt cache chỉ vì đã dùng suppression. Cũng không nên cho rằng cache đã bật thì không cần suppression. Chọn theo throughput, write amplification, latency và semantics output.
+Do not disable caching merely because suppression is used. Conversely, do not assume enabled caching removes the need for suppression. Choose based on throughput, write amplification, latency, and output semantics.
 
-### 10.1. Cấu hình tổng hợp
+### 10.1. Combined Configuration
 
 ~~~java
 Properties props = new Properties();
@@ -585,66 +585,66 @@ KafkaStreams streams =
     new KafkaStreams(builder.build(), props);
 ~~~
 
-Ví dụ minh họa một topology hoàn chỉnh. Cần bổ sung model OrderEvent, Serde, imports, lifecycle start/close và cấu hình broker phù hợp với project. selectKey() đổi key sang customerId; groupByKey() dẫn tới repartition trước windowed aggregation; suppress() chỉ phát kết quả khi window đã đóng theo stream-time và grace.
+This snippet illustrates a complete topology. Add `OrderEvent` model, Serdes, imports, start/close lifecycle, and broker configurations appropriate for your project. `selectKey()` rekeys to `customerId`; `groupByKey()` introduces repartitioning before windowed aggregation; `suppress()` emits results only after the window closes per stream-time and grace.
 
-## 11. Tác động đến latency và downstream
+## 11. Impact on Latency and Downstream
 
-Suppression đổi latency để giảm số lượng update downstream.
+Suppression trades latency to reduce downstream update volume.
 
-| Cơ chế | Output latency | Số update | Phù hợp |
+| Mechanism | Output Latency | Update Count | Best Suited For |
 |---|---|---|---|
-| Không cache, không suppression | Thấp | Nhiều | Phản ứng từng update |
-| Cache | Phụ thuộc flush | Có thể giảm | Giảm write amplification |
-| untilTimeLimit | Theo stream-time limit | Giới hạn theo key | Dashboard, notification có rate limit |
-| untilWindowCloses | Sau window end + grace | Một kết quả/key-window | Báo cáo cuối kỳ, settlement |
-| Cache + untilWindowCloses | Sau window end + grace | Một kết quả/key-window | Throughput cao và cần final result |
+| No cache, no suppression | Low | Many | Reacting to every update |
+| Cache | Depends on flush | Can be reduced | Reducing write amplification |
+| `untilTimeLimit` | Per stream-time limit | Bounded per key | Dashboards, rate-limited notifications |
+| `untilWindowCloses` | After window end + grace | One result/key-window | End-of-period reporting, settlement |
+| Cache + `untilWindowCloses` | After window end + grace | One result/key-window | High throughput requiring final results |
 
-Nếu downstream cần cập nhật gần real-time, untilWindowCloses() có thể quá trễ. Có thể phát hai luồng:
-- Một luồng cập nhật sớm để hiển thị trạng thái tạm thời.
-- Một luồng final-only để đối soát hoặc settlement.
+If downstream needs near real-time updates, `untilWindowCloses()` may be too slow. You can emit two streams:
+- An early-update stream for displaying provisional status.
+- A final-only stream for reconciliation or settlement.
 
-Không dùng cùng một output contract cho cả provisional và final result nếu downstream cần phân biệt rõ.
+Do not share a single output contract for both provisional and final results if downstream must clearly distinguish them.
 
-## 12. Late events và correction strategy
+## 12. Late Events and Correction Strategies
 
-Late event là record có event timestamp thuộc một window cũ nhưng đến sau khi stream đã tiến triển.
+A late event is a record whose event timestamp belongs to an older window yet arrives after the stream has moved ahead.
 
-Ví dụ:
-- Window kết thúc 10:05.
-- Grace đến 10:06.
-- Stream-time đã qua 10:06 và final result được phát.
-- Một event có timestamp 10:04 đến sau đó.
+Example:
+- Window ends at 10:05.
+- Grace runs to 10:06.
+- Stream-time passed 10:06 and the final result was emitted.
+- An event timestamped 10:04 arrives afterward.
 
-Event này quá muộn so với grace. Windowed aggregation không cập nhật final result đã đóng theo policy đó.
+This event is too late relative to grace. Windowed aggregation will not update the closed final result under that policy.
 
-Các chiến lược:
-1. Chọn grace đủ lớn dựa trên phân phối event lateness.
-2. Ghi nhận late-record drop metric.
-3. Lưu raw event để backfill.
-4. Tạo correction event hoặc adjustment topic.
-5. Recompute window bị ảnh hưởng trong quy trình riêng.
-6. Dùng version/correction marker để downstream phân biệt kết quả hiệu chỉnh.
+Strategies:
+1. Pick a grace period large enough based on event lateness distributions.
+2. Record late-record drop metrics.
+3. Persist raw events for backfilling.
+4. Emit correction events or use an adjustment topic.
+5. Recompute affected windows in a separate workflow.
+6. Use versions/correction markers so downstream distinguishes amended results.
 
-Không kéo dài suppression buffer vô hạn chỉ để chờ mọi event có thể đến. Nếu nguồn không có giới hạn lateness, cần mô hình correction thay vì chờ mãi.
+Do not extend suppression buffers infinitely just to wait for every possible event. If sources have unbounded lateness, adopt a correction model instead of waiting forever.
 
-## 13. Window type và output final
+## 13. Window Types and Final Output
 
-Các loại window có cách đóng khác nhau:
+Window types close differently:
 
-- **Tumbling window:** các khoảng cố định, không chồng lấp.
-- **Hopping window:** các khoảng có thể chồng lấp; một event có thể thuộc nhiều window.
-- **Sliding window:** cửa sổ trượt theo chênh lệch timestamp của record.
-- **Session window:** được gom theo hoạt động và gap; session có thể mở rộng khi event mới đến.
+- **Tumbling window:** fixed, non-overlapping intervals.
+- **Hopping window:** potentially overlapping intervals; one event can belong to multiple windows.
+- **Sliding window:** sliding windows driven by timestamp differences between records.
+- **Session window:** grouped by activity and gaps; sessions can extend when new events arrive.
 
-untilWindowCloses() phát final result cho từng window key theo semantics window tương ứng. Với hopping window, một event có thể cập nhật nhiều key-window và suppression sẽ giữ từng kết quả riêng.
+`untilWindowCloses()` emits final results per window key according to the corresponding window semantics. With hopping windows, a single event can update multiple key-windows, and suppression holds each result separately.
 
-Với session window, window end có thể thay đổi khi session được mở rộng. Cần kiểm tra đúng API window và grace behavior của phiên bản Kafka Streams đang dùng.
+With session windows, window end can shift as sessions extend. Verify exact window APIs and grace behavior in your Kafka Streams version.
 
-## 14. Kiểm thử suppression bằng TopologyTestDriver
+## 14. Testing Suppression with `TopologyTestDriver`
 
-TopologyTestDriver cho phép gửi record với timestamp xác định và kiểm tra output trước/sau khi stream-time vượt ngưỡng window close.
+`TopologyTestDriver` allows sending records with deterministic timestamps and checking outputs before and after stream-time passes window closure thresholds.
 
-Ví dụ kiểm thử ý tưởng:
+Conceptual test example:
 
 ~~~java
 @Test
@@ -735,7 +735,7 @@ void shouldEmitOnlyFinalWindowCount() {
 
         assertThat(output.isEmpty()).isTrue();
 
-        // Đẩy stream-time vượt window end 10:05 + grace 1 phút.
+        // Advance stream-time past window end 10:05 + 1-minute grace.
         input.pipeInput(
             "order-3",
             new OrderEvent("order-3", "customer-8", 50L),
@@ -754,135 +754,135 @@ void shouldEmitOnlyFinalWindowCount() {
 }
 ~~~
 
-Đây là ví dụ minh họa; cần có model, Serde, JUnit và AssertJ tương ứng. Test dùng một record timestamp 7 phút để đẩy stream-time qua ngưỡng đóng window. Tùy task/input partitions và Kafka Streams version, cần thiết kế dữ liệu test sao cho timestamp thực sự tiến triển trên task đang giữ suppression buffer.
+This is an illustrative example; provide the corresponding model, Serde, JUnit, and AssertJ dependencies. The test injects a record timestamped 7 minutes ahead to push stream-time past the window close mark. Depending on tasks/input partitions and Kafka Streams version, design test inputs so timestamps actually advance on the task owning the suppression buffer.
 
-### 14.1. Những điều TopologyTestDriver không chứng minh
+### 14.1. What `TopologyTestDriver` Does Not Prove
 
-TopologyTestDriver hữu ích cho logic và output semantics nhưng không mô phỏng đầy đủ:
-- Broker replication và ISR.
-- Network delay và consumer lag.
-- ACL trên internal topics.
-- Failover giữa các instance.
-- State restoration sau process crash.
-- Capacity behavior dưới peak traffic thực tế.
+`TopologyTestDriver` is helpful for logic and output semantics, yet it does not fully simulate:
+- Broker replication and ISR.
+- Network delays and consumer lag.
+- ACLs on internal topics.
+- Failover between instances.
+- State restoration after process crashes.
+- Capacity behavior under real peak traffic.
 
-Cần integration test với broker thật cho các tình huống restart, restore, buffer pressure và deployment.
+Integration tests against a real broker are required for restarts, restoration, buffer pressure, and deployments.
 
-## 15. Monitoring suppression và cache
+## 15. Monitoring Suppression and Caching
 
-Theo dõi cả state store, stream-time và output:
+Monitor state stores, stream-time, and outputs together:
 
-- Số lượng key/window đang được giữ.
-- Buffer size/bytes và buffer full event.
-- Suppression rate và số record được phát.
-- Late-record drop count.
+- Count of retained keys/windows.
+- Buffer size/bytes and buffer-full events.
+- Suppression rate and emitted record counts.
+- Late-record drop counts.
 - Window closure delay.
-- State store size và changelog size.
-- Restore duration sau restart.
+- State store size and changelog size.
+- Restore duration after restarts.
 - Commit/flush latency.
-- Cache hit/coalescing behavior nếu metric được cung cấp.
-- Downstream output rate và consumer lag.
+- Cache hit/coalescing behavior where metrics exist.
+- Downstream output rates and consumer lag.
 
-Tên metric phụ thuộc Kafka Streams version và metrics reporter. Không hard-code metric name nếu chưa kiểm tra JMX/Micrometer metrics của client đang chạy.
+Exact metric names depend on the Kafka Streams version and metrics reporter. Do not hard-code metric names before verifying JMX/Micrometer metrics on your running client.
 
-### 15.1. Cảnh báo quan trọng
+### 15.1. Critical Alerts
 
-- Suppression buffer tiến gần ngưỡng.
-- Application dừng do strict buffer full.
-- Stream-time không tiến triển trong khi input backlog tăng.
-- Window final output trễ hơn SLA.
-- Late-record drop tăng bất thường.
-- State restore kéo dài sau restart.
-- Cache flush liên tục do dung lượng nhỏ.
-- Output rate giảm về 0 bất thường.
+- Suppression buffer nearing limit.
+- Application halted due to strict buffer full.
+- Stream-time stalled while input backlog grows.
+- Window final output delayed past SLA.
+- Unusual spikes in late-record drops.
+- Prolonged state restoration after restarts.
+- Continuous cache flushes due to small buffer size.
+- Output rate dropping unexpectedly to zero.
 
-Một output topic im lặng có thể là hành vi bình thường nếu window chưa đóng. Cần đối chiếu stream-time, grace và input progress trước khi kết luận topology bị treo.
+A quiet output topic can be normal behavior if windows have not closed yet. Correlate stream-time, grace, and input progress before concluding a topology is hung.
 
-## 16. Runbook khi final output không xuất hiện
+## 16. Runbook When Final Output Does Not Appear
 
-1. Kiểm tra input topic có record mới không.
-2. Kiểm tra consumer lag và task assignment.
-3. Kiểm tra timestamp extractor và timestamp thực tế của record.
-4. Xác định stream-time của task có tiến triển không.
-5. Tính window end và grace threshold.
-6. Kiểm tra record có bị loại vì quá muộn không.
-7. Kiểm tra suppression buffer và state store.
-8. Kiểm tra task error, buffer-full exception và application logs.
-9. Kiểm tra changelog/internal topic và quyền ACL.
-10. Kiểm tra output topic và downstream consumer.
-11. Nếu restart, theo dõi state restoration và final output sau restore.
+1. Check whether new records are arriving on input topics.
+2. Check consumer lag and task assignment.
+3. Check the timestamp extractor and actual record timestamps.
+4. Determine whether the task's stream-time is advancing.
+5. Calculate window end and grace thresholds.
+6. Check whether records are being dropped for arriving too late.
+7. Inspect suppression buffer and state store metrics.
+8. Check task errors, buffer-full exceptions, and application logs.
+9. Verify changelog/internal topics and ACL permissions.
+10. Check output topics and downstream consumers.
+11. If restarted, monitor state restoration and final outputs post-restore.
 
-Không tăng commit.interval.ms hoặc tắt suppression để “làm output xuất hiện” trước khi xác định nguyên nhân. Những thay đổi đó có thể làm thay đổi latency hoặc semantics.
+Do not raise `commit.interval.ms` or disable suppression just to "make output appear" before identifying the root cause. Those changes alter latency or semantics.
 
-## 17. Anti-patterns thường gặp
+## 17. Common Anti-Patterns
 
-- **Dùng cache thay suppression:** cache có thể flush trước window end.
-- **Dùng untilTimeLimit để tạo final window result:** time limit không phải window closure.
-- **Nhầm stream-time với wall-clock:** topic idle có thể không phát final đúng theo thời gian đồng hồ.
-- **Dùng eager buffer cho final-only:** buffer đầy có thể làm update trung gian được phát sớm.
-- **Dùng unbounded buffer không tính capacity:** số key/window lớn có thể làm state và storage tăng mạnh.
-- **Chọn grace quá dài:** output final chậm và giữ state/buffer lâu.
-- **Chọn grace quá ngắn:** late event bị loại và kết quả final thiếu dữ liệu.
-- **Bỏ qua null key:** record không có key có thể không tham gia aggregation theo cách mong muốn.
-- **Cho rằng suppression sort record:** suppression giữ update, không sắp xếp theo timestamp nghiệp vụ.
-- **Không kiểm thử restart:** buffer/state restore có thể ảnh hưởng thời điểm phát output.
-- **Dùng một output cho cả provisional và final:** downstream không phân biệt trạng thái tạm thời với kết quả đã đóng.
+- **Using caching instead of suppression:** cache can flush before window end.
+- **Using `untilTimeLimit` to produce final window results:** a time limit is not window closure.
+- **Confusing stream-time with wall-clock:** idle topics may not emit final results by wall-clock time.
+- **Using an eager buffer for final-only outputs:** a full buffer can emit intermediate updates early.
+- **Using an unbounded buffer without sizing:** large key/window counts can spike state and storage usage.
+- **Setting grace too long:** delays final outputs and holds state/buffers longer.
+- **Setting grace too short:** drops late events and leaves final results incomplete.
+- **Ignoring null keys:** keyless records may not participate in aggregations as intended.
+- **Assuming suppression sorts records:** suppression holds updates; it does not sort by business timestamp.
+- **Skipping restart tests:** buffer/state restoration can affect emission timing.
+- **Sharing one output for both provisional and final results:** downstream cannot distinguish temporary state from closed results.
 
-## 18. Quy trình lựa chọn cơ chế
+## 18. Mechanism Selection Workflow
 
-| Yêu cầu | Cơ chế nên xem xét |
+| Requirement | Mechanism to Consider |
 |---|---|
-| Giảm state-store write và update traffic | KTable cache |
-| Chỉ phát một kết quả sau khi window đóng | untilWindowCloses với strict buffer |
-| Giới hạn tần suất update của key không windowed | untilTimeLimit |
-| Cần mọi update gần real-time | Không suppression; cân nhắc cache |
-| Cần provisional và final output | Hai nhánh output với contract riêng |
-| Nguồn có late event đáng kể | Window grace phù hợp + untilWindowCloses |
-| Topic idle nhưng cần deadline wall-clock | Scheduler/punctuation hoặc hệ thống điều phối riêng |
-| Buffer không được phép phát sớm | Strict buffer và capacity đủ lớn |
+| Reduce state-store writes and update traffic | `KTable` cache |
+| Emit only one result after window closes | `untilWindowCloses` with strict buffer |
+| Rate-limit updates for non-windowed keys | `untilTimeLimit` |
+| Need every update in near real-time | No suppression; consider cache |
+| Need both provisional and final outputs | Two output branches with separate contracts |
+| Source has substantial late events | Appropriate window grace + `untilWindowCloses` |
+| Topic goes idle yet needs wall-clock deadlines | External scheduler/punctuation or separate orchestration |
+| Buffer must never emit early | Strict buffer with sufficient capacity |
 
-Một trình tự thiết kế tốt:
+A sound design sequence:
 
-1. Xác định downstream cần mọi update, latest update hay final window result.
-2. Chọn event timestamp và TimestampExtractor.
-3. Xác định window size và grace period.
-4. Ước lượng active key-window cardinality.
-5. Chọn cache size và commit interval.
-6. Nếu cần suppression, chọn untilWindowCloses hoặc untilTimeLimit.
-7. Chọn buffer maxBytes/maxRecords và strict/eager policy.
-8. Kiểm thử late event, stream-time idle, buffer full và restart.
-9. Đo output latency, state size, lag và restore time.
-10. Viết runbook cho final output trễ hoặc suppression buffer đầy.
+1. Determine whether downstream needs all updates, latest updates, or final window results.
+2. Choose event timestamps and `TimestampExtractor`.
+3. Define window size and grace period.
+4. Estimate active key-window cardinality.
+5. Choose cache size and commit interval.
+6. If suppression is needed, pick `untilWindowCloses` or `untilTimeLimit`.
+7. Choose buffer `maxBytes`/`maxRecords` and strict/eager policy.
+8. Test late events, idle stream-time, full buffers, and restarts.
+9. Measure output latency, state size, lag, and restore time.
+10. Write runbooks for delayed final outputs or full suppression buffers.
 
-## 19. Checklist production
+## 19. Production Checklist
 
-| Hạng mục | Câu hỏi cần xác nhận |
+| Item | Questions to Verify |
 |---|---|
-| Output semantics | Downstream cần intermediate, latest hay final result? |
-| Cache | Cache đang bật bao nhiêu byte và flush theo điều kiện nào? |
-| Commit | commit.interval.ms có phù hợp latency/durability không? |
-| Timestamp | TimestampExtractor có đúng event-time không? |
-| Stream-time | Có hiểu task stream-time và hành vi khi input idle không? |
-| Window | Window size/type có đúng nghiệp vụ không? |
-| Grace | Grace phản ánh độ trễ thực tế của event chưa? |
-| Suppression | Dùng untilWindowCloses hay untilTimeLimit? |
-| Buffer | Có maxBytes/maxRecords và capacity estimate không? |
-| Full policy | Buffer full thì shutdown hay emit early? |
-| State | Store/changelog/restore đã được kiểm thử chưa? |
-| Late events | Có metric và correction/backfill strategy không? |
-| Ordering | Downstream có hiểu event-time và sequence không? |
-| Monitoring | Có buffer, stream-time, late drop, output delay và lag alert không? |
-| Testing | Có test final output, idle stream, late event, restart và buffer pressure không? |
+| Output semantics | Does downstream need intermediate, latest, or final results? |
+| Cache | How many bytes are configured and under what conditions does it flush? |
+| Commit | Does `commit.interval.ms` align with latency/durability? |
+| Timestamps | Does `TimestampExtractor` extract accurate event-time? |
+| Stream-time | Are task stream-time and idle-input behavior understood? |
+| Windows | Do window size/type match business rules? |
+| Grace | Does grace reflect real event delays? |
+| Suppression | Using `untilWindowCloses` or `untilTimeLimit`? |
+| Buffer | Are `maxBytes`/`maxRecords` and capacity estimates defined? |
+| Full policy | Should a full buffer shut down or emit early? |
+| State | Have stores/changelogs/restores been tested? |
+| Late events | Are metrics and correction/backfill strategies in place? |
+| Ordering | Does downstream understand event-time and sequencing? |
+| Monitoring | Are alerts configured for buffers, stream-time, late drops, output delay, and lag? |
+| Testing | Have final outputs, idle streams, late events, restarts, and buffer pressure been tested? |
 
-## 20. Kết luận
+## 20. Conclusion
 
-KTable cache và Suppression đều có thể làm giảm số update mà downstream nhận, nhưng chúng có semantics khác nhau. Cache là tối ưu state store và coalesce các cập nhật trong bộ đệm; nó không bảo đảm chỉ phát kết quả cuối của window. Suppression là toán tử điều khiển thời điểm phát: untilWindowCloses() giữ kết quả đến khi stream-time vượt window end cộng grace, còn untilTimeLimit() giới hạn tần suất update theo key.
+`KTable` caching and Suppression both reduce the number of updates downstream receives, yet they carry different semantics. Caching is a state-store optimization that coalesces updates in memory; it does not guarantee emitting only a window's final result. Suppression is an operator controlling emission timing: `untilWindowCloses()` holds results until stream-time passes window end plus grace, while `untilTimeLimit()` rate-limits updates per key.
 
-Thời gian của suppression dựa trên stream-time, không đơn giản là wall-clock. Vì vậy, topic idle có thể khiến final output chưa xuất hiện dù thời gian thực đã trôi qua. Grace period quyết định mức event lateness được chấp nhận; buffer policy quyết định điều gì xảy ra khi dữ liệu đang chờ vượt capacity.
+Suppression timing relies on stream-time, not simply wall-clock time. Consequently, idle topics can prevent final outputs from appearing even as real time passes. Grace periods dictate acceptable event lateness; buffer policies determine what happens when pending data exceeds capacity.
 
-Trong production, hãy xác định output contract trước, chọn timestamp/window/grace phù hợp, dùng strict buffer nếu cần final-only semantics, ước lượng capacity và kiểm thử late event, stream-time không tiến triển, buffer full cùng state restoration. Theo dõi output delay và late-record drop để biết kết quả final có thực sự phản ánh dữ liệu mà nghiệp vụ mong đợi hay không.
+In production, define your output contract first, pick matching timestamps/windows/grace, use strict buffers when final-only semantics are required, size capacity, and test late events, stalled stream-time, full buffers, and state restoration. Monitor output delays and late-record drops to ensure final results truly reflect the data your business expects.
 
-## Tài liệu tham khảo
+## References
 
 - Apache Kafka Streams DSL: https://kafka.apache.org/44/streams/developer-guide/dsl-api/
 - Apache Kafka Streams configuration: https://kafka.apache.org/44/streams/developer-guide/config-streams/

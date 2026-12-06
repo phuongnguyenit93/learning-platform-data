@@ -1,96 +1,96 @@
-# Shovel và quá trình chuyển thông điệp giữa các đầu nối
+# Shovel and Message Forwarding Between Endpoints
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích RabbitMQ **Shovel** là worker chuyển message **một chiều** bằng cách consume từ đầu nguồn và publish lại tới đầu đích, không phải replication trong cluster.
-2. Phân biệt **dynamic Shovel**, **static Shovel**, queue-to-queue, queue-to-exchange, Shovel và Federation.
-3. Cấu hình đúng `src-uri`, `dest-uri`, vhost, protocol, `src-queue`/`src-exchange`, `dest-queue`/`dest-exchange`, routing key và predeclared topology.
-4. So sánh `ack-mode=on-confirm`, `on-publish` và `no-ack`; giải thích cửa sổ duplicate dù đã dùng publisher confirms.
-5. Tạo một dynamic Shovel chuyển sự kiện giữa hai RabbitMQ brokers bằng `rabbitmqctl`/Management API và Java Client/Spring AMQP.
-6. Thiết kế account, TLS và monitoring trên cả nguồn lẫn đích; xử lý reconnect, one-shot migration, at-least-once và đích không route được.
-7. Viết ma trận integration test để chứng minh message đã tới queue đích, chịu được lỗi mạng và vẫn idempotent khi redelivery.
+1. Explain that RabbitMQ **Shovel** is a **unidirectional** message-forwarding worker that consumes from a source and republishes to a destination, not intra-cluster replication.
+2. Distinguish **dynamic Shovel**, **static Shovel**, queue-to-queue, queue-to-exchange, and Shovel vs. Federation.
+3. Properly configure `src-uri`, `dest-uri`, vhost, protocol, `src-queue`/`src-exchange`, `dest-queue`/`dest-exchange`, routing keys, and predeclared topology.
+4. Compare `ack-mode=on-confirm`, `on-publish`, and `no-ack`; explain the duplicate window even when publisher confirms are enabled.
+5. Create a dynamic Shovel forwarding events between two RabbitMQ brokers using `rabbitmqctl`/Management API and Java Client/Spring AMQP.
+6. Design accounts, TLS, and monitoring on both source and destination; handle reconnects, one-shot migrations, at-least-once delivery, and unroutable destinations.
+7. Write an integration test matrix proving messages arrive at the destination queue, survive network failures, and remain idempotent under redelivery.
 
-Đây là bài thuộc chương **Kết nối nhiều hệ thống** của module `INTEGRATION_MESSAGING_MESSAGE_BROKER_RABBITMQ`. Module tập trung xây dựng hệ thống nhắn tin bất đồng bộ với RabbitMQ qua exchange, queue, binding, routing, Java/Spring AMQP, publisher confirm, consumer acknowledgement, retry, dead-letter, quorum queue, giới hạn tải, bảo mật và vận hành cluster. Shovel là giải pháp đặc biệt hữu ích khi **hai hệ thống không chia sẻ một RabbitMQ cluster** hoặc cần chuyển message giữa các vhosts và các endpoint AMQP khác nhau.
+This lesson belongs to the **Multi-System Connectivity** chapter of the `INTEGRATION_MESSAGING_MESSAGE_BROKER_RABBITMQ` module. The module focuses on building asynchronous messaging systems with RabbitMQ using exchanges, queues, bindings, routing, Java/Spring AMQP, publisher confirms, consumer acknowledgements, retries, dead-lettering, quorum queues, load limits, security, and cluster operations. Shovel is especially useful when **two systems do not share a RabbitMQ cluster** or need to forward messages across different vhosts and AMQP endpoints.
 
-> **Phạm vi:** Tham chiếu RabbitMQ 4.x đến tháng 11/2026, trong đó dynamic Shovel là kiểu được khuyến nghị. RabbitMQ **4.2+** còn hỗ trợ nguồn kiểu `local` khi dữ liệu nằm ngay trong cluster chứa Shovel. Ví dụ chính dùng **AMQP 0-9-1** giữa hai brokers để học viên áp dụng được với RabbitMQ Java Client và Spring AMQP.
+> **Scope:** References RabbitMQ 4.x as of November 2026, where dynamic Shovel is the recommended model. RabbitMQ **4.2+** also supports `local` sources when data resides in the same cluster hosting the Shovel. Primary examples use **AMQP 0-9-1** between two brokers so learners can apply them directly with RabbitMQ Java Client and Spring AMQP.
 
-## 1. Shovel chuyển message như thế nào?
+## 1. How Does Shovel Forward Messages?
 
-Một Shovel worker thực hiện chu trình:
+A Shovel worker runs this cycle:
 
-1. Kết nối tới source và destination bằng endpoint/protocol được khai báo.
-2. Consume message từ **source queue**. Nếu nguồn được cấu hình dưới dạng exchange, Shovel có thể tự tạo **exclusive queue** và binding để subscribe.
-3. Re-publish message đến destination queue hoặc exchange.
-4. Theo cấu hình `ack-mode`, ACK message ở source ngay khi nhận, sau khi publish hoặc sau khi **destination confirm**.
-5. Khi kết nối gián đoạn, chờ `reconnect-delay` rồi thử kết nối lại; với chế độ xác nhận thích hợp, message chưa ACK có thể được giao lại.
+1. Connects to source and destination using the declared endpoints and protocols.
+2. Consumes messages from a **source queue**. If configured with a source exchange, Shovel can automatically create an **exclusive queue** and binding to subscribe.
+3. Republishes messages to a destination queue or exchange.
+4. Depending on `ack-mode`, ACKs the source message immediately upon receipt, after publish, or after **destination confirm**.
+5. On disconnect, waits `reconnect-delay` and attempts to reconnect; under an appropriate ack mode, unACKed messages can be redelivered.
 
 ~~~mermaid
 flowchart LR
     P["Producer A"] --> X{"source.orders.x"}
     X -->|"order.created"| Q[("source.orders.transfer.q")]
-    Q -->|"consume"| SH["Shovel worker<br/>một chiều A → B"]
+    Q -->|"consume"| SH["Shovel worker<br/>unidirectional A → B"]
     SH -->|"republish"| DX{"destination.orders.x"}
     DX -->|"order.created"| DQ[("destination.orders.q")]
     DQ --> C["Consumer B"]
     DX -. "publisher confirm" .-> SH
-    SH -. "ACK nguồn sau confirm" .-> Q
+    SH -. "source ACK after confirm" .-> Q
 ~~~
 
-Shovel **không** mặc định chuyển đổi cấu trúc JSON, xác thực quy tắc kinh doanh, gọi REST hay ghi database. Nếu cần lọc thông tin nhạy cảm, ký số hoặc biến đổi schema, phải có một **integration service** được kiểm thử riêng thay vì kỳ vọng Shovel tự làm.
+Shovel does **not** transform JSON structures, validate business rules, call REST endpoints, or write to databases by default. If you need PII redaction, digital signing, or schema transformation, build a separately tested **integration service** instead of expecting Shovel to do it.
 
-### Move khác với copy/fan-out
+### Move vs. Copy/Fan-out
 
-Với source queue và `on-confirm`, Shovel sẽ **ACK ở queue nguồn** sau khi destination confirm: message được xem là đã xử lý khỏi queue nguồn. Nếu Shovel và một consumer ứng dụng **cùng lấy từ một queue**, chúng trở thành **competing consumers**; không phải mỗi message tự đến cả hai.
+With a source queue and `on-confirm`, Shovel **ACKs the source queue** after the destination confirms: the message is considered consumed from the source queue. If Shovel and an application consumer **both read from the same queue**, they become **competing consumers**; each message does not automatically go to both.
 
-Khi ứng dụng ở broker A cũng cần xử lý event, tạo **hai queues** có binding phù hợp:
+When an application on broker A also needs to process the event, create **two queues** with matching bindings:
 
 ~~~mermaid
 flowchart TD
     X{"source.orders.x"} -->|"order.created"| QA[("orders.local-processing.q")]
     X -->|"order.created"| QB[("orders.bridge-transfer.q")]
-    QA --> LA["Ứng dụng A"]
-    QB --> SH["Shovel sang broker B"]
+    QA --> LA["App A"]
+    QB --> SH["Shovel to broker B"]
     SH --> DB[("orders.inbound.q")]
-    DB --> LB["Ứng dụng B"]
+    DB --> LB["App B"]
 ~~~
 
-**Quy tắc:** muốn bảo đảm Shovel nhận **mọi event**, hãy dùng một **dedicated durable source queue** được bind vào exchange nguồn, không share cùng queue với app consumer khác.
+**Rule:** to ensure Shovel receives **every event**, use a **dedicated durable source queue** bound to the source exchange, never sharing a queue with another app consumer.
 
-## 2. Khi nào chọn Shovel, Federation, cluster hoặc code integration?
+## 2. When to Choose Shovel, Federation, Cluster, or Integration Code?
 
-| Nhu cầu | Công cụ thường phù hợp | Lý do |
+| Need | Typically Suitable Tool | Reason |
 | --- | --- | --- |
-| Chuyển backlog từ cluster A sang cluster B | **Shovel** | Consume và republish có kiểm soát, hỗ trợ one-shot |
-| Gửi các event liên tục giữa hai vhosts | **Shovel** | Source/destination URI riêng |
-| Kết nối brokers ở các vùng mạng khác nhau | **Shovel** hoặc Federation | Không yêu cầu tạo một cluster WAN |
-| Queue federation chỉ kéo message khi upstream không có local consumers | **Queue Federation** | Semantics kéo có điều kiện, khác Shovel chuyển vô điều kiện |
-| Chuyển event đến nhiều consumer độc lập tại mỗi site | Exchange Federation hoặc dedicated source queues + Shovels | Chọn theo routing/fan-out và mô hình sở hữu |
-| Nhân bản queue có majority trong cùng một cluster | **Quorum queue/stream replication** | Replicate dữ liệu, không consume/re-publish |
-| Đọc lại lịch sử theo offset cho nhiều độc giả | **Stream** | Shovel của queue thường không tạo log replay |
-| Biến đổi payload, gọi DB/HTTP, nghiệp vụ phức tạp | **Integration service** | Cần code/transactions/validation |
-| Đồng bộ hai chiều giữa A và B | Thiết kế nghiệp vụ riêng, có dedup/loop prevention | Hai Shovels ngược chiều có thể tạo vòng lặp |
+| Move backlog from cluster A to cluster B | **Shovel** | Controlled consume and republish, supports one-shot |
+| Continuously forward events between two vhosts | **Shovel** | Separate source/destination URIs |
+| Connect brokers across different network zones | **Shovel** or Federation | Does not require a WAN-stretched cluster |
+| Pull only when upstream has no local consumers | **Queue Federation** | Conditional pull semantics, unlike unconditional Shovel |
+| Deliver events to multiple independent consumers at each site | Exchange Federation or dedicated source queues + Shovels | Choose by routing/fan-out and ownership model |
+| Replicate queue with majority inside one cluster | **Quorum queue/stream replication** | Data replication, not consume/republish |
+| Replay history by offset for multiple readers | **Stream** | Queue Shovels do not create replayable logs |
+| Transform payloads, call DB/HTTP, complex business logic | **Integration service** | Needs code/transactions/validation |
+| Bidirectional sync between A and B | Custom business design with dedup/loop prevention | Two opposing Shovels can loop |
 
-**Shovel di chuyển vô điều kiện theo một hướng.** Queue Federation có cơ chế chuyển khác: theo tài liệu RabbitMQ, Queue Federation chỉ chuyển từ upstream khi phía upstream không có local consumers theo semantics của nó. Shovel chỉ nhìn source queue và tiến hành consume khi có message. Không thiết kế bi-directional Shovel một cách đối xứng nếu destination lại route về source.
+**Shovel moves messages unconditionally in one direction.** Queue Federation works differently: per RabbitMQ docs, Queue Federation pulls from upstream only when upstream lacks local consumers per its semantics. Shovel simply watches the source queue and consumes whenever messages exist. Do not design symmetric bidirectional Shovels if the destination routes back to the source.
 
 ~~~mermaid
 flowchart LR
     A[("Queue A")] --> S1["Shovel A → B"]
     S1 --> B[("Queue B")]
-    B -. "Nếu Shovel B → A cùng route" .-> S2["Shovel B → A"]
-    S2 -. "Vòng lặp liên tục" .-> A
+    B -. "If Shovel B → A routes back" .-> S2["Shovel B → A"]
+    S2 -. "Continuous loop" .-> A
 ~~~
 
-## 3. Ba chế độ xác nhận nguồn quyết định rủi ro
+## 3. Three Source Acknowledgement Modes Determine Risk
 
-| `ack-mode` | ACK source khi nào? | Hệ quả |
+| `ack-mode` | When Is Source ACKed? | Consequence |
 | --- | --- | --- |
-| **`on-confirm`** *(mặc định)* | Sau khi broker đích **publisher-confirm ACK** publish | An toàn nhất trong ba chế độ cho at-least-once; có thể duplicate |
-| `on-publish` | Sau khi Shovel **gửi lệnh publish** tới đích, chưa có confirm | Có cửa sổ mất dữ liệu nếu mạng/đích lỗi |
-| `no-ack` | Khi source delivery vừa được nhận, do automatic ACK | Nhanh hơn nhưng có thể mất ngay khi Shovel chết |
+| **`on-confirm`** *(default)* | After destination broker **publisher-confirm ACKs** publish | Safest of the three for at-least-once; duplicates possible |
+| `on-publish` | After Shovel **sends publish** to destination, before confirm | Has a data-loss window if network/destination fails |
+| `no-ack` | Upon receiving source delivery via automatic ACK | Faster, but can lose messages immediately if Shovel crashes |
 
-### Luồng on-confirm
+### The `on-confirm` Flow
 
 ~~~mermaid
 sequenceDiagram
@@ -100,11 +100,11 @@ sequenceDiagram
     A->>S: Deliver evt-1001 (unacked)
     S->>B: Publish evt-1001
     B-->>S: Publisher confirm ACK
-    S-->>A: ACK nguồn
-    Note over A,B: Destination confirm đi trước source ACK
+    S-->>A: Source ACK
+    Note over A,B: Destination confirm precedes source ACK
 ~~~
 
-`on-confirm` giảm khả năng mất message trong các lỗi mạng/broker được hỗ trợ, **không tạo distributed transaction** giữa source ACK và destination publish. Có cửa sổ sau khi broker B nhận event, nhưng ACK về broker A bị thất lạc:
+`on-confirm` reduces message loss across supported network/broker errors, **without creating a distributed transaction** between source ACK and destination publish. There is a window after broker B accepts the event where the ACK back to broker A is lost:
 
 ~~~mermaid
 sequenceDiagram
@@ -114,70 +114,70 @@ sequenceDiagram
     A->>S: Deliver eventId=evt-1001
     S->>B: Publish evt-1001
     B-->>S: Confirm ACK
-    Note over S: Source connection mất trước ACK
-    S-xA: ACK nguồn thất lạc
+    Note over S: Source connection drops before ACK
+    S-xA: Source ACK lost
     A->>S: Redeliver evt-1001
-    S->>B: Publish evt-1001 lần nữa
-    Note over B: Có thể có duplicate cùng eventId
+    S->>B: Publish evt-1001 again
+    Note over B: Possible duplicate with same eventId
 ~~~
 
-**At-least-once không phải exactly-once.** Producer phải giữ `eventId` ổn định khi retry; Shovel chuyển message mà không tự bảo đảm một bản; consumer đích cần bảng idempotency/unique constraint và chỉ ACK sau khi business transaction hoàn tất.
+**At-least-once is not exactly-once.** Producers must preserve a stable `eventId` on retry; Shovel transfers messages without guaranteeing single delivery; destination consumers need an idempotency table/unique constraint and must ACK only after the business transaction commits.
 
-### Publisher confirm khác routing và consumer ACK
+### Publisher Confirm Differs from Routing and Consumer ACK
 
-Khi Shovel publish tới một **destination exchange**, broker có thể confirm ACK ngay cả khi **không có queue binding nào nhận message**. `ack-mode=on-confirm` khi đó chỉ chứng minh broker đích xử lý publish theo protocol, **không chắc message đã đến một queue**.
+When Shovel publishes to a **destination exchange**, the broker can confirm ACK even when **no queue binding receives the message**. `ack-mode=on-confirm` then proves only that the destination broker handled the publish at the protocol level, **not that the message reached a queue**.
 
-Vì thế phải kiểm tra exchange/routing key/binding bằng broker thật, hoặc chọn `dest-queue` đã tồn tại khi cần chuyển trực tiếp đến queue cố định. Cả hai đều không chứng minh consumer nghiệp vụ đã commit database.
+Therefore, verify exchanges/routing keys/bindings against a real broker, or target an existing `dest-queue` when forwarding directly to a fixed queue. Neither proves the business consumer has committed its database.
 
-## 4. Dynamic và static Shovels
+## 4. Dynamic vs. Static Shovels
 
-| Đặc tính | **Dynamic Shovel** | Static Shovel |
+| Characteristic | **Dynamic Shovel** | Static Shovel |
 | --- | --- | --- |
-| Định nghĩa | Runtime parameter, có tên/vhost quản lý | File `advanced.config` của broker |
-| Tạo/sửa/xóa | Không cần restart RabbitMQ node | Cập nhật config/restart phù hợp |
-| Công cụ | `rabbitmqctl set_parameter`, `rabbitmqadmin`, HTTP API, UI | Công cụ quản lý file cấu hình |
-| Có thể export definitions | Có, vì metadata trong schema database | Không cùng cơ chế runtime parameter |
-| Phù hợp | Bridge vận hành dài hạn và one-shot migration | Các hệ thống hạ tầng quản trị hoàn toàn bằng config files |
+| Definition | Runtime parameter, named and scoped to a vhost | Broker's `advanced.config` file |
+| Create/edit/delete | No RabbitMQ node restart needed | Updating config/restart as required |
+| Tooling | `rabbitmqctl set_parameter`, `rabbitmqadmin`, HTTP API, UI | Config-file management tools |
+| Exportable in definitions | Yes, stored as metadata in schema database | Not part of runtime parameter export mechanism |
+| Best suited for | Long-running bridges and one-shot migrations | Infrastructures managed strictly via static config files |
 
-RabbitMQ khuyến nghị ưu tiên **dynamic Shovel** trong phần lớn trường hợp. Trong một cluster hosting, dynamic Shovel có runtime definition trên các nodes phù hợp nhưng **chỉ chạy một Shovel instance** tại một thời điểm. Nếu node đang chạy worker lỗi, nó có thể được khởi chạy lại trên node khác **có plugin và quyền kết nối đúng**.
+RabbitMQ recommends preferring **dynamic Shovel** in most cases. On a hosting cluster, a dynamic Shovel's runtime definition exists across relevant nodes, yet **only one Shovel instance runs** at a time. If the node hosting the worker fails, it can be restarted on another node **that has the plugin enabled and valid network/auth access**.
 
-### Bật plugin
+### Enabling the Plugin
 
 ~~~bash
-# Thao tác quản trị trên broker/cluster hosting.
+# Administrative operation on the hosting broker/cluster.
 rabbitmq-plugins enable rabbitmq_shovel
 
-# Cần thêm để xem quản trị Shovel trong Management UI.
+# Also needed to manage/monitor Shovels in the Management UI.
 rabbitmq-plugins enable rabbitmq_shovel_management
 
 rabbitmq-plugins list -E
 ~~~
 
-`rabbitmq_shovel` thực hiện transfer. `rabbitmq_shovel_management` bổ sung phần theo dõi/quản trị ở UI/API. Enable plugin **chưa tạo ra worker nào** nếu chưa có cấu hình Shovel.
+`rabbitmq_shovel` performs the transfers. `rabbitmq_shovel_management` adds UI/API monitoring and management. Enabling plugins **creates no workers** until a Shovel configuration exists.
 
-### Giao thức của nguồn và đích
+### Source and Destination Protocols
 
-| Loại | Cấu hình | Lưu ý |
+| Type | Configuration | Notes |
 | --- | --- | --- |
-| AMQP 0-9-1 | `src-protocol=amqp091`, `dest-protocol=amqp091` | Dùng `src-queue`, `dest-queue`, exchange/key, AMQP vhost URI |
-| AMQP 1.0 | `src-protocol=amqp10`, `dest-protocol=amqp10` | Dùng `src-address`/`dest-address`, URI khác 0-9-1 |
-| Local, từ RabbitMQ 4.2 | `src-protocol=local` hoặc loại local theo endpoint | Dùng API nội bộ trong **cùng cluster hosting** thay client connection ở đầu local |
+| AMQP 0-9-1 | `src-protocol=amqp091`, `dest-protocol=amqp091` | Uses `src-queue`, `dest-queue`, exchange/key, AMQP vhost URI |
+| AMQP 1.0 | `src-protocol=amqp10`, `dest-protocol=amqp10` | Uses `src-address`/`dest-address`, different URI rules from 0-9-1 |
+| Local, from RabbitMQ 4.2 | `src-protocol=local` or endpoint-specific local type | Uses internal APIs within the **same hosting cluster** instead of client connections on the local end |
 
-Shovel có thể nối AMQP 0-9-1 và AMQP 1.0 **khác protocol ở hai đầu**. Tuy nhiên không thể chỉ đổi tên protocol rồi giữ mọi key cũ: AMQP 1.0 dùng link addresses và quy tắc URI khác, cần test trên đúng broker/version.
+Shovel can bridge AMQP 0-9-1 and AMQP 1.0 with **different protocols on each side**. However, you cannot just swap the protocol name and keep old keys: AMQP 1.0 uses link addresses and different URI rules, requiring testing on the exact broker/version.
 
-## 5. Chọn nguồn và đích theo topology
+## 5. Choosing Source and Destination by Topology
 
-### `src-queue`: có backlog bền vững
+### `src-queue`: Durable Backlog Support
 
 ~~~json
 {"src-protocol":"amqp091","src-queue":"orders.bridge.q"}
 ~~~
 
-Nguồn là một queue tên cố định. Nếu đích offline, message chưa ACK có thể nằm ở source queue để chuyển lại khi reconnect. Đó là lý do **dedicated durable queue** thường là lựa chọn an toàn cho bridge quan trọng.
+The source is a fixed-name queue. If the destination goes offline, unACKed messages remain in the source queue for forwarding upon reconnect. This is why a **dedicated durable queue** is usually the safest choice for critical bridges.
 
-**Cẩn thận:** Nếu Shovel tự khai báo source queue chưa tồn tại, mặc định nó có thể tạo **durable classic queue**. Nếu muốn quorum queue, hãy provision trước với `x-queue-type=quorum` và chọn `src-predeclared=true`, hoặc cấu hình `src-queue-args` phù hợp. Không để Shovel khai báo classic trước khiến deploy quorum gặp `PRECONDITION_FAILED`.
+**Caution:** if Shovel auto-declares a missing source queue, it can default to creating a **durable classic queue**. If you want a quorum queue, pre-provision it with `x-queue-type=quorum` and set `src-predeclared=true`, or configure `src-queue-args` appropriately. Do not let Shovel create a classic queue first and trigger `PRECONDITION_FAILED` when deploying quorum.
 
-### `src-exchange`: subscribe qua queue tạm
+### `src-exchange`: Subscribing via a Temporary Queue
 
 ~~~json
 {
@@ -187,19 +187,19 @@ Nguồn là một queue tên cố định. Nếu đích offline, message chưa A
 }
 ~~~
 
-Shovel tạo **exclusive queue** và binding với exchange nguồn. Nó phù hợp khi chỉ cần nhận **các publish mới trong thời gian Shovel online**, nhưng không phải backlog migration: khi queue tạm chưa tồn tại hoặc bị xóa lúc offline, các event được publish trong khoảng ấy có thể không được giữ cho Shovel.
+Shovel creates an **exclusive queue** bound to the source exchange. This works when you only want **new publishes while Shovel is online**, not backlog migration: when the temporary queue does not yet exist or disappears while offline, events published during that gap are not retained for Shovel.
 
-**Muốn không bỏ sót backlog khi Shovel offline:** tự tạo durable source queue, bind exchange tới queue đó, sau đó chọn `src-queue`.
+**To avoid losing backlog while Shovel is offline:** explicitly create a durable source queue, bind the exchange to it, and configure `src-queue`.
 
-### `dest-queue`: trực tiếp đến queue đích
+### `dest-queue`: Directly to a Target Queue
 
 ~~~json
 {"dest-protocol":"amqp091","dest-queue":"orders.inbound.q"}
 ~~~
 
-Shovel dùng **default exchange** với routing key bằng tên destination queue. Nếu queue chưa tồn tại và không chọn predeclared, Shovel có thể khai báo một durable classic queue. Destination user cần **write trên `amq.default`** để publish; cần thêm configure nếu Shovel tự khai báo queue.
+Shovel publishes via the **default exchange** using the destination queue name as the routing key. If the queue does not exist and predeclared is not set, Shovel can declare a durable classic queue. The destination user needs **write on `amq.default`** to publish, plus `configure` if Shovel declares the queue itself.
 
-### `dest-exchange`: để broker đích thực hiện routing
+### `dest-exchange`: Letting the Destination Broker Route
 
 ~~~json
 {
@@ -209,38 +209,38 @@ Shovel dùng **default exchange** với routing key bằng tên destination queu
 }
 ~~~
 
-Exchange đích **phải tồn tại** trước; Shovel không tự khai báo exchange chỉ do `dest-exchange` được thiết lập. Nếu bỏ `dest-exchange-key`, routing key gốc được giữ lại. Destination account cần **write trên exchange này**, và bindings phù hợp để message tới queue nghiệp vụ.
+The destination exchange **must already exist**; Shovel does not auto-declare an exchange simply because `dest-exchange` is set. Omitting `dest-exchange-key` preserves the original routing key. The destination account needs **write on this exchange**, and proper bindings must lead to business queues.
 
-| Source | Destination | Ý nghĩa |
+| Source | Destination | Meaning |
 | --- | --- | --- |
-| `src-queue` | `dest-queue` | Queue-to-queue, tốt cho backlog/migration |
-| `src-queue` | `dest-exchange` | Chuyển vào event bus đích, routing/fan-out qua bindings |
-| `src-exchange` | `dest-queue` | Subscribe qua queue tạm, không có durable backlog mặc định |
-| `src-exchange` | `dest-exchange` | Forward các publish mới; phải ngăn message loop |
+| `src-queue` | `dest-queue` | Queue-to-queue; good for backlog/migration |
+| `src-queue` | `dest-exchange` | Feeds destination event bus; routing/fan-out via bindings |
+| `src-exchange` | `dest-queue` | Subscribes via temporary queue; no durable backlog by default |
+| `src-exchange` | `dest-exchange` | Forwards live publishes; must prevent message loops |
 
-## 6. Những trường cấu hình quan trọng
+## 6. Key Configuration Fields
 
-| Option | Công dụng | Ghi nhớ |
+| Option | Purpose | Remember |
 | --- | --- | --- |
-| `src-uri` / `dest-uri` | URI kết nối nguồn và đích | Có thể là chuỗi hoặc danh sách endpoint URIs |
-| `src-protocol` / `dest-protocol` | Protocol từng phía | AMQP 0-9-1, AMQP 1.0 và local tùy phiên bản |
-| `src-queue` / `src-exchange` | Điểm lấy message | Không đặt cả hai cùng lúc |
-| `dest-queue` / `dest-exchange` | Điểm nhận republish | Không đặt cả hai cùng lúc |
-| `src-predeclared` / `dest-predeclared` | Chờ queue đã tồn tại, không tự declare | Hữu ích với least privilege, quorum/stream queue type |
-| `ack-mode` | Thứ tự ACK nguồn | Ưu tiên `on-confirm` |
-| `src-prefetch-count` | Số in-flight source unacked | Mặc định 1000; giới hạn theo RAM/WAN latency |
-| `reconnect-delay` | Giây đợi trước reconnect | Mặc định 1 giây |
-| `src-delete-after` | Xóa Shovel sau số message hoặc `queue-length` | Cho migration one-shot |
-| `src-delete-after-duration` | Xóa Shovel sau một số giây | Không phải message TTL |
-| `dest-exchange-key` | Ghi đè routing key đích | Cần binding đích tương ứng |
-| `dest-add-forward-headers` | Thêm `x-shovelled` metadata | Giúp trace transfer |
-| `dest-publish-properties` | Ghi đè một số properties | Không hỗ trợ ghi đè headers tự do theo cách này |
+| `src-uri` / `dest-uri` | Source and destination connection URIs | Can be a string or a list of endpoint URIs |
+| `src-protocol` / `dest-protocol` | Protocol per side | AMQP 0-9-1, AMQP 1.0, and local depending on version |
+| `src-queue` / `src-exchange` | Where messages are read | Do not set both simultaneously |
+| `dest-queue` / `dest-exchange` | Where messages are republished | Do not set both simultaneously |
+| `src-predeclared` / `dest-predeclared` | Expect existing queues; do not auto-declare | Useful for least privilege and quorum/stream queue types |
+| `ack-mode` | Source ACK ordering | Prefer `on-confirm` |
+| `src-prefetch-count` | Unacked source in-flight count | Default 1000; cap based on RAM/WAN latency |
+| `reconnect-delay` | Seconds to wait before reconnect | Default 1 second |
+| `src-delete-after` | Delete Shovel after N messages or `queue-length` | For one-shot migrations |
+| `src-delete-after-duration` | Delete Shovel after a number of seconds | Not a message TTL |
+| `dest-exchange-key` | Override destination routing key | Requires matching destination binding |
+| `dest-add-forward-headers` | Add `x-shovelled` metadata | Helps trace transfers |
+| `dest-publish-properties` | Override selected properties | Does not support arbitrary custom headers this way |
 
-**Lưu ý:** `reconnect-delay` và `src-delete-after-duration` tính theo **giây**, khác `x-message-ttl` tính bằng mili-giây. Cấu hình prefetch/number-of-messages không đồng nghĩa có cơ chế rate limiting chính xác theo giây.
+**Note:** `reconnect-delay` and `src-delete-after-duration` are measured in **seconds**, unlike `x-message-ttl` in milliseconds. Configuring prefetch or message counts does not provide exact per-second rate limiting.
 
-## 7. Kiến trúc lab hai RabbitMQ brokers
+## 7. Two-Broker Lab Architecture
 
-Ví dụ có broker A chứa các event Orders và broker B xử lý Inventory:
+Example with broker A holding Orders events and broker B processing Inventory:
 
 ~~~mermaid
 flowchart LR
@@ -251,37 +251,37 @@ flowchart LR
     QB --> CB["Inventory Consumer"]
 ~~~
 
-| Thông số | Nguồn A | Đích B |
+| Parameter | Source A | Destination B |
 | --- | --- | --- |
-| Host nội bộ ví dụ | `rabbit-a.internal` | `rabbit-b.internal` |
+| Example internal host | `rabbit-a.internal` | `rabbit-b.internal` |
 | Vhost | `bridge-src` | `bridge-dst` |
-| Exchange | `source.orders.x` (direct) | Dùng default exchange khi gửi thẳng queue |
+| Exchange | `source.orders.x` (direct) | Uses default exchange when targeting a queue directly |
 | Queue | `source.orders.transfer.q` | `destination.orders.inbound.q` |
 | Shovel user | `shovel_src` | `shovel_dst` |
-| Quyền data-plane tối thiểu | `read` trên source queue | `write` trên `amq.default` |
-| Broker data | Source queue durable | Destination queue durable |
+| Minimal data-plane permissions | `read` on source queue | `write` on `amq.default` |
+| Broker storage | Durable source queue | Durable destination queue |
 
-Các hostname là **giả định cho lab**, thay bằng địa chỉ thực trong container network/DNS. Nếu Shovel chạy trong container A, `localhost` chỉ A, không chỉ container B.
+These hostnames are **hypothetical lab names**; replace them with actual container network/DNS addresses. If Shovel runs inside container A, `localhost` refers to A, not container B.
 
-### 7.1. Phân quyền cho hai đầu
+### 7.1. Permissions on Both Ends
 
-Sau khi tạo hai vhosts và hai users bằng công cụ quản trị, chạy:
+After creating both vhosts and both users with admin tools, run:
 
 ~~~bash
-# Chạy trên RabbitMQ A, sau khi đã tạo shovel_src.
+# Run on RabbitMQ A, after creating shovel_src.
 rabbitmqctl set_permissions -p bridge-src shovel_src \
   '^$' '^$' '^source\.orders\.transfer\.q$'
 
-# Chạy trên RabbitMQ B, sau khi đã tạo shovel_dst.
+# Run on RabbitMQ B, after creating shovel_dst.
 rabbitmqctl set_permissions -p bridge-dst shovel_dst \
   '^$' '^amq\.default$' '^$'
 ~~~
 
-Thứ tự ba regex là **configure, write, read**. Đây là quyền của hai user **được Shovel dùng để kết nối AMQP**. Người dùng tạo Shovel qua Management API lại cần tag `policymaker` hoặc quyền quản trị phù hợp trong vhost quản lý.
+The three regexes follow **configure, write, read** order. These are permissions for the two users **Shovel uses to open AMQP connections**. The operator creating the Shovel via Management API separately needs the `policymaker` tag or appropriate admin rights in the hosting vhost.
 
-Vì source/destination queue được provision trước, ta sẽ dùng `src-predeclared=true` và `dest-predeclared=true` để Shovel không cần `configure`. **Không tự cấp `.* .* .*`** hoặc tag administrator cho user runtime để che lỗi khai báo topology.
+Because source and destination queues are pre-provisioned, we set `src-predeclared=true` and `dest-predeclared=true` so Shovel needs no `configure` permission. **Never grant `.* .* .*`** or administrator tags to runtime users to hide topology declaration errors.
 
-### 7.2. Định nghĩa dynamic Shovel
+### 7.2. Dynamic Shovel Definition
 
 ~~~json
 {
@@ -300,26 +300,26 @@ Vì source/destination queue được provision trước, ta sẽ dùng `src-pre
 }
 ~~~
 
-Mẫu có **secret placeholders**, không phải lệnh sẵn dùng. Trong production, thay placeholders qua quy trình secret an toàn, percent-encode các thành phần URI, cấu hình CA/server certificate verification của TLS và giới hạn quyền xem/export definitions. **Không đưa password thật vào Git, log CI, shell history hoặc ticket.**
+This sample has **secret placeholders**, not a ready-to-run command. In production, substitute placeholders via a secure secrets process, percent-encode URI components, configure TLS CA/server certificate verification, and restrict access to viewing/exporting definitions. **Never put real passwords in Git, CI logs, shell history, or tickets.**
 
-Dynamic Shovel có tên và vhost **quản lý**. Với vhost `bridge-src`:
+A dynamic Shovel has a name and a **hosting** vhost. For vhost `bridge-src`:
 
 ~~~text
 rabbitmqctl set_parameter -p bridge-src shovel orders-a-to-b '<SHOVEL_JSON>'
 ~~~
 
-Đây là cú pháp mẫu: `<SHOVEL_JSON>` phải được thay bằng JSON hợp lệ một dòng. **Không thực thi lệnh với placeholder**. Tên Shovel là `orders-a-to-b`; đích vẫn có thể nằm ở vhost `bridge-dst` của cluster khác.
+This is template syntax: `<SHOVEL_JSON>` must be replaced with valid single-line JSON. **Do not execute the command with the placeholder**. The Shovel is named `orders-a-to-b`; its destination can still reside in vhost `bridge-dst` of another cluster.
 
-### 7.3. Ví dụ CLI chạy trên một node lab loopback
+### 7.3. Loopback Lab CLI Example on a Single Node
 
-Nếu chỉ có một RabbitMQ node local với hai queues `source-queue` và `target-queue` cùng vhost mặc định `/`:
+If you only have one local RabbitMQ node with queues `source-queue` and `target-queue` in default vhost `/`:
 
 ~~~bash
 rabbitmqctl set_parameter -p / shovel local-move \
   '{"src-protocol":"amqp091","src-uri":"amqp://","src-queue":"source-queue","dest-protocol":"amqp091","dest-uri":"amqp://","dest-queue":"target-queue","ack-mode":"on-confirm"}'
 ~~~
 
-Lệnh này theo cấu trúc RabbitMQ Dynamic Shovel; source/destination queues phải có hoặc được Shovel tạo hợp lệ theo quyền. URI thiếu userinfo trong ví dụ **loopback lab** dùng tài khoản mặc định `guest`; không dùng `guest` kết nối từ host khác hoặc trên production.
+This command follows RabbitMQ Dynamic Shovel syntax; source/destination queues must exist or be validly created by Shovel under its permissions. URIs omitting userinfo in this **loopback lab** use the default `guest` account; never use `guest` from remote hosts or in production.
 
 ### 7.4. Management HTTP API
 
@@ -342,15 +342,15 @@ Content-Type: application/json
 }
 ~~~
 
-Đây là **minh họa request body**, không phải request có thể chạy khi placeholders chưa được thay. API caller cần quyền quản trị runtime parameter (ví dụ tag `policymaker`). Management UI có thể cung cấp **Admin → Shovel Management → Add a new shovel** khi plugin tương ứng được bật.
+This is an **illustrative request body**, not runnable until placeholders are replaced. The API caller needs runtime parameter admin permissions (e.g., `policymaker` tag). Management UI can provide **Admin → Shovel Management → Add a new shovel** when the corresponding plugin is enabled.
 
-## 8. Ví dụ Java đầy đủ để kiểm chứng việc chuyển message
+## 8. Complete Java Example to Verify Message Transfer
 
-Shovel là worker chạy trong broker, vì vậy **Java application không phải tự viết vòng consume A rồi publish B**. Các đoạn sau giúp provision topology và kiểm tra dữ liệu end-to-end.
+Shovel is a broker-side worker, so **the Java application does not write its own consume-A-then-publish-B loop**. The following snippets provision topology and verify end-to-end delivery.
 
-### 8.1. Provisioner khai báo resources trước khi bật Shovel
+### 8.1. Provisioner Declaring Resources Before Enabling Shovel
 
-Tạo lớp `BridgeTopologyProvisioner.java`; cần dependency `com.rabbitmq:amqp-client`. Mỗi đầu dùng **provision credentials** (có configure trên đúng tài nguyên), khác với Shovel user chỉ read/write.
+Create `BridgeTopologyProvisioner.java`; requires dependency `com.rabbitmq:amqp-client`. Each side uses **provisioning credentials** (with configure rights on exact resources), separate from the read/write-only Shovel users.
 
 ~~~java
 import com.rabbitmq.client.BuiltinExchangeType;
@@ -413,13 +413,13 @@ public final class BridgeTopologyProvisioner {
 }
 ~~~
 
-Với queue đích muốn dùng **quorum queue**, thay declaration bằng `Map.of("x-queue-type","quorum")` và bảo đảm broker B là cluster có số replica phù hợp. Một quorum queue trên broker đơn node không chứng minh được high availability.
+To make the destination a **quorum queue**, pass `Map.of("x-queue-type","quorum")` when declaring and ensure broker B is a cluster with appropriate replica count. A quorum queue on a single-node broker does not prove high availability.
 
-**Lưu ý bảo mật:** ví dụ chỉ cấu hình host, vhost và credentials để minh họa; trong môi trường có TLS phải cấu hình `ConnectionFactory` dùng `amqps`/TLS, CA và hostname verification. Không dùng account admin cho publisher/consumer runtime. Nếu queue đã tồn tại khác type/durability/arguments, RabbitMQ có thể trả `PRECONDITION_FAILED`; cần migration, không xóa tài nguyên chứa dữ liệu để làm bài.
+**Security note:** this example configures only host, vhost, and credentials for clarity; in TLS environments, configure `ConnectionFactory` for `amqps`/TLS, CA, and hostname verification. Never use admin accounts for runtime publishers/consumers. If a queue already exists with mismatched type/durability/arguments, RabbitMQ may return `PRECONDITION_FAILED`; perform a proper migration rather than deleting data-bearing queues just to make the exercise run.
 
-### 8.2. Publisher ở A giữ eventId và publisher confirms
+### 8.2. Publisher on A Preserving `eventId` and Using Publisher Confirms
 
-Tạo `BridgeSourcePublisher.java`:
+Create `BridgeSourcePublisher.java`:
 
 ~~~java
 import com.rabbitmq.client.AMQP;
@@ -434,7 +434,7 @@ import java.util.concurrent.atomic.AtomicReference;
 
 public final class BridgeSourcePublisher {
     public static void main(String[] args) throws Exception {
-        // Khi retry cùng event do kết quả UNKNOWN, dùng lại eventId.
+        // When retrying the same event due to UNKNOWN outcome, reuse eventId.
         String eventId = args.length == 1
             ? args[0] : UUID.randomUUID().toString();
 
@@ -450,8 +450,8 @@ public final class BridgeSourcePublisher {
             channel.addReturnListener(result ->
                 returned.set(result.getReplyText()));
 
-            // Lab: ID chỉ do ứng dụng sinh. Production nên dùng
-            // serializer và schema validation thay vì nối chuỗi JSON.
+            // Lab: ID generated by app only. Production should use
+            // a serializer and schema validation instead of JSON string concatenation.
             String body = "{\"eventId\":\"" + eventId
                 + "\",\"orderId\":\"ORD-42\",\"schemaVersion\":1}";
 
@@ -480,13 +480,13 @@ public final class BridgeSourcePublisher {
 }
 ~~~
 
-Hai tín hiệu **publisher confirm** và **mandatory return** không thay thế nhau. Một publish không có binding có thể nhận RETURN nhưng vẫn được publisher ACK. Lớp trên chỉ kiểm tra producer → broker A, **không** chứng minh Shovel đã hoàn tất chuyển sang broker B.
+**Publisher confirm** and **mandatory return** do not replace each other. An unroutable publish with no matching binding can trigger a RETURN while still receiving a publisher ACK. The class above only verifies producer → broker A; it **does not** prove Shovel completed forwarding to broker B.
 
-**Nếu không nhận confirm:** broker A có thể đã nhận message nhưng callback/connection bị gián đoạn. Trước khi retry, dùng **cùng eventId** của nghiệp vụ và consumer đích phải idempotent. Không tạo UUID mới rồi tưởng đó là retry an toàn.
+**If no confirm is received:** broker A may have persisted the message while the callback/connection dropped. Before retrying, reuse **the same business `eventId`** and make the destination consumer idempotent. Never generate a fresh UUID and assume the retry is safe.
 
-### 8.3. Consumer ở B: ACK sau xử lý
+### 8.3. Consumer on B: ACK After Processing
 
-Tạo `BridgeDestinationConsumer.java`:
+Create `BridgeDestinationConsumer.java`:
 
 ~~~java
 import com.rabbitmq.client.Channel;
@@ -528,13 +528,13 @@ public final class BridgeDestinationConsumer {
 }
 ~~~
 
-Đoạn này cố tình đọc **một message** để làm smoke test, không phải consumer production liên tục. Nếu Shovel còn đang chuyển, `basicGet` trả `null`; cần kiểm tra status rồi chạy lại. Trong CI, dùng Awaitility/CountDownLatch hoặc polling có timeout hữu hạn, **không dùng `Thread.sleep` cố định làm oracle**.
+This snippet intentionally reads **one message** as a smoke test, not a continuous production consumer. If Shovel is still transferring, `basicGet` returns `null`; inspect status and retry. In CI, use Awaitility/`CountDownLatch` or bounded-timeout polling; **never use a fixed `Thread.sleep` as an oracle**.
 
-**Bảo đảm idempotency thật** cần lưu eventId vào database hoặc kho trạng thái có unique constraint/transaction, không chỉ in eventId rồi ACK. Shovel `on-confirm` có thể gửi lại cùng eventId khi ACK source thất lạc.
+**True idempotency** requires storing `eventId` in a database or state store with a unique constraint/transaction, not merely printing `eventId` and ACKing. Shovel `on-confirm` can redeliver the same `eventId` if the source ACK is lost.
 
-### 8.4. Tích hợp bằng Spring AMQP
+### 8.4. Integrating with Spring AMQP
 
-Ở ứng dụng Orders có thể dùng `RabbitTemplate` để gửi vào exchange của broker A:
+In the Orders app, `RabbitTemplate` sends to broker A's exchange:
 
 ~~~java
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
@@ -555,7 +555,7 @@ public class OrdersBridgePublisher {
 }
 ~~~
 
-Ứng dụng Inventory nhận ở broker B:
+The Inventory app receives from broker B:
 
 ~~~java
 import org.springframework.amqp.rabbit.annotation.RabbitListener;
@@ -565,94 +565,94 @@ import org.springframework.stereotype.Component;
 public class InventoryBridgeConsumer {
     @RabbitListener(queues = "destination.orders.inbound.q")
     public void onOrder(String jsonEvent) {
-        // Parse, validate, commit idempotent transaction rồi return.
+        // Parse, validate, commit idempotent transaction, then return.
         System.out.println("Inventory event: " + jsonEvent);
     }
 }
 ~~~
 
-Hai service kết nối **hai brokers/vhosts khác nhau**; chúng không phải gọi Shovel trực tiếp. Với Spring Boot 3.x/4.0–4.1, RabbitMQ AMQP 0-9-1 dùng `spring-boot-starter-amqp`; từ Boot 4.2 dùng `spring-boot-starter-rabbitmq`. Nếu runtime account chỉ write/read, không để `RabbitAdmin` tự declare topology ngoài quyền; provision trước rồi kiểm tra startup.
+The two services connect to **two different brokers/vhosts**; neither invokes Shovel directly. On Spring Boot 3.x/4.0–4.1, RabbitMQ AMQP 0-9-1 uses `spring-boot-starter-amqp`; from Boot 4.2 onward, use `spring-boot-starter-rabbitmq`. If runtime accounts only have write/read, prevent `RabbitAdmin` from trying to auto-declare out-of-scope topology; pre-provision everything and verify startup.
 
-**Lưu ý:** các ví dụ Spring dùng String để tập trung vào network bridge. Với JSON record thực tế, dùng converter đúng Spring AMQP version, validate content type/schema và quản lý `messageId`/`eventId`; không coi việc gửi String là đã tự định nghĩa một hợp đồng JSON chuẩn.
+**Note:** the Spring snippets use `String` to keep focus on the network bridge. For real JSON records, configure an appropriate converter for your Spring AMQP version, validate content type/schema, and manage `messageId`/`eventId`; sending a `String` does not define a proper JSON contract by itself.
 
-## 9. Monitoring, restart và xóa dynamic Shovel
+## 9. Monitoring, Restarting, and Removing a Dynamic Shovel
 
-### 9.1. Runtime parameter không phải trạng thái đang chạy
+### 9.1. A Runtime Parameter Is Not Running State
 
-`rabbitmqctl set_parameter` thành công nghĩa là broker chấp nhận định nghĩa; không chứng minh source và destination đã connect. Phải kiểm tra:
+`rabbitmqctl set_parameter` succeeding means the broker accepted the definition; it does not prove source and destination connected. You must check:
 
 ~~~bash
-# Được hỗ trợ khi rabbitmq_shovel plugin đã bật.
+# Supported when the rabbitmq_shovel plugin is enabled.
 rabbitmqctl shovel_status --formatter=pretty_table
 
-# Chỉ đọc trên môi trường quản trị bảo mật:
-# Runtime parameters có thể chứa URI/credentials.
+# Read only in a secure admin environment:
+# Runtime parameters can contain URIs/credentials.
 rabbitmqctl list_parameters -p bridge-src
 ~~~
 
-| Trạng thái | Diễn giải | Điều tra |
+| Status | Interpretation | What to Investigate |
 | --- | --- | --- |
-| `starting` | Worker khởi động hoặc đang kết nối | DNS, hostname, URI/vhost, TLS, source/dest status |
-| `running` | Kết nối được và đang xử lý luồng message | Queue backlog, unacked, message age, destination receive |
-| `terminated` | Đã dừng hoặc có exception | Lỗi quyền/TLS/network, cấu hình, broker logs |
+| `starting` | Worker starting up or connecting | DNS, hostname, URI/vhost, TLS, source/dest status |
+| `running` | Connected and processing message stream | Queue backlog, unacked, message age, destination receipt |
+| `terminated` | Stopped or hit an exception | Permission/TLS/network errors, config, broker logs |
 
-Trong Management UI: **Admin → Shovel Status** khi `rabbitmq_shovel_management` được bật. HTTP API `GET /api/shovels/vhost/{vhost}/{name}` cần **percent-encode** vhost/name; chỉ mở Management API trong phạm vi network và identity phù hợp.
+In the Management UI: **Admin → Shovel Status** when `rabbitmq_shovel_management` is enabled. The HTTP API `GET /api/shovels/vhost/{vhost}/{name}` requires **percent-encoding** vhost/name; expose the Management API only within approved networks and identities.
 
-### 9.2. Khởi động lại
+### 9.2. Restarting
 
 ~~~bash
 rabbitmqctl restart_shovel orders-a-to-b
 ~~~
 
-Restart làm Shovel reconnect hai đầu. Với `on-confirm`, các message còn in-flight nhưng chưa ACK source có thể được requeue/redeliver sau reconnect. Nếu đích đã nhận message nhưng nguồn chưa ACK, **duplicate event** là điều có thể xảy ra.
+Restarting forces Shovel to reconnect both ends. With `on-confirm`, messages that were in flight without source ACK may be requeued/redelivered after reconnect. If the destination already received a message before the source was ACKed, **duplicate events** can occur.
 
-### 9.3. Dừng Shovel bằng xóa runtime parameter
+### 9.3. Stopping a Shovel by Clearing Its Runtime Parameter
 
 ~~~bash
-# Chỉ thực hiện trong vhost lab có quyền quản trị.
+# Run only in a lab vhost with administrative authorization.
 rabbitmqctl clear_parameter -p bridge-src shovel orders-a-to-b
 ~~~
 
-Xóa định nghĩa Shovel **không tự xóa queue nguồn, queue đích hay hoàn nguyên message đã chuyển**. Trước khi xóa trên production cần dừng producer hoặc có cutover boundary, kiểm tra ready/unacked, đối soát event IDs và có rollback plan.
+Deleting a Shovel definition **does not delete source or destination queues or roll back already-transferred messages**. Before deleting in production, pause producers or establish a cutover boundary, inspect ready/unacked counts, reconcile event IDs, and have a rollback plan.
 
-### 9.4. Shovel chạy trên một node hay mọi nodes?
+### 9.4. Does a Shovel Run on One Node or All Nodes?
 
-Trong cluster hosting, dynamic Shovel có định nghĩa được quản lý trong metadata, nhưng **một instance hoạt động trên một node được chọn**. Khi node hosting lỗi, RabbitMQ có thể chạy Shovel trên node khác **đã bật plugin**, có network/TLS/secrets phù hợp. Đây không phải ba bản worker độc lập cùng consume queue.
+In a hosting cluster, a dynamic Shovel's definition is stored in cluster metadata, yet **one active instance runs on one chosen node**. If the hosting node fails, RabbitMQ can restart the Shovel on another node **that has the plugin enabled** and proper network/TLS/secrets access. It is not three independent workers simultaneously consuming the same queue.
 
-Khi test failover:
+When testing failover:
 
-- Kiểm tra plugin và phiên bản trên các nodes.
-- Kiểm tra từ node mới có kết nối được **cả source lẫn destination**.
-- Kiểm tra xác thực và certificate paths có giống nhau không.
-- Dùng messageId để phát hiện duplicate khi source delivery bị redeliver.
-- Đo thời gian gián đoạn; không hứa **zero downtime**.
+- Verify plugin enablement and versions across all nodes.
+- Verify the new node can reach **both source and destination**.
+- Verify authentication files and certificate paths match across nodes.
+- Use `messageId` to detect duplicates when source deliveries are redelivered.
+- Measure actual interruption time; never promise **zero downtime**.
 
-## 10. Bảo mật Shovel trên các endpoint
+## 10. Securing Shovel Endpoints
 
-Shovel hoạt động như **client** trên cả hai đầu, nên mỗi đầu cần username/secret riêng và quyền phù hợp.
+Shovel acts as a **client** on both ends, so each end needs its own username/secret and scoped permissions.
 
-| Identity | Quyền dữ liệu tối thiểu | Không nên cấp |
+| Identity | Minimum Data Permissions | Do Not Grant |
 | --- | --- | --- |
-| `shovel_src` | `read` source queue, thêm configure nếu chủ động declare | Write mọi exchanges, administrator |
-| `shovel_dst` | `write` destination exchange hoặc `amq.default` với dest-queue | Read toàn bộ destination queues |
-| Topology provisioner | Configure exchange/queue, quyền bind phù hợp | Dùng cho runtime Shovel không cần |
-| Parameter manager | Tag `policymaker`/quyền Management API trong vhost quản lý | Dùng làm credentials hai đầu |
-| Producer Orders / Consumer Inventory | Write exchange nguồn / read queue đích | Quyền cross-cluster không cần thiết |
+| `shovel_src` | `read` source queue, plus `configure` only if auto-declaring | Write to arbitrary exchanges, administrator |
+| `shovel_dst` | `write` destination exchange or `amq.default` with `dest-queue` | Read across destination queues |
+| Topology provisioner | Configure exchanges/queues, bind permissions as needed | Unnecessary reuse for runtime Shovel |
+| Parameter manager | `policymaker` tag / Management API access in hosting vhost | Reuse as data-plane credentials |
+| Orders Producer / Inventory Consumer | Write source exchange / read destination queue | Unneeded cross-cluster rights |
 
-### TLS và thông tin nhạy cảm
+### TLS and Sensitive Information
 
-- Với kết nối WAN hoặc không tin cậy, dùng `amqps://`, xác minh **CA/server hostname**, áp dụng trust store và client certificate/key khi môi trường yêu cầu.
-- Từ Erlang 26, peer TLS verification được bật mặc định ở nhiều Shovel client paths; thiếu chứng chỉ hoặc CA hợp lệ có thể ngăn Shovel kết nối. **Không dùng `verify_none` như workaround production**.
-- URI có username/password có thể xuất hiện trong runtime parameters, definitions export, backup, admin tools. Bảo vệ các bề mặt này như secrets.
-- Không chèn secret thật vào shell command có thể lưu history, ticket, stdout CI hoặc chat. Nếu cần automation, dùng secret manager và API được kiểm soát, giảm log.
-- Password/vhost có ký tự reserved (như `@`, `:`, `/`, `%`) cần **percent-encoding** theo AMQP URI specification.
-- Đối với vhost mặc định `/`, URI path phải biểu diễn vhost đúng, ví dụ `/%2F` khi ghi tường minh.
-- `guest` mặc định chỉ được kết nối ở loopback; không mở remote guest để làm bridge.
-- Giới hạn egress từ node hosting Shovel đến đúng host/port nguồn và đích. Đừng mở toàn bộ kết nối đến mọi broker.
+- Over WANs or untrusted networks, use `amqps://`, verify **CA/server hostname**, and provide trust stores and client certificates/keys when required.
+- Since Erlang 26, peer TLS verification is enabled by default on many Shovel client paths; missing certs or valid CAs can block Shovel connections. **Never use `verify_none` as a production workaround.**
+- URIs with usernames/passwords can appear in runtime parameters, definition exports, backups, and admin tools. Protect those surfaces as secrets.
+- Never paste real secrets into shell commands that end up in history, tickets, CI stdout, or chat. For automation, use a secret manager, restricted APIs, and minimized logging.
+- Passwords/vhosts containing reserved characters (such as `@`, `:`, `/`, `%`) must be **percent-encoded** per the AMQP URI specification.
+- For the default vhost `/`, the URI path must encode it properly, e.g., `/%2F` when written explicitly.
+- By default, `guest` can connect only over loopback; never open remote `guest` access for a bridge.
+- Restrict egress from Shovel-hosting nodes to only approved source/destination hosts and ports. Do not allow unrestricted connections to all brokers.
 
-### AMQP 1.0 khác AMQP 0-9-1
+### AMQP 1.0 Differs from AMQP 0-9-1
 
-Ví dụ AMQP 1.0 Shovel cần link addresses:
+An AMQP 1.0 Shovel example uses link addresses:
 
 ~~~json
 {
@@ -666,30 +666,30 @@ Ví dụ AMQP 1.0 Shovel cần link addresses:
 }
 ~~~
 
-Đây là **minh họa cấu trúc**, cần bổ sung SASL/TLS/username theo backend. AMQP 1.0 dùng `src-address`/`dest-address`, không dùng `src-queue`/`dest-queue` như AMQP 0-9-1; cách chỉ định vhost trong URI RabbitMQ AMQP 1.0 cũng khác. Không đổi protocol một cách máy móc.
+This is a **structural illustration**; SASL/TLS/credentials must be added per backend. AMQP 1.0 uses `src-address`/`dest-address` rather than AMQP 0-9-1's `src-queue`/`dest-queue`; specifying vhosts in RabbitMQ AMQP 1.0 URIs also differs. Never swap protocols mechanically.
 
-## 11. Throughput, reconnect và độ tin cậy
+## 11. Throughput, Reconnects, and Reliability
 
-### Khi destination ngừng hoạt động
+### When the Destination Stops Operating
 
-Với source queue durable và `on-confirm`:
+With a durable source queue and `on-confirm`:
 
-1. Shovel không nhận được destination confirms.
-2. Những message chưa xử lý có thể còn `ready`; những message đã giao cho Shovel nhưng chưa ACK còn `unacked` ở nguồn.
-3. Khi connection lỗi, message chưa ACK có thể được requeue.
-4. Khi destination phục hồi, Shovel reconnect rồi nhận/publish lại, có thể có duplicate.
+1. Shovel receives no destination confirms.
+2. Unprocessed messages remain `ready`; messages already delivered to Shovel without ACK remain `unacked` at the source.
+3. When the connection drops, unACKed messages can be requeued.
+4. When the destination recovers, Shovel reconnects and fetches/republishes again, potentially creating duplicates.
 
-**Không nhầm việc nguồn giảm backlog với business success**: message có thể bị TTL, consumer cạnh tranh, overflow hoặc `no-ack` làm mất mà không tới destination. Phải đối chiếu cả hai broker bằng event ID.
+**Do not confuse shrinking source backlog with business success**: messages may have been dropped via TTL, competing consumers, overflow, or `no-ack` without reaching the destination. Reconcile both brokers by event ID.
 
-### Prefetch và số message in-flight
+### Prefetch and In-Flight Message Counts
 
-`src-prefetch-count` có mặc định **1000**. Khi payload lớn hoặc WAN latency cao, giữ 1000 in-flight có thể gây memory pressure và tạo burst redelivery khi reconnect. Bắt đầu thử `100` hoặc `200` rồi benchmark theo message size, disk/CPU, confirm latency và queue depth.
+`src-prefetch-count` defaults to **1000**. With large payloads or high WAN latency, holding 1000 messages in flight can cause memory pressure and burst redeliveries on reconnect. Start testing at `100` or `200`, then benchmark against message size, disk/CPU, confirm latency, and queue depth.
 
-`reconnect-delay` tính bằng **giây**, mặc định 1. Không nên thiết lập quá thấp khi đích lỗi kéo dài khiến nhiều nodes tạo connection storm. Không dùng reconnect-delay như cơ chế scheduling retry từng business event; đó là retry **kết nối**, không phải retry nghiệp vụ.
+`reconnect-delay` is in **seconds**, default 1. Avoid setting it too low during prolonged destination outages across many nodes, which creates connection storms. Do not use `reconnect-delay` as a per-business-event retry scheduler; it is **connection** retry, not business retry.
 
-### Hỗ trợ nhiều endpoint URIs
+### Supporting Multiple Endpoint URIs
 
-`src-uri` và `dest-uri` có thể là danh sách URI cho các endpoints có thể kết nối:
+`src-uri` and `dest-uri` can accept a list of connectable endpoint URIs:
 
 ~~~json
 {
@@ -704,44 +704,44 @@ Với source queue durable và `on-confirm`:
 }
 ~~~
 
-Đây là **một phần định nghĩa**, không phải Shovel JSON đầy đủ. Mỗi endpoint phải thuộc **đúng cluster được phê duyệt**, có TLS và vhost permission tương ứng. Danh sách URI là phương án tăng khả năng tìm endpoint còn sống, **không phải bảo đảm round-robin load balancing**.
+This is a **partial snippet**, not a complete Shovel JSON definition. Every endpoint must belong to **the same approved cluster**, with matching TLS and vhost permissions. A URI list improves endpoint reachability, **not guaranteed round-robin load balancing**.
 
-### Destination exchange có thể nhận confirm nhưng không route
+### Destination Exchanges Can Confirm Without Routing
 
-Với `dest-exchange` và key không match binding, publisher confirm ACK **không bảo đảm** queue nhận. Bảo vệ đường message quan trọng bằng:
+With `dest-exchange` and a routing key matching no binding, publisher confirm ACK **does not guarantee** queue receipt. Protect critical paths by:
 
-- Predeclare và test tất cả routing keys/bindings ở destination.
-- Ưu tiên `dest-queue` cố định nếu hợp đồng chỉ cần một queue.
-- Thu thập end-to-end delivery metrics và eventId reconciliation.
-- Không dựa duy nhất vào `shovel_status=running` hoặc count nguồn giảm.
-- Nếu tự viết bridge cần phát hiện unroutable, bật mandatory returns và confirms. Shovel không thay thế bài toán verify consumer business commit.
+- Predeclaring and testing all destination routing keys/bindings.
+- Preferring a fixed `dest-queue` if the contract targets a single queue.
+- Collecting end-to-end delivery metrics and `eventId` reconciliation.
+- Never relying solely on `shovel_status=running` or declining source queue counts.
+- Enabling mandatory returns and confirms if building a custom bridge that must detect unroutables. Shovel does not replace verifying destination consumer business commits.
 
-## 12. One-shot migration với src-delete-after
+## 12. One-Shot Migration with `src-delete-after`
 
-Shovel có thể chuyển một tập backlog đã chốt từ broker cũ sang broker mới.
+Shovel can move a frozen backlog from an old broker to a new broker.
 
-| Setting | Ý nghĩa |
+| Setting | Meaning |
 | --- | --- |
-| `src-delete-after=1000` | Kết thúc sau khi chuyển lượng message theo số đếm đã cấu hình |
-| `src-delete-after=queue-length` | Đo chiều dài source queue khi khởi động rồi kết thúc sau lượng đó |
-| `src-delete-after-duration=300` | Tự kết thúc theo khoảng thời gian **giây**, không phụ thuộc số message |
-| `src-delete-after=never` | Mặc định Shovel tiếp tục chạy |
+| `src-delete-after=1000` | Terminates after transferring the configured message count |
+| `src-delete-after=queue-length` | Snapshots source queue length at startup and terminates after that count |
+| `src-delete-after-duration=300` | Self-terminates after a duration in **seconds**, regardless of message count |
+| `src-delete-after=never` | Default; Shovel keeps running |
 
-**Không dùng `src-delete-after` với `ack-mode=no-ack`.** Một source queue vẫn nhận message mới trong quá trình di chuyển có thể khiến số lượng khi start **khác** tổng backlog cuối cùng; cấu hình `queue-length` không tự xử lý message đến muộn.
+**Do not use `src-delete-after` with `ack-mode=no-ack`.** A source queue still receiving new messages during migration can end up with a different total than the startup count; `queue-length` does not automatically handle late-arriving messages.
 
-### Quy trình di chuyển có đối soát
+### Reconciled Migration Procedure
 
-1. Xác định **cutover boundary**: tạm ngừng producer hoặc phân lô event IDs/time range cần chuyển.
-2. Lưu snapshot queue depths và publisher/consumer state, kiểm tra queue types và DLX/TTL/retention.
-3. Predeclare destination queue/exchange/bindings và xác nhận quyền hai đầu.
-4. Bật Shovel `on-confirm`, `src-predeclared` và `dest-predeclared`; có thể dùng `src-delete-after` khi nguồn đã được chốt.
-5. Theo dõi source `ready/unacked`, destination queue, event IDs, Shovel status và lỗi reconnect.
-6. Kiểm tra consumer đích idempotent; duplicates không được tạo business effect mới.
-7. Khi xác nhận số event IDs đầy đủ, dừng/xóa Shovel; giữ queue cũ theo retention/rollback policy, không xóa ngay.
+1. Define a **cutover boundary**: pause producers or isolate the batch of event IDs/time range to move.
+2. Snapshot queue depths and publisher/consumer states; inspect queue types and DLX/TTL/retention.
+3. Predeclare destination queues/exchanges/bindings and verify permissions on both ends.
+4. Enable Shovel with `on-confirm`, `src-predeclared`, and `dest-predeclared`; optionally set `src-delete-after` once the source is frozen.
+5. Watch source `ready/unacked`, destination queue, event IDs, Shovel status, and reconnect errors.
+6. Ensure destination consumer idempotency so duplicates cause no extra business effects.
+7. Once all event IDs are verified, stop/remove Shovel; retain the old queue per retention/rollback policy rather than deleting immediately.
 
-Không dùng Shovel để “nâng schema” tự động: nó không đổi JSON v1 thành v2. Nếu consumer đích yêu cầu schema khác, cần compatibility contract hoặc một integration service biến đổi dữ liệu được kiểm thử.
+Do not expect Shovel to "auto-upgrade schemas": it does not convert JSON v1 into v2. If destination consumers require a new schema, build a compatibility contract or a tested transformation integration service.
 
-### Một mẫu Shovel one-shot
+### One-Shot Shovel Sample
 
 ~~~json
 {
@@ -759,150 +759,150 @@ Không dùng Shovel để “nâng schema” tự động: nó không đổi JSO
 }
 ~~~
 
-Chỉ là mẫu cấu hình có placeholders để review. Không dùng thực tế khi chưa cấp secrets, TLS, ACL và predeclare đúng queue types.
+This is only a configuration sample with placeholders for review. Do not run in practice without supplying secrets, TLS, ACLs, and properly predeclaring queue types.
 
-## 13. Ma trận kiểm thử trên broker thật
+## 13. Test Matrix on Real Brokers
 
-| Case | Tạo điều kiện | Kỳ vọng và bằng chứng |
+| Case | Setup | Expectation and Evidence |
 | --- | --- | --- |
-| S01 – happy path | Hai brokers khỏe, topology/bindings đúng | `eventId` từ source xuất hiện trong destination queue |
-| S02 – destination offline | Dừng broker B **lab** khi message được publish | Source còn backlog, sau khi B phục hồi message được chuyển |
-| S03 – ACK source bị mất | Ngắt source connection sau confirm đích trong lab | Có thể duplicate ở đích, consumer idempotent |
-| S04 – sai routing key dest-exchange | Publish key không khớp binding | Detect bằng consumer/destination queue assertion; status running không đủ |
-| S05 – source thiếu read | Thu hẹp quyền trong vhost **lab** | Shovel báo lỗi read/authorization, không chuyển |
-| S06 – destination thiếu write | Gỡ write `amq.default` trên broker B lab | Shovel không publish thành công, cần sửa permission |
-| S07 – TLS CA/hostname sai | Dùng endpoint test có cert không tin cậy | Shovel không connect; không bật `verify_none` để che |
-| S08 – plugin hosting failover | Dừng node hosting trong cluster nhiều nodes | Shovel chuyển sang node khác đủ plugin/secret/network, có interruption |
-| S09 – src-exchange khi offline | Publish trong lúc Shovel exclusive queue không có | Event có thể không được giữ; chuyển qua dedicated source queue |
-| S10 – Shovel tự tạo classic thay quorum | Để destination chưa tồn tại không dùng predeclared | Detect wrong queue type; không redeclare cùng tên khác type |
-| S11 – duplicate `eventId` | Gửi hai deliveries cùng eventId | Một business effect; cả hai deliveries được ACK đúng |
-| S12 – migration một lượt | Chốt N event IDs rồi chuyển | Đích có đủ IDs, nguồn được đối soát; không mất event do stop sớm |
+| S01 – happy path | Both brokers healthy, topology/bindings valid | `eventId` from source appears in destination queue |
+| S02 – destination offline | Stop **lab** broker B while messages are published | Source keeps backlog; once B recovers, messages transfer |
+| S03 – source ACK lost | Drop source connection after dest confirm in lab | Duplicate may occur at dest; consumer is idempotent |
+| S04 – wrong `dest-exchange` key | Publish key matching no binding | Detected via consumer/destination queue assertion; `running` status is not enough |
+| S05 – source lacks `read` | Restrict permissions in **lab** vhost | Shovel reports read/authorization error, does not transfer |
+| S06 – destination lacks `write` | Remove `amq.default` write on lab broker B | Shovel fails to publish, requiring permission fix |
+| S07 – wrong TLS CA/hostname | Point to test endpoint with untrusted cert | Shovel refuses to connect; never enable `verify_none` to bypass |
+| S08 – plugin host failover | Stop hosting node in a multi-node cluster | Shovel moves to another node with plugin/secrets/network, with brief interruption |
+| S09 – `src-exchange` while offline | Publish while Shovel's exclusive queue is absent | Events may be lost; switch to dedicated source queue |
+| S10 – Shovel creates classic instead of quorum | Leave destination undeclared without `predeclared` | Detect wrong queue type; do not redeclare same name with different type |
+| S11 – duplicate `eventId` | Send two deliveries with same eventId | One business effect; both deliveries properly ACKed |
+| S12 – one-shot migration | Freeze N event IDs then transfer | Destination receives all IDs, source reconciled; no missed events from early stop |
 
-**Kiểm thử bất đồng bộ:** dùng thời hạn chờ hữu hạn qua Awaitility, `CountDownLatch` hoặc consumer poll; tránh `Thread.sleep(3000)` cố định. Không có consumer cạnh tranh cùng queue test, nếu không một message đến đích có thể bị consumer khác lấy trước assertion.
+**Asynchronous testing:** use bounded waits via Awaitility, `CountDownLatch`, or consumer polling; avoid fixed `Thread.sleep(3000)`. Ensure no competing consumer reads the same test queue, or a transferred message may be consumed before your assertion checks it.
 
-**Đừng gọi hai Docker containers là RabbitMQ cluster:** Shovel không cần chúng thuộc cùng cluster; hai brokers độc lập là đúng bài test chuyển liên-cluster. Nhưng để test **node hosting Shovel failover**, phải tạo một cluster hosting có nhiều members thật, không phải hai container tách biệt.
+**Do not call two separate Docker containers a RabbitMQ cluster:** Shovel does not require them to share a cluster; two independent brokers are the right setup for cross-cluster transfer tests. However, to test **Shovel-host node failover**, you must build a real multi-member hosting cluster, not two unrelated containers.
 
-### Kiểm thử số lượng và duplicate
+### Testing Counts and Duplicates
 
-Chỉ so sánh `messages_ready` ở nguồn và đích có thể sai vì:
+Comparing `messages_ready` alone between source and destination can mislead because:
 
-- Consumer đích ACK trước khi test đếm.
-- Có message `unacknowledged` ở nguồn.
-- Nhiều event có cùng ID do producer retry.
-- TTL/overflow/DLX hoặc một consumer khác thay đổi backlog.
+- Destination consumers may ACK before the test counts.
+- Source messages may sit in `unacknowledged`.
+- Multiple events may share an ID from producer retries.
+- TTL/overflow/DLX or another consumer may alter the backlog.
 
-Đo theo **tập event IDs**, message age và kết quả xử lý nghiệp vụ; không kết luận exactly-once chỉ vì đếm được một message trong một lần chạy.
+Measure by **sets of event IDs**, message age, and business processing outcomes; never conclude exactly-once simply because one test run counted one message.
 
-## 14. Observability và giới hạn vận hành
+## 14. Observability and Operational Boundaries
 
-| Chỉ số | Đánh giá |
+| Metric / Signal | Assessment |
 | --- | --- |
-| `shovel_status` và lần đổi trạng thái gần nhất | `starting` quá lâu, `terminated`, reconnect liên tục |
-| `source.messages_ready` | Backlog tăng nhanh hơn throughput chuyển |
-| `source.messages_unacknowledged` | In-flight cao hoặc đích chưa confirm |
-| `destination.messages_ready` | Đích nhận nhưng consumer xử lý chậm |
-| End-to-end event latency | Từ publish nguồn đến consumer đích theo event time |
-| Destination route failures | Sai exchange/binding/key, message bị return/drop |
-| Source/destination disk alarms | Backlog có nguy cơ đầy disk/flow control |
-| Duplicate eventId / idempotency hit | Tăng sau reconnect/failover |
-| Connection/TLS/auth failures | Secrets hết hạn, quyền sai, certificate change |
+| `shovel_status` and last state transition | Stuck in `starting`, `terminated`, frequent reconnects |
+| `source.messages_ready` | Backlog growing faster than transfer throughput |
+| `source.messages_unacknowledged` | High in-flight count or destination slow to confirm |
+| `destination.messages_ready` | Destination receiving, yet consumer lagging |
+| End-to-end event latency | From source publish to destination consumer by event timestamp |
+| Destination route failures | Wrong exchange/binding/key causing returns/drops |
+| Source/destination disk alarms | Backlog risking disk exhaustion/flow control |
+| Duplicate `eventId` / idempotency hits | Spikes after reconnects/failovers |
+| Connection/TLS/auth failures | Expired secrets, wrong permissions, certificate changes |
 
-**Không coi source queue trống là Shovel khỏe.** Queue có thể trống do consumer cạnh tranh hoặc do TTL, hoặc Shovel `no-ack` làm mất dữ liệu khi lỗi. Luôn kiểm tra **đầu nguồn + worker + đích + business outcome**.
+**Do not treat an empty source queue as a healthy Shovel.** A queue can empty due to competing consumers, TTL expiration, or `no-ack` Shovels losing messages on error. Always verify **source + worker + destination + business outcome**.
 
-### Checklist vận hành
+### Operational Checklist
 
-1. Broker Shovel plugin được bật và có monitoring hoạt động.
-2. Các node dự phòng có certificate/key, DNS, network policy và plugin versions phù hợp.
-3. Secrets/permissions của source và destination được quản lý độc lập.
-4. `ack-mode=on-confirm` nếu message quan trọng; consumer đích idempotent.
-5. Source dedicated durable queue, không competing consumer ngoài thiết kế.
-6. Destination queue/exchange/binding được provision và test thật.
-7. Alert trên Shovel `terminated`/`starting`, queue lag, disk alarms và duplicate spike.
-8. Có runbook restart, delete, replay, rollback, schema migration và đối soát event IDs.
-9. Mọi thay đổi được test trên vhost/cluster lab trước khi triển khai production.
+1. Shovel plugin enabled on broker and monitoring active.
+2. Standby nodes have matching certificates/keys, DNS, network policies, and plugin versions.
+3. Source and destination secrets/permissions managed independently.
+4. `ack-mode=on-confirm` for critical messages; destination consumers idempotent.
+5. Dedicated durable source queue with no unintended competing consumers.
+6. Destination queues/exchanges/bindings pre-provisioned and verified on live brokers.
+7. Alerts on Shovel `terminated`/`starting`, queue lag, disk alarms, and duplicate spikes.
+8. Runbooks for restart, delete, replay, rollback, schema migration, and event ID reconciliation.
+9. All changes tested in a lab vhost/cluster before production rollout.
 
-## 15. Lỗi thường gặp và cách xử lý
+## 15. Common Errors and Remedies
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible Cause | How to Check |
 | --- | --- | --- |
-| Shovel config có nhưng `starting` mãi | Sai URI/port/vhost/DNS, TLS, source queue chưa tồn tại | `shovel_status`, broker logs, kiểm tra hai endpoints |
-| `ACCESS_REFUSED` ở nguồn | Shovel source user thiếu read queue | `list_user_permissions` trên source vhost |
-| `ACCESS_REFUSED` ở đích | Thiếu write `amq.default` nếu dùng `dest-queue`, hoặc write exchange đích | Kiểm tra kiểu destination và permissions |
-| Shovel bị từ chối declare queue | Thiếu configure, predeclared chưa bật | Provision topology trước, bật `src-predeclared/dest-predeclared` |
-| Queue đích bị tạo classic thay vì quorum | Shovel tự declare mặc định | Tạo quorum từ trước, test queue type, không redeclare sai type |
-| Source backlog giảm mà đích không có message | Competing consumer, sai binding, TTL/overflow, Shovel đang dùng on-publish/no-ack | Kiểm tra end-to-end event IDs và cả hai queue states |
-| Event trùng ở broker B | Confirm đích tới trước ACK nguồn nhưng ACK thất lạc | Idempotent consumer; đây là failure window bình thường |
-| Hai brokers truyền qua lại vô tận | Shovels hai chiều cùng route về nguồn | Thiết kế một chiều/namespace riêng, kiểm tra đường đi |
-| Source là exchange và thiếu message khi Shovel offline | Exclusive queue không có khi offline | Dedicated durable source queue |
-| Shovel chạy nhưng routing đích bị drop | `dest-exchange` không có binding match | Test destination routing và queue receive thực |
-| `guest` không kết nối broker remote | Guest giới hạn loopback | Tạo Shovel users riêng và ACL hẹp |
-| TLS kết nối thất bại | CA/hostname/cert/key/verify không phù hợp | Sửa TLS trust; không tắt peer verification |
-| Node hosting chết mà Shovel không failover | Plugin thiếu trên node khác hoặc node mới không thấy endpoints | Kiểm tra plugin, TLS/secret/network ở các nodes |
-| One-shot Shovel dừng khi nguồn còn message | `queue-length` snapshot hoặc producer vẫn đang gửi | Freeze source, xác nhận cutover và đối soát |
-| Chuyển AMQP 1.0 nhưng cấu hình `src-queue` | AMQP 1.0 dùng link address | Đổi sang `src-address/dest-address` theo tài liệu |
+| Shovel configured but stuck in `starting` | Wrong URI/port/vhost/DNS, TLS error, missing source queue | `shovel_status`, broker logs, test both endpoints |
+| `ACCESS_REFUSED` at source | Shovel source user lacks `read` on queue | `list_user_permissions` on source vhost |
+| `ACCESS_REFUSED` at destination | Lacks `write` on `amq.default` for `dest-queue`, or target exchange | Verify destination type and permissions |
+| Shovel rejected declaring queue | Missing `configure`, `predeclared` not enabled | Pre-provision topology, set `src-predeclared`/`dest-predeclared` |
+| Destination queue created as classic instead of quorum | Shovel auto-declared by default | Pre-create quorum queue, test type, avoid mismatched redeclaration |
+| Source backlog drops, destination empty | Competing consumer, bad binding, TTL/overflow, Shovel using `on-publish`/`no-ack` | Check end-to-end event IDs and both queue states |
+| Duplicate events in broker B | Destination confirmed before lost source ACK | Idempotent consumer; normal failure window |
+| Two brokers loop messages endlessly | Bidirectional Shovels routing back to source | Unidirectional design/separate namespaces; audit routes |
+| Source is exchange and events missed while Shovel offline | Exclusive queue absent when offline | Switch to dedicated durable source queue |
+| Shovel running, yet destination routing drops | `dest-exchange` has no matching binding | Test destination routing and real queue receipt |
+| `guest` fails to connect remotely | `guest` restricted to loopback | Create dedicated Shovel users and tight ACLs |
+| TLS connection fails | Mismatched CA/hostname/cert/key/verify settings | Fix TLS trust; never disable peer verification |
+| Hosting node dies and Shovel doesn't fail over | Plugin missing on other nodes or endpoints unreachable from them | Verify plugin, TLS/secrets/network across all nodes |
+| One-shot Shovel stops with messages left at source | `queue-length` snapshot taken while producer kept sending | Freeze source, verify cutover and reconcile |
+| Switched to AMQP 1.0 while keeping `src-queue` | AMQP 1.0 uses link addresses | Switch to `src-address`/`dest-address` per docs |
 
-## 16. Bài thực hành
+## 16. Hands-On Labs
 
-### Lab A — Chuyển một message giữa hai brokers
+### Lab A — Transferring a Message Between Two Brokers
 
-1. Chuẩn bị broker A/B hoặc hai vhosts riêng, provision source exchange/queue và destination queue.
-2. Tạo `shovel_src` (read source queue) và `shovel_dst` (write `amq.default`), cùng quyền management cho người khai báo Shovel.
-3. Tạo `orders-a-to-b` với `ack-mode=on-confirm`, hai option `predeclared=true` và `src-prefetch-count=100`.
-4. Kiểm tra `rabbitmqctl shovel_status` trả `running`.
-5. Chạy `BridgeSourcePublisher`, ghi lại eventId; chạy `BridgeDestinationConsumer` và xác minh eventId tại đích.
-6. Đọc nguồn `messages_ready/unacknowledged`, giải thích vì sao nguồn được ACK sau khi đích confirm.
+1. Prepare brokers A/B or two separate vhosts; provision source exchange/queue and destination queue.
+2. Create `shovel_src` (`read` source queue) and `shovel_dst` (`write` `amq.default`), plus management rights for the Shovel admin.
+3. Create `orders-a-to-b` with `ack-mode=on-confirm`, both `predeclared=true` options, and `src-prefetch-count=100`.
+4. Verify `rabbitmqctl shovel_status` returns `running`.
+5. Run `BridgeSourcePublisher`, record `eventId`; run `BridgeDestinationConsumer` and verify `eventId` at destination.
+6. Inspect source `messages_ready`/`unacknowledged` and explain why source is ACKed only after destination confirms.
 
-### Lab B — Lỗi đích và duplicate
+### Lab B — Destination Outage and Duplicates
 
-1. Dừng broker B **lab** trong khi A vẫn nhận message.
-2. Ghi lại source backlog, status, kết quả reconnect.
-3. Khôi phục B và chờ message sang đích, dùng timeout hữu hạn.
-4. Gây lỗi ở cửa sổ destination confirmed/source ACK lost trong test fault injection nếu công cụ hỗ trợ.
-5. Tạo idempotent consumer theo eventId để chỉ có một business effect dù nhận trùng.
+1. Stop **lab** broker B while A keeps accepting messages.
+2. Record source backlog, status, and reconnect attempts.
+3. Bring B back up and wait for messages to transfer using a bounded timeout.
+4. Inject a fault in the destination-confirmed/source-ACK-lost window if supported by your test harness.
+5. Implement an idempotent consumer keyed by `eventId` so only one business effect occurs despite duplicate deliveries.
 
-### Lab C — Destination exchange và binding
+### Lab C — Destination Exchange and Bindings
 
-1. Dùng destination exchange trên một topology mới, bind queue đích với `order.created`.
-2. Thử event có routing key đúng rồi key sai; quan sát broker queue và routing.
-3. Giải thích vì sao `ack-mode=on-confirm` không tự chứng minh một destination queue nhận được message khi exchange unroutable.
-4. Vẽ một cấu hình hai chiều có nguy cơ loop và đề xuất tách namespace/đường đi để tránh.
+1. Use a destination exchange on a fresh topology, binding the destination queue to `order.created`.
+2. Send an event with a matching routing key and then a non-matching key; observe queues and routing.
+3. Explain why `ack-mode=on-confirm` alone does not prove a destination queue received the message when an exchange publish is unroutable.
+4. Sketch a bidirectional configuration prone to loops and propose namespace/path separation to prevent them.
 
-### Lab D — Migration một lượt
+### Lab D — One-Shot Migration
 
-1. Chốt N event IDs ở source queue lab, dừng producer hoặc định nghĩa cutover.
-2. Khai báo `src-delete-after=queue-length` với `on-confirm`.
-3. Theo dõi đến khi Shovel dừng; đối soát IDs ở đích và message còn ở nguồn.
-4. Không xóa source queue trước khi xác nhận migration đầy đủ và có rollback.
-5. Viết quy trình xử lý nếu schema consumer đích không tương thích.
+1. Freeze N event IDs in the lab source queue by stopping producers or marking a cutover.
+2. Configure `src-delete-after=queue-length` with `on-confirm`.
+3. Watch until Shovel terminates; reconcile IDs at destination and remaining messages at source.
+4. Do not delete the source queue until full migration verification and rollback readiness are confirmed.
+5. Write a procedure for handling incompatible destination consumer schemas.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Shovel khác cluster replication ra sao?
-2. Vì sao Shovel và consumer khác cùng đọc một queue không tạo fan-out?
-3. Khi nào chọn `src-queue` thay vì `src-exchange`?
-4. Với `on-confirm`, thứ tự publisher confirm đích và ACK nguồn là gì?
-5. Vì sao `on-confirm` vẫn có thể chuyển trùng một event?
-6. Khi dùng `dest-queue`, cần write trên exchange nào?
-7. Với `dest-exchange`, publisher confirm đã chứng minh message vào queue đích chưa?
-8. `src-delete-after=queue-length` xử lý message mới sau lúc Shovel start không?
-9. Vì sao cần kết nối TLS và account riêng cho hai đầu?
-10. Khi nào Federation hoặc một integration service hợp lý hơn Shovel?
+1. How does Shovel differ from cluster replication?
+2. Why don't a Shovel and another consumer reading the same queue produce fan-out?
+3. When should you choose `src-queue` instead of `src-exchange`?
+4. Under `on-confirm`, what is the order of destination publisher confirm and source ACK?
+5. Why can `on-confirm` still forward an event twice?
+6. When using `dest-queue`, which exchange requires `write` permission?
+7. With `dest-exchange`, does a publisher confirm prove the message entered a destination queue?
+8. Does `src-delete-after=queue-length` process new messages arriving after Shovel starts?
+9. Why are TLS connections and separate accounts needed on both ends?
+10. When is Federation or an integration service more appropriate than Shovel?
 
-**Tiêu chí hoàn thành:** thiết kế và kiểm chứng được một đường **queue A → Shovel → queue B** bằng eventId thực, có `on-confirm`, topology đúng, TLS/ACL phù hợp, theo dõi status và biết xử lý timeout, duplicate, thiếu binding và migration rollback.
+**Completion criteria:** design and verify a **queue A → Shovel → queue B** path using real `eventId` values, `on-confirm`, valid topology, proper TLS/ACLs, status monitoring, and readiness to handle timeouts, duplicates, missing bindings, and migration rollbacks.
 
-## 17. Tài liệu tham khảo chính thức
+## 17. Official References
 
-- [RabbitMQ — Shovel Plugin](https://www.rabbitmq.com/docs/shovel): tổng quan, vai trò message pump, khác Federation, cluster failover, TLS và monitoring.
-- [RabbitMQ — Configuring Dynamic Shovels](https://www.rabbitmq.com/docs/shovel-dynamic): set_parameter, predeclared topology, nguồn/đích, ack-mode, src-delete-after, restart và status.
-- [RabbitMQ — Configuring Static Shovels](https://www.rabbitmq.com/docs/shovel-static): cấu hình file và những khác biệt so với dynamic.
-- [RabbitMQ — Federation Plugin](https://www.rabbitmq.com/docs/federation): mô hình chuyển message nhiều cluster với policy/upstreams.
-- [RabbitMQ — Distributed RabbitMQ](https://www.rabbitmq.com/docs/distributed): chọn cluster, federation và shovel theo topology/failure domains.
-- [RabbitMQ — Authentication, Authorisation, Access Control](https://www.rabbitmq.com/docs/access-control): vhost, user tags và quyền read/write/configure ở từng endpoint.
-- [RabbitMQ — TLS](https://www.rabbitmq.com/docs/ssl): xác minh CA/hostname và bảo mật kết nối.
-- [RabbitMQ — AMQP URI Specification](https://www.rabbitmq.com/docs/uri-spec): encoding password, vhost và URI path.
-- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): sự khác nhau giữa publish confirm và ACK consumer, redelivery.
+- [RabbitMQ — Shovel Plugin](https://www.rabbitmq.com/docs/shovel): overview, message-pump role, differences from Federation, cluster failover, TLS, and monitoring.
+- [RabbitMQ — Configuring Dynamic Shovels](https://www.rabbitmq.com/docs/shovel-dynamic): `set_parameter`, predeclared topology, source/destination, `ack-mode`, `src-delete-after`, restart, and status.
+- [RabbitMQ — Configuring Static Shovels](https://www.rabbitmq.com/docs/shovel-static): file-based config and differences from dynamic Shovels.
+- [RabbitMQ — Federation Plugin](https://www.rabbitmq.com/docs/federation): multi-cluster message transfer model with policies/upstreams.
+- [RabbitMQ — Distributed RabbitMQ](https://www.rabbitmq.com/docs/distributed): choosing clustering, federation, and shovel based on topology/failure domains.
+- [RabbitMQ — Authentication, Authorisation, Access Control](https://www.rabbitmq.com/docs/access-control): vhosts, user tags, and `read/write/configure` permissions at each endpoint.
+- [RabbitMQ — TLS](https://www.rabbitmq.com/docs/ssl): CA/hostname verification and connection security.
+- [RabbitMQ — AMQP URI Specification](https://www.rabbitmq.com/docs/uri-spec): password, vhost, and URI path encoding.
+- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): distinction between publish confirm and consumer ACK, redelivery.
 - [RabbitMQ — Reliability Guide](https://www.rabbitmq.com/docs/reliability): network failures, unknown outcomes, duplicate deliveries.
-- [RabbitMQ — Management HTTP API](https://www.rabbitmq.com/docs/http-api-reference): quản lý runtime parameters và status.
-- [RabbitMQ Java Client — API Guide](https://www.rabbitmq.com/client-libraries/java-api-guide): khai báo queue/exchange/binding, mandatory returns, publisher confirms và ACK.
+- [RabbitMQ — Management HTTP API](https://www.rabbitmq.com/docs/http-api-reference): managing runtime parameters and status.
+- [RabbitMQ Java Client — API Guide](https://rabbitmq.github.io/rabbitmq-java-client/api/current/com/rabbitmq/client/Channel.html): declaring queues/exchanges/bindings, mandatory returns, publisher confirms, and ACKs.
 
-> **Ghi nhớ:** **Shovel = consume nguồn + republish đích + ACK theo `ack-mode`**. Nó không phải cơ chế replication, không tự chuyển đổi schema và **không bảo đảm exactly-once**. Dành source queue riêng nếu cần giữ mọi event; ưu tiên `on-confirm`, kiểm thử routing đích, quản lý TLS/ACL hai phía và để **consumer đích idempotent** trước khi đưa vào production.
+> **Remember:** **Shovel = consume source + republish destination + ACK per `ack-mode`**. It is not replication, does not auto-transform schemas, and **does not guarantee exactly-once**. Dedicate a source queue if every event must be retained; prefer `on-confirm`, verify destination routing, enforce TLS/ACLs on both sides, and make **destination consumers idempotent** before going to production.

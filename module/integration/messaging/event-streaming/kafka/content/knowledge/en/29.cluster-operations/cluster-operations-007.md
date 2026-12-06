@@ -1,18 +1,18 @@
-# Thay broker, thay đĩa và xử lý thư mục log lỗi
+# Broker Replacement, Disk Replacement, and Handling Failed Log Directories
 
-Broker Kafka lưu các partition replica trên đĩa. Khi thay máy chủ, thay ổ đĩa hoặc một thư mục trong `log.dirs` bị lỗi, mục tiêu vận hành là giữ đủ bản sao dữ liệu, khôi phục replica về trạng thái đồng bộ và đưa broker trở lại cluster mà không làm mất dữ liệu ngoài dự kiến.
+Kafka brokers store partition replicas on disk. When replacing a server, replacing a disk, or recovering from a failed directory in `log.dirs`, the operational goal is to preserve enough data copies, restore replicas to an in-sync state, and return the broker to the cluster without unintended data loss.
 
-Ba tình huống cần phân biệt:
+Three scenarios must be distinguished:
 
-- **Thay host nhưng giữ broker identity**: máy mới dùng lại `node.id` của broker cũ, cluster assignment không đổi; replica thiếu dữ liệu sẽ được đồng bộ lại từ leader còn khỏe.
-- **Thay broker bằng node.id mới**: thêm broker mới, di chuyển replica bằng partition reassignment, xác minh ISR rồi mới loại broker cũ.
-- **Thay một log directory/ổ đĩa**: broker có thể vẫn chạy với các thư mục khỏe; cần chuyển replica khỏi đĩa lỗi hoặc phục hồi chúng từ replica khác trước khi thay ổ.
+- **Replacing a host while keeping broker identity**: the new machine reuses the old broker's `node.id`, cluster assignments stay unchanged, and missing replica data is synchronized from healthy leaders.
+- **Replacing a broker with a new node.id**: add a new broker, move replicas via partition reassignment, verify ISR, and only then remove the old broker.
+- **Replacing one log directory/disk**: the broker may continue running with healthy directories; move replicas off the failing disk or recover them from other replicas before swapping the drive.
 
-Không xóa log directory, format lại storage hoặc khởi động hai máy cùng `node.id` khi chưa xác nhận bản sao dữ liệu và trạng thái cluster. Một thao tác dọn đĩa tưởng như đơn giản có thể xóa bản sao cuối cùng của partition.
+Never delete log directories, reformat storage, or start two machines with the same `node.id` without verifying data copies and cluster state. A seemingly simple disk cleanup can destroy the last remaining copy of a partition.
 
-## 1. Kafka lưu dữ liệu ở đâu?
+## 1. Where Does Kafka Store Data?
 
-Mỗi topic partition là một log riêng. Broker lưu các segment và index của partition trong một trong các thư mục được khai báo bởi `log.dirs`.
+Each topic partition is an independent log. The broker stores partition segments and indexes in one of the directories declared by `log.dirs`.
 
 ~~~properties
 node.id=2
@@ -20,114 +20,114 @@ process.roles=broker
 log.dirs=/data/kafka-1,/data/kafka-2
 ~~~
 
-Với cấu hình trên, broker có thể lưu các replica trên cả hai mount point. Kafka phân bổ replica mới giữa các thư mục theo cơ chế log directory hiện hành; mỗi partition replica cụ thể nằm trong một thư mục tại một thời điểm.
+With this configuration, the broker can store replicas across both mount points. Kafka distributes new replicas among directories using the active log directory selection mechanism; each specific partition replica resides in one directory at a time.
 
-Một số file thường thấy trong partition directory:
+Common files found inside a partition directory:
 
-| File | Vai trò |
+| File | Role |
 |---|---|
-| `00000000000000000000.log` | Segment chứa record theo offset |
-| `.index` | Offset index giúp tìm vị trí record |
+| `00000000000000000000.log` | Segment containing records by offset |
+| `.index` | Offset index for locating record positions |
 | `.timeindex` | Timestamp index |
-| `.txnindex` | Transaction index khi cần |
-| `leader-epoch-checkpoint` | Thông tin leader epoch dùng khi phục hồi |
-| `partition.metadata` | Metadata của partition replica trên các phiên bản hỗ trợ |
+| `.txnindex` | Transaction index when needed |
+| `leader-epoch-checkpoint` | Leader epoch metadata used during recovery |
+| `partition.metadata` | Partition replica metadata on supported versions |
 
-Không xóa riêng `.log`, `.index`, `.timeindex` hoặc checkpoint để “sửa” một partition. Các file liên quan nhau; xóa sai có thể gây mất dữ liệu hoặc làm quá trình recovery thất bại.
+Never delete individual `.log`, `.index`, `.timeindex`, or checkpoint files to "fix" a partition. These files are interdependent; improper deletion can cause data loss or recovery failures.
 
-### Phân biệt log.dirs và metadata.log.dir trong KRaft
+### Distinguishing log.dirs and metadata.log.dir in KRaft
 
-`log.dirs` chứa dữ liệu topic partition của broker. `metadata.log.dir` là nơi lưu metadata log của KRaft controller. Nếu không cấu hình riêng, vị trí metadata log phụ thuộc cấu hình storage và vai trò node theo phiên bản Kafka.
+`log.dirs` holds broker topic partition data. `metadata.log.dir` stores the KRaft controller metadata log. If not configured separately, the metadata log location depends on storage configuration and node roles for that Kafka version.
 
-Không coi metadata log như một topic data thông thường. Với controller hoặc node kết hợp broker/controller, lỗi metadata storage có thể ảnh hưởng đến metadata quorum và khả năng quản lý toàn cluster. Quy trình thay controller cần xét quorum membership, không chỉ di chuyển partition replica như thay broker-only.
+Do not treat the metadata log like ordinary topic data. On controllers or combined broker/controller nodes, metadata storage failures can impact the metadata quorum and cluster-wide management. Controller replacement procedures must account for quorum membership rather than merely moving partition replicas as in broker-only replacement.
 
-## 2. Quyết định thay broker bằng cùng hay khác node.id
+## 2. Deciding Whether to Replace a Broker with the Same or a New node.id
 
-Trước khi thao tác, chọn cách thay thế:
+Before taking action, choose the replacement strategy:
 
-| Phương án | Identity | Partition assignment | Khi phù hợp |
+| Approach | Identity | Partition assignment | When appropriate |
 |---|---|---|---|
-| Thay host, giữ `node.id` | Giữ nguyên | Giữ nguyên | Máy cũ hỏng, máy mới thay đúng vị trí broker |
-| Thay bằng broker mới | Dùng `node.id` mới | Reassign replica sang broker mới | Mở rộng cluster hoặc thay broker có thay đổi identity |
-| Thay đĩa trên broker | `node.id` không đổi | Có thể giữ nguyên hoặc chuyển replica giữa log dirs | Chỉ một mount point bị lỗi |
+| Replace host, keep `node.id` | Preserved | Preserved | Old machine failed; new machine takes over the exact broker slot |
+| Replace with a new broker | Uses new `node.id` | Reassign replicas to new broker | Cluster expansion or replacing a broker with an identity change |
+| Replace a disk on a broker | `node.id` unchanged | Preserved or replicas moved between log dirs | Only one mount point failed |
 
-Với broker-only node trong KRaft, `node.id` là identity của broker. Broker thay thế phải dùng đúng cluster ID của cluster hiện tại. Không tạo cluster mới bằng cách format với cluster ID khác.
+For a broker-only node in KRaft, `node.id` is the broker's identity. The replacement broker must use the exact cluster ID of the existing cluster. Never create a new cluster by formatting with a different cluster ID.
 
-Nếu node chạy `process.roles=broker,controller` hoặc `process.roles=controller`, việc thay node còn liên quan đến metadata quorum. Với static quorum phải cập nhật voter configuration theo quy trình phù hợp; với dynamic quorum phải thay đổi membership qua công cụ/API của phiên bản đang chạy. Không áp dụng nguyên xi runbook broker-only cho controller.
+If the node runs `process.roles=broker,controller` or `process.roles=controller`, node replacement also involves the metadata quorum. Static quorums require updating voter configuration per the appropriate procedure; dynamic quorums require changing membership via tools/APIs for the running version. Never apply a broker-only runbook verbatim to a controller.
 
-## 3. Preflight trước khi thay broker hoặc ổ đĩa
+## 3. Preflight Before Replacing a Broker or Disk
 
-Ghi lại cấu hình và trạng thái trước khi dừng máy:
+Record configuration and state before stopping the machine:
 
 - `node.id`, `process.roles`, cluster ID, `broker.rack`.
-- Listener, advertised listener, TLS/SASL và cấu hình replication.
-- `log.dirs`, `metadata.log.dir`, filesystem và mount point.
-- Topic/partition replica đang nằm trên broker.
-- Leader, replica assignment và ISR của từng partition.
-- Offline partition, under-replicated partition và reassignment đang chạy.
-- Dung lượng trống, inode, IOPS, latency và tình trạng SMART của đĩa.
-- Backup/snapshot hoặc bản sao dữ liệu độc lập nếu quy trình yêu cầu.
+- Listeners, advertised listeners, TLS/SASL, and replication configuration.
+- `log.dirs`, `metadata.log.dir`, filesystems, and mount points.
+- Topic/partition replicas currently residing on the broker.
+- Leaders, replica assignments, and ISR of each partition.
+- Offline partitions, under-replicated partitions, and active reassignments.
+- Free space, inodes, IOPS, latency, and SMART status of disks.
+- Backups/snapshots or independent data copies if required by policy.
 
-Kiểm tra partition của broker:
+Inspect broker partitions:
 
 ~~~bash
 bin/kafka-topics.sh --bootstrap-server kafka-1:9092 \
   --describe
 ~~~
 
-Kiểm tra consumer group và lag nếu workload đang chạy:
+Inspect consumer groups and lag if workloads are active:
 
 ~~~bash
 bin/kafka-consumer-groups.sh --bootstrap-server kafka-1:9092 \
   --all-groups --describe
 ~~~
 
-Kiểm tra log directory của các broker:
+Inspect broker log directories:
 
 ~~~bash
 bin/kafka-log-dirs.sh --bootstrap-server kafka-1:9092 \
   --describe --broker-list "1,2,3"
 ~~~
 
-Kiểm tra trạng thái metadata quorum trên KRaft:
+Check KRaft metadata quorum status:
 
 ~~~bash
 bin/kafka-metadata-quorum.sh --bootstrap-server kafka-1:9092 \
   describe --status
 ~~~
 
-Trước khi thay ổ hoặc xóa dữ liệu cũ, xác nhận mỗi partition có ít nhất một replica khỏe khác chứa dữ liệu cần giữ. Nếu partition chỉ còn bản sao trên broker/đĩa sắp thay, dừng quy trình và phục hồi hoặc sao lưu bản sao đó trước.
+Before swapping drives or wiping old data, confirm each partition has at least one other healthy replica containing the data to preserve. If a partition's only remaining copy sits on the broker/disk about to be replaced, stop the procedure and recover or back up that copy first.
 
-## 4. Thay host nhưng giữ nguyên node.id
+## 4. Replacing a Host While Keeping the Same node.id
 
-Phương án này phù hợp khi host cũ hỏng và host mới sẽ tiếp quản đúng broker identity. Các bước dưới đây giả định node là broker-only; controller node cần quy trình quorum riêng.
+This approach fits when the old host failed and the new host will assume the exact broker identity. The steps below assume a broker-only node; controller nodes require a dedicated quorum procedure.
 
-### Bước 1: Fencing máy cũ
+### Step 1: Fence the old machine
 
-Đảm bảo tiến trình broker cũ đã dừng và không thể tự khởi động lại. Không để hai host cùng chạy với một `node.id`; broker mới có thể bị fencing hoặc đăng ký thất thường.
+Ensure the old broker process is stopped and cannot restart automatically. Never allow two hosts to run with the same `node.id`; the new broker could be fenced or register erratically.
 
-Nếu host cũ vẫn truy cập được, dừng Kafka một cách có kiểm soát. Nếu host mất nguồn, xác nhận hạ tầng đã fencing VM/instance hoặc network identity trước khi đưa host mới lên.
+If the old host is reachable, stop Kafka cleanly. If it lost power, confirm infrastructure has fenced the VM/instance or network identity before bringing up the new host.
 
-### Bước 2: Xác nhận dữ liệu còn bản sao khỏe
+### Step 2: Confirm healthy data copies remain
 
-Kiểm tra ISR và offline partition. Nếu broker cũ là replica duy nhất còn dữ liệu mới nhất của một partition, không format hoặc bỏ ổ cũ. Ưu tiên khôi phục disk/host cũ hoặc tạo bản sao forensic trước khi thử recovery.
+Check ISR and offline partitions. If the old broker holds the only replica with the latest data for any partition, do not format or discard the old drive. Prioritize recovering the old disk/host or taking a forensic copy before attempting recovery.
 
-Với RF=3, hai replica còn lại trong ISR thường có thể phục vụ dữ liệu và đồng bộ replica mới. Tuy nhiên, phải kiểm tra từng partition; RF=3 không đảm bảo mọi partition đều còn hai replica khỏe tại thời điểm sự cố.
+With RF=3, the remaining two replicas in ISR can normally serve data and synchronize the new replica. However, inspect every partition; RF=3 does not guarantee every partition actually had two healthy replicas at the moment of failure.
 
-### Bước 3: Chuẩn bị host mới
+### Step 3: Prepare the new host
 
-Triển khai đúng:
+Deploy the exact:
 
-- Kafka version và cấu hình tương thích với cluster.
-- Cùng `node.id` của broker bị thay.
-- Cùng `process.roles=broker` nếu đây là broker-only.
-- Listener, advertised listener, rack và security config phù hợp.
-- Mount point và `log.dirs` có quyền ghi, dung lượng đủ.
-- Cluster ID của cluster hiện tại.
+- Kafka version and configuration compatible with the cluster.
+- Same `node.id` as the replaced broker.
+- Same `process.roles=broker` if broker-only.
+- Appropriate listeners, advertised listeners, rack, and security configs.
+- Mount points and `log.dirs` with write permissions and sufficient capacity.
+- Cluster ID of the existing cluster.
 
-Không sao chép mù toàn bộ `meta.properties` từ ổ cũ nếu chưa hiểu directory ID và trạng thái storage. Với đĩa mới, chuẩn bị storage theo hướng dẫn KRaft của đúng phiên bản, dùng cluster ID hiện tại và không khởi tạo một quorum/cluster mới.
+Do not blindly copy `meta.properties` from the old disk without understanding directory IDs and storage state. For fresh disks, prepare storage per KRaft instructions for your exact version, using the existing cluster ID and without initializing a new quorum/cluster.
 
-Ví dụ định dạng storage cho thư mục log mới, chỉ thực hiện trên các thư mục trống và sau khi đã xác nhận replica có thể được tái tạo từ broker khác:
+Example formatting storage for new log directories, performed only on empty directories after confirming replicas can be rebuilt from other brokers:
 
 ~~~bash
 bin/kafka-storage.sh format \
@@ -136,11 +136,11 @@ bin/kafka-storage.sh format \
   --no-initial-controllers
 ~~~
 
-Ví dụ trên minh họa broker-only node gia nhập một KRaft cluster hiện hữu trong các release hỗ trợ tùy chọn `--no-initial-controllers`. Tùy release Kafka, cú pháp và lựa chọn bootstrap metadata quorum khi format có thể khác. Dùng đúng hướng dẫn KRaft của phiên bản triển khai; không dùng tùy chọn tạo standalone/initial quorum khi node đang gia nhập cluster hiện hữu. Không chạy format trên thư mục còn dữ liệu cần phục hồi.
+This example illustrates a broker-only node joining an existing KRaft cluster in releases supporting `--no-initial-controllers`. Depending on the Kafka release, syntax and metadata quorum bootstrap options during format may differ. Follow KRaft guidance for your deployed version; never use options that create a standalone/initial quorum when joining an existing cluster. Never run format on directories still containing data needing recovery.
 
-### Bước 4: Khởi động broker mới
+### Step 4: Start the new broker
 
-Khởi động broker và theo dõi log. Broker phải đăng ký được với cluster, kết nối controller, nhận partition assignment và bắt đầu fetch dữ liệu cho các replica bị thiếu.
+Start the broker and watch logs. The broker must register with the cluster, connect to the controller, receive partition assignments, and start fetching missing replicas.
 
 ~~~bash
 bin/kafka-topics.sh --bootstrap-server kafka-1:9092 \
@@ -150,28 +150,28 @@ bin/kafka-log-dirs.sh --bootstrap-server kafka-1:9092 \
   --describe --broker-list "2"
 ~~~
 
-Đợi replica đồng bộ, ISR trở lại mức mong muốn và không còn offline partition ngoài dự kiến. Không đánh giá thành công chỉ dựa trên việc process Kafka đã chạy hoặc port đã mở.
+Wait for replicas to synchronize, ISR to return to desired levels, and zero unexpected offline partitions. Do not declare success merely because the Kafka process is running or its port is open.
 
-### Bước 5: Xác minh sau thay thế
+### Step 5: Post-replacement verification
 
-- Broker mới xuất hiện với đúng node ID.
-- Replica trên broker mới có `error: null` trong log-dir description.
-- Partition leader/replica assignment đúng như dự kiến.
-- Under-replicated partition trở về 0 sau khi recovery hoàn tất.
-- Producer/consumer hoạt động, lag giảm về mức bình thường.
-- Không có lỗi storage, authentication hoặc registration lặp lại.
+- New broker appears with the expected node ID.
+- Replicas on the new broker show `error: null` in log-dir descriptions.
+- Partition leader/replica assignments match expectations.
+- Under-replicated partitions return to 0 after recovery finishes.
+- Producers/consumers operate normally and lag returns to normal.
+- No recurring storage, authentication, or registration errors appear.
 
-## 5. Thay broker bằng node.id mới
+## 5. Replacing a Broker with a New node.id
 
-Nếu broker mới dùng identity khác, phải chuyển replica khỏi broker cũ. Không chỉ thêm máy mới rồi tắt máy cũ; cluster vẫn có thể giữ assignment trỏ đến broker cũ.
+If the replacement broker uses a different identity, replicas must be moved off the old broker. Do not simply add the new machine and power off the old one; the cluster may still hold assignments pointing to the old broker.
 
-### Bước 1: Thêm broker mới
+### Step 1: Add the new broker
 
-Provision broker mới với `node.id` chưa được sử dụng, cùng cluster ID, listener, rack và storage capacity phù hợp. Khởi động và xác nhận broker đã đăng ký với cluster.
+Provision the new broker with an unused `node.id`, the same cluster ID, and appropriate listeners, rack, and storage capacity. Start it and confirm it registers with the cluster.
 
-### Bước 2: Tạo danh sách topic cần di chuyển
+### Step 2: Create the list of topics to move
 
-Tạo file `topics-to-move.json`:
+Create `topics-to-move.json`:
 
 ~~~json
 {
@@ -183,7 +183,7 @@ Tạo file `topics-to-move.json`:
 }
 ~~~
 
-Sinh kế hoạch reassignment để phân phối các replica lên danh sách broker đích. Ví dụ broker cũ là 2; các broker đích được chọn là 1, 3 và 4:
+Generate a reassignment plan to distribute replicas across the target broker list. For example, old broker is 2; selected target brokers are 1, 3, and 4:
 
 ~~~bash
 bin/kafka-reassign-partitions.sh \
@@ -193,11 +193,11 @@ bin/kafka-reassign-partitions.sh \
   --generate
 ~~~
 
-Lệnh `--generate` in ra kế hoạch đề xuất và assignment hiện tại. Lưu JSON kế hoạch mới vào file riêng, review từng partition để bảo đảm không bỏ replica ngoài ý muốn và không vượt capacity của broker đích.
+`--generate` prints a proposed plan and the current assignment. Save the new plan JSON into a separate file, review every partition to ensure no replicas are unintentionally dropped, and verify target broker capacity.
 
-### Bước 3: Thực thi reassignment
+### Step 3: Execute reassignment
 
-Ví dụ file `reassignment.json` đã được review:
+Example reviewed `reassignment.json`:
 
 ~~~json
 {
@@ -212,7 +212,7 @@ Ví dụ file `reassignment.json` đã được review:
 }
 ~~~
 
-Thực thi:
+Execute:
 
 ~~~bash
 bin/kafka-reassign-partitions.sh \
@@ -221,9 +221,9 @@ bin/kafka-reassign-partitions.sh \
   --execute
 ~~~
 
-Kafka tạo replica mới và đồng bộ dữ liệu trước khi hoàn tất thay đổi assignment. Reassignment tiêu thụ network, disk I/O và có thể ảnh hưởng latency của workload. Với cluster lớn, dùng throttle và chia thành từng đợt theo hướng dẫn CLI của phiên bản hiện tại; không di chuyển toàn bộ replica cùng lúc nếu broker đang sát ngưỡng.
+Kafka creates new replicas and synchronizes data before finalizing assignment changes. Reassignment consumes network and disk I/O and can impact workload latency. For large clusters, apply throttling and split into batches per your CLI version's guidance; do not move all replicas at once if brokers are near thresholds.
 
-### Bước 4: Theo dõi và xác minh
+### Step 4: Monitor and verify
 
 ~~~bash
 bin/kafka-reassign-partitions.sh \
@@ -232,42 +232,42 @@ bin/kafka-reassign-partitions.sh \
   --verify
 ~~~
 
-Đồng thời kiểm tra `kafka-topics --describe`, ISR, offline partition và dung lượng broker. Chỉ dừng broker cũ khi mọi partition cần giữ đã có assignment mới, replica đích đồng bộ và không còn replica assignment nào trỏ đến broker cũ.
+Also check `kafka-topics --describe`, ISR, offline partitions, and broker disk space. Stop the old broker only after all retained partitions have new assignments, target replicas are in sync, and zero replica assignments point to the old broker.
 
-### Bước 5: Gỡ broker cũ
+### Step 5: Decommission the old broker
 
-Sau khi xác minh:
+After verification:
 
-1. Kiểm tra toàn bộ topic assignment và internal topics liên quan.
-2. Xác nhận broker cũ không còn replica được gán.
-3. Dừng broker cũ.
-4. Thu hồi DNS, certificate, secret và quyền truy cập host cũ theo quy trình hạ tầng.
-5. Theo dõi cluster sau khi broker rời đi.
+1. Check all topic assignments and related internal topics.
+2. Confirm the old broker has zero assigned replicas.
+3. Stop the old broker.
+4. Revoke DNS, certificates, secrets, and access to the old host per infrastructure procedures.
+5. Monitor the cluster after the broker leaves.
 
-Không xóa dữ liệu cũ cho đến khi thời gian quan sát và yêu cầu lưu trữ/rollback cho phép.
+Do not delete old data until the observation window and retention/rollback policies permit.
 
-## 6. Thay một ổ đĩa trong broker có nhiều log.dirs
+## 6. Replacing One Disk in a Multi-log.dir Broker
 
-Với JBOD, một broker có thể dùng nhiều thư mục log trên nhiều volume. Nếu một đĩa bắt đầu có dấu hiệu lỗi nhưng vẫn đọc được, di chuyển replica khỏi volume đó trước khi thay ổ thường an toàn hơn chờ đến khi disk chết hoàn toàn.
+With JBOD, a broker can use multiple log directories across multiple volumes. If one disk shows signs of failure yet remains readable, moving replicas off that volume before swapping the drive is usually safer than waiting for total disk failure.
 
-Giả sử:
+Suppose:
 
 ~~~properties
 log.dirs=/data/kafka-a,/data/kafka-b,/data/kafka-c
 ~~~
 
-Ổ `/data/kafka-b` có SMART warning hoặc latency tăng bất thường. Quy trình:
+Drive `/data/kafka-b` shows SMART warnings or abnormal latency spikes. Procedure:
 
-1. Kiểm tra partition replica đang nằm trên `/data/kafka-b`.
-2. Xác nhận các log directory đích còn đủ dung lượng.
-3. Chuyển replica khỏi `/data/kafka-b` sang log directory khỏe trên cùng broker hoặc sang broker khác.
-4. Theo dõi tiến trình copy/recovery và ISR.
-5. Xác nhận không còn replica cần giữ trên volume cũ.
-6. Dừng broker theo kế hoạch, tháo/thay volume và mount volume mới đúng path.
-7. Kiểm tra filesystem, ownership, permission và dung lượng.
-8. Khởi động broker, kiểm tra log directories và partition health.
+1. Check which partition replicas reside on `/data/kafka-b`.
+2. Confirm target log directories have sufficient free space.
+3. Move replicas off `/data/kafka-b` to healthy log directories on the same broker or to other brokers.
+4. Monitor copy/recovery progress and ISR.
+5. Confirm no retained replicas remain on the old volume.
+6. Stop the broker as planned, remove/replace the volume, and mount the new volume at the exact path.
+7. Check filesystem, ownership, permissions, and capacity.
+8. Start the broker and verify log directories and partition health.
 
-### Kiểm tra replica nằm trên thư mục nào
+### Checking which directory holds a replica
 
 ~~~bash
 bin/kafka-log-dirs.sh --bootstrap-server kafka-1:9092 \
@@ -275,11 +275,11 @@ bin/kafka-log-dirs.sh --bootstrap-server kafka-1:9092 \
   --topic-list orders.events
 ~~~
 
-Kết quả trả về theo broker và log directory, kèm partition, size, offset lag, trạng thái future replica và error nếu có. Đối chiếu path thực tế với `log.dirs` trước khi tháo volume.
+The output breaks down by broker and log directory, showing partition, size, offset lag, future replica status, and any error. Cross-check the actual path against `log.dirs` before detaching the volume.
 
-### Di chuyển replica giữa các log directory
+### Moving replicas between log directories
 
-Kafka Admin API có thao tác `alterReplicaLogDirs` để yêu cầu chuyển một replica sang log directory khác trên cùng broker. Ví dụ Java minh họa:
+The Kafka Admin API provides `alterReplicaLogDirs` to request moving a replica to another log directory on the same broker. Illustrative Java example:
 
 ~~~java
 import java.util.Map;
@@ -302,84 +302,84 @@ try (Admin admin = Admin.create(props)) {
 }
 ~~~
 
-Lệnh trên gửi yêu cầu di chuyển; nó không chứng minh dữ liệu đã chuyển xong. Tiếp tục polling `describeReplicaLogDirs` hoặc `kafka-log-dirs.sh --describe` để xác nhận replica đã nằm ở path mới và không còn future replica đang copy. API yêu cầu quyền quản trị tương ứng và log directory đích phải nằm trong `log.dirs` của broker.
+This command submits the move request; it does not prove data transfer has finished. Continue polling `describeReplicaLogDirs` or `kafka-log-dirs.sh --describe` to confirm the replica now resides at the new path and no future replica is still copying. The API requires appropriate administrative permissions, and the target log directory must be listed in the broker's `log.dirs`.
 
-Nếu đĩa đã hỏng và replica ở đó không thể đọc, thao tác chuyển local replica có thể không thực hiện được. Khi đó cần tái tạo replica từ một broker khỏe thông qua partition reassignment hoặc recovery procedure phù hợp. Không giả định Kafka có thể copy dữ liệu từ volume đã chết.
+If the disk has already failed and replicas on it are unreadable, local replica movement may not succeed. In that case, rebuild replicas from a healthy broker via partition reassignment or an appropriate recovery procedure. Do not assume Kafka can copy data from a dead volume.
 
-## 7. Xử lý log directory bị lỗi khi broker vẫn chạy
+## 7. Handling a Failed Log Directory While the Broker Is Running
 
-Trong cấu hình nhiều `log.dirs`, Kafka có thể đánh dấu một log directory là offline khi gặp lỗi I/O. Các partition replica nằm trên thư mục đó có thể chuyển sang trạng thái offline, trong khi broker tiếp tục phục vụ replica trên thư mục khỏe khác. Hành vi cụ thể phụ thuộc loại lỗi, vai trò node và phiên bản Kafka.
+In multi-`log.dirs` setups, Kafka can mark a log directory offline upon encountering I/O errors. Partition replicas stored in that directory may become offline, while the broker keeps serving replicas in other healthy directories. Exact behavior depends on the error type, node role, and Kafka version.
 
-Dấu hiệu thường gặp:
+Common symptoms:
 
-- Broker log có `KafkaStorageException`, `StorageException` hoặc lỗi I/O.
-- `kafka-log-dirs.sh --describe` trả về error cho một path.
-- Một số partition replica có offline log directory.
-- `OfflineLogDirectoryCount` tăng.
-- `UnderReplicatedPartitions` tăng hoặc consumer/producer báo lỗi với partition liên quan.
-- Broker shutdown nếu không còn log directory khả dụng hoặc lỗi ảnh hưởng metadata storage.
+- Broker logs report `KafkaStorageException`, `StorageException`, or I/O errors.
+- `kafka-log-dirs.sh --describe` returns an error for a path.
+- Some partition replicas show an offline log directory.
+- `OfflineLogDirectoryCount` increases.
+- `UnderReplicatedPartitions` rises or consumers/producers report errors for affected partitions.
+- Broker shuts down if no usable log directories remain or the error impacts metadata storage.
 
-### Quy trình xử lý
+### Remediation workflow
 
-1. Xác định chính xác path bị lỗi và partition replica nằm trên path đó.
-2. Kiểm tra filesystem, kernel log, SMART, mount status, inode và permission.
-3. Xác định broker có còn log directory khỏe không.
-4. Kiểm tra mỗi partition có replica khỏe ở broker khác hay không.
-5. Nếu đĩa vẫn đọc được, ưu tiên di chuyển replica khỏi path lỗi.
-6. Nếu đĩa không đọc được, phục hồi replica từ broker khỏe bằng reassignment.
-7. Sau khi mọi replica cần giữ đã được phục hồi, dừng broker và thay volume.
-8. Khởi động lại, kiểm tra log directory status, ISR và broker metrics.
+1. Identify the exact failing path and the partition replicas stored on it.
+2. Check filesystem, kernel logs, SMART, mount status, inodes, and permissions.
+3. Determine whether the broker still has healthy log directories.
+4. Check whether each partition has healthy replicas on other brokers.
+5. If the disk is still readable, prioritize moving replicas off the failing path.
+6. If the disk is unreadable, recover replicas from healthy brokers via reassignment.
+7. Once all needed replicas are recovered, stop the broker and replace the volume.
+8. Restart, then verify log directory status, ISR, and broker metrics.
 
-Nếu lỗi xảy ra trên controller/combined node và path là `metadata.log.dir`, dừng quy trình broker-only. Bảo toàn metadata quorum và thực hiện recovery theo quy trình controller KRaft của phiên bản triển khai.
+If the error occurs on a controller/combined node and the failing path is `metadata.log.dir`, stop broker-only procedures. Protect the metadata quorum and recover per the KRaft controller procedure for your deployed version.
 
-## 8. Khi broker mất toàn bộ log directory
+## 8. When a Broker Loses All Log Directories
 
-Nếu tất cả `log.dirs` trên broker đều offline, broker có thể không tiếp tục phục vụ. Không khởi động lặp lại bằng cách xóa thư mục hoặc format storage để “làm sạch”.
+If every directory in `log.dirs` on a broker goes offline, the broker may be unable to keep serving. Do not repeatedly restart by deleting directories or formatting storage to "clean up."
 
-Thứ tự xử lý:
+Handling sequence:
 
-1. Fencing broker nếu tiến trình restart liên tục hoặc filesystem lỗi.
-2. Bảo toàn các ổ còn có thể đọc; tạo snapshot/clone nếu có khả năng cần forensic recovery.
-3. Kiểm tra offline partition và ISR của cluster.
-4. Xác định partition nào còn replica khỏe ở broker khác.
-5. Khôi phục filesystem/volume hoặc thay broker với cùng identity khi phù hợp.
-6. Nếu cần, reassignment để tạo replica mới từ nguồn dữ liệu khỏe.
-7. Chỉ mở lại traffic khi partition có leader hợp lệ và ISR đáp ứng durability policy.
+1. Fence the broker if the process is restart-looping or the filesystem is corrupted.
+2. Preserve any still-readable drives; take snapshots/clones if forensic recovery might be needed.
+3. Check offline partitions and cluster ISR.
+4. Identify which partitions still have healthy replicas on other brokers.
+5. Restore filesystems/volumes or replace the broker with the same identity when appropriate.
+6. If needed, reassign to build new replicas from healthy data sources.
+7. Reopen traffic only once partitions have valid leaders and ISR satisfies durability policy.
 
-Nếu một partition không còn replica nào chứa dữ liệu cần thiết, Kafka không thể tái tạo các record đã mất chỉ từ metadata. Cần khôi phục từ backup/nguồn upstream hoặc chấp nhận mất dữ liệu theo quyết định nghiệp vụ. Unclean leader election có thể chọn replica không đồng bộ và làm mất record đã được xác nhận trước đó; không bật nó như một thao tác chữa lỗi mặc định.
+If a partition has no remaining replica holding the needed data, Kafka cannot reconstruct lost records from metadata alone. Restore from backups/upstream sources or accept data loss per business decision. Unclean leader election can select an out-of-sync replica and discard previously acknowledged records; do not enable it as a default fix.
 
-## 9. Phân biệt offline replica, under-replicated và offline partition
+## 9. Distinguishing Offline Replica, Under-Replicated, and Offline Partition
 
-| Trạng thái | Ý nghĩa | Mức độ |
+| State | Meaning | Severity |
 |---|---|---|
-| Offline log directory | Broker không dùng được một path lưu trữ | Có thể ảnh hưởng một phần partition trên broker |
-| Offline replica | Replica không khả dụng trên broker/path | Partition có thể còn leader và replica khác |
-| Under-replicated partition | Số replica trong ISR thấp hơn replica assignment | Dữ liệu vẫn có thể phục vụ nhưng mức dự phòng giảm |
-| Offline partition | Không có leader khả dụng | Client không thể đọc/ghi partition bình thường |
-| Under-min-ISR | ISR thấp hơn `min.insync.replicas` | Producer `acks=all` có thể bị từ chối ghi |
+| Offline log directory | Broker cannot use one storage path | May affect a subset of partitions on the broker |
+| Offline replica | Replica unavailable on broker/path | Partition may still have a leader and other replicas |
+| Under-replicated partition | ISR count is below replica assignment | Data can still be served, but redundancy is reduced |
+| Offline partition | No available leader | Clients cannot normally read/write the partition |
+| Under-min-ISR | ISR is below `min.insync.replicas` | Producers using `acks=all` may have writes rejected |
 
-Một partition có thể under-replicated nhưng vẫn có leader phục vụ traffic. Offline partition nghiêm trọng hơn vì không có leader để phục vụ client.
+A partition can be under-replicated while still having a leader serving traffic. An offline partition is more severe because no leader exists to serve clients.
 
-## 10. Kiểm tra sau thay broker hoặc disk
+## 10. Post-Replacement Checks
 
-Checklist xác minh:
+Verification checklist:
 
-- Broker đăng ký đúng cluster ID và node.id.
-- Listener/advertised listener và security handshake hoạt động.
-- Tất cả `log.dirs` mong muốn hiển thị khỏe.
-- `kafka-log-dirs.sh` không báo error trên path mới.
-- Không còn replica cần giữ nằm trên ổ cũ.
-- Partition leader và replica assignment đúng.
-- ISR trở lại mức yêu cầu.
-- Offline partition bằng 0.
-- Under-replicated partition trở về 0 sau khi catch-up.
-- Producer `acks=all` ghi thành công.
-- Consumer đọc tiếp từ offset đúng và lag ổn định.
-- Kafka Streams state store/changelog restore hoàn tất nếu có task chuyển host.
-- Kafka Connect source/sink tasks hoạt động và không lặp lỗi.
-- Disk utilization, IOPS, network và request latency ở mức bình thường.
+- Broker registered with exact cluster ID and `node.id`.
+- Listeners/advertised listeners and security handshakes work.
+- All expected `log.dirs` report healthy.
+- `kafka-log-dirs.sh` reports no errors on the new path.
+- No retained replicas remain on the old disk.
+- Partition leader and replica assignments are accurate.
+- ISR returned to required levels.
+- Offline partitions equal 0.
+- Under-replicated partitions return to 0 after catch-up.
+- Producers with `acks=all` write successfully.
+- Consumers resume from proper offsets with stable lag.
+- Kafka Streams state store/changelog restoration completes if tasks moved hosts.
+- Kafka Connect source/sink tasks run without recurring errors.
+- Disk utilization, IOPS, network, and request latency are normal.
 
-Các lệnh kiểm tra tổng hợp:
+Consolidated check commands:
 
 ~~~bash
 bin/kafka-topics.sh --bootstrap-server kafka-1:9092 \
@@ -392,62 +392,62 @@ bin/kafka-log-dirs.sh --bootstrap-server kafka-1:9092 \
   --describe --broker-list "1,2,3"
 ~~~
 
-Tên option và khả năng lọc có thể khác theo phiên bản Kafka; kiểm tra `--help` của distribution đang chạy nếu CLI không nhận option.
+Option names and filtering capabilities can vary by Kafka version; check `--help` for your running distribution if the CLI rejects an option.
 
-## 11. Những thao tác cần tránh
+## 11. Operations to Avoid
 
-| Thao tác | Rủi ro |
+| Operation | Risk |
 |---|---|
-| Format lại disk khi chưa xác minh replica khác | Xóa bản sao dữ liệu cuối cùng |
-| Chạy hai broker với cùng node.id | Broker fencing, registration conflict hoặc trạng thái không ổn định |
-| Thay cluster ID khi thay host | Node không còn thuộc cluster hiện tại |
-| Xóa partition directory thủ công khi broker đang chạy | Metadata/log inconsistency và mất dữ liệu |
-| Xóa toàn bộ `log.dirs` để xử lý lỗi một disk | Mất tất cả replica cục bộ |
-| Tắt broker cũ trước khi reassignment hoàn tất | Replica assignment vẫn trỏ đến broker không còn hoạt động |
-| Bật unclean leader election để đưa partition online | Có thể mất các record chưa có trên replica được chọn |
-| Tháo volume khi broker còn ghi | Hỏng segment/index và lỗi filesystem |
-| Mount sai path rồi khởi động Kafka | Kafka có thể ghi vào filesystem gốc tại mount point |
+| Formatting a disk before verifying other replicas | Destroys the last copy of data |
+| Running two brokers with the same `node.id` | Broker fencing, registration conflicts, or instability |
+| Changing cluster ID during host replacement | Node no longer belongs to the existing cluster |
+| Manually deleting partition directories on a running broker | Metadata/log inconsistency and data loss |
+| Deleting all `log.dirs` to fix a single disk error | Loses all local replicas |
+| Shutting down the old broker before reassignment finishes | Replica assignments still point to an inactive broker |
+| Enabling unclean leader election to bring partitions online | May lose records absent on the elected replica |
+| Unmounting a volume while the broker is still writing | Segment/index corruption and filesystem errors |
+| Mounting the wrong path and starting Kafka | Kafka may write onto the root filesystem at the mount point |
 
-Đặc biệt kiểm tra mount point trước khi start broker. Nếu volume chưa mount, thư mục `/data/kafka-b` có thể vẫn tồn tại trên root filesystem; Kafka có thể ghi dữ liệu vào đó, sau đó dữ liệu bị che khuất khi volume thật được mount lại.
+In particular, verify mount points before starting a broker. If a volume is not mounted, `/data/kafka-b` may still exist on the root filesystem; Kafka could write data there, only for it to be hidden when the real volume is later mounted over it.
 
-## 12. Runbook rút gọn
+## 12. Compact Runbook
 
 ~~~mermaid
 flowchart TD
-    A["Phát hiện broker/disk lỗi"] --> B["Fencing và xác định phạm vi"]
-    B --> C["Kiểm tra ISR, offline partitions, log dirs"]
-    C --> D{"Còn bản sao dữ liệu khỏe?"}
-    D -->|Không| E["Bảo toàn disk/backup, dừng thay thế"]
-    D -->|Có| F{"Thay host hay chỉ thay disk?"}
-    F -->|Host, giữ node.id| G["Chuẩn bị host mới và storage cùng cluster ID"]
-    F -->|Broker node.id mới| H["Thêm broker mới, reassignment"]
-    F -->|Một log dir| I["Di chuyển replica khỏi volume lỗi"]
-    G --> J["Khởi động và catch-up replica"]
-    H --> K["Verify reassignment và ISR"]
-    I --> L["Thay volume, mount và kiểm tra"]
+    A["Detect broker/disk failure"] --> B["Fence and determine scope"]
+    B --> C["Check ISR, offline partitions, log dirs"]
+    C --> D{"Healthy data copy remains?"}
+    D -->|No| E["Preserve disks/backups, halt replacement"]
+    D -->|Yes| F{"Replace host or only disk?"}
+    F -->|Host, keep node.id| G["Prepare new host and storage with same cluster ID"]
+    F -->|New broker node.id| H["Add new broker, reassign"]
+    F -->|Single log dir| I["Move replicas off failing volume"]
+    G --> J["Start and catch up replicas"]
+    H --> K["Verify reassignment and ISR"]
+    I --> L["Replace volume, mount, and verify"]
     J --> M["Health checks"]
     K --> M
     L --> M
-    M --> N["Đóng sự cố và lưu audit"]
+    M --> N["Close incident and save audit"]
 ~~~
 
-Khi sự cố xảy ra, ghi lại thời điểm, broker/node ID, path lỗi, partition bị ảnh hưởng, ISR trước/sau, thao tác đã chạy và kết quả xác minh. Nhật ký này giúp phân biệt lỗi phần cứng, cấu hình mount, lỗi storage và lỗi replication trong lần điều tra tiếp theo.
+When an incident occurs, record timestamps, broker/node IDs, failing paths, affected partitions, before/after ISR, commands run, and verification results. This log helps distinguish hardware faults, mount misconfigurations, storage failures, and replication issues in future investigations.
 
-## 13. Bài tập tự kiểm tra
+## 13. Self-Check Exercises
 
-1. `log.dirs` khác `metadata.log.dir` như thế nào trong KRaft?
-2. Khi nào nên thay host bằng cách giữ nguyên `node.id`?
-3. Vì sao phải xác nhận ISR trước khi format storage của broker cũ?
-4. Khi thay broker bằng `node.id` mới, tại sao phải reassignment replica?
-5. Làm thế nào để biết partition replica đang nằm trên log directory nào?
-6. `alterReplicaLogDirs` dùng để làm gì và vì sao phải xác minh sau khi gửi request?
-7. Phân biệt offline log directory, under-replicated partition và offline partition.
-8. Tại sao mount point phải được kiểm tra trước khi khởi động broker?
-9. Vì sao không nên bật unclean leader election như cách sửa lỗi mặc định?
-10. Khi broker đồng thời là controller trong KRaft, vì sao phải có quy trình quorum riêng?
+1. How does `log.dirs` differ from `metadata.log.dir` in KRaft?
+2. When should you replace a host while preserving `node.id`?
+3. Why must you confirm ISR before formatting storage on an old broker?
+4. When replacing a broker with a new `node.id`, why is replica reassignment required?
+5. How can you determine which log directory holds a partition replica?
+6. What is `alterReplicaLogDirs` used for, and why must you verify after submitting the request?
+7. Distinguish offline log directory, under-replicated partition, and offline partition.
+8. Why must mount points be checked before starting a broker?
+9. Why should unclean leader election not be enabled as a default fix?
+10. When a broker is also a controller in KRaft, why is a separate quorum procedure required?
 
-## Kết luận
+## Conclusion
 
-Thay broker, thay đĩa và xử lý log directory lỗi đều phải bắt đầu bằng việc xác định dữ liệu còn bản sao khỏe ở đâu. Thay host với cùng `node.id` giữ nguyên assignment nhưng cần bảo đảm host cũ đã được fencing và storage mới thuộc đúng cluster ID. Thay bằng broker ID mới cần reassignment và xác minh ISR trước khi gỡ broker cũ. Thay một disk trong JBOD cần di chuyển hoặc tái tạo replica khỏi volume lỗi trước khi tháo ổ.
+Replacing brokers, swapping disks, and handling failed log directories must all begin by identifying where healthy copies of the data reside. Replacing a host with the same `node.id` preserves assignments, provided the old host is fenced and new storage uses the exact cluster ID. Replacing with a new broker ID requires reassignment and ISR verification before decommissioning the old broker. Replacing one disk in a JBOD array requires moving or rebuilding replicas off the failing volume before removing the drive.
 
-Trong KRaft, cần phân biệt broker data log với metadata log của controller. Không format, xóa partition directory hoặc bật unclean leader election chỉ để làm cluster “xanh” trở lại. Hoàn tất sự cố khi broker, log directories, replica, ISR và client đều hoạt động đúng, dữ liệu được bảo toàn theo durability policy và mọi thay đổi đã được ghi nhận.
+In KRaft, distinguish broker data logs from the controller metadata log. Never format storage, delete partition directories, or enable unclean leader election merely to turn the cluster "green" again. Close an incident only when brokers, log directories, replicas, ISR, and clients all operate properly, data is preserved per durability policy, and all changes are documented.

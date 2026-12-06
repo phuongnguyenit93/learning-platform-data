@@ -1,156 +1,156 @@
-# Tách quyền ghi repository cấu hình khỏi quyền quản trị cluster
+# Separating Configuration Repository Write Access from Cluster Administration
 
-Một job CI cần đề xuất image hoặc cấu hình mới không nhất thiết phải có kubeconfig, token quản trị Argo CD hay quyền `cluster-admin`. Với GitOps, job có thể tạo pull request vào repository cấu hình; sau khi thay đổi được chấp nhận, Argo CD dùng danh tính riêng để đối soát cluster.
+A CI job that needs to propose a new image or configuration does not necessarily need a kubeconfig, an Argo CD admin token, or `cluster-admin` privileges. With GitOps, the job can open a pull request against the configuration repository; once the change is approved, Argo CD uses its own identity to reconcile the cluster.
 
-Tách quyền theo cách này giúp phân định ai đề xuất, ai chấp nhận và ai thực thi. Tuy nhiên, quyền ghi vào nguồn mà Argo CD tin cậy vẫn có ảnh hưởng gián tiếp tới cluster. Bài này xây dựng ranh giới giữa Git, API Argo CD và API Kubernetes, rồi thực hành một luồng CI chỉ làm việc với Git trong khi việc triển khai do Argo CD đảm nhiệm.
+Separating permissions this way distinguishes who proposes, who approves, and who executes. However, write access to a source trusted by Argo CD still exerts indirect influence over the cluster. This lesson establishes the boundary between Git, the Argo CD API, and the Kubernetes API, then walks through a CI workflow that interacts only with Git while Argo CD handles deployment.
 
-## 1. Ba miền quyền khác nhau
+## 1. Three Distinct Permission Domains
 
-| Miền | Quyền ví dụ | Tác động |
+| Domain | Example Permissions | Impact |
 | --- | --- | --- |
-| Git server | Đọc repository, push branch, tạo PR, merge branch chính | Thay đổi nội dung nguồn hoặc đề xuất thay đổi |
-| Argo CD API | Get Application, sync, update source/destination, quản lý project/cluster | Điều khiển hoạt động và phạm vi quản lý của Argo CD |
-| Kubernetes API | Get/create/update tài nguyên, quản lý RBAC/CRD/Namespace | Trực tiếp đọc hoặc thay đổi cluster theo RBAC |
+| Git server | Read repository, push branches, open PRs, merge main branch | Modify source contents or propose changes |
+| Argo CD API | Get Application, sync, update source/destination, manage projects/clusters | Control Argo CD behavior and management scope |
+| Kubernetes API | Get/create/update resources, manage RBAC/CRDs/Namespaces | Directly read or modify the cluster per RBAC |
 
-Credential ở một miền không tự dùng được ở hai miền còn lại. Git token không phải Kubernetes token; token project role Argo CD không phải kubeconfig. Nhưng chúng có thể nằm trong cùng một job nếu thiết kế cấp quyền quá rộng.
+A credential in one domain does not automatically work in the other two. A Git token is not a Kubernetes token; an Argo CD project role token is not a kubeconfig. Yet they can end up inside the same job if permission design is overly broad.
 
-Một job chỉ tạo PR nên được cấp đúng quyền phục vụ Git. Chỉ bổ sung quyền gọi API Argo CD nếu có nhu cầu riêng như lấy trạng thái live hoặc thực hiện một bước sync đã được thiết kế. Quyền quản trị cluster cần thuộc luồng quản trị nền tảng, không đi kèm mặc định với job build/phát hành.
+A job that only creates PRs should be granted only the permissions needed for Git. Add Argo CD API permissions only when there is a specific requirement such as fetching live status or executing a designed sync step. Cluster administration privileges belong to platform management workflows and should not come bundled by default with build/release jobs.
 
-## 2. Mô hình phân công danh tính
+## 2. Identity Assignment Model
 
 ```mermaid
 flowchart LR
-    C[CI: danh tính đề xuất Git] --> P[Branch và pull request cấu hình]
-    P --> R[Review và merge được phép]
-    R --> G[Branch cấu hình chính thức]
-    G --> A[Argo CD: quyền đọc nguồn]
-    A --> K[Controller: danh tính Kubernetes riêng]
-    K --> W[Tài nguyên tại destination được phép]
-    O[Quản trị nền tảng] --> S[Project Application credential cluster]
+    C[CI: Git proposal identity] --> P[Config branch and pull request]
+    P --> R[Authorized review and merge]
+    R --> G[Official config branch]
+    G --> A[Argo CD: source read access]
+    A --> K[Controller: separate Kubernetes identity]
+    K --> W[Resources at allowed destination]
+    O[Platform admin] --> S[Project Application cluster credentials]
     S --> A
 ```
 
-Một ma trận tham khảo:
+A reference matrix:
 
-| Danh tính | Quyền cần có | Quyền không nên cấp nếu không có nhu cầu |
+| Identity | Required Permissions | Permissions Not to Grant Without Need |
 | --- | --- | --- |
-| CI kiểm thử PR không tin cậy | Đọc source và chạy kiểm thử trong môi trường phù hợp | Ghi config chính thức, publish artifact chính thức, deploy |
-| CI build được tin cậy | Đọc source, công bố đúng artifact theo registry policy | Quản trị cluster, sửa AppProject |
-| Bot đề xuất config | Đọc config, push branch đề xuất, tạo/cập nhật PR | Bypass review/merge, sửa repository control |
-| Reviewer/release owner | Chấp nhận thay đổi theo môi trường | Quyền quản trị mọi cluster chỉ để review |
-| Argo CD đọc Git | Đọc các nguồn cần render | Ghi repository nếu kiến trúc không yêu cầu |
-| Controller đối soát cluster | Quyền Kubernetes theo phạm vi triển khai đã duyệt | Tự động có cluster-admin cho mọi môi trường |
-| CI quan sát nếu cần | Get đúng Application qua API Argo CD | Update app, override manifest, sửa project/credential |
+| Untrusted PR test CI | Read source and run tests in appropriate environment | Write official config, publish official artifacts, deploy |
+| Trusted build CI | Read source, publish allowed artifacts per registry policy | Cluster admin, modify AppProject |
+| Config proposal bot | Read config, push proposal branch, create/update PR | Bypass review/merge, edit control repository |
+| Reviewer / release owner | Approve changes per environment | Admin rights across all clusters just to review |
+| Argo CD Git reader | Read sources required for rendering | Write to repository unless architecture requires it |
+| Cluster reconciliation controller | Kubernetes permissions scoped to approved deployment | Automatic cluster-admin for every environment |
+| Observer CI (if needed) | Get specific Application via Argo CD API | Update app, override manifest, edit project/credentials |
 
-Với automated sync, CI có thể hoàn thành phần của mình bằng commit/PR; không cần gọi Argo CD API để triển khai. Xem [Automated Sync Policy](https://argo-cd.readthedocs.io/en/stable/user-guide/auto_sync/).
+With automated sync, CI can finish its part with a commit/PR without calling the Argo CD API to deploy. See [Automated Sync Policy](https://argo-cd.readthedocs.io/en/stable/user-guide/auto_sync/).
 
-## 3. Quyền ghi Git vẫn là một phần của quyền triển khai
+## 3. Git Write Access Is Still Part of Deployment Power
 
-Nếu một người có thể ghi thẳng vào branch mà Application auto-sync đang theo dõi, họ có thể làm desired state thay đổi mà không bấm nút sync. Vì thế “không có kubeconfig” chưa có nghĩa là “không thể ảnh hưởng cluster”.
+If someone can write directly to the branch that an auto-sync Application tracks, they can alter the desired state without clicking sync. Therefore, "having no kubeconfig" does not mean "unable to affect the cluster."
 
-Tài liệu Argo CD nêu rõ việc chiếm quyền ghi repository được tin cậy có thể dẫn tới thay đổi image hoặc loại bỏ resource để pruning. Xem [Security: Unauthorized Deployments](https://argo-cd.readthedocs.io/en/stable/operator-manual/security/#unauthorized-deployments).
+The Argo CD documentation notes that compromising write access to a trusted repository can lead to image swaps or resource removal for pruning. See [Security: Unauthorized Deployments](https://argo-cd.readthedocs.io/en/stable/operator-manual/security/#unauthorized-deployments).
 
-Cần bảo vệ cả chuỗi:
+The entire chain must be protected:
 
-1. Job nào được nhận Git write credential?
-2. Credential ghi được repository/branch nào, có bypass policy không?
-3. Thay đổi nào cần review trước khi vào nguồn chính thức?
-4. Application theo nguồn/path/revision nào?
-5. Project và Kubernetes RBAC cho phép thay đổi tài nguyên nào?
-6. Job/controller có credential hoặc quyền ngầm nào khác không?
+1. Which job receives Git write credentials?
+2. Which repositories/branches can the credentials write to, and can they bypass policy?
+3. Which changes require review before entering the official source?
+4. Which source/path/revision does the Application track?
+5. Which resources do the Project and Kubernetes RBAC allow modifying?
+6. Do the job or controller hold any other implicit credentials or permissions?
 
-Một PR chỉ sửa image có phạm vi khác với PR có thể sửa Application, AppProject hoặc cluster registration. Tách nguồn workload và nguồn control là một cách thể hiện ranh giới này. Nếu dùng chung repository, phải có chính sách thực thi tương đương; tên thư mục không tự tạo ACL.
+A PR that only updates an image has a different scope from a PR that can modify an Application, AppProject, or cluster registration. Separating workload sources from control sources is one way to express this boundary. If sharing a repository, equivalent enforcement policies must exist; directory names do not automatically create ACLs.
 
-## 4. Thiết kế credential Git cho CI
+## 4. Designing Git Credentials for CI
 
-### 4.1. Phạm vi repository và mục đích
+### 4.1. Repository Scope and Purpose
 
-Bot đề xuất nên chỉ truy cập repository cần cập nhật, dùng danh tính dịch vụ có chủ sở hữu và vòng đời rõ ràng. Cấp quyền tạo branch/PR theo nền tảng Git, còn quyền merge hoặc bypass do chính sách môi trường quyết định.
+The proposal bot should only access the repositories it needs to update, using a service identity with a clear owner and lifecycle. Grant branch/PR creation permissions at the Git platform level, while merge or bypass permissions are governed by environment policy.
 
-Trên GitHub, installation access token của GitHub App chịu giới hạn theo repository và permission được cấp cho installation. Đây là một lựa chọn cho automation có phạm vi rõ; xem [Authenticating as a GitHub App installation](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/authenticating-as-a-github-app-installation).
+On GitHub, a GitHub App installation access token is scoped to specific repositories and the permissions granted to the installation. This is one option for clearly scoped automation; see [Authenticating as a GitHub App installation](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/authenticating-as-a-github-app-installation).
 
-Không mặc định dùng token cá nhân của quản trị viên tổ chức cho cả clone, push, merge và deploy. Với nhà cung cấp khác, chọn cơ chế danh tính automation có phạm vi tương ứng đã được kiểm tra.
+Do not default to using an organization administrator's personal token for cloning, pushing, merging, and deploying. For other providers, choose a verified, appropriately scoped automation identity mechanism.
 
-### 4.2. Read credential của Argo CD khác write credential của bot
+### 4.2. Argo CD Read Credentials Differ from Bot Write Credentials
 
-Argo CD thường chỉ cần đọc repository để render manifest. Bot cần quyền ghi đề xuất. Dùng credential khác nhau để có thể thu hồi/đổi một bên mà không mặc nhiên trao quyền ghi nguồn cho thành phần chỉ cần đọc.
+Argo CD typically only needs read access to a repository to render manifests. The bot needs write access to submit proposals. Use separate credentials so you can revoke or rotate one side without inadvertently granting source write access to a read-only component.
 
-SSH deploy key có thể gắn với repository cụ thể, nhưng write access không phải một quyền hẹp theo path. GitHub mô tả các đặc tính và giới hạn của deploy key tại [Managing deploy keys](https://docs.github.com/en/authentication/connecting-to-github-with-ssh/managing-deploy-keys). Đánh giá permission thực tế của phương án được chọn, không suy từ tên “deploy key” rằng nó chỉ được đổi một file image.
+An SSH deploy key can be attached to a specific repository, but write access is not a path-scoped permission. GitHub describes the characteristics and limits of deploy keys in [Managing deploy keys](https://docs.github.com/en/authentication/connecting-to-github-with-ssh/managing-deploy-keys). Evaluate the actual permissions of your chosen mechanism instead of assuming from the name "deploy key" that it can only edit a single image file.
 
-### 4.3. Branch protection và review
+### 4.3. Branch Protection and Review
 
-Một bot được push branch chưa chắc phải được ghi thẳng vào `main`. Cấu hình required checks/reviews và kiểm soát bypass theo hệ thống Git. Trên GitHub, branch protection hỗ trợ các yêu cầu trước merge; xem [About protected branches](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/about-protected-branches).
+A bot permitted to push branches does not need permission to push directly to `main`. Configure required checks/reviews and control bypasses in the Git system. On GitHub, branch protection supports pre-merge requirements; see [About protected branches](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/about-protected-branches).
 
-Nếu muốn giới hạn bot chỉ đổi một số trường, cần kiểm tra diff/manifest và cơ chế review/policy tương ứng. Token repository write phổ biến không đồng nghĩa ACL chỉ cho một YAML path. Đừng mô tả một giới hạn không được thực thi như một bảo đảm quyền.
+If you want to restrict a bot to changing only certain fields, inspect the diff/manifest and enforce corresponding review/policy mechanisms. Standard repository write tokens do not equate to an ACL for a single YAML path. Never describe an unenforced convention as a permission guarantee.
 
-## 5. AppProject và RBAC cluster bổ sung cho quyền Git
+## 5. AppProject and Cluster RBAC Complement Git Permissions
 
-AppProject có thể giới hạn repository nguồn, destination và kind. Với workload chỉ quản lý namespaced resource, không cần mở quyền vào namespace cài Argo CD hoặc tất cả cluster-scoped resource. Xem [Projects](https://argo-cd.readthedocs.io/en/stable/user-guide/projects/).
+An AppProject can restrict source repositories, destinations, and kinds. For workloads managing only namespaced resources, do not open access to the Argo CD namespace or all cluster-scoped resources. See [Projects](https://argo-cd.readthedocs.io/en/stable/user-guide/projects/).
 
-Tuy nhiên, AppProject không thay thế Kubernetes RBAC, admission hoặc thiết kế namespace. Đặc biệt, quyền tạo Pod/workload có thể gián tiếp cho phép dùng Secret, volume hoặc ServiceAccount trong namespace đó. Không được kết luận “không có quyền get Secret nên workload không thể tiếp cận secret”. Xem [RBAC Good Practices](https://kubernetes.io/docs/concepts/security/rbac-good-practices/#workload-creation).
+However, an AppProject does not replace Kubernetes RBAC, admission control, or namespace design. Specifically, permission to create Pods/workloads can indirectly allow using Secrets, volumes, or ServiceAccounts in that namespace. Do not conclude that "without permission to get Secrets, a workload cannot access secrets." See [RBAC Good Practices](https://kubernetes.io/docs/concepts/security/rbac-good-practices/#workload-creation).
 
-Một project chỉ cho Deployment trong namespace có ServiceAccount rất mạnh vẫn cần được đánh giá cẩn thận. Tách namespace/credential nhạy cảm, giới hạn service account và chính sách workload theo yêu cầu thực tế.
+A project that only allows Deployments in a namespace containing a powerful ServiceAccount still requires careful evaluation. Isolate sensitive namespaces/credentials, and restrict service accounts and workload policies to actual needs.
 
-Trong lab dưới đây, project chỉ cho ConfigMap để quan sát luồng quyền mà không tạo Pod hay gắn credential ứng dụng. Điều này minh họa ranh giới, không phải một mẫu đủ quyền cho mọi ứng dụng production.
+In the lab below, the project allows only ConfigMaps so we can observe the permission flow without creating Pods or attaching application credentials. This illustrates the boundary, not a sufficiently privileged template for every production application.
 
-## 6. Kiểm tra quyền ngầm của runner
+## 6. Checking Implicit Runner Permissions
 
-Không khai báo `KUBECONFIG` trong pipeline chưa đủ để chứng minh job không có quyền cluster. Runner có thể thừa hưởng:
+Omitting `KUBECONFIG` in a pipeline does not prove a job lacks cluster privileges. A runner might inherit:
 
-- Kubeconfig trong home của tài khoản chạy runner.
-- Token ServiceAccount được mount khi runner/job chạy trong Kubernetes.
-- Cloud identity có quyền lấy credential hoặc truy cập cluster.
-- Credential tồn dư từ job trước trên runner dùng lại.
-- Socket/container runtime hoặc quyền host có thể tiếp cận vùng lưu credential.
-- Token Argo CD/Git/registry từ biến môi trường hoặc file mà job không thực sự cần.
+- A kubeconfig in the home directory of the runner's user account.
+- A mounted ServiceAccount token when the runner/job runs inside Kubernetes.
+- A cloud identity allowed to fetch credentials or access the cluster.
+- Leftover credentials from a previous job on a reused runner.
+- A container runtime socket or host privileges that can reach credential storage.
+- Argo CD, Git, or registry tokens in environment variables or files the job does not actually need.
 
-Không dump toàn bộ environment, home hoặc Secret vào log để kiểm kê. Dùng cấu hình runner, danh sách secret được cấp, identity binding và kiểm tra sự hiện diện cần thiết mà không in giá trị.
+Do not dump the entire environment, home directory, or Secrets into logs to audit this. Inspect runner configurations, lists of granted secrets, identity bindings, and check for expected presence without printing values.
 
-Nếu Pod runner không cần Kubernetes API, có thể tắt tự mount token bằng `automountServiceAccountToken: false`, đồng thời không cấp binding không cần thiết. Đây không phải bảo đảm rằng không còn credential khác; xem [Configure Service Accounts](https://kubernetes.io/docs/tasks/configure-pod-container/configure-service-account/#opt-out-of-api-credential-automounting).
+If a runner Pod does not need the Kubernetes API, disable automatic token mounting with `automountServiceAccountToken: false` and avoid attaching unnecessary bindings. This alone is not a guarantee that no other credentials exist; see [Configure Service Accounts](https://kubernetes.io/docs/tasks/configure-pod-container/configure-service-account/#opt-out-of-api-credential-automounting).
 
-Job kiểm thử mã PR không tin cậy cần được tách khỏi job nhận write credential. Một bước “render manifest” vẫn có thể thực thi công cụ/plugin hoặc đọc nội dung do tác giả PR kiểm soát, nên quyền của môi trường chạy kiểm tra cũng cần giới hạn.
+Jobs testing untrusted PR code must be separated from jobs receiving write credentials. Even a "render manifest" step can execute tools/plugins or read content controlled by the PR author, so the test execution environment's permissions must also be constrained.
 
-## 7. Lab: CI chỉ tạo PR, Argo CD tự triển khai
+## 7. Lab: CI Only Opens a PR, Argo CD Deploys
 
-### 7.1. Hai repository, hai môi trường thực thi
+### 7.1. Two Repositories, Two Execution Environments
 
-Dùng hai repository lab riêng:
+Use two separate lab repositories:
 
-| Repository | Nội dung | Ai được ghi? |
+| Repository | Contents | Who Can Write? |
 | --- | --- | --- |
-| `ci-boundary-workload` | Desired ConfigMap của staging lab | Bot được tạo branch/PR; merge theo review policy |
-| `ci-boundary-control` | AppProject và Application | Nhóm quản trị nền tảng |
+| `ci-boundary-workload` | Desired ConfigMap for staging lab | Bot can create branches/PRs; merged per review policy |
+| `ci-boundary-control` | AppProject and Application | Platform administration team |
 
-URL minh họa:
+Illustrative URLs:
 
 ```text
 https://git.example.com/team/ci-boundary-workload.git
 https://git.example.com/platform/ci-boundary-control.git
 ```
 
-Môi trường thực thi:
+Execution environments:
 
-- **Phiên quản trị lab:** có Kubernetes/Argo CD context để seed và quan sát.
-- **Job/phiên CI đề xuất:** chỉ có quyền Git cần thiết vào workload repo, không có Argo CD/Kubernetes credential và không thừa hưởng quyền runner khác.
+- **Lab admin session:** holds Kubernetes/Argo CD contexts for seeding and observation.
+- **Proposal CI job/session:** holds only the required Git permissions for the workload repo, with no Argo CD/Kubernetes credentials and no other inherited runner privileges.
 
-Nếu chỉ chạy cả hai phần trong cùng một shell của quản trị viên rồi không gõ `kubectl` ở phần Git, bạn mới chứng minh quy trình không dùng lệnh Kubernetes, chưa chứng minh credential đã được tách. Bằng chứng quyền cần đến từ cấu hình identity/runner thực tế.
+If you run both parts inside the same admin shell and simply avoid typing `kubectl` during the Git part, you have only proven your procedure skips Kubernetes commands—not that credentials are separated. Permission evidence must come from actual identity/runner configuration.
 
-Các giá trị lab:
+Lab values:
 
-| Thành phần | Giá trị |
+| Component | Value |
 | --- | --- |
-| Kubernetes context quản trị | `gitops-lab` |
-| Namespace Argo CD | `argocd` |
-| Argo CD CLI context quản trị | `lab-control` |
-| Namespace workload | `ci-boundary-staging` |
+| Admin Kubernetes context | `gitops-lab` |
+| Argo CD namespace | `argocd` |
+| Admin Argo CD CLI context | `lab-control` |
+| Workload namespace | `ci-boundary-staging` |
 | Project | `ci-boundary` |
 | Application | `ci-boundary-staging` |
 
-Cần Argo CD đã hoạt động, hai repository được tạo, branch review policy đã cấu hình và credential được cấp ngoài Git theo cơ chế nền tảng. Thay URL/context bằng giá trị thật, dùng namespace thử nghiệm chưa thuộc hệ thống khác.
+You need a running Argo CD instance, both repositories created, branch review policies configured, and credentials provisioned outside Git via platform mechanisms. Replace URLs/contexts with real values and use a test namespace not owned by another system.
 
-### 7.2. Nguồn workload ban đầu
+### 7.2. Initial Workload Source
 
-Trong repository `ci-boundary-workload`:
+In the `ci-boundary-workload` repository:
 
 ```text
 apps/demo/staging/
@@ -172,11 +172,11 @@ data:
   buildId: initial
 ```
 
-Đây là hồ sơ phiên bản giả lập không chứa bí mật, không build hoặc chạy image. Commit/review/merge/push trạng thái ban đầu theo quy trình workload repo.
+This is a mock release record containing no secrets and builds or runs no images. Commit/review/merge/push the initial state following your workload repo process.
 
-### 7.3. Nguồn control do quản trị sở hữu
+### 7.3. Admin-Owned Control Source
 
-Trong repository `ci-boundary-control`, tạo `project.yaml`:
+In the `ci-boundary-control` repository, create `project.yaml`:
 
 ```yaml
 apiVersion: argoproj.io/v1alpha1
@@ -185,7 +185,7 @@ metadata:
   name: ci-boundary
   namespace: argocd
 spec:
-  description: Lab CI de xuat Git, Argo CD doi soat workload
+  description: Lab CI proposes Git, Argo CD reconciles workload
   sourceRepos:
     - https://git.example.com/team/ci-boundary-workload.git
   destinations:
@@ -197,7 +197,7 @@ spec:
       kind: ConfigMap
 ```
 
-Tạo `application.yaml`:
+Create `application.yaml`:
 
 ```yaml
 apiVersion: argoproj.io/v1alpha1
@@ -225,29 +225,29 @@ spec:
       - FailOnSharedResource=true
 ```
 
-Thay URL thật. `enabled` cần phiên bản Argo CD hỗ trợ trường này; kiểm tra CRD/cấu hình đang cài. Mẫu bật auto-sync để CI không cần gọi API deploy, không bật automated prune trong lab. Tắt automated prune không ngăn mọi cách xóa thủ công/cascade.
+Use real URLs. `enabled` requires an Argo CD version supporting that field; verify your installed CRD/configuration. The example enables auto-sync so CI does not need to call a deploy API, while leaving automated prune disabled in the lab. Disabling automated prune does not prevent all manual or cascading deletions.
 
-Argo CD được cấp credential **đọc** workload repository theo cơ chế nền tảng. CI không cần truy cập repository control và không nhận credential của controller. `https://kubernetes.default.svc` chọn cluster chứa Argo CD trong lab này.
+Argo CD is granted **read** credentials for the workload repository through platform mechanisms. CI needs no access to the control repository and receives no controller credentials. `https://kubernetes.default.svc` selects the cluster hosting Argo CD in this lab.
 
-### 7.4. Quản trị viên seed một lần
+### 7.4. One-Time Admin Seed
 
-Trong phiên quản trị, xác nhận context và tên namespace rồi tạo phạm vi lab:
+In the admin session, verify the context and namespace name, then create the lab scope:
 
 ```powershell
 kubectl --context gitops-lab get namespaces
 kubectl --context gitops-lab create namespace ci-boundary-staging
 ```
 
-Nếu đã tồn tại, kiểm tra ownership/nội dung trước khi dùng lại, không xóa để chạy lại lệnh mẫu. Sau review/commit/push control, từ checkout control repo:
+If it already exists, check ownership/contents before reusing; do not delete it just to re-run the sample command. After reviewing/committing/pushing the control config, from the control repo checkout:
 
 ```powershell
 kubectl --context gitops-lab -n argocd apply -f project.yaml
 kubectl --context gitops-lab -n argocd apply -f application.yaml
 ```
 
-Nếu đã có hệ thống sở hữu AppProject/Application, đưa chúng vào đúng nguồn của hệ thống đó thay cho apply cạnh tranh.
+If another system already owns AppProjects/Applications, place these in that system's source instead of performing competing applies.
 
-Quan sát auto-sync ban đầu bằng danh tính quản trị:
+Observe initial auto-sync using the admin identity:
 
 ```powershell
 argocd app get ci-boundary-staging --refresh --argocd-context lab-control
@@ -255,40 +255,40 @@ argocd app wait ci-boundary-staging --sync --timeout 180 --argocd-context lab-co
 kubectl --context gitops-lab -n ci-boundary-staging get configmap release-record -o jsonpath='{.data}'
 ```
 
-Kết quả phải là `environment=staging, release=v1, buildId=initial`. Desired inventory chỉ có ConfigMap đúng namespace; nếu có lỗi nguồn/quyền, xử lý đúng lớp trước khi thử job CI.
+The result must show `environment=staging, release=v1, buildId=initial`. The desired inventory contains only the ConfigMap in the proper namespace; resolve any source/permission errors at the right layer before testing the CI job.
 
-## 8. Job CI đề xuất cấu hình mà không truy cập cluster
+## 8. CI Job Proposing Configuration Without Cluster Access
 
-### 8.1. Giao kèo của job
+### 8.1. Job Contract
 
-Trước khi chạy, quản trị runner và Git xác nhận:
+Before running, runner and Git administrators verify:
 
-| Khả năng | Trạng thái cần đạt trong job đề xuất |
+| Capability | Desired State in Proposal Job |
 | --- | --- |
-| Đọc workload repository | Có |
-| Push branch đề xuất và tạo PR | Có, theo permission của Git server |
-| Ghi thẳng/bypass branch chính | Không được cấp trong mô hình lab |
-| Ghi repository control | Không |
-| Argo CD API credential | Không |
-| Kubernetes/cloud credential có quyền cluster | Không |
-| Credential registry không phục vụ thao tác này | Không |
+| Read workload repository | Yes |
+| Push proposal branch and create PR | Yes, per Git server permissions |
+| Direct write / bypass main branch | Not granted in lab model |
+| Write control repository | No |
+| Argo CD API credentials | No |
+| Kubernetes/cloud credentials with cluster rights | No |
+| Registry credentials unrelated to this operation | No |
 
-Không thể chứng minh các điều này chỉ bằng việc đọc một đoạn script. Cần đối chiếu permission của app/token, repository access, branch policy, danh sách secret được job nhận và cấu hình runner/identity thực tế.
+You cannot prove these purely by reading a script snippet. You must verify app/token permissions, repository access, branch policies, the list of secrets injected into the job, and actual runner/identity settings.
 
-Với GitHub Actions, `GITHUB_TOKEN` có permission có thể cấu hình; việc dùng một action cũng cần xét token/secret nó có thể nhận. Xem [Use GITHUB_TOKEN for authentication](https://docs.github.com/en/actions/tutorials/authenticate-with-github_token). Không giả định token mặc định của một repository có quyền ghi repository khác, hoặc nó chỉ có quyền read vì workflow không ghi rõ.
+With GitHub Actions, `GITHUB_TOKEN` has configurable permissions; using an action also requires assessing what tokens/secrets it can access. See [Use GITHUB_TOKEN for authentication](https://docs.github.com/en/actions/tutorials/authenticate-with-github_token). Do not assume a repository's default token can write to another repository, or that it is read-only just because the workflow omits explicit permissions.
 
-### 8.2. Thao tác trong workspace Git của job
+### 8.2. Operations Inside the Job's Git Workspace
 
-Dùng credential đã được CI inject qua cơ chế phù hợp, không nhúng token vào remote URL hoặc echo vào log. Trong job chỉ có quyền Git:
+Use credentials injected by CI through the appropriate mechanism; do not embed tokens in remote URLs or echo them to logs. Inside the Git-only job:
 
 ```powershell
 git clone https://git.example.com/team/ci-boundary-workload.git
 git -C ci-boundary-workload switch -c propose/staging-build-1042
 ```
 
-Thay URL thật. Tạo branch từ trạng thái branch đích đã xác nhận mới nhất; nếu checkout được CI chuẩn bị sẵn, dùng checkout đó thay vì clone chồng vào thư mục đã có.
+Use the real URL. Branch from the latest verified target branch state; if CI pre-populates a checkout, use that checkout instead of cloning over an existing directory.
 
-Job sửa đúng `apps/demo/staging/release-record.yaml` thành:
+The job updates strictly `apps/demo/staging/release-record.yaml` to:
 
 ```yaml
 apiVersion: v1
@@ -303,9 +303,9 @@ data:
   buildId: build-1042
 ```
 
-Trong pipeline thật, dùng trình xử lý YAML có hiểu cấu trúc hoặc công cụ đã được kiểm soát, chọn đúng kind/name/path và kiểm tra diff. Đầu vào build/release phải được xác thực theo giao kèo; không chèn trực tiếp chuỗi tùy ý của PR vào shell hay manifest điều khiển.
+In a real pipeline, use a structure-aware YAML processor or controlled tool, target the exact kind/name/path, and inspect the diff. Build/release inputs must be validated against a contract; never interpolate arbitrary strings from PRs directly into shell commands or control manifests.
 
-Kiểm tra rồi commit/push:
+Verify, then commit and push:
 
 ```powershell
 git -C ci-boundary-workload diff --stat
@@ -316,32 +316,32 @@ git -C ci-boundary-workload commit -m "Propose staging release build 1042"
 git -C ci-boundary-workload push -u origin propose/staging-build-1042
 ```
 
-Tên/địa chỉ tác giả commit có thể được cấu hình cho bot theo nền tảng, nhưng chúng không phải bằng chứng xác thực. Danh tính Git server đã cấp quyền push và audit event mới cho biết credential nào thực hiện thao tác.
+Commit author name and email can be configured for the bot per platform conventions, but they are not authentication proof. The Git server identity granted push rights and audit events reveal which credential performed the action.
 
-Job tạo hoặc cập nhật PR qua API/công cụ Git server bằng permission đã cấp. Nội dung đề xuất nên nêu môi trường, đường dẫn, giá trị trước/sau, source/build liên quan và cách xác minh. Không cần bước `kubectl apply`, không cần `argocd login` và không cần lấy cluster credential để tạo PR này.
+The job creates or updates a PR via the Git server API/tool using its granted permissions. The proposal description should state the environment, path, before/after values, related source/build, and verification method. No `kubectl apply`, no `argocd login`, and no cluster credentials are needed to open this PR.
 
-Nếu automation chỉ tạo branch mà chưa tạo PR theo giao kèo, tác vụ đề xuất chưa hoàn thành. Trong lab có thể mở PR bằng giao diện của bot/người được cấp quyền để quan sát luồng, nhưng cần phân biệt phần nào đã tự động hóa thật.
+If automation only pushes a branch without opening a PR as contracted, the proposal task is incomplete. In the lab, you may open the PR via the UI using an authorized bot/user to observe the flow, but distinguish which parts are genuinely automated.
 
-### 8.3. Trước merge, live vẫn v1
+### 8.3. Before Merge, Live Remains v1
 
-Khi PR chưa merge vào `main`, quản trị viên quan sát bằng phiên quản trị riêng:
+While the PR is unmerged into `main`, the administrator observes from the separate admin session:
 
 ```powershell
 argocd app get ci-boundary-staging --refresh --argocd-context lab-control
 kubectl --context gitops-lab -n ci-boundary-staging get configmap release-record -o jsonpath='{.data}'
 ```
 
-Kết quả phải vẫn v1/initial nếu branch chính không có thay đổi khác. Application đang theo `main`, không theo branch `propose/...`. Việc bot push branch thành công chưa đồng nghĩa nó đã được phép triển khai desired state mới.
+The result must remain v1/initial if `main` has no other changes. The Application tracks `main`, not the `propose/...` branch. The bot successfully pushing a branch does not mean it has permission to deploy a new desired state.
 
-Nếu live đã v2 trước merge, kiểm tra Application source/revision, branch policy, các operation thủ công và nguồn khác có thể sở hữu tài nguyên. Không chỉ kết luận auto-sync tự theo mọi branch của repository.
+If live is already v2 before merge, inspect the Application source/revision, branch policy, manual operations, and any other sources that might own the resource. Do not simply assume auto-sync watches every branch in the repository.
 
-## 9. Merge được chấp nhận, Argo CD triển khai bằng danh tính riêng
+## 9. Approved Merge, Argo CD Deploys with Its Own Identity
 
-Reviewer xem đúng diff, điều kiện CI và phạm vi dữ liệu rồi merge qua quy trình branch chính. Trong lab, credential bot không được bypass bước này.
+A reviewer checks the diff, CI status, and data scope, then merges via the main branch process. In the lab, the bot credential cannot bypass this step.
 
-Sau merge, quản trị viên xác định config commit thực tế trên `main`. SHA merge/squash có thể khác PR head, nên đối chiếu với thông tin Git server thay vì lấy một SHA feature branch rồi coi nó là commit đã triển khai.
+After merge, the administrator determines the actual config commit on `main`. A merge/squash SHA can differ from the PR head, so verify against Git server info rather than taking a feature branch SHA and assuming it is the deployed commit.
 
-Quan sát auto-sync:
+Observe auto-sync:
 
 ```powershell
 argocd app get ci-boundary-staging --refresh --argocd-context lab-control
@@ -349,7 +349,7 @@ argocd app wait ci-boundary-staging --sync --timeout 180 --argocd-context lab-co
 kubectl --context gitops-lab -n ci-boundary-staging get configmap release-record -o jsonpath='{.data}'
 ```
 
-Kết quả mong đợi là `environment=staging, release=v2, buildId=build-1042`. Đọc thêm desired/observed revision và operation để nối thay đổi với đúng config commit:
+The expected result is `environment=staging, release=v2, buildId=build-1042`. Inspect the desired/observed revision and operation to tie the change to the exact config commit:
 
 ```powershell
 $app = argocd app get ci-boundary-staging --refresh --argocd-context lab-control -o json | ConvertFrom-Json
@@ -365,51 +365,51 @@ $app = argocd app get ci-boundary-staging --refresh --argocd-context lab-control
 }
 ```
 
-Nếu branch có nhiều commit đồng thời, kiểm tra revision quan sát chứa gì trước khi gắn kết quả với riêng PR này. Không dùng một trạng thái Synced cũ làm bằng chứng cho thay đổi mới.
+If the branch has multiple concurrent commits, check what the observed revision contains before attributing the outcome solely to this PR. Do not use a stale Synced status as proof of a new change.
 
-Điểm cần chứng minh là job Git không gọi API Kubernetes/Argo CD để deploy; việc thực thi do controller dùng danh tính riêng sau khi desired state chính thức thay đổi. Kết luận này chỉ có giá trị khi permission/runner thực tế đã được kiểm tra ở bước trước.
+The key point to prove is that the Git job did not call the Kubernetes or Argo CD APIs to deploy; execution was performed by the controller using its own identity after the official desired state changed. This conclusion holds only when actual runner/permission settings were verified beforehand.
 
-## 10. Bằng chứng phân quyền nên lưu ở đâu?
+## 10. Where Should Authorization Evidence Be Stored?
 
-Một chuỗi truy vết có thể gồm:
+A traceability chain can include:
 
-| Lớp | Bằng chứng phù hợp |
+| Layer | Appropriate Evidence |
 | --- | --- |
-| CI | Job identity, phiên bản workflow, secret/permission được cấp ở mức tên/phạm vi, log thao tác đã che dữ liệu nhạy cảm |
-| Git | Actor push/PR/merge, head/base/merge commit, review/checks và branch policy |
-| Argo CD | Application/project/destination, revision được xử lý, operation và audit/API event phù hợp |
-| Kubernetes | Danh tính controller trong audit log nếu có, resource identity và nội dung thay đổi |
-| Runtime | Dữ liệu ConfigMap lab; với workload thật là rollout/health/nghiệp vụ tương ứng |
+| CI | Job identity, workflow version, granted secrets/permissions by name/scope, sanitized action logs |
+| Git | Push/PR/merge actor, head/base/merge commit, reviews/checks, and branch policies |
+| Argo CD | Application/project/destination, processed revision, operation, and relevant audit/API events |
+| Kubernetes | Controller identity in audit logs if available, resource identity, and changed contents |
+| Runtime | Lab ConfigMap data; for real workloads, corresponding rollout/health/business checks |
 
-Không cần in token, private key, kubeconfig hoặc toàn bộ environment để tạo bằng chứng. Tên secret được cấp không chứng minh nội dung an toàn, nhưng giúp kiểm kê mà không làm lộ credential.
+You do not need to print tokens, private keys, kubeconfigs, or full environments to generate evidence. Granted secret names do not prove their contents are secure, but they allow inventorying without exposing credentials.
 
-Một commit có tác giả `ci-bot` không tự chứng minh bot chỉ có quyền Git. Một log không có lệnh kubectl cũng không tự chứng minh runner không có cloud role quản trị. Kết hợp lịch sử hoạt động với cấu hình quyền/identity được kiểm tra.
+A commit authored by `ci-bot` does not prove the bot has only Git permissions. A log without `kubectl` commands does not prove the runner lacks an administrative cloud role. Combine activity history with verified permission and identity configurations.
 
-## 11. Nếu CI chỉ cần quan sát Argo CD
+## 11. If CI Only Needs to Observe Argo CD
 
-Luồng Git-only ở trên không cần token Argo CD. Nếu có nhu cầu lấy live status trong một job riêng, có thể cấp quyền API ở phạm vi đúng app thay vì đưa kubeconfig cho CI.
+The Git-only flow above needs no Argo CD token. If there is a requirement to fetch live status in a separate job, you can grant API access scoped to the specific app rather than giving CI a kubeconfig.
 
-### 11.1. Role get cho một Application
+### 11.1. Get Role for One Application
 
-Trong nguồn control do quản trị sở hữu, phần role thêm vào `spec` của AppProject hiện có có thể là:
+In the admin-owned control source, the role snippet added to the existing AppProject `spec` can be:
 
 ```yaml
 roles:
   - name: ci-observer
-    description: Chi doc trang thai Application cua lab
+    description: Read-only access to the lab Application status
     policies:
       - p, proj:ci-boundary:ci-observer, applications, get, ci-boundary/ci-boundary-staging, allow
 ```
 
-Đây là đoạn cấu hình để ghép đúng vào project đầy đủ đã review, không phải một AppProject rút gọn thay toàn bộ nguồn/destination/kind hiện có. Lab dùng Application ở namespace cài Argo CD; nếu dùng Applications in any namespace, định dạng object policy cần được kiểm tra tương ứng.
+This is a configuration snippet to merge into the full reviewed project, not a stripped-down AppProject replacing all existing sources/destinations/kinds. The lab keeps Applications in the Argo CD installation namespace; if using Applications in any namespace, verify the corresponding policy object format.
 
-Project role token có quyền theo policies của role. Thay đổi policy/thu hồi token ảnh hưởng khả năng sử dụng của token; cần quản lý thời hạn và chủ sở hữu. Xem [Project Roles](https://argo-cd.readthedocs.io/en/stable/user-guide/projects/#project-roles).
+A project role token carries permissions per the role's policies. Changing policies or revoking tokens affects token usability; manage expiration and ownership. See [Project Roles](https://argo-cd.readthedocs.io/en/stable/user-guide/projects/#project-roles).
 
-### 11.2. Kiểm tra quyền hiệu lực bằng đúng danh tính
+### 11.2. Verifying Effective Permissions Using the Exact Identity
 
-Trong job/shell observer độc lập, nền tảng cấp `ARGOCD_SERVER` và `ARGOCD_AUTH_TOKEN` qua cơ chế secret phù hợp, cùng trust TLS cần thiết. Không echo giá trị và không dùng phiên quản trị đang đăng nhập sẵn để kiểm tra thay cho observer.
+In an isolated observer job/shell, the platform supplies `ARGOCD_SERVER` and `ARGOCD_AUTH_TOKEN` via an appropriate secret mechanism, along with required TLS trust. Do not echo values and do not use an already-logged-in admin session to test in place of the observer.
 
-Có thể hỏi quyền mà không thực hiện mutation:
+You can query permissions without performing mutations:
 
 ```powershell
 argocd account can-i get applications ci-boundary/ci-boundary-staging
@@ -418,131 +418,131 @@ argocd account can-i update applications ci-boundary/ci-boundary-staging
 argocd account can-i update projects ci-boundary
 ```
 
-Với cấu hình observer đã được giới hạn đúng, kỳ vọng get được phép, còn sync/update app/update project không được phép. Sau đó có thể đọc app:
+With a properly restricted observer configuration, `get` should be allowed, while `sync`, `update` app, and `update` project should be denied. Then read the app:
 
 ```powershell
 argocd app get ci-boundary-staging -o json
 ```
 
-`can-i` giúp đánh giá quyền hiệu lực mà không thử sửa/xóa tài nguyên; xem [argocd account can-i](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_account_can-i/).
+`can-i` evaluates effective permissions without attempting to modify or delete resources; see [argocd account can-i](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_account_can-i/).
 
-Cần xét cả global/default role, OIDC group và mọi policy kế thừa. Một role được viết chỉ có get không bảo đảm danh tính thực tế không được cấp thêm sync từ nơi khác. Nếu kết quả rộng hơn dự kiến, sửa nguồn policy tạo ra quyền dư thừa rồi kiểm tra lại.
+Account for global/default roles, OIDC groups, and all inherited policies. Writing a role with only `get` does not guarantee the actual identity is not granted `sync` from elsewhere. If effective permissions are broader than intended, fix the policy source granting the excess access and re-test.
 
-Không cần cấp observer quyền xem mọi project/cluster/repository. Đồng thời tránh đặt dữ liệu nhạy cảm plaintext vào Application values hoặc manifest rồi kỳ vọng mọi API read đều không thể thấy nó.
+Do not grant observers access to view all projects, clusters, or repositories. Also avoid placing plaintext sensitive data in Application values or manifests while expecting API readers not to see it.
 
-## 12. Nếu một job phải thực hiện sync
+## 12. If a Job Must Execute Sync
 
-Có những quy trình cần một job triển khai riêng sau khi merge được phê duyệt. Có thể cấp quyền Argo CD ở phạm vi app, vẫn không đưa quyền Kubernetes quản trị vào job.
+Some workflows require a dedicated deployment job after a merge is approved. You can grant Argo CD permissions scoped to the app without giving the job administrative Kubernetes access.
 
-Ví dụ role cho nhu cầu này, chỉ thêm khi đã thiết kế quy trình:
+Example role for this need, added only when the workflow is explicitly designed:
 
 ```yaml
 roles:
   - name: ci-sync
-    description: Doc va sync dung Application lab
+    description: Read and sync only the lab Application
     policies:
       - p, proj:ci-boundary:ci-sync, applications, get, ci-boundary/ci-boundary-staging, allow
       - p, proj:ci-boundary:ci-sync, applications, sync, ci-boundary/ci-boundary-staging, allow
 ```
 
-Giữ role quan sát và role sync thành các danh tính/phạm vi riêng nếu công việc khác nhau. Role sync không cần quyền sửa project, đăng ký cluster hoặc update source/destination chỉ để thực hiện operation đã cho phép.
+Keep observer and sync roles as separate identities/scopes when responsibilities differ. A sync role does not need permission to edit projects, register clusters, or update sources/destinations just to trigger an allowed operation.
 
-Tuy nhiên, sync là quyền triển khai có ý nghĩa. Cần xét việc prune, loại tài nguyên mà app quản lý và khả năng chọn revision khác. Đừng diễn giải “không phải cluster-admin” thành “không thể gây tác động lớn”.
+However, sync is a consequential deployment permission. Consider pruning, the resource types the app manages, and the ability to pick different revisions. Do not interpret "not cluster-admin" as "incapable of major impact."
 
-### 12.1. Cẩn thận với revision và override
+### 12.1. Be Careful with Revision and Override
 
-Argo CD có quyền `override` để cho phép sync nội dung/revision khác theo cơ chế được hỗ trợ. Từ v3.2 có cấu hình `application.sync.requireOverridePrivilegeForRevisionSync: "true"` để yêu cầu override khi truyền revision cho sync; mặc định của cờ này là false theo tài liệu hiện tại.
+Argo CD provides an `override` privilege to allow syncing different contents/revisions under supported mechanisms. As of v3.2, `application.sync.requireOverridePrivilegeForRevisionSync: "true"` can require override when passing a revision to sync; this flag defaults to false per current documentation.
 
-Vì vậy, không cấp `override` chưa tự bảo đảm một danh tính có `sync` chỉ dùng được đầu branch đã merge trên mọi cài đặt. Nền tảng cần kiểm tra phiên bản/cờ/policy hiệu lực và thiết kế cách chọn snapshot được phép. Xem [RBAC Configuration: override action](https://argo-cd.readthedocs.io/en/stable/operator-manual/rbac/#the-override-action).
+Therefore, withholding `override` does not automatically guarantee that an identity with `sync` can only sync the merged branch head on every installation. Platforms must check their version, flags, and effective policies, and design how allowed snapshots are selected. See [RBAC Configuration: override action](https://argo-cd.readthedocs.io/en/stable/operator-manual/rbac/#the-override-action).
 
-Không cấp override rộng chỉ để pipeline vượt một lỗi permission. Với mục tiêu chỉ cho Git đã được chấp nhận quyết định triển khai, luồng không cấp API sync cho job đề xuất thường dễ kiểm soát hơn.
+Do not grant broad override just to get a pipeline past a permission error. When the goal is to let approved Git state govern deployments, a flow that withholds API sync from proposal jobs is usually easier to control.
 
-### 12.2. Xác thực không phải là phân quyền
+### 12.2. Authentication Is Not Authorization
 
-Có thể dùng project role token hoặc phương án OIDC/token exchange phù hợp với hệ thống đã cấu hình. Token phải có issuer/audience/claim mapping và policy đúng; không mặc định mọi OIDC token từ CI đều được Argo CD chấp nhận hoặc có cùng quyền.
+You can use project role tokens or an OIDC/token-exchange approach compatible with your configured system. Tokens must have proper issuer/audience/claim mappings and policies; do not assume every OIDC token from CI is accepted by Argo CD or receives the same permissions.
 
-Tài liệu Argo CD mô tả các phương án headless tại [CI/CD Pipeline Authentication](https://argo-cd.readthedocs.io/en/stable/operator-manual/user-management/#cicd-pipeline-authentication). Chọn cơ chế có thời hạn, thu hồi và audit phù hợp; không tự thay nó bằng token admin lưu lâu dài.
+Argo CD documents headless options in [CI/CD Pipeline Authentication](https://argo-cd.readthedocs.io/en/stable/operator-manual/user-management/#cicd-pipeline-authentication). Choose a mechanism with appropriate expiration, revocation, and auditing; do not substitute a long-lived admin token.
 
-`argocd --core` dùng Kubernetes credential/in-cluster identity trực tiếp thay cho luồng API auth thông thường. Đây không phải cách “bỏ token Argo CD mà vẫn giữ nguyên ranh giới” nếu nó đòi cấp kubeconfig cho job. Với mục tiêu của bài, tránh chuyển quyền mạnh từ một dạng credential sang dạng khác mà không giảm phạm vi.
+`argocd --core` uses Kubernetes credentials/in-cluster identity directly instead of the normal API auth flow. This is not a way to "skip the Argo CD token while keeping the same boundary" if it requires giving the job a kubeconfig. For this lesson's goal, avoid shifting broad privileges from one credential form to another without shrinking scope.
 
-## 13. Quy tắc cho pipeline và runner dùng thật
+## 13. Rules for Production Pipelines and Runners
 
-### 13.1. Tách job theo mức tin cậy
+### 13.1. Separate Jobs by Trust Level
 
-Một cấu trúc có thể là:
+A workable structure:
 
 ```text
-PR không tin cậy:
-  kiểm tra source/config với quyền tối thiểu, không có write/deploy credential
+Untrusted PR:
+  check source/config with least privilege, no write/deploy credentials
 
-Build từ nguồn được tin cậy:
-  kiểm thử + build + publish đúng registry phạm vi cần thiết
+Build from trusted source:
+  test + build + publish to strictly scoped registry
 
-Đề xuất cấu hình:
-  nhận artifact hợp lệ + tạo PR trong config repo được phép
+Config proposal:
+  receive valid artifact + open PR in allowed config repo
 
-Chấp nhận thay đổi:
-  review/checks/merge theo chính sách môi trường
+Change approval:
+  review/checks/merge per environment policy
 
-Đối soát:
-  Argo CD thực thi, hoặc job sync riêng có quyền hẹp nếu cần
+Reconciliation:
+  Argo CD executes, or dedicated narrowly scoped sync job if needed
 
-Quan sát:
-  nhận kết quả/audit hoặc gọi get qua danh tính chỉ đọc đã giới hạn
+Observation:
+  receive results/audit or call get via restricted read-only identity
 ```
 
-Không cho workflow từ PR tùy ý sửa chính logic job rồi chạy với credential ghi production. Cần bảo vệ workflow/pipeline, reusable actions, script được thực thi và nguồn dependency của job theo mức quyền mà job nhận.
+Do not allow workflows from arbitrary PRs to alter job logic and then run with production write credentials. Protect workflows/pipelines, reusable actions, executed scripts, and job dependency sources according to the privilege level the job receives.
 
-### 13.2. Vòng đời credential
+### 13.2. Credential Lifecycle
 
-Đối với mỗi credential, ghi rõ chủ sở hữu, nơi lưu, đối tượng được sử dụng, phạm vi, thời hạn, cách đổi/thu hồi và bằng chứng kiểm tra sau đổi. Xóa quyền của một người trong Git chưa chắc tự thu hồi mọi deploy key/token dịch vụ từng được tạo.
+For every credential, document its owner, storage location, consumer, scope, expiration, rotation/revocation method, and post-rotation verification evidence. Removing a person's Git access may not revoke service deploy keys or tokens they previously created.
 
-Ưu tiên cơ chế cấp credential có thời hạn theo khả năng nền tảng, nhưng vẫn giới hạn quyền. Token sống ngắn có quyền quản trị tổ chức vẫn có phạm vi lớn trong thời gian còn hiệu lực.
+Prefer short-lived credential issuance where the platform supports it, while still constraining permissions. A short-lived token with org-admin privileges still has massive reach while valid.
 
-Không lưu secret trong Git, Docker build layer, cache job hoặc artifact log. Masking log là lớp hỗ trợ, không bảo đảm mọi hình thức biểu diễn của secret đều được che. Truyền credential bằng cơ chế của CI và tránh đặt giá trị trong tham số command line/URL khi có phương án phù hợp.
+Never store secrets in Git, Docker build layers, job caches, or artifact logs. Log masking is a supporting control and does not guarantee every representation of a secret will be redacted. Pass credentials via CI mechanisms and avoid putting values in CLI arguments or URLs whenever suitable alternatives exist.
 
-### 13.3. Tính lặp lại và phạm vi thay đổi
+### 13.3. Idempotency and Change Scope
 
-Bot cần xử lý no-op, PR trùng, conflict, branch tiến lên và build hoàn tất ngược thứ tự. Những vấn đề đó không nên được “sửa” bằng cấp thêm quyền force-push/bypass review.
+The bot must handle no-ops, duplicate PRs, conflicts, advancing branches, and out-of-order build completions. None of these should be "fixed" by granting force-push or review-bypass privileges.
 
-Giữ diff có phạm vi rõ: một app/môi trường, đúng trường image hoặc dữ liệu phát hành được phép. Nếu chính sách chỉ cho một loại thay đổi, kiểm tra manifest cuối và deny thay đổi control/permission ngoài giao kèo. Bảo vệ cả chỗ thực thi policy, không để tác giả PR tự sửa kiểm tra rồi tự thông qua.
+Keep diffs clearly scoped: one app/environment, and only allowed image fields or release metadata. If policy permits only one change type, validate the final manifest and deny control/permission modifications outside the contract. Protect where the policy runs so PR authors cannot modify the check and approve themselves.
 
-## 14. Kiểm tra ranh giới bằng hành động phù hợp
+## 14. Verifying Boundaries with Appropriate Actions
 
-| Mục tiêu | Cách kiểm tra phù hợp | Không nên dùng làm bằng chứng duy nhất |
+| Goal | Appropriate Verification Method | Should Not Be Used as Sole Evidence |
 | --- | --- | --- |
-| Bot không ghi control repo | Permission/install scope trên Git server và audit | Script hiện tại chưa có lệnh push control |
-| Bot không bypass main | Branch/ruleset, quyền actor và danh sách bypass | File CODEOWNERS tồn tại |
-| CI không có cluster credential | Cấu hình runner, secret mount, cloud identity và binding | Biến KUBECONFIG trống |
-| Observer chỉ đọc đúng app | Policy hiệu lực và `argocd account can-i` với danh tính observer | Token đặt tên `readonly` |
-| Controller không cần quyền quá rộng | Kubernetes RBAC/admission và phạm vi app/project thực tế | Chỉ có một namespace trong source manifest |
-| Thay đổi được deploy đúng | Git merge commit + Argo CD revision/operation + live resource | PR merged hoặc một trạng thái Synced cũ |
+| Bot cannot write control repo | Git server permissions/installation scope and audits | Current script lacks a control-push command |
+| Bot cannot bypass main | Branch/ruleset rules, actor permissions, and bypass list | Existence of a CODEOWNERS file |
+| CI lacks cluster credentials | Runner config, secret mounts, cloud identities, and bindings | Empty `KUBECONFIG` variable |
+| Observer only reads target app | Effective policies and `argocd account can-i` as observer identity | Token named `readonly` |
+| Controller needs no overly broad rights | Kubernetes RBAC/admission and actual app/project scopes | Only one namespace in source manifest |
+| Change deployed accurately | Git merge commit + Argo CD revision/operation + live resource | PR merged or a stale Synced status |
 
-Nếu cần kiểm tra Kubernetes RBAC, quản trị viên có thể dùng cơ chế `kubectl auth can-i`/review quyền với danh tính và quyền impersonation được phép, thay vì thử tạo ClusterRoleBinding để xem có bị chặn không. Không cấp impersonation rộng cho CI chỉ để nó tự kiểm tra quyền.
+To verify Kubernetes RBAC, an administrator can use `kubectl auth can-i` or permission reviews with authorized identities/impersonation rather than attempting to create a ClusterRoleBinding to see if it gets blocked. Never grant broad impersonation to CI just so it can test its own permissions.
 
-Không thử mutation ngoài phạm vi được cho phép để chứng minh một giới hạn. Audit cấu hình và các truy vấn quyền hiệu lực thường đủ để phát hiện quyền dư thừa mà không làm thay đổi tài nguyên.
+Do not attempt out-of-scope mutations just to prove a boundary holds. Configuration audits and effective permission queries are normally sufficient to spot excess privileges without altering resources.
 
-## 15. Xử lý lỗi đúng lớp quyền
+## 15. Handling Errors at the Right Permission Layer
 
-| Lỗi | Lớp cần kiểm tra | Hướng xử lý |
+| Error | Layer to Check | Resolution |
 | --- | --- | --- |
-| CI clone được nhưng push branch bị từ chối | Git permission/branch policy | Cấp đúng quyền đề xuất nếu thiếu, giữ review policy |
-| Push được nhưng không tạo được PR | Git API permission/installation scope | Bổ sung đúng quyền PR theo giao kèo |
-| CI cố ghi control repo bị từ chối | Ranh giới repository | Có thể đúng thiết kế; chuyển thay đổi control tới nhóm sở hữu |
-| Merge rồi Argo CD không fetch được | Read credential Git của Argo CD, URL/CA/network | Sửa đường đọc, không cấp write token CI cho Argo CD để thử |
-| Argo CD báo destination/kind không được phép | AppProject | Kiểm tra ý định triển khai, chỉ thay policy có review nếu cần |
-| Sync bị Kubernetes Forbidden | Credential/RBAC của controller tại cluster đích | Sửa đúng quyền controller cần, không đưa cluster-admin vào CI |
-| Observer đọc được nhiều app hơn dự kiến | Global/default role hoặc group mapping | Thu hẹp nguồn cấp quyền dư thừa và kiểm tra lại |
-| Job sync không chọn được revision | Cờ yêu cầu override/policy/version | Kiểm tra thiết kế snapshot, không cấp override rộng theo phản xạ |
-| PR chưa merge mà live đã đổi | Nguồn/revision/operation và actor có bypass | Điều tra chuỗi thực thi thay vì suy chỉ từ log bot |
-| Thu hồi Git credential mà deploy vẫn tiếp tục | Argo CD có desired state/credential đọc riêng | Kiểm tra nguồn và operation; thu hồi write credential không hoàn tác mọi thay đổi trước đó |
+| CI can clone but branch push is denied | Git permissions / branch policy | Grant needed proposal permission while keeping review policy |
+| Push succeeds but PR creation fails | Git API permissions / installation scope | Add required PR permissions per contract |
+| CI attempt to write control repo is denied | Repository boundary | Likely working as designed; route control changes to owning team |
+| Merged, but Argo CD cannot fetch | Argo CD Git read credentials, URL/CA/network | Fix read path; do not give CI write tokens to Argo CD to test |
+| Argo CD reports destination/kind forbidden | AppProject | Verify deployment intent; update policy via review only if needed |
+| Sync fails with Kubernetes Forbidden | Controller credentials/RBAC on target cluster | Fix exact controller rights needed; do not put cluster-admin in CI |
+| Observer can read more apps than expected | Global/default role or group mapping | Narrow the source of excess permissions and re-check |
+| Sync job cannot select revision | Override requirement flag / policy / version | Check snapshot design; do not reflexively grant broad override |
+| Live changed before PR merged | Source/revision/operation and actors with bypass | Investigate execution chain rather than inferring solely from bot logs |
+| Git credentials revoked yet deploys continue | Argo CD retains desired state / separate read creds | Check source and operations; revoking write creds does not undo past changes |
 
-Khi một credential bị lộ, thu hồi nó trong đúng hệ thống phát hành credential, đánh giá thay đổi Git/Argo CD/Kubernetes đã xảy ra và phục hồi qua nguồn được quản trị. Không chỉ thay tên biến secret rồi coi credential cũ không còn hiệu lực.
+When a credential leaks, revoke it in the issuing system, audit Git/Argo CD/Kubernetes changes that occurred, and recover via a managed source. Do not merely rename a secret variable and assume the old credential is invalidated.
 
-## 16. Hoàn thành và dọn lab
+## 16. Lab Completion and Cleanup
 
-Lab đạt mục tiêu khi bot có thể tạo PR workload, live vẫn v1 trước merge và Argo CD chuyển ConfigMap sang v2 sau merge mà job đề xuất không dùng API deploy. Đồng thời phải có bằng chứng permission/runner thực tế, không chỉ quan sát script.
+The lab succeeds when the bot can open a workload PR, live remains v1 before merge, and Argo CD transitions the ConfigMap to v2 after merge without the proposal job calling a deploy API. You must also have actual runner/permission evidence, not merely script inspection.
 
-Bạn cần giải thích được quyền Git vẫn có ảnh hưởng gián tiếp, vì sao control repo được bảo vệ riêng, AppProject/RBAC giới hạn phần nào và khi nào mới cần một danh tính Argo CD observer/sync riêng.
+You should be able to explain why Git access still holds indirect impact, why the control repo is separately protected, what AppProject/RBAC constrain, and when a separate Argo CD observer or sync identity is warranted.
 
-Nếu dọn, kiểm tra nguồn đang sở hữu Application và ngăn vòng tạo lại qua nguồn đó. Chọn rõ giữ hay xóa ConfigMap, đọc finalizer/hành vi cascade và chỉ dọn tài nguyên lab đã xác nhận ownership. Thu hồi credential/role lab không còn dùng trong đúng hệ thống quản lý, nhưng không xóa credential/controller dùng chung. Project chỉ được bỏ sau khi không còn Application sử dụng.
+When cleaning up, check which source owns the Application and prevent recreation loops from that source. Explicitly decide whether to keep or delete the ConfigMap, inspect finalizers/cascade behavior, and clean up only lab resources with confirmed ownership. Revoke unused lab credentials/roles in their management system, without deleting shared credentials or controllers. Remove the Project only after no Applications reference it.

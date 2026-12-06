@@ -1,51 +1,51 @@
-# IMDS và tùy chọn được hỗ trợ theo phiên bản client
+# IMDS and Options Supported by Client Version
 
-Khi ứng dụng Java chạy trên EC2, Azure VM hoặc Google Compute Engine, **Instance Metadata Service (IMDS)** cung cấp thông tin về workload và trong một số trường hợp cung cấp bằng chứng danh tính hoặc credential ngắn hạn. Spring Vault có thể sử dụng các thông tin này để thực hiện đăng nhập HashiCorp Vault, nhận **Vault token**, rồi truy cập KV secrets, Transit encryption hay PKI trong phạm vi policy của Vault.
+When a Java application runs on EC2, an Azure VM, or Google Compute Engine, the **Instance Metadata Service (IMDS)** supplies information about the workload and, in some cases, identity proofs or short-lived credentials. Spring Vault can use this information to log in to HashiCorp Vault, receive a **Vault token**, and then access KV secrets, Transit encryption, or PKI within Vault policy limits.
 
-Điểm dễ sai là xem tất cả IMDS như nhau hoặc cấu hình một thuộc tính mà **phiên bản Spring Vault/Spring Cloud Vault đang sử dụng chưa hỗ trợ**. Ví dụ, AWS IMDSv2 yêu cầu lấy metadata session token trước khi đọc EC2 identity document; trong khi đó AWS-IAM dùng yêu cầu STS có chữ ký, Azure MSI lấy thông tin VM và identity token, còn GCP-GCE dựa vào identity JWT từ metadata server. Bài học thuộc chương **Xác thực cloud** này trình bày luồng hoạt động, giới hạn theo phiên bản client, cách cấu hình và kiểm thử.
+A common mistake is treating all IMDS implementations as identical or configuring a property that **the Spring Vault/Spring Cloud Vault version in use does not yet support**. For example, AWS IMDSv2 requires obtaining a metadata session token before reading the EC2 identity document; meanwhile, AWS-IAM uses a signed STS request, Azure MSI retrieves VM info and an identity token, and GCP-GCE relies on an identity JWT from the metadata server. This lesson in the **Cloud Authentication** chapter covers the flow, client-version constraints, configuration, and testing.
 
-## 1. Phân biệt IMDS, danh tính cloud và Vault token
+## 1. Distinguishing IMDS, Cloud Identity, and Vault Token
 
-Ba loại thông tin sau có vai trò khác nhau:
+These three items play different roles:
 
-| Thành phần | Được cấp bởi | Dùng để làm gì | Có thay thế được nhau không? |
+| Component | Issued By | Used For | Are They Interchangeable? |
 | --- | --- | --- | --- |
-| Metadata / bằng chứng danh tính instance | Dịch vụ metadata của nền tảng cloud | Chứng minh workload đang chạy trên instance hoặc VM cụ thể | Không phải Vault token |
-| **AWS IMDSv2 session token** | IMDS chạy trên EC2 | Cho phép client gọi HTTP GET vào metadata server EC2 khi phiên làm việc còn hạn | Không dùng làm credential để gọi Vault |
-| **Vault client token** | Vault sau khi xác thực cloud thành công | Gửi trong `X-Vault-Token` để dùng KV, Transit, PKI... theo ACL policy | Không phải IMDS token, IAM access key hay Azure/GCP identity token |
+| Instance metadata / identity proof | Cloud platform's metadata service | Proves the workload runs on a specific instance or VM | Not a Vault token |
+| **AWS IMDSv2 session token** | IMDS running on EC2 | Allows the client to issue HTTP GET calls to the EC2 metadata server while the session is valid | Not used as a credential to call Vault |
+| **Vault client token** | Vault after successful cloud authentication | Sent in `X-Vault-Token` to use KV, Transit, PKI, etc. per ACL policy | Not an IMDS token, IAM access key, or Azure/GCP identity token |
 
-Luồng tổng quát:
+General flow:
 
 ```mermaid
 sequenceDiagram
     participant App as Java / Spring Vault
     participant Meta as Cloud metadata / identity API
     participant Vault as HashiCorp Vault
-    App->>Meta: Lấy bằng chứng danh tính workload
+    App->>Meta: Obtain workload identity proof
     Meta-->>App: Instance identity / cloud credential / JWT
     App->>Vault: POST /v1/auth/<mount>/login
-    Vault->>Vault: Xác minh cloud identity và role binding
+    Vault->>Vault: Verify cloud identity and role binding
     Vault-->>App: Vault client token + TTL/policies
-    App->>Vault: Dùng Vault token để gọi KV/Transit/PKI
-    Vault-->>App: Dữ liệu được ACL cho phép
+    App->>Vault: Use Vault token to call KV/Transit/PKI
+    Vault-->>App: Data permitted by ACL
 ```
 
-Ở AWS-IAM, client không nhất thiết lấy một identity document; nó ký yêu cầu `STS GetCallerIdentity` bằng AWS credentials rồi gửi dữ liệu yêu cầu đã ký cho Vault. Việc **AWS SDK lấy credentials từ IMDS** chỉ là một trong các nguồn có thể được dùng, tùy workload và credential provider.
+In AWS-IAM, the client does not necessarily fetch an identity document; it signs an `STS GetCallerIdentity` request using AWS credentials and sends the signed request data to Vault. Having the **AWS SDK fetch credentials from IMDS** is only one of several possible sources depending on the workload and credential provider.
 
-IMDS là dịch vụ nằm ở môi trường runtime của cloud. Gọi trực tiếp địa chỉ link-local từ máy phát triển hoặc container không nằm trên EC2/Azure VM có thể thất bại là hành vi bình thường, không nhất thiết Vault bị lỗi.
+IMDS is a service located in the cloud runtime environment. Calling the link-local address directly from a developer machine or a container not running on EC2/Azure VM is expected to fail and does not mean Vault is broken.
 
-## 2. AWS IMDSv1 và IMDSv2: khác nhau ở giao thức
+## 2. AWS IMDSv1 and IMDSv2: Differences in Protocol
 
-Đối với EC2, địa chỉ metadata IPv4 thường là `http://169.254.169.254` (có thể dùng endpoint IPv6 khi instance và mạng hỗ trợ). Hai phiên bản khác nhau ở cách truy cập:
+On EC2, the IPv4 metadata address is typically `http://169.254.169.254` (an IPv6 endpoint can be used when the instance and network support it). The two versions differ in how they are accessed:
 
-| Thuộc tính | IMDSv1 | IMDSv2 |
+| Attribute | IMDSv1 | IMDSv2 |
 | --- | --- | --- |
-| Khởi tạo phiên | Không có | `PUT /latest/api/token` với TTL |
-| Đọc metadata | `GET` trực tiếp | `GET` kèm header `X-aws-ec2-metadata-token` |
-| Khi instance đặt `HttpTokens=required` | Bị từ chối | Hoạt động khi có token hợp lệ |
-| Khuyến nghị triển khai mới | Tránh phụ thuộc | Chọn IMDSv2 và yêu cầu token trên EC2 |
+| Session initialization | None | `PUT /latest/api/token` with TTL |
+| Reading metadata | Direct `GET` | `GET` with `X-aws-ec2-metadata-token` header |
+| When instance sets `HttpTokens=required` | Rejected | Works with a valid token |
+| Recommendation for new deployments | Avoid relying on it | Choose IMDSv2 and require tokens on EC2 |
 
-Ví dụ giao thức IMDSv2 trên EC2 (minh họa giao tiếp, **không chạy trên máy ngoài EC2**):
+IMDSv2 protocol example on EC2 (illustrating the exchange; **does not run outside EC2**):
 
 ```http
 PUT /latest/api/token HTTP/1.1
@@ -67,31 +67,31 @@ HTTP/1.1 200 OK
 <PKCS7_SIGNED_EC2_IDENTITY_DOCUMENT>
 ```
 
-Các chuỗi nằm trong dấu `<...>` chỉ là placeholder. Trong ứng dụng thật, Spring Vault thực hiện việc truy cập metadata theo lựa chọn cấu hình; không nên tự gọi các URL bằng mã ứng dụng nếu thư viện đã hỗ trợ.
+Strings inside `<...>` are placeholders only. In real applications, Spring Vault accesses metadata according to its configuration; avoid calling these URLs manually in application code when the library already supports them.
 
-TTL của IMDSv2 token nằm trong phạm vi **1 giây đến 6 giờ**, độc lập với TTL của Vault login token. Khi hết hạn, client phải lấy IMDS token mới. Nếu EC2 bắt buộc IMDSv2 mà client chỉ thực hiện GET kiểu IMDSv1, request metadata thường trả `401 Unauthorized`; nguyên nhân nằm ở **bước đọc metadata**, chưa phải Vault policy.
+The IMDSv2 token TTL ranges from **1 second to 6 hours**, independent of the Vault login token TTL. Upon expiration, the client must request a new IMDS token. If EC2 enforces IMDSv2 while the client performs only an IMDSv1-style GET, metadata requests typically return `401 Unauthorized`; the cause lies in **the metadata retrieval step**, not in a Vault policy.
 
-Khi triển khai ứng dụng trong container trên EC2, cần xét thêm network namespace, firewall, proxy và **metadata response hop limit**. Thay đổi hop limit chỉ khi topo mạng yêu cầu và phải duy trì quyền truy cập metadata theo nguyên tắc tối thiểu.
+When deploying applications inside containers on EC2, also check network namespaces, firewalls, proxies, and the **metadata response hop limit**. Adjust the hop limit only when required by network topology and preserve least-privilege metadata access.
 
-## 3. Spring Vault hỗ trợ IMDSv2 từ phiên bản nào?
+## 3. Which Spring Vault Version Supports IMDSv2?
 
-**Spring Vault 3.2 trở lên** cung cấp tùy chọn AWS-EC2 authentication cho cả IMDSv1 và IMDSv2, thông qua `AwsEc2AuthenticationOptions`. Với bản cũ hơn 3.2, không được mặc định rằng lớp `AwsEc2Authentication` đã biết lấy IMDSv2 session token.
+**Spring Vault 3.2 and later** provide AWS-EC2 authentication options for both IMDSv1 and IMDSv2 via `AwsEc2AuthenticationOptions`. On versions earlier than 3.2, do not assume `AwsEc2Authentication` knows how to obtain an IMDSv2 session token.
 
-Các API quan trọng:
+Key APIs:
 
-| API/tùy chọn | Spring Vault trước 3.2 | Spring Vault 3.2.x | Spring Vault 4.0.x | Spring Vault 4.1.x |
+| API / Option | Spring Vault pre-3.2 | Spring Vault 3.2.x | Spring Vault 4.0.x | Spring Vault 4.1.x |
 | --- | --- | --- | --- | --- |
-| `AwsEc2Authentication` cho EC2 signed identity | Có | Có | Có | Có |
-| `AwsEc2AuthenticationOptions.builder().version(V2)` | Chưa có | Có | Có | Có |
-| `metadataTokenTtl(Duration)` | Chưa có | Có | Có | Có |
-| `metadataTokenRequestUri(URI)` | Chưa có | Có | Có | Có |
-| Constructor qua `RestOperations` | Có | Có | Có (tương thích) | Có nhưng deprecated |
-| Constructor qua `RestClient` | Chưa có | Chưa có | Có | Có |
-| Constructor nhận `VaultClient` cho AWS-EC2 | Chưa có | Chưa có | Không dùng theo API 4.0 | Có từ 4.1 |
+| `AwsEc2Authentication` for EC2 signed identity | Yes | Yes | Yes | Yes |
+| `AwsEc2AuthenticationOptions.builder().version(V2)` | No | Yes | Yes | Yes |
+| `metadataTokenTtl(Duration)` | No | Yes | Yes | Yes |
+| `metadataTokenRequestUri(URI)` | No | Yes | Yes | Yes |
+| Constructor taking `RestOperations` | Yes | Yes | Yes (compatibility) | Present but deprecated |
+| Constructor taking `RestClient` | No | No | Yes | Yes |
+| Constructor taking `VaultClient` for AWS-EC2 | No | No | Not in 4.0 API | Available from 4.1 |
 
-`InstanceMetadataServiceVersion` có hai giá trị `V1` và `V2`; phiên bản IMDS ở đây không liên quan tới **KV secrets engine v1/v2**. Để tránh hành vi thay đổi theo mặc định của thư viện/BOM, **cấu hình rõ `V2`** khi môi trường EC2 yêu cầu IMDSv2. Tên chính xác của lớp, builder method và constructor nên được đối chiếu với JavaDoc của **phiên bản dependency đã resolve**, vì nhiều ví dụ trực tuyến thuộc nhánh 3.x trong khi ứng dụng đang chạy nhánh 4.x.
+`InstanceMetadataServiceVersion` has two values, `V1` and `V2`; IMDS versions here are unrelated to **KV secrets engine v1/v2**. To avoid behavior shifts across library/BOM defaults, **explicitly configure `V2`** when the EC2 environment requires IMDSv2. Exact class names, builder methods, and constructors should be verified against the Javadoc of the **resolved dependency version**, as many online examples target 3.x while applications may run 4.x.
 
-Ví dụ cấu hình tùy chọn với Spring Vault **3.2+**:
+Example options configuration with Spring Vault **3.2+**:
 
 ```java
 import java.time.Duration;
@@ -99,118 +99,118 @@ import org.springframework.vault.authentication.AwsEc2AuthenticationOptions;
 import org.springframework.vault.authentication.AwsEc2AuthenticationOptions.InstanceMetadataServiceVersion;
 
 AwsEc2AuthenticationOptions options = AwsEc2AuthenticationOptions.builder()
-        .path("aws-ec2")              // Phải khớp với auth mount trong Vault
-        .role("orders-ec2")           // Role đã được bind với EC2 identity
+        .path("aws-ec2")              // Must match the auth mount in Vault
+        .role("orders-ec2")           // Role bound to EC2 identity
         .version(InstanceMetadataServiceVersion.V2)
         .metadataTokenTtl(Duration.ofMinutes(2))
         .build();
 ```
 
-Ví dụ khởi tạo client tùy nhánh API (các đối tượng `vaultRestOperations`, `vaultClient` đã được tạo trong cấu hình kết nối Vault):
+Example client initialization by API branch (`vaultRestOperations` and `vaultClient` are already created in your Vault connection configuration):
 
 ```java
-// Spring Vault 3.2.x: dùng RestOperations.
+// Spring Vault 3.2.x: uses RestOperations.
 ClientAuthentication auth32 = new AwsEc2Authentication(
         options, vaultRestOperations, new RestTemplate());
 
-// Spring Vault 4.1.x: dùng VaultClient + RestClient cho IMDS.
+// Spring Vault 4.1.x: uses VaultClient + RestClient for IMDS.
 ClientAuthentication auth41 = new AwsEc2Authentication(
         options, vaultClient, RestClient.create());
 ```
 
-Hai đoạn khởi tạo trên minh họa **hai cách tương ứng hai nhánh phiên bản**, không đặt đồng thời trong cùng một source file với hai phiên bản thư viện. Với 4.0.x, đối chiếu constructor nhận `RestClient` cho cả Vault và metadata. `vaultRestOperations` phải trỏ tới base URL của Vault; HTTP client dùng cho metadata gửi request tới địa chỉ IMDS, không dùng lại token interceptor của Vault. Cấu hình timeout hữu hạn cho metadata request, đặc biệt ở các môi trường có thể không truy cập được `169.254.169.254`.
+The two snippets above illustrate **two approaches for two version branches**; do not place both together in the same source file against two library versions. For 4.0.x, check the constructor taking `RestClient` for both Vault and metadata. `vaultRestOperations` must point to Vault's base URL; the HTTP client used for metadata sends requests to the IMDS address and must not reuse Vault's token interceptor. Configure finite timeouts for metadata requests, especially in environments where `169.254.169.254` may be unreachable.
 
-**Lưu ý Spring Cloud Vault:** `spring.cloud.vault.authentication: AWS_EC2` là cấu hình chọn phương thức xác thực cấp Spring Cloud Vault. Các property phổ biến như `aws-ec2.role`, `aws-ec2.aws-ec2-path`, `aws-ec2.identity-document`, `aws-ec2.nonce` **không đồng nghĩa** với builder API `version(V2)`. Không tự tạo property `spring.cloud.vault.aws-ec2.imds-version` rồi giả định mọi nhánh Spring Cloud Vault đều bind nó. Nếu phiên bản Spring Cloud Vault không công bố tùy chọn này, cần dùng cơ chế custom `ClientAuthentication`/cấu hình được phiên bản hỗ trợ hoặc nâng cấp phụ thuộc phù hợp.
+**Spring Cloud Vault note:** `spring.cloud.vault.authentication: AWS_EC2` selects the authentication method at the Spring Cloud Vault level. Common properties like `aws-ec2.role`, `aws-ec2.aws-ec2-path`, `aws-ec2.identity-document`, and `aws-ec2.nonce` **are not equivalent** to the `version(V2)` builder API. Do not invent a property like `spring.cloud.vault.aws-ec2.imds-version` and assume every Spring Cloud Vault branch binds it. If your Spring Cloud Vault version does not expose this option, register a custom `ClientAuthentication` bean / version-supported config or upgrade the dependency appropriately.
 
-## 4. Chọn AWS-EC2 hay AWS-IAM?
+## 4. Choosing AWS-EC2 or AWS-IAM?
 
-Cả hai đều đăng nhập được Vault bằng danh tính AWS nhưng **bằng chứng gửi tới Vault khác nhau**.
+Both log in to Vault using an AWS identity, yet **the proof sent to Vault differs**.
 
-| Vấn đề | AWS-EC2 auth | AWS-IAM auth |
+| Aspect | AWS-EC2 Auth | AWS-IAM Auth |
 | --- | --- | --- |
-| Đối tượng xác thực | EC2 instance identity document (PKCS#7) và nonce | IAM principal qua yêu cầu `STS GetCallerIdentity` có SigV4 signature |
-| Phụ thuộc IMDS | Trực tiếp đọc EC2 identity metadata | Gián tiếp nếu credential provider lấy credentials từ EC2 instance profile |
-| Nơi dùng điển hình | EC2 có auth role gắn với instance/AMI | EC2 instance profile, ECS task role, Lambda execution role hoặc credential provider phù hợp |
+| Authenticated subject | EC2 instance identity document (PKCS#7) and nonce | IAM principal via a SigV4-signed `STS GetCallerIdentity` request |
+| IMDS dependency | Directly reads EC2 identity metadata | Indirectly if the credential provider fetches credentials from an EC2 instance profile |
+| Typical environments | EC2 with auth roles bound to instance/AMI attributes | EC2 instance profiles, ECS task roles, Lambda execution roles, or matching credential providers |
 | Spring Vault API | `AwsEc2Authentication`, `AwsEc2AuthenticationOptions` | `AwsIamAuthentication`, `AwsIamAuthenticationOptions` |
-| Việc phải cấu hình ở Vault | Mount AWS EC2 auth và role binding đúng | Mount AWS IAM auth và role binding đúng ARN/principal |
+| Vault-side setup | Mount AWS EC2 auth and proper role bindings | Mount AWS IAM auth and proper ARN/principal bindings |
 
-Trên **ECS và Lambda**, không nên mặc định có EC2 identity document để dùng `AwsEc2Authentication`. Với `AwsIamAuthentication`, SDK có thể lấy temporary credentials từ ECS task endpoint, runtime môi trường hoặc các nguồn khác. Trên EC2, credential provider có thể truy cập IMDS để lấy IAM role credentials; khi đó chính **AWS SDK và phiên bản SDK** quyết định cách nói chuyện với IMDS.
+On **ECS and Lambda**, do not assume an EC2 identity document exists for `AwsEc2Authentication`. With `AwsIamAuthentication`, the SDK can obtain temporary credentials from the ECS task endpoint, runtime environment, or other sources. On EC2, the credential provider can contact IMDS to fetch IAM role credentials; in that case, the **AWS SDK and its version** govern how it communicates with IMDS.
 
-Trường hợp dùng AWS-IAM, cần kiểm tra cả dependency AWS SDK tương thích với Spring Vault/Spring Cloud Vault đang dùng. Các tài liệu Spring Vault 3.x/4.1 minh họa AWS SDK v1 (`com.amazonaws:aws-java-sdk-core`), trong khi một số nhánh Spring Cloud Vault mới dùng AWS SDK v2 (`software.amazon.awssdk:auth`). Cấu hình một class như `InstanceProfileCredentialsProvider` từ ví dụ cũ mà không có đúng SDK trên classpath sẽ gây lỗi biên dịch hoặc runtime.
+When using AWS-IAM, also verify the AWS SDK dependency compatibility with your Spring Vault/Spring Cloud Vault version. Older Spring Vault 3.x/4.1 docs illustrated AWS SDK v1 (`com.amazonaws:aws-java-sdk-core`), while newer Spring Cloud Vault / Spring Vault branches use AWS SDK v2 (`software.amazon.awssdk:auth`). Configuring a class like `InstanceProfileCredentialsProvider` from an old example without the matching SDK on the classpath causes compile or runtime errors.
 
-Ngoài ra, IAM role của AWS **không tự động trở thành Vault policy**. Vault server phải có auth role tương ứng, ràng buộc đúng principal và gán policy tối thiểu để `VaultTemplate` truy cập được đường dẫn bí mật cần thiết.
+Furthermore, an AWS IAM role **does not automatically become a Vault policy**. The Vault server must have a matching auth role, bind the right principal, and attach least-privilege policies so `VaultTemplate` can reach the required secret paths.
 
-## 5. IMDS ở Azure và GCP: cùng ý tưởng, khác giao thức
+## 5. IMDS on Azure and GCP: Same Idea, Different Protocols
 
-| Nền tảng | Phương thức Spring Vault | Dữ liệu lấy từ môi trường | Điểm cần lưu ý |
+| Platform | Spring Vault Method | Data Fetched from Environment | Key Notes |
 | --- | --- | --- | --- |
-| Azure VM/Managed Identity | `AzureMsiAuthentication`, `AzureMsiAuthenticationOptions` | Thông tin VM và managed identity OAuth2 token từ Azure Instance Metadata Service | Role/identity trong Vault phải khớp, endpoint và request header theo hợp đồng Azure |
-| Google Compute Engine | `GcpComputeAuthentication`, `GcpComputeAuthenticationOptions` | Identity JWT ký cho service account qua GCE metadata server | Token có audience và identity ràng buộc theo role của Vault |
-| GCP IAM | `GcpIamCredentialsAuthentication`, `GcpIamCredentialsAuthenticationOptions` | Credential cho phép gọi IAM Credentials `signJwt` API | Cần quyền ký JWT và dependency Google Cloud thích hợp; luồng không bắt buộc bắt đầu bằng GCE IMDS |
-| Kubernetes | `KubernetesAuthentication` | ServiceAccount JWT được mount trong pod | Đây là Kubernetes auth, không đồng nghĩa cloud IMDS |
+| Azure VM / Managed Identity | `AzureMsiAuthentication`, `AzureMsiAuthenticationOptions` | VM metadata and managed identity OAuth2 token from Azure Instance Metadata Service | Vault role/identity must match; endpoint and request headers follow Azure's contract |
+| Google Compute Engine | `GcpComputeAuthentication`, `GcpComputeAuthenticationOptions` | Signed identity JWT for the service account from the GCE metadata server | Token carries audience and identity bound per Vault role |
+| GCP IAM | `GcpIamCredentialsAuthentication`, `GcpIamCredentialsAuthenticationOptions` | Credentials authorized to call the IAM Credentials `signJwt` API | Requires JWT signing permission and appropriate Google Cloud dependencies; flow need not start from GCE IMDS |
+| Kubernetes | `KubernetesAuthentication` | ServiceAccount JWT mounted inside the pod | This is Kubernetes auth, not cloud IMDS |
 
-**Azure:** `AzureMsiAuthenticationOptions` có thể nhận trực tiếp thông tin môi trường; nếu không cung cấp đầy đủ, Spring Vault truy vấn Azure metadata endpoint. Azure có yêu cầu riêng về header (chẳng hạn `Metadata: true`) và luồng lấy token. Không sao chép cơ chế `PUT /latest/api/token` của AWS sang Azure.
+**Azure:** `AzureMsiAuthenticationOptions` can accept environment metadata directly; if omitted, Spring Vault queries the Azure metadata endpoint. Azure has its own header requirements (such as `Metadata: true`) and token retrieval flow. Never copy AWS's `PUT /latest/api/token` mechanism to Azure.
 
-**GCE:** metadata server dùng hợp đồng HTTP riêng (ví dụ header `Metadata-Flavor: Google`). `GcpComputeAuthentication` nhận instance identity JWT để đăng nhập Vault; nó không dùng AWS PKCS#7 hay IAM SigV4.
+**GCE:** the metadata server follows its own HTTP contract (e.g., the `Metadata-Flavor: Google` header). `GcpComputeAuthentication` obtains an instance identity JWT to log in to Vault; it does not use AWS PKCS#7 or IAM SigV4.
 
-**GCP IAM:** nhận JWT do IAM Credentials API ký; nó khác với việc lấy JWT từ Compute Engine metadata. Trong các phiên bản Spring Vault hiện đại, `GcpIamCredentialsAuthentication` là API thay cho `GcpIamAuthentication` cũ đã deprecated. Đối với SDK credentials và lifecycle OAuth2 của Google, cần đối chiếu khả năng sử dụng synchronous/reactive của chính phiên bản client.
+**GCP IAM:** accepts a JWT signed by the IAM Credentials API; it differs from fetching a JWT from Compute Engine metadata. In modern Spring Vault versions, `GcpIamCredentialsAuthentication` replaces the deprecated `GcpIamAuthentication`. For Google SDK credentials and OAuth2 lifecycles, check synchronous/reactive support in your exact client version.
 
-Sơ đồ ra quyết định:
+Decision tree:
 
 ```text
-Ứng dụng chạy ở đâu?
+Where is the application running?
 |
-+-- EC2, muốn ràng buộc theo instance      -> AWS-EC2 (kiểm tra IMDSv2)
++-- EC2, want instance-based binding        -> AWS-EC2 (check IMDSv2)
 |
-+-- EC2/ECS/Lambda, muốn ràng buộc IAM      -> AWS-IAM (SDK credential provider)
++-- EC2/ECS/Lambda, want IAM binding        -> AWS-IAM (SDK credential provider)
 |
-+-- Azure VM với managed identity          -> Azure MSI
++-- Azure VM with managed identity          -> Azure MSI
 |
-+-- Google Compute Engine service account  -> GCP-GCE
++-- Google Compute Engine service account   -> GCP-GCE
 |
-+-- GCP với quyền IAM signJwt              -> GCP-IAM Credentials
++-- GCP with IAM signJwt permission         -> GCP-IAM Credentials
 |
-+-- Kubernetes pod với service account     -> Kubernetes auth
++-- Kubernetes pod with service account     -> Kubernetes auth
 ```
 
-Phương thức cuối cùng còn phụ thuộc cách tổ chức role và policy trong Vault. Không chọn một auth method chỉ vì một endpoint metadata có thể truy cập được.
+The final choice also depends on how roles and policies are structured in Vault. Never choose an auth method solely because a metadata endpoint happens to be reachable.
 
-## 6. Kiểm tra phiên bản client theo cách có thể lặp lại
+## 6. Checking Client Version Repeatably
 
-Trong một dự án Spring Boot/Spring Cloud Vault, hãy thực hiện lần lượt:
+In a Spring Boot / Spring Cloud Vault project, proceed step by step:
 
-1. Xác định **phiên bản `spring-vault-core` thực sự được resolve**, thay vì chỉ đọc số version Spring Boot trong file cấu hình.
-2. Kiểm tra Spring Cloud Vault BOM/starter có đưa thêm lớp cấu hình authentication hoặc giới hạn property nào không.
-3. Mở JavaDoc **đúng minor version** của `AwsEc2AuthenticationOptions`, builder và `AwsEc2Authentication`; tìm `version`, `metadataTokenTtl`, `metadataTokenRequestUri`, các constructor `RestOperations`/`RestClient`/`VaultClient`.
-4. Đối chiếu auth mount path, role, Spring Vault/Spring Cloud Vault, AWS SDK và JDK mà ứng dụng đang chạy.
-5. Trong môi trường EC2 thử nghiệm, đặt `HttpTokens=required`; xác minh luồng client có `PUT /latest/api/token` trước khi đọc identity document và hoàn tất đăng nhập Vault.
-6. Kiểm tra policy kết quả bằng một lệnh đọc secret được phép và một lệnh đọc path bị cấm.
+1. Identify the **actual resolved `spring-vault-core` version**, instead of only reading the Spring Boot version in configuration files.
+2. Check whether the Spring Cloud Vault BOM/starter adds another authentication configuration layer or property constraints.
+3. Open the Javadoc for the **exact minor version** of `AwsEc2AuthenticationOptions`, its builder, and `AwsEc2Authentication`; verify `version`, `metadataTokenTtl`, `metadataTokenRequestUri`, and `RestOperations`/`RestClient`/`VaultClient` constructors.
+4. Cross-check the auth mount path, role, Spring Vault/Spring Cloud Vault, AWS SDK, and JDK the application runs on.
+5. In a test EC2 environment, enforce `HttpTokens=required`; verify the client flow executes `PUT /latest/api/token` before reading the identity document and completing Vault login.
+6. Verify the resulting policy with one allowed secret read and one forbidden path read.
 
-Ví dụ với Maven hoặc Gradle (chạy **trong dự án Java của người học**, không phải yêu cầu của bài viết):
+Example with Maven or Gradle (run **in the learner's Java project**, not a requirement of this article):
 
 ```bash
-# Maven: xác định phiên bản thực tế trên dependency graph
+# Maven: determine the actual version in the dependency graph
 ./mvnw dependency:tree -Dincludes=org.springframework.vault:spring-vault-core
 
-# Gradle: xem dependency đã được chọn cho runtime
+# Gradle: inspect the dependency selected for runtime
 ./gradlew dependencyInsight --dependency spring-vault-core --configuration runtimeClasspath
 ```
 
-Tài liệu chính thức để đối chiếu:
+Official documentation to reference:
 
 - Spring Vault Authentication Methods: https://docs.spring.io/spring-vault/reference/vault/authentication.html
-- Spring Vault JavaDoc AwsEc2AuthenticationOptions: https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/authentication/AwsEc2AuthenticationOptions.html
-- JavaDoc builder, bao gồm IMDS version và TTL: https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/authentication/AwsEc2AuthenticationOptions.AwsEc2AuthenticationOptionsBuilder.html
+- Spring Vault Javadoc AwsEc2AuthenticationOptions: https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/authentication/AwsEc2AuthenticationOptions.html
+- Builder Javadoc, including IMDS version and TTL: https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/authentication/AwsEc2AuthenticationOptions.AwsEc2AuthenticationOptionsBuilder.html
 - Spring Cloud Vault Authentication: https://docs.spring.io/spring-cloud-vault/reference/authentication.html
 - AWS IMDSv2 protocol: https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/configuring-instance-metadata-service.html
 
-Đường dẫn `reference/` ở trên thường hướng tới tài liệu bản hiện hành; với một dự án sử dụng bản cũ, hãy chọn bản tài liệu tương ứng thay vì áp dụng nguyên xi API mới.
+The `reference/` URLs above generally point to the current release documentation; for projects on older releases, select the matching documentation version rather than blindly applying newer APIs.
 
-## 7. Ví dụ kiểm thử IMDSv2 không cần EC2 thật
+## 7. Testing IMDSv2 Without Real EC2
 
-Để kiểm tra luồng cloud authentication, một unit test chỉ mock kết quả `ClientAuthentication.login()` là chưa đủ: cần quan sát **HTTP request tới metadata server** và **HTTP request login tới Vault**. Có thể dựng hai server giả độc lập (WireMock hoặc MockWebServer), mỗi server đóng một vai trò.
+To test the cloud authentication flow, a unit test that simply mocks `ClientAuthentication.login()` is insufficient: you need to observe **HTTP requests to the metadata server** and **login HTTP requests to Vault**. You can spin up two independent mock servers (WireMock or MockWebServer), each playing one role.
 
-Với AWS-EC2 IMDSv2, ba bước tối thiểu cần kiểm tra là:
+For AWS-EC2 IMDSv2, the three minimum steps to verify are:
 
 ```mermaid
 sequenceDiagram
@@ -225,7 +225,7 @@ sequenceDiagram
     Vault-->>Client: 200, auth.client_token
 ```
 
-Ví dụ fixture **IMDS** dùng trong mock HTTP:
+Example **IMDS** fixture used in HTTP mocks:
 
 ```http
 PUT /latest/api/token
@@ -247,7 +247,7 @@ Content-Type: text/plain
 FAKE-PKCS7-FOR-HTTP-MOCK
 ```
 
-Ví dụ fixture **Vault login** riêng biệt:
+Separate **Vault login** fixture example:
 
 ```http
 POST /v1/auth/aws-ec2/login
@@ -267,50 +267,50 @@ Content-Type: application/json
 }
 ```
 
-Trong mock, chỉ cần so sánh `role`, sự hiện diện của `pkcs7` và `nonce`; nonce mặc định được tạo ngẫu nhiên nên không được hardcode giá trị của nó. Các giá trị `FAKE-...` ở trên **không phải PKCS#7 hay token thật**; phù hợp với HTTP contract test có stub, nhưng không thể dùng để đăng nhập một Vault instance thật.
+In the mock, verify `role`, the presence of `pkcs7`, and `nonce`; the default nonce is randomly generated so never hardcode its value. The `FAKE-...` values above **are not real PKCS#7 data or real tokens**; they fit stubbed HTTP contract tests, but cannot log in to a real Vault instance.
 
-Để chuyển hướng request metadata sang fake server, sử dụng `identityDocumentUri(...)` và `metadataTokenRequestUri(...)` (có từ Spring Vault 3.2) cùng một HTTP client riêng. Đối với bản 4.1, inject `RestClient` metadata vào constructor tương ứng; với 3.2 sử dụng `RestOperations`. Cấu hình Vault client trỏ server giả thứ hai.
+To redirect metadata requests to the fake server, use `identityDocumentUri(...)` and `metadataTokenRequestUri(...)` (available since Spring Vault 3.2) along with a separate HTTP client. For 4.1, inject the metadata `RestClient` into the corresponding constructor; for 3.2, use `RestOperations`. Point the Vault client to the second mock server.
 
-Các assertions cần có:
+Assertions to include:
 
-| Tình huống | Kỳ vọng |
+| Scenario | Expectation |
 | --- | --- |
-| EC2 yêu cầu IMDSv2, client dùng `V2` | Có request PUT token; GET PKCS#7 có header token; mới POST login |
-| IMDS token endpoint trả `401` hoặc `403` | Dừng ở bước metadata; không báo đây là lỗi Vault ACL |
-| Metadata GET thiếu token hoặc dùng token hết hạn | Xử lý đúng lỗi IMDS, không gửi bằng chứng rỗng sang Vault |
-| IMDS timeout / mạng không tới | Authentication fail rõ ràng; timeout hữu hạn, retry có giới hạn |
-| Login Vault trả `403` | IMDS đã thành công nhưng Vault auth role/binding không chấp nhận |
-| Vault login thành công nhưng KV path bị từ chối | Authentication thành công, lỗi nằm ở Vault policy cho secret path |
-| Chạy lại sau restart | Kiểm tra chiến lược nonce và re-authentication trong điều kiện thực tế |
+| EC2 requires IMDSv2, client uses `V2` | PUT token request occurs; GET PKCS#7 includes token header; then POST login |
+| IMDS token endpoint returns `401` or `403` | Fails at metadata step; does not misreport as a Vault ACL error |
+| Metadata GET missing token or using expired token | Handles IMDS error cleanly; does not send empty proof to Vault |
+| IMDS timeout / network unreachable | Authentication fails clearly; finite timeout, bounded retries |
+| Vault login returns `403` | IMDS succeeded, yet Vault auth role/binding rejected login |
+| Vault login succeeds but KV path is denied | Authentication succeeded; failure is in the Vault policy for the secret path |
+| Re-running after restart | Verify nonce strategy and re-authentication under realistic conditions |
 
-Khi kiểm thử thực tế với Vault test instance, tạo auth mount và role riêng, xác thực bằng workload thử nghiệm rồi gọi `VaultTemplate` đọc một KV key, thử Transit encrypt hoặc PKI issuance nếu quyền Vault cho phép. Các test này bổ sung cho mock HTTP vì Vault thật mới kiểm tra chữ ký identity, IAM principal và policy.
+When testing against a real Vault test instance, create a dedicated auth mount and role, authenticate from a test workload, then call `VaultTemplate` to read a KV key, or test Transit encryption / PKI issuance if Vault policies permit. These tests complement HTTP mocks because only a real Vault server validates identity signatures, IAM principals, and policies.
 
-## 8. Những lỗi thường gặp và cách khoanh vùng
+## 8. Common Errors and How to Isolate Them
 
-| Triệu chứng | Khả năng thường gặp | Kiểm tra trước tiên |
+| Symptom | Most Likely Cause | Check First |
 | --- | --- | --- |
-| IMDS trả `401` trên EC2 | EC2 yêu cầu IMDSv2 nhưng client GET kiểu v1, hoặc thiếu token | Cấu hình `version(V2)`, HTTP PUT và header GET |
-| `404` ở URL metadata | Sai endpoint/path, dùng endpoint AWS trên Azure/GCP | URL theo provider, metadata token URI, identity document URI |
-| Timeout tại `169.254.169.254` | Chạy ngoài EC2, container/network chặn route, proxy hoặc hop limit | Môi trường runtime, no-proxy cho link-local, network namespace |
-| Metadata thành công, Vault login `403` | Auth mount/role sai, policy role binding không khớp | `auth/<mount>/login`, role, cấu hình Vault auth backend |
-| Login Vault OK, đọc KV `403` | ACL policy thiếu path/capability | Policy của Vault token, KV v1/v2 path thực tế |
-| Lỗi `NoSuchMethodError`/`NoClassDefFoundError` | Spring Vault/Spring Cloud Vault/AWS SDK lệch phiên bản | Dependency tree và constructor/method theo JavaDoc |
-| AWS-EC2 login lỗi khi app restart | Nonce trước đó không được giữ qua restart | Cơ chế nonce của AWS-EC2 auth, thiết kế tái đăng nhập |
-| AWS-IAM lỗi dù IMDS EC2 hoạt động | STS signature, principal binding, credential provider hoặc quyền IAM | IAM role được chọn, region/STS endpoint, Vault role |
+| IMDS returns `401` on EC2 | EC2 enforces IMDSv2 while client performs v1 GET, or missing token | Configure `version(V2)`, HTTP PUT, and GET header |
+| `404` on metadata URL | Wrong endpoint/path, or using AWS endpoint on Azure/GCP | Provider-specific URL, metadata token URI, identity document URI |
+| Timeout at `169.254.169.254` | Running outside EC2, container/network blocking route, proxy, or hop limit | Runtime environment, no-proxy for link-local, network namespace |
+| Metadata succeeds, Vault login `403` | Wrong auth mount/role, or role binding policy mismatch | `auth/<mount>/login`, role, Vault auth backend configuration |
+| Vault login OK, KV read `403` | ACL policy missing path/capability | Vault token's policies, actual KV v1/v2 path |
+| `NoSuchMethodError`/`NoClassDefFoundError` | Spring Vault/Spring Cloud Vault/AWS SDK version mismatch | Dependency tree and constructor/method signatures in Javadoc |
+| AWS-EC2 login fails on app restart | Prior nonce was not preserved across restart | AWS-EC2 auth nonce behavior and re-authentication design |
+| AWS-IAM fails even though EC2 IMDS works | STS signature, principal binding, credential provider, or IAM permissions | Selected IAM role, region/STS endpoint, Vault role |
 
-Không ghi metadata session token, Vault client token, IAM credentials, identity JWT, signed requests hoặc PKCS#7 thực vào log. Để giám sát, ưu tiên số lần authentication thành công/thất bại, loại lỗi, độ trễ IMDS/Vault và thời điểm Vault token được làm mới. Cấu hình `LifecycleAwareSessionManager` phù hợp để quản lý Vault token lifecycle; **IMDS token TTL** và **Vault token TTL** là hai vòng đời riêng.
+Never log metadata session tokens, Vault client tokens, IAM credentials, identity JWTs, signed requests, or real PKCS#7 payloads. For monitoring, prefer authentication success/failure counts, error categories, IMDS/Vault latency, and Vault token renewal timestamps. Configure `LifecycleAwareSessionManager` appropriately to manage the Vault token lifecycle; **IMDS token TTL** and **Vault token TTL** are separate lifecycles.
 
-Đặc biệt lưu ý nonce của AWS-EC2 auth: cơ chế **Trust On First Use** (TOFU) tạo nonce để hỗ trợ re-authentication, nhưng nonce chỉ nằm trong bộ nhớ ở luồng mặc định. Việc khởi động lại ứng dụng làm mất nonce có thể tạo tình huống phải can thiệp ở chính sách đăng nhập. Đừng vô hiệu hóa nonce hoặc chuyển sang nonce cố định chỉ để làm một bài test pass; hãy đánh giá lại mô hình tin cậy của auth role và cách vận hành workload.
+Pay special attention to the AWS-EC2 auth nonce: **Trust On First Use** (TOFU) creates a nonce to support re-authentication, yet in the default flow the nonce lives only in memory. Application restarts lose the nonce and may require login policy intervention. Never disable nonces or switch to a static nonce merely to make a test pass; re-evaluate the auth role's trust model and workload operations instead.
 
-## 9. Bài thực hành
+## 9. Hands-On Exercise
 
-Một ứng dụng Spring Vault chạy trên EC2 với cấu hình bắt buộc `HttpTokens=required`; nhóm phát triển đang nâng từ Spring Vault 3.1 lên 3.2+ và muốn đọc KV v2 sau đăng nhập AWS-EC2.
+A Spring Vault application runs on EC2 with `HttpTokens=required`; the team is upgrading from Spring Vault 3.1 to 3.2+ and wants to read KV v2 after AWS-EC2 login.
 
-1. Mô tả vì sao client cũ có thể bị `401` ngay tại IMDS, kể cả khi Vault hoàn toàn sẵn sàng.
-2. Viết `AwsEc2AuthenticationOptions` có role `orders-ec2`, `version(V2)` và `metadataTokenTtl(Duration.ofMinutes(2))`.
-3. Lập hai fixture HTTP cho `PUT /latest/api/token` và `GET /latest/dynamic/instance-identity/pkcs7`; kiểm tra token header chỉ được gửi tới IMDS.
-4. Mock Vault login trả `auth.client_token`; dùng `VaultTemplate` đọc KV v2 với token sau đăng nhập (có thể bổ sung integration test với Vault test instance).
-5. Đặt `403` lần lượt ở bước metadata, bước Vault login và bước KV read; phân loại chính xác tầng gây lỗi.
-6. Đối chiếu constructor đã dùng với phiên bản `spring-vault-core` được resolve và ghi lại khả năng cấu hình tương ứng của Spring Cloud Vault.
+1. Describe why the older client can hit `401` directly at IMDS even when Vault is completely healthy.
+2. Write `AwsEc2AuthenticationOptions` with role `orders-ec2`, `version(V2)`, and `metadataTokenTtl(Duration.ofMinutes(2))`.
+3. Create two HTTP fixtures for `PUT /latest/api/token` and `GET /latest/dynamic/instance-identity/pkcs7`; verify the token header is sent only to IMDS.
+4. Mock Vault login returning `auth.client_token`; use `VaultTemplate` to read KV v2 with the post-login token (optionally add an integration test against a test Vault instance).
+5. Return `403` in turn at the metadata step, Vault login step, and KV read step; accurately classify which layer failed.
+6. Check the constructor used against the resolved `spring-vault-core` version and document the corresponding configuration capability in Spring Cloud Vault.
 
-**Tiêu chí hoàn thành:** phân biệt được IMDSv1/IMDSv2, IMDS session token và Vault token; chọn đúng auth method theo workload; xác định rõ **tùy chọn nào chỉ xuất hiện từ Spring Vault 3.2**; cấu hình API khớp minor version; thử nghiệm được cả luồng thành công lẫn lỗi theo từng tầng mà không cần dùng credential cloud thật.
+**Completion criteria:** distinguish IMDSv1/IMDSv2, IMDS session tokens, and Vault tokens; select the right auth method per workload; clearly identify **which options appeared only starting in Spring Vault 3.2**; align API calls with the exact minor version; and test both success and layer-specific failure flows without real cloud credentials.

@@ -1,90 +1,90 @@
-# Ghi nhận phiên bản thuật toán để xác định dữ liệu cần tái xử lý
+# Tracking Algorithm Versions to Scope Reprocessing
 
-> **Chương:** Xử lý tăng dần  
+> **Chapter:** Incremental Processing  
 > **Module:** DATA_PROCESSING  
-> **Mục tiêu:** Ghi nhận chính xác phiên bản của thuật toán, tham số và những phụ thuộc đã tạo ra kết quả; phát hiện phạm vi dữ liệu bị ảnh hưởng khi quy tắc thay đổi; tái xử lý có chọn lọc thay vì chạy lại vô điều kiện; kiểm chứng tính đầy đủ và khả năng phục hồi của batch, streaming và hệ xử lý phân tán.
+> **Objective:** Accurately record algorithm versions, parameters, and dependencies that produced results; determine the affected data scope when rules change; reprocess selectively instead of rerunning unconditionally; and verify completeness and recovery across batch, streaming, and distributed processing.
 
-Một pipeline tính phí xử lý thanh toán đang dùng **5%** cho mọi sản phẩm. Sau khi thay đổi chính sách, nhóm sản phẩm **A** dùng **6%** kể từ ngày 01/11/2026, trong khi nhóm B và C vẫn giữ **5%**. Nếu một tháng có 100 triệu giao dịch, liệu phải xử lý lại cả 100 triệu dòng, hay chỉ những giao dịch nhóm A thuộc thời gian có hiệu lực?
+A payment processing fee pipeline charges **5%** across all products. After a policy update, product category **A** uses **6%** starting 2026-11-01, while categories B and C remain at **5%**. With 100 million transactions in a month, must all 100 million rows be reprocessed, or only category A transactions within the effective date range?
 
-Câu trả lời phụ thuộc vào điều pipeline có thể chứng minh: **dòng đầu ra nào được tạo bởi quy tắc nào, với input và phụ thuộc nào, và thay đổi mới tác động tới dòng nào**. Một nhãn release như v2 chỉ cho biết có bản phát hành mới; muốn tái xử lý tăng dần an toàn, cần thêm thông tin về **ngữ nghĩa thay đổi** và **lineage của kết quả**.
+The answer depends on what the pipeline can prove: **which output rows came from which rules, inputs, and dependencies, and which rows are impacted by the change**. A release tag like v2 merely signals a new deploy; safe selective reprocessing requires **change semantics** and **result lineage**.
 
-Bài này gắn việc ghi nhận phiên bản thuật toán với thiết kế normalize, filter, map, join, grouping và aggregate trong Java Collections/Stream API, sau đó mở rộng sang batch, streaming, event time, state, checkpoint, backpressure, lỗi và kiểm chứng.
+This lesson connects algorithm versioning with normalize, filter, map, join, grouping, and aggregate design in Java Collections and the Stream API, extending to batch, streaming, event time, state, checkpoints, backpressure, failures, and verification.
 
-## 1. Ba câu hỏi phải trả lời trước khi chạy backfill
+## 1. Three Questions to Answer Before Running a Backfill
 
-Đối với bất kỳ artifact đã công bố nào, hãy trả lời:
+For any published artifact, answer:
 
-1. **Nó được tạo bằng cách nào?** Thuật toán, cấu hình, schema, quy tắc làm tròn, bảng tham chiếu, mã triển khai và thời điểm hiệu lực.
-2. **Nó phụ thuộc vào dữ liệu nào?** Input snapshot, source offsets, sự kiện logic, partition/ngày, dimension version và nhóm/window.
-3. **Nếu một phụ thuộc thay đổi, kết quả nào có thể thay đổi?** Các bản ghi, nhóm tổng hợp, partition ngày, cửa sổ và kết quả downstream cần invalidate hoặc rebuild.
+1. **How was it produced?** Algorithm, parameters, schemas, rounding rules, reference tables, deployment build, and effective dates.
+2. **Which data did it depend on?** Input snapshots, source offsets, logical events, partitions/days, dimension versions, and groups/windows.
+3. **If a dependency changes, which results can change?** Individual records, aggregate groups, date partitions, windows, and downstream outputs needing invalidation or rebuilding.
 
-Một phép xử lý tăng dần tốt chỉ bỏ qua dữ liệu khi có **bằng chứng rằng kết quả vẫn tương đương dưới quy tắc mới**, không phải vì file đã được xử lý một lần.
+Good incremental processing skips records only with **proof that results remain identical under the new rules**, never simply because a file was processed once before.
 
-### Kết quả có thể lỗi thời dù input không đổi
+### Results Can Turn Stale Even When Inputs Do Not Change
 
-Ví dụ một giao dịch 100 USD thuộc nhóm A đã được tính phí 5 USD từ tháng trước. Input vẫn y nguyên, nhưng thuật toán mới cho phí 6 USD. Hệ thống dựa duy nhất vào cột input.updated_at sẽ **không phát hiện** phải tính lại giao dịch ấy.
+For example, a 100 USD category A transaction had a 5 USD fee computed last month. The input row is untouched, yet the new algorithm computes 6 USD. A system relying solely on `input.updated_at` will **fail to detect** that this transaction needs recomputing.
 
-Ngược lại, một bản phát hành mới chỉ thay log hoặc cải thiện hiệu năng mà không đổi kết quả số học có thể **không cần** backfill dữ liệu nghiệp vụ. Điều này phải được chứng minh qua contract/test, không suy từ việc commit hash thay đổi hay không.
+Conversely, a release touching only logging or performance without changing numerical semantics may **not require** business data backfills. This must be proven via contracts/tests, not guessed from whether a commit hash changed.
 
-## 2. Phân biệt những loại phiên bản thường bị trộn lẫn
+## 2. Distinguishing Version Types That Often Get Mixed Up
 
-| Loại phiên bản | Câu hỏi | Ví dụ | Khi nào tác động kết quả? |
+| Version type | Question | Example | When does it affect outputs? |
 | --- | --- | --- | --- |
-| Algorithm / semantic version | Phép biến đổi nghiệp vụ là gì? | fee-rule-v1, fee-rule-v2 | Khi logic hoặc semantics thay đổi |
-| Code/build version | Binary/commit nào đã chạy? | build-20261129-a1 | Có thể đổi code mà kết quả không đổi, hoặc ngược lại nếu phụ thuộc đổi |
-| Configuration/parameter version | Tham số nào đã dùng? | rate(A)=0.05 → 0.06 | Khi dữ liệu nằm trong phạm vi tham số thay đổi |
-| Input snapshot/version | Dữ liệu nguồn nào đã được đọc? | payments-snapshot-072 | Khi bổ sung, sửa, xóa hoặc backfill nguồn |
-| Schema/normalization version | Diễn giải trường và kiểu dữ liệu như thế nào? | amount-v3, units-v2 | Khi phép parse/convert/rounding thay đổi |
-| Reference-data version | JOIN với dimension/tỷ giá nào? | catalog-snapshot-44 | Khi khóa và mốc hiệu lực của tham chiếu thay đổi |
-| Window/cutoff version | Cửa sổ, timezone, lateness policy nào? | window-rules-v4 | Khi phân bổ sự kiện sang nhóm/window thay đổi |
-| Output dataset revision | Bản dữ liệu nào đang được công bố? | fees-daily-r7 | Khi publish, replace hoặc correction |
-| Checkpoint/source position | Xử lý đã đi tới đâu? | partition 0 nextOffset 1205 | Phục vụ phục hồi, không đồng nghĩa phiên bản thuật toán |
+| Algorithm / semantic version | What is the business transformation? | fee-rule-v1, fee-rule-v2 | Whenever logic or semantics change |
+| Code/build version | Which binary/commit ran? | build-20261129-a1 | Code can change with identical output, or vice versa if dependencies shift |
+| Configuration/parameter version | Which parameters applied? | rate(A)=0.05 → 0.06 | When data falls within changed parameter scope |
+| Input snapshot/version | Which source data was read? | payments-snapshot-072 | When source rows are added, edited, deleted, or backfilled |
+| Schema/normalization version | How are fields/types parsed? | amount-v3, units-v2 | When parsing/conversion/rounding changes |
+| Reference-data version | Which dimension/FX rate joined? | catalog-snapshot-44 | When reference keys or effective intervals change |
+| Window/cutoff version | Which windows, timezone, lateness rules? | window-rules-v4 | When event assignment to groups/windows changes |
+| Output dataset revision | Which output snapshot is published? | fees-daily-r7 | On publish, replacement, or correction |
+| Checkpoint/source position | How far has reading progressed? | partition 0 nextOffset 1205 | Supports recovery; not synonymous with algorithm version |
 
-**Algorithm version khác input version.** Input có thể không đổi trong khi logic thay đổi; logic có thể không đổi nhưng dimension lịch sử được sửa, yêu cầu tái xử lý.
+**Algorithm version differs from input version.** Inputs can stay static while logic changes; logic can stay static while historical dimensions update, requiring reprocessing.
 
-**Build version khác semantic version.** Cùng code binary nhưng cấu hình tỷ lệ khác vẫn có thể tạo kết quả khác. Ngược lại, hai build khác nhau có thể thực hiện đúng cùng một quy tắc.
+**Build version differs from semantic version.** The same binary with different rate configs yields different results. Conversely, two builds can implement the exact same rule.
 
-**Checkpoint khác algorithm version.** Commit offset mới hơn không chứng minh output của quá khứ đã được tính theo luật mới. Tái xử lý lịch sử thường là một quy trình riêng, không phải việc tự lùi consumer chính về offset 0.
+**Checkpoint differs from algorithm version.** Committing a newer offset does not prove past outputs were computed under new rules. Historical reprocessing is a separate workflow, not blindly rewinding the live consumer to offset 0.
 
-## 3. Một bộ dữ liệu kiểm chứng xuyên suốt
+## 3. A Running Verification Dataset
 
-Xét các thanh toán đã được chuẩn hóa về **USD**, cùng chính sách làm tròn phí tới hai chữ số theo **HALF_UP** sau khi nhân từng khoản. Một eventId nhận diện một thanh toán logic trong phạm vi nguồn của bài.
+Consider payments normalized to **USD**, with fees rounded to two decimal places using **HALF_UP** after multiplying each item. An `eventId` identifies one logical payment within this lesson's source scope.
 
-| Dòng nguồn | eventId | Ngày UTC | Category | Amount (USD) | Ghi chú |
+| Source row | eventId | UTC date | Category | Amount (USD) | Note |
 | ---: | --- | --- | --- | ---: | --- |
-| 1 | P01 | 2026-11-26 | A | 100.00 | Hợp lệ |
-| 2 | P02 | 2026-11-26 | B | 200.00 | Hợp lệ |
-| 3 | P03 | 2026-11-27 | A | 50.00 | Hợp lệ |
-| 4 | P04 | 2026-11-27 | C | 80.00 | Hợp lệ |
-| 5 | P05 | 2026-11-28 | A | 120.00 | Hợp lệ |
-| 6 | P06 | 2026-11-28 | B | 60.00 | Hợp lệ |
-| 7 | P07 | 2026-11-28 | A | 30.00 | Hợp lệ |
-| 8 | P08 | 2026-11-29 | B | 40.00 | Hợp lệ |
-| 9 | P03 | 2026-11-27 | A | 50.00 | Replay dòng 3 |
+| 1 | P01 | 2026-11-26 | A | 100.00 | Valid |
+| 2 | P02 | 2026-11-26 | B | 200.00 | Valid |
+| 3 | P03 | 2026-11-27 | A | 50.00 | Valid |
+| 4 | P04 | 2026-11-27 | C | 80.00 | Valid |
+| 5 | P05 | 2026-11-28 | A | 120.00 | Valid |
+| 6 | P06 | 2026-11-28 | B | 60.00 | Valid |
+| 7 | P07 | 2026-11-28 | A | 30.00 | Valid |
+| 8 | P08 | 2026-11-29 | B | 40.00 | Valid |
+| 9 | P03 | 2026-11-27 | A | 50.00 | Replay of row 3 |
 
-Ta có **9 dòng nguồn, 8 event logic duy nhất, 1 replay**. Không được tính phí hai lần cho P03.
+We have **9 source rows, 8 unique logical events, 1 replay**. P03 must not be charged twice.
 
-**Quy tắc v1:** Mọi category A/B/C tính 5% số tiền.
+**Rule v1:** Categories A/B/C all pay 5%.
 
-**Quy tắc v2:** Từ ngày 01/11/2026, category A tính 6%; B và C vẫn 5%. Phương thức làm tròn, đơn vị USD, dữ liệu tham chiếu và các thành phần logic khác được giả định **không đổi** trong bài toán cụ thể này.
+**Rule v2:** Starting 2026-11-01, category A pays 6%; B and C stay at 5%. Rounding mode, USD unit, reference data, and all other logic are assumed **unchanged** in this problem.
 
-| eventId | Category | Fee v1 | Fee v2 | Cần tính lại phần tử? |
+| eventId | Category | Fee v1 | Fee v2 | Needs item recompute? |
 | --- | --- | ---: | ---: | --- |
-| P01 | A | 5.00 | 6.00 | Có |
-| P02 | B | 10.00 | 10.00 | Không, nếu chứng minh tương đương |
-| P03 | A | 2.50 | 3.00 | Có |
-| P04 | C | 4.00 | 4.00 | Không, nếu chứng minh tương đương |
-| P05 | A | 6.00 | 7.20 | Có |
-| P06 | B | 3.00 | 3.00 | Không, nếu chứng minh tương đương |
-| P07 | A | 1.50 | 1.80 | Có |
-| P08 | B | 2.00 | 2.00 | Không, nếu chứng minh tương đương |
-| **Tổng** | | **34.00** | **37.00** | **4 trong 8 event** |
+| P01 | A | 5.00 | 6.00 | Yes |
+| P02 | B | 10.00 | 10.00 | No, if equivalence is proven |
+| P03 | A | 2.50 | 3.00 | Yes |
+| P04 | C | 4.00 | 4.00 | No, if equivalence is proven |
+| P05 | A | 6.00 | 7.20 | Yes |
+| P06 | B | 3.00 | 3.00 | No, if equivalence is proven |
+| P07 | A | 1.50 | 1.80 | Yes |
+| P08 | B | 2.00 | 2.00 | No, if equivalence is proven |
+| **Total** | | **34.00** | **37.00** | **4 of 8 events** |
 
-Chênh lệch tiền phí toàn bộ snapshot là **+3.00 USD**. Tuy nhiên, còn phải xem đầu ra được lưu **theo từng event** hay **theo ngày**; đó là hai mức invalidation khác nhau.
+Total fee change across the snapshot is **+3.00 USD**. Still, check whether outputs are stored **per event** or **per day**; those represent two distinct invalidation levels.
 
-## 4. Phiên bản thuật toán phải gắn với ngữ nghĩa, không chỉ là nhãn
+## 4. Algorithm Versions Must Tie to Semantics, Not Just Labels
 
-Một tên như **fee-rule-v2** phải dẫn tới đặc tả có thể tái dựng. Ví dụ manifest logic:
+A name like **fee-rule-v2** must map to a reproducible specification. Example logical manifest:
 
 ~~~yaml
 algorithm:
@@ -115,55 +115,55 @@ output:
   publishState: STAGED
 ~~~
 
-Đây là minh họa manifest; **không phải** metadata YAML của bài học cần sửa. Trong hệ thật, mỗi trường nên lấy từ hệ quản lý cấu hình/artifact có quyền truy cập rõ ràng.
+This is an illustrative manifest, **not** lesson YAML metadata to edit. In production, each field should come from governed config/artifact registries.
 
-### Những thứ tối thiểu phải ghi lại
+### Minimum Information to Record
 
-- **Tên thuật toán và semantic version:** định danh bộ quy tắc nghiệp vụ.
-- **Code artifact/build ID:** biết bản triển khai nào thực sự chạy.
-- **Tham số chuẩn hóa:** ngưỡng, hệ số, rounding, precision, timezone và quy tắc lọc.
-- **Schema và mapping:** phiên bản parser, unit conversion, event identity, dedup policy.
-- **Reference data:** snapshot/version của danh mục, tỷ giá, hệ số hoặc mô hình ML khi join/enrich.
-- **Input boundary:** snapshot ID, partition/range, cutoff hoặc source position đúng phạm vi.
-- **Output key và revision:** biết artifact nào được tạo, có thay thế cái gì, và đã publish chưa.
-- **Lineage:** các fact/partition/reference đã góp phần tạo output.
-- **Trạng thái chạy:** planned, staged, validated, published, failed, superseded; cùng lý do tái xử lý.
+- **Algorithm name and semantic version:** identifies the business rule set.
+- **Code artifact/build ID:** tracks which binary actually ran.
+- **Normalization parameters:** thresholds, multipliers, rounding, precision, timezone, and filter predicates.
+- **Schema and mappings:** parser versions, unit conversions, event identity, dedup policy.
+- **Reference data:** snapshots/versions of catalogs, FX rates, coefficients, or ML models used in joins/enrichment.
+- **Input boundary:** snapshot ID, partition/range, cutoff, or exact source positions.
+- **Output key and revision:** which artifact was produced, what it supersedes, and publication state.
+- **Lineage:** contributing facts, partitions, and references.
+- **Run status:** planned, staged, validated, published, failed, superseded; plus reprocessing reason.
 
-**Không đưa secret hoặc thông tin người dùng nhạy cảm vào manifest có phạm vi truy cập rộng.** Dùng tham chiếu hoặc ID của artifact, không chép toàn bộ payload hoặc khóa truy cập.
+**Never store secrets or sensitive user data inside widely readable manifests.** Store artifact IDs or references, not raw payloads or credentials.
 
-### Fingerprint cần ổn định
+### Fingerprints Must Be Stable
 
-Có thể tạo **semantic fingerprint** từ biểu diễn chuẩn của những phần quyết định kết quả: artifact thuật toán, tham số, schema, bảng tham chiếu và quy tắc thời gian. Hash giúp so sánh nhanh và kiểm tra tính toàn vẹn, nhưng không thay thế quản lý version và dependency.
+You can compute a **semantic fingerprint** from a canonical representation of all result-determining components: algorithm artifact, parameters, schema, reference tables, and time rules. Hashes accelerate comparisons and integrity checks, yet never replace explicit version and dependency management.
 
-Nếu tạo fingerprint từ JSON/YAML, cần **chuẩn hóa thứ tự key, kiểu số decimal, encoding và định dạng thời gian**; nếu không hai manifest tương đương có thể ra hash khác. Không nhét runId, thời điểm chạy hay đường dẫn tạm vào semantic fingerprint trừ khi chúng thực sự thay đổi kết quả. Dù hash giống, vẫn cần tin cậy cơ chế tạo artifact và contract; không coi hash là một phép chứng minh tuyệt đối về ngữ nghĩa.
+When hashing JSON/YAML, **canonicalize key ordering, decimal formatting, encoding, and timestamp formatting**; otherwise equivalent manifests yield different hashes. Exclude `runId`, execution timestamps, or temp paths from semantic fingerprints unless they genuinely affect outputs. Even with matching hashes, verify artifact provenance and contracts rather than treating hashes as absolute semantic proofs.
 
-## 5. Ghi provenance ở đúng mức hạt (granularity)
+## 5. Recording Provenance at the Right Granularity
 
-Một pipeline có thể có nhiều dạng output:
+A pipeline may produce multiple output shapes:
 
-| Output | Khóa tự nhiên | Provenance cần ghi |
+| Output | Natural key | Provenance to record |
 | --- | --- | --- |
-| Fee theo event | eventId | input event version, algorithmVersion, category lookup, producedBy |
-| Fee tổng theo ngày | day | tập event thuộc ngày, ruleVersion/cutoff, input snapshot |
-| Fee theo category và ngày | (day, category) | category version, schema, ngày, tập event |
-| Window streaming | (productId, windowStart, windowEnd) | event-time policy, watermark/finality, revision |
-| Bảng hiện trạng | entityId | entity version, source, ruleVersion và latest processed event |
-| Report nhiều nguồn | reportId/revision | tất cả data source snapshots, join rules, dependencies |
+| Per-event fee | eventId | input event version, algorithmVersion, category lookup, producedBy |
+| Daily total fee | day | day's event set, ruleVersion/cutoff, input snapshot |
+| Fee by category and day | (day, category) | category version, schema, day, event set |
+| Streaming window | (productId, windowStart, windowEnd) | event-time policy, watermark/finality, revision |
+| Current-state table | entityId | entity version, source, ruleVersion, latest processed event |
+| Multi-source report | reportId/revision | all source snapshots, join rules, dependencies |
 
-Nếu chỉ gắn algorithmVersion tại **mức toàn bộ dataset**, không thể dễ dàng biết dòng nào tạo từ v1, dòng nào từ v2 khi sử dụng kết quả cũ chưa thay đổi. Ngược lại, nếu chỉ có metadata **theo từng dòng** mà không biết tập đầu vào/cutoff của report, có thể thiếu thông tin về completeness.
+Recording `algorithmVersion` only at the **dataset level** obscures which rows came from v1 vs. v2 when reusing unchanged outputs. Conversely, tracking metadata **per row** without recording input cutoffs omits dataset completeness proof.
 
-### Produced-by khác validated-for
+### `producedBy` Differs from `validatedFor`
 
-Giả sử P02 nhóm B được tính từ v1 với phí 10.00. Chuyển sang v2, nhóm B không đổi. Ta có hai lựa chọn hợp lệ:
+Suppose P02 (category B) was computed by v1 with a 10.00 fee. Under v2, category B is unchanged. Two valid options exist:
 
-1. **Tính lại P02 bằng v2** và ghi producedBy=fee-rule-v2. Chi phí cao hơn nhưng provenance đơn giản.
-2. **Giữ kết quả P02 được sản xuất bởi v1**, kèm bằng chứng phạm vi thay đổi rằng P02 **tương đương với v2**; publish dataset revision v2 có các dòng producedBy hỗn hợp, nhưng manifest phải ghi rõ đường reuse và validatedFor.
+1. **Recompute P02 with v2** and set `producedBy=fee-rule-v2`. Higher cost, simpler provenance.
+2. **Keep P02's v1 output**, backed by change-scope proof that P02 is **equivalent under v2**; publish dataset revision v2 with mixed `producedBy` values while the manifest records reuse scope and `validatedFor`.
 
-**Không ghi sai rằng P02 được tính bởi v2 nếu thực tế chỉ copy nguyên output v1.** Semantic equivalence cho phép reuse, không làm đổi lịch sử thực thi. Khi kiểm toán, cần truy ra cách xác minh sự tương đương và phiên bản gốc đã sinh giá trị.
+**Never falsely stamp `producedBy=v2` on P02 if you merely copied v1's output.** Semantic equivalence permits reuse; it does not rewrite execution history. Audits must trace how equivalence was proved and which version originally computed the value.
 
-## 6. Xác định phạm vi ảnh hưởng từ phụ thuộc và phép biến đổi
+## 6. Determining Blast Radius from Dependencies and Transformations
 
-Một thay đổi có thể ảnh hưởng tới những phần khác nhau của pipeline:
+A change impacts different downstream stages:
 
 ~~~mermaid
 flowchart LR
@@ -177,66 +177,66 @@ flowchart LR
     T["Timezone/window policy"] --> E
 ~~~
 
-Nếu tham số **rate(A)** đổi, ta lần theo:
+When **rate(A)** changes, trace downstream:
 
-1. Những event có category A thuộc khoảng hiệu lực.
-2. Fee rows tương ứng với các event ấy.
-3. Các nhóm theo ngày có chứa những fee rows ấy.
-4. Các báo cáo và phép join/aggregation downstream phụ thuộc vào những ngày đó.
+1. Events with category A within the effective range.
+2. Fee rows corresponding to those events.
+3. Daily groups containing those fee rows.
+4. Downstream reports, joins, and aggregations reading those days.
 
-Phạm vi bị ảnh hưởng cần được **lan truyền qua đồ thị phụ thuộc**, không chỉ kiểm tra output final một cách rời rạc.
+Impact must **propagate along the dependency graph**, never just inspect the final output in isolation.
 
-### Mức hạt của output quyết định lượng phải rebuild
+### Output Granularity Dictates Rebuild Scope
 
-Trong fixture:
+In our fixture:
 
-- **Event-level fee:** 4 event A cần tính lại; 4 event B/C có thể reuse nếu các phụ thuộc khác không đổi.
-- **Daily aggregate:** 3 ngày có ít nhất một event A cần xuất bản lại, gồm **26, 27 và 28/11**. Ngày **29/11** chỉ có B nên không bị ảnh hưởng.
-- **Global total:** Một con số tổng cho cả khoảng 26–29/11 phải được cập nhật, dù chỉ 4 event bị ảnh hưởng.
-- **Report downstream:** Nếu kết quả tổng ngày được dùng bởi report tháng, report tháng cũng phải được cập nhật hoặc nhận delta, ngay cả khi logic của report không đổi.
+- **Event-level fees:** 4 category-A events need recomputing; 4 B/C events can be reused if other dependencies stay unchanged.
+- **Daily aggregates:** 3 days containing at least one category-A event need republishing (**Nov 26, 27, and 28**). **Nov 29** holds only B and is unaffected.
+- **Global total:** the overall Nov 26–29 total must update even though only 4 events changed.
+- **Downstream reports:** if monthly reports consume daily totals, monthly totals must update or receive deltas even if monthly report logic stayed unchanged.
 
-| Ngày | Total v1 | Total v2 | Cần cập nhật day aggregate? |
+| Day | Total v1 | Total v2 | Needs daily aggregate update? |
 | --- | ---: | ---: | --- |
-| 26/11 | 15.00 | 16.00 | Có |
-| 27/11 | 6.50 | 7.00 | Có |
-| 28/11 | 10.50 | 12.00 | Có |
-| 29/11 | 2.00 | 2.00 | Không |
-| **Tổng** | **34.00** | **37.00** | |
+| 26/11 | 15.00 | 16.00 | Yes |
+| 27/11 | 6.50 | 7.00 | Yes |
+| 28/11 | 10.50 | 12.00 | Yes |
+| 29/11 | 2.00 | 2.00 | No |
+| **Total** | **34.00** | **37.00** | |
 
-**Lưu ý quan trọng:** Nếu một ngày đã có nhiều category, tính lại daily total phải dựa trên **mọi event hợp lệ của ngày đó**, gồm cả các event B/C không thay đổi, hoặc áp các delta riêng đúng một lần vào aggregate cũ. Không được tính ngày 26 chỉ từ các event A rồi ghi đè kết quả 15.00 bằng 6.00; điều đó làm mất đóng góp của B.
+**Critical note:** when a day contains multiple categories, rebuilding the daily total must include **all valid events of that day**, including unchanged B/C events, or apply isolated deltas once onto prior totals. Never recompute day 26 using only A events and overwrite 15.00 with 6.00; that erases B's contribution.
 
-### Khi không thể chứng minh vùng ảnh hưởng nhỏ
+### When a Small Blast Radius Cannot Be Proven
 
-Không được bỏ qua bản ghi chỉ vì thuật toán mới có tên gần giống cũ. Ví dụ thay đổi **cách khử trùng lặp**, **timezone để group theo ngày** hoặc **mô hình JOIN** có thể tác động cả những dòng không có category A. Khi không có bằng chứng về phạm vi an toàn, chọn **một superset bảo thủ** rồi tái xử lý rộng hơn, hoặc toàn bộ tập dữ liệu liên quan.
+Never skip records merely because the new algorithm has a similar name. Changing **deduplication logic**, **grouping timezone**, or **JOIN semantics** can affect rows outside category A. Lacking proof of a narrow scope, choose a **conservative superset** and reprocess more broadly, or rebuild the entire related dataset.
 
-Sai sót nguy hiểm nhất là **under-invalidation**: bỏ sót một artifact thực sự bị ảnh hưởng. Xử lý lại thừa tốn tài nguyên nhưng có thể kiểm soát; bỏ sót làm báo cáo sai mà khó phát hiện.
+The most dangerous mistake is **under-invalidation**: skipping an artifact that actually changed. Over-reprocessing wastes compute controllably; under-invalidation quietly breaks reports.
 
-## 7. Quy trình xác định dữ liệu cần tái xử lý
+## 7. Seven-Phase Workflow for Scoping Reprocessing
 
-Có thể tổ chức quy trình thành bảy pha rõ ràng:
+Organize the workflow into seven clear phases:
 
 ~~~mermaid
 flowchart TD
-    A["Detect: thuật toán/phụ thuộc đổi"] --> B["Compare semantic manifests"]
+    A["Detect: algorithm/dependency changed"] --> B["Compare semantic manifests"]
     B --> C["Find affected inputs + downstream groups"]
     C --> D["Plan: scope, cost, cutoff, safety"]
     D --> E["Recompute into staging"]
     E --> F["Validate against oracle/invariants"]
     F --> G{"PASS?"}
-    G -- "Không" --> H["Keep old published revision; investigate"]
-    G -- "Có" --> I["Atomically publish target revision"]
+    G -- "No" --> H["Keep old published revision; investigate"]
+    G -- "Yes" --> I["Atomically publish target revision"]
     I --> J["Record lineage and monitoring"]
 ~~~
 
-### Pha 1 — Phát hiện thay đổi
+### Phase 1 — Detect Changes
 
-Nhận diện một hoặc nhiều nguyên nhân: thuật toán nghiệp vụ được sửa; tham số, cấu hình, timezone, rounding hoặc schema thay đổi; bảng tham chiếu/dimension thêm, sửa hoặc xóa lịch sử; dữ liệu nguồn bị correction, CDC hay bổ sung muộn; runtime thay đổi hành vi số học hoặc thứ tự xử lý.
+Identify one or more triggers: business logic updated; parameters, config, timezone, rounding, or schema changed; reference/dimension tables added, edited, or deleted historically; source corrections, CDC, or late arrivals; runtime arithmetic or ordering behavior changed.
 
-Không chỉ quan sát file có timestamp mới. Cần một **change record** có ID, loại thay đổi, phiên bản trước/sau, mốc hiệu lực và chủ sở hữu.
+Do not watch file timestamps alone. Require a **change record** holding ID, change type, before/after versions, effective timestamp, and owner.
 
-### Pha 2 — So sánh ngữ nghĩa giữa hai phiên bản
+### Phase 2 — Compare Semantics Between Versions
 
-Tạo **change impact specification**:
+Produce a **change impact specification**:
 
 ~~~yaml
 changeId: fee-policy-change-017
@@ -256,78 +256,78 @@ unchangedAssumptions:
 publishPolicy: validate-then-replace
 ~~~
 
-**Bản spec này là một kết luận cần chứng minh**, không được lấy từ diff text đơn thuần. Nếu Java code thay đổi cách parse category hoặc thời điểm hiệu lực, predicate chỉ category A có thể không đầy đủ.
+**This spec is a claim requiring verification**, never copied blindly from text diffs. If Java code altered category parsing or effective-date logic, filtering solely on category A is incomplete.
 
-### Pha 3 — Xây tập dữ liệu ảnh hưởng và đồ thị phụ thuộc
+### Phase 3 — Build Affected Dataset and Dependency Graph
 
-Đặt \(U\) là tập event logic trong snapshot. Với thay đổi từ v1 sang v2, định nghĩa tập nghi ngờ:
+Let \(U\) be unique logical events in the snapshot. For the shift from v1 to v2, define the suspect set:
 
 \[
 A = \{x\in U\mid \mathrm{mayDiffer}(x,v1,v2)\}.
 \]
 
-Một predicate an toàn phải bảo đảm rằng:
+A safe predicate guarantees:
 
 \[
 \mathrm{result}_{v1}(x)\ne\mathrm{result}_{v2}(x)
 \ \Longrightarrow\ x\in A.
 \]
 
-Chiều ngược lại **không bắt buộc**: A có thể chứa những dòng tính lại nhưng kết quả không đổi. Đây là nguyên tắc **over-invalidation chấp nhận được, under-invalidation không chấp nhận được**.
+The converse is **not mandatory**: A may include rows recomputed with unchanged results. That is the rule: **over-invalidation is acceptable, under-invalidation is unacceptable**.
 
-Từ tập A, tiếp tục tìm output phụ thuộc vào A:
+From A, propagate to outputs depending on A:
 
 \[
 \mathrm{DirtyOutputs}=
 \mathrm{DependentsClosure}(A,\mathrm{LineageGraph}).
 \]
 
-Ví dụ fee của P01 thay đổi làm ảnh hưởng fee row P01, aggregate ngày 26/11 và report tháng 11 dùng aggregate đó.
+For instance, P01's fee change impacts fee row P01, the Nov 26 daily aggregate, and any November report consuming it.
 
-### Pha 4 — Chốt ranh giới tính toán
+### Phase 4 — Pin Computation Boundaries
 
-Chốt **input snapshot/cutoff**, rule version, reference snapshots và schema/normalization version. Nếu nguồn tiếp tục thay đổi trong lúc backfill, phải chọn chiến lược:
+Pin **input snapshot/cutoff**, rule version, reference snapshots, and schema/normalization versions. If the source keeps mutating during backfill, pick a strategy:
 
-- Backfill trên snapshot bất biến rồi bắt kịp changelog từ một ranh giới đã ghi nhận.
-- Đóng phạm vi ngày/window cũ theo policy rồi chạy lại; nhận correction mới vào revision tiếp theo.
-- Phối hợp lịch chuyển phiên bản giữa streaming và batch để tránh dùng hai quy tắc cho cùng một sự kiện logic.
+- Backfill an immutable snapshot, then catch up the changelog from a pinned boundary.
+- Close old dates/windows per policy and rerun; route newer corrections to the next revision.
+- Coordinate version cutover schedules across streaming and batch so two rules never process the same logical event.
 
-Một ranh giới không rõ có thể vừa **sót dữ liệu mới** vừa **tính hai lần dữ liệu cũ**.
+Unclear boundaries risk both **missing new data** and **double-counting old data**.
 
-### Pha 5 — Tính lại vào staging có khóa phiên bản
+### Phase 5 — Recompute into Version-Keyed Staging
 
-Không ghi đè production từng dòng khi chưa kiểm chứng toàn bộ phạm vi. Dùng staging theo runId/targetRevision; giữ published revision cũ đủ để rollback hoặc đối soát.
+Never overwrite production row-by-row before validating full scope. Stage by `runId`/`targetRevision`, retaining old published revisions for rollback or reconciliation.
 
-Tác vụ cần có khóa idempotency, ví dụ:
+Tasks need idempotency keys, e.g.:
 
 ~~~text
 ReprocessTaskKey =
   (targetDataset, targetSemanticVersion, inputSnapshotId, partitionKey)
 ~~~
 
-Nếu worker crash rồi retry, cùng task không được cộng tổng thêm lần nữa. Upsert/replace kết quả theo partition hoặc phát revision có kiểm soát, thay vì append vô điều kiện.
+If a worker crashes and retries, rerunning the same task must not double-add totals. Upsert/replace by partition or emit controlled revisions rather than appending unconditionally.
 
-### Pha 6 — Kiểm chứng độc lập
+### Phase 6 — Independent Verification
 
-Ít nhất kiểm tra:
+Verify at minimum:
 
-1. Không mất hoặc nhân bản event logic.
-2. Tập event được xác định phải tính lại đầy đủ theo change spec.
-3. Phần được tuyên bố reuse thực sự tương đương dưới phiên bản mới.
-4. Kết quả per-event và per-group đối soát với bộ dữ liệu chuẩn.
-5. Partition không đổi không bị sửa vô cớ; partition bị ảnh hưởng được cập nhật đầy đủ.
-6. Output/schema/metadata có version, cutoff và trạng thái publish chính xác.
-7. Retry/restart giữ cùng kết quả cuối.
+1. No lost or duplicated logical events.
+2. All affected events per change spec are recomputed.
+3. Reused rows are genuinely equivalent under the new version.
+4. Per-event and per-group results reconcile against reference datasets.
+5. Unaffected partitions stay untouched; dirty partitions update completely.
+6. Outputs/schemas/metadata carry accurate versions, cutoffs, and publish states.
+7. Retries/restarts yield identical final outputs.
 
-### Pha 7 — Công bố và ghi vết
+### Phase 7 — Publish and Record Lineage
 
-Publish bằng atomic swap của con trỏ revision, transaction/merge hoặc giao thức tương đương. Ghi lại **đã publish phiên bản nào, phạm vi nào, bao nhiêu dòng được recompute/reuse/invalid** và các phép kiểm chứng. Nếu validation thất bại, để revision cũ tiếp tục phục vụ.
+Publish via atomic revision pointer swap, transaction/merge, or equivalent protocol. Record **which version published, which scope, counts recomputed/reused/invalid**, and validation proofs. If validation fails, keep serving the old revision.
 
-## 8. Java 17: Chọn những event phải tính lại và cập nhật nhóm ngày
+## 8. Java 17: Selecting Events to Recompute and Updating Daily Groups
 
-Ví dụ sau hiện thực **đúng bộ dữ liệu phần 3**, không kết nối nguồn ngoài. Nó dùng Java record và Collections lưu event, fee rows, day totals; Stream API để dedup, filter, groupingBy và reducing; Rule có version và bảng rate theo category; predicate chọn sự kiện chịu thay đổi; tính lại phí chỉ cho **4 event A** và tổng ngày của **3 ngày bị ảnh hưởng**.
+This example implements the **exact Section 3 dataset** without external connections. It uses Java `record` and Collections for events, fee rows, and day totals; the Stream API for dedup, filtering, `groupingBy`, and `reducing`; `Rule` with versions and category rate maps; a predicate selecting affected events; and recomputes fees for only the **4 category-A events** and daily totals for the **3 dirty days**.
 
-**Giả định demo:** Mọi khoản đều là USD; eventId ổn định; category và input snapshot không đổi; cả hai version giống nhau về parsing, dedup và làm tròn. Nếu code, nguồn tham chiếu hoặc dedup policy đổi, predicate này phải được thiết kế lại.
+**Demo assumptions:** All amounts are USD; `eventId`s are stable; categories and input snapshots do not change; parsing, dedup, and rounding stay identical across both versions. If code, reference data, or dedup rules change, redesign the predicate.
 
 ~~~java
 import java.math.BigDecimal;
@@ -377,7 +377,7 @@ public class AlgorithmVersionBackfillDemo {
         }
 
         BigDecimal rateFor(Payment payment) {
-            // Cả hai version dùng 5% trước ngày hiệu lực.
+            // Both versions apply 5% prior to effective date.
             if (payment.day().isBefore(EFFECTIVE_FROM)) {
                 return new BigDecimal("0.05");
             }
@@ -413,7 +413,7 @@ public class AlgorithmVersionBackfillDemo {
         return new FeeRow(payment.eventId(), fee, rule.version());
     }
 
-    // An toàn CHỈ với ví dụ rate/rounding/scale và input cố định.
+    // Safe ONLY for fixed rate/rounding/scale and immutable input demo.
     static boolean needsRecompute(
             Payment payment, Rule before, Rule after) {
         if (before.scale() != after.scale()
@@ -464,7 +464,7 @@ public class AlgorithmVersionBackfillDemo {
             p("P03", "2026-11-27", "A", "50.00") // replay
         );
 
-        // 1. Identity ổn định: cùng ID khác payload => conflict.
+        // 1. Stable identity: same ID with different payload => conflict.
         Map<String, Payment> unique = raw.stream().collect(
             Collectors.toMap(
                 Payment::eventId,
@@ -500,7 +500,7 @@ public class AlgorithmVersionBackfillDemo {
             2, RoundingMode.HALF_UP
         );
 
-        // 2. Giả lập các fee rows đã được tạo bởi v1.
+        // 2. Simulate fee rows originally generated by v1.
         Map<String, FeeRow> oldFees = new LinkedHashMap<>();
         unique.values().forEach(payment ->
             oldFees.put(
@@ -510,7 +510,7 @@ public class AlgorithmVersionBackfillDemo {
         Map<LocalDate, BigDecimal> oldDaily =
             totalsByDay(unique.values(), oldFees, day -> true);
 
-        // 3. Xác định sự kiện chịu ảnh hưởng quy tắc mới.
+        // 3. Identify events impacted by the new rule.
         List<Payment> affected = unique.values().stream()
             .filter(payment -> needsRecompute(payment, v1, v2))
             .toList();
@@ -519,8 +519,8 @@ public class AlgorithmVersionBackfillDemo {
             .map(Payment::day)
             .collect(Collectors.toCollection(TreeSet::new));
 
-        // 4. Chỉ tính lại fee rows cần thiết.
-        // Dòng reuse vẫn giữ producedBy=fee-rule-v1.
+        // 4. Recompute only required fee rows.
+        // Reused rows keep producedBy=fee-rule-v1.
         Map<String, FeeRow> updatedFees =
             new LinkedHashMap<>(oldFees);
         affected.forEach(payment ->
@@ -529,8 +529,8 @@ public class AlgorithmVersionBackfillDemo {
             )
         );
 
-        // 5. Rebuild toàn bộ aggregate ngày bị ảnh hưởng.
-        // Các event B/C trong những ngày ấy vẫn được cộng.
+        // 5. Rebuild full daily aggregates for affected days.
+        // Unchanged B/C events on those days are still included.
         Map<LocalDate, BigDecimal> updatedDaily =
             new TreeMap<>(oldDaily);
         updatedDaily.putAll(
@@ -539,7 +539,7 @@ public class AlgorithmVersionBackfillDemo {
             )
         );
 
-        // 6. Kiểm chứng các bất biến của fixture.
+        // 6. Verify fixture invariants.
         if (raw.size() != 9 || unique.size() != 8
                 || affected.size() != 4
                 || dirtyDays.size() != 3
@@ -579,7 +579,7 @@ public class AlgorithmVersionBackfillDemo {
 }
 ~~~
 
-Đầu ra trọng tâm:
+Key output:
 
 ~~~text
 raw=9, unique=8, replay=1
@@ -590,46 +590,46 @@ provenance={fee-rule-v1=4, fee-rule-v2=4}
 oldTotal=34.00, newTotal=37.00, delta=3.00
 ~~~
 
-### Đọc đúng ý nghĩa
+### Interpreting the Output Correctly
 
-- **recomputed=4:** Có 4 event A thuộc phạm vi thay đổi; cần tính lại phí per-event.
-- **reused=4:** Bốn event B/C không đổi rate, rounding hoặc scale trong fixture; có thể reuse theo bằng chứng ngữ nghĩa.
-- **changedDays=3:** Các ngày 26, 27 và 28 có event A nên cần cập nhật aggregate.
-- **29/11 giữ nguyên:** Ngày ấy chỉ có P08 nhóm B.
-- **provenance hỗn hợp:** Dataset revision mới vẫn có bốn FeeRow do v1 sản xuất và bốn FeeRow do v2 sản xuất. Manifest có thể ghi validatedFor=v2 cho bốn bản reuse nhưng không được sửa giả producedBy.
-- **delta=3.00:** Chênh lệch sau tái xử lý, không phải lý do để cộng vô điều kiện 3.00 vào mọi sink khi retry.
+- **recomputed=4:** 4 category-A events fall under the rule change and need fee recomputation.
+- **reused=4:** 4 B/C events saw no rate, rounding, or scale changes in this fixture and can be reused with semantic proof.
+- **changedDays=3:** days 26, 27, and 28 have category-A events and require daily aggregate updates.
+- **29/11 untouched:** that day has only P08 in category B.
+- **Mixed provenance:** the new dataset revision holds four `FeeRow`s produced by v1 and four by v2. Manifests can record `validatedFor=v2` for reused rows without faking `producedBy`.
+- **delta=3.00:** post-reprocessing net difference, not a license to blindly add 3.00 into sinks on retry.
 
-### Giới hạn của ví dụ
+### Example Limitations
 
-Chương trình giả định metadata category đã được chuẩn hóa, không đổi giữa hai phiên bản, cùng snapshot nguồn và cùng chính sách dedup. Nếu category được JOIN từ dimension sửa hồi tố, tập event cần tính lại phải được tìm theo productId, thời điểm hiệu lực và old/new mapping; lọc category cũ là không đủ.
+The program assumes normalized category metadata that did not change between versions, identical source snapshots, and identical dedup policies. If categories join from a retroactively updated dimension, affected events must be located by `productId`, effective time, and old/new mappings; filtering on the old category alone is insufficient.
 
-Chương trình chỉ tính state trong RAM. Chưa có staging bền vững, source offsets, checkpoint, fingerprint lưu trên artifact hoặc transaction publish; những phần này cần workflow backfill thực.
+State lives strictly in RAM. There is no durable staging, source offsets, checkpoints, persisted artifact fingerprints, or transactional publishing; real backfill workflows require those.
 
-## 9. Các loại thay đổi tạo tập ảnh hưởng khác nhau
+## 9. Different Change Types Yield Different Impact Sets
 
-| Thay đổi | Những gì cần xem xét | Lý do |
+| Change | What to examine | Why |
 | --- | --- | --- |
-| Rate(A) đổi từ ngày D | Event category A từ D và output groups chứa chúng | B/C vẫn dùng công thức cũ |
-| Rounding HALF_UP → HALF_EVEN | Các event có phép làm tròn liên quan, có thể toàn bộ | Kết quả ở điểm hòa có thể đổi |
-| Timezone UTC → timezone khác | Sự kiện gần ranh giới ngày và cả nhóm cũ/nhóm mới | Phân bổ vào window/day khác |
-| Schema hoặc parse amount thay đổi | Các kiểu dữ liệu chịu ảnh hưởng, đôi khi toàn nguồn | Canonical amount có thể đổi |
-| Dedup key thay đổi | Tập raw source events, không chỉ tập unique cũ | Output dedup cũ không giữ đủ chứng cứ |
-| JOIN ProductCategory thay đổi | Fact theo productId và valid-time bị sửa | Category và các phép tính downstream có thể đổi |
-| Average algorithm từ average-of-averages sang sum/count | Các nhóm thiếu trạng thái trung gian đúng | Phải rebuild aggregate từ dữ liệu đủ |
-| Percentile/sketch algorithm đổi | Các nhóm phụ thuộc sketch cũ | Không chắc hai sketch merge được với nhau |
-| Một event cũ bị sửa/xóa | Output theo event và mọi nhóm chịu tác động | Cần retract/add hoặc rebuild |
-| Event đến muộn | Event-time window cũ và các report phụ thuộc | Watermark/offset không chứng minh đã xử lý bằng rule mới |
-| Chỉ thêm log/metrics | Có thể không cần chạy lại dữ liệu nghiệp vụ | Cần test chứng minh semantics không đổi |
+| Rate(A) changes from date D | Category-A events from D onward and their output groups | B/C keep using old formula |
+| Rounding HALF_UP → HALF_EVEN | Events with rounding ties, potentially all | Midpoint outcomes can flip |
+| Timezone UTC → another zone | Events near day boundaries, plus both old and new groups | Events shift windows/days |
+| Schema or amount parsing changes | Affected types, sometimes full source | Canonical amounts can change |
+| Dedup key changes | Raw source events, not just previously deduplicated output | Prior deduplicated outputs lost dropped records |
+| ProductCategory JOIN changes | Facts by `productId` and edited valid-time range | Categories and downstream calculations change |
+| Average logic shifts from avg-of-avgs to sum/count | Groups lacking true intermediate state | Must rebuild aggregates from granular data |
+| Percentile/sketch algorithm changes | Groups relying on old sketches | Different sketches rarely merge cleanly |
+| Historical event edited/deleted | Per-event outputs and all impacted groups | Needs retract/add or rebuild |
+| Late-arriving event | Old event-time windows and dependent reports | Watermarks/offsets do not prove new-rule execution |
+| Logging/metrics added only | Probably no business data rerun needed | Tests must confirm unchanged semantics |
 
-Khi thay đổi cách tính ngày hoặc window, phải kiểm tra **cả nhóm trước và sau**. Một event chuyển từ ngày D1 sang D2 cần gỡ đóng góp ở D1 và thêm ở D2. Chỉ xây lại D2 sẽ giữ dữ liệu thừa trong D1.
+When date or window derivation changes, inspect **both old and new groups**. An event moving from day D1 to D2 must retract from D1 and add to D2. Rebuilding D2 alone leaves stale amounts in D1.
 
-### Thay đổi schema/normalization là thay đổi thuật toán
+### Schema/Normalization Changes Are Algorithm Changes
 
-Một cột amount có thể được parse theo locale khác nhau. Chuỗi “1,000” có thể nghĩa là một nghìn hoặc một giá trị thập phân tùy hợp đồng. Nếu parser, đơn vị đo, timezone, cách xử lý null hoặc canonicalization ID đổi, kết quả downstream có thể đổi dù hàm tính phí vẫn giữ nguyên. Manifest cần bao phủ những bước có ảnh hưởng đầu ra, không chỉ hàm cuối.
+An amount column might parse differently by locale. String `"1,000"` can mean one thousand or a decimal depending on contract. If parsers, units, timezones, null handling, or ID canonicalization change, downstream outputs can shift even if the fee formula stays identical. Manifests must cover every output-affecting step, not just the final calculation.
 
-## 10. SQL và metadata xác định phạm vi cần làm lại
+## 10. SQL and Metadata for Scoping Rework
 
-Một bảng lineage ở mức event có thể chứa:
+An event-level lineage table might hold:
 
 ~~~text
 event_id
@@ -642,7 +642,7 @@ output_revision
 processed_at
 ~~~
 
-Một bảng kế hoạch tái xử lý có thể chứa:
+A reprocessing plan table might hold:
 
 ~~~text
 plan_id
@@ -656,7 +656,7 @@ attempts
 last_error
 ~~~
 
-SQL minh họa chọn các event A bị ảnh hưởng:
+Illustrative SQL selecting impacted category-A events:
 
 ~~~sql
 SELECT DISTINCT
@@ -667,7 +667,7 @@ WHERE p.input_snapshot_id = :snapshot_id
   AND p.category = 'A';
 ~~~
 
-Chọn những partition ngày liên quan:
+Selecting impacted daily partitions:
 
 ~~~sql
 SELECT DISTINCT transaction_date AS dirty_day
@@ -677,7 +677,7 @@ WHERE input_snapshot_id = :snapshot_id
   AND category = 'A';
 ~~~
 
-Khi rebuild aggregate của ngày, **không** chỉ cộng những event A, mà phải lấy mọi event hợp lệ thuộc ngày đó từ phiên bản fee rows được chứng minh đúng:
+When rebuilding a day's aggregate, **do not** sum only category-A events; read all valid events of that day from the verified target-revision fee rows:
 
 ~~~sql
 SELECT transaction_date, SUM(fee_amount) AS daily_fee
@@ -686,69 +686,69 @@ WHERE transaction_date IN (:dirty_days)
 GROUP BY transaction_date;
 ~~~
 
-Ví dụ SQL chỉ mô tả ý tưởng; cú pháp tham số danh sách và cách triển khai một target revision phụ thuộc database. Nếu category được lấy từ dimension có thay đổi, điều kiện lọc phải sử dụng mapping và lịch sử chính xác tại event time.
+These SQL examples illustrate concepts only; list-parameter binding and target-revision mechanics depend on your database. If `category` joins from a mutable dimension, filter predicates must use accurate mappings and history at event time.
 
-### Không chỉ dựa vào algorithm_version khác target
+### Do Not Rely Solely on `algorithm_version != target`
 
-Một câu truy vấn tìm mọi dòng version cũ có thể **tính lại quá nhiều** dòng vốn đã tương đương. Nguy hiểm hơn, nó **bỏ sót** dữ liệu được gắn nhãn target version nhưng bảng tham chiếu hoặc input bị sửa sau đó, và không tìm được các nhóm downstream phải invalidate. Version là **một chiều thông tin của dependency**, không phải toàn bộ kết luận impact.
+Querying every row labeled with an old version can **over-recompute** rows already proven equivalent. Worse, it **misses** rows already stamped with the target version whose reference tables or inputs changed afterward, and fails to propagate invalidation to downstream groups. Version is **one dimension of dependencies**, never the entire impact analysis.
 
-## 11. Các bất biến khi tái xử lý tăng dần
+## 11. Invariants for Incremental Reprocessing
 
-### Bảo toàn số sự kiện logic
+### Conservation of Logical Events
 
-Với fixture:
+In our fixture:
 
 \[
 N_{\mathrm{raw}}=N_{\mathrm{unique}}+N_{\mathrm{replay}}=8+1=9.
 \]
 
-Thay đổi rate không làm xuất hiện event nghiệp vụ mới. Nếu tổng event tăng từ 8 lên 9, có thể bản replay P03 đã bị đếm lại.
+Changing fee rates never creates new business events. If unique event count jumped from 8 to 9, replay P03 was likely double-counted.
 
-### Phân hoạch sự kiện
+### Event Partitioning
 
-Với U là tập event unique của cùng snapshot:
+Let U be unique events in the same snapshot:
 
 \[
 U=U_{\mathrm{recomputed}}\ \dot\cup\ U_{\mathrm{reused}}.
 \]
 
-Trong fixture, **8 = 4 + 4**. Mỗi event có một kết luận rõ trong plan, nhưng khi chạy retry cần thêm idempotent task key vì cùng event vẫn có thể được thử nhiều lần ở mức vận hành.
+In the fixture, **8 = 4 + 4**. Each event receives one clear plan decision, though retries still require idempotent task keys because operational execution may attempt the same event repeatedly.
 
-### Bảo toàn tổng các nhóm
+### Conservation of Group Totals
 
 \[
 \sum_{\mathrm{day}}\mathrm{fee}_{v2}(day)
 =\sum_{\mathrm{unique\ event}}\mathrm{fee}_{v2}(event)=37{,}00.
 \]
 
-Ngày 26/11 có **16.00** chứ không phải 6.00, vì còn đóng góp 10.00 từ nhóm B. Ngày 29/11 vẫn **2.00**, không bị thay đổi vô cớ.
+Nov 26 equals **16.00**, not 6.00, because category B still contributes 10.00. Nov 29 remains **2.00**, untouched.
 
-### Đối soát chênh lệch
+### Delta Reconciliation
 
 \[
 \Delta=\sum_{e\in A}(\mathrm{fee}_{v2}(e)-\mathrm{fee}_{v1}(e))=3{,}00.
 \]
 
-Chỉ có thể dùng công thức này để kết luận tổng chung nếu mọi event ngoài A đã được **chứng minh tương đương**. Nếu còn đổi JOIN, rounding hoặc dedup, A có thể chưa đủ.
+Use this shortcut to verify global totals only when all events outside A are **proven equivalent**. If joins, rounding, or dedup also changed, A alone is incomplete.
 
-### Kiểm tra với full recompute
+### Full Recompute Cross-Check
 
-Trên một bộ dữ liệu thử đại diện, hãy tính **toàn bộ event theo v2** làm kết quả chuẩn rồi so với incremental recompute+reuse. So từng eventId, từng ngày và mọi khóa downstream, không chỉ tổng 37.00, vì hai nhóm có thể sai ngược chiều mà tổng chung vẫn đúng.
+On a representative test dataset, compute **all events under v2** as an oracle and compare against incremental recompute+reuse. Compare every `eventId`, every day, and every downstream key, not just the 37.00 total, because opposite errors across groups can mask each other.
 
-## 12. Batch: Snapshot bất biến và publish an toàn
+## 12. Batch: Immutable Snapshots and Safe Publishing
 
-Một workflow batch hợp lý:
+A sound batch workflow:
 
-1. Chốt input snapshot, schema, ruleVersion, reference snapshots và cutoff.
-2. Lập plan chứa targetVersion, danh sách event và partition cần làm lại.
-3. Recompute các event có thể chịu tác động, đồng thời ghi provenance.
-4. Tính lại hoặc điều chỉnh những aggregate phụ thuộc.
-5. Ghi vào staging theo runId/targetRevision, **không** sửa live revision trước validation.
-6. Đối soát số event, ngày, tổng tiền, schema và lineage.
-7. Publish nguyên tử hoặc bằng cơ chế thay thế có ranh giới rõ; nếu FAIL vẫn phục vụ revision cũ.
-8. Lưu lịch sử plan, validation, attempts, publish pointer và lý do rollback.
+1. Pin input snapshot, schema, `ruleVersion`, reference snapshots, and cutoff.
+2. Generate a plan recording `targetVersion`, candidate events, and partitions to rebuild.
+3. Recompute impacted events while recording provenance.
+4. Recompute or adjust dependent aggregates.
+5. Write to staging by `runId`/`targetRevision`, **never** mutating live revisions pre-validation.
+6. Reconcile event counts, days, totals, schemas, and lineage.
+7. Publish atomically or via clearly bounded replacement; on FAIL keep serving the old revision.
+8. Retain history of plans, validations, attempts, publish pointers, and rollback reasons.
 
-Một trạng thái task có thể là:
+Task lifecycle states might be:
 
 ~~~text
 PLANNED -> RUNNING -> STAGED -> VALIDATED -> PUBLISHED
@@ -756,21 +756,21 @@ PLANNED -> RUNNING -> STAGED -> VALIDATED -> PUBLISHED
                  |-> BLOCKED_DATA_QUALITY
 ~~~
 
-**Đã STAGED không có nghĩa đã PUBLISHED.** Tương tự, một file được tính xong không có nghĩa report phụ thuộc đã được cập nhật.
+**STAGED does not mean PUBLISHED.** Similarly, finishing one file does not imply dependent reports are updated.
 
-### Retry một partition không làm tổng tăng
+### Retrying a Partition Must Not Inflate Totals
 
-Giả sử worker đã ghi aggregate ngày 28/11 là 12.00 vào staging rồi crash trước khi xác nhận. Nếu chạy lại và append thêm 12.00, downstream có thể thành 24.00. Cần upsert/replace theo khóa (targetRevision, day), hoặc thao tác idempotent tương đương.
+Suppose a worker writes Nov 28 aggregate 12.00 to staging and crashes before acknowledging completion. Rerunning and appending 12.00 turns downstream into 24.00. Use upsert/replace keyed on `(targetRevision, day)` or an equivalent idempotent write.
 
-### Nguồn tiếp tục thay đổi trong khi backfill
+### Sources Mutating During Backfill
 
-Có thể backfill lịch sử trên snapshot S72, ghi ranh giới changelog tại S72 rồi catch up các sự kiện/correction sau ranh giới bằng v2. Việc chuyển revision cần ngăn khoảng hở hoặc double count giữa **phần lịch sử** và **phần mới**.
+You can backfill historical snapshot S72, pin the changelog boundary at S72, and catch up post-boundary events/corrections using v2. Version handoff must avoid gaps or double counting between **historical** and **new** slices.
 
-Không tự lùi committed offsets của consumer chính để chạy backfill nếu làm ảnh hưởng luồng sản xuất. Job reprocess riêng với input boundary và output revision riêng thường dễ kiểm chứng hơn.
+Never rewind the main live consumer's committed offsets for backfills if that disrupts production flows. Isolated reprocessing jobs with dedicated input boundaries and output revisions are far easier to verify.
 
-## 13. Streaming: Event time, watermark và hiệu lực thuật toán
+## 13. Streaming: Event Time, Watermarks, and Algorithm Effective Intervals
 
-Một event streaming có thể cần metadata:
+A streaming event may require metadata:
 
 ~~~text
 eventId
@@ -783,30 +783,30 @@ ruleEffectiveInterval
 outputRevision
 ~~~
 
-**Source position** cho biết vị trí log; **algorithmVersionUsed** cho biết đã áp quy tắc nào. Hai chiều này không thể thay thế nhau.
+**Source position** marks log location; **`algorithmVersionUsed`** marks which rule executed. The two cannot substitute for each other.
 
-### Chính sách hiệu lực theo thời gian nào?
+### Which Effective-Time Policy Applies?
 
-- **Event-time policy:** Áp v2 cho sự kiện xảy ra từ 01/11/2026, kể cả nó đến muộn sau deploy.
-- **Deployment-time policy:** Áp v2 cho mọi sự kiện xử lý sau thời điểm triển khai, bất kể eventTime.
+- **Event-time policy:** apply v2 to events occurring from 2026-11-01 onward, even if arriving late post-deploy.
+- **Deployment-time policy:** apply v2 to every event processed after deployment, regardless of `eventTime`.
 
-Đây là hai hợp đồng có thể tạo kết quả khác nhau. Bài toán phí đang dùng **ngày nghiệp vụ của event**, không dùng giờ deploy.
+These two contracts produce different numbers. Our fee problem uses **the event's business date**, not deploy time.
 
-### Late data và cửa sổ cũ
+### Late Data and Closed Windows
 
-Một giao dịch A có eventTime 27/11 nhưng được ingest ngày 30/11 vẫn thuộc ngày 27 theo event time. Nếu report ngày 27 cho phép sửa, phải cập nhật v2 ở ngày 27. Nếu report đã chốt và policy yêu cầu revision lịch sử, đưa sự kiện vào correction/backfill.
+Transaction A with `eventTime` Nov 27 ingested on Nov 30 still belongs to Nov 27 in event time. If Nov 27 reports allow updates, update v2 for Nov 27. If reports closed and policy requires historical revisions, route to correction/backfill.
 
-**Watermark** giúp ước lượng tiến độ event time và kích hoạt cửa sổ, không xác nhận output đã tính theo algorithmVersion nào. **Allowed lateness**, **dedup TTL**, **state retention** và **algorithm effective interval** là bốn khái niệm khác nhau.
+**Watermarks** estimate event-time progress and trigger windows; they never prove which `algorithmVersion` produced an output. **Allowed lateness**, **dedup TTL**, **state retention**, and **algorithm effective interval** are four distinct concepts.
 
-### Thay code của stateful operator
+### Changing Stateful Operator Code
 
-Nếu logic của JOIN hoặc window aggregate thay đổi, state từ checkpoint cũ có thể không tương thích. Các phương án gồm state migration có schema/invariant rõ, chuyển đổi state representation, rebuild từ log/snapshot, hoặc chạy song song v1/v2 trên cùng ranh giới để so trước cutover.
+If JOIN or window aggregate logic changes, checkpoint state from old versions may be incompatible. Options include schema/invariant-verified state migration, state representation conversion, log/snapshot rebuilds, or running v1/v2 in parallel over identical boundaries before cutover.
 
-Không tự nạp checkpoint cũ vào logic mới rồi coi là tái xử lý xong. Partial aggregate cũ có thể đã mất thông tin hoặc làm tròn sớm, nên không còn đủ để sửa metric.
+Never blindly load old checkpoints into new operator logic and assume reprocessing is done. Old partial aggregates may have lost detail or rounded early, leaving insufficient info to fix metrics.
 
-## 14. Phân tán: Lập kế hoạch, partition và dependency propagation
+## 14. Distributed: Planning, Partitioning, and Dependency Propagation
 
-Một pipeline lớn có thể lưu fee rows theo eventId, partition theo ngày và tạo report theo tháng. Khi v2 được phát hành, scheduler cần điều phối đúng các công việc phụ thuộc nhau:
+Large pipelines may store fee rows by `eventId`, partition daily, and build monthly reports. When v2 ships, schedulers must coordinate dependent stages:
 
 ~~~mermaid
 flowchart TB
@@ -820,163 +820,163 @@ flowchart TB
     H --> F
 ~~~
 
-### Lập kế hoạch theo dependency DAG
+### Planning via Dependency DAG
 
-Mỗi node của DAG biểu diễn một artifact hoặc một công đoạn như fee-per-event, fee-per-day, monthly-report. Mỗi cạnh cho biết phụ thuộc. Chỉ bắt đầu node downstream khi tất cả node upstream cần thiết đã đạt trạng thái hợp lệ.
+Each DAG node represents an artifact or stage like fee-per-event, fee-per-day, or monthly-report. Edges encode dependencies. Start downstream nodes only once all required upstream nodes reach valid states.
 
-Nếu report tháng có một số ngày từ v2 và một số ngày từ v1 nhưng chưa có bằng chứng tương đương hoặc metadata phiên bản, việc publish như “report hoàn tất theo v2” có thể sai.
+If a monthly report blends some days from v2 and some from v1 without proven equivalence or version metadata, publishing it as "complete v2 report" is wrong.
 
-**DAG hữu ích nhưng chưa đủ:** Cần tính đúng phạm vi từng node, không chỉ thứ tự thực thi. Một edge “daily depends on fees” phải được cụ thể hóa thành ngày nào phụ thuộc event nào, hoặc ít nhất partition key và rule đủ bảo thủ.
+**A DAG helps yet is insufficient alone:** you must compute exact impacted scopes per node, not merely execution order. An edge "daily depends on fees" must concretize which days depend on which events, or at least conservative partition keys and rules.
 
-### Phân vùng và hot keys
+### Partitioning and Hot Keys
 
-Nếu một nhóm sản phẩm A chiếm 90% giao dịch, bộ lọc affected category A có thể làm một số worker quá tải. Có thể:
+If category A accounts for 90% of volume, filtering affected category A can overload specific workers. You can:
 
-- Chia theo ngày, shard hoặc hash của eventId để tính per-event.
-- Gộp các FeeRow đã tính thành aggregate theo ngày sau khi kết thúc các shard.
-- Dùng checkpoint và bounded queues để không phải giữ toàn bộ candidate rows trong RAM.
-- Đo tỷ lệ dữ liệu affected, kích thước partition, shuffle volume, thời gian đọc snapshot và lag.
+- Shard by day, sub-shard, or `eventId` hash when computing per-event fees.
+- Merge computed `FeeRow`s into daily aggregates after shards finish.
+- Use checkpoints and bounded queues to avoid holding all candidate rows in RAM.
+- Measure affected data ratio, partition sizes, shuffle volume, snapshot read times, and lag.
 
-**Không đổi khóa định danh sự kiện** chỉ để phân tải mà làm mất bảo đảm dedup. Chia việc có thể dùng shard xử lý, nhưng output phải có **logical key ổn định** để merge và upsert.
+**Never alter event identity keys** solely for load balancing if doing so breaks deduplication. Execution may shard arbitrarily, yet outputs must keep **stable logical keys** for merging and upserting.
 
-### Backpressure và ưu tiên công việc
+### Backpressure and Job Prioritization
 
-Khi nguồn streaming hiện tại đang tải cao, một backfill lớn có thể cạnh tranh tài nguyên. Scheduler cần quota, concurrency limit, queue có giới hạn và ưu tiên theo SLA. Nếu reference store bị quá tải, retry có backoff thay vì tạo bão request.
+When live streams run under heavy load, large backfills compete for resources. Schedulers need quotas, concurrency limits, bounded queues, and SLA-based priority. When reference stores overload, retry with backoff instead of causing request storms.
 
-Có thể xử lý theo những đợt ngày/partition, nhưng **không publish report phụ thuộc** khi mới có một phần kết quả mà không gắn trạng thái provisional hoặc revision chưa hoàn tất. Progress task và độ hoàn chỉnh của dataset là hai khái niệm khác nhau.
+You can process daily partitions in waves, yet **never publish dependent reports** with partial results unless marked provisional or incomplete revision. Task progress and dataset completeness are different concepts.
 
-### Lease/fencing khi chạy nhiều worker
+### Multi-Worker Leases and Fencing
 
-Hai worker có thể cùng nhận một task sau retry hoặc rebalance. Dùng task key và lease/epoch/fencing token phù hợp để tránh worker cũ ghi đè kết quả của worker mới. Khi một worker mất quyền sở hữu, không cho nó xuất bản revision cũ dù quá trình tính trong RAM đã hoàn tất.
+Two workers may pick up the same task after retries or rebalances. Use task keys and leases/epochs/fencing tokens so stale workers cannot overwrite newer workers' outputs. Once a worker loses ownership, forbid publishing older revisions even if its in-RAM calculation finished.
 
-## 15. Lỗi, retry và bảo đảm không áp kết quả hai lần
+## 15. Failures, Retries, and Preventing Double Application
 
-Tình huống thường gặp:
+Common failure sequence:
 
-1. Worker tính lại fee của P05 thành 7.20.
-2. Worker ghi staging thành công nhưng chưa ghi task status.
-3. Worker crash.
-4. Retry chạy lại P05 và ghi tiếp.
+1. Worker recomputes P05's fee as 7.20.
+2. Worker writes to staging successfully yet fails to update task status.
+3. Worker crashes.
+4. Retry re-runs P05 and writes again.
 
-Nếu sink dùng **append** không khóa, có thể tạo hai dòng fee của P05 và khiến SUM bị nhân đôi. Cần:
+If the sink uses keyless **append**, two P05 fee rows appear and double `SUM`. Require:
 
-- Khóa output logic như (targetRevision, eventId) cho fee rows.
-- Khóa aggregate như (targetRevision, day) cho daily totals.
-- Ghi kiểu **replace/upsert** hoặc transaction theo các khóa đó.
-- Dùng dedup/unique constraints để xử lý bản phát lại của event nguồn.
-- Giữ trạng thái task với attempts, checkpoint và ranh giới commit.
+- Logical output keys like `(targetRevision, eventId)` for fee rows.
+- Aggregate keys like `(targetRevision, day)` for daily totals.
+- **Replace/upsert** or transactional writes on those keys.
+- Dedup/unique constraints handling source event replays.
+- Task state tracking attempts, checkpoints, and commit boundaries.
 
-### Bảng lỗi và xử lý
+### Error and Handling Table
 
-| Tình huống | Hành động | Không nên |
+| Situation | Action | Avoid |
 | --- | --- | --- |
-| Raw input thiếu eventId | Quarantine/blocked data quality | Tự tạo eventId từ amount và bỏ duplicate |
-| RuleVersion không được nhận diện | Dừng plan hoặc yêu cầu metadata hợp lệ | Tự tính theo rule đang deploy |
-| Reference snapshot thiếu | Chờ/tải bản đúng hoặc báo blocker | Lấy snapshot hiện tại tùy ý |
-| EventId cùng khóa khác payload | Conflict và điều tra | Giữ bản đến đầu mà không báo |
-| Worker timeout sau ghi staging | Retry idempotent theo output key | Append một bản nữa |
-| Partial aggregate sai | Rebuild nhóm từ FeeRow chính xác | Chỉ sửa tổng theo cảm tính |
-| Checkpoint state không tương thích | Migration hoặc replay có kiểm soát | Khôi phục state cũ theo cách không kiểm chứng |
-| Snapshot nguồn bị thay đổi | Pin snapshot lại hoặc hủy plan | Tiếp tục công bố như cùng input |
-| Validation FAIL | Giữ revision cũ, ghi lý do | Publish trước và sửa sau không có revision |
-| Publish xong nhưng ack thất bại | Kiểm tra revision pointer trước khi retry | Publish thêm một revision khác vô điều kiện |
+| Raw input missing `eventId` | Quarantine / block data quality | Synthesizing `eventId` from amount and skipping dedup |
+| Unrecognized `RuleVersion` | Halt plan or require valid metadata | Silently computing with currently deployed rule |
+| Missing reference snapshot | Wait/fetch exact version or raise blocker | Grabbing arbitrary current live snapshot |
+| Same `eventId`, differing payload | Raise conflict and investigate | Keeping first seen silently |
+| Worker times out after staging write | Idempotent retry by output key | Appending another copy |
+| Bad partial aggregate | Rebuild group from verified `FeeRow`s | Tweaking totals manually |
+| Incompatible checkpoint state | Controlled migration or replay | Loading old state unverified |
+| Source snapshot mutated | Re-pin snapshot or abort plan | Publishing as if input stayed identical |
+| Validation FAIL | Keep old revision, log reasons | Publishing first and fixing later without revisions |
+| Publish succeeds, ack fails | Check revision pointer before retrying | Unconditionally publishing another revision |
 
-### Exactly-once effect không phải chỉ một checkbox
+### Exactly-Once Effect Is Not Just a Checkbox
 
-Một engine có thể checkpoint operator state và source positions, nhưng sink bên ngoài không hỗ trợ commit tương thích. Khi đó một sự kiện hoặc partial result có thể được ghi hai lần dù state bên trong phục hồi đúng.
+An engine may checkpoint operator state and source positions, yet external sinks may lack compatible commit protocols. An event or partial result can still double-write despite clean internal state recovery.
 
-Cần xác định **phạm vi** bảo đảm: nguồn, dedup, state, staging, output revision, báo cáo downstream và side outputs. Giải pháp có thể là transactional sink, idempotent upsert, outbox/inbox hoặc atomic replacement. Mọi kỹ thuật đều cần test crash ở đúng ranh giới.
+Define the **guarantee boundary** end-to-end: sources, dedup, state, staging, output revisions, downstream reports, and side outputs. Solutions combine transactional sinks, idempotent upserts, outbox/inbox patterns, or atomic replacements. Test crashes right at every boundary.
 
-## 16. Tính xác định và khả năng tái lập kết quả
+## 16. Determinism and Reproducibility
 
-Để biết một phiên bản thuật toán đã tạo đúng kết quả nào, cần hạn chế những phụ thuộc ẩn:
+To verify which results an algorithm version produced, eliminate hidden non-determinism:
 
-| Nguồn không xác định | Ví dụ | Cách kiểm soát |
+| Non-determinism source | Example | Control |
 | --- | --- | --- |
-| Đồng hồ hiện tại | Lọc theo Instant.now trong hàm map | Truyền cutoff thời gian cố định |
-| Random không seed | Sampling/hashing ngẫu nhiên | Ghi seed, thuật toán hoặc dùng deterministic key |
-| Locale/timezone mặc định | Parse ngày/tiền khác máy | Ghi locale, ZoneId và quy tắc chuyển đổi |
-| Floating-point reduction order | Parallel sum double khác theo partition | Chọn kiểu số và tolerance/precision policy |
-| Map iteration order | Xuất JSON/list khác nhau | Sort theo khóa có ý nghĩa |
-| External lookup live | ProductCategory đổi trong lúc backfill | Pin reference snapshot/as-of join |
-| Runtime/library upgrade | Hàm normalize đổi hành vi | Ghi build/dependency version và compatibility test |
-| Thời gian xử lý | Rule theo lúc deploy thay vì eventTime | Định nghĩa effective-time rõ |
-| Nguồn mutable | File bị thay khi reprocess | Checksum, immutable snapshot, transaction boundary |
+| Wall-clock time | Filtering via `Instant.now` inside map | Pass fixed cutoff timestamps |
+| Unseeded randomness | Random sampling/hashing | Record seeds/algorithms or use deterministic keys |
+| Default locale/timezone | Parsing dates/money differently per host | Explicitly pass locale, `ZoneId`, and conversion rules |
+| Floating-point reduction order | Parallel `double` sums vary by partition | Pick exact numeric types and tolerance/precision rules |
+| Map iteration order | JSON/list serialization varies | Sort by meaningful keys |
+| Live external lookups | `ProductCategory` mutates mid-backfill | Pin reference snapshots / as-of joins |
+| Runtime/library upgrades | Normalizer behavior shifts | Track build/dependency versions and compatibility tests |
+| Processing time | Rules applied by deploy time instead of `eventTime` | Define effective-time semantics explicitly |
+| Mutable sources | Files overwritten before reprocess | Checksums, immutable snapshots, transaction cuts |
 
-**Tái lập** có thể có hai mục tiêu:
+**Reproducibility** has two targets:
 
-- **Semantic reproducibility:** Cùng kết quả nghiệp vụ theo hợp đồng, dù thứ tự serialize hoặc chữ số biểu diễn không quan trọng.
-- **Bit-for-bit reproducibility:** Byte đầu ra giống hoàn toàn, cần pin thêm thứ tự, định dạng, runtime và các phụ thuộc serialization.
+- **Semantic reproducibility:** identical contracted business outcomes, even if serialization order or insignificant formatting differs.
+- **Bit-for-bit reproducibility:** byte-identical outputs requiring pinned ordering, formatting, runtimes, and serialization dependencies.
 
-Phải chọn mục tiêu phù hợp. Nếu dữ liệu tiền có hợp đồng chính xác 2 chữ số thập phân, không chấp nhận sai 0.01 chỉ vì “kết quả gần đúng”. Nếu đo lường khoa học dùng double, có thể yêu cầu sai số trong tolerance đã công bố thay vì byte-for-byte.
+Pick the right target. If money contracts require exact 2 decimal places, never tolerate a 0.01 diff as "close enough." If scientific floats use `double`, specify approved error tolerances instead of byte-for-byte identity.
 
-### Version sau rollback
+### Versions After Rollback
 
-Nếu phát hành v2 rồi rollback sang v1, output được publish lại **không tự có cùng revision với bản v1 cũ**: input snapshot có thể đã đổi. Hãy giữ semantic rule version và output revision riêng, ví dụ rule v1 nhưng dataset revision R8 trên snapshot S73. Không sửa nhãn cũ để xóa dấu vết rollback.
+Deploying v2 and rolling back to v1 does **not revert published output to the exact old v1 revision**: input snapshots may have moved on. Keep semantic rule versions and output revisions separate — e.g., rule v1 yet dataset revision R8 over snapshot S73. Never mutate old labels to erase rollback history.
 
-## 17. Kiểm thử kế hoạch impact và phạm vi tái xử lý
+## 17. Testing Impact Plans and Reprocessing Scope
 
-Một kế hoạch chỉ đúng khi **không bỏ sót tác động**. Bộ kiểm thử cần có cả fixture theo từng event lẫn các trường hợp thay đổi phụ thuộc:
+A plan is correct only if it **misses zero impacted results**. Tests must cover per-event fixtures and dependency mutations:
 
-| Test | Kỳ vọng |
+| Test | Expectation |
 | --- | --- |
-| Fixture 9 raw, một P03 replay | 8 event unique, không tính lặp P03 |
-| Chuyển rate(A) từ 5% lên 6% | Chọn đúng 4 event A |
-| B/C không đổi | 4 FeeRow có thể reuse khi assumptions giữ nguyên |
-| Fee P01 | 5.00 → 6.00 |
-| Fee P03 | 2.50 → 3.00 |
-| Fee P05 | 6.00 → 7.20 |
-| Fee P07 | 1.50 → 1.80 |
-| Day 26/11 | 15.00 → 16.00, vẫn có P02/B |
+| 9-row fixture with one P03 replay | 8 unique events, P03 not double-charged |
+| Shift `rate(A)` from 5% to 6% | Selects exact 4 category-A events |
+| B/C unchanged | 4 `FeeRow`s reusable while assumptions hold |
+| P01 fee | 5.00 → 6.00 |
+| P03 fee | 2.50 → 3.00 |
+| P05 fee | 6.00 → 7.20 |
+| P07 fee | 1.50 → 1.80 |
+| Day 26/11 | 15.00 → 16.00, retaining P02/B |
 | Day 27/11 | 6.50 → 7.00 |
 | Day 28/11 | 10.50 → 12.00 |
-| Day 29/11 | Giữ 2.00 |
-| Tổng fee | 34.00 → 37.00; delta=3.00 |
-| Input ngày trước mốc hiệu lực | Áp logic cũ theo policy |
-| Thay rounding toàn bộ | Predicate phải chọn phạm vi rộng hơn chỉ category A |
-| Dimension category đổi hồi tố | Tìm fact theo productId và valid-time, không chỉ category cũ |
-| Dedup identity đổi | Reprocess từ raw hoặc nguồn có đủ lineage |
-| Timezone đổi | Có thể gỡ khỏi day cũ và thêm day mới |
-| Rebuild với thứ tự input đảo | Kết quả chuẩn như nhau khi identity và số học cho phép |
-| Reprocess một partition hai lần | Không nhân đôi output |
-| Crash sau staging, trước ack | Retry không append tổng lần nữa |
-| Tập output v2 thiếu một dirty day | Validation FAIL, chưa publish |
-| Tham chiếu snapshot thiếu | Không chọn bản live không được pin |
-| Rollback sau publish | Phục vụ revision xác định, không che provenance |
+| Day 29/11 | Remains 2.00 |
+| Total fees | 34.00 → 37.00; delta=3.00 |
+| Input dated pre-effective date | Applies old logic per policy |
+| Global rounding mode change | Predicate expands beyond category A alone |
+| Category dimension edits retroactively | Finds facts via `productId` and valid-time, not old category alone |
+| Dedup identity changes | Reprocesses from raw or lineage-complete sources |
+| Timezone changes | Retracts from old day and adds to new day |
+| Rebuild with reversed input order | Identical canonical results under commutative rules |
+| Reprocess one partition twice | Outputs do not double |
+| Crash post-staging, pre-ack | Retry does not append totals again |
+| v2 output missing one dirty day | Validation FAILS, blocks publication |
+| Missing reference snapshot | Refuses unpinned live fallback |
+| Post-publish rollback | Serves explicit revision without falsifying provenance |
 
-### Test đối chiếu toàn bộ và tăng dần
+### Full vs. Incremental Cross-Checks
 
-Trong môi trường kiểm thử, xây một đường **full recompute v2** từ input snapshot và một đường **incremental v2** từ output v1 + affected set. So sánh hai đường trên mọi khóa output sau chuẩn hóa.
+In test suites, run a **full v2 recompute** from input snapshots alongside **incremental v2** (v1 outputs + affected set). Compare every normalized output key across both.
 
-Thêm kiểm thử sinh dữ liệu ngẫu nhiên có seed cố định cho các mức rate, amount, category, ngày và số bản replay. Nếu một trường hợp test phát hiện kết quả full/incremental khác nhau, cần điều tra predicate, lineage hoặc cách publish, không nới lỏng assertion một cách tùy tiện.
+Add seeded randomized property tests varying rates, amounts, categories, dates, and replay counts. Whenever full and incremental diverge, debug predicates, lineage, or publishing — never relax assertions lazily.
 
-### Test phạm vi thay đổi
+### Scope-Change Tests
 
-Cố tình đổi thêm một phụ thuộc (ví dụ rounding hoặc category reference) nhưng giữ tên ruleVersion như cũ. Test phải chỉ ra rằng **fingerprint hoặc manifest dependency khác**, và invalidation plan không được coi kết quả cũ là hợp lệ chỉ vì version string giống nhau.
+Intentionally alter an extra dependency (such as rounding or category reference) while keeping the `ruleVersion` string unchanged. Tests must show that **manifest fingerprints or dependency metadata differ**, preventing the invalidation planner from trusting stale results based solely on matching version strings.
 
-## 18. Quan sát vận hành và kiểm toán
+## 18. Operational Observability and Auditing
 
-Các metric/cột báo cáo nên có tên và đơn vị rõ:
+Metrics and report columns need clear names and units:
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| reprocess_candidates_total | Số event/partition được chọn làm candidate |
-| reprocess_recomputed_total | Số logical event đã được tính lại thành công |
-| reprocess_reused_total | Số logical event được chứng minh tương đương và reuse |
-| reprocess_dirty_partitions | Số partition phải rebuild |
-| reprocess_task_attempts_total | Số lần thử, kể cả retry |
-| reprocess_task_failures_total{reason} | Số lần lỗi theo reason hữu hạn |
-| reprocess_staging_bytes | Dung lượng artifact chưa publish |
-| reprocess_validation_failures_total | Số lần kiểm chứng không đạt |
-| output_revision_published | Revision hiện hành/metadata tương ứng |
-| reprocess_backlog | Số task còn chờ |
-| reprocess_lag_seconds | Độ trễ từ sự kiện thay đổi tới publish được kết quả tương ứng |
-| checkpoint_duration_seconds | Thời gian checkpoint |
-| sink_retry_total | Số lần retry ghi sink |
+| `reprocess_candidates_total` | Events/partitions flagged as candidates |
+| `reprocess_recomputed_total` | Logical events successfully recomputed |
+| `reprocess_reused_total` | Logical events proven equivalent and reused |
+| `reprocess_dirty_partitions` | Partitions requiring rebuild |
+| `reprocess_task_attempts_total` | Execution attempts including retries |
+| `reprocess_task_failures_total{reason}` | Failures grouped by bounded reason codes |
+| `reprocess_staging_bytes` | Unpublished staged artifact footprint |
+| `reprocess_validation_failures_total` | Failed verification checks |
+| `output_revision_published` | Current published revision/metadata |
+| `reprocess_backlog` | Pending tasks awaiting execution |
+| `reprocess_lag_seconds` | Delay from rule/source change to published update |
+| `checkpoint_duration_seconds` | Checkpoint execution time |
+| `sink_retry_total` | Sink write retry count |
 
-Không dùng eventId, mã khách hàng hoặc payload làm nhãn metric có cardinality cao. Chi tiết theo event thuộc bảng lineage, log hoặc audit có phân quyền và retention. Counter attempt có thể lớn hơn số logical event, không dùng nó để đối soát số giao dịch.
+Never put high-cardinality `eventId`, customer IDs, or payloads into metric labels. Event-level details belong in access-controlled lineage tables, logs, or audits with bounded retention. Attempt counters can exceed logical event counts; never reconcile transaction volumes against attempt counters.
 
-### Một báo cáo kết thúc job nên có
+### Sample Job Summary Report
 
 ~~~text
 changeId: fee-policy-change-017
@@ -996,84 +996,75 @@ validation: PASS
 publishRevision: R7
 ~~~
 
-Các giá trị là **fixture minh họa**, không phải kết quả của một job production thực. Báo cáo phải dẫn tới plan, snapshot và bằng chứng validation, không chỉ một dòng “SUCCESS”.
+These numbers are an **illustrative fixture**, not production job output. Reports must link directly to plans, snapshots, and validation evidence rather than emitting a bare `"SUCCESS"`.
 
-## 19. Bài thực hành theo độ khó tăng dần
+## 19. Progressive Practice Exercises
 
-### Bài 1 — Phân biệt các loại phiên bản
+### Exercise 1 — Distinguish Version Types
 
-Cho một thuật toán tính tổng phí có codeBuild thay đổi nhưng ruleVersion giữ nguyên; sau đó cho ruleVersion giữ nguyên nhưng reference category snapshot đổi. Hãy xác định cần ghi metadata nào để nhận diện tình huống.
+A fee-summing algorithm changes `codeBuild` while keeping `ruleVersion` identical; later, `ruleVersion` stays identical while the category reference snapshot changes. Identify all metadata needed to detect each case.
 
-**Đạt khi:** Nêu được code artifact, semantic rule, config, schema, reference snapshot, input snapshot và output revision là các chiều khác nhau.
+**Pass criteria:** Distinguishes code artifacts, semantic rules, configs, schemas, reference snapshots, input snapshots, and output revisions as independent axes.
 
-### Bài 2 — Tính impact của fixture bằng tay
+### Exercise 2 — Hand-Compute Fixture Impact
 
-Từ bảng 8 event duy nhất, tìm các event thuộc rate(A) mới, tính fee v1/v2, tổng từng ngày và delta. Chỉ ra những ngày không cần sửa.
+From the 8 unique events, locate those matching the new `rate(A)`, compute v1/v2 fees, daily totals, and deltas, and note unchanged days.
 
-**Đạt khi:** Có 4 event cần recompute, 3 ngày dirty, tổng 34.00 → 37.00 và ngày 29/11 giữ 2.00.
+**Pass criteria:** Finds 4 recomputed events, 3 dirty days, total shifting 34.00 → 37.00, and Nov 29 staying 2.00.
 
-### Bài 3 — Java Collections và Stream API
+### Exercise 3 — Java Collections and Stream API
 
-Chạy ví dụ Java, in thêm danh sách eventId bị ảnh hưởng. Tạo một rule v3 chỉ thay rate(B) thành 7%. Viết predicate chọn dữ liệu ảnh hưởng từ v2 sang v3, sau đó nhóm lại theo ngày.
+Run the Java demo and also print affected `eventId`s. Create rule v3 updating only `rate(B)` to 7%. Write a predicate selecting affected records from v2 to v3, then regroup by day.
 
-**Đạt khi:** Predicate không dùng riêng so chuỗi version; daily aggregate còn đủ đóng góp A/C.
+**Pass criteria:** Predicate does not compare version strings alone; daily aggregates preserve A/C contributions.
 
-### Bài 4 — Cấu hình làm tròn và dữ liệu biên
+### Exercise 4 — Rounding Config and Boundary Values
 
-Tạo các khoản nhỏ có fee nằm đúng điểm hòa khi làm tròn 2 chữ số. Đổi HALF_UP sang HALF_EVEN. So full recompute và incremental plan với predicate chỉ category A.
+Generate small payments whose 2-decimal fees land right on rounding ties. Switch `HALF_UP` to `HALF_EVEN`. Compare full recompute against an incremental plan using a category-A-only predicate.
 
-**Đạt khi:** Chứng minh được vì sao predicate A là thiếu và phải mở rộng phạm vi.
+**Pass criteria:** Proves why a category-A-only predicate is incomplete and must widen scope.
 
-### Bài 5 — Reference version hồi tố
+### Exercise 5 — Retroactive Reference Versions
 
-Cho category của một product đổi từ B sang A có hiệu lực trước ngày giao dịch nhưng bản cập nhật dimension đến sau. Dùng temporal join và tìm những event cần tính lại, kể cả những event mà output cũ ghi category B.
+Switch a product's category from B to A effective before the transaction date, yet deliver the dimension update late. Use a temporal join to locate affected events, including those stamped category B in old outputs.
 
-**Đạt khi:** Không dựa vào category cũ làm bộ lọc duy nhất, có rút/thêm đóng góp vào nhóm đúng.
+**Pass criteria:** Does not filter solely on old output categories; retracts from and adds to correct groups.
 
-### Bài 6 — Batch staging và retry
+### Exercise 6 — Batch Staging and Retries
 
-Tạo plan gồm 3 dirty days; gây crash sau khi ghi ngày 28/11 vào staging nhưng trước khi cập nhật status. Retry task và xác minh không xuất hiện hai kết quả cho ngày 28/11.
+Plan 3 dirty days; inject a crash after writing Nov 28 to staging yet before updating task status. Retry the task and verify Nov 28 does not appear twice.
 
-**Đạt khi:** Staging idempotent, validation chỉ PASS khi cả 3 ngày đã đủ; live revision cũ không bị trộn.
+**Pass criteria:** Idempotent staging; validation passes only when all 3 days complete; old live revisions stay unmixed.
 
-### Bài 7 — Streaming và phân tán
+### Exercise 7 — Streaming and Distributed Execution
 
-Thiết kế xử lý event time cùng mốc hiệu lực policy, một late event, một worker rebalance và sink chậm. Dùng checkpoint, task key, replay/backfill và revision.
+Design handling for event-time policy effective dates alongside a late event, a worker rebalance, and a slow sink using checkpoints, task keys, replays/backfills, and revisions.
 
-**Đạt khi:** Kết quả chốt khớp full batch trên cùng snapshot/cutoff; không mất event, không đếm lặp, có provenance version cho mỗi output.
+**Pass criteria:** Final output matches full batch at identical snapshot/cutoff; zero dropped or double-counted events; per-output provenance preserved.
 
-## 20. Checklist trước khi vận hành xử lý tăng dần
+## 20. Pre-Production Checklist for Incremental Reprocessing
 
-- [ ] Ghi semantic rule version, build ID và tham số ảnh hưởng kết quả.
-- [ ] Ghi schema, normalization, timezone, rounding và reference snapshot.
-- [ ] Ghi input snapshot/cutoff hoặc source positions theo từng nguồn.
-- [ ] Ghi output revision và producedBy riêng với validatedFor khi reuse.
-- [ ] Không đồng nhất algorithmVersion với checkpoint hoặc business version.
-- [ ] Có change impact specification và mốc hiệu lực được kiểm chứng.
-- [ ] Candidate predicate bảo thủ: không bỏ sót input có thể thay đổi kết quả.
-- [ ] Lan truyền invalidation tới mọi output nhóm/report phụ thuộc.
-- [ ] Nếu đổi window/timezone, cập nhật cả nhóm cũ và nhóm mới.
-- [ ] Nếu đổi dedup/schema, có nguồn raw đủ để tái dựng dữ liệu.
-- [ ] Không âm thầm dùng bảng reference live thay snapshot đã pin.
-- [ ] Output từng event và từng nhóm có khóa idempotent.
-- [ ] Plan, task, staging và published revision có trạng thái riêng.
-- [ ] Chạy lại task không append hoặc cộng tổng hai lần.
-- [ ] Validation so full recompute với incremental trên fixture đại diện.
-- [ ] Đối soát counts, sum, dirty partitions và lineage ở cùng snapshot.
-- [ ] Có checkpoint/recovery và chính sách xử lý late data/correction.
-- [ ] Quản lý state migration khi thay stateful operator hoặc ruleVersion.
-- [ ] Phân tán có fencing/ownership, giới hạn concurrency và backpressure.
-- [ ] Có khả năng rollback về một revision rõ ràng, không sửa provenance cũ.
-- [ ] Monitoring phân biệt số event logic và số processing attempts.
-- [ ] Không publish khi thiếu dependency hoặc validation chưa PASS.
+- [ ] Record semantic rule versions, build IDs, and output-affecting parameters.
+- [ ] Record schemas, normalization, timezones, rounding, and reference snapshots.
+- [ ] Record input snapshots/cutoffs or per-source positions.
+- [ ] Record output revisions, keeping `producedBy` distinct from `validatedFor` on reuse.
+- [ ] Never equate `algorithmVersion` with checkpoints or business versions.
+- [ ] Maintain verified change impact specifications and effective intervals.
+- [ ] Keep candidate predicates conservative: never omit inputs whose results can change.
+- [ ] Propagate invalidation across all dependent group/report outputs.
+- [ ] When windows or timezones change, update both old and new groups.
+- [ ] When dedup or schemas change, retain raw sources sufficient to rebuild data.
+- [ ] Never silently query live reference tables instead of pinned snapshots.
+- [ ] Give both per-event and per-group outputs idempotent keys.
+- [ ] Track states separately for plans, tasks, staging, and published revisions.
+- [ ] Retrying a task never appends or double-adds totals.
+- [ ] Validation compares full recompute against incremental on representative fixtures.
+- [ ] Reconcile counts, sums, dirty partitions, and lineage at identical snapshots.
+- [ ] Provide checkpoints/recovery and late-data/correction policies.
+- [ ] Manage state migration when changing stateful operators or `ruleVersion`.
+- [ ] Distributed runs enforce fencing/ownership, concurrency limits, and backpressure.
+- [ ] Support clean rollbacks to explicit revisions without erasing old provenance.
+- [ ] Monitoring distinguishes logical events from processing attempts.
+- [ ] Never publish with missing dependencies or unpassed validation.
 
-**Điểm cốt lõi:** Ghi nhận phiên bản thuật toán có ý nghĩa khi nó giúp trả lời chính xác **“kết quả này được tạo từ quy tắc và dữ liệu nào, và thay đổi mới tác động đến kết quả nào?”**. Trong DATA_PROCESSING, muốn xử lý tăng dần đúng phải kết hợp **semantic version, dependency lineage, predicate ảnh hưởng an toàn, kế hoạch rebuild, kiểm chứng và publish idempotent**. Java Collections/Stream API có thể minh họa cách chọn event và aggregate; khi đưa vào batch, streaming hoặc phân tán, còn phải pin snapshot, quản lý event time, state, watermark, backpressure, checkpoint và sink để tái xử lý ít nhất có thể **nhưng không bỏ sót dữ liệu cần sửa**.
-
-
-
-
-
-
-
-
-
+**Core point:** Tracking algorithm versions is meaningful when it accurately answers **"which rules and data produced this result, and which results are impacted by a change?"**. In DATA_PROCESSING, correct incremental processing combines **semantic versioning, dependency lineage, safe impact predicates, rebuild planning, verification, and idempotent publication**. Java Collections and the Stream API illustrate event selection and aggregation cleanly; in batch, streaming, or distributed deployments, you must also pin snapshots and manage event time, state, watermarks, backpressure, checkpoints, and sinks to reprocess as little as possible **while never missing records that need fixing**.

@@ -1,61 +1,61 @@
-# Chuẩn bị migration cùng dữ liệu mẫu có thể lặp lại
+# Preparing Migrations and Repeatable Sample Data
 
-Một kiểm thử mapper chỉ có ý nghĩa khi biết schema và dữ liệu ban đầu của nó đến từ đâu. Nếu test phụ thuộc vào database đã có sẵn trên máy người viết, kết quả có thể thay đổi theo lần chạy, thứ tự test hoặc môi trường CI.
+A mapper test is only meaningful when you know where its schema and initial data come from. If tests rely on a database already sitting on the author's machine, outcomes can vary across runs, test order, or CI environments.
 
-Với MyBatis, SQL và ánh xạ phụ thuộc trực tiếp vào tên cột, kiểu dữ liệu, constraint và hành vi của database. Vì vậy, môi trường kiểm thử cần được dựng từ migration được quản lý cùng ứng dụng, sau đó nạp fixture có chủ đích cho từng nhóm tình huống.
+With MyBatis, SQL and mappings depend directly on column names, data types, constraints, and database behavior. Therefore, the test environment should be built from migrations managed alongside the application, then loaded with purposeful fixtures per scenario group.
 
-“Mẫu có thể lặp lại” nghĩa là cùng phiên bản schema và cùng kịch bản đầu vào tạo ra cùng trạng thái ban đầu mà test mong đợi. Nó không nhất thiết nghĩa là một file INSERT có thể chạy vô hạn trên mọi database đang có dữ liệu.
+"Repeatable sample" means the same schema version and the same input scenario produce the exact initial state the test expects. It does not necessarily mean an INSERT script can run infinitely against any database that already holds data.
 
-## 1. Tách trách nhiệm của migration và fixture
+## 1. Separate migration and fixture responsibilities
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 |---|---|
-| Migration schema | Tạo và thay đổi bảng, kiểu, index, constraint theo lịch sử phiên bản |
-| Migration dữ liệu của ứng dụng | Chuyển đổi dữ liệu hoặc thêm dữ liệu nền cần cho ứng dụng theo một phiên bản |
-| Fixture kiểm thử | Tạo dữ liệu minh họa cho những tình huống test cụ thể |
-| Reset/cô lập test | Đưa môi trường về trạng thái xác định trước mỗi phạm vi kiểm thử |
+| Schema migrations | Create and alter tables, types, indexes, constraints across version history |
+| Application data migrations | Transform data or insert baseline data required by the application at a version |
+| Test fixtures | Create sample data illustrating specific test scenarios |
+| Test reset/isolation | Return the environment to a deterministic state before each test scope |
 
-Không tạo một schema rút gọn riêng trong test rồi coi nó tương đương schema do migration thật tạo. Những khác biệt như cột nullable, default, khóa ngoại hoặc độ chính xác số có thể che lỗi mapper.
+Do not build a simplified schema only in tests and treat it as equivalent to the schema created by real migrations. Differences such as nullable columns, defaults, foreign keys, or numeric precision can hide mapper bugs.
 
-Cũng không đưa đơn hàng và tài khoản giả của test vào migration sản xuất chỉ để tiện dùng chung. Migration và fixture có vòng đời, nơi thực thi và mục tiêu khác nhau.
+Likewise, do not place test dummy orders and accounts into production migrations just for convenient sharing. Migrations and fixtures have different lifecycles, execution sites, and purposes.
 
-## 2. Một vòng đời kiểm thử rõ ràng
+## 2. A clear test lifecycle
 
 ```text
-Tạo database/schema kiểm thử cô lập
-  -> chạy migration của ứng dụng
-  -> kiểm tra phiên bản schema mong đợi
-  -> reset dữ liệu theo chiến lược đã chọn
-  -> nạp fixture của kịch bản
-  -> chạy mapper/service thật
-  -> kiểm tra kết quả và trạng thái database
-  -> rollback/reset/hủy môi trường theo phạm vi
+Create isolated test database/schema
+  -> run application migrations
+  -> verify expected schema version
+  -> reset data using chosen strategy
+  -> load scenario fixture
+  -> run real mapper/service
+  -> verify results and database state
+  -> rollback/reset/destroy environment per scope
 ```
 
-Những bước này cần có một nơi điều phối rõ. Nếu Spring Boot đã tự chạy migration, không thêm một runner khác chỉ vì test chưa biết bước đó đã diễn ra.
+These steps need a clear orchestrator. If Spring Boot already runs migrations automatically, do not add a second runner just because the test was unaware that step already occurred.
 
-Với test cần kiểm tra từ schema trống, tạo một môi trường mới. Với test chỉ kiểm tra query, có thể tái sử dụng schema đã migrate rồi reset dữ liệu để giảm thời gian, nếu các test không gây nhiễu lẫn nhau.
+For tests starting from an empty schema, provision a fresh environment. For query-only tests, you can reuse a migrated schema and reset data to save time, provided tests do not interfere with one another.
 
-## 3. Dùng database đại diện cho môi trường triển khai
+## 3. Use a database representative of deployment
 
-Một database in-memory có thể hữu ích cho một số kiểm tra nhanh, nhưng không tự chứng minh SQL và mapping tương thích với database đích.
+An in-memory database can help with some quick checks, but does not by itself prove SQL and mapping compatibility with the target database.
 
-Các khác biệt cần lưu ý gồm:
+Differences to watch out for include:
 
-- Cú pháp phân trang, upsert, CTE và kiểu dữ liệu riêng.
-- Identity/sequence và cách lấy generated key.
-- Kiểu thời gian, múi giờ, độ chính xác số.
-- Constraint, index, collation và so sánh chuỗi.
-- Transaction, DDL và thời điểm phát hiện lỗi.
-- JSON, array, enum hoặc các TypeHandler phụ thuộc vendor.
+- Pagination syntax, upsert, CTEs, and vendor-specific data types.
+- Identity/sequences and generated-key retrieval.
+- Date/time types, timezones, and numeric precision.
+- Constraints, indexes, collations, and string comparisons.
+- Transactions, DDL, and when errors are raised.
+- JSON, arrays, enums, or vendor-dependent TypeHandlers.
 
-Có thể dùng database tạm bằng container hoặc một dịch vụ database kiểm thử riêng. Cố định phiên bản môi trường phù hợp phạm vi hỗ trợ, tránh để mỗi máy tự chọn một phiên bản không được ghi nhận.
+You can use an ephemeral database via containers or a dedicated test database service. Pin the environment version within your supported matrix so each machine does not silently pick an unrecorded version.
 
-Công cụ tạo môi trường không phải mục tiêu của test; mục tiêu là chạy migration và mapper với các hành vi database cần được kiểm chứng.
+The tool that provisions the environment is not the goal of the test; the goal is running migrations and mappers with the database behaviors that need verification.
 
-## 4. Tổ chức tài nguyên để không nạp nhầm fixture
+## 4. Organize resources so fixtures are never loaded by mistake
 
-Ví dụ một cấu trúc dự án:
+Example project layout:
 
 ```text
 src/main/resources/
@@ -72,15 +72,15 @@ src/test/resources/
       orders-for-pagination.sql
 ```
 
-Tên file migration phụ thuộc quy ước của công cụ được chọn. Ví dụ này dùng cách đặt tên kiểu Flyway.
+Migration filenames follow the convention of the chosen tool. This example uses Flyway-style naming.
 
-Chỉ các vị trí migration cần thiết cho ứng dụng mới thuộc cấu hình triển khai. Fixture kiểm thử nằm trong test resources và không được thêm vào location migration sản xuất ngoài chủ đích.
+Only migrations needed by the application belong in deployment configuration. Test fixtures live in test resources and must never be added to production migration locations unintentionally.
 
-Nếu có nhiều nguồn dữ liệu, xác định bộ migration và fixture thuộc datasource nào. Chạy migration trên database A nhưng mapper đọc database B là một lỗi cấu hình mà dữ liệu cũ có thể vô tình che đi.
+If multiple datasources exist, verify which migration set and fixture belong to which datasource. Running migrations on database A while the mapper reads database B is a configuration bug that stale leftover data can accidentally mask.
 
-## 5. Ví dụ migration tạo schema có constraint thật
+## 5. Example migration creating a schema with real constraints
 
-Ví dụ sau dùng PostgreSQL. Đây là schema minh họa cho kiểm thử đơn hàng, không phải mô hình đầy đủ của một hệ thống bán hàng.
+The following example uses PostgreSQL. This is an illustrative schema for testing orders, not a complete model of a sales system.
 
 `V1__create_order_schema.sql`:
 
@@ -124,11 +124,11 @@ CREATE TABLE order_item (
 );
 ```
 
-Những constraint này giúp test phát hiện lỗi mà một bảng chỉ có vài cột không ràng buộc sẽ bỏ qua: ghi sai tenant, trạng thái không hợp lệ hoặc mất liên kết parent/child.
+These constraints let tests catch bugs that an unconstrained few-column table would miss: writing the wrong tenant, invalid statuses, or broken parent/child links.
 
-Không vô hiệu hóa toàn bộ khóa ngoại chỉ để seed dễ hơn. Hãy nạp dữ liệu theo thứ tự quan hệ và để fixture đáp ứng mô hình thật.
+Do not disable all foreign keys just to make seeding easier. Insert data in relational order and let fixtures satisfy the real model.
 
-## 6. Migration tiếp theo phải có thể xử lý dữ liệu cũ
+## 6. Subsequent migrations must handle existing data
 
 `V2__add_order_version.sql`:
 
@@ -140,15 +140,15 @@ CREATE INDEX idx_order_tenant_state_created
     ON purchase_order (tenant_id, state, created_at DESC, id DESC);
 ```
 
-Migration này không chỉ cần chạy trên database trống. Nếu hệ thống có dữ liệu trước V2, cần kiểm tra những hàng cũ nhận giá trị version đúng theo yêu cầu.
+This migration does not only run on an empty database. If the system has pre-V2 data, verify that existing rows receive the required version value.
 
-Không sửa tùy tiện một migration đã được áp dụng ở những môi trường đang được quản lý chỉ để test hiện tại dễ chạy. Các công cụ migration có lịch sử và cơ chế kiểm tra thay đổi; quy trình thông thường là thêm migration mới cho thay đổi mới.
+Do not arbitrarily edit a migration already applied to managed environments just to make the current test run easily. Migration tools track history and checksums; the standard workflow is adding a new migration for new changes.
 
-Chiến lược sửa một migration chưa từng phát hành là quyết định của quy trình dự án. Nó không nên bị trộn với việc reset một database kiểm thử tạm.
+Whether to amend an unreleased migration is a project-workflow decision. It should not be conflated with resetting a temporary test database.
 
-## 7. Chạy cùng migration bằng một cơ chế rõ
+## 7. Run migrations through one clear mechanism
 
-Ví dụ khi test harness tự quản lý Flyway bằng Java:
+Example when a test harness manages Flyway directly in Java:
 
 ```java
 Flyway flyway = Flyway.configure()
@@ -159,36 +159,36 @@ Flyway flyway = Flyway.configure()
 flyway.migrate();
 ```
 
-Đây là một đoạn điều phối; dự án vẫn cần dependency và hỗ trợ database phù hợp với bộ phiên bản Flyway đang dùng.
+This is an orchestration snippet; the project still needs the appropriate dependencies and database support for the Flyway version in use.
 
-Nếu integration Spring Boot đã chạy migration lúc tạo context, có thể dùng cơ chế đó thay vì gọi lại trong một helper không cần thiết. Kiểm tra log/lịch sử migration để xác nhận nó thật sự chạy trên đúng datasource.
+If Spring Boot integration already runs migrations on context startup, use that mechanism instead of invoking it again in an unnecessary helper. Check logs/migration history to confirm it actually ran against the right datasource.
 
-MyBatis không tự quản lý lịch sử migration chỉ vì có mapper XML. Schema cần sẵn sàng trước khi mapper được dùng để kiểm tra dữ liệu.
+MyBatis does not manage migration history simply because mapper XML exists. The schema must be ready before mappers are used to test data.
 
-Tài khoản chạy migration có thể cần quyền DDL khác tài khoản ứng dụng. Khi cần kiểm chứng quyền runtime, chạy mapper bằng tài khoản đại diện của ứng dụng, không dùng quyền quản trị database cho mọi bước rồi kết luận permission đã đúng.
+The account running migrations may require DDL privileges different from the application account. When verifying runtime permissions, run mappers under a representative application account rather than using database admin privileges for every step and assuming permissions are right.
 
-## 8. Thiết kế fixture theo câu hỏi cần kiểm thử
+## 8. Design fixtures around the questions under test
 
-Một fixture nền nhỏ nên chứa những khác biệt có ích:
+A small baseline fixture should include useful variations:
 
-| Dữ liệu | Mục đích |
+| Data | Purpose |
 |---|---|
-| Hai tenant | Phát hiện đọc/join sai phạm vi |
-| Khách có ID giống nhau trong hai tenant | Phát hiện join chỉ theo ID |
-| Đơn có nhiều items | Kiểm tra nested mapping và fan-out |
-| Đơn nháp chưa có item | Kiểm tra collection rỗng với LEFT JOIN |
-| Nhiều đơn cùng thời điểm | Kiểm tra khóa phá hòa khi sort/phân trang |
-| Giá trị note null | Kiểm tra mapping và cập nhật nullable |
-| Chuỗi Unicode, dấu nháy | Kiểm tra binding và truyền dữ liệu |
-| Tiền thập phân | Kiểm tra kiểu và độ chính xác |
+| Two tenants | Detect wrong-scope reads/joins |
+| Customers with identical ID in both tenants | Detect joins using only ID |
+| Order with multiple items | Verify nested mapping and fan-out |
+| Draft order with no items | Verify empty collections with LEFT JOIN |
+| Multiple orders with identical timestamp | Verify tie-breakers in sorting/pagination |
+| Null note value | Verify nullable mapping and updates |
+| Unicode strings, quotes | Verify binding and data transport |
+| Decimal money values | Verify types and precision |
 
-Không cần một bộ fixture khổng lồ cho mọi test. Dữ liệu nền nhỏ cộng fixture riêng cho pagination, batch hoặc lỗi constraint thường dễ hiểu hơn.
+You do not need a giant fixture for every test. A small baseline plus targeted fixtures for pagination, batching, or constraint errors is usually easier to understand.
 
-Mỗi hàng nên có lý do tồn tại. Nếu một assertion thất bại, người đọc cần nhìn fixture và hiểu tại sao kỳ vọng đó đúng.
+Every row should have a reason to exist. If an assertion fails, a reader should be able to look at the fixture and understand why the expectation is right.
 
-## 9. Ví dụ fixture có định danh và thời gian cố định
+## 9. Example fixture with fixed identifiers and timestamps
 
-`orders-base.sql`, chạy sau khi schema đã ở V2:
+`orders-base.sql`, run after the schema is at V2:
 
 ```sql
 INSERT INTO customer (tenant_id, id, display_name) VALUES
@@ -203,32 +203,32 @@ INSERT INTO purchase_order (
     (9001, 10, 101, 'A-001', 'DRAFT', 125000.00,
      TIMESTAMP '2025-01-02 09:00:00', NULL, 0),
     (9002, 10, 101, 'A-002', 'DRAFT', 0.00,
-     TIMESTAMP '2025-01-02 09:00:00', 'Chưa có dòng hàng', 0),
+     TIMESTAMP '2025-01-02 09:00:00', 'No line items yet', 0),
     (9003, 10, 102, 'A-003', 'PAID', 80000.00,
-     TIMESTAMP '2025-01-03 10:00:00', 'Đã xác nhận', 0),
+     TIMESTAMP '2025-01-03 10:00:00', 'Confirmed', 0),
     (9004, 20, 101, 'B-001', 'PAID', 900000.00,
-     TIMESTAMP '2025-01-03 10:00:00', 'Chỉ thuộc tenant B', 0);
+     TIMESTAMP '2025-01-03 10:00:00', 'Tenant B only', 0);
 
 INSERT INTO order_item (
     tenant_id, id, order_id, product_name, quantity, unit_price
 ) VALUES
-    (10, 1, 9001, 'Sản phẩm A', 2, 50000.00),
-    (10, 2, 9001, 'Sản phẩm B', 1, 25000.00),
-    (10, 3, 9003, 'Sản phẩm C', 1, 80000.00),
-    (20, 1, 9004, 'Sản phẩm riêng B', 1, 900000.00);
+    (10, 1, 9001, 'Product A', 2, 50000.00),
+    (10, 2, 9001, 'Product B', 1, 25000.00),
+    (10, 3, 9003, 'Product C', 1, 80000.00),
+    (20, 1, 9004, 'Tenant B Product', 1, 900000.00);
 ```
 
-Trong file SQL literal, dấu nháy trong `O'Reilly` được biểu diễn bằng hai nháy đơn. Khi test truyền tên này qua mapper, vẫn dùng binding `#{...}`, không tự áp lại cách escape literal vào giá trị Java.
+In a SQL literal file, the apostrophe in `O'Reilly` is written as two single quotes. When a test passes this name via a mapper, continue using `#{...}` binding; do not re-apply literal escaping to the Java value.
 
-Các thời điểm cố định không phụ thuộc ngày test được chạy. Nếu query có điều kiện theo “hiện tại”, cần điều khiển đồng hồ hoặc cung cấp mốc thời gian xác định cho kịch bản đó.
+Fixed timestamps do not depend on the date the test runs. If a query filters relative to "now", control the clock or pass a deterministic timestamp for that scenario.
 
-Fixture giữ tính hợp lý của ví dụ: đơn nháp rỗng có tổng 0, các đơn có items có tổng tương ứng trong dữ liệu này. Không tạo dữ liệu sai nghĩa chỉ vì database chưa có constraint kiểm tra mọi invariant nghiệp vụ, trừ khi chính mục tiêu test là xử lý dữ liệu bất thường.
+The fixture keeps example consistency: an empty draft order has total 0, and orders with items match their sums in this data. Do not create nonsensical data just because the database lacks constraints for every business invariant, unless handling malformed data is specifically what is under test.
 
-## 10. Explicit ID và generated key cần được phối hợp
+## 10. Explicit IDs and generated keys must be coordinated
 
-Schema ví dụ cho phép chèn ID tường minh để fixture dễ đọc. Tuy nhiên, việc chèn ID tường minh không tự bảo đảm sequence identity đã được đưa tới sau các giá trị đó.
+The example schema allows inserting explicit IDs so fixtures remain readable. However, inserting explicit IDs does not automatically advance the identity sequence past those values.
 
-Nếu test sau còn insert bằng generated key, cần thiết kế tránh va chạm. Với PostgreSQL và schema ví dụ, bước đồng bộ sequence có thể là:
+If subsequent tests insert using generated keys, design to avoid collisions. With PostgreSQL and the example schema, sequence synchronization can be:
 
 ```sql
 SELECT setval(
@@ -238,63 +238,63 @@ SELECT setval(
 );
 ```
 
-Đây là logic phụ thuộc vendor và phải được dùng trong đúng database/schema kiểm thử. Không sao chép nó như cú pháp chung cho mọi hệ quản trị.
+This is vendor-specific logic and must run in the proper test database/schema. Do not copy it as generic syntax across all database engines.
 
-Test generated key nên kiểm tra khóa được trả về, gán đúng vào đối tượng và đọc lại được bản ghi tương ứng. Không mặc định ID mới phải bằng một số chính xác chỉ vì test trước rollback; sequence/identity có quy tắc riêng và có thể có khoảng trống.
+Generated-key tests should verify the returned key, confirm it is assigned to the object, and read back the matching row. Do not assume a new ID must equal an exact number just because a prior test rolled back; sequences/identities follow their own rules and may leave gaps.
 
-Nếu fixture không cần ID cố định, có thể tạo dữ liệu qua một helper và giữ những ID được trả về trong ngữ cảnh test. Khi đó assertion dựa vào dữ liệu helper cung cấp thay vì hard-code mọi số.
+If fixtures do not need fixed IDs, you can create rows via a helper and retain the returned IDs in test context. Assertions then reference data supplied by the helper instead of hardcoding every number.
 
-## 11. Chọn chiến lược reset theo mức cô lập cần thiết
+## 11. Choose a reset strategy based on required isolation
 
-| Chiến lược | Điểm mạnh | Giới hạn cần nhớ |
+| Strategy | Strengths | Limitations to remember |
 |---|---|---|
-| Rollback giao dịch test | Nhanh, tiện cho nhiều test mapper | Không thay thế kiểm tra commit, không tự hoàn tác mọi trạng thái ngoài transaction |
-| DELETE theo thứ tự quan hệ | Tường minh, dùng được ở nhiều môi trường | Có thể chậm và không reset sequence |
-| TRUNCATE/reset identity trong database test | Dọn nhanh theo khả năng vendor | Cú pháp, quyền và hành vi transaction khác nhau giữa database |
-| Schema/database riêng theo nhóm chạy | Cô lập tốt giữa các nhóm test | Tốn thời gian migrate và tài nguyên hơn |
-| Môi trường mới cho từng kịch bản | Trạng thái ban đầu rõ | Chi phí khởi tạo có thể lớn |
+| Test transaction rollback | Fast, convenient for many mapper tests | Does not replace commit checks, does not undo out-of-transaction state |
+| DELETE in relational order | Explicit, portable across environments | Can be slow and does not reset sequences |
+| TRUNCATE/identity reset in test database | Fast cleanup per vendor capabilities | Syntax, privileges, and transaction behavior vary across databases |
+| Separate schema/database per test group | Strong isolation across test groups | More migration time and resource cost |
+| Fresh environment per scenario | Clean initial state | Startup cost can be high |
 
-Không có chiến lược tốt nhất cho mọi lớp test. Có thể dùng rollback cho phần lớn query test và database/schema riêng cho kiểm tra migration, commit hoặc đồng thời.
+There is no single best strategy for every test class. You can use rollback for most query tests and dedicated databases/schemas for testing migrations, commits, or concurrency.
 
-Điều cần tránh là reset một database dùng chung trong lúc test khác còn chạy. Đừng chỉ hy vọng thứ tự thực thi của bộ test luôn giống nhau.
+What to avoid is resetting a shared database while other tests are still running. Do not just hope the test suite execution order stays fixed.
 
-## 12. Ví dụ reset trước khi seed
+## 12. Example reset before seeding
 
-Với database PostgreSQL kiểm thử cô lập và đúng ba bảng trong schema ví dụ, một file reset có thể gồm:
+For an isolated PostgreSQL test database with exactly the three tables in the example schema, a reset script can contain:
 
 ```sql
 TRUNCATE TABLE order_item, purchase_order, customer
     RESTART IDENTITY;
 ```
 
-Nêu tường minh các bảng cần dọn giúp nhìn được phạm vi. Khi schema có bảng mới tham chiếu, quy trình reset cần được cập nhật thay vì thêm một hành vi xóa lan rộng mà không xem lại ảnh hưởng.
+Listing the tables to clean explicitly makes the scope visible. When the schema adds new referencing tables, update the reset procedure rather than introducing broad cascading deletes without reviewing the impact.
 
-Bước reset có thể kết hợp cùng seed trong một transaction phù hợp, hoặc được điều phối riêng theo cơ chế test. Phải biết transaction nào chứa reset, seed và thao tác test.
+The reset step can be combined with seeding inside an appropriate transaction, or orchestrated separately by the test mechanism. You must know which transaction contains reset, seed, and test operations.
 
-Các lệnh reset chỉ thuộc môi trường kiểm thử đã được xác định. Test harness cần có cấu hình datasource riêng và xác nhận đích thực thi; không dùng mặc định kết nối tới môi trường có dữ liệu cần giữ.
+Reset commands belong strictly in a verified test environment. The test harness must have dedicated datasource settings and verify the execution target; never default to connecting to an environment holding data you want to keep.
 
-“Chạy lặp lại” ở đây là reset về trạng thái sạch rồi nạp cùng fixture. Nó không yêu cầu mọi INSERT tự bỏ qua xung đột.
+"Repeatable" here means resetting to a clean state and then loading the same fixture. It does not require every INSERT to silently ignore conflicts.
 
-## 13. Không dùng upsert để che trạng thái bẩn
+## 13. Do not use upserts to hide dirty state
 
-Một file seed viết `ON CONFLICT DO NOTHING` có thể chạy không lỗi dù dữ liệu cũ khác điều test kỳ vọng. Test sau đó phụ thuộc vào lần seed đầu tiên hoặc một thay đổi do test trước để lại.
+A seed script written with `ON CONFLICT DO NOTHING` can succeed without error even when old data differs from what the test expects. Later tests then depend on the first seed or mutations left behind by earlier tests.
 
-Upsert có thể phù hợp cho một kịch bản cụ thể, nhưng không nên được dùng như cách thay cho reset mà không đối chiếu trạng thái cuối.
+Upsert may fit a specific scenario, but should not replace a clean reset without verifying final state.
 
-Tương tự, “repeatable migration” của công cụ như Flyway là một loại migration có quy tắc chạy lại riêng. Nó không tự có nghĩa fixture được reset trước mỗi test method.
+Similarly, a "repeatable migration" in tools like Flyway is a migration type with its own re-execution rules. It does not mean fixtures reset before every test method.
 
-Cần phân biệt:
+Keep the distinction clear:
 
 ```text
-Migration được công cụ quyết định có cần áp dụng không.
-Fixture được test harness nạp theo vòng đời kiểm thử.
+Migrations are evaluated by the tool to decide whether to apply.
+Fixtures are loaded by the test harness per test lifecycle.
 ```
 
-Nếu dùng một cơ chế seed tự động, kiểm tra chính xác khi nào nó chạy, có transaction nào và có bị nạp hai lần bởi nhiều cơ chế khởi tạo hay không.
+If using an automatic seeding mechanism, check exactly when it runs, which transaction it uses, and whether it runs twice due to multiple initialization hooks.
 
-## 14. Nạp fixture bằng một cơ chế nhất quán
+## 14. Load fixtures through a consistent mechanism
 
-Trong test dùng Spring, có thể dùng `@Sql` hoặc một bộ nạp SQL phù hợp. Với test harness điều phối tường minh, một đoạn chuẩn bị có thể là:
+In Spring tests, you can use `@Sql` or an appropriate SQL populator. In an explicitly orchestrated harness, preparation might look like:
 
 ```java
 ResourceDatabasePopulator populator = new ResourceDatabasePopulator(
@@ -305,41 +305,41 @@ ResourceDatabasePopulator populator = new ResourceDatabasePopulator(
 populator.execute(testDataSource);
 ```
 
-Đoạn này cần các thành phần Spring JDBC tương ứng và datasource do test harness cung cấp. Nó không xác định thay cho bạn việc có một transaction test đang hoạt động hay không.
+This snippet requires the corresponding Spring JDBC classes and a datasource provided by the test harness. It does not determine for you whether a test transaction is active.
 
-Nếu cùng datasource đã được gắn vào transaction hiện tại, hành vi nạp dữ liệu có quan hệ với transaction đó. Khi cần seed đã commit trước một test commit/concurrency, phải cấu hình ranh giới transaction có chủ đích thay vì dựa vào một giả định chung về annotation.
+If the same datasource is already bound to the current transaction, data loading participates in that transaction's lifecycle. When you need committed seed data before a commit/concurrency test, configure transaction boundaries purposefully rather than relying on generic assumptions about annotations.
 
-Trong test không dùng Spring, có thể chạy script qua JDBC hoặc một helper của dự án. Không tự tách SQL bằng dấu chấm phẩy đơn giản nếu script có hàm, block hoặc literal chứa dấu phân cách; dùng công cụ hiểu dạng script được hỗ trợ.
+In non-Spring tests, you can execute scripts via JDBC or a project helper. Do not naively split SQL on semicolons if scripts contain functions, blocks, or literals containing delimiters; use a tool that understands the supported script format.
 
-## 15. Rollback không phải kiểm tra độ bền sau commit
+## 15. Rollback does not test post-commit durability
 
-Một test mapper đọc/ghi trong cùng giao dịch có thể xác nhận mapping và hành vi SQL ở thời điểm đó. Nhưng nó không luôn chứng minh:
+A mapper test reading and writing in the same transaction can confirm mappings and SQL behavior at that point. However, it does not always prove:
 
-- Dữ liệu vẫn đúng sau commit.
-- Lỗi ràng buộc hoặc batch chỉ xuất hiện ở giai đoạn sau đã được phát hiện.
-- Cache giữa các session giữ đúng dữ liệu.
-- Side effect ngoài transaction đã được xử lý đúng.
+- Data remains valid after commit.
+- Deferred constraint or batch errors surfacing later have been caught.
+- Cross-session caches retain proper data.
+- Out-of-transaction side effects are handled properly.
 
-Với test commit, thực hiện commit thật trong môi trường cô lập rồi đọc lại bằng một phạm vi phù hợp, thường là session/giao dịch mới. Dọn dữ liệu bằng chiến lược riêng sau đó.
+For commit tests, perform a real commit in an isolated environment and read back from an appropriate scope, usually a new session/transaction. Clean up data afterward with a separate strategy.
 
-Với batch, thực hiện flush tại điểm cần kiểm tra và xác nhận kết quả cuối theo transaction. Không chỉ kiểm tra lời gọi mapper không ném lỗi trước khi database thực thi batch.
+For batches, flush at the point under test and verify final results per transaction. Do not just check that mapper calls did not throw before the database executed the batch.
 
-Sequence, các cache ngoài database và tài nguyên ngoài transaction cũng không có cùng hành vi rollback với hàng dữ liệu thông thường. Thiết kế cleanup riêng khi test chạm tới chúng.
+Sequences, external caches, and non-transactional resources also do not roll back like ordinary table rows. Design dedicated cleanup when tests touch them.
 
-## 16. Đồng hồ, múi giờ và thứ tự cần xác định
+## 16. Clocks, timezones, and ordering must be deterministic
 
-Những nguồn không ổn định thường gặp:
+Common sources of flakiness:
 
-| Nguồn | Cách kiểm soát |
+| Source | Control approach |
 |---|---|
-| `now()` hoặc thời gian hệ thống | Dùng thời điểm fixture cố định hoặc đồng hồ được tiêm vào logic cần thử |
-| Múi giờ máy chạy | Cấu hình và kiểm tra quy tắc SQL/Java rõ ràng |
-| Thứ tự query không có ORDER BY | Không assertion theo vị trí, hoặc bổ sung thứ tự thuộc contract |
-| ID generated sau nhiều test | Giữ ID trả về, không đoán chuỗi số liên tục |
-| Dữ liệu random | Giới hạn, cố định seed khi cần tái hiện và ghi lại thông tin đủ để tái tạo |
-| Collation/case sensitivity | Dùng database/config đại diện và dữ liệu phân biệt hành vi |
+| `now()` or system time | Use fixed fixture timestamps or inject a clock into logic under test |
+| Runner machine timezone | Configure and verify SQL/Java timezone rules explicitly |
+| Query order without ORDER BY | Do not assert by position, or add ordering to the contract |
+| Generated IDs across tests | Capture returned IDs, do not guess consecutive sequences |
+| Random data | Constrain it, fix seeds when reproducibility is needed, and log enough to recreate |
+| Collation/case sensitivity | Use representative database/config and data distinguishing behavior |
 
-Ví dụ Java có thể cung cấp một đồng hồ cố định cho logic ứng dụng:
+Example in Java supplying a fixed clock to application logic:
 
 ```java
 Clock clock = Clock.fixed(
@@ -348,87 +348,87 @@ Clock clock = Clock.fixed(
 );
 ```
 
-Đồng hồ Java này không tự đổi `CURRENT_TIMESTAMP` của database. Nếu SQL dùng thời gian database, phải có chiến lược test tương ứng hoặc truyền mốc thời gian vào query khi thiết kế cho phép.
+This Java clock does not change the database's `CURRENT_TIMESTAMP`. If SQL uses database time, have a corresponding test strategy or pass the timestamp into queries when design permits.
 
-Không dùng sleep để làm hai timestamp khác nhau rồi coi đó là fixture ổn định. Tạo trực tiếp dữ liệu có thời điểm cần thiết.
+Do not use sleep just to make two timestamps differ and call that a stable fixture. Insert data directly with the exact timestamps needed.
 
-## 17. Cô lập khi chạy song song
+## 17. Isolation under parallel execution
 
-Nếu hai test cùng truncate và seed một schema, chúng có thể xóa dữ liệu của nhau. Rollback riêng cũng không giải quyết mọi xung đột khóa hoặc dữ liệu nền được commit dùng chung.
+If two tests truncate and seed the same schema concurrently, they can delete each other's data. Rollback alone does not resolve all lock conflicts or shared committed baseline data either.
 
-Một số cách tổ chức:
+Several organizational options:
 
-- Một database hoặc schema riêng cho mỗi worker/nhóm test.
-- Một context/factory riêng gắn với phạm vi đó.
-- Chỉ tuần tự hóa những test phải dùng chung trạng thái và ghi rõ phạm vi.
-- Dùng định danh fixture riêng khi thật sự chia sẻ môi trường, đồng thời giữ cleanup đúng phạm vi.
+- A dedicated database or schema per worker/test group.
+- A dedicated context/factory bound to that scope.
+- Serialize only tests that must share state and document that scope explicitly.
+- Use distinct fixture identifiers when genuinely sharing an environment, while keeping cleanup scoped properly.
 
-Nếu dùng schema riêng, migration history, search path/default schema và mapper phải cùng trỏ tới schema được chọn. Không đổi schema qua trạng thái connection dùng chung giữa các test đang chạy nếu chưa có cơ chế vòng đời phù hợp.
+When using dedicated schemas, migration history, search path/default schema, and mappers must all point to the chosen schema. Do not mutate schema via shared connection state across running tests without proper lifecycle management.
 
-Mục tiêu là test không cần biết test khác chạy trước hay sau. Một bộ test chỉ xanh khi chạy từng method riêng là dấu hiệu cần kiểm tra lại isolation.
+The goal is that a test never cares what ran before or after it. A suite that only passes when run method-by-method is a sign to recheck isolation.
 
-## 18. Kiểm thử migration nâng cấp khác với dựng mới
+## 18. Testing upgrade migrations differs from clean builds
 
-Nên phân biệt hai đường:
+Distinguish two paths:
 
 ```text
-Đường dựng mới:
-  schema trống -> toàn bộ migration hiện tại -> mapper hoạt động.
+Clean build path:
+  empty schema -> all current migrations -> mapper works.
 
-Đường nâng cấp:
-  schema ở phiên bản trước -> dữ liệu kiểu cũ
-  -> migration mới -> dữ liệu và mapper mới đúng.
+Upgrade path:
+  prior-version schema -> legacy-shape data
+  -> new migration -> updated data and mapper work.
 ```
 
-Với ví dụ V2, đường nâng cấp có thể:
+With the V2 example, an upgrade path can:
 
-1. Tạo môi trường ở V1.
-2. Chèn dữ liệu hợp lệ theo schema V1, chưa có cột version.
-3. Áp dụng V2.
-4. Kiểm tra hàng cũ có version 0 và các constraint/index mong muốn tồn tại.
-5. Chạy mapper dùng version để xác nhận tương thích.
+1. Create the environment at V1.
+2. Insert valid data under the V1 schema, without the version column.
+3. Apply V2.
+4. Verify existing rows have version 0 and expected constraints/indexes exist.
+5. Run mappers using version to verify compatibility.
 
-Chỉ dựng từ schema trống bằng toàn bộ migration có thể bỏ qua lỗi chuyển đổi dữ liệu cũ, chẳng hạn dữ liệu không phù hợp constraint mới hoặc quy tắc backfill sai.
+Building only from an empty schema through all migrations can miss legacy data-conversion failures, such as data violating new constraints or buggy backfill rules.
 
-Khi migration thất bại, kiểm tra trạng thái theo hành vi transaction DDL và công cụ của database đang dùng. Không áp một quy trình repair/reset của môi trường test sang môi trường có dữ liệu quan trọng mà không có kế hoạch riêng.
+When a migration fails, check state according to the DDL transaction behavior and tooling of your database. Do not apply a test-environment repair/reset workflow to an environment holding important data without a dedicated plan.
 
-## 19. Assertion phải nối fixture với hợp đồng mapper
+## 19. Assertions must connect fixtures to the mapper contract
 
-Với fixture nền ví dụ, các test có thể chứng minh:
+With the baseline example fixture, tests can prove:
 
-| Hợp đồng | Dữ liệu đối chiếu |
+| Contract | Reference data |
 |---|---|
-| Chỉ đọc tenant 10 | Có ba đơn A, không nhận đơn B |
-| Join khách theo tenant | Khách ID 101 của A là Lan, của B là Minh |
-| Nested collection | Đơn 9001 có hai items, đơn 9002 không có item giả |
-| Nullable | Note của 9001 giữ null theo mapping |
-| Sort có khóa phá hòa | 9001 và 9002 cùng timestamp vẫn có thứ tự xác định khi query có sort tương ứng |
-| Giá trị tiền | Tổng và đơn giá không mất độ chính xác thập phân |
-| Binding chuỗi | Khách O'Reilly được đọc/tìm theo đúng giá trị |
-| Optimistic locking | Version tăng và điều kiện version cũ không cập nhật lại ngoài ý định |
+| Read only tenant 10 | Three A orders returned, no B order |
+| Join customer by tenant | Customer ID 101 for A is Lan, for B is Minh |
+| Nested collection | Order 9001 has two items, order 9002 has no phantom item |
+| Nullable | Note on 9001 stays null per mapping |
+| Sort with tie-breaker | 9001 and 9002 share timestamp yet keep deterministic order when query sorts accordingly |
+| Monetary values | Totals and unit prices do not lose decimal precision |
+| String binding | Customer O'Reilly is read/queried with exact value |
+| Optimistic locking | Version increments and stale version condition prevents unintended overwrite |
 
-Không chỉ round-trip bằng cùng một mapper nếu lỗi có thể đối xứng ở cả ghi và đọc. Với những trường quan trọng, có thể đối chiếu trạng thái SQL trực tiếp hoặc một query độc lập có hợp đồng rõ.
+Do not rely solely on round-tripping through the same mapper if a bug could be symmetric on both write and read. For critical fields, cross-check stored state directly via SQL or an independent query with a clear contract.
 
-Với query không quy định thứ tự, so sánh theo khóa hoặc tập giá trị thay vì dựa vào thứ tự fixture INSERT.
+For queries without an ordering guarantee, compare by keys or sets instead of relying on fixture INSERT order.
 
-## 20. Phân loại lỗi để sửa đúng tầng
+## 20. Classify failures to fix the right layer
 
-| Biểu hiện | Tầng cần kiểm tra |
+| Symptom | Layer to inspect |
 |---|---|
-| Thiếu bảng/cột | Migration có chạy và mapper có dùng đúng schema không? |
-| Fixture lỗi khóa ngoại | Thứ tự seed, tenant và khóa tham chiếu |
-| Insert generated key trùng | Sequence/identity sau explicit ID và chiến lược reset |
-| Test chỉ xanh khi chạy riêng | Dữ liệu dùng chung, cleanup hoặc thứ tự phụ thuộc |
-| Local xanh, CI lỗi chuỗi/thời gian | Vendor, phiên bản, encoding, collation và múi giờ |
-| Mapper chạy nhưng fixture không thấy | Datasource hoặc transaction seed/test khác nhau |
-| Migration mới chỉ lỗi trên dữ liệu cũ | Thiếu đường kiểm thử nâng cấp/backfill |
-| Thỉnh thoảng count thay đổi | Chạy song song hoặc test khác commit vào cùng phạm vi |
-| Mã mới không phù hợp schema | Phiên bản migration và mapper trong artifact chưa đồng bộ |
+| Missing table/column | Did migrations run and does the mapper target the right schema? |
+| Foreign-key error in fixture | Seed order, tenant, and referenced keys |
+| Duplicate generated key on insert | Sequence/identity after explicit IDs and reset strategy |
+| Test only passes in isolation | Shared data, cleanup, or ordering dependencies |
+| Local green, CI string/time failure | Vendor, version, encoding, collation, and timezone |
+| Mapper runs but fixture invisible | Seed and test using different datasources or transactions |
+| New migration fails only on old data | Missing upgrade/backfill test path |
+| Counts occasionally change | Parallel runs or another test committing to the same scope |
+| New code mismatches schema | Migration and mapper versions out of sync in artifact |
 
-Khi báo lỗi, ghi phiên bản database, migration đã áp dụng, fixture được nạp và phạm vi isolation. Không cần dump credential hoặc dữ liệu nhạy cảm để tái hiện một test có dữ liệu mẫu được quản lý.
+When reporting failures, record the database version, applied migrations, loaded fixture, and isolation scope. You do not need to dump credentials or sensitive data to reproduce a test backed by managed sample data.
 
-## 21. Nguyên tắc áp dụng
+## 21. Principles to apply
 
-Dựng schema kiểm thử bằng migration thật và nạp fixture nhỏ có mục đích rõ. Giữ định danh, thời gian, quan hệ và giá trị biên đủ ổn định để assertion giải thích được.
+Build test schemas using real migrations and load small fixtures with clear purpose. Keep identifiers, timestamps, relationships, and boundary values deterministic enough that assertions remain self-explanatory.
 
-Chọn reset/transaction phù hợp từng loại test, kiểm tra sequence khi dùng explicit ID và cô lập các nhóm chạy song song. Tách đường dựng mới với đường nâng cấp để chứng minh cả schema mới lẫn dữ liệu cũ đều phục vụ đúng mapper sau thay đổi.
+Choose reset/transaction strategies per test type, sync sequences when using explicit IDs, and isolate parallel groups. Separate clean-build paths from upgrade paths to verify that both new schemas and legacy data serve mappers properly after changes.

@@ -1,14 +1,14 @@
-# Kiểm tra thuộc tính không khai báo view và cấu hình liên quan
+# Checking Unannotated Properties and Related View Configuration
 
-Jackson hỗ trợ JSON Views để tạo những cách biểu diễn khác nhau của cùng một đối tượng. Ví dụ, API công khai có thể trả về tên và mã người dùng, trong khi API quản trị cần thêm email hoặc trạng thái nội bộ. Annotation `@JsonView` đánh dấu thuộc tính thuộc view nào; `ObjectWriter.withView(...)` hoặc tích hợp của Spring MVC chọn view cần dùng khi serialize.
+Jackson supports JSON Views to produce different representations of the same object. For instance, a public API may return a user's name and ID, while an admin API needs the email or internal status as well. The `@JsonView` annotation marks which view a property belongs to; `ObjectWriter.withView(...)` or Spring MVC integration selects the view to use during serialization.
 
-Một chi tiết dễ gây rò rỉ dữ liệu là **thuộc tính không khai báo `@JsonView` vẫn có thể xuất hiện khi một view đang hoạt động**. Hành vi này được điều khiển bởi `MapperFeature.DEFAULT_VIEW_INCLUSION`. Feature này được bật mặc định trong Jackson Databind: property không có view annotation được xem là thuộc mọi view. Nếu tắt feature, property không khai báo view sẽ bị loại khỏi quá trình ánh xạ khi một view cụ thể đang được kích hoạt.
+One detail that easily causes data leaks is that **properties without `@JsonView` can still appear when a view is active**. This behavior is controlled by `MapperFeature.DEFAULT_VIEW_INCLUSION`. This feature is enabled by default in Jackson Databind: properties without a view annotation are considered part of every view. If the feature is disabled, unannotated properties are excluded from mapping when a specific view is active.
 
-Vì vậy, khi dùng JSON Views để kiểm soát đầu ra, cần hiểu rõ ba điều: view nào đang hoạt động, property nào được gắn view, và chính sách dành cho property không có annotation. Nếu chỉ thêm `@JsonView` vào một vài field mà không kiểm tra cấu hình mặc định, các field còn lại vẫn có thể được serialize.
+Therefore, when using JSON Views to control output, you must understand three things: which view is active, which properties have views attached, and the policy for unannotated properties. Simply adding `@JsonView` to a few fields without checking the default configuration can still let the remaining fields be serialized.
 
-## 1. JSON View dùng để làm gì?
+## 1. What Are JSON Views Used For?
 
-Một lớp Java có thể được sử dụng ở nhiều endpoint nhưng mỗi endpoint cần một tập thuộc tính khác nhau. Ví dụ, thông tin tài khoản:
+A Java class can be used across multiple endpoints, each requiring a different set of properties. For example, account information:
 
 ```java
 public class UserResponse {
@@ -20,9 +20,9 @@ public class UserResponse {
 }
 ```
 
-API công khai chỉ cần `id` và `username`. API nội bộ có thể cần thêm `email` và `role`. Nếu serialize toàn bộ object, những field không nên xuất hiện có thể bị trả ra ngoài.
+A public API only needs `id` and `username`. An internal API may also need `email` and `role`. If the whole object is serialized, fields that should not appear could be returned externally.
 
-Jackson cung cấp `@JsonView` để gắn một property với một hoặc nhiều view marker. View marker thường là interface hoặc class rỗng, chỉ dùng để định danh nhóm thuộc tính.
+Jackson provides `@JsonView` to associate a property with one or more view markers. View markers are usually empty interfaces or classes used solely to identify property groups.
 
 ```java
 public final class UserViews {
@@ -37,7 +37,7 @@ public final class UserViews {
 }
 ```
 
-DTO khai báo view:
+DTO declaring views:
 
 ```java
 import com.fasterxml.jackson.annotation.JsonView;
@@ -55,23 +55,23 @@ public class UserResponse {
     @JsonView(UserViews.Internal.class)
     private String role;
 
-    // Không có @JsonView.
+    // No @JsonView.
     private String displayLabel;
 
-    // Không nên đưa passwordHash vào response DTO.
+    // passwordHash should not be included in a response DTO.
     private String passwordHash;
 
-    // Getter và setter.
+    // Getters and setters.
 }
 ```
 
-Khi serialize với view `Public`, Jackson chọn các property phù hợp với view đang hoạt động và chính sách inclusion. Khi serialize với `Internal`, các thuộc tính của view `Internal` được xét; do `Internal` kế thừa `Public`, những thuộc tính được gắn `Public` cũng được xem là thuộc view `Internal`.
+When serializing with the `Public` view, Jackson selects properties matching the active view and inclusion policy. When serializing with `Internal`, properties of the `Internal` view are considered; because `Internal` extends `Public`, properties marked `Public` are also treated as part of the `Internal` view.
 
-## 2. Kích hoạt view khi serialize
+## 2. Activating a View During Serialization
 
-Đánh dấu `@JsonView` trên DTO chưa đủ để lọc đầu ra. Ứng dụng phải chọn view khi ghi JSON.
+Marking `@JsonView` on a DTO is not enough to filter output. The application must select a view when writing JSON.
 
-Với `ObjectMapper`, có thể tạo `ObjectWriter`:
+With `ObjectMapper`, you can create an `ObjectWriter`:
 
 ```java
 ObjectMapper mapper = new ObjectMapper();
@@ -85,24 +85,24 @@ String internalJson = mapper
     .writeValueAsString(user);
 ```
 
-`writerWithView(...)` tạo writer áp dụng view cho lần serialize. Cách này hữu ích khi adapter cần chọn một trong vài dạng đầu ra cho cùng DTO.
+`writerWithView(...)` creates a writer that applies the view for that serialization. This is useful when an adapter needs to choose one of several output forms for the same DTO.
 
-Nếu không kích hoạt view, Jackson thực hiện serialization theo các quy tắc thông thường của mapper. Chỉ khai báo `@JsonView` trên field không tự động làm field biến mất khỏi mọi output không có view. Các quy tắc khác như `@JsonIgnore`, visibility, inclusion và serializer vẫn có hiệu lực độc lập.
+If no view is activated, Jackson performs serialization according to the mapper's standard rules. Merely declaring `@JsonView` on a field does not make the field disappear from viewless output. Other rules such as `@JsonIgnore`, visibility, inclusion, and serializers remain independently active.
 
-## 3. Thuộc tính không khai báo view có thể được đưa vào mọi view
+## 3. Unannotated Properties Can Be Included in Every View
 
-Đây là hành vi cần đặc biệt chú ý. Feature điều khiển nó là:
+This is a behavior that demands close attention. The feature controlling it is:
 
 ```java
 MapperFeature.DEFAULT_VIEW_INCLUSION
 ```
 
-Theo mặc định, feature này được bật. Khi một view đang hoạt động:
+By default, this feature is enabled. When a view is active:
 
-- Property có `@JsonView` được xét theo view đã chọn.
-- Property không có `@JsonView` vẫn được bao gồm trong view, nếu `DEFAULT_VIEW_INCLUSION` đang bật.
+- Properties with `@JsonView` are evaluated against the selected view.
+- Properties without `@JsonView` are still included in the view if `DEFAULT_VIEW_INCLUSION` is enabled.
 
-Ví dụ:
+Example:
 
 ```java
 public class ProfileResponse {
@@ -112,12 +112,12 @@ public class ProfileResponse {
     @JsonView(UserViews.Internal.class)
     private String email = "lan@example.com";
 
-    // Không khai báo view.
+    // No view declared.
     private String internalComment = "Imported from legacy system";
 }
 ```
 
-Với cấu hình mặc định và active view `Public`, output có thể chứa:
+With the default configuration and the active view `Public`, the output can contain:
 
 ```json
 {
@@ -126,15 +126,15 @@ Với cấu hình mặc định và active view `Public`, output có thể chứ
 }
 ```
 
-`email` không thuộc view `Public`, nhưng `internalComment` không có annotation nên được bao gồm theo `DEFAULT_VIEW_INCLUSION` mặc định.
+`email` does not belong to the `Public` view, but `internalComment` has no annotation and is therefore included under the default `DEFAULT_VIEW_INCLUSION`.
 
-Đây là lý do một DTO có một vài field được đánh dấu `@JsonView` vẫn có thể trả ra các thuộc tính ngoài dự kiến. Khi cần chính sách allowlist, phải cấu hình rõ cách xử lý các field không khai báo view.
+This is why a DTO with a few fields marked with `@JsonView` can still return unexpected properties. When an allowlist policy is required, explicitly configure how unannotated fields are handled.
 
-## 4. Tắt DEFAULT_VIEW_INCLUSION
+## 4. Disabling DEFAULT_VIEW_INCLUSION
 
-Để loại bỏ các property không có view annotation khi một view đang hoạt động, tắt `MapperFeature.DEFAULT_VIEW_INCLUSION`.
+To exclude properties without a view annotation when a view is active, disable `MapperFeature.DEFAULT_VIEW_INCLUSION`.
 
-Với `ObjectMapper`:
+With `ObjectMapper`:
 
 ```java
 import com.fasterxml.jackson.databind.MapperFeature;
@@ -144,7 +144,7 @@ ObjectMapper mapper = new ObjectMapper();
 mapper.configure(MapperFeature.DEFAULT_VIEW_INCLUSION, false);
 ```
 
-Hoặc dùng `JsonMapper` builder trong các phiên bản Jackson hỗ trợ:
+Or using the `JsonMapper` builder in supported Jackson versions:
 
 ```java
 import com.fasterxml.jackson.databind.MapperFeature;
@@ -155,7 +155,7 @@ ObjectMapper mapper = JsonMapper.builder()
     .build();
 ```
 
-Sau khi tắt feature, với active view `Public`, output của ví dụ trên chỉ còn property được khai báo cho view phù hợp:
+After disabling the feature, with the active view `Public`, the output for the example above contains only the property declared for the matching view:
 
 ```json
 {
@@ -163,26 +163,26 @@ Sau khi tắt feature, với active view `Public`, output của ví dụ trên c
 }
 ```
 
-`email` thuộc `Internal`, còn `internalComment` không khai báo view nên cả hai đều bị loại khỏi view `Public`.
+`email` belongs to `Internal`, and `internalComment` has no view declared, so both are excluded from the `Public` view.
 
-### 4.1. Cấu hình trước khi mapper được sử dụng
+### 4.1. Configuring Before the Mapper Is Used
 
-`ObjectMapper` được thiết kế để tái sử dụng an toàn giữa nhiều thread khi cấu hình đã hoàn tất trước lần đọc/ghi đầu tiên. Hãy thiết lập `DEFAULT_VIEW_INCLUSION` trong giai đoạn khởi tạo ứng dụng, trước khi mapper được dùng.
+`ObjectMapper` is designed to be safely reused across multiple threads once configuration is completed before the first read/write. Set `DEFAULT_VIEW_INCLUSION` during application startup before the mapper is used.
 
-Không nên bật/tắt feature này theo từng request trên một mapper dùng chung:
+Do not toggle this feature per request on a shared mapper:
 
 ```java
-// Không nên thay đổi mapper singleton theo request.
+// Do not mutate a singleton mapper per request.
 mapper.configure(MapperFeature.DEFAULT_VIEW_INCLUSION, requestNeedsDefaults);
 ```
 
-Hai request chạy đồng thời có thể cần các chính sách khác nhau. Thay đổi cấu hình chung khi mapper đang được sử dụng khiến hành vi khó dự đoán và có thể tạo lỗ hổng đầu ra.
+Two concurrent requests may require different policies. Mutating shared configuration while the mapper is in use makes behavior unpredictable and can create output leaks.
 
-Nếu các nhóm endpoint thật sự cần chính sách mapper khác nhau, hãy tạo mapper riêng tại composition root hoặc cấu hình rõ DTO/view cho từng hợp đồng. Đối với việc chỉ chọn view khác nhau, `ObjectWriter.withView(...)` là lựa chọn phù hợp; feature default inclusion vẫn là chính sách cấu hình của mapper.
+If endpoint groups genuinely require different mapper policies, create separate mappers at the composition root or configure explicit DTOs/views per contract. For merely choosing different views, `ObjectWriter.withView(...)` is the appropriate choice; the default inclusion feature remains a mapper-level policy.
 
-## 5. Bảng hành vi của thuộc tính không khai báo view
+## 5. Behavior Table for Unannotated Properties
 
-Giả sử một lớp có ba property:
+Suppose a class has three properties:
 
 ```java
 public class ReportResponse {
@@ -196,20 +196,20 @@ public class ReportResponse {
 }
 ```
 
-Kết quả khi có active view:
+Results when a view is active:
 
-| Active view | `DEFAULT_VIEW_INCLUSION` | `title` | `costBreakdown` | `generatedBy` không annotation |
+| Active view | `DEFAULT_VIEW_INCLUSION` | `title` | `costBreakdown` | Unannotated `generatedBy` |
 |---|---|---|---|---|
-| `Public` | `true` | Có | Không | Có |
-| `Public` | `false` | Có | Không | Không |
-| `Internal` kế thừa `Public` | `true` | Có | Có | Có |
-| `Internal` kế thừa `Public` | `false` | Có | Có | Không |
+| `Public` | `true` | Yes | No | Yes |
+| `Public` | `false` | Yes | No | No |
+| `Internal` extending `Public` | `true` | Yes | Yes | Yes |
+| `Internal` extending `Public` | `false` | Yes | Yes | No |
 
-Khi không kích hoạt view, việc lọc theo `@JsonView` không được áp dụng như một allowlist; các property vẫn được xem xét theo quy tắc serialization thông thường. Vì vậy, tắt `DEFAULT_VIEW_INCLUSION` không có nghĩa mọi property không annotation luôn bị ẩn trong mọi response. Nó điều chỉnh hành vi **khi một view cụ thể đang hoạt động**.
+When no view is active, `@JsonView` filtering is not applied as an allowlist; properties are still evaluated according to standard serialization rules. Therefore, disabling `DEFAULT_VIEW_INCLUSION` does not mean every unannotated property is always hidden in every response. It adjusts behavior **when a specific view is active**.
 
-## 6. Quan hệ kế thừa giữa các view
+## 6. Inheritance Relationships Between Views
 
-View thường được tổ chức theo quan hệ kế thừa để view chi tiết bao gồm các thuộc tính của view cơ sở:
+Views are often organized in an inheritance hierarchy so detailed views include properties from base views:
 
 ```java
 public final class Views {
@@ -227,7 +227,7 @@ public final class Views {
 }
 ```
 
-Ví dụ DTO:
+Example DTO:
 
 ```java
 public class AccountResponse {
@@ -242,22 +242,22 @@ public class AccountResponse {
 }
 ```
 
-Khi chọn view `Admin`, các thuộc tính được đánh dấu `Summary`, `Public` và `Admin` được đưa vào do quan hệ kế thừa. Khi chọn `Public`, property `Admin` không được đưa vào.
+When selecting the `Admin` view, properties marked `Summary`, `Public`, and `Admin` are included due to inheritance. When selecting `Public`, the `Admin` property is excluded.
 
-Quan hệ kế thừa giúp tránh lặp annotation trên từng field. Tuy nhiên, cần thiết kế cây view đơn giản và dễ hiểu. Nếu view có nhiều nhánh không liên quan, một class kế thừa có thể vô tình kéo theo nhiều property hơn dự kiến.
+Inheritance avoids repeating annotations on every field. However, keep the view tree simple and easy to understand. If views have unrelated branches, an inheriting class can accidentally pull in more properties than intended.
 
-Một property có thể thuộc nhiều view:
+A property can belong to multiple views:
 
 ```java
 @JsonView({Views.Public.class, ExportView.class})
 private String reference;
 ```
 
-Khi dùng nhiều view marker, hãy kiểm tra output thực tế cho từng view và tránh tạo quá nhiều tổ hợp khó theo dõi.
+When using multiple view markers, inspect the actual output for each view and avoid creating too many hard-to-track combinations.
 
-## 7. Cấu hình trong Spring Boot
+## 7. Configuration in Spring Boot
 
-Spring Boot thường tự tạo `ObjectMapper` và dùng nó trong HTTP message converter. Có thể cấu hình mapper feature qua `application.yml`:
+Spring Boot normally creates an `ObjectMapper` automatically and uses it in HTTP message converters. You can configure mapper features via `application.yml`:
 
 ```yaml
 spring:
@@ -266,19 +266,19 @@ spring:
       default-view-inclusion: false
 ```
 
-Hoặc trong `application.properties`:
+Or in `application.properties`:
 
 ```properties
 spring.jackson.mapper.default-view-inclusion=false
 ```
 
-Tên property tương ứng với `MapperFeature.DEFAULT_VIEW_INCLUSION`. Hãy kiểm tra phiên bản Spring Boot và cấu hình thực tế của ứng dụng; nếu đã tự cung cấp `ObjectMapper` bean hoặc customizer khác, cấu hình riêng có thể thay đổi cách auto-configuration hoạt động.
+The property name corresponds to `MapperFeature.DEFAULT_VIEW_INCLUSION`. Check your Spring Boot version and actual application configuration; if you have provided a custom `ObjectMapper` bean or other customizer, custom configuration may change how auto-configuration behaves.
 
-Không nên tạo `new ObjectMapper()` trong controller hoặc service chỉ để dùng `@JsonView`, vì mapper đó có thể không mang các module, naming strategy, date format, mix-in và chính sách đã cấu hình cho HTTP converter của Spring Boot.
+Do not create `new ObjectMapper()` inside a controller or service just to use `@JsonView`, because that mapper may lack the modules, naming strategies, date formats, mix-ins, and policies configured for Spring Boot's HTTP converters.
 
-### 7.1. Chọn view trên controller method
+### 7.1. Selecting Views on Controller Methods
 
-Spring MVC hỗ trợ annotation `@JsonView` trên handler method để chọn view cho response:
+Spring MVC supports the `@JsonView` annotation on handler methods to select a view for the response:
 
 ```java
 import com.fasterxml.jackson.annotation.JsonView;
@@ -307,9 +307,9 @@ public class UserController {
 }
 ```
 
-Spring sử dụng view đã chọn khi serialize giá trị trả về. Hãy xác nhận endpoint nào thực sự bật view và DTO nào được trả về. Một method không có `@JsonView` không tự động bị giới hạn bởi view được khai báo ở method khác.
+Spring uses the selected view when serializing the return value. Confirm which endpoints actually enable views and which DTOs are returned. A method without `@JsonView` is not automatically restricted by views declared on other methods.
 
-Nếu cần chọn view động, Spring có `MappingJacksonValue`:
+If a view must be selected dynamically, Spring provides `MappingJacksonValue`:
 
 ```java
 MappingJacksonValue wrapper = new MappingJacksonValue(userResponse);
@@ -317,13 +317,13 @@ wrapper.setSerializationView(UserViews.Public.class);
 return wrapper;
 ```
 
-Chọn view động phải dựa trên chính sách endpoint và quyền đã được xác thực ở tầng ứng dụng. Không để client tự gửi tên class view tùy ý rồi phản chiếu thành kiểu Java.
+Dynamic view selection must be based on endpoint policies and permissions verified at the application layer. Do not let clients send an arbitrary view class name and resolve it via reflection into a Java type.
 
-## 8. DEFAULT_VIEW_INCLUSION ảnh hưởng đến deserialize
+## 8. DEFAULT_VIEW_INCLUSION Affects Deserialization
 
-`MapperFeature.DEFAULT_VIEW_INCLUSION` là mapper feature, không chỉ là tùy chọn định dạng output. Nó cũng ảnh hưởng tới cách xử lý property không khai báo view khi một view được kích hoạt trong quá trình deserialization.
+`MapperFeature.DEFAULT_VIEW_INCLUSION` is a mapper feature, not just an output formatting option. It also affects how unannotated properties are handled when a view is activated during deserialization.
 
-Có thể tạo reader với view:
+You can create a reader with a view:
 
 ```java
 ObjectReader publicReader = mapper
@@ -333,46 +333,46 @@ ObjectReader publicReader = mapper
 UserRequest request = publicReader.readValue(json);
 ```
 
-Nếu feature mặc định đang bật, property không có view annotation có thể vẫn được nhận trong view. Nếu tắt, property không có view annotation bị loại khỏi view đang hoạt động.
+If the default feature is enabled, properties without a view annotation may still be accepted in the view. If disabled, properties without a view annotation are excluded from the active view.
 
-Với API nhận dữ liệu, cần xác định rõ mục đích: view có thể giới hạn những thuộc tính Jackson gán từ JSON, nhưng không thay thế validation hoặc authorization. Một client gửi field bị bỏ qua không có nghĩa request hợp lệ về nghiệp vụ; ứng dụng vẫn cần kiểm tra quyền và trạng thái.
+For input-accepting APIs, clarify the goal: views can limit which properties Jackson assigns from JSON, but do not replace validation or authorization. A client sending an ignored field does not mean the request is valid in business terms; the application must still verify permissions and state.
 
-Nếu cần kiểm soát chặt request và response, DTO riêng cho từng mục đích thường dễ hiểu hơn việc dùng một model và dựa vào nhiều view cho cả hai chiều.
+If strict control over both requests and responses is required, dedicated DTOs for each purpose are usually easier to understand than using one model and relying on multiple views in both directions.
 
-## 9. Phân biệt view với các cơ chế lọc property khác
+## 9. Distinguishing Views from Other Property Filtering Mechanisms
 
-JSON View chỉ là một trong nhiều cách kiểm soát property khi serialize.
+JSON Views are only one of several ways to control properties during serialization.
 
-| Cơ chế | Mục đích | Phạm vi |
+| Mechanism | Purpose | Scope |
 |---|---|---|
-| `@JsonView` | Chọn nhóm property theo view đang hoạt động | Có thể áp dụng ở nhiều endpoint với cùng DTO |
-| `MapperFeature.DEFAULT_VIEW_INCLUSION` | Quyết định property không có view annotation có được đưa vào view hay không | Chính sách mapper khi view đang hoạt động |
-| `@JsonIgnore` | Bỏ property khỏi quá trình Jackson xử lý theo annotation | Property cụ thể |
-| `@JsonProperty(access = WRITE_ONLY)` | Cho phép đọc từ JSON nhưng không ghi ra JSON | Property cụ thể |
-| `@JsonInclude` | Quyết định property có giá trị nào được đưa vào output | Chính sách inclusion khi serialize |
-| DTO riêng | Mô tả rõ tập dữ liệu của từng hợp đồng | Từng request/response hoặc use case |
-| Filter (`@JsonFilter`, `FilterProvider`) | Lọc property động theo filter id | Khi cần lựa chọn property linh hoạt lúc chạy |
+| `@JsonView` | Selects property groups based on the active view | Can be applied across multiple endpoints with the same DTO |
+| `MapperFeature.DEFAULT_VIEW_INCLUSION` | Decides whether unannotated properties are included in a view | Mapper policy when a view is active |
+| `@JsonIgnore` | Excludes a property from Jackson processing via annotation | Specific property |
+| `@JsonProperty(access = WRITE_ONLY)` | Allows reading from JSON but not writing to JSON | Specific property |
+| `@JsonInclude` | Decides which property values are included in output | Inclusion policy during serialization |
+| Dedicated DTO | Explicitly describes the data set of each contract | Per request/response or use case |
+| Filter (`@JsonFilter`, `FilterProvider`) | Filters properties dynamically by filter ID | When flexible runtime property selection is needed |
 
-Không nhầm `DEFAULT_VIEW_INCLUSION` với `JsonInclude.Include.NON_NULL`. Một feature quyết định property không gắn view có thuộc active view hay không; `@JsonInclude` quyết định property có được ghi dựa trên giá trị của nó hay không. Một property có thể thuộc view nhưng vẫn bị bỏ qua vì giá trị null và inclusion policy, hoặc không thuộc view nên bị loại trước khi giá trị được ghi.
+Do not confuse `DEFAULT_VIEW_INCLUSION` with `JsonInclude.Include.NON_NULL`. One feature decides whether an unannotated property belongs to the active view; `@JsonInclude` decides whether a property is written based on its value. A property may belong to a view yet still be omitted due to a null value and inclusion policy, or not belong to the view and thus be excluded before its value is written.
 
-## 10. Không dùng JSON View làm ranh giới bảo mật duy nhất
+## 10. Do Not Use JSON Views as the Sole Security Boundary
 
-JSON View giúp định hình response nhưng không phải cơ chế authorization. Một số rủi ro thường gặp:
+JSON Views help shape responses but are not an authorization mechanism. Common risks include:
 
-- Endpoint quên kích hoạt view và serialize DTO theo quy tắc thông thường.
-- Mapper khác được tạo riêng với cấu hình `DEFAULT_VIEW_INCLUSION` khác.
-- Một property nhạy cảm không khai báo view nhưng được bao gồm do default inclusion bật.
-- View kế thừa một view cơ sở có thêm field ngoài dự kiến.
-- Entity persistence có quan hệ hoặc field nội bộ không nên xuất hiện trong response.
-- Một serializer tùy chỉnh hoặc wrapper trả dữ liệu theo đường khác với view dự kiến.
+- An endpoint forgets to activate a view and serializes the DTO under normal rules.
+- Another mapper is created separately with a different `DEFAULT_VIEW_INCLUSION` setting.
+- A sensitive property lacks a view declaration and is included because default inclusion is enabled.
+- A view extends a base view that gains unexpected fields later.
+- A persistence entity has relationships or internal fields that should not appear in responses.
+- A custom serializer or wrapper returns data via a path different from the intended view.
 
-Đối với dữ liệu nhạy cảm như mật khẩu, token, secret, thông tin thanh toán hoặc dữ liệu nội bộ, cách an toàn hơn là không đưa chúng vào response DTO. Nếu một field tuyệt đối không được trả ra, dùng response model chỉ chứa dữ liệu được phép hoặc annotation loại trừ rõ ràng như `@JsonIgnore` theo thiết kế phù hợp.
+For sensitive data such as passwords, tokens, secrets, payment details, or internal data, the safer approach is not placing them in response DTOs at all. If a field must never be returned, use a response model containing only allowed data or explicit exclusion annotations such as `@JsonIgnore` per an appropriate design.
 
-Quyền xem dữ liệu phải được kiểm tra ở application/service layer. Ví dụ, chỉ người có quyền quản trị mới được gọi use case trả về `AdminUserResponse`. Việc chọn `Admin` view không tự xác minh người gọi là admin.
+Permission to view data must be checked at the application/service layer. For example, only users with administrative privileges may invoke a use case returning `AdminUserResponse`. Selecting the `Admin` view does not verify that the caller is an admin.
 
-## 11. Kiểm tra cấu hình hiện tại
+## 11. Inspecting Current Configuration
 
-Khi điều tra vì sao một field không có `@JsonView` vẫn xuất hiện, kiểm tra mapper đang thực sự được sử dụng:
+When investigating why a field without `@JsonView` still appears, inspect the mapper actually being used:
 
 ```java
 boolean defaultViewInclusion = mapper.isEnabled(
@@ -382,23 +382,23 @@ boolean defaultViewInclusion = mapper.isEnabled(
 System.out.println("DEFAULT_VIEW_INCLUSION = " + defaultViewInclusion);
 ```
 
-Nếu kết quả là `true`, property không khai báo view được bao gồm trong active view. Nếu là `false`, property không khai báo view bị loại khi active view được chọn.
+If the result is `true`, properties without a view declaration are included in active views. If `false`, properties without a view declaration are excluded when an active view is selected.
 
-Trong ứng dụng Spring Boot, cần kiểm tra mapper do framework sử dụng trong HTTP message converter, không chỉ một mapper tự tạo trong unit test. Có thể kiểm tra cấu hình qua context hoặc kiểm thử endpoint thực tế. Nếu ứng dụng có nhiều mapper/converter, mỗi mapper có thể có chính sách khác nhau.
+In a Spring Boot application, inspect the mapper used by the framework inside HTTP message converters, not just a manually instantiated mapper in a unit test. You can verify configuration through the application context or by testing actual endpoints. If the application has multiple mappers/converters, each mapper may have a different policy.
 
-Khi kiểm tra response, nên xác nhận:
+When checking a response, verify:
 
-1. Controller method hoặc writer có kích hoạt đúng view không.
-2. View class có quan hệ kế thừa nào không.
-3. Property được Jackson nhận diện từ field, getter, setter hay record component nào.
-4. Property có `@JsonView` hay không và annotation có được đặt nhất quán không.
-5. `DEFAULT_VIEW_INCLUSION` trên mapper đang serialize là `true` hay `false`.
-6. Có mapper bean, converter, mix-in, serializer hoặc filter nào khác thay đổi kết quả không.
-7. Có annotation `@JsonIgnore`, `@JsonInclude` hoặc access mode nào tác động thêm không.
+1. Whether the controller method or writer activates the right view.
+2. Whether view classes have inheritance relationships.
+3. Which field, getter, setter, or record component Jackson detects the property from.
+4. Whether the property has `@JsonView` and whether annotations are placed consistently.
+5. Whether `DEFAULT_VIEW_INCLUSION` on the serializing mapper is `true` or `false`.
+6. Whether another mapper bean, converter, mix-in, serializer, or filter alters the result.
+7. Whether `@JsonIgnore`, `@JsonInclude`, or access modes have additional effects.
 
-## 12. Kiểm thử thuộc tính không khai báo view
+## 12. Testing Unannotated Properties
 
-Nên viết test rõ ràng cho cả hai chính sách. Ví dụ DTO:
+Write explicit tests for both policies. Example DTO:
 
 ```java
 public final class Views {
@@ -421,11 +421,11 @@ public class UserViewDto {
 
     private String internalNote = "private note";
 
-    // Getter và setter.
+    // Getters and setters.
 }
 ```
 
-Kiểm thử khi default inclusion bật:
+Testing with default inclusion enabled:
 
 ```java
 @Test
@@ -444,7 +444,7 @@ void unannotatedPropertyIsIncludedByDefault() throws Exception {
 }
 ```
 
-Kiểm thử khi default inclusion tắt:
+Testing with default inclusion disabled:
 
 ```java
 @Test
@@ -467,7 +467,7 @@ void unannotatedPropertyIsExcludedWhenDefaultInclusionIsDisabled()
 }
 ```
 
-Kiểm thử kế thừa view:
+Testing view inheritance:
 
 ```java
 @Test
@@ -489,70 +489,70 @@ void adminViewIncludesPropertiesFromParentView() throws Exception {
 }
 ```
 
-So sánh JSON dưới dạng `JsonNode` giúp test tập trung vào các property có mặt thay vì phụ thuộc thứ tự field hoặc khoảng trắng. Với Spring Boot, nên bổ sung kiểm thử MVC cho endpoint thực tế để xác nhận annotation ở controller và mapper auto-configured phối hợp đúng.
+Comparing JSON as `JsonNode` keeps tests focused on present properties without depending on field order or whitespace. In Spring Boot, add MVC tests against real endpoints to confirm controller annotations and the auto-configured mapper work together properly.
 
-## 13. Những lỗi thường gặp
+## 13. Common Mistakes
 
-### Thêm @JsonView nhưng field không annotation vẫn xuất hiện
+### Adding @JsonView Yet Unannotated Fields Still Appear
 
-Nguyên nhân thường là `MapperFeature.DEFAULT_VIEW_INCLUSION` vẫn bật. Tắt feature trong cấu hình mapper nếu muốn chỉ property được gắn view mới xuất hiện khi active view.
+The cause is usually that `MapperFeature.DEFAULT_VIEW_INCLUSION` is still enabled. Disable this feature in mapper configuration if only view-annotated properties should appear when a view is active.
 
-### Tắt DEFAULT_VIEW_INCLUSION nhưng endpoint không kích hoạt view
+### Disabling DEFAULT_VIEW_INCLUSION Yet Endpoints Do Not Activate a View
 
-Feature chỉ ảnh hưởng khi một view đang hoạt động. Nếu controller không có `@JsonView` và writer không gọi `withView`, Jackson không áp dụng view filtering như một allowlist.
+The feature only takes effect when a view is active. If a controller lacks `@JsonView` and the writer does not call `withView`, Jackson does not apply view filtering as an allowlist.
 
-### Nghĩ rằng @JsonView là phân quyền
+### Thinking @JsonView Is Authorization
 
-View chỉ điều khiển hình dạng JSON. Authorization phải được kiểm tra trước khi use case trả dữ liệu. Không để client chọn view tùy ý.
+Views only shape JSON. Authorization must be checked before the use case returns data. Never let clients pick arbitrary views.
 
-### Dùng chung entity cho mọi response
+### Sharing Entities Across Every Response
 
-Entity có thể chứa field nội bộ hoặc quan hệ persistence. Dùng DTO theo hợp đồng giúp tránh vô tình lộ dữ liệu và giảm phụ thuộc vào cấu trúc database.
+Entities may contain internal fields or persistence relationships. Using contract-specific DTOs prevents accidental data leaks and reduces coupling to database structure.
 
-### Bật/tắt mapper feature theo request
+### Toggling Mapper Features per Request
 
-Mapper dùng chung không nên bị thay đổi trong lúc xử lý request. Cấu hình feature lúc khởi động; chọn view bằng writer hoặc annotation ở endpoint.
+Shared mappers must not be mutated during request handling. Configure features at startup; select views via writers or endpoint annotations.
 
-### Nhầm DEFAULT_VIEW_INCLUSION với NON_NULL
+### Confusing DEFAULT_VIEW_INCLUSION with NON_NULL
 
-Hai cấu hình giải quyết hai câu hỏi khác nhau. Một cái xét property có thuộc active view hay không; cái còn lại xét giá trị có được ghi ra theo inclusion policy hay không.
+These two settings answer different questions. One decides whether a property belongs to an active view; the other decides whether a value is written based on inclusion policy.
 
-### Kỳ vọng field có view tự bị ẩn khi không kích hoạt view
+### Expecting View-Annotated Fields to Be Hidden When No View Is Active
 
-Không nên dùng annotation như một cơ chế ẩn mặc định. Nếu field không được phép xuất hiện ở mọi output, thiết kế DTO hoặc quy tắc ignore rõ ràng.
+Do not use annotations as a default hiding mechanism. If a field must never appear in general output, design dedicated DTOs or explicit ignore rules.
 
-## 14. Quy trình thiết kế JSON View an toàn
+## 14. Process for Designing Safe JSON Views
 
-Khi dùng JSON Views cho một nhóm endpoint:
+When using JSON Views for a group of endpoints:
 
-1. Xác định các hợp đồng đầu ra thực tế, chẳng hạn public, internal và admin.
-2. Tạo view marker đơn giản; chỉ dùng kế thừa khi view con thực sự bao gồm toàn bộ view cha.
-3. Đánh dấu rõ những property được phép xuất hiện trong từng view.
-4. Quyết định rõ property không khai báo view có được bao gồm hay không.
-5. Nếu cần allowlist, cấu hình `MapperFeature.DEFAULT_VIEW_INCLUSION` thành `false` trước khi mapper được sử dụng.
-6. Chọn view tại `ObjectWriter` hoặc endpoint Spring MVC; không cho client tùy ý chọn class view.
-7. Giữ dữ liệu nhạy cảm ngoài response DTO; kiểm tra quyền ở application layer.
-8. Kiểm thử cả view cha, view con, property không annotation và endpoint không bật view.
-9. Xác nhận cấu hình trên mapper/converter thực tế trong môi trường ứng dụng.
-10. Khi thêm property mới, yêu cầu người phát triển quyết định rõ property đó thuộc view nào.
+1. Identify the actual output contracts, such as public, internal, and admin.
+2. Create simple view markers; only use inheritance when a child view genuinely includes the entire parent view.
+3. Explicitly mark properties permitted in each view.
+4. Decide explicitly whether unannotated properties should be included.
+5. If an allowlist is required, set `MapperFeature.DEFAULT_VIEW_INCLUSION` to `false` before the mapper is used.
+6. Select views on `ObjectWriter` or Spring MVC endpoints; do not let clients pick view classes arbitrarily.
+7. Keep sensitive data out of response DTOs; check permissions at the application layer.
+8. Test parent views, child views, unannotated properties, and endpoints without active views.
+9. Verify configuration on the actual mapper/converter in the application environment.
+10. When adding new properties, require developers to explicitly decide which view each property belongs to.
 
-## 15. Bảng ghi nhớ
+## 15. Quick Reference Table
 
-| Câu hỏi | Câu trả lời |
+| Question | Answer |
 |---|---|
-| Feature nào điều khiển property không có `@JsonView`? | `MapperFeature.DEFAULT_VIEW_INCLUSION` |
-| Mặc định feature này thế nào? | Được bật trong Jackson Databind mặc định |
-| Khi bật và active view? | Property không annotation được bao gồm trong mọi view |
-| Khi tắt và active view? | Property không annotation bị loại khỏi view |
-| Tắt feature có ẩn property khi không active view không? | Không; view filtering chỉ có tác dụng khi view được kích hoạt |
-| Chọn view cho một lần serialize bằng gì? | `ObjectWriter.withView(...)` hoặc `writerWithView(...)` |
-| Cấu hình trong Spring Boot? | `spring.jackson.mapper.default-view-inclusion=false` |
-| Feature có ảnh hưởng deserialize không? | Có, khi một view được kích hoạt cho quá trình đọc |
-| JSON View có thay thế authorization không? | Không |
-| Cách bảo vệ field nhạy cảm tốt nhất? | Không đưa field đó vào response DTO; kiểm tra quyền ở tầng ứng dụng |
+| Which feature controls properties without `@JsonView`? | `MapperFeature.DEFAULT_VIEW_INCLUSION` |
+| What is its default? | Enabled in default Jackson Databind |
+| When enabled and a view is active? | Unannotated properties are included in every view |
+| When disabled and a view is active? | Unannotated properties are excluded from the view |
+| Does disabling it hide properties when no view is active? | No; view filtering only takes effect when a view is active |
+| How to select a view for a single serialization? | `ObjectWriter.withView(...)` or `writerWithView(...)` |
+| Configuration in Spring Boot? | `spring.jackson.mapper.default-view-inclusion=false` |
+| Does the feature affect deserialization? | Yes, when a view is activated for reading |
+| Do JSON Views replace authorization? | No |
+| Best way to protect sensitive fields? | Keep them out of response DTOs; check permissions at the application layer |
 
-## 16. Kết luận
+## 16. Conclusion
 
-Khi Jackson serialize với một JSON View đang hoạt động, property không khai báo `@JsonView` vẫn được bao gồm theo mặc định vì `MapperFeature.DEFAULT_VIEW_INCLUSION` được bật. Nếu mục tiêu là chỉ trả những field được đánh dấu cho view, hãy tắt feature này trong cấu hình mapper trước khi mapper được sử dụng. Sau đó, chọn view tường minh bằng `ObjectWriter` hoặc tích hợp controller của Spring MVC.
+When Jackson serializes with an active JSON View, properties without `@JsonView` are still included by default because `MapperFeature.DEFAULT_VIEW_INCLUSION` is enabled. If your goal is to return only fields explicitly marked for the view, disable this feature in mapper configuration before the mapper is used. Then explicitly select views with `ObjectWriter` or Spring MVC controller integration.
 
-Hãy kiểm thử riêng property có view, property không có view, quan hệ kế thừa và endpoint không kích hoạt view. Trong ứng dụng web, xác nhận chính mapper do framework sử dụng có cấu hình đúng. JSON Views giúp định hình response nhưng không phải ranh giới phân quyền; dữ liệu nhạy cảm nên được loại khỏi response DTO và quyền truy cập phải được kiểm tra ở tầng ứng dụng.
+Test view-annotated properties, unannotated properties, inheritance relationships, and endpoints without active views separately. In web applications, verify that the mapper actually used by the framework has the right configuration. JSON Views help shape responses but are not an authorization boundary; sensitive data should stay out of response DTOs, and access permissions must be enforced at the application layer.

@@ -1,117 +1,117 @@
-# Thực hiện rolling deployment với `serial` và kiểm tra sức khỏe
+# Performing Rolling Deployments with `serial` and Health Checks
 
-## 1. Bài toán: cập nhật ứng dụng mà vẫn giữ dịch vụ phục vụ người dùng
+## 1. The Problem: Updating an Application While Keeping the Service Available
 
-Khi vận hành nhiều máy ứng dụng, nếu đồng thời dừng hoặc khởi động lại toàn bộ dịch vụ để phát hành phiên bản mới, người dùng có thể gặp lỗi hoặc mất kết nối. **Rolling deployment** (triển khai cuốn chiếu) chia các máy thành nhiều đợt, cập nhật và xác nhận sức khỏe của đợt hiện tại rồi mới tiếp tục đợt kế tiếp. Ansible cung cấp từ khóa `serial` để thực hiện cách này.
+When operating multiple application servers, stopping or restarting the entire service at once to release a new version can cause user errors or dropped connections. **Rolling deployment** divides machines into batches, updates and verifies the health of the current batch, and only then moves on to the next batch. Ansible provides the `serial` keyword for this pattern.
 
-Ví dụ, hệ thống `catalog` có bốn máy `app-01`, `app-02`, `app-03`, `app-04` cùng xử lý yêu cầu phía sau load balancer (LB). Nếu cùng khởi động lại cả bốn, dịch vụ có thể ngừng phục vụ. Với `serial: 1`, Ansible lần lượt xử lý một máy, cho phép ba máy còn lại tiếp tục nhận lưu lượng **nếu LB, năng lực dự phòng và phụ thuộc hệ thống đã được cấu hình phù hợp**.
+For example, the `catalog` system has four machines `app-01`, `app-02`, `app-03`, and `app-04` serving traffic behind a load balancer (LB). Restarting all four simultaneously can make the service unavailable. With `serial: 1`, Ansible handles one machine at a time, allowing the other three to keep serving traffic **provided the LB, reserve capacity, and system dependencies are configured properly**.
 
-Trong module `DEVOPS_INFRASTRUCTURE_MANAGEMENT_CONFIGURATION_MANAGEMENT_ANSIBLE`, bài học này nối các kiến thức inventory, kết nối đến máy đích, playbook, module, biến Jinja2, roles và kiểm tra thay đổi trước khi chạy để xây dựng một quy trình triển khai nhiều máy nhất quán.
+In the `DEVOPS_INFRASTRUCTURE_MANAGEMENT_CONFIGURATION_MANAGEMENT_ANSIBLE` module, this lesson ties together inventories, target connections, playbooks, modules, Jinja2 variables, roles, and pre-run change checks to build a consistent multi-host deployment flow.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích cách `serial` tạo các batch và phân biệt nó với `forks`, `throttle`, `strategy`.
-- Viết playbook phát hành theo đợt, lưu phiên bản trước, triển khai phiên bản mới và kiểm tra readiness.
-- Dùng `ansible.builtin.uri`, `ansible.builtin.wait_for` cùng `until`/`retries`/`delay` để chờ ứng dụng sẵn sàng.
-- Thiết kế rollback, dừng triển khai khi lỗi, cô lập máy lỗi và tích hợp quy trình drain/rejoin load balancer.
-- Đọc đúng kết quả `--syntax-check`, `--check`, `--diff` và theo dõi rollout bằng thông tin kiểm chứng được.
+- Explain how `serial` creates batches and distinguish it from `forks`, `throttle`, and `strategy`.
+- Write a phased release playbook that records the previous version, deploys the new version, and checks readiness.
+- Use `ansible.builtin.uri` and `ansible.builtin.wait_for` with `until`/`retries`/`delay` to wait until an application is ready.
+- Design rollbacks, stop rollouts on error, isolate failing nodes, and integrate load balancer drain/rejoin flows.
+- Interpret `--syntax-check`, `--check`, and `--diff` accurately and track rollouts with verifiable data.
 
-> **Điều kiện cần nhớ:** `serial` là cơ chế *điều phối thứ tự triển khai*, không phải bảo đảm “zero downtime”. Để tránh gián đoạn còn cần đủ máy đang khỏe, load balancer biết loại máy đang bảo trì khỏi pool, health check đúng nghĩa readiness, và bản mới tương thích với các bản còn chạy.
+> **Prerequisite to remember:** `serial` is a mechanism for *coordinating deployment ordering*, not a guarantee of "zero downtime." Preventing disruption also requires enough healthy capacity, a load balancer that removes nodes under maintenance from the pool, genuine readiness health checks, and compatibility between the new version and versions still running.
 
-## 2. Cơ chế `serial`: hoàn thành một đợt rồi mới sang đợt khác
+## 2. How `serial` Works: Finishing One Batch Before Starting the Next
 
-Theo mặc định, chiến lược `linear` của Ansible xử lý từng task trên các host trong play trước khi chuyển sang task tiếp theo. `serial` giới hạn **tập host tham gia trong một đợt**; Ansible hoàn thành play cho batch hiện tại trước khi bắt đầu batch mới.
+By default, Ansible's `linear` strategy runs each task across all hosts in a play before advancing to the next task. `serial` limits **the subset of hosts participating in a batch**; Ansible completes the entire play for the current batch before starting the next batch.
 
 ```yaml
 ---
-- name: Minh họa chia batch
+- name: Illustrate batch splitting
   hosts: app_servers
   gather_facts: false
   strategy: linear
   serial: 2
   tasks:
-    - name: Xem host được xử lý
+    - name: Display host being processed
       ansible.builtin.debug:
-        msg: "Dang xu ly {{ inventory_hostname }}"
+        msg: "Processing {{ inventory_hostname }}"
 ```
 
-Giả sử inventory có 5 host được Ansible chọn theo thứ tự `app-01` đến `app-05`:
+Suppose the inventory contains 5 hosts selected by Ansible in order from `app-01` to `app-05`:
 
-| Đợt | Host trong batch | Khi nào chuyển đợt? |
+| Batch | Hosts in Batch | When Does It Advance? |
 | --- | --- | --- |
-| 1 | `app-01`, `app-02` | Khi các task của batch 1 hoàn tất hoặc play dừng theo chính sách lỗi |
-| 2 | `app-03`, `app-04` | Sau batch 1 |
-| 3 | `app-05` | Sau batch 2 |
+| 1 | `app-01`, `app-02` | When batch 1 tasks finish or the play halts per error policy |
+| 2 | `app-03`, `app-04` | After batch 1 |
+| 3 | `app-05` | After batch 2 |
 
-Các dạng `serial` thông dụng:
+Common `serial` forms:
 
 ```yaml
-# Một máy mỗi đợt: thận trọng và dễ kiểm soát
+# One machine per batch: cautious and easy to control
 serial: 1
 
-# Hai máy mỗi đợt
+# Two machines per batch
 serial: 2
 
-# Một phần tư số host trong play mỗi đợt
+# One quarter of play hosts per batch
 serial: "25%"
 
-# Canary một host, sau đó hai host, rồi toàn bộ phần còn lại
+# Canary one host, then two hosts, then all remaining hosts
 serial:
   - 1
   - 2
   - "100%"
 ```
 
-Các khối trên minh họa **các lựa chọn thay thế**, không đặt chung vào một play. `serial` có thể là số nguyên, phần trăm hoặc danh sách kích thước theo từng đợt. Khi dùng phần trăm nhỏ, Ansible vẫn chọn ít nhất một host trong một batch.
+The blocks above show **alternative options**, not settings to combine in one play. `serial` accepts an integer, a percentage, or a list of per-batch sizes. With small percentages, Ansible still picks at least one host per batch.
 
-### `serial` khác gì `forks` và `throttle`?
+### How Does `serial` Differ from `forks` and `throttle`?
 
-| Tùy chọn | Điều khiển | Tác động với rolling deployment |
+| Option | Controls | Effect on Rolling Deployment |
 | --- | --- | --- |
-| `serial` | Số host trong batch của play | Quyết định phạm vi cần cập nhật/kiểm tra trước khi chuyển đợt |
-| `forks` hoặc `-f` | Số worker/connection mà controller có thể xử lý đồng thời | Điều chỉnh năng lực song song; không thay `serial` |
-| `throttle` | Số host đồng thời cho một task/block cụ thể | Hữu ích để hạn chế một thao tác nặng hoặc API bị rate limit |
-| `strategy: linear` | Các task cùng tiến theo từng bước giữa các host hiện tại | Dễ lý giải điểm kiểm tra trước khi chuyển đợt |
-| `strategy: free` | Các host có thể tiến qua task nhanh chậm khác nhau | Không phù hợp nếu quy trình cần mọi host cùng đợt đi qua từng cổng kiểm tra đồng bộ |
+| `serial` | Number of hosts in a play batch | Determines the scope updated and verified before advancing to the next batch |
+| `forks` or `-f` | Number of concurrent workers/connections on the controller | Adjusts parallel throughput; does not replace `serial` |
+| `throttle` | Concurrent hosts for a specific task/block | Useful to limit heavy operations or rate-limited APIs |
+| `strategy: linear` | Tasks advance in lockstep across hosts in the current batch | Makes verification gates clear before advancing batches |
+| `strategy: free` | Hosts advance through tasks independently | Unsuitable when every host in a batch must pass synchronized gates |
 
-Một rủi ro ít được chú ý: `run_once: true` với `serial` thường chạy **một lần cho mỗi batch**, không phải một lần duy nhất cho toàn bộ lần triển khai. Do đó, migration cơ sở dữ liệu hoặc một tác vụ toàn hệ thống chỉ nên chạy trong **play riêng trước rolling rollout** hoặc được điều kiện hóa cẩn thận. Không đưa migration không lặp lại được vào play `serial` rồi mặc định nó sẽ thực hiện một lần.
+An often-overlooked pitfall: `run_once: true` inside a `serial` play generally executes **once per batch**, not once across the entire deployment. Therefore, database migrations or cluster-wide tasks should run in a **separate play before the rolling rollout** or be guarded carefully. Never place a non-repeatable migration in a `serial` play expecting it to run only once.
 
-## 3. Chọn batch dựa trên năng lực chịu tải
+## 3. Choosing Batch Size Based on Load Capacity
 
-Việc một máy còn phục vụ không có nghĩa ứng dụng đủ sức chịu lưu lượng khi máy khác được cập nhật. Có thể ước lượng giới hạn đợt như sau:
+Having another host online does not mean the application can absorb all traffic while peers are updating. You can estimate the batch limit with:
 
 \[
 (N - B - F)\times C \geq L
 \]
 
-Trong đó:
+Where:
 
-- \(N\): số máy có thể phục vụ trong cụm trước khi triển khai.
-- \(B\): số máy tối đa bị rút khỏi phục vụ trong batch đang cập nhật.
-- \(F\): số máy dự phòng dành cho sự cố độc lập ngoài batch, nếu chính sách yêu cầu.
-- \(C\): năng lực xử lý an toàn ước lượng của một máy đang khỏe (ví dụ request/giây).
-- \(L\): tải đỉnh cần đáp ứng trong suốt thời gian triển khai.
+- \(N\): number of healthy serving hosts in the cluster before deployment.
+- \(B\): maximum number of hosts taken out of service in the updating batch.
+- \(F\): spare hosts reserved for an independent failure outside the batch, if policy requires.
+- \(C\): safe estimated request capacity per healthy host (e.g., requests/second).
+- \(L\): peak load that must be served throughout the deployment window.
 
-Ví dụ, cụm có 5 máy, mỗi máy xử lý an toàn 300 request/giây, tải đỉnh 900 request/giây. Với `serial: 1` và dự phòng thêm một máy sự cố độc lập, còn \((5-1-1)\times300=900\), vừa đạt mức tải đặt ra. Với `serial: 2`, còn \((5-2-1)\times300=600\), không đáp ứng yêu cầu. Đây chỉ là **mô hình sơ bộ**: độ trễ, kết nối giữ lâu, cache chưa warm, cân bằng tải không đều và các phụ thuộc database có thể làm công suất thật thấp hơn.
+For example, a 5-host cluster where each host safely handles 300 req/s faces a peak load of 900 req/s. With `serial: 1` and one host reserved for an independent failure, \((5-1-1)\times300=900\), just meeting peak demand. With `serial: 2`, \((5-2-1)\times300=600\), which falls short. This is only a **rough model**: latency spikes, long-lived connections, cold caches, uneven load balancing, and database bottlenecks can make effective capacity lower.
 
-Hãy chọn `serial` nhỏ khi triển khai ảnh hưởng hệ thống quan trọng, bắt đầu bằng một máy canary và chỉ tăng kích thước batch sau khi đã có số liệu về tải, readiness, thời gian khởi động và khả năng rollback.
+Start with a small `serial` for critical systems, begin with a single canary host, and increase batch sizes only after measuring load, readiness, startup times, and rollback behavior.
 
-## 4. Ba lớp kiểm tra sức khỏe
+## 4. Three Layers of Health Checks
 
-Một triển khai chỉ nên tiếp tục khi bản mới **sẵn sàng nhận yêu cầu thực tế**, không chỉ khi tiến trình đã chạy.
+A deployment should proceed only once the new version is **ready to handle real requests**, not merely once the process has started.
 
-| Lớp kiểm tra | Kiểm tra điều gì? | Ví dụ | Hạn chế |
+| Check Layer | What It Checks | Example | Limitation |
 | --- | --- | --- | --- |
-| Tiến trình/cổng | Service đang chạy và lắng nghe | `systemctl is-active`, `wait_for` đến cổng TCP | Port mở không chứng minh ứng dụng đã sẵn sàng |
-| Readiness nội bộ | Ứng dụng đã nạp cấu hình và các phụ thuộc thiết yếu sẵn sàng | HTTP `GET /ready` trả `200` | Truy cập từ loopback không xác nhận đường đi qua mạng/LB |
-| Readiness bên ngoài | Controller hoặc LB có thể thực sự truy cập backend | HTTP đến địa chỉ backend, kết quả pool health check | Cần endpoint, mạng và chính sách xác thực tương ứng |
+| Process/port | Service running and listening | `systemctl is-active`, `wait_for` on TCP port | Open port does not prove the app is ready |
+| Internal readiness | App loaded config and critical dependencies are ready | HTTP `GET /ready` returns `200` | Loopback checks do not verify network/LB path |
+| External readiness | Controller or LB can actually reach the backend | HTTP to backend address, LB pool health status | Requires matching endpoints, network paths, and auth policies |
 
-Nên phân biệt **liveness** (ứng dụng còn hoạt động) với **readiness** (ứng dụng đủ điều kiện phục vụ traffic). Ví dụ `/health/live` có thể trả `200` ngay sau khi JVM khởi động, còn `/ready` chỉ trả `200` khi kết nối database, cache hoặc bước warm-up quan trọng đã sẵn sàng.
+Distinguish **liveness** (the process is alive) from **readiness** (the app is fit to serve traffic). For instance, `/health/live` may return `200` right after the JVM boots, while `/ready` returns `200` only after database connections, caches, or critical warm-ups succeed.
 
-Với `ansible.builtin.uri`, có thể chờ readiness bằng:
+With `ansible.builtin.uri`, wait for readiness using:
 
 ```yaml
-- name: Chờ endpoint readiness trả HTTP 200
+- name: Wait for readiness endpoint to return HTTP 200
   ansible.builtin.uri:
     url: "http://127.0.0.1:8080/ready"
     method: GET
@@ -123,12 +123,12 @@ Với `ansible.builtin.uri`, có thể chờ readiness bằng:
   delay: 5
 ```
 
-Lệnh này được thực thi trên **host đích** theo mặc định; `127.0.0.1` là loopback của máy đó. Ansible sẽ thử lại khi endpoint chưa sẵn sàng theo điều kiện `until`, sau đó báo lỗi nếu không đạt. Giới hạn thời gian thực tế còn phụ thuộc timeout của mỗi lần thử; `retries: 12` và `delay: 5` không phải cam kết chính xác một thời gian chờ tổng cố định.
+This runs on the **target host** by default; `127.0.0.1` is that host's loopback interface. Ansible retries while the endpoint is not ready per the `until` condition and fails if attempts run out. Actual total wait time also includes each attempt's timeout; `retries: 12` and `delay: 5` do not guarantee a fixed exact total duration.
 
-Nếu muốn kiểm tra từ controller:
+To probe from the controller:
 
 ```yaml
-- name: Kiểm tra backend từ controller
+- name: Check backend from controller
   ansible.builtin.uri:
     url: "http://{{ ansible_host | default(inventory_hostname) }}:8080/ready"
     method: GET
@@ -138,11 +138,11 @@ Nếu muốn kiểm tra từ controller:
   become: false
 ```
 
-Chỉ dùng cách này khi backend thực sự mở cổng đến controller và endpoint cho phép kiểm tra bằng HTTP. Trong môi trường dùng TLS, mTLS hoặc chỉ cho phép LB truy cập backend, hãy thay URL, chứng chỉ và vị trí thực thi cho đúng thực tế; không tắt kiểm tra chứng chỉ để tránh lỗi tạm thời.
+Use this only when the backend opens that port to the controller and permits HTTP checks. In environments with TLS, mTLS, or LB-only backend access, adjust the URL, certificates, and execution point to match reality; never disable certificate validation as a temporary workaround.
 
-## 5. Chuẩn bị mô hình triển khai có thể thử nghiệm
+## 5. Preparing a Testable Deployment Layout
 
-Ví dụ dưới đây minh họa ứng dụng Java `catalog` trên Linux với service systemd đã được cấu hình. Bản phát hành được lưu dưới thư mục riêng:
+The example below illustrates a Java application `catalog` on Linux managed by a pre-configured systemd service. Releases live in dedicated directories:
 
 ```text
 /opt/catalog/
@@ -154,7 +154,7 @@ Ví dụ dưới đây minh họa ứng dụng Java `catalog` trên Linux với 
         └── catalog.jar
 ```
 
-Ứng dụng được quản lý bằng một systemd unit (đã cài đặt trước quá trình rolling deployment), ví dụ:
+The app runs under a systemd unit (installed prior to rolling deployment), for example:
 
 ```ini
 [Unit]
@@ -173,9 +173,9 @@ Restart=on-failure
 WantedBy=multi-user.target
 ```
 
-Trong ví dụ này, nhóm/người dùng `catalog` và Java runtime phải có sẵn, service đã được `systemctl daemon-reload` và kích hoạt theo quy trình cài đặt nền tảng. Artifact JAR phải trả HTTP `200` ở `/ready` khi thực sự sẵn sàng. **Playbook rolling giả định `current` đang là symlink tới một phiên bản hoạt động tốt.** Lần triển khai đầu tiên hoặc cài đặt lại máy mới là một quy trình bootstrap khác; không dùng logic rollback khi chưa có phiên bản cũ.
+Here, the `catalog` group/user and Java runtime must already exist, and the service must be reloaded via `systemctl daemon-reload` and enabled during baseline setup. The JAR artifact must return HTTP `200` on `/ready` only when truly ready. **The rolling playbook assumes `current` is already a symlink to a working previous release.** Initial host bootstrapping is a separate workflow; do not rely on rollback logic when no prior release exists.
 
-### 5.1. Inventory mẫu
+### 5.1. Sample Inventory
 
 `inventories/staging/hosts.yml`:
 
@@ -195,11 +195,11 @@ all:
           ansible_host: 192.0.2.14
 ```
 
-Địa chỉ `192.0.2.0/24` là địa chỉ dành cho tài liệu, cần thay bằng DNS/IP thật. Inventory production có thể dùng một tệp khác với cùng nhóm `app_servers` nhưng danh sách host riêng. Không vô tình nạp chung staging và production nếu không chủ đích.
+`192.0.2.0/24` addresses are reserved for documentation and must be replaced with real DNS/IPs. The production inventory can use a separate file with the same `app_servers` group and its own host list. Never load staging and production inventories together unintentionally.
 
-### 5.2. Biến dùng chung cho nhóm ứng dụng
+### 5.2. Shared Variables for the Application Group
 
-Tệp `group_vars/app_servers.yml` cạnh playbook:
+File `group_vars/app_servers.yml` alongside the playbook:
 
 ```yaml
 ---
@@ -210,15 +210,15 @@ app_ready_path: /ready
 app_release: "2026.12.01-1"
 ```
 
-Ứng dụng được build trong pipeline và đặt thành `artifacts/catalog-2026.12.01-1.jar` trên controller trước khi chạy playbook. Khi dùng ở thực tế, hãy xác thực artifact, commit hoặc image được phê duyệt; **không tái sử dụng tên phiên bản cho artifact khác nội dung**.
+The application is built in the pipeline and placed at `artifacts/catalog-2026.12.01-1.jar` on the controller before running the playbook. In real deployments, verify the approved artifact, commit, or image; **never reuse a version name for a different artifact**.
 
-## 6. Playbook rolling deployment đầy đủ: cập nhật, kiểm tra và rollback
+## 6. Complete Rolling Deployment Playbook: Update, Verify, and Roll Back
 
-Tệp `rolling.yml` minh họa trường hợp **chưa tích hợp load balancer**. Nó phù hợp làm bài thực hành trên staging và là lõi triển khai có thể gắn thêm quy trình drain/rejoin ở mục 7.
+File `rolling.yml` illustrates the case **without load balancer integration**. It works well for staging practice and serves as the deployment core onto which drain/rejoin steps from Section 7 can be added.
 
 ```yaml
 ---
-- name: Rolling deployment cho catalog
+- name: Rolling deployment for catalog
   hosts: app_servers
   become: true
   gather_facts: false
@@ -231,15 +231,15 @@ Tệp `rolling.yml` minh họa trường hợp **chưa tích hợp load balancer
     release_artifact: "{{ playbook_dir }}/artifacts/catalog-{{ app_release }}.jar"
 
   pre_tasks:
-    - name: Kiểm tra tên phiên bản được phép dùng trong đường dẫn
+    - name: Validate release name is safe for paths
       ansible.builtin.assert:
         that:
           - app_release is match('^[A-Za-z0-9][A-Za-z0-9._-]*$')
           - app_port | int >= 1
           - app_port | int <= 65535
-        fail_msg: "Phiên bản hoặc cổng ứng dụng không hợp lệ"
+        fail_msg: "Invalid release version or application port"
 
-    - name: Kiểm tra artifact có trên controller
+    - name: Check artifact exists on controller
       ansible.builtin.stat:
         path: "{{ release_artifact }}"
         checksum_algorithm: sha256
@@ -247,38 +247,38 @@ Tệp `rolling.yml` minh họa trường hợp **chưa tích hợp load balancer
       become: false
       register: local_artifact
 
-    - name: Dừng nếu artifact chưa tồn tại
+    - name: Stop if artifact is missing
       ansible.builtin.assert:
         that:
           - local_artifact.stat.isreg | default(false)
-        fail_msg: "Không tìm thấy artifact được phê duyệt trên controller"
+        fail_msg: "Approved artifact not found on controller"
 
   tasks:
-    - name: Đọc phiên bản đang được phục vụ
+    - name: Read currently served release
       ansible.builtin.stat:
         path: "{{ app_root }}/current"
         follow: false
       register: current_link
 
-    - name: Yêu cầu có phiên bản trước để rollback
+    - name: Require a previous release for rollback
       ansible.builtin.assert:
         that:
           - current_link.stat.islnk | default(false)
           - current_link.stat.lnk_source is defined
-        fail_msg: "Cần bootstrap host trước khi chạy rolling deployment"
+        fail_msg: "Host must be bootstrapped before running rolling deployment"
 
-    - name: Xác nhận artifact của phiên bản trước còn tồn tại
+    - name: Confirm previous release artifact still exists
       ansible.builtin.stat:
         path: "{{ current_link.stat.lnk_source }}/catalog.jar"
       register: previous_artifact
 
-    - name: Dừng nếu thiếu artifact có thể rollback
+    - name: Stop if rollback artifact is missing
       ansible.builtin.assert:
         that:
           - previous_artifact.stat.isreg | default(false)
-        fail_msg: "Không có artifact của phiên bản trước để khôi phục"
+        fail_msg: "Previous release artifact missing for recovery"
 
-    - name: Đảm bảo ứng dụng cũ đang sẵn sàng trước khi thay đổi
+    - name: Ensure old application is ready before making changes
       ansible.builtin.uri:
         url: "http://127.0.0.1:{{ app_port }}{{ app_ready_path }}"
         method: GET
@@ -289,13 +289,13 @@ Tệp `rolling.yml` minh họa trường hợp **chưa tích hợp load balancer
       retries: 3
       delay: 2
 
-    - name: Kiểm tra artifact nếu thư mục release đã tồn tại
+    - name: Check artifact if target release directory already exists
       ansible.builtin.stat:
         path: "{{ release_dir }}/catalog.jar"
         checksum_algorithm: sha256
       register: target_artifact
 
-    - name: Không thay nội dung một phiên bản đã có
+    - name: Prevent modifying content of an existing release
       ansible.builtin.assert:
         that:
           - >-
@@ -304,36 +304,36 @@ Tệp `rolling.yml` minh họa trường hợp **chưa tích hợp load balancer
               (target_artifact.stat.isreg | default(false))
               and target_artifact.stat.checksum == local_artifact.stat.checksum
             )
-        fail_msg: "Release đã tồn tại với artifact khác; hãy tạo version mới"
+        fail_msg: "Release already exists with a different artifact; create a new version"
 
-    - name: Tạo thư mục phát hành mới
+    - name: Create new release directory
       ansible.builtin.file:
         path: "{{ release_dir }}"
         state: directory
         mode: "0755"
 
-    - name: Chuyển artifact đã build tới thư mục phát hành
+    - name: Copy built artifact to release directory
       ansible.builtin.copy:
         src: "{{ release_artifact }}"
         dest: "{{ release_dir }}/catalog.jar"
         mode: "0644"
 
-    - name: Chuyển phiên bản và kiểm tra readiness
+    - name: Switch release and verify readiness
       when: current_link.stat.lnk_source != release_dir
       block:
-        - name: Trỏ symlink current tới bản mới
+        - name: Point current symlink to new release
           ansible.builtin.file:
             src: "{{ release_dir }}"
             dest: "{{ app_root }}/current"
             state: link
             force: true
 
-        - name: Khởi động lại service tại đúng thời điểm chuyển bản
+        - name: Restart service at the exact cutover point
           ansible.builtin.systemd_service:
             name: "{{ app_service }}"
             state: restarted
 
-        - name: Đợi cổng HTTP của ứng dụng mở
+        - name: Wait for application HTTP port to open
           ansible.builtin.wait_for:
             host: 127.0.0.1
             port: "{{ app_port }}"
@@ -341,7 +341,7 @@ Tệp `rolling.yml` minh họa trường hợp **chưa tích hợp load balancer
             delay: 1
             timeout: 30
 
-        - name: Kiểm tra readiness của bản mới
+        - name: Check readiness of new release
           ansible.builtin.uri:
             url: "http://127.0.0.1:{{ app_port }}{{ app_ready_path }}"
             method: GET
@@ -353,19 +353,19 @@ Tệp `rolling.yml` minh họa trường hợp **chưa tích hợp load balancer
           delay: 5
 
       rescue:
-        - name: Khôi phục symlink về bản trước
+        - name: Restore symlink to previous release
           ansible.builtin.file:
             src: "{{ current_link.stat.lnk_source }}"
             dest: "{{ app_root }}/current"
             state: link
             force: true
 
-        - name: Khởi động lại service với bản cũ
+        - name: Restart service with old release
           ansible.builtin.systemd_service:
             name: "{{ app_service }}"
             state: restarted
 
-        - name: Xác nhận bản cũ hoạt động trở lại
+        - name: Confirm old release becomes healthy again
           ansible.builtin.uri:
             url: "http://127.0.0.1:{{ app_port }}{{ app_ready_path }}"
             method: GET
@@ -376,14 +376,14 @@ Tệp `rolling.yml` minh họa trường hợp **chưa tích hợp load balancer
           retries: 12
           delay: 5
 
-        - name: Báo lỗi để dừng các batch tiếp theo
+        - name: Fail explicitly to halt subsequent batches
           ansible.builtin.fail:
             msg: >-
-              Phiên bản {{ app_release }} lỗi trên {{ inventory_hostname }}.
-              Đã rollback về {{ current_link.stat.lnk_source }}.
-              Dừng rolling deployment để điều tra.
+              Release {{ app_release }} failed on {{ inventory_hostname }}.
+              Rolled back to {{ current_link.stat.lnk_source }}.
+              Halting rolling deployment for investigation.
 
-    - name: Kiểm tra lại readiness nếu host đã ở đúng phiên bản
+    - name: Re-check readiness if host is already on target release
       when: current_link.stat.lnk_source == release_dir
       ansible.builtin.uri:
         url: "http://127.0.0.1:{{ app_port }}{{ app_ready_path }}"
@@ -395,70 +395,70 @@ Tệp `rolling.yml` minh họa trường hợp **chưa tích hợp load balancer
       retries: 3
       delay: 2
 
-    - name: Ghi nhận host đã qua kiểm tra
+    - name: Log host verification success
       ansible.builtin.debug:
         msg: >-
           {{ inventory_hostname }}: release {{ app_release }}
-          đang phục vụ và readiness đạt yêu cầu
+          is serving and readiness passed
 ```
 
-### Diễn giải thứ tự của playbook
+### Explaining the Playbook Order
 
-1. **Preflight:** kiểm tra biến phiên bản, cổng và artifact trên controller. Nếu thiếu file hoặc giá trị không hợp lệ, dừng trước khi thay đổi.
-2. **Đọc trạng thái cũ:** `stat` với `follow: false` giữ nguyên thông tin symlink `current` và ghi lại `lnk_source`. Chỉ triển khai nếu có đường rollback hợp lệ.
-3. **Kiểm tra ứng dụng đang chạy:** nếu bản cũ đã không sẵn sàng, playbook dừng để tránh gây thêm tổn thất năng lực phục vụ.
-4. **Stage artifact:** kiểm tra checksum để không thay nội dung một phiên bản đã tồn tại, sau đó tạo thư mục phiên bản mới và copy JAR; chưa đổi đường dẫn mà service đang dùng. Đây là bước chuẩn bị có thể lặp lại.
-5. **Chuyển phiên bản:** đổi symlink, khởi động lại service ngay tại task thay đổi, chờ cổng và chờ `/ready` thành công.
-6. **Nếu lỗi:** `rescue` trỏ về bản cũ, restart, kiểm tra lại bản cũ và **cố ý gọi `fail`** để dừng các batch còn lại.
-7. **Nếu đã cùng phiên bản:** tránh restart không cần thiết nhưng vẫn kiểm tra readiness. Lần chạy lại có thể kiểm tra trạng thái mà không liên tục làm gián đoạn service.
+1. **Preflight:** validates version, port, and controller artifact. If a file is missing or inputs are invalid, it stops before touching hosts.
+2. **Read previous state:** `stat` with `follow: false` inspects the `current` symlink and captures `lnk_source`. Deployment proceeds only if a valid rollback target exists.
+3. **Check running app:** if the old version is already unhealthy, the playbook halts to avoid further reducing capacity.
+4. **Stage artifact:** verifies checksums so an existing release's contents cannot be overwritten, creates the new release directory, and copies the JAR without altering the path the running service uses. This staging step is repeatable.
+5. **Switch version:** updates the symlink, restarts the service right at cutover, waits for the port, and waits for `/ready` to pass.
+6. **On error:** `rescue` switches back to the old version, restarts, verifies the old version recovers, and **intentionally invokes `fail`** to block remaining batches.
+7. **If already on the target version:** avoids an unnecessary restart while still checking readiness. Re-runs can verify state without repeatedly disrupting the service.
 
-Sơ đồ vòng đời một host:
+Single-host lifecycle diagram:
 
 ```mermaid
 flowchart TD
-    A[Chọn host trong batch] --> B{Preflight và phiên bản cũ hợp lệ?}
-    B -- Không --> STOP[Dừng rollout]
-    B -- Có --> C[Kiểm tra readiness bản cũ]
-    C --> D[Stage artifact mới]
-    D --> E{Đã chạy đúng release?}
-    E -- Có --> F[Kiểm tra lại readiness]
-    E -- Chưa --> G[Đổi symlink và restart]
-    G --> H[Đợi cổng và readiness]
-    H --> I{Readiness đạt?}
-    I -- Có --> J[Host hoàn tất]
-    I -- Không --> R[Rollback symlink và restart bản cũ]
-    R --> S[Kiểm tra bản cũ]
+    A[Select host in batch] --> B{Preflight and previous version valid?}
+    B -- No --> STOP[Halt rollout]
+    B -- Yes --> C[Check old version readiness]
+    C --> D[Stage new artifact]
+    D --> E{Already running target release?}
+    E -- Yes --> F[Re-check readiness]
+    E -- No --> G[Switch symlink and restart]
+    G --> H[Wait for port and readiness]
+    H --> I{Readiness passed?}
+    I -- Yes --> J[Host complete]
+    I -- No --> R[Rollback symlink and restart old version]
+    R --> S[Verify old version]
     S --> STOP
     F --> J
-    J --> NEXT{Còn host trong batch kế tiếp?}
-    NEXT -- Có --> A
-    NEXT -- Không --> DONE[Hoàn tất play]
+    J --> NEXT{More hosts in next batch?}
+    NEXT -- Yes --> A
+    NEXT -- No --> DONE[Play complete]
 ```
 
-**Giới hạn cố ý của ví dụ:** Playbook chưa tích hợp drain/rejoin tại LB; do đó nó không cam kết không mất yêu cầu khi restart. Nó cũng không tự động tạo unit systemd, user Linux hoặc JAR, không xử lý migration schema và giả định mỗi host có phiên bản trước để rollback. Những giả định này phải được kiểm tra trước khi dùng trong production.
+**Intentional limitations of this example:** The playbook does not yet integrate LB drain/rejoin, so it does not guarantee zero dropped requests during restart. It also does not create systemd units, Linux users, or JARs, does not run schema migrations, and assumes each host already has a prior release for rollback. Verify all of those assumptions before using in production.
 
-## 7. Bổ sung drain và rejoin load balancer cho production
+## 7. Adding Load Balancer Drain and Rejoin for Production
 
-Nếu backend đang nhận traffic, chỉ dùng `serial: 1` vẫn có thể làm rớt request vào lúc restart. Quy trình triển khai có LB nên có thứ tự:
+When backends receive live traffic, `serial: 1` alone can still drop requests during a restart. An LB-integrated deployment follows this sequence:
 
 ```text
-Chọn host trong batch
-    -> chuyển backend sang draining / loại khỏi pool nhận request mới
-    -> đợi request đang xử lý hoàn tất (hoặc hết graceful timeout)
-    -> triển khai và restart
-    -> kiểm tra readiness nội bộ
-    -> kiểm tra kết nối từ controller/LB đến backend
-    -> đưa backend trở lại pool phục vụ
-    -> đợi LB đánh dấu healthy
-    -> chuyển sang batch tiếp theo
+Select host in batch
+    -> switch backend to draining / stop sending new requests
+    -> wait for in-flight requests to finish (or hit graceful timeout)
+    -> deploy and restart
+    -> verify internal readiness
+    -> verify connectivity from controller/LB to backend
+    -> re-enable backend in serving pool
+    -> wait for LB to mark healthy
+    -> advance to next batch
 ```
 
-Các thao tác drain/rejoin phụ thuộc sản phẩm LB (HAProxy, NGINX, cloud load balancer, Kubernetes Service, v.v.). Ansible **không có API `/drain` chung áp dụng cho mọi LB**; cần dùng module tương ứng hoặc API quản trị do LB cung cấp.
+Drain/rejoin operations depend on the load balancer product (HAProxy, NGINX, cloud load balancers, Kubernetes Service, etc.). Ansible **has no universal `/drain` API across all load balancers**; use the corresponding module or admin API provided by your LB.
 
-Một task **minh họa giao diện API giả định**, không thể chạy nguyên xi nếu LB không cung cấp endpoint tương ứng:
+An **illustrative task showing a hypothetical API interface**—not directly runnable unless your LB exposes such an endpoint:
 
 ```yaml
-- name: Yêu cầu LB ngừng điều phối request mới đến backend
+- name: Instruct LB to stop routing new requests to backend
   ansible.builtin.uri:
     url: "{{ lb_admin_url }}/backends/{{ inventory_hostname }}/drain"
     method: POST
@@ -472,80 +472,80 @@ Một task **minh họa giao diện API giả định**, không thể chạy ngu
   no_log: true
 ```
 
-`lb_admin_url` và `lb_api_token` phải do môi trường vận hành cung cấp, token nên lấy từ Ansible Vault hoặc secret manager. Sau lệnh drain, cần thêm bước **poll trạng thái** (ví dụ số kết nối đang hoạt động về 0) theo API LB thực tế. Trạng thái HTTP `202` chỉ có thể nghĩa là yêu cầu đã được nhận, chưa đảm bảo backend ngừng nhận traffic ngay.
+`lb_admin_url` and `lb_api_token` must come from your environment, with the token sourced from Ansible Vault or a secret manager. After the drain request, add a **status polling step** (e.g., waiting for active connections to reach 0) using your LB's actual API. HTTP `202` may mean only that the request was accepted, not that traffic has already drained.
 
-Tương tự, task rejoin là API của LB để bật backend trở lại; **chỉ thực hiện sau khi bản triển khai đã vượt kiểm tra readiness thực tế**. Sau rejoin nên chờ LB health check chuyển sang healthy, đồng thời kiểm tra latency/error rate từ hệ thống giám sát.
+Similarly, the rejoin step calls the LB API to re-enable the backend, **only after the new deployment passes real readiness checks**. After rejoining, wait for the LB's health check to report healthy and monitor latency/error rates.
 
-Trong một play có `serial`, có thể tổ chức:
+Inside a `serial` play, you can organize:
 
-- `pre_tasks`: drain backend và đợi kết nối cũ hoàn tất.
-- `tasks`: stage, switch, restart, readiness; tích hợp `block`/`rescue` khi triển khai thất bại.
-- `post_tasks`: rejoin backend và xác nhận healthy khi mọi điều kiện triển khai đã đạt.
+- `pre_tasks`: drain the backend and wait for active connections to finish.
+- `tasks`: stage, switch, restart, readiness; wrap failures in `block`/`rescue`.
+- `post_tasks`: rejoin the backend and confirm healthy once deployment checks pass.
 
-Nếu bước triển khai lỗi, không bật lại một backend chưa được xác minh an toàn. Nếu rollback thành công và đã kiểm tra readiness, quy trình có thể hỗ trợ rejoin bản cũ **có điều kiện** theo chính sách của đội. Nếu controller mất kết nối (`UNREACHABLE`) hoặc LB API cũng gặp sự cố, việc tự động phục hồi có thể không diễn ra; cần runbook cô lập host và thao tác thủ công.
+If deployment fails, do not re-enable an unverified backend. If rollback succeeds and passes readiness, your workflow may support **conditionally** rejoining the old release per team policy. If the controller loses connectivity (`UNREACHABLE`) or the LB API fails, automated recovery may not run; keep runbooks to isolate the host and intervene manually.
 
-## 8. Tại sao phải chủ động dừng rollout khi gặp lỗi?
+## 8. Why Explicitly Halt the Rollout on Failure?
 
-Từ khóa `serial` mặc định làm thay đổi phạm vi xử lý lỗi theo **batch**; nó không tự bảo đảm mọi lần lỗi đều dừng toàn bộ play. Trong production thường cần chính sách nghiêm ngặt hơn:
+By default, `serial` scopes failure handling to a **batch**; it does not automatically ensure every error halts the entire play. Production rollouts usually need stricter policies:
 
 ```yaml
-- name: Rolling deployment thận trọng
+- name: Cautious rolling deployment
   hosts: app_servers
   serial: 1
   any_errors_fatal: true
   tasks:
-    - name: Ví dụ điều kiện sức khỏe bắt buộc
+    - name: Example mandatory health condition
       ansible.builtin.assert:
         that:
           - app_port | int > 0
 ```
 
-Khi một task thất bại, `any_errors_fatal: true` có thể chặn đợt mới sau khi xử lý lỗi trong batch hiện tại. Với batch có nhiều host, Ansible có thể hoàn tất **task gây lỗi** trên các host trong batch trước khi dừng; đừng hiểu là có một lệnh kill đồng bộ ngay tại mili-giây đầu tiên.
+When a task fails, `any_errors_fatal: true` prevents starting new batches after handling errors in the current batch. With multi-host batches, Ansible may still finish **the failing task** on other hosts in the same batch before stopping; do not assume an instantaneous millisecond kill across all hosts.
 
-### `rescue` có một bẫy quan trọng
+### An Important `rescue` Gotcha
 
-Nếu task trong `block` thất bại rồi các task `rescue` đều thành công, Ansible có thể xem lỗi đã được xử lý để tiếp tục play. Lỗi đã rescue **không tự kích hoạt** `any_errors_fatal` hoặc `max_fail_percentage`. Vì mục tiêu của rolling deployment là “bản mới lỗi thì dừng”, ví dụ ở mục 6 đặt:
+If a task inside `block` fails and all tasks in `rescue` succeed, Ansible treats the failure as recovered and continues the play. A rescued failure **does not automatically trigger** `any_errors_fatal` or `max_fail_percentage`. Since rolling deployments must stop when a new release is broken, the example in Section 6 adds:
 
 ```yaml
 rescue:
-  - name: Khôi phục phiên bản cũ
+  - name: Restore previous release
     ansible.builtin.debug:
-      msg: "Thực hiện rollback..."
-  - name: Chủ động đánh dấu rollout thất bại sau rollback
+      msg: "Executing rollback..."
+  - name: Explicitly mark rollout failed after rollback
     ansible.builtin.fail:
-      msg: "Phiên bản mới không đạt readiness; không triển khai tiếp"
+      msg: "New release failed readiness; halting deployment"
 ```
 
-Ví dụ nhỏ này chỉ minh họa điều khiển luồng; rollback thật phải có các task đổi artifact/symlink và xác nhận sức khỏe như playbook đầy đủ.
+This tiny snippet only demonstrates flow control; a real rollback must switch artifacts/symlinks and verify health as in the full playbook.
 
-Với nhu cầu chấp nhận tỷ lệ lỗi khác không, Ansible còn có:
+When a non-zero failure tolerance is acceptable, Ansible also provides:
 
 ```yaml
 serial: 10
 max_fail_percentage: 20
 ```
 
-Ngưỡng được áp dụng trên **batch**, và tỷ lệ lỗi phải **vượt quá** `max_fail_percentage` mới làm dừng. Với batch 10 máy và ngưỡng 20%, hai máy lỗi vẫn chưa vượt ngưỡng; ba máy lỗi thì vượt. Đối với một máy canary hoặc dịch vụ trọng yếu, chấp nhận một số máy lỗi thường không phù hợp.
+The threshold applies per **batch**, and the failure rate must **exceed** `max_fail_percentage` to halt. In a 10-host batch with a 20% threshold, 2 failed hosts do not exceed the limit; 3 failed hosts do. For a single canary host or critical service, tolerating failures is usually inappropriate.
 
-**Lưu ý giới hạn:** `rescue` không xử lý mọi kiểu lỗi, đặc biệt là lỗi kết nối host bị đánh dấu `UNREACHABLE` hoặc cú pháp playbook không hợp lệ. Nên có monitoring và quy trình khôi phục khi bản mới chưa hoàn tất hoặc LB đang giữ backend ở trạng thái draining.
+**Limitation note:** `rescue` does not catch every failure, notably hosts becoming `UNREACHABLE` or invalid playbook syntax. Maintain monitoring and recovery procedures for partially completed rollouts or backends left draining in an LB.
 
-## 9. Handler và readiness: kiểm tra đúng thời điểm
+## 9. Handlers and Readiness: Checking at the Right Moment
 
-Ansible thường dùng handler để chỉ restart dịch vụ khi cấu hình thay đổi:
+Ansible commonly uses handlers to restart services only when configuration changes:
 
 ```yaml
 tasks:
-  - name: Cập nhật cấu hình ứng dụng
+  - name: Update application config
     ansible.builtin.template:
       src: catalog.conf.j2
       dest: /etc/catalog/catalog.conf
       mode: "0644"
     notify: Restart catalog
 
-  - name: Chạy ngay handler đang chờ
+  - name: Run pending handlers now
     ansible.builtin.meta: flush_handlers
 
-  - name: Kiểm tra readiness sau restart
+  - name: Verify readiness after restart
     ansible.builtin.uri:
       url: "http://127.0.0.1:8080/ready"
       status_code: [200]
@@ -561,58 +561,58 @@ handlers:
       state: restarted
 ```
 
-Nếu không có `meta: flush_handlers`, handler có thể chỉ chạy ở điểm flush tự động, **sau khi** task kiểm tra readiness được thực thi; lúc đó health check có thể kiểm tra bản cũ và cho kết quả đánh lừa. Ví dụ mục 6 gọi `systemd_service` trực tiếp sau khi đổi symlink để kiểm soát chính xác thứ tự.
+Without `meta: flush_handlers`, the handler would run at the automatic flush point **after** the readiness task executes, causing the health check to test the old process and give a misleading pass. Section 6 invokes `systemd_service` directly after switching the symlink to control the exact order.
 
-Đồng thời, nếu có task thất bại sau khi một handler được thông báo mà chưa chạy, host có thể rơi vào trạng thái “cấu hình mới, tiến trình cũ”. Thiết kế rollback cần cân nhắc cả thời điểm handler chạy, tránh phụ thuộc vào handler chưa được flush.
+Likewise, if a task fails after a handler was notified but before it runs, the host can be left with "new config, old process." Plan rollback logic around handler timing rather than relying on unflushed handlers.
 
-## 10. Cân nhắc tương thích với database và các phiên bản chạy song song
+## 10. Database Compatibility and Side-by-Side Versions
 
-Trong vài phút rolling deployment, **phiên bản cũ và phiên bản mới cùng tồn tại**. Do đó, các phần phụ thuộc phải hỗ trợ giai đoạn chuyển tiếp:
+During the minutes of a rolling deployment, **old and new versions coexist**. Dependencies must support that transition window:
 
-| Thành phần | Câu hỏi cần kiểm tra | Cách giảm rủi ro |
+| Component | Question to Check | Risk Mitigation |
 | --- | --- | --- |
-| Database | Bản cũ có đọc được schema sau migration không? | Áp dụng **expand → migrate → contract**; chỉ bỏ cột/API cũ sau khi tất cả phiên bản cũ đã rời hệ thống |
-| API giữa các service | Bản cũ và mới có tương thích request/response không? | Hỗ trợ song song các trường/API trong giai đoạn chuyển tiếp |
-| Session | Restart một node có mất session không? | Shared session store, sticky-session hợp lý, graceful shutdown |
-| Job/queue worker | Có thể xử lý lại message mà không tạo side effect không? | Idempotency key, ack/retry và cơ chế drain worker |
-| Cache | Bản mới có hiểu dữ liệu cache do bản cũ tạo không? | Versioned keys, TTL hoặc chiến lược cache migration |
-| Secret/config | Host cũ còn đọc được cấu hình mới không? | Chuẩn bị biến và secret theo hướng tương thích ngược |
+| Database | Can the old version read the schema after migration? | Apply **expand → migrate → contract**; drop old columns/APIs only after all old instances are gone |
+| Inter-service APIs | Are request/response contracts compatible between old and new? | Support old and new fields/APIs side by side during transition |
+| Sessions | Does restarting a node drop user sessions? | Shared session store, sensible sticky sessions, graceful shutdown |
+| Job/queue workers | Can messages be reprocessed without side effects? | Idempotency keys, ack/retry, worker draining |
+| Cache | Can the new version interpret cache entries written by the old one? | Versioned keys, TTLs, or cache migration strategy |
+| Secrets/config | Can older hosts still read the updated config? | Maintain backward-compatible config and secret formats |
 
-Nếu database migration chỉ được phép chạy một lần, hãy triển khai nó trong một play riêng **trước hoặc sau** batch rollout theo đúng chiến lược tương thích. Với `serial`, `run_once` có thể chạy mỗi batch; không dùng nó như một bảo đảm “toàn chiến dịch chỉ thực hiện một lần”.
+If a database migration must run only once, run it in a separate play **before or after** the batched rollout according to compatibility strategy. Under `serial`, `run_once` can execute once per batch; never rely on it as a "once per entire deployment" guarantee.
 
-## 11. Kiểm tra trước khi chạy production
+## 11. Pre-Production Verification
 
-Từ thư mục chứa `rolling.yml`, artifact và biến nhóm:
+From the directory containing `rolling.yml`, artifacts, and group vars:
 
 ```bash
-# Xem Ansible và cấu hình đang dùng
+# Inspect Ansible and active configuration
 ansible --version
 
-# Xác định đúng nhóm máy thuộc inventory
+# Verify inventory host groups
 ansible-inventory -i inventories/staging/hosts.yml --graph
 
-# Kiểm tra cú pháp và danh sách host mục tiêu
+# Validate syntax and target host list
 ansible-playbook -i inventories/staging/hosts.yml rolling.yml --syntax-check
 ansible-playbook -i inventories/staging/hosts.yml rolling.yml --list-hosts
 
-# Xem dự báo thay đổi trong phạm vi staging
+# Preview supported changes in staging
 ansible-playbook -i inventories/staging/hosts.yml rolling.yml --check --diff
 
-# Thực thi trên staging sau khi đã chuẩn bị đầy đủ artifact/service
+# Execute on staging once artifacts and services are prepared
 ansible-playbook -i inventories/staging/hosts.yml rolling.yml
 ```
 
-**Đừng suy diễn quá mức từ check mode:** Trong `--check`, các thao tác copy/link/restart có thể chưa thực sự thay đổi. Khi đó readiness check có thể đang đọc **phiên bản cũ**, hoặc một task phụ thuộc file sẽ báo lỗi vì file mới chưa tồn tại thực tế. Vì thế, `--syntax-check` giúp kiểm tra cấu trúc, `--check --diff` giúp xem trước các thay đổi được modules hỗ trợ, nhưng chỉ rollout trên staging mới kiểm chứng trọn vẹn thứ tự và hành vi thực tế.
+**Do not over-interpret check mode:** Under `--check`, copy/link/restart tasks do not actually alter the host. Readiness checks may therefore probe **the old version**, or file-dependent tasks may fail because the new file does not exist yet. `--syntax-check` validates structure and `--check --diff` previews changes for supported modules, yet only a staging rollout verifies real ordering and runtime behavior.
 
-Trước production, bổ sung các bước:
+Before production, add:
 
-1. Xác nhận đúng phiên bản artifact, checksum/chữ ký hoặc nguồn build được phê duyệt, và compatibility của runtime.
-2. Kiểm tra danh sách host bằng `--list-hosts` và quan hệ inventory. Dùng `--limit` nếu thử canary trong phạm vi nhỏ.
-3. Xác nhận đủ capacity khi mất một batch, khả năng drain LB, đường vào kiểm tra readiness và kế hoạch rollback.
-4. Lưu thời điểm triển khai, commit/artifact, phiên bản cũ và mới, người chịu trách nhiệm, dashboard error rate/latency.
-5. Triển khai production với batch đầu tiên nhỏ; đánh giá lỗi, độ trễ và traffic thực trước khi tăng batch.
+1. Confirm exact artifact version, checksum/signature or approved build source, and runtime compatibility.
+2. Verify host list via `--list-hosts` and inventory relationships. Use `--limit` for a tightly scoped canary trial.
+3. Confirm sufficient capacity when losing one batch, LB drain capability, readiness reachability, and rollback plan.
+4. Record deployment timestamp, commit/artifact, old and new versions, owner, and error rate/latency dashboards.
+5. Deploy to production with a small initial batch; check errors, latency, and live traffic before increasing batch size.
 
-Ví dụ lệnh **minh họa** khi có inventory production và playbook đã được tích hợp LB:
+Illustrative commands with a production inventory and LB-integrated playbook:
 
 ```bash
 ansible-playbook -i inventories/production/hosts.yml rolling.yml --list-hosts
@@ -620,61 +620,61 @@ ansible-playbook -i inventories/production/hosts.yml rolling.yml --syntax-check
 ansible-playbook -i inventories/production/hosts.yml rolling.yml --limit app-01
 ```
 
-Nếu dùng `--limit app-01` thì chỉ host tương ứng chạy playbook; nó không đảm bảo phần LB/capacity đã chuẩn bị đúng. Không nên dùng `--start-at-task` để bỏ qua drain, preflight hoặc health gate bắt buộc chỉ nhằm tiếp tục một rollout thất bại.
+Using `--limit app-01` runs the playbook only on that host; it does not verify LB or capacity readiness on its own. Never use `--start-at-task` to skip required drain, preflight, or health gates just to resume a failed rollout.
 
-## 12. Chẩn đoán các tình huống lỗi phổ biến
+## 12. Diagnosing Common Failure Scenarios
 
-| Hiện tượng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| Cả cụm bị restart cùng lúc | Play không có `serial` hoặc play khác vẫn cập nhật tất cả host | Kiểm tra từng play; đặt `serial` đúng play triển khai, xem inventory và chiến lược chạy |
-| Tác vụ chuyển batch khi ứng dụng chưa sẵn sàng | Chỉ kiểm tra service/port, không có readiness gate đúng nghĩa | Dùng `uri` + `until` với endpoint readiness; kiểm tra thêm từ LB/controller |
-| Cập nhật vẫn gây lỗi người dùng | Backend chưa được drain, request đang xử lý bị cắt, không đủ capacity | Thêm drain và chờ kết nối cũ, graceful shutdown, chọn batch nhỏ hơn |
-| Health check báo `200` nhưng người dùng vẫn lỗi | Endpoint chưa kiểm tra dependency thiết yếu hoặc LB chưa phục hồi | Bổ sung readiness đúng nghĩa, smoke test theo đường request thật, theo dõi error rate |
-| Một batch lỗi nhưng các batch sau vẫn chạy | Lỗi được `rescue` thành công hoặc chính sách lỗi cho phép tiếp tục | Sau rollback, chủ động `fail`; dùng `any_errors_fatal` khi cần chặn toàn play |
-| Rollback không chạy sau khi SSH mất kết nối | Host trở thành `UNREACHABLE`, `rescue` không xử lý loại lỗi này | Isolate host, kiểm tra đường kết nối và dùng runbook khôi phục ngoài luồng |
-| Bản mới chưa chạy nhưng health check vẫn pass | Handler restart chưa flush, endpoint đang phục vụ bởi tiến trình cũ | Restart đúng thời điểm hoặc `meta: flush_handlers` trước readiness |
-| Migration database chạy lại ở từng batch | Dùng `run_once` trong play có `serial` | Chuyển migration vào play riêng, kiểm tra tính tương thích hai phiên bản |
-| `--check` pass nhưng production fail | Check mode không áp dụng đầy đủ thay đổi, readiness kiểm tra bản cũ | Chạy staging thực tế, kiểm tra artifact/permissions và quan sát metrics |
-| Đã rollback nhưng LB vẫn giữ backend draining | Không có nhánh phục hồi LB, API thất bại hoặc controller mất kết nối | Xác nhận readiness bản cũ, kiểm tra trạng thái LB và áp dụng quy trình rejoin có kiểm soát |
+| Entire cluster restarts simultaneously | Play lacks `serial` or another play updates all hosts | Check every play; place `serial` on deployment play, check inventory and strategy |
+| Play advances batch before app is ready | Only checking service/port without real readiness gate | Use `uri` + `until` on readiness endpoint; also check from LB/controller |
+| Updates still cause user errors | Backend not drained, in-flight requests cut off, insufficient capacity | Add drain + connection wait, graceful shutdown, smaller batches |
+| Health check returns `200` yet users see errors | Endpoint skips critical dependencies or LB is still unhealthy | Improve readiness checks, run end-to-end smoke tests, watch error rates |
+| Batch fails yet subsequent batches still run | `rescue` succeeded or failure policy allowed continuing | Explicitly `fail` after rollback; use `any_errors_fatal` to halt the play |
+| Rollback fails to run after SSH drop | Host became `UNREACHABLE`, which `rescue` does not catch | Isolate host, restore connectivity, follow out-of-band recovery runbook |
+| New code not running yet health check passes | Restart handler has not flushed, endpoint served by old process | Restart inline or `meta: flush_handlers` before readiness check |
+| Database migration runs once per batch | `run_once` inside a `serial` play | Move migration to a separate play and ensure dual-version compatibility |
+| `--check` passes yet production fails | Check mode skips real changes, readiness tests old version | Run real staging deployment, check artifact/permissions, watch metrics |
+| Rolled back yet LB leaves backend draining | Missing LB recovery branch, API error, or controller disconnected | Verify old version readiness, inspect LB state, rejoin carefully |
 
-### Phân tích theo tín hiệu
+### Signal-Based Investigation
 
-Khi deployment thất bại, thu thập theo trình tự: **host/batch nào đang xử lý → phiên bản đang được symlink trỏ đến → trạng thái service → log ứng dụng → readiness nội bộ → trạng thái backend trên LB → metrics bên ngoài**. Đọc lại `ansible-playbook` recap để xem `failed` và `unreachable`, nhưng đừng chỉ căn cứ vào `rescued` để kết luận deployment đã thành công.
+When a deployment fails, inspect in order: **which host/batch was running → which version `current` points to → service status → application logs → internal readiness → LB backend status → external metrics**. Review the `ansible-playbook` recap for `failed` and `unreachable`, and never rely solely on `rescued` to conclude a deployment succeeded.
 
-Nếu service vẫn bị lỗi sau rollback, không tự mở lại backend để “khôi phục lưu lượng”. Cần giữ host ngoài pool, xác minh phiên bản cũ, điều tra quyền, artifact, DB/schema và đường mạng trước khi tiếp tục.
+If the service remains broken after rollback, never force the backend back into traffic just to "restore capacity." Keep the host out of the pool, verify the previous version, and investigate permissions, artifacts, DB/schema, and networking before proceeding.
 
-## 13. Bài tập thực hành
+## 13. Hands-On Exercises
 
-**Bài tập 1 — Dự đoán các batch.** Với 8 host trong nhóm `app_servers`, hãy dự đoán trình tự batch của `serial: 1`, `serial: 2`, `serial: "25%"` và `serial: [1, 2, "100%"]`. Giải thích vì sao `serial` không tương đương `forks`.
+**Exercise 1 — Predict the batches.** With 8 hosts in `app_servers`, predict the batch sequence for `serial: 1`, `serial: 2`, `serial: "25%"`, and `serial: [1, 2, "100%"]`. Explain why `serial` is not equivalent to `forks`.
 
-**Bài tập 2 — Thử readiness chậm.** Trên staging, thiết lập service để `/ready` trả `503` trong 15 giây đầu sau restart rồi trả `200`. Chạy `rolling.yml` và quan sát `until`/`retries`/`delay`. Đảm bảo Ansible chỉ qua đợt tiếp theo khi endpoint sẵn sàng.
+**Exercise 2 — Test slow readiness.** On staging, configure the service so `/ready` returns `503` for the first 15 seconds after restart, then `200`. Run `rolling.yml` and observe `until`/`retries`/`delay`. Ensure Ansible advances to the next batch only once the endpoint is ready.
 
-**Bài tập 3 — Cố ý làm phiên bản mới lỗi.** Dùng artifact giả lập không sẵn sàng ở `/ready`, còn phiên bản trước chạy tốt. Xác nhận `rescue` trỏ symlink về bản trước, restart, kiểm tra lại rồi gọi `fail` để không chuyển sang batch kế tiếp.
+**Exercise 3 — Intentionally deploy a broken release.** Use a mock artifact that fails `/ready` while the previous release works. Verify `rescue` reverts the symlink, restarts, re-checks the old release, and calls `fail` so the next batch does not start.
 
-**Bài tập 4 — Tích hợp với LB thực tế.** Tại môi trường lab, sử dụng API/module hợp lệ của LB để drain một backend, chờ connections đang xử lý kết thúc, cập nhật ứng dụng, kiểm tra readiness từ controller và rejoin backend. Theo dõi backend ở từng trạng thái.
+**Exercise 4 — Integrate with a real LB.** In a lab environment, use a real LB API/module to drain a backend, wait for active connections to finish, update the app, verify readiness from the controller, and rejoin the backend. Observe backend states at every step.
 
-**Bài tập 5 — Đánh giá capacity.** Cụm có sáu host, mỗi host chịu an toàn 200 request/giây và tải đỉnh 850 request/giây. Nếu cần dự phòng thêm một host sự cố độc lập, so sánh `serial: 1` với `serial: 2` theo công thức ở mục 3 và chọn phương án có dư địa phù hợp.
+**Exercise 5 — Capacity calculation.** A cluster has 6 hosts, each safely handling 200 req/s, with peak load 850 req/s. If 1 host must remain reserved for an independent failure, compare `serial: 1` against `serial: 2` using the formula in Section 3 and pick the safe option.
 
-### Câu hỏi tự đánh giá
+### Self-Assessment Questions
 
-1. Tại sao `serial: 1` chưa đủ đảm bảo zero downtime khi ứng dụng ở sau load balancer?
-2. Nếu HTTP port đã mở nhưng `/ready` trả `503`, Ansible nên chuyển sang máy tiếp theo chưa? Vì sao?
-3. Vì sao `rescue` thành công đôi khi cần có thêm một task `fail` trong rolling deployment?
-4. Sự khác nhau giữa readiness kiểm tra tại `127.0.0.1` và readiness kiểm tra từ LB/controller là gì?
-5. Tại sao `run_once` trong play có `serial` không phù hợp cho migration chỉ thực hiện một lần?
-6. Hạn chế quan trọng của `--check --diff` khi kiểm tra playbook có restart service và health check là gì?
+1. Why is `serial: 1` alone not enough to guarantee zero downtime behind a load balancer?
+2. If the HTTP port is open yet `/ready` returns `503`, should Ansible move to the next host? Why or why not?
+3. Why does a successful `rescue` block sometimes need a trailing `fail` task in rolling deployments?
+4. What is the difference between checking readiness at `127.0.0.1` versus from the LB/controller?
+5. Why is `run_once` inside a `serial` play unsuitable for a one-time database migration?
+6. What is a major limitation of `--check --diff` when testing playbooks with service restarts and health checks?
 
-## 14. Nguyên tắc vận hành cần nhớ
+## 14. Operational Principles to Remember
 
-Rolling deployment đáng tin cậy cần một chuỗi kiểm soát rõ ràng: **chọn số host an toàn → drain traffic → triển khai một batch → restart đúng thời điểm → xác nhận readiness → rejoin và quan sát → mới cập nhật batch tiếp theo**. Ansible `serial` cung cấp cơ chế chia batch; `uri`, `wait_for` và điều kiện `until` cung cấp điểm kiểm tra; `block`/`rescue` hỗ trợ phục hồi và `any_errors_fatal` giúp ngăn rollout tiếp tục khi có lỗi. Các điều kiện bảo vệ hạ tầng như capacity, schema tương thích, artifact kiểm chứng và API load balancer phải được thiết kế ngoài playbook lõi.
+A reliable rolling deployment needs a clear control loop: **choose a safe batch size → drain traffic → deploy one batch → restart at the right time → verify readiness → rejoin and observe → only then update the next batch**. Ansible `serial` handles batching; `uri`, `wait_for`, and `until` provide verification gates; `block`/`rescue` handles recovery; and `any_errors_fatal` halts rollouts on failure. Infrastructure safeguards such as capacity margins, schema compatibility, verified artifacts, and load balancer APIs must be engineered alongside the core playbook.
 
-### Tài liệu tham khảo chính thức
+### Official References
 
-- [Ansible: Controlling playbook execution — `serial`, `throttle` và chiến lược chạy](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_strategies.html)
-- [Ansible: Continuous Delivery and Rolling Upgrades — ví dụ kết hợp LB](https://docs.ansible.com/projects/ansible/latest/playbook_guide/guide_rolling_upgrade.html)
-- [Ansible: `ansible.builtin.uri` — kiểm tra HTTP và response status](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/uri_module.html)
-- [Ansible: `ansible.builtin.wait_for` — chờ cổng/kết nối](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/wait_for_module.html)
-- [Ansible: Error handling — `any_errors_fatal` và `max_fail_percentage`](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_error_handling.html)
-- [Ansible: Blocks — xử lý lỗi với `rescue` và `always`](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_blocks.html)
-- [Ansible: Handlers — thời điểm chạy và `flush_handlers`](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_handlers.html)
-- [Ansible: `ansible.builtin.stat` — kiểm tra symlink và `lnk_source`](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/stat_module.html)
+- [Ansible: Controlling playbook execution — `serial`, `throttle`, and execution strategies](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_strategies.html)
+- [Ansible: Continuous Delivery and Rolling Upgrades — example with LB integration](https://docs.ansible.com/projects/ansible/latest/playbook_guide/guide_rolling_upgrade.html)
+- [Ansible: `ansible.builtin.uri` — HTTP checks and response status](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/uri_module.html)
+- [Ansible: `ansible.builtin.wait_for` — waiting for ports/connections](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/wait_for_module.html)
+- [Ansible: Error handling — `any_errors_fatal` and `max_fail_percentage`](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_error_handling.html)
+- [Ansible: Blocks — error handling with `rescue` and `always`](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_blocks.html)
+- [Ansible: Handlers — execution timing and `flush_handlers`](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_handlers.html)
+- [Ansible: `ansible.builtin.stat` — inspecting symlinks and `lnk_source`](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/stat_module.html)

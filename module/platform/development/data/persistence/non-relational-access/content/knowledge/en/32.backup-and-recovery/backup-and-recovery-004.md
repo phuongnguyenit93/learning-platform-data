@@ -1,174 +1,174 @@
-# Trạng thái nhất quán khi sao lưu dữ liệu đang có thay đổi
+# Consistent State When Backing Up Data Under Active Mutation
 
-Một dịch vụ Java có thể nhận hàng nghìn yêu cầu ghi mỗi giây vào MongoDB, Redis, Cassandra hoặc Neo4j. Trong lúc bản sao lưu được tạo, đơn hàng mới tiếp tục xuất hiện, trạng thái thanh toán thay đổi và các tiến trình đồng bộ vẫn chạy. Nếu chỉ sao chép từng tệp hoặc xuất từng collection lần lượt, bản sao lưu có thể chứa dữ liệu của nhiều thời điểm khác nhau. Khi khôi phục, các tài liệu đều đọc được nhưng quan hệ nghiệp vụ giữa chúng đã sai.
+A Java service may receive thousands of write requests per second against MongoDB, Redis, Cassandra, or Neo4j. While a backup is being created, new orders keep arriving, payment statuses change, and synchronization workers continue running. If you merely copy individual files or export collections sequentially, the backup can contain data from multiple points in time. Upon restoration, every record may be readable while the business relationships between them are broken.
 
-Mục tiêu của bài học là hiểu **một bản sao lưu nhất quán đại diện cho trạng thái nào**, chọn cơ chế sao lưu phù hợp với hệ NoSQL, và chứng minh bằng phục hồi thử rằng dữ liệu sau khôi phục thỏa các ràng buộc nghiệp vụ. Đây là phần quan trọng của vận hành truy cập dữ liệu NoSQL trong ứng dụng Java, bên cạnh thiết kế đọc/ghi, giao dịch, cơ chế nhất quán và xử lý lỗi.
+This lesson aims to clarify **what state a consistent backup represents**, help you choose appropriate backup mechanisms for NoSQL systems, and prove via test restores that restored data satisfies business constraints. This is a vital part of operating NoSQL data access in Java applications alongside read/write design, transactions, consistency mechanisms, and error handling.
 
-## 1. Hiểu đúng điểm nhất quán
+## 1. Understanding Consistency Points Properly
 
-Giả sử hệ thống chuyển 300 đơn vị từ ví A sang ví B. Trước khi chuyển, A có 1.000 và B có 500; sau khi chuyển, A có 700 và B có 800. Một bản sao lưu lấy số dư A **sau** cập nhật nhưng lấy B **trước** cập nhật sẽ cho tổng 1.200 thay vì 1.500. Dù mỗi bản ghi riêng lẻ hợp lệ, toàn bộ trạng thái không hợp lệ.
+Suppose a system transfers 300 units from wallet A to wallet B. Before the transfer, A has 1,000 and B has 500; afterward, A has 700 and B has 800. A backup capturing A's balance **after** the update yet B's balance **before** the update yields a sum of 1,200 instead of 1,500. Although each individual record is valid, the overall state is invalid.
 
-Có nhiều cấp độ nhất quán cần phân biệt:
+Several consistency levels must be distinguished:
 
-| Cấp độ | Ý nghĩa | Giới hạn cần biết |
+| Level | Meaning | Limitations to Know |
 | --- | --- | --- |
-| **Nhất quán tệp / crash-consistent** | Dữ liệu tương đương trạng thái sau một lần máy dừng đột ngột; hệ lưu trữ có thể phải phát lại journal/commit log khi mở. | Không tự bảo đảm giao dịch nghiệp vụ nhiều tài liệu hoặc nhiều hệ thống đã hoàn tất. |
-| **Nhất quán giao dịch của một database** | Các giao dịch đã commit trước mốc cắt được nhìn thấy đầy đủ, giao dịch chưa commit không xuất hiện dở dang. | Chỉ áp dụng trong ranh giới giao dịch mà database thực sự hỗ trợ. |
-| **Nhất quán ứng dụng** | Những bất biến nghiệp vụ quan trọng (ví dụ tổng số dư, trạng thái đơn và thanh toán) đúng tại mốc khôi phục. | Có thể cần tạm ngừng luồng ghi, quản lý sự kiện đang xử lý hoặc cơ chế bù trừ. |
-| **Nhất quán nhiều dịch vụ / nhiều datastore** | Bản sao của các hệ có một mốc logic tương thích; thông điệp và trạng thái tiến trình được tính đến. | Không thể có chỉ nhờ chụp ảnh dữ liệu tuần tự ở nhiều nơi. |
+| **File-level / crash-consistent** | Data matches the state after a sudden machine halt; the storage engine may need to replay journals/commit logs upon startup. | Does not guarantee multi-document or multi-system business transactions are complete. |
+| **Single-database transactional consistency** | Transactions committed prior to the cut point are completely visible; uncommitted transactions do not appear partially. | Applies only within the transactional boundaries actually supported by the database. |
+| **Application consistency** | Critical business invariants (e.g., total balances, order and payment states) hold true at the recovery point. | May require pausing write flows, handling in-flight events, or compensating mechanisms. |
+| **Multi-service / multi-datastore consistency** | Backups across systems share a compatible logical milestone; messages and worker states are accounted for. | Cannot be achieved merely by taking sequential snapshots across systems. |
 
-**Mốc cắt nhất quán** (consistent cut) là ranh giới phân chia các thay đổi đã được tính vào bản sao lưu và những thay đổi chưa được tính vào. Với một database có hỗ trợ snapshot theo phiên bản, đây thường là một mốc giao dịch. Với nhiều partition, shard hoặc database, mốc đó có thể phải được biểu diễn bằng nhiều vị trí log/offset và quy tắc quan hệ nhân quả, thay vì một đồng hồ chung.
+A **consistent cut** is a boundary separating changes included in the backup from changes excluded from it. For a database supporting versioned snapshots, this is typically a transaction point. Across multiple partitions, shards, or databases, the cut may need to be expressed as multiple log/offset positions plus causality rules rather than a single wall-clock time.
 
-Ba khái niệm cũng thường bị nhầm:
+Three frequently confused concepts:
 
-- **Durability**: một thao tác đã được xác nhận ghi sẽ tồn tại theo cam kết bền vững của hệ lưu trữ.
-- **Replication**: dữ liệu được nhân bản để duy trì khả dụng; bản sao có thể cùng nhận lỗi xóa nhầm, ghi sai hoặc bị mã hóa độc hại.
-- **Backup consistency**: tập dữ liệu có thể khôi phục về một trạng thái đã xác định và hợp lệ.
+- **Durability**: an acknowledged write persists according to the storage system's durability guarantees.
+- **Replication**: data is replicated to sustain availability; replicas can also receive accidental deletions, corrupt writes, or malicious encryption.
+- **Backup consistency**: a dataset can be restored to a well-defined, valid state.
 
-Đặt write concern, quorum hay fsync thích hợp giúp giảm mất dữ liệu khi hỏng máy, nhưng tự nó không biến một loạt lệnh xuất dữ liệu đang chạy thành một bản sao lưu ứng dụng nhất quán.
+Configuring appropriate write concerns, quorums, or fsync settings reduces data loss on hardware failure, yet does not by itself turn a series of live export queries into an application-consistent backup.
 
-## 2. Vì sao sao lưu khi có ghi đồng thời dễ sai?
+## 2. Why Backing Up Under Concurrent Writes Easily Goes Wrong
 
-Một quy trình xuất dữ liệu kéo dài 20 phút có thể đọc collection `orders` lúc 10:00, `payments` lúc 10:08, và `outbox` lúc 10:19. Một đơn được thanh toán lúc 10:05 có thể xuất hiện trong `payments` mà vắng trong `orders` của bản xuất. Khi có sharding, replica lag và nhiều bộ tiêu thụ sự kiện, các phiên bản còn lệch nhau theo từng nút.
+An export running for 20 minutes might read the `orders` collection at 10:00, `payments` at 10:08, and `outbox` at 10:19. An order paid at 10:05 may appear in `payments` while missing from the exported `orders`. With sharding, replica lag, and multiple event consumers, versions diverge further across nodes.
 
 ~~~mermaid
 sequenceDiagram
-    participant App as Ứng dụng Java
+    participant App as Java Application
     participant DB as Database
-    participant Backup as Tiến trình sao lưu
-    App->>DB: Ghi đơn hàng O1
-    Backup->>DB: Đọc tập đơn hàng (trước commit O1)
-    DB-->>Backup: Chưa có O1
-    App->>DB: Commit O1 và ghi thanh toán P1
-    Backup->>DB: Đọc tập thanh toán (sau commit P1)
-    DB-->>Backup: Có P1
-    Note over Backup: Bản xuất chứa P1 nhưng thiếu O1
+    participant Backup as Backup Process
+    App->>DB: Write order O1
+    Backup->>DB: Read orders set (before O1 commit)
+    DB-->>Backup: O1 absent
+    App->>DB: Commit O1 and write payment P1
+    Backup->>DB: Read payments set (after P1 commit)
+    DB-->>Backup: P1 present
+    Note over Backup: Export contains P1 without O1
 ~~~
 
-Ngoài kiểu đọc ở hai thời điểm, một bản sao lưu còn có thể sai do:
+Beyond reading at two different times, a backup can also fail due to:
 
-- Sao chép trực tiếp các tệp đang bị ghi khiến dữ liệu, chỉ mục và journal không cùng trạng thái.
-- Chụp từng node Cassandra hoặc từng volume/shard ở các thời điểm khác nhau.
-- Lấy dữ liệu từ replica chưa bắt kịp các bản ghi mà ứng dụng đã xác nhận.
-- Ghi lại dữ liệu nhưng bỏ sót transaction log, schema, index definition, TTL, metadata hoặc offset của consumer.
-- Dừng ghi API nhưng quên job nền, CDC, worker xử lý hàng đợi hoặc thao tác quản trị vẫn đang cập nhật.
+- Copying files directly while being written, leaving data, indexes, and journals out of sync.
+- Capturing individual Cassandra nodes or volumes/shards at different times.
+- Reading from a replica that has not caught up with writes acknowledged to the application.
+- Saving data while omitting transaction logs, schemas, index definitions, TTLs, metadata, or consumer offsets.
+- Stopping API writes while forgetting background jobs, CDC, queue workers, or admin tasks still mutating data.
 
-Chỉ nhìn thấy công cụ sao lưu báo “success” chưa chứng minh trạng thái khôi phục hợp lệ.
+Seeing a backup tool report "success" does not prove a valid recovery state.
 
-## 3. Bốn hướng xử lý chính
+## 3. Four Primary Approaches
 
-| Cách làm | Cơ chế | Dùng khi | Đánh đổi |
+| Approach | Mechanism | When to Use | Trade-offs |
 | --- | --- | --- | --- |
-| **Tạm dừng và xả hết ghi** (quiesce) | Ngăn ghi mới, đợi ghi đang chạy hoàn tất, giữ trạng thái ổn định khi lấy mốc snapshot. | Hệ thống nhỏ, cửa sổ bảo trì hoặc cần đồng bộ nhiều hệ không có giao dịch chung. | Tác động độ trễ/khả dụng; phải chặn tất cả nguồn ghi. |
-| **Snapshot do database hỗ trợ** | Database hoặc hạ tầng lưu trữ cung cấp ảnh dữ liệu bất biến tại mốc hợp lệ. | Hệ vận hành liên tục, có cơ chế snapshot trực tuyến được hỗ trợ. | Phạm vi nhất quán thường giới hạn trong một database, node hoặc nhóm volume. |
-| **Bản nền + log để khôi phục đến mốc** (PITR) | Lấy snapshot nền, lưu liên tục các thay đổi sau đó và phát lại tới vị trí được chọn. | RPO thấp; cần chọn điểm khôi phục sát sự cố. | Cần giữ log đầy đủ, đúng thứ tự, không có khoảng trống và tương thích bản nền. |
-| **Mốc logic phối hợp nhiều hệ** | Tạm dừng producer/consumer, hoặc ghi nhận barrier và các vị trí log phù hợp, rồi tái phát dữ liệu có kiểm soát. | Kiến trúc gồm MongoDB, Cassandra, Redis, Neo4j và hàng đợi sự kiện. | Cần giao thức điều phối, xử lý replay/idempotency và kiểm thử bất biến. |
+| **Pause and drain writes (quiesce)** | Block new writes, wait for in-flight writes to finish, hold state steady while capturing snapshots. | Small systems, maintenance windows, or syncing multiple stores lacking shared transactions. | Impacts latency/availability; must block all write sources. |
+| **Database-supported snapshot** | Database or storage layer provides an immutable data image at a valid cut point. | Continuously running systems with supported online snapshot mechanisms. | Consistency scope usually bounded to one database, node, or volume group. |
+| **Baseline + logs for point-in-time recovery (PITR)** | Take a baseline snapshot, continuously capture subsequent changes, and replay to a chosen position. | Low RPO; need to choose a recovery point close to the incident. | Must keep complete, ordered, gap-free logs compatible with the baseline. |
+| **Multi-system coordinated logical cut** | Pause producers/consumers, or record barriers and matching log positions, then replay data cleanly. | Architectures spanning MongoDB, Cassandra, Redis, Neo4j, and event queues. | Requires coordination protocol, replay/idempotency handling, and invariant testing. |
 
-Một **snapshot bất biến** có thể được chụp nhanh rồi sao chép ra nơi lưu trữ trong lúc hệ thống tiếp tục ghi. Chỉ được mở lại luồng ghi khi cơ chế chụp đã xác lập xong mốc bất biến, hoặc khi quy trình sao lưu của nhà cung cấp xác nhận có thể tiếp tục. Việc “bắt đầu copy” một thư mục tệp không đồng nghĩa đã đạt mốc này.
+An **immutable snapshot** can be captured quickly and copied to storage while the system keeps writing. Write flows may only resume once the capture mechanism has finalized the immutable cut, or once the vendor backup workflow confirms writes can continue. Merely "starting to copy" a directory does not establish that point.
 
-Nếu kết hợp snapshot và log, thời điểm phục hồi phải nằm trong đoạn log có thể phát lại liên tục. Một snapshot lúc 01:00 cùng log bắt đầu từ 01:10 không thể tự khôi phục chính xác đến 01:05.
+When combining snapshots with logs, the recovery timestamp must fall within a continuously replayable log segment. A 01:00 snapshot paired with logs starting at 01:10 cannot accurately recover to 01:05.
 
-## 4. Ranh giới nhất quán theo từng hệ NoSQL
+## 4. Consistency Boundaries by NoSQL System
 
-### 4.1. MongoDB: snapshot, oplog và sharding
+### 4.1. MongoDB: Snapshots, Oplog, and Sharding
 
-MongoDB có mô hình giao dịch và snapshot ở mức database/cluster tùy cấu hình, nhưng công cụ sao lưu phải thực sự áp dụng cơ chế tương ứng. Với replica set, một số luồng sao lưu logic có thể kết hợp dump và **oplog** để đưa dữ liệu xuất trong thời gian ghi về một mốc phù hợp. Phải tuân thủ điều kiện hỗ trợ của phiên bản, topology và công cụ; không suy rộng rằng chỉ thêm tùy chọn oplog là có ảnh nhất quán của mọi sharded cluster.
+MongoDB has transaction and snapshot models at database/cluster scope depending on configuration, yet backup tools must genuinely leverage the corresponding mechanism. On a replica set, certain logical backup flows can combine a dump with the **oplog** to align exported data from a write window to an appropriate point. You must follow version, topology, and tooling support constraints; do not generalize that simply adding an oplog option yields a consistent image for every sharded cluster.
 
-Các điểm cần kiểm tra:
+Items to verify:
 
-1. Xác định phạm vi sao lưu: một replica set, một shard hay toàn bộ sharded cluster. Để khôi phục toàn cluster, cần cơ chế điều phối snapshot và metadata/config phù hợp với topology.
-2. Sử dụng công cụ hoặc dịch vụ backup hỗ trợ **point-in-time consistency** cho phạm vi đó. Nếu dùng snapshot cấp volume, các volume chứa data/journal liên quan phải thuộc cùng nhóm nhất quán theo hướng dẫn triển khai.
-3. Đảm bảo cửa sổ oplog/change history đủ dài cho thời gian sao lưu và phát lại; nếu log cần thiết bị ghi đè trước khi hoàn tất, bản sao không còn đủ điều kiện PITR.
-4. Ghi nhận mốc log/cluster time do giải pháp backup cung cấp và thông tin phiên bản, feature compatibility, khóa mã hóa, cấu hình cần cho restore.
-5. Kiểm tra giao dịch nhiều document, quan hệ giữa collections và dữ liệu ngay trước/sau mốc bằng restore thử.
+1. Define the backup scope: one replica set, one shard, or the entire sharded cluster. Recovering a full cluster requires snapshot coordination and config/metadata aligned with the topology.
+2. Use a backup tool or service supporting **point-in-time consistency** for that scope. If using volume-level snapshots, volumes holding data and journals must belong to the same consistency group per deployment docs.
+3. Ensure the oplog/change-history window exceeds backup and replay duration; if needed logs are overwritten before completion, the copy loses PITR eligibility.
+4. Record the log/cluster-time marker provided by the backup solution along with version, feature compatibility, encryption keys, and restore configs.
+5. Verify multi-document transactions, cross-collection links, and boundary records right before/after the cut via test restores.
 
-Lưu ý: `readConcern: "majority"` giúp quy định cách đọc dữ liệu đã được xác nhận, nhưng **không khóa một điểm đọc xuyên suốt nhiều truy vấn xuất dữ liệu**. Muốn có snapshot nhất quán phải dùng đúng phiên/giao dịch snapshot hoặc công cụ sao lưu hỗ trợ; ứng dụng Java gọi nhiều lượt `find()` thông thường không tạo ra bảo đảm đó.
+Note: `readConcern: "majority"` specifies reading majority-committed data, yet **does not pin a single read point across multiple export queries**. Achieving a consistent snapshot requires proper snapshot sessions/transactions or supported backup tooling; a Java application issuing ordinary sequential `find()` calls does not get that guarantee.
 
-### 4.2. Redis: RDB, AOF và dữ liệu có thể tái tạo
+### 4.2. Redis: RDB, AOF, and Regenerable Data
 
-Redis thường phục vụ cache, session, rate limit hoặc dữ liệu trạng thái thời gian thực. Với **RDB**, một lần `BGSAVE` thành công tạo ảnh của bộ dữ liệu tại mốc fork/snapshot; những lệnh ghi xảy ra sau mốc đó không nằm trong tệp RDB ấy. **AOF** ghi các thao tác thay đổi để tái dựng trạng thái theo chính sách persistence; mức có thể mất dữ liệu phụ thuộc chế độ đồng bộ và tình huống hỏng máy.
+Redis typically serves caches, sessions, rate limits, or real-time state. With **RDB**, a successful `BGSAVE` creates a point-in-time image at the fork/snapshot moment; writes afterward are absent from that RDB file. **AOF** logs mutation operations per persistence policy; potential loss depends on sync mode and failure scenario.
 
-- Không sao chép tùy tiện tệp AOF hoặc bộ tệp AOF đang được rewrite/ghi. Dùng cơ chế backup nhất quán với manifest/các tệp do phiên bản Redis đang chạy quản lý.
-- RDB/AOF giải quyết ranh giới nhất quán của **Redis**, không tự đồng bộ với đơn hàng trong MongoDB hay trạng thái worker trong Cassandra.
-- Nếu Redis chỉ là cache, thường hợp lý hơn khi khôi phục nguồn dữ liệu chuẩn rồi **xây lại cache**, thay vì cố gắng ghép cache cũ của thời điểm khác.
-- Nếu Redis giữ session hoặc dữ liệu nghiệp vụ không thể tái tạo, cần chỉ rõ RPO, TTL, chính sách AOF/RDB và hành vi sau khi restart.
+- Never arbitrarily copy AOF files or an AOF file set while a rewrite/write is active. Use a consistent backup mechanism aligned with the manifest/files managed by your Redis version.
+- RDB/AOF govern **Redis** consistency boundaries; they do not automatically align with orders in MongoDB or worker state in Cassandra.
+- If Redis is purely a cache, restoring the canonical datastore and **rebuilding the cache** is usually more sensible than attempting to stitch an old cache from another time.
+- If Redis holds sessions or non-regenerable business data, explicitly specify RPO, TTL behavior, AOF/RDB policy, and restart semantics.
 
-Ví dụ: một `payment-status` trong Redis là bản chiếu từ MongoDB. Phục hồi MongoDB về 10:00 nhưng Redis về 10:15 có thể trả “đã thanh toán” cho giao dịch chưa có trong MongoDB. Phải xóa/xây lại projection hoặc replay sự kiện tới cùng ranh giới logic.
+Example: a `payment-status` entry in Redis is a projection from MongoDB. Restoring MongoDB to 10:00 while restoring Redis to 10:15 may report "paid" for a transaction missing from MongoDB. Clear/rebuild projections or replay events to the same logical boundary.
 
-### 4.3. Cassandra: ảnh SSTable cục bộ và tính nhất quán toàn cụm
+### 4.3. Cassandra: Local SSTable Images and Cluster-Wide Consistency
 
-Cassandra có dữ liệu trải trên nhiều node và replica. `nodetool snapshot` tạo các bản tham chiếu SSTable ổn định trên **node tương ứng** (thường kèm bước flush theo cơ chế lệnh). Chạy snapshot lần lượt trên các node **không mặc nhiên tạo một thời điểm nguyên tử cho toàn cluster**.
+Cassandra spreads data across nodes and replicas. `nodetool snapshot` creates stable SSTable references on **that specific node** (typically preceded by a flush per command behavior). Running snapshots sequentially across nodes **does not automatically produce a cluster-wide atomic timestamp**.
 
-Để thiết kế khôi phục đáng tin cậy, cần lưu đủ snapshot của node/vùng token liên quan, schema, topology, replication strategy, thông tin keyspace và các phần incremental/commit log theo quy trình được hỗ trợ. Quá trình snapshot phải xét tới repair, replica chưa đồng bộ, tombstone, TTL và consistency level của các thao tác ứng dụng. Một replica lag có thể không chứa một ghi đã được quorum xác nhận ở các replica khác.
+For reliable recovery design, capture snapshots across relevant nodes/token ranges, schemas, topology, replication strategies, keyspace definitions, and incrementals/commit logs via supported workflows. Snapshots must account for repairs, lagging replicas, tombstones, TTLs, and application consistency levels. A lagging replica may lack a write already quorum-acknowledged on other replicas.
 
-Không diễn giải “đã chạy snapshot trên tất cả node” là bảo đảm mọi hàng trên cluster có cùng global timestamp. Nếu ứng dụng cần bất biến xuyên partition hoặc giữa Cassandra với hệ khác, hãy dùng quiesce ở mức ứng dụng hoặc thiết kế phục hồi bằng event log và phép đối soát. Khi restore, kiểm tra khôi phục schema, cách phân bố token, sstable/commit log hợp lệ và chạy các bước xác minh thích hợp.
+Never interpret "snapshots ran on all nodes" as guaranteeing every row in the cluster shares the same global timestamp. If the application requires invariants across partitions or between Cassandra and other systems, use application-level quiescing or event-log recovery with reconciliation. On restore, verify schema restoration, token assignments, valid SSTables/commit logs, and run proper verification steps.
 
-### 4.4. Neo4j: giao dịch và transaction logs
+### 4.4. Neo4j: Transactions and Transaction Logs
 
-Với Neo4j, sao lưu trực tuyến nên dùng **công cụ backup được phiên bản/edition hỗ trợ** thay vì copy thư mục database đang hoạt động. Giải pháp backup phù hợp bảo toàn trạng thái giao dịch của database, và với một số hình thức backup/PITR cần transaction logs liên tục để phục hồi tới mốc chọn.
+For Neo4j, online backups should use **edition- and version-supported backup tools** rather than copying an active database directory. Proper backup tooling preserves database transaction state, and certain backup/PITR modes require continuous transaction logs to recover to a chosen point.
 
-Cần phân biệt tính nhất quán của **một database graph** với nhất quán giữa graph và nguồn sự thật ở datastore khác. Nếu graph là chỉ mục quan hệ được xây từ sự kiện, có thể phục hồi dữ liệu gốc, phát lại event rồi tái tạo graph đến cùng offset. Kiểm tra số lượng node/relationship, constraint và liên kết nghiệp vụ sau restore; không chỉ kiểm tra rằng database mở thành công.
+Distinguish consistency of **a single graph database** from consistency between the graph and sources of truth in other datastores. If the graph is a relationship index built from events, you can restore origin data, replay events, and regenerate the graph to the same offset. Verify node/relationship counts, constraints, and business links post-restore—not merely that the database starts up.
 
-### Bảng chọn nhanh
+### Quick Selection Table
 
-| Hệ lưu trữ | Ranh giới snapshot cần xác nhận | Sai lầm thường gặp |
-| --- | --- | --- |
-| MongoDB | Mốc snapshot/oplog phù hợp với replica set hoặc toàn sharded cluster | Dump collections nối tiếp rồi xem đó là một giao dịch. |
-| Redis | Mốc RDB hoặc tập AOF nhất quán theo cách backup được hỗ trợ | Dùng bản cache cũ chung với database nguồn mới. |
-| Cassandra | Mỗi node/replica và giao thức phối hợp toàn cluster khi cần | Gọi snapshot tất cả node và mặc định có một global cut. |
-| Neo4j | Mốc giao dịch của database và log cần cho restore | Copy tệp đang mở hoặc coi một graph snapshot là đồng bộ với MongoDB. |
+| Storage System | Snapshot Boundary to Confirm | Common Mistake |
+|---|---|---|
+| MongoDB | Snapshot/oplog cut matching replica set or full sharded cluster | Dumping collections sequentially and treating them as one transaction. |
+| Redis | RDB point or consistent AOF set per supported backup method | Mixing an old cache backup with a newer origin database. |
+| Cassandra | Per-node/replica state plus cluster coordination when needed | Taking snapshots on all nodes and assuming a single global cut. |
+| Neo4j | Database transaction cut and required restore logs | Copying open files or assuming one graph snapshot matches MongoDB. |
 
-## 5. Phối hợp nhiều datastore: trường hợp đơn hàng
+## 5. Coordinating Multiple Datastores: The Order Scenario
 
-Giả sử ứng dụng Java có các vai trò:
+Suppose a Java application assigns these roles:
 
-- **MongoDB** lưu đơn hàng và transactional outbox.
-- **Cassandra** lưu lịch sử xử lý giao hàng.
-- **Neo4j** lưu graph gợi ý quan hệ giữa khách hàng và sản phẩm.
-- **Redis** lưu cache trạng thái đơn.
+- **MongoDB** stores orders and a transactional outbox.
+- **Cassandra** stores fulfillment history.
+- **Neo4j** stores recommendation relationships between customers and products.
+- **Redis** caches order status.
 
-Một giao dịch MongoDB ghi đơn hàng `PAID` và sự kiện `OrderPaid` trong outbox. Worker nhận sự kiện, ghi vào Cassandra, cập nhật Neo4j rồi làm mới Redis. Đây là chuỗi cập nhật **bất đồng bộ**, không có một giao dịch ACID chung cho cả bốn hệ. Snapshot của MongoDB lúc 10:00 và Cassandra lúc 09:59 có thể thấy đơn đã thanh toán nhưng lịch sử giao hàng chưa xuất hiện. Điều này có thể là trạng thái *hợp lệ để phục hồi* nếu hệ thống giữ được sự kiện chưa xử lý và biết phát lại idempotent; nếu không, có nguy cơ mất cập nhật.
+A MongoDB transaction writes order `PAID` and an `OrderPaid` event to the outbox. Workers pick up the event, write to Cassandra, update Neo4j, and refresh Redis. This is an **asynchronous** update chain with no shared ACID transaction across all four stores. A MongoDB snapshot at 10:00 and Cassandra at 09:59 may show a paid order whose fulfillment history has not yet appeared. This can be a *valid recoverable state* if the system preserves unprocessed events and replays idempotently; otherwise, updates risk being lost.
 
 ~~~mermaid
 flowchart TD
-    A[Ứng dụng Java ghi MongoDB] --> B[Đơn hàng + Outbox cùng transaction]
-    B --> C[Luồng sự kiện có vị trí offset]
-    C --> D[Cassandra - lịch sử]
+    A[Java App writes MongoDB] --> B[Order + Outbox in same transaction]
+    B --> C[Event stream with offset positions]
+    C --> D[Cassandra - history]
     C --> E[Neo4j - graph]
     C --> F[Redis - cache]
-    G[Snapshot MongoDB tại mốc M] --> H[Restore dữ liệu gốc]
-    H --> I[Replay sự kiện từ offset phù hợp]
-    I --> J[Đối soát các projection]
-    D -. phục hồi/đối soát .-> J
-    E -. phục hồi/đối soát .-> J
-    F -. làm mới .-> J
+    G[MongoDB Snapshot at point M] --> H[Restore origin data]
+    H --> I[Replay events from matching offset]
+    I --> J[Reconcile projections]
+    D -. recover/reconcile .-> J
+    E -. recover/reconcile .-> J
+    F -. refresh .-> J
 ~~~
 
-Có hai chiến lược phù hợp, tùy cam kết ứng dụng:
+Two strategies fit, depending on application commitments:
 
-**A. Tạm dừng ở mức ứng dụng (quiescence):**
+**A. Application-level quiescence:**
 
-1. Đặt hệ thống vào chế độ không tiếp nhận ghi mới; quản lý retry và thông báo lỗi tạm thời hợp lý.
-2. Chặn mọi tác nhân ghi khác: API, scheduled job, CDC consumer, event worker, công cụ quản trị. Đợi các transaction/operation đang chạy hoàn tất hoặc được hủy và giải quyết an toàn.
-3. Đợi các hàng đợi trung gian đạt mốc đã chọn (hoặc lưu rõ các thông điệp chưa xử lý), kiểm tra không còn tác vụ ghi đang bay.
-4. Kích hoạt các snapshot bất biến/backup checkpoint được hỗ trợ cho từng datastore trong lúc trạng thái ổn định; lưu mốc và metadata của từng nơi.
-5. Khi **mốc** đã được chụp an toàn ở tất cả hệ, mới mở lại ghi. Có thể chuyển bản snapshot bất biến sang object storage sau đó.
+1. Place the system in a mode rejecting new writes; handle retries and temporary error responses cleanly.
+2. Block all other write actors: APIs, scheduled jobs, CDC consumers, event workers, admin tools. Wait for in-flight transactions/operations to finish or safely abort.
+3. Wait for intermediate queues to reach the chosen cut (or record unprocessed messages explicitly) and verify zero in-flight write tasks remain.
+4. Trigger supported immutable snapshots/backup checkpoints for each datastore while steady; record each store's cut and metadata.
+5. Only once **cuts** are safely captured across all systems, reopen writes. Immutable snapshots can be shipped to object storage afterward.
 
-Cách A giảm độ phức tạp khôi phục nhưng có tác động lên dịch vụ. Trong hệ nhiều instance, mọi writer phải tham gia cùng một giao thức; việc khóa một process Java không chặn được các process khác, thao tác trực tiếp hoặc TTL/worker nền.
+Option A lowers recovery complexity at the cost of service impact. In multi-instance deployments, every writer must join the protocol; locking one Java process does not block other processes, direct access, or background TTL/worker activity.
 
-**B. Sao lưu trực tuyến dựa trên log và replay:**
+**B. Online log- and replay-based backup:**
 
-1. Chọn hệ dữ liệu chuẩn (system of record) cùng một mốc commit/snapshot được backup tool hỗ trợ.
-2. Lưu liên tục log/outbox từ mốc đó; ghi nhận offset của từng partition/consumer và tiến độ các projection. Offset là vector nhiều thành phần nếu có nhiều partition.
-3. Backup những datastore dẫn xuất theo công cụ riêng, đồng thời giữ đủ sự kiện và metadata để **tái tạo hoặc đối soát** chúng về mốc đích.
-4. Khi restore, xác lập mốc phục hồi đích, phát lại sự kiện theo thứ tự phù hợp với từng khóa nghiệp vụ và cơ chế chống xử lý trùng (idempotency).
-5. Chỉ mở ghi thật sau khi consumer, projection và đối soát đạt trạng thái được chấp nhận.
+1. Designate the system of record alongside a tool-supported commit/snapshot point.
+2. Continuously retain logs/outbox from that point; record per-partition/consumer offsets and projection progress. Offsets form a multi-component vector across partitions.
+3. Back up derived datastores with their own tools while preserving enough events and metadata to **rebuild or reconcile** them to the target cut.
+4. On restore, establish the target recovery point and replay events in order per business key with idempotency safeguards.
+5. Only open live writes once consumers, projections, and reconciliation reach an acceptable state.
 
-Hai ảnh chụp có cùng nhãn thời gian như “10:00” **chưa đủ** để chứng minh đồng bộ. Đồng hồ trên máy, thứ tự commit và thời điểm một sự kiện đi vào consumer là những ranh giới khác nhau. Nếu hệ thống không có protocol để xác lập điểm nhất quán xuyên datastore, phải mô tả rõ chính sách chấp nhận trạng thái trung gian và cách replay/bù trừ.
+Two snapshots sharing a clock label like "10:00" are **insufficient** to prove synchronization. Machine clocks, commit orders, and when an event enters a consumer are distinct boundaries. If a system lacks a protocol establishing a cross-datastore consistency point, explicitly document intermediate-state tolerance and replay/compensation rules.
 
-## 6. Điều phối luồng ghi từ ứng dụng Java
+## 6. Coordinating Write Flows from Java Applications
 
-Trong phạm vi **một JVM**, có thể dùng cổng truy cập có khóa đọc/ghi để đợi các luồng ghi đang xử lý trước khi bắt đầu tạo snapshot. Mỗi hoạt động thay đổi trạng thái phải giữ quyền ghi logic cho đến khi thao tác bền vững hoàn tất:
+Within **a single JVM**, you can use a read/write lock gate to drain active writes before triggering snapshots. Each state-mutating operation must hold a logical write permit until durable completion:
 
 ~~~java
 import java.util.concurrent.locks.Lock;
@@ -177,7 +177,7 @@ import java.util.concurrent.locks.ReentrantReadWriteLock;
 public final class LocalBackupGate {
     private final ReentrantReadWriteLock gate = new ReentrantReadWriteLock(true);
 
-    // Bao gồm cả transaction/commit, không chỉ thao tác chuẩn bị request.
+    // Covers the full transaction/commit, not just request preparation.
     public void executeWrite(Runnable databaseWrite) {
         Lock permit = gate.readLock();
         permit.lock();
@@ -188,10 +188,10 @@ public final class LocalBackupGate {
         }
     }
 
-    // Giữ trạng thái ổn định cho đến khi tất cả snapshot đã có mốc bất biến.
+    // Holds state steady until all snapshots establish immutable cuts.
     public void captureSnapshotPoints(Runnable snapshotTriggers) {
         Lock exclusive = gate.writeLock();
-        exclusive.lock(); // Chờ toàn bộ executeWrite đang chạy thoát.
+        exclusive.lock(); // Waits for all active executeWrite calls to exit.
         try {
             snapshotTriggers.run();
         } finally {
@@ -201,26 +201,26 @@ public final class LocalBackupGate {
 }
 ~~~
 
-Ví dụ sử dụng mang tính minh họa:
+Illustrative usage:
 
 ~~~java
 gate.executeWrite(() -> orderRepository.save(order));
 
 gate.captureSnapshotPoints(() -> {
-    // Gọi orchestrator/công cụ backup tạo mốc snapshot bất biến
-    // cho mọi datastore đã được điều phối.
-    // Chỉ trả về sau khi các mốc đều được xác nhận.
+    // Invoke orchestrator/backup tool to establish immutable snapshot cuts
+    // across all coordinated datastores.
+    // Returns only after all cuts are confirmed.
     backupCoordinator.captureImmutableSnapshots();
 });
 ~~~
 
-**Giới hạn bắt buộc:** đoạn mã chỉ điều phối những đường ghi trong cùng một JVM đi qua `LocalBackupGate`. Nó không khóa được nhiều pod, external client, background writer hay quá trình expire TTL. Trong hệ phân tán, cần coordinator có lease/fencing token, thông báo đến mọi writer, xác nhận đã drain và cơ chế fail-closed nếu có writer không thể tham gia. Không dựa vào một boolean “backupMode” kiểm tra trước khi ghi: ghi có thể vượt qua kiểm tra rồi commit sau lúc bắt đầu snapshot.
+**Mandatory limitation:** this snippet coordinates only write paths inside one JVM routed through `LocalBackupGate`. It cannot lock multiple pods, external clients, background writers, or TTL expirations. In distributed systems, you need a coordinator with leases/fencing tokens, notifications to all writers, drain acknowledgments, and fail-closed behavior if any writer is unreachable. Never rely on a pre-check `backupMode` boolean before writing: a write can pass the check and commit after snapshots start.
 
-## 7. Ghi manifest cho bộ bản sao lưu
+## 7. Recording a Manifest for the Backup Set
 
-Một bản sao lưu thực tế là **tập artifact + thông tin ranh giới + quy trình restore**. Manifest nên ghi nguồn, thời điểm bắt đầu/kết thúc, phạm vi, phiên bản hệ lưu trữ, công cụ dùng, ID artifact, checksum, cách mã hóa, vị trí log/offset và kết quả kiểm tra.
+A real backup is **artifacts + boundary metadata + restore procedure**. The manifest should record source, start/end timestamps, scope, datastore versions, tools used, artifact IDs, checksums, encryption details, log/offset positions, and verification results.
 
-Ví dụ *minh họa cấu trúc*, các mốc dưới đây là giá trị giả lập; khi triển khai phải thay bằng token/position thực do từng công cụ cung cấp:
+*Structure illustration*; the boundary values below are placeholders—in real deployments replace them with actual tokens/positions reported by each tool:
 
 ~~~yaml
 backupSet: "orders-cut-042"
@@ -250,49 +250,49 @@ validation:
   restoreDrill: "pending"
 ~~~
 
-Thông tin `restoreBoundary` cần chứa dữ liệu có thể dùng được trong quy trình khôi phục (ví dụ vị trí log thật), không giữ nguyên chuỗi mô tả như trên. Trong hệ nhiều partition, cần lưu **offset cụ thể của từng partition**. Manifest và log cũng phải được giữ ở vị trí tách biệt, bảo vệ truy cập, kiểm chứng checksum và quản lý vòng đời theo chính sách backup.
+`restoreBoundary` must hold data usable during recovery (such as actual log positions), not descriptive text as above. In partitioned systems, store **specific per-partition offsets**. Manifests and logs must also be stored separately, access-protected, checksum-verified, and lifecycle-managed per backup policy.
 
-## 8. Kiểm chứng bằng phục hồi thử
+## 8. Verifying via Test Restores
 
-Đánh giá bản sao lưu bằng cách khôi phục lên **môi trường cô lập**, không được làm ảnh hưởng database đang chạy. Quy trình kiểm chứng:
+Evaluate backups by restoring into an **isolated environment**, without affecting live databases. Verification workflow:
 
-1. Chọn một bộ backup đã hoàn tất và xác minh đầy đủ file, checksum, key giải mã, snapshot nền, log liên tục và manifest.
-2. Dựng môi trường restore tương thích; khôi phục schema, index, constraint, cấu hình và dữ liệu theo hướng dẫn riêng của hệ lưu trữ.
-3. Nếu có PITR, đưa mỗi datastore về ranh giới đã định; khôi phục outbox/message log và vị trí consumer cần thiết. Hạn chế kết nối từ môi trường phục hồi tới các dịch vụ production.
-4. Chạy kiểm tra kỹ thuật: database start thành công, không thiếu SSTable/collection/relationship, chỉ mục hợp lệ, truy vấn Java hoạt động.
-5. Chạy kiểm tra nghiệp vụ: đơn hàng có thanh toán tương ứng; tổng tiền cân bằng; sự kiện xử lý không mất hoặc bị áp dụng hai lần; cache/projection đúng sau rebuild.
-6. Đối chiếu timestamp/offset cuối cùng đã phục hồi, đo thời gian từ bắt đầu restore đến khi hệ sẵn sàng phục vụ; lưu kết quả và nguyên nhân sai lệch.
+1. Select a completed backup set and verify all files, checksums, decryption keys, base snapshots, continuous logs, and manifests.
+2. Provision a compatible restore environment; restore schemas, indexes, constraints, configurations, and data per datastore guidelines.
+3. If using PITR, bring each datastore to its defined boundary; restore outbox/message logs and required consumer positions. Block connections from the recovery environment to production services.
+4. Run technical checks: databases start cleanly, no missing SSTables/collections/relationships, valid indexes, Java queries work.
+5. Run business checks: orders have matching payments; monetary totals balance; events neither dropped nor applied twice; caches/projections accurate after rebuild.
+6. Compare the final restored timestamp/offset, measure total time from restore start until service readiness, and document results plus root causes of any variance.
 
-Ví dụ với đơn hàng, có thể dùng truy vấn đối soát để bảo đảm mỗi `orderId` ở trạng thái `PAID` có một payment đã xác nhận; kiểm tra idempotency key để không ghi hai lần sau replay. Với Cassandra, kiểm tra dữ liệu ở các token range bắt buộc; với Neo4j, kiểm tra constraint và quan hệ; với Redis, kiểm tra cache được tái tạo sau mốc phục hồi.
+For orders, for example, run reconciliation queries confirming every `PAID` `orderId` has a confirmed payment; verify idempotency keys prevent double writes after replay. For Cassandra, verify data across required token ranges; for Neo4j, check constraints and relationships; for Redis, confirm caches rebuild after the recovery point.
 
-Hai chỉ tiêu phải đo:
+Two metrics to measure:
 
-- **RPO (Recovery Point Objective)**: khoảng mất dữ liệu tối đa chấp nhận được tính từ thời điểm sự cố về mốc phục hồi. Ví dụ RPO 5 phút đòi hỏi snapshot/log có thể khôi phục đến một mốc đủ gần, không phải chỉ chạy một job backup mỗi 5 phút.
-- **RTO (Recovery Time Objective)**: khoảng thời gian tối đa để phục hồi dịch vụ. Restore bản nền, replay log, rebuild index/cache và đối soát đều làm tăng RTO.
+- **RPO (Recovery Point Objective)**: maximum acceptable data loss from incident time back to the recovery point. For example, a 5-minute RPO requires snapshots/logs capable of restoring sufficiently close, not merely running a backup job every 5 minutes.
+- **RTO (Recovery Time Objective)**: maximum time to restore service. Baseline restore, log replay, index/cache rebuilds, and reconciliation all add to RTO.
 
-Nếu sự cố xảy ra lúc 12:00, snapshot cuối cùng là 10:00 và log đầy đủ liên tục đến 11:58, có thể **hướng tới** mốc 11:58 nếu công cụ hỗ trợ PITR và log không bị thiếu; RPO thực tế khi ấy khoảng 2 phút. Nếu log mất đoạn 11:15–11:16, không thể giả định vẫn khôi phục nhất quán tới 11:58.
+If an incident hits at 12:00, the last snapshot was at 10:00, and continuous logs run until 11:58, you can **aim for** 11:58 if tooling supports PITR and logs have no gaps; actual RPO is then ~2 minutes. If logs lose segment 11:15–11:16, you cannot assume consistent recovery to 11:58.
 
-## 9. Tình huống lỗi thường gặp và cách xử lý
+## 9. Common Failure Scenarios and Handling
 
-| Tình huống | Nguyên nhân | Hành động đúng |
+| Scenario | Cause | Right Action |
 | --- | --- | --- |
-| Backup báo thành công nhưng thiếu giao dịch liên quan | Dữ liệu được xuất tuần tự trong lúc ghi, không có consistent cut | Chuyển sang snapshot/backup hỗ trợ giao dịch hoặc phối hợp quiesce và replay. |
-| Khôi phục MongoDB đúng nhưng Redis hiển thị trạng thái tương lai | Cache và nguồn chuẩn được sao lưu tại hai mốc | Loại bỏ và tái tạo cache/projection theo nguồn chuẩn. |
-| Bản backup Cassandra giữa các node khác nhau | Snapshot mỗi node không có điều phối toàn cụm | Xác định lại ranh giới ứng dụng, đối soát replica và dùng quy trình backup phân tán phù hợp. |
-| Không thể phát lại đến thời điểm muốn chọn | Oplog/AOF/commit log/event log không đầy đủ hoặc đã hết retention | Dừng khẳng định PITR cho mốc đó; khôi phục từ mốc hợp lệ cuối và sửa chính sách lưu log. |
-| Ghi xảy ra sau khi “đã dừng” hệ thống | Worker nền, job, pod khác hoặc race qua cờ kiểm tra | Dùng barrier có xác nhận từ mọi writer và đợi in-flight writes hoàn tất. |
-| Database mở được nhưng nghiệp vụ sai | Chỉ kiểm tra tệp và checksum, chưa kiểm tra bất biến | Thêm restore drill, truy vấn đối soát và kiểm thử luồng nghiệp vụ. |
+| Backup reports success yet misses related transactions | Data exported sequentially during writes without a consistent cut | Switch to transactionally supported snapshots/backups or coordinate quiescing and replay. |
+| MongoDB restores cleanly yet Redis shows future state | Cache and canonical source backed up at two different cuts | Discard and rebuild caches/projections from the canonical source. |
+| Cassandra backup differs across nodes | Per-node snapshots taken without cluster coordination | Redefine app boundaries, reconcile replicas, and adopt proper distributed backup procedures. |
+| Cannot replay to desired timestamp | Oplog/AOF/commit log/event log incomplete or past retention | Stop claiming PITR to that point; restore from the last valid cut and fix log retention. |
+| Writes occur after "stopping" the system | Background workers, jobs, other pods, or racing past a flag check | Use a barrier acknowledged by all writers and drain in-flight writes. |
+| Database starts yet business state is wrong | Checked only files and checksums, skipped invariants | Add restore drills, reconciliation queries, and business flow tests. |
 
-## 10. Bài thực hành gợi ý
+## 10. Suggested Practical Lab
 
-Tạo một ứng dụng Java thử nghiệm có MongoDB làm nguồn dữ liệu đơn hàng và Redis làm cache trạng thái. Một luồng liên tục tạo đơn và cập nhật trạng thái; luồng khác tạo backup bằng phương pháp được hỗ trợ.
+Build a test Java application using MongoDB for orders and Redis for status caching. One thread continuously creates orders and updates statuses; another triggers backups using a supported method.
 
-1. Tạo ít nhất vài nghìn đơn hàng và ghi một `operationId` duy nhất cho mỗi giao dịch. Ở MongoDB, ghi đơn cùng outbox event trong cùng giao dịch nếu topology hỗ trợ.
-2. Chạy luồng ghi, thực hiện một lần export tuần tự thiếu bảo đảm snapshot để nhận diện rủi ro, sau đó dùng quy trình snapshot/backup nhất quán đúng với cấu hình đang chạy.
-3. Ghi manifest, ranh giới log và số lượng sự kiện; phục hồi hai bộ backup vào các môi trường cô lập.
-4. Xóa/tái tạo Redis từ MongoDB và outbox; so sánh tỷ lệ đơn có payment hợp lệ, số sự kiện bị thiếu/trùng, RPO và RTO quan sát được.
-5. Thử thêm tình huống mất một đoạn log hoặc consumer dừng giữa chừng. Ghi rõ trường hợp nào không thể đạt mốc phục hồi mong muốn.
+1. Generate at least several thousand orders with a unique `operationId` per transaction. In MongoDB, write orders alongside outbox events in the same transaction if topology supports it.
+2. While writes run, execute a sequential export lacking snapshot guarantees to observe skew risks, then use a consistent snapshot/backup procedure suited to the setup.
+3. Record manifests, log boundaries, and event counts; restore both backup sets into isolated environments.
+4. Clear/rebuild Redis from MongoDB and the outbox; compare valid-payment order ratios, missing/duplicate event counts, and observed RPO and RTO.
+5. Also simulate losing a log segment or stopping a consumer mid-way. Document precisely which cases fail to reach the target recovery point.
 
-**Tiêu chí đạt:** có thể nêu chính xác phạm vi của consistent cut; không thấy giao dịch dở dang trong ranh giới được cam kết; giải thích được trạng thái bất đồng bộ cần replay; manifest khớp artifact thật; và kết quả phục hồi thử chứng minh được các bất biến đã chọn.
+**Pass criteria:** accurately state the scope of the consistent cut; observe zero partial transactions inside the committed boundary; explain asynchronous states needing replay; match manifests to real artifacts; and prove selected invariants via test restores.
 
-Khi thiết kế backup cho MongoDB, Redis, Cassandra và Neo4j, câu hỏi quan trọng nhất luôn là: **“Nếu phục hồi bộ dữ liệu này, ứng dụng sẽ đứng ở mốc logic nào, và bằng chứng nào cho thấy các thay đổi liên quan không bị thiếu hoặc chồng chéo?”** Trả lời được câu hỏi đó mới có thể coi bản sao lưu là một phần hữu ích của kế hoạch phục hồi.
+When designing backups for MongoDB, Redis, Cassandra, and Neo4j, the most important question is always: **"If we restore this dataset, at which logical milestone will the application stand, and what evidence proves related changes are neither missing nor overlapping?"** Only by answering that question does a backup become a useful part of a recovery plan.

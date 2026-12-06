@@ -1,22 +1,22 @@
-# Phối hợp tự động mở rộng quy mô với các bước tăng lưu lượng
+# Coordinating Autoscaling with Traffic Ramp Steps
 
-Khi triển khai theo Canary hoặc Blue-Green, đội phát hành thường tăng dần tỷ lệ traffic tới phiên bản mới. Nếu traffic tăng nhanh hơn khả năng mở rộng của nhóm máy hoặc function, phiên bản mới có thể quá tải ngay cả khi code không có lỗi. Ngược lại, nếu autoscaler chỉ phản ứng sau khi tải tăng, độ trễ đo metric, tạo Pod/VM, tải image và warm-up có thể khiến hệ thống vi phạm SLO trước khi capacity mới sẵn sàng.
+When deploying via Canary or Blue-Green, release teams typically increase the traffic ratio sent to the new version gradually. If traffic grows faster than the machine pool or function can scale out, the new version can become overloaded even when the code has no bugs. Conversely, if the autoscaler reacts only after load increases, metric collection delays, Pod/VM creation, image pulls, and warm-up can cause the system to breach SLOs before new capacity is ready.
 
-Bài học này thuộc chương **Năng lực và chi phí** của DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY, module so sánh Recreate, Rolling Update, Blue-Green và Canary theo downtime, tài nguyên và mức rủi ro. Người học sẽ phối hợp autoscaling với các bước traffic ramp, ước lượng capacity theo tải và SLO, tính độ trễ scale-out, pre-scale nhóm candidate, thiết lập gate giữa các bước tăng traffic, kiểm soát scale-down và chi phí trên Kubernetes hoặc cloud.
+This lesson belongs to the **Capacity and Cost** chapter of `DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY`, the module comparing Recreate, Rolling Update, Blue-Green, and Canary by downtime, resources, and risk level. Learners will coordinate autoscaling with traffic ramp steps, estimate capacity from load and SLOs, calculate scale-out latency, pre-scale the candidate pool, set gates between traffic steps, and control scale-down and costs on Kubernetes or cloud platforms.
 
-## 1. Vì sao autoscaling phải phối hợp với traffic ramp?
+## 1. Why Must Autoscaling Be Coordinated with Traffic Ramps?
 
-Traffic ramp là quá trình tăng dần phần lưu lượng được gửi tới phiên bản mới. Autoscaling là quá trình tăng hoặc giảm số instance/replica/concurrency dựa trên tải hoặc lịch dự báo. Hai cơ chế có mục tiêu khác nhau nhưng ảnh hưởng trực tiếp tới nhau:
+A traffic ramp is the process of gradually increasing the share of traffic routed to a new version. Autoscaling is the process of adding or removing instances/replicas/concurrency based on load or scheduled forecasts. The two mechanisms have different goals yet directly affect one another:
 
-- Traffic ramp quyết định tải nào được chuyển tới candidate và vào thời điểm nào.
-- Autoscaler quyết định cần bao nhiêu capacity để xử lý tải đó.
-- Health gate xác nhận candidate có đủ instance Ready và hoạt động đúng.
-- Load balancer/gateway quyết định traffic thực tế được phân phối tới backend nào.
-- Cluster/VM provisioning cung cấp hạ tầng để chạy capacity mới.
+- The traffic ramp determines how much load is shifted to the candidate and when.
+- The autoscaler determines how much capacity is needed to process that load.
+- Health gates confirm the candidate has enough Ready instances functioning properly.
+- The load balancer/gateway determines which backends actually receive traffic.
+- Cluster/VM provisioning supplies the underlying infrastructure to run new capacity.
 
-Nếu traffic được tăng trước khi candidate scale-out và warm-up xong, latency và error rate có thể tăng đột ngột. Nếu scale-out quá sớm hoặc quá nhiều, chi phí tăng và tài nguyên có thể bị bỏ không. Mục tiêu là **capacity sẵn sàng trước hoặc đồng thời với mỗi bước tăng traffic**, có đủ headroom và có thể dừng tăng khi các tín hiệu không đạt.
+If traffic increases before the candidate finishes scaling out and warming up, latency and error rates can spike suddenly. If scale-out happens too early or over-provisions, costs rise and resources sit idle. The objective is to have **capacity ready before or alongside each traffic step**, with adequate headroom and the ability to halt ramp-up if signals fail.
 
-### Hai vòng điều khiển cần phối hợp
+### Two Control Loops That Must Coordinate
 
 ~~~text
              Release controller
@@ -38,7 +38,7 @@ Nếu traffic được tăng trước khi candidate scale-out và warm-up xong, 
        Autoscaler         Promotion gate
           |                    |
           v                    |
-    Add/remove capacity         |
+    Add/remove capacity        |
           |                    |
           +------ Ready -------+
                     |
@@ -46,126 +46,126 @@ Nếu traffic được tăng trước khi candidate scale-out và warm-up xong, 
              Next traffic step
 ~~~
 
-Autoscaler có thể tăng số replica nhưng release controller vẫn cần quyết định có mở thêm traffic hay không. Ngược lại, release controller không nên tăng traffic chỉ vì số replica mong muốn đã tăng; phải chờ instance thực sự Ready, warm và có đủ capacity.
+The autoscaler may increase replica counts, yet the release controller still decides whether to open more traffic. Conversely, the release controller must not raise traffic simply because desired replicas increased; it must wait until instances are actually Ready, warmed, and have enough capacity.
 
-## 2. Phân biệt các loại autoscaling
+## 2. Distinguishing Types of Autoscaling
 
-Autoscaling có thể diễn ra ở nhiều lớp. Tăng số Pod không đồng nghĩa cluster có đủ node; tăng số VM không đồng nghĩa load balancer đã đưa máy vào backend pool.
+Autoscaling can occur across multiple layers. Increasing Pod count does not mean the cluster has available nodes; adding VMs does not mean the load balancer has added them to the backend pool.
 
-| Lớp | Đối tượng được mở rộng | Cơ chế thường gặp | Độ trễ cần tính |
+| Layer | Scaled Object | Common Mechanism | Latency to Account For |
 | --- | --- | --- | --- |
-| Application/workload | Pod, container hoặc worker replica | Kubernetes HPA, KEDA, custom controller | Metrics, scheduling, startup, readiness |
-| Node/compute | Node, VM hoặc instance group | Cluster Autoscaler, cloud Auto Scaling Group | Provision VM, boot, join cluster, image/cache |
-| Serverless concurrency | Số invocation chạy đồng thời | Platform-managed concurrency, provisioned concurrency | Concurrency allocation, cold start, event polling |
-| Database/cache | Connection, read replica, shard hoặc capacity tier | Provider autoscaling hoặc điều chỉnh có kế hoạch | Replication, warm-up, rebalancing |
-| Traffic routing | Backend weight, target pool hoặc region | Gateway, load balancer, service mesh | Control-plane propagation, connection draining |
+| Application/workload | Pods, containers, or worker replicas | Kubernetes HPA, KEDA, custom controller | Metrics, scheduling, startup, readiness |
+| Node/compute | Nodes, VMs, or instance groups | Cluster Autoscaler, cloud Auto Scaling Group | VM provisioning, boot, cluster join, image/cache |
+| Serverless concurrency | Concurrent invocations | Platform-managed concurrency, provisioned concurrency | Concurrency allocation, cold start, event polling |
+| Database/cache | Connections, read replicas, shards, or capacity tiers | Provider autoscaling or planned adjustments | Replication, warm-up, rebalancing |
+| Traffic routing | Backend weights, target pools, or regions | Gateway, load balancer, service mesh | Control-plane propagation, connection draining |
 
-Một rollout có thể bị giới hạn bởi bất kỳ lớp nào. Ví dụ HPA tăng từ 4 lên 10 Pod nhưng cluster không có node trống; Pod mới ở trạng thái Pending cho tới khi Cluster Autoscaler tạo node. Nếu node mất vài phút để boot, tăng traffic ngay sẽ khiến candidate thiếu capacity trong khoảng đó.
+A rollout can be bottlenecked at any layer. For example, HPA scales from 4 to 10 Pods, but the cluster has no free nodes; new Pods stay `Pending` until Cluster Autoscaler provisions nodes. If nodes take several minutes to boot, raising traffic immediately will starve the candidate during that gap.
 
-### Horizontal và vertical scaling
+### Horizontal vs. Vertical Scaling
 
-- **Horizontal scaling:** thêm/bớt Pod, VM hoặc worker. Đây là cách thường dùng để hấp thụ traffic ramp.
-- **Vertical scaling:** tăng CPU/memory cho instance hiện tại. Có thể cần restart hoặc thay node/VM và không phải lúc nào cũng diễn ra nhanh.
-- **Predictive/scheduled scaling:** chuẩn bị capacity trước thời điểm dự kiến có tải hoặc release.
+- **Horizontal scaling:** adding/removing Pods, VMs, or workers. This is the primary way to absorb traffic ramps.
+- **Vertical scaling:** increasing CPU/memory for existing instances. This may require restarts or node/VM replacement and is not always fast.
+- **Predictive/scheduled scaling:** preparing capacity ahead of expected load or scheduled releases.
 
-Không coi vertical scaling là thay thế trực tiếp cho horizontal scaling. Một instance lớn hơn vẫn có giới hạn throughput, connection và failure domain.
+Do not treat vertical scaling as a direct substitute for horizontal scaling. A larger instance still has throughput, connection, and failure-domain limits.
 
-## 3. Mô hình capacity theo traffic share
+## 3. Capacity Modeling by Traffic Share
 
-Để phối hợp traffic ramp, cần ước lượng tải candidate sẽ nhận ở mỗi bước. Ký hiệu:
+To coordinate a traffic ramp, estimate the load the candidate will receive at each step. Denote:
 
-- \(\lambda\): tổng tốc độ request tới service, tính bằng request/giây.
-- \(p\): tỷ lệ traffic được route tới candidate, từ 0 đến 1.
-- \(\lambda_c\): tải dự kiến của candidate.
-- \(q_{SLO}\): throughput bền vững của một instance khi vẫn đạt SLO.
-- \(m\): phần headroom dự phòng.
+- \(\lambda\): total request rate to the service, in requests/second.
+- \(p\): traffic share routed to the candidate, from 0 to 1.
+- \(\lambda_c\): expected candidate load.
+- \(q_{SLO}\): sustainable throughput of one instance while meeting SLOs.
+- \(m\): headroom reserve fraction.
 
-Tải candidate:
+Candidate load:
 
 \[
 \lambda_c = \lambda \times p
 \]
 
-Số instance cơ sở:
+Baseline instances:
 
 \[
 N_{base} = \left\lceil \frac{\lambda_c}{q_{SLO}} \right\rceil
 \]
 
-Số instance đã cộng headroom:
+Target instances with headroom:
 
 \[
 N_{target} = \left\lceil N_{base} \times (1+m) \right\rceil
 \]
 
-Trong công thức, \(q_{SLO}\) phải được đo bằng load test hoặc production baseline tại mức latency/error mục tiêu. Không lấy throughput cực đại trong benchmark ngắn làm capacity an toàn. Headroom có thể bao gồm burst, biến động request mix, retry và sai số dự báo; không cộng trùng nếu \(q_{SLO}\) đã được định nghĩa với headroom.
+In this formula, \(q_{SLO}\) must be measured via load testing or production baselines at target latency/error thresholds. Do not treat maximum throughput from a brief benchmark as safe capacity. Headroom can cover bursts, request mix variance, retries, and forecast error; do not double-count if \(q_{SLO}\) already includes headroom.
 
-### Ví dụ đơn giản
+### Simple Example
 
-Giả sử service nhận 10.000 request/giây. Một instance candidate xử lý ổn định 400 request/giây trong giới hạn SLO. Nhóm đặt thêm 25% headroom.
+Suppose a service receives 10,000 requests/second. One candidate instance sustainably handles 400 requests/second within SLO. The team adds 25% headroom.
 
-| Traffic candidate | Tải candidate | Instance cơ sở | Instance mục tiêu có headroom |
+| Candidate Traffic | Candidate Load | Baseline Instances | Target Instances with Headroom |
 | ---: | ---: | ---: | ---: |
 | 5% | 500 req/s | 2 | 3 |
-| 20% | 2.000 req/s | 5 | 7 |
-| 50% | 5.000 req/s | 13 | 17 |
-| 100% | 10.000 req/s | 25 | 32 |
+| 20% | 2,000 req/s | 5 | 7 |
+| 50% | 5,000 req/s | 13 | 17 |
+| 100% | 10,000 req/s | 25 | 32 |
 
-Các số đã làm tròn lên. Đây là mô hình ước lượng để lập kế hoạch, không phải sizing production cuối cùng. Thực tế cần xét request mix, concurrency, cache hit ratio, dependency latency, vùng địa lý và giới hạn của từng instance.
+Values are rounded up. This is an estimation model for planning, not final production sizing. In practice, consider request mix, concurrency, cache hit ratios, dependency latency, geography, and per-instance limits.
 
-### Công suất không chia đều tuyệt đối
+### Capacity Does Not Split Perfectly Evenly
 
-Traffic weight 20% không đảm bảo candidate luôn nhận đúng 20% request hoặc 20% chi phí xử lý. Sai lệch có thể do:
+A 20% traffic weight does not guarantee the candidate always gets exactly 20% of requests or 20% of processing cost. Skew can come from:
 
-- Sticky session hoặc consistent hashing.
-- Request có thời gian xử lý và payload khác nhau.
-- Một số tenant tạo tải cao hơn phần còn lại.
-- Long-lived connection, WebSocket hoặc gRPC.
-- Retry dồn vào candidate.
-- Traffic theo region/zone không đồng đều.
+- Sticky sessions or consistent hashing.
+- Requests with varying execution times and payload sizes.
+- Specific tenants generating heavier load than others.
+- Long-lived connections, WebSockets, or gRPC streams.
+- Retries concentrating on the candidate.
+- Uneven traffic across regions/zones.
 
-Do đó, đo traffic và saturation thực tế theo release/target group. Không chỉ suy ra tải từ weight cấu hình.
+Therefore, measure actual traffic and saturation per release/target group. Do not infer load solely from configured weights.
 
-## 4. Capacity theo concurrency và thời gian xử lý
+## 4. Capacity by Concurrency and Processing Time
 
-Với API, worker và serverless function, số request đồng thời có thể quan trọng hơn RPS đơn thuần. Theo định luật Little:
+For APIs, workers, and serverless functions, concurrent requests can matter more than raw RPS. By Little's Law:
 
 \[
 L = \lambda \times W
 \]
 
-Trong đó:
+Where:
 
-- \(L\): số request trung bình đang ở trong hệ thống (in-flight concurrency).
-- \(\lambda\): tốc độ request đến.
-- \(W\): thời gian xử lý trung bình, tính bằng giây.
+- \(L\): average number of requests in the system (in-flight concurrency).
+- \(\lambda\): incoming request rate.
+- \(W\): average processing time, in seconds.
 
-Ví dụ candidate nhận 2.000 req/s và thời gian xử lý trung bình 0,15 giây:
+For example, if the candidate receives 2,000 req/s with an average processing time of 0.15 seconds:
 
 \[
-L = 2.000 \times 0,15 = 300
+L = 2{,}000 \times 0.15 = 300
 \]
 
-Candidate cần khả năng xử lý khoảng 300 request đồng thời ở mức trung bình. Đỉnh tải, tail latency và thời gian chờ dependency có thể làm concurrency thực tế cao hơn.
+The candidate needs capacity for roughly 300 concurrent requests on average. Load peaks, tail latency, and dependency wait times can drive actual concurrency higher.
 
-Với serverless function, concurrency cần thiết thường được ước lượng từ invocation rate nhân với duration trung bình. Với queue worker, cần xét batch size, thời gian xử lý mỗi message, số worker và tốc độ message đến.
+For serverless functions, required concurrency is typically estimated as invocation rate multiplied by average duration. For queue workers, consider batch size, processing time per message, worker count, and message arrival rate.
 
-Không sizing chỉ dựa vào CPU. Một function có CPU thấp vẫn có thể bị giới hạn bởi connection pool, memory, file descriptor, rate limit hoặc concurrency quota.
+Do not size purely on CPU. A low-CPU function can still hit limits on connection pools, memory, file descriptors, rate limits, or concurrency quotas.
 
-## 5. Độ trễ scale-out và lý do cần pre-scale
+## 5. Scale-Out Latency and Why Pre-Scaling Is Needed
 
-Autoscaler không tạo capacity tức thì. Thời gian từ lúc metric phát hiện tải tới lúc instance mới phục vụ được traffic gồm nhiều bước:
+An autoscaler does not create capacity instantaneously. The time from when metrics detect load until a new instance serves traffic involves several steps:
 
-1. Thu thập metric và chờ cửa sổ đo.
-2. Controller tính toán desired capacity.
-3. Scheduler tìm node hoặc cloud control plane yêu cầu VM.
-4. Node/VM boot, cấu hình network và đăng ký vào cluster.
-5. Pod/container được schedule.
-6. Image được pull và process khởi động.
-7. Ứng dụng load config/secret, kết nối dependency và warm-up.
-8. Readiness/health check đạt và router đưa instance vào backend.
+1. Scrape metrics and wait for the evaluation window.
+2. Controller computes desired capacity.
+3. Scheduler searches for a node or cloud control plane requests a VM.
+4. Node/VM boots, configures networking, and joins the cluster.
+5. Pod/container is scheduled.
+6. Image is pulled and the process starts.
+7. Application loads configs/secrets, connects to dependencies, and warms up.
+8. Readiness/health checks pass and the router adds the instance to backends.
 
-Tổng thời gian:
+Total latency:
 
 \[
 T_{ready} =
@@ -173,46 +173,46 @@ T_{metric} + T_{decision} + T_{provision} +
 T_{startup} + T_{warmup} + T_{routing}
 \]
 
-Các thành phần có thể chồng lấp một phần, nhưng phép cộng giúp lập ngân sách bảo thủ. Đo p50 và p95 scale-out time trong môi trường thật; không chỉ dùng thời gian boot lý tưởng.
+Components may overlap partially, but summing them gives a conservative budget. Measure p50 and p95 scale-out times in a real environment; do not rely solely on ideal boot times.
 
-### Nguyên tắc pre-scale
+### Pre-Scaling Principle
 
-Nếu traffic step tiếp theo cần 12 instance nhưng hiện chỉ có 7 instance Ready, hãy yêu cầu scale-out trước khi tăng weight. Chờ tới khi đủ instance Ready, warm-up hoàn tất và metric ổn định rồi mới mở bước tiếp theo.
+If the next traffic step requires 12 instances while only 7 instances are currently Ready, trigger scale-out before raising the traffic weight. Wait until enough instances are Ready, warm-up completes, and metrics stabilize before opening the next step.
 
-Pre-scale đặc biệt hữu ích khi:
+Pre-scaling is especially valuable when:
 
-- Cluster Autoscaler phải tạo node mới.
-- VM cần tải image lớn hoặc chạy initialization lâu.
-- Function có cold start cao.
-- Candidate cần warm cache hoặc tạo connection pool.
-- Traffic ramp có thời điểm đã lên lịch.
-- Rollback cần giữ nhóm stable có đủ capacity.
+- Cluster Autoscaler must provision new nodes.
+- VMs pull large images or run slow initialization.
+- Functions have high cold-start latency.
+- Candidate must warm caches or open connection pools.
+- Traffic ramps follow a known schedule.
+- Rollback requires keeping the stable pool adequately sized.
 
-Không dùng trạng thái desired replicas làm bằng chứng đã có capacity. Phải kiểm tra Ready/Available instance và backend health thực tế.
+Do not use `desiredReplicas` as proof of available capacity. Check actual Ready/Available instances and backend health.
 
-## 6. Tách autoscaling của Stable và Candidate
+## 6. Separating Autoscaling for Stable and Candidate
 
-Trong Canary hoặc Blue-Green, nên có thể quan sát và điều chỉnh capacity của từng nhóm riêng. Nếu stable và candidate dùng chung một autoscaling target hoặc metric tổng hợp, autoscaler có thể không nhận ra candidate đang thiếu capacity.
+In Canary or Blue-Green, you should be able to observe and adjust capacity for each pool independently. If stable and candidate share one autoscaling target or aggregated metric, the autoscaler may fail to detect that the candidate is running out of capacity.
 
-Ví dụ:
+Example:
 
-| Pool | Vai trò | Tín hiệu scale chính | Cần theo dõi riêng |
+| Pool | Role | Primary Scaling Signals | Separate Signals to Watch |
 | --- | --- | --- | --- |
-| Stable | Phục vụ traffic hiện tại và rollback | RPS/Pod, CPU, concurrency, latency | Headroom để nhận lại traffic |
-| Candidate | Nhận traffic ramp | RPS/instance, in-flight, CPU, queue lag | Desired/Ready count, error và saturation |
-| Shared dependency | Phục vụ cả hai pool | Connection, query latency, queue depth | Tổng tải từ stable + candidate |
+| Stable | Serve current traffic and rollback | RPS/Pod, CPU, concurrency, latency | Headroom to take back traffic |
+| Candidate | Receive traffic ramp | RPS/instance, in-flight, CPU, queue lag | Desired/Ready count, errors, and saturation |
+| Shared dependency | Serve both pools | Connections, query latency, queue depth | Combined load from stable + candidate |
 
-Nếu candidate chỉ nhận 5% traffic, metric CPU trung bình toàn service có thể vẫn thấp dù một số candidate instance đã bão hòa. Gắn label release, pool, region và route vào metric để quan sát đúng.
+If the candidate receives only 5% of traffic, service-wide average CPU can look low even when candidate instances are saturated. Tag metrics with release, pool, region, and route labels so they are observed accurately.
 
-### Không dùng metric tổng để quyết định promote
+### Do Not Use Aggregated Metrics to Decide Promotion
 
-Giả sử stable nhận 95% traffic và hoạt động tốt, candidate nhận 5% nhưng trả lỗi 20%. Error rate toàn service có thể vẫn nhỏ và che giấu regression. Gate phải phân tích candidate riêng, đồng thời theo dõi tác động lên shared dependency.
+Suppose stable handles 95% of traffic smoothly while candidate handles 5% with a 20% error rate. Service-wide error rate can remain small and mask the regression. Gates must analyze the candidate separately while also watching the impact on shared dependencies.
 
-## 7. Phối hợp HPA với traffic ramp trên Kubernetes
+## 7. Coordinating HPA with Traffic Ramps on Kubernetes
 
-HorizontalPodAutoscaler (HPA) điều chỉnh số replica của workload dựa trên resource metrics hoặc custom/external metrics. HPA có thể giúp candidate scale theo CPU, memory hoặc metric như request rate và queue depth nếu hệ thống metrics cung cấp.
+`HorizontalPodAutoscaler` (HPA) adjusts workload replicas based on resource metrics or custom/external metrics. HPA can help the candidate scale on CPU, memory, or metrics such as request rate and queue depth if the metrics pipeline exposes them.
 
-### Ví dụ HPA riêng cho candidate
+### Example Dedicated HPA for Candidate
 
 ~~~yaml
 apiVersion: autoscaling/v2
@@ -254,510 +254,510 @@ spec:
           periodSeconds: 60
 ~~~
 
-Ví dụ đặt tối thiểu 3 replica để candidate có capacity warm trước khi nhận traffic, scale-up nhanh và scale-down thận trọng. Giá trị thực tế phải dựa trên load test, resource requests, cluster quota và khả năng chịu tải của dependency.
+This example sets `minReplicas: 3` so the candidate has warm capacity before receiving traffic, scales up aggressively, and scales down conservatively. Actual values must be grounded in load tests, resource requests, cluster quotas, and dependency capacity.
 
-### CPU utilization phụ thuộc requests
+### CPU Utilization Depends on Requests
 
-HPA target CPU utilization được tính tương quan với CPU requests của container. Nếu requests đặt quá cao, utilization có thể thấp và HPA scale chậm; nếu requests quá thấp, HPA có thể scale liên tục dù CPU tuyệt đối chưa cao. Đặt requests gần với nhu cầu thực tế và kiểm tra metric theo Pod.
+HPA target CPU utilization is calculated relative to the container's CPU requests. If requests are set too high, utilization appears low and HPA scales slowly; if requests are set too low, HPA can scale constantly even when absolute CPU is modest. Set requests close to actual demand and check per-Pod metrics.
 
-CPU không phải tín hiệu duy nhất. Với API I/O-bound, requests per second per Pod, in-flight requests hoặc queue depth có thể phản ánh tải tốt hơn. Dùng custom/external metrics khi đã có pipeline metric đáng tin cậy.
+CPU is not the only signal. For I/O-bound APIs, requests per second per Pod, in-flight requests, or queue depth can reflect load better. Use custom/external metrics once a reliable metrics pipeline is in place.
 
-### HPA và RollingUpdate
+### HPA and RollingUpdate
 
-HPA scale Deployment trong khi Deployment controller đang thay ReplicaSet. Số replica mong muốn có thể thay đổi đồng thời với maxSurge. Vì vậy, tổng Pod thực tế trong rollout có thể lớn hơn số replica do HPA yêu cầu. Tính capacity theo desired replicas hiện tại cộng surge và Pod terminating còn tiêu thụ tài nguyên.
+HPA scales the Deployment while the Deployment controller replaces ReplicaSets. Desired replicas can change simultaneously with `maxSurge`. Consequently, actual total Pods during a rollout can exceed the replica count requested by HPA. Size capacity for current desired replicas plus surge and terminating Pods still holding resources.
 
-### HPA và Canary riêng
+### HPA and Dedicated Canary
 
-Nếu stable và canary là hai Deployment, tạo HPA riêng cho từng Deployment. Điều này giúp candidate scale theo tải của chính nó và stable giữ headroom riêng. Không để HPA của candidate thay đổi replicas của stable hoặc dùng cùng một target ngoài ý muốn.
+If stable and canary are separate Deployments, create a separate HPA for each Deployment. This lets the candidate scale on its own load while stable preserves its own headroom. Do not allow the candidate's HPA to alter stable replicas or unintentionally share a target.
 
-## 8. Phối hợp KEDA và autoscaling theo queue
+## 8. Coordinating KEDA and Queue-Based Autoscaling
 
-Với worker xử lý queue/event, CPU có thể không phản ánh backlog đủ nhanh. KEDA có thể scale workload dựa trên external event source như queue length, lag hoặc metric tương ứng.
+For queue/event workers, CPU may not reflect backlog quickly enough. KEDA can scale workloads from external event sources such as queue length, lag, or relevant metrics.
 
-Các tín hiệu quan trọng:
+Key signals:
 
 - Queue depth.
 - Oldest message age.
-- Consumer lag hoặc stream offset lag.
-- Arrival rate và completion rate.
-- Thời gian xử lý trung bình mỗi message.
-- Retry rate và DLQ.
-- Concurrency và giới hạn downstream.
+- Consumer lag or stream offset lag.
+- Arrival rate and completion rate.
+- Average processing time per message.
+- Retry rate and DLQ.
+- Concurrency and downstream limits.
 
-### Không scale worker chỉ theo queue depth
+### Do Not Scale Workers on Queue Depth Alone
 
-Queue depth lớn có thể do batch đã được lên lịch; tăng worker đột ngột có thể làm database quá tải. Kết hợp queue depth với oldest age, completion rate và dependency headroom.
+High queue depth can result from a scheduled batch; scaling up workers abruptly can overload the database. Combine queue depth with oldest message age, completion rate, and dependency headroom.
 
-Trong lúc đổi phiên bản worker:
+While transitioning worker versions:
 
-- Giữ schema message tương thích giữa worker cũ/mới.
-- Tách consumer group/target nếu cần quan sát candidate.
-- Kiểm soát concurrency để tránh xử lý trùng hoặc vượt quota.
-- Dùng idempotency cho message retry.
-- Không scale-down worker khi đang có message in-flight chưa được xử lý an toàn.
+- Keep message schemas compatible between old and new workers.
+- Separate consumer groups/targets if candidate observation is needed.
+- Control concurrency to prevent duplicate processing or exceeding quotas.
+- Use idempotency for retried messages.
+- Do not scale down workers while in-flight messages have not finished safely.
 
-Scale-to-zero giúp tiết kiệm khi queue rỗng nhưng có cold-start delay. Trong traffic ramp cần latency chặt, đặt minReplica hoặc warm pool phù hợp.
+Scale-to-zero saves cost when queues are empty, yet introduces cold-start delays. For traffic ramps with tight latency targets, set an appropriate `minReplicaCount` or warm pool.
 
-## 9. Autoscaling cho VM và cloud Auto Scaling Group
+## 9. Autoscaling for VMs and Cloud Auto Scaling Groups
 
-Với VM/server, autoscaling thường tăng số instance trong một Auto Scaling Group (ASG), Managed Instance Group hoặc scale set.
+For VMs/servers, autoscaling typically adjusts instances inside an Auto Scaling Group (ASG), Managed Instance Group, or scale set.
 
-Các kiểu policy phổ biến:
+Common policy types:
 
-- **Target tracking:** giữ một metric gần target, ví dụ CPU hoặc request count per instance.
-- **Step scaling:** tăng số instance theo các ngưỡng metric.
-- **Scheduled scaling:** tăng capacity trước thời điểm release hoặc traffic peak đã biết.
-- **Predictive scaling:** dự báo pattern tải và chuẩn bị capacity trước.
+- **Target tracking:** keep a metric near a target, such as CPU or requests per instance.
+- **Step scaling:** add/remove instances according to metric thresholds.
+- **Scheduled scaling:** increase capacity ahead of planned releases or known traffic peaks.
+- **Predictive scaling:** forecast load patterns and prepare capacity in advance.
 
-### Gắn autoscaling với từng backend pool
+### Binding Autoscaling to Each Backend Pool
 
-Trong Blue-Green, Blue và Green nên có capacity policy riêng hoặc nhóm compute riêng. Khi Green chưa nhận traffic, đặt min capacity đủ cho smoke test và warm-up. Trước cutover, scale Green tới mức có thể nhận traffic mục tiêu. Sau cutover, giữ Blue ở mức standby đủ đáp ứng RTO rollback đã cam kết.
+In Blue-Green, Blue and Green should have separate capacity policies or compute groups. Before Green takes traffic, set min capacity sufficient for smoke tests and warm-up. Before cutover, scale Green to handle target traffic. After cutover, keep Blue on standby sufficient to meet the committed rollback RTO.
 
-Trong Canary, candidate ASG nên scale theo metric riêng của candidate. Nếu cả hai nhóm cùng nằm trong một ASG và không phân biệt release, việc scale có thể thêm máy vào sai pool hoặc làm mất khả năng đo riêng.
+In Canary, the candidate ASG should scale on candidate-specific metrics. If both pools live in a single ASG without release isolation, scaling can add machines to the wrong pool or prevent independent measurement.
 
-### Instance warm-up và cooldown
+### Instance Warm-Up and Cooldown
 
-Cloud autoscaling có thể hỗ trợ thời gian warm-up/cooldown để tránh đánh giá instance mới như thể đã phục vụ đầy đủ ngay lập tức. Cần cấu hình phù hợp với thời gian boot, application initialization và health check.
+Cloud autoscaling may support warm-up/cooldown periods to avoid treating new instances as immediately serving at full capacity. Configure them to match boot time, application initialization, and health checks.
 
-Không đặt cooldown dài đến mức ngăn scale-out khi tải tăng nhanh. Không đặt quá ngắn khiến controller liên tục thêm/bớt instance theo metric nhiễu.
+Do not set cooldown so long that it blocks scale-out during rapid load increases. Do not set it so short that the controller constantly adds/removes instances on noisy metrics.
 
-### Scale node và scale application là hai việc khác nhau
+### Scaling Nodes and Scaling Applications Are Different
 
-Nếu ASG thêm VM nhưng application chưa cài, chưa join cluster hoặc chưa healthy, capacity phục vụ vẫn chưa tăng. Nếu Pod scale-up nhưng không có node, Pod vẫn Pending. Dashboard cần hiển thị cả:
+If an ASG adds VMs that have not installed the app, joined the cluster, or passed health checks, serving capacity has not increased yet. If Pods scale up without nodes, Pods remain `Pending`. Dashboards must show all of:
 
 - Desired/Ready application replicas.
-- Pending Pod và scheduling failure.
-- Desired/InService/Healthy VM.
+- Pending Pods and scheduling failures.
+- Desired/InService/Healthy VMs.
 - Node allocatable capacity.
 - Backend target health.
 
-## 10. Serverless concurrency khi tăng traffic
+## 10. Serverless Concurrency During Traffic Ramps
 
-Function serverless có thể scale concurrency tự động, nhưng tốc độ và giới hạn phụ thuộc provider, trigger và cấu hình. Khi traffic ramp:
+Serverless functions scale concurrency automatically, yet speed and limits depend on the provider, triggers, and configuration. During a traffic ramp:
 
-- Kiểm tra account/function concurrency quota.
-- Đặt reserved concurrency để giới hạn blast radius hoặc bảo vệ dependency.
-- Dùng provisioned concurrency/warm instances nếu cần giảm cold start.
-- Với queue trigger, điều chỉnh batch size, maximum concurrency và polling/scaling behavior.
-- Kiểm tra function timeout, memory, duration và downstream connection limit.
-- Theo dõi throttles, concurrent executions, iterator age/queue age và retry.
+- Check account/function concurrency quotas.
+- Set reserved concurrency to limit blast radius or protect dependencies.
+- Use provisioned concurrency/warm instances if cold starts must be minimized.
+- For queue triggers, tune batch size, maximum concurrency, and polling/scaling behavior.
+- Check function timeout, memory, duration, and downstream connection limits.
+- Monitor throttles, concurrent executions, iterator/queue age, and retries.
 
-Nếu candidate dùng weighted alias, traffic weight không đảm bảo concurrency luôn tăng tuyến tính. Invocation duration của v2 có thể dài hơn v1, làm concurrency tăng nhanh hơn dự kiến.
+If the candidate uses a weighted alias, traffic weight does not guarantee linear concurrency growth. Invocation duration of v2 may be longer than v1, causing concurrency to climb faster than expected.
 
-### Ước lượng concurrency
+### Estimating Concurrency
 
-Với candidate nhận \(\lambda_c\) invocation/giây và duration trung bình \(d\) giây:
+With candidate receiving \(\lambda_c\) invocations/second and average duration \(d\) seconds:
 
 \[
 C_{avg} \approx \lambda_c \times d
 \]
 
-Ví dụ candidate nhận 300 invocation/giây, duration trung bình 0,4 giây:
+For example, candidate receives 300 invocations/second with 0.4 seconds average duration:
 
 \[
-C_{avg} \approx 300 \times 0,4 = 120
+C_{avg} \approx 300 \times 0.4 = 120
 \]
 
-Đây là concurrency trung bình ước lượng. Để sizing cần xét p95 duration, burst, retry và concurrency quota. Nếu v2 tăng duration gấp đôi, concurrency cần thiết có thể tăng gần gấp đôi dù invocation rate không đổi.
+This is estimated average concurrency. For sizing, factor in p95 duration, bursts, retries, and concurrency quotas. If v2 doubles duration, required concurrency can nearly double even at the same invocation rate.
 
-## 11. Thiết kế các bước traffic ramp
+## 11. Designing Traffic Ramp Steps
 
-Các mức 1%, 5%, 10%, 25%, 50% và 100% là ví dụ thường gặp, không phải lịch bắt buộc. Mỗi bước cần được chọn theo traffic volume, mức rủi ro, capacity candidate và thời gian đủ mẫu.
+Levels like 1%, 5%, 10%, 25%, 50%, and 100% are common examples, not mandatory schedules. Choose each step based on traffic volume, risk level, candidate capacity, and time needed for sufficient samples.
 
-Một quy trình:
+A workflow:
 
-1. Xác định baseline và SLO.
-2. Ước lượng capacity cho từng traffic step.
-3. Pre-scale candidate tới capacity mục tiêu của bước tiếp theo.
-4. Chờ instance Ready, health check đạt và warm-up hoàn tất.
-5. Chuyển traffic theo tỷ lệ đã định.
-6. Chờ soak window và đủ số request/job để đánh giá.
-7. Kiểm tra candidate metrics và shared dependency.
-8. Promote bước tiếp theo, giữ nguyên, pause hoặc rollback.
+1. Establish baselines and SLOs.
+2. Estimate capacity for each traffic step.
+3. Pre-scale candidate to the next step's target capacity.
+4. Wait for instances to be Ready, health checks to pass, and warm-up to finish.
+5. Shift traffic to the planned percentage.
+6. Wait through the soak window and collect enough requests/jobs to evaluate.
+7. Check candidate metrics and shared dependencies.
+8. Promote to the next step, hold, pause, or roll back.
 
-### Bảng ramp minh họa
+### Illustrative Ramp Table
 
-| Bước | Candidate traffic | Gate capacity trước khi chuyển | Gate sau chuyển |
+| Step | Candidate Traffic | Capacity Gate Before Shifting | Gate After Shifting |
 | --- | ---: | --- | --- |
-| 0 | 0% | Candidate được dựng, smoke test và warm-up | Không nhận production traffic |
-| 1 | 1–5% | Đủ instance Ready cho tải dự kiến và burst nhỏ | Error/latency, saturation và business journey đạt |
-| 2 | 10–20% | Autoscaler ổn định, backend healthy, dependency còn headroom | Đủ mẫu, queue/connection không tăng bất thường |
-| 3 | 25–50% | Capacity đã pre-scale cho bước tiếp theo | SLO và data correctness đạt qua soak window |
-| 4 | 75–100% | Candidate đủ capacity nhận tải đầy đủ | Theo dõi sau promote và giữ rollback capacity |
+| 0 | 0% | Candidate provisioned, smoke-tested, and warmed up | Not receiving production traffic |
+| 1 | 1–5% | Enough Ready instances for expected load and small bursts | Errors/latency, saturation, and business journeys pass |
+| 2 | 10–20% | Autoscaler stable, backends healthy, dependency headroom intact | Sufficient samples, queues/connections not climbing abnormally |
+| 3 | 25–50% | Capacity pre-scaled for next step | SLOs and data correctness pass across soak window |
+| 4 | 75–100% | Candidate sized for full load | Post-promotion observation and retain rollback capacity |
 
-Không tăng tỷ lệ chỉ vì hết một khoảng thời gian cố định. Nếu traffic quá thấp để có đủ mẫu, tiếp tục quan sát hoặc dùng synthetic test phù hợp; không coi “không thấy lỗi” là bằng chứng candidate an toàn.
+Do not raise weights simply because a fixed timer expired. If traffic is too low for enough samples, continue observing or run appropriate synthetic tests; do not treat "no errors seen" as proof the candidate is safe.
 
-## 12. Đặt gate giữa capacity và traffic
+## 12. Placing Gates Between Capacity and Traffic
 
-Trước mỗi lần tăng traffic, kiểm tra hai nhóm điều kiện:
+Before each traffic increase, check two groups of conditions:
 
-### Gate trước khi tăng traffic
+### Pre-Traffic-Increase Gate
 
-- Desired capacity của candidate đủ cho bước tiếp theo.
-- Ready/healthy capacity thực tế đạt yêu cầu.
-- Pod/VM mới đã warm và được router nhận diện.
-- Autoscaler không bị chặn bởi quota, maxReplicas hoặc node shortage.
-- Shared dependency còn headroom.
-- Stable pool còn capacity để tiếp tục phục vụ phần traffic chưa chuyển.
-- Rollback pool còn đủ capacity theo RTO.
+- Candidate desired capacity covers the next step.
+- Actual Ready/healthy capacity meets requirements.
+- New Pods/VMs are warmed and recognized by the router.
+- Autoscaler is not blocked by quotas, `maxReplicas`, or node shortages.
+- Shared dependencies still have headroom.
+- Stable pool retains capacity to serve the unshifted traffic share.
+- Rollback pool retains enough capacity to meet RTO.
 
-### Gate sau khi tăng traffic
+### Post-Traffic-Increase Gate
 
-- Candidate error rate/timeout trong ngưỡng.
-- p95/p99 latency đạt SLO.
-- CPU, memory, throttling và connection pool ổn định.
-- Queue age/lag không tăng liên tục.
-- Business success rate và data invariants đạt.
-- Autoscaler không dao động liên tục hoặc scale chạm max.
-- Cost/instance count nằm trong budget của release.
+- Candidate error rate/timeouts are within thresholds.
+- p95/p99 latency meets SLO.
+- CPU, memory, throttling, and connection pools are stable.
+- Queue age/lag is not growing continuously.
+- Business success rates and data invariants pass.
+- Autoscaler is not oscillating or pinned at max.
+- Cost/instance count stays within the release budget.
 
-Nếu gate không đạt, pause traffic ramp. Có thể giữ tỷ lệ hiện tại trong lúc điều tra, scale thêm nếu chỉ thiếu capacity, hoặc rollback nếu lỗi do regression/behavior.
+If a gate fails, pause the traffic ramp. You can hold the current weight while investigating, scale up further if capacity alone is short, or roll back if failures stem from regressions/behavior.
 
-### Phân biệt thiếu capacity và lỗi code
+### Distinguishing Capacity Shortage from Code Defects
 
-| Dấu hiệu | Có thể là thiếu capacity | Có thể là regression |
+| Signal | Possibly Capacity Shortage | Possibly Regression |
 | --- | --- | --- |
-| CPU/concurrency | Cao, tăng theo traffic | Có thể bình thường |
-| Queue age | Tăng vì consumer không theo kịp | Có thể tăng do handler lỗi |
-| Latency | Tăng khi saturation cao | Tăng dù resource còn headroom |
-| Error | Timeout/throttling/resource exhaustion | Business error, validation hoặc exception mới |
-| Scale-out | Thêm capacity cải thiện rõ | Thêm capacity không sửa lỗi |
-| So sánh v1/v2 | Cả hai có thể cùng bị ảnh hưởng khi dependency quá tải | Chỉ v2 xấu hơn ở cùng điều kiện |
+| CPU/concurrency | High, rising with traffic | May appear normal |
+| Queue age | Rises because consumers cannot keep up | May rise due to handler errors |
+| Latency | Rises at high saturation | Rises even with resource headroom left |
+| Errors | Timeouts/throttling/resource exhaustion | Business errors, validation failures, or new exceptions |
+| Scale-out | Adding capacity clearly helps | Adding capacity does not fix errors |
+| v1/v2 comparison | Both may degrade together if dependencies saturate | Only v2 degrades under identical conditions |
 
-Không tự động tăng capacity khi candidate có lỗi logic. Scale-out có thể khuếch đại số side effect sai và tăng chi phí.
+Do not automatically scale up capacity when the candidate has a logic bug. Scaling out can amplify bad side effects and drive up costs.
 
-## 13. Tăng traffic theo khả năng xử lý, không chỉ theo phần trăm
+## 13. Increasing Traffic by Processing Capacity, Not Percentage Alone
 
-Một bước tăng từ 5% lên 10% không luôn là bước nhỏ. Nếu tổng traffic tăng theo giờ cao điểm cùng lúc, tải candidate có thể tăng nhiều hơn gấp đôi. Hãy tính tải tuyệt đối:
+Stepping from 5% to 10% is not always a small step. If total traffic climbs toward peak hours at the same time, candidate load can more than double. Calculate absolute load:
 
 \[
 \lambda_{candidate,next} =
 \lambda_{total,forecast} \times p_{next}
 \]
 
-Ví dụ tổng traffic dự báo tăng từ 10.000 lên 16.000 req/s. Tăng candidate từ 10% lên 20% làm tải candidate tăng từ 1.000 lên 3.200 req/s, tức 3,2 lần, không phải 2 lần.
+For example, total traffic is forecast to rise from 10,000 to 16,000 req/s. Increasing candidate from 10% to 20% raises candidate load from 1,000 to 3,200 req/s—a 3.2× jump, not 2×.
 
-Traffic ramp cần xét forecast và burst. Nếu đang trong giờ cao điểm hoặc có campaign, tăng phần trăm nhỏ vẫn có thể tạo tải tuyệt đối lớn.
+Traffic ramps must account for forecasts and bursts. During peak hours or campaigns, even a small percentage increase can generate a huge absolute load jump.
 
-### Giới hạn bước tăng
+### Capping Step Increases
 
-Có thể đặt:
+You can enforce:
 
-- Max absolute RPS increment mỗi bước.
+- Max absolute RPS increment per step.
 - Max concurrency increment.
 - Max queue arrival rate.
 - Max CPU/utilization target.
 - Max percentage weight increment.
-- Max duration trong trạng thái thiếu capacity.
+- Max duration allowed in an under-capacitated state.
 
-Release controller có thể từ chối bước traffic mới nếu candidate chưa đạt capacity hoặc shared dependency đang gần ngưỡng.
+The release controller should reject the next traffic step if the candidate has not reached required capacity or shared dependencies are near their limits.
 
-## 14. Scale-down và tránh autoscaling flapping
+## 14. Scale-Down and Avoiding Autoscaling Flapping
 
-Sau khi traffic giảm hoặc candidate bị rollback, autoscaler có thể scale-down. Nếu giảm quá nhanh, capacity dự phòng có thể biến mất trước khi rollback window kết thúc.
+When traffic drops or the candidate rolls back, the autoscaler may scale down. If it scales down too aggressively, reserve capacity can vanish before the rollback window closes.
 
-Các biện pháp:
+Mitigations:
 
-- Dùng scale-down stabilization window.
-- Giới hạn tỷ lệ giảm replicas trong mỗi khoảng thời gian.
-- Giữ minReplicas đủ cho health check và RTO.
-- Không scale-down Blue ngay sau cutover nếu cần rollback nhanh.
-- Chờ queue drain và request in-flight kết thúc trước khi giảm worker.
-- Tách scale-down policy của stable và candidate.
-- Tránh thay đổi traffic weight và autoscaling target liên tục trong cùng một thời điểm.
+- Use a scale-down stabilization window.
+- Rate-limit replica reduction per interval.
+- Keep `minReplicas` high enough for health checks and RTO.
+- Do not scale down Blue immediately after cutover if fast rollback is required.
+- Wait for queues to drain and in-flight requests to finish before removing workers.
+- Separate scale-down policies for stable and candidate.
+- Avoid changing traffic weights and autoscaling targets simultaneously and repeatedly.
 
 ### Hysteresis
 
-Hysteresis tạo khoảng cách giữa điều kiện scale-up và scale-down để tránh dao động. Ví dụ, scale-up khi utilization vượt 70% đủ lâu nhưng chỉ scale-down khi utilization thấp hơn 40% trong một cửa sổ dài hơn. Ngưỡng minh họa cần được hiệu chỉnh theo workload.
+Hysteresis creates a buffer between scale-up and scale-down conditions to avoid oscillation. For example, scale up when utilization exceeds 70% long enough, but scale down only when utilization stays below 40% for a longer window. Illustrative thresholds must be tuned per workload.
 
-### Cooldown không phải soak time
+### Cooldown Is Not Soak Time
 
-Cooldown/stabilization là cơ chế autoscaler tránh thay đổi capacity quá thường xuyên. Soak time là thời gian quan sát release để quyết định promote/rollback. Hai khoảng thời gian có mục tiêu khác nhau; không dùng cooldown làm bằng chứng release khỏe.
+Cooldown/stabilization is an autoscaler mechanism to stop capacity from changing too frequently. Soak time is the release observation period used to decide promotion/rollback. The two serve different purposes; never treat cooldown completion as proof of a healthy release.
 
-## 15. Capacity và chi phí theo từng deployment strategy
+## 15. Capacity and Cost Across Deployment Strategies
 
-Các chiến lược có profile capacity khác nhau:
+Each strategy has a distinct capacity profile:
 
-| Strategy | Capacity trong lúc deploy | Chi phí nổi bật | Điểm cần kiểm soát |
+| Strategy | Capacity During Deploy | Notable Cost | Key Control Points |
 | --- | --- | --- | --- |
-| Recreate | Có thể dừng nhóm cũ rồi mới chạy nhóm mới; có thể cần standby ngoài | Ít overlap compute nhưng có thể mất doanh thu do downtime | Pre-provision nếu startup lâu; tránh thiếu capacity sau restart |
-| Rolling Update | Cũ và mới overlap theo maxSurge, Pod terminating có thể vẫn dùng tài nguyên | Chi phí tăng tạm thời theo surge | Tính peak Pod/node/connection và HPA interaction |
-| Blue-Green | Duy trì gần hai nhóm có capacity độc lập | Có thể gần gấp đôi compute trong rollback window | Scale Green trước cutover; giữ Blue theo RTO |
-| Canary | Candidate bổ sung một phần capacity bên cạnh stable | Tăng theo candidate pool và thời gian soak | Candidate autoscaling riêng và capacity theo traffic share |
+| Recreate | May stop old pool before starting new pool; may use external standby | Low compute overlap, yet potential revenue loss from downtime | Pre-provision if startup is slow; avoid post-restart capacity gaps |
+| Rolling Update | Old and new overlap per `maxSurge`; terminating Pods may still use resources | Temporary surge cost | Calculate peak Pods/nodes/connections and HPA interaction |
+| Blue-Green | Maintains roughly two independent capacity pools | Can nearly double compute through rollback window | Scale Green before cutover; retain Blue per RTO |
+| Canary | Candidate adds partial capacity alongside stable | Grows with candidate pool and soak duration | Separate candidate autoscaling and capacity by traffic share |
 
-### Chi phí không chỉ là compute
+### Cost Is Not Just Compute
 
-Tính cả:
+Include:
 
-- VM/Pod/node compute và license.
-- Disk, snapshot, image storage và network egress.
-- Load balancer, gateway, NAT và connection.
-- Database connection, read replica và query load.
-- Cache warm-up, broker throughput và queue storage.
-- Logging, metrics, traces và retention tăng trong rollout.
-- Chi phí retry, DLQ, replay và xử lý sự cố.
-- Chi phí downtime hoặc giảm conversion nếu thiếu capacity.
+- VM/Pod/node compute and licenses.
+- Disks, snapshots, image storage, and network egress.
+- Load balancers, gateways, NAT, and connections.
+- Database connections, read replicas, and query load.
+- Cache warm-up, broker throughput, and queue storage.
+- Increased logging, metrics, traces, and retention during rollout.
+- Retry, DLQ, replay, and incident response costs.
+- Downtime or conversion loss from insufficient capacity.
 
-### Công thức chi phí overlap
+### Overlap Cost Formula
 
-Nếu một pool bổ sung có \(N\) instance, đơn giá \(c\) mỗi giờ và được giữ trong \(t\) giờ:
+If an extra pool has \(N\) instances at unit rate \(c\) per hour retained for \(t\) hours:
 
 \[
 Cost_{extra} = N \times c \times t
 \]
 
-Đây là ước lượng compute trực tiếp. Cần cộng chi phí phụ trợ và áp dụng đơn giá thực tế của cloud/provider.
+This estimates direct compute only. Add ancillary costs and apply actual cloud/provider rates.
 
-Ví dụ giả định candidate cần 7 VM, mỗi VM có giá 0,10 đơn vị tiền/giờ và giữ 30 phút:
+Hypothetical example: candidate needs 7 VMs, each priced at 0.10 currency units/hour, held for 30 minutes:
 
 \[
-7 \times 0,10 \times 0,5 = 0,35
+7 \times 0.10 \times 0.5 = 0.35
 \]
 
-Chi phí compute bổ sung là 0,35 đơn vị tiền trong nửa giờ. Đây chỉ là số minh họa để hiểu cách tính, không phải giá cloud thực tế.
+Additional compute cost is 0.35 currency units for half an hour. These are purely illustrative numbers to show the calculation, not real cloud prices.
 
-### Tối ưu chi phí nhưng giữ rollback
+### Optimizing Cost While Preserving Rollback
 
-- Scale candidate theo từng traffic step thay vì dựng full size quá sớm nếu startup nhanh và đã có kế hoạch.
-- Pre-scale đủ trước bước traffic, không scale vượt xa dự báo mà không có lý do.
-- Giữ Blue ở standby nhỏ hơn chỉ khi chấp nhận RTO tăng và đã kiểm thử scale-up.
-- Scale-down candidate sau rollback khi đã giữ lại evidence và không còn in-flight work.
-- Dùng scheduled/predictive scaling cho release có lịch.
-- Theo dõi cost per successful request thay vì chỉ nhìn tổng compute.
+- Scale the candidate per traffic step rather than provisioning full size too early if startup is fast and planned.
+- Pre-scale adequately ahead of each traffic step, without wildly over-provisioning beyond forecasts without reason.
+- Keep Blue at a smaller standby only when accepting higher RTO and after testing scale-up.
+- Scale down the candidate after rollback once evidence is preserved and in-flight work finishes.
+- Use scheduled/predictive scaling for scheduled releases.
+- Track cost per successful request rather than total compute alone.
 
-Không giảm capacity rollback xuống 0 nếu mục tiêu yêu cầu quay lại trong vài phút và thời gian tạo máy thực tế dài hơn cam kết đó.
+Do not reduce rollback capacity to zero if objectives require failing back within minutes while actual machine provisioning takes longer than that commitment.
 
-## 16. Tính capacity cho shared dependency
+## 16. Sizing Shared Dependencies
 
-Candidate không hoạt động độc lập. Stable và candidate có thể cùng dùng database, cache, broker hoặc downstream API. Autoscaling candidate có thể làm shared dependency quá tải dù mỗi instance vẫn còn CPU.
+The candidate does not run in isolation. Stable and candidate may share databases, caches, brokers, or downstream APIs. Candidate autoscaling can overload shared dependencies even when every application instance still has spare CPU.
 
-### Ví dụ database connection
+### Database Connection Example
 
-Tổng connection ước lượng:
+Estimated total connections:
 
 \[
 C_{db,total} =
 N_s \times P_s + N_c \times P_c + C_{other}
 \]
 
-Trong đó:
+Where:
 
-- \(N_s\): số stable instance.
-- \(P_s\): pool size tối đa mỗi stable instance.
-- \(N_c\): số candidate instance.
-- \(P_c\): pool size tối đa mỗi candidate instance.
-- \(C_{other}\): connection từ worker, admin, migration và service khác.
+- \(N_s\): stable instance count.
+- \(P_s\): max pool size per stable instance.
+- \(N_c\): candidate instance count.
+- \(P_c\): max pool size per candidate instance.
+- \(C_{other}\): connections from workers, admins, migrations, and other services.
 
-Nếu stable có 20 instance × 10 connection, candidate có 8 instance × 10 connection và các workload khác dùng 50 connection, tổng tiềm năng là 330 connection. Nếu database giới hạn 300, rollout cần giảm pool, giảm candidate concurrency hoặc tăng capacity database trước.
+If stable has 20 instances × 10 connections, candidate has 8 instances × 10 connections, and other workloads use 50 connections, potential total is 330 connections. If the database cap is 300, the rollout must shrink pools, cap candidate concurrency, or raise database capacity beforehand.
 
-### Các dependency cần budget
+### Dependencies Requiring Budgets
 
-- Database: connection, query rate, lock, write IOPS và replication.
-- Cache: connection, memory, hit ratio, eviction và warm-up.
-- Queue/broker: publish/consume rate, partition và consumer group.
-- External API: quota, rate limit, concurrency và cost per call.
-- Storage: IOPS, throughput, object request rate và egress.
+- Database: connections, query rate, locks, write IOPS, and replication.
+- Cache: connections, memory, hit ratio, evictions, and warm-up.
+- Queue/broker: publish/consume rates, partitions, and consumer groups.
+- External APIs: quotas, rate limits, concurrency, and cost per call.
+- Storage: IOPS, throughput, object request rates, and egress.
 
-Đừng để autoscaler chỉ nhìn CPU của function trong khi dependency đã bão hòa. Thêm instance lúc đó có thể làm lỗi nặng hơn.
+Never let an autoscaler look solely at function CPU while a dependency is already saturated. Adding instances then only worsens failures.
 
-## 17. Capacity gate cho từng deployment strategy
+## 17. Capacity Gates per Deployment Strategy
 
 ### Recreate
 
-- Nếu dừng toàn bộ Pod/VM cũ, xác nhận thời gian tạo mới và capacity đã sẵn sàng.
-- Nếu có standby hoặc failover pool, xác nhận pool đó đủ tải và routing hoạt động.
-- Pre-scale node/VM trước cửa sổ bảo trì nếu boot time dài.
-- Không đưa traffic vào khi readiness và dependency chưa đạt.
+- If stopping all old Pods/VMs, confirm recreation time and ready capacity.
+- If using a standby or failover pool, verify it can carry the load and routing works.
+- Pre-scale nodes/VMs before the maintenance window if boot times are long.
+- Do not send traffic before readiness and dependencies are ready.
 
 ### Rolling Update
 
-- Tính desired replicas cộng maxSurge và Pod terminating.
-- Kiểm tra HPA có thay đổi replicas trong lúc rollout không.
-- Bảo đảm node capacity và dependency connection đủ cho overlap.
-- Chờ Pod mới Available trước khi giảm Pod cũ theo policy.
+- Calculate desired replicas plus `maxSurge` and terminating Pods.
+- Check whether HPA alters replicas during the rollout.
+- Ensure node capacity and dependency connections cover overlap.
+- Wait for new Pods to become Available before scaling down old Pods per policy.
 
 ### Blue-Green
 
-- Scale Green đủ capacity nhận traffic mục tiêu trước cutover.
-- Giữ Blue đủ capacity để nhận lại traffic trong rollback window.
-- Giới hạn warm-up của Green để tránh làm shared dependency quá tải.
-- Sau cutover, scale Blue xuống theo kế hoạch RTO và state compatibility.
+- Scale Green to full target capacity before cutover.
+- Retain Blue with enough capacity to take back traffic throughout the rollback window.
+- Rate-limit Green warm-up to avoid overloading shared dependencies.
+- After cutover, scale Blue down according to the RTO plan and state compatibility.
 
 ### Canary
 
-- Tính capacity candidate theo tải tuyệt đối của mỗi traffic step.
-- Duy trì minReplicas/warm concurrency để tránh cold start.
-- Autoscale candidate riêng theo metric candidate.
-- Không tăng traffic nếu Ready capacity hoặc shared dependency không đủ.
-- Sau promote, tiếp tục quan sát và mở rộng candidate tới full capacity.
+- Size candidate capacity from the absolute load of each traffic step.
+- Maintain `minReplicas`/warm concurrency to avoid cold starts.
+- Autoscale the candidate separately on candidate metrics.
+- Do not raise traffic if Ready capacity or shared dependencies are insufficient.
+- After promotion, continue observing and scaling candidate to full capacity.
 
-## 18. Observability cho autoscaling và traffic ramp
+## 18. Observability for Autoscaling and Traffic Ramps
 
-Dashboard cần nối được ba câu hỏi:
+Dashboards should answer three questions:
 
-1. Traffic đang đi tới stable/candidate theo tỷ lệ nào?
-2. Capacity mong muốn, capacity Ready và capacity thực tế là bao nhiêu?
-3. Khi tăng traffic, SLO và dependency có còn đạt không?
+1. What share of traffic is going to stable vs. candidate?
+2. What are desired capacity, Ready capacity, and actual capacity?
+3. As traffic increases, do SLOs and dependencies still hold?
 
-### Metric gợi ý
+### Suggested Metrics
 
-| Metric | Phân nhóm | Mục đích |
+| Metric | Grouping | Purpose |
 | --- | --- | --- |
-| Request rate/traffic weight | release, pool, region, route | Tải thực tế mỗi phiên bản |
-| Ready replicas/healthy instances | pool, cluster, region | Capacity đã sẵn sàng |
-| Desired replicas/instances | pool | Mục tiêu autoscaler |
-| Pending/unschedulable pods | cluster, workload | Phát hiện thiếu node/quota |
-| CPU/memory/throttling | pool, instance | Saturation compute |
-| Requests per Pod/instance | pool | Đo tải phân bổ |
-| In-flight/concurrency | function, pool | Nhu cầu xử lý đồng thời |
-| Queue depth/oldest age/lag | consumer, version | Backlog và khả năng theo kịp |
-| Scale event/duration | autoscaler, pool | Đo độ trễ phản ứng |
-| Error/latency percentile | release, route, region | Gate chất lượng candidate |
-| Dependency connection/latency | database/cache/API | Tác động shared dependency |
-| Cost/instance hours | release, pool | Chi phí rollout |
+| Request rate/traffic weight | release, pool, region, route | Actual load per version |
+| Ready replicas/healthy instances | pool, cluster, region | Capacity ready to serve |
+| Desired replicas/instances | pool | Autoscaler target |
+| Pending/unschedulable pods | cluster, workload | Detect node/quota shortages |
+| CPU/memory/throttling | pool, instance | Compute saturation |
+| Requests per Pod/instance | pool | Measure load distribution |
+| In-flight/concurrency | function, pool | Concurrent processing demand |
+| Queue depth/oldest age/lag | consumer, version | Backlog and catch-up capability |
+| Scale events/duration | autoscaler, pool | Measure reaction latency |
+| Error/latency percentiles | release, route, region | Candidate quality gates |
+| Dependency connections/latency | database/cache/API | Shared dependency impact |
+| Cost/instance hours | release, pool | Rollout cost |
 
-### Phân biệt desired, scheduled và Ready
+### Distinguishing Desired, Scheduled, and Ready
 
-- Desired: autoscaler muốn có bao nhiêu instance.
-- Scheduled/Provisioning: instance đã được tạo hoặc Pod đã được gán node.
-- Ready/Healthy: instance có thể nhận traffic.
-- Serving: router thực sự gửi request tới instance.
+- Desired: how many instances the autoscaler wants.
+- Scheduled/Provisioning: instances created or Pods bound to nodes.
+- Ready/Healthy: instances able to receive traffic.
+- Serving: instances the router actually sends requests to.
 
-Không dùng Desired count để tính capacity phục vụ. Chỉ Ready/Healthy và Serving mới phản ánh năng lực thực tế.
+Do not use Desired count to measure serving capacity. Only Ready/Healthy and Serving reflect real capacity.
 
-### Alert có thể hành động
+### Actionable Alerts
 
-- Traffic weight tăng trong khi Ready capacity dưới ngưỡng.
-- Candidate CPU/concurrency cao kéo dài hoặc chạm max replicas.
-- Pending Pod/VM provisioning vượt thời gian dự kiến.
-- Queue oldest age tăng sau khi tăng traffic.
-- Candidate p95/p99 hoặc error rate vượt gate.
-- Shared dependency connection/latency gần giới hạn.
-- Scale-down xảy ra trong rollback window.
-- Autoscaler liên tục scale up/down (flapping).
-- Cost/instance hours vượt budget của release.
+- Traffic weight increases while Ready capacity is below threshold.
+- Candidate CPU/concurrency stays high or hits `maxReplicas`.
+- Pending Pod/VM provisioning exceeds expected duration.
+- Queue oldest age rises after a traffic increase.
+- Candidate p95/p99 or error rate breaches gates.
+- Shared dependency connections/latency approach limits.
+- Scale-down occurs during the rollback window.
+- Autoscaler continuously scales up and down (flapping).
+- Cost/instance-hours exceed the release budget.
 
-Gắn annotation cho từng lần traffic step và autoscaler event để điều tra theo timeline.
+Annotate each traffic step and autoscaler event on graphs to support timeline investigation.
 
-## 19. Runbook phối hợp autoscaling với traffic ramp
+## 19. Runbook for Coordinating Autoscaling with Traffic Ramps
 
-### Trước release
+### Before Release
 
-1. Lấy baseline traffic theo giờ/region/route.
-2. Load test để xác định throughput/instance tại SLO.
-3. Tính candidate capacity cho từng traffic step.
-4. Xác định scale-out lead time p50/p95.
-5. Đặt min/max replica, quota và node capacity.
-6. Xác minh autoscaling metric và dashboard.
-7. Kiểm tra shared dependency budget.
-8. Xác định rollback capacity và RTO.
+1. Gather baseline traffic by hour/region/route.
+2. Load test to determine throughput/instance at SLO.
+3. Calculate candidate capacity for each traffic step.
+4. Determine p50/p95 scale-out lead times.
+5. Configure min/max replicas, quotas, and node capacity.
+6. Verify autoscaling metrics and dashboards.
+7. Check shared dependency budgets.
+8. Define rollback capacity and RTO.
 
-### Tại mỗi bước tăng traffic
+### At Each Traffic Ramp Step
 
-1. Tính tải tuyệt đối dự kiến cho bước kế tiếp.
-2. Yêu cầu pre-scale candidate tới target capacity.
-3. Chờ Ready/Healthy và warm-up.
-4. Xác nhận shared dependency còn headroom.
-5. Tăng traffic weight.
-6. Theo dõi error, latency, saturation, queue và business SLI trong soak window.
-7. Chỉ promote khi đủ mẫu và mọi gate đạt.
-8. Nếu gate không đạt, pause, scale thêm khi thiếu capacity hoặc rollback khi có regression.
+1. Calculate expected absolute load for the next step.
+2. Trigger candidate pre-scale to target capacity.
+3. Wait for Ready/Healthy status and warm-up.
+4. Confirm shared dependencies retain headroom.
+5. Increase traffic weight.
+6. Watch errors, latency, saturation, queues, and business SLIs during the soak window.
+7. Promote only when samples are sufficient and all gates pass.
+8. If gates fail, pause, add capacity if purely capacity-bound, or roll back on regressions.
 
-### Sau promote hoặc rollback
+### After Promotion or Rollback
 
-1. Xác nhận traffic distribution thực tế.
-2. Giữ rollback pool theo RTO đã cam kết.
-3. Drain in-flight request/job trước khi scale-down.
-4. Scale-down theo stabilization window.
-5. Đối soát dữ liệu, queue và side effect.
-6. Ghi cost, scale events, thời gian hội tụ và kết quả gate.
+1. Confirm actual traffic distribution.
+2. Retain the rollback pool per committed RTO.
+3. Drain in-flight requests/jobs before scaling down.
+4. Scale down using a stabilization window.
+5. Reconcile data, queues, and side effects.
+6. Record costs, scale events, convergence times, and gate results.
 
-## 20. Các tình huống lỗi thường gặp
+## 20. Common Failure Scenarios
 
-| Tình huống | Nguyên nhân | Hành động |
+| Scenario | Cause | Action |
 | --- | --- | --- |
-| Candidate quá tải ngay ở 5% | Traffic phân bổ lệch hoặc sizing dựa trên trung bình | Giảm weight, đo RPS/concurrency thực tế và pre-scale |
-| HPA tăng replicas nhưng Pod Pending | Thiếu node, quota hoặc resource request quá cao | Kiểm tra scheduler/Cluster Autoscaler và capacity |
-| Desired capacity đủ nhưng latency vẫn cao | Pod chưa warm hoặc dependency bão hòa | Kiểm tra Ready/Serving và shared dependency |
-| Scale-out phản ứng quá chậm | Metric window/provision/startup dài | Pre-scale, scheduled scaling hoặc warm pool |
-| Candidate HPA không scale | Metric tổng bị stable che hoặc metric adapter lỗi | Tách metric theo pool và kiểm tra pipeline |
-| Queue backlog tăng dù CPU thấp | Worker bị I/O-bound hoặc concurrency thấp | Scale theo queue age/lag và kiểm tra downstream |
-| Autoscaler flapping | Threshold nhạy, thiếu hysteresis | Dùng stabilization/cooldown và scale policy |
-| Rollback không đủ capacity | Stable đã scale-down quá thấp | Giữ min capacity theo RTO hoặc pre-scale trước khi route |
-| Database quá tải khi Green warm-up | Hai pool mở connection cùng lúc | Giới hạn warm-up và tính tổng connection budget |
-| Chi phí vượt dự kiến | Giữ hai pool lâu hoặc scale max quá cao | Đặt budget, rollback window và cleanup gate |
-| Promote khi candidate chưa đủ mẫu | Soak time cố định nhưng traffic thấp | Dùng minimum sample và tiếp tục quan sát |
-| Scale-out làm regression nặng hơn | Lỗi code hoặc side effect bị nhân rộng | Pause/rollback; không tiếp tục tăng capacity mù quáng |
+| Candidate overloads even at 5% | Skewed traffic distribution or sizing based on averages | Lower weight, measure actual RPS/concurrency, and pre-scale |
+| HPA raises replicas but Pods stay Pending | Insufficient nodes, quotas, or overly high resource requests | Check scheduler/Cluster Autoscaler and capacity |
+| Desired capacity met yet latency stays high | Pods not warmed or dependency saturated | Check Ready/Serving and shared dependencies |
+| Scale-out reacts too slowly | Long metric window/provisioning/startup | Pre-scale, scheduled scaling, or warm pools |
+| Candidate HPA does not scale | Aggregated metrics masked by stable or broken metric adapter | Split metrics by pool and check pipeline |
+| Queue backlog grows despite low CPU | Workers are I/O-bound or concurrency is low | Scale on queue age/lag and inspect downstreams |
+| Autoscaler flapping | Sensitive thresholds, missing hysteresis | Use stabilization/cooldown and scaling policies |
+| Rollback lacks capacity | Stable scaled down too low | Keep min capacity per RTO or pre-scale before routing |
+| Database overloads during Green warm-up | Both pools open connections simultaneously | Rate-limit warm-up and budget total connections |
+| Cost exceeds forecast | Two pools retained too long or `maxReplicas` too high | Set budgets, rollback windows, and cleanup gates |
+| Promoted without enough candidate samples | Fixed soak time expired under low traffic | Enforce minimum samples and keep observing |
+| Scale-out worsens a regression | Code bug or bad side effects amplified | Pause/roll back; stop blindly adding capacity |
 
-## 21. Thực hành: Canary Checkout API với autoscaling
+## 21. Lab Exercise: Canary Checkout API with Autoscaling
 
-**Bối cảnh:** Checkout API stable v4 nhận trung bình 10.000 req/s và chạy 25 instance. Candidate v5 được triển khai riêng. Load test cho thấy một instance candidate xử lý bền vững 400 req/s trong SLO. Nhóm muốn tăng traffic qua các mức 5%, 20%, 50% và 100%. Mỗi bước cần có capacity, health và soak gate.
+**Context:** Checkout API stable v4 receives an average of 10,000 req/s and runs 25 instances. Candidate v5 is deployed separately. Load testing shows one candidate instance sustainably handles 400 req/s within SLO. The team wants to ramp traffic through 5%, 20%, 50%, and 100%. Every step requires capacity, health, and soak gates.
 
-### Phần A — Lập capacity plan
+### Part A — Build the Capacity Plan
 
-1. Tính tải candidate tuyệt đối ở mỗi mức traffic.
-2. Dùng throughput/instance đo được để tính số instance cơ sở.
-3. Cộng headroom theo chính sách release.
-4. Tính tổng connection tới database từ stable và candidate.
-5. Xác định scale-out lead time và min/max replicas.
+1. Calculate absolute candidate load at each traffic level.
+2. Use measured throughput/instance to calculate baseline instances.
+3. Add headroom per release policy.
+4. Calculate total database connections from stable and candidate.
+5. Determine scale-out lead time and min/max replicas.
 
-### Phần B — Chuẩn bị autoscaling
+### Part B — Prepare Autoscaling
 
-1. Tạo HPA riêng cho candidate Deployment.
-2. Đặt minReplicas đủ cho smoke test và traffic step đầu.
-3. Cấu hình CPU/custom metric và scale-up policy.
-4. Cấu hình scale-down stabilization để không mất capacity quá sớm.
-5. Xác nhận Cluster Autoscaler hoặc node pool có đủ headroom.
-6. Gắn release/pool/region vào metrics.
+1. Create a dedicated HPA for the candidate Deployment.
+2. Set `minReplicas` high enough for smoke tests and the first traffic step.
+3. Configure CPU/custom metrics and scale-up policies.
+4. Configure scale-down stabilization so capacity is not lost prematurely.
+5. Confirm Cluster Autoscaler or node pools have enough headroom.
+6. Tag metrics with release/pool/region labels.
 
-### Phần C — Thực hiện traffic ramp
+### Part C — Execute the Traffic Ramp
 
-1. Pre-scale candidate cho 5%, chờ Ready và warm-up.
-2. Chuyển 5% traffic, theo dõi error, p95/p99, CPU, DB connection và business success.
-3. Tính lại capacity theo traffic forecast trước khi chuyển 20%.
-4. Pre-scale tới target, chờ convergence rồi mới tăng weight.
-5. Lặp lại với 50% và 100% khi đủ mẫu và mọi gate đạt.
-6. Pause nếu candidate chạm max capacity, queue/latency tăng hoặc dependency gần giới hạn.
+1. Pre-scale candidate for 5%, wait for Ready and warm-up.
+2. Shift 5% traffic; monitor errors, p95/p99, CPU, DB connections, and business success.
+3. Recalculate capacity against the traffic forecast before moving to 20%.
+4. Pre-scale to target, wait for convergence, then raise weight.
+5. Repeat for 50% and 100% once samples are sufficient and all gates pass.
+6. Pause if candidate hits max capacity, queue/latency rises, or dependencies approach limits.
 
-### Phần D — Kiểm tra rollback và chi phí
+### Part D — Test Rollback and Cost
 
-1. Mô phỏng candidate regression trong môi trường thực hành.
-2. Pause ramp và chuyển traffic về stable theo runbook.
-3. Xác nhận stable đủ capacity nhận lại tải.
-4. Theo dõi scale-down candidate và giữ stable trong rollback window.
-5. Tính instance-hours tăng thêm trong từng giai đoạn.
-6. Ghi lại thời gian scale-out, traffic convergence và cost per successful request.
+1. Simulate a candidate regression in the lab environment.
+2. Pause the ramp and shift traffic back to stable per the runbook.
+3. Confirm stable has enough capacity to absorb the load.
+4. Observe candidate scale-down and retain stable through the rollback window.
+5. Calculate incremental instance-hours per phase.
+6. Record scale-out duration, traffic convergence, and cost per successful request.
 
-### Phiếu ghi kết quả
+### Result Log Sheet
 
-| Hạng mục | Bằng chứng cần lưu |
+| Item | Evidence to Retain |
 | --- | --- |
-| Baseline | Total RPS, route mix, SLO và stable capacity |
-| Per-instance capacity | Throughput tại SLO, duration và concurrency |
-| Traffic steps | Weight, tải tuyệt đối và thời điểm từng bước |
-| Autoscaling | Desired/Ready replicas, min/max, scale event và lead time |
-| Infrastructure | Pending Pod, node capacity, VM provisioning và quota |
-| Dependency | DB connection, query latency, cache và downstream headroom |
-| Gate | Error, p95/p99, saturation, queue và business SLI |
-| Rollback | Stable capacity, route switch, drain và RTO |
-| Cost | Candidate/stable instance-hours, shared resource và cost per success |
-| Closure | Soak result, cleanup time, owner và release record |
+| Baseline | Total RPS, route mix, SLOs, and stable capacity |
+| Per-instance capacity | Throughput at SLO, duration, and concurrency |
+| Traffic steps | Weights, absolute load, and timestamps of each step |
+| Autoscaling | Desired/Ready replicas, min/max, scale events, and lead times |
+| Infrastructure | Pending Pods, node capacity, VM provisioning, and quotas |
+| Dependency | DB connections, query latency, cache, and downstream headroom |
+| Gates | Errors, p95/p99, saturation, queues, and business SLIs |
+| Rollback | Stable capacity, route switches, drains, and RTO |
+| Cost | Candidate/stable instance-hours, shared resources, and cost per success |
+| Closure | Soak results, cleanup time, owner, and release record |
 
-## 22. Tiêu chí hoàn thành bài thực hành
+## 22. Lab Completion Criteria
 
-Người học hoàn thành bài khi có thể:
+Learners complete the lesson when they can:
 
-1. Giải thích mối quan hệ giữa traffic ramp và autoscaling.
-2. Phân biệt autoscaling ở workload, node, VM, serverless và dependency.
-3. Ước lượng capacity theo RPS, throughput/instance, concurrency và queue lag.
-4. Tính scale-out lead time và xác định khi nào cần pre-scale.
-5. Tách autoscaling/metrics của stable và candidate.
-6. Cấu hình HPA/KEDA hoặc cloud Auto Scaling theo tín hiệu phù hợp.
-7. Phối hợp maxSurge, node capacity, warm-up và traffic weight.
-8. Đặt gate trước/sau mỗi bước tăng traffic.
-9. Kiểm soát scale-down, hysteresis và rollback headroom.
-10. Tính chi phí overlap của RollingUpdate, Blue-Green và Canary.
-11. Phát hiện retry, queue backlog và shared dependency saturation.
-12. Lập runbook traffic ramp, pause, rollback và cleanup.
+1. Explain the relationship between traffic ramps and autoscaling.
+2. Distinguish autoscaling across workloads, nodes, VMs, serverless, and dependencies.
+3. Estimate capacity from RPS, throughput/instance, concurrency, and queue lag.
+4. Calculate scale-out lead time and determine when pre-scaling is required.
+5. Separate autoscaling and metrics for stable and candidate.
+6. Configure HPA/KEDA or cloud Auto Scaling using appropriate signals.
+7. Coordinate `maxSurge`, node capacity, warm-up, and traffic weights.
+8. Place gates before and after each traffic ramp step.
+9. Control scale-down, hysteresis, and rollback headroom.
+10. Calculate overlap costs for RollingUpdate, Blue-Green, and Canary.
+11. Detect retries, queue backlogs, and shared dependency saturation.
+12. Write runbooks for traffic ramps, pausing, rollback, and cleanup.
 
-Autoscaling không thể thay thế việc lập capacity trước mỗi bước traffic ramp. Một quy trình an toàn phải dự báo tải tuyệt đối, chuẩn bị đủ instance và dependency capacity, chờ candidate Ready rồi mới tăng traffic, sau đó quan sát SLO và chi phí trước khi promote. Khi stable và candidate có metric cùng autoscaling policy phù hợp, nhóm có thể tăng lưu lượng theo từng bước mà vẫn giữ headroom để xử lý burst, regression và rollback.
+Autoscaling cannot replace sizing capacity ahead of each traffic ramp step. A safe process forecasts absolute load, prepares sufficient instances and dependency capacity, waits until the candidate is Ready before raising traffic, and observes SLOs and costs before promoting. When stable and candidate have dedicated metrics and well-aligned autoscaling policies, teams can ramp traffic incrementally while preserving headroom for bursts, regressions, and rollbacks.

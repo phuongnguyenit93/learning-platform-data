@@ -1,23 +1,23 @@
-# Đánh giá tương tác giữa kiểu tham số và kế hoạch truy vấn trong JDBC
+# Evaluating Interactions Between Parameter Types and Query Plans in JDBC
 
-Khi tối ưu truy vấn JDBC, nhiều người tập trung vào index, số hàng trả về hoặc kích thước connection pool, nhưng bỏ qua một chi tiết quan trọng: **kiểu dữ liệu mà `PreparedStatement` truyền cho dấu `?` có thể ảnh hưởng đến cách cơ sở dữ liệu suy luận biểu thức và chọn kế hoạch thực thi**. Hai câu truy vấn có cùng SQL text và cùng giá trị hiển thị có thể được database xử lý khác nhau khi một bên nhận số nguyên, bên kia nhận chuỗi; tương tự, một giá trị chuỗi Unicode có thể được biểu diễn khác với chuỗi `VARCHAR` thông thường.
+When tuning JDBC queries, many developers focus on indexes, row counts, or connection pool sizes while overlooking an important detail: **the data type `PreparedStatement` binds for a `?` marker can influence how the database resolves expressions and chooses an execution plan**. Two queries with identical SQL text and identical displayed values may be handled differently by the database when one receives an integer and the other receives a string; similarly, a Unicode string may be transmitted differently from a plain `VARCHAR` string.
 
-Không phải mọi khác biệt kiểu tham số đều khiến truy vấn chậm. Một số hệ quản trị tự chuyển đổi kiểu mà vẫn dùng được index; một số khác phải chuyển đổi **giá trị cột**, làm giảm khả năng dùng index seek. Ngoài ra, **độ chọn lọc của giá trị tham số** còn có thể ảnh hưởng đến kế hoạch được biên dịch hoặc tái sử dụng, kể cả khi kiểu SQL đã hoàn toàn chính xác.
+Not every parameter-type mismatch slows down a query. Some DBMSs coerce parameters cleanly and still use indexes; others must convert **column values**, hurting index-seek capability. Furthermore, **parameter selectivity** can also alter which plan gets compiled or reused, even when SQL types match perfectly.
 
-Bài thuộc chương **Hiệu năng** của module **JDBC**, với mục tiêu thực hành đánh giá tương tác giữa `DataSource`, `Connection`, `PreparedStatement`, các phương thức `setXxx`, kiểu cột SQL, driver, index và query optimizer. Ta sẽ kết hợp phân tích cơ chế, ví dụ Java có thể áp dụng, phương pháp đọc execution plan và quy trình thử nghiệm có kiểm soát.
+This lesson belongs to the **Performance** chapter of the **JDBC** module, aiming to practice evaluating interactions among `DataSource`, `Connection`, `PreparedStatement`, `setXxx` methods, SQL column types, drivers, indexes, and the query optimizer. We combine mechanism analysis, practical Java examples, execution-plan inspection, and controlled experimentation.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **kiểu Java**, **kiểu JDBC truyền/bind**, **kiểu cột SQL** và **kiểu mà DB thực sự dùng khi tối ưu câu lệnh**.
-- Chọn `setLong`, `setString`, `setBigDecimal`, `setObject` và `setNull` phù hợp hợp đồng dữ liệu.
-- Phát hiện chuyển đổi kiểu ngầm (*implicit conversion*) có thể ảnh hưởng biểu thức tìm kiếm và index.
-- Giải thích vì sao tham số có độ chọn lọc khác nhau có thể dẫn đến kế hoạch truy vấn khác nhau hoặc kế hoạch cache không phù hợp.
-- So sánh kế hoạch thực thi và thời gian chạy với **giá trị tham số đại diện**, không suy diễn từ một lần chạy.
-- Nhận diện giới hạn riêng của PostgreSQL, SQL Server, Oracle, MySQL và JDBC driver khi phân tích kết quả.
+- Distinguish **Java type**, **JDBC bind type**, **SQL column type**, and **the type the DB actually uses during optimization**.
+- Choose `setLong`, `setString`, `setBigDecimal`, `setObject`, and `setNull` matching the data contract.
+- Spot *implicit conversions* that can affect search predicates and index usage.
+- Explain why parameters with differing selectivity can produce different plans or ill-fitting cached plans.
+- Compare execution plans and timings using **representative parameter values**, rather than extrapolating from one run.
+- Recognize DBMS- and driver-specific caveats across PostgreSQL, SQL Server, Oracle, MySQL, and JDBC drivers when interpreting results.
 
-## 1. Đường đi của một tham số từ Java tới query optimizer
+## 1. Path of a Parameter from Java to the Query Optimizer
 
-Xét truy vấn:
+Consider:
 
 ```sql
 SELECT account_id, email, credit_limit
@@ -25,20 +25,20 @@ FROM customer_account
 WHERE account_id = ?;
 ```
 
-Ứng dụng đặt tham số:
+The application binds a parameter:
 
 ```java
 try (PreparedStatement statement = connection.prepareStatement(sql)) {
     statement.setLong(1, 501L);
     try (ResultSet result = statement.executeQuery()) {
         while (result.next()) {
-            // Đọc kết quả.
+            // Read results.
         }
     }
 }
 ```
 
-Quá trình từ ứng dụng đến kết quả có thể hình dung như sau:
+The flow from application to results looks like:
 
 ```text
 Java long / Long
@@ -47,37 +47,37 @@ Java long / Long
 PreparedStatement.setLong(1, 501L)
        |
        v
-JDBC driver: biểu diễn tham số + giao thức truyền dữ liệu
+JDBC driver: parameter representation + wire protocol
        |
        v
-DBMS: kiểu của marker ? trong ngữ cảnh câu SQL
+DBMS: inferred type of ? marker in SQL context
        |
        v
-So sánh với account_id BIGINT, quy tắc chuyển kiểu
+Compare with account_id BIGINT, type-conversion rules
        |
        v
-Optimizer: thống kê, index, selectivity, execution plan
+Optimizer: statistics, indexes, selectivity, execution plan
        |
        v
-Thực thi, truy xuất hàng, trả ResultSet về Java
+Execute, retrieve rows, return ResultSet to Java
 ```
 
-Một điểm rất quan trọng: **phương thức setter không phải lúc nào cũng ánh xạ 1–1 tới một kiểu wire-level hoặc một kiểu server duy nhất trên mọi driver**. Driver có thể dùng metadata của câu SQL, loại prepared statement phía server, thuộc tính kết nối hoặc cơ chế ép kiểu của DB. Vì thế, gọi `setLong` là cách diễn đạt rõ dự định truyền số nguyên 64 bit, nhưng muốn xác định server **thực sự** thấy kiểu nào phải khảo sát đúng driver và DB.
+Crucially, **a setter method does not always map 1-to-1 to a single wire-level or server-side type across all drivers**. A driver may inspect SQL metadata, server-side prepared statement kinds, connection properties, or DB casting behavior. Thus, calling `setLong` clearly states intent to send a 64-bit integer, yet verifying which type the server **actually** sees requires checking your specific driver and DB.
 
-### Bốn loại thông tin không nên trộn lẫn
+### Four Pieces of Information Not to Mix Up
 
-| Loại | Ví dụ | Nơi xác định |
+| Category | Example | Where Determined |
 | --- | --- | --- |
-| Kiểu Java của giá trị | `long`, `String`, `BigDecimal`, `LocalDateTime` | Mã ứng dụng |
-| Kiểu JDBC được yêu cầu qua setter | `setLong`, `setObject(..., Types.DECIMAL)` | Mã ứng dụng / JDBC API |
-| Kiểu SQL của cột hoặc biểu thức | `BIGINT`, `VARCHAR(254)`, `DECIMAL(15,2)` | Schema và câu SQL |
-| Kiểu nội bộ trong lúc so sánh/lập kế hoạch | Có thể là kiểu cột, kiểu tham số hoặc biểu thức sau chuyển đổi | DBMS, optimizer và driver |
+| Java value type | `long`, `String`, `BigDecimal`, `LocalDateTime` | Application code |
+| JDBC type requested via setter | `setLong`, `setObject(..., Types.DECIMAL)` | Application code / JDBC API |
+| SQL type of column or expression | `BIGINT`, `VARCHAR(254)`, `DECIMAL(15,2)` | Schema and SQL query |
+| Internal type during comparison/planning | May be column type, parameter type, or converted expression | DBMS, optimizer, and driver |
 
-Sự khác biệt giữa các tầng có thể làm **thay đổi ngữ nghĩa** (lỗi ép kiểu, làm tròn, timezone) trước khi tác động đến **hiệu năng**. Không nên sửa kiểu truyền chỉ để đạt index seek nếu việc sửa làm câu truy vấn trả kết quả khác.
+Mismatches across layers can alter **semantics** (cast errors, rounding, timezone shifts) before affecting **performance**. Never change a bound type solely to trigger an index seek if doing so changes query results.
 
-## 2. Schema minh họa và những truy vấn quan trọng
+## 2. Illustrative Schema and Key Queries
 
-Giả sử có bảng tài khoản:
+Suppose we have an accounts table:
 
 ```sql
 CREATE TABLE customer_account (
@@ -95,43 +95,43 @@ CREATE INDEX idx_customer_account_created_at
     ON customer_account (created_at);
 ```
 
-Đây là **DDL minh họa gần SQL chuẩn**; cách khai báo index, `TIMESTAMP`, độ dài chuỗi và quy tắc collation có thể khác nhau giữa DBMS. Index trên `account_state` không mặc nhiên hữu ích nếu gần như mọi hàng đều có cùng trạng thái; index trên `created_at` cần được xét theo phạm vi thời gian mà ứng dụng truy vấn.
+This is **illustrative near-standard SQL DDL**; index syntax, `TIMESTAMP`, string lengths, and collation rules vary by DBMS. An index on `account_state` is not automatically helpful if nearly all rows share one state; the index on `created_at` depends on the time ranges queried.
 
-Các câu SQL cần đánh giá:
+Queries to evaluate:
 
 ```sql
--- Khóa chính số nguyên 64 bit.
+-- 64-bit integer primary key.
 SELECT account_id, email FROM customer_account WHERE account_id = ?;
 
--- Khóa duy nhất chuỗi.
+-- String unique key.
 SELECT account_id, email FROM customer_account WHERE email = ?;
 
--- Cột số nguyên nhỏ có thể có dữ liệu phân bố không đều.
+-- Small-integer column that may have skewed distribution.
 SELECT COUNT(*) FROM customer_account WHERE account_state = ?;
 
--- Cột thời gian, điều kiện phạm vi có thể dùng index.
+-- Timestamp column; range condition may use an index.
 SELECT COUNT(*) FROM customer_account
 WHERE created_at >= ? AND created_at < ?;
 
--- Cập nhật chính xác giá trị thập phân.
+-- Exact decimal update.
 UPDATE customer_account SET credit_limit = ? WHERE account_id = ?;
 ```
 
-Hợp đồng tham số dự kiến:
+Expected parameter contract:
 
-| Cột | Kiểu SQL | Setter Java hợp lý | Điều cần kiểm tra |
+| Column | SQL Type | Appropriate Java Setter | What to Verify |
 | --- | --- | --- | --- |
-| `account_id` | `BIGINT` | `setLong` | Tránh truyền ID như chuỗi tùy tiện |
-| `email` | `VARCHAR(254)` | `setString`, với cơ chế chuỗi của driver phù hợp | Collation, cách driver truyền Unicode và chuyển kiểu |
-| `account_state` | `SMALLINT` | `setShort` | Giá trị hợp lệ và độ chọn lọc của từng trạng thái |
-| `credit_limit` | `DECIMAL(15,2)` | `setBigDecimal` | Chính xác thập phân, precision, scale |
-| `created_at` | `TIMESTAMP` | `setObject(..., Types.TIMESTAMP)` hoặc `setTimestamp` | Kiểu timestamp, múi giờ và hỗ trợ JDBC 4.2 |
+| `account_id` | `BIGINT` | `setLong` | Avoid binding numeric IDs arbitrarily as strings |
+| `email` | `VARCHAR(254)` | `setString`, matching driver string mode | Collation, how driver sends Unicode, and conversions |
+| `account_state` | `SMALLINT` | `setShort` | Valid values and per-state selectivity |
+| `credit_limit` | `DECIMAL(15,2)` | `setBigDecimal` | Decimal accuracy, precision, scale |
+| `created_at` | `TIMESTAMP` | `setObject(..., Types.TIMESTAMP)` or `setTimestamp` | Timestamp type, timezone semantics, JDBC 4.2 support |
 
-Lựa chọn setter không chỉ để “truy vấn nhanh”: nó phải phản ánh đúng **kiểu dữ liệu và quy tắc nghiệp vụ**. Index, statistics và dữ liệu thực tế mới quyết định optimizer sẽ dùng đường truy cập nào.
+Setter choice is not just about "making queries fast": it must match **data types and business rules**. Indexes, statistics, and real data distribution then determine which access path the optimizer picks.
 
-## 3. Chọn kiểu tham số nhất quán với cột SQL
+## 3. Choosing Parameter Types Consistent with SQL Columns
 
-### 3.1. `BIGINT`: không đổi ID thành chuỗi nếu không cần
+### 3.1. `BIGINT`: Do Not Turn IDs into Strings Unnecessarily
 
 ```java
 String sql = "SELECT email FROM customer_account WHERE account_id = ?";
@@ -146,20 +146,20 @@ try (PreparedStatement statement = connection.prepareStatement(sql)) {
 }
 ```
 
-Nếu thay `setLong(1, 501L)` bằng `setString(1, "501")`, một số DB có thể tự ép chuỗi sang số và vẫn dùng index; DB khác có thể cần ép kiểu khác, trả lỗi hoặc chọn kế hoạch không tối ưu. **Không có quy tắc phổ quát rằng truyền chuỗi luôn làm quét bảng**, nhưng việc ép kiểu không cần thiết làm tăng phụ thuộc vào driver và quy tắc chuyển kiểu của DBMS.
+If `setLong(1, 501L)` is replaced by `setString(1, "501")`, some DBs coerce the string to a number and still use the index; others may require different casts, throw errors, or choose poorer plans. **There is no universal rule that binding a string always causes a table scan**, yet unnecessary conversions increase coupling to driver and DBMS casting rules.
 
-Đặc biệt, chuỗi `"00501"` hoặc `"501x"` không có ngữ nghĩa giống một ID số nguyên. Nếu đầu vào đến từ HTTP/JSON, hãy xác thực và chuyển nó sang `long` trước khi bind thay vì để DB quyết định cách chuyển đổi chuỗi không hợp lệ.
+In particular, strings like `"00501"` or `"501x"` do not share integer-ID semantics. When inputs arrive from HTTP/JSON, validate and parse into `long` before binding instead of letting the DB decide how to convert invalid strings.
 
-### 3.2. `DECIMAL`: dùng `BigDecimal` để bảo toàn giá trị
+### 3.2. `DECIMAL`: Use `BigDecimal` to Preserve Exact Values
 
 ```java
 BigDecimal amount = new BigDecimal("12345.60");
 statement.setBigDecimal(1, amount);
 ```
 
-`BigDecimal` diễn đạt số thập phân chính xác, phù hợp cột `DECIMAL(15,2)`. Ngược lại, `double` là số dấu phẩy động nhị phân; nhiều giá trị thập phân như `0.1` không thể biểu diễn chính xác dưới dạng này. Dùng `setDouble` cho tiền có thể làm xuất hiện sai khác khi chuyển đổi hoặc so sánh, ngoài khả năng khiến optimizer phải xử lý kiểu đầu vào khác với kiểu cột.
+`BigDecimal` represents exact base-10 decimals, matching `DECIMAL(15,2)`. By contrast, `double` is binary floating point; many decimal fractions such as `0.1` cannot be represented exactly in binary floating point. Using `setDouble` for currency can introduce conversion or comparison discrepancies, besides forcing the optimizer to handle a different input type from the column.
 
-Để thực hiện phép gán chính xác đến hai chữ số:
+To enforce exact scale to two decimal places:
 
 ```java
 BigDecimal normalized = amount.setScale(
@@ -167,20 +167,20 @@ BigDecimal normalized = amount.setScale(
 statement.setBigDecimal(1, normalized);
 ```
 
-`setScale(..., UNNECESSARY)` cho phép bỏ những chữ số `0` dư nhưng từ chối trường hợp cần làm tròn thật sự. Với cột `DECIMAL(15,2)`, cần kiểm tra cả giá trị âm/dương theo nghiệp vụ và precision tổng; **metadata tham số của driver không thay thế ràng buộc schema**.
+`setScale(..., UNNECESSARY)` trims trailing redundant zeros while rejecting values that actually require rounding. For `DECIMAL(15,2)`, also validate business sign constraints and total precision; **driver parameter metadata never replaces schema constraints**.
 
-### 3.3. `SMALLINT`: bind rõ kiểu nhưng nhớ phân bố dữ liệu
+### 3.3. `SMALLINT`: Bind Explicitly, Watch Data Distribution
 
 ```java
 short state = 1;
 statement.setShort(1, state);
 ```
 
-Kiểu đúng là bước đầu. Nếu `account_state = 1` xuất hiện ở 95% hàng còn `account_state = 9` chỉ xuất hiện ở 0,1%, cùng một predicate `account_state = ?` có thể tối ưu theo hai cách rất khác nhau. Trường hợp này liên quan **selectivity và parameter-sensitive plans**, không phải lỗi kiểu tham số.
+Matching types is the first step. If `account_state = 1` matches 95% of rows while `account_state = 9` matches 0.1%, the same `account_state = ?` predicate can optimize very differently across the two inputs. That involves **selectivity and parameter-sensitive plans**, not a parameter-type bug.
 
-### 3.4. `TIMESTAMP` và kiểu ngày giờ Java
+### 3.4. `TIMESTAMP` and Java Date-Time Types
 
-Với JDBC 4.2, một cách bind là:
+With JDBC 4.2, one way to bind is:
 
 ```java
 import java.sql.Types;
@@ -190,13 +190,13 @@ LocalDateTime from = LocalDateTime.of(2026, 1, 1, 0, 0);
 statement.setObject(1, from, Types.TIMESTAMP);
 ```
 
-Khi dùng `TIMESTAMP WITHOUT TIME ZONE` (hoặc cột có ngữ nghĩa thời gian địa phương tương ứng), `LocalDateTime` có thể là lựa chọn phù hợp. Với các cột lưu thời điểm tuyệt đối và có múi giờ, phải xác định hợp đồng `TIMESTAMP WITH TIME ZONE` / `OffsetDateTime`, UTC và hỗ trợ driver cụ thể. **Không chọn kiểu ngày giờ chỉ vì kế hoạch truy vấn trông đẹp hơn** nếu điều đó đổi ý nghĩa thời điểm.
+For `TIMESTAMP WITHOUT TIME ZONE` (or columns with local-date-time semantics), `LocalDateTime` can be appropriate. For columns storing absolute instants with timezones, clarify the `TIMESTAMP WITH TIME ZONE` / `OffsetDateTime` / UTC contract and driver support. **Never pick a date-time type solely because an execution plan looks nicer** if it changes timestamp meaning.
 
-Nếu driver không hỗ trợ binding `LocalDateTime` theo cách trên, một phương án tương thích truyền thống là `setTimestamp(index, Timestamp.valueOf(from))` khi hợp đồng thời gian phù hợp. Cần kiểm tra các ca ranh giới múi giờ và daylight-saving time với DB thực tế.
+If a driver lacks JDBC 4.2 `LocalDateTime` support, a compatible fallback is `setTimestamp(index, Timestamp.valueOf(from))` when time semantics align. Verify boundary cases around timezones and daylight-saving time on your actual DB.
 
-### 3.5. Khi cần `setObject` và kiểu SQL đích
+### 3.5. When `setObject` and an Explicit Target SQL Type Are Needed
 
-`setObject(index, value)` tiện lợi nhưng có thể khiến driver phải suy luận kiểu từ lớp Java và ngữ cảnh SQL. Với các trường hợp mơ hồ, có thể đưa kiểu đích rõ ràng:
+`setObject(index, value)` is convenient, yet may force the driver to infer the SQL type from the Java class and context. In ambiguous cases, pass an explicit target SQL type:
 
 ```java
 statement.setObject(1, 501L, java.sql.Types.BIGINT);
@@ -204,11 +204,11 @@ statement.setObject(2, new BigDecimal("120.00"),
                     java.sql.Types.DECIMAL);
 ```
 
-Đây là API chuẩn, nhưng khả năng chuyển đổi kiểu cụ thể vẫn phụ thuộc JDBC driver và DBMS. Không dùng `setObject` với một kiểu đích tùy tiện chỉ để tránh exception. Khi đã có setter chuyên biệt đơn giản như `setLong` hoặc `setBigDecimal`, nên ưu tiên cách viết dễ hiểu và dễ kiểm chứng.
+This is standard API, though exact conversions still depend on the JDBC driver and DBMS. Never pass an arbitrary target type to `setObject` just to silence an exception. When a clear typed setter like `setLong` or `setBigDecimal` fits, prefer it for readability and predictability.
 
-## 4. Chuyển đổi kiểu ngầm và khả năng dùng index (*sargability*)
+## 4. Implicit Type Conversion and Index Usage (*Sargability*)
 
-**Sargability** mô tả khả năng một điều kiện truy vấn được khai thác hiệu quả bởi cấu trúc truy cập như index. Một predicate đơn giản trên cột đã index thường là điểm bắt đầu tốt:
+**Sargability** describes whether a query predicate can be exploited efficiently by an access structure like an index. A direct predicate on an indexed column is usually a good baseline:
 
 ```sql
 SELECT account_id
@@ -216,7 +216,7 @@ FROM customer_account
 WHERE account_id = ?;
 ```
 
-So với một phiên bản biến đổi **cột** trong điều kiện:
+Compare with a version transforming the **column** in the predicate:
 
 ```sql
 SELECT account_id
@@ -224,49 +224,49 @@ FROM customer_account
 WHERE CAST(account_id AS VARCHAR(30)) = ?;
 ```
 
-Ở câu thứ hai, DB có thể phải tính biểu thức `CAST(account_id AS VARCHAR(30))` trên nhiều hàng thay vì tìm kiếm trực tiếp trên index `account_id`. Nhưng mức ảnh hưởng vẫn tùy optimizer, index biểu thức, kiểu chuyển đổi và dữ liệu: **không khẳng định mọi hàm trên cột luôn vô hiệu hóa mọi index**.
+In the second query, the DB may need to evaluate `CAST(account_id AS VARCHAR(30))` over many rows rather than seeking directly in the `account_id` index. The actual impact still depends on the optimizer, expression indexes, cast type, and data: **do not claim every function on a column always disables every index**.
 
-### Chuyển đổi ở phía cột so với phía tham số
+### Conversion on the Column Side vs. Parameter Side
 
 ```text
-Hướng thường mong muốn:
-  Cột BIGINT đã index  =  tham số được bind/suy ra kiểu BIGINT
-  DB có cơ hội tìm kiếm trực tiếp theo giá trị khóa
+Usually desirable:
+  Indexed BIGINT column  =  parameter bound/inferred as BIGINT
+  DB has a chance to seek directly by key value
 
-Hướng có thể gây hại:
-  CONVERT/Cast(Cột BIGINT)  =  tham số VARCHAR
-  DB có thể phải tính lại biểu thức trên nhiều giá trị cột
+Potentially harmful:
+  CONVERT/Cast(BIGINT column)  =  VARCHAR parameter
+  DB may have to recompute expression across many column values
 ```
 
-Một số DB tự chuyển đổi **tham số** sang kiểu cột mà không làm hỏng kế hoạch. DB khác có thể chuyển **cột** do thứ tự ưu tiên kiểu hoặc quy tắc so sánh. Vì thế, không đoán chiều chuyển đổi chỉ từ Java code; cần xem **execution plan** của câu truy vấn thực sự.
+Some DBs coerce the **parameter** to the column type without harming the plan. Others coerce the **column** due to type precedence or collation rules. Therefore, never guess conversion direction from Java code alone; inspect the **execution plan** of the actual query.
 
-### Điều kiện thời gian: tránh bọc cột trong phép đổi ngày
+### Timestamp Predicates: Avoid Wrapping Columns in Date Casts
 
-Giả sử cần tìm dữ liệu được tạo trong ngày 2026-01-05:
+Suppose you need records created on 2026-01-05:
 
 ```sql
--- Có thể khiến index created_at khó được khai thác trực tiếp:
+-- Can prevent direct index usage on created_at:
 SELECT account_id FROM customer_account
 WHERE CAST(created_at AS DATE) = ?;
 
--- Một phạm vi nửa mở rõ ràng hơn:
+-- A clearer half-open range:
 SELECT account_id FROM customer_account
 WHERE created_at >= ? AND created_at < ?;
 ```
 
-Trong cách thứ hai, bind hai mốc timestamp bắt đầu ngày và bắt đầu **ngày tiếp theo**, theo đúng ngữ nghĩa múi giờ/schema. Với index trên `created_at`, DB có cơ hội thực hiện index range scan; đây vẫn **không phải cam kết** optimizer luôn chọn index nếu phần lớn bảng nằm trong phạm vi đó.
+In the second form, bind start-of-day and start-of-**next-day** timestamps according to timezone/schema semantics. With an index on `created_at`, the DB can perform an index range scan—though there is still **no guarantee** the optimizer picks the index if most of the table falls in that window.
 
-Các phép biến đổi như `LOWER(email)`, `TRIM(email)` hoặc `SUBSTRING(email, ...)` cũng có thể thay đổi khả năng dùng index thông thường. Nếu cần tìm kiếm theo biểu thức, hãy cân nhắc collation phù hợp, cột chuẩn hóa hoặc **index trên biểu thức** khi DB hỗ trợ, thay vì mặc định bỏ xử lý chuỗi cho nhanh.
+Transformations like `LOWER(email)`, `TRIM(email)`, or `SUBSTRING(email, ...)` can also affect plain index usage. If expression-based lookup is needed, evaluate suitable collations, normalized columns, or **expression indexes** when supported by the DB, rather than dropping string normalization blindly for speed.
 
-### Chuyển đổi có thể làm sai kết quả trước khi làm chậm truy vấn
+### Conversions Can Break Correctness Before Hurting Speed
 
-Ví dụ so sánh giá tiền `DECIMAL` với tham số dấu phẩy động, hoặc timestamp không rõ múi giờ, có thể dẫn tới khác biệt ở ranh giới điều kiện `<`, `<=`, `=`. Một kế hoạch chạy nhanh nhưng trả sai tập hàng **không phải tối ưu thành công**. Khi so sánh các cách binding, phải kiểm tra **giá trị và số hàng kết quả** trước khi so thời gian.
+For example, comparing a `DECIMAL` price with a floating-point parameter, or mixing timezone-unaware timestamps, can yield wrong boundary behavior on `<`, `<=`, or `=`. A fast plan returning the wrong rows **is not a valid optimization**. When comparing binding approaches, verify **values and row counts** before comparing timings.
 
-## 5. Chuỗi `VARCHAR`, `NVARCHAR` và Unicode: ví dụ nhạy cảm theo DB
+## 5. `VARCHAR`, `NVARCHAR`, and Unicode Strings: A DB-Sensitive Example
 
-Với các DBMS có phân biệt kiểu chuỗi Unicode và non-Unicode, sự khác biệt giữa `VARCHAR` và `NVARCHAR` có thể ảnh hưởng đến kiểu tham số mà server nhận và quy tắc so sánh với cột.
+In DBMSs that distinguish Unicode vs. non-Unicode string types, the difference between `VARCHAR` and `NVARCHAR` can affect the parameter type received by the server and its comparison rules against the column.
 
-Ví dụ, trong **Microsoft SQL Server**, câu SQL dùng cột `email VARCHAR(254)` có index:
+For instance, in **Microsoft SQL Server**, consider a query on an indexed `email VARCHAR(254)` column:
 
 ```sql
 SELECT account_id
@@ -274,21 +274,21 @@ FROM dbo.customer_account
 WHERE email = ?;
 ```
 
-Tùy phiên bản/cấu hình Microsoft JDBC Driver, phương thức `setString` có thể gửi tham số bằng biểu diễn Unicode; `setNString` và thuộc tính driver liên quan tới cách gửi chuỗi cũng có vai trò riêng. Khi DB so sánh `NVARCHAR` với cột `VARCHAR`, **kiểu chuyển đổi, collation và kế hoạch truy cập index** có thể khác so với trường hợp cả hai cùng `VARCHAR`.
+Depending on Microsoft JDBC Driver version and settings, `setString` may transmit parameters in Unicode encoding; `setNString` and driver string properties also play specific roles. When the DB compares `NVARCHAR` against a `VARCHAR` column, **type conversion, collation, and index-access plans** can differ from when both sides are `VARCHAR`.
 
-Điều cần tránh là kết luận quá đơn giản:
+Avoid oversimplified conclusions:
 
-- Không phải “`setString` luôn gửi `VARCHAR`” trên mọi driver.
-- Không phải “tham số Unicode luôn gây table scan” trên mọi collation và mọi kế hoạch SQL Server.
-- Không phải thay `setNString` bằng `setString` luôn giữ nguyên ngữ nghĩa của dữ liệu đa ngôn ngữ.
+- Do not claim "`setString` always sends `VARCHAR`" across all drivers.
+- Do not claim "Unicode parameters always cause table scans" across every SQL Server collation and plan.
+- Do not assume swapping `setNString` for `setString` preserves multilingual data semantics.
 
-Quy trình đúng là kiểm tra **schema thật, collation, phiên bản driver, thuộc tính kết nối và execution plan thực tế**. Khi cần hỗ trợ Unicode, phải chọn thiết kế cột và kiểu tham số bảo toàn dữ liệu; không hy sinh dữ liệu tiếng Việt chỉ để đạt một index seek.
+The proper process is inspecting the **real schema, collation, driver version, connection properties, and actual execution plan**. Whenever Unicode is required, choose column designs and parameter types that preserve data integrity; never sacrifice Vietnamese text accuracy just to trigger an index seek.
 
-Ở PostgreSQL, MySQL hay Oracle, hệ kiểu chuỗi, character set và quy tắc chọn operator/index khác SQL Server. Đừng áp dụng trực tiếp một mẹo cấu hình Microsoft JDBC Driver sang sản phẩm khác.
+In PostgreSQL, MySQL, or Oracle, string type systems, character sets, and operator/index selection rules differ from SQL Server. Never blindly apply a Microsoft JDBC Driver setting to another product.
 
-## 6. `NULL` và điều kiện tùy chọn cũng ảnh hưởng kế hoạch
+## 6. `NULL` and Optional Filters Also Affect Plans
 
-Khi một trường lọc là tùy chọn, ứng dụng thường tạo truy vấn dạng:
+For optional filter fields, applications often write:
 
 ```sql
 SELECT account_id, email
@@ -296,11 +296,11 @@ FROM customer_account
 WHERE (? IS NULL OR account_state = ?);
 ```
 
-Nếu tham số đầu tiên là `NULL`, truy vấn bỏ qua điều kiện trạng thái. Nếu không `NULL`, phải gán **hai vị trí tương ứng** bằng các giá trị và kiểu thích hợp. Nhưng dạng `OR` dùng chung cho hai trường hợp có thể khiến optimizer khó chọn một kế hoạch tối ưu cho cả “lọc một trạng thái” và “không lọc”.
+When the first parameter is `NULL`, the filter is bypassed. When non-`NULL`, **both parameter positions** must be bound with matching values and types. However, combining both modes via `OR` can prevent the optimizer from picking an optimal plan for both "filtered" and "unfiltered" executions.
 
-Một số DB/driver còn khó suy luận kiểu của marker trong biểu thức `? IS NULL`; ví dụ có thể cần `CAST(? AS SMALLINT)` hoặc khai báo rõ loại tham số khi hỗ trợ. **Đừng mặc định `setNull(1, Types.SMALLINT)` sẽ được mọi DB xử lý giống nhau** trong biểu thức tham số đứng độc lập.
+Some DBs/drivers also struggle to infer marker types in standalone `? IS NULL` expressions, sometimes needing `CAST(? AS SMALLINT)` or explicit declarations where supported. **Never assume `setNull(1, Types.SMALLINT)` is handled identically by every DB** inside standalone parameter expressions.
 
-Nếu chỉ có hai trường hợp, dùng hai SQL template cố định có thể rõ ràng hơn:
+When there are only two modes, two fixed SQL templates can be much clearer:
 
 ```java
 String allSql = """
@@ -316,31 +316,31 @@ String filteredSql = """
         ORDER BY account_id
         """;
 
-// Không có filter -> tạo statement từ allSql.
-// Có filter -> tạo statement từ filteredSql và setShort(1, state).
+// No filter -> prepare allSql.
+// With filter -> prepare filteredSql and call setShort(1, state).
 ```
 
-Điều này cho phép DB nhìn thấy hai cấu trúc predicate khác nhau và dễ thử nghiệm kế hoạch hơn. Đổi lại, mỗi SQL template có thể có cache entry riêng. Với tập điều kiện lọc lớn, cần xây SQL một cách có kiểm soát, giữ danh sách kiểu/giá trị tham số tương ứng và tránh ghép **giá trị người dùng** trực tiếp vào câu SQL.
+This exposes two distinct predicate shapes to the DB and simplifies plan inspection. The trade-off is separate cache entries per SQL template. For larger sets of optional filters, construct SQL safely under strict control, keeping parameter lists/types aligned and never concatenating **user values** into SQL.
 
-Ngoài ra, nhớ rằng:
+Also remember:
 
 ```sql
 WHERE optional_column = NULL
 ```
 
-không phải cách kiểm tra SQL `NULL`. Dùng `IS NULL` khi muốn tìm hàng có cột `NULL`; dấu `?` và `setNull` không tự thay đổi ngữ nghĩa ba giá trị của SQL.
+is not how to test for SQL `NULL`. Use `IS NULL` to match null columns; `?` placeholders and `setNull` do not alter SQL's three-valued logic.
 
-## 7. Cùng kiểu, cùng SQL nhưng vẫn có thể khác kế hoạch: độ chọn lọc
+## 7. Same Type, Same SQL, Yet Different Plans: Selectivity
 
-Giả sử bảng có một triệu tài khoản:
+Suppose a table holds one million accounts:
 
 ```text
-account_state = 1   -> 950.000 hàng (95%)
-account_state = 9   ->   1.000 hàng (0,1%)
-Các trạng thái khác  ->  49.000 hàng
+account_state = 1   -> 950,000 rows (95%)
+account_state = 9   ->   1,000 rows (0.1%)
+Other states        ->  49,000 rows
 ```
 
-Với truy vấn:
+For:
 
 ```sql
 SELECT account_id
@@ -348,32 +348,32 @@ FROM customer_account
 WHERE account_state = ?;
 ```
 
-Giá trị `9` có độ chọn lọc cao: một đường truy cập bằng index có thể hữu ích. Giá trị `1` trả phần lớn bảng: sequential/table scan có thể rẻ hơn việc đi qua index rồi truy xuất hàng loạt bản ghi. **Việc optimizer không dùng index chưa chắc là lỗi.**
+Value `9` is highly selective: an index access path can be very efficient. Value `1` matches nearly the whole table: a sequential/table scan may beat traversing an index and fetching heap rows repeatedly. **When the optimizer skips an index, it is not automatically a bug.**
 
-Nhiều DBMS dùng histogram, thống kê phân bố, cardinality estimates và thông tin truy vấn để chọn kế hoạch. Nếu thống kê cũ hoặc không phản ánh dữ liệu thật, optimizer có thể ước lượng sai số hàng. Khi chẩn đoán, hãy so **estimated rows** với **actual rows** nếu công cụ execution plan của DB hỗ trợ.
+Many DBMSs use histograms, distribution statistics, cardinality estimates, and query metrics to pick plans. Outdated or unrepresentative statistics lead to bad estimates. When diagnosing, compare **estimated rows** vs. **actual rows** in DB execution plans.
 
-### Kế hoạch dùng lại có thể không tối ưu cho mọi giá trị
+### A Reused Plan May Not Suit Every Value
 
-Prepared statement và plan cache giúp tránh lập kế hoạch lặp lại, nhưng một kế hoạch được chọn cho giá trị hiếm chưa chắc tối ưu cho giá trị phổ biến. Ngược lại, kế hoạch scan được chọn cho giá trị phổ biến có thể rất chậm khi giá trị mới chỉ khớp vài hàng.
+Prepared statements and plan caches avoid repeated compilation, yet a plan chosen for a rare value may perform poorly for a common value—and a scan plan compiled for a common value can be terribly slow for a rare value matching only a few rows.
 
-Những cơ chế cần biết, với tên và hành vi phụ thuộc DBMS:
+Mechanisms to understand, whose names and behavior depend on the DBMS:
 
-| Hệ quản trị | Khái niệm cần khảo sát | Không nên suy diễn |
+| DBMS | Concepts to Investigate | Do Not Assume |
 | --- | --- | --- |
-| **SQL Server** | *Parameter sniffing*, parameter-sensitive plan optimization, plan cache | Mọi kế hoạch cache đều xấu hoặc mọi DB phiên bản đều dùng chung một kế hoạch |
-| **PostgreSQL** | Custom plan so với generic plan cho prepared statement; quyết định tùy cơ chế prepared statement và thống kê | `EXPLAIN` cho một literal luôn phản ánh plan mà pgJDBC dùng lâu dài |
-| **Oracle** | Bind variable peeking, adaptive cursor sharing và cơ chế optimizer theo phiên bản | Một bind variable luôn buộc dùng đúng một plan mãi mãi |
-| **MySQL** | Optimizer, prepared-statement behavior và cách server/driver xử lý tham số | Mọi đặc tính plan cache của SQL Server/PostgreSQL đều tồn tại giống hệt |
+| **SQL Server** | *Parameter sniffing*, parameter-sensitive plan optimization, plan cache | Every cached plan is bad, or all DB versions share one plan |
+| **PostgreSQL** | Custom plan vs. generic plan for prepared statements; driven by preparation policy and stats | `EXPLAIN` on a literal always reflects long-lived pgJDBC plans |
+| **Oracle** | Bind variable peeking, adaptive cursor sharing, version-specific optimizer behavior | One bind variable always locks in a single plan forever |
+| **MySQL** | Optimizer, prepared-statement behavior, server/driver parameter handling | Every SQL Server/PostgreSQL plan-cache behavior exists identically |
 
-Việc JDBC driver dùng **server-side prepared statement** hay chỉ chuẩn bị theo cách khác cũng có thể ảnh hưởng đường đi của câu SQL. Ví dụ một số driver có ngưỡng hoặc thuộc tính cấu hình để quyết định thời điểm chuẩn bị phía server. **Một lần gọi `Connection.prepareStatement(...)` không tự khẳng định DB đã tạo server prepared statement và đang tái dùng một plan cụ thể.**
+Whether the JDBC driver uses **server-side prepared statements** or another preparation mode also changes how SQL travels. Some drivers use thresholds or properties to decide when to prepare server-side. **Calling `Connection.prepareStatement(...)` once does not guarantee the DB created a server prepared statement or is reusing a specific plan.**
 
-Để đánh giá thực tế, cần kiểm tra DBMS, driver, cấu hình prepare, số lần thực thi, các giá trị bind đã dùng và kế hoạch được quan sát **trong bối cảnh thực thi thực tế**, không chỉ qua một câu SQL chạy thủ công trong công cụ quản trị.
+To evaluate realistically, inspect the DBMS, driver, prepare configuration, execution counts, bound values, and the plan observed **in real execution context**, rather than relying on one manual query in an admin console.
 
-## 8. Ví dụ Java hoàn chỉnh: hợp đồng bind tường minh
+## 8. Complete Java Example: Explicit Bind Contract
 
-Repository sau dùng Java 17+ và `DataSource`. Mục đích là giữ **SQL template ổn định, kiểu tham số rõ ràng và vòng đời tài nguyên ngắn**. Đây là baseline tốt để đo hiệu năng trước khi can thiệp vào kế hoạch truy vấn.
+The repository below uses Java 17+ and `DataSource`. Its goal is keeping **SQL templates stable, parameter types explicit, and resource lifecycles short**. This forms a solid baseline before tuning query plans.
 
-Tệp minh họa `AccountQueryRepository.java`:
+Illustrative file `AccountQueryRepository.java`:
 
 ```java
 import java.math.BigDecimal;
@@ -430,7 +430,7 @@ public final class AccountQueryRepository {
         try (Connection connection = dataSource.getConnection();
              PreparedStatement statement =
                      connection.prepareStatement(FIND_BY_EMAIL)) {
-            // Cột email khai báo VARCHAR trong schema minh họa.
+            // email column is declared VARCHAR in the sample schema.
             statement.setString(1, email);
 
             try (ResultSet rs = statement.executeQuery()) {
@@ -475,7 +475,7 @@ public final class AccountQueryRepository {
              PreparedStatement statement =
                      connection.prepareStatement(COUNT_CREATED_RANGE)) {
 
-            // JDBC 4.2; xác minh hỗ trợ java.time của driver.
+            // JDBC 4.2; verify driver support for java.time.
             statement.setObject(1, fromInclusive, Types.TIMESTAMP);
             statement.setObject(2, toExclusive, Types.TIMESTAMP);
 
@@ -523,7 +523,7 @@ public final class AccountQueryRepository {
 }
 ```
 
-Cách gọi:
+Usage:
 
 ```java
 AccountQueryRepository repository = new AccountQueryRepository(dataSource);
@@ -539,36 +539,36 @@ boolean updated = repository.updateCreditLimit(
         501L, new BigDecimal("15000.00"));
 ```
 
-Điểm đáng chú ý:
+Notable choices:
 
-| Quyết định trong mã | Lợi ích |
+| Code Decision | Benefit |
 | --- | --- |
-| SQL là hằng với placeholder `?` | Ổn định SQL template, tránh ghép dữ liệu không tin cậy vào SQL |
-| `setShort` cho `SMALLINT` | Giao tiếp với schema có chủ đích |
-| `setBigDecimal` cho `DECIMAL` | Không đưa lỗi số dấu phẩy động nhị phân vào giá trị tiền |
-| `setObject(..., Types.TIMESTAMP)` | Nêu kiểu thời gian đích một cách tường minh |
-| `created_at >= ? AND created_at < ?` | Tránh ép kiểu toàn bộ cột thời gian trong predicate |
-| `try-with-resources` | Đóng `ResultSet`, statement và connection dù xảy ra lỗi |
-| Không tự đo `EXPLAIN` ở mỗi request | Tránh overhead chẩn đoán trên đường chạy nghiệp vụ |
+| Constant SQL with `?` placeholders | Stabilizes SQL templates, avoids concatenating untrusted data |
+| `setShort` for `SMALLINT` | Communicates intent matching the schema |
+| `setBigDecimal` for `DECIMAL` | Prevents binary floating-point rounding errors on currency |
+| `setObject(..., Types.TIMESTAMP)` | Explicitly specifies target temporal SQL type |
+| `created_at >= ? AND created_at < ?` | Avoids casting the entire timestamp column in predicates |
+| `try-with-resources` | Closes `ResultSet`, statement, and connection even on error |
+| No `EXPLAIN` per request | Avoids diagnostic overhead on business execution paths |
 
-Mỗi phương thức thực hiện một câu SQL riêng; ví dụ không yêu cầu transaction nhiều câu lệnh. Nếu nghiệp vụ gồm nhiều `UPDATE` phải nguyên tử, đặt tất cả chúng trên **cùng một `Connection` với `autoCommit = false`**, và quản lý `commit()/rollback()` ở tầng chủ sở hữu transaction. **Kiểu bind đúng và execution plan tốt không thay thế transaction.**
+Each method runs one standalone SQL statement; the example does not require multi-statement transactions. If business logic involves multiple `UPDATE`s that must be atomic, put them on the **same `Connection` with `autoCommit = false`**, managing `commit()/rollback()` at the transaction-owner layer. **Accurate bind types and good plans do not replace transactions.**
 
-## 9. Xem execution plan với giá trị bind đại diện
+## 9. Inspecting Execution Plans with Representative Bind Values
 
-Để xác định kiểu tham số có làm đổi đường truy cập hay không, phải kiểm tra **kế hoạch truy vấn thực tế của DB**, không chỉ tốc độ quan sát từ phía Java. Có thể sử dụng:
+To tell whether a parameter type altered the access path, inspect the **actual DB query plan**, not just Java-side speed. Tools include:
 
-| DBMS | Công cụ phổ biến | Cần quan sát |
+| DBMS | Common Tools | What to Observe |
 | --- | --- | --- |
-| PostgreSQL | `EXPLAIN`, `EXPLAIN (ANALYZE, BUFFERS)` | Seq Scan/Index Scan, ước lượng và số hàng thật, buffers, thời gian |
-| SQL Server | Actual execution plan, `SET STATISTICS IO/TIME`, DMV/Query Store | Index Seek/Scan, `CONVERT_IMPLICIT`, estimate vs actual, logical reads |
-| MySQL | `EXPLAIN`, `EXPLAIN ANALYZE` ở phiên bản hỗ trợ | Access method, rows examined, estimates và actual timing |
-| Oracle | `DBMS_XPLAN`, execution statistics và công cụ theo dõi SQL | Access path, predicate information, bind-related behavior |
+| PostgreSQL | `EXPLAIN`, `EXPLAIN (ANALYZE, BUFFERS)` | Seq Scan/Index Scan, estimated vs. actual rows, buffers, timing |
+| SQL Server | Actual execution plan, `SET STATISTICS IO/TIME`, DMVs/Query Store | Index Seek/Scan, `CONVERT_IMPLICIT`, estimate vs. actual, logical reads |
+| MySQL | `EXPLAIN`, `EXPLAIN ANALYZE` on supported versions | Access method, rows examined, estimates, and actual timing |
+| Oracle | `DBMS_XPLAN`, execution statistics, and SQL monitoring tools | Access path, predicate information, bind-related behavior |
 
-**Tên và khả năng của công cụ phụ thuộc phiên bản DBMS.** Không có một phương thức `PreparedStatement.getExecutionPlan()` chuẩn JDBC có thể trả kế hoạch giống nhau trên mọi DB.
+**Tool names and capabilities depend on DBMS version.** There is no standard `PreparedStatement.getExecutionPlan()` method in JDBC returning identical plans across databases.
 
-### Ví dụ PostgreSQL: dùng `EXPLAIN` qua JDBC
+### PostgreSQL Example: Running `EXPLAIN` via JDBC
 
-Chỉ dùng ví dụ sau trong **môi trường thử nghiệm** có bảng dữ liệu tương ứng; nó tạo một câu `SELECT` để xem đường truy cập. Đoạn Java:
+Use this snippet only in a **test environment** with matching tables; it runs a `SELECT` to inspect the access path. Java code:
 
 ```java
 String explainSql = """
@@ -592,53 +592,53 @@ try (Connection connection = dataSource.getConnection();
 }
 ```
 
-`EXPLAIN ANALYZE` trên PostgreSQL **thực sự chạy truy vấn** và thu thập thống kê. Ví dụ chỉ `SELECT` nên không ghi dữ liệu, nhưng bản thân truy vấn vẫn có thể nặng và cạnh tranh tài nguyên. Không chạy vô điều kiện với một câu `UPDATE`/`DELETE` của sản xuất: `EXPLAIN ANALYZE` cho DML có thể **thực thi và gây tác động dữ liệu** nếu không được cô lập/rollback đúng cách.
+In PostgreSQL, `EXPLAIN ANALYZE` **actually runs the query** to gather stats. This example only runs a `SELECT` so it writes no data, yet the query can still be heavy and compete for resources. Never run it unconditionally on production `UPDATE`/`DELETE` statements: `EXPLAIN ANALYZE` on DML can **execute and mutate data** unless properly isolated and rolled back.
 
-Các thông tin cần đọc:
+Information to examine:
 
-- **Access path:** index lookup/scan hay sequential scan, cùng lý do chi phí của optimizer.
-- **Estimated rows vs actual rows:** DB đoán bao nhiêu hàng và thật sự trả bao nhiêu.
-- **Predicate / filter:** có xuất hiện ép kiểu cột trong điều kiện tìm kiếm hay không.
-- **Buffers/IO:** chi phí đọc dữ liệu có giảm thật không.
-- **Execution time:** đo nhiều lần, tránh kết luận từ kết quả có thể bị ảnh hưởng bởi buffer cache.
+- **Access path:** index lookup/scan vs. sequential scan, plus optimizer cost rationale.
+- **Estimated rows vs. actual rows:** how many rows the DB expected vs. actually produced.
+- **Predicate / filter:** whether column casts appear inside search predicates.
+- **Buffers/IO:** whether data-page reads truly drop.
+- **Execution time:** measure repeatedly to avoid misleading buffer-cache warmth effects.
 
-### Quan trọng: `EXPLAIN` thủ công chưa chắc giống plan của ứng dụng
+### Important: Manual `EXPLAIN` May Differ from Application Plans
 
-Câu `EXPLAIN` chạy từ một `PreparedStatement` khác có thể được DB chuẩn bị và tối ưu theo ngữ cảnh **khác** với câu lệnh mà ứng dụng đã chạy hàng nghìn lần. Tương tự, một câu SQL có literal cố định trong công cụ quản trị có thể dùng custom plan, trong khi một prepared statement trên ứng dụng về sau dùng generic/cached plan.
+An `EXPLAIN` run from a separate `PreparedStatement` can be prepared and optimized in a **different** context from a statement the app has run thousands of times. Likewise, a literal SQL query in an admin tool may get a custom plan while an application prepared statement later switches to a generic/cached plan.
 
-Nếu đang điều tra parameter sniffing hoặc generic plan, cần **quan sát plan gắn với câu lệnh thực tế trong connection/session thực tế**, cùng cách chuẩn bị và các loại tham số. Các công cụ như Query Store, thống kê câu lệnh hoặc `EXPLAIN EXECUTE`/cơ chế prepared statement của DB cần được dùng theo sản phẩm, không suy diễn từ một bản chụp kế hoạch đơn lẻ.
+When investigating parameter sniffing or generic plans, **observe plans attached to actual statements in real connections/sessions**, with matching preparation modes and parameter types. Tools like Query Store, statement statistics, or `EXPLAIN EXECUTE`/DB prepared-statement views must be used per product, never guessed from a single plan snapshot.
 
-## 10. Thiết kế phép thử so sánh kiểu tham số một cách có kiểm soát
+## 10. Designing Controlled Experiments to Compare Parameter Types
 
-Thay đổi từ `setLong` sang `setString` rồi thấy truy vấn nhanh/chậm hơn **không đủ chứng minh** kiểu tham số là nguyên nhân. Thời gian có thể thay đổi vì caches đã nóng, số hàng kết quả khác, connection khác, query plan được chuẩn bị lại hoặc DB đang chạy workload khác.
+Changing `setLong` to `setString` and seeing a query speed up or slow down **does not prove** parameter type was the cause. Timings can shift because caches warmed up, result row counts differed, connections differed, plans were recompiled, or DB background load changed.
 
-Một quy trình đáng tin cậy:
+A reliable workflow:
 
-1. **Giữ nguyên schema, index và statistics** trong lúc so sánh hai biến thể; ghi nhận bản DDL và kiểu cột thật.
-2. **Chọn dữ liệu đại diện:** giá trị phổ biến, giá trị hiếm, giá trị không tồn tại; với phạm vi thời gian, dùng cả khoảng hẹp và khoảng rộng.
-3. **Giữ ngữ nghĩa kết quả giống nhau:** hai cách bind phải trả cùng tập hàng và cùng giá trị, nếu không thì phép so sánh hiệu năng không hợp lệ.
-4. **Ghi nhận SQL template, setter và loại Java:** `setLong`, `setString`, `setObject(..., Types.X)`, `setNull` và vị trí tham số.
-5. **Ghi nhận DBMS, JDBC driver, phiên bản, collation và cấu hình prepared statement** (có/không server-side preparation, pooling/caching).
-6. **Warm-up có kiểm soát**, rồi đo nhiều lượt và phân bố độ trễ; tách biến động do khởi động, tạo connection và chuẩn bị statement.
-7. **Thu kế hoạch và statistics:** estimated/actual rows, index access, filter, IO, server CPU nếu có.
-8. **So sánh toàn bộ vòng đời truy vấn:** chuẩn bị, thực thi, truyền `ResultSet`, ánh xạ dữ liệu và đóng tài nguyên.
-9. **Lặp lại dưới tải đồng thời** gần thực tế; kiểm tra plan cache và giới hạn connection pool.
-10. Chỉ áp dụng thay đổi nếu **đúng kết quả, cải thiện ổn định và không tạo rủi ro dữ liệu**.
+1. **Hold schema, indexes, and statistics fixed** while comparing two variants; record actual DDL and column types.
+2. **Choose representative inputs:** common values, rare values, non-matching values; for time ranges, test both narrow and wide spans.
+3. **Preserve result semantics:** both binding variants must return identical rows and values, otherwise the performance comparison is invalid.
+4. **Record SQL template, setter, and Java type:** `setLong`, `setString`, `setObject(..., Types.X)`, `setNull`, and parameter positions.
+5. **Record DBMS, JDBC driver, version, collation, and prepared-statement settings** (server-side prepare on/off, pooling/caching).
+6. **Perform controlled warm-up**, then measure multiple rounds and latency distributions; isolate startup, connection creation, and statement preparation noise.
+7. **Capture plans and stats:** estimated/actual rows, index access, filters, I/O, and server CPU if available.
+8. **Compare the full query lifecycle:** preparation, execution, `ResultSet` transfer, mapping, and cleanup.
+9. **Repeat under realistic concurrency:** verify plan caches and connection pool limits.
+10. Adopt changes only if **results are exact, gains are consistent, and no data risks are introduced**.
 
-Một bảng ghi thử nghiệm:
+An experiment log table:
 
-| Biến thể | Loại bind | Giá trị chọn mẫu | Kết quả đúng? | Plan / IO / thời gian |
+| Variant | Bind Style | Sample Input | Correct Output? | Plan / I/O / Timing |
 | --- | --- | --- | --- | --- |
-| A | `setLong(1, 501L)` cho `BIGINT` | ID tồn tại | Cần xác minh | Đo trên DB thật |
-| B | `setString(1, "501")` cho `BIGINT` | Cùng ID | Cần xác minh | Đo trên DB thật; có thể bị chuyển kiểu |
-| C | `setShort(1, (short) 1)` | Trạng thái phổ biến | Cần xác minh | Đo selectivity cao/thấp |
-| D | `setShort(1, (short) 9)` | Trạng thái hiếm | Cần xác minh | So với kế hoạch được tái sử dụng |
-| E | `setBigDecimal(1, price)` | Giá `DECIMAL` chuẩn | Cần xác minh | Kiểm tra chính xác và plan |
-| F | `setObject(..., Types.TIMESTAMP)` | Phạm vi ngày | Cần xác minh | So với ép kiểu trên cột |
+| A | `setLong(1, 501L)` for `BIGINT` | Existing ID | To verify | Measure on real DB |
+| B | `setString(1, "501")` for `BIGINT` | Same ID | To verify | Measure on real DB; may trigger conversion |
+| C | `setShort(1, (short) 1)` | Common state | To verify | Measure high/low selectivity |
+| D | `setShort(1, (short) 9)` | Rare state | To verify | Compare with reused plan |
+| E | `setBigDecimal(1, price)` | Standard `DECIMAL` price | To verify | Check precision and plan |
+| F | `setObject(..., Types.TIMESTAMP)` | Date range | To verify | Compare against column casting |
 
-Không có con số hiệu năng bịa sẵn trong bảng. Kết quả phải đến từ benchmark/`EXPLAIN` trên đúng DB. Nếu không thấy chênh lệch đáng kể, **giữ cách bind đúng kiểu và mã đơn giản** thay vì thêm logic tối ưu đặc thù.
+No fabricated performance numbers appear in this table. Real numbers must come from benchmarks/`EXPLAIN` on your target DB. If there is no meaningful difference, **keep properly typed binds and simple code** instead of adding database-specific workarounds.
 
-### Đo từ phía Java chưa cho biết chi phí nằm ở đâu
+### Java-Side Timing Alone Does Not Pinpoint Where Time Went
 
 ```java
 long startNanos = System.nanoTime();
@@ -647,7 +647,7 @@ try (PreparedStatement statement = connection.prepareStatement(SQL)) {
     statement.setLong(1, id);
     try (ResultSet rs = statement.executeQuery()) {
         while (rs.next()) {
-            // Tiêu thụ kết quả theo cùng một cách ở mọi lần đo.
+            // Consume results identically on every run.
         }
     }
 }
@@ -655,13 +655,13 @@ try (PreparedStatement statement = connection.prepareStatement(SQL)) {
 long elapsedNanos = System.nanoTime() - startNanos;
 ```
 
-Đoạn này đo tổng thời gian Java gồm chuẩn bị, bind, server execution, network, fetch, mapping và đóng statement. Đây là số đo hữu ích cho người dùng, nhưng **không chỉ ra riêng query optimizer đã tốn bao nhiêu**. Để kết luận nguyên nhân, đối chiếu với metrics và actual execution plan ở DB.
+This measures total Java-side duration covering prepare, bind, server execution, network, fetch, mapping, and cleanup. While useful from the caller's perspective, it **does not isolate how much time the query optimizer or server spent**. Correlate with DB metrics and actual execution plans to determine root causes.
 
-Đừng đo một biến thể chỉ bằng `executeQuery()` không đọc `ResultSet`, còn biến thể kia lại duyệt hết hàng: cách đó so hai lượng công việc khác nhau, đặc biệt khi driver fetch dữ liệu theo đợt.
+Never measure one variant up to `executeQuery()` without draining `ResultSet`, while iterating all rows on the other variant: that compares two unequal workloads, especially when drivers fetch lazily.
 
-## 11. Ảnh hưởng của plan cache, connection pool và thống kê
+## 11. Impact of Plan Caches, Connection Pools, and Statistics
 
-Kiểu tham số còn tương tác với vòng đời của prepared statement:
+Parameter types also interact with prepared-statement lifecycles:
 
 ```text
 DataSource / pool
@@ -672,45 +672,45 @@ DataSource / pool
     |
     +-- Physical Connection C -> prepared statement / plan context C
 
-Cùng SQL template nhưng:
- - có thể khác thời điểm prepare,
- - khác tham số đầu tiên hoặc độ chọn lọc,
- - khác session options và cache state,
- - khác kế hoạch DB đã chọn hoặc đang dùng lại.
+Same SQL template, yet:
+ - different prepare timestamps,
+ - different initial parameters or selectivity,
+ - different session options and cache state,
+ - different DB plans chosen or reused.
 ```
 
-Không phải mọi database đều giữ plan riêng trên từng connection, và cũng không phải mọi driver đều cache cùng một cách. Nhưng **đo một connection duy nhất** chưa chắc mô tả tải nhiều connection đang dùng pool.
+Not every database scopes plans per connection, and not every driver caches identically. However, **measuring a single connection** may fail to represent multi-connection pooled workloads.
 
-Những câu hỏi khi quan sát:
+Questions to check:
 
-- SQL đã được server-side prepare hay driver chỉ chuẩn bị theo cách ở client?
-- Driver có đặt ngưỡng trước khi chuyển sang server-side prepared statement không?
-- DB đang dùng generic/cached plan hay lập kế hoạch theo giá trị bind hiện tại?
-- Thống kê phân bố dữ liệu đã được cập nhật gần đây và đủ chi tiết chưa?
-- Có nhiều kiểu bind khác nhau cho cùng một SQL template từ các code path khác không?
-- Có những session options, collation hoặc schema khác nhau khiến plan bị phân mảnh không?
-- Một giá trị rất phổ biến có gây regress cho những giá trị rất hiếm khi plan được dùng chung không?
+- Was the SQL prepared server-side or only client-side by the driver?
+- Does the driver have a threshold before switching to server-side prepared statements?
+- Is the DB using a generic/cached plan or planning for current bind values?
+- Are distribution statistics fresh and granular enough?
+- Are different code paths binding conflicting types for the same SQL template?
+- Do differing session options, collations, or schemas fragment plan caches?
+- Does a very common value cause regressions for rare values when sharing a plan?
 
-**Prepared-statement cache là một vấn đề khác với query plan cache**. Driver/pool có thể cache metadata hoặc statement handle mà optimizer vẫn phải lập kế hoạch lại; DB cũng có thể chia sẻ plan cho câu SQL không xuất phát từ `PreparedStatement` theo cách riêng. Vì vậy, không lấy “cache hit ở pool” làm bằng chứng một execution plan đã được dùng lại.
+**Prepared-statement caching is separate from query-plan caching.** Drivers/pools may cache metadata or statement handles while the optimizer still re-plans; conversely, a DB may share plans even for non-`PreparedStatement` SQL. Never treat a "pool cache hit" as proof an execution plan was reused.
 
-### Khi cùng SQL có performance không ổn định
+### When the Same SQL Has Unstable Performance
 
-Nếu độ trễ thay đổi mạnh giữa các giá trị tham số, phân loại theo từng nhóm:
+If latency swings wildly across parameter inputs, classify by symptom:
 
-| Triệu chứng | Giả thuyết cần thử | Kiểm tra |
+| Symptom | Hypothesis to Test | How to Verify |
 | --- | --- | --- |
-| ID số nguyên đôi khi quét bảng | Có implicit conversion hoặc index không phù hợp | Plan predicate, schema, kiểu bind thực tế |
-| Trạng thái phổ biến chậm, trạng thái hiếm nhanh | Khác selectivity là hợp lý | Actual rows, IO, thống kê, plan theo từng giá trị |
-| Giá trị hiếm đột ngột chậm sau warm-up | Plan cache/generic plan không phù hợp | Kế hoạch trước/sau nhiều lượt execute, cơ chế DB |
-| Cột email `VARCHAR` chạy khác theo cấu hình driver | Unicode/collation/type conversion | Loại tham số server thấy, index predicate, cấu hình driver |
-| Truy vấn mốc thời gian bỏ qua index | Ép kiểu cột hoặc phạm vi quá rộng | So SQL dạng phạm vi với CAST cột, actual rows |
-| Mọi giá trị cùng chậm ở peak load | Pool/lock/IO/CPU thay vì kiểu tham số | Wait stats, pool metrics, latency server |
+| Integer ID sometimes triggers table scan | Implicit conversion or unsuitable index | Inspect plan predicate, schema, actual bind type |
+| Common state slow, rare state fast | Expected selectivity difference | Check actual rows, I/O, stats, per-value plans |
+| Rare value suddenly slows down after warm-up | Ill-fitting cached/generic plan | Inspect plans before/after repeated executions, DB mechanics |
+| Email `VARCHAR` varies with driver settings | Unicode/collation/type conversion | Check server-seen parameter type, index predicate, driver config |
+| Timestamp range ignores index | Column cast or overly wide range | Compare range SQL vs. column `CAST`, check actual rows |
+| All values slow during peak load | Pool/locks/I/O/CPU rather than parameter types | Check wait stats, pool metrics, server latency |
 
-Đừng chỉ sửa câu SQL bằng `CAST` để ép optimizer dùng index mà bỏ qua nguyên nhân thống kê, cardinality hoặc thiết kế index. **Không phải scan nào cũng là vấn đề cần sửa**.
+Do not merely slap `CAST` onto SQL to force an index while ignoring stale statistics, cardinality, or index design. **Not every scan is a bug needing a fix.**
 
-## 12. Kiểu `NULL`, metadata và giới hạn kiểm chứng từ JDBC
+## 12. `NULL` Types, Metadata, and Limits of JDBC Introspection
 
-Khi giá trị có thể `NULL`, truyền kiểu rõ ràng giúp giảm mơ hồ:
+When a value can be `NULL`, specifying the SQL type explicitly reduces ambiguity:
 
 ```java
 if (email == null) {
@@ -720,9 +720,9 @@ if (email == null) {
 }
 ```
 
-Đoạn mã chỉ có ý nghĩa với **tham số trong một câu SQL cho phép `NULL`**. Trong schema minh họa, `email` là `NOT NULL`; nếu ghi `NULL` vào cột đó, DB phải từ chối. Nếu predicate là `email = ?`, bind `NULL` **không** tìm những hàng có email `NULL`; dùng `IS NULL` theo ngữ nghĩa SQL.
+This snippet applies to **parameters in a SQL statement permitting `NULL`**. In our sample schema, `email` is `NOT NULL`; attempting to write `NULL` there should be rejected by the DB. In a predicate like `email = ?`, binding `NULL` **will not** match rows where email is `NULL`; use `IS NULL` per SQL semantics.
 
-Có thể khảo sát `ParameterMetaData`:
+You can inspect `ParameterMetaData`:
 
 ```java
 var parameterMeta = statement.getParameterMetaData();
@@ -730,108 +730,108 @@ int count = parameterMeta.getParameterCount();
 int sqlType = parameterMeta.getParameterType(1);
 ```
 
-Nhưng **`ParameterMetaData` có thể không được driver hỗ trợ đầy đủ** hoặc trả kiểu không xác định khi marker nằm trong biểu thức. Không dùng `getParameterType(1)` làm nguồn sự thật duy nhất để chọn setter hay suy luận plan. Để xác nhận hiệu năng, cần biết cả:
+However, **`ParameterMetaData` may not be fully supported by the driver** or may return unknown types when a marker sits inside an expression. Do not treat `getParameterType(1)` as the sole source of truth for picking setters or inferring plans. To confirm performance, examine all four:
 
-- Kiểu cột từ DDL/`DatabaseMetaData`.
-- Giá trị và setter ứng dụng đã dùng.
-- Kiểu tham số mà DB thực sự suy ra/nhận được, nếu công cụ DB công bố.
-- Biểu thức conversion và access path trong actual plan.
+- Column types from DDL/`DatabaseMetaData`.
+- Values and setters used by the application.
+- Parameter types actually inferred/received by the DB, if exposed by DB tooling.
+- Conversion expressions and access paths in the actual execution plan.
 
-Một driver có thể ném `SQLFeatureNotSupportedException` ở một getter metadata dù `PreparedStatement` vẫn thực thi bình thường. Hãy tách lỗi introspection tùy chọn khỏi lỗi SQL thực sự; không bắt mọi `SQLException` từ `executeQuery()` rồi coi đó chỉ là metadata không hỗ trợ.
+A driver can throw `SQLFeatureNotSupportedException` on a metadata getter even while `PreparedStatement` executes normally. Separate optional introspection errors from real SQL failures; never catch every `SQLException` from `executeQuery()` assuming it was merely unsupported metadata.
 
-## 13. Những lỗi hiệu năng và tính đúng đắn thường gặp
+## 13. Common Performance and Correctness Mistakes
 
-| Cách làm | Rủi ro | Cách tiếp cận phù hợp |
+| Practice | Risk | Better Approach |
 | --- | --- | --- |
-| Truyền mọi tham số bằng `setString` | Ép kiểu không cần thiết, lỗi giá trị, plan phụ thuộc DB | Dùng setter theo kiểu SQL và nghiệp vụ |
-| Dùng `setDouble` cho tiền `DECIMAL` | Sai khác biểu diễn thập phân và kiểu bind không mong muốn | Dùng `BigDecimal`/`setBigDecimal` |
-| Đánh đồng `setString` với wire type `VARCHAR` | Cấu hình Unicode của driver có thể khác | Xác minh server thấy kiểu gì trên DB đích |
-| Bọc cột index trong `CAST` không cần thiết | Có thể làm predicate kém sargable | Giữ cột ở kiểu gốc và bind kiểu phù hợp |
-| Dùng `CAST(created_at AS DATE)` cho lọc ngày | Có thể làm khó index range seek | Dùng khoảng timestamp nửa mở khi đúng ngữ nghĩa |
-| Dùng `(? IS NULL OR col = ?)` cho mọi bộ lọc | Plan chung có thể không tốt cho từng chế độ | Cân nhắc các SQL template ổn định theo trường hợp |
-| Coi index scan/seq scan luôn tệ | Với kết quả rất lớn, scan có thể rẻ hơn index lookup | So estimated/actual rows, IO, tổng thời gian |
-| Chỉ thử một giá trị tham số | Bỏ sót data skew và parameter-sensitive plan | Thử giá trị phổ biến, hiếm, không tồn tại |
-| Dùng `EXPLAIN` literal để khẳng định plan của server-side prepare | Kế hoạch có thể khác bối cảnh JDBC thật | Kiểm tra session, bind, prepare và plan thực tế |
-| Chỉ đo lần chạy đầu tiên | Bị ảnh hưởng bởi warm-up/caches/connection | Đo nhiều lượt và ghi lại điều kiện |
-| So sánh hai binding nhưng trả số hàng khác nhau | Benchmark không cùng công việc và có thể sai dữ liệu | Xác minh kết quả trước khi so hiệu năng |
-| Tối ưu kiểu bind bằng cách đổi timezone | Có thể trả sai mốc thời gian | Chọn đúng kiểu và ngữ nghĩa thời gian trước |
-| Tin rằng `ParameterMetaData` luôn chính xác | Getter có thể trả `UNKNOWN` hoặc không hỗ trợ | Đối chiếu DDL và công cụ DB |
-| Dùng SQL ghép chuỗi để “tránh prepare” | SQL injection, SQL template phân mảnh | Tiếp tục dùng `PreparedStatement` tham số hóa |
-| Cache statement lớn mà không đo | Tăng memory/handle và giữ plan không phù hợp | Đo cả hiệu năng và ngân sách tài nguyên |
-| Nuốt `SQLException` khi đổi setter | Che giấu lỗi kiểu/constraint/SQL | Giữ lỗi và sửa hợp đồng dữ liệu |
+| Binding all parameters with `setString` | Unnecessary casts, format errors, DB-dependent plans | Use setters matching SQL types and business rules |
+| Using `setDouble` for `DECIMAL` currency | Binary floating-point rounding and unwanted bind type | Use `BigDecimal`/`setBigDecimal` |
+| Equating `setString` with wire type `VARCHAR` | Driver Unicode settings may differ | Verify what type the server sees on target DB |
+| Wrapping indexed columns in unnecessary `CAST` | Can make predicates non-sargable | Keep columns unwrapped and bind matching types |
+| Using `CAST(created_at AS DATE)` for date filters | Can hinder index range seeks | Use half-open timestamp ranges when semantics match |
+| Using `(? IS NULL OR col = ?)` for every filter | Single plan may fit neither mode well | Consider separate stable SQL templates per mode |
+| Assuming index scan/seq scan is always bad | On huge result sets, scan can beat index lookups | Compare estimated/actual rows, I/O, total time |
+| Testing only a single parameter value | Misses data skew and parameter-sensitive plans | Test common, rare, and non-matching values |
+| Using literal `EXPLAIN` to assume server-prepare plans | Plan may differ in real JDBC context | Check session, binds, preparation, and actual plans |
+| Measuring only the first run | Skewed by warm-up, caches, and connection setup | Measure multiple rounds and document conditions |
+| Comparing two bindings returning different row counts | Benchmarks unequal work and hides wrong data | Verify identical results before comparing speed |
+| Tuning bind types by altering timezone semantics | Can return shifted timestamps | Choose correct temporal type and meaning first |
+| Assuming `ParameterMetaData` is always accurate | Getters may return `UNKNOWN` or be unsupported | Cross-check DDL and DB diagnostic tools |
+| Concatenating strings into SQL to "skip prepare" | SQL injection and fragmented SQL templates | Keep using parameterized `PreparedStatement` |
+| Sizing huge statement caches without measuring | Wastes memory/handles and retains poor plans | Measure both performance and resource budgets |
+| Swallowing `SQLException` when switching setters | Hides type/constraint/SQL errors | Propagate errors and fix the data contract |
 
-## 14. Kiểm thử tích hợp và tình huống thực hành
+## 14. Integration Testing and Practice Scenarios
 
-Kiểm thử phải thực hiện trên **DBMS, JDBC driver, version, collation, schema và tập dữ liệu** thực tế. Mock `PreparedStatement` giúp xác minh thứ tự setter, nhưng **không thể chứng minh** optimizer sẽ dùng index hay một implicit conversion cụ thể.
+Testing must run against your real **DBMS, JDBC driver, version, collation, schema, and dataset**. Mock `PreparedStatement` verifies setter call order, yet **cannot prove** whether the optimizer picks an index or triggers an implicit conversion.
 
-| Tình huống kiểm thử | Điều cần xác minh |
+| Test Case | What to Verify |
 | --- | --- |
-| `BIGINT` bind bằng `setLong` | Giá trị đúng, cùng kiểu cột kỳ vọng, plan hợp lý với index khóa chính |
-| Truyền chuỗi cho cùng ID trong môi trường test | Kết quả tương đương hoặc bị từ chối đúng; có conversion nào xuất hiện? |
-| Email `VARCHAR` trên SQL Server | Driver/collation thực tế có làm predicate conversion không? |
-| `DECIMAL(15,2)` với `BigDecimal` | Giá trị chính xác, không làm tròn ngoài chính sách |
-| Khoảng `created_at` hẹp và rộng | Số hàng và index/range scan được chọn có phù hợp statistics không? |
-| Trạng thái hiếm vs phổ biến | Actual rows khác nhau; optimizer dùng plan gì sau warm-up? |
-| Bind `NULL` cho điều kiện cho phép NULL | Ngữ nghĩa SQL đúng, kiểu tham số có được suy luận không? |
-| Mở nhiều physical connections trong pool | Có khác biệt prepare/plan/độ trễ theo connection không? |
-| Nâng cấp JDBC driver | Kết quả, kiểu parameter wire-level và plan có thay đổi không? |
-| Cập nhật statistics/index trong môi trường test | So sánh estimate, plan và IO trước/sau có bằng chứng |
-| Tải đồng thời cao | Phân biệt bottleneck CPU/IO/lock/pool với chi phí chuyển kiểu |
+| `BIGINT` bound with `setLong` | Correct values, matching column type, sensible PK index plan |
+| Passing string for the same ID in test | Equivalent output or proper rejection; any conversion appearing? |
+| `VARCHAR` email on SQL Server | Do actual driver/collation cause predicate conversion? |
+| `DECIMAL(15,2)` with `BigDecimal` | Exact values, no unintended rounding |
+| Narrow vs. wide `created_at` intervals | Row counts and index/range scans align with statistics? |
+| Rare vs. common states | Actual rows differ; which plan does optimizer pick after warm-up? |
+| Binding `NULL` in nullable filters | Correct SQL semantics, parameter type inferred properly? |
+| Multiple physical connections in a pool | Any per-connection differences in prepare/plan/latency? |
+| JDBC driver upgrade | Do results, wire parameter types, or plans change? |
+| Updating stats/indexes in test | Evidence-based before/after comparison of estimates, plans, and I/O |
+| High concurrent load | Separate CPU/I/O/lock/pool bottlenecks from type-conversion costs |
 
-### Bài 1 — Hai kiểu cho một khóa chính
+### Exercise 1 — Two Types for One Primary Key
 
-Một cột `account_id BIGINT` có index khóa chính. Hai phương thức gọi `setLong(1, 501L)` và `setString(1, "501")`. Có thể khẳng định phương thức thứ hai luôn tạo table scan không?
+An `account_id BIGINT` column has a primary-key index. One method calls `setLong(1, 501L)` and another calls `setString(1, "501")`. Can you state that the second always causes a table scan?
 
-**Đáp án:** Không. Hành vi chuyển kiểu và plan phụ thuộc DBMS/driver. Nhưng `setLong` diễn đạt đúng hợp đồng số nguyên, tránh ép kiểu thừa. Cần xem plan và kiểm tra kết quả trên DB thật để xác định tác động.
+**Answer:** No. Conversion behavior and plan choice depend on the DBMS and driver. However, `setLong` expresses the integer contract cleanly and avoids redundant casts. Inspect the plan and verify outputs on the real DB to determine impact.
 
-### Bài 2 — Tìm lý do index không được chọn
+### Exercise 2 — Why an Index Was Not Chosen
 
-Truy vấn `WHERE account_state = ?` có index, nhưng với tham số `1` thì DB chọn scan, với tham số `9` thì chọn index. Điều này chắc chắn là lỗi optimizer?
+The query `WHERE account_state = ?` has an index; with parameter `1` the DB chooses a scan, while with `9` it picks the index. Is this definitely an optimizer bug?
 
-**Đáp án:** Không. Nếu `1` khớp gần cả bảng còn `9` khớp rất ít hàng, hai cách truy cập có thể hợp lý. So actual rows, chi phí IO và statistics; chỉ coi là vấn đề khi plan được chứng minh không phù hợp workload.
+**Answer:** No. If `1` matches nearly the entire table while `9` matches very few rows, choosing different access paths can be completely reasonable. Compare actual rows, I/O cost, and statistics; treat it as an issue only when the plan is shown to be suboptimal for the workload.
 
-### Bài 3 — Biểu thức ngày giờ
+### Exercise 3 — Date-Time Expressions
 
-Vì sao `CAST(created_at AS DATE) = ?` có thể kém hiệu quả hơn `created_at >= ? AND created_at < ?` trên một cột có index? Cần lưu ý điều gì để hai cách trả cùng kết quả?
+Why can `CAST(created_at AS DATE) = ?` perform worse than `created_at >= ? AND created_at < ?` on an indexed column? What must you account for so both return identical results?
 
-**Gợi ý:** Phép CAST trên cột có thể giảm khả năng index range seek. Cần xác định mốc đầu/cuối ngày theo đúng timezone, precision và ngữ nghĩa của kiểu timestamp, rồi so kết quả.
+**Hint:** Casting the column can impair index range seeks. Determine start/end-of-day boundaries using the exact timezone, precision, and timestamp semantics, then compare outputs.
 
-### Bài 4 — Độ chính xác tài chính
+### Exercise 4 — Financial Precision
 
-Ứng dụng lưu hạn mức vào `DECIMAL(15,2)` nhưng dùng `setDouble` cho giá trị `0.1`. Vấn đề có thể phát sinh là gì ngoài thời gian truy vấn?
+An app writes a credit limit to `DECIMAL(15,2)` using `setDouble` for `0.1`. What problem can arise besides query speed?
 
-**Đáp án:** `double` có sai khác biểu diễn thập phân nhị phân. Dùng `BigDecimal` và quy tắc precision/scale rõ ràng; không đổi tính đúng đắn lấy tốc độ.
+**Answer:** `double` suffers binary floating-point representation discrepancies. Use `BigDecimal` with explicit precision/scale rules; never trade correctness for speed.
 
-### Bài 5 — SQL Server và Unicode
+### Exercise 5 — SQL Server and Unicode
 
-Một query trên cột `VARCHAR` đổi kế hoạch khi thay cấu hình gửi tham số chuỗi của JDBC driver. Có thể khẳng định nguyên nhân là “Unicode luôn vô hiệu hóa index” không?
+A query on a `VARCHAR` column changes its plan when altering the JDBC driver's string-parameter configuration. Can you conclude "Unicode always disables indexes"?
 
-**Đáp án:** Không. Cần kiểm tra kiểu tham số thực tế, conversion direction, collation, index predicate và actual plan. Ảnh hưởng của Unicode không đồng nhất trên mọi cấu hình SQL Server.
+**Answer:** No. Check the actual parameter type, conversion direction, collation, index predicate, and actual plan. Unicode impact is not uniform across all SQL Server setups.
 
-### Bài 6 — Plan cache và tham số không đều
+### Exercise 6 — Plan Cache and Skewed Parameters
 
-Một prepared statement chạy nhanh với trạng thái phổ biến nhưng rất chậm với trạng thái hiếm sau nhiều lần thực thi. Ngoài kiểu bind, cần khảo sát yếu tố gì?
+A prepared statement runs fast for a common status yet becomes very slow for a rare status after repeated executions. Besides bind type, what should you inspect?
 
-**Gợi ý:** Plan cache, parameter sniffing/generic vs custom plan theo DB, dữ liệu phân bố lệch, statistics và số hàng ước lượng so với thực tế. Kiểm tra plan trong bối cảnh server-side prepare mà ứng dụng thật dùng.
+**Hint:** Plan cache, DBMS-specific parameter sniffing / generic vs. custom plans, skewed data, statistics, and estimated vs. actual rows. Inspect plans under the server-side prepare context the real app uses.
 
-### Bài 7 — `EXPLAIN` và DML
+### Exercise 7 — `EXPLAIN` and DML
 
-Tại sao không nên chạy `EXPLAIN ANALYZE UPDATE customer_account ...` trực tiếp trên dữ liệu sản xuất chỉ để đo kế hoạch?
+Why should you never run `EXPLAIN ANALYZE UPDATE customer_account ...` directly against production data just to check a plan?
 
-**Đáp án:** Trên những DB như PostgreSQL, `EXPLAIN ANALYZE` có thể **thực thi câu lệnh DML**, gây tác động thật. Thử trong môi trường kiểm soát, dùng transaction/rollback theo hợp đồng DB và tránh đưa dữ liệu sản xuất vào rủi ro.
+**Answer:** On DBMSs like PostgreSQL, `EXPLAIN ANALYZE` **executes the DML statement**, causing real mutations. Test in a controlled environment with proper transaction/rollback rules without risking production data.
 
-### Bài 8 — Kết luận từ một lần đo
+### Exercise 8 — Concluding from One Measurement
 
-Một lần gọi `setString` mất 3 ms, `setLong` mất 5 ms. Có thể kết luận `setString` nhanh hơn cho `BIGINT`?
+One run of `setString` took 3 ms while `setLong` took 5 ms. Can you conclude `setString` is faster for `BIGINT`?
 
-**Đáp án:** Không. Cần so các lần chạy với kết quả tương đương, workload và cache ổn định, nhiều mẫu dữ liệu, plan, IO và phân bố độ trễ. Một số đo đơn lẻ không xác định nguyên nhân.
+**Answer:** No. Compare repeated runs with verified equivalent outputs, steady workload and cache state, sufficient samples, plans, I/O, and latency distributions. A single timing never proves causation.
 
-### Bài 9 — Điều kiện tùy chọn
+### Exercise 9 — Optional Filter Conditions
 
-Một API tìm kiếm có trạng thái lọc tùy chọn, và truy vấn hiện tại luôn dùng `(? IS NULL OR account_state = ?)`. Đề xuất cách làm khác để DB có thể tối ưu riêng hai chế độ.
+A search API has an optional status filter, and the current query always uses `(? IS NULL OR account_state = ?)`. Propose an alternative so the DB can optimize both modes separately.
 
-**Gợi ý:** Dùng hai SQL template tham số hóa: không có `WHERE account_state` khi lọc bị bỏ qua, và `WHERE account_state = ?` với `setShort` khi có lọc. Kiểm tra hiệu năng/caching và tránh nối giá trị người dùng trực tiếp vào SQL.
+**Hint:** Use two parameterized SQL templates: omit `WHERE account_state` when unfiltered, and use `WHERE account_state = ?` with `setShort` when filtered. Check performance/caching and never concatenate user values into SQL.
 
-## Tổng kết
+## Summary
 
-Để **đánh giá tương tác giữa kiểu tham số và kế hoạch truy vấn** trong JDBC, hãy bắt đầu từ hợp đồng dữ liệu: cột `BIGINT` dùng kiểu số nguyên phù hợp, `DECIMAL` dùng `BigDecimal`, chuỗi và timestamp tuân theo kiểu SQL cũng như ngữ nghĩa Unicode/múi giờ của DB. Tiếp đó kiểm tra cách driver thực sự bind giá trị, liệu DB phải chuyển kiểu cột hay tham số, và predicate có còn phù hợp với index hay không. **Một kiểu bind đúng chưa đủ bảo đảm một plan luôn nhanh**: selectivity, statistics, generic/cached plan, dữ liệu phân bố lệch và cấu hình driver có thể thay đổi quyết định optimizer. Dùng `EXPLAIN`/actual execution plan, thử giá trị tham số đại diện, xác nhận kết quả tương đương và đo đạc nhiều lượt dưới tải phù hợp. Cuối cùng, giữ `PreparedStatement` tham số hóa, đóng `ResultSet`/statement/connection đúng cách và chỉ áp dụng tối ưu đặc thù DB khi có bằng chứng thực nghiệm.
+To **evaluate interactions between parameter types and query plans** in JDBC, start from the data contract: `BIGINT` columns use matching integer types, `DECIMAL` uses `BigDecimal`, and strings/timestamps respect SQL types along with DB Unicode/timezone semantics. Next, inspect how the driver actually binds values, whether the DB casts the column or the parameter, and whether predicates remain index-friendly. **A correct bind type alone does not guarantee a consistently fast plan**: selectivity, statistics, generic/cached plans, skewed distributions, and driver configuration all shape optimizer choices. Use `EXPLAIN`/actual execution plans, test representative parameter values, verify identical outputs, and measure multiple runs under realistic load. Finally, keep `PreparedStatement` parameterized, close `ResultSet`/statement/connection cleanly, and adopt DB-specific optimizations only when backed by empirical evidence.

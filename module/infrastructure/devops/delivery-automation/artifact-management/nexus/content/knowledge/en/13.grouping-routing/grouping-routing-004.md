@@ -1,38 +1,38 @@
-# Thiết kế group dùng chung mà vẫn kiểm soát nguồn nội bộ trong Sonatype Nexus Repository
+# Designing Shared Groups While Maintaining Internal Source Control in Sonatype Nexus Repository
 
-## 1. Bài toán: một URL thuận tiện không được làm mất kiểm soát nguồn artifact
+## 1. The Challenge: One Convenient URL Must Not Cost You Artifact Source Control
 
-Sonatype Nexus Repository giúp tập trung lưu trữ, phân phối và kiểm soát artifact trong chuỗi build/phát hành. Một tổ chức thường có **hosted repository** lưu gói tự phát hành, **proxy repository** cache gói từ Maven Central hay registry bên ngoài, và **group repository** gom nhiều kho thành một endpoint mà Maven, npm, Docker hoặc các pipeline CI/CD có thể dùng.
+Sonatype Nexus Repository centralizes storage, distribution, and governance of artifacts across the build/release chain. An organization typically runs **hosted repositories** for self-published packages, **proxy repositories** caching packages from Maven Central or external registries, and **group repositories** aggregating multiple repositories into a single endpoint for Maven, npm, Docker, or CI/CD pipelines.
 
-Ví dụ ứng dụng Maven cần đồng thời:
+For example, a Maven application simultaneously needs:
 
-- Thư viện nội bộ: `com.acme.platform:customer-sdk:2.3.0` từ `maven-releases`.
-- Thư viện ngoài: `org.apache.commons:commons-lang3:3.14.0` từ Maven Central qua `maven-central-proxy`.
-- Đôi khi cần snapshot nội bộ: `com.acme.platform:customer-sdk:2.4.0-SNAPSHOT` từ `maven-snapshots`.
+- Internal library: `com.acme.platform:customer-sdk:2.3.0` from `maven-releases`.
+- External library: `org.apache.commons:commons-lang3:3.14.0` from Maven Central via `maven-central-proxy`.
+- Occasionally an internal snapshot: `com.acme.platform:customer-sdk:2.4.0-SNAPSHOT` from `maven-snapshots`.
 
-Một group `maven-public` giúp client đọc qua một URL, nhưng cũng tạo rủi ro: nếu package nội bộ vắng mặt hoặc cùng tọa độ xuất hiện ở nhiều member, client có thể nhận **artifact khác nguồn dự kiến**. Trong trường hợp upstream công khai chứa một package trùng namespace nội bộ, đây có thể trở thành vấn đề **dependency confusion** hoặc tính toàn vẹn chuỗi cung ứng.
+A `maven-public` group lets clients read via a single URL, yet also introduces risk: if an internal package is absent or the same coordinates appear in multiple members, clients may receive an **artifact from an unintended source**. If a public upstream hosts a package matching an internal namespace, this becomes a **dependency confusion** or supply-chain integrity issue.
 
-Mục tiêu của bài trong chương **Group và định tuyến**:
+Objectives of this lesson in the **Grouping and Routing** chapter:
 
-1. Phân biệt group aggregation, thứ tự member và cơ chế kiểm soát nguồn.
-2. Thiết kế **group dùng chung** cho developer/CI nhưng tách luồng release, snapshot và publish.
-3. Bảo vệ namespace artifact nội bộ khi một proxy có thể truy xuất kho công khai.
-4. Hiểu vai trò khác nhau của **routing rule**, **content selector**, **RBAC** và **policy của repository**.
-5. Xác minh group bằng phép thử nội dung và nguồn thực, không chỉ bằng HTTP 200.
-6. Áp dụng tư duy tương tự cho npm và Docker/OCI mà không nhầm các giao thức.
-7. Xây checklist vận hành, giám sát, xử lý sự cố và thay đổi cấu hình an toàn.
+1. Distinguish group aggregation, member order, and source-control mechanisms.
+2. Design **shared groups** for developers/CI while separating release, snapshot, and publish flows.
+3. Protect internal artifact namespaces when a proxy can reach public repositories.
+4. Understand the distinct roles of **routing rules**, **content selectors**, **RBAC**, and **repository policies**.
+5. Verify groups using actual content and source checks, not just HTTP 200.
+6. Apply similar thinking to npm and Docker/OCI without confusing protocols.
+7. Build checklists for operations, monitoring, incident response, and safe config changes.
 
-> **Phạm vi:** Các ví dụ minh họa Sonatype Nexus Repository 3, chủ yếu **Maven 2**. Các URL `nexus.example.org`, `com.acme` và repository là giả định. Tên trường UI, cú pháp/khả năng routing rule, content selector, hành vi resolve và đặc điểm group có thể khác theo phiên bản, edition hoặc format. Cần đối chiếu bản Nexus thực tế và thử trong sandbox trước khi đưa vào production.
+> **Scope:** Examples illustrate Sonatype Nexus Repository 3, primarily **Maven 2**. URLs like `nexus.example.org`, `com.acme`, and repository names are hypothetical. UI field names, routing rule syntax/capabilities, content selectors, resolution behavior, and group features can vary by version, edition, or format. Verify against your live Nexus instance and test in a sandbox before applying to production.
 
-## 2. Hiểu đúng hosted, proxy, group và đường đi của một request
+## 2. Understanding Hosted, Proxy, Group, and Request Flow
 
-### 2.1. Ba loại repository và trách nhiệm riêng
+### 2.1. Three Repository Types and Their Responsibilities
 
-| Kiểu | Nhận artifact từ đâu? | Dùng làm gì? | Ví dụ |
+| Type | Where artifacts come from | What it is used for | Examples |
 | --- | --- | --- | --- |
-| **Hosted** | Pipeline hoặc publisher có quyền ghi vào Nexus | Lưu gói nội bộ, release và snapshot | `maven-releases`, `maven-snapshots` |
-| **Proxy** | Upstream như Maven Central hoặc vendor | Truy xuất theo yêu cầu và cache artifact/metadata | `maven-central-proxy`, `vendor-maven-proxy` |
-| **Group** | Tập hợp các hosted/proxy repository thành viên | Một endpoint đọc cho client | `maven-public`, `maven-development` |
+| **Hosted** | Pipelines or publishers with Nexus write permissions | Stores internal packages, releases, and snapshots | `maven-releases`, `maven-snapshots` |
+| **Proxy** | Upstreams such as Maven Central or vendors | Fetches on demand and caches artifacts/metadata | `maven-central-proxy`, `vendor-maven-proxy` |
+| **Group** | Aggregation of member hosted/proxy repositories | Single read endpoint for clients | `maven-public`, `maven-development` |
 
 ```mermaid
 flowchart LR
@@ -45,83 +45,83 @@ flowchart LR
     A["CI release publisher"] --> H
 ```
 
-Sơ đồ giả định hai member dùng chung blob store; trên thực tế mỗi repository có thể dùng một blob store khác. **Group không phải kho vật lý thứ tư chứa bản sao độc lập của mọi asset** và thông thường không phải đích cho Maven `deploy`. Group cung cấp một endpoint tổng hợp; nội dung được quản lý ở các member.
+The diagram assumes both members share one blob store; in practice each repository can use a different blob store. **A group is not a fourth physical repository holding independent copies of every asset** and is generally not the target for Maven `deploy`. A group provides an aggregated endpoint; content is managed at the members.
 
-### 2.2. Group là lớp điều phối, không phải bằng chứng xuất xứ
+### 2.2. A Group Is a Dispatch Layer, Not Proof of Origin
 
-Một request như:
+A request such as:
 
 ```text
 GET https://nexus.example.org/repository/maven-public/com/acme/platform/customer-sdk/2.3.0/customer-sdk-2.3.0.pom
 ```
 
-cho biết client đã gọi group `maven-public`, **chưa xác nhận** POM được lấy từ hosted nội bộ. Để kết luận về nguồn, phải xét group members, thứ tự lựa chọn, quyền, metadata, proxy cache và bằng chứng server/asset thực.
+shows the client called the `maven-public` group, **not** that the POM came from internal hosted storage. Concluding origin requires examining group members, selection order, permissions, metadata, proxy caches, and actual server/asset evidence.
 
-Một group có thể trả artifact từ hosted, proxy hoặc các member khác theo hành vi resolve của **format và Nexus version**. Với Maven, thứ tự member là yếu tố cần kiểm tra khi nhiều nguồn có cùng path, nhưng không nên mặc định mọi metadata/response đều được chọn đơn giản bằng quy tắc “member đầu tiên luôn thắng” trong mọi tình huống.
+A group can return artifacts from hosted, proxy, or other members according to the resolution behavior of the **format and Nexus version**. In Maven, member order is essential to inspect when multiple sources share a path, yet you should not assume every metadata/response is picked purely by a "first member always wins" rule in every scenario.
 
-## 3. Thứ tự member: cần thiết nhưng không đủ để bảo vệ nội bộ
+## 3. Member Order: Necessary But Insufficient to Protect Internal Sources
 
-### 3.1. Ví dụ thứ tự được cân nhắc
+### 3.1. Considered Ordering Example
 
-Một group đọc dành cho developer:
+A developer read group:
 
 ```text
 maven-development (maven2 group)
-  1. maven-releases       (hosted nội bộ)
-  2. maven-snapshots      (hosted nội bộ)
-  3. vendor-maven-proxy   (proxy được phê duyệt)
-  4. maven-central-proxy  (proxy công khai)
+  1. maven-releases       (internal hosted)
+  2. maven-snapshots      (internal hosted)
+  3. vendor-maven-proxy   (approved proxy)
+  4. maven-central-proxy  (public proxy)
 ```
 
-Lý do thường đặt hosted nội bộ lên trước proxy là **ưu tiên nguồn tổ chức quản lý** khi có cùng path. Tuy nhiên, cấu hình này **chỉ là lớp ưu tiên**, không ngăn proxy tìm kiếm một package trùng tên khi hosted không có asset đó.
+Internal hosted repos are usually placed ahead of proxies to **prioritize organization-managed sources** when paths collide. However, this configuration is **only a priority layer**—it does not stop a proxy from querying a colliding package when hosted lacks that asset.
 
-Ví dụ:
+For example:
 
-1. Pipeline nội bộ dự định phát hành `com.acme.platform:billing-api:1.8.0` nhưng chưa publish.
-2. Một package có cùng tọa độ/path vô tình hoặc có chủ đích xuất hiện ở một upstream mà proxy truy cập.
-3. Maven yêu cầu tọa độ qua group.
-4. Nếu không có quy tắc chặn namespace hoặc kiểm soát nguồn thích hợp, **fallback sang proxy** có thể trả artifact không phải do tổ chức phát hành.
+1. An internal pipeline plans to release `com.acme.platform:billing-api:1.8.0` but has not published it yet.
+2. A package with the same coordinates/path accidentally or maliciously appears on an upstream reachable by a proxy.
+3. Maven requests those coordinates through the group.
+4. Without namespace blocking or proper source controls, **falling back to the proxy** can return an artifact not published by your organization.
 
-Đó là lý do cần thiết kế **fail-closed cho namespace nội bộ**: thiếu artifact trong hosted thì request phải thất bại theo chính sách, **không tự động lấy một bản trùng tọa độ từ nguồn công khai**.
+That is why you need **fail-closed behavior for internal namespaces**: if an artifact is missing in hosted, the request must fail per policy, **never automatically pull a colliding coordinate from a public source**.
 
-### 3.2. Metadata cũng có thể tạo nhầm lẫn
+### 3.2. Metadata Can Also Cause Confusion
 
-Với Maven, client có thể tải:
+With Maven, clients may fetch:
 
-- POM/JAR cụ thể, xác định bằng path.
-- `maven-metadata.xml` ở cấp artifact hoặc snapshot.
-- Parent POM, plugin và dependency bắc cầu.
+- Specific POM/JAR files, identified by path.
+- `maven-metadata.xml` at artifact or snapshot level.
+- Parent POMs, plugins, and transitive dependencies.
 
-Khi nhiều member có dữ liệu liên quan cùng groupId/artifactId, metadata và cách resolve của group có thể ảnh hưởng version Maven chọn. Không chỉ kiểm tra JAR; cần kiểm tra POM, metadata và các asset liên quan. Nếu tổ chức dùng **version ranges** hoặc `LATEST/RELEASE` trong môi trường Maven cũ, rủi ro chọn một version không chủ đích có thể tăng; ưu tiên pin version được phê duyệt.
+When multiple members hold data for the same groupId/artifactId, metadata and group resolution can affect which version Maven selects. Do not inspect only the JAR; inspect POMs, metadata, and related assets. If an organization uses **version ranges** or `LATEST/RELEASE` in legacy Maven setups, the risk of selecting an unintended version increases; prefer pinning approved versions.
 
-### 3.3. Nhóm tiêu chí chọn thứ tự member
+### 3.3. Criteria for Selecting Member Order
 
-| Tiêu chí | Câu hỏi kiểm soát |
+| Criterion | Control question |
 | --- | --- |
-| Nguồn nội bộ | Hosted nào là nguồn chính thức cho groupId do tổ chức sở hữu? |
-| Release/snapshot | Consumer này có được đọc snapshot động không? |
-| Vendor | Có cần ưu tiên vendor repository riêng trước Central không? |
-| Trùng tọa độ | Nếu hai member cùng chứa GAV, có chính sách phát hiện và xử lý không? |
-| Proxy cache | Có cache nội dung cũ khiến kết quả khác upstream không? |
-| Quyền đọc | User/CI có quyền truy cập endpoint group và nội dung được phép không? |
-| Sẵn sàng | Member offline hoặc upstream lỗi có thể ảnh hưởng kết quả ra sao? |
+| Internal source | Which hosted repo is the canonical source for organization-owned groupIds? |
+| Release/snapshot | Is this consumer permitted to read dynamic snapshots? |
+| Vendor | Must a private vendor repository take precedence over Central? |
+| Coordinate collision | If two members contain the same GAV, is there a policy to detect and handle it? |
+| Proxy cache | Could cached stale content differ from upstream? |
+| Read permissions | Do users/CI have permission to access the group endpoint and allowed content? |
+| Availability | How might an offline member or failing upstream affect results? |
 
-**Không dùng thứ tự member như biện pháp bảo mật duy nhất**. Kết hợp routing rule, phân quyền, policy publishing và kiểm tra nguồn.
+**Never use member order as your sole security control.** Combine routing rules, permissions, publishing policies, and source verification.
 
-## 4. Thiết kế group dùng chung theo đối tượng sử dụng
+## 4. Designing Shared Groups by Consumer Audience
 
-Một group cho tất cả mọi người thường dễ khởi đầu nhưng khó bảo đảm chính sách khi dự án đã có release, snapshot, gói vendor hạn chế và môi trường production.
+One group for everyone is easy to start with, yet struggles to enforce policies once projects have releases, snapshots, restricted vendor packages, and production environments.
 
-### 4.1. Tách ít nhất hai nhóm người dùng
+### 4.1. Separate at Least Two Consumer Audiences
 
-| Người dùng/luồng | Group đề xuất | Thành viên minh họa | Quy tắc |
+| User/flow | Proposed group | Illustrative members | Rules |
 | --- | --- | --- | --- |
-| Developer và CI phát triển | `maven-development` | Release hosted, snapshot hosted, vendor proxy, Central proxy | Có snapshot khi được phép, khóa nguồn nội bộ |
-| CI release/production | `maven-approved` | Release hosted + các proxy/source đã phê duyệt | Không nhận snapshot động ngoài quy trình |
-| Dự án được phép dùng SDK vendor | `maven-vendor-approved` | Release hosted + proxy vendor giới hạn + Central nếu cần | Chỉ nhóm có quyền/license thích hợp |
-| Pipeline publisher | **Không dùng group làm đích deploy** | `maven-releases` hoặc `maven-snapshots` hosted | Tài khoản publish riêng, phiên bản/policy rõ |
+| Developers and dev CI | `maven-development` | Release hosted, snapshot hosted, vendor proxy, Central proxy | Includes snapshots when allowed; locks internal sources |
+| Release/production CI | `maven-approved` | Release hosted + approved proxies/sources | No uncontrolled dynamic snapshots |
+| Projects licensed for vendor SDKs | `maven-vendor-approved` | Release hosted + restricted vendor proxy + Central if needed | Restricted to teams with appropriate permissions/licenses |
+| Publisher pipelines | **Never use a group as deploy target** | `maven-releases` or `maven-snapshots` hosted | Dedicated publish accounts, clear version/policy settings |
 
-Ví dụ sơ đồ:
+Example diagram:
 
 ```mermaid
 flowchart TD
@@ -137,34 +137,34 @@ flowchart TD
     PUBLISH -->|Snapshot| HS
 ```
 
-**Tên group và số lượng group chỉ mang tính thiết kế**. Có thể có ít hoặc nhiều group hơn tùy tổ chức. Quan trọng là mỗi endpoint có mục đích, tập member, chính sách quyền và phạm vi nguồn rõ ràng.
+**Group names and counts are design examples.** You may have fewer or more groups depending on your organization. What matters is that each endpoint has a clear purpose, member set, permission policy, and source scope.
 
-### 4.2. Vì sao group production nên tránh snapshot tùy tiện?
+### 4.2. Why Should Production Groups Avoid Arbitrary Snapshots?
 
-Maven dependency `com.acme:payment-sdk:2.4.0-SNAPSHOT` có thể trỏ tới các bản timestamped mới theo metadata. Một deployment cần rollback chính xác thường phải tham chiếu **release bất biến** hoặc artifact đã được kiểm chứng và giữ lại theo chính sách. Nếu production đọc snapshot mới nhất từ group chung, cùng một tọa độ có thể tạo byte khác theo thời điểm build.
+Maven dependency `com.acme:payment-sdk:2.4.0-SNAPSHOT` can resolve to newer timestamped builds via metadata. A deployment needing reliable rollback should reference **immutable releases** or vetted artifacts retained by policy. If production reads the latest snapshot from a shared group, identical coordinates can yield different bytes depending on build timing.
 
-Giữ group release-only cho đường production giúp hạn chế lỗi vô tình; tuy nhiên vẫn cần kiểm soát tag/version, Maven effective settings, dependency lock/checksum và quyền truy cập.
+Keeping a release-only group for production paths limits accidental errors; still, continue controlling tags/versions, Maven effective settings, dependency locks/checksums, and access permissions.
 
-### 4.3. Đặt tên để thấy mục đích
+### 4.3. Name Repositories to Reveal Intent
 
-Nên dùng tên và mô tả nhất quán như:
+Use consistent names and descriptions such as:
 
 ```text
-maven-releases          Hosted - release nội bộ, không redeploy
-maven-snapshots         Hosted - snapshot nội bộ
-maven-central-proxy     Proxy - Maven Central, có routing rule
-vendor-maven-proxy      Proxy - upstream vendor được phê duyệt
-maven-development       Group - dev/CI, có snapshots
-maven-approved          Group - release-only cho luồng đã duyệt
+maven-releases          Hosted - internal releases, no redeploy
+maven-snapshots         Hosted - internal snapshots
+maven-central-proxy     Proxy - Maven Central, with routing rule
+vendor-maven-proxy      Proxy - approved vendor upstream
+maven-development       Group - dev/CI, includes snapshots
+maven-approved          Group - release-only for approved paths
 ```
 
-Tránh đặt tên khó phân biệt như `all`, `main2`, `repo-new` nếu không có tài liệu giải thích. URL repository thường xuất hiện trong Maven `settings.xml` và pipeline; đổi tên có thể làm nhiều client bị 404 hoặc 401.
+Avoid ambiguous names like `all`, `main2`, or `repo-new` without documentation. Repository URLs appear in Maven `settings.xml` and pipelines; renaming them can cause widespread 404 or 401 failures.
 
-## 5. Bảo vệ namespace nội bộ trước proxy công khai
+## 5. Protecting Internal Namespaces from Public Proxies
 
-### 5.1. Xác định namespace tổ chức sở hữu
+### 5.1. Identify Organization-Owned Namespaces
 
-Với Maven, một namespace thường được nhận diện qua `groupId`. Ví dụ tổ chức Acme quản lý:
+In Maven, namespaces are typically identified by `groupId`. Suppose Acme manages:
 
 ```text
 com.acme
@@ -172,7 +172,7 @@ com.acme.platform
 com.acme.security
 ```
 
-Maven path tương ứng:
+Corresponding Maven paths:
 
 ```text
 com/acme/...
@@ -180,86 +180,86 @@ com/acme/platform/...
 com/acme/security/...
 ```
 
-Một thư viện nội bộ `com.acme.platform:customer-sdk:2.3.0` tạo các asset có path bắt đầu từ:
+An internal library `com.acme.platform:customer-sdk:2.3.0` produces asset paths starting with:
 
 ```text
 com/acme/platform/customer-sdk/2.3.0/
 ```
 
-Đừng chỉ dựa vào tiền tố tên ngắn như `com/ac` vì có thể vô tình chặn package ngoài không thuộc tổ chức. Danh sách namespace nên được quản lý như **tài sản của tổ chức**, có người chịu trách nhiệm và được cập nhật khi thêm groupId mới.
+Do not rely on overly short prefixes like `com/ac`, which can accidentally block unrelated external packages. Manage the namespace list as an **organizational asset** with an owner and updates whenever new groupIds are added.
 
-### 5.2. Vai trò của routing rule trên proxy
+### 5.2. Role of Routing Rules on Proxies
 
-Trong các phiên bản Nexus hỗ trợ, **routing rules** cho phép cấu hình hành vi **cho phép/chặn một số path đối với proxy repository**. Đây là công cụ quan trọng khi muốn ngăn một upstream công khai trở thành nguồn thay thế cho namespace nội bộ.
+In supported Nexus versions, **routing rules** allow configuring **allow/block behavior for specific paths on proxy repositories**. This is essential when preventing a public upstream from becoming a fallback source for internal namespaces.
 
-Ví dụ về mục tiêu rule:
+Example rule objective:
 
-> Trên `maven-central-proxy`, không lấy các đường dẫn Maven dưới `com/acme/` từ Maven Central. Các dependency dưới namespace đó chỉ được phục vụ từ hosted nội bộ hoặc nguồn được phê duyệt riêng.
+> On `maven-central-proxy`, never fetch Maven paths under `com/acme/` from Maven Central. Dependencies under that namespace are served strictly from internal hosted repos or separately approved sources.
 
-Một biểu thức minh họa ở mức **ý tưởng regex path**:
+Conceptual **path regex** example:
 
 ```regex
 ^/?com/acme/.*
 ```
 
-Ý nghĩa mong muốn: match path có thể có hoặc không có dấu `/` đầu tiên, tiếp theo là `com/acme/`. **Đây không phải mẫu được bảo đảm hoạt động nguyên văn trên mọi bản Nexus**. Phải xác minh cách UI kiểm tra path, dấu `/` đầu, case, URL encoding, regex syntax và cách engine áp dụng rule với format Maven đang dùng.
+Intended meaning: match paths with an optional leading `/`, followed by `com/acme/`. **This pattern is not guaranteed to work verbatim on every Nexus version.** Verify how the UI evaluates paths, leading `/`, case sensitivity, URL encoding, regex syntax, and how the engine applies rules to your Maven format.
 
-Có những kiểu rule thường thấy như **BLOCK** (chặn path khớp pattern) hoặc **ALLOW** (chỉ cho phép path khớp pattern), nhưng hành vi và tên chọn cần đối chiếu phiên bản sản phẩm. Với nhu cầu trên, sử dụng cơ chế chặn path nội bộ ở **proxy công khai**, rồi thử để bảo đảm path ngoài như `org/apache/commons/...` vẫn hoạt động.
+Typical rule modes include **BLOCK** (block matching paths) or **ALLOW** (allow only matching paths), though exact behavior and naming must be checked against your product version. For the requirement above, block internal paths on the **public proxy**, then test to verify external paths like `org/apache/commons/...` still work.
 
-**Routing rule không phải quy tắc “ưu tiên hosted trong group”.** Nó tác động việc proxy xử lý đường dẫn được cấu hình. Vì vậy, dù group có đổi thứ tự member, proxy công khai vẫn không nên trở thành nơi cung cấp nội dung thuộc namespace nội bộ đã bị chặn.
+**A routing rule is not a "prioritize hosted in group" rule.** It governs how the proxy handles configured paths. Thus, even if group member order changes, the public proxy will not serve content from blocked internal namespaces.
 
-### 5.3. Một vài nguyên tắc đặt rule
+### 5.3. Rule-Authoring Guidelines
 
-| Trường hợp | Hướng xử lý |
+| Situation | Approach |
 | --- | --- |
-| Namespace Maven nội bộ thuộc tổ chức | Chặn path đó ở proxy công khai; đọc từ hosted nội bộ |
-| Nhà cung cấp ngoài có namespace riêng đã phê duyệt | Có thể dùng proxy vendor riêng và quyền/group tương ứng |
-| Maven Central có thư viện công khai phổ biến | Giữ cho phép các path ngoài namespace nội bộ |
-| Cùng namespace được nhiều nhóm nội bộ chia sẻ | Thống nhất hosted nguồn chính thức và quy trình publish |
-| Tổ chức mua SDK vendor dùng groupId trùng namespace nội bộ | Giải quyết bằng thiết kế source-of-truth riêng, không tạo ngoại lệ rộng mơ hồ |
-| Repo proxy nhiều format | Đánh giá path/protocol riêng; không copy regex Maven sang npm/Docker |
+| Organization-owned internal Maven namespace | Block those paths on public proxies; read from internal hosted |
+| External vendor with its own approved namespace | Use a dedicated vendor proxy and corresponding permissions/group |
+| Common public libraries on Maven Central | Keep paths outside internal namespaces allowed |
+| One namespace shared by multiple internal teams | Standardize the authoritative hosted repo and publish process |
+| Vendor SDK purchased using a groupId overlapping internal namespace | Solve with explicit source-of-truth design rather than broad vague exceptions |
+| Proxying multiple formats | Evaluate paths/protocols individually; never copy Maven regex to npm/Docker |
 
-Với các thành viên group khác, chẳng hạn `vendor-maven-proxy`, cũng phải đánh giá khả năng một **nguồn ngoài thứ hai** trả package nội bộ. Chỉ chặn ở Maven Central proxy nhưng để proxy vendor thay thế nội dung cùng namespace có thể vẫn phá mục tiêu kiểm soát.
+For other group members such as `vendor-maven-proxy`, also assess whether a **second external source** could serve internal packages. Blocking only on Maven Central proxy while letting a vendor proxy substitute the same namespace can still defeat your control.
 
-### 5.4. Tránh rule quá rộng hoặc quá hẹp
+### 5.4. Avoid Overly Broad or Overly Narrow Rules
 
-Một regex quá rộng có thể làm hỏng dependency hợp pháp; một regex quá hẹp có thể bỏ sót:
+An overly broad regex can break valid dependencies; an overly narrow regex can miss:
 
-- Metadata cấp group/artifact như `com/acme/maven-metadata.xml`.
-- Parent POM và Maven plugin nội bộ trong namespace tương tự.
-- Path snapshot, classifier hoặc phần mở rộng POM/JAR khác.
-- Biến thể path do repository format hoặc URL encoding.
+- Group/artifact-level metadata like `com/acme/maven-metadata.xml`.
+- Parent POMs and internal Maven plugins under similar namespaces.
+- Snapshot paths, classifiers, or other POM/JAR extensions.
+- Path variations caused by repository format or URL encoding.
 
-Cần có **bộ path thử dương tính và âm tính** trước khi đưa rule vào production. Nếu version Nexus cung cấp nút kiểm tra rule/pattern trong UI, hãy dùng chức năng đó với đường dẫn tương ứng. Không sửa trực tiếp cấu hình database hoặc blob store để ép routing rule.
+Prepare **positive and negative test path sets** before promoting rules to production. If your Nexus version provides a rule/pattern test button in the UI, test the paths there. Never modify the database or blob store directly to force routing rules.
 
-## 6. Routing rules, content selectors và RBAC không thay thế cho nhau
+## 6. Routing Rules, Content Selectors, and RBAC Do Not Replace Each Other
 
-Ba cơ chế thường bị nhầm lẫn:
+Three frequently confused mechanisms:
 
-| Cơ chế | Kiểm soát điều gì? | Dùng trong bài toán này ra sao? |
+| Mechanism | What does it control? | How is it used in this problem? |
 | --- | --- | --- |
-| **Routing rule** | Path mà một **proxy** được phép hoặc không được phép truy xuất/phục vụ theo cơ chế hỗ trợ | Không cho proxy Central trở thành nguồn gói nội bộ `com/acme/...` |
-| **Content selector** | Phạm vi nội dung/path để tạo **privilege truy cập** theo cơ chế Nexus hỗ trợ | Cho nhóm A đọc một vùng repository, hạn chế nhóm B đọc package nhạy cảm |
-| **RBAC (role/privilege)** | User/service account có thể read/browse/add/edit/delete/admin ở đối tượng/phạm vi nào | Developer read; CI publish đúng hosted; admin thay cấu hình theo duyệt |
+| **Routing rule** | Paths a **proxy** is permitted or forbidden to fetch/serve per supported mechanics | Stops Central proxy from supplying internal `com/acme/...` packages |
+| **Content selector** | Content/path scope used to build **access privileges** per supported Nexus mechanics | Lets Team A read one area of a repo while restricting Team B from sensitive packages |
+| **RBAC (role/privilege)** | Which objects/scopes a user/service account can read/browse/add/edit/delete/admin | Developers read; CI publishes to right hosted repo; admins change config under approval |
 
-Một **content selector cấp quyền read** không nhất thiết ngăn Nexus proxy lấy nhầm gói từ upstream nếu các role khác còn quyền rộng hoặc rule không áp dụng đúng. Ngược lại, routing rule chặn path ở proxy **không thay user authentication hay quyền publish** trên hosted.
+A **content selector granting read** does not necessarily stop a Nexus proxy from fetching the wrong package upstream if other roles hold broad access or rules are misapplied. Conversely, a routing rule blocking proxy paths **does not replace user authentication or publish permissions** on hosted repos.
 
-Ví dụ cấu hình an toàn cần đồng thời:
+A secure setup requires all of these together:
 
-1. Hosted `maven-releases` chỉ cho release CI được phép publish; release không redeploy theo policy.
-2. Developer/CI build có read trên group cần thiết và không có quyền sửa/xóa repository.
-3. Proxy công khai có routing rule chặn namespace nội bộ.
-4. Proxy vendor đặc biệt có rule/phạm vi riêng, không tự mặc định được tin cậy như hosted.
-5. Thay đổi group membership/routing rule được phân quyền admin và audit.
-6. Consumer release chỉ dùng những source được tổ chức phê duyệt.
+1. Hosted `maven-releases` allows only release CI to publish; releases disable redeploy by policy.
+2. Developers/build CI have read access on necessary groups without edit/delete rights on repositories.
+3. Public proxies have routing rules blocking internal namespaces.
+4. Special vendor proxies have dedicated rules/scopes and are not implicitly trusted like hosted repos.
+5. Changes to group membership/routing rules are admin-restricted and audited.
+6. Release consumers use only organization-approved sources.
 
-**Quyền hiệu lực được cộng dồn từ các role**. Một role hạn chế theo selector không thu hồi quyền rộng mà user đã nhận từ role khác. Cần kiểm tra **effective permissions**, anonymous access và group endpoint thực mà client dùng.
+**Effective permissions accumulate across roles.** A selector-restricted role does not revoke broad permissions a user receives from another role. Inspect **effective permissions**, anonymous access, and actual group endpoints used by clients.
 
-## 7. Thực hành: tạo Maven group có kiểm soát nguồn
+## 7. Practice: Creating a Source-Controlled Maven Group
 
-### 7.1. Chuẩn bị
+### 7.1. Prerequisites
 
-Giả định đã có:
+Assume you already have:
 
 ```text
 Nexus base URL:          https://nexus.example.org
@@ -270,48 +270,48 @@ Controlled group:        maven-development
 Internal namespace:      com.acme.*
 ```
 
-Các thao tác cấu hình phải do account quản trị được ủy quyền thực hiện. Nếu các repository đã tồn tại, cần đọc lại membership và rule trước khi thay đổi; không tạo bản sao repository với tên mới vì có thể làm phân tán nguồn.
+Configuration tasks must be performed by an authorized admin account. If repositories already exist, inspect existing membership and rules before modifying; do not create duplicate repositories under new names that fragment sources.
 
-### 7.2. Bước 1: xác nhận hosted là nguồn nội bộ
+### 7.2. Step 1: Confirm Hosted as the Internal Source
 
-Trong UI Nexus, kiểm tra **maven2 (hosted)**:
+In the Nexus UI, check **maven2 (hosted)**:
 
-- `maven-releases` có **Version policy Release** và **Deployment policy Disable redeploy** theo quy trình phát hành.
-- `maven-snapshots` có **Version policy Snapshot** và policy cập nhật phù hợp để Maven deploy snapshot timestamped/metadata.
-- Cả hai dùng blob store đã được phê duyệt, online và có backup/retention phù hợp.
-- Quyền publish chỉ cấp cho CI/service account cần thiết, không dùng account admin trong Maven settings.
+- `maven-releases` has **Version policy Release** and **Deployment policy Disable redeploy** per release process.
+- `maven-snapshots` has **Version policy Snapshot** and an update policy suited for Maven timestamped snapshot/metadata deploys.
+- Both use approved blob stores, are online, and have appropriate backup/retention.
+- Publish permissions are granted only to required CI/service accounts—never admin accounts in Maven settings.
 
-Quy tắc nội bộ phải được bảo vệ cả khi người tiêu dùng không qua group (ví dụ gọi trực tiếp hosted URL).
+Internal rules must hold even when consumers bypass the group (e.g., calling the hosted URL directly).
 
-### 7.3. Bước 2: áp dụng routing rule cho proxy bên ngoài
+### 7.3. Step 2: Apply a Routing Rule to External Proxies
 
-Ở khu vực quản trị **Routing Rules** của Nexus (tên menu tùy phiên bản):
+In the **Routing Rules** administration area of Nexus (menu name varies by version):
 
-1. Tạo rule có tên mô tả mục tiêu, ví dụ `block-acme-namespace-from-public-upstream`.
-2. Chọn hành vi **chặn** path nội bộ bằng pattern tương ứng đã được kiểm thử trong UI.
-3. Gán rule cho **maven-central-proxy**, là proxy truy cập upstream công khai.
-4. Xác định proxy vendor khác có cần rule cùng mục tiêu hoặc rule chuyên biệt không.
-5. Ghi lại mục đích, owner, version rule và bằng chứng các path thử.
+1. Create a descriptive rule, e.g., `block-acme-namespace-from-public-upstream`.
+2. Choose **block** behavior for internal paths using a pattern tested in the UI.
+3. Assign the rule to **maven-central-proxy**, which accesses the public upstream.
+4. Determine whether other vendor proxies need the same or specialized rules.
+5. Document purpose, owner, rule version, and test-path evidence.
 
-**Không gắn rule nhầm vào hosted nội bộ** để “bảo vệ” namespace, bởi điều đó có thể làm client không đọc được chính artifact hợp pháp. Routing rules thường được sử dụng trên proxy; kiểm tra khả năng cụ thể của phiên bản trước khi thao tác.
+**Never attach the rule by mistake to internal hosted** to "protect" the namespace—that can prevent clients from reading valid internal artifacts. Routing rules generally apply to proxies; verify exact capabilities for your version first.
 
-Để tránh gián đoạn, nên thử rule trên **proxy/group sandbox**, sau đó triển khai production theo kế hoạch thay đổi và xác nhận health của client.
+To avoid disruption, test rules on a **sandbox proxy/group**, then deploy to production under change control and verify client health.
 
-### 7.4. Bước 3: tạo group và chọn member
+### 7.4. Step 3: Create the Group and Select Members
 
-Từ **Administration → Repository → Repositories**, chọn **Create repository → maven2 (group)** hoặc chỉnh group hiện có. Ví dụ:
+Under **Administration → Repository → Repositories**, choose **Create repository → maven2 (group)** or edit an existing group. Example:
 
 ```text
 Name: maven-development
-Members (theo thiết kế):
+Members (by design):
   1. maven-releases
   2. maven-snapshots
   3. maven-central-proxy
 ```
 
-Trước khi lưu, kiểm tra repository format tương thích; group Maven không dùng để gom trực tiếp npm/Docker repository. Kiểm tra thứ tự member và nguồn của các namespace có nguy cơ trùng. Thực hiện test sau lưu; **thứ tự chỉ là một phần của kiểm soát**, không thay thế routing rule.
+Before saving, verify repository format compatibility; Maven groups cannot directly include npm/Docker repositories. Check member order and sources of potentially colliding namespaces. Test after saving; **ordering is only one part of control**, not a replacement for routing rules.
 
-Một group riêng cho production:
+A separate production group:
 
 ```text
 Name: maven-approved
@@ -320,11 +320,11 @@ Members:
   2. maven-central-proxy
 ```
 
-Không phải mọi group cần có proxy vendor hay snapshot; chỉ thêm khi người dùng của group có nhu cầu và quyền sử dụng hợp lệ.
+Not every group needs vendor proxies or snapshots; include them only when consumers of that group have a valid need and permission.
 
-### 7.5. Bước 4: cấu hình Maven client qua group
+### 7.5. Step 4: Configure the Maven Client via the Group
 
-Ví dụ `settings.xml` của developer/CI build:
+Example developer/CI build `settings.xml`:
 
 ```xml
 <settings xmlns="http://maven.apache.org/SETTINGS/1.2.0">
@@ -338,29 +338,29 @@ Ví dụ `settings.xml` của developer/CI build:
 </settings>
 ```
 
-Nếu Nexus yêu cầu authentication, Maven `<servers>` phải chứa credential gắn với **mirror ID** `nexus-development` (không phải ID `central` nếu mirror đã được chọn). Cấp credential qua secret manager/CI, không commit password.
+If Nexus requires authentication, Maven `<servers>` must contain credentials matching the **mirror ID** `nexus-development` (not `central` when the mirror is active). Supply credentials via a secret manager/CI; never commit passwords.
 
-Có thể có settings khác cho release consumer chỉ trỏ `maven-approved`. Với `mirrorOf=*`, mọi Maven repository phù hợp đều được định hướng qua group. Nếu group thiếu upstream vendor/private, build sẽ lỗi khi lấy package đó; giải pháp là **thiết kế group/nguồn được phê duyệt đúng**, không mở một ngoại lệ direct Internet ngầm để bỏ qua kiểm soát.
+Separate settings for release consumers can point only to `maven-approved`. With `mirrorOf=*`, all matching Maven repositories route through the group. If the group lacks a vendor/private upstream, builds needing that package will fail; the solution is to **design approved groups/sources properly**, not open a hidden direct-Internet exception bypassing controls.
 
-**Publish không đi qua mirror.** Maven `<distributionManagement>` cần trỏ tới hosted `maven-releases`/`maven-snapshots` với tài khoản deploy riêng.
+**Publishing does not go through the mirror.** Maven `<distributionManagement>` must point to hosted `maven-releases`/`maven-snapshots` using a dedicated deploy account.
 
-### 7.6. Bước 5: thiết kế phép thử trước khi production
+### 7.6. Step 5: Design Pre-Production Tests
 
-Ba phép thử cốt lõi:
+Three core test cases:
 
-| Ca thử | Setup sandbox | Kết quả kỳ vọng |
+| Test case | Sandbox setup | Expected result |
 | --- | --- | --- |
-| **A. Internal-present** | Hosted chứa `com.acme:demo-lib:1.0.0` với checksum chuẩn; upstream thử có thể chứa GAV trùng | Group trả **checksum của hosted nội bộ** |
-| **B. Internal-missing, upstream-collision** | Hosted không có một GAV nội bộ thử; upstream sandbox kiểm soát có file cùng path | Group **không trả file từ upstream**; kiểm tra routing rule đã chặn |
-| **C. Public-external-allowed** | Proxy được truy cập package public ngoài namespace nội bộ | Group vẫn trả artifact ngoài đúng từ upstream được phép |
+| **A. Internal-present** | Hosted contains `com.acme:demo-lib:1.0.0` with canonical checksum; test upstream may contain a colliding GAV | Group returns the **internal hosted checksum** |
+| **B. Internal-missing, upstream-collision** | Hosted lacks a test internal GAV; controlled sandbox upstream contains a file at the same path | Group **does not return the file from upstream**; verify routing rule blocked it |
+| **C. Public-external-allowed** | Proxy can access public packages outside the internal namespace | Group still returns external artifacts properly from the allowed upstream |
 
-**Ca B quan trọng hơn việc chỉ nhìn thấy thứ tự member.** Nếu internal missing và upstream cũng không có package, HTTP 404 không chứng minh rule chống fallback hoạt động. Muốn kiểm chứng đầy đủ, cần **upstream thử nghiệm do tổ chức kiểm soát chứa đúng path trùng**, hoặc kiểm chứng rule match + request routing/log có thẩm quyền trong môi trường được phép. Không tự đưa package giả lên Maven Central hoặc nguồn công khai.
+**Case B matters more than simply eyeballing member order.** If internal is missing and upstream also lacks the package, HTTP 404 does not prove the anti-fallback rule works. Full verification requires a **controlled test upstream containing the exact colliding path**, or authoritative verification of rule matches + request routing/logs in an authorized environment. Never publish fake packages to Maven Central or public registries.
 
-## 8. Kiểm tra nguồn artifact bằng checksum và log
+## 8. Verifying Artifact Origins with Checksums and Logs
 
-### 8.1. Gọi trực tiếp endpoint group
+### 8.1. Calling the Group Endpoint Directly
 
-Giả sử có một POM thử nghiệm trong hosted sandbox:
+Suppose a test POM exists in sandbox hosted:
 
 ```bash
 curl --fail --show-error --location \
@@ -369,19 +369,19 @@ curl --fail --show-error --location \
   'https://nexus.example.org/repository/maven-development/com/acme/demo-lib/1.0.0/demo-lib-1.0.0.pom'
 ```
 
-Kiểm tra SHA-256 của nội dung vừa tải:
+Verify the SHA-256 of the downloaded content:
 
 ```bash
 sha256sum demo-lib-1.0.0.pom
 ```
 
-So sánh với **checksum đã ghi từ artifact hosted nội bộ được phê duyệt**, không so sánh mù với checksum của package có tên tương tự ở upstream. Trên môi trường không có `sha256sum`, dùng công cụ hash tương ứng.
+Compare against the **recorded checksum from the approved internal hosted artifact**, never blindly against a similarly named upstream package. On environments lacking `sha256sum`, use the equivalent hash utility.
 
-Nếu Nexus yêu cầu Basic Auth và công cụ hỗ trợ, có thể dùng `curl --user USERNAME` rồi nhập mật khẩu tương tác. Không ghi mật khẩu vào URL/history/log. Dùng TLS với CA đáng tin; không bỏ qua xác thực certificate.
+If Nexus requires Basic Auth and the tool supports it, use `curl --user USERNAME` and enter the password interactively. Never log passwords in URLs/history/logs. Use TLS with a trusted CA; do not skip certificate validation.
 
-Một HTTP 200 và checksum phù hợp là bằng chứng mạnh hơn chỉ “download được”, nhưng muốn chứng minh **routing rule chống fallback**, vẫn cần ca internal-missing có upstream thử chứa path trùng như phần trước.
+An HTTP 200 and matching checksum provide stronger proof than merely "it downloaded," yet proving **routing rules prevent fallback** still requires the internal-missing case with a controlled colliding upstream as shown earlier.
 
-### 8.2. Kiểm tra Maven end-to-end với local cache cô lập
+### 8.2. End-to-End Maven Check with an Isolated Local Cache
 
 ```bash
 mvn -B -ntp -s ./settings.xml \
@@ -391,37 +391,37 @@ mvn -B -ntp -s ./settings.xml \
   -Dtransitive=false
 ```
 
-Cần thay tọa độ bằng artifact sandbox có thật. Maven có thể tải chính Maven Dependency Plugin và các dependency của nó; chọn plugin version được tổ chức cho phép. Local repo thử nghiệm tránh bị ảnh hưởng từ cache developer.
+Replace coordinates with a real sandbox artifact. Maven may also download the Maven Dependency Plugin and its dependencies; pick a plugin version permitted by your organization. An isolated test local repo avoids interference from developer caches.
 
-Đối chiếu:
+Cross-check:
 
-- Log Maven dùng endpoint `maven-development` chứ không gọi trực tiếp Central.
-- Nexus group trả metadata/POM/JAR đúng; client có quyền read.
-- Checksum artifact tải được đúng với hồ sơ phát hành nội bộ.
-- Nếu direct proxy request tới namespace nội bộ bị chặn, đó là hành vi phù hợp theo rule; không tắt rule để làm cho một ca test chưa chuẩn “xanh”.
-- Nếu offline/local cache đủ, Maven có thể không gửi request mới. Lệnh thử không chứng minh routing nếu chưa có request thực.
+- Maven logs show `maven-development`, not direct calls to Central.
+- The Nexus group returns metadata/POM/JAR properly; the client has read permission.
+- The downloaded artifact checksum matches the internal release record.
+- If a direct proxy request for an internal namespace is blocked, that is expected rule behavior; never disable rules just to make an improperly designed test pass.
+- If offline/local cache satisfies it, Maven may send no new requests. Test commands do not prove routing unless real requests occur.
 
-### 8.3. Ghi bằng chứng theo chiều truy xuất
+### 8.3. Recording Evidence Across Lookup Layers
 
-| Bằng chứng | Chứng minh điều gì? | Giới hạn |
+| Evidence | What does it prove? | Limitations |
 | --- | --- | --- |
-| Maven log URL group | Client đã gọi endpoint mong muốn | Không xác nhận member đã trả asset |
-| Nexus group membership | Các nguồn được cấu hình làm member | Không bảo đảm source thực trong mọi request |
-| Routing rule + pattern test | Các path nội bộ dự định bị proxy chặn | Cần thử end-to-end và kiểm tra phiên bản |
-| Hosted asset checksum | Byte chuẩn do tổ chức phát hành | Phải chắc cùng version/asset và hồ sơ đáng tin |
-| Proxy/server log | Có thể cho thấy member/upstream và request | Mức chi tiết tùy cấu hình/edition, phải bảo vệ secret |
-| Upstream sandbox collision | Kiểm chứng rủi ro fallback đã bị chặn | Chỉ thực hiện trong môi trường do tổ chức kiểm soát |
-| CI provenance/SBOM | Liên hệ artifact với commit, build và dependency | Không tự thay thế việc kiểm chứng quyền/nguồn |
+| Maven log showing group URL | Client called the intended endpoint | Does not confirm which member served the asset |
+| Nexus group membership | Sources configured as members | Does not guarantee actual source for every request |
+| Routing rule + pattern test | Internal paths intended to be blocked on proxy | Requires end-to-end testing and version verification |
+| Hosted asset checksum | Canonical bytes published by organization | Must verify exact version/asset and trusted records |
+| Proxy/server logs | Can show member/upstream and requests | Detail varies by config/edition; protect secrets |
+| Upstream sandbox collision | Verifies fallback risk is blocked | Execute only in organization-controlled environments |
+| CI provenance/SBOM | Links artifact to commit, build, and dependencies | Does not replace permission/source verification |
 
-Nếu không quan sát được member bằng công cụ hỗ trợ, nói rõ **giới hạn bằng chứng** và bổ sung ca thử có thể khẳng định nguồn. Không suy đoán chỉ từ tên group.
+If member identity cannot be observed with available tools, explicitly state the **evidence limitation** and add tests capable of proving origin. Never guess solely from the group name.
 
-## 9. Maven metadata, snapshot và sự cố trùng tọa độ
+## 9. Maven Metadata, Snapshots, and Coordinate Collision Incidents
 
-### 9.1. Metadata và version có thể ảnh hưởng kết quả resolve
+### 9.1. Metadata and Versions Can Affect Resolution
 
-Maven có thể request `maven-metadata.xml` để xem phiên bản hoặc xác định timestamped snapshot. Khi group chứa nhiều member, metadata và trạng thái cache có thể khiến một client nhìn thấy phiên bản khác với kỳ vọng nếu sources chồng lấn.
+Maven can request `maven-metadata.xml` to list versions or resolve timestamped snapshots. When a group holds multiple members, metadata and cache states can cause clients to see unexpected versions if sources overlap.
 
-Ví dụ:
+Example:
 
 ```text
 Hosted internal:
@@ -432,260 +432,259 @@ External proxy:
   com/acme/demo-lib/2.0.0/demo-lib-2.0.0.jar
 ```
 
-Nếu `com/acme/...` là namespace chỉ thuộc nội bộ, không nên cho Maven nhận version 2.0.0 từ external, kể cả khi group member hosted được đặt trước proxy. Cần chặn external path bằng routing rule thích hợp và kiểm soát phát hành nội bộ.
+If `com/acme/...` is strictly an internal namespace, Maven must never receive version 2.0.0 from external, even when hosted sits ahead of proxy in group members. External paths must be blocked with appropriate routing rules alongside internal release governance.
 
-### 9.2. Snapshot cần group riêng cho môi trường chấp nhận thay đổi
+### 9.2. Snapshots Require a Separate Group for Mutable Environments
 
-`1.2.0-SNAPSHOT` có thể trỏ nhiều timestamped builds theo `maven-metadata.xml`. Đối với CI phát triển, điều đó có thể hợp lý; đối với production, phụ thuộc vào alias snapshot động dễ gây khó tái lập.
+`1.2.0-SNAPSHOT` can point to multiple timestamped builds via `maven-metadata.xml`. For dev CI, that can be appropriate; for production, relying on dynamic snapshot aliases undermines reproducibility.
 
-Hướng vận hành:
+Operational guidance:
 
-- Hosted snapshots chỉ nhận CI có quyền publish snapshot.
-- Group developer có snapshot nếu cần.
-- Group production/release không dùng snapshot tùy ý.
-- Maven client kiểm tra effective settings/profile và snapshot updatePolicy; `mvn -U` chỉ tác động cơ chế cập nhật của Maven, không xóa negative cache của Nexus proxy.
-- Với upstream snapshot proxy, còn cần kiểm soát **Maximum metadata age**, negative cache và trạng thái publish phía nguồn.
+- Hosted snapshots accept publishes only from CI with snapshot publish rights.
+- Developer groups include snapshots if needed.
+- Production/release groups do not use arbitrary snapshots.
+- Inspect Maven effective settings/profiles and snapshot `updatePolicy`; `mvn -U` affects Maven's update behavior, not Nexus proxy negative caches.
+- For upstream snapshot proxies, also govern **Maximum metadata age**, negative caches, and upstream publish status.
 
-### 9.3. Không dùng invalidate cache làm biện pháp chống dependency confusion
+### 9.3. Never Use Invalidate Cache as an Anti-Dependency-Confusion Measure
 
-Invalidate cache có thể khiến Nexus proxy kiểm tra lại upstream, nhưng **không quyết định upstream đó có được tin cậy cho namespace nội bộ hay không**. Nếu thiếu routing rule và chính sách group, refresh cache có thể làm một package trùng namespace công khai hiện ra nhanh hơn.
+Invalidating caches makes Nexus proxies re-check upstreams, yet **does not determine whether an upstream is trusted for internal namespaces**. Without routing rules and group policies, refreshing caches can surface a colliding public package even faster.
 
-Bảo vệ nguồn cần thiết kế **trước** khi tối ưu freshness, không phải xử lý qua TTL khi sự cố đã xảy ra.
+Source protection must be designed **before** optimizing freshness, not patched via TTL adjustments after an incident.
 
-## 10. Phân quyền khi dùng group chung
+## 10. Permissions When Using Shared Groups
 
-### 10.1. Tách ba loại tài khoản
+### 10.1. Separate Three Account Categories
 
-| Đối tượng | Endpoint | Quyền điển hình |
+| Role/actor | Endpoint | Typical permissions |
 | --- | --- | --- |
-| Developer/CI build | `maven-development` hoặc `maven-approved` | Read (browse nếu cần UI), không add/edit/delete |
-| Release publisher | `maven-releases` hosted | Quyền publish cần thiết, không phải admin |
-| Snapshot publisher | `maven-snapshots` hosted | Quyền publish snapshot cần thiết |
-| Người quản trị Nexus | UI/config của repository, group và routing rule | Quyền quản trị theo phân công/duyệt |
-| Client production | Group release-only | Read và quyền hạn chế phù hợp |
+| Developer/CI build | `maven-development` or `maven-approved` | Read (browse if UI needed), no add/edit/delete |
+| Release publisher | `maven-releases` hosted | Required publish permissions, not admin |
+| Snapshot publisher | `maven-snapshots` hosted | Required snapshot publish permissions |
+| Nexus administrator | UI/config for repositories, groups, and routing rules | Admin permissions per assignment/approval |
+| Production consumer | Release-only group | Read and appropriately restricted permissions |
 
-Các privilege trong Nexus có thể phân theo repository, format và action. Không gán `nx-all` hoặc tài khoản `admin` cho mọi CI runner. Với content selectors, cần kiểm tra selector đúng path/format và cả **role hiệu lực**; selector không thu hồi quyền từ role rộng khác.
+Nexus privileges can be scoped by repository, format, and action. Never assign `nx-all` or `admin` to every CI runner. With content selectors, verify exact path/format matching and **effective roles**; selectors do not revoke permissions granted by broader roles.
 
-### 10.2. Anonymous access và quyền trên group
+### 10.2. Anonymous Access and Group Permissions
 
-Nếu group được cấu hình cho anonymous read, một người không có tài khoản cũng có thể tải package thông qua quyền anonymous, tùy policy. Khi kiểm chứng quyền của user demo, cần so sánh request có và không có authentication. HTTP 200 không chứng minh role được gán đã quyết định truy cập nếu anonymous cũng được phép.
+If a group allows anonymous read, unauthenticated users may also download packages via anonymous permissions, per policy. When testing user demo permissions, compare authenticated vs. unauthenticated requests. HTTP 200 does not prove an assigned role granted access if anonymous is also permitted.
 
-Đặc biệt với vendor package có giấy phép, không nên thêm proxy vendor vào group anonymous rộng nếu điều khoản cấp quyền không cho phép. Có thể tạo group riêng có auth và content selector theo đúng cách phiên bản Nexus hỗ trợ.
+Especially for licensed vendor packages, do not add vendor proxies to broad anonymous groups if license terms forbid it. Create dedicated authenticated groups and content selectors as supported by your Nexus version.
 
-### 10.3. Phân quyền không giải quyết được xung đột nguồn
+### 10.3. Permissions Alone Do Not Solve Source Conflicts
 
-Một user được cấp read trên group chưa đủ để bảo đảm artifact đến từ hosted. Khi group đã cho phép tìm package ở upstream sai, user có thể tải package đó theo quyền được cấp. Vì vậy phải kết hợp **RBAC + routing rule + thiết kế group + kiểm chứng checksum/source**.
+Granting a user read access on a group does not ensure artifacts come from hosted. Once a group allows searching an unintended upstream, users can download that package under their granted read access. Therefore, combine **RBAC + routing rules + group design + checksum/source verification**.
 
-## 11. Cân nhắc áp dụng cho npm group
+## 11. Applying Considerations to npm Groups
 
-npm cũng có mô hình **hosted, proxy và group** trong các phiên bản Nexus hỗ trợ. Consumer có thể cấu hình npm registry:
+npm also supports **hosted, proxy, and group** models in supported Nexus versions. Consumers configure the npm registry via:
 
 ```bash
 npm config set registry https://nexus.example.org/repository/npm-public/
 ```
 
-Nếu registry yêu cầu auth, cần dùng cơ chế token/credential của npm phù hợp, không chèn password vào URL hoặc commit `.npmrc` chứa secret.
+If the registry requires auth, use npm's token/credential mechanisms appropriately; never embed passwords in URLs or commit `.npmrc` files containing secrets.
 
-### 11.1. Nguồn nội bộ và namespace npm
+### 11.1. Internal Sources and npm Namespaces
 
-Một package nội bộ có thể dùng npm scope:
+Internal packages can use an npm scope:
 
 ```text
 @acme/design-system
 @acme/platform-cli
 ```
 
-Scope giúp nhận diện namespace quản lý, nhưng vẫn phải kiểm tra repository upstream và quy tắc tổ chức. Nếu npm group tổng hợp `npm-hosted` và `npmjs-proxy`, việc package trùng tên xuất hiện ở cả hai có thể gây khó xác định nguồn khi hosted thiếu/metadata thay đổi.
+Scopes identify managed namespaces, yet you must still inspect upstream repositories and organizational policies. If an npm group aggregates `npm-hosted` and `npmjs-proxy`, name collisions in both can obscure origins when hosted lacks a version or metadata changes.
 
-Một số biện pháp:
+Measures:
 
-- Dùng scope nội bộ thuộc quyền quản lý của tổ chức.
-- Đảm bảo CI publish vào **npm hosted**, không publish vào group.
-- Đánh giá **routing rule hoặc cơ chế kiểm soát namespace tương thích npm** để tránh upstream công khai cung cấp package nội bộ khi hosted thiếu.
-- Kiểm tra npm registry URL, auth, cache, `package-lock.json` và scope mapping của `.npmrc`.
-- So sánh package version, integrity/hash và nguồn đã được phê duyệt.
+- Use organization-managed internal scopes.
+- Ensure CI publishes to **npm hosted**, not into a group.
+- Evaluate **routing rules or npm-compatible namespace controls** to stop public upstreams from serving internal packages when hosted lacks them.
+- Verify npm registry URL, auth, caches, `package-lock.json`, and scope mappings in `.npmrc`.
+- Compare package versions, integrity/hashes, and approved sources.
 
-**Không copy nguyên regex Maven `com/acme/.*` sang npm**: giao thức npm có đường dẫn scope/package, URL encoding và metadata đặc thù. Cần quan sát request thực và kiểm thử pattern đúng format trên bản Nexus đang dùng.
+**Never copy Maven regex `com/acme/.*` verbatim to npm**: the npm protocol uses scoped paths, URL encoding, and distinct metadata. Observe actual requests and test format-specific patterns on your running Nexus version.
 
-### 11.2. npm dist-tag là nhãn động
+### 11.2. npm Dist-Tags Are Dynamic Labels
 
-Package version `@acme/design-system@2.1.0` khác với nhãn `latest` hoặc `next`. Dist-tag có thể đổi đích qua thời gian. Một group dùng chung không tự biến nhãn động thành release bất biến. Nếu CI/production yêu cầu tái lập, nên ghi exact version và integrity/lockfile theo chính sách.
+Package version `@acme/design-system@2.1.0` differs from labels like `latest` or `next`. Dist-tags can shift targets over time. A shared group does not turn a dynamic tag into an immutable release. When CI/production requires reproducibility, pin exact versions and integrity/lockfiles per policy.
 
-## 12. Cân nhắc áp dụng cho Docker/OCI group
+## 12. Applying Considerations to Docker/OCI Groups
 
-Docker registry cũng có hosted, proxy và group theo khả năng của phiên bản Nexus. Client thường gọi **registry endpoint** với hostname/port hoặc reverse proxy phù hợp, không nhất thiết dùng URL Maven style.
+Docker registries also support hosted, proxy, and group repositories depending on Nexus version capabilities. Clients typically connect to a **registry endpoint** with an appropriate hostname/port or reverse proxy rather than Maven-style URLs.
 
-Ví dụ minh họa (chỉ áp dụng khi DNS, TLS, connector và registry path đã được cấu hình):
+Illustrative example (valid only once DNS, TLS, connector, and registry paths are configured):
 
 ```bash
 docker login registry.example.org
 docker pull registry.example.org/acme/base-runtime:1.4.0
 ```
 
-Nếu Nexus Docker group gom hosted nội bộ và proxy bên ngoài, cần kiểm soát namespace/repository name để tránh lấy nhầm image, đồng thời cấu hình Docker Bearer Token Realm/registry auth và reverse proxy theo bản Nexus thực tế.
+If a Nexus Docker group combines internal hosted and external proxies, govern namespaces/repository names to avoid pulling unintended images, and configure Docker Bearer Token Realm/registry auth and reverse proxies for your live Nexus version.
 
-### 12.1. Tag và digest không giống Maven GAV
+### 12.1. Tags and Digests Are Not Like Maven GAVs
 
-- Maven release thường định danh bằng `groupId:artifactId:version` cùng tập POM/JAR.
-- Docker tag `base-runtime:stable` có thể thay đổi manifest mà nó trỏ tới.
-- Một Docker image manifest digest như `sha256:...` giúp nhận diện nội dung manifest cụ thể.
+- Maven releases are typically identified by `groupId:artifactId:version` alongside POM/JAR files.
+- Docker tag `base-runtime:stable` can change which manifest it points to.
+- A Docker image manifest digest such as `sha256:...` identifies specific manifest content.
 
-Một group có nhiều nguồn cùng namespace/image name có thể trả kết quả không mong muốn nếu không có chính sách nguồn rõ. Để sản xuất tái lập, ưu tiên pin digest đã duyệt và đối chiếu provenance; **thứ tự group member không phải cơ chế xác minh chữ ký hay digest**.
+A group with multiple sources sharing a namespace/image name can return unexpected results without clear source policies. For reproducible production, prefer pinning approved digests and verifying provenance; **group member order is not a signature or digest verification mechanism**.
 
-### 12.2. Routing rules phải theo đường dẫn và semantics Docker
+### 12.2. Routing Rules Must Follow Docker Paths and Semantics
 
-Docker registry request gồm các endpoint như `/v2/.../manifests/...`, `/v2/.../blobs/...` và token/auth flows. Không sử dụng regex Maven như `^/?com/acme/.*` để suy ra đang bảo vệ Docker namespace. Cần xác minh sản phẩm hỗ trợ routing rule cho Docker proxy/phiên bản hiện tại, kiểm tra chính xác request path và tác động tới manifest/layer. Docker blob có thể được chia sẻ theo digest giữa image; các policy cần thiết kế theo giao thức, không theo tên thư mục tưởng tượng.
+Docker registry requests involve endpoints such as `/v2/.../manifests/...`, `/v2/.../blobs/...`, and token/auth flows. Never use Maven regex like `^/?com/acme/.*` assuming it protects Docker namespaces. Confirm product support for Docker proxy routing rules in your version, check exact request paths, and evaluate impacts on manifests/layers. Docker blobs can be shared by digest across images; policies must reflect protocol semantics rather than assumed directory names.
 
-## 13. Runbook khi group trả sai package hoặc nguồn
+## 13. Runbook When a Group Serves the Wrong Package or Source
 
-| Triệu chứng | Giả thuyết ban đầu | Hướng kiểm tra |
+| Symptom | Initial hypothesis | Checks to run |
 | --- | --- | --- |
-| Maven nhận JAR sai checksum dù GAV đúng | Trùng tọa độ hoặc source bị thay đổi | Group member, direct hosted/proxy URLs, checksum, log và provenance |
-| Hosted không có nội bộ nhưng group vẫn trả artifact | Proxy fallback vào upstream trùng namespace | Routing rules trên **tất cả proxy ngoài**, namespace, request log |
-| Group cho developer dùng được nhưng production không | Group production cố ý không có snapshot/vendor | So sánh cấu hình và yêu cầu; không tự mở rộng group production |
-| Vừa thêm proxy vào group, version resolution đổi | Trùng metadata/path, thứ tự member hoặc cache | Kiểm tra danh sách member, version pin, cache/metadata |
-| Maven báo 404 cho package ngoài hợp lệ | Routing rule quá rộng, repo proxy offline hoặc group thiếu member | Pattern match, direct proxy, policy, upstream |
-| Maven báo 401/403 | Credential hoặc RBAC/group quyền không đúng | Mirror/server IDs, anonymous, role và content selector |
-| Maven plugin resolve lỗi nhưng dependency OK | PluginRepositories hoặc mirror không đúng | Effective POM/settings, group plugin source |
-| npm trả package khác khi scope nội bộ vắng | npm group/registry scope mapping, proxy fallback | npm registry URL, group member, path rule phù hợp format |
-| Docker pull nhầm image/tag | Registry endpoint/group/namespace không được kiểm soát | Hostname/connector, tag/digest, auth và image provenance |
-| Proxy cache mới mà group vẫn trả nội dung cũ | Member khác hoặc client local cache | Kiểm tra direct group/member, Maven/npm/Docker cache |
-| Upstream hỏng, nhiều build đồng thời lỗi | Dependency chưa cache hoặc proxy timeout | Log Nexus, upstream health, retry/timeout, chính sách cache |
-| Đã cleanup nhưng disk chưa giảm | Blob store maintenance/compaction | Theo dõi task và backend; không xóa blob trực tiếp |
+| Maven gets wrong JAR checksum despite right GAV | Coordinate collision or altered source | Group members, direct hosted/proxy URLs, checksums, logs, provenance |
+| Internal missing in hosted yet group still returns artifact | Proxy fell back to colliding upstream | Routing rules on **all external proxies**, namespaces, request logs |
+| Dev group works but production fails | Production group intentionally excludes snapshots/vendors | Compare configurations and requirements; do not blindly expand production groups |
+| Adding a proxy to group altered version resolution | Metadata/path collision, member order, or cache | Inspect member list, version pinning, cache/metadata |
+| Maven gets 404 for valid external package | Overly broad routing rule, offline proxy, or missing group member | Pattern matches, direct proxy, policies, upstream |
+| Maven gets 401/403 | Wrong credentials or RBAC/group permissions | Mirror/server IDs, anonymous, roles, content selectors |
+| Maven plugin resolution fails while dependencies succeed | Misconfigured `pluginRepositories` or mirror | Effective POM/settings, group plugin sources |
+| npm returns different package when internal scope missing | npm group/registry scope mapping, proxy fallback | npm registry URL, group members, format-appropriate path rules |
+| Docker pulls unintended image/tag | Uncontrolled registry endpoint/group/namespace | Hostname/connector, tag/digest, auth, image provenance |
+| Proxy cache refreshed yet group serves old content | Another member or client local cache | Check direct group/members, Maven/npm/Docker caches |
+| Upstream outage fails many builds concurrently | Uncached dependencies or proxy timeout | Nexus logs, upstream health, retry/timeout, cache policy |
+| Cleanup ran yet disk usage unchanged | Blob store maintenance/compaction | Check task status and backend; never delete blobs directly |
 
-### 13.1. Quy trình điều tra theo lớp
+### 13.1. Layered Investigation Workflow
 
 ```mermaid
 flowchart TD
-    A["Client nhận artifact không mong muốn"] --> B["Ghi URL, GAV/package/image, checksum/digest"]
-    B --> C{"Đúng group/registry endpoint?"}
-    C -- Không --> D["Sửa settings/registry/CI config"]
-    C -- Có --> E["Xem group members và thứ tự"]
-    E --> F{"Hosted nội bộ có đúng artifact?"}
-    F -- Có --> G["So sánh nội dung direct hosted và group, log"]
-    F -- Không --> H{"Proxy ngoài có thể trả path nội bộ?"}
-    H -- Có --> I["Kiểm tra routing rule, namespace, policy"]
-    H -- Không --> J["Kiểm tra local/metadata cache, quyền, 404"]
-    G --> K["Thử lại ở sandbox; kiểm tra checksum/provenance"]
+    A["Client receives unintended artifact"] --> B["Record URL, GAV/package/image, checksum/digest"]
+    B --> C{"Right group/registry endpoint?"}
+    C -- No --> D["Fix settings/registry/CI config"]
+    C -- Yes --> E["Inspect group members and order"]
+    E --> F{"Does internal hosted hold the right artifact?"}
+    F -- Yes --> G["Compare direct hosted vs. group content and logs"]
+    F -- No --> H{"Could an external proxy serve the internal path?"}
+    H -- Yes --> I["Check routing rules, namespaces, and policies"]
+    H -- No --> J["Check local/metadata caches, permissions, and 404s"]
+    G --> K["Retest in sandbox; verify checksum/provenance"]
     I --> K
     J --> K
 ```
 
-Đừng xóa cache hoặc đổi thứ tự group ngay khi thấy sai byte. Trước tiên **lưu bằng chứng**; thay đổi cache và group có thể làm triệu chứng biến mất nhưng che khuất nguyên nhân.
+Never clear caches or reorder groups immediately upon seeing wrong bytes. First **preserve evidence**; changing caches or groups can make symptoms vanish while hiding the root cause.
 
-### 13.2. Mẫu thông tin incident
+### 13.2. Incident Information Template
 
 ```text
-Incident ID / thời điểm:
+Incident ID / timestamp:
 Client + Maven/npm/Docker version:
-Endpoint group/registry được gọi:
+Group/registry endpoint called:
 Coordinates, namespace, path, version/tag/digest:
-Expected hosted source và checksum:
-Actual bytes/checksum nhận được:
-Group members và thứ tự:
-Routing rules đang gắn lên từng proxy:
+Expected hosted source and checksum:
+Actual bytes/checksum received:
+Group members and order:
+Routing rules attached to each proxy:
 Proxy upstream URL:
-Client auth và quyền (không lưu secret):
+Client auth and permissions (do not store secrets):
 Log/request IDs, cache state, metadata timestamp:
-Đánh giá ảnh hưởng pipeline:
-Hành động, kiểm chứng và quyết định rollback:
+Pipeline impact assessment:
+Actions, verification, and rollback decision:
 ```
 
-Với sự cố nghi ngờ dependency confusion, lưu các bằng chứng checksum, metadata, log, Git commit và CI run trong hệ thống phù hợp, không đưa token hay artifact nội bộ ra kênh công khai.
+For suspected dependency confusion incidents, store checksums, metadata, logs, Git commits, and CI runs in appropriate systems; never post tokens or internal artifacts to public channels.
 
-## 14. Quản lý thay đổi, backup và kiểm toán
+## 14. Change Management, Backups, and Auditing
 
-### 14.1. Group membership là cấu hình quan trọng với chuỗi cung ứng
+### 14.1. Group Membership Is Supply-Chain-Critical Configuration
 
-Thêm một proxy mới vào group có thể mở **nguồn tải mới** cho rất nhiều dự án chỉ sau một lần thay đổi. Vì vậy một thay đổi group cần có:
+Adding a new proxy to a group can open a **new download source** to many projects in a single change. Therefore, group changes need:
 
-1. Mô tả mục đích và danh sách consumer bị ảnh hưởng.
-2. Danh sách repository member cũ/mới và thứ tự.
-3. Phân tích namespace có nguy cơ trùng và routing rules đi kèm.
-4. Kiểm tra quyền, anonymous access, licensing và upstream TLS/credentials.
-5. Bộ kiểm thử positive/negative cases như phần 7.
-6. Kế hoạch triển khai, rollback cấu hình và theo dõi metrics.
-7. Người phê duyệt/owner và hồ sơ thay đổi.
+1. Statement of purpose and list of affected consumers.
+2. Old/new repository member lists and ordering.
+3. Analysis of colliding-namespace risks and accompanying routing rules.
+4. Review of permissions, anonymous access, licensing, and upstream TLS/credentials.
+5. Positive/negative test suite as described in Section 7.
+6. Deployment plan, config rollback plan, and metric monitoring.
+7. Approver/owner and change record.
 
-Không đổi group production cùng lúc với thay routing rule, secret proxy và retention nếu không có lý do; chia nhỏ giúp xác định nguyên nhân khi thất bại.
+Avoid changing production groups simultaneously with routing rules, proxy secrets, and retention without reason; smaller changes simplify isolating causes on failure.
 
-### 14.2. Bất biến release và retention cũng là bảo vệ nguồn
+### 14.2. Release Immutability and Retention Also Protect Sources
 
-- Hosted release nên dùng **Disable redeploy** và quyền publish giới hạn để bảo vệ danh tính version.
-- Hosted snapshot có thể dùng policy cập nhật, nhưng chỉ nhóm phát triển được phép và phải có retention rõ.
-- Proxy cache có thể được dọn theo policy; dọn cache không thay thế việc bảo vệ namespace.
-- Backup cần gồm metadata/database, blob store và cấu hình liên quan **ở trạng thái nhất quán**; thử restore định kỳ.
-- Không sửa file blob hoặc database Nexus để “sửa route” hoặc “điền package còn thiếu”.
+- Hosted release repos should use **Disable redeploy** and restricted publish rights to protect version identity.
+- Hosted snapshot repos may allow updates, yet only for authorized dev teams and with clear retention.
+- Proxy caches can be cleaned per policy; cleaning caches is no substitute for namespace protection.
+- Backups must capture metadata/database, blob stores, and relevant configurations **in a consistent state**; test restores periodically.
+- Never edit blob files or the Nexus database to "fix routing" or "fill in missing packages."
 
-Khi phải rollback sau thay đổi group, có thể khôi phục cấu hình member/routing rule trước đó theo quy trình, nhưng phải kiểm tra các artifact/caches đã được lấy trong thời gian cấu hình sai. **Rollback cấu hình không tự xóa package đã nằm trong local cache hoặc dependency lockfile của client.**
+When rolling back after a group change, revert previous member/routing rule configs per procedure, then inspect artifacts/caches fetched during the misconfigured window. **Config rollback does not remove packages already stored in client local caches or dependency lockfiles.**
 
-### 14.3. Theo dõi chỉ số
+### 14.3. Tracking Metrics
 
-| Nhóm | Chỉ số hoặc bằng chứng |
+| Category | Metric or evidence |
 | --- | --- |
-| Tính đúng nguồn | Tỷ lệ checksum/provenance hợp lệ ở các artifact nội bộ đã kiểm tra |
-| Lỗi namespace | Các request nội bộ vào proxy công khai bị chặn theo rule |
-| Group resolution | Lỗi 404/401/403, nhóm repo liên quan, độ trễ Maven/npm/Docker |
-| Cache | Metadata age, negative cache, cache hit/miss nếu metrics khả dụng |
-| Upstream | Timeout, TLS, 5xx, rate-limit và mức dùng băng thông |
-| Security | Thay đổi routing rules, membership, role, credentials và audit events |
-| CI/CD | Reproducibility, version pin, checksum/digest, số sự cố dependency confusion |
+| Source integrity | Rate of valid checksums/provenance on checked internal artifacts |
+| Namespace violations | Internal requests to public proxies blocked by rules |
+| Group resolution | 404/401/403 errors, affected repo groups, Maven/npm/Docker latency |
+| Cache | Metadata age, negative cache, cache hit/miss where metrics are available |
+| Upstream | Timeouts, TLS errors, 5xx, rate-limiting, bandwidth usage |
+| Security | Changes to routing rules, membership, roles, credentials, and audit events |
+| CI/CD | Reproducibility, version pinning, checksums/digests, dependency confusion incidents |
 
-Không tự suy rằng Nexus có sẵn mọi metric này trong mọi edition. Khi không có metric trực tiếp, tạo **bài kiểm tra định kỳ an toàn** hoặc quan sát log được sản phẩm hỗ trợ để theo dõi đúng rủi ro.
+Do not assume Nexus exposes every one of these metrics out of the box across all editions. Where direct metrics are unavailable, set up **safe periodic checks** or inspect supported product logs to monitor these risks.
 
-## 15. Bài tập tình huống có đáp án
+## 15. Scenario Exercises with Answers
 
-**Tình huống A.** `maven-public` có member theo thứ tự `maven-releases` rồi `maven-central-proxy`. Hosted chưa publish `com.acme:auth-client:1.3.0`. Proxy Central trả được gói cùng tọa độ. Đặt hosted đầu tiên đã đủ chưa?
+**Scenario A.** `maven-public` has members ordered `maven-releases` then `maven-central-proxy`. Hosted has not yet published `com.acme:auth-client:1.3.0`. Central proxy can serve a package with those coordinates. Is putting hosted first sufficient?
 
-**Đáp án:** Chưa. Khi hosted thiếu, group có thể fallback sang proxy. Cần chặn namespace nội bộ tại proxy công khai bằng routing rule/kiểm soát nguồn được hỗ trợ, và thử ca upstream-collision trong sandbox.
+**Answer:** No. When hosted lacks the version, the group can fall back to the proxy. You must block internal namespaces at public proxies using supported routing rules/source controls, and verify with an upstream-collision sandbox test.
 
-**Tình huống B.** Một rule chặn Maven path `com/acme/.*` đã gắn cho `maven-central-proxy`. Group còn có `vendor-maven-proxy` không bị giới hạn, cũng trả được `com.acme:auth-client`.
+**Scenario B.** A rule blocking Maven path `com/acme/.*` is attached to `maven-central-proxy`. The group also includes an unrestricted `vendor-maven-proxy`, which can serve `com.acme:auth-client`.
 
-**Đáp án:** Chính sách vẫn chưa khép kín. Cần đánh giá **tất cả nguồn bên ngoài có thể trả namespace nội bộ**, kể cả proxy vendor và nhóm khác. Kiểm tra rule và member mà client thực dùng.
+**Answer:** The policy is still not closed. You must evaluate **all external sources capable of returning internal namespaces**, including vendor proxies and other groups. Inspect rules and actual members used by clients.
 
-**Tình huống C.** Công ty muốn production tải Maven release và npm package từ một group Maven duy nhất.
+**Scenario C.** A company wants production to download Maven releases and npm packages from a single Maven group.
 
-**Đáp án:** Không. Group repository được tạo cho **format/giao thức tương thích**; Maven group không gom trực tiếp npm repository theo giao thức npm. Thiết kế endpoint Maven và npm riêng, mỗi nhóm có chính sách nguồn tương ứng.
+**Answer:** Not possible. Group repositories aggregate **compatible formats/protocols**; a Maven group cannot directly bundle npm repositories for the npm protocol. Design separate Maven and npm endpoints, each with its own source policies.
 
-**Tình huống D.** Một developer có role read trên group giới hạn, đồng thời có role khác chứa quyền read rộng trên mọi repo. Content selector ở role giới hạn có khóa được quyền rộng không?
+**Scenario D.** A developer has a read role on a restricted group, plus another role granting broad read across all repositories. Does a content selector on the restricted role block the broad permission?
 
-**Đáp án:** Không. Quyền hiệu lực có thể cộng dồn. Phải kiểm tra và bỏ quyền rộng không cần thiết; content selector không phải cơ chế phủ định privilege đã được role khác cấp.
+**Answer:** No. Effective permissions are additive. You must inspect and remove unnecessary broad grants; content selectors do not negate privileges granted by other roles.
 
-**Tình huống E.** Maven build thành công qua group nhưng checksum JAR khác hồ sơ release nội bộ.
+**Scenario E.** A Maven build succeeds via the group, yet the JAR checksum differs from the internal release record.
 
-**Đáp án:** Đây là dấu hiệu cần điều tra nguồn hoặc tính toàn vẹn. Tạm dừng promote/deploy khi phù hợp, so sánh direct hosted và group, logs, group member/proxy, Maven cache và checksum; không chỉ invalidate cache để bỏ triệu chứng.
+**Answer:** This signals a source or integrity issue to investigate. Pause promotion/deployment as appropriate, compare direct hosted vs. group, logs, group members/proxies, Maven caches, and checksums; do not merely invalidate caches to hide the symptom.
 
-**Tình huống F.** Một proxy rule mới chặn nhầm `org/apache/commons/...` khiến nhiều build Maven lỗi 404.
+**Scenario F.** A new proxy rule accidentally blocks `org/apache/commons/...`, causing widespread Maven 404 errors.
 
-**Đáp án:** Pattern quá rộng hoặc áp dụng sai scope. Rollback rule theo quy trình, kiểm tra path matcher và thử ca public-external-allowed; không thay tất cả POM hoặc xóa blob để sửa 404.
+**Answer:** The pattern is too broad or mis-scoped. Roll back the rule per procedure, review path matchers, and test the `public-external-allowed` case; never rewrite every POM or delete blobs to resolve 404s.
 
-**Tình huống G.** CI `mvn deploy` vào `maven-public` bị lỗi quyền.
+**Scenario G.** CI `mvn deploy` to `maven-public` fails with a permissions error.
 
-**Đáp án:** Group là endpoint đọc; CI phải deploy vào hosted phù hợp qua `distributionManagement` với tài khoản publish tối thiểu. Không cấp quyền ghi vào group/proxy để “sửa nhanh”.
+**Answer:** Groups are read endpoints; CI must deploy to the appropriate hosted repository via `distributionManagement` with a least-privilege publish account. Never grant write access to groups/proxies as a "quick fix."
 
-**Tình huống H.** Docker `base-runtime:stable` qua group trỏ manifest mới, nhưng deployment cần tái lập bản trước.
+**Scenario H.** Docker `base-runtime:stable` via the group points to a newer manifest, yet deployment requires reproducing the earlier release.
 
-**Đáp án:** Tag là tham chiếu động theo registry policy. Ghi/pin manifest digest hoặc version bất biến đã duyệt, kiểm tra image provenance và môi trường deploy; không kỳ vọng member order thay thế việc pin digest.
+**Answer:** Tags are mutable references per registry policy. Record/pin an approved manifest digest or immutable version, verify image provenance and deployment config; do not expect member order to substitute for digest pinning.
 
-## 16. Checklist nghiệm thu thiết kế group
+## 16. Group Design Acceptance Checklist
 
-- [ ] Xác định rõ owner, mục tiêu và người dùng của từng group; không gom mọi nguồn vào một endpoint vô hạn.
-- [ ] Danh sách member và thứ tự được ghi nhận; hosted nội bộ là nguồn chính thức cho namespace tổ chức.
-- [ ] Đã phân tích nguy cơ trùng GAV/package/image name, cả khi hosted **chưa có** artifact.
-- [ ] Các proxy bên ngoài có rule/chính sách ngăn fallback vào namespace nội bộ theo format và phiên bản hỗ trợ.
-- [ ] Có phép thử **internal-present**, **internal-missing/upstream-collision** và **external-allowed** trên sandbox hoặc bằng chứng tương đương.
-- [ ] Maven group dùng cho đọc; CI publish vào hosted release/snapshot riêng, với quyền tối thiểu.
-- [ ] Group production không lấy snapshot hoặc vendor package ngoài chính sách.
-- [ ] Maven client dùng mirror/settings đúng URL, credential theo mirror ID; đã thử với local cache cô lập.
-- [ ] Content selectors, RBAC và anonymous access được kiểm tra tách biệt routing rules.
-- [ ] Cache/metadata không bị dùng để che giấu sự cố nguồn; checksum/provenance được lưu.
-- [ ] npm scope và Docker tag/digest được xử lý theo giao thức, không dùng mù regex/policy Maven.
-- [ ] Thay đổi membership/routing rules có duyệt, test, audit và kế hoạch rollback.
-- [ ] Có runbook sự cố trùng nguồn, 401/403, 404, upstream lỗi và rollback cấu hình.
+- [ ] Owner, purpose, and audience defined for every group; do not dump all sources into one unbounded endpoint.
+- [ ] Member list and order documented; internal hosted is the canonical source for organization namespaces.
+- [ ] Colliding GAV/package/image name risks analyzed, including when hosted **does not yet have** an artifact.
+- [ ] External proxies enforce rules/policies preventing fallback into internal namespaces per supported format and version.
+- [ ] **Internal-present**, **internal-missing/upstream-collision**, and **external-allowed** tests verified in sandbox or equivalent evidence.
+- [ ] Maven groups used for reads; CI publishes to separate release/snapshot hosted repos with least privilege.
+- [ ] Production groups exclude snapshots and unapproved vendor packages.
+- [ ] Maven clients use mirrors/settings with accurate URLs and credentials keyed by mirror ID; tested with isolated local caches.
+- [ ] Content selectors, RBAC, and anonymous access reviewed separately from routing rules.
+- [ ] Caches/metadata never used to mask source incidents; checksums/provenance preserved.
+- [ ] npm scopes and Docker tags/digests handled according to protocol without blindly copying Maven regex/policies.
+- [ ] Membership/routing rule changes have approval, testing, auditing, and rollback plans.
+- [ ] Runbooks exist for source collisions, 401/403, 404, upstream outages, and config rollbacks.
 
-## 17. Tổng kết
+## 17. Summary
 
-**Group repository** giúp developer và CI/CD dùng một URL đọc ổn định, nhưng **group không tự bảo đảm artifact đến từ nguồn nội bộ đúng mong đợi**. Thứ tự member hỗ trợ ưu tiên; muốn tránh fallback sang một gói trùng tên ngoài tổ chức phải bảo vệ namespace bằng routing rules/chính sách proxy phù hợp, kết hợp RBAC, group riêng theo mục đích và quy trình publish bất biến.
+A **group repository** provides developers and CI/CD with a stable read URL, yet **a group alone does not guarantee artifacts come from the intended internal source**. Member order establishes priority; preventing fallback to colliding external packages requires protecting namespaces with proxy routing rules/policies, paired with RBAC, purpose-built groups, and immutable publishing workflows.
 
-Một thiết kế có thể nghiệm thu khi chứng minh được cả ba điều: **artifact nội bộ hiện có được trả từ nguồn chính thức; artifact nội bộ còn thiếu không bị thay bằng upstream công khai; và artifact bên ngoài được phê duyệt vẫn resolve bình thường**. Kiểm chứng bằng checksum, nguồn và request thực tế giúp group dùng chung vừa thuận tiện vừa đáng tin cậy cho Maven, npm, Docker và chuỗi phát hành của tổ chức.
-
+A design passes acceptance when it proves all three conditions: **existing internal artifacts come from the canonical source; missing internal artifacts are never substituted from public upstreams; and approved external artifacts resolve normally**. Verifying with checksums, origins, and live requests keeps shared groups both convenient and trustworthy for Maven, npm, Docker, and your organization's release pipeline.

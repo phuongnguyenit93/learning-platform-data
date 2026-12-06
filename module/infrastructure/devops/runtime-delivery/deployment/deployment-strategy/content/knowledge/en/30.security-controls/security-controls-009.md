@@ -1,132 +1,132 @@
-# Kiểm tra nghĩa vụ tuân thủ và lưu giữ bằng chứng theo yêu cầu tổ chức
+# Checking Compliance Obligations and Retaining Evidence per Organizational Requirements
 
-Một bản phát hành phần mềm không chỉ cần chạy đúng. Tổ chức còn phải chứng minh ai yêu cầu thay đổi, ai phê duyệt, artifact nào được triển khai, kiểm soát nào đã chạy, dữ liệu nào bị tác động, ai thực hiện cutover và kết quả sau triển khai ra sao. Nếu bằng chứng chỉ nằm rải rác trong terminal, chat, log ngắn hạn hoặc tài khoản cá nhân, đội vận hành có thể không tái dựng được sự kiện khi kiểm toán, điều tra sự cố hay cần chứng minh một release tuân thủ quy trình nội bộ.
+A software release must not merely run properly. Organizations must also prove who requested the change, who approved it, which artifact was deployed, which controls executed, which data was affected, who performed the cutover, and what the post-deployment outcome was. If evidence sits scattered across terminal scrollback, chat threads, short-lived logs, or personal accounts, operations teams may be unable to reconstruct events during an audit, an incident investigation, or when demonstrating a release followed internal processes.
 
-Bài học này thuộc chương **Bảo mật và kiểm soát** của DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY, module so sánh Recreate, Rolling Update, Blue-Green và Canary theo downtime, tài nguyên và mức rủi ro. Người học sẽ chuyển nghĩa vụ tuân thủ của tổ chức thành deployment control có thể kiểm chứng, xác định bộ bằng chứng cần thu thập theo từng release, bảo vệ tính toàn vẹn và quyền truy cập, thiết lập thời hạn lưu giữ, xử lý legal hold, và chuẩn bị hồ sơ có thể truy xuất cho Recreate, Rolling Update, Blue-Green hoặc Canary trên Kubernetes/cloud.
+This lesson belongs to the **Security and Controls** chapter of `DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY`, the module comparing Recreate, Rolling Update, Blue-Green, and Canary by downtime, resources, and risk levels. Learners will translate organizational compliance obligations into verifiable deployment controls, define the minimum evidence set collected per release, protect integrity and access, establish retention schedules, handle legal holds, and prepare traceable records for Recreate, Rolling Update, Blue-Green, or Canary on Kubernetes/cloud.
 
-## 1. Tuân thủ trong deployment có nghĩa là gì?
+## 1. What Does Compliance Mean in Deployment?
 
-Tuân thủ không chỉ là có một tài liệu chính sách hoặc một ô checklist được đánh dấu. Với hoạt động triển khai, tổ chức cần chứng minh các kiểm soát được thiết kế và vận hành đúng trong phạm vi áp dụng.
+Compliance is not merely having a policy document or checking off a checklist box. For deployment operations, organizations must demonstrate that controls are properly designed and operating effectively within their applicable scope.
 
-Ví dụ, một quy trình có thể yêu cầu:
+For example, a process may require:
 
-- Mọi production change phải gắn với change request hoặc release record.
-- Người tạo thay đổi không được tự phê duyệt thay đổi rủi ro cao.
-- Artifact production phải truy xuất được về source revision và pipeline run.
-- Security scan, test và policy gate phải hoàn tất trước promotion.
-- Secret không được ghi vào log, ticket hoặc evidence package.
-- Cutover và rollback phải có người chịu trách nhiệm, thời điểm và kết quả.
-- Log/audit evidence phải được bảo vệ khỏi sửa/xóa trái phép.
-- Bằng chứng phải được giữ theo lịch retention được phê duyệt.
-- Exception phải có lý do, người chấp thuận, phạm vi và ngày hết hạn.
+- Every production change links to a change request or release record.
+- Change authors cannot self-approve high-risk changes.
+- Production artifacts trace back to source revisions and pipeline runs.
+- Security scans, tests, and policy gates complete prior to promotion.
+- Secrets never appear in logs, tickets, or evidence packages.
+- Cutovers and rollbacks record an accountable person, timestamp, and outcome.
+- Logs/audit evidence are protected from unauthorized modification or deletion.
+- Evidence is retained according to an approved retention schedule.
+- Exceptions carry a justification, approver, scope, and expiration date.
 
-Các yêu cầu cụ thể phụ thuộc ngành, hợp đồng, khu vực pháp lý, loại dữ liệu và chính sách nội bộ. Bài học này cung cấp phương pháp kỹ thuật để triển khai và chứng minh kiểm soát; nó không thay thế việc diễn giải nghĩa vụ pháp lý hoặc xác nhận phạm vi áp dụng bởi bộ phận compliance, legal, privacy và security của tổ chức.
+Exact requirements depend on industry, contracts, jurisdiction, data types, and internal policies. This lesson provides technical methods to implement and substantiate controls; it does not replace legal interpretation or scope confirmation by your organization's compliance, legal, privacy, and security teams.
 
-### Phân biệt policy, control và evidence
+### Distinguishing Policy, Control, and Evidence
 
-| Khái niệm | Câu hỏi cần trả lời | Ví dụ |
+| Concept | Question Answered | Example |
 | --- | --- | --- |
-| Policy | Tổ chức yêu cầu điều gì? | Production deployment phải được phê duyệt |
-| Control | Hệ thống/quy trình thực hiện yêu cầu đó bằng cách nào? | Pipeline chặn promotion nếu thiếu approval hợp lệ |
-| Evidence | Có thể chứng minh control đã vận hành ra sao? | Approval record, pipeline run và promotion event |
-| Exception | Khi nào được phép khác quy trình chuẩn? | Emergency change có thời hạn và approver được chỉ định |
-| Retention | Bằng chứng được giữ bao lâu và theo cơ chế nào? | Evidence store có retention schedule và access audit |
+| Policy | What does the organization require? | Production deployments must be approved |
+| Control | How does the system/process enforce that requirement? | Pipeline blocks promotion without a valid approval |
+| Evidence | How can we prove the control operated? | Approval record, pipeline run, and promotion event |
+| Exception | When is deviating from standard process allowed? | Time-bound emergency change with a designated approver |
+| Retention | How long and under what mechanism is evidence kept? | Evidence store with retention schedule and access audits |
 
-Một policy chỉ có giá trị vận hành khi được chuyển thành control có owner, phạm vi, trigger, tiêu chí pass/fail và bằng chứng. Một control không có evidence đáng tin cậy sẽ khó chứng minh khi cần.
+A policy holds operational value only when translated into a control with an owner, scope, trigger, pass/fail criteria, and evidence. A control lacking trustworthy evidence is difficult to prove when scrutinized.
 
-## 2. Xác định nghĩa vụ trước khi thiết kế release workflow
+## 2. Identifying Obligations Before Designing Release Workflows
 
-Không nên bắt đầu bằng việc thu thập mọi log có thể có. Trước tiên, xác định yêu cầu nào áp dụng cho hệ thống và loại thay đổi đang thực hiện.
+Do not start by collecting every conceivable log. First, identify which requirements apply to the system and change types being executed.
 
-### Nguồn yêu cầu thường gặp
+### Common Requirement Sources
 
-- Chính sách bảo mật và quản lý thay đổi nội bộ.
-- Quy trình SDLC, release management và incident management.
-- Hợp đồng khách hàng hoặc yêu cầu của đối tác.
-- Quy định về dữ liệu cá nhân, dữ liệu tài chính hoặc dữ liệu nhạy cảm.
-- Yêu cầu kiểm toán nội bộ/độc lập.
-- Tiêu chuẩn an toàn thông tin mà tổ chức đã chọn áp dụng.
-- Quy tắc lưu trữ hồ sơ, log và bằng chứng.
-- Yêu cầu về phân tách nhiệm vụ và quyền truy cập.
+- Internal security and change-management policies.
+- SDLC, release management, and incident management procedures.
+- Customer contracts or partner requirements.
+- Regulations governing personal data, financial data, or sensitive data.
+- Internal/independent audit requirements.
+- Information security standards adopted by the organization.
+- Rules for retaining records, logs, and evidence.
+- Segregation-of-duties and access-control requirements.
 
-Mỗi yêu cầu cần được ghi nhận bằng nguồn chính thức, phiên bản policy, owner và ngày hiệu lực. Không tự suy ra thời hạn retention hoặc tiêu chí pháp lý từ một ví dụ kỹ thuật.
+Every requirement must cite its official source, policy version, owner, and effective date. Never infer retention durations or legal criteria directly from a technical example.
 
-### Tạo control inventory
+### Creating a Control Inventory
 
-Một control inventory tối thiểu có thể gồm:
+A minimal control inventory can include:
 
-| Trường | Nội dung |
+| Field | Description |
 | --- | --- |
-| Control ID | Mã định danh ổn định |
-| Requirement source | Policy, hợp đồng hoặc tiêu chuẩn nguồn |
-| Control objective | Kết quả kiểm soát cần đạt |
-| Scope | Service, environment, data class và deployment type |
-| Owner | Nhóm chịu trách nhiệm vận hành |
-| Approver | Vai trò được phép phê duyệt |
-| Frequency/trigger | Mỗi release, định kỳ hoặc khi có sự kiện |
-| Pass criteria | Điều kiện kiểm soát đạt |
-| Evidence | Bằng chứng cần tạo và lưu |
-| Retention class | Nhóm retention đã được phê duyệt |
-| Exception path | Cơ chế ngoại lệ và thời hạn |
+| Control ID | Stable identifier |
+| Requirement source | Source policy, contract, or standard |
+| Control objective | Target control outcome |
+| Scope | Service, environment, data class, and deployment type |
+| Owner | Team accountable for operating the control |
+| Approver | Role authorized to approve |
+| Frequency/trigger | Per release, periodic, or event-driven |
+| Pass criteria | Conditions under which the control passes |
+| Evidence | Evidence to generate and store |
+| Retention class | Approved retention category |
+| Exception path | Exception mechanism and time limit |
 
-### Ví dụ control mapping cho deployment
+### Example Control Mapping for Deployment
 
-| Control objective | Control thực thi | Evidence |
+| Control Objective | Enforced Control | Evidence |
 | --- | --- | --- |
-| Chỉ deploy artifact được duyệt | Pipeline chỉ lấy artifact đã ký/định danh | Artifact digest, signature verification result |
-| Thay đổi có phê duyệt | Promotion gate kiểm tra approval | Change ID, approver identity, timestamp |
-| Code được kiểm tra trước production | CI chạy test, scan và policy gate | Pipeline run, report ID, gate result |
-| Quyền production được giới hạn | RBAC/IAM và deployment identity | Access policy snapshot, audit event |
-| Có khả năng phục hồi | Release phải có rollback/roll-forward plan | Runbook version, rollback target, exercise result |
-| Phát hiện thay đổi trái phép | Audit log và drift detection | Audit events, configuration drift report |
-| Bằng chứng không bị sửa | Evidence store immutable/versioned | Object version, retention lock, digest |
+| Deploy only approved artifacts | Pipeline accepts only signed/digest-identified artifacts | Artifact digest, signature verification result |
+| Changes are approved | Promotion gate verifies approval | Change ID, approver identity, timestamp |
+| Code verified before production | CI runs tests, scans, and policy gates | Pipeline run, report IDs, gate results |
+| Production access restricted | RBAC/IAM and deployment identity | Access policy snapshot, audit events |
+| Recoverability exists | Releases carry rollback/roll-forward plans | Runbook version, rollback target, rehearsal result |
+| Unauthorized changes detected | Audit logs and drift detection | Audit events, configuration drift reports |
+| Evidence protected from tampering | Immutable/versioned evidence store | Object version, retention lock, digest |
 
-## 3. Phân loại release theo mức rủi ro và dữ liệu
+## 3. Classifying Releases by Risk Level and Data Scope
 
-Không phải mọi release cần cùng một bộ approval và evidence. Một thay đổi log level ở service nội bộ có thể có mức rủi ro khác với thay đổi payment flow, authorization, encryption, data retention hoặc schema chứa dữ liệu cá nhân.
+Not every release requires the same set of approvals and evidence. Changing a log level in an internal service differs in risk from changing payment flows, authorization, encryption, data retention, or schemas containing personal data.
 
-Phân loại dựa trên:
+Classify based on:
 
-- Mức độ quan trọng của service và business process.
-- Loại dữ liệu mà service đọc, ghi hoặc truyền.
-- Quyền truy cập và trust boundary bị thay đổi.
-- Tác động tới authentication, authorization và encryption.
-- Mức độ ảnh hưởng của downtime hoặc lỗi dữ liệu.
-- Khả năng rollback và mức tương thích phiên bản.
-- Phạm vi người dùng, tenant, region và dependency.
-- Yêu cầu hợp đồng, pháp lý hoặc kiểm toán áp dụng.
+- Criticality of the service and business process.
+- Types of data read, written, or transmitted by the service.
+- Modified access permissions and trust boundaries.
+- Impact on authentication, authorization, and encryption.
+- Impact of downtime or data corruption.
+- Rollback feasibility and version compatibility.
+- Scope across users, tenants, regions, and dependencies.
+- Applicable contractual, legal, or audit requirements.
 
-### Ví dụ risk tier
+### Example Risk Tiers
 
-| Tier minh họa | Đặc điểm | Kiểm soát có thể yêu cầu |
+| Illustrative Tier | Characteristics | Potentially Required Controls |
 | --- | --- | --- |
-| Low | Thay đổi ít tác động, không đổi dữ liệu/quyền truy cập | CI gate, release record, automated health check |
-| Medium | Thay đổi behavior/API hoặc dependency | Peer review, test evidence, deployment approval, rollback plan |
-| High | Thay đổi payment, identity, encryption, sensitive data hoặc schema quan trọng | Independent approval, security review, migration plan, staged rollout, enhanced monitoring |
-| Emergency | Cần xử lý nhanh để khắc phục incident hoặc lỗ hổng nghiêm trọng | Emergency authorization, scope giới hạn, audit trail đầy đủ và retrospective |
+| Low | Low-impact change, no data or access changes | CI gates, release record, automated health checks |
+| Medium | Behavior/API or dependency change | Peer review, test evidence, deployment approval, rollback plan |
+| High | Changes to payments, identity, encryption, sensitive data, or critical schemas | Independent approval, security review, migration plan, staged rollout, heightened monitoring |
+| Emergency | Rapid response needed to resolve an incident or severe vulnerability | Emergency authorization, narrow scope, full audit trail, and retrospective |
 
-Đây chỉ là mô hình minh họa. Tổ chức phải định nghĩa tier và approval matrix chính thức. Không dùng nhãn High/Emergency để bỏ qua các kiểm soát bắt buộc; emergency path cần cơ chế kiểm soát tương đương hoặc bù trừ đã được phê duyệt.
+This is an illustrative model only. Organizations must define formal tiers and approval matrices. Never use `High` or `Emergency` labels to skip mandatory controls; emergency paths require approved equivalent or compensating controls.
 
-## 4. Bộ bằng chứng tối thiểu cho một release
+## 4. Minimum Evidence Set for a Release
 
-Một release evidence package nên cho phép người khác tái dựng release mà không phải dựa vào trí nhớ của người triển khai.
+A release evidence package should let someone else reconstruct the release without relying on the deployer's memory.
 
-### Nhóm bằng chứng đề xuất
+### Recommended Evidence Groups
 
-1. **Change context:** change ID, mục đích, scope, risk tier và owner.
-2. **Source provenance:** repository, commit/tag, pull request và review record.
-3. **Build provenance:** pipeline run, builder identity, artifact digest và build result.
-4. **Security/testing:** test report, vulnerability scan, policy gate và exception.
-5. **Approval:** approver identity, thời điểm, quyết định và phạm vi phê duyệt.
-6. **Deployment plan:** strategy, target environment, release window, traffic plan và rollback plan.
-7. **Execution:** deployment event, actor/service identity, artifact/version, config revision và target inventory.
-8. **Health/observation:** readiness, health check, error/latency/capacity và business validation.
-9. **Recovery:** pause/rollback/roll-forward event, trạng thái trước/sau và reconciliation nếu có.
-10. **Closure:** kết quả, exception, incident link, owner và thời điểm kết thúc.
+1. **Change context:** change ID, purpose, scope, risk tier, and owner.
+2. **Source provenance:** repository, commit/tag, pull request, and review record.
+3. **Build provenance:** pipeline run, builder identity, artifact digest, and build result.
+4. **Security/testing:** test reports, vulnerability scans, policy gates, and exceptions.
+5. **Approval:** approver identity, timestamp, decision, and approved scope.
+6. **Deployment plan:** strategy, target environment, release window, traffic plan, and rollback plan.
+7. **Execution:** deployment events, actor/service identity, artifact/version, config revision, and target inventory.
+8. **Health/observation:** readiness, health checks, errors/latency/capacity, and business validation.
+9. **Recovery:** pause/rollback/roll-forward events, before/after state, and reconciliation if any.
+10. **Closure:** outcome, exceptions, incident links, owner, and end timestamp.
 
-Không phải mọi service đều cần cùng số lượng report. Hãy liên kết bằng ID ổn định và chỉ lưu phần bằng chứng cần thiết cho control objective.
+Not every service requires the same number of reports. Link via stable IDs and retain only the evidence required for control objectives.
 
-### Release record mẫu
+### Sample Release Record
 
 ~~~yaml
 release:
@@ -160,13 +160,13 @@ release:
   outcome: completed
 ~~~
 
-Đây là ví dụ minh họa. Không đặt secret, token, dữ liệu khách hàng hoặc thông tin nhạy cảm vào release record. Dùng reference tới hệ thống nguồn có access control. Timestamp phải có timezone và được lấy từ hệ thống thời gian đáng tin cậy.
+This is an illustrative example. Never place secrets, tokens, customer data, or sensitive information inside release records. Reference access-controlled source systems. Timestamps must include timezones and come from a trusted time source.
 
-## 5. Provenance: chứng minh artifact đến từ đâu
+## 5. Provenance: Proving Where Artifacts Came From
 
-Khi điều tra một release, cần trả lời chính xác artifact nào đã được chạy và artifact đó được tạo ra từ source/build nào.
+When investigating a release, you must answer precisely which artifact ran and which source/build produced it.
 
-Provenance nên liên kết:
+Provenance should link:
 
 ~~~text
 Source commit
@@ -195,162 +195,162 @@ Production deployment event
 Runtime inventory
 ~~~
 
-### Thông tin cần lưu
+### Details to Retain
 
-- Repository và immutable commit ID.
+- Repository and immutable commit ID.
 - Pull request/review IDs.
-- Pipeline definition version và run ID.
+- Pipeline definition version and run ID.
 - Builder/service identity.
 - Build timestamp.
-- Artifact name, version và cryptographic digest.
-- Base image/dependency references nếu cần.
-- SBOM reference và scan report.
-- Signature/attestation verification result.
-- Environment và deployment target.
-- Runtime observation xác nhận digest/version đang chạy.
+- Artifact name, version, and cryptographic digest.
+- Base image/dependency references where needed.
+- SBOM reference and scan report.
+- Signature/attestation verification results.
+- Environment and deployment target.
+- Runtime observation confirming the running digest/version.
 
-Không chỉ lưu image tag như latest hoặc stable. Tag có thể bị di chuyển; digest giúp định danh nội dung artifact cụ thể. Khi cần chứng minh artifact đang chạy, đối chiếu digest trong registry/provenance với digest runtime của Pod/VM/function.
+Do not record only mutable tags such as `latest` or `stable`. Tags can move; digests identify specific artifact content. When proving what is running, reconcile digests in the registry/provenance against runtime digests on Pods/VMs/functions.
 
-### SBOM và vulnerability evidence
+### SBOM and Vulnerability Evidence
 
-Software Bill of Materials (SBOM) mô tả các thành phần phần mềm trong artifact theo định dạng mà tổ chức lựa chọn. Bằng chứng scan nên gắn với artifact digest, scanner/version, thời điểm scan, policy threshold và trạng thái exception.
+A Software Bill of Materials (SBOM) describes software components inside an artifact in the organization's chosen format. Scan evidence must bind to the artifact digest, scanner/version, scan timestamp, policy threshold, and exception state.
 
-Một report scan chỉ chứng minh kết quả tại thời điểm và với cơ sở dữ liệu vulnerability lúc đó. Không nên diễn giải report cũ là bảo đảm artifact không có lỗ hổng hiện tại. Với service quan trọng, có thể cần tái đánh giá vulnerability theo lịch và khi có advisory mới.
+A scan report proves results only at that time against that vulnerability database. Never treat an old report as a guarantee that an artifact is currently vulnerability-free. For critical services, schedule periodic re-evaluations and re-checks when new advisories emerge.
 
-## 6. Phân tách nhiệm vụ và approval evidence
+## 6. Separation of Duties and Approval Evidence
 
-Phân tách nhiệm vụ (separation of duties) giảm nguy cơ một cá nhân tự tạo, tự duyệt và tự triển khai thay đổi nhạy cảm mà không có kiểm tra độc lập.
+Separation of duties lowers the risk that one individual authors, approves, and deploys a sensitive change without independent oversight.
 
-Một luồng tham khảo:
+Reference flow:
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibility |
 | --- | --- |
-| Author | Tạo thay đổi và mô tả tác động |
-| Reviewer | Review code/config và test |
-| Security/compliance reviewer | Đánh giá thay đổi có tác động tới security/control |
-| Change approver | Phê duyệt production change theo risk tier |
-| Release operator/pipeline identity | Thực hiện deployment |
-| Service owner/on-call | Theo dõi health và quyết định xử lý |
-| Auditor | Đọc evidence, không sửa record nguồn |
+| Author | Creates the change and describes impact |
+| Reviewer | Reviews code/config and tests |
+| Security/compliance reviewer | Evaluates changes impacting security/controls |
+| Change approver | Approves production changes per risk tier |
+| Release operator/pipeline identity | Executes the deployment |
+| Service owner/on-call | Monitors health and makes operational decisions |
+| Auditor | Reads evidence without modifying source records |
 
-Một người có thể đảm nhiệm nhiều vai trò ở release rủi ro thấp nếu policy cho phép. Với thay đổi rủi ro cao, policy có thể yêu cầu approver độc lập với author/operator.
+One person may hold multiple roles in low-risk releases if policy allows. For high-risk changes, policy may require an approver independent of both author and operator.
 
-### Approval record cần có
+### Required Approval Record Fields
 
-- Người hoặc identity phê duyệt.
-- Vai trò và quyền hạn tại thời điểm phê duyệt.
+- Approving person or identity.
+- Role and authority at approval time.
 - Change/release ID.
-- Nội dung/scope được phê duyệt.
-- Môi trường và cửa sổ thời gian.
-- Quyết định approve/reject/conditional approval.
-- Điều kiện hoặc exception kèm theo.
-- Timestamp và nguồn audit.
+- Approved contents/scope.
+- Environment and time window.
+- Decision (`approve`/`reject`/`conditional approval`).
+- Attached conditions or exceptions.
+- Timestamp and audit source.
 
-Không coi emoji, tin nhắn rời rạc hoặc một dòng “OK” không có context là approval evidence đầy đủ nếu quy trình tổ chức yêu cầu record có định danh và scope.
+Do not accept emoji reactions, scattered chat messages, or a context-free "OK" as complete approval evidence when organizational processes require identified, scoped records.
 
-### Pipeline identity
+### Pipeline Identities
 
-Deployment production nên dùng identity dành riêng cho automation, có quyền tối thiểu và audit được. Không nhúng credential cá nhân vào script hoặc pipeline variable không được bảo vệ. Ghi lại identity thực hiện action và nguồn khởi tạo pipeline.
+Production deployments should use dedicated automation identities with least privilege and auditing. Never embed personal credentials in scripts or unprotected pipeline variables. Record both the identity performing the action and the source initiating the pipeline.
 
-## 7. Policy gate và bằng chứng pass/fail
+## 7. Policy Gates and Pass/Fail Evidence
 
-Policy-as-code giúp kiểm tra điều kiện nhất quán trước promotion. Ví dụ:
+Policy-as-code enforces consistent pre-promotion checks. Examples:
 
-- Artifact phải có digest và signature hợp lệ.
-- Change ID phải tồn tại và được approve.
-- Required tests phải pass.
-- Security finding vượt ngưỡng phải được xử lý hoặc có exception hợp lệ.
-- Deployment target phải nằm trong scope được phép.
-- Rollback plan phải được đính kèm.
-- Production identity phải là identity được cấp phép.
+- Artifact has a valid digest and signature.
+- Change ID exists and is approved.
+- Required tests passed.
+- Security findings exceeding thresholds are resolved or hold valid exceptions.
+- Deployment target is within permitted scope.
+- Rollback plan is attached.
+- Production identity is authorized.
 
-### Kết quả gate cần lưu
+### Gate Results to Store
 
-Một gate evidence record nên chứa:
+A gate evidence record should include:
 
-| Trường | Mục đích |
+| Field | Purpose |
 | --- | --- |
-| Gate ID/version | Xác định rule set đã chạy |
-| Evaluation ID | ID của lần đánh giá |
-| Subject | Artifact/release/change được đánh giá |
-| Inputs | Reference tới input đã kiểm tra |
-| Result | Pass, fail, skipped hoặc exception |
-| Reason | Lý do và rule cụ thể |
+| Gate ID/version | Identifies the executed rule set |
+| Evaluation ID | ID of the evaluation run |
+| Subject | Evaluated artifact/release/change |
+| Inputs | References to inspected inputs |
+| Result | `Pass`, `fail`, `skipped`, or `exception` |
+| Reason | Explanation and specific rule |
 | Evaluator | Pipeline/service identity |
-| Timestamp | Thời điểm đánh giá |
-| Exception reference | Approval/expiry nếu được miễn |
+| Timestamp | Evaluation timestamp |
+| Exception reference | Approval/expiry if waived |
 
-Không chỉ lưu một giá trị Boolean pass. Khi policy thay đổi, cần biết phiên bản rule nào đã đánh giá release tại thời điểm đó.
+Do not store only a Boolean pass flag. When policies evolve, you must know which rule version evaluated that release at the time.
 
-### Fail closed và fail open
+### Fail Closed vs. Fail Open
 
-Với control bắt buộc, nếu hệ thống không thể xác minh approval/signature/policy result thì thường cần chặn promotion hoặc chuyển sang quy trình exception được phê duyệt. Không tự coi “không kiểm tra được” là pass.
+For mandatory controls, if the system cannot verify an approval, signature, or policy result, block promotion or route to an approved exception process. Never treat "unable to verify" as `pass`.
 
-Một số kiểm tra có thể cho phép fail open trong emergency path nếu policy đã định nghĩa biện pháp bù trừ, owner và thời hạn. Quyết định đó phải được ghi lại, không thực hiện ngầm.
+Certain checks may permit fail-open on emergency paths if policy defines compensating controls, an owner, and a time limit. That decision must be explicitly logged, never taken silently.
 
-## 8. Lưu giữ bằng chứng: xác định retention schedule
+## 8. Retaining Evidence: Defining a Retention Schedule
 
-Không có một thời hạn lưu giữ duy nhất áp dụng cho mọi loại evidence. Thời hạn phụ thuộc nghĩa vụ pháp lý/hợp đồng, loại dữ liệu, mục đích sử dụng, chính sách tổ chức và yêu cầu điều tra.
+No single retention period fits every type of evidence. Retention depends on legal/contractual obligations, data types, intended purpose, organizational policy, and investigative needs.
 
-Các nhóm cần xem xét:
+Categories to evaluate:
 
 - Release/change records.
-- Approval và exception records.
+- Approval and exception records.
 - CI/CD pipeline logs.
-- Artifact provenance, signature và SBOM.
-- Security scan và vulnerability exception.
-- Deployment events và runtime inventory.
+- Artifact provenance, signatures, and SBOMs.
+- Security scans and vulnerability exceptions.
+- Deployment events and runtime inventories.
 - Access/IAM audit logs.
 - Application/operational logs.
-- Incident, rollback và post-incident review.
+- Incident, rollback, and post-incident review records.
 - Data migration/reconciliation evidence.
 
-### Retention matrix mẫu
+### Sample Retention Matrix
 
-| Evidence class | Owner đề xuất | Retention decision cần dựa vào |
+| Evidence Class | Suggested Owner | Retention Decision Should Consider |
 | --- | --- | --- |
-| Change/approval record | Change management | Policy change record, audit scope, contract |
-| Pipeline/build provenance | Platform engineering | Release lifecycle, traceability và audit |
-| Security scan/exception | Security | Vulnerability policy, remediation và audit |
-| Deployment/rollback event | SRE/platform | Incident investigation và release traceability |
-| Access audit | Security/IAM | Access policy và nghĩa vụ áp dụng |
-| Application logs | Service owner/privacy | Operational need, data class và privacy policy |
-| Incident evidence | Incident/security owner | Investigation, litigation hold và incident policy |
-| Data migration evidence | Data/service owner | Data governance, reconciliation và audit need |
+| Change/approval records | Change management | Change policy, audit scope, contracts |
+| Pipeline/build provenance | Platform engineering | Release lifecycle, traceability, audits |
+| Security scans/exceptions | Security | Vulnerability policy, remediation, audits |
+| Deployment/rollback events | SRE/platform | Incident investigation and release traceability |
+| Access audits | Security/IAM | Access policies and applicable obligations |
+| Application logs | Service owner/privacy | Operational needs, data class, privacy policy |
+| Incident evidence | Incident/security owner | Investigations, litigation holds, incident policy |
+| Data migration evidence | Data/service owner | Data governance, reconciliation, audit needs |
 
-Điền thời hạn thực tế từ policy được phê duyệt. Không tự đặt số ngày trong code hoặc pipeline rồi coi đó là nghĩa vụ pháp lý. Nếu các nguồn yêu cầu khác nhau, owner compliance/legal cần quyết định lịch áp dụng và cách xử lý xung đột.
+Populate actual retention periods from approved organizational policies. Never hardcode arbitrary day counts in code or pipelines and treat them as legal obligations. Where sources conflict, compliance/legal owners must determine the governing schedule and conflict resolution.
 
-### Retention phải có owner
+### Retention Requires an Owner
 
-Mỗi evidence class cần:
+Every evidence class requires:
 
-- Owner chịu trách nhiệm.
-- Nguồn tạo và kho lưu trữ.
+- An accountable owner.
+- Generating source and storage repository.
 - Retention duration/class.
-- Trigger bắt đầu tính thời hạn.
-- Cơ chế archive/expire/delete.
-- Legal hold override.
-- Access control và audit.
-- Quy trình kiểm tra định kỳ.
+- Trigger starting the retention clock.
+- Archive/expire/delete mechanisms.
+- Legal hold override capability.
+- Access control and auditing.
+- Periodic verification procedures.
 
-Nếu không có owner, bằng chứng có thể bị xóa theo mặc định của công cụ hoặc giữ vô hạn gây rủi ro privacy và chi phí.
+Without an owner, evidence may expire prematurely under tool defaults or accumulate forever, creating privacy and cost risks.
 
-## 9. Immutable storage, versioning và tính toàn vẹn
+## 9. Immutable Storage, Versioning, and Integrity
 
-Evidence cần được bảo vệ khỏi sửa/xóa trái phép. Một số cơ chế:
+Evidence must be protected against unauthorized modification or deletion. Mechanisms include:
 
 - Object versioning.
-- Retention lock hoặc write-once/read-many (WORM) khi phù hợp.
-- Object lock/legal hold theo khả năng của storage.
-- Hash/digest để phát hiện thay đổi.
-- Digital signature hoặc attestation.
-- Audit log riêng cho thao tác đọc, ghi, xóa và thay đổi policy.
-- Quyền ghi tách biệt với quyền đọc/kiểm toán.
-- Replication/backup và kiểm tra phục hồi.
+- Retention locks or write-once/read-many (WORM) storage where suitable.
+- Object locks/legal holds supported by storage.
+- Hashes/digests for tamper detection.
+- Digital signatures or attestations.
+- Separate audit logs for read, write, delete, and policy-change operations.
+- Write permissions separated from read/audit permissions.
+- Replication/backups and restore testing.
 
-### Hash và manifest
+### Hashes and Manifests
 
-Có thể tạo manifest liệt kê file evidence và digest:
+You can generate a manifest listing evidence files and their digests:
 
 ~~~json
 {
@@ -373,42 +373,42 @@ Có thể tạo manifest liệt kê file evidence và digest:
 }
 ~~~
 
-Digest giúp phát hiện nội dung thay đổi so với manifest, nhưng không tự chứng minh manifest ban đầu là thật. Cần bảo vệ manifest bằng signature, trusted timestamp hoặc storage control phù hợp.
+Digests detect changes relative to the manifest, yet do not prove the manifest itself is genuine. Protect manifests with signatures, trusted timestamps, or suitable storage controls.
 
-### Chain of custody
+### Chain of Custody
 
-Khi evidence được dùng trong audit hoặc incident investigation, cần biết:
+When evidence supports audits or incident investigations, you must know:
 
-1. Hệ thống nào tạo evidence.
-2. Identity nào thu thập.
-3. Thời điểm thu thập và timezone.
-4. Bằng chứng được chuyển vào kho nào.
-5. Ai có quyền đọc/sửa/xóa.
-6. Có thao tác export/transform nào không.
-7. Digest/signature có được xác minh không.
-8. Legal hold hoặc retention lock có áp dụng không.
+1. Which system created the evidence.
+2. Which identity collected it.
+3. Collection timestamp and timezone.
+4. Which repository received it.
+5. Who has read/modify/delete permissions.
+6. Whether any export/transform occurred.
+7. Whether digests/signatures were verified.
+8. Whether legal holds or retention locks apply.
 
-Nếu evidence được export để phân tích, giữ bản gốc và ghi lại bản dẫn xuất, công cụ và thao tác transform. Không chỉnh sửa bản gốc để làm đẹp báo cáo.
+If evidence is exported for analysis, preserve the original and log derived copies, tools, and transforms. Never alter originals to polish reports.
 
-## 10. Đồng bộ thời gian và timeline sự kiện
+## 10. Time Synchronization and Event Timelines
 
-Audit trail cần timestamp có thể so sánh giữa source control, pipeline, cloud control plane, Kubernetes, load balancer và application.
+Audit trails need comparable timestamps across source control, pipelines, cloud control planes, Kubernetes, load balancers, and applications.
 
-Kiểm soát:
+Controls:
 
-- Dùng NTP/time synchronization cho hệ thống liên quan.
-- Lưu timestamp ở UTC hoặc có timezone rõ.
-- Không bỏ offset/timezone khi export.
-- Phân biệt event time với ingestion time.
-- Ghi clock skew hoặc nguồn thời gian nếu có nghi vấn.
-- Dùng ID tương quan thay vì chỉ dựa vào timestamp để nối sự kiện.
+- Use NTP/time synchronization across relevant systems.
+- Store timestamps in UTC or with explicit timezone offsets.
+- Preserve offsets/timezones on export.
+- Distinguish event time from ingestion time.
+- Note clock skew or time sources if discrepancies arise.
+- Use correlation IDs rather than relying solely on timestamps to stitch events.
 
-### Release timeline mẫu
+### Sample Release Timeline
 
-| Thời điểm UTC | Event | Source | Evidence reference |
+| UTC Time | Event | Source | Evidence Reference |
 | --- | --- | --- | --- |
 | 07:40 | Pull request approved | Source control | PR-913 |
-| 07:52 | Build và scan hoàn tất | CI pipeline | RUN-7821 |
+| 07:52 | Build and scan completed | CI pipeline | RUN-7821 |
 | 08:00 | Production approval | Change system | APR-119 |
 | 08:05 | Candidate deployed | Deployment controller | DEP-981 |
 | 08:10 | Health gate passed | Monitoring | GATE-221 |
@@ -417,211 +417,211 @@ Kiểm soát:
 | 08:35 | Promotion complete | Release controller | REL-301 |
 | 09:05 | Soak window closed | Monitoring | SLO-991 |
 
-Timeline này là ví dụ. Hệ thống thực tế cần lấy event từ nguồn authoritative và không tạo timestamp giả chỉ để lấp khoảng trống.
+This timeline is illustrative. Real systems must pull events from authoritative sources and never fabricate timestamps to fill gaps.
 
-## 11. Quyền truy cập, mã hóa và bảo vệ dữ liệu trong evidence
+## 11. Access Rights, Encryption, and Data Protection in Evidence
 
-Evidence có thể chứa thông tin nhạy cảm như hostname nội bộ, account ID, IP, tên người dùng, request metadata, cấu hình bảo mật hoặc một phần payload. Không mặc định mọi log đều được phép chia sẻ với auditor hoặc lưu ở cùng một kho.
+Evidence can contain sensitive details such as internal hostnames, account IDs, IPs, usernames, request metadata, security configs, or payload fragments. Do not assume all logs may be shared openly with auditors or kept in a single repository.
 
-### Phân loại dữ liệu
+### Data Classification
 
-Trước khi lưu:
+Before storing:
 
-- Xác định data classification.
-- Loại bỏ secret, token, private key và credential.
-- Redact dữ liệu cá nhân hoặc payload không cần thiết.
-- Dùng ID/reference thay vì sao chép dữ liệu gốc.
-- Hạn chế query string/header có thể chứa token.
-- Tách evidence vận hành khỏi dữ liệu nghiệp vụ nếu không cần.
+- Determine data classification.
+- Strip secrets, tokens, private keys, and credentials.
+- Redact personal data or unneeded payloads.
+- Use IDs/references instead of copying raw data.
+- Restrict query strings/headers that might hold tokens.
+- Separate operational evidence from business data where unnecessary.
 
-### Access control
+### Access Control
 
-- Dùng role riêng cho evidence writer, reader, auditor và retention administrator.
-- Áp dụng least privilege.
-- Yêu cầu MFA/strong auth theo policy.
-- Audit việc đọc/export và thay đổi retention.
-- Tách quyền xóa khỏi quyền ghi thông thường.
-- Hạn chế quyền cross-environment.
-- Review access định kỳ và thu hồi khi nhân sự/role thay đổi.
+- Use separate roles for evidence writers, readers, auditors, and retention administrators.
+- Apply least privilege.
+- Enforce MFA/strong auth per policy.
+- Audit reads/exports and retention modifications.
+- Separate delete rights from normal write rights.
+- Restrict cross-environment access.
+- Conduct periodic access reviews and revoke privileges on role/staff changes.
 
 ### Encryption
 
-Mã hóa khi truyền và khi lưu theo chuẩn tổ chức. Quản lý key có owner, rotation và audit. Nếu evidence store dùng customer-managed key, kiểm tra quyền decrypt và khả năng truy cập khi key rotation hoặc account recovery.
+Encrypt in transit and at rest per organizational standards. Key management requires an owner, rotation, and auditing. If evidence stores use customer-managed keys, verify decryption permissions and availability during key rotation or account recovery.
 
-Không lưu secret value vào evidence package chỉ vì muốn tái tạo environment. Lưu secret version/reference và cách xác minh an toàn; secret recovery phải theo quy trình riêng.
+Never store secret values in evidence packages simply to reproduce environments. Store secret versions/references and safe verification methods; secret recovery belongs in its own process.
 
-## 12. Privacy, data minimization và evidence redaction
+## 12. Privacy, Data Minimization, and Evidence Redaction
 
-Mục tiêu là giữ đủ bằng chứng để chứng minh control, đồng thời không thu thập dữ liệu cá nhân hoặc payload nhiều hơn cần thiết.
+The goal is retaining enough evidence to substantiate controls without collecting more personal data or payloads than necessary.
 
-Ví dụ:
+Examples:
 
-- Lưu event ID đã pseudonymize thay vì toàn bộ request body.
-- Lưu status code, route, latency và release ID thay vì header đầy đủ.
-- Lưu secret version ID thay vì secret value.
-- Lưu actor ID theo directory reference thay vì copy thông tin cá nhân vào nhiều kho.
-- Lưu kết quả kiểm tra quyền thay vì dump toàn bộ policy chứa thông tin không liên quan.
+- Store pseudonymized event IDs rather than full request bodies.
+- Store status codes, routes, latencies, and release IDs rather than full headers.
+- Store secret version IDs rather than secret values.
+- Store actor IDs via directory references rather than duplicating personal details across stores.
+- Store policy check outcomes rather than dumping unrelated policies.
 
-### Redaction phải có thể kiểm chứng
+### Verifiable Redaction
 
-Nếu report được redacted trước khi chia sẻ:
+When reports are redacted prior to sharing:
 
-- Giữ bản gốc ở kho có quyền hạn phù hợp nếu policy cho phép và cần thiết.
-- Ghi ai thực hiện redaction, thời điểm và công cụ.
-- Ghi rule/version redaction.
-- Không làm mất các trường cần để xác minh control.
-- Kiểm tra bản redacted không còn secret hoặc dữ liệu cá nhân ngoài scope.
+- Retain originals in appropriately restricted stores when permitted and needed.
+- Record who performed redaction, when, and with which tool.
+- Record redaction rules/versions.
+- Avoid stripping fields required to verify controls.
+- Confirm redacted copies contain no residual secrets or out-of-scope personal data.
 
-Không dùng redaction để che lỗi hoặc thay đổi ý nghĩa bằng chứng.
+Never use redaction to hide failures or alter the meaning of evidence.
 
-## 13. Legal hold và exception đối với retention
+## 13. Legal Holds and Retention Exceptions
 
-Legal hold là yêu cầu giữ lại một số hồ sơ/bằng chứng liên quan tới tranh chấp, điều tra hoặc nghĩa vụ pháp lý. Khi legal hold áp dụng, lịch xóa thông thường có thể phải tạm dừng theo chỉ đạo có thẩm quyền.
+A legal hold requires preserving specific records/evidence tied to disputes, investigations, or legal obligations. When a legal hold applies, normal deletion schedules must be suspended under authorized instruction.
 
-Quy trình nên xác định:
+Procedures should specify:
 
-1. Ai có quyền ban hành/giải phóng legal hold.
-2. Scope gồm service, release, user, date range và evidence class nào.
-3. Kho nào cần khóa xóa hoặc thay đổi retention.
-4. Cách xác nhận hold đã áp dụng trên mọi bản sao/replica liên quan.
-5. Cách audit việc truy cập và export trong thời gian hold.
-6. Cách kết thúc hold và quay lại retention schedule.
+1. Who can issue or release a legal hold.
+2. Which services, releases, users, date ranges, and evidence classes are covered.
+3. Which repositories must freeze deletion or retention edits.
+4. How to confirm the hold applies across all relevant copies/replicas.
+5. How accesses and exports are audited during the hold.
+6. How to lift the hold and resume retention schedules.
 
-Không tự quyết định có legal hold chỉ dựa trên phỏng đoán. Chuyển yêu cầu tới legal/compliance owner theo quy trình tổ chức. Không xóa evidence khi có hold đang hiệu lực.
+Never decide on legal holds by guesswork. Escalate to legal/compliance owners per organizational process. Never delete evidence while an active hold applies.
 
-### Exception cho retention hoặc control
+### Exceptions for Retention or Controls
 
-Exception cần:
+Exceptions require:
 
-- Control/policy bị ảnh hưởng.
-- Lý do và phạm vi cụ thể.
+- Affected control/policy.
+- Justification and exact scope.
 - Risk assessment.
-- Compensating control nếu có.
-- Người phê duyệt đủ thẩm quyền.
-- Ngày bắt đầu và ngày hết hạn.
-- Owner khắc phục.
-- Bằng chứng theo dõi và đóng exception.
+- Compensating controls if any.
+- Authorized approver.
+- Start and expiration dates.
+- Remediation owner.
+- Tracking and closure evidence.
 
-Exception không nên trở thành trạng thái vĩnh viễn. Hệ thống cần cảnh báo exception sắp hết hạn và chặn promotion nếu exception hết hạn mà control vẫn chưa được khôi phục, theo policy.
+Exceptions must never become permanent by default. Systems should alert on nearing expirations and block promotion per policy if an exception expires without restoring the control.
 
-## 14. Bằng chứng riêng cho Recreate
+## 14. Strategy-Specific Evidence for Recreate
 
-Recreate dừng nhóm instance cũ trước khi tạo nhóm mới. Bằng chứng cần cho thấy maintenance/downtime được dự kiến và việc phục hồi đã hoàn tất.
+Recreate stops old instances before starting new ones. Evidence must show maintenance/downtime was planned and service recovery completed.
 
-Thu thập:
+Collect:
 
-- Change approval và maintenance window.
-- Source/artifact/config revision trước và sau.
-- Số instance cũ và thời điểm bắt đầu terminate.
-- Drain result, active request/job còn lại và exception.
-- Thời điểm instance mới được tạo và Ready.
-- Health check và smoke/business test.
-- Thời gian không có endpoint phục vụ nếu có.
-- Traffic phục hồi và SLO sau khi khởi động.
-- Rollback/restore action nếu release thất bại.
+- Change approval and maintenance window.
+- Before/after source/artifact/config revisions.
+- Count of old instances and termination start time.
+- Drain results, remaining in-flight requests/jobs, and exceptions.
+- Timestamps when new instances were created and became Ready.
+- Health checks and smoke/business tests.
+- Duration with zero serving endpoints, if any.
+- Traffic recovery and post-startup SLOs.
+- Rollback/restore actions if the release failed.
 
-Không chỉ ghi “deployment successful”. Nếu có downtime, lưu thời gian bắt đầu/kết thúc, phạm vi ảnh hưởng và đối chiếu với mục tiêu đã phê duyệt.
+Never log just "deployment successful." When downtime occurs, record start/end timestamps, impact scope, and comparison against approved targets.
 
-## 15. Bằng chứng riêng cho Rolling Update
+## 15. Strategy-Specific Evidence for Rolling Update
 
-Rolling Update thay instance theo batch và có thể chạy nhiều phiên bản đồng thời. Evidence cần thể hiện quá trình thay thế và availability theo thời gian.
+Rolling Update replaces instances in batches and runs multiple versions concurrently. Evidence must capture the replacement progression and availability over time.
 
-Thu thập:
+Collect:
 
-- Deployment strategy và maxSurge/maxUnavailable hoặc thông số tương đương.
-- Revision/ReplicaSet/instance inventory trước, trong và sau rollout.
-- Image digest và config revision của từng batch.
-- Readiness/health result trước khi instance cũ bị loại.
-- Pod/instance unavailable, Pending, restart và termination events.
-- Error rate, latency, capacity và dependency load trong mỗi bước.
-- Compatibility evidence giữa phiên bản cũ/mới.
-- Pause/resume/rollback event và lý do.
+- Deployment strategy and `maxSurge`/`maxUnavailable` or equivalents.
+- Revision/ReplicaSet/instance inventories before, during, and after rollout.
+- Image digests and config revisions per batch.
+- Readiness/health results before old instances are removed.
+- Pod/instance unavailable counts, Pending states, restarts, and termination events.
+- Error rates, latency, capacity, and dependency load at each step.
+- Compatibility evidence across old/new versions.
+- Pause/resume/rollback events and justifications.
 
-Với Kubernetes, có thể liên kết Deployment revision, ReplicaSet, Pod UID, event và rollout status. Không chỉ lưu output của một lệnh tại thời điểm cuối vì nó có thể bỏ qua trạng thái trung gian.
+In Kubernetes, correlate Deployment revisions, ReplicaSets, Pod UIDs, events, and rollout statuses. Never store only a single command output from the end, as it misses intermediate states.
 
-## 16. Bằng chứng riêng cho Blue-Green
+## 16. Strategy-Specific Evidence for Blue-Green
 
-Blue-Green duy trì hai môi trường. Evidence cần chứng minh Green đã được kiểm tra trước cutover, điểm routing đổi đúng và Blue còn khả năng rollback trong window đã cam kết.
+Blue-Green maintains two environments. Evidence must prove Green passed checks before cutover, routing switched cleanly, and Blue stayed viable for rollback within the committed window.
 
-Thu thập:
+Collect:
 
-- Blue/Green inventory, image digest và config revision.
-- Health/smoke/capacity evidence của Green trước cutover.
-- Shared dependency compatibility và migration status.
-- Listener/backend pool/route configuration trước và sau.
-- Cutover timestamp và traffic convergence.
-- Connection draining và in-flight request result.
-- Metric theo Blue/Green sau cutover.
-- Rollback target health và rollback window.
-- Quyết định giữ, scale-down hoặc cleanup Blue.
+- Blue/Green inventories, image digests, and config revisions.
+- Pre-cutover health/smoke/capacity evidence for Green.
+- Shared dependency compatibility and migration status.
+- Before/after listener/backend pool/route configurations.
+- Cutover timestamp and traffic convergence.
+- Connection draining and in-flight request outcomes.
+- Per-pool metrics for Blue/Green post-cutover.
+- Rollback target health and rollback window duration.
+- Decisions to retain, scale down, or clean up Blue.
 
-Nếu traffic được chuyển qua DNS, lưu record change, TTL, resolver checks và thời gian hội tụ quan sát được. Không coi DNS change accepted là bằng chứng mọi client đã chuyển.
+When shifting traffic via DNS, record record updates, TTLs, resolver checks, and observed convergence time. Never treat "DNS change accepted" as proof all clients switched.
 
-## 17. Bằng chứng riêng cho Canary
+## 17. Strategy-Specific Evidence for Canary
 
-Canary tăng dần traffic tới candidate. Evidence cần cho thấy từng bước có gate, sample đủ và quyết định promote/hold/rollback có cơ sở.
+Canary incrementally shifts traffic to the candidate. Evidence must show gated progression, adequate samples, and grounded promote/hold/rollback decisions.
 
-Thu thập:
+Collect:
 
-- Candidate release ID và target cohort/region.
-- Traffic weight cấu hình và traffic share quan sát thực tế.
-- Thời điểm bắt đầu/kết thúc từng step.
-- Sample size và soak window.
-- Error/latency/business metric theo candidate và stable.
-- Capacity/autoscaling event theo pool.
+- Candidate release ID and target cohort/region.
+- Configured traffic weights and observed actual traffic shares.
+- Start/end timestamps for each step.
+- Sample sizes and soak windows.
+- Error/latency/business metrics split by candidate and stable.
+- Capacity/autoscaling events per pool.
 - Shared dependency saturation.
-- Gate result, threshold version và exception.
-- Người/automation identity quyết định promote hoặc rollback.
+- Gate results, threshold versions, and exceptions.
+- Human/automation identity making promote or rollback decisions.
 
-Một tỷ lệ traffic 5% không đủ làm bằng chứng nếu sample quá nhỏ hoặc không đại diện. Lưu số request/operation, route mix và khoảng thời gian để người đọc đánh giá mức tin cậy.
+A 5% traffic split is insufficient evidence if sample sizes are tiny or unrepresentative. Record request/operation counts, route mixes, and durations so reviewers can judge statistical confidence.
 
-## 18. Bằng chứng cho Kubernetes, VM và serverless
+## 18. Evidence for Kubernetes, VMs, and Serverless
 
-Các nền tảng có nguồn evidence khác nhau. Cần thống nhất schema/metadata chung để nối được release với runtime.
+Different platforms expose different evidence sources. Standardize common schemas/metadata to tie releases to runtime state.
 
 ### Kubernetes
 
-Evidence có thể gồm:
+Evidence can include:
 
-- Cluster/namespace/workload identity.
-- Deployment/StatefulSet/Job revision và manifest digest.
-- ReplicaSet/Pod UID, image digest và config revision.
-- RBAC/service account và audit event.
-- Rollout event, readiness và termination.
-- Admission/policy decision.
-- Node/pod capacity và health.
+- Cluster/namespace/workload identities.
+- Deployment/StatefulSet/Job revisions and manifest digests.
+- ReplicaSet/Pod UIDs, image digests, and config revisions.
+- RBAC/service accounts and audit events.
+- Rollout events, readiness, and terminations.
+- Admission/policy decisions.
+- Node/pod capacity and health.
 
-Không export toàn bộ Secret YAML hoặc environment chứa credential vào evidence package. Chỉ lưu reference/version và kết quả kiểm tra quyền truy cập.
+Never export full Secret YAML or credential-bearing environments into evidence packages. Store references/versions and access-verification results only.
 
-### VM/server
+### VMs/Servers
 
-Evidence có thể gồm:
+Evidence can include:
 
 - Image ID/golden image version.
-- Instance ID, group/zone/region và machine inventory.
-- Package/build version và config revision.
-- IAM role/security group/firewall policy.
-- Load balancer target health và listener change.
-- Service startup/drain/shutdown log.
-- Provisioning/patch/automation run.
+- Instance IDs, groups/zones/regions, and machine inventories.
+- Package/build versions and config revisions.
+- IAM roles/security groups/firewall policies.
+- Load balancer target health and listener changes.
+- Service startup/drain/shutdown logs.
+- Provisioning/patch/automation runs.
 
 ### Serverless
 
-Evidence có thể gồm:
+Evidence can include:
 
-- Function name, published version và alias configuration.
-- Artifact digest, runtime và config reference.
-- Event source mapping/trigger state.
-- Concurrency, invocation version và retry/DLQ metrics.
-- Permission/resource policy.
-- Deployment/traffic routing event.
-- Cold start, duration, throttling và error metric.
+- Function names, published versions, and alias configurations.
+- Artifact digests, runtimes, and config references.
+- Event source mappings/trigger states.
+- Concurrency, per-version invocations, and retry/DLQ metrics.
+- Permission/resource policies.
+- Deployment/traffic routing events.
+- Cold starts, durations, throttling, and error metrics.
 
-Không phải provider nào cũng cung cấp log hoặc event giống nhau. Ghi rõ source system, API/query, export time và các giới hạn dữ liệu.
+Not every provider exposes identical logs or events. Document source systems, APIs/queries, export timestamps, and data limitations.
 
-## 19. Evidence package và cấu trúc lưu trữ
+## 19. Evidence Packages and Storage Structure
 
-Một release evidence package có thể được tổ chức theo release ID:
+A release evidence package can be organized by release ID:
 
 ~~~text
 evidence/
@@ -658,43 +658,43 @@ evidence/
       reconciliation.json
 ~~~
 
-Đây là cấu trúc gợi ý. Tổ chức có thể dùng GRC platform, ticket system, artifact repository, log platform hoặc evidence vault. Không cần sao chép tất cả dữ liệu vào một nơi nếu liên kết tham chiếu có kiểm soát và tồn tại đủ lâu.
+This structure is a suggestion. Organizations can use GRC platforms, ticketing systems, artifact repositories, log platforms, or evidence vaults. You do not have to copy all data into one place if controlled references remain intact for the full retention duration.
 
 ### Manifest
 
-Manifest nên ghi:
+A manifest should record:
 
 - Release ID.
 - Evidence package schema version.
-- Source systems và evidence reference IDs.
-- Digest của từng file nếu export.
-- Created timestamp và collector identity.
+- Source systems and evidence reference IDs.
+- Digest of each file if exported.
+- Creation timestamp and collector identity.
 - Retention class/expiry reference.
-- Legal hold status reference nếu có.
+- Legal hold status reference if applicable.
 - Signature/attestation reference.
 
-Không lưu một manifest có thể sửa tùy ý trong cùng quyền với các file mà nó kiểm chứng. Bảo vệ bằng signature, immutable storage hoặc control tương đương.
+Never store a freely editable manifest under the same permissions as the files it verifies. Protect it with signatures, immutable storage, or equivalent controls.
 
-## 20. Thu thập bằng chứng tự động trong pipeline
+## 20. Automating Evidence Collection in Pipelines
 
-Thu thập tự động giúp giảm phụ thuộc vào thao tác thủ công và tạo evidence nhất quán. Tuy nhiên, pipeline chỉ đáng tin khi identity, log, timestamp và storage được bảo vệ.
+Automated collection reduces manual effort and improves consistency. However, pipelines are trustworthy only when identities, logs, timestamps, and storage are protected.
 
-Một workflow tham khảo:
+Reference workflow:
 
-1. Khi tạo release, cấp release ID duy nhất.
-2. Thu thập change request và approval references.
-3. Ghi source commit và review references.
-4. Build artifact, tạo digest và provenance.
-5. Chạy test/security/policy gate và lưu report reference.
-6. Xác minh approval trước promotion.
-7. Ghi deployment plan, strategy và target scope.
-8. Thu thập execution events và runtime inventory.
-9. Thu thập health/SLO và business validation.
-10. Ghi kết quả, exception, rollback hoặc closure.
-11. Tạo manifest/digest và ghi evidence vào kho có retention.
-12. Kiểm tra package có thể đọc lại bằng role auditor.
+1. Issue a unique release ID when initiating a release.
+2. Collect change request and approval references.
+3. Record source commits and review references.
+4. Build artifacts, generating digests and provenance.
+5. Run test/security/policy gates and store report references.
+6. Verify approvals before promotion.
+7. Record deployment plan, strategy, and target scope.
+8. Collect execution events and runtime inventory.
+9. Collect health/SLO and business validation results.
+10. Record outcomes, exceptions, rollbacks, or closures.
+11. Generate manifests/digests and write evidence to retention-managed storage.
+12. Verify package readability using an auditor role.
 
-### Pseudocode thu thập evidence
+### Evidence Collection Pseudocode
 
 ~~~text
 release_id = create_release_record(change_id)
@@ -720,289 +720,289 @@ sign_and_store_immutably(manifest, evidence)
 verify_readback_as_auditor(manifest)
 ~~~
 
-Pseudocode chỉ mô tả luồng. Trong triển khai thực tế, từng thao tác phải có error handling, retry, access control và cơ chế chống ghi thiếu evidence. Nếu kho evidence unavailable, release workflow cần áp dụng fail behavior theo policy; không âm thầm bỏ qua việc lưu.
+This pseudocode outlines flow only. Real implementations require error handling, retries, access controls, and safeguards against partial evidence writes. If the evidence store is unavailable, release workflows must enforce failure behavior per policy—never silently skip saving evidence.
 
-## 21. Kiểm tra tính đầy đủ và chất lượng evidence
+## 21. Verifying Evidence Completeness and Quality
 
-Một evidence package có thể tồn tại nhưng vẫn không đủ để chứng minh control. Kiểm tra:
+An evidence package can exist yet still fail to substantiate controls. Verify:
 
-- **Authenticity:** nguồn tạo có đáng tin và identity có thể xác minh?
-- **Integrity:** có phát hiện được sửa đổi sau khi tạo?
-- **Completeness:** có đủ bằng chứng cho control objective?
-- **Traceability:** liên kết release, change, artifact, environment và actor?
-- **Timeliness:** timestamp và thời điểm thu thập có phù hợp?
-- **Relevance:** evidence có đúng scope và đúng release?
-- **Readability:** auditor có thể hiểu mà không cần truy cập quyền production?
-- **Retention:** evidence được giữ theo lịch đã duyệt?
-- **Confidentiality:** không lộ secret hoặc dữ liệu ngoài scope?
+- **Authenticity:** are generating sources trusted and identities verifiable?
+- **Integrity:** can post-creation tampering be detected?
+- **Completeness:** is evidence sufficient for the control objectives?
+- **Traceability:** are release, change, artifact, environment, and actors linked?
+- **Timeliness:** are timestamps and collection timings consistent?
+- **Relevance:** does evidence match the exact scope and release?
+- **Readability:** can auditors understand it without holding production privileges?
+- **Retention:** is evidence kept per the approved schedule?
+- **Confidentiality:** are secrets and out-of-scope data excluded?
 
-### Evidence completeness check
+### Evidence Completeness Check
 
-Ví dụ cho một production release:
+Example for a production release:
 
-| Kiểm tra | PASS khi |
+| Check | PASS When |
 | --- | --- |
-| Change link | Change ID tồn tại và scope khớp release |
-| Approval | Có approver hợp lệ trước thời điểm promotion |
-| Artifact provenance | Digest runtime khớp artifact được build/approve |
-| Test/security | Gate result và report reference có thể truy xuất |
-| Execution | Có event start/end và target inventory |
-| Health | Có cửa sổ quan sát và metric theo candidate/stable |
-| Recovery | Có rollback plan và kết quả nếu rollback xảy ra |
-| Retention | Package có retention class và storage policy |
-| Integrity | Manifest/signature/digest xác minh được |
-| Access | Reader/auditor role có thể đọc, không có quyền sửa/xóa ngoài policy |
+| Change link | Change ID exists and scope matches the release |
+| Approval | Valid approver recorded prior to promotion |
+| Artifact provenance | Runtime digest matches built/approved artifact |
+| Test/security | Gate results and report references are retrievable |
+| Execution | Start/end events and target inventory exist |
+| Health | Observation window and candidate/stable metrics exist |
+| Recovery | Rollback plan exists along with outcomes if rollback occurred |
+| Retention | Package carries a retention class and storage policy |
+| Integrity | Manifest/signature/digests verify cleanly |
+| Access | Reader/auditor role can read without out-of-policy modify/delete rights |
 
-Nếu một trường hợp không áp dụng, ghi N/A cùng lý do và owner. Không bỏ trống khiến auditor không biết đó là không áp dụng hay thiếu evidence.
+If an item does not apply, record `N/A` with justification and an owner. Leaving blanks leaves auditors guessing whether an item was inapplicable or missing.
 
-## 22. Khi evidence thiếu, sai hoặc không truy cập được
+## 22. When Evidence Is Missing, Incorrect, or Inaccessible
 
-Không sửa log nguồn hoặc tạo lại approval sau sự kiện để làm hồ sơ trông đầy đủ. Phân loại gap và ghi nhận minh bạch.
+Never alter source logs or fabricate retroactive approvals to make records look complete. Classify gaps and document them transparently.
 
-Các trường hợp:
+Scenarios:
 
-- Pipeline không tạo report.
-- Approval reference không tồn tại.
-- Runtime digest khác artifact đã duyệt.
-- Timestamp không đồng bộ.
-- Audit log bị thiếu do retention/ingestion outage.
-- Evidence store không truy cập được.
-- Package chứa secret hoặc dữ liệu cá nhân.
-- Manifest digest không khớp file.
+- Pipeline failed to emit a report.
+- Approval reference is missing.
+- Runtime digest differs from the approved artifact.
+- Timestamps are out of sync.
+- Audit logs missing due to retention/ingestion outage.
+- Evidence store unreachable.
+- Package contains secrets or personal data.
+- Manifest digest mismatches a file.
 
-### Quy trình xử lý gap
+### Gap-Handling Process
 
-1. Ghi nhận evidence ID, release ID và gap.
-2. Xác định nguồn authoritative và khả năng khôi phục từ nguồn gốc.
-3. Giữ lại log/audit liên quan trước khi hết retention.
-4. Không tạo dữ liệu thay thế giả mạo hoặc chỉnh sửa record gốc.
-5. Đánh giá ảnh hưởng tới control và release risk.
-6. Báo owner compliance/security/service theo policy.
-7. Tạo exception/remediation record nếu được cho phép.
-8. Bổ sung evidence nguồn có provenance rõ ràng nếu có thể.
-9. Ghi root cause và preventive action.
+1. Record the evidence ID, release ID, and gap.
+2. Identify authoritative sources and whether recovery from origin is possible.
+3. Preserve related logs/audits before retention expires.
+4. Never fabricate replacement data or edit original records.
+5. Assess impact on controls and release risk.
+6. Notify compliance/security/service owners per policy.
+7. Create exception/remediation records if permitted.
+8. Supplement with clearly provenanced original evidence where possible.
+9. Record root cause and preventive actions.
 
-Nếu thiếu approval bắt buộc trước promotion, một approval được tạo sau đó không biến sự kiện trước thành đã được phê duyệt đúng thời điểm. Cần ghi nhận deviation và xử lý theo quy trình.
+If a mandatory pre-promotion approval is missing, a post-hoc approval does not retroactively make the earlier event timely approved. Record the deviation and handle it per procedure.
 
-## 23. Audit log và application log không giống nhau
+## 23. Audit Logs and Application Logs Are Not the Same
 
-Audit log ghi lại ai/thành phần nào thực hiện hành động có ý nghĩa kiểm soát: tạo, sửa, phê duyệt, deploy, thay quyền, truy cập evidence hoặc thay đổi retention. Application log hỗ trợ vận hành và debug request.
+Audit logs record who or which component performed control-relevant actions: creating, modifying, approving, deploying, changing permissions, accessing evidence, or altering retention. Application logs aid operations and request debugging.
 
-| Loại log | Ví dụ | Kiểm soát |
+| Log Type | Examples | Controls |
 | --- | --- | --- |
-| Identity/IAM audit | Role grant, token use, policy change | Bảo vệ khỏi sửa/xóa, access review |
-| Source control audit | Review, merge, branch protection change | Gắn user/service identity |
-| CI/CD audit | Build, approval, promotion, deployment | Ghi pipeline identity và artifact digest |
-| Cloud control plane | VM, load balancer, storage, network change | Centralized collection và retention |
-| Kubernetes audit | API request, actor, verb, resource | Policy audit level và cluster access |
-| Application log | Request, error, business event | Redaction, data minimization và retention |
-| Security telemetry | Scan, detection, policy violation | Severity, owner và response evidence |
+| Identity/IAM audit | Role grants, token usage, policy changes | Tamper/delete protection, access reviews |
+| Source control audit | Reviews, merges, branch protection edits | Bound to user/service identities |
+| CI/CD audit | Builds, approvals, promotions, deployments | Records pipeline identity and artifact digests |
+| Cloud control plane | VM, load balancer, storage, network changes | Centralized collection and retention |
+| Kubernetes audit | API requests, actors, verbs, resources | Policy audit levels and cluster access controls |
+| Application logs | Requests, errors, business events | Redaction, data minimization, and retention |
+| Security telemetry | Scans, detections, policy violations | Severity, owner, and response evidence |
 
-Không dựa duy nhất vào application log để chứng minh ai đã thay đổi quyền production. Dùng audit source của identity/control plane phù hợp.
+Never rely solely on application logs to prove who modified production permissions. Use the appropriate identity/control-plane audit source.
 
-## 24. Retention, archive và deletion lifecycle
+## 24. Retention, Archiving, and Deletion Lifecycle
 
-Lưu giữ bằng chứng là một lifecycle, không chỉ là đặt TTL.
+Evidence retention is a lifecycle, not just a TTL setting.
 
-### Các giai đoạn
+### Lifecycle Stages
 
-1. **Create:** evidence được tạo từ nguồn có identity.
-2. **Collect:** collector lấy dữ liệu và ghi metadata.
-3. **Validate:** kiểm tra completeness, digest và schema.
-4. **Store:** ghi vào kho có access control và retention.
-5. **Use:** phục vụ audit, incident hoặc investigation.
-6. **Archive:** chuyển tầng lưu trữ theo policy.
-7. **Hold:** tạm dừng xóa khi có legal hold.
-8. **Expire:** hết retention và không có hold.
-9. **Dispose:** xóa an toàn hoặc xử lý theo policy.
+1. **Create:** evidence generated from an identified source.
+2. **Collect:** collector gathers data and metadata.
+3. **Validate:** verify completeness, digests, and schemas.
+4. **Store:** persist in access-controlled, retention-managed storage.
+5. **Use:** support audits, incidents, or investigations.
+6. **Archive:** transition storage tiers per policy.
+7. **Hold:** suspend deletion during legal holds.
+8. **Expire:** retention ends with zero active holds.
+9. **Dispose:** securely delete or dispose per policy.
 
-### Kiểm tra deletion
+### Deletion Checks
 
-Khi tới hạn:
+Upon reaching expiration:
 
-- Xác nhận không có legal hold hoặc investigation hold.
-- Xác nhận retention schedule và trigger đúng.
-- Xác định bản sao, replica, export và backup liên quan.
-- Thực hiện deletion theo policy và storage capability.
-- Ghi deletion event, actor/service identity và phạm vi.
-- Xác minh kết quả theo cơ chế được phép.
+- Confirm no legal hold or investigative hold applies.
+- Confirm the retention schedule and trigger are satisfied.
+- Identify related copies, replicas, exports, and backups.
+- Execute deletion per policy and storage capabilities.
+- Log the deletion event, actor/service identity, and scope.
+- Verify results via authorized checks.
 
-Không hứa rằng một object đã bị xóa khỏi mọi backup tức thời nếu storage có backup/replication lifecycle riêng. Policy phải mô tả rõ các bản sao và thời gian hết hạn tương ứng.
+Never promise instant removal from all backups if storage maintains separate backup/replication lifecycles. Policies must describe backup copies and their corresponding expiration timelines.
 
-## 25. Bằng chứng cho rollback, roll-forward và incident
+## 25. Evidence for Rollbacks, Roll-Forwards, and Incidents
 
-Khi release bị rollback hoặc roll-forward, evidence cần thể hiện cả quyết định và trạng thái sau recovery.
+When a release rolls back or rolls forward, evidence must reflect both the decision and post-recovery state.
 
-Thu thập:
+Collect:
 
-- Trigger/alert và metric dẫn tới quyết định.
-- Người hoặc automation identity ra quyết định.
-- Release/version đang chạy và recovery target.
-- Tính tương thích database/schema/event/config.
-- Thời điểm pause traffic/pipeline.
-- Traffic routing trước và sau.
+- Triggers/alerts and metrics leading to the decision.
+- Human or automation identity making the decision.
+- Running release/version and recovery target.
+- Database/schema/event/config compatibility.
+- Timestamp when traffic/pipelines paused.
+- Before and after traffic routing.
 - Rollback/roll-forward execution events.
-- Request/job đang in-flight và cách xử lý.
-- Data reconciliation/compensation nếu có.
-- SLO/business validation sau recovery.
-- Incident ID, postmortem và remediation owner.
+- In-flight requests/jobs and how they were handled.
+- Data reconciliation/compensation if performed.
+- Post-recovery SLO/business validation.
+- Incident ID, postmortem, and remediation owner.
 
-Rollback không phải lúc nào cũng là khôi phục state cũ. Nếu release đã tạo side effect hoặc migration không đảo được, evidence cần chỉ rõ dữ liệu nào được sửa, operation nào được bù trừ và ai xác nhận kết quả.
+Rollback does not always restore prior state cleanly. If the release created side effects or non-reversible migrations, evidence must specify which data was repaired, which operations were compensated, and who verified the result.
 
-## 26. Kiểm tra tuân thủ trong từng chiến lược triển khai
+## 26. Compliance Checks Across Deployment Strategies
 
-| Strategy | Control cần nhấn mạnh | Evidence quan trọng |
+| Strategy | Key Controls to Emphasize | Critical Evidence |
 | --- | --- | --- |
-| Recreate | Maintenance approval, downtime plan, backup/recovery và xác nhận service trở lại | Change window, terminate/start events, health recovery, downtime record |
-| Rolling Update | Availability budget, batch gate, compatibility và readiness | Replica/instance timeline, surge/unavailable, health theo batch, artifact inventory |
-| Blue-Green | Green validation, traffic switch authorization, rollback readiness và shared-state compatibility | Blue/Green inventory, pre-cutover test, route change, traffic convergence, rollback window |
-| Canary | Cohort/weight, sample sufficiency, threshold và promotion decision | Traffic share, candidate/stable metrics, gate evaluation, approver/automation decision |
+| Recreate | Maintenance approval, downtime plan, backup/recovery, and service resumption check | Change window, stop/start events, health recovery, downtime record |
+| Rolling Update | Availability budget, batch gates, compatibility, and readiness | Replica/instance timeline, surge/unavailable, per-batch health, artifact inventory |
+| Blue-Green | Green validation, traffic switch authorization, rollback readiness, and shared-state compatibility | Blue/Green inventories, pre-cutover tests, route changes, traffic convergence, rollback window |
+| Canary | Cohort/weight, sample sufficiency, thresholds, and promotion decisions | Traffic shares, candidate/stable metrics, gate evaluations, approver/automation decisions |
 
 ### Recreate
 
-Evidence cần chứng minh downtime được dự kiến và chấp thuận, nhóm cũ được dừng theo kế hoạch, nhóm mới đạt readiness và service phục hồi. Nếu có backup/restore, ghi backup ID, thời điểm, kiểm tra restore và owner.
+Evidence must prove downtime was planned and approved, the old group stopped as scheduled, the new group achieved readiness, and service recovered. If backup/restore ran, log the backup ID, timestamp, restore verification, and owner.
 
 ### Rolling Update
 
-Evidence cần thể hiện mỗi batch chỉ tiến khi gate đạt. Lưu trạng thái replica theo thời gian, readiness, unavailable count, capacity và compatibility. Nếu rollout pause, ghi lý do và quyết định resume/rollback.
+Evidence must demonstrate each batch advanced only after gates passed. Preserve replica states over time, readiness, unavailable counts, capacity, and compatibility. If the rollout paused, record the reason and resume/rollback decision.
 
 ### Blue-Green
 
-Evidence cần cho thấy Green đã được kiểm tra trước khi chuyển production, listener/route đổi đúng, Blue vẫn sẵn sàng trong rollback window và shared state tương thích. Nếu cleanup Blue, lưu approval/decision và bằng chứng rollback window đã đóng.
+Evidence must show Green was tested before production cutover, listeners/routes switched accurately, Blue stayed ready throughout the rollback window, and shared state remained compatible. Upon Blue cleanup, store the approval/decision and proof the rollback window closed.
 
 ### Canary
 
-Evidence cần gắn mỗi bước traffic với metric, sample size, soak duration và gate version. Lưu cả cấu hình traffic weight lẫn traffic thực tế quan sát được. Promotion tự động vẫn cần log policy evaluation và identity của controller.
+Evidence must tie each traffic step to metrics, sample sizes, soak durations, and gate versions. Store both configured weights and observed actual traffic. Automated promotions still require logged policy evaluations and controller identities.
 
-## 27. Kiểm toán quyền truy cập vào evidence
+## 27. Auditing Access to Evidence
 
-Kho bằng chứng có thể chứa thông tin nhạy cảm và có giá trị trong điều tra. Access control cần tách theo nhiệm vụ:
+Evidence stores may contain sensitive operational details valuable during investigations. Separate access controls by role:
 
-- Collector: chỉ được ghi vào prefix/bucket/release scope được phép.
-- Release operator: đọc kết quả cần cho release, không được xóa audit evidence.
-- Auditor: read-only và có thể truy xuất manifest/metadata.
-- Compliance/legal: quyền truy cập theo scope và hold.
-- Retention administrator: quản lý policy theo cơ chế phê duyệt độc lập.
-- Security incident responder: quyền khẩn cấp có audit và thời hạn.
+- Collector: write-only to authorized prefixes/buckets/release scopes.
+- Release operator: read results needed for releases; cannot delete audit evidence.
+- Auditor: read-only access with manifest/metadata retrieval.
+- Compliance/legal: scoped access including hold administration.
+- Retention administrator: manages policies under independent approval.
+- Security incident responder: time-bound, audited emergency access.
 
-### Access review
+### Access Reviews
 
-Định kỳ:
+Periodically:
 
-1. Xuất danh sách principal/role có quyền.
-2. Đối chiếu owner và business need.
-3. Kiểm tra quyền wildcard/public/cross-account.
-4. Thu hồi quyền thừa và credential cũ.
-5. Xác minh audit log vẫn được thu thập.
-6. Ghi review result, reviewer và remediation.
+1. Export the list of principals/roles holding access.
+2. Reconcile against owners and business need.
+3. Audit for wildcard, public, or cross-account access.
+4. Revoke excess privileges and stale credentials.
+5. Verify audit logging remains active.
+6. Record review results, reviewer, and remediations.
 
-Không cho cùng một identity vừa sửa evidence, vừa thay retention lock, vừa xóa audit trail mà không có kiểm soát độc lập.
+Never allow a single identity to edit evidence, alter retention locks, and delete audit trails without independent controls.
 
-## 28. Runbook chuẩn bị evidence cho một production release
+## 28. Runbook for Preparing Evidence for a Production Release
 
-### Trước release
+### Pre-Release
 
-1. Xác định control inventory và risk tier áp dụng.
-2. Gắn change ID, service owner và release ID.
-3. Xác minh approval matrix và separation of duties.
-4. Ghi source commit, review, artifact digest và provenance.
-5. Thu thập test, security scan, SBOM và policy gate.
-6. Xác nhận retention class và evidence destination.
-7. Kiểm tra secret/data redaction và quyền collector.
-8. Ghi deployment strategy, target scope, health gate và rollback plan.
+1. Identify applicable control inventory and risk tier.
+2. Attach change ID, service owner, and release ID.
+3. Verify approval matrix and separation of duties.
+4. Record source commit, reviews, artifact digest, and provenance.
+5. Collect tests, security scans, SBOM, and policy gates.
+6. Confirm retention class and evidence destination.
+7. Check secret/data redaction and collector permissions.
+8. Record deployment strategy, target scope, health gates, and rollback plan.
 
-### Trong release
+### During Release
 
-1. Ghi actor/pipeline identity và timestamp.
-2. Ghi artifact/config revision thực tế được deploy.
-3. Thu thập instance/Pod/function inventory.
-4. Ghi từng bước traffic/cutover và gate result.
-5. Thu thập health/SLO, capacity và business validation.
-6. Ghi pause, exception, rollback hoặc roll-forward nếu xảy ra.
-7. Tránh đưa secret và payload nhạy cảm vào log/evidence.
+1. Record actor/pipeline identity and timestamps.
+2. Record actual deployed artifact/config revisions.
+3. Capture instance/Pod/function inventories.
+4. Record each traffic/cutover step and gate result.
+5. Capture health/SLO, capacity, and business validations.
+6. Log pauses, exceptions, rollbacks, or roll-forwards if triggered.
+7. Keep secrets and sensitive payloads out of logs/evidence.
 
-### Sau release
+### Post-Release
 
-1. Xác nhận runtime inventory khớp release record.
-2. Kiểm tra package đủ evidence và manifest digest.
-3. Xác minh auditor role đọc được package.
-4. Lưu vào kho đúng retention class.
-5. Ghi closure, exception và owner.
-6. Mở remediation nếu có evidence gap.
-7. Giữ package theo retention/legal hold policy.
+1. Confirm runtime inventory matches the release record.
+2. Verify package completeness and manifest digests.
+3. Confirm the auditor role can read the package.
+4. Store in the repository under the right retention class.
+5. Record closure, exceptions, and owners.
+6. Open remediation items for any evidence gaps.
+7. Retain packages per retention/legal hold policies.
 
-## 29. Thực hành: tạo evidence package cho Canary Checkout API
+## 29. Hands-On Exercise: Building an Evidence Package for Canary Checkout API
 
-**Bối cảnh:** Checkout API v5 được phát hành theo Canary ở production. Release bắt đầu với 5% traffic, sau đó tăng 20%, 50% và 100%. Service xử lý dữ liệu đơn hàng và thanh toán, nên release được xếp vào risk tier cao theo policy giả định của bài tập. Pipeline tạo artifact có digest; change system lưu approval; gateway và monitoring ghi traffic/health.
+**Scenario:** Checkout API v5 is released via Canary in production. The release starts at 5% traffic, advancing to 20%, 50%, and 100%. Because the service handles order and payment data, it is classified under the High risk tier in this exercise's hypothetical policy. The pipeline produces digest-pinned artifacts; the change system stores approvals; gateways and monitoring record traffic/health.
 
-### Phần A — Xác định control
+### Part A — Define Controls
 
-1. Lập danh sách control về change approval, source review, artifact provenance, security scan, deployment permission và rollback.
-2. Xác định data class và phạm vi service/region.
-3. Gán owner, approver, pass criteria và retention class cho từng control.
-4. Xác định exception path nếu một gate không thể chạy.
+1. List controls covering change approval, source review, artifact provenance, security scans, deployment permissions, and rollback.
+2. Identify data classification and service/region scope.
+3. Assign owner, approver, pass criteria, and retention class to each control.
+4. Define an exception path if a gate cannot execute.
 
-### Phần B — Thu thập trước deploy
+### Part B — Collect Pre-Deployment Evidence
 
-1. Ghi change ID và release ID.
-2. Liên kết commit, pull request và reviewer.
-3. Ghi pipeline run, image digest, signature và SBOM reference.
-4. Thu thập test/security report và policy evaluation.
-5. Xác minh approval độc lập theo risk tier.
-6. Kiểm tra rollback plan và data compatibility.
+1. Record change ID and release ID.
+2. Link commit, pull request, and reviewers.
+3. Record pipeline run, image digest, signature, and SBOM reference.
+4. Collect test/security reports and policy evaluations.
+5. Verify independent approval per risk tier.
+6. Verify rollback plan and data compatibility.
 
-### Phần C — Thu thập trong Canary
+### Part C — Collect Evidence During Canary
 
-1. Ghi candidate inventory, image digest và config revision.
-2. Lưu traffic weight cấu hình và traffic share thực tế.
-3. Với mỗi bước 5%, 20%, 50%, 100%, ghi thời gian, sample size và soak window.
-4. Lưu candidate/stable error, latency, capacity và business metric.
-5. Ghi gate result, threshold version và promotion decision.
-6. Nếu rollback, lưu trigger, actor, route change và reconciliation.
+1. Record candidate inventory, image digest, and config revision.
+2. Store configured traffic weights and actual observed traffic shares.
+3. For each step (5%, 20%, 50%, 100%), record timestamps, sample sizes, and soak windows.
+4. Store candidate/stable errors, latency, capacity, and business metrics.
+5. Record gate results, threshold versions, and promotion decisions.
+6. If a rollback occurs, store triggers, actors, route changes, and reconciliation.
 
-### Phần D — Đóng evidence package
+### Part D — Seal the Evidence Package
 
-1. Tạo manifest liên kết tất cả evidence references.
-2. Tính digest cho file export và ký manifest theo cơ chế tổ chức.
-3. Lưu vào evidence store với retention class đã duyệt.
-4. Xác minh role auditor có thể đọc và kiểm tra integrity.
-5. Kiểm tra package không chứa secret hoặc dữ liệu khách hàng không cần thiết.
-6. Ghi exception/remediation nếu thiếu evidence.
+1. Create a manifest linking all evidence references.
+2. Compute digests for exported files and sign the manifest per organizational mechanics.
+3. Store in the evidence store under the approved retention class.
+4. Verify an auditor role can read and validate integrity.
+5. Confirm the package contains no secrets or unnecessary customer data.
+6. Log exceptions/remediations if evidence is missing.
 
-### Phiếu ghi kết quả
+### Recording Sheet
 
-| Hạng mục | Bằng chứng cần lưu |
+| Category | Evidence to Store |
 | --- | --- |
 | Control mapping | Control ID, source policy, owner, pass criteria |
-| Change | Change ID, risk tier, scope và release ID |
-| Approval | Approver identity, role, decision và timestamp |
-| Provenance | Commit, PR, pipeline, artifact digest, signature và SBOM |
-| Security/testing | Scan/test report, gate version, result và exception |
-| Deployment | Strategy, target inventory, version/config revision |
-| Canary | Traffic weight/share, sample size, soak window và gate |
-| Health | Error, latency, capacity và business validation |
-| Recovery | Rollback/roll-forward event và reconciliation |
-| Retention/integrity | Retention class, manifest digest, storage policy và readback |
-| Privacy/access | Redaction result, reader role và access audit |
-| Closure | Outcome, evidence gap, owner và remediation |
+| Change | Change ID, risk tier, scope, and release ID |
+| Approval | Approver identity, role, decision, and timestamp |
+| Provenance | Commit, PR, pipeline, artifact digest, signature, and SBOM |
+| Security/testing | Scan/test reports, gate version, results, and exceptions |
+| Deployment | Strategy, target inventory, version/config revisions |
+| Canary | Traffic weights/shares, sample sizes, soak windows, and gates |
+| Health | Errors, latency, capacity, and business validation |
+| Recovery | Rollback/roll-forward events and reconciliation |
+| Retention/integrity | Retention class, manifest digest, storage policy, and readback |
+| Privacy/access | Redaction results, reader roles, and access audits |
+| Closure | Outcome, evidence gaps, owner, and remediation |
 
-## 30. Tiêu chí hoàn thành bài thực hành
+## 30. Exercise Completion Criteria
 
-Người học hoàn thành bài khi có thể:
+Learners complete this lesson when they can:
 
-1. Phân biệt policy, control, evidence, exception và retention.
-2. Xác định nghĩa vụ tuân thủ từ nguồn chính thức và control inventory.
-3. Phân loại release theo risk tier, service và data scope.
-4. Xây dựng release evidence package có traceability.
-5. Liên kết source commit, review, build provenance, artifact digest và runtime.
-6. Thu thập approval, policy gate và separation-of-duties evidence.
-7. Thiết lập retention schedule có owner, trigger, archive và disposal.
-8. Bảo vệ integrity bằng manifest, digest, signature và immutable storage.
-9. Quản lý access, encryption, redaction và data minimization.
-10. Xử lý legal hold và exception theo quy trình có thẩm quyền.
-11. Phân biệt evidence cần thiết cho Recreate, Rolling Update, Blue-Green và Canary.
-12. Kiểm tra completeness, authenticity, traceability và readback của evidence package.
-13. Lập runbook xử lý evidence gap mà không làm sai lệch record nguồn.
-14. Tạo hồ sơ Canary release có thể truy xuất cho audit và incident review.
+1. Distinguish policy, control, evidence, exception, and retention.
+2. Identify compliance obligations from official sources and build a control inventory.
+3. Classify releases by risk tier, service, and data scope.
+4. Construct a traceable release evidence package.
+5. Link source commits, reviews, build provenance, artifact digests, and runtime state.
+6. Collect approval, policy gate, and separation-of-duties evidence.
+7. Establish retention schedules with owners, triggers, archiving, and disposal.
+8. Protect integrity using manifests, digests, signatures, and immutable storage.
+9. Manage access, encryption, redaction, and data minimization.
+10. Handle legal holds and exceptions via authorized processes.
+11. Distinguish evidence required for Recreate, Rolling Update, Blue-Green, and Canary.
+12. Verify completeness, authenticity, traceability, and readback of evidence packages.
+13. Write runbooks to handle evidence gaps without falsifying source records.
+14. Produce auditable Canary release records suitable for audits and incident reviews.
 
-Một release có thể được xem là hoàn tất về kỹ thuật nhưng vẫn chưa đủ hồ sơ để chứng minh các control đã vận hành. Khi nghĩa vụ được ánh xạ thành control có owner, evidence được liên kết với release/artifact/runtime, và kho lưu trữ có integrity, access và retention rõ ràng, tổ chức có thể tái dựng quyết định triển khai và đánh giá kết quả mà không phụ thuộc vào trí nhớ của người thực hiện. Thời hạn lưu giữ và phạm vi pháp lý phải lấy từ policy/owner có thẩm quyền của tổ chức; hệ thống kỹ thuật có trách nhiệm thực thi và lưu bằng chứng đúng quyết định đó.
+A release may be technically complete yet still lack sufficient records proving controls operated. When obligations map to owned controls, evidence links releases, artifacts, and runtime state, and storage enforces clear integrity, access, and retention rules, organizations can reconstruct deployment decisions and evaluate outcomes without depending on operator memory. Actual retention durations and legal scope must come from authorized organizational policies and owners; technical systems are responsible for enforcing and retaining evidence faithfully according to those decisions.

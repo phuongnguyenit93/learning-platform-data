@@ -1,24 +1,24 @@
-# Kiểm tra hệ thống frontend và backend mà plugin hỗ trợ
+# Checking Which Frontend and Backend Systems a Plugin Supports
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học thuộc chương **Hệ sinh thái plugin**, bạn có thể:
+After this lesson in the **Plugin Ecosystem** chapter, you will be able to:
 
-1. Phân biệt frontend plugin, backend plugin, plugin full-stack và module mở rộng.
-2. Xác định plugin hỗ trợ frontend system cũ, frontend system mới, backend system cũ hay backend system mới.
-3. Đọc `package.json`, `backstage.json`, peer dependencies, exports và changelog để đánh giá khả năng tương thích.
-4. Kiểm tra phiên bản Backstage mà plugin đã được thử nghiệm.
-5. Hiểu vai trò của `createFrontendPlugin`, `createBackendPlugin`, `createBackendModule` và các compatibility wrapper.
-6. Phân biệt tương thích với Backstage framework và tương thích với hệ thống bên ngoài mà plugin tích hợp.
-7. Lập ma trận kiểm thử trước khi đưa plugin vào portal production.
+1. Distinguish frontend plugins, backend plugins, full-stack plugins, and extension modules.
+2. Determine whether a plugin supports the legacy frontend system, new frontend system, legacy backend system, or new backend system.
+3. Read `package.json`, `backstage.json`, peer dependencies, exports, and changelogs to assess compatibility.
+4. Check which Backstage version a plugin has been tested against.
+5. Understand the roles of `createFrontendPlugin`, `createBackendPlugin`, `createBackendModule`, and compatibility wrappers.
+6. Distinguish compatibility with the Backstage framework from compatibility with the external system the plugin integrates with.
+7. Build a testing matrix before introducing a plugin into a production portal.
 
-Trong mô-đun **DEVOPS_BACKSTAGE**, hệ sinh thái plugin giúp portal kết nối Software Catalog, TechDocs, CI/CD, Kubernetes, quan sát hệ thống, bảo mật và các dịch vụ nội bộ. Một plugin có thể cung cấp giao diện, API backend hoặc cả hai. Khi chọn plugin, đội Platform cần biết chính xác nó hỗ trợ hệ thống frontend và backend nào, tương thích với release Backstage nào, và có những thành phần nào phải cài thêm.
+In the **DEVOPS_BACKSTAGE** module, the plugin ecosystem connects the Software Catalog, TechDocs, CI/CD, Kubernetes, observability, security, and internal services. A plugin may provide UI, backend APIs, or both. When selecting a plugin, the Platform team needs to know precisely which frontend and backend systems it supports, which Backstage release it is compatible with, and which additional components must be installed.
 
-Điểm quan trọng là khả năng tương thích frontend và backend là hai trục độc lập. Một plugin có thể chạy được trên frontend system mới nhưng backend vẫn cần compatibility wrapper; plugin khác có backend đã chuyển sang hệ thống mới nhưng giao diện vẫn chỉ hỗ trợ frontend cũ. Vì vậy, không thể kết luận plugin tương thích toàn bộ chỉ từ tên package hoặc một dòng phiên bản trong README.
+Crucially, frontend and backend compatibility are two independent axes. A plugin might run on the new frontend system while its backend still needs a compatibility wrapper; another plugin might have migrated its backend to the new system while its UI still only supports the legacy frontend. Therefore, you cannot conclude a plugin is fully compatible solely from its package name or a single version line in its README.
 
-## 1. Plugin Backstage gồm những phần nào?
+## 1. What Parts Make Up a Backstage Plugin?
 
-Backstage chia ứng dụng thành frontend app, backend service và các plugin bổ sung. Frontend hiển thị trang, navigation, card và thành phần tương tác. Backend thực hiện nghiệp vụ, truy cập dữ liệu, xác thực với dịch vụ bên ngoài và cung cấp API. Plugin có thể chỉ nằm ở một phía hoặc bao gồm cả hai.
+Backstage splits an application into a frontend app, backend services, and add-on plugins. The frontend renders pages, navigation, cards, and interactive components. The backend executes business logic, accesses data, authenticates with external services, and exposes APIs. A plugin can live on one side or span both.
 
 ```mermaid
 flowchart TB
@@ -45,73 +45,73 @@ flowchart TB
   FEUI -->|"HTTP request"| API
 ```
 
-Một plugin logic có thể được phát hành thành nhiều package:
+A logical plugin can be published across multiple packages:
 
-| Package suffix | Vai trò | Thường được cài ở đâu? |
+| Package suffix | Role | Where is it typically installed? |
 | --- | --- | --- |
-| `plugin-<id>` | Mã frontend chính | `packages/app` |
-| `plugin-<id>-backend` | Backend plugin chính | `packages/backend` |
-| `plugin-<id>-react` | Component, hook và tiện ích dùng chung cho frontend | Là dependency của frontend plugins |
-| `plugin-<id>-node` | Tiện ích dùng chung cho backend plugins/modules | Là dependency của backend packages |
-| `plugin-<id>-common` | Model, type và tiện ích dùng được ở cả frontend/backend | Là dependency dùng chung |
-| `plugin-<id>-module-<name>` | Module mở rộng frontend plugin | `packages/app` |
-| `plugin-<id>-backend-module-<name>` | Module mở rộng backend plugin | `packages/backend` |
+| `plugin-<id>` | Main frontend code | `packages/app` |
+| `plugin-<id>-backend` | Main backend plugin | `packages/backend` |
+| `plugin-<id>-react` | Shared components, hooks, and utilities for frontend | Dependency of frontend plugins |
+| `plugin-<id>-node` | Shared utilities for backend plugins/modules | Dependency of backend packages |
+| `plugin-<id>-common` | Models, types, and utilities usable in both frontend/backend | Shared dependency |
+| `plugin-<id>-module-<name>` | Frontend plugin extension module | `packages/app` |
+| `plugin-<id>-backend-module-<name>` | Backend plugin extension module | `packages/backend` |
 
-Không phải plugin nào cũng có đủ các package trên. Ví dụ một plugin chỉ hiển thị dữ liệu tĩnh có thể không cần backend; một module bổ sung Catalog Entity Provider có thể chỉ có backend module mà không có trang UI riêng.
+Not every plugin has all of the packages above. For instance, a plugin displaying only static data may need no backend; a module adding a Catalog Entity Provider may only have a backend module without a dedicated UI page.
 
-### Nhận diện loại plugin qua package
+### Identifying Plugin Types by Package
 
-Ví dụ:
+Examples:
 
-- `@backstage/plugin-catalog` là package frontend của Catalog.
-- `@backstage/plugin-catalog-backend` là backend plugin.
-- `@backstage/plugin-catalog-backend-module-github` là module bổ sung khả năng lấy entity từ GitHub cho Catalog backend.
-- `@backstage/plugin-catalog-react` chứa các thành phần React dùng chung cho những phần giao diện liên quan Catalog.
+- `@backstage/plugin-catalog` is the Catalog frontend package.
+- `@backstage/plugin-catalog-backend` is the backend plugin.
+- `@backstage/plugin-catalog-backend-module-github` is a module adding GitHub entity ingestion to the Catalog backend.
+- `@backstage/plugin-catalog-react` contains shared React components for Catalog-related UI parts.
 
-Tên package là dấu hiệu ban đầu, không phải bằng chứng cuối cùng. Hãy kiểm tra `package.json`, README và tài liệu cài đặt để biết package có thực sự là frontend plugin, backend plugin hay module.
+The package name is an initial clue, not final proof. Inspect `package.json`, the README, and installation docs to confirm whether a package is actually a frontend plugin, backend plugin, or module.
 
-## 2. Hai trục tương thích cần kiểm tra
+## 2. Two Compatibility Axes to Check
 
-Backstage có hệ thống frontend cũ và hệ thống frontend mới; backend cũng có hệ thống cũ và hệ thống mới. Khi đánh giá plugin, cần ghi kết quả riêng cho từng trục.
+Backstage has a legacy frontend system and a new frontend system; the backend also has a legacy system and a new system. When evaluating a plugin, record results separately for each axis.
 
-### Frontend system
+### Frontend System
 
-| Frontend system | Dấu hiệu trong code | Cách tích hợp thường gặp |
+| Frontend system | Code indicators | Common integration pattern |
 | --- | --- | --- |
-| Legacy frontend system | `createPlugin` từ `@backstage/core-plugin-api`, `createRoutableExtension`, `RouteRef`, `FlatRoutes` | Import component/plugin và khai báo route trong app |
-| New frontend system | `createFrontendPlugin` từ `@backstage/frontend-plugin-api`, extension blueprints, `PageBlueprint` | Cài feature qua feature discovery hoặc `features` trong `createApp` |
+| Legacy frontend system | `createPlugin` from `@backstage/core-plugin-api`, `createRoutableExtension`, `RouteRef`, `FlatRoutes` | Import component/plugin and declare routes in the app |
+| New frontend system | `createFrontendPlugin` from `@backstage/frontend-plugin-api`, extension blueprints, `PageBlueprint` | Install feature via feature discovery or `features` in `createApp` |
 
-Frontend system mới biểu diễn page, route, API và các phần giao diện dưới dạng extensions. Plugin mới tạo bằng `createFrontendPlugin`; plugin legacy thường dùng `createPlugin` và các extension kiểu cũ.
+The new frontend system models pages, routes, APIs, and UI elements as extensions. New plugins are created with `createFrontendPlugin`; legacy plugins typically use `createPlugin` and old-style extensions.
 
-Với plugin được phát hành để nhiều Backstage app cùng sử dụng, tài liệu migration khuyến nghị giữ entry point legacy trong khi bổ sung hỗ trợ frontend system mới, thường qua subpath `/alpha` trong giai đoạn chuyển đổi. Plugin chỉ dùng nội bộ cho một app có thể chọn migrate toàn bộ nếu không cần duy trì tương thích với app khác.
+For plugins published for use across multiple Backstage apps, migration docs recommend keeping the legacy entry point while adding support for the new frontend system, often via an `/alpha` subpath during the transition period. Internal plugins used by only one app may choose to migrate completely if compatibility with other apps is not needed.
 
-### Backend system
+### Backend System
 
-| Backend system | Dấu hiệu trong code | Cách tích hợp thường gặp |
+| Backend system | Code indicators | Common integration pattern |
 | --- | --- | --- |
-| Legacy backend system | `createPlugin`, `createRouter`, `PluginEnvironment`, router factory | Backend tự import router và wiring dependencies |
-| New backend system | `createBackendPlugin`, `createBackendModule`, core services, extension points | Dùng `createBackend()` rồi `backend.add(import(...))` |
+| Legacy backend system | `createPlugin`, `createRouter`, `PluginEnvironment`, router factory | Backend manually imports routers and wires dependencies |
+| New backend system | `createBackendPlugin`, `createBackendModule`, core services, extension points | Use `createBackend()` then `backend.add(import(...))` |
 
-Backend system mới có kiến trúc plugin, module và service. Backend plugin cung cấp chức năng nền; backend module mở rộng plugin thông qua extension point. Module phải chạy cùng backend instance với plugin mà nó mở rộng.
+The new backend system features a plugin, module, and service architecture. Backend plugins provide core capabilities; backend modules extend plugins through extension points. A module must run in the same backend instance as the plugin it extends.
 
-### Ma trận tương thích
+### Compatibility Matrix
 
-| Frontend của app | Backend của app | Plugin được kiểm tra | Cách xử lý |
+| App frontend | App backend | Evaluated plugin | How to handle |
 | --- | --- | --- | --- |
-| Legacy | Legacy | Plugin legacy ở cả hai phía | Tích hợp theo README của plugin |
-| New | New | Plugin hỗ trợ cả hai hệ thống mới | Cài frontend feature và backend plugin/module theo tài liệu hiện hành |
-| New | New | Frontend legacy, backend mới | Dùng frontend conversion utility nếu phù hợp; backend cài trực tiếp |
-| New | New | Frontend mới, backend legacy | Dùng `legacyPlugin` bridge nếu plugin chưa migrate backend; lên kế hoạch chuyển đổi |
-| Legacy | New | Frontend legacy, backend mới | Frontend cài theo legacy route; backend cài trực tiếp nếu đã hỗ trợ new backend |
-| New | Legacy | Frontend mới, backend legacy | Cài frontend feature mới; dùng `legacyPlugin` bridge cho backend nếu cần |
+| Legacy | Legacy | Legacy plugin on both sides | Integrate following the plugin's README |
+| New | New | Plugin supports both new systems | Install frontend feature and backend plugin/module per current docs |
+| New | New | Legacy frontend, new backend | Use frontend conversion utility if appropriate; install backend directly |
+| New | New | New frontend, legacy backend | Use `legacyPlugin` bridge if backend is not migrated yet; plan conversion |
+| Legacy | New | Legacy frontend, new backend | Install frontend via legacy routes; install backend directly if new backend is supported |
+| New | Legacy | New frontend, legacy backend | Install new frontend feature; use `legacyPlugin` bridge for backend if needed |
 
-Ma trận này mô tả hướng kiểm tra, không khẳng định mọi tổ hợp đều được plugin cụ thể hỗ trợ. Kết quả cuối cùng phụ thuộc package, export, dependency và hướng dẫn của từng plugin.
+This matrix outlines what to check; it does not assert that every combination is supported by a given plugin. Final outcomes depend on each plugin's packages, exports, dependencies, and instructions.
 
-## 3. Kiểm tra plugin hỗ trợ frontend system nào
+## 3. Checking Which Frontend System a Plugin Supports
 
-### Kiểm tra cách plugin được khai báo
+### Checking How the Plugin Is Declared
 
-Với legacy frontend plugin, thường thấy:
+In a legacy frontend plugin, you typically see:
 
 ```ts
 import { createPlugin, createRoutableExtension } from '@backstage/core-plugin-api';
@@ -132,7 +132,7 @@ export const ReleasePage = releasePlugin.provide(
 );
 ```
 
-Với new frontend system, plugin được tạo bằng `createFrontendPlugin` và cung cấp extensions:
+In the new frontend system, plugins are created with `createFrontendPlugin` and provide extensions:
 
 ```tsx
 import { createFrontendPlugin } from '@backstage/frontend-plugin-api';
@@ -153,18 +153,18 @@ const releasePlugin = createFrontendPlugin({
 export default releasePlugin;
 ```
 
-Ví dụ minh họa cách tổ chức plugin; một số blueprint hoặc export có thể thuộc `/alpha` tùy phiên bản. Hãy đối chiếu export path và release stage thực tế của package.
+This example illustrates plugin organization; certain blueprints or exports may live under `/alpha` depending on the version. Verify actual export paths and release stages in the package.
 
-### Kiểm tra package exports
+### Checking Package Exports
 
-Mở `package.json` của plugin và kiểm tra:
+Open the plugin's `package.json` and inspect:
 
-- `exports["."]`: entry point mặc định.
-- `exports["./alpha"]`: entry point alpha nếu plugin cung cấp new frontend system hoặc API alpha.
-- `typesVersions`: ánh xạ type declarations cho subpath exports.
-- `peerDependencies`: các API frontend mà plugin yêu cầu.
+- `exports["."]`: default entry point.
+- `exports["./alpha"]`: alpha entry point if the plugin provides new frontend system or alpha APIs.
+- `typesVersions`: type declaration mappings for subpath exports.
+- `peerDependencies`: frontend APIs required by the plugin.
 
-Ví dụ cấu trúc exports:
+Example exports structure:
 
 ```json
 {
@@ -177,32 +177,32 @@ Ví dụ cấu trúc exports:
 }
 ```
 
-Việc có `./alpha` chỉ cho biết package có entry point alpha. Nó không tự chứng minh entry point đó hỗ trợ toàn bộ frontend system mới. Mở file entry point và xác nhận nó export `createFrontendPlugin` hoặc plugin instance theo API mới.
+Having `./alpha` only indicates the package exposes an alpha entry point. It does not prove that entry point supports the full new frontend system. Open the entry point file and confirm it exports `createFrontendPlugin` or a plugin instance following the new API.
 
-### Kiểm tra bảng hỗ trợ của Community Plugins
+### Checking the Community Plugins Support Table
 
-Repository `backstage/community-plugins` có bảng compatibility cho new frontend system. Bảng thường có các cột:
+The `backstage/community-plugins` repository maintains a compatibility table for the new frontend system. The table typically includes these columns:
 
-| Cột | Ý nghĩa |
+| Column | Meaning |
 | --- | --- |
-| `package` | Tên package |
-| `role` | Frontend plugin hoặc frontend plugin module |
-| `supported` | Plugin đã khai báo hỗ trợ new frontend system |
-| `Tested with Backstage version` | Phiên bản Backstage được dùng khi kiểm thử |
-| `alpha` | Hỗ trợ new frontend system được export dưới `/alpha` |
-| `readme` | Tài liệu cài đặt của package |
+| `package` | Package name |
+| `role` | Frontend plugin or frontend plugin module |
+| `supported` | Plugin has declared support for the new frontend system |
+| `Tested with Backstage version` | Backstage version used during testing |
+| `alpha` | New frontend system support is exported under `/alpha` |
+| `readme` | Package installation documentation |
 
-Nếu cột `supported` trống, không được tự suy ra plugin tương thích. Đọc README, package export và test của plugin để xác định trạng thái. Bảng được cập nhật tự động từ repository nên có thể thay đổi theo thời gian; hãy kiểm tra lại tại thời điểm triển khai.
+If the `supported` column is blank, do not assume the plugin is compatible. Read the plugin's README, package exports, and tests to determine its status. The table is auto-generated from the repository and may change over time; re-check at deployment time.
 
-### Cài frontend plugin để thử nghiệm
+### Installing a Frontend Plugin for Testing
 
-Với legacy frontend app, cài package vào app:
+For a legacy frontend app, install the package into the app:
 
 ```bash
 yarn --cwd packages/app add @backstage-community/plugin-release
 ```
 
-Sau đó import page/plugin và khai báo route theo README của plugin. Ví dụ:
+Then import the page/plugin and declare the route per the plugin's README. Example:
 
 ```tsx
 import { ReleasePage } from '@backstage-community/plugin-release';
@@ -212,20 +212,20 @@ import { ReleasePage } from '@backstage-community/plugin-release';
 </FlatRoutes>
 ```
 
-Với new frontend app, nếu plugin có feature export:
+For a new frontend app, if the plugin has a feature export:
 
 ```bash
 yarn --cwd packages/app add @backstage-community/plugin-release
 ```
 
-App có cấu hình feature discovery sau và được build bằng `@backstage/cli` có thể tự khám phá plugin từ dependency của app:
+An app configured with the following feature discovery setting and built with `@backstage/cli` can automatically discover the plugin from the app's dependencies:
 
 ```yaml
 app:
   packages: all
 ```
 
-Nếu cài thủ công:
+If installing manually:
 
 ```tsx
 import { createApp } from '@backstage/frontend-defaults';
@@ -238,15 +238,15 @@ const app = createApp({
 export default app.createRoot();
 ```
 
-Đường dẫn `/alpha` chỉ là ví dụ. Dùng đúng subpath được README và `package.json` của plugin công bố. Nếu plugin chưa hỗ trợ new frontend system, `@backstage/core-compat-api` có `convertLegacyPlugin` và các converter cho extension legacy, chẳng hạn `convertLegacyPageExtension` để chuyển page. Các converter cần danh sách extension được chuyển đổi tường minh; chúng không tự biến toàn bộ hành vi plugin cũ thành extension mới. Nên dùng chúng như cầu nối cho third-party plugin trong giai đoạn chuyển đổi.
+The `/alpha` path is only an example. Use the exact subpath published in the plugin's README and `package.json`. If a plugin does not yet support the new frontend system, `@backstage/core-compat-api` provides `convertLegacyPlugin` and legacy extension converters, such as `convertLegacyPageExtension` for converting pages. Converters require explicitly listing the extensions to convert; they do not automatically transform all legacy plugin behavior into new extensions. Use them as a bridge for third-party plugins during transition periods.
 
-## 4. Kiểm tra plugin hỗ trợ backend system nào
+## 4. Checking Which Backend System a Plugin Supports
 
-### Backend plugin của hệ thống mới
+### New Backend System Plugins
 
-Backend plugin mới thường tạo bằng `createBackendPlugin`:
+New backend plugins are typically created using `createBackendPlugin`:
 
-Backend system mới đã sẵn sàng cho production; nhiều plugin và module trong hệ sinh thái đã được chuyển đổi. Tuy nhiên, từng package vẫn cần được kiểm tra riêng vì không phải plugin nào cũng đã migrate.
+The new backend system is production-ready; many plugins and modules in the ecosystem have been converted. However, each package must still be checked individually because not every plugin has migrated.
 
 ```ts
 import {
@@ -278,7 +278,7 @@ export const releaseBackendPlugin = createBackendPlugin({
 export default releaseBackendPlugin;
 ```
 
-Backend app cài plugin bằng:
+The backend app installs the plugin via:
 
 ```ts
 import { createBackend } from '@backstage/backend-defaults';
@@ -288,11 +288,11 @@ backend.add(import('@acme/plugin-release-backend'));
 backend.start();
 ```
 
-Nếu package export default plugin instance theo chuẩn mới, backend có thể nạp package bằng dynamic import như ví dụ. Một package chỉ có `createRouter` hoặc `PluginEnvironment` theo legacy contract chưa đủ bằng chứng để kết luận đã hỗ trợ new backend system.
+If a package default-exports a new-style plugin instance, the backend can load it via dynamic import as shown. A package that only provides `createRouter` or `PluginEnvironment` under the legacy contract is not sufficient evidence of new backend system support.
 
-### Backend module mở rộng plugin
+### Backend Modules Extending a Plugin
 
-Backend module dùng để bổ sung hành vi cho một plugin có sẵn, ví dụ thêm Catalog Entity Provider hoặc Scaffolder action. Backend module thường dùng `createBackendModule` và extension point do plugin mục tiêu export:
+Backend modules add behavior to an existing plugin, such as adding a Catalog Entity Provider or Scaffolder action. Backend modules typically use `createBackendModule` and an extension point exported by the target plugin:
 
 ```ts
 import {
@@ -321,11 +321,11 @@ export const releaseCatalogModule = createBackendModule({
 export default releaseCatalogModule;
 ```
 
-Module này mở rộng `catalog` thông qua extension point. Nó phải được cài trong cùng backend instance với Catalog backend. Một module chỉ mở rộng một plugin đích; nó có thể phụ thuộc nhiều extension point thuộc plugin đó và core services.
+This module extends `catalog` via an extension point. It must be installed in the same backend instance as the Catalog backend. A module extends only one target plugin; it can depend on multiple extension points belonging to that plugin and on core services.
 
-### Dấu hiệu của backend plugin legacy
+### Indicators of a Legacy Backend Plugin
 
-Plugin legacy thường có dạng:
+Legacy plugins typically look like:
 
 ```ts
 import type { PluginEnvironment } from '@backstage/backend-common';
@@ -341,9 +341,9 @@ export default async function createPlugin(env: PluginEnvironment) {
 }
 ```
 
-Tên hàm và cấu trúc thực tế thay đổi theo plugin. Các dấu hiệu cần kiểm tra là `PluginEnvironment`, `createRouter`, `routerOptions` hoặc dependency wiring được tạo thủ công.
+Actual function names and structures vary by plugin. Indicators to check include `PluginEnvironment`, `createRouter`, `routerOptions`, or manually constructed dependency wiring.
 
-Trong quá trình migrate backend app sang hệ thống mới, `legacyPlugin` từ `@backstage/backend-common` có thể làm cầu nối cho backend plugin cũ:
+While migrating a backend app to the new system, `legacyPlugin` from `@backstage/backend-common` can serve as a bridge for old backend plugins:
 
 ```ts
 import { createBackend } from '@backstage/backend-defaults';
@@ -358,67 +358,67 @@ backend.add(
 backend.start();
 ```
 
-Đây là compatibility wrapper để backend app mới tiếp tục nạp plugin legacy. Nó không có nghĩa plugin đã được chuyển đổi sang `createBackendPlugin` hoặc hỗ trợ đầy đủ extension points của backend system mới. Với plugin bên thứ ba, kiểm tra tài liệu migration và mức hỗ trợ trước khi quyết định dùng wrapper hay nâng cấp plugin.
+This is a compatibility wrapper allowing a new backend app to keep loading a legacy plugin. It does not mean the plugin has been converted to `createBackendPlugin` or fully supports new backend system extension points. For third-party plugins, check migration docs and support status before deciding between using a wrapper or upgrading the plugin.
 
-### Kiểm tra Community Plugins backend compatibility
+### Checking Community Plugins Backend Compatibility
 
-Repository Community Plugins có tài liệu compatibility cho Backstage release và trạng thái frontend/backend system. Khi đọc bảng, phân biệt:
+The Community Plugins repository has compatibility documentation covering Backstage releases and frontend/backend system status. When reading the tables, distinguish:
 
-- Phiên bản Backstage mà workspace/package khai báo tương thích.
-- Trạng thái hỗ trợ new backend system.
-- Trạng thái hỗ trợ new frontend system.
-- Phiên bản đã được kiểm thử.
+- Which Backstage version the workspace/package declares compatibility with.
+- New backend system support status.
+- New frontend system support status.
+- Tested version.
 
-Một plugin có backend support không đồng nghĩa frontend package của nó cũng hỗ trợ new frontend system. Kiểm tra riêng từng package và role.
+A plugin having backend support does not mean its frontend package also supports the new frontend system. Check each package and role individually.
 
-## 5. Kiểm tra phiên bản Backstage và dependency
+## 5. Checking Backstage Versions and Dependencies
 
-Khả năng tương thích không chỉ phụ thuộc frontend/backend API. Plugin còn phụ thuộc phiên bản các package core, Node.js, TypeScript và thư viện bên ngoài.
+Compatibility does not depend only on frontend/backend APIs. Plugins also depend on versions of core packages, Node.js, TypeScript, and external libraries.
 
-### Backstage release và package version là hai khái niệm
+### Backstage Releases and Package Versions Are Two Concepts
 
-Backstage release là tập hợp các package đã được kiểm tra để hoạt động cùng nhau. Mỗi package vẫn có phiên bản riêng theo semver. Vì vậy:
+A Backstage release is a set of packages tested to work together. Each individual package still has its own SemVer version. Therefore:
 
-- Không so sánh trực tiếp số phiên bản package với số phiên bản Backstage release.
-- Kiểm tra release line của ứng dụng và phiên bản package plugin.
-- Đọc changelog để tìm breaking changes, deprecation và hướng dẫn nâng cấp.
-- Không mặc định `^1.x` của một package có nghĩa tương thích với mọi release Backstage.
+- Do not compare a package version number directly with a Backstage release number.
+- Check the app's release line and the plugin package version.
+- Read the changelog for breaking changes, deprecations, and upgrade instructions.
+- Do not assume `^1.x` of a package is compatible with every Backstage release.
 
-Backstage có release line `main` và `next`. `next` giúp thử trước thay đổi sắp tới nhưng có ít bảo đảm hơn về breaking changes. Với production, chọn release ổn định và kiểm tra plugin trên đúng release đó.
+Backstage has `main` and `next` release lines. `next` lets you preview upcoming changes but offers fewer guarantees around breaking changes. For production, choose a stable release and test plugins against that exact release.
 
-### Quy tắc version skew cần nhớ
+### Version Skew Rules to Remember
 
-Theo Release & Versioning Policy của Backstage:
+According to the Backstage Release & Versioning Policy:
 
-1. Các package thuộc từng nhóm App Core phải cùng Backstage release.
-2. App Core phải ở cùng hoặc mới hơn Plugin Core và các dependency liên quan.
-3. Các package Plugin Core và Library của cùng một plugin phải cùng Backstage release.
-4. Frontend plugin và backend plugin tương ứng nên cùng release; khi cập nhật cặp này, backend phải được triển khai trước hoặc cùng lúc với frontend.
-5. Plugin Core/Library có thể cũ hơn App Core theo chính sách version skew; không tự ý trộn các package core của những release khác nhau.
+1. Packages within each App Core group must be on the same Backstage release.
+2. App Core must be on the same or a newer release than Plugin Core and related dependencies.
+3. Plugin Core and Library packages of the same plugin must be on the same Backstage release.
+4. Matching frontend and backend plugins should be on the same release; when updating this pair, the backend must be deployed before or simultaneously with the frontend.
+5. Plugin Core/Library may be older than App Core per the version skew policy; do not arbitrarily mix core packages from different releases.
 
-### Đọc package.json
+### Reading `package.json`
 
-Kiểm tra các trường sau:
+Check the following fields:
 
-| Trường | Cần xác minh |
+| Field | What to verify |
 | --- | --- |
-| `name` | Đúng package frontend/backend/module |
-| `version` | Release package đang cài |
-| `peerDependencies` | Phiên bản Backstage API hoặc React/MUI mà plugin yêu cầu |
-| `dependencies` | Thư viện runtime mà plugin kéo theo |
-| `engines` | Phiên bản Node.js được package hỗ trợ nếu có khai báo |
-| `exports` | Entry point mặc định, `/alpha`, `/beta` và các subpath |
-| `backstage.role` | Vai trò package nếu package khai báo metadata này |
+| `name` | Correct frontend/backend/module package |
+| `version` | Package release being installed |
+| `peerDependencies` | Backstage API or React/MUI versions required by the plugin |
+| `dependencies` | Runtime libraries pulled in by the plugin |
+| `engines` | Node.js versions supported by the package, if declared |
+| `exports` | Default entry point, `/alpha`, `/beta`, and subpaths |
+| `backstage.role` | Package role if declared in metadata |
 
-`peerDependencies` là ràng buộc quan trọng nhưng không phải bằng chứng đầy đủ. Plugin có thể build được nhưng vẫn lỗi runtime do API thay đổi, cấu hình thiếu hoặc backend route không được cài.
+`peerDependencies` is an important constraint but not complete proof. A plugin may build cleanly yet still fail at runtime due to API changes, missing configuration, or an uninstalled backend route.
 
-### Kiểm tra backstage.json của Community Plugins
+### Checking Community Plugins `backstage.json`
 
-Trong Community Plugins, compatibility table theo workspace được tạo từ trường Backstage version trong file `backstage.json` ở thư mục gốc workspace. Bảng này hữu ích để xem workspace đang nhắm tới release Backstage nào. Tuy nhiên, hãy đọc README và test của package cụ thể vì một workspace có thể chứa nhiều package với vai trò khác nhau.
+In Community Plugins, per-workspace compatibility tables are generated from the Backstage version field in the `backstage.json` file at the workspace root. This table is useful for seeing which Backstage release a workspace targets. However, read the specific package's README and tests because a workspace may contain multiple packages with different roles.
 
-### Các lệnh kiểm tra dependency
+### Dependency Inspection Commands
 
-Chạy từ root của Backstage monorepo:
+Run from the root of the Backstage monorepo:
 
 ```bash
 yarn why @backstage/core-plugin-api
@@ -427,7 +427,7 @@ yarn why @backstage/backend-plugin-api
 yarn why @backstage/backend-common
 ```
 
-Các lệnh trên giúp xác định package nào đưa API vào dependency graph và vì sao có nhiều phiên bản. Sau khi cài plugin, chạy:
+These commands show which packages bring an API into the dependency graph and why multiple versions exist. After installing a plugin, run:
 
 ```bash
 yarn install --immutable
@@ -436,187 +436,187 @@ yarn build
 yarn test
 ```
 
-Một số repository không có script `test` chung ở root; khi đó chạy test theo workspace/plugin README. Không dùng việc cài dependency thành công làm tiêu chí duy nhất để xác nhận tương thích.
+Some repositories do not have a shared root `test` script; in that case, run tests according to the workspace/plugin README. Do not use successful dependency installation as the sole criterion for confirming compatibility.
 
-## 6. Kiểm tra tương thích với hệ thống bên ngoài
+## 6. Checking Compatibility with External Systems
 
-Khả năng chạy trên Backstage frontend/backend không đồng nghĩa plugin tương thích với mọi phiên bản dịch vụ bên ngoài. Plugin Kubernetes có thể cần API Kubernetes cụ thể; plugin Git provider có thể yêu cầu GitHub Enterprise hoặc GitLab phiên bản nhất định; plugin CI/CD có thể cần API endpoint và quyền riêng.
+Being able to run on the Backstage frontend/backend does not mean a plugin is compatible with every version of an external service. A Kubernetes plugin may require specific Kubernetes APIs; a Git provider plugin may require a specific GitHub Enterprise or GitLab version; a CI/CD plugin may need specific API endpoints and permissions.
 
-Hãy đánh giá riêng các yếu tố:
+Evaluate these factors separately:
 
-| Hạng mục | Câu hỏi cần trả lời |
+| Item | Questions to answer |
 | --- | --- |
-| External product/version | Plugin đã được kiểm thử với phiên bản sản phẩm nào? |
-| API protocol | REST, GraphQL, webhook hay API phiên bản cụ thể? |
-| Authentication | OAuth app, PAT, service account, workload identity hay token riêng? |
-| Network | Backend có thể truy cập endpoint qua DNS, proxy, TLS và firewall không? |
-| Permissions | Token cần scope/role nào và có tuân theo least privilege không? |
-| Rate limit | Plugin xử lý retry, pagination và throttling như thế nào? |
-| Configuration | Có schema, ví dụ và danh sách biến môi trường bắt buộc không? |
-| Data model | Plugin giả định trường hoặc định dạng nào từ dịch vụ bên ngoài? |
+| External product/version | Which product versions has the plugin been tested with? |
+| API protocol | REST, GraphQL, webhooks, or specific API versions? |
+| Authentication | OAuth app, PAT, service account, workload identity, or custom token? |
+| Network | Can the backend reach the endpoint via DNS, proxy, TLS, and firewall? |
+| Permissions | Which scopes/roles does the token need, and does it follow least privilege? |
+| Rate limits | How does the plugin handle retries, pagination, and throttling? |
+| Configuration | Are there a schema, examples, and a list of required environment variables? |
+| Data model | Which fields or formats does the plugin assume from the external service? |
 
-Credential cho dịch vụ bên ngoài thường phải được giữ ở backend. Không đưa token server-side vào cấu hình frontend hoặc bundle JavaScript. Kiểm tra API proxy, CORS, authorization và quyền truy cập của user.
+Credentials for external services should generally reside in the backend. Never put server-side tokens into frontend configuration or the JavaScript bundle. Verify API proxies, CORS, authorization, and user access permissions.
 
-## 7. Quy trình đánh giá một plugin trước khi cài
+## 7. Pre-Installation Plugin Evaluation Process
 
-Thực hiện lần lượt:
+Perform these steps in order:
 
-1. **Xác định nhu cầu:** plugin cần page, entity card, backend API, provider, action hay module?
-2. **Tìm package đúng:** xác định package frontend, backend, module và library liên quan.
-3. **Đọc README:** ghi lại lệnh cài, cấu hình, route, annotation và dependency bắt buộc.
-4. **Kiểm tra frontend system:** tìm legacy API, `createFrontendPlugin`, entry point `/alpha` và trạng thái feature discovery.
-5. **Kiểm tra backend system:** tìm legacy router/`PluginEnvironment`, `createBackendPlugin`, `createBackendModule` và extension point.
-6. **Kiểm tra release:** so sánh Backstage version đã test, peer dependencies, changelog và version skew.
-7. **Kiểm tra external target:** xác nhận API version, authentication, network, rate limit và quyền.
-8. **Cài trong môi trường thử nghiệm:** cài package vào đúng workspace và cấu hình bằng secret test.
-9. **Build và test:** chạy type check, build, unit test và test tích hợp theo README.
-10. **Smoke test:** mở page, xác nhận route, gọi backend API, kiểm tra entity card và xác thực bằng user có quyền khác nhau.
-11. **Ghi nhận kết quả:** lưu phiên bản plugin, release Backstage, frontend/backend support, external system và các giới hạn đã biết.
+1. **Define the need:** Does the plugin need a page, entity card, backend API, provider, action, or module?
+2. **Locate the right packages:** Identify frontend, backend, module, and related library packages.
+3. **Read the README:** Note install commands, configuration, routes, annotations, and mandatory dependencies.
+4. **Check the frontend system:** Look for legacy APIs, `createFrontendPlugin`, `/alpha` entry points, and feature discovery status.
+5. **Check the backend system:** Look for legacy router/`PluginEnvironment`, `createBackendPlugin`, `createBackendModule`, and extension points.
+6. **Check releases:** Compare tested Backstage versions, peer dependencies, changelogs, and version skew.
+7. **Check external targets:** Confirm API version, authentication, network, rate limits, and permissions.
+8. **Install in a test environment:** Install packages into the proper workspace and configure with test secrets.
+9. **Build and test:** Run type checking, build, unit tests, and integration tests per the README.
+10. **Smoke test:** Open pages, verify routes, call backend APIs, check entity cards, and verify with users of different permission levels.
+11. **Document results:** Record plugin version, Backstage release, frontend/backend support, external system, and known limitations.
 
-### Bảng ghi nhận compatibility
+### Compatibility Record Table
 
-| Trục | Trạng thái cần ghi | Bằng chứng |
+| Axis | Status to record | Evidence |
 | --- | --- | --- |
-| Frontend legacy | Có / Không / Chưa rõ | README, legacy export, test |
-| Frontend mới | Có / Alpha / Chưa có / Chưa rõ | `/alpha`, feature export, compatibility table |
-| Backend legacy | Có / Không / Chưa rõ | `createRouter`, `PluginEnvironment`, test |
-| Backend mới | Có / Bridge / Chưa có / Chưa rõ | `createBackendPlugin`, module, `legacyPlugin` |
-| Backstage release | Phiên bản đã test | `backstage.json`, compatibility table, CI |
-| External product | Phiên bản/API đã test | README, changelog, integration tests |
-| Node.js/TypeScript | Phiên bản hỗ trợ | `engines`, root app config và CI |
-| Security/configuration | Đạt / Cần xử lý | Config schema, token scopes, auth tests |
+| Legacy frontend | Yes / No / Unknown | README, legacy export, tests |
+| New frontend | Yes / Alpha / Not available / Unknown | `/alpha`, feature export, compatibility table |
+| Legacy backend | Yes / No / Unknown | `createRouter`, `PluginEnvironment`, tests |
+| New backend | Yes / Bridge / Not available / Unknown | `createBackendPlugin`, module, `legacyPlugin` |
+| Backstage release | Tested version | `backstage.json`, compatibility table, CI |
+| External product | Tested version/API | README, changelog, integration tests |
+| Node.js/TypeScript | Supported versions | `engines`, root app config, and CI |
+| Security/configuration | Pass / Needs action | Config schema, token scopes, auth tests |
 
-Nếu chưa tìm thấy bằng chứng cho một trục, ghi `Chưa xác minh` và chạy thử nghiệm. Không chuyển trạng thái đó thành `Có` chỉ vì package được publish trên npm.
+If evidence for an axis cannot be found, record `Unverified` and run tests. Do not change that status to `Yes` simply because the package is published on npm.
 
-## 8. Ví dụ thực hành: đánh giá một plugin full-stack
+## 8. Hands-On Example: Evaluating a Full-Stack Plugin
 
-Giả sử nhóm Platform muốn cài plugin `release-dashboard` để hiển thị release trong entity page và gọi API nội bộ.
+Suppose the Platform team wants to install a `release-dashboard` plugin to display releases on entity pages and call an internal API.
 
-### Bước 1: Xác định package
+### Step 1: Identify Packages
 
-Giả sử nhà phát hành cung cấp:
+Suppose the publisher provides:
 
 - `@acme/plugin-release-dashboard`: frontend.
 - `@acme/plugin-release-dashboard-backend`: backend.
 - `@acme/plugin-release-dashboard-common`: shared types.
 
-Đọc README để xác định package nào cần cài và cấu hình bắt buộc. Không cài mỗi frontend nếu page phụ thuộc endpoint backend chưa được triển khai.
+Read the README to determine which packages need to be installed and required configurations. Do not install only the frontend if the page depends on backend endpoints that have not been deployed.
 
-### Bước 2: Kiểm tra frontend
+### Step 2: Check Frontend
 
-Nếu package chỉ export legacy `ReleaseDashboardCard`, kiểm tra app đang dùng frontend legacy hay new frontend. Nếu app dùng frontend mới, tìm export `/alpha` hoặc conversion guide. Xác minh entity card xuất hiện đúng vị trí và nhận đúng entity context.
+If the package only exports a legacy `ReleaseDashboardCard`, check whether the app uses the legacy or new frontend. If the app uses the new frontend, look for an `/alpha` export or conversion guide. Verify the entity card appears in the right place and receives the proper entity context.
 
-### Bước 3: Kiểm tra backend
+### Step 3: Check Backend
 
-Nếu backend package export default `createBackendPlugin` instance, có thể nạp trực tiếp trong backend mới. Nếu README chỉ cung cấp router factory, kiểm tra có `legacyPlugin` bridge tương thích hay cần migration.
+If the backend package default-exports a `createBackendPlugin` instance, it can be loaded directly into the new backend. If the README only provides a router factory, check whether a `legacyPlugin` bridge is compatible or if migration is required.
 
-### Bước 4: Kiểm tra phiên bản
+### Step 4: Check Versions
 
-Đối chiếu `peerDependencies` của cả frontend/backend/common package với release app. Đảm bảo frontend và backend package cùng plugin release theo version skew policy. Nếu backend thay đổi API, triển khai backend trước hoặc cùng lúc với frontend.
+Cross-check `peerDependencies` of the frontend, backend, and common packages against the app release. Ensure frontend and backend packages share the same plugin release per the version skew policy. If the backend changes APIs, deploy the backend before or alongside the frontend.
 
-### Bước 5: Kiểm tra tích hợp
+### Step 5: Test Integration
 
-- Cấu hình URL API nội bộ ở backend.
-- Inject token qua secret manager.
-- Kiểm tra user không có quyền release không xem được thao tác nhạy cảm.
-- Kiểm tra timeout, retry và rate limit.
-- Mở entity page, xác nhận card tải dữ liệu đúng và backend log không lộ token.
+- Configure the internal API URL in the backend.
+- Inject tokens via a secret manager.
+- Verify users without release permissions cannot view sensitive actions.
+- Check timeouts, retries, and rate limits.
+- Open the entity page, verify the card loads data properly, and confirm backend logs do not expose tokens.
 
-### Bước 6: Ghi kết quả
+### Step 6: Record Results
 
-Ví dụ kết quả sau khi kiểm thử trong môi trường staging:
+Example results after testing in staging:
 
-| Hạng mục | Kết quả ví dụ |
+| Item | Example result |
 | --- | --- |
-| Frontend legacy | Có |
-| Frontend mới | Có, export `/alpha` |
-| Backend legacy | Có |
-| Backend mới | Có, plugin export default theo new backend system |
-| Backstage release | Ghi release chính xác đã kiểm thử |
-| External API | Đã kiểm thử với API version của staging |
-| Security | Token ở backend; permission test đạt |
+| Legacy frontend | Yes |
+| New frontend | Yes, `/alpha` export |
+| Legacy backend | Yes |
+| New backend | Yes, plugin default-exported under new backend system |
+| Backstage release | Record exact tested release |
+| External API | Tested against staging API version |
+| Security | Token on backend; permission tests passed |
 
-Đây chỉ là ví dụ định dạng báo cáo. Không áp dụng kết quả minh họa này cho một plugin thật nếu chưa chạy test.
+This is only a report format example. Do not apply these illustrative results to a real plugin without running tests.
 
 ## 9. Troubleshooting
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách kiểm tra |
+| Symptom | Common cause | How to check |
 | --- | --- | --- |
-| Package cài được nhưng plugin không xuất hiện | Feature discovery không bật hoặc export path sai | Kiểm tra `app.packages`, `@backstage/cli`, `exports` và app startup log |
-| Import `/alpha` không tìm thấy | Plugin không export subpath đó hoặc version package quá cũ | Kiểm tra `package.json` và phiên bản cài |
-| Legacy plugin không cài được vào frontend mới | Chưa có new frontend export | Dùng converter cho third-party plugin hoặc chờ/nâng cấp package |
-| Backend mới báo thiếu `createBackendPlugin` | Plugin chỉ có legacy router | Kiểm tra `legacyPlugin` bridge hoặc phiên bản backend plugin mới |
-| Module không được nạp | Thiếu plugin mục tiêu hoặc sai `pluginId` | Kiểm tra `backend.add`, module target và extension point |
-| Module cài được nhưng extension không hoạt động | Module phụ thuộc extension point không được plugin export | Kiểm tra đúng node package và version |
-| TypeScript báo peer dependency mismatch | Core API versions lệch hoặc package cũ | Chạy `yarn why`, xem peerDependencies và version skew |
-| Frontend chạy nhưng API 404 | Backend plugin chưa cài, route khác hoặc proxy sai | Kiểm tra backend package, route và app proxy config |
-| API trả 401/403 | Credential, auth policy hoặc user permission sai | Kiểm tra token scope, identity và backend authorization |
-| Plugin lỗi khi gọi external API | API version, TLS, proxy, DNS hoặc rate limit | Kiểm tra backend logs, network và provider API |
-| Build thành công nhưng runtime lỗi | API thay đổi, config thiếu hoặc dependency trùng | Kiểm tra changelog, runtime logs và integration tests |
-| Frontend/backend chạy khác release | Version skew giữa hai package | Đối chiếu release và triển khai backend trước/cùng frontend |
+| Package installs but plugin does not appear | Feature discovery disabled or wrong export path | Check `app.packages`, `@backstage/cli`, `exports`, and app startup logs |
+| `/alpha` import not found | Plugin does not export that subpath or package version is too old | Check `package.json` and installed version |
+| Legacy plugin fails to install into new frontend | No new frontend export yet | Use converter for third-party plugins or wait/upgrade package |
+| New backend reports missing `createBackendPlugin` | Plugin only has legacy router | Check `legacyPlugin` bridge or newer backend plugin version |
+| Module fails to load | Missing target plugin or wrong `pluginId` | Check `backend.add`, module target, and extension point |
+| Module installs but extension does not run | Module depends on extension point not exported by plugin | Check exact node package and version |
+| TypeScript reports peer dependency mismatch | Core API versions misaligned or package outdated | Run `yarn why`, inspect peerDependencies and version skew |
+| Frontend runs but API returns 404 | Backend plugin not installed, wrong route, or wrong proxy | Check backend package, route, and app proxy config |
+| API returns 401/403 | Wrong credentials, auth policy, or user permissions | Check token scope, identity, and backend authorization |
+| Plugin fails calling external API | API version, TLS, proxy, DNS, or rate limit | Check backend logs, network, and provider API |
+| Build succeeds but runtime fails | API change, missing config, or duplicate dependency | Check changelog, runtime logs, and integration tests |
+| Frontend/backend run different releases | Version skew between the two packages | Compare releases and deploy backend before/with frontend |
 
-## 10. Checklist nghiệm thu production
+## 10. Production Acceptance Checklist
 
-- [ ] Xác định đúng package frontend, backend, module và shared library.
-- [ ] Đã ghi rõ frontend legacy/new system support.
-- [ ] Đã ghi rõ backend legacy/new system support.
-- [ ] Đã kiểm tra `package.json`, exports và peerDependencies.
-- [ ] Đã xác định Backstage release mà plugin được kiểm thử.
-- [ ] Đã kiểm tra release skew giữa App Core, Plugin Core và các package cùng plugin.
-- [ ] Frontend plugin và backend plugin tương ứng được phát hành tương thích.
-- [ ] Đã xác định API/version của hệ thống bên ngoài.
-- [ ] Cấu hình, secret và permission được kiểm tra.
-- [ ] Đã build và chạy test trong môi trường staging.
-- [ ] Đã kiểm thử page, route, API, entity extension và các luồng lỗi.
-- [ ] Đã có phương án bridge/migration nếu một phía còn legacy.
-- [ ] Có người sở hữu plugin, kế hoạch cập nhật và cách theo dõi changelog.
+- [ ] Correctly identified frontend, backend, module, and shared library packages.
+- [ ] Documented legacy/new frontend system support.
+- [ ] Documented legacy/new backend system support.
+- [ ] Checked `package.json`, exports, and peerDependencies.
+- [ ] Identified the Backstage release the plugin was tested against.
+- [ ] Checked release skew across App Core, Plugin Core, and packages of the same plugin.
+- [ ] Corresponding frontend and backend plugins are compatibly released.
+- [ ] Identified external system API/version.
+- [ ] Configuration, secrets, and permissions verified.
+- [ ] Built and tested in a staging environment.
+- [ ] Tested pages, routes, APIs, entity extensions, and error flows.
+- [ ] Bridge/migration plan in place if one side is still legacy.
+- [ ] Plugin owner, update plan, and changelog monitoring process assigned.
 
-## 11. Bài thực hành
+## 11. Lab Exercise
 
-**Bối cảnh:** nhóm Platform cần lựa chọn một plugin CI/CD của Community Plugins để hiển thị build status trên Component page. Backstage app đang trong giai đoạn chuyển sang frontend system mới và backend system mới.
+**Scenario:** The Platform team needs to select a CI/CD plugin from Community Plugins to display build status on Component pages. The Backstage app is currently migrating to the new frontend system and new backend system.
 
-**Yêu cầu:**
+**Requirements:**
 
-1. Tìm package frontend, backend và các module liên quan của plugin.
-2. Kiểm tra README, `package.json`, peerDependencies, exports và changelog.
-3. Xác định plugin hỗ trợ frontend legacy, frontend mới, backend legacy và backend mới.
-4. Tìm phiên bản Backstage đã được workspace/plugin kiểm thử.
-5. Xác định API version và credential cần thiết của CI provider.
-6. Cài plugin vào môi trường staging; nếu cần compatibility wrapper, ghi lại lý do và giới hạn.
-7. Build frontend/backend và chạy test theo README.
-8. Mở Component page, xác nhận build status hiển thị và backend gọi được CI API.
-9. Thử user không có quyền truy cập project để xác nhận dữ liệu được bảo vệ.
-10. Ghi kết quả vào bảng compatibility và đề xuất điều kiện để đưa plugin lên production.
+1. Find the plugin's frontend package, backend package, and related modules.
+2. Inspect the README, `package.json`, peerDependencies, exports, and changelog.
+3. Determine whether the plugin supports legacy frontend, new frontend, legacy backend, and new backend.
+4. Find the Backstage version tested by the workspace/plugin.
+5. Identify the required API version and credentials for the CI provider.
+6. Install the plugin in staging; if a compatibility wrapper is needed, document the rationale and limitations.
+7. Build frontend/backend and run tests per the README.
+8. Open a Component page, verify build status renders, and confirm the backend calls the CI API.
+9. Test with a user lacking project access to verify data is protected.
+10. Record results in the compatibility table and propose conditions for promoting the plugin to production.
 
-**Tiêu chí hoàn thành:** có bằng chứng cho từng trục frontend/backend; phiên bản Backstage và external API được xác định; package/dependency build thành công; UI và backend hoạt động trong staging; quyền truy cập và credential được kiểm tra; các giới hạn legacy/alpha được ghi rõ.
+**Completion criteria:** Evidence documented for each frontend/backend axis; Backstage and external API versions identified; packages/dependencies build cleanly; UI and backend function in staging; access permissions and credentials verified; legacy/alpha limitations clearly recorded.
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Self-Check Questions
 
-1. Vì sao phải đánh giá frontend compatibility và backend compatibility độc lập?
-2. Package suffix `-backend`, `-react`, `-node` và `-common` cho biết điều gì?
-3. `createFrontendPlugin` khác `createPlugin` legacy ở điểm nào?
-4. `createBackendPlugin` và `createBackendModule` có vai trò gì?
-5. Backend module phải được cài ở đâu so với plugin mà nó mở rộng?
-6. Export `/alpha` có chứng minh toàn bộ plugin đã stable không?
-7. `convertLegacyPlugin` giải quyết vấn đề gì và giới hạn của nó là gì?
-8. `legacyPlugin` bridge khác với việc migrate plugin sang new backend system như thế nào?
-9. Vì sao phải kiểm tra Backstage release và peerDependencies cùng lúc?
-10. Vì sao backend plugin của một cặp full-stack cần triển khai trước hoặc cùng frontend?
+1. Why must frontend compatibility and backend compatibility be evaluated independently?
+2. What do the package suffixes `-backend`, `-react`, `-node`, and `-common` indicate?
+3. How does `createFrontendPlugin` differ from legacy `createPlugin`?
+4. What roles do `createBackendPlugin` and `createBackendModule` play?
+5. Where must a backend module be installed relative to the plugin it extends?
+6. Does an `/alpha` export prove an entire plugin is stable?
+7. What problem does `convertLegacyPlugin` solve and what are its limitations?
+8. How does the `legacyPlugin` bridge differ from migrating a plugin to the new backend system?
+9. Why must you check both the Backstage release and peerDependencies together?
+10. Why does the backend plugin of a full-stack pair need to be deployed before or alongside the frontend?
 
-**Gợi ý:** hai trục là độc lập; suffix cho biết vai trò package; frontend mới dùng plugin instance/extensions; backend mới dùng plugin/module và extension points; module cùng backend instance với plugin đích; `/alpha` chỉ biểu thị release stage của export; converter cần chỉ định extension; legacyPlugin là cầu nối; release và peer dependencies xác định version compatibility; frontend/backend cùng plugin cần cùng release.
+**Hints:** The two axes are independent; suffixes indicate package roles; new frontend uses plugin instances/extensions; new backend uses plugins/modules and extension points; modules share the same backend instance as the target plugin; `/alpha` only indicates the export's release stage; converters require specifying extensions; legacyPlugin is a bridge; release and peer dependencies determine version compatibility; frontend/backend of the same plugin must share the same release.
 
-## Tài liệu tham khảo
+## References
 
-- [Backstage – Architecture Overview](https://backstage.io/docs/overview/architecture-overview/) — app, frontend, backend và cấu trúc package plugin.
-- [Backstage – Release & Versioning Policy](https://backstage.io/docs/overview/versioning-policy/) — Backstage release, package versioning, version skew và release stages.
-- [Backstage – Installing Frontend Plugins](https://backstage.io/docs/frontend-system/building-apps/installing-plugins/) — feature discovery, cài package và cài thủ công.
-- [Backstage – Frontend Plugins](https://backstage.io/docs/frontend-system/architecture/plugins/) — `createFrontendPlugin`, plugin ID, extensions và routes.
-- [Backstage – Converting 3rd-party Plugins](https://backstage.io/docs/frontend-system/building-apps/plugin-conversion/) — compatibility utilities cho frontend plugin legacy.
-- [Backstage Community Plugins – New Frontend System Support](https://github.com/backstage/community-plugins/blob/main/docs/compatibility/new-frontend-system.md) — trạng thái hỗ trợ frontend system mới, release đã kiểm thử và entry point alpha.
-- [Backstage – Backend System](https://backstage.io/docs/backend-system/) — plugin, module, service và khả năng tách backend deployment.
-- [Backstage – Plugin Modules](https://backstage.io/docs/backend-system/architecture/modules/) — extension points và cách module mở rộng plugin.
-- [Backstage – Migrating your Backend](https://backstage.io/docs/backend-system/building-backends/migrating/) — chuyển backend app và dùng `legacyPlugin` trong giai đoạn migrate.
-- [Backstage – Migrating Frontend Plugins](https://backstage.io/docs/frontend-system/building-plugins/migrating/) — chuyển plugin frontend sang extension-based system.
-- [Backstage Community Plugins – Compatibility](https://github.com/backstage/community-plugins/tree/main/docs/compatibility) — bảng tương thích Backstage release và hệ thống frontend/backend mới.
+- [Backstage – Architecture Overview](https://backstage.io/docs/overview/architecture-overview/) — app, frontend, backend, and plugin package structure.
+- [Backstage – Release & Versioning Policy](https://backstage.io/docs/overview/versioning-policy/) — Backstage releases, package versioning, version skew, and release stages.
+- [Backstage – Installing Frontend Plugins](https://backstage.io/docs/frontend-system/building-apps/installing-plugins/) — feature discovery, installing packages, and manual installation.
+- [Backstage – Frontend Plugins](https://backstage.io/docs/frontend-system/architecture/plugins/) — `createFrontendPlugin`, plugin ID, extensions, and routes.
+- [Backstage – Converting 3rd-party Plugins](https://backstage.io/docs/frontend-system/building-apps/plugin-conversion/) — compatibility utilities for legacy frontend plugins.
+- [Backstage Community Plugins – New Frontend System Support](https://github.com/backstage/community-plugins/blob/main/docs/compatibility/new-frontend-system.md) — new frontend system support status, tested releases, and alpha entry points.
+- [Backstage – Backend System](https://backstage.io/docs/backend-system/) — plugins, modules, services, and split backend deployment capabilities.
+- [Backstage – Plugin Modules](https://backstage.io/docs/backend-system/architecture/modules/) — extension points and how modules extend plugins.
+- [Backstage – Migrating your Backend](https://backstage.io/docs/backend-system/building-backends/migrating/) — migrating backend apps and using `legacyPlugin` during migration.
+- [Backstage – Migrating Frontend Plugins](https://backstage.io/docs/frontend-system/building-plugins/migrating/) — migrating frontend plugins to the extension-based system.
+- [Backstage Community Plugins – Compatibility](https://github.com/backstage/community-plugins/tree/main/docs/compatibility) — compatibility tables for Backstage releases and new frontend/backend systems.
 
-Tài liệu compatibility của plugin community thay đổi theo từng release và trạng thái repository. Hãy kiểm tra lại README, bảng compatibility, package exports và changelog của đúng phiên bản plugin trước khi triển khai. Bài học này hướng dẫn quy trình đánh giá; kết quả tương thích cuối cùng cần được xác nhận bằng build và integration test trên Backstage app thực tế.
+Community plugin compatibility documentation changes with each release and repository state. Re-check the README, compatibility tables, package exports, and changelog for the exact plugin version before deployment. This lesson guides the evaluation process; final compatibility must be confirmed by building and running integration tests on your actual Backstage app.

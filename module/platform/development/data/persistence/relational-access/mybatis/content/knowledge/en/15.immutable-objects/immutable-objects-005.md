@@ -1,8 +1,8 @@
-# Ánh xạ Java record và kiểm chứng constructor được lựa chọn
+# Mapping Java Records and Verifying the Selected Constructor
 
-## 1. Record là một hợp đồng dữ liệu đầu ra
+## 1. A Record Is an Output Data Contract
 
-Một truy vấn đọc danh mục sản phẩm có thể trả về một mô hình nhỏ gồm mã định danh, SKU và đơn giá. Java record biểu diễn mô hình này ngắn gọn:
+A catalog read query can return a small model consisting of an identifier, SKU, and unit price. A Java record represents this model concisely:
 
 ```java
 package com.example.catalog;
@@ -13,15 +13,15 @@ public record ProductRow(Long id, String sku, BigDecimal unitPrice) {
 }
 ```
 
-Record có constructor chuẩn, gọi là *canonical constructor*, tương ứng với danh sách component trong phần khai báo. Với ví dụ trên, chữ ký là `ProductRow(Long, String, BigDecimal)`. Accessor là `id()`, `sku()`, `unitPrice()`. Các đặc điểm này được mô tả trong [hướng dẫn Record Classes của Oracle](https://docs.oracle.com/en/java/javase/21/language/records.html).
+A record has a standard constructor, called the *canonical constructor*, matching the component list in its declaration. In the example above, the signature is `ProductRow(Long, String, BigDecimal)`. The accessors are `id()`, `sku()`, and `unitPrice()`. These characteristics are described in [Oracle's Record Classes guide](https://docs.oracle.com/en/java/javase/21/language/records.html).
 
-Record phù hợp với kết quả đọc có cấu trúc rõ ràng. Khi đưa vào MyBatis, cần xác định cách tạo record từ một hàng kết quả và kiểm chứng từng giá trị truyền vào đúng component. Tên `record` trong Java không tự mô tả nhãn cột SQL, kiểu chuyển đổi JDBC hoặc quy tắc chọn một constructor bổ sung.
+Records fit read results with a clear structure. When bringing them into MyBatis, determine how the record is created from a result row and verify each value goes into the right component. The `record` keyword in Java does not by itself describe SQL column labels, JDBC type conversions, or rules for selecting an additional constructor.
 
-Bài học sử dụng Java 17 trở lên và API MyBatis 3. Khi áp dụng trong dự án, cần kiểm tra phiên bản MyBatis thực sự được nạp lúc chạy, bao gồm phiên bản do Spring Boot Starter quản lý. Các ví dụ dưới đây tập trung vào kết quả đọc một hàng, không cấu hình toàn bộ ứng dụng hoặc cơ sở dữ liệu.
+This lesson uses Java 17 or newer and MyBatis 3 APIs. When applying in a project, verify the MyBatis version actually loaded at runtime, including the version managed by Spring Boot Starter. The examples below focus on single-row read results without configuring an entire application or database.
 
-## 2. Bắt đầu với constructor mapping tường minh
+## 2. Start with Explicit Constructor Mapping
 
-Để dễ đối chiếu, hãy khai báo đủ đối số canonical constructor trong `resultMap`:
+To make reconciliation straightforward, declare all canonical constructor arguments in `resultMap`:
 
 ```xml
 <resultMap id="productRowMap"
@@ -35,15 +35,15 @@ Bài học sử dụng Java 17 trở lên và API MyBatis 3. Khi áp dụng tron
 </resultMap>
 ```
 
-Các phần tử theo thứ tự `Long`, `String`, `BigDecimal` khớp chữ ký canonical constructor. `column` chỉ nhãn trong kết quả SQL. Cấu hình constructor mapping được MyBatis mô tả tại [mục constructor của Mapper XML](https://mybatis.org/mybatis-3/sqlmap-xml.html#constructor).
+The elements in the order `Long`, `String`, `BigDecimal` match the canonical constructor signature. `column` points to the label in the SQL result. Constructor mapping configuration is documented by MyBatis in the [constructor section of Mapper XML](https://mybatis.org/mybatis-3/sqlmap-xml.html#constructor).
 
-| Kết quả SQL | Kiểu đối số | Component của ví dụ |
+| SQL result | Argument type | Example component |
 | --- | --- | --- |
 | `product_id` | `java.lang.Long` | `id` |
 | `sku` | `java.lang.String` | `sku` |
 | `unit_price` | `java.math.BigDecimal` | `unitPrice` |
 
-Mapper Java:
+Java Mapper:
 
 ```java
 package com.example.catalog;
@@ -55,7 +55,7 @@ public interface ProductMapper {
 }
 ```
 
-Mapper XML hoàn chỉnh:
+Complete XML Mapper:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8" ?>
@@ -82,13 +82,13 @@ Mapper XML hoàn chỉnh:
 </mapper>
 ```
 
-Trong ví dụ này, `autoMapping="false"` giữ hợp đồng kết quả ở đúng ba khai báo trong constructor. `useCache="false"` giúp lần đọc phục vụ quan sát không lấy kết quả từ cache cấp hai; khi quan sát cần mở phiên mới để tránh kết quả đã có trong cache cục bộ của phiên.
+In this example, `autoMapping="false"` keeps the result contract to the exact three constructor declarations. `useCache="false"` prevents an observational read from pulling results from the second-level cache; when observing, open a fresh session to avoid results already held in the session's local cache.
 
-Việc chọn SQL vẫn thuộc trách nhiệm ứng dụng. Nếu chỉ cần ba giá trị, câu SELECT nên thể hiện rõ ba cột để người đọc có thể đối chiếu với kiểu đầu ra.
+Choosing the SQL remains the application's responsibility. If only three values are needed, the SELECT statement should explicitly show those three columns so readers can reconcile them with the output type.
 
-## 3. Compact constructor vẫn là canonical constructor
+## 3. A Compact Constructor Is Still the Canonical Constructor
 
-Record có thể kiểm tra dữ liệu trước khi hoàn tất khởi tạo:
+A record can validate data before completing initialization:
 
 ```java
 package com.example.catalog;
@@ -108,15 +108,15 @@ public record ProductRow(Long id, String sku, BigDecimal unitPrice) {
 }
 ```
 
-Khối `public ProductRow { ... }` là cú pháp compact của canonical constructor. Nó vẫn nhận ba tham số theo danh sách component. Trong cú pháp này, trình biên dịch thực hiện phép gán vào các field sau phần thân; không thêm những dòng `this.id = id` như khi viết constructor chuẩn đầy đủ. [Oracle mô tả compact constructor và phép gán component](https://docs.oracle.com/en/java/javase/21/language/records.html).
+The `public ProductRow { ... }` block is the compact syntax of the canonical constructor. It still accepts three parameters matching the component list. In this syntax, the compiler performs field assignments after the body; do not add lines such as `this.id = id` as when writing a full standard constructor. [Oracle describes compact constructors and component assignment](https://docs.oracle.com/en/java/javase/21/language/records.html).
 
-Với mô hình trên, truy vấn phải cung cấp giá trị hợp lệ cho cả ba component. Nếu hàng dữ liệu có `unit_price = NULL`, việc khởi tạo có thể thất bại theo chính điều kiện của mô hình. Cần phân biệt tình huống này với việc không có hàng nào khớp `WHERE`, khi phương thức tìm một kết quả có thể trả `null`.
+With the model above, the query must provide valid values for all three components. If a data row has `unit_price = NULL`, instantiation can fail per the model's own condition. Distinguish this situation from no row matching `WHERE`, where a single-result lookup method can return `null`.
 
-Quyết định từ chối giá trị `null` là lựa chọn của ví dụ. Một mô hình khác có thể cho phép vắng mặt ở một số component bằng wrapper hoặc kiểu tham chiếu phù hợp. Trước khi dùng primitive như `long`, hãy xác định rõ cột nguồn có thể mang SQL `NULL` hay không, kể cả khi cột đến từ một nhánh `LEFT JOIN`.
+Deciding to reject `null` values is the example's choice. Another model might allow absence on certain components using wrappers or appropriate reference types. Before using a primitive like `long`, determine clearly whether the source column can hold SQL `NULL`, even when the column comes from a `LEFT JOIN` branch.
 
-## 4. Khi record có constructor bổ sung
+## 4. When a Record Has an Additional Constructor
 
-Giả sử cùng record cung cấp một constructor tiện lợi cho mã Java gọi trực tiếp:
+Suppose the same record provides a convenience constructor for direct Java callers:
 
 ```java
 package com.example.catalog;
@@ -140,22 +140,22 @@ public record ProductRow(Long id, String sku, BigDecimal unitPrice) {
 }
 ```
 
-Lúc này lớp có hai chữ ký:
+Now the class has two signatures:
 
 ```text
 ProductRow(Long, String, BigDecimal)  // canonical
-ProductRow(Long, String)              // bổ sung
+ProductRow(Long, String)              // additional
 ```
 
-Hai đường gọi mang ý nghĩa khác nhau. Lời gọi ba đối số giữ đơn giá người gọi cung cấp. Lời gọi hai đối số tạo một giá trị mặc định theo quy ước của constructor tiện lợi. Trong ứng dụng thực tế, chỉ nên cung cấp giá trị mặc định này khi mô hình nghiệp vụ cho phép.
+The two call paths carry different meanings. The three-argument call preserves the unit price provided by the caller. The two-argument call creates a default value according to the convenience constructor's convention. In a real application, only provide such a default value when the domain model permits it.
 
-`resultMap` ở phần trước vẫn khai báo ba đối số với kiểu cụ thể, vì vậy mô tả chữ ký ba tham số. Khi thay mô hình hoặc thay truy vấn, hãy xem lại chính hợp đồng này. Không nên dựa vào giả định rằng framework luôn chọn canonical constructor chỉ vì lớp đích là record.
+The `resultMap` from earlier still declares three arguments with specific types, so it describes the three-parameter signature. When changing the model or query, review this contract itself. Do not rely on assuming the framework always chooses the canonical constructor simply because the target type is a record.
 
-MyBatis có đường xử lý riêng cho constructor mapping tường minh và constructor tự động; mã nguồn `createResultObject` thể hiện việc đọc constructor mappings trước khi đi sang đường tự động khi không có mappings. Có thể đối chiếu tại [DefaultResultSetHandler](https://mybatis.org/mybatis-3/xref/org/apache/ibatis/executor/resultset/DefaultResultSetHandler.html).
+MyBatis has separate execution paths for explicit constructor mapping and automatic constructor mapping; the `createResultObject` source shows reading constructor mappings first before falling back to the automatic path when no mappings exist. You can verify this in [DefaultResultSetHandler](https://mybatis.org/mybatis-3/xref/org/apache/ibatis/executor/resultset/DefaultResultSetHandler.html).
 
-## 5. Kiểm chứng bằng dữ liệu phân biệt được hai đường khởi tạo
+## 5. Verifying with Data That Distinguishes Both Instantiation Paths
 
-Một hàng với giá bằng không không giúp phân biệt constructor hai đối số với constructor ba đối số trong ví dụ trên. Hãy dùng dữ liệu có giá khác không:
+A row with a price of zero does not distinguish the two-argument constructor from the three-argument constructor in the example above. Use data with a non-zero price:
 
 ```sql
 CREATE TABLE catalog_product (
@@ -168,7 +168,7 @@ INSERT INTO catalog_product (product_id, sku, unit_price)
 VALUES (701, 'REC-701', 125000.50);
 ```
 
-Sau khi đã tạo `SqlSessionFactory`, đăng ký Mapper/XML và chuẩn bị dữ liệu trong cơ sở dữ liệu học tập, có thể dùng một phép kiểm chứng nhỏ:
+After creating `SqlSessionFactory`, registering the Mapper/XML, and preparing the data in a practice database, a small verification check can be used:
 
 ```java
 import java.math.BigDecimal;
@@ -202,24 +202,24 @@ public final class RecordMappingProbe {
 }
 ```
 
-Trong đoạn mã trên, `ProductRow` và `ProductMapper` được đặt cùng package với lớp quan sát hoặc được import từ package `com.example.catalog`. Đoạn mã giả định `factory` dùng chính cơ sở dữ liệu chứa hàng `701`; nó không tự tạo schema, kết nối hay đăng ký tài nguyên.
+In the code above, `ProductRow` and `ProductMapper` are placed in the same package as the probe class or imported from `com.example.catalog`. The snippet assumes `factory` points to the database containing row `701`; it does not create the schema, connections, or register resources.
 
-So sánh `BigDecimal` bằng `compareTo` ở đây kiểm tra giá trị số. Nếu nghiệp vụ yêu cầu cả scale, hãy thêm điều kiện riêng cho scale thay vì ngầm xem mọi dạng biểu diễn đều tương đương.
+Comparing `BigDecimal` with `compareTo` checks the numeric value here. If the domain also requires a specific scale, add a separate scale check instead of implicitly treating all representations as equivalent.
 
-Phép kiểm chứng này cho bằng chứng rằng dữ liệu SQL đã đi vào đầy đủ ba component và giá thực không bị thay bằng mặc định của constructor hai đối số. Nó chưa phải bằng chứng tổng quát cho mọi truy vấn hoặc mọi phiên bản cấu hình. Nên bổ sung các hàng có dữ liệu khác biệt rõ, cột có thể null và trường hợp không có hàng phù hợp với phạm vi truy vấn thực tế.
+This verification provides evidence that SQL data entered all three components and the actual price was not replaced by the two-argument constructor's default. It is not general proof for every query or every configuration version. Add rows with clearly distinct data, nullable columns, and missing-row cases matching the real query scope.
 
-## 6. Quan sát constructor tại thời điểm chạy
+## 6. Observing the Constructor at Runtime
 
-Khi cần biết đường gọi chính xác, debugger giúp quan sát trực tiếp:
+When you need to know the exact call path, a debugger lets you observe it directly:
 
-1. Đặt breakpoint ở compact/canonical constructor và ở constructor bổ sung.
-2. Mở một `SqlSession` mới rồi thực hiện duy nhất truy vấn cần quan sát.
-3. Tại breakpoint canonical, xem ba tham số và call stack.
-4. Kiểm tra constructor bổ sung có được gọi hay không.
+1. Set breakpoints on the compact/canonical constructor and on the additional constructor.
+2. Open a new `SqlSession` and execute only the query you want to observe.
+3. At the canonical breakpoint, inspect the three parameters and the call stack.
+4. Check whether the additional constructor was called.
 
-Constructor bổ sung của record phải chuyển tiếp sang constructor khác. Vì vậy chỉ thấy breakpoint canonical được chạm chưa đủ để khẳng định canonical là điểm vào mà MyBatis chọn. Cần xem call stack: nếu đường gọi đi qua constructor hai tham số, canonical vẫn chạy sau phép `this(...)`.
+A record's additional constructor must delegate to another constructor. Thus, simply seeing the canonical breakpoint hit is not enough to confirm that canonical was the entry point chosen by MyBatis. Inspect the call stack: if the call goes through the two-parameter constructor, the canonical constructor still runs afterward via `this(...)`.
 
-Với constructor mapping tường minh, có thể đặt thêm breakpoint tại `DefaultResultSetHandler.createParameterizedResultObject` trong đúng source tương ứng dependency đang dùng. Quan sát `constructorArgTypes` và `constructorArgs` ngay trước lời gọi ObjectFactory. Với ví dụ chính, danh sách mong đợi là:
+With explicit constructor mapping, you can set an additional breakpoint in `DefaultResultSetHandler.createParameterizedResultObject` in the exact source matching your dependency version. Observe `constructorArgTypes` and `constructorArgs` right before the ObjectFactory call. For the main example, the expected lists are:
 
 ```text
 constructorArgTypes:
@@ -233,15 +233,15 @@ constructorArgs:
   125000.50
 ```
 
-Đây là kỹ thuật chẩn đoán trên môi trường phát triển. Tên method nội bộ và chi tiết triển khai cần đối chiếu source đúng phiên bản; không dùng chúng làm hợp đồng API của ứng dụng.
+This is a diagnostic technique in a development environment. Internal method names and implementation details should be checked against the exact version's source; do not rely on them as an application API contract.
 
-Phản chiếu Java như `ProductRow.class.getDeclaredConstructors()` chỉ cho biết các constructor tồn tại. Thứ tự trong mảng phản chiếu không nên được xem là thứ tự ưu tiên của ánh xạ. Muốn biết constructor đã được dùng cần quan sát lần tạo đối tượng thực tế hoặc bằng chứng từ hành vi đủ phân biệt.
+Java reflection such as `ProductRow.class.getDeclaredConstructors()` only tells you which constructors exist. The order in the reflected array should not be treated as the mapping's priority order. To know which constructor was used, observe actual object instantiation or gather evidence from behavior that distinguishes the paths.
 
-## 7. Nếu chọn constructor auto mapping
+## 7. If Choosing Constructor Auto-Mapping
 
-Một câu SELECT dùng `resultType` có thể để MyBatis suy cách tạo kết quả khi không cung cấp constructor mapping. Với record có nhiều constructor, `@AutomapConstructor` cho phép chỉ định một constructor cho đường ánh xạ tự động. Annotation này thuộc đường auto mapping; nó không thay thế `column`/`javaType` đã viết trong `<constructor>`.
+A SELECT statement using `resultType` can let MyBatis infer how to build the result when no constructor mapping is supplied. For a record with multiple constructors, `@AutomapConstructor` allows designating one constructor for the auto-mapping path. This annotation belongs to the auto-mapping path; it does not override `column`/`javaType` written inside `<constructor>`.
 
-Ví dụ sau minh họa riêng lựa chọn auto mapping:
+The following example separately illustrates the auto-mapping option:
 
 ```java
 package com.example.catalog;
@@ -260,7 +260,7 @@ public record ProductAutoRow(Long id, String sku, BigDecimal unitPrice) {
 }
 ```
 
-Nếu dùng auto mapping theo tên đối số, cấu hình tương ứng là:
+If using name-based auto-mapping, the corresponding configuration is:
 
 ```xml
 <settings>
@@ -280,26 +280,26 @@ Nếu dùng auto mapping theo tên đối số, cấu hình tương ứng là:
 </select>
 ```
 
-Để sử dụng ví dụ này cần khai báo thêm phương thức Mapper trả `ProductAutoRow` với tên `findAutoById` và tham số `@Param("id")`. SQL chủ động đặt alias theo tên component. Thiết lập `argNameBasedConstructorAutoMapping` được giới thiệu từ MyBatis 3.5.10 và mặc định là `false`, theo [tài liệu settings](https://mybatis.org/mybatis-3/configuration.html#settings). Dự án dùng phiên bản cũ hơn cần chọn cơ chế phù hợp với phiên bản đó.
+To use this example, declare an additional Mapper method returning `ProductAutoRow` named `findAutoById` with parameter `@Param("id")`. The SQL explicitly sets aliases matching the component names. The `argNameBasedConstructorAutoMapping` setting was introduced in MyBatis 3.5.10 and defaults to `false`, per the [settings documentation](https://mybatis.org/mybatis-3/configuration.html#settings). Projects on older versions need to choose a mechanism compatible with that version.
 
-Khi giữ auto mapping theo thứ tự cột, việc đổi vị trí các cột SELECT có thể làm thay đổi đối số nhận dữ liệu. Do đó, hãy xác định rõ đang dùng ánh xạ theo vị trí, ánh xạ tự động theo tên hay `<constructor>` tường minh trước khi sửa truy vấn. Chỉ bật `mapUnderscoreToCamelCase` không có nghĩa mọi cơ chế constructor mapping đều chuyển sang ghép theo tên.
+When keeping positional column auto-mapping, changing the order of SELECT columns can change which argument receives the data. Therefore, clearly determine whether you are using positional mapping, name-based auto-mapping, or explicit `<constructor>` before modifying queries. Turning on `mapUnderscoreToCamelCase` alone does not mean all constructor mapping mechanisms switch to matching by name.
 
-## 8. Những dấu hiệu cần kiểm tra
+## 8. Signs to Check
 
-| Dấu hiệu | Hướng kiểm tra |
+| Sign | What to inspect |
 | --- | --- |
-| Lỗi tạo record | Chữ ký constructor, số cột, kiểu Java và TypeHandler |
-| Có object nhưng giá trị sai | Đối chiếu từng component với dữ liệu gốc, đặc biệt các cột cùng kiểu |
-| Giá trở thành mặc định | Quan sát constructor bổ sung và cấu hình thực sự được dùng |
-| Canonical breakpoint chạy nhưng vẫn nghi ngờ | Xem call stack và breakpoint constructor chuyển tiếp |
-| Đổi thứ tự SELECT làm sai dữ liệu | Kiểm tra constructor auto mapping theo vị trí |
-| Truy vấn không chạm breakpoint | Kiểm tra cache, nhánh thực thi và Mapper/query đang gọi |
-| Getter kiểu `getSku()` không tồn tại | Dùng accessor record `sku()` trong mã Java |
+| Error creating record | Constructor signature, column count, Java types, and TypeHandlers |
+| Object exists but values are wrong | Reconcile each component with source data, especially same-type columns |
+| Price becomes the default | Observe the additional constructor and the configuration actually in use |
+| Canonical breakpoint runs yet doubts remain | Inspect the call stack and forwarding constructor breakpoint |
+| Reordering SELECT breaks data | Check positional constructor auto-mapping |
+| Query never hits breakpoint | Check cache, execution branch, and the Mapper/query being called |
+| `getSku()`-style getter does not exist | Use the record accessor `sku()` in Java code |
 
-Record chỉ bảo đảm component field không được gán lại sau khởi tạo. Nếu component là một `List` có thể sửa, cần quyết định sao chép và kiểm soát dữ liệu lồng bên trong ở mô hình. Ví dụ bài này dùng `Long`, `String`, `BigDecimal` để giữ phần quan sát constructor đơn giản.
+A record only guarantees that component fields are not reassigned after initialization. If a component is a mutable `List`, decide on copying and controlling nested data in the model. The example in this lesson uses `Long`, `String`, and `BigDecimal` to keep constructor observation simple.
 
-## 9. Tự thực hành
+## 9. Hands-On Practice
 
-Hãy thêm một component `String displayName` có giá trị khác SKU, rồi sửa constructor mapping và SELECT. Quan sát hai giá trị chuỗi để phát hiện ánh xạ nhầm dù kiểu Java giống nhau. Sau đó đổi thứ tự cột SELECT trong phiên bản dùng constructor mapping tường minh và trong phiên bản auto mapping theo vị trí, ghi lại nguyên nhân kết quả khác nhau.
+Add a `String displayName` component with a value distinct from SKU, then update the constructor mapping and SELECT. Observe both string values to catch mis-mapping even when Java types are identical. Next, reorder the SELECT columns in both the explicit constructor mapping version and the positional auto-mapping version, and note why the results differ.
 
-Cuối cùng, giữ constructor bổ sung trong record và dùng debugger xác nhận điểm vào của MyBatis. Bằng chứng cần có là câu SELECT thực sự chạy, danh sách đối số đúng, dữ liệu từng component đúng và call stack cho thấy đường khởi tạo mong đợi. Các đoạn mã trong bài là hướng dẫn để kiểm chứng trong ứng dụng học tập; chúng chưa được chạy với cấu hình hoặc driver của dự án cụ thể.
+Finally, keep the additional constructor in the record and use a debugger to confirm MyBatis's entry point. The required evidence is the actual SELECT statement executed, the right argument list, correct data in each component, and a call stack showing the expected initialization path. The code snippets in this lesson are guides for verification in a practice application; they have not been run against a specific project's configuration or driver.

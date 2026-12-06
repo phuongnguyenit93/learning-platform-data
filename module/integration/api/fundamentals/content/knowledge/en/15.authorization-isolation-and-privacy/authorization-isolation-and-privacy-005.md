@@ -1,43 +1,43 @@
-# Tách biệt tenant và ranh giới dữ liệu giữa các tổ chức
+# Tenant Separation and Data Boundaries Between Organizations
 
-Trong một nền tảng API phục vụ nhiều doanh nghiệp, **cùng một dịch vụ** có thể lưu đơn hàng, hóa đơn và khách hàng của hàng trăm tổ chức. Người dùng của tổ chức A đăng nhập hợp lệ, có quyền đọc đơn hàng, nhưng điều đó **không có nghĩa** họ được đọc đơn hàng của tổ chức B. Nếu API chỉ kiểm tra “token hợp lệ” hoặc “người gọi có quyền orders:read” mà bỏ qua **đơn hàng thuộc tổ chức nào**, một yêu cầu với ID được thay đổi có thể làm lộ dữ liệu tổ chức khác.
+In an API platform serving multiple businesses, **a single service** may store orders, invoices, and customers for hundreds of organizations. A user from Organization A logs in validly and holds permission to read orders, yet that **does not mean** they may read Organization B's orders. If an API checks only “valid token” or “caller has `orders:read`” while ignoring **which organization owns the order**, a request with a swapped ID can expose another organization's data.
 
-Bài học thuộc chương **Phân quyền, cô lập dữ liệu và quyền riêng tư** của module **INTEGRATION_API_FUNDAMENTALS**. Khi thiết kế API như hợp đồng giao tiếp giữa các hệ thống, cần xác định rõ *tenant* và ranh giới dữ liệu, kiểm tra quyền theo tài nguyên, bảo vệ danh sách và phép đếm, tránh trộn dữ liệu ở cache hoặc tác vụ nền, đồng thời công bố ngoại lệ chia sẻ liên tổ chức một cách có kiểm soát.
+This lesson belongs to the **Authorization, Data Isolation, and Privacy** chapter of the **INTEGRATION_API_FUNDAMENTALS** module. When designing an API as a communication contract between systems, you must clearly define *tenants* and data boundaries, enforce per-resource permissions, protect lists and counts, avoid mixing data in caches or background jobs, and publish cross-organization sharing exceptions under strict controls.
 
-## 1. Tenant là gì và ranh giới tenant nằm ở đâu?
+## 1. What Is a Tenant and Where Does the Tenant Boundary Sit?
 
-**Tenant** là một phạm vi sở hữu, quản lý hoặc cô lập dữ liệu do sản phẩm định nghĩa. Trong ứng dụng SaaS phục vụ doanh nghiệp, một tenant thường tương ứng với một tổ chức khách hàng. Tuy nhiên, **tenant không luôn đồng nghĩa với một công ty pháp lý**: một doanh nghiệp có thể có nhiều tenant cho các đơn vị độc lập; hoặc một tenant có nhiều workspace, dự án và phòng ban.
+A **tenant** is a product-defined boundary of ownership, administration, or data isolation. In B2B SaaS applications, one tenant often corresponds to one customer organization. However, **a tenant does not always map one-to-one to a legal company**: a single enterprise may have multiple tenants for independent divisions, or a single tenant may contain multiple workspaces, projects, and departments.
 
-Ví dụ, nền tảng quản lý đơn hàng có:
+For example, an order management platform has:
 
-| Khái niệm | Ví dụ | Vai trò |
+| Concept | Example | Role |
 | --- | --- | --- |
-| **Tenant / organization** | org_sun, org_moon | Ranh giới cô lập dữ liệu cấp tổ chức |
-| **User** | user_17 | Danh tính con người đăng nhập |
-| **Service account** | svc_accounting | Danh tính ứng dụng tích hợp |
-| **Membership** | user_17 thuộc org_sun với vai trò viewer | Quan hệ cho phép chủ thể thao tác trong tổ chức |
-| **Resource** | ord_901 thuộc org_sun | Dữ liệu có chủ thể sở hữu hoặc phạm vi truy cập |
-| **Permission** | orders:read, orders:write | Hành động được phép thực hiện trong phạm vi nhất định |
+| **Tenant / organization** | org_sun, org_moon | Organization-level data isolation boundary |
+| **User** | user_17 | Human identity signing in |
+| **Service account** | svc_accounting | Integrated application identity |
+| **Membership** | user_17 belongs to org_sun with role viewer | Relationship allowing a subject to act within an organization |
+| **Resource** | ord_901 belongs to org_sun | Data with an owning entity or access boundary |
+| **Permission** | orders:read, orders:write | Actions permitted within a given scope |
 
-Một người dùng có thể là thành viên của nhiều tổ chức. Điều đó **không làm dữ liệu các tổ chức trở thành một tập chung**; mỗi request cần xác định ngữ cảnh tổ chức và kiểm tra quyền tương ứng. Tương tự, một service account có thể làm việc thay nhiều khách hàng nhưng cần cơ chế ủy quyền hoặc ánh xạ rõ ràng cho từng tenant.
+A user may be a member of multiple organizations. That **does not merge those organizations' data into a shared pool**; each request must resolve the organizational context and verify permissions accordingly. Likewise, a service account may act for multiple customers, but requires explicit per-tenant authorization or mapping.
 
-### 1.1. Phân biệt ba câu hỏi bảo mật
+### 1.1. Distinguishing Three Security Questions
 
-1. **Authentication:** Ai đang gọi API? Token, session hoặc credential có hợp lệ không?
-2. **Authorization:** Chủ thể đó có được thực hiện hành động này trên tài nguyên cụ thể không?
-3. **Tenant isolation:** Hành động đó có đi qua ranh giới tổ chức mà chủ thể không được phép vượt qua không?
+1. **Authentication:** Who is calling the API? Is the token, session, or credential valid?
+2. **Authorization:** May that subject perform this action on that specific resource?
+3. **Tenant isolation:** Does the action cross an organizational boundary the subject is not permitted to cross?
 
-Một bearer token hợp lệ chỉ hỗ trợ xác thực và mang thông tin về quyền theo hợp đồng. **Token hợp lệ không tự chứng minh quyền trên mọi tenant**. Scope như **orders:read** có thể cho phép thao tác *đọc đơn hàng*, nhưng cần kết hợp với tư cách thành viên, tenant được ủy quyền và quyền trên từng tài nguyên.
+A valid bearer token only supports authentication and carries contracted permission claims. **A valid token does not automatically grant access across all tenants.** A scope like **orders:read** permits the *read orders* operation, yet must be paired with membership, authorized tenant, and per-resource permissions.
 
-### 1.2. Quy tắc bất biến
+### 1.2. Invariant Rule
 
-> Mọi thao tác đọc, tạo, sửa, xóa, tìm kiếm, đếm, xuất dữ liệu hoặc phát sự kiện chỉ được tác động đến tài nguyên thuộc tenant mà người gọi có quyền truy cập, trừ khi có một cơ chế chia sẻ liên tenant được định nghĩa tường minh.
+> Every read, create, update, delete, search, count, export, or event emission may affect only resources belonging to a tenant the caller is authorized to access, unless an explicit cross-tenant sharing mechanism is defined.
 
-Quy tắc này áp dụng cả khi tài nguyên được truy cập gián tiếp qua quan hệ, file đính kèm, cache, task nền hay webhook; không chỉ ở endpoint GET theo ID.
+This rule applies even when resources are reached indirectly via relationships, attachments, caches, background jobs, or webhooks—not only on single-ID GET endpoints.
 
-## 2. Luồng kiểm tra ranh giới tenant ở mỗi request
+## 2. Checking Tenant Boundaries on Every Request
 
-Giả sử API hỗ trợ URI:
+Suppose an API exposes the URI:
 
 ~~~http
 GET /v1/organizations/org_sun/orders/ord_901 HTTP/1.1
@@ -46,76 +46,76 @@ Authorization: Bearer <access-token>
 Accept: application/json
 ~~~
 
-Trong URI trên, **org_sun là tenant được yêu cầu**, không phải bằng chứng người gọi có quyền với org_sun. Server cần lấy danh tính đáng tin từ cơ chế xác thực, kiểm tra người gọi có quyền hoạt động trong tenant đó, rồi mới quyết định được phép đọc ord_901 hay không.
+In this URI, **org_sun is the requested tenant**, not proof that the caller is authorized in org_sun. The server must extract a trusted identity from authentication, verify the caller is permitted to operate in that tenant, and only then decide whether reading ord_901 is allowed.
 
 ~~~mermaid
 flowchart TD
-    A[Request tới API kèm token và tenant được chọn] --> B{Xác thực token hợp lệ?}
-    B -->|Không| X[401 theo hợp đồng xác thực]
-    B -->|Có| C[Định danh chủ thể và ngữ cảnh tổ chức]
-    C --> D{Được phép hoạt động trong tenant?}
-    D -->|Không| Y[Từ chối theo chính sách công bố]
-    D -->|Có| E{Có quyền với hành động và tài nguyên?}
-    E -->|Không| Y
-    E -->|Có| F[Truy vấn dữ liệu theo ranh giới tenant]
-    F --> G[Kiểm tra phạm vi trường và quan hệ liên quan]
-    G --> H[Trả đúng dữ liệu được phép]
+    A[Request reaches API with token and selected tenant] --> B{Token valid?}
+    B -->|No| X[401 per auth contract]
+    B -->|Yes| C[Identify subject and organization context]
+    C --> D{Permitted to operate in tenant?}
+    D -->|No| Y[Deny per published policy]
+    D -->|Yes| E{Authorized for action and resource?}
+    E -->|No| Y
+    E -->|Yes| F[Query data within tenant boundary]
+    F --> G[Verify field scope and related links]
+    G --> H[Return only permitted data]
 ~~~
 
-**Cần kiểm tra tại server ở mỗi yêu cầu**, kể cả khi giao diện đã ẩn menu của tổ chức không được phép. Người gọi có thể tự thay đường dẫn, header, body hoặc ID bằng script mà không đi qua giao diện.
+**Checks must run server-side on every request**, even when the UI hides menus for unauthorized organizations. Callers can change paths, headers, bodies, or IDs via scripts without touching the UI.
 
-### 2.1. Tenant ID trong path, header hay token?
+### 2.1. Tenant ID in Path, Header, or Token?
 
-Có nhiều cách biểu diễn tenant được chọn:
+There are several ways to represent the selected tenant:
 
-| Vị trí | Ví dụ | Ý nghĩa |
+| Location | Example | Meaning |
 | --- | --- | --- |
-| **Path** | /organizations/org_sun/orders | Chọn tài nguyên trong phạm vi tổ chức |
-| **Header riêng** | X-Organization-Id: org_sun | Cung cấp ngữ cảnh yêu cầu theo hợp đồng ứng dụng |
-| **Token claim** | tenant_id = org_sun | Khẳng định do bên phát hành token đưa ra, sau khi token được xác minh |
-| **Session/server-side context** | Tổ chức đang được chọn trong session | Ngữ cảnh do server quản lý, vẫn cần kiểm tra quyền khi sử dụng |
+| **Path** | /organizations/org_sun/orders | Selects resources within an organization scope |
+| **Custom header** | X-Organization-Id: org_sun | Supplies request context per application contract |
+| **Token claim** | tenant_id = org_sun | Assertion from token issuer, valid after verifying token |
+| **Session/server-side context** | Active organization stored in session | Server-managed context; still requires permission check on use |
 
-Mỗi cách có thể phù hợp với kiến trúc khác nhau. Tuy nhiên:
+Each approach fits different architectures. However:
 
-- **Path, header và body là đầu vào do client kiểm soát**, phải được xác thực và kiểm tra quyền; không thể tin chỉ vì caller gửi đúng tên header.
-- **Claim trong token chỉ đáng tin sau khi kiểm tra token** đúng issuer, audience, thời hạn và các điều kiện liên quan. Claim đó có thể cũ khi tư cách thành viên hoặc quyền đã thay đổi; chính sách cần quy định độ trễ thu hồi quyền.
-- Nếu token chỉ cho phép một tenant nhưng request chọn tenant khác, server phải từ chối theo hợp đồng. Không được âm thầm áp dụng tenant từ request để mở rộng quyền.
-- Nếu người dùng thuộc nhiều tenant, việc “chuyển tổ chức” là **lựa chọn ngữ cảnh làm việc**, không phải cấp thêm quyền mới.
+- **Path, header, and body are client-controlled inputs** that must be validated and authorized; never trust them merely because the caller sent the right header name.
+- **Token claims are trustworthy only after verifying the token** for issuer, audience, expiry, and relevant constraints. Claims can grow stale if memberships or permissions change; policy must define revocation latency.
+- If a token allows only one tenant and the request picks another, the server must deny per contract. Never silently accept the request's tenant to broaden access.
+- If a user belongs to multiple tenants, “switching organizations” is **selecting a working context**, not granting new permissions.
 
-Các dịch vụ nội bộ nhận header chứa tenant từ gateway chỉ nên tin header đó khi **nguồn gửi được xác thực, header từ client bên ngoài đã được loại bỏ và ranh giới tin cậy được xác lập**. Một header tên đẹp không tạo thành cơ chế bảo mật.
+Internal services receiving a tenant header from a gateway should trust that header only when **the sender is authenticated, external client headers have been stripped, and a trust boundary is established**. A nice-sounding header name does not create security.
 
-### 2.2. Bảng quyền minh họa
+### 2.2. Illustrative Permission Table
 
-| Chủ thể | Tenant | Vai trò | Quyền ví dụ |
+| Subject | Tenant | Role | Example Permission |
 | --- | --- | --- | --- |
-| user_17 | org_sun | viewer | Đọc đơn hàng mà vai trò cho phép |
-| user_17 | org_moon | Không có membership | Không đọc dữ liệu tenant |
-| svc_accounting | org_sun | integration_reader | Đọc tập đơn hàng được ủy quyền |
-| user_23 | org_moon | admin | Quản lý tài nguyên trong org_moon |
+| user_17 | org_sun | viewer | Read orders allowed by the role |
+| user_17 | org_moon | No membership | Cannot read tenant data |
+| svc_accounting | org_sun | integration_reader | Read delegated set of orders |
+| user_23 | org_moon | admin | Manage resources within org_moon |
 
-Người quản trị org_moon **không mặc nhiên** là người quản trị org_sun. Nếu sản phẩm hỗ trợ quản trị toàn nền tảng, quyền đó cần là một chính sách và danh tính riêng, có phạm vi và kiểm toán rõ ràng.
+An administrator of org_moon is **not automatically** an administrator of org_sun. If the product supports platform-wide administration, that privilege requires a separate policy and identity with clear scope and auditing.
 
-## 3. Truy cập theo ID: phòng lỗi vượt quyền tài nguyên
+## 3. Lookup by ID: Preventing Cross-Resource Authorization Flaws
 
-Một lỗ hổng điển hình là **Broken Object Level Authorization (BOLA)**, đôi khi được gọi là **IDOR** trong bối cảnh tham chiếu đối tượng. Ví dụ server xử lý:
+A classic vulnerability is **Broken Object Level Authorization (BOLA)**, sometimes called **IDOR** in direct-object-reference contexts. Suppose the server handles:
 
 ~~~http
 GET /v1/organizations/org_sun/orders/ord_901 HTTP/1.1
 Authorization: Bearer <access-token>
 ~~~
 
-nhưng truy vấn dữ liệu chỉ dựa trên ID:
+yet queries data solely by ID:
 
 ~~~sql
--- Sai: không ràng buộc tenant và phạm vi được phép.
+-- Wrong: lacks tenant and permitted-scope constraints.
 SELECT id, tenant_id, total_amount
 FROM orders
 WHERE id = :order_id;
 ~~~
 
-Nếu một bản ghi cùng ID hoặc ID được đoán thuộc org_moon, server có thể trả dữ liệu sai tenant.
+If a record with the same ID or a guessed ID belongs to org_moon, the server could return data from the wrong tenant.
 
-Mô hình an toàn hơn là xác định tenant đã được **ủy quyền** rồi đặt ràng buộc đó vào truy vấn:
+A safer model resolves the **authorized** tenant and puts that constraint directly into the query:
 
 ~~~sql
 SELECT id, tenant_id, total_amount
@@ -124,15 +124,15 @@ WHERE tenant_id = :authorized_tenant_id
   AND id = :order_id;
 ~~~
 
-Các tham số phải được truyền bằng cơ chế tham số hóa SQL; **authorized_tenant_id phải đến từ ngữ cảnh đã được kiểm tra quyền**, không đơn giản sao chép giá trị user nhập vào query. Sau đó server vẫn phải kiểm tra quyền thao tác trên tài nguyên nếu vai trò, dự án hoặc trạng thái của đơn hàng có hạn chế thêm.
+Parameters must be bound via SQL parameterization; **authorized_tenant_id must come from permission-checked context**, never blindly copied from user input. Even then, the server must still check operation-level permissions on the resource if roles, projects, or order state impose further restrictions.
 
-**Dùng UUID ngẫu nhiên không thay thế kiểm tra quyền.** ID khó đoán làm việc tìm ID khó hơn nhưng một ID có thể bị lộ trong log, email, liên kết hoặc dữ liệu chia sẻ. Server phải từ chối truy cập ngoài quyền ngay cả khi caller biết ID chính xác.
+**Random UUIDs do not replace permission checks.** Hard-to-guess IDs make enumeration harder, yet an ID can still leak via logs, emails, links, or shared data. The server must deny unauthorized access even when the caller knows the exact ID.
 
-### 3.1. Tránh lộ sự tồn tại qua mã lỗi
+### 3.1. Avoid Leaking Existence Through Error Codes
 
-API có thể trả **403 Forbidden** khi chủ thể đã xác thực nhưng không được phép, hoặc **404 Not Found** khi chính sách muốn không tiết lộ tài nguyên có tồn tại. Đây là quyết định thiết kế cần nhất quán.
+An API may return **403 Forbidden** when an authenticated subject lacks permission, or **404 Not Found** when policy dictates concealing whether the resource exists. This design choice must stay consistent.
 
-Ví dụ chính sách **không công bố tài nguyên ngoài quyền**:
+Example policy **not disclosing out-of-scope resources**:
 
 ~~~http
 HTTP/1.1 404 Not Found
@@ -145,20 +145,20 @@ Content-Type: application/problem+json
 }
 ~~~
 
-Server không nên trả thông tin như tên tổ chức sở hữu thực, email người tạo hay “đơn hàng này thuộc org_moon” trong body lỗi. **401 Unauthorized** vẫn có vai trò riêng khi yêu cầu chưa được xác thực hợp lệ; không nên dùng mọi HTTP status thay thế lẫn nhau không có chính sách.
+The server must not return details such as the owning organization's name, creator email, or “this order belongs to org_moon” in the error body. **401 Unauthorized** keeps its distinct role when a request lacks valid authentication; never substitute HTTP status codes arbitrarily without a policy.
 
-## 4. Bảo vệ danh sách, tìm kiếm và metadata
+## 4. Protecting Lists, Search, and Metadata
 
-Để cách ly dữ liệu đúng, lọc tenant phải áp dụng **trước** phân trang và các phép tính tổng hợp liên quan tới kết quả. Truy vấn một đơn hàng theo ID an toàn nhưng endpoint danh sách bị thiếu tenant filter vẫn có thể làm lộ hàng nghìn bản ghi.
+To isolate data properly, tenant filtering must run **before** pagination and result aggregations. A safe single-order lookup does not save a list endpoint missing a tenant filter from leaking thousands of records.
 
-Ví dụ:
+Example:
 
 ~~~http
 GET /v1/organizations/org_sun/orders?status=paid&limit=2 HTTP/1.1
 Authorization: Bearer <access-token>
 ~~~
 
-Response minh họa:
+Illustrative response:
 
 ~~~json
 {
@@ -180,36 +180,36 @@ Response minh họa:
 }
 ~~~
 
-Ở đây **142** là tổng đơn hàng thỏa bộ lọc và quyền của người gọi trong org_sun theo hợp đồng; không phải tổng mọi đơn hàng trên hệ thống. Việc có công bố chính xác tổng hay không là lựa chọn hiệu năng và quyền riêng tư; **đối tượng được đếm phải cùng phạm vi được phép**.
+Here **142** is the total orders matching the caller's filters and permissions inside org_sun under the contract—not the total orders across the whole system. Whether to disclose an exact total is a performance and privacy choice; **counted objects must match the permitted scope**.
 
-Các điểm cần xét với tập hợp:
+Areas to check for collections:
 
-- **Danh sách:** chỉ trả tài nguyên thuộc tenant và trong quyền của caller.
-- **Filter/search:** bộ lọc người dùng cung cấp không được làm mất điều kiện tenant, dù có toán tử OR phức tạp.
-- **Sort và pagination:** sắp xếp, cursor và offset phải áp dụng trên tập đã giới hạn tenant/quyền.
-- **Count, facets, aggregate:** số lượng, nhóm trạng thái và các thống kê nhỏ cũng có thể tiết lộ dữ liệu tổ chức khác.
-- **Autocomplete và lookup:** gợi ý tên khách hàng/sản phẩm phải giữ ranh giới tương tự endpoint chi tiết.
-- **Batch API:** mỗi ID trong yêu cầu nhiều ID phải được kiểm tra; một phần tử ngoài tenant không được vô tình lọt vào tập kết quả.
+- **Lists:** return only resources belonging to the tenant and within the caller's permissions.
+- **Filter/search:** user-supplied filters must never drop the tenant condition, even with complex OR expressions.
+- **Sort and pagination:** sorting, cursors, and offsets must operate over the tenant/permission-restricted set.
+- **Counts, facets, aggregations:** totals, status buckets, and small statistics can also disclose other organizations' data.
+- **Autocomplete and lookup:** customer/product name suggestions must enforce the same boundaries as detail endpoints.
+- **Batch APIs:** every ID in a multi-ID request must be verified; out-of-tenant items must never slip into the result set.
 
-### 4.1. Lưu ý với cursor và phân trang
+### 4.1. Notes on Cursors and Pagination
 
-Cursor là token điều hướng, **không phải quyền truy cập**. Server vẫn phải xác thực, kiểm tra quyền và tenant khi client dùng cursor ở trang sau. Nếu cursor mang trạng thái như bộ lọc, thứ tự hay tenant, cần có cơ chế bảo vệ tính toàn vẹn hoặc lưu trạng thái phía server theo chính sách; không nên cho phép client sửa token để đọc tenant khác.
+A cursor is a navigation token, **not an access grant**. The server must still authenticate and check permissions and tenant when the client uses a cursor on subsequent pages. If a cursor encodes state such as filters, sort order, or tenant, protect its integrity or store state server-side per policy; never let clients alter tokens to read another tenant.
 
-Nếu người gọi đổi từ org_sun sang org_moon, cursor cũ của org_sun **không được dùng để tiếp tục đọc dữ liệu của org_moon**. Một cơ chế an toàn có thể ràng buộc cursor với tenant, bộ lọc, thứ tự và ngữ cảnh quyền; thay đổi các yếu tố đó khiến cursor không còn hợp lệ.
+If the caller switches from org_sun to org_moon, an old cursor from org_sun **must not continue reading org_moon's data**. A safe mechanism binds cursors to tenant, filters, sort order, and permission context; changing any of those invalidates the cursor.
 
-### 4.2. Truy vấn JOIN có thể làm rò rỉ qua quan hệ
+### 4.2. JOIN Queries Can Leak Across Relationships
 
-Giả sử đơn hàng có customer_id. Điều kiện orders.tenant_id = :tenant_id vẫn chưa đủ nếu phép JOIN lấy khách hàng chỉ bằng customer_id và ID không duy nhất toàn cục:
+Suppose an order has a `customer_id`. Checking `orders.tenant_id = :tenant_id` is still insufficient if a JOIN fetches customers solely by `customer_id` and IDs are not globally unique:
 
 ~~~sql
--- Nguy hiểm khi customer_id không duy nhất toàn hệ thống.
+-- Dangerous when customer_id is not globally unique.
 SELECT o.id, c.email
 FROM orders AS o
 JOIN customers AS c ON c.id = o.customer_id
 WHERE o.tenant_id = :authorized_tenant_id;
 ~~~
 
-Thay bằng JOIN có cùng ranh giới:
+Replace with a tenant-bounded JOIN:
 
 ~~~sql
 SELECT o.id, c.email
@@ -220,26 +220,26 @@ JOIN customers AS c
 WHERE o.tenant_id = :authorized_tenant_id;
 ~~~
 
-Ngay cả khi ID toàn cục là duy nhất, **JOIN theo tenant** vẫn diễn đạt rõ ý nghĩa dữ liệu và hỗ trợ giữ bất biến khi hệ thống phát triển. Nếu có dữ liệu dùng chung toàn nền tảng, cần mô hình hóa rõ bảng nào là dữ liệu chung và quan hệ nào được phép nối tới đó.
+Even when IDs are globally unique, **JOINing on tenant** expresses data semantics clearly and preserves invariants as the system evolves. If platform-wide shared data exists, explicitly model which tables are shared and which relationships may join to them.
 
-## 5. Tách biệt tenant ở mô hình dữ liệu và database
+## 5. Tenant Separation in the Data Model and Database
 
-Tenant isolation không chỉ là “thêm cột tenant_id”. Cần tổ chức khóa, quan hệ, truy vấn và quyền truy cập của ứng dụng sao cho sai sót ở một lớp khó dẫn tới đọc/ghi chéo tổ chức.
+Tenant isolation is more than “adding a `tenant_id` column.” Keys, relationships, queries, and application access privileges must be structured so a mistake in one layer does not easily cause cross-organization reads or writes.
 
-### 5.1. Các mô hình lưu trữ thông dụng
+### 5.1. Common Storage Models
 
-| Mô hình | Lợi ích | Trách nhiệm cần chú ý |
+| Model | Benefits | Responsibilities to Watch |
 | --- | --- | --- |
-| **Shared database, shared schema** với tenant_id | Dễ vận hành và dùng chung hạ tầng | Mọi truy vấn, relation, index, policy, cache phải cô lập tenant đúng |
-| **Shared database, schema riêng theo tenant** | Phân tách cấu trúc dữ liệu nhất định | Kiểm soát search path, quyền schema, migration và luồng truy cập chéo |
-| **Database riêng cho tenant** | Ranh giới vận hành và quyền database có thể rõ hơn | Routing kết nối, cấu hình, backup, migration, quyền vận hành và chi phí |
-| **Hạ tầng riêng theo tenant** | Mức cô lập cao ở nhiều lớp khi có yêu cầu | Độ phức tạp triển khai, giám sát, nâng cấp và quản trị tăng |
+| **Shared database, shared schema** with `tenant_id` | Easy to operate and share infrastructure | Every query, relation, index, policy, and cache must isolate tenants properly |
+| **Shared database, separate schema per tenant** | Provides structural data separation | Control search path, schema permissions, migrations, and cross-access paths |
+| **Separate database per tenant** | Clearer operational and database permission boundaries | Connection routing, configuration, backups, migrations, ops permissions, and cost |
+| **Dedicated infrastructure per tenant** | High multi-layer isolation when required | Higher deployment, monitoring, upgrade, and management complexity |
 
-Không mô hình nào tự bảo đảm quyền trên tài nguyên. Ví dụ một API điều hướng nhầm connection sang database tenant khác vẫn có thể gây lộ dữ liệu, dù database được tách. Khi chọn mô hình, cân nhắc yêu cầu riêng tư, quy mô tenant, khả năng vận hành, ngân sách và mức độ cô lập mà tổ chức cần.
+No storage model automatically guarantees resource-level permissions. An API routing a connection to the wrong tenant database can still leak data even with separate databases. When choosing a model, weigh privacy needs, tenant count, operational capacity, budget, and required isolation level.
 
-### 5.2. Khóa và ràng buộc quan hệ nên mang ngữ cảnh tenant
+### 5.2. Keys and Relational Constraints Should Carry Tenant Context
 
-Ví dụ thiết kế cơ sở dữ liệu quan hệ (cú pháp minh họa theo PostgreSQL):
+Relational design example (PostgreSQL-style syntax):
 
 ~~~sql
 CREATE TABLE customers (
@@ -260,13 +260,13 @@ CREATE TABLE orders (
 );
 ~~~
 
-Khóa chính **(tenant_id, id)** cho phép hai tenant có cùng ID cục bộ mà không xung đột. Khóa ngoại tổng hợp **(tenant_id, customer_id)** ngăn một đơn hàng thuộc org_sun tham chiếu khách hàng thuộc org_moon trong mô hình này. Nếu dùng ID duy nhất toàn cục, vẫn cần các ràng buộc quan hệ và phân quyền phù hợp; tính duy nhất không thay thế quyền sở hữu.
+Composite primary key **(tenant_id, id)** lets two tenants share the same local ID without collision. Composite foreign key **(tenant_id, customer_id)** prevents an order in org_sun from referencing a customer in org_moon in this model. Even with globally unique IDs, proper relational constraints and authorization remain required; uniqueness does not replace ownership.
 
-Các ràng buộc này không tự giải quyết mọi nghiệp vụ: một tổ chức có thể có workspace, chi nhánh hoặc dự án với quyền nhỏ hơn tenant. Cần kiểm tra thêm các phạm vi đó khi hợp đồng yêu cầu.
+These constraints do not solve all business requirements: an organization may still have workspaces, branches, or projects narrower than a tenant. Enforce those scopes too when required by the contract.
 
-### 5.3. Row-Level Security như một lớp bảo vệ bổ sung
+### 5.3. Row-Level Security as an Additional Defense Layer
 
-Một số database hỗ trợ **Row-Level Security (RLS)** để ràng buộc thao tác trên các dòng dữ liệu. Ví dụ PostgreSQL:
+Some databases support **Row-Level Security (RLS)** to constrain row operations. PostgreSQL example:
 
 ~~~sql
 ALTER TABLE orders ENABLE ROW LEVEL SECURITY;
@@ -283,61 +283,61 @@ WITH CHECK (
 );
 ~~~
 
-Trong ví dụ, ứng dụng phải thiết lập **app.tenant_id từ ngữ cảnh đã được xác thực và kiểm tra quyền** trước khi truy vấn, với vòng đời kết nối/transaction được quản lý đúng. Nếu không có thiết lập, so sánh với giá trị NULL sẽ không cho phép dòng nào thỏa điều kiện; lỗi thiết lập ngữ cảnh cần được xử lý rõ ràng.
+Here, the application must set **app.tenant_id from an authenticated, permission-checked context** before querying, with properly managed connection/transaction lifecycles. If unset, comparing against NULL matches no rows; failures to set context must be handled explicitly.
 
-**RLS là phòng tuyến bổ sung, không phải toàn bộ hệ thống phân quyền.** Cần chú ý:
+**RLS is an extra defense line, not the entire authorization system.** Keep in mind:
 
-- Vai trò database được dùng bởi ứng dụng không có quyền **BYPASSRLS**; superuser và các vai trò đặc biệt có thể vượt RLS theo cơ chế của PostgreSQL.
-- Quyền của chủ sở hữu bảng và tùy chọn **FORCE ROW LEVEL SECURITY** phải được hiểu và cấu hình đúng; migration, background job và tài khoản quản trị cần chính sách riêng.
-- Không để client tùy ý chọn app.tenant_id rồi được xem là đáng tin. Việc xác thực/ủy quyền ngữ cảnh phải diễn ra trước khi dùng RLS.
-- Với connection pool, cần thiết lập lại ngữ cảnh đúng **mỗi transaction/request** để tránh rò rỉ tenant trước đó trên kết nối tái sử dụng.
-- Bảng dữ liệu liên quan và các đường truy cập ngoài database (cache, search, object storage, export) vẫn cần kiểm soát riêng.
+- The database role used by the application must not hold **BYPASSRLS**; superusers and special roles can bypass RLS in PostgreSQL.
+- Table-owner privileges and **FORCE ROW LEVEL SECURITY** must be understood and configured properly; migrations, background jobs, and admin accounts need separate policies.
+- Never let clients set `app.tenant_id` arbitrarily and treat it as trusted. Context authentication and authorization happen before RLS.
+- With connection pools, reset context accurately **on every transaction/request** so reused connections do not leak the prior tenant.
+- Related tables and non-DB paths (cache, search, object storage, exports) still require their own controls.
 
-Với thao tác ghi, **USING** giới hạn dòng có thể được nhìn thấy/cập nhật/xóa theo policy, còn **WITH CHECK** giới hạn dòng mới hoặc trạng thái sau cập nhật được phép ghi. Không nên chỉ kiểm tra tenant_id ở API rồi cho phép payload tùy ý đổi tenant_id của bản ghi.
+For writes, **USING** limits which existing rows can be seen, updated, or deleted under policy, while **WITH CHECK** limits which new rows or post-update states may be written. Do not check `tenant_id` at the API and then allow payloads to overwrite a record's `tenant_id`.
 
-## 6. Những đường đi gián tiếp dễ phá vỡ ranh giới tenant
+## 6. Indirect Paths That Easily Break Tenant Boundaries
 
-Một API có thể bảo vệ endpoint chi tiết nhưng vẫn làm lộ dữ liệu qua tầng khác. Hãy xem **toàn bộ đường đi của dữ liệu** từ lúc đọc đến khi gửi đi.
+An API may guard detail endpoints while leaking data through other layers. Trace **the entire data lifecycle** from read to delivery.
 
-| Thành phần | Rủi ro điển hình | Cách bảo vệ cần công bố/kiểm tra |
+| Component | Typical Risk | Control to Publish / Verify |
 | --- | --- | --- |
-| **Application cache** | Key chỉ là order:ord_901, tenant khác nhận nhầm dữ liệu đã cache | Key và phạm vi cache chứa tenant, quyền hoặc ngữ cảnh dữ liệu liên quan |
-| **CDN / HTTP cache** | Response có dữ liệu riêng bị dùng chung không đúng | Cấu hình Cache-Control/Vary và phân vùng theo xác thực một cách có kiểm chứng |
-| **Search index** | Index chung không lọc tenant trước khi trả kết quả/facets | Ràng buộc tenant trong truy vấn tìm kiếm và kiểm soát chỉ mục |
-| **Object storage** | Đường dẫn file đoán được hoặc signed URL phát sai quyền | Kiểm tra quyền trước khi ký; policy, thời hạn, phạm vi tải phù hợp |
-| **Export/report** | Worker xuất dữ liệu toàn công ty hoặc ghép file nhầm tenant | Tenant/identity context gắn với job, kiểm tra dữ liệu khi tạo và nhận file |
-| **Background jobs** | Job dùng kết nối/context từ request trước | Mỗi job có tenant context đã được kiểm tra và môi trường cô lập |
-| **Message queue/events** | Consumer không xác minh tenant, route sai sang đích | Metadata tenant đáng tin, kiểm soát subscriber và quyền của consumer |
-| **Webhook** | Gửi sự kiện tổ chức A tới URL cấu hình của B | Đăng ký endpoint theo tenant, xác minh điểm nhận, ký payload và audit |
-| **Logs/traces/metrics** | Log chứa thông tin tenant khác, được cấp quyền đọc quá rộng | Giảm dữ liệu nhạy cảm, phân quyền công cụ quan sát và chính sách lưu |
-| **Backup/restore** | Phục hồi hoặc sao chép dữ liệu nhầm tenant | Quy trình xuất/nhập, xác minh tenant và kiểm soát quyền vận hành |
+| **Application cache** | Key is only `order:ord_901`; another tenant gets cached data | Cache keys and scopes include tenant, permission, or relevant context |
+| **CDN / HTTP cache** | Private responses shared improperly | Verified `Cache-Control`/`Vary` config and auth partitioning |
+| **Search index** | Shared index fails to filter tenant before returning results/facets | Tenant constraints in search queries and index governance |
+| **Object storage** | Guessable file paths or mis-issued signed URLs | Check permissions before signing; scoped policy, TTL, download bounds |
+| **Exports/reports** | Worker exports company-wide data or mixes tenant files | Bind tenant/identity context to jobs; verify at creation and download |
+| **Background jobs** | Job inherits connection/context from prior request | Each job uses verified tenant context and isolated execution |
+| **Message queues/events** | Consumer skips tenant check and routes to wrong target | Trusted tenant metadata, subscriber control, consumer permissions |
+| **Webhooks** | Sends Organization A's event to B's configured URL | Per-tenant subscriptions, target verification, payload signing, audit |
+| **Logs/traces/metrics** | Logs contain cross-tenant info with overly broad access | Minimize sensitive data, restrict observability access and retention |
+| **Backup/restore** | Restoring or copying data into the wrong tenant | Export/import procedures, tenant verification, ops access controls |
 
-### 6.1. Cache key cần phản ánh phạm vi dữ liệu
+### 6.1. Cache Keys Must Reflect Data Scope
 
-Ví dụ cache sai:
+Bad cache example:
 
 ~~~text
-order:ord_901 -> dữ liệu đơn hàng của org_sun
+order:ord_901 -> order data for org_sun
 ~~~
 
-Nếu tenant org_moon cũng có ID cục bộ ord_901, một cache dùng riêng ID có thể trả sai dữ liệu dù query database đã có tenant filter. Một khóa an toàn hơn về mặt cô lập cơ bản:
+If tenant org_moon also has local ID `ord_901`, an ID-only cache returns the wrong data even though DB queries filter by tenant. A safer key for basic isolation:
 
 ~~~text
 order:org_sun:ord_901
 order:org_moon:ord_901
 ~~~
 
-Tuy nhiên, **tenant_id chưa chắc đủ** nếu trong cùng tenant người gọi khác nhau được xem các trường khác nhau. Cần cân nhắc key theo quyền, lưu **bản dữ liệu trung tính** rồi áp dụng kiểm tra quyền và che trường trước khi trả, hoặc tách cache theo cấp truy cập. Cơ chế vô hiệu hóa cache phải giữ cùng các ranh giới đó.
+However, **`tenant_id` may still not be enough** if different callers within the same tenant see different fields. Consider keying by permission level, caching a **neutral internal representation** and applying permission/field filtering before returning, or partitioning caches by access tier. Cache invalidation must respect those same boundaries.
 
-### 6.2. File, export và signed URL
+### 6.2. Files, Exports, and Signed URLs
 
-Một hóa đơn PDF thuộc org_sun có thể được lưu trong object storage. Endpoint cấp đường dẫn tải cần kiểm tra **người gọi được xem hóa đơn đó không** trước khi tạo signed URL. Signed URL thường hoạt động như một capability tạm thời: **ai có URL còn hiệu lực có thể sử dụng quyền được URL trao**, tùy cơ chế lưu trữ.
+A PDF invoice belonging to org_sun may reside in object storage. The download-link endpoint must verify **whether the caller is allowed to view that invoice** before generating a signed URL. Signed URLs usually act as temporary capabilities: **anyone holding a valid URL can exercise the authority it grants**, depending on the storage mechanism.
 
-Vì thế, cần giới hạn thời hạn, tài nguyên, thao tác và cách chia sẻ URL. Không đưa signed URL sống lâu vào log hoặc gửi nhầm cho tenant khác. Nếu đã cấp URL mà sau đó quyền bị thu hồi, phải hiểu rõ khả năng vô hiệu hóa tức thời của cơ chế lưu trữ; thời hạn URL và policy truy cập cần phù hợp yêu cầu.
+Therefore, constrain lifetime, resource, operations, and distribution of the URL. Never log long-lived signed URLs or send them to the wrong tenant. If permissions are revoked after a URL is issued, understand the storage mechanism's immediate-invalidation capabilities; URL lifetimes and access policies must match requirements.
 
-### 6.3. Background job không có người dùng đang đăng nhập mặc định
+### 6.3. Background Jobs Have No Interactive Logged-In User by Default
 
-Một job xuất báo cáo có thể chạy sau khi request HTTP kết thúc. Nó cần mang thông tin tenant, phạm vi công việc và chủ thể hoặc ủy quyền tương ứng. Ví dụ metadata công việc:
+A report-export job may run after the HTTP request ends. It must carry tenant information, job scope, and the initiating subject or delegation. Example job metadata:
 
 ~~~json
 {
@@ -351,154 +351,154 @@ Một job xuất báo cáo có thể chạy sau khi request HTTP kết thúc. N�
 }
 ~~~
 
-Đây là **ngữ cảnh điều phối nội bộ**, không phải quyền tự cấp do client gửi. Worker cần xác minh job được tạo bởi thành phần đáng tin, áp dụng chính sách quyền phù hợp tại thời điểm xử lý và xác định cách ứng xử nếu quyền người yêu cầu bị thu hồi trước khi job hoàn tất.
+This is **internal orchestration context**, not client-granted authority. Workers must verify the job originated from a trusted component, enforce appropriate permission policies at execution time, and define behavior if the requester's permissions are revoked before completion.
 
-Đặc biệt, **Idempotency-Key** và khóa chống trùng của job nên được xác định theo **tenant và thao tác** phù hợp; không để request của tenant này chặn hoặc nhận lại kết quả tenant khác vì trùng khóa do client chọn.
+In particular, **`Idempotency-Key`** and job deduplication keys must be scoped by **tenant and operation**; never let one tenant's request block or receive another tenant's result due to colliding client-chosen keys.
 
-## 7. Chia sẻ dữ liệu liên tổ chức là một ngoại lệ có hợp đồng
+## 7. Cross-Organization Data Sharing Is a Contracted Exception
 
-Trong thực tế, **cô lập tenant không có nghĩa tuyệt đối cấm mọi trao đổi liên tổ chức**. Nền tảng logistics có thể cho tổ chức bán hàng chia sẻ một đơn vận chuyển với đối tác giao nhận; hệ thống kế toán có thể được ủy quyền đọc một số hóa đơn khách hàng.
+In practice, **tenant isolation does not mean an absolute ban on all cross-organization exchange**. A logistics platform may let a merchant share a shipment with a delivery partner; an accounting system may be authorized to read certain customer invoices.
 
-Nhưng chia sẻ phải là **quy tắc được công bố**, với đối tượng, phạm vi và quyền rõ ràng:
+Yet sharing must be an **explicitly published rule**, with clear targets, scope, and permissions:
 
-| Thành phần chia sẻ | Câu hỏi cần trả lời |
+| Sharing Element | Question to Answer |
 | --- | --- |
-| **Chủ sở hữu dữ liệu** | Tài nguyên thuộc tenant nào? |
-| **Đối tượng được chia sẻ** | Tenant, service account hoặc user nào được nhận? |
-| **Dữ liệu được chia sẻ** | Toàn tài nguyên hay chỉ một tập trường (projection)? |
-| **Hành động được phép** | Chỉ đọc, ghi chú, cập nhật trạng thái hay tải file? |
-| **Thời hạn và thu hồi** | Khi nào hết hiệu lực; có thể thu hồi thế nào? |
-| **Chứng từ/audit** | Ai cấp quyền, ai sử dụng, thời điểm và mục đích? |
+| **Data owner** | Which tenant owns the resource? |
+| **Shared recipient** | Which tenant, service account, or user receives access? |
+| **Shared data** | Full resource or only a subset of fields (projection)? |
+| **Permitted actions** | Read-only, add notes, update status, or download files? |
+| **Expiration and revocation** | When does it expire; how can it be revoked? |
+| **Evidence/audit** | Who granted access, who used it, when, and for what purpose? |
 
-Ví dụ quy tắc: org_sun cho đối tác org_carrier **đọc một phần thông tin giao hàng của đơn ord_901**, nhưng không được xem giá bán, thông tin thanh toán hoặc mọi đơn hàng khác.
+Example rule: org_sun allows partner org_carrier to **read partial delivery information for order ord_901**, without viewing sale price, payment details, or any other orders.
 
-Một response được giới hạn cho đối tác có thể là:
+A partner-restricted response might be:
 
 ~~~json
 {
   "shipment_id": "shp_51",
   "reference": "ord_901",
-  "recipient_name": "Người nhận A",
-  "delivery_area": "Quận 1",
+  "recipient_name": "Recipient A",
+  "delivery_area": "District 1",
   "status": "ready_for_pickup"
 }
 ~~~
 
-Đây là **projection dành riêng cho mục đích giao hàng**, được kiểm soát và có chính sách bảo vệ dữ liệu người nhận. Không nên chỉ bỏ điều kiện tenant khỏi toàn bộ API đơn hàng để “cho phép chia sẻ” vì như vậy có thể mở rộng quyền đọc sang trường và tài nguyên không được cấp phép.
+This is a **delivery-purpose projection**, controlled and governed by recipient data protection policies. Never simply drop the tenant filter from the entire Orders API “to allow sharing,” as that opens unauthorized fields and resources.
 
-### 7.1. Phân biệt sở hữu với quyền truy cập được ủy quyền
+### 7.1. Distinguish Ownership from Delegated Access
 
-Một tài nguyên vẫn **thuộc org_sun** khi org_carrier được phép đọc một phần theo thỏa thuận. Trường **tenant_id** mô tả **chủ sở hữu hoặc miền dữ liệu gốc**, còn quan hệ chia sẻ mô tả **grant** được áp dụng. Không nên đổi tenant_id của tài nguyên để mô phỏng việc chia sẻ, vì hành động đó có thể làm mất lịch sử, rối quy tắc kế toán hoặc chuyển quyền ngoài ý muốn.
+A resource still **belongs to org_sun** when org_carrier is allowed a partial read under an agreement. **`tenant_id`** describes **the owner or home data domain**, while the sharing link describes an applied **grant**. Do not overwrite a resource's `tenant_id` to simulate sharing, as that corrupts history, breaks accounting rules, or transfers unintended permissions.
 
-Khi thu hồi quyền chia sẻ, hệ thống cần chặn truy cập mới và xử lý cache, signed URL, dữ liệu đã gửi cho đối tác theo chính sách. Thu hồi quyền truy cập API **không thể tự động xóa mọi bản sao mà đối tác đã tải**; hợp đồng tích hợp và chính sách lưu trữ cần tính đến rủi ro này.
+When revoking a sharing grant, block new access and handle caches, signed URLs, and already-delivered partner data per policy. Revoking API access **cannot automatically delete copies a partner already downloaded**; integration contracts and retention policies must account for this risk.
 
-### 7.2. Quyền hỗ trợ kỹ thuật hoặc quản trị toàn nền tảng
+### 7.2. Technical Support or Platform-Wide Admin Access
 
-Đội hỗ trợ có thể cần truy cập dữ liệu tenant để xử lý sự cố. Quyền này nên được cấp theo cơ chế riêng: danh tính có trách nhiệm, phạm vi và thời gian tối thiểu, lý do truy cập, khả năng phê duyệt nếu cần và audit đủ rõ. Tránh dùng tài khoản quản trị chung không truy vết được người thực hiện.
+Support teams may need access to tenant data to resolve incidents. Grant this through a dedicated mechanism: accountable identities, minimal scope and duration, stated access reasons, approval where required, and clear audit trails. Avoid shared admin accounts that mask who actually performed the action.
 
-Nếu có thao tác “impersonate user” hoặc “switch tenant” phục vụ hỗ trợ, phải phân biệt **chủ thể thực hiện thực tế** với **chủ thể được đại diện**, tránh biến log thành thông tin sai về ai đã đọc hay sửa dữ liệu.
+If support uses “impersonate user” or “switch tenant,” distinguish the **actual acting principal** from the **represented subject**, avoiding misleading logs about who read or modified data.
 
-## 8. Quyền riêng tư và vòng đời dữ liệu theo tenant
+## 8. Privacy and Tenant Data Lifecycle
 
-Cô lập tenant còn liên quan đến việc **chỉ thu thập và trả dữ liệu cần thiết**. Một user thuộc org_sun có quyền đọc đơn hàng không có nghĩa họ được nhìn thấy toàn bộ trường cá nhân khách hàng; quyền xem email, số điện thoại, địa chỉ hoặc dữ liệu thanh toán có thể có quy tắc riêng.
+Tenant isolation also ties to **collecting and returning only necessary data**. A user in org_sun permitted to read orders does not automatically gain access to every personal customer field; email, phone, address, or payment details may carry separate rules.
 
-Một hợp đồng API cần xét:
+An API contract must consider:
 
-- **Field-level authorization:** trường nào cần che hoặc bỏ khỏi response cho từng vai trò?
-- **Tối thiểu hóa dữ liệu:** endpoint có cần mọi trường, hay projection đáp ứng đúng mục đích?
-- **Lưu trữ và xóa:** khi tenant chấm dứt sử dụng, dữ liệu, file, cache, bản sao và backup xử lý theo chính sách nào?
-- **Giới hạn phạm vi chia sẻ:** khi gửi dữ liệu tới webhook hoặc đối tác, bên nhận được phép dùng cho mục đích gì?
-- **Kiểm toán:** ghi đủ dấu vết truy cập bất thường nhưng không ghi tràn lan payload nhạy cảm.
-- **Sao chép hoặc chuyển dữ liệu:** nếu có yêu cầu về nơi lưu dữ liệu hoặc phạm vi xử lý, kiến trúc và hợp đồng phải phản ánh được.
+- **Field-level authorization:** which fields must be masked or omitted per role?
+- **Data minimization:** does the endpoint need every field, or does a projection serve the purpose?
+- **Retention and deletion:** when a tenant offboards, what policy governs records, files, caches, replicas, and backups?
+- **Sharing boundaries:** when pushing data to webhooks or partners, for what purposes may recipients use it?
+- **Auditing:** capture unusual access trails without logging sensitive payloads everywhere.
+- **Replication or data transfer:** if storage region or processing scope constraints apply, architecture and contracts must reflect them.
 
-Đặc biệt, **phép đếm cũng là dữ liệu**. Một API không trả danh sách nhân sự nhưng cho phép tenant A hỏi “tenant B có bao nhiêu nhân sự đang nghỉ việc?” vẫn có thể tiết lộ thông tin nhạy cảm qua số tổng.
+In particular, **counts are also data**. An API that hides employee lists yet lets Tenant A ask “how many employees in Tenant B are on leave?” still leaks sensitive information through totals.
 
-## 9. Các trường hợp biên cần thiết kế rõ
+## 9. Edge Cases Requiring Explicit Design
 
-| Tình huống | Ứng xử cần có |
+| Scenario | Required Behavior |
 | --- | --- |
-| User thuộc hai tenant và chuyển tổ chức trong UI | Mọi request chọn tenant phải được kiểm tra quyền, cursor/cache cũ không bị dùng chéo |
-| ID đơn hàng trùng giữa hai tenant | Truy vấn và khóa cache gắn tenant; không dựa riêng ID |
-| User gửi tenant_id khác trong JSON body khi tạo đơn | Server xác định tenant đã ủy quyền, từ chối hoặc bỏ trường theo hợp đồng; không cho tự gán tenant trái phép |
-| API PATCH cho phép sửa tenant_id | Không cho phép chuyển sở hữu bằng cập nhật tùy ý; cần quy trình riêng nếu nghiệp vụ có chuyển giao |
-| User có scope orders:read nhưng không thuộc tenant đích | Từ chối; scope không thay membership |
-| Danh sách lọc đúng tenant nhưng total_count tính toàn hệ thống | Sai phạm vi và có nguy cơ lộ metadata; dùng cùng bộ lọc và quyền |
-| Tìm kiếm hoặc JOIN qua bảng liên quan | Cả tài nguyên chính lẫn quan hệ cần tuân thủ ranh giới |
-| Query nhiều ID gồm cả ID ngoài tenant | Kiểm tra từng ID; quy định rõ lỗi tổng/riêng phần tử, không trả dữ liệu ngoài quyền |
-| Cache trả đối tượng đã được quyền user khác mở rộng trường | Định nghĩa cache theo cấp quyền hoặc lọc trường trước khi trả |
-| Background job chạy sau khi user bị rút quyền | Chính sách phải quy định có hủy/kiểm tra lại quyền trước khi thực hiện và giao kết quả |
-| File đã ký URL tải còn hiệu lực sau khi quyền đổi | Giới hạn TTL, khả năng thu hồi và cơ chế phát hành URL |
-| Tenant bị xóa, đóng hoặc tạm ngưng | Ngăn truy cập theo trạng thái tenant và thực hiện chính sách lưu/xóa/khôi phục |
+| User belongs to two tenants and switches in UI | Every tenant-selecting request checks permissions; old cursors/caches never cross boundaries |
+| Duplicate order IDs across two tenants | Queries and cache keys include tenant; never rely on ID alone |
+| User sends a different `tenant_id` in JSON body on create | Server derives authorized tenant, rejects or ignores field per contract; never allows unauthorized tenant assignment |
+| PATCH API allows editing `tenant_id` | Block ownership transfer via arbitrary update; use a dedicated workflow if business supports transfer |
+| User has `orders:read` scope but lacks target tenant membership | Deny; scope does not replace membership |
+| List filters tenant properly, `total_count` counts whole system | Wrong scope and metadata leak; apply identical filters and permissions |
+| Search or JOIN across related tables | Both primary resource and relations obey boundaries |
+| Multi-ID query mixes in-tenant and out-of-tenant IDs | Verify every ID; define whole/per-item error rules; never return unauthorized data |
+| Cache serves object expanded with another user's field permissions | Key cache by permission tier or filter fields before returning |
+| Background job runs after user permissions are revoked | Policy must define cancelling or rechecking permissions before execution and delivery |
+| Signed download URL remains valid after permission change | Constrain TTL, revocation capabilities, and URL issuance |
+| Tenant is deleted, closed, or suspended | Block access per tenant state and enforce retention/deletion/recovery policies |
 
-### 9.1. Không chỉ kiểm tra tại thời điểm tạo tài nguyên
+### 9.1. Do Not Check Only at Resource Creation Time
 
-Một đơn hàng được tạo hợp lệ trong org_sun có thể được yêu cầu từ session chuyển sang org_moon sau đó. API phải xét **tenant hiện hành** mỗi khi đọc hoặc cập nhật. Quyền người dùng và tài nguyên có thể đổi sau khi tạo, nên quyết định phân quyền được cache quá lâu sẽ có nguy cơ lỗi thời.
+An order validly created in org_sun may later be requested from a session switched to org_moon. APIs must evaluate the **current active tenant** on every read and update. User and resource permissions can change after creation, making long-cached authorization decisions stale.
 
-### 9.2. Kiểm soát đồng thời và thay đổi quyền
+### 9.2. Concurrency and Permission Changes
 
-Nếu quyền tenant bị thu hồi trong lúc một tác vụ chạy lâu, hệ thống cần chọn ranh giới kiểm tra hợp lý theo nghiệp vụ: lúc nhận yêu cầu, ngay trước khi truy xuất dữ liệu, trước khi giao file, hoặc nhiều thời điểm. Không có quy tắc chung cho mọi tác vụ; chính sách phải xác định thời hạn hiệu lực, khả năng hủy và trách nhiệm khi quyền thay đổi giữa chừng.
+If tenant access is revoked while a long task runs, choose sensible check boundaries for the domain: at request intake, immediately before reading data, before delivering files, or at multiple checkpoints. There is no single rule for all tasks; policy must establish validity windows, cancellation behavior, and responsibility when permissions shift mid-task.
 
-Tương tự, một yêu cầu cập nhật đang chạy phải bảo đảm điều kiện tenant và quyền được kiểm tra cùng với điều kiện cập nhật ở ranh giới nhất quán phù hợp. Không nên **kiểm tra ở một transaction, rồi cập nhật dòng bất kỳ theo ID ở transaction khác** mà không mang điều kiện tenant vào thao tác ghi.
+Likewise, an ongoing update must ensure tenant and permission checks execute atomically with the update condition at a consistent boundary. Never **check in one transaction, then update an arbitrary row by ID in another transaction** without carrying the tenant condition into the write.
 
-## 10. Kiểm thử cô lập tenant theo các đường truy cập
+## 10. Testing Tenant Isolation Across Access Paths
 
-Kiểm thử chỉ một request 403 hoặc 404 là chưa đủ. Cần chuẩn bị **ít nhất hai tenant** với dữ liệu và ID có thể trùng nhau, nhiều vai trò khác nhau và các đường truy cập gián tiếp.
+Testing only one `403` or `404` request is not enough. Prepare **at least two tenants** with potentially overlapping IDs and data, multiple roles, and indirect access paths.
 
-| Ca kiểm thử | Kỳ vọng |
+| Test Case | Expected Outcome |
 | --- | --- |
-| User org_sun đọc order org_sun có quyền | Thành công với đúng dữ liệu và các trường được phép |
-| User org_sun truy cập ID order org_moon | Bị từ chối theo chính sách; không tiết lộ dữ liệu owner |
-| User org_sun thử thay path/header/body thành org_moon | Không mở rộng quyền |
-| Token hợp lệ nhưng không có membership tenant | Không truy cập được dù có scope thao tác |
-| Danh sách/tìm kiếm với filter phức tạp | Không có bản ghi tenant khác |
-| Count/facets/aggregate | Không tính dữ liệu ngoài tenant được phép |
-| Cùng ID cục bộ ở hai tenant | Trả đúng tài nguyên từng tenant; cache không trộn |
-| JOIN orders/customers | Không lấy trường khách hàng tenant khác |
-| Tạo/sửa/xóa qua API | Không thể gán hoặc chuyển tenant_id trái phép |
-| Batch request có ID hai tenant | Không trả dữ liệu ngoài quyền trong bất kỳ phần tử nào |
-| Cursor cũ dùng sau khi chuyển tenant | Bị từ chối hoặc vô hiệu hóa theo hợp đồng |
-| Export/report/download | File và link chỉ được phát cho tenant/role hợp lệ |
-| Event/webhook | Dữ liệu tenant A không gửi tới subscription tenant B |
-| Job chạy qua pooled connection | Không kế thừa ngữ cảnh tenant job trước |
-| User bị thu hồi membership | Request mới và job đang chờ tuân theo chính sách quyền cập nhật |
-| Quyền xem trường khác nhau trong cùng tenant | Response không chứa trường vai trò không được xem |
+| `org_sun` user reads permitted `org_sun` order | Succeeds with accurate data and permitted fields |
+| `org_sun` user accesses `org_moon` order ID | Denied per policy; owner data undisclosed |
+| `org_sun` user tries changing path/header/body to `org_moon` | Does not expand permissions |
+| Valid token without tenant membership | Access denied despite operation scope |
+| List/search with complex filters | Zero records from other tenants |
+| Counts/facets/aggregations | Exclude data outside permitted tenant |
+| Identical local ID in two tenants | Returns each tenant's own resource; caches do not mix |
+| JOIN orders/customers | Never pulls customer fields from another tenant |
+| Create/update/delete via API | Cannot assign or move `tenant_id` improperly |
+| Batch request with IDs from two tenants | Zero unauthorized data in any item |
+| Old cursor used after switching tenants | Denied or invalidated per contract |
+| Export/report/download | Files and links issued only to valid tenant/role |
+| Events/webhooks | Tenant A data never delivered to Tenant B subscriptions |
+| Job running via pooled connection | Never inherits previous job's tenant context |
+| User membership revoked | New requests and queued jobs follow updated permission policy |
+| Different field permissions within same tenant | Response omits fields disallowed for role |
 
-### 10.1. Kiểm thử không chỉ nhìn HTTP status
+### 10.1. Testing Looks Beyond HTTP Status Codes
 
-Một bài kiểm thử tốt còn xác minh:
+A solid test suite also verifies:
 
-1. **Dữ liệu response** không chứa ID, trường, số tổng hoặc tên tenant khác.
-2. **Database state** không bị tạo/sửa/xóa nhầm ở tenant khác.
-3. **Cache và export** không chứa dữ liệu từ quyền khác.
-4. **Audit, event, webhook** phản ánh đúng tenant và chủ thể, không phát lộ nội dung trái phép.
-5. **Quyền thu hồi** được áp dụng trong thời hạn hệ thống cam kết.
+1. **Response data** contains no IDs, fields, totals, or names from other tenants.
+2. **Database state** has no accidental creates/edits/deletes in another tenant.
+3. **Caches and exports** contain no data from other permission scopes.
+4. **Audits, events, and webhooks** reflect the accurate tenant and subject without leaking unauthorized content.
+5. **Revoked permissions** take effect within the system's committed window.
 
-Với hệ thống đa tầng, nên kiểm tra các đường API trực tiếp, worker, hàng đợi, truy vấn tìm kiếm, chức năng admin và các integration endpoint riêng. Một tầng bảo vệ có thể đúng trong ứng dụng chính nhưng vắng mặt trong tác vụ nền.
+In multi-layered systems, test direct API paths, workers, queues, search queries, admin functions, and dedicated integration endpoints. One layer may enforce isolation properly in the main app while missing in background jobs.
 
-## 11. Quy trình thiết kế tenant isolation cho endpoint mới
+## 11. Designing Tenant Isolation for a New Endpoint
 
-Khi đề xuất endpoint **GET /v1/organizations/{organizationId}/invoices**, nhóm thiết kế có thể rà soát:
+When proposing **GET /v1/organizations/{organizationId}/invoices**, the design team can review:
 
-1. **Xác định tenant owner:** hóa đơn thuộc tổ chức nào? Có quan hệ với order/customer thuộc tenant nào?
-2. **Xác định người gọi:** user, service account hay đối tác được ủy quyền; scope và membership tương ứng?
-3. **Chọn ngữ cảnh tenant đáng tin:** lấy từ claim/session/quy trình đã xác minh và đối chiếu với tenant client chọn.
-4. **Định nghĩa policy ở cấp tài nguyên và trường:** ai được xem danh sách, chi tiết, tổng số, dữ liệu cá nhân hoặc file?
-5. **Bảo vệ truy vấn:** lọc tenant đúng, JOIN và khóa quan hệ đúng; bổ sung policy database nếu phù hợp.
-6. **Bảo vệ mọi bản sao:** cache, search, count, export, file, event và background job gắn đúng ngữ cảnh.
-7. **Định nghĩa chia sẻ hợp lệ:** nếu có đối tác, cho quyền minh bạch qua projection/grant riêng.
-8. **Công bố lỗi và đặc tính bảo mật:** 401/403/404, khả năng đổi tenant, hành vi cursor, giới hạn dữ liệu và cách thu hồi quyền.
-9. **Thử chéo tenant và thử tác vụ gián tiếp** bằng test case tiêu cực bên cạnh happy path.
+1. **Identify tenant owner:** which organization owns the invoice? Which tenant owns linked orders/customers?
+2. **Identify caller:** user, service account, or delegated partner; corresponding scopes and memberships?
+3. **Select trusted tenant context:** derive from verified claim/session/flow and cross-check against client-selected tenant.
+4. **Define resource- and field-level policies:** who may view lists, details, totals, personal data, or files?
+5. **Protect queries:** accurate tenant filters, JOINs, and relational keys; add database policies where fitting.
+6. **Protect all copies:** caches, search, counts, exports, files, events, and background jobs bind to the right context.
+7. **Define legitimate sharing:** if partners exist, grant transparently via dedicated projections/grants.
+8. **Publish errors and security behavior:** `401`/`403`/`404`, tenant-switching behavior, cursor semantics, data caps, and revocation rules.
+9. **Test cross-tenant and indirect paths** using negative test cases alongside happy paths.
 
-### Tình huống vận dụng
+### Applied Scenario
 
-Một nền tảng SaaS cung cấp **đơn hàng, khách hàng và hóa đơn** cho org_sun và org_moon. Cả hai tổ chức có thể tạo đơn hàng với ID cục bộ ord_100. Ứng dụng báo cáo dùng endpoint danh sách và background worker để xuất file CSV. Đội phát triển phát hiện ba hiện tượng:
+A SaaS platform manages **orders, customers, and invoices** for `org_sun` and `org_moon`. Both organizations can create orders with local ID `ord_100`. A reporting app uses the list endpoint and a background worker to export CSV files. The engineering team discovers three symptoms:
 
-- Khi đổi tổ chức trong UI, đôi khi bản ghi có cùng ID hiển thị tên khách hàng tổ chức trước.
-- API danh sách chỉ trả đơn hàng đúng tenant, nhưng trường **total_count** lại lớn hơn số dữ liệu tenant được xem.
-- Worker tạo file xuất bằng query theo **status**, không có điều kiện tenant vì tin rằng job chỉ đến từ user đã đăng nhập.
+- When switching organizations in the UI, records sharing the same ID sometimes display the previous organization's customer name.
+- The list API returns only the right tenant's orders, yet **`total_count`** exceeds the records the tenant is allowed to see.
+- The export worker queries by **status** without a tenant condition because it assumed jobs only come from logged-in users.
 
-Hãy xác định **đường rò rỉ** từng hiện tượng, đề xuất cách sửa từ API đến query/cache/job và thiết kế tối thiểu năm ca kiểm thử chống tái diễn. Nếu một đối tác giao nhận được phép đọc một số thông tin giao hàng của org_sun, hãy mô tả cách cấp quyền mà không mở quyền đọc toàn bộ đơn hàng hoặc hóa đơn.
+Identify the **leak path** for each symptom, propose fixes across API/query/cache/job layers, and design at least five regression-prevention test cases. If a shipping partner is permitted to read partial delivery info for `org_sun`, describe how to grant access without exposing full orders or invoices.
 
-**Hướng giải tham khảo:** Cache cần key và phạm vi quyền phù hợp; phép đếm dùng cùng điều kiện tenant/filter/phân quyền như danh sách; worker phải nhận tenant context đã được ủy quyền và tiếp tục lọc ở tầng dữ liệu. Kiểm thử cần bao phủ ID trùng, chuyển tenant, count, export, quyền bị thu hồi và dữ liệu quan hệ. Việc chia sẻ với đối tác nên qua grant hoặc endpoint/projection riêng chỉ trả trường cần thiết cho mục đích vận chuyển.
+**Reference solution guide:** Caches require properly scoped keys and permission tiers; counts must share the exact tenant/filter/authorization predicates as the list; workers must receive authorized tenant context and enforce filtering at the data layer. Tests should cover colliding IDs, tenant switching, counts, exports, revoked permissions, and relational data. Partner sharing should use explicit grants or a dedicated endpoint/projection returning only fields needed for shipping.
 
-**Điểm cần ghi nhớ:** Tách biệt tenant là **bất biến xuyên toàn bộ vòng đời dữ liệu**. Token và role hợp lệ là điều kiện cần nhưng chưa đủ; mỗi tài nguyên, truy vấn, số tổng, cache, file và tác vụ bất đồng bộ phải giữ ranh giới tổ chức. Cơ chế chia sẻ liên tổ chức chỉ được mở khi có quyền, phạm vi và hợp đồng minh bạch.
+**Key takeaway:** Tenant separation is an **invariant across the entire data lifecycle**. Valid tokens and roles are necessary but insufficient; every resource, query, total, cache, file, and asynchronous job must preserve organizational boundaries. Cross-tenant sharing may be opened only with explicit permissions, boundaries, and transparent contracts.

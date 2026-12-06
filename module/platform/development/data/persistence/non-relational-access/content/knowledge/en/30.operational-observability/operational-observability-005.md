@@ -1,107 +1,107 @@
-# Log truy vấn chậm với giới hạn dữ liệu nhạy cảm
+# Slow Query Logging with Sensitive Data Limits
 
-## 1. Mục tiêu và bối cảnh
+## 1. Objectives and Context
 
-Trong module **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS**, ứng dụng Java truy cập MongoDB (document), Redis (key-value), Cassandra (wide-column) và Neo4j (graph). Các truy vấn chậm có thể bắt nguồn từ thiếu chỉ mục, đọc quá nhiều dữ liệu, partition nóng, traversal graph phình to, chờ connection, chờ replica, nghẽn mạng hoặc tranh chấp tài nguyên. Muốn tối ưu, nhóm vận hành cần bằng chứng về thời điểm, loại thao tác, mức độ và nơi phát sinh độ trễ.
+In the **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS** module, Java applications access MongoDB (document), Redis (key-value), Cassandra (wide-column), and Neo4j (graph). Slow queries can stem from missing indexes, reading too much data, hot partitions, exploding graph traversals, connection waits, replica lag, network congestion, or resource contention. To optimize effectively, operations teams need evidence of when slowness occurred, the operation type, severity, and which layer introduced the latency.
 
-Tuy nhiên, câu truy vấn và tham số rất dễ chứa **email, số điện thoại, ID khách hàng, thông tin thanh toán, địa chỉ, access token, session key, dữ liệu trong document hoặc nội dung quan hệ graph**. Ghi lại nguyên văn để điều tra có thể tạo một bản sao dữ liệu nhạy cảm trong hệ thống log, nơi có nhiều người truy cập và có vòng đời lưu trữ khác với database nguồn.
+However, queries and parameters easily contain **emails, phone numbers, customer IDs, payment details, addresses, access tokens, session keys, document fields, or graph relationship data**. Logging them verbatim for investigation creates a duplicate store of sensitive data inside the logging system, which often has broader access permissions and a different retention lifecycle than the source database.
 
-Chủ đề **Quan sát vận hành** đặt ra mục tiêu: **phát hiện truy vấn chậm, định vị nguyên nhân và bảo vệ dữ liệu trong toàn bộ chuỗi thu thập, truyền, lưu trữ và truy vấn log**. Người học cần:
+The **Operational Observability** topic sets this goal: **detect slow queries, localize root causes, and protect data across the entire collection, transport, storage, and log-querying pipeline**. Learners should be able to:
 
-- Phân biệt độ trễ đầu cuối của request, thời gian lời gọi driver, thời gian chờ pool và thời gian thực thi phía database.
-- Thiết kế sự kiện slow-query có cấu trúc, chỉ chứa các trường được phép, hạn chế cardinality.
-- Biết đặc điểm và giới hạn bảo mật của công cụ quan sát MongoDB, Redis, Cassandra, Neo4j.
-- Sử dụng metric, trace, slow-query event và server statistics cùng nhau mà không ghi tham số người dùng.
-- Thiết lập ngưỡng, sampling, chính sách retention, quyền truy cập và quy trình chẩn đoán sâu có thời hạn.
+- Distinguish end-to-end request latency, driver call duration, pool wait time, and database execution time.
+- Design structured slow-query events containing only allowed fields with bounded cardinality.
+- Understand the diagnostic capabilities and security limitations of tools in MongoDB, Redis, Cassandra, and Neo4j.
+- Combine metrics, traces, slow-query events, and server statistics without logging user parameters.
+- Establish thresholds, sampling, retention policies, access controls, and time-bounded deep diagnostic procedures.
 
-## 2. "Chậm" ở tầng nào?
+## 2. Which Layer Is "Slow"?
 
-Một thao tác đọc dữ liệu đi qua nhiều giai đoạn:
+A data read operation passes through multiple stages:
 
 ~~~text
 HTTP request / message consumer
           |
           v
-Java service  -- chờ thread hoặc executor
+Java service  -- waiting for thread or executor
           |
           v
-Repository    -- chờ connection / queue của driver
+Repository    -- waiting for connection / driver queue
           |
           v
-Network       -- truyền và nhận
+Network       -- transmit and receive
           |
           v
-Database      -- thực thi câu lệnh, chờ tài nguyên/replica
+Database      -- executing command, waiting on resources/replicas
           |
           v
-Java driver   -- đọc batch, decode, ánh xạ kết quả
+Java driver   -- reading batches, decoding, mapping results
           |
           v
 HTTP response
 ~~~
 
-**Client operation latency** là khoảng thời gian từ khi ứng dụng gọi driver đến lúc thao tác cần đo hoàn tất. **Server execution time** do database ghi nhận theo ngữ nghĩa của nó; thường không bao gồm chờ connection ở Java hoặc toàn bộ round trip. **API end-to-end latency** bao gồm nhiều công việc khác, chẳng hạn xác thực, xử lý logic, serialize kết quả và gọi dịch vụ khác.
+**Client operation latency** is the interval from when the application invokes the driver until the measured operation completes. **Server execution time** is recorded by the database according to its own semantics; it typically excludes Java connection waiting and full network round-trips. **API end-to-end latency** includes additional work such as authentication, business logic, result serialization, and downstream service calls.
 
-Ví dụ API mất **510 ms**: chờ pool 170 ms, mạng 55 ms, server xử lý 95 ms, đọc và giải mã nhiều batch 190 ms. Nếu chỉ thấy server execution 95 ms, rất dễ kết luận sai rằng truy vấn không có vấn đề. Ngược lại, API chậm không có nghĩa thêm index sẽ giúp nếu phần lớn thời gian nằm ở hàng đợi Java.
+For example, an API takes **510 ms**: 170 ms pool wait, 55 ms network, 95 ms server processing, 190 ms reading and decoding multiple batches. Looking only at the 95 ms server execution makes it easy to wrongly conclude the query is fine. Conversely, a slow API does not mean adding an index will help if most of the time is spent in a Java queue.
 
-| Điểm đo | Phạm vi | Hỏi được điều gì? |
+| Measurement Point | Scope | What Question Can It Answer? |
 | --- | --- | --- |
-| API latency | Từ tiếp nhận đến trả response | Người dùng mất bao lâu? |
-| Driver/client latency | Từ gọi driver đến hoàn tất thao tác cần đo | Tầng truy cập dữ liệu mất bao lâu? |
-| Pool acquisition duration | Từ xin connection đến nhận connection | Có nghẽn pool không? |
-| Server execution duration | Thời gian database báo cho lệnh | Database có thực thi chậm không? |
-| Cursor/stream consumption | Từ trang đầu đến tải xong dữ liệu cần dùng | Phần đọc kết quả có quá lớn không? |
+| API latency | From request receipt to returning response | How long did the user wait? |
+| Driver/client latency | From driver invocation to operation completion | How long did the data access layer take? |
+| Pool acquisition duration | From requesting a connection to receiving it | Is there pool contention? |
+| Server execution duration | Duration reported by the database for the command | Is the database executing slowly? |
+| Cursor/stream consumption | From first page to finishing reading needed data | Is result consumption too large? |
 
-Tên metric thực tế tùy driver và thư viện observability. Khi so sánh, phải kiểm tra **định nghĩa điểm bắt đầu/kết thúc** và đơn vị thời gian. Không được cộng p95 từng thành phần rồi coi đó là p95 của toàn request, vì các percentile có phân phối và quan hệ khác nhau.
+Actual metric names depend on the driver and observability library. When comparing metrics, verify **start/end boundary definitions** and time units. Never sum the p95 of individual components and treat it as the overall request p95, because percentiles have different distributions and correlations.
 
-### Ngưỡng truy vấn chậm
+### Slow Query Thresholds
 
-Một ngưỡng cố định cho mọi thao tác có thể tạo nhiễu. Truy vấn theo ID với index thường có ngân sách ngắn hơn một báo cáo dài hoặc traversal graph. Nên đặt ngưỡng theo **operation ID** ổn định, dựa trên SLO và baseline dưới tải mục tiêu.
+A single fixed threshold for all operations creates noise. An indexed lookup by ID typically has a much tighter budget than an aggregation report or graph traversal. Set thresholds per stable **operation ID**, grounded in SLOs and baselines under target load.
 
-| Operation ví dụ | Ngưỡng minh họa ở client | Lưu ý |
+| Example Operation | Illustrative Client Threshold | Notes |
 | --- | ---: | --- |
-| Đọc sản phẩm theo ID | 100 ms | Đọc đơn giản, kết quả nhỏ |
-| Danh sách đơn phân trang | 250 ms | Có sort/filter và phân trang |
-| Cập nhật đơn hàng | 350 ms | Có thể gồm chờ transaction/replica |
-| Báo cáo nền | 2.000 ms | Mục tiêu khác đường API tương tác |
+| Read product by ID | 100 ms | Simple read, small result |
+| Paginated order list | 250 ms | Includes sorting/filtering and pagination |
+| Update order | 350 ms | May include transaction/replica wait |
+| Background report | 2,000 ms | Different target from interactive API paths |
 
-Đây chỉ là **thông số để thực hành**, không phải tiêu chuẩn hiệu năng cho mọi hệ thống. Ngưỡng phía Redis SLOWLOG lại có ngữ nghĩa và đơn vị khác với client-side slow threshold; không so sánh trực tiếp khi chưa quy đổi và hiểu điểm đo.
+These are **practice parameters only**, not performance standards for every system. Redis `SLOWLOG` thresholds have different semantics and units than client-side slow thresholds; do not compare them directly without converting units and understanding the measurement boundary.
 
-## 3. Rủi ro dữ liệu trong công cụ quan sát
+## 3. Data Exposure Risks in Observability Tools
 
-| Nguồn phát sinh | Nội dung có thể nhạy cảm | Cách kiểm soát |
+| Source | Potentially Sensitive Content | Control Measure |
 | --- | --- | --- |
-| MongoDB filter/pipeline/command | Email trong filter, token trong document, giá trị stage aggregation | Không log BSON nguyên văn; dùng ID thao tác cố định |
-| Redis command arguments | Key chứa user ID, giá trị SET, token phiên | Không ghi raw command/key/value; dùng logical operation |
-| Cassandra CQL/bind values | Partition key, mã tài khoản, tham số SELECT/INSERT | Tắt parameter logging; không ghi BoundStatement nguyên vẹn |
-| Neo4j Cypher và parameters | Literal trong query, thuộc tính node, danh sách UNWIND | Không ghi literal hoặc tham số; dùng query ID đã định nghĩa |
-| Error messages và stack traces | Câu query hoặc một phần dữ liệu trong exception | Log loại/mã lỗi được cho phép, tránh tự động xuất toàn bộ message |
-| Query plan, tracing, profiler | Query text, namespace, values và metadata schema | Chỉ xem trong phạm vi được phân quyền; làm sạch trước khi chia sẻ |
-| Auto instrumentation | HTTP query, headers, statement, trace baggage | Kiểm tra cấu hình encoder/exporter và filter ở collector |
-| Correlation IDs | Email, account ID hoặc session token do người dùng cung cấp | Sử dụng ID ngẫu nhiên do hệ thống sinh, không nhúng PII |
+| MongoDB filter/pipeline/command | Emails in filters, tokens in documents, aggregation stage values | Do not log raw BSON; use fixed operation IDs |
+| Redis command arguments | Keys containing user IDs, SET values, session tokens | Do not log raw commands/keys/values; use logical operations |
+| Cassandra CQL/bind values | Partition keys, account codes, SELECT/INSERT parameters | Disable parameter logging; do not log raw `BoundStatement` |
+| Neo4j Cypher and parameters | Literals in queries, node properties, `UNWIND` lists | Do not log literals or parameters; use predefined query IDs |
+| Error messages and stack traces | Query strings or partial data embedded in exceptions | Log allowed error types/codes; avoid automatically dumping full messages |
+| Query plans, tracing, profiler | Query text, namespaces, values, and schema metadata | Restrict access; sanitize before sharing |
+| Auto-instrumentation | HTTP queries, headers, statements, trace baggage | Verify encoder/exporter configuration and collector filters |
+| Correlation IDs | User-supplied emails, account IDs, or session tokens | Use system-generated random IDs; never embed PII |
 
-Đáng chú ý, **hash một giá trị không tự động làm nó an toàn**. Email, số điện thoại hoặc ID có miền giá trị nhỏ vẫn có thể bị dò và liên kết giữa nhiều log. Nếu cần đối chiếu danh tính cho điều tra có kiểm soát, lưu định danh trong hệ thống chuyên dụng với quyền truy cập và vòng đời phù hợp; slow-query log mặc định không cần trường đó.
+Notably, **hashing a value does not automatically make it safe**. Emails, phone numbers, or low-entropy IDs can still be guessed and correlated across logs. If identity correlation is needed for controlled investigations, store identifiers in a dedicated system with appropriate access controls and lifecycle; default slow-query logs do not need that field.
 
-Một số hệ thống tạo tên key, collection, tenant hoặc namespace bằng dữ liệu người dùng. Vì vậy cả tên tài nguyên cũng phải đến từ **danh sách logic cố định**, thay vì chép chuỗi truy vấn hoặc tên key thực tế.
+Some systems construct key, collection, tenant, or namespace names from user data. Therefore, even resource names must come from a **fixed logical allowlist**, rather than copying raw query strings or actual key names.
 
-## 4. Schema slow-query log tối thiểu
+## 4. Minimal Slow-Query Log Schema
 
-Để điều tra lỗi phổ biến, phần lớn trường hợp chỉ cần những thuộc tính sau:
+For investigating common issues, most cases require only these fields:
 
-| Trường | Ví dụ | Quy tắc |
+| Field | Example | Rule |
 | --- | --- | --- |
-| event | db_slow_operation | Enum cố định |
-| service | order-api | Từ cấu hình service, không từ request |
-| datastore | mongodb / redis / cassandra / neo4j | Enum đã cho phép |
-| operation | inventory_find_by_sku | ID chức năng do code định nghĩa |
-| resource | inventory | Tên logic do code định nghĩa |
-| duration_ms | 184 | Số đo; giới hạn giá trị hợp lệ |
-| threshold_ms | 120 | Ngưỡng đã dùng khi phát hiện |
-| outcome | success / timeout / error / cancelled | Enum, không ghi exception message |
-| trace_id | ID ngẫu nhiên nếu có | Không dùng email, userId, session token |
-| sampled | true | Phân biệt log được lấy mẫu |
+| event | db_slow_operation | Fixed enum |
+| service | order-api | From service config, not from request |
+| datastore | mongodb / redis / cassandra / neo4j | Allowed enum |
+| operation | inventory_find_by_sku | Code-defined functional ID |
+| resource | inventory | Code-defined logical name |
+| duration_ms | 184 | Measured value; bounded valid range |
+| threshold_ms | 120 | Threshold used for detection |
+| outcome | success / timeout / error / cancelled | Enum; do not log exception message |
+| trace_id | Random ID if present | Never use email, userId, session token |
+| sampled | true | Distinguish sampled logs |
 
-Ví dụ sự kiện JSON **không chứa tham số hoặc dữ liệu kết quả**:
+Example JSON event **containing no parameters or result data**:
 
 ~~~json
 {
@@ -117,9 +117,9 @@ Ví dụ sự kiện JSON **không chứa tham số hoặc dữ liệu kết qu�
 }
 ~~~
 
-Schema này giúp tổng hợp theo thao tác, tìm thời điểm bất thường và nối tới metric hoặc trace. Thông tin về tập khách hàng bị ảnh hưởng nên được điều tra qua hệ thống có quyền phù hợp, không đưa vào tất cả log.
+This schema enables aggregation by operation, spotting anomaly timestamps, and linking to metrics or traces. Details on affected customers should be investigated via an appropriately permissioned system, not broadcast into general logs.
 
-**Danh sách trường cho phép (allowlist) tốt hơn che dữ liệu theo regex.** Regex xóa vài trường tên password, phone hay token không bảo vệ được BSON lồng nhau, Cypher literal, JSON escape, Redis key hoặc giá trị trong thông báo lỗi. Giữ operation ID như **orders_list_by_status_v2** từ code, thay vì băm hoặc lưu nguyên raw query text.
+**Field allowlists are safer than regex redaction.** Regex patterns removing fields named `password`, `phone`, or `token` fail to protect nested BSON, Cypher literals, escaped JSON, Redis keys, or values embedded in error messages. Keep an operation ID like `orders_list_by_status_v2` from code instead of hashing or storing raw query text.
 
 ~~~text
 Java app / driver instrumentation
@@ -133,7 +133,7 @@ Structured logger
      sampling / rate limit
              |
              v
-Collector (kiểm tra attributes, quotas)
+Collector (validate attributes, quotas)
              |
              v
 Central log storage
@@ -145,11 +145,11 @@ Central log storage
 Dashboard / incident investigation
 ~~~
 
-Lưu ý: framework có thể tự thêm **MDC, HTTP headers, principal, userId, baggage hoặc exception** sau khi ứng dụng tạo bản log tối giản. Do đó phải kiểm tra **cả event cuối cùng ở kho log**, không chỉ thông điệp ở lớp repository.
+Note: frameworks may automatically append **MDC, HTTP headers, principal, userId, baggage, or exceptions** after the application creates a minimal log entry. Always inspect **the final event in log storage**, not just the message logged in the repository layer.
 
-## 5. Ví dụ Java: đo và ghi log thao tác chậm an toàn
+## 5. Java Example: Safely Measuring and Logging Slow Operations
 
-Ví dụ dưới đây dùng MongoDB synchronous Java Driver và SLF4J. Tham số **sku** đi vào filter nhưng tuyệt đối không xuất hiện trong log; cả document kết quả cũng không được log.
+The example below uses the MongoDB synchronous Java Driver and SLF4J. The `sku` parameter is passed to the filter but never appears in logs, and the returned document is never logged either.
 
 ~~~java
 import com.mongodb.client.MongoCollection;
@@ -163,7 +163,7 @@ public final class InventoryReader {
     private static final Logger LOG =
         LoggerFactory.getLogger(InventoryReader.class);
 
-    // Chỉ minh họa. Trong sản xuất, cấu hình theo operation.
+    // Illustrative only. In production, configure per operation.
     private static final long SLOW_THRESHOLD_MS = 120;
 
     private final MongoCollection<Document> inventory;
@@ -199,22 +199,22 @@ public final class InventoryReader {
 }
 ~~~
 
-**Vì sao đo như vậy?** **System.nanoTime()** phù hợp để tính thời lượng, không bị chi phối bởi việc điều chỉnh giờ hệ thống như đồng hồ wall-clock. Khối **finally** đo cả lời gọi thành công và lời gọi ném exception. **first()** trả về sau khi có document đầu tiên hoặc biết không có dữ liệu; với cursor nhiều batch hoặc stream bất đồng bộ, cần đo đến khi hoàn tất phần dữ liệu mà ứng dụng thực sự tiêu thụ.
+**Why measure this way?** `System.nanoTime()` is suitable for elapsed durations and is unaffected by system clock adjustments unlike wall-clock time. The `finally` block measures both successful calls and calls that throw exceptions. `first()` returns once the first document is received or absence is known; for multi-batch cursors or async streams, measure until the application finishes consuming the data it actually needs.
 
-Ở đoạn minh họa này:
+In this illustration:
 
-1. **operation** và **resource** là hằng, không chứa dữ liệu đầu vào.
-2. Không log **sku**, BSON filter, document, exception message hoặc toàn bộ **Throwable**; những thông tin này có thể chứa giá trị nhạy cảm.
-3. **outcome** chỉ là enum đơn giản. Để phân loại timeout/cancelled chính xác, ánh xạ từ loại lỗi của driver mà không chép nguyên error message.
-4. Hệ thống thực có thể xuất JSON bằng structured logging encoder; ví dụ đang dùng định dạng key-value dễ đọc để minh họa nội dung.
-5. Ngưỡng slow log không thay thế timeout. Timeout được cấu hình riêng theo ngân sách request và driver.
+1. `operation` and `resource` are constants containing no input data.
+2. Never log `sku`, BSON filters, documents, exception messages, or full `Throwable` objects; these may contain sensitive values.
+3. `outcome` is a simple enum. To classify timeouts/cancellations accurately, map from driver error types without copying raw error messages.
+4. Real systems can emit JSON using a structured logging encoder; the example uses readable key-value text to illustrate the content.
+5. A slow-log threshold does not replace a timeout. Timeouts are configured separately according to request and driver budgets.
 
-### Ghi metric ngay cả khi không có slow log
+### Record Metrics Even When No Slow Log Is Emitted
 
-Nếu một thao tác nhanh 15 ms, nó vẫn phải đi vào latency histogram. Nếu chậm 1500 ms nhưng sự kiện được loại do sampling, nó cũng vẫn phải vào histogram để tính p95/p99 và SLO.
+If an operation completes quickly in 15 ms, it still belongs in the latency histogram. If it takes 1500 ms and the slow log event is dropped by sampling, it must still enter the histogram to compute p95/p99 and SLOs.
 
 ~~~java
-// Pseudocode: minh họa vị trí ghi metric, không phải API hoàn chỉnh.
+// Pseudocode: illustrates where to record metrics, not a complete API.
 long startNs = System.nanoTime();
 String outcome = "error";
 try {
@@ -234,115 +234,115 @@ try {
 }
 ~~~
 
-Không gắn **userId**, email, query text, Redis key, document ID hoặc account number vào metric labels. Nhãn có cardinality cao vừa gây quá tải hệ thống giám sát vừa có thể tạo rủi ro quyền riêng tư. Thay vào đó dùng enum **datastore / operation / outcome** ổn định.
+Never attach `userId`, email, query text, Redis key, document ID, or account number to metric labels. High-cardinality labels overload the monitoring system and create privacy risks. Use stable `datastore / operation / outcome` enums instead.
 
-## 6. Chẩn đoán đúng đặc điểm của từng NoSQL
+## 6. Diagnosing Using Engine-Specific Characteristics
 
-### 6.1. MongoDB: diagnostic logs, profiler và query shape
+### 6.1. MongoDB: Diagnostic Logs, Profiler, and Query Shape
 
-MongoDB cung cấp thông tin về thao tác chậm qua **diagnostic logging**, **database profiler** và các cơ chế thống kê/giải thích truy vấn, tùy phiên bản và hình thức triển khai. Ngưỡng chậm, sampling và mức thu thập có thể được điều chỉnh nhưng có chi phí vận hành.
+MongoDB exposes slow-operation details via **diagnostic logging**, the **database profiler**, and query statistics/explain mechanisms, depending on version and deployment type. Slow thresholds, sampling, and collection levels can be tuned, though they carry operational overhead.
 
-Profiler hoặc diagnostic log có thể bao gồm **command, filter, aggregation pipeline, namespace, plan summary, số document examined và thời gian thực thi**. Không mặc định những trường này đã xóa dữ liệu nhạy cảm. Dữ liệu trong **system.profile** phải được bảo vệ bằng quyền đọc giới hạn và chính sách vòng đời, tương tự log chẩn đoán có dữ liệu người dùng.
+Profiler or diagnostic logs can include **command, filter, aggregation pipeline, namespace, plan summary, documents examined, and execution time**. Do not assume these fields have sensitive data stripped. Data in `system.profile` must be protected with restricted read permissions and lifecycle policies, just like diagnostic logs containing user data.
 
-Quy trình điều tra:
+Investigation workflow:
 
-- Từ log Java, tìm **operation ID** và khoảng thời gian chậm; so sánh driver latency với connection pool wait và thống kê database.
-- Nếu thời gian server lớn, xem chỉ mục, lượng document/keys examined, sort, batch size và truy vấn theo **query shape**, ưu tiên dữ liệu thử nghiệm không nhạy cảm cho **explain**.
-- Khi phải kích hoạt profiling chi tiết, chỉ thu trên môi trường, khoảng thời gian và tài khoản đã kiểm soát. Tránh sao chép nguyên mẫu BSON/filter từ production sang ticket hoặc chat.
-- Xem read/write concern, read preference, replica lag và transaction nếu latency liên quan đến replication hoặc checkout connection.
+- From Java logs, find the **operation ID** and slow time window; compare driver latency with connection pool wait and database statistics.
+- If server time is high, examine indexes, documents/keys examined, sorts, batch sizes, and query by **query shape**, preferring non-sensitive test data for `explain`.
+- When detailed profiling must be enabled, collect only on controlled environments, time windows, and accounts. Avoid copying raw BSON/filters from production into tickets or chat.
+- Inspect read/write concern, read preference, replica lag, and transactions if latency relates to replication or connection checkout.
 
-Nếu server mất 30 ms nhưng pool chờ 300 ms, tối ưu index có thể không giải quyết được; cần quan sát kết nối đang dùng, cursor chưa đóng và mức in-flight.
+If the server spends 30 ms while pool waiting takes 300 ms, optimizing indexes will not fix it; inspect active connections, unclosed cursors, and in-flight counts.
 
-### 6.2. Redis: hiểu chính xác SLOWLOG
+### 6.2. Redis: Understanding `SLOWLOG` Accurately
 
-Redis **SLOWLOG** lưu thông tin các command vượt ngưỡng thời gian thực thi mà Redis đã cấu hình. **Thời gian ở SLOWLOG không bao gồm phần lớn thời gian gửi/nhận mạng hoặc xử lý ở Java client**. Do đó một lệnh GET có thể chậm 150 ms nhìn từ Lettuce, dù Redis chỉ thực thi command trong 2 ms.
+Redis `SLOWLOG` records commands exceeding Redis's configured execution time threshold. **`SLOWLOG` duration excludes most network send/receive time and Java client processing.** Thus a `GET` command can take 150 ms as seen from Lettuce even if Redis executed it in 2 ms.
 
-Trong một môi trường vận hành được phép, có thể kiểm tra các mục gần nhất bằng:
+In an authorized operational environment, recent entries can be inspected via:
 
 ~~~text
 SLOWLOG GET 10
 ~~~
 
-**Không copy nguyên output vào hệ thống log/ticket chung.** Các bản ghi SLOWLOG có thể chứa command và arguments/key nhạy cảm, dù các phiên bản/cấu hình có giới hạn số lượng hoặc độ dài argument. Ngưỡng Redis SLOWLOG tính bằng **microsecond** cho thời gian thực thi phía Redis; ngưỡng ở repository Java thường tính bằng **millisecond**.
+**Do not copy raw output into general log systems or tickets.** `SLOWLOG` records can contain sensitive commands and arguments/keys, even though versions/configs may cap argument count or length. Redis `SLOWLOG` thresholds are measured in **microseconds** for Redis-side execution; Java repository thresholds are typically in **milliseconds**.
 
-Đo bổ sung từ phía client: round-trip latency, số command đang đợi, connection state, event-loop pressure, cache hit/miss và network. Bên server xem command mix, CPU, bộ nhớ, hot key và command chặn. Đừng bật log từng key/value để chẩn đoán một vấn đề có thể nhận biết từ metrics tổng hợp.
+Measure additionally from the client side: round-trip latency, pending command count, connection state, event-loop pressure, cache hit/miss, and network. On the server side, examine command mix, CPU, memory, hot keys, and blocking commands. Do not enable per-key/value logging to diagnose an issue already visible from aggregate metrics.
 
-### 6.3. Cassandra: partition, node latency và tracing
+### 6.3. Cassandra: Partitions, Node Latency, and Tracing
 
-Cassandra có thể chậm khi đọc partition quá lớn, gặp nhiều tombstone, compaction bận, replica/network bị chậm hoặc consistency level yêu cầu chờ nhiều node. **Cassandra Java Driver** có các metrics liên quan đến request latency, timeout, connection và số request đang xử lý; cần kết hợp với node metrics.
+Cassandra can be slow when reading overly large partitions, encountering many tombstones, undergoing heavy compaction, experiencing slow replicas/networks, or using a consistency level requiring responses from multiple nodes. The **Cassandra Java Driver** exposes metrics for request latency, timeouts, connections, and in-flight requests; combine these with node metrics.
 
-Tracing/query logging tùy phiên bản và distribution có thể ghi **CQL text, partition key hoặc thông tin trace** đủ để nhận diện người dùng hay dữ liệu nội bộ. Không đưa raw **BoundStatement** hoặc kết quả đọc ra logger. Chỉ bật tracing sâu khi có quyền và phạm vi chẩn đoán phù hợp.
+Tracing/query logging, depending on version and distribution, may record **CQL text, partition keys, or trace details** sufficient to identify users or internal data. Never pass raw `BoundStatement` instances or read results to loggers. Only enable deep tracing when authorized and properly scoped.
 
-Log ứng dụng nên chứa operation ID như **orders_by_account_month**, duration, outcome, datastore, và nhãn consistency level nếu cần phân tích và đã nằm trong tập cho phép. Để tìm nguyên nhân, quan sát partition size, read latency, tombstones, compaction, timeout và node đang chịu tải; thay đổi partition key phải bảo toàn correctness của truy vấn.
+Application logs should carry an operation ID like `orders_by_account_month`, duration, outcome, datastore, and a consistency level label if needed for analysis and within an allowed set. To find the root cause, observe partition sizes, read latency, tombstones, compaction, timeouts, and loaded nodes; changing a partition key must preserve query correctness.
 
-### 6.4. Neo4j: Cypher query logs và EXPLAIN/PROFILE
+### 6.4. Neo4j: Cypher Query Logs and `EXPLAIN`/`PROFILE`
 
-Neo4j hỗ trợ query logging và **EXPLAIN/PROFILE** để quan sát kế hoạch truy vấn, mức quét node/relationship, các bước expand và số hàng trung gian. Cấu hình query log, threshold, obfuscation và parameter logging khác nhau theo phiên bản và hình thức triển khai; luôn kiểm tra đúng cấu hình môi trường đang chạy.
+Neo4j supports query logging and `EXPLAIN`/`PROFILE` to inspect query plans, node/relationship scans, expand steps, and intermediate rows. Query log configuration, thresholds, obfuscation, and parameter logging vary by version and deployment; always verify against the running environment's configuration.
 
-Cypher có thể chứa literal ngay trong câu query:
+Cypher can embed literals directly in the query:
 
 ~~~cypher
 MATCH (u:User {email: 'example@sample.invalid'})
 RETURN u
 ~~~
 
-Sử dụng parameter thay literal, chẳng hạn điều kiện **email: $email**, giúp tách dữ liệu khỏi query text, nhưng **không được mặc nhiên log giá trị parameter**. Các plan và query log vẫn cần kiểm soát truy cập trước khi xuất sang kho phân tích chung.
+Using parameters instead of literals, such as `email: $email`, separates data from query text, but **never log parameter values by default**. Plans and query logs still require access control before exporting to shared analytics stores.
 
-Nếu traversal chậm, kiểm tra index tại điểm bắt đầu, chiều sâu traversal, node degree, số hàng trung gian, điều kiện lọc, pagination và driver pool. Một query graph chậm vì nở số quan hệ cần tối ưu mô hình truy vấn, không đơn thuần tăng số connection.
+If traversals are slow, inspect starting-point indexes, traversal depth, node degree, intermediate row counts, filters, pagination, and the driver pool. A graph query that is slow due to relationship explosion needs query/model optimization rather than simply adding connections.
 
-| Hệ quản trị | Nguồn điều tra | Rủi ro khi chia sẻ nguyên bản | Số liệu nên so kèm |
+| DBMS | Diagnostic Source | Risk If Shared Raw | Metrics to Correlate |
 | --- | --- | --- | --- |
-| MongoDB | Profiler, diagnostic log, explain | Command/filter/pipeline và namespace | Driver duration, pool checkout, keys/docs examined |
-| Redis | SLOWLOG, server stats | Command/key/arguments | RTT client, pending commands, network |
-| Cassandra | Tracing, query logging tùy môi trường, node metrics | CQL, partition key và trace | Request latency, timeout, compaction, tombstones |
-| Neo4j | Query log, EXPLAIN/PROFILE | Cypher literals/parameters, schema | Traversal rows, pool acquisition, cluster routing |
+| MongoDB | Profiler, diagnostic logs, explain | Command/filter/pipeline and namespace | Driver duration, pool checkout, keys/docs examined |
+| Redis | `SLOWLOG`, server stats | Command/key/arguments | Client RTT, pending commands, network |
+| Cassandra | Tracing, environment-specific query logging, node metrics | CQL, partition key, and trace | Request latency, timeouts, compaction, tombstones |
+| Neo4j | Query log, `EXPLAIN`/`PROFILE` | Cypher literals/parameters, schema | Traversal rows, pool acquisition, cluster routing |
 
-## 7. Quy trình điều tra sâu có giới hạn dữ liệu
+## 7. Data-Bounded Deep Investigation Process
 
-**Mức mặc định:** thu metric theo operation và log chậm bằng schema allowlist. Dùng **trace ID ngẫu nhiên** để liên kết các span liên quan mà không chép định danh người dùng. Giữ log tập trung với quyền truy cập phù hợp, vận hành dashboard theo tên thao tác và ngưỡng.
+**Default level:** collect per-operation metrics and slow logs using an allowlist schema. Use a **random trace ID** to link related spans without copying user identifiers. Keep logs centralized with proper access controls, operating dashboards by operation name and thresholds.
 
-**Khi vẫn chưa xác định nguyên nhân:** kỹ sư có quyền có thể kích hoạt công cụ chẩn đoán mạnh hơn trên một nhóm node, operation hoặc khoảng thời gian ngắn. Nếu công cụ có khả năng ghi query text/parameters, dữ liệu phải được xử lý như dữ liệu nhạy cảm; giới hạn người xem, đường xuất, nơi lưu, thời gian tồn tại và xác nhận đã tắt chế độ chẩn đoán sau điều tra. Khi có thể, hãy tái hiện bằng dữ liệu giả lập/sanitized trong môi trường kiểm soát.
+**When root cause remains unclear:** authorized engineers can enable stronger diagnostic tools on a targeted subset of nodes, operations, or a short time window. If a tool can capture query text/parameters, treat that data as sensitive; restrict viewers, export paths, storage locations, and retention, and confirm diagnostics are turned off afterward. Whenever possible, reproduce with synthetic/sanitized data in a controlled environment.
 
-Không cho phép client tùy ý bật tham số HTTP như **debug=true** để hệ thống lập tức log toàn bộ query/filter và data cho bất cứ request nào. Bất kỳ thay đổi debug nào cũng cần có phạm vi vận hành, chủ sở hữu và cơ chế tự hết hạn nếu tổ chức cho phép.
+Do not allow clients to arbitrarily pass an HTTP parameter like `debug=true` that immediately triggers logging full queries/filters and payloads for any request. Any debug toggle must have operational scope, an owner, and automatic expiration if permitted by policy.
 
-### Vòng đời bảo vệ log
+### Log Protection Lifecycle
 
-| Giai đoạn | Biện pháp | Nếu bỏ sót |
+| Stage | Control | Consequence If Missed |
 | --- | --- | --- |
-| Thu thập | Allowlist, schema validation, không log bind values | Dữ liệu nhạy cảm lọt vào pipeline |
-| Truyền | TLS, định danh collector, giới hạn đường xuất | Log bị nghe lén hoặc chuyển nhầm |
-| Lưu trữ | Phân quyền, mã hóa dữ liệu lưu, tách môi trường | Người xem log phổ thông truy cập dữ liệu nhạy cảm |
-| Truy vấn | Audit truy cập, quyền export riêng, giới hạn truy vấn | Khó phát hiện trích xuất hàng loạt |
-| Vòng đời | Retention, xóa định kỳ và xử lý bản sao/snapshot | Bản sao dữ liệu tồn tại quá mục đích |
-| Sự cố | Ngắt nguồn thu thập sai, xử lý dữ liệu đã ghi, đánh giá ảnh hưởng | Rò rỉ kéo dài ngay cả sau khi sửa code |
+| Collection | Allowlist, schema validation, no bind-value logging | Sensitive data enters the pipeline |
+| Transport | TLS, collector authentication, restricted export paths | Logs intercepted or misrouted |
+| Storage | Access control, encryption at rest, environment isolation | General log viewers access sensitive data |
+| Querying | Access auditing, separate export permissions, query limits | Hard to detect bulk extraction |
+| Lifecycle | Retention, periodic deletion, handling copies/snapshots | Data copies outlive their purpose |
+| Incident | Cut off bad collection source, scrub written data, assess impact | Leak persists even after code fix |
 
-Thời hạn lưu log phải theo mục đích, chính sách của tổ chức và quy định áp dụng. Ví dụ đặt **14 ngày** retention chỉ là đề xuất giả định để thảo luận, không phải thời hạn pháp lý hay chuẩn bắt buộc.
+Log retention periods must align with purpose, organizational policy, and applicable regulations. For instance, setting a **14-day** retention is only a hypothetical discussion example, not a legal mandate or universal requirement.
 
-## 8. Kiểm soát khối lượng log và vẫn nhìn được sự cố
+## 8. Controlling Log Volume While Retaining Incident Visibility
 
-Khi tải tăng, số lượng thao tác vượt ngưỡng có thể bùng nổ. Nếu mỗi request lại đồng bộ ghi nhiều log, hệ thống quan sát còn khiến ứng dụng chậm thêm. Giải pháp thường gồm:
+Under rising load, operations exceeding thresholds can surge. If every request synchronously writes multiple logs, the observability pipeline can slow the application further. Common solutions include:
 
-1. **Metric histogram cho mọi thao tác phù hợp** để tính p50/p95/p99 và tỉ lệ timeout; tránh phụ thuộc vào log mẫu để đo SLO.
-2. **Rate limiting hoặc sampling slow-query events** để giới hạn chi phí. Gắn thông tin sampling rõ ràng và không suy tỷ lệ chậm từ số log thô khi có lấy mẫu.
-3. **Giới hạn kích thước trường và event**, kiểm soát queue/buffer của logger và collector; loại bỏ thuộc tính lạ.
-4. **Tách quyền truy cập** giữa metric tổng hợp và các log/traces có thể chứa metadata nhạy cảm.
-5. **Alert theo latency, error rate, saturation và workload**, không chỉ cảnh báo có vài dòng log vượt 100 ms.
+1. **Metric histograms for all eligible operations** to compute p50/p95/p99 and timeout rates; avoid relying on sampled logs to measure SLOs.
+2. **Rate limiting or sampling slow-query events** to cap cost. Label sampling clearly and do not infer slow-operation rates from raw log line counts when sampling is active.
+3. **Cap field and event sizes**, control logger and collector queues/buffers, and drop unexpected attributes.
+4. **Separate access permissions** between aggregate metrics and logs/traces that might carry sensitive metadata.
+5. **Alert on latency, error rate, saturation, and workload**, rather than alerting merely on a few log lines exceeding 100 ms.
 
-Khi logging pipeline lỗi hoặc bị nghẽn, lựa chọn ứng xử phải được thiết kế rõ ràng để không kéo sập đường giao dịch; tuyệt đối không dùng cơ chế fallback tự động đẩy raw query sang một nơi không kiểm soát.
+When the logging pipeline fails or backs up, fallback behavior must be explicitly designed so it does not take down the transaction path; never fall back by automatically pushing raw queries to an uncontrolled destination.
 
-## 9. Ví dụ điều tra: API chậm nhưng database xử lý nhanh
+## 9. Investigation Example: Slow API Despite Fast Database Processing
 
-Sau deploy, API xem danh sách đơn có p99 tăng từ **180 ms lên 1,2 giây**. Slow-query log Java báo operation **orders_list_by_status** mất **680 ms**, trong khi thời gian server MongoDB khoảng **50 ms**.
+After a deployment, an order-listing API's p99 jumps from **180 ms to 1.2 seconds**. Java slow-query logs report operation `orders_list_by_status` taking **680 ms**, while MongoDB server execution time is around **50 ms**.
 
-Trình tự phân tích:
+Analysis sequence:
 
-1. Khoanh vùng thời gian, phiên bản release, nhóm API và operation ID. So sánh latency, throughput, timeout, error của cùng workload.
-2. Tách driver latency thành chờ pool, mạng, server time và tiêu thụ kết quả. Nếu pool wait tăng, xem số connection đang dùng, in-flight requests và transaction/cursor bị giữ.
-3. Nếu server time thực sự tăng, dùng explain an toàn để xem index scan, số document examined, sort, số record trả về và paging.
-4. Kiểm tra thay đổi kích thước payload, cache hit/miss, phân bố key, số replica hoặc hot partition (tùy datastore).
-5. Thay một yếu tố, chạy lại tải tương đương và kiểm tra cả tính đúng của dữ liệu, throughput và tail latency.
+1. Isolate the timeframe, release version, API group, and operation ID. Compare latency, throughput, timeouts, and errors for the same workload.
+2. Break driver latency into pool wait, network, server time, and result consumption. If pool wait rose, inspect active connections, in-flight requests, and held transactions/cursors.
+3. If server time actually increased, use safe `explain` to inspect index scans, documents examined, sorts, returned record counts, and paging.
+4. Check changes in payload size, cache hit/miss, key distribution, replica count, or hot partitions (depending on the datastore).
+5. Change one factor, rerun an equivalent load, and verify data correctness, throughput, and tail latency.
 
-Ví dụ bản log cần thiết cho điều tra, không ghi filter:
+Example log entry sufficient for investigation without recording filters:
 
 ~~~text
 event=db_slow_operation service=order-api
@@ -351,21 +351,21 @@ resource=orders duration_ms=680 threshold_ms=250
 outcome=success sampled=true
 ~~~
 
-Nếu cần xem truy vấn thực, sử dụng kênh chẩn đoán được phân quyền và dữ liệu đã làm sạch; không thêm email, raw BSON, Redis key hay userId vào slow-query log mặc định để giải quyết một lần điều tra.
+If inspecting the actual query is necessary, use an authorized diagnostic channel with sanitized data; do not add emails, raw BSON, Redis keys, or `userId` to default slow-query logs just to resolve a single investigation.
 
-## 10. Bài thực hành theo ba workload
+## 10. Hands-On Exercise Across Three Workloads
 
-Giả sử hệ thống Java đang có:
+Suppose a Java system currently has:
 
-- MongoDB: truy vấn **order_get_by_id**, bình thường 30–80 ms, thỉnh thoảng 400 ms; tham số **orderId**.
-- Redis/Lettuce: thao tác **profile_cache_get**, bình thường 2–10 ms, thỉnh thoảng 200 ms; key thật chứa **customerId**.
-- Neo4j: truy vấn **recommendations_by_user**, bình thường 90 ms, thỉnh thoảng 900 ms; tham số **userId**.
+- MongoDB: query `order_get_by_id`, normally 30–80 ms, occasionally 400 ms; parameter `orderId`.
+- Redis/Lettuce: operation `profile_cache_get`, normally 2–10 ms, occasionally 200 ms; actual key contains `customerId`.
+- Neo4j: query `recommendations_by_user`, normally 90 ms, occasionally 900 ms; parameter `userId`.
 
-Yêu cầu nghiệp vụ: xác định nguyên nhân chậm mà **không xuất hiện giá trị orderId/customerId/userId, email, Redis key, query text, params hoặc bản ghi kết quả** ở log, metric label và trace export.
+Business requirement: identify the cause of slowness while ensuring **no `orderId`/`customerId`/`userId` values, emails, Redis keys, query text, params, or result records appear** in logs, metric labels, or exported traces.
 
-**Nhiệm vụ 1 — Thiết kế:** chọn threshold client latency theo operation, chẳng hạn **150/80/350 ms** tương ứng ba thao tác. Định nghĩa schema allowlist của slow-query event và enum outcome. Ghi chú rõ nguồn thông số là thí nghiệm, phải tinh chỉnh theo SLO và tải.
+**Task 1 — Design:** pick client latency thresholds per operation, such as **150/80/350 ms** for the three operations. Define the allowlist schema for slow-query events and the outcome enum. Note clearly that these thresholds are experimental and must be tuned to SLOs and load.
 
-**Nhiệm vụ 2 — Ghi sự kiện:** với truy vấn MongoDB mất 400 ms, xuất:
+**Task 2 — Emit events:** for a 400 ms MongoDB query, emit:
 
 ~~~json
 {
@@ -380,30 +380,30 @@ Yêu cầu nghiệp vụ: xác định nguyên nhân chậm mà **không xuất 
 }
 ~~~
 
-Làm tương tự cho Redis và Neo4j nhưng vẫn chỉ dùng operation/resource logic, không chép key hoặc Cypher literal. Kiểm tra khi query ném exception: logger không tự đưa exception message chứa tham số ra ngoài.
+Do the same for Redis and Neo4j using only logical operation/resource names, without copying keys or Cypher literals. Test when a query throws an exception: ensure the logger does not leak exception messages containing parameters.
 
-**Nhiệm vụ 3 — Thử dữ liệu độc hại và dữ liệu nhạy cảm:** gửi tham số giả định chứa email, bearer token, chuỗi xuống dòng, ký tự JSON escape và giá trị rất dài. Soát **log cuối cùng ở collector**, trace attributes, MDC và metric labels. Bảo đảm không có giá trị đầu vào và trường string bất ngờ; event không bị tách dòng hoặc tạo log giả.
+**Task 3 — Test malicious and sensitive inputs:** pass synthetic parameters containing emails, bearer tokens, newline characters, JSON escape characters, and very long strings. Inspect **the final log at the collector**, trace attributes, MDC, and metric labels. Ensure no input values or unexpected string fields appear, and events cannot inject newlines or forge log entries.
 
-**Nhiệm vụ 4 — So sánh tầng đo:** giả lập Redis client latency 180 ms nhưng SLOWLOG chỉ báo command rất nhanh hoặc không ghi. Giải thích khác biệt điểm đo và đề xuất quan sát pending commands, RTT, event-loop pressure, network. Tiếp theo, giả lập MongoDB chờ pool 250 ms trong khi server time 30 ms để chọn hướng điều tra đúng.
+**Task 4 — Compare measurement layers:** simulate 180 ms Redis client latency while `SLOWLOG` reports commands as very fast or records nothing. Explain the boundary difference and propose observing pending commands, RTT, event-loop pressure, and network. Next, simulate 250 ms MongoDB pool wait while server time is 30 ms to choose the right diagnostic direction.
 
-**Nhiệm vụ 5 — Kiểm tra sampling:** tăng tải khiến 60% request vượt ngưỡng nhưng chỉ 10% các sự kiện chậm được ghi vì sampling. Xác nhận histogram và tỉ lệ thao tác chậm vẫn tính dựa trên các thao tác phù hợp, không dựa vào số dòng log được giữ lại.
+**Task 5 — Verify sampling:** increase load so 60% of requests exceed the threshold while only 10% of slow events are logged due to sampling. Confirm that histograms and slow-operation rates are still calculated across all eligible operations, not from retained log line counts.
 
-### Tiêu chí hoàn thành
+### Completion Criteria
 
-Một giải pháp đạt yêu cầu khi operator phân biệt được **thao tác nào, chậm ở lớp nào, mức độ và xu hướng ra sao** bằng những thuộc tính an toàn; dữ liệu nhạy cảm không xuất hiện ở tất cả điểm quan sát được kiểm tra; và khi cần profiling sâu có quy trình giới hạn phạm vi, quyền và thời gian.
+A solution meets requirements when operators can distinguish **which operation is slow, at which layer, to what degree, and with what trend** using safe attributes; sensitive data is absent across all inspected observability points; and when deep profiling is required, there is a procedure bounding scope, permissions, and duration.
 
-## 11. Câu hỏi tự kiểm tra
+## 11. Self-Check Questions
 
-1. Vì sao Redis SLOWLOG có thể không có command chậm dù API Java mất 500 ms?
-2. Tại sao không thể dùng chỉ một ngưỡng 100 ms cho cả GET key Redis, MongoDB query và Neo4j traversal?
-3. Vì sao regex xóa các từ **password** và **token** trong query string vẫn chưa đủ bảo vệ dữ liệu?
-4. Tại sao không gắn userId hay orderId làm label trong metric histogram?
-5. Có thể dùng trace ID ngẫu nhiên thay cho email để nối log giữa service không? Những attribute tự động nào vẫn cần kiểm tra?
-6. Vì sao query profiler và execution plan phải được hạn chế quyền dù log của repository Java đã được làm sạch?
-7. Nếu sampling loại bỏ 90% slow log, nhóm vận hành vẫn phải đo p99 bằng dữ liệu nào?
+1. Why might Redis `SLOWLOG` show no slow commands even when the Java API takes 500 ms?
+2. Why can't you apply a single 100 ms threshold across Redis key GETs, MongoDB queries, and Neo4j traversals?
+3. Why is regex scrubbing of words like `password` and `token` in query strings insufficient for data protection?
+4. Why shouldn't `userId` or `orderId` be attached as labels in a metric histogram?
+5. Can a random trace ID replace an email address for correlating logs across services? Which automatic attributes still need checking?
+6. Why must query profilers and execution plans remain access-restricted even after Java repository logs are scrubbed?
+7. If sampling drops 90% of slow logs, which data source must operations still use to measure p99?
 
-## 12. Tổng kết áp dụng
+## 12. Practical Summary
 
-Slow-query log hữu ích khi trả lời được **thao tác nào, chậm bao lâu, ở thời điểm nào và cần điều tra tầng nào**. Những điều đó thường có thể rút ra từ **operation ID cố định, thời gian, outcome, metric histogram, trace ID an toàn và thống kê database**. Việc log nguyên câu query hoặc tham số chỉ nên xảy ra trong hoạt động chẩn đoán đặc biệt có kiểm soát.
+Slow-query logs are useful when they answer **which operation was slow, by how much, when, and which layer to investigate**. Those answers can usually be derived from **fixed operation IDs, durations, outcomes, metric histograms, safe trace IDs, and database statistics**. Logging raw queries or parameters should occur only during specialized, controlled diagnostic activities.
 
-Với MongoDB, Redis, Cassandra và Neo4j, luôn kiểm tra **định nghĩa thời gian đo và thông tin thật sự được công cụ ghi lại**, giữ riêng dữ liệu nhạy cảm khỏi pipeline observability phổ thông. Kiến trúc quan sát tốt vừa giúp tối ưu chỉ mục, kết nối, truy vấn và xử lý lỗi, vừa hạn chế nguy cơ lưu dữ liệu người dùng ngoài ý muốn.
+Across MongoDB, Redis, Cassandra, and Neo4j, always verify **the measurement timing definition and what tools actually record**, keeping sensitive data out of general observability pipelines. A well-designed observability architecture both optimizes indexes, connections, queries, and error handling, and reduces the risk of unintentionally storing user data.

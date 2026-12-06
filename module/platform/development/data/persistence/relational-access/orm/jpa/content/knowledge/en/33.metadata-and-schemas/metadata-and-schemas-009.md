@@ -1,87 +1,87 @@
-# Phân biệt sinh lược đồ phục vụ thử nghiệm và di trú lược đồ có kiểm soát
+# Distinguishing Schema Generation for Testing from Controlled Schema Migration
 
-> **Chủ đề:** Data Persistence Relational Access ORM JPA  
-> **Chương:** Siêu dữ liệu và lược đồ  
-> **Bài học:** Phân biệt sinh lược đồ phục vụ thử nghiệm và di trú lược đồ có kiểm soát
+> **Topic:** Data Persistence Relational Access ORM JPA  
+> **Chapter:** Metadata and Schemas  
+> **Lesson:** Distinguishing Schema Generation for Testing from Controlled Schema Migration
 
-Khi xây dựng ứng dụng Jakarta Persistence (JPA), ta thường khai báo `@Entity`, `@Table`, `@Column`, `@Id`, `@ManyToOne`, `@JoinColumn`, `@Index` rồi để JPA provider, chẳng hạn Hibernate ORM, tạo bảng và khóa ngoại cho một database rỗng. Cách này rất hữu ích khi viết demo hoặc automated tests: chỉ cần khởi động persistence unit là có thể có schema phù hợp để bắt đầu kiểm tra ánh xạ.
+When building a Jakarta Persistence (JPA) application, we commonly declare `@Entity`, `@Table`, `@Column`, `@Id`, `@ManyToOne`, `@JoinColumn`, and `@Index`, then let a JPA provider such as Hibernate ORM generate tables and foreign keys on an empty database. This works wonderfully in demos or automated tests: simply booting the persistence unit produces a clean schema ready to test mappings.
 
-Nhưng hệ thống production lại có một yêu cầu khác: **database đã chứa dữ liệu thật, các phiên bản ứng dụng có thể cùng chạy trong một giai đoạn triển khai và mọi thay đổi cấu trúc phải có lịch sử, quyền kiểm soát, kế hoạch kiểm chứng lẫn phục hồi**. Việc để ORM tự “đồng bộ schema” không thay thế được quy trình di trú (*database migration*) có kiểm soát.
+Production systems, however, have different demands: **the database already holds live data, multiple application versions may run concurrently during a deployment window, and every structural change requires history, access control, verification, and a recovery plan**. Letting an ORM automatically "synchronize schemas" never replaces a controlled database migration process.
 
-Hai nhu cầu phải được phân biệt:
+Two needs must stay strictly separate:
 
-- **Sinh lược đồ phục vụ thử nghiệm** (*schema generation for tests*): tạo mới hoặc xóa/tạo lại schema, thường từ metadata JPA, trong môi trường tạm thời. Tối ưu cho tốc độ phát triển, test isolation và khả năng khởi tạo từ trạng thái sạch.
-- **Di trú lược đồ có kiểm soát** (*controlled schema migration*): biến đổi schema **từ phiên bản đã triển khai sang phiên bản mới**, bằng các bước có định danh/phiên bản, được review, chạy đúng thứ tự, bảo toàn dữ liệu, có thể tái lập và quan sát được. Thường dùng Flyway hoặc Liquibase.
-- **Schema validation**: kiểm tra mapping hiện tại có phù hợp với schema đang tồn tại ở một mức độ nhất định, mà **không tự sửa schema**. Đây là một lớp bảo vệ hữu ích khi kết hợp migrations, không phải bằng chứng tuyệt đối rằng mọi index/constraint/data invariant đều chính xác.
+- **Schema generation for tests:** creating or dropping/recreating a schema—typically from JPA metadata—in an ephemeral environment. Optimized for developer speed, test isolation, and bootstrapping from a clean state.
+- **Controlled schema migration:** transitioning a schema **from a deployed version to a new version** via identified/versioned, reviewed, ordered steps that preserve data, stay reproducible, and remain observable. Commonly managed with Flyway or Liquibase.
+- **Schema validation:** checking to a certain degree whether current mappings align with an existing schema without **modifying the schema itself**. This serves as a useful safeguard alongside migrations, not absolute proof that every index, constraint, or data invariant matches.
 
-Quy tắc quan trọng nhất của bài:
+The single most critical rule of this lesson:
 
-> **Tạo schema mới từ model hiện tại không giống với nâng cấp một schema cũ chứa dữ liệu lên model hiện tại.**
+> **Creating a brand-new schema from the current model is not the same as upgrading an existing schema containing live data to the current model.**
 
-Ví dụ, Hibernate có thể tạo bảng `customers` mới chứa cột `status NOT NULL`. Nhưng nếu production đã có một triệu Customer records không có cột `status`, migration phải trả lời thêm: thêm cột thế nào, giá trị cũ được backfill ra sao, API cũ có còn ghi được không, lệnh có khóa bảng không, phải rollback/roll-forward thế nào và cách chứng minh dữ liệu không mất.
-
----
-
-## 1. Mục tiêu học tập
-
-Sau bài này, bạn có thể:
-
-1. Giải thích khác biệt giữa **metadata JPA**, **DDL/schema generation**, **schema validation** và **versioned database migration**.
-2. Nhận biết những tác vụ phù hợp với `create`, `create-drop`, `update`, `validate` và `none` của Hibernate.
-3. Hiểu các cấu hình chuẩn JPA như `jakarta.persistence.schema-generation.database.action` và `jakarta.persistence.schema-generation.scripts.action`.
-4. Phân biệt thuộc tính **Jakarta Persistence portable** với thuộc tính **Hibernate-specific** và cấu hình Spring Boot.
-5. Giải thích vì sao `hbm2ddl.auto=update` không phải migration engine an toàn cho production.
-6. Thiết kế một database test được tạo lại từ đầu để kiểm tra entity mappings.
-7. Thiết kế integration test **chạy migrations thực tế** trên database tương thích production.
-8. Hiểu vai trò Flyway/Liquibase, migration version, ordering, history table, checksum và lock phối hợp chạy migration.
-9. Viết các migrations SQL cho tiến hóa schema `customers` theo các bước **expand → backfill → contract**.
-10. Thiết kế thay đổi tương thích giữa nhiều phiên bản ứng dụng trong rolling deployment.
-11. Phân biệt tạo bảng mới với thay đổi bảng cũ có dữ liệu.
-12. Biết cách thêm cột, đổi tên, xóa cột, thay kiểu dữ liệu, thêm unique/FK/NOT NULL với ít rủi ro hơn.
-13. Biết tại sao cần backfill dữ liệu có kiểm soát trước khi áp constraint.
-14. Hiểu ảnh hưởng database locks, transaction semantics và cú pháp DDL đặc thù từng DBMS.
-15. Phân biệt schema drift và migration history integrity.
-16. Chọn chiến lược rollback, restore, forward-fix và backup phù hợp với kiểu thay đổi.
-17. Đưa migrations vào CI/CD có bước kiểm tra trên môi trường test/staging.
-18. Tách quyền runtime application khỏi quyền DDL của migration runner.
-19. Tránh giả định H2 luôn mô phỏng chính xác PostgreSQL, MySQL, Oracle hoặc SQL Server.
-20. Kiểm tra dữ liệu sau migration, không chỉ kiểm tra app startup.
-21. Hiểu ảnh hưởng `@Column(nullable=false)`, `@Index` và `@Version` đến yêu cầu migration.
-22. Thiết kế kiểm thử hai chiều: **fresh install** và **upgrade từ version cũ**.
-23. Biết lúc nào migration cần tách thành nhiều releases và lúc nào có thể chạy một lần.
-24. Xây checklist phê duyệt để không đưa schema-generation destructive mode lên production.
+For instance, Hibernate can easily generate a new `customers` table with column `status NOT NULL`. Yet if production already holds one million `Customer` records lacking a `status` column, a migration must also answer: how to add the column, how legacy rows get backfilled, whether older APIs can still insert rows, whether the command locks the table, how to roll back or roll forward, and how to verify zero data loss.
 
 ---
 
-## 2. Các thuật ngữ nền tảng
+## 1. Learning Objectives
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+After this lesson, you will be able to:
+
+1. Explain the differences among **JPA metadata**, **DDL/schema generation**, **schema validation**, and **versioned database migration**.
+2. Identify appropriate uses for Hibernate's `create`, `create-drop`, `update`, `validate`, and `none`.
+3. Understand standard JPA properties such as `jakarta.persistence.schema-generation.database.action` and `jakarta.persistence.schema-generation.scripts.action`.
+4. Distinguish **portable Jakarta Persistence** properties from **Hibernate-specific** properties and Spring Boot configuration.
+5. Explain why `hbm2ddl.auto=update` is not a safe production migration engine.
+6. Design an ephemeral recreated test database for verifying entity mappings.
+7. Design integration tests that **run real migrations** against a production-compatible database.
+8. Understand the role of Flyway/Liquibase, migration versioning, ordering, history tables, checksums, and coordination locks.
+9. Author SQL migrations evolving the `customers` schema using **expand → backfill → contract**.
+10. Design backward-compatible changes across multiple live app versions during rolling deployments.
+11. Distinguish creating new tables from altering existing tables holding live data.
+12. Add columns, rename columns, drop columns, change data types, and add unique/FK/`NOT NULL` constraints with minimal risk.
+13. Understand why controlled data backfill must precede constraint enforcement.
+14. Understand database locks, transaction semantics, and DBMS-specific DDL syntax differences.
+15. Distinguish schema drift from migration history integrity.
+16. Choose rollback, restore, forward-fix, and backup strategies suited to each change type.
+17. Integrate migrations into CI/CD with test and staging verification steps.
+18. Separate application runtime privileges from migration runner DDL privileges.
+19. Avoid assuming H2 faithfully emulates PostgreSQL, MySQL, Oracle, or SQL Server.
+20. Verify post-migration data integrity, not merely application startup.
+21. Understand how `@Column(nullable=false)`, `@Index`, and `@Version` drive migration requirements.
+22. Design dual test tracks: **fresh install** and **upgrade from an older version**.
+23. Decide when migrations must span multiple releases vs run in a single release.
+24. Build an approval checklist keeping destructive schema-generation modes out of production.
+
+---
+
+## 2. Core Terminology
+
+| Concept | Meaning | Example |
 |---|---|---|
-| JPA mapping metadata | Thông tin ánh xạ giữa Java model và cấu trúc lưu trữ | `@Entity`, `@Column`, `@JoinColumn` |
-| DDL | Ngôn ngữ định nghĩa cấu trúc database | `CREATE TABLE`, `ALTER TABLE`, `DROP INDEX` |
-| Schema generation | Sinh/thi hành DDL từ ORM metadata hoặc script | Hibernate tạo `customers` trong test |
-| Schema validation | So sánh một phần mapping với schema đã tồn tại, không sửa | Hibernate `validate` |
-| Schema migration | Chuyển schema/version dữ liệu hiện hữu qua các bước có kiểm soát | Flyway `V2__add_status.sql` |
-| Data migration | Biến đổi dữ liệu để khớp schema/domain mới | Backfill `status='ACTIVE'` |
-| Migration history | Nhật ký các migration đã được áp dụng | Flyway schema history |
-| Checksum | Dấu vân tay nội dung migration để phát hiện script thay đổi | Modified `V2` bị báo không khớp |
-| Schema drift | Khác biệt giữa database thực tế và trạng thái kỳ vọng | DBA thêm column thủ công |
-| Repeatable migration | Migration được chạy lại theo policy khi nội dung thay đổi | Flyway `R__...` cho view/function phù hợp |
-| Baseline | Điểm khởi đầu quản lý một DB có sẵn | Đưa legacy DB vào migration tracking |
-| Expand/contract | Thay đổi theo giai đoạn để code cũ/mới cùng hoạt động | Thêm cột trước, xóa cột cũ sau |
-| Forward-fix | Migration tiếp theo sửa vấn đề thay vì sửa script đã chạy | `V4__fix_status.sql` |
+| JPA mapping metadata | Mapping rules linking Java models and storage structures | `@Entity`, `@Column`, `@JoinColumn` |
+| DDL | Database structure definition language | `CREATE TABLE`, `ALTER TABLE`, `DROP INDEX` |
+| Schema generation | Generating/applying DDL from ORM metadata or scripts | Hibernate creating `customers` in tests |
+| Schema validation | Comparing partial mappings against existing schema without edits | Hibernate `validate` |
+| Schema migration | Evolving existing schemas/data across controlled versions | Flyway `V2__add_status.sql` |
+| Data migration | Transforming stored rows to fit new schemas/domains | Backfilling `status='ACTIVE'` |
+| Migration history | Audit log of applied migrations | Flyway schema history |
+| Checksum | Content digest detecting modified migration scripts | Modified `V2` flagged as mismatch |
+| Schema drift | Divergence between actual database and expected state | DBA adding a column manually |
+| Repeatable migration | Migration re-run by policy whenever content changes | Flyway `R__...` for suitable views/functions |
+| Baseline | Starting point bringing a pre-existing DB under migration tracking | Onboarding a legacy DB into history tracking |
+| Expand/contract | Phased changes keeping old and new code compatible | Adding new column first, dropping old column later |
+| Forward-fix | A subsequent migration fixing an issue rather than editing applied scripts | `V4__fix_status.sql` |
 
-Không đồng nhất “metadata có field” với “DB đã có column”. ORM metadata là **đầu vào mô tả mong muốn**; database schema là **trạng thái thực tế**; migration là **lộ trình thay đổi trạng thái đó**.
+Never equate "the entity has the field" with "the DB already has the column." ORM metadata is an **input describing intent**; the database schema is the **physical reality**; migrations are the **controlled path changing that reality**.
 
 ---
 
-## 3. Hai câu hỏi khác nhau cần hai công cụ khác nhau
+## 3. Two Different Questions Require Two Different Tools
 
-### 3.1. Câu hỏi của schema generation
+### 3.1. Schema generation's question
 
-> “Từ những entity mappings hiện tại, làm sao tạo nhanh một database sạch để thử code?”
+> "Given my current entity mappings, how can I spin up a clean database quickly to test my code?"
 
-Đầu vào:
+Flow:
 
 ```text
 Entity classes
@@ -99,16 +99,16 @@ JPA provider / SQL dialect
 CREATE TABLE / constraints / indexes
         |
         v
-Test database mới
+Fresh test database
 ```
 
-Đây là cách phù hợp khi chấp nhận việc **không giữ lại dữ liệu test cũ**.
+This fits cases where **discarding previous test state is completely acceptable**.
 
-### 3.2. Câu hỏi của migration
+### 3.2. Migration's question
 
-> “Database đang ở phiên bản N với dữ liệu thật. Làm thế nào chuyển an toàn sang phiên bản N+1 mà không làm hỏng ứng dụng hay mất dữ liệu?”
+> "The database sits at version N with live data. How do we transition safely to version N+1 without breaking running apps or losing data?"
 
-Đầu vào:
+Flow:
 
 ```text
 Current production schema + rows
@@ -129,18 +129,18 @@ Apply exactly pending migrations
 Verify new schema and data invariants
 ```
 
-Quá trình này cần **lịch sử trạng thái** chứ không chỉ entity classes hiện tại.
+This process requires **state transition history**, not merely current entity classes.
 
-### 3.3. Ví dụ đơn giản về sự khác nhau
+### 3.3. A simple illustration of the gap
 
-Model mới:
+New model:
 
 ```java
 @Column(name = "status", nullable = false, length = 20)
 private String status;
 ```
 
-Sinh schema mới:
+Fresh schema creation:
 
 ```sql
 CREATE TABLE customers (
@@ -149,23 +149,23 @@ CREATE TABLE customers (
 );
 ```
 
-Nâng schema cũ:
+Upgrading an existing schema:
 
 ```sql
--- Database đã có bảng customers và 1 triệu rows.
--- Không thể chỉ tạo bảng mới đè lên dữ liệu cũ.
+-- Database already has table customers and 1 million rows.
+-- You cannot simply overwrite existing data with a fresh table.
 ALTER TABLE customers ADD COLUMN status VARCHAR(20);
--- Phải xác định/backfill giá trị cho rows đã tồn tại.
--- Sau đó mới enforce NOT NULL khi hệ thống sẵn sàng.
+-- Must resolve/backfill values for existing rows.
+-- Only enforce NOT NULL afterward once the system is ready.
 ```
 
-Đó là khoảng cách mà migration giải quyết.
+That gap is precisely what migrations solve.
 
 ---
 
-## 4. Metadata JPA có thể sinh ra cấu trúc gì?
+## 4. Which Structures Can JPA Metadata Generate?
 
-Một provider đọc annotations và mapping declarations:
+A provider inspects annotations and mapping declarations:
 
 ```java
 @Entity
@@ -197,50 +197,50 @@ public class Customer {
 }
 ```
 
-Provider có thể suy ra:
+The provider can derive:
 
-- Bảng `customers`.
-- Cột `id`, primary key và ID generation strategy.
-- Cột `email` với nullability và unique constraint.
-- Cột `full_name` với length.
-- Index trên email nếu mapping yêu cầu.
-- Các khóa ngoại/join tables/collection tables của associations.
-- Version column, discriminator hoặc inheritance tables nếu có mapping tương ứng.
+- Table `customers`.
+- Column `id`, primary key, and ID generation strategy.
+- Column `email` with nullability and unique constraint.
+- Column `full_name` with length.
+- Email index when requested by mapping.
+- Foreign keys, join tables, and collection tables for associations.
+- Version columns, discriminators, or inheritance tables when mapped.
 
-### 4.1. Annotation là mô tả logic, không phải DDL tuyệt đối
+### 4.1. Annotations express logical descriptions, not exact DDL
 
-`@Column(length=255)` không bảo đảm mọi DBMS sinh chính xác cùng kiểu SQL. Provider/dialect có thể chọn `VARCHAR(255)`, một type tương ứng hoặc một cơ chế khác.
+`@Column(length=255)` does not guarantee every DBMS emits the exact same SQL type. Providers/dialects may pick `VARCHAR(255)`, an equivalent type, or a custom type.
 
-`@GeneratedValue(strategy=IDENTITY)` có cú pháp khác giữa PostgreSQL, MySQL, SQL Server và các engines khác.
+`@GeneratedValue(strategy=IDENTITY)` emits differing syntax across PostgreSQL, MySQL, SQL Server, and other engines.
 
-### 4.2. Không phải mọi yêu cầu DB nằm trong JPA metadata
+### 4.2. Not every DB requirement fits in JPA metadata
 
-Ví dụ:
+Examples:
 
-- Check constraints phức tạp hoặc partial indexes.
-- PostgreSQL expression indexes hoặc `CREATE INDEX CONCURRENTLY`.
-- Database functions, triggers, views, materialized views.
+- Complex `CHECK` constraints or partial indexes.
+- PostgreSQL expression indexes or `CREATE INDEX CONCURRENTLY`.
+- Database functions, triggers, views, and materialized views.
 - Row-level security policies.
-- Grants/roles.
+- Grants and roles.
 - Table partitioning.
-- Custom domains/types và extensions.
+- Custom domains, types, and extensions.
 - Online index rebuild strategies.
-- Data backfill/cleanup.
-- Những ràng buộc phụ thuộc dữ liệu cũ hoặc thời gian triển khai.
+- Data backfills and cleanup.
+- Constraints tied to legacy data or deployment timing.
 
-Các nhu cầu này thường hợp lý hơn khi quản lý bằng migration scripts.
+These requirements are far better managed via migration scripts.
 
-### 4.3. JPA schema generation không thay thế DBA/data-architecture review
+### 4.3. JPA schema generation never replaces DBA/data-architecture reviews
 
-DDL tự sinh có thể đúng để bootstrap schema nhưng chưa phản ánh các quyết định hiệu năng, backup, permissions, monitoring hoặc tương thích trong rolling upgrade.
+Auto-generated DDL may suffice for bootstrapping test schemas while omitting performance tuning, backup considerations, privileges, observability, and rolling-upgrade compatibility.
 
 ---
 
-## 5. Jakarta Persistence có schema-generation properties chuẩn
+## 5. Jakarta Persistence Standard Schema-Generation Properties
 
-Jakarta Persistence định nghĩa tập properties schema generation có thể cấu hình khi boot persistence unit.
+Jakarta Persistence defines standard schema-generation properties configurable when booting a persistence unit.
 
-Ví dụ:
+Example:
 
 ```xml
 <persistence xmlns="https://jakarta.ee/xml/ns/persistence"
@@ -260,36 +260,36 @@ Ví dụ:
 </persistence>
 ```
 
-Ở ví dụ này, provider có thể xóa rồi tạo schema objects phù hợp metadata trong môi trường thử nghiệm. Đây là thiết lập **destructive**, không phù hợp trỏ nhầm tới database chứa dữ liệu cần giữ.
+Here, the provider drops and recreates schema objects matching metadata in a test environment. This is a **destructive** setting—never point it accidentally at a database holding valuable data.
 
-### 5.1. database.action
+### 5.1. `database.action`
 
-Các giá trị thường được chuẩn hóa:
+Standardized values:
 
-| Giá trị | Ý nghĩa tổng quát | Môi trường phù hợp |
+| Value | General Meaning | Suitable Environment |
 |---|---|---|
-| `none` | Không tự áp DDL theo thuộc tính này | Production/migration-managed |
-| `create` | Tạo các schema objects | Database mới/sạch |
-| `drop-and-create` | Xóa rồi tạo lại | Test database dùng một lần |
-| `drop` | Xóa schema objects | Cleanup chuyên dụng, rất nguy hiểm với DB chứa dữ liệu |
+| `none` | Do not apply DDL via this property | Production / migration-managed |
+| `create` | Create schema objects | Clean/new database |
+| `drop-and-create` | Drop then recreate | Ephemeral test database |
+| `drop` | Drop schema objects | Dedicated cleanup; dangerous with live data |
 
-**Không có `update` và `validate` là các giá trị portable của property `jakarta.persistence.schema-generation.database.action`.** Chúng thường xuất hiện ở cấu hình Hibernate, không phải cùng một API chuẩn.
+**`update` and `validate` are NOT portable standard values of `jakarta.persistence.schema-generation.database.action`.** Those appear in Hibernate configuration rather than the standard JPA property.
 
-### 5.2. Cấu hình có thể khác giữa các phiên bản JPA
+### 5.2. Differences across JPA versions
 
-Trong dự án dùng `javax.persistence.*` đời cũ, property prefix tương ứng có thể là `javax.persistence.*`. Không trộn cùng hai bộ tên property/namespace nếu provider không hỗ trợ.
+Legacy `javax.persistence.*` projects use the `javax.persistence.*` property prefix. Do not mix both property namespaces unless specifically supported by your provider.
 
-### 5.3. Tạo schema phải có quyền DDL
+### 5.3. Schema generation requires DDL privileges
 
-Dù cấu hình đúng, database account vẫn phải có quyền tạo/xóa tables/constraints tương ứng. Một app runtime account được giới hạn quyền DML có thể không thực hiện được schema generation, và đó là giới hạn quyền **có chủ đích** trong production.
+Even when properly configured, the database account must hold permissions to create or drop tables and constraints. A runtime account restricted to DML operations cannot perform schema generation—and that restriction is **intentional** in production.
 
 ---
 
-## 6. Sinh SQL script thay vì chạy trực tiếp lên DB
+## 6. Exporting SQL Scripts Instead of Modifying the DB Directly
 
-Schema generation có thể dùng để **xuất DDL** để xem xét, không nhất thiết thi hành ngay.
+Schema generation can **output DDL** for review without applying it immediately.
 
-Ví dụ:
+Example:
 
 ```xml
 <properties>
@@ -307,131 +307,131 @@ Ví dụ:
 </properties>
 ```
 
-Đường dẫn target, resource resolution và quyền ghi tùy runtime/provider; cấu hình production/build phải dùng vị trí cụ thể và xác minh file đầu ra.
+Target paths, resource resolution, and file permissions depend on the runtime and provider; build/production pipelines should configure explicit paths and inspect output files.
 
-### 6.1. scripts.action khác database.action
+### 6.1. `scripts.action` vs `database.action`
 
-- `database.action`: tác động trực tiếp database nếu được cấu hình.
-- `scripts.action`: tạo các SQL scripts tương ứng ở các targets.
+- `database.action`: operates directly on the database when enabled.
+- `scripts.action`: writes SQL scripts to configured targets.
 
-Một project có thể chọn **chỉ xuất script** để review. Không tự giả định file đó là migration sẵn sàng chạy trên production.
+A project may choose **script export only** for review. Never assume exported files are ready to execute as production migrations.
 
-### 6.2. DDL tạo mới khác DDL upgrade
+### 6.2. Greenfield DDL differs from upgrade DDL
 
-Một generated create script thường mô tả **đích là database sạch**. Nó không có đầy đủ thông tin:
+An exported create script assumes **an empty target database**. It lacks answers to:
 
-- Schema production đang có version nào?
-- Rows cũ cần backfill thế nào?
-- Có object nào bị đổi tên chứ không phải drop/create?
-- API cũ/new chạy đồng thời ra sao?
-- Quyền/trigger/index vendor-specific nào phải giữ?
-- Deployment window và lock limits là gì?
+- Which version production currently runs.
+- How legacy rows should be backfilled.
+- Whether objects were renamed rather than dropped and recreated.
+- How old and new APIs coexist concurrently.
+- Which vendor-specific grants, triggers, and indexes must survive.
+- What deployment windows and lock budgets apply.
 
-Có thể dùng generated DDL làm **tư liệu tham khảo**, sau đó viết/review migration khác với mục tiêu nâng cấp thực tế.
+Use generated DDL as **reference material**, then write and review targeted upgrade migrations.
 
 ---
 
-## 7. Script sources và metadata sources trong JPA
+## 7. Script Sources and Metadata Sources in JPA
 
-Ngoài việc phát DDL từ annotations, Jakarta Persistence có properties như:
+Besides generating DDL from annotations, Jakarta Persistence provides properties such as:
 
 ```properties
 jakarta.persistence.schema-generation.create-source=metadata
 jakarta.persistence.schema-generation.drop-source=metadata
 ```
 
-Các chế độ nguồn thường gồm `metadata`, `script` và các biến thể kết hợp metadata/script theo thứ tự phù hợp. Khi dùng script, có thể chỉ ra script sources thông qua properties như:
+Source options include `metadata`, `script`, and ordered combinations of metadata and scripts. When supplying scripts, point to them via properties such as:
 
 ```properties
 jakarta.persistence.schema-generation.create-script-source=...
 jakarta.persistence.schema-generation.drop-script-source=...
 ```
 
-### 7.1. Không nhầm script-source với migration history
+### 7.1. Never confuse script-source with migration history
 
-Một tập SQL scripts được cấu hình làm nguồn schema generation không tự có:
+SQL scripts configured as schema-generation sources lack:
 
 - Version numbering.
-- Checksum history cho scripts đã áp dụng.
-- Logic chạy pending migrations đúng một lần.
-- Cơ chế baseline.
-- Coordination lock của Flyway/Liquibase.
-- Quy trình review/approval và deployment ordering.
+- Checksum history for applied scripts.
+- Guarantee of running pending migrations exactly once.
+- Baseline tracking.
+- Flyway/Liquibase coordination locking.
+- Review/approval and deployment ordering workflows.
 
-Nó vẫn thuộc cơ chế tạo/drop schema, không phải tự động thay thế công cụ migrations.
+They remain part of create/drop schema initialization rather than replacing migration engines.
 
-### 7.2. SQL load scripts phục vụ seed test data
+### 7.2. SQL load scripts for test seeding
 
-Có các thuộc tính liên quan load script để chuẩn bị dữ liệu sau create schema theo capability tương ứng. Hibernate cũng hỗ trợ một số cơ chế import SQL riêng tùy version.
+Properties exist for running an initial data load script right after schema creation where supported. Hibernate also supports proprietary import SQL files depending on version.
 
-Dùng cho test data chỉ khi bạn hiểu khi nào script được chạy. Không đặt dữ liệu seed test hoặc tài khoản giả vào cấu hình có thể vô tình chạy production.
+Use them for test data only when you understand exactly when they run. Never leave dummy test seeds or test accounts in configurations that might accidentally run in production.
 
 ---
 
-## 8. Hibernate `hbm2ddl.auto`: cấu hình thường gặp
+## 8. Hibernate `hbm2ddl.auto`: Common Configuration
 
-Hibernate ORM có cấu hình schema tooling riêng, thường thấy dưới tên:
+Hibernate ORM exposes its own schema tooling property, commonly written as:
 
 ```properties
 hibernate.hbm2ddl.auto=create-drop
 ```
 
-Các giá trị quen thuộc:
+Familiar modes:
 
-| Giá trị | Tác dụng chung | Cảnh báo |
+| Value | General Effect | Caveat |
 |---|---|---|
-| `none` | Không tự tạo/sửa/xóa schema | Phù hợp khi schema do migrations quản lý |
-| `validate` | Kiểm tra mapping/schema ở startup | Không sửa schema, không kiểm tra mọi invariant |
-| `create` | Tạo lại cấu trúc theo Hibernate schema tooling | Có thể phá hủy objects/data cũ tùy mode/version |
-| `create-drop` | Tạo schema khi khởi động và drop khi shutdown SessionFactory theo lifecycle | Chỉ test DB dùng một lần |
-| `update` | Cố thay đổi schema hiện có để tương thích với mapping | **Không phải versioned migration** |
-| `create-only` | Trong một số phiên bản Hibernate có mode tạo objects mà không thực hiện drop trước | Cần kiểm tra version/config thực tế |
+| `none` | Do not create/alter/drop schemas automatically | Appropriate when migrations own schemas |
+| `validate` | Validate mapping vs schema on startup | Does not fix schemas or verify all invariants |
+| `create` | Recreate structures via Hibernate tooling | May wipe prior objects/data depending on mode/version |
+| `create-drop` | Create on startup and drop on `SessionFactory` shutdown | Disposable test DBs only |
+| `update` | Attempt altering existing schemas to match mappings | **Not a versioned migration tool** |
+| `create-only` | Available in certain Hibernate versions to create without dropping first | Check exact version/config behavior |
 
-Không xem các tên mode trên là chuẩn portable JPA; tài liệu và hành vi cụ thể phụ thuộc Hibernate version.
+Never treat these mode names as portable JPA standards; exact behavior depends on Hibernate version.
 
-### 8.1. Sơ đồ lựa chọn
+### 8.1. Decision diagram
 
 ```text
-Database test dùng một lần?
+Disposable test database?
     |
-    +-- Có --> Có thể create/create-drop để kiểm tra mapping
+    +-- Yes --> Can use create/create-drop to test mappings
 
-Database có dữ liệu cần giữ?
+Database holds data worth keeping?
     |
-    +-- Có --> Flyway/Liquibase migrations
+    +-- Yes --> Flyway/Liquibase migrations
                   +
                Hibernate validate/none
 
-Muốn tự thêm cột vào DB production?
+Want to add columns to production DB?
     |
-    +-- Không chọn hbm2ddl.auto=update làm chiến lược migration
+    +-- Never pick hbm2ddl.auto=update as migration strategy
 ```
 
-### 8.2. Hạn chế của `update`
+### 8.2. Limitations of `update`
 
-Một ORM schema updater không biết đầy đủ ý định nghiệp vụ:
+An ORM schema updater cannot infer full business intent:
 
-- `old_name` chuyển thành `new_name` là rename hay drop/add?
-- Cột `status` mới nhận giá trị nào cho các rows cũ?
-- Cần chạy data correction trước khi thêm unique constraint?
-- Index cần tạo online để tránh blocking?
-- Có phải giữ compatibility giữa app old/new?
-- Có migration đã từng chạy ở production nhưng không còn trong source?
-- Có stored procedure hoặc trigger sử dụng cột cũ?
+- Is changing `old_name` to `new_name` a column rename or drop-plus-add?
+- Which value should old rows get for a new `status` column?
+- Must data cleanup run before adding a unique constraint?
+- Must an index build online to avoid blocking traffic?
+- Must backward compatibility hold across old/new app versions?
+- Was an older migration previously run in production outside current source?
+- Do stored procedures or triggers reference the old column?
 
-Do đó `update` có thể hữu ích cho một số sandbox cases, nhưng **không phải công cụ thay đổi schema đáng tin cậy cho production**.
+Thus `update` can assist quick sandbox iterations, yet is **never a trustworthy production schema evolution mechanism**.
 
-### 8.3. `validate` cũng có giới hạn
+### 8.3. `validate` has limits too
 
-`validate` có thể phát hiện thiếu bảng/cột, sai types hoặc các lỗi mapping quan trọng tùy Hibernate version/dialect. Nhưng nó không phải database schema diff engine bảo đảm phát hiện **mọi index, unique/check constraint, trigger, grant, partition, collation, data invariant**.
+`validate` detects missing tables/columns, mismatched types, and major mapping bugs depending on Hibernate version and dialect. Yet it is not a complete diff engine certifying **every index, unique/check constraint, trigger, grant, partition, collation, or data invariant**.
 
-Một startup validate thành công là **tín hiệu tốt**, không phải chứng nhận toàn diện của migration correctness.
+Passing startup validation is a **helpful signal**, not complete proof of migration correctness.
 
 ---
 
-## 9. Spring Boot và thuộc tính `ddl-auto`
+## 9. Spring Boot and `ddl-auto`
 
-Với Spring Boot dùng Hibernate:
+In Spring Boot with Hibernate:
 
 ```yaml
 spring:
@@ -440,11 +440,11 @@ spring:
       ddl-auto: create-drop
 ```
 
-Property này là **Spring Boot configuration** được đưa tới Hibernate schema management. Nó không phải `jakarta.persistence.schema-generation.database.action`.
+This property is **Spring Boot configuration** forwarded to Hibernate schema management—not standard `jakarta.persistence.schema-generation.database.action`.
 
-### 9.1. Giá trị cấu hình có thể phụ thuộc environment
+### 9.1. Configuration values depend on environment
 
-Một ví dụ cho test profile:
+Example test profile:
 
 ```yaml
 # application-test-schema.yml
@@ -458,7 +458,7 @@ spring:
     enabled: false
 ```
 
-Đây là một **test-only configuration minh họa**, không phải lời khuyên dùng H2 cho mọi test. Nếu dùng Liquibase thay Flyway, cũng phải xử lý cấu hình Liquibase tương ứng để tránh hai nguồn cùng tạo schema.
+This is an **illustrative test-only configuration**, not advice to rely on H2 for every test. When using Liquibase instead of Flyway, configure Liquibase similarly so two tools never fight to create the schema.
 
 ### 9.2. Production profile
 
@@ -472,66 +472,66 @@ spring:
     enabled: true
 ```
 
-Trong cấu hình này, Flyway là nguồn áp dụng schema migrations còn Hibernate xác nhận mapping ở startup theo mức validation có sẵn.
+Here Flyway applies versioned migrations while Hibernate checks structural compatibility on boot within its validation scope.
 
-### 9.3. Đừng dựa hoàn toàn vào “default của Boot”
+### 9.3. Never rely blindly on "Boot defaults"
 
-Spring Boot có auto-configuration khác nhau theo database nhúng/không nhúng và có/không migration tooling; phiên bản Boot cũng có thể thay đổi defaults. Trong hệ thống có dữ liệu thật, **khai báo rõ chính sách schema** và xác minh effective configuration trước khi deploy.
+Spring Boot alters defaults based on whether an embedded DB is detected, whether migration tools sit on the classpath, and across Boot versions. In systems holding real data, **explicitly configure your schema policy** and verify effective runtime settings before deploying.
 
-### 9.4. Bảo vệ profile
+### 9.4. Profile guardrails
 
-Nếu một production deployment vô tình bật test profile, `ddl-auto=create-drop` có thể gây mất dữ liệu nghiêm trọng nếu account có quyền DDL. Các lớp bảo vệ nên gồm:
+If a production deployment accidentally activates a test profile, `ddl-auto=create-drop` can wipe tables if the DB user holds DDL permissions. Defense layers include:
 
-- Tách credentials test/prod.
-- Production DB user không có DROP/CREATE quyền không cần thiết.
-- Startup policy ngăn destructive modes ở production.
-- Review deploy configuration.
-- Kiểm tra runtime effective settings và connection target.
+- Strict separation of test and prod credentials.
+- Production runtime DB users denied `DROP`/`CREATE` privileges.
+- Startup guardrails rejecting destructive modes in production.
+- Deployment config reviews.
+- Verifying effective runtime settings and connection targets.
 
 ---
 
-## 10. Khi nào schema generation là công cụ hợp lý?
+## 10. When Is Schema Generation the Right Tool?
 
-Phù hợp:
+Well suited for:
 
-1. Unit/integration tests dùng database tạm thời.
-2. Demo/tutorial không cần bảo toàn dữ liệu.
-3. Spike nghiên cứu mapping mới.
-4. Test entity inheritance, join columns và naming.
-5. Test repository CRUD cơ bản trên schema sạch.
-6. Snapshot/so sánh một cách tham khảo DDL phát ra từ metadata.
-7. Kiểm tra provider có thể boot persistence unit hợp lệ.
-8. Local development environment mà mọi dữ liệu đều có thể xóa.
+1. Unit/integration tests against ephemeral databases.
+2. Disposable demos and tutorials.
+3. Prototyping new entity mappings.
+4. Verifying inheritance, join columns, and naming behavior.
+5. Testing basic repository CRUD on clean schemas.
+6. Exporting reference DDL snapshots for inspection.
+7. Verifying the provider bootstraps the persistence unit cleanly.
+8. Local development environments where wiping data is acceptable.
 
-### 10.1. Một lợi ích đáng kể
+### 10.1. A tangible benefit
 
-Thử một mapping mới:
+When trying out a new association:
 
 ```java
 @OneToMany(mappedBy = "customer")
 private List<Order> orders;
 ```
 
-bạn có thể tạo DB sạch, kiểm tra SQL/foreign keys mà không cần viết migration production ngay. Đây là vòng feedback nhanh để thiết kế model.
+you can boot a clean DB and inspect generated SQL and foreign keys immediately without authoring production migrations upfront. It creates a tight feedback loop during modeling.
 
-### 10.2. Tuy nhiên chỉ kiểm tra schema mới
+### 10.2. Yet it only tests greenfield schemas
 
-Nếu test nào cũng tạo lại database từ zero, bạn sẽ không phát hiện chuyện:
+If every test rebuilds the database from zero, you will miss:
 
-- Production table cũ có một cột legacy phải giữ.
-- Có null data trước khi thêm NOT NULL.
-- Cần chuyển giá trị enum/string đã tồn tại.
-- Tên constraint/index cũ gây collision.
-- Dữ liệu duplicate làm unique constraint thất bại.
-- Old application code vẫn phải hoạt động khi schema mở rộng.
+- Legacy production columns that must stay untouched.
+- Existing `NULL` values blocking a new `NOT NULL`.
+- Stored enum/string values needing transformation.
+- Collisions with legacy constraint or index names.
+- Duplicate rows breaking a new unique constraint.
+- Older app versions needing compatibility during schema expansion.
 
-Muốn phát hiện những vấn đề đó, cần **migration upgrade tests**.
+Catching those requires **migration upgrade tests**.
 
 ---
 
-## 11. Vì sao “test create-drop pass” chưa chứng minh migration an toàn?
+## 11. Why "Passing create-drop Tests" Does Not Prove Migrations Are Safe
 
-Giả sử release đầu có bảng:
+Suppose release 1 launched with:
 
 ```sql
 CREATE TABLE customers (
@@ -540,7 +540,7 @@ CREATE TABLE customers (
 );
 ```
 
-Release mới entity:
+New release adds:
 
 ```java
 @Entity
@@ -558,38 +558,38 @@ public class Customer {
 }
 ```
 
-Test với `create-drop` tạo ngay bảng có status, rồi INSERT dữ liệu mới luôn có status. Tất cả tests có thể pass.
+A `create-drop` test immediately creates a table containing `status` and inserts new rows with `status` populated. Every test passes.
 
-Nhưng schema production cũ **chưa có status**. Nếu deploy app mới và `ddl-auto=validate`, app có thể từ chối startup vì thiếu cột. Nếu cho ORM `update` tự thêm cột NOT NULL, dữ liệu cũ/schema constraints có thể không phù hợp hoặc behavior không được kiểm soát.
+Yet production's existing schema **lacks `status`**. Deploying the new app with `ddl-auto=validate` rejects startup over the missing column. Letting ORM `update` force a `NOT NULL` column onto legacy rows can fail or misbehave unpredictably.
 
-Một migration đúng phải chuẩn bị dữ liệu cũ:
+A proper migration prepares existing data:
 
 ```text
 V1 DB:
   customers(id,email)
-  có 1.000.000 rows
+  contains 1,000,000 rows
 
 V2 requirement:
   customers(id,email,status)
-  status cần có giá trị hợp lệ
+  status must hold valid values
 
 Plan:
   add nullable column
-  handle old writers
+  accommodate old writers
   backfill old rows
-  verify
+  verify invariants
   enforce constraints
 ```
 
-**Test tạo schema mới** và **test nâng từ schema cũ** là hai loại test bổ sung nhau.
+**Fresh-schema tests** and **legacy-upgrade tests** complement each other cleanly.
 
 ---
 
-## 12. Flyway: versioned migrations
+## 12. Flyway: Versioned Migrations
 
-Flyway quản lý migration files theo quy tắc naming/versioning và một schema history table.
+Flyway tracks migration files using naming/versioning conventions and a schema history table.
 
-Ví dụ thư mục:
+Example layout:
 
 ```text
 src/main/resources/
@@ -601,35 +601,35 @@ src/main/resources/
       V4__add_customer_status_index.sql
 ```
 
-Trong cấu hình mặc định thường gặp, các migration chưa áp dụng được Flyway thực thi theo thứ tự version và ghi kết quả vào schema history.
+Under standard configuration, Flyway executes unapplied migrations in version order and records them in schema history.
 
-### 12.1. Tại sao cần version?
+### 12.1. Why are versions needed?
 
-Vì database đã áp dụng V1 thì release mới **không chạy lại V1 như một lần create schema mới**. Nó cần biết những migration nào pending.
+Once a database has applied `V1`, subsequent releases **do not re-run `V1` like a clean install**. They determine which pending migrations remain.
 
-### 12.2. Checksum để làm gì?
+### 12.2. What are checksums for?
 
-Nếu file V2 đã chạy thành công và sau đó bị sửa nội dung trong repository, Flyway có thể phát hiện checksum không khớp giữa file hiện tại và migration history. Đây là cơ chế bảo vệ **lịch sử đã áp dụng**.
+If `V2` ran successfully and someone later edits its contents in the repository, Flyway detects a checksum mismatch against recorded migration history. That protects **applied history integrity**.
 
-Một nguyên tắc nhóm:
+Team principle:
 
-> **Không sửa hoặc xóa versioned migration đã áp dụng ở các môi trường chia sẻ/production chỉ để làm cho model mới đẹp hơn.** Hãy tạo migration mới để chỉnh trạng thái tiếp theo.
+> **Never modify or delete a versioned migration already applied to shared or production environments just to tidy up history.** Create a new migration to move forward.
 
-### 12.3. Flyway không thay thế code review
+### 12.3. Flyway does not replace code review
 
-Một script có tên V5 hợp lệ vẫn có thể chứa `DROP TABLE customers` nhầm. Versioning và checksum không tự bảo đảm câu SQL an toàn. Cần review nội dung, đánh giá locks, data migration và test.
+A cleanly named `V5` script can still hold an accidental `DROP TABLE customers`. Versioning and checksums cannot validate SQL safety; review SQL, locks, data transitions, and tests carefully.
 
-### 12.4. Một migration runner tại một thời điểm
+### 12.4. One migration coordinator at a time
 
-Flyway có cơ chế phối hợp migrations/history theo khả năng platform, nhưng pipeline vẫn phải thiết kế để tránh nhiều app instances cùng chạy DDL bừa bãi, đặc biệt trên môi trường deploy song song. Một phương án là chạy migration từ một deployment job trước app rollout.
+Flyway coordinates history locks where supported, yet deployment pipelines should prevent multiple app nodes from running arbitrary DDL simultaneously during parallel rollouts—often by running migrations from a dedicated deployment step prior to app rollout.
 
 ---
 
-## 13. Liquibase: changeSets và database changelog
+## 13. Liquibase: changeSets and Database Changelogs
 
-Liquibase cũng quản lý database changes có lịch sử, thường biểu diễn bằng YAML/XML/JSON/SQL formatted changelogs.
+Liquibase likewise manages tracked database changes, typically expressed in YAML, XML, JSON, or formatted SQL changelogs.
 
-Ví dụ minh họa YAML:
+Illustrative YAML example:
 
 ```yaml
 databaseChangeLog:
@@ -653,34 +653,34 @@ databaseChangeLog:
                     nullable: false
 ```
 
-Liquibase theo dõi changeSets đã áp dụng, checksums và trạng thái thông qua tables quản lý riêng; capabilities cụ thể còn có preconditions, contexts/labels và các thay đổi structured.
+Liquibase records applied `changeSet`s, checksums, and execution status in dedicated tracking tables, alongside capabilities such as preconditions, contexts/labels, and structured change abstractions.
 
-### 13.1. Flyway và Liquibase là hai lựa chọn, không phải luôn dùng cùng lúc
+### 13.1. Flyway and Liquibase are alternatives, rarely run side-by-side
 
-Một dự án thường chọn một công cụ schema migration làm **nguồn lịch sử có thẩm quyền**. Nếu cấu hình cả hai cùng áp migrations lên một schema mà không có kế hoạch phối hợp, có nguy cơ trùng DDL, conflict và hai history tables đưa ra trạng thái khác nhau.
+Projects generally designate one migration engine as the **authoritative history owner**. Letting both apply migrations to the same schema without strict boundaries risks overlapping DDL, lock conflicts, and conflicting history tables.
 
-### 13.2. Không nên chọn công cụ chỉ theo cú pháp SQL/YAML
+### 13.2. Do not choose based solely on SQL vs YAML syntax
 
-Tiêu chí còn gồm:
+Other selection criteria include:
 
-- Cách review migration.
-- Mức hỗ trợ DBMS của tổ chức.
-- Transactional DDL limitations.
-- Preconditions/rollback facilities.
-- Schema history/audit trail.
+- Migration review ergonomics.
+- Organizational DBMS support.
+- Transactional DDL handling.
+- Preconditions and rollback support.
+- Schema history and audit trails.
 - CI integration.
-- Khả năng vận hành khi migration thất bại.
-- Quy định cấp quyền/approval.
+- Failure recovery workflows.
+- Permission and approval gates.
 
-### 13.3. Học nguyên tắc chung
+### 13.3. Learn the shared underlying principle
 
-Trong cả hai hệ thống, điều cốt lõi là **kiểm soát lịch sử thay đổi**, không phải chỉ “chạy một folder SQL bất kỳ lúc startup”.
+With either tool, the essence is **governing state-change history**, not blindly running a folder of SQL scripts at boot.
 
 ---
 
-## 14. Ví dụ xuyên suốt: ứng dụng Customer
+## 14. End-to-End Example: Customer Application
 
-Giả sử bản đầu tiên lưu thông tin khách hàng:
+Suppose v1 tracks basic customer details:
 
 ```text
 Customer
@@ -690,17 +690,17 @@ Customer
   version
 ```
 
-Sau một release, nghiệp vụ muốn thêm trạng thái:
+After one release, business adds customer status:
 
 ```text
 status = ACTIVE | BLOCKED
 ```
 
-Sau đó mới enforce `NOT NULL` và cho phép query theo status.
+Later, enforce `NOT NULL` and enable status queries.
 
-Chúng ta sẽ giải quyết bằng **PostgreSQL-oriented Flyway SQL**. Các câu lệnh bên dưới không được coi là portable nguyên xi sang MySQL/Oracle/SQL Server; khi dùng DBMS khác cần biên soạn dialect-specific migrations và chạy trên database mục tiêu.
+We implement this using **PostgreSQL-oriented Flyway SQL**. These statements are not guaranteed portable verbatim to MySQL, Oracle, or SQL Server; on other DBMSs, author dialect-specific migrations and verify against the target engine.
 
-### 14.1. Entity ban đầu
+### 14.1. Initial entity
 
 ```java
 package demo.domain;
@@ -750,7 +750,7 @@ public class Customer {
 }
 ```
 
-### 14.2. Version 1 của schema
+### 14.2. Schema Version 1
 
 File `V1__create_customers.sql`:
 
@@ -764,19 +764,19 @@ CREATE TABLE customers (
 );
 ```
 
-PostgreSQL sẽ có bảng và constraints tương ứng.
+PostgreSQL provisions the table and constraints cleanly.
 
-### 14.3. Vì sao V1 cố ý tách khỏi schema generation?
+### 14.3. Why intentionally separate V1 from schema generation?
 
-V1 là **migration có review và history**. Hibernate có thể tạo DDL tương tự từ entity, nhưng migration được giữ làm artifact xác định trạng thái schema theo release.
+`V1` is a **reviewed, version-tracked artifact**. While Hibernate can derive similar DDL from the entity, keeping explicit migrations creates a stable contract across releases.
 
-Nếu muốn đổi unique constraint name, column default hoặc chọn loại index, ta có nơi chỉ rõ ý định.
+Whenever we want explicit constraint names, column defaults, or index types, the migration expresses that exact intent.
 
 ---
 
-## 15. Migration V2: thêm status theo hướng mở rộng
+## 15. Migration V2: Adding `status` in Expand Mode
 
-Mục tiêu: thêm cột mới mà chưa làm ứng dụng cũ bị lỗi.
+Goal: introduce the new column without breaking older running instances.
 
 File `V2__add_customer_status.sql`:
 
@@ -788,32 +788,32 @@ ALTER TABLE customers
 ALTER COLUMN status SET DEFAULT 'ACTIVE';
 ```
 
-### 15.1. Vì sao chưa SET NOT NULL ngay?
+### 15.1. Why not enforce `NOT NULL` immediately?
 
-Vì database có các rows cũ. Cột vừa thêm là NULL ở các rows đã tồn tại (trước khi backfill, tùy câu lệnh/default semantics và DBMS). Nếu áp NOT NULL quá sớm, migration có thể thất bại hoặc tạo lock/rewrite lớn.
+Existing rows reside in the table. Before backfilling (depending on command/default semantics and DBMS), adding `NOT NULL` prematurely can fail or trigger costly table rewrites/locks.
 
-### 15.2. DEFAULT phục vụ old writers
+### 15.2. `DEFAULT` protects legacy writers
 
-Một phiên bản app cũ không biết cột status nên khi INSERT không liệt kê status, database có thể áp default `'ACTIVE'`. Điều này giúp compatibility trong giai đoạn hai phiên bản ứng dụng cùng chạy.
+Older app instances unaware of `status` omit it from `INSERT` statements, allowing the database to apply default `'ACTIVE'` and maintain compatibility while old and new app versions run together.
 
-**Nhưng DEFAULT không bảo vệ trường hợp writer chủ động gửi `status=NULL`.** Những write paths như vậy cần được kiểm tra trước khi enforce NOT NULL.
+**However, `DEFAULT` does not guard against a writer explicitly passing `status=NULL`.** Audit write paths before tightening to `NOT NULL`.
 
-### 15.3. Mới thêm cột chưa có nghĩa app mới đã an toàn để deploy
+### 15.3. Adding the column does not immediately make strict new app code safe
 
-Nếu app mới map:
+If the new app maps:
 
 ```java
 @Column(name = "status", nullable = false)
 private String status;
 ```
 
-nhưng V2 chưa backfill records cũ, app có thể đọc NULL và gặp business invariant violations. Cần migration hoặc application logic ở giai đoạn chuyển tiếp chấp nhận/diễn giải null trước khi enforce.
+while `V2` has not backfilled legacy records, the app reads `NULL` and hits invariant failures. During the transition phase, backfill data or let transitional application logic handle `NULL` cleanly before enforcing constraints.
 
 ---
 
-## 16. Migration V2 tiếp theo: backfill data
+## 16. Migration V2 Continued: Backfilling Data
 
-Với bảng nhỏ có thể thêm một câu lệnh trong migration:
+For small tables, an inline statement may work:
 
 ```sql
 UPDATE customers
@@ -821,7 +821,7 @@ SET status = 'ACTIVE'
 WHERE status IS NULL;
 ```
 
-Sau đó kiểm tra:
+Followed by verification:
 
 ```sql
 SELECT COUNT(*) AS null_status_rows
@@ -829,26 +829,26 @@ FROM customers
 WHERE status IS NULL;
 ```
 
-Kỳ vọng bằng 0 **tại thời điểm kiểm tra**.
+Expecting `0` **at inspection time**.
 
-### 16.1. Vì sao backfill quan trọng?
+### 16.1. Why does backfill matter?
 
-Nếu không backfill, schema mới chứa dữ liệu không thỏa domain invariant. Annotation `@Column(nullable=false)` trong Java không tự đi cập nhật hàng triệu rows cũ thành trạng thái hợp lệ.
+Without backfilling, the schema contains rows violating domain invariants. Putting `@Column(nullable=false)` in Java never goes out and fills millions of legacy rows automatically.
 
-### 16.2. Không nên UPDATE cả bảng lớn trong một transaction vô hạn
+### 16.2. Avoid updating huge tables in one giant transaction
 
-Với hàng chục triệu records, một `UPDATE` hàng loạt có thể:
+Across tens of millions of rows, a single monolithic `UPDATE` can:
 
-- Tạo nhiều WAL/redo logs.
-- Tăng replication lag.
-- Giữ row locks lâu.
-- Tạo bloat, IO pressure.
-- Làm ứng dụng gặp timeout.
-- Tăng chi phí rollback nếu bị hủy.
+- Flood WAL/redo logs.
+- Spike replication lag.
+- Hold row locks for prolonged periods.
+- Trigger table bloat and heavy I/O pressure.
+- Cause application query timeouts.
+- Incur massive rollback overhead if canceled.
 
-Trong trường hợp đó, nên tách **online backfill job** theo batches có checkpoint/progress, đo throughput, có giới hạn tài nguyên và xác định điều kiện chuyển sang bước contract.
+Instead, run an **online batch backfill job** with checkpoints, progress metrics, throughput throttling, and clear exit gates before entering the contract phase.
 
-### 16.3. Một batch pattern mang tính minh họa
+### 16.3. Illustrative batch pattern
 
 ```text
 repeat:
@@ -864,13 +864,13 @@ then:
   move to constraint enforcement phase
 ```
 
-Không lấy một snippet SQL batch cho PostgreSQL rồi áp nguyên vào mọi DBMS. Cách chọn rows/lock/commit hiệu quả phụ thuộc engine và mức load.
+Never blindly copy a PostgreSQL batch snippet verbatim to every DBMS; optimal batch locking and commit intervals depend on engine and load.
 
 ---
 
-## 17. Migration V3: enforce NOT NULL và domain constraint
+## 17. Migration V3: Enforcing `NOT NULL` and Domain Constraints
 
-Khi tất cả active writers tuân thủ contract, có thể thêm constraints.
+Once all active writers follow the contract and legacy rows are clean, tighten constraints.
 
 File `V3__enforce_customer_status.sql`:
 
@@ -887,13 +887,13 @@ ADD CONSTRAINT ck_customers_status
 CHECK (status IN ('ACTIVE', 'BLOCKED'));
 ```
 
-### 17.1. Đây là giai đoạn contract
+### 17.1. This is the contract phase
 
-Database giờ từ chối status NULL và giá trị nằm ngoài tập cho phép. Việc thêm constraint có thể cần scan/validation/locks, đặc biệt với bảng lớn. Không chạy thiếu đánh giá production workload.
+The database now rejects `NULL` or invalid `status` values. Adding constraints can scan tables and acquire locks—especially on large tables—so assess production workload impact first.
 
-### 17.2. Đồng bộ JPA mapping
+### 17.2. Synchronize JPA mapping
 
-Ở phiên bản application tương ứng, có thể map:
+In the matching application release, map:
 
 ```java
 public enum CustomerStatus {
@@ -909,180 +909,180 @@ public enum CustomerStatus {
 private CustomerStatus status;
 ```
 
-Đây là đoạn thêm vào entity Customer, không phải một class Customer thứ hai.
+This goes into the existing `Customer` entity, not a duplicate class.
 
-### 17.3. EnumType.STRING vẫn cần migration khi đổi enum
+### 17.3. `EnumType.STRING` still needs migrations when enums rename
 
-Nếu sau này đổi `BLOCKED` thành `SUSPENDED` trong Java, những rows cũ chứa `BLOCKED` có thể không còn map được. Migration data cần được thiết kế, kể cả khi không đổi SQL column type.
+Later renaming `BLOCKED` to `SUSPENDED` in Java breaks hydration on stored `'BLOCKED'` rows. Data migrations remain necessary even when the SQL column type stays unchanged.
 
-### 17.4. Schema constraints và app validation bổ sung nhau
+### 17.4. Schema constraints and app validation reinforce each other
 
-Application nên validate nghiệp vụ trước khi insert/update. Database constraint là lớp bảo vệ cho tất cả writers, kể cả scripts/JDBC. Dùng cả hai nếu mức độ quan trọng của dữ liệu yêu cầu.
+Applications validate inputs before saving. Database constraints protect invariants across every writer, including scripts and direct JDBC. Use both when data integrity is critical.
 
 ---
 
-## 18. Lưu ý về expand–migrate–contract qua nhiều releases
+## 18. Expand–Migrate–Contract Across Multiple Releases
 
-Không phải lúc nào V2 và V3 cũng nên chạy trong cùng một lần deploy.
+Running V2 and V3 in a single release isn't always safe.
 
-Một rollout an toàn hơn với nhiều app instances:
+Safer multi-instance rollout:
 
 ```text
 Release A:
-  App v1 đọc/ghi (id,email,full_name,...)
+  App v1 reads/writes (id,email,full_name,...)
 
 Migration expand:
   ADD status NULL + DEFAULT
 
 Release B:
-  App v2 bắt đầu ghi status rõ ràng
-  App v1 vẫn hoạt động trong rolling deploy
-  Code v2 tạm chịu được dữ liệu legacy null
+  App v2 begins writing status explicitly
+  App v1 continues running during rolling deploy
+  Code v2 tolerates legacy nulls temporarily
 
 Backfill:
-  Chuyển rows cũ sang ACTIVE theo policy
-  Theo dõi remaining NULL và writer behavior
+  Populate old rows with ACTIVE per policy
+  Monitor remaining NULLs and writer behavior
 
 Release C:
-  App v1 đã ngừng hoàn toàn
-  App v2 tuân thủ invariant mới
+  App v1 fully retired
+  App v2 honors new invariant
 
 Migration contract:
   SET NOT NULL
   ADD CHECK constraint
-  Sau đó bỏ compatibility fallback
+  Later clean up compatibility fallbacks
 ```
 
-### 18.1. Vì sao tách releases?
+### 18.1. Why split across releases?
 
-Giả sử thêm column mới và ngay lập tức yêu cầu mọi writer điền nó, nhưng trong cụm còn app cũ không biết column. Default có thể giảm lỗi, nhưng nếu thay đổi phức tạp hơn như rename/drop column, app cũ có thể hỏng ngay. Expand/contract tạo **giai đoạn tương thích**.
+Requiring a new column immediately while older app instances still serve traffic breaks writes from instances unaware of the new contract. Expand/contract creates a **safe compatibility window**.
 
-### 18.2. Migration order phụ thuộc dependency
+### 18.2. Migration ordering depends on dependencies
 
-Quy tắc phổ biến:
+Common sequence:
 
-1. Deploy mở rộng schema tương thích.
-2. Deploy code hỗ trợ cả schema cũ/mới hoặc đã có cột mới.
-3. Chạy data migration/backfill.
-4. Quan sát correctness.
-5. Bỏ old code paths.
-6. Enforce constraints/drop old columns.
+1. Apply backward-compatible schema expansion.
+2. Deploy code supporting both old and new states.
+3. Execute data backfill/migration.
+4. Observe correctness.
+5. Retire old code paths.
+6. Enforce strict constraints and drop obsolete columns.
 
-Không máy móc áp cho mọi change. Những thay đổi requiring code-before-DDL cũng tồn tại; hãy lập compatibility matrix cụ thể.
+Never apply a single sequence mechanically; certain changes require code-first deployment before DDL. Build an explicit compatibility matrix.
 
-### 18.3. Migration version và app version là hai chiều khác nhau
+### 18.3. Migration versions and app versions move on separate axes
 
-Database migration V3 không nhất thiết trùng app release 3. Một release có thể có nhiều migrations; một migration có thể được áp trước một số app versions để giữ compatibility. Ghi rõ mapping ở deployment manifest/runbook.
+Database migration `V3` does not necessarily correspond 1:1 to app release 3. One app release may ship multiple migrations, or a migration may precede several app releases to preserve compatibility. Record exact mappings in deployment manifests/runbooks.
 
 ---
 
-## 19. Bảng compatibility trong rolling deployment
+## 19. Compatibility Matrix for Rolling Deployments
 
-| App version | Schema v1 | Schema expanded v2 | Schema contracted v3 |
+| App Version | Schema v1 | Expanded Schema v2 | Contracted Schema v3 |
 |---|---|---|---|
-| App v1 (không biết status) | Hoạt động | Có thể hoạt động nhờ default/nếu SQL cũ tương thích | Cần xác nhận vẫn tương thích hoặc đã ngừng |
-| App v2 transitional | Cần schema mới? có thể fail nếu tham chiếu status | Hoạt động với NULL-tolerant logic | Hoạt động |
-| App v3 strict status | Không phù hợp | Có thể gặp nulls legacy | Phù hợp khi migration đã hoàn tất |
+| App v1 (unaware of `status`) | Works | Works via default if SQL lists columns | Must confirm compatibility or retire |
+| App v2 transitional | Fails if referencing `status` | Works with NULL-tolerant logic | Works |
+| App v3 strict `status` | Incompatible | Hits legacy NULLs | Works once migration completes |
 
-### 19.1. Không “đoán tương thích” từ annotation
+### 19.1. Never "guess compatibility" from annotations
 
-App v1 có native `INSERT INTO customers VALUES (...)` không liệt kê tên cột có thể hỏng ngay khi thêm status, dù SQL default tồn tại. Dạng SQL này là anti-pattern cho schema evolution: nên liệt kê cột khi INSERT.
+If App v1 executes native `INSERT INTO customers VALUES (...)` without naming columns, adding `status` immediately breaks inserts despite SQL defaults. Positional `INSERT` without column lists is an anti-pattern for schema evolution.
 
-### 19.2. Đọc/ghi theo cả hai chiều
+### 19.2. Verify compatibility in both directions
 
-Kiểm tra:
+Check:
 
-- Old app có còn INSERT/UPDATE được?
-- New app có đọc records legacy chưa backfill được?
-- New app có tạo giá trị mà old app không hiểu không?
-- Existing indexes/triggers có hoạt động?
-- Serialization/API contracts có giữ tương thích?
+- Can the old app still `INSERT`/`UPDATE`?
+- Can the new app read un-backfilled legacy rows?
+- Does the new app write values the old app cannot parse?
+- Do existing indexes and triggers keep functioning?
+- Do API/serialization contracts stay compatible?
 
-### 19.3. Không cần giữ app v1 mãi mãi
+### 19.3. You don't have to keep App v1 compatibility forever
 
-Khi migration contract đã áp và old app rút khỏi hệ thống, có thể loại compatibility logic. Nhưng phải có bằng chứng old writer không còn hoạt động (deployment inventory, logs, connection owner, job schedule).
+Once the contract migration finishes and all old writers are verified retired (via deployment inventory, logs, DB connection owners, and job schedules), clean up transitional shims.
 
 ---
 
-## 20. Vì sao rename column nguy hiểm hơn tưởng tượng?
+## 20. Why Column Renames Are Riskier Than They Look
 
-Giả sử cần đổi `full_name` thành `display_name`.
+Suppose `full_name` must become `display_name`.
 
-Phương pháp dễ nghĩ:
+The naive approach:
 
 ```sql
 ALTER TABLE customers
 RENAME COLUMN full_name TO display_name;
 ```
 
-Trên database, thao tác có thể nhanh trong một số engine, nhưng mọi app versions/query/job dùng `full_name` sẽ bị lỗi sau rename.
+While fast on metadata in some engines, every running app version, query, or batch job referencing `full_name` fails immediately afterward.
 
-### 20.1. Expand–contract cho rename
+### 20.1. Expand–contract for renames
 
-Một lộ trình:
+A phased plan:
 
 ```text
 Phase 1: ADD display_name nullable.
-Phase 2: App ghi cả full_name và display_name.
+Phase 2: App dual-writes full_name and display_name.
 Phase 3: Backfill display_name = full_name.
-Phase 4: App đọc display_name, có fallback khi cần.
-Phase 5: Dừng mọi readers/writers full_name.
-Phase 6: Enforce display_name constraint.
-Phase 7: DROP full_name ở migration sau.
+Phase 4: App reads display_name, falling back when needed.
+Phase 5: Retire all full_name readers and writers.
+Phase 6: Enforce constraints on display_name.
+Phase 7: DROP full_name in a later migration.
 ```
 
-### 20.2. Dual-write phải có consistency policy
+### 20.2. Dual-writes need a consistency policy
 
-Ghi cả hai cột có thể thất bại một nửa nếu các write paths không đồng nhất. Nên ghi trong cùng DB transaction và kiểm tra với triggers/other writers. Nếu cột mới là derived value, một trigger hoặc data pipeline cũng là phương án, nhưng cần trade-off rõ.
+Writing two columns can drift if external write paths touch only one column. Perform dual-writes inside the same DB transaction and check triggers/external jobs. Trigger-based sync or backfill pipelines are valid alternatives with their own trade-offs.
 
-### 20.3. Không dùng ORM auto-update để đoán rename
+### 20.3. Never rely on ORM auto-update to guess renames
 
-Khi Java field đổi tên, một updater có thể coi đó là “cột cũ không dùng, cột mới cần thêm”, chứ không biết rằng đây là rename giữ dữ liệu. Một migration explicit nói rõ intent là cách kiểm soát tốt hơn.
+When a Java field renames, a schema updater typically interprets it as "old column unused, add a new blank column," losing existing values. Explicit migrations preserve rename intent and data.
 
 ---
 
-## 21. Đổi kiểu dữ liệu cần khảo sát data trước
+## 21. Profile Data Before Changing Column Types
 
-Ví dụ cột cũ:
+Existing column:
 
 ```sql
 status VARCHAR(100)
 ```
 
-muốn thành:
+Target:
 
 ```sql
 status VARCHAR(20)
 ```
 
-Nếu có dữ liệu dài hơn 20 ký tự, câu ALTER có thể lỗi hoặc truncate tùy engine/mode. Cần khảo sát:
+If rows exceed 20 characters, `ALTER` fails or silently truncates depending on engine/mode. Inspect first:
 
 ```sql
 SELECT MAX(LENGTH(status)) AS max_status_length
 FROM customers;
 ```
 
-Với dữ liệu thật còn phải kiểm tra encoding, collation, enum values và application query behavior.
+Also inspect character encoding, collations, enum strings, and query behavior on real values.
 
-### 21.1. Từ VARCHAR sang INTEGER còn phức tạp hơn
+### 21.1. Converting `VARCHAR` to `INTEGER` is even trickier
 
-Nếu source chứa `"0007"`, `"7A"`, NULL, whitespace, việc chuyển kiểu cần một transform rule rõ. Test trên dữ liệu giả “toàn 123” không phản ánh production.
+Source values containing `"0007"`, `"7A"`, `NULL`, or leading spaces require explicit cleansing/transformation rules. Testing only clean `"123"` fixtures masks production hazards.
 
-### 21.2. Không đoán cast behavior
+### 21.2. Never guess cast behavior
 
-PostgreSQL, MySQL, Oracle và SQL Server có cú pháp casting, implicit conversion và error handling khác nhau. Migration phải được viết/test cho target DBMS.
+PostgreSQL, MySQL, Oracle, and SQL Server differ in cast syntax, implicit conversions, and failure behavior. Author and test migrations directly on your target DBMS.
 
-### 21.3. Với bảng lớn, cân nhắc shadow column
+### 21.3. Consider shadow columns on massive tables
 
-Thêm cột mới, backfill theo batches, dual-read/write rồi chuyển dần có thể giảm downtime so với một ALTER rewrite lớn, tùy DBMS.
+Adding a shadow column, backfilling in batches, dual-writing, and switching reads minimizes downtime compared to table-rewriting `ALTER` operations on certain DBMSs.
 
 ---
 
-## 22. Unique constraint: cần dọn dữ liệu trước
+## 22. Unique Constraints: Clean Data First
 
-Giả sử email đang cho duplicates, release mới muốn unique.
+Suppose `email` allowed duplicates historically, and a new release mandates uniqueness.
 
-Trước khi thêm constraint:
+Before adding the constraint:
 
 ```sql
 SELECT LOWER(email) AS normalized_email,
@@ -1092,34 +1092,34 @@ GROUP BY LOWER(email)
 HAVING COUNT(*) > 1;
 ```
 
-Đây là một kiểm tra normalization theo ví dụ; case-sensitivity/collation semantics cần được quyết định rõ.
+This illustrates a normalization check; exact case-sensitivity and collation rules must be decided explicitly.
 
-### 22.1. Dữ liệu duplicate phải có policy
+### 22.1. Duplicate cleanup requires a business policy
 
-- Giữ record nào?
-- Merge hồ sơ nào?
-- Có foreign keys trỏ tới records bị merge không?
-- Có xóa dữ liệu hoặc đổi email không?
-- Có cần báo người dùng?
-- Migration có cần audit/log hay manual review?
+- Which record survives?
+- How are profiles merged?
+- Do foreign keys reference records being merged?
+- Should rows be archived or emails modified?
+- Must affected users be notified?
+- Does remediation require audit logs or manual review?
 
-Không thể giải quyết bằng một `@Column(unique=true)` đơn thuần.
+`@Column(unique=true)` alone resolves none of this.
 
-### 22.2. Unique index có thể khóa hoặc ảnh hưởng ghi
+### 22.2. Unique index builds can lock or slow writes
 
-Cách tạo unique index online/concurrently phụ thuộc DBMS/version. Bảng lớn cần đánh giá lock levels và feature hỗ trợ.
+Online/concurrent unique index creation varies by DBMS and version. Evaluate lock modes and engine capabilities on large tables.
 
-### 22.3. Check trước vẫn có race
+### 22.3. Pre-checks remain subject to races
 
-Trong lúc bạn đang kiểm tra duplicates, app có thể tạo duplicate mới. Muốn enforce, cần chuẩn bị writer behavior, constraint/index creation và concurrency plan đúng.
+Between duplicate cleanup and adding the constraint, live traffic can insert fresh duplicates. Coordinate writer enforcement, constraint creation, and concurrency controls cleanly.
 
 ---
 
-## 23. Foreign keys và dữ liệu mồ côi
+## 23. Foreign Keys and Orphan Records
 
-Giả sử thêm `orders.customer_id` foreign key đến `customers.id`.
+Suppose adding FK `orders.customer_id` → `customers.id`.
 
-Trước migration:
+Before applying the migration:
 
 ```sql
 SELECT o.id
@@ -1130,61 +1130,61 @@ WHERE o.customer_id IS NOT NULL
   AND c.id IS NULL;
 ```
 
-Đây là bước tìm orphan records.
+This surfaces orphan rows.
 
-### 23.1. Việc thêm FK không tự sửa orphan rows
+### 23.1. Adding an FK never repairs orphan rows automatically
 
-JPA `@ManyToOne` và `@JoinColumn` mô tả relationship. Migration phải quyết định sửa/xóa các orphan records nếu DB đang có.
+JPA `@ManyToOne` and `@JoinColumn` only express relationships. Migrations must decide how existing orphans get reassigned, backfilled, or archived.
 
-### 23.2. Hành vi xóa phải được quyết định rõ
+### 23.2. Decide delete actions explicitly
 
-`ON DELETE CASCADE`, `RESTRICT` hoặc `SET NULL` có semantics database riêng. Không nhầm JPA `CascadeType.REMOVE` với database ON DELETE CASCADE; một cái là provider-managed entity lifecycle, một cái là FK behavior ở database.
+`ON DELETE CASCADE`, `RESTRICT`, and `SET NULL` carry distinct DB-level semantics. Never confuse JPA `CascadeType.REMOVE` with DB `ON DELETE CASCADE`; one manages provider entity lifecycles while the other executes in the database.
 
-### 23.3. Large tables cần đánh giá validation cost
+### 23.3. Evaluate validation cost on large tables
 
-Thêm FK có thể cần scan dữ liệu và giữ locks. Một số DBMS hỗ trợ tạo constraint ở trạng thái chưa validate rồi validate sau; syntax/capability vendor-specific.
+Adding an FK validates all existing rows and takes locks. Some DBMSs let you create an FK `NOT VALID` first and validate later with lighter locking—vendor-specific capabilities worth checking.
 
 ---
 
-## 24. Index migration và DDL online
+## 24. Index Migrations and Online DDL
 
-Một migration thêm index:
+Adding an index:
 
 ```sql
 CREATE INDEX idx_customers_status
 ON customers(status);
 ```
 
-có thể hữu ích nếu query thường lọc status. Nhưng index creation trên bảng lớn có thể làm ảnh hưởng concurrent reads/writes tùy engine, version, index type và strategy.
+can dramatically help queries filtering by `status`. Yet building indexes on massive tables can block concurrent reads/writes depending on engine, version, index type, and options.
 
-### 24.1. PostgreSQL CONCURRENTLY
+### 24.1. PostgreSQL `CONCURRENTLY`
 
-PostgreSQL hỗ trợ:
+PostgreSQL provides:
 
 ```sql
 CREATE INDEX CONCURRENTLY idx_customers_status
 ON customers(status);
 ```
 
-Lệnh này có ràng buộc transaction đặc biệt: không chạy trong một transaction block thông thường. Migration tool phải được cấu hình để thực hiện migration đó theo chế độ transaction phù hợp.
+This has a strict transactional restriction: it cannot run inside an ordinary transaction block. Configure your migration runner to execute this script non-transactionally.
 
-### 24.2. Không áp cùng cú pháp cho MySQL/Oracle/SQL Server
+### 24.2. Never reuse this exact syntax across MySQL/Oracle/SQL Server
 
-Các DBMS có giải pháp online DDL riêng, có thể kèm edition/license/version limits. Không coi `CONCURRENTLY` là SQL portable.
+Other DBMSs offer their own online DDL keywords subject to edition, version, and engine constraints. `CONCURRENTLY` is not portable SQL.
 
-### 24.3. Index là một phần của migration history
+### 24.3. Indexes belong in migration history
 
-Đừng chỉ đặt `@Index` trong entity mới và kỳ vọng production index sẽ luôn được Hibernate tạo nếu `ddl-auto=validate`. Migration phải chứa lệnh index cần thiết.
+Never add `@Index` on an entity expecting `ddl-auto=validate` to create the index in production. Put the `CREATE INDEX` statement in your migration scripts.
 
-### 24.4. Kiểm tra hiệu năng sau migration
+### 24.4. Measure post-migration performance
 
-Ngoài schema đúng, cần EXPLAIN/query plan, index usage, write overhead và ảnh hưởng đến replication/storage. Một index có thể tạo thành công nhưng không có lợi cho workload.
+Verify not only existence, but also `EXPLAIN` plans, index usage stats, write amplification, and replication/storage overhead. Successfully built indexes can still hurt workloads if unneeded.
 
 ---
 
-## 25. Transactional DDL khác nhau giữa DBMS
+## 25. Transactional DDL Differs Across DBMSs
 
-Một migration chứa nhiều câu SQL:
+A multi-statement migration:
 
 ```sql
 ALTER TABLE ...;
@@ -1192,29 +1192,29 @@ UPDATE ...;
 CREATE INDEX ...;
 ```
 
-có thể có transaction behavior khác nhau theo database engine.
+exhibits different transactional guarantees depending on the engine.
 
 ### 25.1. PostgreSQL
 
-Nhiều thao tác DDL ở PostgreSQL có thể được thực thi trong transaction và rollback nếu fail, nhưng có **ngoại lệ** như `CREATE INDEX CONCURRENTLY` không chạy trong transaction block thông thường.
+Most PostgreSQL DDL executes transactionally and rolls back cleanly on error, with key **exceptions** like `CREATE INDEX CONCURRENTLY` that cannot run inside transaction blocks.
 
-### 25.2. MySQL/InnoDB
+### 25.2. MySQL / InnoDB
 
-Nhiều thao tác DDL trong MySQL có implicit commit/atomic DDL behavior riêng; không mặc định rằng toàn bộ migration nhiều statements có thể rollback như một user transaction trên PostgreSQL.
+Many MySQL DDL statements trigger implicit commits or engine-specific atomic DDL; never assume a multi-statement script containing DDL + DML rolls back atomically like a user transaction on PostgreSQL.
 
-### 25.3. Oracle và SQL Server
+### 25.3. Oracle and SQL Server
 
-Cú pháp và transaction/lock semantics khác nhau; một số DDL có implicit commits hoặc special rules. Cần đọc behavior của DBMS/version thật.
+Syntax, implicit commits, and lock escalation rules differ significantly. Always consult target DBMS/version behavior.
 
-### 25.4. Hệ quả cho rollback
+### 25.4. Consequences for rollback
 
-Một migration thất bại giữa chừng có thể để lại **schema thay đổi một phần** trên DBMS/config nhất định. Migration tool history có thể phản ánh failed state; quy trình recovery phải biết database thực tế đang ở đâu, không chỉ “script báo failed nên chưa có gì thay đổi”.
+Mid-script failures can leave a **partially mutated schema** depending on DBMS and runner settings. History tables mark failed state; recovery requires inspecting actual DB structures rather than assuming "failure means nothing changed."
 
 ---
 
-## 26. Vì sao cần migration history table?
+## 26. Why Do We Need a Migration History Table?
 
-Một hệ thống có migrations:
+Given sequential migrations:
 
 ```text
 V1 create customers
@@ -1223,9 +1223,9 @@ V3 enforce status
 V4 add index
 ```
 
-Cần biết database đã áp dụng đến đâu.
+the runner must track what this database has already executed.
 
-Ví dụ conceptual:
+Conceptual table:
 
 ```text
 migration_history
@@ -1236,41 +1236,41 @@ migration_history
   3       | enforce customer status  | true
 ```
 
-Khi triển khai release có V4, migration runner chạy **V4 pending**, không chạy lại V1–V3.
+When deploying a release containing `V4`, the runner executes **only pending `V4`**, never re-running `V1`–`V3`.
 
-### 26.1. Không dùng app version làm thay thế DB history
+### 26.1. Never substitute app version for DB history
 
-Một database có thể được cập nhật trước app, hoặc app fail deploy sau khi migration chạy xong. Database version và app version không luôn đồng bộ 1:1.
+Databases can upgrade ahead of app pods, or app deployments can fail right after migrations finish. App version and DB migration version do not always stay 1:1.
 
-### 26.2. Checksum phát hiện sửa lịch sử
+### 26.2. Checksums catch silent history edits
 
-Nếu có người sửa V2 sau khi đã áp, lịch sử checksum không khớp với artifact. Đây là dấu hiệu cần điều tra, không phải “lỗi nhỏ cứ tắt validation”.
+Editing `V2` after deployment breaks checksum validation against history. Treat checksum mismatches as an investigation signal—never casually disable checksum validation.
 
-### 26.3. Đừng tự xóa history table để “chạy lại”
+### 26.3. Never truncate history tables to "re-run"
 
-Xóa history trên database đã có dữ liệu khiến migration runner không biết trạng thái thật; chạy lại CREATE TABLE có thể lỗi, hoặc tệ hơn nếu scripts có destructive actions. Phải xử lý theo quy trình baseline/repair được kiểm soát.
+Wiping migration history on a populated DB blinds the runner; re-executing `CREATE TABLE` fails or destructive scripts risk data loss. Use controlled baseline/repair workflows instead.
 
 ---
 
-## 27. Vì sao không sửa migration đã chạy?
+## 27. Why Should Applied Migrations Stay Immutable?
 
-Giả sử V2 đã chạy ở staging/production:
+Suppose `V2` already ran in staging/production:
 
 ```sql
 ALTER TABLE customers
 ADD COLUMN status VARCHAR(20);
 ```
 
-Một developer muốn đổi V2 thành:
+A developer wants to change `V2` to:
 
 ```sql
 ALTER TABLE customers
 ADD COLUMN status VARCHAR(30);
 ```
 
-Nếu sửa V2, database cũ vẫn có VARCHAR(20) còn repository giờ mô tả V2 khác. History checksum có thể báo lệch.
+Modifying `V2` leaves deployed DBs stuck at `VARCHAR(20)` while the repo claims `V2` creates `VARCHAR(30)`, triggering checksum failures.
 
-### 27.1. Đúng hơn: thêm V4
+### 27.1. Better approach: add `V4`
 
 ```sql
 -- V4__widen_customer_status.sql
@@ -1278,52 +1278,52 @@ ALTER TABLE customers
 ALTER COLUMN status TYPE VARCHAR(30);
 ```
 
-Ví dụ cú pháp PostgreSQL. Lịch sử rõ:
+Illustrative PostgreSQL syntax. History stays clear:
 
 ```text
 V2: add VARCHAR(20)
 V4: widen to VARCHAR(30)
 ```
 
-### 27.2. “Migration bất biến” có ngoại lệ do policy quản lý
+### 27.2. Controlled exceptions to immutability
 
-Trong local sandbox chưa chia sẻ, có thể reset database và sửa migrations chưa áp ở môi trường chung. Nhưng một khi migration đã được sử dụng bởi các môi trường/teammates, thay đổi lịch sử cần quy trình rõ; mặc định **new migration thay vì edit applied migration**.
+On an unshared local sandbox, resetting the local DB and revising uncommitted migrations is normal. Once a migration hits shared environments or teammates' branches, **add a new migration rather than editing applied ones**.
 
-### 27.3. Flyway repair không phải nút xóa lỗi logic
+### 27.3. Flyway `repair` is not a logic eraser
 
-Một số công cụ hỗ trợ repair history/checksum theo policy. Chỉ dùng sau khi biết database thực tế, reason và tác động; không dùng để hợp thức hóa việc sửa migration làm dữ liệu production khác khỏi expected state.
+Tools offer repair commands to align checksums/history under policy. Only run `repair` after inspecting exact live DB state, understanding why scripts diverged, and confirming data safety—never to paper over diverging production schemas.
 
 ---
 
-## 28. Repeatable migrations dùng cho loại artifact nào?
+## 28. When Do Repeatable Migrations Fit?
 
-Một số objects như views/functions có thể được quản lý bằng repeatable migration theo công cụ.
+Objects such as views or functions can often use repeatable migrations where supported.
 
-Ví dụ tên Flyway:
+Flyway example:
 
 ```text
 R__create_customer_summary_view.sql
 ```
 
-Khi nội dung repeatable migration thay đổi, công cụ có thể chạy lại theo chính sách version/checksum, tùy cấu hình.
+Whenever its contents change, the runner re-executes the script according to checksum/version policy.
 
-### 28.1. Không dùng repeatable để backfill dữ liệu tùy tiện
+### 28.1. Never use repeatable migrations for arbitrary data backfills
 
-Một `UPDATE customers SET status=...` có thể làm thay dữ liệu hiện tại mỗi lần chạy lại. Repeatable migrations phù hợp hơn với những objects định nghĩa có khả năng recreate/idempotent theo thiết kế.
+Putting `UPDATE customers SET status=...` in a repeatable script risks overwriting newer data on every edit. Restrict repeatables to inherently idempotent/recreatable definitions.
 
-### 28.2. View/function definitions cũng cần compatibility
+### 28.2. Views and functions still require rollout compatibility
 
-Nếu app cũ dùng một column của view bị loại bỏ trong repeatable migration, rolling deployment vẫn có thể lỗi. “Repeatable” không loại bỏ nhu cầu expand/contract.
+Removing a column from a view via a repeatable migration breaks older app instances reading that column. "Repeatable" never removes the need for expand/contract discipline.
 
 ---
 
-## 29. Baseline một database legacy
+## 29. Baselining a Legacy Database
 
-Nhiều dự án đã có production DB trước khi áp Flyway/Liquibase.
+Many production DBs predate Flyway or Liquibase adoption.
 
-### 29.1. Vấn đề
+### 29.1. The problem
 
-Database hiện có:
+An active DB already contains:
 
 ```text
 customers
@@ -1332,66 +1332,66 @@ order_lines
 indexes
 constraints
 triggers
-dữ liệu vài năm
+years of live rows
 ```
 
-Nếu migration runner mới thấy schema không rỗng mà lịch sử chưa có, không thể giả định database này tương đương V1. Cần thiết lập **baseline** có kiểm chứng.
+Pointing a new migration runner at a non-empty schema with no history table cannot assume it matches `V1`. You must establish a verified **baseline**.
 
-### 29.2. Quy trình baseline
+### 29.2. Baseline workflow
 
-1. Chụp inventory schema hiện hữu.
-2. Xác định state/phiên bản production thực tế.
-3. So sánh các môi trường production/staging/dev.
-4. Tạo baseline migration hoặc baseline marker theo tool policy.
-5. Kiểm tra fresh install từ lịch sử tương ứng.
-6. Test pending migrations trên bản sao database.
-7. Ghi lại lý do và evidence cho baseline.
-8. Không để baseline bỏ qua ngẫu nhiên các migrations cần chạy.
+1. Capture a full inventory of the live schema.
+2. Identify exact current production structure/state.
+3. Diff across production, staging, and dev.
+4. Create a verified baseline script or baseline marker per tool policy.
+5. Verify fresh installs reproduce matching structures.
+6. Test pending migrations on a realistic DB clone.
+7. Document rationale and verification evidence.
+8. Ensure baselining never accidentally skips migrations that actually need to run.
 
-### 29.3. Tránh bật baseline-on-migrate vô điều kiện
+### 29.3. Avoid unconditional `baseline-on-migrate`
 
-Một property tự baseline schema có thể hữu ích khi onboarding legacy DB, nhưng nếu trỏ nhầm database hoặc schema sai, nó có thể che lỗi định danh môi trường. Cần điều kiện và review chặt.
+Auto-baselining helps onboarding legacy DBs, yet mispointing it at the wrong database or schema masks targeting mistakes. Require explicit conditions and reviews.
 
-### 29.4. Baseline không phải xóa database rồi dựng lại
+### 29.4. Baselining never means wiping and rebuilding
 
-Mục tiêu là đưa database chứa dữ liệu vào lịch sử migrations **mà không mất dữ liệu**. Không chuyển mọi production rows về zero chỉ để có lịch sử đẹp.
+The whole point is bringing populated databases under migration governance **without losing data**. Never truncate live rows just to get a clean history slate.
 
 ---
 
-## 30. Schema drift: thay đổi ngoài migration history
+## 30. Schema Drift: Changes Outside Migration History
 
-Tình huống:
+Scenario:
 
 ```text
 Git migrations: V1-V4
-Staging DB:    V1-V4 + một column DBA thêm thủ công
-Production DB: V1-V4, không có column thêm
+Staging DB:    V1-V4 + column manually added by DBA
+Production DB: V1-V4, without the extra column
 ```
 
-Cả hai có thể báo migration history version 4, nhưng physical schemas khác nhau.
+Both report migration version 4, yet physical schemas diverge.
 
-### 30.1. Drift làm test sai kết luận
+### 30.1. Drift invalidates testing conclusions
 
-Nếu staging có index được tạo thủ công, benchmark query rất nhanh; production không có index nên latency tăng. Migration history không tự nhận diện mọi drift nếu thay đổi ngoài tool.
+If staging gained a manual index, benchmarks fly there while production suffers latency spikes. Migration history alone cannot detect out-of-band DDL edits.
 
-### 30.2. Phòng ngừa
+### 30.2. Prevention
 
-- Hạn chế quyền DDL trực tiếp.
-- Đưa mọi change qua PR migration.
-- So sánh schema snapshots/diffs ở các môi trường.
-- Kiểm tra migration history lẫn physical objects.
-- Thiết lập incident procedure nếu cần hotfix trực tiếp DB.
-- Sau hotfix, cập nhật migration history bằng thay đổi có kiểm soát thay vì bỏ mặc drift.
+- Restrict direct manual DDL permissions.
+- Route all structural edits through reviewed PR migrations.
+- Run periodic schema snapshot comparisons across environments.
+- Inspect both migration history and live catalog objects.
+- Define incident protocols for emergency hotfixes.
+- Reconcile any hotfixes promptly into controlled migrations afterward.
 
-### 30.3. Hibernate validate không bảo đảm hết drift
+### 30.3. Hibernate `validate` cannot catch every drift
 
-Hibernate có thể không phát hiện một index dư hoặc trigger khác. Nếu drift là mối lo lớn, cần schema diff tool/DB metadata inspection ngoài ORM validate.
+Hibernate generally ignores extra unused indexes or differing triggers. Use schema diff tools or DB catalog inspection beyond ORM validation when drift risk is high.
 
 ---
 
-## 31. Hai tuyến test nên cùng tồn tại
+## 31. Two Complementary Test Tracks Should Coexist
 
-Một dự án JPA trưởng thành thường có **ít nhất hai mục đích test** khác nhau:
+Mature JPA repositories typically keep **at least two distinct database test tracks**:
 
 ```text
 A. Mapping-focused tests
@@ -1407,59 +1407,59 @@ B. Migration-focused integration tests
    verify schema and data
 ```
 
-### 31.1. Test A nhanh và cô lập
+### 31.1. Track A is fast and isolated
 
-Dùng một database tạm thời, `create-drop` được cấu hình trong môi trường test. Mục tiêu là phát hiện mapping conflicts, missing IDs, associations, cascade behavior.
+Uses an ephemeral DB configured with `create-drop` in test config to catch mapping conflicts, missing IDs, broken associations, and cascades rapidly.
 
-### 31.2. Test B phản ánh deployment
+### 31.2. Track B mirrors deployment reality
 
-Không cho ORM tự dựng schema. Database phải được dựng bằng **migrations như production** rồi ứng dụng mới chạy. Mục tiêu là phát hiện migration file thiếu, order sai, columns/types mismatch.
+Disables ORM DDL generation. Provisions the database using **the exact production migrations** before booting the app to catch missing scripts, wrong ordering, and column/type drift.
 
-### 31.3. Không dùng kết quả A thay cho B
+### 31.3. Never treat Track A success as a replacement for Track B
 
-Nếu chỉ có A, một annotation mới được Hibernate đưa vào schema sạch có thể pass dù migration file tương ứng chưa tồn tại.
+Under Track A alone, a newly annotated field passes cleanly on an ORM-built schema even when someone forgot to write the migration file.
 
-### 31.4. Không cần mọi unit test chạy migrations
+### 31.4. Pure unit tests don't need migrations at all
 
-Unit tests thuần Java không cần DB. Chọn test slice phù hợp để giữ tốc độ CI mà vẫn có integration suite đủ mạnh cho thay đổi persistence.
-
----
-
-## 32. H2 tiện nhưng không đồng nghĩa production DBMS
-
-H2 là lựa chọn phổ biến cho repository tests vì khởi động nhanh. Tuy nhiên H2 có khác biệt về:
-
-- SQL dialect/DDL syntax.
-- Identity/sequence behavior.
-- JSON/array/enum types.
-- Timestamp precision/timezone.
-- Identifier quoting và case-sensitivity.
-- Indexes và constraints.
-- Transactions/isolation/locking.
-- Query planner và pagination.
-- Generated columns, triggers, functions.
-
-### 32.1. “PostgreSQL mode” không biến H2 thành PostgreSQL
-
-Compatibility mode có thể hỗ trợ một số cú pháp, nhưng không mô phỏng đầy đủ PostgreSQL engine/transaction/DDL capabilities.
-
-### 32.2. Chọn test theo rủi ro
-
-H2 có thể phù hợp khi test model đơn giản và muốn tốc độ. Với migrations PostgreSQL-specific, bắt buộc có tests trên PostgreSQL thật hoặc môi trường tương thích đã xác minh, ví dụ disposable PostgreSQL container.
-
-### 32.3. Testcontainers/ephemeral DB giúp giảm khác biệt
-
-Chạy cùng DB engine/version family trong CI giúp phát hiện migration SQL không portable và schema constraints khác với H2.
-
-### 32.4. Vẫn phải chú ý version cụ thể
-
-Một PostgreSQL 12 container không nhất thiết có mọi DDL feature/performance/lock behavior như PostgreSQL 16 production. Chọn version có chủ đích và kiểm tra upgrade path.
+Keep pure Java domain tests DB-free. Slice test suites cleanly for fast CI while maintaining strong persistence integration coverage.
 
 ---
 
-## 33. Testcontainers với PostgreSQL migration test
+## 32. H2 Is Convenient, Not Production-Equivalent
 
-Ví dụ Spring Boot + JUnit 5 + Testcontainers:
+H2 works well for quick repository checks due to fast startup, yet differs noticeably from production DBs in:
+
+- SQL dialect and DDL syntax.
+- Identity and sequence semantics.
+- JSON, array, and native enum types.
+- Timestamp precision and time zones.
+- Identifier quoting and case sensitivity.
+- Index and constraint features.
+- Transaction isolation and locking.
+- Query planners and pagination behavior.
+- Generated columns, triggers, and functions.
+
+### 32.1. "PostgreSQL compatibility mode" does not turn H2 into PostgreSQL
+
+Compatibility flags accept selected syntax without replicating PostgreSQL's planner, transactions, locks, or advanced DDL features.
+
+### 32.2. Match test fidelity to risk
+
+H2 works well for simple models prioritizing speed. For PostgreSQL-specific migrations, run tests on real PostgreSQL (e.g., an ephemeral PostgreSQL container).
+
+### 32.3. Testcontainers and ephemeral DBs close the gap
+
+Running matching database engine families in CI catches non-portable SQL migrations and constraint behaviors H2 ignores.
+
+### 32.4. Pay attention to exact engine versions
+
+PostgreSQL 12 containers lack certain DDL features, lock optimizations, and planner behaviors present in PostgreSQL 16 production. Align container versions and test upgrades deliberately.
+
+---
+
+## 33. Testcontainers with PostgreSQL Migration Tests
+
+Spring Boot + JUnit 5 + Testcontainers example:
 
 ```java
 package demo.persistence;
@@ -1513,29 +1513,29 @@ class CustomerMigrationIntegrationTest {
 }
 ```
 
-Đây là **sườn test cho môi trường Flyway + Spring Boot**: cần dependency Testcontainers PostgreSQL/JUnit, PostgreSQL JDBC driver, Flyway integration phù hợp phiên bản, CustomerRepository và entity fields tương ứng với schema đã áp dụng. Nếu entity phiên bản mới yêu cầu status, constructor/factory trong test cũng cần gán status; test cuối chỉ minh họa cách container/migration được nối với Boot.
+This is a **Flyway + Spring Boot test skeleton**: supply Testcontainers PostgreSQL/JUnit dependencies, PostgreSQL JDBC driver, matching Flyway integration, `CustomerRepository`, and entity fields matching the migrated schema. If newer entity versions require `status`, pass it in test construction; the test illustrates container + migration + Boot wiring.
 
-### 33.1. Đừng để @DataJpaTest thay container bằng embedded DB
+### 33.1. Do not let `@DataJpaTest` swap the container for H2
 
-Nếu dùng `@DataJpaTest` và test database auto-replacement, cần cấu hình không thay DataSource Testcontainers bằng H2, ví dụ `@AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)` theo version Spring Boot.
+When using `@DataJpaTest`, disable embedded test DB replacement (e.g., `@AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)` per your Spring Boot version) so Testcontainers stays active.
 
-### 33.2. Bản Boot mới có cách @ServiceConnection
+### 33.2. Modern Boot offers `@ServiceConnection`
 
-Một số Spring Boot versions hỗ trợ integration Testcontainers `@ServiceConnection`, nhưng không cần trộn các kiểu wiring trong cùng ví dụ. Chọn một cách phù hợp version.
+Recent Spring Boot versions support Testcontainers `@ServiceConnection`; pick one clean wiring style matching your Boot version rather than mixing patterns.
 
-### 33.3. Flyway phải chạy trước JPA validate
+### 33.3. Flyway must execute before JPA `validate`
 
-Mục tiêu: migration tạo schema; sau đó Hibernate validate mapping. Trong Spring Boot auto-configuration phù hợp, migration initializer được phối hợp trước JPA setup. Nếu tự cấu hình DataSource/EntityManagerFactory/initializers, phải xác nhận dependency/order thực tế.
+Migrations build the schema first, then Hibernate validates mappings. Boot auto-configuration orders these automatically; custom `DataSource`/`EntityManagerFactory` beans must enforce initialization ordering explicitly.
 
-### 33.4. Validate không thay data assertions
+### 33.4. `validate` does not replace data assertions
 
-Bài test trên chưa kiểm tra legacy data backfill. Cần viết test upgrade riêng.
+The test above checks fresh-schema structure, not legacy data backfills. Add dedicated upgrade-path tests for data transitions.
 
 ---
 
-## 34. Fresh-install migration test
+## 34. Fresh-Install Migration Tests
 
-Fresh-install test bắt đầu từ database hoàn toàn rỗng:
+A fresh-install test starts from a completely empty database:
 
 ```text
 Empty database
@@ -1556,25 +1556,25 @@ Validate schema
 JPA repository CRUD
 ```
 
-Đây là test cho khả năng dựng một môi trường mới từ **toàn bộ migration history**.
+This proves a greenfield environment can bootstrap cleanly from **full migration history**.
 
-### 34.1. Dễ nhầm với create-drop test
+### 34.1. Do not confuse this with `create-drop` tests
 
-Fresh-install test dùng **Flyway/Liquibase scripts**, không dùng Hibernate `create-drop`. Kết quả có thể cùng là một schema mới, nhưng nguồn tạo ra khác nhau.
+Fresh-install tests execute **Flyway/Liquibase scripts**, not Hibernate `create-drop`. Both leave a fresh schema, yet come from entirely different sources.
 
-### 34.2. Nếu schema từ migration khác metadata
+### 34.2. If migration schemas diverge from metadata
 
-Hibernate `validate` có thể phát hiện một số mismatch. Ngoài ra nên kiểm tra các constraints/indexes/SQL features mà Hibernate không validate đầy đủ.
+Hibernate `validate` catches missing columns/tables, while additional catalog/SQL tests should cover constraints, indexes, and features Hibernate does not validate.
 
-### 34.3. Test chạy migrations lần hai
+### 34.3. Test re-running the migration runner
 
-Migration runner thường cần xác định không có pending migration sau khi đã áp hết versions. Một integration test có thể gọi migration check/re-run phù hợp tool và xác minh không tự DROP/CREATE lại tables hoặc mất records.
+Verify a second invocation reports zero pending migrations without dropping/recreating tables or altering existing records.
 
 ---
 
-## 35. Upgrade-path test quan trọng hơn khi database đã lớn
+## 35. Upgrade-Path Tests Matter Even More for Populated Databases
 
-Một upgrade test bắt đầu từ **schema V1 đã có dữ liệu**, không phải database rỗng:
+An upgrade test starts from **V1 schema holding realistic legacy data**, never an empty DB:
 
 ```text
 Create DB at V1
@@ -1589,15 +1589,15 @@ Run pending V2/V3 migrations
 Check schema + transformed data
     |
     v
-Boot application model mới
+Boot new application model
     |
     v
 Read/update/create records
 ```
 
-### 35.1. Test case mẫu
+### 35.1. Sample test scenario
 
-Trước migration:
+Before upgrading:
 
 ```sql
 INSERT INTO customers (email, full_name, version)
@@ -1606,7 +1606,7 @@ VALUES
     ('bob@example.com', 'Bob', 0);
 ```
 
-Sau V2/V3:
+After `V2`/`V3`:
 
 ```sql
 SELECT id, email, status
@@ -1614,14 +1614,14 @@ FROM customers
 ORDER BY id;
 ```
 
-Kỳ vọng:
+Expected:
 
 ```text
 alice@example.com -> ACTIVE
 bob@example.com   -> ACTIVE
 ```
 
-Đồng thời:
+And:
 
 ```sql
 SELECT COUNT(*)
@@ -1629,145 +1629,145 @@ FROM customers
 WHERE status IS NULL;
 ```
 
-phải trả 0 trong schema đã contract.
+must return `0` in the contracted schema.
 
-### 35.2. Không chỉ dùng một row mẫu
+### 35.2. Never test with a single trivial row
 
-Thêm test data chứa:
+Include legacy test cases covering:
 
-- Nulls/empty strings legacy.
-- Duplicate candidates.
-- Special Unicode characters.
-- Bản ghi có FK đến records khác.
-- Min/max lengths.
-- Enum values cũ.
-- Large numeric/timestamp values.
-- Soft-deleted và inactive rows nếu liên quan.
+- Legacy `NULL`s and blank strings.
+- Potential duplicate candidates.
+- Special Unicode strings.
+- Records holding FKs across tables.
+- Min/max string lengths.
+- Deprecated enum values.
+- Boundary numeric/timestamp values.
+- Soft-deleted or inactive rows where applicable.
 
-### 35.3. Migration lớn cần performance rehearsal
+### 35.3. Large migrations require performance rehearsals
 
-CI test với vài trăm rows không dự đoán được migration backfill 100 triệu rows mất bao lâu và khóa bao lâu. Cần staging rehearsal với quy mô/đặc tính dữ liệu đại diện, metrics và time budget.
+A CI suite with 100 rows cannot predict how long a 100-million-row backfill takes or how long locks hold. Run staging rehearsals on representative data scale, metrics, and time budgets.
 
 ---
 
-## 36. Test rollback bằng database transaction và backup khác nhau
+## 36. Distinguishing DB Transaction Rollbacks from Release Rollbacks and Backups
 
-Một migration failure có ít nhất hai chiều:
+Migration failures involve at least two distinct layers:
 
-1. **DDL transaction rollback** trong DBMS.
-2. **Application release rollback** (deploy lại app version cũ).
+1. **DDL transaction rollback** inside the DBMS.
+2. **Application release rollback** (redeploying the previous app artifact).
 
-Chúng không đồng nhất.
+They are not interchangeable.
 
 ### 36.1. DDL rollback
 
-Nếu DBMS hỗ trợ transactional DDL cho statement tương ứng, migration fail có thể rollback thay đổi DDL. Nhưng không bảo đảm mọi DBMS/statement có cùng capability.
+On engines supporting transactional DDL for those statements, a failed migration rolls back atomically. Never assume every statement across every DBMS has that property.
 
 ### 36.2. Application rollback
 
-Bạn có thể deploy lại app v1 sau khi DB đã ở schema v2. Nếu v2 được thiết kế backward-compatible, app v1 vẫn chạy. Nếu migration đã DROP column v1 dùng, rollback app không cứu được.
+You can roll back App v2 → App v1 against schema v2 only if schema v2 stayed backward-compatible. If a migration already dropped a column v1 needs, rolling back the app cannot recover.
 
-### 36.3. Data rollback có thể khó hoặc bất khả thi
+### 36.3. Data rollbacks are often hard or impossible
 
-Nếu migration gộp hai fields thành một, làm mất thông tin cũ, không phải lúc nào cũng viết được DOWN migration hoàn hảo. Backup/snapshot hoặc forward-fix có thể là lựa chọn thực tế.
+Merging two fields destructively makes writing an exact lossless `DOWN` migration infeasible. Snapshots/backups or forward-fixes are more realistic paths.
 
-### 36.4. Đừng tự động DROP column khi rollback deploy
+### 36.4. Never auto-drop columns during deploy rollback
 
-Một pipeline “rollback app -> chạy DROP COLUMN ngay” có thể xóa dữ liệu do app mới đã ghi, gây mất dữ liệu. Migrations cần runbook riêng cho rollback/restore.
+A script running "app rollback → immediately `DROP COLUMN`" destroys data written by v2 before rollback. Maintain dedicated rollback and restore runbooks.
 
 ---
 
-## 37. Forward-only migrations và roll-forward
+## 37. Forward-Only Migrations and Roll-Forward
 
-Nhiều nhóm ưu tiên **forward-only migrations**:
+Many teams standardize on **forward-only migrations**:
 
 ```text
 V1 -> V2 -> V3
             |
-            +-- phát hiện bug
+            +-- bug discovered
             |
             v
             V4 fix
 ```
 
-Ưu điểm:
+Benefits:
 
-- Lịch sử tiến triển rõ.
-- Không dựa vào việc đảo ngược một phép chuyển dữ liệu có thể mất mát.
-- Dễ phối hợp với nhiều app versions trong rolling deployment.
+- Linear, auditable history.
+- Avoids writing fragile inverse scripts for lossy data transforms.
+- Integrates cleanly with multi-version rolling deployments.
 
-### 37.1. Không phải “không cần backup”
+### 37.1. "Forward-only" never eliminates backups
 
-Forward-only là chiến lược phần mềm, không thay thế backups, PITR (point-in-time recovery), rehearsals và incident response.
+Forward-only is an engineering workflow, not a substitute for backups, PITR (point-in-time recovery), rehearsals, and incident response.
 
-### 37.2. Khi nào cần restore?
+### 37.2. When restoration is unavoidable
 
-Nếu migration làm hỏng/xóa dữ liệu không thể tái tạo, có thể cần khôi phục từ backup hoặc replay transaction logs, kèm kế hoạch xử lý writes xảy ra sau backup. Đây là operation rủi ro cao, phải được luyện tập và phê duyệt.
+If a bug corrupts or deletes unrecoverable data, restore from backup/PITR and execute a pre-rehearsed plan reconciling subsequent writes—high-risk operations requiring practice and executive sign-off.
 
-### 37.3. Một migration fix cũng phải review
+### 37.3. Forward-fix migrations need review too
 
-Thêm V4 không tự bảo đảm dữ liệu đúng. Test V4 trên bản sao của trạng thái hỏng/thực tế trước khi áp production.
+Adding `V4` isn't automatically right. Test `V4` against a snapshot replicating the broken production state first.
 
 ---
 
-## 38. Quyền database: runtime app khác migration runner
+## 38. Database Privileges: Runtime App vs Migration Runner
 
-Một mô hình an toàn:
+Safe privilege separation:
 
 ```text
 Migration runner:
-  CREATE / ALTER / DROP theo quyền giới hạn
-  Chạy trong deployment stage có phê duyệt
+  CREATE / ALTER / DROP under scoped grants
+  Executes in approved deployment stage
 
 Application runtime:
-  SELECT / INSERT / UPDATE / DELETE phù hợp
-  Không có quyền DROP TABLE/ALTER TABLE tùy ý
+  SELECT / INSERT / UPDATE / DELETE as required
+  Denied arbitrary DROP TABLE / ALTER TABLE rights
 ```
 
-### 38.1. Vì sao tách quyền?
+### 38.1. Why separate privileges?
 
-Nếu app runtime credentials không có quyền DDL, lỗi cấu hình `ddl-auto=create-drop` ở production khó gây xóa bảng hơn. Đây là defense-in-depth, không thay việc kiểm soát config.
+If production accidentally launches with `ddl-auto=create-drop`, restricting runtime credentials blocks destructive table drops—critical defense-in-depth alongside config guardrails.
 
-### 38.2. DDL permissions cũng phải giới hạn
+### 38.2. Scope migration DDL permissions too
 
-Migration account không nhất thiết cần superuser. Chỉ cấp quyền cần cho schema objects và operations cụ thể.
+Migration runners rarely need full superuser privileges. Grant only rights required for target schemas and objects.
 
-### 38.3. Không lưu secrets trong migrations
+### 38.3. Never embed secrets inside migration files
 
-Migration SQL không nên chứa passwords/API tokens thật hoặc embedded secrets. Credentials được cung cấp qua secrets manager/CI environment phù hợp.
-
----
-
-## 39. Khi nào nên chạy migration?
-
-Các cách phổ biến:
-
-1. Flyway/Liquibase chạy khi application startup.
-2. Migration chạy trong deployment job độc lập trước app rollout.
-3. Một migration service/job có quyền riêng.
-4. Pipeline có approval gate trước production DDL.
-
-### 39.1. Chạy tại app startup
-
-Đơn giản cho dịch vụ nhỏ, nhưng khi có nhiều replicas startup đồng thời, phải hiểu cơ chế coordination/locks và quyền DDL. Một migration lâu có thể làm rollout chậm/failed startup.
-
-### 39.2. Job độc lập
-
-Phù hợp khi cần:
-
-- Tách credentials DDL.
-- Approval/maintenance window.
-- Theo dõi migration progress.
-- Kiểm soát chỉ chạy một migration executor.
-- Khóa deployment nếu migration thất bại trước khi app mới chạy.
-
-### 39.3. Phải xác nhận compatibility trước khi chạy DDL
-
-Migrations cần đúng thứ tự với app versions. Có những changes không thể triển khai trong một bước, dù migration job chạy chính xác.
+Migrations should never contain real passwords, API tokens, or secrets. Supply credentials via secret managers or secure CI variables.
 
 ---
 
-## 40. Một pipeline CI/CD có kiểm soát
+## 39. When Should Migrations Run?
+
+Common execution models:
+
+1. Flyway/Liquibase embedded at application startup.
+2. Dedicated migration job running in CI/CD prior to app rollout.
+3. Dedicated privileged migration service/job.
+4. Pipeline with manual approval gates before production DDL.
+
+### 39.1. Running at app startup
+
+Simple for small services, yet multi-replica rollouts require careful coordination locking and shared DDL privileges—and long migrations delay or time out pod readiness probes.
+
+### 39.2. Dedicated pipeline job
+
+Ideal when you need:
+
+- Isolated DDL credentials.
+- Approval gates and maintenance windows.
+- Clear progress telemetry.
+- Strictly one migration executor at a time.
+- Halting new app deployment if migrations fail.
+
+### 39.3. Verify version compatibility before executing DDL
+
+Always order migrations relative to app releases. Complex transitions cannot deploy safely in one step regardless of how cleanly the job runs.
+
+---
+
+## 40. A Controlled CI/CD Pipeline
 
 ```text
 Developer changes entity model
@@ -1804,23 +1804,23 @@ Production deployment:
 Monitoring and post-deploy verification
 ```
 
-### 40.1. Không tách entity và migration thành hai deploy ngẫu nhiên
+### 40.1. Never decouple entities and migrations into random uncoordinated deploys
 
-Nếu app version mới đòi cột mới mà migration chưa chạy, startup hoặc request sẽ lỗi. Trong PR/release, mapping changes và migration artifacts nên được review cùng nhau, dù thứ tự apply khi deploy có thể tách theo expand/contract.
+If new code queries a column missing in DB, startup or requests break immediately. Review mappings and migrations together in PRs even when expand/contract staggers deployment timing.
 
-### 40.2. DB migration failure phải block rollout phù hợp
+### 40.2. Failed DB migrations must halt rollout appropriately
 
-Nếu migration cần thiết cho app mới thất bại, không tiếp tục deploy app mới bằng cách tắt validation mà không điều tra.
+Never suppress startup validation simply to push an incompatible app release past a broken migration.
 
-### 40.3. Health check không chỉ là HTTP 200
+### 40.3. Health checks go beyond HTTP 200
 
-Một service có thể khởi động nhưng query path mới sai do missing index, stale view hoặc data migration chưa hoàn tất. Cần smoke tests và data integrity metrics.
+A service can return healthy while new query paths hit missing indexes, stale views, or half-backfilled rows. Track smoke tests and data integrity metrics.
 
 ---
 
-## 41. Data migration nên có các phép đo nào?
+## 41. What Metrics Should Data Migrations Measure?
 
-Ví dụ backfill Customer.status:
+Example backfill for `Customer.status`:
 
 ```sql
 SELECT
@@ -1831,26 +1831,26 @@ SELECT
 FROM customers;
 ```
 
-Đây là cú pháp PostgreSQL với `FILTER`; DBMS khác có thể cần `SUM(CASE WHEN ... THEN 1 ELSE 0 END)`.
+This uses PostgreSQL `FILTER`; other DBMSs may use `SUM(CASE WHEN ... THEN 1 ELSE 0 END)`.
 
-### 41.1. Đếm trước và sau
+### 41.1. Before-and-after counts
 
-Ghi baseline counts, target counts và invariant expected. Không chỉ dựa vào “migration statement completed”.
+Log baseline counts, target counts, and expected invariants instead of assuming "SQL completed cleanly" implies correctness.
 
-### 41.2. Row count không đủ cho mọi transform
+### 41.2. Row counts alone don't verify transformations
 
-Nếu migration hợp nhất/cắt cột, cần checksum/sample reconciliation/business rules:
+When merging/splitting columns, check checksums, sample reconciliations, and domain invariants:
 
-- Số records không được mất.
-- Total monetary amounts không đổi theo yêu cầu.
-- FK integrity.
-- Email normalization correctness.
-- Các trạng thái không hợp lệ = 0.
-- Histories/timestamps còn nguyên.
+- Zero lost rows.
+- Preserved monetary totals.
+- Referential FK integrity.
+- Valid normalized emails.
+- Zero invalid status codes.
+- Intact audit histories and timestamps.
 
-### 41.3. Backfill progress
+### 41.3. Backfill progress telemetry
 
-Nếu dùng batches, log:
+For batched backfills, track:
 
 ```text
 rows processed
@@ -1862,87 +1862,87 @@ replication lag
 errors/retries
 ```
 
-Đừng log PII không cần thiết.
+Avoid logging unnecessary PII.
 
 ---
 
-## 42. Giao dịch và locking khi migration chạy
+## 42. Transactions and Locking During Migrations
 
-DDL/long UPDATE có thể ảnh hưởng production traffic.
+Heavy DDL and long `UPDATE`s can disrupt live traffic.
 
-### 42.1. Các rủi ro
+### 42.1. Key operational risks
 
-- Table locks hoặc metadata locks.
-- Row locks giữ lâu.
-- Query timeout/deadlocks.
-- WAL/redo/undo growth.
+- Table locks and metadata locks.
+- Long-held row locks.
+- Query timeouts and deadlocks.
+- WAL/redo/undo log spikes.
 - Replication lag.
-- Connection exhaustion.
-- Long transaction blocking VACUUM/purge.
-- Cache invalidation/plan changes.
+- Connection pool exhaustion.
+- Long transactions blocking `VACUUM`/purge.
+- Plan cache invalidations.
 
-### 42.2. Trước khi chạy
+### 42.2. Pre-execution assessment
 
-Đánh giá:
+Review:
 
-1. Table size và traffic.
-2. DBMS/version/engine.
-3. DDL lock modes.
-4. Existing long transactions.
+1. Table size and live write QPS.
+2. DBMS, version, and storage engine.
+3. DDL lock modes acquired.
+4. Long-running existing transactions blocking locks.
 5. Index/constraint creation algorithm.
-6. Estimated migration runtime.
-7. Timeout/lock wait policy.
-8. Batch size.
-9. Maintenance window hoặc online strategy.
-10. Cancel/retry/cleanup plan.
+6. Estimated runtime.
+7. Lock-wait and statement timeouts.
+8. Batch sizing.
+9. Maintenance window vs online DDL strategy.
+10. Cancellation, retry, and cleanup plan.
 
-### 42.3. Timeout phải có ý nghĩa
+### 42.3. Meaningful timeouts
 
-Một `lock_timeout` ở PostgreSQL khác timeout query/transaction/connection pool. Cần biết failure semantics của database và migration runner; không gộp tất cả là “script chạy quá lâu”.
+PostgreSQL `lock_timeout` differs from statement timeouts, transaction timeouts, and connection-pool timeouts. Understand failure semantics across both DB and migration runner rather than lumping everything into "script timed out."
 
-### 42.4. Migration có thể giữ lock kể cả nếu SQL nhìn ngắn
+### 42.4. Short SQL doesn't mean light locking
 
-`ALTER TABLE` một dòng có thể yêu cầu lock mạnh. Đánh giá execution semantics thật, không suy từ số dòng SQL.
+A one-line `ALTER TABLE` can still acquire exclusive locks. Assess real lock semantics rather than counting SQL lines.
 
 ---
 
-## 43. Backfill dữ liệu lớn: tách schema và data deployments
+## 43. Large-Scale Data Backfills: Decoupling Schema from Data Deployments
 
-Ví dụ 50 triệu customers:
+Example with 50 million customers:
 
 ```text
 Phase A:
   ADD COLUMN status NULL
   DEFAULT for future rows
-  commit DDL nhanh nếu engine hỗ trợ path phù hợp
+  commit quick DDL when engine supports fast metadata path
 
 Phase B:
-  Application safely reads/writes with transitional logic
+  Application reads/writes safely with transitional logic
 
 Phase C:
   Background job updates status in batches
   progress + retries + metrics
-  do not hold single massive transaction
+  never hold a single massive transaction
 
 Phase D:
   Verify 0 remaining nulls
-  check writer compatibility
+  confirm writer compatibility
 
 Phase E:
-  Enforce NOT NULL/CHECK with DBMS-specific plan
+  Enforce NOT NULL/CHECK using DBMS-safe strategy
 ```
 
-### 43.1. Tại sao không để migration runner chạy 6 giờ trong một transaction?
+### 43.1. Why avoid running a 6-hour migration inside one runner transaction?
 
-Một migration runner phù hợp với schema changes không nhất thiết là công cụ tốt nhất cho online backfill dài. Tùy hệ thống, data migration có thể là idempotent application job hoặc chuyên dụng batch process, với checkpoints và observability.
+Schema runners designed for short DDL steps aren't ideal for multi-hour online backfills. Dedicated idempotent jobs or batch workers give checkpoints, throttling, and safe observability.
 
-### 43.2. Nhưng phải ghi lại “phase complete”
+### 43.2. Still record "phase complete" cleanly
 
-Nếu backfill nằm ngoài Flyway migration history, cần có cách ghi version/progress và điều kiện tiếp tục contract migration. Không nên chỉ tin một người nói “job đã chạy”.
+When backfills run outside Flyway history, maintain explicit completion records and validation queries gating the contract migration—never rely on verbal assurances that "the job finished."
 
-### 43.3. Concurrency với writes mới
+### 43.3. Concurrency with live writes
 
-Trong lúc backfill, ứng dụng vẫn ghi dữ liệu. Job phải tránh ghi đè những trạng thái đã được user chuyển thành `BLOCKED`:
+While backfilling runs, active requests keep inserting and updating rows. Never overwrite a `BLOCKED` state set by a user:
 
 ```sql
 UPDATE customers
@@ -1950,15 +1950,15 @@ SET status = 'ACTIVE'
 WHERE status IS NULL;
 ```
 
-Điều kiện WHERE làm update chỉ những rows chưa có giá trị, nhưng cần hiểu transaction isolation, worker concurrency và retry behavior.
+The `WHERE status IS NULL` predicate scopes updates to untouched rows, while still requiring attention to isolation, worker batching, and retries.
 
 ---
 
-## 44. Idempotency trong migrations
+## 44. Idempotency in Migrations
 
-Một migration đã được Flyway quản lý thường không cần chạy lại nếu history nói đã applied. Nhưng các **backfill jobs** và recovery operations nên được thiết kế idempotent khi có thể.
+Versioned Flyway scripts normally execute once per history tracking. Still, **backfill jobs** and recovery operations should be idempotent whenever feasible.
 
-### 44.1. Ví dụ idempotent data update
+### 44.1. Idempotent data update example
 
 ```sql
 UPDATE customers
@@ -1966,21 +1966,21 @@ SET status = 'ACTIVE'
 WHERE status IS NULL;
 ```
 
-Chạy lại sau khi đã hoàn thành không thay đổi rows có status khác NULL.
+Re-running once complete leaves populated rows untouched.
 
-### 44.2. Không nhầm IF NOT EXISTS với migration history
+### 44.2. Never substitute `IF NOT EXISTS` for migration history
 
-`CREATE TABLE IF NOT EXISTS` có thể tránh một lỗi khi bảng đã có, nhưng cũng có thể che schema drift: bảng tên đúng nhưng thiếu columns/constraints. Không sử dụng mọi nơi chỉ để migration “không lỗi”.
+`CREATE TABLE IF NOT EXISTS` silences errors on existing tables yet masks schema drift when an existing table lacks columns or constraints. Do not scatter it everywhere just to keep scripts error-free.
 
-### 44.3. Tiêu chí idempotency
+### 44.3. Idempotency criteria
 
-Một operation idempotent nên đạt cùng kết quả khi lặp lại trong giới hạn contract, không gây double-charge, double-copy hoặc duplicate history rows. Với các backfill có side effects, cần idempotency key/checkpoint riêng.
+An idempotent operation yields identical final state across retries within contract bounds without double-applying increments or creating duplicate audit rows. Use checkpoints or idempotency keys when side effects exist.
 
 ---
 
-## 45. Migration failure giữa chừng: xử lý ra sao?
+## 45. Mid-Migration Failures: How to Recover
 
-Giả sử:
+Suppose:
 
 ```text
 V5:
@@ -1989,44 +1989,44 @@ V5:
   create constraint -> failed
 ```
 
-Trên DBMS không hỗ trợ rollback toàn migration như mong muốn, schema có thể ở trạng thái một phần.
+On engines lacking full multi-statement DDL rollback, the database now sits in a partial state.
 
-### 45.1. Không tự chạy lại nguyên file ngay lập tức
+### 45.1. Do not blindly re-run the whole script immediately
 
-Nếu câu `ADD COLUMN A` đã thành công, chạy lại có thể lỗi duplicate column hoặc phát tác động khác. Đầu tiên phải:
+Since `ADD COLUMN A` succeeded, re-running throws duplicate-column errors or duplicates partial effects. First:
 
-1. Kiểm tra migration history.
-2. Kiểm tra actual schema.
-3. Kiểm tra data mutation status.
-4. Xác định transaction boundaries.
-5. Đọc error/vendor code.
-6. Lập recovery script/repair plan.
-7. Review/approval trước khi tiếp tục.
+1. Inspect migration history state.
+2. Inspect physical schema state.
+3. Check partial data mutation status.
+4. Determine exact transaction boundaries.
+5. Read exact DB error/vendor codes.
+6. Author a targeted recovery/repair plan.
+7. Get peer review/approval before resuming.
 
-### 45.2. Backup và restore không chỉ là có file backup
+### 45.2. Backup and restore preparedness goes beyond having files
 
-Cần biết:
+Verify:
 
-- Backup gần nhất có hợp lệ không?
-- Restore mất bao lâu?
-- Có PITR không?
-- Writes sau backup xử lý thế nào?
-- Recovery được luyện tập trên staging chưa?
-- Ai chịu trách nhiệm quyết định restore?
+- Is the latest backup validated?
+- How long does restore take (RTO)?
+- Is PITR available?
+- How will writes after the snapshot be reconciled?
+- Was restore rehearsed on staging?
+- Who holds authority to trigger a restore?
 
-### 45.3. Checksum mismatch là sự kiện cần điều tra
+### 45.3. Checksum mismatches require root-cause investigation
 
-Đừng dùng tool repair/tắt validation chỉ để làm pipeline xanh mà không hiểu vì sao mã migration thay đổi so với history.
+Never blindly run `repair` or disable checksums just to turn CI green without explaining why the script changed relative to history.
 
 ---
 
-## 46. Môi trường database cần được nhận diện rõ
+## 46. Identifying Target Database Environments Clearly
 
-Một câu lệnh migration chạy đúng nhưng vào **sai database** vẫn là incident.
+Executing a spotless migration against the **wrong database** is still an incident.
 
-### 46.1. Fingerprint trước khi chạy
+### 46.1. Pre-flight environment fingerprint
 
-Ghi:
+Log/verify:
 
 ```text
 Environment: staging / production
@@ -2041,28 +2041,28 @@ Backup/snapshot reference
 Approval ticket/change ID
 ```
 
-### 46.2. Không tin mỗi connection URL string
+### 46.2. Do not trust connection URL strings alone
 
-DNS, secret rotation, proxy routing và database aliases có thể khiến environment target khác dự kiến. Trong hệ thống nghiêm ngặt, xác minh thêm DB identity/version/schema bằng read-only queries phù hợp.
+DNS overrides, secret rotations, proxy routing, and aliases can redirect connections unexpectedly. In critical systems, verify DB identity, version, and schema via read-only checks first.
 
-### 46.3. Tách schema khi multi-tenancy
+### 46.3. Multi-tenant per-schema tracking
 
-Nếu mỗi tenant có schema riêng, migration runner cần biết:
+With schema-per-tenant layouts, migration runners must manage:
 
-- Có bao nhiêu tenant schemas?
-- Chạy tuần tự/song song ra sao?
-- Tenant nào migration failed?
-- History tracking per schema hay shared?
-- App rollout có cần đợi tất cả tenants?
-- Tenant mới được bootstrap từ version nào?
+- Total count of tenant schemas.
+- Sequential vs parallel execution plan.
+- Identifying which specific tenant failed.
+- Per-schema vs shared history tracking.
+- Whether app rollout waits on all tenants.
+- Which version newly provisioned tenants bootstrap from.
 
-Không suy một migration history table toàn cụm tự đại diện chính xác cho mọi tenant schemas.
+Never assume one shared history table reflects every individual tenant schema accurately.
 
 ---
 
-## 47. Migration naming và repository conventions
+## 47. Migration Naming and Repository Conventions
 
-Ví dụ Flyway:
+Flyway examples:
 
 ```text
 V1__create_customers.sql
@@ -2072,78 +2072,78 @@ V4__add_index_customers_status.sql
 R__refresh_customer_reporting_view.sql
 ```
 
-### 47.1. Tên nên mô tả intent
+### 47.1. Names should state clear intent
 
-`V2__fix.sql` khó review hơn `V2__add_customer_status.sql`.
+`V2__fix.sql` is far harder to audit than `V2__add_customer_status.sql`.
 
-### 47.2. Mỗi migration nên có phạm vi hợp lý
+### 47.2. Scope each migration sensibly
 
-Một migration 2.000 dòng trộn customer status, payment schema và full data cleanup rất khó rollback/debug. Tách khi cần để đánh giá dependency/locking và owner.
+A 2,000-line script mixing customer statuses, payment tables, and massive data purges is painful to debug and review. Split logically to isolate dependencies, lock profiles, and ownership.
 
-### 47.3. Không chia nhỏ đến mức mất transaction intent
+### 47.3. Do not over-split atomic intent
 
-Một data transform có các bước phải atomic có thể nên nằm cùng một migration/transaction khi DBMS hỗ trợ. Tách file chỉ vì “ít dòng” không phải tiêu chí chính.
+Steps belonging to one atomic data transform should stay together inside one migration/transaction where the DBMS supports transactional DDL. Don't split files purely to reduce line count.
 
-### 47.4. Không thay đổi thứ tự theo filename ngẫu nhiên
+### 47.4. Never manipulate execution order via ad-hoc filenames
 
-Migration tools có rules về versions/order/locations. Cần tuân thủ naming conventions chính thức của tool và version đang dùng, không viết script ad hoc làm cùng một directory chứa những file không được nhận.
+Follow your migration tool's exact naming, versioning, and directory rules so untracked scripts aren't silently ignored or run out of sequence.
 
 ---
 
-## 48. So sánh các chế độ triển khai thực tế
+## 48. Comparing Practical Deployment Configurations
 
-| Môi trường | Nguồn schema | DDL tự động từ ORM | Migration runner | ORM validate |
+| Environment | Schema Source | ORM Auto-DDL | Migration Runner | ORM Validate |
 |---|---|---|---|---|
-| Unit tests thuần Java | Không cần DB | Không | Không | Không |
-| Demo disposable DB | JPA/Hibernate metadata | Có thể `create-drop` | Tùy mục đích | Không bắt buộc |
-| Repository mapping tests | Disposable schema | Có thể `create-drop` | Có thể tắt cho test này | Tùy |
-| Migration integration test | Versioned SQL/changeSets | **Không** | Có | Có |
-| Staging | Migrations | Không | Có | Có |
-| Production | Migrations | **Không create/update/drop** | Có, kiểm soát quyền | `validate` hoặc `none` theo policy |
-| Historical upgrade rehearsal | Old DB snapshot + pending migrations | Không | Có | Có sau upgrade |
+| Pure Java unit tests | None | None | No | No |
+| Ephemeral demo DB | JPA/Hibernate metadata | `create-drop` allowed | Optional | Optional |
+| Repository mapping tests | Ephemeral schema | `create-drop` allowed | Disabled for this track | Optional |
+| Migration integration test | Versioned SQL/changeSets | **No** | Yes | Yes |
+| Staging | Migrations | No | Yes | Yes |
+| Production | Migrations | **Never create/update/drop** | Yes, privilege-controlled | `validate` or `none` per policy |
+| Historical upgrade rehearsal | Old DB snapshot + pending migrations | No | Yes | Yes, post-upgrade |
 
-Đây là một mô hình kiến trúc điển hình, không phải bắt buộc cho mọi sản phẩm. Với project nhỏ, cấu hình có thể đơn giản hơn, nhưng vẫn phải tránh destructive schema generation trên database cần giữ.
+This represents a mature standard architecture. Smaller apps may simplify configuration while still strictly banning destructive schema generation on persistent databases.
 
 ---
 
-## 49. Hibernate validate và khả năng “mismatch”
+## 49. Hibernate `validate` and Detecting "Mismatches"
 
-Giả sử entity mới:
+Suppose new code adds:
 
 ```java
 @Column(name = "status", nullable = false, length = 20)
 private String status;
 ```
 
-nhưng migration chưa chạy.
+before the migration runs.
 
-Với Hibernate `ddl-auto=validate`, startup có thể báo thiếu cột `status`. Đây là điều tốt: ứng dụng mới không chạy với schema chưa sẵn sàng.
+With Hibernate `ddl-auto=validate`, startup fails reporting missing column `status`—preventing incompatible code from serving live traffic.
 
-### 49.1. Hành vi validation có giới hạn
+### 49.1. Validation scope limits
 
-Một số mismatches về column type/name sẽ được phát hiện tùy provider/dialect; nhưng đừng dùng validate thay cho:
+`validate` checks basic column/table/type compatibility depending on provider and dialect, yet cannot replace checks for:
 
-- Kiểm tra index performance.
-- Kiểm tra foreign key violations.
-- Kiểm tra unique/partial constraints.
-- Kiểm tra default values.
-- Kiểm tra data backfill.
-- Kiểm tra trigger/function/view definitions.
-- Kiểm tra row-level security.
+- Index performance.
+- Foreign key constraint enforcement.
+- Unique or partial constraints.
+- Default column expressions.
+- Data backfills.
+- Trigger, function, and view definitions.
+- Row-level security.
 
-### 49.2. Validate trong CI tạo guardrail
+### 49.2. CI `validate` acts as a guardrail
 
-Chạy migrations rồi boot JPA validate trong CI giúp đảm bảo ít nhất model và schema có cơ hội tương thích. Nếu fail, nên sửa migration hoặc mapping, **không đổi validate thành update** để test pass.
+Running migrations followed by JPA `validate` in CI ensures baseline structural alignment. When validation fails, fix the migration or mapping—**never switch `validate` to `update` just to pass tests**.
 
-### 49.3. Migrations là source of truth, annotations là contract của code
+### 49.3. Migrations own schema history; annotations express code contract
 
-Migrations mô tả cách database biến đổi. Entity mappings mô tả cách code mong đợi đọc/ghi. Chúng phải tương thích, nhưng không cần được sinh tự động 100% từ cùng một nguồn.
+Migrations evolve the database; entity mappings specify what code expects to read and write. Both must align without forcing 100% auto-generation from a single source.
 
 ---
 
-## 50. Thêm @Version sau khi hệ thống đã có dữ liệu
+## 50. Adding `@Version` After Data Already Exists
 
-Model cũ chưa có optimistic version:
+Legacy entity lacked optimistic locking:
 
 ```java
 @Entity
@@ -2155,7 +2155,7 @@ public class Product {
 }
 ```
 
-Model mới:
+Updated model:
 
 ```java
 @Version
@@ -2163,13 +2163,13 @@ Model mới:
 private long version;
 ```
 
-### 50.1. Sinh schema mới không thấy vấn đề
+### 50.1. Fresh schema creation shows zero issues
 
-Hibernate có thể tạo cột `version` ngay trong test DB sạch.
+Hibernate creates `version` seamlessly on blank test DBs.
 
-### 50.2. Migration phải backfill
+### 50.2. Existing data needs migration + backfill
 
-Ví dụ PostgreSQL:
+PostgreSQL example:
 
 ```sql
 ALTER TABLE products
@@ -2183,17 +2183,17 @@ ALTER TABLE products
 ALTER COLUMN version SET NOT NULL;
 ```
 
-Sau đó, mọi ORM writers cần tuân thủ version check/increment semantics.
+All ORM writers must then follow optimistic check/increment semantics.
 
-### 50.3. Native/bulk updates
+### 50.3. Native and bulk updates
 
-Nếu external writers sửa Products mà không cập nhật version, optimistic locking có thể không bảo vệ toàn bộ write paths. Migration thêm cột chỉ là bước đầu; application data access strategy cũng phải được điều chỉnh.
+If external jobs update `products` without incrementing `version`, optimistic locking fails to cover all write paths. Adding the column is only step one; audit non-ORM writers too.
 
 ---
 
-## 51. Di trú dữ liệu enum và mapping JPA
+## 51. Migrating Enum Data and JPA Mappings
 
-Một trường hợp:
+Example:
 
 ```java
 @Enumerated(EnumType.STRING)
@@ -2201,13 +2201,13 @@ Một trường hợp:
 private OrderStatus status;
 ```
 
-Nếu enum thay từ `NEW, DONE` thành `PENDING, COMPLETED`, database cũ chứa `NEW/DONE`.
+If values change from `NEW, DONE` to `PENDING, COMPLETED`, production still stores `NEW`/`DONE` strings.
 
-### 51.1. Tạo schema mới không kiểm tra legacy enum values
+### 51.1. Fresh schemas miss legacy enum values
 
-Test create-drop insert chỉ `PENDING/COMPLETED` sẽ pass; production SELECT row chứa `NEW` có thể fail khi provider convert string thành enum.
+`create-drop` tests inserting only `PENDING`/`COMPLETED` pass cleanly, while production crashes hydrating legacy `NEW` rows.
 
-### 51.2. Migration data cần rõ
+### 51.2. Explicit data migration
 
 ```sql
 UPDATE orders
@@ -2219,17 +2219,17 @@ SET status = 'COMPLETED'
 WHERE status = 'DONE';
 ```
 
-Đây là ví dụ cùng một cột string; kiểm tra mọi writer, query và old application compatibility trước khi đổi enums thật.
+Verify all writers, queries, and older running versions before mutating enum strings.
 
-### 51.3. Expand nếu app old/new đồng thời
+### 51.3. Expand if old and new apps coexist
 
-Một số trường hợp cần code tạm chấp nhận cả old/new values rồi mới chuyển data; không thể luôn đổi enum và UPDATE trong một lệnh mà mọi app version cũ vẫn hoạt động.
+Often code must temporarily accept both old and new enum constants before backfilling data, rather than dropping old constants while legacy pods remain live.
 
 ---
 
-## 52. Di trú quan hệ @ManyToOne và foreign key
+## 52. Migrating `@ManyToOne` Relationships and Foreign Keys
 
-Giả sử thêm:
+Suppose adding:
 
 ```java
 @ManyToOne(fetch = FetchType.LAZY, optional = false)
@@ -2239,87 +2239,87 @@ Giả sử thêm:
 private Store preferredStore;
 ```
 
-Một database có Customers cũ không có `preferred_store_id`.
+Existing `customers` lack `preferred_store_id`.
 
-### 52.1. Migration cần quyết định dữ liệu hợp lệ
+### 52.1. Migration must choose valid values
 
-Không thể gán mọi Customer vào Store ID=1 nếu nghiệp vụ không cho phép. Cần default business rule, manual reconciliation hoặc trạng thái tạm nullable.
+You cannot assign every customer to `Store#1` unless business rules approve. Decide default store rules, reconciliation logic, or temporary nullability.
 
-### 52.2. Phương án tuần tự
+### 52.2. Staged rollout
 
-1. Thêm `preferred_store_id` nullable.
-2. Tạo/index các Store records cần thiết.
-3. Backfill theo business mapping.
-4. Kiểm tra orphan/non-null coverage.
-5. Thêm FK.
-6. Enforce NOT NULL khi dữ liệu và old writers đã sẵn sàng.
-7. Cập nhật JPA mapping/repository queries.
+1. Add nullable `preferred_store_id`.
+2. Ensure target `Store` records and indexes exist.
+3. Backfill per business rules.
+4. Audit orphans and null coverage.
+5. Add FK constraint.
+6. Enforce `NOT NULL` once writers and data are ready.
+7. Update JPA mappings and queries.
 
-### 52.3. Cascades không phải migration
+### 52.3. Cascades are not migrations
 
-Thêm `cascade=CascadeType.PERSIST` không tự chuyển dữ liệu cũ hoặc sửa foreign keys. Mapping lifecycle và schema evolution là hai trách nhiệm khác.
+Adding `cascade=CascadeType.PERSIST` neither backfills existing data nor installs foreign keys. Lifecycle cascading and schema evolution remain separate duties.
 
 ---
 
-## 53. Một schema test có thể giữ dữ liệu từ lần chạy trước?
+## 53. Should Test Schemas Retain Data Between Runs?
 
-Nếu test local muốn chạy nhanh, có thể dùng database cố định với migration runner thay vì tạo lại mỗi lần. Nhưng phải kiểm soát:
+Local suites sometimes keep a persistent migrated DB for speed, requiring strict care over:
 
 - Test isolation.
-- Dữ liệu được reset thế nào.
-- Migration history có nhất quán không.
-- Fixtures có cạnh tranh giữa parallel tests không.
-- Schema version có bị lệch giữa developers không.
+- State reset mechanisms.
+- Migration history consistency.
+- Parallel test contention.
+- Schema drift across developer laptops.
 
-### 53.1. Không dùng chung staging DB cho automated destructive tests
+### 53.1. Never run destructive automated tests on shared staging DBs
 
-Một test `create-drop` có thể xóa tables mà người khác đang dùng. Dùng database/schema tạm thời, unique name hoặc container riêng.
+A `create-drop` test wipes tables others rely on. Always isolate via ephemeral DBs, unique schemas, or dedicated containers.
 
-### 53.2. Test parallelism
+### 53.2. Parallel test execution
 
-Nếu nhiều test suites cùng drop/create cùng database, dễ race. Dùng contexts/containers/schemas tách biệt hoặc lock test database có kiểm soát.
+Concurrent suites running drop/create on the same database race unpredictably. Isolate per-suite containers/schemas or coordinate locks.
 
-### 53.3. Test data fixtures không phải migration production
+### 53.3. Test fixtures are not production migrations
 
-Seed data như 10 Customers giả nên ở test fixture; dữ liệu reference bắt buộc của production cần migration/seed policy khác. Không trộn account test vào database production.
+Dummy seed rows belong strictly in test fixtures, never mixed into production migrations or reference seed policies.
 
 ---
 
-## 54. Kiểm thử DDL được sinh từ metadata
+## 54. Testing Metadata-Generated DDL
 
-Một bài thực hành có thể:
+Useful exercise workflow:
 
-1. Khởi động EntityManagerFactory trên test database mới.
-2. Cấu hình schema create/drop.
-3. Inspect bảng/cột bằng database metadata.
-4. Persist entity.
-5. Thử constraints.
-6. Đóng EntityManagerFactory để cleanup.
-7. So sánh quan sát với annotations.
+1. Boot `EntityManagerFactory` on a blank test DB.
+2. Enable schema create/drop.
+3. Introspect generated tables/columns via DB metadata.
+4. Persist entities.
+5. Trigger negative constraint errors.
+6. Close `EntityManagerFactory` to clean up.
+7. Compare observations with annotations.
 
-### 54.1. Những trường hợp đáng thử
+### 54.1. High-value elements to test
 
 - `@Column(nullable=false)`.
 - `@Column(unique=true)`.
-- `@JoinColumn`/FK.
-- `@ElementCollection`/collection table.
+- `@JoinColumn`/FKs.
+- `@ElementCollection`/collection tables.
 - `@Embedded`/`@AttributeOverride`.
 - `@Version`.
-- `@Inheritance` strategy.
+- `@Inheritance` strategies.
 - Naming strategies.
-- Enum/Instant/BigDecimal mapping.
+- `Enum`/`Instant`/`BigDecimal` mappings.
 
-### 54.2. Không chấm schema quality chỉ bằng “Hibernate tạo được”
+### 54.2. Never equate "Hibernate generated it" with production readiness
 
-Một provider tạo thành công table không bảo đảm constraints/indexes/business-specific requirements đủ cho production. Test này xác nhận **mapping generatability**, không chứng nhận migration production.
+Successful auto-generation only tests **mapping generatability**, never production constraint completeness, indexing, or migration safety.
 
 ---
 
-## 55. Kiểm thử migrations bằng assertions
+## 55. Testing Migrations with Real Assertions
 
-Sau khi Flyway/Liquibase chạy, test cần không chỉ gọi repository.
+After Flyway/Liquibase runs, verify more than basic repository calls.
 
-Ví dụ kiểm tra null coverage:
+Checking null backfill completeness:
 
 ```java
 Long nullCount = em.createQuery(
@@ -2334,29 +2334,29 @@ Long nullCount = em.createQuery(
 assertEquals(0L, nullCount);
 ```
 
-Đoạn code này thuộc entity phiên bản mới có `status` mapped.
+This assumes the updated entity mapping `status`.
 
-### 55.1. Có thể dùng SQL trực tiếp để test constraints
+### 55.1. Direct SQL checks for constraint enforcement
 
-Nếu muốn biết NOT NULL thực sự tồn tại ở DB, một JPA query “không tìm thấy null row” chưa đủ: database vẫn có thể cho phép INSERT NULL sau này. Cần:
+Seeing zero `NULL` rows doesn't prove `NOT NULL` blocks future bad inserts. Verify via:
 
-- Query metadata/DDL catalog.
-- Negative insert test trong transaction riêng và rollback.
-- Schema assertion library hoặc SQL theo DBMS.
+- Metadata/DDL catalog inspection.
+- Negative JDBC inserts in isolated rolled-back transactions.
+- Schema assertion libraries or DBMS catalog queries.
 
 ### 55.2. Negative tests
 
-Thử cố INSERT một Customer thiếu status bằng JDBC trong DB test đã migrate và xác nhận DB từ chối theo constraint. Không chạy thử kiểu này trên production data.
+Attempt inserting a `Customer` omitting `status` via raw JDBC on the migrated test DB and assert the DB constraint rejects it. Never run destructive experiments against production.
 
-### 55.3. Test mutation path
+### 55.3. Verify mutation paths end-to-end
 
-Sau migration, còn cần thử INSERT/UPDATE từ application mới, optimistic versioning, relations và rollback. Schema đúng nhưng mapping sai vẫn có thể tạo SQL lỗi.
+Verify new application inserts, updates, optimistic locking, relationships, and rollbacks—because a clean schema with misconfigured mappings still emits broken SQL.
 
 ---
 
-## 56. Một test nâng cấp theo nhiều releases
+## 56. Testing Multi-Release Upgrade Paths
 
-Giả lập:
+Simulation blueprint:
 
 ```text
 Step 1:
@@ -2390,548 +2390,547 @@ Step 7:
   Assert no pending changes/repeated data mutation.
 ```
 
-### 56.1. Thứ tự này cần test tool phù hợp
+### 56.1. Tool support for staged version targets
 
-Flyway có khả năng chỉ apply tới một target version theo cấu hình/API, Liquibase có contexts/tags/labels/other mechanisms. Cách gọi cụ thể phụ thuộc version/tool, nhưng **test upgrade path** là mục tiêu chính.
+Flyway supports migrating up to a configured target version; Liquibase uses contexts, tags, and labels. API details depend on tool versions, yet testing the **upgrade trajectory** is the central objective.
 
-### 56.2. Không phải mọi migration đều backward-compatible
+### 56.2. Not every migration can stay backward-compatible
 
-Một số changes buộc downtime/maintenance window. Khi không thể giữ rolling compatibility, phải nói rõ và đưa kế hoạch shutdown/migrate/start có backup/verification phù hợp.
-
----
-
-## 57. Multi-service cùng dùng một database
-
-Nếu nhiều microservices dùng chung schema, migrations cần ownership rõ.
-
-### 57.1. Mỗi service tự ALTER cùng bảng là rủi ro
-
-Service A xóa cột Service B vẫn dùng; mỗi service có migration history riêng nhưng physical schema chung. Một deployment thành công riêng lẻ có thể phá service khác.
-
-### 57.2. Ownership contract
-
-Có thể:
-
-- Một service/database owner chịu trách nhiệm schema.
-- Dùng migration repository chung.
-- Chia schema per service.
-- Có cross-team compatibility review.
-- Quản lý data contracts khi chia sẻ tables.
-
-### 57.3. Rollout theo producer/consumer order
-
-Nếu Service A ghi dữ liệu mới, Service B đọc, cần đảm bảo B có thể đọc schema/value mới. Migration DDL không tự quản lý mọi API/data contract.
+Some changes legitimately demand planned downtime/maintenance windows. Document non-rolling changes upfront and coordinate shutdown, backup, migration, verification, and restart cleanly.
 
 ---
 
-## 58. Các yếu tố vận hành production
+## 57. Multi-Service Shared Databases
 
-Một migration có thể đúng về SQL nhưng vẫn gây incident vận hành.
+When multiple microservices share one schema, migration ownership must be explicit.
 
-### 58.1. Backup
+### 57.1. Letting each service independently ALTER shared tables is hazardous
 
-Xác minh backup/PITR phù hợp trước destructive operations. “Backup enabled” không có nghĩa restore đã được kiểm chứng.
+Service A drops a column Service B reads; separate migration histories mask collisions on a single physical schema. One green deploy breaks sibling services.
+
+### 57.2. Ownership models
+
+Options include:
+
+- Designating one schema owner service/team.
+- Sharing a unified migration repository.
+- Isolating schemas per service.
+- Enforcing cross-team compatibility reviews.
+- Managing formal data contracts across table consumers.
+
+### 57.3. Producer/consumer rollout ordering
+
+Ensure consumers handle new columns/formats before producers switch writes. Schema DDL never substitutes for explicit API/data contract coordination.
+
+---
+
+## 58. Production Operational Factors
+
+Syntactically valid SQL can still trigger production incidents.
+
+### 58.1. Backups
+
+Confirm validated backups/PITR prior to risky migrations. "Backups enabled" means little unless restore drills actually succeeded.
 
 ### 58.2. Monitoring
 
-Theo dõi DB CPU, IO, replication lag, locks, active transactions, connection pool, query latency, errors.
+Watch DB CPU, I/O, replication lag, lock waits, active transactions, connection pools, query latencies, and error rates.
 
 ### 58.3. Migration duration
 
-Đo trên representative data size. Không suy từ developer laptop có 100 rows sang production có hàng triệu rows.
+Benchmark on production-scale data. Never extrapolate from 100 rows on a laptop to millions of live rows.
 
-### 58.4. Abort/continue decision
+### 58.4. Abort and continue criteria
 
-Định nghĩa trước khi nào stop migration, ai phê duyệt, xử lý incomplete state thế nào. Không để pipeline tự retry destructive SQL vô hạn.
+Pre-define abort thresholds, escalation owners, and incomplete-state cleanup—never let automated pipelines retry failed destructive DDL in loops.
 
 ### 58.5. Deployment markers
 
-Ghi timestamp, migration version, app version và change ticket vào observability system để điều tra sau deploy.
+Record timestamps, migration versions, app versions, and change tickets in observability dashboards for post-deploy correlation.
 
 ---
 
-## 59. Những lỗi phổ biến
+## 59. Common Failures and Remedies
 
-| Triệu chứng | Nguyên nhân | Cách xử lý |
+| Symptom | Root Cause | Resolution |
 |---|---|---|
-| Test pass nhưng production startup lỗi missing column | Chỉ dùng ORM create-drop, quên migration | Thêm migration integration tests |
-| Production mất tables sau restart | Destructive ddl-auto mode trỏ nhầm DB | Ngừng destructive modes, tách quyền và profiles |
-| `hbm2ddl.auto=update` không rename được cột | Không biết intent/data transform | Migration explicit |
-| Hibernate validate fail sau Flyway | Mapping/schema khác hoặc migrations chưa chạy | Kiểm tra order/history/DDL |
-| Migration V2 checksum mismatch | Có người sửa file đã áp dụng | Điều tra, dùng new version |
-| Chạy lại V1 tạo table lỗi | History bị mất hoặc baseline sai | Khôi phục history/baseline có kiểm chứng |
-| App cũ lỗi sau rename column | Không có expand/contract | Tách releases/dual-write |
-| Thêm NOT NULL trên bảng có nulls lỗi | Chưa backfill | Backfill + verify trước |
-| Add UNIQUE constraint fail | Dữ liệu duplicate | Data cleanup + integrity tests |
-| FK creation fail | Orphan rows | Reconcile trước khi enforce |
-| Migration chạy quá lâu | Massive update/index lock | Batch/online DDL plan |
-| “Có migration” nhưng SQL fail ở production | Test trên H2 khác dialect | Test target DBMS |
-| App version mới đọc enum cũ lỗi | Chưa data migrate values | Transitional code + data conversion |
-| Staging nhanh hơn production nhiều | Schema drift/index thủ công | Schema diff/standardize |
-| Migration job báo failed nhưng cột đã có | DBMS DDL không rollback như dự kiến | Kiểm tra actual state trước retry |
-| Rolling deploy lỗi dù migration chạy thành công | App compatibility chưa thiết kế | Compatibility matrix |
-| Tắt validate để app lên được | Che mapping/schema mismatch | Sửa migrations/mapping |
-| Liquibase/Flyway cùng sửa cùng schema | Hai sources of truth | Chọn/điều phối một migration owner |
-| App không có quyền ALTER | Quyền runtime bị hạn chế | Đúng chủ đích; chạy migration bằng account phù hợp |
-| Production chạy config test | Profile/secret/environment isolation sai | Startup guardrails + least privilege |
-| DB schema khác migration history | Manual hotfix/drift | Review/schema diff và migration reconciliation |
-| Migration lớn tạo replication lag | Backfill/DDL nặng | Throttle, batch, monitor |
-| Rollback deploy không chạy được | DB schema đã contract quá sớm | Expand/contract + rollback plan |
-| SQL default không gán cho writer explicit NULL | Default chỉ khi column omitted theo semantics | Fix write paths/backfill/constraint |
-| Tạo table bằng ORM nhưng view/function mất | ORM metadata không quản lý mọi DB object | Migrations chứa DB objects khác |
-| Insert test users vào prod | Seed script lẫn môi trường | Separate test fixtures/reference data |
+| Tests pass yet prod fails with missing column | Relied solely on ORM `create-drop`, skipped migration | Add migration integration tests |
+| Production loses tables on restart | Destructive `ddl-auto` pointed at wrong DB | Ban destructive modes, enforce least privilege & profiles |
+| `hbm2ddl.auto=update` fails to rename column | Cannot infer rename/data intent | Write explicit migrations |
+| Hibernate `validate` fails after Flyway | Schema mismatch or unrun migrations | Check ordering, history, and DDL |
+| Migration `V2` checksum mismatch | Applied file modified post-run | Investigate and add a new version instead |
+| Re-running `V1` table creation fails | Wiped history or missing baseline | Restore history or verified baseline |
+| Old app fails right after column rename | Skipped expand/contract | Stagger releases with dual-write |
+| Adding `NOT NULL` fails on legacy nulls | Unbackfilled rows | Backfill and verify before tightening |
+| Adding `UNIQUE` fails | Existing duplicates | Reconcile duplicates + integrity tests |
+| FK creation fails | Orphan rows | Clean up orphans before enforcing FK |
+| Migration hangs for hours | Huge table update or index lock | Use batched backfills and online DDL |
+| Migration passed tests yet fails in prod | Tested only on H2 dialect | Test against target DBMS |
+| New app crashes reading legacy enums | Unmigrated enum strings | Transitional mapping + data conversion |
+| Staging runs far faster than production | Manual index/schema drift | Diff schemas and align migrations |
+| Migration reports failed yet column exists | Non-transactional DDL on DBMS | Inspect live schema before retrying |
+| Rolling deploy breaks despite clean migration | Missing app version compatibility | Build compatibility matrix |
+| Disabling `validate` just to boot app | Hiding schema drift | Fix migrations and mappings properly |
+| Both Liquibase and Flyway edit one schema | Split sources of truth | Pick one authoritative migration engine |
+| App denied `ALTER` rights | Restricted runtime privileges | Intentional security; run migrations via dedicated job |
+| Production picks up test config | Broken profile/env isolation | Add startup guardrails and least privilege |
+| Live schema differs from migration history | Manual hotfix drift | Schema diff and controlled reconciliation |
+| Heavy migration spikes replication lag | Massive backfill or DDL I/O | Throttle batches and monitor |
+| Deploy rollback fails | Contract phase dropped old column too soon | Expand/contract + clear rollback plan |
+| SQL default skipped when writer sends `NULL` | Defaults apply when columns are omitted | Fix write paths, backfill, enforce constraints |
+| ORM creates tables yet views/functions vanish | ORM ignores custom DB objects | Put views/functions into migrations |
+| Test accounts leak into production | Shared seed scripts across environments | Isolate test fixtures from production seeds |
 
 ---
 
-## 60. Bài thực hành A — Hibernate schema generation cho test
+## 60. Practice Lab A — Hibernate Schema Generation for Tests
 
-1. Tạo một persistence unit với Customer entity.
-2. Dùng database tạm thời.
-3. Cấu hình Hibernate `ddl-auto=create-drop`.
-4. Boot EntityManagerFactory.
-5. Kiểm tra bảng customers xuất hiện.
-6. Persist một Customer.
-7. Flush/commit và đọc lại.
-8. Đóng EntityManagerFactory.
-9. Kiểm tra schema được cleanup theo cơ chế provider/test DB.
-10. Giải thích vì sao không chạy mode này trên production.
+1. Create a persistence unit containing the `Customer` entity.
+2. Connect to a disposable test database.
+3. Set Hibernate `ddl-auto=create-drop`.
+4. Boot `EntityManagerFactory`.
+5. Confirm table `customers` appears.
+6. Persist a `Customer`.
+7. Flush, commit, and reload.
+8. Close `EntityManagerFactory`.
+9. Verify cleanup behavior per provider/test DB.
+10. Explain why this mode must never run in production.
 
-## 61. Bài thực hành B — Standard Jakarta schema-generation properties
+## 61. Practice Lab B — Standard Jakarta Schema-Generation Properties
 
-1. Cấu hình `jakarta.persistence.schema-generation.database.action`.
-2. Thử `create` trên DB trống.
-3. Thử `drop-and-create` trong DB **chỉ chứa dữ liệu test**.
-4. Cấu hình `scripts.action=create` và `create-target`.
-5. Quan sát SQL được sinh.
-6. So sánh DB action với script action.
-7. Phân biệt các mode chuẩn JPA với Hibernate `update/validate`.
-8. Giải thích vì sao generated create SQL không phải upgrade script.
+1. Configure `jakarta.persistence.schema-generation.database.action`.
+2. Try `create` on an empty DB.
+3. Try `drop-and-create` on a DB holding **test-only data**.
+4. Set `scripts.action=create` with `create-target`.
+5. Inspect emitted SQL.
+6. Compare database actions vs script actions.
+7. Contrast standard JPA modes with Hibernate `update`/`validate`.
+8. Explain why generated create SQL is not an upgrade migration.
 
-## 62. Bài thực hành C — Flyway fresh install
+## 62. Practice Lab C — Flyway Fresh Install
 
-1. Thêm Flyway vào project Spring Boot.
-2. Tạo `V1__create_customers.sql`.
-3. Dùng database trống, tắt ORM schema generation.
-4. Chạy Flyway migrate.
-5. Kiểm tra history table.
-6. Boot Hibernate `ddl-auto=validate`.
-7. Persist/đọc Customer.
-8. Chạy migration runner lại và quan sát không có pending version.
-9. Không sửa V1 đã áp dụng.
+1. Add Flyway to a Spring Boot project.
+2. Author `V1__create_customers.sql`.
+3. Use an empty DB with ORM schema generation disabled.
+4. Run Flyway migration.
+5. Inspect the history table.
+6. Boot Hibernate with `ddl-auto=validate`.
+7. Persist and read a `Customer`.
+8. Re-run Flyway and confirm zero pending migrations.
+9. Keep applied `V1` immutable.
 
-## 63. Bài thực hành D — Thêm cột status
+## 63. Practice Lab D — Adding `status` Column Safely
 
-1. Tạo database với V1 và hai Customer rows.
-2. Thêm `V2__add_customer_status.sql`.
-3. Thực thi ALTER ADD COLUMN nullable.
-4. Đặt DEFAULT cho future rows.
-5. Backfill Customers cũ.
-6. Kiểm tra số rows status NULL.
-7. Thử old writer INSERT không liệt kê status.
-8. Viết application transitional logic.
-9. Thử constraint enforcement ở V3.
-10. Giải thích vì sao một DDL mới không đủ.
+1. Provision a DB at V1 holding two `Customer` rows.
+2. Add `V2__add_customer_status.sql`.
+3. Add nullable column via `ALTER`.
+4. Add `DEFAULT` for future inserts.
+5. Backfill legacy rows.
+6. Assert zero `NULL` `status` rows remain.
+7. Test an old writer `INSERT` omitting `status`.
+8. Write transitional application tolerance.
+9. Enforce constraints in `V3`.
+10. Explain why a single fresh DDL statement wasn't enough.
 
-## 64. Bài thực hành E — Test upgrade từ V1
+## 64. Practice Lab E — Testing Upgrades from V1
 
-1. Tạo PostgreSQL container.
-2. Áp migration tới V1.
-3. Insert legacy rows có giá trị đặc biệt.
-4. Áp V2, chạy backfill.
-5. Đọc lại rows; xác nhận status đúng.
-6. Áp V3.
-7. Kiểm tra NOT NULL và CHECK constraint.
-8. Boot JPA mapping mới, validate.
-9. Test insert/update.
-10. So sánh với create-drop test và ghi điểm khác biệt.
+1. Start a PostgreSQL container.
+2. Apply migrations up to V1 only.
+3. Insert legacy rows with edge-case values.
+4. Apply V2 and run backfill.
+5. Query rows confirming `status` populated accurately.
+6. Apply V3.
+7. Verify `NOT NULL` and `CHECK` enforcement.
+8. Boot the updated JPA model with `validate`.
+9. Test inserts and updates.
+10. Compare findings with a `create-drop` test.
 
-## 65. Bài thực hành F — Chứng minh `update` không giải quyết rename
+## 65. Practice Lab F — Demonstrating `update` Fails Renames
 
-1. Tạo entity V1 có `fullName`/column `full_name`.
-2. Tạo database và dữ liệu.
-3. Đổi mapping sang `displayName`/column `display_name`.
-4. Quan sát Hibernate schema update trong sandbox.
-5. Xem dữ liệu cũ có được di chuyển đúng không.
-6. Viết migration explicit kiểu expand/dual-write/backfill/contract.
-7. Kiểm tra old/new application compatibility.
-8. Giải thích vì sao metadata không diễn đạt rename intent.
+1. Create V1 entity with `fullName`/column `full_name`.
+2. Populate rows in DB.
+3. Change mapping to `displayName`/column `display_name`.
+4. Observe Hibernate `update` in a sandbox.
+5. Verify whether old values transferred to `display_name`.
+6. Author explicit expand/dual-write/backfill/contract migrations.
+7. Verify old/new app compatibility.
+8. Explain why annotations cannot convey rename intent.
 
-## 66. Bài thực hành G — Checksum và lịch sử
+## 66. Practice Lab G — Checksums and History Integrity
 
-1. Apply V1/V2 vào DB test.
-2. Ghi migration history.
-3. Cố sửa nội dung V2.
-4. Chạy migration validation.
-5. Quan sát checksum mismatch theo tool/version.
-6. Khôi phục V2 nguyên bản.
-7. Tạo V3 mới để thực hiện change tiếp.
-8. Ghi quy tắc không edit applied versioned migrations.
+1. Apply V1/V2 to a test DB.
+2. Inspect migration history.
+3. Edit applied V2 content.
+4. Run migration validation.
+5. Observe the checksum mismatch error.
+6. Restore original V2 verbatim.
+7. Author V3 for the desired change instead.
+8. Document the immutability rule for applied migrations.
 
-## 67. Bài thực hành H — Constraint migration
+## 67. Practice Lab H — Constraint Migration Ordering
 
-1. Tạo records có status NULL.
-2. Thử thêm NOT NULL trực tiếp.
-3. Ghi failure.
-4. Backfill.
-5. Thêm NOT NULL.
-6. Thử insert NULL bằng JDBC trong DB test.
-7. Thử value không thuộc CHECK constraint.
-8. Kiểm tra rollback của negative tests.
-9. Giải thích khác biệt validation ứng dụng và database constraint.
+1. Populate rows with `status = NULL`.
+2. Attempt applying `NOT NULL` directly.
+3. Record the failure.
+4. Backfill rows cleanly.
+5. Apply `NOT NULL`.
+6. Attempt inserting `NULL` via JDBC in tests.
+7. Attempt inserting values violating `CHECK`.
+8. Verify transaction rollback on negative tests.
+9. Distinguish application validation from DB constraint guarantees.
 
-## 68. Bài thực hành I — Unique email migration
+## 68. Practice Lab I — Adding Email Uniqueness Safely
 
-1. Tạo bảng Customer chưa có unique constraint.
-2. Thêm hai emails trùng nhau.
-3. Chạy query phát hiện duplicate.
-4. Định nghĩa business rule xử lý duplicates.
-5. Thực hiện cleanup bằng script/test data.
-6. Thêm unique constraint.
-7. Kiểm tra INSERT duplicate bị từ chối.
-8. So sánh raw uniqueness và case-insensitive uniqueness.
-9. Ghi ảnh hưởng indexes/collation.
+1. Create `Customer` without unique email constraint.
+2. Insert duplicate emails.
+3. Run duplicate-detection queries.
+4. Define reconciliation rules.
+5. Clean up duplicates via script.
+6. Add the unique constraint.
+7. Confirm duplicate inserts fail.
+8. Contrast raw uniqueness vs case-insensitive uniqueness.
+9. Note index and collation effects.
 
-## 69. Bài thực hành J — Foreign key và orphan rows
+## 69. Practice Lab J — Foreign Keys and Orphan Records
 
-1. Tạo Customers và Orders.
-2. Insert Order tham chiếu Customer ID không tồn tại trong DB test.
-3. Query phát hiện orphan rows.
-4. Thử thêm FK.
-5. Ghi failure.
-6. Chọn cleanup/reconciliation policy.
-7. Thêm FK thành công.
-8. Test DELETE parent behavior.
-9. Phân biệt database FK actions với JPA cascade.
+1. Create `Customers` and `Orders`.
+2. Insert an `Order` pointing to a nonexistent `Customer` ID.
+3. Query orphan rows.
+4. Attempt adding the FK constraint.
+5. Observe the failure.
+6. Define cleanup/reconciliation policy.
+7. Re-apply FK successfully.
+8. Test parent delete semantics.
+9. Contrast DB FK rules with JPA cascade modes.
 
-## 70. Bài thực hành K — PostgreSQL index concurrently
+## 70. Practice Lab K — PostgreSQL `CREATE INDEX CONCURRENTLY`
 
-1. Tạo bảng đủ lớn trong database test.
-2. Thử index creation thông thường.
-3. Đo blocking/latency.
-4. Thử `CREATE INDEX CONCURRENTLY`.
-5. Quan sát yêu cầu non-transactional execution.
-6. Cấu hình migration runner phù hợp cho statement này.
-7. Ghi failure/cleanup plan.
-8. Không áp cú pháp PostgreSQL cho các DBMS khác.
+1. Populate a sizable test table.
+2. Test regular `CREATE INDEX`.
+3. Observe locking/latency.
+4. Switch to `CREATE INDEX CONCURRENTLY`.
+5. Observe non-transactional execution requirements.
+6. Configure migration runner flags accordingly.
+7. Document invalid-index cleanup procedures.
+8. Confirm non-portability across non-PostgreSQL DBMSs.
 
-## 71. Bài thực hành L — Rollback app trong schema expanded
+## 71. Practice Lab L — Rolling Back Apps Against Expanded Schemas
 
-1. Giữ schema v1 và app v1.
-2. Apply migration thêm cột status với default.
-3. Deploy app v2 transitional.
-4. Giả lập lỗi app v2.
-5. Rollback app về v1 nhưng **không drop status**.
-6. Kiểm tra app v1 còn hoạt động.
-7. Sửa app v2 rồi deploy lại.
-8. Enforce constraint sau khi old writers đã ngừng.
-9. Ghi compatibility matrix.
+1. Maintain V1 schema and App v1.
+2. Apply migration adding `status` with default.
+3. Deploy transitional App v2.
+4. Simulate an App v2 bug.
+5. Roll back to App v1 **without dropping `status`**.
+6. Verify App v1 runs cleanly.
+7. Patch App v2 and redeploy.
+8. Enforce strict constraints once old writers stop.
+9. Record the compatibility matrix.
 
-## 72. Bài thực hành M — Schema drift
+## 72. Practice Lab M — Detecting Schema Drift
 
-1. Apply V1–V3.
-2. Tạo index bằng SQL thủ công trong một DB test.
-3. So sánh migration history của hai DB test giống version.
-4. So sánh physical schema metadata.
-5. Ghi drift.
-6. Đưa index thay đổi thành migration được review.
-7. Đánh giá cách reconcile nếu index đã tồn tại ở một environment.
-8. Giải thích vì sao history version giống nhau chưa đủ.
+1. Apply V1–V3 to two test DBs.
+2. Manually run `CREATE INDEX` on DB #1.
+3. Compare migration history across both DBs.
+4. Compare live catalog metadata.
+5. Document the detected drift.
+6. Capture the index via a reviewed migration.
+7. Plan reconciling environments where the index already exists.
+8. Explain why identical history versions don't guarantee identical schemas.
 
-## 73. Bài thực hành N — Multi-tenant schema migration
+## 73. Practice Lab N — Multi-Tenant Schema Migrations
 
-1. Tạo hai schemas tenant_a và tenant_b.
-2. Apply V1 cho mỗi tenant.
-3. Ghi migration history per tenant theo cấu hình tool.
-4. Áp V2 cho tenant_a.
-5. Giả lập failure khi áp V2 cho tenant_b.
-6. Xác định per-tenant status.
-7. Kiểm thử app routing tới tenant tương ứng.
-8. Thiết kế retry/recovery không chạy lại bừa bãi.
-9. Ghi coordination và rollout policy.
+1. Provision `tenant_a` and `tenant_b` schemas.
+2. Apply V1 to both tenants.
+3. Inspect per-tenant migration history tracking.
+4. Apply V2 to `tenant_a`.
+5. Simulate V2 failure on `tenant_b`.
+6. Audit per-tenant versions.
+7. Test routing enforcement per tenant.
+8. Build idempotent retry/recovery avoiding blindly re-running clean tenants.
+9. Define rollout coordination policies.
 
-## 74. Bài thực hành O — Quy trình CI tổng hợp
+## 74. Practice Lab O — Full CI Verification Pipeline
 
-1. Unit tests không DB.
-2. Mapping tests dùng disposable create-drop schema.
-3. Migration fresh-install suite dùng PostgreSQL container.
-4. Migration upgrade suite từ V1 legacy snapshot.
-5. Hibernate validate sau migrations.
+1. DB-free unit tests.
+2. Disposable `create-drop` mapping smoke tests.
+3. Fresh-install migration suite on PostgreSQL container.
+4. Upgrade-path suite starting from V1 snapshot.
+5. Hibernate `validate` post-migration.
 6. Data invariant assertions.
-7. Migration checksum validation.
-8. SQL schema/index checks.
-9. Staging rehearsal với representative data.
-10. Production approval checklist và post-deploy monitoring.
+7. Checksum validation.
+8. SQL catalog/index checks.
+9. Staging rehearsal with realistic data volume.
+10. Production approval gates and post-deploy observability.
 
 ---
 
-## 75. Checklist trước khi merge migration PR
+## 75. Pre-Merge Migration PR Checklist
 
-| Câu hỏi | Cần xác nhận |
+| Question | Required Confirmation |
 |---|---|
-| Thay đổi entity đã có migration tương ứng? | Có |
-| Migration có version/tên rõ? | Có |
-| Applied migration có bị sửa? | Không, hoặc xử lý theo policy có review |
-| Schema hiện tại của từng environment được biết? | Có |
-| Fresh install từ empty DB chạy được? | Có |
-| Upgrade từ schema cũ chạy được? | Có |
-| Dữ liệu legacy đã được xét? | Có |
-| Backfill có invariant rõ? | Có |
-| Backfill có idempotency/batch strategy? | Nếu cần |
-| App old/new compatibility đã xét? | Có |
-| Có cần expand/contract? | Đánh giá |
-| Có destructive DDL? | Phải review đặc biệt |
-| Thay cột có làm mất data? | Đã có plan |
-| Lock level/duration đã được đánh giá? | Có |
-| Index creation có online strategy phù hợp? | Nếu cần |
-| Transactional DDL semantics được biết? | Có |
-| DBMS/version/dialect được xác nhận? | Có |
-| Migration tested trên production-like DB? | Có |
-| Unique/FK/NOT NULL data validation? | Có |
-| Migrations chạy trước JPA validate? | Có |
-| Hibernate `ddl-auto` không destructive ở prod? | Xác nhận |
-| Migration runner credentials giới hạn? | Có |
-| App runtime credentials không DDL tùy tiện? | Có |
-| History/checksum được theo dõi? | Có |
-| Schema drift được xem xét? | Có |
-| Có backup/restore plan? | Có |
-| Rollback/forward-fix plan? | Có |
-| DB metrics/alerts sẵn sàng? | Có |
-| Release rollout order rõ? | Có |
-| Multi-tenant/shared DB ownership rõ? | Nếu liên quan |
-| Post-deploy smoke test/data checks có? | Có |
-| Truy vấn JPA/SQL mới có test? | Có |
+| Do entity changes have matching migrations? | Yes |
+| Are migration versions and filenames descriptive? | Yes |
+| Were previously applied migrations left untouched? | Yes (unless reviewed under strict exception policy) |
+| Are current target schemas across all environments known? | Yes |
+| Does fresh install from empty DB pass? | Yes |
+| Does upgrade from legacy schema snapshot pass? | Yes |
+| Was legacy data profiled? | Yes |
+| Are backfill invariants defined? | Yes |
+| Does backfill handle idempotency/batching? | When needed |
+| Was old/new app compatibility analyzed? | Yes |
+| Is expand/contract required? | Evaluated |
+| Is there destructive DDL? | Special review completed |
+| Will column drops/changes lose needed data? | Mitigated |
+| Were lock levels and durations assessed? | Yes |
+| Do large indexes use online build modes? | When needed |
+| Are DBMS transactional DDL rules understood? | Yes |
+| Verified against target DBMS/version/dialect? | Yes |
+| Tested against production-like DB engine? | Yes |
+| Data checked before adding `UNIQUE`/FK/`NOT NULL`? | Yes |
+| Migrations execute prior to JPA `validate`? | Yes |
+| Hibernate `ddl-auto` non-destructive in prod? | Confirmed |
+| Migration runner privileges scoped? | Yes |
+| Runtime app credentials denied arbitrary DDL? | Yes |
+| History and checksums tracked? | Yes |
+| Schema drift monitored? | Yes |
+| Backup/restore plan verified? | Yes |
+| Rollback or forward-fix plan ready? | Yes |
+| DB metrics and alerts configured? | Yes |
+| Release rollout sequence clear? | Yes |
+| Multi-tenant/shared-DB ownership clear? | Where applicable |
+| Post-deploy smoke and invariant checks ready? | Yes |
+| New JPA/SQL queries tested? | Yes |
 
 ---
 
-## 76. Các ngộ nhận phổ biến
+## 76. Common Misconceptions
 
-### 76.1. “Hibernate đã có update, vậy không cần Flyway”
+### 76.1. "Hibernate already has `update`, so we don't need Flyway"
 
-Không. Hibernate update không lưu lịch sử migration có kiểm soát và không biết đầy đủ ý định data transformation, rename, backfill, rolling compatibility hay rollback.
+False. Hibernate `update` maintains no version history and cannot orchestrate data transformations, column renames, backfills, rolling compatibility, or controlled rollbacks.
 
-### 76.2. “create-drop chỉ ảnh hưởng test vì tên mode có drop lúc kết thúc”
+### 76.2. "`create-drop` only touches tests since it drops at shutdown"
 
-Không. Nó có thể gây mất dữ liệu nếu trỏ vào DB cần giữ. Mode không biết môi trường của bạn là production hay test.
+False. It wipes data whenever pointed at a persistent DB; the setting doesn't know test from production.
 
-### 76.3. “Entity @Column(nullable=false) tự tạo dữ liệu cho rows cũ”
+### 76.3. "`@Column(nullable=false)` populates old rows automatically"
 
-Không. Mapping annotation không phải data backfill policy.
+False. Mapping annotations never backfill legacy records.
 
-### 76.4. “Hibernate validate bảo đảm mọi constraint/index đều đúng”
+### 76.4. "Hibernate `validate` guarantees every constraint and index is right"
 
-Không. Schema validation có phạm vi nhất định, không thay thế physical schema/data integrity checks.
+False. Validation covers limited mapping metadata and never replaces catalog or integrity verification.
 
-### 76.5. “Thêm enum value trong Java không cần migration”
+### 76.5. "Adding a Java enum value never needs a migration"
 
-Chưa chắc. Database có thể có CHECK constraint/native enum type cần cập nhật; data cũ có thể chứa values đã bị rename.
+False. DB `CHECK` constraints or native enum types may fail, and renamed enum constants require data updates.
 
-### 76.6. “Migration tạo table mới và migration ALTER table chỉ khác SQL”
+### 76.6. "Fresh-table migrations and `ALTER` migrations only differ in syntax"
 
-Không. ALTER trên bảng có dữ liệu còn liên quan availability, locks, legacy rows và compatibility.
+False. Altering populated tables involves locks, availability, legacy data, and rolling compatibility.
 
-### 76.7. “Một migration thành công ở H2 chắc chạy trên PostgreSQL”
+### 76.7. "Passing on H2 guarantees passing on PostgreSQL"
 
-Không. DDL syntax, transactional behavior, types và constraints khác nhau.
+False. DDL syntax, transactional DDL, SQL types, and constraints differ.
 
-### 76.8. “Migrations nên chạy ở mọi app replica cùng lúc cho nhanh”
+### 76.8. "Letting every app replica run migrations at once is faster"
 
-Không nên giả định như vậy. Migration runner cần coordination/ownership; nhiều replicas thực thi DDL đồng thời có thể gây contention và race tùy setup.
+False. Concurrent DDL execution risks lock contention and race conditions without strict coordinator locks/ownership.
 
-### 76.9. “Sửa script V1 là đủ, các database cũ sẽ tự áp lại”
+### 76.9. "Editing V1 lets old databases pick up fixes automatically"
 
-Không. Versioned migrations đã áp thường không chạy lại như một script mới; checksum/history có thể báo lỗi.
+False. Applied versioned scripts are skipped or fail checksum checks; write a forward migration.
 
-### 76.10. “Backup tồn tại nghĩa rollback được ngay”
+### 76.10. "Having backups enables instant rollback"
 
-Không. Restore phải được kiểm thử, có RTO/RPO và xử lý writes sau snapshot.
+False. Restores must be tested, carry real RTO/RPO windows, and require reconciling writes committed post-snapshot.
 
-### 76.11. “DROP old column ngay sau deploy app mới là an toàn”
+### 76.11. "Dropping an old column immediately after deploying the new app is safe"
 
-Không nếu còn old replicas, background jobs, reporting queries hoặc external consumers sử dụng cột đó.
+False if old pods, batch jobs, reporting SQL, or downstream consumers still read it.
 
-### 76.12. “Data backfill cần chạy trong một transaction duy nhất”
+### 76.12. "Data backfills must execute in one giant transaction"
 
-Không phải luôn đúng. Bảng lớn có thể cần batches để giảm locks/log/replication impact, kèm checkpoint/invariants.
+False. Huge tables often require throttled batched jobs with checkpoints to protect locks and replication lag.
 
-### 76.13. “Unique constraint sẽ tự sửa duplicate data”
+### 76.13. "Adding a unique constraint automatically deduplicates rows"
 
-Không. Constraint sẽ thường từ chối dữ liệu vi phạm; cleanup cần business policy.
+False. The DB rejects the constraint until duplicates are cleaned up per business policy.
 
-### 76.14. “Migration version đúng nghĩa physical schema không có drift”
+### 76.14. "Matching migration versions guarantee zero schema drift"
 
-Không. Manual DDL, tool misconfig hoặc partial failures có thể tạo drift.
+False. Manual hotfixes, misconfigurations, or partial failures still cause drift.
 
-### 76.15. “SQL generated từ JPA là production migration tốt nhất”
+### 76.15. "JPA-exported SQL makes the best production migration"
 
-Chưa chắc. SQL tạo schema rỗng không chứa toàn bộ lộ trình data transformation, zero-downtime và vendor-specific tuning.
+False. Greenfield DDL omits data transforms, zero-downtime staging, and vendor tuning.
 
-### 76.16. “Nếu cần rollback app thì chạy DOWN migration luôn”
+### 76.16. "App rollback always pairs with running a `DOWN` migration"
 
-Không mặc nhiên. DOWN có thể làm mất dữ liệu do app mới đã ghi hoặc không đảo ngược data transform. Expand/contract + forward-fix/restore policy phải được lập kế hoạch.
+False. `DOWN` scripts can wipe v2 data or fail to invert transforms. Plan expand/contract + forward-fix/restore cleanly.
 
-### 76.17. “DEFAULT tự áp khi writer gửi NULL”
+### 76.17. "`DEFAULT` fills in when writers pass `NULL`"
 
-Không. Trong SQL thông thường, default được áp khi cột omitted hoặc dùng DEFAULT expression; explicit NULL vẫn có thể là NULL, phụ thuộc constraint/DB semantics.
+False. Standard SQL `DEFAULT` applies when a column is omitted or `DEFAULT` is explicitly given; passing `NULL` stays `NULL` unless handled otherwise.
 
-### 76.18. “App startup thành công là migration đúng”
+### 76.18. "Clean app startup proves migration success"
 
-Không. Data invariants, index performance, constraints, permissions và business queries vẫn cần test.
+False. Data invariants, index performance, grants, and business queries still require verification.
 
-### 76.19. “Một database thật dùng Testcontainers thì không cần staging”
+### 76.19. "Testcontainers in CI removes the need for staging rehearsals"
 
-Không. CI container giúp kiểm tra dialect/migrations, nhưng không thay thế rehearsal với dữ liệu lớn, topology và production-like load.
+False. Containers catch dialect bugs, yet cannot replicate production data volume, skew, or cluster topology.
 
-### 76.20. “Một annotation @Index mới sẽ tự tạo index ở production khi ddl-auto=validate”
+### 76.20. "Adding `@Index` creates production indexes when `ddl-auto=validate`"
 
-Không. Validate không thực thi CREATE INDEX; migration phải quản lý thay đổi physical schema.
-
----
-
-## 77. Câu hỏi ôn tập
-
-1. Schema generation và schema migration khác nhau ở mục tiêu nào?
-2. Vì sao tạo schema rỗng không giải quyết data backfill?
-3. JPA mapping metadata bao gồm những loại thông tin gì?
-4. Những database features nào thường cần SQL migration ngoài JPA annotations?
-5. `jakarta.persistence.schema-generation.database.action` có các mode nào?
-6. `update` có phải giá trị chuẩn của database.action không?
-7. `scripts.action` khác `database.action` ở đâu?
-8. Vì sao generated DDL không tự là migration upgrade?
-9. `hibernate.hbm2ddl.auto=create-drop` có phù hợp production không?
-10. `hibernate.hbm2ddl.auto=validate` làm gì?
-11. Vì sao `update` không thể đoán rename column intent?
-12. Spring Boot `spring.jpa.hibernate.ddl-auto` thuộc tầng nào?
-13. Tại sao nên khai báo rõ schema policy ở production?
-14. Flyway versioned migration có lợi ích gì?
-15. Checksum migration phát hiện vấn đề gì?
-16. Vì sao không sửa V2 đã chạy production?
-17. Liquibase changeSet khác một file SQL tùy ý thế nào?
-18. Nên dùng cả Flyway và Liquibase trên cùng schema không?
-19. Migration history có ý nghĩa gì?
-20. Schema drift là gì?
-21. Baseline legacy database cần khảo sát điều gì?
-22. Vì sao baseline không đồng nghĩa drop/create schema?
-23. Add status NOT NULL vào bảng nhiều rows phải xử lý thế nào?
-24. DEFAULT có thay thế backfill không?
-25. Vì sao explicit NULL vẫn có thể vi phạm NOT NULL dù đã có DEFAULT?
-26. Expand/migrate/contract gồm các bước chính nào?
-27. Tại sao app old/new compatibility quan trọng trong rolling deployment?
-28. Một rename column có thể phá app cũ thế nào?
-29. Dual-write khi chuyển cột có rủi ro gì?
-30. Data migration từ enum values cũ sang mới cần làm gì?
-31. Khi đổi VARCHAR(100) thành VARCHAR(20), cần khảo sát dữ liệu gì?
-32. Trước unique constraint cần chạy những queries nào?
-33. Vì sao thêm FK có thể fail trên dữ liệu hiện có?
-34. @ManyToOne có tự sửa orphan rows không?
-35. @Version mới yêu cầu migration gì?
-36. Vì sao bulk/native writers cần tuân thủ version policy?
-37. Index creation có thể ảnh hưởng production writes ra sao?
-38. PostgreSQL CREATE INDEX CONCURRENTLY có restriction transaction nào?
-39. Transactional DDL có portable giống nhau giữa các DBMS không?
-40. Vì sao migration fail giữa chừng có thể để lại partial schema?
-41. Forward-fix và DOWN migration khác nhau như thế nào?
-42. Vì sao rollback app không đồng nghĩa rollback database?
-43. Khi nào cần restore từ backup?
-44. Fresh-install test kiểm chứng điều gì?
-45. Upgrade-path test kiểm chứng điều gì?
-46. Vì sao create-drop test vẫn pass khi migration file thiếu?
-47. H2 compatibility mode có thay thế PostgreSQL test không?
-48. Testcontainers giúp ích như thế nào?
-49. Spring `@DataJpaTest` có thể thay DataSource ngoài ý muốn ở đâu?
-50. Vì sao cần apply migrations trước Hibernate validate?
-51. Vì sao cần test data integrity sau migration?
-52. Bảng lớn cần backfill theo batches lúc nào?
-53. Backfill job idempotent có đặc tính gì?
-54. Migration repeatable nên được dùng cho loại objects nào?
-55. Chạy schema generation và Flyway cùng quản lý một bảng có rủi ro gì?
-56. Runtime app nên có quyền DROP TABLE không?
-57. Migration runner nên có quyền gì?
-58. Một production migration runbook cần environment fingerprint nào?
-59. Vì sao không thể chỉ dựa vào migration history để phát hiện mọi drift?
-60. Multi-tenant schemas cần theo dõi migration version ra sao?
-61. Khi app dùng shared DB, ai nên sở hữu migrations?
-62. Một migration có thể đúng SQL nhưng gây outage vì sao?
-63. Monitoring nào cần theo dõi khi index/backfill chạy?
-64. Vì sao số dòng SQL không phản ánh lock severity?
-65. Migration checksum mismatch cần xử lý theo thứ tự nào?
-66. Những loại dữ liệu cũ nào nên có trong upgrade fixtures?
-67. Một migration chạy lần hai có nên lặp data mutation không?
-68. Cách phân biệt schema validate success và business invariant success?
-69. Sau rollback app, schema nên giữ expanded columns vì sao?
-70. Hãy thiết kế một migration từ V1 Customer đến V3 Customer mà dữ liệu không mất và các old writers được kiểm chứng.
+False. `validate` never emits `CREATE INDEX`; add indexes via migrations.
 
 ---
 
-## 78. Bảng ghi nhớ
+## 77. Review Questions
 
-| Nhu cầu | Công cụ/chiến lược thích hợp | Cần nhớ |
+1. How do schema generation and schema migration differ in purpose?
+2. Why does fresh schema creation fail to address data backfills?
+3. What types of info live inside JPA mapping metadata?
+4. Which DB features typically require SQL migrations beyond JPA annotations?
+5. Which modes exist on `jakarta.persistence.schema-generation.database.action`?
+6. Is `update` a standard value for `database.action`?
+7. How does `scripts.action` differ from `database.action`?
+8. Why isn't generated DDL automatically an upgrade migration?
+9. Is `hibernate.hbm2ddl.auto=create-drop` safe for production?
+10. What does `hibernate.hbm2ddl.auto=validate` check?
+11. Why can't `update` infer column rename intent?
+12. Which configuration layer owns `spring.jpa.hibernate.ddl-auto`?
+13. Why should production declare its schema policy explicitly?
+14. What benefits do Flyway versioned migrations provide?
+15. What do migration checksums catch?
+16. Why should applied production `V2` scripts stay immutable?
+17. How does a Liquibase `changeSet` differ from an untracked SQL file?
+18. Should Flyway and Liquibase manage the same schema simultaneously?
+19. What role does the migration history table play?
+20. What is schema drift?
+21. What must be inventoried before baselining a legacy DB?
+22. Why doesn't baselining mean dropping and rebuilding the schema?
+23. How do you safely add `status NOT NULL` onto a populated table?
+24. Does `DEFAULT` replace backfilling?
+25. Why can explicit `NULL` still violate `NOT NULL` even with a `DEFAULT`?
+26. What are the core stages of expand/migrate/contract?
+27. Why does old/new app compatibility matter during rolling deployments?
+28. How can a column rename break older running instances?
+29. What risks accompany dual-writing during a column transition?
+30. What is needed when migrating stored enum values?
+31. Before shrinking `VARCHAR(100)` to `VARCHAR(20)`, what data profiling is needed?
+32. Which queries should precede adding a unique constraint?
+33. Why can adding an FK fail against existing rows?
+34. Does `@ManyToOne` automatically clean up orphan rows?
+35. What migration does adding `@Version` require?
+36. Why must native/bulk writers honor optimistic version columns?
+37. How can index builds impact production writes?
+38. What transaction restriction applies to PostgreSQL `CREATE INDEX CONCURRENTLY`?
+39. Is transactional DDL uniformly portable across DBMSs?
+40. Why can a mid-migration failure leave a partial schema?
+41. How does forward-fix differ from `DOWN` migrations?
+42. Why does app rollback not equal database rollback?
+43. When is backup restoration required?
+44. What do fresh-install migration tests verify?
+45. What do upgrade-path migration tests verify?
+46. Why do `create-drop` tests still pass when a migration file was forgotten?
+47. Does H2 compatibility mode replace real PostgreSQL testing?
+48. How does Testcontainers improve migration testing?
+49. Where can Spring `@DataJpaTest` unintentionally replace your container `DataSource`?
+50. Why must migrations complete before Hibernate `validate` runs?
+51. Why test data integrity after migrations finish?
+52. When should large tables be backfilled in batches?
+53. What defines an idempotent backfill job?
+54. Which DB objects fit repeatable migrations?
+55. What risks arise if both schema generation and Flyway touch the same table?
+56. Should runtime apps hold `DROP TABLE` privileges?
+57. Which grants belong to the migration runner?
+58. Which details belong in an environment fingerprint before running migrations?
+59. Why can't migration history alone detect every drift incident?
+60. How should multi-tenant schemas track migration versions?
+61. In shared-DB architectures, who should own migrations?
+62. How can syntactically valid SQL cause an outage?
+63. Which metrics should be monitored during index builds and backfills?
+64. Why doesn't SQL line count predict lock severity?
+65. What sequence resolves a migration checksum mismatch?
+66. Which edge cases belong in legacy upgrade test fixtures?
+67. Should re-running a migration runner mutate existing data again?
+68. How do schema validation success and business invariant integrity differ?
+69. After rolling back an app, why keep expanded schema columns?
+70. Design a zero-data-loss migration from V1 `Customer` to V3 `Customer` while supporting legacy writers.
+
+---
+
+## 78. Cheat Sheet
+
+| Need | Suitable Tool / Strategy | Key Reminder |
 |---|---|---|
-| Tạo database sạch cho test mapping | JPA/Hibernate `create/create-drop` | Chỉ DB disposable |
-| Xuất DDL từ metadata để xem | JPA scripts generation | Không tự là upgrade migration |
-| Không động đến schema ở runtime | `none` | Schema phải do nguồn khác quản lý |
-| Kiểm tra mapping/schema khi boot | Hibernate `validate` | Không kiểm tra mọi constraint |
-| Thay đổi schema có dữ liệu | Flyway/Liquibase | Version/history/checksum |
-| Đưa legacy DB vào migration tracking | Baseline | Không bỏ qua khảo sát schema |
-| Thêm cột bắt buộc | Expand → backfill → enforce | Old writers và NULLs |
-| Rename/drop column không downtime | Expand/dual-write/contract | Compatibility matrix |
-| Tạo index trên bảng lớn | Online DDL theo DBMS | Locks/transaction semantics |
-| Dữ liệu lớn cần chuyển đổi | Batch backfill + checkpoints | Throttle/replication lag |
-| Tạo schema từ zero bằng migrations | Fresh-install integration test | Khác ORM create-drop |
-| Nâng schema cũ lên bản mới | Upgrade-path integration test | Legacy data fixtures |
-| Test đúng SQL production | Target DBMS/Testcontainers | H2 không tương đương |
-| Lược đồ bị sửa thủ công | Schema drift detection | History có thể vẫn báo đúng |
-| Migrations đã áp | Immutable versioned scripts | Thêm migration mới |
-| Migration fail giữa chừng | Inspect actual state + recovery plan | DDL rollback khác nhau |
-| Cần quay lại ứng dụng cũ | Backward-compatible schema | Không DROP cột quá sớm |
-| Chọn chiến lược lỗi | Roll-forward/backup/PITR | Kiểm thử restore |
-| Bảo vệ production data | Least-privilege + profile guardrails | Không destructive auto-DDL |
-| Đánh giá correctness | Schema + constraints + data checks | App boot chưa đủ |
-| Đánh giá availability | Lock/time/perf rehearsal | Đừng chỉ xem SQL syntax |
+| Clean DB for mapping tests | JPA/Hibernate `create`/`create-drop` | Ephemeral test DBs only |
+| Export metadata DDL for review | JPA scripts generation | Never an upgrade migration |
+| Leave schema untouched at runtime | `none` | External mechanism owns schema |
+| Check mapping/schema on boot | Hibernate `validate` | Doesn't check every constraint |
+| Evolve populated schemas | Flyway / Liquibase | Versions, history, checksums |
+| Onboard legacy DB into history | Baseline | Survey live schema first |
+| Add mandatory column safely | Expand → backfill → enforce | Handle old writers & `NULL`s |
+| Zero-downtime rename/drop | Expand / dual-write / contract | Build compatibility matrix |
+| Index huge tables | DBMS-specific online DDL | Mind locks & transactions |
+| Transform huge datasets | Batched backfill + checkpoints | Throttle for replication lag |
+| Verify greenfield migration history | Fresh-install integration test | Distinct from ORM `create-drop` |
+| Verify upgrades on populated DBs | Upgrade-path integration test | Populate legacy fixtures |
+| Verify real production SQL | Target DBMS / Testcontainers | H2 is not equivalent |
+| Detect manual schema changes | Schema drift detection | History can hide manual edits |
+| Previously applied scripts | Immutable versioned files | Author new forward versions |
+| Mid-migration failure | Inspect DB state + recovery plan | DDL rollback varies by DBMS |
+| Support app rollback | Backward-compatible schema | Don't drop columns prematurely |
+| Recovery strategy | Roll-forward / backup / PITR | Test restores ahead of time |
+| Safeguard production data | Least privilege + profile guards | Ban destructive auto-DDL |
+| Certify correctness | Schema + constraints + data assertions | Booting cleanly isn't enough |
+| Certify availability | Lock / timing / perf rehearsals | Syntax checks aren't enough |
 
-### Sơ đồ quyết định cuối bài
+### Final decision flowchart
 
 ```text
-        Có database cần giữ dữ liệu không?
-                 /                 \
-               KHÔNG               CÓ
-                |                   |
-                v                   v
-      Disposable test DB       Production/staging/
-                |              shared persistent DB
-                v                   |
-       Có thể dùng ORM              v
-      create / create-drop     Versioned migration
-                |              Flyway / Liquibase
-                |                   |
-                v                   v
-      Mapping/CRUD test      Review + compatibility
-                |            + data migration
-                |                   |
-                v                   v
-        Tạo lại từ zero       Apply pending steps
-                |                   |
-                v                   v
-      Xóa test data OK       Validate schema/data
-                |                   |
-                +---------+---------+
-                          |
-                          v
-              Integration tests cần gì?
-                /                  \
-                v                  v
-       Kiểm tra mapping       Kiểm tra upgrade
-       từ model hiện tại      từ schema cũ có data
-                |                  |
-                v                  v
-       ORM schema test        Real migrations test
-                |                  |
-                +---------+--------+
-                          |
-                          v
-            Production deployment gate
-           backup / locks / approvals /
-             health checks / monitoring
+         Does the database hold data to preserve?
+                  /                 \
+                NO                  YES
+                 |                   |
+                 v                   v
+       Disposable test DB       Production/staging/
+                 |              shared persistent DB
+                 v                   |
+          Can use ORM                v
+        create / create-drop    Versioned migration
+                 |              Flyway / Liquibase
+                 |                   |
+                 v                   v
+        Mapping/CRUD tests     Review + compatibility
+                 |             + data migration
+                 |                   |
+                 v                   v
+         Rebuild from zero      Apply pending steps
+                 |                   |
+                 v                   v
+        Wiping test data OK     Validate schema/data
+                 |                   |
+                 +---------+---------+
+                           |
+                           v
+               What should integration tests verify?
+                 /                  \
+                 v                  v
+         Current model        Upgrading populated
+         mappings cleanly     legacy schemas safely
+                 |                  |
+                 v                  v
+        ORM schema test       Real migrations test
+                 |                  |
+                 +---------+--------+
+                           |
+                           v
+             Production deployment gate
+            backups / locks / approvals /
+              health checks / monitoring
 ```
 
-**Nguyên tắc cuối bài:** **Sinh lược đồ từ JPA metadata** tối ưu cho việc tạo nhanh cấu trúc mới, đặc biệt trong test database có thể xóa và dựng lại. **Di trú lược đồ có kiểm soát** tối ưu cho quá trình thay đổi database đã tồn tại, bảo toàn dữ liệu, lịch sử và khả năng vận hành qua nhiều phiên bản ứng dụng. `Hibernate ddl-auto=create-drop` và `update` không phải migration framework; `validate` là lớp kiểm tra bổ trợ, không phải lệnh sửa schema; Flyway/Liquibase giúp quản lý **các bước chuyển trạng thái có version/checksum**. Một pipeline JPA đáng tin nên có cả **mapping tests trên schema tạm** lẫn **integration tests chạy migrations thật từ schema cũ**, và chỉ đưa migration lên production sau khi đã đánh giá dữ liệu, tính tương thích, locks, backfill, backup và quy trình khắc phục sự cố.
-
+**Closing principle:** **Schema generation from JPA metadata** excels at rapidly spinning up clean structures—especially in disposable test databases. **Controlled schema migration** excels at evolving existing populated databases while preserving data, audit history, and multi-version compatibility. Hibernate `ddl-auto=create-drop` and `update` are not migration frameworks; `validate` is a supporting safeguard, not a schema-repair command; Flyway and Liquibase govern **versioned, checksummed state transitions**. A dependable JPA delivery pipeline pairs **mapping tests on ephemeral schemas** with **real migration upgrade tests from legacy states**, promoting changes to production only after reviewing data impact, version compatibility, lock profiles, backfills, backups, and incident recovery plans.

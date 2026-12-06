@@ -1,49 +1,49 @@
-# Số lần giao, bản ghi không xử lý được và chiến lược xử lý lỗi
+# Delivery Count, Unprocessable Records, and Error Handling Strategies
 
-Share Groups thay đổi cách Kafka phân phối công việc cho consumer. Trong consumer group truyền thống, một partition tại một thời điểm được gán cho một consumer member; offset biểu diễn tiến độ đã commit của partition. Với Share Groups, nhiều consumer có thể cùng nhận các record từ một partition và xác nhận kết quả cho từng record. Broker theo dõi trạng thái giao nhận, record đang được consumer giữ xử lý và số lần record đã được giao.
+Share Groups change how Kafka distributes work to consumers. In a traditional consumer group, a partition is assigned to one consumer member at a time; the offset represents the partition's committed progress. With Share Groups, multiple consumers can concurrently receive records from a single partition and confirm outcomes per record. The broker tracks delivery state, which records are held by consumers for processing, and how many times a record has been delivered.
 
-Vì vậy, xử lý lỗi trong Share Groups cần nhìn ở cấp record: record đã được acquire bao nhiêu lần, consumer nên xác nhận thành công, trả record để giao lại hay từ chối vĩnh viễn, và khi nào record vượt giới hạn giao nhận. Một record độc hại hoặc dữ liệu không hợp lệ không nên khiến consumer lặp vô hạn; đồng thời một lỗi database tạm thời không nên làm record bị loại bỏ vĩnh viễn.
+Consequently, error handling in Share Groups must be approached at the record level: how many times has the record been acquired, should the consumer confirm success, release the record for redelivery, or reject it permanently, and when does a record exceed the delivery limit. A poison record or malformed data must not cause consumers to loop forever; at the same time, a temporary database glitch must not cause a record to be permanently discarded.
 
-## 1. Share Group xử lý công việc khác consumer group truyền thống
+## 1. Share Groups Handle Work Differently from Traditional Consumer Groups
 
-Consumer group truyền thống gán partition cho một member trong group. Consumer xử lý record theo thứ tự partition và commit offset để biểu diễn vị trí tiếp theo cần đọc. Nếu một record lỗi, ứng dụng thường retry tại consumer, pause partition, hoặc chuyển sang retry/DLT topic rồi mới commit offset.
+Traditional consumer groups assign partitions to a member in the group. The consumer processes records in partition order and commits offsets representing the next position to read. If a record fails, the application typically retries at the consumer, pauses the partition, or routes to a retry/DLT topic before committing the offset.
 
-Share Group sử dụng cơ chế record acquisition và acknowledgment. Nhiều consumer trong cùng share group có thể cùng xử lý các record thuộc một partition; broker theo dõi trạng thái từng record. Consumer xác nhận record cụ thể sau khi xử lý, thay vì chỉ commit một offset liên tục cho cả partition theo mô hình truyền thống.
+Share Groups use record acquisition and acknowledgement mechanisms. Multiple consumers in the same share group can concurrently process records belonging to one partition; the broker tracks per-record state. The consumer confirms each specific record after processing, rather than merely committing a contiguous offset for the whole partition as in the traditional model.
 
-| Đặc điểm | Consumer group truyền thống | Share Group |
+| Characteristic | Traditional consumer group | Share Group |
 |---|---|---|
-| Đơn vị phân phối chính | Partition được assign cho member | Record được acquire bởi consumer |
-| Nhiều consumer cùng partition | Không trong cùng group tại một thời điểm | Có thể |
-| Tiến độ | Committed offset theo partition | Trạng thái acknowledgment theo record và delivery state |
-| Xử lý lỗi | Retry/seek/pause/DLT thường do ứng dụng điều phối theo partition | ACCEPT, RELEASE, REJECT và delivery count theo record |
-| Ordering | Consumer đọc theo thứ tự partition; xử lý tuần tự thường dễ kiểm soát hơn | Nhiều consumer có thể xử lý song song; thứ tự hoàn tất không được bảo đảm toàn cục |
-| Use case | Event processing cần ordering theo partition | Work sharing, xử lý độc lập từng record và tăng mức song song |
+| Primary distribution unit | Partition assigned to a member | Record acquired by a consumer |
+| Multiple consumers on one partition | Not within the same group at the same time | Possible |
+| Progress | Committed offset per partition | Per-record acknowledgement and delivery state |
+| Error handling | Retry/seek/pause/DLT usually coordinated per partition by the app | `ACCEPT`, `RELEASE`, `REJECT`, and per-record delivery count |
+| Ordering | Consumer reads in partition order; sequential processing is easier to control | Multiple consumers may process concurrently; global completion order is not guaranteed |
+| Use case | Event processing needing per-partition ordering | Work sharing, independent per-record processing, and higher parallelism |
 
-Share Group không tự động làm mọi ứng dụng consumer group nhanh hơn. Nếu nghiệp vụ yêu cầu thứ tự nghiêm ngặt theo aggregate hoặc cần một record lỗi chặn các record sau, phải đánh giá kỹ semantics trước khi chuyển.
+Share Groups do not automatically make every consumer group application faster. If business logic requires strict per-aggregate ordering or requires a failing record to block subsequent records, evaluate semantics carefully before switching.
 
-## 2. Vòng đời giao nhận của một record
+## 2. Delivery Lifecycle of a Record
 
-Ở mức khái niệm, record trong Share Group trải qua các trạng thái:
+Conceptually, a record in a Share Group passes through these states:
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> Available
-    Available --> Acquired: consumer nhận record
+    Available --> Acquired: consumer receives record
     Acquired --> Acknowledged: ACCEPT
-    Acquired --> Available: RELEASE hoặc lock hết hạn
+    Acquired --> Available: RELEASE or lock expired
     Acquired --> Archived: REJECT
-    Available --> Archived: vượt giới hạn delivery count
+    Available --> Archived: delivery count limit exceeded
     Acknowledged --> [*]
     Archived --> [*]
 ~~~
 
-- **Available:** record có thể được giao cho một consumer trong share group.
-- **Acquired:** một consumer đã nhận record và đang có quyền xử lý trong thời gian lock/lease.
-- **Acknowledged:** consumer xác nhận xử lý thành công; broker ghi nhận record đã hoàn tất trong group.
-- **Released:** consumer trả record về trạng thái có thể được acquire lại.
-- **Archived:** record không còn được giao lại bình thường cho share group đó, ví dụ do consumer từ chối hoặc record đã vượt giới hạn giao nhận.
+- **Available:** the record can be delivered to a consumer in the share group.
+- **Acquired:** a consumer has received the record and holds processing rights for the lock/lease duration.
+- **Acknowledged:** the consumer confirmed successful processing; the broker records the record as complete in the group.
+- **Released:** the consumer returns the record to a state where it can be acquired again.
+- **Archived:** the record is no longer normally redelivered to that share group, e.g., because the consumer rejected it or it exceeded the delivery limit.
 
-Tên trạng thái nội bộ và cách broker biểu diễn có thể khác giữa các phiên bản Kafka. Điều cần nắm là acquisition tạo quyền xử lý tạm thời, acknowledgment quyết định kết quả, còn record không được xác nhận có thể được giao lại khi được release hoặc lock hết hạn.
+Internal state names and broker representations may differ across Kafka versions. The key concept is that acquisition grants temporary processing rights, acknowledgement determines the outcome, and unacknowledged records can be redelivered when released or when locks expire.
 
 ~~~mermaid
 sequenceDiagram
@@ -51,47 +51,47 @@ sequenceDiagram
     participant C1 as Consumer A
     participant C2 as Consumer B
     B->>C1: Acquire record R
-    C1->>C1: Xử lý R
-    C1-->>B: RELEASE (lỗi tạm thời)
-    B->>C2: Acquire lại record R
-    C2->>C2: Xử lý thành công
+    C1->>C1: Process R
+    C1-->>B: RELEASE (temporary error)
+    B->>C2: Re-acquire record R
+    C2->>C2: Process successfully
     C2-->>B: ACCEPT
-    Note over B: R hoàn tất trong share group
+    Note over B: R completed in share group
 ~~~
 
-Ví dụ trên cho thấy record có thể được giao cho consumer khác sau khi được release. Ứng dụng không nên dựa vào việc cùng một instance luôn nhận lại record lỗi.
+The example above shows a record can be delivered to a different consumer after being released. Applications should not rely on the same instance always receiving a failing record back.
 
-## 3. Delivery count là gì?
+## 3. What Is Delivery Count?
 
-Delivery count là số lần broker đã giao/acquire record cho consumer thuộc share group. Nó giúp ứng dụng và broker nhận biết record đã bị thử xử lý nhiều lần hay chưa.
+Delivery count is the number of times the broker has delivered/acquired a record for consumers in a share group. It helps applications and brokers recognize whether a record has already been attempted multiple times.
 
-Một cách đọc đơn giản:
+A simple reading:
 
-| Lần giao | Kết quả xử lý | Hệ quả |
+| Delivery | Processing outcome | Consequence |
 |---:|---|---|
-| 1 | Consumer acquire record | Delivery count bắt đầu tăng |
-| 1 | Consumer RELEASE | Record có thể được giao lại |
-| 2 | Consumer khác acquire record | Delivery count tăng thêm |
-| 2 | Consumer RELEASE | Record có thể tiếp tục được giao |
-| 3 | Consumer xử lý thành công và ACCEPT | Record được xác nhận hoàn tất |
+| 1 | Consumer acquires record | Delivery count starts incrementing |
+| 1 | Consumer calls `RELEASE` | Record can be redelivered |
+| 2 | Another consumer acquires record | Delivery count increments further |
+| 2 | Consumer calls `RELEASE` | Record can continue to be delivered |
+| 3 | Consumer succeeds and calls `ACCEPT` | Record is confirmed complete |
 
-Delivery count gắn với record trong share group, không phải số lần consumer process khởi động lại và cũng không phải consumer lag. Một record có delivery count cao là dấu hiệu nó đã nhiều lần được giao nhưng chưa được xác nhận thành công.
+Delivery count is tied to a record within a share group, not to consumer process restarts or consumer lag. A record with a high delivery count indicates it has been delivered repeatedly without being successfully confirmed.
 
-### Delivery count dùng để làm gì?
+### What Is Delivery Count Used For?
 
-- Phân biệt lỗi thoáng qua với record liên tục thất bại.
-- Áp dụng giới hạn retry theo record.
-- Chọn thời điểm chuyển record sang DLT/quarantine.
-- Tạo metric về poison record và chất lượng dữ liệu.
-- Điều tra record nào đang tiêu tốn nhiều lần giao nhận.
+- Distinguishing transient glitches from repeatedly failing records.
+- Enforcing per-record retry limits.
+- Choosing when to route a record to a DLT/quarantine.
+- Emitting metrics on poison records and data quality.
+- Investigating which records consume excessive delivery attempts.
 
-Không nên chỉ dựa vào delivery count để kết luận lỗi là vĩnh viễn. Một database outage kéo dài có thể làm nhiều record có delivery count cao dù payload hoàn toàn hợp lệ. Cần kết hợp exception class, thời gian lỗi, downstream health và chính sách retry.
+Do not rely solely on delivery count to conclude an error is permanent. A prolonged database outage can give many records high delivery counts even though their payloads are completely valid. Combine exception class, error duration, downstream health, and retry policies.
 
-### Đọc delivery count từ client
+### Reading Delivery Count from the Client
 
-Share Consumer API của Kafka có thể cung cấp delivery count cùng thông tin record tùy phiên bản client. Trong các phiên bản có accessor trên ConsumerRecord, có thể đọc delivery count từ record metadata. Hãy kiểm tra Javadoc của đúng phiên bản kafka-clients đang triển khai; không tự suy ra số lần giao từ số lần gọi poll.
+Kafka's Share Consumer API may expose delivery count alongside record info depending on the client version. In versions offering the accessor on `ConsumerRecord`, delivery count can be read from record metadata. Check the Javadoc for your exact `kafka-clients` version; do not infer delivery attempts from local `poll` call counts.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~java
 for (ConsumerRecord<String, String> record : records) {
@@ -106,172 +106,172 @@ for (ConsumerRecord<String, String> record : records) {
 }
 ~~~
 
-Nếu phiên bản client chưa expose accessor này, không nên tự tạo delivery count bằng biến local vì biến đó mất khi consumer restart và không phản ánh lần giao ở broker. Hãy dùng API/metadata được phiên bản hỗ trợ hoặc metric broker phù hợp.
+If the client version does not expose this accessor, do not manually track delivery count in a local variable because it is lost on consumer restarts and does not reflect broker-side deliveries. Use the version-supported API/metadata or appropriate broker metrics.
 
-## 4. Giới hạn số lần giao nhận
+## 4. Delivery Attempt Limit
 
-Broker có cấu hình giới hạn số lần một record được giao cho share group. Trong các phiên bản hỗ trợ Share Groups, cấu hình broker thường được gọi là share.group.max.delivery.count. Giá trị mặc định và khả năng thay đổi động phụ thuộc phiên bản Kafka; cần kiểm tra cấu hình thực tế của cluster.
+The broker has a configuration limiting how many times a record is delivered to a share group. In versions supporting Share Groups, the broker config is often called `share.group.max.delivery.count`. Default values and dynamic mutability depend on the Kafka version; check the actual cluster configuration.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~properties
 share.group.max.delivery.count=5
 ~~~
 
-Giới hạn này bảo vệ share group khỏi việc một record liên tục được giao lại vô hạn. Khi record chạm/vượt ngưỡng theo semantics của phiên bản broker, broker có thể archive record để nó không tiếp tục được giao bình thường cho group.
+This limit protects the share group from having a single record redelivered indefinitely. When a record hits/exceeds the threshold per broker version semantics, the broker may archive the record so it is no longer normally delivered to the group.
 
-### Giới hạn delivery count không phải Dead Letter Topic
+### Delivery Count Limit Is Not a Dead Letter Topic
 
-Đây là khác biệt rất quan trọng:
+This is a critical distinction:
 
-| Giới hạn delivery count | Dead Letter Topic |
+| Delivery count limit | Dead Letter Topic |
 |---|---|
-| Broker theo dõi số lần giao và ngăn retry vô hạn | Ứng dụng hoặc pipeline recovery ghi bản sao record sang topic riêng |
-| Record có thể bị archive khỏi luồng giao bình thường | DLT lưu payload và metadata để điều tra/replay |
-| Không tự tạo bản sao payload vào topic khác | Có thể lưu raw payload, exception và nguồn gốc record |
-| Là cơ chế bảo vệ ở tầng Share Group | Là chiến lược xử lý dữ liệu lỗi ở tầng ứng dụng |
+| Broker tracks deliveries and prevents infinite retries | Application or recovery pipeline writes a copy of the record to a separate topic |
+| Record may be archived out of normal delivery flow | DLT stores payload and metadata for investigation/replay |
+| Does not automatically copy payloads into another topic | Can store raw payload, exception, and record provenance |
+| A protection mechanism at the Share Group layer | An application-layer strategy for handling failed data |
 
-Không giả định broker tự chuyển record vượt ngưỡng sang DLT. Nếu cần giữ payload lỗi để điều tra hoặc sửa dữ liệu rồi replay, ứng dụng phải triển khai quarantine/DLT trước khi record bị archive.
+Do not assume the broker automatically sends records exceeding the threshold to a DLT. If you need to retain failed payloads for investigation or data repair and replay, the application must implement quarantine/DLT routing before the record is archived.
 
-### Chọn giới hạn bao nhiêu?
+### What Limit Should You Choose?
 
-Không có một con số phù hợp cho mọi workload. Cần xem xét:
+There is no single number suitable for all workloads. Consider:
 
-- Số lần lỗi transient thường cần để downstream phục hồi.
-- Mức độ tốn kém của mỗi lần xử lý.
-- Thời gian lock/acquisition và độ trễ retry.
-- Tốc độ record mới được đưa vào share group.
-- Khả năng quan sát và vận hành DLT.
-- Rủi ro một record độc hại chiếm nhiều tài nguyên.
+- How many transient failures downstream usually needs to recover.
+- How expensive each processing attempt is.
+- Lock/acquisition duration and retry delay.
+- Rate of new records entering the share group.
+- DLT observability and operational capacity.
+- Risk of a poison record consuming excessive resources.
 
-Giới hạn quá thấp có thể archive record trong một outage ngắn. Giới hạn quá cao có thể làm poison record tiêu tốn nhiều CPU, I/O và log. Đặt giới hạn cùng với retry/backoff và DLT policy.
+A limit that is too low may archive records during a brief outage. A limit that is too high lets poison records burn excessive CPU, I/O, and logs. Set the limit alongside retry/backoff and DLT policies.
 
-## 5. Ba kiểu acknowledgment quan trọng
+## 5. Three Key Acknowledgement Types
 
-Share Consumer sử dụng acknowledgment để báo kết quả xử lý record. Ba kiểu thường gặp:
+Share Consumer uses acknowledgements to report record processing outcomes. Three common types:
 
-| Acknowledge type | Ý nghĩa | Khi dùng |
+| Acknowledge type | Meaning | When to use |
 |---|---|---|
-| ACCEPT | Record đã được xử lý thành công | Side effect cần thiết đã hoàn tất và ứng dụng sẵn sàng xác nhận |
-| RELEASE | Không hoàn tất record; trả record để có thể được giao lại | Lỗi transient hoặc cần thử lại ở consumer khác |
-| REJECT | Từ chối record, không muốn nó tiếp tục được giao theo luồng bình thường | Payload độc hại hoặc lỗi vĩnh viễn đã được xử lý/quarantine |
+| `ACCEPT` | Record was processed successfully | Required side effects are complete and the application is ready to confirm |
+| `RELEASE` | Record not completed; return it for possible redelivery | Transient error or need to retry on another consumer |
+| `REJECT` | Reject record; do not continue normal delivery | Poison payload or permanent error already handled/quarantined |
 
 ### ACCEPT
 
-Chỉ ACCEPT sau khi xử lý nghiệp vụ thành công. Nếu listener cập nhật database, phải bảo đảm transaction database đã commit trước khi gửi acknowledgment. Nếu ACCEPT trước khi side effect hoàn tất, crash có thể khiến record không được giao lại dù nghiệp vụ chưa được ghi.
+Only `ACCEPT` after business processing succeeds. If a listener updates a database, ensure the database transaction commits before sending the acknowledgement. If `ACCEPT` is sent before side effects complete, a crash can prevent redelivery even though business work was not saved.
 
 ### RELEASE
 
-RELEASE trả record về trạng thái có thể được consumer khác acquire. Đây là lựa chọn thường dùng cho lỗi tạm thời như database timeout, HTTP 503 hoặc dependency đang quá tải.
+`RELEASE` returns the record to a state where another consumer can acquire it. This is the common choice for temporary errors such as database timeouts, HTTP 503, or overloaded dependencies.
 
-RELEASE không có nghĩa broker sẽ chờ một khoảng backoff do ứng dụng yêu cầu trong mọi phiên bản. Nếu record trở nên available ngay, nó có thể được giao lại rất nhanh. Không tạo vòng lặp nóng bằng cách RELEASE liên tục mà không có delay/backoff.
+`RELEASE` does not mean the broker will wait for an application-requested backoff delay in all versions. If the record becomes available immediately, it may be redelivered very quickly. Do not create a hot loop by releasing repeatedly without delay/backoff.
 
 ### REJECT
 
-REJECT biểu thị ứng dụng không muốn record được giao lại bình thường. Chỉ dùng sau khi đã quyết định record là không thể xử lý theo luồng hiện tại và payload đã được lưu vào nơi phục hồi nếu cần.
+`REJECT` indicates the application does not want the record redelivered normally. Use it only after deciding the record cannot be processed in the current flow and storing the payload in a recovery location if needed.
 
-Không REJECT chỉ vì một lần gọi database bị timeout. REJECT sai có thể khiến record bị archive và không còn được giao lại trong share group.
+Do not `REJECT` solely because a single database call timed out. Misusing `REJECT` can cause the record to be archived and never redelivered within the share group.
 
-## 6. Phân loại lỗi trước khi chọn hành động
+## 6. Classify Errors Before Choosing an Action
 
-Chính sách xử lý nên dựa trên nguyên nhân:
+Handling policies should be driven by root cause:
 
-| Nhóm lỗi | Ví dụ | Hành động thường phù hợp |
+| Error category | Example | Typically appropriate action |
 |---|---|---|
-| Lỗi transient | DB timeout, HTTP 503, network reset | RELEASE với backoff có giới hạn |
-| Rate limit | HTTP 429, quota tạm thời | Backoff theo Retry-After nếu có, sau đó RELEASE |
-| Payload sai định dạng | JSON hỏng, bytes không parse được | Ghi DLT/quarantine rồi REJECT |
-| Schema không tương thích | Enum mới, field đổi kiểu, schema ID không tồn tại | Quarantine hoặc DLT; sửa contract rồi replay có kiểm soát |
-| Vi phạm nghiệp vụ vĩnh viễn | Amount âm, account không tồn tại theo quy tắc | Reject/quarantine hoặc business exception flow |
-| Lỗi lập trình | Null pointer, mapping sai, bug code | Alert, có thể RELEASE hạn chế trong thời gian rollout; không retry vô hạn |
-| Lỗi credential/quyền | SASL auth failure, topic authorization | Dừng/giảm retry, sửa cấu hình và cảnh báo vận hành |
+| Transient error | DB timeout, HTTP 503, network reset | `RELEASE` with bounded backoff |
+| Rate limit | HTTP 429, temporary quota | Backoff per `Retry-After` if present, then `RELEASE` |
+| Malformed payload | Broken JSON, unparseable bytes | Write to DLT/quarantine, then `REJECT` |
+| Incompatible schema | New enum, changed field type, missing schema ID | Quarantine or DLT; fix contract, then controlled replay |
+| Permanent business violation | Negative amount, account nonexistent per rules | Reject/quarantine or business exception flow |
+| Programming bug | Null pointer, bad mapping, code bug | Alert, optionally bounded `RELEASE` during rollout; never retry infinitely |
+| Credential/permission error | SASL auth failure, topic authorization | Stop/throttle retries, fix configuration, and alert ops |
 
-Lỗi transient thường có khả năng tự phục hồi. Lỗi permanent thường không thay đổi nếu cùng payload được xử lý lại. Tuy nhiên, một số lỗi có thể chuyển từ permanent sang recoverable sau khi cập nhật consumer/schema; DLT giúp giữ lại dữ liệu để replay sau khi sửa.
+Transient errors generally have a chance of self-recovery. Permanent errors will not change if the same payload is reprocessed. However, some errors can shift from permanent to recoverable after consumer/schema updates; a DLT preserves data for replay after fixing.
 
-## 7. Chiến lược retry có backoff
+## 7. Retry Strategy with Backoff
 
-Retry ngay lập tức có thể làm tình trạng downstream xấu hơn. Nếu database đang quá tải, hàng nghìn record RELEASE và acquire lại liên tục sẽ tạo thêm request, log và lock churn.
+Immediate retries can worsen downstream degradation. If the database is overloaded, thousands of records continuously releasing and re-acquiring generate extra requests, logs, and lock churn.
 
-Một chiến lược retry nên có:
+A retry strategy should include:
 
-- Giới hạn số lần thử.
-- Exponential backoff để tăng khoảng nghỉ giữa các lần thử.
-- Jitter để nhiều consumer không retry đồng loạt.
-- Timeout tổng cho một record hoặc một nhóm công việc.
-- Circuit breaker/health signal khi downstream lỗi diện rộng.
-- Quyết định rõ khi nào RELEASE, khi nào DLT/REJECT.
+- A cap on retry attempts.
+- Exponential backoff to lengthen pauses between attempts.
+- Jitter so multiple consumers do not retry in lockstep.
+- An overall timeout for a record or batch of work.
+- A circuit breaker/health signal on widespread downstream failures.
+- Clear criteria for when to `RELEASE` vs. DLT/`REJECT`.
 
-Ví dụ lịch backoff:
+Illustrative backoff schedule:
 
-| Lần thử | Khoảng chờ minh họa |
+| Attempt | Illustrative wait |
 |---:|---:|
 | 1 | 500 ms |
 | 2 | 1 s |
 | 3 | 2 s |
 | 4 | 4 s |
-| 5 | Chuyển sang retry topic/DLT theo policy |
+| 5 | Route to retry topic/DLT per policy |
 
-Đây là lịch do ứng dụng quản lý, không phải cam kết broker tự delay từng record. Nếu Share Consumer không hỗ trợ delayed redelivery theo yêu cầu, có thể publish sang retry topic có thời gian chờ hoặc dùng scheduler bên ngoài. Khi dùng retry topic, phải giữ event ID, key và metadata nguồn.
+This schedule is managed by the application, not a guarantee that the broker delays individual records automatically. If the Share Consumer does not support delayed redelivery as needed, publish to a delayed retry topic or use an external scheduler. When using retry topics, preserve the event ID, key, and source metadata.
 
-### Không giữ record acquired trong lúc sleep quá lâu
+### Do Not Hold Records Acquired While Sleeping Too Long
 
-Nếu consumer acquire record rồi sleep nhiều phút trước khi RELEASE, record vẫn có thể ở trạng thái acquired và không sẵn sàng cho consumer khác. Lock/lease có thể hết hạn trong lúc consumer còn xử lý; khi đó record có thể được giao lại và tạo xử lý đồng thời.
+If a consumer acquires a record and sleeps for several minutes before calling `RELEASE`, the record remains acquired and unavailable to other consumers. The lock/lease may expire while the consumer is still holding it, allowing redelivery and concurrent execution.
 
-Thay vì giữ acquisition trong lúc chờ dài:
+Instead of holding the acquisition during a long wait:
 
-1. Ghi nhận lỗi và quyết định retry delay.
-2. Nếu cần delayed retry dài, chuyển record sang retry topic hoặc scheduler có persistence.
-3. Xác nhận việc chuyển giao retry thành công.
-4. Sau đó mới xác nhận/reject record nguồn theo thiết kế.
+1. Record the error and decide on a retry delay.
+2. If a long delayed retry is needed, move the record to a retry topic or persistent scheduler.
+3. Confirm the retry handoff succeeded.
+4. Only then acknowledge/reject the source record per design.
 
-## 8. Poison record là gì?
+## 8. What Is a Poison Record?
 
-Poison record là record luôn thất bại khi xử lý do payload hoặc điều kiện không thể tự phục hồi. Ví dụ:
+A poison record is a record that consistently fails processing due to an unrecoverable payload or condition. Examples:
 
-- JSON không hợp lệ hoặc thiếu cấu trúc bắt buộc.
-- Schema không được consumer hỗ trợ.
-- Giá trị enum không được mapping.
-- Record vượt giới hạn kích thước nghiệp vụ.
-- Một field có giá trị làm code ném exception ở mọi lần thử.
-- Dữ liệu vi phạm invariant mà consumer không thể sửa.
+- Invalid JSON or missing required structure.
+- Schema unsupported by the consumer.
+- Unmapped enum value.
+- Record exceeding business size limits.
+- A field value that throws an exception on every attempt.
+- Data violating an invariant that the consumer cannot repair.
 
-Trong consumer group truyền thống, poison record có thể chặn tiến độ partition nếu consumer cứ retry tại cùng offset. Share Group giảm nguy cơ chặn toàn partition vì record được theo dõi riêng và có thể được release, reject hoặc archive theo delivery policy. Tuy nhiên, poison record vẫn có thể gây lặp giao, chiếm tài nguyên và làm mất dữ liệu nếu bị archive mà không được lưu DLT.
+In traditional consumer groups, a poison record can stall partition progress if the consumer keeps retrying at the same offset. Share Groups reduce the risk of blocking an entire partition because records are tracked individually and can be released, rejected, or archived by delivery policy. Still, poison records can cause redelivery loops, waste resources, and cause data loss if archived without saving to a DLT.
 
-### Dấu hiệu nhận biết
+### Detection Signs
 
-- Delivery count tăng liên tục cho cùng record.
-- Cùng topic/partition/offset xuất hiện lặp trong log.
-- Cùng exception class và stack trace lặp lại.
-- Một số record có thời gian xử lý bất thường.
-- DLT/quarantine rate tăng.
-- Số record archived do delivery limit tăng.
+- Delivery count climbing steadily for the same record.
+- Same topic/partition/offset appearing repeatedly in logs.
+- Same exception class and stack trace repeating.
+- Specific records showing abnormal processing times.
+- Increasing DLT/quarantine rate.
+- Increasing count of records archived due to delivery limit.
 
-## 9. Dead Letter Topic cho Share Group
+## 9. Dead Letter Topic for Share Groups
 
-DLT là nơi lưu record không thể xử lý trong luồng chính. Một bản ghi DLT hữu ích nên có:
+A DLT stores records that cannot be processed in the main flow. A useful DLT record should contain:
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| Original topic | Topic nguồn |
-| Original partition/offset | Vị trí record nguồn |
-| Original key/value hoặc raw bytes | Dữ liệu để điều tra và replay |
-| Event ID/correlation ID | Liên kết với nghiệp vụ |
-| Delivery count | Số lần record đã được giao |
-| Exception class/message | Nguyên nhân lỗi |
-| First/last failure time | Theo dõi tuổi lỗi |
-| Consumer group | Share group xử lý record |
-| Consumer instance | Instance cuối cùng xử lý |
-| Schema/version | Hỗ trợ sửa contract và replay |
+| Original topic | Source topic |
+| Original partition/offset | Source record coordinates |
+| Original key/value or raw bytes | Data for investigation and replay |
+| Event ID/correlation ID | Business correlation |
+| Delivery count | Number of times the record was delivered |
+| Exception class/message | Failure cause |
+| First/last failure time | Tracks failure age |
+| Consumer group | Share group that processed the record |
+| Consumer instance | Last instance to handle it |
+| Schema/version | Aids contract fixes and replay |
 
-Không chỉ ghi exception message vào log rồi REJECT. Nếu cần phục hồi dữ liệu, phải lưu payload và metadata trong một nơi bền vững, có ACL và retention phù hợp.
+Do not merely log an exception message and `REJECT`. If data recovery is required, store the payload and metadata in a durable location with appropriate ACLs and retention.
 
-### Trình tự DLT an toàn
+### Safe DLT Sequence
 
-1. Xác định lỗi permanent hoặc record đã hết retry budget.
-2. Serialize payload gốc và metadata vào DLT/quarantine topic.
-3. Chờ xác nhận publish thành công.
-4. Sau đó mới REJECT record nguồn.
-5. Nếu publish DLT thất bại, không REJECT; RELEASE hoặc retry theo chính sách.
+1. Confirm a permanent error or exhausted retry budget.
+2. Serialize the original payload and metadata to a DLT/quarantine topic.
+3. Wait for publish confirmation.
+4. Only then `REJECT` the source record.
+5. If publishing to the DLT fails, do not `REJECT`; `RELEASE` or retry per policy.
 
 ~~~mermaid
 flowchart TD
@@ -285,15 +285,15 @@ flowchart TD
     H --> I[RELEASE / retry DLT publish]
 ~~~
 
-Publish DLT và acknowledgment source record thường là hai thao tác khác nhau. Nếu DLT publish thành công nhưng consumer crash trước khi REJECT, record nguồn có thể được giao lại và DLT có thể nhận bản sao. Dùng event ID/source coordinate làm idempotency key ở DLT consumer hoặc storage để deduplicate.
+Publishing to the DLT and acknowledging the source record are typically two separate operations. If the DLT publish succeeds but the consumer crashes before `REJECT`, the source record may be redelivered and the DLT may receive a duplicate. Use the event ID/source coordinates as an idempotency key in the DLT consumer or storage to deduplicate.
 
-Không giả định Kafka transaction hiện tại tự động tạo atomic transaction giữa share acknowledgment và produce DLT trong mọi phiên bản/API. Kiểm tra chính xác khả năng transaction của ShareConsumer và release đang dùng; nếu không có transaction boundary được hỗ trợ, thiết kế để chịu duplicate.
+Do not assume current Kafka transactions automatically create an atomic transaction between share acknowledgements and DLT production across all versions/APIs. Verify the exact transaction capabilities of `ShareConsumer` and the release in use; if no supported transaction boundary exists, design for duplicates.
 
-## 10. Java ShareConsumer: xử lý và acknowledge
+## 10. Java ShareConsumer: Processing and Acknowledgement
 
-Share Consumer API được cung cấp trong các phiên bản Kafka có hỗ trợ Share Groups. API và trạng thái preview/maturity thay đổi theo release; cần dùng kafka-clients đúng phiên bản broker và kiểm tra Javadoc tương ứng.
+The Share Consumer API is provided in Kafka versions supporting Share Groups. APIs and preview/maturity status vary by release; use `kafka-clients` matching the broker version and consult the corresponding Javadoc.
 
-Ví dụ cấu hình cơ bản:
+Basic configuration example:
 
 ~~~java
 Properties props = new Properties();
@@ -310,7 +310,7 @@ ShareConsumer<String, String> consumer =
     new ShareConsumer<>(props);
 ~~~
 
-Consumer subscribe topic và poll record:
+Consumer subscribes to topics and polls records:
 
 ~~~java
 consumer.subscribe(List.of("orders.events"));
@@ -335,11 +335,11 @@ while (!Thread.currentThread().isInterrupted()) {
 }
 ~~~
 
-Đây là skeleton để thể hiện luồng xử lý; tên constructor, overload acknowledge, exception và cách xác nhận kết quả publish cần đối chiếu phiên bản Kafka client cụ thể. Trong production, không bắt mọi RuntimeException rồi REJECT. Phải phân loại lỗi, có timeout, backoff, xử lý lỗi DLT và đóng consumer đúng lifecycle.
+This skeleton illustrates the processing flow; constructor names, `acknowledge` overloads, exceptions, and publish confirmation methods must be verified against your specific Kafka client version. In production, do not catch every `RuntimeException` and `REJECT`. Classify errors, enforce timeouts and backoff, handle DLT failures, and close the consumer properly per lifecycle.
 
-### Xử lý delivery count trong policy
+### Handling Delivery Count in Policy
 
-Ví dụ pseudocode:
+Pseudocode example:
 
 ~~~java
 int deliveryCount = readDeliveryCount(record);
@@ -358,33 +358,33 @@ else {
 }
 ~~~
 
-readDeliveryCount(), release(), reject() và publishDltAndConfirm() là helper minh họa do ứng dụng định nghĩa; API lấy delivery count/acknowledge cụ thể phụ thuộc kafka-clients version. Không dùng biến local làm nguồn delivery count có thẩm quyền.
+`readDeliveryCount()`, `release()`, `reject()`, and `publishDltAndConfirm()` are illustrative application-defined helpers; exact APIs for fetching delivery counts/acknowledging depend on the `kafka-clients` version. Never use a local variable as the authoritative source of delivery count.
 
-## 11. Xử lý khi consumer crash hoặc lock hết hạn
+## 11. Handling Consumer Crashes or Lock Expiration
 
-Share Group sử dụng cơ chế lock/lease để tránh nhiều consumer cùng acquire một record tại cùng thời điểm theo semantics của broker. Nếu consumer không acknowledge, crash hoặc mất kết nối, lock có thể hết hạn và record trở lại trạng thái có thể giao.
+Share Groups use a lock/lease mechanism to prevent multiple consumers from acquiring the same record simultaneously under broker semantics. If a consumer fails to acknowledge, crashes, or loses connection, the lock can expire and the record returns to an assignable state.
 
-Một tình huống quan trọng:
+An important scenario:
 
-1. Consumer A acquire record R.
-2. A cập nhật database thành công.
-3. A crash trước khi gửi ACCEPT.
-4. Lock hết hạn.
-5. Consumer B acquire lại R và xử lý lần nữa.
+1. Consumer A acquires record R.
+2. A updates the database successfully.
+3. A crashes before sending `ACCEPT`.
+4. The lock expires.
+5. Consumer B re-acquires R and processes it again.
 
-Đây là cửa sổ duplicate. A đã tạo side effect nhưng broker chưa nhận acknowledgment. Vì vậy, consumer phải idempotent:
+This is a duplicate window. A already produced side effects, yet the broker never received the acknowledgement. Therefore, consumers must be idempotent:
 
-- Dùng event ID duy nhất và bảng inbox có unique constraint.
-- Dùng upsert theo aggregate ID/version.
-- Ghi ledger có business transaction ID.
-- Kiểm tra trạng thái trước khi áp dụng side effect.
-- Không dựa vào delivery count để chống duplicate nghiệp vụ.
+- Use a unique event ID and an inbox table with a unique constraint.
+- Use upserts by aggregate ID/version.
+- Write ledger entries with a business transaction ID.
+- Check state before applying side effects.
+- Do not rely on delivery count to prevent duplicate business execution.
 
-Nếu consumer A vẫn tiếp tục xử lý sau khi lock hết hạn, B có thể đã bắt đầu xử lý cùng record. Cần timeout nghiệp vụ ngắn hơn lock budget và idempotency ở hệ thống đích để bảo vệ khỏi hai lần xử lý đồng thời.
+If consumer A continues processing after its lock expires, B may already have started processing the same record. Enforce business timeouts shorter than the lock budget and downstream idempotency to protect against concurrent execution.
 
-### Inbox để chống side effect trùng
+### Inbox Pattern to Prevent Duplicate Side Effects
 
-Nếu consumer cập nhật database, event ID nên có unique constraint trong cùng database transaction với thay đổi nghiệp vụ. Cách làm phổ biến là insert inbox marker trước; chỉ khi insert thành công mới thực hiện side effect.
+If the consumer updates a database, the event ID should have a unique constraint in the same database transaction as the business update. A common pattern is inserting the inbox marker first and executing side effects only if the insert succeeds.
 
 ~~~sql
 CREATE TABLE processed_events (
@@ -393,7 +393,7 @@ CREATE TABLE processed_events (
 );
 ~~~
 
-Ví dụ với PostgreSQL:
+PostgreSQL example:
 
 ~~~sql
 INSERT INTO processed_events(event_id, processed_at)
@@ -401,36 +401,36 @@ VALUES (:event_id, CURRENT_TIMESTAMP)
 ON CONFLICT (event_id) DO NOTHING;
 ~~~
 
-Ứng dụng kiểm tra số row được insert. Nếu không có row mới, event đã được xử lý và có thể xác nhận mà không áp dụng side effect lần nữa. Nếu insert thành công, thực hiện cập nhật nghiệp vụ trong cùng transaction; nếu transaction rollback, cả inbox marker và side effect đều rollback.
+The application checks the inserted row count. If no row was inserted, the event was already processed and can be acknowledged without repeating side effects. If the insert succeeded, apply the business update in the same transaction; if the transaction rolls back, both the inbox marker and the side effect roll back.
 
-Không tách insert inbox và cập nhật nghiệp vụ thành hai transaction độc lập, vì crash giữa hai bước có thể tạo trạng thái marker đã ghi nhưng nghiệp vụ chưa hoàn tất.
+Do not split the inbox insert and business update into two separate transactions, because a crash between them leaves the marker recorded without the business work completed.
 
-## 12. Ordering khi retry trong Share Group
+## 12. Ordering During Retries in a Share Group
 
-Share Group tăng mức song song bằng cách cho nhiều consumer cùng nhận record trong một partition. Do đó, thứ tự xử lý hoàn tất có thể khác thứ tự record trong log.
+Share Groups increase parallelism by letting multiple consumers receive records from the same partition. Consequently, completion order can differ from log order.
 
-Ví dụ:
+Example:
 
-| Record | Consumer | Thời gian xử lý | Kết quả |
+| Record | Consumer | Processing time | Outcome |
 |---|---|---:|---|
-| R1 | A | 8 giây | RELEASE do DB timeout |
-| R2 | B | 1 giây | ACCEPT |
-| R3 | C | 2 giây | ACCEPT |
-| R1 | D | 1 giây | ACCEPT sau khi được giao lại |
+| R1 | A | 8 seconds | `RELEASE` due to DB timeout |
+| R2 | B | 1 second | `ACCEPT` |
+| R3 | C | 2 seconds | `ACCEPT` |
+| R1 | D | 1 second | `ACCEPT` after redelivery |
 
-R2 và R3 có thể hoàn tất trước R1. Nếu R1 là OrderCreated còn R2 là OrderPaid của cùng một order, việc áp dụng R2 trước R1 có thể làm sai trạng thái nghiệp vụ.
+R2 and R3 can finish before R1. If R1 is `OrderCreated` and R2 is `OrderPaid` for the same order, applying R2 before R1 can corrupt business state.
 
-Giải pháp khi ordering quan trọng:
+Solutions when ordering matters:
 
-- Đưa các event cùng aggregate vào một luồng/partitioning strategy có thể serialize xử lý.
-- Dùng aggregate version hoặc sequence number và từ chối/đợi version chưa đủ.
-- Thiết kế state transition idempotent, cho phép nhận event out-of-order có kiểm soát.
-- Chọn consumer group truyền thống nếu yêu cầu thứ tự partition nghiêm ngặt quan trọng hơn work sharing.
-- Không dùng Share Group cho luồng cần total ordering mà không có cơ chế ordering ở tầng nghiệp vụ.
+- Route events for the same aggregate into a stream/partitioning strategy capable of serialized processing.
+- Use an aggregate version or sequence number and reject/wait on out-of-order versions.
+- Design idempotent state transitions that tolerate controlled out-of-order event arrival.
+- Choose traditional consumer groups if strict partition order matters more than work sharing.
+- Do not use Share Groups for flows needing total ordering without an application-layer ordering mechanism.
 
-## 13. Retry topic và delayed retry
+## 13. Retry Topics and Delayed Retries
 
-RELEASE thường làm record trở lại trạng thái có thể được acquire; nó không phải một scheduler cho retry sau 5 phút. Nếu cần delay dài hoặc lịch retry khác nhau theo exception, có thể dùng retry topics:
+`RELEASE` generally returns a record to an acquirable state; it is not a scheduler for retrying after 5 minutes. If long delays or exception-specific retry schedules are needed, retry topics can be used:
 
 ~~~mermaid
 flowchart LR
@@ -439,171 +439,171 @@ flowchart LR
     B -->|Retryable| D[orders.retry.1m]
     D --> E[Retry consumer / scheduler]
     E --> F[orders.retry.ready]
-    F --> G[Share group hoặc processor chính]
+    F --> G[Share group or main processor]
     B -->|Permanent / exhausted| H[orders.DLT]
 ~~~
 
-Retry topic cần giữ:
+Retry topics should retain:
 
 - Original event ID.
 - Original topic/partition/offset.
 - Attempt number.
-- Next eligible time hoặc retry tier.
-- Exception category gần nhất.
-- Aggregate key và sequence/version.
+- Next eligible time or retry tier.
+- Most recent exception category.
+- Aggregate key and sequence/version.
 
-Retry topic tạo một luồng record mới, vì vậy nó không giữ nguyên delivery state của record nguồn. Ứng dụng phải quản lý retry count riêng trong metadata nếu cần. Consumer cần deduplicate vì retry publish và source acknowledgment có thể bị lặp.
+A retry topic produces a new record stream, so it does not preserve the source record's delivery state. The application must manage its own retry count in metadata if needed. Consumers must deduplicate because retry publishes and source acknowledgements can repeat.
 
-Không đưa retry vô hạn qua nhiều topic. Đặt maximum attempts, maximum age và DLT cuối cùng.
+Do not chain infinite retries across multiple topics. Set maximum attempts, maximum age, and a final DLT.
 
-## 14. Chọn chiến lược theo loại lỗi
+## 14. Choosing Strategies by Error Type
 
-| Tình huống | Chính sách đề xuất | Vì sao |
+| Scenario | Recommended policy | Why |
 |---|---|---|
-| DB tạm thời không kết nối | Backoff, RELEASE | Có thể tự phục hồi |
-| Downstream trả 429 | Tôn trọng Retry-After, delay/retry topic | Tránh làm tăng rate limit |
-| Payload JSON sai cú pháp | DLT rồi REJECT | Cùng payload sẽ tiếp tục lỗi |
-| Schema chưa được consumer hỗ trợ | Quarantine/DLT; sửa schema rồi replay | Retry ngay không giúp consumer cũ hiểu schema mới |
-| Bug vừa được deploy | Alert, rollback/fix; retry giới hạn | Tránh retry loop trên mọi record |
-| Một record làm CPU/memory tăng bất thường | Giới hạn kích thước, timeout, DLT/quarantine | Bảo vệ worker và các record khác |
-| Credential hết hạn | Alert và dừng retry nóng; sửa credential | Lỗi ảnh hưởng diện rộng, không phải lỗi riêng record |
-| Record đã vượt retry budget | DLT rồi REJECT | Ngăn poison record tiếp tục chiếm tài nguyên |
+| DB temporarily unreachable | Backoff, `RELEASE` | Likely to self-recover |
+| Downstream returns 429 | Honor `Retry-After`, delay/retry topic | Avoid worsening rate limits |
+| Malformed JSON payload | DLT then `REJECT` | Same payload will keep failing |
+| Schema unsupported by consumer | Quarantine/DLT; fix schema, then replay | Immediate retry will not teach old consumer a new schema |
+| Newly deployed bug | Alert, rollback/fix; bounded retry | Prevent retry loops across all records |
+| Single record spikes CPU/memory | Size limits, timeouts, DLT/quarantine | Protect workers and other records |
+| Expired credentials | Alert and stop hot retries; fix credentials | Systemic failure, not a per-record error |
+| Record exhausted retry budget | DLT then `REJECT` | Stop poison record from consuming resources |
 
-Nếu lỗi ảnh hưởng toàn bộ downstream, có thể tạm dừng việc lấy thêm công việc hoặc điều tiết số consumer. Tuy nhiên, đừng giữ record acquired quá lâu; xem xét release hoặc retry topic theo chính sách.
+If an error affects the entire downstream system, pause pulling more work or throttle consumers. However, do not hold records acquired too long; release or route to a retry topic per policy.
 
-## 15. Quan sát delivery count và record lỗi
+## 15. Observing Delivery Count and Failed Records
 
-Nên theo dõi các metric ở cấp group, consumer và record:
+Monitor metrics at the group, consumer, and record levels:
 
-| Metric/log | Mục đích |
+| Metric/log | Purpose |
 |---|---|
-| Records acquired | Throughput giao nhận |
-| Delivery count distribution | Phát hiện record bị giao nhiều lần |
-| ACCEPT/RELEASE/REJECT count | Hiểu kết quả xử lý |
-| Archived record count | Phát hiện record vượt delivery limit hoặc bị từ chối |
-| Acquisition/lock expiry | Consumer có giữ record quá lâu không |
-| Processing latency | Record có vượt timeout nghiệp vụ không |
-| DLT publish success/failure | Dữ liệu lỗi có được lưu bền vững không |
-| Retry topic depth/age | Retry backlog có tăng không |
-| Duplicate event ID | Side effect hoặc publish có bị lặp không |
-| Consumer count and throughput | Mức song song và phân phối tải |
-| Per-partition completion skew | Một partition/key có bị nghẽn không |
+| Records acquired | Delivery throughput |
+| Delivery count distribution | Detect records delivered multiple times |
+| `ACCEPT`/`RELEASE`/`REJECT` counts | Understand processing outcomes |
+| Archived record count | Detect records hitting delivery limit or rejected |
+| Acquisition/lock expiry | Whether consumers hold records too long |
+| Processing latency | Whether records exceed business timeouts |
+| DLT publish success/failure | Whether failed data is persisted durably |
+| Retry topic depth/age | Whether retry backlog is growing |
+| Duplicate event ID | Whether side effects or publishes are repeating |
+| Consumer count and throughput | Parallelism and load distribution |
+| Per-partition completion skew | Whether a partition/key is bottlenecked |
 
-Log nên có group ID, consumer ID, topic, partition, offset, key/event ID, delivery count, acknowledgment type và exception class. Tránh log raw payload không giới hạn vì có thể chứa dữ liệu cá nhân hoặc secret.
+Logs should include group ID, consumer ID, topic, partition, offset, key/event ID, delivery count, acknowledgement type, and exception class. Avoid logging unbounded raw payloads since they may contain personal data or secrets.
 
-### Cảnh báo nên có
+### Recommended Alerts
 
-- Delivery count vượt ngưỡng cảnh báo.
-- Archived records tăng khác thường.
-- RELEASE rate tăng cao kéo dài.
-- DLT publish thất bại.
-- Acquisition lock hết hạn tăng.
-- Một event ID được xử lý lặp nhiều lần.
-- Retry topic có record quá tuổi SLO.
-- Tỷ lệ ACCEPT giảm trong khi input throughput không giảm.
+- Delivery count exceeding warning threshold.
+- Abnormal increase in archived records.
+- Sustained high `RELEASE` rate.
+- DLT publish failures.
+- Increasing acquisition lock expirations.
+- Same event ID processed repeatedly.
+- Retry topic containing records older than SLO.
+- `ACCEPT` rate dropping while input throughput remains steady.
 
-## 16. Bảo mật và quyền vận hành
+## 16. Security and Operational Permissions
 
-Share Group có resource và quyền ACL riêng theo phiên bản Kafka. Ứng dụng cần quyền consume/share trên topic và share group theo cơ chế authorizer của cluster; công cụ vận hành cần quyền xem trạng thái và quản lý resource tương ứng.
+Share Groups have dedicated ACL resources and operations depending on Kafka version. Applications need consume/share permissions on topics and share groups per the cluster's authorizer; operational tools need permissions to inspect state and manage corresponding resources.
 
-Các nguyên tắc:
+Principles:
 
-- Dùng principal riêng cho mỗi service/share group.
-- Chỉ cấp quyền trên topic và share group cần thiết.
-- Không dùng super user cho consumer runtime.
-- DLT/retry topics cần ACL ghi/đọc riêng.
-- Bảo vệ thông tin event và payload lỗi theo cùng phân loại dữ liệu của topic nguồn.
-- Audit các thao tác thay đổi cấu hình delivery limit và quyền share group.
+- Use a dedicated principal per service/share group.
+- Grant permissions only on required topics and share groups.
+- Never use superusers for consumer runtime.
+- DLT/retry topics require separate write/read ACLs.
+- Protect event info and failed payloads under the same data classification as the source topic.
+- Audit changes to delivery limit configurations and share group permissions.
 
-Tên operation/resource ACL và hỗ trợ của Share Group thay đổi theo phiên bản Kafka. Hãy đối chiếu tài liệu broker/client đang triển khai và kiểm tra authorization error thực tế trước khi cấp quyền rộng.
+ACL operation/resource names and Share Group support vary by Kafka version. Consult documentation for the deployed broker/client and inspect actual authorization errors before granting broad permissions.
 
-## 17. Kiểm thử chiến lược lỗi
+## 17. Testing Error Strategies
 
-Kiểm thử cần bao phủ cả xử lý thành công, retry, DLT và crash window:
+Testing must cover success paths, retries, DLTs, and crash windows:
 
-1. Gửi một record hợp lệ và xác minh consumer ACCEPT.
-2. Gây lỗi database transient, RELEASE và xác minh record có thể được acquire lại.
-3. Gửi payload không hợp lệ, publish DLT thành công rồi REJECT.
-4. Làm DLT broker/topic không khả dụng và xác minh consumer không REJECT record nguồn.
-5. Dừng consumer sau side effect nhưng trước ACCEPT; xác minh record được giao lại và inbox/idempotency ngăn side effect trùng.
-6. Để acquisition lock hết hạn trong lab; xác minh record có thể được consumer khác nhận.
-7. Tạo poison record và quan sát delivery count/maximum delivery count.
-8. Xác minh record vượt giới hạn được xử lý theo archive policy và dữ liệu không bị mất khỏi quy trình điều tra.
-9. Gửi record cùng aggregate với thời gian xử lý khác nhau; kiểm tra ordering và version guard.
-10. Kiểm thử retry topic, DLT replay và deduplication.
+1. Send a valid record and verify the consumer sends `ACCEPT`.
+2. Induce a transient database error, `RELEASE`, and verify the record can be re-acquired.
+3. Send an invalid payload, publish to the DLT successfully, and then `REJECT`.
+4. Make the DLT broker/topic unavailable and verify the consumer does not `REJECT` the source record.
+5. Kill the consumer after side effects but before `ACCEPT`; verify redelivery and confirm inbox/idempotency prevents duplicate side effects.
+6. Let an acquisition lock expire in the lab; verify another consumer can receive the record.
+7. Produce a poison record and observe delivery count/maximum delivery count.
+8. Verify records exceeding the limit follow the archive policy without being lost from investigation workflows.
+9. Send records for the same aggregate with varying processing times; verify ordering and version guards.
+10. Test retry topics, DLT replay, and deduplication.
 
-Không cố ý làm cạn disk, purge log hoặc thay đổi delivery limit trên cluster production để thử nghiệm.
+Never intentionally exhaust disk space, purge logs, or alter delivery limits on a production cluster for testing.
 
-## 18. Runbook xử lý poison record
+## 18. Poison Record Runbook
 
-Khi phát hiện một record có delivery count tăng liên tục:
+When detecting a record with a steadily climbing delivery count:
 
-1. Ghi nhận share group, topic, partition, offset, event ID và delivery count.
-2. Xác định consumer nào đã acquire và exception gần nhất.
-3. Phân loại lỗi transient, permanent hay lỗi diện rộng.
-4. Nếu transient, kiểm tra downstream health và áp dụng backoff trước RELEASE.
-5. Nếu permanent hoặc hết retry budget, publish raw payload cùng metadata vào DLT.
-6. Chỉ REJECT sau khi xác nhận DLT publish thành công.
-7. Nếu DLT publish thất bại, giữ record trong luồng retry/release; không bỏ qua.
-8. Theo dõi archived count và xác minh record không bị mất khỏi recovery process.
-9. Sửa dữ liệu/schema/code hoặc dependency.
-10. Replay từ DLT/retry topic có kiểm soát, giữ event ID và kiểm tra aggregate version.
-11. Theo dõi duplicate, ordering và DLT backlog sau replay.
+1. Record the share group, topic, partition, offset, event ID, and delivery count.
+2. Identify which consumer acquired it and the most recent exception.
+3. Classify the error as transient, permanent, or systemic.
+4. If transient, check downstream health and apply backoff before `RELEASE`.
+5. If permanent or retry budget exhausted, publish the raw payload and metadata to the DLT.
+6. Only `REJECT` after confirming the DLT publish succeeded.
+7. If DLT publish fails, keep the record in the retry/release flow; do not drop it.
+8. Monitor archived counts and verify records are not lost from recovery processes.
+9. Fix the data, schema, code, or dependency.
+10. Replay from the DLT/retry topic in a controlled manner, preserving event ID and checking aggregate versions.
+11. Monitor duplicates, ordering, and DLT backlog after replay.
 
-Nếu record đã bị broker archive do delivery limit trước khi ứng dụng kịp ghi DLT, cần dùng cơ chế recovery được hỗ trợ ở phiên bản Kafka hoặc tái tạo/replay từ nguồn lưu trữ/topic gốc theo runbook. Không giả định record archived tự động xuất hiện trong DLT.
+If a record was already archived by the broker due to the delivery limit before the application could write to the DLT, use the recovery mechanism supported in your Kafka version or reconstruct/replay from source storage/origin topic per runbook. Never assume archived records automatically appear in a DLT.
 
-## 19. Bài thực hành: Share Group retry và DLT
+## 19. Practice Lab: Share Group Retries and DLT
 
-Tạo môi trường lab với Kafka hỗ trợ Share Groups, topic orders.events, topic orders.DLT và hai ShareConsumer instance cùng share group.
+Set up a lab environment with Kafka supporting Share Groups, topic `orders.events`, topic `orders.DLT`, and two `ShareConsumer` instances in the same share group.
 
-1. Cấu hình broker share group và maximum delivery count theo phiên bản lab.
-2. Gửi record hợp lệ, quan sát delivery count lần đầu và ACCEPT.
-3. Tạo consumer cố ý RELEASE một record; quan sát lần acquire tiếp theo và delivery count.
-4. Chạy hai consumer song song, xác minh record có thể được consumer khác nhận sau RELEASE.
-5. Tạo lỗi transient, áp dụng backoff và RELEASE.
-6. Tạo lỗi permanent, publish DLT kèm source coordinate, event ID, delivery count và exception.
-7. Xác nhận DLT publish rồi REJECT record nguồn.
-8. Làm DLT publish thất bại và xác minh record nguồn không bị REJECT.
-9. Mô phỏng crash sau side effect trước ACCEPT; kiểm tra inbox/unique constraint.
-10. Thử delivery limit và quan sát archive behavior.
-11. Replay DLT sau khi sửa lỗi và xác minh không tạo duplicate.
-12. Gửi nhiều event cùng aggregate để kiểm tra out-of-order completion và sequence guard.
+1. Configure broker share group and maximum delivery count per lab version.
+2. Send a valid record, observe the initial delivery count, and `ACCEPT`.
+3. Have a consumer intentionally `RELEASE` a record; observe the next acquisition and delivery count.
+4. Run two consumers concurrently and verify a record can be picked up by the other consumer after `RELEASE`.
+5. Induce a transient error, apply backoff, and `RELEASE`.
+6. Induce a permanent error, publish to DLT with source coordinates, event ID, delivery count, and exception.
+7. Confirm DLT publish and then `REJECT` the source record.
+8. Make DLT publish fail and verify the source record is not `REJECTED`.
+9. Simulate a crash after side effects before `ACCEPT`; verify inbox/unique constraint behavior.
+10. Hit the delivery limit and observe archive behavior.
+11. Replay from the DLT after fixing the bug and verify no duplicates occur.
+12. Send multiple events for the same aggregate to test out-of-order completion and sequence guards.
 
-Chỉ chạy các tình huống lỗi có chủ ý trong môi trường lab. Trước production, xác nhận chính xác broker/client version, trạng thái hỗ trợ Share Groups và hành vi delivery limit của release đang dùng.
+Run intentional failure scenarios only in a lab environment. Before production, verify exact broker/client versions, Share Groups support status, and delivery limit behavior for your release.
 
-## 20. Checklist production
+## 20. Production Checklist
 
-- Xác nhận Kafka broker và kafka-clients hỗ trợ Share Groups ở mức maturity phù hợp.
-- Xác định rõ group ID, topic scope và quyền ACL.
-- Định nghĩa xử lý thành công, transient failure và permanent failure.
-- Dùng ACCEPT chỉ sau khi side effect hoàn tất.
-- Dùng RELEASE cho retry có giới hạn và backoff.
-- Dùng REJECT sau khi đã quarantine/DLT hoặc xác định rõ không cần retry.
-- Đặt maximum delivery count theo outage budget và retry policy.
-- Theo dõi delivery count, archived records, lock expiry và DLT.
-- Giữ event ID/source coordinate để deduplicate.
-- Thiết kế consumer idempotent trước crash window.
-- Không giả định Share Group bảo đảm ordering như consumer group truyền thống.
-- Dùng sequence/version nếu nghiệp vụ cần ordering theo aggregate.
-- Không giữ record acquired trong lúc chờ backoff dài.
-- Bảo đảm DLT publish thành công trước khi REJECT.
-- Có quy trình replay cho record DLT và record đã archived.
-- Bảo vệ raw payload và secret trong log/DLT.
-- Kiểm thử lỗi DLT, crash, lock expiry, delivery limit và duplicate trước production.
+- Confirm Kafka broker and `kafka-clients` support Share Groups at an appropriate maturity level.
+- Clearly define group IDs, topic scopes, and ACL permissions.
+- Define handling for success, transient failure, and permanent failure.
+- Use `ACCEPT` only after side effects complete.
+- Use `RELEASE` for bounded retries with backoff.
+- Use `REJECT` after quarantining/DLT or confirming no retry is needed.
+- Set maximum delivery count based on outage budgets and retry policies.
+- Monitor delivery counts, archived records, lock expiry, and DLT.
+- Preserve event ID/source coordinates for deduplication.
+- Design idempotent consumers for crash windows.
+- Do not assume Share Groups preserve ordering like traditional consumer groups.
+- Use sequences/versions if business logic needs per-aggregate ordering.
+- Do not hold records acquired while waiting on long backoff delays.
+- Ensure DLT publish succeeds before calling `REJECT`.
+- Maintain replay procedures for DLT and archived records.
+- Protect raw payloads and secrets in logs/DLTs.
+- Test DLT failures, crashes, lock expiry, delivery limits, and duplicates before production.
 
-## 21. Những nhầm lẫn thường gặp
+## 21. Common Misconceptions
 
-- **Delivery count là consumer restart count:** delivery count đo số lần record được giao/acquire, không phải số lần process khởi động.
-- **RELEASE đồng nghĩa retry sau một khoảng delay:** RELEASE làm record có thể được giao lại; delayed retry cần backoff hoặc retry topic phù hợp.
-- **REJECT giống RELEASE:** REJECT loại record khỏi luồng giao bình thường; RELEASE cho phép giao lại.
-- **Maximum delivery count tự tạo DLT:** giới hạn broker bảo vệ khỏi retry vô hạn; DLT phải được ứng dụng/pipeline tạo riêng.
-- **Broker archive record nghĩa là payload đã được lưu để điều tra:** archive state không thay thế bản sao DLT.
-- **ACCEPT trước rồi mới cập nhật DB:** có thể làm mất xử lý nếu DB thất bại sau acknowledgment.
-- **REJECT ngay khi DB timeout:** timeout có thể transient; reject sai làm record không được giao lại.
-- **RELEASE liên tục không cần backoff:** có thể tạo hot loop và tăng tải.
-- **Một record luôn được consumer cũ nhận lại:** sau release hoặc lock expiry, consumer khác có thể acquire record.
-- **Share Group giữ thứ tự hoàn tất theo partition:** nhiều consumer có thể xử lý song song và hoàn tất out of order.
-- **Không cần idempotency vì broker theo dõi acknowledgment:** crash giữa side effect và ACCEPT vẫn có thể tạo duplicate.
-- **DLT publish và REJECT luôn atomic:** cần kiểm tra transaction support; nếu không atomic, phải deduplicate.
+- **Delivery count equals consumer restart count:** delivery count measures how many times a record was delivered/acquired, not process restarts.
+- **RELEASE means retry after a delay:** `RELEASE` makes a record eligible for redelivery; delayed retries require appropriate backoff or retry topics.
+- **REJECT is the same as RELEASE:** `REJECT` removes the record from normal delivery; `RELEASE` allows redelivery.
+- **Maximum delivery count automatically creates a DLT:** the broker limit guards against infinite retries; a DLT must be built separately by the application/pipeline.
+- **Broker archiving a record means the payload is saved for investigation:** the archive state does not replace a DLT copy.
+- **ACCEPT first, then update the DB:** can lose processing if the DB fails after acknowledgement.
+- **REJECT immediately on DB timeout:** timeouts may be transient; wrong rejection prevents redelivery.
+- **RELEASE repeatedly without backoff:** can create a hot loop and increase load.
+- **A record always returns to the same consumer:** after release or lock expiry, another consumer can acquire the record.
+- **Share Groups preserve per-partition completion order:** multiple consumers can process in parallel and complete out of order.
+- **Idempotency is unnecessary because the broker tracks acknowledgements:** crashes between side effects and `ACCEPT` can still create duplicates.
+- **DLT publish and REJECT are always atomic:** check transaction support; if non-atomic, you must deduplicate.
 
-Delivery count, acknowledgment và maximum delivery count là các cơ chế cốt lõi để Share Groups xử lý record lỗi mà không buộc cả partition dừng lại. Dùng ACCEPT sau xử lý thành công, RELEASE cho lỗi có thể phục hồi và REJECT cho record đã được quarantine hoặc không cần giao lại. Kết hợp retry có backoff, DLT bền vững, idempotency, ordering theo aggregate và monitoring delivery/archival sẽ giúp hệ thống tận dụng work sharing mà vẫn kiểm soát được poison record và rủi ro mất dữ liệu.
+Delivery count, acknowledgements, and maximum delivery count are the core mechanisms enabling Share Groups to handle failing records without halting an entire partition. Use `ACCEPT` after successful processing, `RELEASE` for recoverable errors, and `REJECT` for quarantined records or those needing no redelivery. Combining retries with backoff, durable DLTs, idempotency, per-aggregate ordering, and delivery/archival monitoring allows systems to leverage work sharing while keeping poison records and data-loss risks under control.

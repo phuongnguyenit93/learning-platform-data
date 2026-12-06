@@ -1,16 +1,16 @@
-# Tạo deserializer theo ngữ cảnh thuộc tính hoặc kiểu tổng quát
+# Creating a Deserializer Contextual to Property or Generic Type
 
-Trong Jackson, một custom deserializer đôi khi cần biết **nó đang được dùng ở property nào** hoặc **kiểu generic cụ thể của dữ liệu cần đọc là gì**. Ví dụ, cùng một kiểu `LocalDate` có thể được đọc theo hai quy tắc khác nhau tùy field; hoặc một wrapper `Box<T>` cần biết `T` là `User`, `Order` hay `List<Product>` để deserialize đúng giá trị bên trong.
+In Jackson, a custom deserializer sometimes needs to know **which property it is being used for** or **what the concrete generic type of the data being read is**. For example, the same `LocalDate` type may be read under two different rules depending on the field; or a `Box<T>` wrapper needs to know whether `T` is `User`, `Order`, or `List<Product>` to deserialize the inner value properly.
 
-Nếu viết deserializer chỉ dựa trên kiểu Java thô, nó không có đủ thông tin để phân biệt những ngữ cảnh đó. Jackson cung cấp `ContextualDeserializer` để tạo một phiên bản deserializer phù hợp với từng property hoặc kiểu đang được xử lý. Interface này cho phép nhận `DeserializationContext` và `BeanProperty`, đọc annotation/metadata của property, lấy `JavaType` đã được tham số hóa và tìm deserializer cho kiểu con.
+If a deserializer is written using only the raw Java type, it lacks enough information to distinguish those contexts. Jackson provides `ContextualDeserializer` to produce a deserializer variant tailored to each property or type being processed. This interface lets you receive `DeserializationContext` and `BeanProperty`, read property annotations/metadata, obtain the parameterized `JavaType`, and look up the deserializer for child types.
 
-Thiết kế quan trọng là deserializer contextual nên giữ cấu hình riêng trong instance bất biến được tạo ra từ `createContextual()`. Không sửa trạng thái dùng chung của một deserializer sau khi Jackson đã cache nó, vì cùng một deserializer có thể được tái sử dụng ở nhiều property và nhiều lần đọc.
+An important design principle is that a contextual deserializer should store its specific configuration in an immutable instance returned by `createContextual()`. Never mutate shared state of a deserializer after Jackson caches it, because the same deserializer can be reused across multiple properties and reads.
 
-Các ví dụ dưới đây dùng Jackson 2.x với package `com.fasterxml.jackson`. Những đoạn code minh họa cách triển khai; hãy dùng đúng version Jackson mà dự án đang quản lý.
+The examples below use Jackson 2.x with the `com.fasterxml.jackson` package. Code snippets illustrate implementation patterns; use the exact Jackson version managed by your project.
 
-## 1. Vì sao deserializer cần biết ngữ cảnh?
+## 1. Why Does a Deserializer Need Context?
 
-Một deserializer thông thường được gắn với kiểu Java. Ví dụ, một `LocalDateDeserializer` đọc chuỗi thành `LocalDate`. Nhưng cùng kiểu `LocalDate` có thể xuất hiện trong nhiều property:
+A regular deserializer is bound to a Java type. For instance, a `LocalDateDeserializer` reads a string into `LocalDate`. However, the same `LocalDate` type can appear in multiple properties:
 
 ```java
 public class BookingRequest {
@@ -19,14 +19,14 @@ public class BookingRequest {
 }
 ```
 
-Hai field có thể có quy tắc khác nhau:
+The two fields may have different rules:
 
-- `bookingDate` chỉ nhận định dạng ISO `yyyy-MM-dd`.
-- `birthDate` có thể nhận chuỗi rỗng như một giá trị không được cung cấp.
+- `bookingDate` accepts only the ISO `yyyy-MM-dd` format.
+- `birthDate` may treat an empty string as an unprovided value.
 
-Nếu deserializer chỉ nhìn vào `LocalDate.class`, nó không biết đang xử lý `bookingDate` hay `birthDate`. Ngữ cảnh property cung cấp tên property, kiểu đầy đủ, member Java và annotation liên quan.
+If the deserializer only looks at `LocalDate.class`, it cannot tell whether it is handling `bookingDate` or `birthDate`. Property context supplies the property name, full type, Java member, and associated annotations.
 
-Tình huống thứ hai là generic type:
+The second scenario is generic types:
 
 ```java
 public class Box<T> {
@@ -34,11 +34,11 @@ public class Box<T> {
 }
 ```
 
-Khi Jackson gặp `Box<User>`, deserializer cần đọc `value` thành `User`. Khi gặp `Box<List<Order>>`, nó cần đọc thành `List<Order>`. Ở runtime, `Box.class` không giữ được `T` do Java type erasure; deserializer cần `JavaType` mà Jackson tạo từ khai báo generic ở property hoặc target type.
+When Jackson encounters `Box<User>`, the deserializer needs to read `value` as `User`. When it encounters `Box<List<Order>>`, it needs to read it as `List<Order>`. At runtime, `Box.class` does not retain `T` due to Java type erasure; the deserializer needs the `JavaType` Jackson builds from the generic declaration on the property or target type.
 
-## 2. `ContextualDeserializer` là gì?
+## 2. What Is `ContextualDeserializer`?
 
-`ContextualDeserializer` là interface của Jackson Databind dành cho deserializer cần được cấu hình theo ngữ cảnh sử dụng.
+`ContextualDeserializer` is a Jackson Databind interface for deserializers that need to be configured according to their usage context.
 
 ```java
 public interface ContextualDeserializer {
@@ -48,17 +48,17 @@ public interface ContextualDeserializer {
 }
 ```
 
-Hai tham số chính:
+Two primary parameters:
 
-- `DeserializationContext ctxt`: cung cấp cấu hình và trạng thái của lần deserialize hiện tại, khả năng tìm deserializer khác, kiểu hiện tại và các cơ chế báo lỗi.
-- `BeanProperty property`: mô tả property đang được deserialize, bao gồm tên, `JavaType`, annotation và metadata của member. Tham số này có thể là `null` khi deserializer được dùng ở root hoặc không gắn với một bean property cụ thể.
+- `DeserializationContext ctxt`: provides configuration and state for the current deserialization, lookup for other deserializers, current contextual type, and error-reporting mechanisms.
+- `BeanProperty property`: describes the property being deserialized, including its name, `JavaType`, annotations, and member metadata. This parameter may be `null` when the deserializer is used at the root or is not attached to a specific bean property.
 
-Jackson gọi `createContextual()` để lấy deserializer đã được điều chỉnh cho ngữ cảnh đó. Phương thức thường trả về một instance mới chứa cấu hình riêng, hoặc trả lại `this` nếu không cần thay đổi.
+Jackson invokes `createContextual()` to obtain a deserializer adjusted for that context. The method usually returns a new instance containing specific configuration, or returns `this` if no changes are needed.
 
-Sơ đồ khái quát:
+Overview diagram:
 
 ```text
-Jackson tìm deserializer cho một kiểu
+Jackson looks up deserializer for a type
               |
               v
        createContextual(ctxt, property)
@@ -66,25 +66,25 @@ Jackson tìm deserializer cho một kiểu
        +------+------+
        |             |
        v             v
-  Đọc metadata    Đọc JavaType
-  / annotation    và generic argument
+  Read metadata   Read JavaType
+  / annotations   and generic args
        |             |
        +------+------+
               |
               v
-   Tạo deserializer đã cấu hình
+   Create configured deserializer
               |
               v
    deserialize(parser, context)
 ```
 
-`ContextualDeserializer` không phải là nơi đọc token JSON. Nó chuẩn bị deserializer trước; phần đọc token vẫn nằm trong `deserialize()`.
+`ContextualDeserializer` is not where JSON tokens are read. It prepares the deserializer beforehand; token reading still lives in `deserialize()`.
 
-## 3. Ví dụ property-specific: đọc `LocalDate` theo annotation
+## 3. Property-Specific Example: Reading `LocalDate` by Annotation
 
-Giả sử ứng dụng có quy tắc cho phép chuỗi rỗng thành `null` ở một số field ngày, trong khi những field khác phải từ chối chuỗi rỗng.
+Suppose the application has a rule allowing empty strings to become `null` on certain date fields, while other fields must reject empty strings.
 
-Trước hết, tạo annotation đánh dấu property được phép coi chuỗi rỗng là không có giá trị:
+First, create a marker annotation indicating a property may treat blank strings as no value:
 
 ```java
 import java.lang.annotation.ElementType;
@@ -173,9 +173,9 @@ public final class FlexibleLocalDateDeserializer
 }
 ```
 
-`createContextual()` kiểm tra annotation trên property rồi tạo một instance mới có cờ `blankAsNull` tương ứng. Instance mặc định không cho phép chuỗi rỗng; instance gắn với property có `@BlankAsNull` cho phép chuỗi rỗng thành `null`.
+`createContextual()` inspects the annotation on the property and returns a new instance with the corresponding `blankAsNull` flag. The default instance rejects blank strings; the instance bound to a property with `@BlankAsNull` converts blank strings to `null`.
 
-Gắn deserializer và annotation:
+Attaching the deserializer and annotation:
 
 ```java
 import com.fasterxml.jackson.databind.annotation.JsonDeserialize;
@@ -189,7 +189,7 @@ public class PersonRequest {
     @JsonDeserialize(using = FlexibleLocalDateDeserializer.class)
     private LocalDate birthDate;
 
-    // getters và setters
+    // getters and setters
 }
 ```
 
@@ -202,13 +202,13 @@ Input:
 }
 ```
 
-`bookingDate` được parse thành ngày bình thường; `birthDate` được đọc thành `null`. Nếu `bookingDate` là chuỗi rỗng, deserializer báo lỗi theo chính sách của field đó.
+`bookingDate` parses into a normal date; `birthDate` is read as `null`. If `bookingDate` is an empty string, the deserializer reports an error according to that field's policy.
 
-Ví dụ này thể hiện lợi ích chính của contextualization: cùng một Java type và cùng một class deserializer nhưng mỗi property có thể nhận một cấu hình riêng.
+This example demonstrates the primary benefit of contextualization: the same Java type and the same deserializer class can receive different configurations per property.
 
-## 4. `BeanProperty` cung cấp những thông tin nào?
+## 4. What Information Does `BeanProperty` Provide?
 
-Trong `createContextual()`, `BeanProperty` thường là nơi đầu tiên cần kiểm tra:
+Inside `createContextual()`, `BeanProperty` is usually the first place to inspect:
 
 ```java
 String propertyName = property.getName();
@@ -217,27 +217,27 @@ Class<?> rawType = propertyType.getRawClass();
 BlankAsNull marker = property.getAnnotation(BlankAsNull.class);
 ```
 
-Các API hữu ích:
+Useful APIs:
 
-| API | Ý nghĩa |
+| API | Meaning |
 |---|---|
-| `getName()` | Tên property theo Jackson |
-| `getType()` | `JavaType` đầy đủ của property, có thể chứa generic argument |
-| `getRawType()` | Lớp Java thô của property |
-| `getMember()` | Member Java tương ứng nếu có |
-| `getAnnotation(A.class)` | Lấy annotation trên property/member theo metadata Jackson |
-| `getContextAnnotation(A.class)` | Lấy annotation từ ngữ cảnh chứa property, ví dụ lớp cha |
-| `getWrapperName()` | Tên wrapper property nếu cấu hình có sử dụng |
+| `getName()` | Property name according to Jackson |
+| `getType()` | Full `JavaType` of the property, possibly containing generic arguments |
+| `getRawType()` | Raw Java class of the property |
+| `getMember()` | Corresponding Java member if present |
+| `getAnnotation(A.class)` | Retrieves an annotation on the property/member via Jackson metadata |
+| `getContextAnnotation(A.class)` | Retrieves an annotation from the enclosing context of the property, such as the parent class |
+| `getWrapperName()` | Wrapper property name if configured |
 
-`property` có thể là `null`; vì vậy luôn kiểm tra trước khi gọi method. Nếu deserializer được dùng ở root, không có một field như `bookingDate` để truy vấn annotation.
+`property` may be `null`; therefore always check before calling methods on it. If the deserializer is used at the root, there is no field like `bookingDate` to query for annotations.
 
-`getAnnotation()` và `getContextAnnotation()` phục vụ hai phạm vi khác nhau. Ví dụ, annotation đặt trên field có thể được lấy qua `getAnnotation()`, trong khi annotation đặt trên lớp chứa field có thể được đọc qua `getContextAnnotation()`.
+`getAnnotation()` and `getContextAnnotation()` serve two different scopes. For example, an annotation placed on a field can be obtained via `getAnnotation()`, whereas an annotation placed on the class containing the field can be read via `getContextAnnotation()`.
 
-## 5. Lấy kiểu tổng quát từ `JavaType`
+## 5. Extracting Generic Types from `JavaType`
 
-Jackson dùng `JavaType` để giữ thông tin kiểu đầy đủ hơn `Class<?>`. Với property khai báo `Box<User>`, `property.getType()` mô tả cả raw class `Box` và tham số `User`.
+Jackson uses `JavaType` to carry fuller type information than `Class<?>`. For a property declared as `Box<User>`, `property.getType()` describes both the raw class `Box` and the parameter `User`.
 
-Ví dụ:
+Example:
 
 ```java
 JavaType type = property.getType();
@@ -246,7 +246,7 @@ Class<?> rawClass = type.getRawClass();
 JavaType firstArgument = type.containedType(0);
 ```
 
-Với các kiểu container, API chuyên biệt dễ đọc hơn:
+For container types, specialized APIs are more readable:
 
 ```java
 JavaType listType = property.getType();
@@ -257,20 +257,20 @@ JavaType keyType = mapType.getKeyType();
 JavaType valueType = mapType.getContentType();
 ```
 
-Các ví dụ cho thấy:
+Examples show:
 
-| Kiểu khai báo | `JavaType` cần lấy |
+| Declared Type | `JavaType` to Retrieve |
 |---|---|
-| `Box<User>` | `containedType(0)` là `User` |
-| `List<User>` | `getContentType()` là `User` |
-| `Map<String, Order>` | `getKeyType()` là `String`, `getContentType()` là `Order` |
-| `Map<String, List<Order>>` | `getContentType()` là `List<Order>`, bên trong list có content type `Order` |
+| `Box<User>` | `containedType(0)` is `User` |
+| `List<User>` | `getContentType()` is `User` |
+| `Map<String, Order>` | `getKeyType()` is `String`, `getContentType()` is `Order` |
+| `Map<String, List<Order>>` | `getContentType()` is `List<Order>`, inside the list the content type is `Order` |
 
-Không dùng `property.getType().getRawClass()` để suy ra generic argument. `getRawClass()` chỉ trả `Box.class` hoặc `List.class`; nó không cho biết `T` là gì.
+Do not use `property.getType().getRawClass()` to infer generic arguments. `getRawClass()` only returns `Box.class` or `List.class`; it does not tell you what `T` is.
 
-## 6. Custom deserializer cho wrapper generic `Box<T>`
+## 6. Custom Deserializer for a Generic Wrapper `Box<T>`
 
-Giả sử JSON có dạng:
+Suppose the JSON has the form:
 
 ```json
 {
@@ -281,7 +281,7 @@ Giả sử JSON có dạng:
 }
 ```
 
-Lớp Java generic:
+Generic Java class:
 
 ```java
 import com.fasterxml.jackson.databind.annotation.JsonDeserialize;
@@ -300,7 +300,7 @@ public final class Box<T> {
 }
 ```
 
-Deserializer cần biết kiểu `T` để đọc property `value`. Nó lấy generic argument từ `JavaType` của wrapper và tìm deserializer tương ứng qua `DeserializationContext`.
+The deserializer needs to know type `T` to read the `value` property. It extracts the generic argument from the wrapper's `JavaType` and looks up the corresponding deserializer via `DeserializationContext`.
 
 ```java
 import com.fasterxml.jackson.core.JsonParser;
@@ -348,7 +348,7 @@ public final class BoxDeserializer
                 : wrapperType.containedType(0);
 
         if (contentType == null) {
-            // Raw Box không cung cấp generic argument; Object là fallback.
+            // Raw Box does not supply a generic argument; Object is the fallback.
             contentType = ctxt.constructType(Object.class);
         }
 
@@ -390,34 +390,34 @@ public final class BoxDeserializer
             }
         }
 
-        // Ví dụ này quy định field thiếu và field null đều tạo Box(null).
-        // Nếu hợp đồng cần phân biệt hai trường hợp, hãy kiểm tra valueWasPresent.
+        // This example defines both missing field and null field as creating Box(null).
+        // If the contract needs to distinguish the two cases, check valueWasPresent.
         return new Box<>(value);
     }
 }
 ```
 
-Trong code này:
+In this code:
 
-1. `createContextual()` lấy kiểu wrapper từ property hoặc contextual type hiện tại.
-2. `containedType(0)` lấy tham số `T`.
-3. `findContextualValueDeserializer()` tìm deserializer phù hợp với kiểu `T`, đồng thời cho phép Jackson áp dụng contextualization cho kiểu con.
-4. `deserialize()` đọc object wrapper, tìm field `value` rồi ủy quyền việc đọc nội dung cho deserializer của `T`.
-5. Các field không biết được bỏ qua cùng nội dung lồng nhau bằng `skipChildren()`.
+1. `createContextual()` retrieves the wrapper type from the property or the current contextual type.
+2. `containedType(0)` extracts the `T` parameter.
+3. `findContextualValueDeserializer()` finds the deserializer matching `T`, while allowing Jackson to apply contextualization to the child type.
+4. `deserialize()` reads the wrapper object, finds the `value` field, and delegates reading the content to `T`'s deserializer.
+5. Unknown fields are skipped along with their nested contents using `skipChildren()`.
 
-Trường `valueWasPresent` cho thấy cách phân biệt field không xuất hiện với field xuất hiện nhưng null. Ví dụ đang chọn cùng kết quả `Box(null)` cho cả hai; nếu nghiệp vụ cần phân biệt, có thể ném lỗi khi field thiếu hoặc lưu thêm trạng thái trong wrapper.
+The `valueWasPresent` flag shows how to distinguish an absent field from a field present with null. The example chooses the same `Box(null)` result for both; if business logic needs to differentiate them, you can throw an error when the field is missing or store an additional flag in the wrapper.
 
-### 6.1. Đọc wrapper với generic type cụ thể
+### 6.1. Reading a Wrapper with a Concrete Generic Type
 
-Khi property khai báo:
+When a property is declared as:
 
 ```java
 private Box<User> userBox;
 ```
 
-Jackson cung cấp `Box<User>` cho `createContextual()`. Deserializer lấy `User` làm content type và tạo value deserializer cho `User`.
+Jackson supplies `Box<User>` to `createContextual()`. The deserializer obtains `User` as the content type and creates the value deserializer for `User`.
 
-Với root value, hãy cung cấp đầy đủ generic type bằng `TypeReference`:
+For a root value, supply the full generic type using `TypeReference`:
 
 ```java
 Box<User> box = mapper.readValue(
@@ -426,19 +426,19 @@ Box<User> box = mapper.readValue(
 );
 ```
 
-Nếu chỉ truyền `Box.class`, Java không còn thông tin `User` ở runtime. Deserializer sẽ chỉ thấy raw `Box` và có thể phải dùng `Object` làm fallback; object lồng bên trong khi đó thường trở thành cấu trúc map/list tự nhiên của Jackson.
+If only `Box.class` is passed, Java no longer has `User` information at runtime. The deserializer will see only raw `Box` and may have to fall back to `Object`; nested objects will then typically become Jackson's natural map/list structures.
 
-### 6.2. Generic lồng nhau
+### 6.2. Nested Generics
 
-Với:
+With:
 
 ```java
 Box<List<User>> usersBox;
 ```
 
-`containedType(0)` là `List<User>`, không phải `User`. Khi deserializer được tìm qua `findContextualValueDeserializer()`, Jackson tiếp tục xử lý generic argument của `List<User>`.
+`containedType(0)` is `List<User>`, not `User`. When the deserializer is looked up via `findContextualValueDeserializer()`, Jackson continues resolving the generic argument of `List<User>`.
 
-Có thể đọc root:
+You can read at the root:
 
 ```java
 Box<List<User>> usersBox = mapper.readValue(
@@ -447,50 +447,50 @@ Box<List<User>> usersBox = mapper.readValue(
 );
 ```
 
-Nguyên tắc là giữ toàn bộ `JavaType` của `T` và giao cho Jackson xử lý đệ quy. Không tự lấy raw class rồi cast các phần tử bằng tay nếu không có yêu cầu đặc biệt.
+The principle is to preserve the entire `JavaType` of `T` and let Jackson handle it recursively. Do not pull out the raw class and cast elements manually unless there is a special requirement.
 
-## 7. Sử dụng contextual value deserializer đúng cách
+## 7. Using Contextual Value Deserializers Properly
 
-Trong `createContextual()`, nên tìm deserializer thông qua `DeserializationContext`:
+Inside `createContextual()`, look up deserializers through `DeserializationContext`:
 
 ```java
 JsonDeserializer<?> valueDeserializer =
         ctxt.findContextualValueDeserializer(valueType, property);
 ```
 
-API này giúp Jackson chọn deserializer theo `JavaType` và property hiện tại, đồng thời áp dụng contextualization cho kiểu con. Đây là cách phù hợp khi custom deserializer bao một kiểu khác và muốn tái sử dụng toàn bộ khả năng Databind của Jackson.
+This API lets Jackson select the deserializer according to `JavaType` and the current property while applying contextualization to the child type. This is the right approach when a custom deserializer wraps another type and wants to reuse Jackson's full Databind capabilities.
 
-Tránh tự tạo deserializer bằng `new SomeDeserializer()` cho kiểu con. Làm vậy có thể bỏ qua module, annotation, naming strategy, converter, mix-in hoặc custom deserializer mà ứng dụng đã đăng ký.
+Avoid manually instantiating deserializers with `new SomeDeserializer()` for child types. Doing so can bypass modules, annotations, naming strategies, converters, mix-ins, or custom deserializers registered by the application.
 
-Nếu kiểu con có polymorphic type metadata, custom deserializer cần giữ và áp dụng `TypeDeserializer` phù hợp để gọi `deserializeWithType()`. Không giả định một lời gọi `deserialize()` trực tiếp sẽ xử lý mọi type discriminator. Với generic wrapper có subtype đa hình, hãy kiểm tra riêng đường đi đó bằng test.
+If the child type has polymorphic type metadata, the custom deserializer must preserve and apply the appropriate `TypeDeserializer` to call `deserializeWithType()`. Do not assume a direct `deserialize()` call handles every type discriminator. For generic wrappers with polymorphic subtypes, test that path specifically.
 
-## 8. Dùng annotation trên property để chọn custom deserializer
+## 8. Using Property Annotations to Select Custom Deserializers
 
-`@JsonDeserialize` cho phép chọn deserializer ở các cấp khác nhau:
+`@JsonDeserialize` allows selecting deserializers at different levels:
 
-| Thuộc tính annotation | Phạm vi |
+| Annotation Attribute | Scope |
 |---|---|
-| `using` | Deserializer của chính property/type |
-| `contentUsing` | Deserializer của phần tử trong collection/array hoặc value trong container phù hợp |
-| `keyUsing` | Deserializer của key trong map |
-| `as` | Kiểu Java cụ thể để ánh xạ thay cho kiểu khai báo trong một số trường hợp |
-| `contentAs` | Kiểu cụ thể cho nội dung container |
-| `keyAs` | Kiểu cụ thể cho key map |
+| `using` | Deserializer for the property/type itself |
+| `contentUsing` | Deserializer for collection/array elements or values inside a matching container |
+| `keyUsing` | Deserializer for map keys |
+| `as` | Concrete Java type to map instead of declared type in certain cases |
+| `contentAs` | Concrete type for container contents |
+| `keyAs` | Concrete type for map keys |
 
-Ví dụ, một property là `List<LocalDate>` nhưng chỉ muốn custom deserializer áp dụng cho từng ngày:
+For example, a property is `List<LocalDate>` and you only want the custom deserializer applied to each date:
 
 ```java
 public class ScheduleRequest {
     @JsonDeserialize(contentUsing = FlexibleLocalDateDeserializer.class)
     private List<LocalDate> holidays;
 
-    // getter và setter
+    // getters and setters
 }
 ```
 
-Ở đây, `FlexibleLocalDateDeserializer` được dùng cho mỗi phần tử của `holidays`; nó không thay thế deserializer của toàn bộ `List`.
+Here, `FlexibleLocalDateDeserializer` is used for each element of `holidays`; it does not replace the deserializer for the entire `List`.
 
-Ví dụ với map value:
+Example with map values:
 
 ```java
 public class CalendarRequest {
@@ -499,11 +499,11 @@ public class CalendarRequest {
 }
 ```
 
-Nếu cần custom map key, dùng `keyUsing` với `KeyDeserializer` phù hợp. `ContextualDeserializer` xử lý value deserializer; cơ chế contextual cho key có extension point riêng theo API Jackson version đang dùng.
+If you need custom map keys, use `keyUsing` with an appropriate `KeyDeserializer`. `ContextualDeserializer` handles value deserializers; contextual mechanisms for keys have separate extension points depending on the Jackson version's API.
 
-## 9. Property context có thể lấy annotation của lớp chứa
+## 9. Property Context Can Access Annotations on the Enclosing Class
 
-Có những chính sách được đặt ở lớp chứa thay vì từng field, ví dụ một DTO quy định mọi ngày trong payload dùng một timezone hoặc một format cụ thể. `BeanProperty.getContextAnnotation()` có thể truy xuất annotation từ context class:
+Some policies are placed on the enclosing class rather than individual fields—for instance, a DTO specifying that all dates in a payload use a particular timezone or format. `BeanProperty.getContextAnnotation()` can retrieve annotations from the context class:
 
 ```java
 @Retention(RetentionPolicy.RUNTIME)
@@ -513,7 +513,7 @@ public @interface ApiDatePolicy {
 }
 ```
 
-Lớp DTO:
+DTO class:
 
 ```java
 @ApiDatePolicy(pattern = "dd/MM/uuuu")
@@ -523,7 +523,7 @@ public class LegacyDateRequest {
 }
 ```
 
-Trong `createContextual()`:
+Inside `createContextual()`:
 
 ```java
 ApiDatePolicy policy = property == null
@@ -535,32 +535,32 @@ String pattern = policy == null
         : policy.pattern();
 ```
 
-Deserializer có thể tạo formatter từ `pattern` và lưu formatter đó trong instance riêng. `DateTimeFormatter` là immutable và thread-safe, nên phù hợp để tái sử dụng.
+The deserializer can create a formatter from `pattern` and store it in its own instance. `DateTimeFormatter` is immutable and thread-safe, making it suitable for reuse.
 
-Nếu policy đặt ở nhiều cấp (field, getter, class, mix-in), hãy quy định thứ tự ưu tiên rõ ràng. Đừng để cùng một property nhận hai pattern mâu thuẫn mà không có quy tắc.
+If a policy can be placed at multiple levels (field, getter, class, mix-in), define a clear precedence order. Do not leave a single property receiving two conflicting patterns without a rule.
 
-## 10. Root deserializer và trường hợp `property == null`
+## 10. Root Deserializers and the `property == null` Case
 
-Một custom deserializer có thể được dùng trực tiếp ở root:
+A custom deserializer can be used directly at the root:
 
 ```java
 LocalDate date = mapper.readValue("\"2026-11-12\"", LocalDate.class);
 ```
 
-Khi không có bean property cụ thể, `BeanProperty` truyền vào `createContextual()` có thể là `null`. Vì vậy:
+When there is no specific bean property, `BeanProperty` passed into `createContextual()` can be `null`. Therefore:
 
-- Không gọi `property.getName()` trước khi kiểm tra null.
-- Không giả định có annotation trên field.
-- Có thể dùng `ctxt.getContextualType()` nếu cần kiểu hiện tại trong quá trình contextualization.
-- Nếu không có metadata property, áp dụng cấu hình mặc định an toàn.
+- Do not call `property.getName()` before checking for null.
+- Do not assume field annotations are present.
+- You can use `ctxt.getContextualType()` if you need the current type during contextualization.
+- If there is no property metadata, apply a safe default configuration.
 
-Với generic root, caller cần truyền `TypeReference<T>` hoặc `JavaType` để giữ generic metadata. `Class<T>` chỉ đủ cho kiểu không cần generic argument.
+For a generic root, the caller must pass `TypeReference<T>` or `JavaType` to preserve generic metadata. `Class<T>` is only sufficient for types without generic arguments.
 
-## 11. Không sửa trạng thái của deserializer dùng chung
+## 11. Do Not Mutate Shared Deserializer State
 
-Jackson có thể cache deserializer để tái sử dụng. Nếu một instance được dùng cho nhiều property, việc thay đổi field cấu hình bên trong `createContextual()` có thể gây rò rỉ cấu hình giữa các property hoặc giữa các request.
+Jackson can cache deserializers for reuse. If an instance is used across multiple properties, mutating configuration fields inside `createContextual()` can leak configuration between properties or across requests.
 
-Ví dụ thiết kế không an toàn:
+Unsafe design example:
 
 ```java
 public class BadDeserializer extends StdDeserializer<LocalDate>
@@ -577,13 +577,13 @@ public class BadDeserializer extends StdDeserializer<LocalDate>
         return this;
     }
 
-    // deserialize() dùng blankAsNull
+    // deserialize() uses blankAsNull
 }
 ```
 
-Nếu instance này được dùng cho hai field có policy khác nhau, lần contextualization sau có thể ghi đè cờ của lần trước.
+If this instance is used for two fields with different policies, a later contextualization may overwrite the flag of an earlier one.
 
-Thiết kế an toàn:
+Safe design:
 
 ```java
 @Override
@@ -596,28 +596,28 @@ public JsonDeserializer<?> createContextual(
 }
 ```
 
-Instance được tạo có trạng thái final và không thay đổi sau đó. Constructor mặc định có thể giữ cấu hình chung; `createContextual()` trả instance riêng theo property.
+The returned instance has final state that never changes afterward. The default constructor can hold general configuration; `createContextual()` returns a separate instance per property.
 
-Không lưu `JsonParser`, `DeserializationContext`, `BeanProperty` hoặc dữ liệu request vào field của deserializer để dùng cho lần đọc sau. Các đối tượng đó thuộc một lần xử lý cụ thể.
+Do not store `JsonParser`, `DeserializationContext`, `BeanProperty`, or request data in deserializer fields for later reads. Those objects belong to a single execution.
 
-## 12. Phân biệt contextualization với dependency resolution
+## 12. Distinguishing Contextualization from Dependency Resolution
 
-Jackson có thêm `ResolvableDeserializer`, dùng cho deserializer cần được liên kết hoặc hoàn thiện dependency sau khi instance được tạo, ví dụ một deserializer phụ thuộc vào deserializer khác trong cấu trúc đệ quy.
+Jackson also has `ResolvableDeserializer`, used for deserializers that need to link or finalize dependencies after creation—for example, a deserializer depending on another deserializer in a recursive structure.
 
-Hai cơ chế có mục tiêu khác nhau:
+The two mechanisms have different goals:
 
-| Interface | Mục đích |
+| Interface | Purpose |
 |---|---|
-| `ContextualDeserializer` | Điều chỉnh deserializer theo property/type context: annotation, format, generic type, property metadata |
-| `ResolvableDeserializer` | Hoàn tất việc resolve dependency của deserializer sau khi được tạo |
+| `ContextualDeserializer` | Adjust the deserializer for a property/type context: annotations, format, generic type, property metadata |
+| `ResolvableDeserializer` | Complete resolving deserializer dependencies after instantiation |
 
-Một class có thể cần cả hai interface trong trường hợp phức tạp. Tuy nhiên, với phần lớn custom deserializer theo property hoặc generic argument, `ContextualDeserializer` là extension point cần dùng.
+A class may need both interfaces in complex cases. However, for most custom deserializers scoped to a property or generic argument, `ContextualDeserializer` is the extension point to use.
 
-Không dùng `ResolvableDeserializer` chỉ để lấy tên property hoặc annotation; các thông tin đó thuộc contextualization.
+Do not use `ResolvableDeserializer` merely to obtain property names or annotations; that information belongs to contextualization.
 
-## 13. Kết hợp contextual deserializer với module đăng ký
+## 13. Combining a Contextual Deserializer with Module Registration
 
-Ngoài `@JsonDeserialize(using = ...)`, có thể đăng ký deserializer theo kiểu qua `SimpleModule`:
+In addition to `@JsonDeserialize(using = ...)`, a deserializer can be registered by type via `SimpleModule`:
 
 ```java
 SimpleModule module = new SimpleModule("custom-dates");
@@ -627,15 +627,15 @@ ObjectMapper mapper = new ObjectMapper();
 mapper.registerModule(module);
 ```
 
-Khi đăng ký toàn cục theo kiểu, deserializer vẫn có thể triển khai `ContextualDeserializer` để nhận property metadata. Tuy nhiên, policy mặc định phải phù hợp với mọi property không có annotation. Nếu chỉ một số field cần custom behavior, gắn `@JsonDeserialize` tại property thường làm phạm vi ảnh hưởng rõ hơn.
+When registered globally by type, the deserializer can still implement `ContextualDeserializer` to receive property metadata. However, its default policy must fit every unannotated property. If only a few fields need custom behavior, attaching `@JsonDeserialize` on those properties makes the scope of impact clearer.
 
-Nếu một module đã đăng ký deserializer toàn cục và property lại khai báo `using`, cần kiểm tra ưu tiên cấu hình trong ứng dụng thực tế. Không nên tạo nhiều nguồn cấu hình cạnh tranh mà không có quy tắc.
+If a module registers a global deserializer while a property also declares `using`, verify configuration precedence in the actual application. Avoid creating competing configuration sources without clear rules.
 
-## 14. Xử lý generic type lồng nhau và container
+## 14. Handling Nested Generic Types and Containers
 
-Khi `JavaType` mô tả một cấu trúc lồng nhau, hãy truyền nguyên `JavaType` cho Jackson thay vì tự tháo rời quá nhiều tầng.
+When `JavaType` describes a nested structure, pass the full `JavaType` to Jackson instead of dismantling too many layers manually.
 
-Ví dụ:
+Example:
 
 ```java
 JavaType userListType = mapper.getTypeFactory()
@@ -647,9 +647,9 @@ JavaType boxOfUsersType = mapper.getTypeFactory()
 Box<List<User>> result = mapper.readValue(json, boxOfUsersType);
 ```
 
-Trong custom `BoxDeserializer`, `containedType(0)` nhận được `List<User>`. `findContextualValueDeserializer()` sau đó lấy deserializer của cả list cùng element type `User`.
+Inside a custom `BoxDeserializer`, `containedType(0)` receives `List<User>`. `findContextualValueDeserializer()` then retrieves the deserializer for the whole list along with element type `User`.
 
-Với map:
+With maps:
 
 ```java
 JavaType mapType = mapper.getTypeFactory().constructMapType(
@@ -662,13 +662,13 @@ JavaType boxOfMapType = mapper.getTypeFactory()
         .constructParametricType(Box.class, mapType);
 ```
 
-`T` lúc này là `Map<String, List<User>>`. Custom wrapper không cần biết từng tầng cấu trúc; nó chỉ cần chuyển đúng `JavaType` của `T` cho Jackson.
+`T` here is `Map<String, List<User>>`. The custom wrapper does not need to understand every nesting level; it only needs to pass the full `JavaType` of `T` to Jackson.
 
-## 15. Xử lý polymorphic generic content
+## 15. Handling Polymorphic Generic Content
 
-Nếu `T` là kiểu cơ sở có các subtype được cấu hình bằng `@JsonTypeInfo`, custom wrapper cần bảo đảm type metadata của `T` cũng được áp dụng. Trong những custom deserializer tự gọi content deserializer trực tiếp, có thể cần lấy `TypeDeserializer` từ cấu hình và gọi `deserializeWithType()` cho value.
+If `T` is a base type with subtypes configured via `@JsonTypeInfo`, a custom wrapper must ensure `T`'s type metadata is also applied. In custom deserializers that invoke a content deserializer directly, you may need to fetch `TypeDeserializer` from configuration and call `deserializeWithType()` for the value.
 
-Ví dụ khái quát trong `createContextual()`:
+Conceptual example inside `createContextual()`:
 
 ```java
 TypeDeserializer typeDeserializer =
@@ -679,7 +679,7 @@ if (typeDeserializer != null) {
 }
 ```
 
-Trong `deserialize()`:
+Inside `deserialize()`:
 
 ```java
 Object value = typeDeserializer == null
@@ -687,20 +687,20 @@ Object value = typeDeserializer == null
         : valueDeserializer.deserializeWithType(parser, ctxt, typeDeserializer);
 ```
 
-Đoạn này chỉ cần khi content type có polymorphic metadata. Với kiểu cụ thể như `User` không có type discriminator, lời gọi `deserialize()` thông thường là đủ. Cần kiểm tra API cụ thể của Jackson version và test cả subtype ID hợp lệ lẫn không hợp lệ.
+This is only needed when the content type has polymorphic metadata. For concrete types such as `User` without a type discriminator, a regular `deserialize()` call suffices. Check the exact API of your Jackson version and test both valid and invalid subtype IDs.
 
-## 16. Xử lý lỗi theo property context
+## 16. Handling Errors with Property Context
 
-Contextual deserializer biết property đang được đọc, nhưng nên để Jackson xây dựng lỗi mapping có path thay vì tự ném một exception không có ngữ cảnh.
+A contextual deserializer knows which property is being read, yet it should let Jackson construct mapping errors with paths rather than throwing context-free exceptions.
 
-Các helper thường dùng:
+Commonly used helpers:
 
-- `ctxt.handleUnexpectedToken(...)`: báo token không đúng kiểu mong đợi.
-- `ctxt.handleWeirdStringValue(...)`: báo chuỗi không thể chuyển thành kiểu đích.
-- `ctxt.reportInputMismatch(...)`: báo dữ liệu không khớp hợp đồng với thông tin format.
-- `JsonMappingException.from(parser, message)`: tạo lỗi mapping gắn với parser hiện tại khi cần.
+- `ctxt.handleUnexpectedToken(...)`: reports a token not matching the expected type.
+- `ctxt.handleWeirdStringValue(...)`: reports a string that cannot be converted into the target type.
+- `ctxt.reportInputMismatch(...)`: reports input data failing contract requirements with format details.
+- `JsonMappingException.from(parser, message)`: creates a mapping error tied to the current parser when needed.
 
-Ví dụ:
+Example:
 
 ```java
 return ctxt.handleWeirdStringValue(
@@ -711,11 +711,11 @@ return ctxt.handleWeirdStringValue(
 );
 ```
 
-Không đưa secret hoặc toàn bộ payload nhạy cảm vào thông điệp lỗi. Jackson thường bổ sung đường dẫn property/array index khi lỗi đi qua quá trình mapping, giúp chẩn đoán vị trí dữ liệu sai.
+Do not include secrets or full sensitive payloads in error messages. Jackson usually appends the property/array-index path as the error propagates through mapping, making it easier to diagnose where invalid data occurred.
 
-## 17. Kiểm thử property-specific behavior
+## 17. Testing Property-Specific Behavior
 
-Với ví dụ `BlankAsNull`, cần xác nhận hai property cùng kiểu nhưng cho kết quả khác nhau:
+With the `BlankAsNull` example, verify that two properties of the same type yield different results:
 
 ```java
 @Test
@@ -734,7 +734,7 @@ void appliesDifferentPolicyPerDateProperty() throws Exception {
 }
 ```
 
-Test lỗi:
+Error test:
 
 ```java
 @Test
@@ -751,11 +751,11 @@ void rejectsBlankBookingDate() {
 }
 ```
 
-Test cần dùng đúng mapper đã đăng ký custom deserializer nếu annotation không đủ để khởi tạo. Ngoài ra, kiểm tra property có annotation trên field, getter hoặc constructor parameter theo cách model đang sử dụng.
+Tests must use the mapper with the custom deserializer registered if annotations alone do not instantiate it. Also test properties with annotations on fields, getters, or constructor parameters as used by the model.
 
-## 18. Kiểm thử generic type preservation
+## 18. Testing Generic Type Preservation
 
-Với `Box<User>`, test cần xác nhận object bên trong thực sự là `User`:
+With `Box<User>`, tests should verify that the inner object is actually `User`:
 
 ```java
 @Test
@@ -779,7 +779,7 @@ void readsBoxWithConcreteGenericType() throws Exception {
 }
 ```
 
-Test generic lồng nhau:
+Nested generic test:
 
 ```java
 Box<List<User>> box = mapper.readValue(
@@ -791,39 +791,39 @@ assertInstanceOf(List.class, box.getValue());
 assertInstanceOf(User.class, box.getValue().get(0));
 ```
 
-Nếu chỉ đọc bằng `Box.class`, test có thể cho thấy `value` trở thành `LinkedHashMap`. Đây là dấu hiệu generic type đã bị mất trước khi custom deserializer nhận được context.
+If read using only `Box.class`, the test may show `value` becoming a `LinkedHashMap`. This is a sign that the generic type was lost before the custom deserializer received its context.
 
-## 19. Những lỗi thường gặp
+## 19. Common Mistakes
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Solution |
 |---|---|---|
-| Cùng một kiểu nhưng hai field không thể có policy khác nhau | Deserializer chỉ dựa vào raw class | Implement `ContextualDeserializer`, đọc metadata từ `BeanProperty` |
-| Annotation không được nhìn thấy | `property` null hoặc annotation đặt ở phạm vi khác | Kiểm tra null; dùng `getAnnotation()`/`getContextAnnotation()` đúng phạm vi |
-| `Box<T>` đọc thành `LinkedHashMap` | Dùng raw `Box.class` hoặc generic argument không được giữ | Dùng `TypeReference<Box<User>>` hoặc `JavaType` |
-| Deserializer của kiểu con không dùng module đã đăng ký | Tự tạo deserializer bằng `new` | Dùng `ctxt.findContextualValueDeserializer()` |
-| Cấu hình property này ảnh hưởng property khác | Sửa field mutable trên deserializer dùng chung | Trả instance mới, bất biến từ `createContextual()` |
-| Root deserialize bị lỗi null pointer | Giả định `BeanProperty` luôn có giá trị | Có nhánh xử lý `property == null` |
-| Generic lồng nhau bị mất type | Chỉ dùng `getRawClass()` | Giữ và truyền `JavaType` đầy đủ |
-| Subtype generic không được nhận diện | Custom deserializer gọi `deserialize()` mà bỏ qua type metadata | Lấy `TypeDeserializer` và gọi `deserializeWithType()` khi cần |
-| Field thiếu và field null bị coi giống nhau ngoài ý muốn | Không theo dõi field có xuất hiện hay không | Dùng cờ `seen`, validation hoặc kiểu biểu diễn ba trạng thái |
+| Same type on two fields cannot have different policies | Deserializer relies only on raw class | Implement `ContextualDeserializer`, read metadata from `BeanProperty` |
+| Annotations are not visible | `property` is null or annotation is at another scope | Check for null; use `getAnnotation()`/`getContextAnnotation()` for the right scope |
+| `Box<T>` reads as `LinkedHashMap` | Used raw `Box.class` or generic argument was not preserved | Use `TypeReference<Box<User>>` or `JavaType` |
+| Child type's deserializer ignores registered modules | Instantiated deserializer manually with `new` | Use `ctxt.findContextualValueDeserializer()` |
+| One property's config affects another property | Mutated mutable field on shared deserializer | Return a new immutable instance from `createContextual()` |
+| Root deserialization throws NullPointerException | Assumed `BeanProperty` is always non-null | Add handling branch for `property == null` |
+| Nested generics lose type info | Used only `getRawClass()` | Preserve and pass full `JavaType` |
+| Generic subtype is not recognized | Custom deserializer called `deserialize()` skipping type metadata | Obtain `TypeDeserializer` and call `deserializeWithType()` when needed |
+| Missing field and null field are accidentally treated identically | Not tracking whether the field appeared | Use a `seen` flag, validation, or a tri-state representation |
 
-## 20. Quy trình triển khai contextual deserializer
+## 20. Workflow for Implementing a Contextual Deserializer
 
-Khi cần custom deserializer phụ thuộc property hoặc generic type, có thể thực hiện theo trình tự:
+When you need a custom deserializer that depends on property or generic type, follow this sequence:
 
-1. Tạo deserializer cơ sở có constructor mặc định để Jackson có thể khởi tạo.
+1. Create a base deserializer with a default constructor so Jackson can instantiate it.
 2. Implement `ContextualDeserializer`.
-3. Trong `createContextual()`, xử lý trường hợp `property == null`.
-4. Lấy annotation/property metadata bằng `BeanProperty`.
-5. Lấy `JavaType` đầy đủ từ `property.getType()` hoặc contextual type hiện tại.
-6. Với wrapper generic, lấy `containedType(index)`, `getContentType()` hoặc `getKeyType()` phù hợp.
-7. Tìm deserializer của kiểu con bằng `ctxt.findContextualValueDeserializer()`.
-8. Tạo và trả instance mới chứa cấu hình final, không sửa trạng thái dùng chung.
-9. Trong `deserialize()`, đọc token và ủy quyền phần giá trị con cho deserializer đã contextualize.
-10. Kiểm thử nhiều property, generic lồng nhau, root value, null, field thiếu và lỗi kiểu.
+3. In `createContextual()`, handle the `property == null` case.
+4. Retrieve annotation/property metadata via `BeanProperty`.
+5. Retrieve the full `JavaType` from `property.getType()` or the current contextual type.
+6. For generic wrappers, extract `containedType(index)`, `getContentType()`, or `getKeyType()` as appropriate.
+7. Look up the child type's deserializer with `ctxt.findContextualValueDeserializer()`.
+8. Create and return a new instance holding final configuration without mutating shared state.
+9. In `deserialize()`, read tokens and delegate the child value to the contextualized deserializer.
+10. Test multiple properties, nested generics, root values, nulls, missing fields, and type errors.
 
-## 21. Ghi nhớ
+## 21. Takeaways
 
-`ContextualDeserializer` cho phép Jackson điều chỉnh một custom deserializer theo property hoặc generic type đang được xử lý. `BeanProperty` cung cấp tên, kiểu đầy đủ và annotation; `JavaType` giữ generic argument; `DeserializationContext.findContextualValueDeserializer()` giúp tìm deserializer của kiểu con theo đúng cấu hình ứng dụng.
+`ContextualDeserializer` enables Jackson to adapt a custom deserializer to the property or generic type being processed. `BeanProperty` provides name, full type, and annotations; `JavaType` retains generic arguments; `DeserializationContext.findContextualValueDeserializer()` locates child-type deserializers according to application configuration.
 
-Hãy tạo instance contextual bất biến thay vì sửa trạng thái của deserializer dùng chung. Xử lý `property == null`, giữ đầy đủ generic metadata và áp dụng type metadata khi kiểu con có polymorphism. Cách làm này giúp một deserializer có thể tái sử dụng an toàn ở nhiều property và nhiều cấu trúc generic mà vẫn tôn trọng chính sách riêng của từng ngữ cảnh.
+Create immutable contextual instances instead of mutating shared deserializer state. Handle `property == null`, preserve full generic metadata, and apply type metadata when child types are polymorphic. This approach lets one deserializer be safely reused across many properties and generic structures while respecting the distinct policy of each context.

@@ -1,70 +1,70 @@
-# Khôi phục dữ liệu vào môi trường cô lập để kiểm chứng
+# Restoring Data into an Isolated Environment for Verification
 
-## 1. Bài toán: “có file backup” chưa chứng minh “phục hồi được”
+## 1. The Problem: “Having a Backup File” Does Not Prove “Recoverability”
 
-Một nhóm vận hành ứng dụng đa container bằng **Docker Compose**: API nhận yêu cầu, PostgreSQL chứa dữ liệu giao dịch, Redis giữ cache, worker xử lý hàng đợi. Một tác vụ đã tạo file `labdb.dump` mỗi đêm; dashboard backup báo xanh. Nhưng khi sự cố xóa nhầm bảng xảy ra, nhóm mới phát hiện file dump không đọc được, thiếu schema, không có quyền restore hoặc phải thử khôi phục ngay trên database đang phục vụ người dùng.
+A team operates a multi-container application with **Docker Compose**: an API serves requests, PostgreSQL holds transactional data, Redis caches reads, and a worker processes queues. A nightly job created `labdb.dump`; the backup dashboard showed green. Yet when an accidental table drop occurred, the team discovered the dump file was unreadable, lacked a schema, lacked restore privileges, or forced them to test recovery directly against the live user-facing database.
 
-Để tránh trường hợp này, cần **diễn tập khôi phục (restore drill)** trên một **môi trường đích cô lập** trước khi phụ thuộc vào bản backup:
+To prevent this, run a **restore drill** in an **isolated target environment** before relying on any backup:
 
-1. Xác định rõ bản backup, nguồn gốc, thời điểm, phiên bản PostgreSQL và phạm vi dữ liệu.
-2. Tạo môi trường khôi phục riêng, không chia sẻ dữ liệu, credential và endpoint với nguồn.
-3. Kiểm tra file dump/metadata và restore vào một database đích mới.
-4. Chạy phép thử cấu trúc, ràng buộc, dữ liệu và khả năng khởi động ứng dụng.
-5. Ghi kết quả, thời gian khôi phục, giới hạn và cách xử lý thất bại.
-6. Dọn riêng tài nguyên diễn tập, **không đụng dữ liệu nguồn**.
+1. Clearly identify the backup file, provenance, timestamp, PostgreSQL version, and data scope.
+2. Create a separate recovery environment sharing no data, credentials, or endpoints with source.
+3. Inspect the dump file/metadata and restore into a new target database.
+4. Run structural, constraint, data, and application startup checks.
+5. Record results, recovery duration, limitations, and failure handling.
+6. Clean up only the drill resources, **leaving source data untouched**.
 
-Bài học này thuộc chương **Sao lưu và phục hồi** của module **DEVOPS_DOCKER_COMPOSE**. Trọng tâm không chỉ là chạy `pg_restore`, mà là **chứng minh một bản sao lưu có thể dùng được trong ranh giới Compose kiểm soát**, bao gồm project, network, named volume, secrets, healthcheck, quyền và quy trình kiểm chứng.
+This lesson belongs to the **Backups and Recovery** chapter of the **DEVOPS_DOCKER_COMPOSE** module. The focus is not merely running `pg_restore`, but **proving a backup is usable within controlled Compose boundaries**—covering projects, networks, named volumes, secrets, healthchecks, permissions, and verification procedures.
 
-> **Nguyên tắc:** Không chạy thử restore lên production, không trỏ công cụ restore vào database nguồn, không dùng `--clean`/`dropdb` tùy tiện, và không xóa named volume để “làm lại”. Một bản backup chỉ đáng tin hơn sau khi đã **khôi phục thành công ở nơi tách biệt và kiểm chứng được bằng dữ liệu thật**.
+> **Rule:** Never test restores against production, never point restore tools at the source database, never run `--clean`/`dropdb` recklessly, and never delete named volumes to “start over.” A backup earns trust only after it has been **successfully restored in isolation and verified against real data criteria**.
 
-## 2. Các khái niệm: backup, restore, recovery và verification
+## 2. Concepts: Backup, Restore, Recovery, and Verification
 
-| Khái niệm | Câu hỏi trả lời | Ví dụ |
+| Concept | Question Answered | Example |
 |---|---|---|
-| **Backup** | Có tạo và lưu bản sao dữ liệu hay không? | `pg_dump -Fc` xuất logical archive |
-| **Restore** | Có tái tạo dữ liệu từ bản sao vào đích không? | `pg_restore` vào DB đích mới |
-| **Recovery** | Hệ thống có quay lại trạng thái phục vụ mục tiêu được không? | DB + schema + roles + ứng dụng + kết nối hoạt động |
-| **Verification** | Có bằng chứng dữ liệu và tính năng đúng không? | Số bản ghi, tổng tiền, constraints, smoke test |
-| **Restore drill** | Quy trình phục hồi có lặp lại được và được đo không? | CI/test định kỳ, ghi thời gian và kết quả |
-| **Isolation** | Khôi phục thử có thể ảnh hưởng nguồn/production không? | Project/Engine/network/credential/dữ liệu tách biệt |
+| **Backup** | Was a data copy created and stored? | `pg_dump -Fc` exports a logical archive |
+| **Restore** | Can data be recreated from the copy into a target? | `pg_restore` into a fresh target DB |
+| **Recovery** | Can the system return to its target serving state? | DB + schema + roles + application + connections working |
+| **Verification** | Is there evidence that data and behavior are accurate? | Row counts, sums, constraints, smoke tests |
+| **Restore drill** | Is the recovery procedure repeatable and timed? | Periodic CI/test run recording duration and results |
+| **Isolation** | Could the test restore affect source/production? | Separate project/Engine/network/credentials/data |
 
-**Backup thành công** chỉ chứng minh công cụ đã tạo một artifact tại thời điểm nào đó. `pg_restore` trả exit code 0 chỉ là **bước đầu**. Bạn còn cần đối chiếu dữ liệu, schema, quyền, phiên bản và đường đi từ ứng dụng đến DB.
+A **successful backup** only proves the tool created an artifact at a point in time. `pg_restore` exiting with code 0 is just **the first step**. You still need to verify data, schemas, permissions, versions, and the application-to-DB path.
 
-### 2.1. RPO và RTO cần được đặt trước khi diễn tập
+### 2.1. Define RPO and RTO Before the Drill
 
-- **RPO (Recovery Point Objective):** mức mất mát dữ liệu tối đa có thể chấp nhận, thường thể hiện theo độ cũ của điểm phục hồi. Ví dụ RPO 1 giờ nghĩa là cần phương án khôi phục đủ gần sự cố, không phải chỉ có file dump đêm qua.
-- **RTO (Recovery Time Objective):** thời gian tối đa được phép để dịch vụ quay lại mức hoạt động đã định nghĩa sau sự cố.
-- **Restore duration:** khoảng từ khi bắt đầu dựng đích đến khi dữ liệu được khôi phục; đây chỉ là **một phần** của RTO.
-- **Verification duration:** thời gian kiểm tra dữ liệu, schema, quyền và ứng dụng; phải tính vào bài diễn tập.
+- **RPO (Recovery Point Objective):** the maximum acceptable data loss, usually expressed as the age of the recovery point. For instance, a 1-hour RPO requires a recovery mechanism close enough to the incident, not merely last night's dump.
+- **RTO (Recovery Time Objective):** the maximum time allowed for the service to return to a defined operating level after an incident.
+- **Restore duration:** the time from starting target provisioning until data is loaded; this is only **one portion** of RTO.
+- **Verification duration:** the time to verify data, schemas, permissions, and the application; this must be included in the drill.
 
-Ví dụ giả định: một dump hoàn thành lúc 02:00, sự cố lúc 11:00; nếu không có WAL/PITR hoặc các backup bổ sung, không thể tự tuyên bố RPO 1 giờ chỉ vì dump còn nguyên. Nếu restore mất 15 phút nhưng ứng dụng cần 45 phút để kiểm chứng và mở traffic, không thể quảng cáo RTO 15 phút.
+Hypothetical example: a dump finishes at 02:00 and an incident hits at 11:00; without WAL/PITR or interim backups, you cannot claim a 1-hour RPO just because the dump is intact. If restore takes 15 minutes but the app needs 45 minutes to verify and reopen traffic, you cannot advertise a 15-minute RTO.
 
-**Bài lab dưới đây là diễn tập với dữ liệu giả**, không đo SLA thật. Người học có thể tự bấm giờ; không coi con số ví dụ thành cam kết production.
+**The lab below is a drill using synthetic data**, not a real SLA measurement. Learners may time themselves; never treat example numbers as production commitments.
 
-### 2.2. Chọn đúng mức kiểm chứng
+### 2.2. Choosing the Right Verification Depth
 
 ```mermaid
 flowchart TD
-    B["Bản backup được nhận"]
-    Meta["Provenance, checksum,<br/>PostgreSQL version, phạm vi"]
-    Iso["Môi trường đích cô lập:<br/>Engine/project/network/volume/secret"]
-    Load["Khôi phục bằng pg_restore<br/>vào DB trống"]
-    SQL["Schema, row count, tổng,<br/>constraints, sequences"]
-    App["App smoke test, logs,<br/>integrations được vô hiệu hóa"]
-    Report["Biên bản PASS/FAIL,<br/>RPO/RTO đo được"]
+    B["Backup received"]
+    Meta["Provenance, checksum,<br/>PostgreSQL version, scope"]
+    Iso["Isolated target environment:<br/>Engine/project/network/volume/secret"]
+    Load["Restore with pg_restore<br/>into empty DB"]
+    SQL["Schema, row counts, totals,<br/>constraints, sequences"]
+    App["App smoke test, logs,<br/>integrations disabled"]
+    Report["PASS/FAIL report,<br/>measured RPO/RTO"]
     B --> Meta --> Iso --> Load --> SQL --> App --> Report
 ```
 
-Một phép `pg_restore --list` chỉ xác nhận có thể đọc **mục lục archive**, **không** xác nhận toàn bộ dữ liệu đã khôi phục hay ứng dụng dùng được. Ngược lại, một endpoint HTTP trả 200 sau restore **không** chứng minh mọi bản ghi/constraint đều đúng.
+Running `pg_restore --list` only confirms the **archive table of contents** can be read—it does **not** confirm all data restored or that the application works. Conversely, an HTTP 200 after restore **does not** prove every row and constraint is valid.
 
-## 3. “Môi trường cô lập” nghĩa là gì trong Docker Compose?
+## 3. What Does “Isolated Environment” Mean in Docker Compose?
 
-### 3.1. Ba ranh giới kỹ thuật trong lab
+### 3.1. Three Technical Boundaries in the Lab
 
-Hai project được khởi tạo bằng cùng `compose.yaml` nhưng dùng `-p` khác nhau:
+Two projects are created from the same `compose.yaml` using different `-p` flags:
 
 ```text
-Docker Engine thử nghiệm (cùng máy hoặc VM lab)
+Test Docker Engine (same machine or lab VM)
 │
 ├── Compose project: dr-source
 │   ├── db (postgres:17-alpine)
@@ -79,34 +79,34 @@ Docker Engine thử nghiệm (cùng máy hoặc VM lab)
     └── secret source: secrets/recovery_password.txt
 
 Host CLI workspace
-└── backups/labdb.dump  (binary archive, có checksum)
+└── backups/labdb.dump  (binary archive, with checksum)
 ```
 
-**Project name** giúp Compose tách tên container, network và named volume theo project. **Mạng `internal: true`** hạn chế kết nối ra ngoài qua mạng Compose đó. **Không khai báo `ports`** nên PostgreSQL không được publish ra host.
+The **project name** lets Compose isolate container, network, and named volume names per project. An **`internal: true` network** restricts outbound connectivity through that Compose network. **Omitting `ports`** prevents PostgreSQL from publishing a host port.
 
-Ngoài ra, secret file cho nguồn và đích là **hai file khác nhau**. Công cụ restore hoạt động trên container **đích `dr-verify`**, không kết nối production endpoint nào.
+Additionally, the secret files for source and target are **two separate files**. Restore tools operate on the **target `dr-verify` container**, never connecting to any production endpoint.
 
-### 3.2. Project riêng không phải ranh giới bảo mật tuyệt đối
+### 3.2. Separate Projects Are Not an Absolute Security Boundary
 
-| Cơ chế | Giúp gì? | Không bảo đảm điều gì? |
+| Mechanism | What It Helps With | What It Does Not Guarantee |
 |---|---|---|
-| `-p dr-source` / `-p dr-verify` | Tách tên và tài nguyên do Compose tạo | Không ngăn người có quyền Docker Engine điều khiển cả hai |
-| Named volume không khai báo `name` cố định | Mỗi project có dữ liệu DB riêng | Không bảo vệ nếu operator cố ý mount volume khác |
-| Network `internal: true` | Ngăn external connectivity từ network đó theo Docker network model | Không thay firewall/host hardening hoặc kiểm soát Engine |
-| Không khai báo `ports` | Không mở cổng DB trực tiếp trên host | Không ngăn container cùng network truy cập DB |
-| Secret source riêng | Không tái sử dụng credential nguồn ở đích | Không tự quản lý rotation, ACL hay quyền xem daemon |
-| Image/tag riêng | Có thể chốt phiên bản tương thích khi diễn tập | Không tự bảo đảm image an toàn hoặc đầy đủ extension |
+| `-p dr-source` / `-p dr-verify` | Separates names and Compose-created resources | Does not prevent a user with Docker Engine access from controlling both |
+| Named volume without fixed `name` | Each project gets its own DB storage | Does not protect if an operator explicitly mounts the other volume |
+| `internal: true` network | Prevents external connectivity over that network per Docker's model | Does not replace firewalls, host hardening, or Engine access controls |
+| No `ports` declared | Does not expose DB port directly on host | Does not stop containers on the same network from reaching DB |
+| Separate secret sources | Avoids reusing source credentials on target | Does not manage rotation, ACLs, or daemon inspect rights |
+| Separate image/tag | Pins compatible versions during drills | Does not guarantee image security or required extensions |
 
-**Đối với backup production có dữ liệu nhạy cảm, mức an toàn cao hơn thường là một Docker Engine/VM/VPC hoặc tài khoản hạ tầng riêng**, network egress bị chặn, credential chỉ có quyền cần thiết, truy cập có audit, retention giới hạn và dữ liệu được masking/anonymization theo chính sách.
+**For production backups holding sensitive data, stronger isolation typically means a separate Docker Engine, VM, VPC, or infrastructure account**, blocked network egress, least-privilege credentials, audited access, limited retention, and policy-compliant data masking/anonymization.
 
-Đừng diễn giải hai project trên **cùng một Engine** là “air gap” thực sự. Một người có quyền Docker daemon thường có khả năng rất mạnh với container, network và volume.
+Do not interpret two projects on **the same Engine** as a true “air gap.” Anyone with Docker daemon privileges generally wields powerful control over containers, networks, and volumes.
 
-### 3.3. Những cấu hình làm mất cô lập
+### 3.3. Configurations That Break Isolation
 
-Các lựa chọn cần đánh giá hoặc tránh trong môi trường phục hồi:
+Options to avoid or carefully evaluate in a recovery environment:
 
 ```yaml
-# PHẢN VÍ DỤ: không đưa nguyên vào bài lab.
+# ANTI-PATTERN: do not put this in the lab.
 services:
   db:
     container_name: shared-db
@@ -117,159 +117,159 @@ services:
       - /production/pgdata:/var/lib/postgresql/data
 ```
 
-Các vấn đề:
+Issues:
 
-- `container_name` cố định có thể va chạm giữa project.
-- `network_mode: host` dùng network host, phá giả định network project.
-- `ports: "5432:5432"` công bố DB trên host.
-- Bind mount vào `/production/pgdata` có thể ghi trực tiếp vào dữ liệu nguồn.
-- `external: true` hoặc `name: shared-volume` ở volume/network có thể khiến tài nguyên được dùng chung ngoài ý muốn.
+- Fixed `container_name` collides across projects.
+- `network_mode: host` uses the host network, breaking project network isolation.
+- `ports: "5432:5432"` exposes the DB on the host.
+- Bind-mounting `/production/pgdata` writes directly into source data.
+- `external: true` or `name: shared-volume` on volumes/networks can silently share resources.
 
-Khi làm recovery drill, kiểm tra **resolved Compose model** và mounts thật trước khi chạy restore, không chỉ nhìn tệp YAML gốc.
+During a recovery drill, inspect the **resolved Compose model** and actual mounts before running restore—never rely solely on reading the base YAML.
 
-## 4. Hiểu loại backup trước khi chọn công cụ restore
+## 4. Understand the Backup Type Before Choosing Restore Tools
 
-### 4.1. Logical dump PostgreSQL
+### 4.1. Logical PostgreSQL Dumps
 
-Các công cụ liên quan:
+Relevant tools:
 
-| Công cụ | Đầu ra/đích | Vai trò |
+| Tool | Output / Target | Role |
 |---|---|---|
-| `pg_dump -Fc` | File archive custom format | Xuất một database theo snapshot nhất quán, có mục lục, dùng với `pg_restore` |
-| `pg_restore -l` | Mục lục archive | Xem object entries; không thực thi restore |
-| `pg_restore -d targetdb` | Database đích | Tái tạo schema và data từ archive |
-| `psql -f script.sql` | Database đích | Chạy SQL script, dùng với plain SQL dump hoặc verification |
-| `pg_dumpall --globals-only` | SQL script | Sao lưu global objects như roles/tablespaces khi cần |
-| Base backup + WAL | Tập dữ liệu physical/WAL | Phục hồi instance/PITR, khác logical dump một DB |
+| `pg_dump -Fc` | Custom-format archive file | Exports one database as a consistent snapshot with a TOC, for `pg_restore` |
+| `pg_restore -l` | Archive table of contents | Lists object entries; does not execute a restore |
+| `pg_restore -d targetdb` | Target database | Rebuilds schema and data from the archive |
+| `psql -f script.sql` | Target database | Runs SQL scripts, used with plain SQL dumps or verification |
+| `pg_dumpall --globals-only` | SQL script | Backs up global objects like roles/tablespaces when needed |
+| Base backup + WAL | Physical/WAL dataset | Instance recovery / PITR, distinct from a single-DB logical dump |
 
-Bài lab dùng **PostgreSQL 17** ở cả nguồn và đích, cùng logical archive `-Fc`. Cách này giúp tránh một lớp rủi ro tương thích phiên bản.
+This lab uses **PostgreSQL 17** on both source and target alongside a `-Fc` logical archive. This eliminates a whole class of version-compatibility issues.
 
-### 4.2. Những gì logical dump một DB không bao phủ
+### 4.2. What a Single-DB Logical Dump Does Not Cover
 
-`pg_dump` **không phải** backup toàn bộ Docker Compose project. Tùy hệ thống, bạn còn phải có:
+`pg_dump` is **not** a backup of the entire Docker Compose project. Depending on your system, you still need:
 
-- Roles, quyền global, tablespaces và cấu hình cluster.
-- Database khác cùng instance.
-- File upload/object storage và dữ liệu ngoài PostgreSQL.
-- Redis persistence, queue messages, cache/session hoặc external services.
-- Image, Compose files, biến môi trường, secret references, phiên bản migration.
-- WAL/PITR nếu RPO yêu cầu khôi phục tới một thời điểm gần sự cố.
-- Encryption keys, certificate và quy trình rotation.
-- Metadata backup: provenance, UTC timestamp, checksum, retention.
+- Roles, global privileges, tablespaces, and cluster configuration.
+- Other databases on the same instance.
+- Uploaded files, object storage, and data outside PostgreSQL.
+- Redis persistence, queue messages, cache/session state, or external services.
+- Images, Compose files, environment variables, secret references, and migration versions.
+- WAL/PITR if RPO demands recovering close to an incident timestamp.
+- Encryption keys, certificates, and rotation procedures.
+- Backup metadata: provenance, UTC timestamp, checksum, retention.
 
-Không thể lấy một dump duy nhất rồi khẳng định toàn bộ stack đã được backup và có thể khôi phục nguyên trạng.
+You cannot take a single dump and claim the whole stack is backed up and restorable as-is.
 
-### 4.3. Không copy trực tiếp PGDATA đang ghi để làm backup tùy tiện
+### 4.3. Do Not Arbitrarily Copy Live PGDATA as a Backup
 
-Một thao tác kiểu:
+An operation like:
 
 ```bash
-# PHẢN VÍ DỤ — không dùng để backup PostgreSQL đang hoạt động:
+# ANTI-PATTERN — do not use to back up an active PostgreSQL:
 docker cp some-running-db:/var/lib/postgresql/data ./pgdata-copy
 ```
 
-không tự tạo snapshot nhất quán của database đang ghi. Với physical backup, cần công cụ/snapshot/quiesce/WAL và quy trình được PostgreSQL/storage hỗ trợ. Bài này dùng `pg_dump` và kiểm chứng `pg_restore`.
+does not automatically create a consistent snapshot of a writing database. Physical backups require PostgreSQL/storage-supported tools, snapshots, quiescing, and WAL workflows. This lesson uses `pg_dump` and verifies with `pg_restore`.
 
-### 4.4. Cẩn thận với phiên bản pg_dump/pg_restore và extensions
+### 4.4. Mind `pg_dump`/`pg_restore` Versions and Extensions
 
-- Dùng client dump/restore tương thích với phiên bản PostgreSQL nguồn và đích.
-- Không giả định có thể restore dump từ phiên bản PostgreSQL **mới** vào server **cũ** mà không có điều chỉnh.
-- Extension, collation, encoding, locale và hệ điều hành có thể gây khác biệt hành vi dù SQL restore không báo lỗi.
-- Custom archive giúp xem mục lục và chọn nội dung restore; vẫn cần SQL/app verification.
-- Nếu đổi major version khi diễn tập, lập thêm test cho migrations, index/extension behavior và query compatibility.
+- Use dump/restore clients compatible with both source and target PostgreSQL versions.
+- Do not assume a dump from a **newer** PostgreSQL version can restore into an **older** server without adjustments.
+- Extensions, collations, encodings, locales, and host OSes can change behavior even when SQL restore reports no errors.
+- Custom archives let you inspect the TOC and choose objects to restore; SQL/app verification is still mandatory.
+- If changing major versions during a drill, add tests for migrations, index/extension behavior, and query compatibility.
 
-Trong lab, dùng cùng image tag `postgres:17-alpine` cho hai project để tập trung vào cơ chế cô lập và kiểm chứng.
+In the lab, use the same `postgres:17-alpine` image tag on both projects to focus on isolation and verification mechanics.
 
-## 5. Những lớp bằng chứng của một restore drill có thể tin cậy
+## 5. Evidence Layers of a Trustworthy Restore Drill
 
-### 5.1. Bảng acceptance criteria
+### 5.1. Acceptance Criteria Table
 
-| Lớp | Kiểm tra | Điều kiện PASS mẫu |
+| Layer | Check | Sample PASS Condition |
 |---|---|---|
-| File | Artifact tồn tại, kích thước hợp lý, checksum được ghi nhận | SHA-256 của file được kiểm tra trùng manifest |
-| Format | `pg_restore --list` đọc archive | Exit code 0; có TABLE và TABLE DATA mong đợi |
-| Đích | Context/project/volume/secret/network cô lập | `dr-verify` không dùng volume của `dr-source` |
-| Restore | `pg_restore` trả 0 trong DB đích mới | Không có lỗi SQL; transaction được commit |
-| Schema | Table, primary key, unique/check constraints và indexes | Query catalog/insert test theo mục đích |
-| Dữ liệu | Record count, tập key và tổng tiền | So khớp baseline do nguồn ghi lúc backup |
-| Sequence | ID tiếp theo không va chạm | Insert thử có thể thành công theo transaction rollback |
-| Quyền | App role đọc/ghi đúng phạm vi | Không dựa vào superuser của lab trong production |
-| Ứng dụng | Health/readiness và nghiệp vụ đọc mẫu | Pass trong môi trường **không gửi side effects** |
-| Cô lập | Không có email/webhook/payment/queue outbound thật | Egress bị kiểm soát; job gây tác dụng phụ bị tắt |
-| Thời gian | Đo restore + verify và so với mục tiêu | Có số liệu thật, không chỉ ước lượng |
-| Kết quả | Báo cáo PASS/FAIL và người xác nhận | Artifact và runbook có traceability |
+| File | Artifact exists, reasonable size, checksum recorded | File SHA-256 verified against manifest |
+| Format | `pg_restore --list` reads the archive | Exit code 0; expected TABLE and TABLE DATA entries present |
+| Target | Context/project/volume/secret/network isolated | `dr-verify` does not use `dr-source` volumes |
+| Restore | `pg_restore` returns 0 on fresh target DB | Zero SQL errors; transaction committed |
+| Schema | Tables, primary keys, unique/check constraints, indexes | Catalog queries and purposeful insert tests pass |
+| Data | Record counts, key sets, and totals | Match baseline recorded by source at backup time |
+| Sequences | Next IDs do not collide | Rollback-wrapped insert test succeeds |
+| Permissions | App role reads/writes within proper scope | Do not rely on lab superuser in production |
+| Application | Health/readiness and sample read flows | Passes in an environment **with side effects disabled** |
+| Isolation | No real outbound emails/webhooks/payments/queues | Egress controlled; side-effect jobs disabled |
+| Timing | Measure restore + verify against targets | Actual numbers recorded, not estimates |
+| Outcome | PASS/FAIL report and reviewer sign-off | Traceable artifacts and runbook |
 
-Trong lab, chúng ta thực hiện những lớp có thể chứng minh bằng SQL, checksum, Docker Inspect và Compose. Kiểm thử quyền ứng dụng/side effect của production cần runbook riêng.
+In the lab, we execute the layers provable with SQL, checksums, Docker Inspect, and Compose. Testing production app permissions and side-effect blocks requires a separate runbook.
 
-### 5.2. Baseline phải gắn với điểm backup
+### 5.2. Baselines Must Anchor to the Backup Point
 
-Nếu nguồn tiếp tục ghi sau khi dump được tạo, **số dòng hiện tại của nguồn** có thể khác dump mà không có lỗi. Hãy dùng:
+If source continues accepting writes after the dump is taken, **current source row counts** will legitimately differ from the dump. Rely on:
 
-- Dữ liệu baseline được tạo cố định trước backup trong lab.
-- Timestamp/snapshot và manifest của bản backup thật.
-- Test nghiệp vụ được đo tại thời điểm tương ứng.
-- Các tiêu chí chấp nhận theo RPO, thay vì ép backup phải bằng dữ liệu nguồn **hiện tại**.
+- Fixed baseline data created before backup in the lab.
+- Timestamps/snapshots and manifests for real backups.
+- Business tests aligned to that timestamp.
+- Acceptance criteria tied to RPO, rather than forcing the backup to equal **live** source data.
 
-Đừng kết luận khôi phục sai chỉ vì production tiếp tục nhận đơn hàng sau thời điểm backup.
+Never conclude a restore is broken simply because production kept receiving orders after the backup timestamp.
 
-## 6. Quy trình an toàn trước khi bắt đầu restore
+## 6. Safety Procedure Before Starting a Restore
 
-### 6.1. Preflight sáu câu hỏi
+### 6.1. Six-Question Preflight
 
-1. **Nguồn là gì?** Tên DB, Engine, project, phiên bản và dữ liệu nào được phép sao lưu?
-2. **Đích là gì?** Engine/project/DB mới, volume nào, secret nào, có thực sự tách nguồn không?
-3. **Artifact ở đâu?** Được cấp quyền đọc, có checksum/provenance, có bị hỏng không?
-4. **Dữ liệu có nhạy cảm không?** Có quyền đưa vào test/DR workspace và chính sách hủy/ẩn danh không?
-5. **Lệnh có phá dữ liệu không?** Có `--clean`, `--create`, `dropdb`, `down -v`, mounts external hay không?
-6. **Khi nào coi là PASS?** Có assertions dữ liệu, schema và application smoke test nào?
+1. **What is the source?** DB name, Engine, project, version, and which data is authorized for backup?
+2. **What is the target?** New Engine/project/DB, which volume, which secret, and is it genuinely separated from source?
+3. **Where is the artifact?** Authorized read access, checksum/provenance present, uncorrupted?
+4. **Is the data sensitive?** Authorized for test/DR workspace, with destruction/anonymization policy in place?
+5. **Are commands destructive?** Any `--clean`, `--create`, `dropdb`, `down -v`, or external mounts?
+6. **What defines PASS?** Which data, schema, and application smoke assertions must succeed?
 
-### 6.2. Tách quyền đọc từ nguồn và quyền ghi ở đích
+### 6.2. Separating Source Read Permissions from Target Write Permissions
 
-Một mô hình production đúng hướng:
+A sound production pattern:
 
 ```mermaid
 flowchart LR
-    Prod["Nguồn production<br/>read-only backup account"]
+    Prod["Production source<br/>read-only backup account"]
     Artifact["Backup repository<br/>checksum + encryption"]
-    Staging["DR isolated Engine<br/>restore account/DB mới"]
-    Verify["Verification SQL + app smoke<br/>network egress disabled"]
-    Report["Biên bản + đo RTO/RPO"]
-    Prod -->|"backup có audit"| Artifact
-    Artifact -->|"artifact được phê duyệt"| Staging
+    Staging["DR isolated Engine<br/>new restore account/DB"]
+    Verify["SQL verification + app smoke<br/>network egress disabled"]
+    Report["Report + RTO/RPO measurement"]
+    Prod -->|"audited backup"| Artifact
+    Artifact -->|"approved artifact"| Staging
     Staging --> Verify
     Verify --> Report
 ```
 
-Nguồn và đích phải có quyền riêng. Trong lab để đơn giản, thao tác `pg_dump` và `pg_restore` qua local Unix socket của database container bằng role `labuser`, **không phải** mẫu cấp quyền production. Trong triển khai thật, tạo account backup hạn chế và account restore riêng; hạn chế quyền superuser, kiểm tra owner/ACL và tin cậy archive trước khi thực thi.
+Source and target must have distinct permissions. For simplicity in the lab, `pg_dump` and `pg_restore` run over the database container's local Unix socket as `labuser`, which is **not** a production permission model. In real deployments, create a restricted backup account and a separate restore account; avoid superuser, check owners/ACLs, and trust the archive before executing it.
 
-### 6.3. Mặc định chọn đích mới, không restore đè
+### 6.3. Default to a New Target—Never Overwrite-Restore
 
-Để phòng sai phạm vi:
+To prevent scope accidents:
 
-- Tạo database/cluster target **mới và rỗng**.
-- Không dùng `--clean` trong lab.
-- Không sử dụng `--create` kèm hành vi drop/create DB trên môi trường chưa xác minh.
-- Dùng `--single-transaction --exit-on-error` cho restore nhỏ khi phù hợp.
-- Kiểm tra `psql` đích có table trước restore hay không.
-- **Không chạy “thử” restore trên nguồn** rồi dựa vào rollback như phương án bảo vệ.
+- Create a **brand-new, empty** target database/cluster.
+- Do not use `--clean` in the lab.
+- Do not use `--create` with drop/create DB behavior on unverified environments.
+- Use `--single-transaction --exit-on-error` for small restores when appropriate.
+- Check whether target `psql` already lists tables before restoring.
+- **Never run a “test” restore on source** and rely on rollback as a safety net.
 
-Với tập dữ liệu lớn, `--single-transaction` có thể giữ nhiều lock và tốn tài nguyên; cần thiết kế transaction/chunk/validation riêng, không nhân bản cứng cấu hình lab.
+For large datasets, `--single-transaction` can hold many locks and consume heavy resources; design chunking/transactions/validation specifically rather than blindly copying lab flags.
 
-## 7. Lab tự chứa: tạo backup và khôi phục vào project cô lập
+## 7. Self-Contained Lab: Back Up and Restore into an Isolated Project
 
-### 7.1. Phạm vi lab
+### 7.1. Lab Scope
 
-Lab có một database demo chứa ba đơn hàng **giả**, không có dữ liệu cá nhân. Ta sẽ:
+The lab uses a demo database containing three **synthetic** orders with no personal data. We will:
 
-1. Dựng `dr-source`, seed ba bản ghi, kiểm tra nguồn.
-2. Tạo custom-format dump bằng `pg_dump -Fc` **trong container nguồn**.
-3. Copy file nhị phân ra host bằng `docker cp`, ghi checksum.
-4. Tạo **project riêng** `dr-verify` với password khác và named volume khác.
-5. Copy archive vào container **đích**, xem mục lục, restore vào DB trống.
-6. Chạy script SQL có assertions, xác minh ràng buộc và nguồn không bị thay đổi.
-7. Dọn `dr-verify` an toàn, giữ `dr-source` và bản backup.
+1. Start `dr-source`, seed three records, and verify source.
+2. Create a custom-format dump with `pg_dump -Fc` **inside the source container**.
+3. Copy the binary file to the host using `docker cp` and record its checksum.
+4. Create a **separate project** `dr-verify` with a different password and different named volume.
+5. Copy the archive into the **target** container, list its TOC, and restore into the empty DB.
+6. Run an assertion-driven SQL script, confirming constraints and that source is untouched.
+7. Clean up `dr-verify` safely while preserving `dr-source` and the backup.
 
-Dùng một bản `compose.yaml` được điều khiển bằng `-p` và `--env-file`:
+One `compose.yaml` is controlled via `-p` and `--env-file`:
 
 ```text
 restore-validation-lab/
@@ -285,14 +285,14 @@ restore-validation-lab/
 │   ├── seed.sql
 │   └── verify.sql
 └── backups/
-    └── labdb.dump               # tạo sau, binary artifact
+    └── labdb.dump               # created later, binary artifact
 ```
 
-**Không chạy lab trên Docker context production.** Chỉ thực hành trên Engine thử nghiệm với đủ quyền và bộ nhớ, disk. Không tự thay đường dẫn `backups` bằng thư mục chứa backup production có dữ liệu nhạy cảm nếu chưa có phê duyệt.
+**Never run this lab against a production Docker context.** Practice only on a test Engine with adequate permissions, memory, and disk. Never swap `backups` for a directory holding sensitive production backups without authorization.
 
-### 7.2. Tạo workspace và file password demo
+### 7.2. Create the Workspace and Demo Password Files
 
-Trên Bash/Zsh (đứng ở root `restore-validation-lab`):
+On Bash/Zsh (at the root of `restore-validation-lab`):
 
 ```bash
 mkdir -p config secrets sql backups
@@ -300,7 +300,7 @@ printf '%s' 'source-lab-only-password' > secrets/source_password.txt
 printf '%s' 'recovery-lab-only-password' > secrets/recovery_password.txt
 ```
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ```powershell
 New-Item -ItemType Directory -Force -Path config, secrets, sql, backups
@@ -308,27 +308,27 @@ Set-Content -Path secrets/source_password.txt -Value 'source-lab-only-password' 
 Set-Content -Path secrets/recovery_password.txt -Value 'recovery-lab-only-password' -Encoding Ascii -NoNewline
 ```
 
-Hai mật khẩu khác nhau giúp người học thấy **project không cần dùng chung credential**. Giá trị chỉ dành cho bài thực hành, không dùng lại trong môi trường thực.
+Having two different passwords demonstrates that **projects do not need to share credentials**. Values are strictly for practice; never reuse them in real environments.
 
-**Về file permissions:** kiểm tra quyền file nguồn trên host, đặc biệt khi Docker Engine rootless hoặc chạy trên Linux không cùng UID/GID. Với Compose file-backed secrets, thuộc tính owner/mode có thể chịu giới hạn của cơ chế bind mount. Không dùng `chmod 777` cho secret và không commit file này lên Git.
+**About file permissions:** check host source file permissions, especially with rootless Docker Engine or Linux hosts with mismatched UID/GID. For file-backed Compose secrets, owner/mode attributes are subject to bind-mount constraints. Do not `chmod 777` secrets and never commit them to Git.
 
-### 7.3. config/source.env
+### 7.3. `config/source.env`
 
 ```dotenv
-# File chỉ chứa đường dẫn secret cho lần chạy SOURCE.
+# File contains only the secret path for the SOURCE run.
 DB_PASSWORD_SOURCE=./secrets/source_password.txt
 ```
 
-### 7.4. config/recovery.env
+### 7.4. `config/recovery.env`
 
 ```dotenv
-# File chỉ chứa đường dẫn secret cho lần chạy RECOVERY.
+# File contains only the secret path for the RECOVERY run.
 DB_PASSWORD_SOURCE=./secrets/recovery_password.txt
 ```
 
-`--env-file` cấp giá trị **Compose interpolation**, ở đây chỉ là đường dẫn. Nó **không** tự đưa mọi biến từ file vào container environment. Secret thật được mount theo khai báo `secrets:`.
+`--env-file` supplies values for **Compose interpolation**, here just a path. It does **not** automatically inject all variables from the file into container environments. The actual secret is mounted via `secrets:`.
 
-### 7.5. .gitignore
+### 7.5. `.gitignore`
 
 ```gitignore
 secrets/
@@ -340,9 +340,9 @@ backups/
 *.log
 ```
 
-Trong repo thật, `.gitignore` không xóa lịch sử một secret/backup đã commit. Nếu dữ liệu nhạy cảm bị lộ, phải xử lý incident và rotation thay vì chỉ thêm pattern.
+In real repositories, `.gitignore` does not erase history of a previously committed secret or backup. If sensitive data is exposed, follow incident response and rotation rather than merely adding ignore patterns.
 
-### 7.6. compose.yaml — database chỉ dùng network internal
+### 7.6. `compose.yaml` — Database Using Only an Internal Network
 
 ```yaml
 services:
@@ -385,23 +385,23 @@ secrets:
     file: "${DB_PASSWORD_SOURCE:?Choose the environment-specific secret source}"
 ```
 
-**Quan sát các giới hạn thiết kế:**
+**Observe the design constraints:**
 
-| Phần | Điều kiện |
+| Part | Constraint |
 |---|---|
-| Không có top-level `name` | `-p` của CLI quyết định project rõ ràng |
-| Không có `container_name` | Không ràng một tên container cố định giữa project |
-| Không có `ports` | Không publish cổng 5432 trên host |
-| `networks.isolated.internal: true` | Network của container hạn chế external connectivity |
-| `volumes.db_data: {}` | Compose tạo named volume riêng theo project |
-| `POSTGRES_PASSWORD_FILE` | PostgreSQL nhận password qua file secret |
-| `db_password.file` có interpolation | Mỗi lần chọn nguồn secret riêng bằng `--env-file` |
-| `./sql` bind read-only | Chỉ seed/verify SQL mẫu, không mount dữ liệu DB host |
-| `pg_isready` | Đo DB nhận kết nối lúc startup; không thay test SQL nghiệp vụ |
+| No top-level `name` | CLI `-p` determines the project explicitly |
+| No `container_name` | Avoids colliding on a fixed container name across projects |
+| No `ports` | Does not publish port 5432 on the host |
+| `networks.isolated.internal: true` | Container network restricts external connectivity |
+| `volumes.db_data: {}` | Compose creates separate project-scoped named volumes |
+| `POSTGRES_PASSWORD_FILE` | PostgreSQL reads the password from the secret file |
+| Interpolated `db_password.file` | Each run selects its own secret source via `--env-file` |
+| Read-only `./sql` bind | Holds sample seed/verify SQL only; never mounts host DB data |
+| `pg_isready` | Checks DB connection readiness at startup; does not replace business SQL tests |
 
-**Quan trọng:** một project riêng **không ngăn** người có quyền Docker Engine điều khiển cả hai database. Không chạy thêm container với `network_mode: host`, `privileged: true`, external network hoặc mount `docker.sock` để bỏ qua mạng cô lập.
+**Important:** a separate project **does not stop** someone with Docker Engine privileges from controlling both databases. Never run additional containers with `network_mode: host`, `privileged: true`, external networks, or `docker.sock` mounts that bypass network isolation.
 
-### 7.7. sql/seed.sql — dữ liệu giả có expected output
+### 7.7. `sql/seed.sql` — Dummy Data with Expected Output
 
 ```sql
 \set ON_ERROR_STOP on
@@ -429,18 +429,18 @@ SELECT COUNT(*) AS row_count,
 FROM public.orders;
 ```
 
-Kết quả dự kiến cho lần seed đầu:
+Expected output for the initial seed:
 
 ```text
 row_count = 3
 total_cents = 7748
 ```
 
-`ON CONFLICT DO NOTHING` giúp chạy lại script trên **nguồn demo** không tạo thêm bản ghi có cùng `order_code`. Điều đó không thay thế migration/versioning cho hệ thống thật.
+`ON CONFLICT DO NOTHING` prevents re-running the script on the **demo source** from inserting duplicate `order_code` records. It does not replace real schema migrations/versioning.
 
-### 7.8. sql/verify.sql — phép kiểm chứng có exit code thất bại
+### 7.8. `sql/verify.sql` — Verification That Exits Non-Zero on Failure
 
-Không chỉ in số liệu rồi yêu cầu người học tự đoán. Script verification chủ động **RAISE EXCEPTION** nếu dữ liệu không khớp:
+Instead of merely printing numbers and asking you to eyeball them, the verification script actively calls **`RAISE EXCEPTION`** on mismatch:
 
 ```sql
 \set ON_ERROR_STOP on
@@ -488,13 +488,13 @@ END
 $verify$;
 ```
 
-`-v ON_ERROR_STOP=1` với `psql` bảo đảm một SQL error khiến command trả exit code khác 0, phù hợp để fail CI.
+`-v ON_ERROR_STOP=1` with `psql` ensures any SQL error exits non-zero, making it suitable to fail CI.
 
-**Giới hạn:** kiểm tra ba bản ghi giả là deterministic nhưng **không đại diện cho dữ liệu production**. Ở hệ thống thật, xây assertions từ các bất biến nghiệp vụ, bảng/quy mô, đối chiếu hệ thống nguồn tại điểm backup, constraint/index/sequence và quyền. Không đặt một fingerprint chứa dữ liệu cá nhân vào log công khai.
+**Limitation:** checking three synthetic records is deterministic, yet **does not represent production data**. In real systems, build assertions from business invariants, key tables/volumes, source reconciliation at backup time, constraints/indexes/sequences, and privileges. Never print fingerprints containing personal data into public logs.
 
-## 8. Bước 1 — Preflight: nhận diện đúng Engine, project và secret
+## 8. Step 1 — Preflight: Identify the Exact Engine, Project, and Secrets
 
-### 8.1. Kiểm tra Docker context trước khi thay đổi state
+### 8.1. Check Docker Context Before Modifying State
 
 ```bash
 docker compose version
@@ -506,21 +506,21 @@ docker compose -p dr-verify --env-file ./config/recovery.env \
   -f compose.yaml config --quiet
 ```
 
-Trên PowerShell, dùng lệnh một dòng tương đương:
+On PowerShell, use the equivalent single-line commands:
 
 ```powershell
 docker compose -p dr-source --env-file ./config/source.env -f compose.yaml config --quiet
 docker compose -p dr-verify --env-file ./config/recovery.env -f compose.yaml config --quiet
 ```
 
-`config --quiet` xác minh cú pháp/nội suy/model, nhưng **không** khẳng định restore không chạm production nếu bạn đang chọn nhầm Docker context hoặc mount volume external. Kiểm tra nguồn secret, network và volume trong model; **không chia sẻ public output `config`** nếu có secrets/giá trị nhạy cảm.
+`config --quiet` validates syntax, interpolation, and the model, but **does not** guarantee a restore will avoid production if you are on the wrong Docker context or mount external volumes. Check secret sources, networks, and volumes in the model; **never share raw `config` output publicly** if it contains sensitive values or secrets.
 
-### 8.2. Thêm một kiểm tra thủ công trước lệnh quan trọng
+### 8.2. Manual Check Before Critical Commands
 
-Trước các lệnh `up`, `pg_dump` và `pg_restore`, xác nhận:
+Before running `up`, `pg_dump`, and `pg_restore`, confirm:
 
 ```text
-Docker Engine: thử nghiệm, không phải production
+Docker Engine: test, not production
 Working directory: restore-validation-lab
 Source project: dr-source
 Recovery project: dr-verify
@@ -528,33 +528,33 @@ Source secret path: ./secrets/source_password.txt
 Recovery secret path: ./secrets/recovery_password.txt
 DB name: labdb
 DB service name: db
-Host DB port: KHÔNG CÓ
-Named volumes: dự kiến có tên project riêng
+Host DB port: NONE
+Named volumes: expected project-scoped names
 Network: internal: true
 ```
 
-Nếu không chắc một trong các dòng trên, **dừng thao tác có thay đổi state** và xác minh lại. Cảnh báo này đặc biệt quan trọng với lệnh `docker cp` và `pg_restore` vì chúng xử lý artifact có thể chứa dữ liệu nhạy cảm.
+If unsure of any item above, **stop state-changing commands** and re-verify. This warning is especially important for `docker cp` and `pg_restore`, which handle artifacts that may contain sensitive data.
 
-## 9. Bước 2 — Khởi tạo database nguồn và seed dữ liệu
+## 9. Step 2 — Initialize the Source Database and Seed Data
 
-### 9.1. Start source project
+### 9.1. Start Source Project
 
-Trên Bash/Zsh:
+On Bash/Zsh:
 
 ```bash
 docker compose -p dr-source --env-file ./config/source.env \
   -f compose.yaml up -d --wait --wait-timeout 120 db
 ```
 
-Trên PowerShell:
+On PowerShell:
 
 ```powershell
 docker compose -p dr-source --env-file ./config/source.env -f compose.yaml up -d --wait --wait-timeout 120 db
 ```
 
-Tùy chọn `--wait` yêu cầu phiên bản Docker Compose hỗ trợ; nếu CLI cũ, bỏ `--wait --wait-timeout 120` và quan sát `docker compose ps` cho đến khi DB healthy.
+`--wait` requires a supporting Docker Compose version; on older CLIs, omit `--wait --wait-timeout 120` and watch `docker compose ps` until the DB is healthy.
 
-### 9.2. Chạy seed từ file SQL read-only đã mount
+### 9.2. Run Seed from the Read-Only Mounted SQL File
 
 ```bash
 docker compose -p dr-source --env-file ./config/source.env \
@@ -568,9 +568,9 @@ PowerShell:
 docker compose -p dr-source --env-file ./config/source.env -f compose.yaml exec -T db psql -U labuser -d labdb -v ON_ERROR_STOP=1 -f /lab/sql/seed.sql
 ```
 
-Lệnh `psql` ở đây chạy **bên trong DB container** qua Unix-domain socket theo cấu hình local của official image trong lab. Nó **không** mở cổng PostgreSQL lên host. Mô hình production phải sử dụng phương thức xác thực/role được kiểm soát, không coi cách này là một mẫu cấp quyền ngoài môi trường demo.
+`psql` executes **inside the DB container** over a Unix-domain socket under the official image's local lab configuration. It does **not** expose PostgreSQL on the host. Production systems must use controlled authentication and role models rather than treating this as an out-of-lab grant pattern.
 
-### 9.3. Xác minh nguồn trước backup
+### 9.3. Verify Source Before Backup
 
 ```bash
 docker compose -p dr-source --env-file ./config/source.env \
@@ -578,25 +578,25 @@ docker compose -p dr-source --env-file ./config/source.env \
   psql -U labuser -d labdb -v ON_ERROR_STOP=1 -f /lab/sql/verify.sql
 ```
 
-Phép thử phải hiện một `NOTICE` `VERIFY PASS` và exit code 0. Nếu không pass, **không tạo backup để rồi cố restore**: sửa seed/test trên nguồn demo trước.
+The test must emit a `NOTICE` `VERIFY PASS` and exit 0. If it fails, **do not take a backup only to try restoring it**: fix the seed/test on the demo source first.
 
-Xem trạng thái nguồn:
+Check source status:
 
 ```bash
 docker compose -p dr-source --env-file ./config/source.env \
   -f compose.yaml ps
 ```
 
-Đọc log có giới hạn nếu cần:
+Inspect bounded logs if needed:
 
 ```bash
 docker compose -p dr-source --env-file ./config/source.env \
   -f compose.yaml logs --tail=50 db
 ```
 
-## 10. Bước 3 — Tạo custom archive mà không làm hỏng binary
+## 10. Step 3 — Create a Custom Archive Without Corrupting Binary Bytes
 
-### 10.1. Dump vào file tạm bên trong DB container
+### 10.1. Dump to a Temporary File Inside the DB Container
 
 ```bash
 docker compose -p dr-source --env-file ./config/source.env \
@@ -604,12 +604,12 @@ docker compose -p dr-source --env-file ./config/source.env \
   pg_dump -U labuser -d labdb -Fc -f /tmp/labdb.dump
 ```
 
-- `-Fc`: custom-format archive dùng với `pg_restore`.
-- `-f /tmp/labdb.dump`: ghi file trong container demo, **không** đưa binary qua stdout.
-- `pg_dump` sử dụng snapshot nhất quán ở mức database theo cơ chế PostgreSQL, không tự bao gồm globals/external storage.
-- `/tmp` ở đây là vị trí **tạm** trong container. Khi container bị recreate, file này có thể mất. Vì vậy cần copy ra nơi lưu backup trước khi làm việc tiếp.
+- `-Fc`: custom-format archive for `pg_restore`.
+- `-f /tmp/labdb.dump`: writes directly to a file inside the demo container, **not** streaming binary bytes over stdout.
+- `pg_dump` uses a database-consistent snapshot per PostgreSQL semantics; it does not include cluster globals or external storage.
+- `/tmp` here is **temporary** container storage. Recreating the container can lose this file, so copy it to backup storage before proceeding.
 
-### 10.2. Xem mục lục archive ngay tại nguồn
+### 10.2. Inspect the Archive TOC at Source
 
 ```bash
 docker compose -p dr-source --env-file ./config/source.env \
@@ -617,11 +617,11 @@ docker compose -p dr-source --env-file ./config/source.env \
   pg_restore --list /tmp/labdb.dump
 ```
 
-Bạn nên thấy các entry liên quan bảng `public.orders`, TABLE DATA, constraints/sequence. Mục lục này giúp xác nhận archive có cấu trúc mong đợi, nhưng **không chứng minh mọi byte dữ liệu và mọi permission đều phục hồi được**.
+You should see entries for table `public.orders`, TABLE DATA, and constraints/sequences. Listing the TOC confirms expected archive structure, though it **does not prove every data byte and permission will restore**.
 
-Nếu `pg_dump` hoặc `pg_restore --list` trả mã khác 0, **dừng** và sửa nguyên nhân. Đừng copy file hỏng sang nơi phục hồi rồi thử `--clean`.
+If `pg_dump` or `pg_restore --list` exits non-zero, **stop** and resolve the root cause. Do not copy a broken file to recovery and try `--clean`.
 
-### 10.3. Copy binary từ Docker container sang host bằng docker cp
+### 10.3. Copy the Binary from the Docker Container to Host via `docker cp`
 
 **Bash/Zsh:**
 
@@ -629,7 +629,7 @@ Nếu `pg_dump` hoặc `pg_restore --list` trả mã khác 0, **dừng** và s�
 source_id="$(docker compose -p dr-source --env-file ./config/source.env \
   -f compose.yaml ps -q db)"
 
-# Xác nhận source_id không rỗng trước khi copy.
+# Confirm source_id is non-empty before copying.
 printf 'Source container id: %s\n' "$source_id"
 
 docker cp "${source_id}:/tmp/labdb.dump" ./backups/labdb.dump
@@ -643,34 +643,34 @@ Write-Output "Source container id: $sourceId"
 docker cp "${sourceId}:/tmp/labdb.dump" "./backups/labdb.dump"
 ```
 
-Thay giá trị container ID bằng kết quả thật; nếu biến rỗng, **không chạy `docker cp`**.
+Use the actual container ID returned; if the variable is empty, **do not run `docker cp`**.
 
-**Vì sao không dùng `pg_dump -Fc > backup.dump` làm bước chính?** Trong một số môi trường, đặc biệt PowerShell 5.1, chuyển hướng đầu ra binary qua PowerShell có thể thay đổi encoding/bytes và gây hỏng archive. `docker cp` chép file nhị phân trực tiếp qua Docker API mà không phải đi qua text pipeline.
+**Why not use `pg_dump -Fc > backup.dump` as the primary step?** In some environments—notably Windows PowerShell 5.1—redirecting binary output through PowerShell can alter encoding/bytes and corrupt the archive. `docker cp` transfers the binary file directly via the Docker API without passing through a text pipeline.
 
-Sau khi file đã được copy và kiểm tra, có thể dọn file tạm **trong container nguồn demo** nếu không còn cần:
+Once copied and verified, you can remove the temporary file **inside the demo source container** if no longer needed:
 
 ```bash
 docker compose -p dr-source --env-file ./config/source.env \
   -f compose.yaml exec -T db rm -f /tmp/labdb.dump
 ```
 
-**Không** xóa `./backups/labdb.dump` chỉ vì đã xóa temp trong container. Trong production, backup nên được gửi tới kho lưu **mã hóa, kiểm soát truy cập, có retention và bản sao ngoài vị trí nguồn**.
+**Do not** delete `./backups/labdb.dump` just because you cleaned `/tmp` inside the container. In production, send backups to storage with **encryption, access controls, retention, and off-site copies**.
 
-### 10.4. Kiểm tra checksum và ghi manifest
+### 10.4. Verify Checksum and Record Manifest
 
-Trên Linux/macOS Bash:
+On Linux/macOS Bash:
 
 ```bash
 sha256sum ./backups/labdb.dump
 ```
 
-Trên PowerShell:
+On PowerShell:
 
 ```powershell
 Get-FileHash -Path ./backups/labdb.dump -Algorithm SHA256
 ```
 
-Ghi kết quả vào biên bản diễn tập hoặc manifest được bảo vệ, ví dụ:
+Record the output in the drill report or protected manifest, for example:
 
 ```text
 artifact: backups/labdb.dump
@@ -678,22 +678,22 @@ format: pg_dump custom (-Fc)
 source_project: dr-source
 source_database: labdb
 postgres_major: 17
-backup_completed_utc: <thời điểm đo thực>
-sha256: <giá trị lấy từ công cụ SHA-256>
-size_bytes: <kích thước file thực>
+backup_completed_utc: <actual measured timestamp>
+sha256: <value from SHA-256 tool>
+size_bytes: <actual file size>
 dump_exit_code: 0
 catalog_check: pg_restore --list exit 0
 data_classification: synthetic
-operator: <người thực hiện>
+operator: <operator>
 ```
 
-Đây là **mẫu cần điền giá trị thật**, không phải kết quả được đo sẵn. Hash giúp phát hiện file thay đổi/hỏng khi lưu hoặc di chuyển; **không** chứng minh nội dung SQL đúng hoặc dump không có dữ liệu nhạy cảm.
+This is a **template to populate with real measurements**, not pre-measured results. Hashes detect file corruption/tampering in storage or transit; they **do not** prove SQL contents are valid or free of sensitive data.
 
-**Quy tắc:** nếu nhận backup từ người khác, phải so sánh checksum với manifest có nguồn đáng tin cậy. Tính hash của một file rồi tự xác nhận “hash khớp với chính nó” không chứng minh provenance hay tính toàn vẹn trong đường vận chuyển.
+**Rule:** when receiving a backup from someone else, compare its checksum against a manifest from a trusted source. Hashing a file and confirming “it matches itself” proves neither provenance nor transit integrity.
 
-## 11. Bước 4 — Khởi tạo recovery project với volume mới
+## 11. Step 4 — Initialize the Recovery Project with a New Volume
 
-### 11.1. Khởi động đích riêng
+### 11.1. Start the Separate Target
 
 **Bash/Zsh:**
 
@@ -708,9 +708,9 @@ docker compose -p dr-verify --env-file ./config/recovery.env \
 docker compose -p dr-verify --env-file ./config/recovery.env -f compose.yaml up -d --wait --wait-timeout 120 db
 ```
 
-Cả source và recovery dùng service name `db` bên trong project của mình, nhưng Compose tạo container/network/volume **khác nhau**. Mật khẩu recovery khác source và DB không có host port.
+Both source and recovery use service name `db` inside their respective projects, yet Compose creates **distinct** containers, networks, and volumes. The recovery password differs from source and the DB exposes no host port.
 
-### 11.2. So sánh đúng cả hai project trước restore
+### 11.2. Compare Both Projects Explicitly Before Restore
 
 ```bash
 docker compose -p dr-source --env-file ./config/source.env \
@@ -720,7 +720,7 @@ docker compose -p dr-verify --env-file ./config/recovery.env \
   -f compose.yaml ps
 ```
 
-Lấy container ID để tránh copy nhầm:
+Capture container IDs to avoid copying to the wrong container:
 
 **Bash/Zsh:**
 
@@ -741,9 +741,9 @@ Write-Output "source=$sourceId"
 Write-Output "target=$targetId"
 ```
 
-Nếu hai ID giống nhau, rỗng hoặc bạn không xác minh được Engine/project đúng, **không restore**. Đó là lỗi trong quy trình lựa chọn đích.
+If both IDs match, either is empty, or you cannot confirm the right Engine/project, **do not restore**. That indicates a target selection error.
 
-### 11.3. Kiểm tra volume và network cô lập
+### 11.3. Verify Volume and Network Isolation
 
 ```bash
 docker volume ls --filter label=com.docker.compose.project=dr-source
@@ -753,16 +753,16 @@ docker network ls --filter label=com.docker.compose.project=dr-source
 docker network ls --filter label=com.docker.compose.project=dr-verify
 ```
 
-Những tên thường gặp:
+Typical names:
 
 ```text
 dr-source_db_data       dr-source_isolated
 dr-verify_db_data       dr-verify_isolated
 ```
 
-Tên thực tế do Compose/Engine tạo, có thể khác theo phiên bản/cấu hình. Quan trọng là **không cùng một volume/network resource ID** và không có `external:true`/`name:` cố định vô tình chia sẻ.
+Actual names are generated by Compose/Engine and may vary by version or configuration. What matters is that they **do not share the same volume/network resource ID** and have no accidental `external: true` or fixed `name:`.
 
-Nếu cần xem mounts của target:
+To inspect target mounts:
 
 **Bash/Zsh:**
 
@@ -776,9 +776,9 @@ docker inspect "$target_id" --format '{{json .Mounts}}'
 docker inspect $targetId --format '{{json .Mounts}}'
 ```
 
-Docker Inspect có thể tiết lộ mount paths/metadata nhạy cảm. Không dán nguyên JSON inspect vào tài liệu công khai khi làm việc với backup production.
+Docker Inspect can reveal sensitive mount paths and metadata. Never paste raw inspect JSON into public documentation when working with production backups.
 
-### 11.4. Xác nhận recovery database đang rỗng
+### 11.4. Confirm the Recovery Database Is Empty
 
 ```bash
 docker compose -p dr-verify --env-file ./config/recovery.env \
@@ -787,18 +787,18 @@ docker compose -p dr-verify --env-file ./config/recovery.env \
   "SELECT COUNT(*) FROM pg_catalog.pg_tables WHERE schemaname='public';"
 ```
 
-Dự kiến kết quả là `0` vì `dr-verify` dùng volume vừa tạo và chỉ có database `labdb` trống.
+Expected result is `0` because `dr-verify` uses a freshly created volume with an empty `labdb` database.
 
-Nếu không bằng 0, **không tiếp tục restore** cho tới khi xác định đó có phải dữ liệu hợp lệ cần bảo vệ hay không. Không chạy `dropdb`/`--clean` theo phản xạ. Cần tạo một recovery project/volume **mới có tên riêng**, sau khi xác minh không tác động dữ liệu cũ.
+If non-zero, **do not proceed with restore** until you verify whether it is valid data that must be protected. Never run `dropdb`/`--clean` reflexively. Create a **brand-new named** recovery project/volume after confirming it will not impact existing data.
 
-## 12. Bước 5 — Chuyển artifact và restore chỉ vào đích
+## 12. Step 5 — Transfer the Artifact and Restore Only into Target
 
-### 12.1. Copy archive lên container đích, không sửa nguồn
+### 12.1. Copy the Archive to the Target Container Without Touching Source
 
 **Bash/Zsh:**
 
 ```bash
-# target_id được kiểm tra ở bước trước.
+# target_id was verified in the previous step.
 docker cp ./backups/labdb.dump "${target_id}:/tmp/labdb.dump"
 ```
 
@@ -808,9 +808,9 @@ docker cp ./backups/labdb.dump "${target_id}:/tmp/labdb.dump"
 docker cp "./backups/labdb.dump" "${targetId}:/tmp/labdb.dump"
 ```
 
-Không dùng source ID làm đối số đích. File tạm ở `/tmp` của container `dr-verify`; nó không phải volume database.
+Never pass the source ID as the target argument. The temporary file resides in `/tmp` of container `dr-verify`; it is not the database volume.
 
-### 12.2. Đọc mục lục archive trong container đích
+### 12.2. List the Archive TOC Inside the Target Container
 
 ```bash
 docker compose -p dr-verify --env-file ./config/recovery.env \
@@ -818,7 +818,7 @@ docker compose -p dr-verify --env-file ./config/recovery.env \
   pg_restore --list /tmp/labdb.dump
 ```
 
-Nếu lệnh trên lỗi, đừng thử restore. So checksum của artifact host với bản đã được nhận. Trên `postgres:17-alpine`, BusyBox thường cung cấp `sha256sum`:
+If this command fails, do not attempt restore. Compare the host artifact's checksum against the received copy. On `postgres:17-alpine`, BusyBox typically provides `sha256sum`:
 
 ```bash
 docker compose -p dr-verify --env-file ./config/recovery.env \
@@ -826,9 +826,9 @@ docker compose -p dr-verify --env-file ./config/recovery.env \
   sha256sum /tmp/labdb.dump
 ```
 
-So sánh hash **bên trong đích** với hash đã ghi ở host. Nếu khác, kiểm tra artifact transfer/quyền/đường dẫn; không tự chấp nhận file chỉ vì `pg_restore --list` đọc được vài entry.
+Compare the hash **inside target** with the hash recorded on the host. If they differ, check artifact transfer, permissions, and paths; never accept a file simply because `pg_restore --list` read a few entries.
 
-### 12.3. Restore vào labdb của recovery project
+### 12.3. Restore into `labdb` of the Recovery Project
 
 ```bash
 docker compose -p dr-verify --env-file ./config/recovery.env \
@@ -843,40 +843,40 @@ docker compose -p dr-verify --env-file ./config/recovery.env \
     /tmp/labdb.dump
 ```
 
-Trên **PowerShell**, viết toàn bộ lệnh một dòng:
+On **PowerShell**, write the entire command on one line:
 
 ```powershell
 docker compose -p dr-verify --env-file ./config/recovery.env -f compose.yaml exec -T db pg_restore --no-owner --no-privileges --exit-on-error --single-transaction --dbname=labdb --username=labuser /tmp/labdb.dump
 ```
 
-Ý nghĩa chính:
+Key flags:
 
-- `pg_restore` thực thi nội dung custom archive trên **database labdb thuộc `dr-verify`**.
-- `--no-owner`: không cố áp dụng ownership của nguồn.
-- `--no-privileges`: không áp dụng GRANT/REVOKE từ nguồn.
-- `--exit-on-error`: không âm thầm tiếp tục khi một SQL statement lỗi.
-- `--single-transaction`: với archive/operations tương thích trong lab, restore hoặc commit toàn bộ hoặc rollback nếu có lỗi. Tùy chọn này hàm ý `--exit-on-error`.
-- **Không** dùng `--clean`: target được tạo trống, không có lý do xóa object đang tồn tại.
-- **Không** dùng `--create`: không đổi database đích ngoài `labdb` đã xác minh.
-- **Không** dùng `--jobs` đồng thời với `--single-transaction`, vì PostgreSQL không cho kết hợp.
+- `pg_restore` executes the custom archive contents against **database `labdb` inside `dr-verify`**.
+- `--no-owner`: skips applying source ownership.
+- `--no-privileges`: skips applying GRANT/REVOKE statements from source.
+- `--exit-on-error`: refuses to continue silently when an SQL statement fails.
+- `--single-transaction`: for compatible archives/operations in the lab, either commits the entire restore or rolls back on error. This flag implies `--exit-on-error`.
+- **Do not** use `--clean`: target was created empty, so there is no reason to drop existing objects.
+- **Do not** use `--create`: do not switch target databases beyond verified `labdb`.
+- **Do not** combine `--jobs` with `--single-transaction`, as PostgreSQL forbids combining them.
 
-**Quan trọng:** `--no-owner`/`--no-privileges` **không biến backup thành file vô hại**. Dump từ nguồn không đáng tin có thể chứa function/SQL gây tác dụng phụ; khi restore có thể thực thi code. Chỉ dùng archive được phép và đích tách biệt, không mở egress, không cấp superuser production.
+**Important:** `--no-owner`/`--no-privileges` **do not make a backup harmless**. Dumps from untrusted sources can contain functions or SQL with side effects that execute code on restore. Only restore authorized archives onto isolated targets with egress disabled and without production superuser privileges.
 
-### 12.4. Không lặp lại restore đè nếu lần đầu thất bại
+### 12.4. Do Not Overwrite-Retry If the First Restore Fails
 
-Nếu `pg_restore` trả nonzero:
+If `pg_restore` returns non-zero:
 
-1. Giữ log, exit code và danh sách lỗi.
-2. Kiểm tra archive checksum, PostgreSQL/extension compatibility, quyền và DB trống.
-3. Không thêm `--clean` để “cho hết lỗi”.
-4. Nếu target đã có thay đổi sau những thao tác khác, tạo project/volume DR **mới**.
-5. Chỉ chạy lại sau khi nguyên nhân đã được xử lý và môi trường đích được xác minh rỗng/sạch.
+1. Preserve logs, exit codes, and the list of errors.
+2. Check the archive checksum, PostgreSQL/extension compatibility, permissions, and target emptiness.
+3. Do not add `--clean` just to “make the errors go away.”
+4. If the target was modified by other actions, create a **fresh** DR project/volume.
+5. Re-run only after the root cause is fixed and the target is confirmed empty/clean.
 
-Đặc biệt: không restore lên `dr-source` để “thử xem file có hoạt động không”. Thao tác đó có thể ghi đè dữ liệu nguồn.
+Specifically: never restore onto `dr-source` to “test whether the file works.” That can overwrite source data.
 
-## 13. Bước 6 — Kiểm chứng dữ liệu và cấu trúc sau restore
+## 13. Step 6 — Verify Data and Structure After Restore
 
-### 13.1. Chạy verify.sql trên recovery
+### 13.1. Run `verify.sql` on Recovery
 
 **Bash/Zsh:**
 
@@ -892,17 +892,17 @@ docker compose -p dr-verify --env-file ./config/recovery.env \
 docker compose -p dr-verify --env-file ./config/recovery.env -f compose.yaml exec -T db psql -U labuser -d labdb -v ON_ERROR_STOP=1 -f /lab/sql/verify.sql
 ```
 
-Kỳ vọng:
+Expected:
 
 ```text
 NOTICE: VERIFY PASS: rows 3, total 7748, fingerprint ORD-001:1250,ORD-002:4999,ORD-003:1499
 ```
 
-Nếu count/total/fingerprint/primary key không khớp, script gây SQL error và `psql` trả khác 0. Với CI, phải coi kết quả đó là **FAIL**, không chỉ tìm chuỗi “3 rows” trong log.
+If count, total, fingerprint, or primary key mismatches, the script raises an SQL error and `psql` exits non-zero. In CI, treat that result as **FAIL**, rather than merely grepping for “3 rows” in logs.
 
-### 13.2. Kiểm chứng sequence không va chạm, không thay đổi dữ liệu đích
+### 13.2. Verify Sequences Do Not Collide Without Altering Target Data
 
-Có thể chạy một phép thử insert **trong transaction rồi rollback** trên recovery DB:
+You can run an insert test **inside a rolled-back transaction** on the recovery DB:
 
 ```bash
 docker compose -p dr-verify --env-file ./config/recovery.env \
@@ -911,13 +911,13 @@ docker compose -p dr-verify --env-file ./config/recovery.env \
   -c "BEGIN; INSERT INTO public.orders (order_code, amount_cents) VALUES ('VERIFY-TRANSIENT', 100); ROLLBACK;"
 ```
 
-Phép thử bảo đảm table/constraint/sequence cho phép insert dữ liệu mới theo điều kiện lab, rồi rollback row đó. **Lưu ý PostgreSQL sequences không rollback giá trị sequence đã cấp**, nên sau test sequence có thể nhảy một số; đây là lý do không làm phép thử kiểu này trên database nguồn/production để “đối chiếu”.
+This verifies the table, constraints, and sequence allow inserting new rows under lab rules, then rolls back the row. **Note that PostgreSQL sequences do not roll back allocated sequence values**, so the sequence advances by one; this is why you never run such a test on source or production databases to “cross-check.”
 
-Muốn chỉ đọc tuyệt đối, có thể so sánh `pg_get_serial_sequence`, max(id), thông tin sequence/constraint qua catalog, nhưng **kết quả đọc không thay thế hoàn toàn insert smoke test** ở môi trường được phép ghi.
+For strict read-only checks, you can inspect `pg_get_serial_sequence`, `max(id)`, and sequence/constraint catalog metadata, though **read queries do not fully substitute for an insert smoke test** in write-authorized test environments.
 
-### 13.3. Kiểm tra dữ liệu nguồn không bị chạm vào
+### 13.3. Verify Source Data Was Untouched
 
-Sau restore, chạy lại verify trên **dr-source**:
+After restore, re-run verification on **dr-source**:
 
 ```bash
 docker compose -p dr-source --env-file ./config/source.env \
@@ -925,40 +925,40 @@ docker compose -p dr-source --env-file ./config/source.env \
   psql -U labuser -d labdb -v ON_ERROR_STOP=1 -f /lab/sql/verify.sql
 ```
 
-Bài lab không có tác vụ nào làm thay đổi nguồn trong giai đoạn restore; xác minh lại nguồn và các IDs/volumes khác nhau là bằng chứng cần ghi trong biên bản.
+Nothing in the lab modifies source during the restore phase; re-verifying source and confirming distinct IDs/volumes provides required evidence for the drill report.
 
-**Không** kiểm tra độc lập bằng cách chỉ gọi `docker compose ps`: container Up không chứng minh bảng/row còn nguyên.
+**Do not** verify independence merely by running `docker compose ps`: a container being `Up` does not prove tables and rows are intact.
 
-### 13.4. Phân biệt kiểm tra ở từng lớp
+### 13.4. Separate Checks Across Every Layer
 
 ```mermaid
 flowchart TD
     Archive["Archive SHA-256 + TOC"]
     DB["pg_restore exit 0"]
-    Schema["Bảng, ràng buộc, sequence"]
-    Data["3 rows, sum=7748,<br/>fingerprint đúng"]
-    Source["Source không bị thay đổi"]
-    App["Smoke test ứng dụng cô lập"]
-    Exit["Báo cáo PASS/FAIL"]
+    Schema["Tables, constraints, sequences"]
+    Data["3 rows, sum=7748,<br/>fingerprint matches"]
+    Source["Source unmodified"]
+    App["Isolated application smoke test"]
+    Exit["PASS/FAIL report"]
     Archive --> DB --> Schema --> Data --> Source --> App --> Exit
 ```
 
-**Một bản backup PASS ở lớp DB nhưng FAIL ở app** vẫn cần xử lý. Ví dụ app version mới yêu cầu cột chưa có, extension thiếu, role không đủ quyền, schema migration không tương thích hoặc hệ thống gửi email/webhook ra production.
+**A backup that passes at the DB layer yet fails at the app layer** still requires remediation. For instance, a newer app version might expect a missing column, lack an extension, lack role privileges, have incompatible migrations, or send emails/webhooks to production.
 
-Trong lab này không chạy app nghiệp vụ đầy đủ, nên **chỉ khẳng định đã kiểm chứng DB logic/metadata**, không khẳng định toàn bộ ứng dụng có RTO production đáp ứng.
+Because this lab does not run a full business app, **only claim DB logic/metadata were verified**, not that the entire application meets production RTO.
 
-## 14. Bước 7 — Ghi biên bản phục hồi có thể lặp lại
+## 14. Step 7 — File a Repeatable Recovery Report
 
-Một mẫu báo cáo kỹ thuật:
+Sample technical report template:
 
 ```text
 DR exercise id: dr-postgres-demo-001
-Operator: <điền người thực hiện>
-Executed at UTC: <điền thời gian thật>
+Operator: <enter operator>
+Executed at UTC: <enter actual timestamp>
 
 SOURCE:
   Compose project: dr-source
-  Docker context/Engine: <giá trị đã kiểm tra>
+  Docker context/Engine: <verified value>
   DB service: db
   Postgres major: 17
   DB name: labdb
@@ -967,126 +967,126 @@ SOURCE:
 BACKUP:
   File: backups/labdb.dump
   Format: pg_dump custom (-Fc)
-  Created UTC: <thời điểm thực>
-  SHA-256: <hash thực>
-  Size bytes: <kích thước thực>
+  Created UTC: <actual timestamp>
+  SHA-256: <actual hash>
+  Size bytes: <actual size>
   Catalog readable: PASS/FAIL
 
 RESTORE TARGET:
   Compose project: dr-verify
-  Docker context/Engine: <giá trị đã kiểm tra>
+  Docker context/Engine: <verified value>
   Network: internal, separate project
-  DB volume ID/name: <giá trị thực>
+  DB volume ID/name: <actual value>
   Target password source: DIFFERENT FROM SOURCE
   Host port exposure: NONE
   Target empty before restore: PASS/FAIL
 
 VERIFICATION:
-  pg_restore exit code: <số thực>
+  pg_restore exit code: <actual code>
   verify.sql assertions: PASS/FAIL
   Source verified unchanged: PASS/FAIL
   App smoke tests: NOT IN THIS LAB / actual result
   Isolation and side effect review: PASS/FAIL
-  Restore duration: <số đo thực>
-  Verification duration: <số đo thực>
-  RPO/RTO assessment: <dựa trên SLA và artifact age>
+  Restore duration: <actual measurement>
+  Verification duration: <actual measurement>
+  RPO/RTO assessment: <based on SLA and artifact age>
   Overall: PASS/FAIL
 
 EVIDENCE:
-  Backup manifest/hash location: <đường dẫn được bảo vệ>
-  Logs/CI run: <ID được cấp quyền truy cập>
-  Known limitations: <extension, roles, external files...>
-  Owner/sign-off: <người duyệt>
+  Backup manifest/hash location: <protected path>
+  Logs/CI run: <authorized ID>
+  Known limitations: <extensions, roles, external files...>
+  Owner/sign-off: <approver>
 ```
 
-Không tự điền `PASS` nếu chưa chạy kiểm tra. Bản đồ dữ liệu (data classification) và quyền xem biên bản phải được kiểm soát; ngay cả tên bảng, định danh khách hàng hoặc hostnames cũng có thể nhạy cảm trong tổ chức.
+Never fill in `PASS` without actually running the checks. Data classification and report viewing rights must be controlled; even table names, customer identifiers, or hostnames can be sensitive.
 
-### 14.1. Đo bằng đồng hồ thật, không đoán
+### 14.1. Measure with a Real Clock, Do Not Guess
 
-Khi diễn tập CI hoặc thủ công, ghi:
+During CI or manual drills, record:
 
-- Thời điểm bắt đầu chuẩn bị target.
-- Thời điểm target healthy.
-- Thời điểm `pg_restore` start/end và exit code.
-- Thời điểm SQL/app verification hoàn tất.
-- Thời điểm môi trường có thể nhận request giả nếu có app.
-- Tổng thời gian và nút thắt (image pull, disk I/O, extension install, SQL verify, manual approval).
+- When target preparation began.
+- When target became healthy.
+- `pg_restore` start/end timestamps and exit code.
+- When SQL/app verification completed.
+- When the environment could serve synthetic requests if an app is present.
+- Total duration and bottlenecks (image pulls, disk I/O, extension installs, SQL verification, manual approvals).
 
-Thời gian đo từ lab vài KB **không ngoại suy tuyến tính** sang database hàng TB hoặc nhiều external services. Với production, thử trên kích thước/tải/độ phức tạp đại diện.
+Timings from a few-kilobyte lab **do not extrapolate linearly** to multi-terabyte databases or multiple external services. In production, test at representative size, load, and complexity.
 
-## 15. Kiểm tra cô lập bằng hành vi, không chỉ bằng tên
+## 15. Verify Isolation by Behavior, Not Just by Name
 
-### 15.1. Không có host port không nghĩa mọi đường kết nối bị chặn
+### 15.1. No Host Port Does Not Mean Every Connection Path Is Blocked
 
-Không khai báo `ports` nghĩa PostgreSQL không được publish cổng ra host theo Compose service này. Nhưng:
+Omitting `ports` means PostgreSQL is not published to the host by this Compose service. However:
 
-- Container trên cùng network vẫn có thể kết nối DB.
-- Docker Engine administrator có thể `exec` vào DB.
-- Container khác có đặc quyền có thể gắn thêm network/mount theo quyền.
-- Các dịch vụ external/host khác vẫn có ranh giới riêng cần được quản lý.
+- Containers on the same network can still connect to the DB.
+- A Docker Engine administrator can `exec` into the DB.
+- Another privileged container can attach networks or mounts per its privileges.
+- External/host services still have separate boundaries that must be managed.
 
-Mạng `internal: true` giảm external connectivity qua network đó, **không thay thế** firewall, VPC isolation, egress policy, least privilege và audit cho restore production.
+An `internal: true` network limits external connectivity through that network; it **does not replace** firewalls, VPC isolation, egress policies, least privilege, and auditing for production restores.
 
-### 15.2. Hai project cùng Docker Engine vẫn chia sẻ tài nguyên vật lý
+### 15.2. Two Projects on the Same Docker Engine Share Physical Resources
 
-`dr-source` và `dr-verify` có thể tiêu thụ cùng CPU, RAM, disk I/O và dung lượng của một Docker host/VM. Restore nặng có thể gây chậm nguồn dù **không ghi vào volume của nguồn**.
+`dr-source` and `dr-verify` consume the same CPU, RAM, disk I/O, and disk space of the Docker host/VM. Heavy restores can slow down source even though they **never write to source's volume**.
 
-Với production, nên diễn tập restore trên một Engine/VM riêng để tránh cạnh tranh I/O, cgroup memory, disk và network. Nếu buộc chạy cùng host thử nghiệm, cần quota tài nguyên và thời gian cho phép.
+For production, run restore drills on a separate Engine/VM to avoid contending on I/O, cgroup memory, disk, and network. If forced to share a test host, apply resource quotas and schedule windows carefully.
 
-### 15.3. Phân biệt network/volume names và IDs
+### 15.3. Distinguish Network/Volume Names from IDs
 
-Không chỉ nhìn chuỗi `dr-source_db_data`; khi có cấu hình `external` hoặc `name`, hai service có thể cùng mount một volume được đặt tên khác.
+Do not look solely at the string `dr-source_db_data`; with `external` or `name` settings, two services can mount the same differently named volume.
 
-Kiểm tra:
+Check:
 
-- Compose model có `external:true`, `name:` hay hardcoded bind mount không?
-- `docker inspect <containerID> .Mounts`: nguồn mount là gì?
-- `docker volume inspect`: labels, name, driver, mountpoint phù hợp không?
-- `docker network inspect`: container nào tham gia network?
-- Docker context của cả hai project có đúng nơi dự kiến không?
+- Does the Compose model specify `external: true`, `name:`, or hardcoded bind mounts?
+- `docker inspect <containerID> .Mounts`: what is the mount source?
+- `docker volume inspect`: do labels, name, driver, and mountpoint match expectations?
+- `docker network inspect`: which containers are attached?
+- Are both projects' Docker contexts pointing where intended?
 
-Nếu kết quả có cùng volume ID hoặc cùng raw PGDATA path, **dừng phục hồi** và thiết kế lại đích cô lập.
+If both share a volume ID or raw PGDATA path, **halt recovery** and redesign the isolated target.
 
-### 15.4. Credentials và data masking
+### 15.4. Credentials and Data Masking
 
-Dù `dr-verify` dùng password khác source trong lab, **nội dung dump** vẫn là dữ liệu nguồn. Nếu dump là dữ liệu production, nó có thể chứa:
+Even though `dr-verify` uses a different password in the lab, the **dump contents** still reflect source data. If the dump comes from production, it may hold:
 
-- Email, số điện thoại, địa chỉ hoặc thông tin định danh.
-- Payment token, session, API keys lưu nhầm trong DB.
-- Dữ liệu nghiệp vụ bị ràng buộc pháp lý/hợp đồng.
-- Endpoint callback/webhook cấu hình trong bảng dữ liệu.
-- Nội dung có thể kích hoạt job khi app được khởi động.
+- Emails, phone numbers, addresses, or PII.
+- Payment tokens, sessions, or API keys mistakenly stored in the DB.
+- Contractually or legally regulated business data.
+- Callback/webhook endpoints stored in data tables.
+- Records capable of triggering jobs as soon as the app starts.
 
-Một giải pháp an toàn cần **phê duyệt nguồn dữ liệu**, chính sách masking/anonymization và egress isolation **trước** khi cho phép app/worker chạy trên bản khôi phục. Mask sau restore chưa tự biến kho dữ liệu ban đầu thành an toàn nếu môi trường đích có người/đường truyền không được phép.
+A safe solution requires **source data approval**, masking/anonymization policies, and egress isolation **before** allowing apps/workers to start against restored data. Masking after restore does not make the staging repository safe if unauthorized users or outbound paths already exist.
 
-## 16. Các lỗi thường gặp trong restore drill
+## 16. Common Pitfalls in Restore Drills
 
-| Triệu chứng | Nguyên nhân có thể | Kiểm tra/hành động |
+| Symptom | Possible Cause | Check / Action |
 |---|---|---|
-| `config --quiet` báo thiếu `DB_PASSWORD_SOURCE` | Quên `--env-file`/sai key | Chọn đúng file nguồn secret theo project |
-| Project recovery dùng volume nguồn | Sai `-p`, external/named volume hoặc bind PGDATA | Ngừng restore, inspect Mounts và tạo target mới |
-| `docker compose ps` chỉ thấy một DB | Dùng nhầm project/context hoặc chưa start recovery | `ps -a` ở cả `dr-source` và `dr-verify` |
-| Recovery DB không healthy | Image pull, password file, init/volume permissions | Logs DB/healthcheck, secret source và Engine |
-| `pg_isready` healthy nhưng `psql` lỗi | Probe không xác minh credential/query app đầy đủ | Dùng psql thật và kiểm tra DB/role |
-| `pg_dump` trả nonzero | Permission, disk, DB connection, version mismatch | Giữ stderr, sửa nguồn/công cụ, không copy file nửa vời |
-| `pg_restore --list` lỗi | Archive hỏng, sai định dạng, bị đổi bytes | So checksum, provenance, format/client version |
-| Binary dump bị hỏng sau khi redirect PowerShell | Pipeline text encoding (đặc biệt Windows PowerShell 5.1) | Dùng `pg_dump -f` trong container + `docker cp` |
-| Copy lên target không được | Sai container ID, target không chạy, thiếu dung lượng | Xác minh `target_id`, disk và artifact |
-| `pg_restore` báo relation already exists | Target không trống hoặc đã restore trước | Không `--clean`, chọn DB/project DR mới |
-| `pg_restore` báo role missing | Archive mang owner/ACL role không tồn tại | `--no-owner --no-privileges` khi phù hợp; thiết kế roles riêng |
-| Extension missing | Target thiếu extension hoặc version tương thích | Chuẩn bị image/extension và phê duyệt trước restore |
-| Restore thành công nhưng verify FAIL | Thiếu data, sai backup timestamp/schema hoặc kỳ vọng | Kiểm tra manifest, baseline và SQL assertions |
-| Nguồn có số dòng lớn hơn backup | Có thay đổi sau điểm snapshot | So với thời điểm backup/RPO, không phải nguồn hiện tại |
-| Test insert tạo gap sequence | Sequence không rollback | Chỉ thực hiện trên recovery, ghi rõ side effect |
-| API sau restore gửi webhook thật | Egress/feature flags chưa bị khóa | Dừng app/worker, tách Engine/network, mask và vô hiệu outbound |
-| Lệnh `down -v` làm mất data | Xóa named volume | Chỉ `down` khi cần giữ dữ liệu; áp dụng backup/restore policy |
-| Restore chậm ảnh hưởng source | Hai project cùng dùng host CPU/I/O | Dời DR drill sang Engine/VM riêng |
-| Checksum có nhưng dữ liệu sai | File nguyên vẹn nhưng backup thiếu scope/đã sai khi tạo | SQL/app verification và backup policy |
-| Không có bằng chứng RTO | Chỉ đo thời gian `pg_restore` | Đo cả provisioning, permissions, app smoke, phê duyệt |
-| Docker logs biến mất sau dọn | Container bị remove và log không retained | Thu thập logs/manifest trước cleanup |
-| PostgreSQL data bị copy raw lúc chạy | Physical copy không nhất quán | Dùng logical dump hoặc physical backup/WAL đúng chuẩn |
+| `config --quiet` reports missing `DB_PASSWORD_SOURCE` | Forgot `--env-file` or wrong key | Pass the right secret source file for the project |
+| Recovery project uses source volume | Wrong `-p`, `external`/named volume, or PGDATA bind | Halt restore, inspect Mounts, create a fresh target |
+| `docker compose ps` shows only one DB | Wrong project/context or recovery not started | Run `ps -a` on both `dr-source` and `dr-verify` |
+| Recovery DB fails to become healthy | Image pull, password file, init/volume permissions | Inspect DB/healthcheck logs, secret source, Engine |
+| `pg_isready` healthy yet `psql` fails | Probe does not verify app credentials/queries | Run real `psql` and check DB/roles |
+| `pg_dump` exits non-zero | Permissions, disk, DB connection, version mismatch | Keep stderr, fix source/tool, never copy partial files |
+| `pg_restore --list` fails | Corrupt archive, wrong format, altered bytes | Check checksum, provenance, format/client version |
+| Binary dump corrupted after PowerShell redirection | Text pipeline encoding (especially Windows PowerShell 5.1) | Use `pg_dump -f` inside container + `docker cp` |
+| Copy to target fails | Wrong container ID, target stopped, low disk | Verify `target_id`, disk space, and artifact |
+| `pg_restore` reports `relation already exists` | Target non-empty or previously restored | Do not pass `--clean`; use a fresh DR DB/project |
+| `pg_restore` reports missing role | Archive contains owner/ACL roles absent on target | Use `--no-owner --no-privileges` when appropriate; design separate roles |
+| Missing extension | Target lacks extension or matching version | Prepare compatible image/extensions and approve pre-restore |
+| Restore succeeds yet verify FAILS | Missing data, wrong backup timestamp/schema, bad expectations | Check manifest, baseline, and SQL assertions |
+| Source has more rows than backup | Writes occurred after snapshot point | Compare against backup timestamp/RPO, not live source |
+| Insert test leaves sequence gap | Sequences do not roll back | Run only on recovery; document side effect |
+| Restored API sends real webhooks | Egress/feature flags left unblocked | Stop apps/workers, isolate Engine/network, mask and disable outbound |
+| `down -v` lost data | Removed named volumes | Use plain `down` when keeping data; follow backup/restore policy |
+| Slow restore impacts source | Both projects share host CPU/I/O | Move DR drills to a separate Engine/VM |
+| Checksum matches yet data is wrong | File intact, but backup scope or creation was flawed | SQL/app verification and backup policy |
+| Missing RTO proof | Timed only `pg_restore` | Measure provisioning, permissions, app smoke, approvals |
+| Docker logs vanish after cleanup | Container removed without log retention | Collect logs/manifests before cleanup |
+| PostgreSQL data raw-copied while running | Inconsistent physical copy | Use logical dumps or standard physical backup/WAL |
 
-### 16.1. Lệnh chẩn đoán ít phá dữ liệu
+### 16.1. Least-Destructive Diagnostic Commands
 
 ```bash
 docker context show
@@ -1100,292 +1100,292 @@ docker volume ls --filter label=com.docker.compose.project=dr-verify
 docker network ls --filter label=com.docker.compose.project=dr-verify
 ```
 
-Nếu có lỗi ở `pg_restore`, **không** chạy ngay những lệnh có tác động mạnh như `docker volume rm`, `docker compose down -v` hoặc `pg_restore --clean`. Kiểm tra lỗi trước khi sửa môi trường.
+If `pg_restore` fails, **do not** immediately run destructive commands such as `docker volume rm`, `docker compose down -v`, or `pg_restore --clean`. Inspect the failure before modifying the environment.
 
-## 17. Thử nghiệm thất bại an toàn
+## 17. Safely Handling Failures During Drills
 
-### 17.1. Khi backup bị hỏng
+### 17.1. When the Backup Is Corrupt
 
-Giả sử archive chuyển qua một công cụ text khiến checksum sai:
+Suppose transferring the archive through a text tool broke the checksum:
 
-1. **Không** restore file đó.
-2. So SHA-256 với manifest nguồn.
-3. Chạy `pg_restore --list` chỉ để xác định format/readability, không coi nó thay checksum.
-4. Lấy lại archive từ nguồn/backup repository được tin cậy.
-5. Ghi FAIL vào báo cáo diễn tập nếu không thể có backup hợp lệ trong mục tiêu RTO.
+1. **Do not** restore that file.
+2. Compare SHA-256 against the source manifest.
+3. Run `pg_restore --list` only to assess format/readability—never as a checksum replacement.
+4. Re-fetch the archive from the trusted source/backup repository.
+5. Record FAIL in the drill report if no valid backup is obtainable within the RTO target.
 
-Không sửa trực tiếp archive production hoặc nới `pg_restore` flags để cố bỏ qua lỗi.
+Never edit production archives directly or relax `pg_restore` flags to ignore errors.
 
-### 17.2. Khi target đã có dữ liệu
+### 17.2. When the Target Already Contains Data
 
-Nếu truy vấn số public tables của `dr-verify` trả khác 0 trước restore:
+If querying `dr-verify` public table count returns non-zero before restore:
 
-1. Kiểm tra bạn có chọn đúng project và volume không.
-2. Xác định đó có phải một bản restore cũ cần giữ evidence không.
-3. Nếu cần thử mới, dùng **project DR mới có tên riêng** sau khi kiểm tra không dùng chung external resources.
-4. Không gọi `--clean` để xóa object chỉ vì muốn nhanh.
+1. Verify you selected the right project and volume.
+2. Check whether it is an earlier restore whose evidence must be preserved.
+3. To run a fresh test, use a **newly named DR project** after confirming no external resources are shared.
+4. Never pass `--clean` to wipe objects out of impatience.
 
-Với job CI, fail pipeline khi target không trống thường an toàn hơn việc tự xóa database không kiểm soát.
+In CI jobs, failing the pipeline when the target is non-empty is far safer than uncontrolled database wiping.
 
-### 17.3. Khi verify.sql báo sai dữ liệu
+### 17.3. When `verify.sql` Reports Data Mismatch
 
-Đừng sửa `verify.sql` cho “PASS giả”. Hãy điều tra:
+Do not edit `verify.sql` to force a “fake PASS.” Investigate:
 
-- Backup được tạo trước hay sau seed/migration?
-- Dữ liệu test có thay đổi trong lúc dump không?
-- Restore có bỏ table/filter schema/data không?
-- Có bỏ qua lỗi `pg_restore` do thiếu `--exit-on-error` không?
-- Query baseline có phù hợp thời điểm snapshot không?
-- Có nhầm project/DB/role không?
+- Was the backup taken before or after seed/migrations?
+- Did test data change during the dump?
+- Did restore skip tables or filter schemas/data?
+- Were `pg_restore` errors ignored due to missing `--exit-on-error`?
+- Does the query baseline match the snapshot timestamp?
+- Was the wrong project/DB/role targeted?
 
-Sửa quy trình hoặc test **dựa trên yêu cầu đã phê duyệt**, không tự giảm tiêu chí acceptance sau khi nhìn kết quả thất bại.
+Fix the procedure or test **against approved requirements**, never lower acceptance criteria after seeing a failure.
 
-## 18. Dọn sạch đích mà không đụng nguồn
+## 18. Cleaning Up Target Without Touching Source
 
-### 18.1. Cleanup của project recovery
+### 18.1. Recovery Project Cleanup
 
-Khi đã ghi kết quả và giữ những evidence cần thiết:
+Once results and required evidence are saved:
 
 ```bash
 docker compose -p dr-verify --env-file ./config/recovery.env \
   -f compose.yaml down
 ```
 
-Lệnh này dừng/xóa các container/network thuộc `dr-verify`; named volume `dr-verify_db_data` thường vẫn được giữ.
+This stops and removes containers/networks belonging to `dr-verify`; named volume `dr-verify_db_data` is normally preserved.
 
-Kiểm tra nguồn:
+Verify source:
 
 ```bash
 docker compose -p dr-source --env-file ./config/source.env \
   -f compose.yaml ps
 ```
 
-Nguồn `dr-source` và backup artifact trong `./backups` không bị yêu cầu dừng/xóa chỉ vì đã `down` project recovery.
+Source `dr-source` and backup artifacts in `./backups` are unaffected by running `down` on the recovery project.
 
-### 18.2. Dữ liệu recovery có thể nhạy cảm — phải có retention/xóa có kế hoạch
+### 18.2. Recovery Data Can Be Sensitive — Plan Retention and Deletion
 
-`down` giữ named volume nên **không phải phương án xóa sạch dữ liệu nhạy cảm**. Trong production-grade DR test, cần policy để loại bỏ bản sao tạm đúng hạn, có kiểm tra project/volume identity và phê duyệt nếu cần.
+`down` keeps named volumes, so it is **not a method for scrubbing sensitive data**. In production-grade DR tests, establish a policy to purge temporary copies on schedule after verifying project/volume identity and obtaining approvals if needed.
 
-Tuy nhiên, **không đưa `down -v` thành lệnh mặc định trong bài học** vì người vận hành có thể đang trỏ nhầm Engine/project hoặc volume chứa dữ liệu còn cần giữ. Nếu phải xóa volume lab, dùng quy trình xác minh volume ID, backup/evidence và phạm vi riêng rồi mới tiến hành với người có quyền.
+However, **never make `down -v` the default cleanup command in tutorials** because operators might point at the wrong Engine, project, or volume holding needed data. When lab volumes must be removed, verify volume IDs, backups/evidence, and scope first, and have an authorized principal run it.
 
-### 18.3. Không đánh đồng cleanup với rollback
+### 18.3. Do Not Equate Cleanup with Rollback
 
-Rollback ứng dụng không phải xóa database. Nếu phục hồi thất bại, việc `down -v` chỉ làm mất bản copy target có thể cần điều tra, không sửa được backup nguồn. Hãy tách ba hành động:
+Application rollback is not deleting the database. If recovery fails, `down -v` merely destroys the target copy you may need for debugging without fixing the source backup. Separate three actions:
 
-- **Dừng các tiến trình DR** khi có lỗi.
-- **Giữ evidence** theo retention và quyền truy cập.
-- **Xóa dữ liệu tạm** khi đã được phê duyệt, với đúng target volume.
+- **Stop DR processes** on failure.
+- **Preserve evidence** per retention and access rules.
+- **Delete temporary data** once approved, targeting the exact verified volume.
 
-Trong mọi trường hợp, không xóa volume của `dr-source` để “dọn môi trường khôi phục”.
+In all cases, never delete `dr-source` volumes just to “clean up the recovery environment.”
 
-## 19. Từ lab sang quy trình định kỳ và CI
+## 19. From Lab to Recurring Drills and CI
 
-### 19.1. Tại sao phải diễn tập nhiều lần?
+### 19.1. Why Drill Repeatedly?
 
-Một restore thành công hôm nay không bảo đảm backup ngày mai còn đủ dữ liệu. Những thay đổi có thể phá quy trình:
+One successful restore today does not guarantee tomorrow's backup is complete. Changes that can break recovery include:
 
-- PostgreSQL major version/extension được nâng cấp.
-- Dump format, compression, encryption hoặc kho lưu thay đổi.
-- Schema/migration có table/role mới.
-- Dữ liệu tăng mạnh khiến thời gian phục hồi vượt RTO.
-- File secret/roles/permissions hoặc image bị thay đổi.
-- Một phụ thuộc ngoài DB như object storage, queue hoặc credentials bị quên.
-- CI job dọn sai volume hoặc không giữ đủ logs.
+- Upgraded PostgreSQL major versions or extensions.
+- Changed dump formats, compression, encryption, or repositories.
+- Schema/migrations introducing new tables or roles.
+- Data growth pushing restore duration beyond RTO.
+- Modified secret files, roles, permissions, or images.
+- Forgotten dependencies outside the DB such as object storage, queues, or credentials.
+- CI jobs pruning the wrong volumes or failing to retain logs.
 
-Tần suất diễn tập phụ thuộc độ quan trọng dữ liệu và chính sách tổ chức. Các bài kiểm thử thường kỳ phải có **đích cách ly mới và kiểm tra tự động fail-fast**, không chạy lên production.
+Drill frequency depends on data criticality and organizational policy. Recurring tests must use **fresh isolated targets and fail-fast automated checks**, never running against production.
 
-### 19.2. Một pipeline DR verification tối thiểu
+### 19.2. A Minimal DR Verification Pipeline
 
 ```mermaid
 flowchart TD
-    Trigger["Cron/CI được phê duyệt"]
-    Fetch["Nhận backup + manifest<br/>từ kho được tin cậy"]
-    Check["Check SHA256, version,<br/>policy data classification"]
-    New["Tạo isolated Engine/project<br/>target rỗng"]
+    Trigger["Approved Cron/CI"]
+    Fetch["Fetch backup + manifest<br/>from trusted store"]
+    Check["Check SHA256, version,<br/>data classification policy"]
+    New["Provision empty isolated<br/>Engine/project target"]
     Restore["pg_restore --exit-on-error"]
-    Assert["SQL constraints + counts<br/>app smoke an toàn"]
-    Log["Ghi RPO/RTO/evidence<br/>PASS/FAIL"]
-    Clean["Cleanup theo retention<br/>không đụng nguồn"]
+    Assert["SQL constraints + counts<br/>safe app smoke test"]
+    Log["Record RPO/RTO/evidence<br/>PASS/FAIL"]
+    Clean["Cleanup per retention<br/>without touching source"]
     Trigger --> Fetch --> Check --> New --> Restore --> Assert --> Log --> Clean
 ```
 
-CI cần tách credentials backup-read và restore-write. Artifact có thể phải **giải mã trong môi trường đủ quyền** rồi dọn plaintext theo policy. Nếu dùng snapshot physical/PITR, pipeline khác về công cụ nhưng acceptance logic tương tự: dữ liệu đúng, service phục vụ được, khôi phục trong RTO, không side effects.
+CI must separate backup-read and restore-write credentials. Artifacts may need **decryption in an authorized environment** followed by policy-compliant plaintext cleanup. With physical/PITR snapshots, tooling differs while acceptance logic stays the same: accurate data, working service, within RTO, and zero side effects.
 
-### 19.3. Tiêu chí chất lượng cho chính runbook
+### 19.3. Quality Criteria for the Runbook Itself
 
-- Lệnh xác định rõ Docker context/Engine và project.
-- Không có production password/token trong YAML, logs hoặc ví dụ.
-- Không hardcode volume external hoặc bind PGDATA host.
-- Có kiểm tra đích **rỗng và khác nguồn** trước restore.
-- Có validation checksum và format trước import.
-- Có SQL/app assertions trả exit code có ý nghĩa.
-- Có cách thu thập log và thời gian.
-- Có cleanup an toàn và chính sách retention.
-- Có escalation và kế hoạch khi backup/restore FAIL.
-- Có lịch diễn tập phù hợp SLA và nhân sự chịu trách nhiệm.
+- Commands explicitly specify the Docker context/Engine and project.
+- No production passwords or tokens appear in YAML, logs, or examples.
+- No hardcoded external volumes or host PGDATA bind mounts.
+- Pre-restore checks verify the target is **empty and distinct from source**.
+- Checksum and format validation run before import.
+- SQL/app assertions return meaningful exit codes.
+- Log and timing collection is built in.
+- Safe cleanup and retention policies are defined.
+- Escalation and fallback steps exist when backup or restore FAILS.
+- Drill schedule aligns with SLAs and named accountable owners.
 
-## 20. Checklist trước và sau mỗi lần restore drill
+## 20. Checklist Before and After Every Restore Drill
 
-### Trước khi nhận backup
+### Before Accepting a Backup
 
-1. Xác minh nguồn backup, timestamp, checksum và data classification.
-2. Xác định RPO/RTO cần đánh giá, không hứa con số chưa đo.
-3. Biết archive là logical dump, snapshot hay WAL/PITR.
-4. Kiểm tra tương thích phiên bản PostgreSQL và extensions.
-5. Đảm bảo quyền xử lý dữ liệu nhạy cảm đã được phê duyệt.
+1. Verify backup origin, timestamp, checksum, and data classification.
+2. Define target RPO/RTO to evaluate—never promise unmeasured numbers.
+3. Know whether the archive is a logical dump, snapshot, or WAL/PITR.
+4. Verify PostgreSQL version and extension compatibility.
+5. Ensure authorization for handling sensitive data is approved.
 
-### Trước khi restore
+### Before Restoring
 
-6. Xác nhận Docker context/Engine thử nghiệm; không trỏ production.
-7. Xác nhận `-p` project DR **khác nguồn**.
-8. Kiểm tra volume/network/secret không được đặt tên chung/external.
-9. Không công bố PostgreSQL host port và tách outbound effects.
-10. Đảm bảo target mới và rỗng; inspect mounts trước import.
-11. Kiểm tra archive SHA-256 với manifest nguồn.
-12. Chạy `pg_restore --list`, không coi đó là kiểm chứng toàn bộ.
-13. Không dùng `--clean`, `dropdb`, `down -v` tùy tiện.
-14. Giữ ID của source/target và ghi lệnh chính xác.
+6. Confirm the test Docker context/Engine; never point at production.
+7. Confirm DR `-p` project **differs from source**.
+8. Verify volumes, networks, and secrets are not shared or `external`.
+9. Do not publish PostgreSQL host ports; block outbound side effects.
+10. Ensure target is fresh and empty; inspect mounts before import.
+11. Verify archive SHA-256 against the source manifest.
+12. Run `pg_restore --list`, without treating it as full verification.
+13. Never run `--clean`, `dropdb`, or `down -v` recklessly.
+14. Record source/target IDs and exact executed commands.
 
-### Sau restore
+### After Restoring
 
-15. Kiểm tra `pg_restore` exit code, không bỏ qua lỗi SQL.
-16. Kiểm tra schema, constraints, row count, tổng và fingerprint.
-17. Nếu phù hợp, thử insert/read trên target với rollback có kiểm soát.
-18. Kiểm tra ứng dụng khởi động và không gửi side effects.
-19. Xác minh DB nguồn không bị chạm vào.
-20. Ghi timings, phiên bản, limitations và PASS/FAIL.
-21. Lưu evidence an toàn, không in secret/PII.
-22. Dọn riêng project DR và xử lý volume theo retention, không xóa nhầm nguồn.
-23. Lặp bài diễn tập theo lịch và theo mỗi thay đổi major/schema quan trọng.
+15. Check `pg_restore` exit code; do not ignore SQL errors.
+16. Verify schema, constraints, row counts, totals, and fingerprint.
+17. Where appropriate, run a controlled rollback-wrapped insert/read test on target.
+18. Verify the app starts without emitting external side effects.
+19. Confirm the source DB was untouched.
+20. Record timings, versions, limitations, and PASS/FAIL.
+21. Store evidence securely without printing secrets/PII.
+22. Clean up only the DR project and handle volumes per retention—never delete source.
+23. Repeat drills on schedule and after major/schema changes.
 
-## 21. Bài tập tự kiểm tra
+## 21. Self-Check Exercises
 
-### Câu 1 — Có dump tức là đã phục hồi được?
+### Q1 — Does having a dump mean recovery works?
 
-Backup job trả exit 0 và file `labdb.dump` tồn tại. Như vậy đã đủ xác nhận recovery plan không?
+A backup job exited 0 and `labdb.dump` exists. Is that enough to confirm the recovery plan?
 
-**Đáp án:** Chưa. Cần kiểm tra checksum/provenance, restore vào đích cô lập, verify dữ liệu/schema/role và smoke test ứng dụng theo RPO/RTO.
+**Answer:** No. You must verify checksums/provenance, restore to an isolated target, assert data/schemas/roles, and smoke-test the application against RPO/RTO.
 
-### Câu 2 — Dùng cùng tên service ở hai project có nguy hiểm không?
+### Q2 — Is using the same service name across two projects dangerous?
 
-`dr-source` và `dr-verify` đều có service `db`. Có tự động dùng chung container và named volume không?
+Both `dr-source` and `dr-verify` have a `db` service. Do they automatically share containers and named volumes?
 
-**Đáp án:** Không nếu model không hardcode shared resources. Compose project name giúp tách container/network/volume theo project. Tuy nhiên phải kiểm tra `external`/`name`/bind mounts và Engine thực tế.
+**Answer:** Not if the model avoids hardcoding shared resources. Compose project names isolate containers, networks, and volumes per project. Still, inspect `external`/`name`/bind mounts and the actual Engine.
 
-### Câu 3 — Vì sao internal network chưa phải air gap?
+### Q3 — Why isn't an internal network an air gap?
 
-Network recovery đặt `internal: true`. Có thể coi đó là ranh giới production-security tuyệt đối không?
+The recovery network sets `internal: true`. Can it be treated as an absolute production-security boundary?
 
-**Đáp án:** Không. Nó hạn chế external connectivity của network đó, nhưng Docker Engine administrator/host vẫn có quyền mạnh. Với dữ liệu nhạy cảm cần Engine/VM/VPC và access/egress controls riêng.
+**Answer:** No. It restricts external connectivity on that network, but Docker Engine administrators and the host still wield broad control. Sensitive data requires separate Engines/VMs/VPCs and access/egress controls.
 
-### Câu 4 — pg_restore --list đã đủ chưa?
+### Q4 — Is `pg_restore --list` enough?
 
-`pg_restore --list` hiển thị các bảng đúng mong đợi. Có chứng minh mọi bản ghi đã khôi phục nguyên vẹn không?
+`pg_restore --list` displays the expected tables. Does that prove every record restores intact?
 
-**Đáp án:** Không. Nó chỉ đọc mục lục archive; phải thực sự restore và chạy assertions dữ liệu/schema, kiểm tra lỗi SQL.
+**Answer:** No. It only reads the archive TOC; you must actually restore, run data/schema assertions, and check SQL errors.
 
-### Câu 5 — Vì sao dùng docker cp thay cho pipe binary?
+### Q5 — Why use `docker cp` instead of piping binary data?
 
-Một người dùng Windows PowerShell 5.1 chạy `pg_dump -Fc > backup.dump`, sau đó `pg_restore` báo invalid archive. Nguyên nhân có thể là gì?
+A Windows PowerShell 5.1 user ran `pg_dump -Fc > backup.dump`, and `pg_restore` then reported an invalid archive. What is the likely cause?
 
-**Đáp án:** PowerShell cũ có thể thay đổi bytes khi chuyển hướng output qua text pipeline. Dùng `pg_dump -f` trong container rồi `docker cp` để giữ binary nguyên vẹn.
+**Answer:** Legacy PowerShell can alter bytes when redirecting native output through its text pipeline. Use `pg_dump -f` inside the container and `docker cp` to preserve binary integrity.
 
-### Câu 6 — Dump một DB có bao gồm roles toàn instance không?
+### Q6 — Does a single-DB dump include instance-wide roles?
 
-`pg_dump -Fc -d labdb` có chắc chứa tất cả PostgreSQL roles/global settings không?
+Does `pg_dump -Fc -d labdb` guarantee all PostgreSQL roles and global settings are included?
 
-**Đáp án:** Không. `pg_dump` một DB không thay `pg_dumpall --globals-only` hoặc backup cluster. Cần inventory rõ phạm vi và cơ chế phục hồi global objects.
+**Answer:** No. Single-DB `pg_dump` does not replace `pg_dumpall --globals-only` or cluster backups. Inventory the exact scope and plan global-object recovery.
 
-### Câu 7 — Có nên copy PGDATA đang chạy?
+### Q7 — Should we copy a running PGDATA directory?
 
-Bạn muốn `docker cp` thư mục `/var/lib/postgresql/data` từ DB đang ghi và coi đó là physical backup nhất quán. Có đúng không?
+You want to `docker cp` `/var/lib/postgresql/data` from an active DB and treat it as a consistent physical backup. Is that valid?
 
-**Đáp án:** Không. Cần physical backup/snapshot/WAL được PostgreSQL/storage hỗ trợ, hoặc logical `pg_dump` theo mục tiêu.
+**Answer:** No. Use PostgreSQL/storage-supported physical backups/snapshots/WAL, or logical `pg_dump` depending on goals.
 
-### Câu 8 — Target đã có bảng, có nên --clean?
+### Q8 — Target already has tables; should we pass `--clean`?
 
-Recovery DB có bảng `orders`, còn `pg_restore` báo duplicate. Cách nhanh nhất là thêm `--clean` phải không?
+The recovery DB has table `orders`, and `pg_restore` reports a duplicate error. Is adding `--clean` the fastest safe fix?
 
-**Đáp án:** Không. Trước hết xác minh có chọn đúng target/volume không. Dùng DR project/DB mới rỗng, không tự drop đối tượng chưa xác minh.
+**Answer:** No. First verify you chose the right target and volume. Use a fresh empty DR project/DB rather than dropping unverified objects.
 
-### Câu 9 — OOM khi restore lớn
+### Q9 — OOM during a large restore
 
-Restore 200 GB bị OOM vì hard memory/disk constraints. Có nên tăng RAM cho production DB để phục vụ diễn tập trên cùng host?
+A 200 GB restore hits OOM under strict memory/disk limits. Should you increase RAM on the production DB to run drills on the same host?
 
-**Đáp án:** Không theo phản xạ. Dời DR test sang Engine riêng, tính memory/disk/I/O, restore strategy, compression/parallelism và giới hạn cgroup phù hợp. Không để diễn tập ảnh hưởng nguồn.
+**Answer:** Not reflexively. Move DR tests to a dedicated Engine, size memory/disk/I/O, tune restore strategy/compression/parallelism, and set proper cgroup limits. Never let drills impact source.
 
-### Câu 10 — Vì sao checksum không thay SQL assertions?
+### Q10 — Why don't checksums replace SQL assertions?
 
-File SHA-256 ở target khớp manifest nguồn. Có chắc số tiền trong DB đúng như yêu cầu nghiệp vụ không?
+The target's SHA-256 matches the source manifest. Does that guarantee monetary totals in the DB meet business rules?
 
-**Đáp án:** Không. Hash chứng minh bytes chuyển/lưu phù hợp với nguồn manifest tin cậy, không chứng minh nội dung archive có đúng data/scope hay app có sử dụng được.
+**Answer:** No. Hashes prove bytes transferred/stored match a trusted manifest, not that the archive holds valid data/scope or that the app works.
 
-### Câu 11 — Source có 10.100 rows, backup có 10.000
+### Q11 — Source has 10,100 rows; backup has 10,000
 
-Nguồn đang chạy tiếp nhận 100 đơn sau thời điểm snapshot. Restore ra 10.000 đơn. Có chắc restore lỗi không?
+Live source processed 100 more orders after the snapshot timestamp. Restore yields 10,000 orders. Is the restore broken?
 
-**Đáp án:** Không. So số liệu với **thời điểm backup/RPO** và baseline đúng lúc đó; không so máy móc với source hiện tại.
+**Answer:** No. Compare counts against the **backup timestamp/RPO** and its baseline, not live source later.
 
-### Câu 12 — Sequence không rollback
+### Q12 — Sequences do not roll back
 
-Bạn chèn một bản ghi test trong `BEGIN ... ROLLBACK` tại recovery DB. Row không còn nhưng sequence đã tăng. Có bất thường không?
+You insert a test row inside `BEGIN ... ROLLBACK` on the recovery DB. The row disappears, yet the sequence incremented. Is that abnormal?
 
-**Đáp án:** Không. PostgreSQL sequence allocations không rollback theo transaction. Test kiểu này chỉ chạy trên đích cô lập, không dùng làm bằng chứng nguồn không thay đổi.
+**Answer:** No. PostgreSQL sequence allocations do not roll back with transactions. Run such tests only on isolated targets, never as a “check” on source.
 
-### Câu 13 — Tại sao không khôi phục production dump vào dev laptop?
+### Q13 — Why avoid restoring production dumps onto a dev laptop?
 
-Một dump có email, token và dữ liệu khách hàng. Có nên copy thẳng vào laptop cá nhân chỉ để test restore?
+A dump contains emails, tokens, and customer data. Should you copy it straight onto a personal laptop just to test restore?
 
-**Đáp án:** Không nếu chưa có quyền và kiểm soát dữ liệu. Cần môi trường được phê duyệt, mã hóa, access control, masking/anonymization, egress isolation và retention.
+**Answer:** Not without authorization and data controls. Use an approved environment with encryption, access controls, masking/anonymization, egress isolation, and retention.
 
-### Câu 14 — Backup thành công nhưng app gửi webhook
+### Q14 — Backup succeeds, then the app sends webhooks
 
-Đã restore xong database vào project `dr-verify`, app test tự gửi email/webhook tới endpoint production. Có đạt tiêu chí isolation không?
+After restoring into `dr-verify`, the test app fires real emails/webhooks to production endpoints. Does this satisfy isolation?
 
-**Đáp án:** Không. Phải vô hiệu hóa external side effects, dùng mock endpoints/network egress policy, tách credentials và xác minh trước khi start app.
+**Answer:** No. Disable external side effects, use mock endpoints or network egress policies, segregate credentials, and verify before starting the app.
 
-### Câu 15 — Vì sao dùng --no-owner/--no-privileges?
+### Q15 — Why use `--no-owner`/`--no-privileges`?
 
-Bạn restore dump nguồn có roles không tồn tại ở target. Hai flags này giúp gì?
+You restore a source dump containing roles absent on target. What do these two flags do?
 
-**Đáp án:** `--no-owner` không áp ownership nguồn; `--no-privileges` không áp GRANT/REVOKE nguồn. Chúng giúp chuyển dữ liệu vào target role có quyền phù hợp, nhưng không tự làm archive an toàn hay tạo đầy đủ app roles.
+**Answer:** `--no-owner` skips source ownership; `--no-privileges` skips source GRANT/REVOKE. They help load data under an authorized target role, without making an archive inherently safe or recreating full app roles.
 
-### Câu 16 — Dọn `dr-verify` có dừng nguồn không?
+### Q16 — Does cleaning up `dr-verify` stop source?
 
-Bạn chạy `docker compose -p dr-verify ... down`. Theo model lab, việc này có yêu cầu dừng `dr-source` không?
+You run `docker compose -p dr-verify ... down`. Under the lab model, does that stop `dr-source`?
 
-**Đáp án:** Không. Lệnh nhắm project recovery và không xóa source project; tuy nhiên vẫn cần xác nhận Engine/project đúng và không có shared external resources.
+**Answer:** No. The command targets the recovery project and leaves source intact; still verify the Engine/project and ensure no external resources are shared.
 
-### Câu 17 — down có xóa dữ liệu khôi phục không?
+### Q17 — Does `down` delete restored data?
 
-Bạn gọi `docker compose ... down` và thấy các container DR biến mất. Named volume có chắc được xóa không?
+You run `docker compose ... down` and see DR containers disappear. Is the named volume guaranteed deleted?
 
-**Đáp án:** Không. `down` thường giữ named volume; muốn xử lý dữ liệu nhạy cảm trong volume phải có retention và xóa đúng ID khi được phép. `down -v` có thể xóa volume và không dùng mặc định.
+**Answer:** No. `down` normally keeps named volumes; purging sensitive data requires explicit retention and deleting the verified volume ID when authorized. `down -v` can delete volumes and is not used by default.
 
-### Câu 18 — Mục tiêu RTO 30 phút
+### Q18 — 30-minute RTO target
 
-Một restore job mất 18 phút nhưng ứng dụng cần thêm 20 phút để chạy migrations và xác minh, chưa tính approval/traffic. Có chứng minh RTO 30 phút không?
+A restore job takes 18 minutes, and the app needs 20 more minutes for migrations and verification, excluding approvals/traffic cutover. Does this prove a 30-minute RTO?
 
-**Đáp án:** Chưa. RTO phải tính đến lúc dịch vụ phục hồi mức đã định nghĩa, không chỉ thời gian `pg_restore`. Tổng các bước đã ít nhất 38 phút.
+**Answer:** No. RTO includes everything until the service reaches its defined recovery level, not just `pg_restore` time. Total steps already take at least 38 minutes.
 
 ---
 
-## Tài liệu tham khảo
+## References
 
-- [Docker Docs — Project name và cô lập tài nguyên Compose](https://docs.docker.com/compose/how-tos/project-name/)
-- [Docker Docs — Compose networks: internal, external và name](https://docs.docker.com/reference/compose-file/networks/)
+- [Docker Docs — Project names and Compose resource isolation](https://docs.docker.com/compose/how-tos/project-name/)
+- [Docker Docs — Compose networks: internal, external, and name](https://docs.docker.com/reference/compose-file/networks/)
 - [Docker Docs — Networking in Compose](https://docs.docker.com/compose/how-tos/networking/)
 - [Docker Docs — Compose secrets](https://docs.docker.com/compose/how-tos/use-secrets/)
-- [Docker Docs — Volumes: dữ liệu bền vững và vòng đời](https://docs.docker.com/engine/storage/volumes/)
-- [Docker Docs — docker compose up và --wait](https://docs.docker.com/reference/cli/docker/compose/up/)
+- [Docker Docs — Volumes: persistent data and lifecycles](https://docs.docker.com/engine/storage/volumes/)
+- [Docker Docs — docker compose up and --wait](https://docs.docker.com/reference/cli/docker/compose/up/)
 - [Docker Docs — docker compose config](https://docs.docker.com/reference/cli/docker/compose/config/)
-- [Docker Docs — docker cp bảo toàn file qua Docker API](https://docs.docker.com/reference/cli/docker/container/cp/)
+- [Docker Docs — docker cp preserving files via Docker API](https://docs.docker.com/reference/cli/docker/container/cp/)
 - [Docker Docs — docker compose exec](https://docs.docker.com/reference/cli/docker/compose/exec/)
-- [PostgreSQL Docs — pg_dump, custom archive và tính nhất quán](https://www.postgresql.org/docs/17/app-pgdump.html)
+- [PostgreSQL Docs — pg_dump, custom archives, and consistency](https://www.postgresql.org/docs/17/app-pgdump.html)
 - [PostgreSQL Docs — pg_restore: --list, --single-transaction, --no-owner, --no-acl](https://www.postgresql.org/docs/17/app-pgrestore.html)
-- [PostgreSQL Docs — psql và ON_ERROR_STOP](https://www.postgresql.org/docs/17/app-psql.html)
-- [PostgreSQL Docs — pg_dumpall cho global objects](https://www.postgresql.org/docs/17/app-pg-dumpall.html)
-- [PostgreSQL Docs — Continuous archiving và point-in-time recovery (PITR)](https://www.postgresql.org/docs/17/continuous-archiving.html)
-- [PostgreSQL Docs — SQL functions, constraints và transactions](https://www.postgresql.org/docs/17/sql.html)
+- [PostgreSQL Docs — psql and ON_ERROR_STOP](https://www.postgresql.org/docs/17/app-psql.html)
+- [PostgreSQL Docs — pg_dumpall for global objects](https://www.postgresql.org/docs/17/app-pg-dumpall.html)
+- [PostgreSQL Docs — Continuous archiving and point-in-time recovery (PITR)](https://www.postgresql.org/docs/17/continuous-archiving.html)
+- [PostgreSQL Docs — SQL functions, constraints, and transactions](https://www.postgresql.org/docs/17/sql.html)
 
-**Ghi nhớ:** muốn chứng minh bản backup Docker Compose thật sự hữu ích, hãy **khôi phục thử vào một môi trường được cô lập**, có project/Engine/volume/network/credential khác nguồn. Với PostgreSQL, dùng `pg_dump -Fc` tạo archive, `docker cp` để bảo toàn binary trên các shell khác nhau, kiểm tra SHA-256 và mục lục, rồi `pg_restore --no-owner --no-privileges --exit-on-error --single-transaction` vào DB đích **mới, rỗng**. Đừng coi exit code 0 là đủ: kiểm chứng schema, ràng buộc, dữ liệu, khả năng phục vụ của app và việc nguồn không đổi; ghi RPO/RTO/biên bản thực đo. Với dữ liệu production, phải có phê duyệt, bảo vệ dữ liệu nhạy cảm và ngăn side effects, vì **Compose project và network internal không phải air gap bảo mật tuyệt đối**. Không dùng `--clean` hay `down -v` để chữa sai target.
+**Remember:** to prove a Docker Compose backup is genuinely usable, **test restoring it into an isolated environment** with a distinct project, Engine, volume, network, and credentials. For PostgreSQL, use `pg_dump -Fc` to build the archive, `docker cp` to preserve binary bytes across shells, verify SHA-256 and TOC, and run `pg_restore --no-owner --no-privileges --exit-on-error --single-transaction` into a **fresh, empty** target DB. Never treat exit code 0 as enough: verify schema, constraints, data, application readiness, and that source remained untouched, recording measured RPO/RTO and the drill report. For production data, enforce approvals, protect sensitive fields, and block side effects, because **a Compose project and internal network are not an absolute security air gap**. Never use `--clean` or `down -v` to fix a wrong target.

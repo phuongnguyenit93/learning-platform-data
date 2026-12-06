@@ -1,22 +1,22 @@
-# Đọc địa chỉ resource, module và instance trong state
+# Reading resource, module, and instance addresses in state
 
-## State lưu những gì và vì sao cần đọc đúng địa chỉ?
+## What does state store and why do we need to read addresses accurately?
 
-Terraform dùng state để ghi nhận các đối tượng mà cấu hình đang quản lý và liên kết chúng với địa chỉ trong module. State cũng lưu các thuộc tính mà Terraform cần cho những lần lập kế hoạch tiếp theo, thông tin output và dữ liệu liên quan đến provider. Khi cần kiểm tra một máy ảo, subnet hoặc resource nằm sâu trong module, người vận hành phải xác định đúng địa chỉ trong state trước khi đọc chi tiết.
+Terraform uses state to record the objects a configuration manages and link them to addresses within modules. State also stores attributes Terraform needs for subsequent planning runs, output information, and provider-related data. When inspecting a virtual machine, subnet, or resource nested deep inside a module, operators must identify the exact address in state before reading its details.
 
-Địa chỉ trong state là tên định danh theo cấu trúc Terraform. Nó được hình thành từ đường dẫn module, loại resource, tên cục bộ và chỉ số hoặc khóa instance nếu resource được lặp. Địa chỉ này khác với ID do cloud cấp, ARN, tên hiển thị hoặc địa chỉ IP của đối tượng thực tế. Ví dụ, `aws_instance.web` là địa chỉ Terraform; `i-0123456789abcdef0` có thể là ID instance AWS được lưu trong thuộc tính `id` của đối tượng đó.
+An address in state is a structured Terraform identifier. It is formed from the module path, resource type, local name, and instance index or key if the resource is iterated. This address differs from the cloud-assigned ID, ARN, display name, or IP address of the real-world object. For example, `aws_instance.web` is a Terraform address; `i-0123456789abcdef0` may be the AWS instance ID stored in that object's `id` attribute.
 
-Trong module **DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM**, đọc đúng địa chỉ state là bước cần thiết để kiểm tra tài nguyên, đối chiếu plan, điều tra drift và chuẩn bị các thao tác quản lý state có kiểm soát. Bài này tập trung vào việc đọc địa chỉ resource, module và instance từ state bằng các lệnh CLI chỉ đọc.
+In the **DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM** module, reading state addresses accurately is a necessary step for inspecting resources, cross-checking plans, investigating drift, and preparing controlled state management operations. This lesson focuses on reading resource, module, and instance addresses from state using read-only CLI commands.
 
-## Cấu trúc địa chỉ trong state
+## Address structure in state
 
-Một resource đơn lẻ trong root module thường có địa chỉ:
+A single resource in the root module typically has the address:
 
 ```text
 <resource_type>.<resource_name>
 ```
 
-Ví dụ cấu hình:
+Configuration example:
 
 ```hcl
 resource "aws_instance" "web" {
@@ -25,28 +25,28 @@ resource "aws_instance" "web" {
 }
 ```
 
-Địa chỉ tương ứng là `aws_instance.web`. Trong đó:
+The corresponding address is `aws_instance.web`. Where:
 
-- `aws_instance` là loại resource do provider cung cấp.
-- `web` là tên cục bộ do người viết HCL đặt trong module.
+- `aws_instance` is the resource type provided by the provider.
+- `web` is the local name chosen by the HCL author in the module.
 
-Khi resource nằm trong child module, địa chỉ được thêm tiền tố module:
+When a resource resides in a child module, the address is prefixed with the module path:
 
 ```text
 module.<module_name>.<resource_type>.<resource_name>
 ```
 
-Ví dụ `module.network.aws_vpc.main` chỉ resource `aws_vpc.main` bên trong lần gọi module có nhãn `network` ở root module. Với module lồng nhau, mỗi cấp module được thêm vào đường dẫn:
+For example, `module.network.aws_vpc.main` refers to the resource `aws_vpc.main` inside the module call labeled `network` in the root module. With nested modules, each module level is added to the path:
 
 ```text
 module.platform.module.network.aws_subnet.private
 ```
 
-Địa chỉ được đọc từ root xuống module chứa resource. Tên thư mục không tự quyết định địa chỉ; nhãn trong khối `module "..."` mới tạo nên thành phần `module.<name>`.
+Addresses are read from the root down to the module containing the resource. The directory name does not determine the address; the label in the `module "..."` block forms the `module.<name>` component.
 
-## Địa chỉ của module và resource bên trong module
+## Addresses of modules and resources inside modules
 
-Một module call có nhãn do người viết cấu hình chọn:
+A module call has a label chosen by the configuration author:
 
 ```hcl
 module "network" {
@@ -55,7 +55,7 @@ module "network" {
 }
 ```
 
-Trong child module, giả sử có:
+In the child module, suppose we have:
 
 ```hcl
 resource "aws_vpc" "main" {
@@ -68,26 +68,26 @@ resource "aws_subnet" "private" {
 }
 ```
 
-Địa chỉ resource trong state sẽ có dạng:
+The resource addresses in state will look like:
 
 ```text
 module.network.aws_vpc.main
 module.network.aws_subnet.private
 ```
 
-Module call có địa chỉ module như `module.network`, nhưng `terraform state list` chủ yếu liệt kê các địa chỉ resource instance đang có trong state. Không nhất thiết có một dòng riêng chỉ ghi `module.network`. Ta nhận ra các resource thuộc module bằng tiền tố `module.network.` trong địa chỉ của chúng.
+A module call has a module address like `module.network`, but `terraform state list` primarily lists the resource instance addresses present in state. There is not necessarily a separate line reading just `module.network`. Resources belonging to the module are recognized by the `module.network.` prefix in their addresses.
 
-Nếu module gọi một module khác, đường dẫn tiếp tục được lồng:
+If a module calls another module, the path continues nesting:
 
 ```text
 module.network.module.subnets.aws_subnet.private
 ```
 
-Đường dẫn này giúp phân biệt các resource cùng loại và tên cục bộ nhưng thuộc những lần gọi module khác nhau.
+This path helps distinguish resources of the same type and local name that belong to different module calls.
 
-## Địa chỉ instance với count
+## Instance addresses with count
 
-Khi resource dùng `count`, Terraform tạo các instance có chỉ số bắt đầu từ `0`. Địa chỉ của từng instance có chỉ số đặt sau tên resource:
+When a resource uses `count`, Terraform creates instances with indices starting at `0`. Each instance's address has its index placed after the resource name:
 
 ```hcl
 resource "aws_instance" "worker" {
@@ -97,7 +97,7 @@ resource "aws_instance" "worker" {
 }
 ```
 
-Các địa chỉ instance là:
+The instance addresses are:
 
 ```text
 aws_instance.worker[0]
@@ -105,17 +105,17 @@ aws_instance.worker[1]
 aws_instance.worker[2]
 ```
 
-Nếu resource nằm trong module, chỉ số của module và chỉ số của resource xuất hiện ở đúng cấp tương ứng:
+If the resource is inside a module, the module index and resource index appear at their respective levels:
 
 ```text
 module.application[0].aws_instance.worker[1]
 ```
 
-Địa chỉ này có nghĩa là instance module thứ nhất (chỉ số `0`) chứa resource worker instance thứ hai (chỉ số `1`). Khi đọc state, cần phân biệt hai chỉ số để không nhầm module instance với resource instance.
+This address means the first module instance (index `0`) contains the second worker resource instance (index `1`). When reading state, distinguish the two indices so as not to confuse the module instance with the resource instance.
 
-## Địa chỉ instance với for_each
+## Instance addresses with for_each
 
-Với `for_each`, Terraform dùng khóa của map hoặc phần tử của set để định danh instance. Địa chỉ có khóa trong ngoặc vuông:
+With `for_each`, Terraform uses a map key or set element to identify the instance. The address includes the key inside square brackets:
 
 ```hcl
 resource "aws_instance" "service" {
@@ -129,14 +129,14 @@ resource "aws_instance" "service" {
 }
 ```
 
-Các địa chỉ instance là:
+The instance addresses are:
 
 ```text
 aws_instance.service["api"]
 aws_instance.service["worker"]
 ```
 
-Module cũng có thể dùng `for_each`:
+Modules can also use `for_each`:
 
 ```hcl
 module "network" {
@@ -150,24 +150,24 @@ module "network" {
 }
 ```
 
-Resource VPC bên trong module có địa chỉ:
+The VPC resource inside the module has the addresses:
 
 ```text
 module.network["primary"].aws_vpc.main
 module.network["secondary"].aws_vpc.main
 ```
 
-Nếu resource bên trong module cũng dùng `for_each`, địa chỉ sẽ có cả khóa module và khóa resource, ví dụ:
+If a resource inside the module also uses `for_each`, the address will have both the module key and the resource key, for example:
 
 ```text
 module.network["primary"].aws_subnet.private["app"]
 ```
 
-Khóa `primary` xác định module instance; khóa `app` xác định resource instance bên trong module đó. Khi khóa bị đổi hoặc bị loại khỏi đầu vào, địa chỉ state có thể thay đổi và Terraform có thể đề xuất xóa/tạo instance tương ứng. Vì vậy, khóa `for_each` nên có ý nghĩa và ổn định.
+The `primary` key identifies the module instance; the `app` key identifies the resource instance inside that module. When a key is renamed or removed from inputs, the state address can change and Terraform may propose deleting/creating the corresponding instance. Therefore, `for_each` keys should be meaningful and stable.
 
-## Địa chỉ data source trong state
+## Data source addresses in state
 
-Data source dùng để đọc dữ liệu từ provider. Địa chỉ của nó có tiền tố `data.`:
+Data sources are used to read data from providers. Their addresses have the `data.` prefix:
 
 ```hcl
 data "aws_ami" "approved" {
@@ -181,13 +181,13 @@ data "aws_ami" "approved" {
 }
 ```
 
-Địa chỉ data source là:
+The data source address is:
 
 ```text
 data.aws_ami.approved
 ```
 
-Data source cũng có thể nằm trong module hoặc được lặp bằng `count`/`for_each`:
+Data sources can also reside inside modules or be iterated using `count`/`for_each`:
 
 ```text
 data.aws_availability_zones.available
@@ -196,17 +196,17 @@ data.aws_subnet.selected[0]
 module.network["primary"].data.aws_subnet.selected["app"]
 ```
 
-Data source không tạo tài nguyên mới theo cách của resource, nhưng kết quả đọc có thể được lưu trong state để Terraform dùng ở các lần đánh giá tiếp theo. Vì vậy, `terraform state list` có thể hiển thị địa chỉ `data.*` bên cạnh các địa chỉ resource.
+Data sources do not create new resources the way managed resources do, but the read results may be stored in state for Terraform to use in subsequent evaluations. Thus, `terraform state list` can display `data.*` addresses alongside resource addresses.
 
-## Liệt kê địa chỉ bằng terraform state list
+## Listing addresses with terraform state list
 
-Lệnh `terraform state list` liệt kê các địa chỉ resource instance mà state hiện tại biết đến:
+The `terraform state list` command lists the resource instance addresses known to the current state:
 
 ```bash
 terraform state list
 ```
 
-Đầu ra minh họa:
+Illustrative output:
 
 ```text
 aws_s3_bucket.logs
@@ -216,37 +216,37 @@ module.network.aws_subnet.private["app"]
 module.network.aws_subnet.private["data"]
 ```
 
-Từ danh sách này, có thể nhận biết resource nào nằm ở root module, resource nào nằm trong child module và instance nào được tạo bằng `for_each`. Với resource lặp bằng `count`, địa chỉ sẽ có chỉ số số nguyên như `[0]`, `[1]`.
+From this list, you can identify which resources are in the root module, which are in child modules, and which instances were created with `for_each`. For resources iterated with `count`, addresses will include integer indices like `[0]`, `[1]`.
 
-Có thể giới hạn danh sách theo một địa chỉ hoặc tiền tố module để tập trung kiểm tra:
+You can filter the list by an address or module prefix to focus your inspection:
 
 ```bash
 terraform state list 'module.network'
 ```
 
-Lệnh này giúp xem các resource thuộc module `network` và các module con của nó. Nếu không có kết quả, chưa nên kết luận tài nguyên không tồn tại trên nền tảng; có thể bạn đang ở sai workspace/backend hoặc tài nguyên chưa được import vào state hiện tại.
+This command helps view resources belonging to the `network` module and its child modules. If there are no results, do not conclude the resource does not exist on the platform; you might be in the wrong workspace/backend, or the resource may not have been imported into the current state yet.
 
-### Tìm địa chỉ bằng ID từ nền tảng
+### Finding an address by platform ID
 
-Khi biết ID do cloud cấp nhưng chưa biết địa chỉ Terraform, có thể lọc bằng tùy chọn `-id`:
+When you know the cloud-assigned ID but do not know the Terraform address, you can filter with the `-id` option:
 
 ```bash
 terraform state list -id='i-0123456789abcdef0'
 ```
 
-Terraform trả về địa chỉ trong state có thuộc tính ID khớp giá trị được cung cấp. Cách này hữu ích khi nhận ticket có ID từ AWS console nhưng cần tìm resource tương ứng trong cấu hình Terraform.
+Terraform returns the addresses in state whose ID attribute matches the provided value. This is useful when receiving a ticket with an ID from the AWS console and needing to locate the corresponding resource in Terraform configuration.
 
-ID có thể không duy nhất trên mọi loại resource hoặc provider. Nếu lệnh trả nhiều địa chỉ, hãy kiểm tra từng địa chỉ bằng `terraform state show` và xác minh loại tài nguyên, module, workspace cùng thuộc tính liên quan.
+IDs may not be unique across all resource types or providers. If the command returns multiple addresses, inspect each address with `terraform state show` and verify the resource type, module, workspace, and related attributes.
 
-## Xem chi tiết một instance bằng terraform state show
+## Viewing instance details with terraform state show
 
-Sau khi tìm được địa chỉ, dùng `terraform state show` để đọc các thuộc tính đã lưu cho một resource instance:
+After finding the address, use `terraform state show` to read the stored attributes for a resource instance:
 
 ```bash
 terraform state show 'module.application.aws_instance.web'
 ```
 
-Đầu ra minh họa:
+Illustrative output:
 
 ```text
 # module.application.aws_instance.web:
@@ -259,9 +259,9 @@ resource "aws_instance" "web" {
 }
 ```
 
-Đầu ra cho biết địa chỉ Terraform và các thuộc tính state đang lưu. `id` là định danh từ AWS, còn địa chỉ `module.application.aws_instance.web` là định danh trong Terraform. Các thuộc tính có thể bao gồm giá trị do người dùng cấu hình, giá trị provider trả về và thông tin được lưu để Terraform lập kế hoạch.
+The output shows the Terraform address and the attributes stored in state. `id` is the identifier from AWS, while `module.application.aws_instance.web` is the identifier in Terraform. The attributes may include user-configured values, provider-returned values, and information saved for Terraform planning.
 
-Với resource có nhiều instance, phải chỉ rõ instance cần xem:
+For resources with multiple instances, specify the exact instance to inspect:
 
 ```bash
 terraform state show 'aws_instance.worker[1]'
@@ -269,87 +269,87 @@ terraform state show 'aws_instance.service["api"]'
 terraform state show 'module.network["primary"].aws_subnet.private["app"]'
 ```
 
-Không dùng địa chỉ collection chung khi mục tiêu là xem một instance cụ thể. Nếu resource có `count` hoặc `for_each`, hãy lấy đúng địa chỉ đầy đủ từ `terraform state list` rồi truyền cho `state show`.
+Do not use the general collection address when the goal is to view a specific instance. If a resource uses `count` or `for_each`, obtain the exact full address from `terraform state list` and pass it to `state show`.
 
-## Đặt dấu nháy cho địa chỉ có khóa hoặc chỉ số
+## Quoting addresses with keys or indices
 
-Địa chỉ có ngoặc vuông, khóa chuỗi và dấu nháy kép cần được truyền nguyên vẹn qua shell. Cách đơn giản là đặt toàn bộ địa chỉ trong dấu nháy đơn:
+Addresses containing square brackets, string keys, and double quotes must be passed intact through the shell. A simple way is to wrap the entire address in single quotes:
 
 ```bash
 terraform state show 'aws_instance.service["api"]'
 ```
 
-Dạng này phù hợp với Bash và PowerShell: dấu nháy đơn bao toàn bộ đối số, còn dấu nháy kép bên trong được giữ nguyên cho Terraform phân tích địa chỉ. Nếu bỏ dấu nháy, shell có thể diễn giải một phần ký tự hoặc làm thay đổi đối số được truyền.
+This form works in Bash and PowerShell: single quotes enclose the entire argument, preserving the inner double quotes for Terraform to parse the address. Without quotes, the shell may interpret some characters or alter the argument passed.
 
-Khi viết script, cần chú ý quy tắc quoting của shell đang dùng. Không tự ý thêm dấu gạch chéo ngược vào địa chỉ nếu shell đã bảo toàn chuỗi; hãy kiểm tra chính xác đối số được truyền để tránh địa chỉ sai.
+When writing scripts, pay attention to the quoting rules of the shell being used. Do not arbitrarily add backslashes to the address if the shell already preserves the string; verify the exact argument passed to avoid invalid addresses.
 
-## Xác minh đúng backend và workspace trước khi đọc state
+## Verifying the right backend and workspace before reading state
 
-`terraform state list` và `terraform state show` đọc state của root module, backend và workspace hiện đang được chọn. Cùng một thư mục cấu hình có thể gắn với nhiều state độc lập, ví dụ các workspace `dev`, `staging` và `production`.
+`terraform state list` and `terraform state show` read the state of the currently selected root module, backend, and workspace. The same configuration directory can be attached to multiple independent states, such as `dev`, `staging`, and `production` workspaces.
 
-Trước khi kết luận một địa chỉ không có trong state, kiểm tra workspace:
+Before concluding an address is missing from state, check the workspace:
 
 ```bash
 terraform workspace show
 ```
 
-Sau đó liệt kê state:
+Then list the state:
 
 ```bash
 terraform state list
 ```
 
-Nếu backend dùng remote state, hãy xác nhận cấu hình backend và thông tin đăng nhập đang trỏ đúng môi trường. Không chuyển workspace hoặc đổi backend chỉ để tìm một địa chỉ nếu chưa hiểu quy trình vận hành của dự án. Việc đọc state sai môi trường có thể dẫn đến kết luận sai về tài nguyên hoặc tạo rủi ro nếu sau đó dùng nhầm địa chỉ cho một lệnh thay đổi state.
+If the backend uses remote state, confirm that the backend configuration and credentials point to the right environment. Do not switch workspaces or change backends just to look for an address without understanding the project's operational workflow. Reading the wrong environment's state can lead to wrong conclusions about resources or create risk if the address is later used in a state-modifying command.
 
-Một địa chỉ có thể tồn tại trong state `production` nhưng không xuất hiện trong state `dev`. Đây không nhất thiết là lỗi; hai workspace có thể quản lý các instance độc lập dù dùng cùng một HCL.
+An address might exist in the `production` state while not appearing in the `dev` state. This is not necessarily an error; two workspaces can manage independent instances even when using the same HCL.
 
-## Phân biệt các lệnh đọc state
+## Distinguishing state-reading commands
 
-Một số lệnh CLI có tên gần nhau nhưng phục vụ mục đích khác nhau:
+Several CLI commands have similar names but serve different purposes:
 
-| Lệnh | Phạm vi hiển thị | Mục đích |
+| Command | Display scope | Purpose |
 |---|---|---|
-| `terraform state list` | Địa chỉ resource instance trong state hiện tại | Tìm địa chỉ cần kiểm tra |
-| `terraform state show ADDRESS` | Thuộc tính của một instance | Kiểm tra chi tiết đối tượng đã lưu |
-| `terraform show` | Snapshot state hiện tại hoặc saved plan được chỉ định | Xem trạng thái hoặc kế hoạch ở phạm vi rộng hơn |
-| `terraform output` | Các output root module đã lưu trong state | Đọc kết quả được module công bố |
-| `terraform state pull` | Nội dung state thô dưới dạng JSON | Phục vụ kiểm tra hoặc sao lưu nâng cao |
+| `terraform state list` | Resource instance addresses in the current state | Find addresses to inspect |
+| `terraform state show ADDRESS` | Attributes of a single instance | Inspect details of a stored object |
+| `terraform show` | Current state snapshot or specified saved plan | View state or plan in a broader scope |
+| `terraform output` | Root module outputs stored in state | Read results published by the module |
+| `terraform state pull` | Raw state contents in JSON format | For advanced inspection or backup |
 
-`terraform state pull` có thể in toàn bộ nội dung state, trong đó có thể có mật khẩu, token hoặc dữ liệu nhạy cảm. Không đưa đầu ra này vào log công khai, issue hoặc chat. Với nhu cầu xác định địa chỉ và xem một resource, `state list` và `state show` thường đủ dùng.
+`terraform state pull` can print the entire state contents, which may include passwords, tokens, or sensitive data. Do not place this output in public logs, issues, or chats. When you only need to locate addresses and inspect one resource, `state list` and `state show` are usually sufficient.
 
-`terraform show` không thay thế hoàn toàn `terraform state show`: lệnh đầu hiển thị snapshot hoặc plan tổng thể, còn lệnh sau tập trung vào một địa chỉ resource instance trong state.
+`terraform show` does not completely replace `terraform state show`: the former displays the overall snapshot or plan, while the latter focuses on a single resource instance address in state.
 
-## Đọc địa chỉ state để điều tra drift và review plan
+## Reading state addresses to investigate drift and review plans
 
-Khi plan hiển thị một thay đổi bất ngờ, địa chỉ giúp xác định đúng resource instance đang bị tác động. Có thể đối chiếu theo quy trình:
+When a plan shows an unexpected change, the address helps identify the exact resource instance being affected. You can cross-check using this workflow:
 
-1. Đọc địa chỉ trong phần resource của plan, bao gồm module path và khóa instance.
-2. Dùng `terraform state list` để xác nhận địa chỉ thuộc state hiện tại.
-3. Dùng `terraform state show '<address>'` để xem các thuộc tính đang lưu.
-4. So sánh thuộc tính state với cấu hình HCL và thông tin trên nền tảng.
-5. Xác định thay đổi đến từ cấu hình, thao tác ngoài Terraform, dữ liệu provider mới hay việc đổi địa chỉ do `count`/`for_each`.
-6. Chỉ sau khi hiểu nguyên nhân mới quyết định sửa HCL, import, di chuyển địa chỉ hoặc thực hiện thay đổi khác theo quy trình được phê duyệt.
+1. Read the address in the resource section of the plan, including the module path and instance key.
+2. Use `terraform state list` to confirm the address belongs to the current state.
+3. Use `terraform state show '<address>'` to view the currently stored attributes.
+4. Compare the state attributes with the HCL configuration and platform information.
+5. Determine whether the change comes from configuration, actions outside Terraform, new provider data, or address changes caused by `count`/`for_each`.
+6. Only after understanding the cause should you decide to edit HCL, import, move addresses, or perform another change via an approved procedure.
 
-Ví dụ, plan hiển thị `module.application.aws_instance.web` cần thay thế. Địa chỉ này cho biết instance thuộc module `application`. Dùng state show để xem ID hiện tại, AMI, subnet và các thuộc tính liên quan; sau đó kiểm tra HCL và dữ liệu provider để hiểu vì sao replacement được đề xuất.
+For example, a plan shows `module.application.aws_instance.web` needs replacement. This address indicates the instance belongs to the `application` module. Use `state show` to view its current ID, AMI, subnet, and related attributes; then inspect HCL and provider data to understand why replacement is proposed.
 
-Địa chỉ state cũng giúp phân biệt một resource bị thay thế với một instance mới do khóa `for_each` thay đổi. Nếu plan cho thấy `aws_instance.service["worker"]` bị destroy và `aws_instance.service["batch"]` được create, có thể khóa đầu vào đã đổi từ `worker` sang `batch`. Đây là thay đổi định danh instance, không chỉ là cập nhật một thuộc tính.
+State addresses also help distinguish a replaced resource from a new instance caused by a `for_each` key change. If a plan shows `aws_instance.service["worker"]` being destroyed and `aws_instance.service["batch"]` being created, the input key may have changed from `worker` to `batch`. This is an instance identity change, not just an attribute update.
 
-## Những lưu ý bảo mật khi đọc state
+## Security considerations when reading state
 
-Các lệnh đọc state không thay đổi tài nguyên, nhưng dữ liệu được hiển thị vẫn có thể nhạy cảm. `terraform state show`, `terraform show` và đặc biệt `terraform state pull` có thể tiết lộ giá trị đã lưu trong state.
+State-reading commands do not modify resources, yet the displayed data can still be sensitive. `terraform state show`, `terraform show`, and especially `terraform state pull` can expose values stored in state.
 
-- Chỉ đọc state trong môi trường và tài khoản được cấp quyền.
-- Không sao chép output có token, mật khẩu, private key hoặc connection string vào log hay kênh công khai.
-- Bảo vệ quyền truy cập remote backend và bật mã hóa theo khả năng của backend.
-- Không commit state file hoặc bản sao state vào repository.
-- Khi cần chia sẻ kết quả điều tra, chỉ trích phần địa chỉ và thuộc tính không nhạy cảm.
-- Không dùng các lệnh thay đổi state như `state mv` hoặc `state rm` trong một bước chỉ nhằm kiểm tra địa chỉ.
+- Only read state in authorized environments and accounts.
+- Do not copy outputs containing tokens, passwords, private keys, or connection strings into logs or public channels.
+- Protect remote backend access and enable encryption according to backend capabilities.
+- Do not commit state files or state copies to the repository.
+- When needing to share investigation findings, excerpt only the addresses and non-sensitive attributes.
+- Do not use state-modifying commands like `state mv` or `state rm` during a step intended only to inspect addresses.
 
-`state list` thường chỉ hiển thị địa chỉ nên phù hợp để tìm kiếm ban đầu. Dù vậy, vẫn cần tuân thủ quyền truy cập và quy trình audit của môi trường.
+`state list` usually displays only addresses, making it suitable for initial lookups. Even so, still follow access controls and auditing procedures for the environment.
 
-## Quy trình thực hành đọc địa chỉ
+## Practical workflow for reading addresses
 
-Một quy trình ngắn để xác định và kiểm tra resource instance:
+A short workflow to locate and inspect a resource instance:
 
 ```bash
 terraform workspace show
@@ -358,32 +358,32 @@ terraform state list 'module.network'
 terraform state show 'module.network.aws_vpc.main'
 ```
 
-Nếu chỉ biết ID từ nền tảng:
+If only the platform ID is known:
 
 ```bash
 terraform state list -id='i-0123456789abcdef0'
 ```
 
-Sau khi nhận địa chỉ từ kết quả, dùng `terraform state show` với đúng địa chỉ để đọc thuộc tính. Nếu có khóa `for_each` hoặc chỉ số `count`, đặt địa chỉ trong dấu nháy đơn để shell giữ nguyên chuỗi.
+After obtaining the address from the results, use `terraform state show` with that exact address to read attributes. If there is a `for_each` key or `count` index, wrap the address in single quotes so the shell preserves the string.
 
-Các lệnh trên là thao tác đọc. Những thao tác như `terraform state mv`, `terraform state rm` hoặc import có thể thay đổi binding trong state và cần quy trình riêng, backup phù hợp cùng review. Không dùng chúng chỉ để thử xem địa chỉ nào tồn tại.
+The commands above are read operations. Operations such as `terraform state mv`, `terraform state rm`, or import can modify bindings in state and require separate procedures, appropriate backups, and review. Do not use them just to test which addresses exist.
 
-## Những nhầm lẫn thường gặp
+## Common misconceptions
 
-**Nhầm địa chỉ Terraform với ID cloud.** `module.network.aws_vpc.main` là địa chỉ trong state; `vpc-...` là ID do AWS cấp. Dùng địa chỉ cho `state show`, còn ID có thể dùng để tìm kiếm bằng `state list -id`.
+**Confusing a Terraform address with a cloud ID.** `module.network.aws_vpc.main` is an address in state; `vpc-...` is an AWS-assigned ID. Use the address for `state show`, while the ID can be used to search via `state list -id`.
 
-**Quên module path.** Resource trong child module có tiền tố `module.<name>`. Nếu module lồng nhau, cần ghi đủ từng cấp.
+**Forgetting the module path.** A resource in a child module has the `module.<name>` prefix. If modules are nested, include each level.
 
-**Quên chỉ số hoặc khóa instance.** Với `count` hoặc `for_each`, một instance cụ thể có `[0]` hoặc `["key"]`. Dùng địa chỉ đầy đủ được liệt kê bởi `terraform state list`.
+**Forgetting the instance index or key.** With `count` or `for_each`, a specific instance has `[0]` or `["key"]`. Use the full address listed by `terraform state list`.
 
-**Cho rằng module luôn xuất hiện như một dòng riêng.** State list chủ yếu liệt kê resource instance. Module path được nhìn thấy qua tiền tố trên địa chỉ các resource bên trong module.
+**Assuming modules always appear as their own lines.** `state list` primarily lists resource instances. The module path is visible via the prefix on the addresses of resources inside the module.
 
-**Nhầm resource và data source.** Data source có tiền tố `data.`; resource thông thường không có tiền tố này.
+**Confusing resources and data sources.** Data sources have the `data.` prefix; regular resources do not have this prefix.
 
-**Tìm không thấy địa chỉ rồi kết luận resource đã bị xóa.** Kiểm tra workspace, backend, state hiện tại và khả năng resource chưa được import hoặc đã đổi địa chỉ.
+**Not finding an address and concluding the resource was deleted.** Check the workspace, backend, current state, and the possibility that the resource has not been imported yet or has changed address.
 
-**Chia sẻ toàn bộ output state để nhờ hỗ trợ.** State có thể chứa bí mật. Chỉ chia sẻ địa chỉ và phần thuộc tính đã loại bỏ dữ liệu nhạy cảm.
+**Sharing full state output to ask for help.** State may contain secrets. Share only the address and the portion of attributes with sensitive data removed.
 
-## Kết luận
+## Conclusion
 
-Địa chỉ trong state kết hợp đường dẫn module, loại resource, tên cục bộ và chỉ số hoặc khóa instance. Resource ở root có dạng `aws_instance.web`; resource trong child module có dạng `module.network.aws_vpc.main`; instance lặp có thêm `[0]` hoặc `["key"]`; data source có tiền tố `data.`. Dùng `terraform state list` để tìm địa chỉ và `terraform state show` để xem chi tiết một instance, đồng thời xác minh đúng backend và workspace. Phân biệt địa chỉ Terraform với ID cloud giúp điều tra plan và drift chính xác; bảo vệ đầu ra state giúp tránh làm lộ thông tin nhạy cảm trong quá trình vận hành.
+An address in state combines the module path, resource type, local name, and instance index or key. Root resources take the form `aws_instance.web`; child module resources take the form `module.network.aws_vpc.main`; iterated instances add `[0]` or `["key"]`; data sources have the `data.` prefix. Use `terraform state list` to find addresses and `terraform state show` to inspect an instance's details, while verifying the correct backend and workspace. Distinguishing Terraform addresses from cloud IDs helps investigate plans and drift accurately; protecting state outputs helps prevent exposing sensitive information during operations.

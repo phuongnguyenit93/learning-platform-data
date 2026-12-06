@@ -1,105 +1,105 @@
-# Retention của cửa sổ, state store và changelog
+# Window, State Store, and Changelog Retention
 
-Kafka Streams giữ state để thực hiện aggregation, join, windowing và truy vấn kết quả theo key hoặc theo khoảng thời gian. State có thể nằm trong local state store của ứng dụng, được sao lưu vào changelog topic trong Kafka và được khôi phục khi task chuyển worker hoặc process khởi động lại.
+Kafka Streams retains state to perform aggregations, joins, windowing, and queries by key or time range. State can reside in the application's local state store, be backed up to a changelog topic in Kafka, and be restored when tasks move workers or processes restart.
 
-Retention quyết định dữ liệu nào còn được giữ và trong bao lâu. Với windowed processing, cần phân biệt ba khái niệm: kích thước cửa sổ (window size), khoảng chấp nhận dữ liệu đến muộn (grace period) và thời gian lưu state (retention). Với state store thông thường, không phải loại store nào cũng có TTL tự động. Changelog lại có chính sách compaction/retention riêng để hỗ trợ phục hồi.
+Retention determines which data stays preserved and for how long. For windowed processing, distinguish three concepts: window size, late-arrival tolerance (grace period), and state retention duration. For regular state stores, not every store type provides automatic TTL. Changelogs have their own compaction/retention policies to support recovery.
 
-Nếu đặt retention quá ngắn, ứng dụng có thể bỏ lỡ late event, không truy vấn được cửa sổ cũ hoặc không khôi phục được state như mong muốn. Nếu đặt quá dài, local disk, changelog và chi phí broker có thể tăng đáng kể.
+If retention is set too short, the application may miss late events, fail to query older windows, or fail to recover expected state. If set too long, local disk, changelogs, and broker costs can grow substantially.
 
-## 1. Ba lớp dữ liệu cần phân biệt
+## 1. Three Data Layers to Distinguish
 
-Một ứng dụng Kafka Streams thường có ba nơi giữ dữ liệu:
+A Kafka Streams application typically holds data in three places:
 
-1. **Input topic:** lưu record nguồn để consumer có thể đọc hoặc replay theo topic retention.
-2. **Local state store:** lưu trạng thái mà task dùng khi xử lý, chẳng hạn tổng đơn hàng theo cửa sổ hoặc số dư mới nhất theo account.
-3. **Changelog topic:** lưu thay đổi state store trong Kafka để khôi phục state khi task được tạo lại hoặc chuyển worker.
+1. **Input topic:** stores source records so consumers can read or replay within topic retention.
+2. **Local state store:** stores state used by tasks during processing—such as order totals per window or latest balance per account.
+3. **Changelog topic:** stores state store changes in Kafka to recover state when a task is recreated or moves workers.
 
 ~~~mermaid
 flowchart LR
-    I["Input topic<br/>retention của log nguồn"] --> P["Kafka Streams task"]
+    I["Input topic<br/>source log retention"] --> P["Kafka Streams task"]
     P --> L["Local state store<br/>window / key-value"]
     L --> C["Changelog topic<br/>compaction / retention"]
     P --> O["Output topic"]
-    C --> R["Restore state khi restart"]
+    C --> R["Restore state on restart"]
     R --> L
 ~~~
 
-Ba lớp này có mục đích khác nhau. Giữ input topic lâu không tự động làm local state store giữ dữ liệu lâu hơn. Giữ changelog lâu cũng không đồng nghĩa consumer có thể replay toàn bộ input history nếu input topic đã hết retention.
+These three layers serve different purposes. Keeping input topics longer does not automatically make local state stores keep data longer. Keeping changelogs longer does not mean consumers can replay full input history if the input topic has already expired its retention.
 
-## 2. Window size, grace period và retention
+## 2. Window Size, Grace Period, and Retention
 
-Với windowed aggregation, cần phân biệt:
+For windowed aggregations, distinguish:
 
-- **Window size:** khoảng thời gian event được gom vào cùng một cửa sổ.
-- **Grace period:** khoảng thời gian sau khi cửa sổ kết thúc mà Kafka Streams vẫn chấp nhận record đến muộn cho cửa sổ đó.
-- **Retention:** thời gian state của cửa sổ được lưu trong window store để có thể truy vấn hoặc phục vụ xử lý.
+- **Window size:** the time interval over which events are grouped into the same window.
+- **Grace period:** the duration after a window ends during which Kafka Streams still accepts late-arriving records for that window.
+- **Retention:** how long window state is saved in the window store to remain queryable or serve processing.
 
-Ví dụ cửa sổ 5 phút, grace 2 phút và retention 24 giờ:
+Example 5-minute window, 2-minute grace, and 24-hour retention:
 
 ~~~text
 Window:      10:00 ---------------- 10:05
 Grace:                               10:05 ---- 10:07
-Retention:  state có thể được giữ đến khi hết thời gian lưu theo stream-time
+Retention:  state can be retained until storage duration expires per stream-time
 ~~~
 
-Một event có timestamp 10:04:30 đến lúc stream-time đã là 10:06 có thể vẫn được chấp nhận vì còn trong grace. Event thuộc cửa sổ kết thúc 10:05 nhưng đến sau khi stream-time vượt 10:07 sẽ bị xem là quá muộn theo chính sách window đó.
+An event timestamped 10:04:30 arriving when stream-time is 10:06 can still be accepted because it is within grace. An event belonging to the window ending at 10:05 that arrives after stream-time passes 10:07 is deemed too late under that window policy.
 
-Retention 24 giờ cho phép state của cửa sổ tồn tại lâu hơn thời hạn chấp nhận late event. Điều này hữu ích khi cần truy vấn kết quả cửa sổ đã đóng hoặc giữ state cho các nhu cầu downstream.
+A 24-hour retention allows closed-window state to exist far beyond the late-event acceptance deadline. This is useful when querying closed window results or maintaining state for downstream requirements.
 
-Với time window, retention phải ít nhất bằng window size cộng grace period. Đối với session window, cần đáp ứng mức tối thiểu theo inactivity gap và grace của session semantics. Kiểm tra ràng buộc của đúng loại window và phiên bản Kafka Streams khi cấu hình.
+For time windows, retention must be at least window size plus grace period. For session windows, minimum requirements based on inactivity gap and session grace semantics must be satisfied. Verify constraints for your exact window type and Kafka Streams version when configuring.
 
-## 3. Grace không phải retention
+## 3. Grace Is Not Retention
 
-Hai khái niệm này thường bị nhầm:
+These two concepts are frequently confused:
 
-| Thuộc tính | Câu hỏi được trả lời | Tác động |
+| Property | Question Answered | Effect |
 |---|---|---|
-| Window size | Event thuộc khoảng thời gian nào? | Xác định biên cửa sổ |
-| Grace period | Event đến muộn đến mức nào vẫn được nhận? | Quyết định late record có được cập nhật window hay không |
-| Retention | State của window được giữ trong bao lâu? | Quyết định dữ liệu window còn khả dụng trong store |
+| Window size | Which time span does an event belong to? | Defines window boundaries |
+| Grace period | How late can an event arrive and still be accepted? | Determines whether late records update the window |
+| Retention | How long is window state preserved? | Determines whether window data remains available in the store |
 
-Tăng retention không tự động cho phép nhận late event muộn hơn. Muốn chấp nhận late event lâu hơn, cần tăng grace period. Ngược lại, tăng grace không nhất thiết có nghĩa phải giữ window state vô hạn; retention vẫn cần đủ lớn để bao phủ window và grace.
+Increasing retention does not automatically allow accepting even later events. To accept later events, increase the grace period. Conversely, increasing grace does not mean retaining window state forever; retention still needs to be large enough to cover window and grace.
 
-Ví dụ:
+Example:
 
-- Window size: 5 phút.
-- Grace: 2 phút.
-- Retention: 24 giờ.
+- Window size: 5 minutes.
+- Grace: 2 minutes.
+- Retention: 24 hours.
 
-Record đến muộn 10 phút sau khi cửa sổ kết thúc vẫn bị từ chối theo grace, dù state có thể còn tồn tại trong store để truy vấn.
+A record arriving 10 minutes after the window ends is still rejected by grace, even though the state remains in the store for queries.
 
-## 4. Stream-time và wall-clock time
+## 4. Stream-Time and Wall-Clock Time
 
-Kafka Streams dùng timestamp của record để xác định tiến độ thời gian của stream. Stream-time của task tiến lên theo timestamp quan sát được trong quá trình xử lý; nó không đơn giản là đồng hồ hệ điều hành hiện tại.
+Kafka Streams uses record timestamps to track stream time progression. A task's stream-time advances with timestamps observed during processing; it is not simply the current OS wall clock.
 
-Điều này quan trọng với window closure, late event và việc dọn dẹp state:
+This matters for window closure, late events, and state cleanup:
 
-- Record có timestamp cũ có thể đến sau record timestamp mới.
-- Grace period xác định giới hạn chấp nhận record out-of-order.
-- Window retention dựa trên thời gian của dữ liệu/stream-time và cách store quản lý segment.
-- Nếu input ngừng hoàn toàn, stream-time có thể không tiến lên; việc hết hạn state không nên được hiểu như một wall-clock TTL timer chạy độc lập.
+- Records with older timestamps can arrive after records with newer timestamps.
+- The grace period sets the bound for accepting out-of-order records.
+- Window retention relies on data/stream-time and how the store manages segments.
+- If input stops completely, stream-time may stall; state expiration should not be thought of as an independent wall-clock TTL timer.
 
-Ví dụ, nếu task đã quan sát timestamp 12:00 nhưng sau đó không nhận thêm record, đồng hồ máy vẫn chạy tới 13:00 không có nghĩa stream-time tự động nhảy tới 13:00. Vì vậy, state/window cleanup có thể không diễn ra theo đúng số phút wall-clock mà người vận hành kỳ vọng.
+For instance, if a task has observed timestamp 12:00 and then receives no further records, the host clock advancing to 13:00 does not automatically advance stream-time to 13:00. Hence, state/window cleanup may not occur after the exact wall-clock minutes operators expect.
 
-Nếu nghiệp vụ yêu cầu xử lý theo thời gian thực của hệ thống thay vì timestamp event, cần thiết kế timestamp extractor, punctuator hoặc logic expiry riêng. Không thay grace/retention bằng một giả định rằng Kafka Streams tự động xóa state theo đồng hồ máy.
+If business logic requires expiration based on real system time rather than event timestamps, design a timestamp extractor, punctuator, or dedicated expiry logic. Never substitute grace/retention with an assumption that Kafka Streams automatically deletes state by wall clock.
 
-## 5. Retention cho tumbling, hopping và sliding windows
+## 5. Retention for Tumbling, Hopping, and Sliding Windows
 
-Các time window thường dùng:
+Common time windows:
 
-- **Tumbling window:** các cửa sổ cố định, không chồng lấn.
-- **Hopping window:** các cửa sổ có advance interval nhỏ hơn window size nên có thể chồng lấn.
-- **Sliding window:** cửa sổ trượt theo chênh lệch timestamp của các record.
-- **Session window:** nhóm record theo hoạt động, ngăn cách bởi inactivity gap.
+- **Tumbling window:** fixed, non-overlapping windows.
+- **Hopping window:** windows with an advance interval smaller than window size, allowing overlap.
+- **Sliding window:** windows sliding by timestamp differences between records.
+- **Session window:** groups records by activity, separated by an inactivity gap.
 
-Ví dụ tumbling window 5 phút:
+Example 5-minute tumbling windows:
 
 ~~~text
 10:00 - 10:05 | 10:05 - 10:10 | 10:10 - 10:15
       W1      |       W2       |       W3
 ~~~
 
-Ví dụ hopping window 5 phút, advance 1 phút:
+Example 5-minute hopping windows, 1-minute advance:
 
 ~~~text
 W1: 10:00 ---------------- 10:05
@@ -107,39 +107,39 @@ W2:        10:01 ---------------- 10:06
 W3:               10:02 ---------------- 10:07
 ~~~
 
-Một record có thể thuộc nhiều hopping/sliding windows. Vì vậy, state size có thể lớn hơn dự đoán nếu chỉ nhân số key với một cửa sổ duy nhất.
+A single record can belong to multiple hopping/sliding windows. Thus, state size can exceed expectations if calculated simply by multiplying key count by a single window.
 
-Khi chọn retention, cân nhắc:
+When selecting retention, consider:
 
-- Window size và grace.
-- Số lượng key khác nhau.
-- Số window chồng lấn.
-- Kích thước state value.
-- Tần suất cập nhật mỗi key.
-- Nhu cầu query window đã đóng.
-- Số partition và số task.
+- Window size and grace.
+- Number of distinct keys.
+- Number of overlapping windows.
+- State value size.
+- Update frequency per key.
+- Need to query closed windows.
+- Partition count and task count.
 
-Không chọn retention chỉ dựa trên thời gian nghiệp vụ; hãy ước lượng cả số lượng entry và kích thước lưu trữ.
+Do not choose retention solely from business timelines; estimate entry counts and storage footprint as well.
 
-## 6. Retention cho session windows
+## 6. Retention for Session Windows
 
-Session window nhóm các record của cùng key nếu khoảng cách giữa các hoạt động không vượt quá inactivity gap. Khi có record mới, hai session có thể được nối/merge nếu khoảng cách thỏa điều kiện.
+Session windows group same-key records when gaps between activities do not exceed an inactivity gap. When new records arrive, two sessions can connect/merge if spacing meets the condition.
 
-Ví dụ inactivity gap 10 phút:
+Example 10-minute inactivity gap:
 
 ~~~text
 order/customer A:
-10:00, 10:04, 10:12       -> có thể thuộc cùng session
-10:40                     -> session mới
+10:00, 10:04, 10:12       -> may belong to the same session
+10:40                     -> new session
 ~~~
 
-Grace period cho phép record đến muộn làm thay đổi session trong giới hạn cho phép. Retention phải đủ để giữ state session theo quy tắc của loại window và yêu cầu truy vấn.
+The grace period permits late-arriving records to alter sessions within allowed bounds. Retention must suffice to keep session state per window-type rules and query needs.
 
-Với session store, không chỉ đếm số event. Một session có thể được mở rộng hoặc merge, làm thay đổi key/window boundaries và lượng state cần duy trì.
+With session stores, you are not merely counting events. Sessions can expand or merge, shifting key/window boundaries and the volume of state maintained.
 
-## 7. Cấu hình retention cho window store bằng Java DSL
+## 7. Configuring Window Store Retention with Java DSL
 
-Ví dụ đếm số đơn hàng theo customer trong tumbling window 5 phút, chấp nhận late event trong 2 phút và giữ window state 24 giờ:
+Example counting orders per customer in 5-minute tumbling windows, accepting late events for 2 minutes, and retaining window state for 24 hours:
 
 ~~~java
 KTable<Windowed<String>, Long> orderCounts =
@@ -164,18 +164,18 @@ KTable<Windowed<String>, Long> orderCounts =
         );
 ~~~
 
-Ví dụ này giả định orderSerde, builder và các import cần thiết đã được khai báo. Retention 24 giờ lớn hơn window size cộng grace là 7 phút.
+This example assumes `orderSerde`, `builder`, and required imports are already declared. A 24-hour retention exceeds window size plus grace (7 minutes).
 
-Các điểm cần chú ý:
+Key points to note:
 
-- Tên store order-counts phải ổn định nếu cần khôi phục state giữa các lần restart.
-- withRetention() áp dụng cho store có window/session semantics hỗ trợ retention.
-- Không đặt retention thấp hơn mức tối thiểu mà window và grace yêu cầu.
-- Nếu muốn query window cũ lâu hơn, cần giữ state đủ lâu và cân nhắc chi phí disk/changelog.
+- Store name `order-counts` must remain stable if state must recover across restarts.
+- `withRetention()` applies to stores with window/session semantics supporting retention.
+- Never set retention below the minimum required by window and grace.
+- To query older windows longer, retain state long enough and factor in disk/changelog costs.
 
-### 7.1. Session store
+### 7.1. Session Store
 
-Ví dụ session count theo customer:
+Example session count per customer:
 
 ~~~java
 KTable<Windowed<String>, Long> sessionCounts =
@@ -200,41 +200,41 @@ KTable<Windowed<String>, Long> sessionCounts =
         );
 ~~~
 
-Hãy kiểm tra retention minimum và API overload của session store theo phiên bản Kafka Streams đang dùng. Mức 2 ngày trong ví dụ là quyết định vận hành minh họa, không phải default bắt buộc.
+Check minimum retention and API overloads for session stores in your Kafka Streams version. Two days in this example is an illustrative operational decision, not a mandatory default.
 
-## 8. KeyValueStore thông thường không có TTL tự động
+## 8. Standard `KeyValueStore` Has No Automatic TTL
 
-Một KeyValueStore tiêu chuẩn giữ giá trị mới nhất theo key. Kafka Streams không tự động xóa mọi key sau một khoảng thời gian chỉ vì ứng dụng tạo store.
+A standard `KeyValueStore` keeps the latest value per key. Kafka Streams does not automatically delete keys after an elapsed duration merely because an application creates a store.
 
-Ví dụ store lưu số dư mới nhất:
+Example store keeping latest balances:
 
 ~~~java
 KeyValueStore<String, BigDecimal> balances =
     (KeyValueStore<String, BigDecimal>) context.getStateStore("balances");
 ~~~
 
-Nếu account không có event trong 90 ngày, entry không tự động biến mất chỉ vì đã 90 ngày. Muốn có expiry, ứng dụng cần chọn một cơ chế rõ ràng:
+If an account sees no events for 90 days, the entry does not vanish automatically just because 90 days passed. To implement expiry, the application must choose an explicit mechanism:
 
-- Ghi timestamp cập nhật cùng value và xóa key khi đủ tuổi.
-- Dùng punctuator để quét/xử lý expiry theo lịch phù hợp.
-- Dùng store chuyên biệt có retention semantics.
-- Để hệ thống nguồn quản lý lifecycle và phát tombstone/delete event.
+- Store an update timestamp alongside the value and delete keys when aged out.
+- Use a punctuator to scan/purge expired keys on an appropriate schedule.
+- Use a specialized store with retention semantics.
+- Have the source system manage lifecycle and emit tombstone/delete events.
 
-Không nhầm Kafka topic retention với TTL của từng key trong local KeyValueStore. Topic có thể xóa segment theo thời gian, nhưng local state store không tự suy ra rằng key tương ứng phải hết hạn.
+Do not confuse Kafka topic retention with per-key TTL inside a local `KeyValueStore`. A topic can delete segments over time, yet the local state store does not infer that corresponding keys should expire.
 
-### 8.1. Xóa key và changelog tombstone
+### 8.1. Deleting Keys and Changelog Tombstones
 
-Khi ứng dụng gọi delete(key) trên một logged state store, Kafka Streams có thể ghi tombstone vào changelog để biểu thị key đã bị xóa. Khi restore, tombstone giúp state store không khôi phục lại giá trị cũ.
+When an application calls `delete(key)` on a logged state store, Kafka Streams can write a tombstone to the changelog indicating the key was deleted. During restoration, tombstones prevent the state store from resurrecting old values.
 
-Nếu tự xây expiry, cần bảo đảm logic delete được thực thi và changelog được cập nhật. Chỉ ngừng đọc hoặc ngừng truy vấn key không có nghĩa key đã được xóa khỏi store.
+If building custom expiry, ensure delete logic executes and updates the changelog. Simply stopping reads or queries for a key does not mean the key has been removed from the store.
 
-## 9. VersionedKeyValueStore và history retention
+## 9. `VersionedKeyValueStore` and History Retention
 
-Kafka Streams có versioned key-value store để lưu nhiều phiên bản value theo timestamp, hỗ trợ truy vấn as-of (lấy giá trị tại một thời điểm trong quá khứ) và xử lý record out-of-order theo semantics của store.
+Kafka Streams provides versioned key-value stores to retain multiple value versions by timestamp, supporting as-of lookups (retrieving values at a past point in time) and handling out-of-order records per store semantics.
 
-History retention xác định khoảng lịch sử mà store giữ để hỗ trợ truy vấn/ghi phiên bản cũ. Đây không phải TTL đơn giản cho toàn bộ key: giá trị mới nhất của key vẫn là trạng thái hiện tại; retention chủ yếu giới hạn lịch sử phiên bản cũ.
+History retention specifies the historical span the store keeps to support querying/writing older versions. This is not a simple TTL for the whole key: the latest value remains current state; retention primarily bounds older version history.
 
-Versioned state stores được hỗ trợ từ các phiên bản Kafka Streams mới hơn (Kafka 3.5 trở lên). Ví dụ tạo supplier:
+Versioned state stores are supported in newer Kafka Streams releases (Kafka 3.5+). Example creating a supplier:
 
 ~~~java
 VersionedBytesStoreSupplier supplier =
@@ -249,13 +249,13 @@ Materialized<String, AccountBalance, KeyValueStore<Bytes, byte[]>> materialized 
         .withValueSerde(accountBalanceSerde);
 ~~~
 
-Đây là phần cấu hình store supplier; cách gắn vào aggregation hoặc processor phụ thuộc topology và generic type cụ thể. Kiểm tra API của Kafka Streams release đang sử dụng.
+This covers configuring the store supplier; attaching it to an aggregation or processor depends on the specific topology and generic types. Check the API of your Kafka Streams release.
 
-Nếu truy vấn lịch sử cũ hơn history retention, store có thể không còn dữ liệu để trả lời. Chọn retention dựa trên nhu cầu as-of lookup, độ trễ dữ liệu đến muộn và chi phí lưu nhiều version.
+If querying history older than history retention, the store may no longer retain data to answer. Choose retention based on as-of lookup requirements, late-data delays, and multi-version storage costs.
 
-## 10. Changelog topic làm nhiệm vụ gì?
+## 10. What Role Does the Changelog Topic Play?
 
-Với state store có bật logging (mặc định phổ biến), Kafka Streams ghi các thay đổi state vào internal changelog topic. Khi task cần khởi tạo lại state, framework đọc changelog để tái dựng store.
+For stores with logging enabled (the common default), Kafka Streams writes state updates to an internal changelog topic. When a task must initialize state again, the framework reads the changelog to reconstruct the store.
 
 ~~~mermaid
 flowchart TD
@@ -267,104 +267,104 @@ flowchart TD
     F --> G["Local state ready"]
 ~~~
 
-Changelog không phải output business topic. Consumer nghiệp vụ thường không nên subscribe trực tiếp vào changelog nội bộ.
+A changelog is not a business output topic. Business consumers generally should not subscribe directly to internal changelogs.
 
-Một số mục đích của changelog:
+Purposes of the changelog include:
 
-- Phục hồi state sau process restart.
-- Phục hồi task khi rebalance sang worker khác.
-- Duy trì state cho standby replica.
-- Khôi phục sau khi local state directory bị mất.
-- Đồng bộ thay đổi state giữa local store và Kafka.
+- Recovering state after process restarts.
+- Recovering tasks when rebalanced to another worker.
+- Maintaining state for standby replicas.
+- Recovering after local state directory loss.
+- Synchronizing state changes between local stores and Kafka.
 
-Tên changelog topic thường gắn với application ID và store name. Hãy xem metadata/topic list của đúng application thay vì tự suy đoán tên khi thao tác vận hành.
+Changelog topic names are usually tied to application ID and store name. Check the metadata/topic list of the exact application rather than guessing names during operations.
 
-## 11. Compaction và delete retention của changelog
+## 11. Changelog Compaction and Delete Retention
 
-Changelog topic thường dùng log compaction để giữ thông tin cần thiết khôi phục state. Cấu hình cleanup policy phụ thuộc loại store:
+Changelog topics typically use log compaction to retain data needed for state recovery. Cleanup policy configuration depends on store type:
 
-- Key-value changelog thường dùng compact, giữ giá trị mới nhất theo key và tombstone cho key bị xóa.
-- Window/session changelog có thể dùng compact,delete, vì dữ liệu window cũ cần hết hạn theo retention của store.
+- Key-value changelogs usually use `compact`, retaining the latest value per key and tombstones for deleted keys.
+- Window/session changelogs can use `compact,delete`, since older window data should expire according to store retention.
 
-Compaction là quá trình nền. Nó không xóa record ngay lập tức khi một value mới xuất hiện. Nhiều phiên bản của key có thể còn tồn tại trong log cho tới khi cleaner xử lý segment.
+Compaction is a background process. It does not delete records immediately when a new value arrives. Multiple versions of a key can coexist in the log until the log cleaner processes segments.
 
-### 11.1. retention.ms không giống delete.retention.ms
+### 11.1. `retention.ms` Is Not `delete.retention.ms`
 
-| Cấu hình | Ý nghĩa |
+| Configuration | Meaning |
 |---|---|
-| retention.ms | Thời gian giữ segment khi topic dùng chính sách delete |
-| retention.bytes | Giới hạn dung lượng giữ log khi topic dùng chính sách delete |
-| cleanup.policy=compact | Giữ giá trị mới nhất theo key sau compaction |
-| cleanup.policy=compact,delete | Kết hợp compaction và xóa segment cũ |
-| delete.retention.ms | Thời gian tombstone được giữ để consumer có cơ hội quan sát delete trước khi tombstone bị dọn |
+| `retention.ms` | Duration segments are retained when a topic uses `delete` policy |
+| `retention.bytes` | Size limit for retaining logs when a topic uses `delete` policy |
+| `cleanup.policy=compact` | Retains latest value per key after compaction |
+| `cleanup.policy=compact,delete` | Combines compaction with deleting old segments |
+| `delete.retention.ms` | How long tombstones are retained so consumers have time to observe deletes before tombstones are purged |
 
-delete.retention.ms không phải TTL cho key trong state store. Không giảm nó tùy tiện vì consumer restore hoặc consumer đọc compacted topic cần có đủ thời gian quan sát tombstone.
+`delete.retention.ms` is not a key TTL inside the state store. Do not shorten it arbitrarily, because restore consumers or consumers reading compacted topics need enough time to observe tombstones.
 
-Với internal changelog topics, Kafka Streams thường tự thiết lập các topic config phù hợp với loại store. Không tự sửa cleanup policy hoặc retention của changelog nếu chưa hiểu yêu cầu restore của ứng dụng.
+For internal changelog topics, Kafka Streams usually sets topic configs appropriate to the store type. Do not manually alter cleanup policies or changelog retention without understanding the application's recovery requirements.
 
-## 12. Retention của window store liên hệ với changelog ra sao?
+## 12. How Does Window Store Retention Relate to the Changelog?
 
-Window store giữ dữ liệu theo key và window timestamp. Changelog của store cần đủ thông tin để phục hồi phần state còn trong retention.
+Window stores retain data by key and window timestamp. The store's changelog must retain enough data to recover state still within retention.
 
-Khi cấu hình retention cho window store, Kafka Streams dùng cấu hình đó để quản lý vòng đời dữ liệu window và internal changelog tương ứng. Với windowed changelog, cleanup policy thường kết hợp compaction và delete để vừa giữ cập nhật cần thiết, vừa loại bỏ dữ liệu window quá cũ.
+When configuring retention on a window store, Kafka Streams uses that configuration to manage the lifecycle of window data and its internal changelog. For windowed changelogs, the cleanup policy typically combines compaction and deletion to both preserve needed updates and purge overly old window data.
 
-Điều này có nghĩa:
+This means:
 
-- Retention của store quyết định cửa sổ còn khả dụng trong local state.
-- Changelog hỗ trợ restore các entry thuộc phạm vi cần giữ.
-- Retention của changelog không nên bị rút ngắn độc lập khỏi store nếu việc đó làm thiếu dữ liệu restore.
-- Compaction không phải thao tác xóa tức thời.
-- Nếu cần query window lịch sử lâu hơn, hãy đặt store retention phù hợp ngay từ thiết kế.
+- Store retention governs which windows remain available in local state.
+- The changelog supports restoring entries within the retained window span.
+- Changelog retention should not be shortened independently of the store if doing so drops restore data.
+- Compaction is not an instantaneous deletion.
+- If historical windows must be queried longer, configure suitable store retention from the start.
 
-Không coi changelog là bản backup vĩnh viễn. Changelog có thể compact và expire theo cấu hình. Nếu cần archive lịch sử lâu dài, hãy ghi output/event vào topic hoặc storage được thiết kế cho mục tiêu archive.
+Do not treat the changelog as a permanent backup. Changelogs compact and expire per configuration. If long-term historical archiving is required, write outputs/events to a topic or storage system built for archiving.
 
-## 13. Input topic retention và khả năng replay
+## 13. Input Topic Retention and Replay Capability
 
-Input topic có retention riêng:
+Input topics have their own retention:
 
 ~~~properties
 cleanup.policy=delete
 retention.ms=604800000
 ~~~
 
-Ví dụ trên giữ log nguồn trong 7 ngày theo thời gian, nếu không bị giới hạn sớm hơn bởi các điều kiện retention khác.
+This example retains source logs for 7 days by time, unless constrained earlier by other retention limits.
 
-Nếu ứng dụng cần reset/replay từ đầu, input topic phải còn dữ liệu cần replay. Nếu topic đã xóa các segment cũ, Kafka Streams không thể dựng lại lịch sử đã mất chỉ bằng cách reset offset.
+If an application needs to reset/replay from the start, the input topic must still retain the data to replay. If the topic already deleted old segments, Kafka Streams cannot reconstruct lost history merely by resetting offsets.
 
-Phân biệt:
+Distinguish:
 
-- **Input topic retention:** thời gian record nguồn còn có thể được đọc lại.
-- **Window store retention:** thời gian window state còn khả dụng.
-- **Changelog retention/compaction:** dữ liệu state cần cho khôi phục task.
-- **Output topic retention:** thời gian kết quả đã phát còn có thể được consumer đọc/replay.
+- **Input topic retention:** how long source records remain readable/replayable.
+- **Window store retention:** how long window state remains available.
+- **Changelog retention/compaction:** state data required for task recovery.
+- **Output topic retention:** how long emitted results remain readable/replayable by consumers.
 
-Có thể giữ input topic ngắn hơn changelog nếu mục tiêu là phục hồi state hiện tại nhanh chóng từ changelog. Nhưng khi cần rebuild state từ đầu, source history phải còn đủ lâu hoặc phải có snapshot/archive khác.
+Input topics can have shorter retention than changelogs if the goal is fast recovery of current state from the changelog. However, to rebuild state from scratch, source history must remain available long enough or another snapshot/archive must exist.
 
-## 14. State restore và standby replicas
+## 14. State Restoration and Standby Replicas
 
-Khi task được chuyển sang worker khác, Kafka Streams cần khôi phục state store. Với logged store, framework đọc changelog từ offset đã lưu để tái dựng state.
+When a task moves to another worker, Kafka Streams must recover the state store. For logged stores, the framework reads the changelog from the saved offset to rebuild state.
 
-Thời gian restore phụ thuộc:
+Restore time depends on:
 
-- Kích thước changelog cần đọc.
-- Số partition và tốc độ broker.
-- Local state còn tồn tại hay phải restore toàn bộ.
-- Compaction và số record cần replay.
-- Network, disk throughput và RocksDB performance.
+- Volume of changelog data to read.
+- Partition count and broker speed.
+- Whether local state persists or requires full restoration.
+- Compaction and number of records needing replay.
+- Network, disk throughput, and RocksDB performance.
 
-Có thể cấu hình standby replicas để duy trì bản state dự phòng trên worker khác:
+You can configure standby replicas to maintain backup state copies on other workers:
 
 ~~~properties
 num.standby.replicas=1
 ~~~
 
-Standby task đọc changelog để cập nhật state gần với active task. Khi active task chuyển worker, standby có thể được promote, giảm thời gian restore. Đổi lại, standby dùng thêm CPU, network, disk và task capacity.
+Standby tasks read changelogs to keep state close to the active task. When an active task moves workers, a standby can be promoted, cutting restore time. In return, standbys consume extra CPU, network, disk, and task capacity.
 
-Standby replica không thay thế replication factor của changelog topic và không phải backup độc lập. Nó là một cơ chế giảm thời gian phục hồi trong cùng hệ thống Kafka Streams.
+Standby replicas do not replace the changelog topic's replication factor and are not independent backups. They are a mechanism to lower recovery time within the same Kafka Streams system.
 
-## 15. Logging của state store
+## 15. State Store Logging
 
-State store thường bật changelog logging để hỗ trợ fault tolerance. Một số store có thể được cấu hình tắt logging:
+State stores typically enable changelog logging to support fault tolerance. Some stores can be configured with logging disabled:
 
 ~~~java
 Materialized.<String, Long, KeyValueStore<Bytes, byte[]>>as("temporary-counts")
@@ -373,13 +373,13 @@ Materialized.<String, Long, KeyValueStore<Bytes, byte[]>>as("temporary-counts")
     .withLoggingDisabled();
 ~~~
 
-Chỉ tắt logging khi ứng dụng chấp nhận mất local state khi task được khởi tạo lại hoặc có thể tái tạo state bằng một cách khác đáng tin cậy. Nếu store là kết quả của việc đọc input history mà input retention không đủ, tắt changelog có thể làm state không thể phục hồi.
+Only disable logging when the application accepts losing local state on task reinitialization or can reliably recreate state by other means. If a store accumulates results from reading input history whose input retention is insufficient, disabling the changelog can make state unrecoverable.
 
-Một số store hoặc topology có thể có yêu cầu đặc thù; kiểm tra tài liệu Kafka Streams và semantics của operator trước khi thay đổi logging.
+Some stores or topologies have specific requirements; consult Kafka Streams documentation and operator semantics before altering logging.
 
-## 16. Ước lượng dung lượng state và changelog
+## 16. Estimating State and Changelog Storage
 
-Retention càng dài, dữ liệu cần giữ càng nhiều. Một ước lượng ban đầu cho window store:
+Longer retention means more data stored. An initial estimate for a window store:
 
 \[
 \text{State bytes} \approx
@@ -390,78 +390,78 @@ Retention càng dài, dữ liệu cần giữ càng nhiều. Một ước lượ
 \text{average value bytes}
 \]
 
-Sau đó cộng overhead của key, timestamp, index, RocksDB, segment và changelog.
+Then add overhead for keys, timestamps, indexes, RocksDB, segments, and changelogs.
 
-Ví dụ:
+Example:
 
-- 500.000 customer key hoạt động.
-- Trung bình 24 window còn giữ cho mỗi key.
-- Value trung bình 80 byte.
+- 500,000 active customer keys.
+- Average of 24 retained windows per key.
+- Average value size of 80 bytes.
 
-Payload thô ước lượng:
+Estimated raw payload:
 
 \[
 500{,}000 \times 24 \times 80
 = 960{,}000{,}000 \text{ bytes}
 \]
 
-Khoảng 960 MB trước khi tính overhead. Đây không phải dung lượng disk cuối cùng; RocksDB index, block cache, compaction, serialization và replication làm con số thực tế khác đi.
+Roughly 960 MB before overhead. This is not final disk usage; RocksDB indexes, block cache, compaction, serialization, and replication alter real consumption.
 
-Khi retention tăng từ 24 giờ lên 7 ngày, số window được giữ có thể tăng gần tuyến tính nếu lượng event/key phân bố đều. Với hopping windows chồng lấn hoặc hot key, mức tăng có thể khác đáng kể.
+When retention grows from 24 hours to 7 days, retained window counts may grow nearly linearly if events/keys are evenly distributed. With overlapping hopping windows or hot keys, growth can vary substantially.
 
-Theo dõi cả local state directory và broker storage. Chỉ nhìn kích thước changelog topic không phản ánh toàn bộ disk mà RocksDB sử dụng.
+Monitor both local state directories and broker storage. Looking only at changelog topic size does not reflect total disk consumed by RocksDB.
 
-## 17. Thay đổi retention sau khi ứng dụng đã chạy
+## 17. Changing Retention After the Application Is Running
 
-Thay đổi retention có thể ảnh hưởng state đang tồn tại và cách task restore. Trước khi triển khai:
+Changing retention can affect existing state and how tasks restore. Before deploying:
 
-1. Xác định loại store và retention hiện tại.
-2. Xác định grace/window constraints.
-3. Ước lượng dung lượng tăng/giảm.
-4. Kiểm tra changelog topic config và replication.
-5. Xem ứng dụng có cần query dữ liệu cũ hơn không.
-6. Xác định có cần rebuild/replay hay không.
-7. Triển khai cấu hình mới trong môi trường test.
-8. Theo dõi task restart, restore time, local disk và broker storage.
+1. Identify the store type and current retention.
+2. Verify grace/window constraints.
+3. Estimate storage increase/decrease.
+4. Inspect changelog topic configs and replication.
+5. Check whether the application needs to query older data.
+6. Determine whether rebuilding/replaying is necessary.
+7. Deploy the new configuration in a test environment.
+8. Monitor task restarts, restore times, local disk, and broker storage.
 
-Tăng retention không nhất thiết khôi phục được dữ liệu đã bị xóa trước đó. Giảm retention có thể làm các window cũ biến mất sớm hơn mong muốn. Với thay đổi lớn, có thể cần store name/application ID mới và migration có kiểm soát, nhưng đổi ID sẽ tạo vòng đời state khác; không dùng cách này như một thao tác cấu hình vô hại.
+Increasing retention does not recover data already deleted earlier. Decreasing retention can cause older windows to vanish sooner than expected. For major changes, you may need a new store name/application ID and a controlled migration—bearing in mind that changing IDs starts a new state lifecycle; never treat this as a harmless configuration tweak.
 
-Không chỉnh sửa trực tiếp changelog internal topic để ép retention của store. Ưu tiên cấu hình qua Kafka Streams DSL/configuration và kiểm tra kết quả do framework tạo.
+Do not edit internal changelog topics directly to force store retention. Prefer configuring via Kafka Streams DSL/configuration and verify what the framework provisions.
 
-## 18. Những lỗi thường gặp
+## 18. Common Pitfalls
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Late event bị bỏ dù state còn trong store | Grace period đã hết | Điều chỉnh grace và kiểm tra stream-time |
-| Window cũ không query được | Window store retention đã hết | Tăng retention nếu cần query lịch sử |
-| Local state lớn dần | Retention dài, cardinality cao hoặc key không được xóa | Đo số entry, expiry logic và RocksDB disk |
-| Restart mất state | Store logging bị tắt hoặc changelog không đủ | Kiểm tra logging, changelog và input replay plan |
-| Restore rất chậm | Changelog lớn hoặc local state mất | Kiểm tra restore rate, standby replicas và storage |
-| Changelog topic đầy | Retention/compaction không phù hợp hoặc lượng update lớn | Kiểm tra cleanup policy, segment và broker storage |
-| Key bị khôi phục lại sau delete | Tombstone không được xử lý đúng hoặc custom store logic sai | Kiểm tra changelog tombstone và restore |
-| Input replay không đủ dữ liệu | Source topic retention đã xóa lịch sử | Tăng input retention hoặc dùng archive/snapshot |
-| State không hết hạn khi không có event | Cleanup dựa vào stream-time chứ không phải wall clock | Thiết kế expiry theo clock/punctuator nếu nghiệp vụ yêu cầu |
-| Tăng retention nhưng không có dữ liệu cũ | Dữ liệu đã expire trước khi đổi cấu hình | Cần nguồn archive hoặc replay nếu còn dữ liệu |
+| Late events dropped even though state exists in store | Grace period expired | Adjust grace and inspect stream-time |
+| Older windows cannot be queried | Window store retention expired | Increase retention if historical queries are needed |
+| Local state grows steadily | Long retention, high cardinality, or keys never deleted | Measure entry count, expiry logic, and RocksDB disk |
+| State lost on restart | Store logging disabled or changelog insufficient | Check logging, changelog, and input replay plan |
+| Very slow restoration | Large changelog or lost local state | Check restore rate, standby replicas, and storage |
+| Changelog topic fills up | Unsuitable retention/compaction or high update volume | Check cleanup policy, segments, and broker storage |
+| Deleted keys return after restart | Tombstones mishandled or faulty custom store logic | Check changelog tombstones and restoration |
+| Input replay lacks data | Source topic retention deleted history | Increase input retention or use archive/snapshots |
+| State does not expire without events | Cleanup relies on stream-time rather than wall clock | Design clock/punctuator expiry if required by business |
+| Increased retention but old data missing | Data expired before config change | Requires archive or replay if data remains |
 
-## 19. Checklist thiết kế retention
+## 19. Retention Design Checklist
 
-- [ ] Đã phân biệt input topic, local state store, changelog và output topic.
-- [ ] Window size phản ánh đúng khoảng nghiệp vụ.
-- [ ] Grace period phù hợp độ trễ/out-of-order của event.
-- [ ] Retention của time window không thấp hơn window size cộng grace.
-- [ ] Session store retention đáp ứng inactivity gap và grace.
-- [ ] Đã xác định stream-time khác wall-clock time.
-- [ ] Không giả định KeyValueStore có TTL mặc định.
-- [ ] Nếu dùng versioned store, history retention đáp ứng nhu cầu as-of query.
-- [ ] State store logging được bật nếu cần fault tolerance.
-- [ ] Changelog cleanup policy phù hợp loại store.
-- [ ] Không nhầm retention.ms với delete.retention.ms.
-- [ ] Input topic retention đủ cho replay/reset plan.
-- [ ] Changelog retention đủ cho restore theo store semantics.
-- [ ] Replication factor và min ISR của internal topics phù hợp.
-- [ ] Đã ước lượng local disk, changelog storage và compaction overhead.
-- [ ] Standby replicas được cân nhắc theo RTO và tài nguyên.
-- [ ] Thay đổi retention có kế hoạch test, rollout và rollback.
-- [ ] Có metric cho local state size, restore latency, changelog lag và topic storage.
+- [ ] Distinguished input topics, local state stores, changelogs, and output topics.
+- [ ] Window size matches the exact business interval.
+- [ ] Grace period fits event lateness/out-of-order distributions.
+- [ ] Time window retention is not lower than window size plus grace.
+- [ ] Session store retention satisfies inactivity gap and grace.
+- [ ] Accounted for stream-time differing from wall-clock time.
+- [ ] Never assumed `KeyValueStore` has default TTL.
+- [ ] If using versioned stores, history retention meets as-of query needs.
+- [ ] State store logging enabled if fault tolerance is required.
+- [ ] Changelog cleanup policy matches the store type.
+- [ ] `retention.ms` is not confused with `delete.retention.ms`.
+- [ ] Input topic retention suffices for replay/reset plans.
+- [ ] Changelog retention suffices for restoration per store semantics.
+- [ ] Replication factor and min ISR for internal topics are properly set.
+- [ ] Local disk, changelog storage, and compaction overhead are sized.
+- [ ] Standby replicas evaluated against RTO and resources.
+- [ ] Retention changes have test, rollout, and rollback plans.
+- [ ] Metrics exist for local state size, restore latency, changelog lag, and topic storage.
 
-Retention của window, state store và changelog giải quyết các vấn đề khác nhau. Window size xác định khoảng gom event, grace xác định giới hạn chấp nhận late event, còn retention quyết định state được giữ để query và phục hồi trong bao lâu. KeyValueStore thông thường không tự có TTL; changelog dùng compaction và retention theo loại store để hỗ trợ restore. Hãy lập kế hoạch đồng thời cho input topic replay, local state, changelog và dung lượng broker để ứng dụng vừa xử lý đúng dữ liệu đến muộn vừa phục hồi được sau sự cố.
+Window, state store, and changelog retention address separate concerns. Window size sets the event-grouping interval, grace sets late-event acceptance bounds, and retention governs how long state remains available for queries and recovery. Standard `KeyValueStore`s do not have built-in TTL; changelogs use compaction and retention per store type to support restoration. Plan input topic replay, local state, changelogs, and broker capacity together so applications handle late data accurately and recover cleanly from failures.

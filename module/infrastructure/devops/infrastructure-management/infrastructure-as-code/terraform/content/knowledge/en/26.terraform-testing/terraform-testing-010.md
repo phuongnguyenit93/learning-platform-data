@@ -1,86 +1,86 @@
-# Chọn kiểm thử có ý nghĩa thay vì chỉ lặp lại cấu trúc cấu hình
+# Choosing Meaningful Tests Instead of Repeating Configuration Structure
 
-**Chương: Kiểm thử Terraform**
+**Chapter: Terraform Testing**
 
-Trong module **DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM**, người học thực hành quản lý hạ tầng bằng Terraform và HCL, từ provider, resource, module đến quy trình plan/apply và đồ thị phụ thuộc. Một cấu hình Terraform có thể hợp lệ về cú pháp nhưng vẫn triển khai sai ý định: mở cổng mạng quá rộng, chọn sai subnet, bỏ qua encryption, tạo số lượng instance không đúng hoặc công bố output không phù hợp với consumer.
+In the **DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM** module, learners practice managing infrastructure with Terraform and HCL—from providers, resources, and modules to plan/apply workflows and dependency graphs. A Terraform configuration can be syntactically valid yet still deploy the wrong intent: opening network ports too widely, picking the wrong subnet, omitting encryption, provisioning the wrong instance count, or publishing outputs unsuitable for consumers.
 
-Kiểm thử có ý nghĩa cần xác minh hành vi và hợp đồng mà module cam kết, thay vì chỉ lặp lại từng dòng HCL trong assertion. Nếu cấu hình khai báo instance type là t3.small rồi test chỉ xác nhận resource cũng có instance type là t3.small, bài test có thể xanh nhưng không chứng minh thiết kế đáp ứng yêu cầu về capacity, môi trường hay bảo mật.
+Meaningful tests verify the behaviors and contracts a module promises rather than echoing HCL lines inside assertions. If a configuration sets instance type to `t3.small` and a test merely checks that the resource also has instance type `t3.small`, the test may pass without proving the design meets capacity, environment, or security requirements.
 
-Bài học này trình bày cách chọn mục tiêu kiểm thử, phân tầng các loại kiểm tra, sử dụng Terraform native tests, mock provider, kiểm thử trường hợp hợp lệ và không hợp lệ, đánh giá ranh giới plan/apply, xây dựng integration/acceptance tests và đưa kết quả vào CI/CD.
+This lesson explains how to choose test targets, layer check types, use Terraform native tests and mock providers, test valid and invalid cases, evaluate plan/apply boundaries, build integration/acceptance tests, and bring results into CI/CD.
 
-## 1. Kiểm thử cần trả lời câu hỏi nào?
+## 1. Which Questions Should Tests Answer?
 
-Trước khi viết test, hãy mô tả hành vi mong đợi bằng ngôn ngữ vận hành. Ví dụ:
+Before writing tests, express expected behavior in operational terms. For example:
 
-- Mạng production phải dùng CIDR nằm trong dải đã được phê duyệt.
-- Instance production phải dùng subnet private.
-- Database phải bật encryption và deletion protection.
-- Module phải từ chối input sai định dạng hoặc ngoài giới hạn.
-- Consumer chỉ nhận các output cần thiết, không nhận secret.
-- Một cấu hình staging không được vô tình tạo resource production.
-- Thay đổi một input không liên quan không được làm thay đổi resource khác.
+- Production networks must use a CIDR within the approved range.
+- Production instances must run in private subnets.
+- Databases must enable encryption and deletion protection.
+- Modules must reject malformed or out-of-bounds inputs.
+- Consumers receive only required outputs, never secrets.
+- A staging configuration must never accidentally create production resources.
+- Changing an unrelated input must not alter other resources.
 
-Mỗi câu hỏi nên dẫn đến một hoặc nhiều assertion có thể quan sát được. Test tốt giúp người review hiểu điều gì sẽ được bảo vệ nếu cấu hình thay đổi trong tương lai.
+Each question should lead to one or more observable assertions. Good tests help reviewers understand what is protected if the configuration changes later.
 
-| Yêu cầu | Hành vi cần xác minh |
+| Requirement | Behavior to verify |
 |---|---|
-| Production cần ít nhất hai instance | Input một instance phải bị từ chối |
-| Database cần encryption | Resource plan phải khai báo encryption bật |
-| Module chỉ quản lý subnet private | Subnet CIDR và route association phải thuộc phạm vi private |
-| Output là contract công khai | Output có ID cần thiết và không xuất credential |
-| Staging dùng sizing nhỏ hơn production | Mỗi environment phải chọn đúng sizing policy |
+| Production needs at least two instances | An input of one instance must be rejected |
+| Database needs encryption | Resource plan must declare encryption enabled |
+| Module manages private subnets only | Subnet CIDRs and route associations belong to private scope |
+| Outputs are a public contract | Outputs expose needed IDs and omit credentials |
+| Staging uses smaller sizing than production | Each environment selects the right sizing policy |
 
-Hãy bắt đầu từ yêu cầu và rủi ro. Sau đó mới chọn cơ chế kiểm thử và dữ liệu test.
+Start from requirements and risks. Only then choose test mechanisms and test data.
 
-## 2. Phân biệt kiểm tra cú pháp, kiểm tra cấu hình và kiểm thử hành vi
+## 2. Distinguishing Syntax Checks, Configuration Checks, and Behavioral Tests
 
-Các lệnh và công cụ Terraform có vai trò khác nhau:
+Terraform commands and tools serve distinct roles:
 
-| Lớp kiểm tra | Ví dụ | Điều có thể phát hiện |
+| Check layer | Example | What it can detect |
 |---|---|---|
-| Format | terraform fmt -check | Định dạng HCL không thống nhất |
-| Init và provider resolution | terraform init | Provider/module source hoặc version không thể khởi tạo |
-| Static validation | terraform validate | Cấu trúc, kiểu dữ liệu và tham chiếu không hợp lệ |
-| Native module tests | terraform test | Hành vi module qua assertion và các run |
-| Plan review | terraform plan | Thay đổi Terraform dự kiến thực hiện |
-| Integration test | Plan/apply trong môi trường thử nghiệm | Tương tác giữa module, provider và dịch vụ thật |
-| Acceptance test | Tạo, kiểm tra và dọn resource trên cloud | Hành vi thực tế của hạ tầng và API |
-| Policy/security scan | TFLint, Checkov, Trivy, OPA/Conftest | Quy tắc chất lượng, bảo mật và tuân thủ |
+| Format | terraform fmt -check | Inconsistent HCL formatting |
+| Init and provider resolution | terraform init | Uninitializable provider/module sources or versions |
+| Static validation | terraform validate | Invalid structure, data types, and references |
+| Native module tests | terraform test | Module behavior via assertions and runs |
+| Plan review | terraform plan | Changes Terraform intends to make |
+| Integration test | Plan/apply in a test environment | Interactions across modules, providers, and real services |
+| Acceptance test | Provisioning, verifying, and cleaning up cloud resources | Real behavior of infrastructure and APIs |
+| Policy/security scan | TFLint, Checkov, Trivy, OPA/Conftest | Quality, security, and compliance rules |
 
-terraform validate không chứng minh cấu hình đạt yêu cầu nghiệp vụ. terraform plan cũng không tự chứng minh mọi assertion của hệ thống đã đúng. Mỗi lớp bổ sung một loại bằng chứng khác nhau.
+`terraform validate` does not prove a configuration meets business requirements. `terraform plan` does not automatically verify every system assertion. Each layer contributes a different kind of evidence.
 
-Không nên gọi một cấu hình là đã được kiểm thử đầy đủ chỉ vì fmt, validate hoặc plan chạy thành công.
+Never treat a configuration as thoroughly tested solely because fmt, validate, or plan succeeded.
 
-## 3. Chọn test theo rủi ro và hợp đồng module
+## 3. Selecting Tests by Risk and Module Contract
 
-Module Terraform thường có ba nhóm hợp đồng:
+Terraform modules generally carry three contract categories:
 
-1. **Input contract:** kiểu dữ liệu, giá trị hợp lệ, mặc định và quan hệ giữa các input.
-2. **Resource contract:** resource nào được tạo, với thuộc tính bảo mật, network, capacity và lifecycle nào.
-3. **Output contract:** dữ liệu nào được công bố cho consumer và kiểu/ý nghĩa của dữ liệu đó.
+1. **Input contract:** data types, valid values, defaults, and relationships across inputs.
+2. **Resource contract:** which resources are created, with which security, network, capacity, and lifecycle attributes.
+3. **Output contract:** which data is published to consumers and its type/meaning.
 
-Ví dụ module network có thể cam kết:
+For instance, a network module might promise:
 
-- Chỉ chấp nhận CIDR IPv4 hợp lệ.
-- Mỗi môi trường có CIDR được cấp riêng.
-- VPC bật DNS support.
-- Subnet ứng dụng thuộc đúng VPC.
-- Tag Environment luôn phản ánh input.
-- Output chỉ công bố VPC ID và subnet IDs.
+- Accepts only valid IPv4 CIDRs.
+- Each environment gets its designated CIDR.
+- VPC enables DNS support.
+- Application subnets belong to the right VPC.
+- The Environment tag always reflects the input.
+- Outputs expose only VPC ID and subnet IDs.
 
-Test nên kiểm tra các cam kết này. Không cần tạo assertion cho mọi thuộc tính nếu thuộc tính đó không đại diện cho hành vi hoặc rủi ro cần bảo vệ.
+Tests should verify these promises. There is no need to assert every attribute if an attribute does not represent a behavior or risk needing protection.
 
-## 4. Một test có ý nghĩa khác gì một test lặp lại HCL?
+## 4. How Does a Meaningful Test Differ from Repeating HCL?
 
-Giả sử module luôn tạo một security group. Test chỉ kiểm tra resource tồn tại sẽ không phát hiện ingress rule mở toàn bộ internet ở một port quản trị.
+Suppose a module always creates a security group. A test checking only that the resource exists will miss an ingress rule opening an admin port to the entire Internet.
 
-Test có ý nghĩa cần kiểm tra yêu cầu bảo mật, chẳng hạn:
+A meaningful test checks security requirements, such as:
 
-- Không có ingress từ 0.0.0.0/0 cho port quản trị.
-- Chỉ CIDR của mạng VPN được phép truy cập.
-- Egress rule tuân theo policy của module.
+- No ingress from 0.0.0.0/0 on admin ports.
+- Only the VPN CIDR is allowed access.
+- Egress rules follow the module's policy.
 
-Test sau chỉ lặp lại cấu hình:
+The following test merely repeats configuration:
 
 ~~~hcl
 assert {
@@ -89,31 +89,31 @@ assert {
 }
 ~~~
 
-Nếu yêu cầu thực tế là production cần ít nhất một loại instance có capacity đã phê duyệt, assertion trên quá hẹp. Nó khóa một giá trị cụ thể mà không kiểm tra lý do chọn giá trị.
+If the real requirement is that production needs an instance type meeting approved capacity, the assertion above is too narrow. It locks in a single literal value without verifying why that value was chosen.
 
-Một assertion tốt hơn có thể kiểm tra policy theo environment hoặc giới hạn capacity đã được định nghĩa. Ví dụ, test xác minh production không dùng sizing thuộc nhóm development, và input invalid bị từ chối.
+A better assertion verifies policy by environment or defined capacity limits—for example, confirming production does not use development-tier sizing and invalid inputs are rejected.
 
-## 5. Chọn các lớp test phù hợp
+## 5. Selecting Appropriate Test Layers
 
-Không phải mọi module đều cần một bộ acceptance test lớn. Có thể phân lớp theo chi phí và độ tin cậy:
+Not every module needs a heavy acceptance test suite. Layer tests by cost and confidence:
 
-| Lớp | Phạm vi | Chi phí | Khi nên dùng |
+| Layer | Scope | Cost | When to use |
 |---|---|---|---|
-| Static checks | HCL, type, provider/module requirements | Thấp | Mọi thay đổi |
-| Unit-style module tests | Input, resource arguments, outputs và điều kiện | Thấp đến trung bình | Module có logic hoặc policy |
-| Integration tests | Kết hợp module và provider/API | Trung bình đến cao | Các thành phần tương tác |
-| Acceptance tests | Tạo và kiểm tra hạ tầng thật | Cao | Module cung cấp resource quan trọng hoặc hành vi provider cần xác nhận |
-| Policy tests | Security, compliance và organization rules | Thấp đến trung bình | Hạ tầng có yêu cầu quản trị |
+| Static checks | HCL, types, provider/module requirements | Low | Every change |
+| Unit-style module tests | Inputs, resource arguments, outputs, and conditions | Low to medium | Modules with logic or policies |
+| Integration tests | Combining modules and providers/APIs | Medium to high | Interacting components |
+| Acceptance tests | Creating and testing real infrastructure | High | Modules provisioning critical resources or requiring provider behavior proof |
+| Policy tests | Security, compliance, and organizational rules | Low to medium | Infrastructure with governance requirements |
 
-Chạy nhiều test nhỏ và nhanh cho từng thay đổi; dành test dùng cloud thật cho các luồng có giá trị cao. Cách này giúp CI cung cấp phản hồi sớm mà vẫn giữ bằng chứng cho các hành vi chỉ xác minh được trên nền tảng thật.
+Run many small, fast tests on every change; reserve real-cloud tests for high-value flows. This gives CI fast feedback while maintaining evidence for behaviors verifiable only on real platforms.
 
-## 6. Terraform native test framework
+## 6. Terraform Native Test Framework
 
-Terraform hỗ trợ test files có phần mở rộng .tftest.hcl hoặc .tftest.json. Test file chứa các khối như run, assert, variables, provider và mock_provider tùy phiên bản.
+Terraform supports test files with `.tftest.hcl` or `.tftest.json` extensions. Test files contain blocks such as `run`, `assert`, `variables`, `provider`, and `mock_provider` depending on version.
 
-Terraform native testing framework được giới thiệu từ Terraform 1.6.0. Mock provider được bổ sung từ Terraform 1.7.0. Hãy pin Terraform CLI version và chỉ dùng cú pháp được phiên bản dự án hỗ trợ.
+The Terraform native testing framework was introduced in Terraform 1.6.0. Mock providers were added in Terraform 1.7.0. Pin your Terraform CLI version and use only syntax supported by the project's version.
 
-Ví dụ cấu trúc thư mục:
+Example directory layout:
 
 ~~~text
 network-module/
@@ -125,21 +125,21 @@ network-module/
     └── network.tftest.hcl
 ~~~
 
-Terraform tìm test files ở thư mục module root và thư mục tests theo quy ước của test framework. Một test file có thể chứa nhiều run blocks để kiểm tra các trường hợp khác nhau.
+Terraform discovers test files in the module root and `tests` directory per test framework conventions. One test file can hold multiple `run` blocks to test different scenarios.
 
-Chạy test bằng:
+Run tests with:
 
 ~~~bash
 terraform test
 ~~~
 
-Lệnh này thực thi các run trong test files. Test có thể dùng plan mode hoặc apply mode; cần khai báo rõ mode phù hợp với mục tiêu và tác động mong muốn.
+This command executes runs in the test files. Tests can use plan mode or apply mode; declare the mode matching your goal and intended impact explicitly.
 
-## 7. Ví dụ module có input contract rõ ràng
+## 7. Example Module with an Explicit Input Contract
 
-Giả sử module network tạo một VPC và cần xác minh CIDR cùng environment.
+Suppose a network module creates a VPC and must verify CIDR and environment.
 
-File versions.tf:
+File `versions.tf`:
 
 ~~~hcl
 terraform {
@@ -154,7 +154,7 @@ terraform {
 }
 ~~~
 
-File variables.tf:
+File `variables.tf`:
 
 ~~~hcl
 variable "vpc_cidr" {
@@ -181,7 +181,7 @@ variable "environment" {
 }
 ~~~
 
-File main.tf:
+File `main.tf`:
 
 ~~~hcl
 resource "aws_vpc" "main" {
@@ -196,7 +196,7 @@ resource "aws_vpc" "main" {
 }
 ~~~
 
-File outputs.tf:
+File `outputs.tf`:
 
 ~~~hcl
 output "vpc_id" {
@@ -210,13 +210,13 @@ output "environment" {
 }
 ~~~
 
-Module này có các cam kết kiểm thử được: CIDR phải hợp lệ, environment thuộc danh sách cho phép, DNS support và DNS hostnames phải bật, tag Environment phải phản ánh input.
+This module has testable guarantees: CIDR must be valid, environment belongs to the allowed list, DNS support and DNS hostnames must be enabled, and the Environment tag must reflect the input.
 
-## 8. Test positive case bằng plan mode
+## 8. Testing Positive Cases in Plan Mode
 
-Một positive test xác minh input hợp lệ tạo ra cấu hình resource đúng với hợp đồng.
+A positive test verifies that valid inputs produce a resource configuration matching the contract.
 
-File tests/network.tftest.hcl:
+File `tests/network.tftest.hcl`:
 
 ~~~hcl
 mock_provider "aws" {}
@@ -246,15 +246,15 @@ run "accepts_valid_production_network" {
 }
 ~~~
 
-Mock provider cho phép test đánh giá cấu hình mà không cần tạo VPC thật. Plan mode phù hợp với các assertion về input và resource arguments đã biết trong plan.
+The mock provider lets tests evaluate configuration without creating a real VPC. Plan mode suits assertions on inputs and resource arguments known during planning.
 
-Test này không chứng minh AWS API thật sẽ chấp nhận mọi thuộc tính hoặc resource có thể hoạt động trong môi trường cloud. Nó xác minh hợp đồng cấu hình và logic Terraform trong phạm vi mock provider.
+This test does not prove the real AWS API accepts all attributes or that resources run in the cloud. It verifies the configuration contract and Terraform logic within mock provider scope.
 
-## 9. Test negative case và validation failure
+## 9. Testing Negative Cases and Validation Failures
 
-Chỉ kiểm tra input hợp lệ là chưa đủ. Module cũng cần từ chối input sai.
+Testing only valid inputs is insufficient. Modules must also reject invalid inputs.
 
-Có thể bổ sung run:
+You can add runs:
 
 ~~~hcl
 run "rejects_invalid_cidr" {
@@ -284,47 +284,47 @@ run "rejects_unknown_environment_name" {
 }
 ~~~
 
-expect_failures giúp test xác nhận một lỗi được mong đợi xuất hiện ở đúng đối tượng, chẳng hạn variable validation. Điều này khác với việc test chỉ chấp nhận bất kỳ lỗi nào; một lỗi provider hoặc lỗi cấu hình không liên quan không nên làm test negative trở thành xanh.
+`expect_failures` lets tests verify that an expected error occurs on the right object, such as variable validation. This differs from accepting any arbitrary error; an unrelated provider or configuration error must not make a negative test pass.
 
-Khi thiết kế negative tests, hãy xác định failure address hoặc đối tượng cần thất bại. Nếu test fail vì lý do khác, cần coi đó là lỗi test hoặc lỗi cấu hình.
+When designing negative tests, identify the failure address or object expected to fail. If a test fails for any other reason, treat it as a test or configuration bug.
 
-## 10. Kiểm thử ranh giới và trường hợp biên
+## 10. Testing Boundaries and Edge Cases
 
-Các giá trị ở ranh giới thường bộc lộ lỗi mà happy path không phát hiện.
+Boundary values frequently expose bugs missed by happy paths.
 
-Ví dụ với input:
+Example inputs:
 
-- CIDR nhỏ nhất hoặc lớn nhất được module chấp nhận.
-- Danh sách rỗng và danh sách có một phần tử.
-- Số lượng instance bằng min, bằng max và vượt max.
-- Environment viết hoa/thường không đúng quy ước.
-- Object thiếu optional attribute.
-- Map có key không hợp lệ.
-- Boolean bật/tắt tính năng bảo mật.
+- Smallest or largest CIDR accepted by the module.
+- Empty list vs. single-element list.
+- Instance count at min, at max, and above max.
+- Environment with unexpected casing.
+- Objects missing optional attributes.
+- Maps with invalid keys.
+- Booleans toggling security features on/off.
 
-Một bảng test case có thể giúp nhóm nhìn thấy khoảng trống:
+A test case table helps teams spot gaps:
 
-| Trường hợp | Input | Kết quả mong đợi |
+| Case | Input | Expected outcome |
 |---|---|---|
-| CIDR production hợp lệ | CIDR thuộc dải đã cấp | Plan được |
-| CIDR sai prefix | 10.20.0.0/33 | Validation thất bại |
-| Environment hợp lệ | staging | Plan được |
-| Environment không hợp lệ | prod | Validation thất bại |
-| Số instance tại min | 2 | Được chấp nhận |
-| Số instance dưới min | 1 | Bị từ chối nếu policy yêu cầu ít nhất hai |
+| Valid production CIDR | CIDR in allocated range | Plans cleanly |
+| Invalid CIDR prefix | 10.20.0.0/33 | Validation fails |
+| Valid environment | staging | Plans cleanly |
+| Invalid environment | prod | Validation fails |
+| Instance count at min | 2 | Accepted |
+| Instance count below min | 1 | Rejected if policy requires at least two |
 
-Không cần liệt kê mọi tổ hợp input nếu chúng không tạo ra hành vi khác nhau. Chọn các trường hợp đại diện cho nhánh logic, ranh giới và rủi ro.
+You do not need to list every input combination if it produces no distinct behavior. Choose cases representing logic branches, boundaries, and risks.
 
-## 11. Kiểm thử output contract
+## 11. Testing the Output Contract
 
-Output là giao diện giữa module và consumer. Test output nên xác minh:
+Outputs form the interface between module and consumer. Output tests should verify:
 
-- Output có tồn tại và có kiểu dữ liệu mong muốn.
-- Giá trị output trỏ đến đúng resource hoặc đúng input.
-- Collection có key ổn định.
-- Output không công bố credential hoặc dữ liệu không nên chia sẻ.
+- Outputs exist and have expected types.
+- Output values point to the right resource or input.
+- Collections have stable keys.
+- Outputs do not publish credentials or unshared data.
 
-Ví dụ trong test run:
+Example in a test run:
 
 ~~~hcl
 assert {
@@ -333,31 +333,31 @@ assert {
 }
 ~~~
 
-Trong plan mode, ID do provider tạo có thể unknown. Không viết assertion yêu cầu ID có một giá trị cụ thể nếu mock provider chưa cung cấp giá trị đó. Hãy kiểm tra thuộc tính đã biết trong plan, hoặc dùng mock/default phù hợp nếu cần kiểm tra output computed.
+In plan mode, provider-generated IDs may be unknown. Do not write assertions demanding a specific ID value unless a mock provider supplies it. Check attributes known during planning, or use appropriate mocks/defaults when testing computed outputs.
 
-Không kiểm tra secret bằng cách in giá trị ra test output. Với output nhạy cảm, hãy xác minh sensitivity contract và quyền truy cập ở các lớp phù hợp; đừng đưa secret vào assertion message.
+Never test secrets by printing values into test outputs. For sensitive outputs, verify the sensitivity contract and access controls at the right layers; never embed secrets in assertion messages.
 
-## 12. Test behavior thay vì kiểm tra tên resource
+## 12. Testing Behavior Instead of Checking Resource Names
 
-Một module có thể đổi tên resource hoặc di chuyển resource vào module con mà không làm thay đổi hành vi bên ngoài. Test phụ thuộc quá sâu vào địa chỉ nội bộ có thể hỏng khi refactor dù contract vẫn đúng.
+A module may rename a resource or move it into a submodule without altering external behavior. Tests overly coupled to internal addresses can break during refactoring even when the contract holds.
 
-Ưu tiên kiểm tra:
+Prefer testing:
 
-- Output public của module.
-- Thuộc tính resource ảnh hưởng trực tiếp tới yêu cầu.
-- Điều kiện bảo mật hoặc giới hạn capacity.
-- Resource được tạo hoặc không được tạo theo input.
-- Quan hệ giữa các resource mà consumer cần dựa vào.
+- Public module outputs.
+- Resource attributes directly affecting requirements.
+- Security conditions or capacity limits.
+- Whether resources are created or omitted based on inputs.
+- Relationships between resources that consumers rely on.
 
-Chỉ kiểm tra resource address nội bộ khi address là một phần quan trọng của mục tiêu test, chẳng hạn cần xác minh for_each tạo đúng instance keys hoặc module phải duy trì một state address ổn định.
+Check internal resource addresses only when addresses themselves are part of the test objective—for example, confirming `for_each` produces the right instance keys or a module preserves a stable state address.
 
-Nếu mọi assertion đều tham chiếu sâu vào implementation, việc đổi tên resource có thể buộc sửa hàng loạt test mà không làm tăng độ tin cậy.
+If every assertion references deep implementation details, renaming a resource forces sweeping test edits without adding confidence.
 
-## 13. Test điều kiện tạo resource và logic chọn môi trường
+## 13. Testing Conditional Resource Creation and Environment Selection Logic
 
-Một module có thể tạo resource tùy input. Test nên xác minh cả nhánh bật và nhánh tắt.
+A module may create resources conditionally based on inputs. Tests should verify both enabled and disabled branches.
 
-Ví dụ:
+Example:
 
 ~~~hcl
 variable "enable_flow_logs" {
@@ -375,46 +375,46 @@ resource "aws_flow_log" "vpc" {
 }
 ~~~
 
-Các test có thể xác minh:
+Tests can verify:
 
-- Khi enable_flow_logs = true, một flow log instance được đưa vào plan.
-- Khi enable_flow_logs = false, không có flow log instance.
-- Khi bật flow logs, destination ARN phải hợp lệ hoặc được kiểm tra bằng precondition phù hợp.
+- When `enable_flow_logs = true`, one flow log instance is included in the plan.
+- When `enable_flow_logs = false`, zero flow log instances exist.
+- When flow logs are enabled, the destination ARN is valid or checked by an appropriate precondition.
 
-Với count, test có thể kiểm tra số instance hoặc resource address trong run context theo cấu trúc module. Hãy chọn assertion dựa trên API test framework và tránh gắn test với chi tiết không thuộc contract.
+With `count`, tests can check instance counts or resource addresses in the run context per module layout. Choose assertions based on test framework APIs and avoid tying tests to non-contract details.
 
-## 14. Mock provider và giới hạn của mock
+## 14. Mock Providers and Mock Limitations
 
-Mock provider giúp chạy test mà không gọi API thật. Từ Terraform 1.7.0, test framework hỗ trợ khai báo mock provider và một số cơ chế override để kiểm soát dữ liệu resource/data source trong test.
+Mock providers let you run tests without calling real APIs. Starting in Terraform 1.7.0, the test framework supports declaring mock providers and override mechanisms to control resource/data source data during testing.
 
-Ví dụ tối thiểu:
+Minimal example:
 
 ~~~hcl
 mock_provider "aws" {}
 ~~~
 
-Mock phù hợp để:
+Mocks are appropriate for:
 
-- Kiểm tra logic HCL.
-- Kiểm tra resource arguments đã biết trong plan.
-- Kiểm tra input validation và các nhánh điều kiện.
-- Tránh phụ thuộc credential cloud trong test nhanh.
+- Testing HCL logic.
+- Checking resource arguments known during planning.
+- Testing input validation and conditional branches.
+- Avoiding cloud credential dependencies in fast tests.
 
-Mock không chứng minh:
+Mocks do not prove:
 
-- API thật chấp nhận cấu hình.
-- IAM policy có quyền đúng.
-- Resource được tạo thành công trong account thật.
-- Dịch vụ thực hiện đúng hành vi runtime.
-- Provider và cloud service tương tác không có lỗi.
+- Real APIs accept the configuration.
+- IAM policies grant the right permissions.
+- Resources provision successfully in real accounts.
+- Services perform intended runtime behavior.
+- Providers and cloud services interact error-free.
 
-Không nên biến mock test thành bằng chứng duy nhất cho một module quản lý database, IAM hoặc network có rủi ro cao. Cần thêm integration hoặc acceptance test cho các hành vi quan trọng.
+Do not make mock tests the sole proof for high-risk database, IAM, or networking modules. Add integration or acceptance tests for critical behaviors.
 
-## 15. Khi nào cần override resource hoặc data source?
+## 15. When Should You Override a Resource or Data Source?
 
-Mock provider có thể tạo giá trị giả cho các thuộc tính computed. Khi test cần một kết quả cụ thể, có thể dùng cơ chế override phù hợp với phiên bản Terraform.
+Mock providers can generate dummy values for computed attributes. When a test needs a specific result, use the override mechanism supported by your Terraform version.
 
-Ví dụ về ý tưởng override data source:
+Illustrative example of overriding a data source:
 
 ~~~hcl
 run "uses_selected_ami" {
@@ -440,20 +440,20 @@ run "uses_selected_ami" {
 }
 ~~~
 
-Override giúp cô lập test khỏi kết quả động của data source. Tuy nhiên, cần kiểm tra cú pháp và khả năng hỗ trợ trong Terraform CLI đã pin. Không dùng override để giả lập hành vi provider mà test đang có nhiệm vụ xác minh; khi đó nên dùng provider thật trong môi trường thử nghiệm.
+Overrides isolate tests from dynamic data source lookups. Verify syntax and support in your pinned Terraform CLI. Do not use overrides to fake the exact provider behavior a test is meant to verify; use a real provider in a test environment instead.
 
-## 16. Plan mode và apply mode trong Terraform tests
+## 16. Plan Mode and Apply Mode in Terraform Tests
 
-Test run có thể thực hiện ở plan mode hoặc apply mode.
+Test runs can execute in plan mode or apply mode.
 
-| Mode | Hành vi | Phù hợp với |
+| Mode | Behavior | Suited for |
 |---|---|---|
-| command = plan | Lập kế hoạch, không tạo hạ tầng thật | Kiểm tra input, resource arguments, policy và điều kiện có thể đánh giá trong plan |
-| command = apply | Thực hiện thay đổi trong test run | Kiểm tra tương tác provider và kết quả resource thực tế |
+| command = plan | Plans without creating real infrastructure | Checking inputs, resource arguments, policies, and conditions evaluable in plan |
+| command = apply | Executes changes in the test run | Checking provider interactions and real resource results |
 
-Plan mode nhanh và phù hợp cho phần lớn unit-style tests. Apply mode cần credential, quyền cloud và môi trường an toàn.
+Plan mode is fast and suits most unit-style tests. Apply mode requires credentials, cloud permissions, and a safe environment.
 
-Ví dụ:
+Example:
 
 ~~~hcl
 run "creates_network_in_sandbox" {
@@ -471,131 +471,131 @@ run "creates_network_in_sandbox" {
 }
 ~~~
 
-Apply mode có thể tạo resource thật. Terraform test cố gắng dọn các resource được tạo bởi test run sau khi hoàn tất, nhưng cleanup có thể thất bại do quyền, dependency, API hoặc resource protection. Vì vậy, test apply phải dùng account/project sandbox, tên tài nguyên dễ nhận diện, budget và quy trình xử lý resource còn sót.
+Apply mode can create real resources. Terraform test attempts to clean up resources created by a test run upon completion, though cleanup can fail due to permissions, dependencies, APIs, or resource protection. Therefore, apply tests must use a sandbox account/project, recognizable resource names, budgets, and leftover-resource handling.
 
-Không chạy apply tests trong production chỉ để kiểm tra một module.
+Never run apply tests in production just to test a module.
 
-## 17. Kiểm thử module có nhiều provider hoặc nhiều region
+## 17. Testing Modules with Multiple Providers or Regions
 
-Module sử dụng provider alias cần test mapping và hành vi theo từng cấu hình.
+Modules using provider aliases must test alias mappings and behavior per configuration.
 
-Những điều nên xác minh:
+Items to verify:
 
-- Child module khai báo đúng configuration_aliases.
-- Root module truyền đúng provider qua providers map.
-- Resource quan trọng chọn đúng alias.
-- Output hoặc resource không bị tạo ở sai region/account.
-- CI identity có quyền phù hợp với từng provider configuration.
+- Child module declares `configuration_aliases` properly.
+- Root module passes providers accurately via `providers` maps.
+- Critical resources select the right alias.
+- Outputs or resources are not created in the wrong region/account.
+- CI identities hold appropriate permissions for each provider configuration.
 
-Mock provider có thể kiểm tra logic cấu hình, nhưng không chứng minh credential alias thực sự trỏ đến đúng account. Integration test nên xác minh account identity và region trong một môi trường được kiểm soát.
+Mock providers can test configuration logic, yet they cannot prove alias credentials actually point to the right account. Integration tests should verify actual account identity and region in a controlled environment.
 
-Không viết test chỉ dựa trên tên alias như primary hoặc secondary. Tên alias là nhãn do người viết đặt; test integration cần kiểm tra danh tính thực tế nếu account boundary quan trọng.
+Do not write tests relying solely on alias names like `primary` or `secondary`. Alias names are author-chosen labels; integration tests should verify actual identities when account boundaries matter.
 
-## 18. Integration test và acceptance test
+## 18. Integration Tests and Acceptance Tests
 
-Khi một hành vi phụ thuộc vào provider API hoặc dịch vụ cloud, cần test với môi trường thật.
+When behavior depends on provider APIs or cloud services, test against real environments.
 
-Ví dụ các hành vi phù hợp:
+Examples of suitable behaviors:
 
-- VPC và subnet được tạo trong đúng account/region.
-- Security group thực sự chặn hoặc cho phép luồng mạng dự kiến.
-- Database encryption và deletion protection có hiệu lực.
-- IAM role có thể thực hiện đúng thao tác và bị từ chối với thao tác ngoài quyền.
-- Resource có thể update hoặc destroy theo lifecycle mong đợi.
+- VPCs and subnets are created in the right account/region.
+- Security groups genuinely block or allow expected traffic flows.
+- Database encryption and deletion protection are active.
+- IAM roles can perform authorized actions and are denied out-of-scope actions.
+- Resources update or destroy according to expected lifecycles.
 
-Integration test thường xác minh một nhóm thành phần hoạt động cùng nhau. Acceptance test kiểm tra kết quả cuối theo tiêu chí người dùng hoặc vận hành.
+Integration tests typically verify a group of components working together. Acceptance tests verify final outcomes against user or operational criteria.
 
-Một test thực tế cần xác định:
+A real test must define:
 
-- Account/project riêng cho test.
-- Provider identity giới hạn quyền.
-- Tên resource duy nhất theo lần chạy.
-- Budget và giới hạn tài nguyên.
-- Timeout và retry phù hợp.
-- Cách cleanup và cách phát hiện resource còn sót.
-- Quy trình xử lý khi apply thành công nhưng test hoặc cleanup thất bại.
+- Dedicated test account/project.
+- Scoped provider identity.
+- Unique resource names per run.
+- Budgets and resource limits.
+- Appropriate timeouts and retries.
+- Cleanup methods and leftover resource detection.
+- Escalation procedures when apply succeeds yet tests or cleanup fail.
 
-## 19. Kiểm thử bảo mật và policy
+## 19. Security and Policy Testing
 
-Một module có thể tạo resource hợp lệ về schema nhưng vi phạm policy tổ chức. Ví dụ:
+A module can create schema-valid resources that violate organizational policy. For example:
 
-- Security group mở SSH/RDP ra internet.
-- Bucket không bật encryption.
-- Database không bật deletion protection.
-- IAM policy dùng wildcard quá rộng.
-- Resource production thiếu tags ownership.
-- Public endpoint được bật ngoài ý muốn.
+- Security groups opening SSH/RDP to the Internet.
+- Buckets without encryption enabled.
+- Databases without deletion protection.
+- IAM policies using overly broad wildcards.
+- Production resources missing ownership tags.
+- Public endpoints enabled unintentionally.
 
-Có thể dùng policy-as-code hoặc security scanners để kiểm tra những quy tắc này. Tùy repository, nhóm có thể dùng Checkov, Trivy, TFLint, OPA/Conftest hoặc công cụ nội bộ.
+Policy-as-code or security scanners can verify these rules. Depending on the repository, teams may use Checkov, Trivy, TFLint, OPA/Conftest, or internal tools.
 
-Nên phân biệt:
+Distinguish between:
 
-- Static policy scan đọc cấu hình và phát hiện pattern rủi ro.
-- Terraform test xác minh contract/hành vi trong test run.
-- Integration test xác minh quyền và hành vi thực tế.
+- Static policy scans reading configurations to spot risky patterns.
+- Terraform tests verifying contracts/behaviors during test runs.
+- Integration tests verifying live permissions and behavior.
 
-Không một công cụ đơn lẻ chứng minh toàn bộ hệ thống an toàn. Kết hợp các lớp kiểm tra theo mức độ rủi ro.
+No single tool proves the entire system secure. Combine test layers according to risk level.
 
-## 20. Test phải phát hiện được thay đổi sai
+## 20. Tests Must Catch Bad Changes
 
-Một cách đánh giá chất lượng test là tự hỏi: nếu ai đó vô tình thay đổi cấu hình theo hướng sai, test có thất bại không?
+One way to evaluate test quality is to ask: if someone accidentally alters the configuration wrongly, will the test fail?
 
-| Thay đổi sai | Test nên phát hiện |
+| Bad change | Test should catch |
 |---|---|
-| Bỏ bật encryption | Assertion encryption thất bại |
-| Mở port quản trị cho mọi IP | Policy/security assertion thất bại |
-| Dùng CIDR sai | Variable validation hoặc network contract test thất bại |
-| Tạo một instance thay vì hai trong production | Environment/capacity test thất bại |
-| Đưa secret vào output | Output contract/security scan thất bại |
-| Bỏ deletion protection | Resource policy assertion thất bại |
+| Disabling encryption | Encryption assertion fails |
+| Opening admin ports to all IPs | Policy/security assertion fails |
+| Using wrong CIDR | Variable validation or network contract test fails |
+| Creating one instance instead of two in production | Environment/capacity test fails |
+| Exposing a secret in output | Output contract/security scan fails |
+| Removing deletion protection | Resource policy assertion fails |
 
-Nếu thay đổi sai vẫn làm toàn bộ test xanh, test chưa bảo vệ yêu cầu đó. Đây là lý do nên chọn assertion theo hành vi và rủi ro thay vì chỉ xác nhận resource tồn tại hoặc giá trị đúng bằng hằng số đã chép từ HCL.
+If a bad change still leaves the entire suite green, tests are not protecting that requirement. Choose assertions by behavior and risk rather than merely checking resource existence or copying constants from HCL.
 
-## 21. Tránh test mong manh và assertion dư thừa
+## 21. Avoiding Brittle Tests and Redundant Assertions
 
-Một số test tạo cảm giác có độ bao phủ cao nhưng khó bảo trì:
+Some tests create an illusion of high coverage while being hard to maintain:
 
-- Assertion cho mọi thuộc tính dù không có yêu cầu tương ứng.
-- So sánh toàn bộ plan text, kể cả phần có thể thay đổi theo Terraform/provider version.
-- Phụ thuộc vào thứ tự resource hoặc nội dung log không ổn định.
-- Kiểm tra tên resource nội bộ thay vì contract.
-- Dùng mock data quá giống implementation nên không phát hiện lỗi.
-- Một test duy nhất kiểm tra quá nhiều hành vi không liên quan.
+- Assertions for every attribute despite having no matching requirement.
+- Comparing full plan text, including parts that change across Terraform/provider versions.
+- Relying on resource ordering or unstable log output.
+- Asserting internal resource names instead of contracts.
+- Using mock data so closely mirroring implementation that bugs slip through.
+- Cramming too many unrelated behaviors into a single test.
 
-Hãy chia test theo hành vi, đặt tên theo mục tiêu và giữ assertion nhỏ. Một lỗi nên chỉ ra yêu cầu nào không còn được đáp ứng.
+Split tests by behavior, name them by objective, and keep assertions small. A single failure should pinpoint which requirement is no longer satisfied.
 
-Test cũng cần có tính độc lập: không dựa vào state còn lại từ lần test trước, không dùng chung resource name có thể xung đột và không phụ thuộc thứ tự thực thi trừ khi có lý do.
+Tests must also be independent: do not rely on state left over from prior tests, avoid shared colliding resource names, and avoid depending on execution order without clear reason.
 
-## 22. Tổ chức test data và môi trường
+## 22. Organizing Test Data and Environments
 
-Test data cần dễ hiểu và không chứa thông tin production. Với Terraform:
+Test data should be easy to read and contain no production data. With Terraform:
 
-- Dùng CIDR dành riêng cho môi trường test.
-- Dùng tên resource có tiền tố test và định danh lần chạy.
-- Không hardcode credential.
-- Không dùng ID resource thật của production trong mock hoặc fixture.
-- Dùng provider version đã pin.
-- Tách backend/state test khỏi backend production.
-- Dọn resource test sau khi hoàn thành.
+- Use CIDRs reserved for testing environments.
+- Name resources with test prefixes and run identifiers.
+- Never hardcode credentials.
+- Never use real production resource IDs in mocks or fixtures.
+- Use pinned provider versions.
+- Separate test backends/states from production backends.
+- Clean up test resources upon completion.
 
-Với test chỉ dùng plan và mock provider, có thể chạy thường xuyên mà không cần cloud credential. Với test apply, dùng sandbox có giới hạn quyền và chi phí.
+Tests using only plan and mock providers can run frequently without cloud credentials. Apply tests require a sandbox with limited permissions and costs.
 
-Nếu nhiều test chạy song song, cần bảo đảm resource name, state và account không va chạm. Có thể dùng workspace hoặc backend tách biệt theo run, nhưng phải xác nhận quyền và cleanup.
+If tests run in parallel, ensure resource names, state, and accounts cannot collide. Separate workspaces or backends can be used per run, provided permissions and cleanup are verified.
 
-## 23. Đưa Terraform tests vào CI/CD
+## 23. Integrating Terraform Tests into CI/CD
 
-Một pipeline kiểm thử thường có thể chia thành các bước:
+A testing pipeline typically follows these steps:
 
-1. Kiểm tra format.
-2. Khởi tạo provider/module dependencies.
-3. Validate cấu hình.
-4. Chạy unit-style Terraform tests.
-5. Chạy static policy/security scans.
-6. Tạo plan cho môi trường đích và lưu artifact an toàn.
-7. Yêu cầu review/phê duyệt theo policy.
-8. Chạy integration/acceptance tests trong sandbox theo lịch hoặc khi thay đổi rủi ro cao.
+1. Check formatting.
+2. Initialize provider/module dependencies.
+3. Validate configuration.
+4. Run unit-style Terraform tests.
+5. Run static policy/security scans.
+6. Generate a plan for the target environment and store artifacts safely.
+7. Require review/approval per policy.
+8. Run integration/acceptance tests in a sandbox on a schedule or for high-risk changes.
 
-Ví dụ các lệnh thường dùng:
+Commonly used command sequence:
 
 ~~~bash
 terraform fmt -check -recursive
@@ -604,98 +604,98 @@ terraform validate
 terraform test
 ~~~
 
-Tùy module và test, init với backend=false có thể phù hợp cho validation/test không cần kết nối backend từ xa. Một số test apply hoặc test phụ thuộc remote state cần cấu hình backend/provider riêng.
+Depending on the module and tests, `init -backend=false` may suit validation/tests without remote backend access. Apply tests or tests relying on remote state require dedicated backend/provider configuration.
 
-Pipeline nên pin Terraform CLI và provider versions để kết quả có thể tái lập. Lưu test logs và plan artifacts theo quyền truy cập phù hợp; chúng có thể chứa thông tin nhạy cảm.
+Pipelines should pin Terraform CLI and provider versions for reproducible results. Store test logs and plan artifacts with proper access controls; they can contain sensitive data.
 
-Không tự động apply chỉ vì test xanh. Test chứng minh một số hợp đồng và hành vi đã được kiểm tra; plan production vẫn cần review tác động và phê duyệt theo quy trình.
+Never auto-apply merely because tests are green. Tests prove specific contracts and behaviors were checked; production plans still require impact review and workflow approval.
 
-## 24. Khi nào nên dùng terraform test và khi nào dùng công cụ khác?
+## 24. When to Use terraform test vs. Other Tools?
 
-| Nhu cầu | Công cụ/cách làm |
+| Need | Tool/approach |
 |---|---|
-| Kiểm tra HCL format | terraform fmt |
-| Kiểm tra cấu trúc và provider schema | terraform validate |
-| Kiểm tra input, resource arguments, output và điều kiện | terraform test |
-| Kiểm tra thay đổi thực tế dự kiến | terraform plan |
-| Kiểm tra cloud API và resource thật | Integration/acceptance test |
-| Kiểm tra policy bảo mật | Checkov, Trivy, OPA/Conftest hoặc policy engine |
-| Kiểm tra style và best practices Terraform | TFLint hoặc quy tắc nội bộ |
+| Checking HCL formatting | terraform fmt |
+| Checking structure and provider schemas | terraform validate |
+| Checking inputs, resource arguments, outputs, and conditions | terraform test |
+| Checking actual planned changes | terraform plan |
+| Checking cloud APIs and real resources | Integration/acceptance tests |
+| Checking security policies | Checkov, Trivy, OPA/Conftest, or policy engine |
+| Checking Terraform style and best practices | TFLint or internal rules |
 
-Chọn công cụ theo câu hỏi cần trả lời. Không cần dùng một test framework để thay thế mọi lớp kiểm tra.
+Choose tools based on the question you need to answer. Do not force one test framework to replace every check layer.
 
-## 25. Quy trình thiết kế một bộ test có ý nghĩa
+## 25. Process for Designing a Meaningful Test Suite
 
-Trước khi viết test:
+Before writing tests:
 
-1. Đọc contract của module: inputs, resources, outputs và lifecycle.
-2. Xác định rủi ro nếu cấu hình sai.
-3. Viết các yêu cầu thành hành vi quan sát được.
-4. Chọn test layer phù hợp: static, unit-style, integration hoặc acceptance.
-5. Xác định dữ liệu đầu vào hợp lệ, không hợp lệ và trường hợp biên.
-6. Chọn plan mode, apply mode hoặc mock provider.
-7. Viết assertion mô tả yêu cầu, không chỉ lặp lại giá trị HCL.
-8. Kiểm tra negative cases và expected failures.
-9. Xác định test nào cần cloud thật và cách cleanup.
-10. Đưa test nhanh vào CI cho mọi thay đổi; đặt test tốn kém vào workflow phù hợp.
-11. Đánh giá test có phát hiện được một số thay đổi sai có chủ đích hay không.
-12. Cập nhật test khi contract thay đổi, không sửa test chỉ để hợp thức hóa regression.
+1. Read the module contract: inputs, resources, outputs, and lifecycle.
+2. Identify risks if configuration goes wrong.
+3. Translate requirements into observable behaviors.
+4. Pick suitable test layers: static, unit-style, integration, or acceptance.
+5. Identify valid inputs, invalid inputs, and boundary cases.
+6. Select plan mode, apply mode, or mock providers.
+7. Write assertions expressing requirements rather than repeating HCL values.
+8. Verify negative cases and expected failures.
+9. Identify which tests need real cloud access and how cleanup works.
+10. Put fast tests in CI for every change; place costly tests in appropriate workflows.
+11. Verify tests catch deliberate misconfigurations.
+12. Update tests when contracts change rather than editing tests just to legitimize regressions.
 
-## 26. Ví dụ ma trận kiểm thử module network
+## 26. Example Network Module Test Matrix
 
-Một ma trận ngắn giúp nhóm nhìn thấy phạm vi hành vi:
+A short matrix helps teams see behavior coverage:
 
-| Mục tiêu | Loại test | Kết quả mong đợi |
+| Objective | Test type | Expected outcome |
 |---|---|---|
-| CIDR hợp lệ | Positive unit-style | Plan thành công |
-| CIDR sai | Negative unit-style | Variable validation thất bại |
-| Environment sai | Negative unit-style | Variable validation thất bại |
-| DNS support bật | Resource contract | Assertion đúng |
-| Tag Environment đúng | Resource contract | Giá trị tag khớp input |
-| Output VPC ID có mặt | Output contract | Output được công bố |
-| VPC tạo được trong sandbox | Integration | API tạo thành công |
-| Network policy đúng | Acceptance/security | Kết nối cho phép/chặn đúng tiêu chí |
-| Cleanup hoàn tất | Integration lifecycle | Không còn resource test |
+| Valid CIDR | Positive unit-style | Plans cleanly |
+| Invalid CIDR | Negative unit-style | Variable validation fails |
+| Invalid environment | Negative unit-style | Variable validation fails |
+| DNS support enabled | Resource contract | Assertion passes |
+| Environment tag accurate | Resource contract | Tag value matches input |
+| Output VPC ID present | Output contract | Output is published |
+| VPC provisionable in sandbox | Integration | API creates successfully |
+| Network policy accurate | Acceptance/security | Traffic allowed/blocked per criteria |
+| Cleanup complete | Integration lifecycle | Zero leftover test resources |
 
-Ma trận không yêu cầu mọi hàng đều chạy trong mỗi commit. Nó giúp xác định bằng chứng nào cần có và chọn tần suất phù hợp với chi phí/rủi ro.
+The matrix does not mandate running every row on every commit. It helps identify what evidence is needed and pick execution frequencies matching cost and risk.
 
-## 27. Những lỗi thường gặp khi kiểm thử Terraform
+## 27. Common Mistakes in Terraform Testing
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Chỉ chạy fmt và validate | Không phát hiện sai hành vi | Thêm test theo contract |
-| Test lặp lại hằng số trong HCL | Test xanh nhưng không bảo vệ yêu cầu | Assertion theo policy/rủi ro |
-| Chỉ kiểm tra happy path | Input sai và ranh giới không được bảo vệ | Thêm negative và boundary tests |
-| Dùng mock để khẳng định API thật hoạt động | Bằng chứng không đúng phạm vi | Thêm integration/acceptance test |
-| Chạy apply test trong production | Rủi ro downtime và chi phí | Dùng sandbox |
-| Không kiểm tra cleanup | Resource test còn tồn tại | Kiểm tra lifecycle và xử lý orphan |
-| So sánh toàn bộ plan text | Test dễ vỡ khi version thay đổi | Assertion vào hành vi cần bảo vệ |
-| Bỏ qua provider version | Test không tái lập | Pin CLI/provider và lock file |
-| Test dùng chung state | Xung đột khi chạy song song | Cô lập state và resource name |
-| Coi test xanh là phê duyệt apply | Bỏ qua tác động môi trường đích | Review plan và phê duyệt riêng |
+| Running only fmt and validate | Behavioral bugs go undetected | Add contract-based tests |
+| Repeating HCL constants in tests | Tests pass without protecting requirements | Assert against policies/risks |
+| Testing only happy paths | Bad inputs and boundaries unprotected | Add negative and boundary tests |
+| Using mocks to claim live APIs work | Evidence outside scope | Add integration/acceptance tests |
+| Running apply tests in production | Risk of downtime and cost | Use a sandbox |
+| Skipping cleanup checks | Test resources linger | Verify lifecycle and handle orphans |
+| Comparing full plan text | Tests break easily across versions | Assert on behaviors to protect |
+| Ignoring provider versions | Unreproducible tests | Pin CLI/providers and lock files |
+| Sharing state across tests | Parallel run collisions | Isolate state and resource names |
+| Treating green tests as apply approval | Target environment impact ignored | Review plans and approve separately |
 
-## 28. Checklist review chất lượng test
+## 28. Test Quality Review Checklist
 
-- [ ] Mỗi test có mục tiêu hành vi hoặc contract rõ ràng.
-- [ ] Assertion bảo vệ một yêu cầu có ý nghĩa.
-- [ ] Có positive case và negative case quan trọng.
-- [ ] Có test boundary cho các input hoặc policy quan trọng.
-- [ ] Test không chỉ chép lại hằng số từ cấu hình.
-- [ ] Test không phụ thuộc implementation nội bộ nếu không cần.
-- [ ] Mock chỉ được dùng cho phạm vi có thể mô phỏng.
-- [ ] Hành vi provider/API quan trọng có integration hoặc acceptance test.
-- [ ] Apply tests chạy trong sandbox với quyền và budget giới hạn.
-- [ ] Có cách kiểm tra cleanup và resource còn sót.
-- [ ] Test data và state được cô lập.
-- [ ] Terraform CLI/provider versions được pin.
-- [ ] CI lưu log/artifact an toàn và phân loại lỗi rõ ràng.
-- [ ] Test xanh không thay thế plan review hoặc approval.
-- [ ] Test có khả năng phát hiện các thay đổi sai quan trọng.
+- [ ] Each test has a clear behavioral or contract objective.
+- [ ] Assertions protect meaningful requirements.
+- [ ] Key positive and negative cases are included.
+- [ ] Boundary tests exist for critical inputs or policies.
+- [ ] Tests do not merely copy constants from configuration.
+- [ ] Tests avoid unnecessary coupling to internal implementation.
+- [ ] Mocks are used only within simulatable boundaries.
+- [ ] Critical provider/API behaviors have integration or acceptance tests.
+- [ ] Apply tests run in a sandbox with scoped permissions and budgets.
+- [ ] Cleanup and leftover resource checks are in place.
+- [ ] Test data and state are isolated.
+- [ ] Terraform CLI/provider versions are pinned.
+- [ ] CI stores logs/artifacts safely and classifies failures clearly.
+- [ ] Green tests do not replace plan review or approval.
+- [ ] Tests can detect critical bad changes.
 
-## 29. Kết luận
+## 29. Conclusion
 
-Kiểm thử Terraform có giá trị khi chứng minh module đáp ứng hợp đồng và yêu cầu vận hành: input hợp lệ, resource có thuộc tính đúng, policy được giữ, output an toàn và các nhánh điều kiện hoạt động như mong đợi. Test chỉ lặp lại cấu trúc HCL thường không phát hiện được regression có ý nghĩa.
+Terraform testing delivers value when it proves a module honors its contracts and operational requirements: valid inputs work, resources carry the right attributes, policies hold, outputs are safe, and conditional branches behave as expected. Tests that merely mirror HCL structure rarely catch meaningful regressions.
 
-Hãy kết hợp static checks, Terraform native tests, mock provider, integration và acceptance tests theo rủi ro. Dùng plan mode cho kiểm tra nhanh, apply mode trong sandbox khi cần xác minh API thật, và kiểm tra cả positive, negative cùng boundary cases. Đưa test phù hợp vào CI/CD nhưng vẫn review plan và phê duyệt thay đổi môi trường đích theo quy trình.
+Combine static checks, Terraform native tests, mock providers, integration tests, and acceptance tests according to risk. Use plan mode for fast verification, apply mode in sandboxes when real API verification is needed, and cover positive, negative, and boundary cases. Put appropriate tests in CI/CD while still reviewing plans and approving target environment changes through established workflows.
 
-Một bộ test tốt không nhất thiết có nhiều assertion nhất. Nó là bộ test có thể chỉ ra chính xác yêu cầu nào bị phá vỡ khi cấu hình thay đổi sai, đồng thời đủ ổn định để tiếp tục bảo vệ module qua các lần refactor và nâng cấp provider.
+A great test suite is not necessarily the one with the most assertions. It is the suite that pinpoints exactly which requirement broke when configuration changes wrongly, while staying stable enough to protect the module across refactors and provider upgrades.

@@ -1,36 +1,36 @@
-# Thiết kế đường dẫn từ catalog tới tài liệu, API và công cụ vận hành
+# Designing Navigation Paths from the Catalog to Docs, APIs, and Operational Tools
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-Trong module **DEVOPS_BACKSTAGE**, Backstage được dùng để xây dựng cổng thông tin lập trình viên, kết hợp **Software Catalog**, metadata sở hữu, **Software Templates** và **TechDocs** thành trải nghiệm tự phục vụ. Software Catalog giúp người dùng tìm thấy Component, API, Resource, System và Domain. Tuy nhiên, một trang Component chỉ thực sự hữu ích khi developer có thể đi tiếp tới tài liệu, hợp đồng API, mã nguồn, pipeline, dashboard và runbook liên quan.
+In the **DEVOPS_BACKSTAGE** module, Backstage is used to build a developer portal combining the **Software Catalog**, ownership metadata, **Software Templates**, and **TechDocs** into a self-service experience. The Software Catalog helps users locate Components, APIs, Resources, Systems, and Domains. However, a Component page becomes truly useful only when developers can navigate onward to related documentation, API contracts, source code, pipelines, dashboards, and runbooks.
 
-Bài học thuộc chương **Giao diện catalog**, tập trung thiết kế hành trình từ một entity trong Catalog tới các tài nguyên mà developer cần trong công việc hằng ngày. Mục tiêu là tạo đường dẫn rõ ràng, nhất quán, có ngữ cảnh và an toàn.
+This lesson belongs to the **Catalog UI** chapter and focuses on designing the journey from a Catalog entity to the resources developers need in daily work. The goal is to build navigation paths that are clear, consistent, contextual, and secure.
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt liên kết nội bộ giữa entity với liên kết tới hệ thống bên ngoài.
-- Khai báo liên kết trong `metadata.links` và sử dụng annotation cho plugin tích hợp.
-- Kết nối Component tới TechDocs và API documentation.
-- Thiết kế các khu vực Overview, Docs, APIs, CI/CD và Operations trên entity page.
-- Tổ chức link tới repository, dashboard, log, alert và runbook.
-- Kiểm tra quyền truy cập, độ tin cậy và chất lượng đường dẫn.
+- Distinguish internal links between Catalog entities from links to external systems.
+- Declare links in `metadata.links` and use annotations for plugin integrations.
+- Connect Components to TechDocs and API documentation.
+- Design the Overview, Docs, APIs, CI/CD, and Operations areas on an entity page.
+- Organize links to repositories, dashboards, logs, alerts, and runbooks.
+- Verify access permissions, reliability, and link quality.
 
-## 2. Bắt đầu từ hành trình của developer
+## 2. Starting from the Developer Journey
 
-Một developer thường mở Catalog để trả lời một câu hỏi, rồi cần đi tới một hành động tiếp theo:
+A developer typically opens the Catalog to answer a question and then needs to move to a follow-up action:
 
-| Câu hỏi | Đường dẫn cần có |
+| Question | Needed Path |
 | --- | --- |
-| Dịch vụ này làm gì và ai sở hữu? | Overview, owner, System và Domain |
-| Làm sao chạy hoặc phát triển dịch vụ? | TechDocs, README và source repository |
-| Dịch vụ cung cấp API nào? | API entity, OpenAPI/AsyncAPI definition và API Docs |
-| Build và deploy ở đâu? | CI/CD pipeline, deployment dashboard |
-| Dịch vụ đang hoạt động thế nào? | Monitoring dashboard, logs, alerts |
-| Khi có sự cố phải làm gì? | Runbook, incident tool và on-call page |
+| What does this service do and who owns it? | Overview, owner, System, and Domain |
+| How do I run or develop this service? | TechDocs, README, and source repository |
+| Which APIs does this service provide? | API entity, OpenAPI/AsyncAPI definition, and API Docs |
+| Where is it built and deployed? | CI/CD pipeline, deployment dashboard |
+| How is the service performing right now? | Monitoring dashboard, logs, alerts |
+| What should I do during an incident? | Runbook, incident tool, and on-call page |
 
-Một đường dẫn tốt cần giúp người dùng biết **đang đi tới đâu, vì sao tài nguyên đó liên quan tới entity và ai chịu trách nhiệm**. Nếu trang Catalog chỉ có một danh sách URL dài, người dùng phải tự đoán link nào là tài liệu chính, link nào là môi trường production và link nào là dashboard cũ.
+A good navigation path helps users understand **where they are going, why that resource relates to the entity, and who is responsible**. If a Catalog page only presents a long list of URLs, users have to guess which link is primary documentation, which is the production environment, and which is an outdated dashboard.
 
-### Mô hình điều hướng tổng quát
+### General Navigation Model
 
 ~~~mermaid
 flowchart TD
@@ -49,15 +49,15 @@ flowchart TD
   Entity --> Ops
 ~~~
 
-Không phải mọi loại entity đều cần mọi tab. Một thư viện dùng chung có thể cần Source, Docs và APIs; một database Resource có thể cần dashboard, ownership và runbook; một API entity tập trung vào definition và consumer.
+Not every entity kind needs every tab. A shared library might need Source, Docs, and APIs; a database Resource might need dashboards, ownership, and a runbook; an API entity focuses on definitions and consumers.
 
-## 3. Ba cách điều hướng từ Catalog
+## 3. Three Ways to Navigate from the Catalog
 
-### 3.1. Entity links: liên kết do owner khai báo
+### 3.1. Entity Links: Links Declared by Owners
 
-`metadata.links` là danh sách link gắn trực tiếp với entity. Đây là cách phù hợp để cung cấp các URL mà người dùng có thể mở, ví dụ source repository, runbook, dashboard, CI pipeline hoặc trang vận hành.
+`metadata.links` is a list of links attached directly to an entity. This is the right mechanism for providing URLs users can open, such as a source repository, runbook, dashboard, CI pipeline, or operations page.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 apiVersion: backstage.io/v1alpha1
@@ -66,7 +66,7 @@ metadata:
   name: payments-api
   namespace: commerce
   title: Payments API
-  description: API xử lý giao dịch thanh toán cho nền tảng thương mại
+  description: Payment transaction processing API for the commerce platform
   links:
     - url: https://github.com/acme/payments-api
       title: Source repository
@@ -82,27 +82,27 @@ spec:
   owner: group:commerce/payments-team
 ~~~
 
-Các trường cơ bản của một link:
+Basic fields of a link:
 
-- `url`: địa chỉ đích.
-- `title`: tên dễ hiểu hiển thị cho người dùng.
-- `icon`: định danh icon nếu frontend hỗ trợ icon tương ứng.
-- `type`: phân loại link theo quy ước/plugin của ứng dụng.
+- `url`: target address.
+- `title`: human-readable name shown to users.
+- `icon`: icon identifier if the frontend supports the corresponding icon.
+- `type`: link classification per application conventions/plugins.
 
-`title` nên mô tả hành động hoặc tài nguyên cụ thể như “Production dashboard”, “Deployment pipeline”, “On-call runbook”. Tránh tên chung chung như “Link 1”, “More info” hoặc “Other”.
+`title` should describe the specific action or resource, such as "Production dashboard", "Deployment pipeline", or "On-call runbook". Avoid generic names like "Link 1", "More info", or "Other".
 
-Entity links là metadata hiển thị. Chúng không tự tạo quyền truy cập vào hệ thống đích và không bảo đảm người dùng có quyền mở URL.
+Entity links are display metadata. They do not automatically grant access to the target system and do not guarantee the user has permission to open the URL.
 
-### 3.2. Entity relations: điều hướng giữa các entity Catalog
+### 3.2. Entity Relations: Navigating Between Catalog Entities
 
-Khi muốn đi từ Component tới System, Domain, API, Resource hoặc Group, ưu tiên dùng quan hệ chuẩn của Catalog:
+When navigating from a Component to a System, Domain, API, Resource, or Group, prefer standard Catalog relations:
 
-- `spec.system` liên kết Component tới System.
-- `spec.owner` liên kết Component tới Group hoặc User.
-- `spec.providesApis` và `spec.consumesApis` mô tả API được cung cấp/tiêu thụ.
-- `spec.dependsOn` mô tả dependency tới Component hoặc Resource.
+- `spec.system` links a Component to a System.
+- `spec.owner` links a Component to a Group or User.
+- `spec.providesApis` and `spec.consumesApis` describe provided/consumed APIs.
+- `spec.dependsOn` describes dependencies on Components or Resources.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 apiVersion: backstage.io/v1alpha1
@@ -121,11 +121,11 @@ spec:
     - resource:commerce/payments-db
 ~~~
 
-Các quan hệ giúp Catalog tạo điều hướng hai chiều và thể hiện ngữ nghĩa. Người dùng có thể mở System để khám phá các Component, hoặc từ API tìm thành phần cung cấp nó. Không nên sao chép quan hệ bằng một URL hard-code nếu Catalog đã có entity reference tương ứng.
+Relations allow the Catalog to generate bidirectional navigation and express semantic meaning. Users can open a System to discover its Components, or jump from an API to the component providing it. Do not duplicate a relation with a hard-coded URL if the Catalog already has a corresponding entity reference.
 
-### 3.3. Plugin integrations: dữ liệu động từ công cụ
+### 3.3. Plugin Integrations: Dynamic Data from Tools
 
-Một số plugin có thể đọc annotation để biết entity liên quan tới hệ thống bên ngoài nào, sau đó hiển thị dữ liệu động như workflow, deployment, Kubernetes workload hoặc incident. Ví dụ:
+Some plugins read annotations to determine which external system an entity belongs to, then render dynamic data such as workflows, deployments, Kubernetes workloads, or incidents. Example:
 
 ~~~yaml
 metadata:
@@ -134,21 +134,21 @@ metadata:
     backstage.io/techdocs-ref: dir:.
 ~~~
 
-Annotation cung cấp khóa để plugin nhận diện nguồn. Plugin vẫn cần được cài, cấu hình backend, cấp credential và có quyền truy cập dịch vụ tương ứng. Thêm annotation tùy ý không tự động tạo dashboard hoặc tích hợp.
+Annotations provide the key for plugins to identify the source. The plugin still needs to be installed, configured on the backend, given credentials, and authorized to access the corresponding service. Adding arbitrary annotations does not automatically create dashboards or integrations.
 
-| Cách điều hướng | Dữ liệu chính | Khi nên dùng |
+| Navigation Approach | Primary Data | When to Use |
 | --- | --- | --- |
-| `metadata.links` | URL do owner khai báo | Runbook, dashboard, source, CI và công cụ bên ngoài |
-| Entity relations | Entity reference và relation Catalog | Owner, System, Domain, API, Resource, dependency |
-| Plugin integration | Annotation/config và dữ liệu API động | Build status, deployment, Kubernetes, incident, SCM metadata |
+| `metadata.links` | Owner-declared URLs | Runbooks, dashboards, source, CI, and external tools |
+| Entity relations | Entity references and Catalog relations | Owner, System, Domain, API, Resource, dependencies |
+| Plugin integration | Annotations/config and dynamic API data | Build status, deployments, Kubernetes, incidents, SCM metadata |
 
-## 4. Thiết kế liên kết tới TechDocs
+## 4. Designing Links to TechDocs
 
-TechDocs đưa tài liệu kỹ thuật vào developer portal. Tài liệu thường được viết bằng Markdown và MkDocs, đặt cùng repository của Component hoặc trong một nguồn tài liệu được cấu hình.
+TechDocs brings technical documentation into the developer portal. Documentation is typically written in Markdown with MkDocs and placed alongside the Component repository or in a configured documentation source.
 
-### 4.1. Khai báo TechDocs reference
+### 4.1. Declaring the TechDocs Reference
 
-Ví dụ cấu trúc repository:
+Example repository layout:
 
 ~~~text
 payments-api/
@@ -163,7 +163,7 @@ payments-api/
 └── src/
 ~~~
 
-Trong entity descriptor:
+In the entity descriptor:
 
 ~~~yaml
 apiVersion: backstage.io/v1alpha1
@@ -179,11 +179,11 @@ spec:
   owner: group:commerce/payments-team
 ~~~
 
-`backstage.io/techdocs-ref` chỉ định nguồn tài liệu theo convention TechDocs. Với `dir:.`, TechDocs tìm cấu hình/tài liệu trong thư mục repository được xử lý theo cấu hình builder. Nếu tài liệu ở vị trí khác hoặc được quản lý tập trung, dùng reference phù hợp với cấu trúc và cách publish của tổ chức.
+`backstage.io/techdocs-ref` specifies the documentation source per TechDocs conventions. With `dir:.`, TechDocs looks for config/documentation in the repository directory processed by the configured builder. If documentation lives elsewhere or is centrally managed, use a reference matching your organization's layout and publishing model.
 
-### 4.2. Tạo cấu trúc MkDocs
+### 4.2. Structuring MkDocs
 
-Ví dụ `mkdocs.yml`:
+Example `mkdocs.yml`:
 
 ~~~yaml
 site_name: Payments API
@@ -197,36 +197,36 @@ plugins:
   - techdocs-core
 ~~~
 
-Tài liệu nên có cấu trúc theo nhiệm vụ:
+Documentation should be structured by task:
 
-- **Overview:** mục đích, phạm vi, owner, dependency.
-- **Architecture:** sơ đồ, luồng dữ liệu và quyết định thiết kế.
-- **Development:** setup local, test và debug.
-- **API:** contract, authentication và ví dụ sử dụng.
-- **Operations:** deploy, rollback, monitoring, alert và incident response.
+- **Overview:** purpose, scope, owner, dependencies.
+- **Architecture:** diagrams, data flows, and design decisions.
+- **Development:** local setup, testing, and debugging.
+- **API:** contracts, authentication, and usage examples.
+- **Operations:** deployments, rollbacks, monitoring, alerts, and incident response.
 
-### 4.3. Đường dẫn từ entity page tới TechDocs
+### 4.3. Path from the Entity Page to TechDocs
 
-Khi TechDocs plugin được cài và cấu hình, entity page có thể hiển thị tab Docs hoặc khu vực TechDocs. Người dùng mở tài liệu trong portal, không phải tự tìm đường dẫn Markdown trong Git.
+When the TechDocs plugin is installed and configured, the entity page can display a Docs tab or TechDocs section. Users open documentation directly inside the portal rather than hunting for Markdown paths in Git.
 
-Có thể đồng thời khai báo link runbook riêng trong `metadata.links` nếu runbook được quản lý ở hệ thống khác. Tránh tạo hai nguồn tài liệu chính thức có nội dung khác nhau; xác định TechDocs hay hệ thống runbook là nguồn sự thật cho từng loại tài liệu.
+You can also declare a separate runbook link in `metadata.links` if runbooks are managed in another system. Avoid creating two official documentation sources with diverging content; decide whether TechDocs or the runbook system is the source of truth for each documentation type.
 
-### 4.4. Phân biệt TechDocs và link tài liệu ngoài
+### 4.4. Distinguishing TechDocs and External Documentation Links
 
-| TechDocs | External documentation link |
+| TechDocs | External Documentation Link |
 | --- | --- |
-| Nội dung được publish và hiển thị trong Backstage | Mở website/tài liệu ở hệ thống khác |
-| Gắn với entity qua TechDocs reference | Gắn qua `metadata.links` hoặc plugin |
-| Phù hợp hướng dẫn phát triển, kiến trúc và vận hành có version | Phù hợp runbook, policy hoặc tài liệu do nền tảng khác quản lý |
-| Cần TechDocs builder/publisher và storage phù hợp | Cần URL ổn định và quyền truy cập ở hệ thống đích |
+| Content is published and rendered inside Backstage | Opens a website/document in an external system |
+| Bound to entity via TechDocs reference | Attached via `metadata.links` or a plugin |
+| Suited for versioned development, architecture, and operations guides | Suited for runbooks, policies, or docs managed on other platforms |
+| Requires TechDocs builder/publisher and appropriate storage | Requires stable URLs and access permissions on the target system |
 
-## 5. Thiết kế đường dẫn tới API và API Docs
+## 5. Designing Paths to APIs and API Docs
 
-API nên được mô hình hóa thành entity riêng khi hợp đồng có giá trị tái sử dụng, cần ownership, versioning hoặc khám phá độc lập.
+An API should be modeled as a separate entity when the contract has reuse value or needs independent ownership, versioning, or discovery.
 
-### 5.1. Component cung cấp API
+### 5.1. Component Providing an API
 
-Trong Component:
+In the Component:
 
 ~~~yaml
 apiVersion: backstage.io/v1alpha1
@@ -242,9 +242,9 @@ spec:
     - api:commerce/payments-http
 ~~~
 
-### 5.2. API entity chứa definition
+### 5.2. API Entity Containing the Definition
 
-Ví dụ API entity với OpenAPI definition:
+Example API entity with an OpenAPI definition:
 
 ~~~yaml
 apiVersion: backstage.io/v1alpha1
@@ -253,7 +253,7 @@ metadata:
   name: payments-http
   namespace: commerce
   title: Payments HTTP API
-  description: API tạo và tra cứu giao dịch thanh toán
+  description: API for creating and looking up payment transactions
 spec:
   type: openapi
   lifecycle: production
@@ -272,36 +272,36 @@ spec:
               description: Successful response
 ~~~
 
-Trong ví dụ, definition được nhúng trực tiếp để minh họa. Với API lớn, có thể quản lý OpenAPI file riêng trong repository và tham chiếu theo cách Catalog descriptor hỗ trợ. Đảm bảo definition đầy đủ và được kiểm tra trong CI.
+In this example, the definition is embedded inline for illustration. For large APIs, you can manage a separate OpenAPI file in the repository and reference it as supported by the Catalog descriptor. Ensure the definition is complete and validated in CI.
 
-### 5.3. Điều hướng từ Component tới API
+### 5.3. Navigating from Component to API
 
-Khi Catalog ingest Component và API, relation `providesApi`/`apiProvidedBy` giúp người dùng mở API entity từ Component và tìm ngược Component cung cấp API. API Docs plugin có thể render definition theo định dạng được hỗ trợ.
+When the Catalog ingests the Component and API, the `providesApi`/`apiProvidedBy` relations let users open the API entity from the Component and trace back to the Component providing the API. The API Docs plugin can render the definition in supported formats.
 
-Nếu API là OpenAPI, AsyncAPI hoặc GraphQL, hãy xác định plugin/API definition renderer hỗ trợ loại đó. Không phải mọi chuỗi trong `spec.definition` đều tự động được hiển thị như tài liệu tương tác.
+If the API is OpenAPI, AsyncAPI, or GraphQL, verify that the installed plugin/API definition renderer supports that type. Not every string in `spec.definition` is automatically rendered as interactive documentation.
 
-### 5.4. Khi nào dùng link thay vì API entity?
+### 5.4. When to Use Links Instead of an API Entity?
 
-- Dùng **API entity** khi cần ownership, lifecycle, relation, discovery và definition có cấu trúc.
-- Dùng **metadata.links** khi chỉ cần dẫn tới trang API docs đã tồn tại bên ngoài.
-- Có thể dùng cả hai: API entity là nguồn Catalog, link ngoài dẫn tới portal/API gateway hoặc sandbox dành cho consumer.
+- Use an **API entity** when you need ownership, lifecycle, relations, discovery, and structured definitions.
+- Use **metadata.links** when you only need to point to an existing external API docs page.
+- You can use both: the API entity serves as the Catalog record, while an external link points to a consumer-facing portal/API gateway or sandbox.
 
-## 6. Đường dẫn tới công cụ CI/CD và vận hành
+## 6. Paths to CI/CD and Operational Tools
 
-Các công cụ vận hành thường nằm ngoài Backstage. Entity page đóng vai trò điểm vào có ngữ cảnh:
+Operational tools typically live outside Backstage. The entity page serves as a contextual entry point:
 
-| Khu vực | Tài nguyên | Link gợi ý |
+| Area | Resources | Suggested Link Title |
 | --- | --- | --- |
 | Source | GitHub/GitLab repository, pull requests | Source repository |
-| CI | Build history, pipeline | CI pipeline |
-| CD | Deployment history, release | Deployment dashboard |
-| Monitoring | Service metrics, SLO, latency, error rate | Production dashboard |
-| Logging | Log explorer đã lọc theo service | Service logs |
+| CI | Build history, pipelines | CI pipeline |
+| CD | Deployment history, releases | Deployment dashboard |
+| Monitoring | Service metrics, SLOs, latency, error rate | Production dashboard |
+| Logging | Log explorer filtered by service | Service logs |
 | Alerting | Alert group, on-call schedule | Alerts and on-call |
 | Incident | Incident history, incident channel | Incident management |
-| Operations | Runbook, rollback, troubleshooting | Operations runbook |
+| Operations | Runbooks, rollbacks, troubleshooting | Operations runbook |
 
-Ví dụ metadata links:
+Example metadata links:
 
 ~~~yaml
 metadata:
@@ -322,39 +322,39 @@ metadata:
       title: On-call schedule
 ~~~
 
-Các URL trên là ví dụ. Trong hệ thống thật, nên dùng URL canonical do nền tảng tương ứng cung cấp và kiểm tra các query parameter có thể được tạo an toàn. Không nhúng access token, API key hoặc session credential vào URL.
+The URLs above are examples. In real systems, use canonical URLs provided by each platform and verify that query parameters can be constructed safely. Never embed access tokens, API keys, or session credentials into URLs.
 
-### Link tĩnh và integration động
+### Static Links vs. Dynamic Integrations
 
-**Link tĩnh** chỉ mở trang ngoài. Nó phù hợp khi không cần hiển thị dữ liệu trực tiếp trong Catalog.
+**Static links** simply open an external page. They fit when displaying data directly inside the Catalog is unnecessary.
 
-**Integration động** dùng plugin để hiển thị dữ liệu như build status, deployment, Kubernetes resources hoặc incidents ngay trên entity page. Cách này cần:
+**Dynamic integrations** use plugins to render data such as build status, deployments, Kubernetes resources, or incidents right on the entity page. This requires:
 
-- Plugin frontend/backend tương ứng.
-- Annotation hoặc entity metadata để xác định project/service.
-- Backend credential và quyền truy cập tới công cụ.
-- Cấu hình host, API endpoint và mapping entity.
-- Permission phù hợp cho người dùng xem dữ liệu.
+- The corresponding frontend/backend plugins.
+- Annotations or entity metadata identifying the project/service.
+- Backend credentials and access permissions to the tool.
+- Host, API endpoint, and entity mapping configuration.
+- Appropriate user permissions to view the data.
 
-Nếu chỉ cần mở dashboard, dùng link đơn giản. Nếu cần tổng hợp trạng thái, lọc theo entity và hiển thị trực tiếp, cân nhắc plugin integration.
+If you only need to open a dashboard, use a simple link. If you need aggregated status, entity-scoped filtering, and inline rendering, consider a plugin integration.
 
-## 7. Tổ chức Entity Page: Overview, Docs, APIs, CI/CD và Operations
+## 7. Organizing the Entity Page: Overview, Docs, APIs, CI/CD, and Operations
 
-Entity page nên được thiết kế theo câu hỏi mà developer muốn trả lời, không theo danh sách plugin đã cài.
+Entity pages should be designed around the questions developers want answered, not around the list of installed plugins.
 
-Một cấu trúc tham khảo cho Component:
+Reference structure for a Component:
 
-| Tab/khu vực | Nội dung | Thành phần hiển thị |
+| Tab/Area | Content | Rendered Elements |
 | --- | --- | --- |
-| Overview | Mô tả, owner, lifecycle, System, links quan trọng | About card, links card, relations |
-| Docs | Hướng dẫn phát triển, kiến trúc, vận hành | TechDocs content |
-| APIs | API được cung cấp/tiêu thụ, definition | API relations, API Docs |
-| CI/CD | Build, test, deploy, release | SCM/CI/CD plugin hoặc links |
-| Operations | Dashboard, logs, alerts, runbook, incidents | Monitoring/operations plugin hoặc links |
+| Overview | Description, owner, lifecycle, System, key links | About card, links card, relations |
+| Docs | Development, architecture, operations guides | TechDocs content |
+| APIs | Provided/consumed APIs, definitions | API relations, API Docs |
+| CI/CD | Build, test, deploy, release | SCM/CI/CD plugins or links |
+| Operations | Dashboards, logs, alerts, runbooks, incidents | Monitoring/operations plugins or links |
 
-Không tạo tab rỗng khi plugin chưa cấu hình hoặc entity không có dữ liệu. Có thể ẩn tab theo kind, annotation hoặc khả năng tích hợp của entity.
+Do not create empty tabs when a plugin is unconfigured or an entity lacks data. Hide tabs by kind, annotation, or entity integration capability.
 
-### Ví dụ bố cục bằng pseudo-configuration
+### Example Layout Using Pseudo-Configuration
 
 ~~~text
 EntityPage(Component)
@@ -378,21 +378,21 @@ EntityPage(Component)
     RunbookLinks
 ~~~
 
-Đây là mô tả bố cục, không phải file cấu hình có thể copy chạy. Backstage frontend có thể dùng Entity Page layout và các plugin extension/component tương ứng; API import và cách đăng ký route phụ thuộc phiên bản frontend system và plugin đã cài.
+This is a conceptual layout description, not a runnable configuration file. The Backstage frontend can use Entity Page layouts and corresponding plugin extensions/components; exact imports and route registration depend on your frontend system version and installed plugins.
 
-### Tùy biến theo kind
+### Customizing by Kind
 
 - **Component:** Overview, Docs, APIs, CI/CD, Operations.
 - **API:** Definition, API owner, provider/consumer Components, external API portal.
-- **Resource:** Overview, owner, dependent Components, database/queue dashboard và runbook.
-- **System:** danh sách Component/API/Resource, Domain, owner và health ở cấp hệ thống.
-- **Domain:** các System, owner và tài liệu phạm vi nghiệp vụ.
+- **Resource:** Overview, owner, dependent Components, database/queue dashboards, and runbooks.
+- **System:** list of Components/APIs/Resources, Domain, owner, and system-level health.
+- **Domain:** Systems, owner, and business domain documentation.
 
-Việc tùy biến theo kind giúp người dùng chỉ thấy thông tin có ý nghĩa với entity đang mở.
+Customizing by kind ensures users see only information meaningful to the open entity.
 
-## 8. Ví dụ hoàn chỉnh cho Payments API
+## 8. Complete Example for Payments API
 
-Descriptor sau kết hợp liên kết tới source, TechDocs, dashboard, pipeline và các entity quan hệ:
+The following descriptor combines links to source, TechDocs, dashboards, pipelines, and related entities:
 
 ~~~yaml
 apiVersion: backstage.io/v1alpha1
@@ -401,7 +401,7 @@ metadata:
   name: payments-api
   namespace: commerce
   title: Payments API
-  description: API xử lý giao dịch thanh toán cho nền tảng thương mại
+  description: Payment transaction processing API for the commerce platform
   annotations:
     github.com/project-slug: acme/payments-api
     backstage.io/techdocs-ref: dir:.
@@ -425,31 +425,31 @@ spec:
     - resource:commerce/payments-db
 ~~~
 
-Khi các entity được đăng ký và relation resolve thành công, người dùng có thể:
+Once entities are registered and relations resolve successfully, users can:
 
-1. Mở Payments API từ Catalog.
-2. Xem owner, mô tả và Commerce Platform ở Overview.
-3. Mở Docs để đọc hướng dẫn TechDocs.
-4. Mở API relation để xem OpenAPI definition.
-5. Mở CI pipeline và Production dashboard.
-6. Mở Operations runbook khi cần điều tra sự cố.
-7. Đi tới Payments Database qua dependency relation nếu có quyền xem entity đó.
+1. Open Payments API from the Catalog.
+2. View the owner, description, and Commerce Platform on Overview.
+3. Open Docs to read TechDocs guides.
+4. Open the API relation to view the OpenAPI definition.
+5. Open the CI pipeline and Production dashboard.
+6. Open the Operations runbook when investigating an incident.
+7. Navigate to Payments Database via the dependency relation if permitted to view that entity.
 
-## 9. Thiết kế URL bền vững và an toàn
+## 9. Designing Resilient and Secure URLs
 
-Một link có thể hoạt động hôm nay nhưng hỏng sau khi đổi project, dashboard hoặc hệ thống xác thực. Hãy áp dụng quy ước:
+A link might work today and break after a project, dashboard, or authentication system changes. Apply these conventions:
 
-- Dùng URL canonical và HTTPS.
-- Ưu tiên permalink ổn định thay vì URL chứa filter/session tạm thời.
-- Dùng service identifier hoặc slug ổn định trong URL.
-- Không hard-code môi trường cá nhân hoặc localhost.
-- Không nhúng token, password, API key hoặc thông tin đăng nhập vào query string.
-- Kiểm tra link khi project đổi tên, repository chuyển tổ chức hoặc dashboard được migrate.
-- Định nghĩa owner cho từng loại link để biết ai chịu trách nhiệm cập nhật.
+- Use canonical URLs and HTTPS.
+- Prefer stable permalinks over URLs containing temporary filters or session state.
+- Use stable service identifiers or slugs in URLs.
+- Never hard-code personal environments or localhost.
+- Never embed tokens, passwords, API keys, or login credentials in query strings.
+- Verify links when projects are renamed, repositories move organizations, or dashboards are migrated.
+- Define an owner for each link type so everyone knows who is responsible for keeping it current.
 
-### Môi trường development, staging và production
+### Development, Staging, and Production Environments
 
-Nếu cần liên kết nhiều môi trường, đặt tên rõ:
+If you need to link multiple environments, name them clearly:
 
 ~~~yaml
 metadata:
@@ -462,38 +462,38 @@ metadata:
       title: Production dashboard
 ~~~
 
-Không đặt một link có tên chung “Dashboard” nếu người dùng không biết nó mở môi trường nào. Với dữ liệu production, cân nhắc quyền truy cập và cảnh báo khi liên kết dẫn tới công cụ có khả năng thay đổi hệ thống.
+Do not label a link generically as "Dashboard" if users cannot tell which environment it opens. For production data, consider access permissions and warnings when links lead to tools capable of modifying live systems.
 
-### Link không phải cơ chế cấp quyền
+### Links Are Not an Authorization Mechanism
 
-Backstage hiển thị URL không có nghĩa người dùng được cấp quyền ở hệ thống đích. Grafana, CI/CD, log platform, incident manager và SCM vẫn phải xác thực/ủy quyền độc lập. Nếu plugin proxy dữ liệu qua Backstage backend, plugin cần kiểm tra permission trước khi trả dữ liệu.
+Displaying a URL in Backstage does not mean the user is authorized on the target system. Grafana, CI/CD, logging platforms, incident managers, and SCM providers must still authenticate and authorize independently. If a plugin proxies data through the Backstage backend, the plugin must check permissions before returning data.
 
-Không dựa vào việc ẩn link ở frontend để bảo vệ API hoặc dashboard. Quyền phải được enforce ở hệ thống sở hữu tài nguyên.
+Do not rely on hiding links in the frontend to protect APIs or dashboards. Permissions must be enforced by the system owning the resource.
 
-## 10. Quy tắc quản trị metadata.links và annotations
+## 10. Governance Rules for metadata.links and Annotations
 
-Để Catalog không trở thành nơi chứa các URL lỗi thời, tổ chức nên định nghĩa:
+To prevent the Catalog from becoming a graveyard of stale URLs, the organization should define:
 
-| Quy tắc | Hướng dẫn |
+| Rule | Guideline |
 | --- | --- |
-| Tên link | Ngắn gọn, mô tả đích đến và môi trường |
-| URL | HTTPS, canonical, không chứa credential |
-| Số lượng | Chỉ giữ link thường dùng; nhóm link hiếm dùng vào tài liệu |
-| Owner | Service owner chịu trách nhiệm cập nhật link của entity |
-| Phân loại | Dùng title/type/icon theo quy ước nếu frontend hỗ trợ |
-| Annotation | Chỉ dùng key mà plugin/integration thực sự hiểu |
-| Kiểm tra | CI hoặc công cụ định kỳ kiểm tra URL và trạng thái link |
-| Thay đổi | Cập nhật trong cùng pull request khi đổi hệ thống/tool |
+| Link title | Concise, describing destination and environment |
+| URL | HTTPS, canonical, free of credentials |
+| Count | Keep frequently used links; group rarely used links inside docs |
+| Owner | Service owner is responsible for updating entity links |
+| Classification | Use `title`/`type`/`icon` consistently if supported by frontend |
+| Annotations | Use only keys understood by plugins/integrations |
+| Validation | CI or periodic checks for URLs and link health |
+| Changes | Update in the same pull request when switching systems/tools |
 
-Không nên đưa mọi endpoint, từng môi trường và từng công cụ vào một danh sách dài. Chọn các đường dẫn giúp developer hoàn thành tác vụ phổ biến; các tài nguyên chuyên sâu có thể nằm trong TechDocs.
+Avoid dumping every endpoint, environment, and tool into one huge list. Pick navigation paths that help developers complete common tasks; specialized resources can live inside TechDocs.
 
-### Metadata links và annotations khác nhau
+### How Metadata Links and Annotations Differ
 
-- **Links** hướng người dùng tới một trang hoặc tài nguyên.
-- **Annotations** cung cấp metadata máy đọc được cho plugin/integration.
-- **Relations** thể hiện quan hệ ngữ nghĩa giữa các entity trong Catalog.
+- **Links** direct users to a page or resource.
+- **Annotations** supply machine-readable metadata for plugins/integrations.
+- **Relations** express semantic relationships between entities in the Catalog.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 metadata:
@@ -505,95 +505,95 @@ metadata:
       title: Source repository
 ~~~
 
-Annotation GitHub có thể được plugin GitHub sử dụng để xác định project; link Source repository phục vụ người dùng mở URL. Hai trường có thể cùng trỏ tới một repository nhưng phục vụ consumer khác nhau.
+The GitHub annotation can be used by the GitHub plugin to identify the project; the Source repository link helps users open the URL. Both fields may point to the same repository while serving different consumers.
 
-## 11. Kiểm tra chất lượng đường dẫn
+## 11. Checking Navigation Path Quality
 
-Trước khi merge descriptor hoặc thay đổi Entity Page, kiểm tra theo các lớp:
+Before merging descriptors or Entity Page changes, check across these layers:
 
-| Lớp | Câu hỏi |
+| Layer | Questions |
 | --- | --- |
-| Metadata | Title có rõ? URL có canonical? Có secret trong link không? |
-| TechDocs | Annotation có đúng? Tài liệu build/publish được? Link nội bộ trong docs hoạt động? |
-| API | API entity có definition hợp lệ? Component relation có resolve? Renderer hỗ trợ format? |
-| SCM/CI | Repository/pipeline đúng project và branch? |
-| Operations | Dashboard/log/alert đúng service và môi trường? |
-| Permission | User có quyền mở hệ thống đích? Plugin backend có enforce permission? |
-| Freshness | Link có còn tồn tại sau khi project/tool thay đổi? |
-| UX | Tên link dễ hiểu? Có tab rỗng hoặc link trùng lặp? |
+| Metadata | Are titles clear? Are URLs canonical? Are there any secrets in links? |
+| TechDocs | Is the annotation right? Do docs build/publish cleanly? Do internal doc links work? |
+| API | Does the API entity have a valid definition? Do Component relations resolve? Does the renderer support the format? |
+| SCM/CI | Do repository/pipeline links point to the right project and branch? |
+| Operations | Do dashboards/logs/alerts match the right service and environment? |
+| Permissions | Do users have access to target systems? Do backend plugins enforce permissions? |
+| Freshness | Do links still exist after project/tool changes? |
+| UX | Are link titles understandable? Are there empty tabs or duplicate links? |
 
-Có thể bổ sung kiểm tra tự động trong CI:
+You can add automated checks in CI:
 
-- Parse YAML và validate Catalog descriptor.
-- Kiểm tra URL dùng HTTPS và domain thuộc allowlist của tổ chức.
-- Kiểm tra không có credential trong URL.
-- Kiểm tra các trường link bắt buộc theo loại Component.
-- Kiểm tra API definition và TechDocs build.
-- Báo cáo URL không truy cập được (với kiểm tra có kiểm soát, tránh gọi endpoint nội bộ không an toàn).
+- Parse YAML and validate Catalog descriptors.
+- Verify URLs use HTTPS and domains belong to the organization's allowlist.
+- Verify URLs contain no credentials.
+- Check required link fields per Component type.
+- Validate API definitions and TechDocs builds.
+- Report unreachable URLs (with controlled checks, avoiding unsafe calls to internal endpoints).
 
-Một HTTP 200 chưa chắc chứng minh link đúng tài nguyên; một endpoint có thể yêu cầu đăng nhập hoặc trả trang chuyển hướng. Kết hợp kiểm tra tự động với review của service owner.
+An HTTP 200 does not guarantee a link points to the right resource; an endpoint might require login or return a redirect page. Combine automated checks with service owner reviews.
 
 ## 12. Troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | How to Resolve |
 | --- | --- | --- |
-| Entity không hiển thị link | Descriptor chưa refresh, links sai cấu trúc hoặc entity page không render link card | Kiểm tra metadata và layout |
-| TechDocs tab không xuất hiện | Plugin chưa cài/cấu hình hoặc annotation sai | Kiểm tra TechDocs plugin, builder/publisher và reference |
-| TechDocs mở nhưng không có nội dung | Build/publish lỗi hoặc docs path sai | Kiểm tra mkdocs.yml, docs directory và log publisher |
-| API entity không xuất hiện | API descriptor chưa đăng ký hoặc reference sai | Kiểm tra location, kind, namespace, name |
-| API Docs không render | Definition không hợp lệ hoặc format không được hỗ trợ | Validate OpenAPI/AsyncAPI và renderer |
-| Dashboard mở sai service | URL hard-code sai slug hoặc mapping entity sai | Cập nhật metadata và plugin mapping |
-| Link trả 401/403 | Người dùng thiếu quyền ở hệ thống đích | Cấp quyền theo hệ thống sở hữu, không nhúng credential vào URL |
-| Link trả 404 | Project/dashboard đã di chuyển hoặc bị xóa | Cập nhật URL canonical và owner |
-| Plugin không hiển thị dữ liệu | Thiếu annotation, backend config hoặc credential | Kiểm tra integration, permission và log |
-| Tab hiển thị trống | Entity không có capability hoặc integration không sẵn sàng | Ẩn tab theo điều kiện hoặc cung cấp trạng thái giải thích |
+| Entity does not display links | Descriptor not refreshed, malformed links, or entity page omits link card | Check metadata and layout |
+| TechDocs tab does not appear | Plugin not installed/configured or wrong annotation | Check TechDocs plugin, builder/publisher, and reference |
+| TechDocs opens with no content | Build/publish failed or wrong docs path | Check `mkdocs.yml`, docs directory, and publisher logs |
+| API entity does not appear | API descriptor not registered or wrong reference | Check location, kind, namespace, name |
+| API Docs fails to render | Invalid definition or unsupported format | Validate OpenAPI/AsyncAPI and renderer |
+| Dashboard opens wrong service | Hard-coded wrong slug or wrong entity mapping | Update metadata and plugin mapping |
+| Link returns 401/403 | User lacks permission on target system | Grant permissions in owning system; never embed credentials in URLs |
+| Link returns 404 | Project/dashboard moved or deleted | Update canonical URL and owner |
+| Plugin shows no data | Missing annotation, backend config, or credentials | Check integration, permissions, and logs |
+| Tab renders empty | Entity lacks capability or integration is not ready | Conditionally hide tab or show explanatory state |
 
-## 13. Bài tập thực hành
+## 13. Hands-on Exercise
 
-**Tình huống:** Nhóm Commerce muốn trang Catalog của Payments API trở thành điểm vào cho developer và on-call engineer. Trang cần liên kết tới:
+**Scenario:** The Commerce team wants the Payments API Catalog page to serve as the entry point for developers and on-call engineers. The page needs to link to:
 
-- Repository GitHub.
-- TechDocs gồm hướng dẫn phát triển và runbook.
-- API contract OpenAPI.
-- CI pipeline và deployment history.
-- Production dashboard, logs và on-call schedule.
-- Commerce Platform System và Payments Team owner.
+- GitHub repository.
+- TechDocs covering development guides and runbooks.
+- OpenAPI contract.
+- CI pipeline and deployment history.
+- Production dashboard, logs, and on-call schedule.
+- Commerce Platform System and Payments Team owner.
 
-**Yêu cầu:**
+**Requirements:**
 
-1. Viết Component descriptor có links, annotations, owner, System và dependency.
-2. Tạo API entity với OpenAPI definition và liên kết bằng `providesApis`.
-3. Khai báo TechDocs reference và cấu trúc `mkdocs.yml`.
-4. Thiết kế Entity Page gồm Overview, Docs, APIs, CI/CD và Operations.
-5. Phân biệt link tĩnh, Catalog relation và plugin integration.
-6. Đặt tên URL rõ môi trường dev/staging/production.
-7. Xác định nguồn sự thật và owner chịu trách nhiệm cập nhật từng link.
-8. Thiết kế kiểm tra link, API definition và TechDocs trong CI.
-9. Kiểm tra permission ở hệ thống đích và không đưa secret vào URL.
+1. Write a Component descriptor with links, annotations, owner, System, and dependencies.
+2. Create an API entity with an OpenAPI definition and link it via `providesApis`.
+3. Declare the TechDocs reference and `mkdocs.yml` structure.
+4. Design the Entity Page with Overview, Docs, APIs, CI/CD, and Operations.
+5. Distinguish static links, Catalog relations, and plugin integrations.
+6. Name URLs clearly across dev/staging/production environments.
+7. Identify the source of truth and the owner responsible for updating each link.
+8. Design CI checks for links, API definitions, and TechDocs.
+9. Verify permissions on target systems and ensure no secrets are placed in URLs.
 
-**Tiêu chí hoàn thành:** Developer mở Payments API từ Catalog có thể tìm thấy source, docs, API contract, pipeline, dashboard và runbook; relation tới System/owner được hiển thị; các link có tên rõ, đúng môi trường, không chứa credential và có người chịu trách nhiệm.
+**Completion criteria:** Developers opening Payments API from the Catalog can find source, docs, API contracts, pipelines, dashboards, and runbooks; relations to System/owner render properly; links have clear, environment-specific names, contain no credentials, and have clear owners.
 
-## 14. Checklist trước khi đưa Entity Page vào sử dụng
+## 14. Pre-Production Checklist for Entity Pages
 
-- [ ] Overview hiển thị mô tả, owner, lifecycle và quan hệ quan trọng.
-- [ ] `metadata.links` chỉ chứa URL có giá trị với người dùng.
-- [ ] Links có title mô tả đích đến và môi trường.
-- [ ] TechDocs reference đúng và tài liệu build/publish thành công.
-- [ ] API entity có definition hợp lệ và relation tới Component.
-- [ ] CI/CD links trỏ đúng repository/project/branch.
-- [ ] Dashboard, logs, alerts và runbook trỏ đúng service.
-- [ ] Tab chỉ xuất hiện khi entity có dữ liệu hoặc integration phù hợp.
-- [ ] Annotation chỉ dùng convention plugin hỗ trợ.
-- [ ] Không có secret hoặc session credential trong URL.
-- [ ] Permission được kiểm tra ở backend và hệ thống đích.
-- [ ] Owner chịu trách nhiệm cập nhật link khi hệ thống thay đổi.
-- [ ] Có kiểm tra URL, API definition và TechDocs trong CI.
+- [ ] Overview displays description, owner, lifecycle, and key relations.
+- [ ] `metadata.links` contains only URLs valuable to users.
+- [ ] Links have titles describing destination and environment.
+- [ ] TechDocs reference is valid and documentation builds/publishes successfully.
+- [ ] API entity has a valid definition and relation to the Component.
+- [ ] CI/CD links point to the right repository/project/branch.
+- [ ] Dashboards, logs, alerts, and runbooks point to the right service.
+- [ ] Tabs appear only when the entity has matching data or integrations.
+- [ ] Annotations use only conventions supported by plugins.
+- [ ] No secrets or session credentials exist in URLs.
+- [ ] Permissions are enforced on the backend and target systems.
+- [ ] Owners are responsible for updating links when systems change.
+- [ ] CI checks exist for URLs, API definitions, and TechDocs.
 
-## 15. Ghi nhớ
+## 15. Takeaways
 
-Thiết kế đường dẫn tốt bắt đầu từ hành trình của developer. Dùng **entity relations** để đi giữa Component, System, API, Resource và Group; dùng **metadata.links** để mở tài liệu hoặc công cụ bên ngoài; dùng **annotations và plugin integrations** khi cần dữ liệu động. TechDocs là nơi phù hợp cho tài liệu phát triển/kiến trúc/vận hành; API entity giữ hợp đồng có cấu trúc; các link CI/CD, dashboard, logs và runbook đưa người dùng tới công cụ vận hành. Tên link rõ ràng, URL bền vững, quyền ở hệ thống đích và owner cập nhật là điều kiện để Catalog trở thành điểm vào đáng tin cậy.
+Good navigation design starts from the developer journey. Use **entity relations** to move between Component, System, API, Resource, and Group; use **metadata.links** to open external docs or tools; use **annotations and plugin integrations** when dynamic data is needed. TechDocs fits development/architecture/operations guides; API entities hold structured contracts; CI/CD, dashboard, log, and runbook links guide users to operational tools. Clear link titles, resilient URLs, target-system permissions, and active ownership make the Catalog a trustworthy entry point.
 
-## Tài liệu tham khảo
+## References
 
 - [Backstage — Software Catalog Descriptor Format](https://backstage.io/docs/features/software-catalog/descriptor-format/)
 - [Backstage — Well-known Annotations](https://backstage.io/docs/features/software-catalog/well-known-annotations/)

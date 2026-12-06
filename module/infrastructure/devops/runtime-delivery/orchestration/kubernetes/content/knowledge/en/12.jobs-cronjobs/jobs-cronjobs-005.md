@@ -1,95 +1,95 @@
-# Thiết kế tác vụ có thể chạy lặp khi có retry hoặc thực thi trùng trong Kubernetes
+# Designing Repeatable Workloads Safe Against Retries or Duplicate Execution in Kubernetes
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Kubernetes **Job** giúp chạy một tác vụ hữu hạn đến khi đạt tiêu chí hoàn thành; **CronJob** tạo Job theo lịch. Cả hai cung cấp cơ chế điều phối và retry, nhưng **không bảo đảm một nghiệp vụ chỉ được thực thi đúng một lần**. Pod có thể bị thay thế, container có thể restart, Job có thể bị tạo lại và CronJob có thể bỏ lỡ hoặc tạo hơn một Job cho cùng mốc lịch. Nếu chương trình gửi email, ghi báo cáo hoặc chuyển tiền không chống trùng, một lần retry có thể trở thành lỗi dữ liệu.
+A Kubernetes **Job** runs a finite workload until completion criteria are met; a **CronJob** creates Jobs on a schedule. Both provide orchestration and retries, yet **neither guarantees a business operation executes strictly once**. Pods can be replaced, containers can restart, Jobs can be recreated, and CronJobs can miss or create more than one Job for the same scheduled tick. If a program sends emails, writes reports, or transfers funds without deduplication, a single retry can become a data integrity error.
 
-Bài thuộc chương **Job và CronJob** của lộ trình Kubernetes, nối kiến thức Pod, Deployment, scheduling, storage và RBAC với triển khai, giám sát và khắc phục sự cố workload theo nguyên tắc **trạng thái mong muốn và vận hành an toàn**.
+This lesson belongs to the **Jobs and CronJobs** chapter of the Kubernetes track, bridging Pods, Deployments, scheduling, storage, and RBAC with deploying, monitoring, and troubleshooting workloads under **desired-state and safe-operations** principles.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vì sao Job/CronJob phải được thiết kế theo giả định **có thể chạy lại hoặc chạy trùng**, không mặc định “exactly once”.
-2. Phân biệt lần chạy Pod, Job, mốc lịch CronJob và **business operation**; chọn khóa idempotency ổn định.
-3. Dùng unique constraint, transaction, upsert hoặc claim/lease có fencing để giới hạn tác dụng phụ trùng.
-4. Hiểu giới hạn của `backoffLimit`, `restartPolicy`, `parallelism`, `completions`, `activeDeadlineSeconds` và `concurrencyPolicy`.
-5. Xử lý hiệu ứng ngoài database bằng idempotency key của API, transactional outbox/inbox và đối soát trạng thái.
-6. Thử nghiệm retry và hai Job trùng business key trên cluster lab, kiểm tra logs, conditions và thiết kế an toàn khi đưa vào production.
+1. Explain why Jobs/CronJobs must be designed assuming **reruns or duplicate executions** rather than defaulting to "exactly once."
+2. Distinguish Pod runs, Jobs, CronJob schedule ticks, and **business operations**; choose stable idempotency keys.
+3. Use unique constraints, transactions, upserts, or fenced claims/leases to limit duplicate side effects.
+4. Understand the boundaries of `backoffLimit`, `restartPolicy`, `parallelism`, `completions`, `activeDeadlineSeconds`, and `concurrencyPolicy`.
+5. Handle side effects outside the database via API idempotency keys, transactional outbox/inbox, and state reconciliation.
+6. Test retries and two Jobs sharing a business key on a lab cluster, inspect logs and conditions, and design safely for production.
 
-## 1. Vì sao Kubernetes có thể chạy lại một tác vụ?
+## 1. Why Can Kubernetes Run a Task More Than Once?
 
-Giả sử mỗi ngày có Job tạo báo cáo doanh thu: đọc dữ liệu, tính tổng, ghi báo cáo và gửi email. Hãy xem các sự cố:
+Suppose a daily Job generates a revenue report: reading data, summing totals, saving the report, and sending emails. Consider these incidents:
 
-| Tình huống | Kubernetes nhìn thấy | Điều có thể đã xảy ra trong nghiệp vụ |
+| Situation | What Kubernetes Sees | What May Have Happened in Business Logic |
 |---|---|---|
-| Container thoát với exit code khác `0` | Attempt thất bại; Job có thể retry | Báo cáo đã ghi nhưng gửi email chưa xong. |
-| Node chết sau khi database commit | Không quan sát được Pod hoàn tất | Pod thay thế có thể chạy lại bước ghi. |
-| Job bị chậm và người vận hành tạo Job khác | Hai Job khác tên đang chạy | Cùng một kỳ dữ liệu được xử lý hai lần. |
-| Controller thay Pod khi Pod cũ vẫn đang kết thúc | Có thể xảy ra giai đoạn chồng lấn | Hai tiến trình có thể cùng ghi vào tài nguyên ngoài. |
-| CronJob controller trễ hoặc gặp lỗi | Lần lịch có thể bị bỏ hoặc trùng | Kỳ báo cáo bị thiếu hoặc được xử lý lặp. |
-| Timeout HTTP sau khi bên nhận đã xử lý | Program thấy lỗi kết nối | Một giao dịch bên ngoài đã được commit dù client chưa nhận phản hồi. |
+| Container exits with non-zero code | Attempt failed; Job may retry | Report was written, but email send did not finish. |
+| Node dies after database commit | Pod completion was never observed | Replacement Pod may rerun the write step. |
+| Job runs slow and an operator creates another Job | Two differently named Jobs are running | The same data period is processed twice. |
+| Controller replaces a Pod while old Pod is still terminating | An overlap window may occur | Two processes may write to the same external resource concurrently. |
+| CronJob controller lags or hits errors | Schedule tick may be skipped or duplicated | Report period is missed or processed repeatedly. |
+| HTTP timeout after receiver processed request | Program sees a connection error | External transaction committed even though client never got the response. |
 
-**`Job.status.succeeded: 1` không chứng minh logic chỉ khởi động một lần.** Và `Job.status.failed` cũng không chứng minh chưa có tác dụng phụ nào. Kubernetes điều phối **lần thử**, không hiểu tác động lên hệ thống nghiệp vụ.
+**`Job.status.succeeded: 1` does not prove the logic started only once.** Likewise, `Job.status.failed` does not prove zero side effects occurred. Kubernetes orchestrates **attempts**; it does not understand business-system mutations.
 
-### 1.1. Tư duy at-least-once, nhưng không xem đó là cam kết lịch luôn được chạy
+### 1.1. Think At-Least-Once, Without Treating Schedules as Guaranteed
 
-Để phục hồi từ lỗi tạm thời, hệ thống cho phép retry: một business operation có thể được thực hiện nhiều attempt. Đây là nền tảng của cách thiết kế **chịu at-least-once execution**.
+To recover from transient failures, systems allow retries: one business operation may undergo multiple attempts. That is the foundation of designing for **at-least-once execution**.
 
-Điều đó **không** có nghĩa CronJob cam kết mọi lịch chắc chắn chạy: mốc lịch có thể bị bỏ, Job có thể không schedule được hoặc hết deadline. Hãy chuẩn bị cho cả **0, 1 hoặc nhiều attempt**, trong đó cùng một operation nếu có nhiều attempt sẽ không tạo ra hiệu ứng ngoài ý muốn.
+That does **not** mean CronJob promises every scheduled tick will definitely run: ticks can be skipped, Jobs may fail to schedule, or deadlines may expire. Prepare for **0, 1, or many attempts**, ensuring multiple attempts of the same operation produce no unwanted extra effects.
 
 ~~~mermaid
 flowchart TD
     O["Business operation<br/>report:2026-11-28"]
     A["Job / Pod attempt A"]
     B["Job / Pod attempt B"]
-    D[("Kho idempotency dùng chung<br/>unique business key")]
-    Q{"Operation đã commit?"}
-    W["Ghi hiệu ứng một lần<br/>trong transaction"]
-    S["Không ghi trùng<br/>trả kết quả cũ"]
+    D[("Shared idempotency store<br/>unique business key")]
+    Q{"Operation already committed?"}
+    W["Write effect once<br/>inside transaction"]
+    S["Skip duplicate write<br/>return prior result"]
     O --> A --> D
     O --> B --> D
     D --> Q
-    Q -->|"Chưa"| W
-    Q -->|"Rồi"| S
+    Q -->|"No"| W
+    Q -->|"Yes"| S
 ~~~
 
-Nhánh “chưa” phải được bảo vệ bằng **kiểm tra và ghi nguyên tử**. Hai worker cùng thực hiện `SELECT` rồi `INSERT` độc lập có thể đều nhìn thấy “chưa có”, vì thế sơ đồ chỉ đúng khi kho dữ liệu có cơ chế concurrency thực sự.
+The "No" branch must be protected by **atomic check-and-write**. Two workers running `SELECT` then `INSERT` independently can both observe "not yet present," so this diagram only holds when the datastore enforces true concurrency control.
 
-## 2. Idempotency là gì và định danh tác vụ như thế nào?
+## 2. What Is Idempotency and How Do You Identify a Task?
 
-Một phép xử lý `f` được gọi là **idempotent** nếu lặp lại nó với cùng ý định không làm thay đổi kết quả cuối cùng so với một lần:
+An operation `f` is **idempotent** if repeating it with the same intent does not change the final outcome beyond executing it once:
 
 \[
 f(f(x)) = f(x)
 \]
 
-Trong nghiệp vụ, cần nói rõ **hiệu ứng nào** phải không bị lặp:
+In business terms, specify **which effect** must not repeat:
 
-- “Đặt đơn hàng thành trạng thái `PAID`” có thể idempotent nếu chỉ một chuyển trạng thái hợp lệ được ghi nhận cho operation ID đó.
-- “Cộng 100.000 đồng vào số dư” **không idempotent** nếu mỗi lần gọi đều cộng thêm.
-- “Ghi báo cáo ngày D bằng upsert trên khóa (store_id, report_day)” có thể idempotent nếu cách tính và các ràng buộc đúng.
-- “Gửi email cho khách hàng” không tự idempotent; retry có thể gửi hai email nếu bên nhận không hỗ trợ dedup.
+- "Transition order status to `PAID`" can be idempotent if only one valid transition is recorded for that operation ID.
+- "Add 100,000 VND to balance" is **not idempotent** if every call adds again.
+- "Write day-D report via upsert on `(store_id, report_day)`" can be idempotent if computation and constraints are sound.
+- "Send email to customer" is not inherently idempotent; retries may send two emails unless the receiver deduplicates.
 
-### 2.1. Phân biệt năm loại danh tính
+### 2.1. Distinguishing Five Types of Identity
 
-| Khái niệm | Ví dụ | Dùng để làm gì? |
+| Concept | Example | Purpose |
 |---|---|---|
-| **Pod attempt** | Pod UID, container restart count | Chẩn đoán một lần chạy cụ thể. |
-| **Job** | `daily-report-289710` | Theo dõi đối tượng Job Kubernetes. |
-| **Schedule occurrence** | Lịch 02:00 ngày 29/11 | Biết lịch danh nghĩa tạo Job. |
-| **Business operation** | Báo cáo doanh thu ngày 28/11 cho cửa hàng X | Xác định hiệu ứng duy nhất cần tạo. |
-| **Idempotency key** | `report:store-X:2026-11-28` | Ngăn nhiều attempt cùng ghi một hiệu ứng. |
+| **Pod attempt** | Pod UID, container restart count | Diagnose a specific execution attempt. |
+| **Job** | `daily-report-289710` | Track the Kubernetes Job object. |
+| **Schedule occurrence** | 02:00 on Nov 29 | Know the nominal schedule that spawned a Job. |
+| **Business operation** | Nov 28 revenue report for store X | Identify the unique effect to produce. |
+| **Idempotency key** | `report:store-X:2026-11-28` | Prevent multiple attempts from committing the same effect twice. |
 
-### 2.2. Quy tắc chọn khóa idempotency
+### 2.2. Rules for Choosing an Idempotency Key
 
-Một khóa tốt:
+A good key:
 
-1. **Không đổi khi retry:** cùng business operation thì Pod mới, Job khác hoặc backfill đều dùng cùng key.
-2. **Phân biệt nghiệp vụ thật sự khác:** các cửa hàng, kỳ dữ liệu hoặc phiên bản xử lý khác nhau không va chạm.
-3. **Đại diện cho kỳ kinh doanh**, không nhất thiết là ngày mà process đang chạy; một Job chạy trễ qua nửa đêm vẫn xử lý kỳ đã được định danh.
-4. **Có kiểm tra payload:** cùng key nhưng yêu cầu khác nội dung phải báo conflict, không được âm thầm coi là đã làm.
-5. **Lưu tại kho bền vững, chia sẻ giữa Pod/Job**, không phải local memory, file `emptyDir` hoặc biến môi trường của một tiến trình.
+1. **Invariant across retries:** for the same business operation, a new Pod, another Job, or a backfill uses the exact same key.
+2. **Distinguishes genuinely distinct business items:** different stores, periods, or processing versions never collide.
+3. **Represents the business period**, not necessarily the date when the process happens to run; a Job delayed past midnight still processes its designated period.
+4. **Validates payload consistency:** same key with different request content must raise a conflict, not silently claim success.
+5. **Stored in durable storage shared across Pods/Jobs**, not local memory, `emptyDir` files, or a process's environment variables.
 
-Ví dụ:
+Examples:
 
 ~~~text
 invoice:order-4382:issue-v1
@@ -98,32 +98,32 @@ settlement:merchant-24:period-2026-W48
 consumer:payments:event-5bb2a1
 ~~~
 
-Các key chỉ minh họa. Cần chuẩn hóa định dạng, giới hạn độ dài, tránh thông tin cá nhân nhạy cảm và quy định rõ cách version operation. **Không dùng Pod UID, Job name hoặc một UUID mới mỗi lần retry làm idempotency key**: chúng biến mỗi attempt thành một operation mới nên không chống trùng.
+These keys are illustrative. Standardize formats, bound lengths, avoid sensitive PII, and define operation versioning clearly. **Never use Pod UID, Job name, or a fresh UUID generated on each retry as an idempotency key**: those turn every attempt into a new operation and defeat deduplication.
 
-### 2.3. Ba cấp bảo vệ khác nhau
+### 2.3. Three Different Protection Layers
 
-| Cấp | Công cụ | Điều chưa được bảo đảm |
+| Layer | Tools | What Remains Unprotected |
 |---|---|---|
-| Kubernetes orchestration | Job retry, CronJob Forbid, số replica/parallelism | Business effect vẫn có thể lặp. |
-| Tính duy nhất trong một kho dữ liệu | Unique constraint, transaction, conditional update | Không tự bảo vệ side effect ở hệ thống ngoài. |
-| Bảo vệ end-to-end | Idempotency key phía nhận, inbox/outbox, reconciliation | Cần chính sách khi response không chắc chắn, hết TTL hoặc payload khác. |
+| Kubernetes orchestration | Job retries, CronJob `Forbid`, replicas/`parallelism` | Business effects can still repeat. |
+| Uniqueness within one datastore | Unique constraints, transactions, conditional updates | Does not automatically protect side effects in external systems. |
+| End-to-end protection | Receiver-side idempotency keys, inbox/outbox, reconciliation | Requires policies for uncertain responses, expired TTLs, or payload mismatches. |
 
-## 3. Chống trùng bằng database: unique constraint và transaction
+## 3. Deduplicating in the Database: Unique Constraints and Transactions
 
-### 3.1. Sai lầm “SELECT rồi INSERT”
+### 3.1. The "SELECT then INSERT" Fallacy
 
-Hai Pod có thể cùng chạy:
+Two Pods can run simultaneously:
 
 ~~~text
-Pod A: SELECT WHERE operation_key = X -> chưa có
-Pod B: SELECT WHERE operation_key = X -> chưa có
-Pod A: ghi hiệu ứng X               -> thành công
-Pod B: ghi hiệu ứng X               -> thành công nếu không có ràng buộc
+Pod A: SELECT WHERE operation_key = X -> none found
+Pod B: SELECT WHERE operation_key = X -> none found
+Pod A: writes effect X                -> succeeds
+Pod B: writes effect X                -> succeeds if unconstrained
 ~~~
 
-Một lần `SELECT` thường không khóa được toàn bộ khoảng giữa kiểm tra và cập nhật. Phải để **database chung** quyết định ai có quyền commit operation.
+A plain `SELECT` typically does not lock the entire gap between checking and updating. Let the **shared database** decide who gets to commit the operation.
 
-### 3.2. Ví dụ PostgreSQL
+### 3.2. PostgreSQL Example
 
 ~~~sql
 CREATE TABLE processed_operations (
@@ -140,7 +140,7 @@ CREATE TABLE daily_reports (
 );
 ~~~
 
-Thuật toán an toàn hơn:
+Safer algorithm:
 
 ~~~text
 BEGIN TRANSACTION
@@ -150,48 +150,48 @@ BEGIN TRANSACTION
   INSERT processed_operations(key, hash)
       ON CONFLICT (operation_key) DO NOTHING
 
-  IF insert không tạo dòng:
-      đọc operation đã có
-      IF payload_hash khác -> báo KEY_REUSED_WITH_DIFFERENT_PAYLOAD
-      ELSE -> trả ALREADY_DONE, không chạy business update
+  IF insert affected 0 rows:
+      read existing operation
+      IF payload_hash differs -> raise KEY_REUSED_WITH_DIFFERENT_PAYLOAD
+      ELSE -> return ALREADY_DONE, skip business update
   ELSE:
-      tính kết quả
-      UPSERT daily_reports theo (store_id, report_day)
-      kiểm tra invariant; nếu sai thì ROLLBACK
-      nếu đúng thì COMMIT
+      compute result
+      UPSERT daily_reports by (store_id, report_day)
+      check invariants; if invalid then ROLLBACK
+      if valid then COMMIT
 END TRANSACTION
 ~~~
 
-Đây là **pseudocode**. Cần hiện thực bằng transaction và xử lý lỗi phù hợp database/ngôn ngữ, kiểm tra isolation/unique constraint/commit status.
+This is **pseudocode**. Implement with real transactions and error handling suited to your database/language, verifying isolation level, unique constraints, and commit status.
 
-**Bắt buộc** ghi marker dedup **và hiệu ứng nghiệp vụ trong cùng transaction** khi chúng cùng thuộc một DB. Nếu commit marker trước rồi việc ghi báo cáo lỗi, retry sẽ bị bỏ qua dù nghiệp vụ chưa xong. Nếu commit báo cáo trước rồi mới ghi marker, retry có thể nhân đôi hiệu ứng.
+**Mandatory:** write the dedup marker **and the business effect inside the same transaction** when both live in the same DB. Committing the marker first and failing the report write causes retries to skip unfinished business work. Committing the report first and writing the marker later allows retries to double the effect.
 
-### 3.3. Cập nhật cộng dồn cần điều kiện
+### 3.3. Additive Updates Require Conditions
 
 ~~~sql
--- PostgreSQL minh họa, nhánh affected_rows phải được kiểm tra bởi code.
+-- PostgreSQL illustration; affected_rows branch must be checked by code.
 BEGIN;
 INSERT INTO processed_operations (operation_key, payload_hash)
 VALUES ('credit:order-4382', 'canonical-payload-hash')
 ON CONFLICT (operation_key) DO NOTHING;
 
--- CHỈ KHI affected_rows của INSERT = 1 mới chạy:
+-- ONLY IF INSERT affected_rows = 1, execute:
 UPDATE accounts
 SET balance = balance + 100000
 WHERE account_id = 'account-17';
 
--- Nếu dữ liệu/invariant không hợp lệ: ROLLBACK.
--- Nếu key đã tồn tại: đọc/so khớp hash và kết quả cũ; không UPDATE.
+-- If data/invariants invalid: ROLLBACK.
+-- If key already existed: read/compare hash and prior result; do NOT UPDATE.
 COMMIT;
 ~~~
 
-Không chạy nguyên xi đoạn SQL trên: nhánh điều kiện nằm trong chú thích để làm rõ thiết kế. **Nếu luôn chạy UPDATE mà không kiểm tra insert**, hiệu ứng vẫn bị lặp. Trong triển khai thật, phải kiểm tra đúng một tài khoản được cập nhật, lỗi transaction và payload hash.
+Do not run the SQL verbatim: the conditional branch sits in comments to highlight the design. **Always running the UPDATE without checking the insert** still duplicates the effect. Real implementations must verify exactly one account updated, transaction errors, and payload hash matches.
 
-Một bản ghi “đã xử lý” nhưng tính sai kỳ báo cáo vẫn là lỗi. Idempotency chỉ chống lặp **theo định nghĩa operation**, không tự bảo đảm logic nghiệp vụ đúng. Khi muốn chạy lại vì sửa thuật toán, cần version operation và replay có chủ đích.
+A record marked "processed" yet computed for the wrong report period is still a bug. Idempotency only prevents repetition **per the operation definition**; it does not ensure business logic correctness. To re-run after fixing an algorithm, version the operation and replay intentionally.
 
-## 4. Việc dài: claim, lease, fencing và checkpoint
+## 4. Long Tasks: Claim, Lease, Fencing, and Checkpoints
 
-Một Job nhập hàng triệu bản ghi khó giữ trong một transaction. Có thể chia thành chunk, lưu trạng thái bền vững và cho worker **claim công việc bằng thao tác nguyên tử**:
+A Job importing millions of records cannot easily fit inside a single transaction. Split work into chunks, persist state durably, and let workers **claim work atomically**:
 
 ~~~text
 PENDING -> RUNNING(owner=A, lease_until=T, fence=7)
@@ -200,73 +200,73 @@ RUNNING -> RETRYABLE_FAILED
 RETRYABLE_FAILED -> RUNNING(owner=B, fence=8)
 ~~~
 
-- **Lease** giúp phát hiện quyền xử lý có thể hết hạn, **không tự tắt** worker cũ. Một worker mất mạng có thể tỉnh lại sau khi B đã claim.
-- **Fencing token** tăng khi ownership đổi; nơi ghi dữ liệu phải từ chối write với token cũ. Không có enforcement ở đích thì chỉ tăng counter không đủ.
-- **Checkpoint** theo chunk phải có semantics rõ, tránh đánh dấu DONE trước khi hiệu ứng chunk được commit.
-- **Phân vùng dữ liệu** nên có khóa như `import:batch-88:chunk-0002`; mỗi chunk dùng transaction và unique key riêng.
+- **Lease** detects when ownership may have expired, **without automatically killing** the old worker. A network-partitioned worker might wake up after B already claimed the chunk.
+- **Fencing token** monotonically increases whenever ownership changes; the write target must reject writes carrying stale tokens. Simply incrementing a counter without target-side enforcement is insufficient.
+- **Checkpoints** per chunk need clear semantics so chunks are never marked `DONE` before their effects commit.
+- **Data partitions** should have keys like `import:batch-88:chunk-0002`, with each chunk using its own transaction and unique key.
 
-Với Job có `completionMode: Indexed`, completion index có thể đại diện một phần dữ liệu. Nhưng **một index vẫn có thể chạy nhiều attempt** sau retry. Dùng `batch ID + index` làm business key, không dùng mỗi index `2` vì nhiều batch đều có index đó.
+For Jobs with `completionMode: Indexed`, a completion index can represent one slice of data. Yet **an index can still run multiple attempts** after retries. Use `batch ID + index` as the business key—never just index `2`, since many batches share index `2`.
 
-## 5. Side effect bên ngoài: API idempotency và outbox/inbox
+## 5. External Side Effects: API Idempotency and Outbox/Inbox
 
-### 5.1. Timeout không chứng minh bên nhận chưa thực hiện
-
-~~~text
-Job gửi POST /charge (request_id = payment-4382)
-Payment provider xử lý thành công
-Kết nối bị đứt trước khi Job nhận response
-Job thấy timeout và chuẩn bị retry
-~~~
-
-Nếu retry với một key mới, khách hàng có thể bị thu tiền hai lần. Cần:
-
-1. Dùng **idempotency key ổn định** theo hợp đồng API phía nhận (nếu có).
-2. Retry với **cùng key và cùng payload**.
-3. Khi response không chắc chắn, tra cứu trạng thái theo key hoặc đối soát trước khi tạo hiệu ứng mới.
-4. Hiểu TTL key, chính sách provider khi cùng key nhưng payload khác và lỗi giao dịch nửa chừng.
-5. Không in token/secret hoặc dữ liệu thanh toán nhạy cảm trong log Job.
-
-Nếu API ngoài không hỗ trợ idempotency, phải thiết kế reconciliation, khóa nghiệp vụ hoặc compensating action phù hợp. Không thể tự bảo đảm exactly-once chỉ bằng cách tăng timeout hoặc dùng `concurrencyPolicy: Forbid`.
-
-### 5.2. Transactional outbox và consumer inbox
-
-Để vừa cập nhật DB vừa phát sự kiện, không được tin rằng hai thao tác độc lập sẽ cùng thành công:
+### 5.1. Timeouts Do Not Prove the Receiver Did Not Act
 
 ~~~text
-COMMIT cập nhật đơn hàng
-CRASH trước khi publish event
+Job sends POST /charge (request_id = payment-4382)
+Payment provider processes successfully
+Connection drops before Job receives response
+Job sees timeout and prepares to retry
 ~~~
 
-Hoặc:
+If it retries with a new key, the customer can be charged twice. You must:
+
+1. Use a **stable idempotency key** matching the receiver API's contract (if supported).
+2. Retry with the **exact same key and payload**.
+3. When a response is uncertain, query transaction status by key or reconcile before creating a new effect.
+4. Understand key TTLs, provider behavior for key reuse with different payloads, and partial transaction failures.
+5. Never print tokens/secrets or sensitive payment data in Job logs.
+
+If an external API lacks idempotency support, design reconciliation, business locks, or compensating actions. Increasing timeouts or setting `concurrencyPolicy: Forbid` cannot provide exactly-once guarantees.
+
+### 5.2. Transactional Outbox and Consumer Inbox
+
+To both update a DB and emit an event, never assume two independent operations will succeed together:
+
+~~~text
+COMMIT order update
+CRASH before publishing event
+~~~
+
+Or:
 
 ~~~text
 Publish event
-CRASH trước khi COMMIT cập nhật đơn hàng
+CRASH before COMMIT order update
 ~~~
 
-**Transactional outbox** ghi hiệu ứng business và dòng `outbox_events` trong **cùng database transaction**. Một publisher riêng gửi event. Nếu publisher crash **sau khi gửi nhưng trước khi ghi đã gửi**, event có thể được publish lại.
+**Transactional outbox** writes the business change and an `outbox_events` row in the **same database transaction**. A separate publisher relays the event. If the publisher crashes **after sending but before marking sent**, the event may be published again.
 
 ~~~mermaid
 flowchart LR
-    J["Job xử lý operation X"]
+    J["Job processes operation X"]
     DB[("DB transaction<br/>business + outbox event")]
-    P["Publisher có thể retry"]
+    P["Retry-capable publisher"]
     B["Broker / API"]
     I[("Consumer inbox<br/>unique event ID")]
-    E["Hiệu ứng đích"]
+    E["Target effect"]
     J --> DB --> P --> B --> I --> E
-    P -.->|"retry cùng event ID"| B
+    P -.->|"retry same event ID"| B
 ~~~
 
-**Inbox/dedup phía nhận** bảo đảm event trùng không nhân đôi hiệu ứng ở đích. Outbox không loại bỏ mọi duplicate message; nó giúp không mất event giữa các lần commit, khi đi cùng cơ chế tiêu thụ an toàn.
+**Receiver-side inbox/dedup** ensures duplicate events do not double the effect at the destination. Outbox does not eliminate duplicate messages; paired with safe consumption, it prevents lost events across commits.
 
-### 5.3. Tác vụ có nhiều bước
+### 5.3. Multi-Step Workflows
 
-Với các bước A → B → C, retry không được giả định mọi thứ bắt đầu ở trạng thái trống. Cần checkpoint riêng từng bước, transaction ngắn khi có thể, state machine `PENDING/IN_PROGRESS/COMPLETED`, và kế hoạch bù trừ khi tác dụng phụ ngoài DB không thể rollback nguyên tử.
+For steps A → B → C, retries must not assume everything starts from a blank slate. Use per-step checkpoints, short transactions where possible, a `PENDING/IN_PROGRESS/COMPLETED` state machine, and compensation plans when external non-DB side effects cannot roll back atomically.
 
-**Không dùng `emptyDir` hoặc file local để đánh dấu “đã chuyển tiền” hay “đã gửi email”**: local state mất khi Pod bị thay thế và không chia sẻ với Job khác.
+**Never use `emptyDir` or local files to mark "funds transferred" or "email sent"**: local state vanishes when a Pod is replaced and is not shared with other Jobs.
 
-## 6. Các tham số Job ảnh hưởng retry và thực thi song song
+## 6. Job Parameters Affecting Retries and Parallel Execution
 
 ~~~yaml
 apiVersion: batch/v1
@@ -295,21 +295,21 @@ spec:
               echo "No external side effect"
 ~~~
 
-| Trường | Mục đích | Bảo đảm không duplicate? |
+| Field | Purpose | Guarantees No Duplicates? |
 |---|---|---|
-| `completions` | Số Pod hoàn tất thành công mong muốn | **Không**: nhiều attempt có thể cùng hướng đến một completion. |
-| `parallelism` | Mức song song mục tiêu của Pod trong Job | **Không**: retry và Job độc lập vẫn xảy ra. |
-| `backoffLimit` | Giới hạn thử lại khi có lỗi | **Không**: giảm attempt không đảo ngược hiệu ứng đã commit. |
-| `activeDeadlineSeconds` | Thời hạn hoạt động của Job | **Không**: hiệu ứng có thể đã xảy ra trước khi hết hạn. |
-| `restartPolicy: Never` | Thường tạo Pod mới nếu attempt thất bại và Job còn retry | **Không**: Pod mới có ephemeral state mới. |
-| `restartPolicy: OnFailure` | Kubelet có thể restart container lỗi trong cùng Pod | **Không**: cùng container vẫn chạy lại logic. |
-| `ttlSecondsAfterFinished` | Dọn Job và Pod liên quan sau khi kết thúc | **Không**: không xóa giao dịch ngoài cluster. |
+| `completions` | Desired number of successful Pod completions | **No**: multiple attempts may pursue one completion. |
+| `parallelism` | Target concurrency of Pods inside the Job | **No**: retries and independent Jobs still occur. |
+| `backoffLimit` | Retry cap on errors | **No**: fewer attempts cannot undo already-committed effects. |
+| `activeDeadlineSeconds` | Active runtime limit of the Job | **No**: effects may have occurred before expiration. |
+| `restartPolicy: Never` | Typically spawns a new Pod on failure while retries remain | **No**: new Pods start with fresh ephemeral state. |
+| `restartPolicy: OnFailure` | Kubelet may restart failing containers in the same Pod | **No**: the same container still re-executes logic. |
+| `ttlSecondsAfterFinished` | Cleans up the Job and owned Pods after finishing | **No**: does not delete external transactions. |
 
-Job Pod template thường cho phép `restartPolicy: Never` hoặc `OnFailure`, không dùng `Always`. Giá trị mặc định thông thường của `backoffLimit` là **6** nếu không có các cấu hình retry đặc biệt. Khi `activeDeadlineSeconds` bị vượt, Job có thể thất bại dù chưa hết `backoffLimit`.
+Job Pod templates allow `restartPolicy: Never` or `OnFailure`, never `Always`. The typical default for `backoffLimit` is **6** unless special retry configurations are used. When `activeDeadlineSeconds` is exceeded, the Job can fail even with `backoffLimit` remaining.
 
-Với `parallelism: 1`, Job hướng tới một Pod active tại một thời điểm, **không cam kết đúng một lần thực thi trong toàn lịch sử**. Pod cũ đang terminating và Pod mới được tạo có thể cùng có tác dụng bên ngoài. Thêm Job thủ công nữa vẫn có thể trùng business key.
+With `parallelism: 1`, the Job aims for one active Pod at a time—**it does not promise strictly one execution across history**. A terminating old Pod and a newly created Pod can overlap externally. Manual Jobs can also share the same business key.
 
-### 6.1. Indexed Job
+### 6.1. Indexed Jobs
 
 ~~~yaml
 spec:
@@ -318,21 +318,21 @@ spec:
   parallelism: 2
 ~~~
 
-Indexed Job cung cấp completion index tương ứng phần việc và có cơ chế cung cấp `JOB_COMPLETION_INDEX` cho container khi được hỗ trợ. Nó **không bảo đảm index chỉ chạy một attempt**. Tên business operation cần chứa batch ID và index, ví dụ `import:batch-88:partition-2`, đồng thời việc ghi phần dữ liệu đó vẫn cần idempotent.
+An Indexed Job assigns a completion index per work slice and exposes `JOB_COMPLETION_INDEX` to containers when supported. It **does not guarantee each index runs only a single attempt**. Business operation names must include both batch ID and index—e.g., `import:batch-88:partition-2`—and writes for that slice must remain idempotent.
 
-## 7. CronJob: lịch, chồng lấn và những điều không được bảo đảm
+## 7. CronJob: Schedules, Overlaps, and Non-Guarantees
 
-CronJob tạo **Job theo lịch**, Job controller tạo Pod. Đó là các lớp tách biệt:
+CronJob creates **Jobs on a schedule**; the Job controller creates Pods. These are separate layers:
 
 ~~~mermaid
 flowchart LR
     C["CronJob schedule"]
-    J1["Job mốc A"]
-    J2["Job mốc B"]
+    J1["Job tick A"]
+    J2["Job tick B"]
     P1["Pod attempt A1"]
     P2["Pod attempt A2 retry"]
     P3["Pod attempt B1"]
-    D[("Kho idempotency chung")]
+    D[("Shared idempotency store")]
     C --> J1
     C --> J2
     J1 --> P1
@@ -343,47 +343,47 @@ flowchart LR
     P3 --> D
 ~~~
 
-### 7.1. `concurrencyPolicy` không phải distributed lock
+### 7.1. `concurrencyPolicy` Is Not a Distributed Lock
 
-| Giá trị | Khi mốc lịch mới đến và Job trước còn active | Giới hạn |
+| Value | When a New Schedule Arrives While Prior Job Is Still Active | Limitation |
 |---|---|---|
-| `Allow` (mặc định) | Có thể tạo Job mới chồng lấn | Hai kỳ hoặc hai Job có thể đồng thời ghi dữ liệu. |
-| `Forbid` | Không tạo Job mới theo lịch khi Job trước thuộc **cùng CronJob** còn active | Không khóa manual Job, CronJob khác hay retry trong Job. |
-| `Replace` | Thay Job active cùng CronJob bằng Job mới | Xóa/thay không chứng minh side effect cũ đã dừng, có thể chồng tác động bên ngoài. |
+| `Allow` (default) | May create a new overlapping Job | Two periods or Jobs can write data concurrently. |
+| `Forbid` | Does not create a new scheduled Job while prior Job of **same CronJob** is active | Does not block manual Jobs, other CronJobs, or in-Job retries. |
+| `Replace` | Replaces active Job of same CronJob with a new Job | Deleting/replacing does not prove prior side effects stopped; external overlap possible. |
 
-`Forbid` giảm chồng lấn **giữa các Job theo lịch của cùng CronJob**, không phải khóa ở database. Một Pod có thể retry, một manual Job có thể chạy song song, và CronJob khác có thể xử lý cùng operation. Đặc biệt với tác vụ stateful, `Replace` chỉ nên dùng sau khi hiểu cancellation và quy tắc fencing/idempotency.
+`Forbid` reduces overlap **between scheduled Jobs of the same CronJob**, not a database lock. A Pod can retry, a manual Job can run alongside, and another CronJob can target the same operation. Especially for stateful tasks, use `Replace` only after understanding cancellation and fencing/idempotency rules.
 
-### 7.2. Những tham số lịch quan trọng
+### 7.2. Key Scheduling Parameters
 
-| Trường | Ý nghĩa | Rủi ro |
+| Field | Meaning | Risk |
 |---|---|---|
-| `schedule` | Biểu thức cron năm trường, ví dụ `"0 2 * * *"` | Chỉ cho biết mốc lịch, không tự xác định kỳ dữ liệu báo cáo. |
-| `timeZone` | Múi giờ IANA, ví dụ `"Etc/UTC"` | Cần kiểm tra phiên bản hỗ trợ và DST của múi giờ kinh doanh. |
-| `startingDeadlineSeconds` | Mốc lịch quá trễ có thể bị bỏ qua | Đặt quá thấp so với nhịp controller có thể bỏ lịch ngoài ý muốn. |
-| `suspend` | Dừng tạo Job mới **theo lịch** | Không dừng Job đang active, không cấm manual Job. |
-| `jobTemplate` | Mẫu Job mới | Sửa mẫu không đổi Job đã tạo. |
-| `successfulJobsHistoryLimit` / `failedJobsHistoryLimit` | Giữ một số Job cũ phục vụ quan sát | Không thay backup logs hoặc kho kết quả nghiệp vụ. |
+| `schedule` | Five-field cron expression, e.g., `"0 2 * * *"` | Indicates tick time only; does not define the report's business period. |
+| `timeZone` | IANA timezone, e.g., `"Etc/UTC"` | Check version support and business timezone DST behavior. |
+| `startingDeadlineSeconds` | Overdue schedules past this limit may be skipped | Setting too low relative to controller cadence can drop ticks unexpectedly. |
+| `suspend` | Stops creating new **scheduled** Jobs | Does not stop active Jobs or block manual Jobs. |
+| `jobTemplate` | Template for new Jobs | Updating template does not modify already-created Jobs. |
+| `successfulJobsHistoryLimit` / `failedJobsHistoryLimit` | Retains a few old Jobs for inspection | Not a backup for logs or business outcome records. |
 
-CronJob controller hoạt động theo vòng reconcile; Job có thể được tạo trễ, lịch có thể bị lỡ hoặc trong một số tình huống có hơn một Job cho cùng lần lịch. Vì thế, idempotency vẫn bắt buộc với tác vụ có side effect.
+The CronJob controller operates on a reconciliation loop; Jobs can be created late, ticks can be missed, or in certain scenarios more than one Job can be created for the same tick. Idempotency remains mandatory for side-effecting tasks.
 
-**Phân biệt thời hạn:** `startingDeadlineSeconds` quyết định một lần lịch có được bắt đầu khi trễ không; `activeDeadlineSeconds` quyết định Job có thể hoạt động bao lâu; timeout cho từng request phải do chương trình quản lý. Với lịch có `startingDeadlineSeconds` cực nhỏ so với khoảng reconcile của controller, Job có thể không được tạo như dự kiến.
+**Distinguish deadlines:** `startingDeadlineSeconds` decides whether a late tick may still start; `activeDeadlineSeconds` decides how long a Job may stay active; per-request timeouts must be managed in code. With an extremely small `startingDeadlineSeconds` relative to the controller's reconcile interval, Jobs may fail to spawn as expected.
 
-### 7.3. Kỳ nghiệp vụ và múi giờ
+### 7.3. Business Periods and Time Zones
 
-Một CronJob báo cáo doanh thu **ngày hôm trước theo Asia/Ho_Chi_Minh** không nên luôn dùng `date -u +%Y-%m-%d` tại thời điểm container chạy để chọn kỳ:
+A CronJob generating **yesterday's revenue report in Asia/Ho_Chi_Minh** should not always rely on `date -u +%Y-%m-%d` at container startup to pick the period:
 
-- Job chạy trễ qua nửa đêm có thể lấy nhầm ngày.
-- Backfill kỳ cũ đòi hỏi key chính xác theo **kỳ cần chạy lại**.
-- Một số múi giờ khác có DST: có giờ không tồn tại hoặc xảy ra hai lần.
-- Manual Job tạo từ template có thể không có metadata lịch danh nghĩa như Job do CronJob controller tạo.
+- A Job delayed past midnight can pick the wrong date.
+- Backfilling an old period requires the exact key of **the period being reprocessed**.
+- Other timezones observe DST: an hour may be skipped or happen twice.
+- Manual Jobs created from a template may lack scheduled metadata carried by CronJob-spawned Jobs.
 
-Một số phiên bản Kubernetes gắn annotation `batch.kubernetes.io/cronjob-scheduled-timestamp` vào Job được tạo theo lịch; nếu dựa vào đó phải kiểm tra phiên bản và xử lý trường hợp không có annotation. Thiết kế tốt hơn cho business-critical tasks là cung cấp `business_period`/`operation_id` rõ ràng hoặc lưu các kỳ cần xử lý trong database queue; retry giữ cùng key.
+Recent Kubernetes versions attach `batch.kubernetes.io/cronjob-scheduled-timestamp` to scheduled Jobs; if relying on it, check version support and handle its absence. Better practice for business-critical tasks is passing explicit `business_period`/`operation_id` parameters or queuing periods to process in a database; retries preserve the same key.
 
-## 8. Manifest CronJob thử nghiệm: lịch an toàn, không có tác dụng phụ
+## 8. Lab CronJob Manifest: Safe Schedule with Zero Side Effects
 
-Ví dụ này tạo **CronJob mô phỏng**, chỉ ghi log; không gửi email, không kết nối database và không làm thay đổi dữ liệu ngoài cluster. `suspend: true` ngăn lịch tự chạy trong lab, nhưng vẫn có thể **tạo hai Job thủ công từ template** để minh họa thực thi trùng.
+This example creates a **simulated CronJob** that only writes logs; it sends no emails, connects to no databases, and mutates nothing outside the cluster. `suspend: true` prevents automatic ticks during the lab while still allowing **two manual Jobs from the template** to illustrate duplicate execution.
 
-Lưu thành `cronjob.yaml`:
+Save as `cronjob.yaml`:
 
 ~~~yaml
 apiVersion: batch/v1
@@ -435,20 +435,20 @@ spec:
                   memory: 64Mi
 ~~~
 
-**Ý nghĩa và giới hạn:**
+**Meaning and limitations:**
 
-- Hai Job trong **cùng ngày UTC** thường in cùng `operation_key`, cho thấy tên Job/Pod khác nhau không có nghĩa nghiệp vụ khác nhau.
-- `date -u` chỉ để mô phỏng; nó **không an toàn** nếu dùng làm khóa kỳ báo cáo có chạy bù, chạy trễ hoặc múi giờ khác.
-- Script **không thật sự thực hiện dedup**. Trong production, thay phần `echo` bằng transaction/unique constraint hoặc API idempotency ở mục 3–5.
-- `suspend: true` không ngăn người có quyền tạo Job thủ công. `concurrencyPolicy: Forbid` không điều phối hai manual Job đó.
-- `timeZone` cần bản Kubernetes hỗ trợ; nếu API server cũ báo unknown field, xác minh khả năng hỗ trợ trước khi điều chỉnh manifest.
-- `ttlSecondsAfterFinished` giúp dọn Job/Pod khi hoàn tất, nên log của lab có thể không còn sau TTL. Trong production cần hệ thống lưu log và business audit độc lập.
+- Two Jobs on the **same UTC date** typically print the same `operation_key`, showing that distinct Job/Pod names do not mean distinct business work.
+- `date -u` is purely for simulation; it is **unsafe** as a report-period key when backfilling, running late, or using other timezones.
+- The script **does not actually perform deduplication**. In production, replace `echo` with transactions/unique constraints or API idempotency from Sections 3–5.
+- `suspend: true` does not prevent authorized users from creating manual Jobs. `concurrencyPolicy: Forbid` does not coordinate those two manual Jobs.
+- `timeZone` requires supporting Kubernetes versions; if an older API server rejects unknown fields, verify support before adjusting manifests.
+- `ttlSecondsAfterFinished` cleans up Jobs/Pods upon completion, so lab logs may vanish after TTL. Production requires independent logging and business audit storage.
 
-## 9. Thực hành: nhìn thấy retry và hai Job trùng business key
+## 9. Hands-On: Seeing Retries and Two Jobs Sharing a Business Key
 
-**Điều kiện:** cluster thử nghiệm (kind, minikube hoặc namespace lab được cấp), kubeconfig đúng, `kubectl` và quyền tạo Job/CronJob. Không chạy trên production. Chỉ thao tác ở namespace `jobs-lab` do bạn sở hữu.
+**Prerequisites:** a test cluster (`kind`, `minikube`, or an assigned lab namespace), valid kubeconfig, `kubectl`, and permissions to create Jobs/CronJobs. Never run in production. Work strictly in a `jobs-lab` namespace you own.
 
-### Bước 1 — Xác nhận đích và tạo namespace
+### Step 1 — Verify Target and Create Namespace
 
 ~~~bash
 kubectl config current-context
@@ -459,11 +459,11 @@ kubectl auth can-i create jobs.batch -n jobs-lab
 kubectl auth can-i create cronjobs.batch -n jobs-lab
 ~~~
 
-Nếu không có quyền tạo namespace, dùng namespace lab được cấp và cập nhật **toàn bộ** tên namespace trong các lệnh/file. Không tự thêm RBAC cluster-admin để chạy thử.
+If you lack permission to create namespaces, use your assigned lab namespace and update **all** namespace references in commands and files. Never grant yourself `cluster-admin` RBAC to run tests.
 
-### Bước 2 — Tạo Job cố ý lỗi lần đầu, sau đó retry thành công
+### Step 2 — Create a Job That Fails Intentionally Once, Then Retries Successfully
 
-Để quan sát khác biệt giữa **container restart trong cùng Pod** và Pod bị tạo lại, dùng `restartPolicy: OnFailure` với `emptyDir` tạm. Lưu thành `retry-once.yaml`:
+To see the difference between **container restarts within the same Pod** and Pod replacement, use `restartPolicy: OnFailure` with a temporary `emptyDir`. Save as `retry-once.yaml`:
 
 ~~~yaml
 apiVersion: batch/v1
@@ -507,7 +507,7 @@ spec:
               memory: 64Mi
 ~~~
 
-Áp dụng và quan sát:
+Apply and observe:
 
 ~~~bash
 kubectl apply --dry-run=server -f retry-once.yaml
@@ -517,22 +517,22 @@ kubectl -n jobs-lab wait --for=condition=complete job/retry-once --timeout=180s
 kubectl -n jobs-lab describe job retry-once
 ~~~
 
-Lần đầu script tạo marker trong `emptyDir` và exit `17`. Với `OnFailure`, kubelet thường restart container trong **cùng Pod**; lần sau thấy marker và thoát `0`. Lấy tên Pod thực tế:
+On the first run, the script creates a marker in `emptyDir` and exits `17`. With `OnFailure`, kubelet normally restarts the container in the **same Pod**; the next run sees the marker and exits `0`. Retrieve the actual Pod name:
 
 ~~~bash
 kubectl -n jobs-lab get pods -l batch.kubernetes.io/job-name=retry-once
-kubectl -n jobs-lab logs TEN_POD -c worker
-kubectl -n jobs-lab logs TEN_POD -c worker --previous
-kubectl -n jobs-lab get pod TEN_POD -o yaml
+kubectl -n jobs-lab logs POD_NAME -c worker
+kubectl -n jobs-lab logs POD_NAME -c worker --previous
+kubectl -n jobs-lab get pod POD_NAME -o yaml
 ~~~
 
-Thay `TEN_POD` bằng tên Pod từ `get pods`. Trong cluster cũ, label `batch.kubernetes.io/job-name` có thể không có; xem `--show-labels` và dùng `job-name=retry-once` khi phù hợp. `--previous` chỉ có dữ liệu nếu container đã restart và runtime còn lưu log.
+Replace `POD_NAME` with the name from `get pods`. On older clusters, `batch.kubernetes.io/job-name` may be absent; inspect `--show-labels` and use `job-name=retry-once` if applicable. `--previous` only returns output if the container restarted and the runtime still retains logs.
 
-**Giới hạn quan trọng:** `emptyDir` tồn tại qua lần restart **container trong cùng Pod**, nhưng bị mất khi Pod bị thay thế hoặc bị loại khỏi node. Nếu node chết, Job có thể tạo Pod mới và script lại trải qua “first attempt”. Đây là thí nghiệm về retry, **không phải idempotency dùng được cho nghiệp vụ thật**.
+**Important limitation:** `emptyDir` survives **container restarts inside the same Pod**, but is lost if the Pod is replaced or evicted from the node. If the node dies, the Job can spawn a new Pod and the script hits "first attempt" again. This is a retry demonstration, **not business-grade idempotency**.
 
-### Bước 3 — Tạo hai Job độc lập từ một CronJob đang suspend
+### Step 3 — Spawn Two Independent Jobs from a Suspended CronJob
 
-Lưu manifest ở mục 8 vào `cronjob.yaml`, sau đó:
+Save the Section 8 manifest into `cronjob.yaml`, then:
 
 ~~~bash
 kubectl apply --dry-run=server -f cronjob.yaml
@@ -549,11 +549,11 @@ kubectl -n jobs-lab logs job/manual-run-a
 kubectl -n jobs-lab logs job/manual-run-b
 ~~~
 
-Nếu chạy trong cùng một ngày UTC, hai Job in cùng `operation_key=daily-report:lab:YYYY-MM-DD`. Tên Job/Pod khác nhau, nhưng **business operation giống nhau**. `concurrencyPolicy: Forbid` của CronJob không ngăn hai Job thủ công, dù chúng lấy cùng template.
+When run within the same UTC day, both Jobs print the exact same `operation_key=daily-report:lab:YYYY-MM-DD`. Job/Pod names differ, yet the **business operation is identical**. CronJob `concurrencyPolicy: Forbid` did not stop two manual Jobs, even though both came from the same template.
 
-Không kết luận đã có **hiệu ứng trùng** trên database: script chỉ in log. Với Job thật, hai attempt cùng key sẽ tranh quyền trên unique constraint/transaction và chỉ một attempt được phép commit hiệu ứng đó.
+Do not assume a **database duplicate** occurred here: the script only prints logs. In a real Job, two attempts sharing a key contend on a unique constraint/transaction so only one commits the effect.
 
-### Bước 4 — Xem Job, Pod, retry và Events
+### Step 4 — Inspect Jobs, Pods, Retries, and Events
 
 ~~~bash
 kubectl -n jobs-lab get cronjobs,jobs,pods
@@ -562,63 +562,63 @@ kubectl -n jobs-lab describe job manual-run-a
 kubectl -n jobs-lab get events --sort-by=.lastTimestamp
 ~~~
 
-So sánh `Job.status.succeeded`, Pod restart count, Job conditions, start/completion time và **business key** trong log. Chỉ có Job Complete là chưa đủ: cần biết người nhận nghiệp vụ đã ghi bao nhiêu operation duy nhất.
+Compare `Job.status.succeeded`, Pod restart counts, Job conditions, start/completion times, and the **business key** in logs. Job Complete alone is insufficient: you must know how many unique operations the business receiver recorded.
 
-### Bước 5 — Dọn dẹp
+### Step 5 — Cleanup
 
 ~~~bash
 kubectl config current-context
 kubectl -n jobs-lab get cronjobs,jobs,pods
 ~~~
 
-Chỉ khi `jobs-lab` do bạn tạo riêng cho bài này và không chứa dữ liệu/workload của người khác:
+Only if `jobs-lab` was created solely by you for this lesson and holds no other users' data or workloads:
 
 ~~~bash
 kubectl delete namespace jobs-lab
 ~~~
 
-Xóa namespace sẽ yêu cầu xóa các đối tượng namespaced bên trong. Nó **không tự hoàn nguyên** các hiệu ứng đã được Job tạo ở API ngoài hoặc database thật. Bài lab này chủ động không tạo hiệu ứng bên ngoài.
+Deleting the namespace deletes all namespaced objects inside it. It **does not undo** effects created by Jobs in real external APIs or databases. This lab intentionally creates zero external side effects.
 
-## 10. Thiết kế retry theo loại lỗi và tổng ngân sách thử lại
+## 10. Designing Retries by Failure Type and Total Retry Budget
 
-Không nên retry mọi lỗi như nhau:
+Not all failures should be handled identically:
 
-| Loại lỗi | Ví dụ | Hướng xử lý |
+| Error Type | Example | Handling Strategy |
 |---|---|---|
-| **Tạm thời** | HTTP 503, broker không sẵn sàng, timeout mạng | Retry có giới hạn với exponential backoff, jitter và idempotency key không đổi. |
-| **Dữ liệu sai** | JSON invalid, thiếu trường bắt buộc | Báo permanent failure, đưa vào nơi xử lý lỗi; không retry vô hạn cùng input. |
-| **Xung đột idempotency** | Cùng key nhưng payload hash khác | Báo conflict cần điều tra, không coi là duplicate hợp lệ. |
-| **Cấu hình / RBAC sai** | Forbidden, Secret không tồn tại | Sửa cấu hình/quyền, retry trong Job không tự giải quyết. |
-| **Thiếu tài nguyên** | OOMKilled, Pod Pending vì quota/taint | Kiểm tra requests/limits, batch size, scheduling và Events. |
-| **Phản hồi không chắc chắn** | API ngoài timeout sau khi xử lý | Reconcile/tra cứu theo cùng key trước khi phát hiệu ứng mới. |
-| **Đã quá deadline nghiệp vụ** | Báo cáo quá thời hạn chốt | Đánh dấu missed/expired hoặc chạy bù có kiểm soát; không giả định vẫn nên tiếp tục. |
+| **Transient** | HTTP 503, broker unavailable, network timeout | Bounded retries with exponential backoff, jitter, and unchanged idempotency key. |
+| **Bad data** | Invalid JSON, missing required fields | Report permanent failure, route to error queue; do not retry infinitely on the same input. |
+| **Idempotency conflict** | Same key with different payload hash | Raise conflict for investigation; do not treat as a valid duplicate. |
+| **Config / RBAC error** | Forbidden, missing Secret | Fix config/permissions; Job retries will not self-heal. |
+| **Resource shortfall** | OOMKilled, Pod Pending due to quota/taint | Check requests/limits, batch size, scheduling, and Events. |
+| **Uncertain response** | External API times out after processing | Reconcile/query by the same key before issuing a new effect. |
+| **Past business deadline** | Report past cutoff time | Mark missed/expired or controlled backfill; do not assume continuation is still valid. |
 
-Retry trong chương trình **và** retry của Job có thể nhân nhau. Nếu mỗi container tự retry 5 lần và Job khởi động 4 attempt, có thể lên tới khoảng 20 request tới dependency, tùy logic và điểm lỗi. Cần xác định **retry budget tổng**, timeout từng request và circuit breaker để tránh retry storm.
+In-program retries **and** Job retries can multiply. If each container retries 5 times internally and the Job runs 4 attempts, dependencies can receive up to ~20 requests depending on logic and failure points. Define a **total retry budget**, per-request timeouts, and circuit breakers to prevent retry storms.
 
-### 10.1. Shutdown và cancellation
+### 10.1. Shutdown and Cancellation
 
-Job có thể bị xóa, vượt `activeDeadlineSeconds`, bị thay thế hoặc mất node đột ngột. Worker nên:
+Jobs can be deleted, hit `activeDeadlineSeconds`, be replaced, or lose nodes abruptly. Workers should:
 
-- Xử lý `SIGTERM` phù hợp runtime; ngừng nhận việc mới và hoàn tất/hủy bước đang làm theo deadline.
-- Chỉ đánh dấu DONE khi hiệu ứng tương ứng đã commit.
-- Khi phải dừng giữa chừng, ghi checkpoint có thể resume an toàn thay vì coi trạng thái local là hoàn tất.
-- Không đặt toàn bộ độ an toàn vào cleanup handler: node mất nguồn có thể không gửi tín hiệu shutdown.
+- Handle `SIGTERM` per runtime conventions; stop accepting new work and finish/abort in-flight steps within the deadline.
+- Mark `DONE` only after the corresponding effect has committed.
+- When forced to stop mid-way, persist resumable checkpoints rather than treating local state as complete.
+- Never bet all safety on cleanup handlers: sudden node power loss may deliver no shutdown signal.
 
-### 10.2. Tăng parallelism đúng cách
+### 10.2. Scaling Parallelism Properly
 
-Khi dùng nhiều Pod hoặc Job:
+When running multiple Pods or Jobs:
 
-1. Partition dữ liệu có business key rõ ràng.
-2. Claim operation nguyên tử, dùng lease/fencing nếu một công việc có thể đổi owner.
-3. Bảo vệ hiệu ứng bằng DB transaction hoặc API idempotency tại đích.
-4. Giới hạn tải lên database, broker và API ngoài.
-5. Đo duplicate attempt và operation duy nhất đã commit.
+1. Partition data with explicit business keys.
+2. Claim operations atomically, using leases/fencing if ownership can change.
+3. Guard effects via DB transactions or target-side API idempotency.
+4. Throttle load on databases, brokers, and external APIs.
+5. Measure duplicate attempts and unique committed operations.
 
-Một mutex/file marker trên local filesystem không giải quyết concurrency giữa Pod khác node. Với storage chia sẻ, chỉ dùng file lock nếu semantics của filesystem, lỗi mạng và fencing thực sự đáp ứng hợp đồng ứng dụng.
+A mutex or marker file on a local filesystem does not solve concurrency across Pods on different nodes. With shared storage, use file locks only if filesystem semantics, network faults, and fencing genuinely meet application contracts.
 
-## 11. Quan sát và khắc phục sự cố Job/CronJob
+## 11. Observing and Troubleshooting Jobs/CronJobs
 
-### 11.1. Lệnh và trạng thái
+### 11.1. Commands and Status Fields
 
 ~~~bash
 kubectl -n jobs-lab get cronjobs,jobs,pods
@@ -628,78 +628,78 @@ kubectl -n jobs-lab get job retry-once -o yaml
 kubectl -n jobs-lab get events --sort-by=.lastTimestamp
 ~~~
 
-| Dữ liệu | Cách đọc |
+| Data | How to Read |
 |---|---|
-| `CronJob.status.lastScheduleTime` | Mốc controller ghi nhận đã lên lịch, không chứng minh business effect hoàn tất. |
-| `CronJob.status.lastSuccessfulTime` (nếu có) | Lần Job liên quan hoàn thành theo controller, không thay đối soát nghiệp vụ. |
-| `CronJob.status.active` | Các Job đang active theo CronJob. |
-| `Job.status.active`, `succeeded`, `failed` | Thống kê Pod/lần hoàn thành theo controller, phải đọc cùng conditions. |
-| `Job.status.conditions[type=Complete/Failed]` | Job được đánh dấu hoàn thành hay thất bại. |
-| Pod `containerStatuses` và `lastState` | Exit code, OOMKilled và restart count. |
-| Pod logs và Events | Lỗi chương trình, image pull, scheduling, quota hoặc volume. |
+| `CronJob.status.lastScheduleTime` | Timestamp controller recorded scheduling a Job; does not prove business effect completed. |
+| `CronJob.status.lastSuccessfulTime` (if present) | Last related Job completion per controller; does not replace business reconciliation. |
+| `CronJob.status.active` | Jobs currently active per the CronJob. |
+| `Job.status.active`, `succeeded`, `failed` | Pod/completion counters per controller; must read alongside conditions. |
+| `Job.status.conditions[type=Complete/Failed]` | Whether the Job was marked complete or failed. |
+| Pod `containerStatuses` and `lastState` | Exit code, `OOMKilled`, and restart count. |
+| Pod logs and Events | App errors, image pulls, scheduling, quotas, or volumes. |
 
-`kubectl logs job/TEN_JOB` tiện với Job có một Pod đơn giản. Với nhiều Pod/attempt, cần chọn đúng Pod qua labels/owner references và đọc từng log; không giả định log một Pod đại diện toàn Job.
+`kubectl logs job/JOB_NAME` is handy for simple single-Pod Jobs. With multiple Pods/attempts, select each Pod via labels/owner references and read its logs individually; never assume one Pod's logs represent the entire Job.
 
-### 11.2. Metric nghiệp vụ quan trọng hơn số Job Complete
+### 11.2. Business Metrics Matter More Than Complete Job Counts
 
-- `operation_attempts_total`: tổng số attempt theo kết quả và loại lỗi.
-- `operations_completed_total`: số **business key duy nhất** đã commit.
-- `duplicate_attempts_total`: số lần key đã được xử lý trước đó.
-- `idempotency_conflicts_total`: số lần trùng key nhưng khác payload.
-- `operation_age_seconds`: thời gian từ lúc kỳ cần xử lý đến lúc commit.
-- Retry count, backoff, operation `RUNNING` quá lease và số lần fencing bị từ chối.
-- Số lịch missed/late, tồn đọng outbox, inbox lỗi và thời gian reconciliation.
+- `operation_attempts_total`: total attempts broken down by outcome and error type.
+- `operations_completed_total`: count of **unique business keys** committed.
+- `duplicate_attempts_total`: count of keys already processed earlier.
+- `idempotency_conflicts_total`: count of matching keys with differing payloads.
+- `operation_age_seconds`: elapsed time from target period to commit.
+- Retry counts, backoffs, operations `RUNNING` past lease, and fencing rejections.
+- Missed/late schedules, outbox backlog, inbox errors, and reconciliation duration.
 
-Không đưa nội dung payload nhạy cảm hoặc key chứa dữ liệu cá nhân vào metric labels vì dễ làm lộ dữ liệu và gây cardinality rất cao.
+Never include sensitive payload contents or keys containing personal data in metric labels, as that leaks data and causes extreme cardinality.
 
-Job `Complete` nhưng metric business operation không tăng có thể là **duplicate được bỏ qua đúng cách** hoặc **lỗi không thực hiện nghiệp vụ**. Logs/tracing nên phân biệt `DONE`, `ALREADY_DONE`, `RETRYABLE_FAILED`, `PERMANENT_FAILED`.
+A `Complete` Job where the business operation metric does not increment can mean either a **properly skipped duplicate** or a **silent failure that skipped business logic**. Logs/tracing should distinguish `DONE`, `ALREADY_DONE`, `RETRYABLE_FAILED`, and `PERMANENT_FAILED`.
 
-### 11.3. Bảng xử lý nhanh
+### 11.3. Quick Triage Table
 
-| Dấu hiệu | Giả thuyết | Kiểm tra tiếp |
+| Symptom | Hypothesis | Next Check |
 |---|---|---|
-| Job Failed sau nhiều Pod | Script lỗi, backoff cạn, Pod crash | `describe job/pod`, log từng attempt, phân loại lỗi. |
-| Job chạm deadline | Deadlock, dependency chậm, infinite retry | Timeout từng bước, `activeDeadlineSeconds`, checkpoint/cancellation. |
-| Job Complete nhưng ghi trùng hóa đơn | Key thay theo Pod hoặc không có uniqueness | Business key, transaction boundary, payload hash, external API logs. |
-| Hai Job chạy dù CronJob `Forbid` | Manual Job, CronJob khác, thay đổi nguồn tạo | Owner references, lịch CI/CD, UID và tác nhân khởi chạy. |
-| CronJob không chạy đúng lịch | `suspend`, quota, deadline, timezone, controller trễ | `describe cronjob`, Events, `lastScheduleTime` và lịch controller. |
-| Job mới không thấy template vừa sửa | Job đã tạo trước khi cập nhật `jobTemplate` | So sánh spec của Job hiện tại với CronJob. |
-| Pod Pending hoặc OOMKilled | Resource/taint/quota, batch quá lớn | Node, Pod events, requests/limits, memory profile. |
-| API ngoài timeout, không rõ đã commit chưa | Phản hồi bị mất sau khi phía nhận xử lý | Đối soát bằng idempotency key, không sinh key mới ngay. |
-| Operation `RUNNING` sau node failure | Lease/owner chưa được làm mới | Kiểm tra lease, fencing token, trạng thái DB trước khi claim lại. |
-| Không còn Job cũ/log | TTL/history limit đã dọn | Hệ thống log/metrics tập trung, lưu business audit riêng. |
+| Job Failed after multiple Pods | Script error, exhausted backoff, Pod crash | `describe job/pod`, per-attempt logs, error classification. |
+| Job hits deadline | Deadlock, slow dependency, infinite retry | Per-step timeouts, `activeDeadlineSeconds`, checkpoints/cancellation. |
+| Job Complete yet duplicate invoices written | Key varies per Pod or missing uniqueness | Business key, transaction boundaries, payload hash, external API logs. |
+| Two Jobs ran despite CronJob `Forbid` | Manual Job, another CronJob, alternate launch source | Owner references, CI/CD schedules, UIDs, and launch actors. |
+| CronJob skips schedules | `suspend`, quota, deadline, timezone, controller lag | `describe cronjob`, Events, `lastScheduleTime`, controller schedule. |
+| New Job misses recently edited template | Job created before `jobTemplate` update | Compare current Job spec with CronJob. |
+| Pod Pending or `OOMKilled` | Resources/taints/quotas, oversized batch | Node, Pod events, requests/limits, memory profile. |
+| External API timed out, commit state unknown | Response lost after receiver processed | Reconcile by idempotency key; do not immediately generate a new key. |
+| Operation `RUNNING` after node failure | Lease/owner never renewed | Inspect lease, fencing token, DB state before reclaiming. |
+| Old Jobs/logs missing | Cleaned up by TTL/history limits | Centralized logging/metrics, dedicated business audit store. |
 
-## 12. Checklist trước khi dùng trong production
+## 12. Pre-Production Checklist
 
-- [ ] Mỗi attempt biết chính xác **business operation ID** và kỳ dữ liệu; retry giữ nguyên key.
-- [ ] Kho dedup **bền vững, chia sẻ** và áp dụng unique constraint hoặc atomic compare-and-swap.
-- [ ] Cùng key khác payload được phát hiện và xử lý như **conflict**, không âm thầm coi thành công.
-- [ ] Dedup marker và hiệu ứng cùng DB được **commit nguyên tử**.
-- [ ] Side effect ngoài DB có API idempotency, inbox/outbox hoặc quy trình reconciliation.
-- [ ] Retry phân loại lỗi, có timeout, exponential backoff/jitter và ngân sách tổng.
-- [ ] `restartPolicy`, `backoffLimit`, `activeDeadlineSeconds`, `parallelism`, `completions` được cấu hình có chủ đích.
-- [ ] `concurrencyPolicy`, `startingDeadlineSeconds`, `suspend`, `timeZone` được hiểu đúng; không xem `Forbid` là distributed lock.
-- [ ] Có chiến lược missed schedule, backfill, chạy trễ, DST và **business period**.
-- [ ] Tác vụ xử lý shutdown/checkpoint nhưng vẫn an toàn nếu không có cleanup.
-- [ ] RBAC, ServiceAccount, Secret, image digest, policy mạng, resource requests/limits đáp ứng nguyên tắc quyền tối thiểu.
-- [ ] Có metric/alert về unique operations, duplicate, key conflicts, retry và backlog.
-- [ ] Đã thử nghiệm hai Job cùng key, retry sau commit nhưng trước response, Pod replacement và lỗi API ngoài.
-- [ ] Có runbook replay có chủ đích và đối soát dữ liệu khi kết quả không chắc chắn.
+- [ ] Every attempt knows the exact **business operation ID** and data period; retries preserve the key.
+- [ ] Dedup store is **durable and shared**, enforcing unique constraints or atomic compare-and-swap.
+- [ ] Same key with different payload is detected and handled as a **conflict**, not silently treated as success.
+- [ ] Dedup marker and business effect in the same DB are **committed atomically**.
+- [ ] External non-DB side effects use API idempotency, inbox/outbox, or reconciliation workflows.
+- [ ] Retries classify errors and include timeouts, exponential backoff/jitter, and an overall budget.
+- [ ] `restartPolicy`, `backoffLimit`, `activeDeadlineSeconds`, `parallelism`, and `completions` are deliberately configured.
+- [ ] `concurrencyPolicy`, `startingDeadlineSeconds`, `suspend`, and `timeZone` are clearly understood; `Forbid` is not treated as a distributed lock.
+- [ ] Strategies exist for missed schedules, backfills, late runs, DST, and **business periods**.
+- [ ] Task handles shutdown/checkpointing yet remains safe even if cleanup handlers never run.
+- [ ] RBAC, ServiceAccount, Secrets, image digests, network policies, and resource requests/limits follow least privilege.
+- [ ] Metrics/alerts track unique operations, duplicates, key conflicts, retries, and backlogs.
+- [ ] Tested two Jobs sharing a key, retry after commit before response, Pod replacement, and external API failures.
+- [ ] Runbook covers controlled replays and data reconciliation when outcomes are uncertain.
 
-## 13. Câu hỏi tự kiểm tra
+## 13. Self-Check Questions
 
-1. Vì sao `Job.status.succeeded: 1` không chứng minh logic nghiệp vụ chỉ chạy đúng một lần?
-2. CronJob dùng `Forbid` nhưng người vận hành tạo hai Job thủ công từ mẫu. Vì sao chúng vẫn có thể cùng xử lý một kỳ báo cáo?
-3. Pod UID, Job name và business operation key khác nhau ra sao? Khóa nào phù hợp để dedup qua retry?
-4. Vì sao `SELECT` kiểm tra tồn tại rồi `INSERT` ở hai statement riêng vẫn có race condition?
-5. Nếu dedup marker được commit trước business update, crash ở giữa dẫn tới lỗi gì?
-6. Payment API timeout nhưng phía nhận có thể đã xử lý. Bạn retry thế nào để không thu tiền hai lần?
-7. Vì sao transactional outbox có thể publish cùng event nhiều lần? Consumer cần gì?
-8. `restartPolicy: OnFailure` và `Never` khác nhau thế nào về retry và vòng đời `emptyDir`?
-9. `activeDeadlineSeconds` có thay timeout của từng HTTP request và database transaction không?
-10. Vì sao dùng ngày **thực thi** để tạo business key có thể sai với Job chạy bù?
-11. Indexed Job có bảo đảm mỗi completion index chạy một attempt duy nhất không?
-12. Worker A hết lease nhưng vẫn có thể ghi dữ liệu, worker B đã claim mới. Vì sao cần fencing ở nơi ghi?
-13. Job Complete nhưng `operations_completed_total` không tăng: bạn cần phân biệt những nguyên nhân nào?
+1. Why does `Job.status.succeeded: 1` not prove business logic ran strictly once?
+2. A CronJob uses `Forbid`, yet an operator creates two manual Jobs from its template. Why can both still process the same report period?
+3. How do Pod UID, Job name, and business operation key differ? Which is suitable for deduplicating across retries?
+4. Why does checking with `SELECT` and then inserting with `INSERT` in two separate statements still have a race condition?
+5. If a dedup marker is committed before the business update, what bug happens if a crash occurs in between?
+6. A Payment API times out, yet the receiver may have already processed it. How should you retry without double-charging?
+7. Why can a transactional outbox publish the same event multiple times? What does the consumer need?
+8. How do `restartPolicy: OnFailure` and `Never` differ regarding retries and `emptyDir` lifespan?
+9. Does `activeDeadlineSeconds` replace timeouts on individual HTTP requests and database transactions?
+10. Why can deriving a business key from the **execution** date fail during backfill Jobs?
+11. Does an Indexed Job guarantee each completion index runs a single attempt?
+12. Worker A's lease expired yet it can still write data while Worker B holds a new claim. Why is fencing needed at the write target?
+13. A Job reports Complete yet `operations_completed_total` does not increase: what causes must you distinguish?
 
-**Ghi nhớ:** Kubernetes giúp **lập lịch, retry và quan sát** Job/CronJob; nó **không tự bảo đảm exactly-once business effect**. Thiết kế tác vụ chịu chạy lặp bắt đầu từ khóa nghiệp vụ ổn định, kho dữ liệu có uniqueness nguyên tử, transaction hoặc outbox/inbox/API idempotency; sau đó mới chọn retry, concurrency và deadline. Hãy xác minh kết quả **ở tầng nghiệp vụ**, không chỉ dựa trên Pod hoặc Job đã Complete.
+**Key takeaway:** Kubernetes helps **schedule, retry, and observe** Jobs/CronJobs; it **does not automatically guarantee exactly-once business effects**. Designing tasks resilient to repeated execution starts with stable business keys and datastores enforcing atomic uniqueness, transactions, or outbox/inbox/API idempotency—and only then choosing retries, concurrency, and deadlines. Verify outcomes **at the business layer**, not just by seeing a Pod or Job reach Complete.

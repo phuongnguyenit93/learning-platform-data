@@ -1,154 +1,154 @@
-# Phân biệt thời điểm lỗi bắt đầu, được phát hiện và được công bố
+# Distinguishing Impact Start, Detection, and Declaration Timestamps
 
-Một dịch vụ có thể bắt đầu trả lỗi lúc 09:02, hệ thống giám sát mới phát cảnh báo lúc 09:07 và đội trực chính thức công bố sự cố lúc 09:14. Ba mốc này mô tả **ba sự kiện khác nhau**. Nếu ghi tất cả là “thời điểm xảy ra incident”, báo cáo sẽ che mất khoảng thời gian người dùng chịu ảnh hưởng trước khi đội vận hành biết và trước khi quy trình ứng phó được kích hoạt.
+A service may begin returning errors at 09:02, the monitoring system may fire an alert at 09:07, and the on-call team may formally declare an incident at 09:14. These three milestones describe **three distinct events**. Recording all of them simply as "incident started" obscures how long users were affected before operations knew and before the response process was activated.
 
-Trong module **DEVOPS_INCIDENT_MANAGEMENT**, phân biệt các mốc thời gian là kỹ năng nền tảng để tổ chức Incident Command, phân cấp ảnh hưởng, điều tra, giảm thiểu, xác nhận phục hồi, truyền thông trong tình huống khẩn cấp và viết postmortem không đổ lỗi. Một timeline chính xác cũng giúp phát hiện điểm yếu của monitoring, escalation và runbook khi diễn tập ứng phó.
+Within the **DEVOPS_INCIDENT_MANAGEMENT** module, distinguishing these timestamps is a foundational skill for organizing Incident Command, triaging impact severity, investigating, mitigating, confirming recovery, communicating in emergencies, and writing blameless postmortems. An accurate timeline also exposes weaknesses in monitoring, escalation, and runbooks during response drills.
 
-**Sau bài học, bạn có thể:**
+**After this lesson, you can:**
 
-- Phân biệt **thời điểm ảnh hưởng bắt đầu**, **thời điểm phát hiện**, **thời điểm công bố sự cố** và các mốc gần kề dễ nhầm lẫn.
-- Ghi các mốc bằng bằng chứng có nguồn, múi giờ, độ chính xác và mức độ tin cậy rõ ràng.
-- Tính các khoảng trễ phát hiện, ra quyết định và ứng phó theo quy ước nhất quán.
-- Phân tích timeline để cải thiện cảnh báo, lịch trực, quy trình công bố và truyền thông.
+- Distinguish **impact start time**, **detection time**, **incident declaration time**, and adjacent timestamps that are easily confused.
+- Record milestones with clear sources, timezones, precision, and confidence levels.
+- Compute detection, decision, and response delays under consistent conventions.
+- Analyze timelines to improve alerting, on-call schedules, declaration workflows, and communication.
 
-## 1. Ba mốc cần phân biệt
+## 1. The Three Milestones to Distinguish
 
-| Mốc | Câu hỏi cần trả lời | Định nghĩa vận hành | Ví dụ |
+| Milestone | Question to Answer | Operational Definition | Example |
 |---|---|---|---|
-| **Lỗi/ảnh hưởng bắt đầu** (`impact_started_at`) | *Người dùng hoặc cam kết dịch vụ bắt đầu bị ảnh hưởng từ khi nào?* | Thời điểm sớm nhất xác định được mà sự cố đã gây suy giảm thực tế theo tiêu chí ảnh hưởng của dịch vụ; đôi khi phải ước lượng lại sau điều tra. | Checkout bắt đầu thất bại đáng kể lúc 09:02. |
-| **Được phát hiện** (`detected_at`) | *Khi nào một tín hiệu đủ ý nghĩa lần đầu được nhận diện theo quy ước phát hiện?* | Mốc hệ thống hoặc con người lần đầu nhận ra bất thường tương ứng với sự cố, theo định nghĩa thống nhất của tổ chức. | Alert SLI kích hoạt lúc 09:07. |
-| **Được công bố** (`declared_at`) | *Khi nào đội ứng phó chính thức tuyên bố có incident và kích hoạt quy trình?* | Mốc người có thẩm quyền hoặc cơ chế tự động ghi nhận incident, chỉ định người chịu trách nhiệm và bắt đầu nhịp điều phối/escalation. | On-call công bố SEV2 và tạo incident lúc 09:14. |
+| **Fault/impact started** (`impact_started_at`) | *When did users or service commitments actually begin experiencing impact?* | Earliest identifiable time the incident caused real degradation per the service's impact criteria; sometimes re-estimated after investigation. | Checkout began failing significantly at 09:02. |
+| **Detected** (`detected_at`) | *When was a meaningful signal first recognized according to the detection convention?* | Time the system or a human first recognized an anomaly corresponding to the incident, under an organization-wide definition. | SLI alert fired at 09:07. |
+| **Declared** (`declared_at`) | *When did the response team formally declare an incident and activate the process?* | Time an authorized person or automated mechanism logged the incident, assigned accountability, and started the coordination/escalation cadence. | On-call declared SEV2 and created the incident at 09:14. |
 
-**Quy tắc cốt lõi:** mốc bắt đầu nói về **ảnh hưởng**, mốc phát hiện nói về **khả năng nhận biết**, còn mốc công bố nói về **quyết định vận hành**. Chúng phải được lưu riêng, kể cả khi xảy ra gần như cùng lúc.
+**Core rule:** impact start describes **user impact**, detection describes **observability/recognition**, and declaration describes **an operational decision**. They must be stored separately even when they occur almost simultaneously.
 
-Không có lý do kỹ thuật nào buộc ba mốc phải cách nhau một khoảng cố định. Một hệ thống giám sát tốt có thể phát hiện rất nhanh; đội trực có thể công bố ngay khi được cảnh báo. Ngược lại, lỗi âm thầm trên luồng nghiệp vụ có thể tồn tại hàng giờ trước khi khách hàng thông báo.
+There is no technical reason requiring the three timestamps to sit at fixed intervals. Good monitoring can detect within seconds; an on-call team can declare immediately upon being paged. Conversely, a silent bug on a business flow can persist for hours before a customer reports it.
 
-### “Lỗi bắt đầu” nên được hiểu thế nào?
+### How Should "Fault Start" Be Interpreted?
 
-Trong giao tiếp hàng ngày, “lỗi bắt đầu” có thể chỉ nhiều sự kiện:
+In everyday conversation, "when the issue started" can refer to several different events:
 
-1. **Khiếm khuyết được đưa vào hệ thống** (`defect_introduced_at`): một bản deploy mang theo bug, dù chưa tác động người dùng.
-2. **Tác nhân kích hoạt** (`triggered_at`): một flag được bật, lưu lượng tăng, chứng chỉ hết hạn hoặc dependency gặp vấn đề.
-3. **Ảnh hưởng thực tế bắt đầu** (`impact_started_at`): yêu cầu người dùng thất bại, độ trễ vượt mức chấp nhận hoặc dữ liệu không được xử lý đúng.
+1. **Defect introduced into the system** (`defect_introduced_at`): a deployment ships a bug, even before any user is affected.
+2. **Trigger activated** (`triggered_at`): a feature flag is enabled, traffic surges, a certificate expires, or a dependency degrades.
+3. **Actual impact started** (`impact_started_at`): user requests fail, latency exceeds acceptable limits, or data is processed incorrectly.
 
-Đối với báo cáo **thời gian người dùng chịu ảnh hưởng**, mốc quan trọng là `impact_started_at`, **không mặc định là thời điểm deploy**. Ví dụ: bản deploy chứa bug lúc 08:55, nhưng nhánh lỗi chỉ nhận request đầu tiên lúc 09:02. Nếu không có ảnh hưởng trước 09:02, tính thời gian gián đoạn từ 08:55 sẽ phóng đại thời gian chịu ảnh hưởng.
+For reporting **how long users suffered impact**, the key milestone is `impact_started_at`, **not the deployment time by default**. For instance, a buggy release deploys at 08:55, but the faulty code path receives its first request at 09:02. If there was no impact before 09:02, measuring outage duration from 08:55 exaggerates user-facing downtime.
 
-Ở tình huống khác, một tác vụ chạy ngầm ghi dữ liệu sai từ 01:00, nhưng khách hàng chỉ phát hiện vào 08:30. Mốc ảnh hưởng có thể là 01:00, ngay cả khi API luôn trả HTTP 200. Vì thế tiêu chí “ảnh hưởng” phải bám vào **kết quả nghiệp vụ, chất lượng dữ liệu và SLO**, không chỉ trạng thái máy chủ.
+In another scenario, a background job writes corrupted data starting at 01:00, but customers only notice at 08:30. Impact start may be 01:00 even though the API returned HTTP 200 the entire time. Therefore, "impact" criteria must anchor on **business outcomes, data quality, and SLOs**, not just server status.
 
-## 2. Các mốc lân cận không được gộp vào ba mốc chính
+## 2. Adjacent Milestones That Must Not Be Merged into the Main Three
 
-Incident timeline thường có thêm những thời điểm liên quan. Chúng cung cấp ngữ cảnh, nhưng không thay thế nhau:
+An incident timeline often includes related timestamps. They provide context, but they are not interchangeable:
 
-| Trường thông dụng | Ý nghĩa | Không nên nhầm với |
+| Common Field | Meaning | Do Not Confuse With |
 |---|---|---|
-| `first_alert_fired_at` | Rule giám sát lần đầu sinh alert liên quan. | Lúc con người đọc cảnh báo hoặc công bố sự cố. |
-| `first_customer_report_at` | Hỗ trợ nhận phản ánh đầu tiên có thể liên hệ với incident. | Lúc ảnh hưởng bắt đầu. |
-| `notified_at` | Thông báo được gửi đến đội trực hoặc hệ thống paging. | `acknowledged_at`: người trực đã nhận trách nhiệm. |
-| `acknowledged_at` | On-call xác nhận đã nhận và sẽ xử lý tín hiệu. | `declared_at`: sự cố được công bố với mức độ và cơ chế điều phối. |
-| `declared_at` | Tổ chức công bố incident **trong quy trình ứng phó**. | `public_announcement_at`: thông báo ra khách hàng/công chúng. |
-| `mitigated_at` | Biện pháp đã làm giảm đáng kể ảnh hưởng. | `recovered_at`: các tiêu chí phục hồi được xác minh. |
-| `recovered_at` | Ảnh hưởng kết thúc và dịch vụ được xác nhận phục hồi. | `closed_at`: hoàn tất đóng điều phối, thông báo và bàn giao việc tồn. |
+| `first_alert_fired_at` | Monitoring rule first generated a related alert. | When a human read the alert or declared the incident. |
+| `first_customer_report_at` | Support received the first report linked to the incident. | When impact actually started. |
+| `notified_at` | Notification was dispatched to the on-call team or paging system. | `acknowledged_at`: the on-call responder accepted ownership. |
+| `acknowledged_at` | On-call confirmed receipt and took ownership of investigating the signal. | `declared_at`: the incident was formally declared with severity and coordination. |
+| `declared_at` | Organization declared the incident **inside the response process**. | `public_announcement_at`: notification sent to customers/the public. |
+| `mitigated_at` | An action significantly reduced the impact. | `recovered_at`: recovery criteria have been verified. |
+| `recovered_at` | Impact ended and the service is confirmed recovered. | `closed_at`: coordination closure, communications, and follow-up handoff completed. |
 
-Đặc biệt, từ **“công bố” có hai ngữ cảnh** cần đặt tên rõ:
+In particular, **"announcement/declaration" has two contexts** that must be named explicitly:
 
-- **Declare an incident**: xác nhận chính thức trong vận hành, ví dụ tạo `INC-2026-041`, ghi severity, chỉ định Incident Commander (IC), mở kênh điều phối.
-- **Announce to stakeholders/customers**: phát thông báo sự cố qua status page, email, hỗ trợ khách hàng hoặc kênh liên lạc liên quan.
+- **Declare an incident**: formal operational confirmation—for example creating `INC-2026-041`, setting severity, assigning an Incident Commander (IC), and opening a coordination channel.
+- **Announce to stakeholders/customers**: publishing an incident notice via a status page, email, customer support, or relevant communication channels.
 
-Hai mốc này có thể khác nhau. Một tổ chức có thể công bố nội bộ lúc 09:14 và gửi thông báo khách hàng lúc 09:18. **Không dùng `declared_at` để đại diện cho lúc khách hàng nhận thông báo** nếu muốn đánh giá tốc độ truyền thông.
+These two timestamps can differ. An organization might declare internally at 09:14 and send a customer update at 09:18. **Do not use `declared_at` as a proxy for when customers were notified** if you want to evaluate communication speed.
 
-## 3. Ví dụ đầy đủ: cùng một incident, nhiều “thời điểm bắt đầu”
+## 3. Complete Example: One Incident, Multiple "Start Times"
 
-Giả sử dịch vụ checkout phục vụ thanh toán trực tuyến tại vùng A. Một phiên bản mới có lỗi trong đường định tuyến đến cổng thanh toán. Timeline được thống nhất sau khi đối chiếu log, alert và bản ghi điều phối:
+Suppose the checkout service handles online payments in region A. A new release introduces a bug in the routing path to the payment gateway. The timeline is reconciled after reviewing logs, alerts, and coordination records:
 
-| Thời gian (UTC+07:00) | Diễn biến | Mốc cần ghi |
+| Time (UTC+07:00) | Event | Milestone to Record |
 |---|---|---|
-| **08:55** | Deploy phiên bản chứa bug; chưa có bằng chứng người dùng bị ảnh hưởng. | `defect_introduced_at` hoặc deploy event. |
-| **09:02** | Tỷ lệ checkout thất bại tăng rõ rệt; trace và log cho thấy request lỗi đầu tiên trong phạm vi sự cố. | **`impact_started_at`**. |
-| **09:07** | Rule theo dõi tỷ lệ thành công kích hoạt alert liên quan. | **`detected_at`** theo quy ước lấy mốc alert. |
-| **09:09** | On-call xác nhận đã nhận cảnh báo và kiểm tra tín hiệu. | `acknowledged_at`. |
-| **09:14** | On-call/IC ghi nhận incident SEV2, tạo kênh phối hợp và thông báo các nhóm phụ trách. | **`declared_at`**. |
-| **09:18** | Status page cập nhật “đang điều tra sự cố checkout ở vùng A”. | `public_announcement_at`. |
-| **09:25** | Tắt đường định tuyến lỗi; tỷ lệ lỗi giảm đáng kể, nhưng còn giao dịch cần xử lý lại. | `mitigated_at`. |
-| **09:38** | Xác minh thanh toán end-to-end, xử lý backlog, kiểm tra tính ổn định; IC xác nhận phục hồi. | `recovered_at`. |
-| **09:45** | Thông báo phục hồi, bàn giao theo dõi hậu sự cố và đóng kênh ứng phó khẩn cấp. | `closed_at`. |
+| **08:55** | Buggy version deployed; no evidence of user impact yet. | `defect_introduced_at` or deploy event. |
+| **09:02** | Checkout failure rate spikes sharply; traces and logs show the first failing request within incident scope. | **`impact_started_at`**. |
+| **09:07** | Success-rate monitoring rule fires the related alert. | **`detected_at`** under the alert-based convention. |
+| **09:09** | On-call acknowledges the page and checks signals. | `acknowledged_at`. |
+| **09:14** | On-call/IC logs a SEV2 incident, opens the coordination channel, and notifies owning teams. | **`declared_at`**. |
+| **09:18** | Status page updated with "Investigating checkout issues in region A." | `public_announcement_at`. |
+| **09:25** | Faulty routing disabled; error rate drops markedly, though transactions still need reprocessing. | `mitigated_at`. |
+| **09:38** | End-to-end payments verified, backlog drained, stability checked; IC confirms recovery. | `recovered_at`. |
+| **09:45** | Recovery notice sent, post-incident monitoring handed off, emergency response channel closed. | `closed_at`. |
 
 ```mermaid
 flowchart LR
-    A["08:55<br/>Deploy có lỗi"] --> B["09:02<br/>Bắt đầu ảnh hưởng"]
-    B --> C["09:07<br/>Phát hiện"]
-    C --> D["09:09<br/>On-call tiếp nhận"]
-    D --> E["09:14<br/>Công bố incident"]
-    E --> F["09:18<br/>Thông báo khách hàng"]
-    F --> G["09:25<br/>Giảm thiểu"]
-    G --> H["09:38<br/>Xác nhận phục hồi"]
-    H --> I["09:45<br/>Đóng"]
+    A["08:55<br/>Faulty deploy"] --> B["09:02<br/>Impact starts"]
+    B --> C["09:07<br/>Detected"]
+    C --> D["09:09<br/>On-call acknowledged"]
+    D --> E["09:14<br/>Incident declared"]
+    E --> F["09:18<br/>Customer notice"]
+    F --> G["09:25<br/>Mitigated"]
+    G --> H["09:38<br/>Confirmed recovery"]
+    H --> I["09:45<br/>Closed"]
 ```
 
-Trong tình huống này:
+In this scenario:
 
-- **09:02** trả lời “Khi nào người dùng bắt đầu chịu ảnh hưởng?”.
-- **09:07** trả lời “Khi nào hệ thống/đội ứng phó có tín hiệu phát hiện được incident theo quy ước?”.
-- **09:14** trả lời “Khi nào cơ chế Incident Command được kích hoạt?”.
-- **09:18** trả lời “Khi nào khách hàng bắt đầu được thông báo công khai?”.
+- **09:02** answers "When did users begin experiencing impact?"
+- **09:07** answers "When did the system/response team have a recognized detection signal under the convention?"
+- **09:14** answers "When was the Incident Command mechanism activated?"
+- **09:18** answers "When were customers first publicly notified?"
 
-Đội kỹ thuật có thể khôi phục dịch vụ bằng cách tắt tính năng lỗi mà chưa biết toàn bộ nguyên nhân gốc. Khi viết postmortem, cần tách **thời điểm xác định nguyên nhân** khỏi những mốc trên, vì việc tìm được nguyên nhân có thể diễn ra sau khi incident đã đóng.
+Engineering can restore the service by disabling the faulty feature without knowing the full root cause yet. When writing the postmortem, separate **when the root cause was identified** from these milestones, because root cause discovery may happen after the incident is closed.
 
-## 4. Xác định thời điểm ảnh hưởng bắt đầu: bằng chứng nào đủ tin cậy?
+## 4. Determining Impact Start Time: What Evidence Is Trustworthy?
 
-`impact_started_at` thường là mốc khó xác định nhất. Hệ thống có thể không đo được toàn bộ luồng nghiệp vụ, cảnh báo có độ trễ hoặc lỗi chỉ tác động đến một nhóm nhỏ. Vì vậy, cần kết hợp bằng chứng và mô tả rõ giới hạn suy luận.
+`impact_started_at` is often the hardest timestamp to pin down. Systems may not instrument every business flow, alerts have evaluation lag, or errors may affect only a small segment. Combine multiple sources and clearly document the limits of inference.
 
-### 4.1. Xác định phạm vi và tiêu chí “có ảnh hưởng”
+### 4.1. Define the Scope and Criteria for "Impact"
 
-Trước khi lấy timestamp, xác định **đang đo ảnh hưởng nào**: toàn bộ checkout, riêng ví điện tử, một vùng địa lý, khách hàng sử dụng phiên bản cũ, hay tác vụ xử lý nền. Một lỗi 5xx lẻ tẻ ở mức nền không đương nhiên là lúc bắt đầu incident.
+Before picking a timestamp, clarify **which impact is being measured**: all checkouts, only e-wallets, one geographic region, users on an older app version, or a background job. A stray 5xx error at baseline levels does not automatically mark the start of an incident.
 
-Ví dụ một dịch vụ luôn có 0,1–0,3% lỗi do request hợp lệ bị người dùng hủy. Nếu lúc 09:02 tỷ lệ lỗi nhảy lên 12% và giữ ở mức bất thường, mốc 09:02 có thể phù hợp hơn timestamp của một 5xx đơn lẻ lúc 08:48. Điều này phải dựa trên **ngưỡng, SLI hoặc tiêu chí ảnh hưởng được chấp nhận** của dịch vụ, thay vì chọn tùy tiện timestamp làm báo cáo đẹp hơn.
+For example, a service always sees 0.1–0.3% errors due to legitimate user-cancelled requests. If at 09:02 the error rate jumps to 12% and stays abnormal, 09:02 is far more appropriate than the timestamp of an isolated 5xx at 08:48. This decision must rest on the service's **thresholds, SLIs, or agreed impact criteria**, rather than cherry-picking a timestamp to make a report look better.
 
-### 4.2. Đối chiếu nhiều loại dữ liệu
+### 4.2. Cross-Check Multiple Data Types
 
-| Nguồn | Giúp xác định | Giới hạn thường gặp |
+| Source | Helps Identify | Common Limitations |
 |---|---|---|
-| Log ứng dụng có timestamp của request | Lỗi đầu tiên, mã lỗi, loại giao dịch, phạm vi người dùng. | Thiếu log, sai đồng hồ, sampling hoặc chưa log lỗi nghiệp vụ. |
-| Traces phân tán | Đường gọi và dependency bắt đầu chậm/lỗi. | Sampling, phân biệt thời điểm span bắt đầu và lúc trace được ghi nhận. |
-| Metrics SLI | Thay đổi về tỷ lệ thành công, latency, tính liên tục của ảnh hưởng. | Độ phân giải theo bucket 1–5 phút, trễ thu thập, thiếu traffic. |
-| Dữ liệu nghiệp vụ | Đơn hàng/chi trả không hoàn tất, giao dịch trùng, sai lệch dữ liệu. | Có thể chỉ được đối soát sau nhiều giờ. |
-| Synthetic checks | Khả năng thực hiện một luồng chuẩn tại thời điểm kiểm tra. | Không đại diện cho tất cả khu vực, thiết bị và kịch bản người dùng. |
-| Ticket khách hàng | Dấu hiệu ảnh hưởng thực tế và ngữ cảnh khó thấy trong giám sát. | Thời gian khách gửi ticket thường **muộn hơn** thời điểm lỗi bắt đầu. |
-| Audit thay đổi, deploy, feature flag | Tác nhân/giả thuyết làm lỗi bắt đầu xuất hiện. | Tương quan thời gian không chứng minh chính là lúc ảnh hưởng bắt đầu. |
+| Application logs with request timestamps | First errors, error codes, transaction types, affected user scope. | Missing logs, clock skew, sampling, or unlogged business errors. |
+| Distributed traces | Call path and dependency where slowdowns/errors began. | Sampling; distinguishing span start time from when the trace was ingested. |
+| SLI metrics | Shifts in success rate, latency, continuity of impact. | 1–5 minute bucket resolution, scrape/collection lag, low traffic. |
+| Business data | Unfinished orders/payouts, duplicate transactions, data mismatches. | Reconciliation may only run hours later. |
+| Synthetic checks | Ability to execute a canonical flow at probe time. | Does not represent all regions, devices, and user scenarios. |
+| Customer tickets | Real-world impact evidence and context invisible to monitoring. | Ticket submission time is usually **later** than when errors began. |
+| Change, deploy, feature-flag audits | Trigger/hypothesis for when the fault appeared. | Temporal correlation does not prove when impact started. |
 
-Không nên suy ra rằng thời điểm xuất hiện log trong công cụ tìm kiếm là lúc sự kiện xảy ra. Cần phân biệt:
+Do not assume that the time a log appears in a search tool is when the event happened. Distinguish:
 
-- **Event time**: thời điểm request/giao dịch/lỗi thực sự xảy ra trong nguồn dữ liệu.
-- **Ingestion time**: thời điểm pipeline nhận hoặc lưu event; có thể trễ do buffer, retry, kết nối đứt.
-- **Query/observation time**: thời điểm kỹ sư nhìn thấy event trên dashboard hoặc truy vấn.
+- **Event time**: when the request/transaction/error actually occurred at the source.
+- **Ingestion time**: when the pipeline received or stored the event; can lag due to buffering, retries, or network drops.
+- **Query/observation time**: when an engineer saw the event on a dashboard or query result.
 
-Ví dụ log ghi `event_time=09:02:13` nhưng đến `09:05:40` mới được đẩy vào hệ thống tập trung. Dùng 09:05:40 cho `impact_started_at` sẽ làm ngắn giả tạo khoảng trễ phát hiện. Tuy nhiên, nếu đồng hồ máy chủ sai, phải hiệu chỉnh/ghi rõ độ tin cậy thay vì mặc nhiên tin timestamp trong log.
+For example, a log records `event_time=09:02:13` but is not ingested into the central store until `09:05:40`. Using 09:05:40 for `impact_started_at` artificially shrinks detection delay. However, if server clocks are skewed, adjust or document the confidence rather than trusting raw log timestamps blindly.
 
-### 4.3. Diễn đạt mức chắc chắn
+### 4.3. Expressing Certainty Levels
 
-Hồ sơ incident nên ghi `impact_started_at` cùng **nguồn và mức tin cậy**. Có thể dùng:
+The incident record should store `impact_started_at` alongside its **source and confidence level**. You can use:
 
-- **Confirmed**: log giao dịch, audit hoặc hệ thống đo lường đầy đủ cho thấy mốc rõ ràng trong phạm vi đã xác định.
-- **Estimated**: suy ra từ bucket metrics, dữ liệu rời rạc hoặc đối chiếu báo cáo khách hàng.
-- **Unknown**: chưa có bằng chứng đủ để xác định; cần ghi nhận thiếu sót này như một điểm cải tiến quan sát.
+- **Confirmed**: transaction logs, audit records, or complete telemetry show a clear timestamp within the defined scope.
+- **Estimated**: inferred from metric buckets, sparse data, or cross-checking customer reports.
+- **Unknown**: insufficient evidence to determine; record this gap as an observability improvement item.
 
-Nếu metrics cho thấy bucket 09:00–09:05 đã suy giảm nhưng log chi tiết bị thiếu, không nên tự điền một giờ chính xác đến từng giây. Có thể ghi:
+If metrics show the 09:00–09:05 bucket degraded while detailed logs are missing, do not fabricate a second-level timestamp. Write:
 
-> “Ảnh hưởng bắt đầu **ước lượng trong khoảng 09:00–09:05 UTC+07:00**; dữ liệu metrics có độ phân giải 5 phút, chưa đủ để xác định chính xác đến từng giây.”
+> "Impact started **estimated within 09:00–09:05 UTC+07:00**; metric data has 5-minute resolution, insufficient to pinpoint to the exact second."
 
-Khi điều tra sâu hơn, mốc ước lượng có thể được **hiệu chỉnh có lưu lịch sử**. Không âm thầm sửa timeline để phù hợp báo cáo đã gửi; nên nêu lý do và nguồn mới.
+As deeper investigation proceeds, estimated timestamps can be **refined with an audit trail**. Never silently edit the timeline to match previously sent reports; state the reason and new source.
 
-## 5. Xác định thời điểm phát hiện: tín hiệu xuất hiện khác với con người phản hồi
+## 5. Determining Detection Time: Signal Appearance Differs from Human Response
 
-Một cảnh báo có thể đã phát trước khi người trực mở điện thoại; ticket khách hàng có thể xuất hiện trước dashboard alert. Vì vậy, tổ chức cần quy ước rõ cách gán `detected_at`.
+An alert may fire before the on-call engineer unlocks their phone; a customer ticket may arrive before a dashboard alert fires. Therefore, organizations need an explicit convention for assigning `detected_at`.
 
-### 5.1. Chọn quy ước phát hiện trước khi tính chỉ số
+### 5.1. Choose a Detection Convention Before Computing Metrics
 
-Hai quy ước phổ biến:
+Two common conventions:
 
-1. **Phát hiện bởi hệ thống**: `detected_at` là mốc alert/actionable signal đầu tiên được sinh ra và liên kết chính xác với incident.
-2. **Phát hiện bởi người vận hành**: `detected_at` là mốc con người lần đầu nhận diện bất thường có ý nghĩa từ alert, ticket hoặc quan sát trực tiếp.
+1. **System-detected**: `detected_at` is when the first actionable alert/signal was generated and accurately linked to the incident.
+2. **Human-recognized**: `detected_at` is when a human first recognized a meaningful anomaly from an alert, ticket, or direct observation.
 
-Không có một tên biến duy nhất được mọi tổ chức dùng giống nhau. Để tránh tranh cãi khi tổng hợp số liệu, có thể lưu **cả hai**:
+No single variable name is used identically across all organizations. To avoid disputes when aggregating metrics, you can store **both**:
 
 ```yaml
 first_signal_at: '2026-12-01T09:07:00+07:00'
@@ -159,115 +159,115 @@ detected_at: '2026-12-01T09:07:00+07:00'
 detection_convention: 'first actionable monitoring signal'
 ```
 
-Với quy ước này, việc alert phát lúc 09:07 và người trực xác nhận lúc 09:09 tạo ra **2 phút trễ tiếp nhận**, một vấn đề khác với **5 phút trễ phát hiện** tính từ 09:02. Nếu tổ chức chọn quy ước “người vận hành nhận diện”, phải tính lại theo 09:09 và gắn nhãn cho rõ.
+Under this convention, the alert firing at 09:07 and on-call acknowledging at 09:09 yields a **2-minute acknowledgment delay**, which is a separate issue from the **5-minute detection delay** measured from 09:02. If the organization uses the "human-recognized" convention, it must calculate from 09:09 and label that convention clearly.
 
-### 5.2. Cảnh báo nhiễu và phát hiện sai
+### 5.2. Noisy Alerts and Missed Detections
 
-Không phải mọi log lỗi, metric spike hoặc alert đều là phát hiện incident. Ví dụ một alert CPU cao lúc 08:50 không liên quan đến lỗi checkout lúc 09:02; không thể dùng 08:50 làm mốc phát hiện chỉ vì nó xuất hiện sớm hơn. Chỉ chọn tín hiệu đầu tiên **có liên quan và đủ hành động** theo tiêu chí đã thống nhất.
+Not every error log, metric spike, or alert counts as incident detection. For example, an unrelated high-CPU alert at 08:50 has no connection to checkout errors starting at 09:02; you cannot use 08:50 as `detected_at` merely because it happened earlier. Pick only the first **relevant and actionable** signal per agreed criteria.
 
-Nếu cảnh báo checkout phát lúc 09:07 nhưng bị đánh dấu false positive, đến 09:20 khách hàng mới phản ánh, postmortem vẫn cần ghi lại alert 09:07. Điều tra xem alert đã có đủ thông tin để nhận diện incident hay chưa, ai nhận được và vì sao bị bỏ qua. Tùy quy ước, `detected_at` có thể là 09:07 hoặc 09:20, nhưng không được âm thầm xóa bằng chứng cảnh báo sớm.
+If a checkout alert fired at 09:07 but was dismissed as a false positive, and customers only complained at 09:20, the postmortem must still record the 09:07 alert. Investigate whether the alert carried enough context to recognize the incident, who received it, and why it was overlooked. Depending on the convention, `detected_at` might be 09:07 or 09:20, but early warning evidence must never be silently erased.
 
-### 5.3. Phát hiện sớm hơn khi có ảnh hưởng
+### 5.3. Detection Before Impact Occurs
 
-Monitoring dự báo đôi khi phát hiện nguy cơ **trước khi người dùng chịu ảnh hưởng**: ổ đĩa sắp đầy, chứng chỉ chuẩn bị hết hạn, tỷ lệ lỗi canary bất thường trước khi rollout toàn bộ. Nếu đội vận hành tuyên bố incident chủ động, mốc `detected_at` hoặc `declared_at` có thể **sớm hơn** `impact_started_at`, thậm chí ảnh hưởng thực tế không bao giờ xảy ra.
+Predictive monitoring sometimes detects risk **before users suffer impact**: disk nearly full, certificate nearing expiration, or abnormal canary error rates before full rollout. If operations proactively declares an incident, `detected_at` or `declared_at` can be **earlier** than `impact_started_at`—or real user impact may never occur at all.
 
-Những sự kiện phòng ngừa nên được phân loại nhất quán theo quy trình của tổ chức (ví dụ incident phòng ngừa, near miss hoặc operational event). Không ép timeline theo thứ tự cố định và không tạo một `impact_started_at` giả chỉ để công thức cho ra số dương.
+Such preventive events should be classified consistently under organizational policy (e.g., preventive incident, near miss, or operational event). Do not force timelines into a fixed order, and do not invent a fake `impact_started_at` just so formulas yield positive numbers.
 
-## 6. Xác định thời điểm công bố: quyết định kích hoạt Incident Command
+## 6. Determining Declaration Time: The Decision to Activate Incident Command
 
-`declared_at` là khi một người hoặc quy tắc tự động **chính thức kích hoạt ứng phó sự cố**, thường được thể hiện qua bản ghi incident có thể kiểm tra lại. Với sự cố đáng kể, bản ghi nên có:
+`declared_at` is when a person or automated rule **formally activates incident response**, typically represented by an auditable incident record. For significant incidents, the record should contain:
 
-- **Incident ID** và thời điểm công bố (ghi cả múi giờ).
-- **Mức độ nghiêm trọng tạm thời** dựa trên tác động thực tế/tiềm ẩn, ví dụ SEV1, SEV2.
-- **Phạm vi tác động đã xác minh** và những điều chưa biết.
-- **Incident Commander hoặc người nhận trách nhiệm** cùng nhóm kỹ thuật liên quan.
-- **Kênh điều phối**, trạng thái hiện tại và lịch cập nhật tiếp theo.
+- **Incident ID** and declaration timestamp (with timezone).
+- **Provisional severity** based on actual or potential impact, such as SEV1 or SEV2.
+- **Verified impact scope** and known unknowns.
+- **Incident Commander or accountable owner** along with involved engineering teams.
+- **Coordination channel**, current status, and next update schedule.
 
-Ví dụ một thông báo công bố nội bộ:
+Example internal declaration message:
 
-> **09:14 UTC+07:00 — DECLARED — INC-2026-041 (SEV2, tạm thời).** Checkout tại vùng A có tỷ lệ lỗi tăng từ khoảng 09:02; phát hiện qua alert lúc 09:07. Đang điều tra, chưa kết luận nguyên nhân. IC: người trực vận hành. Cập nhật tình trạng lúc 09:25.
+> **09:14 UTC+07:00 — DECLARED — INC-2026-041 (SEV2, provisional).** Region A checkout error rate elevated since ~09:02; detected via alert at 09:07. Investigating, cause not yet confirmed. IC: on-call ops. Next status update at 09:25.
 
-Không cần đợi có nguyên nhân gốc mới công bố. Việc công bố dựa trên **mức độ ảnh hưởng và nhu cầu phối hợp**, sau đó có thể nâng/hạ severity khi có bằng chứng. Điều này đặc biệt quan trọng nếu cần phân vai Communications Lead, Technical Lead và người ghi timeline trước khi nhiều nhóm cùng sửa hệ thống.
+You do not need a root cause to declare. Declaration is driven by **impact level and coordination needs**, and severity can be adjusted up or down as evidence arrives. This is especially important when a Communications Lead, Technical Lead, and Scribe must be assigned before multiple teams start modifying production.
 
-### 6.1. Mốc công bố nên là thời điểm nào?
+### 6.1. Which Moment Counts as Declaration?
 
-Nếu một cuộc gọi bắt đầu lúc 09:10 nhưng chưa ai nhận trách nhiệm điều phối, rồi ticket incident được tạo lúc 09:14, tổ chức phải xác định quy ước của mình: công bố lúc **quyết định declare được ghi rõ** hay lúc **hệ thống incident ghi nhận**. Nên ưu tiên nguồn được tự động hóa và có thể kiểm toán, nhưng cũng ghi lại độ trễ nếu con người đã quyết định trước khi công cụ lưu.
+If a call starts at 09:10 with nobody yet taking coordination ownership, and an incident ticket is created at 09:14, the organization must define its convention: is declaration when **the decision to declare is stated** or when **the incident tool creates the record**? Prefer an automated, auditable source, while also noting the gap if a human decided earlier before the tool persisted it.
 
-Ví dụ:
+Example:
 
 ```text
-09:11 IC nói trong kênh trực: “Declare SEV2, tôi nhận IC”.
-09:14 Bot tạo ticket INC-2026-041 sau lỗi kết nối API.
+09:11 IC posts in on-call channel: "Declare SEV2, I'm taking IC."
+09:14 Bot creates ticket INC-2026-041 after an API connection error.
 ```
 
-Theo quy ước “mốc ra quyết định declare”, `declared_at=09:11`, `incident_record_created_at=09:14`. Theo quy ước “mốc tạo record”, `declared_at=09:14` và phải ghi 09:11 như một sự kiện điều phối trước đó. Chọn một quy ước cho toàn đội, ghi rõ vào runbook và áp dụng nhất quán.
+Under the "declaration decision time" convention, `declared_at=09:11`, `incident_record_created_at=09:14`. Under the "record creation time" convention, `declared_at=09:14` and 09:11 must be logged as a prior coordination event. Pick one convention for the team, document it in the runbook, and apply it consistently.
 
-### 6.2. Đừng nhầm công bố incident với thông báo ra bên ngoài
+### 6.2. Do Not Confuse Incident Declaration with External Announcement
 
-Thông báo ra khách hàng phụ thuộc chính sách truyền thông, phạm vi ảnh hưởng và đầu mối phê duyệt. Thời điểm gửi bản cập nhật trên status page thường **muộn hơn** lúc declare, nhưng có thể có trường hợp khách hàng được hỗ trợ trả lời ngay trước khi sự cố được công bố nội bộ.
+Customer communication depends on communication policies, impact scope, and approval owners. Status page updates are typically **later** than declaration, though occasionally support replies to a customer right before an incident is formally declared internally.
 
-Ví dụ hai sự kiện riêng:
+Example of two separate events:
 
 ```text
 declared_at             = 2026-12-01T09:14:00+07:00
 public_announcement_at  = 2026-12-01T09:18:00+07:00
 ```
 
-Phân biệt giúp đánh giá hai năng lực: **điều phối nội bộ** và **truyền thông có trách nhiệm**. Không dựa vào thời điểm cập nhật status page để thay thế mốc declare, và không coi tạo ticket là đã thông báo đến khách hàng.
+Keeping them distinct lets you evaluate two capabilities: **internal coordination** and **responsible communication**. Do not use status page update times as a stand-in for declaration time, and do not treat ticket creation as having notified customers.
 
-## 7. Tính các khoảng trễ: cùng một incident, nhiều chỉ số
+## 7. Calculating Delays: One Incident, Multiple Metrics
 
-Đặt:
+Let:
 
 - `T0` = `impact_started_at`
 - `T1` = `detected_at`
 - `T2` = `declared_at`
 - `T3` = `recovered_at`
 
-Khi timeline của một sự cố đã diễn ra theo thứ tự `T0 ≤ T1 ≤ T2 ≤ T3`, các khoảng thời gian có ý nghĩa:
+When an incident's timeline follows `T0 ≤ T1 ≤ T2 ≤ T3`, the meaningful intervals are:
 
-| Phép tính | Tên gợi ý | Câu hỏi vận hành |
+| Calculation | Suggested Name | Operational Question |
 |---|---|---|
-| `T1 - T0` | **Detection delay** / thời gian đến phát hiện | Tổ chức nhận ra ảnh hưởng chậm bao lâu? |
-| `T2 - T1` | **Declaration delay** / thời gian từ phát hiện đến công bố | Sau khi biết sự cố, mất bao lâu để kích hoạt ứng phó? |
-| `T2 - T0` | **Time to declaration from impact** | Bao lâu người dùng chịu ảnh hưởng trước khi incident được công bố? |
-| `T3 - T0` | **Impact duration to confirmed recovery** | Tổng thời gian ảnh hưởng đến khi dịch vụ được xác nhận phục hồi là bao lâu? |
+| `T1 - T0` | **Detection delay** / time to detect | How slowly did the organization recognize the impact? |
+| `T2 - T1` | **Declaration delay** / time from detection to declaration | After knowing about the issue, how long did it take to activate response? |
+| `T2 - T0` | **Time to declaration from impact** | How long did users suffer impact before the incident was declared? |
+| `T3 - T0` | **Impact duration to confirmed recovery** | What was the total duration of impact until the service was confirmed recovered? |
 
-Áp dụng ví dụ ở mục 3:
+Applying the example from Section 3:
 
 ```text
 T0 = 09:02  |  T1 = 09:07  |  T2 = 09:14  |  T3 = 09:38
 
-Detection delay           = 09:07 - 09:02 =  5 phút
-Declaration delay         = 09:14 - 09:07 =  7 phút
-Impact-to-declaration     = 09:14 - 09:02 = 12 phút
-Impact-to-recovery        = 09:38 - 09:02 = 36 phút
+Detection delay           = 09:07 - 09:02 =  5 minutes
+Declaration delay         = 09:14 - 09:07 =  7 minutes
+Impact-to-declaration     = 09:14 - 09:02 = 12 minutes
+Impact-to-recovery        = 09:38 - 09:02 = 36 minutes
 ```
 
-Đây là **thời lượng của một incident**, chưa phải giá trị **mean**. Nếu muốn báo cáo **MTTD** (mean time to detect), cần lấy trung bình `detection delay` trên một tập sự cố có cùng quy ước, rồi nêu rõ mẫu và thời kỳ. Nhiều nhóm cũng theo dõi median/p90/p95 vì một số incident kéo dài có thể làm méo giá trị trung bình.
+These are **durations for a single incident**, not **mean** values. To report **MTTD** (mean time to detect), average `detection delay` across a set of incidents sharing the same convention, and state the sample and time period explicitly. Many teams also track median/p90/p95 because a few long incidents skew the arithmetic mean.
 
-Tên **MTTR** dễ gây nhầm vì có nơi hiểu là *mean time to repair*, có nơi là *mean time to restore/recover*; điểm bắt đầu có thể là `detected_at` thay vì `impact_started_at`. Vì vậy, báo cáo cần công bố **công thức cụ thể và sự kiện nào được lấy làm mốc**. Đừng so sánh hai đội nếu họ dùng định nghĩa khác nhau.
+The name **MTTR** easily causes confusion because some define it as *mean time to repair*, others as *mean time to restore/recover*; and the starting point might be `detected_at` instead of `impact_started_at`. Therefore, reports must publish **the exact formula and which event serves as the anchor**. Never compare two teams if they use different definitions.
 
-### 7.1. Khi mốc bắt đầu chỉ là ước lượng
+### 7.1. When Impact Start Is Only an Estimate
 
-Nếu biết `impact_started_at` nằm trong **09:00–09:05**, còn `detected_at=09:08`, thì khoảng trễ phát hiện chỉ có thể suy ra **từ 3 đến 8 phút**. Không nên đưa ra con số “6 phút chính xác” nếu nguồn dữ liệu không hỗ trợ mức chính xác đó.
+If `impact_started_at` falls somewhere in **09:00–09:05** and `detected_at=09:08`, the detection delay can only be bounded as **3 to 8 minutes**. Do not report "exactly 6 minutes" if the source data does not support that precision.
 
-Trong dashboard nội bộ có thể dùng mốc ước lượng kèm cờ `estimated`; khi phân tích quyết định, nên thể hiện khoảng giá trị và bổ sung hành động cải tiến telemetry.
+Internal dashboards can use an estimated timestamp flagged with `estimated`; when analyzing decisions, display the range and add an action item to improve telemetry.
 
-### 7.2. Khi timeline không theo thứ tự thông thường
+### 7.2. When Timelines Do Not Follow the Standard Order
 
-- **Phát hiện trước ảnh hưởng:** cảnh báo dự báo nguy cơ hoặc canary phát hiện trước khách hàng production. Đánh dấu `preventive`/`near_miss`; không ép `detection delay` về 0 rồi coi là gián đoạn đã xảy ra.
-- **Công bố trước khi có bằng chứng lỗi:** IC declare vì rủi ro nghiêm trọng chưa xác minh; sau đó mới phát hiện impact thực tế. Giữ nguyên mốc declare và bổ sung thông tin điều tra.
-- **Không biết impact start:** để trường thời gian là `unknown`/`null` theo schema, không lấy `detected_at` thay thế mà không chú thích.
-- **Phát hiện sau khi ảnh hưởng đã kết thúc:** lỗi âm thầm chỉ lộ ra trong đối soát ngày hôm sau; `recovered_at` có thể sớm hơn `detected_at`. Vẫn cần điều tra dữ liệu, đánh giá hậu quả và công bố theo chính sách.
+- **Detected before impact:** predictive risk alerts or canaries catch a fault before production users are affected. Mark as `preventive`/`near_miss`; do not clamp `detection delay` to 0 and count it as an outage that occurred.
+- **Declared before error evidence:** the IC declares due to severe unverified risk; real impact is confirmed later. Preserve the declaration timestamp and add investigation details.
+- **Unknown impact start:** store the field as `unknown`/`null` per schema rather than silently substituting `detected_at` without annotation.
+- **Detected after impact ended:** a silent error surfaces only in next-day reconciliation; `recovered_at` may precede `detected_at`. Still investigate the data, assess consequences, and report per policy.
 
-Với các trường hợp ngoại lệ, **công thức đo thời gian phải có điều kiện áp dụng**, và phần tổng hợp số liệu nên phân nhóm phù hợp thay vì cố sửa timestamp cho “đẹp”.
+For exception cases, **duration formulas must have applicability conditions**, and metric aggregations should group them appropriately rather than massaging timestamps to look "clean."
 
-## 8. Lưu một timeline có thể kiểm toán và bàn giao
+## 8. Storing an Auditable, Handover-Ready Timeline
 
-Khi chuyển ca, điều tra postmortem hoặc trao đổi với đội hỗ trợ khách hàng, timeline cần cho phép người đọc **tái dựng sự kiện từ bằng chứng**. Ít nhất mỗi sự kiện nên chứa: timestamp, loại mốc, nguồn, người/hệ thống ghi nhận, mức tin cậy và mô tả.
+During shift handoffs, postmortem investigations, or discussions with customer support, the timeline must allow readers to **reconstruct events from evidence**. At minimum, each event should capture: timestamp, milestone type, source, recording person/system, confidence level, and description.
 
-### 8.1. Mẫu bản ghi YAML minh họa
+### 8.1. Illustrative YAML Record Sample
 
 ```yaml
 incident_id: INC-2026-041
@@ -278,10 +278,10 @@ timezone_policy: 'Timestamps use explicit ISO 8601 offsets'
 impact:
   started_at: '2026-12-01T09:02:00+07:00'
   confidence: estimated
-  scope: 'Checkout tại vùng A, tỷ lệ lỗi tăng bất thường'
+  scope: 'Checkout in region A, abnormal error rate spike'
   evidence:
-    - 'Truy vấn tỷ lệ thành công trên dashboard'
-    - 'Các trace checkout thất bại từ khoảng 09:02'
+    - 'Success-rate query on dashboard'
+    - 'Failed checkout traces starting around 09:02'
 
 detection:
   detected_at: '2026-12-01T09:07:00+07:00'
@@ -291,8 +291,8 @@ detection:
 
 declaration:
   declared_at: '2026-12-01T09:14:00+07:00'
-  actor: 'Incident Commander ca trực'
-  incident_channel: 'Kênh điều phối INC-2026-041'
+  actor: 'On-call Incident Commander'
+  incident_channel: 'Coordination channel INC-2026-041'
   public_announcement_at: '2026-12-01T09:18:00+07:00'
 
 response:
@@ -300,111 +300,111 @@ response:
   recovered_at: '2026-12-01T09:38:00+07:00'
   closed_at: '2026-12-01T09:45:00+07:00'
   recovery_evidence:
-    - 'SLI checkout ổn định trong cửa sổ quan sát'
-    - 'Synthetic checkout thành công'
-    - 'Đối soát và xử lý backlog giao dịch'
+    - 'Checkout SLI stable throughout observation window'
+    - 'Synthetic checkout succeeded'
+    - 'Transaction backlog reconciled and drained'
 ```
 
-Các nguồn bằng chứng trong ví dụ là mô tả rút gọn. Trong hệ thống thật, nên liên kết dashboard tại thời điểm sự cố, truy vấn log/trace, record paging, ticket và nội dung quyết định. Đối với dữ liệu nhạy cảm, dùng đường dẫn có kiểm soát truy cập và tránh đưa thông tin khách hàng vào timeline công khai.
+The evidence entries in the example are abbreviated descriptions. In production systems, link to the dashboard state at incident time, log/trace queries, paging records, tickets, and decision records. For sensitive data, use access-controlled links and avoid placing customer information in public timelines.
 
-### 8.2. Quy tắc timestamp và nguồn thời gian
+### 8.2. Timestamp and Time-Source Rules
 
-1. **Dùng timestamp có ngày, giờ và múi giờ** (ISO 8601 với `Z` hoặc offset như `+07:00`). Không lưu riêng chuỗi `09:14` trong hồ sơ nhiều ngày hoặc nhiều khu vực.
-2. **Đồng bộ đồng hồ hệ thống** và biết độ lệch có thể xảy ra. Nếu hai hệ thống lệch giờ, lấy timestamp từ nguồn đáng tin cậy hơn hoặc ghi rõ sai số; không suy ra thứ tự nhân quả từ vài mili giây chênh lệch.
-3. **Phân biệt event time, ingestion time, observation time**; metric bucket cần lưu độ phân giải.
-4. **Lưu nguyên bản và lịch sử hiệu chỉnh**: nếu `impact_started_at` đổi từ 09:05 sang 09:02 sau đối soát, ghi ai thay đổi, lúc nào và bằng chứng gì.
-5. **Ghi rõ trạng thái chứng cứ**: đã xác minh, ước lượng, giả thuyết, chưa biết. Postmortem có thể cập nhật điều tra mà không viết lại lời khai/bối cảnh thời điểm ứng phó.
-6. **Không dùng giờ gửi tin nhắn làm đại diện cho mọi sự kiện**: kỹ sư có thể gửi thông báo lúc 09:20 về một thao tác thực hiện lúc 09:17.
+1. **Use timestamps with date, time, and timezone** (ISO 8601 with `Z` or an offset like `+07:00`). Never store bare strings like `09:14` in multi-day or multi-region records.
+2. **Synchronize system clocks** and understand possible skew. If two systems are out of sync, use the more trustworthy clock or note the margin of error; never infer causality from a few milliseconds of difference.
+3. **Distinguish event time, ingestion time, and observation time**; metric buckets must record their resolution.
+4. **Preserve original values and revision history**: if `impact_started_at` moves from 09:05 to 09:02 after reconciliation, record who changed it, when, and with what evidence.
+5. **State evidence status clearly**: verified, estimated, hypothesis, unknown. Postmortems can update investigation findings without rewriting what responders knew at response time.
+6. **Do not use chat message send times as the timestamp for all events**: an engineer might post at 09:20 about an action executed at 09:17.
 
-### 8.3. Ghi nhận quyết định trong quá trình Incident Command
+### 8.3. Recording Decisions During Incident Command
 
-Mẫu một dòng timeline hữu dụng:
+Useful single-line timeline format:
 
-> `09:14+07:00 | DECLARED | IC ca trực công bố SEV2 vì checkout vùng A lỗi 12% | bằng chứng: dashboard/alert liên kết | next update: 09:25`
+> `09:14+07:00 | DECLARED | On-call IC declared SEV2 due to 12% checkout failure in region A | evidence: dashboard/alert link | next update: 09:25`
 
-Khi chuyển ca, người nhận cần biết **ảnh hưởng thực tế bắt đầu khi nào**, **đã được nhận biết bằng tín hiệu gì**, **khi nào chính thức công bố** và **ai đang chịu trách nhiệm**. Ba mốc đúng giúp người mới không phải đoán từ một đoạn chat dài.
+During shift handoffs, incoming responders need to know **when actual impact started**, **what signal detected it**, **when it was formally declared**, and **who is currently accountable**. Accurate timestamps keep newcomers from guessing by scrolling through long chat threads.
 
-## 9. Điều tra chênh lệch giữa các mốc để cải tiến năng lực ứng phó
+## 9. Investigating Gaps Between Milestones to Improve Response Capability
 
-Các khoảng chênh không chỉ phục vụ báo cáo KPI. Chúng chỉ ra **đoạn nào trong quy trình cần sửa**.
+Milestone gaps are not just KPI vanity metrics. They pinpoint **which stage of the process needs fixing**.
 
-| Quan sát | Có thể phản ánh | Hành động điều tra/cải tiến |
+| Observation | What It May Reflect | Investigation / Improvement Action |
 |---|---|---|
-| `impact_started_at → detected_at` dài | Thiếu SLI hướng người dùng, threshold chưa đúng, alert bị suppress, thiếu synthetic check hoặc lỗi âm thầm. | Bổ sung theo dõi kết quả nghiệp vụ, kiểm tra độ phủ theo vùng/tenant, giảm trễ pipeline và cảnh báo nhiễu. |
-| `detected_at → acknowledged_at` dài | On-call không nhận page, lịch trực sai, notification thất bại, alert bị bỏ qua. | Diễn tập paging, cấu hình escalation tự động, xác minh đường thông báo ngoài giờ. |
-| `acknowledged_at → declared_at` dài | Mơ hồ ai có quyền declare, tiêu chí SEV không rõ, mất thời gian tranh luận nguyên nhân. | Làm rõ ngưỡng declare, quyền hạn IC, mẫu thông báo và quy trình escalation trong runbook. |
-| `declared_at → public_announcement_at` dài | Chưa phân vai communications, thiếu mẫu thông báo, phê duyệt chậm. | Chuẩn hóa thông điệp ảnh hưởng/chưa biết/mốc cập nhật; diễn tập phối hợp hỗ trợ khách hàng. |
-| `mitigated_at → recovered_at` dài | Backlog, dữ liệu cần đối soát, hệ thống chưa ổn định hoặc tiêu chí phục hồi mơ hồ. | Bổ sung check end-to-end, dashboard xử lý nền và checklist phục hồi. |
+| Long `impact_started_at → detected_at` | Missing user-facing SLIs, poorly tuned thresholds, suppressed alerts, missing synthetic checks, or silent errors. | Add business-outcome tracking, check region/tenant coverage, reduce pipeline lag and alert noise. |
+| Long `detected_at → acknowledged_at` | On-call missed page, wrong schedule, notification delivery failure, alert ignored. | Drill paging flows, configure automatic escalation, verify off-hours notification paths. |
+| Long `acknowledged_at → declared_at` | Ambiguity over who may declare, unclear SEV criteria, time wasted debating root cause. | Clarify declaration thresholds, IC authority, notice templates, and escalation rules in runbooks. |
+| Long `declared_at → public_announcement_at` | Unassigned communications role, missing message templates, slow approvals. | Standardize templates for impact/unknowns/next-update; drill coordination with customer support. |
+| Long `mitigated_at → recovered_at` | Backlogs, data reconciliation, unstable system, or vague recovery criteria. | Add end-to-end checks, background-processing dashboards, and a recovery checklist. |
 
-Ví dụ khi thấy detection delay 27 phút, **không nên kết luận “on-call phản ứng chậm”** nếu alert chỉ phát ở phút 25. Vấn đề chính có thể nằm ở khả năng quan sát dịch vụ. Tương tự, declaration delay dài không nhất thiết là cá nhân thiếu quyết đoán: runbook có thể thiếu tiêu chí công bố, hoặc cơ chế tạo incident đang lỗi.
+For instance, seeing a 27-minute detection delay **does not justify concluding "on-call reacted slowly"** if the alert did not fire until minute 25. The primary gap likely lies in service observability. Similarly, a long declaration delay is not necessarily individual indecisiveness: the runbook may lack declaration criteria, or the incident creation automation may be broken.
 
-Trong postmortem không đổ lỗi, nên hỏi: “Tại thời điểm đó, người trực **nhìn thấy bằng chứng gì, có quyền làm gì và được hỗ trợ bởi công cụ nào?**” thay vì “Ai đáng lẽ phải biết sớm hơn?”. Kết quả nên là action item có chủ sở hữu, thời hạn và cách đo hiệu quả.
+In a blameless postmortem, ask: "At that moment, **what evidence did the responder see, what authority did they have, and what tools supported them?**" rather than "Who should have known sooner?" The output should be action items with owners, due dates, and ways to measure effectiveness.
 
-## 10. Tình huống dễ nhầm và cách xử lý
+## 10. Tricky Scenarios and How to Handle Them
 
-### Tình huống A: Khách hàng báo trước hệ thống giám sát
+### Scenario A: Customer Reports Before Monitoring Fires
 
-- 10:01: Một khách hàng thực hiện thanh toán nhưng không nhận kết quả.
-- 10:04: Khách hàng gửi ticket có đủ thông tin để nhận ra lỗi.
-- 10:08: Monitoring mới phát alert.
-- 10:12: On-call declare SEV2.
+- 10:01: A customer attempts checkout and receives no confirmation.
+- 10:04: Customer submits a ticket containing enough details to recognize the error.
+- 10:08: Monitoring fires an alert.
+- 10:12: On-call declares SEV2.
 
-Nếu điều tra xác định ảnh hưởng bắt đầu lúc 10:01, ghi `impact_started_at=10:01`. Theo quy ước “tín hiệu đủ hành động đầu tiên”, `detected_at=10:04` từ ticket, **không phải** 10:08 chỉ vì monitoring là nguồn tự động. Ghi `declared_at=10:12`; rút kinh nghiệm vì khách hàng đã phát hiện trước hệ thống cảnh báo.
+If investigation confirms impact started at 10:01, record `impact_started_at=10:01`. Under the "first actionable signal" convention, `detected_at=10:04` from the ticket—**not** 10:08 merely because monitoring is automated. Record `declared_at=10:12`; follow up on why customers detected the failure before alerting did.
 
-### Tình huống B: Phát hiện lỗi dữ liệu muộn
+### Scenario B: Late Detection of a Data Error
 
-- 02:00: Batch tính sai số dư một nhóm giao dịch.
-- 09:30: Đối soát phát hiện số dư không khớp.
-- 09:40: IC declare incident dữ liệu; đội kỹ thuật cô lập đường ghi và điều tra.
+- 02:00: A batch job miscalculates balances for a group of transactions.
+- 09:30: Reconciliation detects mismatched balances.
+- 09:40: IC declares a data incident; engineering isolates the write path and investigates.
 
-Nếu xác minh thấy dữ liệu sai bắt đầu từ batch 02:00, `impact_started_at=02:00`, dù khách hàng chưa gửi phản ánh. `detected_at=09:30`; `declared_at=09:40`. Cần làm rõ **phạm vi dữ liệu cần sửa** thay vì chỉ dựa vào HTTP success rate. Timeline có thể được cập nhật nếu truy ra batch trước đó cũng sai.
+If verification confirms incorrect data started at the 02:00 batch, `impact_started_at=02:00`, even if customers have not filed complaints. `detected_at=09:30`; `declared_at=09:40`. Clarify **the scope of data requiring remediation** instead of relying solely on HTTP success rates. The timeline can be updated if earlier batches are also found faulty.
 
-### Tình huống C: Deploy chứa bug nhưng chưa có request lỗi
+### Scenario C: Buggy Deploy Without Failing User Requests
 
-- 13:00: Deploy phiên bản có lỗi vào vùng canary không có traffic thực tế.
-- 13:05: Synthetic test thất bại và on-call nhận cảnh báo.
-- 13:09: Đội trực tạm dừng rollout, không có người dùng production bị ảnh hưởng.
+- 13:00: A buggy version deploys to a canary with no live customer traffic.
+- 13:05: Synthetic tests fail and on-call receives an alert.
+- 13:09: On-call halts the rollout; zero production users are impacted.
 
-Mốc 13:00 là thời điểm đưa bug vào môi trường, 13:05 là thời điểm phát hiện nguy cơ. **Không bịa mốc bắt đầu ảnh hưởng khách hàng**. Tùy quy định, ghi một near miss hoặc incident phòng ngừa; đánh giá công cụ canary phát hiện sớm như một thành công vận hành.
+13:00 is when the defect entered the environment; 13:05 is when the risk was detected. **Do not fabricate a customer impact start time.** Depending on policy, log a near miss or preventive incident; treat the canary's early detection as an operational success.
 
-### Tình huống D: Công bố sự cố trước khi gửi status page
+### Scenario D: Incident Declared Before Status Page Update
 
-- 17:10: IC declare SEV1 và huy động nhóm kỹ thuật.
-- 17:12: Communications Lead chuẩn bị thông báo có xác minh phạm vi.
-- 17:15: Status page công bố tới khách hàng.
+- 17:10: IC declares SEV1 and mobilizes engineering teams.
+- 17:12: Communications Lead drafts a notice with verified scope.
+- 17:15: Status page publishes update to customers.
 
-`declared_at=17:10`; `public_announcement_at=17:15`. Khi phân tích truyền thông, ghi **5 phút** từ công bố nội bộ đến thông báo bên ngoài theo hai mốc này. Không thay `declared_at` bằng 17:15.
+`declared_at=17:10`; `public_announcement_at=17:15`. When analyzing communication latency, record **5 minutes** from internal declaration to external announcement using these two fields. Never overwrite `declared_at` with 17:15.
 
-## 11. Checklist khi ghi và kiểm tra timeline
+## 11. Checklist When Recording and Reviewing a Timeline
 
-Trước khi công bố bản ghi incident cuối cùng hoặc gửi dữ liệu cho postmortem, người phụ trách nên tự kiểm tra:
+Before finalizing an incident record or handing data off to a postmortem, the owner should check:
 
-- [ ] Đã ghi riêng `impact_started_at`, `detected_at` và `declared_at`, không dùng một trường “incident started” mơ hồ.
-- [ ] Đã tách `defect_introduced_at`/`triggered_at` khỏi thời điểm **người dùng thực sự bị ảnh hưởng**.
-- [ ] Mốc phát hiện tuân thủ định nghĩa đã thống nhất; còn lưu alert, ticket, notification và acknowledgment khi cần.
-- [ ] Mốc declare có ID incident, người ra quyết định, severity tạm thời, phạm vi và nguồn ghi nhận.
-- [ ] Mốc thông báo khách hàng được ghi riêng nếu có truyền thông bên ngoài.
-- [ ] Mỗi timestamp có ngày/múi giờ, bằng chứng, độ phân giải và mức tin cậy phù hợp.
-- [ ] Các mốc ước lượng/không xác định được đánh dấu, không tạo độ chính xác giả.
-- [ ] Công thức đo khoảng trễ và định nghĩa KPI đã được nêu rõ, xử lý các timeline ngoại lệ.
-- [ ] Nếu điều tra cập nhật mốc, lịch sử và lý do hiệu chỉnh vẫn có thể truy vết.
-- [ ] Đã xem khoảng trễ gợi ý cải tiến gì cho monitoring, escalation, Incident Command, runbook và diễn tập.
+- [ ] Recorded `impact_started_at`, `detected_at`, and `declared_at` separately rather than using an ambiguous "incident started" field.
+- [ ] Separated `defect_introduced_at`/`triggered_at` from when **users actually suffered impact**.
+- [ ] Detection timestamp follows the agreed convention; alert, ticket, notification, and acknowledgment times are preserved as needed.
+- [ ] Declaration record includes incident ID, decision maker, provisional severity, scope, and source.
+- [ ] Customer announcement timestamp is stored separately if external communication occurred.
+- [ ] Every timestamp includes date/timezone, evidence, resolution, and appropriate confidence level.
+- [ ] Estimated/unknown timestamps are marked as such rather than inventing false precision.
+- [ ] Delay formulas and KPI definitions are stated explicitly, with exception timelines handled properly.
+- [ ] If investigation updates any milestone, revision history and reasons remain traceable.
+- [ ] Reviewed what the gaps suggest for improving monitoring, escalation, Incident Command, runbooks, and drills.
 
-## 12. Tự luyện tập với đáp án
+## 12. Self-Practice Exercises with Answers
 
-**Bài 1.** Một dashboard cho thấy giao dịch bắt đầu thất bại lúc 11:03. Alert tự động phát lúc 11:08, kỹ sư nhận page lúc 11:10, xác nhận xử lý lúc 11:11 và declare incident lúc 11:17. Đội sử dụng quy ước `detected_at = first actionable monitoring signal`. Hãy xác định ba mốc chính và thời gian từ ảnh hưởng đến phát hiện, từ phát hiện đến công bố.
+**Exercise 1.** A dashboard shows transactions began failing at 11:03. An automated alert fired at 11:08, the engineer received the page at 11:10, acknowledged at 11:11, and declared an incident at 11:17. The team uses the convention `detected_at = first actionable monitoring signal`. Identify the three primary milestones along with detection delay and declaration delay.
 
-**Đáp án bài 1:**
-`impact_started_at=11:03`, `detected_at=11:08`, `declared_at=11:17`. Trễ phát hiện là **5 phút**; trễ từ phát hiện đến công bố là **9 phút**. `acknowledged_at=11:11` và `notified_at=11:10` là các mốc riêng.
+**Answer 1:**
+`impact_started_at=11:03`, `detected_at=11:08`, `declared_at=11:17`. Detection delay is **5 minutes**; delay from detection to declaration is **9 minutes**. `acknowledged_at=11:11` and `notified_at=11:10` are separate milestones.
 
-**Bài 2.** Một bản deploy diễn ra lúc 14:00; hệ thống không có request lỗi trong 20 phút. Lỗi người dùng đầu tiên được xác minh lúc 14:20, ticket đến lúc 14:26, incident được công bố lúc 14:30. Có thể viết `impact_started_at=14:00` vì deploy chứa bug không? Nếu tổ chức chọn “tín hiệu đủ hành động đầu tiên” làm thời điểm phát hiện thì `detected_at` là khi nào?
+**Exercise 2.** A deployment ran at 14:00; the system had no failing requests for 20 minutes. The first user error is verified at 14:20, a support ticket arrives at 14:26, and the incident is declared at 14:30. Can you record `impact_started_at=14:00` because the deploy contained the bug? If the organization uses "first actionable signal" as detection time, what is `detected_at`?
 
-**Đáp án bài 2:**
-**Không.** `14:00` là mốc deploy hoặc đưa bug vào hệ thống; `impact_started_at=14:20` theo bằng chứng. Nếu ticket lúc 14:26 là tín hiệu đầu tiên đủ để nhận ra sự cố, `detected_at=14:26`; `declared_at=14:30`. Khoảng trễ phát hiện là **6 phút**.
+**Answer 2:**
+**No.** `14:00` is the deployment or defect-introduction time; `impact_started_at=14:20` based on evidence. If the 14:26 ticket was the first signal sufficient to recognize the incident, `detected_at=14:26`; `declared_at=14:30`. Detection delay is **6 minutes**.
 
-**Bài 3.** Metrics chỉ có bucket 5 phút cho thấy ảnh hưởng bắt đầu đâu đó trong **16:00–16:05**, hệ thống phát hiện lúc 16:09 và công bố sự cố lúc 16:12. Có nên công bố “trễ phát hiện đúng 9 phút”?
+**Exercise 3.** Metrics with only 5-minute buckets show impact started somewhere in **16:00–16:05**, the system detected it at 16:09, and the incident was declared at 16:12. Should you report "detection delay was exactly 9 minutes"?
 
-**Đáp án bài 3:**
-**Không.** Khoảng trễ phát hiện nằm trong khoảng **4–9 phút** tùy thời điểm bắt đầu thực tế. Hồ sơ phải giữ `impact_started_at` là mốc ước lượng hoặc khoảng thời gian và ghi rõ nguồn metrics có độ phân giải 5 phút. Trễ phát hiện đến công bố là **3 phút**, nếu hai mốc này được ghi chính xác.
+**Answer 3:**
+**No.** Detection delay lies in the range **4–9 minutes** depending on the actual start time. The record must keep `impact_started_at` as an estimate or time range and cite the 5-minute metric resolution. The delay from detection to declaration is **3 minutes**, assuming those two timestamps were recorded accurately.
 
-**Điểm cần nhớ:** “bắt đầu” trả lời **khi nào ảnh hưởng xảy ra**, “phát hiện” trả lời **khi nào có tín hiệu được nhận diện**, “công bố” trả lời **khi nào tổ chức chính thức kích hoạt ứng phó**. Ghi đúng từng mốc giúp đánh giá công bằng năng lực giám sát, quyết định điều phối và trách nhiệm truyền thông, đồng thời làm cho postmortem và các bài diễn tập sau này thực sự có ích.
+**Key takeaway:** "start" answers **when impact occurred**, "detection" answers **when a signal was recognized**, and "declaration" answers **when the organization formally activated response**. Recording each milestone accurately enables fair evaluation of monitoring capability, coordination decisions, and communication accountability, making postmortems and future drills genuinely useful.

@@ -1,60 +1,60 @@
-# Redelivery delay, hệ số tăng và số lần giao tối đa của Artemis
+# Artemis Redelivery Delay, Multiplier, and Maximum Delivery Attempts
 
-> **Chương:** Gửi lại và DLQ  
-> **Phạm vi:** Apache ActiveMQ **Artemis** khi consumer Java/JMS xử lý thất bại và message được broker phân phối lại. Tập trung vào năm tham số `redelivery-delay`, `redelivery-delay-multiplier`, `max-redelivery-delay`, `redelivery-collision-avoidance-factor` và `max-delivery-attempts`. Ví dụ dùng Artemis 2.57.x, JDK 17 và Jakarta Messaging (`jakarta.jms`); không áp dụng XML này cho ActiveMQ Classic.
+> **Chapter:** Redelivery and DLQ  
+> **Scope:** Apache ActiveMQ **Artemis** when a Java/JMS consumer fails processing and the message is redelivered by the broker. Focuses on the five parameters `redelivery-delay`, `redelivery-delay-multiplier`, `max-redelivery-delay`, `redelivery-collision-avoidance-factor`, and `max-delivery-attempts`. Examples use Artemis 2.57.x, JDK 17, and Jakarta Messaging (`jakarta.jms`); do not apply this XML to ActiveMQ Classic.
 
-## 1. Điều cần kiểm soát khi một message liên tục thất bại
+## 1. What Needs Control When a Message Repeatedly Fails
 
-Một consumer đọc `orders.retry.lab` rồi gọi `rollback()` vì hệ thống kiểm tra tồn kho chưa sẵn sàng. Nếu broker phân phối lại ngay lập tức, ứng dụng có thể nhận cùng một message hàng trăm lần mỗi giây (*retry thrashing*). Nếu bắt lỗi rồi gửi lại vô hạn, một message không thể xử lý sẽ chiếm tài nguyên mà không có điểm kết thúc.
+A consumer reads `orders.retry.lab` and calls `rollback()` because the inventory service is not ready. If the broker redelivers immediately, the application can receive the same message hundreds of times per second (*retry thrashing*). If errors are caught and retried infinitely, an unprocessable message consumes resources with no endpoint.
 
-Artemis cho phép cấu hình **thời gian chờ trước lần phân phối kế tiếp**, **cách tăng thời gian chờ qua các lần thất bại**, và **ngưỡng chấm dứt retry** ở phía broker:
+Artemis lets you configure on the broker side **the wait time before the next delivery**, **how the wait time grows across failures**, and **the threshold to stop retrying**:
 
 ```text
 Consumer             Broker: orders.retry.lab               DLQ
-   │  nhận lần 1                   │                           │
+   │  delivery 1                   │                           │
    ├── rollback ──────────────────▶│                           │
-   │                    đợi 1 giây │                           │
-   │◀──────────────── nhận lần 2 ──┤                           │
+   │                    wait 1 sec │                           │
+   │◀──────────────── delivery 2 ──┤                           │
    ├── rollback ──────────────────▶│                           │
-   │                    đợi 2 giây │                           │
-   │◀──────────────── nhận lần 3 ──┤                           │
+   │                    wait 2 sec │                           │
+   │◀──────────────── delivery 3 ──┤                           │
    ├── rollback ──────────────────▶│                           │
-   │                    đợi 3 giây │                           │
-   │◀──────────────── nhận lần 4 ──┤                           │
-   ├── rollback ──────────────────▶│ ── chuyển tới DLQ ──────▶ │
+   │                    wait 3 sec │                           │
+   │◀──────────────── delivery 4 ──┤                           │
+   ├── rollback ──────────────────▶│ ── move to DLQ ─────────▶ │
    │                               │                           │
 ```
 
-Sơ đồ sử dụng cấu hình mẫu ở mục 3: `redelivery-delay=1000`, multiplier `2.0`, cap `3000`, tối đa `4` lần giao và jitter `0`. **Lần giao đầu tiên cũng được tính** trong ngưỡng bốn lần; vì vậy chỉ có **ba khoảng chờ retry**, không phải bốn. Các mốc là lịch dự kiến, thời điểm nhận thực tế còn phụ thuộc scheduling, tải và consumer.
+The diagram uses the sample configuration from Section 3: `redelivery-delay=1000`, multiplier `2.0`, cap `3000`, maximum `4` delivery attempts, and jitter `0`. **The first delivery counts** toward the limit of four; therefore there are only **three retry wait intervals**, not four. The timestamps are planned schedules; actual receive times also depend on scheduling, load, and consumers.
 
-## 2. Khi nào Artemis bắt đầu đếm một lần giao thất bại?
+## 2. When Does Artemis Start Counting a Failed Delivery?
 
-Artemis theo dõi số lần giao của **message/queue reference**, không chỉ số lần Java gọi một hàm. Một message trở thành ứng viên redelivery khi broker cần thu hồi lần phân phối chưa được xác nhận, thường gặp:
+Artemis tracks delivery counts per **message/queue reference**, not merely Java function calls. A message becomes a candidate for redelivery when the broker needs to reclaim an unacknowledged delivery, commonly:
 
-- Consumer dùng `JMSContext.SESSION_TRANSACTED` nhận message rồi gọi `rollback()`.
-- Consumer/session mất kết nối hoặc bị đóng khi vẫn còn message chưa được acknowledge/commit; broker thu hồi phần chưa được xác nhận.
-- Consumer xử lý thất bại trong một transaction đã rollback; lỗi nghiệp vụ chỉ gây redelivery nếu application thực sự rollback hoặc không ACK.
+- The consumer uses `JMSContext.SESSION_TRANSACTED`, receives a message, and calls `rollback()`.
+- The consumer/session disconnects or closes while messages remain unacknowledged/uncommitted; the broker reclaims the unconfirmed deliveries.
+- Consumer processing fails inside a rolled-back transaction; a business error triggers redelivery only if the application actually rolls back or does not ACK.
 
-Ngược lại, ứng dụng **bắt exception rồi commit** (hoặc đã ACK message ở chế độ phù hợp) sẽ không kích hoạt redelivery cho message ấy. Cấu hình broker không thể đoán rằng bước xử lý trong ứng dụng đã sai nếu ứng dụng xác nhận thành công.
+Conversely, an application that **catches an exception and commits** (or ACKs the message under the appropriate mode) will not trigger redelivery for that message. Broker configuration cannot guess that application processing failed if the application confirms success.
 
-### Những tín hiệu nên đọc
+### Signals to Read
 
-| Tín hiệu | Cách hiểu trong bài thực hành |
+| Signal | Interpretation in this lab |
 |---|---|
-| `JMSXDeliveryCount=1` | Lần phân phối đầu trong phép thử mới |
-| `JMSXDeliveryCount=2,3,...` | Các lần phân phối tiếp theo của cùng message |
-| `JMSRedelivered=false` | Theo thông tin provider, đây chưa phải phân phối lại |
-| `JMSRedelivered=true` | Provider đánh dấu message là bản phân phối lại |
-| `JMSMessageID` và `labEventId` | Dùng để đối chiếu cùng một message qua nhiều lần nhận |
-| Queue có scheduled message | Có message đang chờ đến hạn giao lại, **không đồng nghĩa bị mất** |
+| `JMSXDeliveryCount=1` | First delivery in a fresh test |
+| `JMSXDeliveryCount=2,3,...` | Subsequent deliveries of the same message |
+| `JMSRedelivered=false` | According to provider info, not yet a redelivery |
+| `JMSRedelivered=true` | Provider marks the message as a redelivery |
+| `JMSMessageID` and `labEventId` | Used to correlate the same message across multiple receives |
+| Queue shows scheduled messages | Messages waiting for redelivery due time, **not lost** |
 
-Trong một broker đơn lẻ và các lần rollback bình thường, `JMSXDeliveryCount` thường tăng lần lượt `1, 2, 3, 4`; `JMSRedelivered` chuyển thành `true` từ lần tiếp theo. Tuy nhiên, khi **broker crash trước khi lưu delivery count** hoặc với topology có redistribution/failover, đừng coi chỉ số này là bằng chứng kiểm toán tuyệt đối cho mọi lần giao đã xảy ra; xem mục 8.
+On a single broker under normal rollbacks, `JMSXDeliveryCount` typically increments `1, 2, 3, 4`, and `JMSRedelivered` flips to `true` from the next attempt onward. However, when **a broker crashes before persisting delivery count** or in topologies with redistribution/failover, do not treat this metric as absolute audit proof of every delivery that occurred; see Section 8.
 
-## 3. Cấu hình Artemis rõ ràng trong `broker.xml`
+## 3. Clear Artemis Configuration in `broker.xml`
 
-Thêm hoặc chỉnh sửa **một entry** trong `<address-settings>` hiện hữu, rồi khai báo queue nguồn và queue DLQ ở `<addresses>`. Dưới đây là các **mảnh ghép để tích hợp**, không phải toàn bộ `broker.xml`; không tạo hai phần tử `<address-settings>` hoặc `<addresses>` trùng nhau.
+Add or edit **one entry** in existing `<address-settings>`, then declare the source queue and DLQ in `<addresses>`. Below are **fragments to integrate**, not a complete `broker.xml`; do not create duplicate `<address-settings>` or `<addresses>` elements.
 
-### 3.1. Chính sách retry cho đúng address
+### 3.1. Retry Policy for the Target Address
 
 ```xml
 <address-setting match="orders.retry.lab">
@@ -67,9 +67,9 @@ Thêm hoặc chỉnh sửa **một entry** trong `<address-settings>` hiện h�
 </address-setting>
 ```
 
-Đơn vị delay là **mili giây**; `1000` là 1 giây, `3000` là 3 giây. `match` khớp **địa chỉ (address)** nơi message được gửi, không tùy tiện khớp một tên queue không cùng address. Ví dụ này cố ý dùng cùng tên address và queue để tránh nhập nhằng.
+Delay units are **milliseconds**; `1000` is 1 second, `3000` is 3 seconds. `match` matches the **address** to which messages are sent, not an arbitrary queue name with a different address. This example intentionally uses the same name for address and queue to avoid ambiguity.
 
-### 3.2. Định nghĩa destination đầu vào và đích DLQ tường minh
+### 3.2. Explicit Input Destination and DLQ Definitions
 
 ```xml
 <address name="orders.retry.lab">
@@ -85,69 +85,69 @@ Thêm hoặc chỉnh sửa **một entry** trong `<address-settings>` hiện h�
 </address>
 ```
 
-Hai fragment trên đặt **bên trong `<addresses>`** hiện có. Với routing `ANYCAST` và queue được tạo sẵn, Java JMS `createQueue("orders.retry.lab")`/`createQueue("orders.retry.dlq")` có tên rõ ràng và không phụ thuộc vào `auto-create-queues`. Bảo đảm broker bật persistence và message seed là `DeliveryMode.PERSISTENT` nếu bài kiểm thử còn bao gồm restart.
+Place these two fragments **inside existing `<addresses>`**. With `ANYCAST` routing and pre-created queues, Java JMS `createQueue("orders.retry.lab")`/`createQueue("orders.retry.dlq")` resolve cleanly without relying on `auto-create-queues`. Ensure broker persistence is enabled and seeded messages use `DeliveryMode.PERSISTENT` if tests include restarts.
 
-**Lỗi cấu hình có thể làm mất dữ liệu:** nếu đặt giới hạn `max-delivery-attempts` nhưng **không cấu hình `dead-letter-address`**, tài liệu Artemis quy định message sẽ bị **loại bỏ** khi vượt ngưỡng. Đừng thử nghiệm giới hạn retry trên message thật trước khi xác nhận address DLQ có queue nhận, policy không bị ghi đè và quyền quản trị/giám sát đầy đủ.
+**Configuration pitfall that can lose data:** if you set `max-delivery-attempts` **without configuring `dead-letter-address`**, Artemis documentation specifies that messages will be **discarded** when the threshold is exceeded. Do not test retry limits on real messages before confirming the DLQ address has a receiving queue, no overriding policy applies, and administrative/monitoring permissions are in place.
 
-### 3.3. Bảng tham số và giá trị mặc định
+### 3.3. Parameter and Default Value Table
 
-| Tham số | Vai trò | Giá trị mặc định theo tài liệu Artemis 2.57.0 |
+| Parameter | Role | Default per Artemis 2.57.0 documentation |
 |---|---|---|
-| `redelivery-delay` | Khoảng chờ ban đầu trước khi giao lại message vừa bị cancel/rollback | `0` ms — có thể retry ngay |
-| `redelivery-delay-multiplier` | Hệ số nhân cho các khoảng chờ kế tiếp | `1.0` — khoảng chờ không tăng |
-| `max-redelivery-delay` | Trần của thời gian chờ tăng dần | `10 × redelivery-delay` nếu không khai báo |
-| `redelivery-collision-avoidance-factor` | Hệ số biến thiên ngẫu nhiên nhằm tránh retry đồng loạt | `0.0`; khoảng hợp lệ `0.0–1.0` |
-| `max-delivery-attempts` | Số lần giao thất bại trước khi chuyển sang dead-letter address | `10`; `-1` để không giới hạn |
-| `dead-letter-address` | Address nhận message sau khi hết lượt giao | Không có giá trị mặc định bắt buộc cho mọi address |
+| `redelivery-delay` | Initial wait before redelivering a cancelled/rolled-back message | `0` ms — may retry immediately |
+| `redelivery-delay-multiplier` | Multiplier for subsequent wait intervals | `1.0` — wait time stays flat |
+| `max-redelivery-delay` | Cap on exponentially growing wait time | `10 × redelivery-delay` if unspecified |
+| `redelivery-collision-avoidance-factor` | Random jitter factor to avoid synchronized retries | `0.0`; valid range `0.0–1.0` |
+| `max-delivery-attempts` | Failed delivery limit before moving to dead-letter address | `10`; `-1` for unlimited |
+| `dead-letter-address` | Address receiving messages after attempts are exhausted | No mandatory default for every address |
 
-Các giá trị trong file `broker.xml` **đã tạo từ image** có thể ghi đè default của phần mềm. Luôn đọc cấu hình **đang có hiệu lực** trên broker thực tế, thay vì suy diễn từ bảng mặc định. `max-delivery-attempts=-1` nghĩa là không có giới hạn giao lại; nó không tự tạo chiến lược xử lý poison message.
+Values in a `broker.xml` **generated from a container image** may override software defaults. Always inspect the **effective** configuration on the running broker rather than inferring from a defaults table. `max-delivery-attempts=-1` means unlimited redeliveries; it does not create a poison-message handling strategy.
 
-## 4. Tính chính xác lịch chờ: delay, multiplier và cap
+## 4. Calculating the Exact Wait Schedule: Delay, Multiplier, and Cap
 
-Khi `redelivery-collision-avoidance-factor=0`, mô hình thời gian chờ dự kiến sau lần giao thất bại thứ `n` (để giao lần thứ `n+1`) có thể viết:
+When `redelivery-collision-avoidance-factor=0`, the expected wait time model after the `n`-th failed delivery (before delivery `n+1`) can be written:
 
 \[
 D_n = \min(D_{\max},\; D_0 \times m^{\,n-1})
 \]
 
-Trong đó:
+Where:
 
-- `D₀` = `redelivery-delay` (ms), dùng sau lần nhận thứ nhất;
+- `D₀` = `redelivery-delay` (ms), used after the first receive;
 - `m` = `redelivery-delay-multiplier`;
 - `Dmax` = `max-redelivery-delay`;
-- `n` = 1, 2, 3… **chỉ khi broker còn cho phép một lần giao kế tiếp**.
+- `n` = 1, 2, 3… **only when the broker still permits a subsequent delivery**.
 
-Với `D₀ = 1000 ms`, `m=2`, `Dmax=3000 ms`, `max-delivery-attempts=4`:
+With `D₀ = 1000 ms`, `m=2`, `Dmax=3000 ms`, `max-delivery-attempts=4`:
 
-| Lần giao | `JMSXDeliveryCount` dự kiến | Kết quả xử lý | Độ trễ trước bước tiếp theo |
+| Delivery | Expected `JMSXDeliveryCount` | Processing outcome | Delay before next step |
 |---|---:|---|---|
-| Lần 1 | 1 | Rollback | `min(3000, 1000)=1000 ms` rồi giao lần 2 |
-| Lần 2 | 2 | Rollback | `min(3000, 2000)=2000 ms` rồi giao lần 3 |
-| Lần 3 | 3 | Rollback | `min(3000, 4000)=3000 ms` rồi giao lần 4 |
-| Lần 4 | 4 | Rollback | **Hết lượt: chuyển DLQ, không chờ để giao lần 5** |
+| Attempt 1 | 1 | Rollback | `min(3000, 1000)=1000 ms` then attempt 2 |
+| Attempt 2 | 2 | Rollback | `min(3000, 2000)=2000 ms` then attempt 3 |
+| Attempt 3 | 3 | Rollback | `min(3000, 4000)=3000 ms` then attempt 4 |
+| Attempt 4 | 4 | Rollback | **Budget exhausted: move to DLQ, no wait for attempt 5** |
 
-Tổng thời gian chờ danh nghĩa trước bốn lần giao khoảng **6 giây**, chưa tính thời gian xử lý và scheduler. Không dùng phép cộng này làm ngưỡng timeout tuyệt đối trong một test integration: broker bận, consumer được schedule trễ hoặc có giao dịch kéo dài có thể làm thời điểm thực tế lệch.
+Nominal total wait time across four deliveries is roughly **6 seconds**, excluding processing and scheduler overhead. Do not use this sum as a strict timeout assertion in an integration test: broker load, delayed consumer scheduling, or long transactions can shift actual timing.
 
-**Phân biệt ngưỡng:** `max-delivery-attempts=4` trong bài tương ứng **bốn lần giao có thể thất bại** (một lần đầu + ba lần giao lại), chứ không phải “bốn lần retry sau lần đầu”. Ở lần thất bại cuối, broker chuyển message sang `dead-letter-address`. Việc có thể quan sát đủ bốn lần qua `receive()` phụ thuộc quy trình rollback và không có consumer khác cùng nhận message.
+**Distinguishing the threshold:** `max-delivery-attempts=4` in this lesson corresponds to **four deliveries that can fail** (one initial + three redeliveries), not "four retries after the first delivery." On the final failure, the broker routes the message to `dead-letter-address`. Being able to observe all four via `receive()` depends on rollback behavior and no competing consumer taking the message.
 
-### Hai phép thử tư duy
+### Two Thought Experiments
 
-1. Nếu `redelivery-delay=0`, nhân với `2` vẫn bằng 0: multiplier **không tự tạo độ trễ**. Phải chọn một base delay lớn hơn 0 nếu muốn tránh retry liên tục.
-2. Nếu đặt `max-redelivery-delay=3000` nhưng quên `max-delivery-attempts`, khoảng cách giữa các lần giao sẽ được chặn ở 3 giây, **không đồng nghĩa** broker chỉ thử ba lần. Một tham số hạn chế **thời gian**, tham số kia hạn chế **số lần**.
+1. If `redelivery-delay=0`, multiplying by `2` still equals 0: the multiplier **does not create delay on its own**. Choose a base delay greater than 0 to avoid continuous retries.
+2. If you set `max-redelivery-delay=3000` but omit `max-delivery-attempts`, the gap between deliveries is capped at 3 seconds, which **does not mean** the broker only tries three times. One parameter limits **time**; the other limits **attempts**.
 
-## 5. Collision avoidance: giảm hàng loạt retry cùng một thời điểm
+## 5. Collision Avoidance: Reducing Simultaneous Retry Bursts
 
-Trong môi trường nhiều consumer, các transaction cùng thất bại vì một database tạm mất kết nối có thể rollback gần như đồng thời. Nếu cùng chờ chính xác 2 giây, chúng lại truy cập database cùng lúc, tạo thác lỗi kế tiếp.
+In a multi-consumer environment, transactions failing together due to a brief database outage can roll back nearly simultaneously. If all wait exactly 2 seconds, they hit the database at the same moment, triggering another cascade of errors.
 
-Tham số `redelivery-collision-avoidance-factor` thêm độ biến thiên ngẫu nhiên (*jitter*) vào delay tính toán, để trải các lần retry ra theo thời gian. Với hệ số `f` và biến ngẫu nhiên `r` thuộc `[0,1]`, có thể hình dung:
+`redelivery-collision-avoidance-factor` adds random variation (*jitter*) to the computed delay to spread retries over time. With factor `f` and random variable `r` in `[0,1]`, one can visualize:
 
 \[
-D_{\text{thực}} \approx D_{\text{cơ sở}} \times (1 \pm f r)
+D_{\text{actual}} \approx D_{\text{base}} \times (1 \pm f r)
 \]
 
-Artemis chọn dấu tăng/giảm và hệ số ngẫu nhiên; đây là mô hình minh họa biến thiên, không phải API cam kết một timestamp chính xác. Ví dụ `f=0.15` làm khoảng chờ xấp xỉ ±15% quanh giá trị cơ sở. Khi bật jitter, **không viết assertion thời gian chính xác từng mili giây**.
+Artemis chooses the sign and random factor internally; this is an illustrative model of variance, not an API guarantee of exact timestamps. For instance, `f=0.15` varies wait times roughly ±15% around the base value. With jitter enabled, **do not write millisecond-exact timing assertions**.
 
-**Cấu hình sử dụng cho môi trường có nhiều consumer:**
+**Configuration used for multi-consumer environments:**
 
 ```xml
 <redelivery-delay>1000</redelivery-delay>
@@ -156,16 +156,16 @@ Artemis chọn dấu tăng/giảm và hệ số ngẫu nhiên; đây là mô hì
 <redelivery-collision-avoidance-factor>0.15</redelivery-collision-avoidance-factor>
 ```
 
-Đây chỉ là bốn trường thay thế trong `address-setting`, **không** phải một policy XML hoàn chỉnh. Nên bật jitter sau khi đã kiểm thử mẫu không jitter vì những khoảng thời gian ngẫu nhiên khiến test thời gian khó đọc. Nếu ứng dụng phụ thuộc vào thứ tự message, cần hiểu rằng delay có thể khiến **message mới vượt qua message bị rollback**: broker chỉ trì hoãn message thất bại, các message khác có thể tiếp tục được phân phối. Không mặc định có FIFO tuyệt đối sau rollback.
+These are only four replacement fields inside `address-setting`, **not** a complete XML policy. Enable jitter after validating the non-jitter pattern, because randomized intervals make timing tests harder to read. If your application depends on message order, understand that delays can let **newer messages overtake a rolled-back message**: the broker only defers the failed message while other messages keep flowing. Never assume strict FIFO after rollback.
 
-## 6. Thực hành Java/JMS: đo bốn lần giao rồi kiểm tra DLQ
+## 6. Java/JMS Practice: Measuring Four Deliveries Then Checking the DLQ
 
-Mục tiêu: gửi **một** message mới, sử dụng **một consumer**, gọi `rollback()` bốn lần, ghi `JMSXDeliveryCount` và thời gian giữa các lần nhận, sau đó nhận chính message đó từ queue DLQ. Bài lab dùng **Core client** của Artemis; không trộn với ActiveMQ Classic `RedeliveryPolicy` ở client.
+Goal: send **one** new message, use **one consumer**, call `rollback()` four times, record `JMSXDeliveryCount` and inter-receive intervals, and then receive that same message from the DLQ. The lab uses the Artemis **Core client**; do not mix with ActiveMQ Classic client `RedeliveryPolicy`.
 
-### 6.1. Maven dependency
+### 6.1. Maven Dependency
 
 ```xml
-<!-- pom.xml: bổ sung trong <dependencies> của ứng dụng JDK 17. -->
+<!-- pom.xml: add inside <dependencies> of a JDK 17 application. -->
 <dependency>
     <groupId>org.apache.artemis</groupId>
     <artifactId>artemis-jakarta-client</artifactId>
@@ -173,9 +173,9 @@ Mục tiêu: gửi **một** message mới, sử dụng **một consumer**, gọ
 </dependency>
 ```
 
-Thiết lập `maven.compiler.release=17` trong project. Dùng broker Artemis 2.57.x có queue/policy đã thiết lập ở mục 3; cung cấp `BROKER_USER` và `BROKER_PASSWORD` từ nguồn cấu hình an toàn của lab.
+Set `maven.compiler.release=17` in the project. Use an Artemis 2.57.x broker configured with the queues/policy from Section 3; provide `BROKER_USER` and `BROKER_PASSWORD` from a secure lab configuration source.
 
-### 6.2. Chương trình `ArtemisRedeliveryProbe.java`
+### 6.2. Program `ArtemisRedeliveryProbe.java`
 
 ```java
 import jakarta.jms.DeliveryMode;
@@ -211,8 +211,8 @@ public final class ArtemisRedeliveryProbe {
 
         ActiveMQConnectionFactory factory = new ActiveMQConnectionFactory(url);
         try {
-            // Seed bằng một context khác: message đã gửi thành công trước
-            // khi bắt đầu transaction đọc/rollback.
+            // Seed with a separate context: message is already sent
+            // before starting the receive/rollback transaction.
             try (JMSContext sender = factory.createContext(
                     user, password, JMSContext.AUTO_ACKNOWLEDGE)) {
                 Queue source = sender.createQueue(SOURCE);
@@ -246,7 +246,7 @@ public final class ArtemisRedeliveryProbe {
                         expected, count, redelivered, deltaMs);
 
                     if (!eventId.equals(observedId) || count != expected) {
-                        tx.rollback(); // không commit message không mong đợi
+                        tx.rollback(); // do not commit unexpected message
                         throw new IllegalStateException("Unexpected message/count");
                     }
                     previousAt = now;
@@ -254,8 +254,8 @@ public final class ArtemisRedeliveryProbe {
                 }
             }
 
-            // Lần rollback thứ tư khiến message vượt ngưỡng -> DLQ.
-            // AUTO_ACKNOWLEDGE chỉ tiêu thụ message DLQ của LAB này.
+            // Fourth rollback exceeds threshold -> DLQ.
+            // AUTO_ACKNOWLEDGE only consumes this LAB's DLQ test message.
             try (JMSContext inspect = factory.createContext(
                     user, password, JMSContext.AUTO_ACKNOWLEDGE)) {
                 Message moved = inspect.createConsumer(inspect.createQueue(DLQ))
@@ -273,15 +273,15 @@ public final class ArtemisRedeliveryProbe {
 }
 ```
 
-**Giải thích các lựa chọn trong code:**
+**Explanation of choices in the code:**
 
-- `SESSION_TRANSACTED` khiến `rollback()` hoàn nguyên lần nhận hiện tại, kích hoạt cơ chế retry. `recover()` không thay thế rollback trong một transacted Session.
-- `consumerWindowSize=0` là tùy chọn **Core client Artemis** dùng để giảm buffering trước ở client, giúp quan sát lần giao lại dễ hiểu hơn; không phải cấu hình bắt buộc cho production.
-- `JMSXDeliveryCount` và `JMSRedelivered` là dấu hiệu xác minh số lần giao. Code chỉ assert count trong **lab sạch, một consumer**; không dùng nó như điều kiện nghiệp vụ cho một cluster đang có failover.
-- `System.nanoTime()` dùng để đo **khoảng thời gian**, tránh ảnh hưởng khi đồng hồ hệ thống thay đổi. Giá trị `deltaMs` gồm cả thời gian Java xử lý và broker scheduling, nên chỉ cần gần 1.000/2.000/3.000 ms.
-- Đọc DLQ bằng `AUTO_ACKNOWLEDGE` sẽ **tiêu thụ bản ghi thử nghiệm**. Không chạy chương trình trên DLQ chung chứa dữ liệu sự cố thật; khi điều tra production, dùng browser/management read-only.
+- `SESSION_TRANSACTED` makes `rollback()` revert the current receive, triggering the retry mechanism. `recover()` does not replace rollback inside a transacted Session.
+- `consumerWindowSize=0` is an **Artemis Core client** option used to reduce client-side pre-buffering, making redeliveries easier to observe; it is not mandatory for production.
+- `JMSXDeliveryCount` and `JMSRedelivered` verify delivery counts. The code only asserts exact counts in a **clean, single-consumer lab**; do not use them as business preconditions in a cluster with failover.
+- `System.nanoTime()` measures **elapsed intervals**, unaffected by system wall-clock jumps. `deltaMs` includes Java processing and broker scheduling overhead, so expect roughly 1,000/2,000/3,000 ms.
+- Reading the DLQ with `AUTO_ACKNOWLEDGE` **consumes the test record**. Do not run this program against a shared DLQ containing real incident data; during production investigations, use a read-only browser/management API.
 
-### 6.3. Kết quả mong đợi
+### 6.3. Expected Output
 
 ```text
 attempt=1 deliveryCount=1 redelivered=false deltaMs=-1
@@ -291,77 +291,77 @@ attempt=4 deliveryCount=4 redelivered=true  deltaMs≈3000
 PASS: eventId=probe-... reached DLQ
 ```
 
-Các giá trị trên là **minh họa mong đợi**, không phải output đã chạy trong môi trường hiện tại. Độ trễ thực không đúng tuyệt đối từng ms. Nếu nhận lần 5, đầu tiên phải kiểm tra cấu hình hiệu lực trên đúng **address** và có consumer khác, cơ chế redistribution, hoặc một cấu hình `max-delivery-attempts` khác đang được ưu tiên.
+These values are an **expected illustration**, not output executed in the current environment. Actual delays are not exact to the millisecond. If a 5th delivery occurs, first verify the effective configuration on the exact **address**, check for another consumer, redistribution, or a higher-priority `max-delivery-attempts` setting.
 
-## 7. Thử thay đổi từng biến để hiểu tác dụng
+## 7. Varying One Parameter at a Time to Understand Its Effect
 
-| Phép thử | Thay đổi duy nhất | Quan sát hợp lý |
+| Experiment | Single change | Reasonable observation |
 |---|---|---|
-| A — baseline | `delay=1000`, `multiplier=2`, `cap=3000`, `attempts=4`, `jitter=0` | Các lần giao khoảng 1s, 2s, 3s; sau thất bại thứ tư → DLQ |
-| B — không có delay | `redelivery-delay=0` | Các lần giao lại có thể tới gần như tức thì; dễ tạo retry thrashing |
-| C — không tăng dần | `redelivery-delay-multiplier=1.0` | Khoảng chờ gần như 1s cho mỗi lần retry |
-| D — trần nhỏ hơn | `max-redelivery-delay=1500` | Khoảng chờ dự kiến 1s, 1.5s, 1.5s |
-| E — chống va chạm | `redelivery-collision-avoidance-factor=0.15` | Các khoảng chờ có jitter, không thể assert 1000/2000/3000 chính xác |
-| F — không có giới hạn | `max-delivery-attempts=-1` | Không tự chuyển DLQ theo số lần; **cần dừng test thủ công** |
-| G — thành công giữa chừng | Ở lần nhận thứ ba gọi `commit()` thay vì rollback | Message được ACK và không đi DLQ |
+| A — baseline | `delay=1000`, `multiplier=2`, `cap=3000`, `attempts=4`, `jitter=0` | Deliveries around 1s, 2s, 3s; after 4th failure → DLQ |
+| B — no delay | `redelivery-delay=0` | Redeliveries may arrive almost immediately; prone to retry thrashing |
+| C — flat delay | `redelivery-delay-multiplier=1.0` | Wait remains ~1s for every retry |
+| D — lower cap | `max-redelivery-delay=1500` | Expected waits 1s, 1.5s, 1.5s |
+| E — collision avoidance | `redelivery-collision-avoidance-factor=0.15` | Waits have jitter; cannot assert exact 1000/2000/3000 |
+| F — unlimited | `max-delivery-attempts=-1` | Never auto-moves to DLQ by count; **must stop test manually** |
+| G — mid-way success | On 3rd receive call `commit()` instead of rollback | Message is ACKed and does not go to DLQ |
 
-Đổi từng trường ở `address-setting` rồi **xác minh broker đã nạp cấu hình mới** (đọc log/management, reload hoặc restart theo bản triển khai) trước khi đo lại. Tạo **message ID mới cho mỗi kịch bản** hoặc làm sạch queue lab bằng quy trình được phép; không đem dữ liệu retry của case trước trộn vào case sau.
+Change one field at a time in `address-setting` and **verify the broker loaded the new config** (check logs/management, reload or restart per deployment) before measuring again. Use a **new message ID for each scenario** or clean the lab queue via an authorized procedure; do not mix retry data from a previous case into the next.
 
-## 8. Giới hạn và tình huống vận hành cần lưu ý
+## 8. Operational Limits and Scenarios to Watch
 
-### 8.1. Không mặc định thứ tự FIFO sẽ được giữ sau rollback
+### 8.1. Do Not Assume FIFO Order Is Preserved After Rollback
 
-Artemis chỉ trì hoãn **message bị cancel**, còn những message khác có thể được giao trong khi nó đang đợi. Một consumer có thể xử lý `order-102` trước `order-101` khi `order-101` rollback. Với workflow yêu cầu thứ tự theo mã đơn hàng, cần thiết kế key/grouping hoặc giới hạn concurrency phù hợp; đơn thuần tăng delay không đảm bảo thứ tự nghiệp vụ.
+Artemis only delays **the cancelled message**; other messages can be delivered while it waits. A consumer may process `order-102` before `order-101` when `order-101` rolls back. For workflows requiring order by order ID, design keys/grouping or appropriate concurrency limits; simply increasing delay does not preserve business order.
 
-### 8.2. Delivery count sau crash không luôn phản ánh từng lần đã phát
+### 8.2. Delivery Count After a Crash Does Not Always Reflect Every Dispatch
 
-Mặc định, Artemis chỉ persist delivery count khi message được rollback, không ghi bền vững **trước mỗi lần** dispatch. Nếu broker crash sau dispatch nhưng trước rollback, lần nhận sau khởi động có thể không tăng count như mong đợi hoặc `JMSRedelivered` chưa phản ánh đúng một lần đã xảy ra. Muốn ưu tiên độ chính xác của flag/count khi crash, có thể cấu hình ở `<core>`:
+By default, Artemis persists delivery counts only when a message is rolled back, not durably **before every** dispatch. If the broker crashes after dispatch but before rollback, the post-restart receive may not increment the count as expected or `JMSRedelivered` may not reflect the prior attempt. To prioritize flag/count accuracy across crashes, configure inside `<core>`:
 
 ```xml
 <persist-delivery-count-before-delivery>true</persist-delivery-count-before-delivery>
 ```
 
-Đổi lại broker phát sinh thêm thao tác ghi journal mỗi lần giao, ảnh hưởng throughput. Cần benchmark và đánh giá mục tiêu nghiệp vụ; **không** suy rằng tùy chọn này biến consumer thành exactly-once.
+In return, the broker performs an extra journal write on every delivery, impacting throughput. Benchmark and evaluate business goals; **do not** infer that this option makes consumers exactly-once.
 
-### 8.3. Khi có cluster, failover và nhiều consumer
+### 8.3. Clusters, Failover, and Multiple Consumers
 
-Bài thực hành ở mục 6 cố ý có **một broker, một message, một consumer** để đo chính xác các tham số. Trong network of brokers/cluster, redistribution, failover hoặc nhiều consumer cùng nhận có thể làm khác thứ tự và thời điểm; hãy kiểm thử theo topology thực tế, đặc biệt nếu yêu cầu đếm retry nhất quán xuyên node. Không dùng bảng thời gian lab đơn node để cam kết SLO cho cluster mà không có số liệu.
+The lab in Section 6 intentionally uses **one broker, one message, one consumer** to measure parameters cleanly. In a network of brokers/cluster, redistribution, failover, or competing consumers can alter ordering and timing; test under your real topology, especially if consistent retry counting across nodes is required. Never use a single-node lab timing table to commit to cluster SLOs without measurements.
 
-### 8.4. Định lượng tải và chọn tham số có lý do
+### 8.4. Quantifying Load and Choosing Parameters Reasonably
 
-Giả sử mỗi lần retry gọi một API đang lỗi tốn 200 ms. Khi `delay=0`, một message có thể liên tục gây tải; 10.000 message cùng thất bại làm vấn đề trầm trọng. Delay có multiplier và cap giúp giảm tần suất retry, còn jitter phân tán đỉnh đồng thời.
+Suppose each retry calls a failing API taking 200 ms. With `delay=0`, one message continuously generates load; 10,000 messages failing together compound the outage. Delay with multiplier and cap reduces retry frequency, while jitter spreads concurrent peaks.
 
-Chọn giá trị theo **thời gian khôi phục dự kiến** của dependency và yêu cầu nghiệp vụ:
+Pick values according to **expected dependency recovery time** and business requirements:
 
-| Ràng buộc | Hướng chọn |
+| Constraint | Selection guidance |
 |---|---|
-| Lỗi tạm vài trăm ms | Base delay 0.5–2s, multiplier vừa phải |
-| DB/API có thể mất vài chục giây | Base lớn hơn, multiplier >1, cap theo thời gian phục hồi |
-| Không thể giữ message độc trong queue quá lâu | Đặt `max-delivery-attempts` hữu hạn, quan sát DLQ và xử lý riêng |
-| Nhiều consumer có lỗi cùng lúc | Bật collision avoidance factor vừa phải, đo tải |
-| Yêu cầu thời gian xử lý tối đa | Tính tổng khoảng chờ + thời gian xử lý + lịch scheduler; thử dưới tải thực |
+| Brief errors of a few hundred ms | Base delay 0.5–2s, moderate multiplier |
+| DB/API may take tens of seconds | Larger base, multiplier >1, cap aligned with recovery time |
+| Cannot hold poison messages in queue too long | Set finite `max-delivery-attempts`, monitor DLQ, handle separately |
+| Many consumers failing simultaneously | Enable moderate collision avoidance factor, measure load |
+| Maximum processing time bound | Sum wait intervals + processing + scheduler overhead; test under realistic load |
 
-Các khoảng trên là **điểm khởi đầu cho benchmark**, không phải giá trị tối ưu chung. Nếu phụ thuộc bên ngoài **không thể** xử lý một payload (lỗi schema, dữ liệu vĩnh viễn), tăng số lần retry chỉ trì hoãn việc đưa vào DLQ; thay vào đó cần phân loại lỗi và quan sát message thất bại.
+These ranges are **benchmark starting points**, not universal optima. If an external dependency **cannot** process a payload (schema error, permanent data issue), raising retry counts only delays DLQ routing; instead classify errors and inspect failed messages.
 
-## 9. Checklist rà soát nhanh
+## 9. Quick Review Checklist
 
-Trước khi đưa policy vào một broker Artemis đáng tin cậy:
+Before rolling a policy out to a reliable Artemis broker:
 
-1. `match` khớp **address thực** mà Java producer gửi đến; broker đã nạp đúng `broker.xml`.
-2. `redelivery-delay` tính bằng **ms** và lớn hơn 0 nếu muốn tránh retry ngay.
-3. `redelivery-delay-multiplier` và `max-redelivery-delay` đã được chọn cùng nhau; không nhầm cap thời gian với số lần giao.
-4. `max-delivery-attempts` có giá trị hữu hạn theo yêu cầu vận hành; hiểu rằng **lần giao đầu đã được tính**.
-5. Có `dead-letter-address` hợp lệ với queue nhận message; nếu không có, message có thể bị **loại bỏ** sau khi hết lượt.
-6. Test `rollback()` theo các lần 1–4 và so `JMSXDeliveryCount`, thời gian, DLQ; test thêm nhánh `commit()` ở lần giữa.
-7. Với nhiều consumer, kiểm tra jitter, thứ tự message và khả năng retry đồng loạt; với broker crash/cluster, đánh giá độ chính xác delivery count.
-8. Giám sát số message thất bại, tần suất redelivery, số message đang đợi/scheduled, tồn đọng DLQ, và thời gian chờ thực tế. Tách cảnh báo lỗi vĩnh viễn khỏi lỗi dependency tạm thời.
+1. `match` matches the **actual address** the Java producer sends to; broker loaded the updated `broker.xml`.
+2. `redelivery-delay` is in **ms** and greater than 0 if immediate retries must be avoided.
+3. `redelivery-delay-multiplier` and `max-redelivery-delay` are chosen together; do not confuse time cap with attempt limit.
+4. `max-delivery-attempts` has a finite value per operational needs; understand **the first delivery is already counted**.
+5. A valid `dead-letter-address` with a receiving queue exists; without it, messages may be **discarded** after exhausting attempts.
+6. Test `rollback()` across attempts 1–4 comparing `JMSXDeliveryCount`, timing, and DLQ; also test `commit()` on an intermediate attempt.
+7. With multiple consumers, check jitter, message order, and synchronized retry spikes; for broker crashes/clusters, assess delivery count accuracy.
+8. Monitor failed messages, redelivery rate, waiting/scheduled messages, DLQ backlog, and actual wait times. Separate alerts for permanent errors from transient dependency failures.
 
-**Kết luận:** `redelivery-delay` đặt khoảng chờ đầu, `redelivery-delay-multiplier` làm khoảng chờ tăng dần, `max-redelivery-delay` chặn đà tăng, `redelivery-collision-avoidance-factor` tránh các đợt retry đồng loạt, còn `max-delivery-attempts` chấm dứt vòng lặp bằng cách chuyển sang DLQ khi đã đủ lần thất bại. Muốn cấu hình thực sự đáng tin cậy phải kiểm chứng **cả khoảng thời gian lẫn điểm dừng**, không chỉ thấy consumer nhận lại message.
+**Conclusion:** `redelivery-delay` sets the initial wait, `redelivery-delay-multiplier` scales subsequent waits, `max-redelivery-delay` caps growth, `redelivery-collision-avoidance-factor` avoids synchronized retry storms, and `max-delivery-attempts` terminates the loop by moving to the DLQ after enough failures. Truly reliable configuration requires verifying **both timing intervals and the stopping point**, not just seeing a consumer receive a message again.
 
-## Tài liệu chính thức
+## Official Documentation
 
-1. [Apache Artemis 2.57.0 — Message Redelivery and Undelivered Messages](https://artemis.apache.org/components/artemis/documentation/latest/undelivered-messages.html): tính delay, multiplier, collision avoidance, ngưỡng DLQ và giới hạn persistence của delivery count.
-2. [Apache Artemis — Address Settings](https://artemis.apache.org/components/artemis/documentation/latest/address-settings.html): `address-setting`, `match`, policy theo address và tham số.
-3. [Apache Artemis — Configuration Reference](https://artemis.apache.org/components/artemis/documentation/latest/configuration-index.html): giá trị default và thuộc tính `persist-delivery-count-before-delivery`.
-4. [Apache Artemis — Address Model](https://artemis.apache.org/components/artemis/documentation/latest/address-model.html): cấu hình `ANYCAST`, address và queue khác nhau thế nào.
-5. [Apache Artemis — Consumer Flow Control](https://artemis.apache.org/components/artemis/documentation/latest/flow-control.html): `consumerWindowSize` và tác động của client-side prefetch.
+1. [Apache Artemis 2.57.0 — Message Redelivery and Undelivered Messages](https://artemis.apache.org/components/artemis/documentation/latest/undelivered-messages.html): calculating delay, multiplier, collision avoidance, DLQ thresholds, and delivery count persistence limits.
+2. [Apache Artemis — Address Settings](https://artemis.apache.org/components/artemis/documentation/latest/address-settings.html): `address-setting`, `match`, per-address policies, and parameters.
+3. [Apache Artemis — Configuration Reference](https://artemis.apache.org/components/artemis/documentation/latest/configuration-index.html): default values and `persist-delivery-count-before-delivery`.
+4. [Apache Artemis — Address Model](https://artemis.apache.org/components/artemis/documentation/latest/address-model.html): `ANYCAST` configuration and how addresses and queues differ.
+5. [Apache Artemis — Consumer Flow Control](https://artemis.apache.org/components/artemis/documentation/latest/flow-control.html): `consumerWindowSize` and effects of client-side prefetch.

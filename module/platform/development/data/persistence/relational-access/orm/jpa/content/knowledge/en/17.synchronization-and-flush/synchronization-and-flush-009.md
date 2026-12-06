@@ -1,45 +1,45 @@
-# Xử lý lỗi ràng buộc khi flush trong JPA
+# Handling Constraint Violations During Flush in JPA
 
-Trong ứng dụng JPA, có một tình huống rất phổ biến: code đã gọi `persist()` hoặc sửa một entity mà **chưa thấy lỗi**, nhưng khi JPA đồng bộ dữ liệu xuống database bằng `flush()` thì xuất hiện exception như *duplicate key*, *foreign key violation*, *not-null violation* hoặc *check constraint violation*.
+In JPA applications, a very common scenario occurs when code calls `persist()` or modifies an entity without **seeing any error yet**, and then when JPA synchronizes data to the database via `flush()`, an exception surfaces—such as *duplicate key*, *foreign key violation*, *not-null violation*, or *check constraint violation*.
 
-Ví dụ:
+Example:
 
 ```java
 PurchaseOrder order = new PurchaseOrder("PO-1001", customer);
-entityManager.persist(order); // Có thể chưa gửi INSERT.
+entityManager.persist(order); // May not have sent INSERT yet.
 
-entityManager.flush();        // Có thể phát sinh lỗi ràng buộc SQL.
+entityManager.flush();        // May raise an SQL constraint error.
 ```
 
-Hiểu và xử lý đúng tình huống này là điều kiện quan trọng để bảo vệ tính toàn vẹn dữ liệu, trả thông báo lỗi nghiệp vụ hợp lý và tránh sử dụng một transaction đã không còn hợp lệ.
+Understanding and handling this properly is essential for protecting data integrity, returning appropriate business error messages, and avoiding continued use of a transaction that is no longer valid.
 
-> **Nguyên tắc chính:** `persist()` không đồng nghĩa với `INSERT` đã hoàn tất, `flush()` không đồng nghĩa với `commit()`, và một lỗi SQL khi flush thường khiến transaction hiện tại **không thể tiếp tục như chưa có gì xảy ra**. Hãy rollback, phân loại lỗi ở ranh giới phù hợp và chỉ thử lại trong transaction mới khi nghiệp vụ cho phép.
+> **Core principle:** `persist()` is not synonymous with `INSERT` completion, `flush()` is not synonymous with `commit()`, and an SQL error at flush usually leaves the current transaction **unable to continue as if nothing happened**. Roll back, classify the error at an appropriate boundary, and only retry in a new transaction when business rules permit.
 
-Bài học này tập trung vào **“Xử lý lỗi ràng buộc khi flush”** thuộc chương **Đồng bộ và flush** trong module ORM/JPA. Các ví dụ sử dụng Jakarta Persistence, Spring Data JPA/Hibernate và PostgreSQL minh họa. Khi quy tắc phụ thuộc hệ quản trị hoặc provider, nội dung sẽ phân biệt rõ thay vì coi hành vi một công cụ là hợp đồng JPA chung.
+This lesson focuses on **"Handling Constraint Violations During Flush"** in the **Synchronization and Flush** chapter of the ORM/JPA module. Examples use Jakarta Persistence, Spring Data JPA/Hibernate, and PostgreSQL for illustration. Whenever behavior depends on the DBMS or provider, the text distinguishes it clearly instead of treating one tool's behavior as a universal JPA contract.
 
-## 1. Ba mốc thời gian: thay đổi entity, flush, commit
+## 1. Three timeline milestones: modifying entity, flush, commit
 
-JPA quản lý một **persistence context** chứa các entity đang được theo dõi. Khi code gọi setter hoặc phương thức nghiệp vụ trên managed entity, giá trị Java thay đổi trước; SQL có thể được thực thi vào thời điểm khác.
+JPA manages a **persistence context** containing tracked entities. When code calls a setter or business method on a managed entity, Java values change first; SQL may execute at a different time.
 
-Một luồng phổ biến:
+A common flow:
 
 ```mermaid
 sequenceDiagram
     participant S as Service
     participant PC as Persistence Context
     participant DB as Database
-    S->>PC: persist(order) hoặc đổi field managed
-    Note over PC: Thay đổi được theo dõi
-    S->>PC: flush() / tự động flush
+    S->>PC: persist(order) or modify managed field
+    Note over PC: Change is tracked
+    S->>PC: flush() / auto-flush
     PC->>DB: INSERT / UPDATE / DELETE
-    DB->>DB: Kiểm tra constraint theo quy tắc DB
-    alt SQL hợp lệ
-        DB-->>PC: SQL thành công trong transaction
+    DB->>DB: Check constraints per DB rules
+    alt Valid SQL
+        DB-->>PC: SQL succeeds in transaction
         S->>DB: commit
-        DB-->>S: commit thành công
-    else Vi phạm ràng buộc
+        DB-->>S: commit succeeds
+    else Constraint violation
         DB-->>PC: SQL exception
-        PC-->>S: PersistenceException hoặc exception được dịch
+        PC-->>S: PersistenceException or translated exception
         S->>DB: rollback
     end
 ```
@@ -50,7 +50,7 @@ sequenceDiagram
 entityManager.persist(order);
 ```
 
-`persist` đưa một entity mới vào trạng thái managed và yêu cầu JPA quản lý việc lưu nó. Trong nhiều mapping, provider có thể **hoãn** câu `INSERT` đến flush. Nhưng **không có quy tắc “persist luôn không chạy SQL”**: chiến lược ID như `GenerationType.IDENTITY` có thể cần thực hiện INSERT sớm để lấy ID do database sinh.
+`persist` transitions a new entity into managed state and asks JPA to manage saving it. In many mappings, the provider can **defer** the `INSERT` until flush. Yet **there is no rule that "persist never runs SQL"**: ID strategies such as `GenerationType.IDENTITY` may require executing INSERT early to obtain the database-generated ID.
 
 ### `flush()`
 
@@ -58,38 +58,38 @@ entityManager.persist(order);
 entityManager.flush();
 ```
 
-`flush` yêu cầu đồng bộ các thay đổi pending của persistence context với database trong transaction hiện tại. Provider có thể tạo `INSERT`, `UPDATE`, `DELETE` hoặc thao tác liên quan collection.
+`flush` requests synchronization of pending changes in the persistence context with the database in the current transaction. The provider can issue `INSERT`, `UPDATE`, `DELETE`, or collection-related operations.
 
-Khi database thực thi SQL, nhiều ràng buộc sẽ được kiểm tra và có thể trả lỗi ngay lúc này.
+When the database executes the SQL, many constraints are checked and can immediately return errors.
 
 ### `commit()`
 
-Commit kết thúc transaction thành công và làm các thay đổi đã được thực thi trở thành bền vững theo quy tắc database. **Flush thành công không bảo đảm commit thành công**: database có thể có constraint được hoãn kiểm tra đến commit, có xung đột đồng thời, lỗi hệ thống hoặc điều kiện khác.
+Commit completes the transaction successfully and makes executed changes durable per database rules. **A successful flush does not guarantee commit will succeed**: the database may have constraints whose checks are deferred until commit, concurrency conflicts, system errors, or other conditions.
 
-Tóm lại:
+Summary:
 
-| Lệnh hoặc mốc | Mục đích | Có thể gặp constraint error? | Đã commit dữ liệu? |
+| Command or milestone | Purpose | Can hit a constraint error? | Data committed? |
 |---|---|---|---|
-| Thay property trên managed entity | Thay đổi trạng thái Java | Kiểm tra nghiệp vụ ở setter có thể lỗi | Chưa |
-| `persist()` | Quản lý entity mới | Có thể, nếu provider gửi SQL sớm hoặc kiểm tra runtime | Không mặc nhiên |
-| `flush()` | Đồng bộ pending SQL | **Có**, thường là nơi lỗi xuất hiện | Chưa |
-| `commit()` | Kết thúc transaction | **Có**, kể cả lỗi được hoãn | Nếu commit thật sự thành công |
-| `rollback()` | Hủy thay đổi transaction | Có thể báo vấn đề hệ thống riêng | Không |
+| Modifying property on managed entity | Changes Java state | Business checks in setter may fail | Not yet |
+| `persist()` | Manages new entity | Possibly, if provider sends SQL early or runs runtime checks | Not by default |
+| `flush()` | Synchronizes pending SQL | **Yes**, often where errors appear | Not yet |
+| `commit()` | Ends transaction | **Yes**, including deferred errors | Only if commit truly succeeds |
+| `rollback()` | Cancels transaction changes | May report separate system issues | No |
 
-**Lỗi xuất hiện ở flush không có nghĩa dữ liệu ban đầu được tạo sai chỉ ở thời điểm flush**. Giá trị không hợp lệ có thể đã được đặt vào object rất lâu trước đó.
+**An error surfacing at flush does not mean invalid data was created only at flush time.** The invalid value may have been placed into the object long before.
 
-## 2. Một mô hình đơn hàng để quan sát constraint
+## 2. An order model for observing constraints
 
-Giả sử hệ thống có:
+Suppose a system has:
 
-- Khách hàng `Customer`.
-- Đơn hàng `PurchaseOrder`.
-- Mỗi đơn hàng có `order_code` duy nhất.
-- Mỗi đơn hàng thuộc về một khách hàng có thật.
-- Tổng tiền không âm.
-- Một đơn hàng mới phải có mã và khách hàng.
+- Customer `Customer`.
+- Order `PurchaseOrder`.
+- Each order has a unique `order_code`.
+- Each order belongs to an actual customer.
+- Total amount is non-negative.
+- A new order must have a code and a customer.
 
-PostgreSQL DDL minh họa:
+Illustrative PostgreSQL DDL:
 
 ```sql
 CREATE TABLE customers (
@@ -118,7 +118,7 @@ CREATE TABLE purchase_orders (
 );
 ```
 
-Entity JPA:
+JPA entity:
 
 ```java
 import jakarta.persistence.*;
@@ -183,7 +183,7 @@ public class PurchaseOrder {
 }
 ```
 
-Với:
+With:
 
 ```java
 public enum OrderStatus {
@@ -191,27 +191,27 @@ public enum OrderStatus {
 }
 ```
 
-và `Customer` là một entity riêng có `@Id Long id`.
+and `Customer` as a separate entity with `@Id Long id`.
 
-Trong ví dụ, constructor đã chặn vài lỗi đầu vào, nhưng database vẫn là tầng bảo vệ cuối cùng. Những ghi dữ liệu từ job batch, SQL trực tiếp, service khác hoặc race condition cũng phải tuân theo constraint.
+In the example, the constructor guards against several input errors, yet the database remains the final protection layer. Writes from batch jobs, direct SQL, other services, or race conditions must still obey constraints.
 
-## 3. Phân loại những lỗi ràng buộc thường xuất hiện khi flush
+## 3. Classifying constraint errors common at flush
 
-| Constraint database | Ví dụ vi phạm | Lỗi biểu hiện | Tác dụng |
+| Database constraint | Violation example | Error manifestation | Effect |
 |---|---|---|---|
-| `NOT NULL` | `order_code = NULL` | Null value in non-null column | Cột bắt buộc có dữ liệu |
-| `UNIQUE` | Hai order dùng `PO-1001` | Duplicate key | Không cho giá trị trùng |
-| `PRIMARY KEY` | Hai hàng có cùng PK | Duplicate key trên PK | Bảo vệ định danh hàng |
-| `FOREIGN KEY` | `customer_id = 999` nhưng không có Customer 999 | FK violation | Chặn tham chiếu không tồn tại |
-| `CHECK` | `total_amount = -10` | Check constraint violation | Chặn giá trị trái biểu thức |
-| `EXCLUSION` (PostgreSQL) | Hai khoảng đặt lịch chồng lấn theo cấu hình | Exclusion violation | Loại trừ tổ hợp dữ liệu không được cùng tồn tại |
-| Một số constraint deferrable | Giá trị tạm vi phạm, không được sửa trước commit | Lỗi có thể xuất hiện khi commit | Kiểm tra theo thời điểm được định nghĩa |
+| `NOT NULL` | `order_code = NULL` | Null value in non-null column | Required column must have data |
+| `UNIQUE` | Two orders use `PO-1001` | Duplicate key | Disallows duplicate values |
+| `PRIMARY KEY` | Two rows share the same PK | Duplicate key on PK | Protects row identity |
+| `FOREIGN KEY` | `customer_id = 999` with no Customer 999 | FK violation | Blocks nonexistent references |
+| `CHECK` | `total_amount = -10` | Check constraint violation | Blocks values failing expression |
+| `EXCLUSION` (PostgreSQL) | Two overlapping reservation ranges per config | Exclusion violation | Excludes incompatible coexisting data |
+| Deferrable constraints | Temporary violation not fixed before commit | Error can appear at commit | Checked at defined timing |
 
-Không nên gộp mọi lỗi vào thông báo “dữ liệu không hợp lệ” giống nhau. Mỗi constraint đại diện cho một bất biến khác, cần hành vi ứng dụng khác.
+Do not lump every error into the same generic "invalid data" message. Each constraint represents a distinct invariant requiring distinct application handling.
 
-### Lỗi NOT NULL
+### NOT NULL error
 
-Ví dụ:
+Example:
 
 ```sql
 INSERT INTO purchase_orders (
@@ -220,9 +220,9 @@ INSERT INTO purchase_orders (
 VALUES (NULL, 10, 100, 'NEW');
 ```
 
-Cột `order_code` không chấp nhận SQL `NULL`, nên database từ chối.
+Column `order_code` does not accept SQL `NULL`, so the database rejects it.
 
-### Lỗi UNIQUE
+### UNIQUE error
 
 ```sql
 INSERT INTO purchase_orders (
@@ -230,16 +230,16 @@ INSERT INTO purchase_orders (
 )
 VALUES ('PO-1001', 10, 100, 'NEW');
 
--- Nếu giao dịch trước đã commit, lệnh sau trùng:
+-- If the previous transaction committed, the next collides:
 INSERT INTO purchase_orders (
     order_code, customer_id, total_amount, status
 )
 VALUES ('PO-1001', 10, 200, 'NEW');
 ```
 
-Constraint `uk_purchase_orders_order_code` bảo đảm không có hai hàng cùng mã.
+Constraint `uk_purchase_orders_order_code` ensures no two rows share a code.
 
-### Lỗi FOREIGN KEY
+### FOREIGN KEY error
 
 ```sql
 INSERT INTO purchase_orders (
@@ -248,9 +248,9 @@ INSERT INTO purchase_orders (
 VALUES ('PO-1002', 999, 100, 'NEW');
 ```
 
-Nếu không có customer 999, FK từ chối. `customer_id` khác NULL vẫn không có nghĩa quan hệ hợp lệ.
+If Customer 999 does not exist, the FK rejects it. A non-NULL `customer_id` still does not guarantee a valid relationship.
 
-### Lỗi CHECK
+### CHECK error
 
 ```sql
 INSERT INTO purchase_orders (
@@ -259,11 +259,11 @@ INSERT INTO purchase_orders (
 VALUES ('PO-1003', 10, -1, 'NEW');
 ```
 
-Nếu `total_amount >= 0`, check constraint từ chối số âm.
+With `total_amount >= 0`, the check constraint rejects negative numbers.
 
-## 4. Ràng buộc Java/JPA khác ràng buộc database
+## 4. Java/JPA constraints differ from database constraints
 
-Có nhiều tầng cùng bảo vệ một quy tắc:
+Multiple layers can protect the same rule:
 
 ```java
 @NotNull
@@ -272,39 +272,39 @@ Có nhiều tầng cùng bảo vệ một quy tắc:
 private Customer customer;
 ```
 
-Ba khai báo có chức năng khác nhau.
+These declarations serve different roles.
 
-| Khai báo | Tầng | Kiểm tra điều gì? |
+| Declaration | Layer | What does it check? |
 |---|---|---|
-| `@NotNull` từ Jakarta Validation | Bean Validation | Tham chiếu Java không được `null` khi validation chạy |
-| `@ManyToOne(optional = false)` | JPA association | Quan hệ được mô hình là bắt buộc |
-| `@JoinColumn(nullable = false)` | JPA column metadata | Cột liên kết dự kiến không nullable khi sinh/kiểm tra schema |
-| `customer_id BIGINT NOT NULL` | Database | Bất kỳ SQL nào cũng không được ghi SQL NULL |
-| `FOREIGN KEY (customer_id)` | Database | Giá trị khác NULL phải tham chiếu một khóa hợp lệ |
+| `@NotNull` from Jakarta Validation | Bean Validation | Java reference must not be `null` when validation runs |
+| `@ManyToOne(optional = false)` | JPA association | Models the relationship as mandatory |
+| `@JoinColumn(nullable = false)` | JPA column metadata | Join column expected non-nullable for schema generation/checks |
+| `customer_id BIGINT NOT NULL` | Database | No SQL statement may write SQL NULL |
+| `FOREIGN KEY (customer_id)` | Database | Non-NULL values must reference a valid key |
 
-Nếu Bean Validation được kích hoạt trước khi provider gửi INSERT, ứng dụng có thể nhận **validation exception** ngay khi flush mà database chưa trả SQL lỗi nào. Nếu constraint database mạnh hơn mapping hoặc dữ liệu bị thay đổi đồng thời, database vẫn có thể là nơi phát hiện lỗi.
+If Bean Validation runs before the provider sends INSERT, the application may receive a **validation exception** at flush without the database returning any SQL error. If database constraints are stricter than the mapping or data changes concurrently, the database can still be where the error surfaces.
 
-**Lỗi xảy ra tại flush không nhất thiết là lỗi do database phát ra.** Provider có thể kiểm tra nullability, transient references hoặc gọi Bean Validation ở giai đoạn lifecycle.
+**An error at flush is not necessarily emitted by the database.** The provider can check nullability, transient references, or invoke Bean Validation during lifecycle processing.
 
-### Một lưu ý về CHECK với NULL
+### A note on CHECK with NULL
 
-Trong SQL, một điều kiện `CHECK` thông thường chỉ từ chối khi biểu thức đánh giá thành **FALSE**. Khi biểu thức đánh giá thành UNKNOWN vì NULL, nhiều hệ quản trị (bao gồm PostgreSQL) coi constraint đạt. Ví dụ:
+In SQL, a standard `CHECK` condition only rejects when the expression evaluates to **FALSE**. When it evaluates to UNKNOWN because of NULL, many DBMSs (including PostgreSQL) treat the constraint as satisfied. For example:
 
 ```sql
 CHECK (total_amount >= 0)
 ```
 
-không nên được coi là thay thế cho:
+must not be treated as a substitute for:
 
 ```sql
 total_amount NUMERIC(19, 2) NOT NULL
 ```
 
-nếu tổng tiền bắt buộc khác NULL. Cần kết hợp `NOT NULL` và `CHECK` theo yêu cầu.
+if the total amount is required to be non-NULL. Combine `NOT NULL` and `CHECK` as needed.
 
-## 5. Tại sao `persist()` chưa lỗi nhưng `flush()` mới lỗi?
+## 5. Why did `persist()` succeed yet `flush()` failed?
 
-Giả sử code:
+Suppose the code is:
 
 ```java
 @Transactional
@@ -312,43 +312,43 @@ public void createOrder() {
     PurchaseOrder order = new PurchaseOrder(...);
     entityManager.persist(order);
 
-    // Có thể chưa gửi INSERT cho tới flush/commit.
+    // May not send INSERT until flush/commit.
 }
 ```
 
-JPA có thể giữ entity mới và trì hoãn việc gửi SQL. Khi flush:
+JPA can hold the new entity and defer sending SQL. When calling flush:
 
 ```java
 entityManager.flush();
 ```
 
-provider mới thực hiện INSERT và database mới kiểm tra constraints. Nếu `orderCode` trùng, sẽ gặp lỗi lúc flush.
+the provider actually executes INSERT and the database checks constraints. If `orderCode` is duplicate, the failure happens at flush.
 
-**Ngoại lệ: cách sinh ID có thể làm SQL xảy ra sớm.** Với `GenerationType.IDENTITY`, Hibernate thường phải insert sớm để lấy khóa database sinh. Do đó một lỗi unique/FK có thể được ném ngay khi `persist`/repository `save` hoặc một thao tác liên quan ID, không nhất thiết chờ explicit flush.
+**Exception: key generation can trigger early SQL.** With `GenerationType.IDENTITY`, Hibernate typically must insert early to retrieve the database-generated key. Hence, a unique/FK error can be thrown right at `persist`/repository `save` or an ID-related operation, without waiting for an explicit flush.
 
-Nếu muốn minh họa rõ thao tác pending đến flush, có thể dùng mapping với ID cấp trước (đã có ID hợp lệ) hoặc một chiến lược sequence phù hợp; ngay cả khi đó, thời điểm SQL chi tiết vẫn phụ thuộc provider và trạng thái context.
+To cleanly illustrate pending operations up to flush, mappings can use pre-allocated IDs (already holding valid IDs) or an appropriate sequence strategy; even then, exact SQL timing depends on the provider and context state.
 
-### Trên managed entity đang có
+### On an existing managed entity
 
-Một cách dễ thấy dirty checking:
+A clear dirty-checking case:
 
 ```java
 PurchaseOrder order = em.find(PurchaseOrder.class, orderId);
 
-order.changeOrderCode("PO-1001"); // Giả sử method tồn tại.
+order.changeOrderCode("PO-1001"); // Assuming this method exists.
 
-em.flush(); // Có thể UPDATE và vi phạm UNIQUE.
+em.flush(); // May UPDATE and violate UNIQUE.
 ```
 
-Việc setter chạy thành công không chứng minh giá trị sẽ được database chấp nhận. Provider có thể gom nhiều thay đổi vào một UPDATE khi flush.
+The setter succeeding does not prove the value will be accepted by the database. The provider can combine multiple modifications into one UPDATE at flush.
 
-## 6. Flush tự động: không phải lúc nào code cũng gọi `flush()`
+## 6. Automatic flushing: code does not always call `flush()` explicitly
 
-JPA có `FlushModeType.AUTO` và `FlushModeType.COMMIT`.
+JPA has `FlushModeType.AUTO` and `FlushModeType.COMMIT`.
 
-Ở chế độ `AUTO` mặc định, provider phải bảo đảm những thay đổi có thể ảnh hưởng kết quả query được phản ánh theo hợp đồng. Một cách thực hiện phổ biến là flush trước khi query thích hợp.
+In the default `AUTO` mode, the provider must ensure changes that could affect query results are reflected per the contract. A common implementation is flushing before an eligible query.
 
-Ví dụ:
+Example:
 
 ```java
 em.persist(order);
@@ -358,19 +358,19 @@ long count = em.createQuery(
 ).getSingleResult();
 ```
 
-Tùy flush mode/provider/query, lệnh query có thể làm pending INSERT được đồng bộ trước, nên lỗi constraint xuất hiện **ở câu truy vấn COUNT**, dù người viết code tưởng lỗi chỉ có thể xảy ra ở commit.
+Depending on flush mode, provider, and query, the query can cause the pending INSERT to synchronize beforehand, surfacing a constraint error **at the COUNT query**, even if the author assumed errors only happen at commit.
 
-Ở `FlushModeType.COMMIT`, provider có thể trì hoãn đồng bộ nhiều hơn; ảnh hưởng của thay đổi pending tới kết quả query trước commit có những quy tắc và giới hạn riêng. Không nên coi COMMIT mode là “vô hiệu hóa constraint” hoặc bảo đảm không flush sớm trong mọi tình huống.
+In `FlushModeType.COMMIT`, the provider can defer synchronization more; the effect of pending changes on pre-commit query results follows specific rules and limits. Do not treat COMMIT mode as "disabling constraints" or guaranteeing no early flush in every situation.
 
-### Query SQL native
+### Native SQL queries
 
-Với native SQL, khả năng provider nhận diện bảng có liên quan và quyết định flush còn phụ thuộc cách tích hợp, cách gọi qua JPA hay API native. Không thể dự đoán thời điểm flush chỉ từ việc query là JPQL hay SQL.
+With native SQL, whether the provider identifies affected tables and flushes depends on integration and whether called via JPA or native APIs. You cannot predict flush timing solely from whether a query is JPQL or SQL.
 
-**Khi chẩn đoán exception, hãy xem stack trace và các thao tác trước đó trong cùng persistence context, không chỉ dòng code nơi lỗi được ném.**
+**When diagnosing an exception, examine the stack trace and earlier operations in the same persistence context, not just the line throwing the error.**
 
-## 7. Flushing nhiều entity: lỗi thuộc hàng nào?
+## 7. Flushing multiple entities: which row failed?
 
-Xét transaction nhập nhiều đơn:
+Consider a transaction importing multiple orders:
 
 ```java
 for (CreateOrderCommand command : commands) {
@@ -381,56 +381,56 @@ for (CreateOrderCommand command : commands) {
 em.flush();
 ```
 
-Nếu có một order trùng mã, flush có thể thất bại. Provider có thể:
+If one order has a duplicate code, flush fails. The provider may:
 
-- sắp xếp các INSERT theo mapping và dependency;
-- dùng JDBC batching;
-- thực thi insert sớm nếu IDENTITY;
-- phát exception thể hiện constraint vi phạm;
-- không cung cấp trực tiếp object Java nào là nguồn của hàng lỗi.
+- reorder INSERTs based on mapping and dependencies;
+- use JDBC batching;
+- execute inserts early for IDENTITY;
+- throw an exception describing the violated constraint;
+- not directly identify which Java object sourced the failing row.
 
-Với JDBC batching, stack trace đôi khi chứa `BatchUpdateException` và thông tin SQL của một batch, không chỉ của một hàng cụ thể. Không mặc định phần tử cuối cùng được persist là nguyên nhân.
+With JDBC batching, the stack trace sometimes contains `BatchUpdateException` and SQL information for a batch, rather than one specific row. Do not assume the last persisted element is the culprit.
 
-### Xử lý batch nhập dữ liệu
+### Processing batch data imports
 
-Với import lớn, có thể chia thành những transaction độc lập theo một đơn vị nghiệp vụ phù hợp:
+For large imports, split into independent transactions by an appropriate business unit:
 
 ```text
-Batch 1 → transaction A → commit hoặc rollback A
-Batch 2 → transaction B → commit hoặc rollback B
-Batch 3 → transaction C → commit hoặc rollback C
+Batch 1 → transaction A → commit or roll back A
+Batch 2 → transaction B → commit or roll back B
+Batch 3 → transaction C → commit or roll back C
 ```
 
-Nếu từng bản ghi cần có kết quả độc lập, phải thiết kế ranh giới transaction độc lập tương ứng. Không nên cố “catch lỗi của một hàng rồi tiếp tục dùng cùng EntityManager/transaction” sau khi SQL đã thất bại.
+If individual records need independent outcomes, design corresponding independent transaction boundaries. Do not try to "catch one row's error and keep using the same EntityManager/transaction" after SQL has failed.
 
-Số lượng bản ghi trên batch và chính sách hoàn tác phụ thuộc tính nhất quán mong muốn: “tất cả hoặc không gì” hay “từng nhóm độc lập”.
+Batch size and rollback policies depend on desired consistency semantics: "all-or-nothing" vs. "independent groups".
 
-## 8. Chuỗi exception từ JDBC đến JPA và Spring
+## 8. Exception chain from JDBC to JPA and Spring
 
-Khi database báo lỗi, thông tin có thể đi qua nhiều lớp:
+When the database reports an error, information can pass through several layers:
 
 ```mermaid
 flowchart TD
     A[Database constraint violation] --> B[JDBC SQLException]
     B --> C[Hibernate JDBCException / ConstraintViolationException]
-    C --> D[JPA PersistenceException hoặc lỗi rollback]
+    C --> D[JPA PersistenceException or rollback error]
     D --> E[Spring DataAccessException / Transaction exception]
-    E --> F[Controller / boundary xử lý lỗi]
+    E --> F[Controller / error-handling boundary]
 ```
 
-Sơ đồ chỉ minh họa đường bao bọc/dịch lỗi thường gặp. **Không phải mọi lỗi đều có đủ tất cả các lớp hoặc cùng thứ tự**, đặc biệt khi lỗi Bean Validation xuất hiện trước JDBC.
+This diagram only illustrates a common wrapping/translation path. **Not every error traverses all layers or in the exact same order**, especially when Bean Validation errors happen before JDBC.
 
-Ba loại exception rất dễ nhầm:
+Three easily confused exception classes:
 
-| Exception | Package thường gặp | Ý nghĩa |
+| Exception | Common package | Meaning |
 |---|---|---|
-| `ConstraintViolationException` | `jakarta.validation.ConstraintViolationException` | Bean Validation phát hiện vi phạm annotation như `@NotNull`, `@Size` |
-| `ConstraintViolationException` | `org.hibernate.exception.ConstraintViolationException` | Hibernate nhận và xử lý thông tin lỗi constraint từ JDBC |
-| `DataIntegrityViolationException` | `org.springframework.dao.DataIntegrityViolationException` | Spring dịch một nhóm lỗi toàn vẹn dữ liệu, không chỉ UNIQUE |
+| `ConstraintViolationException` | `jakarta.validation.ConstraintViolationException` | Bean Validation detected violation of annotations like `@NotNull`, `@Size` |
+| `ConstraintViolationException` | `org.hibernate.exception.ConstraintViolationException` | Hibernate received and processed constraint error info from JDBC |
+| `DataIntegrityViolationException` | `org.springframework.dao.DataIntegrityViolationException` | Spring translates a broad group of data integrity errors, not just UNIQUE |
 
-Cùng tên `ConstraintViolationException` nhưng **khác package và ngữ nghĩa**.
+Same class name `ConstraintViolationException`, yet **different packages and semantics**.
 
-### Ví dụ Bean Validation exception
+### Example Bean Validation exception
 
 ```java
 import jakarta.validation.constraints.NotNull;
@@ -440,69 +440,69 @@ import jakarta.validation.constraints.NotNull;
 private String orderCode;
 ```
 
-Nếu validation tích hợp được bật và orderCode null, provider có thể ném:
+If validation integration is enabled and `orderCode` is null, the provider can throw:
 
 ```text
 jakarta.validation.ConstraintViolationException
 ```
 
-Nó thường chứa danh sách `ConstraintViolation<?>` để ứng dụng biết property path và thông điệp validation. Đây không phải lỗi SQL unique/FK.
+It typically holds a collection of `ConstraintViolation<?>` revealing property paths and validation messages. This is not an SQL unique/FK error.
 
-### Ví dụ Hibernate JDBC exception
+### Example Hibernate JDBC exception
 
-Khi SQL `INSERT` vi phạm unique constraint, Hibernate có thể ném hoặc bọc:
+When SQL `INSERT` violates a unique constraint, Hibernate can throw or wrap:
 
 ```text
 org.hibernate.exception.ConstraintViolationException
 ```
 
-Nó có thể cung cấp `getConstraintName()` và `getSQLState()` tùy thông tin driver/provider. Giá trị constraint name **có thể null hoặc không đủ tin cậy** trong một số tình huống; cần fallback.
+It may provide `getConstraintName()` and `getSQLState()` depending on driver/provider information. Constraint names **can be null or unreliable** in some scenarios; always include a fallback.
 
-### Ví dụ Spring exception
+### Example Spring exception
 
-Trong một đường gọi repository được Spring hỗ trợ exception translation:
+On a repository call path supported by Spring exception translation:
 
 ```text
 org.springframework.dao.DataIntegrityViolationException
 ```
 
-Spring có thể dịch lỗi provider/JDBC sang nhóm `DataAccessException`. Tuy nhiên, nếu lỗi phát sinh khi transaction manager commit **sau khi method service trả về**, tầng exception có thể là một loại transaction-related exception hoặc có nested cause. Không nên xây dựng handler với giả định tất cả constraint errors đều chắc chắn thành một exception class duy nhất.
+Spring translates provider/JDBC errors into the `DataAccessException` hierarchy. However, if the error occurs when the transaction manager commits **after the service method returns**, the top-level exception may be a transaction-related exception or contain nested causes. Do not build handlers assuming all constraint errors arrive as one single exception class.
 
-## 9. SQLSTATE: thông tin chẩn đoán, không phải hợp đồng portable
+## 9. SQLSTATE: diagnostic metadata, not a portable contract
 
-Với PostgreSQL, mã SQLSTATE cho các lỗi constraint thông dụng:
+For PostgreSQL, common SQLSTATE codes for constraint errors:
 
-| SQLSTATE PostgreSQL | Ý nghĩa | Ví dụ |
+| PostgreSQL SQLSTATE | Meaning | Example |
 |---|---|---|
-| `23502` | `not_null_violation` | Thiếu `order_code` |
-| `23503` | `foreign_key_violation` | Customer ID không tồn tại |
-| `23505` | `unique_violation` | Trùng mã đơn hàng |
-| `23514` | `check_violation` | Tổng tiền âm |
-| `23P01` | `exclusion_violation` | Vi phạm exclusion constraint |
+| `23502` | `not_null_violation` | Missing `order_code` |
+| `23503` | `foreign_key_violation` | Customer ID does not exist |
+| `23505` | `unique_violation` | Duplicate order code |
+| `23514` | `check_violation` | Negative total amount |
+| `23P01` | `exclusion_violation` | Exclusion constraint violation |
 
-SQLSTATE nhóm `23` biểu diễn integrity constraint violation trong chuẩn/triển khai liên quan, nhưng **mã cụ thể, nội dung thông điệp và cách cung cấp constraint name** khác nhau theo database driver.
+Class `23` SQLSTATE codes represent integrity constraint violations in standards/implementations, yet **specific codes, message formats, and how constraint names are supplied** differ across database drivers.
 
-Không viết business logic phụ thuộc toàn bộ vào một đoạn tiếng Anh trong thông báo SQL:
+Do not write business logic depending entirely on an English substring in an SQL message:
 
 ```java
 if (exception.getMessage().contains("duplicate key value")) {
-    // Rất dễ hỏng khi nâng cấp driver/database hoặc đổi locale.
+    // Very brittle across driver/database upgrades or locale changes.
 }
 ```
 
-Khi phải phân loại chi tiết, ưu tiên dữ liệu có cấu trúc như SQLSTATE, vendor error code, constraint name **ở tầng thích hợp**, với fallback khi thông tin không có.
+When detailed classification is necessary, prefer structured metadata such as SQLSTATE, vendor error code, and constraint name **at an appropriate layer**, with fallbacks when unavailable.
 
-Không gửi nguyên SQLSTATE, SQL text, stack trace, bind parameters hay tên bảng nội bộ ra response công khai.
+Never expose raw SQLSTATEs, SQL text, stack traces, bind parameters, or internal table names in public API responses.
 
-## 10. Quy tắc xử lý quan trọng nhất: rollback sau lỗi flush
+## 10. The golden handling rule: roll back after a flush failure
 
-Nếu một SQL statement thất bại khi flush, thường không thể tiếp tục transaction như chưa có lỗi.
+If an SQL statement fails at flush, you generally cannot continue the transaction as if nothing failed.
 
-Với PostgreSQL, sau một lỗi SQL thông thường trong transaction, transaction rơi vào **trạng thái aborted**, và các statement tiếp theo có thể bị từ chối cho tới khi rollback (hoặc phục hồi tới savepoint được thiết kế đúng).
+In PostgreSQL, after a normal SQL error inside a transaction, the transaction enters an **aborted state**, and subsequent statements are rejected until rollback (or recovery to a properly designed savepoint).
 
-Với Hibernate/JPA, một exception khi flush còn có thể khiến **persistence context không còn đáng tin để tiếp tục đồng bộ**; provider không cam kết rằng trạng thái object graph và hàng đợi SQL đã được phục hồi về đúng mốc trước lỗi.
+With Hibernate/JPA, an exception during flush can also leave the **persistence context untrustworthy for further synchronization**; the provider does not promise that the object graph and SQL queues were rolled back to their exact pre-error state.
 
-### Anti-pattern: nuốt lỗi rồi tiếp tục
+### Anti-pattern: swallowing the error and continuing
 
 ```java
 @Transactional
@@ -512,41 +512,41 @@ public void createOrders() {
     try {
         em.flush();
     } catch (PersistenceException ex) {
-        log.warn("Bỏ qua lỗi, làm tiếp", ex);
+        log.warn("Ignoring error, continuing", ex);
     }
 
-    em.persist(orderB); // Không an toàn để tiếp tục như bình thường.
+    em.persist(orderB); // Unsafe to continue normally.
 }
 ```
 
-Vấn đề:
+Problems:
 
-- Transaction có thể đã bị đánh dấu rollback-only.
-- Database có thể từ chối mọi SQL tiếp theo trong transaction đó.
-- Persistence context có thể giữ những entity và snapshot không còn tương ứng với database.
-- Commit cuối method có thể ném exception khác, thí dụ rollback-related exception.
-- Dữ liệu có thể không được ghi như caller tưởng.
+- The transaction may already be marked rollback-only.
+- The database may reject all further SQL in that transaction.
+- The persistence context may hold entities and snapshots out of sync with the database.
+- Commit at the end of the method may throw a different exception, such as a rollback-related exception.
+- Data may not be saved as the caller expects.
 
-**Cách an toàn mặc định:** để exception đi ra ranh giới transaction, rollback transaction đó, kết thúc persistence context/đơn vị công việc bị lỗi và xử lý kết quả ở tầng ngoài.
+**Safe default:** let the exception cross the transaction boundary, roll back that transaction, discard the broken persistence context/unit of work, and handle the outcome at an outer layer.
 
-### Flow đúng
+### Proper flow
 
 ```mermaid
 flowchart TD
-    A[Bắt đầu transaction] --> B[Thay đổi entity]
+    A[Start transaction] --> B[Modify entities]
     B --> C[Flush / SQL]
-    C --> D{Thành công?}
-    D -->|Có| E[Commit khi sẵn sàng]
-    D -->|Không| F[Rollback transaction]
-    F --> G[Phân loại lỗi ở boundary ngoài]
-    G --> H{Có chính sách retry?}
-    H -->|Có và an toàn| I[Tạo transaction mới, nạp lại state]
-    H -->|Không| J[Trả lỗi nghiệp vụ phù hợp]
+    C --> D{Succeeded?}
+    D -->|Yes| E[Commit when ready]
+    D -->|No| F[Roll back transaction]
+    F --> G[Classify error outside boundary]
+    G --> H{Retry policy applies?}
+    H -->|Yes and safe| I[Start new transaction, reload state]
+    H -->|No| J[Return appropriate business error]
 ```
 
-## 11. Spring `@Transactional` và rollback-only
+## 11. Spring `@Transactional` and rollback-only
 
-Với Spring transaction management:
+With Spring transaction management:
 
 ```java
 @Service
@@ -564,52 +564,52 @@ public class OrderService {
 }
 ```
 
-Nếu `em.flush()` ném unchecked exception và exception đi ra khỏi transactional method qua proxy, Spring mặc định rollback transaction (với những quy tắc cấu hình có thể điều chỉnh, chẳng hạn `rollbackFor`).
+If `em.flush()` throws an unchecked exception that escapes the transactional method via proxy, Spring rolls back the transaction by default (subject to configurable rules such as `rollbackFor`).
 
-Không nên cố sửa bằng:
+Do not try to work around it with:
 
 ```java
 @Transactional(noRollbackFor = DataIntegrityViolationException.class)
 ```
 
-để ép “commit các thay đổi còn lại” sau một constraint violation. Quy tắc `noRollbackFor` ảnh hưởng quyết định rollback của interceptor nhưng **không làm database transaction hết aborted và không sửa consistency của persistence context**. Đó không phải giải pháp cho lỗi SQL.
+to force "committing the remaining changes" after a constraint violation. `noRollbackFor` affects the interceptor's rollback decision, yet **it does not un-abort the database transaction and does not fix persistence context consistency**. It is not a fix for SQL errors.
 
-### Khi exception đã bị catch bên trong transaction
+### When an exception is caught inside the transaction
 
-Một điểm dễ nhầm là việc bắt unchecked exception **trong method** có thể làm transaction interceptor không nhìn thấy exception đó ở boundary. Tuy nhiên:
+A subtle trap is catching an unchecked exception **inside the method**, hiding it from the transaction interceptor at the boundary. However:
 
-- Provider hoặc transaction có thể đã bị đánh dấu rollback-only.
-- Driver/database có thể không cho phép SQL tiếp theo.
-- Commit vẫn có thể thất bại.
-- Nếu interceptor không tự đánh dấu rollback nhưng trạng thái đã sai, kết quả càng khó đoán.
+- The provider or transaction may already be marked rollback-only.
+- The driver/database may reject subsequent SQL.
+- Commit can still fail.
+- Even if the interceptor does not mark rollback itself, corrupted state makes results unpredictable.
 
-Do đó, không dựa vào “catch rồi trả false” để xử lý lỗi flush. Nếu cần chuyển exception thành kết quả miền, thực hiện việc đó **sau khi transaction thất bại và được rollback**, thường ở caller, application boundary hoặc exception handler phía ngoài.
+Therefore, do not rely on "catch and return false" to handle flush errors. If converting an exception into a domain outcome, do so **after the transaction has failed and rolled back**, usually in the caller, application boundary, or external exception handler.
 
 ### `UnexpectedRollbackException`
 
-Một tình huống điển hình:
+A classic scenario:
 
-1. Method inner tham gia transaction chung và gây lỗi.
-2. Transaction bị đánh dấu rollback-only.
-3. Caller bắt exception và tiếp tục như thể thành công.
-4. Outer method kết thúc, Spring cố commit nhưng thực tế phải rollback.
-5. Caller có thể nhận `UnexpectedRollbackException`.
+1. An inner method participates in a shared transaction and triggers an error.
+2. The transaction is marked rollback-only.
+3. The caller catches the exception and continues as if everything succeeded.
+4. The outer method finishes; Spring tries to commit but must roll back instead.
+5. The caller receives `UnexpectedRollbackException`.
 
-Đây không phải một “lỗi phụ ngẫu nhiên”; nó báo rằng transaction đã bị rollback dù code phía ngoài từng nghĩ có thể commit.
+This is not a "random side error"; it signals that the transaction was rolled back even though outer code thought it could commit.
 
-## 12. Bắt lỗi ở đâu khi commit có thể ném exception sau service body?
+## 12. Where to catch errors when commit can throw after the service body?
 
-Xét:
+Consider:
 
 ```java
 @Transactional
 public void createOrder(...) {
     orderRepository.save(order);
-    // Không explicit flush.
+    // No explicit flush.
 }
 ```
 
-SQL có thể chỉ được gửi khi transaction manager thực hiện flush/commit **sau khi method body kết thúc**, lúc proxy hoàn tất ranh giới transaction. Vì vậy:
+SQL may only be sent when the transaction manager flushes/commits **after the method body returns**, as the proxy closes the transaction boundary. Therefore:
 
 ```java
 @Transactional
@@ -617,14 +617,14 @@ public void createOrder(...) {
     try {
         orderRepository.save(order);
     } catch (DataIntegrityViolationException ex) {
-        // Có thể không bắt được lỗi xuất hiện sau khi method body đã trả về.
+        // May fail to catch errors thrown after the method body returns.
     }
 }
 ```
 
-Cách thiết kế chắc chắn hơn là để lỗi truyền qua transaction boundary và xử lý ở lớp gọi service hoặc lớp HTTP exception handler.
+A more reliable design is letting errors propagate past the transaction boundary and handling them in the service caller or HTTP exception handler layer.
 
-Ví dụ:
+Example:
 
 ```java
 @RestControllerAdvice
@@ -634,10 +634,10 @@ public class ApiErrorHandler {
     public ResponseEntity<ApiError> handleIntegrity(
             DataIntegrityViolationException ex) {
 
-        // Không expose SQL/constraint internals.
+        // Do not expose SQL/constraint internals.
         ApiError body = new ApiError(
             "DATA_CONFLICT",
-            "Dữ liệu vi phạm một ràng buộc toàn vẹn");
+            "Data violates an integrity constraint");
 
         return ResponseEntity.status(409).body(body);
     }
@@ -646,11 +646,11 @@ public class ApiErrorHandler {
 public record ApiError(String code, String message) {}
 ```
 
-Đây là handler tổng quát minh họa cách xử lý **sau khi exception ra khỏi service**; cần bổ sung xử lý exception wrapper/validation/transaction khác phù hợp stack công nghệ. Không phải mọi `DataIntegrityViolationException` đều đáng trả HTTP 409; phần phân loại chi tiết sẽ được trình bày sau.
+This is a general handler showing **where** to handle errors **after the exception leaves the service**; add handlers for other validation/transaction wrapper exceptions as appropriate for your tech stack. Not every `DataIntegrityViolationException` deserves HTTP 409; detailed classification is covered later.
 
-## 13. Explicit `flush()` giúp kiểm soát thời điểm phát hiện, không phải khôi phục transaction
+## 13. Explicit `flush()` controls detection timing, not transaction recovery
 
-Có trường hợp muốn biết SQL có hợp lệ **trước khi tiếp tục làm các thao tác có chi phí ngoài database**:
+Sometimes you want to know whether SQL is valid **before continuing with costly operations outside the database**:
 
 ```java
 @Transactional
@@ -658,63 +658,63 @@ public Long createOrder(...) {
     PurchaseOrder order = new PurchaseOrder(...);
 
     em.persist(order);
-    em.flush(); // Đưa lỗi SQL chưa deferred tới thời điểm này.
+    em.flush(); // Brings non-deferred SQL errors to this point.
 
     return order.getId();
 }
 ```
 
-Ưu điểm:
+Advantages:
 
-- Lỗi nhiều constraint được đẩy về vị trí có ý nghĩa trong service.
-- Có thể thấy rõ SQL đang bị lỗi hơn khi debug.
-- Kiểm thử transaction có thể kích hoạt constraint thay vì chỉ xét object trong bộ nhớ.
-- Có thể tránh thực hiện những bước tiếp theo trong cùng luồng nếu database đã từ chối ghi.
+- Many constraint errors are surfaced at a meaningful spot in the service.
+- Makes it clearer which SQL failed during debugging.
+- Transaction tests trigger constraints instead of checking only in-memory objects.
+- Avoids running subsequent steps in the same flow if the database rejects the write.
 
-Giới hạn:
+Limitations:
 
-- `flush` không commit.
-- Constraint deferred có thể chưa kiểm tra.
-- Transaction vẫn có thể thất bại vì xung đột đồng thời hoặc lỗi khác tại commit.
-- Mỗi flush không miễn phí; flush nhiều lần có thể tăng số round trip và phá cơ hội batching.
-- Flush tác động **các thay đổi pending trong persistence context**, không chỉ một entity vừa được save.
+- `flush` does not commit.
+- Deferred constraints may not be checked yet.
+- The transaction can still fail due to concurrency conflicts or other errors at commit.
+- Each flush is not free; frequent flushes can add round-trips and break batching opportunities.
+- Flush affects **pending changes across the persistence context**, not just the single entity just saved.
 
-**Đừng dùng explicit flush trong một method rồi catch exception để “đổi sang mã khác, thử tiếp trong cùng transaction”.** Nếu cần retry, xử lý ở một transaction mới.
+**Do not use explicit flush in a method, catch an exception, and "switch to another code and keep trying in the same transaction".** If retry is needed, run it in a new transaction.
 
-## 14. `save()` và `saveAndFlush()` của Spring Data JPA
+## 14. Spring Data JPA's `save()` and `saveAndFlush()`
 
-Với repository:
+With a repository:
 
 ```java
 public interface OrderRepository
         extends JpaRepository<PurchaseOrder, Long> {}
 ```
 
-hai lệnh:
+the two calls:
 
 ```java
 orderRepository.save(order);
 ```
 
-và:
+and:
 
 ```java
 orderRepository.saveAndFlush(order);
 ```
 
-có khác biệt chính:
+have key differences:
 
-- `save` quản lý việc persist/merge theo trạng thái entity; không bảo đảm mọi SQL được gửi ngay.
-- `saveAndFlush` yêu cầu flush những thay đổi liên quan trong persistence context ngay tại thời điểm gọi, nên có thể làm lỗi constraint xuất hiện sớm.
-- `saveAndFlush` **không commit transaction**.
-- Nếu không có transaction ngoài, repository có thể tự mở transaction theo quy tắc repository methods; caller vẫn cần hiểu ranh giới thực sự.
-- Nếu database dùng constraint deferred hoặc có lỗi commit khác, `saveAndFlush` thành công **không phải bằng chứng cuối cùng của commit**.
+- `save` handles persist/merge based on entity state; it does not guarantee SQL is sent immediately.
+- `saveAndFlush` requests flushing relevant persistence context changes right at call time, so constraint errors can surface early.
+- `saveAndFlush` **does not commit the transaction**.
+- Without an outer transaction, the repository may open its own transaction per repository method rules; callers must still understand the actual boundary.
+- If the database uses deferred constraints or has other commit-time errors, a successful `saveAndFlush` **is not final proof of commit**.
 
-Không dùng `saveAndFlush` cho mọi save chỉ vì sợ bỏ sót lỗi; transaction manager bình thường sẽ flush khi cần. Dùng khi có lý do rõ ràng về thời điểm đồng bộ.
+Do not use `saveAndFlush` for every save out of fear of missing errors; the transaction manager normally flushes when needed. Use it when there is a clear requirement around synchronization timing.
 
-## 15. Ví dụ UNIQUE: mã đơn hàng đã tồn tại
+## 15. UNIQUE example: order code already exists
 
-Service nhận mã `PO-1001` nhưng database đã có order cùng mã. Dù code kiểm tra:
+The service receives `PO-1001` when the database already has an order with that code. Even if code checks:
 
 ```java
 if (orderRepository.existsByOrderCode(code)) {
@@ -722,39 +722,39 @@ if (orderRepository.existsByOrderCode(code)) {
 }
 ```
 
-thì vẫn có race condition:
+a race condition still exists:
 
 ```text
 Transaction A: existsByOrderCode("PO-1001") -> false
 Transaction B: existsByOrderCode("PO-1001") -> false
-Transaction A: INSERT "PO-1001" -> thành công
+Transaction A: INSERT "PO-1001" -> succeeds
 Transaction B: INSERT "PO-1001" -> UNIQUE violation
 ```
 
-Vì vậy:
+Therefore:
 
-1. Pre-check có thể giúp thông báo sớm.
-2. **UNIQUE constraint thật** vẫn là nguồn bảo vệ cuối cùng.
-3. Khi gặp duplicate, transaction ghi thất bại cần rollback.
-4. Tầng ngoài chuyển lỗi thành thông báo phù hợp, chẳng hạn “Mã đơn hàng đã tồn tại”.
-5. Không đơn giản đổi mã rồi tiếp tục dùng cùng failed transaction.
+1. Pre-checks help provide friendly early errors.
+2. **A real UNIQUE constraint** remains the final line of defense.
+3. On duplicate failure, the write transaction must roll back.
+4. Outer layers translate the error into an appropriate message, such as "Order code already exists".
+5. Never simply change the code and keep using the same failed transaction.
 
-### Ngữ nghĩa API
+### API semantics
 
-Nếu client tạo resource bằng một business identifier cố định và mã đó đã tồn tại, HTTP `409 Conflict` thường phù hợp.
+If a client creates a resource with a fixed business identifier that already exists, HTTP `409 Conflict` is usually appropriate.
 
-Tuy nhiên, nếu request là một phép gửi lại có **idempotency key** giống nhau, duplicate có thể có ngữ nghĩa “đã xử lý request trước”, không nhất thiết là lỗi cho client. Cần xác định:
+However, if the request is a retry carrying the same **idempotency key**, a duplicate may carry the semantic "this request was already processed", not necessarily a client error. Distinguish carefully:
 
-- Cùng mã business nhưng payload khác → conflict.
-- Cùng idempotency key và payload được xác minh giống nhau → có thể trả kết quả đã tạo trước đó.
-- Cùng key nhưng payload không khớp → báo conflict.
-- Cần tra bản ghi đã tồn tại trong **transaction mới, sau rollback** của thao tác insert thất bại.
+- Same business code with a different payload → conflict.
+- Same idempotency key and verified identical payload → can return the previously created result.
+- Same key with a mismatched payload → report conflict.
+- Look up the existing record in a **new transaction, after rollback** of the failed insert.
 
-Không suy ra idempotency chỉ từ việc gặp `UNIQUE violation` mà chưa đối chiếu đúng key/payload.
+Do not infer idempotency merely from hitting a `UNIQUE violation` without verifying the key/payload match.
 
-## 16. Ví dụ FOREIGN KEY: tham chiếu không tồn tại
+## 16. FOREIGN KEY example: nonexistent reference
 
-Giả sử:
+Suppose:
 
 ```java
 Customer customer = em.getReference(Customer.class, 9999L);
@@ -765,11 +765,11 @@ em.persist(order);
 em.flush();
 ```
 
-`getReference` có thể cung cấp reference không cần SELECT đầy đủ Customer, nhưng **không xác nhận Customer#9999 tồn tại**. Nếu không có khách hàng đó và FK được khai báo trong database, INSERT có thể bị từ chối.
+`getReference` can provide a proxy reference without running a full SELECT on Customer, yet **does not verify that Customer#9999 exists**. If that customer does not exist and an FK is declared in the database, INSERT is rejected.
 
-Có hai cách thiết kế:
+Two design options:
 
-**Nếu nghiệp vụ cần thông báo “Không tìm thấy khách hàng” sớm:**
+**If business logic needs an early "Customer not found" error:**
 
 ```java
 Customer customer = em.find(Customer.class, customerId);
@@ -779,30 +779,30 @@ if (customer == null) {
 }
 ```
 
-**Nếu chỉ cần gán FK theo ID:**
+**If you only need to set the FK by ID:**
 
 ```java
 Customer customer = em.getReference(Customer.class, customerId);
 ```
 
-Khi đó phải chấp nhận khả năng lỗi FK xuất hiện ở flush và có cơ chế xử lý tại boundary.
+In that case, accept that an FK error may appear at flush and handle it at the boundary.
 
-Lưu ý: ngay cả khi `find` xác nhận Customer tồn tại, một transaction khác có thể xóa Customer trước khi order được ghi, tùy isolation và khóa. **Pre-check không thay thế FK database**.
+Note: even when `find` confirms Customer exists, another transaction may delete Customer before the order is written, depending on isolation and locks. **Pre-checks do not replace database FKs.**
 
-### Lỗi FK khi xóa parent
+### FK error when deleting a parent
 
-Một nguồn lỗi khác:
+Another source of errors:
 
 ```java
 em.remove(customer);
 em.flush();
 ```
 
-Nếu còn order tham chiếu Customer và FK chặn việc xóa, database báo FK violation. Ý nghĩa không phải “customerId không tồn tại”, mà là **không được xóa parent đang được tham chiếu**.
+If orders still reference Customer and the FK blocks deletion, the database reports an FK violation. The meaning is not "customerId does not exist", but **cannot delete a parent that is currently referenced**.
 
-Cùng SQLSTATE `23503` có thể đại diện hai tình huống nghiệp vụ khác nhau tùy statement và constraint. Khi trả API, phải hiểu ngữ cảnh create/update/delete.
+The same SQLSTATE `23503` can represent two different business situations depending on the statement and constraint. When returning API errors, interpret create/update/delete context properly.
 
-## 17. Ví dụ NOT NULL: null ở Java, SQL hoặc mapping lệch schema
+## 17. NOT NULL example: null in Java, SQL, or schema mismatch
 
 ```java
 @ManyToOne(optional = false)
@@ -810,40 +810,40 @@ Cùng SQLSTATE `23503` có thể đại diện hai tình huống nghiệp vụ k
 private Customer customer;
 ```
 
-Nếu code vẫn tạo entity với `customer = null` bằng constructor khác, reflection, mapper hoặc dữ liệu cũ, lỗi có thể xuất hiện:
+If code still constructs an entity with `customer = null` via another constructor, reflection, mapper, or legacy data, the error may appear:
 
-- tại domain method;
-- tại Bean Validation;
-- tại kiểm tra nullability của provider;
-- tại database khi INSERT/UPDATE gửi FK NULL.
+- in a domain method;
+- at Bean Validation;
+- at provider nullability checks;
+- at the database when INSERT/UPDATE sends a NULL FK.
 
-Không có một thời điểm duy nhất đúng cho mọi hệ thống.
+There is no single timing valid across all systems.
 
-### Mapping cho phép null nhưng schema không
+### Mapping allows null, schema does not
 
 ```java
 @JoinColumn(name = "customer_id", nullable = true)
 ```
 
-không làm database tự đổi cột đang là `NOT NULL` nếu schema đã tồn tại và quản lý bằng migration. Database vẫn có thể từ chối.
+does not alter an existing `NOT NULL` column if the schema already exists and is managed via migrations. The database can still reject it.
 
-### Mapping bắt buộc nhưng dữ liệu cũ có NULL
+### Mapping requires non-null, legacy data contains NULL
 
-Ngược lại, `optional = false` trong Java không tự chữa các hàng cũ có NULL nếu database đang cho phép. Một query/migration có thể phát hiện dữ liệu cũ thiếu quan hệ.
+Conversely, `optional = false` in Java does not fix old rows containing NULL if the database allows them. A query/migration may uncover legacy data missing relationships.
 
-**Giải pháp đúng phải đồng bộ nghiệp vụ, mapping, validation, migration và database constraint thực tế.**
+**A proper solution aligns business logic, mappings, validation, migrations, and actual database constraints.**
 
-## 18. Ví dụ CHECK: bất biến giá trị và trạng thái
+## 18. CHECK example: value and state invariants
 
-Một trạng thái nghiệp vụ có thể yêu cầu:
+A business rule may require:
 
 ```sql
 CHECK (total_amount >= 0)
 ```
 
-Nếu code cố lưu tổng tiền âm, database từ chối dù annotation `@Column(nullable = false)` không biết gì về điều kiện không âm.
+If code tries to save a negative total, the database rejects it even though `@Column(nullable = false)` knows nothing about non-negativity.
 
-Lớp miền nên chặn sớm:
+The domain layer should guard early:
 
 ```java
 public void changeTotal(BigDecimal amount) {
@@ -856,9 +856,9 @@ public void changeTotal(BigDecimal amount) {
 }
 ```
 
-Database vẫn giữ CHECK để bảo vệ dữ liệu từ bất kỳ đường ghi nào.
+The database still keeps the CHECK to protect data across every write path.
 
-Một ràng buộc theo trạng thái:
+A state-dependent constraint:
 
 ```sql
 ALTER TABLE purchase_orders
@@ -866,15 +866,15 @@ ADD CONSTRAINT ck_paid_order_has_positive_total
 CHECK (status <> 'PAID' OR total_amount > 0);
 ```
 
-Nếu order trạng thái `PAID` nhưng total_amount = 0, constraint chặn. Tuy vậy một CHECK trên một hàng **không thể tự kiểm tra toàn bộ trạng thái hàng khác**, ví dụ “đã có payment thành công ở bảng payments”. Với bất biến nhiều bảng, cần thiết kế bổ sung (transaction, trigger hoặc thay schema).
+If an order has status `PAID` while `total_amount = 0`, the constraint blocks it. However, a row-level CHECK **cannot inspect rows across other tables**, such as "a successful payment exists in the payments table". Multi-table invariants require additional design (transactions, triggers, or schema changes).
 
-Khi nhận lỗi CHECK ở flush, hãy sửa **nguyên nhân nghiệp vụ hoặc dữ liệu**, không tắt ràng buộc chỉ để transaction chạy qua.
+When receiving a CHECK error at flush, fix **the business cause or data**, rather than disabling the constraint to let the transaction pass.
 
-## 19. Constraint deferred: vì sao flush thành công vẫn có thể commit lỗi?
+## 19. Deferred constraints: why can a successful flush still fail at commit?
 
-Một số database (ví dụ PostgreSQL) hỗ trợ ràng buộc được trì hoãn kiểm tra, thường cho một số loại FOREIGN KEY, UNIQUE, PRIMARY KEY hoặc EXCLUDE theo quy tắc của database.
+Some databases (such as PostgreSQL) support deferrable constraints for certain FOREIGN KEY, UNIQUE, PRIMARY KEY, or EXCLUDE rules per database semantics.
 
-Ví dụ PostgreSQL:
+PostgreSQL example:
 
 ```sql
 ALTER TABLE purchase_orders
@@ -884,22 +884,22 @@ REFERENCES customers(id)
 DEFERRABLE INITIALLY DEFERRED;
 ```
 
-Ví dụ DDL này giả định chưa có ràng buộc FK trùng tên/chức năng cần loại bỏ; không áp dụng trực tiếp nếu schema đã có FK tương đương mà không kiểm tra migration.
+This DDL snippet assumes no duplicate FK constraint with the same name/function needs dropping first; do not run it directly if the schema already has an equivalent FK without checking migrations.
 
-Với constraint deferred:
+With deferred constraints:
 
-1. INSERT có thể tạm thời tạo quan hệ chưa hợp lệ trong transaction.
-2. Flush có thể gửi SQL thành công.
-3. Transaction phải đưa dữ liệu về trạng thái hợp lệ trước khi database kiểm tra constraint.
-4. Nếu cuối transaction vẫn vi phạm, commit thất bại.
+1. INSERT can temporarily introduce an invalid relationship inside the transaction.
+2. Flush can send the SQL successfully.
+3. The transaction must restore data to a valid state before the database checks the constraint.
+4. If still violated at transaction end, commit fails.
 
-Ở PostgreSQL có thể dùng `SET CONSTRAINTS ... IMMEDIATE` trong transaction để yêu cầu kiểm tra constraint deferrable sớm hơn, nhưng đây là cơ chế database-specific và phải thiết kế có chủ đích.
+In PostgreSQL, `SET CONSTRAINTS ... IMMEDIATE` can force checking deferrable constraints earlier inside a transaction, though this is database-specific and must be designed intentionally.
 
-**Không dùng `flush()` như một “validate all constraints before commit” tuyệt đối.** Nhiều lỗi được phát hiện ở flush, nhưng một số chỉ xuất hiện ở commit.
+**Do not treat `flush()` as an absolute "validate all constraints before commit".** Many errors surface at flush, yet some appear only at commit.
 
-## 20. Constraint name như một khóa phân loại lỗi
+## 20. Constraint names as error classification keys
 
-Đặt tên rõ ràng cho constraint giúp application nhận biết quy tắc:
+Naming constraints explicitly helps the application identify which rule failed:
 
 ```sql
 CONSTRAINT uk_purchase_orders_order_code UNIQUE (order_code)
@@ -907,49 +907,49 @@ CONSTRAINT fk_purchase_orders_customer FOREIGN KEY (...)
 CONSTRAINT ck_purchase_orders_amount CHECK (...)
 ```
 
-Trong Hibernate, một nested JDBC constraint exception có thể cung cấp:
+In Hibernate, a nested JDBC constraint exception may expose:
 
 ```java
 String constraintName = constraintViolation.getConstraintName();
 ```
 
-Không nên coi tên trả về luôn có giá trị. Provider/driver có thể:
+Do not assume the returned name is always populated. Providers/drivers can:
 
-- không trích được constraint name;
-- trả tên với schema prefix/quote/case khác;
-- sử dụng tên do database tự sinh;
-- bọc exception dưới nhiều tầng.
+- fail to extract the constraint name;
+- return names with schema prefixes, quotes, or different casing;
+- use database-generated names;
+- wrap exceptions under multiple layers.
 
-Vì vậy, khi xây lớp phân loại:
+Therefore, when building a classifier:
 
-- Chỉ ánh xạ những constraint **đã biết và được kiểm soát bằng migration**.
-- Có fallback chung khi không tìm thấy constraint.
-- Không dựa trên đoạn message tiếng Anh để trích tên bằng substring tùy tiện.
-- Giữ chính sách riêng cho unique conflict, invalid FK, check violation.
-- Không expose constraint name ra client nếu nó chứa chi tiết schema nội bộ.
+- Only map constraints that are **known and managed via migrations**.
+- Provide a generic fallback when the constraint name is missing.
+- Never parse English message substrings arbitrarily to extract names.
+- Maintain separate handling policies for unique conflicts, invalid FKs, and check violations.
+- Never expose raw constraint names to clients if they reveal internal schema details.
 
-### Gợi ý phân loại ở tầng miền
+### Domain-level classification suggestions
 
-| Constraint | Thông điệp nghiệp vụ có thể dùng | Mã lỗi công khai |
+| Constraint | Potential business message | Public error code |
 |---|---|---|
-| `uk_purchase_orders_order_code` | “Mã đơn hàng đã được sử dụng” | `ORDER_CODE_ALREADY_EXISTS` |
-| `fk_purchase_orders_customer` khi tạo order | “Khách hàng không tồn tại hoặc không thể tham chiếu” | `INVALID_CUSTOMER_REFERENCE` |
-| `ck_purchase_orders_amount` | “Tổng tiền không hợp lệ” | `INVALID_ORDER_AMOUNT` |
-| Constraint không xác định | “Không thể lưu dữ liệu do ràng buộc toàn vẹn” | `DATA_INTEGRITY_CONFLICT` |
+| `uk_purchase_orders_order_code` | "Order code is already in use" | `ORDER_CODE_ALREADY_EXISTS` |
+| `fk_purchase_orders_customer` on create | "Customer does not exist or cannot be referenced" | `INVALID_CUSTOMER_REFERENCE` |
+| `ck_purchase_orders_amount` | "Invalid total amount" | `INVALID_ORDER_AMOUNT` |
+| Unidentified constraint | "Unable to save data due to an integrity constraint" | `DATA_INTEGRITY_CONFLICT` |
 
-HTTP status có thể là 400, 404, 409 hoặc 422 tùy contract API và ngữ cảnh. Không phải mọi lỗi FK đều là 404, mọi lỗi CHECK đều là 422 hay mọi DataIntegrityViolation đều là 409.
+HTTP status can be 400, 404, 409, or 422 depending on API contract and context. Not every FK error is 404, not every CHECK error is 422, and not every `DataIntegrityViolation` is 409.
 
-## 21. Tại sao không nên phân loại bằng tên exception bên ngoài duy nhất?
+## 21. Why shouldn't you classify solely by the outer exception name?
 
-Trong Spring, `DataIntegrityViolationException` có thể bao bọc:
+In Spring, `DataIntegrityViolationException` can wrap:
 
 - `UNIQUE`;
 - `NOT NULL`;
 - `FOREIGN KEY`;
 - `CHECK`;
-- một số lỗi toàn vẹn dữ liệu khác tùy translator.
+- other data integrity errors depending on the translator.
 
-Vì thế:
+Hence:
 
 ```java
 @ExceptionHandler(DataIntegrityViolationException.class)
@@ -958,15 +958,15 @@ public ResponseEntity<?> handle(DataIntegrityViolationException ex) {
 }
 ```
 
-là một fallback khá thô. Nó có thể dùng cho ứng dụng nhỏ, nhưng không đủ nếu API cần báo chính xác “mã trùng”, “khách hàng không có” hoặc “không thể xóa parent”.
+is a rather coarse fallback. It can work for small applications, yet falls short when the API needs to accurately report "duplicate code", "missing customer", or "cannot delete referenced parent".
 
-Nếu xây mapper chi tiết, phải truy tìm nguyên nhân **một cách có kiểm soát** trong cause chain, hiểu driver/provider được sử dụng và phân loại theo thông tin cấu trúc. Khi không phân biệt được, trả thông điệp chung là lựa chọn an toàn hơn việc đoán.
+When building a granular mapper, traverse the cause chain **in a controlled way**, understand the active driver/provider, and classify by structured metadata. When indistinguishable, returning a generic message is safer than guessing.
 
-Không nên cho business layer phụ thuộc trực tiếp vào `org.postgresql.util.PSQLException` nếu ứng dụng cần thay database; có thể cô lập logic database-specific trong một adapter.
+Do not couple the business layer directly to `org.postgresql.util.PSQLException` if the application may change databases; isolate database-specific logic inside an adapter.
 
-## 22. Ví dụ Spring: service, exception boundary và thông báo an toàn
+## 22. Spring example: service, exception boundary, and safe messages
 
-Một service tạo order:
+An order creation service:
 
 ```java
 @Service
@@ -998,7 +998,7 @@ public class CheckoutService {
 }
 ```
 
-Với:
+With:
 
 ```java
 public record CreateOrderCommand(
@@ -1008,9 +1008,9 @@ public record CreateOrderCommand(
 ) {}
 ```
 
-Bản ghi có thể vẫn gặp UNIQUE violation ngay cả sau các kiểm tra ứng dụng. Transaction sẽ rollback khi lỗi ghi đi ra qua boundary.
+The record can still hit a UNIQUE violation even after application checks. The transaction rolls back when the write error crosses the boundary.
 
-Một handler ngoài service:
+A handler outside the service:
 
 ```java
 @RestControllerAdvice
@@ -1020,29 +1020,29 @@ public class OrderApiExceptionHandler {
     public ResponseEntity<ApiError> integrityError(
             DataIntegrityViolationException ex) {
 
-        // Ví dụ fallback; hệ thống thực tế có thể phân loại
-        // theo constraint name tại một adapter riêng.
+        // Fallback example; production systems can classify
+        // by constraint name in a dedicated adapter.
         return ResponseEntity.status(409).body(
             new ApiError(
                 "DATA_INTEGRITY_CONFLICT",
-                "Không thể hoàn thành thao tác với dữ liệu hiện tại"
+                "Cannot complete operation with current data"
             )
         );
     }
 }
 ```
 
-Để code đầy đủ cần import Spring Web, Spring DAO và lớp `ApiError` tương ứng. Đoạn này tập trung vào vị trí xử lý, không phải contract HTTP hoàn chỉnh. Handler sẽ chỉ hoạt động khi Spring thực sự chuyển hoặc ném exception phù hợp; cần thêm xử lý những loại validation/transaction exception khác nếu stack sử dụng.
+Complete compilation requires Spring Web, Spring DAO, and `ApiError` imports. This snippet focuses on handler placement rather than a full HTTP contract. The handler only triggers when Spring actually translates or throws a matching exception; add handlers for other validation/transaction exceptions used by your stack.
 
-### Nếu cần lỗi có ngữ nghĩa nghiệp vụ chính xác
+### When exact business error semantics are needed
 
-Có thể thiết kế một lớp `DatabaseConstraintClassifier` riêng, nhận exception sau rollback, đọc cause chain/constraint name hoặc SQLSTATE và trả một error code đã được kiểm soát. Điều này giữ controller độc lập với tên class Hibernate/PostgreSQL và có fallback khi provider thay đổi.
+Design a dedicated `DatabaseConstraintClassifier` class that receives the post-rollback exception, inspects the cause chain, constraint name, or SQLSTATE, and returns a controlled error code. This decouples controllers from Hibernate/PostgreSQL class names and keeps a fallback if providers change.
 
-Điểm quan trọng nhất là **không đặt code “catch rồi cố ghi lại” trong cùng failed transaction**.
+Most importantly, **never place "catch and try to write again" inside the same failed transaction**.
 
-## 23. Xử lý lỗi ở service mà vẫn bảo đảm rollback
+## 23. Handling errors in a service while still ensuring rollback
 
-Đôi khi service muốn thêm thông tin ngữ cảnh, chẳng hạn order code nào gây trùng:
+Sometimes a service wants to add contextual information, such as which order code collided:
 
 ```java
 @Transactional
@@ -1052,16 +1052,16 @@ public void placeOrder(CreateOrderCommand cmd) {
         em.persist(order);
         em.flush();
     } catch (PersistenceException ex) {
-        // Có thể log thông tin nghiệp vụ an toàn.
-        // Không cố sửa entity rồi flush lại trong transaction này.
+        // Safe to log non-sensitive business context.
+        // Do not try to edit entity and flush again in this transaction.
         throw ex;
     }
 }
 ```
 
-Đây là cách bắt để **ghi log và rethrow**, không phải cơ chế recovery.
+This catches to **log and rethrow**, not to recover.
 
-Nếu muốn chuyển exception thành một business exception mới trong method:
+If translating to a new business exception inside the method:
 
 ```java
 catch (PersistenceException ex) {
@@ -1069,15 +1069,15 @@ catch (PersistenceException ex) {
 }
 ```
 
-thì exception mới nên là unchecked và cấu hình transaction phải bảo đảm rollback. Nhưng chú ý:
+the new exception should be unchecked and transaction rules must guarantee rollback. Note however:
 
-- Exception có thể chỉ xuất hiện lúc commit sau khi method body trả về, nên catch ở đây vẫn không bao trùm mọi thời điểm.
-- Tên lỗi nghiệp vụ chi tiết cần được phân loại bằng context/constraint cụ thể.
-- Không ném một checked exception mà cấu hình rollback không tương thích rồi nghĩ database transaction vẫn ổn.
+- Exceptions may only occur at commit after the method body returns, so catching here does not cover every timing.
+- Granular business error names should be classified using specific context/constraints.
+- Do not throw a checked exception incompatible with rollback rules thinking the database transaction is fine.
 
-Trong nhiều hệ thống, để nguyên exception qua transaction boundary rồi chuyển đổi tại adapter/controller có thể đơn giản và đáng tin cậy hơn.
+In many systems, letting exceptions cross the transaction boundary unchanged and translating them in an adapter/controller is simpler and more reliable.
 
-## 24. Một transaction thất bại không phải nơi để retry
+## 24. A failed transaction is not the place to retry
 
 Anti-pattern:
 
@@ -1089,16 +1089,16 @@ public void reserveCode(String code) {
         em.flush();
     } catch (PersistenceException ex) {
         em.persist(new Reservation(code + "-retry"));
-        em.flush(); // Không an toàn sau lỗi flush trước đó.
+        em.flush(); // Unsafe after prior flush failure.
     }
 }
 ```
 
-Ngay cả khi nguyên nhân ban đầu là UNIQUE và mã mới chắc chắn không trùng, **context/transaction đã lỗi** không phải môi trường an toàn để retry.
+Even if the initial cause was UNIQUE and the new code is definitely unique, **a failed context/transaction** is not a safe environment for retries.
 
-Cách đúng: kết thúc failed transaction bằng rollback, rồi mở **transaction mới** và tái tạo trạng thái cần thiết từ nguồn dữ liệu đáng tin.
+Proper approach: finish the failed transaction via rollback, then open a **new transaction** and rebuild needed state from reliable data sources.
 
-Một policy retry khái quát:
+A general retry policy:
 
 ```text
 Transaction attempt #1
@@ -1107,38 +1107,38 @@ Transaction attempt #1
   -> rollback
 
 Decision outside transaction:
-  -> có được phép retry không?
-  -> nguồn lỗi là transient hay conflict bền vững?
+  -> is retry allowed?
+  -> is root error transient or persistent conflict?
 
-Nếu retry được:
+If retryable:
 Transaction attempt #2
   -> load current state
   -> apply revised command
-  -> commit hoặc rollback
+  -> commit or roll back
 ```
 
-Nếu mã business phải duy nhất và người dùng cố chọn một mã đã tồn tại, thường **không** nên retry cùng mã hàng chục lần: đó là conflict ổn định, cần phản hồi cho người dùng.
+If business codes must be unique and a user explicitly chose an existing code, usually **do not** retry the same code dozens of times: that is a persistent conflict requiring user feedback.
 
-Nếu lỗi là một tình huống cạnh tranh có cơ chế retry hợp lệ (ví dụ tạo mã candidate mới từ một nguồn duy nhất), có thể thử lại trong transaction mới với giới hạn số lần và idempotency phù hợp.
+If the error is a valid retryable race condition (e.g., generating a fresh random candidate code), retry in a new transaction with attempt limits and appropriate idempotency.
 
-## 25. Retry nào hợp lý, retry nào không?
+## 25. Which retries make sense, which do not?
 
-| Nguyên nhân | Có nên retry tự động? | Lưu ý |
+| Cause | Auto-retry? | Notes |
 |---|---|---|
-| Trùng mã do client cố ý chọn | Thường không | Trả conflict, yêu cầu mã khác |
-| UNIQUE do sinh mã ứng viên ngẫu nhiên | Có thể, nếu có thiết kế regenerate | Transaction mới, giới hạn số lần |
-| FK không tồn tại | Thường không | Dữ liệu reference sai hoặc bị xóa |
-| NOT NULL | Không nên | Sửa input/mapping trước |
-| CHECK | Không nên | Sửa quy tắc nghiệp vụ/dữ liệu |
-| Deadlock / serialization failure | Có thể theo chính sách transaction retry | Đây không phải cùng loại constraint; transaction mới và idempotency |
-| Network/database unavailable | Có thể, nhưng phải biết commit outcome | Có trường hợp client không biết request trước đã commit chưa |
-| Optimistic-lock conflict | Có thể trong một số workflow | Đọc state mới, không retry snapshot cũ vô điều kiện |
+| Client explicitly supplied duplicate code | Usually no | Return conflict, ask for another code |
+| UNIQUE collision from randomly generated candidate code | Possibly, with regeneration logic | New transaction, bounded attempts |
+| Nonexistent FK | Usually no | Reference data is wrong or deleted |
+| NOT NULL | No | Fix input/mapping first |
+| CHECK | No | Fix business logic/data |
+| Deadlock / serialization failure | Yes per transaction retry policy | Not the same class of constraint; new transaction & idempotency |
+| Network / database unavailable | Possibly, if commit outcome is known | Client may not know whether prior request committed |
+| Optimistic-lock conflict | Possibly in some workflows | Read fresh state; do not blindly retry stale snapshot |
 
-Cần phân biệt **constraint violation** với **transient concurrency failure**. Retry logic dựa trên một handler “catch mọi RuntimeException rồi thử lại” có thể tạo duplicate side effects hoặc che lỗi lập trình.
+Distinguish **constraint violations** from **transient concurrency failures**. Retry logic built on "catch every RuntimeException and retry" can produce duplicate side effects or mask programming bugs.
 
-## 26. Spring `REQUIRES_NEW` và bẫy self-invocation
+## 26. Spring `REQUIRES_NEW` and the self-invocation trap
 
-Nếu muốn mỗi item import được xử lý trong một transaction riêng:
+If each imported item should be processed in its own transaction:
 
 ```java
 @Service
@@ -1146,12 +1146,12 @@ public class ImportItemService {
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void importOne(CreateOrderCommand command) {
-        // Tải managed refs, persist order, flush nếu cần.
+        // Load managed refs, persist order, flush if needed.
     }
 }
 ```
 
-Một orchestration service khác gọi qua Spring proxy:
+Another orchestrating service invokes it through the Spring proxy:
 
 ```java
 @Service
@@ -1168,60 +1168,60 @@ public class ImportCoordinator {
             try {
                 itemService.importOne(command);
             } catch (RuntimeException ex) {
-                // Log một failure cụ thể; mỗi lời gọi đã ra khỏi
-                // transaction độc lập của item khi exception trở về.
+                // Log specific failure; each call has already exited
+                // the item's independent transaction when the exception returns.
             }
         }
     }
 }
 ```
 
-Phương pháp này phù hợp nếu nghiệp vụ cho phép “một item thất bại nhưng item khác vẫn được ghi”.
+This fits when business rules allow "one item fails while other items are still saved".
 
-Cần hiểu:
+Understand clearly:
 
-- `REQUIRES_NEW` tạo ranh giới transaction mới khi lời gọi đi qua transaction interceptor phù hợp.
-- **Self-invocation** như `this.importOne(...)` trong cùng Spring bean thường không đi qua proxy, nên `@Transactional` có thể không được áp dụng như mong đợi.
-- Khi caller đang có transaction, REQUIRES_NEW thường suspend transaction hiện tại; điều này tăng chi phí connection và ảnh hưởng concurrency.
-- Không dùng REQUIRES_NEW như thủ thuật để cố lưu phần “tốt” của một aggregate vốn yêu cầu atomicity tất cả-hoặc-không-gì.
+- `REQUIRES_NEW` creates a new transaction boundary when the call passes through the transaction interceptor.
+- **Self-invocation** like `this.importOne(...)` inside the same Spring bean typically bypasses the proxy, so `@Transactional` will not apply as expected.
+- When the caller already has an active transaction, `REQUIRES_NEW` suspends it; this increases connection usage and affects concurrency.
+- Do not use `REQUIRES_NEW` as a trick to save the "good" parts of an aggregate that requires all-or-nothing atomicity.
 
-Nếu ngoại lệ xảy ra trong transaction item, rollback item và tiếp tục item khác bằng transaction mới là một chính sách hợp lệ **khi đã được doanh nghiệp chấp nhận**.
+When an exception occurs in an item transaction, rolling back that item and continuing with others in fresh transactions is valid **once approved by business requirements**.
 
-## 27. Savepoint có cứu được một transaction sau lỗi SQL không?
+## 27. Can a savepoint rescue a transaction after an SQL error?
 
-Một số database, đặc biệt PostgreSQL, hỗ trợ **SAVEPOINT** để rollback một phần transaction:
+Some databases, notably PostgreSQL, support **SAVEPOINT** to roll back part of a transaction:
 
 ```sql
 BEGIN;
 
 SAVEPOINT before_item;
 
-INSERT INTO purchase_orders (...); -- Có thể lỗi
+INSERT INTO purchase_orders (...); -- May fail
 
 ROLLBACK TO SAVEPOINT before_item;
 
--- Có thể tiếp tục SQL sau khi rollback về savepoint hợp lệ.
+-- Can continue SQL after rolling back to a valid savepoint.
 COMMIT;
 ```
 
-Về mặt database, đây là một cơ chế phục hồi có điều kiện. Tuy nhiên **không nên tự suy rằng JPA persistence context sẽ đồng bộ lại snapshot/queue đúng sau khi JDBC rollback-to-savepoint**.
+At the database level, this is a conditional recovery mechanism. However, **do not assume the JPA persistence context will cleanly resynchronize its snapshots/queues after a JDBC rollback-to-savepoint**.
 
-Các giới hạn:
+Limitations:
 
-- Provider ORM có thể giữ managed entities và action queue tương ứng những thao tác đã bị rollback ở database.
-- Không phải mọi `JpaTransactionManager`/JPA provider đều hỗ trợ nested transaction savepoint theo cách tương thích với EntityManager state.
-- Hibernate thường khuyến cáo không tiếp tục sử dụng cùng Session sau một lỗi JDBC/flush nghiêm trọng.
-- Spring `Propagation.NESTED`, savepoint JDBC và JPA persistence context không phải lúc nào cũng phối hợp như kỳ vọng.
+- ORM providers may still hold managed entities and action queues corresponding to operations rolled back in the DB.
+- Not every `JpaTransactionManager`/JPA provider supports nested savepoints compatibly with EntityManager state.
+- Hibernate typically advises against continuing to use the same Session after a serious JDBC/flush error.
+- Spring `Propagation.NESTED`, JDBC savepoints, and JPA persistence contexts do not always cooperate as expected.
 
-**Mặc định an toàn với JPA:** lỗi flush → rollback transaction và bỏ persistence context lỗi; không thiết kế recovery bằng savepoint nếu chưa có một hợp đồng tích hợp được kiểm chứng cụ thể cho stack và workload.
+**Safe default with JPA:** flush error → roll back transaction and discard the broken persistence context; do not design savepoint-based recovery unless you have a verified integration contract for your exact stack and workload.
 
-Nếu xử lý từng item phải tiếp tục độc lập, transaction riêng thường dễ giải thích và bảo trì hơn.
+If individual items must continue independently, separate transactions are much easier to reason about and maintain.
 
-## 28. Chiến lược idempotency khi client gửi lại request
+## 28. Idempotency strategies when clients resend requests
 
-Một vấn đề phổ biến trong distributed systems là client không biết request trước đã commit chưa và gửi lại request tạo order.
+A common issue in distributed systems is a client not knowing whether an earlier request committed and resending the order-creation request.
 
-Thiết kế đơn giản:
+Simple design:
 
 ```sql
 CREATE TABLE request_deduplication (
@@ -1232,21 +1232,21 @@ CREATE TABLE request_deduplication (
 );
 ```
 
-Khi xử lý một request:
+When processing a request:
 
-1. Nhận một idempotency key có phạm vi và TTL/chính sách quản lý rõ ràng.
-2. Ghi claim có unique constraint để không có hai transaction xử lý cùng key.
-3. Nếu claim mới được chấp nhận, thực hiện nghiệp vụ và ghi kết quả trong transaction phù hợp.
-4. Nếu key đã có, sau rollback transaction thất bại cần đọc kết quả cũ trong transaction mới và đối chiếu payload.
-5. Với cùng payload, có thể trả kết quả đã xử lý; với khác payload, trả conflict.
+1. Accept an idempotency key with clear scoping and TTL/retention policy.
+2. Write a claim protected by a unique constraint so two transactions cannot process the same key.
+3. If the new claim is accepted, execute business logic and record the result in the appropriate transaction.
+4. If the key already exists, after rolling back the failed insert transaction, read the prior outcome in a new transaction and verify payload match.
+5. With an identical payload, return the previously processed result; with a different payload, return conflict.
 
-Đây là phác thảo kiến trúc; cần giải quyết trạng thái IN_PROGRESS, request đồng thời, timeout, kết quả chưa commit và cleanup. **UNIQUE constraint là công cụ chống tranh chấp**, còn idempotency hoàn chỉnh phải được định nghĩa ở tầng nghiệp vụ.
+This is an architectural sketch; you must also address `IN_PROGRESS` states, concurrent requests, timeouts, uncommitted outcomes, and cleanup. **A UNIQUE constraint prevents contention races**, while complete idempotency must be defined at the business layer.
 
-Không nên coi mọi unique violation trên `order_code` là một retry thành công; `order_code` có thể là business key chứ không phải idempotency key của cùng request.
+Do not treat every unique violation on `order_code` as a successful retry; `order_code` may be a business key rather than an idempotency key for the same request.
 
-## 29. Mối liên hệ giữa flush lỗi và optimistic locking
+## 29. Relationship between flush errors and optimistic locking
 
-Một managed entity có `@Version`:
+A managed entity with `@Version`:
 
 ```java
 @Version
@@ -1254,7 +1254,7 @@ Một managed entity có `@Version`:
 private Long version;
 ```
 
-Có thể phát sinh update dạng:
+can emit update SQL like:
 
 ```sql
 UPDATE products
@@ -1262,20 +1262,20 @@ SET price = ?, version = ?
 WHERE id = ? AND version = ?;
 ```
 
-Nếu version không khớp, provider có thể phát hiện optimistic-lock conflict và ném `OptimisticLockException` hoặc exception được dịch ở tầng Spring. Đây là một **xung đột đồng thời theo lifecycle/locking**, khác với database `UNIQUE`, `NOT NULL` hoặc `FOREIGN KEY`.
+If the version mismatches, the provider detects an optimistic-lock conflict and throws `OptimisticLockException` or a Spring-translated equivalent. This is a **lifecycle/locking concurrency conflict**, distinct from database `UNIQUE`, `NOT NULL`, or `FOREIGN KEY` violations.
 
-Nó cũng có thể xuất hiện tại flush hoặc commit và cần rollback transaction. Nhưng cách xử lý có thể khác:
+It can also occur at flush or commit and requires rolling back the transaction. Yet the handling differs:
 
-- Với unique conflict: business key đang được sử dụng.
-- Với optimistic lock: dữ liệu đã bị transaction khác thay đổi, cần nạp lại/giải quyết state.
-- Với FK violation: tham chiếu hoặc chính sách xóa sai.
-- Với NOT NULL/CHECK: giá trị không hợp lệ.
+- Unique conflict: business key already in use.
+- Optimistic lock: data was modified by another transaction; reload/resolve state.
+- FK violation: invalid reference or deletion policy.
+- NOT NULL/CHECK: invalid value.
 
-**Đừng biến mọi exception ở flush thành `DataIntegrityViolationException`**. Cần biết nhóm lỗi và hành động nghiệp vụ tương ứng.
+**Do not turn every exception at flush into `DataIntegrityViolationException`.** Know each error class and its corresponding business action.
 
-## 30. Flush, delete và orphan removal
+## 30. Flush, delete, and orphan removal
 
-Lỗi ràng buộc không chỉ xảy ra khi INSERT. Một quan hệ:
+Constraint errors do not occur only on INSERT. A relationship:
 
 ```java
 @OneToMany(
@@ -1286,66 +1286,66 @@ Lỗi ràng buộc không chỉ xảy ra khi INSERT. Một quan hệ:
 private List<OrderLine> lines = new ArrayList<>();
 ```
 
-có thể dẫn đến DELETE `order_lines` khi child bị loại khỏi collection. Nếu bảng khác đang tham chiếu OrderLine với FK chặn xóa, lỗi có thể xuất hiện ở flush.
+can lead to deleting `order_lines` when a child is removed from the collection. If another table references OrderLine with a blocking FK, an error can occur at flush.
 
-Tương tự, đổi quan hệ:
+Similarly, changing a relationship:
 
 ```java
 orderLine.setOrder(null);
 ```
 
-có thể dẫn đến `UPDATE order_lines SET order_id = NULL` nếu relation cho phép ghi kiểu đó. Nhưng nếu cột `order_id NOT NULL`, SQL thất bại.
+can generate `UPDATE order_lines SET order_id = NULL` if allowed by the relation mapping. Yet if `order_id` is `NOT NULL`, SQL fails.
 
-Cần phân biệt:
+Distinguish between:
 
-- Gỡ liên kết bằng cách đặt FK NULL.
-- Chuyển child sang parent khác.
-- Xóa hẳn child với orphan removal.
-- Cascade REMOVE từ parent xuống child.
-- `ON DELETE CASCADE` hoặc `SET NULL` ở database.
+- Unlinking by setting FK to NULL.
+- Reassigning a child to another parent.
+- Deleting the child via orphan removal.
+- Cascade REMOVE from parent to child.
+- `ON DELETE CASCADE` or `SET NULL` in the database.
 
-Một thao tác Java `list.remove(child)` có thể có hệ quả khác nhau theo mapping và phía owning side; không nên suy rằng nó luôn tạo một DELETE hợp lệ.
+A Java `list.remove(child)` can have different consequences depending on mapping and owning side; do not assume it always generates a valid DELETE.
 
-### Xóa parent khi còn child
+### Deleting a parent while children remain
 
 ```sql
 DELETE FROM customers WHERE id = 10;
 ```
 
-có thể bị chặn do `purchase_orders.customer_id` đang tham chiếu. Nếu nghiệp vụ yêu cầu giữ lịch sử đơn hàng, giải pháp thường là không xóa Customer đang có order hoặc dùng chính sách deactivate/soft-delete, chứ không tắt FK.
+can be blocked because `purchase_orders.customer_id` references it. If business rules require retaining order history, the solution is usually disallowing deletion of Customers with orders or applying deactivation/soft-delete policies, rather than dropping the FK.
 
-## 31. Thứ tự SQL khi flush và vòng phụ thuộc FK
+## 31. SQL order at flush and FK dependency cycles
 
-ORM có thể sắp xếp các thao tác để tối ưu batching hoặc xử lý quan hệ. Nhưng người viết code không nên giả định rằng thứ tự lời gọi:
+ORMs can reorder operations to optimize batching or handle relationships. However, developers must not assume call order:
 
 ```java
 em.persist(child);
 em.persist(parent);
 ```
 
-sẽ luôn thành SQL INSERT child trước parent, hoặc tự động đúng trong mọi mapping.
+always yields SQL INSERT child before parent, or works automatically in all mappings.
 
-Nếu child giữ FK tới parent mới, phải:
+If a child holds an FK to a new parent, you must:
 
-- Đặt đúng reference trên owning side.
-- Persist parent và child đúng vòng đời, hoặc cấu hình cascade hợp lệ.
-- Có transaction bao quanh các thao tác liên quan.
-- Không tạo vòng tham chiếu bắt buộc mà database không thể insert theo constraint hiện hành.
+- Set the reference properly on the owning side.
+- Persist parent and child with proper lifecycle order, or configure valid cascades.
+- Wrap related operations in a transaction.
+- Avoid mandatory circular references that the database cannot insert under current constraints.
 
-Ví dụ schema:
+Schema example:
 
 ```text
 employee.department_id NOT NULL → departments.id
 department.manager_id NOT NULL  → employees.id
 ```
 
-có thể tạo vòng phụ thuộc khi tạo Department và manager đầu tiên. Chỉ đổi `FlushMode` không giải quyết thiết kế FK mâu thuẫn. Có thể cần điều chỉnh workflow tạo entity, nullable trong giai đoạn khởi tạo, hoặc deferrable constraint khi database hỗ trợ.
+can create a circular dependency when creating the first Department and manager. Changing `FlushMode` alone will not fix conflicting FKs. You may need to adjust entity creation workflows, allow nullability during initialization, or use deferrable constraints where supported by the database.
 
-Một FK violation ở flush đôi khi phản ánh **lỗi thiết kế quan hệ/thứ tự lifecycle**, không phải chỉ sai ID đầu vào.
+An FK violation at flush sometimes reflects a **relationship/lifecycle design flaw**, not just a bad input ID.
 
-## 32. Composite foreign key và nullability
+## 32. Composite foreign keys and nullability
 
-Giả sử order line tham chiếu một sản phẩm theo cặp `(tenant_id, product_code)`:
+Suppose an order line references a product by `(tenant_id, product_code)`:
 
 ```sql
 CREATE TABLE tenant_products (
@@ -1363,7 +1363,7 @@ CREATE TABLE order_lines (
 );
 ```
 
-JPA có thể dùng:
+JPA might use:
 
 ```java
 @ManyToOne(fetch = FetchType.LAZY, optional = false)
@@ -1382,13 +1382,13 @@ JPA có thể dùng:
 private TenantProduct product;
 ```
 
-Với composite FK, phải hiểu cơ chế NULL trên nhiều cột. Theo hành vi `MATCH SIMPLE` thông dụng, một thành phần NULL có thể khiến việc kiểm tra FK composite được bỏ qua ở hàng đó. Nếu nghiệp vụ cần liên kết luôn đầy đủ, `NOT NULL` trên từng thành phần có thể rất quan trọng.
+With composite FKs, understand multi-column NULL behavior. Under standard `MATCH SIMPLE` semantics, a single NULL component can cause the composite FK check to be skipped for that row. When business rules require complete links, `NOT NULL` on every component column is critical.
 
-Khi gặp FK violation ở flush trong multi-tenant, lỗi có thể là cặp khóa không tồn tại **trong đúng tenant**, dù product code có tồn tại ở tenant khác. Không nên tự tìm kiếm product theo code mà bỏ qua tenant để “sửa” lỗi.
+When hitting an FK violation at flush in multi-tenant systems, the cause may be that the key pair does not exist **in the right tenant**, even if `product_code` exists in another tenant. Never look up a product by code ignoring tenant just to "fix" the error.
 
-## 33. Constraint name, migration và schema thực tế
+## 33. Constraint names, migrations, and actual schemas
 
-Annotation:
+Annotations:
 
 ```java
 @Table(
@@ -1399,17 +1399,17 @@ Annotation:
 )
 ```
 
-mô tả ý định mapping/DDL, nhưng khi database đã tồn tại và schema được quản lý bằng Flyway/Liquibase, annotation **không bảo đảm constraint thật đã được tạo**.
+express mapping/DDL intent, yet when a database already exists and schemas are managed by Flyway/Liquibase, annotations **do not guarantee the physical constraint exists**.
 
-Một tình huống ngược lại:
+The reverse scenario also happens:
 
-- Code đã bỏ `unique = true`.
-- Database production vẫn còn UNIQUE constraint cũ.
-- Khi flush, insert vẫn bị database từ chối.
+- Code removed `unique = true`.
+- The production database still has the old UNIQUE constraint.
+- On flush, inserts are still rejected by the database.
 
-Giải pháp không phải bắt exception rồi bỏ qua, mà phải kiểm tra migration/schema và quyết định ràng buộc nào đúng theo nghiệp vụ.
+The fix is not catching and ignoring the exception, but inspecting migrations/schema and deciding which constraints are right for the business.
 
-Với PostgreSQL, có thể xem constraints:
+In PostgreSQL, inspect constraints with:
 
 ```sql
 SELECT
@@ -1420,39 +1420,39 @@ FROM pg_constraint
 WHERE conrelid = 'purchase_orders'::regclass;
 ```
 
-Query này đọc định nghĩa constraint của một bảng PostgreSQL. Các database khác có catalog hoặc `information_schema` tương ứng. Một số UNIQUE constraint được biểu diễn qua unique index theo cơ chế riêng; kiểm tra đầy đủ cần xem cả index khi cần.
+This query reads constraint definitions for a PostgreSQL table. Other databases provide equivalent catalogs or `information_schema`. Some UNIQUE constraints are backed by unique indexes via engine-specific mechanisms; thorough checks inspect indexes too when needed.
 
-Khi code phân loại lỗi theo tên constraint, **đổi tên trong migration có thể làm error mapper mất khả năng nhận diện**. Tên constraint là một phần giao tiếp giữa schema và adapter kỹ thuật; nên quản lý có chủ đích.
+When code classifies errors by constraint name, **renaming a constraint in a migration can break the error mapper**. Constraint names form part of the contract between the schema and technical adapters; manage them deliberately.
 
-## 34. Phân biệt lỗi do ràng buộc với lỗi cấu hình và lỗi lập trình
+## 34. Distinguishing constraint errors from configuration and programming errors
 
-Không phải mọi lỗi tại flush đều là integrity constraint violation.
+Not every error at flush is an integrity constraint violation.
 
-| Nhóm lỗi | Ví dụ | Cách tiếp cận |
+| Error category | Examples | Approach |
 |---|---|---|
-| Integrity constraint | Trùng UNIQUE, FK sai, NOT NULL, CHECK | Rollback, phân loại constraint, xử lý nghiệp vụ |
-| Entity state | Transient association chưa persist; entity detached dùng sai API | Sửa lifecycle/cascade |
+| Integrity constraint | Duplicate UNIQUE, invalid FK, NOT NULL, CHECK | Roll back, classify constraint, handle business logic |
+| Entity state | Unpersisted transient association; detached entity passed to wrong API | Fix lifecycle/cascade |
 | Optimistic locking | Version mismatch | Reload/resolve conflict |
-| Serialization/deadlock | Giao dịch cạnh tranh ở mức isolation/lock | Retry có kiểm soát trong transaction mới |
-| Mapping error | Sai tên cột/bảng, duplicated column mapping | Sửa code/schema |
-| SQL syntax/type | Query native sai, kiểu dữ liệu không phù hợp | Sửa truy vấn/migration |
-| Connection/system | Database unavailable, timeout, failover | Theo dõi sự cố, retry có idempotency nếu hợp lý |
-| Bean Validation | `@NotNull` / `@Size` thất bại | Trả validation error, sửa input |
-| Business invariant | Domain method tự ném lỗi trước SQL | Xử lý lỗi nghiệp vụ; không coi là DB constraint |
+| Serialization / deadlock | Concurrent transaction contention at isolation/lock level | Controlled retry in a new transaction |
+| Mapping error | Wrong column/table name, duplicate column mapping | Fix code/schema |
+| SQL syntax / type | Bad native query, incompatible data type | Fix query/migration |
+| Connection / system | Database unavailable, timeout, failover | Monitor incident, idempotent retry if reasonable |
+| Bean Validation | `@NotNull` / `@Size` fails | Return validation error, fix input |
+| Business invariant | Domain method throws before SQL | Handle business error; do not treat as DB constraint |
 
-Không nên dùng:
+Never write:
 
 ```java
 catch (Exception ex) {
-    return "Mã đã tồn tại";
+    return "Code already exists";
 }
 ```
 
-vì điều đó che lỗi hệ thống, xung đột version, mất kết nối và bug không liên quan.
+because it masks system outages, version conflicts, lost connections, and unrelated bugs.
 
-## 35. Quan sát SQL và thông tin lỗi một cách an toàn
+## 35. Observing SQL and error details safely
 
-Trong môi trường phát triển với Hibernate 6/Spring Boot, logging có thể cấu hình:
+In development with Hibernate 6 / Spring Boot, logging can be configured as:
 
 ```yaml
 logging:
@@ -1461,19 +1461,19 @@ logging:
     org.hibernate.orm.jdbc.bind: TRACE
 ```
 
-Lưu ý:
+Notes:
 
-- Bind parameters có thể chứa PII, token, địa chỉ, thông tin tài chính; không bật TRACE bừa bãi ở production.
-- SQL được log không chứng minh transaction đã commit.
-- Với batch, lỗi có thể phát sinh ở cuối batch chứ không trùng thứ tự method call.
-- Provider có thể sinh tên constraint khác với annotation khi DDL/migration chưa đồng bộ.
-- Root cause thường hữu ích hơn thông điệp wrapper chung.
+- Bind parameters can contain PII, tokens, addresses, or financial data; never enable TRACE recklessly in production.
+- Logged SQL does not prove a transaction committed.
+- With batching, errors can surface at the end of the batch rather than matching method call order.
+- Providers may generate different constraint names than annotations when DDL/migrations diverge.
+- The root cause is usually more informative than generic wrapper messages.
 
-Nên log **mã lỗi nội bộ, correlation/request ID, operation, constraint identifier đã chuẩn hóa, SQLSTATE nếu được phép**, cùng thông tin ngữ cảnh không nhạy cảm. Không log toàn bộ entity object graph hoặc request body chứa dữ liệu khách hàng chỉ để chẩn đoán duplicate.
+Log **internal error codes, correlation/request IDs, operation names, normalized constraint identifiers, and SQLSTATE if permitted**, along with non-sensitive context. Never log entire entity graphs or request bodies containing customer data just to diagnose duplicates.
 
-### Phân loại nested cause
+### Classifying nested causes
 
-Một ứng dụng có thể có cause chain:
+An application might see a cause chain like:
 
 ```text
 DataIntegrityViolationException
@@ -1481,13 +1481,13 @@ DataIntegrityViolationException
       -> SQLException(SQLSTATE=23505)
 ```
 
-Nhưng chuỗi thực tế có thể khác. Khi triển khai classifier, cần kiểm tra kiểu của từng nguyên nhân và giới hạn duyệt cause chain để tránh vòng/tình huống bất thường, có fallback khi không gặp loại exception mong muốn.
+Yet actual chains vary. When implementing a classifier, check types at each cause level, bound chain traversal depth to avoid cycles/anomalies, and maintain a fallback when expected exception types are absent.
 
-Không trả nguyên stack trace hoặc SQL text cho caller; thông tin chi tiết chỉ nên nằm trong logging vận hành có quyền truy cập phù hợp.
+Do not return raw stack traces or SQL text to callers; keep detailed diagnostics in operational logs with appropriate access controls.
 
-## 36. Có nên flush trước khi gọi dịch vụ bên ngoài không?
+## 36. Should you flush before calling an external service?
 
-Một luồng:
+A workflow:
 
 ```text
 BEGIN
@@ -1496,162 +1496,162 @@ BEGIN
 COMMIT
 ```
 
-có vấn đề dù gọi `flush()` trước gateway:
+remains problematic even if `flush()` is called before the gateway:
 
-- Flush có thể phát hiện nhiều lỗi SQL trước khi gọi gateway.
-- Nhưng transaction **chưa commit**.
-- Gateway có thể thanh toán thành công trong khi commit cuối cùng thất bại.
-- Giữ transaction mở qua network call làm tăng thời gian khóa/connection và độ phức tạp.
+- Flush may catch many SQL errors prior to calling the gateway.
+- Yet the transaction **has not committed**.
+- The gateway might charge the payment while the final commit fails.
+- Holding a transaction open across network calls increases lock/connection hold times and complexity.
 
-Một thiết kế an toàn hơn cho nhiều hệ thống là:
+A safer design for many systems is:
 
-1. Ghi order cùng event/outbox record trong một transaction database.
-2. Commit transaction.
-3. Worker/process khác đọc outbox sau commit và gọi gateway với idempotency key.
-4. Cập nhật trạng thái theo kết quả bằng transaction riêng.
-5. Xử lý retry/compensation theo nghiệp vụ.
+1. Write the order and an event/outbox record in one database transaction.
+2. Commit the transaction.
+3. Have a separate worker/process read the outbox post-commit and call the gateway with an idempotency key.
+4. Update status according to the outcome in a separate transaction.
+5. Handle retries/compensation per business rules.
 
-Đây là một ứng dụng của **transactional outbox pattern**. Nó không phải yêu cầu của mọi hệ thống, nhưng minh họa lý do không coi `flush()` là “đã commit nên an toàn để tạo side effect bên ngoài”.
+This is an application of the **transactional outbox pattern**. It is not required for every system, but illustrates why `flush()` must not be treated as "committed and safe to trigger external side effects".
 
-Nếu không dùng outbox, vẫn phải có cơ chế bảo đảm không gửi side effect lặp hoặc mất đồng bộ khi database commit lỗi.
+Even without an outbox, you must still protect against duplicate or out-of-sync side effects when database commits fail.
 
-## 37. Trả HTTP error tương ứng với constraint
+## 37. Returning HTTP errors corresponding to constraints
 
-Một bảng tham khảo, không phải quy định cứng:
+A reference table, not a rigid specification:
 
-| Tình huống | HTTP status thường cân nhắc | Mã phản hồi |
+| Scenario | Commonly considered HTTP status | Response code |
 |---|---|---|
-| Input thiếu field hoặc vi phạm validation | 400 / 422 | `VALIDATION_ERROR` |
-| Business code UNIQUE đã tồn tại | 409 | `ORDER_CODE_ALREADY_EXISTS` |
-| FK target không tồn tại khi tạo relation | 400 / 404 / 422, tùy hợp đồng | `CUSTOMER_NOT_FOUND` |
-| Không thể xóa resource còn được tham chiếu | 409 | `RESOURCE_IN_USE` |
-| CHECK invariant bị vi phạm do request | 400 / 422 | `INVALID_ORDER_AMOUNT` |
-| Optimistic version stale | 409 / 412 | `VERSION_CONFLICT` |
-| Constraint lạ hoặc database error chưa phân loại | 409 hoặc lỗi server phù hợp | `DATA_INTEGRITY_CONFLICT` / `INTERNAL_ERROR` |
+| Input missing fields or fails validation | 400 / 422 | `VALIDATION_ERROR` |
+| Business code UNIQUE already exists | 409 | `ORDER_CODE_ALREADY_EXISTS` |
+| FK target missing when creating link | 400 / 404 / 422, per contract | `CUSTOMER_NOT_FOUND` |
+| Cannot delete resource still referenced | 409 | `RESOURCE_IN_USE` |
+| CHECK invariant violated by request | 400 / 422 | `INVALID_ORDER_AMOUNT` |
+| Stale optimistic version | 409 / 412 | `VERSION_CONFLICT` |
+| Unknown constraint or unclassified DB error | 409 or appropriate server error | `DATA_INTEGRITY_CONFLICT` / `INTERNAL_ERROR` |
 
-Một API response:
+An API response:
 
 ```json
 {
   "code": "ORDER_CODE_ALREADY_EXISTS",
-  "message": "Mã đơn hàng đã được sử dụng",
+  "message": "Order code is already in use",
   "requestId": "req-7fa3"
 }
 ```
 
-`requestId` chỉ là ví dụ minh họa. Trên production, lấy correlation ID thật từ middleware/trace; không tự giả định tên hoặc giá trị.
+`requestId` is purely illustrative. In production, retrieve the real correlation ID from middleware/tracing; do not hardcode names or values.
 
-Phân loại lỗi SQL thành “không tồn tại” cũng cần cẩn trọng để tránh lộ thông tin resource mà người dùng không có quyền biết. Kiểm tra authorization riêng trước khi trả thông báo tiết lộ dữ liệu.
+Classifying SQL errors as "not found" also requires care to avoid leaking existence of resources the user is unauthorized to view. Check authorization separately before returning data-revealing messages.
 
-## 38. Một quy trình xử lý lỗi theo tầng
+## 38. Layered error-handling workflow
 
-Thiết kế có thể chia thành:
+Design can be split into layers:
 
-**Tầng request/validation:** kiểm tra cú pháp, field bắt buộc, quyền và quy tắc nghiệp vụ nhận biết sớm.
+**Request/validation layer:** validate syntax, required fields, permissions, and early-detectable business rules.
 
-**Tầng service/transaction:** load các entity cần thiết, áp phương thức nghiệp vụ, persist/dirty-check, không tự ý tiếp tục sau lỗi flush.
+**Service/transaction layer:** load required entities, invoke domain methods, persist/dirty-check, and never blindly continue after flush errors.
 
-**Tầng database:** áp `NOT NULL`, `UNIQUE`, `FOREIGN KEY`, `CHECK`, version/lock và constraint khác.
+**Database layer:** enforce `NOT NULL`, `UNIQUE`, `FOREIGN KEY`, `CHECK`, versions/locks, and other constraints.
 
-**Tầng error boundary:** sau rollback, phân loại exception theo context + thông tin có cấu trúc; trả mã lỗi ổn định cho caller.
+**Error boundary layer:** after rollback, classify exceptions using context + structured metadata; return stable error codes to callers.
 
-Một sơ đồ:
+Diagram:
 
 ```mermaid
 flowchart TD
-    A[Request] --> B[Validation và authorization]
-    B -->|Sai| V[400 / 403 / lỗi nghiệp vụ]
-    B -->|Hợp lệ| C[Service transaction]
-    C --> D[Thay đổi managed entities]
-    D --> E[Flush hoặc commit]
-    E --> F{Database chấp nhận?}
-    F -->|Có| G[Commit thành công]
-    F -->|Không| H[Rollback transaction]
-    H --> I[Exception classifier ngoài boundary]
-    I --> J[Response lỗi phù hợp]
-    G --> K[Response thành công]
+    A[Request] --> B[Validation and authorization]
+    B -->|Invalid| V[400 / 403 / business error]
+    B -->|Valid| C[Service transaction]
+    C --> D[Modify managed entities]
+    D --> E[Flush or commit]
+    E --> F{Database accepts?}
+    F -->|Yes| G[Commit succeeds]
+    F -->|No| H[Roll back transaction]
+    H --> I[Exception classifier outside boundary]
+    I --> J[Appropriate error response]
+    G --> K[Success response]
 ```
 
-Không chuyển lỗi database thành success chỉ vì code bắt được exception. Nếu transaction rollback, nghiệp vụ phải phản ánh việc không ghi được dữ liệu.
+Do not convert a database failure into success just because code caught an exception. If the transaction rolled back, business logic must reflect that data was not saved.
 
-## 39. Bài tập tình huống
+## 39. Case studies
 
-### Tình huống A: `persist` xong không lỗi, `flush` báo UNIQUE
+### Case A: `persist` succeeds without error, `flush` reports UNIQUE
 
 ```java
 em.persist(newOrder);
 em.flush();
 ```
 
-**Giải thích:** database phát hiện mã trùng khi thực thi SQL. Rollback transaction, trả conflict; không thử sửa mã ngay trong cùng context bị lỗi.
+**Explanation:** the database detected the duplicate code when executing SQL. Roll back the transaction, return conflict; do not try altering the code in the same failed context.
 
-### Tình huống B: `find(Customer)` trả về entity nhưng FK vẫn lỗi
+### Case B: `find(Customer)` returned an entity, yet FK still fails
 
-**Giải thích:** có thể là race condition xóa parent, data/tenant mismatch hoặc constraint tham chiếu khác với điều code nghĩ. Kiểm tra FK thực và transaction; pre-check không đủ để bảo đảm dữ liệu không đổi.
+**Explanation:** may be a race condition deleting the parent, data/tenant mismatch, or a constraint referencing something different from what code expects. Check the actual FK and transaction; pre-checks cannot guarantee data stays unchanged.
 
-### Tình huống C: `saveAndFlush` thành công, commit vẫn lỗi
+### Case C: `saveAndFlush` succeeds, commit still fails
 
-**Giải thích:** có thể liên quan deferred constraint, lỗi transaction/concurrency hoặc vấn đề khác tại commit. Flush thành công không phải bằng chứng commit.
+**Explanation:** may involve deferred constraints, transaction/concurrency errors, or other commit-time failures. A successful flush is not proof of commit.
 
-### Tình huống D: Catch trong `@Transactional`, gọi `flush` lần hai
+### Case D: Catching inside `@Transactional` and calling `flush` a second time
 
-**Giải thích:** không an toàn. Transaction/database và persistence context có thể đã hỏng trạng thái. Rollback và bắt đầu đơn vị transaction mới.
+**Explanation:** unsafe. The transaction/database and persistence context may already be in a broken state. Roll back and start a fresh transaction unit.
 
-### Tình huống E: `@NotNull` phát `ConstraintViolationException`
+### Case E: `@NotNull` throws `ConstraintViolationException`
 
-**Giải thích:** phân biệt package `jakarta.validation` với `org.hibernate.exception`. Lỗi validation có thể xảy ra trước JDBC. Cần xử lý input/domain thay vì trích SQLSTATE.
+**Explanation:** distinguish `jakarta.validation` from `org.hibernate.exception`. Validation errors can occur before JDBC. Handle input/domain validation rather than looking for SQLSTATE.
 
-### Tình huống F: Batch 100 dòng, một dòng sai
+### Case F: Batch of 100 rows, one row fails
 
-**Giải thích:** quyết định trước chính sách atomicity: rollback toàn batch hay mỗi item transaction riêng. Không cố commit 99 item trong cùng transaction đã lỗi chỉ bằng catch.
+**Explanation:** decide atomicity policy upfront: roll back the entire batch or isolate each item in its own transaction. Do not try committing 99 items in the same failed transaction just by catching the error.
 
-### Tình huống G: Unique check trước insert vẫn bị trùng
+### Case G: Unique check before insert still hits duplicate
 
-**Giải thích:** hai transaction cùng thấy mã chưa tồn tại; UNIQUE constraint trên database giải quyết tranh chấp. Ứng dụng xử lý conflict sau rollback.
+**Explanation:** two transactions both observed the code missing; the database UNIQUE constraint resolves the race. The application handles the conflict after rollback.
 
-### Tình huống H: Dùng `@Column(nullable=false)` nhưng production vẫn có NULL
+### Case H: Using `@Column(nullable=false)` yet production still has NULLs
 
-**Giải thích:** annotation không chắc đã được áp thành constraint trên schema hiện hữu. Kiểm tra migration/data cũ và chính sách ghi từ các hệ thống khác.
+**Explanation:** the annotation might not have been applied as a constraint on the existing schema. Inspect migrations/legacy data and write paths from other systems.
 
-### Tình huống I: Xóa Customer bị FK violation
+### Case I: Deleting Customer fails with FK violation
 
-**Giải thích:** không tự động có nghĩa “Customer không tồn tại”. Có thể vì Order đang tham chiếu Customer; trả conflict hoặc lựa chọn deactivation theo nghiệp vụ.
+**Explanation:** does not automatically mean "Customer does not exist". Likely an Order references that Customer; return conflict or use deactivation per business rules.
 
-### Tình huống J: SQLSTATE 23514 nhưng `total_amount` không âm
+### Case J: SQLSTATE 23514 yet `total_amount` is non-negative
 
-**Giải thích:** có thể CHECK khác (status/combination) hoặc constraint mới được migration thêm. Đọc đúng constraint name và DDL thực tế, đừng đoán từ SQLSTATE chung.
+**Explanation:** another CHECK (on status/combination) or a newly migrated constraint failed. Read the exact constraint name and actual DDL instead of guessing from generic SQLSTATE.
 
-## 40. Những sai lầm cần tránh
+## 40. Mistakes to avoid
 
-1. **Nhầm persist với commit.** JPA có thể trì hoãn SQL đến flush.
-2. **Cho rằng mọi lỗi chỉ xuất hiện khi explicit flush.** SQL có thể chạy khi persist, query tự flush hoặc commit.
-3. **Bắt lỗi rồi tiếp tục transaction.** Đây là anti-pattern nguy hiểm sau JDBC/ORM flush failure.
-4. **Dùng `noRollbackFor` để “sửa” lỗi SQL.** Không phục hồi transaction đã aborted.
-5. **Gán mọi lỗi integrity cho “duplicate key”.** FK, NULL, CHECK có ý nghĩa khác.
-6. **Dựa vào string message của database** để kiểm tra lỗi nghiệp vụ.
-7. **Bỏ constraint database vì đã có validation.** Race condition và đường ghi ngoài ứng dụng vẫn tồn tại.
-8. **Tin `saveAndFlush` đã commit.** Flush vẫn chỉ nằm trong transaction.
-9. **Retry cùng một failed EntityManager.** Muốn retry phải tạo đơn vị transaction mới với state phù hợp.
-10. **Dùng `REQUIRES_NEW` không hiểu business atomicity.** Tách transaction có thể làm dữ liệu ghi từng phần.
-11. **Bật SQL parameter logging không kiểm soát.** Có thể lộ dữ liệu nhạy cảm.
-12. **Thực hiện side effect bên ngoài giữa flush và commit** mà không có idempotency/compensation.
-13. **Quên SQL CHECK với NULL** và cho rằng CHECK tự thay NOT NULL.
-14. **Quên constraint deferred**, rồi hứa flush thành công nghĩa không thể lỗi commit.
-15. **Bỏ qua mismatch giữa annotation và migration**, dẫn tới lỗi chỉ xảy ra trên production.
+1. **Confusing persist with commit.** JPA may defer SQL until flush.
+2. **Assuming errors only occur on explicit flush.** SQL can run at persist, query auto-flush, or commit.
+3. **Catching an error and continuing the transaction.** Dangerous anti-pattern after a JDBC/ORM flush failure.
+4. **Using `noRollbackFor` to "fix" SQL errors.** Does not recover an aborted transaction.
+5. **Labeling every integrity error "duplicate key".** FK, NULL, and CHECK mean different things.
+6. **Relying on database English message strings** for business error handling.
+7. **Skipping database constraints because validation exists.** Race conditions and external write paths still exist.
+8. **Believing `saveAndFlush` committed.** Flush remains inside the transaction.
+9. **Retrying on the same failed EntityManager.** Retries must use a new transaction unit with fresh state.
+10. **Using `REQUIRES_NEW` without understanding business atomicity.** Splitting transactions can produce partial writes.
+11. **Enabling SQL parameter logging carelessly.** Risks leaking sensitive data.
+12. **Performing external side effects between flush and commit** without idempotency/compensation.
+13. **Forgetting SQL CHECK semantics with NULL** and assuming CHECK replaces NOT NULL.
+14. **Forgetting deferred constraints**, promising a successful flush guarantees commit cannot fail.
+15. **Ignoring mismatches between annotations and migrations**, leading to production-only errors.
 
-## 41. Ghi nhớ
+## 41. Key takeaways
 
-Khi một lỗi ràng buộc xuất hiện lúc JPA flush, hãy suy luận theo trình tự:
+When a constraint violation occurs during JPA flush, reason in this sequence:
 
-1. **Xác định SQL operation**: INSERT, UPDATE hay DELETE?
-2. **Xác định loại vi phạm**: NOT NULL, UNIQUE, FOREIGN KEY, CHECK, hoặc một lỗi không phải constraint.
-3. **Xác định thời điểm**: persist sớm, auto flush, explicit flush hay commit/deferred check?
-4. **Rollback transaction thất bại**, không cố tiếp tục dùng cùng persistence context.
-5. **Phân loại sau transaction boundary**, ưu tiên thông tin có cấu trúc và constraint name được quản lý; có fallback.
-6. **Trả thông điệp nghiệp vụ an toàn**, không tiết lộ SQL, table/column internals hoặc dữ liệu nhạy cảm.
-7. **Chỉ retry trong transaction mới** nếu nguyên nhân thực sự có thể phục hồi và business logic hỗ trợ idempotency.
-8. **Giữ database constraints** làm tuyến bảo vệ cuối cùng, dù validation và pre-check đã có.
+1. **Identify the SQL operation**: INSERT, UPDATE, or DELETE?
+2. **Identify the violation type**: NOT NULL, UNIQUE, FOREIGN KEY, CHECK, or a non-constraint error?
+3. **Identify the timing**: early persist, auto-flush, explicit flush, or commit/deferred check?
+4. **Roll back the failed transaction**, never trying to continue using the same persistence context.
+5. **Classify outside the transaction boundary**, preferring structured metadata and managed constraint names, with a fallback.
+6. **Return safe business messages**, without exposing SQL, internal table/column names, or sensitive data.
+7. **Only retry in a new transaction** if the cause is genuinely recoverable and business logic supports idempotency.
+8. **Keep database constraints** as the final line of defense, even when validation and pre-checks exist.
 
-Sự khác nhau giữa `persist()`, `flush()` và `commit()` là nền tảng của toàn bộ bài toán. **Flush đưa SQL xuống database để được kiểm tra và thực thi trong transaction, nhưng chưa xác nhận commit.** Lỗi có thể được phát hiện ở flush hoặc muộn hơn; sau lỗi, cách xử lý an toàn là rollback, hiểu đúng nguyên nhân và thực hiện một hành động nghiệp vụ có chủ đích thay vì chỉ catch exception rồi tiếp tục.
+The distinction between `persist()`, `flush()`, and `commit()` underlies the entire problem. **Flush sends SQL to the database to be validated and executed within the transaction, without confirming commit.** Errors can surface at flush or later; after an error, safe handling means rolling back, diagnosing the true cause, and taking intentional business action rather than simply catching and continuing.
 
-Khi áp dụng nguyên tắc này, ứng dụng ORM/JPA có thể báo lỗi rõ ràng cho người dùng, tránh mất nhất quán dữ liệu, tránh retry sai và duy trì ranh giới transaction đáng tin cậy ngay cả khi nhiều request hoặc batch jobs cùng ghi vào database.
+Applying these principles lets ORM/JPA applications report clear user errors, prevent data inconsistency, avoid faulty retries, and maintain trustworthy transaction boundaries even when concurrent requests or batch jobs write to the database simultaneously.

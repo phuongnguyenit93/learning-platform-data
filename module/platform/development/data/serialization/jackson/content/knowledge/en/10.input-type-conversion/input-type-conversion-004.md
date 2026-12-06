@@ -1,14 +1,14 @@
-# Đánh giá chuyển đổi số thực sang số nguyên
+# Evaluating Float-to-Integer Conversion
 
-JSON có một kiểu number, nhưng Jackson phải ánh xạ giá trị đó vào kiểu Java cụ thể mà ứng dụng yêu cầu. Khi JSON chứa một số có phần thập phân nhưng thuộc tính Java là int, long hoặc một kiểu nguyên khác, Jackson phải quyết định có cho phép chuyển đổi hay không và nếu cho phép thì xử lý phần thập phân như thế nào.
+JSON has a single number type, but Jackson must map that value into a specific Java type requested by the application. When JSON contains a number with a fractional part while the Java property is int, long, or another integral type, Jackson must decide whether to allow the conversion and, if allowed, how to handle the fractional part.
 
-Jackson Databind có feature ACCEPT_FLOAT_AS_INT để điều khiển việc chuyển JSON floating-point number sang kiểu Java integral. Trong cấu hình mặc định của Jackson 2.x, feature này được bật: giá trị thập phân được chuyển bằng cách cắt phần lẻ, không phải làm tròn. Ví dụ 12.9 thành 12 và -12.9 thành -12.
+Jackson Databind has the ACCEPT_FLOAT_AS_INT feature to control converting JSON floating-point numbers into Java integral types. In Jackson 2.x default configuration, this feature is enabled: fractional values are converted by truncating the decimal portion, not rounding. For example, 12.9 becomes 12 and -12.9 becomes -12.
 
-Hành vi này tiện cho một số dữ liệu, nhưng có thể làm mất thông tin. Nếu hợp đồng yêu cầu số lượng nguyên, số lần thử hoặc số thứ tự phải là số nguyên đúng nghĩa, ứng dụng nên từ chối input có token số thực thay vì âm thầm cắt phần thập phân.
+This behavior is convenient for some data, but it can cause data loss. If a contract requires integer quantities, retry counts, or sequence numbers to be true whole numbers, the application should reject inputs with floating-point tokens rather than silently truncating the fractional part.
 
-## 1. JSON number và kiểu số Java
+## 1. JSON Numbers and Java Numeric Types
 
-JSON định nghĩa một dạng number chung. Cùng một kiểu JSON number có thể được biểu diễn bằng nhiều cách viết:
+JSON defines a single generic number form. The same JSON number type can be written in multiple ways:
 
 ~~~json
 12
@@ -26,35 +26,35 @@ JSON định nghĩa một dạng number chung. Cùng một kiểu JSON number c�
 1.2e1
 ~~~
 
-Các giá trị trên đều là JSON number hợp lệ. Tuy nhiên, parser có thể phân loại token theo cách viết số nguyên hoặc số dấu phẩy động:
+All of these values are valid JSON numbers. However, the parser can classify tokens according to integer or floating-point notation:
 
-- 12 là token số nguyên.
-- 12.0 có dấu thập phân nên là token số thực.
-- 12.75 là token số thực có phần lẻ khác không.
-- 1.2e1 dùng ký hiệu exponent nên là token số thực, dù giá trị toán học bằng 12.
+- 12 is an integer token.
+- 12.0 has a decimal point, so it is a floating-point token.
+- 12.75 is a floating-point token with a non-zero fractional part.
+- 1.2e1 uses exponent notation, so it is a floating-point token even though its mathematical value is 12.
 
-Kiểu Java đích quyết định cách Jackson chuyển đổi:
+The target Java type determines how Jackson converts it:
 
-| Kiểu đích Java | Ý nghĩa |
+| Target Java type | Meaning |
 |---|---|
-| int, Integer | Số nguyên 32-bit. |
-| long, Long | Số nguyên 64-bit. |
-| short, Short | Số nguyên 16-bit. |
-| byte, Byte | Số nguyên 8-bit. |
-| BigInteger | Số nguyên có độ lớn tùy ý. |
-| float, Float | Số dấu phẩy động độ chính xác đơn. |
-| double, Double | Số dấu phẩy động độ chính xác kép. |
-| BigDecimal | Số thập phân có độ chính xác tùy ý, phù hợp với các phép tính cần kiểm soát decimal. |
+| int, Integer | 32-bit integer. |
+| long, Long | 64-bit integer. |
+| short, Short | 16-bit integer. |
+| byte, Byte | 8-bit integer. |
+| BigInteger | Arbitrary-precision integer. |
+| float, Float | Single-precision floating-point number. |
+| double, Double | Double-precision floating-point number. |
+| BigDecimal | Arbitrary-precision decimal number, suitable for calculations requiring decimal control. |
 
-JSON không nói rằng một trường có ý nghĩa là int hay BigDecimal. Hợp đồng API và kiểu Java của ứng dụng quyết định cách diễn giải.
+JSON does not declare whether a field means int or BigDecimal. The API contract and the application's Java type determine the interpretation.
 
-## 2. Hành vi mặc định của Jackson khi đọc số thực vào số nguyên
+## 2. Jackson's Default Behavior When Reading Floats into Integers
 
-Feature DeserializationFeature.ACCEPT_FLOAT_AS_INT quyết định Jackson có cho phép chuyển token JSON dạng floating-point thành kiểu Java integral hay không.
+The DeserializationFeature.ACCEPT_FLOAT_AS_INT feature controls whether Jackson allows converting floating-point JSON tokens into Java integral types.
 
-Trong Jackson Databind 2.x, feature này mặc định được bật. Khi bật, Jackson loại bỏ phần thập phân bằng cách cắt về phía zero (truncate toward zero), không làm tròn đến số nguyên gần nhất.
+In Jackson Databind 2.x, this feature is enabled by default. When enabled, Jackson discards the fractional part by truncating toward zero, rather than rounding to the nearest integer.
 
-Ví dụ:
+For example:
 
 ~~~java
 ObjectMapper mapper = new ObjectMapper();
@@ -66,17 +66,17 @@ Integer d = mapper.readValue("-12.1", Integer.class);  // -12
 Integer e = mapper.readValue("12.0", Integer.class);   // 12
 ~~~
 
-Với số âm, cắt về zero khác với làm tròn xuống theo hướng âm vô hạn:
+For negative numbers, truncation toward zero differs from rounding down toward negative infinity:
 
-- -12.9 được cắt thành -12.
-- floor(-12.9) sẽ là -13.
-- round(-12.9) theo quy tắc làm tròn thông thường cũng có thể cho kết quả khác tùy quy tắc xử lý điểm giữa.
+- -12.9 is truncated to -12.
+- floor(-12.9) would be -13.
+- round(-12.9) under standard rounding rules may also produce a different result depending on tie-breaking rules.
 
-Không nên diễn giải hành vi này là “làm tròn số”. Jackson đang bỏ phần lẻ khi ép kiểu sang số nguyên.
+Do not interpret this behavior as "rounding". Jackson is dropping the fractional part when coercing to an integer.
 
-Một số ví dụ theo kiểu đích:
+Some examples by target type:
 
-| JSON number | Kiểu đích | Kết quả khi cho phép coercion |
+| JSON number | Target type | Result when coercion is allowed |
 |---|---|---|
 | 7 | Integer | 7 |
 | 7.0 | Integer | 7 |
@@ -85,15 +85,15 @@ Một số ví dụ theo kiểu đích:
 | 7.8 | Long | 7 |
 | 7.8 | BigInteger | 7 |
 
-Các ví dụ minh họa phép chuyển đổi khi giá trị nằm trong phạm vi kiểu đích. Chúng không có nghĩa mọi giá trị số thực đều có thể chuyển an toàn sang mọi kiểu nguyên.
+These examples illustrate the conversion when values are within the target type's range. They do not imply that every floating-point value can be safely converted to every integral type.
 
-## 3. Vì sao cắt phần thập phân có thể nguy hiểm?
+## 3. Why Truncating the Fractional Part Can Be Dangerous
 
-Việc chuyển đổi có thể hợp lệ về mặt kỹ thuật nhưng sai ý nghĩa nghiệp vụ.
+A conversion may be technically valid while violating business semantics.
 
-### Số lượng
+### Quantities
 
-Nếu JSON gửi:
+If JSON sends:
 
 ~~~json
 {
@@ -101,33 +101,33 @@ Nếu JSON gửi:
 }
 ~~~
 
-và DTO khai báo:
+and the DTO declares:
 
 ~~~java
 public record OrderItemRequest(int quantity) {}
 ~~~
 
-Jackson có thể tạo object với quantity bằng 2 khi ACCEPT_FLOAT_AS_INT đang bật. Nếu ứng dụng chỉ kiểm tra quantity lớn hơn 0, request có thể vượt qua validation dù client gửi số lượng không nguyên.
+Jackson can construct the object with quantity equal to 2 when ACCEPT_FLOAT_AS_INT is enabled. If the application only checks that quantity is greater than 0, the request can pass validation even though the client sent a non-integer quantity.
 
-### Tiền và tỷ lệ
+### Money and rates
 
-Nếu một trường amount nhận 1250.99 nhưng DTO dùng long, phần lẻ có thể bị bỏ. Đây thường là sai lầm nghiêm trọng vì giá trị tiền đã thay đổi trước khi logic nghiệp vụ chạy.
+If an amount field receives 1250.99 while the DTO uses long, the fractional part may be discarded. This is typically a serious mistake because the monetary value changes before business logic executes.
 
-Với tiền, hãy dùng BigDecimal và xác định rõ currency, scale cùng quy tắc làm tròn. Đừng chuyển sang long chỉ vì muốn tránh số thập phân.
+For money, use BigDecimal and explicitly define currency, scale, and rounding rules. Do not convert to long merely to avoid decimals.
 
-### Thời gian, phần trăm và phép đo
+### Duration, percentages, and measurements
 
-Một số trường có thể trông giống số nguyên nhưng ý nghĩa của chúng không cho phép cắt tùy ý. Ví dụ, tỷ lệ 3.75% chuyển thành 3% làm mất thông tin. Nếu đơn vị cần số thập phân, hãy giữ kiểu decimal trong mô hình dữ liệu.
+Some fields may appear integral, yet their semantics prohibit arbitrary truncation. For example, turning a 3.75% rate into 3% loses information. If the domain needs decimals, keep a decimal type in the data model.
 
-### Chỉ số và số lần lặp
+### Indices and iteration counts
 
-Với page number, retry count hoặc số lượng phần tử, phần lẻ thường phải bị từ chối. Việc tự động cắt có thể khiến request sai định dạng được xử lý như request hợp lệ.
+For page numbers, retry counts, or item counts, fractional parts should typically be rejected. Automatic truncation can allow malformed requests to be processed as valid requests.
 
-Nguyên tắc thiết kế: nếu miền dữ liệu yêu cầu một số nguyên, hãy kiểm tra đầu vào là số nguyên. Không dùng phép coercion để thay thế validation.
+Design principle: if the domain requires a whole number, validate that the input is a whole number. Do not use coercion as a substitute for validation.
 
-## 4. Từ chối số thực khi kiểu Java đích là số nguyên
+## 4. Rejecting Floating-Point Numbers When the Target Java Type Is Integral
 
-Nếu hợp đồng yêu cầu token JSON phải là số nguyên, hãy tắt ACCEPT_FLOAT_AS_INT:
+If the contract requires the JSON token to be an integer, disable ACCEPT_FLOAT_AS_INT:
 
 ~~~java
 import com.fasterxml.jackson.databind.DeserializationFeature;
@@ -139,27 +139,27 @@ ObjectMapper strictMapper = JsonMapper.builder()
     .build();
 ~~~
 
-Đọc số nguyên vẫn thành công:
+Reading integers still succeeds:
 
 ~~~java
 Integer quantity = strictMapper.readValue("12", Integer.class);
 ~~~
 
-Nhưng các token số thực sẽ bị từ chối:
+However, floating-point tokens will be rejected:
 
 ~~~java
 strictMapper.readValue("12.5", Integer.class);
 ~~~
 
-Jackson ném lỗi mapping vì input có dạng floating-point trong khi kiểu đích là integral và coercion đã bị tắt.
+Jackson throws a mapping error because the input has a floating-point shape while the target type is integral and coercion is disabled.
 
-Điểm cần chú ý: 12.0 vẫn là token số thực vì JSON có phần thập phân. Dù giá trị toán học không có phần lẻ, strict mode vẫn có thể từ chối. Tương tự, 1e3 là cách viết dùng exponent và được parser xử lý như floating-point token.
+Note carefully: 12.0 is still a floating-point token because the JSON contains a decimal point. Even though the mathematical value has no fractional part, strict mode may still reject it. Likewise, 1e3 uses exponent notation and is processed by the parser as a floating-point token.
 
-Nếu hợp đồng yêu cầu cú pháp số nguyên, đây là hành vi phù hợp. Nếu hợp đồng cho phép 12.0 nhưng muốn từ chối 12.5, cần một bước kiểm tra giá trị toán học cụ thể thay vì chỉ dựa vào token shape.
+If the contract requires integer syntax, this is the appropriate behavior. If the contract permits 12.0 while rejecting 12.5, an explicit mathematical value check is needed instead of relying solely on token shape.
 
-## 5. Bật strict mode cho một ObjectReader
+## 5. Enabling Strict Mode for a Single ObjectReader
 
-Không phải mọi kiểu dữ liệu trong ứng dụng đều cần cùng chính sách. Có thể tạo reader strict riêng cho DTO nhận số nguyên:
+Not every data type in an application needs the same policy. You can create a dedicated strict reader for DTOs receiving integers:
 
 ~~~java
 ObjectReader quantityReader = mapper
@@ -169,7 +169,7 @@ ObjectReader quantityReader = mapper
 Integer quantity = quantityReader.readValue("12");
 ~~~
 
-Với DTO:
+With a DTO:
 
 ~~~java
 public record InventoryRequest(int quantity, long warehouseId) {}
@@ -188,15 +188,15 @@ InventoryRequest request = inventoryReader.readValue(
 );
 ~~~
 
-Nếu input gửi quantity là 12.5, quá trình deserialize thất bại. Reader này chỉ áp dụng cấu hình cho đường đọc mà nó thực sự được dùng.
+If the input sends quantity as 12.5, deserialization fails. This reader applies its configuration only on the read paths where it is actually used.
 
-Trong Spring MVC, request body thường được đọc bởi HTTP message converter. Tạo một ObjectReader riêng trong service không tự thay đổi cách converter deserialize @RequestBody. Nếu cần strict mode cho endpoint, hãy cấu hình mapper/converter tương ứng hoặc chủ động dùng reader trong đường nhận dữ liệu.
+In Spring MVC, request bodies are typically read by an HTTP message converter. Creating a separate ObjectReader in a service does not automatically change how the converter deserializes @RequestBody. If strict mode is needed for an endpoint, configure the corresponding mapper/converter or explicitly use the reader in the ingestion path.
 
-## 6. Dùng CoercionConfig để kiểm soát theo logical type
+## 6. Using CoercionConfig to Control by Logical Type
 
-Từ Jackson 2.12, coercion configuration cho phép kiểm soát chuyển đổi theo kiểu logic và hình dạng input. Cách này hữu ích khi muốn điều chỉnh một loại coercion cụ thể mà không phải tắt toàn bộ feature liên quan.
+Starting in Jackson 2.12, coercion configuration enables controlling conversions by logical type and input shape. This is useful when adjusting a specific coercion without disabling an entire related feature.
 
-Ví dụ từ chối floating-point token khi target thuộc nhóm kiểu nguyên:
+Example of rejecting floating-point tokens when the target belongs to the integer type group:
 
 ~~~java
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -211,26 +211,26 @@ mapper.coercionConfigFor(LogicalType.Integer)
     .setCoercion(CoercionInputShape.Float, CoercionAction.Fail);
 ~~~
 
-Cấu hình trên đặt hành động Fail cho input có hình dạng Float khi target thuộc logical type Integer. Nó áp dụng theo nhóm kiểu nguyên thay vì chỉ một thuộc tính cụ thể.
+The configuration above sets the Fail action for inputs with a Float shape when the target belongs to the Integer logical type. It applies to the integral type group rather than just a single property.
 
-Các CoercionAction phổ biến gồm:
+Common CoercionAction values include:
 
-| Action | Ý nghĩa |
+| Action | Meaning |
 |---|---|
-| Fail | Từ chối chuyển đổi và ném lỗi mapping. |
-| TryConvert | Thử chuyển đổi theo khả năng của deserializer. |
-| AsNull | Chuyển input thành null nếu kiểu đích cho phép. |
-| AsEmpty | Dùng empty value của deserializer. |
+| Fail | Reject conversion and throw a mapping error. |
+| TryConvert | Attempt conversion per the deserializer's capability. |
+| AsNull | Convert input to null if the target type allows it. |
+| AsEmpty | Use the deserializer's empty value. |
 
-Với dữ liệu số, AsNull hoặc AsEmpty có thể làm mất thông tin về input ban đầu. Nếu yêu cầu là số nguyên đúng định dạng, Fail thường là chính sách dễ hiểu và an toàn hơn.
+For numeric data, AsNull or AsEmpty can lose information about the original input. If properly formatted integers are required, Fail is usually the clearer and safer policy.
 
-CoercionConfig là API cấu hình nâng cao. Hãy xác nhận phiên bản Jackson đang dùng hỗ trợ API này và kiểm tra cả mapper thực tế sau khi framework áp dụng customizer hoặc module. Nếu chỉ cần từ chối float-to-integer trên toàn mapper, ACCEPT_FLOAT_AS_INT là cách đơn giản hơn.
+CoercionConfig is an advanced configuration API. Verify that the Jackson version in use supports this API and inspect the actual mapper after the framework applies customizers or modules. If you only need to reject float-to-integer across the whole mapper, ACCEPT_FLOAT_AS_INT is simpler.
 
-## 7. Nếu muốn làm tròn, hãy định nghĩa quy tắc nghiệp vụ
+## 7. If Rounding Is Desired, Define a Business Rule
 
-Jackson không làm tròn số thực khi coercion sang số nguyên. Nếu nghiệp vụ yêu cầu làm tròn, hãy nhận dữ liệu bằng kiểu có thể giữ phần thập phân rồi thực hiện phép làm tròn rõ ràng.
+Jackson does not round floating-point numbers when coercing to integers. If the business requires rounding, receive the data in a type capable of preserving the fractional part and then perform rounding explicitly.
 
-Ví dụ dùng BigDecimal:
+Example using BigDecimal:
 
 ~~~java
 import java.math.BigDecimal;
@@ -241,23 +241,23 @@ BigDecimal input = new BigDecimal("12.75");
 int rounded = input.setScale(0, RoundingMode.HALF_UP).intValueExact();
 ~~~
 
-Với HALF_UP, 12.75 thành 13. Nếu nghiệp vụ yêu cầu cắt phần lẻ, có thể dùng RoundingMode.DOWN:
+With HALF_UP, 12.75 becomes 13. If the business requires truncating the fractional part, RoundingMode.DOWN can be used:
 
 ~~~java
 int truncated = input.setScale(0, RoundingMode.DOWN).intValueExact();
 ~~~
 
-RoundingMode.DOWN cắt về zero, nên -12.75 thành -12. RoundingMode.FLOOR sẽ cho -13 đối với -12.75. Hai quy tắc này không giống nhau.
+RoundingMode.DOWN truncates toward zero, so -12.75 becomes -12. RoundingMode.FLOOR produces -13 for -12.75. These two rules are not the same.
 
-Không nên chuyển JSON number sang double rồi mới làm tròn nếu dữ liệu cần giữ độ chính xác thập phân. BigDecimal nhận trực tiếp từ chuỗi decimal hoặc được Jackson deserialize trực tiếp từ JSON number giúp tránh thêm sai số dấu phẩy động nhị phân.
+Do not convert a JSON number to double before rounding if the data must preserve decimal precision. BigDecimal constructed directly from a decimal string or deserialized directly by Jackson from a JSON number avoids introducing binary floating-point error.
 
-Ví dụ DTO:
+Example DTO:
 
 ~~~java
 public record PriceAdjustmentRequest(BigDecimal adjustment) {}
 ~~~
 
-Deserialize:
+Deserializing:
 
 ~~~java
 PriceAdjustmentRequest request =
@@ -268,11 +268,11 @@ int wholeUnits = request.adjustment()
     .intValueExact();
 ~~~
 
-Việc làm tròn nên nằm ở lớp nghiệp vụ hoặc lớp chuyển đổi có chủ đích, nơi quy tắc được đặt tên, kiểm thử và tài liệu hóa. Không để hành vi mặc định của JSON mapper quyết định quy tắc tiền hoặc phép đo.
+Rounding should live in the business layer or an intentional conversion layer, where the rule is named, tested, and documented. Do not let the JSON mapper's default behavior dictate monetary or measurement rules.
 
-## 8. Kiểm tra giá trị có thực sự là số nguyên mà không làm tròn
+## 8. Checking Whether a Value Is Truly an Integer Without Rounding
 
-Đôi khi API cho phép gửi JSON number dạng 12.0 nhưng chỉ chấp nhận nếu giá trị toán học là số nguyên. Khi đó, có thể deserialize thành BigDecimal, kiểm tra phần thập phân rồi chuyển đổi chính xác.
+Sometimes an API permits JSON numbers written like 12.0, yet only accepts them if the mathematical value is a whole number. In that case, deserialize into BigDecimal, check the fractional part, and convert exactly.
 
 ~~~java
 BigDecimal value = mapper.readValue(json, BigDecimal.class);
@@ -284,37 +284,37 @@ if (value.stripTrailingZeros().scale() > 0) {
 int quantity = value.intValueExact();
 ~~~
 
-Giải thích:
+Explanation:
 
-- stripTrailingZeros loại bỏ các số 0 thập phân không cần thiết.
-- scale lớn hơn 0 sau khi chuẩn hóa cho thấy còn phần thập phân khác 0.
-- intValueExact từ chối nếu giá trị không phải số nguyên hoặc vượt phạm vi int.
+- stripTrailingZeros removes unnecessary trailing decimal zeros.
+- A scale greater than 0 after normalization indicates a non-zero fractional part remains.
+- intValueExact rejects if the value is not a whole number or exceeds the int range.
 
-Kết quả:
+Results:
 
-| Input | Sau stripTrailingZeros | Kết quả kiểm tra |
+| Input | After stripTrailingZeros | Validation result |
 |---|---|---|
-| 12 | 12 | Hợp lệ |
-| 12.0 | 12 | Hợp lệ |
-| 12.000 | 12 | Hợp lệ |
-| 12.5 | 12.5 | Không hợp lệ |
-| -12.0 | -12 | Hợp lệ |
-| 2147483648 | 2147483648 | Là số nguyên nhưng vượt phạm vi int |
+| 12 | 12 | Valid |
+| 12.0 | 12 | Valid |
+| 12.000 | 12 | Valid |
+| 12.5 | 12.5 | Invalid |
+| -12.0 | -12 | Valid |
+| 2147483648 | 2147483648 | Integer, but exceeds int range |
 
-Nếu cần long, dùng longValueExact. Nếu miền giá trị lớn hơn nữa, có thể dùng BigInteger sau khi xác nhận giá trị không có phần lẻ.
+If long is needed, use longValueExact. For larger value ranges, BigInteger can be used after verifying there is no fractional part.
 
-Cách này phân biệt hai quy tắc:
+This approach distinguishes two rules:
 
-- Strict token rule: chỉ chấp nhận JSON token có dạng số nguyên.
-- Mathematical integer rule: chấp nhận cả 12 và 12.0 vì chúng biểu diễn cùng một giá trị nguyên.
+- Strict token rule: accepts only JSON tokens shaped as integers.
+- Mathematical integer rule: accepts both 12 and 12.0 because they represent the same whole-number value.
 
-Hợp đồng cần nói rõ đang áp dụng quy tắc nào.
+The contract should state clearly which rule applies.
 
-## 9. Kiểm tra phạm vi của kiểu số nguyên
+## 9. Checking the Range of the Integer Type
 
-Ngay cả khi input không có phần thập phân, nó vẫn có thể vượt phạm vi kiểu Java.
+Even when an input has no fractional part, it can still exceed the range of the Java type.
 
-Ví dụ int có phạm vi từ -2,147,483,648 đến 2,147,483,647. Giá trị lớn hơn không thể được lưu chính xác trong int.
+For example, int ranges from -2,147,483,648 to 2,147,483,647. Larger values cannot be stored accurately in int.
 
 ~~~java
 BigInteger raw = mapper.readValue("3000000000", BigInteger.class);
@@ -322,15 +322,15 @@ BigInteger raw = mapper.readValue("3000000000", BigInteger.class);
 int value = raw.intValueExact();
 ~~~
 
-intValueExact ném ArithmeticException nếu giá trị vượt phạm vi hoặc không phải số nguyên. Tương tự, longValueExact kiểm tra phạm vi long.
+intValueExact throws ArithmeticException if the value is out of range or not an integer. Similarly, longValueExact checks the long range.
 
-Đối với Jackson, đọc trực tiếp vào Integer hoặc Long với giá trị ngoài phạm vi thường dẫn đến lỗi mapping/overflow thay vì một kết quả nguyên chính xác. Không nên dựa vào việc cắt hoặc wrap số để xử lý overflow.
+For Jackson, reading directly into Integer or Long with an out-of-range value typically results in a mapping/overflow error rather than an accurate integer result. Do not rely on truncation or numeric wraparound to handle overflow.
 
-Nếu giá trị có thể lớn hơn long, dùng BigInteger. Nếu là decimal cần giữ độ chính xác, dùng BigDecimal. Chọn kiểu Java theo miền giá trị, không chỉ theo một ví dụ payload nhỏ.
+If values can exceed long, use BigInteger. If decimals require exact precision, use BigDecimal. Choose the Java type based on the value domain, not just a small sample payload.
 
-## 10. Kiểm tra hành vi bằng JUnit
+## 10. Verifying Behavior with JUnit
 
-Test nên xác nhận hành vi mặc định, strict mode và trường hợp số thực có giá trị toán học nguyên.
+Tests should verify default behavior, strict mode, and floating-point cases with mathematically integral values.
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -372,26 +372,26 @@ class FloatToIntegerTest {
 }
 ~~~
 
-Test đầu tiên chứng minh hành vi mặc định là truncate toward zero. Test thứ hai xác nhận strict mode từ chối token số thực. Test thứ ba bảo đảm việc tắt coercion không làm hỏng input số nguyên hợp lệ.
+The first test proves default behavior truncates toward zero. The second test confirms strict mode rejects floating-point tokens. The third test ensures disabling coercion does not break valid integer inputs.
 
-Nếu ứng dụng dùng CoercionConfig, hãy thêm test cho cấu hình đó. Nếu DTO dùng primitive int thay vì Integer, cũng cần test riêng null và missing property vì đây là hai quy tắc khác với float-to-integer.
+If the application uses CoercionConfig, add tests for that configuration. If the DTO uses primitive int instead of Integer, also test null and missing properties separately because those are governed by different rules from float-to-integer.
 
-## 11. Chọn chính sách theo ý nghĩa trường dữ liệu
+## 11. Choosing Policies by Field Semantics
 
-| Trường dữ liệu | Kiểu Java thường phù hợp | Chính sách nên cân nhắc |
+| Field | Typically suitable Java type | Policy to consider |
 |---|---|---|
-| Số lượng sản phẩm | int hoặc long | Từ chối token thập phân. |
-| Số lần retry | int | Từ chối float, kiểm tra giới hạn không âm. |
-| Mã định danh số | String hoặc kiểu identifier | Không ép kiểu số nếu số 0 đầu có ý nghĩa. |
-| Tiền | BigDecimal | Giữ decimal, quy định scale và rounding riêng. |
-| Tỷ lệ phần trăm | BigDecimal hoặc double tùy yêu cầu | Không cắt phần thập phân nếu miền dữ liệu cho phép decimal. |
-| Số đo vật lý | BigDecimal hoặc double | Xác định precision và đơn vị. |
-| Số thứ tự trang | int | Từ chối float, kiểm tra giới hạn trang. |
+| Product quantity | int or long | Reject decimal tokens. |
+| Retry count | int | Reject floats, validate non-negative bounds. |
+| Numeric identifier | String or identifier type | Do not coerce to numeric if leading zeros are meaningful. |
+| Money | BigDecimal | Keep decimal, define explicit scale and rounding. |
+| Percentage | BigDecimal or double depending on requirements | Do not truncate decimals if the domain permits decimals. |
+| Physical measurement | BigDecimal or double | Specify precision and units. |
+| Page number | int | Reject floats, validate page bounds. |
 
-Một API có thể có nhiều trường số với chính sách khác nhau. Không nhất thiết phải tắt coercion toàn cục nếu một số trường hợp có lý do tương thích để chấp nhận float. Tuy nhiên, nếu hợp đồng của ứng dụng yêu cầu integer token cho các kiểu nguyên, strict reader hoặc coercion config giúp chính sách rõ ràng.
+An API may have multiple numeric fields with different policies. Disabling coercion globally is not always required if some cases have compatibility reasons to accept floats. However, if the application's contract requires integer tokens for integral types, a strict reader or coercion config makes the policy explicit.
 
-## Kết luận
+## Conclusion
 
-Jackson mặc định cho phép chuyển floating-point token sang kiểu Java integral thông qua ACCEPT_FLOAT_AS_INT, và phần thập phân bị cắt về phía zero thay vì làm tròn. Điều đó có thể gây mất dữ liệu hoặc làm sai quy tắc nghiệp vụ nếu trường thực sự yêu cầu số nguyên.
+Jackson allows converting floating-point tokens to Java integral types by default through ACCEPT_FLOAT_AS_INT, and the fractional part is truncated toward zero rather than rounded. That can cause data loss or break business rules if the field truly requires whole numbers.
 
-Hãy tắt ACCEPT_FLOAT_AS_INT hoặc cấu hình CoercionConfig để từ chối float khi cần strict input. Nếu nghiệp vụ muốn làm tròn hoặc chấp nhận decimal có giá trị toán học nguyên như 12.0, hãy nhận bằng BigDecimal rồi kiểm tra/chuyển đổi tường minh. Cuối cùng, kiểm thử cả số dương, số âm, token decimal, exponent và giới hạn kiểu để bảo đảm Jackson đang thực hiện đúng hợp đồng.
+Disable ACCEPT_FLOAT_AS_INT or configure CoercionConfig to reject floats when strict input is needed. If business logic requires rounding or accepting decimals with mathematically integral values like 12.0, receive them as BigDecimal and validate/convert explicitly. Finally, test positive numbers, negative numbers, decimal tokens, exponent notation, and type bounds to ensure Jackson enforces the contract properly.

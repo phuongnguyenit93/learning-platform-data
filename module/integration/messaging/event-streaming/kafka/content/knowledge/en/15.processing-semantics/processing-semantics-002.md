@@ -1,19 +1,19 @@
-# Phân biệt xác nhận ghi, giao bản ghi và hoàn tất xử lý
+# Distinguishing Write Acknowledgment, Record Delivery, and Processing Completion
 
-Trong Kafka, một record có thể đã được producer gửi thành công, được broker xác nhận, được consumer đọc về và thậm chí đã được xử lý nghiệp vụ. Đây là các mốc khác nhau. Nếu gọi tất cả là “message đã được xử lý” hoặc “đã ACK”, ứng dụng rất dễ commit offset quá sớm, báo thành công khi dữ liệu chưa bền vững hoặc tạo side effect trùng khi retry.
+In Kafka, a record can be successfully sent by a producer, acknowledged by a broker, read by a consumer, and even processed by business logic. These are distinct milestones. Calling all of them "message processed" or "ACKed" makes it easy for applications to commit offsets too early, report success before data is durable, or create duplicate side effects on retry.
 
-Bài học này phân biệt bốn mốc chính:
+This lesson distinguishes four key milestones:
 
-1. **Write acknowledgment:** broker phản hồi producer rằng request ghi đã đạt mức xác nhận cấu hình.
-2. **Consumer delivery:** consumer nhận record qua Fetch/`poll()` hoặc listener container.
-3. **Business processing completion:** logic nghiệp vụ và side effect cần thiết đã hoàn tất.
-4. **Offset commit:** consumer group lưu vị trí tiếp theo cần đọc.
+1. **Write acknowledgment:** the broker responds to the producer that the write request reached the configured acknowledgment level.
+2. **Consumer delivery:** the consumer receives the record via Fetch/`poll()` or a listener container.
+3. **Business processing completion:** the required business logic and side effects have completed.
+4. **Offset commit:** the consumer group persists the next position to read.
 
-Mỗi mốc trả lời một câu hỏi khác nhau. Producer ACK không chứng minh consumer đã nhận record; consumer nhận record không chứng minh nghiệp vụ đã xử lý xong; xử lý xong cũng chưa có nghĩa offset đã commit.
+Each milestone answers a different question. A producer ACK does not prove a consumer received the record; a consumer receiving the record does not prove business processing finished; and finishing processing does not mean the offset has been committed.
 
-## 1. Vòng đời của một record qua Kafka
+## 1. Lifecycle of a record through Kafka
 
-Một luồng event điển hình:
+A typical event flow:
 
 ~~~mermaid
 sequenceDiagram
@@ -25,86 +25,86 @@ sequenceDiagram
     participant D as Downstream system
     A->>P: send(record)
     P->>B: Produce request
-    B->>B: Append record vào log
+    B->>B: Append record to log
     B->>R: Replicate record
     R-->>B: Replica acknowledgment
     B-->>P: Produce response / ACK
-    P-->>A: Future hoàn tất thành công
+    P-->>A: Future completes successfully
     C->>B: Fetch request
     B-->>C: Record batch
-    C->>D: Gọi xử lý nghiệp vụ
-    D-->>C: Kết quả xử lý thành công
+    C->>D: Invoke business processing
+    D-->>C: Processing succeeded
     C->>B: Commit next offset
     B-->>C: Commit response
 ~~~
 
-Luồng này có nhiều điểm lỗi độc lập:
+This flow has multiple independent failure points:
 
-- Broker có thể ghi record nhưng response bị mất trên mạng.
-- Producer có thể nhận ACK trong khi consumer chưa chạy hoặc đang lag.
-- Consumer có thể fetch record rồi crash trước khi xử lý.
-- Consumer có thể hoàn tất side effect nhưng crash trước khi commit offset.
-- Offset có thể commit thành công nhưng side effect bên ngoài chưa được lưu nếu ứng dụng commit sai thứ tự.
+- The broker may write the record, but the response may be lost over the network.
+- The producer may receive an ACK while the consumer is not running or is lagging.
+- The consumer may fetch the record and crash before processing it.
+- The consumer may complete the side effect but crash before committing the offset.
+- The offset may commit successfully while the external side effect was not saved if the application commits in the wrong order.
 
-Do đó, cần xác định rõ từng ACK xác nhận điều gì và thành phần nào chịu trách nhiệm cho bước tiếp theo.
+Therefore, you must clarify what each ACK confirms and which component is responsible for the next step.
 
-## 2. Producer ACK xác nhận điều gì?
+## 2. What does a producer ACK confirm?
 
-Producer gửi `ProduceRequest` đến leader của partition. Cấu hình `acks` quyết định producer chờ mức xác nhận nào trước khi coi request gửi thành công.
+The producer sends a `ProduceRequest` to the partition leader. The `acks` configuration determines what level of confirmation the producer waits for before considering the send request successful.
 
-Kafka 4.4 có các giá trị:
+Kafka 4.4 has these values:
 
-| `acks` | Điều broker xác nhận | Rủi ro |
+| `acks` | What the broker confirms | Risk |
 |---|---|---|
-| `0` | Producer không chờ broker phản hồi | Không biết broker có nhận/ghi record hay không; không có retry dựa trên lỗi broker |
-| `1` | Leader đã ghi record vào local log và phản hồi | Nếu leader hỏng trước khi follower sao chép, record có thể mất khi leader mới được chọn |
-| `all` hoặc `-1` | Leader chờ các replica hiện thuộc ISR xác nhận | Mức xác nhận mạnh nhất; còn phụ thuộc replication factor, ISR và cấu hình cluster |
+| `0` | Producer does not wait for a broker response | Unknown whether the broker received/wrote the record; no retries based on broker errors |
+| `1` | Leader wrote the record to its local log and responded | If the leader fails before followers replicate, the record can be lost when a new leader is elected |
+| `all` or `-1` | Leader waits for replicas currently in the ISR to confirm | Strongest acknowledgment level; still depends on replication factor, ISR, and cluster configuration |
 
-`acks=all` không có nghĩa mọi replica được cấu hình ban đầu đều phải xác nhận. Nó có nghĩa leader chờ toàn bộ replica đang nằm trong ISR. Replica không nằm trong ISR không tham gia điều kiện xác nhận của request đó.
+`acks=all` does not mean every initially configured replica must confirm. It means the leader waits for all replicas currently in the ISR. Replicas not in the ISR do not participate in that request's acknowledgment condition.
 
-Kafka 4.4 mặc định `acks=all`. Với producer cần durability cao, thường kết hợp `acks=all`, replication factor phù hợp và `min.insync.replicas`.
+Kafka 4.4 defaults to `acks=all`. For producers requiring high durability, `acks=all` is typically combined with an appropriate replication factor and `min.insync.replicas`.
 
-Với `acks=0`, producer không nhận được xác nhận từ broker; `RecordMetadata` trả về không có offset broker hợp lệ (offset là `-1`). Vì vậy, callback hoặc Future hoàn tất trong chế độ này không thể được dùng làm bằng chứng broker đã ghi record.
+With `acks=0`, the producer receives no confirmation from the broker; the returned `RecordMetadata` has no valid broker offset (the offset is `-1`). Thus, callback or Future completion in this mode cannot be used as proof that the broker wrote the record.
 
-### 2.1. Vai trò của min.insync.replicas
+### 2.1. Role of min.insync.replicas
 
-`min.insync.replicas` là số replica tối thiểu phải nằm trong ISR để broker chấp nhận một lần ghi với `acks=all`.
+`min.insync.replicas` is the minimum number of replicas that must be in the ISR for a broker to accept a write with `acks=all`.
 
-Ví dụ:
+For example:
 
-- Topic có replication factor 3.
+- Topic has replication factor 3.
 - `min.insync.replicas=2`.
-- Hiện có 3 replica trong ISR: ghi có thể được chấp nhận và leader chờ cả 3 replica ISR xác nhận.
-- Một replica rời ISR, còn 2 replica: ghi vẫn có thể được chấp nhận.
-- Chỉ còn 1 replica trong ISR: ghi với `acks=all` bị từ chối bằng lỗi như `NotEnoughReplicasException`.
+- Currently 3 replicas in ISR: writes can be accepted and the leader waits for all 3 ISR replicas to confirm.
+- One replica leaves ISR, 2 remain: writes can still be accepted.
+- Only 1 replica remains in ISR: writes with `acks=all` are rejected with an error such as `NotEnoughReplicasException`.
 
-Cấu hình này cân bằng availability và durability. Đặt `min.insync.replicas` cao hơn số replica thường còn hoạt động có thể khiến producer không ghi được khi có sự cố. Đặt quá thấp làm giảm khả năng bảo vệ record trước lỗi broker.
+This setting balances availability and durability. Setting `min.insync.replicas` higher than the number of replicas typically remaining healthy can prevent producers from writing during incidents. Setting it too low reduces record protection against broker failures.
 
-Ví dụ cấu hình topic:
+Topic configuration example:
 
 ~~~properties
 min.insync.replicas=2
 ~~~
 
-Replication factor được đặt khi tạo topic hoặc thay đổi replica assignment; không phải mọi cấu hình topic đều có thể thay đổi bằng cách chỉnh một property. Hãy xác minh cấu hình topic và trạng thái ISR thực tế.
+The replication factor is set when creating the topic or changing replica assignments; not every topic setting can be changed by altering a single property. Verify actual topic configurations and ISR state.
 
-### 2.2. ACK thành công không phải xử lý nghiệp vụ thành công
+### 2.2. A successful ACK is not successful business processing
 
-Khi producer callback nhận `RecordMetadata`, thông tin đó cho biết broker đã phản hồi thành công theo `acks` đã chọn. Metadata gồm topic, partition và offset được broker gán cho record.
+When a producer callback receives `RecordMetadata`, that information indicates the broker responded successfully according to the selected `acks`. The metadata includes the topic, partition, and offset assigned by the broker.
 
-Điều đó **không** chứng minh:
+It does **not** prove:
 
-- Consumer đã fetch record.
-- Listener đã được gọi.
-- Database đích đã commit.
-- Email, thanh toán hoặc API bên ngoài đã hoàn tất.
-- Một consumer group cụ thể đã commit offset.
+- A consumer has fetched the record.
+- A listener has been invoked.
+- A target database has committed.
+- An email, payment, or external API has completed.
+- A specific consumer group has committed the offset.
 
-Producer chỉ xác nhận được việc ghi theo hợp đồng giữa producer và broker. Muốn biết consumer xử lý đến đâu, cần quan sát consumer group, offset và trạng thái nghiệp vụ ở downstream.
+The producer only confirms the write under the contract between producer and broker. To know how far consumers have processed, inspect consumer groups, offsets, and downstream business state.
 
-## 3. Gửi thành công trong Java Producer
+## 3. Successful sending in Java Producer
 
-`KafkaProducer.send()` là API bất đồng bộ. Lời gọi thường đưa record vào buffer và trả về `Future`; việc gửi request, chờ ACK và retry diễn ra ở sender thread.
+`KafkaProducer.send()` is an asynchronous API. Calling it typically buffers the record and returns a `Future`; sending the request, waiting for the ACK, and retrying happen on the sender thread.
 
 ~~~java
 ProducerRecord<String, String> record =
@@ -125,33 +125,33 @@ producer.send(record, (metadata, exception) -> {
 });
 ~~~
 
-Callback thành công là mốc producer nhận được kết quả gửi thành công theo cấu hình producer. Không nên đổi tên log thành `order processed` hoặc `payment completed` vì consumer/downstream chưa được xác nhận.
+A successful callback is the milestone where the producer receives a successful send result per producer configuration. Do not name this log `order processed` or `payment completed`, because consumers/downstream systems have not yet confirmed.
 
-Nếu ứng dụng cần chờ kết quả trong luồng hiện tại, có thể dùng:
+If the application needs to wait for the result on the current thread, it can use:
 
 ~~~java
 RecordMetadata metadata = producer.send(record).get();
 ~~~
 
-Cách gọi `.get()` chặn thread hiện tại cho đến khi request hoàn tất hoặc lỗi. Không nên dùng đồng loạt trong đường xử lý cần throughput cao nếu chưa đánh giá tác động.
+Calling `.get()` blocks the current thread until the request completes or fails. Avoid using it across high-throughput paths without evaluating the impact.
 
-### 3.1. Idempotent producer xử lý retry như thế nào?
+### 3.1. How does an idempotent producer handle retries?
 
-Nếu broker đã ghi record nhưng ACK bị mất, producer có thể không biết request đã thành công hay chưa. Khi retry, record có nguy cơ được ghi trùng.
+If a broker writes a record but the ACK is lost, the producer may not know whether the request succeeded. When retrying, the record risks being written twice.
 
-Idempotent producer dùng producer ID và sequence number để broker nhận diện batch retry của cùng producer session. Điều này giúp retry do lỗi mạng/broker không tạo thêm bản ghi trùng trong log.
+An idempotent producer uses a producer ID and sequence number so the broker recognizes retried batches from the same producer session. This prevents retries caused by network/broker errors from creating duplicate records in the log.
 
-Kafka 4.4 mặc định bật `enable.idempotence=true` nếu không có cấu hình xung đột. Idempotence yêu cầu:
+Kafka 4.4 enables `enable.idempotence=true` by default if there are no conflicting settings. Idempotence requires:
 
 - `acks=all`.
-- `retries` lớn hơn 0.
-- `max.in.flight.requests.per.connection` không vượt quá 5.
+- `retries` greater than 0.
+- `max.in.flight.requests.per.connection` not exceeding 5.
 
-Idempotence bảo vệ retry nội bộ của producer. Nó không tự khử trùng khi ứng dụng khởi động lại rồi chủ động gửi lại cùng một nghiệp vụ bằng một lần `send()` mới. Với nghiệp vụ cần deduplicate xuyên lần restart, hãy dùng event ID ổn định và cơ chế idempotency ở tầng nghiệp vụ.
+Idempotence protects internal producer retries. It does not automatically deduplicate when an application restarts and explicitly resends the same business event with a new `send()` call. For business workflows requiring deduplication across restarts, use a stable event ID and business-layer idempotency.
 
-## 4. Consumer delivery là mốc nào?
+## 4. Which milestone is consumer delivery?
 
-Consumer gửi Fetch request đến broker leader của partition và nhận các record batch từ vị trí offset của nó. Với Java Consumer, ứng dụng nhận các record qua `poll()`:
+The consumer sends Fetch requests to the partition leader broker and receives record batches starting from its offset position. With the Java Consumer, the application receives records via `poll()`:
 
 ~~~java
 ConsumerRecords<String, String> records =
@@ -167,66 +167,66 @@ for (ConsumerRecord<String, String> record : records) {
 }
 ~~~
 
-Khi `poll()` trả record, consumer position đã tiến lên. Điều đó chỉ cho biết Kafka client đã giao record cho ứng dụng trong lần poll. Nó chưa chứng minh `process(record)` đã chạy xong.
+When `poll()` returns records, the consumer position has advanced. That only indicates the Kafka client has delivered the records to the application in that poll. It does not prove `process(record)` has finished running.
 
-Cần phân biệt:
+Distinguish between:
 
-- **Broker fetch response:** broker trả record batch cho consumer.
-- **Consumer poll delivery:** Kafka client trả record cho code ứng dụng.
-- **Listener invocation:** Spring Kafka container gọi listener với record.
-- **Business completion:** ứng dụng hoàn tất các thao tác nghiệp vụ cần thiết.
-- **Offset commit:** group coordinator lưu next offset để lần sau tiếp tục.
+- **Broker fetch response:** the broker returns a record batch to the consumer.
+- **Consumer poll delivery:** the Kafka client returns records to application code.
+- **Listener invocation:** a Spring Kafka container invokes the listener with a record.
+- **Business completion:** the application finishes required business operations.
+- **Offset commit:** the group coordinator stores the next offset to resume from later.
 
-Nếu ứng dụng log “received” ngay sau `poll()`, log đó không nên được diễn giải thành “processed”.
+If an application logs "received" right after `poll()`, that log must not be interpreted as "processed".
 
-### 4.1. Consumer position và committed position
+### 4.1. Consumer position vs. committed position
 
-Consumer position là offset tiếp theo mà `poll()` sẽ trả về. Position tiến lên khi client nhận record, ngay cả khi ứng dụng chưa xử lý xong.
+The consumer position is the next offset that `poll()` will return. The position advances when the client receives records, even if the application has not finished processing them.
 
-Committed position là vị trí đã được lưu bền vững cho consumer group. Khi consumer restart hoặc partition được giao cho member khác, consumer tiếp tục từ committed offset.
+The committed position is the position durably stored for the consumer group. When a consumer restarts or a partition is assigned to another member, the consumer resumes from the committed offset.
 
-Committed offset là **offset tiếp theo cần đọc**, không phải offset cuối đã xử lý. Nếu record offset 10, 11 và 12 đều được xử lý thành công, vị trí commit là 13.
+The committed offset is the **next offset to read**, not the last processed offset. If records at offsets 10, 11, and 12 are all processed successfully, the committed position is 13.
 
-Không commit dựa trên số record đã fetch nếu ứng dụng chưa hoàn tất xử lý tương ứng.
+Do not commit based on the number of fetched records if the application has not completed the corresponding processing.
 
-## 5. Business processing completion là gì?
+## 5. What is business processing completion?
 
-Một record được xem là xử lý nghiệp vụ hoàn tất khi tất cả side effect bắt buộc của bước xử lý đã đạt trạng thái thành công theo hợp đồng ứng dụng.
+A record is considered business-processed when all mandatory side effects of that processing step have reached a successful state according to the application contract.
 
-Ví dụ consumer xử lý `OrderCreated`:
+For example, a consumer handling `OrderCreated`:
 
-1. Deserialize và validate event.
-2. Kiểm tra event ID đã được xử lý chưa.
-3. Ghi order vào database.
-4. Cập nhật projection hoặc trạng thái nghiệp vụ.
-5. Ghi nhận kết quả xử lý/idempotency key.
-6. Commit transaction database.
-7. Sau đó mới xác nhận offset Kafka theo chiến lược đã chọn.
+1. Deserialize and validate the event.
+2. Check whether the event ID has already been processed.
+3. Write the order to the database.
+4. Update projections or business state.
+5. Record the processing outcome/idempotency key.
+6. Commit the database transaction.
+7. Only then confirm the Kafka offset according to the chosen strategy.
 
-Nếu ứng dụng chỉ deserialize record, gọi hàm xử lý bất đồng bộ rồi trả về listener ngay, container có thể coi listener đã hoàn tất trong khi công việc thật vẫn đang chạy. Với xử lý bất đồng bộ, phải gắn acknowledgment với kết quả hoàn tất thật và giữ thứ tự commit theo partition.
+If an application merely deserializes the record, triggers an asynchronous handler, and returns immediately from the listener, the container may treat the listener as complete while the real work is still running. With asynchronous processing, bind acknowledgment to actual completion and preserve per-partition commit order.
 
-### 5.1. Xử lý xong nhưng offset chưa commit
+### 5.1. Processing completed but offset uncommitted
 
-Đây là cửa sổ lỗi thường gặp:
+This is a common failure window:
 
 ~~~mermaid
 sequenceDiagram
     participant C as Consumer
     participant D as Database
     participant K as Kafka group coordinator
-    C->>D: Ghi kết quả nghiệp vụ
-    D-->>C: DB commit thành công
-    Note over C: Consumer crash trước offset commit
-    C->>K: Restart và nhận lại partition
-    K-->>C: Trả committed offset cũ
-    C->>D: Xử lý lại record
+    C->>D: Write business result
+    D-->>C: DB commit succeeded
+    Note over C: Consumer crashes before offset commit
+    C->>K: Restart and get partition again
+    K-->>C: Return old committed offset
+    C->>D: Reprocess record
 ~~~
 
-Record được xử lý lần thứ hai vì offset chưa commit. Đây là hành vi at-least-once thường gặp. Muốn tránh side effect trùng, database operation cần idempotent hoặc có bảng inbox/deduplication theo event ID.
+The record is processed a second time because the offset was not committed. This is common at-least-once behavior. To avoid duplicate side effects, the database operation must be idempotent or use an inbox/deduplication table keyed by event ID.
 
-### 5.2. Commit offset trước khi xử lý xong
+### 5.2. Committing offset before processing completes
 
-Nếu consumer commit offset trước rồi mới ghi database:
+If the consumer commits the offset first and writes to the database afterward:
 
 ~~~mermaid
 sequenceDiagram
@@ -234,61 +234,61 @@ sequenceDiagram
     participant K as Kafka group coordinator
     participant D as Database
     C->>K: Commit next offset
-    K-->>C: Commit thành công
-    Note over C: Consumer crash trước khi xử lý
+    K-->>C: Commit succeeded
+    Note over C: Consumer crashes before processing
     C->>K: Restart
-    K-->>C: Bắt đầu sau record đã commit
-    Note over C,D: Record chưa được xử lý nhưng bị bỏ qua
+    K-->>C: Start after committed record
+    Note over C,D: Record unprocessed and skipped
 ~~~
 
-Record có thể bị bỏ qua trong lần đọc tiếp theo dù side effect chưa hoàn tất. Đây là hành vi at-most-once theo hướng commit trước xử lý.
+The record may be skipped on subsequent reads even though the side effect never completed. This is commit-before-processing at-most-once behavior.
 
-Đối với hầu hết hệ thống nghiệp vụ, xử lý xong rồi commit offset phù hợp hơn; chấp nhận record có thể được giao lại và thiết kế handler idempotent.
+For most business systems, finishing processing before committing offsets is preferable; accept that records may be redelivered and design idempotent handlers.
 
-## 6. Bốn mốc cần quan sát và cách đặt tên log
+## 6. Four milestones to observe and log naming
 
-Dùng tên log/metric phản ánh đúng mốc để tránh kết luận sai khi điều tra sự cố.
+Use log/metric names that accurately reflect each milestone to avoid wrong conclusions during incident investigations.
 
-| Mốc | Ví dụ log | Điều có thể kết luận |
+| Milestone | Log example | What can be concluded |
 |---|---|---|
-| Producer gửi | `producer_send_started` | Ứng dụng bắt đầu gửi |
-| Broker ACK | `producer_acknowledged` | Broker xác nhận theo `acks` |
-| Consumer nhận | `consumer_received` | Client/listener nhận record |
-| Nghiệp vụ hoàn tất | `business_processing_completed` | Side effect bắt buộc đã hoàn tất |
-| Offset commit | `consumer_offset_committed` | Group coordinator đã xác nhận checkpoint |
+| Producer send | `producer_send_started` | Application started sending |
+| Broker ACK | `producer_acknowledged` | Broker confirmed per `acks` |
+| Consumer receive | `consumer_received` | Client/listener received the record |
+| Business completion | `business_processing_completed` | Mandatory side effects completed |
+| Offset commit | `consumer_offset_committed` | Group coordinator persisted the checkpoint |
 
-Nên gắn các trường sau vào log:
+Include the following fields in logs:
 
-- `eventId`: định danh nghiệp vụ ổn định.
-- `topic`, `partition`, `offset`: định vị record trong Kafka.
-- `groupId`, `clientId`: xác định consumer group và client.
-- `correlationId`/`traceId`: liên kết các bước giữa service.
-- `attempt`: số lần xử lý/retry ở tầng ứng dụng.
-- `processingResult`: success, retrying, recovered hoặc failed.
+- `eventId`: stable business identifier.
+- `topic`, `partition`, `offset`: locates the record in Kafka.
+- `groupId`, `clientId`: identifies the consumer group and client.
+- `correlationId`/`traceId`: links steps across services.
+- `attempt`: application-level processing/retry attempt number.
+- `processingResult`: success, retrying, recovered, or failed.
 
-Không dùng `offset` làm event ID toàn cục. Offset chỉ duy nhất trong phạm vi một partition; khóa định danh phù hợp thường là kết hợp topic-partition-offset hoặc event ID do nghiệp vụ cấp.
+Do not use `offset` as a global event ID. Offsets are unique only within a single partition; an appropriate identifier is typically the topic-partition-offset combination or a business-assigned event ID.
 
-## 7. At-most-once, at-least-once và exactly-once
+## 7. At-most-once, at-least-once, and exactly-once
 
-Ba thuật ngữ này mô tả cách hệ thống xử lý lỗi và giao lại record.
+These three terms describe how a system handles failures and record redelivery.
 
-| Semantics | Thứ tự điển hình | Kết quả khi lỗi | Đánh đổi |
+| Semantics | Typical order | Outcome on failure | Trade-off |
 |---|---|---|---|
-| At-most-once | Commit offset trước xử lý | Có thể mất xử lý, không phát lại record đã commit | Ít duplicate, chấp nhận mất record |
-| At-least-once | Xử lý xong rồi commit | Có thể xử lý lại nếu crash trước commit | Không bỏ qua record đã được Kafka lưu và còn trong retention; cần idempotency |
-| Exactly-once | Output và input offset được commit atomically trong một transaction phù hợp | Transaction commit hoặc abort cùng nhau | Phức tạp hơn; phạm vi bảo đảm phải được xác định |
+| At-most-once | Commit offset before processing | Processing may be lost; committed records are not replayed | Fewer duplicates, tolerates record loss |
+| At-least-once | Process completely then commit | May reprocess if crashing before commit | Never skips records stored in Kafka within retention; requires idempotency |
+| Exactly-once | Output and input offset committed atomically in an appropriate transaction | Transaction commits or aborts together | Higher complexity; guarantee scope must be defined |
 
 ### 7.1. At-most-once
 
-Ứng dụng commit offset trước khi thực hiện side effect. Nếu crash sau commit nhưng trước khi side effect hoàn tất, record không được đọc lại từ committed offset.
+The application commits the offset before executing side effects. If a crash happens after commit but before side effects finish, the record is not re-read from the committed offset.
 
-Chỉ chọn cách này khi mất một số lần xử lý được chấp nhận và ưu tiên không xử lý trùng hơn không mất dữ liệu.
+Choose this only when losing some processing attempts is acceptable and avoiding duplicate processing matters more than avoiding data loss.
 
 ### 7.2. At-least-once
 
-Ứng dụng xử lý record thành công rồi mới commit next offset. Nếu crash giữa hai bước, record được giao lại. Đây là lựa chọn phổ biến khi dữ liệu quan trọng và downstream có thể xử lý idempotent.
+The application processes the record successfully before committing the next offset. If a crash occurs between the two steps, the record is redelivered. This is a common choice when data is critical and downstream can process idempotently.
 
-Ví dụ:
+Example:
 
 ~~~java
 for (ConsumerRecord<String, String> record : records) {
@@ -298,23 +298,23 @@ for (ConsumerRecord<String, String> record : records) {
 consumer.commitSync(records.nextOffsets());
 ~~~
 
-Nếu một record lỗi, không commit vượt qua nó. Nếu xử lý thành công nhưng commit thất bại, lần sau có thể nhận lại record và chạy lại handler.
+If one record fails, do not commit past it. If processing succeeds but the commit fails, the next run may receive the record again and re-run the handler.
 
-### 7.3. Exactly-once phải xác định phạm vi
+### 7.3. Exactly-once must define its scope
 
-“Exactly-once” không phải một ACK duy nhất. Cần nói rõ exactly-once ở đâu:
+"Exactly-once" is not a single ACK. Specify where exactly-once applies:
 
-- Exactly-once write vào Kafka log với idempotent producer: retry của cùng producer session không tạo duplicate trong log.
-- Exactly-once consume-transform-produce giữa các topic Kafka: output records và input offsets được commit trong cùng Kafka transaction; downstream consumer dùng `read_committed`.
-- Exactly-once side effect vào database/HTTP/email: Kafka transaction tự nó không bao trùm transaction của hệ thống bên ngoài.
+- Exactly-once writes to a Kafka log with an idempotent producer: retries within the same producer session do not create duplicates in the log.
+- Exactly-once consume-transform-produce between Kafka topics: output records and input offsets are committed in the same Kafka transaction; downstream consumers use `read_committed`.
+- Exactly-once side effects to databases/HTTP/email: Kafka transactions alone do not encompass external system transactions.
 
-Nếu một service gọi payment API rồi commit offset Kafka, crash có thể xảy ra sau khi payment thành công nhưng trước khi offset commit. Khi record được giao lại, API có thể bị gọi lần nữa. Cần idempotency key ở payment service hoặc một cơ chế inbox/outbox/transaction phù hợp.
+If a service calls a payment API and then commits the Kafka offset, a crash can occur after the payment succeeds but before the offset commits. When the record is redelivered, the API may be called again. You need an idempotency key on the payment service or an appropriate inbox/outbox/transaction mechanism.
 
-## 8. Kafka transaction kết hợp output và input offset
+## 8. Kafka transactions combine outputs and input offsets
 
-Trong consume-transform-produce, consumer đọc input record, producer gửi output record và offset input được thêm vào cùng transaction.
+In consume-transform-produce, a consumer reads input records, a producer sends output records, and input offsets are added to the same transaction.
 
-Luồng:
+Flow:
 
 ~~~mermaid
 sequenceDiagram
@@ -328,10 +328,10 @@ sequenceDiagram
     P->>K: sendOffsetsToTransaction(next offsets, group metadata)
     P->>K: commitTransaction
     K-->>P: Transaction committed
-    Note over K: Output và input offsets cùng được công nhận
+    Note over K: Output and input offsets acknowledged together
 ~~~
 
-Ví dụ Java ở mức API:
+API-level Java example:
 
 ~~~java
 Properties consumerProps = new Properties();
@@ -399,26 +399,26 @@ while (running) {
 }
 ~~~
 
-Đây là skeleton minh họa. Production code phải phân loại exception, xử lý fencing/abort, đóng client đúng cách, quản lý lifecycle và bảo đảm consumer position được khôi phục phù hợp sau transaction abort. Không tiếp tục xử lý batch tiếp theo như thể transaction đã commit nếu transaction trước đó thất bại.
+This is an illustrative skeleton. Production code must classify exceptions, handle fencing/aborts, close clients properly, manage lifecycle, and ensure the consumer position is appropriately restored after a transaction abort. Do not proceed to process the next batch as if the previous transaction committed when it failed.
 
-Producer transactional cần `transactional.id` ổn định và duy nhất theo instance logic. `initTransactions()` khởi tạo producer transactional và fencing producer cũ dùng cùng transactional ID. Consumer cần `enable.auto.commit=false`. Consumer đọc output transactional nên dùng `isolation.level=read_committed` để không nhìn thấy record của transaction đã abort hoặc chưa hoàn tất.
+A transactional producer needs a `transactional.id` that is stable and unique per logical instance. `initTransactions()` initializes the transactional producer and fences older producers using the same transactional ID. The consumer needs `enable.auto.commit=false`. Consumers reading transactional output should use `isolation.level=read_committed` so they do not see records from aborted or incomplete transactions.
 
-### 8.1. Vì sao sendOffsetsToTransaction quan trọng?
+### 8.1. Why is sendOffsetsToTransaction important?
 
-Nếu ứng dụng gửi output thành công rồi commit offset bằng `consumer.commitSync()` riêng, có thể xảy ra:
+If an application sends output successfully and then commits offsets using a separate `consumer.commitSync()`, two issues can happen:
 
-- Output đã commit nhưng input offset chưa commit: input được đọc lại và output có thể bị ghi lần nữa.
-- Input offset đã commit nhưng output transaction abort: input bị bỏ qua dù output không tồn tại.
+- Output commits while input offset does not: input is re-read and output may be written again.
+- Input offset commits while output transaction aborts: input is skipped even though no output exists.
 
-`sendOffsetsToTransaction()` đưa next offset của input vào cùng transaction với output. Kafka có thể công nhận hoặc hủy cả hai một cách nguyên tử trong phạm vi Kafka.
+`sendOffsetsToTransaction()` places the input's next offsets into the same transaction as the output. Kafka can commit or abort both atomically within Kafka's scope.
 
-## 9. Khi side effect nằm trong database hoặc dịch vụ bên ngoài
+## 9. When side effects reside in a database or external service
 
-Kafka transaction không tự tạo distributed transaction với PostgreSQL, MySQL, REST API, payment gateway hay hệ thống email. Phải thiết kế ranh giới nhất quán riêng.
+Kafka transactions do not automatically form distributed transactions with PostgreSQL, MySQL, REST APIs, payment gateways, or email systems. Consistency boundaries must be designed separately.
 
-### 9.1. Inbox/deduplication trong cùng transaction database
+### 9.1. Inbox/deduplication in the same database transaction
 
-Một cách phổ biến là lưu event ID đã xử lý trong cùng transaction database với side effect:
+A common pattern is storing processed event IDs in the same database transaction as the side effect:
 
 ~~~sql
 BEGIN;
@@ -437,46 +437,46 @@ WHERE order_id = 'order-42'
 COMMIT;
 ~~~
 
-Đoạn SQL dùng cú pháp PostgreSQL và minh họa ý tưởng; `processed_events.event_id` cần có unique constraint hoặc là primary key. Nếu event ID đã tồn tại, CTE không trả row nên business update không chạy. Ứng dụng thực tế cần xử lý cả trường hợp event trùng nhưng payload khác, và bảo đảm inbox key cùng business update nằm trong một transaction database.
+This SQL uses PostgreSQL syntax and illustrates the idea; `processed_events.event_id` needs a unique constraint or to be a primary key. If the event ID already exists, the CTE returns no rows, so the business update does not run. Real-world applications should also handle cases where an event ID repeats with a different payload, and ensure the inbox key and business update share a single database transaction.
 
-Sau khi DB transaction commit, consumer mới commit Kafka offset. Nếu consumer crash trước Kafka commit, record có thể được giao lại nhưng inbox nhận diện event ID đã xử lý và không lặp side effect.
+Only after the DB transaction commits does the consumer commit the Kafka offset. If the consumer crashes before the Kafka commit, the record may be redelivered, but the inbox detects the already-processed event ID and prevents duplicate side effects.
 
-### 9.2. Outbox khi phát event sau thay đổi database
+### 9.2. Outbox when emitting events after database changes
 
-Nếu một request vừa cập nhật database vừa cần phát event, dùng Transactional Outbox:
+If a request both updates a database and needs to emit an event, use the Transactional Outbox:
 
-1. Trong một transaction database, ghi business state và một outbox row.
-2. Dispatcher/CDC đọc outbox và publish sang Kafka.
-3. Khi publish được xác nhận, đánh dấu hoặc tiến trạng thái outbox theo thiết kế.
-4. Consumer downstream xử lý idempotent theo event ID.
+1. In one database transaction, write the business state and an outbox row.
+2. A dispatcher/CDC reads the outbox and publishes to Kafka.
+3. Once publishing is confirmed, mark or advance the outbox state per design.
+4. Downstream consumers process idempotently by event ID.
 
-Outbox tránh khoảng trống “database commit nhưng Kafka publish thất bại” mà không cần transaction phân tán giữa database và Kafka. Dispatcher có thể publish lặp khi mất ACK, vì vậy event ID và idempotency vẫn cần thiết.
+Outbox prevents the "database committed but Kafka publish failed" gap without needing a distributed transaction between the database and Kafka. The dispatcher may publish duplicates when ACKs are lost, so event IDs and idempotency remain necessary.
 
-### 9.3. API bên ngoài cần idempotency key
+### 9.3. External APIs need an idempotency key
 
-Nếu consumer gọi payment, shipment hoặc REST API, hãy truyền event ID hoặc operation ID ổn định làm idempotency key nếu dịch vụ hỗ trợ.
+If a consumer calls a payment, shipment, or REST API, pass a stable event ID or operation ID as an idempotency key if the service supports it.
 
-Không tạo key mới mỗi lần retry. Dịch vụ nhận request có thể lưu kết quả của key đầu tiên và trả lại kết quả cũ khi nhận lại cùng key, tránh tạo side effect lần thứ hai.
+Do not generate a new key on every retry. The receiving service can store the outcome of the first key and return the previous outcome when receiving the same key again, preventing a second side effect.
 
-Nếu dịch vụ không hỗ trợ idempotency, cần một quy trình đối soát trạng thái hoặc một adapter có lưu operation state bền vững. Không thể suy ra API đã thất bại chỉ vì consumer timeout; request có thể đã hoàn tất ở server nhưng response bị mất.
+If the service does not support idempotency, you need a state reconciliation workflow or an adapter that durably persists operation state. You cannot infer that an API failed merely because the consumer timed out; the request may have completed on the server while the response was lost.
 
-## 10. Spring Kafka: listener return và acknowledgment
+## 10. Spring Kafka: listener return and acknowledgment
 
-Với Spring Kafka, listener container gọi listener và quản lý commit theo `AckMode`. Cần hiểu listener return có ý nghĩa khác nhau tùy acknowledgment mode.
+With Spring Kafka, the listener container invokes the listener and manages commits according to `AckMode`. Understand that a listener returning means different things depending on the acknowledgment mode.
 
-| AckMode | Mốc commit |
+| AckMode | Commit milestone |
 |---|---|
-| `RECORD` | Sau khi listener xử lý xong từng record |
-| `BATCH` | Sau khi tất cả record trong poll batch được xử lý |
-| `TIME` | Sau khi batch hoàn tất và đạt thời gian commit |
-| `COUNT` | Sau khi batch hoàn tất và đạt số record |
-| `COUNT_TIME` | Khi đạt điều kiện count hoặc time |
-| `MANUAL` | Listener gọi `acknowledge()`, container áp dụng semantics tương tự batch |
-| `MANUAL_IMMEDIATE` | Commit ngay khi acknowledge được gọi trên consumer thread |
+| `RECORD` | After the listener finishes processing each record |
+| `BATCH` | After all records in the poll batch are processed |
+| `TIME` | After the batch finishes and the commit time interval is reached |
+| `COUNT` | After the batch finishes and the record count threshold is reached |
+| `COUNT_TIME` | When either count or time condition is met |
+| `MANUAL` | Listener calls `acknowledge()`, container applies batch-like commit semantics |
+| `MANUAL_IMMEDIATE` | Commits immediately when acknowledge is called on the consumer thread |
 
-Từ Spring Kafka 2.3, framework mặc định đặt `enable.auto.commit=false` nếu ứng dụng không cấu hình rõ. `AckMode.BATCH` là mặc định của listener container.
+Since Spring Kafka 2.3, the framework defaults to `enable.auto.commit=false` if not explicitly configured. `AckMode.BATCH` is the default for the listener container.
 
-Ví dụ record listener với manual immediate acknowledgment:
+Record listener example with manual immediate acknowledgment:
 
 ~~~java
 @KafkaListener(
@@ -493,9 +493,9 @@ public void onOrder(
 }
 ~~~
 
-Chỉ acknowledge sau khi `processAndPersist()` hoàn tất. Nếu listener trả về trước khi công việc bất đồng bộ hoàn thành, container có thể commit quá sớm tùy AckMode.
+Acknowledge only after `processAndPersist()` completes. If the listener returns before async work finishes, the container may commit prematurely depending on AckMode.
 
-Ví dụ cấu hình factory:
+Factory configuration example:
 
 ~~~java
 @Bean
@@ -512,136 +512,136 @@ manualAckFactory(ConsumerFactory<String, OrderEvent> consumerFactory) {
 }
 ~~~
 
-Với retry và DLT, cần cấu hình error handler/recoverer. Chỉ khi việc recover (ví dụ publish record sang DLT) thành công theo chính sách thì offset của record lỗi mới được tiến qua. Nếu publish DLT thất bại, không được âm thầm commit record gốc như thể đã xử lý xong.
+With retries and DLT, configure an error handler/recoverer. Only when recovery (for example, publishing the record to a DLT) succeeds according to policy should the failing record's offset advance. If publishing to the DLT fails, never silently commit the original record as if processing succeeded.
 
-## 11. Failure matrix: điều gì xảy ra nếu crash ở từng mốc?
+## 11. Failure matrix: what happens on a crash at each milestone?
 
-| Thời điểm crash | Trạng thái có thể có | Hành vi khi khôi phục | Cách bảo vệ |
+| Crash point | Possible state | Recovery behavior | Protection |
 |---|---|---|---|
-| Trước khi producer gửi | Chưa có record ở Kafka | Ứng dụng cần gửi lại | Outbox hoặc retry nguồn |
-| Broker ghi nhưng producer chưa nhận ACK | Record có thể đã tồn tại | Retry có thể tạo duplicate nếu không idempotent | Idempotent producer, event ID |
-| Sau producer ACK, trước consumer fetch | Record đã được broker xác nhận, consumer chưa nhận | Consumer đọc sau đó | Theo dõi consumer lag |
-| Sau fetch/poll, trước business processing | Record đã giao cho app, offset chưa commit | Đọc lại sau restart/rebalance | Commit sau xử lý |
-| Sau business processing, trước offset commit | Side effect đã hoàn tất, offset cũ | Record có thể được giao lại | Inbox/deduplication/idempotent handler |
-| Sau offset commit, trước business processing | Offset đã tiến, side effect chưa hoàn tất | Record có thể bị bỏ qua | Không commit trước xử lý |
-| Trong Kafka transaction trước commit | Transaction chưa hoàn tất | Output không được thấy bởi `read_committed` consumer nếu abort | Abort/recovery đúng cách |
-| Sau Kafka transaction commit | Output và input offset được commit cùng nhau | Tiếp tục sau input offset mới | `read_committed`, transaction handling |
-| API ngoài đã thực hiện nhưng consumer chưa commit | Side effect ngoài đã xảy ra, offset cũ | API có thể bị gọi lại | Idempotency key/đối soát |
+| Before producer sends | No record in Kafka yet | Application needs to resend | Outbox or source retry |
+| Broker writes but producer misses ACK | Record may already exist | Retry can create duplicates if non-idempotent | Idempotent producer, event ID |
+| After producer ACK, before consumer fetch | Record confirmed by broker, not yet received by consumer | Consumer reads later | Monitor consumer lag |
+| After fetch/poll, before business processing | Record delivered to app, offset uncommitted | Re-read after restart/rebalance | Commit after processing |
+| After business processing, before offset commit | Side effect completed, old offset | Record may be redelivered | Inbox/deduplication/idempotent handler |
+| After offset commit, before business processing | Offset advanced, side effect incomplete | Record may be skipped | Do not commit before processing |
+| During Kafka transaction before commit | Transaction incomplete | Output hidden from `read_committed` consumers if aborted | Proper abort/recovery |
+| After Kafka transaction commit | Output and input offset committed together | Resume after new input offset | `read_committed`, transaction handling |
+| External API executed but consumer uncommitted | External side effect happened, old offset | API may be called again | Idempotency key/reconciliation |
 
-Bảng này cho thấy “ACK” cần luôn đi kèm tên thành phần và mốc thời gian. Không thể dùng producer ACK để suy ra trạng thái database hoặc consumer offset.
+This table shows that "ACK" must always include the component name and milestone. You cannot use a producer ACK to deduce database state or consumer offsets.
 
-## 12. Chọn semantics theo yêu cầu nghiệp vụ
+## 12. Choosing semantics based on business requirements
 
-| Use case | Hướng thiết kế thường phù hợp |
+| Use case | Typically suitable design |
 |---|---|
-| Telemetry/metrics có thể mất một lượng nhỏ | Có thể cân nhắc `acks=1` hoặc `acks=0` tùy mức chấp nhận mất dữ liệu; đánh giá rõ rủi ro |
-| Đơn hàng, thanh toán, tồn kho | `acks=all`, replication/min ISR phù hợp; consumer xử lý rồi commit; idempotency/inbox |
-| Consume-transform-produce giữa các topic Kafka | Idempotent/transactional producer, gửi offsets vào transaction, downstream `read_committed` |
-| Đồng bộ Kafka sang database | At-least-once + inbox/deduplication trong DB; hoặc connector có hỗ trợ offset/output atomicity |
-| Gửi email hoặc gọi REST API | Event ID ổn định, idempotency key, retry có giới hạn và đối soát |
-| Gửi record lỗi sang DLT | Chỉ tiến offset sau khi recovery/DLT publish thành công; deduplicate DLT theo event ID |
+| Telemetry/metrics where small loss is tolerable | Consider `acks=1` or `acks=0` depending on loss tolerance; evaluate risks explicitly |
+| Orders, payments, inventory | `acks=all`, appropriate replication/min ISR; consumer processes then commits; idempotency/inbox |
+| Consume-transform-produce between Kafka topics | Idempotent/transactional producer, send offsets to transaction, downstream `read_committed` |
+| Syncing Kafka to a database | At-least-once + inbox/deduplication in DB; or connector supporting offset/output atomicity |
+| Sending emails or calling REST APIs | Stable event ID, idempotency key, bounded retries, and reconciliation |
+| Sending failed records to a DLT | Advance offset only after recovery/DLT publish succeeds; deduplicate DLT by event ID |
 
-Không có cấu hình `acks` nào tự bảo đảm end-to-end exactly-once. `acks` điều khiển xác nhận ghi; consumer commit điều khiển vị trí đọc; nghiệp vụ bên ngoài cần cơ chế nhất quán riêng.
+No `acks` setting alone guarantees end-to-end exactly-once. `acks` controls write acknowledgment; consumer commits control read position; external business operations require their own consistency mechanisms.
 
-## 13. Kiểm thử các mốc xác nhận
+## 13. Testing acknowledgment milestones
 
-Có thể xây dựng lab để quan sát sự khác nhau giữa producer ACK, consumer delivery, business completion và offset commit.
+You can build a lab to observe the differences among producer ACK, consumer delivery, business completion, and offset commit.
 
-### Bước 1: Tạo topic có replication
+### Step 1: Create a replicated topic
 
-Tạo topic `orders` với replication factor 3 trong cluster thử nghiệm. Kiểm tra ISR và đặt `min.insync.replicas=2`.
+Create topic `orders` with replication factor 3 in a test cluster. Check ISR and set `min.insync.replicas=2`.
 
-### Bước 2: Gửi record và log producer ACK
+### Step 2: Send a record and log the producer ACK
 
-Gửi record có `eventId` duy nhất. Trong callback, log topic, partition và offset. Gọi log này là `producer_acknowledged`.
+Send a record with a unique `eventId`. In the callback, log topic, partition, and offset. Name this log `producer_acknowledged`.
 
-### Bước 3: Tách consumer receive và process
+### Step 3: Separate consumer receive and process
 
-Consumer log `consumer_received` ngay sau khi nhận record. Sau đó cố ý chờ hoặc gọi service giả lập trước khi log `business_processing_completed`.
+Have the consumer log `consumer_received` immediately upon receiving the record. Then intentionally wait or call a mock service before logging `business_processing_completed`.
 
-Quan sát rằng producer ACK có thể xảy ra trước consumer receive; consumer receive có thể xảy ra trước business completion.
+Observe that producer ACK can happen before consumer receive; consumer receive can happen before business completion.
 
-### Bước 4: Crash sau business completion nhưng trước commit
+### Step 4: Crash after business completion but before commit
 
-Tắt consumer sau khi database transaction thành công nhưng trước `commitSync()`. Khởi động lại consumer và quan sát record được giao lại. Kiểm tra inbox/event ID ngăn side effect trùng.
+Stop the consumer after the database transaction succeeds but before `commitSync()`. Restart the consumer and observe the record being redelivered. Verify that the inbox/event ID prevents duplicate side effects.
 
-### Bước 5: Crash sau commit nhưng trước process
+### Step 5: Crash after commit but before process
 
-Trong lab riêng, cố ý commit trước khi ghi database rồi dừng process. Quan sát record không được đọc lại từ committed offset và side effect chưa xuất hiện. Đây là ví dụ minh họa rủi ro at-most-once.
+In a separate lab, intentionally commit before writing to the database and then stop the process. Observe that the record is not re-read from the committed offset and the side effect never appears. This illustrates the at-most-once risk.
 
-### Bước 6: Thử acks
+### Step 6: Test acks
 
-Trong môi trường test, gửi record với `acks=1` và `acks=all`, theo dõi producer callback và broker ISR. Có thể dừng broker leader để kiểm tra hành vi retry/failover; không làm thử nghiệm này trên cluster production.
+In a test environment, send records with `acks=1` and `acks=all`, monitoring producer callbacks and broker ISR. You can stop the leader broker to test retry/failover behavior; do not run this experiment on a production cluster.
 
-### Bước 7: Thử Kafka transaction
+### Step 7: Test Kafka transactions
 
-Consume từ `orders`, produce sang `orders-enriched`, gửi input offsets vào transaction và commit. Tạo một lần abort có kiểm soát, sau đó xác nhận consumer `read_committed` không nhìn thấy output đã abort và input offset không được tiến qua transaction thất bại.
+Consume from `orders`, produce to `orders-enriched`, send input offsets to the transaction, and commit. Trigger a controlled abort, then confirm that a `read_committed` consumer does not see the aborted output and the input offset has not advanced past the failed transaction.
 
-## 14. Metrics và log cần quan sát
+## 14. Metrics and logs to observe
 
 ### Producer
 
 - `record-send-rate`, `record-error-rate`, `record-retry-rate`.
 - `request-latency-avg`, `request-latency-max`.
 - `record-queue-time-avg`.
-- Callback success/failure và lỗi cuối cùng.
-- Producer transaction commit/abort nếu dùng transaction.
+- Callback success/failure and last error.
+- Producer transaction commits/aborts if using transactions.
 
 ### Consumer
 
 - Records consumed/processed rate.
-- Consumer group lag và lag theo partition.
-- Consumer position so với committed position.
-- Commit latency và commit error rate.
+- Consumer group lag and per-partition lag.
+- Consumer position vs. committed position.
+- Commit latency and commit error rate.
 - Listener processing duration.
 - Retry count, DLT publish success/failure.
-- Rebalance count và duration.
+- Rebalance count and duration.
 
 ### Downstream
 
 - Database transaction success/failure.
 - Duplicate event ID count.
 - Idempotency conflict count.
-- API timeout, retry và rate limit.
-- Outbox backlog và tuổi outbox row.
+- API timeouts, retries, and rate limits.
+- Outbox backlog and outbox row age.
 - Inbox/deduplication table growth.
 
-Đặt tên log rõ mốc. Ví dụ `producer_acknowledged` không nên được dùng thay cho `business_processing_completed`. Nếu cần một trạng thái end-to-end, hãy xây dựng correlation/trace từ event ID xuyên qua producer, consumer và downstream.
+Name logs accurately by milestone. For example, `producer_acknowledged` should not be used in place of `business_processing_completed`. If an end-to-end status is needed, build correlation/tracing from the event ID across producer, consumer, and downstream.
 
-## 15. Những hiểu nhầm thường gặp
+## 15. Common misconceptions
 
-| Hiểu nhầm | Cách hiểu đúng |
+| Misconception | Correct understanding |
 |---|---|
-| Producer ACK nghĩa consumer đã nhận record | ACK chỉ xác nhận write theo acks |
-| `acks=all` nghĩa mọi broker trong cluster xác nhận | Chỉ các replica trong ISR của partition liên quan |
-| `send()` trả về nghĩa record đã được broker ghi | `send()` thường trả Future; phải quan sát kết quả Future/callback |
-| Consumer `poll()` nhận record nghĩa xử lý xong | `poll()` chỉ giao record cho ứng dụng và tiến consumer position |
-| Listener return luôn có nghĩa offset đã commit ngay | Phụ thuộc AckMode và container lifecycle |
-| Commit offset là xác nhận database đã commit | Kafka group coordinator chỉ lưu checkpoint Kafka |
-| Xử lý xong rồi commit bảo đảm không duplicate | Crash trước commit có thể khiến record được giao lại |
-| Idempotent producer chống mọi duplicate nghiệp vụ | Nó bảo vệ retry của producer session, không khử lần gửi mới từ ứng dụng |
-| Kafka transaction bao trùm database và REST API | Kafka transaction chỉ nguyên tử trong phạm vi Kafka |
-| Exactly-once là một cờ cấu hình đơn lẻ | Cần xác định phạm vi, transaction boundary và hệ thống đích |
+| Producer ACK means the consumer received the record | ACK only confirms the write per `acks` |
+| `acks=all` means every broker in the cluster confirmed | Only the replicas in the relevant partition's ISR |
+| `send()` returning means the broker wrote the record | `send()` usually returns a Future; observe the Future/callback result |
+| Consumer `poll()` receiving a record means processing is done | `poll()` only delivers the record to the app and advances consumer position |
+| Listener return always means the offset committed immediately | Depends on AckMode and container lifecycle |
+| Offset commit confirms the database committed | Kafka group coordinator only stores the Kafka checkpoint |
+| Processing then committing guarantees no duplicates | A crash before committing can cause redelivery |
+| Idempotent producer prevents all business duplicates | It protects producer session retries, not new sends from the application |
+| Kafka transactions encompass databases and REST APIs | Kafka transactions are atomic only within Kafka's scope |
+| Exactly-once is a single configuration flag | Scope, transaction boundaries, and target systems must be defined |
 
-## 16. Checklist thiết kế
+## 16. Design checklist
 
-- [ ] Phân biệt rõ producer ACK, consumer delivery, business completion và offset commit.
-- [ ] Chọn `acks` theo mức durability cần thiết.
-- [ ] Đánh giá replication factor, ISR và `min.insync.replicas`.
-- [ ] Dùng idempotent producer khi cần retry an toàn.
-- [ ] Không ghi log producer ACK như thể nghiệp vụ đã hoàn tất.
-- [ ] Phân biệt consumer position với committed position.
-- [ ] Commit next offset sau khi side effect bắt buộc đã hoàn tất.
-- [ ] Chấp nhận và xử lý duplicate theo at-least-once.
-- [ ] Dùng event ID ổn định cho deduplication.
-- [ ] Với Kafka-to-Kafka exactly-once, commit output và input offset trong cùng transaction.
-- [ ] Dùng `isolation.level=read_committed` khi cần ẩn output transaction abort/chưa commit.
-- [ ] Với database/API ngoài Kafka, dùng inbox/outbox/idempotency hoặc transaction boundary phù hợp.
-- [ ] Cấu hình Spring Kafka AckMode và error handler phù hợp.
-- [ ] Có failure test cho crash trước/sau ACK, processing và offset commit.
-- [ ] Theo dõi producer retry, consumer lag, commit errors và downstream duplicate.
+- [ ] Clearly distinguish producer ACK, consumer delivery, business completion, and offset commit.
+- [ ] Choose `acks` according to required durability.
+- [ ] Evaluate replication factor, ISR, and `min.insync.replicas`.
+- [ ] Use an idempotent producer when safe retries are needed.
+- [ ] Do not log producer ACK as if business processing completed.
+- [ ] Distinguish consumer position from committed position.
+- [ ] Commit the next offset after mandatory side effects complete.
+- [ ] Accept and handle duplicates under at-least-once.
+- [ ] Use a stable event ID for deduplication.
+- [ ] For Kafka-to-Kafka exactly-once, commit output and input offsets in the same transaction.
+- [ ] Use `isolation.level=read_committed` when aborted/uncommitted transaction outputs must be hidden.
+- [ ] For databases/APIs outside Kafka, use inbox/outbox/idempotency or an appropriate transaction boundary.
+- [ ] Configure appropriate Spring Kafka AckMode and error handlers.
+- [ ] Have failure tests for crashes before/after ACK, processing, and offset commits.
+- [ ] Monitor producer retries, consumer lag, commit errors, and downstream duplicates.
 
-## 17. Tài liệu tham khảo
+## 17. References
 
 - [Apache Kafka 4.4 – Design: Message Delivery Semantics](https://kafka.apache.org/44/design/design/)
 - [Apache Kafka 4.4 – Producer Configs](https://kafka.apache.org/44/configuration/producer-configs/)
@@ -651,4 +651,4 @@ Consume từ `orders`, produce sang `orders-enriched`, gửi input offsets vào 
 - [Spring Kafka – Message Listener Containers and Offset Commits](https://docs.spring.io/spring-kafka/reference/kafka/receiving-messages/message-listener-container.html)
 - [Spring Kafka – Handling Exceptions](https://docs.spring.io/spring-kafka/reference/kafka/annotation-error-handling.html)
 
-Hãy luôn nói rõ ACK đến từ producer/broker, consumer container, database hay API ngoài. Khi các mốc được tách riêng, nhóm phát triển có thể chọn đúng durability, delivery semantics, retry và offset commit để bảo vệ dữ liệu trong từng failure window.
+Always specify whether an ACK comes from the producer/broker, consumer container, database, or external API. When milestones are kept separate, development teams can choose the right durability, delivery semantics, retries, and offset commits to protect data in each failure window.

@@ -1,10 +1,10 @@
-# Tác động của thời điểm truy cập thuộc tính đến việc tải dữ liệu trong JPA
+# Impact of Property Access Timing on Data Loading in JPA
 
-## 1. Cùng một entity nhưng thời điểm truy cập có thể quyết định SQL nào được chạy
+## 1. Same entity, yet access timing can decide which SQL runs
 
-Trong ứng dụng Java sử dụng **Jakarta Persistence (JPA)**, lệnh truy vấn trả về một entity không có nghĩa **toàn bộ object graph** liên quan đến entity đó đã được đưa vào bộ nhớ.
+In a Java application using **Jakarta Persistence (JPA)**, a query returning an entity does not mean the **entire object graph** related to that entity has been loaded into memory.
 
-Giả sử hệ thống đặt hàng có entity `PurchaseOrder`:
+Suppose an ordering system has a `PurchaseOrder` entity:
 
 ```text
 PurchaseOrder
@@ -19,7 +19,7 @@ PurchaseOrder
                                  +-- product --> Product
 ```
 
-Tầng repository lấy danh sách đơn:
+The repository layer fetches a list of orders:
 
 ```java
 List<PurchaseOrder> orders = em.createQuery(
@@ -32,7 +32,7 @@ List<PurchaseOrder> orders = em.createQuery(
 ).getResultList();
 ```
 
-Sau đó một đoạn code chỉ in ID:
+Then one piece of code only prints IDs:
 
 ```java
 for (PurchaseOrder order : orders) {
@@ -40,7 +40,7 @@ for (PurchaseOrder order : orders) {
 }
 ```
 
-Một đoạn code khác in số dòng hàng:
+Another piece of code prints line counts:
 
 ```java
 for (PurchaseOrder order : orders) {
@@ -48,7 +48,7 @@ for (PurchaseOrder order : orders) {
 }
 ```
 
-Một đoạn code thứ ba in tên sản phẩm:
+A third piece of code prints product names:
 
 ```java
 for (PurchaseOrder order : orders) {
@@ -58,110 +58,110 @@ for (PurchaseOrder order : orders) {
 }
 ```
 
-**Ba đoạn code nhận cùng một danh sách entity nhưng có thể tạo ra số câu SQL rất khác nhau.**
+**Three pieces of code receive the exact same list of entities yet can generate vastly different numbers of SQL queries.**
 
-Nguyên nhân là **fetch plan** (kế hoạch tải) và **thời điểm ứng dụng truy cập dữ liệu** phối hợp quyết định lúc nào provider phải đưa association hoặc một thuộc tính còn chưa được nạp vào bộ nhớ.
+The reason is that the **fetch plan** and **when the application accesses the data** work together to decide when the provider must bring an unloaded association or attribute into memory.
 
-Có thể hình dung:
+You can visualize this as:
 
 ```text
 T0: getResultList()
       |
-      | SQL tải PurchaseOrder
+      | SQL loading PurchaseOrders
       v
     PurchaseOrder #101, #102, #103
       |
 T1: order.getId()
       |
-      | Trường đã có sẵn -> thông thường không cần SQL bổ sung
+      | Field already present -> typically no extra SQL needed
       v
     101
       |
 T2: order.getLines().size()
       |
-      | Collection chưa khởi tạo -> có thể phát SELECT lines
+      | Uninitialized collection -> may issue SELECT lines
       v
     2
       |
 T3: line.getProduct().getName()
       |
-      | Quan hệ tới Product chưa có dữ liệu -> có thể phát SELECT product
+      | Product relationship lacks data -> may issue SELECT product
       v
-    "Bàn phím"
+    "Keyboard"
 ```
 
-Bài học tập trung vào câu hỏi cốt lõi:
+This lesson focuses on the core question:
 
-> **Ở thời điểm nào dữ liệu của một thuộc tính/quan hệ được yêu cầu, và tại thời điểm đó JPA provider có thể lấy dữ liệu từ đâu?**
+> **At what point is the data of an attribute/relationship requested, and at that point where can the JPA provider obtain the data?**
 
-Để trả lời chính xác, cần phân biệt **kiểu tải EAGER/LAZY**, **fetch plan của query**, **trạng thái persistence context**, **phần dữ liệu đã được tải/cached**, và **hành vi thực tế của code gọi thuộc tính**.
+To answer accurately, we must distinguish **EAGER/LAZY fetch types**, **query fetch plans**, **persistence context state**, **already-loaded/cached data**, and **actual behavior of the property-accessing code**.
 
 ---
 
-## 2. Bốn khái niệm không nên đánh đồng
+## 2. Four concepts not to conflate
 
-### 2.1. Entity đã được truy vấn
+### 2.1. Entity has been queried
 
 ```java
 PurchaseOrder order = em.find(PurchaseOrder.class, id);
 ```
 
-Từ thời điểm này, `order` là managed entity nếu tìm thấy và vẫn thuộc persistence context đang mở. Tuy nhiên, những quan hệ đặt `LAZY` của `order` có thể vẫn chưa được tải.
+From this point, `order` is a managed entity if found and still belongs to the open persistence context. However, relationships configured as `LAZY` on `order` may still be unloaded.
 
-### 2.2. Thuộc tính đã được nạp
+### 2.2. Attribute has been loaded
 
-Một thuộc tính/association **loaded** nghĩa là provider đã có giá trị đủ để trả theo trạng thái nạp hiện tại mà không cần truy xuất dữ liệu bổ sung cho chính thuộc tính đó.
+A **loaded** attribute/association means the provider already holds sufficient value to return under its current load state without additional data retrieval for that attribute itself.
 
-Ví dụ:
+Examples:
 
-- `order.id` thường đã có khi root entity được lấy từ SQL.
-- `order.status` thường được tải cùng các basic columns mặc định EAGER.
-- `order.lines` có thể chưa được khởi tạo vì là collection LAZY.
-- `line.product` có thể mới chỉ có khóa ngoại hoặc reference; `product.name` chưa được lấy.
+- `order.id` is usually present once the root entity is retrieved from SQL.
+- `order.status` is usually loaded along with basic columns defaulting to EAGER.
+- `order.lines` may be uninitialized because it is a LAZY collection.
+- `line.product` may currently have only a foreign key or reference; `product.name` has not been fetched yet.
 
-**Loaded** không đồng nghĩa “mọi entity có thể đi tới từ field này đều loaded”.
+**Loaded** does not mean "every entity reachable from this field is loaded."
 
-### 2.3. Managed hay detached
+### 2.3. Managed vs. detached
 
-**Managed** nghĩa là entity thuộc một persistence context. **Detached** nghĩa là entity không còn được quản lý bởi context đó.
+**Managed** means the entity belongs to a persistence context. **Detached** means the entity is no longer managed by that context.
 
-Một entity detached có thể chứa một số dữ liệu đã nạp trước đó, nhưng không thể trông đợi nó tự tải phần dữ liệu còn thiếu qua context cũ đã đóng.
+A detached entity can still hold some previously loaded data, yet it cannot be expected to load missing data on its own through the closed old context.
 
-### 2.4. EAGER hay LAZY
+### 2.4. EAGER vs. LAZY
 
-- **EAGER** mô tả yêu cầu/hint về dữ liệu cần được lấy theo fetch strategy, không bắt buộc provider phải dùng đúng **một SQL JOIN**.
-- **LAZY** mô tả ý định trì hoãn truy xuất dữ liệu cho tới lúc cần; với nhiều loại mapping, đó là **hint**, không phải lời hứa tuyệt đối rằng provider sẽ không tải sớm.
+- **EAGER** describes a requirement/hint about data that must be retrieved under a fetch strategy; it does not force the provider to use strictly **one SQL JOIN**.
+- **LAZY** describes the intent to defer data retrieval until needed; for many mapping types, it is a **hint**, not an absolute promise that the provider will not load early.
 
-Một entity có thể được fetch theo LAZY mapping nhưng vẫn có dữ liệu association trong bộ nhớ vì query đã `JOIN FETCH`, entity graph yêu cầu tải, association được tải ở lần truy cập trước hoặc entity đã có trong cache.
+An entity may be fetched with a LAZY mapping and still have association data in memory because a query used `JOIN FETCH`, an entity graph requested loading, the association was loaded during an earlier access, or the entity was already in cache.
 
 ---
 
-## 3. Fetch plan và thời điểm truy cập là hai trục độc lập
+## 3. Fetch plan and access timing are two independent axes
 
-Giả sử:
+Suppose:
 
 ```java
 @OneToMany(mappedBy = "order", fetch = FetchType.LAZY)
 private List<OrderLine> lines = new ArrayList<>();
 ```
 
-Có hai câu hỏi:
+There are two questions:
 
-1. **Khi lấy PurchaseOrder, fetch plan yêu cầu nạp lines ngay không?**
-2. **Sau khi có PurchaseOrder, khi nào code lần đầu cần dữ liệu lines?**
+1. **When retrieving PurchaseOrder, does the fetch plan require loading `lines` immediately?**
+2. **After obtaining PurchaseOrder, when does code first need `lines` data?**
 
-Nếu query không yêu cầu fetch lines và provider trì hoãn nạp collection:
+If the query does not request fetching `lines` and the provider defers loading the collection:
 
 ```text
 getResultList()                -> SELECT orders
-getStatus()                   -> Không cần SELECT lines
-getLines()                    -> Trả collection wrapper; có thể chưa nạp
-getLines().iterator()         -> Thường cần SELECT lines
-getLines().size()             -> Có thể SELECT lines hoặc COUNT tùy provider
-getLines().get(0)             -> Thường cần dữ liệu phần tử
+getStatus()                   -> No SELECT lines needed
+getLines()                    -> Returns collection wrapper; may be unloaded
+getLines().iterator()         -> Usually needs SELECT lines
+getLines().size()             -> May SELECT lines or COUNT depending on provider
+getLines().get(0)             -> Usually needs element data
 ```
 
-Nếu query có fetch join:
+If the query has a fetch join:
 
 ```sql
 SELECT DISTINCT o
@@ -169,65 +169,65 @@ FROM PurchaseOrder o
 LEFT JOIN FETCH o.lines
 ```
 
-thì **lines** đã được query yêu cầu tải trước lúc trả kết quả root. Lần duyệt `getLines()` sau đó, trong cùng state không bị refresh/evict, thông thường không cần một câu SELECT collection riêng nữa.
+then **`lines`** was requested by the query before returning the root results. Iterating `getLines()` afterward, in the same state without refresh/evict, normally requires no separate collection SELECT.
 
-Đó là lý do **cùng một đoạn Java truy cập `getLines()`** có thể phát SQL trong request này nhưng không phát SQL trong request khác.
+That is why **the exact same Java code accessing `getLines()`** can emit SQL in one request yet emit no SQL in another.
 
-### 3.1. Một bảng ghi nhớ
+### 3.1. A reference table
 
-| Trạng thái trước khi truy cập | Lệnh truy cập | Điều thường xảy ra |
+| State before access | Access call | Typical behavior |
 |---|---|---|
-| Basic field EAGER đã nạp | `order.getStatus()` | Đọc từ Java object, không cần SELECT riêng. |
-| LAZY collection chưa khởi tạo | Duyệt `order.getLines()` | Có thể phát SELECT các lines. |
-| LAZY collection đã được fetch join | Duyệt `order.getLines()` | Đọc từ collection đã nạp. |
-| LAZY association đã có managed entity trong context | `getCustomer().getName()` | Có thể không cần SQL mới do identity map. |
-| Association chưa nạp, context đã đóng | Truy cập field cần load | Có thể thất bại vì không có context phục vụ tải. |
-| Entity còn managed nhưng provider chưa cần dữ liệu | `getId()` hoặc thao tác đã có state | Có thể không cần SQL mới. |
-| `getReference()` trả proxy/reference chưa khởi tạo | Truy cập non-ID state | Có thể cần SELECT hoặc phát lỗi nếu context không sẵn sàng. |
+| Loaded EAGER basic field | `order.getStatus()` | Reads from Java object, no extra SELECT needed. |
+| Uninitialized LAZY collection | Iterating `order.getLines()` | May issue SELECT for lines. |
+| Fetch-joined LAZY collection | Iterating `order.getLines()` | Reads from loaded collection. |
+| LAZY association with entity already managed in context | `getCustomer().getName()` | May need no new SQL thanks to identity map. |
+| Unloaded association, closed context | Accessing field requiring load | May fail because no context is available to load. |
+| Entity still managed, provider needs no new data | `getId()` or operation with existing state | May need no new SQL. |
+| `getReference()` returning uninitialized proxy/reference | Accessing non-ID state | May require SELECT or fail if context unavailable. |
 
-Bảng mô tả hành vi điển hình, **không phải bảo đảm số SQL của mọi provider**. Số câu query thực tế còn phụ thuộc fetch plans, batching, cache, enhancement và dữ liệu.
+This table describes typical behavior, **not an SQL count guarantee across all providers**. Actual query counts also depend on fetch plans, batching, caching, enhancement, and data.
 
 ---
 
-## 4. Mặc định fetch của các annotation quan hệ
+## 4. Fetch defaults of relationship annotations
 
-Chỉ riêng việc viết `@ManyToOne` hay `@OneToMany` đã có ý nghĩa về mặc định tải.
+Merely writing `@ManyToOne` or `@OneToMany` carries default loading implications.
 
-| Mapping | Fetch mặc định theo JPA | Điều cần nhớ |
+| Mapping | JPA default fetch | Key point to remember |
 |---|---|---|
-| `@ManyToOne` | **EAGER** | Đọc order có thể dẫn tới việc nạp customer dù code chưa gọi getter. |
-| `@OneToOne` | **EAGER** | Đọc một phía có thể dẫn tới việc nạp phía kia. |
-| `@OneToMany` | **LAZY** | Collection thường được nạp khi cần. |
-| `@ManyToMany` | **LAZY** | Collection thường được nạp khi cần. |
-| `@ElementCollection` | **LAZY** | Collection các basic/embeddable values thường bị trì hoãn. |
-| `@Basic` | **EAGER** | Các scalar fields thông thường được tải cùng entity. |
+| `@ManyToOne` | **EAGER** | Reading an order can trigger loading customer even if code never calls the getter. |
+| `@OneToOne` | **EAGER** | Reading one side can trigger loading the other side. |
+| `@OneToMany` | **LAZY** | Collections are usually loaded on demand. |
+| `@ManyToMany` | **LAZY** | Collections are usually loaded on demand. |
+| `@ElementCollection` | **LAZY** | Collections of basic/embeddable values are usually deferred. |
+| `@Basic` | **EAGER** | Ordinary scalar fields are loaded along with the entity. |
 
-Theo ngữ nghĩa JPA, **EAGER là yêu cầu đối với provider**, còn **LAZY là hint** ở những trường hợp tương ứng; provider có thể fetch sớm hơn điều lập trình viên mong muốn.
+Under JPA semantics, **EAGER is a requirement on the provider**, whereas **LAZY is a hint** in applicable cases; the provider may fetch earlier than the developer expects.
 
-### 4.1. Ví dụ default to-one khiến “truy vấn nhỏ” thành truy vấn nhiều dữ liệu
+### 4.1. Example where default to-one turns a "small query" into a heavy one
 
 ```java
 @ManyToOne
 private Customer customer;
 ```
 
-Nếu không ghi `fetch = FetchType.LAZY`, default là **EAGER**.
+If `fetch = FetchType.LAZY` is omitted, the default is **EAGER**.
 
-Một query:
+A query:
 
 ```sql
 SELECT o FROM PurchaseOrder o
 ```
 
-có thể khiến provider:
+can cause the provider to:
 
-- JOIN trực tiếp bảng Customer vào SELECT ban đầu; **hoặc**
-- SELECT orders trước, rồi dùng thêm các SELECT để đáp ứng EAGER association; **hoặc**
-- tận dụng cache/chiến lược khác.
+- JOIN the Customer table directly into the initial SELECT; **or**
+- SELECT orders first, then issue additional SELECTs to satisfy the EAGER association; **or**
+- leverage caches or another strategy.
 
-**EAGER không đồng nghĩa một SQL JOIN.** Một tập entity có EAGER to-one vẫn có thể gây vấn đề N+1 nếu provider dùng secondary selects.
+**EAGER does not equate to one SQL JOIN.** A set of entities with an EAGER to-one can still cause N+1 if the provider uses secondary selects.
 
-### 4.2. Khai báo rõ LAZY cho to-one khi phù hợp
+### 4.2. Explicitly declaring LAZY for to-one when appropriate
 
 ```java
 @ManyToOne(fetch = FetchType.LAZY, optional = false)
@@ -235,36 +235,36 @@ có thể khiến provider:
 private Customer customer;
 ```
 
-Mục đích là tránh nạp Customer chỉ vì đọc danh sách PurchaseOrder, khi use case chưa cần customer.
+The goal is to avoid loading Customer just because a list of PurchaseOrders is read when the use case does not yet need customer.
 
-Tuy nhiên, **LAZY trên to-one có thể cần proxy hoặc bytecode enhancement** và không phải là lời hứa cứng về SQL timing ở mọi provider/mapping.
+However, **LAZY on to-one may require proxies or bytecode enhancement** and is not a hard promise on SQL timing across all providers/mappings.
 
-### 4.3. Vì sao không đặt EAGER cho mọi thứ?
+### 4.3. Why not set everything to EAGER?
 
 ```java
 @OneToMany(fetch = FetchType.EAGER)
 private List<OrderLine> lines;
 ```
 
-Nếu mỗi order có 100 dòng hàng, việc lấy 1.000 orders có thể kéo theo việc tải số lượng lớn OrderLine chỉ để hiển thị mã/status.
+If each order has 100 order lines, fetching 1,000 orders can pull in massive numbers of OrderLines just to display codes/statuses.
 
-Ngoài chi phí truyền dữ liệu và bộ nhớ, EAGER có thể làm:
+Beyond data transfer and memory cost, EAGER can:
 
-- Mở rộng số hàng JOIN.
-- Tạo các secondary SELECT không mong muốn.
-- Khó tối ưu theo từng màn hình.
-- Phức tạp hóa pagination.
-- Tải tiếp quan hệ EAGER khác của child.
+- Expand JOIN row counts.
+- Create unwanted secondary SELECTs.
+- Make per-screen optimization difficult.
+- Complicate pagination.
+- Cascade loading into other EAGER relationships on children.
 
-EAGER là lựa chọn phải có **lý do nghiệp vụ ổn định**, không phải cách mặc định chữa mọi lỗi lazy loading.
+EAGER is a choice that needs a **stable business justification**, not a default band-aid for every lazy-loading error.
 
 ---
 
-## 5. Ví dụ entity xuyên suốt bài học
+## 5. Running entity example throughout the lesson
 
-Ta dùng bốn entity: `Customer`, `PurchaseOrder`, `OrderLine`, `Product`.
+We use four entities: `Customer`, `PurchaseOrder`, `OrderLine`, `Product`.
 
-### 5.1. Entity `Customer`
+### 5.1. `Customer` entity
 
 ```java
 package com.example.fetch;
@@ -286,7 +286,7 @@ public class Customer {
 
     public Customer(String fullName) {
         if (fullName == null || fullName.isBlank()) {
-            throw new IllegalArgumentException("Tên rỗng");
+            throw new IllegalArgumentException("Empty name");
         }
         this.fullName = fullName;
     }
@@ -296,7 +296,7 @@ public class Customer {
 }
 ```
 
-### 5.2. Entity `Product`
+### 5.2. `Product` entity
 
 ```java
 package com.example.fetch;
@@ -323,7 +323,7 @@ public class Product {
     public Product(String name, BigDecimal price) {
         if (name == null || name.isBlank() ||
                 price == null || price.signum() < 0) {
-            throw new IllegalArgumentException("Product không hợp lệ");
+            throw new IllegalArgumentException("Invalid product");
         }
         this.name = name;
         this.price = price;
@@ -335,7 +335,7 @@ public class Product {
 }
 ```
 
-### 5.3. Entity `PurchaseOrder`
+### 5.3. `PurchaseOrder` entity
 
 ```java
 package com.example.fetch;
@@ -399,9 +399,9 @@ public class PurchaseOrder {
 }
 ```
 
-**Điểm về collection wrapper:** ví dụ `getLines()` trả một unmodifiable view của collection persistent. `Collections.unmodifiableList` không ép khởi tạo toàn bộ collection chỉ bởi việc tạo view theo contract Java, nhưng một số thao tác trên view sẽ được chuyển cho persistent collection gốc và có thể kích hoạt tải dữ liệu. Nếu cần kiểm tra trạng thái loaded, không dùng việc đoán SQL qua getter/view; sử dụng công cụ ở phần sau.
+**Note on collection wrappers:** for instance, `getLines()` returns an unmodifiable view of the persistent collection. `Collections.unmodifiableList` does not force initializing the entire collection merely by wrapping it under the Java contract, yet certain operations on the view are forwarded to the underlying persistent collection and can trigger loading. To inspect loaded state, do not guess SQL via getters/views; use the tool shown later.
 
-### 5.4. Entity `OrderLine`
+### 5.4. `OrderLine` entity
 
 ```java
 package com.example.fetch;
@@ -433,7 +433,7 @@ public class OrderLine {
     OrderLine(PurchaseOrder order, Product product, int quantity) {
         if (quantity <= 0) {
             throw new IllegalArgumentException(
-                "Số lượng phải > 0"
+                "Quantity must be > 0"
             );
         }
         this.order = Objects.requireNonNull(order);
@@ -447,9 +447,9 @@ public class OrderLine {
 }
 ```
 
-To-one associations được đánh dấu `LAZY` rõ ràng. Nếu bỏ `fetch` trong `@ManyToOne`, JPA default sẽ là EAGER và dấu vết SQL ban đầu có thể khác nhiều.
+To-one associations are explicitly marked `LAZY`. If `fetch` were omitted on `@ManyToOne`, the JPA default would be EAGER and the initial SQL trace could look quite different.
 
-### 5.5. DDL tham khảo
+### 5.5. Reference DDL
 
 ```sql
 CREATE TABLE customers (
@@ -491,21 +491,21 @@ CREATE INDEX ix_lines_product ON order_lines(product_id);
 CREATE INDEX ix_orders_customer ON purchase_orders(customer_id);
 ```
 
-DDL có tính minh họa; cú pháp IDENTITY và column types có thể khác theo database.
+The DDL is illustrative; IDENTITY syntax and column types vary by database.
 
 ---
 
-## 6. Dữ liệu mẫu và ba thời điểm quan sát
+## 6. Sample data and three observation points
 
-Giả sử database có:
+Suppose the database contains:
 
-| Đơn hàng | Khách | Status | Lines |
+| Order | Customer | Status | Lines |
 |---|---|---|---|
 | Order#101 | An | NEW | Keyboard × 1; Mouse × 2 |
-| Order#102 | An | PAID | Không có line |
+| Order#102 | An | PAID | No lines |
 | Order#103 | Bình | NEW | Monitor × 1 |
 
-Và ba products:
+And three products:
 
 ```text
 Product#1: Keyboard
@@ -513,7 +513,7 @@ Product#2: Mouse
 Product#3: Monitor
 ```
 
-**T0 — Truy vấn root entities**
+**T0 — Querying root entities**
 
 ```java
 List<PurchaseOrder> orders = em.createQuery(
@@ -525,7 +525,7 @@ List<PurchaseOrder> orders = em.createQuery(
 ).getResultList();
 ```
 
-Trong một provider chọn LAZY thực tế cho `lines` và `customer`, SQL khái niệm:
+In a provider choosing true LAZY behavior for `lines` and `customer`, conceptual SQL:
 
 ```sql
 SELECT
@@ -537,7 +537,7 @@ FROM purchase_orders o
 ORDER BY o.id;
 ```
 
-**T1 — Chỉ đọc basic fields**
+**T1 — Reading only basic fields**
 
 ```java
 for (PurchaseOrder order : orders) {
@@ -545,9 +545,9 @@ for (PurchaseOrder order : orders) {
 }
 ```
 
-Vì `id`, `status` đã nạp ở root query, thông thường không phát thêm SQL.
+Because `id` and `status` were loaded in the root query, normally no extra SQL is issued.
 
-**T2 — Đọc lines**
+**T2 — Reading lines**
 
 ```java
 for (PurchaseOrder order : orders) {
@@ -555,7 +555,7 @@ for (PurchaseOrder order : orders) {
 }
 ```
 
-Nếu collection chưa khởi tạo, provider có thể phát:
+If the collections are uninitialized, the provider may issue:
 
 ```sql
 SELECT * FROM order_lines WHERE order_id = 101;
@@ -563,9 +563,9 @@ SELECT * FROM order_lines WHERE order_id = 102;
 SELECT * FROM order_lines WHERE order_id = 103;
 ```
 
-Với provider có “extra-lazy”/collection size optimization, nó có thể phát `SELECT COUNT(*)` thay vì tải toàn bộ lines cho thao tác `size()`. **JPA không quy định chính xác chiến lược SQL cho `size()` của mọi provider.**
+With a provider having "extra-lazy"/collection-size optimization, it might issue `SELECT COUNT(*)` instead of loading all lines for `size()`. **JPA does not mandate an exact SQL strategy for `size()` across all providers.**
 
-**T3 — Đọc tên product**
+**T3 — Reading product names**
 
 ```java
 for (PurchaseOrder order : orders) {
@@ -575,72 +575,72 @@ for (PurchaseOrder order : orders) {
 }
 ```
 
-Provider có thể tiếp tục fetch Products nếu chưa có trong persistence context hoặc cache.
+The provider may continue fetching Products if they are not yet in the persistence context or cache.
 
-### 6.1. Kết luận từ ví dụ
+### 6.1. Takeaway from the example
 
-Không phải chỉ `getResultList()` mới tạo SQL. **Vị trí trong call stack nơi lần đầu cần một thuộc tính chưa nạp** có thể là điểm provider phát query.
+It is not only `getResultList()` that generates SQL. **The point in the call stack where an unloaded attribute is first needed** can be where the provider issues a query.
 
-Điều này tác động tới:
+This affects:
 
-- Số round trips DB.
-- Độ trễ của API.
-- Thời gian giữ persistence context/connection.
-- Khả năng gặp lỗi khi entity detached.
-- Dữ liệu nhìn thấy nếu các truy vấn xảy ra ở những thời điểm khác nhau.
-- Khả năng dự đoán hiệu năng khi refactor code.
+- Number of DB round-trips.
+- API latency.
+- Duration the persistence context/connection is held.
+- Likelihood of errors when entities become detached.
+- Data visibility if queries occur at different times.
+- Performance predictability when refactoring code.
 
 ---
 
-## 7. “Truy cập thuộc tính” nghĩa là những thao tác nào?
+## 7. What operations count as "accessing an attribute"?
 
-Không phải chỉ việc gọi getter trực tiếp mới đọc dữ liệu. Nhiều thao tác gián tiếp cũng có thể khiến một association được sử dụng.
+Calling a direct getter is not the only thing that reads data. Many indirect operations can also cause an association to be used.
 
-| Thao tác | Có thể cần nạp dữ liệu chưa có? | Vì sao |
+| Operation | Might require loading missing data? | Why |
 |---|---|---|
-| `order.getId()` | Thường không | ID thường đã biết, kể cả trên một số proxy. |
-| `order.getStatus()` | Thường không nếu basic đã loaded | Basic field mặc định EAGER. |
-| `order.getCustomer()` | Phụ thuộc provider/mapping | Có thể trả proxy/reference hoặc khởi tạo association. |
-| `order.getCustomer().getFullName()` | Có | Cần trường non-ID của Customer. |
-| `order.getLines()` | Phụ thuộc cách triển khai getter | Có thể trả wrapper chưa khởi tạo. |
-| `order.getLines().size()` | Có | Cần kích thước; có thể load collection hoặc query COUNT. |
-| `order.getLines().iterator()` | Có | Cần phần tử để duyệt. |
-| `order.getLines().stream().map(...)` | Có | Terminal operation thường cần duyệt elements. |
-| `order.toString()` | Có nếu method đọc relations | Logging/debug vô tình gọi getter. |
-| `Objects.equals(order.getLines(), ...)` | Có thể | So sánh collection có thể cần phần tử. |
-| `hashCode()/equals()` của entity | Có thể nếu code đọc relations | Equality implementation có thể kích hoạt tải. |
-| JSON/XML serialization | Có | Serializer có thể gọi getters đệ quy. |
-| Mapping entity sang DTO | Có | Mapper đọc từng field được cấu hình. |
-| Template engine / UI view | Có | Truy cập nested property trong rendering. |
-| IDE debugger object inspection | Có thể | Evaluating getters/toString có thể phát SQL. |
-| `PersistenceUnitUtil.isLoaded(...)` | Dùng để quan sát loaded state | Không được hiểu như hành động fetch dữ liệu. |
+| `order.getId()` | Usually no | ID is typically already known, even on some proxies. |
+| `order.getStatus()` | Usually no if basics loaded | Basic fields default to EAGER. |
+| `order.getCustomer()` | Depends on provider/mapping | May return a proxy/reference or initialize the association. |
+| `order.getCustomer().getFullName()` | Yes | Needs a non-ID field of Customer. |
+| `order.getLines()` | Depends on getter implementation | May return an uninitialized wrapper. |
+| `order.getLines().size()` | Yes | Needs size; may load collection or query COUNT. |
+| `order.getLines().iterator()` | Yes | Needs elements to iterate. |
+| `order.getLines().stream().map(...)` | Yes | Terminal operations usually iterate elements. |
+| `order.toString()` | Yes if method reads relations | Logging/debugging accidentally invokes getters. |
+| `Objects.equals(order.getLines(), ...)` | Possibly | Comparing collections may require elements. |
+| Entity `hashCode()/equals()` | Possibly if code reads relations | Equality implementation may trigger loading. |
+| JSON/XML serialization | Yes | Serializer may recursively call getters. |
+| Mapping entity to DTO | Yes | Mapper reads each configured field. |
+| Template engine / UI view | Yes | Accesses nested properties during rendering. |
+| IDE debugger object inspection | Possibly | Evaluating getters/`toString` can issue SQL. |
+| `PersistenceUnitUtil.isLoaded(...)` | Used to observe loaded state | Must not be treated as a data-fetching action. |
 
-Một quy tắc thực tế:
+A practical rule:
 
-> **Truy cập đến nơi cần giá trị thực của association là ranh giới có thể kích hoạt SQL, không phải nhất thiết nơi entity ban đầu được lấy.**
+> **Reaching the point where the actual value of an association is needed is the boundary that can trigger SQL—not necessarily the place where the entity was originally fetched.**
 
-### 7.1. Đừng phụ thuộc “getter đầu tiên không query”
+### 7.1. Do not rely on "the first getter runs no query"
 
-Một provider có thể:
+A provider may:
 
-- Dùng proxy.
-- Dùng bytecode enhancement.
-- Dùng persistent collection wrapper.
-- Đã fetch association từ query.
-- Có entry trong first-level/second-level cache.
-- Fetch sớm dù mapping đánh dấu LAZY.
+- Use proxies.
+- Use bytecode enhancement.
+- Use persistent collection wrappers.
+- Have already fetched the association from the query.
+- Have an entry in the first-level/second-level cache.
+- Fetch early even though the mapping is marked LAZY.
 
-Vì vậy, không nên viết business logic phụ thuộc vào giả định rằng **“gọi `getCustomer()` luôn miễn phí nhưng `getCustomer().getName()` luôn phát một SELECT”**. Đó chỉ là mô hình minh họa thường gặp với proxy.
+Therefore, do not write business logic depending on the assumption that **"calling `getCustomer()` is always free while `getCustomer().getName()` always issues a SELECT."** That is only an illustrative mental model commonly seen with proxies.
 
-### 7.2. Thay đổi nhỏ trong logging có thể thay đổi hiệu năng
+### 7.2. A small logging change can alter performance
 
-Ví dụ:
+Example:
 
 ```java
 log.debug("Processing order {}", order);
 ```
 
-Nếu `PurchaseOrder.toString()` chứa:
+If `PurchaseOrder.toString()` contains:
 
 ```java
 @Override
@@ -652,9 +652,9 @@ public String toString() {
 }
 ```
 
-thì việc format object có thể khiến provider phải đọc associations.
+then formatting the object can force the provider to read associations.
 
-Hậu quả là chỉ bật debug logging cũng có thể làm tăng số SQL. Một cách an toàn hơn:
+As a result, merely turning on debug logging can increase SQL counts. A safer approach:
 
 ```java
 log.debug(
@@ -664,60 +664,60 @@ log.debug(
 );
 ```
 
-Không đưa collection hoặc nhiều nested entities vào `toString` mặc định của entity.
+Do not include collections or nested entities in an entity's default `toString`.
 
 ---
 
-## 8. `@PostLoad` và entity listeners không bảo đảm mọi association đã loaded
+## 8. `@PostLoad` and entity listeners do not guarantee all associations are loaded
 
-Một lifecycle callback:
+A lifecycle callback:
 
 ```java
 @PostLoad
 private void afterLoad() {
-    // Được gọi khi JPA load/refresh entity theo lifecycle.
+    // Called when JPA loads/refreshes the entity per lifecycle.
 }
 ```
 
-Có thể gây hiểu lầm:
+can create a misconception:
 
-> “Nếu `@PostLoad` đã chạy thì mọi thuộc tính của entity và các quan hệ đã nạp xong.”
+> "If `@PostLoad` has run, then all entity attributes and relationships have finished loading."
 
-**Không đúng.** `@PostLoad` của root entity không đồng nghĩa toàn bộ LAZY associations của graph đã được khởi tạo.
+**False.** `@PostLoad` on the root entity does not mean all LAZY associations in the graph have been initialized.
 
-### 8.1. Callback có thể vô tình kích hoạt tải thêm
+### 8.1. Callbacks can accidentally trigger extra loading
 
-Ví dụ không nên lạm dụng:
+Example to avoid abusing:
 
 ```java
 @PostLoad
 private void afterLoad() {
-    int count = lines.size(); // Có thể đòi load collection.
+    int count = lines.size(); // May force loading the collection.
     // ...
 }
 ```
 
-Nếu callback của mọi PurchaseOrder đều chạm vào `lines`, một query tải 100 orders có thể kích hoạt nhiều SELECT để đọc lines.
+If the callback on every PurchaseOrder touches `lines`, a query loading 100 orders can trigger many SELECTs to read lines.
 
-Ngoài hiệu năng, callback làm việc với relationship graph có các hạn chế về lifecycle, khả năng truy vấn, portability và side effects. Trong ứng dụng cần rõ ràng, nên để callback thực hiện việc nhẹ liên quan state tại entity, còn việc chọn dữ liệu tải là trách nhiệm của repository/use case.
+Beyond performance, callbacks interacting with relationship graphs have limitations regarding lifecycle, queryability, portability, and side effects. In clean applications, keep callbacks lightweight on local entity state, leaving fetch selection to the repository/use case.
 
-### 8.2. Khi nào @PostLoad xảy ra?
+### 8.2. When does @PostLoad occur?
 
-Nó gắn với việc load/refresh managed entity theo JPA lifecycle. Nó **không phải callback “mỗi lần getter được gọi”** và không tự chạy lại chỉ vì collection LAZY được truy cập.
+It is tied to loading/refreshing a managed entity in the JPA lifecycle. It is **not a "whenever a getter is called" callback** and does not re-run just because a LAZY collection is accessed.
 
-### 8.3. Đừng thiết kế event theo “association vừa được lazy load”
+### 8.3. Do not design events around "an association was just lazy-loaded"
 
-JPA callback chuẩn không cung cấp một sự kiện phổ quát như `@PostLazyCollectionInitialize` cho mọi association. Các hooks chi tiết về collection initialization là phần mở rộng của provider, nếu có, chứ không phải API JPA portable.
+Standard JPA callbacks do not provide a universal event like `@PostLazyCollectionInitialize` for every association. Fine-grained collection-initialization hooks are provider extensions, if available at all, rather than portable JPA APIs.
 
-Nếu use case cần đo những lần lazy loads, dùng SQL logging/metrics hoặc provider instrumentation thay vì cố gắn domain event vào getter.
+If a use case needs to measure lazy loads, use SQL logging/metrics or provider instrumentation instead of attaching domain events to getters.
 
 ---
 
-## 9. Persistence context: nơi lazy loading diễn ra
+## 9. Persistence context: where lazy loading happens
 
-Một persistence context quản lý identity, state và lifecycle của entity. Thông thường nó gắn với một `EntityManager`.
+A persistence context manages entity identity, state, and lifecycle. Normally it is tied to an `EntityManager`.
 
-### 9.1. Trong context đang mở
+### 9.1. Inside an open context
 
 ```java
 EntityManager em = emf.createEntityManager();
@@ -729,7 +729,7 @@ try {
     PurchaseOrder order =
         em.find(PurchaseOrder.class, orderId);
 
-    // Nếu lines LAZY và chưa nạp, có thể load tại đây.
+    // If lines is LAZY and unloaded, it may load here.
     int lineCount = order.getLines().size();
 
     tx.commit();
@@ -739,9 +739,9 @@ try {
 }
 ```
 
-Ở thời điểm `getLines().size()`, entity đang managed và context có điều kiện thực hiện truy vấn SQL bổ sung.
+At the time of `getLines().size()`, the entity is managed and the context has the means to execute an additional SQL query.
 
-### 9.2. Sau khi context đóng
+### 9.2. After the context closes
 
 ```java
 PurchaseOrder order;
@@ -754,43 +754,43 @@ try {
     em.close();
 }
 
-// Entity nay detached; lines có thể chưa loaded.
+// Entity is now detached; lines may remain unloaded.
 System.out.println(order.getLines().size());
 ```
 
-Nếu `lines` chưa được khởi tạo trước lúc close, provider không còn một persistence context mở để tải dữ liệu. Với Hibernate, một lỗi thường gặp là:
+If `lines` was not initialized before closing, the provider no longer has an open persistence context to load data. With Hibernate, a common error is:
 
 ```text
 org.hibernate.LazyInitializationException:
 failed to lazily initialize a collection ... no Session
 ```
 
-`LazyInitializationException` là exception của **Hibernate**, không phải tên exception chuẩn do JPA áp dụng cho mọi provider.
+`LazyInitializationException` is a **Hibernate** exception, not a standard exception name required by JPA across all providers.
 
-### 9.3. Transaction và persistence context không hoàn toàn đồng nghĩa
+### 9.3. Transaction and persistence context are not identical
 
-Một transaction là ranh giới nhất quán/commit/rollback; một persistence context là nơi entity được quản lý.
+A transaction is an atomicity/commit/rollback boundary; a persistence context is where entities are managed.
 
-Trong một số môi trường, persistence context có thể vẫn mở sau khi transaction kết thúc, hoặc là extended persistence context. Khả năng lazy loading ở ngoài transaction sẽ phụ thuộc provider, kiểu EntityManager, connection/transaction policy và cấu hình.
+In some environments, a persistence context can remain open after the transaction ends, or be an extended persistence context. Whether lazy loading works outside a transaction depends on the provider, EntityManager type, connection/transaction policy, and configuration.
 
-Vì vậy:
+Therefore:
 
-- **Không tuyên bố** “commit luôn làm entity detached ngay”.
-- **Không tuyên bố** “còn Java EntityManager reference thì lazy load luôn được”.
-- **Không khuyến khích** phụ thuộc vào lazy loading phát SQL ngoài transaction có chủ đích.
+- **Do not claim** "committing always detaches entities immediately."
+- **Do not claim** "as long as a Java EntityManager reference exists, lazy loading always works."
+- **Do not recommend** intentionally relying on lazy loading issuing SQL outside a transaction.
 
-Chiến lược an toàn là **nạp những dữ liệu use case cần trong boundary được kiểm soát**, rồi trả DTO cho layer bên ngoài khi thích hợp.
+The safe strategy is to **load the data needed by the use case within a controlled boundary**, then return DTOs to outer layers when appropriate.
 
-### 9.4. `em.clear()` làm entities detached
+### 9.4. `em.clear()` detaches entities
 
 ```java
 PurchaseOrder order = em.find(PurchaseOrder.class, orderId);
 em.clear();
 
-order.getLines().size(); // Có thể lỗi nếu lines chưa nạp.
+order.getLines().size(); // May fail if lines were not loaded.
 ```
 
-`clear` không xóa object Java. Nó detach các managed entities và pending changes chưa được flush có thể mất, nên không dùng `clear` tùy tiện để “tăng tốc”. Bài học ở đây là **còn object reference không đồng nghĩa còn đường nạp association**.
+`clear` does not delete Java objects. It detaches managed entities and unflushed pending changes can be lost, so do not use `clear` casually "for speed." The lesson here is that **still having an object reference does not mean a path to load associations still exists**.
 
 ### 9.5. `em.detach(order)`
 
@@ -798,13 +798,13 @@ order.getLines().size(); // Có thể lỗi nếu lines chưa nạp.
 em.detach(order);
 ```
 
-chỉ detach entity cụ thể, với những quy tắc cascade DETACH nếu mapping có. Một LAZY association chưa được nạp của detached entity không nên được kỳ vọng có thể fetch thêm theo context cũ.
+detaches only that specific entity, subject to any `DETACH` cascade rules in the mapping. An unloaded LAZY association on a detached entity should not be expected to fetch further through the old context.
 
 ---
 
-## 10. Điều gì xảy ra khi đã nạp association trước khi detach?
+## 10. What happens when an association is loaded before detaching?
 
-Ví dụ:
+Example:
 
 ```java
 PurchaseOrder order;
@@ -817,7 +817,7 @@ try {
 
     order = em.find(PurchaseOrder.class, orderId);
 
-    // Cố ý initialize lines trong persistence context.
+    // Intentionally initialize lines inside the persistence context.
     order.getLines().size();
 
     tx.commit();
@@ -826,23 +826,23 @@ try {
     em.close();
 }
 
-// Các phần tử lines đã được lấy trước khi detach.
+// Lines elements were retrieved before detaching.
 for (OrderLine line : order.getLines()) {
     System.out.println(line.getQuantity());
 }
 ```
 
-Ở ví dụ provider thực sự đã initialize collection, việc duyệt list đã loaded sau khi detach có thể hoạt động vì dữ liệu nằm trong Java memory.
+Where the provider actually initialized the collection, iterating the loaded list after detaching can work because the data sits in Java memory.
 
-Nhưng:
+However:
 
 ```java
 line.getProduct().getName()
 ```
 
-vẫn có thể thất bại nếu association `product` của từng line chưa được tải.
+can still fail if each line's `product` association was not loaded.
 
-### 10.1. “Đã tải collection” không đồng nghĩa “đã tải toàn graph”
+### 10.1. "Collection loaded" does not mean "whole graph loaded"
 
 ```text
 PurchaseOrder                 loaded
@@ -851,80 +851,80 @@ PurchaseOrder                 loaded
         |
         +-- Line#1            loaded
         |     |
-        |     +-- product     có thể chưa loaded
+        |     +-- product     may be unloaded
         |
         +-- Line#2            loaded
               |
-              +-- product     có thể chưa loaded
+              +-- product     may be unloaded
 ```
 
-Nếu API cần hiển thị tên sản phẩm, phải làm rõ **đường đi thuộc tính**:
+If the API needs to display product names, specify the **attribute path**:
 
 ```text
 PurchaseOrder.lines[*].product.name
 ```
 
-và đưa fetch plan tương ứng, thay vì chỉ initialize `PurchaseOrder.lines`.
+and provide the corresponding fetch plan instead of merely initializing `PurchaseOrder.lines`.
 
-### 10.2. Merge không phải cơ chế “tải hết mọi dữ liệu thiếu”
+### 10.2. Merge is not a "load all missing data" mechanism
 
 ```java
 PurchaseOrder managedCopy = em.merge(detachedOrder);
 ```
 
-`merge` dùng để sao chép state của detached entity theo semantics JPA vào managed entity; nó **không phải một lời hứa** rằng toàn bộ LAZY associations của graph được initialize.
+`merge` copies a detached entity's state per JPA semantics into a managed entity; it is **not a promise** that all LAZY associations in the graph are initialized.
 
-Nếu cần tải dữ liệu để đọc, nên query/fetch theo use case thay vì dùng `merge` như một thủ thuật khôi phục lazy loading.
+If you need to load data for reading, query/fetch per use case instead of using `merge` as a trick to restore lazy loading.
 
 ---
 
-## 11. `getReference()` và thời điểm truy vấn
+## 11. `getReference()` and query timing
 
-JPA cho phép lấy một reference:
+JPA allows obtaining a reference:
 
 ```java
 PurchaseOrder reference =
     em.getReference(PurchaseOrder.class, orderId);
 ```
 
-Mục tiêu API là có thể nhận reference tới identity mà không cần tải ngay toàn bộ state.
+The API's goal is to obtain a reference to an identity without immediately loading all state.
 
-Trong một số provider:
+In some providers:
 
 ```java
 Long id = reference.getId();
 ```
 
-có thể không cần SELECT, vì ID đã biết.
+may need no SELECT, since the ID is already known.
 
-Nhưng khi gọi:
+Yet when calling:
 
 ```java
 String status = reference.getStatus();
 ```
 
-provider có thể phải truy vấn entity. Nếu ID không tồn tại, một lỗi `EntityNotFoundException` có thể được báo tại thời điểm truy cập state, hoặc provider có thể kiểm tra sớm hơn.
+the provider may have to query the entity. If the ID does not exist, an `EntityNotFoundException` may be reported when state is accessed, or the provider may check earlier.
 
-### 11.1. Không dùng getReference để bảo đảm “không chạm DB”
+### 11.1. Do not use `getReference` to guarantee "zero DB hits"
 
-`getReference` có thể trả proxy/reference; mức trì hoãn truy vấn, các phương thức kích hoạt khởi tạo và thời điểm phát hiện identity không tồn tại phụ thuộc provider.
+`getReference` may return a proxy/reference; how far querying is deferred, which methods trigger initialization, and when a missing identity is detected depend on the provider.
 
-Trong trường hợp chỉ muốn gán FK tới entity đã biết ID:
+When you only want to assign an FK to an entity with a known ID:
 
 ```java
 Customer customerRef =
     em.getReference(Customer.class, customerId);
 ```
 
-có thể hữu ích để gán association mà không cần tải đầy đủ Customer, nếu quan hệ và transaction hợp lệ. Tuy nhiên, khi cần xác thực customer có tồn tại hoặc kiểm tra business rules từ Customer, phải thực hiện kiểm tra thích hợp; reference không thay thế xác minh nghiệp vụ.
+this can help assign an association without loading the full Customer if the relationship and transaction are valid. However, when you need to validate that the customer exists or check business rules on Customer, perform proper validation; a reference does not replace business verification.
 
 ---
 
-## 12. `@Basic(fetch = LAZY)` và thuộc tính không phải association
+## 12. `@Basic(fetch = LAZY)` and non-association attributes
 
-Không chỉ relationship mới có fetch strategy. Basic fields cũng có `@Basic(fetch=...)`.
+Not only relationships have fetch strategies. Basic fields also have `@Basic(fetch=...)`.
 
-Ví dụ document content lớn:
+Example of large document content:
 
 ```java
 @Entity
@@ -949,16 +949,16 @@ public class Document {
 }
 ```
 
-Ý định:
+Intent:
 
-- Truy vấn danh sách documents chỉ hiển thị `title`.
-- `bodyText` lớn chỉ được nạp khi người dùng mở chi tiết.
+- Document list queries display only `title`.
+- Large `bodyText` is loaded only when the user opens details.
 
-**Nhưng:** `@Basic(fetch = FetchType.LAZY)` là hint. Một provider có thể cần bytecode enhancement/instrumentation để lazy-load basic field. Nếu chưa cấu hình đúng, SQL ban đầu vẫn có thể SELECT `body_text`.
+**However:** `@Basic(fetch = FetchType.LAZY)` is a hint. A provider may require bytecode enhancement/instrumentation to lazy-load basic fields. If not configured properly, the initial SQL can still SELECT `body_text`.
 
-### 12.1. Phương án chắc chắn hơn khi field rất lớn
+### 12.1. More reliable approach when fields are very large
 
-Tách dữ liệu vào entity phụ:
+Split the data into a secondary entity:
 
 ```text
 Document
@@ -970,9 +970,9 @@ DocumentBody
   body_text
 ```
 
-Rồi truy vấn danh sách `Document` không chứa cột body ngay từ thiết kế schema, hoặc dùng projection chỉ SELECT id/title.
+Then document list queries exclude the body column by schema design, or use a projection selecting only id/title.
 
-### 12.2. Projection là cách kiểm soát SELECT columns rõ ràng
+### 12.2. Projection is an explicit way to control SELECT columns
 
 ```java
 List<DocumentListRow> rows = em.createQuery(
@@ -996,17 +996,17 @@ package com.example.fetch;
 public record DocumentListRow(Long id, String title) {}
 ```
 
-Cách này không yêu cầu tạo entity `Document` đầy đủ rồi hy vọng provider bỏ qua `bodyText`. Query chỉ chọn những scalar expressions được dùng cho DTO.
+This avoids constructing full `Document` entities and hoping the provider skips `bodyText`. The query selects only the scalar expressions used for the DTO.
 
 ### 12.3. Embedded values
 
-Một `@Embedded` thường là nhóm fields nằm trong state entity. Không nên suy luận rằng chỉ vì Java có object `Address address` thì nó được fetch giống một to-one entity association. Quy tắc basic/embeddable loading tùy mapping và provider enhancement, không giống mặc định LAZY của collection relationships.
+An `@Embedded` is usually a group of fields inside entity state. Do not infer that just because Java has an `Address address` object, it is fetched like a to-one entity association. Basic/embeddable loading rules depend on mapping and provider enhancement, not the LAZY default of collection relationships.
 
 ---
 
-## 13. `@OneToOne` và trường hợp LAZY khó hơn tưởng tượng
+## 13. `@OneToOne` and LAZY cases harder than expected
 
-Ví dụ:
+Example:
 
 ```java
 @Entity
@@ -1023,7 +1023,7 @@ public class Account {
 }
 ```
 
-Và bên sở hữu FK:
+And the FK-owning side:
 
 ```java
 @Entity
@@ -1038,36 +1038,36 @@ public class AccountProfile {
 }
 ```
 
-Ở phía `AccountProfile.account`, khóa ngoại có thể giúp provider tạo reference tới Account.
+On the `AccountProfile.account` side, the foreign key lets the provider create a reference to Account.
 
-Ở phía `Account.profile` với `mappedBy`, bảng Account không có FK tới profile. Provider có thể cần kiểm tra **có profile hay không** mới biết property có null hay tạo proxy được. Tùy provider, optionality, ID strategy và bytecode enhancement, nó có thể phát SQL sớm dù `fetch = LAZY`.
+On the `Account.profile` side with `mappedBy`, the Account table has no FK to profile. The provider may need to check **whether a profile exists** to know whether the property is null or can be proxied. Depending on the provider, optionality, ID strategy, and bytecode enhancement, it can issue SQL early despite `fetch = LAZY`.
 
-### 13.1. Bài học về thời điểm truy cập
+### 13.1. Lesson on access timing
 
-`@OneToOne(fetch = LAZY)` không chứng minh rằng:
+`@OneToOne(fetch = LAZY)` does not prove that:
 
 ```java
 Account account = em.find(Account.class, id);
 ```
 
-chỉ chạy **một SQL** và không bao giờ hỏi bảng profile. Hãy đo SQL thực tế.
+runs strictly **one SQL** and never touches the profile table. Measure the actual SQL.
 
-### 13.2. Các phương án khi cần trì hoãn chắc chắn hơn
+### 13.2. Options when stricter deferral is needed
 
-- Xem lại phía FK và ownership.
-- Xem mapping shared primary key với `@MapsId` khi đúng domain.
-- Sử dụng bytecode enhancement/provider feature nếu được hỗ trợ.
-- Tách query danh sách account khỏi query lấy profile.
-- Dùng DTO cho màn hình không cần profile.
-- Viết integration test với provider/dialect mục tiêu.
+- Review FK placement and ownership.
+- Consider shared primary key mapping with `@MapsId` when it fits the domain.
+- Use bytecode enhancement/provider features if supported.
+- Separate account list queries from profile queries.
+- Use DTOs for screens that do not need profile.
+- Write integration tests against the target provider/dialect.
 
-Không cố thay đổi thiết kế quan hệ chỉ vì muốn giảm một SQL mà làm sai mô hình dữ liệu.
+Do not distort relationship design and corrupt the data model just to save one SQL query.
 
 ---
 
-## 14. Quan hệ LAZY đã có sẵn trong identity map hoặc cache
+## 14. LAZY relationships already present in the identity map or cache
 
-Giả sử:
+Suppose:
 
 ```java
 Customer customer = em.find(Customer.class, customerId);
@@ -1078,45 +1078,45 @@ PurchaseOrder order =
 String name = order.getCustomer().getFullName();
 ```
 
-Nếu `order.customer` trỏ đúng Customer đã managed, provider có thể tái sử dụng entity cùng identity trong persistence context. Khi đó truy cập `getFullName()` có thể không cần SELECT bổ sung.
+If `order.customer` points to the exact already-managed Customer, the provider can reuse the entity with that identity in the persistence context. Accessing `getFullName()` may then need no extra SELECT.
 
-Nếu gọi cùng code trong một context mới chưa có Customer, provider có thể phát SELECT.
+Calling the same code in a fresh context without Customer may cause the provider to issue a SELECT.
 
 ### 14.1. First-level cache
 
-Persistence context giữ một managed instance cho một entity identity. Nó có thể làm biến mất những SQL bạn mong sẽ thấy khi kiểm thử “lần thứ hai”, nhưng điều đó không có nghĩa query/fetch plan hoàn toàn khác.
+The persistence context holds one managed instance per entity identity. It can make SQL disappear when testing "a second time," yet that does not mean the query/fetch plan itself changed.
 
 ### 14.2. Second-level cache
 
-Nếu provider bật shared cache, dữ liệu có thể được phục vụ từ cache mà không cần round trip DB, ngay cả khi association cần được khởi tạo tại thời điểm truy cập.
+If the provider enables a shared cache, data can be served from cache without a DB round-trip, even when the association needs to be initialized at access time.
 
-Lưu ý:
+Notes:
 
-- “Không có SQL” không đồng nghĩa “không có load/initialization work”.
-- Cache hit rate phụ thuộc dữ liệu, policy và invalidation.
-- Entity có thể được lấy từ second-level cache nhưng collection chưa có cache entry.
-- Query cache khác với entity/collection cache.
+- "No SQL" does not mean "no loading/initialization work."
+- Cache hit rates depend on data, policies, and invalidation.
+- An entity may come from the second-level cache while a collection lacks a cache entry.
+- Query cache differs from entity/collection cache.
 
-### 14.3. Cách test đúng
+### 14.3. How to test properly
 
-Để quan sát SQL fetch timing:
+To observe SQL fetch timing:
 
-1. Tạo fixture xác định.
-2. Dùng persistence context **mới**.
-3. Xác định cache policy/test setup.
-4. Thực hiện query và đánh dấu thời điểm.
-5. Quan sát SQL trước/sau khi truy cập field.
-6. Lặp lại theo use case, không chỉ theo một entity từng được load trong cùng context.
+1. Build a deterministic fixture.
+2. Use a **fresh** persistence context.
+3. Establish the cache policy/test setup.
+4. Execute the query and mark timestamps.
+5. Observe SQL before/after accessing fields.
+6. Repeat across the use case, not just on a single entity previously loaded in the same context.
 
-Không dùng việc test case A đã làm nóng cache để kết luận test case B “không có N+1”.
+Do not let test case A warm the cache and conclude test case B "has no N+1."
 
 ---
 
-## 15. N+1: thời điểm truy cập trong vòng lặp biến 1 query thành nhiều query
+## 15. N+1: access timing inside a loop turns 1 query into many queries
 
-Một trong những tác động nghiêm trọng nhất của LAZY loading xuất hiện khi code duyệt nhiều root entities.
+One of the most severe impacts of LAZY loading appears when code iterates over many root entities.
 
-### 15.1. Ví dụ một query ban đầu
+### 15.1. Example initial query
 
 ```java
 List<PurchaseOrder> orders = em.createQuery(
@@ -1128,19 +1128,19 @@ List<PurchaseOrder> orders = em.createQuery(
 ).getResultList();
 ```
 
-Provider có thể chạy một SELECT root.
+The provider may run one root SELECT.
 
-### 15.2. Một vòng lặp truy cập association
+### 15.2. A loop accessing the association
 
 ```java
 for (PurchaseOrder order : orders) {
     for (OrderLine line : order.getLines()) {
-        // xử lý line
+        // process line
     }
 }
 ```
 
-Nếu mỗi `order.lines` ban đầu chưa được tải, provider có thể thực hiện:
+If each `order.lines` is initially unloaded, the provider may execute:
 
 ```sql
 SELECT ... FROM purchase_orders ORDER BY id;  -- 1 query
@@ -1148,14 +1148,14 @@ SELECT ... FROM purchase_orders ORDER BY id;  -- 1 query
 SELECT ... FROM order_lines WHERE order_id = 101;
 SELECT ... FROM order_lines WHERE order_id = 102;
 SELECT ... FROM order_lines WHERE order_id = 103;
--- thêm query theo mỗi order cần lazy load
+-- additional query per order requiring lazy loading
 ```
 
-Đây là mô hình **N+1**: một query lấy N root entities, rồi có thể thêm khoảng N queries để nạp từng collection.
+This is the **N+1** pattern: one query retrieves N root entities, followed by roughly N queries to load each collection.
 
-### 15.3. N+1 ở nested association
+### 15.3. N+1 on nested associations
 
-Sau khi có lines:
+Once lines are loaded:
 
 ```java
 for (PurchaseOrder order : orders) {
@@ -1165,13 +1165,13 @@ for (PurchaseOrder order : orders) {
 }
 ```
 
-Có thể xuất hiện thêm nhiều queries cho `Product` chưa loaded.
+Many more queries for unloaded `Product`s can appear.
 
-Với product được chia sẻ giữa nhiều lines, first-level/second-level cache có thể giúp tránh lặp SELECT cho cùng product identity; nhưng nếu mỗi line có product khác nhau, vẫn có nguy cơ query nhiều.
+When products are shared across multiple lines, first-level/second-level caches can help avoid repeating SELECTs for the same product identity; however, if each line has a different product, the risk of many queries remains.
 
-### 15.4. Vì sao lỗi xuất hiện ở service/serializer chứ không ở repository?
+### 15.4. Why does the issue appear in the service/serializer rather than the repository?
 
-Repository chạy query root ở T0. SQL bổ sung lại phát tại T1 khi code gọi getter:
+The repository runs the root query at T0. The extra SQL fires at T1 when code calls the getter:
 
 ```text
 OrderRepository.findRecentOrders()
@@ -1186,15 +1186,15 @@ OrderService.buildResponse()
                           +-- SELECT lines per order
 ```
 
-Nếu chỉ profile SQL trong repository method rồi kết luận “query rất nhanh”, bạn có thể bỏ sót toàn bộ chi phí phát sinh ở tầng dùng kết quả.
+If you profile SQL only inside the repository method and conclude "the query is very fast," you miss the entire cost incurred in the layer consuming the result.
 
-**Đo theo toàn bộ use case/request**, không chỉ theo một method lấy list.
+**Measure across the whole use case/request**, not just a list-fetching method.
 
 ---
 
-## 16. Giải pháp 1: `JOIN FETCH` khi biết trước cần association
+## 16. Solution 1: `JOIN FETCH` when the association is known to be needed
 
-Khi màn hình cần Order cùng danh sách lines:
+When a screen needs Order along with its list of lines:
 
 ```java
 List<PurchaseOrder> orders = em.createQuery(
@@ -1208,9 +1208,9 @@ List<PurchaseOrder> orders = em.createQuery(
 ).getResultList();
 ```
 
-`LEFT JOIN FETCH` yêu cầu provider tải `lines` cùng kết quả Order. Sử dụng LEFT thay vì INNER để vẫn giữ order không có line.
+`LEFT JOIN FETCH` instructs the provider to load `lines` together with the Order results. LEFT is used instead of INNER to keep orders that have no lines.
 
-### 16.1. `JOIN` khác `JOIN FETCH`
+### 16.1. `JOIN` vs. `JOIN FETCH`
 
 ```sql
 SELECT o
@@ -1218,7 +1218,7 @@ FROM PurchaseOrder o
 JOIN o.lines l
 ```
 
-JOIN thường phục vụ **lọc/kết hợp dữ liệu**, không đảm bảo `o.lines` đã khởi tạo.
+Regular JOIN serves **filtering/combining data** and does not guarantee `o.lines` is initialized.
 
 ```sql
 SELECT o
@@ -1226,7 +1226,7 @@ FROM PurchaseOrder o
 JOIN FETCH o.lines
 ```
 
-JOIN FETCH yêu cầu **tải association**. Vì là INNER JOIN, các PurchaseOrder không có lines có thể bị loại.
+`JOIN FETCH` requests **loading the association**. Because it is an INNER JOIN, PurchaseOrders without lines can be excluded.
 
 ```sql
 SELECT o
@@ -1234,25 +1234,25 @@ FROM PurchaseOrder o
 LEFT JOIN FETCH o.lines
 ```
 
-LEFT JOIN FETCH giúp giữ cả orders không có lines.
+`LEFT JOIN FETCH` retains orders without lines as well.
 
-### 16.2. Không dùng INNER FETCH JOIN nếu phải giữ parent trống
+### 16.2. Do not use INNER FETCH JOIN if empty parents must be kept
 
-Với dữ liệu mẫu:
+With sample data:
 
 ```text
-Order#101 có 2 lines
-Order#102 có 0 lines
-Order#103 có 1 line
+Order#101 has 2 lines
+Order#102 has 0 lines
+Order#103 has 1 line
 ```
 
-`JOIN FETCH o.lines` (inner) không giữ Order#102 trong kết quả join.
+`JOIN FETCH o.lines` (inner) excludes Order#102 from the join result.
 
-`LEFT JOIN FETCH o.lines` giữ Order#102 cùng một collection rỗng.
+`LEFT JOIN FETCH o.lines` keeps Order#102 with an empty collection.
 
-### 16.3. Tại sao cần chú ý DISTINCT?
+### 16.3. Why pay attention to DISTINCT?
 
-Khi join collection, một Order có nhiều lines tạo nhiều **hàng SQL kết hợp**:
+When joining a collection, an Order with multiple lines produces multiple **combined SQL rows**:
 
 ```text
 Order#101 + Line#1
@@ -1261,11 +1261,11 @@ Order#102 + NULL
 Order#103 + Line#3
 ```
 
-`SELECT DISTINCT o` diễn đạt mong muốn danh sách root entities không trùng về mặt JPQL. Tuy nhiên, cách provider loại trùng entity và cách SQL DISTINCT tương tác với các cột child có thể khác nhau; SQL vẫn có thể trả nhiều hàng cho cùng Order để tạo collection.
+`SELECT DISTINCT o` expresses the desire for a deduplicated root entity list in JPQL. However, how providers deduplicate entities and how SQL DISTINCT interacts with child columns can vary; SQL may still return multiple rows for the same Order to populate the collection.
 
-Không cho rằng `DISTINCT` luôn làm giảm toàn bộ dữ liệu phải truyền về từ DB.
+Do not assume `DISTINCT` always reduces the total data transferred from the DB.
 
-### 16.4. Fetch join không phải “càng nhiều càng tốt”
+### 16.4. Fetch join is not "the more the better"
 
 ```sql
 SELECT DISTINCT o
@@ -1274,30 +1274,30 @@ LEFT JOIN FETCH o.lines l
 LEFT JOIN FETCH l.product
 ```
 
-Đoạn trên chỉ minh họa ý tưởng fetch nested association; trong **JPQL portable**, fetch join có các hạn chế về alias của đối tượng được fetch, nên không nên sử dụng alias `l` trong một fetch join rồi tiếp tục điều hướng như cú pháp được mọi provider bảo đảm.
+The snippet above only illustrates the idea of fetching nested associations; in **portable JPQL**, fetch joins have restrictions on aliasing the fetched object, so using alias `l` on a fetch join and navigating further is not guaranteed syntax across all providers.
 
-Thực tế có thể:
+In practice, you can:
 
-- Query root với `LEFT JOIN FETCH o.lines`.
-- Dùng entity graph subgraph để yêu cầu tải `lines.product`.
-- Query projections theo dữ liệu thực sự cần.
-- Dùng provider-specific HQL extension có kiểm chứng nếu quyết định phụ thuộc Hibernate.
+- Query the root with `LEFT JOIN FETCH o.lines`.
+- Use an entity graph subgraph to request loading `lines.product`.
+- Query projections for the data actually needed.
+- Use verified provider-specific HQL extensions if choosing to depend on Hibernate.
 
-### 16.5. Fetch join và filtering collection
+### 16.5. Fetch join and collection filtering
 
-Truy vấn muốn chỉ fetch lines có quantity lớn:
+A query trying to fetch only lines with high quantities:
 
 ```sql
--- Không coi đây là mẫu JPQL portable để tải collection đầy đủ:
+-- Do not treat this as a portable JPQL pattern for loading full collections:
 SELECT o
 FROM PurchaseOrder o
 LEFT JOIN FETCH o.lines l
 WHERE l.quantity > 5
 ```
 
-Ngoài giới hạn alias/predicate của fetch join chuẩn, việc filter child ngay trên fetch join có thể khiến collection được nạp **không đầy đủ**, gây nhầm lẫn giữa “toàn bộ lines” và “lines thỏa điều kiện”.
+Beyond standard fetch-join alias/predicate restrictions, filtering children directly on a fetch join can cause the loaded collection to be **incomplete**, creating confusion between "all lines" and "matching lines."
 
-Nếu cần dữ liệu được lọc trong API, một DTO projection có thể phù hợp hơn:
+If filtered data is needed in an API, a DTO projection may be more appropriate:
 
 ```sql
 SELECT NEW com.example.fetch.OrderLineRow(
@@ -1310,21 +1310,21 @@ JOIN o.lines l
 WHERE l.quantity > :minimum
 ```
 
-`OrderLineRow` là DTO được thiết kế cho projection này; constructor phải khớp types/arguments.
+`OrderLineRow` is a DTO designed for this projection; the constructor must match types/arguments.
 
 ---
 
-## 17. Giải pháp 2: Entity graph chọn dữ liệu cần tải theo use case
+## 17. Solution 2: Entity graph selects needed data per use case
 
-Đôi khi cần cùng entity nhưng mỗi màn hình có nhu cầu khác nhau.
+Sometimes the same entity is needed, yet each screen has different needs.
 
-- Danh sách orders: chỉ status, date, customer name.
-- Chi tiết order: customer, lines, product.
-- Báo cáo tài chính: order ID + aggregate totals.
+- Order list: only status, date, customer name.
+- Order details: customer, lines, product.
+- Financial report: order ID + aggregate totals.
 
-Thay vì đặt tất cả relationships là EAGER, dùng **entity graph** theo use case.
+Instead of making all relationships EAGER, use an **entity graph** per use case.
 
-### 17.1. Khai báo graph
+### 17.1. Declaring a graph
 
 ```java
 @Entity
@@ -1336,13 +1336,13 @@ Thay vì đặt tất cả relationships là EAGER, dùng **entity graph** theo 
     }
 )
 public class PurchaseOrder {
-    // Những fields như ví dụ trước.
+    // Fields as in the previous example.
 }
 ```
 
-Nếu entity đã có `@Entity` và mappings, chỉ thêm `@NamedEntityGraph` trên cùng class; đoạn trên minh họa placement, không yêu cầu khai báo hai class PurchaseOrder.
+If the entity already has `@Entity` and mappings, simply add `@NamedEntityGraph` on the same class; the snippet shows placement, not declaring a second `PurchaseOrder` class.
 
-### 17.2. Áp dụng `fetchgraph` vào `find`
+### 17.2. Applying `fetchgraph` to `find`
 
 ```java
 EntityGraph<?> graph =
@@ -1355,16 +1355,16 @@ PurchaseOrder order = em.find(
 );
 ```
 
-Ý định: khi lấy root, fetch những thuộc tính đã khai báo trong graph; các attributes không được chỉ rõ được xử lý theo semantics của fetch graph.
+Intent: when fetching the root, fetch the attributes declared in the graph; unspecified attributes are handled per fetch-graph semantics.
 
-### 17.3. `fetchgraph` và `loadgraph`
+### 17.3. `fetchgraph` and `loadgraph`
 
-Hai hint chuẩn:
+Two standard hints:
 
-- `jakarta.persistence.fetchgraph`: những attributes trong graph được yêu cầu **EAGER**; attributes không có trong graph được đối xử **LAZY** theo graph semantics (provider vẫn có thể fetch thêm, và có khác biệt triển khai với static EAGER mappings).
-- `jakarta.persistence.loadgraph`: những attributes trong graph được yêu cầu **EAGER**; attributes không có trong graph giữ **static/default fetch strategy** của mapping.
+- `jakarta.persistence.fetchgraph`: attributes in the graph are requested **EAGER**; attributes not in the graph are treated as **LAZY** per graph semantics (providers may still fetch more, and implementation differences exist for static EAGER mappings).
+- `jakarta.persistence.loadgraph`: attributes in the graph are requested **EAGER**; attributes not in the graph retain the mapping's **static/default fetch strategy**.
 
-Ví dụ:
+Example:
 
 ```java
 Map<String, Object> hints = Map.of(
@@ -1376,7 +1376,7 @@ PurchaseOrder order =
     em.find(PurchaseOrder.class, orderId, hints);
 ```
 
-Trong codebase cũ JPA 2.x dùng namespace `javax.persistence.fetchgraph`/`javax.persistence.loadgraph`; chọn hint name theo nền tảng và version thực tế.
+Older JPA 2.x codebases use the `javax.persistence.fetchgraph`/`javax.persistence.loadgraph` namespace; pick the hint name matching your actual platform and version.
 
 ### 17.4. Dynamic entity graph
 
@@ -1387,7 +1387,7 @@ EntityGraph<PurchaseOrder> graph =
 graph.addAttributeNodes("customer", "lines");
 ```
 
-Có thể kết hợp subgraph cho nested relationship:
+You can combine subgraphs for nested relationships:
 
 ```java
 Subgraph<OrderLine> linesGraph =
@@ -1396,7 +1396,7 @@ Subgraph<OrderLine> linesGraph =
 linesGraph.addAttributeNodes("product");
 ```
 
-Với provider hỗ trợ chuẩn tương ứng, graph mô tả:
+With a compliant provider, the graph describes:
 
 ```text
 PurchaseOrder
@@ -1405,9 +1405,9 @@ PurchaseOrder
         +-- product
 ```
 
-**Mục tiêu của graph là yêu cầu những attributes cần loaded**, không bảo đảm provider dùng một SQL JOIN duy nhất. Provider có thể tải bằng JOIN, secondary selects hoặc nhiều bước khác để tuân thủ fetch semantics.
+**The graph's goal is to specify which attributes must be loaded**, not to guarantee the provider uses a single SQL JOIN. The provider may load via JOINs, secondary selects, or multiple steps to satisfy fetch semantics.
 
-### 17.5. Graph áp dụng khi truy vấn
+### 17.5. Applying a graph to a query
 
 ```java
 List<PurchaseOrder> orders = em.createQuery(
@@ -1423,25 +1423,25 @@ List<PurchaseOrder> orders = em.createQuery(
 .getResultList();
 ```
 
-Sau khi query, những paths nằm trong graph được kỳ vọng loaded theo graph semantics, dù SQL shape tùy provider.
+After the query, paths in the graph are expected to be loaded per graph semantics, regardless of the provider's SQL shape.
 
-### 17.6. Entity graph không tự giải quyết mọi vấn đề
+### 17.6. Entity graphs do not automatically solve every problem
 
-Nếu graph chứa collection lớn:
+If a graph contains large collections:
 
-- Có thể vẫn tạo nhiều SQL rows.
-- Có thể bị ảnh hưởng bởi pagination.
-- Có thể làm quá tải memory.
-- Có thể fetch nhiều hơn nhu cầu thực tế.
-- Nếu root entity đã managed trước đó, identity-map state và fetch behavior cần được kiểm thử.
+- It can still generate many SQL rows.
+- It can be impacted by pagination.
+- It can overload memory.
+- It can fetch more than actually needed.
+- If the root entity was already managed beforehand, identity-map state and fetch behavior must be tested.
 
-Không tạo một “graph toàn bộ domain” rồi dùng cho mọi request.
+Do not create one "whole-domain graph" and use it for every request.
 
 ---
 
-## 18. Giải pháp 3: Projection/DTO cho use case chỉ cần vài trường
+## 18. Solution 3: Projection/DTO for use cases needing only a few fields
 
-Nếu màn hình danh sách chỉ cần:
+If a list screen needs only:
 
 ```text
 orderId
@@ -1449,7 +1449,7 @@ status
 customerName
 ```
 
-không nhất thiết trả entity `PurchaseOrder` rồi truy cập `order.getCustomer().getFullName()` trong vòng lặp.
+there is no need to return `PurchaseOrder` entities and call `order.getCustomer().getFullName()` in a loop.
 
 DTO:
 
@@ -1481,25 +1481,25 @@ List<OrderSummary> summaries = em.createQuery(
 ).getResultList();
 ```
 
-Với `PurchaseOrder.customer` bắt buộc (`optional=false`, FK NOT NULL), INNER JOIN có thể phù hợp. Nếu quan hệ tùy chọn và cần giữ orders không có customer, dùng LEFT JOIN/nullable DTO field tương ứng.
+Since `PurchaseOrder.customer` is mandatory (`optional=false`, FK NOT NULL), INNER JOIN can be appropriate. If the relationship is optional and orders without customers must be kept, use LEFT JOIN and corresponding nullable DTO fields.
 
-### 18.1. Vì sao DTO giải quyết một phần câu hỏi fetch timing?
+### 18.1. Why does a DTO partially solve the fetch-timing question?
 
-Result trả những scalar values đã select. Code sau query đọc `summary.customerName()` trực tiếp; nó không cần trì hoãn tải một entity Customer.
+The result returns the selected scalar values. Post-query code reads `summary.customerName()` directly; it never needs to defer loading a Customer entity.
 
-Lợi ích:
+Benefits:
 
-- SQL projection gần với nhu cầu màn hình.
-- Không trả graph managed entity ra API.
-- Tránh lazy loading ngoài transaction do serializer.
-- Dễ phân trang parent rows khi projection đúng grain.
-- Giảm nguy cơ vô tình truy cập associations không cần.
+- SQL projection closely matches screen requirements.
+- Does not return managed entity graphs to the API.
+- Avoids lazy loading outside transactions by serializers.
+- Easy to paginate parent rows when projecting at the right grain.
+- Reduces the risk of accidentally accessing unneeded associations.
 
-### 18.2. DTO không phải cách tránh SQL nếu query vẫn join vô hạn
+### 18.2. DTOs do not avoid heavy SQL if the query still joins unboundedly
 
-Nếu projection join nhiều collection, số rows vẫn có thể nhân bội. DTO chỉ kiểm soát **dữ liệu được chọn**, không tự bảo đảm aggregation/pagination đúng.
+If a projection joins multiple collections, row counts can still multiply. DTOs control **only the selected data**; they do not automatically guarantee proper aggregation or pagination.
 
-### 18.3. Chỉ cần số line, dùng aggregate thay vì initialize collection
+### 18.3. When only line count is needed, use aggregates instead of initializing collections
 
 ```java
 public record OrderLineCount(Long orderId, Long lineCount) {}
@@ -1521,19 +1521,19 @@ List<OrderLineCount> counts = em.createQuery(
 ).getResultList();
 ```
 
-Với order không có line, `COUNT(l)` là 0.
+For an order with no lines, `COUNT(l)` is 0.
 
-Cách này tránh tải toàn bộ `OrderLine` entities chỉ để gọi `order.getLines().size()`. Nếu có nhiều associations join cùng lúc, phải kiểm tra row multiplication và chọn đúng phép đếm.
+This avoids loading all `OrderLine` entities just to call `order.getLines().size()`. If multiple associations are joined simultaneously, watch for row multiplication and choose the right counting expression.
 
 ---
 
-## 19. Giải pháp 4: batch fetching và subselect fetching
+## 19. Solution 4: batch fetching and subselect fetching
 
-Nếu không thể JOIN FETCH tất cả collections, có thể tối ưu số secondary queries bằng **batch fetching**.
+When it is not feasible to JOIN FETCH all collections, secondary query counts can be optimized with **batch fetching**.
 
-### 19.1. Ý tưởng
+### 19.1. The idea
 
-Thay vì:
+Instead of:
 
 ```sql
 SELECT ... FROM order_lines WHERE order_id = 101;
@@ -1541,7 +1541,7 @@ SELECT ... FROM order_lines WHERE order_id = 102;
 SELECT ... FROM order_lines WHERE order_id = 103;
 ```
 
-provider có thể gom:
+the provider can group them:
 
 ```sql
 SELECT ...
@@ -1549,13 +1549,13 @@ FROM order_lines
 WHERE order_id IN (101, 102, 103);
 ```
 
-Mục tiêu: vẫn trì hoãn collection đến khi cần, nhưng lấy nhiều collection theo batch để giảm round trips.
+Goal: still defer the collection until needed, yet load multiple collections per batch to reduce round-trips.
 
-### 19.2. Đó có phải API JPA chuẩn không?
+### 19.2. Is that a standard JPA API?
 
-**Chiến lược batch fetch và subselect fetch chi tiết thường là extension của provider**, không phải một annotation `@BatchSize` do Jakarta Persistence chuẩn hóa.
+**Detailed batch-fetch and subselect-fetch strategies are usually provider extensions**, not a `@BatchSize` annotation standardized by Jakarta Persistence.
 
-Ví dụ Hibernate:
+Hibernate example:
 
 ```java
 // Hibernate-specific:
@@ -1564,35 +1564,35 @@ Ví dụ Hibernate:
 private List<OrderLine> lines;
 ```
 
-Hoặc cấu hình default batch size của Hibernate tùy phiên bản.
+Or Hibernate's default batch size configuration depending on version.
 
-Không mặc định code trên chạy với EclipseLink hoặc mọi JPA provider.
+Do not assume the code above works on EclipseLink or every JPA provider.
 
 ### 19.3. Subselect fetching
 
-Một số provider có thể nạp collections cho nhiều parent bằng truy vấn phụ dựa trên tập parent đã lấy trước. SQL cụ thể, thời điểm kích hoạt và memory footprint khác nhau theo provider.
+Some providers can load collections for multiple parents via a secondary query based on the previously fetched parent set. Exact SQL, trigger timing, and memory footprint vary by provider.
 
-Với Hibernate, `@Fetch(FetchMode.SUBSELECT)` là một extension có thể liên quan tới trường hợp này.
+In Hibernate, `@Fetch(FetchMode.SUBSELECT)` is an extension relevant to this case.
 
-### 19.4. Chọn giữa JOIN FETCH và batch
+### 19.4. Choosing between JOIN FETCH and batching
 
-| Chiến lược | Phù hợp khi | Rủi ro |
+| Strategy | Suitable when | Risks |
 |---|---|---|
-| `JOIN FETCH` | Cần association ngay, số child vừa phải. | SQL rows nhân bội, pagination khó. |
-| Entity graph | Muốn khai báo fetch theo use case. | Không kiểm soát trực tiếp SQL shape, có thể fetch quá nhiều. |
-| Batch fetching | Nhiều root, associations LAZY được truy cập sau. | Provider-specific; vẫn có nhiều queries theo batch. |
-| Subselect fetching | Collections của tập roots liên quan. | SQL/memory phụ thuộc provider, có thể tải quá rộng. |
-| DTO projection | Chỉ cần vài fields/aggregates. | Không có managed entity graph để thao tác domain tiếp. |
+| `JOIN FETCH` | Association needed immediately, moderate child count. | SQL row multiplication, hard pagination. |
+| Entity graph | Want declarative fetch per use case. | No direct control over SQL shape, may over-fetch. |
+| Batch fetching | Many roots, LAZY associations accessed later. | Provider-specific; still issues batched queries. |
+| Subselect fetching | Collections of a related set of roots. | SQL/memory provider-dependent, may over-load. |
+| DTO projection | Only a few fields/aggregates needed. | No managed entity graph for domain mutations. |
 
-**Đừng tối ưu bằng số queries duy nhất:** một query JOIN trả một triệu rows có thể tệ hơn ba SELECT nhỏ trả đúng dữ liệu cần.
+**Do not optimize for a single query count:** one JOIN query returning a million rows can be worse than three small SELECTs returning just the required data.
 
 ---
 
-## 20. Pagination và thời điểm tải collection
+## 20. Pagination and collection fetch timing
 
-Giả sử API cần **trang 20 đơn**, mỗi đơn kèm lines.
+Suppose an API needs **a page of 20 orders**, each with its lines.
 
-Một ý tưởng:
+One idea:
 
 ```java
 List<PurchaseOrder> page = em.createQuery(
@@ -1609,11 +1609,11 @@ List<PurchaseOrder> page = em.createQuery(
 .getResultList();
 ```
 
-Vấn đề: một order có thể tạo nhiều hàng SQL. Giới hạn SQL rows và giới hạn root entities không tương đương. Một số providers có thể cảnh báo, phân trang trong memory hoặc có cơ chế khác.
+Problem: one order can produce many SQL rows. Limiting SQL rows and limiting root entities are not equivalent. Some providers may warn, paginate in memory, or use another mechanism.
 
-### 20.1. Hai bước để phân trang root trước khi fetch collection
+### 20.1. Two steps to paginate roots before fetching collections
 
-**Bước 1 — lấy IDs của trang:**
+**Step 1 — fetch IDs for the page:**
 
 ```java
 List<Long> ids = em.createQuery(
@@ -1629,7 +1629,7 @@ List<Long> ids = em.createQuery(
 .getResultList();
 ```
 
-**Bước 2 — fetch dữ liệu của những IDs ấy:**
+**Step 2 — fetch data for those IDs:**
 
 ```java
 List<PurchaseOrder> orders;
@@ -1650,69 +1650,69 @@ if (ids.isEmpty()) {
 }
 ```
 
-Những điểm phải xem xét:
+Points to consider:
 
-- `IN :ids` **không bảo đảm giữ thứ tự IDs của trang**. Sắp xếp lại theo danh sách IDs hoặc thêm ORDER BY thích hợp.
-- Với trang lớn, DB có giới hạn số parameters/IN-list, cần batch.
-- Hai queries có thể nhìn thấy dữ liệu khác nhau nếu transaction khác cập nhật ở giữa; isolation cần đáp ứng nghiệp vụ.
-- Nếu cần cả `lines.product`, phải chọn fetch plan bổ sung; chỉ fetch lines không đảm bảo products loaded.
-- Query fetch collection vẫn có thể trả nhiều SQL rows nhưng **không còn giới hạn row trực tiếp trước khi phân biệt root IDs**.
+- `IN :ids` **does not guarantee preserving the page ID order**. Re-sort by the ID list or add an appropriate ORDER BY.
+- With large pages, DBs have parameter/IN-list limits requiring batching.
+- Two queries may observe different data if another transaction commits updates in between; isolation must meet business requirements.
+- If `lines.product` is also needed, configure an additional fetch plan; fetching lines alone does not ensure products are loaded.
+- The collection fetch query can still return many SQL rows, though it **no longer applies row limits directly before distinguishing root IDs**.
 
-### 20.2. Không dùng LAZY làm cái cớ paginate tùy tiện
+### 20.2. Do not use LAZY as an excuse to paginate carelessly
 
-Nếu chỉ muốn hiển thị trang danh sách, một query DTO cho 20 orders có thể rẻ hơn tải toàn bộ lines. Khi người dùng mở chi tiết, dùng query riêng cho đơn đó.
+If you only want to show a list page, a DTO query for 20 orders can be cheaper than loading all lines. When the user opens details, run a dedicated query for that order.
 
-Đây là cách thiết kế **fetch timing theo tương tác người dùng** chứ không chỉ theo một annotation.
+This designs **fetch timing around user interaction** rather than just an annotation.
 
 ---
 
-## 21. Tác động của thời điểm truy cập đến độ nhất quán dữ liệu
+## 21. Impact of access timing on data consistency
 
-LAZY loading có thể phát SQL **sau** truy vấn root, đôi khi ở một transaction boundary hoặc snapshot khác nếu ứng dụng tổ chức không cẩn thận.
+LAZY loading can issue SQL **after** the root query—sometimes across a different transaction boundary or snapshot if the application is structured carelessly.
 
-Ví dụ:
+Example:
 
 ```text
 T1: SELECT PurchaseOrder#101, status=NEW
-T2: Transaction khác INSERT thêm OrderLine cho #101, COMMIT
-T3: Ứng dụng duyệt order.getLines()
-    -> SELECT lines của #101
+T2: Another transaction INSERTs another OrderLine for #101, COMMIT
+T3: Application iterates order.getLines()
+    -> SELECT lines for #101
 ```
 
-Nếu isolation của transaction cho phép quan sát thay đổi mới giữa các SELECT, lần truy cập lines ở T3 có thể thấy dữ liệu không thuộc cùng snapshot với root ở T1.
+If transaction isolation permits seeing new changes between SELECTs, accessing `lines` at T3 may see data from a different snapshot than the root at T1.
 
-Điều này không phải lỗi riêng của Hibernate; nó liên quan tới **nhiều truy vấn xảy ra ở nhiều thời điểm và transaction isolation**.
+This is not a Hibernate-specific bug; it stems from **multiple queries occurring at different times and transaction isolation**.
 
-### 21.1. Transaction snapshot thay đổi theo mức isolation
+### 21.1. Transaction snapshots vary by isolation level
 
-Với `READ COMMITTED` ở nhiều RDBMS, mỗi SQL statement có thể nhìn thấy tập dữ liệu đã commit tại thời điểm statement; behavior cụ thể phụ thuộc database.
+Under `READ COMMITTED` in many RDBMSs, each SQL statement can observe data committed as of that statement; exact behavior depends on the database.
 
-Với các mức isolation/snapshot khác, khả năng đọc lại có thể nhất quán hơn trong một transaction.
+Under other isolation/snapshot levels, repeatable reads can be more consistent within a transaction.
 
-Không tự kết luận từ `fetch = LAZY` rằng mọi dữ liệu của graph được chụp tại cùng lúc với root query.
+Do not conclude from `fetch = LAZY` that the whole graph's data is snapshotted at the same moment as the root query.
 
-### 21.2. JOIN FETCH giải quyết toàn bộ consistency không?
+### 21.2. Does JOIN FETCH solve all consistency issues?
 
-Không hoàn toàn.
+Not entirely.
 
-- JOIN FETCH có thể tải root và association trong một SQL statement, giúp dữ liệu được quan sát trong cùng statement ở database có snapshot semantics tương ứng.
-- Nhưng những associations khác chưa fetch vẫn có thể được tải sau.
-- Business workflow có thể cần locks/version checks trên nhiều rows.
-- Một SQL không tự giải quyết tất cả concurrent updates hoặc phức tạp của aggregate.
+- JOIN FETCH can load the root and association in one SQL statement, letting data be observed within the same statement on databases with corresponding snapshot semantics.
+- However, other unfetched associations can still be loaded later.
+- Business workflows may need locks/version checks across multiple rows.
+- One SQL statement does not solve all concurrent updates or aggregate complexity.
 
-Muốn invariant mạnh, cần phối hợp fetch plan với **transaction isolation, locking và domain model**.
+For strong invariants, coordinate fetch plans with **transaction isolation, locking, and domain modeling**.
 
-### 21.3. Tránh trộn request rendering với DB loading không kiểm soát
+### 21.3. Avoid mixing request rendering with uncontrolled DB loading
 
-Nếu HTML template hoặc JSON serializer âm thầm phát query sau khi service business logic hoàn tất, code có thể không xác định rõ lúc nào data snapshot được lấy.
+If an HTML template or JSON serializer silently triggers queries after service business logic finishes, the code cannot clearly control when the data snapshot is taken.
 
-Ưu tiên tạo DTO trong transaction/service boundary với dữ liệu đúng nhu cầu và trả kết quả bất biến ra tầng presentation.
+Prefer building DTOs inside the transaction/service boundary with exactly the required data and returning immutable results to the presentation layer.
 
 ---
 
-## 22. Truy cập sau transaction trong Spring: hiểu đúng `@Transactional`
+## 22. Accessing after a transaction in Spring: understanding `@Transactional`
 
-Một service:
+A service:
 
 ```java
 @Service
@@ -1738,9 +1738,9 @@ public class OrderService {
 }
 ```
 
-Ở đây DTO được tạo **bên trong transaction**. Quan hệ `customer` có thể lazy-load tại thời điểm gọi `getFullName()`, trước khi method hoàn tất.
+Here the DTO is built **inside the transaction**. The `customer` relationship can lazy-load when `getFullName()` is called, before the method returns.
 
-Nếu service trả entity:
+If the service returns the entity:
 
 ```java
 @Transactional(readOnly = true)
@@ -1749,39 +1749,39 @@ public PurchaseOrder getOrder(Long id) {
 }
 ```
 
-và controller/serializer sau đó duyệt `order.getLines()`, behavior tùy persistence context có còn mở hay không. Có thể gặp lazy initialization failure hoặc phát SQL ngoài transaction service như mong đợi.
+and the controller/serializer later iterates `order.getLines()`, behavior depends on whether the persistence context is still open. Lazy initialization failures or SQL running outside the expected service transaction can occur.
 
-### 22.1. `readOnly = true` không có nghĩa mọi thuộc tính tự tải
+### 22.1. `readOnly = true` does not mean every attribute auto-loads
 
-`@Transactional(readOnly = true)` là metadata/framework behavior liên quan transaction optimization/intent. Nó **không làm LAZY associations tự biến thành EAGER**, không thay fetch plan và không xác định số SQL.
+`@Transactional(readOnly = true)` is metadata/framework behavior regarding transaction optimization/intent. It **does not turn LAZY associations into EAGER**, does not alter the fetch plan, and does not determine SQL counts.
 
 ### 22.2. Open Session In View (OSIV)
 
-Một số ứng dụng Spring/Hibernate sử dụng **Open Session/EntityManager In View**, giữ persistence context mở tới lúc render response.
+Some Spring/Hibernate applications use **Open Session/EntityManager In View**, keeping the persistence context open until response rendering.
 
-Lợi ích: serializer/template có thể lazy-load ngay cả sau khi service method kết thúc.
+Benefit: serializers/templates can lazy-load even after the service method finishes.
 
-Đánh đổi:
+Trade-offs:
 
-- SQL có thể phát bất ngờ ở web layer.
-- Dễ che khuất N+1.
-- Transaction/connection behavior khó dự đoán hơn.
-- Response latency phụ thuộc số nested associations được truy cập.
-- Tầng presentation phụ thuộc persistence behavior.
+- SQL can fire unexpectedly in the web layer.
+- Easy to mask N+1.
+- Transaction/connection behavior becomes harder to predict.
+- Response latency depends on how many nested associations are touched.
+- Presentation layer depends on persistence behavior.
 
-OSIV không giải quyết bản chất **fetch plan không rõ ràng**. Một API quy mô lớn thường có lợi khi query/DTO trả đúng dữ liệu trước khi render.
+OSIV does not fix the root issue of an **unclear fetch plan**. Large APIs usually benefit when queries/DTOs supply exact data before rendering.
 
-### 22.3. Self-invocation không tự tạo transaction mới
+### 22.3. Self-invocation does not start a new transaction
 
-Trong Spring proxy-based transaction management, gọi `this.someTransactionalMethod()` từ cùng object có thể không đi qua proxy advice. Nếu bạn nghĩ một đoạn access LAZY đang nằm trong transaction vì method nội bộ có annotation, nhưng thực tế transaction advice không được kích hoạt, behavior có thể khác kỳ vọng.
+In Spring's proxy-based transaction management, calling `this.someTransactionalMethod()` from the same object may bypass proxy advice. If you think LAZY access is inside a transaction because an internal method has an annotation, yet transaction advice was never triggered, behavior can differ from expectations.
 
-Thiết kế transaction boundary ở service được gọi qua framework đúng cách và kiểm thử integration theo luồng thực tế.
+Design transaction boundaries on services invoked properly through the framework and write integration tests following real call paths.
 
 ---
 
-## 23. JSON serialization là một “người truy cập thuộc tính” nguy hiểm
+## 23. JSON serialization is a dangerous "attribute accessor"
 
-Giả sử REST controller trả entity:
+Suppose a REST controller returns an entity:
 
 ```java
 @GetMapping("/orders/{id}")
@@ -1790,7 +1790,7 @@ public PurchaseOrder getOrder(@PathVariable Long id) {
 }
 ```
 
-JSON serializer có thể gọi:
+The JSON serializer may invoke:
 
 ```text
 getId()
@@ -1803,28 +1803,28 @@ getLines()
        ...
 ```
 
-Nếu graph hai chiều:
+If the graph is bidirectional:
 
 ```text
 PurchaseOrder.lines -> OrderLine.order -> PurchaseOrder.lines ...
 ```
 
-có thể gặp:
+you can encounter:
 
-- N+1 và nhiều lazy SELECT.
-- Lazy initialization exception nếu detached.
-- Vòng lặp serialization.
-- Response quá lớn.
-- Lộ dữ liệu nội bộ không intended.
-- Timeout khi graph nhiều tầng.
+- N+1 and many lazy SELECTs.
+- Lazy initialization exceptions if detached.
+- Serialization cycles.
+- Oversized responses.
+- Unintended exposure of internal data.
+- Timeouts on multi-level graphs.
 
-### 23.1. Annotation JSON ignore không đồng nghĩa fetch tuning
+### 23.1. JSON ignore annotations do not equal fetch tuning
 
-Một annotation của thư viện serializer như `@JsonIgnore` có thể ngăn serializer đi vào field cụ thể, nhưng nó không thay đổi semantics JPA hay làm query fetch plan tối ưu cho mọi use case.
+A serializer library annotation like `@JsonIgnore` can stop the serializer from entering a specific field, yet it does not change JPA semantics or optimize query fetch plans across use cases.
 
-Tương tự, việc serializer có module hỗ trợ Hibernate proxy có thể thay behavior lỗi/N+1, nhưng không thay nhu cầu thiết kế response contract.
+Similarly, having a serializer module for Hibernate proxies may change error/N+1 behavior, but does not remove the need to design response contracts.
 
-### 23.2. Tạo DTO rõ dữ liệu được dùng
+### 23.2. Create DTOs explicitly showing the data used
 
 ```java
 public record OrderDetailsDto(
@@ -1841,7 +1841,7 @@ public record LineDto(
 ) {}
 ```
 
-Trong service, xác định rõ cần:
+In the service, state explicitly that you need:
 
 ```text
 PurchaseOrder.id
@@ -1852,15 +1852,15 @@ PurchaseOrder.lines[*].product.name
 PurchaseOrder.lines[*].quantity
 ```
 
-Sau đó query/graph phù hợp và chuyển entity → DTO **trước khi persistence context đóng**, hoặc dùng DTO projection riêng.
+Then run an appropriate query/graph and convert entity → DTO **before the persistence context closes**, or use a dedicated DTO projection.
 
-Đây là cách đưa thời điểm truy cập thuộc tính từ nơi ẩn (serializer) vào nơi chủ động (service/query).
+This moves attribute access timing from a hidden location (the serializer) to an explicit location (the service/query).
 
 ---
 
-## 24. Dùng `PersistenceUnitUtil.isLoaded` để quan sát trạng thái
+## 24. Using `PersistenceUnitUtil.isLoaded` to observe state
 
-JPA cung cấp API portable để kiểm tra loaded state.
+JPA provides a portable API to check loaded state.
 
 ```java
 import jakarta.persistence.PersistenceUnitUtil;
@@ -1870,13 +1870,13 @@ PersistenceUnitUtil util =
       .getPersistenceUnitUtil();
 ```
 
-Kiểm tra entity:
+Check an entity:
 
 ```java
 boolean loadedEntity = util.isLoaded(order);
 ```
 
-Kiểm tra một thuộc tính:
+Check an attribute:
 
 ```java
 boolean linesLoaded =
@@ -1886,14 +1886,14 @@ boolean customerLoaded =
     util.isLoaded(order, "customer");
 ```
 
-### 24.1. Hai ý nghĩa khác nhau
+### 24.1. Two different meanings
 
-- `isLoaded(order)`: trạng thái loaded của entity theo semantics JPA.
-- `isLoaded(order, "lines")`: thuộc tính **lines** đã được loaded hay chưa.
+- `isLoaded(order)`: loaded state of the entity per JPA semantics.
+- `isLoaded(order, "lines")`: whether the **`lines`** attribute has been loaded.
 
-Một entity có thể có root/basic state loaded nhưng `lines` vẫn chưa loaded.
+An entity can have its root/basic state loaded while `lines` remains unloaded.
 
-### 24.2. Ví dụ quan sát trước và sau access
+### 24.2. Example observing before and after access
 
 ```java
 PurchaseOrder order =
@@ -1908,7 +1908,7 @@ System.out.println(
     util.isLoaded(order, "lines")
 );
 
-// Truy cập collection để lấy dữ liệu.
+// Access collection to read data.
 for (OrderLine line : order.getLines()) {
     System.out.println(line.getQuantity());
 }
@@ -1919,23 +1919,23 @@ System.out.println(
 );
 ```
 
-Với provider đang trì hoãn collection đúng như mapping, trước access có thể là `false` và sau là `true`.
+With a provider deferring the collection as mapped, before access may print `false` and afterward `true`.
 
-**Nhưng:** nếu graph/fetch/cache đã tải collection sớm, kết quả ban đầu có thể là `true`. Đừng biến ví dụ thành một assertion cứng rằng LAZY **bắt buộc** phải trả `false` trước khi access trên mọi provider.
+**However:** if a graph/fetch/cache loaded the collection early, the initial result may be `true`. Do not turn the example into a rigid assertion that LAZY **must** return `false` before access across all providers.
 
-### 24.3. `isLoaded` không được dùng để đo số SQL
+### 24.3. `isLoaded` must not be used to measure SQL counts
 
-`isLoaded` cho biết trạng thái theo provider, **không trả số SELECT đã phát**. Cũng không chứng minh object graph transitively loaded tới mọi tầng.
+`isLoaded` reports state per the provider; it **does not report how many SELECTs fired**. Nor does it prove the object graph is transitively loaded to every depth.
 
-Để đo N+1 và query count, dùng SQL logging, JDBC observability hoặc provider statistics.
+To measure N+1 and query counts, use SQL logging, JDBC observability, or provider statistics.
 
-### 24.4. Cẩn thận với tên thuộc tính
+### 24.4. Be careful with attribute names
 
-`util.isLoaded(order, "lines")` dùng tên **persistent property/attribute của entity**, không dùng tên cột SQL `order_lines` hay getter name `getLines`.
+`util.isLoaded(order, "lines")` uses the entity's **persistent property/attribute name**, not the SQL table/column name `order_lines` or getter name `getLines`.
 
 ### 24.5. Hibernate-specific checks
 
-Trong Hibernate, có thể gặp:
+In Hibernate, you may see:
 
 ```java
 org.hibernate.Hibernate.isInitialized(
@@ -1943,7 +1943,7 @@ org.hibernate.Hibernate.isInitialized(
 );
 ```
 
-hoặc:
+or:
 
 ```java
 org.hibernate.Hibernate.initialize(
@@ -1951,13 +1951,13 @@ org.hibernate.Hibernate.initialize(
 );
 ```
 
-Đây là API Hibernate-specific, không portable JPA. `Hibernate.initialize` cần session/context thích hợp và có thể truy cập DB. Nếu dự án cam kết JPA portability, ưu tiên thiết kế fetch plan bằng JPQL/entity graph và dùng API chuẩn khi có thể.
+These are Hibernate-specific APIs, not portable JPA. `Hibernate.initialize` requires an active session/context and may hit the DB. If the project prioritizes JPA portability, prefer designing fetch plans with JPQL/entity graphs and using standard APIs when possible.
 
 ---
 
-## 25. Phân biệt “đã load một phần” với “đã có proxy/reference”
+## 25. Distinguishing "partially loaded" from "holding a proxy/reference"
 
-Một mô hình thường gặp:
+A common pattern:
 
 ```java
 PurchaseOrder order =
@@ -1966,28 +1966,28 @@ PurchaseOrder order =
 Customer customer = order.getCustomer();
 ```
 
-Có ba khả năng đáng nhớ:
+Three possibilities worth remembering:
 
-1. Customer đã managed trong context → reference có thể trỏ tới entity đã có.
-2. Customer chưa loaded nhưng provider tạo proxy/reference theo customer ID.
-3. Provider quyết định fetch sớm Customer → entity đã loaded.
+1. Customer is already managed in the context → the reference may point to the existing entity.
+2. Customer is not loaded yet, but the provider creates a proxy/reference by customer ID.
+3. The provider decides to fetch Customer early → the entity is already loaded.
 
-Trong trường hợp proxy:
+In the proxy case:
 
 ```java
-customer.getId();        // Có thể lấy ID từ proxy.
-customer.getFullName();  // Có thể kích hoạt SELECT.
+customer.getId();        // May read ID from the proxy.
+customer.getFullName();  // May trigger a SELECT.
 ```
 
-Nhưng không nên xây logic correctness dựa vào việc `getId()` luôn không query hoặc `getFullName()` luôn query. Bytecode enhancement, inheritance, provider strategy, cache và method implementation có thể thay đổi điều đó.
+Still, do not build correctness logic assuming `getId()` never queries or `getFullName()` always queries. Bytecode enhancement, inheritance, provider strategy, caching, and method implementations can change that.
 
-### 25.1. Proxy không phải entity dữ liệu rỗng
+### 25.1. A proxy is not an empty-data entity
 
-Một proxy/reference là một cách provider đại diện cho entity identity và khả năng lazy initialization. Nó **không có nghĩa** entity thật không tồn tại. Nếu ID không tồn tại, lỗi có thể xuất hiện khi buộc tải state.
+A proxy/reference is how a provider represents an entity identity and lazy-initialization capability. It **does not mean** the real entity does not exist. If the ID does not exist, an error may appear when forcing state load.
 
-### 25.2. `equals`/`hashCode` có thể tác động
+### 25.2. `equals`/`hashCode` can have an impact
 
-Một implementation như:
+An implementation like:
 
 ```java
 @Override
@@ -1999,15 +1999,15 @@ public boolean equals(Object other) {
 }
 ```
 
-là thiết kế rủi ro: equality có thể phát SQL, đụng LAZY association, gây N+1 hoặc lỗi detached.
+is a risky design: equality can issue SQL, touch LAZY associations, cause N+1, or fail when detached.
 
-Với entity, cân nhắc equality theo stable identity phù hợp domain và lifecycle; không đưa collection hay các quan hệ LAZY vào `equals`/`hashCode` một cách máy móc.
+For entities, base equality on a stable identity suited to the domain and lifecycle; do not blindly include collections or LAZY relationships in `equals`/`hashCode`.
 
 ---
 
-## 26. Khai báo EAGER có thể tải sớm nhưng vẫn sinh N+1
+## 26. Declaring EAGER can load early yet still produce N+1
 
-Ví dụ:
+Example:
 
 ```java
 @ManyToOne(fetch = FetchType.EAGER)
@@ -2015,7 +2015,7 @@ Ví dụ:
 private Customer customer;
 ```
 
-Một query:
+A query:
 
 ```java
 List<PurchaseOrder> orders = em.createQuery(
@@ -2024,7 +2024,7 @@ List<PurchaseOrder> orders = em.createQuery(
 ).getResultList();
 ```
 
-Một provider có thể thực hiện:
+A provider may execute:
 
 ```sql
 SELECT ... FROM purchase_orders;
@@ -2033,13 +2033,13 @@ SELECT ... FROM customers WHERE id = ?;
 SELECT ... FROM customers WHERE id = ?;
 ```
 
-để đáp ứng yêu cầu EAGER trong một tình huống truy vấn cụ thể.
+to fulfill the EAGER requirement in a specific query scenario.
 
-**Bài học:** `FetchType.EAGER` đảm bảo ý định dữ liệu cần được nạp theo semantics, không đảm bảo **hình dạng SQL tối ưu**.
+**Lesson:** `FetchType.EAGER` ensures the intent that data must be loaded per semantics, not an **optimal SQL shape**.
 
-### 26.1. Tối ưu EAGER vẫn cần query-level plan
+### 26.1. Optimizing EAGER still needs a query-level plan
 
-Nếu màn hình luôn cần customer name, có thể chủ động:
+If a screen always needs customer name, you can explicitly write:
 
 ```sql
 SELECT o
@@ -2047,19 +2047,19 @@ FROM PurchaseOrder o
 JOIN FETCH o.customer
 ```
 
-với association bắt buộc. Nếu có orders không có customer và cần giữ chúng, cân nhắc `LEFT JOIN FETCH`.
+for mandatory associations. If orders without customers exist and must be kept, consider `LEFT JOIN FETCH`.
 
-### 26.2. Tại sao nhiều dự án ưu tiên LAZY cho associations?
+### 26.2. Why do many projects prefer LAZY for associations?
 
-Vì nó giảm tình huống **một query đơn giản vô tình kéo toàn bộ graph**. Use case nào cần dữ liệu thì thể hiện nhu cầu đó bằng fetch join, entity graph hoặc projection.
+Because it reduces cases where **a simple query accidentally pulls in the entire graph**. Any use case needing data expresses that need via fetch join, entity graph, or projection.
 
-Nhưng đây là **nguyên tắc thiết kế phổ biến**, không phải luật rằng mọi relationship phải LAZY bất kể domain. Cần xem hợp đồng sử dụng và provider support, đặc biệt inverse one-to-one.
+Yet this is a **popular design principle**, not a rule that every relationship must be LAZY regardless of domain. Consider usage contracts and provider support, especially inverse one-to-one.
 
 ---
 
-## 27. Quan hệ `@ElementCollection` và thời điểm truy cập
+## 27. `@ElementCollection` relationships and access timing
 
-Không phải collection nào cũng chứa entity.
+Not every collection holds entities.
 
 ```java
 @ElementCollection(fetch = FetchType.LAZY)
@@ -2071,19 +2071,19 @@ Không phải collection nào cũng chứa entity.
 private Set<String> tags = new HashSet<>();
 ```
 
-Truy cập:
+Accessing:
 
 ```java
 product.getTags().contains("new");
 ```
 
-có thể cần truy vấn bảng `product_tags`.
+may need to query the `product_tags` table.
 
-Tùy provider có extension tối ưu chứa/size, thao tác `contains` có thể không phải load toàn collection, hoặc có thể load toàn bộ. Không thể suy luận chính xác SQL chỉ từ API Java Collection.
+Depending on whether the provider has contains/size optimizations, `contains` might not load the whole collection, or it might load all of it. You cannot infer exact SQL solely from the Java Collection API.
 
-### 27.1. Khi chỉ cần lọc theo tag, dùng JPQL
+### 27.1. When only filtering by tag, use JPQL
 
-Thay vì tải hàng nghìn Products rồi:
+Instead of loading thousands of Products and then:
 
 ```java
 products.stream()
@@ -2091,7 +2091,7 @@ products.stream()
     .toList();
 ```
 
-hãy cân nhắc:
+consider:
 
 ```sql
 SELECT DISTINCT p
@@ -2100,39 +2100,39 @@ JOIN p.tags t
 WHERE t = :tag
 ```
 
-Truy vấn thực hiện lọc tại DB, tránh một vòng lặp truy cập collection LAZY của mọi product.
+The query performs filtering in the DB, avoiding a loop touching the LAZY collection of every product.
 
-### 27.2. Collection embeddables
+### 27.2. Collection of embeddables
 
-`@ElementCollection` có thể chứa `@Embeddable`. Khi collection được nạp, các giá trị embeddable đi kèm; không được tự coi mỗi embeddable là managed entity có khóa chính độc lập.
+`@ElementCollection` can hold `@Embeddable` types. When the collection is loaded, the embeddable values come along; do not treat each embeddable as a managed entity with an independent primary key.
 
-Nếu giá trị embeddable chứa quan hệ, khả năng fetch nested fields còn phụ thuộc mapping tương ứng.
+If an embeddable value contains relationships, fetching nested fields still depends on the corresponding mappings.
 
 ---
 
-## 28. Fetch plan thay đổi theo đường gọi ứng dụng
+## 28. Fetch plans vary by application call path
 
-Một endpoint:
+One endpoint:
 
 ```text
 GET /orders
-  -> danh sách gọn
+  -> compact list
 ```
 
-có thể chỉ cần:
+may only need:
 
 ```text
 id, status, orderedAt
 ```
 
-Một endpoint khác:
+Another endpoint:
 
 ```text
 GET /orders/101
-  -> chi tiết đơn
+  -> order detail
 ```
 
-cần:
+needs:
 
 ```text
 order.customer.fullName
@@ -2140,11 +2140,11 @@ order.lines[*].product.name
 order.lines[*].quantity
 ```
 
-Hai endpoint cùng dùng entity `PurchaseOrder` nhưng **không nên có một fetch plan cố định tải toàn graph cho cả hai**.
+Both endpoints use the `PurchaseOrder` entity, yet **they should not share one fixed fetch plan loading the entire graph for both**.
 
-### 28.1. Thiết kế repository theo use case
+### 28.1. Designing repositories per use case
 
-Ví dụ API:
+Example API:
 
 ```java
 interface OrderReadRepository {
@@ -2157,62 +2157,62 @@ interface OrderReadRepository {
 }
 ```
 
-- `findSummaries` dùng DTO projection.
-- `findForDetails` dùng fetch plan phù hợp.
-- `countLinesByOrder` dùng aggregate query.
+- `findSummaries` uses a DTO projection.
+- `findForDetails` uses an appropriate fetch plan.
+- `countLinesByOrder` uses an aggregate query.
 
-Không chỉ có một method `findAll` rồi để mọi caller tùy ý duyệt object graph sau đó.
+Do not provide only a single `findAll` method and let every caller traverse the object graph arbitrarily afterward.
 
-### 28.2. “Kế hoạch tải” là hợp đồng giữa repository và caller
+### 28.2. The "fetch plan" is a contract between repository and caller
 
-Repository phải biết caller sẽ dùng những paths nào để tránh:
+The repository must know which paths the caller will use to avoid:
 
-- Lỗi detached LAZY.
-- N+1 ngoài dự kiến.
-- Tải quá nhiều dữ liệu.
-- Query phát sinh không kiểm soát từ view/serializer.
+- Detached LAZY failures.
+- Unexpected N+1.
+- Over-fetching data.
+- Uncontrolled queries triggered from views/serializers.
 
-Viết rõ nhu cầu đọc trong method name, DTO type hoặc query spec giúp team review nhanh hơn.
-
----
-
-## 29. Trường hợp nào việc truy cập LAZY không tạo SQL?
-
-Không nên đưa ra kết luận “LAZY = SELECT mới mỗi lần getter”.
-
-Ví dụ không phát SQL mới nếu:
-
-- Association đã được `JOIN FETCH` trong cùng query.
-- Entity graph đã yêu cầu tải association.
-- Association được truy cập và nạp ở lần trước.
-- Related entity đã ở persistence context theo cùng ID.
-- Provider phục vụ dữ liệu từ second-level cache.
-- Association null và provider xác định được điều đó từ FK/mapping.
-- Provider đã fetch sớm dù mapping LAZY.
-- Provider tối ưu operation mà không cần truy vấn riêng.
-- Dữ liệu association đã được đưa vào parent/collection bởi một plan/provider extension khác.
-
-### 29.1. Không phải mọi LAZY access đều load toàn collection
-
-Ví dụ `getLines().size()` trong một số provider có chế độ extra-lazy có thể dùng `COUNT(*)` để trả kích thước mà chưa nạp mọi OrderLine objects.
-
-Ví dụ `contains` có thể được tối ưu thành câu kiểm tra existence. Những hành vi này **không thuộc bảo đảm chung** của JPA collection API; cần xác nhận trên provider/version và test.
-
-### 29.2. Không phải mọi EAGER access đều tạo SQL tại thời điểm getter
-
-Nếu EAGER requirement đã được xử lý trong root loading, getter chỉ đọc memory.
-
-Điểm phân biệt: **khi nào dữ liệu được nạp** và **vì sao nó được nạp**, không chỉ có từ khóa LAZY/EAGER.
+Stating read needs clearly in method names, DTO types, or query specs helps teams review faster.
 
 ---
 
-## 30. Một bài thực hành quan sát SQL theo từng mốc
+## 29. When does accessing LAZY not generate SQL?
 
-Mục tiêu là nhìn thấy sự khác nhau giữa query ban đầu và truy cập association.
+Do not conclude "LAZY = a new SELECT on every getter."
 
-### 30.1. Thiết lập dữ liệu
+For example, no new SQL is issued if:
 
-Trong một database test cô lập, tạo Customer, Products và PurchaseOrders theo entity ví dụ.
+- The association was already `JOIN FETCH`ed in the same query.
+- An entity graph requested loading the association.
+- The association was accessed and loaded in an earlier call.
+- The related entity is already in the persistence context under the same ID.
+- The provider serves the data from the second-level cache.
+- The association is null and the provider determines that from the FK/mapping.
+- The provider fetched early despite the LAZY mapping.
+- The provider optimizes the operation without a separate query.
+- Association data was populated into the parent/collection by another plan/provider extension.
+
+### 29.1. Not every LAZY access loads the entire collection
+
+For instance, `getLines().size()` in some providers with extra-lazy mode can run `COUNT(*)` to return the size without loading all OrderLine objects.
+
+Similarly, `contains` may be optimized into an existence check. Such behaviors **are not general guarantees** of the JPA collection API; verify on your provider/version and test.
+
+### 29.2. Not every EAGER access generates SQL at getter time
+
+If the EAGER requirement was already handled during root loading, the getter simply reads memory.
+
+The distinction is **when data is loaded** and **why it is loaded**, not merely the LAZY/EAGER keywords.
+
+---
+
+## 30. A hands-on lab observing SQL at each milestone
+
+The goal is to see the difference between the initial query and association access.
+
+### 30.1. Setting up data
+
+In an isolated test database, create Customer, Products, and PurchaseOrders per the example entities.
 
 ```java
 EntityManager em = emf.createEntityManager();
@@ -2255,8 +2255,8 @@ try {
     );
     third.addLine(monitor, 1);
 
-    // CascadeType.PERSIST của PurchaseOrder.lines
-    // persist OrderLine mới cùng order.
+    // PurchaseOrder.lines CascadeType.PERSIST
+    // persists new OrderLines along with the order.
     em.persist(first);
     em.persist(second);
     em.persist(third);
@@ -2270,9 +2270,9 @@ try {
 }
 ```
 
-Chú ý: test dùng dữ liệu được tạo mới, nên ID không nhất thiết là 101/102/103 như bảng minh họa; những số đó chỉ là ví dụ giúp đọc SQL.
+Note: the test uses freshly generated data, so IDs are not necessarily 101/102/103 as in the illustrative tables; those numbers were just examples to make reading SQL easier.
 
-### 30.2. Mở context mới để tránh identity map đã có
+### 30.2. Open a fresh context to avoid an existing identity map
 
 ```java
 EntityManager em = emf.createEntityManager();
@@ -2333,16 +2333,16 @@ try {
 }
 ```
 
-Khi quan sát log SQL:
+When observing the SQL log:
 
-- Ghi nhận câu SQL từ T0 đến T1.
-- Ghi nhận câu SQL giữa T1 và T2 (nếu có; `isLoaded` không phải thao tác ép fetch).
-- Ghi nhận câu SQL từ T2 đến T3.
-- Ghi nhận loaded state trước/sau.
+- Record the SQL from T0 to T1.
+- Record the SQL between T1 and T2 (if any; `isLoaded` does not force fetching).
+- Record the SQL from T2 to T3.
+- Record loaded state before/after.
 
-Không đặt kỳ vọng cứng là **chính xác 1 + N SQL** vì provider có thể batch, cache, dùng extra-lazy count, fetch sớm hoặc kế hoạch khác.
+Do not set a rigid expectation of **strictly 1 + N SQL** because the provider may batch, cache, use extra-lazy count, fetch early, or follow another plan.
 
-### 30.3. Chạy lần hai với `LEFT JOIN FETCH`
+### 30.3. Second run with `LEFT JOIN FETCH`
 
 ```java
 List<PurchaseOrder> orders = em.createQuery(
@@ -2356,18 +2356,18 @@ List<PurchaseOrder> orders = em.createQuery(
 ).getResultList();
 
 for (PurchaseOrder order : orders) {
-    // Lines được query yêu cầu fetch.
+    // Lines were requested to be fetched by the query.
     System.out.println(order.getLines().size());
 }
 ```
 
-So sánh SQL log và số rows được trả giữa hai phương án. Nếu đo trong cùng EntityManager ngay sau lần thử trước, dữ liệu có thể đã loaded, khiến so sánh không công bằng. Dùng context mới/cấu hình cache thích hợp cho mỗi lượt.
+Compare SQL logs and returned row counts between the two approaches. Measuring in the same EntityManager right after the previous run means data may already be loaded, making the comparison unfair. Use a fresh context and proper cache configuration for each run.
 
 ---
 
-## 31. Viết integration test với `isLoaded`
+## 31. Writing an integration test with `isLoaded`
 
-Một test cơ bản kiểm tra nhu cầu fetch tường minh:
+A basic test verifying an explicit fetch requirement:
 
 ```java
 @Test
@@ -2398,48 +2398,48 @@ void fetchJoinMakesLinesAvailableAfterDetach() {
         em.close();
     }
 
-    // Collection được yêu cầu fetch trước khi detach.
+    // Collection was requested to be fetched before detaching.
     assertNotNull(order.getLines());
     assertFalse(order.getLines().isEmpty());
 }
 ```
 
-`knownOrderId` là fixture ID của order có ít nhất một line; nếu fixture có zero lines, assertion `assertFalse(isEmpty())` sẽ không phù hợp.
+`knownOrderId` is a fixture ID of an order with at least one line; if the fixture has zero lines, `assertFalse(isEmpty())` would not be appropriate.
 
-### 31.1. Test LAZY nên tránh áp đặt điều provider không hứa
+### 31.1. LAZY tests should avoid imposing guarantees the provider does not promise
 
-Một test:
+A test:
 
 ```java
 assertFalse(util.isLoaded(order, "customer"));
 ```
 
-ngay sau `em.find` có thể thất bại trên provider được phép fetch association sớm dù khai báo LAZY.
+right after `em.find` can fail on a provider permitted to fetch the association early despite LAZY being declared.
 
-Nếu mục tiêu test là **đúng semantics nghiệp vụ** và không bị lỗi ngoài transaction, nên kiểm tra attributes cần dùng được loaded theo fetch plan hoặc DTO trả đủ dữ liệu.
+If the test goal is **correct business semantics** and avoiding failures outside transactions, verify that needed attributes are loaded per the fetch plan or that DTOs return complete data.
 
-Nếu mục tiêu test là **hiệu năng trên provider cụ thể**, có thể thêm assertions query count/loaded state theo bản provider đã chọn, nhưng không mô tả chúng như luật bắt buộc của JPA chuẩn.
+If the test goal is **performance on a specific provider**, you can add query-count/loaded-state assertions for the chosen provider version, without describing them as mandatory standard JPA rules.
 
-### 31.2. Test số SQL là integration test, không phải unit test đơn thuần
+### 31.2. SQL count tests are integration tests, not plain unit tests
 
-Một unit test mock `EntityManager` không thể chứng minh thời điểm JDBC thực thi SQL.
+A unit test mocking `EntityManager` cannot prove when JDBC executes SQL.
 
-Để kiểm chứng thực tế cần:
+Real verification requires:
 
-- JPA provider thật.
-- Database test phù hợp.
-- Fixture xác định.
-- SQL logging hoặc query counter.
-- Kiểm soát cache.
-- Transaction/context boundaries chính xác.
+- A real JPA provider.
+- A suitable test database.
+- A deterministic fixture.
+- SQL logging or a query counter.
+- Cache control.
+- Accurate transaction/context boundaries.
 
 ---
 
-## 32. Theo dõi số SQL bằng provider instrumentation
+## 32. Monitoring SQL counts via provider instrumentation
 
 ### 32.1. SQL logging
 
-Bật SQL logging qua cấu hình provider trong môi trường development/test để quan sát:
+Enable SQL logging via provider configuration in dev/test environments to observe:
 
 ```text
 T0  SELECT orders
@@ -2448,11 +2448,11 @@ T2  SELECT order_lines WHERE order_id = ?
 T3  SELECT products WHERE id = ?
 ```
 
-Không dựa vào log SQL trong production ở mức quá chi tiết nếu nó gây lộ dữ liệu hoặc tạo overhead lớn.
+Do not rely on overly detailed SQL logging in production if it risks exposing data or creating heavy overhead.
 
 ### 32.2. Hibernate Statistics (extension)
 
-Trong dự án Hibernate, có thể dùng statistics:
+In a Hibernate project, you can use statistics:
 
 ```java
 org.hibernate.SessionFactory sessionFactory =
@@ -2466,63 +2466,63 @@ statistics.clear();
 long before =
     statistics.getPrepareStatementCount();
 
-// Thực thi use case cần đo.
+// Execute the use case being measured.
 
 long executedStatements =
     statistics.getPrepareStatementCount() - before;
 ```
 
-Để statistics hoạt động đúng, cần cấu hình bật metrics phù hợp (ví dụ `hibernate.generate_statistics`). Các counter có thể thuộc phạm vi SessionFactory, nên test chạy song song có thể ảnh hưởng kết quả.
+For statistics to work properly, enable the corresponding metrics setting (e.g., `hibernate.generate_statistics`). Counters can be scoped to the `SessionFactory`, so parallel tests may affect measurements.
 
-Đây là **Hibernate-specific**, không phải API JPA portable.
+This is **Hibernate-specific**, not a portable JPA API.
 
 ### 32.3. JDBC-level metrics
 
-Có thể đo round trips bằng proxy datasource hoặc instrumentation/tracing JDBC trong integration tests.
+You can measure round-trips using a datasource proxy or JDBC instrumentation/tracing in integration tests.
 
-Ưu điểm: quan sát SQL thực tế, kể cả query phát sinh từ serializer hoặc lazy collections, thay vì chỉ xem một JPQL string ban đầu.
+Advantage: observes actual SQL, including queries triggered by serializers or lazy collections, rather than looking only at an initial JPQL string.
 
-### 32.4. Số SQL ít không phải mục tiêu cuối
+### 32.4. Fewer SQL statements is not the ultimate goal
 
-Ngoài statement count, còn cần quan sát:
+Beyond statement counts, also observe:
 
 - SQL execution time.
-- Số rows và bytes trả về.
-- Kích thước entity graph.
-- Memory và garbage collection.
+- Number of rows and bytes returned.
+- Entity graph size.
+- Memory and garbage collection.
 - Database lock/connection usage.
-- Cache hit/miss.
-- Tổng request latency.
+- Cache hits/misses.
+- Total request latency.
 
-Một JOIN FETCH khổng lồ có thể chỉ phát một SQL nhưng vẫn chậm.
+A massive JOIN FETCH might issue only one SQL statement yet still be slow.
 
 ---
 
-## 33. Cách xử lý lỗi lazy initialization đúng tầng
+## 33. Handling lazy initialization errors at the right layer
 
-Khi gặp:
+When encountering:
 
 ```text
 could not initialize proxy - no Session
 ```
 
-đừng chỉ sửa nhanh bằng cách đổi:
+do not apply a quick fix by changing:
 
 ```java
 @OneToMany(fetch = FetchType.EAGER)
 ```
 
-vì có thể biến mọi query load parent thành tải collection lớn.
+because it can make every query loading the parent load a large collection.
 
-### 33.1. Hỏi use case cần trường nào
+### 33.1. Ask which fields the use case needs
 
-Nếu response chỉ cần `customerName`, dùng query DTO có join `Customer`.
+If the response only needs `customerName`, use a DTO query joining `Customer`.
 
-Nếu response cần `lines`, dùng fetch join hoặc entity graph cho query chi tiết.
+If the response needs `lines`, use a fetch join or entity graph for the detail query.
 
-Nếu response cần nested `lines.product.name`, khai báo fetch path hoặc DTO thích hợp cho Product.
+If the response needs nested `lines.product.name`, declare an appropriate fetch path or DTO for Product.
 
-### 33.2. Giữ việc mapping DTO trong transaction có chủ đích
+### 23.2. Keep DTO mapping inside an intentional transaction
 
 ```java
 @Transactional(readOnly = true)
@@ -2532,59 +2532,59 @@ public OrderDetailsDto getDetails(Long id) {
 }
 ```
 
-`findForDetails` phải được thiết kế để trả dữ liệu cần cho mapper, không để mapper vô tình gây N+1.
+`findForDetails` must be designed to return the data the mapper needs, rather than letting the mapper accidentally cause N+1.
 
-### 33.3. Không dùng “bật session mọi nơi” làm giải pháp mặc định
+### 33.3. Do not use "open session everywhere" as a default fix
 
-Các kỹ thuật mở session trong view, mở temporary session hoặc cho phép lazy loading ngoài transaction có thể khiến lỗi biến mất nhưng chi phí/truy vấn ẩn vẫn tồn tại.
+Techniques that open sessions in views, open temporary sessions, or allow lazy loading outside transactions may make the exception vanish while hidden query costs remain.
 
-Chúng có thể có use case phù hợp, nhưng nên hiểu rõ consistency, connection use và layering trước khi bật.
+They may fit specific use cases, but understand consistency, connection usage, and layering clearly before enabling them.
 
 ---
 
-## 34. Những lỗi thường gặp khi đánh giá thời điểm tải dữ liệu
+## 34. Common mistakes when evaluating data loading timing
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| `findAll()` nhanh nhưng API rất chậm | Serializer/service lần đầu duyệt LAZY associations. | Đo toàn request, dùng DTO/query fetch plan theo use case. |
-| `getLines().size()` sinh SQL | Collection chưa loaded; size cần dữ liệu. | Aggregate query nếu chỉ cần count; fetch khi cần toàn collection. |
-| `getCustomer().getName()` sinh SQL | To-one LAZY/proxy chưa initialized. | DTO JOIN, fetch join hoặc graph khi caller cần name. |
-| Không thấy SQL khi truy cập LAZY | Association đã loaded/cache hoặc provider fetch sớm. | Kiểm tra context/cache/query plan; đừng coi đó là sai. |
-| `@ManyToOne` tự tải Customer dù chưa gọi getter | Default EAGER. | Đánh dấu LAZY khi phù hợp và verify provider. |
-| `@OneToOne(fetch=LAZY)` vẫn query sớm | Inverse side/optional null detection/enhancement hạn chế. | Đánh giá mapping, enhancement, DTO và provider behavior. |
-| `@Basic(fetch=LAZY)` vẫn SELECT LOB | Provider chưa/defer basic lazy không được thực hiện. | Bytecode enhancement, tách entity hoặc projection. |
-| `@PostLoad` làm query tăng nhiều | Callback chạm vào LAZY association. | Tránh traversing object graph trong lifecycle callback. |
-| `toString()` làm chậm logging | Method đọc collection hoặc nested properties. | Chỉ log ID/basic fields. |
-| JSON trả entity gây N+1 | Serializer gọi getters theo graph. | DTO response, fetch plan và giới hạn depth. |
-| JSON serialize vòng lặp | Bidirectional associations. | DTO, serializer policies; không trả toàn graph. |
-| `LazyInitializationException` sau controller | Context đóng trước khi access LAZY. | Fetch/projection trong service boundary. |
-| Trong cùng `EntityManager`, `find` lần hai không query | First-level cache trả managed instance. | Đo bằng context mới nếu cần. |
-| Test `LAZY` đôi khi loaded = true | LAZY là hint; provider/cache/fetch graph. | Không assert false portable, kiểm thử semantics cần bảo đảm. |
-| `JOIN` không tránh N+1 | JOIN thường không yêu cầu initialization. | `JOIN FETCH`/entity graph/DTO. |
-| `JOIN FETCH` không lấy order không có line | Dùng INNER fetch join. | Dùng `LEFT JOIN FETCH`. |
-| Page 20 orders chỉ có vài root | Collection fetch join nhân SQL rows trước pagination. | Phân trang IDs rồi fetch. |
-| Query fetch nhiều collections trả quá nhiều rows | Cartesian multiplication giữa collections. | Fetch từng phần, batch/DTO. |
-| `EAGER` nhưng vẫn N+1 | Provider dùng secondary selects để đáp ứng EAGER. | Query-level fetch plan/DTO. |
-| Truy cập lại association vẫn phát SQL trên context mới | First-level cache chỉ sống trong context cũ. | Hiểu boundaries, không giả định cache toàn hệ thống. |
-| Association loaded nhưng child.product chưa loaded | Fetch chỉ một cấp trong graph. | Xác định nested paths cần thiết. |
-| `getReference` không tránh SELECT | Truy cập non-ID state hoặc provider kiểm tra sớm. | Không dùng getReference như cam kết zero queries. |
-| Sau `em.clear()` không load được LAZY | Entity đã detached. | Nạp trước khi detach hoặc query lại. |
-| `merge` không “mở khóa” toàn LAZY graph | Merge state không phải fetch-all. | Query theo use case. |
-| Count lines bằng Java rất tốn kém | Load nhiều collections chỉ để tính size. | `COUNT` + `GROUP BY`/projection. |
-| N+1 không lộ trong test | Fixture ít dữ liệu, cache đã warm. | Nhiều roots, context mới, đo query count. |
-| Một request thấy dữ liệu root và lines ở thời điểm khác | LAZY SQL chạy sau; isolation cho phép thay đổi. | Transaction/snapshot policy phù hợp. |
-| `@Transactional(readOnly=true)` không giải quyết N+1 | Transaction mode không thay fetch plan. | Query-level fetch planning. |
-| Chỉ tối ưu xuống một SQL nhưng chậm hơn | JOIN rows quá lớn, memory cao. | Đo rows/latency; batch fetch hoặc DTO. |
+| `findAll()` is fast yet API is very slow | Serializer/service first traverses LAZY associations. | Measure full request; use DTO/query fetch plan per use case. |
+| `getLines().size()` emits SQL | Collection unloaded; size needs data. | Aggregate query if only count needed; fetch when whole collection needed. |
+| `getCustomer().getName()` emits SQL | To-one LAZY/proxy uninitialized. | DTO JOIN, fetch join, or graph when caller needs name. |
+| No SQL seen when accessing LAZY | Association already loaded/cached or provider fetched early. | Check context/cache/query plan; do not assume it is wrong. |
+| `@ManyToOne` auto-loads Customer without calling getter | Default is EAGER. | Mark LAZY when appropriate and verify provider. |
+| `@OneToOne(fetch=LAZY)` still queries early | Inverse side/optional null detection/enhancement limits. | Evaluate mapping, enhancement, DTO, and provider behavior. |
+| `@Basic(fetch=LAZY)` still SELECTs LOB | Provider did not defer basic lazy field. | Bytecode enhancement, split entity, or projection. |
+| `@PostLoad` causes query spikes | Callback touches LAZY association. | Avoid traversing object graphs in lifecycle callbacks. |
+| `toString()` slows down logging | Method reads collections or nested properties. | Log only ID/basic fields. |
+| Returning entity as JSON causes N+1 | Serializer invokes getters across graph. | DTO response, fetch plan, and depth limits. |
+| JSON serialization infinite loop | Bidirectional associations. | DTOs, serializer policies; do not return entire graph. |
+| `LazyInitializationException` after controller | Context closed before LAZY access. | Fetch/project inside service boundary. |
+| Inside same `EntityManager`, second `find` does not query | First-level cache returns managed instance. | Measure with fresh context if needed. |
+| Test for `LAZY` sometimes shows loaded = true | LAZY is a hint; provider/cache/fetch graph. | Do not assert portable false; test guaranteed semantics. |
+| `JOIN` does not prevent N+1 | Regular JOIN does not require initialization. | `JOIN FETCH`/entity graph/DTO. |
+| `JOIN FETCH` omits orders without lines | Used INNER fetch join. | Use `LEFT JOIN FETCH`. |
+| Page of 20 orders contains only a few roots | Collection fetch join multiplies SQL rows before pagination. | Paginate IDs then fetch. |
+| Query fetching multiple collections returns too many rows | Cartesian multiplication across collections. | Fetch in parts, batch/DTO. |
+| `EAGER` yet still N+1 | Provider uses secondary selects to satisfy EAGER. | Query-level fetch plan/DTO. |
+| Re-accessing association still emits SQL in new context | First-level cache lives only in old context. | Understand boundaries; do not assume system-wide cache. |
+| Association loaded yet `child.product` unloaded | Fetch covered only one level in the graph. | Specify needed nested paths. |
+| `getReference` does not avoid SELECT | Accessing non-ID state or provider checks early. | Do not use `getReference` as a zero-query promise. |
+| After `em.clear()`, cannot load LAZY | Entity is detached. | Load before detaching or re-query. |
+| `merge` does not "unlock" whole LAZY graph | Merging state is not fetch-all. | Query per use case. |
+| Counting lines in Java is very expensive | Loading many collections just to get size. | `COUNT` + `GROUP BY`/projection. |
+| N+1 hidden in tests | Small fixture data, warm cache. | Many roots, fresh context, measure query counts. |
+| Single request sees root and lines from different points in time | LAZY SQL ran later; isolation allowed changes. | Appropriate transaction/snapshot policy. |
+| `@Transactional(readOnly=true)` does not solve N+1 | Transaction mode does not alter fetch plan. | Query-level fetch planning. |
+| Optimizing down to one SQL made it slower | JOIN rows too large, high memory. | Measure rows/latency; batch fetch or DTO. |
 
 ---
 
-## 35. Quy trình thiết kế fetch plan từ nhu cầu truy cập thuộc tính
+## 35. Process for designing a fetch plan from attribute access needs
 
-Thay vì bắt đầu bằng việc sửa annotation EAGER/LAZY, hãy thực hiện theo thứ tự.
+Instead of starting by toggling EAGER/LAZY annotations, proceed in order.
 
-### Bước 1 — Liệt kê những thuộc tính caller thật sự dùng
+### Step 1 — List the attributes the caller actually uses
 
-Ví dụ màn hình Order detail:
+Example Order detail screen:
 
 ```text
 o.id
@@ -2595,42 +2595,42 @@ o.lines[*].quantity
 o.lines[*].product.name
 ```
 
-Đừng dùng mô tả mơ hồ “cần order và các thứ liên quan”.
+Do not use vague descriptions like "needs order and related stuff."
 
-### Bước 2 — Xác định lúc nào caller truy cập
+### Step 2 — Identify when the caller accesses them
 
-- Ngay trong repository?
-- Trong service mapper?
-- Trong controller?
-- Trong JSON serializer?
-- Sau khi context đóng?
-- Trong vòng lặp hàng nghìn entities?
-- Trong logger/toString?
+- Right in the repository?
+- Inside a service mapper?
+- In the controller?
+- Inside a JSON serializer?
+- After the context closes?
+- Inside a loop over thousands of entities?
+- Inside a logger/`toString`?
 
-Tác động tới nơi SQL có thể chạy.
+This affects where SQL may execute.
 
-### Bước 3 — Chọn kết quả cần trả
+### Step 3 — Choose the return shape
 
-- **DTO** nếu chỉ đọc.
-- **Entity** nếu cần managed lifecycle/domain method.
-- **Aggregate** nếu chỉ cần count/sum.
-- **Paged root IDs** nếu kết quả là trang danh sách.
+- **DTO** if read-only.
+- **Entity** if managed lifecycle/domain methods are needed.
+- **Aggregate** if only count/sum is needed.
+- **Paged root IDs** if the result is a paginated list.
 
-### Bước 4 — Chọn công cụ fetch
+### Step 4 — Choose the fetch tool
 
-- `JOIN FETCH` nếu association cần và kích thước graph phù hợp.
-- Entity graph nếu cần reuse fetch paths theo use case.
-- Batch/subselect fetch nếu lazy associations được truy cập theo nhóm và provider hỗ trợ.
-- Query projection nếu cần vài trường.
-- Query theo bước nếu cần pagination + collection.
+- `JOIN FETCH` if the association is needed and graph size fits.
+- Entity graph if fetch paths need reuse per use case.
+- Batch/subselect fetch if lazy associations are accessed in groups and the provider supports it.
+- Query projection if only a few fields are needed.
+- Stepped queries if pagination + collections are needed.
 
-### Bước 5 — Chỉ định transaction/context boundary
+### Step 5 — Specify the transaction/context boundary
 
-Không để thành công của request phụ thuộc ngẫu nhiên vào việc serializer còn session mở hay không.
+Do not let request success depend accidentally on whether the serializer still has an open session.
 
-### Bước 6 — Đo SQL và rows
+### Step 6 — Measure SQL and rows
 
-Đo tại:
+Measure at:
 
 ```text
 root query
@@ -2639,37 +2639,37 @@ root query
   -> serialization
 ```
 
-Không chỉ đo phương thức repository.
+Do not measure only the repository method.
 
-### Bước 7 — Kiểm thử dữ liệu không đồng đều
+### Step 7 — Test with uneven data
 
-Fixture nên có:
+Fixtures should include:
 
-- Order không có line.
-- Order chỉ có một line.
-- Order có nhiều lines.
-- Nhiều orders dùng chung Product.
-- Nhiều orders cùng Customer.
-- Quan hệ tùy chọn null (ở mô hình có optional association).
-- Trang dữ liệu có root sở hữu nhiều children.
+- Orders with no lines.
+- Orders with a single line.
+- Orders with many lines.
+- Multiple orders sharing the same Product.
+- Multiple orders for the same Customer.
+- Null optional relationships (in models with optional associations).
+- A data page containing a root with many children.
 
-Bằng cách đó, N+1, duplicate roots, LEFT/INNER fetch differences và lỗi detached dễ xuất hiện hơn.
+That way, N+1, duplicate roots, LEFT/INNER fetch differences, and detached failures surface easily.
 
 ---
 
-## 36. Bài tập thực hành có lời giải
+## 36. Practice exercises with solutions
 
-### Bài 1 — Truy cập basic field
+### Exercise 1 — Accessing a basic field
 
-**Đề:** truy vấn `SELECT o FROM PurchaseOrder o`, sau đó gọi `o.getStatus()`. Nếu `status` là basic field EAGER đã nạp, có bắt buộc SELECT mới không?
+**Problem:** Query `SELECT o FROM PurchaseOrder o`, then call `o.getStatus()`. If `status` is an already-loaded EAGER basic field, must a new SELECT run?
 
-**Lời giải:** Không. Thông thường getter đọc state sẵn có. Nhưng code instrumentation vẫn cần phân biệt SQL root query từ trước và bất kỳ provider fetch phát sinh khác.
+**Solution:** No. Normally the getter reads already-present state. Still, code instrumentation should distinguish the earlier root query SQL from any other provider-triggered fetch.
 
-### Bài 2 — Tại sao `getLines().size()` có thể phát SQL?
+### Exercise 2 — Why can `getLines().size()` emit SQL?
 
-**Lời giải:** Vì size phụ thuộc collection chưa loaded. Provider có thể tải collection hoặc dùng một COUNT optimization riêng. Không thể kết luận một SQL shape duy nhất chỉ từ JPA annotation.
+**Solution:** Because size depends on an unloaded collection. The provider may load the collection or use a dedicated COUNT optimization. You cannot deduce one fixed SQL shape from JPA annotations alone.
 
-### Bài 3 — Hai orders không có line bị mất sau query
+### Exercise 3 — Two orders without lines disappeared after a query
 
 **Query:**
 
@@ -2679,15 +2679,15 @@ FROM PurchaseOrder o
 JOIN FETCH o.lines
 ```
 
-**Lời giải:** INNER FETCH JOIN chỉ giữ orders có join match; dùng `LEFT JOIN FETCH` nếu cần cả orders có collection rỗng.
+**Solution:** An INNER FETCH JOIN keeps only orders with a join match; use `LEFT JOIN FETCH` if orders with empty collections are needed too.
 
-### Bài 4 — Service trả entity, controller đọc lines sau khi context đóng
+### Exercise 4 — Service returns entity, controller reads lines after context closes
 
-**Lời giải:** Có nguy cơ lazy initialization failure. Query/fetch dữ liệu cần trong service boundary và map sang DTO, hoặc quản lý context/transaction phù hợp; không chữa mặc định bằng EAGER mọi relations.
+**Solution:** Risk of lazy initialization failure. Query/fetch needed data within the service boundary and map to a DTO, or manage context/transaction properly; do not fix by defaulting all relations to EAGER.
 
-### Bài 5 — Chỉ cần tên customer cho 500 orders
+### Exercise 5 — Only need customer name for 500 orders
 
-**Lời giải:** Dùng projection:
+**Solution:** Use a projection:
 
 ```sql
 SELECT NEW com.example.fetch.OrderSummary(
@@ -2697,11 +2697,11 @@ FROM PurchaseOrder o
 JOIN o.customer c
 ```
 
-Tránh duyệt 500 orders rồi lazy-load customer name ở Java nếu không cần entity graph.
+Avoid iterating 500 orders and lazy-loading customer names in Java if the entity graph is not needed.
 
-### Bài 6 — Chỉ cần số line của mỗi order
+### Exercise 6 — Only need the line count per order
 
-**Lời giải:**
+**Solution:**
 
 ```sql
 SELECT o.id, COUNT(l)
@@ -2710,9 +2710,9 @@ LEFT JOIN o.lines l
 GROUP BY o.id
 ```
 
-Với order không có line, `COUNT(l)` trả 0. Nếu chỉ cần count, không cần khởi tạo toàn bộ collection.
+For an order with no lines, `COUNT(l)` returns 0. If only the count is needed, do not initialize the entire collection.
 
-### Bài 7 — Đã JOIN nhưng collection vẫn LAZY
+### Exercise 7 — Already JOINed, yet the collection is still LAZY
 
 **Query:**
 
@@ -2723,196 +2723,196 @@ JOIN o.lines l
 WHERE l.quantity > 2
 ```
 
-**Lời giải:** JOIN thường dùng để lọc, không phải fetch declaration. Muốn fetch collection cần query-level fetch plan, nhưng không tùy tiện filter JOIN FETCH gây partial collection.
+**Solution:** Regular JOIN is for filtering, not a fetch declaration. To fetch the collection, use a query-level fetch plan, without arbitrarily filtering a `JOIN FETCH` to cause a partial collection.
 
-### Bài 8 — EAGER to-one vẫn nhiều SQL
+### Exercise 8 — EAGER to-one still emits multiple SQLs
 
-**Lời giải:** EAGER yêu cầu nạp association, không chỉ định số JOIN SQL. Provider có thể dùng secondary queries; dùng fetch join/graph/projection khi use case cần SQL shape tốt hơn.
+**Solution:** EAGER requires loading the association; it does not specify SQL JOIN counts. The provider can use secondary queries; use fetch join/graph/projection when the use case needs a better SQL shape.
 
-### Bài 9 — `@Basic(fetch=LAZY)` của LOB không hoạt động
+### Exercise 9 — `@Basic(fetch=LAZY)` on a LOB does not work
 
-**Lời giải:** LAZY basic field là hint và có thể cần bytecode enhancement. Nếu bắt buộc không đọc LOB trong list view, dùng scalar/DTO projection hoặc tách LOB thành entity/bảng riêng.
+**Solution:** LAZY basic fields are a hint and may need bytecode enhancement. If omitting the LOB in list views is mandatory, use a scalar/DTO projection or split the LOB into a separate entity/table.
 
-### Bài 10 — Cùng code getter chạy nhanh trong test, chậm ở production
+### Exercise 10 — Same getter code runs fast in tests, slow in production
 
-**Lời giải:** Test có ít data và warm cache, còn production có nhiều roots và cold cache. Đo query count/rows theo use case với context mới và fixture đủ lớn.
+**Solution:** Tests have small data and warm caches, whereas production has many roots and cold caches. Measure query counts/rows per use case with a fresh context and adequately sized fixtures.
 
-### Bài 11 — Hai requests cùng order nhưng SQL khác nhau
+### Exercise 11 — Two requests for the same order produce different SQL
 
-**Lời giải:** Một request đã fetch association bằng entity graph hoặc có cache entry, request kia chưa; hoặc transaction/context/provider plan khác. Không chỉ xem entity annotation, phải xem **query và môi trường truy cập**.
+**Solution:** One request fetched the association via an entity graph or had a cache entry while the other did not; or transaction/context/provider plans differed. Look not only at entity annotations, but also at **the query and access environment**.
 
-### Bài 12 — `@PostLoad` của root làm nạp collection
+### Exercise 12 — `@PostLoad` on root causes collection loading
 
-**Lời giải:** Callback của root có thể truy cập LAZY field và kích hoạt SQL. Callback không phải nơi phù hợp để duyệt mọi relationships nếu muốn điều khiển fetch plan tường minh.
+**Solution:** A root callback can access a LAZY field and trigger SQL. Callbacks are not the right place to traverse relationships if you want explicit control over fetch plans.
 
-### Bài 13 — Muốn phân trang orders kèm lines
+### Exercise 13 — Wanting to paginate orders along with lines
 
-**Lời giải:** Chọn page IDs trước; sau đó fetch lines cho page roots. Không phân trang trực tiếp collection fetch join một cách máy móc.
+**Solution:** Select page IDs first; then fetch lines for the page roots. Do not mechanically paginate a collection fetch join directly.
 
-### Bài 14 — Một order đã nạp lines, có chắc `product.name` đọc được sau detach?
+### Exercise 14 — An order loaded `lines`; is `product.name` guaranteed readable after detach?
 
-**Lời giải:** Không. `lines` loaded chỉ nói collection đã nạp; `line.product` có thể vẫn LAZY. Cần fetch nested path hoặc DTO.
+**Solution:** No. `lines` being loaded only means the collection is loaded; `line.product` can still be LAZY. Fetch the nested path or use a DTO.
 
-### Bài 15 — Có thể dùng `PersistenceUnitUtil.isLoaded` để chứng minh không có SQL?
+### Exercise 15 — Can `PersistenceUnitUtil.isLoaded` prove zero SQL ran?
 
-**Lời giải:** Không. Nó quan sát loaded state. Dữ liệu có thể được nạp từ cache mà không SQL, hoặc đã được nạp bởi query trước đó. Để đo SQL dùng instrumentation.
+**Solution:** No. It observes loaded state. Data may have been loaded from cache without SQL, or loaded by an earlier query. Use instrumentation to measure SQL.
 
-### Bài 16 — Truy cập LAZY ở thời điểm khác nhau có thể thấy dữ liệu khác không?
+### Exercise 16 — Can accessing LAZY at different times observe different data?
 
-**Lời giải:** Có thể, nếu các SELECT xảy ra khác thời điểm và transaction isolation cho phép nhìn thấy commits mới. Fetch plan và transaction consistency cần được thiết kế cùng nhau.
+**Solution:** Possibly, if SELECTs run at different times and transaction isolation permits seeing newly committed writes. Fetch plans and transaction consistency must be designed together.
 
 ---
 
-## 37. Câu hỏi tự kiểm tra
+## 37. Self-check questions
 
-**1. LAZY có nghĩa mọi association getter luôn phát SELECT riêng?**
+**1. Does LAZY mean every association getter always issues a separate SELECT?**
 
-Không. Getter có thể trả wrapper/reference, dữ liệu có thể đã loaded/cached, hoặc provider dùng chiến lược khác.
+No. The getter may return a wrapper/reference, data may already be loaded/cached, or the provider may use another strategy.
 
-**2. EAGER có nghĩa một câu `JOIN` SQL?**
+**2. Does EAGER mean a single SQL `JOIN` statement?**
 
-Không. Provider có thể dùng secondary selects.
+No. The provider can use secondary selects.
 
-**3. `@ManyToOne` mặc định gì?**
+**3. What does `@ManyToOne` default to?**
 
 EAGER.
 
-**4. `@OneToMany` mặc định gì?**
+**4. What does `@OneToMany` default to?**
 
 LAZY.
 
-**5. `@Basic(fetch=LAZY)` có bảo đảm không đọc LOB trong SELECT đầu tiên không?**
+**5. Does `@Basic(fetch=LAZY)` guarantee the LOB is not read in the first SELECT?**
 
-Không tuyệt đối; LAZY basic là hint, phụ thuộc provider/enhancement.
+Not absolutely; LAZY basic is a hint depending on provider/enhancement.
 
-**6. Vì sao một vòng lặp `getLines()` gây N+1?**
+**6. Why does a loop calling `getLines()` cause N+1?**
 
-Mỗi root có LAZY collection chưa loaded có thể kích hoạt SELECT riêng khi lần đầu sử dụng.
+Each root with an unloaded LAZY collection can trigger a separate SELECT on first use.
 
-**7. `JOIN o.lines` và `JOIN FETCH o.lines` khác gì?**
+**7. How do `JOIN o.lines` and `JOIN FETCH o.lines` differ?**
 
-JOIN tạo kết hợp để lọc/projection; JOIN FETCH yêu cầu nạp association.
+JOIN creates a join for filtering/projection; JOIN FETCH requests loading the association.
 
-**8. Nếu phải giữ orders chưa có lines, chọn loại fetch join nào?**
+**8. To keep orders that have no lines, which fetch join type should you choose?**
 
 LEFT JOIN FETCH.
 
-**9. Vì sao không JOIN FETCH tất cả collection?**
+**9. Why not JOIN FETCH every collection?**
 
-Có thể nhân bội SQL rows, khó pagination, tốn memory và tải quá dữ liệu cần.
+It can multiply SQL rows, complicate pagination, consume memory, and load more data than needed.
 
-**10. Khi nào DTO là giải pháp fetch timing đơn giản nhất?**
+**10. When is a DTO the simplest fetch-timing solution?**
 
-Khi caller chỉ cần vài scalar fields và không cần managed entity graph.
+When the caller needs only a few scalar fields and does not need a managed entity graph.
 
-**11. `em.close()` có làm dữ liệu đã loaded biến mất khỏi object Java không?**
+**11. Does `em.close()` erase already-loaded data from the Java object?**
 
-Không. Dữ liệu đã nạp có thể còn trong object; nhưng phần chưa loaded không thể mặc nhiên fetch qua context đã đóng.
+No. Already-loaded data can remain on the object; however, unloaded parts cannot by default be fetched through the closed context.
 
-**12. Tại sao detached order đã có lines vẫn có thể lỗi khi đọc product name?**
+**12. Why can a detached order that already has `lines` still fail when reading product name?**
 
-Nested product association của từng line có thể chưa loaded.
+Each line's nested `product` association may still be unloaded.
 
-**13. `getReference()` có luôn không phát SQL?**
+**13. Does `getReference()` always avoid issuing SQL?**
 
-Không có bảo đảm tuyệt đối về thời điểm tải/kiểm tra tồn tại.
+There is no absolute guarantee on load timing or existence checks.
 
-**14. `@PostLoad` có nghĩa mọi associations loaded?**
+**14. Does `@PostLoad` mean all associations are loaded?**
 
-Không. Nó là lifecycle callback của entity load, không phải sự kiện toàn graph đã nạp.
+No. It is an entity-load lifecycle callback, not an event meaning the entire graph is loaded.
 
-**15. `PersistenceUnitUtil.isLoaded(order,"lines")` kiểm tra điều gì?**
+**15. What does `PersistenceUnitUtil.isLoaded(order,"lines")` check?**
 
-Trạng thái loaded của attribute `lines` theo JPA/provider.
+The loaded state of the `lines` attribute according to JPA/provider.
 
-**16. Có thể dùng `isLoaded` để đếm SQL?**
+**16. Can `isLoaded` be used to count SQL statements?**
 
-Không.
+No.
 
-**17. Khi nào `refresh` hữu ích?**
+**17. When is `refresh` useful?**
 
-Khi cần tải lại state của một managed entity; nhưng có thể ghi đè pending local changes và chịu fetch/transaction semantics riêng.
+When needing to reload the state of a managed entity; however, it can overwrite pending local changes and is subject to its own fetch/transaction semantics.
 
-**18. `clear` có làm managed entities detached không?**
+**18. Does `clear` make managed entities detached?**
 
-Có. Không dùng tùy tiện khi còn unflushed changes.
+Yes. Do not use it casually when unflushed changes exist.
 
-**19. Spring `@Transactional(readOnly=true)` có tự fetch LAZY collections không?**
+**19. Does Spring `@Transactional(readOnly=true)` automatically fetch LAZY collections?**
 
-Không.
+No.
 
-**20. OSIV có tự giải quyết N+1 không?**
+**20. Does OSIV automatically solve N+1?**
 
-Không. Nó có thể để lazy SQL chạy ở view layer và che giấu vấn đề.
+No. It can let lazy SQL run in the view layer and hide the problem.
 
-**21. Nếu chỉ đếm số child, nên initialize collection hay dùng aggregate?**
+**21. If only counting children, should you initialize the collection or use an aggregate?**
 
-Thường dùng query `COUNT` khi chỉ cần số lượng, trừ khi collection đã cần nạp cho mục đích khác và chi phí đã chấp nhận.
+Usually use a `COUNT` query when only the count is needed, unless the collection already needs loading for another purpose and the cost is acceptable.
 
-**22. First-level cache thuộc scope nào?**
+**22. What scope does the first-level cache belong to?**
 
-Persistence context/EntityManager, không phải toàn ứng dụng.
+The persistence context/EntityManager, not the entire application.
 
-**23. LAZY loading ảnh hưởng snapshot consistency thế nào?**
+**23. How does LAZY loading affect snapshot consistency?**
 
-Association có thể được nạp bằng một SELECT sau root query, và isolation quyết định dữ liệu nào nhìn thấy.
+An association may be loaded by a SELECT after the root query, and isolation determines what data is seen.
 
-**24. Một query JOIN FETCH có đảm bảo hoàn toàn graph không?**
+**24. Does a JOIN FETCH query guarantee the entire graph is complete?**
 
-Không. Nó chỉ yêu cầu các paths được fetch theo query; nested associations khác vẫn có thể LAZY.
+No. It only requests fetching the paths specified by the query; other nested associations may remain LAZY.
 
-**25. Vì sao nên đo SQL ở cả serializer?**
+**25. Why should you measure SQL in the serializer as well?**
 
-Vì serializer có thể truy cập getters lần đầu và gây thêm queries/lỗi detached.
+Because the serializer can invoke getters for the first time and trigger extra queries or detached errors.
 
 ---
 
-## 38. Tổng kết: truy cập thuộc tính là một phần của kế hoạch tải
+## 38. Summary: attribute access is part of the fetch plan
 
-Trong JPA, việc một entity đã tồn tại dưới dạng Java object **không bảo đảm mọi dữ liệu liên quan đã được tải**.
+In JPA, the mere existence of an entity as a Java object **does not guarantee all related data has been loaded**.
 
-Cách ứng dụng truy cập thuộc tính sau khi query quyết định phần lớn thời điểm LAZY associations được khởi tạo:
+How the application accesses attributes after a query largely decides when LAZY associations are initialized:
 
 ```text
-Query root
+Root query
    |
-   +-- basic fields cần thiết     -> thường loaded
+   +-- needed basic fields        -> usually loaded
    |
-   +-- to-one LAZY               -> có thể là proxy/reference
+   +-- LAZY to-one                -> may be a proxy/reference
    |
-   +-- collections LAZY           -> có thể chưa initialized
+   +-- LAZY collections           -> may be uninitialized
    |
-   +-- getCustomer().getName()    -> có thể load Customer
+   +-- getCustomer().getName()    -> may load Customer
    |
-   +-- getLines().iterator()      -> có thể load Lines
+   +-- getLines().iterator()      -> may load Lines
    |
-   +-- line.getProduct().getName()-> có thể load Product
+   +-- line.getProduct().getName()-> may load Product
 ```
 
-### Các nguyên tắc cần nhớ
+### Principles to remember
 
-1. **Fetch mapping và fetch timing khác nhau.** `LAZY` thường trì hoãn tải đến khi cần, nhưng là hint trong những trường hợp theo đặc tả; `EAGER` không hứa số SQL tối ưu.
-2. **Thời điểm truy cập thuộc tính nằm ở bất kỳ tầng nào gọi getter**: service, mapper, logger, serializer, callback hay debugger.
-3. **Persistence context mở và trạng thái loaded quyết định có thể tải thêm hay không.** Entity detached với LAZY association chưa nạp có thể gây lỗi.
-4. **N+1 thường xuất hiện khi duyệt nhiều root entities rồi chạm vào association chưa tải.** Đo toàn use case, không chỉ root query.
-5. **JOIN FETCH/entity graph/projection là công cụ đặt rõ nhu cầu dữ liệu.** Chọn theo use case; không tăng EAGER toàn bộ quan hệ một cách máy móc.
-6. **Tải một collection không đồng nghĩa tải nested associations**, nên phải nêu rõ paths cần cho response.
-7. **Fetch nhiều collection và phân trang cần cẩn thận** vì JOIN làm nhân bội SQL rows; có thể phân trang root IDs trước.
-8. **Cache làm thay đổi việc có phát SQL hay không**, nhưng không thay thế việc hiểu loaded state và fetch plan.
-9. **LAZY SELECT xảy ra muộn có thể ảnh hưởng consistency**, vì đó có thể là một database read tại thời điểm khác với root query.
-10. **Thiết kế API/repository theo dữ liệu caller thật sự truy cập** giúp loại bỏ phần lớn SQL ẩn và lỗi detached.
+1. **Fetch mapping and fetch timing are distinct.** `LAZY` usually defers loading until needed, yet is a hint in specification-defined cases; `EAGER` does not promise an optimal SQL count.
+2. **Attribute access timing occurs in any layer calling getters**: services, mappers, loggers, serializers, callbacks, or debuggers.
+3. **An open persistence context and loaded state decide whether more data can be loaded.** Detached entities with unloaded LAZY associations can fail.
+4. **N+1 commonly appears when iterating many root entities and touching unloaded associations.** Measure the entire use case, not just the root query.
+5. **JOIN FETCH/entity graphs/projections are tools to state data needs explicitly.** Choose per use case; do not mechanically mark every relationship EAGER.
+6. **Loading a collection does not mean loading nested associations**, so specify all paths required for the response.
+7. **Fetching multiple collections and pagination require care** because JOINs multiply SQL rows; consider paginating root IDs first.
+8. **Caching changes whether SQL is issued**, but does not replace understanding loaded state and fetch plans.
+9. **Late LAZY SELECTs can affect consistency**, because they may be database reads at a different time than the root query.
+10. **Designing APIs/repositories around the data callers actually access** eliminates most hidden SQL and detached errors.
 
-Câu hỏi nên dùng khi review một màn hình:
+Question to ask when reviewing a screen:
 
-> **Caller sẽ đọc những attribute paths nào, đọc ở thời điểm nào, và query có bảo đảm dữ liệu cần thiết được nạp trước khi persistence context không còn sẵn sàng hay không?**
+> **Which attribute paths will the caller read, at what point will it read them, and does the query ensure required data is loaded before the persistence context is no longer available?**
 
-Nếu trả lời được ba vế này, bạn có thể chủ động lựa chọn kế hoạch tải, dự đoán chi phí SQL và tránh cả **N+1** lẫn **LazyInitializationException** mà không cần biến mọi association thành EAGER.
+If you can answer all three parts, you can intentionally choose fetch plans, predict SQL costs, and avoid both **N+1** and **`LazyInitializationException`** without turning every association EAGER.
 
-### Tài liệu tham khảo
+### References
 
-- [Jakarta Persistence — đặc tả chính thức](https://jakarta.ee/specifications/persistence/)
-- [Jakarta Persistence 3.1 — toàn văn đặc tả](https://jakarta.ee/specifications/persistence/3.1/jakarta-persistence-spec-3.1.html)
-- [Jakarta Persistence 3.2 — toàn văn đặc tả](https://jakarta.ee/specifications/persistence/3.2/jakarta-persistence-spec-3.2.html)
+- [Jakarta Persistence — Official Specification](https://jakarta.ee/specifications/persistence/)
+- [Jakarta Persistence 3.1 — Full Specification](https://jakarta.ee/specifications/persistence/3.1/jakarta-persistence-spec-3.1.html)
+- [Jakarta Persistence 3.2 — Full Specification](https://jakarta.ee/specifications/persistence/3.2/jakarta-persistence-spec-3.2.html)
 - [Jakarta Persistence API — `FetchType`](https://jakarta.ee/specifications/persistence/3.1/apidocs/jakarta.persistence/jakarta/persistence/fetchtype)
 - [Jakarta Persistence API — `PersistenceUnitUtil`](https://jakarta.ee/specifications/persistence/3.1/apidocs/jakarta.persistence/jakarta/persistence/persistenceunitutil)
 - [Jakarta Persistence API — `EntityGraph`](https://jakarta.ee/specifications/persistence/3.1/apidocs/jakarta.persistence/jakarta/persistence/entitygraph)

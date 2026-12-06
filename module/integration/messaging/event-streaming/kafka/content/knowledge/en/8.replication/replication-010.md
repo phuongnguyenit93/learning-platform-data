@@ -1,29 +1,29 @@
-# Preferred leader và cân bằng vai trò leader
+# Preferred leaders and balancing leadership roles
 
-Trong module **KAFKA**, người học xây dựng hệ thống event streaming với Apache Kafka, hiểu topic, partition, offset, producer, consumer group, replication và KRaft; triển khai luồng sự kiện Java/Spring Kafka, xử lý retry, ordering và giao dịch; tích hợp Kafka Connect/Streams rồi giám sát, tối ưu và phục hồi cụm. Bài học này tập trung vào **preferred leader**: replica được Kafka ưu tiên giữ vai trò leader của một partition theo thứ tự replica assignment.
+In the **KAFKA** module, learners build event streaming systems with Apache Kafka, understand topics, partitions, offsets, producers, consumer groups, replication, and KRaft; implement Java/Spring Kafka event streams handling retries, ordering, and transactions; integrate Kafka Connect/Streams; and monitor, tune, and recover clusters. This lesson focuses on the **preferred leader**: the replica Kafka prefers to hold the leader role for a partition based on its replica assignment order.
 
-Khi một broker gặp sự cố, partition có thể chuyển leader sang replica khác trong ISR. Sau khi broker ưu tiên phục hồi, leader của partition có thể vẫn nằm ở broker khác. Preferred leader election đưa leadership trở lại replica được ưu tiên khi replica đó đủ điều kiện. Cơ chế này giúp phân phối vai trò leader theo thiết kế ban đầu và cân bằng tải giữa các broker.
+When a broker fails, a partition can transfer leadership to another replica in the ISR. After the preferred broker recovers, partition leadership may still reside on another broker. Preferred leader election moves leadership back to the preferred replica once that replica is eligible. This mechanism distributes leader roles according to the original design and balances load across brokers.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích preferred replica và preferred leader khác gì current leader.
-- Xác định preferred replica từ danh sách replica của một partition.
-- Mô tả vì sao leader có thể chuyển khỏi preferred replica sau sự cố.
-- Giải thích điều kiện để preferred replica được bầu lại làm leader.
-- Phân biệt preferred leader election với partition reassignment.
-- Cấu hình và kiểm tra automatic preferred leader rebalance.
-- Thực hiện preferred leader election bằng Kafka CLI hoặc AdminClient.
-- Theo dõi mức độ mất cân bằng leadership và lựa chọn thời điểm rebalance an toàn.
+- Explain how preferred replica and preferred leader differ from current leader.
+- Identify the preferred replica from a partition's replica list.
+- Describe why leadership can shift away from the preferred replica after a failure.
+- Explain the conditions required for a preferred replica to be re-elected as leader.
+- Distinguish preferred leader election from partition reassignment.
+- Configure and verify automatic preferred leader rebalancing.
+- Trigger preferred leader election using the Kafka CLI or AdminClient.
+- Monitor leadership imbalance and choose a safe time to rebalance.
 
-## 2. Preferred replica và preferred leader là gì?
+## 2. What are preferred replica and preferred leader?
 
-Một partition có một replica trên mỗi broker được phân công lưu partition đó. Trong danh sách replica assignment, **replica đứng đầu danh sách** được gọi là preferred replica (replica ưu tiên).
+A partition has one replica on each broker assigned to store that partition. In the replica assignment list, **the first replica in the list** is called the preferred replica.
 
-Khi preferred replica đang hoạt động và thuộc ISR, Kafka thường ưu tiên replica này làm leader. Khi nó giữ vai trò leader, ta gọi đó là preferred leader.
+When the preferred replica is active and in the ISR, Kafka normally prefers this replica to serve as leader. When it holds the leader role, it is called the preferred leader.
 
-Ví dụ topic **orders** có ba partition:
+For example, topic **orders** has three partitions:
 
 | Partition | Replica assignment | Preferred replica |
 |---|---|---|
@@ -31,19 +31,19 @@ Ví dụ topic **orders** có ba partition:
 | orders-1 | [2, 3, 1] | Broker 2 |
 | orders-2 | [3, 1, 2] | Broker 3 |
 
-Nếu tất cả replica ưu tiên đều đủ điều kiện và đang giữ leadership, leadership sẽ được phân bố theo thiết kế assignment: broker 1 dẫn orders-0, broker 2 dẫn orders-1 và broker 3 dẫn orders-2.
+If all preferred replicas are eligible and holding leadership, leadership is distributed per the assignment design: broker 1 leads orders-0, broker 2 leads orders-1, and broker 3 leads orders-2.
 
-Cần phân biệt ba thuật ngữ:
+Distinguish three terms:
 
-- **Replica assignment:** danh sách broker được phân công lưu bản sao của partition, theo thứ tự đã xác định.
-- **Preferred replica:** replica đầu tiên trong danh sách assignment.
-- **Current leader:** replica hiện đang giữ vai trò leader của partition.
+- **Replica assignment:** ordered list of brokers assigned to store copies of the partition.
+- **Preferred replica:** the first replica in the assignment list.
+- **Current leader:** the replica currently holding the leader role for the partition.
 
-Preferred replica là thuộc tính của assignment. Current leader là trạng thái vận hành tại thời điểm quan sát. Hai giá trị có thể khác nhau sau failover.
+Preferred replica is a property of the assignment. Current leader is an operational state at the time of observation. The two can differ after a failover.
 
-## 3. Vì sao current leader có thể khác preferred leader?
+## 3. Why can the current leader differ from the preferred leader?
 
-Giả sử partition **orders-0** có replica assignment:
+Suppose partition **orders-0** has this replica assignment:
 
 ~~~text
 orders-0:
@@ -52,10 +52,10 @@ orders-0:
   Current leader = Broker 1
 ~~~
 
-Ban đầu broker 1 là leader. Khi broker 1 dừng đột ngột, Kafka chọn một replica đủ điều kiện trong ISR để làm leader mới. Giả sử broker 2 được chọn:
+Initially, broker 1 is leader. When broker 1 stops unexpectedly, Kafka picks an eligible replica from the ISR as the new leader. Suppose broker 2 is chosen:
 
 ~~~text
-Sau khi broker 1 gặp sự cố:
+After broker 1 fails:
 
 orders-0:
   Replicas = [1, 2, 3]
@@ -64,17 +64,17 @@ orders-0:
   ISR = [2, 3]
 ~~~
 
-Partition vẫn có leader và có thể tiếp tục phục vụ request nếu broker 2 hoạt động bình thường. Tuy nhiên, leadership hiện không nằm trên preferred replica.
+The partition still has a leader and can keep serving requests as long as broker 2 operates normally. However, leadership no longer sits on the preferred replica.
 
-Khi broker 1 khởi động lại, replica của nó cần bắt kịp dữ liệu và trở lại ISR. Việc broker 1 đã online không có nghĩa nó lập tức trở thành leader. Kafka cần xác nhận replica đủ điều kiện, sau đó preferred leader election mới có thể chuyển leadership trở lại broker 1.
+When broker 1 restarts, its replica must catch up on data and rejoin the ISR. Broker 1 coming online does not mean it immediately becomes leader. Kafka must confirm the replica is eligible before preferred leader election can move leadership back to broker 1.
 
-Nếu preferred replica vẫn không nằm trong ISR, Kafka không nên ép nó làm leader chỉ để khôi phục trạng thái ưu tiên. Một replica ngoài ISR có thể thiếu các record đã được xác nhận trên leader hiện tại. Preferred leader election là clean election: chỉ replica đủ điều kiện trong ISR mới có thể được bầu.
+If the preferred replica is still outside the ISR, Kafka should not force it to become leader merely to restore preferred state. An out-of-ISR replica may lack records already confirmed on the current leader. Preferred leader election is a clean election: only an eligible replica in the ISR can be elected.
 
-## 4. Preferred leader election hoạt động như thế nào?
+## 4. How does preferred leader election work?
 
-Preferred leader election yêu cầu Kafka chuyển leadership của partition về preferred replica khi replica đó nằm trong ISR và có thể nhận leadership.
+Preferred leader election instructs Kafka to transfer partition leadership back to the preferred replica when that replica is in the ISR and ready to take leadership.
 
-Luồng khái quát:
+Overview flow:
 
 ~~~mermaid
 sequenceDiagram
@@ -83,145 +83,145 @@ sequenceDiagram
     participant C as Controller
     participant P as Producer / Consumer
 
-    Note over B1,B2: Ban đầu B1 là leader của orders-0
-    B1--xC: Broker 1 gặp sự cố
-    C->>B2: Bầu B2 làm leader mới từ ISR
-    B2-->>P: Tiếp tục phục vụ partition
-    Note over B1,B2: Broker 1 khởi động lại và bắt kịp replica
-    B1->>C: Replica B1 trở lại ISR
+    Note over B1,B2: Initially B1 leads orders-0
+    B1--xC: Broker 1 fails
+    C->>B2: Elect B2 as new leader from ISR
+    B2-->>P: Continue serving partition
+    Note over B1,B2: Broker 1 restarts and catches up replica
+    B1->>C: Replica B1 rejoins ISR
     C->>B1: Preferred leader election
-    C->>B2: Chuyển leadership khỏi B2
-    B1-->>P: B1 trở thành leader mới
+    C->>B2: Transfer leadership off B2
+    B1-->>P: B1 becomes new leader
 ~~~
 
-Các bước chính:
+Main steps:
 
-1. Partition có preferred replica là broker 1.
-2. Broker 1 dừng; controller thực hiện leader election theo trạng thái ISR.
-3. Broker 2 được bầu làm current leader.
-4. Broker 1 khởi động lại, fetch dữ liệu và bắt kịp replica.
-5. Broker 1 trở lại ISR.
-6. Automatic hoặc manual preferred leader election được kích hoạt.
-7. Controller chuyển leadership về broker 1.
-8. Broker 1 phục vụ request ghi/đọc với vai trò leader mới.
+1. Partition has broker 1 as its preferred replica.
+2. Broker 1 stops; the controller runs leader election using the ISR state.
+3. Broker 2 is elected current leader.
+4. Broker 1 restarts, fetches data, and catches up its replica.
+5. Broker 1 rejoins the ISR.
+6. Automatic or manual preferred leader election is triggered.
+7. The controller transfers leadership back to broker 1.
+8. Broker 1 serves write/read requests as the new leader.
 
-Preferred leader election chỉ thay đổi **vai trò leader**. Nó không thay đổi replica assignment, không sao chép lại toàn bộ dữ liệu sang broker khác và không thay đổi số partition của topic.
+Preferred leader election changes only the **leader role**. It does not alter replica assignments, does not copy all data to another broker, and does not change the topic's partition count.
 
-## 5. Lợi ích của việc cân bằng leadership
+## 5. Benefits of balancing leadership
 
-Kafka phân phối replica và preferred replica để tránh tập trung vai trò leader vào một số broker. Cân bằng leadership giúp phân phối tải request giữa các broker.
+Kafka spreads replicas and preferred replicas to avoid concentrating leadership onto a handful of brokers. Balancing leadership distributes request load across brokers.
 
-### 5.1. Phân phối tải đọc và ghi
+### 5.1. Distributing read and write load
 
-Leader của partition tiếp nhận request ghi từ producer và phục vụ request đọc từ consumer. Nếu nhiều partition cùng có leader trên một broker, broker đó có thể chịu phần lớn tải network, CPU và disk I/O.
+A partition leader handles producer write requests and consumer read requests. If too many partitions have their leaders on one broker, that broker can absorb most of the network, CPU, and disk I/O load.
 
-Khi preferred replica được phân bố hợp lý và leadership trở về đúng vị trí ưu tiên, tải leader có thể cân bằng hơn.
+When preferred replicas are well distributed and leadership returns to preferred positions, leader load stays more balanced.
 
-### 5.2. Giảm broker quá tải cục bộ
+### 5.2. Reducing localized broker overload
 
-Một broker giữ quá nhiều leader có thể gặp:
+A broker hosting too many leaders can experience:
 
-- Network throughput cao hơn các broker khác.
-- CPU tăng do xử lý produce/fetch request.
-- Disk I/O tăng do ghi log và phục vụ đọc.
-- Request latency cao và queue dài.
-- Consumer fetch hoặc producer request tập trung vào broker đó.
+- Higher network throughput than other brokers.
+- Elevated CPU from processing produce/fetch requests.
+- Higher disk I/O from log writes and serving reads.
+- Increased request latency and longer request queues.
+- Consumer fetches or producer requests concentrating on that single broker.
 
-Cân bằng leadership giúp giảm nguy cơ một broker trở thành điểm nóng do nhận quá nhiều request leader.
+Balancing leadership reduces the risk of one broker becoming a hotspot from excessive leader traffic.
 
-### 5.3. Duy trì phân bố leadership theo replica assignment
+### 5.3. Preserving leadership distribution per replica assignment
 
-Replica assignment thường được tạo để phân bố preferred replica giữa các broker. Khi failover làm leader chuyển sang broker khác, phân bố thực tế có thể lệch khỏi thiết kế. Preferred leader election đưa leadership trở về vị trí được định trước khi các điều kiện cho phép.
+Replica assignments are typically structured to balance preferred replicas across brokers. When failover moves leadership onto other brokers, actual distribution can drift from design. Preferred leader election restores leadership back to planned positions when conditions allow.
 
-### 5.4. Tận dụng tài nguyên cluster đồng đều hơn
+### 5.4. More uniform cluster resource utilization
 
-Khi các broker có vai trò leader tương đối cân bằng, việc mở rộng hoặc vận hành cụm dễ dự đoán hơn. Tuy nhiên, cân bằng số lượng leader không bảo đảm cân bằng throughput tuyệt đối. Một partition có thể có lưu lượng cao hơn rất nhiều partition khác, vì vậy cần xem thêm traffic và kích thước dữ liệu.
+When brokers hold roughly balanced leader counts, cluster capacity planning and scaling become more predictable. However, equal leader counts do not guarantee equal throughput. One partition can carry far more traffic than many other partitions combined, so also inspect traffic and data volume.
 
-## 6. Preferred leader election không phải partition reassignment
+## 6. Preferred leader election is not partition reassignment
 
-Đây là điểm rất dễ nhầm khi vận hành Kafka.
+This is a very common point of confusion in Kafka operations.
 
-| Tiêu chí | Preferred leader election | Partition reassignment |
+| Criterion | Preferred leader election | Partition reassignment |
 |---|---|---|
-| Mục tiêu | Chuyển leadership về preferred replica | Thay đổi vị trí replica của partition giữa các broker |
-| Replica assignment | Giữ nguyên | Có thể thay đổi |
-| Di chuyển dữ liệu | Không yêu cầu di chuyển replica chỉ để đổi leader | Có thể phải sao chép dữ liệu sang broker mới |
-| Thay đổi current leader | Có | Có thể có, tùy quá trình reassignment |
-| Thay đổi số replica | Không | Có thể thay đổi nếu assignment mới khác số replica |
-| Tác động chính | Phân phối request leader | Phân bố lưu trữ, replica và có thể cả leadership |
+| Goal | Move leadership back to preferred replica | Change which brokers host partition replicas |
+| Replica assignment | Unchanged | Can change |
+| Data movement | No replica data transfer required just to change leader | May need to copy data to new brokers |
+| Changes current leader | Yes | Potentially, depending on reassignment |
+| Changes replica count | No | Can change if new assignment has a different replica count |
+| Primary impact | Distributes leader request traffic | Distributes storage, replicas, and potentially leadership |
 
-Ví dụ:
+Example:
 
 ~~~text
-Trước preferred leader election:
+Before preferred leader election:
   Replicas = [1, 2, 3]
   Leader   = 2
   Preferred replica = 1
 
-Sau preferred leader election:
+After preferred leader election:
   Replicas = [1, 2, 3]
   Leader   = 1
 ~~~
 
-Danh sách replica không thay đổi.
+The replica list does not change.
 
-Ngược lại, partition reassignment có thể đổi:
+By contrast, partition reassignment can change it:
 
 ~~~text
-Trước reassignment:
+Before reassignment:
   Replicas = [1, 2, 3]
 
-Sau reassignment:
+After reassignment:
   Replicas = [2, 3, 4]
 ~~~
 
-Reassignment có thể tạo replica mới trên broker 4 và yêu cầu broker đó sao chép dữ liệu. Đây là thao tác có chi phí network và disk I/O, cần lập kế hoạch riêng.
+Reassignment can create a new replica on broker 4 and require broker 4 to copy data. That operation incurs network and disk I/O costs and requires separate planning.
 
-Nếu mục tiêu chỉ là đưa leadership về broker ưu tiên đã có sẵn trong ISR, preferred leader election là cơ chế phù hợp. Nếu mục tiêu là di chuyển dữ liệu hoặc thay đổi phân bố replica, cần dùng partition reassignment.
+If your goal is simply to move leadership back to a preferred broker already in the ISR, preferred leader election is the right tool. If your goal is moving data or changing replica placement, you need partition reassignment.
 
 ## 7. Automatic preferred leader rebalance
 
-Kafka broker có cấu hình điều khiển việc tự động cân bằng leadership.
+Kafka brokers provide configurations controlling automatic leadership balancing.
 
-Các cấu hình thường gặp:
+Common configurations:
 
-| Cấu hình | Ý nghĩa |
+| Configuration | Meaning |
 |---|---|
-| **auto.leader.rebalance.enable** | Bật hoặc tắt automatic preferred leader election. |
-| **leader.imbalance.per.broker.percentage** | Ngưỡng mất cân bằng leadership cho mỗi broker để controller xem xét rebalance. |
-| **leader.imbalance.check.interval.seconds** | Khoảng thời gian giữa các lần kiểm tra mức mất cân bằng. |
+| **auto.leader.rebalance.enable** | Enables or disables automatic preferred leader election. |
+| **leader.imbalance.per.broker.percentage** | Leadership imbalance threshold per broker for the controller to consider rebalancing. |
+| **leader.imbalance.check.interval.seconds** | Interval between imbalance checks. |
 
-Trong nhiều bản Kafka, automatic preferred leader rebalance được bật mặc định. Tuy nhiên, hãy kiểm tra giá trị thực tế trong broker config của cluster vì cấu hình có thể được thay đổi theo môi trường và phiên bản.
+In many Kafka versions, automatic preferred leader rebalancing is enabled by default. Still, verify actual values in your cluster's broker configuration because defaults can be overridden per environment and version.
 
-### 7.1. Cách automatic rebalance hoạt động
+### 7.1. How automatic rebalance works
 
-Khi automatic rebalance được bật, controller định kỳ kiểm tra các partition mà leader hiện tại không phải preferred replica. Nếu mức mất cân bằng vượt ngưỡng cấu hình và preferred replica đủ điều kiện, controller có thể thực hiện preferred leader election.
+When automatic rebalance is enabled, the controller periodically checks partitions whose current leader is not their preferred replica. If imbalance exceeds the configured threshold and the preferred replica is eligible, the controller can perform preferred leader election.
 
-Ví dụ:
+Example:
 
-- Broker 1 có 100 partition được phân công làm preferred replica.
-- Hiện tại chỉ 80 partition đang có leader ở broker 1.
-- 20 partition còn lại đang do broker khác làm leader sau failover.
-- Tỷ lệ mất cân bằng được đánh giá theo cấu hình và cách tính của Kafka.
-- Khi vượt ngưỡng, controller có thể đưa leadership trở về các preferred replica đủ điều kiện.
+- Broker 1 is assigned as preferred replica for 100 partitions.
+- Currently only 80 partitions have their leader on broker 1.
+- The remaining 20 partitions are led by other brokers after failover.
+- The imbalance ratio is evaluated per Kafka's configuration and calculation rules.
+- Once over threshold, the controller can restore leadership to eligible preferred replicas.
 
-Automatic rebalance không thể chuyển leadership về preferred replica đang offline hoặc không thuộc ISR. Trong trường hợp đó, partition tiếp tục dùng current leader đủ điều kiện.
+Automatic rebalance cannot move leadership to a preferred replica that is offline or outside the ISR. In that case, the partition keeps using its current eligible leader.
 
-### 7.2. Điều chỉnh ngưỡng rebalance
+### 7.2. Tuning rebalance thresholds
 
-Ngưỡng quá thấp có thể khiến Kafka thường xuyên chuyển leadership khi có thay đổi nhỏ. Ngưỡng quá cao có thể để tình trạng mất cân bằng kéo dài.
+A threshold that is too low can make Kafka move leadership too frequently on minor changes. A threshold that is too high can allow imbalance to persist for a long time.
 
-Khoảng kiểm tra quá ngắn có thể khiến controller phải đánh giá thường xuyên; khoảng quá dài làm thời gian phát hiện mất cân bằng tăng.
+An interval that is too short makes the controller evaluate continuously; an interval that is too long delays imbalance detection.
 
-Hãy lựa chọn theo:
+Choose values based on:
 
-- Số partition và số broker.
-- Tần suất broker restart hoặc bảo trì.
-- Tải produce/fetch và mức độ chênh lệch giữa broker.
-- Thời gian replica cần để bắt kịp sau khi broker phục hồi.
-- Mức độ chấp nhận leader movement trong môi trường production.
+- Number of partitions and brokers.
+- Frequency of broker restarts or maintenance.
+- Produce/fetch load and skew between brokers.
+- Time replicas need to catch up after a broker recovers.
+- Tolerance for leader movement in production.
 
-Ví dụ các thuộc tính trong file cấu hình broker:
+Example properties in broker configuration:
 
 ~~~properties
 auto.leader.rebalance.enable=true
@@ -229,21 +229,21 @@ leader.imbalance.per.broker.percentage=10
 leader.imbalance.check.interval.seconds=300
 ~~~
 
-Các con số trên chỉ là giá trị minh họa. Hãy kiểm tra cấu hình thực tế và tài liệu đúng phiên bản Kafka trước khi áp dụng. Có thể xem cấu hình broker bằng Kafka CLI:
+These numbers are illustrative only. Check actual configurations and documentation for your exact Kafka version before applying. You can view broker config with the Kafka CLI:
 
 ~~~bash
 bin/kafka-configs.sh --bootstrap-server localhost:9092 --entity-type brokers --entity-name 1 --describe --all
 ~~~
 
-Trên Windows PowerShell, dùng **.\\bin\\windows\\kafka-configs.bat** với cùng tham số. Cách cập nhật từng thuộc tính phụ thuộc việc thuộc tính đó có hỗ trợ dynamic broker configuration trong phiên bản đang chạy hay không; nếu không, hãy sửa cấu hình broker và áp dụng theo quy trình restart/bảo trì của cluster.
+On Windows PowerShell, use **.\bin\windows\kafka-configs.bat** with the same arguments. Whether a property updates dynamically depends on whether your running version supports dynamic broker configuration for that property; otherwise, edit the broker configuration and roll out via your cluster restart/maintenance workflow.
 
-Không nên tăng tần suất rebalance để xử lý một broker quá tải do disk hoặc network. Preferred leader election chỉ phân phối vai trò leader; nó không sửa được nguyên nhân gốc như hot partition, key skew hoặc replica placement kém.
+Do not increase rebalance frequency to fix a broker overloaded by disk or network issues. Preferred leader election only redistributes leader roles; it does not fix root causes like hot partitions, key skew, or poor replica placement.
 
-## 8. Kiểm tra trạng thái preferred leader
+## 8. Checking preferred leader state
 
-Dùng Kafka CLI để xem leader, replicas và ISR của topic.
+Use the Kafka CLI to view leader, replicas, and ISR for a topic.
 
-Linux hoặc macOS:
+Linux or macOS:
 
 ~~~bash
 bin/kafka-topics.sh --bootstrap-server localhost:9092 --describe --topic orders
@@ -255,7 +255,7 @@ Windows PowerShell:
 .\bin\windows\kafka-topics.bat --bootstrap-server localhost:9092 --describe --topic orders
 ~~~
 
-Kết quả minh họa:
+Illustrative output:
 
 ~~~text
 Topic: orders
@@ -271,22 +271,22 @@ Replicas: 2,3,1
 Isr: 2,3,1
 ~~~
 
-Đọc kết quả:
+Reading the output:
 
-- orders-0 có replica assignment [1,2,3], nên preferred replica là broker 1.
-- Current leader là broker 2.
-- Broker 1 nằm trong ISR, nên partition có thể đủ điều kiện cho preferred leader election.
-- orders-1 có replica assignment [2,3,1], preferred replica là broker 2 và current leader cũng là broker 2.
+- `orders-0` has replica assignment `[1,2,3]`, so its preferred replica is broker 1.
+- Current leader is broker 2.
+- Broker 1 is in the ISR, so the partition is eligible for preferred leader election.
+- `orders-1` has replica assignment `[2,3,1]`, its preferred replica is broker 2, and its current leader is also broker 2.
 
-Nếu preferred replica không xuất hiện trong ISR, không nên kỳ vọng preferred election chuyển leadership về replica đó ngay. Trước tiên cần xác định vì sao replica không đồng bộ và chờ nó bắt kịp.
+If the preferred replica does not appear in the ISR, do not expect preferred election to move leadership back immediately. First investigate why the replica is out of sync and wait for it to catch up.
 
-## 9. Thực hiện preferred leader election bằng Kafka CLI
+## 9. Running preferred leader election via Kafka CLI
 
-Kafka cung cấp công cụ **kafka-leader-election** để yêu cầu election.
+Kafka provides the **kafka-leader-election** tool to request elections.
 
-### 9.1. Election cho một partition
+### 9.1. Election for a single partition
 
-Linux hoặc macOS:
+Linux or macOS:
 
 ~~~bash
 bin/kafka-leader-election.sh \
@@ -302,13 +302,13 @@ Windows PowerShell:
 .\bin\windows\kafka-leader-election.bat --bootstrap-server localhost:9092 --election-type preferred --topic orders --partition 0
 ~~~
 
-Lệnh yêu cầu Kafka đưa leader của partition orders-0 về preferred replica nếu replica đó đủ điều kiện.
+This command requests Kafka to move the leader of partition `orders-0` back to its preferred replica if eligible.
 
-### 9.2. Election cho toàn bộ partition
+### 9.2. Election for all partitions
 
-Một số phiên bản Kafka hỗ trợ tùy chọn **--all-topic-partitions** để yêu cầu preferred election trên toàn bộ partition:
+Some Kafka versions support **--all-topic-partitions** to request preferred elections across all partitions:
 
-Linux hoặc macOS:
+Linux or macOS:
 
 ~~~bash
 bin/kafka-leader-election.sh \
@@ -323,13 +323,13 @@ Windows PowerShell:
 .\bin\windows\kafka-leader-election.bat --bootstrap-server localhost:9092 --election-type preferred --all-topic-partitions
 ~~~
 
-Hãy kiểm tra trợ giúp của công cụ trong bản Kafka đang dùng nếu tên script hoặc tùy chọn khác nhau. Một số phiên bản hoặc bản phân phối có thể cung cấp cú pháp khác.
+Check the tool's `--help` output in your Kafka version if script names or flags differ. Some versions or distributions may provide different syntax.
 
-Sau khi chạy election, dùng kafka-topics --describe để xác nhận leader mới và ISR. Không nên chỉ dựa vào thông báo request đã gửi để kết luận mọi partition đã chuyển leadership thành công; partition có preferred replica không đủ điều kiện có thể không được election.
+After running election, use `kafka-topics --describe` to confirm new leaders and ISRs. Do not rely solely on the request submission message to conclude every partition shifted leadership successfully; partitions whose preferred replica is ineligible will not be elected.
 
-## 10. Thực hiện preferred leader election bằng Java AdminClient
+## 10. Running preferred leader election via Java AdminClient
 
-Có thể gọi preferred leader election qua Kafka Admin API. Ví dụ dưới đây yêu cầu election cho một partition cụ thể:
+You can invoke preferred leader election via the Kafka Admin API. The example below requests an election for one specific partition:
 
 ~~~java
 import org.apache.kafka.clients.admin.Admin;
@@ -365,175 +365,174 @@ public class PreferredLeaderElection {
 }
 ~~~
 
-Đây là thao tác quản trị cluster. Ứng dụng cần quyền phù hợp và phải xử lý exception nếu preferred replica không đủ điều kiện hoặc controller đang chuyển trạng thái.
+This is a cluster administration operation. The application requires appropriate permissions and must handle exceptions if the preferred replica is ineligible or the controller is transitioning state.
 
-Nếu muốn election cho nhiều partition, hãy truyền tập TopicPartition tương ứng. Không nên tự động gọi election liên tục từ ứng dụng nghiệp vụ; preferred leader election thường là thao tác vận hành hoặc được controller tự động thực hiện theo cấu hình.
+To elect for multiple partitions, pass the corresponding set of `TopicPartition`s. Do not repeatedly invoke elections automatically from business applications; preferred leader election is normally an operational task or triggered automatically by the controller per broker configuration.
 
-## 11. Kiểm tra mức độ mất cân bằng leadership
+## 11. Checking leadership imbalance
 
-Một cluster có thể có số lượng partition leader phân bố không đều. Để đánh giá, cần so sánh current leader với preferred replica và theo dõi tải thực tế của từng broker.
+A cluster can have an uneven distribution of partition leaders. To assess it, compare current leaders against preferred replicas and inspect actual load on each broker.
 
 ### 11.1. PreferredReplicaImbalanceCount
 
-Kafka cung cấp metric controller có tên **PreferredReplicaImbalanceCount** trong nhiều phiên bản. Metric này phản ánh số partition có current leader khác preferred replica.
+Kafka exposes a controller metric named **PreferredReplicaImbalanceCount** in many versions. This metric reflects how many partitions have a current leader different from their preferred replica.
 
-Nếu metric cao kéo dài, hãy kiểm tra:
+If this metric stays elevated, check:
 
-- Preferred replica có online không?
-- Preferred replica có nằm trong ISR không?
-- Automatic preferred leader rebalance có được bật không?
-- Ngưỡng leader imbalance có quá cao không?
-- Controller có đang xử lý preferred election thất bại không?
+- Is the preferred replica online?
+- Is the preferred replica in the ISR?
+- Is automatic preferred leader rebalancing enabled?
+- Is the leader imbalance threshold set too high?
+- Is the controller encountering errors while executing preferred elections?
 
-Tên metric và cách expose có thể thay đổi theo phiên bản hoặc nền tảng giám sát. Hãy đối chiếu JMX metrics của Kafka đang chạy.
+Metric names and exposure can vary by version or monitoring platform. Cross-check JMX metrics on your running Kafka cluster.
 
-### 11.2. So sánh số leader theo broker
+### 11.2. Comparing leader counts per broker
 
-Ngoài metric imbalance, cần quan sát số lượng partition leader trên từng broker. Nếu broker 1 có 500 leader trong khi broker 2 và 3 chỉ có 100 leader, có thể leadership đang lệch đáng kể.
+Beyond the imbalance metric, inspect partition leader counts on each broker. If broker 1 holds 500 leaders while brokers 2 and 3 hold only 100 each, leadership may be noticeably skewed.
 
-Tuy nhiên, số lượng leader bằng nhau không đảm bảo tải bằng nhau. Một partition có thể có throughput gấp hàng chục lần partition khác. Cần so sánh thêm:
+Still, equal leader counts do not guarantee equal load. One partition may have dozens of times more throughput than another. Also compare:
 
 - Bytes in per second.
 - Bytes out per second.
-- Produce request rate và fetch request rate.
+- Produce request rate and fetch request rate.
 - Request latency.
 - CPU utilization.
-- Disk I/O và network utilization.
-- Partition count và leader count trên từng broker.
+- Disk I/O and network utilization.
+- Total partition count and leader count per broker.
 
-### 11.3. Đánh giá sau rebalance
+### 11.3. Post-rebalance evaluation
 
-Sau preferred leader election, kiểm tra:
+After preferred leader election, check:
 
-1. PreferredReplicaImbalanceCount có giảm không?
-2. Số lượng leader trên mỗi broker có cân bằng hơn không?
-3. Produce/fetch throughput có phân bố hợp lý hơn không?
-4. Request latency có cải thiện không?
-5. ISR có ổn định không?
-6. Có tăng lỗi client hoặc leader change bất thường không?
+1. Did `PreferredReplicaImbalanceCount` drop?
+2. Are leader counts per broker more balanced?
+3. Is produce/fetch throughput more evenly distributed?
+4. Did request latency improve?
+5. Is the ISR stable?
+6. Did client errors or abnormal leader changes spike?
 
-Nếu imbalance count giảm nhưng broker vẫn quá tải, hãy kiểm tra hot partition, key distribution và replica placement.
+If the imbalance count drops yet a broker remains overloaded, investigate hot partitions, key distribution, and replica placement.
 
-## 12. Khi nào nên thực hiện preferred leader election?
+## 12. When should preferred leader election be run?
 
-Các tình huống phù hợp:
+Appropriate scenarios:
 
-- Broker vừa được bảo trì hoặc restart và replica đã bắt kịp ISR.
-- Một số partition đang có leader ở broker khác preferred replica sau failover.
-- Leadership bị lệch lâu dài so với replica assignment.
-- Cần khôi phục phân bố leader sau một đợt sự cố đã kết thúc.
-- Muốn chủ động cân bằng leadership trong maintenance window.
+- A broker just finished maintenance or restarted and its replicas have caught up to the ISR.
+- Several partitions still have leaders on non-preferred brokers after a failover.
+- Leadership has remained skewed relative to replica assignments over time.
+- Restoring leader distribution after an incident has fully resolved.
+- Proactively balancing leadership during a maintenance window.
 
-Các tình huống cần thận trọng:
+Scenarios requiring caution:
 
-- Preferred replica vẫn đang offline hoặc chưa vào ISR.
-- Cluster đang có nhiều under-replicated partitions.
-- Broker vừa phục hồi nhưng disk/network vẫn quá tải.
-- Đang có reassignment hoặc leader election khác diễn ra.
-- Producer/consumer latency đang cao và cluster chưa ổn định.
+- Preferred replicas are still offline or not yet in the ISR.
+- The cluster currently has many under-replicated partitions.
+- A broker just recovered, yet its disk/network remains saturated.
+- Another reassignment or leader election is already underway.
+- Producer/consumer latencies are high and the cluster is unstable.
 
-Preferred leader election có thể làm leader của nhiều partition thay đổi trong một khoảng thời gian ngắn. Client cần cập nhật metadata và gửi request đến leader mới. Vì thế, nếu chạy election trên toàn cluster, hãy xem xét số partition, tải client và khả năng xử lý của controller.
+Preferred leader election can change leaders for many partitions in a short span. Clients must refresh metadata and route requests to new leaders. Consequently, when running cluster-wide elections, consider partition counts, client traffic, and controller capacity.
 
-Không cần chạy preferred election ngay sau mỗi broker restart. Hãy để replica bắt kịp và xác minh ISR trước, sau đó thực hiện theo chính sách automatic rebalance hoặc một đợt thao tác có kiểm soát.
+Do not run preferred election immediately after every broker restart. Allow replicas to catch up and verify the ISR first, then rely on automatic rebalancing or a controlled operational batch.
 
 ## 13. Troubleshooting
 
-| Hiện tượng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| Preferred election không chuyển leader | Preferred replica không nằm trong ISR hoặc không hoạt động. | Kiểm tra replica, ISR và trạng thái broker; chờ replica bắt kịp. |
-| Leader vẫn nằm ở broker khác sau khi broker ưu tiên online | Replica chưa bắt kịp hoặc automatic rebalance bị tắt. | Kiểm tra ISR và auto.leader.rebalance.enable; thực hiện election khi đủ điều kiện. |
-| PreferredReplicaImbalanceCount tăng | Nhiều partition đang có leader khác preferred replica. | Kiểm tra broker offline, ISR, cấu hình automatic rebalance và lỗi controller. |
-| Leader chuyển đổi liên tục | Broker không ổn định, replica liên tục rời/vào ISR hoặc rebalance diễn ra quá thường xuyên. | Kiểm tra broker logs, network, disk, ISR và ngưỡng rebalance. |
-| Broker vẫn quá tải sau preferred election | Tải partition không đồng đều hoặc có hot partition. | Phân tích throughput theo partition, key skew và replica placement. |
-| Election báo lỗi một số partition | Partition không đủ điều kiện hoặc request bị từ chối. | Xem lỗi theo từng partition, kiểm tra preferred replica và ISR. |
+| Preferred election does not move leader | Preferred replica is not in ISR or is inactive. | Check replicas, ISR, and broker status; wait for replica to catch up. |
+| Leader stays on another broker after preferred broker comes online | Replica has not caught up or automatic rebalance is disabled. | Check ISR and `auto.leader.rebalance.enable`; run election once eligible. |
+| `PreferredReplicaImbalanceCount` increases | Multiple partitions have leaders different from preferred replicas. | Check offline brokers, ISR, automatic rebalance config, and controller errors. |
+| Leaders flap continuously | Unstable broker, replicas repeatedly leaving/joining ISR, or rebalancing running too aggressively. | Check broker logs, network, disk, ISR, and rebalance thresholds. |
+| Broker stays overloaded after preferred election | Uneven partition load or hot partitions. | Analyze per-partition throughput, key skew, and replica placement. |
+| Election reports errors for some partitions | Partitions ineligible or requests rejected. | Inspect per-partition errors, check preferred replica and ISR. |
 
-Một số cấu hình nên kiểm tra:
+Key configurations to inspect:
 
-- auto.leader.rebalance.enable
-- leader.imbalance.per.broker.percentage
-- leader.imbalance.check.interval.seconds
-- unclean.leader.election.enable
+- `auto.leader.rebalance.enable`
+- `leader.imbalance.per.broker.percentage`
+- `leader.imbalance.check.interval.seconds`
+- `unclean.leader.election.enable`
 
-**unclean.leader.election.enable** là cấu hình riêng về khả năng bầu replica ngoài ISR khi không còn replica ISR khả dụng. Nó không phải cách bật preferred leader election. Preferred election không nên được dùng để ép một replica ngoài ISR thành leader.
+**unclean.leader.election.enable** is a separate setting controlling whether out-of-ISR replicas may be elected when no ISR replica is available. It is not a way to enable preferred leader election. Preferred election should never be used to force an out-of-ISR replica to become leader.
 
-## 14. Bài tập thực hành
+## 14. Hands-on exercises
 
-### Bài 1: Nhận diện preferred replica
+### Exercise 1: Identify the preferred replica
 
-Tạo hoặc chọn topic có một partition và replication factor 3. Dùng kafka-topics --describe để ghi lại:
+Create or select a topic with one partition and replication factor 3. Use `kafka-topics --describe` to record:
 
 - Partition ID.
 - Replica assignment.
 - Current leader.
 - ISR.
 
-Xác định preferred replica bằng phần tử đầu tiên của danh sách replica. So sánh preferred replica với current leader.
+Identify the preferred replica as the first element of the replica list. Compare the preferred replica against the current leader.
 
-### Bài 2: Quan sát failover và preferred election
+### Exercise 2: Observe failover and preferred election
 
-Trong cluster lab có ít nhất ba broker:
+In a lab cluster with at least three brokers:
 
-1. Xác nhận một partition có preferred replica là broker 1 và current leader là broker 1.
-2. Dừng broker 1 trong môi trường lab.
-3. Quan sát broker nào được bầu làm leader mới.
-4. Khởi động broker 1 và chờ replica bắt kịp.
-5. Xác nhận broker 1 đã trở lại ISR.
-6. Thực hiện preferred leader election cho partition.
-7. Dùng kafka-topics --describe xác nhận current leader đã trở về broker 1.
+1. Confirm a partition has preferred replica broker 1 and current leader broker 1.
+2. Stop broker 1 in the lab environment.
+3. Observe which broker is elected as the new leader.
+4. Start broker 1 and wait for its replica to catch up.
+5. Confirm broker 1 has rejoined the ISR.
+6. Run preferred leader election for the partition.
+7. Use `kafka-topics --describe` to confirm the current leader returned to broker 1.
 
-Không thực hiện thao tác dừng broker trên cluster production hoặc cluster dùng chung nếu chưa có kế hoạch bảo trì và quyền vận hành phù hợp.
+Never stop brokers on production or shared clusters without a maintenance plan and proper operational authorization.
 
-### Bài 3: Quan sát automatic rebalance
+### Exercise 3: Observe automatic rebalance
 
-1. Kiểm tra giá trị auto.leader.rebalance.enable.
-2. Kiểm tra leader.imbalance.per.broker.percentage và leader.imbalance.check.interval.seconds.
-3. Quan sát PreferredReplicaImbalanceCount trước và sau preferred election.
-4. So sánh số lượng leader trên mỗi broker.
-5. Giải thích vì sao metric imbalance giảm nhưng throughput có thể vẫn không đều.
+1. Check the value of `auto.leader.rebalance.enable`.
+2. Check `leader.imbalance.per.broker.percentage` and `leader.imbalance.check.interval.seconds`.
+3. Observe `PreferredReplicaImbalanceCount` before and after preferred election.
+4. Compare leader counts per broker.
+5. Explain why the imbalance metric can drop while throughput remains uneven.
 
-### Bài 4: Phân biệt election và reassignment
+### Exercise 4: Distinguish election from reassignment
 
-Với một partition có assignment [1,2,3] và current leader là broker 2:
+Given a partition with assignment `[1,2,3]` and current leader broker 2:
 
-1. Xác định preferred replica.
-2. Mô tả trạng thái sau preferred leader election.
-3. Mô tả trạng thái sau reassignment sang [2,3,4].
-4. Giải thích thao tác nào cần di chuyển dữ liệu và thao tác nào chỉ đổi vai trò leader.
+1. Identify the preferred replica.
+2. Describe the state after preferred leader election.
+3. Describe the state after reassignment to `[2,3,4]`.
+4. Explain which operation requires data movement and which only swaps the leader role.
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-check questions
 
-1. Preferred replica được xác định từ phần nào trong replica assignment?
-2. Preferred leader khác current leader ở điểm nào?
-3. Vì sao broker phục hồi không lập tức trở thành leader?
-4. Điều kiện quan trọng để preferred replica được bầu lại là gì?
-5. Preferred leader election có thay đổi danh sách replica không?
-6. Partition reassignment khác preferred election như thế nào?
-7. Cấu hình nào bật/tắt automatic preferred leader rebalance?
-8. PreferredReplicaImbalanceCount cho biết điều gì?
-9. Vì sao cân bằng số lượng leader chưa chắc cân bằng throughput?
-10. Khi nào không nên chạy preferred election trên toàn bộ cluster?
-11. Preferred election có thể bầu một replica ngoài ISR làm leader không?
-12. Nếu imbalance đã giảm nhưng broker vẫn quá tải, cần kiểm tra gì tiếp theo?
+1. Which position in the replica assignment identifies the preferred replica?
+2. How does preferred leader differ from current leader?
+3. Why does a recovered broker not immediately become leader?
+4. What is the key condition for a preferred replica to be re-elected?
+5. Does preferred leader election alter the replica list?
+6. How does partition reassignment differ from preferred election?
+7. Which configuration enables/disables automatic preferred leader rebalancing?
+8. What does `PreferredReplicaImbalanceCount` indicate?
+9. Why does balancing leader counts not guarantee balanced throughput?
+10. When should you avoid running preferred election across the entire cluster?
+11. Can preferred election elect an out-of-ISR replica as leader?
+12. If imbalance drops yet a broker remains overloaded, what should you check next?
 
-## Kết luận
+## Conclusion
 
-Preferred replica là replica đầu tiên trong danh sách replica assignment của partition. Khi replica này đủ điều kiện và giữ vai trò leader, partition đang ở trạng thái preferred leadership. Sau failover, current leader có thể chuyển sang một replica khác trong ISR; preferred leader election đưa leadership trở về replica ưu tiên khi nó đã bắt kịp và có thể nhận vai trò leader.
+The preferred replica is the first replica in a partition's replica assignment list. When that replica is eligible and holds leadership, the partition is in its preferred leadership state. After a failover, the current leader may shift to another replica in the ISR; preferred leader election returns leadership to the preferred replica once it catches up and can assume the role.
 
-Automatic preferred leader rebalance giúp Kafka tự kiểm tra và khôi phục phân bố leadership theo cấu hình broker. Người vận hành cũng có thể chủ động yêu cầu election bằng Kafka CLI hoặc AdminClient. Cần phân biệt thao tác này với partition reassignment: election chỉ chuyển vai trò leader, còn reassignment thay đổi vị trí replica và có thể cần di chuyển dữ liệu.
+Automatic preferred leader rebalancing lets Kafka periodically check and restore leadership distribution per broker settings. Operators can also trigger elections explicitly via the Kafka CLI or AdminClient. Distinguish this from partition reassignment: election transfers only the leader role, whereas reassignment changes replica locations and may require moving data.
 
-Để cân bằng cụm hiệu quả, hãy theo dõi preferred replica imbalance, leader count, throughput, request latency, ISR và tài nguyên broker. Preferred leader election là một phần của vận hành replication; nó phát huy tác dụng khi replica assignment hợp lý và các broker đủ khỏe để phục vụ tải.
+To balance a cluster effectively, monitor preferred replica imbalance, leader counts, throughput, request latency, ISR, and broker resources. Preferred leader election is one part of replication operations; it works best when replica assignments are sound and brokers have capacity to serve the load.
 
-## Thuật ngữ cần nhớ
+## Key terms to remember
 
-| Thuật ngữ | Ý nghĩa |
+| Term | Meaning |
 |---|---|
-| Preferred replica | Replica đầu tiên trong replica assignment của partition. |
-| Preferred leader | Preferred replica đang giữ vai trò leader. |
-| Current leader | Replica hiện đang nhận request leader của partition. |
-| Preferred leader election | Cơ chế chuyển leadership về preferred replica khi replica đủ điều kiện. |
-| Automatic leader rebalance | Cơ chế controller định kỳ kiểm tra và cân bằng preferred leadership theo cấu hình. |
-| ISR | Tập replica đang đồng bộ với leader theo điều kiện Kafka. |
-| Partition reassignment | Thay đổi broker lưu replica của partition, có thể cần sao chép dữ liệu. |
-| PreferredReplicaImbalanceCount | Metric controller phản ánh số partition có leader khác preferred replica trong các phiên bản hỗ trợ. |
-| Leader imbalance | Tình trạng current leader không phân bố theo preferred replica assignment. |
-
+| Preferred replica | The first replica in a partition's replica assignment. |
+| Preferred leader | The preferred replica currently holding the leader role. |
+| Current leader | The replica currently handling leader requests for the partition. |
+| Preferred leader election | Mechanism that transfers leadership back to the preferred replica when eligible. |
+| Automatic leader rebalance | Controller mechanism that periodically checks and balances preferred leadership per configuration. |
+| ISR | Set of replicas currently synchronized with the leader per Kafka rules. |
+| Partition reassignment | Changing which brokers store a partition's replicas, potentially requiring data copying. |
+| PreferredReplicaImbalanceCount | Controller metric reflecting partitions whose leader differs from their preferred replica in supported versions. |
+| Leader imbalance | Condition where current leaders are not distributed according to preferred replica assignments. |

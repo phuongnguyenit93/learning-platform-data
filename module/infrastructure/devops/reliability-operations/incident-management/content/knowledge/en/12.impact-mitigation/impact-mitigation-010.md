@@ -1,412 +1,412 @@
-# Đánh giá mở rộng tài nguyên so với nguy cơ khuếch đại điểm nghẽn
+# Evaluating Resource Scaling vs. the Risk of Bottleneck Amplification
 
-Khi hệ thống chậm hoặc trả nhiều lỗi, phản xạ thường gặp là **thêm pod, tăng replica, mở rộng node hoặc nâng cấu hình máy**. Nếu tài nguyên đang thiếu thật sự nằm ở lớp ứng dụng và các phụ thuộc vẫn còn sức chứa, mở rộng có thể khôi phục dịch vụ nhanh. Nhưng khi điểm nghẽn là database, khóa giao dịch, quota của một nhà cung cấp, một partition nóng hoặc vòng lặp retry, thêm nhiều instance phía trước có thể **đẩy nhiều công việc hơn vào đúng nơi đang nghẽn**, làm hệ thống xấu đi.
+When a system slows down or returns errors, the common reflex is to **add pods, increase replicas, expand nodes, or upgrade machine specs**. If the true resource shortage sits in the application layer and dependencies still have capacity, scaling can restore service quickly. Yet when the bottleneck is a database, transaction locks, a provider quota, a hot partition, or a retry loop, adding more front-end instances can **push even more work into the exact congested spot**, making the system worse.
 
-Trong chương **Giảm thiểu tác động** của module `DEVOPS_INCIDENT_MANAGEMENT`, việc đánh giá mở rộng tài nguyên là quyết định vận hành dưới áp lực: từ phát hiện, phân cấp mức ảnh hưởng và tổ chức *Incident Command* đến điều tra, giảm thiểu, xác nhận khôi phục, truyền thông khẩn cấp, viết postmortem không đổ lỗi, cải tiến runbook và diễn tập. Bài học nhấn mạnh: **mở rộng tài nguyên là một giả thuyết giảm thiểu cần kiểm chứng, không phải một “nút tăng hiệu năng” luôn an toàn**.
+In the **Impact Mitigation** chapter of the `DEVOPS_INCIDENT_MANAGEMENT` module, evaluating resource scaling is an operational decision made under pressure: spanning detection, impact classification, *Incident Command* coordination, investigation, mitigation, recovery confirmation, emergency communication, blameless postmortems, runbook improvements, and drills. This lesson emphasizes: **resource scaling is a mitigation hypothesis requiring verification, not an always-safe "performance boost button."**
 
-**Mục tiêu học tập**
+**Learning Objectives**
 
-1. Phân biệt mở rộng ngang, mở rộng dọc, tăng concurrency, tăng số consumer và tăng tài nguyên hạ tầng; hiểu chúng không tương đương.
-2. Xác định tài nguyên đang bão hòa và xem hệ thống hạ nguồn có đủ năng lực nhận tải sau khi mở rộng hay không.
-3. Ước lượng giới hạn thông lượng, số connection, fan-out, backlog, quota, cold start và nguy cơ retry khuếch đại.
-4. Chọn giữa mở rộng, cô lập, giảm tải, điều chỉnh quota/concurrency và tắt tính năng phụ dựa trên bằng chứng.
-5. Điều phối thay đổi, xác nhận hiệu quả đầu cuối, dừng/hoàn tác và phục hồi theo quy trình Incident Command.
+1. Distinguish horizontal scaling, vertical scaling, raising concurrency, adding consumers, and adding infrastructure resources; understand they are not equivalent.
+2. Identify saturated resources and check whether downstream systems have capacity for post-scaling load.
+3. Estimate throughput limits, connection counts, fan-out, backlogs, quotas, cold starts, and retry amplification risks.
+4. Choose among scaling, isolation, load reduction, quota/concurrency tuning, and disabling secondary features based on evidence.
+5. Coordinate changes, verify end-to-end effectiveness, stop/revert, and recover under Incident Command.
 
-## 1. Mở rộng tài nguyên giải quyết vấn đề gì?
+## 1. What Does Resource Scaling Actually Solve?
 
-**Scaling** tăng năng lực mà một thành phần có thể cung cấp. Hai hình thức chính:
+**Scaling** increases the capacity a component can supply. Two main forms:
 
-- **Scale out / horizontal scaling:** tăng số instance, pod, worker, node hoặc đơn vị phục vụ song song. Hiệu quả khi workload có thể chia đều và các phụ thuộc chịu được tổng lượng công việc tăng.
-- **Scale up / vertical scaling:** tăng CPU, RAM, I/O hoặc cấu hình của một đơn vị đang chạy. Có thể cải thiện tác vụ đơn lẻ bị giới hạn tài nguyên, nhưng phụ thuộc khả năng áp dụng cấu hình, thời gian restart và giới hạn phần cứng.
+- **Scale out / horizontal scaling:** adds instances, pods, workers, nodes, or parallel serving units. Effective when workloads partition evenly and dependencies tolerate increased total work.
+- **Scale up / vertical scaling:** increases CPU, RAM, I/O, or specs of a running unit. Can improve resource-bound single tasks, but depends on config reloadability, restart time, and hardware limits.
 
-Các hành động khác thường bị gọi chung là “scale” nhưng tác động không giống nhau:
+Other actions often lumped together as "scaling" have very different effects:
 
-| Thao tác | Điều thay đổi trực tiếp | Điều **không** tự thay đổi |
+| Operation | What Changes Directly | What Does **Not** Change Automatically |
 |---|---|---|
-| Thêm application replicas | Nhiều tiến trình nhận request hơn | Năng lực database, quota API, tốc độ xử lý của một shard |
-| Thêm worker consumers | Tăng số job có thể xử lý đồng thời | Số partition có thể phân công, năng lực DB và giới hạn thứ tự |
-| Tăng CPU/RAM cho pod | Năng lực tính toán/bộ nhớ của pod | Độ trễ network, lock contention hoặc công suất của downstream |
-| Thêm cluster nodes | Có chỗ chạy thêm workload | Lỗi logic, giới hạn storage, cloud quota hoặc một dịch vụ dùng chung |
-| Tăng DB connection pool | Nhiều request được phép chờ/gửi vào DB hơn | CPU, I/O, lock và giới hạn connection của chính DB |
-| Tăng số request concurrent | Mức song song được phép trong dịch vụ | Năng lực hoàn tất thực; có thể làm queue và timeout tăng |
-| Mở rộng read replicas | Có thể tăng năng lực một số truy vấn đọc | Năng lực ghi của writer, độ mới dữ liệu và truy vấn bắt buộc nhất quán |
+| Add application replicas | More processes receiving requests | Database capacity, API quotas, single-shard throughput |
+| Add worker consumers | Raises potential concurrent jobs | Assignable partition count, DB capacity, ordering constraints |
+| Increase pod CPU/RAM | Compute/memory capacity per pod | Network latency, lock contention, or downstream capacity |
+| Add cluster nodes | Room to schedule more workloads | Logic bugs, storage limits, cloud quotas, or a shared service |
+| Increase DB connection pool | More requests allowed to wait/enter DB | CPU, I/O, locks, and the DB's own connection ceiling |
+| Increase request concurrency | Permitted parallelism inside service | True completion rate; can increase queues and timeouts |
+| Scale out read replicas | Can boost capacity for some read queries | Writer write capacity, data freshness, strictly consistent reads |
 
-**Mở rộng không sửa một nguyên nhân logic** như deadlock, truy vấn thiếu index, khóa toàn cục, lỗi dữ liệu, retry vô hạn hay phân vùng nóng. Một lần scale thành công đôi khi chỉ giúp hệ thống chống đỡ trong khi đội kỹ thuật giải quyết nguyên nhân; kết luận sự cố đã sửa tận gốc cần bằng chứng riêng.
+**Scaling never fixes a logical cause** such as deadlocks, missing-index queries, global locks, corrupted data, unbounded retries, or hot partitions. Successful scaling sometimes only helps the system hold out while engineers resolve the underlying cause; concluding an incident is permanently fixed requires separate evidence.
 
-## 2. Hiểu điểm nghẽn: điều gì giới hạn thông lượng hữu ích?
+## 2. Understanding Bottlenecks: What Bounds Useful Throughput?
 
-Trong một luồng request nhiều tầng, thông lượng đầu cuối bị giới hạn bởi phần có năng lực thấp nhất **theo kiểu tải và quan hệ phụ thuộc thực tế**. Một dịch vụ frontend có thể chạy trên 100 pod nhưng vẫn không phục vụ được nếu mỗi request phải chờ một database writer chỉ đủ xử lý lượng ghi thấp hơn.
+In a multi-tier request flow, end-to-end throughput is bounded by the lowest-capacity stage **for the actual workload mix and dependency graph**. A frontend can run on 100 pods and still fail to serve if every request waits on a database writer capable of lower write throughput.
 
 ```mermaid
 flowchart LR
-    U["Người dùng / client"] --> LB["Load balancer"]
+    U["Users / clients"] --> LB["Load balancer"]
     LB --> A1["App pod A"]
     LB --> A2["App pod B"]
     LB --> A3["App pod C"]
-    A1 --> DB[("Database writer / giới hạn chung")]
+    A1 --> DB[("Database writer / shared limit")]
     A2 --> DB
     A3 --> DB
     A1 --> EXT["External API / quota"]
     A2 --> EXT
     A3 --> EXT
-    X["Thêm nhiều app pod"] -. "Có thể tăng số lời gọi" .-> DB
-    X -. "Có thể tăng số lời gọi" .-> EXT
+    X["Adding more app pods"] -. "Can increase call volume" .-> DB
+    X -. "Can increase call volume" .-> EXT
 ```
 
-### 2.1. Tăng concurrency không đồng nghĩa tăng completion rate
+### 2.1. Raising Concurrency Does Not Mean Raising Completion Rate
 
-Xét một luồng đã đạt gần giới hạn xử lý của database. Nếu tăng số request đang chờ, hệ thống có thể chỉ tích thêm hàng đợi và giữ nhiều connection, trong khi số giao dịch hoàn tất mỗi giây không tăng. Độ trễ dài hơn còn kích hoạt client timeout và retry, khiến mỗi giao dịch gốc có nhiều lời gọi xuống database hơn.
+Consider a flow already near the database's processing limit. Raising the count of waiting requests may merely grow queues and hold more connections while completed transactions per second stay flat. Longer latency also triggers client timeouts and retries, sending even more DB calls per original transaction.
 
-Với hệ thống tương đối ổn định, **định luật Little** mô tả quan hệ:
+In relatively stable systems, **Little's Law** describes the relationship:
 
 \[
 L = \lambda W
 \]
 
-Trong đó \(L\) là số công việc trung bình đang ở trong hệ thống, \(\lambda\) là tốc độ hoàn tất trung bình và \(W\) là thời gian trung bình một công việc lưu lại trong hệ thống. Ví dụ giả định, hệ thống hoàn tất 200 yêu cầu/giây với thời gian trung bình 0,2 giây thì trung bình có khoảng 40 yêu cầu đang chờ hoặc xử lý. Nếu thông lượng vẫn 200/giây nhưng thời gian tăng thành 2 giây, số công việc đang tồn có thể tăng lên khoảng 400. **Thêm in-flight không chứng minh năng lực tăng**.
+Where \(L\) is average work items in the system, \(\lambda\) is average completion rate, and \(W\) is average time a work item spends in the system. In a hypothetical example, a system completing 200 requests/second at 0.2s average duration averages ~40 items waiting or processing. If throughput stays 200/s while duration climbs to 2s, active/waiting work rises toward ~400. **More in-flight items do not prove higher capacity.**
 
-Quan hệ này giả định trạng thái gần ổn định, cùng định nghĩa công việc và cách đo; **không** dùng nó như dự báo chính xác khi queue đang tăng vô hạn hoặc nhiều request bị drop/time out.
+This relationship assumes near-steady state with consistent work definitions and measurement; **do not** use it as an exact forecast when queues grow unbounded or many requests drop/time out.
 
-### 2.2. Phân biệt bão hòa với nhu cầu chưa được phục vụ
+### 2.2. Separating Saturation from Unserved Demand
 
-Khi gặp lỗi, cần đọc cùng lúc:
+When errors occur, read all of these together:
 
-- **Demand:** số request gốc của người dùng, message mới, khối lượng dữ liệu phải xử lý.
-- **Attempts:** số lần gọi thực sự, gồm retry và fan-out; có thể lớn hơn demand.
-- **Completed work:** số giao dịch có kết quả nghiệp vụ đúng, không phải chỉ HTTP 200.
-- **Saturation:** CPU, memory, connection/thread pool, I/O, lock wait, queue age, quota.
-- **User impact:** tỉ lệ hoàn thành hành trình chính, độ trễ, lỗi, request bị từ chối và dữ liệu sai.
+- **Demand:** original user requests, new messages, data volume to process.
+- **Attempts:** actual calls made, including retries and fan-out; can exceed demand.
+- **Completed work:** transactions yielding accurate business outcomes, not just HTTP 200.
+- **Saturation:** CPU, memory, connection/thread pools, I/O, lock waits, queue age, quotas.
+- **User impact:** core journey completion rate, latency, errors, rejected requests, corrupted data.
 
-Ví dụ nếu Checkout nhận 1.000 yêu cầu gốc/giây nhưng Inventory thấy 2.700 attempts/giây, thêm app pods có thể phân phối retry storm rộng hơn chứ không giải quyết được độ trễ. Cần tìm **vì sao một request gốc tạo 2,7 lần gọi**.
+For example, if Checkout receives 1,000 original requests/second yet Inventory sees 2,700 attempts/second, adding app pods spreads the retry storm wider without fixing latency. Find **why one original request triggers 2.7 calls**.
 
-## 3. Những trường hợp mở rộng thực sự có ích
+## 3. Cases Where Scaling Truly Helps
 
-Mở rộng thường có lợi khi tài nguyên bị thiếu **nằm ở thành phần được mở rộng**, công việc có thể phân chia, và downstream còn đủ headroom:
+Scaling usually helps when the scarce resource **sits inside the component being scaled**, work is divisible, and downstream retains ample headroom:
 
-| Tình huống | Tín hiệu ủng hộ scaling | Kiểm chứng trước khi mở |
+| Situation | Signals Supporting Scaling | Pre-Scale Verification |
 |---|---|---|
-| API compute-bound | CPU của app gần mức bão hòa, latency tăng theo hàng đợi xử lý, DB còn khỏe | Requests có thể phân chia, scale-up/out có tác dụng với workload, readiness đạt |
-| Worker xử lý file độc lập | Backlog tăng, mỗi job dùng CPU cao, storage/API downstream còn năng lực | Job không tranh khóa, số partition/lease đủ, quota RAM và I/O |
-| Node thiếu chỗ chạy pod | Pods pending vì thiếu tài nguyên node, autoscaler app không thể schedule | Cluster/node quota, startup time, volume/placement constraints |
-| Một AZ còn bị ảnh hưởng, AZ khác đủ capacity | Có routing đã kiểm thử và headroom thật | Session, dữ liệu, network, dịch vụ dùng chung |
-| Cache hit giảm do thiếu memory | Evictions và miss tăng; tăng cache capacity có bằng chứng | Hiệu quả theo working set, chính sách warm-up, áp lực lên DB khi cold cache |
+| Compute-bound API | App CPU near saturation, latency tracks processing queue, DB healthy | Requests are divisible, scale-up/out helps this workload, readiness passes |
+| Independent file-processing workers | Growing backlog, CPU-heavy jobs, downstream storage/API has capacity | Jobs do not contend for locks, enough partitions/leases, RAM & I/O quotas |
+| Nodes lack room for pods | Pods Pending due to node resources, app autoscaler cannot schedule | Cluster/node quotas, startup time, volume/placement constraints |
+| One AZ impaired, other AZs have capacity | Verified routing and real headroom | Sessions, data, network, shared services |
+| Cache hit rate drops from low memory | Rising evictions and misses; evidence supports larger cache | Working-set fit, warm-up policy, DB pressure during cold cache |
 
-Ngay cả khi CPU đang cao, cần biết **CPU bị tiêu vì công việc hữu ích hay vòng lặp lỗi**. App bận retry vô hạn hoặc serialize đối tượng khổng lồ sai logic có thể chạy CPU 100%, nhưng thêm pod chỉ nhân tải cho phụ thuộc. Trước khi scale lớn, nên xác minh CPU profile, trace và tỷ lệ giao dịch hoàn tất.
+Even when CPU is high, verify whether **CPU is spent on useful work or error loops**. An app stuck in infinite retries or serializing huge payloads via a bug can peg CPU at 100%, yet adding pods only multiplies dependency load. Check CPU profiles, traces, and transaction completion rates before scaling big.
 
-## 4. Khi nào mở rộng có thể khuếch đại điểm nghẽn?
+## 4. When Scaling Can Amplify the Bottleneck
 
-### 4.1. Database connection và giới hạn đồng thời
+### 4.1. Database Connections and Concurrency Limits
 
-Giả sử một service có 20 pod, mỗi pod cấu hình pool tối đa 20 kết nối: **trần kết nối của riêng service** có thể lên đến 400. Nếu tăng lên 40 pod mà không đổi pool, trần lý thuyết tăng lên 800. Nếu database cho phép 600 connection và các service khác đang sử dụng khoảng 200, tổng nhu cầu tiềm năng là:
-
-\[
-C_{\mathrm{potential}}=40\times20+200=1.000
-\]
-
-Giá trị 1.000 **không có nghĩa mọi pod luôn mở đủ pool**; một số pool kết nối lười, giới hạn từ proxy hoặc có cơ chế tái sử dụng. Nhưng cấu hình này cho thấy **nguy cơ vượt giới hạn của database** khi tải đột biến. Chỉ scale app mà không giới hạn tổng connection, concurrency hoặc cải thiện database có thể làm tăng connection refused, lock wait và timeout.
-
-Ngược lại, giảm kích thước pool bừa bãi cũng không luôn đúng: có thể làm queue phía app tăng. Cần tính theo **tải dự kiến, thời gian giữ connection, connection của các service khác và năng lực thực của database**.
-
-### 4.2. Fan-out và retry amplification
-
-Một request người dùng có thể sinh nhiều lời gọi xuống hạ nguồn. Nếu mỗi checkout gọi Inventory hai lần, 1.000 checkout/giây có thể gây 2.000 lời gọi Inventory/giây trước retry. Nếu lỗi dẫn đến trung bình 1,8 attempts cho mỗi lời gọi, nhu cầu downstream là:
+Suppose a service runs 20 pods, each configured with a max pool of 20 connections: **this service's connection ceiling** can reach 400. Scaling to 40 pods without changing pool size pushes the theoretical ceiling to 800. If the database permits 600 connections and other services use ~200, potential total demand becomes:
 
 \[
-R_{\mathrm{downstream}}\approx1.000\times2\times1{,}8=3.600\ \text{attempts/s}.
+C_{\mathrm{potential}}=40\times20+200=1{,}000
 \]
 
-Nếu Inventory chỉ hoàn tất an toàn khoảng 2.500 attempts/giây với workload đó, mở rộng Checkout có thể khiến nhiều requests đi tới điểm nghẽn nhanh hơn. Phương án cần cân nhắc là **giới hạn fan-out, retry budget, bỏ nhánh tùy chọn hoặc giới hạn admission** trước khi tăng số app pod.
+A value of 1,000 **does not mean every pod always opens its full pool**; lazy pools, proxy limits, or reuse may apply. Yet this config exposes the **risk of breaching DB limits** under load spikes. Scaling the app without bounding total connections, concurrency, or improving DB capacity can drive up connection refusals, lock waits, and timeouts.
 
-### 4.3. Cold cache và thundering herd
+Conversely, slashing pool sizes blindly is not always right either: it can grow app-side queues. Size based on **expected load, connection hold times, other services' connections, and true DB capacity**.
 
-Pod mới thường chưa có cache nóng, connection pool đã ổn định hoặc JIT/profile được làm ấm. Scale từ vài pod lên nhiều pod cùng lúc có thể khiến tất cả gọi database để tải cấu hình, metadata hoặc dữ liệu hot key. Tải ban đầu có thể cao hơn tải xử lý ổn định.
+### 4.2. Fan-Out and Retry Amplification
 
-Đường giảm rủi ro gồm **staggered startup**, readiness thực tế, cache warm-up có giới hạn, jitter, giới hạn số pod gia nhập đồng thời và bảo vệ downstream. **Không** giả định một pod có trạng thái `Running` là đã đủ sẵn sàng để nhận lưu lượng production.
+One user request can spawn multiple downstream calls. If each checkout calls Inventory twice, 1,000 checkouts/second produce 2,000 Inventory calls/second before retries. If errors average 1.8 attempts per call, downstream demand becomes:
 
-### 4.4. Quota và phụ thuộc dùng chung
+\[
+R_{\mathrm{downstream}}\approx1{,}000\times2\times1.8=3{,}600\ \text{attempts/s}.
+\]
 
-Thêm pod có thể tăng tổng kết nối/số lời gọi tới:
+If Inventory safely completes only ~2,500 attempts/second for that workload, scaling Checkout lets even more requests hit the bottleneck faster. Consider **capping fan-out, retry budgets, dropping optional branches, or admission limits** before adding app pods.
 
-- Dịch vụ xác thực hoặc quản lý khóa, nơi có quota theo tài khoản.
-- Payment/search/email provider giới hạn theo organization hoặc API key.
-- Cơ sở dữ liệu, cache, message broker, object storage hoặc NAT gateway.
-- Registry, control plane hoặc hệ thống cấu hình khi khởi động pod hàng loạt.
-- Volume, IOPS, băng thông cross-zone hoặc giới hạn địa chỉ IP.
+### 4.3. Cold Caches and Thundering Herds
 
-Khi quota chung đã sát giới hạn, scale frontend không tạo thêm capacity downstream. Phải kiểm tra giới hạn thật cùng telemetry của nhà cung cấp/đường request và xem việc scale có tạo **cạnh tranh với thành phần quan trọng hơn** hay không.
+New pods often start without warm caches, established connection pools, or warmed JIT/profiles. Scaling from a few pods to many at once can cause all of them to hit the database simultaneously for config, metadata, or hot keys. Startup load can exceed steady-state load.
 
-### 4.5. Shard nóng, khóa, leader và trạng thái
+Mitigations include **staggered startup**, meaningful readiness checks, bounded cache warm-up, jitter, limiting concurrent pod joins, and downstream guards. **Never** assume a pod in `Running` state is ready to serve production traffic.
 
-Một partition xử lý tuần tự, một hot key, row lock hoặc leader duy nhất không thể song song hóa chỉ bằng nhiều consumer/app. Thêm worker có thể làm tăng lock contention, retry và số message được nhận nhưng chưa ACK. Tình huống ghi dữ liệu cần đánh giá **idempotency, thứ tự và quyền ghi**; tăng concurrency bừa bãi dễ tạo ghi trùng, deadlock hoặc sai trạng thái.
+### 4.4. Quotas and Shared Dependencies
 
-### 4.6. Cùng một failure domain
+Adding pods can raise total connections/calls to:
 
-Thêm replica cùng node/AZ, cùng shared database hoặc cùng network quota **không làm hệ thống độc lập hơn**. Nếu các replica đều gặp một dịch vụ cấu hình lỗi, số instance tăng có thể làm số lần truy cập lỗi tăng. Khi đó cô lập phụ thuộc, chuyển vùng đúng quy trình hoặc bảo vệ luồng chính có thể hiệu quả hơn scale.
+- Auth or key-management services with per-account quotas.
+- Payment/search/email providers rate-limited by organization or API key.
+- Databases, caches, message brokers, object storage, or NAT gateways.
+- Registries, control planes, or config systems during mass pod startups.
+- Volumes, IOPS, cross-zone bandwidth, or IP address limits.
 
-## 5. Bản đồ nguy cơ: mở rộng ở một tầng tác động đến tầng khác
+When a shared quota nears its limit, scaling the frontend adds zero downstream capacity. Check real quotas alongside provider/request telemetry and assess whether scaling creates **contention with more critical components**.
 
-| Tầng muốn scale | Lợi ích mong đợi | Nguồn khuếch đại cần kiểm tra | Dấu hiệu cảnh báo |
+### 4.5. Hot Shards, Locks, Leaders, and State
+
+A sequential partition, hot key, row lock, or single leader cannot be parallelized simply by adding consumers/apps. Adding workers can worsen lock contention, retries, and un-ACKed messages. Write scenarios must check **idempotency, ordering, and write authority**; raising concurrency carelessly risks duplicate writes, deadlocks, or corrupted states.
+
+### 4.6. Shared Failure Domains
+
+Adding replicas in the same node/AZ, sharing the same database, or sharing network quotas **does not increase independence**. If replicas all hit a failing config service, more instances can mean more failing calls. Isolating dependencies, following regional failover procedures, or protecting core flows may work better than scaling.
+
+## 5. Risk Map: How Scaling One Layer Affects Others
+
+| Layer to Scale | Expected Benefit | Amplification Sources to Check | Warning Signs |
 |---|---|---|---|
-| **Ingress/gateway** | Tăng số kết nối và request được nhận | Downstream quota, CPU TLS, auth service, rate limit phân tán | Requests đến tăng nhưng completion không tăng |
-| **App replicas** | Tăng CPU/concurrency ứng dụng | DB connection, cache miss, external API và retry | DB pool cạn, downstream latency tăng |
-| **Queue consumers** | Tăng dequeue rate | Partition count, lock, API bên ngoài, ACK/retry | Consumer lag không giảm, DLQ/duplicate tăng |
-| **Database read replicas** | Chia tải đọc | Replication lag, request cần read-after-write, hot writer | Truy vấn đọc cũ, số ghi không cải thiện |
-| **Database writer/instance** | Tăng CPU/RAM/IOPS của DB | Lock, transaction contention, index/query, failover time | I/O vẫn nghẽn, restart làm tăng gián đoạn |
-| **Cache nodes** | Tăng bộ nhớ/throughput cache | Reshard/rebalance, cold misses, hot keys, thundering herd | Cache miss và DB QPS bùng lên |
-| **Region/cluster** | Tăng capacity/khả năng dự phòng | Data replication, DNS, writer ownership, external quotas | Split-brain, dữ liệu cũ, vùng đích quá tải |
+| **Ingress/gateway** | Raises connection and request intake | Downstream quotas, TLS CPU, auth service, distributed rate limits | Incoming requests rise while completions stay flat |
+| **App replicas** | Raises app CPU/concurrency | DB connections, cache misses, external APIs, retries | DB pool exhausts, downstream latency climbs |
+| **Queue consumers** | Raises dequeue rate | Partition count, locks, external APIs, ACKs/retries | Consumer lag stays flat, DLQs/duplicates rise |
+| **Database read replicas** | Splits read load | Replication lag, read-after-write needs, hot writer | Stale reads, write throughput unimproved |
+| **Database writer/instance** | Raises DB CPU/RAM/IOPS | Locks, transaction contention, indexes/queries, failover time | I/O stays jammed, restart extends outage |
+| **Cache nodes** | Raises cache memory/throughput | Resharding/rebalancing, cold misses, hot keys, thundering herd | Cache misses and DB QPS spike |
+| **Region/cluster** | Adds capacity/redundancy | Data replication, DNS, writer ownership, external quotas | Split-brain, stale data, target region overload |
 
-Mỗi thay đổi nên có **giả thuyết nguyên nhân cụ thể**. Ví dụ: “CPU app là điểm nghẽn chính, Inventory DB còn 45% headroom; tăng từ 12 lên 16 replica dự kiến giảm in-flight ở app mà DB QPS tăng trong giới hạn đã đo.” Giả thuyết này có thể kiểm tra. “Tăng thêm vài pod xem sao” không chỉ ra được tác dụng và rủi ro.
+Every change needs a **specific causal hypothesis**. Example: "App CPU is the primary bottleneck and Inventory DB has 45% headroom; scaling from 12 to 16 replicas should cut app in-flight waits while keeping DB QPS inside measured bounds." That hypothesis is testable. "Let's add a few pods and see" states neither expected effect nor risk.
 
-## 6. Định lượng sơ bộ trước khi bấm scale
+## 6. Rough Quantification Before Clicking Scale
 
-Các phép tính nhanh giúp phát hiện phương án rõ ràng không an toàn. Chúng **không thay thế** load test, quota thực tế, phân phối độ trễ và quan sát production.
+Quick math catches obviously unsafe plans. It **does not replace** load testing, real quotas, latency distributions, or production observation.
 
-### 6.1. Capacity ứng dụng không phải capacity đầu cuối
+### 6.1. Application Capacity Is Not End-to-End Capacity
 
-Giả sử:
+Suppose:
 
-- 24 app pods, mỗi pod hoàn tất ổn định khoảng 80 request/giây cho workload đại diện.
-- Tổng nhu cầu đang đến khoảng 2.400 request gốc/giây.
-- Mỗi request dùng trung bình 2 truy vấn DB.
-- Database chỉ có thể xử lý khoảng 4.000 truy vấn/giây an toàn trong điều kiện hiện tại, trước khi tính retry.
+- 24 app pods, each stably completing ~80 requests/second on representative load.
+- Incoming original demand is ~2,400 requests/second.
+- Each request runs 2 DB queries on average.
+- Database safely handles ~4,000 queries/second under current conditions, before retries.
 
-Capacity tính toán app hiện tại xấp xỉ \(24\times80=1.920\) request/giây. Muốn phục vụ 2.400 request/giây, phép chia ngây thơ gợi ý cần \(2.400/80=30\) pods, cộng headroom có thể dẫn tới quyết định tăng lên 36.
+Current app compute capacity is roughly \(24\times80=1{,}920\) requests/second. To serve 2,400 requests/second, naive division suggests \(2{,}400/80=30\) pods, plus headroom maybe 36.
 
-Nhưng nếu 2.400 request đều hoàn tất và mỗi request sinh hai truy vấn, nhu cầu database là:
+Yet if all 2,400 requests run two queries each, database demand is:
 
 \[
-2.400\times2=4.800\ \text{truy vấn/giây}>4.000.
+2{,}400\times2=4{,}800\ \text{queries/s}>4{,}000.
 \]
 
-Do đó, **giới hạn đầu cuối xấp xỉ** trước retry và các overhead là:
+Therefore, the **approximate end-to-end ceiling** before retries and overhead is:
 
 \[
 R_{\mathrm{end-to-end}}\lesssim
-\min(24\times80,\ 4.000/2)=1.920\ \text{request/giây}
+\min(24\times80,\ 4{,}000/2)=1{,}920\ \text{requests/s}
 \]
 
-ở trạng thái hiện tại, và **không vượt khoảng 2.000 request/giây** chỉ nhờ tăng app pods nếu database vẫn giữ giới hạn như giả định. Tăng lên 36 pods nâng năng lực tính toán lý thuyết lên 2.880, nhưng không biến DB thành 4.800 truy vấn/giây.
+currently, and **cannot exceed ~2,000 requests/second** via app pods alone if the database stays capped as assumed. Scaling to 36 pods lifts theoretical compute to 2,880, yet cannot turn the DB into 4,800 queries/second.
 
-Đây là bài toán đơn giản hóa: giới hạn DB có thể thay đổi theo loại query, cache, lock, batch và phân bố truy cập; một request có thể sinh nhiều hoặc ít query khác nhau. Mục đích là **buộc đội trực tính toàn đường đi**, không coi “nhiều pod” đồng nghĩa “nhiều giao dịch hoàn tất”.
+This is a simplified model: DB limits vary by query mix, caches, locks, batching, and access skew; requests generate varying queries. The point is **forcing on-call to calculate the full path**, never equating "more pods" with "more completed transactions."
 
-### 6.2. Xác định headroom và mức tải chuyển
+### 6.2. Determining Headroom and Shifted Load
 
-Với mỗi phụ thuộc trọng yếu, cần biết:
+For each critical dependency, know:
 
-1. **Công suất ổn định đã được đo** dưới workload thực, không chỉ công suất lý thuyết của máy.
-2. **Tải hiện tại** và lưu lượng dự kiến sau scaling, gồm retry/fan-out/cold starts.
-3. **Ngân sách dự phòng** để hấp thụ biến động, lỗi một phần và spike hợp lệ.
-4. **Thời gian đạt năng lực mới**: provision node, image pull, warm-up, autoscaler, connection pool, cache.
-5. **Giới hạn bên ngoài**: IPs, storage, managed service quota và API vendor.
+1. **Measured sustainable capacity** under real workloads, not theoretical machine specs.
+2. **Current load** and post-scaling projected load, including retries/fan-out/cold starts.
+3. **Headroom margin** to absorb variance, partial failures, and legitimate spikes.
+4. **Time to effective capacity**: node provisioning, image pulls, warm-up, autoscaler lag, connection pools, caches.
+5. **External bounds**: IPs, storage, managed-service quotas, vendor APIs.
 
-Một phép ước lượng làm rõ rủi ro:
+A clarifying estimate:
 
 \[
 H = C_{\mathrm{safe}}-D_{\mathrm{predicted}}
 \]
 
-trong đó \(H\) là headroom, \(C_{\mathrm{safe}}\) là năng lực an toàn đã kiểm chứng và \(D_{\mathrm{predicted}}\) là nhu cầu dự kiến sau thay đổi trong cùng đơn vị/loại tải. **Headroom dương không bảo đảm thành công** nếu traffic có hot key, burst lớn, phân phối không đều hoặc một AZ còn bị lỗi.
+where \(H\) is headroom, \(C_{\mathrm{safe}}\) is verified safe capacity, and \(D_{\mathrm{predicted}}\) is projected demand post-change in matching units/load class. **Positive headroom does not guarantee success** if traffic has hot keys, sharp bursts, uneven distribution, or a degraded AZ.
 
-### 6.3. Chi phí và quota không phải tiêu chí duy nhất
+### 6.3. Cost and Quotas Are Not the Only Criteria
 
-Trong sự cố, chi phí cloud tăng khi thêm tài nguyên có thể chấp nhận được để giảm thiệt hại lớn hơn, nhưng vẫn phải tuân thủ giới hạn ngân sách và quyền phê duyệt. Điều nguy hiểm hơn là tăng replica **vượt quota IP/node/database** rồi tạo pods pending, crash loop hoặc làm mất năng lực ở dịch vụ khác. Ghi rõ phần phụ thuộc và rủi ro trước khi mở rộng.
+During incidents, higher cloud spend from adding resources may be acceptable to prevent larger losses, while still respecting budgets and approvals. Far more dangerous is raising replicas **past IP/node/database quotas**, causing Pending pods, CrashLoops, or starving other services. Note all dependencies and risks before scaling.
 
-## 7. Dựa vào telemetry nào để chọn phương án?
+## 7. Which Telemetry Guides the Choice?
 
-### Nhóm số liệu tối thiểu
+### Minimum Metric Groups
 
-| Nhóm | Chỉ số | Câu hỏi |
+| Group | Metrics | Question |
 |---|---|---|
-| **Người dùng** | Tỉ lệ giao dịch hoàn tất, lỗi, p95/p99 và số request bị từ chối | Luồng chính đang tệ tới mức nào? |
-| **Nhu cầu** | Original RPS, attempts/RPS, retry ratio, fan-out | Bao nhiêu tải là hợp lệ, bao nhiêu do khuếch đại? |
-| **App** | CPU saturation, memory pressure, GC, request queue, in-flight, pod readiness | App có thật là bottleneck? |
-| **Downstream** | DB/Redis/API QPS, connection pool, lock waits, I/O, quota và latency | Đích nhận thêm lời gọi còn sức không? |
-| **Queue** | Enqueue/dequeue, consumer lag, oldest message age, DLQ | Thêm consumers giúp tiêu backlog hay chỉ đẩy lỗi xuống sâu hơn? |
-| **Scaling** | Desired/ready replicas, pending pods, startup/warm-up time, HPA decisions | Lệnh scale có thực sự tạo năng lực sử dụng được chưa? |
-| **Dữ liệu** | Idempotency, kết quả giao dịch chưa rõ, replication lag, số bản ghi sai/trùng | Tăng song song có phá tính đúng đắn không? |
+| **Users** | Transaction completion rate, errors, p95/p99, rejected requests | How badly is the core flow suffering? |
+| **Demand** | Original RPS, attempts/RPS, retry ratio, fan-out | How much load is genuine vs. amplified? |
+| **App** | CPU saturation, memory pressure, GC, request queues, in-flight, pod readiness | Is the app truly the bottleneck? |
+| **Downstream** | DB/Redis/API QPS, connection pools, lock waits, I/O, quotas, latency | Can the destination absorb more calls? |
+| **Queue** | Enqueue/dequeue, consumer lag, oldest message age, DLQ | Will more consumers drain backlog or push failures deeper? |
+| **Scaling** | Desired/ready replicas, pending pods, startup/warm-up time, HPA decisions | Has scaling produced usable capacity yet? |
+| **Data** | Idempotency, indeterminate outcomes, replication lag, wrong/duplicate records | Does more parallelism break correctness? |
 
-### CPU thấp không loại trừ tình trạng quá tải
+### Low CPU Does Not Rule Out Overload
 
-Một app chờ DB có thể dùng rất ít CPU dù request vẫn timeout. Autoscaler dựa **chỉ trên CPU** sẽ không tăng, hoặc nếu tăng theo số request mà không có admission control, nó có thể khiến DB chịu tải còn lớn hơn. Ngược lại, CPU cao do vòng lặp vô hạn hoặc retry có thể dẫn đến scale-out sai hướng.
+An app waiting on the DB can show very low CPU even while requests time out. CPU-only autoscalers will not scale up—or if scaling on request count without admission control, they can crush the DB harder. Conversely, high CPU from infinite loops or retries can trigger misguided scale-outs.
 
-### Queue dài không chứng minh nên thêm consumers
+### Long Queues Do Not Prove More Consumers Help
 
-Consumer lag tăng vì consumer CPU-bound có thể hưởng lợi từ thêm worker. Nhưng nếu worker đang block chờ một API có quota, thêm worker làm số request tới API tăng và quota bị chạm nhanh hơn. Với queue partitioned, tăng số consumer **vượt số partition có thể xử lý song song** thường không tăng số partition được phân công. Với job có thứ tự nghiêm ngặt, cũng có giới hạn song song không thể phá.
+Consumer lag from CPU-bound consumers benefits from adding workers. Yet if workers block on a quota-limited API, adding workers increases API calls and hits quotas faster. In partitioned queues, scaling consumers **past the parallelizable partition count** typically leaves extra consumers idle with zero assigned partitions. Strictly ordered jobs also have unbreakable concurrency limits.
 
-### Autoscaling metrics có độ trễ
+### Autoscaling Metrics Lag Behind Reality
 
-HPA, cluster autoscaler và các scaler khác thường quan sát chỉ số qua cửa sổ, reconcile định kỳ rồi chờ pod/node sẵn sàng. Có thể xuất hiện:
+HPA, cluster autoscalers, and other controllers evaluate metrics over windows, reconcile periodically, then wait for pods/nodes to become ready. Watch for:
 
-- **Scaling lag:** lưu lượng tăng nhanh hơn khả năng tạo pod mới.
-- **Metric lag/missing data:** HPA quyết định trên dữ liệu cũ hoặc thiếu.
-- **Thrashing:** vừa scale up vừa scale down theo tín hiệu nhiễu.
-- **Warm-up pressure:** pod mới đồng thời khởi tạo cache, kết nối DB và kéo image.
-- **Desired ≠ Ready ≠ Serving:** số replica mong muốn lớn hơn số thực tế đang phục vụ.
+- **Scaling lag:** traffic climbs faster than new pods spin up.
+- **Metric lag / missing data:** HPA acts on stale or incomplete signals.
+- **Thrashing:** rapid scale-up/scale-down on noisy signals.
+- **Warm-up pressure:** new pods initialize caches, DB pools, and pull images simultaneously.
+- **Desired ≠ Ready ≠ Serving:** desired count exceeds pods actually serving traffic.
 
-Trong sự cố, cần quan sát cả **thời gian từ quyết định đến khi thêm được throughput hữu ích**, không chỉ dòng sự kiện “scaled to N replicas”.
+During incidents, measure **time from decision to usable throughput**, not just the event log "scaled to N replicas."
 
-## 8. Cây quyết định: mở rộng hay giảm tải trước?
+## 8. Decision Tree: Scale Up or Shed Load First?
 
 ```mermaid
 flowchart TD
-    A["Luồng nghiệp vụ chính chậm/lỗi"] --> B["Đo demand, attempts, saturation, latency theo hop"]
-    B --> C{"Tài nguyên thiếu nằm ở tầng định scale?"}
-    C -->|Không rõ| D["Thu trace/metrics, giữ thay đổi nhỏ và cô lập rủi ro"]
+    A["Core business flow slow/failing"] --> B["Measure demand, attempts, saturation, per-hop latency"]
+    B --> C{"Is the scarce resource in the layer being scaled?"}
+    C -->|Unclear| D["Gather traces/metrics, keep changes small, isolate risk"]
     D --> B
-    C -->|Không| E["Giảm retry, rate limit, tắt nhánh phụ, sửa nghẽn hạ nguồn"]
-    C -->|Có| F{"Downstream/quota/dữ liệu chịu được tải tăng?"}
-    F -->|Không| E
-    F -->|Có| G["IC chọn mức scale và điều kiện dừng"]
-    G --> H["Scale theo bước; kiểm tra Ready + Serving + downstream"]
-    H --> I{"Completion tăng và hệ thống vẫn an toàn?"}
-    I -->|Không| J["Dừng/giảm scale, chuyển phương án có kiểm chứng"]
+    C -->|No| E["Cut retries, rate-limit, disable optional branches, fix downstream bottleneck"]
+    C -->|Yes| F{"Can downstream/quotas/data tolerate added load?"}
+    F -->|No| E
+    F -->|Yes| G["IC selects scale step and stop criteria"]
+    G --> H["Scale in steps; check Ready + Serving + downstream"]
+    H --> I{"Did completions rise and does system stay safe?"}
+    I -->|No| J["Stop/scale back, switch to verified option"]
     J --> B
-    I -->|Có| K["Theo dõi ổn định, xử lý backlog, truyền thông"]
-    K --> L["Sửa nguyên nhân, hiệu chỉnh capacity/runbook"]
+    I -->|Yes| K["Monitor stability, drain backlog, communicate"]
+    K --> L["Fix root cause, tune capacity/runbook"]
 ```
 
-Một số câu trả lời thực tế:
+Practical answers:
 
-- **App CPU bão hòa, DB và quota còn headroom:** có thể tăng app replica hoặc CPU theo phạm vi kiểm soát.
-- **App CPU thấp, DB lock wait và connection cao:** không ưu tiên thêm app; giảm concurrency, báo cáo nền hoặc retry, đồng thời điều tra DB.
-- **Worker backlog dài, CPU worker cao, downstream khỏe:** có thể tăng worker tới mức tối đa hữu ích theo partition/job isolation.
-- **Tăng worker khiến downstream 429/503:** thu hẹp concurrency, backpressure hoặc rate limit; không tiếp tục nhân worker.
-- **Sự cố dữ liệu đang ghi sai:** ngăn nguồn gây hại và bảo vệ tính đúng đắn trước; scale không phải mục tiêu ưu tiên.
+- **App CPU saturated, DB and quotas have headroom:** scale app replicas or CPU in controlled steps.
+- **App CPU low, DB lock waits and connections high:** do not prioritize adding app pods; lower concurrency, throttle background reports, or cut retries while investigating DB.
+- **Worker backlog long, worker CPU high, downstream healthy:** add workers up to useful partition/job-isolation limits.
+- **Adding workers triggers downstream 429/503:** lower concurrency, apply backpressure or rate limits; stop multiplying workers.
+- **Data corruption incident active:** stop the harm source and protect correctness first; scaling is not the priority.
 
-**Cây quyết định là khung suy luận, không tự động hóa thay vai trò IC.** Trong tình huống nghiêm trọng cần hành động nhanh, có thể scale phạm vi nhỏ với điều kiện giám sát rõ; không nhất thiết phải chờ biết mọi root cause. Nhưng phải ghi giả thuyết, rủi ro và quyền dừng nếu kết quả khác kỳ vọng.
+**The decision tree is a reasoning framework, not automation replacing the IC.** In urgent severe incidents, small-scope scaling with tight monitoring may proceed without waiting for full root cause. Still record hypothesis, risks, and stop authority if outcomes diverge.
 
-## 9. Kết hợp scaling với những biện pháp giảm thiểu khác
+## 9. Combining Scaling with Other Mitigation Measures
 
-Scaling hiếm khi là hành động duy nhất. Các biện pháp hỗ trợ thường có độ rủi ro thấp hơn trong lúc đánh giá capacity:
+Scaling is rarely a standalone action. Supporting measures often carry lower risk while evaluating capacity:
 
-| Biện pháp | Khi kết hợp với scaling | Vì sao hữu ích |
+| Measure | When Combined with Scaling | Why Helpful |
 |---|---|---|
-| **Rate limiting / admission control** | Giới hạn yêu cầu được nhận khi tăng pod | Không để tổng số kết nối/hạ nguồn vượt ngân sách |
-| **Load shedding** | Ưu tiên luồng chính khi vẫn thiếu headroom | Tránh mọi request cùng timeout; công bố phần bị từ chối |
-| **Backpressure và bounded queue** | Khi thêm consumers hoặc tăng xử lý nền | Giữ tốc độ producer phù hợp downstream, tránh queue vô hạn |
-| **Retry budget + timeout** | Khi retry đang khuếch đại tải | Giảm attempts không cần thiết, bảo vệ connection và deadline |
-| **Circuit breaker** | Khi phụ thuộc đang thất bại | Ngăn lời gọi vô ích và tránh scale chỉ để xử lý các lỗi lặp lại |
-| **Feature flag / degraded mode** | Khi chức năng phụ tranh tài nguyên | Bỏ fan-out không thiết yếu, giải phóng ngân sách cho luồng chính |
-| **Drain/traffic shift** | Khi một nhóm replica/AZ bị lỗi cục bộ | Chuyển tải sang nơi còn capacity sau khi xác minh dữ liệu và phụ thuộc |
-| **Tạm dừng batch/background jobs** | Khi job nền tranh DB, I/O, quota | Giảm tải tại điểm nghẽn; phải giám sát backlog và deadline |
+| **Rate limiting / admission control** | Cap admitted requests while adding pods | Keeps total connections/downstream calls inside budget |
+| **Load shedding** | Prioritize core flows while headroom remains tight | Avoids everything timing out; communicates rejections |
+| **Backpressure & bounded queues** | When adding consumers or background throughput | Matches producer pace to downstream, prevents infinite queues |
+| **Retry budget + timeouts** | When retries amplify load | Cuts wasted attempts, protects connections and deadlines |
+| **Circuit breaker** | When a dependency is failing | Prevents pointless calls and avoids scaling just to handle repeat failures |
+| **Feature flag / degraded mode** | When auxiliary features contest resources | Drops non-essential fan-out, frees budget for core flows |
+| **Drain / traffic shift** | When a replica group or AZ fails locally | Moves load to capacity after verifying data and dependencies |
+| **Pause batch/background jobs** | When background jobs contest DB, I/O, or quotas | Relieves bottleneck load; must monitor backlog and deadlines |
 
-Đừng chỉnh đồng thời quá nhiều tham số nếu không cần thiết; sẽ khó biết biện pháp nào tạo tác động. Nhưng nếu nguy cơ lỗi lan rộng hoặc sai dữ liệu đang tăng nhanh, IC có thể quyết định nhiều hành động phối hợp theo một kế hoạch có thứ tự và nhật ký rõ.
+Avoid tuning too many parameters simultaneously unless necessary, which makes attribution hard. Still, if spread risk or data corruption climbs fast, the IC can order coordinated steps under an ordered plan and clear log.
 
-## 10. Quy trình Incident Command khi cân nhắc mở rộng tài nguyên
+## 10. Incident Command Workflow When Considering Resource Scaling
 
-### Bước 1 — Xác nhận người dùng chịu tác động và mức nghiêm trọng
+### Step 1 — Confirm Impacted Users and Severity
 
-Incident Commander (IC) đánh giá theo thang SEV của tổ chức: tỷ lệ lỗi, chức năng chính, số người dùng/tenant/vùng, nguy cơ sai dữ liệu, độ kéo dài và tốc độ lan rộng. Technical lead trình bày nhu cầu gốc, attempts, saturation theo hop và phụ thuộc dùng chung. Không chỉ dựa vào một số “CPU 90%”.
+The Incident Commander (IC) classifies severity per organizational SEV rules: error rate, core functionality, affected users/tenants/regions, data corruption risk, duration, and spread rate. Technical lead presents original demand, attempts, per-hop saturation, and shared dependencies. Never rely solely on "CPU 90%."
 
-### Bước 2 — Lập giả thuyết bottleneck và tác động scaling
+### Step 2 — Form a Hypothesis on Bottleneck and Scaling Effect
 
-Viết theo mẫu: **“Nếu tăng X từ A lên B, năng lực nào sẽ tăng, downstream nào nhận thêm tải, dấu hiệu thành công và thất bại là gì?”**
+Write it as: **"If we raise X from A to B, which capacity increases, which downstream gets more load, and what are success and failure signals?"**
 
-Ví dụ:
+Example:
 
-> “App worker CPU bão hòa và queue age tăng; service lưu trữ còn headroom. Tăng từ 8 lên 10 worker có thể tăng dequeue rate. Nếu storage 429 hoặc checkout p95 xấu đi, dừng tăng và giảm concurrency về mức trước.”
+> "Worker CPU is saturated and queue age is rising; storage service has headroom. Scaling from 8 to 10 workers should raise dequeue rate. If storage 429s appear or checkout p95 worsens, halt scaling and lower concurrency back to prior level."
 
-Ngược lại, “thêm worker vì queue dài” chưa phải một giả thuyết đủ an toàn.
+By contrast, "add workers because queue is long" is not a safe hypothesis.
 
-### Bước 3 — Kiểm tra điều kiện trước thao tác
+### Step 3 — Check Preconditions Before Acting
 
-- **Năng lực đích:** downstream CPU/IOPS, DB connections, quota, API rate, phần tải của các dịch vụ khác, headroom và thời gian scale.
-- **Khả năng chia việc:** partition, shard, distributed lock, idempotency, dữ liệu stateful và thứ tự xử lý.
-- **Readiness:** phiên bản app, configuration, certificate, networking, service discovery, warm-up và khả năng nhận request thật.
-- **Rủi ro thay đổi:** pending pods, autoscaler conflict, chi phí, quota và khả năng làm bão hòa chung node/AZ.
-- **Đường dừng/hoàn tác:** giá trị replica/quota cũ, cách drain an toàn, tác động của giảm pod tới job đang chạy và giao dịch chưa ACK.
+- **Target capacity:** downstream CPU/IOPS, DB connections, quotas, API rates, load from other services, headroom, and scale time.
+- **Work divisibility:** partitions, shards, distributed locks, idempotency, stateful data, and ordering.
+- **Readiness:** app version, configs, certificates, networking, service discovery, warm-up, real request serving.
+- **Change risks:** Pending pods, autoscaler conflicts, cost, quotas, shared node/AZ saturation.
+- **Stop/backout path:** prior replica/quota values, safe drain method, impact of removing pods on running jobs and un-ACKed items.
 
-Nếu chưa có bằng chứng downstream đủ capacity, cân nhắc **giảm tải/quota tại nguồn trước**. Thao tác “scale” với một phụ thuộc stateful cần tham vấn owner dữ liệu khi có nguy cơ chuyển writer, replication lag hoặc split-brain.
+Without evidence of downstream headroom, consider **cutting load/quotas at the source first**. "Scaling" stateful dependencies requires data-owner consultation whenever writer transitions, replication lag, or split-brain risks exist.
 
-### Bước 4 — Chốt vai trò, phạm vi và điều kiện dừng
+### Step 4 — Lock Roles, Scope, and Stop Criteria
 
-**IC** quyết định mục tiêu, phạm vi, thứ tự thay đổi, thời điểm xem xét, kênh truyền thông và ai cho phép tiếp tục. **Technical lead/on-call** tính capacity, kiểm tra công cụ điều khiển và đo trước/sau. **Communications lead** cập nhật người dùng/bên liên quan về mức suy giảm và tiến trình. Chuyên gia dữ liệu/bảo mật/nghiệp vụ hỗ trợ các thao tác có tác dụng phụ đáng kể.
+The **IC** decides objectives, scope, change sequence, review checkpoints, communications, and go/no-go authority. The **Technical lead/on-call** calculates capacity, checks controls, and measures before/after. The **Communications lead** updates users/stakeholders on degradation and progress. Data/security/business specialists support operations with major side effects.
 
-Ghi trong incident log **số replica/CPU/memory/concurrency/quota cũ và mới, policy autoscaling hiện có, phiên bản, người thao tác, timestamp, giả thuyết và tiêu chí dừng**. Nếu hệ thống có autoscaler, quyết định scale thủ công phải tính tới khả năng controller tự ghi đè giá trị mong muốn; không cạnh tranh liên tục với controller.
+Log **old and new replica/CPU/memory/concurrency/quota values, active autoscaling policies, version, operator, timestamp, hypothesis, and stop criteria**. When autoscalers exist, manual scaling must account for controllers overwriting desired counts—do not fight controllers continuously.
 
-### Bước 5 — Scale theo bậc khi rủi ro cho phép
+### Step 5 — Scale in Steps When Risk Permits
 
-Ví dụ minh họa: tăng một nhóm app từ 12 lên 15 replica, theo dõi xem 15 pod **Ready và thực sự phục vụ** chưa; đo năng lực/latency, DB connection và tỷ lệ giao dịch hoàn tất. Sau khi có bằng chứng, mới cân nhắc tăng thêm. Các con số này **không phải mức tăng chuẩn** cho mọi sự cố.
+Illustrative example: raise an app group from 12 to 15 replicas, verify all 15 pods are **Ready and actually serving**; measure throughput/latency, DB connections, and completed transactions. Only after confirming evidence consider scaling further. These numbers are **not standard increments** for every incident.
 
-Nếu có nguy cơ ghi sai dữ liệu hoặc hạ nguồn đang sập, bước ưu tiên có thể là **chặn hoặc giảm yêu cầu nguy hiểm**, không phải thử thêm một nhóm pod với traffic thật.
+If corrupted data writes threaten or downstream is down, prioritize **blocking or reducing dangerous requests**, rather than throwing more pods at live traffic.
 
-### Bước 6 — Đo đầu cuối và chọn giữ, dừng hoặc điều chỉnh
+### Step 6 — Measure End-to-End and Decide Hold, Stop, or Adjust
 
-Ở mỗi bước:
+At each step:
 
-1. **Scale có hiệu lực?** Replica desired/ready/serving, CPU, memory, startup latency, lỗi readiness.
-2. **Thông lượng hữu ích có tăng?** Request/transaction gốc được hoàn tất đúng, p95/p99 và lỗi người dùng có cải thiện?
-3. **Tải được đẩy đi đâu?** QPS, connection, lock wait, API 429/503, queue và retry của downstream thay đổi thế nào?
-4. **Độ đúng có bị ảnh hưởng?** Job duplicate, mất/thứ tự message, giao dịch chưa rõ, cache dữ liệu cũ.
-5. **Có chạm ngưỡng dừng?** Nếu downstream tăng lỗi hoặc completion không cải thiện, dừng mở rộng và đánh giá giảm lại/đổi phương án.
+1. **Did scaling take effect?** Desired/ready/serving replicas, CPU, memory, startup latency, readiness errors.
+2. **Did useful throughput rise?** Do original requests/transactions complete accurately; did p95/p99 and user errors improve?
+3. **Where did load go?** How did downstream QPS, connections, lock waits, 429/503s, queues, and retries change?
+4. **Was correctness preserved?** Duplicate jobs, dropped/reordered messages, unknown transactions, stale caches.
+5. **Was a stop threshold crossed?** If downstream errors climb or completions stay flat, stop scaling and evaluate scaling down or switching options.
 
-Không vội scale down bằng cách kill tất cả pod mới nếu chúng đang giữ giao dịch dài hoặc message chưa ACK; **drain và xử lý lease/transaction** theo runbook. Đôi khi giữ số replica mới trong thời gian ngắn nhưng siết concurrency an toàn hơn một lần scale down đột ngột.
+Never scale down by abruptly killing new pods holding long transactions or un-ACKed messages; **drain and handle leases/transactions** per runbook. Holding the new replica count briefly while tightening concurrency is often safer than a sudden scale-down.
 
-### Bước 7 — Truyền thông và khôi phục lâu dài
+### Step 7 — Communicate and Recover Long-Term
 
-Thông báo mức khôi phục bằng **tác động khách hàng**: “checkout đã ổn định trong cửa sổ quan sát nhưng chức năng xuất báo cáo vẫn bị giới hạn”, thay vì “đã tăng lên 30 pods”. Sau khi nguyên nhân được xử lý, quyết định số replica thường trực, autoscaler threshold, quota, load test và tài liệu runbook. Ghi hậu quả còn tồn (queue, phiên giao dịch dở, chi phí hoặc dữ liệu chưa đối soát) và bàn giao cho ca trực tiếp theo.
+Report recovery by **customer impact**: "checkout stabilized during the observation window while report exports remain throttled," rather than "scaled up to 30 pods." Once root cause is resolved, set steady-state replica counts, autoscaler thresholds, quotas, load tests, and runbooks. Record residual consequences (queues, open sessions, cost, unreconciled data) and hand off to the next shift.
 
-## 11. Tình huống A: mở rộng checkout làm database tệ hơn
+## 11. Scenario A: Scaling Checkout Makes the Database Worse
 
-**Bối cảnh giả định:** Checkout API chạy 16 pod. Giờ cao điểm, tỉ lệ HTTP 5xx tăng; dashboard cho thấy số request chờ trong app tăng, vì vậy một người đề nghị scale ngay lên 40 pod. Database writer đang có connection cao, transaction lock wait tăng và retry sau timeout.
+**Hypothetical context:** Checkout API runs 16 pods. At peak, HTTP 5xx rises; dashboards show rising app request queues, so someone proposes scaling immediately to 40 pods. Meanwhile, the database writer shows high connections, climbing transaction lock waits, and timeout retries.
 
-| Mốc giả định | Dữ kiện | Quyết định và kết quả cần kiểm chứng |
+| Hypothetical Time | Evidence | Decision and Required Verification |
 |---|---|---|
-| 11:02 | Checkout p95 từ 450 ms tăng lên 4 giây; tỷ lệ đơn hợp lệ hoàn tất giảm | Mở sự cố, xác định tác động nghiệp vụ |
-| 11:05 | CPU app chỉ 35%; DB pool gần giới hạn, lock wait tăng | App CPU không phải điểm nghẽn chính |
-| 11:07 | Attempts/đơn tăng từ gần 1 lên 2,4 do retry trên timeout | Có tải khuếch đại từ chính cơ chế phục hồi |
-| 11:10 | IC tạm hoãn mở thêm pod, giới hạn retry và concurrency theo policy đã thử nghiệm | Ngăn làm DB chịu thêm tải |
-| 11:12 | Giảm report job tranh DB; theo dõi DB connection và transaction lock | Cô lập nguồn tải thứ yếu |
-| 11:18 | Retry ratio và lock wait giảm, tỷ lệ đơn hợp lệ hoàn tất cải thiện | Có bằng chứng phương án giảm tải tác động |
-| Sau ổn định | Điều tra query/lock, giới hạn connection toàn cụm, kiểm thử với nhiều pod | Sửa nguyên nhân và ngăn scale amplification |
+| 11:02 | Checkout p95 climbs from 450 ms to 4s; valid order completion drops | Open incident, identify business impact |
+| 11:05 | App CPU only 35%; DB pool near limit, lock waits rising | App CPU is not the primary bottleneck |
+| 11:07 | Attempts/order climb from ~1 to 2.4 from timeout retries | Recovery mechanism itself amplifies load |
+| 11:10 | IC defers adding pods, caps retries and concurrency per tested policy | Prevents adding further DB pressure |
+| 11:12 | Throttles DB-contending report jobs; monitors DB connections and transaction locks | Isolates secondary load source |
+| 11:18 | Retry ratio and lock waits drop, valid order completion improves | Evidence load-relief approach works |
+| Post-stabilization | Investigates queries/locks, sets cluster-wide connection cap, tests multi-pod scale | Fixes cause and prevents scale amplification |
 
-**Phân tích:** nếu scale từ 16 lên 40 mà mỗi pod có 30 connection tối đa, trần pool của riêng checkout tăng từ 480 lên 1.200. Điều đó **có thể** đẩy thêm kết nối tới DB vốn đang sát giới hạn, trong khi CPU app còn nhàn. Trong tình huống này, đánh giá bottleneck trước khi mở rộng là quan trọng hơn tăng số replica.
+**Analysis:** scaling from 16 to 40 pods with 30 max connections each lifts Checkout's pool ceiling alone from 480 to 1,200. That **can** push extra connections onto a near-limit DB while app CPU sits idle. Here, evaluating the bottleneck before scaling matters more than adding replicas.
 
-Không nên kết luận “scale luôn xấu”: sau khi DB được bảo vệ và app trở thành điểm nghẽn mới, tăng pod có thể lại hữu ích. Quyết định thay đổi khi bằng chứng thay đổi.
+Never conclude "scaling is always bad": once the DB is protected and the app becomes the new bottleneck, adding pods may become useful. Decisions change as evidence changes.
 
-## 12. Tình huống B: scale app CPU-bound thật sự giúp giảm tác động
+## 12. Scenario B: Scaling a CPU-Bound App Genuinely Mitigates Impact
 
-**Bối cảnh giả định:** Dịch vụ render PDF hóa đơn chạy các tác vụ độc lập, mỗi job CPU-heavy. Hàng đợi bền vững có nhiều job chờ; worker CPU gần trần, mỗi worker ổn định 10 job/phút. Dịch vụ lấy dữ liệu và lưu tệp không bị bão hòa, không có khóa toàn cục; mỗi job có định danh và chống ghi trùng.
+**Hypothetical context:** An invoice PDF rendering service runs independent, CPU-heavy jobs. A durable queue holds many pending jobs; worker CPU is pegged at ceiling, each stably finishing 10 jobs/minute. Data-fetch and file-storage services are unsaturated, there are no global locks, and each job carries deduplication IDs.
 
-Các số liệu dưới đây là ví dụ để phân tích:
+Numbers below are examples for analysis:
 
-| Bước | Quan sát | Hành động |
+| Step | Observation | Action |
 |---|---|---|
-| Trước | 8 worker, khoảng 80 job/phút; enqueue 120 job/phút | Backlog tăng 40 job/phút, cần thêm công suất hoặc giảm nguồn phát |
-| Kiểm tra | Storage API còn headroom, queue/partition có thể chia việc, quota CPU còn | Scale-out có cơ sở |
-| Thử | Tăng lên 10 worker; đo completion, CPU, storage errors và backlog | Kỳ vọng khoảng 100 job/phút nếu hiệu năng gần tuyến tính |
-| Tiếp | Nếu không có tác dụng phụ, tăng theo bậc đến mức xử lý vượt enqueue | Cần \(\mu>\lambda\) mới dọn được backlog |
-| Sau | Theo dõi oldest message age, DLQ và tính đúng đắn tệp xuất | Xác minh nghĩa vụ hoàn thành chứ không chỉ dequeue |
+| Before | 8 workers, ~80 jobs/min; enqueue 120 jobs/min | Backlog grows 40 jobs/min; need more capacity or lower intake |
+| Check | Storage API has headroom, queue/partitions divisible, CPU quota available | Scale-out is justified |
+| Trial | Scale to 10 workers; measure completions, CPU, storage errors, backlog | Expect ~100 jobs/min if near-linear |
+| Next | If no side effects, step up until processing exceeds enqueue | Requires \(\mu>\lambda\) to drain backlog |
+| After | Track oldest message age, DLQs, and output file accuracy | Verify obligation completion, not just dequeue |
 
-**Phân tích:** scale có ích vì bottleneck là CPU của worker và công việc có thể xử lý song song. Nhưng nếu tăng lên 12 worker chỉ cân bằng với enqueue 120 job/phút, backlog cũ **không giảm** khi tải tiếp tục không đổi. Muốn tiêu backlog cần công suất xử lý ròng vượt tốc độ nhận; vẫn phải giữ giới hạn quota storage.
+**Analysis:** scaling helps because worker CPU is the bottleneck and work parallelizes cleanly. Yet scaling to 12 workers only matches 120 jobs/min—existing backlog **does not shrink** if arrival stays flat. Draining backlog requires net processing above arrival rate while respecting storage quotas.
 
-## 13. Tình huống C: thêm consumer không tăng throughput
+## 13. Scenario C: Adding Consumers Fails to Increase Throughput
 
-Một stream có 8 partition; hiện có 8 consumers thuộc cùng consumer group và thứ tự trong mỗi partition phải được giữ. Backlog tăng, on-call đề nghị 32 consumers.
+A stream has 8 partitions; 8 consumers currently share one consumer group, and ordering within each partition must hold. Backlog grows, and on-call suggests 32 consumers.
 
-Khi partition assignment cho phép tối đa một consumer trong group xử lý một partition tại một thời điểm, thêm consumers từ 8 lên 32 thường để nhiều consumer **không có partition được phân công**; thông lượng không tự tăng bốn lần. Nếu downstream cũng đang rate limit, tăng concurrency bên ngoài partition không giải quyết được điểm nghẽn.
+When partition assignment lets at most one consumer per group read one partition at a time, raising consumers from 8 to 32 leaves most extra consumers **with zero assigned partitions**; throughput does not quadruple. If downstream is also rate-limiting, raising concurrency beyond partitions will not clear the bottleneck.
 
-Nên kiểm tra:
+Check:
 
-1. Consumer lag **theo partition**: có một hot partition hay mọi partition đều chậm?
-2. Thời gian xử lý từng message, CPU và request tới downstream.
-3. Có thể tối ưu handler, giảm tải không thiết yếu hoặc điều chỉnh partitioning trong kế hoạch kiến trúc lâu dài không?
-4. Nếu đổi partition count, có hậu quả về phân bố key, ordering và semantics của hệ thống không?
-5. Backlog age và retention có còn đủ thời gian để xử lý an toàn không?
+1. Consumer lag **per partition**: is one partition hot or are all partitions slow?
+2. Processing time per message, CPU, and downstream calls.
+3. Can handlers be optimized, non-essential load dropped, or partitioning redesigned long-term?
+4. If changing partition counts, what are the consequences for key hashing, ordering, and semantics?
+5. Do backlog age and retention allow enough time for safe processing?
 
-Không tự thay đổi partition hoặc chia một key thành nhiều đường xử lý trong sự cố nếu điều đó phá thứ tự giao dịch.
+Never alter partitions or split one key across parallel paths mid-incident if doing so breaks transaction ordering.
 
-## 14. Tình huống D: chuyển region và thêm replica nhưng writer vẫn là điểm nghẽn
+## 14. Scenario D: Failing Over Region and Adding Replicas While Writer Remains the Bottleneck
 
-Giả sử Region A gặp lỗi network ở tầng ứng dụng. Region B có app replica dự phòng, nhưng tất cả request ghi từ A và B vẫn đi tới **một database writer** hoặc cùng một quota API bên ngoài. Chuyển traffic sang B có thể hợp lý nếu A thật sự hỏng và B còn năng lực, nhưng thêm nhiều app replica ở B **không** tăng năng lực writer.
+Suppose Region A hits an application-tier network fault. Region B has standby app replicas, yet all writes from A and B still hit **one database writer** or the same external API quota. Shifting traffic to B makes sense if A is broken and B has headroom, yet adding app replicas in B does **not** increase writer capacity.
 
-Nếu region B còn cold cache và tất cả app mới đồng thời tải thông tin từ database, sẽ có nguy cơ thundering herd. Nếu database writer cũng gặp lỗi ở A, chỉ đổi traffic HTTP tới B có thể làm request được nhận nhưng không hoàn thành. Trước khi failover, kiểm tra routing, data replication, writer ownership, khả năng tránh split-brain và giới hạn vùng đích theo runbook chuyên biệt.
+If region B has cold caches and new apps simultaneously load data from the database, thundering-herd risk emerges. If the DB writer also suffers in A, shifting HTTP traffic to B accepts requests that cannot finish. Before failing over, check routing, data replication, writer ownership, split-brain prevention, and target limits per dedicated runbooks.
 
-**Điểm học:** mức độ cô lập phải dựa trên failure domain thực, không chỉ topology của lớp ứng dụng. Trong một số trường hợp, tạm từ chối ghi và phục vụ đọc đã kiểm chứng an toàn hơn việc mở thêm capacity HTTP nhưng trả kết quả sai.
+**Lesson:** isolation must match the real failure domain, not just app-layer topology. In some cases, intentionally rejecting writes and serving verified reads is safer than adding HTTP capacity that returns wrong results.
 
-## 15. Mã giả đánh giá ngân sách downstream
+## 15. Pseudocode for Evaluating Downstream Budgets
 
-Đây là công cụ **minh họa cho tư duy trước thay đổi**, không phải bộ tự động quyết định scaling trong production. Số liệu đầu vào phải được xác minh bằng telemetry thực:
+This tool **illustrates pre-change reasoning**, not an automated production scaling decider. Inputs must be verified against live telemetry:
 
 ```python
 def evaluate_scale_plan(
@@ -420,13 +420,13 @@ def evaluate_scale_plan(
     attempts_per_call,
     downstream_safe_qps,
 ):
-    # Trần cấu hình, không phải số connection thực tế tại mọi thời điểm.
+    # Configured ceiling, not active connections at every instant.
     potential_db_connections = (
         proposed_replicas * pool_size_per_replica
         + other_db_connections
     )
 
-    # Lượng lời gọi dự kiến khi các request đều được phục vụ.
+    # Projected calls if all requests are served.
     predicted_downstream_qps = (
         observed_user_rps
         * downstream_calls_per_request
@@ -446,186 +446,186 @@ def evaluate_scale_plan(
     }
 ```
 
-Hàm chỉ đánh dấu **nguy cơ theo phép tính đơn giản**. Một kế hoạch an toàn còn cần phân phối tải, pool lazy, connection reuse, warm-up, burst, tail latency, lock, hot partition, retry ở nhiều tầng, readiness, SLO và tính đúng đắn giao dịch. Không được dùng một cờ Boolean làm căn cứ phê duyệt failover database hoặc scaling một hệ thống stateful.
+The function flags **risk via simple arithmetic**. Safe plans also require load distribution, lazy pools, connection reuse, warm-up, bursts, tail latency, locks, hot partitions, multi-layer retries, readiness, SLOs, and transaction correctness. Never rely on one Boolean flag to approve database failover or stateful scaling.
 
-## 16. Mẫu runbook đánh giá scaling trong sự cố
+## 16. Sample Runbook for Evaluating Scaling During an Incident
 
-Mẫu YAML dưới đây là **khung ghi quyết định**, không phải cấu hình tự thực thi của Kubernetes, cloud provider hay autoscaler cụ thể. Các ngưỡng phải lấy từ load test và năng lực thực tế.
+The YAML template below is a **decision-recording framework**, not executable config for Kubernetes, a cloud provider, or a specific autoscaler. Thresholds must come from load tests and actual capacity.
 
 ```yaml
 incident_id: "INC-EXAMPLE-810"
 service: "checkout"
 phase: "impact_mitigation"
-chapter: "Giảm thiểu tác động"
+chapter: "Impact Mitigation"
 decision:
-  incident_commander: "IC ca trực"
+  incident_commander: "On-duty IC"
   technical_owner: "On-call Checkout"
   database_owner: "On-call Data Platform"
   communications_owner: "Communications lead"
 impact:
-  user_journey: "Checkout và xác nhận đơn hợp lệ"
-  observed: "p95/5xx tăng, completed transactions giảm"
-  data_integrity_risk: "Đối soát trạng thái giao dịch chưa rõ"
+  user_journey: "Checkout and valid order confirmation"
+  observed: "p95/5xx rising, completed transactions dropping"
+  data_integrity_risk: "Reconciling transactions in indeterminate states"
 scaling_proposal:
   target: "Checkout application replicas"
-  before: "Ghi desired/ready/serving và phiên bản hiện tại"
-  after: "Mức tăng đã kiểm chứng qua capacity"
-  scope: "Một vùng / một nhóm replica được đánh giá"
-  reason: "Giả thuyết CPU app thiếu, kiểm chứng bằng trace/metrics"
+  before: "Record desired/ready/serving and current version"
+  after: "Increment verified against capacity"
+  scope: "Evaluated region / replica group"
+  reason: "Hypothesis: app CPU scarce, verified by traces/metrics"
 preflight:
-  demand: "Original RPS, attempts per request, peak và phân lớp giao dịch"
-  app: "CPU/memory, in-flight, queue wait, startup/readiness"
-  downstream: "DB connection, QPS, lock wait, Redis/API quota, headroom"
-  workload: "Fan-out, concurrency, cache miss, idempotency"
-  infrastructure: "Node/quota/IPs, autoscaler state và thời gian warm-up"
-  data: "Không gây mất/trùng giao dịch, không phá writer ownership"
+  demand: "Original RPS, attempts per request, peak, transaction classes"
+  app: "CPU/memory, in-flight, queue waits, startup/readiness"
+  downstream: "DB connections, QPS, lock waits, Redis/API quotas, headroom"
+  workload: "Fan-out, concurrency, cache misses, idempotency"
+  infrastructure: "Nodes/quotas/IPs, autoscaler state, warm-up duration"
+  data: "No lost/duplicate transactions, no broken writer ownership"
 expected_effect:
-  - "Serving replicas tăng theo phạm vi đã chốt"
-  - "Completed valid transactions và độ trễ đầu cuối cải thiện"
-  - "DB/quota/queue downstream vẫn trong giới hạn"
+  - "Serving replicas rise within agreed scope"
+  - "Completed valid transactions and end-to-end latency improve"
+  - "Downstream DB/quotas/queues stay within limits"
 stop_conditions:
-  - "Downstream saturation, 429/503 hoặc lock wait tăng nguy hiểm"
-  - "User success rate không cải thiện dù replica đã Ready"
-  - "Xuất hiện dữ liệu sai, duplicate hoặc job thất bại"
-  - "Cold start gây tăng đột biến đến database"
+  - "Downstream saturation, 429/503s, or lock waits rise dangerously"
+  - "User success rate fails to improve even once replicas are Ready"
+  - "Corrupted data, duplicates, or failed jobs appear"
+  - "Cold starts spike database load"
 failure_response:
-  - "Ngừng tăng, đánh giá lại bottleneck"
-  - "Giảm concurrency/rate, drain replica khi an toàn"
-  - "Chọn giảm chức năng phụ hoặc cô lập nguồn tải"
+  - "Stop scaling up, re-evaluate bottleneck"
+  - "Lower concurrency/rate, drain replicas when safe"
+  - "Choose secondary feature degradation or load-source isolation"
 validation:
-  - "Desired/ready/serving replicas và thời gian có hiệu lực"
-  - "Original requests vs attempts, tỉ lệ hoàn tất nghiệp vụ"
-  - "p95/p99, errors, từ chối có chủ đích"
-  - "DB/queue/third-party quotas và load theo vùng"
-  - "Đối soát giao dịch chưa rõ, duplicate/missing"
-remaining_impact: "Ghi rõ chức năng, vùng, tenant còn suy giảm"
-review_at: "Mốc do IC ấn định và khi bàn giao ca"
+  - "Desired/ready/serving replicas and time to effect"
+  - "Original requests vs. attempts, business completion rate"
+  - "p95/p99, errors, intentional rejections"
+  - "DB/queue/third-party quotas and per-region load"
+  - "Reconcile unknown-state, duplicate/missing transactions"
+remaining_impact: "Specify functions, regions, tenants still degraded"
+review_at: "Checkpoint set by IC and at shift handoff"
 restoration:
-  - "Sửa nguyên nhân điểm nghẽn và retry amplification"
-  - "Điều chỉnh autoscaling/capacity theo kết quả load test"
-  - "Scale down có drain/checkpoint và giám sát khi an toàn"
+  - "Fix bottleneck cause and retry amplification"
+  - "Tune autoscaling/capacity per load test results"
+  - "Scale down with drain/checkpoint and monitoring when safe"
 follow_up:
-  - "Thêm dashboard downstream capacity và retry"
-  - "Diễn tập scale under failure, kiểm tra quota/cold cache"
-  - "Cập nhật runbook và postmortem không đổ lỗi"
+  - "Add downstream capacity and retry dashboards"
+  - "Drill scale-under-failure, verify quotas/cold caches"
+  - "Update runbook and blameless postmortem"
 ```
 
-Trong runbook production cần liên kết tới dashboard, cách thay đổi replica/resource/quota, quyền vận hành, policy autoscaling, hình thức rollback, thời gian khởi động và từng điều kiện dừng. **Không lưu secret, token hoặc thông tin khách hàng** trực tiếp trong nhật ký.
+Production runbooks must link to dashboards, how to adjust replicas/resources/quotas, operator permissions, autoscaling policies, rollback forms, startup times, and every stop condition. **Never store secrets, tokens, or customer data** directly in logs.
 
-## 17. Xác nhận scaling có giảm tác động thật không?
+## 17. Confirming Whether Scaling Actually Reduced Impact
 
-Sau khi tăng tài nguyên, phải xác minh bằng **ba lớp bằng chứng**, trong một cửa sổ đủ đại diện cho cơ chế lỗi:
+Post-scaling, verify with **three layers of evidence** over a window suited to the failure mechanism:
 
-| Lớp | Bằng chứng phù hợp | Dấu hiệu thất bại |
+| Layer | Appropriate Evidence | Signs of Failure |
 |---|---|---|
-| **Thay đổi đã có hiệu lực** | Replica Ready và thực sự phục vụ, requests phân phối hợp lý, capacity được tăng | HPA tăng desired nhưng pods Pending/CrashLoop, hoặc vừa Ready đã bị loại khỏi tuyến |
-| **Điểm nghẽn đã được cải thiện** | Queue wait/in-flight tại lớp đang thiếu giảm; downstream còn headroom | Chỉ số app đẹp hơn nhưng DB/Redis/third-party quota xấu đi |
-| **Luồng nghiệp vụ đã phục hồi** | Completed valid transactions, lỗi, p95/p99 và dữ liệu đúng được xác minh | 5xx giảm do request bị từ chối, timeout bị bỏ khỏi mẫu, hay giao dịch bị xác nhận giả |
+| **Change took effect** | Replicas Ready and actually serving, requests balanced, capacity increased | HPA raised desired yet pods stay Pending/CrashLoop, or Ready pods get dropped from rotation |
+| **Bottleneck relieved** | Queue wait/in-flight at scarce layer drops; downstream retains headroom | App metrics look better while DB/Redis/third-party quotas worsen |
+| **Business flow recovered** | Completed valid transactions, errors, p95/p99, accurate data verified | 5xx drops because requests are rejected, timeouts excluded from samples, or fake confirmations occur |
 
-Các lớp số liệu có thể khác nhau: lượng traffic đến một pod giảm nhờ phân phối sang nhiều pod, nhưng **tổng QPS vào DB tăng**. Vì vậy, chỉ nhìn CPU trung bình trên app sau scaling là không đủ. Cũng cần kiểm tra người dùng ở tenant/zone khác có bị ảnh hưởng bởi cạnh tranh tài nguyên chung hay không.
+Metric layers can diverge: per-pod traffic drops across more pods while **total QPS into the DB rises**. Hence average app CPU post-scale is never enough. Also check whether users in other tenants/zones suffer from shared resource contention.
 
-### Ngưỡng dừng và cách hoàn tác
+### Stop Thresholds and Backout Methods
 
-Nếu replica đã phục vụ mà completed transactions không tăng, hoặc downstream bắt đầu 429/503, connection chạm giới hạn, lock wait tăng mạnh, IC nên **dừng tăng** và xem xét phương án bảo vệ upstream/downstream. Quay về giá trị cũ không được thực hiện mù quáng:
+If replicas are serving yet completed transactions stay flat—or downstream throws 429/503s, connections hit limits, or lock waits spike—the IC should **halt scaling** and evaluate upstream/downstream protections. Reverting to old counts must not be blind:
 
-- Pod đang xử lý request dài hoặc job có lease cần được drain/checkpoint đúng.
-- Giảm replica quá nhanh có thể làm mọi request quay vào ít pod còn lại và gây nghẽn mới.
-- Quota/concurrency bị đổi cùng scaling cần được khôi phục có thứ tự.
-- Một số lỗi dữ liệu đã phát sinh không tự biến mất khi số pod giảm.
+- Pods handling long requests or leased jobs must drain/checkpoint properly.
+- Scaling down too fast can dump all requests onto fewer remaining pods and re-trigger congestion.
+- Quotas/concurrency adjusted alongside scaling must revert in order.
+- Already-created data errors do not vanish when pod counts shrink.
 
-Giữ khả năng hoàn tác nhưng chỉ thực hiện khi **an toàn ở trạng thái hiện tại**. Nếu điểm nghẽn gốc còn đó, hạ tầng mới được duy trì tạm thời có thể cần đi kèm rate limit trong lúc sửa lỗi lâu dài.
+Keep backout capability, executing only when **safe in the current state**. If the original bottleneck remains, keeping extra infrastructure briefly may need pairing with rate limits while fixing the root cause.
 
-## 18. Truyền thông và bàn giao
+## 18. Communication and Handoff
 
-Thông báo cho người dùng/bên liên quan nên mô tả **kết quả**, không chỉ hành động kỹ thuật. Ví dụ nội bộ trong giai đoạn thay đổi:
+Updates for users/stakeholders should describe **outcomes**, not only technical steps. Example internal message during changes:
 
-> “Checkout đang chịu độ trễ cao và tỷ lệ giao dịch thất bại tăng. Đội ứng trực đang đánh giá mở rộng tầng ứng dụng, đồng thời xác minh năng lực database và giới hạn kết nối để tránh khuếch đại quá tải. Chưa xác nhận khôi phục. Bản cập nhật tiếp theo theo mốc Incident Commander.”
+> "Checkout is experiencing high latency and rising transaction failure rates. On-call is evaluating scaling the application tier while verifying database capacity and connection limits to avoid amplifying overload. Recovery not yet confirmed. Next update at the Incident Commander's checkpoint."
 
-Sau khi đã xác minh:
+Once verified:
 
-> “Tỷ lệ giao dịch checkout hoàn tất đã cải thiện và độ trễ đang ở mức chấp nhận trong cửa sổ quan sát hiện tại. Một số công việc báo cáo nền vẫn đang được giới hạn để bảo vệ tài nguyên dữ liệu. Chúng tôi tiếp tục giám sát database, hàng đợi và tính đúng đắn giao dịch trước khi khôi phục đầy đủ.”
+> "Checkout transaction completion rates have improved and latency is within acceptable bounds during the current observation window. Some background reporting jobs remain throttled to protect data resources. We continue monitoring the database, queues, and transaction accuracy prior to full restoration."
 
-**Không hứa thời hạn khôi phục thiếu cơ sở.** Khi đổi ca, bàn giao rõ replica/nguồn lực trước–sau, policy autoscaler, giả thuyết, biểu đồ trước/sau, downstream headroom, trạng thái backlog, ngưỡng dừng, owner và thời gian đánh giá lại.
+**Never promise unfounded recovery ETAs.** At shift change, hand off before–after replica/resource counts, autoscaler policies, hypotheses, before/after charts, downstream headroom, backlog status, stop thresholds, owner, and re-evaluation time.
 
-## 19. Phục hồi và phòng tránh lặp lại
+## 19. Recovery and Preventing Recurrence
 
-Khi sự cố ổn định:
+Once the incident stabilizes:
 
-1. **Sửa nguồn gây nghẽn**, chẳng hạn query/lock, retry, cache miss, burst startup hoặc quota/phân vùng không đều.
-2. **Đánh giá lại capacity model** với workload đại diện; tách demand gốc khỏi attempts và kiểm thử khi phụ thuộc lỗi một phần.
-3. **Hiệu chỉnh autoscaling**: metric thích hợp, vùng an toàn, giới hạn min/max, thời gian ổn định và cơ chế readiness/warm-up.
-4. **Thiết kế bulkhead và connection budgets** để app không thể đẩy tổng connection/concurrency vượt hạ nguồn.
-5. **Kiểm thử khôi phục** với queue backlog, cache lạnh, node pending, AZ mất một phần và traffic failover.
-6. **Scale down có kiểm soát** sau khi xác nhận tải giảm, tác vụ còn chạy được drain và luồng chính giữ ổn định.
-7. **Ghi postmortem không đổ lỗi** về lý do cảnh báo chưa phát hiện điểm nghẽn, vì sao autoscaler có thể phản ứng sai, thiếu runbook/capacity evidence và những thay đổi cần người chịu trách nhiệm.
+1. **Fix the bottleneck source**, e.g., queries/locks, retries, cache misses, startup bursts, or uneven quotas/partitioning.
+2. **Re-evaluate capacity models** on representative workloads; separate original demand from attempts and test partial dependency failures.
+3. **Tune autoscaling**: proper metrics, safety margins, min/max bounds, stabilization windows, and readiness/warm-up hooks.
+4. **Design bulkheads and connection budgets** so apps cannot push total connections/concurrency past downstream limits.
+5. **Test recovery** with queue backlogs, cold caches, pending nodes, partial AZ loss, and traffic failover.
+6. **Scale down under control** after confirming load dropped, active tasks drained, and core flows stay stable.
+7. **Write a blameless postmortem** on why alerts missed the bottleneck, why autoscalers might react poorly, missing runbook/capacity evidence, and owned changes.
 
-Một action item tốt không chỉ là “tăng max replica”: chẳng hạn “thử tải với 2x request gốc và dependency DB bị giới hạn 50% capacity; xác minh retry attempts, pool connection toàn cụm và load shedding giữ checkout hoàn tất đúng trong giới hạn chấp nhận”. Mức thử phải được lựa chọn từ SLO, khả năng thực và mục tiêu phục hồi của dịch vụ.
+A strong action item is not just "raise max replicas": e.g., "load-test at 2x original requests with DB dependency capped at 50% capacity; verify retry attempts, cluster-wide connection pools, and load shedding keep valid checkout completions within acceptable bounds." Test levels must come from real SLOs, capacity, and recovery targets.
 
-## 20. Những ngộ nhận thường gặp
+## 20. Common Misconceptions
 
-| Ngộ nhận | Hệ quả | Cách làm đúng |
+| Misconception | Consequence | Right Practice |
 |---|---|---|
-| “CPU app cao thì cứ thêm pod.” | CPU có thể cao do retry/bug; DB có thể nghẽn trước | Kiểm tra profile, success rate và downstream headroom |
-| “App CPU thấp thì không thể quá tải.” | App có thể đợi DB/network trong khi thread/connection đã cạn | Đo latency theo hop, queue và pool saturation |
-| “Thêm worker chắc chắn giảm queue.” | Bị giới hạn partition, lock hoặc downstream quota | So sánh enqueue/dequeue, partition lag và công suất ròng |
-| “Tăng connection pool đồng nghĩa DB xử lý nhanh hơn.” | Thêm contention và lỗi vượt connection limit | Cân đối pool/concurrency toàn cụm với DB capacity |
-| “Replicas Ready nghĩa là năng lực đã tăng tương ứng.” | Cache lạnh, chưa có traffic, còn lỗi dependency | Đo serving replicas và thông lượng hoàn tất |
-| “Autoscaler tăng replica nên tác động đang giảm.” | Desired replica có thể Pending, tải đã khuếch đại | Đo end-to-end outcome và saturation trước/sau |
-| “Có quota node thì downstream cũng dư sức.” | DB, storage, bên thứ ba có quota độc lập | Lập ngân sách theo chuỗi phụ thuộc |
-| “Scale out sửa được hot shard.” | Các request vẫn dồn vào một partition hoặc khóa | Giải quyết phân bố dữ liệu, rate limit và contention |
-| “Scale xong là sự cố hoàn tất.” | Lỗi gốc, backlog và tác động dữ liệu còn tồn | Kiểm chứng người dùng, đối soát và làm postmortem |
-| “Scale down ngay để tiết kiệm chi phí.” | Rớt request/job và tái tạo quá tải | Drain, theo dõi tải và điều chỉnh có giới hạn |
+| "App CPU is high, just add pods." | CPU may be high from retries/bugs; DB may choke first | Check profiles, success rate, and downstream headroom |
+| "App CPU is low, so it can't be overloaded." | App may wait on DB/network while threads/connections run out | Measure per-hop latency, queues, and pool saturation |
+| "Adding workers always shrinks queues." | Bounded by partitions, locks, or downstream quotas | Compare enqueue/dequeue, partition lag, and net capacity |
+| "Bigger connection pool means faster DB." | Adds contention and connection-limit errors | Balance cluster-wide pools/concurrency against DB capacity |
+| "Ready replicas mean proportional capacity." | Cold caches, no live traffic, dependency still failing | Measure serving replicas and completion throughput |
+| "Autoscaler added replicas so impact is dropping." | Desired replicas may stay Pending; load amplified | Measure end-to-end outcomes and before/after saturation |
+| "We have node quota so downstream is fine." | DB, storage, third parties have independent quotas | Budget across the full dependency chain |
+| "Scale-out fixes a hot shard." | Requests still pile onto one partition or lock | Fix data distribution, rate limits, and contention |
+| "Scaling finished so incident is over." | Root bug, backlog, and data effects still linger | Verify user outcomes, reconcile, run postmortem |
+| "Scale down immediately to save cost." | Drops requests/jobs and re-triggers overload | Drain, watch load, and adjust within bounds |
 
-## 21. Bài tập tình huống
+## 21. Scenario Exercises
 
-**Tình huống A — Tăng replica có giúp không?** API có 12 pod, CPU trung bình chỉ 30% nhưng timeout tăng. DB writer có 95% connection đang dùng, lock wait tăng. On-call đề xuất 30 pod vì lượng request chờ cao.
+**Scenario A — Will adding replicas help?** An API has 12 pods with only 30% average CPU, yet timeouts climb. DB writer shows 95% connections used and rising lock waits. On-call proposes 30 pods because request queues are high.
 
-*Gợi ý:* Năng lực thiếu có vẻ nằm ở DB hoặc đường gọi DB, không phải CPU app. Thêm pod có thể làm connection và retry tăng. Cần xem traces, phân loại lock/query, giới hạn concurrency và nguồn tải; chỉ scale app khi downstream có headroom hoặc bottleneck đã thay đổi.
+*Hint:* Scarcity appears in the DB or DB call path, not app CPU. Adding pods may raise connections and retries. Inspect traces, classify locks/queries, cap concurrency and load sources; scale the app only once downstream has headroom or the bottleneck shifts.
 
-**Tình huống B — CPU-bound nhưng storage quota.** Tám worker xử lý ảnh có CPU 100% và backlog lớn; storage API đang ở 85% quota. Đội muốn tăng ngay lên 24 worker.
+**Scenario B — CPU-bound yet storage quota.** Eight image-processing workers hit 100% CPU with a large backlog; storage API sits at 85% quota. The team wants to jump immediately to 24 workers.
 
-*Gợi ý:* Scaling worker có khả năng giúp CPU, nhưng storage quota có thể bị vượt. Tính dự kiến số lời gọi/storage IOPS sau tăng, cân nhắc từng bước kèm rate limit/concurrency, cache và cảnh báo 429. Giữ khả năng pause và kiểm tra thời hạn xử lý ảnh.
+*Hint:* Scaling workers likely helps CPU, yet risks breaching storage quota. Project post-scale calls/storage IOPS, step up carefully alongside rate/concurrency limits, caches, and 429 alerts. Keep pause capability and monitor processing deadlines.
 
-**Tình huống C — Ứng dụng scale nhưng database connection tăng vọt.** Mỗi pod có pool tối đa 25 connection; từ 20 tăng lên 36 pod, còn 150 connection từ service khác. DB có ngưỡng an toàn 800 connection.
+**Scenario C — App scales yet DB connections surge.** Each pod has a 25-connection max pool; scaling 20 to 36 pods adds to 150 connections from other services. DB safe ceiling is 800 connections.
 
-*Gợi ý:* Trần tiềm năng là \(36\times25+150=1.050\) connection, vượt ngưỡng 800. Điều đó chưa chứng minh kết nối thực sẽ đạt 1.050, nhưng kế hoạch cần giới hạn tổng pool, kiểm tra connection reuse, số đang mở và DB headroom trước khi mở rộng.
+*Hint:* Potential ceiling is \(36\times25+150=1{,}050\) connections, exceeding 800. That does not prove active connections reach 1,050, yet plans must cap aggregate pools, check reuse, active counts, and DB headroom before scaling.
 
-**Tình huống D — Consumer scale vượt partition.** Một queue phân vùng có 6 partition, hiện 6 consumers trong group; backlog tăng vì một partition chứa hot key. Đội muốn nâng lên 20 consumers.
+**Scenario D — Consumer scale exceeds partitions.** A partitioned queue has 6 partitions with 6 consumers in the group; backlog grows because one partition holds a hot key. Team wants 20 consumers.
 
-*Gợi ý:* Thêm consumer vượt số partition thường không giúp xử lý song song trong cùng group; hot partition vẫn còn. Kiểm tra lag theo partition, key distribution, handler, downstream bottleneck và phương án rate limit/tách key theo hợp đồng thứ tự.
+*Hint:* Scaling consumers past partition count usually does not parallelize further within one group; the hot partition stays bottlenecked. Check per-partition lag, key distribution, handlers, downstream bottlenecks, and rate limits or key splitting per ordering contracts.
 
-**Tình huống E — HPA “thành công” trên dashboard.** HPA tăng desired replicas từ 10 lên 30. 15 pod đang Pending vì thiếu IP, 5 pod đang warm-up; DB 429 tăng và tỷ lệ checkout thành công không đổi.
+**Scenario E — HPA "succeeds" on dashboard.** HPA raises desired replicas from 10 to 30. Fifteen pods sit Pending due to IP exhaustion, 5 are warming up; DB 429s climb and checkout success stays flat.
 
-*Gợi ý:* Desired replicas không phải năng lực đã sẵn sàng. Giải quyết quota/scheduling và bảo vệ downstream trước khi tăng thêm. Đo ready/serving, attempts và outcome; cân nhắc giảm tải phụ hoặc hạn chế ingress để bảo vệ checkout.
+*Hint:* Desired replicas are not ready capacity. Resolve quotas/scheduling and protect downstream before scaling more. Measure ready/serving, attempts, and outcomes; shed secondary load or throttle ingress to protect checkout.
 
-**Tình huống F — Scale có hiệu quả nhưng có nên đóng sự cố?** Tăng CPU cho API giúp p95 giảm, giao dịch chính phục hồi. Tuy nhiên 40.000 job báo cáo còn chờ và một số kết quả thanh toán chưa được đối soát.
+**Scenario F — Scaling worked, but should we close the incident?** Raising API CPU lowers p95 and core transactions recover. Still, 40,000 report jobs sit queued and some payments remain unreconciled.
 
-*Gợi ý:* Có thể báo **luồng chính đã giảm tác động/khôi phục trong cửa sổ hiện tại**, chưa tuyên bố mọi dịch vụ được khôi phục đầy đủ. Cần xử lý backlog theo deadline, đối soát trạng thái thanh toán, duy trì owner và theo dõi sau scale.
+*Hint:* Report **core flow mitigated/recovered within the current window**, not full restoration across all services. Drain backlog by deadlines, reconcile payment states, keep an owner, and monitor post-scale.
 
-## 22. Checklist thực hành trong ca trực
+## 22. On-Call Shift Practice Checklist
 
-**Trước khi scale**
+**Before scaling**
 
-- [ ] Xác định luồng người dùng bị ảnh hưởng, mức nghiêm trọng và nguy cơ sai dữ liệu.
-- [ ] Đo demand gốc, attempts/retry, latency theo hop, queue/in-flight, CPU/RAM và điểm bão hòa.
-- [ ] Xác nhận bottleneck nằm ở tầng định tăng CPU/replica/worker.
-- [ ] Kiểm tra headroom của DB, cache, queue, API bên thứ ba, quota và failure domain.
-- [ ] Tính fan-out, pool connection tối đa, tải dự kiến và cold-start amplification.
-- [ ] Kiểm tra dữ liệu/stateful, thứ tự, idempotency, partition và năng lực chia việc.
-- [ ] Ghi số liệu cấu hình trước, owner, ngưỡng dừng, quy trình drain/rollback và mốc IC kiểm tra lại.
+- [ ] Identify affected user flows, severity, and data corruption risk.
+- [ ] Measure original demand, attempts/retries, per-hop latency, queues/in-flight, CPU/RAM, and saturation points.
+- [ ] Confirm the bottleneck sits in the layer receiving more CPU/replicas/workers.
+- [ ] Check headroom of DB, cache, queues, third-party APIs, quotas, and failure domains.
+- [ ] Calculate fan-out, max connection pools, projected load, and cold-start amplification.
+- [ ] Check data/stateful constraints, ordering, idempotency, partitions, and work divisibility.
+- [ ] Record prior config values, owner, stop thresholds, drain/rollback procedure, and IC review time.
 
-**Sau khi scale**
+**After scaling**
 
-- [ ] Xác minh desired/ready/serving replicas và workload thật đã được phân phối.
-- [ ] Đo tỉ lệ hoàn tất giao dịch hợp lệ, p95/p99, lỗi và các request bị từ chối.
-- [ ] Theo dõi downstream QPS, connection, lock wait, API quota, retry và queue age.
-- [ ] Dừng tăng khi có dấu hiệu khuếch đại hoặc không cải thiện outcome; chuyển phương án khi cần.
-- [ ] Đối soát giao dịch và tác vụ tồn, theo dõi tính đúng đắn và phần suy giảm còn lại.
-- [ ] Truyền thông, bàn giao trạng thái và mốc đánh giá lại; không tuyên bố đã sửa tận gốc khi mới tăng capacity.
-- [ ] Khi ổn định, scale down an toàn, cải tiến autoscaler, capacity model, runbook và postmortem.
+- [ ] Verify desired/ready/serving replicas and that live workload actually distributes.
+- [ ] Measure valid transaction completion rate, p95/p99, errors, and rejected requests.
+- [ ] Watch downstream QPS, connections, lock waits, API quotas, retries, and queue age.
+- [ ] Stop scaling on signs of amplification or flat outcomes; switch options as needed.
+- [ ] Reconcile transactions and backlog; track correctness and remaining degradation.
+- [ ] Communicate, hand off status and re-evaluation time; do not declare permanent fix after mere capacity increases.
+- [ ] Once stable, scale down safely and improve autoscalers, capacity models, runbooks, and postmortems.
 
-## Ghi nhớ
+## Takeaways
 
-**Mở rộng tài nguyên chỉ hữu ích nếu nó tăng năng lực của điểm nghẽn thực và các phụ thuộc còn đủ sức nhận tải.** Nhiều replica có thể tăng CPU xử lý, nhưng cũng có thể tăng kết nối database, fan-out, retry, cache miss hoặc tải tới quota dùng chung. Vì vậy, câu hỏi cần đặt không phải “có tăng được số pod không?” mà là **“số giao dịch hợp lệ hoàn tất có tăng mà không làm hại downstream và dữ liệu không?”**
+**Resource scaling helps only when it expands the real bottleneck's capacity and dependencies can absorb the load.** More replicas raise compute CPU, yet can also raise database connections, fan-out, retries, cache misses, or shared quota pressure. Thus the right question is never "can we add more pods?" but **"will valid completed transactions increase without harming downstream systems or data?"**
 
-Trong Incident Command, hãy đo demand gốc và tác dụng khuếch đại, chọn biện pháp theo bottleneck, kiểm tra headroom toàn tuyến, scale theo bước khi an toàn và xác nhận kết quả người dùng. Sau sự cố, xử lý nguyên nhân, backlog và nợ vận hành, cập nhật runbook, diễn tập cùng postmortem không đổ lỗi để lần mở rộng tiếp theo là quyết định có bằng chứng thay vì phản xạ.
+In Incident Command, measure original demand and amplification, match measures to the bottleneck, verify full-path headroom, scale in steps when safe, and confirm user outcomes. Post-incident, fix root causes, drain backlog and operational debt, and update runbooks, drills, and blameless postmortems so the next scale decision is evidence-based rather than a reflex.

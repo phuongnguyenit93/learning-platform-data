@@ -1,117 +1,117 @@
-# Phân biệt Column nullable và ràng buộc kiểm tra giá trị
+# Distinguishing Column `nullable` from Value-Check Constraints
 
-> **Chủ đề:** Data Persistence Relational Access ORM JPA  
-> **Nhóm kiến thức:** Kiểm tra dữ liệu
+> **Topic:** Data Persistence Relational Access ORM JPA  
+> **Knowledge Area:** Data Validation
 
-Khi ánh xạ một Java entity vào cơ sở dữ liệu quan hệ, chúng ta thường thấy annotation:
+When mapping a Java entity to a relational database, we frequently see the annotation:
 
 ~~~java
 @Column(nullable = false)
 private BigDecimal price;
 ~~~
 
-Người mới học rất dễ hiểu thành: “Trường price đã được kiểm tra hợp lệ”. Cách hiểu này **chưa đủ**. Thuộc tính **nullable = false** hướng tới việc **không cho phép giá trị SQL NULL** tại cột tương ứng, đặc biệt khi JPA provider sinh schema. Nó **không diễn đạt** những yêu cầu như giá không âm, chuỗi không chứa toàn khoảng trắng, số lượng không vượt tồn kho, ngày kết thúc sau ngày bắt đầu hay mức giảm giá không lớn hơn giá gốc.
+Beginners easily misread this as: "The `price` field is already validated." That understanding is **incomplete**. The attribute `nullable = false` expresses **disallowing SQL `NULL`** in the corresponding column, particularly when the JPA provider generates schema DDL. It **does not express** rules such as a nonnegative price, a string not consisting solely of whitespace, a quantity not exceeding inventory, an end date after a start date, or a discount not exceeding the list price.
 
-Ví dụ:
+Example:
 
 ~~~text
-price = NULL     → Vi phạm NOT NULL nếu schema có NOT NULL
-price = -100     → KHÔNG vi phạm NOT NULL
-price = 0        → Hợp lệ với NOT NULL, có thể sai nghiệp vụ khác
-price = 100      → Hợp lệ nếu mọi điều kiện liên quan đều thỏa
+price = NULL     → Violates NOT NULL if the schema has NOT NULL
+price = -100     → Does NOT violate NOT NULL
+price = 0        → Valid for NOT NULL; may violate other business rules
+price = 100      → Valid if all relevant conditions hold
 ~~~
 
-Muốn **kiểm tra giá trị**, ứng dụng có thể dùng các ràng buộc Jakarta Bean Validation như **@NotNull**, **@NotBlank**, **@PositiveOrZero**, **@DecimalMin**, **@Size**; muốn ràng buộc được bảo vệ tại database ngay cả khi SQL được gửi từ công cụ khác, cần **NOT NULL**, **CHECK**, **UNIQUE**, **FOREIGN KEY** hoặc constraint thích hợp trong schema.
+To **validate values**, applications can use Jakarta Bean Validation constraints such as `@NotNull`, `@NotBlank`, `@PositiveOrZero`, `@DecimalMin`, and `@Size`; to enforce constraints in the database even when SQL comes from other tools, you need `NOT NULL`, `CHECK`, `UNIQUE`, `FOREIGN KEY`, or appropriate schema constraints.
 
-Bài này phân biệt rõ bốn lớp:
+This lesson clearly distinguishes four layers:
 
-1. **JPA mapping**: Cách entity field được liên kết với cột và metadata DDL như @Column(nullable = false).
-2. **Jakarta Bean Validation**: Kiểm tra object và trả thông tin vi phạm phù hợp với Java/API.
-3. **Ràng buộc cơ sở dữ liệu**: NOT NULL, CHECK và các constraints được database thực thi bất kể writer là JPA, JDBC hay SQL bên ngoài.
-4. **Quy tắc nghiệp vụ và giao dịch**: Những điều kiện cần tham chiếu nhiều dữ liệu, quyền truy cập, thời gian hoặc concurrency, không thể chỉ mô tả bằng nullable.
+1. **JPA mapping**: How an entity field maps to a column and DDL metadata such as `@Column(nullable = false)`.
+2. **Jakarta Bean Validation**: Validating objects and returning structured violation details suited for Java/APIs.
+3. **Database constraints**: `NOT NULL`, `CHECK`, and constraints enforced by the database regardless of whether the writer is JPA, JDBC, or external SQL.
+4. **Business rules and transactions**: Conditions referencing multiple records, access permissions, time, or concurrency that cannot be expressed by `nullable` alone.
 
-**Mục tiêu:** Đọc một field hoặc câu SQL và xác định nó chỉ cấm NULL, hay thật sự giới hạn **miền giá trị**, cũng như biết thời điểm nào và ở lớp nào lỗi được phát hiện.
+**Goal:** Read any field or SQL statement and identify whether it merely forbids `NULL` or actually restricts the **value domain**, as well as when and in which layer errors are detected.
 
-## 1. Bắt đầu từ câu hỏi: NULL khác giá trị không hợp lệ thế nào?
+## 1. Start with the Question: How Does `NULL` Differ from an Invalid Value?
 
-Một cột trong bảng Product có thể chứa những giá trị khác nhau:
+A column in the `Product` table can receive many kinds of inputs:
 
-| Giá trị | NULL? | Có thể sai yêu cầu nghiệp vụ? |
+| Value | `NULL`? | Can It Violate Business Requirements? |
 |---|---|---|
-| NULL | Có | Có, khi field bắt buộc |
-| Chuỗi rỗng: "" | Không | Có, với tên sản phẩm bắt buộc có chữ |
-| Chuỗi toàn khoảng trắng: "   " | Không | Có, khi không chấp nhận tên trắng |
-| Số -10 | Không | Có, với tồn kho/giá không âm |
-| Số 0 | Không | Có, nếu giá phải lớn hơn 0 |
-| Số 999999999 | Không | Có, nếu vượt giới hạn nghiệp vụ |
-| Ngày kết thúc trước ngày bắt đầu | Không nhất thiết | Có, với khoảng thời gian hợp lệ |
-| Email "abc" | Không | Có, nếu cần cú pháp email |
-| ID tham chiếu không tồn tại | Không | Có, theo FOREIGN KEY |
-| SKU trùng với row khác | Không | Có, theo UNIQUE |
+| `NULL` | Yes | Yes, when the field is required |
+| Empty string: `""` | No | Yes, for a product name that requires characters |
+| Whitespace-only string: `"   "` | No | Yes, when blank names are disallowed |
+| Number `-10` | No | Yes, for nonnegative stock/price |
+| Number `0` | No | Yes, if price must be strictly positive |
+| Number `999999999` | No | Yes, if exceeding business limits |
+| End date before start date | Not necessarily | Yes, for valid date ranges |
+| Email `"abc"` | No | Yes, if email syntax is required |
+| Nonexistent referenced ID | No | Yes, per `FOREIGN KEY` |
+| Duplicate SKU across rows | No | Yes, per `UNIQUE` |
 
-**Cấm NULL là một điều kiện nhỏ trong bài toán hợp lệ hóa dữ liệu.** Những điều kiện khác cần ràng buộc khác.
+**Forbidding `NULL` is only a small part of data validation.** Other conditions require other constraints.
 
-### 1.1. NULL trong SQL không giống null trong một DTO theo mọi trường hợp
+### 1.1. SQL `NULL` Is Not Always Identical to `null` in a DTO
 
-Trong Java:
+In Java:
 
 ~~~java
 String name = null;
 ~~~
 
-biểu diễn một reference không có object. Trong SQL:
+represents a reference pointing to no object. In SQL:
 
 ~~~sql
 INSERT INTO products (name) VALUES (NULL);
 ~~~
 
-là một SQL NULL value. Khi JPA ghi Java null vào cột nullable, nó có thể được chuyển thành SQL NULL; nhưng còn có các trường hợp:
-- JSON không gửi field nào;
-- JSON gửi field với null;
-- Java field có default;
-- Database có DEFAULT;
-- Cột được bỏ qua khỏi INSERT;
-- @Column(insertable = false) làm JPA không ghi cột.
+is a SQL `NULL` value. When JPA writes a Java `null` into a nullable column, it maps to SQL `NULL`; yet other cases exist:
+- JSON omits the field entirely;
+- JSON sends the field with `null`;
+- The Java field has a default value;
+- The database column has a `DEFAULT`;
+- The column is omitted from `INSERT`;
+- `@Column(insertable = false)` prevents JPA from writing the column.
 
-Không thể suy ra rằng **JSON field vắng mặt**, **Java null**, **SQL NULL** và **database default** luôn mang cùng ý nghĩa.
+Do not assume **an omitted JSON field**, **Java `null`**, **SQL `NULL`**, and **database `DEFAULT`** always mean the same thing.
 
-### 1.2. NULL và giá trị 0
+### 1.2. `NULL` and the Value `0`
 
-Một **Integer** có thể chứa null:
+An `Integer` can hold `null`:
 
 ~~~java
 private Integer stockQuantity;
 ~~~
 
-Một **int** không có Java null, khởi tạo mặc định là 0:
+An `int` has no Java `null` and defaults to `0`:
 
 ~~~java
 private int stockQuantity;
 ~~~
 
-Vì vậy @Column(nullable = false) trên int có thể phù hợp với schema NOT NULL, nhưng **không chứng minh 0 là giá trị nghiệp vụ chấp nhận được**. Và nếu request không gửi stockQuantity, Java int có thể mang 0 mà không phát hiện field bị thiếu. DTO dùng Integer + @NotNull thường giúp phát hiện thiếu trường bắt buộc rõ hơn.
+Thus `@Column(nullable = false)` on an `int` aligns with a `NOT NULL` schema, yet **does not prove `0` is an acceptable business value**. Furthermore, if a request omits `stockQuantity`, Java `int` silently holds `0` without detecting the missing field. DTOs using `Integer` + `@NotNull` expose missing required fields more clearly.
 
-### 1.3. Không NULL nhưng vô nghĩa
+### 1.3. Non-`NULL` Yet Meaningless
 
 ~~~java
 @Column(nullable = false)
 private String sku;
 ~~~
 
-Dù DB không cho NULL, nó vẫn có thể chấp nhận:
+Even when the DB forbids `NULL`, it can still accept:
 
 ~~~text
 sku = ""
 sku = "     "
 sku = "!!!"
-sku = "A" lặp lại rất dài (nếu không có giới hạn length)
+sku = "A" repeated very long (without a length limit)
 ~~~
 
-Cần thêm **kiểm tra chuỗi**, **giới hạn độ dài** và có thể **CHECK** hay **UNIQUE** ở DB.
+You also need **string checks**, **length bounds**, and possibly DB `CHECK` or `UNIQUE` constraints.
 
-## 2. @Column(nullable = false) thực sự làm gì?
+## 2. What Does `@Column(nullable = false)` Actually Do?
 
-Annotation thuộc Jakarta Persistence:
+This annotation belongs to Jakarta Persistence:
 
 ~~~java
 import jakarta.persistence.Column;
@@ -120,69 +120,69 @@ import jakarta.persistence.Column;
 private String name;
 ~~~
 
-Giá trị **nullable** của @Column mặc định là **true** nếu không khai báo.
+The `nullable` attribute of `@Column` defaults to `true` when omitted.
 
-### 2.1. Vai trò chính: metadata của cột và DDL generation
+### 2.1. Primary Role: Column Metadata and DDL Generation
 
-Khi provider được yêu cầu tạo schema, metadata:
+When the provider generates schemas, metadata:
 
 ~~~java
 @Column(name = "product_name", nullable = false)
 private String name;
 ~~~
 
-có thể được chuyển thành DDL kiểu:
+can be translated into DDL such as:
 
 ~~~sql
 product_name VARCHAR(255) NOT NULL
 ~~~
 
-Đây là mục tiêu quan trọng của nullable=false: mô tả nullability của column cho quá trình mapping và schema generation.
+That is the main purpose of `nullable = false`: describing column nullability for ORM mapping and schema generation.
 
-### 2.2. Annotation không tự sửa schema production đang tồn tại
+### 2.2. Annotations Do Not Automatically Alter an Existing Production Schema
 
-Giả sử bảng products đang có:
+Suppose the `products` table currently has:
 
 ~~~sql
 product_name VARCHAR(255) NULL
 ~~~
 
-Sau khi lập trình viên thêm:
+After a developer adds:
 
 ~~~java
 @Column(nullable = false)
 private String name;
 ~~~
 
-và ứng dụng chạy với cơ chế **không tự cập nhật schema**, cột production vẫn có thể cho NULL.
+and the application runs with **automatic schema updates disabled**, the production column still permits `NULL`.
 
-**Java annotation không phải migration đã được áp dụng.** Muốn database từ chối NULL thật, schema thực tế phải có NOT NULL. Hãy dùng công cụ migration như Flyway/Liquibase hoặc quy trình DDL được kiểm soát.
+**A Java annotation is not an applied migration.** For the database to reject `NULL`, the physical schema must actually have `NOT NULL`. Use a migration tool like Flyway/Liquibase or controlled DDL processes.
 
-### 2.3. Có provider-level nullability checking không?
+### 2.3. Does Provider-Level Nullability Checking Exist?
 
-Một số JPA providers có thể phát hiện trường null trước khi gửi SQL tùy cấu hình/mapping, nhưng **không nên xem @Column(nullable = false) là thay thế portable cho Jakarta Bean Validation**.
+Some JPA providers may detect null fields before issuing SQL depending on configuration and mapping, yet **never treat `@Column(nullable = false)` as a portable substitute for Jakarta Bean Validation**.
 
-Phân biệt:
+Distinguish:
 
-- **Mapping metadata:** nullable=false.
-- **Object validation:** @NotNull và các Bean Validation constraints.
-- **Database enforcement:** schema đã có NOT NULL.
+- **Mapping metadata:** `nullable = false`.
+- **Object validation:** `@NotNull` and Bean Validation constraints.
+- **Database enforcement:** physical schema already has `NOT NULL`.
 
-Không nên khẳng định cứ có @Column(nullable=false) thì **mọi trường hợp set null đều ném chính xác một Java validation exception ngay lúc gọi setter**. Setter thông thường chỉ gán field:
+Do not claim that adding `@Column(nullable = false)` causes **every setter call with `null` to immediately throw a Java validation exception**. Regular setters merely assign fields:
 
 ~~~java
-product.setName(null); // Nếu có setter, không tự động gọi JPA validate.
+product.setName(null); // If a setter exists, it does not auto-run JPA validation.
 ~~~
 
-Lỗi có thể chỉ xuất hiện khi flush/commit, hoặc không bị DB chặn nếu schema thật vẫn nullable.
+The error may surface only at flush/commit, or not be blocked by the DB if the physical schema remains nullable.
 
-### 2.4. DDL generation có thể bị tắt
+### 2.4. DDL Generation May Be Disabled
 
-Trong Spring Boot hoặc cấu hình Jakarta Persistence, schema có thể được quản lý bởi migration thay vì Hibernate tự sinh. Đây là thực hành phổ biến ở production.
+In Spring Boot or Jakarta Persistence setups, schemas are commonly managed by migrations rather than Hibernate auto-DDL. That is standard production practice.
 
-Nếu schema không được auto-generate, @Column(nullable=false) **vẫn là thông tin trong model**, nhưng tính đúng đắn ở DB phụ thuộc DDL đã deploy.
+When auto-DDL is off, `@Column(nullable = false)` **remains model metadata**, while DB enforcement depends on deployed DDL.
 
-### 2.5. Một số thuộc tính khác của @Column
+### 2.5. Other `@Column` Attributes
 
 ~~~java
 @Column(
@@ -196,42 +196,42 @@ Nếu schema không được auto-generate, @Column(nullable=false) **vẫn là 
 private BigDecimal price;
 ~~~
 
-Những thuộc tính này có mục đích khác nhau:
+These attributes serve distinct purposes:
 
-| Thuộc tính | Mục đích chính | Không bảo đảm điều gì |
+| Attribute | Primary Purpose | What It Does Not Guarantee |
 |---|---|---|
-| name | Tên cột | Không xác thực nội dung |
-| nullable | Nullability trong mapping/DDL | Không cấm -10 hay chuỗi trắng |
-| length | Độ dài cột ký tự khi tạo DDL | Không tự thay @Size validation |
-| precision | Độ chính xác số kiểu decimal khi tạo DDL | Không tự kiểm tra quy tắc kinh doanh |
-| scale | Số chữ số thập phân lưu trữ | Không phải chính sách làm tròn tiền |
-| unique | Gợi ý tạo uniqueness constraint qua schema generation | Không thay migration, không phát hiện trong setter |
-| insertable | JPA có đưa cột vào INSERT không | Không ảnh hưởng SQL writer ngoài |
-| updatable | JPA có đưa cột vào UPDATE không | Không cấm native SQL/trigger cập nhật |
+| `name` | Column name | Does not validate content |
+| `nullable` | Nullability in mapping/DDL | Does not forbid `-10` or blank strings |
+| `length` | Character column length in DDL generation | Does not replace `@Size` validation |
+| `precision` | Decimal precision in DDL generation | Does not check business rules |
+| `scale` | Stored fractional digits | Not a monetary rounding policy |
+| `unique` | Hint to create a uniqueness constraint during DDL generation | Does not replace migrations or catch errors in setters |
+| `insertable` | Whether JPA includes the column in `INSERT` | Does not affect external SQL writers |
+| `updatable` | Whether JPA includes the column in `UPDATE` | Does not block native SQL/trigger updates |
 
-Một cột **nullable=false, precision=12, scale=2** vẫn có thể nhận số âm nếu schema không có CHECK và application không có validation tương ứng.
+A column with `nullable = false, precision = 12, scale = 2` still accepts negative numbers unless the schema has a `CHECK` constraint and the application validates values.
 
-### 2.6. @Column(nullable=false) không phải @NotNull
+### 2.6. `@Column(nullable = false)` Is Not `@NotNull`
 
-Hai annotation có thể trông giống về mục tiêu “bắt buộc có giá trị”, nhưng khác phạm vi:
+Both look similar in expressing "must have a value," yet differ in scope:
 
 ~~~java
 @Column(nullable = false)
 private String name;
 ~~~
 
-và:
+and:
 
 ~~~java
 @NotNull
 private String name;
 ~~~
 
-**@Column** nằm ở metadata JPA/database mapping. **@NotNull** nằm ở Jakarta Bean Validation và kiểm tra trạng thái của object khi validation được kích hoạt. Chúng có thể bổ sung nhau.
+`@Column` belongs to JPA/database mapping metadata. `@NotNull` belongs to Jakarta Bean Validation and inspects object state when validation runs. They complement each other.
 
-## 3. NOT NULL ở cơ sở dữ liệu
+## 3. `NOT NULL` in the Database
 
-Constraint SQL:
+SQL constraint:
 
 ~~~sql
 CREATE TABLE products (
@@ -240,18 +240,18 @@ CREATE TABLE products (
 );
 ~~~
 
-yêu cầu cột name không được lưu SQL NULL.
+requires the `name` column never to store SQL `NULL`.
 
-### 3.1. NOT NULL bảo vệ mọi đường ghi đi qua database
+### 3.1. `NOT NULL` Protects Every Write Path Reaching the Database
 
-Nếu database đã có NOT NULL, nó chặn:
+Once the database enforces `NOT NULL`, it blocks:
 
 ~~~sql
 INSERT INTO products (id, name)
 VALUES (1, NULL);
 ~~~
 
-và:
+and:
 
 ~~~sql
 UPDATE products
@@ -259,38 +259,38 @@ SET name = NULL
 WHERE id = 1;
 ~~~
 
-bất kể SQL phát từ:
-- JPA provider;
+whether the SQL comes from:
+- a JPA provider;
 - JDBC;
-- Query tool;
-- ETL job;
-- Migration;
-- Service khác;
-- Stored procedure (trừ những behavior đặc biệt được DB cho phép).
+- a query tool;
+- an ETL job;
+- a migration;
+- another service;
+- a stored procedure (aside from any special DB-permitted behaviors).
 
-Đây là lý do **DB constraint là tuyến bảo vệ cuối cùng cho dữ liệu persistent**.
+That is why **DB constraints form the final line of defense for persistent data**.
 
-### 3.2. NOT NULL không cấm chuỗi rỗng hoặc âm
+### 3.2. `NOT NULL` Does Not Forbid Empty or Negative Values
 
 ~~~sql
 INSERT INTO products (id, name)
 VALUES (2, '');
 ~~~
 
-thường có thể đi qua NOT NULL vì chuỗi rỗng không phải NULL. **Ngoại lệ cần chú ý:** một số database như Oracle có ngữ nghĩa riêng với empty string kiểu VARCHAR2, nên không được tuyên bố hành vi giống nhau trên mọi RDBMS.
+typically passes `NOT NULL` because an empty string is not `NULL`. **Important exception:** some databases such as Oracle treat empty strings in `VARCHAR2` specially, so never claim identical behavior across every RDBMS.
 
-Tương tự:
+Similarly:
 
 ~~~sql
 INSERT INTO products (id, name)
 VALUES (3, '   ');
 ~~~
 
-vẫn là dữ liệu không NULL ở nhiều database. Muốn cấm khoảng trắng, cần validation/check chuyên biệt.
+is non-`NULL` in many databases. To forbid whitespace-only strings, add dedicated validation or checks.
 
-### 3.3. NOT NULL có thể được báo ở flush hoặc commit
+### 3.3. `NOT NULL` May Be Reported at Flush or Commit
 
-Trong JPA:
+In JPA:
 
 ~~~java
 Product p = new Product();
@@ -298,31 +298,31 @@ p.setName(null);
 em.persist(p);
 ~~~
 
-lệnh persist không nhất thiết INSERT ngay. Tùy ID generation và flush timing, SQL có thể được gửi sớm hoặc chỉ lúc flush/commit. Database báo NOT NULL violation khi câu DML tương ứng thực thi, không nhất thiết khi Java setter được gọi.
+`persist` does not necessarily issue `INSERT` right away. Depending on ID generation and flush timing, SQL may run early or only at flush/commit. The database reports a `NOT NULL` violation when the DML statement executes, not necessarily when the Java setter runs.
 
-### 3.4. DEFAULT không tự cho phép NULL
+### 3.4. `DEFAULT` Does Not Automatically Permit `NULL`
 
-Một cột:
+A column:
 
 ~~~sql
 quantity INTEGER NOT NULL DEFAULT 0
 ~~~
 
-có default 0 nếu INSERT bỏ cột theo semantics DB. Nhưng:
+defaults to `0` when an `INSERT` omits the column per DB semantics. However:
 
 ~~~sql
 INSERT INTO inventory(quantity) VALUES (NULL);
 ~~~
 
-thường vẫn vi phạm NOT NULL; explicit NULL không giống omitted column. Nếu JPA luôn gửi cột với null thì default có thể không được sử dụng.
+still violates `NOT NULL`: an explicit `NULL` differs from an omitted column. If JPA always sends the column with `null`, the DB default may not be applied.
 
-Vì vậy muốn dùng database default phải thiết kế mapping/INSERT behavior, không chỉ thêm @Column(nullable=false).
+Using a database default requires designing mapping/INSERT behavior accordingly, not merely adding `@Column(nullable = false)`.
 
-## 4. Ràng buộc kiểm tra giá trị: CHECK
+## 4. Value-Check Constraints: `CHECK`
 
-**CHECK** là database constraint biểu diễn một biểu thức điều kiện trên dữ liệu row.
+**`CHECK`** is a database constraint expressing a boolean condition over row data.
 
-Ví dụ:
+Example:
 
 ~~~sql
 CREATE TABLE products (
@@ -337,51 +337,51 @@ CREATE TABLE products (
 );
 ~~~
 
-Lúc này database có **hai nhóm điều kiện riêng**:
-- **NOT NULL:** giá và số lượng không được NULL;
-- **CHECK:** giá và số lượng không được âm.
+Now the database enforces **two distinct groups of rules**:
+- **`NOT NULL`:** price and quantity cannot be `NULL`;
+- **`CHECK`:** price and quantity cannot be negative.
 
-### 4.1. So sánh cụ thể
+### 4.1. Concrete Comparison
 
-| Input price | NOT NULL | CHECK(price >= 0) | Kết quả nếu có cả hai |
+| Input `price` | `NOT NULL` | `CHECK(price >= 0)` | Result When Both Exist |
 |---:|---|---|---|
-| NULL | Không thỏa | UNKNOWN | Bị NOT NULL từ chối |
-| -10.00 | Thỏa | FALSE | Bị CHECK từ chối |
-| 0.00 | Thỏa | TRUE | Được chấp nhận theo hai constraint này |
-| 99.99 | Thỏa | TRUE | Được chấp nhận |
-| 999999999999.99 | Thỏa | TRUE về mặt không âm | Có thể vượt precision của column |
+| `NULL` | Fails | `UNKNOWN` | Rejected by `NOT NULL` |
+| `-10.00` | Passes | `FALSE` | Rejected by `CHECK` |
+| `0.00` | Passes | `TRUE` | Accepted by both constraints |
+| `99.99` | Passes | `TRUE` | Accepted |
+| `999999999999.99` | Passes | `TRUE` for nonnegativity | May exceed column precision |
 
-**Một ràng buộc không thay thế hoàn toàn ràng buộc kia.**
+**Neither constraint completely replaces the other.**
 
-### 4.2. CHECK trong SQL có ba giá trị logic
+### 4.2. SQL `CHECK` Uses Three-Valued Logic
 
-Một điểm rất dễ nhầm:
+A very easy trap:
 
 ~~~sql
 CHECK (price >= 0)
 ~~~
 
-**không nhất thiết từ chối NULL**. SQL NULL so sánh với 0 cho kết quả **UNKNOWN**. Trong các database theo semantics CHECK thông dụng, CHECK từ chối khi biểu thức là FALSE; TRUE hoặc UNKNOWN không tự vi phạm.
+**does not necessarily reject `NULL`**. Comparing SQL `NULL` with `0` evaluates to **`UNKNOWN`**. Under standard SQL `CHECK` semantics, `CHECK` rejects only `FALSE`; `TRUE` and `UNKNOWN` pass.
 
-Bởi vậy:
+Consequently:
 
 ~~~sql
 price NUMERIC(12, 2)
     CHECK (price >= 0)
 ~~~
 
-có thể vẫn cho SQL NULL. Muốn bắt buộc có giá và không âm:
+may still allow SQL `NULL`. To require a nonnegative price to be present:
 
 ~~~sql
 price NUMERIC(12, 2) NOT NULL
     CHECK (price >= 0)
 ~~~
 
-Đây là khác biệt cốt lõi của bài: **NOT NULL kiểm tra sự hiện diện, CHECK kiểm tra điều kiện giá trị; đôi khi cần cả hai**.
+This is the core distinction of this lesson: **`NOT NULL` checks presence, `CHECK` checks value conditions; both are often needed**.
 
-### 4.3. CHECK có thể kiểm tra quan hệ giữa nhiều cột
+### 4.3. `CHECK` Can Constrain Relationships Across Multiple Columns
 
-Ví dụ giá khuyến mãi không vượt giá gốc:
+For example, sale price must not exceed list price:
 
 ~~~sql
 CREATE TABLE product_prices (
@@ -395,44 +395,44 @@ CREATE TABLE product_prices (
 );
 ~~~
 
-@Column(nullable=false) trên cả hai fields chỉ cấm NULL; nó **không biểu diễn sale_price <= list_price**.
+`@Column(nullable = false)` on both fields only forbids `NULL`; it **cannot express `sale_price <= list_price`**.
 
-### 4.4. CHECK không thể thay mọi business validation
+### 4.4. `CHECK` Cannot Replace All Business Validation
 
-Một số quy tắc có thể cần:
-- Truy vấn số lượng tồn kho ở bảng khác;
-- Kiểm tra quyền người dùng;
-- So sánh với trạng thái giao dịch khác;
-- Gọi external service;
-- Quy tắc có thời gian hiện tại;
-- Aggregation nhiều rows.
+Some rules require:
+- Querying inventory in another table;
+- Checking user permissions;
+- Comparing against another transaction's state;
+- Calling an external service;
+- Rules involving current wall-clock time;
+- Aggregating across multiple rows.
 
-CHECK thông thường phù hợp nhất với điều kiện trên row/columns mà RDBMS hỗ trợ, không phải arbitrary Java business logic hoặc cross-row transaction protocol.
+`CHECK` fits row/column conditions supported by the RDBMS, not arbitrary Java business logic or cross-row transaction protocols.
 
-### 4.5. Tên constraint giúp debug
+### 4.5. Constraint Names Aid Debugging
 
 ~~~sql
 CONSTRAINT ck_products_price_nonnegative
     CHECK (price >= 0)
 ~~~
 
-Tên rõ ràng giúp:
-- Nhìn DB exception biết constraint nào lỗi;
-- Viết migration thay đổi rule;
-- Gắn mapping trong error handling;
-- Tránh phụ thuộc thông điệp lỗi thô do database sinh.
+Clear naming helps:
+- Identify which constraint failed from DB exceptions;
+- Write migrations altering rules;
+- Map errors cleanly in error handling;
+- Avoid depending on raw vendor error text.
 
-Không xây API trả nguyên SQL exception message chứa SQL/parameters cho client; ánh xạ sang thông báo nghiệp vụ sau khi phân loại lỗi.
+Never build an API that returns raw SQL exception messages containing SQL or parameters to clients; classify the error and map it to a safe business message.
 
-## 5. Jakarta Bean Validation: kiểm tra đối tượng Java
+## 5. Jakarta Bean Validation: Validating Java Objects
 
-Jakarta Bean Validation đưa ra một tập constraints để mô tả **giá trị hợp lệ** của Java properties, parameters và return values. Khi có provider Bean Validation phù hợp, các annotations có thể được kiểm tra bởi:
-- Lệnh gọi **Validator.validate(...)**;
-- Tầng web khi dùng validation của request DTO;
-- JPA lifecycle validation, nếu tích hợp và chế độ validation được bật;
-- Service method validation, nếu framework/cấu hình hỗ trợ.
+Jakarta Bean Validation provides constraints describing **valid values** for Java properties, parameters, and return values. With a compatible Bean Validation provider, annotations can be checked by:
+- Explicit `Validator.validate(...)` calls;
+- The web layer validating request DTOs;
+- JPA lifecycle validation, when integration and validation mode are enabled;
+- Service method validation, when supported by framework configuration.
 
-Ví dụ:
+Example:
 
 ~~~java
 import jakarta.validation.constraints.NotBlank;
@@ -447,65 +447,65 @@ private String name;
 private BigDecimal price;
 ~~~
 
-Ba constraints **@NotBlank**, **@NotNull** và **@PositiveOrZero** kiểm tra **những điều khác nhau**.
+The three constraints **`@NotBlank`**, **`@NotNull`**, and **`@PositiveOrZero`** verify **different things**.
 
-### 5.1. @NotNull
+### 5.1. `@NotNull`
 
 ~~~java
 @NotNull
 private BigDecimal price;
 ~~~
 
-Kiểm tra rằng reference **khác null**. Với value=BigDecimal("-100"), điều kiện @NotNull vẫn **thỏa**.
+Checks that the reference **is not null**. With `value = BigDecimal("-100")`, `@NotNull` still **passes**.
 
-### 5.2. @NotBlank
+### 5.2. `@NotBlank`
 
 ~~~java
 @NotBlank
 private String name;
 ~~~
 
-Áp cho CharSequence và kiểm tra giá trị không null, sau khi xét tính trắng không chỉ toàn khoảng trắng. Thích hợp cho trường tên bắt buộc có nội dung.
+Applies to `CharSequence`, checking that it is non-null and not whitespace-only after trimming. Ideal for required names with meaningful text.
 
-So sánh:
+Comparison:
 
-| name | @NotNull | @NotBlank |
+| `name` | `@NotNull` | `@NotBlank` |
 |---|---|---|
-| null | Vi phạm | Vi phạm |
-| "" | Hợp lệ | Vi phạm |
-| "   " | Hợp lệ | Vi phạm |
-| "ABC" | Hợp lệ | Hợp lệ |
+| `null` | Violated | Violated |
+| `""` | Valid | Violated |
+| `"   "` | Valid | Violated |
+| `"ABC"` | Valid | Valid |
 
-Với @NotBlank, chữ "ABC" hợp lệ về sự hiện diện, **không có nghĩa nó đã thỏa yêu cầu pattern/length/uniqueness**.
+With `@NotBlank`, `"ABC"` passes presence/non-blankness, **not necessarily pattern, length, or uniqueness rules**.
 
-### 5.3. @NotEmpty
+### 5.3. `@NotEmpty`
 
 ~~~java
 @NotEmpty
 private String tags;
 ~~~
 
-Với String, @NotEmpty yêu cầu khác null và không rỗng, nhưng **không nhất thiết từ chối chuỗi chỉ chứa khoảng trắng**. Annotation này còn áp dụng cho các kiểu collection, map hoặc array được chuẩn hỗ trợ.
+For `String`, `@NotEmpty` requires non-null and length > 0, yet **does not reject whitespace-only strings**. It also applies to collections, maps, and arrays supported by the spec.
 
-Với một tên sản phẩm cần ký tự có nghĩa, **@NotBlank** thường sát yêu cầu hơn @NotEmpty.
+For a product name needing visible characters, **`@NotBlank`** fits better than `@NotEmpty`.
 
-### 5.4. @Positive và @PositiveOrZero
+### 5.4. `@Positive` and `@PositiveOrZero`
 
 ~~~java
 @Positive
 private BigDecimal salePrice;
 ~~~
 
-yêu cầu số **lớn hơn 0**.
+requires the number to be **strictly greater than 0**.
 
 ~~~java
 @PositiveOrZero
 private BigDecimal stockValue;
 ~~~
 
-yêu cầu số **lớn hơn hoặc bằng 0**.
+requires the number to be **greater than or equal to 0**.
 
-Chú ý Bean Validation constraints như @PositiveOrZero thường **không tự coi null là lỗi**. Muốn bắt buộc phải có giá trị, kết hợp với **@NotNull**:
+Note that numeric Bean Validation constraints like `@PositiveOrZero` **do not treat `null` as invalid**. To make the value mandatory, combine with **`@NotNull`**:
 
 ~~~java
 @NotNull
@@ -513,7 +513,7 @@ Chú ý Bean Validation constraints như @PositiveOrZero thường **không tự
 private BigDecimal price;
 ~~~
 
-### 5.5. @Min, @Max và Decimal constraints
+### 5.5. `@Min`, `@Max`, and Decimal Constraints
 
 ~~~java
 @NotNull
@@ -522,9 +522,9 @@ private BigDecimal price;
 private Integer quantity;
 ~~~
 
-Diễn đạt khoảng số lượng từ 0 đến 1000.
+Expresses a quantity range from 0 to 1000.
 
-Với BigDecimal:
+For `BigDecimal`:
 
 ~~~java
 @NotNull
@@ -533,11 +533,11 @@ Với BigDecimal:
 private BigDecimal price;
 ~~~
 
-Decimal constraints cho phép dùng chuỗi decimal tường minh, tránh nhầm giá trị dấu phẩy động literal.
+Decimal constraints accept explicit decimal strings, avoiding floating-point literal inaccuracy.
 
-**Không mặc định @Min(0) trên mọi loại floating-point đều cho cùng độ chính xác mong muốn với giá tiền**. Với tiền, nên sử dụng BigDecimal, xác định đơn vị và policy precision/scale/rounding.
+**Do not assume `@Min(0)` on floating-point types gives exact monetary precision.** For currency, use `BigDecimal` with explicit units, precision, scale, and rounding policies.
 
-### 5.6. @Size và @Column(length)
+### 5.6. `@Size` and `@Column(length)`
 
 ~~~java
 @NotBlank
@@ -546,13 +546,13 @@ Decimal constraints cho phép dùng chuỗi decimal tường minh, tránh nhầm
 private String name;
 ~~~
 
-- **@Size(max = 200):** kiểm tra độ dài giá trị Java khi validation chạy;
-- **@Column(length = 200):** metadata về độ dài cột khi sinh DDL;
-- **VARCHAR(200):** giới hạn do database column thực tế thực thi.
+- **`@Size(max = 200)`:** validates Java value length when validation runs;
+- **`@Column(length = 200)`:** column length metadata for DDL generation;
+- **`VARCHAR(200)`:** physical limit enforced by the database column.
 
-Những lớp này có thể có khác biệt về **cách đếm ký tự Unicode**, database collation và cách driver encode. Đừng khẳng định @Size(max=200) luôn có semantics byte/code point hoàn toàn trùng với mọi database VARCHAR(200).
+These layers can differ in **Unicode character counting**, database collation, and driver encoding. Never assume `@Size(max = 200)` has identical byte/code-point semantics to every database's `VARCHAR(200)`.
 
-### 5.7. @Digits và database NUMERIC precision/scale
+### 5.7. `@Digits` and Database `NUMERIC` Precision/Scale
 
 ~~~java
 @NotNull
@@ -566,11 +566,11 @@ Những lớp này có thể có khác biệt về **cách đếm ký tự Unico
 private BigDecimal price;
 ~~~
 
-**@Digits** kiểm tra số chữ số nguyên/thập phân hợp lệ ở Java khi validation chạy. **NUMERIC(12,2)** giới hạn cách DB lưu trữ giá trị, có thể liên quan việc rounding, overflow hoặc constraint error tùy DB.
+**`@Digits`** checks allowed integer/fractional digit counts in Java when validation runs. **`NUMERIC(12,2)`** limits how the DB stores values, which may trigger rounding, overflow, or constraint errors depending on the DB.
 
-Ví dụ giá "100.999" có thể bị @Digits(fraction=2) từ chối khi validation được kích hoạt; nếu bypass validation và gửi trực tiếp SQL, database có thể làm tròn hoặc xử lý khác theo dialect. Vì thế phải có policy chuẩn hóa BigDecimal rõ và không dựa vào database rounding ngầm.
+For example, `"100.999"` is rejected by `@Digits(fraction = 2)` when validation runs; if validation is bypassed and raw SQL is sent, the database may silently round or error depending on dialect. Define an explicit `BigDecimal` normalization policy rather than relying on implicit DB rounding.
 
-### 5.8. @Pattern, @Email và giá trị hợp lệ theo cú pháp
+### 5.8. `@Pattern`, `@Email`, and Syntactically Valid Values
 
 ~~~java
 @NotBlank
@@ -579,50 +579,50 @@ Ví dụ giá "100.999" có thể bị @Digits(fraction=2) từ chối khi valid
 private String sku;
 ~~~
 
-Pattern diễn đạt hình dạng mã. Nó **không đảm bảo SKU là duy nhất giữa nhiều rows**. Uniqueness cần database constraint hoặc concurrency-safe application protocol, không chỉ Bean Validation.
+`@Pattern` defines code shape. It **does not ensure the SKU is unique across rows**. Uniqueness requires a database constraint or concurrency-safe protocol, not Bean Validation alone.
 
-Tương tự, @Email kiểm tra cú pháp email ở một mức nhất định; không chứng minh email thật tồn tại, có quyền sở hữu hay được phép sử dụng.
+Similarly, `@Email` checks basic email syntax; it does not prove the mailbox exists, is owned by the user, or is authorized.
 
-### 5.9. Bean Validation không tự ghi CHECK vào mọi database
+### 5.9. Bean Validation Does Not Automatically Write `CHECK` Constraints into Every Database
 
-Không nên nghĩ:
+Do not assume:
 
 ~~~java
 @PositiveOrZero
 private BigDecimal price;
 ~~~
 
-đồng nghĩa schema production chắc chắn có:
+means the production schema automatically contains:
 
 ~~~sql
 CHECK (price >= 0)
 ~~~
 
-Một provider có thể hỗ trợ tích hợp metadata constraints vào schema generation trong một số cấu hình, nhưng **không phải cam kết portable rằng mọi Bean Validation annotation đều được chuyển thành database CHECK**.
+Some providers may incorporate constraint metadata into schema generation in certain setups, yet **there is no portable guarantee that every Bean Validation annotation translates into a database `CHECK`**.
 
-Khi database phải tự bảo vệ dữ liệu khỏi external SQL, hãy quản lý ràng buộc ở **migration/DDL thực tế**.
+When the database must protect data from external SQL, manage constraints in **explicit migrations and DDL**.
 
-## 6. Bảng so sánh cốt lõi: @Column, Bean Validation và database
+## 6. Core Comparison Table: `@Column`, Bean Validation, and Database
 
-| Cơ chế | Ví dụ | Kiểm tra NULL? | Kiểm tra miền giá trị? | Hoạt động với SQL writer ngoài JPA? |
+| Mechanism | Example | Checks `NULL`? | Checks Value Domain? | Protects Non-JPA SQL Writers? |
 |---|---|---|---|---|
-| @Column(nullable=false) | Metadata JPA | Mô tả không-null/DDL | Không | Chỉ nếu DB schema đã có constraint |
-| @NotNull | Constraint Java | Có khi validation chạy | Chỉ không-null | Không |
-| @NotBlank | Constraint Java String | Có khi validation chạy | Cấm rỗng/trắng | Không |
-| @PositiveOrZero | Constraint Java numeric | Không tự cấm null | Cấm số âm | Không |
-| @Size(max=200) | Constraint Java | Không tự cấm null | Giới hạn length | Không |
-| SQL NOT NULL | name TEXT NOT NULL | Có | Không cấm số âm/chuỗi trắng | **Có** |
-| SQL CHECK | CHECK(price >= 0) | **Không nhất thiết** | Có | **Có** |
-| SQL UNIQUE | UNIQUE(sku) | Không thay NOT NULL | Không lặp giá trị theo DB semantics | **Có** |
-| SQL FOREIGN KEY | customer_id REFERENCES customers | Không thay NOT NULL | Phải tham chiếu khóa hợp lệ nếu non-null | **Có** |
-| Domain method | product.changePrice(...) | Tùy implementation | Bất kỳ business rule đã lập trình | Không nếu SQL bypass app |
-| API validation | @Valid request DTO | Tùy constraints | Kiểm tra input sớm | Không |
+| `@Column(nullable=false)` | JPA metadata | Describes non-null/DDL | No | Only if DB schema already has constraint |
+| `@NotNull` | Java constraint | Yes, when validation runs | Non-null only | No |
+| `@NotBlank` | Java String constraint | Yes, when validation runs | Forbids empty/whitespace | No |
+| `@PositiveOrZero` | Java numeric constraint | Does not forbid null | Forbids negative numbers | No |
+| `@Size(max=200)` | Java constraint | Does not forbid null | Limits length | No |
+| SQL `NOT NULL` | `name TEXT NOT NULL` | Yes | Does not forbid negatives/whitespace | **Yes** |
+| SQL `CHECK` | `CHECK(price >= 0)` | **Not necessarily** | Yes | **Yes** |
+| SQL `UNIQUE` | `UNIQUE(sku)` | Does not replace `NOT NULL` | Prevents duplicates per DB semantics | **Yes** |
+| SQL `FOREIGN KEY` | `customer_id REFERENCES customers` | Does not replace `NOT NULL` | Must reference valid key if non-null | **Yes** |
+| Domain method | `product.changePrice(...)` | Implementation-dependent | Any programmed business rule | No, if SQL bypasses app |
+| API validation | `@Valid` request DTO | Depends on constraints | Early input check | No |
 
-Điểm quan trọng là **lớp phát hiện lỗi và phạm vi bảo vệ**. Một Product có đủ @NotNull và @PositiveOrZero ở Java vẫn có thể bị external SQL chèn giá âm nếu DB không có CHECK; ngược lại một NOT NULL/CHECK trên DB vẫn bảo vệ dữ liệu nếu application validation bị quên.
+The crucial distinction is **where errors are caught and scope of protection**. A `Product` with `@NotNull` and `@PositiveOrZero` in Java can still receive a negative price from external SQL if the DB lacks `CHECK`; conversely, `NOT NULL`/`CHECK` in the DB still protects data even if application validation is forgotten.
 
-### 6.1. Phối hợp nhiều tầng không phải trùng lặp vô ích
+### 6.1. Coordinating Multiple Layers Is Not Wasteful Duplication
 
-Khi cùng quy tắc xuất hiện ở Java và SQL:
+When the same rule appears in Java and SQL:
 
 ~~~java
 @NotNull
@@ -631,31 +631,31 @@ Khi cùng quy tắc xuất hiện ở Java và SQL:
 private BigDecimal price;
 ~~~
 
-và:
+and:
 
 ~~~sql
 price NUMERIC(12,2) NOT NULL
     CHECK (price >= 0)
 ~~~
 
-vai trò khác nhau:
-- Java: trả lỗi dễ hiểu sớm cho người dùng/client khi validation chạy;
-- Domain: giữ invariants khi dùng entity methods;
-- Database: tuyến bảo vệ cuối cùng dù có SQL writer khác.
+each plays a different role:
+- Java: returns clear errors early to users/clients when validation runs;
+- Domain: preserves invariants through entity methods;
+- Database: final safeguard across all SQL writers.
 
-Đây là **defense in depth**, không phải hai cơ chế thay thế nhau. Tuy nhiên cần giữ **chúng nhất quán** khi business rule thay đổi.
+This is **defense in depth**, not redundant duplication. Still, keep **both layers consistent** whenever business rules evolve.
 
-### 6.2. Nếu hai lớp không đồng nhất thì sao?
+### 6.2. What If Two Layers Disagree?
 
-Ví dụ:
-- @PositiveOrZero cho phép 0;
-- CHECK(price > 0) cấm 0.
+Example:
+- `@PositiveOrZero` permits `0`;
+- `CHECK(price > 0)` forbids `0`.
 
-Một request giá 0 có thể qua Bean Validation nhưng thất bại lúc flush/commit. Đây là mâu thuẫn contract. Khi thay đổi business requirement, cần sửa **DTO/entity validation + database migration + tests + error handling**.
+A request with price `0` passes Bean Validation yet fails at flush/commit. That is a contract contradiction. When business requirements change, update **DTO/entity validation + database migration + tests + error handling** together.
 
-### 6.3. Không dùng @Column làm nguồn xác thực input duy nhất
+### 6.3. Do Not Use `@Column` as the Sole Input Validation
 
-Một POST JSON:
+A JSON POST:
 
 ~~~json
 {
@@ -664,29 +664,29 @@ Một POST JSON:
 }
 ~~~
 
-không chứa SQL NULL. Dù entity fields đều @Column(nullable=false), hai giá trị vẫn có thể sai nghiệp vụ. Dùng @NotBlank/@PositiveOrZero hoặc business validation rõ, đồng thời đặt CHECK trong DB khi cần bảo vệ mọi writers.
+contains no SQL `NULL`. Even if all entity fields have `@Column(nullable = false)`, both values violate business rules. Use `@NotBlank`/`@PositiveOrZero` or explicit business validation alongside DB `CHECK` constraints to protect all writers.
 
-## 7. @Basic(optional = false) khác @Column(nullable = false)
+## 7. `@Basic(optional = false)` Differs from `@Column(nullable = false)`
 
-Ngoài @Column, JPA có **@Basic(optional = false)**:
+Besides `@Column`, JPA provides **`@Basic(optional = false)`**:
 
 ~~~java
 @Basic(optional = false)
 private String name;
 ~~~
 
-Theo JPA, optional=false biểu diễn thuộc tính basic là non-optional ở object persistence model. Nó có thể ảnh hưởng schema generation, kiểm tra nullability và mapping semantics tùy provider.
+In JPA, `optional = false` expresses that a basic attribute is non-optional in the object persistence model. It can affect schema generation, nullability checks, and mapping semantics depending on provider.
 
-Trong khi:
+Meanwhile:
 
 ~~~java
 @Column(nullable = false)
 private String name;
 ~~~
 
-chủ yếu mô tả column nullability cho DDL.
+primarily describes column nullability for DDL.
 
-### 7.1. Khi kết hợp
+### 7.1. When Combined
 
 ~~~java
 @Basic(optional = false)
@@ -694,17 +694,17 @@ chủ yếu mô tả column nullability cho DDL.
 private String name;
 ~~~
 
-Cấu hình diễn đạt sự không tùy chọn ở cả object mapping lẫn DB column metadata. Tuy nhiên khi cần trả validation errors sớm, vẫn nên dùng @NotNull/@NotBlank theo yêu cầu. Và production schema vẫn phải có NOT NULL thật.
+Expresses non-optionality in both object mapping and DB column metadata. Still, to fail early with validation errors, use `@NotNull`/`@NotBlank` as required, and keep real `NOT NULL` in the production schema.
 
-### 7.2. Mặc định của @Basic(optional)
+### 7.2. Default of `@Basic(optional)`
 
-Nếu không khai báo, optional mặc định là true. Với primitive Java field, optional có ý nghĩa khác vì primitive không thể null.
+When omitted, `optional` defaults to `true`. On Java primitive fields, `optional` behaves differently because primitives cannot be null.
 
-Không cần thêm cả @Basic(optional=false) và @Column(nullable=false) lên mọi field một cách máy móc; dùng có chủ đích, hiểu vai trò và mapping/DDL thực tế.
+Do not mechanically put both `@Basic(optional = false)` and `@Column(nullable = false)` on every field; use them intentionally with an understanding of mapping and DDL behavior.
 
-### 7.3. Quan hệ to-one còn có optional
+### 7.3. To-One Relationships Also Have `optional`
 
-Ví dụ:
+Example:
 
 ~~~java
 @ManyToOne(optional = false, fetch = FetchType.LAZY)
@@ -712,25 +712,25 @@ Ví dụ:
 private Category category;
 ~~~
 
-Ở đây:
-- **@ManyToOne(optional=false):** quan hệ không tùy chọn ở mapping;
-- **@JoinColumn(nullable=false):** foreign-key column phải không NULL khi schema được tạo;
-- **FOREIGN KEY:** nếu có, đảm bảo ID tham chiếu tồn tại theo constraint DB.
+Here:
+- **`@ManyToOne(optional = false)`:** relationship is non-optional in mapping;
+- **`@JoinColumn(nullable = false)`:** foreign-key column must be `NOT NULL` during schema generation;
+- **`FOREIGN KEY`:** when present in DB, ensures referenced IDs exist per DB constraints.
 
-**@Column(nullable=false) không phải annotation cho join column của quan hệ**. Dùng @JoinColumn khi ánh xạ FK relationship.
+**`@Column(nullable = false)` is not the annotation for relationship join columns.** Use `@JoinColumn` when mapping FK relationships.
 
-Một foreign key NOT NULL vẫn không thay thế những business rules như “category phải đang active”.
+Even a `NOT NULL` foreign key does not replace business rules like "the category must be active."
 
-## 8. Những trường hợp @Column(nullable=false) không đủ
+## 8. Cases Where `@Column(nullable = false)` Is Insufficient
 
-### 8.1. Giá không âm
+### 8.1. Nonnegative Price
 
 ~~~java
 @Column(nullable = false)
 private BigDecimal price;
 ~~~
 
-không cấm -1. Cần:
+does not forbid `-1`. You need:
 
 ~~~java
 @NotNull
@@ -739,13 +739,13 @@ không cấm -1. Cần:
 private BigDecimal price;
 ~~~
 
-và database CHECK khi muốn bảo vệ external writers:
+and a database `CHECK` to protect against external writers:
 
 ~~~sql
 CHECK (price >= 0)
 ~~~
 
-### 8.2. Phần trăm giảm giá từ 0 đến 100
+### 8.2. Discount Percentage from 0 to 100
 
 ~~~java
 @NotNull
@@ -762,9 +762,9 @@ discount_percent NUMERIC(5,2) NOT NULL
     CHECK (discount_percent BETWEEN 0 AND 100)
 ~~~
 
-Không chỉ @Column(nullable=false, precision=5, scale=2); kiểu số vẫn có thể chứa các giá trị âm hoặc lớn hơn 100 trong miền precision nếu không có CHECK.
+Do not rely only on `@Column(nullable = false, precision = 5, scale = 2)`; numeric columns still accept negative numbers or values above 100 within precision bounds without a `CHECK`.
 
-### 8.3. Chuỗi không chỉ toàn khoảng trắng
+### 8.3. Non-Whitespace-Only Strings
 
 ~~~java
 @NotBlank
@@ -773,16 +773,16 @@ Không chỉ @Column(nullable=false, precision=5, scale=2); kiểu số vẫn c�
 private String productName;
 ~~~
 
-Một CHECK PostgreSQL-style có thể dùng:
+A PostgreSQL-style `CHECK` might use:
 
 ~~~sql
 CONSTRAINT ck_product_name_nonblank
 CHECK (length(btrim(product_name)) > 0)
 ~~~
 
-**btrim** là cú pháp PostgreSQL; database khác có hàm TRIM và semantics khác. Cần kiểm tra Unicode whitespace và normalization: @NotBlank ở Java không tự có cùng tập whitespace với SQL btrim. Muốn contract nhất quán, xác định policy rõ.
+**`btrim`** is PostgreSQL syntax; other databases have different `TRIM` functions and semantics. Verify Unicode whitespace and normalization: Java `@NotBlank` does not necessarily share the exact same whitespace set as SQL `btrim`. Define an explicit policy for consistent contracts.
 
-### 8.4. Ngày kết thúc sau ngày bắt đầu
+### 8.4. End Date After Start Date
 
 ~~~java
 @Column(nullable = false)
@@ -792,7 +792,7 @@ private LocalDate startDate;
 private LocalDate endDate;
 ~~~
 
-cấm NULL khi schema thực thi, nhưng không cấm endDate trước startDate.
+forbids `NULL` when schema-enforced, yet does not prevent `endDate` preceding `startDate`.
 
 SQL:
 
@@ -801,9 +801,9 @@ CONSTRAINT ck_valid_date_range
 CHECK (end_date >= start_date)
 ~~~
 
-Ở Java, có thể thêm class-level custom validation hoặc domain method kiểm tra hai fields. Ràng buộc cross-field không chỉ dùng @NotNull.
+In Java, add a class-level custom validation or domain method checking both fields. Cross-field constraints cannot rely on `@NotNull` alone.
 
-### 8.5. Trạng thái thuộc tập cho phép
+### 8.5. Status Restricted to Allowed Set
 
 ~~~java
 @Enumerated(EnumType.STRING)
@@ -811,7 +811,7 @@ CHECK (end_date >= start_date)
 private ProductStatus status;
 ~~~
 
-@Enumerated định nghĩa persistence representation của enum. Nó không tự bảo đảm mọi external SQL đều chỉ lưu những trạng thái được Java enum công nhận nếu DB schema là VARCHAR không CHECK.
+`@Enumerated` defines persistence representation of the enum. It does not prevent external SQL from storing unrecognized statuses if the DB column is an unconstrained `VARCHAR`.
 
 SQL:
 
@@ -819,9 +819,9 @@ SQL:
 CHECK (status IN ('DRAFT', 'ACTIVE', 'ARCHIVED'))
 ~~~
 
-Ràng buộc này phải được đồng bộ với schema migrations và thay đổi enum trong application. Với các hệ nhiều phiên bản service cùng chạy, cần migration tương thích trước/sau deploy để tránh reject giá trị mới.
+Keep this constraint synchronized with schema migrations and application enum changes. When multiple service versions run concurrently, plan backward/forward-compatible migrations to avoid rejecting new values.
 
-### 8.6. SKU duy nhất
+### 8.6. Unique SKU
 
 ~~~java
 @NotBlank
@@ -829,7 +829,7 @@ Ràng buộc này phải được đồng bộ với schema migrations và thay 
 private String sku;
 ~~~
 
-Uniqueness bảo vệ **tính duy nhất**, không phải chỉ sự hiện diện. Trong production, cần UNIQUE constraint thực tế. Một pre-check kiểu:
+Uniqueness enforces **distinctness**, not mere presence. Production needs a physical `UNIQUE` constraint. A pre-check like:
 
 ~~~java
 if (!repository.existsBySku(sku)) {
@@ -837,9 +837,9 @@ if (!repository.existsBySku(sku)) {
 }
 ~~~
 
-không bảo đảm tránh duplicate dưới concurrent requests; hai transactions có thể cùng thấy “chưa tồn tại”. Database UNIQUE vẫn là tuyến quyết định.
+does not guarantee uniqueness under concurrent requests; two transactions can both see "does not exist." Database `UNIQUE` is the decisive barrier.
 
-### 8.7. Số lượng tồn kho và race
+### 8.7. Stock Quantity and Race Conditions
 
 ~~~java
 @Min(0)
@@ -847,19 +847,19 @@ không bảo đảm tránh duplicate dưới concurrent requests; hai transactio
 private int stockQuantity;
 ~~~
 
-chỉ kiểm tra giá trị tại một thời điểm Java và/hoặc schema DDL. Khi nhiều writers cùng trừ tồn kho, cần concurrency control và DB CHECK:
+checks a value at one Java point and/or schema DDL. When multiple writers decrement stock concurrently, concurrency control and DB `CHECK` are needed:
 
 ~~~sql
 CHECK (stock_quantity >= 0)
 ~~~
 
-Khi nghiệp vụ reserve, dùng optimistic locking, pessimistic locking hoặc atomic conditional SQL phù hợp. Constraint giá trị và kiểm soát cạnh tranh là hai lớp khác nhau.
+When reserving inventory, use optimistic locking, pessimistic locking, or atomic conditional SQL. Value constraints and concurrency control are two distinct layers.
 
-## 9. Ví dụ hoàn chỉnh: Product có nhiều lớp kiểm tra
+## 9. Complete Example: `Product` with Multiple Validation Layers
 
-Ta xây một Product vừa có JPA mapping, vừa có Bean Validation và những domain methods có chủ đích.
+Let's build a `Product` with JPA mapping, Bean Validation, and purposeful domain methods.
 
-### 9.1. Entity Product
+### 9.1. `Product` Entity
 
 ~~~java
 package com.example.catalog;
@@ -888,7 +888,7 @@ public class Product {
     @Version
     private Long version;
 
-    @NotBlank(message = "Tên sản phẩm không được để trống")
+    @NotBlank(message = "Product name must not be blank")
     @Size(max = 200)
     @Column(name = "name", nullable = false, length = 200)
     private String name;
@@ -943,7 +943,7 @@ public class Product {
     public void changeSku(String nextSku) {
         if (nextSku == null || nextSku.isBlank()) {
             throw new IllegalArgumentException(
-                "SKU không được trống");
+                "SKU must not be blank");
         }
         this.sku = nextSku;
     }
@@ -951,7 +951,7 @@ public class Product {
     public void changeName(String nextName) {
         if (nextName == null || nextName.isBlank()) {
             throw new IllegalArgumentException(
-                "Tên sản phẩm không được trống");
+                "Product name must not be blank");
         }
         this.name = nextName.trim();
     }
@@ -960,7 +960,7 @@ public class Product {
         Objects.requireNonNull(nextPrice, "price");
         if (nextPrice.signum() < 0) {
             throw new IllegalArgumentException(
-                "Giá không được âm");
+                "Price must not be negative");
         }
         this.price = nextPrice;
     }
@@ -969,7 +969,7 @@ public class Product {
         Objects.requireNonNull(nextStock, "stockQuantity");
         if (nextStock < 0) {
             throw new IllegalArgumentException(
-                "Tồn kho không được âm");
+                "Stock must not be negative");
         }
         this.stockQuantity = nextStock;
     }
@@ -977,7 +977,7 @@ public class Product {
     public void activate() {
         if (price.signum() <= 0) {
             throw new IllegalStateException(
-                "Chỉ bán sản phẩm có giá dương");
+                "Only products with positive price can be sold");
         }
         this.status = ProductStatus.ACTIVE;
     }
@@ -996,27 +996,27 @@ public enum ProductStatus {
 }
 ~~~
 
-**Những ví dụ này nhấn mạnh vai trò của nhiều lớp**, không phải yêu cầu mọi entity phải lặp lại mọi rule ở setter và annotation. Trong dự án thật, có thể tập trung invariants vào factory/domain methods và để Bean Validation mô tả ranh giới input/output phù hợp.
+**These examples highlight the roles of multiple layers**, not a mandate that every entity duplicate every rule in both setters and annotations. In real projects, invariants can live in factories/domain methods while Bean Validation describes input/output boundaries.
 
-### 9.2. Rule nào nằm ở đâu?
+### 9.2. Where Does Each Rule Live?
 
-| Field/quy tắc | JPA mapping | Bean Validation | Domain method | DB schema |
+| Field / Rule | JPA Mapping | Bean Validation | Domain Method | DB Schema |
 |---|---|---|---|---|
-| name không NULL | @Column(nullable=false) | @NotBlank bao gồm không null | changeName không chấp nhận null | NOT NULL |
-| name không trắng | Không | @NotBlank | changeName | CHECK nonblank nếu cần |
-| name tối đa 200 | @Column(length=200) | @Size(max=200) | Có thể bổ sung | VARCHAR(200) |
-| sku định dạng | @Column(length=64) | @Pattern, @NotBlank | changeSku có thể kiểm tra thêm | CHECK pattern nếu cần |
-| sku duy nhất | @UniqueConstraint | Không thay uniqueness | Không đủ do race | UNIQUE |
-| price không NULL | @Column(nullable=false) | @NotNull | requireNonNull | NOT NULL |
-| price không âm | Không | @PositiveOrZero | changePrice | CHECK(price >= 0) |
-| price độ chính xác | precision/scale | @Digits | Decimal policy | NUMERIC(12,2) |
-| stock không NULL | @Column(nullable=false) | @NotNull | setStock | NOT NULL |
-| stock không âm | Không | @Min(0) | setStock | CHECK(stock_quantity>=0) |
-| status không NULL | @Column(nullable=false) | @NotNull | Constructor/transition | NOT NULL |
-| status chỉ DRAFT/ACTIVE/ARCHIVED | @Enumerated(EnumType.STRING) | Enum type | Domain transitions | CHECK IN (...), nếu cần |
-| ACTIVE cần price > 0 | Không | Custom class-level nếu cần | activate | CHECK cross-column nếu bắt buộc mọi writer |
+| `name` non-NULL | `@Column(nullable=false)` | `@NotBlank` includes non-null | `changeName` rejects null | `NOT NULL` |
+| `name` non-blank | No | `@NotBlank` | `changeName` | Non-blank `CHECK` if needed |
+| `name` max 200 | `@Column(length=200)` | `@Size(max=200)` | Can enforce | `VARCHAR(200)` |
+| `sku` format | `@Column(length=64)` | `@Pattern`, `@NotBlank` | `changeSku` can check further | Pattern `CHECK` if needed |
+| `sku` unique | `@UniqueConstraint` | Does not replace uniqueness | Insufficient due to race | `UNIQUE` |
+| `price` non-NULL | `@Column(nullable=false)` | `@NotNull` | `requireNonNull` | `NOT NULL` |
+| `price` nonnegative | No | `@PositiveOrZero` | `changePrice` | `CHECK(price >= 0)` |
+| `price` precision | `precision/scale` | `@Digits` | Decimal policy | `NUMERIC(12,2)` |
+| `stock` non-NULL | `@Column(nullable=false)` | `@NotNull` | `setStock` | `NOT NULL` |
+| `stock` nonnegative | No | `@Min(0)` | `setStock` | `CHECK(stock_quantity>=0)` |
+| `status` non-NULL | `@Column(nullable=false)` | `@NotNull` | Constructor/transition | `NOT NULL` |
+| `status` only `DRAFT/ACTIVE/ARCHIVED` | `@Enumerated(EnumType.STRING)` | Enum type | Domain transitions | `CHECK IN (...)`, if needed |
+| `ACTIVE` requires `price > 0` | No | Custom class-level if needed | `activate` | Cross-column `CHECK` if required for all writers |
 
-### 9.3. DDL tương ứng khi dùng PostgreSQL
+### 9.3. Corresponding PostgreSQL DDL
 
 ~~~sql
 CREATE TABLE products (
@@ -1052,26 +1052,26 @@ CREATE TABLE products (
 );
 ~~~
 
-Ví dụ DDL không mặc định được JPA sinh đầy đủ từ các annotations trên entity. **Các CHECK phải được đưa vào migration** hoặc cấu hình provider-specific tương ứng, và kiểm tra schema đã deploy.
+This DDL is not automatically generated in full by JPA from entity annotations. **All `CHECK` constraints must be included in migrations** or provider-specific config, and the deployed schema must be verified.
 
-Chú ý nếu thêm trạng thái enum mới, cả Java enum lẫn constraint DB phải được cập nhật theo kế hoạch rollout an toàn.
+Note that adding a new enum status requires updating both the Java enum and the DB constraint under a safe rollout plan.
 
-### 9.4. Vì sao vừa domain method vừa constraint?
+### 9.4. Why Use Both Domain Methods and Constraints?
 
-- Domain method giúp ngăn chuyển trạng thái sai trong logic Java.
-- Bean Validation giúp hiển thị vi phạm cho request/entity theo cơ chế validation.
-- Database CHECK bảo vệ dữ liệu nếu writer là JDBC, ETL hoặc service khác không đi qua Product.activate().
-- Concurrency/versioning bảo vệ việc nhiều writers cùng thay đổi theo thời gian; CHECK không tự phân xử “ai thắng”.
+- Domain methods prevent invalid state transitions in Java logic.
+- Bean Validation surfaces request/entity violations via the validation mechanism.
+- Database `CHECK` protects data if a writer is JDBC, ETL, or another service bypassing `Product.activate()`.
+- Concurrency/versioning coordinates multiple writers changing records over time; `CHECK` does not resolve "who wins."
 
-Một giải pháp tốt không chỉ “có đủ annotations” mà phải chỉ rõ **đường ghi nào có thể bypass tầng nào**.
+A solid solution does not merely "have enough annotations"; it specifies **which write paths can bypass which layers**.
 
-## 10. Bean Validation xảy ra khi nào?
+## 10. When Does Bean Validation Run?
 
-Điều quan trọng là một annotation validation **không có nghĩa được chạy ở mọi phép gán**.
+Crucially, a validation annotation **does not run automatically on every field assignment**.
 
-### 10.1. Validator API rõ ràng
+### 10.1. Explicit `Validator` API
 
-Có thể gọi Jakarta Bean Validation trực tiếp:
+You can invoke Jakarta Bean Validation directly:
 
 ~~~java
 import jakarta.validation.Validation;
@@ -1099,15 +1099,15 @@ try (ValidatorFactory factory =
 }
 ~~~
 
-Cần có Bean Validation provider, chẳng hạn implementation tương thích Jakarta Validation. **API annotation một mình không bảo đảm classpath đã có provider thực thi**.
+A compatible Bean Validation implementation must be present. **The annotation API JAR alone does not guarantee a runtime provider exists on the classpath.**
 
-### 10.2. Vi phạm được trả về dưới dạng tập kết quả
+### 10.2. Violations Are Returned as a Result Set
 
-Validator.validate(product) thường trả:
-- Tập rỗng nếu không có violation;
-- Tập các ConstraintViolation nếu có lỗi.
+`Validator.validate(product)` normally returns:
+- An empty set if valid;
+- A set of `ConstraintViolation` objects if invalid.
 
-Lời gọi validate bình thường **không tự ném ConstraintViolationException** chỉ vì có vi phạm. Application có thể quyết định ném exception khi cần:
+Calling `validate` **does not automatically throw `ConstraintViolationException`** simply because violations exist. The application throws explicitly when appropriate:
 
 ~~~java
 Set<ConstraintViolation<Product>> violations =
@@ -1115,52 +1115,52 @@ Set<ConstraintViolation<Product>> violations =
 
 if (!violations.isEmpty()) {
     throw new ConstraintViolationException(
-        "Dữ liệu Product không hợp lệ",
+        "Invalid Product data",
         violations
     );
 }
 ~~~
 
-**ConstraintViolationException** ở đây là **jakarta.validation.ConstraintViolationException**, khác với các constraint exceptions từ database/provider.
+**`ConstraintViolationException`** here is **`jakarta.validation.ConstraintViolationException`**, distinct from database/provider constraint exceptions.
 
-### 10.3. JPA lifecycle integration
+### 10.3. JPA Lifecycle Integration
 
-Khi Jakarta Bean Validation được tích hợp với JPA và chế độ validation cho phép, provider có thể kiểm tra các constraints trước những lifecycle operations như INSERT/UPDATE trên entity.
+When Jakarta Bean Validation is integrated with JPA and enabled by the validation mode, the provider checks constraints prior to lifecycle write operations like entity INSERT and UPDATE.
 
-Một Product được persist:
+A persisted `Product`:
 
 ~~~java
 em.persist(product);
 em.flush();
 ~~~
 
-có thể bị Bean Validation từ chối trước khi DB thực thi DML. Nhưng thời điểm cụ thể và những validation groups được chạy phụ thuộc cấu hình và lifecycle.
+can be rejected by Bean Validation before the DB executes DML. However, exact timing and active validation groups depend on configuration and lifecycle.
 
-Không mặc định:
-- @NotBlank luôn chạy ngay trong constructor;
-- @NotNull luôn chạy ở setter;
-- em.persist luôn ném ngay trước flush;
-- Mọi schema đều tự có CHECK do Bean Validation sinh;
-- Validation của request DTO tự được kích hoạt trên mọi Java method.
+Never assume:
+- `@NotBlank` always runs immediately in the constructor;
+- `@NotNull` always runs inside a setter;
+- `em.persist` always throws before flush;
+- Every schema automatically gets `CHECK` constraints generated from Bean Validation;
+- Request DTO validation automatically runs on arbitrary Java method calls.
 
-### 10.4. Persistence validation mode
+### 10.4. Persistence Validation Mode
 
-Jakarta Persistence có các chế độ validation trong persistence-unit configuration, thường gồm:
-- **AUTO**: tích hợp khi provider phù hợp hiện diện theo quy tắc runtime;
-- **CALLBACK**: yêu cầu callback validation khi được cấu hình đúng;
-- **NONE**: không thực thi tự động lifecycle validation qua JPA.
+Jakarta Persistence defines validation modes in persistence-unit configuration, including:
+- **`AUTO`**: integrates when a compatible provider is present per runtime rules;
+- **`CALLBACK`**: requires callback validation when configured properly;
+- **`NONE`**: disables automatic lifecycle validation via JPA.
 
-Tùy hệ Jakarta/JPA deployment, thuộc tính cấu hình có namespace như:
+Depending on the Jakarta/JPA deployment, configuration properties live under namespaces like:
 
 ~~~text
 jakarta.persistence.validation.mode
 ~~~
 
-và các properties cho validation groups tại pre-persist/pre-update/pre-remove.
+plus properties for pre-persist/pre-update/pre-remove validation groups.
 
-Do đó cùng entity có @NotNull có thể được kiểm tra ở JPA lifecycle trong một application nhưng không được kiểm tra tự động trong một application khác nếu validation disabled hoặc provider thiếu. Database constraints vẫn cần tồn tại nếu dữ liệu phải luôn đúng.
+Thus the exact same entity with `@NotNull` may be validated during the JPA lifecycle in one application yet skip automatic validation in another if disabled or lacking a provider. Database constraints remain necessary whenever data must always stay valid.
 
-### 10.5. Validation ở Spring MVC
+### 10.5. Validation in Spring MVC
 
 Request DTO:
 
@@ -1199,11 +1199,11 @@ public class ProductController {
 }
 ~~~
 
-Ở Spring MVC, cần có validation integration/dependency phù hợp; **@Valid** yêu cầu validation của request DTO trong binding pipeline. Khi input sai, ứng dụng có thể trả một response 400 theo exception handling. Cơ chế này **khác** với lỗi database NOT NULL/CHECK phát sinh lúc commit.
+In Spring MVC, compatible validation integration/dependencies are needed; **`@Valid`** triggers request DTO validation in the binding pipeline. On invalid input, the app can return HTTP 400 via exception handling. This mechanism **differs** from database `NOT NULL`/`CHECK` failures thrown at commit.
 
-### 10.6. @Valid không thay database constraints
+### 10.6. `@Valid` Does Not Replace Database Constraints
 
-Một tool bên ngoài gửi SQL:
+An external tool sending SQL:
 
 ~~~sql
 UPDATE products
@@ -1211,25 +1211,25 @@ SET price = -100
 WHERE id = 42;
 ~~~
 
-không chạy Spring MVC, không gọi DTO validator, không gọi Product.changePrice. Nếu database không có CHECK, câu SQL có thể thành công. Vì vậy **đặt @Valid ở controller không bảo vệ mọi writers**.
+never touches Spring MVC, DTO validators, or `Product.changePrice`. Without a DB `CHECK`, that SQL succeeds. Therefore **putting `@Valid` on a controller does not protect all writers**.
 
-### 10.7. Validation groups
+### 10.7. Validation Groups
 
-Những operation khác nhau có thể cần validation khác nhau:
-- Create: SKU bắt buộc;
-- Update: SKU có thể không được thay đổi;
-- Draft: Chưa cần giá bán dương;
-- Activate: Cần price > 0.
+Different operations can require different validation rules:
+- Create: SKU required;
+- Update: SKU may be immutable;
+- Draft: positive selling price not yet required;
+- Activate: requires `price > 0`.
 
-Jakarta Validation cho phép **groups** và class-level/custom constraints để mô tả những tình huống này. Tuy nhiên không phải mọi business workflow nên được nén vào một graph validation groups phức tạp; đôi khi domain methods/commands riêng rõ ràng hơn.
+Jakarta Validation supports **groups** and class-level/custom constraints for these cases. Yet avoid cramming every business workflow into an intricate validation group graph; separate domain methods or command DTOs are often clearer.
 
-### 10.8. Bean Validation không phải authorization
+### 10.8. Bean Validation Is Not Authorization
 
-Constraint value như @PositiveOrZero không kiểm tra người dùng có được phép bán Product đó hay không. Authorization, tenant isolation và business permissions cần được xử lý ở application service và query boundary.
+A value constraint like `@PositiveOrZero` does not verify whether the caller is allowed to sell that `Product`. Authorization, tenant isolation, and business permissions belong at the application service and query boundaries.
 
-## 11. Thứ tự lỗi có thể xảy ra khi ghi qua JPA
+## 11. Order of Errors When Writing Through JPA
 
-Xem workflow:
+Consider the workflow:
 
 ~~~text
 HTTP JSON
@@ -1247,21 +1247,21 @@ Application/domain service
 Entity state changes
     |
     v
-JPA lifecycle Bean Validation (nếu bật)
+JPA lifecycle Bean Validation (if enabled)
     |
     v
-SQL INSERT / UPDATE tại flush/commit
+SQL INSERT / UPDATE at flush/commit
     |
     v
 Database constraints (NOT NULL, CHECK, UNIQUE, FK...)
     |
     v
-Transaction COMMIT hoặc ROLLBACK
+Transaction COMMIT or ROLLBACK
 ~~~
 
-**Không phải mọi đường ghi đều đi qua tất cả các bước**. JDBC, native SQL và SQL script có thể bỏ qua phần DTO, domain methods và lifecycle Bean Validation.
+**Not every write path goes through all steps.** JDBC, native SQL, and SQL scripts bypass DTOs, domain methods, and lifecycle Bean Validation.
 
-### 11.1. Vi phạm ở DTO layer
+### 11.1. Violation at the DTO Layer
 
 Request:
 
@@ -1273,102 +1273,102 @@ Request:
 }
 ~~~
 
-Nếu DTO có @NotBlank, validation có thể từ chối trước khi service persist entity. Người dùng nhận phản hồi gần với business input hơn.
+With `@NotBlank` on the DTO, validation rejects the request before the service persists any entity. Users get feedback close to the input contract.
 
-### 11.2. Vi phạm ở entity layer
+### 11.2. Violation at the Entity Layer
 
-Một service nội bộ tạo Product bằng constructor/builder không qua REST, sau đó gọi em.persist. Nếu entity Bean Validation hoạt động, @NotBlank/@PositiveOrZero có thể phát hiện lỗi trước SQL.
+An internal service constructs a `Product` via a constructor/builder outside REST, then calls `em.persist`. If entity Bean Validation is active, `@NotBlank`/`@PositiveOrZero` can catch invalid values before SQL runs.
 
-Tuy nhiên nếu constructor/domain methods đã throw IllegalArgumentException sớm hơn, đó là **domain exception**, không nhất thiết là Bean Validation exception.
+However, if the constructor or domain method already threw `IllegalArgumentException` earlier, that is a **domain exception**, not a Bean Validation exception.
 
-### 11.3. Vi phạm ở database layer
+### 11.3. Violation at the Database Layer
 
-Ngay cả nếu DTO/entity validation đúng, DB có thể từ chối:
-- UNIQUE SKU vì một transaction khác vừa INSERT cùng SKU;
-- CHECK cross-column;
-- FK parent không tồn tại;
-- NOT NULL do mapping khác hoặc SQL writer ngoài;
-- Precision/scale vượt column type.
+Even when DTO/entity validation passes, the DB can reject:
+- `UNIQUE` SKU because a concurrent transaction just inserted the same SKU;
+- Cross-column `CHECK` constraints;
+- Missing parent `FK`;
+- `NOT NULL` caused by mismatched mapping or external SQL writers;
+- Precision/scale overflowing column definitions.
 
-Đó là lý do service phải xử lý transaction rollback và map lỗi phù hợp; “@Valid pass” không phải lời hứa INSERT chắc chắn thành công.
+Thus services must handle transaction rollbacks and map errors properly; "`@Valid` passed" is no promise that `INSERT` will succeed.
 
-### 11.4. Thời điểm phát hiện không luôn là em.persist
+### 11.4. Detection Timing Is Not Always `em.persist`
 
 ~~~java
 Product product = ...;
 em.persist(product);
 
-// Có thể chưa phát INSERT theo provider/ID strategy.
+// INSERT may not have been sent yet depending on provider/ID strategy.
 
-em.flush(); // Có thể phát lỗi validation/database.
+em.flush(); // May trigger validation/database errors.
 
-transaction.commit(); // Cũng có thể phát lỗi deferred/transaction.
+transaction.commit(); // May also trigger deferred/transaction errors.
 ~~~
 
-Với IDENTITY generation có thể INSERT sớm để lấy ID; với SEQUENCE hoặc batching có thể trì hoãn DML. Đừng viết xử lý chỉ bắt lỗi quanh em.persist nếu dữ liệu quan trọng được lưu ở flush/commit.
+`IDENTITY` generation may INSERT early to obtain an ID; `SEQUENCE` or batching may delay DML. Never wrap exception handling solely around `em.persist` when critical writes occur at flush or commit.
 
-### 11.5. Transaction lỗi phải rollback
+### 11.5. Failed Transactions Must Roll Back
 
-Sau một exception do CHECK, UNIQUE hoặc NOT NULL ở database, không được giả định persistence context/transaction vẫn khỏe. Thực hành an toàn:
-- Để lỗi lan qua transaction boundary;
-- Rollback unit of work phù hợp;
-- Không tiếp tục ghi trên transaction đã bị DB đánh dấu lỗi;
-- Không gửi side effects “lưu thành công” trước commit.
+After a `CHECK`, `UNIQUE`, or `NOT NULL` database exception, never assume the persistence context or transaction remains healthy. Safe practices:
+- Let the error propagate to the transaction boundary;
+- Roll back the unit of work properly;
+- Do not continue writing in a transaction already marked failed by the DB;
+- Do not emit "saved successfully" side effects before commit.
 
-Trong Spring, exception có thể được dịch sang DataIntegrityViolationException; trong JPA/provider có thể được bọc trong PersistenceException/RollbackException. Phân loại bằng cause chain và constraint metadata thay vì chỉ so chuỗi message.
+In Spring, exceptions may be translated to `DataIntegrityViolationException`; in plain JPA/providers, they may be wrapped in `PersistenceException`/`RollbackException`. Classify via cause chains and constraint metadata rather than raw message matching.
 
-## 12. SQL NULL và logic ba giá trị: vì sao CHECK cần NOT NULL?
+## 12. SQL `NULL` and Three-Valued Logic: Why `CHECK` Needs `NOT NULL`
 
-SQL dùng các giá trị logic **TRUE, FALSE, UNKNOWN** với NULL.
+SQL evaluates expressions using **TRUE, FALSE, UNKNOWN** in the presence of `NULL`.
 
-### 12.1. Phép so sánh NULL
+### 12.1. `NULL` Comparisons
 
 ~~~sql
 SELECT NULL >= 0;
 ~~~
 
-về mặt SQL semantics không cho TRUE/FALSE mà cho UNKNOWN, với cách hiển thị phụ thuộc DB.
+evaluates in SQL semantics to `UNKNOWN`, not `TRUE` or `FALSE`, with display varying by DB client.
 
-Tương tự:
+Similarly:
 
 ~~~sql
 SELECT NULL = NULL;
 ~~~
 
-không có nghĩa TRUE. Để kiểm tra NULL trong WHERE, dùng:
+is not `TRUE`. To test for `NULL` in `WHERE`, use:
 
 ~~~sql
 WHERE price IS NULL
 ~~~
 
-hoặc:
+or:
 
 ~~~sql
 WHERE price IS NOT NULL
 ~~~
 
-Không dùng price = NULL như một cách portable để tìm row chứa NULL.
+Never rely on `price = NULL` as a portable test for `NULL`.
 
-### 12.2. Hệ quả với CHECK
+### 12.2. Consequence for `CHECK`
 
 ~~~sql
 CHECK (price >= 0)
 ~~~
 
-chỉ từ chối khi biểu thức là FALSE. Nếu price=NULL, kết quả UNKNOWN có thể được CHECK chấp nhận. Nếu muốn cấm cả NULL:
+rejects rows only when the expression evaluates to `FALSE`. If `price` is `NULL`, `UNKNOWN` passes `CHECK`. To forbid `NULL` as well:
 
 ~~~sql
 price NUMERIC(12, 2) NOT NULL
     CHECK (price >= 0)
 ~~~
 
-### 12.3. Hệ quả với ràng buộc liên cột
+### 12.3. Consequence for Multi-Column Constraints
 
 ~~~sql
 CHECK (sale_price <= list_price)
 ~~~
 
-Nếu sale_price hoặc list_price NULL, biểu thức có thể là UNKNOWN và CHECK không tự từ chối. Để đảm bảo cả hai phải có:
+If either `sale_price` or `list_price` is `NULL`, the expression evaluates to `UNKNOWN` and `CHECK` does not reject it. To require both:
 
 ~~~sql
 list_price NUMERIC(12,2) NOT NULL,
@@ -1376,9 +1376,9 @@ sale_price NUMERIC(12,2) NOT NULL,
 CHECK (sale_price <= list_price)
 ~~~
 
-### 12.4. Nếu NULL có ý nghĩa nghiệp vụ?
+### 12.4. What If `NULL` Carries Business Meaning?
 
-Có khi sale_price là optional; NULL nghĩa “không có khuyến mãi”. Khi đó CHECK cần diễn đạt policy:
+Sometimes `sale_price` is optional, with `NULL` meaning "no discount." Then `CHECK` expresses that policy:
 
 ~~~sql
 sale_price NUMERIC(12,2),
@@ -1391,53 +1391,53 @@ CHECK (
 )
 ~~~
 
-và list_price NOT NULL. Đây là trường hợp **nullable=true hoàn toàn hợp lệ**; không nên cấm NULL máy móc khi domain thực sự có trạng thái “chưa có”.
+with `list_price` `NOT NULL`. Here **`nullable = true` is completely valid**; never forbid `NULL` mechanically when the domain genuinely models "not applicable / unset."
 
-### 12.5. Nullability nên xuất phát từ domain model
+### 12.5. Nullability Should Derive from the Domain Model
 
-Câu hỏi quan trọng không phải “có nên viết nullable=false cho mọi cột?” mà là:
-- Field bắt buộc ở trạng thái nào?
-- NULL biểu diễn dữ liệu chưa biết hay không áp dụng?
-- Có giá trị mặc định hợp lệ không?
-- SQL writer ngoài có cần gửi field không?
-- API partial update phân biệt **omitted** và **explicit null** thế nào?
+The real question is not "should every column be `nullable = false`?" but:
+- In which states is the field required?
+- Does `NULL` represent unknown or inapplicable?
+- Is there a valid default value?
+- Must external SQL writers supply this column?
+- How do partial-update APIs distinguish **omitted** from **explicit `null`**?
 
-Một database schema tốt phân biệt **tính bắt buộc của dữ liệu** và **miền giá trị** theo contract nghiệp vụ, thay vì chỉ theo thói quen annotation.
+A sound schema separates **presence requirements** from **value domains** according to business contracts rather than annotation habit.
 
-## 13. Schema migration: annotation không phải ràng buộc đã deploy
+## 13. Schema Migrations: Annotations Are Not Deployed Constraints
 
-Một ứng dụng có thể định nghĩa:
+An application may declare:
 
 ~~~java
 @Column(nullable = false)
 private BigDecimal price;
 ~~~
 
-nhưng production database vẫn có:
+while the production database still has:
 
 ~~~sql
 price NUMERIC(12,2) NULL
 ~~~
 
-do schema được tạo từ nhiều năm trước và Hibernate DDL generation đã tắt. Khi đó SQL ngoài JPA có thể ghi NULL vào cột; nếu JPA provider không chặn ở runtime, dữ liệu vẫn có thể sai.
+because the schema was created years ago and Hibernate DDL generation is off. Non-JPA SQL can write `NULL` into the column; if the JPA provider does not catch it at runtime, corrupt data enters.
 
-### 13.1. Cần hai loại thay đổi rõ ràng
+### 13.1. Two Explicit Sets of Changes Are Needed
 
-Khi biến một field từ optional thành required, thường phải thay đổi:
+When changing a field from optional to required, typically update:
 
-1. Java domain/API contract: Field được yêu cầu khi create/update.
-2. Java validation: @NotNull hoặc @NotBlank phù hợp.
-3. JPA mapping: nullable=false nếu muốn metadata đồng bộ.
-4. DB schema migration: NOT NULL, CHECK và các constraints thực sự được áp.
-5. Dữ liệu hiện hữu: làm sạch/backfill các rows không hợp lệ.
-6. Writer bên ngoài: đảm bảo tuân thủ constraint sau deploy.
-7. Tests/observability: xác minh API và DB đều reject giá trị sai.
+1. Java domain/API contract: field required on create/update.
+2. Java validation: matching `@NotNull` or `@NotBlank`.
+3. JPA mapping: `nullable = false` to keep metadata aligned.
+4. DB schema migration: `NOT NULL`, `CHECK`, and constraints actually applied.
+5. Existing data: clean up or backfill invalid rows.
+6. External writers: ensure compliance after deployment.
+7. Tests/observability: verify both API and DB reject invalid values.
 
-Chỉ sửa annotation mà không sửa schema là chưa hoàn thành thay đổi contract.
+Changing only annotations without migrating the schema leaves the contract change incomplete.
 
-### 13.2. Migration không được bỏ qua dữ liệu cũ
+### 13.2. Migrations Cannot Ignore Existing Data
 
-Ví dụ bảng đã có nhiều products:
+Suppose the table already holds many products:
 
 ~~~sql
 SELECT COUNT(*)
@@ -1446,24 +1446,24 @@ WHERE price IS NULL
    OR price < 0;
 ~~~
 
-Nếu còn rows null/âm, thao tác thêm NOT NULL/CHECK có thể thất bại, hoặc nếu dùng cơ chế constraint chưa validate có thể để nợ dữ liệu tồn tại. Cần xác định chính sách sửa dữ liệu trước.
+If null or negative rows remain, adding `NOT NULL`/`CHECK` will fail—or, if added as unvalidated constraints, leaves invalid legacy debt. Decide a data remediation policy first.
 
-Không mặc định NULL price luôn nên đổi thành 0: **0 có thể mang nghĩa “miễn phí”** trong khi NULL có nghĩa “chưa định giá”. Backfill phải có quyết định nghiệp vụ, audit và kế hoạch rollback.
+Never blindly convert all `NULL` prices to `0`: **`0` can mean "free," whereas `NULL` meant "unpriced."** Backfills need business approval, auditing, and rollback plans.
 
-### 13.3. Ví dụ quy trình migration PostgreSQL
+### 13.3. Example PostgreSQL Migration Workflow
 
-Giả sử cần bảo đảm price không NULL và không âm. Một chiến lược khái niệm:
+Suppose we need `price` non-NULL and nonnegative. A conceptual strategy:
 
 ~~~sql
--- 1) Khảo sát dữ liệu không hợp lệ.
+-- 1) Inspect invalid data.
 SELECT id, price
 FROM products
 WHERE price IS NULL OR price < 0;
 
--- 2) Backfill theo quyết định nghiệp vụ,
--- không tự sửa tất cả NULL thành 0 nếu không hợp lệ.
+-- 2) Backfill per business decision;
+-- do not blindly set NULL to 0 if semantically wrong.
 
--- 3) Khi dữ liệu sạch, bổ sung điều kiện.
+-- 3) Once data is clean, add constraints.
 ALTER TABLE products
     ALTER COLUMN price SET NOT NULL;
 
@@ -1472,100 +1472,100 @@ ALTER TABLE products
     CHECK (price >= 0);
 ~~~
 
-Đây là DDL **PostgreSQL minh họa**, không đại diện cú pháp mọi RDBMS. Trong bảng lớn, thao tác thêm constraint/NOT NULL có thể cần lock/scan và migration nhiều bước để hạn chế downtime.
+This is **illustrative PostgreSQL DDL**, not universal syntax across RDBMSs. On large tables, adding constraints or `NOT NULL` may require table locks, scans, and multi-step migrations to minimize downtime.
 
-### 13.4. Expand-and-contract khi có nhiều phiên bản ứng dụng
+### 13.4. Expand-and-Contract Across Rolling App Versions
 
-Một hệ microservices triển khai rolling:
-1. Phiên bản cũ có thể vẫn gửi NULL/giá âm;
-2. Phiên bản mới thêm @NotNull/@PositiveOrZero;
-3. Schema DB thêm NOT NULL/CHECK.
+During rolling deployments:
+1. Old versions may still write `NULL` or negative prices;
+2. New versions add `@NotNull`/`@PositiveOrZero`;
+3. DB schema adds `NOT NULL`/`CHECK`.
 
-Nếu triển khai constraint quá sớm, phiên bản cũ có thể bị lỗi khi vẫn ghi theo contract cũ. Nếu triển khai Java quá sớm mà DB chưa có constraint, external writer vẫn có thể ghi dữ liệu sai.
+Adding the constraint too early breaks old running instances. Adding Java validation too early without the DB constraint still lets external writers store bad data.
 
-Cần kế hoạch:
-- Triển khai writer tương thích với rule mới;
-- Backfill dữ liệu cũ;
-- Theo dõi violations;
-- Deploy migration;
-- Bỏ hỗ trợ contract cũ sau khi tất cả clients đã chuyển.
+Plan carefully:
+- Deploy writers compliant with the new rule;
+- Backfill legacy data;
+- Monitor violations;
+- Deploy schema migration;
+- Drop support for the old contract once all clients migrate.
 
-Trình tự chính xác tùy mức độ tương thích dữ liệu, database migration tool và uptime requirements.
+The exact sequence depends on compatibility requirements, migration tools, and uptime targets.
 
-### 13.5. Đổi một điều kiện là đổi nhiều lớp
+### 13.5. Changing One Rule Often Updates Multiple Layers
 
-Business đổi từ “price >= 0” sang “price > 0 cho ACTIVE, có thể 0 cho DRAFT”.
+Suppose the rule changes from "`price >= 0`" to "`price > 0` for `ACTIVE`, `0` allowed for `DRAFT`."
 
-Có thể cần:
-- Domain transition: activate() phải kiểm tra giá dương;
-- Class-level validation khi status ACTIVE;
-- SQL CHECK cross-column;
-- API errors theo operation;
-- Test các trạng thái DRAFT/ACTIVE/ARCHIVED;
-- Migration có sự tồn tại trạng thái cũ.
+This may require updating:
+- Domain transition: `activate()` checks positive price;
+- Class-level validation when `status` is `ACTIVE`;
+- Cross-column SQL `CHECK`;
+- Operation-specific API errors;
+- Tests covering `DRAFT`, `ACTIVE`, `ARCHIVED`;
+- Migration handling existing rows.
 
-Không chỉ đổi @PositiveOrZero thành @Positive trên price nếu DRAFT vẫn được phép giá 0.
+Do not simply change `@PositiveOrZero` to `@Positive` on `price` if `DRAFT` still permits `0`.
 
-### 13.6. Kiểm tra schema thực tế thay vì nhìn entity class
+### 13.6. Inspect the Actual Schema Instead of Just Entity Classes
 
-Các phương pháp:
-- Dùng catalog của database/information_schema;
-- Xem migration history;
-- Query constraint definitions;
-- Kiểm tra schema validation của provider;
-- Chạy INSERT/UPDATE invalid data trong transaction test rồi rollback;
-- So sánh DDL giữa các môi trường.
+Techniques:
+- Query database catalogs / `information_schema`;
+- Review migration history;
+- Inspect constraint definitions;
+- Use provider schema validation;
+- Run invalid `INSERT`/`UPDATE` tests inside rolled-back test transactions;
+- Compare DDL across environments.
 
-Một annotation đọc đúng trong source code không chứng minh database prod đã có cùng constraint.
+Reading an annotation in source code proves nothing about what constraints are live in production.
 
-### 13.7. Không dựa vào DDL auto-update để thay migration review
+### 13.7. Do Not Rely on DDL Auto-Update Instead of Migration Reviews
 
-Hibernate auto-update/schema generation có ích trong dev/test, nhưng việc biến cột nullable thành NOT NULL hoặc thêm CHECK có dữ liệu hiện hữu, locks và downtime cần migration rõ ràng. Production nên kiểm soát DDL, review và lịch triển khai.
+Hibernate auto-update/schema generation helps in dev/test, yet converting nullable columns to `NOT NULL` or adding `CHECK` constraints with existing data, locks, and downtime requires deliberate migrations. Production DDL should be explicit, reviewed, and scheduled.
 
-## 14. Thực hiện CHECK theo database hay ORM extension?
+## 14. Implementing `CHECK` via Database vs. ORM Extensions?
 
-Jakarta Persistence có @Column(nullable) nhưng không cung cấp một annotation chuẩn portable đơn giản tương đương mọi SQL CHECK arbitrary expression cho mọi provider/dialect.
+Jakarta Persistence has `@Column(nullable)`, but offers no simple portable standard annotation equivalent to arbitrary SQL `CHECK` expressions across all providers and dialects.
 
-### 14.1. CHECK trong migration là đường portable về quản trị schema
+### 14.1. `CHECK` in Migrations Is the Portable Schema-Management Path
 
-SQL CHECK là khái niệm cơ sở dữ liệu quan hệ phổ biến nhưng cú pháp functions, regex và constraint validation có thể khác nhau.
+SQL `CHECK` is universal in relational databases, though functions, regexes, and validation syntax vary.
 
-Ví dụ có thể tương thích trên nhiều DB:
+Broadly portable example:
 
 ~~~sql
 CONSTRAINT ck_products_price_nonnegative
     CHECK (price >= 0)
 ~~~
 
-Còn cú pháp:
+Whereas:
 
 ~~~sql
 CHECK (length(btrim(name)) > 0)
 ~~~
 
-cụ thể hơn theo PostgreSQL và không được giả định di chuyển nguyên vẹn qua mọi DB.
+is PostgreSQL-specific and cannot be assumed portable verbatim across all DBs.
 
-### 14.2. Provider-specific annotation cần kiểm tra phiên bản
+### 14.2. Provider-Specific Annotations Require Version Verification
 
-Một số ORM như Hibernate cung cấp annotation/metadata mở rộng để khai báo SQL CHECK ở mapping. Khi dùng extension:
-- Kiểm tra package/API tương ứng đúng phiên bản;
-- Kiểm tra schema generation có thực sự bật không;
-- Kiểm tra dialect sinh CHECK tương ứng;
-- Không trông đợi annotation ORM tự apply migration trên bảng production đã tồn tại;
-- Vẫn kiểm thử database constraint.
+Some ORMs like Hibernate provide extension annotations/metadata to declare SQL `CHECK`s in mappings. When using extensions:
+- Check exact package/API for your version;
+- Verify whether schema generation is enabled;
+- Verify the dialect emits the expected `CHECK`;
+- Never expect an ORM annotation to migrate an existing production table automatically;
+- Still test the physical database constraint.
 
-Không nhầm một annotation extension với **Jakarta Persistence standard**.
+Do not mistake a provider extension for the **Jakarta Persistence standard**.
 
-### 14.3. Domain check + database check thường cần cả hai
+### 14.3. Domain Checks + Database Checks Often Belong Together
 
-Ví dụ giá không âm:
+Nonnegative price example:
 
 ~~~java
 public void changePrice(BigDecimal nextPrice) {
     if (nextPrice == null
             || nextPrice.signum() < 0) {
         throw new IllegalArgumentException(
-            "Giá không hợp lệ");
+            "Invalid price");
     }
     this.price = nextPrice;
 }
@@ -1577,11 +1577,11 @@ DB:
 CHECK (price >= 0)
 ~~~
 
-Domain method giúp phát hiện lỗi sớm trong Java. DB CHECK bảo vệ nếu có external SQL bypass domain. Cả hai cần cùng quy tắc.
+The domain method catches invalid values early in Java. The DB `CHECK` catches external SQL bypassing the domain. Both must enforce the same rule.
 
-### 14.4. CHECK có điều kiện và nullable
+### 14.4. Conditional `CHECK` and Nullable Columns
 
-Nếu salePrice có thể NULL khi chưa giảm giá:
+When `salePrice` is `NULL` if no discount applies:
 
 ~~~sql
 sale_price NUMERIC(12,2) NULL,
@@ -1592,46 +1592,46 @@ CHECK (
 )
 ~~~
 
-Không phải mọi cột đều nên nullable=false. Có những giá trị optional là **thiết kế domain đúng**; lúc đó CHECK cần phản ánh quy tắc giá trị khi trường có mặt.
+Not every column should be `nullable = false`. Optional values are **valid domain modeling**; in those cases `CHECK` expresses the rule when the value is present.
 
-### 14.5. Nếu yêu cầu phụ thuộc bảng khác
+### 14.5. When Requirements Depend on Other Tables
 
-Ví dụ “stock reserve không được vượt tổng hàng sẵn có trong kho từ nhiều bảng”. Không nên cố đưa mọi thứ vào một CHECK nếu DB không hỗ trợ subquery trong CHECK hoặc điều kiện cần tính cạnh tranh cross-row.
+For example, "reserved stock must not exceed total available inventory across multiple tables." Do not force cross-table logic into a `CHECK` when DBs disallow subqueries in `CHECK` or when cross-row concurrency is involved.
 
-Cần xét:
-- Transaction/concurrency control;
-- Atomic SQL update;
+Consider:
+- Transaction and concurrency control;
+- Atomic SQL updates;
 - Foreign keys;
-- Triggers/stored procedures nếu có lý do;
-- Domain service và DB constraints hỗ trợ;
-- Eventual consistency nếu hệ phân tán.
+- Triggers/stored procedures when justified;
+- Domain services paired with supporting DB constraints;
+- Eventual consistency in distributed setups.
 
-**@Column(nullable=false)** hoàn toàn không giải quyết loại invariant phức tạp này.
+**`@Column(nullable = false)`** does nothing to solve such invariants.
 
-## 15. Chẩn đoán lỗi: validation exception khác database constraint exception
+## 15. Diagnosing Errors: Validation Exceptions vs. Database Constraint Exceptions
 
-Một API nhận product sai có thể thất bại ở các tầng khác nhau. Cần phân biệt để trả thông điệp phù hợp và không che lỗi hệ thống.
+An API receiving invalid product data can fail at different layers. Distinguish them so clients receive clear messages without hiding system bugs.
 
-### 15.1. Các loại lỗi thường gặp
+### 15.1. Common Error Categories
 
-| Lớp | Ví dụ nguyên nhân | Java exception hoặc kết quả thường thấy |
+| Layer | Example Cause | Typical Java Exception / Outcome |
 |---|---|---|
-| DTO validation | @NotBlank(name) fail ở Spring MVC | Binding/validation exception của Spring MVC |
-| Bean Validator.validate | @PositiveOrZero fail | ConstraintViolation collection |
-| JPA lifecycle Bean Validation | Entity price âm khi pre-persist/update | jakarta.validation.ConstraintViolationException nếu provider tích hợp |
-| Domain method | changePrice(-10) | IllegalArgumentException / domain exception |
-| Database NOT NULL | price SQL NULL | JDBC SQL exception, JPA PersistenceException wrapper |
-| Database CHECK | price SQL -10 | DB constraint exception, JPA/Spring wrapper |
-| Database UNIQUE | SKU bị trùng | DataIntegrityViolationException hoặc provider/SQL exception |
-| Foreign key | Category ID không tồn tại | SQL integrity violation |
-| Optimistic locking | @Version stale | OptimisticLockException hoặc wrapper |
-| Transaction/connection | DB connection lỗi | Persistence/DataAccess exception phù hợp |
+| DTO validation | `@NotBlank` on `name` fails in Spring MVC | Spring MVC binding/validation exception |
+| Bean `Validator.validate` | `@PositiveOrZero` fails | `ConstraintViolation` collection |
+| JPA lifecycle Bean Validation | Negative entity `price` at pre-persist/update | `jakarta.validation.ConstraintViolationException` when integrated |
+| Domain method | `changePrice(-10)` | `IllegalArgumentException` / domain exception |
+| Database `NOT NULL` | `price` SQL `NULL` | JDBC SQL exception, JPA `PersistenceException` wrapper |
+| Database `CHECK` | `price` SQL `-10` | DB constraint exception, JPA/Spring wrapper |
+| Database `UNIQUE` | Duplicate SKU | `DataIntegrityViolationException` or provider/SQL exception |
+| Foreign key | Nonexistent `Category` ID | SQL integrity violation |
+| Optimistic locking | Stale `@Version` | `OptimisticLockException` or wrapper |
+| Transaction/connection | DB connection failure | Persistence/DataAccess exception |
 
-Bảng mang tính định hướng. Exception cụ thể tùy JPA provider, transaction manager, driver và tầng exception translation.
+This table is illustrative. Exact exceptions depend on JPA provider, transaction manager, driver, and exception translation layers.
 
-### 15.2. jakarta.validation.ConstraintViolationException
+### 15.2. `jakarta.validation.ConstraintViolationException`
 
-Lỗi Bean Validation:
+Bean Validation error:
 
 ~~~java
 catch (jakarta.validation.ConstraintViolationException ex) {
@@ -1644,32 +1644,32 @@ catch (jakarta.validation.ConstraintViolationException ex) {
 }
 ~~~
 
-Đây là vi phạm constraints trên Java object. Nó khác với SQL constraint violation dù tên “ConstraintViolation” dễ nhầm.
+This is a Java object constraint violation. Despite the confusingly similar "ConstraintViolation" name, it differs from SQL constraint violations.
 
-### 15.3. Database constraint exception
+### 15.3. Database Constraint Exceptions
 
-Khi DB từ chối SQL:
+When the DB rejects SQL:
 
 ~~~sql
 INSERT INTO products (sku, name, price, stock_quantity, status)
 VALUES ('ABC-01', 'Item', -100, 0, 'DRAFT');
 ~~~
 
-database có thể báo tên **ck_products_price_nonnegative** và SQLSTATE/error code tương ứng. Qua Hibernate/Spring nó có thể được bọc trong nhiều exception layers.
+the database reports **`ck_products_price_nonnegative`** along with its SQLSTATE/error code. Hibernate and Spring may wrap this across several exception layers.
 
-Không giả định database exception luôn là jakarta.validation.ConstraintViolationException; đây thường là **database integrity violation**, không phải Bean Validation.
+Never assume a database exception is `jakarta.validation.ConstraintViolationException`; it is a **database integrity violation**, not Bean Validation.
 
-### 15.4. Spring DataIntegrityViolationException
+### 15.4. Spring `DataIntegrityViolationException`
 
-Trong Spring applications, những vi phạm NOT NULL/CHECK/UNIQUE/FK thường có thể được dịch thành **org.springframework.dao.DataIntegrityViolationException** hoặc exception con/cause tương ứng.
+In Spring applications, `NOT NULL`/`CHECK`/`UNIQUE`/`FK` violations are commonly translated into `org.springframework.dao.DataIntegrityViolationException` (or subclasses/causes).
 
-Tuy nhiên:
-- Không map mọi DataIntegrityViolationException thành một lỗi field duy nhất;
-- Không mặc định exception xảy ra ngay tại repository.save;
-- Không trả raw constraint details chứa SQL cho client;
-- Không dựa duy nhất vào message string mà thiếu SQLSTATE/constraint name/cause classification.
+However:
+- Do not map every `DataIntegrityViolationException` to one single field error;
+- Do not assume exceptions always fire inside `repository.save`;
+- Do not expose raw constraint details containing SQL to clients;
+- Do not rely solely on message text without SQLSTATE, constraint names, or cause classification.
 
-### 15.5. Lỗi xảy ra tại flush hoặc commit
+### 15.5. Errors Occur at Flush or Commit
 
 ~~~java
 @Transactional
@@ -1677,48 +1677,48 @@ public void createProduct(CreateProductRequest request) {
     Product product = ...;
     em.persist(product);
 
-    // Method có thể return mà SQL chưa hoàn tất.
+    // Method may return before SQL executes.
 }
 ~~~
 
-Trong Spring, transaction interceptor commit sau khi method body return; lỗi DB có thể xuất hiện ngoài try/catch đặt trong body. Cần thiết kế global exception handling/application boundary đủ rộng.
+In Spring, the transaction interceptor commits after the method body finishes; DB errors surface outside a `try/catch` inside the method body. Design global exception handling at the wider application boundary.
 
-Nếu cần đẩy kiểm tra sớm trong method, có thể gọi em.flush(), nhưng **flush không commit** và không loại trừ các lỗi có thể xuất hiện sau đó.
+To force checks earlier inside the method, call `em.flush()`, keeping in mind **`flush` does not commit** and errors may still arise later.
 
-### 15.6. HTTP status cho input không hợp lệ
+### 15.6. HTTP Status Codes for Invalid Input
 
-Có thể chọn:
-- **400 Bad Request** cho request DTO validation/binding error;
-- **422 Unprocessable Content** cho business validation failure tùy API contract;
-- **409 Conflict** cho uniqueness/state conflict khi phù hợp;
-- **500** cho lỗi hệ thống không được mong đợi.
+Common choices:
+- **400 Bad Request** for request DTO validation/binding errors;
+- **422 Unprocessable Content** for business validation failures depending on API contract;
+- **409 Conflict** for uniqueness or state conflicts;
+- **500** for unexpected system errors.
 
-Không coi mỗi lỗi database CHECK là lỗi do client nếu SQL được sinh sai bởi code nội bộ. Cần phân loại lỗi theo ownership, data contract và policy.
+Do not treat every database `CHECK` failure as a client error if internal code generated bad SQL. Classify by ownership, data contract, and policy.
 
-### 15.7. Không gửi exception từ database thẳng cho user
+### 15.7. Never Send Raw Database Exceptions to Users
 
-Raw SQL errors có thể chứa:
-- Tên bảng/cột nội bộ;
-- SQL fragment hoặc parameter;
-- Dữ liệu nhạy cảm;
-- Thông tin về schema;
-- Stack trace.
+Raw SQL errors can expose:
+- Internal table and column names;
+- SQL fragments or parameters;
+- Sensitive data;
+- Schema details;
+- Stack traces.
 
-Thay bằng response có code và thông điệp ổn định:
+Instead, return structured responses with stable codes and messages:
 
 ~~~json
 {
   "code": "PRODUCT_PRICE_INVALID",
   "field": "price",
-  "message": "Giá phải lớn hơn hoặc bằng 0."
+  "message": "Price must be greater than or equal to 0."
 }
 ~~~
 
-Log backend nên giữ correlation ID, exception type và constraint name cần thiết để debug, không lộ secret hoặc dữ liệu cá nhân không cần thiết.
+Backend logs should capture correlation IDs, exception types, and constraint names needed for debugging while redacting secrets and unnecessary personal data.
 
-## 16. SQL writer bên ngoài JPA: vì sao database constraints quan trọng?
+## 16. SQL Writers Outside JPA: Why Database Constraints Matter
 
-Giả sử có một job ETL ghi thẳng bảng products:
+Suppose an ETL job writes straight to `products`:
 
 ~~~sql
 UPDATE products
@@ -1726,56 +1726,56 @@ SET price = -100
 WHERE id = 42;
 ~~~
 
-Các lớp sau **không được gọi**:
-- Spring @Valid request DTO;
-- Bean Validator trên entity;
-- Product.changePrice();
+All of these layers are **skipped**:
+- Spring `@Valid` request DTOs;
+- Bean `Validator` on entities;
+- `Product.changePrice()`;
 - JPA lifecycle callbacks;
-- JPA @Column mapping.
+- JPA `@Column` mappings.
 
-Nếu database chỉ có:
+If the database has only:
 
 ~~~sql
 price NUMERIC(12,2) NOT NULL
 ~~~
 
-thì -100 **không vi phạm NOT NULL**. Nếu database thêm:
+then `-100` **does not violate `NOT NULL`**. If the database also has:
 
 ~~~sql
 CONSTRAINT ck_products_price_nonnegative
     CHECK (price >= 0)
 ~~~
 
-thì DB có thể từ chối câu UPDATE đó.
+the DB rejects the `UPDATE`.
 
-### 16.1. Với batch data import
+### 16.1. With Batch Data Imports
 
-Một import file chứa:
-- product_name = "Item";
-- price = -200;
-- quantity = -5.
+An import file contains:
+- `product_name = "Item"`;
+- `price = -200`;
+- `quantity = -5`.
 
-Nếu import đi qua DTO/validation/domain, lỗi có thể được chặn trước SQL. Nếu import chạy COPY/INSERT trực tiếp, chỉ database constraints và import-specific validation bảo vệ state.
+If imports go through DTO/validation/domain code, errors are caught before SQL. If imports run `COPY`/`INSERT` directly, only DB constraints and import-specific validation protect table state.
 
-Nên thiết kế:
-1. Staging/import validation;
-2. Error reporting theo dòng;
-3. Database NOT NULL/CHECK/UNIQUE/FK;
-4. Transaction/chunking phù hợp;
-5. Quarantine rows sai thay vì làm bẩn bảng chính;
-6. Metrics/alerts cho violations.
+Good design includes:
+1. Staging and import validation;
+2. Per-row error reporting;
+3. Database `NOT NULL`/`CHECK`/`UNIQUE`/`FK` constraints;
+4. Appropriate transaction chunking;
+5. Quarantining invalid rows instead of polluting main tables;
+6. Metrics/alerts on violations.
 
-### 16.2. CHECK có giúp ứng dụng Java luôn nhận giá mới không?
+### 16.2. Does `CHECK` Keep Java Entities Updated with New Prices?
 
-Không. CHECK chỉ đảm bảo giá lưu ở DB thỏa biểu thức. Nếu entity managed trong persistence context đang giữ giá cũ, CHECK không tự gọi em.refresh. Không nhầm **tính hợp lệ dữ liệu** với **tính mới của dữ liệu**.
+No. `CHECK` only ensures prices stored in the DB satisfy the expression. If a managed entity in a persistence context holds an old price, `CHECK` does not call `em.refresh`. Never confuse **data validity** with **data freshness**.
 
-### 16.3. CHECK có giúp tránh lost update không?
+### 16.3. Does `CHECK` Prevent Lost Updates?
 
-Không đủ. Hai transactions có thể cùng ghi các giá trị hợp lệ, nhưng transaction sau ghi đè thay đổi transaction trước. Cần optimistic @Version, locking hoặc conditional update phù hợp. Giá luôn không âm không đồng nghĩa mọi update đã giữ nguyên ý định người dùng.
+Not by itself. Two transactions can write valid values where the second overwrites the first. Optimistic `@Version`, locking, or conditional updates are required. Prices staying nonnegative does not prove updates preserved user intent.
 
-### 16.4. UNIQUE và concurrency
+### 16.4. `UNIQUE` and Concurrency
 
-Một Java pre-check:
+A Java pre-check:
 
 ~~~java
 if (!productRepository.existsBySku(sku)) {
@@ -1783,26 +1783,26 @@ if (!productRepository.existsBySku(sku)) {
 }
 ~~~
 
-có thể pass ở hai concurrent transactions. Cả hai cố INSERT SKU giống nhau; chỉ DB UNIQUE constraint quyết định một row phải thất bại. @Column(nullable=false) và @Pattern không giải quyết uniqueness across rows.
+can pass in two concurrent transactions. Both try to `INSERT` the same SKU; only a DB `UNIQUE` constraint decides that one must fail. `@Column(nullable = false)` and `@Pattern` do not solve cross-row uniqueness.
 
-### 16.5. FOREIGN KEY và optionality
+### 16.5. `FOREIGN KEY` and Optionality
 
-Cột category_id có thể:
-- **NULL** nếu relationship optional;
-- **NOT NULL** nếu bắt buộc;
-- **REFERENCES categories(id)** để đảm bảo giá trị ID tồn tại.
+A `category_id` column can be:
+- **`NULL`** if the relationship is optional;
+- **`NOT NULL`** if mandatory;
+- **`REFERENCES categories(id)`** to guarantee referenced IDs exist.
 
-FK với category_id nullable vẫn có thể cho NULL theo semantics DB. Muốn bắt buộc Category và reference valid, thường cần **NOT NULL + FOREIGN KEY**, tương tự pattern NOT NULL + CHECK cho giá.
+A nullable FK still permits `NULL` per DB semantics. Requiring both a Category and a valid reference needs **`NOT NULL` + `FOREIGN KEY`**, mirroring `NOT NULL` + `CHECK` for prices.
 
-### 16.6. Constraint không được viết thành giải pháp cho quyền truy cập
+### 16.6. Constraints Are Not an Access-Control Solution
 
-Một CHECK(price >= 0) không quyết định user nào được sửa giá. Authorization và tenant isolation cần có ở tầng application/database security phù hợp. Không suy ra "DB có constraints" là đã an toàn với mọi request.
+`CHECK(price >= 0)` does not decide which user may change prices. Authorization and tenant isolation belong in appropriate application/database security layers. Having DB constraints does not mean every request is authorized.
 
-## 17. Kiểm thử Bean Validation: khác database constraints
+## 17. Testing Bean Validation vs. Database Constraints
 
-Để xác nhận các quy tắc ở Java, có thể dùng Jakarta Validator và JUnit 5, độc lập với database.
+To verify Java rules, use Jakarta `Validator` with JUnit 5 independently of the database.
 
-### 17.1. DTO dành cho validation test
+### 17.1. DTO for Validation Tests
 
 ~~~java
 import jakarta.validation.constraints.*;
@@ -1825,9 +1825,9 @@ public record ProductInput(
 ) {}
 ~~~
 
-Test cần một **Validator** đã được khởi tạo từ ValidatorFactory, JUnit assertions và các imports tương ứng.
+Tests require a `Validator` initialized from a `ValidatorFactory`, JUnit assertions, and matching imports.
 
-### 17.2. Tên toàn khoảng trắng
+### 17.2. Whitespace-Only Name
 
 ~~~java
 @Test
@@ -1846,15 +1846,15 @@ void whitespaceNameIsInvalid() {
 }
 ~~~
 
-Nếu chỉ gắn @NotNull cho name, chuỗi "   " vẫn khác null và có thể vượt qua; @NotBlank biểu diễn ý nghĩa sát hơn.
+With `@NotNull` alone on `name`, `"   "` is non-null and passes; `@NotBlank` captures the intent accurately.
 
-### 17.3. Giá âm không phải NULL
+### 17.3. Negative Price Is Not `NULL`
 
 ~~~java
 @Test
 void negativePriceIsInvalid() {
     ProductInput input = new ProductInput(
-        "Bàn phím", "ABC-001",
+        "Keyboard", "ABC-001",
         new BigDecimal("-1.00"), 3
     );
 
@@ -1865,9 +1865,9 @@ void negativePriceIsInvalid() {
 }
 ~~~
 
-Với @NotNull đơn độc, price=-1 không vi phạm. Với @PositiveOrZero, nó vi phạm.
+With `@NotNull` alone, `price = -1` passes. With `@PositiveOrZero`, it fails.
 
-### 17.4. NULL khác 0
+### 17.4. `NULL` Differs from `0`
 
 ~~~java
 @Test
@@ -1884,9 +1884,9 @@ void nullAndZeroHaveDifferentMeanings() {
 }
 ~~~
 
-Test thể hiện rằng **0 hợp lệ với @PositiveOrZero**. Nếu business cấm giá 0, phải đặt ràng buộc mạnh hơn, không thay đổi chỉ thuộc tính nullable.
+This demonstrates that **`0` is valid for `@PositiveOrZero`**. If business rules forbid price `0`, apply a stricter constraint rather than adjusting nullability alone.
 
-### 17.5. Độ chính xác thập phân
+### 17.5. Decimal Precision
 
 ~~~java
 @Test
@@ -1900,11 +1900,11 @@ void rejectsMoreThanTwoFractionDigits() {
 }
 ~~~
 
-@Digits(fraction=2) có thể từ chối giá có ba chữ số phần thập phân trước SQL. Database NUMERIC(12,2) có thể xử lý bằng cách làm tròn hoặc báo lỗi tùy dialect và giá trị. Không để database quyết định rounding policy cho tiền một cách ngầm định.
+`@Digits(fraction = 2)` rejects three fractional digits before SQL. Database `NUMERIC(12,2)` might round or error depending on dialect and value. Never let the database decide monetary rounding policies implicitly.
 
-### 17.6. ConstraintViolationException từ đâu?
+### 17.6. Where Does `ConstraintViolationException` Come From?
 
-Validator.validate trả **tập vi phạm**, thường không ném exception chỉ vì có violation. Nếu application muốn ném:
+`Validator.validate` returns a **violation set** and does not throw automatically. The application throws when needed:
 
 ~~~java
 Set<ConstraintViolation<ProductInput>> violations =
@@ -1912,18 +1912,18 @@ Set<ConstraintViolation<ProductInput>> violations =
 
 if (!violations.isEmpty()) {
     throw new jakarta.validation.ConstraintViolationException(
-        "Dữ liệu không hợp lệ", violations
+        "Invalid data", violations
     );
 }
 ~~~
 
-Nên phân biệt exception này với SQL constraint error do database ném tại INSERT/UPDATE.
+Distinguish this exception from SQL constraint errors thrown by the database on `INSERT`/`UPDATE`.
 
-## 18. Integration test: chứng minh DB NOT NULL và CHECK
+## 18. Integration Tests: Proving DB `NOT NULL` and `CHECK`
 
-Những tests này xác minh **schema thực tế**, không phải chỉ đọc annotations Java.
+These tests verify the **actual schema**, rather than merely reading Java annotations.
 
-### 18.1. Schema test trên PostgreSQL
+### 18.1. PostgreSQL Test Schema
 
 ~~~sql
 CREATE TABLE constraint_demo (
@@ -1934,9 +1934,9 @@ CREATE TABLE constraint_demo (
 );
 ~~~
 
-Sử dụng database thật/Testcontainers và DataSource JDBC. Không giả định H2 có mọi hành vi giống PostgreSQL/MySQL/Oracle.
+Use a real database / Testcontainers with a JDBC `DataSource`. Never assume H2 behaves identically to PostgreSQL, MySQL, or Oracle.
 
-### 18.2. Test SQL NULL bị từ chối
+### 18.2. Testing That SQL `NULL` Is Rejected
 
 ~~~java
 @Test
@@ -1961,9 +1961,9 @@ void databaseRejectsNull() throws Exception {
 }
 ~~~
 
-Test cần imports java.sql.Connection, PreparedStatement, Types, SQLException và JUnit 5 assertThrows. DB NOT NULL từ chối NULL, không cần JPA lifecycle validation.
+Requires `java.sql.Connection`, `PreparedStatement`, `Types`, `SQLException`, and JUnit 5 `assertThrows`. DB `NOT NULL` rejects `NULL` without any JPA lifecycle validation.
 
-### 18.3. Test giá âm bị CHECK từ chối
+### 18.3. Testing That Negative Prices Are Rejected by `CHECK`
 
 ~~~java
 @Test
@@ -1990,9 +1990,9 @@ void databaseRejectsNegative() throws Exception {
 }
 ~~~
 
-Nếu bảng chỉ có NOT NULL mà không có CHECK, giá -100 vẫn không phải NULL; do đó NOT NULL **không thể thay thế** test CHECK.
+If the table had only `NOT NULL` and lacked `CHECK`, `-100` would not be `NULL`; thus `NOT NULL` tests **cannot substitute** for `CHECK` tests.
 
-### 18.4. Test giá 0 hợp lệ khi rule không âm
+### 18.4. Testing That `0` Is Permitted Under Nonnegative Rules
 
 ~~~java
 @Test
@@ -2013,9 +2013,9 @@ void zeroIsAllowedByNonnegativeCheck() throws Exception {
 }
 ~~~
 
-Nếu rule đổi từ giá không âm thành giá phải dương, CHECK phải đổi từ >= 0 thành > 0 và test này cũng phải đổi theo.
+If the rule changes from nonnegative to strictly positive, update `CHECK` from `>= 0` to `> 0` and update this test accordingly.
 
-### 18.5. Test CHECK mà không có NOT NULL
+### 18.5. Testing `CHECK` Without `NOT NULL`
 
 ~~~sql
 CREATE TABLE check_only (
@@ -2029,9 +2029,9 @@ INSERT INTO check_only(id, price)
 VALUES (1, NULL);
 ~~~
 
-Trên database có SQL CHECK semantics thông dụng, INSERT này được chấp nhận vì CHECK(UNKNOWN) không tương đương CHECK(FALSE). **CHECK riêng không bắt buộc cột phải có giá trị.**
+Under standard SQL `CHECK` semantics, this `INSERT` succeeds because `CHECK(UNKNOWN)` is not `CHECK(FALSE)`. **`CHECK` alone does not require a column to be non-null.**
 
-### 18.6. Test ràng buộc hai cột
+### 18.6. Testing Two-Column Constraints
 
 ~~~sql
 CREATE TABLE price_pairs (
@@ -2042,20 +2042,20 @@ CREATE TABLE price_pairs (
         CHECK (sale_price <= list_price)
 );
 
--- Cả hai không NULL nhưng rule sai:
+-- Both are non-NULL yet violate the rule:
 INSERT INTO price_pairs(id, list_price, sale_price)
 VALUES (1, 100.00, 120.00);
 ~~~
 
-NOT NULL không thể phát hiện sai lệch giữa hai cột; CHECK cross-column có thể từ chối.
+`NOT NULL` cannot detect invalid relationships between two columns; cross-column `CHECK` rejects it.
 
-### 18.7. PostgreSQL transaction sau lỗi
+### 18.7. PostgreSQL Transactions After an Error
 
-Khi statement gây constraint violation, PostgreSQL thường đặt transaction vào trạng thái aborted cho đến rollback, trừ khi dùng savepoint đúng cách. Tests trên luôn rollback trong finally để connection không bị trả về pool trong trạng thái lỗi.
+When a statement violates a constraint, PostgreSQL puts the transaction in an aborted state until rollback (unless savepoints are properly used). These tests always roll back in `finally` so connections do not return to the pool in an aborted state.
 
-### 18.8. Test JPA lifecycle
+### 18.8. Testing the JPA Lifecycle
 
-Một entity test:
+Test entity:
 
 ~~~java
 @Entity
@@ -2079,9 +2079,9 @@ public class ValidationDemo {
 }
 ~~~
 
-Với Bean Validation integration được bật, em.persist/flush một Value=-10 có thể bị từ chối trước INSERT. Nhưng nếu database cũng có CHECK, cần xem exception/cause/SQL để biết lớp nào đã chặn. Test chỉ assert “có lỗi” không chứng minh Bean Validation đã chạy.
+With Bean Validation integration active, `em.persist`/`flush` with `value = -10` can be rejected prior to `INSERT`. Yet if the DB also has `CHECK`, inspect the exception/cause/SQL to verify which layer caught it. Asserting merely "an error occurred" does not prove Bean Validation ran.
 
-### 18.9. Test lỗi tại flush/commit
+### 18.9. Testing Errors at Flush or Commit
 
 ~~~java
 EntityTransaction tx = em.getTransaction();
@@ -2094,7 +2094,7 @@ try {
         )
     );
 
-    em.flush();  // Có thể lỗi validation hoặc DB.
+    em.flush();  // May trigger validation or DB failure.
     tx.commit();
 } catch (RuntimeException ex) {
     if (tx.isActive()) {
@@ -2104,25 +2104,25 @@ try {
 }
 ~~~
 
-Đừng bắt lỗi chỉ quanh em.persist; SQL có thể được trì hoãn đến flush/commit.
+Do not catch only around `em.persist`; SQL may be deferred until flush or commit.
 
-### 18.10. Test schema drift
+### 18.10. Testing Schema Drift
 
-Một kiểm thử có giá trị trong CI:
-- Migration tạo cột price NUMERIC(12,2) NOT NULL;
-- CHECK price >= 0 thực sự được áp;
-- JDBC INSERT NULL và -1 đều bị DB từ chối;
-- Application Bean Validation và schema thể hiện cùng rule.
+A valuable CI check:
+- Migration creates `price NUMERIC(12,2) NOT NULL`;
+- `CHECK (price >= 0)` is physically applied;
+- JDBC `INSERT` of `NULL` and `-1` are both rejected by the DB;
+- Application Bean Validation and schema express the same rule.
 
-Nếu application code có @Column(nullable=false) nhưng test JDBC INSERT NULL vẫn thành công, schema production/test đang không đúng contract, bất kể annotation Java trông có vẻ chính xác.
+If Java code has `@Column(nullable = false)` yet a JDBC `INSERT NULL` succeeds, the schema violates the contract regardless of how accurate the Java annotations look.
 
-### 18.11. Test concurrent uniqueness
+### 18.11. Testing Concurrent Uniqueness
 
-Hai giao dịch cùng kiểm tra SKU chưa tồn tại rồi cùng INSERT. Một câu existsBySku trước save không thể thay DB UNIQUE constraint. Test cần hai transactions/physical connections để mô phỏng race; xác nhận DB ngăn hai rows cùng SKU và rollback transaction thất bại.
+Two transactions both verify an SKU does not exist and then `INSERT`. `existsBySku` before `save` cannot replace a DB `UNIQUE` constraint. Tests need two transactions/physical connections to reproduce the race, confirming the DB blocks duplicates and the losing transaction rolls back.
 
-### 18.12. Test external SQL
+### 18.12. Testing External SQL
 
-Cho một writer JDBC không đi qua JPA:
+Using a JDBC writer bypassing JPA:
 
 ~~~sql
 UPDATE products
@@ -2130,80 +2130,80 @@ SET stock_quantity = -10
 WHERE id = 42;
 ~~~
 
-Nếu schema có CHECK(stock_quantity >= 0), database từ chối. Đây là bằng chứng tuyến bảo vệ DB có tác dụng ngay cả khi không có Spring @Valid, entity @Min hoặc domain method.
+If the schema has `CHECK(stock_quantity >= 0)`, the database rejects it. This proves the DB protection layer holds even without Spring `@Valid`, entity `@Min`, or domain methods.
 
-### 18.13. Test với database đích
+### 18.13. Testing Against the Target Database
 
-Auto-generated H2 schema từ JPA trong unit test có thể khác schema migration PostgreSQL/MySQL ở production. Với constraint quan trọng, cần integration test chạy migration thật trên DB tương thích production và kiểm tra behavior, SQLSTATE/cause cùng rollback.
+JPA-generated H2 schemas in unit tests can diverge from production PostgreSQL/MySQL migrations. For critical constraints, run integration tests executing real migrations on a production-compatible DB and verify behavior, SQLSTATE/cause, and rollback.
 
-## 19. Xác định cách chia trách nhiệm cho từng quy tắc
+## 19. Assigning Responsibility for Each Rule
 
-| Yêu cầu | Ràng buộc ở Java/API | Ràng buộc DB | Ghi chú |
+| Requirement | Java/API Constraint | DB Constraint | Notes |
 |---|---|---|---|
-| Tên không null | @NotNull/@NotBlank | NOT NULL | @NotBlank còn cấm trắng |
-| Giá không âm | @NotNull + @PositiveOrZero | NOT NULL + CHECK >= 0 | 0 hợp lệ theo rule này |
-| Giá dương | @NotNull + @Positive | NOT NULL + CHECK > 0 | Không đồng nhất với không âm |
-| Giá tối đa hai số thập phân | @Digits / BigDecimal normalization | NUMERIC(12,2) | Cần rounding policy |
-| SKU đúng pattern | @Pattern/@NotBlank | CHECK/regex nếu cần | Regex dialect khác nhau |
-| SKU duy nhất | Pre-check chỉ để UX | UNIQUE | Cần DB chống race |
-| Category tồn tại | Service validation | FOREIGN KEY | Nếu bắt buộc thêm NOT NULL |
-| Date range hợp lệ | Class-level/domain check | CHECK(end >= start) | Cross-field rule |
-| Active phải có price>0 | Domain transition/group validation | CHECK cross-column | Phụ thuộc status |
-| Tồn kho không âm | @Min(0) | CHECK >= 0 | Concurrency cần bảo vệ riêng |
-| User được sửa | Authorization | RLS/quyền DB nếu dùng | Không phải nullable |
-| Cùng user không đặt trùng đơn | Domain/idempotency key | UNIQUE phù hợp | Khác với @NotNull |
+| Non-null name | `@NotNull`/`@NotBlank` | `NOT NULL` | `@NotBlank` also forbids whitespace |
+| Nonnegative price | `@NotNull` + `@PositiveOrZero` | `NOT NULL` + `CHECK >= 0` | `0` is valid here |
+| Positive price | `@NotNull` + `@Positive` | `NOT NULL` + `CHECK > 0` | Distinct from nonnegative |
+| Max two decimal places | `@Digits` / `BigDecimal` normalization | `NUMERIC(12,2)` | Requires rounding policy |
+| Patterned SKU | `@Pattern`/`@NotBlank` | `CHECK`/regex if needed | Regex dialects differ |
+| Unique SKU | Pre-check for UX only | `UNIQUE` | DB required against races |
+| Category exists | Service validation | `FOREIGN KEY` | Add `NOT NULL` if mandatory |
+| Valid date range | Class-level/domain check | `CHECK(end >= start)` | Cross-field rule |
+| `ACTIVE` requires `price > 0` | Domain transition / group validation | Cross-column `CHECK` | Status-dependent |
+| Nonnegative stock | `@Min(0)` | `CHECK >= 0` | Concurrency needs separate guard |
+| User authorized to edit | Authorization | RLS / DB privileges if used | Not `nullable` |
+| Prevent duplicate user orders | Domain / idempotency key | Appropriate `UNIQUE` | Distinct from `@NotNull` |
 
-Chọn tầng theo phạm vi bảo vệ và tính chất rule, không cố ép một annotation làm mọi nhiệm vụ.
+Choose layers by protection scope and rule nature, rather than forcing one annotation to do everything.
 
-## 20. Bài tập thực hành
+## 20. Practice Exercises
 
-Các bài tập yêu cầu phân biệt **sự hiện diện của dữ liệu**, **miền giá trị**, **lớp thực thi** và **thời điểm phát hiện lỗi**. Nên thực hành với Product/ProductInput và PostgreSQL schema ở các phần trước.
+These exercises focus on distinguishing **data presence**, **value domains**, **enforcement layers**, and **error detection timing**. Practice with the `Product`/`ProductInput` models and PostgreSQL schema shown earlier.
 
-### Bài 1. Chọn annotation cho giá bắt buộc
+### Exercise 1. Choosing Annotations for a Required Price
 
-Requirement: Product.price phải có và không âm.
+Requirement: `Product.price` must be present and nonnegative.
 
-Một developer viết:
+A developer writes:
 
 ~~~java
 @Column(nullable = false)
 private BigDecimal price;
 ~~~
 
-Hãy chỉ ra điều kiện nào đã được mô tả, điều kiện nào còn thiếu. Bổ sung Bean Validation và DB constraints phù hợp.
+Identify what is covered and what is missing. Add appropriate Bean Validation and DB constraints.
 
-### Bài 2. Chuỗi toàn khoảng trắng
+### Exercise 2. Whitespace-Only Strings
 
-Giả sử name="   " và cột name VARCHAR(200) NOT NULL. Giá trị có thể vượt qua NOT NULL không? @NotNull, @NotEmpty và @NotBlank khác nhau như thế nào trên giá trị đó?
+Suppose `name = "   "` and column `name VARCHAR(200) NOT NULL`. Will the value pass `NOT NULL`? How do `@NotNull`, `@NotEmpty`, and `@NotBlank` behave on it?
 
-### Bài 3. Giá âm vẫn khác NULL
+### Exercise 3. Negative Price Is Still Non-`NULL`
 
-Cho price=-100.00, @Column(nullable=false), schema có NOT NULL nhưng chưa có CHECK.
+Given `price = -100.00`, `@Column(nullable = false)`, and a schema with `NOT NULL` but no `CHECK`.
 
-Nếu gửi SQL UPDATE price=-100, có nhất thiết bị từ chối không? Hãy thêm CHECK/Bean Validation phù hợp.
+If SQL runs `UPDATE ... SET price = -100`, is it guaranteed to be rejected? Add appropriate `CHECK`/Bean Validation constraints.
 
-### Bài 4. SQL CHECK với NULL
+### Exercise 4. SQL `CHECK` with `NULL`
 
-Bảng có:
+A table has:
 
 ~~~sql
 price NUMERIC(12,2),
 CHECK (price >= 0)
 ~~~
 
-Hãy dự đoán kết quả INSERT price=NULL trên database có CHECK semantics thông dụng. Giải thích biểu thức UNKNOWN và vì sao cần NOT NULL khi field bắt buộc.
+Predict the result of `INSERT` with `price = NULL` under standard SQL `CHECK` semantics. Explain `UNKNOWN` and why `NOT NULL` is needed when required.
 
-### Bài 5. Check giá trị 0
+### Exercise 5. Checking Zero
 
-So sánh:
-- CHECK(price >= 0);
-- CHECK(price > 0);
-- @PositiveOrZero;
-- @Positive.
+Compare:
+- `CHECK(price >= 0)`;
+- `CHECK(price > 0)`;
+- `@PositiveOrZero`;
+- `@Positive`.
 
-Giá 0 hợp lệ trong tổ hợp nào? Khi business yêu cầu giá 0 chỉ hợp lệ ở trạng thái DRAFT, cần điều kiện bổ sung gì?
+In which combinations is `0` valid? When business rules allow `0` only in `DRAFT` status, what additional condition is needed?
 
-### Bài 6. @Size và @Column(length)
+### Exercise 6. `@Size` and `@Column(length)`
 
 Field:
 
@@ -2213,9 +2213,9 @@ Field:
 private String name;
 ~~~
 
-Giải thích vai trò từng annotation. Có chắc cách đếm ký tự Java và VARCHAR(200) ở mọi database trùng nhau tuyệt đối không?
+Explain each annotation's role. Are Java character counting and `VARCHAR(200)` guaranteed identical in every database?
 
-### Bài 7. @Digits, precision và scale
+### Exercise 7. `@Digits`, Precision, and Scale
 
 Field:
 
@@ -2225,34 +2225,34 @@ Field:
 private BigDecimal price;
 ~~~
 
-Tại sao vẫn cần một money rounding/normalization policy khi input là 10.999? @Digits và NUMERIC(12,2) có thể báo kết quả khác nhau ở đâu?
+Why is an explicit monetary rounding/normalization policy still needed when input is `10.999`? Where can `@Digits` and `NUMERIC(12,2)` behave differently?
 
-### Bài 8. Primitive vs boxed type
+### Exercise 8. Primitive vs. Boxed Types
 
-So sánh:
+Compare:
 
 ~~~java
 private int stockQuantity;
 private Integer stockQuantity;
 ~~~
 
-Khi request không gửi quantity, kiểu nào có thể mang Java null để @NotNull phát hiện field thiếu? Việc @Column(nullable=false) có tự phân biệt “không gửi” với “gửi 0” không?
+When a request omits `quantity`, which type can hold Java `null` so `@NotNull` detects the missing field? Does `@Column(nullable = false)` distinguish "omitted" from "`0` sent"?
 
-### Bài 9. Database DEFAULT
+### Exercise 9. Database `DEFAULT`
 
-Cột quantity INTEGER NOT NULL DEFAULT 0. So sánh:
-- INSERT bỏ cột quantity;
-- INSERT quantity=NULL.
+Column `quantity INTEGER NOT NULL DEFAULT 0`. Compare:
+- `INSERT` omitting `quantity`;
+- `INSERT` with `quantity = NULL`.
 
-Khi nào database default có thể được áp? Nếu JPA INSERT explicit null, default có chắc cứu được không?
+When does the database default apply? If JPA inserts an explicit `null`, will the default save it?
 
-### Bài 10. @Basic(optional=false)
+### Exercise 10. `@Basic(optional = false)`
 
-Viết field String name với @Basic(optional=false), @Column(nullable=false) và @NotBlank. Nêu ý nghĩa riêng của từng annotation; không giải thích ba annotation như những tên đồng nghĩa.
+Declare a `String name` field with `@Basic(optional = false)`, `@Column(nullable = false)`, and `@NotBlank`. State the distinct purpose of each annotation rather than treating them as synonyms.
 
-### Bài 11. Quan hệ ManyToOne bắt buộc
+### Exercise 11. Mandatory `ManyToOne` Relationship
 
-Category là quan hệ bắt buộc. Hãy viết:
+`Category` is mandatory. Given:
 
 ~~~java
 @ManyToOne(optional = false)
@@ -2260,309 +2260,309 @@ Category là quan hệ bắt buộc. Hãy viết:
 private Category category;
 ~~~
 
-Giải thích tại sao vẫn cần FOREIGN KEY trong database. FK nullable có tự cấm NULL không?
+Explain why a `FOREIGN KEY` is still required in the database. Does a nullable FK forbid `NULL` by itself?
 
-### Bài 12. SKU format và uniqueness
+### Exercise 12. SKU Format and Uniqueness
 
-Product.sku phải đúng pattern [A-Z0-9-]{3,64} và duy nhất.
+`Product.sku` must match `[A-Z0-9-]{3,64}` and be unique.
 
-@Pattern có thay UNIQUE không? @Column(unique=true) có thay database migration trên bảng hiện hữu không? Hãy mô tả race của hai transactions cùng pre-check existsBySku.
+Does `@Pattern` replace `UNIQUE`? Does `@Column(unique = true)` replace a database migration on an existing table? Describe the race between two transactions both checking `existsBySku`.
 
-### Bài 13. Ràng buộc hai cột
+### Exercise 13. Two-Column Constraint
 
-sale_price và list_price đều NOT NULL, nhưng sale_price=120, list_price=100. Hãy viết SQL CHECK và cách validate ở Java; vì sao nullable=false trên hai fields không đủ?
+Both `sale_price` and `list_price` are `NOT NULL`, yet `sale_price = 120`, `list_price = 100`. Write the SQL `CHECK` and Java validation; why is `nullable = false` on both fields insufficient?
 
-### Bài 14. Ngày bắt đầu và kết thúc
+### Exercise 14. Start Date and End Date
 
-Một Period entity có startDate và endDate NOT NULL. Hãy thiết kế CHECK(end_date >= start_date) và một domain method hoặc class-level Bean Validation tương ứng.
+A `Period` entity has `startDate` and `endDate` `NOT NULL`. Design `CHECK(end_date >= start_date)` and a corresponding domain method or class-level Bean Validation.
 
-### Bài 15. Optional sale price
+### Exercise 15. Optional Sale Price
 
-NULL sale_price nghĩa “không giảm giá”. Hãy thiết kế:
-- @Column(nullable=true) hoặc bỏ nullable;
-- CHECK chỉ kiểm tra sale_price trong khoảng khi sale_price có mặt;
-- DTO validation không bắt buộc salePrice;
-- Hành vi API khi client gửi null để bỏ giảm giá.
+`NULL` `sale_price` means "no discount." Design:
+- `@Column(nullable = true)` or omitted `nullable`;
+- `CHECK` validating `sale_price` range only when present;
+- DTO validation not requiring `salePrice`;
+- API behavior when the client sends `null` to clear a discount.
 
-### Bài 16. Enum status
+### Exercise 16. Enum Status
 
-ProductStatus gồm DRAFT, ACTIVE, ARCHIVED. Một external SQL writer gửi status="BROKEN".
+`ProductStatus` has `DRAFT`, `ACTIVE`, `ARCHIVED`. An external SQL writer sends `status = "BROKEN"`.
 
-@Enumerated(EnumType.STRING) có chắc database cấm giá này không nếu cột là VARCHAR(16)? Hãy đề xuất CHECK IN và rollout khi thêm status mới.
+Does `@Enumerated(EnumType.STRING)` prevent the database from accepting that value in a `VARCHAR(16)` column? Propose a `CHECK IN` constraint and a rollout strategy when adding a new status.
 
-### Bài 17. DTO và entity validation
+### Exercise 17. DTO and Entity Validation
 
-Tạo CreateProductRequest với @NotBlank name, @NotNull @PositiveOrZero price. Dùng @Valid ở Spring Controller. Tại sao SQL tool bên ngoài vẫn có thể bỏ qua toàn bộ validation Java?
+Create `CreateProductRequest` with `@NotBlank name`, `@NotNull @PositiveOrZero price`. Use `@Valid` in a Spring Controller. Why can an external SQL tool still bypass all Java validation?
 
-### Bài 18. Validation timing
+### Exercise 18. Validation Timing
 
-Một entity invalid được persist. Hãy liệt kê những nơi lỗi có thể xuất hiện:
+An invalid entity is persisted. List all points where errors can appear:
 - Domain constructor;
-- Bean Validator/DTO binding;
-- em.persist;
-- em.flush;
+- Bean Validator / DTO binding;
+- `em.persist`;
+- `em.flush`;
 - Transaction commit.
 
-Vì sao không viết xử lý chỉ bắt exception tại em.persist?
+Why should error handling never catch only around `em.persist`?
 
-### Bài 19. Hai loại ConstraintViolationException
+### Exercise 19. Two `ConstraintViolationException` Classes
 
-Giải thích khác biệt:
-- jakarta.validation.ConstraintViolationException;
-- Hibernate/JDBC database integrity violation;
-- Spring DataIntegrityViolationException.
+Explain the difference between:
+- `jakarta.validation.ConstraintViolationException`;
+- Hibernate/JDBC database integrity violations;
+- Spring `DataIntegrityViolationException`.
 
-Không dựa vào tên “ConstraintViolation” mà kết luận cùng một lớp lỗi.
+Do not rely on the word `"ConstraintViolation"` to treat them as the same error class.
 
-### Bài 20. JPA schema generation bị tắt
+### Exercise 20. JPA Schema Generation Disabled
 
-Entity đã thêm @Column(nullable=false), nhưng bảng production vẫn cho NULL. Hãy nêu cách kiểm tra schema thực và các bước triển khai migration để sửa.
+An entity added `@Column(nullable = false)`, yet the production table still permits `NULL`. Outline how to inspect the live schema and the migration steps to fix it.
 
-### Bài 21. Dữ liệu hiện hữu bị NULL
+### Exercise 21. Existing `NULL` Data
 
-Một bảng có 50.000 rows, 1.000 rows price=NULL. Team muốn thêm NOT NULL.
+A table has 50,000 rows, with 1,000 rows having `price = NULL`. The team wants to add `NOT NULL`.
 
-Có nên UPDATE tất cả NULL thành 0 ngay không? Hãy mô tả quy trình khảo sát, backfill theo nghiệp vụ, migration và rollback policy.
+Should all `NULL`s immediately be updated to `0`? Describe the audit, business-approved backfill, migration, and rollback policy.
 
-### Bài 22. Cross-state business rule
+### Exercise 22. Cross-State Business Rule
 
-ACTIVE yêu cầu price>0, DRAFT cho phép 0. Viết CHECK dạng:
+`ACTIVE` requires `price > 0`; `DRAFT` allows `0`. Write a `CHECK` like:
 
 ~~~sql
 CHECK (status <> 'ACTIVE' OR price > 0)
 ~~~
 
-Giải thích cần NOT NULL cho status/price hay không, và cách bổ sung domain validation để trả lỗi sớm.
+Explain whether `NOT NULL` is needed for `status`/`price` and how to add domain validation for early errors.
 
-### Bài 23. Constraint bị lệch giữa Java và SQL
+### Exercise 23. Misaligned Java and SQL Constraints
 
-Java @PositiveOrZero chấp nhận 0, SQL CHECK(price>0) từ chối 0. Hãy nêu lỗi người dùng thấy ở từng layer và cách đồng bộ contract khi thay đổi nghiệp vụ.
+Java `@PositiveOrZero` accepts `0`, while SQL `CHECK(price > 0)` rejects `0`. Describe the errors seen at each layer and how to align contracts when rules change.
 
-### Bài 24. External SQL writer
+### Exercise 24. External SQL Writer
 
-Một ETL script gửi UPDATE products SET stock_quantity=-5 WHERE id=42. Nếu entity có @Min(0) nhưng database không có CHECK, chuyện gì có thể xảy ra? Giải thích vì sao database constraint cần thiết.
+An ETL script runs `UPDATE products SET stock_quantity = -5 WHERE id = 42`. If the entity has `@Min(0)` but the DB lacks `CHECK`, what happens? Explain why DB constraints are necessary.
 
-### Bài 25. Transaction và rollback
+### Exercise 25. Transactions and Rollback
 
-Service persist Product rồi gửi email trước khi transaction commit. Tại commit DB từ chối UNIQUE SKU. Những state nào đã thay đổi? Thiết kế cơ chế outbox/after-commit để không báo thành công sai.
+A service persists a `Product` and sends an email before committing. At commit, the DB rejects a `UNIQUE` SKU. Which states changed? Design an outbox/after-commit workflow to avoid false success reporting.
 
-### Bài 26. Test CHECK nhưng không test NOT NULL
+### Exercise 26. Testing `CHECK` Without Testing `NOT NULL`
 
-Test chỉ INSERT price=-1 và xác nhận DB từ chối. Có đủ để chứng minh price phải có giá trị không? Bổ sung test với NULL và giải thích SQL UNKNOWN.
+A test inserts `price = -1` and verifies the DB rejects it. Is that enough to prove `price` is required? Add a `NULL` test and explain SQL `UNKNOWN`.
 
-### Bài 27. Test với JDBC độc lập
+### Exercise 27. Standalone JDBC Test
 
-Viết JUnit 5 test dùng DataSource/PreparedStatement để INSERT NULL và -1 vào constraint_demo. Vì sao không dùng mỗi entity validator.validate làm chứng cứ schema có CHECK?
+Write a JUnit 5 test using `DataSource`/`PreparedStatement` to `INSERT` `NULL` and `-1` into `constraint_demo`. Why is `validator.validate` on the entity insufficient evidence of a schema `CHECK`?
 
-### Bài 28. Test generated schema vs migrations
+### Exercise 28. Testing Generated Schema vs. Migrations
 
-Một test H2 với Hibernate auto-ddl pass, nhưng production PostgreSQL dùng migration cũ. Hãy đề xuất integration test dùng migration thật và xác nhận constraint từ database catalog hoặc SQL DML.
+An H2 test with Hibernate `auto-ddl` passes, yet production PostgreSQL runs older migrations. Propose an integration test executing real migrations and verifying constraints via DB catalogs or SQL DML.
 
-### Bài 29. Giá tiền và rounding
+### Exercise 29. Money and Rounding
 
-Business cho phép giá có tối đa 2 số thập phân, API nhận 19.999. Chọn một chính sách:
-- Reject sớm;
-- Làm tròn rõ ràng theo quy tắc;
-- Chuyển về minor currency units.
+Business policy allows at most 2 decimal places, while the API receives `19.999`. Pick a policy:
+- Reject early;
+- Round explicitly per rule;
+- Convert to minor currency units.
 
-Tại sao không để NUMERIC(12,2) làm tròn ngầm mà không thông báo?
+Why must `NUMERIC(12,2)` never silently round without explicit policy?
 
-### Bài 30. Tồn kho và concurrency
+### Exercise 30. Inventory and Concurrency
 
-DB có CHECK(stock_quantity>=0). Hai transactions cùng trừ tồn kho, mỗi transaction tự tính từ giá trị đã đọc.
+The DB has `CHECK(stock_quantity >= 0)`. Two transactions both decrement stock by computing from values they read.
 
-CHECK có đủ tránh lost update không? Phân biệt bất biến “không âm” với bảo đảm “mỗi đơn hàng được trừ đúng một lần”. Đề xuất locking/conditional update/idempotency.
+Is `CHECK` enough to prevent lost updates? Distinguish the "nonnegative" invariant from "each order decrements stock exactly once." Propose locking, conditional updates, and idempotency.
 
-### Bài 31. Error mapping ổn định
+### Exercise 31. Stable Error Mapping
 
-DB từ chối constraint ck_products_price_nonnegative. Thiết kế HTTP response gồm code/field/message, có correlation ID. Vì sao không trả nguyên SQL exception message cho người dùng?
+The DB rejects constraint `ck_products_price_nonnegative`. Design an HTTP response containing code, field, message, and correlation ID. Why must raw SQL exception messages never reach the user?
 
-### Bài 32. Migration rolling deploy
+### Exercise 32. Rolling-Deploy Migration
 
-Phiên bản cũ chấp nhận name="" nhưng phiên bản mới yêu cầu @NotBlank và DB CHECK. Hãy đề xuất trình tự:
-- Deploy writers tuân rule mới;
-- Backfill dữ liệu;
-- Áp constraint;
-- Bảo đảm clients cũ không còn tạo giá trị sai;
-- Kiểm thử sau migration.
+Old app versions allow `name = ""`, while the new version requires `@NotBlank` and a DB `CHECK`. Propose an ordering for:
+- Deploying writers compliant with the new rule;
+- Backfilling data;
+- Applying constraints;
+- Ensuring old clients stop producing bad data;
+- Post-migration verification.
 
-### Bài 33. Ràng buộc tài nguyên tham chiếu
+### Exercise 33. Referenced Resource Constraints
 
-Order.customerId không NULL nhưng trỏ tới ID customer đã bị xóa. NOT NULL có phát hiện không? Constraint nào ở database giải quyết? Khi nào cần ON DELETE behavior và application policy?
+`Order.customerId` is non-`NULL`, yet points to a deleted customer ID. Does `NOT NULL` catch this? Which DB constraint solves it? When are `ON DELETE` behaviors and application policies needed?
 
-### Bài 34. Phân biệt 400, 409 và lỗi hệ thống
+### Exercise 34. Distinguishing 400, 409, and System Errors
 
-Cho ba lỗi:
-- JSON price=-10 bị DTO validation;
-- SKU trùng do concurrent INSERT;
-- Database schema thiếu một cột sau migration lỗi.
+Given three errors:
+- JSON `price = -10` caught by DTO validation;
+- Duplicate SKU from concurrent `INSERT`s;
+- Missing column in the DB schema due to a broken migration.
 
-Chọn cách phân loại HTTP response và xử lý transaction/log phù hợp; không map cả ba thành một message "Giá trị không hợp lệ".
+Choose HTTP responses, transaction handling, and logging for each; never collapse all three into `"Invalid value"`.
 
-### Bài 35. Tổng hợp thiết kế Product
+### Exercise 35. End-to-End `Product` Design
 
-Yêu cầu:
-- name bắt buộc, không trắng, tối đa 200 ký tự;
-- sku pattern và unique;
-- price không âm, 2 chữ số thập phân;
-- stock quantity không âm;
-- status chỉ có ba giá trị;
-- ACTIVE phải có giá dương;
-- category bắt buộc, reference valid;
-- SQL writers ngoài JPA phải bị chặn nếu sai.
+Requirements:
+- `name` required, non-blank, max 200 chars;
+- `sku` patterned and unique;
+- `price` nonnegative, 2 decimal places;
+- `stock` quantity nonnegative;
+- `status` limited to three values;
+- `ACTIVE` requires positive price;
+- `category` required with valid reference;
+- Non-JPA SQL writers blocked on invalid data.
 
-Hãy viết:
-1. Entity annotations JPA;
+Write:
+1. JPA entity annotations;
 2. Bean Validation annotations;
 3. Domain methods;
-4. SQL migration NOT NULL/CHECK/UNIQUE/FK;
-5. Tests cho input Java, external JDBC và database constraints;
-6. Error handling và transaction boundaries.
+4. SQL migration for `NOT NULL`/`CHECK`/`UNIQUE`/`FK`;
+5. Tests for Java input, external JDBC, and DB constraints;
+6. Error handling and transaction boundaries.
 
-## 21. Những tình huống dễ nhầm và cách xử lý
+## 21. Common Pitfalls and How to Handle Them
 
-| Hiện tượng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Fix |
 |---|---|---|
-| @Column(nullable=false) nhưng DB vẫn nhận NULL | Schema không được cập nhật | Migration NOT NULL thật |
-| name="   " vẫn lưu được | NOT NULL không cấm whitespace | @NotBlank + DB check nếu cần |
-| price=-100 vẫn lưu được | Thiếu CHECK/value validation | @PositiveOrZero + DB CHECK |
-| CHECK(price>=0) nhưng NULL vẫn lưu | CHECK UNKNOWN được chấp nhận | Thêm NOT NULL |
-| @NotNull nhưng API nhận giá âm | @NotNull chỉ cấm null | Thêm numeric constraint |
-| @PositiveOrZero nhưng null vẫn pass | Constraint numeric không tự bắt buộc value | Thêm @NotNull |
-| @NotEmpty vẫn cho "   " | Chuỗi trắng không rỗng | Dùng @NotBlank |
-| @Size không ngăn DB SQL ngoài dài quá | Bean Validation không chạy trên external SQL | DB VARCHAR length/constraint |
-| @Digits pass nhưng DB từ chối giá | Precision/scale hoặc normalization khác | Đồng bộ policy/model/schema |
-| @Column(length=200) không sửa prod | DDL generation tắt | Migration kiểm soát |
-| Constraint lỗi tại commit, không tại persist | Flush/transaction timing | Handle quanh transaction boundary |
-| Spring @Valid không chạy | Thiếu provider/config hoặc annotation tại entrypoint | Kiểm tra validation integration |
-| Entity validation không chạy trước SQL | Persistence validation mode/provider | Cấu hình hoặc explicit validation |
-| Schema có NOT NULL nhưng API trả 500 | Chưa map integrity error | DTO validation + exception translation |
-| SKU trùng dù existsBySku false | Race concurrent requests | DB UNIQUE |
-| FK reference sai nhưng non-null | NOT NULL không kiểm tra referenced row | FOREIGN KEY |
-| status="BROKEN" từ SQL ngoài | JPA enum mapping không bảo vệ external SQL | DB CHECK/domain contract |
-| Sale price > list price nhưng hai cột non-null | Cần cross-column constraint | CHECK(sale<=list) |
-| DB reject NULL sau migration | Dữ liệu cũ/writer chưa tương thích | Expand-and-contract/backfill |
-| @Version conflict dù CHECK pass | Data value hợp lệ nhưng concurrency sai | Optimistic locking/conflict handling |
-| CHECK pass nhưng số dư sai | Rule cấp row không đủ cho business invariants | Transaction/ledger/concurrency |
-| API trả raw SQL error | Error handler lộ nội bộ | Stable error codes, sanitized logs |
-| Java @Positive, DB CHECK >=0 | Inconsistent rules | Đồng bộ constraints và tests |
-| DB tự làm tròn số tiền | Thiếu rounding policy | Validate/normalize trước lưu |
-| @ManyToOne(optional=false) nhưng FK không có | DB schema chưa có FK | Migration NOT NULL + FOREIGN KEY |
-| Primitive int mặc định 0 che input missing | Không có null state | DTO Integer + @NotNull |
-| Empty string thành NULL ở DB nào đó | Dialect-specific semantics | Test DB mục tiêu, không giả định portable |
-| Stored procedure ghi sai data | Không đi qua Bean Validation | DB constraints |
-| Test H2 đúng, PostgreSQL prod sai | Schema/dialect khác | Test migration trên DB mục tiêu |
+| `@Column(nullable=false)` yet DB accepts `NULL` | Schema not updated | Real `NOT NULL` migration |
+| `name="   "` still gets saved | `NOT NULL` allows whitespace | `@NotBlank` + DB check if needed |
+| `price=-100` still gets saved | Missing `CHECK`/value validation | `@PositiveOrZero` + DB `CHECK` |
+| `CHECK(price>=0)` yet `NULL` still saves | `CHECK` accepts `UNKNOWN` | Add `NOT NULL` |
+| `@NotNull` yet API accepts negative price | `@NotNull` only forbids null | Add numeric constraint |
+| `@PositiveOrZero` yet `null` passes | Numeric constraints don't require presence | Add `@NotNull` |
+| `@NotEmpty` still permits `"   "` | Whitespace strings are non-empty | Use `@NotBlank` |
+| `@Size` doesn't block overly long external SQL | Bean Validation skips external SQL | DB `VARCHAR` length/constraint |
+| `@Digits` passes yet DB rejects price | Precision/scale or normalization mismatch | Align policy, model, and schema |
+| `@Column(length=200)` doesn't fix prod | DDL generation disabled | Controlled migration |
+| Constraint fails at commit, not `persist` | Flush/transaction timing | Handle around transaction boundary |
+| Spring `@Valid` doesn't run | Missing provider/config or annotation at entrypoint | Verify validation integration |
+| Entity validation doesn't run before SQL | Persistence validation mode/provider | Configure mode or validate explicitly |
+| Schema has `NOT NULL` yet API returns 500 | Missing integrity error mapping | DTO validation + exception translation |
+| Duplicate SKU despite `existsBySku` returning false | Concurrent request race | DB `UNIQUE` |
+| Invalid FK reference yet non-null | `NOT NULL` doesn't check referenced row | `FOREIGN KEY` |
+| `status="BROKEN"` from external SQL | JPA enum mapping doesn't protect external SQL | DB `CHECK`/domain contract |
+| `sale_price > list_price` with both non-null | Needs cross-column constraint | `CHECK(sale<=list)` |
+| DB rejects `NULL` after migration | Old data or old writers incompatible | Expand-and-contract / backfill |
+| `@Version` conflict despite `CHECK` passing | Valid values yet stale concurrency | Optimistic locking / conflict handling |
+| `CHECK` passes yet balance is wrong | Row-level rule cannot cover business invariants | Transactions / ledger / concurrency |
+| API returns raw SQL error | Handler leaks internals | Stable error codes, sanitized logs |
+| Java `@Positive` vs. DB `CHECK >= 0` | Inconsistent rules | Sync constraints and tests |
+| DB silently rounds monetary amounts | Missing rounding policy | Validate/normalize before saving |
+| `@ManyToOne(optional=false)` yet no FK | DB schema lacks FK | Migration for `NOT NULL` + `FOREIGN KEY` |
+| Primitive `int` defaults to `0`, hiding missing input | No null state | DTO `Integer` + `@NotNull` |
+| Empty string becomes `NULL` in a DB | Dialect-specific semantics | Test target DB; never assume portability |
+| Stored procedure writes bad data | Bypasses Bean Validation | DB constraints |
+| H2 tests pass, PostgreSQL prod fails | Different schemas/dialects | Test migrations on target DB |
 
-## 22. Bảng tra cứu nhanh
+## 22. Quick Reference Table
 
-| Muốn bảo đảm | Java/JPA | Database |
+| To Guarantee | Java / JPA | Database |
 |---|---|---|
-| Không NULL | @NotNull / @Column(nullable=false) | NOT NULL |
-| Không rỗng/không trắng | @NotBlank | CHECK phù hợp dialect |
-| Không âm | @PositiveOrZero hoặc @Min(0) | CHECK(value >= 0) |
-| Lớn hơn 0 | @Positive hoặc @DecimalMin(inclusive=false) | CHECK(value > 0) |
-| Trong khoảng | @Min/@Max, @DecimalMin/@DecimalMax | CHECK BETWEEN |
-| Tối đa ký tự | @Size(max=...) / @Column(length=...) | VARCHAR length/constraint |
-| Chữ số thập phân hợp lệ | @Digits, BigDecimal policy | NUMERIC(precision,scale) + policy |
-| Pattern | @Pattern | CHECK/regex nếu DB hỗ trợ |
-| Duy nhất | Service pre-check để UX | UNIQUE |
-| Reference tồn tại | @ManyToOne mapping/service check | FOREIGN KEY |
-| Quan hệ bắt buộc | optional=false / @JoinColumn(nullable=false) | FK column NOT NULL |
-| Hai cột có quan hệ | Domain/class-level validation | CHECK cross-column |
-| Không stale update | @Version | Conditional UPDATE/locking |
-| Kiểm tra input API | @Valid trên DTO | Không trực tiếp |
-| Bảo vệ SQL ngoài JPA | Không chỉ Java annotations | NOT NULL/CHECK/UNIQUE/FK |
-| Áp rule lên dữ liệu cũ | Migration/backfill design | ALTER TABLE + validation |
-| Trả lỗi dễ hiểu | Error handler/validation messages | SQLSTATE/constraint name để phân loại |
+| Non-`NULL` | `@NotNull` / `@Column(nullable=false)` | `NOT NULL` |
+| Non-empty / non-blank | `@NotBlank` | Dialect-appropriate `CHECK` |
+| Nonnegative | `@PositiveOrZero` or `@Min(0)` | `CHECK(value >= 0)` |
+| Greater than 0 | `@Positive` or `@DecimalMin(inclusive=false)` | `CHECK(value > 0)` |
+| Within range | `@Min`/`@Max`, `@DecimalMin`/`@DecimalMax` | `CHECK BETWEEN` |
+| Max characters | `@Size(max=...)` / `@Column(length=...)` | `VARCHAR` length/constraint |
+| Valid decimal digits | `@Digits`, `BigDecimal` policy | `NUMERIC(precision,scale)` + policy |
+| Pattern | `@Pattern` | `CHECK`/regex if DB supports |
+| Unique | Service pre-check for UX | `UNIQUE` |
+| Reference exists | `@ManyToOne` mapping/service check | `FOREIGN KEY` |
+| Mandatory relationship | `optional=false` / `@JoinColumn(nullable=false)` | `NOT NULL` FK column |
+| Two-column relationship | Domain/class-level validation | Cross-column `CHECK` |
+| Prevent stale updates | `@Version` | Conditional `UPDATE`/locking |
+| Validate API input | `@Valid` on DTO | Not directly |
+| Guard SQL outside JPA | Not Java annotations alone | `NOT NULL`/`CHECK`/`UNIQUE`/`FK` |
+| Enforce rules on old data | Migration/backfill design | `ALTER TABLE` + validation |
+| Return friendly errors | Error handlers/validation messages | SQLSTATE/constraint name for classification |
 
-## 23. Checklist áp dụng nullable và kiểm tra giá trị
+## 23. Checklist for Applying `nullable` and Value Checks
 
-### 23.1. Phân tích nghiệp vụ
+### 23.1. Business Analysis
 
-1. **Field có thật sự bắt buộc không?** SQL NULL có mang nghĩa “chưa biết” hoặc “không áp dụng” không?
-2. **Giá trị rỗng có hợp lệ không?** Phân biệt null, "", "   " và default value.
-3. **Số 0 có ý nghĩa gì?** Hợp lệ, miễn phí, chưa định giá hay phải dương?
-4. **Số âm có được chấp nhận không?** Giá/tồn kho và adjustment có thể khác nhau.
-5. **Có min/max không?** Giới hạn number/date/string phải rõ.
-6. **Có cần chuẩn hóa BigDecimal không?** Định nghĩa scale và rounding policy.
-7. **Có yêu cầu giữa nhiều cột không?** salePrice <= listPrice, endDate >= startDate.
-8. **Có rule tùy status không?** DRAFT khác ACTIVE.
-9. **Có yêu cầu UNIQUE/FK hoặc cross-row invariant không?**
-10. **Những writer nào có thể ghi DB?** JPA, JDBC, ETL, SQL scripts, service khác?
+1. **Is the field truly mandatory?** Could SQL `NULL` mean "unknown" or "not applicable"?
+2. **Are empty values valid?** Distinguish `null`, `""`, `"   "`, and defaults.
+3. **What does `0` mean?** Valid, free, unpriced, or strictly positive required?
+4. **Are negative values allowed?** Prices/stock differ from adjustments.
+5. **Are there min/max bounds?** Clarify numeric, date, and string limits.
+6. **Must `BigDecimal` be normalized?** Define scale and rounding policies.
+7. **Are there multi-column constraints?** `salePrice <= listPrice`, `endDate >= startDate`.
+8. **Do rules vary by status?** `DRAFT` vs. `ACTIVE`.
+9. **Are `UNIQUE`/`FK` or cross-row invariants required?**
+10. **Which writers touch the DB?** JPA, JDBC, ETL, SQL scripts, other services?
 
-### 23.2. JPA mapping
+### 23.2. JPA Mapping
 
-11. **@Column(nullable=false) đã đặt đúng persistent field chưa?**
-12. **Có hiểu nullable mặc định true không?**
-13. **Đã phân biệt @Basic(optional=false) với @Column(nullable=false) chưa?**
-14. **Với relationship, có dùng @JoinColumn(nullable) và FOREIGN KEY đúng chỗ không?**
-15. **Database DEFAULT có thật được dùng khi JPA INSERT cột không?**
-16. **Có tránh Java primitive int=0 che mất input field bị thiếu không?**
-17. **@Column(length) và @Size có tương thích với schema không?**
-18. **Precision/scale có đồng nhất với @Digits và policy rounding không?**
-19. **@Enumerated STRING có cần DB CHECK allowed values không?**
-20. **@Column(unique=true) có được áp thành UNIQUE migration trên production không?**
-21. **Có hiểu insertable/updatable không thay constraints không?**
-22. **Có cần @Version/locking để chống concurrent lost updates không?**
+11. **Is `@Column(nullable = false)` placed on the right persistent field?**
+12. **Do you keep in mind `nullable` defaults to `true`?**
+13. **Have you distinguished `@Basic(optional = false)` from `@Column(nullable = false)`?**
+14. **For relationships, are `@JoinColumn(nullable)` and `FOREIGN KEY` configured properly?**
+15. **Is database `DEFAULT` actually triggered when JPA inserts the column?**
+16. **Have you avoided primitive `int = 0` masking missing input fields?**
+17. **Do `@Column(length)` and `@Size` match the schema?**
+18. **Do `precision`/`scale` align with `@Digits` and rounding policies?**
+19. **Does `@Enumerated(STRING)` have a matching DB `CHECK` on allowed values if needed?**
+20. **Is `@Column(unique = true)` backed by a real `UNIQUE` migration in production?**
+21. **Do you remember `insertable`/`updatable` do not replace constraints?**
+22. **Is `@Version`/locking needed against concurrent lost updates?**
 
 ### 23.3. Bean Validation
 
-23. **@NotNull, @NotBlank và @NotEmpty có được dùng đúng ngữ nghĩa không?**
-24. **Numeric constraint có đi kèm @NotNull khi value bắt buộc không?**
-25. **@Min/@Max/@DecimalMin/@DecimalMax có biểu diễn đúng các bounds không?**
-26. **@Digits có phù hợp với price currency precision không?**
-27. **Có Bean Validation provider thực sự hoạt động không?**
-28. **@Valid có được kích hoạt ở API entrypoint phù hợp không?**
-29. **JPA lifecycle validation mode có được cấu hình đúng không?**
-30. **Validation groups có phản ánh Create/Update/Activate không?**
-31. **Domain methods có giữ invariant quan trọng không?**
-32. **Có hiểu Validator.validate trả collection violations, không tự ném exception không?**
-33. **Có phân biệt value validation với authorization không?**
+23. **Are `@NotNull`, `@NotBlank`, and `@NotEmpty` used with accurate semantics?**
+24. **Are numeric constraints paired with `@NotNull` when required?**
+25. **Do `@Min`/`@Max`/`@DecimalMin`/`@DecimalMax` express the exact bounds?**
+26. **Does `@Digits` match currency precision?**
+27. **Is a Bean Validation provider actually active at runtime?**
+28. **Is `@Valid` triggered at the appropriate API entrypoints?**
+29. **Is the JPA lifecycle validation mode configured properly?**
+30. **Do validation groups accurately reflect Create/Update/Activate?**
+31. **Do domain methods enforce critical invariants?**
+32. **Do you remember `Validator.validate` returns a set rather than throwing automatically?**
+33. **Is value validation kept distinct from authorization?**
 
-### 23.4. Database constraints và migrations
+### 23.4. Database Constraints and Migrations
 
-34. **Schema thực tế có NOT NULL chưa?** Không chỉ xem entity class.
-35. **Giá không âm có CHECK ở database chưa?**
-36. **CHECK có thể cho NULL qua UNKNOWN nếu thiếu NOT NULL không?**
-37. **Field optional có CHECK biểu diễn NULL đúng nghiệp vụ không?**
-38. **Có UNIQUE cho SKU hoặc business key phải duy nhất không?**
-39. **Có FOREIGN KEY cho references không?**
-40. **Cross-field CHECK đã được đặt tên và quản lý qua migration chưa?**
-41. **SQL syntax/regex/trim functions có phù hợp dialect production không?**
-42. **Dữ liệu hiện hữu đã được làm sạch/backfill chưa?**
-43. **Migration có yêu cầu lock/scan/downtime và rollback plan không?**
-44. **Rolling deploy có writers cũ vi phạm contract mới không?**
-45. **Có test INSERT/UPDATE qua JDBC để chứng minh DB từ chối invalid values không?**
+34. **Does the physical schema actually have `NOT NULL`?** Do not trust entity classes alone.
+35. **Do nonnegative prices have a database `CHECK`?**
+36. **Could `CHECK` admit `NULL` via `UNKNOWN` due to a missing `NOT NULL`?**
+37. **Do optional fields with `CHECK` handle `NULL` accurately per business rules?**
+38. **Are SKUs or unique business keys protected by `UNIQUE`?**
+39. **Are references guarded by `FOREIGN KEY`s?**
+40. **Are cross-field `CHECK`s named and managed via migrations?**
+41. **Do SQL syntax, regexes, and trim functions match the production dialect?**
+42. **Has existing data been cleaned/backfilled?**
+43. **Are locks, scans, downtime, and rollback plans accounted for in migrations?**
+44. **Could rolling deployments leave old writers violating the new contract?**
+45. **Are JDBC `INSERT`/`UPDATE` tests proving the DB rejects invalid values?**
 
-### 23.5. Transaction và xử lý lỗi
+### 23.5. Transactions and Error Handling
 
-46. **Có xử lý lỗi ở flush/commit boundary không?**
-47. **Transaction có rollback sau DB constraint failure không?**
-48. **Có phân biệt jakarta.validation.ConstraintViolationException với SQL integrity error không?**
-49. **Spring DataIntegrityViolationException có được phân loại theo cause/constraint name không?**
-50. **Có error codes ổn định cho API thay vì trả raw SQL exception không?**
-51. **Có bảo vệ logs khỏi SQL parameters/PII/secret không?**
-52. **Có test concurrency UNIQUE và cập nhật tồn kho không?**
-53. **Có test trên DB gần production chứ không chỉ H2 auto-generated DDL không?**
-54. **Có test riêng NULL, số âm, số 0, rỗng, trắng, giá vượt giới hạn không?**
-55. **Khi business đổi rule, đã sửa đồng bộ Java, DB và tests chưa?**
-56. **External SQL writers có tuân thủ những constraints và version policy không?**
-57. **Có quy trình sửa legacy rows không hợp lệ không?**
-58. **Có phân biệt value validity với transactional consistency không?**
-59. **Có quản lý schema constraint names để hỗ trợ debugging không?**
-60. **Có hiểu DB constraints không thay thế authentication/authorization không?**
+46. **Are errors handled at the flush/commit boundary?**
+47. **Do transactions roll back after DB constraint failures?**
+48. **Are `jakarta.validation.ConstraintViolationException` and SQL integrity errors distinguished?**
+49. **Is Spring `DataIntegrityViolationException` classified by cause/constraint name?**
+50. **Does the API return stable error codes instead of raw SQL exceptions?**
+51. **Are logs protected from SQL parameters, PII, and secrets?**
+52. **Are concurrent `UNIQUE` and inventory updates tested?**
+53. **Do tests run against a production-like DB rather than just H2 auto-DDL?**
+54. **Are `NULL`, negative numbers, `0`, empty strings, whitespace, and boundary prices tested separately?**
+55. **When rules change, are Java, DB, and tests updated together?**
+56. **Do external SQL writers obey constraints and version policies?**
+57. **Is there a remediation path for invalid legacy rows?**
+58. **Are value validity and transactional consistency distinguished?**
+59. **Are schema constraint names managed for debuggability?**
+60. **Is it clear DB constraints do not replace authentication/authorization?**
 
-### 23.6. Sơ đồ quyết định
+### 23.6. Decision Diagram
 
 ~~~text
-Một field cần kiểm tra khi lưu
+A field needs checking on save
                 |
                 v
-        Có được phép NULL?
+        Is NULL permitted?
           /            \
-        Không           Có
+         No            Yes
           |              |
-  Java: @NotNull/        |  Giữ optional khi domain cho phép
+  Java: @NotNull/        |  Keep optional if domain allows
         @NotBlank        |
   JPA: nullable=false    |
   DB: NOT NULL           |
@@ -2570,35 +2570,35 @@ Một field cần kiểm tra khi lưu
            +------------+
                   |
                   v
-       Có giới hạn miền giá trị?
+       Are there value-domain limits?
           /              \
-        Không             Có
+         No              Yes
           |                |
-      Không cần        Java: @Min/@Positive
-      CHECK chỉ        @Pattern/@Size
-      vì thói quen     Domain cross-field checks
-                       DB: CHECK phù hợp
+      No needless      Java: @Min/@Positive
+      CHECK out of           @Pattern/@Size
+      habit            Domain cross-field checks
+                       DB: appropriate CHECK
           \              /
            +------------+
                   |
                   v
-      Có unique/reference invariant?
+     Is there a unique/reference invariant?
           /              \
-         Có              Không
+        Yes               No
           |                |
-      DB UNIQUE/FK        Tiếp tục
+      DB UNIQUE/FK      Continue
           \                /
            +--------------+
                   |
                   v
-      Có SQL writer ngoài Java không?
+      Are there SQL writers outside Java?
                   |
           +-------+-------+
           |               |
-         Có             Không
+         Yes              No
           |               |
-    Database constraints vẫn là
-    tuyến bảo vệ cuối cùng
+    Database constraints remain
+    the final line of defense
                   |
                   v
       Migrations + testing + monitoring
@@ -2607,18 +2607,18 @@ Một field cần kiểm tra khi lưu
       Flush/commit + rollback + error mapping
 ~~~
 
-## 24. Kết luận
+## 24. Conclusion
 
-**@Column(nullable = false)** và **ràng buộc kiểm tra giá trị** cùng góp phần giữ dữ liệu hợp lệ, nhưng **không tương đương**.
+**`@Column(nullable = false)`** and **value-check constraints** both help keep data valid, yet **they are not equivalent**.
 
-- **@Column(nullable=false):** metadata nullability của JPA column, đặc biệt cho schema generation. Không tự cấm -100 hoặc một chuỗi toàn khoảng trắng; database production phải có NOT NULL thật nếu muốn enforcement.
-- **@NotNull/@NotBlank/@PositiveOrZero/...:** kiểm tra Java objects hoặc API DTOs khi Jakarta Bean Validation được kích hoạt. Giúp báo lỗi sớm, nhưng **không chạy cho SQL bên ngoài JPA**.
-- **SQL NOT NULL:** cấm giá trị NULL, không tự cấm số âm hay string trống.
-- **SQL CHECK:** kiểm tra miền giá trị, như price >= 0, stock >= 0, sale_price <= list_price. **CHECK đơn lẻ không nhất thiết cấm NULL** vì biểu thức UNKNOWN có thể được chấp nhận.
-- **UNIQUE/FK:** các constraints riêng cho tính duy nhất và toàn vẹn tham chiếu.
-- **Domain methods/transaction:** bảo vệ workflow và concurrency; không thể thay thế chỉ bằng nullable.
+- **`@Column(nullable = false)`:** JPA column nullability metadata, especially for schema generation. Does not forbid `-100` or whitespace-only strings; production databases must enforce real `NOT NULL` constraints.
+- **`@NotNull`/`@NotBlank`/`@PositiveOrZero`/...:** validate Java objects or API DTOs when Jakarta Bean Validation runs. Provide early errors, yet **do not run for SQL outside JPA**.
+- **SQL `NOT NULL`:** forbids `NULL`, without forbidding negatives or empty strings.
+- **SQL `CHECK`:** validates value domains such as `price >= 0`, `stock >= 0`, `sale_price <= list_price`. **`CHECK` alone does not forbid `NULL`** because `UNKNOWN` passes.
+- **`UNIQUE`/`FK`:** separate constraints for uniqueness and referential integrity.
+- **Domain methods/transactions:** guard workflows and concurrency; cannot be replaced by `nullable` alone.
 
-Ví dụ Java cho giá bắt buộc và không âm:
+Java example for a required, nonnegative price:
 
 ~~~java
 @NotNull
@@ -2632,7 +2632,7 @@ Ví dụ Java cho giá bắt buộc và không âm:
 private BigDecimal price;
 ~~~
 
-Và ràng buộc thực tế trong database:
+And the actual database constraints:
 
 ~~~sql
 price NUMERIC(12, 2) NOT NULL,
@@ -2640,38 +2640,26 @@ CONSTRAINT ck_products_price_nonnegative
     CHECK (price >= 0)
 ~~~
 
-Phân loại bốn tình huống:
+Summary of four scenarios:
 
 ~~~text
 price = NULL
-  @NotNull có thể từ chối khi Java validation chạy.
-  SQL NOT NULL từ chối khi INSERT/UPDATE.
+  @NotNull can reject when Java validation runs.
+  SQL NOT NULL rejects at INSERT/UPDATE.
 
 price = -100
-  @NotNull không nhận đây là sai.
-  @PositiveOrZero từ chối khi Java validation chạy.
-  SQL CHECK(price >= 0) từ chối ngay cả khi writer dùng JDBC.
+  @NotNull does not consider this invalid.
+  @PositiveOrZero rejects when Java validation runs.
+  SQL CHECK(price >= 0) rejects even when the writer uses JDBC.
 
 price = 0
-  Thỏa rule không âm và không-null.
-  Có thể sai nếu business yêu cầu giá bán phải dương.
+  Satisfies nonnegative and non-null rules.
+  May still be invalid if business requires a positive price.
 
 price = 10.999
-  @Digits(fraction=2) có thể từ chối.
-  NUMERIC(12,2) có behavior lưu/round theo database.
-  Cần chính sách precision/scale và rounding rõ ràng.
+  @Digits(fraction=2) can reject it.
+  NUMERIC(12,2) stores/rounds according to database rules.
+  Needs an explicit precision/scale and rounding policy.
 ~~~
 
-**Nguyên tắc ghi nhớ:** **nullable** trả lời câu hỏi *“Có được thiếu giá trị không?”*, còn **ràng buộc kiểm tra giá trị** trả lời *“Nếu có giá trị, nó phải thỏa điều kiện nào?”*. Trong hệ thống JPA thực tế, thường cần kết hợp annotation mapping, Bean Validation, domain methods và database constraints qua migrations để bảo đảm dữ liệu đúng trên mọi đường ghi.
-
-
-
-
-
-
-
-
-
-
-
-
+**Rule to remember:** **`nullable`** answers *"Can the value be missing?"*, whereas **value-check constraints** answer *"When present, what conditions must the value satisfy?"* In real JPA systems, combine mapping annotations, Bean Validation, domain methods, and migrated database constraints to keep data valid across all write paths.

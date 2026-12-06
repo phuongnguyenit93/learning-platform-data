@@ -1,57 +1,57 @@
-# Ảnh hưởng của múi giờ JVM, phiên kết nối và máy chủ trong JDBC
+# Impact of JVM, Session, and Server Timezones in JDBC
 
-Một ứng dụng Java kết nối cơ sở dữ liệu quan hệ qua JDBC có thể chạy ổn trên máy phát triển nhưng lệch vài giờ khi triển khai lên server hoặc container khác. Ngay cả khi ứng dụng và database cùng lưu một thời điểm, công cụ quản trị SQL và chương trình Java có thể hiển thị hai giá trị khác nhau. Muốn xử lý đúng cần phân biệt **múi giờ mặc định của JVM**, **múi giờ của phiên kết nối database** và **múi giờ/cấu hình của máy chủ cơ sở dữ liệu**.
+A Java application connecting to a relational database via JDBC can work smoothly on a developer laptop yet shift by several hours when deployed to another server or container. Even when the application and database store the exact same instant, a SQL administration tool and the Java program may display two different values. Handling this properly requires distinguishing **the JVM's default timezone**, **the database connection session's timezone**, and **the database server's timezone/configuration**.
 
-Bài này thuộc phần *Ngày giờ và múi giờ* của JDBC, áp dụng trực tiếp cho thao tác `PreparedStatement`, `ResultSet`, `DataSource`, quản lý kết nối và truy vấn SQL. Các ví dụ SQL chính dùng **PostgreSQL** để thấy rõ ba lớp cấu hình; phần riêng nêu khác biệt quan trọng của **MySQL**. Với DBMS và JDBC driver khác, cần kiểm tra tài liệu và phép thử thực tế trước khi áp dụng nguyên xi.
+This lesson belongs to the *Date, Time, and Timezones* section of JDBC and applies directly to `PreparedStatement`, `ResultSet`, `DataSource`, connection management, and SQL queries. The main SQL examples use **PostgreSQL** to illustrate the three configuration layers clearly; a dedicated section highlights key differences in **MySQL**. For other DBMSs and JDBC drivers, check documentation and run actual tests before applying patterns verbatim.
 
-## 1. Ba lớp múi giờ không đồng nghĩa
+## 1. Three Timezone Layers Are Not Synonymous
 
-| Lớp | Nằm ở đâu? | Có thể chi phối điều gì? | Cách kiểm tra điển hình |
+| Layer | Where does it live? | What can it influence? | Typical way to check |
 |---|---|---|---|
-| **Múi giờ mặc định của JVM** | Tiến trình Java chạy ứng dụng | `ZoneId.systemDefault()`, `LocalDateTime.now()`, `LocalDate.now()`; có thể ảnh hưởng ánh xạ ngày giờ của JDBC API cũ tùy driver | `ZoneId.systemDefault()`, `TimeZone.getDefault()` |
-| **Múi giờ phiên kết nối DB** | Kết nối vật lý/SQL session do JDBC driver mở | Cách DB diễn giải chuỗi/ngày giờ thiếu offset khi ép sang kiểu có múi giờ; cách hiển thị một số kết quả truy vấn và tính ngày hiện tại | PostgreSQL: `SHOW TIME ZONE` hoặc `current_setting('TimeZone')` |
-| **Múi giờ mặc định của DB server** | Cấu hình hệ quản trị database, có thể kế thừa cấu hình hệ điều hành | Giá trị mặc định cho phiên mới và một số phép tính/chuyển đổi do DB thực hiện; tùy hệ quản trị | Xem cấu hình DB, giá trị mặc định và cấu hình phiên thực tế |
+| **JVM default timezone** | Java process running the application | `ZoneId.systemDefault()`, `LocalDateTime.now()`, `LocalDate.now()`; may affect legacy JDBC API date-time mappings depending on the driver | `ZoneId.systemDefault()`, `TimeZone.getDefault()` |
+| **DB connection session timezone** | Physical connection / SQL session opened by the JDBC driver | How the DB interprets offset-less strings/date-times when casting to zoned types; how some query results display and how current date is computed | PostgreSQL: `SHOW TIME ZONE` or `current_setting('TimeZone')` |
+| **DB server default timezone** | DBMS configuration, possibly inherited from OS settings | Default value for new sessions and certain DB-performed calculations/conversions; varies by DBMS | Inspect DB config, defaults, and actual session settings |
 
-**Múi giờ máy chủ** còn dễ bị hiểu thành **đồng hồ máy chủ**. Đây là hai thứ khác nhau:
+**Server timezone** is also easily confused with **server clock**. These are two distinct things:
 
-- *Múi giờ* quyết định cách biểu diễn giờ địa phương và áp dụng quy tắc DST (giờ mùa hè) ở vùng có sử dụng.
-- *Đồng hồ hệ thống* xác định thời gian thực mà máy đang cho là hiện tại. Nếu đồng hồ ứng dụng và DB không đồng bộ, `Instant.now()` ở JVM và hàm thời gian hiện tại của DB có thể chênh lệch ngay cả khi cả hai dùng UTC.
+- *Timezone* governs how local time is represented and applies DST (daylight saving time) rules where used.
+- *System clock* determines the real-world time the machine believes is "now." If application and DB clocks are out of sync, `Instant.now()` in the JVM and the DB's current-time function can diverge even when both use UTC.
 
-Cần tránh suy luận “server chạy UTC thì mọi timestamp trong database đều là UTC”. Ý nghĩa của cột, kiểu dữ liệu và phép chuyển đổi vẫn quyết định kết quả.
+Avoid concluding "the server runs in UTC, so every timestamp in the database is UTC." Column semantics, data types, and conversion logic still determine the outcome.
 
-### Cùng một ứng dụng, ba lớp có thể khác nhau
+### Same Application, Three Layers Can Differ
 
-Giả sử:
+Suppose:
 
-- JVM chạy với `user.timezone=Asia/Ho_Chi_Minh`.
-- Một JDBC connection đang có phiên PostgreSQL `TimeZone=UTC`.
-- Database server được cấu hình mặc định `TimeZone=Europe/Paris`.
+- The JVM runs with `user.timezone=Asia/Ho_Chi_Minh`.
+- A JDBC connection has a PostgreSQL session with `TimeZone=UTC`.
+- The database server defaults to `TimeZone=Europe/Paris`.
 
-Ba cấu hình này có thể cùng tồn tại. Một lệnh `SET TIME ZONE` chỉ đổi phiên kết nối hiện tại; nó không đổi múi giờ JVM và không sửa cấu hình mặc định của server. Ngược lại, đổi `-Duser.timezone` không đảm bảo đổi múi giờ phiên database: driver, thiết lập đăng nhập và lệnh SQL có thể đặt phiên theo giá trị khác.
+All three configurations can coexist. A `SET TIME ZONE` command changes only the current connection session; it does not change the JVM timezone and does not alter the server's default configuration. Conversely, changing `-Duser.timezone` does not guarantee changing the database session timezone: the driver, login settings, or SQL commands may set the session to another value.
 
-## 2. Phân biệt “thời điểm tuyệt đối” và “ngày giờ địa phương”
+## 2. Distinguishing "Absolute Instant" and "Local Date-Time"
 
-Ba lớp cấu hình chỉ trở nên rõ khi đặt câu hỏi: trường dữ liệu đang lưu **một thời điểm duy nhất** hay **con số trên lịch/đồng hồ tại một vùng**?
+The three configuration layers become clear once you ask: does the field store **a unique point in time** or **numbers on a calendar/clock in a region**?
 
-- `Instant` là một thời điểm tuyệt đối trên dòng thời gian, không lưu tên múi giờ địa lý; `2026-07-01T02:00:00Z` ở UTC chính là 09:00 tại Việt Nam.
-- `LocalDateTime` là ngày và giờ không mang offset/múi giờ; `2026-07-01T09:00` **chưa xác định** thời điểm tuyệt đối.
-- `OffsetDateTime` gồm ngày giờ và offset, xác định được một thời điểm; thường dùng để trao đổi với `TIMESTAMP WITH TIME ZONE` qua JDBC 4.2.
-- `ZonedDateTime` gồm ngày giờ và `ZoneId` cùng quy tắc múi giờ của vùng; hữu ích cho lịch hẹn tương lai, đặc biệt ở vùng có DST.
+- `Instant` is an absolute point on the timeline without storing a geographical timezone name; `2026-07-01T02:00:00Z` in UTC is 09:00 in Vietnam.
+- `LocalDateTime` is a date and time carrying no offset/timezone; `2026-07-01T09:00` **does not yet identify** an absolute instant.
+- `OffsetDateTime` includes date, time, and offset, identifying an instant; commonly used to exchange with `TIMESTAMP WITH TIME ZONE` via JDBC 4.2.
+- `ZonedDateTime` includes date, time, and `ZoneId` with the region's timezone rules; useful for future appointments, especially in regions with DST.
 
-Ngữ nghĩa của kiểu cột SQL cũng quan trọng:
+SQL column type semantics matter just as much:
 
-| PostgreSQL | Ý nghĩa | Phản ứng điển hình khi đổi múi giờ phiên |
+| PostgreSQL | Meaning | Typical response when changing session timezone |
 |---|---|---|
-| `DATE` | Một ngày theo lịch | Giá trị thuần ngày vẫn là ngày đó; các phép chuyển đổi từ một thời điểm sang ngày có thể phụ thuộc phiên |
-| `TIME WITHOUT TIME ZONE` | Một giờ địa phương | Giá trị thuần giờ không tự dịch sang giờ khác |
-| `TIMESTAMP WITHOUT TIME ZONE` (viết tắt `TIMESTAMP`) | Ngày giờ địa phương, **không** có offset | Giá trị trường giữ nguyên khi chỉ đổi múi giờ phiên |
-| `TIMESTAMP WITH TIME ZONE` (PostgreSQL: `TIMESTAMPTZ`) | Một thời điểm tuyệt đối; DB không giữ nguyên tên vùng đầu vào | Cùng một thời điểm có thể hiển thị với giờ địa phương/offset khác khi đổi phiên |
+| `DATE` | A calendar date | Pure date values stay the same date; conversions from an instant to a date can depend on session |
+| `TIME WITHOUT TIME ZONE` | A local time of day | Pure time values do not shift automatically |
+| `TIMESTAMP WITHOUT TIME ZONE` (short: `TIMESTAMP`) | Local date and time, **without** offset | Field values remain unchanged when only the session timezone changes |
+| `TIMESTAMP WITH TIME ZONE` (PostgreSQL: `TIMESTAMPTZ`) | An absolute instant; DB does not keep the input zone name | The same instant can display with a different local time/offset when switching sessions |
 
-PostgreSQL lưu `TIMESTAMPTZ` theo thời điểm đã chuẩn hóa; **không lưu nguyên tên vùng hoặc nhất thiết giữ nguyên offset đã nhập**. Nếu cần nhớ cuộc hẹn diễn ra tại `Europe/Paris`, hãy lưu thêm mã `ZoneId`. Không nên suy rộng cách hiện thực này cho tất cả sản phẩm SQL chỉ vì chúng cùng có cụm `WITH TIME ZONE`.
+PostgreSQL stores `TIMESTAMPTZ` as a normalized instant; **it does not keep the input region name or necessarily preserve the input offset**. If you need to remember that an appointment takes place in `Europe/Paris`, store the `ZoneId` separately. Do not generalize this implementation to all SQL products merely because they share the phrase `WITH TIME ZONE`.
 
-## 3. Múi giờ mặc định của JVM ảnh hưởng Java như thế nào?
+## 3. How Does the JVM Default Timezone Affect Java?
 
-Java có thể lấy múi giờ mặc định của tiến trình:
+Java can read the process's default timezone:
 
 ```java
 import java.time.Instant;
@@ -75,48 +75,48 @@ public class JvmZoneDemo {
 }
 ```
 
-Có thể khởi động hai tiến trình Java với hai cấu hình khác nhau:
+You can launch two Java processes with different settings:
 
 ```bash
 java -Duser.timezone=UTC JvmZoneDemo
 java -Duser.timezone=Asia/Ho_Chi_Minh JvmZoneDemo
 ```
 
-Với cùng `Instant.parse("2026-07-01T02:00:00Z")`, giá trị `instant` không đổi; phần `display` lần lượt là khoảng 02:00 UTC và 09:00 tại Việt Nam. Các lời gọi `now()` phụ thuộc thời điểm thực chạy, nên không nên so sánh chuỗi đầu ra của hai tiến trình rồi kết luận đồng hồ bị lệch.
+With the same `Instant.parse("2026-07-01T02:00:00Z")`, the `instant` value does not change; `display` shows roughly 02:00 UTC and 09:00 Vietnam time respectively. Calls to `now()` depend on execution timing, so do not compare output strings of two processes and conclude the clocks are skewed.
 
-Đặc biệt:
+Specifically:
 
-- `Instant.now()` lấy thời điểm hiện tại từ đồng hồ hệ thống; **múi giờ mặc định không làm dịch thời điểm đó**.
-- `LocalDateTime.now()` và `LocalDate.now()` dùng múi giờ mặc định để biểu diễn ngày/giờ tại thời điểm gọi.
-- `LocalDateTime.ofInstant(instant, zone)` cần `zone` tường minh; đây là lựa chọn an toàn khi nghiệp vụ biết vùng.
-- `ZoneId.systemDefault()` không nên dùng để suy đoán vùng của người dùng, cửa hàng hoặc lịch hẹn chỉ vì ứng dụng đang chạy trên một máy cụ thể.
+- `Instant.now()` reads the current instant from the system clock; **the default timezone does not shift that instant**.
+- `LocalDateTime.now()` and `LocalDate.now()` use the default timezone to represent the date/time at the moment of invocation.
+- `LocalDateTime.ofInstant(instant, zone)` requires an explicit `zone`; this is the safe choice when business logic knows the region.
+- `ZoneId.systemDefault()` should not be used to guess the timezone of a user, store, or appointment merely because the application runs on a particular host.
 
-### Tại sao API JDBC cũ dễ gây hiểu nhầm?
+### Why Legacy JDBC APIs Easily Mislead
 
-`java.sql.Timestamp` chứa thông tin thời điểm dưới dạng cấu trúc kế thừa từ `java.util.Date`, nhưng kiểu SQL `TIMESTAMP WITHOUT TIME ZONE` lại là ngày giờ không có offset. Khi dùng `PreparedStatement.setTimestamp(...)` hoặc `ResultSet.getTimestamp(...)`, driver có thể phải chuyển giữa hai ngữ nghĩa này bằng một múi giờ mặc định hoặc `Calendar` truyền vào. Tùy driver, cột, phiên kết nối và cách gọi API, thay đổi múi giờ JVM có thể làm thay đổi giá trị diễn giải hoặc phần giờ hiển thị.
+`java.sql.Timestamp` stores instant information via a structure inherited from `java.util.Date`, whereas SQL `TIMESTAMP WITHOUT TIME ZONE` is a date-time without an offset. When calling `PreparedStatement.setTimestamp(...)` or `ResultSet.getTimestamp(...)`, the driver may have to translate between those two semantics using a default timezone or a passed `Calendar`. Depending on the driver, column, connection session, and API call, changing the JVM timezone can alter the interpreted value or displayed hour.
 
-Với JDBC 4.2, ưu tiên ánh xạ có chủ đích:
+With JDBC 4.2, prefer intentional mappings:
 
 ```java
-// Cột TIMESTAMP WITHOUT TIME ZONE
+// TIMESTAMP WITHOUT TIME ZONE column
 ps.setObject(1, localDateTime);
 LocalDateTime local = rs.getObject("local_time", LocalDateTime.class);
 
-// Cột TIMESTAMP WITH TIME ZONE trên driver hỗ trợ
+// TIMESTAMP WITH TIME ZONE column on a supporting driver
 ps.setObject(2, instant.atOffset(java.time.ZoneOffset.UTC));
 java.time.OffsetDateTime offsetTime =
         rs.getObject("event_time", java.time.OffsetDateTime.class);
 Instant restored = offsetTime.toInstant();
 ```
 
-Đây là các đoạn minh họa *bên trong* phương thức đang có `PreparedStatement ps` và `ResultSet rs` phù hợp, không phải chương trình độc lập. Ánh xạ `OffsetDateTime` tới kiểu SQL có múi giờ cần kiểm tra với driver/DB cụ thể; JDBC không bảo đảm mọi driver trực tiếp nhận `Instant` qua `setObject`.
+These snippets illustrate code *inside* a method that already has appropriate `PreparedStatement ps` and `ResultSet rs`, not a standalone program. Mapping `OffsetDateTime` to a zoned SQL type must be verified with the concrete driver and DB; JDBC does not guarantee every driver accepts `Instant` directly via `setObject`.
 
-## 4. Phiên kết nối PostgreSQL quyết định việc diễn giải và hiển thị
+## 4. The PostgreSQL Connection Session Governs Interpretation and Display
 
-Phần này có thể chạy trong công cụ SQL kết nối PostgreSQL để quan sát kết quả. Ta ghi đồng thời:
+This section can be run in a SQL tool connected to PostgreSQL to observe the behavior. We insert simultaneously:
 
-1. Một thời điểm thực tế: **09:00 ngày 01/07/2026 ở Việt Nam = 02:00 UTC**.
-2. Một ngày giờ địa phương thuần túy: **09:00 ngày 01/07/2026**, chưa có vùng.
+1. An actual instant: **09:00 on 2026-07-01 in Vietnam = 02:00 UTC**.
+2. A pure local date-time: **09:00 on 2026-07-01**, without a zone.
 
 ```sql
 CREATE TEMP TABLE tz_demo (
@@ -149,52 +149,52 @@ SELECT occurred_at, scheduled_at FROM tz_demo WHERE id = 1;
 -- scheduled_at: 2026-07-01 09:00:00
 ```
 
-**Giá trị `occurred_at` là cùng một thời điểm ở cả hai lần truy vấn.** PostgreSQL chỉ đổi cách biểu diễn giờ và offset khi kết xuất `TIMESTAMPTZ`. `scheduled_at` không đổi vì kiểu `TIMESTAMP WITHOUT TIME ZONE` không chứa thông tin để tự đổi sang vùng khác.
+**The `occurred_at` value represents the exact same instant in both queries.** PostgreSQL only changes how it renders the hour and offset when formatting `TIMESTAMPTZ`. `scheduled_at` does not change because `TIMESTAMP WITHOUT TIME ZONE` carries no information to shift to another region.
 
-### Nguy cơ khi gửi giá trị thiếu offset vào cột `TIMESTAMPTZ`
+### Risk When Sending an Offset-Less Value to a `TIMESTAMPTZ` Column
 
-Thử trên chính phiên đó:
+Try on the same session:
 
 ```sql
 SET TIME ZONE 'UTC';
 
 SELECT '2026-07-01 09:00:00'::timestamptz;
--- Tương ứng 2026-07-01T09:00:00Z
+-- Corresponds to 2026-07-01T09:00:00Z
 
 SET TIME ZONE 'Asia/Ho_Chi_Minh';
 
 SELECT '2026-07-01 09:00:00'::timestamptz;
--- Tương ứng 2026-07-01T02:00:00Z
+-- Corresponds to 2026-07-01T02:00:00Z
 ```
 
-Vẫn cùng chuỗi đầu vào, nhưng **hai thời điểm tuyệt đối khác nhau đến bảy giờ**: vì thiếu offset, database phải diễn giải ngày giờ trong múi giờ phiên.
+Same input string, yet **two absolute instants seven hours apart**: because the offset is missing, the database must interpret the date-time in the session timezone.
 
-Ngay cả cách ghi literal cũng quan trọng:
+Even how a literal is written matters:
 
 ```sql
--- Có offset và nêu rõ kiểu thời điểm:
+-- Has offset and specifies the instant type:
 SELECT TIMESTAMPTZ '2026-07-01 09:00:00+07:00';
 
--- Kiểu không có múi giờ: PostgreSQL bỏ qua thông tin offset này
+-- Timezone-less type: PostgreSQL ignores this offset information
 SELECT TIMESTAMP '2026-07-01 09:00:00+07:00';
 ```
 
-Không nên dùng chuỗi không offset cho một sự kiện tuyệt đối rồi trông chờ phiên SQL tự đoán đúng. Dùng `OffsetDateTime`/`Instant` được chuyển đổi tường minh và tham số hóa qua `PreparedStatement` để tránh lỗi và tránh nối chuỗi SQL.
+Do not use offset-less strings for absolute events and hope the SQL session guesses right. Use explicitly converted `OffsetDateTime`/`Instant` parameterized via `PreparedStatement` to prevent errors and avoid SQL string concatenation.
 
-### Vì sao `CURRENT_DATE` có thể khác `LocalDate.now()`?
+### Why Can `CURRENT_DATE` Differ from `LocalDate.now()`?
 
-Giả sử cùng một thời điểm thực là 00:30 ngày 01/01/2027 tại Việt Nam, tương ứng 17:30 ngày 31/12/2026 UTC:
+Suppose the actual instant is 00:30 on 2027-01-01 in Vietnam, corresponding to 17:30 on 2026-12-31 UTC:
 
-- JVM dùng `Asia/Ho_Chi_Minh`: `LocalDate.now()` là ngày 01/01/2027.
-- Phiên PostgreSQL dùng `UTC`: `CURRENT_DATE` là ngày 31/12/2026.
+- JVM using `Asia/Ho_Chi_Minh`: `LocalDate.now()` is 2027-01-01.
+- PostgreSQL session using `UTC`: `CURRENT_DATE` is 2026-12-31.
 
-Cả hai đều hợp lý theo **múi giờ đang dùng**. Vì vậy nên quy định rõ nguồn tạo “ngày hôm nay”: ngày theo vùng nghiệp vụ, theo phiên DB hay theo UTC.
+Both are valid under their **respective active timezones**. Therefore, explicitly define the source of "today": date in the business timezone, DB session, or UTC.
 
-Với PostgreSQL, `CURRENT_TIMESTAMP` trả về thời điểm bắt đầu transaction theo kiểu `TIMESTAMPTZ`; còn `clock_timestamp()` trả thời điểm thực tại lúc gọi. Hai hàm có thể khác nhau trong transaction dài **dù không có lỗi múi giờ**. Không nên quy chênh lệch giữa chúng cho cấu hình zone.
+In PostgreSQL, `CURRENT_TIMESTAMP` returns the transaction start instant as `TIMESTAMPTZ`, whereas `clock_timestamp()` returns the actual wall-clock instant at call time. The two functions can differ inside a long transaction **even with no timezone bug**. Do not attribute differences between them to zone configuration.
 
-## 5. Múi giờ máy chủ: mặc định, phiên và đồng hồ
+## 5. Server Timezone: Default, Session, and Clock
 
-Múi giờ **mặc định** của DB server có thể đóng vai trò khởi tạo cấu hình cho các phiên, nhưng phiên thực tế có thể nhận giá trị khác từ cấu hình database, role/user, tham số kết nối, driver hoặc lệnh SQL sau khi đăng nhập. Vì vậy, nếu đang sửa lỗi lệch giờ, hãy đo **giá trị của đúng connection đang truy vấn**:
+The DB server's **default** timezone can initialize settings for sessions, yet an actual session can receive another value from database config, role/user settings, connection parameters, the driver, or post-login SQL commands. Therefore, when debugging time shifts, inspect the **values on the exact connection executing the query**:
 
 ```sql
 -- PostgreSQL
@@ -205,19 +205,19 @@ SELECT current_setting('TimeZone') AS session_zone,
        clock_timestamp()           AS wall_clock_time;
 ```
 
-Một máy chủ database chạy trong container có timezone hệ điều hành là UTC cũng **không** chứng minh mọi phiên PostgreSQL là UTC. Tương tự, đổi `TimeZone` của một phiên không đổi đồng hồ hệ thống và không đổi toàn bộ phiên khác.
+A database server running in a container with a UTC OS timezone also **does not** prove every PostgreSQL session is UTC. Likewise, changing `TimeZone` on one session does not change the system clock or any other session.
 
-Khi cần dùng timestamp do database tự sinh, phân biệt:
+When using database-generated timestamps, distinguish:
 
-- `DEFAULT CURRENT_TIMESTAMP` trên cột có múi giờ của PostgreSQL biểu thị thời điểm transaction theo đồng hồ phía DB; khi đọc giá trị hiển thị sẽ theo múi giờ phiên.
-- `DEFAULT CURRENT_TIMESTAMP` trên cột `TIMESTAMP WITHOUT TIME ZONE` có thể khiến PostgreSQL chuyển thời điểm sang *giờ địa phương của phiên* rồi bỏ offset khi ép sang cột. Ý nghĩa và cách diễn giải cột về sau phụ thuộc quy ước ứng dụng.
-- `Instant.now()` từ JVM lấy đồng hồ phía ứng dụng; chênh lệch với giá trị DB có thể do thời điểm lấy mẫu, transaction bắt đầu trước đó hoặc đồng hồ các máy lệch nhau.
+- `DEFAULT CURRENT_TIMESTAMP` on a PostgreSQL zoned column captures the transaction instant per the DB clock; when read, display formatting follows the session timezone.
+- `DEFAULT CURRENT_TIMESTAMP` on a `TIMESTAMP WITHOUT TIME ZONE` column causes PostgreSQL to convert the instant to the *session's local time* and drop the offset when casting to the column. Its meaning and subsequent interpretation depend on application convention.
+- `Instant.now()` from the JVM reads the application host's clock; differences from DB values can come from sampling timing, an earlier transaction start, or clock skew between machines.
 
-Nếu ứng dụng cần audit đồng nhất, hãy quyết định **nguồn thời gian chuẩn** (ứng dụng hay DB), dùng kiểu cột phản ánh được thời điểm và duy trì đồng bộ đồng hồ qua hạ tầng. Việc chọn UTC làm múi giờ hiển thị không thể tự khắc phục đồng hồ sai.
+If an application needs consistent auditing, decide on the **authoritative time source** (application or DB), use a column type capable of representing instants, and maintain clock synchronization via infrastructure. Choosing UTC for display cannot fix a skewed clock.
 
-## 6. JDBC thực tế: tách dữ liệu thời điểm khỏi lịch địa phương
+## 6. Practical JDBC: Separating Instant Data from Local Schedules
 
-Ví dụ PostgreSQL sau lưu dấu thời gian phát sinh sự kiện và lịch hẹn theo vùng khác nhau:
+The following PostgreSQL example stores event occurrence timestamps alongside appointments across different regions:
 
 ```sql
 CREATE TABLE event_times (
@@ -228,7 +228,7 @@ CREATE TABLE event_times (
 );
 ```
 
-Dùng `Instant` cho `occurred_at` và `LocalDateTime` cùng mã vùng cho lịch hẹn; JDBC nhận thông tin chuyển đổi rõ ràng:
+Use `Instant` for `occurred_at` and `LocalDateTime` plus region ID for appointments; JDBC receives clear conversion semantics:
 
 ```java
 import java.sql.Connection;
@@ -271,7 +271,7 @@ public class EventTimeDao {
 
             try (ResultSet rs = ps.executeQuery()) {
                 if (!rs.next()) {
-                    throw new SQLException("Không thấy sự kiện id=" + id);
+                    throw new SQLException("Event not found id=" + id);
                 }
 
                 OffsetDateTime stored =
@@ -283,40 +283,40 @@ public class EventTimeDao {
                 ZoneId appointmentZone =
                         ZoneId.of(rs.getString("appointment_zone"));
 
-                System.out.println("Thời điểm: " + occurredAt);
-                System.out.println("Lịch hẹn: " +
-                        appointmentLocal + " tại " + appointmentZone);
+                System.out.println("Instant: " + occurredAt);
+                System.out.println("Appointment: " +
+                        appointmentLocal + " at " + appointmentZone);
             }
         }
     }
 }
 ```
 
-Lý do thiết kế:
+Design rationale:
 
-- `OffsetDateTime` với offset `UTC` tương ứng ánh xạ `TIMESTAMPTZ` thường được hỗ trợ bởi PostgreSQL JDBC. Khi đọc dùng `toInstant()` để so sánh theo thời điểm, bất kể cách hiển thị giờ địa phương.
-- `LocalDateTime` ánh xạ đến `TIMESTAMP WITHOUT TIME ZONE` và không cần múi giờ JVM để “điền” offset.
-- `ZoneId` được lưu riêng vì `TIMESTAMPTZ` không ghi nhớ `Asia/Ho_Chi_Minh` hay `Europe/Paris` là vùng gốc.
-- Không tự chuyển lịch hẹn thành một `Instant` cho đến khi nghiệp vụ đã xác nhận múi giờ và quy tắc xử lý DST của cuộc hẹn.
+- `OffsetDateTime` with `UTC` offset maps to `TIMESTAMPTZ`, which is commonly supported by PostgreSQL JDBC. On read, use `toInstant()` for point-in-time comparisons regardless of local time formatting.
+- `LocalDateTime` maps to `TIMESTAMP WITHOUT TIME ZONE` and does not rely on the JVM timezone to "fill in" an offset.
+- `ZoneId` is stored separately because `TIMESTAMPTZ` does not remember whether `Asia/Ho_Chi_Minh` or `Europe/Paris` was the original region.
+- Do not convert an appointment to an `Instant` until business logic has confirmed its timezone and DST handling rules.
 
-Nếu trường hợp nghiệp vụ quy ước cột `TIMESTAMP WITHOUT TIME ZONE` luôn chứa *giờ UTC*, cần chuyển đổi hai chiều một cách tường minh, thay vì truyền `Instant` trực tiếp cho driver rồi dựa vào cấu hình ngầm:
+If a business case conventions a `TIMESTAMP WITHOUT TIME ZONE` column to always hold *UTC time*, convert explicitly in both directions instead of passing `Instant` directly to the driver and relying on implicit settings:
 
 ```java
 LocalDateTime toDatabaseUtc =
         LocalDateTime.ofInstant(occurredAt, ZoneOffset.UTC);
 ps.setObject(1, toDatabaseUtc);
 
-// Khi đọc lại cùng cột timestamp không múi giờ:
+// When reading back the same timezone-less timestamp column:
 LocalDateTime utcFromDatabase =
         rs.getObject("occurred_at_utc", LocalDateTime.class);
 Instant recovered = utcFromDatabase.toInstant(ZoneOffset.UTC);
 ```
 
-Các dòng này minh họa một **quy ước riêng cho cột**; chúng không áp dụng cho cột `TIMESTAMPTZ` trong ví dụ `event_times` ở trên. Nếu hệ thống chọn quy ước UTC cho kiểu không có múi giờ, mọi thành phần ghi/đọc phải tuân thủ đúng quy ước đó.
+These lines illustrate a **column-specific convention**; they do not apply to the `TIMESTAMPTZ` column in the `event_times` example above. If a system adopts a UTC convention for a timezone-less type, every writer and reader must strictly follow that convention.
 
-## 7. Đặt múi giờ phiên trên JDBC connection một cách kiểm soát
+## 7. Setting the Session Timezone on a JDBC Connection in a Controlled Way
 
-Với PostgreSQL, có thể đặt và kiểm tra múi giờ của **connection hiện tại**:
+With PostgreSQL, you can set and check the timezone of the **current connection**:
 
 ```java
 import java.sql.Connection;
@@ -339,25 +339,25 @@ public static String configurePostgresSessionUtc(
 }
 ```
 
-Đoạn trên là phương thức thành viên của một lớp Java có thể biên dịch khi đặt trong lớp đó; `Connection` do bên gọi cấp và quản lý. Câu lệnh `SET TIME ZONE` tác động lên session này, **không đổi** `ZoneId.systemDefault()`.
+The snippet above is a class method that compiles inside a Java class; the caller provides and manages `Connection`. `SET TIME ZONE` affects this session only and **does not change** `ZoneId.systemDefault()`.
 
-Trong ứng dụng dùng `DataSource`/connection pool, cần đặc biệt chú ý:
+In applications using `DataSource`/connection pools, pay close attention:
 
-1. Nhiều `Connection` logic có thể được cấp từ các kết nối vật lý khác nhau. Thiết lập phiên trên một kết nối không tự lan sang kết nối khác.
-2. Khi trả kết nối về pool, các thay đổi trạng thái phiên có thể còn tồn tại hoặc được pool/driver khôi phục tùy cấu hình. Một request có thể vô tình dùng múi giờ của request trước nếu thiếu chiến lược reset.
-3. Nếu toàn bộ ứng dụng dùng UTC trong phiên, cấu hình **khởi tạo session nhất quán cho mọi kết nối vật lý**, rồi xác minh trên các kết nối lấy từ pool. Nếu cần đổi tạm theo transaction trên PostgreSQL, cân nhắc `SET LOCAL TIME ZONE ...` trong transaction phù hợp để giới hạn phạm vi.
-4. Không ghép trực tiếp múi giờ từ input vào lệnh `SET` vì đó là SQL động. Chỉ sử dụng các mã vùng đã kiểm tra hoặc cấu hình cố định; dùng `ZoneId.of(...)` để xác thực tên vùng ở phía Java.
+1. Multiple logical `Connection` handles may be backed by different physical connections. Setting the session on one connection does not automatically propagate to others.
+2. When returning a connection to the pool, session-state changes may persist or be reset by the pool/driver depending on configuration. A request can accidentally inherit the previous request's timezone if a reset strategy is missing.
+3. If the entire application uses UTC in its sessions, configure **consistent session initialization for all physical connections**, and verify on connections borrowed from the pool. If you need a temporary per-transaction change in PostgreSQL, consider `SET LOCAL TIME ZONE ...` inside an appropriate transaction to scope the change.
+4. Never concatenate raw timezone strings from user input into `SET` statements, as that creates dynamic SQL. Use only validated or fixed configuration zone IDs; validate names on the Java side with `ZoneId.of(...)`.
 
-Cần nhớ driver cũng có thể thiết lập tham số phiên khi tạo kết nối hoặc có tùy chọn chuyển đổi thời gian riêng. Không thể nhìn mỗi timezone máy chạy JVM hay DB server để kết luận chính xác timezone phiên hiện tại.
+Remember that the driver can also set session parameters on connect or apply its own temporal conversion options. You cannot inspect only the JVM host timezone or DB server timezone to conclude the active session timezone accurately.
 
-## 8. MySQL có cách xử lý riêng: `TIMESTAMP` và `DATETIME`
+## 8. MySQL Handles Things Differently: `TIMESTAMP` and `DATETIME`
 
-MySQL không dùng tên kiểu cột giống PostgreSQL cho mọi trường hợp. Về ngữ nghĩa thông dụng:
+MySQL does not use the same column type names as PostgreSQL in all cases. In common semantics:
 
-- `DATETIME` lưu ngày giờ dưới dạng giá trị lịch, không có chuyển đổi tự động theo múi giờ phiên khi ghi/đọc.
-- `TIMESTAMP` được MySQL chuyển từ múi giờ **phiên** sang UTC để lưu và từ UTC sang múi giờ phiên khi đọc. Do đó cùng dữ liệu `TIMESTAMP` có thể hiển thị khác nhau ở các phiên khác nhau.
+- `DATETIME` stores date-time as calendar fields, with no automatic session-timezone conversion on write/read.
+- `TIMESTAMP` is converted by MySQL from the **session** timezone to UTC on storage and from UTC back to the session timezone on retrieval. Thus, the same `TIMESTAMP` data can display differently across different sessions.
 
-Các truy vấn giúp kiểm tra cấu hình:
+Queries to inspect configuration:
 
 ```sql
 -- MySQL
@@ -365,20 +365,20 @@ SELECT @@global.time_zone  AS global_zone,
        @@session.time_zone AS session_zone,
        @@system_time_zone  AS system_zone;
 
-SET time_zone = '+00:00'; -- Chỉ phiên kết nối hiện tại
+SET time_zone = '+00:00'; -- Current connection session only
 
 SELECT @@session.time_zone, NOW(), UTC_TIMESTAMP();
 ```
 
-`@@system_time_zone` phản ánh timezone hệ thống mà MySQL nhận biết; nó không nhất thiết là timezone đang áp dụng cho session khi `@@session.time_zone` hoặc cấu hình global có giá trị khác. `NOW()` thể hiện thời gian theo phiên, còn `UTC_TIMESTAMP()` thể hiện thời gian UTC.
+`@@system_time_zone` reflects the system timezone MySQL detected; it is not necessarily the timezone active for the session when `@@session.time_zone` or global settings specify otherwise. `NOW()` reflects session time, while `UTC_TIMESTAMP()` reflects UTC time.
 
-MySQL Connector/J còn có các thuộc tính liên quan chuyển đổi thời gian (chẳng hạn `connectionTimeZone`, `preserveInstants`, `forceConnectionTimeZoneToSession` ở các phiên bản có hỗ trợ). Chúng **không tương đương** với `-Duser.timezone` hoặc câu `SET time_zone` trong mọi cấu hình. Phải kiểm tra phiên bản driver và các giá trị mặc định của driver đang dùng trước khi khẳng định kết quả. Không tự áp dụng SQL `SET TIME ZONE` của PostgreSQL cho MySQL, hoặc hiểu `TIMESTAMP` của MySQL như `TIMESTAMP WITHOUT TIME ZONE` của PostgreSQL.
+MySQL Connector/J also has temporal conversion properties (such as `connectionTimeZone`, `preserveInstants`, and `forceConnectionTimeZoneToSession` on supporting versions). They are **not equivalent** to `-Duser.timezone` or `SET time_zone` across all setups. Check the driver version and driver defaults in use before asserting results. Do not apply PostgreSQL's `SET TIME ZONE` syntax to MySQL, or treat MySQL `TIMESTAMP` like PostgreSQL `TIMESTAMP WITHOUT TIME ZONE`.
 
-## 9. Tác động lên transaction, truy vấn khoảng thời gian và DST
+## 9. Impact on Transactions, Range Queries, and DST
 
-### 9.1. Lọc khoảng thời gian theo thời điểm thực
+### 9.1. Filtering Time Ranges by Actual Instants
 
-Với cột `TIMESTAMPTZ`, truy vấn “các sự kiện xảy ra trong ngày 01/07/2026 tại Việt Nam” phải chuyển **ranh giới ngày ở Việt Nam** thành hai `Instant` trước khi query. Không nên gửi hai chuỗi `2026-07-01 00:00` và `2026-07-02 00:00` vào cột có múi giờ rồi trông chờ session tự chọn vùng.
+On a `TIMESTAMPTZ` column, querying "events occurring on 2026-07-01 in Vietnam" must convert **the day boundaries in Vietnam** into two `Instant` values before querying. Do not send strings like `2026-07-01 00:00` and `2026-07-02 00:00` into a zoned column and rely on the session to pick a zone.
 
 ```java
 import java.time.Instant;
@@ -407,13 +407,13 @@ try (PreparedStatement ps = conn.prepareStatement(sql)) {
 }
 ```
 
-Cách dùng khoảng **[đầu ngày, đầu ngày kế tiếp)** vừa tránh vấn đề giây cuối cùng/độ chính xác phần giây, vừa hoạt động với những ngày chỉ có 23 hoặc 25 giờ do DST. `atStartOfDay(zone)` xác định thời điểm bắt đầu ngày hợp lệ theo quy tắc vùng, không giả định mọi ngày luôn có 24 giờ.
+Using **[start of day, start of next day)** avoids end-of-day fractional-second precision problems and works on days lasting 23 or 25 hours due to DST. `atStartOfDay(zone)` resolves the valid start instant according to zone rules without assuming every day is always 24 hours.
 
-### 9.2. Lịch hẹn theo giờ địa phương có thể nhập nhằng
+### 9.2. Local-Time Appointments Can Be Ambiguous
 
-Ví dụ `2026-11-01 01:30` tại `America/New_York` nằm trong khoảng đồng hồ được chỉnh lùi; giờ này có hai offset hợp lệ. Nếu chỉ lưu `LocalDateTime` rồi gán tùy tiện timezone mặc định JVM, hệ thống có thể chọn sai một trong hai thời điểm.
+For example, `2026-11-01 01:30` in `America/New_York` falls within the clock fall-back window; this time has two valid offsets. Storing only `LocalDateTime` and implicitly applying the JVM default timezone can pick the wrong instant.
 
-Có thể kiểm tra trước khi chốt lịch hẹn:
+You can validate before confirming an appointment:
 
 ```java
 import java.time.LocalDateTime;
@@ -428,48 +428,48 @@ List<ZoneOffset> candidates =
         zone.getRules().getValidOffsets(local);
 
 if (candidates.size() == 0) {
-    throw new IllegalArgumentException("Giờ địa phương không tồn tại");
+    throw new IllegalArgumentException("Local time does not exist");
 }
 if (candidates.size() > 1) {
-    throw new IllegalArgumentException("Giờ địa phương nhập nhằng");
+    throw new IllegalArgumentException("Local time is ambiguous");
 }
 ```
 
-Đây là kiểm tra trước khi chuyển đổi lịch thành thời điểm. Hai cấu hình timezone JVM/DB giống nhau cũng không thay thế được quyết định nghiệp vụ khi gặp gap hoặc overlap của DST.
+This checks before converting a schedule to an instant. Even identical JVM and DB timezone configurations cannot replace a business decision when encountering a DST gap or overlap.
 
-## 10. Ma trận chẩn đoán khi bị lệch giờ
+## 10. Diagnostic Matrix for Time Shifts
 
-| Triệu chứng | Nơi cần kiểm tra trước | Cách xử lý |
+| Symptom | Where to check first | How to handle |
 |---|---|---|
-| `LocalDateTime.now()` trên app lệch giờ so với người dùng | `ZoneId.systemDefault()`, vùng thực của người dùng | Dùng `ZoneId` nghiệp vụ tường minh khi tạo ngày giờ địa phương |
-| `CURRENT_DATE` từ DB khác ngày trên ứng dụng | Múi giờ phiên và JVM, thời điểm thực đang gần nửa đêm | Chọn rõ nguồn xác định “ngày hôm nay” |
-| Một `TIMESTAMPTZ` hiển thị khác nhau trong hai SQL clients | `SHOW TIME ZONE` trên từng phiên | So sánh `Instant`/UTC, không so chuỗi hiển thị |
-| Cùng chuỗi ngày giờ không offset đưa vào `TIMESTAMPTZ` tạo hai thời điểm khác nhau | Múi giờ phiên lúc insert/ép kiểu | Truyền giá trị có offset, tham số SQL kiểu phù hợp |
-| Cột `TIMESTAMP WITHOUT TIME ZONE` đọc qua API cũ lệch giờ | `getTimestamp`/`setTimestamp`, JVM zone, driver | Dùng `LocalDateTime` và `getObject`/`setObject`, xác định quy ước cột |
-| Lỗi chỉ xuất hiện khi lấy lại connection từ pool | Cấu hình phiên sau khi borrow/return | Đặt hoặc reset session thống nhất, đo giá trị của connection thực |
-| Ứng dụng và DB cùng UTC nhưng thời gian “hiện tại” khác nhau | Đồng hồ hệ điều hành, đồng bộ thời gian, transaction start | Đồng bộ clock, chọn một nguồn thời gian đáng tin cậy |
-| Lịch hẹn đổi giờ khi đến ngày DST | `ZoneId` và quy tắc gap/overlap | Giữ lịch địa phương kèm zone; quy định chính sách xử lý DST |
+| `LocalDateTime.now()` in app shifts compared to user | `ZoneId.systemDefault()`, user's actual region | Pass explicit business `ZoneId` when creating local date-times |
+| `CURRENT_DATE` from DB differs from app date | Session and JVM timezones, current time near midnight | Choose an explicit source for determining "today" |
+| A `TIMESTAMPTZ` displays differently in two SQL clients | `SHOW TIME ZONE` on each session | Compare `Instant`/UTC, not formatted display strings |
+| Same offset-less string inserted into `TIMESTAMPTZ` produces two different instants | Session timezone during insert/cast | Pass values with offset and properly typed SQL parameters |
+| `TIMESTAMP WITHOUT TIME ZONE` read via legacy API shifts hours | `getTimestamp`/`setTimestamp`, JVM zone, driver | Use `LocalDateTime` with `getObject`/`setObject`, define column convention |
+| Bug occurs only when reusing a connection from pool | Session config after borrow/return | Set or reset session consistently; measure on actual connection |
+| App and DB both use UTC yet "current" time differs | OS clock, time sync, transaction start | Synchronize clocks and choose one reliable time source |
+| Appointment shifts by an hour on DST day | `ZoneId` and gap/overlap rules | Store local schedule with zone; define DST handling policy |
 
-### Bài kiểm thử tích hợp nhỏ có giá trị lớn
+### Small Integration Tests with High Value
 
-Trên chính driver/DBMS của dự án, nên kiểm tra các tình huống sau:
+On your project's exact driver/DBMS, verify the following scenarios:
 
-1. Ghi `Instant.parse("2026-07-01T02:00:00Z")` vào cột biểu diễn thời điểm, đọc lại và khẳng định `expected.equals(actual)` theo `Instant`; không so chuỗi offset.
-2. Trên hai connection có session timezone khác nhau (`UTC` và `Asia/Ho_Chi_Minh`), bảo đảm giá trị thời điểm đọc ra không đổi; trong SQL có thể hiển thị giờ khác.
-3. Đọc/ghi một `LocalDateTime.of(2026, 7, 1, 9, 0)` qua cột không có timezone và xác nhận phần ngày giờ không tự thay đổi vì đổi session.
-4. Chạy ứng dụng với hai cấu hình `-Duser.timezone` khác nhau; kiểm tra ánh xạ JDBC đã chọn không vô tình phụ thuộc mặc định JVM.
-5. Kiểm tra connection lấy từ pool sau khi một request đã đổi timezone phiên; xác nhận trạng thái phiên đáp ứng cấu hình chuẩn.
-6. Kiểm tra ngày có DST và độ chính xác phần giây của cột (millisecond/microsecond/nanosecond tùy DB) để tránh khẳng định equality vượt quá độ chính xác DB lưu được.
+1. Write `Instant.parse("2026-07-01T02:00:00Z")` to an instant-representing column, read it back, and assert `expected.equals(actual)` as `Instant`; do not compare offset strings.
+2. Across two connections with different session timezones (`UTC` and `Asia/Ho_Chi_Minh`), ensure the retrieved instant does not change, even though SQL displays different hours.
+3. Read/write `LocalDateTime.of(2026, 7, 1, 9, 0)` through a timezone-less column and confirm the date-time fields do not alter when changing sessions.
+4. Run the application under two different `-Duser.timezone` settings; verify your chosen JDBC mapping does not inadvertently rely on the JVM default.
+5. Check a connection borrowed from the pool after a request changed its session timezone; confirm the session state matches standard config.
+6. Test DST transition days and column fractional-second precision (millisecond/microsecond/nanosecond depending on DB) to avoid equality assertions finer than DB storage allows.
 
-Mỗi phép thử phải ghi nhận **kiểu cột**, **phiên bản driver**, **múi giờ JVM**, **múi giờ session**, **giá trị Java trước/sau**, thay vì chỉ chụp màn hình SQL client.
+Every test should record the **column type**, **driver version**, **JVM timezone**, **session timezone**, and **before/after Java values**, rather than relying solely on SQL client screenshots.
 
-## 11. Nguyên tắc thiết kế bền vững
+## 11. Sustainable Design Principles
 
-1. Với sự kiện đã xảy ra, thể hiện trong Java bằng `Instant`; chọn cột có ngữ nghĩa thời điểm và ánh xạ JDBC rõ ràng, thường thông qua `OffsetDateTime` khi hệ quản trị/driver hỗ trợ.
-2. Với lịch hẹn, giờ mở cửa hay ngày sinh, giữ `LocalDateTime`, `LocalTime` hoặc `LocalDate` theo đúng nghiệp vụ; lưu mã `ZoneId` riêng nếu lịch gắn với vùng địa lý.
-3. Đừng dựa vào timezone mặc định JVM để chuyển đổi dữ liệu của người dùng; truyền `ZoneId` hoặc `ZoneOffset` đúng yêu cầu.
-4. Đo múi giờ **session trên chính JDBC connection** vì cấu hình server, driver và connection pool có thể khác giả định.
-5. Phân biệt **thời gian biểu diễn** với **đồng hồ thực**; UTC giúp chuẩn hóa cách diễn giải nhưng không tự đồng bộ hai máy.
-6. Dùng `PreparedStatement` với kiểu `java.time` phù hợp; kiểm thử round-trip và các trường hợp DST trên DBMS/driver ứng dụng thật sự sử dụng.
+1. For events that occurred, represent them in Java with `Instant`; pick a column with instant semantics and a clear JDBC mapping, typically via `OffsetDateTime` when supported by the DBMS/driver.
+2. For appointments, opening hours, or birth dates, keep `LocalDateTime`, `LocalTime`, or `LocalDate` per business meaning; store `ZoneId` separately if tied to a geographical region.
+3. Never rely on the JVM default timezone to convert user data; pass the required `ZoneId` or `ZoneOffset` explicitly.
+4. Measure the **session timezone on the actual JDBC connection**, because server, driver, and pool settings may differ from assumptions.
+5. Distinguish **time representation** from the **real clock**; UTC standardizes interpretation, but does not synchronize two hosts' clocks.
+6. Use `PreparedStatement` with matching `java.time` types; verify round-trips and DST edge cases on the DBMS and driver your application actually runs.
 
-Một hệ thống JDBC đáng tin cậy không cần ép mọi ngày giờ thành UTC. Điều cần thiết là xác định chính xác trường nào đại diện **thời điểm tuyệt đối**, trường nào đại diện **giờ lịch địa phương**, và mỗi lớp JVM, session, DB server đang tham gia vào phép chuyển đổi nào.
+A reliable JDBC system does not need to force every date and time into UTC. What matters is identifying precisely which fields represent **absolute instants**, which represent **local calendar/clock times**, and how the JVM, session, and DB server participate in each conversion.

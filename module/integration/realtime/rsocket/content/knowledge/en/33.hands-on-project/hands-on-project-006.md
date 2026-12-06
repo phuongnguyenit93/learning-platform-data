@@ -1,30 +1,30 @@
-# Thực hành: Bảo vệ dịch vụ bằng JWT và phân quyền theo route
+# Hands-On: Securing Services with JWT and Route-Based Authorization
 
-Trong bài thực hành này, bạn xây dựng một RSocket service bằng Spring Boot, xác thực client bằng JSON Web Token (JWT) do một Identity Provider (IdP) tin cậy phát hành và giới hạn quyền theo từng route. Client có thể đọc đơn hàng khi token có scope `orders.read`, nhưng chỉ được tạo đơn hàng khi có thêm scope `orders.write`.
+In this hands-on lab, you build a Spring Boot RSocket service that authenticates clients using JSON Web Tokens (JWTs) issued by a trusted Identity Provider (IdP) and enforces per-route authorization. Clients can read orders when their token has the `orders.read` scope, but can create orders only when it also includes the `orders.write` scope.
 
-Bạn sẽ hoàn thành một luồng bảo mật từ đầu đến cuối: IdP cấp access token, client gửi bearer token trong RSocket authentication metadata, server xác minh chữ ký và claims, Spring Security tạo `Authentication`, rồi authorization matcher quyết định request có được chuyển đến `@MessageMapping` handler hay không.
+You will implement an end-to-end security flow: the IdP issues an access token, the client sends the bearer token in RSocket authentication metadata, the server verifies the signature and claims, Spring Security builds an `Authentication`, and the authorization matcher decides whether the request may reach the `@MessageMapping` handler.
 
-## 1. Kết quả cần đạt
+## 1. Learning Outcomes
 
-Sau khi hoàn thành, ứng dụng có hai route:
+Once completed, the application exposes two routes:
 
-| Route | Scope bắt buộc | Hành vi |
+| Route | Required Scope | Behavior |
 |---|---|---|
-| `orders.read` | `orders.read` | Đọc thông tin đơn hàng. |
-| `orders.write` | `orders.write` | Tạo đơn hàng mới. |
-| Route khác | Không được cấp mặc định | Bị từ chối. |
+| `orders.read` | `orders.read` | Reads order details. |
+| `orders.write` | `orders.write` | Creates a new order. |
+| Other routes | Not granted by default | Denied. |
 
-Các trường hợp cần chứng minh:
+Cases to verify:
 
-- Token hợp lệ có `orders.read` gọi được `orders.read`.
-- Token chỉ có `orders.read` không gọi được `orders.write`.
-- Token có cả hai scope gọi được cả hai route.
-- Token sai chữ ký, hết hạn, sai issuer hoặc sai audience không được xác thực.
-- Request không có token hoặc route chưa được cấp quyền bị từ chối.
+- A valid token with `orders.read` can invoke `orders.read`.
+- A token with only `orders.read` cannot invoke `orders.write`.
+- A token with both scopes can invoke both routes.
+- Tokens with an invalid signature, expired timestamp, wrong issuer, or wrong audience fail authentication.
+- Requests without a token or targeting an unauthorized route are rejected.
 
-Phạm vi lab dùng một danh tính cho mỗi RSocket connection và gửi JWT trong SETUP metadata. Phần mở rộng cuối bài trình bày cách xác thực ở từng request khi nhiều người dùng chia sẻ một connection.
+The lab scope uses one identity per RSocket connection and sends the JWT in `SETUP` metadata. An extension section at the end explains how to authenticate per request when multiple users share a single connection.
 
-## 2. Kiến trúc và luồng xử lý
+## 2. Architecture and Processing Flow
 
 ```text
 Client application                  Identity Provider
@@ -53,26 +53,26 @@ PayloadSocketAcceptorInterceptor
 @MessageMapping handler
 ```
 
-JWT là access token do IdP phát hành và ký. RSocket server đóng vai trò resource server: nó xác minh token bằng khóa công khai/JWK của issuer và dùng claims đã được xác minh để tạo authorities. Server không tin các scope hoặc role do client tự gửi trong payload.
+A JWT is an access token issued and signed by an IdP. The RSocket server acts as a resource server: it verifies the token using the issuer's public keys/JWK and uses the verified claims to build authorities. The server never trusts scopes or roles self-asserted by the client in payloads.
 
-## 3. Chuẩn bị môi trường
+## 3. Environment Preparation
 
-Bạn cần:
+You need:
 
-- JDK tương thích với Spring Boot version của dự án.
-- Spring Boot với RSocket server support.
-- Một IdP hỗ trợ OAuth 2.0/OIDC và phát hành JWT access token.
-- Một client có thể gọi RSocket bằng TCP hoặc WebSocket.
-- Một issuer URI, audience và hai scope `orders.read`, `orders.write` được cấu hình tại IdP.
+- A JDK compatible with your project's Spring Boot version.
+- Spring Boot with RSocket server support.
+- An IdP supporting OAuth 2.0/OIDC and issuing JWT access tokens.
+- A client capable of calling RSocket over TCP or WebSocket.
+- An issuer URI, audience, and two scopes (`orders.read`, `orders.write`) configured at the IdP.
 
-Tạo một resource/API ở IdP với audience `rsocket-api`. Cấu hình client hoặc user được phép nhận các scope sau:
+Create a resource/API in the IdP with audience `rsocket-api`. Configure the client or user to be allowed the following scopes:
 
-| Scope | Ý nghĩa |
+| Scope | Meaning |
 |---|---|
-| `orders.read` | Được đọc đơn hàng. |
-| `orders.write` | Được tạo/cập nhật đơn hàng. |
+| `orders.read` | Permitted to read orders. |
+| `orders.write` | Permitted to create/update orders. |
 
-Một JWT access token phù hợp có các claim khái niệm như sau:
+A suitable JWT access token conceptually contains these claims:
 
 ```json
 {
@@ -85,20 +85,20 @@ Một JWT access token phù hợp có các claim khái niệm như sau:
 }
 ```
 
-Đây chỉ là payload minh họa, không phải token có thể dùng để đăng nhập. IdP phải ký token bằng khóa đáng tin cậy; server kiểm tra chữ ký và claims bằng metadata/JWK của issuer.
+This is an illustrative payload only, not a real token usable for authentication. The IdP must sign the token with a trusted key; the server validates signatures and claims using the issuer's metadata/JWK.
 
-Đặt các giá trị cấu hình qua biến môi trường:
+Provide configuration values via environment variables:
 
 ```text
 JWT_ISSUER_URI=https://identity.example/realms/rsocket-lab
 JWT_AUDIENCE=rsocket-api
 ```
 
-Không hard-code client secret, private signing key hoặc access token trong source code, file cấu hình được commit hay log.
+Never hardcode client secrets, private signing keys, or access tokens in source code, committed configuration files, or logs.
 
-## 4. Tạo project và thêm dependency
+## 4. Creating the Project and Adding Dependencies
 
-Tạo Spring Boot application có RSocket server và Spring Security. Với Spring Boot 3.x, dependency Gradle có thể khai báo như sau:
+Create a Spring Boot application with RSocket server and Spring Security. With Spring Boot 3.x, Gradle dependencies can be declared as follows:
 
 ```kotlin
 dependencies {
@@ -112,7 +112,7 @@ dependencies {
 }
 ```
 
-Nếu dùng Maven, thêm các dependency tương đương:
+If using Maven, add the equivalent dependencies:
 
 ```xml
 <dependencies>
@@ -135,11 +135,11 @@ Nếu dùng Maven, thêm các dependency tương đương:
 </dependencies>
 ```
 
-Để Spring Boot BOM quản lý phiên bản các thư viện. Không tự trộn Spring Security, Spring Framework, Reactor và RSocket Java từ các dòng phiên bản không tương thích. Với Spring Boot 4, starter OAuth2 Resource Server được đặt tên `spring-boot-starter-security-oauth2-resource-server`; dùng đúng tọa độ theo major version của dự án.
+Let the Spring Boot BOM manage library versions. Do not mix incompatible major versions of Spring Security, Spring Framework, Reactor, and RSocket Java. With Spring Boot 4, the OAuth2 Resource Server starter is named `spring-boot-starter-security-oauth2-resource-server`; use the exact coordinates matching your project's major version.
 
-## 5. Cấu hình RSocket server và JWT issuer
+## 5. Configuring the RSocket Server and JWT Issuer
 
-Tạo `src/main/resources/application.yml`:
+Create `src/main/resources/application.yml`:
 
 ```yaml
 spring:
@@ -154,11 +154,11 @@ app:
       audience: ${JWT_AUDIENCE:rsocket-api}
 ```
 
-Ví dụ này chạy RSocket TCP trên cổng `7000`. Nếu ứng dụng cần WebSocket, cấu hình transport và mapping path theo cách triển khai Spring Boot; phần authentication/authorization của RSocket vẫn sử dụng cùng security interceptor.
+This example runs RSocket TCP on port `7000`. If your application needs WebSocket, configure the transport and mapping path per Spring Boot conventions; RSocket authentication and authorization still use the same security interceptor.
 
-## 6. Xác minh chữ ký, issuer, thời hạn và audience
+## 6. Verifying Signature, Issuer, Expiration, and Audience
 
-Tạo `JwtDecoderConfiguration.java`:
+Create `JwtDecoderConfiguration.java`:
 
 ```java
 @Configuration
@@ -196,7 +196,7 @@ public class JwtDecoderConfiguration {
 }
 ```
 
-Các import chính:
+Key imports:
 
 ```java
 import org.springframework.beans.factory.annotation.Value;
@@ -212,13 +212,13 @@ import org.springframework.security.oauth2.jwt.NimbusReactiveJwtDecoder;
 import org.springframework.security.oauth2.jwt.ReactiveJwtDecoder;
 ```
 
-`withIssuerLocation(...)` tìm cấu hình issuer/JWK Set URI theo OIDC/OAuth metadata và xác minh chữ ký token bằng khóa tin cậy. `JwtValidators.createDefaultWithIssuer(...)` kiểm tra issuer và các điều kiện thời gian mặc định như `exp`/`nbf`. Validator bổ sung kiểm tra `aud` chứa `rsocket-api`, để token phát hành cho API khác không thể dùng nhầm ở RSocket service này.
+`withIssuerLocation(...)` discovers the issuer configuration/JWK Set URI via OIDC/OAuth metadata and verifies token signatures against trusted keys. `JwtValidators.createDefaultWithIssuer(...)` checks the issuer and default timestamp claims such as `exp`/`nbf`. The additional validator verifies that `aud` contains `rsocket-api` so tokens issued for other APIs cannot be misused against this RSocket service.
 
-Nếu hệ thống đã dùng cấu hình mặc định của Spring Boot và không cần validator audience tùy chỉnh, có thể khai báo `ReactiveJwtDecoder` từ `ReactiveJwtDecoders.fromIssuerLocation(issuerUri)`. Với API production, nên xác định rõ audience cần chấp nhận.
+If your system relies on Spring Boot's default configuration without a custom audience validator, you can declare a `ReactiveJwtDecoder` via `ReactiveJwtDecoders.fromIssuerLocation(issuerUri)`. For production APIs, always enforce the expected audience explicitly.
 
-## 7. Bật RSocket Security và phân quyền theo route
+## 7. Enabling RSocket Security and Route Authorization
 
-Tạo `RSocketSecurityConfiguration.java`:
+Create `RSocketSecurityConfiguration.java`:
 
 ```java
 @Configuration
@@ -246,7 +246,7 @@ public class RSocketSecurityConfiguration {
 }
 ```
 
-Các import chính:
+Key imports:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -257,22 +257,22 @@ import org.springframework.security.rsocket.core.PayloadSocketAcceptorIntercepto
 import org.springframework.security.config.Customizer;
 ```
 
-Ý nghĩa từng rule:
+Meaning of each rule:
 
-1. `.setup().authenticated()` yêu cầu kết nối được xác thực khi SETUP. Client phải gửi bearer token hợp lệ trong authentication metadata của SETUP.
-2. `.route("orders.read").hasAuthority("SCOPE_orders.read")` chỉ cho phép principal có scope đọc.
-3. `.route("orders.write").hasAuthority("SCOPE_orders.write")` chỉ cho phép principal có scope ghi.
-4. `.anyRequest().denyAll()` từ chối request có routing metadata nhưng không khớp rule cụ thể.
-5. `.anyExchange().denyAll()` từ chối exchange/payload không khớp các rule trước, kể cả trường hợp không có metadata route.
-6. `.jwt(Customizer.withDefaults())` bật JWT bearer authentication metadata converter và dùng `ReactiveJwtDecoder` bean để xác thực token.
+1. `.setup().authenticated()` requires the connection to be authenticated during SETUP. The client must send a valid bearer token in SETUP authentication metadata.
+2. `.route("orders.read").hasAuthority("SCOPE_orders.read")` allows only principals holding the read scope.
+3. `.route("orders.write").hasAuthority("SCOPE_orders.write")` allows only principals holding the write scope.
+4. `.anyRequest().denyAll()` denies requests that have routing metadata but match no explicit rule.
+5. `.anyExchange().denyAll()` denies exchanges/payloads that do not match earlier rules, including those without routing metadata.
+6. `.jwt(Customizer.withDefaults())` enables the JWT bearer authentication metadata converter and uses the `ReactiveJwtDecoder` bean to validate tokens.
 
-Spring Security xử lý các rule theo thứ tự khai báo; rule cụ thể phải đứng trước rule tổng quát. Mặc định JWT authority converter ánh xạ scope thành authority có tiền tố `SCOPE_`. Vì vậy scope `orders.read` trở thành `SCOPE_orders.read`.
+Spring Security evaluates rules in declaration order; specific rules must precede catch-all rules. By default, the JWT authority converter maps scopes to authorities prefixed with `SCOPE_`. Thus, scope `orders.read` becomes `SCOPE_orders.read`.
 
-### Spring Boot tự đăng ký security interceptor
+### Spring Boot Auto-Registering the Security Interceptor
 
-Khi dùng đúng dependency Spring Boot RSocket và Spring Security RSocket, auto-configuration đăng ký security interceptor vào RSocket server. Nếu tự tạo server hoặc không dùng Boot auto-configuration, cần gắn `SecuritySocketAcceptorInterceptor` vào `SocketAcceptor` pipeline theo API của phiên bản đang dùng. Chỉ tạo bean cấu hình mà server không sử dụng thì các request sẽ không đi qua security chain.
+When using the proper Spring Boot RSocket and Spring Security RSocket dependencies, auto-configuration registers the security interceptor with the RSocket server. If you construct a server manually or bypass Boot auto-configuration, attach `SecuritySocketAcceptorInterceptor` to the `SocketAcceptor` pipeline according to your version's API. Declaring the configuration bean without wiring it into the server leaves requests unprotected by the security chain.
 
-Với Spring Boot server tùy chỉnh, cách tích hợp thường dùng là đăng ký interceptor do Spring Security cung cấp qua `RSocketServerCustomizer`:
+For customized Spring Boot servers, the standard integration approach is registering the Spring Security interceptor via `RSocketServerCustomizer`:
 
 ```java
 @Bean
@@ -283,18 +283,18 @@ RSocketServerCustomizer springSecurityRSocketSecurity(
 }
 ```
 
-Không thêm customizer này nếu auto-configuration đã đăng ký interceptor cho server hiện tại; tránh đăng ký lặp. Với server builder tự quản lý ngoài Boot, gắn cùng interceptor vào `SocketAcceptor` trước khi bind transport.
+Do not add this customizer if auto-configuration has already registered the interceptor on the active server; avoid double registration. For manually managed server builders outside Boot, attach the same interceptor to `SocketAcceptor` before binding the transport.
 
-Import cho ví dụ customizer:
+Imports for the customizer example:
 
 ```java
 import org.springframework.boot.rsocket.server.RSocketServerCustomizer;
 import org.springframework.security.rsocket.core.SecuritySocketAcceptorInterceptor;
 ```
 
-## 8. Tạo DTO cho hai thao tác
+## 8. Creating DTOs for the Two Operations
 
-Tạo các record đơn giản:
+Create simple records:
 
 ```java
 public record OrderQuery(String orderId) {}
@@ -309,13 +309,13 @@ public record OrderView(
 ) {}
 ```
 
-`OrderQuery` là payload đọc. `CreateOrder` là payload tạo đơn hàng. `OrderView` là kết quả trả về cho client.
+`OrderQuery` is the read payload. `CreateOrder` is the order creation payload. `OrderView` is the response returned to the client.
 
-Trong project thật, bổ sung validation cho ID, số tiền, currency, giới hạn nghiệp vụ và kiểm tra quyền truy cập từng tài nguyên. Route scope chỉ xác định caller có được phép gọi loại thao tác; nó không tự chứng minh caller được truy cập mọi đơn hàng hoặc tenant.
+In a real project, add validation for IDs, amounts, currencies, and business limits, and enforce per-resource access control. Route scopes only establish whether a caller may invoke an operation type; they do not prove the caller is authorized to access every order or tenant.
 
-## 9. Tạo RSocket controller
+## 9. Creating the RSocket Controller
 
-Tạo `OrdersRSocketController.java`:
+Create `OrdersRSocketController.java`:
 
 ```java
 @Controller
@@ -345,9 +345,9 @@ public class OrdersRSocketController {
 }
 ```
 
-Handler không tự parse JWT. Security interceptor xác thực bearer metadata và đặt principal vào security context trước khi request được chuyển tới handler. Có thể dùng principal đã xác thực để ghi nhận actor hoặc kiểm tra quyền ở cấp domain.
+The handler does not parse JWTs manually. The security interceptor validates bearer metadata and populates the principal in the security context before dispatching to the handler. You can use the authenticated principal to record the actor or enforce domain-level authorization.
 
-Một `OrderService` minh họa có thể trả dữ liệu giả trong lab:
+An illustrative `OrderService` can return stubbed data in the lab:
 
 ```java
 @Service
@@ -368,13 +368,13 @@ public class OrderService {
 }
 ```
 
-Đây là service minh họa để tập trung vào security. Khi thay bằng database, hãy dùng reactive driver và không gọi blocking I/O trực tiếp trên Netty event loop.
+This is a minimal service to keep the focus on security. When replacing it with a database, use reactive drivers and never execute blocking I/O directly on the Netty event loop.
 
-## 10. Lấy JWT từ Identity Provider
+## 10. Obtaining a JWT from the Identity Provider
 
-Client cần một access token được IdP phát hành cho audience `rsocket-api` và có scope phù hợp. Với service-to-service, có thể dùng Client Credentials nếu IdP cho phép. Với ứng dụng người dùng, ưu tiên Authorization Code + PKCE theo chính sách OAuth/OIDC của hệ thống.
+The client needs an access token issued by the IdP for audience `rsocket-api` with the required scopes. For service-to-service workloads, Client Credentials may be used if allowed by the IdP. For user-facing applications, prefer Authorization Code + PKCE according to your OAuth/OIDC policy.
 
-Ví dụ lệnh lấy token theo Client Credentials; endpoint và tham số cụ thể phụ thuộc IdP:
+Example command using Client Credentials; exact endpoints and parameters depend on the IdP:
 
 ```bash
 curl --fail --silent --show-error \
@@ -384,13 +384,13 @@ curl --fail --silent --show-error \
   "$TOKEN_ENDPOINT"
 ```
 
-Token chỉ có `orders.read` dùng để thử route đọc. Lấy thêm một token có `orders.read orders.write` để thử cả hai route. Không bật password grant chỉ để làm lab nếu IdP không yêu cầu; không đưa client secret vào lệnh lưu trong shell history hoặc log CI.
+Use a token with only `orders.read` to test the read route. Fetch another token with `orders.read orders.write` to test both routes. Do not enable the password grant just for the lab unless the IdP requires it; never place client secrets in commands captured in shell history or CI logs.
 
-Kiểm tra các claim đã được IdP cấp bằng công cụ phù hợp trong môi trường phát triển. Không tin kết quả decode payload bằng mắt như bằng chứng chữ ký hợp lệ; chỉ server xác minh chữ ký, issuer, audience và thời hạn mới quyết định token được chấp nhận.
+Inspect issued claims with an appropriate tool during development. Never treat visually decoding a payload as proof of a valid signature; only server-side verification of signature, issuer, audience, and expiration determines token acceptance.
 
-## 11. Gửi JWT trong RSocket SETUP metadata
+## 11. Sending the JWT in RSocket SETUP Metadata
 
-Với mô hình một user/service identity trên mỗi connection, gửi token lúc tạo connection. Spring Security hỗ trợ Bearer Token Authentication Metadata Extension.
+In the single-user/service-identity-per-connection model, send the token when establishing the connection. Spring Security supports the Bearer Token Authentication Metadata Extension.
 
 ```java
 MimeType authenticationMimeType = MimeTypeUtils.parseMimeType(
@@ -403,7 +403,7 @@ Mono<RSocketRequester> requesterMono = RSocketRequester.builder()
     .connectTcp("localhost", 7000);
 ```
 
-Các import chính:
+Key imports:
 
 ```java
 import org.springframework.messaging.rsocket.RSocketRequester;
@@ -413,13 +413,13 @@ import org.springframework.util.MimeTypeUtils;
 import io.rsocket.metadata.WellKnownMimeType;
 ```
 
-`BearerTokenMetadata` đóng gói JWT theo bearer authentication metadata format. MIME type là `message/x.rsocket.authentication.v0`. Token được xác thực trong SETUP; các request trên connection dùng identity đã được xác thực đó.
+`BearerTokenMetadata` wraps the JWT in the bearer authentication metadata format. The MIME type is `message/x.rsocket.authentication.v0`. The token is authenticated during SETUP; subsequent requests on that connection inherit the authenticated identity.
 
-Không chia sẻ một requester đã xác thực bằng token của Alice cho Bob nếu server đang dùng authentication ở SETUP. Mọi request trên connection đó sẽ mang security context gắn với Alice.
+Never share a requester authenticated with Alice's token for Bob's requests when the server uses SETUP-level authentication. Every request on that connection will carry Alice's security context.
 
-## 12. Gọi route đã được bảo vệ
+## 12. Calling Protected Routes
 
-Sau khi kết nối thành công, client gọi route như bình thường:
+Once connected, the client invokes routes normally:
 
 ```java
 RSocketRequester requester = requesterMono.block();
@@ -430,7 +430,7 @@ Mono<OrderView> order = requester
     .retrieveMono(OrderView.class);
 ```
 
-Nếu token có scope `orders.read`, request được authorization matcher cho phép. Để gọi route ghi:
+If the token holds the `orders.read` scope, the authorization matcher allows the request. To invoke the write route:
 
 ```java
 Mono<OrderView> created = requester
@@ -439,32 +439,32 @@ Mono<OrderView> created = requester
     .retrieveMono(OrderView.class);
 ```
 
-Nếu token chỉ có `orders.read`, request ghi bị từ chối trước khi `OrderService.create(...)` được gọi. Không nên dựa vào UI để ẩn nút ghi; server luôn phải kiểm tra quyền.
+If the token holds only `orders.read`, the write request is rejected before `OrderService.create(...)` is invoked. Never rely on the UI hiding a write button; the server must always enforce authorization.
 
-Trong code production, tránh gọi `.block()` trên event-loop hoặc trong reactive request path. Ví dụ ở đây block chỉ để minh họa ranh giới kết nối trong một chương trình client đồng bộ. Nếu client cũng là ứng dụng reactive, compose `Mono<RSocketRequester>` với các request thay vì block.
+In production code, avoid calling `.block()` on event-loop threads or inside reactive request paths. Blocking here only illustrates the connection boundary in a synchronous client program. If the client is also reactive, compose `Mono<RSocketRequester>` with downstream requests instead of blocking.
 
-## 13. Kiểm thử với các loại token
+## 13. Testing with Various Token Scenarios
 
-Tạo integration test dùng token do test IdP phát hành hoặc test fixture ký bằng khóa riêng của test. Không dùng JWT giả chỉ có ba đoạn base64 nhưng không có chữ ký hợp lệ để chứng minh authentication thành công.
+Write integration tests using tokens issued by a test IdP or test fixtures signed with a test private key. Never use fake JWTs consisting of three base64 segments without a valid signature to claim authentication works.
 
-Ma trận kiểm thử:
+Test matrix:
 
-| Token | Route | Kết quả mong đợi |
+| Token | Route | Expected Outcome |
 |---|---|---|
-| Hợp lệ, scope `orders.read` | `orders.read` | Thành công. |
-| Hợp lệ, scope `orders.read` | `orders.write` | Bị từ chối. |
-| Hợp lệ, scope `orders.write` | `orders.write` | Thành công. |
-| Hợp lệ, có cả hai scope | Cả hai route | Thành công. |
-| Không có bearer metadata | SETUP | Connection authentication thất bại. |
-| Chữ ký sai | SETUP | Token bị từ chối. |
-| Token hết hạn | SETUP | Token bị từ chối. |
-| Issuer không khớp | SETUP | Token bị từ chối. |
-| Audience không chứa `rsocket-api` | SETUP | Token bị từ chối. |
-| Token hợp lệ, route không khai báo | Route khác | Bị từ chối theo deny-by-default. |
+| Valid, scope `orders.read` | `orders.read` | Succeeds. |
+| Valid, scope `orders.read` | `orders.write` | Denied. |
+| Valid, scope `orders.write` | `orders.write` | Succeeds. |
+| Valid, both scopes | Both routes | Succeeds. |
+| Missing bearer metadata | SETUP | Connection authentication fails. |
+| Invalid signature | SETUP | Token rejected. |
+| Expired token | SETUP | Token rejected. |
+| Mismatched issuer | SETUP | Token rejected. |
+| Audience missing `rsocket-api` | SETUP | Token rejected. |
+| Valid token, undeclared route | Other route | Denied by deny-by-default. |
 
-### Ví dụ test route authorization
+### Route Authorization Test Example
 
-Giả sử helper `connectWithToken(...)` tạo requester bằng SETUP bearer metadata và token do test IdP ký:
+Assuming a helper `connectWithToken(...)` builds a requester using SETUP bearer metadata and a token signed by the test IdP:
 
 ```java
 @Test
@@ -490,29 +490,29 @@ void readScopeCanReadButCannotWrite() {
 }
 ```
 
-Loại lỗi cụ thể quan sát được ở client có thể khác theo phiên bản RSocket/Spring Security và thời điểm server từ chối exchange. Trong test tích hợp, xác minh request bị từ chối và service không thực hiện side effect; không phụ thuộc vào chuỗi message lỗi nội bộ.
+The exact exception type observed on the client can vary by RSocket/Spring Security version and the phase at which the server rejects the exchange. In integration tests, assert that the request fails and the service performs no side effects; do not couple tests to internal error message strings.
 
-### Kiểm tra handler không chạy khi bị từ chối
+### Verifying the Handler Does Not Run When Denied
 
-Mock `OrderService` và xác minh route ghi không gọi service khi token chỉ có scope đọc:
+Mock `OrderService` and assert that the write route never invokes the service when the token has only read scope:
 
 ```java
 verify(orderService, never()).create(any(), anyString());
 ```
 
-Đây là kiểm tra quan trọng: authorization phải được thực thi trước handler. Nếu chỉ kiểm tra client nhận error mà không xác minh service, test chưa chứng minh side effect bị chặn.
+This check is critical: authorization must execute before the handler. Checking only that the client receives an error without verifying the service fails to prove side effects were blocked.
 
-## 14. Xác thực ở SETUP hay ở từng request?
+## 14. Authenticating at SETUP or Per Request?
 
-Spring Security RSocket hỗ trợ authentication tại SETUP, tại request hoặc cả hai. Lựa chọn phụ thuộc cách chia sẻ connection.
+Spring Security RSocket supports authentication at SETUP, per request, or both. The choice depends on how connections are shared.
 
-| Mô hình | Cách gửi JWT | Khi phù hợp |
+| Model | How JWT Is Sent | When Appropriate |
 |---|---|---|
-| Một user trên một connection | Gửi bearer metadata trong SETUP. | Mobile/browser session hoặc service connection gắn với một identity. |
-| Nhiều user dùng chung connection | Gửi bearer metadata trên từng request. | Gateway/downstream service multiplex request của nhiều người dùng trên một connection. |
-| Connection identity + user identity | Credential ở SETUP và JWT riêng ở từng request. | Cần xác thực cả ứng dụng kết nối lẫn người dùng cuối. |
+| One user per connection | Send bearer metadata in SETUP. | Mobile/browser sessions or service connections tied to one identity. |
+| Multiple users sharing a connection | Send bearer metadata on each request. | Gateways/downstream services multiplexing requests for many users over one connection. |
+| Connection identity + user identity | Credentials in SETUP plus per-request user JWT. | When both the calling application and end user must be authenticated. |
 
-Với request-time authentication, server có thể cho phép SETUP không cần user token rồi kiểm tra authentication metadata của từng request. Ví dụ policy khái niệm:
+With request-time authentication, the server can allow SETUP without a user token and then verify authentication metadata on each request. Conceptual policy example:
 
 ```java
 rsocket.authorizePayload(authorize -> authorize
@@ -524,7 +524,7 @@ rsocket.authorizePayload(authorize -> authorize
 ).jwt(Customizer.withDefaults());
 ```
 
-Client gắn token vào từng request:
+Client attaches the token to each request:
 
 ```java
 MimeType authenticationMimeType = MimeTypeUtils.parseMimeType(
@@ -537,103 +537,103 @@ Mono<OrderView> response = requester
     .retrieveMono(OrderView.class);
 ```
 
-Không trộn hai mô hình một cách vô ý. Nếu dùng shared connection, không lưu principal của user đầu tiên ở connection rồi dùng nó cho mọi user khác. Nếu cần giới hạn cả ứng dụng mở connection lẫn quyền từng user, cấu hình hai lớp authentication/authorization theo tài liệu Spring Security RSocket.
+Do not mix the two models inadvertently. On a shared connection, never cache the first user's principal at connection scope and reuse it for other users. If you need to restrict both the connecting application and individual user permissions, configure two-tier authentication/authorization per Spring Security RSocket documentation.
 
-## 15. JWT scope, role và authority
+## 15. JWT Scope, Role, and Authority
 
-Spring Security phân quyền dựa trên `GrantedAuthority`. Với JWT resource server mặc định, claim `scope` hoặc `scp` thường được chuyển thành authority có tiền tố `SCOPE_`.
+Spring Security authorizes based on `GrantedAuthority`. With the default JWT resource server configuration, `scope` or `scp` claims are mapped to authorities prefixed with `SCOPE_`.
 
-| Claim trong JWT | Authority mặc định |
+| Claim in JWT | Default Authority |
 |---|---|
 | `scope: "orders.read"` | `SCOPE_orders.read` |
 | `scope: "orders.read orders.write"` | `SCOPE_orders.read`, `SCOPE_orders.write` |
 
-`hasAuthority("SCOPE_orders.read")` so khớp authority chính xác. `hasRole("ADMIN")` thường kiểm tra authority `ROLE_ADMIN`, vì vậy không thay thế cho `hasAuthority("SCOPE_orders.read")`.
+`hasAuthority("SCOPE_orders.read")` matches the exact authority string. `hasRole("ADMIN")` typically checks for `ROLE_ADMIN`, so it is not interchangeable with `hasAuthority("SCOPE_orders.read")`.
 
-Nếu IdP phát claim riêng như `roles: ["ADMIN"]`, bạn cần cấu hình converter ánh xạ claim đó thành authority phù hợp. Không giả định Spring tự hiểu mọi cấu trúc claim tùy chỉnh. Với lab này, dùng scope chuẩn để giữ cấu hình đơn giản và dễ kiểm tra.
+If the IdP emits custom claims such as `roles: ["ADMIN"]`, configure a converter that maps that claim into the expected authorities. Do not assume Spring automatically understands arbitrary custom claim structures. For this lab, stick to standard scopes to keep configuration clear and testable.
 
-## 16. Xử lý token hết hạn và reconnect
+## 16. Handling Token Expiration and Reconnects
 
-JWT access token có thời hạn. Nếu token hết hạn khi connection đang mở, authentication tại SETUP không tự động được refresh. Tùy chính sách và implementation, request trên session đã xác thực có thể tiếp tục mang security context cũ; vì vậy không nên dùng SETUP authentication như cơ chế thu hồi tức thời cho mọi request.
+JWT access tokens expire. If a token expires while a connection remains open, SETUP-time authentication is not refreshed automatically. Depending on policy and implementation, requests on an already-authenticated session may continue using the prior security context; therefore, SETUP authentication should not be treated as immediate per-request revocation.
 
-Khi cần kiểm tra token ở mỗi request hoặc phản ánh quyền thay đổi nhanh, dùng request-time authentication hoặc đóng/re-authenticate connection theo chính sách. Client nên:
+When tokens must be validated on every request or permission changes must take effect promptly, use request-time authentication or close/re-authenticate connections by policy. Clients should:
 
-1. Lấy access token từ OAuth/OIDC client đã quản lý refresh token an toàn.
-2. Tạo connection mới với token mới khi token hết hạn hoặc cần cập nhật identity.
-3. Khôi phục subscription sau khi xác thực thành công.
-4. Không retry vô hạn với token cũ đã bị từ chối.
-5. Không ghi access token vào log, exception message hoặc telemetry.
+1. Obtain access tokens from an OAuth/OIDC client that securely manages refresh tokens.
+2. Establish a new connection with a fresh token when tokens expire or identity changes.
+3. Restore subscriptions after authentication succeeds.
+4. Never retry infinitely with a rejected or stale token.
+5. Never write access tokens into logs, exception messages, or telemetry.
 
-Nếu RSocket connection bị mất và client resume session, hãy xác định rõ semantics bảo mật của session đang resume. Với thay đổi quyền hoặc token bị thu hồi, có thể cần đóng session và tạo session mới thay vì tiếp tục identity cũ.
+If an RSocket connection drops and the client resumes the session, explicitly define the security semantics of resumed sessions. Upon permission changes or token revocation, you may need to close the session and establish a new one rather than resuming the old identity.
 
-## 17. Bảo vệ transport và dữ liệu nhạy cảm
+## 17. Transport Protection and Sensitive Data
 
-JWT được ký không có nghĩa payload của token được mã hóa. Tránh đặt dữ liệu nhạy cảm trong claims nếu không cần; dùng TLS để bảo vệ token khi truyền qua mạng.
+A signed JWT does not mean its payload is encrypted. Avoid placing sensitive data inside claims unnecessarily, and use TLS to protect tokens in transit over the network.
 
-Checklist bảo mật:
+Security checklist:
 
-- Dùng TLS cho TCP hoặc `wss://` cho WebSocket ở môi trường không tin cậy.
-- Chỉ chấp nhận thuật toán chữ ký mà IdP và server đã thống nhất; không cho client tự chọn thuật toán.
-- Xác minh chữ ký, issuer, audience và thời hạn.
-- Giới hạn scope theo nguyên tắc least privilege.
-- Không chấp nhận scope/role lấy từ payload nghiệp vụ của client.
-- Không log bearer token hoặc authentication metadata.
-- Bảo vệ refresh token và client secret trong secret manager phù hợp.
-- Kiểm tra quyền tài nguyên ở service/domain layer ngoài route-level authorization.
-- Có chính sách khi token hết hạn, bị thu hồi hoặc principal bị khóa.
+- Use TLS for TCP or `wss://` for WebSocket in untrusted networks.
+- Accept only signing algorithms agreed upon between the IdP and server; never let clients pick algorithms.
+- Verify signature, issuer, audience, and expiration timestamps.
+- Apply least-privilege scoping.
+- Never accept scopes/roles from client business payloads.
+- Never log bearer tokens or authentication metadata.
+- Store refresh tokens and client secrets in a proper secret manager.
+- Enforce resource-level authorization in the service/domain layer in addition to route-level authorization.
+- Define policies for token expiration, revocation, and locked principals.
 
-## 18. Chẩn đoán lỗi thường gặp
+## 18. Troubleshooting Common Errors
 
-| Hiện tượng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible Cause | How to Check |
 |---|---|---|
-| SETUP bị từ chối ngay | Thiếu bearer metadata, sai MIME type hoặc token không hợp lệ. | Kiểm tra `MESSAGE_RSOCKET_AUTHENTICATION`, token và issuer. |
-| Token được ký đúng nhưng bị từ chối | Issuer/audience không khớp hoặc token hết hạn. | Kiểm tra `iss`, `aud`, `exp`, `nbf` và đồng hồ server. |
-| Đã xác thực nhưng route đọc bị từ chối | JWT không có `orders.read` hoặc converter ánh xạ authority khác. | Kiểm tra claim `scope` và authority `SCOPE_orders.read`. |
-| Route ghi vẫn được phép với read-only token | Matcher sai route, thứ tự rule sai hoặc interceptor chưa được cài. | Kiểm tra route string, rule order và server security interceptor. |
-| Handler vẫn chạy khi request bị từ chối | Security chain không bao quanh server đang chạy. | Xác minh auto-configuration/dependency và interceptor registration. |
-| Client gửi token trong payload nhưng server không nhận | JWT phải nằm trong authentication metadata đúng MIME type. | Dùng `BearerTokenMetadata` và `MESSAGE_RSOCKET_AUTHENTICATION`. |
-| Token mới không có hiệu lực trên connection cũ | Identity được xác thực tại SETUP. | Tạo connection mới hoặc chuyển sang request-time auth. |
-| Request không có route vẫn được xử lý | Fallback authorization chưa deny các exchange không khớp. | Khai báo `anyRequest().denyAll()` và `anyExchange().denyAll()`. |
+| SETUP rejected immediately | Missing bearer metadata, wrong MIME type, or invalid token. | Verify `MESSAGE_RSOCKET_AUTHENTICATION`, token, and issuer. |
+| Properly signed token rejected | Issuer/audience mismatch or token expired. | Inspect `iss`, `aud`, `exp`, `nbf`, and server clock. |
+| Authenticated, but read route denied | JWT lacks `orders.read` or converter maps authorities differently. | Inspect `scope` claim and `SCOPE_orders.read` authority. |
+| Write route allowed with read-only token | Wrong route matcher, wrong rule order, or interceptor not registered. | Check route strings, rule order, and server security interceptor. |
+| Handler still executes when denied | Security chain not wrapping the active server. | Verify auto-configuration/dependencies and interceptor registration. |
+| Client sends token in payload, server misses it | JWT must be in authentication metadata with the right MIME type. | Use `BearerTokenMetadata` and `MESSAGE_RSOCKET_AUTHENTICATION`. |
+| New token ineffective on existing connection | Identity was authenticated at SETUP time. | Open a new connection or switch to request-time auth. |
+| Requests without routes still processed | Fallback authorization rules missing deny-all guards. | Declare `anyRequest().denyAll()` and `anyExchange().denyAll()`. |
 
-Không trả chi tiết xác minh chữ ký, JWK hoặc nội bộ IdP cho client. Log server có thể ghi loại lỗi đã được lọc và correlation ID, nhưng không ghi token.
+Never return signature verification details, JWKs, or internal IdP diagnostics to clients. Server logs may record sanitized error categories and correlation IDs, but never tokens.
 
-## 19. Tiêu chí hoàn thành lab
+## 19. Lab Completion Criteria
 
-Lab hoàn tất khi bạn chứng minh được tất cả điều sau:
+The lab is complete once you verify all of the following:
 
-- [ ] RSocket server khởi động và nhận connection.
-- [ ] `ReactiveJwtDecoder` lấy khóa từ issuer/JWK và xác minh token.
-- [ ] Token sai issuer, audience, chữ ký hoặc thời hạn bị từ chối.
-- [ ] Client gửi bearer token trong RSocket authentication metadata.
-- [ ] Token chỉ có `orders.read` gọi được route đọc.
-- [ ] Token chỉ có `orders.read` bị từ chối ở route ghi.
-- [ ] Token có `orders.write` gọi được route ghi.
-- [ ] Route chưa khai báo và exchange không có metadata bị từ chối.
-- [ ] Handler/service không chạy khi authorization thất bại.
-- [ ] Client không log hoặc hard-code token/secret.
-- [ ] Có ghi chú rõ mô hình authentication ở SETUP hay request time.
+- [ ] The RSocket server starts and accepts connections.
+- [ ] `ReactiveJwtDecoder` fetches keys from the issuer/JWK and verifies tokens.
+- [ ] Tokens with wrong issuer, audience, signature, or expiration are rejected.
+- [ ] The client sends bearer tokens in RSocket authentication metadata.
+- [ ] A token with only `orders.read` can call the read route.
+- [ ] A token with only `orders.read` is denied on the write route.
+- [ ] A token with `orders.write` can call the write route.
+- [ ] Undeclared routes and exchanges without metadata are denied.
+- [ ] Handlers/services do not execute when authorization fails.
+- [ ] Clients do not log or hardcode tokens/secrets.
+- [ ] Documentation clearly specifies whether SETUP or request-time authentication is used.
 
-## 20. Mở rộng
+## 20. Extensions
 
-Sau khi hoàn thành lab cơ bản, thử các thay đổi sau:
+After completing the core lab, try these enhancements:
 
-1. Thêm route `orders.cancel` và scope `orders.cancel`.
-2. Tạo custom authority converter cho claim `roles` do IdP phát hành.
-3. Kiểm tra quyền truy cập theo tenant/order ID trong `OrderService`.
-4. Chuyển từ TCP sang WebSocket và xác minh bearer metadata không phụ thuộc transport.
-5. Dùng một connection chung cho nhiều user và chuyển JWT sang request-time authentication.
-6. Kết hợp connection-level identity `SETUP` với user-level JWT trên từng request.
-7. Kiểm tra hành vi khi token hết hạn, refresh token và reconnect.
-8. Bổ sung test cho unknown route, missing metadata và request payload không có route.
-9. Thêm audit log chỉ ghi subject, route, quyết định allow/deny và correlation ID đã được lọc.
+1. Add an `orders.cancel` route and `orders.cancel` scope.
+2. Write a custom authority converter for a `roles` claim issued by the IdP.
+3. Enforce tenant/order ID ownership checks inside `OrderService`.
+4. Switch from TCP to WebSocket and verify bearer metadata works independently of transport.
+5. Share one connection across multiple users and switch JWT validation to request-time authentication.
+6. Combine connection-level `SETUP` identity with per-request user JWTs.
+7. Test behavior on token expiration, token refresh, and reconnects.
+8. Add negative tests for unknown routes, missing metadata, and routeless request payloads.
+9. Add audit logs recording only subject, route, allow/deny decision, and sanitized correlation ID.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Security — RSocket Security](https://docs.spring.io/spring-security/reference/reactive/integrations/rsocket.html) — JWT bearer metadata, authentication tại SETUP/request và route authorization.
-- [Spring Security — Reactive OAuth 2.0 Resource Server JWT](https://docs.spring.io/spring-security/reference/reactive/oauth2/resource-server/jwt.html) — `ReactiveJwtDecoder`, issuer, JWK và token validation.
-- [Spring Boot — RSocket](https://docs.spring.io/spring-boot/reference/messaging/rsocket.html) — dependency, server auto-configuration và `RSocketRequester`.
-- [RSocket Protocol](https://rsocket.io/about/protocol/) — authentication metadata extension và interaction models.
+- [Spring Security — RSocket Security](https://docs.spring.io/spring-security/reference/reactive/integrations/rsocket.html) — JWT bearer metadata, SETUP/request authentication, and route authorization.
+- [Spring Security — Reactive OAuth 2.0 Resource Server JWT](https://docs.spring.io/spring-security/reference/reactive/oauth2/resource-server/jwt.html) — `ReactiveJwtDecoder`, issuer, JWK, and token validation.
+- [Spring Boot — RSocket](https://docs.spring.io/spring-boot/reference/messaging/rsocket.html) — dependencies, server auto-configuration, and `RSocketRequester`.
+- [RSocket Protocol](https://rsocket.io/about/protocol/) — authentication metadata extension and interaction models.
 
-## Kết luận
+## Conclusion
 
-Bạn đã bảo vệ RSocket service bằng JWT do IdP tin cậy phát hành, xác minh chữ ký và claims ở `ReactiveJwtDecoder`, rồi phân quyền theo route bằng scope authority. Bearer token được gửi qua authentication metadata của RSocket; `PayloadSocketAcceptorInterceptor` đưa authentication và authorization vào pipeline trước khi handler chạy. Với một user trên mỗi connection, xác thực tại SETUP là lựa chọn rõ ràng; với connection dùng chung cho nhiều user, cần xác thực ở từng request. Deny-by-default, kiểm tra audience, TLS, quản lý token an toàn và test cả trường hợp bị từ chối là các phần bắt buộc của một triển khai đáng tin cậy.
+You have secured an RSocket service using JWTs issued by a trusted IdP, verifying signatures and claims with `ReactiveJwtDecoder`, and enforcing route-based authorization via scope authorities. Bearer tokens travel in RSocket authentication metadata, while `PayloadSocketAcceptorInterceptor` integrates authentication and authorization into the pipeline before handlers execute. For one user per connection, SETUP-time authentication is straightforward; for multi-user shared connections, per-request authentication is required. Deny-by-default rules, audience validation, TLS, secure token handling, and negative authorization tests are essential parts of a reliable deployment.

@@ -1,28 +1,28 @@
-# Range, RoundRobin, Sticky và CooperativeSticky assignor
+# Range, RoundRobin, Sticky, and CooperativeSticky Assignors
 
-Trong module **KAFKA**, người học xây dựng hệ thống event streaming với Apache Kafka, hiểu topic, partition, offset, producer, consumer group, replication và KRaft; triển khai luồng sự kiện Java/Spring Kafka, xử lý retry, ordering và giao dịch; tích hợp Kafka Connect/Streams rồi giám sát, tối ưu và phục hồi cụm. Bài học này so sánh bốn partition assignor thường gặp: **RangeAssignor**, **RoundRobinAssignor**, **StickyAssignor** và **CooperativeStickyAssignor**.
+In the **KAFKA** module, learners build event streaming systems with Apache Kafka, understanding topics, partitions, offsets, producers, consumer groups, replication, and KRaft; implement Java/Spring Kafka event flows handling retries, ordering, and transactions; integrate Kafka Connect/Streams; and monitor, tune, and recover clusters. This lesson compares four common partition assignors: **RangeAssignor**, **RoundRobinAssignor**, **StickyAssignor**, and **CooperativeStickyAssignor**.
 
-Partition assignor quyết định các partition của topic được phân phối cho những consumer trong cùng group như thế nào. Chọn assignor ảnh hưởng đến độ cân bằng tải, số partition phải chuyển khi group thay đổi thành viên và thời gian consumer bị gián đoạn trong rebalance. Bốn assignor có mục tiêu khác nhau: Range chia các dải partition theo từng topic; RoundRobin luân phiên trên danh sách partition; Sticky ưu tiên giữ assignment cũ; CooperativeSticky kết hợp tính ổn định đó với rebalance tăng dần.
+The partition assignor determines how topic partitions are distributed among consumers in the same group. Choosing an assignor affects load balance, how many partitions must move when group membership changes, and how long consumers pause during a rebalance. The four assignors serve different goals: Range assigns contiguous partition ranges per topic; RoundRobin alternates across the partition list; Sticky prioritizes preserving prior assignments; and CooperativeSticky combines that stability with incremental rebalancing.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Giải thích vai trò của partition assignor trong consumer group.
-- Mô tả cách RangeAssignor chia partition thành các dải liên tiếp theo từng topic.
-- Mô tả cách RoundRobinAssignor phân phối luân phiên partition qua các consumer có đăng ký topic tương ứng.
-- Giải thích cách StickyAssignor cân bằng assignment và giảm số partition bị chuyển khi group thay đổi.
-- Phân biệt StickyAssignor với CooperativeStickyAssignor về giao thức rebalance.
-- Dự đoán tác động khi consumer tham gia, rời group hoặc thay đổi subscription.
-- Cấu hình assignor bằng Java Kafka Consumer và Spring Kafka.
-- Lập kế hoạch chuyển từ eager sang cooperative rebalance an toàn.
-- Nhận biết giới hạn của assignor khi số partition, subscription hoặc tải nghiệp vụ không đồng đều.
+- Explain the role of a partition assignor in a consumer group.
+- Describe how RangeAssignor splits partitions into contiguous ranges per topic.
+- Describe how RoundRobinAssignor distributes partitions in round-robin order across consumers subscribed to each topic.
+- Explain how StickyAssignor balances assignments while minimizing partition movements when group membership changes.
+- Distinguish StickyAssignor from CooperativeStickyAssignor in rebalance protocol behavior.
+- Predict the impact when consumers join, leave, or change subscriptions.
+- Configure assignors in Java Kafka Consumer and Spring Kafka.
+- Plan a safe migration from eager to cooperative rebalancing.
+- Recognize assignor limitations when partition counts, subscriptions, or business loads are uneven.
 
-## 2. Partition assignor làm nhiệm vụ gì?
+## 2. What Does a Partition Assignor Do?
 
-Một topic được chia thành các partition. Trong một consumer group, Kafka phân phối các partition đó cho các consumer thành viên. Partition assignor là thuật toán xác định consumer nào nhận partition nào.
+A topic is divided into partitions. Within a consumer group, Kafka distributes those partitions among member consumers. The partition assignor is the algorithm that decides which consumer receives which partitions.
 
-Ví dụ topic **orders** có sáu partition và consumer group có ba member:
+For example, topic **orders** has six partitions and a consumer group has three members:
 
 ~~~text
 Topic orders:
@@ -39,7 +39,7 @@ Consumer group:
   Consumer C
 ~~~
 
-Một assignment có thể là:
+One possible assignment is:
 
 ~~~text
 Consumer A -> orders-0, orders-3
@@ -47,115 +47,115 @@ Consumer B -> orders-1, orders-4
 Consumer C -> orders-2, orders-5
 ~~~
 
-Assignor hoạt động trong phạm vi một consumer group. Hai group khác nhau có assignment và offset độc lập dù cùng đọc một topic.
+An assignor operates within the scope of a single consumer group. Two different groups maintain independent assignments and offsets even when reading the same topic.
 
-### 2.1. Những yếu tố ảnh hưởng đến assignment
+### 2.1. Factors Affecting Assignment
 
-Assignor phải xét:
+The assignor must consider:
 
-- Danh sách topic mỗi consumer đăng ký.
-- Danh sách partition của các topic đó.
-- Số lượng consumer đang là thành viên group.
-- Metadata group và assignment trước đó, nếu thuật toán sử dụng tính ổn định.
-- Giao thức rebalance mà các member hỗ trợ.
+- The list of topics each consumer subscribes to.
+- The list of partitions for those topics.
+- The number of consumers currently in the group.
+- Group metadata and previous assignments, if the algorithm uses stickiness.
+- The rebalance protocol supported by the members.
 
-Không phải consumer nào cũng nhất thiết đăng ký cùng một tập topic. Khi subscription khác nhau, assignor chỉ có thể giao partition của một topic cho consumer đã đăng ký topic đó.
+Not all consumers necessarily subscribe to the exact same set of topics. When subscriptions differ, the assignor can only assign a topic's partitions to consumers subscribed to that topic.
 
-### 2.2. Assignment cân bằng không đồng nghĩa tải xử lý cân bằng
+### 2.2. Balanced Partition Counts Do Not Mean Balanced Processing Load
 
-Một assignor có thể chia mỗi consumer hai partition, nhưng lượng record và chi phí xử lý trên mỗi partition có thể khác nhau rất lớn.
+An assignor may give each consumer two partitions, yet record volume and processing cost per partition can vary dramatically.
 
-Ví dụ:
+Example:
 
-| Partition | Throughput giả định |
+| Partition | Hypothetical throughput |
 |---|---:|
-| orders-0 | 1.000 record/s |
-| orders-1 | 100 record/s |
-| orders-2 | 900 record/s |
-| orders-3 | 80 record/s |
+| orders-0 | 1,000 records/s |
+| orders-1 | 100 records/s |
+| orders-2 | 900 records/s |
+| orders-3 | 80 records/s |
 
-Nếu Consumer A nhận orders-0 và orders-1, Consumer B nhận orders-2 và orders-3, mỗi consumer có hai partition nhưng throughput lần lượt là 1.100 và 980 record/s. Trong trường hợp khác, chênh lệch có thể lớn hơn nhiều.
+If Consumer A receives orders-0 and orders-1 while Consumer B receives orders-2 and orders-3, each consumer has two partitions, yet their throughputs are 1,100 and 980 records/s respectively. In other cases, the skew can be far greater.
 
-Assignor chủ yếu cân bằng theo partition và subscription; nó không tự đo CPU hoặc thời gian xử lý nghiệp vụ để chia tải chính xác. Cần theo dõi consumer lag, throughput và thời gian xử lý theo partition.
+Assignors primarily balance by partition count and subscriptions; they do not automatically measure CPU or business processing duration to equalize load precisely. Monitor consumer lag, throughput, and processing time per partition.
 
-## 3. Eager và cooperative rebalance
+## 3. Eager vs. Cooperative Rebalancing
 
-Trước khi so sánh bốn assignor, cần hiểu hai kiểu rebalance.
+Before comparing the four assignors, you must understand the two rebalance styles.
 
-### 3.1. Eager rebalance
+### 3.1. Eager Rebalance
 
-Với eager rebalance, các consumer trong group thu hồi toàn bộ partition đang sở hữu trước khi assignment mới được áp dụng. Sau đó assignor tính assignment mới và partition được giao lại.
+With an eager rebalance, consumers in the group revoke all currently owned partitions before the new assignment is applied. Then the assignor computes the new assignment and partitions are redistributed.
 
 ~~~text
-Trước rebalance:
+Before rebalance:
   A -> P0, P1
   B -> P2, P3
 
-Group có thay đổi thành viên.
+Group membership changes.
 
 Eager rebalance:
-  A -> thu hồi P0, P1
-  B -> thu hồi P2, P3
-  Tất cả member tham gia rebalance
+  A -> revokes P0, P1
+  B -> revokes P2, P3
+  All members participate in rebalance
 
-Sau rebalance:
+After rebalance:
   A -> P0, P2
   B -> P1, P3
 ~~~
 
-Ngay cả partition vẫn được giao cho cùng consumer cũng có thể bị thu hồi rồi gán lại. Trong khoảng thời gian này, consumer có thể tạm dừng xử lý record.
+Even partitions that remain assigned to the same consumer can be revoked and reassigned. During this interval, consumers pause record processing.
 
-RangeAssignor, RoundRobinAssignor và StickyAssignor sử dụng kiểu eager trong cấu hình classic consumer group protocol thông thường.
+RangeAssignor, RoundRobinAssignor, and StickyAssignor use eager rebalancing in typical classic consumer group protocol configurations.
 
-### 3.2. Cooperative (incremental) rebalance
+### 3.2. Cooperative (Incremental) Rebalance
 
-Cooperative rebalance chỉ thu hồi các partition cần chuyển sang consumer khác. Consumer có thể tiếp tục xử lý các partition được giữ lại trong khi quá trình phân phối diễn ra.
+Cooperative rebalancing revokes only the partitions that need to move to another consumer. Consumers can keep processing retained partitions while redistribution takes place.
 
 ~~~text
-Trước rebalance:
+Before rebalance:
   A -> P0, P1
   B -> P2, P3
 
-Consumer C tham gia.
+Consumer C joins.
 
 Cooperative rebalance:
-  A giữ P0, P1
-  B giữ P2
-  B thu hồi P3
-  C nhận P3 sau khi partition được giải phóng
+  A keeps P0, P1
+  B keeps P2
+  B revokes P3
+  C receives P3 after the partition is released
 
-Sau rebalance:
+After rebalance:
   A -> P0, P1
   B -> P2
   C -> P3
 ~~~
 
-Trong một số thay đổi membership, quá trình cooperative có thể cần nhiều vòng rebalance: vòng đầu xác định partition cần chuyển và yêu cầu owner cũ thu hồi; vòng tiếp theo mới giao partition đã được giải phóng cho owner mới.
+For some membership changes, the cooperative process may take multiple rebalance rounds: the first round identifies partitions that must move and asks current owners to revoke them; a subsequent round assigns the freed partitions to the new owners.
 
-Cooperative rebalance giảm phạm vi gián đoạn, nhưng không loại bỏ hoàn toàn rebalance, duplicate hoặc yêu cầu commit offset an toàn. Ứng dụng vẫn phải xử lý revoke/assign callback và idempotency.
+Cooperative rebalancing narrows the disruption window, though it does not completely eliminate rebalances, duplicates, or safe offset commit requirements. Applications must still handle revoke/assign callbacks and idempotency.
 
 ## 4. RangeAssignor
 
-**RangeAssignor** chia partition thành các dải liên tiếp cho consumer. Thuật toán thực hiện riêng cho từng topic, dựa trên danh sách partition và consumer đã đăng ký topic đó.
+**RangeAssignor** splits partitions into contiguous ranges per consumer. The algorithm runs separately for each topic based on the sorted list of partitions and consumers subscribed to that topic.
 
-Giả sử topic **orders** có 7 partition và group có 3 consumer đều đăng ký topic:
+Suppose topic **orders** has 7 partitions and a group has 3 consumers all subscribed to the topic:
 
 ~~~text
-Partition:
+Partitions:
   orders-0, orders-1, orders-2, orders-3,
   orders-4, orders-5, orders-6
 
-Consumer:
+Consumers:
   A, B, C
 ~~~
 
-Cách chia Range:
+Range distribution:
 
-- Mỗi consumer nhận tối thiểu 2 partition.
-- Còn dư 1 partition, consumer đầu tiên nhận thêm một partition.
-- Các partition được giao thành từng dải liên tiếp.
+- Each consumer receives at least 2 partitions.
+- With 1 remainder partition, the first consumer receives one extra partition.
+- Partitions are assigned in contiguous ranges.
 
-Kết quả:
+Result:
 
 ~~~text
 Consumer A -> orders-0, orders-1, orders-2
@@ -163,29 +163,29 @@ Consumer B -> orders-3, orders-4
 Consumer C -> orders-5, orders-6
 ~~~
 
-### 4.1. Cách tính số partition
+### 4.1. Calculating Partition Counts
 
-Với một topic có:
+For a topic with:
 
-- P partition.
-- C consumer đang đăng ký topic đó.
+- P partitions.
+- C consumers subscribed to that topic.
 - q = floor(P / C).
 - r = P mod C.
 
-Mỗi consumer nhận q partition; r consumer đầu tiên nhận thêm một partition. Các partition được chia thành các đoạn liên tiếp theo thứ tự consumer.
+Each consumer receives q partitions; the first r consumers receive one extra partition. Partitions are split into contiguous ranges in consumer order.
 
-Ví dụ P=10, C=3:
+Example P=10, C=3:
 
 - q=3.
 - r=1.
-- Consumer A nhận 4 partition.
-- Consumer B và C mỗi người nhận 3 partition.
+- Consumer A receives 4 partitions.
+- Consumers B and C each receive 3 partitions.
 
-### 4.2. Range trên nhiều topic có thể gây lệch tổng thể
+### 4.2. Range Across Multiple Topics Can Cause Overall Skew
 
-Điểm quan trọng là RangeAssignor chia riêng theo từng topic. Mỗi topic lại bắt đầu phân phối từ consumer đầu tiên.
+An important detail is that RangeAssignor runs independently per topic. Every topic restarts distribution from the first consumer.
 
-Giả sử có hai topic, mỗi topic có 3 partition và hai consumer đều đăng ký cả hai topic:
+Suppose there are two topics with 3 partitions each and two consumers subscribed to both topics:
 
 ~~~text
 Topic orders:
@@ -196,34 +196,34 @@ Topic payments:
   A -> payments-0, payments-1
   B -> payments-2
 
-Tổng:
-  A -> 4 partition
-  B -> 2 partition
+Total:
+  A -> 4 partitions
+  B -> 2 partitions
 ~~~
 
-Mỗi topic được chia gần cân bằng, nhưng tổng số partition của consumer A gấp đôi consumer B. Đây là một nhược điểm có thể gặp khi nhiều topic có số partition nhỏ và cùng subscription.
+Each topic is split fairly evenly, yet Consumer A receives twice as many partitions overall as Consumer B. This is a well-known drawback when multiple topics have small partition counts and identical subscriptions.
 
-### 4.3. Khi nào dùng RangeAssignor?
+### 4.3. When to Use RangeAssignor?
 
-RangeAssignor phù hợp khi:
+RangeAssignor fits when:
 
-- Muốn các consumer nhận những dải partition liên tiếp.
-- Ứng dụng xử lý theo thứ tự partition và muốn assignment dễ quan sát.
-- Group thường đọc một topic hoặc các topic có số partition và subscription tương đối đồng đều.
-- Mức độ thay đổi assignment khi rebalance không phải vấn đề lớn nhất.
+- You want consumers to receive contiguous partition ranges.
+- The application processes by partition order and wants predictable, easy-to-inspect assignments.
+- The group typically reads a single topic or topics with relatively even partition counts and subscriptions.
+- Assignment churn during rebalances is not a primary concern.
 
-Cần cân nhắc khi group đọc nhiều topic có số partition nhỏ, vì việc chia riêng theo từng topic có thể tạo phân bố tổng thể không đều.
+Be cautious when a group reads many topics with small partition counts, because per-topic allocation can skew the overall distribution.
 
 ## 5. RoundRobinAssignor
 
-**RoundRobinAssignor** sắp xếp các topic-partition theo thứ tự và phân phối luân phiên qua danh sách consumer. Consumer chỉ nhận partition của topic mà nó đã đăng ký.
+**RoundRobinAssignor** sorts all topic-partitions and distributes them in round-robin order across the list of consumers. A consumer only receives partitions for topics it subscribes to.
 
-Nếu tất cả consumer đăng ký cùng tập topic, RoundRobin thường tạo phân bố số partition đồng đều hơn Range trên nhiều topic.
+When all consumers subscribe to the same set of topics, RoundRobin generally yields a more even partition count across multiple topics than Range.
 
-Ví dụ hai topic, mỗi topic có ba partition và hai consumer đều đăng ký cả hai topic:
+Example with two topics of three partitions each and two consumers subscribed to both topics:
 
 ~~~text
-Danh sách partition đã sắp xếp:
+Sorted partition list:
   orders-0
   orders-1
   orders-2
@@ -231,203 +231,203 @@ Danh sách partition đã sắp xếp:
   payments-1
   payments-2
 
-Phân phối luân phiên:
+Round-robin distribution:
   A -> orders-0, orders-2, payments-1
   B -> orders-1, payments-0, payments-2
 ~~~
 
-Mỗi consumer nhận ba partition.
+Each consumer receives three partitions.
 
-### 5.1. Subscription khác nhau
+### 5.1. Heterogeneous Subscriptions
 
-Nếu consumer có subscription khác nhau, RoundRobin chỉ phân phối partition cho member có đăng ký topic tương ứng.
+If consumers have different subscriptions, RoundRobin assigns each partition only to members subscribed to that topic.
 
-Ví dụ:
+Example:
 
-- Consumer A đăng ký orders và payments.
-- Consumer B chỉ đăng ký orders.
-- Consumer C đăng ký payments.
+- Consumer A subscribes to orders and payments.
+- Consumer B subscribes only to orders.
+- Consumer C subscribes to payments.
 
-Các partition của orders chỉ được phân phối giữa A và B; partition payments chỉ được phân phối giữa A và C. Kết quả có thể không đều về tổng số partition vì các tập consumer đủ điều kiện khác nhau.
+Partitions of orders are distributed only between A and B; partitions of payments are distributed only between A and C. The resulting total partition counts may be uneven because the eligible consumer sets differ.
 
-### 5.2. Ưu điểm và giới hạn
+### 5.2. Advantages and Limitations
 
-Ưu điểm:
+Advantages:
 
-- Dễ hiểu và dễ dự đoán khi các consumer có cùng subscription.
-- Phân bố tổng thể qua nhiều topic thường đều hơn Range.
-- Không gom toàn bộ dải partition của một topic vào một consumer.
+- Easy to understand and predict when consumers share the same subscription.
+- Overall distribution across multiple topics is usually more balanced than Range.
+- Avoids concentrating all extra partitions from every topic onto the first consumer.
 
-Giới hạn:
+Limitations:
 
-- Không ưu tiên giữ assignment cũ khi membership thay đổi.
-- Eager rebalance thu hồi toàn bộ partition trước khi gán lại.
-- Khi consumer tham gia hoặc rời group, nhiều partition có thể chuyển owner hơn mức cần thiết.
-- Với subscription không đồng nhất, số partition mỗi consumer có thể vẫn lệch.
+- Does not prioritize preserving prior assignments when membership changes.
+- Eager rebalancing revokes all partitions before reassigning.
+- When a consumer joins or leaves, more partitions may change owners than strictly necessary.
+- With heterogeneous subscriptions, per-consumer partition counts can still skew.
 
-### 5.3. Khi nào dùng RoundRobinAssignor?
+### 5.3. When to Use RoundRobinAssignor?
 
-RoundRobin phù hợp khi:
+RoundRobin fits when:
 
-- Các consumer thường đăng ký cùng tập topic.
-- Muốn phân bố partition đều trên nhiều topic.
-- Muốn assignment luân phiên, dễ quan sát.
-- Tính ổn định assignment và giảm partition movement không phải yêu cầu hàng đầu.
+- Consumers generally subscribe to the same set of topics.
+- You want even partition distribution across multiple topics.
+- You want an alternating, easy-to-follow assignment.
+- Assignment stability and minimizing partition movement are not top priorities.
 
-Nếu group thường xuyên thay đổi thành viên hoặc rebalance gây gián đoạn đáng kể, Sticky hoặc CooperativeSticky có thể phù hợp hơn.
+If group membership changes frequently or rebalances cause noticeable disruption, Sticky or CooperativeSticky may be a better fit.
 
 ## 6. StickyAssignor
 
-**StickyAssignor** có hai mục tiêu:
+**StickyAssignor** has two goals:
 
-1. Cân bằng partition giữa các consumer trong phạm vi subscription cho phép.
-2. Giữ assignment cũ nhiều nhất có thể để giảm số partition phải chuyển khi group thay đổi.
+1. Balance partitions across consumers within subscription constraints.
+2. Preserve prior assignments as much as possible to minimize partitions moved when the group changes.
 
-Tính chất thứ hai gọi là **stickiness** (tính ổn định assignment).
+The second property is called **stickiness**.
 
-Giả sử ban đầu topic có 6 partition và group có hai consumer:
+Suppose a topic initially has 6 partitions and the group has two consumers:
 
 ~~~text
-Ban đầu:
+Initial:
   A -> P0, P1, P2
   B -> P3, P4, P5
 ~~~
 
-Consumer C tham gia. Group cần phân phối lại thành ba consumer, mỗi consumer lý tưởng nhận hai partition.
+Consumer C joins. The group needs to redistribute across three consumers, ideally giving each two partitions.
 
-Một assignment minh họa có thể là:
+An illustrative assignment could be:
 
 ~~~text
-Sau khi C tham gia:
+After C joins:
   A -> P0, P1
   B -> P3, P4
   C -> P2, P5
 ~~~
 
-Chỉ hai partition P2 và P5 chuyển sang C; các partition còn lại được giữ nguyên owner. Assignment cụ thể phụ thuộc subscription, metadata và trạng thái group, nhưng mục tiêu của StickyAssignor là giảm movement trong khi vẫn giữ cân bằng hợp lệ.
+Only two partitions, P2 and P5, move to C; the rest keep their previous owners. Exact assignments depend on subscriptions, metadata, and group state, yet StickyAssignor's goal is minimizing movement while maintaining a valid balance.
 
-### 6.1. Vì sao giảm partition movement quan trọng?
+### 6.1. Why Does Reducing Partition Movement Matter?
 
-Mỗi lần partition chuyển owner, ứng dụng có thể phải:
+Whenever a partition changes owner, the application may have to:
 
-- Dừng xử lý partition cũ.
-- Commit offset và hoàn tất công việc đang chạy.
-- Đóng hoặc chuyển state cục bộ.
-- Khôi phục cache hoặc state store ở consumer mới.
-- Khởi động lại các tác vụ gắn với partition.
-- Chấp nhận khả năng đọc lại record chưa commit.
+- Stop processing the old partition.
+- Commit offsets and finish in-flight work.
+- Close or migrate local state.
+- Rebuild caches or state stores on the new consumer.
+- Restart partition-bound tasks.
+- Accept potential re-reading of uncommitted records.
 
-Với consumer có local state lớn hoặc cần warm-up, việc chuyển partition có thể tốn nhiều thời gian và tài nguyên. StickyAssignor giảm số partition di chuyển để hạn chế các chi phí đó.
+For consumers with large local state or warm-up costs, moving partitions can be expensive in time and resources. StickyAssignor reduces partition movement to limit these costs.
 
-### 6.2. StickyAssignor vẫn dùng eager rebalance
+### 6.2. StickyAssignor Still Uses Eager Rebalance
 
-Một điểm dễ nhầm: StickyAssignor giữ assignment ổn định, nhưng bản thân nó vẫn dùng eager rebalance trong classic consumer group protocol.
+A common misconception: StickyAssignor preserves assignments, yet it still uses eager rebalancing in the classic consumer group protocol.
 
-Điều đó có nghĩa là:
+That means:
 
-- Thuật toán cố gắng giữ partition ở đúng consumer cũ.
-- Tuy nhiên, khi rebalance bắt đầu, các member vẫn phải thu hồi toàn bộ partition theo cơ chế eager.
-- Sau đó assignment mới được áp dụng.
+- The algorithm tries to keep partitions on their previous consumers.
+- However, when a rebalance begins, members still revoke all partitions under the eager flow.
+- Then the new assignment is applied.
 
-Vì thế, stickiness giảm số partition chuyển owner nhưng không loại bỏ giai đoạn dừng và phân phối lại toàn group.
+Therefore, stickiness reduces ownership transfers but does not eliminate the stop-the-world pause and group-wide redistribution phase.
 
-### 6.3. Khi nào dùng StickyAssignor?
+### 6.3. When to Use StickyAssignor?
 
-StickyAssignor phù hợp khi:
+StickyAssignor fits when:
 
-- Muốn cân bằng partition nhưng giảm movement.
-- Consumer duy trì local state hoặc cache tốn chi phí khởi tạo.
-- Group có membership thay đổi nhưng muốn hạn chế partition chuyển owner.
-- Có thể chấp nhận eager rebalance.
+- You want balanced partitions with reduced movement.
+- Consumers maintain local state or expensive-to-warm caches.
+- Membership changes occur and you want to limit ownership churn.
+- Eager rebalancing is acceptable.
 
-Nếu muốn vừa giữ assignment cũ vừa giảm phạm vi thu hồi partition trong rebalance, hãy xem CooperativeStickyAssignor.
+If you want both assignment stickiness and partial partition revocation during rebalances, look at CooperativeStickyAssignor.
 
 ## 7. CooperativeStickyAssignor
 
-**CooperativeStickyAssignor** kết hợp hai đặc tính:
+**CooperativeStickyAssignor** combines two traits:
 
-- Tính cân bằng và ổn định assignment của StickyAssignor.
-- Cơ chế cooperative/incremental rebalance, chỉ thu hồi các partition cần chuyển.
+- The balance and assignment stickiness of StickyAssignor.
+- Cooperative/incremental rebalancing, revoking only the partitions that must move.
 
-Điều này giúp các consumer giữ tiếp những partition không cần di chuyển trong lúc group điều chỉnh assignment.
+This lets consumers keep processing non-moving partitions while the group adjusts assignments.
 
-Ví dụ ban đầu:
+Initial example:
 
 ~~~text
 A -> P0, P1, P2
 B -> P3, P4, P5
 ~~~
 
-Consumer C tham gia. Assignment mục tiêu là mỗi consumer nhận hai partition:
+Consumer C joins. The target assignment gives each consumer two partitions:
 
 ~~~text
-Mục tiêu:
+Target:
   A -> P0, P1
   B -> P3, P4
   C -> P2, P5
 ~~~
 
-Trong cooperative rebalance:
+During cooperative rebalancing:
 
-1. Assignor xác định P2 và P5 cần chuyển sang C.
-2. A và B tiếp tục giữ các partition không cần di chuyển.
-3. A thu hồi P2, B thu hồi P5.
-4. Sau khi partition đã được giải phóng, một vòng rebalance tiếp theo giao P2 và P5 cho C.
-5. Các partition P0, P1, P3 và P4 tiếp tục được xử lý bởi owner cũ.
+1. The assignor determines that P2 and P5 need to move to C.
+2. A and B retain the partitions that do not need to move.
+3. A revokes P2 and B revokes P5.
+4. Once those partitions are released, a follow-up rebalance round assigns P2 and P5 to C.
+5. Partitions P0, P1, P3, and P4 continue being processed by their existing owners.
 
-Ví dụ này minh họa mục tiêu của cooperative assignment; số vòng và assignment thực tế phụ thuộc trạng thái group, subscription và phiên bản client.
+This example illustrates the goal of cooperative assignment; actual round counts and assignments depend on group state, subscriptions, and client version.
 
-### 7.1. Ưu điểm
+### 7.1. Advantages
 
-- Không buộc toàn bộ member thu hồi mọi partition khi chỉ một số partition cần chuyển.
-- Giảm thời gian gián đoạn khi group thay đổi thành viên.
-- Kết hợp khả năng cân bằng với giảm partition movement.
-- Phù hợp với hệ thống có nhiều partition hoặc consumer giữ state cục bộ.
+- Avoids forcing every member to revoke all partitions when only a few partitions need to move.
+- Shortens interruption windows when group membership changes.
+- Combines load balance with minimized partition movement.
+- Suits systems with many partitions or stateful consumers.
 
-### 7.2. Giới hạn và yêu cầu
+### 7.2. Limitations and Requirements
 
-CooperativeStickyAssignor không có nghĩa rebalance hoàn toàn không gây gián đoạn:
+CooperativeStickyAssignor does not mean rebalances are completely disruption-free:
 
-- Partition cần chuyển vẫn phải được owner cũ thu hồi trước khi giao cho owner mới.
-- Quá trình có thể cần nhiều vòng rebalance.
-- Ứng dụng vẫn phải xử lý onPartitionsRevoked, onPartitionsAssigned và các trường hợp partition lost.
-- Công việc đang chạy trên partition bị thu hồi phải được dừng hoặc hoàn tất an toàn.
-- Tất cả member trong group cần hỗ trợ assignor/protocol tương thích.
+- Partitions that must move still have to be revoked by their previous owners before being assigned to new owners.
+- The transition may take multiple rebalance rounds.
+- Applications must still implement onPartitionsRevoked, onPartitionsAssigned, and partition lost handling.
+- In-flight work on revoked partitions must be stopped or safely completed.
+- All members in the group must support a compatible assignor and protocol.
 
-Cooperative rebalance không tự bảo đảm exactly-once hoặc ngăn duplicate. Nếu record đã tạo side effect nhưng offset chưa commit, consumer mới vẫn có thể đọc lại record đó. Idempotency vẫn cần thiết.
+Cooperative rebalancing does not by itself guarantee exactly-once processing or prevent duplicates. If a record produced side effects before its offset was committed, the new consumer can still re-read it. Idempotency remains necessary.
 
-### 7.3. Khi nào dùng CooperativeStickyAssignor?
+### 7.3. When to Use CooperativeStickyAssignor?
 
-Phù hợp khi:
+Appropriate when:
 
-- Group có nhiều consumer hoặc nhiều partition.
-- Consumer thường xuyên scale up/down hoặc rolling restart.
-- Partition movement tốn chi phí do local state hoặc warm-up.
-- Muốn giảm thời gian dừng toàn group khi rebalance.
-- Có thể triển khai đồng bộ client version và chiến lược chuyển đổi assignor.
+- A group has many consumers or many partitions.
+- Consumers frequently scale up/down or undergo rolling restarts.
+- Partition movement is expensive due to local state or warm-up.
+- You want to minimize group-wide pauses during rebalances.
+- You can deploy consistent client versions and follow an assignor migration strategy.
 
-Đây thường là lựa chọn đáng cân nhắc cho workload production có yêu cầu hạn chế gián đoạn khi rebalance, nhưng cần kiểm thử với subscription và lifecycle thực tế của ứng dụng.
+This is often a strong candidate for production workloads that need to minimize rebalance disruption, provided you test it against your actual subscriptions and application lifecycle.
 
-## 8. So sánh bốn assignor
+## 8. Comparing the Four Assignors
 
-| Tiêu chí | Range | RoundRobin | Sticky | CooperativeSticky |
+| Criterion | Range | RoundRobin | Sticky | CooperativeSticky |
 |---|---|---|---|---|
-| Cách phân phối | Dải liên tiếp theo từng topic | Luân phiên qua danh sách topic-partition | Cân bằng và giữ assignment cũ | Cân bằng, giữ assignment cũ và chuyển dần |
-| Cân bằng nhiều topic cùng subscription | Có thể lệch tổng thể | Thường tốt hơn | Cố gắng cân bằng tổng thể | Cố gắng cân bằng tổng thể |
-| Giảm partition movement | Không phải mục tiêu chính | Không phải mục tiêu chính | Có | Có |
+| Distribution method | Contiguous ranges per topic | Round-robin across topic-partition list | Balanced while keeping prior assignments | Balanced, keeps prior assignments, transfers incrementally |
+| Balance across multiple topics with same subscription | Can skew overall | Usually better | Aims for overall balance | Aims for overall balance |
+| Minimizes partition movement | Not primary goal | Not primary goal | Yes | Yes |
 | Rebalance protocol | Eager | Eager | Eager | Cooperative |
-| Thu hồi toàn bộ partition khi rebalance | Có | Có | Có | Không; chỉ thu hồi partition cần chuyển |
-| Có thể cần nhiều vòng rebalance | Theo eager flow | Theo eager flow | Theo eager flow | Có thể |
-| Giữ local state | Không tối ưu riêng cho mục tiêu này | Không tối ưu riêng cho mục tiêu này | Tốt hơn nhờ stickiness | Tốt hơn và giảm gián đoạn |
-| Phù hợp | Dải partition liên tiếp, subscription đơn giản | Nhiều topic, subscription đồng nhất | Cần giảm movement | Cần giảm movement và rebalance gián đoạn |
+| Revokes all partitions on rebalance | Yes | Yes | Yes | No; revokes only partitions that must move |
+| May require multiple rebalance rounds | Per eager flow | Per eager flow | Per eager flow | Possibly |
+| Preserving local state | Not specifically optimized for this | Not specifically optimized for this | Better thanks to stickiness | Better with less interruption |
+| Best suited for | Contiguous partition ranges, simple subscriptions | Multiple topics, uniform subscriptions | Reducing movement | Reducing movement and rebalance disruption |
 
-Không có assignor tốt nhất cho mọi hệ thống. Hãy chọn dựa trên subscription, số topic/partition, tần suất thay đổi membership, local state và thời gian xử lý khi revoke/assign.
+There is no single best assignor for every system. Choose based on subscriptions, topic/partition counts, membership churn, local state, and revoke/assign handling duration.
 
-## 9. Cấu hình assignor trong Java Kafka Consumer
+## 9. Configuring an Assignor in Java Kafka Consumer
 
-Classic consumer group protocol sử dụng thuộc tính **partition.assignment.strategy** để cấu hình assignor. Giá trị có thể là một hoặc nhiều class name.
+The classic consumer group protocol uses **partition.assignment.strategy** to configure the assignor. The value can be one or more class names.
 
-### 9.1. Cấu hình RangeAssignor
+### 9.1. Configuring RangeAssignor
 
 ~~~java
 Properties props = new Properties();
@@ -440,7 +440,7 @@ props.put(
 );
 ~~~
 
-### 9.2. Cấu hình RoundRobinAssignor
+### 9.2. Configuring RoundRobinAssignor
 
 ~~~java
 props.put(
@@ -451,7 +451,7 @@ props.put(
 );
 ~~~
 
-### 9.3. Cấu hình StickyAssignor
+### 9.3. Configuring StickyAssignor
 
 ~~~java
 props.put(
@@ -462,7 +462,7 @@ props.put(
 );
 ~~~
 
-### 9.4. Cấu hình CooperativeStickyAssignor
+### 9.4. Configuring CooperativeStickyAssignor
 
 ~~~java
 props.put(
@@ -473,13 +473,13 @@ props.put(
 );
 ~~~
 
-Cần bảo đảm các consumer trong cùng group có cấu hình tương thích và class assignor tồn tại trong Kafka client đang chạy. Nếu các member không có assignor chung, group có thể không hoàn tất quá trình join.
+Ensure consumers in the same group have compatible configurations and the assignor class exists in the running Kafka client. If members share no common assignor, the group may fail to complete joining.
 
-### 9.5. Cấu hình nhiều assignor
+### 9.5. Configuring Multiple Assignors
 
-Classic consumer group protocol cho phép cấu hình danh sách assignor. Group chọn chiến lược tương thích chung theo cơ chế protocol; thứ tự trong danh sách có ý nghĩa khi lựa chọn.
+The classic consumer group protocol allows configuring a list of assignors. The group picks a mutually compatible strategy according to protocol rules; order in the list matters during selection.
 
-Ví dụ:
+Example:
 
 ~~~java
 props.put(
@@ -491,69 +491,69 @@ props.put(
 );
 ~~~
 
-Danh sách trên hữu ích trong quá trình chuyển đổi vì client có thể hỗ trợ cả assignor cũ và mới. Nếu RangeAssignor đứng trước và tất cả member đều hỗ trợ nó, group tiếp tục dùng Range cho đến khi chiến lược chung thay đổi.
+The list above is useful during a migration because clients can advertise both the old and new assignors. When RangeAssignor is listed first and all members support it, the group continues using Range until the common preference changes.
 
-Không nên hiểu danh sách này là Kafka chạy đồng thời cả hai thuật toán trong cùng một lần assignment.
+Do not interpret this list as Kafka running both algorithms simultaneously in a single assignment.
 
-## 10. Chuyển từ eager sang CooperativeSticky an toàn
+## 10. Safely Migrating from Eager to CooperativeSticky
 
-Một thay đổi assignor trên một member đơn lẻ có thể khiến group không tìm được chiến lược chung với các member còn lại. Hãy triển khai theo từng giai đoạn.
+Changing the assignor on a single member at once can leave the group without a common strategy across remaining members. Roll out in phases.
 
-### Giai đoạn 1: Nâng cấp client
+### Phase 1: Upgrade Clients
 
-Bảo đảm tất cả consumer instance sử dụng Kafka client có hỗ trợ CooperativeStickyAssignor. Nếu phiên bản client cũ chưa có class này, nâng cấp thư viện trước khi cấu hình assignor.
+Ensure all consumer instances run a Kafka client version that supports CooperativeStickyAssignor. If older clients lack this class, upgrade the library before configuring the assignor.
 
-### Giai đoạn 2: Cho tất cả member hỗ trợ cả hai assignor
+### Phase 2: Have All Members Support Both Assignors
 
-Triển khai cấu hình tương thích:
+Deploy a compatible configuration:
 
 ~~~properties
 partition.assignment.strategy=org.apache.kafka.clients.consumer.RangeAssignor,org.apache.kafka.clients.consumer.CooperativeStickyAssignor
 ~~~
 
-Khi tất cả member đã hỗ trợ CooperativeSticky nhưng Range vẫn đứng trước trong danh sách chung, group có thể tiếp tục dùng Range. Giai đoạn này giúp rollout cấu hình mà không tạo ra member không có protocol chung.
+While all members support CooperativeSticky yet Range still comes first in the shared list, the group can continue using Range. This phase rolls out support without creating members lacking a common protocol.
 
-### Giai đoạn 3: Chuyển sang CooperativeSticky
+### Phase 3: Switch to CooperativeSticky
 
-Sau khi toàn bộ member hỗ trợ CooperativeSticky, cập nhật cấu hình để chỉ còn:
+Once every member supports CooperativeSticky, update the configuration to leave only:
 
 ~~~properties
 partition.assignment.strategy=org.apache.kafka.clients.consumer.CooperativeStickyAssignor
 ~~~
 
-Khi các member lần lượt nhận cấu hình mới, chiến lược chung có thể chuyển sang CooperativeSticky vì các member còn lại vẫn hỗ trợ nó qua danh sách hai assignor.
+As members roll onto the new config one by one, the common strategy transitions to CooperativeSticky because remaining members still support it via the two-assignor list.
 
-### Giai đoạn 4: Xác minh
+### Phase 4: Verify
 
-- Kiểm tra group đã dùng đúng assignor.
-- Theo dõi rebalance count và thời gian rebalance.
-- Quan sát partition revoke/assign callback.
-- Kiểm tra consumer lag và duplicate.
-- Kiểm tra ứng dụng không tiếp tục xử lý partition sau khi đã revoke.
-- Xác nhận tất cả member đã chạy cấu hình cuối.
+- Verify the group is using the expected assignor.
+- Monitor rebalance counts and rebalance duration.
+- Observe partition revoke/assign callbacks.
+- Check consumer lag and duplicate processing.
+- Verify the application does not continue processing partitions after revocation.
+- Confirm every member is running the final configuration.
 
-Trong quá trình rollout, cần bảo đảm không có instance cũ không hỗ trợ CooperativeSticky tham gia lại group. Hãy thực hiện trong staging trước và có kế hoạch rollback phù hợp.
+During rollout, ensure no older instance lacking CooperativeSticky support rejoins the group. Test in staging first and keep a rollback plan ready.
 
-## 11. Lưu ý về classic và consumer group protocol mới
+## 11. Notes on Classic vs. New Consumer Group Protocol
 
-Các cấu hình assignor ở trên mô tả **classic consumer group protocol**, trong đó client tham gia group và sử dụng thuộc tính **partition.assignment.strategy** để thương lượng assignor.
+The assignor configurations above describe the **classic consumer group protocol**, where clients join the group and use **partition.assignment.strategy** to negotiate an assignor.
 
-Các phiên bản Kafka mới có thêm consumer group protocol mới, được chọn bằng cấu hình **group.protocol=consumer**. Trong protocol này, một số trách nhiệm điều phối và assignment được chuyển sang broker; cấu hình lựa chọn remote assignor và các assignor broker hỗ trợ có thể khác classic protocol.
+Newer Kafka versions add a new consumer group protocol selected via **group.protocol=consumer**. In this protocol, some coordination and assignment responsibilities shift to the broker; remote assignor selection and broker-supported assignors can differ from the classic protocol.
 
-Vì vậy:
+Therefore:
 
-- Nếu dùng classic protocol, kiểm tra partition.assignment.strategy trên từng consumer.
-- Nếu dùng consumer protocol mới, kiểm tra group.protocol, group.remote.assignor và cấu hình assignor được broker hỗ trợ theo phiên bản.
-- Không giả định cấu hình class Range/Sticky phía client sẽ có cùng tác dụng khi group chuyển sang protocol mới.
-- Kiểm tra tài liệu đúng phiên bản Kafka broker và client trước khi chuyển protocol.
+- If using the classic protocol, check partition.assignment.strategy on each consumer.
+- If using the new consumer protocol, check group.protocol, group.remote.assignor, and broker-supported assignors for your version.
+- Do not assume client-side Range/Sticky class settings produce the same effect once a group moves to the new protocol.
+- Check the documentation for your exact Kafka broker and client versions before switching protocols.
 
-Protocol mới có cơ chế rebalance cooperative theo thiết kế. Cách chọn thuật toán phân phối partition vẫn cần được cấu hình và kiểm chứng theo phiên bản triển khai.
+The new protocol uses cooperative rebalancing by design. Partition distribution algorithm selection still needs to be configured and verified for your deployment version.
 
-## 12. Quan sát assignment và rebalance
+## 12. Observing Assignments and Rebalances
 
-### 12.1. Dùng Kafka CLI
+### 12.1. Using the Kafka CLI
 
-Liệt kê consumer group:
+List consumer groups:
 
 ~~~bash
 bin/kafka-consumer-groups.sh \
@@ -561,7 +561,7 @@ bin/kafka-consumer-groups.sh \
   --list
 ~~~
 
-Xem thành viên và assignment của group (tùy chọn CLI có thể khác theo phiên bản):
+Inspect group members and assignments (CLI options may vary by version):
 
 ~~~bash
 bin/kafka-consumer-groups.sh \
@@ -572,13 +572,13 @@ bin/kafka-consumer-groups.sh \
   --verbose
 ~~~
 
-Windows PowerShell dùng script tương ứng trong **bin\windows**.
+On Windows PowerShell, use the corresponding scripts under **bin\windows**.
 
-Kết quả giúp quan sát member, client ID, host và partition assignment. Để xác định assignor đang được dùng, có thể xem mô tả group qua AdminClient hoặc log/metric của consumer và đối chiếu cấu hình thực tế.
+The output helps inspect members, client IDs, hosts, and partition assignments. To identify which assignor is active, inspect the group description via AdminClient or consumer logs/metrics and cross-check actual configurations.
 
-### 12.2. Dùng AdminClient
+### 12.2. Using AdminClient
 
-Java AdminClient có thể mô tả consumer group và lấy thông tin partition assignor cùng member assignment:
+Java AdminClient can describe a consumer group and retrieve the partition assignor along with member assignments:
 
 ~~~java
 import org.apache.kafka.clients.admin.Admin;
@@ -603,137 +603,136 @@ description.members().forEach(member -> {
 });
 ~~~
 
-Tên assignor được trả về phụ thuộc protocol và client/broker version. Với protocol mới, có thể có remote assignor hoặc thông tin assignment được quản lý theo cách khác.
+The returned assignor name depends on the protocol and client/broker versions. With the new protocol, a remote assignor may be used or assignment details may be managed differently.
 
-### 12.3. Theo dõi metric và log
+### 12.3. Monitoring Metrics and Logs
 
-Các tín hiệu nên theo dõi:
+Signals to monitor:
 
-- Số lần rebalance trong một khoảng thời gian.
-- Thời gian rebalance.
-- Số partition bị revoke và assign.
-- Consumer lag theo partition.
-- Thời gian xử lý record và batch.
-- Số member trong group.
-- Số partition mỗi consumer.
-- Lỗi commit, heartbeat hoặc group coordination.
-- Thời gian khôi phục local state sau khi nhận partition.
+- Rebalance count over a time window.
+- Rebalance duration.
+- Number of partitions revoked and assigned.
+- Consumer lag per partition.
+- Record and batch processing durations.
+- Member count in the group.
+- Partition count per consumer.
+- Commit, heartbeat, or group coordination errors.
+- Local state recovery time after receiving partitions.
 
-Sticky hoặc CooperativeSticky có thể giảm partition movement, nhưng nếu rebalance vẫn xảy ra liên tục, cần điều tra nguyên nhân membership thay đổi, poll interval, crash, network và rollout.
+Sticky or CooperativeSticky can reduce partition movement, yet if rebalances keep occurring continuously, investigate membership changes, poll intervals, crashes, networking, and rollouts.
 
-## 13. Chọn assignor theo tình huống
+## 13. Choosing an Assignor by Scenario
 
-| Tình huống | Assignor nên thử trước | Lý do |
+| Scenario | Assignor to try first | Reason |
 |---|---|---|
-| Một topic, muốn các consumer nhận dải partition liên tiếp | RangeAssignor | Cách chia theo range dễ quan sát. |
-| Nhiều topic, tất cả consumer có cùng subscription | RoundRobinAssignor | Phân phối luân phiên trên tổng danh sách partition. |
-| Consumer có local state và cần hạn chế partition chuyển owner | StickyAssignor | Giữ assignment cũ nhiều nhất có thể trong eager rebalance. |
-| Group scale up/down thường xuyên, cần giảm thời gian gián đoạn | CooperativeStickyAssignor | Giảm phạm vi partition bị revoke và chuyển dần. |
-| Subscription khác nhau giữa các consumer | Đo thử Range, RoundRobin và Sticky | Kết quả phụ thuộc tập member đủ điều kiện cho từng topic. |
-| Partition có throughput rất lệch | Kết hợp assignor với phân tích tải | Assignor không tự cân bằng theo CPU hoặc record rate. |
+| Single topic, want consumers to receive contiguous partition ranges | RangeAssignor | Range distribution is straightforward to inspect. |
+| Multiple topics, all consumers share the same subscription | RoundRobinAssignor | Alternates across the combined partition list. |
+| Consumers hold local state and need minimal ownership transfers | StickyAssignor | Preserves prior assignments as much as possible in eager rebalance. |
+| Group scales up/down often and needs minimal pause time | CooperativeStickyAssignor | Shrinks the scope of revoked partitions and transfers incrementally. |
+| Consumers have differing subscriptions | Benchmark Range, RoundRobin, and Sticky | Outcome depends on eligible members per topic. |
+| Partitions have heavily skewed throughput | Combine assignor choice with load analysis | Assignors do not balance by CPU or record rate. |
 
-Đừng chọn assignor chỉ dựa trên số partition. Hãy xem tần suất rebalance, local state, subscription, throughput và yêu cầu ordering của nghiệp vụ.
+Never choose an assignor based solely on partition count. Consider rebalance frequency, local state, subscriptions, throughput, and business ordering requirements.
 
-## 14. Lỗi thường gặp
+## 14. Common Issues
 
-| Hiện tượng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible cause | Remediation |
 |---|---|---|
-| Group không join được sau khi đổi assignor | Các member không có assignor chung hoặc client cũ không hỗ trợ class mới. | Đồng bộ Kafka client và triển khai migration theo giai đoạn. |
-| CooperativeSticky không được chọn | Danh sách assignor chung vẫn ưu tiên một assignor eager đứng trước. | Kiểm tra partition.assignment.strategy trên mọi member. |
-| Rebalance vẫn thu hồi toàn bộ partition | Group vẫn dùng eager assignor hoặc còn member chưa hỗ trợ cooperative. | Xác minh assignor/protocol thực tế và rollout đầy đủ. |
-| Phân bố Range không đều giữa nhiều topic | Range chia riêng theo từng topic. | Thử RoundRobin hoặc Sticky với subscription tương ứng. |
-| RoundRobin vẫn lệch số partition | Consumer có subscription khác nhau. | Xem topic nào từng member đăng ký và partition đủ điều kiện. |
-| Sticky giữ partition nhưng consumer vẫn dừng khi rebalance | StickyAssignor vẫn dùng eager protocol. | Dùng CooperativeSticky nếu cần incremental rebalance. |
-| Partition chuyển nhiều sau rolling restart | Member ID thay đổi hoặc group membership không ổn định. | Xem xét static membership, group.instance.id và CooperativeSticky. |
-| Consumer xử lý duplicate sau revoke | Side effect hoàn tất nhưng offset chưa commit. | Dùng idempotency và commit an toàn trong revoke callback. |
+| Group fails to join after changing assignor | Members share no common assignor or older client lacks the new class. | Align Kafka clients and roll out migration in phases. |
+| CooperativeSticky is not selected | Shared assignor list still prioritizes an eager assignor listed earlier. | Inspect partition.assignment.strategy across all members. |
+| Rebalance still revokes all partitions | Group still uses an eager assignor or a member lacks cooperative support. | Verify active assignor/protocol and complete rollout. |
+| Range distribution is skewed across multiple topics | Range partitions each topic independently. | Try RoundRobin or Sticky for matching subscriptions. |
+| RoundRobin still shows uneven partition counts | Consumers have different subscriptions. | Check which topics each member subscribes to and eligible partitions. |
+| Sticky preserves partitions yet consumers still pause on rebalance | StickyAssignor still uses eager protocol. | Use CooperativeSticky for incremental rebalancing. |
+| Many partitions move after rolling restarts | Member IDs change or group membership is unstable. | Consider static membership, group.instance.id, and CooperativeSticky. |
+| Consumer processes duplicates after revocation | Side effects finished before offset commit. | Enforce idempotency and commit safely inside revoke callbacks. |
 
-## 15. Bài tập thực hành
+## 15. Hands-On Exercises
 
-### Bài 1: So sánh Range và RoundRobin
+### Exercise 1: Comparing Range and RoundRobin
 
-Tạo hai topic:
+Create two topics:
 
-- orders: 6 partition.
-- payments: 6 partition.
+- orders: 6 partitions.
+- payments: 6 partitions.
 
-Chạy hai consumer trong cùng group, cả hai đăng ký cả hai topic.
+Run two consumers in the same group, both subscribed to both topics.
 
-1. Cấu hình RangeAssignor.
-2. Ghi lại assignment từng consumer.
-3. Đổi sang RoundRobinAssignor.
-4. Ghi lại assignment.
-5. So sánh tổng số partition mỗi consumer nhận.
-6. Giải thích vì sao Range có thể chia đều theo từng topic nhưng lệch tổng thể.
+1. Configure RangeAssignor.
+2. Record each consumer's assignment.
+3. Switch to RoundRobinAssignor.
+4. Record the assignments.
+5. Compare the total partitions assigned to each consumer.
+6. Explain why Range can split evenly per topic while skewing overall.
 
-### Bài 2: Quan sát Sticky khi consumer tham gia
+### Exercise 2: Observing Sticky When a Consumer Joins
 
-1. Tạo topic có 6 partition.
-2. Chạy hai consumer cùng group với StickyAssignor.
-3. Ghi lại assignment ban đầu.
-4. Khởi động consumer thứ ba.
-5. Ghi lại partition chuyển owner.
-6. So sánh số partition bị chuyển với một lần thử dùng Range hoặc RoundRobin.
+1. Create a topic with 6 partitions.
+2. Run two consumers in the same group with StickyAssignor.
+3. Record the initial assignment.
+4. Start a third consumer.
+5. Record which partitions changed owners.
+6. Compare the number of moved partitions against a test with Range or RoundRobin.
 
-Kết quả cụ thể có thể khác theo member ID và metadata; hãy tập trung đo số partition được giữ lại và số partition phải chuyển.
+Exact results may vary by member ID and metadata; focus on measuring how many partitions are retained versus moved.
 
-### Bài 3: Quan sát CooperativeSticky
+### Exercise 3: Observing CooperativeSticky
 
-1. Bảo đảm tất cả consumer dùng client hỗ trợ CooperativeStickyAssignor.
-2. Triển khai cấu hình tương thích cho toàn group.
-3. Chuyển group sang chỉ dùng CooperativeStickyAssignor.
-4. Bật log cho ConsumerRebalanceListener.
-5. Khởi động thêm hoặc dừng một consumer.
-6. Ghi lại partition bị revoke và partition được giữ.
-7. Quan sát liệu quá trình cần nhiều vòng rebalance hay không.
-8. So sánh thời gian gián đoạn với eager assignor.
+1. Ensure all consumers use a client supporting CooperativeStickyAssignor.
+2. Deploy the compatible configuration across the group.
+3. Switch the group to use only CooperativeStickyAssignor.
+4. Enable logging for ConsumerRebalanceListener.
+5. Start an additional consumer or stop one consumer.
+6. Record which partitions are revoked and which are retained.
+7. Observe whether the transition takes multiple rebalance rounds.
+8. Compare disruption duration against an eager assignor.
 
-### Bài 4: Subscription không đồng nhất
+### Exercise 4: Heterogeneous Subscriptions
 
-1. Consumer A đăng ký orders và payments.
-2. Consumer B chỉ đăng ký orders.
-3. Consumer C chỉ đăng ký payments.
-4. Thử Range và RoundRobin.
-5. Ghi lại assignment và số partition mỗi member nhận.
-6. Giải thích vì sao không thể chỉ chia tổng partition cho tổng consumer để dự đoán assignment.
+1. Consumer A subscribes to orders and payments.
+2. Consumer B subscribes only to orders.
+3. Consumer C subscribes only to payments.
+4. Test Range and RoundRobin.
+5. Record the assignments and partition counts per member.
+6. Explain why you cannot simply divide total partitions by total consumers to predict assignments.
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-Check Questions
 
-1. Partition assignor quyết định điều gì trong consumer group?
-2. RangeAssignor chia partition theo phạm vi nào?
-3. Vì sao Range có thể tạo tổng assignment lệch khi group đọc nhiều topic?
-4. RoundRobinAssignor phân phối partition theo cách nào?
-5. Subscription không đồng nhất ảnh hưởng RoundRobin ra sao?
-6. StickyAssignor tối ưu hai mục tiêu nào?
-7. StickyAssignor có dùng cooperative rebalance không?
-8. CooperativeStickyAssignor khác StickyAssignor ở điểm nào?
-9. Vì sao cooperative rebalance có thể cần nhiều vòng?
-10. Vì sao partition movement có thể tốn chi phí với consumer có local state?
-11. Làm sao chuyển từ eager sang CooperativeSticky mà tránh group không có assignor chung?
-12. partition.assignment.strategy áp dụng cho protocol nào?
-13. Khi dùng consumer group protocol mới, cần kiểm tra cấu hình nào?
-14. Vì sao số partition bằng nhau không bảo đảm throughput bằng nhau?
-15. Khi consumer bị revoke partition, ứng dụng cần bảo vệ offset và side effect như thế nào?
+1. What does a partition assignor decide in a consumer group?
+2. Over what scope does RangeAssignor partition?
+3. Why can Range produce skewed overall assignments when a group reads multiple topics?
+4. How does RoundRobinAssignor distribute partitions?
+5. How do heterogeneous subscriptions affect RoundRobin?
+6. Which two goals does StickyAssignor optimize?
+7. Does StickyAssignor use cooperative rebalancing?
+8. How does CooperativeStickyAssignor differ from StickyAssignor?
+9. Why can cooperative rebalancing require multiple rounds?
+10. Why can partition movement be costly for consumers with local state?
+11. How do you migrate from eager to CooperativeSticky without leaving the group without a common assignor?
+12. Which protocol does partition.assignment.strategy apply to?
+13. When using the new consumer group protocol, which configurations must you check?
+14. Why does an equal partition count not guarantee equal throughput?
+15. When partitions are revoked from a consumer, how must the application protect offsets and side effects?
 
-## Kết luận
+## Conclusion
 
-RangeAssignor chia partition thành các dải liên tiếp theo từng topic. RoundRobinAssignor phân phối luân phiên qua danh sách topic-partition và thường cân bằng tốt hơn khi consumer có cùng subscription. StickyAssignor cân bằng đồng thời giữ assignment cũ để giảm partition movement, nhưng vẫn dùng eager rebalance. CooperativeStickyAssignor giữ các partition không cần chuyển và chỉ revoke phần cần thiết, giúp giảm phạm vi gián đoạn.
+RangeAssignor divides partitions into contiguous ranges per topic. RoundRobinAssignor distributes across the topic-partition list in round-robin order and usually balances better when consumers share identical subscriptions. StickyAssignor balances while preserving prior assignments to reduce partition movement, though it still uses eager rebalancing. CooperativeStickyAssignor keeps non-moving partitions and revokes only what is necessary, shrinking the disruption window.
 
-Việc chọn assignor cần dựa trên số topic/partition, subscription, tần suất thay đổi membership, local state và yêu cầu thời gian phục hồi. Với workload production thường xuyên scale hoặc rolling restart, CooperativeSticky là lựa chọn đáng thử sau khi đồng bộ client và kiểm thử migration. Dù dùng assignor nào, ứng dụng vẫn phải xử lý rebalance callback, commit offset an toàn, idempotency và ordering nghiệp vụ.
+Choosing an assignor depends on topic/partition counts, subscriptions, membership churn, local state, and recovery time requirements. For production workloads with frequent scaling or rolling restarts, CooperativeSticky is worth evaluating after aligning client versions and testing migration. Regardless of assignor, applications must still handle rebalance callbacks, safe offset commits, idempotency, and business ordering.
 
-## Thuật ngữ cần nhớ
+## Key Terms to Remember
 
-| Thuật ngữ | Ý nghĩa |
+| Term | Meaning |
 |---|---|
-| Partition assignor | Thuật toán phân phối partition cho consumer trong một group. |
-| RangeAssignor | Chia các partition thành dải liên tiếp theo từng topic. |
-| RoundRobinAssignor | Phân phối luân phiên các topic-partition qua consumer đủ điều kiện. |
-| StickyAssignor | Cân bằng assignment và hạn chế partition movement, dùng eager rebalance. |
-| CooperativeStickyAssignor | Sticky assignment kết hợp cooperative/incremental rebalance. |
-| Eager rebalance | Rebalance thu hồi toàn bộ partition hiện có trước khi áp dụng assignment mới. |
-| Cooperative rebalance | Rebalance chỉ thu hồi partition cần chuyển owner. |
-| Partition movement | Việc partition chuyển từ consumer này sang consumer khác. |
-| Subscription | Tập topic mà consumer đăng ký đọc. |
-| ConsumerRebalanceListener | Callback xử lý partition revoke, assign và lifecycle liên quan. |
-| partition.assignment.strategy | Cấu hình assignor của classic consumer group protocol. |
-| group.remote.assignor | Cấu hình chọn remote assignor trong consumer group protocol mới, tùy phiên bản Kafka. |
-
+| Partition assignor | Algorithm distributing partitions across consumers in a group. |
+| RangeAssignor | Splits partitions into contiguous ranges per topic. |
+| RoundRobinAssignor | Distributes topic-partitions in round-robin order across eligible consumers. |
+| StickyAssignor | Balances assignments while minimizing partition movement, using eager rebalance. |
+| CooperativeStickyAssignor | Sticky assignment combined with cooperative/incremental rebalancing. |
+| Eager rebalance | Rebalance that revokes all existing partitions before applying the new assignment. |
+| Cooperative rebalance | Rebalance that revokes only partitions that must change owners. |
+| Partition movement | Transferring a partition from one consumer to another. |
+| Subscription | Set of topics a consumer subscribes to read. |
+| ConsumerRebalanceListener | Callback handling partition revocation, assignment, and related lifecycle events. |
+| partition.assignment.strategy | Assignor configuration for the classic consumer group protocol. |
+| group.remote.assignor | Configuration selecting a remote assignor in the new consumer group protocol, depending on Kafka version. |

@@ -1,112 +1,112 @@
-# Phân biệt scope Web Flow với request và session của Servlet
+# Distinguishing Web Flow Scopes from Servlet Request and Session
 
-## Bối cảnh và mục tiêu
+## Context and Objectives
 
-Bài học thuộc chương **Dữ liệu và scope** của module `SPRING_WEB_FLOW`. Spring Web Flow mô hình hóa hành trình web nhiều bước bằng state, event, transition và subflow. Khi người dùng đi qua nhiều màn hình, ứng dụng cần giữ dữ liệu form, kết quả validation và thông tin nghiệp vụ đúng thời điểm; đồng thời phải biết dữ liệu nào chỉ tồn tại trong một request, dữ liệu nào thuộc một flow đang chạy và dữ liệu nào dùng chung trong phiên làm việc của người dùng.
+This lesson belongs to the **Data and Scopes** chapter of the `SPRING_WEB_FLOW` module. Spring Web Flow models multi-step web journeys using states, events, transitions, and subflows. As users move through multiple screens, the application must retain form data, validation results, and business information at the right moments, while knowing which data lives only for one request, which belongs to a running flow, and which is shared across the user's session.
 
-Spring Web Flow cung cấp các scope riêng như request, flash, view, flow và conversation. Servlet API cũng có request attribute và HttpSession attribute. Hai nhóm này có một số khoảng thời gian tồn tại gần nhau, nhưng chúng phục vụ những ngữ cảnh khác nhau. Nhầm lẫn giữa chúng dễ dẫn đến mất dữ liệu khi chuyển state, rò rỉ dữ liệu giữa nhiều flow, xung đột khi mở nhiều tab hoặc giữ thông tin lâu hơn cần thiết.
+Spring Web Flow provides its own scopes: `request`, `flash`, `view`, `flow`, and `conversation`. The Servlet API also provides request attributes and `HttpSession` attributes. Although some of their lifetimes overlap, they serve different contexts. Confusing them leads to lost data across state transitions, data leaks between flows, conflicts when opening multiple tabs, or retaining information longer than needed.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vòng đời và phạm vi của từng scope do Spring Web Flow cung cấp.
-- Phân biệt Web Flow requestScope với Servlet request, và flow/conversation scope với HttpSession.
-- Chọn đúng nơi lưu dữ liệu cho form nhiều bước và subflow.
-- Truyền dữ liệu giữa flow cha và flow con bằng input/output.
-- Tránh xung đột giữa nhiều flow execution và kiểm thử hành vi khi request hoặc session kết thúc.
+- Explain the lifecycle and reach of each scope provided by Spring Web Flow.
+- Distinguish Web Flow `requestScope` from Servlet request, and `flow`/`conversation` scope from `HttpSession`.
+- Choose the right storage location for multi-step forms and subflows.
+- Pass data between parent and child flows via `input`/`output`.
+- Avoid collisions across multiple flow executions and test behavior when a request or session ends.
 
-## 1. Hai hệ thống scope phục vụ hai ngữ cảnh
+## 1. Two Scope Systems Serving Two Contexts
 
-Spring Web Flow xử lý một hành trình nghiệp vụ qua nhiều request HTTP. Trong mỗi request, framework tạo hoặc khôi phục RequestContext để xử lý event, state và transition. Các biến như `requestScope`, `viewScope`, `flowScope` và `conversationScope` là các vùng dữ liệu mà flow có thể truy cập trong ngữ cảnh đó.
+Spring Web Flow handles a business journey across multiple HTTP requests. On each request, the framework creates or restores a `RequestContext` to process events, states, and transitions. Variables such as `requestScope`, `viewScope`, `flowScope`, and `conversationScope` are the data regions accessible to the flow within that context.
 
-Servlet API cung cấp `HttpServletRequest` cho một request và `HttpSession` cho một phiên người dùng có thể kéo dài qua nhiều request. Servlet request có parameter, header và attribute; session có attribute được chia sẻ giữa các request thuộc cùng phiên.
+The Servlet API provides `HttpServletRequest` for a single request and `HttpSession` for a user session spanning multiple requests. A Servlet request holds parameters, headers, and attributes; a session holds attributes shared across requests in that session.
 
-Có thể tóm tắt sự khác biệt như sau:
+The differences can be summarized as follows:
 
-| Tiêu chí | Scope của Spring Web Flow | Request/session của Servlet |
+| Criterion | Spring Web Flow Scopes | Servlet Request/Session |
 | --- | --- | --- |
-| Chủ thể quản lý | Flow execution và RequestContext của Spring Web Flow | Servlet container và các đối tượng Servlet API |
-| Đơn vị phạm vi | Request, view state, flow session hoặc flow execution | Một HTTP request hoặc một HttpSession |
-| Mục tiêu chính | Quản lý dữ liệu theo vòng đời của hành trình flow | Trao đổi dữ liệu trong request và duy trì trạng thái phiên web |
-| Phạm vi giữa nhiều flow | Có thể cô lập theo flow session hoặc chia sẻ trong một flow execution | HttpSession thường được dùng chung bởi các request và flow trong cùng phiên người dùng |
-| Thời điểm kết thúc | Theo lifecycle của request, view, flow session hoặc root flow execution | Khi request kết thúc, hoặc khi session hết hạn/bị invalidate |
-| Cách truy cập | Biến scope trong flow expression và RequestContext | HttpServletRequest, HttpSession hoặc API tích hợp |
+| Managing entity | Flow execution and `RequestContext` in Spring Web Flow | Servlet container and Servlet API objects |
+| Scope unit | Request, view state, flow session, or flow execution | One HTTP request or one `HttpSession` |
+| Primary goal | Manage data along the flow journey lifecycle | Exchange data within a request and maintain web session state |
+| Isolation across flows | Can be isolated per flow session or shared within one flow execution | `HttpSession` is generally shared by requests and flows in the same user session |
+| Termination point | Per lifecycle of request, view, flow session, or root flow execution | When the request finishes, or when the session expires/is invalidated |
+| Access mechanism | Scope variables in flow expressions and `RequestContext` | `HttpServletRequest`, `HttpSession`, or integration APIs |
 
-Hai hệ thống có thể cùng tồn tại trong một ứng dụng. Ví dụ, một controller Servlet có thể ghi thông báo vào request attribute, trong khi flow đang xử lý giữ bản nháp đơn hàng trong flowScope. Cả hai đều hợp lệ nếu mỗi giá trị được đặt đúng nơi và được đọc trong đúng ngữ cảnh.
+Both systems can coexist in one application. For example, a Servlet controller can set a message in a request attribute while an active flow keeps an order draft in `flowScope`. Both are valid provided each value is placed in the right location and read in the right context.
 
-Không nên suy ra rằng mọi biến có tên `requestScope` đều là một Servlet request attribute, hoặc `flowScope` là một vùng con của HttpSession có thể truy cập bằng `session.getAttribute`. Hãy dùng API của đúng hệ thống scope; khi cần kết nối hai hệ thống, thực hiện việc chuyển dữ liệu tường minh tại ranh giới tích hợp.
+Do not assume every variable named `requestScope` is a Servlet request attribute, or that `flowScope` is a sub-region of `HttpSession` directly readable via `session.getAttribute`. Use the API of the corresponding scope system; when bridging the two systems, perform explicit data transfer at the integration boundary.
 
-Trong nhóm scope chuẩn của Spring Web Flow không có một `sessionScope` tổng quát tương đương `HttpSession`. `conversationScope` là phạm vi chia sẻ rộng nhất trong một flow execution, nhưng nó vẫn kết thúc khi root flow execution kết thúc. Nếu dữ liệu cần tồn tại ở cấp phiên người dùng và được nhiều flow độc lập sử dụng, hãy truy cập Servlet session qua API tích hợp hoặc lưu dữ liệu trong hồ sơ người dùng.
+Spring Web Flow's standard scopes do not include a general `sessionScope` equivalent to `HttpSession`. `conversationScope` is the widest shared scope inside a flow execution, yet it still ends when the root flow execution terminates. If data must live at the user-session level and be shared by multiple independent flows, access the Servlet session via integration APIs or persist the data in the user's profile.
 
-## 2. Các scope do Spring Web Flow cung cấp
+## 2. Scopes Provided by Spring Web Flow
 
-Spring Web Flow cung cấp các scope có vòng đời khác nhau. Phạm vi cụ thể của chúng gắn với quá trình thực thi flow chứ không chỉ với vòng đời của trình duyệt.
+Spring Web Flow offers scopes with distinct lifecycles. Their exact reach ties to flow execution rather than merely the browser lifecycle.
 
-| Scope | Vòng đời | Trường hợp sử dụng phù hợp |
+| Scope | Lifecycle | Suitable use cases |
 | --- | --- | --- |
-| `requestScope` | Chỉ trong request hiện tại đang xử lý flow | Dữ liệu tạm chỉ cần trong lần xử lý event hiện tại |
-| `flashScope` | Dữ liệu tạm được giữ trong quá trình xử lý flow cho tới điểm pause/render view theo lifecycle | Thông báo hoặc kết quả ngắn hạn cần xuất hiện ở view kế tiếp |
-| `viewScope` | Từ lúc vào một view state đến khi rời view state đó | Form backing object, lựa chọn và dữ liệu phục vụ một màn hình |
-| `flowScope` | Trong suốt một flow session | Bản nháp hoặc dữ liệu nghiệp vụ riêng của flow hiện tại |
-| `conversationScope` | Trong suốt flow execution gốc, chia sẻ giữa các flow session thuộc execution đó | Dữ liệu cần được dùng chung có chủ đích giữa flow cha và các subflow |
+| `requestScope` | Only within the current request processing the flow | Temporary data needed only during current event processing |
+| `flashScope` | Temporary data held during flow processing until the view pause/render lifecycle point | Short-lived messages or results meant for the next view |
+| `viewScope` | From entering a view state until leaving that view state | Form backing object, selections, and data serving one screen |
+| `flowScope` | Throughout one flow session | Draft or business data specific to the current flow |
+| `conversationScope` | Throughout the root flow execution, shared among flow sessions in that execution | Data intentionally shared between parent flow and subflows |
 
-### requestScope
+### `requestScope`
 
-`requestScope` phù hợp với dữ liệu chỉ cần trong lần request đang được xử lý. Khi người dùng gửi một event khác ở request tiếp theo, không nên kỳ vọng giá trị cũ còn tồn tại. Ví dụ: một cờ dùng trong action để quyết định nhánh transition hiện tại hoặc một kết quả tính toán chỉ phục vụ lần xử lý đó.
+`requestScope` fits data needed only during the request currently being processed. When the user submits another event in the next request, do not expect the previous value to remain. Examples: a flag used inside an action to pick a transition branch, or a calculation result used solely during that processing turn.
 
-Nó có vòng đời gần với Servlet request, nhưng vẫn là scope của Spring Web Flow trong RequestContext. Nếu cần truyền dữ liệu từ controller vào flow, hãy xác định rõ điểm tích hợp và API được dùng để đọc dữ liệu; đừng dựa vào giả định rằng hai map có cùng namespace.
+Its lifetime resembles a Servlet request, yet it remains a Spring Web Flow scope inside `RequestContext`. If you need to pass data from a controller into a flow, identify the exact integration boundary and API used to read it; do not assume the two maps share the same namespace.
 
-### flashScope
+### `flashScope`
 
-`flashScope` dành cho dữ liệu ngắn hạn cần đi qua quá trình xử lý hiện tại để hiển thị ở view tiếp theo. Ví dụ, sau khi lưu thành công, flow có thể chuẩn bị thông báo “Đã lưu” để view kế tiếp hiển thị. Dữ liệu flash được framework quản lý và làm sạch theo lifecycle pause/render của flow.
+`flashScope` holds short-lived data that must cross current processing to appear on the next view. For instance, after saving successfully, a flow can prepare a "Saved" notice for the next view to display. Flash data is managed and cleared by the framework according to the flow's pause/render lifecycle.
 
-Đây không phải kho lưu dữ liệu nhiều bước. Không đặt toàn bộ form hoặc trạng thái nghiệp vụ vào flashScope với kỳ vọng nó tồn tại xuyên suốt flow.
+It is not multi-step storage. Never put entire forms or business state into `flashScope` expecting it to survive across the whole flow.
 
-### viewScope
+### `viewScope`
 
-`viewScope` tồn tại trong thời gian một view state đang hoạt động. Nó thích hợp với model của form, lựa chọn tạm thời hoặc dữ liệu chỉ có ý nghĩa trên màn hình hiện tại. Khi flow rời view state, viewScope tương ứng kết thúc.
+`viewScope` lives while a view state remains active. It fits form models, temporary selections, or data meaningful only on the current screen. When the flow leaves the view state, its `viewScope` ends.
 
-Nếu người dùng submit form không hợp lệ và vẫn ở lại cùng view state, dữ liệu phục vụ việc hiển thị lại view có thể tiếp tục được sử dụng theo lifecycle của state. Khi chuyển sang view state khác, không nên trông chờ dữ liệu view cũ tự động còn tồn tại.
+If a user submits an invalid form and remains in the same view state, data needed to re-render the view continues to be available per the state lifecycle. Once transitioning to a different view state, do not expect old view data to stay alive automatically.
 
-### flowScope
+### `flowScope`
 
-`flowScope` tồn tại trong toàn bộ flow session. Đây thường là nơi lưu bản nháp hoặc dữ liệu cần đi qua nhiều state trong cùng một flow, ví dụ thông tin đặt hàng từ bước nhập liệu đến bước xác nhận.
+`flowScope` spans an entire flow session. This is normally where drafts or data traveling across multiple states within the same flow live, such as order information from entry through confirmation.
 
-Mỗi flow session có flowScope riêng. Khi flow cha gọi subflow, subflow có flow session và flowScope riêng; biến trong flowScope của cha không tự động trở thành biến trong flowScope của con.
+Every flow session has its own `flowScope`. When a parent flow calls a subflow, the subflow gets its own flow session and `flowScope`; variables in the parent's `flowScope` do not automatically appear in the child's `flowScope`.
 
-### conversationScope
+### `conversationScope`
 
-`conversationScope` tồn tại trong toàn bộ flow execution gốc. Các flow session thuộc cùng execution, bao gồm flow cha và subflow, có thể truy cập dữ liệu chung trong conversationScope.
+`conversationScope` lives for the entire root flow execution. Flow sessions belonging to the same execution, including parent flow and subflows, can access shared data in `conversationScope`.
 
-Scope này hữu ích khi một giá trị thực sự cần được chia sẻ giữa nhiều cấp flow. Tuy nhiên, chia sẻ trực tiếp làm tăng sự phụ thuộc giữa các flow. Nếu chỉ cần chuyển một kết quả từ subflow về cha, input/output của subflow thường thể hiện ý định rõ hơn.
+This scope helps when a value genuinely needs to be shared across multiple flow levels. However, direct sharing increases coupling between flows. If you only need to pass an input or return a result from a subflow to its parent, subflow `input`/`output` usually expresses intent more clearly.
 
-## 3. Servlet request và HttpSession
+## 3. Servlet Request and `HttpSession`
 
-### Servlet request
+### Servlet Request
 
-Mỗi lần trình duyệt gửi HTTP request, Servlet container tạo một `HttpServletRequest`. Đối tượng này chứa thông tin của request như URL, method, header, parameter và attribute. Request kết thúc sau khi container hoàn tất việc xử lý và trả response.
+Each time a browser sends an HTTP request, the Servlet container creates an `HttpServletRequest`. This object carries request metadata such as URL, method, headers, parameters, and attributes. The request ends once the container finishes processing and sends the response.
 
-Có hai khái niệm cần tách biệt:
+Two concepts must be kept distinct:
 
-- **Request parameter** là dữ liệu gửi từ client, thường qua query string hoặc form body. Có thể đọc bằng `getParameter`.
-- **Request attribute** là dữ liệu phía server đặt vào request để các thành phần xử lý trong cùng request chia sẻ. Có thể đọc/ghi bằng `getAttribute` và `setAttribute`.
+- **Request parameter**: data sent from the client, typically via query string or form body. Read via `getParameter`.
+- **Request attribute**: server-side data attached to the request for sharing across components handling that same request. Read/written via `getAttribute` and `setAttribute`.
 
-Ví dụ trong controller:
+Controller example:
 
 ```java
 @GetMapping("/booking")
 public String showBooking(HttpServletRequest request) {
-    request.setAttribute("notice", "Vui lòng kiểm tra thông tin đặt chỗ");
+    request.setAttribute("notice", "Please verify your booking details");
     return "booking";
 }
 ```
 
-Attribute `notice` chỉ tồn tại trong request đang render trang. Nếu người dùng submit form tạo một request mới, attribute đó không tự động tồn tại ở request mới. Nếu cần hiển thị thông báo sau một lần redirect, hãy dùng cơ chế flash attribute của Spring MVC hoặc cơ chế flash phù hợp với flow đang xử lý.
+The `notice` attribute lives only during the request rendering the page. If the user submits a form creating a new request, that attribute does not carry over automatically. To show a message after a redirect, use Spring MVC flash attributes or the flash mechanism appropriate for the running flow.
 
-### HttpSession
+### `HttpSession`
 
-`HttpSession` là phiên web do Servlet container quản lý. Nó cho phép lưu attribute qua nhiều request thuộc cùng một phiên. Phiên có thể kết thúc khi hết thời gian timeout, khi ứng dụng gọi `invalidate()`, hoặc khi container kết thúc phiên theo chính sách của nó.
+`HttpSession` is a web session managed by the Servlet container. It lets you store attributes across multiple requests belonging to the same session. A session ends upon timeout, when the app calls `invalidate()`, or when the container terminates it under its own policy.
 
-Ví dụ:
+Example:
 
 ```java
 @PostMapping("/preferences")
@@ -119,44 +119,44 @@ public String savePreferences(
 }
 ```
 
-Giá trị `preferredLocale` có thể được đọc ở request sau trong cùng HttpSession. Các tab của cùng trình duyệt thường gửi cùng session cookie, vì vậy cùng truy cập một vùng session. Điều này thuận tiện cho thông tin dùng chung ở cấp phiên người dùng, nhưng cũng tạo rủi ro khi lưu dữ liệu riêng cho từng wizard hoặc flow execution vào một key cố định.
+`preferredLocale` can be read on subsequent requests in the same `HttpSession`. Tabs in the same browser normally send the same session cookie, accessing the same session area. That is convenient for user-session-wide preferences, yet risky if per-wizard or per-flow-execution data is stored under a fixed key.
 
-Ví dụ, nếu hai tab cùng chạy hai flow đặt hàng nhưng cả hai đều ghi `session.setAttribute("currentOrder", ...)`, dữ liệu của tab này có thể ghi đè dữ liệu của tab kia. HttpSession không tự phân vùng dữ liệu theo flow execution.
+For instance, if two tabs run two order flows simultaneously and both write `session.setAttribute("currentOrder", ...)`, one tab overwrites the other. `HttpSession` does not automatically partition data by flow execution.
 
-## 4. So sánh flowScope, conversationScope và HttpSession
+## 4. Comparing `flowScope`, `conversationScope`, and `HttpSession`
 
-Đây là điểm dễ nhầm nhất khi xây dựng wizard nhiều bước:
+This is the easiest area to confuse when building multi-step wizards:
 
-| Tiêu chí | `flowScope` | `conversationScope` | Servlet `HttpSession` |
+| Criterion | `flowScope` | `conversationScope` | Servlet `HttpSession` |
 | --- | --- | --- | --- |
-| Phạm vi | Một flow session | Một flow execution gốc | Một phiên người dùng |
-| Qua nhiều request | Có, khi flow session tiếp tục | Có, khi execution tiếp tục | Có, cho đến khi session kết thúc |
-| Chia sẻ với subflow | Không tự động; subflow có flowScope riêng | Có, nếu thuộc cùng execution | Có thể được mọi flow trong cùng HttpSession truy cập |
-| Cách kết thúc | Khi flow session kết thúc | Khi root flow execution kết thúc | Khi timeout hoặc invalidate |
-| Cô lập nhiều wizard | Tách biệt theo flow session | Tách biệt theo execution | Cần tự quản lý key và đồng bộ |
-| Ví dụ | Bản nháp địa chỉ của flow address | Mã tương quan hoặc dữ liệu chung giữa checkout và subflow address | Locale người dùng hoặc tùy chọn giao diện |
+| Reach | One flow session | One root flow execution | One user session |
+| Across multiple requests | Yes, while the flow session continues | Yes, while the execution continues | Yes, until the session ends |
+| Shared with subflows | Not automatically; subflow has its own `flowScope` | Yes, if within the same execution | Accessible to all flows in the same `HttpSession` |
+| How it ends | When the flow session ends | When the root flow execution ends | On timeout or `invalidate` |
+| Isolates multiple wizards | Isolated per flow session | Isolated per execution | Requires manual keys and synchronization |
+| Example | Address draft of the `address` flow | Correlation ID or shared data between `checkout` and `address` subflow | User locale or UI preferences |
 
-Một flow execution có thể kéo dài qua nhiều HTTP request. Vì vậy, flowScope và conversationScope có thể giữ dữ liệu qua nhiều request mà không cần lưu trực tiếp vào một key do ứng dụng tự đặt trong HttpSession.
+A flow execution can span many HTTP requests. Therefore `flowScope` and `conversationScope` hold data across requests without writing directly to an application-chosen key in `HttpSession`.
 
-Cấu hình execution repository có thể sử dụng HttpSession để lưu hoặc tra cứu trạng thái flow execution. Điều đó không làm cho HttpSession và các scope của Web Flow trở thành một khái niệm. Repository là cơ chế lưu trữ execution; HttpSession là phiên Servlet; flowScope/conversationScope là vùng dữ liệu có vòng đời do Web Flow định nghĩa.
+The execution repository configuration may use `HttpSession` to store or look up flow execution state. That does not merge `HttpSession` and Web Flow scopes into a single concept. The repository is the execution storage mechanism; `HttpSession` is the Servlet session; `flowScope`/`conversationScope` are data regions with Web Flow-defined lifecycles.
 
-Khi root flow kết thúc, conversationScope kết thúc theo execution đó, kể cả khi HttpSession của người dùng vẫn còn hiệu lực. Ngược lại, khi HttpSession hết hạn, ứng dụng có thể không còn khả năng khôi phục execution được lưu trong session repository. Cần xử lý trường hợp này như một tình huống hết phiên hoặc execution không còn hợp lệ.
+When the root flow finishes, `conversationScope` ends with that execution even though the user's `HttpSession` remains active. Conversely, when `HttpSession` expires, the app may no longer be able to restore an execution stored in a session-backed repository. Handle that case as an expired session or invalid execution.
 
-## 5. Chọn scope cho một wizard nhiều bước
+## 5. Choosing Scopes for a Multi-Step Wizard
 
-Giả sử ứng dụng có flow đặt hàng gồm các bước nhập thông tin, chọn địa chỉ giao hàng, xác nhận và hoàn tất. Một lựa chọn scope hợp lý có thể là:
+Suppose an app has an order flow with steps for details input, shipping address selection, confirmation, and completion. A reasonable scope selection might be:
 
-| Dữ liệu | Scope đề xuất | Lý do |
+| Data | Suggested scope | Reason |
 | --- | --- | --- |
-| Lỗi validation của lần submit hiện tại | requestScope hoặc message context phù hợp | Chỉ phục vụ xử lý và hiển thị của request hiện tại |
-| Lựa chọn tạm trên màn hình chọn phương thức giao hàng | viewScope | Chỉ có ý nghĩa khi view state này còn hoạt động |
-| Bản nháp đơn hàng | flowScope | Cần tồn tại qua nhiều state trong flow checkout |
-| Thông tin địa chỉ được subflow trả về | Output của subflow, sau đó lưu vào flowScope của cha | Truyền qua ranh giới flow một cách tường minh |
-| Mã tham chiếu cần dùng chung giữa checkout và subflow | conversationScope nếu thật sự cần | Cả hai thuộc cùng flow execution |
-| Ngôn ngữ giao diện của người dùng | HttpSession hoặc hồ sơ người dùng | Có ý nghĩa ở cấp phiên/người dùng, không chỉ một flow |
-| Thông báo ngắn sau khi chuyển state | flashScope | Chỉ cần hiển thị ở view tiếp theo |
+| Validation errors of current submit | `requestScope` or appropriate message context | Serves only processing and display of the current request |
+| Temporary selection on shipping-method screen | `viewScope` | Meaningful only while this view state remains active |
+| Order draft | `flowScope` | Must survive across multiple states inside `checkout` |
+| Address details returned by subflow | Subflow `output`, then saved into parent's `flowScope` | Passed explicitly across flow boundaries |
+| Reference ID shared between `checkout` and subflow | `conversationScope` if truly needed | Both belong to the same flow execution |
+| User's UI language | `HttpSession` or user profile | Meaningful at session/user level, not just one flow |
+| Short notice after state transition | `flashScope` | Only needs to display on the next view |
 
-Ví dụ, flow checkout giữ bản nháp đơn hàng trong flowScope:
+For example, the `checkout` flow keeps the booking draft in `flowScope`:
 
 ```xml
 <flow>
@@ -180,13 +180,13 @@ Ví dụ, flow checkout giữ bản nháp đơn hàng trong flowScope:
 </flow>
 ```
 
-Bản nháp `booking` được giữ qua các state trong cùng flow session. Khi người dùng rời flow và execution kết thúc, flowScope cũng kết thúc. Dịch vụ nghiệp vụ vẫn cần lưu dữ liệu chính thức vào kho lưu trữ phù hợp; flowScope chỉ là nơi giữ trạng thái phục vụ quá trình tương tác.
+The `booking` draft persists across states within the same flow session. When the user exits the flow and the execution ends, `flowScope` ends too. The business service still must persist official data to durable storage; `flowScope` merely holds interactive state during the journey.
 
-## 6. Truyền dữ liệu giữa flow cha và subflow
+## 6. Passing Data Between Parent Flow and Subflow
 
-Khi một flow gọi subflow, đừng dùng HttpSession như một hộp trung gian mặc định để chuyển dữ liệu. Hãy khai báo input và output để thể hiện rõ hợp đồng giữa hai flow.
+When a flow invokes a subflow, never use `HttpSession` as a default intermediary box for transferring data. Declare `input` and `output` to state the contract between both flows explicitly.
 
-Flow cha truyền mã khách hàng vào subflow:
+Parent flow passes customer ID into the subflow:
 
 ```xml
 <subflow-state id="editAddress" subflow="address">
@@ -199,13 +199,13 @@ Flow cha truyền mã khách hàng vào subflow:
 </subflow-state>
 ```
 
-Flow con nhận input và trả địa chỉ khi kết thúc:
+Child flow receives the input and returns the address on completion:
 
 ```xml
 <flow>
     <input name="customerId" type="long" required="true"/>
 
-    <!-- Các state nhập và xác nhận địa chỉ -->
+    <!-- States for entering and confirming address -->
 
     <end-state id="addressSaved">
         <output name="address" value="flowScope.address"/>
@@ -213,15 +213,15 @@ Flow con nhận input và trả địa chỉ khi kết thúc:
 </flow>
 ```
 
-Flow con lưu dữ liệu riêng trong flowScope của nó. Khi kết thúc, output được công bố trong event trả về; flow cha đọc output trong transition và ghi vào flowScope của cha. Đây là cách truyền dữ liệu có ranh giới rõ ràng, giúp hai flow ít phụ thuộc vào tên biến nội bộ của nhau.
+The child flow keeps its own data in its own `flowScope`. Upon finishing, the output is published on the returned event; the parent flow reads that output inside the transition and stores it in the parent's `flowScope`. This establishes clean boundaries, keeping the two flows decoupled from each other's internal variable names.
 
-Nếu dữ liệu cần được nhiều cấp flow đọc và cập nhật trong cùng execution, conversationScope là một lựa chọn. Tuy nhiên, cần quy định flow nào được phép cập nhật, lúc nào dữ liệu trở thành chính thức và cách xử lý khi một nhánh subflow bị hủy. Tránh để nhiều flow cùng sửa một object dùng chung mà không có quy tắc nhất quán.
+If data must be read and updated across multiple flow levels in the same execution, `conversationScope` is an option. Still, define which flow may update it, when data becomes official, and how to handle cancellation of a subflow branch. Avoid letting multiple flows mutate a shared object without consistency rules.
 
-## 7. Tương tác với Servlet session từ Spring Web Flow
+## 7. Interacting with the Servlet Session from Spring Web Flow
 
-Có trường hợp ứng dụng cần đọc hoặc ghi một giá trị ở cấp Servlet session, chẳng hạn tùy chọn ngôn ngữ hoặc một thuộc tính phục vụ tích hợp legacy. Spring Web Flow cung cấp ExternalContext để truy cập môi trường web bên ngoài flow.
+Sometimes an app needs to read or write a Servlet session-level value, such as language preferences or an attribute for legacy integration. Spring Web Flow provides `ExternalContext` to access the web environment outside the flow.
 
-Trong code xử lý có RequestContext, có thể thao tác với session map của ExternalContext:
+In code with access to `RequestContext`, you can work with `ExternalContext`'s session map:
 
 ```java
 Object locale = context.getExternalContext()
@@ -233,71 +233,70 @@ context.getExternalContext()
        .put("preferredLocale", "vi");
 ```
 
-Đây là dữ liệu ở cấp HttpSession, vì vậy các request và flow khác trong cùng phiên có thể nhìn thấy nó. Chỉ dùng cách này khi dữ liệu thật sự có ý nghĩa ở cấp phiên người dùng. Nếu dữ liệu chỉ thuộc wizard hiện tại, hãy dùng flowScope hoặc conversationScope.
+This is `HttpSession`-level data, so other requests and flows in the same session can see it. Use this only when data truly carries user-session semantics. If data belongs solely to the current wizard, use `flowScope` or `conversationScope`.
 
-Tương tự, ExternalContext có API làm việc với request hiện tại. Khi dùng request map hoặc session map, cần kiểm tra chính xác hợp đồng của phiên bản Spring Web Flow đang chạy và phân biệt map của ExternalContext với các biến scope trong flow expression. Không lưu đối tượng request/response hoặc dữ liệu chỉ hợp lệ trong một request vào flowScope hay HttpSession.
+Similarly, `ExternalContext` exposes APIs for the current request. When using the request map or session map, check the exact contract of your Spring Web Flow version and distinguish `ExternalContext` maps from flow expression scope variables. Never store request/response objects or single-request-only data inside `flowScope` or `HttpSession`.
 
-## 8. Các lỗi thiết kế thường gặp
+## 8. Common Design Mistakes
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Lưu bản nháp wizard vào một key cố định trong HttpSession | Hai tab hoặc hai flow execution có thể ghi đè dữ liệu của nhau | Dùng flowScope; nếu cần chia sẻ giữa subflow, dùng input/output hoặc conversationScope |
-| Đặt dữ liệu nhiều bước trong requestScope | Dữ liệu biến mất sau request hiện tại | Chuyển dữ liệu có vòng đời dài hơn sang viewScope hoặc flowScope |
-| Dùng viewScope cho dữ liệu cần tồn tại sau khi rời view state | Dữ liệu không còn sau transition | Dùng flowScope hoặc truyền output sang flow cha |
-| Nghĩ flowScope của cha tự động nhìn thấy ở subflow | Subflow không tìm thấy dữ liệu mong đợi hoặc dùng nhầm dữ liệu | Khai báo input/output hoặc dùng conversationScope có chủ đích |
-| Dùng conversationScope cho mọi dữ liệu | Các flow phụ thuộc ngầm, khó xác định quyền sở hữu và cập nhật | Chỉ chia sẻ dữ liệu thật sự cần thiết; ưu tiên input/output |
-| Lưu object lớn hoặc không thể serialize vào session | Tăng bộ nhớ, lỗi khi passivation/replication hoặc lưu trữ execution | Lưu ID và dữ liệu tối thiểu; tải lại object từ service khi cần |
-| Giữ dữ liệu nhạy cảm trong HttpSession quá lâu | Tăng phạm vi ảnh hưởng nếu session bị lộ hoặc không được dọn đúng lúc | Giảm dữ liệu lưu, đặt thời hạn và xóa khi không còn cần |
-| Cho rằng kết thúc flow cũng đồng nghĩa HttpSession kết thúc | Dữ liệu session vẫn tồn tại ngoài vòng đời flow | Dọn thuộc tính session riêng nếu ứng dụng đã chủ động lưu chúng |
+| Storing wizard draft under a fixed key in `HttpSession` | Two tabs or flow executions overwrite each other | Use `flowScope`; if sharing with subflows, use `input`/`output` or `conversationScope` |
+| Placing multi-step data in `requestScope` | Data vanishes after the current request | Move longer-lived data to `viewScope` or `flowScope` |
+| Using `viewScope` for data needed after leaving the view state | Data is gone after transition | Use `flowScope` or pass `output` to parent flow |
+| Assuming parent `flowScope` is automatically visible in subflows | Subflow misses expected data or reads wrong values | Declare `input`/`output` or deliberately use `conversationScope` |
+| Using `conversationScope` for all data | Hidden coupling across flows; unclear ownership and updates | Share only genuinely needed data; prefer `input`/`output` |
+| Storing large or non-serializable objects in session | Memory bloat; errors during passivation/replication or execution persistence | Store IDs and minimal data; reload objects from services when needed |
+| Retaining sensitive data in `HttpSession` too long | Expands blast radius if session is exposed or not cleaned promptly | Minimize stored data, set lifetimes, and clear once unneeded |
+| Assuming flow termination also ends `HttpSession` | Session attributes outlive the flow lifecycle | Clean up explicit session attributes if the app stored them manually |
 
-Đặc biệt, không nên lưu `HttpServletRequest`, `HttpServletResponse`, stream, connection hoặc đối tượng gắn với một request vào flowScope hay session. Những đối tượng này có vòng đời ngắn, thường không thể serialize và không phù hợp để khôi phục ở request sau. Hãy lưu dữ liệu thuần, ID hoặc giá trị cần thiết rồi gọi service để lấy tài nguyên mới khi xử lý request tiếp theo.
+In particular, never store `HttpServletRequest`, `HttpServletResponse`, streams, connections, or single-request objects inside `flowScope` or session. They are short-lived, typically non-serializable, and unfit for restoration on later requests. Store plain data, IDs, or needed values, and call services to obtain fresh resources when processing subsequent requests.
 
-## 9. Kiểm thử vòng đời scope
+## 9. Testing Scope Lifecycles
 
-Kiểm thử cần chứng minh dữ liệu tồn tại đúng phạm vi và biến mất khi vòng đời kết thúc. Một số ca kiểm thử quan trọng:
+Tests must prove data exists in its intended scope and disappears when its lifecycle ends. Key test cases:
 
-| Ca kiểm thử | Cách thực hiện | Kết quả mong đợi |
+| Test case | How to execute | Expected outcome |
 | --- | --- | --- |
-| Request kế tiếp | Ghi dữ liệu vào requestScope, gửi request tiếp theo | Giá trị request trước không còn |
-| View state tiếp tục | Submit form không hợp lệ và ở lại cùng view state | Dữ liệu view cần thiết vẫn phục vụ việc render lại theo lifecycle |
-| Rời view state | Chuyển từ view state A sang B | Dữ liệu riêng của view state A không được coi là dữ liệu sống xuyên flow |
-| Nhiều state trong cùng flow | Ghi vào flowScope ở state đầu, đọc ở state sau | Giá trị vẫn tồn tại trong cùng flow session |
-| Subflow riêng | Flow cha ghi vào flowScope rồi gọi subflow | Subflow không tự động có biến flowScope riêng của cha |
-| Truyền output | Subflow kết thúc và xuất dữ liệu | Flow cha đọc được output từ event và lưu vào scope của cha |
-| Conversation | Flow cha và subflow đọc/ghi một giá trị conversationScope | Các flow session cùng execution nhìn thấy giá trị dùng chung theo thiết kế |
-| Hai flow execution cùng session | Mở hai wizard trong hai tab | flowScope và conversationScope của hai execution không bị trộn |
-| Session hết hạn | Hết hạn HttpSession hoặc xóa execution lưu trong session repository | Ứng dụng xử lý execution không còn hợp lệ và hướng dẫn bắt đầu lại |
-| Root flow kết thúc | Hoàn tất hoặc hủy flow gốc | flowScope của session kết thúc và conversationScope của execution được giải phóng theo lifecycle |
+| Next request | Write data to `requestScope`, send next request | Prior request value is gone |
+| Continuing view state | Submit invalid form and stay in same view state | Needed view data continues to support re-render per lifecycle |
+| Leaving view state | Transition from view state A to B | View state A's private data is not treated as flow-wide live data |
+| Multiple states in same flow | Write to `flowScope` in first state, read in later state | Value persists within the same flow session |
+| Isolated subflow | Parent writes to `flowScope` then invokes subflow | Subflow does not automatically receive parent's private `flowScope` variables |
+| Output passing | Subflow finishes and exposes output | Parent reads output from event and saves it into parent's scope |
+| Conversation | Parent and subflow read/write a `conversationScope` value | Flow sessions in the same execution see the shared value per design |
+| Two executions in one session | Open two wizards in two tabs | `flowScope` and `conversationScope` of the two executions never mix |
+| Session expiration | Expire `HttpSession` or remove execution from session repository | App handles invalid execution cleanly and guides user to restart |
+| Root flow termination | Complete or cancel root flow | Session's `flowScope` ends and execution's `conversationScope` is released per lifecycle |
 
-Ngoài kiểm thử flow bằng bộ công cụ Spring Web Flow, nên có kiểm thử tích hợp qua Spring MVC để xác minh request mapping, session cookie, repository và hành vi khi nhiều request được gửi liên tiếp. Với ứng dụng hỗ trợ nhiều tab, hãy chạy hai execution song song trong cùng HttpSession để phát hiện lỗi dùng chung key.
+Beyond Spring Web Flow unit/flow tests, add Spring MVC integration tests to verify request mapping, session cookies, repository behavior, and consecutive requests. For apps supporting multiple tabs, run two executions concurrently in the same `HttpSession` to catch shared-key bugs.
 
-## 10. Quy tắc lựa chọn scope
+## 10. Scope Selection Rules
 
-Có thể dùng trình tự câu hỏi sau khi quyết định nơi lưu một giá trị:
+Use this decision sequence when choosing where to store a value:
 
-1. Giá trị chỉ cần trong lần xử lý request hiện tại? Dùng requestScope hoặc cơ chế request tương ứng.
-2. Giá trị chỉ phục vụ view state hiện tại? Dùng viewScope.
-3. Giá trị cần qua nhiều state trong một flow session? Dùng flowScope.
-4. Giá trị cần được chia sẻ giữa flow cha và subflow trong cùng execution? Ưu tiên input/output; nếu nhiều cấp thực sự cần cùng truy cập, cân nhắc conversationScope.
-5. Giá trị có ý nghĩa ở cấp người dùng và cần tồn tại giữa nhiều flow độc lập? Cân nhắc HttpSession hoặc lưu trong hồ sơ người dùng.
-6. Giá trị phải tồn tại lâu dài qua nhiều phiên đăng nhập hoặc thiết bị? Lưu ở tầng nghiệp vụ/cơ sở dữ liệu; không dùng flowScope hay HttpSession làm kho dữ liệu lâu dài.
+1. Needed only during the current request processing turn? Use `requestScope` or the equivalent request mechanism.
+2. Serves only the current view state? Use `viewScope`.
+3. Needed across multiple states within one flow session? Use `flowScope`.
+4. Shared between parent flow and subflow in the same execution? Prefer `input`/`output`; if multiple levels truly need shared access, consider `conversationScope`.
+5. Meaningful at user level and needed across independent flows? Consider `HttpSession` or storing in the user profile.
+6. Must persist long-term across login sessions or devices? Persist in the business/database layer; never use `flowScope` or `HttpSession` as long-term data storage.
 
-Quyết định này nên dựa trên **ai sở hữu dữ liệu**, **ai cần đọc/ghi**, và **khi nào dữ liệu phải được xóa**. Thời gian tồn tại chỉ là một phần của thiết kế; phạm vi chia sẻ cũng quan trọng không kém.
+Base this decision on **who owns the data**, **who reads/writes it**, and **when it must be deleted**. Lifetime is only half the design; sharing scope matters equally.
 
-## 11. Bài tập thực hành
+## 11. Hands-On Exercise
 
-Xây dựng một wizard đặt hàng trong Spring Web Flow gồm flow gốc `checkout` và subflow `address`. Người dùng có thể mở hai tab để thực hiện hai đơn hàng khác nhau.
+Build an ordering wizard in Spring Web Flow with root flow `checkout` and subflow `address`. Users may open two tabs to place two different orders.
 
-1. Đặt bản nháp đơn hàng trong flowScope của `checkout`. Giải thích vì sao không lưu vào một key `currentOrder` cố định trong HttpSession.
-2. Đặt lựa chọn tạm thời của màn hình nhập địa chỉ trong viewScope của `address`.
-3. Truyền `customerId` từ flow cha sang subflow bằng input và trả địa chỉ đã xác nhận bằng output.
-4. Tạo một giá trị correlation ID cần dùng chung trong cả checkout và address. So sánh cách dùng conversationScope với việc truyền giá trị qua input/output.
-5. Lưu tùy chọn ngôn ngữ trong HttpSession và chứng minh nó có thể được đọc ở request tiếp theo trong cùng phiên.
-6. Viết test cho request kế tiếp, rời view state, kết thúc subflow, hai execution chạy song song và session hết hạn.
+1. Place the order draft in `checkout`'s `flowScope`. Explain why you do not store it under a fixed `currentOrder` key in `HttpSession`.
+2. Place temporary selections for the address screen in `address`'s `viewScope`.
+3. Pass `customerId` from parent flow to subflow via `input` and return the confirmed address via `output`.
+4. Create a correlation ID shared across both `checkout` and `address`. Compare using `conversationScope` against passing it via `input`/`output`.
+5. Store a language preference in `HttpSession` and demonstrate it can be read in subsequent requests within the same session.
+6. Write tests for next request, leaving view state, ending subflow, two concurrent executions, and session expiration.
 
-**Tiêu chí hoàn thành:** người học phân biệt đúng năm scope của Web Flow với Servlet request và HttpSession; chọn được scope cho từng loại dữ liệu; giải thích được vì sao hai wizard trong cùng HttpSession vẫn cần dữ liệu flow riêng; và chứng minh bằng kiểm thử rằng dữ liệu được tạo, chia sẻ và dọn dẹp theo đúng vòng đời.
+**Completion criteria:** the learner accurately distinguishes Web Flow's five scopes from Servlet request and `HttpSession`; picks the right scope for each kind of data; explains why two wizards inside one `HttpSession` still need isolated flow data; and proves via tests that data is created, shared, and cleaned up per lifecycle.
 
-## Kết luận
+## Conclusion
 
-Scope của Spring Web Flow quản lý dữ liệu theo vòng đời của request, view state, flow session và flow execution. Servlet request và HttpSession quản lý dữ liệu theo vòng đời của request web và phiên người dùng. requestScope có thời gian tồn tại gần với một Servlet request; flowScope và conversationScope cho phép giữ dữ liệu qua nhiều request nhưng được cô lập theo flow session hoặc execution. HttpSession rộng hơn và có thể được chia sẻ giữa nhiều flow trong cùng phiên. Khi chọn scope dựa trên quyền sở hữu, phạm vi chia sẻ và thời điểm kết thúc, ứng dụng có thể giữ dữ liệu wizard ổn định, tránh xung đột nhiều tab và xử lý subflow rõ ràng.
-
+Spring Web Flow scopes manage data according to the lifecycles of requests, view states, flow sessions, and flow executions. Servlet request and `HttpSession` manage data according to web requests and user sessions. `requestScope` has a lifetime close to a Servlet request; `flowScope` and `conversationScope` hold data across multiple requests while remaining isolated per flow session or execution. `HttpSession` is broader and can be shared across multiple flows in the same session. Choosing scopes based on ownership, sharing boundaries, and termination timing keeps wizard data stable, prevents multi-tab collisions, and keeps subflow contracts clear.

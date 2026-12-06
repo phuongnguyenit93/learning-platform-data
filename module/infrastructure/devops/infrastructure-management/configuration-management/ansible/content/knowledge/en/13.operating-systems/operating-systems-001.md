@@ -1,18 +1,18 @@
-# Quản lý gói bằng `package`, `apt` hoặc `dnf` theo hệ điều hành trong Ansible
+# Managing Packages with `package`, `apt`, or `dnf` by Operating System in Ansible
 
-Khi tự động hóa cấu hình hạ tầng bằng Ansible, cài đặt và duy trì phần mềm là một trong những công việc phổ biến nhất: cài Nginx hoặc Apache, bảo đảm `curl` và `git` hiện diện, cập nhật một gói có lỗ hổng, hoặc gỡ một thành phần không còn cần thiết. Tuy nhiên, cùng một ý định “bảo đảm gói đã được cài” có thể phải thực hiện qua **APT** trên Debian/Ubuntu hoặc **DNF** trên các hệ thống RHEL/Rocky/AlmaLinux hiện đại.
+When automating infrastructure configuration with Ansible, installing and maintaining software is one of the most common tasks: installing Nginx or Apache, ensuring `curl` and `git` are present, updating a vulnerable package, or removing a component that is no longer needed. However, the same intent—"ensure the package is installed"—may have to be carried out via **APT** on Debian/Ubuntu or **DNF** on modern RHEL/Rocky/AlmaLinux systems.
 
-Ansible giải quyết bài toán này bằng các module khai báo **trạng thái mong muốn**, thay vì buộc bạn viết những câu lệnh shell như `apt-get install -y ...` hay `dnf install -y ...`. Ba module quan trọng:
+Ansible solves this problem with modules that declare the **desired state**, instead of forcing you to write shell commands like `apt-get install -y ...` or `dnf install -y ...`. Three key modules:
 
-- **`ansible.builtin.package`**: giao diện chung, tự chọn trình quản lý gói phù hợp nếu có thể.
-- **`ansible.builtin.apt`**: thao tác chuyên biệt với APT trên Debian và các hệ điều hành tương thích.
-- **`ansible.builtin.dnf`**: thao tác chuyên biệt với DNF trên hệ thống có backend DNF được module hỗ trợ.
+- **`ansible.builtin.package`**: generic interface that automatically selects the appropriate package manager if possible.
+- **`ansible.builtin.apt`**: specialized operations with APT on Debian and compatible operating systems.
+- **`ansible.builtin.dnf`**: specialized operations with DNF on systems with a DNF backend supported by the module.
 
-Bài thuộc chương **Hệ điều hành** của module Ansible. Bạn sẽ nắm cách chọn module theo facts, xử lý khác biệt tên gói, làm mới metadata, quản lý phiên bản, bảo vệ repository và xây playbook hoạt động có kiểm soát trên nhiều máy.
+This lesson belongs to the **Operating Systems** chapter of the Ansible module. You will learn how to choose modules based on facts, handle package name differences, refresh metadata, manage versions, protect repositories, and build playbooks that run reliably across multiple hosts.
 
-## 1. Phân biệt trạng thái gói và trình quản lý gói
+## 1. Distinguishing Package State from the Package Manager
 
-Trên máy Linux, **package manager** thực hiện thao tác thật: đọc metadata của repository, giải quyết dependency, tải gói, kiểm tra chữ ký và cài đặt. Ansible gửi yêu cầu tới package manager qua module phù hợp.
+On a Linux machine, the **package manager** performs the actual work: reading repository metadata, resolving dependencies, downloading packages, verifying signatures, and installing. Ansible sends the request to the package manager through the appropriate module.
 
 ```text
                  Control node / Ansible
@@ -25,105 +25,105 @@ Trên máy Linux, **package manager** thực hiện thao tác thật: đọc met
           │                │                │
        package            apt              dnf
           │                │                │
-    Chọn backend       APT backend      DNF backend
+    Select backend    APT backend      DNF backend
           │                │                │
           └────────────────┼────────────────┘
                            ▼
-              Package manager trên host
+              Package manager on the host
                            │
                            ▼
-                  Trạng thái gói thực tế
+                 Actual package state
 ```
 
-Ví dụ:
+For example:
 
 ```yaml
-- name: Bảo đảm curl hiện diện
+- name: Ensure curl is present
   ansible.builtin.package:
     name: curl
     state: present
 ```
 
-Đây là mô tả **đích đến**: gói `curl` phải được cài. Nếu gói đã hiện diện và các điều kiện khác không đổi, module thường báo `ok`; nếu phải cài thêm, nó báo `changed`.
+This describes the **target state**: the `curl` package must be installed. If the package is already present and other conditions remain unchanged, the module typically reports `ok`; if it must install it, it reports `changed`.
 
-So với lệnh shell:
+Compared to a shell command:
 
 ```bash
-# Minh họa thao tác thủ công; không dùng làm mẫu playbook đa OS.
+# Illustrates manual operation; do not use as a multi-OS playbook pattern.
 sudo apt-get install -y curl
 ```
 
-module chuyên dụng có cách báo trạng thái và xử lý lỗi tích hợp hơn. `command` hoặc `shell` vẫn có vai trò trong những trường hợp đặc biệt, nhưng không phải lựa chọn đầu tiên để quản lý gói thông thường.
+a dedicated module has built-in status reporting and error handling. `command` or `shell` still has a role in special cases, but is not the first choice for routine package management.
 
-### Những phần Ansible không tự thống nhất
+### What Ansible Does Not Automatically Unify
 
-Một playbook dùng `package` không có nghĩa mọi Linux đều có cùng:
+A playbook using `package` does not mean every Linux distribution has the same:
 
-- Tên gói: ví dụ Apache thường là `apache2` ở Debian/Ubuntu nhưng là `httpd` trên nhiều hệ thống RHEL.
-- Tên dịch vụ, file cấu hình và đường dẫn.
-- Repository đang bật, phiên bản khả dụng, cơ chế khóa phiên bản hoặc chính sách GPG.
-- Backend package manager và tính năng riêng của nó.
-- Độ tương thích với Python, kiến trúc và phiên bản hệ điều hành.
+- Package names: for example, Apache is typically `apache2` on Debian/Ubuntu but `httpd` on many RHEL systems.
+- Service names, configuration files, and paths.
+- Enabled repositories, available versions, version-pinning mechanisms, or GPG policies.
+- Package manager backend and its specific features.
+- Compatibility with Python, architecture, and operating system version.
 
-Vì vậy, **trạng thái mong muốn** có thể dùng chung, nhưng **dữ liệu và chính sách từng hệ điều hành** vẫn cần được mô tả rõ.
+Therefore, the **desired state** can be shared, while **OS-specific data and policies** still need to be explicitly described.
 
-## 2. Chọn `package`, `apt` hay `dnf` khi nào?
+## 2. When to Choose `package`, `apt`, or `dnf`?
 
-| Tiêu chí | `ansible.builtin.package` | `ansible.builtin.apt` | `ansible.builtin.dnf` |
+| Criterion | `ansible.builtin.package` | `ansible.builtin.apt` | `ansible.builtin.dnf` |
 | --- | --- | --- | --- |
-| Mục tiêu chính | Thao tác gói ở mức tổng quát | Quản lý gói bằng APT | Quản lý gói bằng DNF |
-| Hệ điều hành | Phụ thuộc backend Ansible phát hiện/hỗ trợ | Debian, Ubuntu và hệ thống tương thích APT | RHEL/Rocky/AlmaLinux và hệ thống có DNF phù hợp |
-| Tham số phổ biến | `name`, `state` | `name`, `state` | `name`, `state` |
-| Làm mới metadata | Không có giao diện hoàn toàn thống nhất cho mọi backend | `update_cache`, `cache_valid_time` | `update_cache` |
-| Tính năng riêng | Chỉ dùng tham số được backend hỗ trợ; không đảm bảo đồng nhất | Ví dụ `install_recommends`, `purge`, `lock_timeout` | Ví dụ `enablerepo`, `disablerepo`, `update_only` |
-| Khi phù hợp | Một task cài/gỡ gói với hành vi chung | Cần kiểm soát sâu APT | Cần kiểm soát sâu DNF |
-| Giới hạn cần nhớ | Không xóa khác biệt tên gói hoặc repository | Không phù hợp với DNF | Không phù hợp với APT |
+| Primary goal | Generic package operations | Package management with APT | Package management with DNF |
+| Operating system | Depends on backend detected/supported by Ansible | Debian, Ubuntu, and APT-compatible systems | RHEL/Rocky/AlmaLinux and systems with compatible DNF |
+| Common parameters | `name`, `state` | `name`, `state` | `name`, `state` |
+| Metadata refresh | No completely uniform interface across all backends | `update_cache`, `cache_valid_time` | `update_cache` |
+| Specific features | Only uses parameters supported by the backend; uniformity not guaranteed | e.g., `install_recommends`, `purge`, `lock_timeout` | e.g., `enablerepo`, `disablerepo`, `update_only` |
+| When appropriate | A single install/remove package task with generic behavior | Need fine-grained control over APT | Need fine-grained control over DNF |
+| Limitation to remember | Does not eliminate package name or repository differences | Not suitable for DNF | Not suitable for APT |
 
-**Quy tắc lựa chọn:** bắt đầu bằng `package` nếu yêu cầu chỉ là `present`/`absent` hoặc `latest` trên những backend hỗ trợ và tên gói đã đúng. Chuyển sang `apt` hay `dnf` khi cần hành vi riêng của repository, cache, dependency hoặc chính sách quản lý gói.
+**Selection rule:** start with `package` if the requirement is only `present`/`absent` or `latest` on supported backends and the package name is already right. Switch to `apt` or `dnf` when you need repository-, cache-, dependency-, or package-policy-specific behavior.
 
-Không nên viết cả `package` và `apt`/`dnf` để **cài cùng một gói hai lần** trong cùng playbook. Hãy chọn một chiến lược rõ ràng cho tác vụ tương ứng.
+Do not write both `package` and `apt`/`dnf` to **install the same package twice** in the same playbook. Choose one clear strategy for the task at hand.
 
-## 3. Các trạng thái `present`, `absent` và `latest`
+## 3. The `present`, `absent`, and `latest` States
 
-Ba module đều sử dụng ý tưởng chung về `state`, dù backend có chi tiết khác nhau:
+All three modules share the same core concept of `state`, though backends differ in details:
 
-| `state` | Ý nghĩa hướng đến | Rủi ro/điểm cần kiểm tra |
+| `state` | Intended meaning | Risks / points to verify |
 | --- | --- | --- |
-| `present` | Gói phải được cài; không bắt buộc nâng lên bản mới nhất | Phiên bản thực tế phụ thuộc host và repository hiện có |
-| `absent` | Gói phải được gỡ | Dependency, file cấu hình hoặc dịch vụ có thể bị ảnh hưởng |
-| `latest` | Gói ở phiên bản mới nhất mà package manager cho phép từ nguồn hiện tại | Có thể thay đổi mỗi lần repository cập nhật; cần kiểm thử |
+| `present` | Package must be installed; does not force upgrading to the newest version | Actual version depends on the host and current repositories |
+| `absent` | Package must be removed | Dependencies, configuration files, or services may be affected |
+| `latest` | Package at the latest version allowed by the package manager from current sources | May change whenever the repository updates; requires testing |
 
-Ví dụ an toàn để diễn đạt một gói hiện diện:
+Safe example to express that a package is present:
 
 ```yaml
-- name: Duy trì công cụ đọc log
+- name: Maintain log reading tool
   ansible.builtin.package:
     name: jq
     state: present
 ```
 
-Ví dụ về việc yêu cầu nâng cấp:
+Example requesting an upgrade:
 
 ```yaml
-- name: Yêu cầu phiên bản nginx mới nhất từ repository đang bật
+- name: Request the latest nginx version from enabled repositories
   ansible.builtin.package:
     name: nginx
     state: latest
 ```
 
-**`latest` không đồng nghĩa “phiên bản mới nhất trên Internet”**. Nó phụ thuộc repository, pin/lock, metadata, kiến trúc và trạng thái của package manager. Một commit playbook giữ nguyên vẫn có thể cài bản khác sau khi repository phát hành gói mới. Đó là lý do `latest` trên production cần chính sách cập nhật, kiểm thử và kế hoạch khôi phục rõ ràng.
+**`latest` does not mean "the latest version on the Internet"**. It depends on repositories, pins/locks, metadata, architecture, and package manager state. An unchanged playbook commit can still install a different version after a repository publishes a new package. That is why `latest` in production requires clear update policies, testing, and a rollback plan.
 
-`absent` cũng không tự bảo đảm “xóa sạch mọi file và dependency”. Với APT, việc xóa file cấu hình hoặc tự động gỡ dependency có các lựa chọn riêng, phải được sử dụng có chủ đích.
+Nor does `absent` automatically guarantee "removing every file and dependency." With APT, purging configuration files or automatically removing dependencies has dedicated options that must be used intentionally.
 
-### Idempotence trong quản lý gói
+### Idempotence in Package Management
 
-Một task quản lý gói thường hỗ trợ **idempotence**: chạy lại với cùng trạng thái package và repository không gây thay đổi thừa. Tuy nhiên, `changed=0` không chứng minh ứng dụng chạy đúng; cài gói là một bước, còn cấu hình, bật service và health check là những bước khác.
+A package management task typically supports **idempotence**: re-running with the same package and repository state produces no unnecessary changes. However, `changed=0` does not prove the application is working properly; installing a package is one step, while configuration, enabling the service, and health checks are separate steps.
 
-Ngoài ra, **làm mới metadata** của repository có thể là một thay đổi/tác động riêng, ngay cả khi gói đã cài. Vì vậy, phải đọc kết quả từng task thay vì chỉ đếm số `changed` trong recap.
+In addition, **refreshing repository metadata** can be a separate change/side effect, even when the package is already installed. Therefore, read per-task results instead of merely counting `changed` in the recap.
 
-## 4. Facts giúp chọn module và dữ liệu theo hệ điều hành
+## 4. Facts That Help Select Modules and Data by Operating System
 
-Ở đầu play, Ansible thường thu thập facts (nếu `gather_facts: true`). Ba giá trị hữu ích cho bài này:
+At the start of a play, Ansible usually gathers facts (if `gather_facts: true`). Three useful values for this lesson:
 
 ```jinja2
 {{ ansible_facts['os_family'] }}
@@ -131,18 +131,18 @@ Ngoài ra, **làm mới metadata** của repository có thể là một thay đ�
 {{ ansible_facts['pkg_mgr'] }}
 ```
 
-Ví dụ có thể gặp:
+Common examples you may encounter:
 
-| Host | `os_family` | `distribution` | `pkg_mgr` (ví dụ) |
+| Host | `os_family` | `distribution` | `pkg_mgr` (example) |
 | --- | --- | --- | --- |
 | Ubuntu | `Debian` | `Ubuntu` | `apt` |
 | Debian | `Debian` | `Debian` | `apt` |
-| Rocky Linux hiện đại | `RedHat` | `Rocky` | `dnf` |
-| RHEL hiện đại | `RedHat` | `RedHat` | `dnf` |
+| Modern Rocky Linux | `RedHat` | `Rocky` | `dnf` |
+| Modern RHEL | `RedHat` | `RedHat` | `dnf` |
 
-Đây là những **ví dụ giá trị thường gặp**, không phải quy định tuyệt đối. Một số máy cũ dùng YUM; có hệ thống dùng backend DNF5 hoặc cách đóng gói khác. Module `ansible.builtin.dnf` không được phép giả định là hỗ trợ mọi backend tương lai. Nếu facts trả về giá trị khác, hãy tra module tương thích với phiên bản `ansible-core` và môi trường đó.
+These are **common example values**, not absolute rules. Some older machines use YUM; some systems use a DNF5 backend or different packaging mechanisms. The `ansible.builtin.dnf` module must not be assumed to support every future backend. If facts return a different value, check the module compatible with that `ansible-core` version and environment.
 
-### Kiểm tra nhanh trên một host
+### Quick Check on a Single Host
 
 ```bash
 ansible -i inventories/lab/hosts.yml linux \
@@ -151,10 +151,10 @@ ansible -i inventories/lab/hosts.yml linux \
   --limit web01
 ```
 
-Trong playbook, có thể in những giá trị cần thiết:
+In a playbook, you can print the values you need:
 
 ```yaml
-- name: Hiển thị thông tin package manager
+- name: Display package manager information
   ansible.builtin.debug:
     msg:
       - "OS: {{ ansible_facts['distribution'] }}"
@@ -162,20 +162,20 @@ Trong playbook, có thể in những giá trị cần thiết:
       - "Package manager: {{ ansible_facts['pkg_mgr'] }}"
 ```
 
-Cần thu thập facts trước khi dùng biểu thức trên. Khi `gather_facts: false`, chúng có thể chưa có; có thể dùng `ansible.builtin.setup` ở bước thích hợp hoặc fact cache đã được quản lý rõ ràng.
+Facts must be gathered before using the expressions above. When `gather_facts: false`, they may not be available yet; you can run `ansible.builtin.setup` at the appropriate step or use an explicitly managed fact cache.
 
-### `package` phát hiện backend thế nào?
+### How Does `package` Detect the Backend?
 
-`ansible.builtin.package` sử dụng thông tin package manager của host để chọn backend tương ứng. Khi chưa có facts, module có thể yêu cầu lấy thông tin cần thiết qua cơ chế setup. Nhưng khả năng phát hiện backend **không thay thế kiểm tra hệ điều hành được hỗ trợ**, và một số tùy chọn chuyên biệt sẽ không có hành vi đồng nhất giữa backend.
+`ansible.builtin.package` uses the host's package manager information to select the corresponding backend. When facts are not yet available, the module may request the necessary information through the setup mechanism. However, backend detection **does not replace checking supported operating systems**, and some specialized options will not behave uniformly across backends.
 
-Đừng ép `use: apt` hoặc `use: dnf` chỉ vì tên group inventory. Nếu group bị gán sai, điều đó có thể khiến module cố chạy bằng package manager không có trên máy.
+Do not force `use: apt` or `use: dnf` solely based on an inventory group name. If the group is misassigned, that can cause the module to attempt running with a package manager that does not exist on the machine.
 
-## 5. Dùng `ansible.builtin.package` cho trường hợp đa hệ điều hành
+## 5. Using `ansible.builtin.package` for Multi-OS Scenarios
 
-Giả sử cả Debian và RHEL đều có gói `curl` và `git` trong các repository được phê duyệt. Đây là một task có thể dùng chung:
+Suppose both Debian and RHEL have the `curl` and `git` packages in approved repositories. Here is a task that can be shared:
 
 ```yaml
-- name: Bảo đảm công cụ quản trị hiện diện
+- name: Ensure administration tools are present
   ansible.builtin.package:
     name:
       - curl
@@ -184,11 +184,11 @@ Giả sử cả Debian và RHEL đều có gói `curl` và `git` trong các repo
   become: true
 ```
 
-Truyền **cả list** vào tham số `name` thường hiệu quả hơn lặp một task trên từng gói, vì package manager có thể xử lý các gói trong một transaction hoặc một lượt giải quyết dependency. Tùy backend, số lượt giao dịch và tác dụng phụ có thể khác.
+Passing **the entire list** to the `name` parameter is usually more efficient than looping a task over each package, because the package manager can process the packages in one transaction or one dependency resolution pass. Depending on the backend, the number of transactions and side effects may vary.
 
-### Tên gói khác nhau: dùng mapping
+### Different Package Names: Use a Mapping
 
-Ví dụ Apache HTTP Server có tên gói khác nhau:
+For example, Apache HTTP Server has different package names:
 
 ```yaml
 web_package_by_family:
@@ -200,42 +200,42 @@ web_service_by_family:
   RedHat: httpd
 ```
 
-Task dùng mapping:
+Task using the mapping:
 
 ```yaml
-- name: Cài web server với tên gói phù hợp
+- name: Install web server with appropriate package name
   ansible.builtin.package:
     name: "{{ web_package_by_family[ansible_facts['os_family']] }}"
     state: present
 ```
 
-`package` chọn backend, còn mapping chọn **tên gói nghiệp vụ**. Đây là hai trách nhiệm khác nhau. Nếu thêm một OS chưa có trong mapping, biểu thức có thể lỗi undefined; nên kiểm tra danh sách hệ điều hành hỗ trợ bằng `assert` trước.
+`package` selects the backend, while the mapping selects the **application-specific package name**. These are two separate responsibilities. If an OS not yet in the mapping is added, the expression can fail with an undefined error; verify the list of supported operating systems with `assert` first.
 
-Nếu tên gói phụ thuộc **bản phân phối cụ thể** chứ không chỉ họ OS, dùng mapping theo `distribution` hoặc thêm một lớp version phù hợp. Không mở rộng giả định “mọi hệ điều hành thuộc họ RedHat đều có cùng gói và service” ra ngoài các phiên bản đã được kiểm thử.
+If the package name depends on the **specific distribution** rather than just the OS family, use a mapping by `distribution` or add an appropriate version layer. Do not extend the assumption that "every OS in the RedHat family has the same packages and services" beyond tested versions.
 
-### Không nên truyền mọi tham số backend cho `package`
+### Do Not Pass Every Backend Parameter to `package`
 
-Một số lập trình viên cố viết:
+Some developers try writing:
 
 ```yaml
-# Cấu hình minh họa KHÔNG nên dùng chung mọi backend.
-- name: Không giả định update_cache đồng nhất
+# Illustrative configuration that should NOT be used across all backends.
+- name: Do not assume uniform update_cache behavior
   ansible.builtin.package:
     name: curl
     state: present
     update_cache: true
 ```
 
-`package` có thể chuyển tiếp các tham số backend-specific nếu backend hỗ trợ, nhưng **không có bảo đảm** mọi package manager đều hiểu `update_cache` hoặc diễn giải giống nhau. Cách rõ ràng hơn là tách các task cần `update_cache` theo backend bằng `when`, như phần 8.
+`package` may forward backend-specific parameters if the backend supports them, but there is **no guarantee** that every package manager understands `update_cache` or interprets it identically. A clearer approach is to separate tasks needing `update_cache` by backend using `when`, as shown in Section 8.
 
-## 6. Dùng `ansible.builtin.apt` trên Debian và Ubuntu
+## 6. Using `ansible.builtin.apt` on Debian and Ubuntu
 
-`apt` cho phép diễn đạt những thao tác đặc trưng của APT mà `package` không chuẩn hóa.
+`apt` lets you express APT-specific operations that `package` does not standardize.
 
-### Cài danh sách gói và làm mới package metadata
+### Installing a Package List and Refreshing Package Metadata
 
 ```yaml
-- name: Cài công cụ nền tảng trên Debian/Ubuntu
+- name: Install baseline tools on Debian/Ubuntu
   ansible.builtin.apt:
     name:
       - curl
@@ -246,57 +246,57 @@ Một số lập trình viên cố viết:
   become: true
 ```
 
-Giải thích:
+Explanation:
 
-- `name`: gói hoặc danh sách gói cần quản lý.
-- `state: present`: bảo đảm chúng có mặt.
-- `update_cache: true`: yêu cầu APT làm mới danh mục gói khi cần.
-- `cache_valid_time: 3600`: chỉ làm mới cache APT nếu cache đã cũ hơn thời gian cho phép, giúp tránh gọi cập nhật metadata ở mỗi lượt chạy.
-- `become: true`: thực thi với quyền cần thiết để quản lý gói trên host.
+- `name`: package or list of packages to manage.
+- `state: present`: ensure they are present.
+- `update_cache: true`: instruct APT to refresh the package index when needed.
+- `cache_valid_time: 3600`: only refresh the APT cache if it is older than the allowed duration, avoiding metadata updates on every run.
+- `become: true`: execute with the privileges required to manage packages on the host.
 
-`cache_valid_time` có đơn vị **giây**. Tùy điều kiện cache, việc cập nhật metadata có thể làm task báo thay đổi, dù không có phiên bản gói nào được cài thêm.
+`cache_valid_time` is in **seconds**. Depending on cache conditions, updating metadata can cause the task to report a change even when no new package version is installed.
 
-**Điều kiện tiên quyết:** repository cần hoạt động, máy có mạng hoặc mirror nội bộ, và module có môi trường Python/hỗ trợ APT thích hợp trên managed node. Một image tối giản thiếu Python hoặc thư viện phục vụ module có thể cần bước bootstrap trước; không nên dùng `shell` tràn lan để “sửa nhanh” mà không hiểu nguyên nhân.
+**Prerequisites:** the repository must be working, the machine must have network or internal mirror access, and the module must have an appropriate Python/APT-support environment on the managed node. A minimal image missing Python or module libraries may need a bootstrap step first; do not overuse `shell` for a "quick fix" without understanding the root cause.
 
-### Những tùy chọn APT đặc trưng
+### APT-Specific Options
 
-| Tham số | Ý nghĩa | Khi dùng |
+| Parameter | Meaning | When to use |
 | --- | --- | --- |
-| `update_cache` | Cập nhật package index | Trước khi cài/cập nhật qua repository vừa thay đổi |
-| `cache_valid_time` | Giới hạn thời gian cache APT | Tránh cập nhật metadata quá thường xuyên |
-| `install_recommends` | Kiểm soát cài recommended packages | Khi muốn giảm hoặc giữ dependency được đề xuất |
-| `purge` | Yêu cầu xóa cấu hình liên quan khi gỡ gói | Chỉ khi có chủ đích loại bỏ cấu hình |
-| `autoremove` | Gỡ dependency không còn cần thiết theo APT | Phải review vì có thể gỡ nhiều gói |
-| `lock_timeout` | Thời gian chờ lock của APT/dpkg | Khi hệ thống có tác vụ package manager đồng thời |
+| `update_cache` | Update the package index | Before installing/updating via a newly changed repository |
+| `cache_valid_time` | Limit APT cache validity duration | Avoid refreshing metadata too frequently |
+| `install_recommends` | Control installation of recommended packages | When wanting to reduce or keep recommended dependencies |
+| `purge` | Request removing associated configuration when removing a package | Only when intentionally removing configuration |
+| `autoremove` | Remove dependencies no longer needed according to APT | Must be reviewed as it can remove many packages |
+| `lock_timeout` | Wait time for APT/dpkg lock | When the system has concurrent package manager operations |
 
-Ví dụ yêu cầu không cài recommended packages:
+Example requesting not to install recommended packages:
 
 ```yaml
-- name: Cài gói nhưng không cài recommended packages
+- name: Install package without recommended packages
   ansible.builtin.apt:
     name: curl
     state: present
     install_recommends: false
 ```
 
-Điều này **không có nghĩa bỏ dependency bắt buộc**; APT vẫn phải giải quyết dependency cần thiết để cài gói hợp lệ.
+This **does not mean skipping required dependencies**; APT must still resolve the dependencies needed to install a valid package.
 
-Gỡ một gói và yêu cầu purge:
+Removing a package and requesting a purge:
 
 ```yaml
-- name: Gỡ gói thử nghiệm cùng cấu hình gói theo APT
+- name: Remove test package along with its package configuration via APT
   ansible.builtin.apt:
     name: example-package
     state: absent
     purge: true
 ```
 
-Ví dụ này chỉ để đọc cú pháp; `example-package` không nhất thiết tồn tại trên host. Dù `purge: true`, các file dữ liệu do ứng dụng tạo ngoài sự quản lý của package manager có thể vẫn còn. **Không xóa dữ liệu ứng dụng** chỉ vì nghĩ rằng gỡ gói sẽ dọn dẹp toàn bộ.
+This example is only for reading syntax; `example-package` does not necessarily exist on the host. Even with `purge: true`, data files created by the application outside the package manager's control may remain. **Do not delete application data** simply assuming that removing a package cleans up everything.
 
-### Cập nhật gói và tránh nâng cấp ngoài ý muốn
+### Updating Packages and Avoiding Unintended Upgrades
 
 ```yaml
-- name: Yêu cầu bản mới nhất của một gói từ APT repository
+- name: Request the latest version of a package from the APT repository
   ansible.builtin.apt:
     name: nginx
     state: latest
@@ -304,18 +304,18 @@ Ví dụ này chỉ để đọc cú pháp; `example-package` không nhất thi�
     cache_valid_time: 3600
 ```
 
-`latest` có thể nâng phiên bản theo trạng thái repository đang bật. Nếu tổ chức chỉ cho phép bản đã kiểm thử, nên dùng repository snapshot, image/bản build được chốt hoặc chính sách chọn phiên bản cụ thể. Phiên bản APT có thể được chỉ định qua chuỗi dạng `nginx=VERSION`, nhưng **VERSION thực tế khác giữa các distro/repository**. Không sao chép số phiên bản ví dụ mà chưa kiểm tra phiên bản có sẵn.
+`latest` can upgrade versions according to enabled repository state. If the organization only allows tested versions, use repository snapshots, pinned images/builds, or a specific version-selection policy. APT versions can be specified using strings like `nginx=VERSION`, but **the actual VERSION varies across distros/repositories**. Do not copy an example version number without checking available versions.
 
-Không nên gộp “update package metadata”, “nâng toàn bộ hệ thống” và “cài một gói” thành cùng một thay đổi lớn khi chưa đánh giá phạm vi. Cập nhật toàn hệ thống có thể đòi hỏi reboot, tương thích kernel/service và kế hoạch khôi phục riêng.
+Do not bundle "update package metadata," "upgrade the entire system," and "install a single package" into one large change without assessing scope. Full-system upgrades may require reboots, kernel/service compatibility checks, and a separate rollback plan.
 
-## 7. Dùng `ansible.builtin.dnf` trên hệ thống có DNF
+## 7. Using `ansible.builtin.dnf` on DNF Systems
 
-DNF là trình quản lý gói phổ biến trong RHEL/Rocky/AlmaLinux hiện đại và các hệ thống tương thích. Module `ansible.builtin.dnf` dùng backend phù hợp mà phiên bản Ansible hỗ trợ để quản lý những gói trong repository của host.
+DNF is the common package manager in modern RHEL/Rocky/AlmaLinux and compatible systems. The `ansible.builtin.dnf` module uses the appropriate backend supported by the Ansible version to manage packages in the host's repositories.
 
-### Cài danh sách gói
+### Installing a Package List
 
 ```yaml
-- name: Cài công cụ nền tảng trên host dùng DNF
+- name: Install baseline tools on hosts using DNF
   ansible.builtin.dnf:
     name:
       - curl
@@ -324,24 +324,24 @@ DNF là trình quản lý gói phổ biến trong RHEL/Rocky/AlmaLinux hiện đ
   become: true
 ```
 
-Về **ý định trạng thái**, ví dụ này tương đương đoạn APT cài `curl` và `git`. Điểm khác là backend giải quyết transaction và repository.
+In terms of **state intent**, this example is equivalent to the APT snippet installing `curl` and `git`. The difference lies in the backend resolving transactions and repositories.
 
-### Cập nhật metadata và chọn repository
+### Updating Metadata and Selecting Repositories
 
 ```yaml
-- name: Bảo đảm httpd hiện diện và làm mới metadata
+- name: Ensure httpd is present and refresh metadata
   ansible.builtin.dnf:
     name: httpd
     state: present
     update_cache: true
 ```
 
-Tùy chọn `update_cache: true` yêu cầu cập nhật cache metadata của DNF theo hành vi backend. Đừng mặc nhiên áp dụng `cache_valid_time` của APT cho DNF; đây không phải tùy chọn chung có hành vi tương đương.
+The `update_cache: true` option requests refreshing DNF metadata cache according to backend behavior. Do not blindly apply APT's `cache_valid_time` to DNF; it is not a generic option with equivalent behavior.
 
-Trong trường hợp một gói nằm ở repository bổ sung đã được cấu hình và phê duyệt, DNF có thể bật repository **cho transaction đó**:
+When a package resides in an additional pre-configured and approved repository, DNF can enable the repository **for that transaction**:
 
 ```yaml
-- name: Cài gói từ repository đã được cấu hình trước
+- name: Install package from a pre-configured repository
   ansible.builtin.dnf:
     name: example-package
     state: present
@@ -349,39 +349,39 @@ Trong trường hợp một gói nằm ở repository bổ sung đã được c�
       - approved-extras
 ```
 
-Ví dụ giả định host có repository `approved-extras` được định nghĩa đúng và tin cậy. `enablerepo` không tự tạo repository mới. Muốn khai báo repository, phải dùng module hoặc công cụ quản lý repository tương ứng, cùng khóa và chính sách xác minh chữ ký thích hợp.
+The example assumes the host has a properly defined and trusted `approved-extras` repository. `enablerepo` does not create a new repository automatically. To declare a repository, you must use the corresponding repository management module or tool, along with appropriate keys and signature verification policies.
 
-### Những tùy chọn DNF đáng biết
+### Notable DNF Options
 
-| Tham số | Ý nghĩa | Điều cần thận trọng |
+| Parameter | Meaning | Caution |
 | --- | --- | --- |
-| `update_cache` | Làm mới metadata | Cần repository có thể truy cập |
-| `enablerepo` | Tạm bật repository đã định nghĩa cho transaction | Không tự tạo repository |
-| `disablerepo` | Tạm tắt repository cho transaction | Có thể làm gói không còn khả dụng |
-| `update_only` | Chỉ cập nhật các gói đã có khi thực hiện cập nhật | Không nhầm với cài gói mới |
-| `security` | Giới hạn thao tác update theo security advisory khi backend hỗ trợ | Phụ thuộc metadata advisory của repository |
-| `exclude` | Loại một số gói khỏi transaction | Cần review xung đột dependency |
+| `update_cache` | Refresh metadata | Requires reachable repositories |
+| `enablerepo` | Temporarily enable a defined repository for the transaction | Does not create repositories |
+| `disablerepo` | Temporarily disable a repository for the transaction | May make packages unavailable |
+| `update_only` | Only update already-installed packages during an update | Do not confuse with installing new packages |
+| `security` | Limit update operations to security advisories when supported by the backend | Depends on repository advisory metadata |
+| `exclude` | Exclude certain packages from the transaction | Review for dependency conflicts |
 
-Với môi trường yêu cầu cập nhật bảo mật có kiểm soát, **không chỉ dựa vào `security: true` mà bỏ qua kiểm chứng advisory và repository**. Các bản phân phối và mirror có thể không cung cấp metadata bảo mật như mong đợi; tính năng phụ thuộc backend và phiên bản.
+For environments requiring controlled security updates, **do not rely solely on `security: true` while skipping advisory and repository verification**. Distributions and mirrors may not provide security metadata as expected; the feature depends on the backend and version.
 
-### Về DNF5 và các hệ thống cũ
+### About DNF5 and Older Systems
 
-Không giả định `ansible.builtin.dnf` chạy trên mọi phiên bản Fedora/RHEL hoặc các hệ thống có package manager tên tương tự. DNF5 có backend và module hỗ trợ riêng trong các môi trường Ansible phù hợp; máy cũ có thể dùng YUM. Hãy kiểm tra `ansible_facts['pkg_mgr']`, phiên bản `ansible-core`, module được hỗ trợ và trạng thái thực tế của host trước khi triển khai.
+Do not assume `ansible.builtin.dnf` runs on every Fedora/RHEL version or systems with similarly named package managers. DNF5 has its own backend and module support in appropriate Ansible environments; older machines may use YUM. Check `ansible_facts['pkg_mgr']`, `ansible-core` version, supported modules, and actual host state before deploying.
 
-## 8. Ví dụ playbook: chọn `apt` hoặc `dnf` theo facts
+## 8. Playbook Example: Selecting `apt` or `dnf` Based on Facts
 
-Mục tiêu: quản lý Apache HTTP Server trên hai nhóm máy Linux, một nhóm Debian/Ubuntu và một nhóm RHEL/Rocky. Playbook sẽ:
+Goal: manage Apache HTTP Server on two Linux host groups, one Debian/Ubuntu and one RHEL/Rocky. The playbook will:
 
-1. Thu thập facts để nhận diện package manager.
-2. Từ chối host có OS/backend chưa được thử nghiệm.
-3. Chọn **APT hoặc DNF**, không gọi cả hai trên cùng host.
-4. Chọn tên package/service phù hợp với họ OS.
-5. Bảo đảm dịch vụ hiện diện, đang chạy và được bật khi boot.
-6. Xử lý theo lô nhỏ thay vì cùng lúc toàn bộ fleet.
+1. Gather facts to identify the package manager.
+2. Reject hosts with untested OS/backends.
+3. Choose **APT or DNF**, never calling both on the same host.
+4. Choose the package/service name matching the OS family.
+5. Ensure the service is present, running, and enabled at boot.
+6. Process in small batches rather than the entire fleet at once.
 
-### 8.1. Inventory thử nghiệm
+### 8.1. Test Inventory
 
-Tạo `inventories/lab/hosts.yml`:
+Create `inventories/lab/hosts.yml`:
 
 ```yaml
 ---
@@ -397,15 +397,15 @@ all:
         ansible_user: deploy
 ```
 
-Đây là địa chỉ IP dành cho **ví dụ tài liệu**; chúng không phải máy sẵn có để bạn SSH. Thay bằng các host thực được phép quản lý. Mỗi host cần có quyền `become` thích hợp. Nếu tên group hoặc môi trường thật khác, thay `linux_web` và đường dẫn inventory theo dự án.
+These IP addresses are for **documentation examples**; they are not live machines for you to SSH into. Replace them with real hosts you are authorized to manage. Each host needs appropriate `become` privileges. If the real group name or environment differs, adjust `linux_web` and the inventory path to match your project.
 
-### 8.2. Playbook hoàn chỉnh
+### 8.2. Complete Playbook
 
-Tạo `playbooks/manage-webserver.yml`:
+Create `playbooks/manage-webserver.yml`:
 
 ```yaml
 ---
-- name: Quản lý Apache theo package manager của host
+- name: Manage Apache according to the host's package manager
   hosts: linux_web
   gather_facts: true
   become: true
@@ -420,7 +420,7 @@ Tạo `playbooks/manage-webserver.yml`:
       RedHat: httpd
 
   pre_tasks:
-    - name: Xác minh họ OS và backend đã được kiểm thử
+    - name: Verify OS family and backend have been tested
       ansible.builtin.assert:
         that:
           - ansible_facts['os_family'] in web_package_by_family
@@ -431,19 +431,19 @@ Tạo `playbooks/manage-webserver.yml`:
             (ansible_facts['os_family'] == 'RedHat'
              and ansible_facts['pkg_mgr'] == 'dnf')
         fail_msg: >-
-          Host này chưa có nhánh package manager được kiểm thử.
-          Kiểm tra os_family, pkg_mgr và phiên bản Ansible.
+          This host does not have a tested package manager branch yet.
+          Check os_family, pkg_mgr, and Ansible version.
 
-    - name: In lựa chọn package/service của host
+    - name: Print the host's package/service selection
       ansible.builtin.debug:
         msg:
           - "Host: {{ inventory_hostname }}"
           - "OS: {{ ansible_facts['distribution'] }}"
           - "Backend: {{ ansible_facts['pkg_mgr'] }}"
-          - "Gói: {{ web_package_by_family[ansible_facts['os_family']] }}"
+          - "Package: {{ web_package_by_family[ansible_facts['os_family']] }}"
 
   tasks:
-    - name: Cài Apache bằng APT trên Debian/Ubuntu
+    - name: Install Apache using APT on Debian/Ubuntu
       ansible.builtin.apt:
         name: "{{ web_package_by_family[ansible_facts['os_family']] }}"
         state: present
@@ -451,121 +451,121 @@ Tạo `playbooks/manage-webserver.yml`:
         cache_valid_time: 3600
       when: ansible_facts['os_family'] == 'Debian'
 
-    - name: Cài Apache bằng DNF trên hệ RedHat hỗ trợ DNF
+    - name: Install Apache using DNF on RedHat systems supporting DNF
       ansible.builtin.dnf:
         name: "{{ web_package_by_family[ansible_facts['os_family']] }}"
         state: present
         update_cache: true
       when: ansible_facts['os_family'] == 'RedHat'
 
-    - name: Bảo đảm dịch vụ Apache chạy và khởi động cùng hệ thống
+    - name: Ensure Apache service is running and enabled at boot
       ansible.builtin.service:
         name: "{{ web_service_by_family[ansible_facts['os_family']] }}"
         state: started
         enabled: true
 ```
 
-**Cách hoạt động:**
+**How it works:**
 
-- `gather_facts: true` bảo đảm các thông tin OS/backend được thu thập trước `pre_tasks`.
-- `assert` chặn **host ngoài phạm vi hỗ trợ**. Đây là chủ đích: một host mới có `pkg_mgr=dnf5` hoặc phiên bản YUM cũ không bị “thành công” giả do các task đều skip.
-- Mapping phân biệt tên package/service theo họ OS.
-- `when` chọn đúng **một nhánh cài đặt** trên mỗi host.
-- `serial: 2` giới hạn số host trong một lô; nó không bảo đảm zero downtime và không kiểm soát từng transaction gói.
-- Task `service` bảo đảm dịch vụ chạy; việc cài package và kiểm tra HTTP endpoint là **hai khía cạnh khác nhau**. Nếu cần an toàn khi triển khai production, thêm health check và xử lý load balancer phù hợp.
+- `gather_facts: true` ensures OS/backend details are collected before `pre_tasks`.
+- `assert` blocks **hosts outside the supported scope**. This is intentional: a newer host with `pkg_mgr=dnf5` or an older YUM version will not falsely "succeed" because all tasks were skipped.
+- Mappings distinguish package/service names by OS family.
+- `when` picks exactly **one installation branch** per host.
+- `serial: 2` limits the number of hosts per batch; it does not guarantee zero downtime and does not control individual package transactions.
+- The `service` task ensures the service is running; installing a package and checking an HTTP endpoint are **two distinct concerns**. For safe production deployments, add appropriate health checks and load balancer handling.
 
-**Giới hạn của ví dụ:** Apache có thể xung đột với một web server đang chiếm cổng 80; repository có thể chưa sẵn sàng; tên dịch vụ hoặc backend có thể khác ở những bản OS chưa được kiểm thử. Không chạy nguyên mẫu lên host production đang phục vụ khách hàng mà chưa xác minh điều kiện và phương án khôi phục.
+**Limitations of the example:** Apache may conflict with another web server already occupying port 80; repositories may not be ready; service names or backends may differ on untested OS versions. Do not run the sample directly on customer-facing production hosts without verifying preconditions and a rollback plan.
 
-### 8.3. Khi nào thay hai nhánh bằng `package`?
+### 8.3. When to Replace Both Branches with `package`?
 
-Nếu bạn không cần các tham số riêng của APT/DNF, thay **hai task cài đặt** bằng một task:
+If you do not need APT/DNF-specific parameters, replace the **two installation tasks** with a single task:
 
 ```yaml
-- name: Cài Apache bằng package manager được phát hiện
+- name: Install Apache using the detected package manager
   ansible.builtin.package:
     name: "{{ web_package_by_family[ansible_facts['os_family']] }}"
     state: present
 ```
 
-Giữ lại `assert` cho các OS được hỗ trợ, và **bỏ** hai task APT/DNF cũ để không cài trùng. Bạn cũng cần quyết định chính sách làm mới metadata ở bước riêng khi repository vừa đổi. Đây là đánh đổi giữa **ít nhánh và ít cấu hình chuyên biệt** với **quyền kiểm soát rõ hành vi backend**.
+Keep the `assert` for supported OSes, and **remove** the two old APT/DNF tasks so you do not install twice. You also need to decide on a metadata refresh policy in a separate step when repositories change. This is a trade-off between **fewer branches and fewer specialized settings** versus **explicit control over backend behavior**.
 
-## 9. Phiên bản gói, repository và khả năng tái lập
+## 9. Package Versions, Repositories, and Reproducibility
 
-`state: present` chỉ đảm bảo package tồn tại. Nó không đủ để tái lập **đúng phiên bản** giữa hai ngày triển khai nếu repository thay đổi. `state: latest` càng phụ thuộc metadata tại thời điểm chạy.
+`state: present` only ensures the package exists. It is not enough to reproduce the **exact same version** across two deployment days if the repository changes. `state: latest` depends even more heavily on metadata at runtime.
 
-### Ba mức kiểm soát thường gặp
+### Three Common Levels of Control
 
-| Mức | Cách làm | Đánh đổi |
+| Level | Approach | Trade-off |
 | --- | --- | --- |
-| Không ghim phiên bản | `state: present` và repository hiện tại | Đơn giản, nhưng các host có thể giữ bản khác nhau |
-| Yêu cầu bản mới nhất khả dụng | `state: latest` | Dễ cập nhật, nhưng kết quả thay đổi theo thời gian |
-| Chốt gói/phiên bản và nguồn | Chỉ định phiên bản được kiểm thử, repository snapshot hoặc image chuẩn | Tái lập tốt hơn, cần vận hành kho/versioning |
+| No version pinning | `state: present` with current repositories | Simple, but hosts may hold different versions |
+| Request latest available | `state: latest` | Easy to update, but results change over time |
+| Lock package/version and source | Specify tested version, repository snapshot, or golden image | Better reproducibility, requires repo/versioning operations |
 
-Trong APT, một chuỗi package có thể gồm thông tin phiên bản dạng `name=version`. Trong DNF, cú pháp đặc tả gói/phiên bản chịu quy tắc của backend, ví dụ tên, version, release và architecture (*NEVRA*). Các **chuỗi version không dùng chung nguyên vẹn giữa Debian và RedHat**. Vì vậy, khi viết playbook đa OS, lưu yêu cầu phiên bản riêng cho từng hệ điều hành hoặc chuẩn hóa bằng artifact/repository được kiểm soát.
+In APT, a package string can include version information in `name=version` form. In DNF, package/version specification syntax follows backend rules such as name, version, release, and architecture (*NEVRA*). **Version strings are not directly portable between Debian and RedHat**. Therefore, when writing multi-OS playbooks, store version requirements separately per operating system or standardize via controlled artifacts/repositories.
 
-Ví dụ mapping có cấu trúc:
+Example of a structured mapping:
 
 ```yaml
 approved_packages:
   Debian:
     name: apache2
-    # version: được chọn theo repository Debian/Ubuntu đã kiểm thử
+    # version: chosen according to tested Debian/Ubuntu repository
   RedHat:
     name: httpd
-    # version: được chọn theo repository RHEL/Rocky đã kiểm thử
+    # version: chosen according to tested RHEL/Rocky repository
 ```
 
-Đây là phần dữ liệu định hướng, **chưa phải một giá trị phiên bản hợp lệ để cài**. Nên kiểm tra chính xác version khả dụng trên repository, phụ thuộc, chữ ký và chính sách cập nhật trước khi khóa bản cài.
+This is a structural data template, **not yet a valid version value for installation**. Check exact available versions in the repository, dependencies, signatures, and update policies before locking an installation version.
 
-### Không biến pinning thành mục tiêu duy nhất
+### Do Not Make Pinning the Sole Objective
 
-Ghim phiên bản giúp tăng khả năng tái lập nhưng có thể khiến host bỏ lỡ bản sửa lỗi bảo mật nếu không có quy trình nâng version. Thiết kế cập nhật phù hợp thường cần: phát hiện advisory, thử nghiệm trên staging, cập nhật nguồn đã chấp nhận, review thay đổi, canary rồi triển khai có kiểm soát.
+Version pinning improves reproducibility but can cause hosts to miss security patches if there is no upgrade process. A sound update design typically requires: detecting advisories, testing on staging, updating accepted sources, reviewing changes, canarying, and rolling out in a controlled manner.
 
-## 10. Repository, chữ ký và bí mật
+## 10. Repositories, Signatures, and Secrets
 
-Package manager chỉ hoạt động đúng khi nguồn gói hợp lệ. Một playbook chuyên nghiệp cần phân biệt **quản lý repository** và **quản lý package**:
+A package manager only works properly when package sources are valid. A professional playbook should separate **repository management** from **package management**:
 
-- Debian/Ubuntu: có thể quản lý nguồn APT qua module hỗ trợ (ví dụ `ansible.builtin.apt_repository` hoặc phương án quản lý file định dạng sources theo yêu cầu hệ thống).
-- RHEL/Rocky: có thể quản lý cấu hình repository theo backend (ví dụ `ansible.builtin.yum_repository` trên môi trường phù hợp).
-- Cần xác minh khóa ký gói, tin cậy CA/TLS, endpoint mirror và cách rotation/thu hồi khóa.
-- Repository nội bộ hoặc private có thể cần credential: cấp qua Vault/secret manager, không commit token ở dạng plaintext trong URL, file cấu hình hoặc lệnh shell.
+- Debian/Ubuntu: APT sources can be managed via supported modules (for example `ansible.builtin.apt_repository` or managing source-formatted files as required by the system).
+- RHEL/Rocky: repository configurations can be managed per backend (for example `ansible.builtin.yum_repository` in appropriate environments).
+- You must verify package signing keys, CA/TLS trust, mirror endpoints, and key rotation/revocation procedures.
+- Internal or private repositories may require credentials: supply them via Vault/secret manager, never commit plaintext tokens in URLs, configuration files, or shell commands.
 
-**Không tắt kiểm tra chữ ký GPG hoặc bỏ qua TLS** chỉ để xử lý lỗi repository. Nếu một package chưa được ký hoặc chữ ký không khớp, cần xác định nguồn đáng tin và quy trình tiếp nhận artifact, chứ không giảm xác minh trên môi trường production.
+**Do not disable GPG signature verification or bypass TLS** just to work around repository errors. If a package is unsigned or its signature mismatches, identify a trusted source and artifact intake process rather than weakening verification in production.
 
-Khi phải thêm repository, cách tổ chức có kiểm soát là:
+When adding a repository, a controlled sequence is:
 
 ```text
-1. Cấu hình nguồn package và khóa tin cậy
-2. Làm mới metadata theo backend
-3. Kiểm tra gói/phiên bản có sẵn
-4. Cài đặt hoặc nâng cấp gói
-5. Kiểm tra dịch vụ và health
-6. Lưu kết quả, version và khả năng khôi phục
+1. Configure package source and trusted keys
+2. Refresh metadata per backend
+3. Verify available packages/versions
+4. Install or upgrade packages
+5. Verify service and health
+6. Record results, versions, and rollback capability
 ```
 
-Repository và khóa thay đổi cũng là **thay đổi hạ tầng** cần review. Nếu chỉ nhìn task `package`, bạn có thể bỏ qua rủi ro do nguồn gói gây ra.
+Repository and key changes are also **infrastructure changes** requiring review. Looking only at the `package` task can cause you to miss risks introduced by the package source.
 
-## 11. Kiểm tra gói đã cài và xử lý khác biệt dữ liệu
+## 11. Checking Installed Packages and Handling Data Differences
 
-Nếu muốn ra quyết định dựa trên những gói thực sự có trên host, Ansible có module `ansible.builtin.package_facts`:
+If you need to make decisions based on packages actually installed on the host, Ansible provides the `ansible.builtin.package_facts` module:
 
 ```yaml
-- name: Thu thập thông tin gói đã cài
+- name: Gather installed package information
   ansible.builtin.package_facts:
     manager: auto
 
-- name: Thông báo nếu git đã có
+- name: Notify if git is already present
   ansible.builtin.debug:
-    msg: "Git đã được cài trên host này"
+    msg: "Git is already installed on this host"
   when: "'git' in ansible_facts['packages']"
 ```
 
-`ansible_facts['packages']` là mapping với tên gói làm khóa; giá trị thường chứa danh sách thông tin về các bản gói. Các package manager/backends có thể yêu cầu thư viện Python bổ sung để đọc dữ liệu. `package_facts` **khác** `gather_facts`/`setup` mặc định; đừng mặc nhiên giả định danh sách package đã có.
+`ansible_facts['packages']` is a mapping keyed by package name; values typically contain a list of package version entries. Package managers/backends may require additional Python libraries to read this data. `package_facts` is **separate** from the default `gather_facts`/`setup`; do not assume the package list is already populated.
 
-Ví dụ xem bản gói đầu tiên (chỉ khi dữ liệu tồn tại):
+Example inspecting the first package entry (only when data exists):
 
 ```yaml
-- name: In version của git nếu package_facts có dữ liệu
+- name: Print git version if package_facts has data
   ansible.builtin.debug:
     msg: "{{ ansible_facts['packages']['git'][0]['version'] }}"
   when:
@@ -573,17 +573,17 @@ Ví dụ xem bản gói đầu tiên (chỉ khi dữ liệu tồn tại):
     - ansible_facts['packages']['git'] | length > 0
 ```
 
-Một tên gói có thể trả nhiều phần tử cho các architecture/version khác nhau; không mặc nhiên phần tử đầu tiên là “bản duy nhất” hoặc “bản được dùng để chạy ứng dụng”. Để xác minh runtime thật, có thể cần kiểm tra executable hoặc API/service tương ứng.
+A package name may return multiple elements for different architectures/versions; do not assume the first element is the "only version" or the "version used to run the application." To verify the actual runtime, you may need to check the executable or corresponding API/service.
 
-### Khi nào nên dùng package_facts?
+### When Should You Use `package_facts`?
 
-Phù hợp với audit, chẩn đoán và điều kiện cần biết trạng thái gói cụ thể. Tuy nhiên, **đừng biến mọi task `state: present` thành bước kiểm tra trước**: module quản lý gói đã được thiết kế để thực hiện đối chiếu trạng thái mong muốn; việc gọi `package_facts` quá nhiều có thể tăng thời gian chạy và tạo logic khó hiểu.
+It is suitable for auditing, diagnostics, and conditions that need to know specific package state. However, **do not turn every `state: present` task into a pre-check**: package management modules are already designed to reconcile the desired state; calling `package_facts` excessively can increase runtime and create hard-to-follow logic.
 
-## 12. Quy trình kiểm tra thay đổi trước khi chạy
+## 12. Pre-Run Change Verification Workflow
 
-Một lệnh cài gói có thể kéo theo dependency, tạo service hoặc thay đổi file cấu hình. Trên nhiều máy, cần tổ chức các bước theo mức rủi ro tăng dần.
+A package install command can pull in dependencies, create services, or alter configuration files. Across multiple hosts, steps should be ordered by increasing risk.
 
-### 12.1. Kiểm tra inventory và facts
+### 12.1. Checking Inventory and Facts
 
 ```bash
 ansible-inventory -i inventories/staging/hosts.yml --graph
@@ -595,9 +595,9 @@ ansible-playbook -i inventories/staging/hosts.yml \
   playbooks/manage-webserver.yml --list-hosts
 ```
 
-Hai lệnh đầu xác minh host và backend, lệnh thứ ba xác định tập host được playbook chọn. Các lệnh đọc thông tin không có nghĩa cài package lên máy đích.
+The first two commands verify hosts and backends, and the third identifies the host set selected by the playbook. Read-only inspection commands do not install packages on target hosts.
 
-### 12.2. Kiểm tra cú pháp và xem trước
+### 12.2. Syntax Checking and Previewing
 
 ```bash
 ansible-playbook -i inventories/staging/hosts.yml \
@@ -608,124 +608,124 @@ ansible-playbook -i inventories/staging/hosts.yml \
   --limit web-debian-lab --check --diff
 ```
 
-`--syntax-check` phát hiện lỗi cấu trúc playbook nhưng không xác minh repository/package thực tế trên host. `--check` chỉ **mô phỏng trong phạm vi module hỗ trợ**; nếu gói chưa được cài, task service phía sau có thể thất bại hoặc có kết quả khác chạy thật. `--diff` không phải module package nào cũng cung cấp chênh lệch có ý nghĩa.
+`--syntax-check` catches playbook structure errors but does not verify actual repositories/packages on the host. `--check` only **simulates within what the module supports**; if a package is not yet installed, downstream service tasks may fail or produce different results than a real run. Not every package module provides meaningful output for `--diff`.
 
-Đối với pipeline có secret, tránh ghi nội dung nhạy cảm vào log; các task quản lý repository/private credential cần được thiết kế để không in bí mật, dùng `no_log` tại nơi cần.
+For pipelines with secrets, avoid writing sensitive content to logs; tasks managing repositories or private credentials must be designed not to print secrets, using `no_log` where needed.
 
-### 12.3. Triển khai thử trên một host rồi mở rộng
+### 12.3. Test Deployment on One Host Before Expanding
 
 ```bash
 ansible-playbook -i inventories/staging/hosts.yml \
   playbooks/manage-webserver.yml --limit web-debian-lab
 ```
 
-Sau khi xác nhận gói và dịch vụ hoạt động, chạy tiếp trên nhóm đã được phê duyệt. `serial: 2` trong playbook giúp phân lô host; nó không tự xử lý drain/load balancer, health check hoặc rollback. Với dịch vụ đang phục vụ người dùng, cần bổ sung những bước đó theo kiến trúc thật.
+After confirming the package and service work, proceed to the approved group. `serial: 2` in the playbook batches hosts; it does not automatically handle load balancer draining, health checks, or rollbacks. For user-facing services, add those steps according to the real architecture.
 
-### 12.4. Chạy lại để đánh giá idempotence
+### 12.4. Re-Running to Evaluate Idempotence
 
-Nếu không có thay đổi bên ngoài và package/repository vẫn phù hợp, task cài đặt thường báo `ok` lần chạy tiếp theo. Nếu repository metadata hết hạn, bước làm mới cache có thể báo thay đổi; đó không nhất thiết có nghĩa Apache được cài lại.
+If there are no external changes and packages/repositories still match, the install task usually reports `ok` on the next run. If repository metadata has expired, the cache refresh step may report a change; that does not necessarily mean Apache was reinstalled.
 
-Kiểm tra recap theo **từng task, từng host**. Nếu một host cài thành công và host khác thất bại do repo, đừng cố chạy lệnh package trên toàn fleet liên tục mà chưa hiểu nguyên nhân.
+Check the recap **per task, per host**. If one host installs successfully and another fails due to a repo issue, do not keep re-running package commands across the entire fleet without understanding the root cause.
 
-## 13. Các lỗi thường gặp khi quản lý gói đa OS
+## 13. Common Errors in Multi-OS Package Management
 
-| Triệu chứng | Nguyên nhân cần kiểm tra | Hướng xử lý |
+| Symptom | Cause to check | Resolution |
 | --- | --- | --- |
-| `apt` thất bại trên host Rocky | Dùng module không đúng OS/backend | Kiểm tra `os_family`, `pkg_mgr`, thêm `when` phù hợp |
-| `dnf` không hoạt động trên một host cùng họ RedHat | Host có YUM/DNF5 hoặc backend không tương thích | Kiểm tra phiên bản host/Ansible và chọn module thực sự hỗ trợ |
-| `package` báo không tìm thấy package | Tên gói khác giữa distro hoặc repo không chứa gói | Dùng mapping tên package và kiểm tra repository |
-| `update_cache` lỗi mạng | Mirror, proxy, DNS, repo hoặc CA có vấn đề | Xác minh kết nối và nguồn gói, không tắt xác minh tùy tiện |
-| APT bị khóa | Có tác vụ APT/dpkg khác đang chạy | Kiểm tra tiến trình hợp lệ; cân nhắc `lock_timeout` |
-| Không cài được do thiếu quyền | Chưa dùng `become` hoặc tài khoản không có quyền | Cấp quyền tối thiểu phù hợp và chạy có phê duyệt |
-| Gói hiện diện nhưng dịch vụ không chạy | Cài gói không đồng nghĩa service đang chạy | Dùng task `service` riêng và health check |
-| `state: latest` gây cập nhật không lường trước | Repo có bản mới so với lần trước | Chốt version/nguồn hoặc quy trình nâng cấp có kiểm thử |
-| Host giữ bản cũ dù dùng `present` | `present` không yêu cầu upgrade | Chọn chính sách nâng version rõ ràng |
-| Playbook skip toàn bộ nhánh APT/DNF nhưng báo thành công | Host nằm ngoài điều kiện `when` | Dùng `assert` chặn OS/backend chưa hỗ trợ |
-| Module package thiếu Python/SDK | Managed node tối giản hoặc dependency thiếu | Kiểm tra Python, bootstrap có kiểm soát và môi trường module |
-| `--check` khác chạy thật | Dependency/service chưa xuất hiện ở check mode | Thử trên staging và xác nhận trạng thái thật |
+| `apt` fails on a Rocky host | Wrong module for OS/backend | Check `os_family`, `pkg_mgr`, add appropriate `when` |
+| `dnf` fails on a RedHat-family host | Host uses YUM/DNF5 or incompatible backend | Check host/Ansible versions and choose a genuinely supported module |
+| `package` reports package not found | Package name differs across distros or repo lacks the package | Use package name mapping and check repositories |
+| `update_cache` network error | Issue with mirror, proxy, DNS, repo, or CA | Verify connectivity and package source; do not arbitrarily disable verification |
+| APT is locked | Another APT/dpkg operation is running | Check legitimate processes; consider `lock_timeout` |
+| Cannot install due to insufficient privileges | Missing `become` or account lacks permissions | Grant appropriate least privilege and run with approval |
+| Package is present but service is not running | Installing a package does not mean the service is running | Use a separate `service` task and health check |
+| `state: latest` triggers unexpected updates | Repo has newer version than last run | Pin versions/sources or follow a tested upgrade process |
+| Host keeps old version despite `present` | `present` does not request an upgrade | Define an explicit version upgrade policy |
+| Playbook skips all APT/DNF branches yet reports success | Host falls outside `when` conditions | Use `assert` to block unsupported OS/backends |
+| Package module lacks Python/SDK | Minimal managed node or missing dependency | Check Python, perform controlled bootstrap, and verify module environment |
+| `--check` differs from real run | Dependencies/services do not exist yet in check mode | Test on staging and verify actual state |
 
-### Trình tự điều tra hiệu quả
+### Effective Investigation Sequence
 
 ```text
-Inventory đúng host?
+Does inventory target the right hosts?
        ↓
-Facts os_family / distribution / pkg_mgr có đúng?
+Are os_family / distribution / pkg_mgr facts accurate?
        ↓
-Module được chọn có hỗ trợ backend của host?
+Does the chosen module support the host's backend?
        ↓
-Tên gói + version có tồn tại trong repository?
+Do the package name and version exist in the repository?
        ↓
-Repository, chữ ký, network, lock và quyền đã hợp lệ?
+Are repository, signatures, network, lock, and permissions valid?
        ↓
-Module cài đặt có kết quả gì?
+What did the installation module report?
        ↓
-Service + health check đã đạt trạng thái mong muốn?
+Have service + health checks reached the desired state?
 ```
 
-Việc đổi từ `apt` sang `shell: apt-get ...` thường không giải quyết nguyên nhân gốc như repo sai hoặc quyền chưa đủ; nó chỉ làm mất khả năng biểu đạt trạng thái và kiểm soát kết quả theo cách chuẩn của Ansible.
+Switching from `apt` to `shell: apt-get ...` rarely fixes root causes such as a misconfigured repo or insufficient privileges; it only loses Ansible's declarative state expression and structured result handling.
 
-## 14. Bài thực hành
+## 14. Practice Exercises
 
-### Bài 1: chọn module theo phạm vi bài toán
+### Exercise 1: Choosing a Module by Problem Scope
 
-Với từng yêu cầu, hãy giải thích nên ưu tiên `package`, `apt` hay `dnf`:
+For each requirement, explain whether to prefer `package`, `apt`, or `dnf`:
 
-| Yêu cầu | Lựa chọn gợi ý | Lý do |
+| Requirement | Suggested choice | Reason |
 | --- | --- | --- |
-| Bảo đảm `curl` trên Debian và Rocky có mặt | `package` | Hành vi chung, tên gói giống nhau trong lab giả định |
-| Làm mới APT metadata theo TTL rồi cài `git` | `apt` | Cần `cache_valid_time` đặc thù APT |
-| Bật tạm repository DNF đã phê duyệt để cài một gói | `dnf` | Cần `enablerepo` đặc thù |
-| Cài Apache trên Debian và Rocky | `package` + mapping, hoặc hai nhánh APT/DNF | Tên gói khác nhau |
-| Nâng gói security theo advisory trên host DNF | `dnf` với chính sách kiểm thử | Phụ thuộc metadata và tính năng backend |
-| Cài gói không có trong repository hiện tại | Chưa cài vội | Cần kiểm tra nguồn gói và chính sách tin cậy |
+| Ensure `curl` is present on Debian and Rocky | `package` | Generic behavior, same package name in the assumed lab |
+| Refresh APT metadata by TTL then install `git` | `apt` | Requires APT-specific `cache_valid_time` |
+| Temporarily enable an approved DNF repository to install a package | `dnf` | Requires DNF-specific `enablerepo` |
+| Install Apache on Debian and Rocky | `package` + mapping, or two APT/DNF branches | Package names differ |
+| Upgrade security packages by advisory on a DNF host | `dnf` with tested policy | Depends on repository metadata and backend features |
+| Install a package not present in current repositories | Do not install yet | Need to check package source and trust policy first |
 
-### Bài 2: kiểm tra backend trên lab
+### Exercise 2: Checking Backends in the Lab
 
-1. Tạo inventory có một máy Debian/Ubuntu và một máy RHEL/Rocky được phép quản lý.
-2. Chạy `ansible.builtin.setup` để đọc `os_family`, `distribution` và `pkg_mgr` cho từng máy.
-3. Viết một playbook `debug` in ra module được chọn mà **chưa cài gói**.
-4. Thêm `assert` để từ chối những host có package manager ngoài các trường hợp đã thử.
-5. Chạy `--list-hosts` và kiểm tra danh sách đúng trước khi thực thi.
+1. Create an inventory with one Debian/Ubuntu machine and one RHEL/Rocky machine you are authorized to manage.
+2. Run `ansible.builtin.setup` to read `os_family`, `distribution`, and `pkg_mgr` for each machine.
+3. Write a `debug` playbook that prints the chosen module **without installing any packages yet**.
+4. Add `assert` to reject hosts with package managers outside the tested cases.
+5. Run `--list-hosts` and verify the host list is accurate before execution.
 
-### Bài 3: thực hành trạng thái mong muốn
+### Exercise 3: Practicing Desired State
 
-1. Dùng `ansible.builtin.package` bảo đảm `curl` và `git` hiện diện trên các host lab.
-2. Chạy lại playbook để quan sát `ok`/`changed`. Ghi nhận khi cần làm mới package metadata.
-3. Thêm nhánh APT `update_cache: true, cache_valid_time: 3600`; chỉ cho chạy ở Debian/Ubuntu.
-4. Thêm nhánh DNF `update_cache: true`; chỉ cho chạy trên host có DNF tương thích.
-5. Dùng mapping để chuyển từ `apache2` sang `httpd` theo OS, kiểm tra kết quả bằng `debug` trước khi cài.
-6. Thực hiện `--check --diff` trên một host và so sánh với kết quả chạy thật, ghi lại những giới hạn nhìn thấy.
-7. Viết tài liệu ngắn về phiên bản package đã cài, nguồn repository, health check và cách hoàn tác theo chính sách lab.
+1. Use `ansible.builtin.package` to ensure `curl` and `git` are present on lab hosts.
+2. Re-run the playbook to observe `ok`/`changed`. Note when package metadata needs to be refreshed.
+3. Add an APT branch with `update_cache: true, cache_valid_time: 3600`; restrict it to Debian/Ubuntu.
+4. Add a DNF branch with `update_cache: true`; restrict it to hosts with compatible DNF.
+5. Use a mapping to switch between `apache2` and `httpd` by OS, checking the result with `debug` before installing.
+6. Run `--check --diff` on one host and compare with the real run, noting observed limitations.
+7. Write a brief note documenting installed package versions, repository sources, health checks, and rollback steps per lab policy.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-**1. `package` khác `apt` và `dnf` thế nào?**  
-`package` cung cấp giao diện tổng quát và lựa chọn backend phù hợp; `apt` và `dnf` cho phép điều khiển tính năng riêng của từng package manager.
+**1. How does `package` differ from `apt` and `dnf`?**  
+`package` provides a generic interface and selects the appropriate backend; `apt` and `dnf` allow controlling features specific to each package manager.
 
-**2. `state: present` có bảo đảm cài bản mới nhất không?**  
-Không. Nó bảo đảm gói hiện diện. Việc nâng cấp cần chính sách và trạng thái phù hợp.
+**2. Does `state: present` guarantee installing the latest version?**  
+No. It ensures the package is present. Upgrading requires an appropriate policy and state.
 
-**3. Vì sao không nên mặc định dùng `state: latest` trên toàn production?**  
-Vì repository có thể thay đổi theo thời gian, khiến playbook không đổi nhưng phiên bản cài đặt thay đổi mà chưa kiểm thử.
+**3. Why should `state: latest` not be used by default across all of production?**  
+Because repositories can change over time, causing an unchanged playbook to install different, untested versions.
 
-**4. Làm sao chọn tên gói Apache đúng trên Debian và RHEL?**  
-Dùng facts về hệ điều hành và mapping, ví dụ `Debian: apache2`, `RedHat: httpd`, rồi kiểm tra trên các bản OS được hỗ trợ.
+**4. How do you choose the right Apache package name on Debian and RHEL?**  
+Use OS facts and a mapping—for example `Debian: apache2`, `RedHat: httpd`—and verify across supported OS versions.
 
-**5. Có thể dùng `cache_valid_time` của APT như một tham số chuẩn cho mọi backend không?**  
-Không. Đây là tùy chọn chuyên biệt của `apt`; những backend khác có cách quản lý cache riêng.
+**5. Can APT's `cache_valid_time` be used as a standard parameter across all backends?**  
+No. It is an APT-specific option; other backends have their own cache management mechanisms.
 
-**6. Vì sao phải có `assert` ở đầu playbook đa OS?**  
-Để host chưa được hỗ trợ thất bại với thông báo rõ ràng, thay vì mọi task điều kiện bị skip mà nhìn như đã cấu hình thành công.
+**6. Why should there be an `assert` at the beginning of a multi-OS playbook?**  
+So unsupported hosts fail with a clear message, instead of having all conditional tasks skipped and appearing as if configuration succeeded.
 
-**7. Cài package thành công đã đủ chứng minh ứng dụng sẵn sàng chưa?**  
-Chưa. Cần kiểm tra service, cấu hình, cổng/endpoint, health check và điều kiện nghiệp vụ.
+**7. Does a successful package installation prove the application is ready?**  
+No. You must check services, configuration, ports/endpoints, health checks, and business logic conditions.
 
-**8. Khi APT bị lock hoặc DNF không tìm thấy repository, nên làm gì?**  
-Điều tra tiến trình package manager, quyền, kết nối, nguồn gói và metadata; không chuyển vội sang shell hoặc tắt các biện pháp xác minh.
+**8. When APT is locked or DNF cannot find a repository, what should you do?**  
+Investigate package manager processes, permissions, connectivity, package sources, and metadata; do not hastily fall back to shell or disable verification controls.
 
-Quản lý gói nhất quán bằng Ansible bắt đầu từ việc **chọn đúng package manager theo host, diễn đạt trạng thái mong muốn, kiểm soát repository và phiên bản, rồi xác minh kết quả thực tế**. Dùng `package` để chia sẻ logic đơn giản; dùng `apt` hoặc `dnf` khi cần điều khiển hành vi riêng của backend. Kết hợp facts, mapping Jinja2, playbook, roles, inventory và kiểm tra trước khi chạy sẽ giúp việc quản lý nhiều hệ điều hành vừa dễ bảo trì vừa có thể đánh giá bằng bằng chứng.
+Consistent package management with Ansible starts with **selecting the right package manager per host, declaring the desired state, controlling repositories and versions, and verifying actual results**. Use `package` to share simple logic; use `apt` or `dnf` when you need backend-specific control. Combining facts, Jinja2 mappings, playbooks, roles, inventories, and pre-run checks makes multi-OS management both maintainable and verifiable by evidence.
 
-## Tài liệu tham khảo chính thức
+## Official Documentation
 
 - [Ansible — ansible.builtin.package module](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/package_module.html)
 - [Ansible — ansible.builtin.apt module](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/apt_module.html)

@@ -1,43 +1,43 @@
-# Siêu dữ liệu ánh xạ, bộ mô tả kiểu và Dialect trong kiến trúc Hibernate
+# Mapping Metadata, Type Descriptors, and Dialect in Hibernate Architecture
 
-Khi một ứng dụng gọi `session.persist(entity)` hoặc thực thi một truy vấn HQL, Hibernate phải trả lời được nhiều câu hỏi trước khi phát SQL: lớp Java tương ứng với bảng nào, thuộc tính nào là khóa chính, giá trị Java được chuyển thành tham số JDBC ra sao, và cơ sở dữ liệu hiện tại hiểu cú pháp SQL nào. Ba thành phần phối hợp để giải quyết những câu hỏi đó là **siêu dữ liệu ánh xạ (mapping metadata)**, **hệ thống mô tả kiểu (type descriptors)** và **`Dialect`**.
+When an application calls `session.persist(entity)` or executes an HQL query, Hibernate must answer several questions before emitting SQL: which Java class corresponds to which table, which property is the primary key, how Java values are converted into JDBC parameters, and which SQL syntax the current database understands. Three components work together to solve these questions: **mapping metadata**, **type descriptors**, and **`Dialect`**.
 
-Bài này tập trung vào kiến trúc **Hibernate ORM 6.x**, dùng API `jakarta.persistence.*`. Một số tên lớp và cơ chế nội bộ có thể khác ở Hibernate 5 hoặc thay đổi theo phiên bản nhỏ; các ví dụ về SQL tạo ra cũng phụ thuộc phiên bản Hibernate và hệ quản trị cơ sở dữ liệu (DBMS).
+This lesson focuses on **Hibernate ORM 6.x** architecture using `jakarta.persistence.*` APIs. Some class names and internal mechanisms may differ in Hibernate 5 or change across minor versions; examples of generated SQL also depend on the Hibernate version and database management system (DBMS).
 
-## 1. Bức tranh tổng thể: ba câu hỏi, ba trách nhiệm
+## 1. The Big Picture: Three Questions, Three Responsibilities
 
-| Thành phần | Câu hỏi chính | Ví dụ thông tin chịu trách nhiệm |
+| Component | Primary question | Examples of information it owns |
 | --- | --- | --- |
-| **Mapping metadata** | *Dữ liệu của đối tượng nằm ở đâu và quan hệ giữa các đối tượng được lưu thế nào?* | `Customer` ánh xạ tới `customers`; `id` là khóa chính; `address` là thành phần nhúng; `orders` là quan hệ một-nhiều. |
-| **Type descriptors** | *Giá trị Java có ý nghĩa gì và được đọc/ghi qua JDBC bằng cách nào?* | `BigDecimal` được so sánh/xử lý như thế nào; enum lưu dưới dạng tên; một giá trị JSON được bind/extract như kiểu JDBC nào. |
-| **`Dialect`** | *DBMS cụ thể hỗ trợ những kiểu cột, hàm và cú pháp SQL nào?* | Chọn tên kiểu SQL trong DDL; tạo câu lệnh phân trang; sinh khóa bằng identity/sequence; biểu diễn khóa bi quan hoặc các hàm SQL. |
+| **Mapping metadata** | *Where does an object's data live and how are relationships between objects stored?* | `Customer` maps to `customers`; `id` is the primary key; `address` is an embedded component; `orders` is a one-to-many relationship. |
+| **Type descriptors** | *What do Java values mean and how are they read/written via JDBC?* | How `BigDecimal` is compared/handled; enums stored by name; which JDBC type binds/extracts a JSON value. |
+| **`Dialect`** | *Which column types, functions, and SQL syntax does a specific DBMS support?* | Choosing SQL type names in DDL; generating pagination statements; key generation via identity/sequence; rendering pessimistic locks or SQL functions. |
 
-Ba trách nhiệm liên hệ với nhau nhưng không đồng nhất. `@Column(name = "total", precision = 19, scale = 2)` mô tả một cột trong mapping; hệ thống kiểu xác định cách làm việc với `BigDecimal`/`DECIMAL`; còn `Dialect` tham gia chọn SQL phù hợp với PostgreSQL, MySQL hoặc DBMS khác.
+These three responsibilities are interconnected but distinct. `@Column(name = "total", precision = 19, scale = 2)` describes a column in the mapping; the type system determines how to work with `BigDecimal`/`DECIMAL`; and `Dialect` participates in choosing SQL suitable for PostgreSQL, MySQL, or another DBMS.
 
 ```mermaid
 flowchart TD
-    A[Entity, annotation, XML, cấu hình] --> B[Boot mapping metadata]
-    B --> C[SessionFactory và runtime mapping model]
-    C --> D[Thực thi persist, load, HQL/Criteria]
+    A[Entities, annotations, XML, config] --> B[Boot mapping metadata]
+    B --> C[SessionFactory and runtime mapping model]
+    C --> D[Execute persist, load, HQL/Criteria]
     E[JavaType + JdbcType + BasicType / converter] --> D
-    F[Dialect của DBMS] --> D
-    D --> G[SQL + tham số JDBC]
-    G --> H[(Cơ sở dữ liệu)]
+    F[DBMS Dialect] --> D
+    D --> G[SQL + JDBC parameters]
+    G --> H[(Database)]
 ```
 
-Điểm mấu chốt: Hibernate không xem annotation như một chỉ dẫn rời rạc mỗi lần đọc/ghi thuộc tính. Nó **diễn giải và kiểm tra cấu hình khi khởi động**, tạo mô hình ánh xạ để tái sử dụng trong suốt vòng đời của `SessionFactory`.
+Key point: Hibernate does not treat annotations as ad-hoc instructions on every property read/write. It **interprets and validates configuration at startup**, building a mapping model to reuse throughout the lifetime of the `SessionFactory`.
 
-## 2. Siêu dữ liệu ánh xạ được xây dựng khi nào?
+## 2. When Is Mapping Metadata Built?
 
-### 2.1. Từ nguồn khai báo đến mô hình runtime
+### 2.1. From Declared Sources to the Runtime Model
 
-Một chuỗi khởi động điển hình của Hibernate native API:
+A typical native Hibernate API bootstrap sequence:
 
-1. Tạo **`ServiceRegistry`** chứa các dịch vụ hạ tầng và cấu hình: kết nối JDBC, quản lý transaction, chiến lược tạo SQL, thông tin DBMS, v.v.
-2. Đưa những lớp/entity và tài liệu ánh xạ vào **`MetadataSources`**.
-3. **`MetadataBuilder`** tổng hợp các nguồn, áp dụng chiến lược đặt tên và cấu hình liên quan, sau đó tạo **`Metadata`** (mô hình ánh xạ ở giai đoạn boot).
-4. Từ metadata, Hibernate xây dựng **`SessionFactory`** và các thành phần runtime để xử lý entity, collection, truy vấn, JDBC và SQL.
-5. Mỗi `Session` mở từ `SessionFactory` dùng lại mô hình đã chuẩn bị; `Session` quản lý persistence context riêng của mình.
+1. Create a **`ServiceRegistry`** containing infrastructure services and configuration: JDBC connections, transaction management, SQL generation strategies, DBMS information, etc.
+2. Feed entity classes and mapping documents into **`MetadataSources`**.
+3. **`MetadataBuilder`** aggregates the sources, applies naming strategies and related configurations, and builds **`Metadata`** (the boot-time mapping model).
+4. From metadata, Hibernate builds **`SessionFactory`** and runtime components to handle entities, collections, queries, JDBC, and SQL.
+5. Each `Session` opened from `SessionFactory` reuses the prepared model; `Session` manages its own persistence context.
 
 ```java
 import org.hibernate.SessionFactory;
@@ -47,7 +47,7 @@ import org.hibernate.boot.registry.StandardServiceRegistry;
 import org.hibernate.boot.registry.StandardServiceRegistryBuilder;
 
 StandardServiceRegistry registry = new StandardServiceRegistryBuilder()
-        .configure() // đọc hibernate.cfg.xml trên classpath
+        .configure() // reads hibernate.cfg.xml on the classpath
         .build();
 
 try {
@@ -57,7 +57,7 @@ try {
             .buildMetadata();
 
     try (SessionFactory sessionFactory = metadata.buildSessionFactory()) {
-        // Các Session mở từ factory dùng chung runtime mapping model.
+        // Sessions opened from the factory share the runtime mapping model.
     }
 } catch (RuntimeException exception) {
     StandardServiceRegistryBuilder.destroy(registry);
@@ -65,27 +65,27 @@ try {
 }
 ```
 
-Ví dụ giả định các entity đã được khai báo và `hibernate.cfg.xml` đã cấu hình kết nối cùng JDBC driver. Có thể dùng JPA `EntityManagerFactory` thay cho native `SessionFactory`; các bước boot do JPA provider thực hiện nhưng các khái niệm ánh xạ và kiểu vẫn tồn tại.
+The example assumes entities have been declared and `hibernate.cfg.xml` configures the connection and JDBC driver. JPA `EntityManagerFactory` can be used instead of native `SessionFactory`; the JPA provider executes the boot steps, while the same mapping and type concepts still apply.
 
-**Phân biệt hai kiểu “metadata”:**
+**Distinguishing two kinds of “metadata”:**
 
-- **Mapping metadata** mô tả mô hình *ứng dụng muốn ánh xạ*: entity, thuộc tính, bảng, cột, quan hệ, khóa, inheritance, converter… Nó có thể được tạo từ annotation/XML ngay cả khi chưa có bảng thực tế.
-- **JDBC `DatabaseMetaData`** là thông tin *database/driver báo về*: sản phẩm, phiên bản, danh sách bảng/cột, khả năng JDBC… Hibernate có thể sử dụng thông tin này để chọn `Dialect`, kiểm tra schema hoặc quyết định một số tính năng. Nó không thay thế mapping metadata.
+- **Mapping metadata** describes the model *the application wants to map*: entities, properties, tables, columns, relationships, keys, inheritance, converters, etc. It can be built from annotations/XML even when physical tables do not yet exist.
+- **JDBC `DatabaseMetaData`** is information *reported by the database/driver*: product, version, list of tables/columns, JDBC capabilities, etc. Hibernate can use it to select `Dialect`, validate schemas, or determine certain features. It does not replace mapping metadata.
 
-### 2.2. Nguồn của mapping metadata
+### 2.2. Sources of Mapping Metadata
 
-| Nguồn | Vai trò | Ghi chú |
+| Source | Role | Notes |
 | --- | --- | --- |
-| Annotation Jakarta Persistence | Cách khai báo thường gặp: `@Entity`, `@Id`, `@Column`, `@ManyToOne`, `@Embeddable`, `@Version`… | Dễ đặt cấu hình cạnh mã domain. |
-| Annotation riêng của Hibernate | Bổ sung những nhu cầu cụ thể, ví dụ `@JdbcTypeCode`, `@Formula`, `@NaturalId`, `@BatchSize`. | Tăng khả năng biểu đạt nhưng giảm tính di động giữa các JPA provider. |
-| XML mapping | `orm.xml` của Jakarta Persistence hoặc các định dạng ánh xạ Hibernate theo khả năng hỗ trợ của phiên bản. | Hữu ích khi muốn tách cấu hình khỏi mã nguồn; cần hiểu quy tắc ghép/ghi đè giữa XML và annotation. |
-| Cấu hình và chiến lược lúc boot | `ImplicitNamingStrategy`, `PhysicalNamingStrategy`, các bộ đóng góp metadata/type. | Có thể thay đổi cách suy ra hoặc chuyển đổi tên bảng/cột và cách đăng ký kiểu. |
+| Jakarta Persistence annotations | Common declaration style: `@Entity`, `@Id`, `@Column`, `@ManyToOne`, `@Embeddable`, `@Version`, etc. | Convenient to place configuration alongside domain code. |
+| Hibernate-specific annotations | Cover specialized needs, e.g. `@JdbcTypeCode`, `@Formula`, `@NaturalId`, `@BatchSize`. | Increases expressiveness but reduces portability across JPA providers. |
+| XML mapping | Jakarta Persistence `orm.xml` or Hibernate mapping formats supported by the version. | Useful for separating configuration from source code; requires understanding merge/override rules between XML and annotations. |
+| Boot-time config and strategies | `ImplicitNamingStrategy`, `PhysicalNamingStrategy`, metadata/type contributors. | Can alter how table/column names are derived or transformed and how types are registered. |
 
-`Metadata` còn ghi nhận những thành phần vượt quá một cột: định danh entity, kiểu kế thừa, discriminator, primary/foreign key, collection table, join column, fetch policy, cascade, optimistic locking, generator, named queries… Hibernate cần chúng để sinh câu lệnh đúng và để biết khi nào phải đồng bộ trạng thái của đối tượng với database.
+`Metadata` also captures elements beyond single columns: entity identifiers, inheritance styles, discriminators, primary/foreign keys, collection tables, join columns, fetch policies, cascades, optimistic locking, generators, named queries, etc. Hibernate needs them to generate correct statements and know when to synchronize object state with the database.
 
-## 3. Đọc một entity như Hibernate đọc mapping
+## 3. Reading an Entity the Way Hibernate Reads Mapping
 
-Giả sử có các entity sau (bỏ qua constructor và getter/setter để tập trung vào ánh xạ):
+Consider the following entities (omitting constructors and getters/setters to focus on mapping):
 
 ```java
 import jakarta.persistence.*;
@@ -132,78 +132,78 @@ class Customer {
 }
 ```
 
-Từ ví dụ này, metadata cho biết:
+From this example, metadata tells Hibernate:
 
-- `PurchaseOrder` là một entity quản lý vòng đời; `purchase_orders` là tên bảng ánh xạ.
-- `id` là khóa chính; `IDENTITY` yêu cầu cơ chế sinh khóa phù hợp với dialect/database.
-- `orderCode`, `status`, `total`, `version`, `createdAt` là các thuộc tính cơ bản, nhưng mỗi thuộc tính cần một ánh xạ kiểu cụ thể.
-- `customer` là **association**: cột `customer_id` tham chiếu khóa của entity `Customer`; Hibernate xử lý nó như một liên kết entity, không đơn thuần bằng cách serialize đối tượng `Customer` vào một cột.
-- `@Version` tham gia optimistic locking: khi cập nhật, Hibernate dùng phiên bản hiện có trong điều kiện đồng bộ và tăng phiên bản theo cơ chế thích hợp.
-- `@Enumerated(EnumType.STRING)` yêu cầu biểu diễn dựa trên tên hằng enum; kiểu cột SQL vật lý cuối cùng vẫn có thể thay đổi theo dialect.
+- `PurchaseOrder` is a lifecycle-managed entity; `purchase_orders` is its mapped table name.
+- `id` is the primary key; `IDENTITY` requires a key-generation mechanism compatible with the dialect/database.
+- `orderCode`, `status`, `total`, `version`, and `createdAt` are basic attributes, each requiring a specific type mapping.
+- `customer` is an **association**: column `customer_id` references the key of the `Customer` entity; Hibernate handles it as an entity link rather than merely serializing the `Customer` object into a column.
+- `@Version` participates in optimistic locking: on update, Hibernate includes the current version in the synchronization condition and increments the version appropriately.
+- `@Enumerated(EnumType.STRING)` requests representation based on enum constant names; the final physical SQL column type can still vary by dialect.
 
-`@Column(length = 40)` chủ yếu cung cấp thông tin về cột/schema; nó **không phải** trình xác thực độ dài dữ liệu Java. Để kiểm tra đầu vào ở lớp ứng dụng, cần validation (ví dụ Jakarta Bean Validation) hoặc logic nghiệp vụ, ngoài ràng buộc ở database. `fetch = LAZY` cũng mô tả ý định tải dữ liệu; cơ chế thực tế có thể phụ thuộc loại association, proxy và bytecode enhancement.
+`@Column(length = 40)` mainly provides column/schema metadata; it **is not** a Java data length validator. To validate input at the application layer, use validation (such as Jakarta Bean Validation) or business logic in addition to database constraints. Likewise, `fetch = LAZY` expresses loading intent; actual runtime behavior can depend on association type, proxies, and bytecode enhancement.
 
-### 3.1. Quy tắc đặt tên là một phần của kết quả ánh xạ
+### 3.1. Naming Rules Are Part of Mapping Output
 
-Với tên không khai báo tường minh, **implicit naming strategy** đề xuất tên logic; **physical naming strategy** chuyển tên logic thành tên vật lý trong database. Ví dụ `createdAt` có thể trở thành `created_at` nếu ứng dụng cấu hình chiến lược chuyển camelCase sang snake_case. Đây là hành vi của **cấu hình chiến lược**, không phải quy tắc bảo đảm của mọi Hibernate setup hoặc nhiệm vụ của `Dialect`.
+For names not explicitly declared, the **implicit naming strategy** suggests logical names; the **physical naming strategy** converts logical names into physical database names. For example, `createdAt` can become `created_at` if the application configures a camelCase-to-snake_case strategy. This is behavior of the **strategy configuration**, not a universal guarantee across every Hibernate setup nor the job of `Dialect`.
 
-Những lỗi như “column not found” thường bắt nguồn từ khác biệt giữa tên được mapping kỳ vọng và tên vật lý đã tạo, đặc biệt khi thay chiến lược đặt tên mà không đồng bộ migration.
+Errors like “column not found” often stem from mismatches between the name expected by mapping and the physical name created, especially when changing naming strategies without aligning migrations.
 
-## 4. Hệ thống kiểu trong Hibernate 6: không chỉ là một tên kiểu SQL
+## 4. The Type System in Hibernate 6: More Than Just an SQL Type Name
 
-Một thuộc tính cơ bản phải đi qua ít nhất hai thế giới:
+A basic attribute must bridge at least two worlds:
 
-- **Java/domain:** object, tính bằng nhau, tính bất biến, phép chuyển đổi giữa biểu diễn Java.
-- **JDBC/database:** mã kiểu JDBC, cách đưa giá trị vào `PreparedStatement` và lấy giá trị từ `ResultSet`, kiểu cột thích hợp.
+- **Java/domain:** objects, equality, immutability, conversions between Java representations.
+- **JDBC/database:** JDBC type codes, how values are passed into `PreparedStatement` and read from `ResultSet`, and appropriate column types.
 
-Hibernate 6 mô hình hóa trách nhiệm này thành các thành phần có thể phối hợp:
+Hibernate 6 models this responsibility as composable components:
 
-| Thành phần | Trách nhiệm chính | Minh họa |
+| Component | Primary responsibility | Illustration |
 | --- | --- | --- |
-| `JavaType<T>` | Mô tả hành vi phía Java: biểu diễn, so sánh, chuyển đổi/wrap/unwrap; làm việc với kế hoạch mutability. | `String`, `BigDecimal`, `UUID`, `LocalDateTime` có đặc điểm Java khác nhau. |
-| `JdbcType` | Mô tả kiểu JDBC và cách bind/extract dữ liệu qua JDBC. | `VARCHAR`, `NUMERIC`, `TIMESTAMP`, `BINARY`, `JSON` tùy mapping và driver. |
-| `BasicType<T>` | Kết hợp ngữ nghĩa Java với ánh xạ JDBC cho một basic value. | Một ánh xạ `String`–`VARCHAR` hoặc `BigDecimal`–`NUMERIC`. |
-| `BasicValueConverter` / `AttributeConverter` | Chuyển đổi giữa **kiểu domain** và **kiểu Java trung gian dùng cho quan hệ**. | `EmailAddress` ⇄ `String`; enum ⇄ mã nghiệp vụ. |
-| `MutabilityPlan<T>` | Cho Hibernate biết việc sao chép, snapshot và xử lý giá trị có thể thay đổi. | `String` thường bất biến; đối tượng mutable có thể cần deep copy để phát hiện dirty changes. |
-| `TypeConfiguration` và các registry | Tổ chức việc tìm/đăng ký các descriptor và kiểu. | `JavaTypeRegistry`, `JdbcTypeRegistry`, `BasicTypeRegistry`. |
+| `JavaType<T>` | Describes Java-side behavior: representation, comparison, conversion/wrap/unwrap; works with mutability plans. | `String`, `BigDecimal`, `UUID`, and `LocalDateTime` have different Java characteristics. |
+| `JdbcType` | Describes the JDBC type and how to bind/extract data via JDBC. | `VARCHAR`, `NUMERIC`, `TIMESTAMP`, `BINARY`, `JSON` depending on mapping and driver. |
+| `BasicType<T>` | Combines Java semantics with JDBC mapping for a basic value. | A `String`–`VARCHAR` or `BigDecimal`–`NUMERIC` mapping. |
+| `BasicValueConverter` / `AttributeConverter` | Converts between the **domain type** and the **intermediate relational Java type**. | `EmailAddress` ⇄ `String`; enum ⇄ business code. |
+| `MutabilityPlan<T>` | Tells Hibernate how to copy, snapshot, and handle mutable values. | `String` is immutable; mutable objects may need deep copying to detect dirty changes. |
+| `TypeConfiguration` and registries | Organizes lookup/registration of descriptors and types. | `JavaTypeRegistry`, `JdbcTypeRegistry`, `BasicTypeRegistry`. |
 
-Đây là mô hình khái niệm, không có nghĩa mỗi thuộc tính đều phải khai báo bằng tay cả sáu thành phần. Với phần lớn kiểu chuẩn, Hibernate có sẵn descriptor và tự suy ra mapping từ kiểu Java, annotation, JDBC type indicators và khả năng của dialect.
+This is a conceptual model; it does not mean every attribute must manually declare all six components. For most standard types, Hibernate provides built-in descriptors and infers mappings from the Java type, annotations, JDBC type indicators, and dialect capabilities.
 
-### 4.1. Dòng chảy ghi và đọc giá trị
+### 4.1. Value Write and Read Flow
 
 ```text
-GHI:
+WRITE:
 Domain value (Java)
-    → [converter nếu có] → relational Java value
-    → JavaType/JdbcType phối hợp bind
+    → [converter if any] → relational Java value
+    → JavaType/JdbcType cooperate to bind
     → PreparedStatement parameter → database
 
-ĐỌC:
+READ:
 database → ResultSet
-    → JdbcType/JavaType phối hợp extract
-    → relational Java value → [converter nếu có]
+    → JdbcType/JavaType cooperate to extract
+    → relational Java value → [converter if any]
     → Domain value (Java)
 ```
 
-Ví dụ với `BigDecimal total = new BigDecimal("125000.50")`: Hibernate xác định giá trị Java thuộc kiểu số thập phân, ánh xạ sang JDBC type phù hợp, gọi binder để gán giá trị cho placeholder SQL `?` và extractor tương ứng khi tải lại entity. `@Column(precision = 19, scale = 2)` giúp diễn đạt kích thước/độ chính xác của cột; nó không thay thế việc bind JDBC.
+For example, with `BigDecimal total = new BigDecimal("125000.50")`: Hibernate recognizes the Java value as a decimal number, maps it to an appropriate JDBC type, invokes the binder to assign the value to the SQL `?` placeholder, and uses the corresponding extractor when reloading the entity. `@Column(precision = 19, scale = 2)` expresses column size/precision; it does not replace JDBC binding.
 
-### 4.2. Vì sao mutability quan trọng với dirty checking?
+### 4.2. Why Does Mutability Matter for Dirty Checking?
 
-Hibernate thường so sánh trạng thái đã ghi nhận với trạng thái hiện tại để quyết định có cần `UPDATE` hay không. Đối với kiểu bất biến như `String`, có thể giữ tham chiếu khi snapshot. Với một kiểu mutable (mảng byte, đối tượng chứa danh sách có thể sửa trực tiếp…), snapshot sai có thể khiến Hibernate không phát hiện thay đổi hoặc sinh update không cần thiết. Khi tự xây dựng custom type, **ngữ nghĩa bằng nhau và `MutabilityPlan` phải phù hợp với bản chất của kiểu**.
+Hibernate usually compares the recorded state against current state to decide whether an `UPDATE` is needed. For immutable types like `String`, references can be retained when snapshotting. For a mutable type (byte array, object containing a directly mutable list, etc.), an incorrect snapshot can cause Hibernate to miss changes or generate unnecessary updates. When building custom types, **equality semantics and `MutabilityPlan` must match the nature of the type**.
 
-Không nên suy ra rằng chỉ cần tự viết `equals()` cho một entity là giải quyết được dirty checking của mọi basic attribute: cơ chế kiểm tra thay đổi của thuộc tính dựa vào mapping/type và các tối ưu runtime liên quan.
+Do not assume that overriding `equals()` on an entity alone solves dirty checking for every basic attribute: property change detection relies on mappings/types and related runtime optimizations.
 
-### 4.3. Basic attribute khác association và composite value
+### 4.3. Basic Attributes Differ from Associations and Composite Values
 
-- **Basic attribute:** một giá trị thuộc ánh xạ cơ bản, ví dụ `String`, `BigDecimal`, `Instant`, enum hay custom value type. Thường được ánh xạ vào một cột, dù một số cơ chế/type đặc thù có khả năng phức tạp hơn.
-- **Embeddable:** một cấu phần (`@Embeddable`) có thể chứa nhiều thuộc tính/cột; mapping của nó là mô hình tổng hợp, không thể coi toàn bộ là một `BasicType` thông thường.
-- **Association:** `@ManyToOne`, `@OneToMany`, v.v. ánh xạ quan hệ giữa các entity và mang thông tin khóa ngoại, cardinality, fetching. Nó không tương đương `AttributeConverter` chuyển cả entity sang `VARCHAR`.
+- **Basic attribute:** a value with a basic mapping, such as `String`, `BigDecimal`, `Instant`, enum, or a custom value type. Usually mapped to a single column, though some specialized mechanisms/types can be more complex.
+- **Embeddable:** a component (`@Embeddable`) that can contain multiple attributes/columns; its mapping is a composite model and cannot be treated as a single ordinary `BasicType`.
+- **Association:** `@ManyToOne`, `@OneToMany`, etc. map relationships between entities and carry foreign-key, cardinality, and fetching metadata. It is not equivalent to an `AttributeConverter` serializing an entire entity into `VARCHAR`.
 
-Hiểu sự phân chia này giúp chọn đúng công cụ mở rộng: đổi cách biểu diễn một **giá trị** thường dùng converter/type; đổi **mô hình quan hệ** phải xem lại entity, embeddable và annotation liên kết.
+Understanding this division helps pick the right extension tool: changing how a **value** is represented usually calls for a converter/type; changing a **relationship model** requires revisiting entities, embeddables, and association annotations.
 
-## 5. Chọn công cụ ánh xạ kiểu: enum, converter, `@JdbcTypeCode`
+## 5. Choosing Type Mapping Tools: Enums, Converters, `@JdbcTypeCode`
 
-### 5.1. Enum: chọn ngữ nghĩa lưu trữ trước
+### 5.1. Enum: Choose Storage Semantics First
 
 ```java
 @Enumerated(EnumType.STRING)
@@ -211,13 +211,13 @@ Hiểu sự phân chia này giúp chọn đúng công cụ mở rộng: đổi c
 OrderStatus status;
 ```
 
-`EnumType.STRING` lưu theo tên hằng (`"NEW"`, `"PAID"`…), giúp dữ liệu ít phụ thuộc vào thứ tự khai báo enum. `EnumType.ORDINAL` lưu ordinal và có thể gây sai nghĩa dữ liệu khi chèn/sắp xếp lại các hằng. Trong Hibernate 6, một dialect có thể chọn kiểu enum native của DBMS thay vì `VARCHAR`; **ngữ nghĩa `STRING` không cam kết một kiểu DDL vật lý duy nhất**.
+`EnumType.STRING` stores constant names (`"NEW"`, `"PAID"`, etc.), making data less dependent on enum declaration order. `EnumType.ORDINAL` stores ordinals and can corrupt data meaning when constants are inserted or reordered. In Hibernate 6, a dialect may choose a DBMS native enum type instead of `VARCHAR`; **`STRING` semantics do not guarantee a single physical DDL type**.
 
-Nếu database dùng các mã nghiệp vụ như `N`, `P`, `C`, có thể dùng `AttributeConverter<OrderStatus, String>` để kiểm soát phép biến đổi; không phối hợp đồng thời `@Enumerated` với converter cho cùng một mapping khi hai cách mô tả xung đột.
+If the database uses business codes such as `N`, `P`, `C`, an `AttributeConverter<OrderStatus, String>` can control the transformation; do not combine `@Enumerated` with a converter on the same mapping when the two descriptions conflict.
 
-### 5.2. `AttributeConverter`: đưa value object vào một cột cơ bản
+### 5.2. `AttributeConverter`: Mapping a Value Object to a Basic Column
 
-Giả sử domain cần kiểu `EmailAddress` để không truyền chuỗi tùy tiện khắp nghiệp vụ:
+Suppose the domain needs an `EmailAddress` type so arbitrary strings are not passed around business logic:
 
 ```java
 import jakarta.persistence.AttributeConverter;
@@ -246,55 +246,55 @@ class EmailAddressConverter implements AttributeConverter<EmailAddress, String> 
     }
 }
 
-// Bên trong một @Entity:
+// Inside an @Entity:
 @Convert(converter = EmailAddressConverter.class)
 @Column(name = "contact_email", length = 254)
 private EmailAddress contactEmail;
 ```
 
-Nhìn theo kiến trúc: `EmailAddress` là **domain Java type**, converter chuyển sang **relational Java type `String`**, rồi Hibernate dùng ánh xạ JDBC tương ứng để đưa chuỗi vào cột. Converter không tự tạo cột, không chọn cú pháp SQL phân trang và không kiểm soát tất cả khả năng của DBMS. `autoApply = true` chỉ phù hợp khi thật sự muốn converter được áp dụng cho mọi thuộc tính tương thích trong phạm vi persistence unit. Không nên dựa vào converter JPA cho những vị trí như `@Id`, `@Version` hoặc relationship nếu chưa xác minh quy tắc áp dụng của API/phiên bản.
+Architecturally: `EmailAddress` is the **domain Java type**, the converter translates it to the **relational Java type `String`**, and Hibernate uses the corresponding JDBC mapping to place the string into the column. The converter does not create the column itself, choose SQL pagination syntax, or control all DBMS capabilities. `autoApply = true` is only appropriate when you truly want the converter applied to every compatible attribute across the persistence unit. Do not rely on a JPA converter for positions like `@Id`, `@Version`, or relationships without verifying API/version rules.
 
-> Ví dụ trên mới kiểm tra chuỗi không rỗng để làm rõ luồng chuyển đổi; nếu sản phẩm cần ràng buộc email, quy tắc kiểm tra phải được thiết kế riêng. Cũng cần cân nhắc giới hạn cột, chuẩn hóa dữ liệu và backward compatibility trước khi thay converter của một hệ thống đang chạy.
+> The example above only checks for non-blank strings to clarify the conversion flow; if a product needs email validation rules, those rules must be designed separately. Also consider column limits, data normalization, and backward compatibility before changing a converter on a live system.
 
-### 5.3. `@JdbcTypeCode`: gợi ý biểu diễn JDBC cụ thể
+### 5.3. `@JdbcTypeCode`: Hinting a Specific JDBC Representation
 
-Hibernate cung cấp `@JdbcTypeCode` để chọn mã SQL/JDBC type cho một thuộc tính khi cách suy luận mặc định chưa đủ:
+Hibernate provides `@JdbcTypeCode` to select an SQL/JDBC type code for an attribute when default inference is insufficient:
 
 ```java
 import java.util.Map;
 import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.type.SqlTypes;
 
-// Bên trong một @Entity:
+// Inside an @Entity:
 @JdbcTypeCode(SqlTypes.JSON)
 @Column(name = "preferences")
 private Map<String, String> preferences;
 ```
 
-Ở đây `SqlTypes.JSON` mô tả ý định dùng ánh xạ JSON của Hibernate. Hibernate cần **JSON format mapper** tương thích trên classpath/cấu hình (ví dụ Jackson hoặc JSON-B theo cách setup Hibernate hỗ trợ), dialect phải hỗ trợ cách lưu tương ứng, và database phải có kiểu/cơ chế xử lý phù hợp. PostgreSQL có thể dùng kiểu `jsonb` trong tình huống thích hợp; một DBMS khác có thể chọn tên kiểu hoặc chiến lược khác. Không nên giả định annotation này làm mọi database hỗ trợ JSON giống hệt nhau.
+Here `SqlTypes.JSON` expresses the intent to use Hibernate's JSON mapping. Hibernate needs a compatible **JSON format mapper** on the classpath/configuration (such as Jackson or JSON-B as supported by the Hibernate setup), the dialect must support the corresponding storage approach, and the database must have a suitable type/handling mechanism. PostgreSQL can use `jsonb` in appropriate setups; another DBMS may select a different type name or strategy. Do not assume this annotation makes every database support JSON identically.
 
-Nếu thêm `@Column(columnDefinition = "jsonb")`, bạn đã cố định một phần DDL theo PostgreSQL. Hãy dùng `columnDefinition` khi thực sự cần tính năng vendor-specific và chấp nhận chi phí migration/kiểm thử đa DBMS.
+If you add `@Column(columnDefinition = "jsonb")`, you have hardcoded part of the DDL specifically for PostgreSQL. Use `columnDefinition` only when vendor-specific features are genuinely needed and you accept the migration/multi-DBMS testing cost.
 
-### 5.4. Khi nào phải đăng ký custom Hibernate type?
+### 5.4. When Must You Register a Custom Hibernate Type?
 
-`AttributeConverter` phù hợp khi bài toán chỉ là chuyển giữa domain type và một kiểu Java đã được JDBC mapping hỗ trợ. Nếu cần điều khiển sâu hơn việc bind/extract JDBC, ngữ nghĩa so sánh/mutability hoặc một mã SQL type đặc thù, có thể triển khai/đăng ký `JavaType`, `JdbcType`, `BasicType` hoặc dùng các annotation đăng ký kiểu phù hợp với phiên bản Hibernate.
+`AttributeConverter` fits when the problem is simply converting between a domain type and a Java type already supported by JDBC mapping. If you need deeper control over JDBC bind/extract behavior, comparison/mutability semantics, or a specialized SQL type code, you can implement/register `JavaType`, `JdbcType`, `BasicType`, or use type-registration annotations matching your Hibernate version.
 
-Quyết định theo thứ tự: **kiểu tích hợp sẵn → annotation chuẩn/JPA converter → annotation riêng Hibernate → custom descriptor**. Custom type can thiệp sâu vào nền tảng lưu trữ, vì vậy phải quan tâm cả hướng ghi lẫn hướng đọc, xử lý `null`, dirty checking, schema và khả năng chạy với JDBC driver đang dùng.
+Decide in order: **built-in types → standard annotations/JPA converter → Hibernate-specific annotations → custom descriptors**. Custom types intervene deeply in the persistence layer, so you must account for both read and write directions, `null` handling, dirty checking, schema, and compatibility with the active JDBC driver.
 
-## 6. `Dialect` làm gì và không làm gì?
+## 6. What Does `Dialect` Do and Not Do?
 
-`org.hibernate.dialect.Dialect` mô tả khả năng và quy ước SQL của một họ DBMS cùng phiên bản liên quan. Hibernate tham khảo nó trong quá trình khởi động, lập kế hoạch truy vấn, sinh SQL và một số thao tác schema.
+`org.hibernate.dialect.Dialect` describes the SQL capabilities and conventions of a DBMS family and related versions. Hibernate consults it during startup, query planning, SQL generation, and certain schema operations.
 
-| Nhu cầu | Cách `Dialect` ảnh hưởng | Điều cần nhớ |
+| Need | How `Dialect` influences it | Points to remember |
 | --- | --- | --- |
-| **Tên kiểu DDL** | Hỗ trợ ánh xạ mã SQL type + kích thước/precision/scale sang định nghĩa cột phù hợp. | Cùng `BigDecimal` có thể có SQL type declaration khác nhau giữa DBMS. |
-| **Phân trang** | Diễn đạt limit/offset/fetch theo cú pháp và khả năng database. | HQL/Criteria có thể giữ nguyên dù SQL xuất ra khác. |
-| **Khóa được sinh** | Định hình hỗ trợ identity, sequence, cách truy xuất generated values. | `GenerationType.IDENTITY` và `SEQUENCE` có chi phí hành vi khác nhau; không nên đổi tùy tiện. |
-| **Hàm và biểu thức SQL** | Đăng ký và render các hàm, phép toán, cast, xử lý dữ liệu. | Không phải mọi hàm có cùng tên/ngữ nghĩa trên mọi database. |
-| **Locking và thao tác DML** | Hỗ trợ cú pháp khóa, khả năng `RETURNING`, một số đặc điểm insert/update/delete theo DBMS. | Không phải mọi mức khóa hay tính năng đều được mọi dialect hỗ trợ. |
-| **Schema management** | Tham gia render `CREATE`, `ALTER`, ràng buộc và các cấu trúc đặc thù. | Schema export không thay thế quy trình migration có kiểm soát. |
+| **DDL type names** | Helps map SQL type codes + size/precision/scale to appropriate column definitions. | The same `BigDecimal` may produce different SQL type declarations across DBMSs. |
+| **Pagination** | Expresses limit/offset/fetch according to database syntax and capabilities. | HQL/Criteria can stay the same even when emitted SQL differs. |
+| **Generated keys** | Shapes support for identity, sequences, and retrieving generated values. | `GenerationType.IDENTITY` and `SEQUENCE` have different behavioral costs; do not swap arbitrarily. |
+| **SQL functions and expressions** | Registers and renders functions, operators, casts, and data transformations. | Not all functions share the same name or semantics across every database. |
+| **Locking and DML operations** | Supports locking syntax, `RETURNING` capability, and DBMS-specific insert/update/delete traits. | Not every lock level or feature is supported by every dialect. |
+| **Schema management** | Participates in rendering `CREATE`, `ALTER`, constraints, and specific structures. | Schema export does not replace a controlled migration workflow. |
 
-Ví dụ về ý định phân trang có thể viết bằng JPA:
+An example of pagination intent written in JPA:
 
 ```java
 List<PurchaseOrder> page = entityManager
@@ -304,33 +304,33 @@ List<PurchaseOrder> page = entityManager
         .getResultList();
 ```
 
-Ứng dụng yêu cầu bỏ qua 20 kết quả và lấy 10 kết quả tiếp theo; dialect quyết định cú pháp SQL chính xác phù hợp DBMS. Các dạng như `LIMIT ... OFFSET ...` hay `OFFSET ... FETCH ...` chỉ là **minh họa họ cú pháp**: Hibernate có thể biến đổi truy vấn, sắp xếp tham số hoặc sử dụng chiến lược khác theo dialect/version. Cần `ORDER BY` ổn định để phân trang có kết quả dự đoán được khi dữ liệu thay đổi.
+The application asks to skip 20 results and take the next 10; the dialect determines the exact SQL syntax suitable for the DBMS. Forms like `LIMIT ... OFFSET ...` or `OFFSET ... FETCH ...` are only **illustrative syntax families**: Hibernate may rewrite the query, order parameters, or use another strategy depending on dialect/version. A stable `ORDER BY` is needed so pagination yields predictable results as data changes.
 
-### 6.1. Hibernate chọn `Dialect` bằng cách nào?
+### 6.1. How Does Hibernate Select a `Dialect`?
 
-Trong setup thông thường, Hibernate có thể **tự nhận diện dialect từ thông tin JDBC** mà driver/database cung cấp. Vì vậy không nhất thiết đặt `hibernate.dialect` khi kết nối database hoạt động và phiên bản Hibernate hỗ trợ DBMS đó.
+In a typical setup, Hibernate can **automatically detect the dialect from JDBC metadata** supplied by the driver/database. Thus it is not always necessary to set `hibernate.dialect` when the database connection works and the Hibernate version supports that DBMS.
 
-Khi môi trường khởi động không cho phép lấy metadata JDBC, hoặc có nhu cầu cấu hình đặc biệt, có thể chỉ định tường minh, ví dụ:
+When the startup environment does not allow reading JDBC metadata, or for special configuration needs, it can be specified explicitly, for example:
 
 ```properties
-# Chỉ là ví dụ cấu hình khi thật sự cần ghi đè việc tự nhận diện:
+# Configuration example only when overriding auto-detection is truly needed:
 hibernate.dialect=org.hibernate.dialect.PostgreSQLDialect
 ```
 
-Các bản Hibernate gần đây có thể cảnh báo nếu khai báo dialect mà nó tự xác định được. Class dialect và mức phiên bản DBMS được hỗ trợ thay đổi giữa các dòng phát hành; nên chọn theo **Hibernate ORM đang dùng + phiên bản DBMS thực tế**, không sao chép tên class từ hướng dẫn Hibernate 5 cũ. Khai báo `Dialect` **không thiết lập JDBC URL, driver, tài khoản kết nối hoặc tạo database**.
+Recent Hibernate versions may log a warning if a dialect is declared explicitly when Hibernate can detect it automatically. Dialect classes and supported DBMS versions change across release lines; choose based on your **active Hibernate ORM + actual DBMS version**, rather than copying class names from old Hibernate 5 tutorials. Declaring `Dialect` **does not configure the JDBC URL, driver, credentials, or create the database**.
 
-### 6.2. Ranh giới với JDBC driver và DBMS
+### 6.2. Boundaries with the JDBC Driver and DBMS
 
-- **JDBC driver** thực hiện giao tiếp với database, cung cấp `Connection`, `PreparedStatement`, `ResultSet` và thông tin metadata; driver có thể có hành vi riêng khi xử lý kiểu native.
-- **Dialect** giúp Hibernate tạo SQL, DDL và lựa chọn tính năng tương thích với DBMS.
-- **Type descriptors** quyết định đường đi của giá trị từ Java tới JDBC và ngược lại.
-- **Mapping metadata** quyết định thuộc tính/quan hệ nào được lưu và lưu ở vị trí nào.
+- **JDBC driver** handles actual communication with the database, providing `Connection`, `PreparedStatement`, `ResultSet`, and metadata; the driver may have its own behavior when handling native types.
+- **Dialect** helps Hibernate generate SQL, DDL, and choose DBMS-compatible features.
+- **Type descriptors** determine how values travel from Java to JDBC and back.
+- **Mapping metadata** determines which attributes/relationships are stored and where they are stored.
 
-Chẳng hạn PostgreSQL hỗ trợ `jsonb` không đồng nghĩa rằng mọi đối tượng Java tự động trở thành JSON; vẫn cần mapping kiểu và bộ chuyển đổi JSON phù hợp. Ngược lại, có converter chuyển object thành chuỗi JSON cũng không mặc nhiên biến cột SQL `VARCHAR` thành cột `jsonb`.
+For instance, PostgreSQL supporting `jsonb` does not automatically turn every Java object into JSON; type mapping and a compatible JSON serializer are still required. Conversely, having a converter that serializes an object to a JSON string does not automatically turn a `VARCHAR` SQL column into a `jsonb` column.
 
-## 7. Một lượt thực thi: từ metadata đến SQL
+## 7. One Execution Pass: From Metadata to SQL
 
-Xét thao tác lưu một `PurchaseOrder` mới:
+Consider saving a new `PurchaseOrder`:
 
 ```java
 entityManager.getTransaction().begin();
@@ -338,15 +338,15 @@ entityManager.persist(order);
 entityManager.getTransaction().commit();
 ```
 
-Đường đi khái niệm:
+Conceptual flow:
 
-1. `Session`/`EntityManager` nhận entity và đưa nó vào persistence context. Hibernate dựa vào runtime mapping model để biết entity name, identifier generator, bảng và các thuộc tính cần ghi.
-2. Mapping cho biết cột `order_code`, `status`, `total_amount`, `customer_id`, `version`, `createdAt` và thông tin nullable/insertable của chúng. Association `customer` đóng góp giá trị khóa ngoại thay vì serialize cả object.
-3. Type system chuyển và bind từng basic value: `String` cho mã đơn; enum theo chiến lược đã khai báo; `BigDecimal` cho số tiền; `Instant` theo temporal mapping; converter nếu thuộc tính có converter.
-4. `Dialect` ảnh hưởng cú pháp statement, generated key và chức năng SQL được phép dùng; driver thực thi `PreparedStatement`.
-5. Khi tải lại, Hibernate dùng mapping để đọc đúng cột, type descriptors để extract/convert và cơ chế entity loading để lắp object/association tương ứng.
+1. `Session`/`EntityManager` receives the entity and places it into the persistence context. Hibernate relies on the runtime mapping model to know the entity name, identifier generator, table, and attributes to write.
+2. Mapping specifies columns `order_code`, `status`, `total_amount`, `customer_id`, `version`, `createdAt` and their nullable/insertable settings. The `customer` association contributes the foreign-key value instead of serializing the whole object.
+3. The type system converts and binds each basic value: `String` for order code; enum per declared strategy; `BigDecimal` for amount; `Instant` per temporal mapping; and converter if the property uses one.
+4. `Dialect` influences statement syntax, generated keys, and allowed SQL features; the driver executes the `PreparedStatement`.
+5. When reloading, Hibernate uses mapping to read the right columns, type descriptors to extract/convert, and entity loading to assemble the corresponding objects/associations.
 
-Một câu `INSERT` dạng minh họa (không cam kết SQL thực tế, thứ tự cột hoặc thời điểm Hibernate phát lệnh):
+An illustrative `INSERT` statement (without guaranteeing exact SQL, column order, or the moment Hibernate emits it):
 
 ```sql
 insert into purchase_orders
@@ -354,54 +354,54 @@ insert into purchase_orders
 values (?, ?, ?, ?, ?, ?);
 ```
 
-Với `GenerationType.IDENTITY`, Hibernate có thể phải thực thi `INSERT` theo cơ chế có thể nhận khóa do database sinh, thay vì lấy sẵn giá trị từ sequence; khác biệt này ảnh hưởng cách batching và thời điểm có identifier. Việc có dùng identity/sequence hay không phải được chọn dựa trên yêu cầu mapping và khả năng database.
+With `GenerationType.IDENTITY`, Hibernate may have to execute `INSERT` in a way that retrieves the database-generated key rather than pre-fetching a value from a sequence; this difference affects batching and when the identifier becomes available. Choosing identity vs. sequence must be based on mapping requirements and database capabilities.
 
-### 7.1. Đổi database: điều gì giữ được, điều gì phải xem lại?
+### 7.1. Changing Databases: What Stays Portable, What Must Be Reviewed?
 
-| Phần | Mức độ có thể giữ lại | Cần xem lại khi đổi DBMS |
+| Part | Degree of portability | What to review when switching DBMS |
 | --- | --- | --- |
-| Domain model và quan hệ JPA chuẩn | Thường giữ được. | Identifier strategy, native query, khóa và constraint đặc thù. |
-| Annotation `@Column`, `@ManyToOne`, `@Version` | Chủ yếu giữ được. | Tên vật lý, reserved words, precision/scale, độ dài thực tế của cột. |
-| `AttributeConverter<X, String>` | Thường giữ được khi JDBC type đích được hỗ trợ. | Dữ liệu lịch sử, collation, encoding, ràng buộc và cách so sánh. |
-| `@JdbcTypeCode(SqlTypes.JSON)` | Phụ thuộc dialect/driver/serializer. | Kiểu JSON native, truy vấn JSON, schema migration. |
-| SQL/HQL và schema | HQL/Criteria thường di động hơn native SQL. | Hàm vendor-specific, native SQL, DDL, lock, pagination, migration. |
+| Domain model and standard JPA relationships | Usually preserved. | Identifier strategies, native queries, keys, and specific constraints. |
+| `@Column`, `@ManyToOne`, `@Version` annotations | Mostly preserved. | Physical names, reserved words, precision/scale, actual column lengths. |
+| `AttributeConverter<X, String>` | Usually preserved when target JDBC type is supported. | Historical data, collation, encoding, constraints, and comparison behavior. |
+| `@JdbcTypeCode(SqlTypes.JSON)` | Depends on dialect/driver/serializer. | Native JSON types, JSON querying, schema migrations. |
+| SQL/HQL and schema | HQL/Criteria are usually more portable than native SQL. | Vendor-specific functions, native SQL, DDL, locking, pagination, migrations. |
 
-**Có `Dialect` không đồng nghĩa tính di động tuyệt đối.** Chỉ có thể tin vào tính năng chung sau khi kiểm tra mapping, dữ liệu thực, schema, driver và các câu truy vấn đang dùng trên DBMS mục tiêu.
+**Having a `Dialect` does not guarantee absolute portability.** Shared behavior can only be trusted after verifying mappings, real data, schema, drivers, and active queries on the target DBMS.
 
-## 8. Các sai lầm dễ nhầm lẫn và cách chẩn đoán
+## 8. Common Mistakes and How to Diagnose Them
 
-| Hiện tượng | Câu hỏi nên đặt ra trước | Hướng kiểm tra |
+| Symptom | Question to ask first | Inspection direction |
 | --- | --- | --- |
-| `MappingException`, `AnnotationException` khi boot | Tên entity, `@Id`, quan hệ và cột có mâu thuẫn? | Xem mapping nguồn và stack trace boot; xác nhận association có entity target hợp lệ. |
-| Tên bảng/cột trong SQL không khớp schema | Implicit/physical naming strategy nào đang chạy? | Đối chiếu annotation, chiến lược đặt tên, SQL thực tế và migration. |
-| Không nhận được kiểu JDBC mong muốn | Java type suy ra gì, converter/`@JdbcTypeCode` đã áp dụng chưa? | Kiểm tra kiểu property, converter, custom type registration và hỗ trợ driver/dialect. |
-| Lỗi serialize/deserialize JSON | JSON format mapper và cấu trúc dữ liệu hai chiều có tương thích? | Xem thư viện JSON, kiểu cột, dữ liệu cũ và hành vi converter. |
-| SQL lỗi cú pháp khi đổi DBMS | Dialect đã được nhận diện đúng theo DBMS/version? Có SQL native vendor-specific? | Xem thông tin database, cấu hình dialect, SQL và khả năng DBMS. |
-| DDL lệch với schema thật | Hibernate đang tạo/cập nhật/validate theo chế độ nào? | So migration thực tế với metadata mapping và phạm vi schema validation. |
-| Sửa object mutable nhưng không có `UPDATE` | Type có ngữ nghĩa equal/mutability đúng? | Kiểm tra snapshot, converter/custom type và phương thức cập nhật đối tượng. |
+| `MappingException`, `AnnotationException` at boot | Do entity names, `@Id`, relationships, and columns conflict? | Inspect mapping sources and boot stack trace; confirm associations target valid entities. |
+| Table/column names in SQL do not match schema | Which implicit/physical naming strategy is running? | Compare annotations, naming strategy, actual SQL, and migrations. |
+| Not getting the expected JDBC type | What Java type was inferred; are converter/`@JdbcTypeCode` applied? | Check property type, converter, custom type registration, and driver/dialect support. |
+| JSON serialize/deserialize errors | Are JSON format mapper and bidirectional data structures compatible? | Inspect JSON library, column type, legacy data, and converter behavior. |
+| SQL syntax errors when switching DBMS | Was the dialect detected accurately for the DBMS/version? Any vendor-specific native SQL? | Check database metadata, dialect config, SQL, and DBMS capabilities. |
+| DDL diverges from real schema | Which Hibernate create/update/validate mode is active? | Compare actual migrations against mapping metadata and scope of schema validation. |
+| Mutating a mutable object yields no `UPDATE` | Does the type have proper equality/mutability semantics? | Inspect snapshots, converter/custom type, and object mutation methods. |
 
-Với ứng dụng phát triển, logging có thể giúp quan sát câu lệnh và kiểu tham số. Trong Hibernate 6, thường cấu hình logger `org.hibernate.SQL` để xem SQL và `org.hibernate.orm.jdbc.bind` ở mức `TRACE` để điều tra bind parameters (tên logger và mức chi tiết có thể khác theo dòng phiên bản/cấu hình logging). Tránh bật trace giá trị tham số trong môi trường có dữ liệu bí mật hoặc dữ liệu cá nhân, vì log có thể chứa nội dung cột.
+During development, logging helps inspect statements and parameter types. In Hibernate 6, `org.hibernate.SQL` is commonly configured to view SQL and `org.hibernate.orm.jdbc.bind` at `TRACE` level to inspect bind parameters (logger names and detail levels may differ across versions/logging setups). Avoid enabling parameter value tracing in environments containing confidential or personal data, as logs can expose column contents.
 
-### 8.1. Dùng schema generation đúng mục đích
+### 8.1. Using Schema Generation for Its Intended Purpose
 
-Các lựa chọn như `hibernate.hbm2ddl.auto=validate`, `create`, `create-drop` và `update` điều khiển một số tác vụ quản lý schema của Hibernate; chúng **không** phải cơ chế migration phiên bản đầy đủ. `validate` chỉ kiểm tra những khía cạnh mà Hibernate hỗ trợ, không chứng minh mọi constraint/index/default/data migration đã chính xác. Với hệ thống triển khai thật, nên quản lý thay đổi schema bằng công cụ migration có version (ví dụ Flyway/Liquibase), sau đó dùng mapping/schema validation như một lớp kiểm tra bổ sung phù hợp.
+Options such as `hibernate.hbm2ddl.auto=validate`, `create`, `create-drop`, and `update` control certain Hibernate schema tasks; they **are not** a full versioned migration mechanism. `validate` only checks aspects Hibernate supports and does not prove all constraints, indexes, defaults, or data migrations are correct. For real deployed systems, manage schema changes with a versioned migration tool (e.g., Flyway/Liquibase), and then use mapping/schema validation as an appropriate additional check.
 
-## 9. Quy tắc thiết kế khi mở rộng hệ thống ánh xạ
+## 9. Design Rules When Extending the Mapping System
 
-1. **Mô hình domain trước, ràng buộc lưu trữ sau:** xác định đâu là entity, đâu là embeddable, đâu là value object; đừng chọn custom JDBC type để thay thế một quan hệ thực sự.
-2. **Ưu tiên ánh xạ tiêu chuẩn:** sử dụng JPA annotation và các basic type có sẵn nếu đáp ứng nhu cầu. Chỉ thêm annotation Hibernate-specific khi cần tính năng cụ thể.
-3. **Định nghĩa dữ liệu có thể tiến hóa:** enum lưu ordinal, converter đổi mã lưu trữ, hoặc `columnDefinition` cố định vendor có thể gây khó khăn với dữ liệu đã tồn tại. Khi thay đổi, phải lên kế hoạch migration.
-4. **Đảm bảo symmetry của converter:** hai chiều chuyển đổi phải giữ đúng ý nghĩa giá trị, kể cả `null`, múi giờ, precision, encoding và trạng thái mutable.
-5. **Để dialect quyết định những phần nó biết:** tránh tự ghép SQL/DDL vendor-specific khi Hibernate đã có abstraction phù hợp; nhưng vẫn kiểm tra các tính năng bắt buộc trên DBMS thật.
-6. **Đừng nhầm metadata lúc boot với schema thực:** thay đổi annotation trong mã không tự sửa bảng đã triển khai; thay đổi bảng ngoài database cũng không tự cập nhật một `SessionFactory` đã khởi động.
-7. **Giữ ánh xạ ổn định trong vòng đời factory:** nếu muốn thay đổi cấu trúc entity/type registration/dialect, thông thường cần khởi động lại `SessionFactory` với cấu hình và schema tương ứng.
+1. **Domain model first, storage constraints second:** identify what is an entity, what is an embeddable, and what is a value object; do not pick a custom JDBC type to replace a genuine relationship.
+2. **Prefer standard mappings:** use JPA annotations and built-in basic types whenever they meet the need. Add Hibernate-specific annotations only when specific features are required.
+3. **Define data that can evolve:** ordinal-stored enums, converters changing stored codes, or vendor-locked `columnDefinition` can cause pain with existing data. Plan migrations when changing them.
+4. **Ensure converter symmetry:** both conversion directions must preserve value meaning, including `null`, time zones, precision, encoding, and mutability.
+5. **Let the dialect decide what it knows:** avoid manually assembling vendor-specific SQL/DDL when Hibernate already provides a suitable abstraction; still verify required features against the real DBMS.
+6. **Do not confuse boot metadata with the live schema:** changing annotations in code does not automatically alter deployed tables; modifying tables outside Hibernate does not automatically update an already-started `SessionFactory`.
+7. **Keep mappings stable over the factory lifecycle:** changing entity structure, type registrations, or dialect normally requires restarting `SessionFactory` with matching configuration and schema.
 
-## 10. Tình huống tự suy luận
+## 10. Scenarios to Reason Through
 
-**Tình huống A — lưu trạng thái đơn hàng:** muốn thêm trạng thái `REFUNDED` vào `OrderStatus`. Với `EnumType.STRING`, các bản ghi cũ vẫn chứa tên trạng thái trước đó; với `ORDINAL`, việc thêm/xếp lại hằng có thể làm số cũ mang nghĩa khác. Hãy kiểm tra xem database có native enum hoặc check constraint cần migration trước khi đưa trạng thái mới vào ứng dụng hay không.
+**Scenario A — Storing order status:** you want to add `REFUNDED` to `OrderStatus`. With `EnumType.STRING`, older rows still hold previous status names; with `ORDINAL`, inserting/reordering constants can alter the meaning of existing numbers. Check whether the database has a native enum or check constraint requiring migration before introducing the new status into the application.
 
-**Tình huống B — chuyển PostgreSQL sang hệ quản trị khác:** entity có `@JdbcTypeCode(SqlTypes.JSON)` và một native query dùng toán tử JSON của PostgreSQL. `Dialect` có thể hỗ trợ phần SQL Hibernate tự sinh, nhưng native query và biểu diễn JSON vẫn phải được xem lại. Cần đánh giá riêng nguồn mapping, hệ thống type, SQL tùy biến và schema migration.
+**Scenario B — Migrating from PostgreSQL to another DBMS:** an entity uses `@JdbcTypeCode(SqlTypes.JSON)` and a native query uses PostgreSQL JSON operators. `Dialect` may handle Hibernate-generated SQL parts, but the native query and JSON representation still require review. Evaluate mapping sources, type system, custom SQL, and schema migrations separately.
 
-**Tình huống C — tạo `Money` value object:** nếu `Money` là một `BigDecimal` có quy tắc domain và lưu vào một cột số, converter có thể đủ. Nếu `Money` gồm **số tiền + đơn vị tiền tệ** ở hai cột, `@Embeddable` là lựa chọn tự nhiên hơn. Nếu cần hỗ trợ một kiểu JDBC riêng và binding đặc thù, mới cân nhắc custom `JavaType`/`JdbcType`.
+**Scenario C — Creating a `Money` value object:** if `Money` wraps a single `BigDecimal` with domain rules stored in one numeric column, a converter may suffice. If `Money` consists of **amount + currency** in two columns, `@Embeddable` is the more natural choice. Only consider a custom `JavaType`/`JdbcType` when you need a dedicated JDBC type and specialized binding.
 
-Ba tình huống trên cùng minh họa một nguyên tắc: **metadata xác định cấu trúc lưu trữ, type system xác định ngữ nghĩa và chuyển đổi giá trị, còn dialect điều chỉnh SQL theo database**. Phân định đúng trách nhiệm giúp mở rộng Hibernate có chủ đích, phân tích lỗi nhanh hơn và hạn chế phụ thuộc vào một hệ quản trị cơ sở dữ liệu duy nhất.
+All three scenarios illustrate one principle: **metadata defines storage structure, the type system defines value semantics and conversion, and the dialect adapts SQL to the database**. Separating responsibilities clearly helps extend Hibernate deliberately, diagnose errors faster, and limit lock-in to a single database management system.

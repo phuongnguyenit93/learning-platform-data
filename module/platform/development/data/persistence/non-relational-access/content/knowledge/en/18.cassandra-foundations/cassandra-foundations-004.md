@@ -1,37 +1,37 @@
-# Nhân bản và lựa chọn mức nhất quán cho đọc hoặc ghi
+# Replication and Choosing Consistency Levels for Reads or Writes
 
-## 1. Vì sao Cassandra phải nhân bản dữ liệu?
+## 1. Why Does Cassandra Replicate Data?
 
-Giả sử dịch vụ Java ghi một sự kiện đơn hàng vào Cassandra để tra cứu theo khách. Nếu dữ liệu chỉ nằm trên một máy chủ, khi máy đó ngừng hoạt động, ứng dụng không đọc được dữ liệu và có thể mất dữ liệu nếu ổ đĩa hỏng. Với Cassandra, dữ liệu của một partition được **nhân bản lên nhiều node** tùy cấu hình keyspace. Ứng dụng còn có thể yêu cầu bao nhiêu replica phải xác nhận thao tác đọc hoặc ghi trước khi coordinator trả kết quả.
+Suppose a Java service writes an order event to Cassandra for customer lookups. If data resided on only one server, an outage on that machine would block reads and disk failure could lose data. In Cassandra, a partition's data is **replicated across multiple nodes** according to keyspace configuration. The application can also specify how many replicas must confirm a read or write before the coordinator returns a result.
 
-Điều quan trọng là tách hai quyết định:
+It is essential to separate two decisions:
 
-1. **Replication factor (RF):** mỗi partition có bao nhiêu bản sao theo chính sách phân bố trong cluster/datacenter?
-2. **Consistency level (CL):** trong một thao tác cụ thể, cần bao nhiêu replica đáp ứng điều kiện để thao tác được coi là thành công?
+1. **Replication factor (RF):** how many copies of each partition exist per the cluster/datacenter placement policy?
+2. **Consistency level (CL):** for a specific operation, how many replicas must satisfy the condition for the operation to succeed?
 
-Chúng **không phải cùng một tham số**. RF=3 không có nghĩa mỗi lệnh ghi luôn đợi ba replica; ghi ở `ONE` khác ghi ở `LOCAL_QUORUM` hoặc `ALL`. Tương tự, cấu hình RF=3 không biến mọi kết quả đọc thành trạng thái mới nhất nếu ứng dụng đọc ở `ONE`.
+These are **not the same parameter**. RF=3 does not mean every write automatically waits for three replicas; writing at `ONE` differs from `LOCAL_QUORUM` or `ALL`. Likewise, setting RF=3 does not make every read return the latest state if the application reads at `ONE`.
 
-Trong chương **Cassandra căn bản** của module **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS**, mục tiêu là xây dựng khả năng ứng dụng Java truy cập mô hình NoSQL document, key–value, wide-column và graph qua MongoDB, Redis, Cassandra và Neo4j; đánh giá driver, mô hình đọc/ghi, index, nhất quán, giao dịch, mở rộng và xử lý lỗi. Bài này tập trung vào Cassandra và các quyết định liên quan tới replica, mức nhất quán, latency và khả dụng.
+In the **Cassandra Foundations** chapter of the **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS** module, the goal is building Java applications that access NoSQL document, key–value, wide-column, and graph models via MongoDB, Redis, Cassandra, and Neo4j—evaluating drivers, read/write models, indexes, consistency, transactions, scaling, and error handling. This lesson focuses on Cassandra and the decisions surrounding replicas, consistency levels, latency, and availability.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Mô tả vai trò của **partition key, token, replica, coordinator, datacenter và rack**.
-- Cấu hình nhân bản keyspace bằng `NetworkTopologyStrategy` và giải thích RF của từng datacenter.
-- Phân biệt `ONE`, `LOCAL_ONE`, `QUORUM`, `LOCAL_QUORUM`, `EACH_QUORUM`, `ALL`, `ANY` cùng `SERIAL/LOCAL_SERIAL`.
-- Tính quorum và giải thích điều kiện giao nhau `R + W > RF`, **kể cả những giới hạn của công thức**.
-- Chọn read/write consistency cho API tương tác, analytics projection, truy cập đa datacenter và conditional write.
-- Sử dụng Cassandra Java Driver 4.x với prepared statements, cấu hình CL theo yêu cầu và xử lý timeout/unknown outcome.
-- Thiết kế kiểm thử mất node, chậm replica, sửa chữa dữ liệu (repair), sự kiện đến muộn và đánh đổi hiệu năng.
+- Describe the roles of **partition key, token, replica, coordinator, datacenter, and rack**.
+- Configure keyspace replication with `NetworkTopologyStrategy` and explain per-datacenter RF.
+- Distinguish `ONE`, `LOCAL_ONE`, `QUORUM`, `LOCAL_QUORUM`, `EACH_QUORUM`, `ALL`, `ANY`, and `SERIAL/LOCAL_SERIAL`.
+- Calculate quorum and explain the overlap condition `R + W > RF`, **including the limits of that formula**.
+- Select read/write consistency for interactive APIs, analytics projections, multi-datacenter access, and conditional writes.
+- Use Cassandra Java Driver 4.x with prepared statements, per-request CL configuration, and timeout/unknown-outcome handling.
+- Design tests for node loss, slow replicas, data repair, late-arriving events, and performance trade-offs.
 
-> **Nguyên tắc:** Replication quyết định **nơi dữ liệu có thể tồn tại**; consistency level quyết định **điều kiện xác nhận của từng thao tác**. Chúng tạo ra một phổ đánh đổi, không phải công tắc bật/tắt “strong consistency”.
+> **Guiding principle:** Replication governs **where data can live**; consistency level governs **each operation's confirmation threshold**. Together they form a spectrum of trade-offs, not a binary "strong consistency" toggle.
 
-## 2. Cassandra không vận hành như một primary–replica database truyền thống
+## 2. Cassandra Does Not Operate Like a Traditional Primary–Replica Database
 
-### 2.1. Partition key và replica placement
+### 2.1. Partition Keys and Replica Placement
 
-Trong Cassandra, dữ liệu được phân phối theo **partition key**. Partition key được hash thành token theo partitioner của cluster; chiến lược replication cùng thông tin topology chọn các node chịu trách nhiệm chứa bản sao của partition đó.
+In Cassandra, data is distributed by **partition key**. The partition key is hashed into a token by the cluster's partitioner; the replication strategy and topology information select the nodes responsible for holding replicas of that partition.
 
-Ví dụ bảng truy vấn sự kiện theo khách và ngày:
+Example table querying events by customer and day:
 
 ~~~sql
 CREATE TABLE order_events_by_day (
@@ -51,18 +51,18 @@ CREATE TABLE order_events_by_day (
 );
 ~~~
 
-Partition key là `(tenant_id, customer_id, bucket_day)`. Những sự kiện của cùng một khách trong cùng bucket ngày thuộc một **partition logic**; `event_time` và `event_id` là clustering columns quyết định sắp xếp trong partition.
+The partition key is `(tenant_id, customer_id, bucket_day)`. Events for the same customer on the same bucket day belong to one **logical partition**; `event_time` and `event_id` are clustering columns controlling ordering within the partition.
 
-**Lưu ý:** Ví dụ chỉ nói về mô hình phân bố/đọc. Nếu một khách tạo quá nhiều sự kiện mỗi ngày, bucket ngày vẫn có thể quá lớn; có thể cần bucket giờ hoặc thêm shard có kiểm soát. RF không chữa được thiết kế partition quá lớn.
+**Note:** This example only covers distribution/read modeling. If a customer generates too many events per day, a daily bucket can still be too large; hourly buckets or controlled sharding may be needed. RF cannot fix an oversized partition design.
 
-### 2.2. Coordinator và replicas
+### 2.2. Coordinator and Replicas
 
-Bất kỳ node phù hợp nào được client kết nối có thể đóng vai trò **coordinator** cho một request. Coordinator xác định những replica cần liên hệ dựa trên partition key, replication strategy và CL, rồi điều phối đọc/ghi. Node coordinator **không mặc định là primary sở hữu dữ liệu duy nhất**.
+Any eligible node contacted by the client can act as the **coordinator** for a request. The coordinator identifies which replicas to contact based on partition key, replication strategy, and CL, then orchestrates the read/write. The coordinator node is **not by default a sole data-owning primary**.
 
 ~~~mermaid
 flowchart LR
     J["Java service\nCassandra Driver"]
-    C["Node coordinator"]
+    C["Coordinator node"]
     R1["Replica A"]
     R2["Replica B"]
     R3["Replica C"]
@@ -73,24 +73,24 @@ flowchart LR
     R1 -.->|"ACK / response"| C
     R2 -.->|"ACK / response"| C
     R3 -.->|"ACK / response"| C
-    C -->|"Đủ CL → phản hồi"| J
+    C -->|"CL met → reply"| J
 ~~~
 
-Sơ đồ minh họa RF=3 **trong một datacenter**, không có nghĩa mọi thao tác luôn đợi cả ba. Nếu `LOCAL_QUORUM` với RF=3 ở datacenter địa phương, chỉ cần **2 replica đủ điều kiện** phản hồi thành công; replica còn lại có thể chưa nhận hoặc chưa hoàn tất khi client nhận kết quả.
+This diagram shows RF=3 **within one datacenter**, which does not mean every operation waits for all three. At `LOCAL_QUORUM` with RF=3 in the local datacenter, only **2 eligible replicas** need to succeed; the remaining replica may still be pending or lagging when the client gets its response.
 
-### 2.3. Datacenter, rack và miền lỗi
+### 2.3. Datacenter, Rack, and Failure Domains
 
-Trong Cassandra, **datacenter (DC)** là nhóm node được cấu hình cho mục tiêu topology; **rack** được dùng để phân tán bản sao theo miền lỗi. Rack trong cấu hình có thể đại diện cho nhóm máy chung nguồn điện, availability zone hoặc failure domain khác, tùy thiết kế.
+In Cassandra, a **datacenter (DC)** is a group of nodes configured for topology purposes; a **rack** spreads replicas across failure domains. A configured rack might represent servers sharing a power bus, an availability zone, or another failure domain depending on architecture.
 
 ~~~mermaid
 flowchart TB
     K["Keyspace commerce\nNetworkTopologyStrategy\nDC1 RF=3, DC2 RF=3"]
-    subgraph D1["DC1 — vị trí A"]
+    subgraph D1["DC1 — site A"]
       A1["Rack 1 / replica A1"]
       A2["Rack 2 / replica A2"]
       A3["Rack 3 / replica A3"]
     end
-    subgraph D2["DC2 — vị trí B"]
+    subgraph D2["DC2 — site B"]
       B1["Rack 1 / replica B1"]
       B2["Rack 2 / replica B2"]
       B3["Rack 3 / replica B3"]
@@ -103,13 +103,13 @@ flowchart TB
     K --> B3
 ~~~
 
-Với ví dụ mỗi DC có RF=3, một partition có **3 bản sao ở DC1 và 3 ở DC2** nếu cluster được cấu hình và bố trí phù hợp. Số lượng rack/node thực tế phải đủ để hiện thực chiến lược placement mong muốn. Gắn mọi replica vào cùng một failure domain làm giảm lợi ích nhân bản.
+With RF=3 per DC in this example, a partition has **3 replicas in DC1 and 3 in DC2** if the cluster is configured and placed accordingly. Physical racks/nodes must be sufficient to realize the desired placement strategy. Putting every replica in the same failure domain undermines replication benefits.
 
-Không tự đồng nhất “DC” của Cassandra với quốc gia hay “rack” với một tủ máy vật lý: đây là **nhãn topology** do cluster quản lý và phải phản ánh miền lỗi thực tế.
+Do not equate a Cassandra "DC" with a country or a "rack" with a literal physical server cabinet: these are **topology labels** managed by the cluster that must reflect real failure domains.
 
-## 3. Replication factor được khai báo ở keyspace
+## 3. Replication Factor Is Declared on the Keyspace
 
-### 3.1. Ví dụ một datacenter
+### 3.1. Single-Datacenter Example
 
 ~~~sql
 CREATE KEYSPACE commerce
@@ -120,16 +120,16 @@ WITH replication = {
 AND durable_writes = true;
 ~~~
 
-**Giải thích:**
+**Explanation:**
 
-- `commerce` là keyspace chứa các bảng nghiệp vụ.
-- `NetworkTopologyStrategy` đặt số bản sao cho từng datacenter, phù hợp khi hiểu topology/rack.
-- `'dc1': 3` nghĩa là RF=3 **trong datacenter có tên chính xác là `dc1`**. Giá trị này không phải ba bản sao cho mỗi table row riêng lẻ theo một cơ chế thủ công; nó áp dụng với chiến lược replication của keyspace cho các partition.
-- `durable_writes = true` dùng cơ chế commit log để hỗ trợ độ bền của thao tác ghi theo cấu hình; **không** thay thế backup, sửa chữa replica hoặc hiểu đúng CL.
+- `commerce` is the keyspace containing business tables.
+- `NetworkTopologyStrategy` assigns replica counts per datacenter, suitable when topology/racks are understood.
+- `'dc1': 3` means RF=3 **in the datacenter named exactly `dc1`**. This is not a manual per-row copy mechanism; it applies the keyspace's replication strategy to partitions.
+- `durable_writes = true` uses the commit log to support write durability per configuration; it does **not** replace backups, replica repair, or proper CL selection.
 
-Tên `dc1` chỉ là ví dụ; deployment thực tế phải khớp **tên datacenter mà Cassandra topology cung cấp**. Không copy cấu hình này nếu cluster thật chỉ có `datacenter1` hoặc một tên khác.
+The name `dc1` is only an example; real deployments must match the **exact datacenter names provided by Cassandra topology**. Do not copy this verbatim if your real cluster uses `datacenter1` or another name.
 
-### 3.2. Ví dụ hai datacenter
+### 3.2. Two-Datacenter Example
 
 ~~~sql
 CREATE KEYSPACE commerce_geo
@@ -141,19 +141,19 @@ WITH replication = {
 AND durable_writes = true;
 ~~~
 
-Ở đây:
+Here:
 
-- **Local RF của DC1 = 3**, local RF của DC2 = 3.
-- **Tổng RF của keyspace = 6** trên các datacenter được khai báo.
-- `LOCAL_QUORUM` tại DC1 tính trên 3 bản sao **trong DC1**, không phải 6.
-- `QUORUM` theo nghĩa toàn keyspace tính trên **tổng RF 6**, do đó quorum là 4.
-- `EACH_QUORUM` cho ghi yêu cầu quorum ở **mỗi DC** (2 từ DC1 **và** 2 từ DC2 trong ví dụ).
+- **Local RF of DC1 = 3**, local RF of DC2 = 3.
+- **Total keyspace RF = 6** across the declared datacenters.
+- `LOCAL_QUORUM` in DC1 is calculated against the 3 replicas **in DC1**, not 6.
+- Cluster-wide `QUORUM` is calculated against the **total RF of 6**, making quorum 4.
+- `EACH_QUORUM` for writes requires quorum in **every DC** (2 from DC1 **and** 2 from DC2 in this example).
 
-Khi scale nhiều DC, replication khác nhau giữa DC có thể hợp lệ: ví dụ DC1 RF=3 và DC2 RF=2. Không giả định mọi DC cùng RF chỉ vì cấu hình mẫu.
+When scaling across DCs, asymmetric replication factors can be valid—for instance DC1 RF=3 and DC2 RF=2. Never assume all DCs share the same RF just because sample configs do.
 
-### 3.3. Xác minh keyspace và topology trong môi trường vận hành
+### 3.3. Verifying Keyspaces and Topology in Operations
 
-Ví dụ đọc metadata CQL:
+Example CQL metadata check:
 
 ~~~sql
 SELECT keyspace_name, replication, durable_writes
@@ -161,93 +161,93 @@ FROM system_schema.keyspaces
 WHERE keyspace_name = 'commerce_geo';
 ~~~
 
-Đối với vị trí replica và tình trạng node, đội vận hành sử dụng công cụ topology/status phù hợp với phiên bản và quyền vận hành, đồng thời đối chiếu metadata cluster. Không tự dựa vào một câu `SELECT` ở client để khẳng định tất cả replica đã khỏe hoặc phân tán đúng rack.
+For replica placement and node health, operators use topology/status tools appropriate for their Cassandra version and permissions, cross-checking cluster metadata. Never rely solely on a client `SELECT` to assert all replicas are healthy or spread cleanly across racks.
 
-### 3.4. Thay RF không tự nhân bản xong tức thì
+### 3.4. Changing RF Does Not Immediately Finish Replicating
 
-Nếu tăng RF từ 2 lên 3, cấu hình keyspace thay đổi nhưng quá trình dữ liệu được đưa tới replica mới cần thao tác vận hành phù hợp như repair/streaming và đối soát theo phiên bản/chiến lược Cassandra. Không giả định mọi replica mới **ngay lập tức** chứa đủ toàn bộ lịch sử chỉ vì câu `ALTER KEYSPACE` thành công.
+Increasing RF from 2 to 3 updates keyspace configuration, but getting data onto new replicas requires operational procedures such as repair/streaming and verification according to Cassandra version/strategy. Never assume new replicas **immediately** hold full history simply because `ALTER KEYSPACE` succeeded.
 
-Giảm RF cũng là thay đổi ảnh hưởng dữ liệu, dung lượng, consistency, khả dụng và rollback. Cần có kế hoạch dung lượng, kiểm tra placement, repair, backup, monitoring và giai đoạn chuyển tiếp.
+Decreasing RF also impacts data, capacity, consistency, availability, and rollback. You need a capacity plan, placement checks, repair, backups, monitoring, and a transition window.
 
-**Không dùng `SimpleStrategy` theo thói quen cho production nhiều datacenter**: khi yêu cầu phân tán theo DC/rack, cần chiến lược ý thức được topology và cấu hình đã được kiểm chứng.
+**Avoid using `SimpleStrategy` out of habit for multi-datacenter production**: when distribution across DCs/racks is needed, use a topology-aware strategy with verified configuration.
 
-## 4. Consistency level: coordinator cần bao nhiêu phản hồi?
+## 4. Consistency Level: How Many Responses Does the Coordinator Need?
 
-Consistency level là **điều kiện xác nhận** đặt trên mỗi thao tác (hoặc mặc định theo session/profile). Các mức thông dụng trong Cassandra:
+Consistency level is the **confirmation condition** set per operation (or defaulted via session/profile). Common Cassandra levels:
 
-| CL | Với một partition có RF thích hợp | Thường dùng cho | Rủi ro/giới hạn |
+| CL | For a partition with suitable RF | Typical usage | Risks / limits |
 |---|---|---|---|
-| `ONE` | Một replica đủ điều kiện | Đọc/ghi ưu tiên latency và khả dụng | Đọc có thể gặp replica chưa cập nhật |
-| `LOCAL_ONE` | Một replica ở DC địa phương | Đọc nhanh, có thể chấp nhận stale | Không đảm bảo quan sát ghi vừa xác nhận ở DC khác |
-| `TWO` | Hai replica đủ điều kiện | Chỉ khi RF/topology và SLA phù hợp | Số cố định, không tự thích nghi khi RF đổi |
-| `THREE` | Ba replica đủ điều kiện | Trường hợp đặc biệt, cấu hình phù hợp | Khó dùng làm default lâu dài khi RF thay đổi |
-| `QUORUM` | Đa số replica của **tổng RF** | Read/write cần giao nhau trong phạm vi toàn keyspace | Multi-DC có thể tăng latency hoặc phụ thuộc DC khác |
-| `LOCAL_QUORUM` | Đa số replica trong **DC của coordinator** | Mẫu phổ biến cho API tập trung mỗi vùng/DC | Quorum của hai DC riêng biệt có thể **không giao nhau** |
-| `EACH_QUORUM` | Với **ghi**, quorum tại **mỗi DC** được cấu hình | Ghi cần xác nhận rộng theo từng DC | Chậm/ít sẵn sàng hơn; không phải CL đọc thông thường |
-| `ALL` | Tất cả replica cần thiết | Trường hợp cần ngưỡng xác nhận cao nhất | Một replica không phản hồi có thể khiến request thất bại |
-| `ANY` | Với **ghi**, có thể được chấp nhận qua cơ chế hint khi replica đích không đáp ứng | Chấp nhận rủi ro mất/tạm không đọc được dữ liệu trong một số hệ thống | Không dùng cho read; phản hồi không đồng nghĩa replica đã nhận |
-| `SERIAL` | Giao thức serial consistency cho **LWT** toàn phạm vi phù hợp | Conditional write có điều kiện | Không phải phép thay thế `QUORUM` cho mọi read/write |
-| `LOCAL_SERIAL` | Giao thức serial LWT giới hạn phạm vi DC địa phương | Conditional operations với phạm vi nhất quán địa phương | Không hứa uniqueness toàn cục đa DC nếu không có giao thức chung |
+| `ONE` | One eligible replica | Reads/writes prioritizing latency and availability | Reads may hit a lagging replica |
+| `LOCAL_ONE` | One replica in local DC | Fast reads, stale tolerance acceptable | No guarantee of seeing writes just acked in another DC |
+| `TWO` | Two eligible replicas | Only where RF/topology and SLA fit | Fixed count; does not adapt when RF changes |
+| `THREE` | Three eligible replicas | Special cases, matching configs | Hard to keep as long-term default if RF changes |
+| `QUORUM` | Majority of **total RF** replicas | Reads/writes needing overlap across entire keyspace | Multi-DC can add WAN latency or cross-DC dependency |
+| `LOCAL_QUORUM` | Majority of replicas in **coordinator's DC** | Common pattern for region/DC-local APIs | Separate DCs' quorums may **not overlap** |
+| `EACH_QUORUM` | For **writes**, quorum in **every configured DC** | Writes requiring broad per-DC confirmation | Slower / less available; not a typical read CL |
+| `ALL` | All required replicas respond | Scenarios needing highest confirmation threshold | A single unresponsive replica fails the request |
+| `ANY` | For **writes**, may succeed via hints when target replicas are unavailable | Tolerating data-loss/unavailability risk in specialized pipelines | Invalid for reads; ACK does not mean target replicas received data |
+| `SERIAL` | Serial consistency protocol for **LWT** across full scope | Conditional writes | Not a `QUORUM` substitute for regular reads/writes |
+| `LOCAL_SERIAL` | Serial LWT protocol scoped to local DC | Conditional operations with local consistency scope | Does not promise global multi-DC uniqueness without shared arbitration |
 
-Các mô tả trong bảng giả định **full replicas** thông thường và phiên bản Cassandra hỗ trợ mức nhất quán tương ứng. Một số tính năng hiện đại và topology đặc biệt có thêm quy tắc; cần kiểm tra trên deployment thực tế.
+Table descriptions assume normal **full replicas** and a Cassandra version supporting those levels. Specialized features and topologies introduce extra rules; verify on your real deployment.
 
-### 4.1. `ONE` và `LOCAL_ONE`
+### 4.1. `ONE` and `LOCAL_ONE`
 
-Với RF=3 ở một DC:
+With RF=3 in a single DC:
 
 ~~~text
-Ghi ở ONE:
+Write at ONE:
   Replica A: ACK
-  Replica B: chưa nhận / đang chậm
-  Replica C: chưa nhận / đang chậm
-  Coordinator có thể xác nhận khi A đáp ứng điều kiện.
+  Replica B: not received yet / slow
+  Replica C: not received yet / slow
+  Coordinator can acknowledge once A meets the condition.
 
-Đọc ở ONE:
-  Nếu request đọc từ B trước khi B cập nhật,
-  có thể nhận phiên bản cũ.
+Read at ONE:
+  If a request reads from B before B updates,
+  it can return the older version.
 ~~~
 
-`LOCAL_ONE` chỉ rõ replica được dùng để đáp ứng CL phải thuộc DC địa phương. Với đa DC, đây là cách giảm số lần đọc qua đường WAN, nhưng đổi lại có thể thấy dữ liệu trễ từ replica địa phương, nhất là khi ghi được chấp nhận tại DC khác.
+`LOCAL_ONE` constrains the responding replica to the local DC. In multi-DC setups, this avoids WAN hops on reads, at the expense of potentially reading stale data from local replicas—especially for writes accepted in another DC.
 
-Không kết luận “ONE không bền” trong mọi trường hợp: bản ghi trên một replica có thể đã vào commit log theo cấu hình và tiếp tục được nhân bản. Vấn đề là **mức xác nhận chỉ cần một replica**, nên độ chịu lỗi và tính mới khi đọc thấp hơn các mức yêu cầu nhiều phản hồi.
+Do not conclude "`ONE` is never durable": a record on one replica may already be in its commit log per configuration and still replicate asynchronously. The issue is that **acknowledgment requires only one replica**, giving lower fault tolerance and read freshness than multi-response levels.
 
-### 4.2. `QUORUM` và `LOCAL_QUORUM`
+### 4.2. `QUORUM` and `LOCAL_QUORUM`
 
-Với tổng RF=3, quorum là:
+With total RF=3, quorum is:
 
 \[
 Q = \left\lfloor \frac{RF}{2} \right\rfloor + 1
   = \left\lfloor \frac{3}{2} \right\rfloor + 1 = 2.
 \]
 
-Ghi ở `LOCAL_QUORUM` trong DC có RF=3 cần hai replica ở DC đó xác nhận. Đọc ở `LOCAL_QUORUM` cũng yêu cầu quorum tại DC đó đáp ứng theo quy trình đọc và đối chiếu dữ liệu Cassandra.
+Writing at `LOCAL_QUORUM` in a DC with RF=3 requires two replicas in that DC to acknowledge. Reading at `LOCAL_QUORUM` likewise requires a local quorum to respond per Cassandra's read and reconciliation path.
 
-Với tổng RF=6 trên hai DC, `QUORUM` toàn cục là 4, còn `LOCAL_QUORUM` trong DC RF=3 vẫn là 2. **Cùng chữ “QUORUM” không có nghĩa chờ cùng số replica hoặc cùng đường mạng trong hai cấu hình**.
+With total RF=6 across two DCs, global `QUORUM` is 4, whereas `LOCAL_QUORUM` in an RF=3 DC remains 2. **The word "QUORUM" does not wait on the same number of replicas or network hops across both configurations.**
 
-### 4.3. `ALL` không đồng nghĩa một transaction tuyến tính hóa
+### 4.3. `ALL` Does Not Mean Linearizable Transactions
 
-`ALL` yêu cầu tất cả replica cần thiết phản hồi cho thao tác được xem là thành công. Điều đó tăng ngưỡng xác nhận nhưng khiến hệ rất nhạy với một replica chậm hoặc không sẵn sàng.
+`ALL` requires every required replica to respond before the operation succeeds. That raises the confirmation bar, but leaves the system fragile to a single slow or offline replica.
 
-`ALL` **không tự giải quyết** các ghi đồng thời, conflict dựa trên timestamp, tác dụng phụ xuyên partition, idempotency, hoặc giao dịch với MongoDB/Redis/Neo4j. Đừng coi `ALL` là “serializable transaction” chỉ vì nó chờ mọi replica.
+`ALL` **does not resolve** concurrent writes, timestamp-based conflicts, cross-partition side effects, idempotency, or transactions with MongoDB/Redis/Neo4j. Never treat `ALL` as a "serializable transaction" just because it waits for all replicas.
 
-### 4.4. `ANY` và hinted handoff: trường hợp ngoại lệ cần hiểu
+### 4.4. `ANY` and Hinted Handoff: An Exception to Understand
 
-Với write CL `ANY`, Cassandra có thể chấp nhận ghi thông qua **hint** nếu chưa replica mục tiêu nào phản hồi, miễn coordinator/cơ chế liên quan thực sự chấp nhận và giữ được thông tin theo cấu hình. Điều này có thể tăng khả năng chấp nhận một số ghi khi replica tạm không sẵn sàng.
+With write CL `ANY`, Cassandra can accept a write via a **hint** even when no target replica responds, provided the coordinator/mechanism can store the hint per configuration. This can increase write acceptance during transient replica outages.
 
-Nhưng:
+However:
 
-- `ANY` **không phải mức nhất quán đọc**.
-- Một ghi `ANY` có thể được xác nhận **khi chưa có replica đích nào lưu bản ghi** theo đường ghi thông thường; đọc ngay có thể chưa thấy nó.
-- Hint có thời gian và giới hạn vận hành; mất coordinator, lỗi đĩa hoặc mất hint có thể làm dữ liệu chưa chuyển đi bị mất.
-- `ANY` không phải câu trả lời an toàn cho mọi ghi tiền, tồn kho hoặc định danh quan trọng.
+- `ANY` is **not a read consistency level**.
+- An `ANY` write may be acknowledged **before any target replica stores the record** normally; an immediate read may not see it.
+- Hints have time, size, and operational limits; coordinator loss, disk failure, or dropped hints can lose unforwarded writes.
+- `ANY` is unsafe for financial writes, inventory, or critical identities.
 
-Với ứng dụng bình thường, nên cân nhắc `LOCAL_ONE` hoặc `LOCAL_QUORUM` hơn là dùng `ANY` chỉ để tăng tỉ lệ ACK mà không có chính sách RPO phù hợp.
+For normal applications, prefer `LOCAL_ONE` or `LOCAL_QUORUM` over using `ANY` just to boost ACK rates without a matching RPO policy.
 
-## 5. Đọc và ghi đi qua những bước nào?
+## 5. What Steps Do Reads and Writes Go Through?
 
-### 5.1. Đường ghi: commit log, memtable, replica ACK
+### 5.1. Write Path: Commit Log, Memtable, Replica ACK
 
-Một đường ghi thông thường có thể diễn giải khái quát:
+A typical write path can be summarized as:
 
 ~~~mermaid
 sequenceDiagram
@@ -257,7 +257,7 @@ sequenceDiagram
     participant R2 as Replica 2
     participant R3 as Replica 3
     A->>C: INSERT at LOCAL_QUORUM
-    par Gửi tới replicas
+    par Send to replicas
         C->>R1: Mutation
         C->>R2: Mutation
         C->>R3: Mutation
@@ -266,54 +266,54 @@ sequenceDiagram
     R2->>R2: Commit log / memtable
     R1-->>C: ACK
     R2-->>C: ACK
-    C-->>A: Success (2/3 đạt CL)
-    Note over R3: Replica 3 có thể chậm hoặc mất kết nối
+    C-->>A: Success (2/3 meets CL)
+    Note over R3: Replica 3 may be slow or disconnected
 ~~~
 
-Mỗi replica thực hiện đường ghi theo cơ chế lưu trữ của Cassandra (ví dụ commit log và memtable trước khi flush sang SSTable; hành vi độ bền phụ thuộc cấu hình). Coordinator trả thành công khi **đủ phản hồi theo CL**, không nhất thiết khi mọi replica đã hoàn tất.
+Each replica executes the write through Cassandra's storage path (e.g., commit log and memtable before flushing to SSTables; durability behavior depends on configuration). The coordinator returns success once **enough responses meet CL**, not necessarily when every replica finishes.
 
-**Phân biệt ba ý:**
+**Distinguish three concepts:**
 
-1. **Write acknowledged:** số replica đáp ứng CL đã xác nhận.
-2. **Persisted/durable:** mức bảo toàn khi sự cố còn phụ thuộc commit log, sync policy, thiết bị lưu trữ, replication và backup.
-3. **Converged:** mọi replica cuối cùng có cùng dữ liệu sau replication/repair và xử lý conflict theo quy tắc Cassandra.
+1. **Write acknowledged:** enough replicas per CL confirmed.
+2. **Persisted/durable:** crash survival still depends on commit log, sync policy, storage hardware, replication, and backups.
+3. **Converged:** all replicas eventually hold identical data after replication/repair and Cassandra conflict resolution.
 
-Ba ý không đồng nghĩa. RF=3 + CL=ONE không chứng minh cả ba đã đồng bộ ngay tại thời điểm HTTP trả 201.
+These three are not identical. RF=3 + CL=ONE does not prove all three replicas are synchronized when HTTP returns 201.
 
-### 5.2. Đường đọc: liên hệ replica và hòa giải dữ liệu
+### 5.2. Read Path: Contacting Replicas and Reconciling Data
 
-Ở read path, coordinator chọn replica đủ điều kiện theo CL và topology, trao đổi dữ liệu/digest và có thể đối chiếu những phiên bản nhận được. Mức `QUORUM` giúp tăng khả năng quan sát ghi đã hoàn tất theo quorum phù hợp.
+On the read path, the coordinator selects eligible replicas per CL and topology, exchanges data/digests, and reconciles differing versions received. `QUORUM` increases the likelihood of observing writes completed at an appropriate quorum.
 
-Nếu hai replica có giá trị khác nhau, Cassandra dùng metadata như timestamp/tombstone để xác định kết quả theo semantics của nó; một số tình huống kích hoạt cơ chế read repair tùy phiên bản/cấu hình.
+If two replicas return different values, Cassandra uses metadata like timestamps and tombstones to resolve the result per its semantics; certain scenarios trigger read repair depending on version/configuration.
 
-**Quan trọng:** đọc tại một CL cao **không** tự động buộc tất cả replica được sửa hoàn toàn sau mỗi query. Các cơ chế **read repair, anti-entropy repair, hinted handoff** có mục đích và giới hạn khác nhau; không thay thế việc chạy repair theo kế hoạch vận hành.
+**Important:** reading at a high CL **does not** automatically guarantee every replica is completely repaired after every query. **Read repair, anti-entropy repair, and hinted handoff** serve different purposes with distinct limits; they do not replace scheduled operational repairs.
 
-### 5.3. Tại sao một lần đọc có thể trả dữ liệu cũ?
+### 5.3. Why Can a Read Return Stale Data?
 
 ~~~text
 RF=3, W=ONE, R=ONE
 
-Replica A: Order(status=PAID, timestamp=108)  <- nhận write
+Replica A: Order(status=PAID, timestamp=108)  <- received write
 Replica B: Order(status=PENDING, timestamp=101)
 Replica C: Order(status=PENDING, timestamp=101)
 
-Read ONE tới B -> trả PENDING.
-Read ONE tới A -> trả PAID.
+Read ONE routed to B -> returns PENDING.
+Read ONE routed to A -> returns PAID.
 ~~~
 
-Hai kết quả có thể xuất hiện gần nhau mà không phải “driver Java tự phát sinh lỗi”. Đó là đánh đổi cho việc chỉ cần một replica đáp ứng mỗi thao tác. Muốn giảm trường hợp này, chọn CL, kiến trúc DC và đường đọc phù hợp **với cả mức nhất quán của ghi**, không chỉ tăng CL cho SELECT một cách rời rạc.
+Two different results can appear back-to-back without "the Java driver inventing a bug." That is the trade-off for needing only one replica per operation. To reduce this, align CL, DC architecture, and read paths **with write consistency**, rather than raising SELECT CL in isolation.
 
-## 6. Công thức quorum và điều kiện giao nhau
+## 6. Quorum Formulas and Overlap Conditions
 
-### 6.1. Quorum của RF=3, RF=5 và RF=6
+### 6.1. Quorum for RF=3, RF=5, and RF=6
 
-Với số full replicas `N` trong **cùng một tập replica có thể được chọn**, quorum đa số:
+Given `N` full replicas within the **same eligible replica set**, majority quorum is:
 
 \[
 Q(N) = \left\lfloor \frac{N}{2} \right\rfloor + 1.
 \]
 
-| RF | `Q(RF)` | Số replica có thể không đáp ứng mà quorum vẫn còn (trong phạm vi tập ấy) |
+| RF | `Q(RF)` | Unresponsive replicas tolerated while quorum remains (within that set) |
 |---:|---:|---:|
 | 1 | 1 | 0 |
 | 2 | 2 | 0 |
@@ -322,100 +322,100 @@ Q(N) = \left\lfloor \frac{N}{2} \right\rfloor + 1.
 | 5 | 3 | 2 |
 | 6 | 4 | 2 |
 
-**RF=2 không chịu mất một replica khi đọc/ghi `QUORUM`**, vì quorum của 2 là 2. Tăng RF mà không tính lại CL có thể làm ứng dụng chịu tải/độ trễ khác trước.
+**RF=2 cannot tolerate losing a single replica for `QUORUM` reads/writes**, because quorum of 2 is 2. Raising RF without recalculating CL can alter application load and latency unexpectedly.
 
-### 6.2. Điều kiện `R + W > RF`
+### 6.2. The `R + W > RF` Condition
 
-Nếu cùng một partition có **N replica thuộc cùng phạm vi**; một write được xác nhận bởi ít nhất `W` replica, và một read đối chiếu ít nhất `R` replica:
+If a partition has **N replicas in the same scope**, a write is confirmed by at least `W` replicas, and a read reconciles at least `R` replicas:
 
 \[
 R + W > N
 \]
 
-thì hai tập replica xác nhận **bắt buộc giao nhau ít nhất một node**.
+then the two confirming replica sets **must overlap by at least one node**.
 
-Ví dụ RF=3:
+Example with RF=3:
 
-| Write `W` | Read `R` | `R+W` | Giao nhau bắt buộc? | Kỳ vọng thực tế |
+| Write `W` | Read `R` | `R+W` | Guaranteed overlap? | Practical expectation |
 |---:|---:|---:|---|---|
-| 1 | 1 | 2 | Không | Có thể đọc stale |
-| 1 | 2 | 3 | Không | Vẫn có thể không thấy ghi vào replica duy nhất |
-| 2 | 1 | 3 | Không | Read ONE có thể chọn replica còn trễ |
-| 2 | 2 | 4 | Có | Có nền tảng quorum intersection cho ghi đã hoàn tất |
-| 3 | 1 | 4 | Có | Mọi read từ replica đã hoàn tất ghi đều có cơ hội thấy write ấy |
+| 1 | 1 | 2 | No | Stale reads possible |
+| 1 | 2 | 3 | No | Can still miss the write on the single replica |
+| 2 | 1 | 3 | No | Read ONE may pick the lagging replica |
+| 2 | 2 | 4 | Yes | Quorum-intersection foundation for completed writes |
+| 3 | 1 | 4 | Yes | Any read from a replica that finished the write can observe it |
 
-Trong hệ RF=5, có thể dùng `W=3, R=3` để có giao nhau (3+3=6>5), hoặc `W=1, R=5` nếu chấp nhận đọc rất khó sẵn sàng. Đây là **phép tính tập hợp**, chưa phải bảo đảm toàn bộ consistency semantics.
+With RF=5, you might use `W=3, R=3` for overlap (3+3=6>5), or `W=1, R=5` if brittle read availability is acceptable. This is **set arithmetic**, not a guarantee of complete consistency semantics.
 
-### 6.3. Khi nào công thức không được áp dụng máy móc?
+### 6.3. When Can the Formula Not Be Applied Blindly?
 
-Những điều kiện thường bị bỏ quên:
+Commonly overlooked conditions:
 
-1. **Cùng tập replica:** nếu ghi `LOCAL_QUORUM` ở DC1 và đọc `LOCAL_QUORUM` ở DC2, hai quorum có thể thuộc **hai tập replica rời nhau**. Công thức “2+2>3” áp dụng **riêng từng DC**, không áp dụng xuyên DC.
-2. **Write đã hoàn tất:** một write timeout có thể chỉ tới một phần replica; không được tính nó như `W=2` đã xác nhận.
-3. **Không có ghi cạnh tranh/timestamp bất thường:** Cassandra giải quyết nhiều xung đột bằng timestamp và tombstones; việc có giao nhau **không tự tạo thứ tự tuyến tính toàn cục** cho các mutation đồng thời.
-4. **Repair, lỗi và topology:** replica bị mất lâu, thay node, thay RF, chưa chạy repair hoặc dữ liệu đã bị xóa theo TTL có thể ảnh hưởng quan sát/phục hồi.
-5. **Phạm vi consistency:** conditional writes/LWT có giao thức riêng; CL đọc/ghi thông thường không thay thế giao thức compare-and-set.
+1. **Same replica set:** writing `LOCAL_QUORUM` in DC1 and reading `LOCAL_QUORUM` in DC2 touches **two disjoint replica sets**. "2+2>3" applies **per DC**, not across DCs.
+2. **Completed write:** a write timeout may have reached only some replicas; never count it as a confirmed `W=2`.
+3. **No concurrent writes / clock anomalies:** Cassandra resolves many conflicts via timestamps and tombstones; overlap **does not automatically impose a global linear order** on concurrent mutations.
+4. **Repairs, failures, and topology:** long-offline replicas, node replacements, RF changes, missing repairs, or TTL deletions affect visibility/recovery.
+5. **Consistency scope:** conditional writes/LWTs use their own protocol; regular read/write CLs do not substitute for compare-and-set.
 
-Do đó phát biểu đúng là: **quorum overlap cung cấp một điều kiện quan trọng để đọc có thể quan sát các ghi đã được quorum chấp nhận trong phạm vi phù hợp**, chứ không thể kết luận “RF3 + QUORUM = serializable database cho mọi workload”.
+Therefore, the accurate statement is: **quorum overlap provides an important foundation so reads can observe quorum-accepted writes within a matching scope**, rather than concluding "RF3 + QUORUM = a serializable database for every workload."
 
-### 6.4. Read-your-writes, monotonic reads không tự xuất hiện trong mọi luồng
+### 6.4. Read-Your-Writes and Monotonic Reads Are Not Automatic Everywhere
 
-Nếu client ghi tại `LOCAL_QUORUM` ở DC1, sau đó đọc `LOCAL_QUORUM` cũng tại DC1 và không có mutation cạnh tranh với timestamp bất thường, hai quorum địa phương giao nhau. Đây là một cách thiết kế hỗ trợ yêu cầu **đọc thấy lần ghi của mình**.
+If a client writes at `LOCAL_QUORUM` in DC1, then reads `LOCAL_QUORUM` in DC1 without competing mutations or clock anomalies, the two local quorums overlap. This supports **read-your-writes**.
 
-Nhưng nếu request thứ hai được định tuyến sang DC2, dữ liệu có thể chưa replicate sang đó; `LOCAL_QUORUM` tại DC2 không đảm bảo quan sát ghi ở DC1 ngay. Nếu client chuyển giữa DC hoặc cần “đọc không lùi”, hãy cân nhắc định tuyến theo phiên, mốc version/sequence tại nguồn hoặc một read barrier đã được kiểm chứng.
+However, if the second request routes to DC2, data may not have replicated there yet; `LOCAL_QUORUM` in DC2 does not guarantee immediately seeing a DC1 write. If clients jump across DCs or require "non-regressing reads," consider sticky session routing, source versions/sequences, or a verified read barrier.
 
-**Consistency level không phải session token:** cùng tên CL cho hai request không chứng minh chúng nhìn thấy cùng phiên bản trong mọi kịch bản lỗi.
+**Consistency level is not a session token:** the same CL name across two requests does not prove they observe the same version under every failure scenario.
 
-## 7. Một hay nhiều datacenter: chọn locality có chủ đích
+## 7. Single vs. Multi-Datacenter: Choosing Locality Intentionally
 
-### 7.1. Một DC, RF=3
+### 7.1. Single DC, RF=3
 
-Giả sử toàn bộ Java API và Cassandra đều nằm trong DC1:
+Suppose all Java APIs and Cassandra nodes live in DC1:
 
-- Dữ liệu tạm như telemetry/dashboard cho phép trễ: có thể cân nhắc `LOCAL_ONE` cho đọc, `LOCAL_ONE` hoặc `LOCAL_QUORUM` cho ghi tùy RPO/SLA.
-- Đường ghi cần ràng buộc quan sát tốt hơn: thường cân nhắc `LOCAL_QUORUM` cho ghi và đọc cùng DC.
-- Các thao tác hiếm cần tất cả replicas: `ALL` tăng ngưỡng xác nhận nhưng giảm khả dụng; không nên đặt mặc định “cho chắc”.
+- Ephemeral data like telemetry/dashboards tolerant of lag: consider `LOCAL_ONE` for reads, `LOCAL_ONE` or `LOCAL_QUORUM` for writes depending on RPO/SLA.
+- Write paths needing stronger visibility guarantees: commonly `LOCAL_QUORUM` for both writes and reads in the same DC.
+- Rare operations needing all replicas: `ALL` raises confirmation thresholds at the cost of availability; avoid making it the default "just to be safe."
 
-Việc chọn còn phụ thuộc số node, rack, tốc độ mạng, kích thước partition, workload và yêu cầu read-your-writes thực tế.
+Exact choices also depend on node count, racks, network latency, partition size, workload, and true read-your-writes needs.
 
-### 7.2. Hai DC, RF3 mỗi DC
+### 7.2. Two DCs, RF3 Each
 
 ~~~text
 DC1: A1 A2 A3  (RF=3)
 DC2: B1 B2 B3  (RF=3)
 
-LOCAL_QUORUM ở DC1 -> cần 2 trong {A1,A2,A3}
-LOCAL_QUORUM ở DC2 -> cần 2 trong {B1,B2,B3}
-QUORUM toàn cục     -> cần 4 trong tổng 6
-EACH_QUORUM (write) -> cần 2 ở DC1 và 2 ở DC2
-ALL                  -> cần tất cả 6
+LOCAL_QUORUM in DC1 -> requires 2 of {A1,A2,A3}
+LOCAL_QUORUM in DC2 -> requires 2 of {B1,B2,B3}
+Global QUORUM       -> requires 4 of 6 total
+EACH_QUORUM (write) -> requires 2 in DC1 and 2 in DC2
+ALL                 -> requires all 6
 ~~~
 
-So sánh:
+Comparison:
 
-| Nhu cầu | CL có thể cân nhắc | Tác động |
+| Requirement | CL to consider | Impact |
 |---|---|---|
-| API chủ yếu phục vụ người dùng DC1, ghi/đọc trong DC1 | `LOCAL_QUORUM` | Không cần chờ quorum DC2 để thành công; bản DC2 có thể trễ |
-| API phục vụ cả hai DC với yêu cầu xác nhận vượt ranh giới DC | `QUORUM` toàn cục hoặc chính sách khác đủ mạnh | Có thể cần đường WAN; latency và khả dụng phụ thuộc topology |
-| Ghi phải được quorum chấp nhận ở **mỗi DC** trước ACK | `EACH_QUORUM` cho ghi | Chặt hơn về xác nhận đa DC nhưng nhạy với sự cố một DC |
-| Đọc ưu tiên latency tại DC2 dù có khả năng stale | `LOCAL_ONE` | Rẻ hơn, nhưng không đáp ứng RYW xuyên DC mặc định |
-| Tất cả replica phải ACK thao tác | `ALL` | Một replica lỗi có thể làm thao tác thất bại |
+| API mainly serves DC1 users, writing/reading in DC1 | `LOCAL_QUORUM` | No need to wait for DC2 quorum to succeed; DC2 copy may lag |
+| API serves both DCs needing cross-DC confirmation | Global `QUORUM` or another strong policy | May traverse WAN; latency and availability depend on topology |
+| Writes must reach quorum in **each DC** before ACK | `EACH_QUORUM` for writes | Stricter multi-DC confirmation, sensitive to single-DC outage |
+| Reads prioritize latency in DC2 even if stale | `LOCAL_ONE` | Cheaper, does not satisfy cross-DC RYW by default |
+| All replicas must ACK the operation | `ALL` | One failed replica can fail the operation |
 
-**Quan trọng:** `QUORUM` toàn cục chỉ bảo đảm **số replica tổng** đáp ứng, không nhất thiết một quorum trong **mỗi DC**. `EACH_QUORUM` được dùng cho ghi khi cần ngưỡng trên từng DC. Cần tách hai lựa chọn này thay vì hiểu là từ đồng nghĩa.
+**Important:** Global `QUORUM` only guarantees **total replica count** responds, not necessarily a quorum in **each DC**. `EACH_QUORUM` is used on writes when per-DC quorums are needed. Keep these two distinct rather than treating them as synonyms.
 
-### 7.3. Driver local datacenter và đường mạng
+### 7.3. Driver Local Datacenter and Network Paths
 
-Trong ứng dụng Java, cấu hình local datacenter cho driver để việc chọn coordinator/host và ưu tiên locality phù hợp deployment. `LOCAL_QUORUM` được tính theo **DC của coordinator xử lý request**, do đó cấu hình topology và kết nối không thể bị xem nhẹ.
+In Java applications, configure the driver's local datacenter so coordinator/host selection and locality preferences align with deployment. `LOCAL_QUORUM` is evaluated relative to the **handling coordinator's DC**, so topology and connection settings cannot be treated casually.
 
-Ví dụ khởi tạo (các contact point, authentication, TLS và config cụ thể do deployment cung cấp):
+Initialization example (specific contact points, authentication, TLS, and configs supplied by deployment):
 
 ~~~java
 import com.datastax.oss.driver.api.core.CqlSession;
 
 public final class CassandraBootstrap {
     public static CqlSession openDc1Session() {
-        // Giả định application config đã cung cấp contact points,
-        // credentials, TLS và keyspace nếu cần.
+        // Assumes application config provides contact points,
+        // credentials, TLS, and keyspace as needed.
         return CqlSession.builder()
                 .withLocalDatacenter("dc1")
                 .build();
@@ -423,25 +423,25 @@ public final class CassandraBootstrap {
 }
 ~~~
 
-**Không** tạo session mới cho từng HTTP request: `CqlSession` quản lý kết nối, metadata và load balancing, nên thường được chia sẻ theo lifecycle ứng dụng và đóng khi shutdown. Kết nối sai DC hoặc cấu hình local DC không khớp topology có thể gây lỗi, tăng WAN latency hoặc dùng host không mong muốn.
+**Never** create a new session per HTTP request: `CqlSession` manages connections, metadata, and load balancing, so it should be shared across the application lifecycle and closed on shutdown. Connecting to the wrong DC or misconfiguring local DC can cause errors, add WAN latency, or hit unintended hosts.
 
-## 8. Mức nhất quán và các chỉ tiêu khác nhau
+## 8. Consistency Levels and Orthogonal Criteria
 
-### 8.1. Consistency, durability và availability là ba trục
+### 8.1. Consistency, Durability, and Availability Are Three Axes
 
-| Trục | Câu hỏi | Ví dụ |
+| Axis | Question | Example |
 |---|---|---|
-| **Consistency của thao tác** | Khi client được ACK, có bao nhiêu replica đáp ứng? Đọc từ đâu? | `LOCAL_ONE` so với `LOCAL_QUORUM` |
-| **Durability** | Nếu mất điện/crash sau ACK, có thể mất bao nhiêu dữ liệu? | Commit log, sync, replica, backup, RPO |
-| **Availability** | Khi mất node/DC, request có còn đáp ứng được CL trong deadline? | RF3 + quorum chịu một replica không đáp ứng trong DC |
-| **Latency** | Chờ quorum và network mất bao lâu? | LOCAL vs cross-DC quorum, replica chậm |
-| **Convergence/repair** | Replica còn lệch nhau được xử lý thế nào? | Repair, hints, read repair theo phiên bản |
+| **Operation consistency** | When the client gets an ACK, how many replicas responded? Where do reads go? | `LOCAL_ONE` vs. `LOCAL_QUORUM` |
+| **Durability** | On power loss/crash after ACK, how much data could be lost? | Commit log, sync, replicas, backups, RPO |
+| **Availability** | On node/DC loss, can requests still meet CL within deadline? | RF3 + quorum tolerates one unresponsive replica in DC |
+| **Latency** | How long does waiting for quorum and network take? | LOCAL vs. cross-DC quorum, slow replicas |
+| **Convergence/repair** | How are diverging replicas reconciled? | Repair, hints, read repair per version |
 
-Tăng consistency level có thể giảm xác suất quan sát stale trong nhiều mẫu workload, nhưng cũng có thể tăng latency và làm request không đạt CL khi đủ replica chưa phản hồi. Tăng RF cũng tăng chi phí lưu và network.
+Raising consistency levels can reduce stale-read probability in many workloads, yet it can also increase latency and cause requests to fail CL when replicas lag. Raising RF increases storage and network overhead as well.
 
-### 8.2. RF3 + LOCAL_QUORUM khi mất node
+### 8.2. RF3 + LOCAL_QUORUM Under Node Loss
 
-Với DC1 có RF=3 và node A2 down:
+With DC1 at RF=3 and node A2 down:
 
 ~~~text
 Replica A1: online
@@ -449,41 +449,41 @@ Replica A2: down
 Replica A3: online
 
 LOCAL_QUORUM = 2
-Nếu A1 và A3 đáp ứng -> read/write có thể thành công.
-Nếu thêm A3 down -> chỉ còn A1 -> không đủ quorum.
+If A1 and A3 respond -> reads/writes can succeed.
+If A3 also goes down -> only A1 left -> insufficient for quorum.
 ~~~
 
-“Có hai replica đang online” là điều kiện về **số lượng**; request thực tế còn có thể timeout vì latency, overload, partition network, lỗi đĩa hoặc node không đáp ứng đúng hạn. Ngược lại, CL `LOCAL_ONE` có thể tiếp tục thành công với một replica trong DC, nhưng phải chấp nhận bảo đảm thấp hơn.
+"Two replicas online" is only a **count** condition; actual requests can still time out due to latency, overload, network partitions, disk errors, or slow nodes. Conversely, `LOCAL_ONE` can keep succeeding with one replica in the DC, accepting weaker guarantees.
 
-### 8.3. RF1 và RF2 cũng là những lựa chọn có hệ quả
+### 8.3. RF1 and RF2 Also Carry Consequences
 
-- **RF=1:** `LOCAL_QUORUM` là 1; không thể chịu mất node sở hữu partition mà vẫn đọc/ghi bình thường. Tăng CL không tạo bản sao còn thiếu.
-- **RF=2:** quorum là 2; một replica ngừng hoạt động sẽ làm thao tác quorum không đạt yêu cầu.
-- **RF=3:** quorum là 2; thường là lựa chọn cân bằng cơ bản trong một DC khi topology và dung lượng cho phép.
+- **RF=1:** `LOCAL_QUORUM` is 1; cannot lose the partition's owning node and continue normal reads/writes. Raising CL cannot conjure missing replicas.
+- **RF=2:** quorum is 2; a single offline replica causes quorum operations to fail.
+- **RF=3:** quorum is 2; usually the baseline balanced choice in a DC when topology and storage allow.
 
-Không nên chọn RF chỉ để có điểm số “nhất quán” đẹp trên giấy. RF ảnh hưởng dung lượng (xấp xỉ nhiều bản sao cho mỗi dữ liệu), traffic replication, repair, recovery, số rack và vận hành cluster.
+Never pick RF just to look good on a "consistency" checklist. RF affects storage (roughly one copy per replica), replication traffic, repair, recovery, rack count, and cluster operations.
 
-## 9. Mức nhất quán khác giao dịch và xử lý ghi đồng thời
+## 9. Consistency Is Not Transactions or Concurrent-Write Serialization
 
-### 9.1. Cassandra dùng timestamp để hòa giải nhiều xung đột
+### 9.1. Cassandra Uses Timestamps to Reconcile Many Conflicts
 
-Trong nhiều thao tác ghi thông thường, Cassandra dùng timestamp và quy tắc giải quyết xung đột (thường mô tả là **last-write-wins theo timestamp**, cùng quy tắc đối với tombstone và các tie-breaker).
+For many regular write operations, Cassandra uses timestamps and conflict-resolution rules (commonly described as **last-write-wins by timestamp**, alongside tombstone rules and tie-breakers).
 
 ~~~text
-Writer A ghi status=PAID      với timestamp=100
-Writer B ghi status=CANCELLED với timestamp=101
+Writer A writes status=PAID      with timestamp=100
+Writer B writes status=CANCELLED with timestamp=101
 
-Sau khi replica hội tụ, mutation timestamp=101 thường thắng
-theo semantics lưu trữ, không phải vì request B đến coordinator trước.
+After replicas converge, mutation timestamp=101 typically wins
+per storage semantics, not because request B reached the coordinator first.
 ~~~
 
-Nếu đồng hồ client/server lệch hoặc ứng dụng cấp timestamp thủ công, mutation “cũ về mặt nghiệp vụ” nhưng có timestamp cao có thể đè giá trị mới. Đọc/ghi `QUORUM` không tự hiểu logic trạng thái `PENDING → PAID → SHIPPED` hay ngăn một transition sai.
+If client/server clocks drift or applications supply manual timestamps, a "business-stale" mutation with a higher timestamp can overwrite a newer value. Reading/writing at `QUORUM` does not understand state-machine logic like `PENDING → PAID → SHIPPED` or prevent invalid transitions.
 
-**Một yêu cầu được xác nhận ở QUORUM không phải transaction serializable qua nhiều partition.** Với bất biến quan trọng, phải dùng mô hình và primitive phù hợp, ví dụ conditional write/LWT trên khóa thiết kế đúng hoặc nguồn có thẩm quyền khác.
+**A request confirmed at QUORUM is not a serializable multi-partition transaction.** For critical invariants, use suitable models and primitives such as conditional writes/LWTs on well-designed keys or another authoritative store.
 
-### 9.2. LWT: `IF NOT EXISTS` khác với ghi bình thường
+### 9.2. LWT: `IF NOT EXISTS` Differs from Regular Writes
 
-Đối với một định danh chỉ được claim một lần, Cassandra hỗ trợ **lightweight transaction (LWT)** dựa trên giao thức đồng thuận cho conditional update trong phạm vi áp dụng.
+For an identifier that may only be claimed once, Cassandra supports **lightweight transactions (LWT)** backed by a consensus protocol for conditional updates within their supported scope.
 
 ~~~sql
 CREATE TABLE username_claims (
@@ -500,43 +500,43 @@ INSERT INTO username_claims (
 IF NOT EXISTS;
 ~~~
 
-Một contender nhận `[applied]=true`, contender cạnh tranh có thể nhận `false` hoặc lỗi/timeout cần reconcile. Chỉ **đọc kiểm tra “chưa có” rồi INSERT** không đủ bảo vệ uniqueness.
+One contender receives `[applied]=true`, while competing contenders may receive `false` or errors/timeouts requiring reconciliation. Simply **reading to check "not present" and then INSERTing** does not protect uniqueness.
 
-### 9.3. Hai loại consistency trong một LWT
+### 9.3. Two Consistency Levels in One LWT
 
-Một conditional write liên quan hai cấu hình:
+A conditional write involves two settings:
 
-1. **Regular consistency level**, ví dụ `LOCAL_QUORUM`, cho phần ghi/đọc thông thường liên quan đến thao tác.
-2. **Serial consistency level**, ví dụ `SERIAL` hoặc `LOCAL_SERIAL`, cho pha đồng thuận/serial của LWT.
+1. **Regular consistency level**, e.g., `LOCAL_QUORUM`, for the regular read/write phase of the operation.
+2. **Serial consistency level**, e.g., `SERIAL` or `LOCAL_SERIAL`, for the LWT consensus/serial phase.
 
-`SERIAL` và `LOCAL_SERIAL` không phải cách “nâng mọi lệnh INSERT/SELECT lên serializable” nếu không dùng conditional operations phù hợp. Trong multi-DC, `LOCAL_SERIAL` giới hạn phạm vi đồng thuận địa phương theo semantics được triển khai; **không mặc định bảo đảm uniqueness toàn cục tức thời** khi hai DC ghi độc lập vào cùng khóa.
+`SERIAL` and `LOCAL_SERIAL` do not "upgrade every INSERT/SELECT to serializable" without appropriate conditional operations. In multi-DC setups, `LOCAL_SERIAL` restricts consensus locally per implemented semantics; it **does not by default guarantee instant global uniqueness** if two DCs independently write to the same key.
 
-Khi ràng buộc phải toàn cục, chọn một phạm vi phân xử chung và cấu hình LWT/topology được kiểm chứng, hoặc giải pháp cấp phát khóa/ownership khác. Không chỉ bật `LOCAL_QUORUM` trên hai vùng rồi khẳng định “mỗi tên chỉ có một owner trên toàn thế giới”.
+When constraints must be global, select a shared arbitration scope and verified LWT/topology configuration, or another locking/ownership mechanism. Never simply enable `LOCAL_QUORUM` in two regions and claim "each username has one global owner."
 
-### 9.4. LWT không tự tạo transaction nhiều partition
+### 9.4. LWT Does Not Automatically Create Multi-Partition Transactions
 
-Claim `username_claims` thành công không tự đảm bảo bản ghi `users_by_id` ở partition khác cũng được commit như một transaction ACID thống nhất. Nếu tạo claim rồi worker crash trước khi tạo profile, cần tiến trình phục hồi/idempotency/compensation và đối soát phù hợp.
+A successful claim in `username_claims` does not ensure `users_by_id` in another partition commits atomically like an ACID transaction. If the claim succeeds and the worker crashes before creating the profile, you need recovery, idempotency, compensation, and reconciliation.
 
-**Đừng xóa claim vô điều kiện khi timeout:** có thể request khác đã tiếp tục và sử dụng claim đó. Nếu giải phóng, phải bảo vệ theo owner/version/điều kiện thích hợp.
+**Never delete a claim unconditionally on timeout:** another request may have proceeded and used that claim. Any release must be guarded by owner, version, or proper condition checks.
 
-## 10. Java Driver 4.x: đặt consistency level cho từng thao tác
+## 10. Java Driver 4.x: Setting Consistency Level per Operation
 
-Trong ứng dụng Java, việc chọn CL không nhất thiết phải bị đóng cứng cho toàn bộ service. Đọc trang lịch sử, ghi event và thao tác claim có yêu cầu khác nhau. Driver cung cấp các cấu hình mặc định theo execution profile và khả năng override trên statement.
+In Java applications, CL does not need to be hardcoded globally across the entire service. Reading history pages, appending events, and claiming unique keys have different requirements. The driver provides defaults via execution profiles and per-statement overrides.
 
-### 10.1. Chuẩn bị bảng và truy vấn theo partition
+### 10.1. Preparing Tables and Partition Queries
 
-Giả sử ứng dụng đã tạo bảng `commerce.order_events_by_day` như mục 2 và chọn `NetworkTopologyStrategy` với RF=3 trong DC địa phương. Event được nhận diện bằng một primary key ổn định:
+Assume the application created `commerce.order_events_by_day` from Section 2 with `NetworkTopologyStrategy` and RF=3 in the local DC. Events are identified by a stable primary key:
 
 ~~~text
 Partition: (tenant_id, customer_id, bucket_day)
 Clustering: (event_time, event_id)
 ~~~
 
-`event_id` giúp phân biệt hai event cùng timestamp và hỗ trợ nhận diện event khi retry. Nó **không tự biến mọi request thành idempotent** nếu cùng sự kiện có thể tạo một `event_id` mới mỗi lần gửi lại. Producer phải bảo toàn event ID qua retry.
+`event_id` distinguishes two events at the same timestamp and helps identify events on retry. It **does not automatically make every request idempotent** if the same event mints a new `event_id` on each resend. Producers must preserve event IDs across retries.
 
-### 10.2. Repository đọc/ghi với CL tường minh
+### 10.2. Repository Reads/Writes with Explicit CL
 
-Ví dụ **Java 17 + Apache Cassandra Java Driver 4.x**:
+Example using **Java 17 + Apache Cassandra Java Driver 4.x**:
 
 ~~~java
 import com.datastax.oss.driver.api.core.CqlSession;
@@ -594,7 +594,7 @@ public final class CassandraEventRepository {
 
     public void appendAtLocalQuorum(Event event) {
         Objects.requireNonNull(event);
-        // tenantId đã được xác thực/ủy quyền ở tầng service.
+        // tenantId has already been authenticated/authorized in the service layer.
         var statement = write.bind(
                 event.tenantId(),
                 event.customerId(),
@@ -660,33 +660,33 @@ public final class CassandraEventRepository {
 }
 ~~~
 
-Những quyết định quan trọng:
+Key decisions:
 
-- `CqlSession` được **dùng chung** theo lifecycle của ứng dụng; các prepared statements được tạo một lần và tái sử dụng, không chuẩn bị lặp cho mỗi request.
-- `appendAtLocalQuorum` chọn `LOCAL_QUORUM` vì ví dụ yêu cầu ghi được xác nhận bởi quorum của DC địa phương. Nó không cam kết đồng bộ tức thời sang mọi DC khác.
-- `readOneDay` minh họa một endpoint có thể chọn `LOCAL_ONE` khi cho phép eventual consistency hoặc `LOCAL_QUORUM` khi cần mức xác nhận mạnh hơn trong DC. Không để client tự tăng/hạ CL tùy ý nếu ảnh hưởng bảo mật, SLA hoặc nghiệp vụ.
-- `bucketDay` được tính theo UTC từ event time. Reader chỉ truy vấn một bucket để tránh cross-partition scan ngoài dự tính; đọc nhiều ngày cần chia bucket và merge kết quả có phân trang.
-- `LIMIT 50` chặn số hàng trả trên một truy vấn, nhưng không giới hạn dung lượng của một giá trị `payload` quá lớn hoặc số partition của một API tổng. Thêm giới hạn kích thước payload, query window, deadline và memory budget.
-- Bài chỉ dùng các thao tác **ghi/đọc thông thường**, không gắn `SERIAL` cho lệnh `INSERT` không điều kiện.
+- `CqlSession` is **shared** across the application lifecycle; prepared statements are created once and reused rather than prepared per request.
+- `appendAtLocalQuorum` picks `LOCAL_QUORUM` because the example requires local-DC quorum acknowledgment. It does not promise instant sync to every other DC.
+- `readOneDay` shows how an endpoint might choose `LOCAL_ONE` when eventual consistency is acceptable or `LOCAL_QUORUM` when stronger local confirmation is required. Never let clients freely raise or lower CL if doing so violates security, SLAs, or business rules.
+- `bucketDay` is computed in UTC from event time. The reader queries a single bucket to prevent unexpected cross-partition scans; multi-day reads require splitting buckets and merging paginated results.
+- `LIMIT 50` caps rows per query, but does not cap an oversized `payload` or total partitions in a broader API. Add payload size bounds, query windows, deadlines, and memory budgets.
+- The example uses **regular reads/writes** and does not attach `SERIAL` to unconditional `INSERT`s.
 
-**Về tính chính xác của dữ liệu:** Nếu đây là bảng event dựa trên outbox MongoDB, Cassandra là projection có thể tái tạo; service nên định nghĩa checkpoint/lag và cách đọc dữ liệu mới chưa tới. Nếu Cassandra là nguồn gốc của event, yêu cầu durability, repair, backup và failure handling phải chặt hơn. CL không tự xác định vai trò của kho dữ liệu.
+**On data correctness:** If this event table derives from a MongoDB outbox, Cassandra is a rebuildable projection; the service should define checkpoints/lag and how unarrived recent data is handled. If Cassandra is the source of origin for events, durability, repair, backup, and failure handling must be stricter. CL alone does not define the store's architectural role.
 
-### 10.3. Cấu hình mặc định và execution profiles
+### 10.3. Defaults and Execution Profiles
 
-Đối với hệ có nhiều đường đọc/ghi, có thể:
+For systems with multiple read/write paths, you can:
 
-- Dùng profile đọc dashboard với `LOCAL_ONE` và deadline thấp.
-- Dùng profile ghi event và đọc tương tác với `LOCAL_QUORUM`.
-- Dùng profile cho LWT có regular CL và serial CL được kiểm soát.
-- Cho phép override trên từng statement khi business contract yêu cầu rõ.
+- Use a dashboard read profile with `LOCAL_ONE` and tight deadlines.
+- Use an event-write and interactive-read profile with `LOCAL_QUORUM`.
+- Use a dedicated profile for LWTs with controlled regular and serial CLs.
+- Allow per-statement overrides when the business contract explicitly demands it.
 
-Không gán toàn ứng dụng một CL mạnh nhất “cho an toàn” nếu nó khiến các truy vấn báo cáo không cần thiết chờ quorum. Ngược lại, không giảm toàn bộ về `ONE` chỉ vì benchmark nhanh hơn mà bỏ qua read-your-writes hoặc chống mất dữ liệu.
+Do not force the strongest CL across the entire app "to play it safe" if it slows non-critical reporting queries waiting on quorum. Conversely, never drop everything to `ONE` just for faster benchmarks while sacrificing read-your-writes or data safety.
 
-Trong code thực, driver còn có request timeout, retry policy, load balancing, speculative execution và cấu hình kết nối. Những tùy chọn này phải tương thích với **idempotency của từng thao tác**, không thể xem CL là tham số duy nhất của chất lượng dịch vụ.
+In production code, the driver also has request timeouts, retry policies, load balancing, speculative execution, and connection settings. Those options must match the **idempotency of each operation**; CL cannot be treated as the sole quality-of-service knob.
 
-### 10.4. Conditional write Java với hai CL
+### 10.4. Java Conditional Write with Two CLs
 
-Đối với bảng `username_claims` đã tạo ở mục 9:
+For `username_claims` created in Section 9:
 
 ~~~java
 import com.datastax.oss.driver.api.core.CqlSession;
@@ -725,13 +725,13 @@ public final class CassandraUsernameClaim {
 }
 ~~~
 
-Đây là ví dụ **phân xử trong phạm vi LOCAL_SERIAL**. Không dùng nó như lời bảo đảm duy nhất toàn cầu khi client từ hai DC độc lập cùng claim một username; hãy xem yêu cầu global scope và giao thức `SERIAL`/topology thích hợp.
+This illustrates **arbitration scoped to `LOCAL_SERIAL`**. Never use it as a global uniqueness guarantee when clients in two independent DCs claim the same username simultaneously; verify global-scope needs, `SERIAL` protocols, and topology.
 
-`wasApplied()=false` không tự nói đó là một **replay** của cùng request hay một contender khác. Cần truy vấn owner hiện tại theo khóa có thẩm quyền, đối chiếu request ID/fingerprint và phân loại business conflict. Nếu `execute` timeout, chưa chắc biết claim có được áp dụng không; không biến exception thành `false`.
+`wasApplied()=false` does not by itself tell you whether it was a **replay** of the same request or a different contender. Query the current owner by authoritative key, compare request ID/fingerprint, and classify the business conflict. If `execute` times out, you do not know whether the claim applied; never turn that exception into `false`.
 
-## 11. Timeout và ghi chưa rõ kết quả
+## 11. Timeouts and Writes with Unknown Outcomes
 
-### 11.1. Một ghi có thể thành công nhưng client không nhận ACK
+### 11.1. A Write May Succeed Even When the Client Misses the ACK
 
 ~~~mermaid
 sequenceDiagram
@@ -745,272 +745,272 @@ sequenceDiagram
     C->>R2: Mutation
     R1-->>C: ACK
     R2-->>C: ACK
-    Note over C: Quorum đã đủ
-    C--xA: Phản hồi bị mất / client timeout
+    Note over C: Quorum reached
+    C--xA: Response lost / client timeout
     A->>A: Outcome UNKNOWN
-    Note over A,R3: Retry phải dựa trên khóa/idempotency đã thiết kế
+    Note over A,R3: Retries must rely on designed keys/idempotency
 ~~~
 
-Tương tự, khi coordinator gửi mutation nhưng không thu đủ ACK trước deadline, một số replica có thể đã ghi thành công. `WriteTimeout` không có nghĩa “không có replica nào nhận dữ liệu”. Đừng trả “ghi chắc chắn thất bại và chưa có hiệu ứng” chỉ vì client gặp timeout.
+Similarly, when the coordinator dispatches a mutation but fails to collect enough ACKs before the deadline, some replicas may already have written it. `WriteTimeout` does not mean "no replica received the data." Never respond with "write definitely failed with zero effect" simply because the client timed out.
 
-### 11.2. Các lỗi thường gặp
+### 11.2. Common Error Types
 
-| Loại lỗi | Tình huống khái quát | Hướng xử lý |
+| Error type | General situation | Handling approach |
 |---|---|---|
-| `UnavailableException` | Không đủ replica đang được xem là sẵn sàng để đáp ứng CL trước khi thực hiện yêu cầu theo đường thông thường | Giảm tải, kiểm tra node/topology/CL; báo unavailable, không âm thầm hạ consistency cho nghiệp vụ quan trọng |
-| `ReadTimeoutException` | Không có đủ response hợp lệ trong thời gian cho phép | Có thể retry read có giới hạn nếu caller còn deadline, kiểm tra lag và sức khỏe replica |
-| `WriteTimeoutException` | Không đủ ACK đúng hạn | **Unknown write outcome**; đối soát theo event/request ID trước khi phát hiệu ứng mới |
-| `ReadFailureException` | Replica báo lỗi xử lý read | Điều tra vận hành, phân loại retry theo policy |
-| `WriteFailureException` | Replica báo lỗi trong write | Không đoán tất cả mutation đã rollback; kiểm tra kết quả và retry an toàn |
-| `NoNodeAvailableException` hoặc lỗi kết nối tương ứng | Driver không chọn được host thích hợp/không kết nối được | Circuit breaker, failover theo thiết kế, không coi là “không có dữ liệu” |
+| `UnavailableException` | Not enough replicas considered available to satisfy CL before normal execution | Shed load, check nodes/topology/CL; report unavailable rather than silently downgrading CL on critical ops |
+| `ReadTimeoutException` | Not enough valid responses within timeout | May perform bounded read retry if caller has budget; inspect lag and replica health |
+| `WriteTimeoutException` | Not enough ACKs on time | **Unknown write outcome**; reconcile by event/request ID before emitting new effects |
+| `ReadFailureException` | Replicas reported failures processing read | Investigate operationally; apply retry policy carefully |
+| `WriteFailureException` | Replicas reported failures during write | Do not assume all mutations rolled back; verify state and retry safely |
+| `NoNodeAvailableException` or connection errors | Driver could not select/connect to eligible host | Circuit-break and fail over per design; never treat as "no data" |
 
-Tên lớp lỗi cụ thể phụ thuộc driver/phiên bản. Tập trung vào **ý nghĩa lỗi**, đặc biệt khác nhau giữa “không có row” và “không xác minh được row vì cluster không sẵn sàng”.
+Exact exception class names depend on driver and version. Focus on **error semantics**, especially distinguishing "no row exists" from "could not verify row because cluster is unavailable."
 
-### 11.3. Retry an toàn yêu cầu idempotency
+### 11.3. Safe Retries Require Idempotency
 
-Với một event có primary key xác định bởi `tenantId, customerId, bucketDay, eventTime, eventId` và payload cố định, insert lại cùng key có thể là một thao tác idempotent theo hợp đồng được thiết kế. Nhưng vẫn phải xét mutation timestamp, TTL, ghi cạnh tranh và mọi side effect ngoài Cassandra.
+For an event whose primary key is determined by `tenantId, customerId, bucketDay, eventTime, eventId` with a fixed payload, re-inserting the same key can be idempotent under your contract. Still check mutation timestamps, TTL, concurrent writes, and external side effects outside Cassandra.
 
-Những thao tác **không** được retry mù quáng:
+Operations that **must never** be retried blindly:
 
-- Counter update như `UPDATE ... SET count = count + 1` trên Cassandra counter.
-- Tạo ID ngẫu nhiên mới cho mỗi lần retry, khiến một event trở thành nhiều row.
-- LWT `IF NOT EXISTS` khi chưa tra lại owner để hiểu false/timeout.
-- Gửi email hoặc thanh toán bên ngoài trong callback/retry loop.
-- Ghi có TTL mà retry làm thay đổi thời điểm hết hạn nếu hợp đồng cần giữ expiry tuyệt đối.
+- Counter updates such as `UPDATE ... SET count = count + 1` on Cassandra counters.
+- Minting a fresh random ID on each retry, turning one event into multiple rows.
+- LWT `IF NOT EXISTS` without checking current owner to interpret false vs. timeout.
+- Sending emails or charging external payments inside a retry loop/callback.
+- Writes with TTL where retries shift the expiration window if absolute expiry is required.
 
-Khi sử dụng retry policy của Java Driver, chỉ đánh dấu `idempotent` cho những statement **thật sự** an toàn khi phát lại theo ngữ nghĩa nghiệp vụ. Không đặt `setIdempotent(true)` đại trà để lấy speculative execution hoặc retry nhanh hơn.
+With the Java Driver's retry policy, only mark statements `idempotent` when replay is **genuinely** safe under business semantics. Do not call `setIdempotent(true)` everywhere just to unlock speculative execution or automatic retries.
 
-### 11.4. “Hạ consistency để cứu request” có thể đổi hợp đồng
+### 11.4. "Downgrading Consistency to Save the Request" Changes the Contract
 
-Giả sử API thanh toán đã công bố đọc/ghi `LOCAL_QUORUM` để bảo đảm một mức quan sát nhất định. Khi một replica lỗi, service tự chuyển sang `LOCAL_ONE` mà không báo caller. Điều đó có thể khiến những request sau nhìn thấy phiên bản cũ.
+Suppose a payment API promises `LOCAL_QUORUM` reads/writes for specific visibility guarantees. When a replica fails, the service silently switches to `LOCAL_ONE` without telling the caller. Subsequent requests may see stale versions.
 
-Thay đổi CL lúc lỗi phải là **quyết định nghiệp vụ có chủ đích** (ví dụ dashboard cho phép stale). Với state tài chính, quyền truy cập hoặc đơn hàng cần xác nhận, thường tốt hơn là trả lỗi tạm thời/đánh dấu `PENDING` cho đến khi đối soát, thay vì lặng lẽ giảm mức nhất quán.
+Changing CL during failures must be an **explicit business decision** (e.g., dashboards permitting stale data). For financial state, permissions, or confirmed orders, it is usually better to return a temporary error or mark `PENDING` until reconciled than to silently weaken consistency.
 
-## 12. Hinted handoff, read repair và anti-entropy repair
+## 12. Hinted Handoff, Read Repair, and Anti-Entropy Repair
 
-### 12.1. Hinted handoff là cơ chế hỗ trợ truyền mutation bị lỡ
+### 12.1. Hinted Handoff Helps Deliver Missed Mutations
 
-Nếu một replica tạm không nhận mutation, Cassandra có thể lưu **hint** để phát lại sau khi replica đó trở về, theo chính sách/configuration.
+If a replica temporarily misses a mutation, Cassandra can store a **hint** to replay when the replica returns, subject to policy/configuration.
 
 ~~~text
-t0: RF=3, replica A và B ghi, C tạm down.
-t1: Write LOCAL_QUORUM có thể ACK với A+B.
-t2: C hoạt động trở lại; hints có thể giúp chuyển dữ liệu bị lỡ.
+t0: RF=3, replicas A and B write, C is temporarily down.
+t1: Write LOCAL_QUORUM ACKs via A+B.
+t2: C comes back; hints can help forward missed data.
 ~~~
 
-Nhưng:
+However:
 
-- Hints có giới hạn thời gian, dung lượng và điều kiện phát lại.
-- Replica có thể down quá lâu hoặc dữ liệu/hints bị mất.
-- Hints không giải quyết mọi divergence phát sinh từ thay đổi topology, TTL, deletion hoặc sự cố khác.
-- **Hinted handoff không thay thế repair** và càng không thay thế backup.
+- Hints have time, storage, and replay limits.
+- A replica may stay down too long or hints/data may be lost.
+- Hints do not resolve all divergence caused by topology changes, TTL, deletions, or other failures.
+- **Hinted handoff does not replace repair**, and certainly does not replace backups.
 
-### 12.2. Read repair xử lý divergence được quan sát trên read path
+### 12.2. Read Repair Addresses Divergence Observed on the Read Path
 
-Trong một số tình huống, Cassandra phát hiện replica không đồng nhất khi đọc và thực hiện cơ chế repair theo read path, tùy phiên bản/cấu hình/bảng. Ví dụ Cassandra 4.x có các chế độ liên quan read repair, nhưng không nên mặc định mọi bản sao mọi partition được quét/sửa sau mỗi `SELECT`.
+In certain situations, Cassandra detects inconsistent replicas during reads and triggers read-path repair depending on version, configuration, and table settings. For instance, Cassandra 4.x has configurable read-repair behaviors, yet you must never assume every replica of every partition is checked and fixed by routine `SELECT`s.
 
-Nếu ứng dụng chỉ đọc một số partition nóng, phần lớn partition khác có thể không bao giờ được chạm tới bằng read repair. Muốn đảm bảo khả năng hội tụ trên toàn bộ phạm vi dữ liệu, phải có kế hoạch **anti-entropy repair**.
+If the application only reads a few hot partitions, most partitions will never be touched by read repair. To ensure convergence across the entire dataset, plan **anti-entropy repair**.
 
-### 12.3. Anti-entropy repair là phần của vận hành
+### 12.3. Anti-Entropy Repair Is Part of Operations
 
-Repair chủ động so sánh/sửa dữ liệu giữa replica trong các phạm vi token/keyspace/table phù hợp, giúp xử lý divergence mà hints/read không tự hoàn tất.
+Repair proactively compares and synchronizes data across replicas within appropriate token/keyspace/table ranges, fixing divergence that hints and reads leave behind.
 
-Trong vận hành cần:
+Operations should:
 
-1. Lên lịch và giám sát repair phù hợp với kích thước dữ liệu, topology và yêu cầu sản phẩm.
-2. Điều chỉnh tải repair để không làm p95/p99 read/write vượt SLA.
-3. Kiểm tra node vừa thay/thêm, tăng RF, thay topology hoặc vừa hồi phục sau thời gian dài.
-4. Theo dõi thất bại, tiến độ, dữ liệu lệch và tài nguyên I/O/network.
-5. Phối hợp với chính sách xóa/tombstones/`gc_grace_seconds` để tránh nguy cơ dữ liệu bị hồi sinh khi replica còn bản cũ.
+1. Schedule and monitor repairs sized for dataset volume, topology, and product requirements.
+2. Throttle repair load so read/write p95/p99 stays within SLA.
+3. Verify newly replaced/added nodes, RF increases, topology changes, or nodes recovering from long downtime.
+4. Track failures, progress, divergence, and I/O/network consumption.
+5. Coordinate with deletions/tombstones/`gc_grace_seconds` to prevent deleted data resurrection from stale replicas.
 
-Repair **không phải backup**. Nếu cả ba replica đã xóa cùng một row do thao tác nhầm, repair không giúp dựng lại row đã bị xóa có chủ đích. Cần backup/PITR tương ứng theo khả năng triển khai.
+Repair is **not a backup**. If all three replicas deleted the same row by mistake, repair cannot restore an intentionally deleted row. Maintain backups/PITR as supported by deployment.
 
-### 12.4. Tombstones và nguy cơ dữ liệu hồi sinh
+### 12.4. Tombstones and the Risk of Data Resurrection
 
-Delete/TTL trong Cassandra thường liên quan **tombstones** để các replica biết một dữ liệu đã bị xóa. Nếu tombstone được dọn quá sớm trong khi một replica down lâu vẫn giữ bản cũ, bản cũ có thể được truyền lại và trở thành dữ liệu “hồi sinh” trong một số điều kiện.
+Deletes/TTLs in Cassandra typically involve **tombstones** so replicas agree an item was deleted. If tombstones are garbage-collected too early while a long-down replica still holds the old record, that old value can propagate back and become "resurrected" (zombie) data under certain conditions.
 
-`gc_grace_seconds` và repair policy cần được xem cùng nhau. Không giảm grace period về 0 chỉ để giảm dung lượng tombstone khi chưa hiểu topology, repair và nguồn sự kiện. CL cao của một số request **không tự loại bỏ** rủi ro do vận hành tombstone/repair sai.
+`gc_grace_seconds` and repair policies must be planned together. Never set grace periods to 0 just to shrink tombstone disk usage without understanding topology, repairs, and event sources. High CL on certain requests **does not eliminate** risks from mismanaged tombstones and repairs.
 
-## 13. Quy trình chọn mức nhất quán theo yêu cầu nghiệp vụ
+## 13. Process for Selecting Consistency Levels from Business Requirements
 
-Thay vì hỏi “CL nào mạnh nhất?”, hãy trả lời bốn nhóm câu hỏi:
+Instead of asking "which CL is strongest?", answer four groups of questions:
 
-1. **Dữ liệu này là nguồn gốc hay projection?** Nếu Cassandra chỉ lưu projection sự kiện từ MongoDB, có thể chấp nhận lag và rebuild. Nếu Cassandra là nguồn gốc duy nhất, RPO/backup phải rõ ràng.
-2. **Độ mới cần đến đâu?** Dashboard cho phép trễ vài giây khác với API phải đọc thấy trạng thái vừa commit.
-3. **Phạm vi DC nào?** Toàn bộ request nằm trong một DC hay client có thể chuyển vùng ngay sau ghi?
-4. **Mức downtime có thể chấp nhận?** Khi mất một node/một DC, trả tạm unavailable hay phục vụ bản cũ có thông báo?
+1. **Is this data authoritative or a projection?** If Cassandra holds a projection of MongoDB events, lag and rebuilds may be acceptable. If Cassandra is the sole origin, RPO/backups must be strict.
+2. **How fresh must reads be?** A dashboard tolerating seconds of lag differs from an API that must immediately reflect a newly committed status.
+3. **What is the DC scope?** Do requests stay within one DC, or can clients hop regions immediately after writing?
+4. **What downtime is tolerable?** When a node or DC fails, return unavailable temporarily or serve clearly marked stale data?
 
-### 13.1. Ma trận lựa chọn khởi đầu
+### 13.1. Starting Selection Matrix
 
-| Workload | Đề xuất **để đánh giá thử**, không phải quy tắc bất biến | Điều cần kiểm chứng |
+| Workload | Suggested **starting point to evaluate**, not rigid rule | What to verify |
 |---|---|---|
-| Telemetry/dashboard trễ được | Write `LOCAL_ONE` hoặc `LOCAL_QUORUM`; read `LOCAL_ONE` | Loss window, late writes, repair/lag, bucket và TTL |
-| Event lookup nguồn tại một DC | Write `LOCAL_QUORUM`; read `LOCAL_QUORUM` | RYW trong DC, latency p99, node failure |
-| Projection dẫn xuất từ outbox | Write `LOCAL_QUORUM` hoặc mức theo SLA; read `LOCAL_ONE` nếu chấp nhận stale | Checkpoint, rebuild, idempotency, stale indicator |
-| Ghi cần xác nhận quorum từng DC | `EACH_QUORUM` cho write | WAN latency và tình huống mất một DC |
-| Đọc tại nhiều DC ngay sau ghi | Thiết kế quorum/phạm vi chung hoặc read barrier/session routing | Ghi DC1 có được nhìn thấy từ DC2 trước ACK hay không |
-| Unique claim conditional write | LWT `IF NOT EXISTS` với serial/regular CL phù hợp | Global/local serial scope, timeout, duplicate/owner |
-| Workload thanh toán cần invariant nhiều entity | Không quyết định chỉ bằng CL Cassandra | Cần transaction/idempotency/authority được thiết kế độc lập |
+| Lag-tolerant telemetry/dashboards | Write `LOCAL_ONE` or `LOCAL_QUORUM`; read `LOCAL_ONE` | Loss window, late writes, repair/lag, buckets and TTL |
+| Single-DC origin event lookup | Write `LOCAL_QUORUM`; read `LOCAL_QUORUM` | In-DC RYW, p99 latency, node failure |
+| Outbox-derived projection | Write `LOCAL_QUORUM` or SLA-matched level; read `LOCAL_ONE` if stale allowed | Checkpoints, rebuild, idempotency, stale indicator |
+| Writes needing per-DC quorum ACK | `EACH_QUORUM` for writes | WAN latency and single-DC outage handling |
+| Multi-DC read immediately after write | Shared quorum/scope or read barrier/session routing | Whether DC1 write must be visible in DC2 before ACK |
+| Unique-claim conditional write | LWT `IF NOT EXISTS` with appropriate serial/regular CL | Global/local serial scope, timeouts, duplicates/owner |
+| Payment workloads with multi-entity invariants | Cannot rely on Cassandra CL alone | Independent transaction/idempotency/authority design |
 
-Từ “đề xuất” trong bảng nghĩa là **điểm bắt đầu benchmark và kiểm chứng yêu cầu**, không phải CL mặc định đúng cho mọi cluster. RF, số DC, latency mạng, repair và nhịp ghi phải được xác định trước khi chốt.
+"Suggested" in the table means a **baseline for benchmarking and requirement verification**, not a universal default for every cluster. RF, DC counts, network latencies, repair cadence, and write rates must all be checked first.
 
-### 13.2. Chọn read CL và write CL cùng nhau
+### 13.2. Choose Read CL and Write CL Together
 
-Sai lầm phổ biến là service ghi `ONE` vì nhanh, rồi một endpoint được đổi lên `QUORUM` và kỳ vọng “tự động thấy mọi ghi thành công ngay”.
+A common mistake is writing at `ONE` for speed, then bumping one endpoint's read to `QUORUM` expecting to "automatically see every successful write immediately."
 
-Với RF3, `W=1` và `R=2` cho tổng 3, **không bắt buộc giao nhau**. Nếu ghi chưa replicate đủ, read quorum có thể vẫn không thấy ghi ấy. Phải thiết kế cả cặp W/R và phạm vi đọc/ghi tương ứng.
+With RF3, `W=1` and `R=2` sum to 3—**no guaranteed overlap**. If a write has not replicated far enough yet, a read quorum can still miss it. Design W/R pairs and their operational scopes together.
 
-### 13.3. Tách đường đọc theo contract
+### 13.3. Separate Read Paths by Contract
 
-Một service có thể cung cấp:
+A service can expose distinct contracts:
 
 ~~~text
-GET /events/recent        -> cho phép eventual consistency, LOCAL_ONE
-GET /events/confirmed     -> yêu cầu mức đọc cao hơn, LOCAL_QUORUM
-GET /events/after-write   -> LOCAL_QUORUM cùng DC + checkpoint/version
-GET /events/cross-region  -> cần thiết kế đường dữ liệu toàn vùng riêng
+GET /events/recent        -> eventual consistency allowed, LOCAL_ONE
+GET /events/confirmed     -> stronger read guarantee, LOCAL_QUORUM
+GET /events/after-write   -> LOCAL_QUORUM same DC + checkpoint/version
+GET /events/cross-region  -> requires dedicated cross-region data path
 ~~~
 
-Không nên expose `consistencyLevel=ANY|ONE|ALL` tự do cho người dùng mà không có kiểm soát; nó ảnh hưởng chi phí, độ mới và availability. Nếu cần endpoint “fresh”, hợp đồng phải mô tả điều kiện đảm bảo và lỗi khi không thể đáp ứng.
+Avoid exposing arbitrary `consistencyLevel=ANY|ONE|ALL` toggles directly to users; it impacts cost, freshness, and availability. If a "fresh" endpoint is offered, its contract must specify both guarantees and failure responses when guarantees cannot be met.
 
-## 14. Đo hiệu năng và quan sát mức nhất quán
+## 14. Benchmarking Performance and Observing Consistency
 
-### 14.1. Những số liệu cần có
+### 14.1. Metrics You Need
 
-| Nhóm metric | Câu hỏi |
+| Metric group | Questions |
 |---|---|
-| Read/write latency p50/p95/p99 theo CL | `LOCAL_QUORUM` có vượt latency SLA khi replica chậm? |
-| Read/write timeout/failure/unavailable theo CL | Có đang thiếu replica hoặc quá tải coordinator? |
-| Node và DC health, tình trạng rack | Các miền lỗi có còn đủ replica để đạt quorum? |
-| Pending hints, hint delivery/drop | Replica nào bỏ lỡ writes và có được bắt kịp? |
-| Repair success/failure, repair backlog | Dữ liệu có hội tụ theo chính sách vận hành? |
-| Commit log/disk space, GC, compaction | Thành công về CL có đang bị I/O bottleneck? |
-| Tombstone warnings, partition size | TTL/delete và thiết kế partition có gây đọc chậm? |
-| Driver in-flight requests, pool saturation, retries | Latency phía ứng dụng xuất phát từ network/queue hay server? |
-| Cross-DC traffic/replication delay | Thời gian nhìn thấy ghi ở vùng khác có đáp ứng SLA? |
-| Unknown write outcomes và reconciliations | Retry có tạo hai event hoặc bỏ sót event không? |
+| Read/write latency p50/p95/p99 by CL | Does `LOCAL_QUORUM` breach latency SLAs when a replica is slow? |
+| Read/write timeouts/failures/unavailables by CL | Are replicas missing or coordinators overloaded? |
+| Node/DC health, rack status | Do failure domains still leave enough replicas for quorum? |
+| Pending hints, hint delivery/drops | Which replicas missed writes and are they catching up? |
+| Repair success/failure, repair backlog | Is data converging per operational policy? |
+| Commit log/disk space, GC, compaction | Is CL success hiding an I/O bottleneck? |
+| Tombstone warnings, partition sizes | Are TTL/deletes and partition design slowing reads? |
+| Driver in-flight requests, pool saturation, retries | Does client latency stem from queues/network or servers? |
+| Cross-DC traffic/replication delay | Does inter-region write visibility meet SLAs? |
+| Unknown write outcomes and reconciliations | Are retries creating duplicate events or dropping events? |
 
-Không dùng token, raw primary key hoặc ID khách hàng làm metric labels có cardinality vô hạn. Ghi trace/correlation ID đã xử lý, tên loại operation và CL là đủ cho nhiều phân tích hiệu năng.
+Never use tokens, raw primary keys, or customer IDs as unbounded-cardinality metric labels. Sanitized trace/correlation IDs, operation names, and CL suffice for most performance analysis.
 
-### 14.2. Benchmark cùng workload, cùng topology
+### 14.2. Benchmark on the Same Workload and Topology
 
-Một thử nghiệm công bằng giữa `LOCAL_ONE` và `LOCAL_QUORUM` nên:
+A fair comparison between `LOCAL_ONE` and `LOCAL_QUORUM` should:
 
-1. Giữ ổn định dataset, RF, index/table schema, kích thước partition, client concurrency và tải nền.
-2. Đo cả **latency** và **tỉ lệ kết quả stale/độ mới mong đợi**, không chỉ throughput.
-3. Thử khi tất cả node khỏe và khi một replica bị chậm/mất.
-4. Xét traffic đồng thời với compaction, repair và large partition.
-5. Thử đường mạng thật khi multi-DC; latency WAN giả lập trong unit test thường không đủ.
+1. Hold dataset, RF, table/index schemas, partition sizes, client concurrency, and background load constant.
+2. Measure both **latency** and **stale-read rate / freshness**, not just throughput.
+3. Test both with all nodes healthy and with one replica degraded or down.
+4. Run traffic alongside active compaction, repair, and large partitions.
+5. Test real network links for multi-DC; simulated WAN latency in unit tests rarely captures real behavior.
 
-Không dùng 10 rows trên một Cassandra node RF1 để kết luận sự khác biệt CL cho cluster production RF3 đa rack.
+Never extrapolate CL behavior on a 10-row RF1 single-node dev box to a multi-rack RF3 production cluster.
 
-## 15. Kiểm thử tính nhất quán và sự cố
+## 15. Testing Consistency and Faults
 
-### 15.1. Ma trận kiểm thử
+### 15.1. Test Matrix
 
-| Kịch bản | Thiết lập | Kết quả cần xác minh |
+| Scenario | Setup | Outcome to verify |
 |---|---|---|
-| RF3/ONE | Ghi ở ONE, đọc ONE từ replica khác trước khi hội tụ | Có thể quan sát stale theo mô hình; app không hứa RYW vô điều kiện |
-| RF3/LOCAL_QUORUM | Ghi+đọc quorum cùng DC, không có write đồng thời | Ghi đã ACK được quan sát theo phạm vi kỳ vọng; test trên cluster thật |
-| Mất một replica | DC RF3, một replica không đáp ứng | `LOCAL_QUORUM` còn có thể thành công với hai replica khỏe |
-| Mất hai replica | DC RF3, chỉ còn một replica | `LOCAL_QUORUM` không đủ replica; app trả lỗi đúng, không hạ CL ngầm |
-| RF2/QUORUM | RF2, một replica down | Không đạt quorum; hiểu rằng quorum là 2 |
-| Hai DC local quorum | Write ở DC1, ngay lập tức read DC2 | Có thể chưa đọc thấy; không áp công thức quorum riêng DC cho toàn vùng |
-| EACH_QUORUM write | DC1 và DC2 RF3, một DC bị gián đoạn | Không đủ quorum trong DC bị lỗi, write có thể thất bại |
-| QUORUM toàn cục | Hai DC RF3, yêu cầu 4 ACK | Đo latency xuyên DC và phản hồi khi DC khác chậm |
-| Timeout sau ghi | Chặn response sau khi quorum đã ghi | Client ghi nhận UNKNOWN, dùng eventId/requestId để đối soát |
-| Retry cùng event ID | Gửi lại insert cùng primary key/payload | Không tạo hai event logic hoặc hai side effects |
-| LWT hai contender | Cùng claim một `(tenantId, username)` | Không hai owner cùng thắng trong phạm vi serial consensus phù hợp |
-| Ghi đồng thời khác timestamp | Hai writer ghi cùng cell | Kết quả theo timestamp semantics; không phụ thuộc thứ tự HTTP |
-| Replica down lâu | Tắt replica quá cửa sổ hint rồi bật lại | Repair theo quy trình mới giúp hội tụ, không trông đợi hints mãi mãi |
-| TTL/delete/tombstone | Xóa khi replica không sẵn sàng lâu | Không có dữ liệu hồi sinh theo chính sách repair/grace đã kiểm chứng |
-| Thay RF/topology | Tăng RF hoặc thêm rack/node | Dữ liệu mới được đồng bộ đầy đủ sau các bước vận hành, không chỉ đổi metadata |
+| RF3/ONE | Write at ONE, read ONE from another replica before convergence | Stale reads observable per model; app never promises unconditional RYW |
+| RF3/LOCAL_QUORUM | Quorum read+write in same DC, no concurrent writes | ACKed writes observed within expected scope on real cluster |
+| One replica lost | RF3 DC, one replica unresponsive | `LOCAL_QUORUM` still succeeds with two healthy replicas |
+| Two replicas lost | RF3 DC, only one replica left | `LOCAL_QUORUM` fails CL; app returns error cleanly without silent CL downgrade |
+| RF2/QUORUM | RF2, one replica down | Quorum unattainable; confirm quorum of 2 |
+| Two-DC local quorum | Write in DC1, immediately read in DC2 | May not yet be visible; never apply single-DC quorum math globally |
+| EACH_QUORUM write | DC1 and DC2 RF3, one DC disrupted | Affected DC lacks quorum; write fails |
+| Global QUORUM | Two DCs RF3, requires 4 ACKs | Measure cross-DC latency and reaction when remote DC lags |
+| Post-write timeout | Drop response after quorum writes | Client records UNKNOWN, reconciles via eventId/requestId |
+| Same-event-ID retry | Replay insert with identical primary key/payload | Does not create two logical events or duplicate side effects |
+| Competing LWT contenders | Concurrent claims on same `(tenantId, username)` | Never allows two winners within appropriate serial consensus scope |
+| Concurrent writes, different timestamps | Two writers hit same cell | Result follows timestamp semantics, not HTTP arrival order |
+| Long-down replica | Stop replica past hint window, then restart | Scheduled repair converges data rather than expecting hints forever |
+| TTL/delete/tombstones | Delete while replica offline long-term | No zombie data under verified repair/grace policy |
+| RF/topology change | Raise RF or add racks/nodes | Historical data syncs properly via ops steps, not metadata alone |
 
-### 15.2. Integration test thay vì mock driver
+### 15.2. Integration Tests Over Driver Mocks
 
-Unit test có thể xác minh Java code đặt `LOCAL_QUORUM` hoặc `LOCAL_ONE` đúng vào statement, validation bucket và quyết định retry. Nhưng **mock `CqlSession` không chứng minh quorum thật** hoặc khả năng chịu lỗi.
+Unit tests can verify Java code sets `LOCAL_QUORUM` or `LOCAL_ONE` on statements, validates buckets, and controls retry flags. However, **mocking `CqlSession` never proves real quorum** or fault tolerance.
 
-Để kiểm thử replication:
+To test replication properly:
 
-- Dùng cluster Cassandra thử có đủ node/rack/DC mô phỏng đúng topology và RF.
-- Chủ động gây chậm/mất một hoặc nhiều replica rồi đo response và số ACK thực tế qua công cụ phù hợp.
-- Thực hiện ghi, đọc ở nhiều CL và nhiều DC, theo dõi dữ liệu trên các replica sau khi khôi phục.
-- Kiểm tra failover, timeout client, retry của prepared statements và consistency của kết quả.
-- Tách test đúng dữ liệu/consistency khỏi test hiệu năng; một cluster giả lập ít tài nguyên không thay thế benchmark production.
+- Use a test Cassandra cluster with enough nodes/racks/DCs to simulate your actual topology and RF.
+- Actively inject latency or kill one or more replicas and measure responses and actual ACKs with appropriate tools.
+- Execute writes and reads across CLs and DCs, inspecting replica contents after recovery.
+- Verify failovers, client timeouts, prepared-statement retries, and result consistency.
+- Separate correctness/consistency tests from performance benchmarks; a resource-starved test cluster does not replace production capacity testing.
 
-**Không chạy thử gây lỗi node, thay RF hay repair nặng trên production chỉ để chứng minh ví dụ trong bài.** Các thao tác này thuộc môi trường thử và kế hoạch vận hành được phê duyệt.
+**Never kill nodes, alter RF, or run heavy repairs on production just to demonstrate examples from this lesson.** Those belong in test environments and approved operational plans.
 
-## 16. Bài tập tình huống có đáp án định hướng
+## 16. Case-Study Exercises with Guided Answers
 
-### Bài tập 1 — Tính quorum của RF=5
+### Exercise 1 — Calculating Quorum for RF=5
 
-Một datacenter có RF=5. Đọc và ghi `LOCAL_QUORUM` cần bao nhiêu replica phản hồi? Nếu mất hai replica thì còn khả dụng không?
+A datacenter has RF=5. How many replicas must respond for `LOCAL_QUORUM` reads and writes? If two replicas go down, is it still available?
 
-**Đáp án định hướng:** `floor(5/2)+1=3`. Khi còn ba replica khỏe, quorum **có thể** đạt nếu chúng trả lời trong deadline. Mất thêm một replica thì chỉ còn hai, không đạt CL quorum.
+**Guided answer:** `floor(5/2)+1=3`. With three healthy replicas remaining, quorum **can** be reached if they respond within the deadline. Losing one more leaves two, failing quorum CL.
 
-### Bài tập 2 — Vì sao W=1, R=2 không đủ với RF3?
+### Exercise 2 — Why Is W=1, R=2 Insufficient for RF3?
 
-Ứng dụng ghi `ONE` rồi lập tức đọc `QUORUM` và kỳ vọng chắc chắn thấy ghi. Hãy tìm hai tập replica không giao nhau.
+An application writes at `ONE`, immediately reads at `QUORUM`, and expects to always see its write. Identify two non-overlapping replica sets.
 
-**Đáp án định hướng:** Write có thể chỉ được A xác nhận; read từ B và C nên `W+R=1+2=3` không lớn hơn RF=3. Không có giao nhau bắt buộc. Muốn yêu cầu đó cần thiết kế W/R và phạm vi rõ hơn, thường xem xét quorum cho cả ghi và đọc.
+**Guided answer:** The write may be confirmed solely by A, while the read queries B and C; `W+R=1+2=3` is not greater than RF=3. Overlap is not guaranteed. Achieving that guarantee requires stronger W/R pairing and clearer scope, typically quorum for both writes and reads.
 
-### Bài tập 3 — LOCAL_QUORUM xuyên hai datacenter
+### Exercise 3 — LOCAL_QUORUM Across Two Datacenters
 
-DC1 và DC2 đều có RF3. API ghi `LOCAL_QUORUM` ở DC1, rồi người dùng ngay lập tức truy cập app tại DC2 và đọc `LOCAL_QUORUM`. Có chắc thấy giá trị mới không?
+Both DC1 and DC2 have RF3. The API writes `LOCAL_QUORUM` in DC1, and the user immediately hits the app in DC2 reading at `LOCAL_QUORUM`. Is seeing the new value guaranteed?
 
-**Đáp án định hướng:** Không. DC1 quorum và DC2 quorum là hai tập riêng; replication có thể trễ. Cần routing theo phiên, mốc version, global quorum strategy hoặc cơ chế đồng bộ phù hợp với SLA.
+**Guided answer:** No. DC1 quorum and DC2 quorum are disjoint replica sets; replication may lag. You need sticky routing, version markers, a global quorum strategy, or a sync mechanism matching your SLA.
 
-### Bài tập 4 — Write timeout và retry
+### Exercise 4 — Write Timeout and Retry
 
-Java gửi event `E-19` ở `LOCAL_QUORUM` nhưng gặp timeout. API tạo `eventId` mới rồi gửi lại. Có thể sai ở đâu?
+Java sends event `E-19` at `LOCAL_QUORUM` and hits a timeout. The API generates a new `eventId` and retries. What can go wrong?
 
-**Đáp án định hướng:** Request đầu có thể đã được một hoặc đủ replica ghi, nhưng ACK bị mất. ID mới tạo row thứ hai. Giữ event ID/request ID ổn định, dùng ledger/reconciliation/idempotency và phân biệt unknown outcome với thất bại chắc chắn.
+**Guided answer:** The initial request may already have written to one or enough replicas with the ACK lost. A new ID creates a second row. Keep event IDs/request IDs stable, use a ledger/reconciliation/idempotency, and distinguish unknown outcomes from definite failures.
 
-### Bài tập 5 — Vì sao `ALL` không đủ bảo vệ chuyển trạng thái?
+### Exercise 5 — Why Is `ALL` Insufficient to Guard State Transitions?
 
-Hai worker cùng ghi `status=PAID` và `status=CANCELLED` lên một đơn, mỗi lệnh `ALL`, timestamp khác nhau. `ALL` có ngăn transition sai không?
+Two workers concurrently write `status=PAID` and `status=CANCELLED` to an order, each using `ALL`, with different timestamps. Does `ALL` prevent an invalid transition?
 
-**Đáp án định hướng:** Không. `ALL` tăng ngưỡng replica ACK, không áp quy tắc business transition hoặc thứ tự giao dịch. Cassandra có semantics timestamp; nếu cần kiểm tra state/version trước update, cần LWT hoặc mô hình coordinator/authority khác phù hợp.
+**Guided answer:** No. `ALL` raises the replica ACK threshold; it does not enforce business transition rules or transaction ordering. Cassandra uses timestamp semantics; validating state/version before updating requires LWT or another coordinator/authority model.
 
-### Bài tập 6 — Hinted handoff có thay repair không?
+### Exercise 6 — Does Hinted Handoff Replace Repair?
 
-Replica C ngừng hoạt động quá lâu, hints hết hạn; C trở lại. Liệu chỉ chờ một lần đọc `ONE` có đảm bảo toàn bộ dữ liệu trên C được phục hồi không?
+Replica C stays offline past the hint expiration window and then rejoins. Will a single `ONE` read ensure all data on C recovers?
 
-**Đáp án định hướng:** Không. Hints và read repair có giới hạn; cần anti-entropy repair theo kế hoạch, kiểm soát tombstones/`gc_grace_seconds` và kiểm tra dữ liệu thực.
+**Guided answer:** No. Hints and read repair have strict limits; scheduled anti-entropy repair, tombstone/`gc_grace_seconds` management, and real data verification are required.
 
-### Bài tập 7 — RF=2 và khả năng chịu lỗi
+### Exercise 7 — RF=2 and Fault Tolerance
 
-Một đội chọn RF2 vì “quorum 2 nghĩa là cần hai node, nhanh hơn RF3”. Khi mất một node, ứng dụng còn bao nhiêu khả năng đạt `QUORUM`?
+A team chooses RF2 because "quorum 2 means needing two nodes, faster than RF3." If one node is lost, how likely is the application to satisfy `QUORUM`?
 
-**Đáp án định hướng:** RF2 quorum là 2, nên mất một node thì không đủ quorum. RF3 quorum=2 thường chịu một replica down trong phạm vi DC nếu các node còn lại khỏe; cần đánh giá dung lượng và failure domains.
+**Guided answer:** With RF2, quorum is 2, so losing one node breaks quorum. RF3 has quorum=2 and typically survives one offline replica within a DC if the others stay healthy; evaluate capacity and failure domains accordingly.
 
-### Bài tập 8 — LWT có giải quyết mọi invariant không?
+### Exercise 8 — Does LWT Solve Every Invariant?
 
-Service tạo claim username bằng `IF NOT EXISTS` rồi ghi profile vào partition khác. Claim thành công nhưng process crash trước khi ghi profile. Có thể nói đã có transaction nguyên tử hai bảng không?
+A service claims a username with `IF NOT EXISTS` and then writes the user profile into another partition. The claim succeeds, but the process crashes before writing the profile. Can we claim an atomic two-table transaction occurred?
 
-**Đáp án định hướng:** Không. LWT bảo vệ conditional write trong phạm vi hỗ trợ; hai partition không tự cùng commit. Cần saga/recovery/idempotency và quy trình đối soát claim mồ côi.
+**Guided answer:** No. LWT guards the conditional write within its supported scope; two partitions do not commit atomically together. You need sagas, recovery, idempotency, and reconciliation for orphaned claims.
 
-### Bài tập 9 — Chọn CL cho API có hai SLA
+### Exercise 9 — Choosing CL for an API with Two SLAs
 
-Màn hình dashboard cho phép dữ liệu trễ 10 giây, còn endpoint vừa gửi event cần đọc thấy chính event ấy trong DC1. Bạn có đặt cùng `LOCAL_ONE` cho mọi request không?
+A dashboard tolerates 10-second data lag, whereas an endpoint immediately following event submission must read back that event in DC1. Should you set `LOCAL_ONE` across all requests?
 
-**Đáp án định hướng:** Không nhất thiết. Dashboard có thể cân nhắc `LOCAL_ONE` nếu chấp nhận stale và có quy trình cập nhật. Endpoint cần RYW có thể cần `LOCAL_QUORUM` cho read/write cùng DC với mốc event/version, không có bất thường cạnh tranh. Đo SLA/latency và xác minh thực nghiệm.
+**Guided answer:** Not necessarily. The dashboard can use `LOCAL_ONE` if stale reads are acceptable and update paths exist. The endpoint needing RYW likely requires `LOCAL_QUORUM` for both reads and writes in the same DC paired with event/version markers and no competing anomalies. Measure SLAs/latency and verify empirically.
 
-## 17. Checklist áp dụng khi thiết kế Java/Cassandra
+## 17. Java/Cassandra Design Checklist
 
-1. **Partition key:** dữ liệu được phân bố dựa trên khóa nào? Mọi contender cùng một logical record có truy cập cùng partition/key không?
-2. **RF:** mỗi DC có bao nhiêu full replicas và có đủ rack/failure domains để phân tán thật không?
-3. **Strategy:** keyspace dùng `NetworkTopologyStrategy` phù hợp tên DC và topology chưa?
-4. **CL cho ghi:** yêu cầu một replica, quorum tại DC, toàn cluster hay quorum mỗi DC? Hợp đồng RPO có chấp nhận kết quả đó không?
-5. **CL cho đọc:** read CL có được chọn cùng write CL và cùng phạm vi DC chưa? Có hứa RYW/monotonic reads không?
-6. **Quorum math:** đã tính `R+W>RF` cho **đúng tập replica** chưa; có nhớ nó không bảo đảm linearizability với ghi cạnh tranh/timestamp không?
-7. **Multi-DC:** nếu người dùng chuyển vùng sau ghi, có session routing, version barrier hoặc ngưỡng xác nhận xuyên DC được kiểm chứng chưa?
-8. **LWT:** với unique claim/CAS, có dùng `IF NOT EXISTS` hoặc điều kiện phù hợp, chọn regular + serial consistency và xử lý `wasApplied=false`/timeout đúng chưa?
-9. **Retry:** sự kiện có event/request ID ổn định không? Counter/TTL/external side effects có bị áp dụng lặp sau timeout không?
-10. **Durability:** `durable_writes`, commit log, replication, backup, restore và RPO/RTO được hiểu khác CL chưa?
-11. **Repair:** hinted handoff, read repair, anti-entropy repair, topology change và tombstone grace có kế hoạch vận hành không?
-12. **Performance:** đã đo p95/p99 theo CL, load khi mất replica, cross-DC WAN, compaction/repair và timeout chưa?
-13. **Authorization:** tenant/record scope ở API và CQL đã được kiểm soát? Consistency không thay thế phân quyền.
-14. **Monitoring:** biết khi nào node không đủ quorum, hints backlog, repair fail, data divergence hoặc unknown write outcome không?
+1. **Partition key:** Which key distributes the data? Do all contenders for the same logical record hit the same partition/key?
+2. **RF:** How many full replicas exist per DC, and are there enough racks/failure domains for true isolation?
+3. **Strategy:** Does the keyspace use `NetworkTopologyStrategy` matching actual DC names and topology?
+4. **Write CL:** Does the operation need one replica, local DC quorum, global quorum, or per-DC quorum? Does the RPO contract permit it?
+5. **Read CL:** Was read CL chosen alongside write CL and matching DC scope? Does the API promise RYW or monotonic reads?
+6. **Quorum math:** Did you check `R+W>RF` over the **exact same replica set**, keeping in mind it does not guarantee linearizability under concurrent writes/clock skew?
+7. **Multi-DC:** If users switch regions after writing, is there verified sticky routing, a version barrier, or cross-DC confirmation?
+8. **LWT:** For unique claims/CAS, are you using `IF NOT EXISTS` or proper conditions, setting both regular and serial CL, and handling `wasApplied=false`/timeouts cleanly?
+9. **Retries:** Do events carry stable event/request IDs? Are counters, TTLs, or external side effects protected from duplicate execution after timeouts?
+10. **Durability:** Are `durable_writes`, commit log, replication, backups, restore, and RPO/RTO kept conceptually separate from CL?
+11. **Repair:** Are hinted handoff, read repair, anti-entropy repair, topology changes, and tombstone grace periods covered in operational plans?
+12. **Performance:** Did you benchmark p95/p99 per CL, degraded-replica load, cross-DC WAN, compaction/repair, and timeouts?
+13. **Authorization:** Are tenant and record scopes enforced at the API and CQL layers? Consistency never replaces authorization.
+14. **Monitoring:** Can you detect unmet quorum, hint backlogs, failed repairs, data divergence, and unknown write outcomes?
 
-**Kết luận:** Cassandra phân phối dữ liệu theo partition và nhân bản dựa trên replication factor của keyspace, còn **consistency level là mức xác nhận của mỗi thao tác đọc/ghi**. Với RF3 trong một DC, `LOCAL_QUORUM` thường cần hai replica; với hai DC RF3 mỗi nơi, `QUORUM` toàn cục cần bốn replica, còn `LOCAL_QUORUM` chỉ cần hai replica tại DC của coordinator. Công thức `R+W>RF` giúp giải thích giao nhau nhưng không tự tạo transaction tuyến tính hóa, chống ghi đồng thời hoặc bảo đảm read-your-writes xuyên DC. Ứng dụng Java cần chọn CL theo đúng nghiệp vụ, cấu hình driver/topology, giữ idempotency khi timeout và có repair/backup/kiểm thử lỗi — khi ấy mới biến replication thành một thiết kế nhất quán có thể vận hành.
+**Conclusion:** Cassandra distributes data by partition and replicates per keyspace replication factor, while **consistency level sets the per-operation read/write confirmation threshold**. With RF3 in one DC, `LOCAL_QUORUM` requires two replicas; with two RF3 DCs, global `QUORUM` requires four replicas while `LOCAL_QUORUM` needs two in the coordinator's DC. The `R+W>RF` formula explains overlap but does not automatically yield linearizable transactions, block concurrent overwrites, or guarantee cross-DC read-your-writes. A Java application must align CL with business requirements, configure driver topology properly, preserve idempotency across timeouts, and back everything with operational repair, backups, and fault tests—only then does replication become an operable, consistent design.

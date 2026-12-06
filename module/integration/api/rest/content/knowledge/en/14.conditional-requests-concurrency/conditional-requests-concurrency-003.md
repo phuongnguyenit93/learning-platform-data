@@ -1,26 +1,26 @@
-# If-Match để ngăn ghi đè trạng thái đã thay đổi
+# If-Match to Prevent Overwriting Modified State
 
-## 1. Mục tiêu và bối cảnh
+## 1. Objectives and Context
 
-Trong module **INTEGRATION_API_REST**, người học thiết kế REST API theo tài nguyên, URI, phương thức HTTP, mã trạng thái, hợp đồng dữ liệu rõ ràng; đồng thời thực hành cache, idempotency, phân quyền, OpenAPI và kiểm thử với Java/Spring hoặc công nghệ tương đương. Chương **Điều kiện và đồng thời** tập trung vào tình huống nhiều client cùng đọc rồi chỉnh sửa một resource.
+In the **INTEGRATION_API_REST** module, learners design REST APIs around resources, URIs, HTTP methods, status codes, and clear data contracts; they also practice caching, idempotency, authorization, OpenAPI, and testing with Java/Spring or equivalent technologies. The **Conditionals and Concurrency** chapter focuses on scenarios where multiple clients concurrently read and edit a resource.
 
-**If-Match** là một **HTTP conditional request header**. Nó yêu cầu server chỉ thực hiện phương thức được gửi khi biểu diễn hiện tại của tài nguyên đích thỏa điều kiện entity tag (ETag) mà client cung cấp. Trong trường hợp phổ biến nhất, client đưa **strong ETag** vừa nhận từ GET vào If-Match khi PUT, PATCH hoặc DELETE để tránh sửa/xóa một phiên bản đã bị người khác thay đổi.
+**If-Match** is an **HTTP conditional request header**. It asks the server to execute the requested method only when the current representation of the target resource satisfies an entity tag (ETag) precondition supplied by the client. Most commonly, the client puts the **strong ETag** received from a GET into `If-Match` on PUT, PATCH, or DELETE to avoid modifying or deleting a version already changed by someone else.
 
-Sau bài học, bạn sẽ có thể:
+After this lesson, you will be able to:
 
-- Mô tả **lost update** và lý do đọc rồi ghi không có điều kiện gây mất thay đổi.
-- Hiểu ETag là validator của **biểu diễn tài nguyên**, không phải mật khẩu hay quyền truy cập.
-- Dùng đúng **If-Match**, strong comparison, danh sách entity tag và giá trị đặc biệt **\***.
-- Chọn mã **412 Precondition Failed**, **428 Precondition Required**, **409 Conflict** và các mã 2xx phù hợp.
-- Phối hợp kiểm tra HTTP precondition với **optimistic concurrency control** và thao tác nguyên tử trong CSDL.
-- Tách vấn đề cạnh tranh phiên bản khỏi xác thực, phân quyền, idempotency và các xung đột nghiệp vụ.
-- Viết API Java/Spring có ETag, xử lý If-Match, mô tả OpenAPI 3.1 và kiểm thử tình huống hai client cùng sửa.
+- Describe **lost updates** and why unconditioned read-then-write flows lose changes.
+- Understand ETag as a validator of a **resource representation**, not a password or access permission.
+- Properly use **If-Match**, strong comparison, entity tag lists, and the special value **\***.
+- Choose **412 Precondition Failed**, **428 Precondition Required**, **409 Conflict**, and appropriate 2xx codes.
+- Coordinate HTTP precondition checks with **optimistic concurrency control** and atomic database operations.
+- Separate version contention from authentication, authorization, idempotency, and business conflicts.
+- Implement a Java/Spring API with ETags, `If-Match` handling, OpenAPI 3.1 specs, and tests for two clients editing concurrently.
 
-**Tình huống xuyên suốt:** nhân viên Lan và Minh cùng chỉnh sửa bản nháp tài liệu trong một hệ thống quản lý hợp đồng. Lan mở bản v7. Minh lưu bản v8. Nếu Lan lưu lại toàn bộ nội dung cũ mà API không kiểm tra phiên bản, nội dung mới của Minh có thể bị ghi đè mà không được cảnh báo.
+**Running scenario:** employees Lan and Minh are concurrently editing a document draft in a contract management system. Lan opens version v7. Minh saves version v8. If Lan submits the entire old content and the API does not check the version, Minh's new content can be silently overwritten without warning.
 
-## 2. Lost update: lỗi xảy ra dù mỗi request đều hợp lệ
+## 2. Lost Update: A Bug That Occurs Even When Every Request Is Valid
 
-Hãy xem luồng chỉ dùng GET và PUT thông thường:
+Consider a flow using only ordinary GET and PUT:
 
 ~~~mermaid
 sequenceDiagram
@@ -35,29 +35,29 @@ sequenceDiagram
     M->>S: GET /documents/d-101
     S-->>M: 200 body v7
     M->>S: PUT title B
-    S->>DB: Ghi phiên bản 8
+    S->>DB: Write version 8
     S-->>M: 200 OK
-    L->>S: PUT title C từ bản v7
-    S->>DB: Ghi đè thành title C
+    L->>S: PUT title C from v7
+    S->>DB: Overwrite with title C
     S-->>L: 200 OK
-    Note over DB: Sửa đổi của Minh bị mất
+    Note over DB: Minh's edit is lost
 ~~~
 
-Vấn đề không nằm ở việc client gửi JSON sai. Cả Lan và Minh có thể được xác thực, có quyền chỉnh sửa và gửi dữ liệu hợp lệ. Lỗi xuất hiện vì server không kiểm tra **Lan đang dựa vào trạng thái nào** khi yêu cầu thay đổi.
+The issue is not that the client sent malformed JSON. Both Lan and Minh may be authenticated, authorized to edit, and sending valid payloads. The bug happens because the server never checks **which state Lan based her edit on** when requesting the change.
 
-**Lost update** là tình huống một cập nhật muộn ghi đè một cập nhật trước đó mà client không nhận biết hoặc chấp nhận rõ ràng. Đây là vấn đề đặc biệt nguy hiểm khi:
+A **lost update** occurs when a later update overwrites an earlier update without the client realizing or explicitly accepting it. This is particularly dangerous when:
 
-- Dùng **PUT** thay thế cả biểu diễn tài nguyên.
-- Dùng **PATCH** cập nhật những trường mà người khác cũng có thể chỉnh sửa.
-- Dùng **DELETE** để xóa resource vừa được cập nhật hoặc thay đổi trạng thái.
-- Nhiều dịch vụ, background job hoặc trình duyệt chạy song song.
-- Một request bị timeout và client gửi lại khi trạng thái đã thay đổi.
+- Using **PUT** to replace the entire resource representation.
+- Using **PATCH** to update fields that others may also edit.
+- Using **DELETE** to delete a resource that was just updated or changed state.
+- Multiple services, background jobs, or browsers run concurrently.
+- A request times out and the client retries after the state has changed.
 
-Nếu client có thể gửi lại phiên bản đã đọc, server có thể phát hiện rằng **bản client đang dựa vào đã lỗi thời** thay vì âm thầm ghi đè.
+If the client can send back the version it read, the server can detect that **the version the client is basing its write on is stale** instead of silently overwriting it.
 
-## 3. ETag là gì và được phát hành ở đâu?
+## 3. What Is an ETag and Where Is It Issued?
 
-**ETag** là response header chứa một **entity tag** do server tạo để xác định phiên bản/biến thể của biểu diễn. Về mặt cú pháp HTTP, entity tag đặt trong dấu ngoặc kép:
+**ETag** is a response header containing an **entity tag** generated by the server to identify a version/variant of a representation. In HTTP syntax, an entity tag is enclosed in double quotes:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -73,34 +73,34 @@ Cache-Control: private, no-cache
 }
 ~~~
 
-**ETag không nhất thiết bằng cột version trong DB.** Nó có thể dựa trên version nội bộ, hash của biểu diễn, generation ID hoặc cơ chế riêng của origin server. Vấn đề quan trọng là ETag phản ánh **đúng sự thay đổi có ý nghĩa đối với biểu diễn** mà nó xác định.
+**An ETag does not necessarily equal the DB version column.** It can be derived from an internal version, a representation hash, a generation ID, or an origin-specific mechanism. What matters is that the ETag reflects **meaningful changes to the representation** it identifies.
 
-| Khái niệm | Dùng để làm gì? | Điều không được suy ra |
+| Concept | What Is It Used For? | What Must Not Be Assumed |
 | --- | --- | --- |
-| DB version | Hỗ trợ optimistic concurrency trong persistence | Không tự tạo ETag chuẩn HTTP |
-| ETag | Validator cho biểu diễn HTTP | Không phải token xác thực |
-| **If-Match** | Chỉ thực hiện yêu cầu nếu validator hiện tại thỏa điều kiện | Không tự bảo đảm phân quyền hay transaction nguyên tử |
-| If-None-Match | Điều kiện dựa trên biểu diễn **không** khớp; phổ biến cho GET cache validation | Không thay thế If-Match khi muốn bảo vệ phiên bản cũ |
-| Last-Modified | Thời điểm biến đổi gần nhất được công bố | Không phải lúc nào cũng đủ độ phân giải để tránh lost update |
+| DB version | Supports optimistic concurrency in persistence | Does not automatically produce a standard HTTP ETag |
+| ETag | Validator for an HTTP representation | Not an authentication token |
+| **If-Match** | Execute request only if current validator satisfies the condition | Does not automatically guarantee authorization or atomic transactions |
+| If-None-Match | Condition based on representation **not** matching; common for GET cache validation | Does not replace If-Match for protecting against stale versions |
+| Last-Modified | Most recent published modification timestamp | Not always granular enough to prevent lost updates |
 
-### 3.1. Strong và weak ETag
+### 3.1. Strong and Weak ETags
 
-Ví dụ hai dạng hợp lệ:
+Examples of both valid forms:
 
 ~~~http
 ETag: "document-d101-v7"
 ETag: W/"document-d101-v7"
 ~~~
 
-- **Strong ETag** không có tiền tố W/. Nó phù hợp cho **strong comparison**, dùng trong If-Match.
-- **Weak ETag** có tiền tố W/. Nó cho phép đánh giá tương đương biểu diễn yếu hơn, hữu ích với revalidation bằng If-None-Match trong những trường hợp phù hợp.
-- If-Match áp dụng **strong comparison**; hai giá trị giống nhau về chuỗi nhưng một bên có W/ **không khớp theo strong comparison**.
+- **Strong ETag** lacks the `W/` prefix. It is suitable for **strong comparison**, as used in `If-Match`.
+- **Weak ETag** carries the `W/` prefix. It permits weaker representation equivalence, useful for `If-None-Match` revalidation in appropriate cases.
+- `If-Match` applies **strong comparison**; two values with the same opaque string where one has `W/` **do not match under strong comparison**.
 
-Đừng bỏ tiền tố W/ hoặc dấu ngoặc kép để so bằng chuỗi “v7” tùy tiện. Server cần phân tích đúng cú pháp HTTP entity tag hoặc dùng thư viện hỗ trợ.
+Do not arbitrarily strip `W/` or quotes to compare a string `"v7"`. The server should parse HTTP entity tag syntax properly or use a compliant library.
 
-### 3.2. ETag gắn với representation, không chỉ bản ghi
+### 3.2. ETag Binds to a Representation, Not Merely a Record
 
-Giả sử một tài liệu có hai representation:
+Suppose a document has two representations:
 
 ~~~http
 GET /documents/d-101
@@ -112,13 +112,13 @@ GET /documents/d-101
 Accept-Language: vi
 ~~~
 
-Nếu body khác nhau theo media type/ngôn ngữ/encoding hoặc projection, chính sách ETag và **Vary** phải tương thích với các biến thể. Một DB version có thể là tín hiệu tốt, nhưng không được trả cùng một **strong ETag** cho hai representation có bytes khác nhau nếu chúng không đáp ứng điều kiện strong validator.
+If the body varies by media type, language, encoding, or projection, the ETag and **Vary** policy must align with those variants. A DB version can be a good signal, but you must not return the same **strong ETag** for two representations with different bytes if they do not satisfy strong-validator requirements.
 
-Đối với API cập nhật bằng PUT, server cần chọn rõ **ETag của biểu diễn đích nào**. Client không được lấy ETag của collection, của một projection khác hoặc của user khác rồi coi đó là validator đương nhiên cho resource đang cập nhật.
+For APIs updating via PUT, the server must clearly choose **which target representation's ETag** applies. Clients must not take the ETag of a collection, another projection, or another user and treat it as a valid validator for the resource being updated.
 
-## 4. Giao thức GET → If-Match → PUT
+## 4. The GET → If-Match → PUT Protocol
 
-Luồng chuẩn cho API chỉnh sửa một tài liệu:
+Standard flow for a document-editing API:
 
 ~~~mermaid
 sequenceDiagram
@@ -126,18 +126,18 @@ sequenceDiagram
     participant A as REST API
     participant D as Database
     C->>A: GET /documents/d-101
-    A->>D: Đọc bản hiện tại
+    A->>D: Read current version
     D-->>A: version 7
     A-->>C: 200 OK + ETag "document-d101-v7"
-    Note over C: Người dùng chỉnh sửa trên v7
+    Note over C: User edits on v7
     C->>A: PUT /documents/d-101 + If-Match v7
-    A->>A: Xác thực + quyền + điều kiện
+    A->>A: Auth + permissions + precondition
     A->>D: UPDATE ... WHERE version = 7
     D-->>A: affected = 1; version 8
     A-->>C: 200 OK + ETag "document-d101-v8"
 ~~~
 
-### 4.1. Đọc trạng thái
+### 4.1. Reading State
 
 ~~~http
 GET /api/v1/documents/d-101 HTTP/1.1
@@ -159,7 +159,7 @@ Cache-Control: private, no-cache
 }
 ~~~
 
-### 4.2. Gửi cập nhật có điều kiện
+### 4.2. Sending a Conditional Update
 
 ~~~http
 PUT /api/v1/documents/d-101 HTTP/1.1
@@ -173,11 +173,11 @@ If-Match: "document-d101-v7"
 }
 ~~~
 
-Giá trị If-Match là **ETag của resource đích mà client đã nhận**, không phải header do client tự sáng tạo một version tùy ý.
+The `If-Match` value is the **target resource's ETag that the client received**, not a header containing an arbitrary client-invented version.
 
-### 4.3. Khi điều kiện khớp
+### 4.3. When the Condition Matches
 
-Sau khi xác thực quyền và kiểm tra điều kiện, server ghi thành công:
+After verifying permissions and preconditions, the server writes successfully:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -193,11 +193,11 @@ Cache-Control: private, no-store
 }
 ~~~
 
-**200** phù hợp khi server trả biểu diễn đã cập nhật. **204 No Content** cũng có thể phù hợp nếu cập nhật thành công và API không trả content. Khi dùng PUT, quy tắc HTTP có giới hạn đối với việc gửi validator trong response nếu biểu diễn đã được biến đổi trước lúc lưu; thiết kế ví dụ cần bảo đảm ETag thực sự gắn với representation hiện tại mà server đã lưu. Không tự khẳng định đã có ETag mới nếu không xác định được biểu diễn tương ứng.
+**200** fits when the server returns the updated representation. **204 No Content** is also valid if the update succeeds and the API returns no content. When using PUT, HTTP rules restrict sending validators in the response if the representation was transformed before storage; example designs must ensure the ETag genuinely binds to the current representation stored by the server. Never claim a new ETag without knowing the corresponding representation.
 
-## 5. Khi bản ghi đã thay đổi: 412 Precondition Failed
+## 5. When the Record Has Changed: 412 Precondition Failed
 
-Giả sử Minh đã ghi version 8 trước khi Lan gửi PUT với If-Match version 7.
+Suppose Minh wrote version 8 before Lan sent her PUT with `If-Match` version 7.
 
 ~~~mermaid
 sequenceDiagram
@@ -209,12 +209,12 @@ sequenceDiagram
     M->>S: PUT + If-Match "v7"
     S-->>M: 200, ETag "v8"
     L->>S: PUT + If-Match "v7"
-    S->>S: Strong ETag v7 không khớp v8
+    S->>S: Strong ETag v7 does not match v8
     S-->>L: 412 Precondition Failed
-    Note over L: Giữ thay đổi local, đọc lại và giải quyết xung đột
+    Note over L: Keep local edits, re-read, and resolve conflict
 ~~~
 
-Một phản hồi lỗi có cấu trúc **Problem Details (RFC 9457)**:
+A structured error response using **Problem Details (RFC 9457)**:
 
 ~~~http
 HTTP/1.1 412 Precondition Failed
@@ -226,26 +226,26 @@ X-Request-Id: req-7f2a
   "type": "https://api.example.test/problems/stale-resource",
   "title": "Resource changed",
   "status": 412,
-  "detail": "Tài liệu đã được thay đổi kể từ lần đọc trước. Hãy tải phiên bản mới trước khi lưu.",
+  "detail": "The document was modified since your last read. Load the new version before saving.",
   "instance": "/api/v1/documents/d-101",
   "code": "ETAG_MISMATCH",
   "traceId": "req-7f2a"
 }
 ~~~
 
-Client nên:
+The client should:
 
-1. **Không** gửi lại y nguyên PUT có If-Match cũ theo vòng lặp vô hạn.
-2. Giữ bản chỉnh sửa cục bộ để người dùng không mất công.
-3. GET lại tài nguyên và ETag mới nếu vẫn có quyền.
-4. Hiển thị khác biệt hoặc áp dụng cơ chế merge theo nghiệp vụ.
-5. Khi người dùng xác nhận, tạo một request mới với **ETag của trạng thái mới**.
+1. **Not** resend the exact same PUT with the stale `If-Match` in an infinite loop.
+2. Keep the local edits so the user does not lose work.
+3. GET the resource again along with the new ETag if still authorized.
+4. Display differences or apply a business-appropriate merge mechanism.
+5. Once the user confirms, build a new request using **the ETag of the new state**.
 
-**412 là một kết quả bảo vệ dữ liệu**, không nhất thiết là lỗi dịch vụ. Nếu theo dõi metric, tỷ lệ 412 tăng có thể cho thấy tranh chấp khi nhiều người chỉnh sửa hoặc UI không cập nhật đủ thường xuyên.
+**412 is a data-protection outcome**, not necessarily a service failure. If tracked in metrics, a rising 412 rate may indicate multi-user editing contention or a UI that does not refresh frequently enough.
 
-## 6. Nếu API yêu cầu điều kiện mà client không gửi: 428
+## 6. If the API Requires a Precondition and the Client Omits It: 428
 
-Một API có thể quyết định: **mọi PUT/PATCH/DELETE sửa tài liệu đều phải có If-Match**. Nếu request thiếu header, dùng **428 Precondition Required** để nói rằng request phải được gửi có điều kiện.
+An API may enforce: **every PUT/PATCH/DELETE modifying a document must include `If-Match`**. If the request omits the header, use **428 Precondition Required** to indicate the request must be conditional.
 
 ~~~http
 PUT /api/v1/documents/d-101 HTTP/1.1
@@ -262,29 +262,29 @@ Content-Type: application/problem+json
   "type": "https://api.example.test/problems/precondition-required",
   "title": "Precondition required",
   "status": 428,
-  "detail": "Hãy GET tài liệu rồi gửi lại If-Match với ETag hiện tại.",
+  "detail": "Please GET the document and resend If-Match with the current ETag.",
   "code": "IF_MATCH_REQUIRED"
 }
 ~~~
 
-**Phân biệt:**
+**Distinctions:**
 
-| Trường hợp | Mã hợp lý | Nguyên nhân |
+| Case | Appropriate Code | Cause |
 | --- | --- | --- |
-| Thiếu If-Match theo chính sách bắt buộc | **428** | Chưa cung cấp precondition |
-| Có If-Match nhưng không khớp | **412** | Precondition được đánh giá là false |
-| Tài liệu bị khóa dù ETag khớp | **409** | Xung đột nghiệp vụ |
-| Không xác thực | **401** | Không có credential hợp lệ |
-| Không đủ quyền | **403** hoặc 404 theo chính sách | Authorization thất bại |
-| Resource không hiện diện/không được phép nhìn thấy | **404** trong tình huống tương ứng | Không có representation được phép |
+| Missing `If-Match` under mandatory policy | **428** | Precondition not provided |
+| `If-Match` present but mismatched | **412** | Precondition evaluated to false |
+| Document locked despite matching ETag | **409** | Business conflict |
+| Unauthenticated | **401** | No valid credentials |
+| Insufficient permissions | **403** or 404 per policy | Authorization failed |
+| Resource absent / not visible | **404** where appropriate | No permitted representation |
 
-**428 không bắt buộc với mọi REST API**. Server có thể cho phép cập nhật không điều kiện khi mô hình nghiệp vụ cho phép; khi đó cần công bố rủi ro. Nhưng một API muốn thực sự chống lost update nên thiết lập chính sách rõ thay vì hy vọng client nhớ tự gửi If-Match.
+**428 is not mandatory for every REST API.** A server may allow unconditional updates when the business model accepts them, in which case the risk should be documented. However, an API aiming to genuinely prevent lost updates should establish an explicit policy rather than hoping clients remember to send `If-Match`.
 
-Theo RFC 6585, response **428 không được lưu bởi cache**.
+Per RFC 6585, **428 responses MUST NOT be stored by caches**.
 
-## 7. If-Match chi tiết: danh sách tag, wildcard và thứ tự đánh giá
+## 7. If-Match in Detail: Tag Lists, Wildcards, and Evaluation Order
 
-Cú pháp khái niệm:
+Conceptual syntax:
 
 ~~~http
 If-Match: "v7"
@@ -292,23 +292,23 @@ If-Match: "v6", "v7"
 If-Match: *
 ~~~
 
-### 7.1. Một strong entity tag
+### 7.1. Single Strong Entity Tag
 
 ~~~http
 If-Match: "document-d101-v7"
 ~~~
 
-Điều kiện thành công nếu origin xác định representation hiện tại có strong ETag tương ứng với tag được gửi. Với resource đã đổi ETag, điều kiện thất bại.
+The condition succeeds if the origin determines the current representation has a strong ETag matching the supplied tag. If the resource's ETag has changed, the condition fails.
 
-### 7.2. Nhiều entity tag
+### 7.2. Multiple Entity Tags
 
 ~~~http
 If-Match: "document-d101-v6", "document-d101-v7"
 ~~~
 
-Theo ngữ nghĩa If-Match, phép so sánh thỏa nếu **bất kỳ** tag nào trong danh sách khớp mạnh với validator hiện tại. Đây là điều kiện OR trên các entity tag, không phải yêu cầu cả hai phải khớp.
+Per `If-Match` semantics, the comparison succeeds if **any** tag in the list strongly matches the current validator. This is a logical OR across entity tags, not a requirement that all match.
 
-Nếu API tutorial chỉ triển khai **một tag**, phải nói rõ đây là giới hạn ví dụ; không nên trình bày việc so chuỗi thủ công với một tag như một HTTP parser đầy đủ.
+If a tutorial API implements only **a single tag**, it must explicitly state that limitation; never present manual single-tag string comparison as a full HTTP parser.
 
 ### 7.3. If-Match: *
 
@@ -316,39 +316,39 @@ Nếu API tutorial chỉ triển khai **một tag**, phải nói rõ đây là g
 If-Match: *
 ~~~
 
-Giá trị **\*** yêu cầu origin có **biểu diễn hiện tại** của tài nguyên đích. Nó **không chứng minh** client đã đọc phiên bản đang hiện hữu. Vì vậy:
+The value **\*** requires the origin to have **a current representation** of the target resource. It **does not prove** the client read the existing version. Therefore:
 
-- Có thể hữu ích cho thao tác có điều kiện **resource phải tồn tại**.
-- **Không phù hợp để chống lost update** nếu mục tiêu là “chỉ ghi khi dữ liệu chưa đổi kể từ lần đọc”.
-- Khi áp dụng chính sách cần **ETag cụ thể**, API nên công bố rằng wildcard không đáp ứng yêu cầu bảo vệ phiên bản, thay vì bí mật coi **\*** như một ETag version.
+- It can be useful for operations requiring **the resource must exist**.
+- It is **unsuitable for preventing lost updates** if the goal is "write only if unchanged since I read it."
+- When enforcing a policy requiring a **specific ETag**, the API should document that wildcards do not satisfy version protection, rather than secretly treating **\*** as a versioned ETag.
 
-### 7.4. Weak tag không thỏa If-Match
+### 7.4. Weak Tags Do Not Satisfy If-Match
 
 ~~~http
 If-Match: W/"document-d101-v7"
 ~~~
 
-If-Match dùng **strong comparison**, nên weak tag không khớp dù phần opaque tag tương tự. Không bỏ tiền tố W/ để biến weak tag thành strong.
+`If-Match` uses **strong comparison**, so weak tags do not match even with the same opaque string. Never strip `W/` to turn a weak tag into a strong one.
 
-### 7.5. Đánh giá precondition ở đúng thời điểm
+### 7.5. Evaluating Preconditions at the Right Time
 
-Theo ngữ nghĩa HTTP, precondition được xem xét trong ngữ cảnh server sẽ phản hồi như thế nào khi **không có điều kiện**. Xác thực, phân quyền, tính hợp lệ cơ bản và trạng thái resource vẫn có vai trò; không buộc mọi request thất bại authentication phải trả 412 chỉ vì If-Match sai.
+Per HTTP semantics, preconditions are evaluated in the context of how the server would respond **without the condition**. Authentication, authorization, basic validity, and resource state still apply; do not force a request failing authentication to return 412 merely because `If-Match` is stale.
 
-Khi có nhiều conditional headers, HTTP có thứ tự đánh giá preconditions. Ví dụ If-Match được ưu tiên so với If-Unmodified-Since theo các điều kiện áp dụng. Trong ứng dụng, tránh tự viết một thứ tự tùy tiện hoặc ghép các điều kiện không đúng semantics.
+When multiple conditional headers appear, HTTP defines an evaluation precedence. For instance, `If-Match` takes precedence over `If-Unmodified-Since` where applicable. In applications, avoid writing an arbitrary evaluation order or combining conditions against standard semantics.
 
-## 8. If-Match và If-None-Match: cùng ETag, mục tiêu khác
+## 8. If-Match vs. If-None-Match: Same ETag, Different Goals
 
-Hai header dễ bị nhầm vì cùng nói tới ETag:
+These two headers are often confused because both operate on ETags:
 
-| Header | Phép so sánh | Mục tiêu phổ biến | Phản hồi khi không thỏa |
+| Header | Comparison | Common Goal | Response When Unsatisfied / Matched |
 | --- | --- | --- | --- |
-| **If-Match** | Strong comparison | Chống ghi đè khi PUT/PATCH/DELETE | **412** trong trường hợp thông thường |
-| **If-None-Match** | Weak comparison | GET cache validation, tránh tải body không đổi | **304** với GET/HEAD khi điều kiện false |
-| **If-None-Match: \*** | Điều kiện không có representation hiện tại | Create-if-absent cho PUT | **412** nếu resource đã có |
-| **If-Unmodified-Since** | Dựa trên thời điểm sửa | Tránh thay đổi kể từ thời điểm đã biết | **412**, nhưng kém chính xác hơn ETag |
-| **If-Modified-Since** | Dựa trên thời điểm sửa | GET revalidation | Có thể **304** với GET/HEAD |
+| **If-Match** | Strong comparison | Prevent overwrites on PUT/PATCH/DELETE | **412** in typical cases |
+| **If-None-Match** | Weak comparison | GET cache validation, avoid downloading unchanged body | **304** for GET/HEAD when condition is false |
+| **If-None-Match: \*** | Condition that no current representation exists | Create-if-absent for PUT | **412** if resource already exists |
+| **If-Unmodified-Since** | Based on modification time | Avoid overwriting since a known timestamp | **412**, though less precise than ETag |
+| **If-Modified-Since** | Based on modification time | GET revalidation | May return **304** for GET/HEAD |
 
-**Ví dụ tạo resource chỉ khi chưa tồn tại:**
+**Example creating a resource only if it does not yet exist:**
 
 ~~~http
 PUT /api/v1/documents/d-new HTTP/1.1
@@ -358,13 +358,13 @@ Content-Type: application/json
 {"title":"Tài liệu mới"}
 ~~~
 
-Nếu URI chưa có representation hiện tại và các điều kiện khác thỏa, server có thể tạo resource. Nếu URI đã có representation, precondition thất bại, thường trả **412**. Đây không phải phép thay thế cho If-Match khi cập nhật một version đã đọc.
+If the URI has no current representation and other conditions pass, the server can create the resource. If the URI already has a representation, the precondition fails, typically returning **412**. This does not replace `If-Match` when updating an already-read version.
 
-**304 Not Modified** chủ yếu liên quan conditional GET/HEAD để tiết kiệm truyền tải. Một PUT có If-Match cũ **không nên trả 304**; thông thường đó là **412**.
+**304 Not Modified** mainly pertains to conditional GET/HEAD to save bandwidth. A PUT with a stale `If-Match` **should not return 304**; it typically returns **412**.
 
-## 9. PUT, PATCH, DELETE và POST có thể dùng If-Match như thế nào?
+## 9. How Can PUT, PATCH, DELETE, and POST Use If-Match?
 
-### 9.1. PUT thay thế representation
+### 9.1. PUT Replacing a Representation
 
 ~~~http
 PUT /api/v1/documents/d-101
@@ -374,9 +374,9 @@ Content-Type: application/json
 {"title":"Bản rà soát","status":"DRAFT"}
 ~~~
 
-PUT có ngữ nghĩa tạo/thay thế trạng thái tài nguyên đích bằng biểu diễn gửi lên. Nếu server cho phép cập nhật, If-Match giúp chống việc một bản chỉnh sửa cũ thay thế bản mới.
+PUT carries create/replace semantics for the target resource state using the submitted representation. If the server permits updates, `If-Match` prevents an old edit from replacing a newer version.
 
-### 9.2. PATCH thay đổi một phần
+### 9.2. PATCH Partially Modifying a Resource
 
 ~~~http
 PATCH /api/v1/documents/d-101
@@ -386,39 +386,39 @@ Content-Type: application/merge-patch+json
 {"title":"Bản rà soát"}
 ~~~
 
-PATCH không mặc định idempotent và định dạng patch có ngữ nghĩa riêng. Dù chỉ sửa một trường, client vẫn có thể cần If-Match nếu quy tắc nghiệp vụ yêu cầu cập nhật trên một phiên bản nhất định, nhất là khi patch phụ thuộc trạng thái hiện tại.
+PATCH is not idempotent by default, and patch formats carry their own semantics. Even when updating a single field, the client may still need `If-Match` if business rules require updating against a specific version, especially when the patch depends on current state.
 
-**Lưu ý:** trường không trùng nhau có thể cập nhật song song trong một số mô hình nghiệp vụ, nhưng tự động merge cần được thiết kế và kiểm thử; không dùng PATCH làm lý do bỏ qua concurrency control.
+**Note:** non-overlapping fields may be updated concurrently in some business models, but automatic merging must be designed and tested; never use PATCH as an excuse to skip concurrency control.
 
-### 9.3. DELETE tránh xóa bản mới
+### 9.3. DELETE Avoiding Removal of a Newer Version
 
 ~~~http
 DELETE /api/v1/documents/d-101
 If-Match: "v7"
 ~~~
 
-Nếu người khác vừa sửa tài liệu thành v8, server có thể từ chối bằng **412**, tránh xóa một tài liệu mới mà client chưa xem. Xóa mềm cũng cần điều kiện version nguyên tử và ràng buộc quyền.
+If someone just updated the document to v8, the server can reject with **412**, avoiding deleting a newer document the client never saw. Soft deletes also need atomic version conditions and permission checks.
 
-### 9.4. POST trên resource có thể cần precondition
+### 9.4. POST on a Resource Can Require a Precondition
 
-If-Match là điều kiện HTTP áp vào **tài nguyên đích của request**, không bị giới hạn tuyệt đối ở PUT. Nếu POST tác động một resource có representation cần kiểm tra, server có thể hỗ trợ If-Match theo hợp đồng.
+`If-Match` is an HTTP precondition applied to the **target resource of the request**, not strictly limited to PUT. If a POST acts upon a resource whose representation must be checked, the server can support `If-Match` per contract.
 
-Tuy nhiên, với POST tạo resource con mới, **target URI** có thể là collection, không phải bản ghi con. Đặt If-Match vào collection chỉ có ý nghĩa nếu API định nghĩa rõ ETag của collection có liên quan tới operation; không được tự động hiểu nó là version của một resource con.
+However, with a POST creating a new child resource, the **target URI** may be the collection rather than the child record. Putting `If-Match` on a collection only makes sense if the API explicitly defines how the collection's ETag relates to the operation; never implicitly treat it as a child resource's version.
 
-## 10. Optimistic concurrency: kiểm tra HTTP chưa đủ nếu DB không nguyên tử
+## 10. Optimistic Concurrency: HTTP Checks Are Not Enough Without Atomic DB Writes
 
-**Đây là điểm trọng tâm khi chuyển từ hợp đồng API sang triển khai.** Nếu application xử lý như sau:
+**This is the central point when moving from API contract to implementation.** If the application executes:
 
 ~~~text
 1. SELECT version FROM documents WHERE id = X  -> 7
-2. So với If-Match "v7"                         -> khớp
-3. Một request khác UPDATE thành version 8
+2. Compare against If-Match "v7"              -> matches
+3. Another request UPDATES to version 8
 4. UPDATE documents SET title = ..., version=9 WHERE id=X
 ~~~
 
-Nếu bước 4 không có điều kiện version, thay đổi của request kia vẫn có thể bị ghi đè. If-Match ở tầng controller chỉ giảm rủi ro, **không đảm bảo loại bỏ race**.
+If step 4 has no version condition, the other request's change can still be overwritten. Checking `If-Match` in the controller only lowers risk; it **does not guarantee race elimination**.
 
-### 10.1. Mẫu SQL cập nhật có điều kiện
+### 10.1. Conditional SQL Update Pattern
 
 ~~~sql
 UPDATE documents
@@ -432,36 +432,36 @@ WHERE id = :document_id
   AND deleted_at IS NULL;
 ~~~
 
-Trong đây:
+Here:
 
-- **:document_id** là ID từ path, đã parse/validate.
-- **:verified_tenant_id** do server xác nhận qua authentication/membership.
-- **:expected_version** là version mà server đã ánh xạ từ validator được phép dùng.
-- **version = version + 1** thực hiện cùng câu UPDATE.
-- **deleted_at IS NULL** ngăn cập nhật tài liệu đã xóa mềm.
+- **:document_id** is the path ID, already parsed/validated.
+- **:verified_tenant_id** is resolved by the server from authentication/membership.
+- **:expected_version** is the version mapped by the server from an allowed validator.
+- **version = version + 1** runs inside the same UPDATE statement.
+- **deleted_at IS NULL** prevents updating soft-deleted documents.
 
-Nếu **affected rows = 1**, một bản ghi thỏa điều kiện đã được cập nhật. Nếu **affected rows = 0**, ứng dụng phải kiểm tra nguyên nhân theo chính sách: resource mất/ẩn, ETag cũ, bị xóa hay trạng thái nghiệp vụ không còn cho phép.
+If **affected rows = 1**, a record matching all conditions was updated. If **affected rows = 0**, the application must determine the cause per policy: missing/hidden resource, stale ETag, deleted, or disallowed business state.
 
-**Không luôn trả 412 cho mọi affected=0** mà không phân biệt 404/403/409 và trường hợp concurrency. Tuy nhiên, nếu trước đó đã xác minh resource tồn tại và có quyền, thay đổi version giữa hai bước thường dẫn tới 412.
+**Do not blindly return 412 for every affected=0** without distinguishing 404/403/409 from concurrency cases. However, if existence and permissions were already verified, a version change between steps normally leads to 412.
 
-### 10.2. Cơ chế của DB bảo vệ phép cập nhật thế nào?
+### 10.2. How Does the DB Protect the Update?
 
-Với CSDL quan hệ hỗ trợ cập nhật có điều kiện và giao dịch thích hợp, câu UPDATE sẽ kiểm tra điều kiện trên bản ghi phù hợp khi nó được thực thi, không phải dựa vào kết quả SELECT cũ mà ứng dụng giữ trong bộ nhớ. Hai request cùng kỳ vọng version 7 không thể đều cập nhật tuần tự thành công trên bản ghi có version tăng theo đúng câu UPDATE.
+With a relational database supporting conditional updates and proper transactions, the UPDATE statement checks the condition on the matching row at execution time, rather than relying on a stale in-memory SELECT result. Two requests both expecting version 7 cannot both succeed sequentially on a row whose version increments properly on UPDATE.
 
-Ví dụ hai request đồng thời:
+Example of two concurrent requests:
 
-| Thời điểm | Request A | Request B | Version trong DB |
+| Time | Request A | Request B | DB Version |
 | --- | --- | --- | --- |
-| T0 | Đọc v7 | Đọc v7 | 7 |
-| T1 | UPDATE WHERE version=7 → 1 row | Chờ/đua tranh | 8 |
-| T2 | Commit | UPDATE WHERE version=7 → 0 row | 8 |
-| T3 | 200/204 | 412 sau khi xác định conflict | 8 |
+| T0 | Reads v7 | Reads v7 | 7 |
+| T1 | UPDATE WHERE version=7 → 1 row | Waits/contends | 8 |
+| T2 | Commits | UPDATE WHERE version=7 → 0 rows | 8 |
+| T3 | 200/204 | 412 after determining conflict | 8 |
 
-Kết quả chi tiết phụ thuộc transaction isolation, lock và DB engine, nhưng **mục tiêu bất biến** là chỉ một cập nhật dựa trên cùng version cũ được commit trong trường hợp thay đổi đó tăng version đúng cách.
+Exact behavior depends on transaction isolation, locks, and DB engine, yet the **invariant** is that at most one update based on the same old version commits when the mutation properly increments the version.
 
-### 10.3. Dùng @Version với JPA
+### 10.3. Using @Version with JPA
 
-JPA cung cấp **optimistic locking** qua **@Version**. Ví dụ entity có:
+JPA provides **optimistic locking** via **@Version**. For example, an entity has:
 
 ~~~java
 @Entity
@@ -480,24 +480,24 @@ public class Document {
 }
 ~~~
 
-Khi entity được quản lý và cập nhật bằng JPA, provider có thể kiểm tra version khi flush/commit và ném lỗi optimistic locking nếu có thay đổi đồng thời.
+When a managed entity is updated via JPA, the provider checks the version upon flush/commit and throws an optimistic locking error if concurrent modification occurred.
 
-**Cần hiểu:** @Version bảo vệ **giao dịch của persistence**, còn If-Match bảo vệ **ý định mà client gửi qua HTTP**. Hai cơ chế bổ sung cho nhau. Nếu ứng dụng bỏ If-Match, một request vẫn có thể GET một phiên bản rất cũ, rồi server đọc phiên bản mới và ghi theo @Version mà không nhận biết client đang dựa vào dữ liệu cũ.
+**Key insight:** `@Version` protects the **persistence transaction**, whereas `If-Match` protects the **intent sent by the client over HTTP**. The two mechanisms complement each other. If the application omits `If-Match`, a request can still GET a very old version, and then the server reads the new version and writes with `@Version` completely unaware the client acted on stale data.
 
-Ngoài ra, JPQL bulk UPDATE có thể bỏ qua cơ chế version tự động; nếu dùng bulk update, phải ràng buộc và tăng version rõ ràng, rồi đồng bộ persistence context cho đúng.
+Additionally, JPQL bulk UPDATEs can bypass automatic version handling; when using bulk updates, constrain and increment the version explicitly and synchronize the persistence context properly.
 
-## 11. Thiết kế ETag cho resource và vòng đời phiên bản
+## 11. Designing ETags for Resources and Version Lifecycles
 
-Một validator tốt cần đáp ứng:
+A good validator must satisfy:
 
-1. **Server kiểm soát** nguồn tạo ETag và tính nhất quán.
-2. Thay đổi được khi representation có ý nghĩa đối với conditional write thay đổi.
-3. Không trộn ETag giữa các resource, tenant hoặc các biến thể không tương thích.
-4. Có thể tái tạo sau restart mà không phải tạo ngẫu nhiên mỗi lần đọc.
-5. Không tiết lộ dữ liệu nhạy cảm qua một validator dễ đoán nếu threat model yêu cầu che giấu.
-6. Không cho client dùng ETag để bỏ qua authorization.
+1. **Server-controlled** ETag generation and consistency.
+2. Changes whenever representations relevant to conditional writes change.
+3. Never mixes ETags across resources, tenants, or incompatible variants.
+4. Reproducible across restarts rather than randomly generated on each read.
+5. Does not expose sensitive data via a predictable validator if the threat model requires hiding it.
+6. Never allows clients to use ETags to bypass authorization.
 
-Có hai hướng phổ biến:
+Two common approaches exist:
 
 **Version-based ETag:**
 
@@ -506,7 +506,7 @@ Có hai hướng phổ biến:
 "document-d101-v8"
 ~~~
 
-Ưu điểm: đơn giản, gắn với cột version DB; dễ dùng optimistic concurrency. Rủi ro: mọi thay đổi representation phải cập nhật version đúng cách. Nếu một dịch vụ khác sửa dữ liệu mà không tăng version, client có thể nhận ETag cũ không còn đại diện trạng thái mới.
+Pros: simple, tied to DB version column; easy optimistic concurrency. Risk: every representation change must update the version properly. If another service mutates data without incrementing version, clients can receive an old ETag that no longer reflects the new state.
 
 **Content hash ETag:**
 
@@ -514,15 +514,15 @@ Có hai hướng phổ biến:
 "sha256-digest-of-representation"
 ~~~
 
-Ưu điểm: phản ánh representation thực tế nếu hash được tính đúng. Rủi ro: cần thống nhất serialization, encoding, projection, chi phí tính hash và chiến lược mapping validator sang điều kiện ghi nguyên tử.
+Pros: reflects the actual representation if hashed correctly. Risk: requires consistent serialization, encoding, projections, hashing overhead, and a strategy mapping the validator to atomic write conditions.
 
-**Chọn một chuẩn cho từng tài nguyên**, tài liệu hóa và kiểm tra trong hệ đa instance. Không sinh ETag dựa trên timestamp JVM hiện tại ở mỗi GET; điều đó sẽ khiến biểu diễn không đổi cũng có ETag mới, làm revalidation và concurrency kém hiệu quả.
+**Choose one standard per resource**, document it, and verify it across multi-instance deployments. Never generate ETags from the current JVM timestamp on each GET; doing so gives unchanged representations new ETags, breaking revalidation and concurrency.
 
-## 12. Java/Spring Boot: minh họa API có If-Match
+## 12. Java/Spring Boot: Illustrative API with If-Match
 
-Ví dụ tập trung vào **GET biểu diễn tài liệu và PUT thay thế trạng thái có điều kiện**. Mô hình giả định dùng Java 17+, Spring Boot 3/Spring Web và **NamedParameterJdbcTemplate** để làm rõ UPDATE nguyên tử. Các lớp xác thực, connection, DTO mapping và error handler được rút gọn cho mục tiêu học tập.
+The example focuses on **GETting a document representation and conditional state-replacing PUT**. It assumes Java 17+, Spring Boot 3/Spring Web, and **NamedParameterJdbcTemplate** to highlight the atomic UPDATE. Authentication, connections, DTO mapping, and error handlers are simplified for learning purposes.
 
-### 12.1. DTO và ngữ cảnh quyền
+### 12.1. DTOs and Permission Context
 
 ~~~java
 public record DocumentView(
@@ -540,16 +540,16 @@ public record AuthorizedScope(
         UUID userId) {}
 
 public interface DocumentAuthorization {
-    // Lấy từ authenticated principal và policy đã xác minh.
+    // Derived from authenticated principal and verified policy.
     AuthorizedScope requireDocumentWriteScope(UUID documentId);
 
     AuthorizedScope requireDocumentReadScope(UUID documentId);
 }
 ~~~
 
-**Không** nhận tenantId do client gửi và dùng trực tiếp như quyền. Trong SaaS, tenant và quyền đối với documentId phải được kiểm tra theo principal/role/ACL.
+**Do not** accept a client-sent `tenantId` and use it directly as authorization. In SaaS systems, tenant and permissions for `documentId` must be verified against principal/role/ACL.
 
-### 12.2. GET trả biểu diễn cùng strong ETag
+### 12.2. GET Returning Representation with Strong ETag
 
 ~~~java
 @RestController
@@ -583,11 +583,11 @@ public class DocumentController {
 }
 ~~~
 
-**Lưu ý:** ví dụ trả strong ETag dựa trên version/ID, hợp lệ về mặt ý tưởng nếu **mọi thay đổi của biểu diễn được version hóa** và có một biểu diễn JSON thống nhất. Nếu serialization khác theo ngôn ngữ, encoding hoặc quyền, cách đặt ETag phải được điều chỉnh cho đúng representation.
+**Note:** the example returns a version/ID-based strong ETag, which is conceptually valid if **every change to the representation is versioned** and there is a single unified JSON representation. If serialization varies by language, encoding, or permissions, ETag generation must be adapted to match the representation.
 
-### 12.3. PUT bắt buộc If-Match
+### 12.3. PUT Requiring If-Match
 
-Có thể bổ sung phương thức này vào cùng controller:
+This method can be added to the same controller:
 
 ~~~java
 @PutMapping("/{id}")
@@ -614,11 +614,11 @@ public ResponseEntity<DocumentView> replace(
 }
 ~~~
 
-Phương thức **etag** được định nghĩa ở GET ví dụ, không phải một method mới cần sao chép nhiều lần. DTO **ReplaceDocumentRequest** không chứa version do client tự chỉnh mà dựa trên If-Match đã nhận trước đó.
+The **etag** helper is defined in the GET example, not a new method to duplicate repeatedly. The **ReplaceDocumentRequest** DTO contains no client-editable version, relying instead on the previously received `If-Match`.
 
-**Cảnh báo về ví dụ:** trình xử lý bên dưới sử dụng một strong tag cụ thể theo format do ứng dụng phát hành. HTTP cho phép danh sách entity tag và wildcard; bản production muốn hỗ trợ đầy đủ phải dùng parser và đánh giá semantics phù hợp, không chỉ so một chuỗi.
+**Example caveat:** the handler below accepts one specific strong tag matching the application's format. HTTP permits entity-tag lists and wildcards; production code claiming full support must use a proper parser and matching semantics rather than single-string equality.
 
-### 12.4. Service phối hợp HTTP validator và UPDATE nguyên tử
+### 12.4. Service Coordinating HTTP Validator and Atomic UPDATE
 
 ~~~java
 @Service
@@ -651,14 +651,14 @@ public class DocumentService {
         String expectedTag =
                 "\"document-" + id + "-v" + current.version() + "\"";
 
-        // Chỉ xử lý một strong entity tag đúng định dạng trong ví dụ.
+        // Handles only one well-formed strong entity tag in this example.
         if (!expectedTag.equals(ifMatch)) {
             throw new ResponseStatusException(
                     HttpStatus.PRECONDITION_FAILED,
                     "The resource has changed");
         }
 
-        // Kiểm tra nghiệp vụ, ví dụ trạng thái LOCKED không thể sửa.
+        // Business rule check, e.g., LOCKED status cannot be edited.
         if ("LOCKED".equals(current.status())) {
             throw new ResponseStatusException(
                     HttpStatus.CONFLICT, "Document is locked");
@@ -669,7 +669,7 @@ public class DocumentService {
                 request.title(), request.status());
 
         if (affected != 1) {
-            // Một request khác có thể đã sửa/xóa sau khi đọc.
+            // Another request may have modified/deleted after the read.
             throw new ResponseStatusException(
                     HttpStatus.PRECONDITION_FAILED,
                     "The resource changed during update");
@@ -683,9 +683,9 @@ public class DocumentService {
 }
 ~~~
 
-Ví dụ đảm bảo **If-Match được kiểm tra ở server** và thao tác cuối có **version predicate**, nhằm chống race giữa bước đọc và ghi.
+The example ensures **If-Match is verified on the server** and the final operation includes a **version predicate** to prevent races between read and write.
 
-### 12.5. Data access có điều kiện
+### 12.5. Conditional Data Access
 
 ~~~java
 @Repository
@@ -747,56 +747,56 @@ public class DocumentDao {
 }
 ~~~
 
-Ví dụ dùng placeholder bind thay vì nối trực tiếp dữ liệu client vào SQL; điều kiện tenant và version được kiểm tra ngay tại CSDL.
+The example uses bound placeholders instead of concatenating client input into SQL; tenant and version conditions are enforced directly in the database.
 
-**Giới hạn quan trọng trước khi chạy production:**
+**Important production caveats:**
 
-- Tên lớp Java, import, DB schema, error mapper và security configuration phải được hoàn thiện; các đoạn code là khối minh họa, không phải ứng dụng độc lập.
-- Cần bảo đảm **DocumentAuthorization** kiểm tra chính xác quyền trên resource và tenant, đồng thời cân nhắc việc quyền bị thay đổi giữa kiểm tra và commit trong nghiệp vụ nhạy cảm.
-- Các giá trị **status** phải được validate/allowlist theo nghiệp vụ; không để client tự đưa trạng thái bất hợp lệ.
-- Nếu trạng thái **LOCKED** có thể đổi song song mà không tăng version, phần kiểm tra trước UPDATE chưa đủ. Mọi thay đổi trạng thái liên quan phải tăng version hoặc kiểm tra điều kiện status trong UPDATE.
-- Nếu DB hỗ trợ nhiều biểu diễn, ETag cần phản ánh đúng representation mà client nhận.
-- Việc service đọc lại sau UPDATE trong một transaction phù hợp với loại DB và isolation đã chọn; phải kiểm thử concurrency thực tế.
-- Nếu response có ETag sau **PUT**, bảo đảm biểu diễn trả về phù hợp quy tắc validator của HTTP, không phát hành validator sai khi lưu có biến đổi representation.
-- Các lỗi do transaction timeout hoặc DB outage cần được mapping riêng; không biến mọi lỗi hệ thống thành 412.
+- Java class names, imports, DB schema, error mappers, and security configuration must be completed; these snippets are illustrative blocks, not a standalone application.
+- Ensure **DocumentAuthorization** accurately validates resource and tenant permissions, and consider whether permissions could change between check and commit in sensitive workflows.
+- **status** values must be validated/allowlisted per business rules; never let clients submit invalid states.
+- If **LOCKED** status can change concurrently without incrementing version, the pre-UPDATE check alone is insufficient. Any relevant status change must increment version or include the status guard in the UPDATE `WHERE` clause.
+- If the DB supports multiple representations, the ETag must reflect the exact representation received by the client.
+- Re-reading after UPDATE within the same transaction depends on the chosen DB engine and isolation level; real concurrency tests are required.
+- If a response includes an ETag after **PUT**, ensure the returned representation complies with HTTP validator rules rather than issuing an invalid validator when storage transforms the representation.
+- Transaction timeouts or DB outages must be mapped separately; never turn infrastructure errors into 412.
 
-## 13. Phân quyền, bảo mật và cache với If-Match
+## 13. Authorization, Security, and Caching with If-Match
 
-If-Match **không phải authorization token**. Client biết ETag của tài liệu không có nghĩa được sửa tài liệu đó.
+`If-Match` **is not an authorization token**. Knowing a document's ETag does not grant permission to modify it.
 
-Các kiểm tra phải độc lập:
+Checks must remain independent:
 
-1. **Authentication:** caller có credential hợp lệ.
-2. **Authorization:** caller được đọc/sửa/xóa tài nguyên đang nhắm tới, trong tenant phù hợp.
-3. **Policy nghiệp vụ:** resource còn được phép thay đổi không?
-4. **HTTP precondition:** If-Match có thỏa validator hiện tại?
-5. **Atomic mutation:** DB update/delete thực sự ràng buộc version.
-6. **Audit:** lưu ai sửa, resource nào, version cũ/mới, kết quả và request ID khi phù hợp.
+1. **Authentication:** caller has valid credentials.
+2. **Authorization:** caller is permitted to read/modify/delete the targeted resource within the proper tenant.
+3. **Business policy:** is the resource still allowed to change?
+4. **HTTP precondition:** does `If-Match` match the current validator?
+5. **Atomic mutation:** DB update/delete genuinely enforces the version constraint.
+6. **Audit:** record who made the change, which resource, old/new versions, outcome, and request ID where appropriate.
 
-Nếu user A có ETag của resource tenant B, A vẫn phải bị chặn. API có thể dùng 404 thay 403 để không tiết lộ sự tồn tại theo chính sách; cần tránh trả **412** với thông tin ETag mới của tài nguyên trái quyền.
+If user A obtains an ETag for tenant B's resource, A must still be blocked. The API can use 404 instead of 403 to avoid leaking existence per policy; avoid returning **412** with the unauthorized resource's new ETag.
 
-### 13.1. Cache và ETag
+### 13.1. Caching and ETag
 
-ETag cũng phục vụ caching, nhưng mục tiêu khác:
+ETag also supports caching, though for a different purpose:
 
-- **If-None-Match** khi GET thường hỏi “body tôi có còn mới không?” để nhận **304** khi phù hợp.
-- **If-Match** khi PUT/PATCH/DELETE hỏi “resource có còn đúng phiên bản tôi dựa vào không?” để quyết định có thể ghi.
+- **If-None-Match** on GET asks "is my cached body still fresh?" to receive **304** when appropriate.
+- **If-Match** on PUT/PATCH/DELETE asks "is the resource still at the exact version I based my change on?" to decide whether to write.
 
-Đối với tài liệu riêng, dùng chính sách cache phù hợp như **private, no-cache** khi chấp nhận private cache giữ body nhưng muốn revalidate trước reuse, hoặc **no-store** khi không muốn HTTP cache lưu. Không để CDN hoặc shared cache tái sử dụng body/ETag của một tenant sang tenant khác.
+For private documents, use appropriate cache policies such as **private, no-cache** when private caches may store the body but must revalidate before reuse, or **no-store** when HTTP caches must not retain it. Never let a CDN or shared cache reuse one tenant's body or ETag for another tenant.
 
-### 13.2. ETag không được làm lộ dữ liệu
+### 13.2. ETags Must Not Leak Data
 
-- Không dùng ETag như một bí mật để cấp quyền.
-- Không đặt token, API key hoặc email của người dùng vào ETag.
-- Không đưa raw payload nhạy cảm vào ETag.
-- Nếu response lỗi không được tiết lộ resource, không đưa ETag hiện tại/chi tiết phiên bản vào lỗi một cách vô điều kiện.
-- Ghi log validator nếu cần truy vết nhưng không biến toàn bộ URL hoặc request body chứa PII thành metric label.
+- Never use an ETag as a secret granting access.
+- Never place tokens, API keys, or user emails inside an ETag.
+- Never include sensitive raw payload data in an ETag.
+- If an error response must not disclose the resource, never unconditionally include the current ETag or version details in the error.
+- Log validators when needed for tracing, but never turn full URLs or PII-containing request bodies into metric labels.
 
-## 14. Idempotency, retry và lần PUT thứ hai
+## 14. Idempotency, Retries, and the Second PUT
 
-PUT là phương thức **idempotent theo ngữ nghĩa HTTP**, nhưng điều đó không có nghĩa phản hồi của hai lần gọi giống nhau khi dùng If-Match.
+PUT is **idempotent under HTTP semantics**, yet that does not mean two invocations produce the same response when `If-Match` is used.
 
-Giả sử client gửi:
+Suppose the client sends:
 
 ~~~http
 PUT /documents/d-101
@@ -806,55 +806,55 @@ Content-Type: application/json
 {"title":"Bản mới"}
 ~~~
 
-Lần đầu update v7 → v8 thành công, nhưng response mất do lỗi mạng. Client retry **cùng If-Match v7**; server thấy resource hiện tại là v8, nên có thể trả **412**.
+The first update v7 → v8 succeeds, but the response is lost due to a network failure. The client retries with **the same If-Match v7**; the server sees the resource is now at v8 and may return **412**.
 
-Tình huống này **không chứng minh lần đầu thất bại**, cũng không làm PUT mất idempotency về tác dụng yêu cầu trong cách hiểu thông thường. Nếu tác dụng mong muốn đã được thực hiện, server không nhất thiết thực hiện nó lần hai.
+This situation **neither proves the first attempt failed** nor violates PUT idempotency regarding intended effect in the standard sense. Once the desired effect has already occurred, the server does not need to apply it a second time.
 
-### 14.1. Server có được trả 2xx khi điều kiện false?
+### 14.1. Can the Server Return 2xx When the Condition Is False?
 
-RFC 9110 cho phép một ngoại lệ hẹp: origin có thể trả 2xx nếu xác minh được **thay đổi trạng thái mà client yêu cầu đã được phản ánh** trong trạng thái hiện tại. Điều này hỗ trợ một số trường hợp retry sau khi response trước bị mất. Tuy vậy, việc xác định trùng tác vụ phải đáng tin; không được chỉ so body rồi cho rằng mọi kết quả hiện tại đều do request trước tạo ra.
+RFC 9110 allows a narrow exception: the origin may return 2xx if it verifies **the state change requested by the client is already reflected** in the current state. This aids certain retry cases after lost responses. However, duplicate detection must be reliable; never compare bodies naively and assume any matching state came from the prior request.
 
-Khi không thể xác minh an toàn, trả **412** là hướng mặc định.
+When safe verification is impossible, returning **412** is the default behavior.
 
-Nếu cần bảo đảm client phân biệt được kết quả retry:
+To ensure clients can distinguish retry outcomes:
 
-- Dùng **request/operation ID** và lưu kết quả trong tầng ứng dụng, khi hợp đồng hỗ trợ.
-- Với POST hoặc workflow có side effect, dùng **Idempotency-Key** được server triển khai và lưu trạng thái đủ lâu.
-- Cho client GET lại tài nguyên và đối chiếu dữ liệu hiện tại.
-- Tách thao tác “ghi phiên bản mới” khỏi tác vụ gửi email, thanh toán hoặc publish event có thể bị lặp.
+- Use a **request/operation ID** and persist outcomes at the application layer when supported by the contract.
+- For POSTs or side-effecting workflows, use an **Idempotency-Key** implemented by the server and retained long enough.
+- Have clients GET the resource again and compare current state.
+- Separate "writing a new version" from actions like sending emails, charging payments, or publishing events that could otherwise repeat.
 
-**If-Match bảo vệ không ghi đè phiên bản cũ; Idempotency-Key giải quyết việc nhận dạng một ý định lặp lại.** Hai cơ chế không thay thế nhau.
+**If-Match prevents overwriting stale versions; Idempotency-Key identifies a repeated intent.** Neither replaces the other.
 
-## 15. Quyết định của client khi gặp 412
+## 15. Client Decision Flow Upon Receiving 412
 
-Một UI chỉnh sửa có thể áp dụng:
+An editing UI can follow:
 
 ~~~mermaid
 flowchart TD
-    A[GET resource + ETag] --> B[Người dùng chỉnh sửa]
+    A[GET resource + ETag] --> B[User edits]
     B --> C[PUT/PATCH + If-Match]
     C --> D{HTTP status?}
-    D -- 2xx --> E[Lưu thành công, cập nhật ETag/UI]
-    D -- 412 --> F[Giữ local changes, GET lại resource]
-    F --> G[Hiển thị thay đổi khác nhau]
-    G --> H{Người dùng chọn?}
-    H -- Merge/Apply lại --> I[Tạo request mới với ETag mới]
+    D -- 2xx --> E[Save succeeded, update ETag/UI]
+    D -- 412 --> F[Keep local changes, GET resource again]
+    F --> G[Display differing changes]
+    G --> H{User chooses?}
+    H -- Merge/Reapply --> I[Create new request with new ETag]
     I --> C
-    H -- Hủy --> J[Giữ hoặc bỏ local draft theo lựa chọn]
-    D -- 428 --> K[Đọc hướng dẫn, lấy ETag trước khi ghi]
-    D -- 401/403/404 --> L[Giải quyết xác thực/quyền/tồn tại]
-    D -- 409 --> M[Giải quyết xung đột nghiệp vụ]
+    H -- Cancel --> J[Keep or discard local draft per choice]
+    D -- 428 --> K[Read guidance, fetch ETag before writing]
+    D -- 401/403/404 --> L[Resolve auth/permissions/existence]
+    D -- 409 --> M[Resolve business conflict]
 ~~~
 
-**Không nên tự động overwrite** khi thấy 412. Với dữ liệu dễ ghép (ví dụ mỗi user sửa một trường độc lập), ứng dụng có thể hỗ trợ merge, nhưng cần kiểm tra conflict thực tế và chính sách nghiệp vụ. Với dữ liệu quan trọng như hợp đồng đã ký hoặc số dư, cần quy trình chấp thuận hoặc thao tác domain riêng thay vì tự ghép.
+**Never automatically overwrite** upon seeing 412. For easily mergeable data (e.g., each user edits an independent field), the app may assist merging, but must check real conflicts and business policy. For critical data such as signed contracts or financial balances, use an approval workflow or dedicated domain action rather than auto-merging.
 
-### 15.1. Xử lý mất kết nối và bản nháp cục bộ
+### 15.1. Handling Disconnections and Local Drafts
 
-Một UI tốt lưu bản chỉnh sửa trong client state khi request thất bại. Nếu cần lưu dài hạn, áp dụng cơ chế an toàn với dữ liệu nhạy cảm. Khi nhận 412, hiển thị các thay đổi mới từ server và phần client đang chuẩn bị ghi; đừng reset form về bản mới mà mất nội dung người dùng đã nhập.
+A well-designed UI keeps edits in client state when requests fail. If persisting long term, protect sensitive data appropriately. Upon receiving 412, display the new server changes alongside what the client is preparing to write; never reset the form to the new version and wipe out what the user typed.
 
-## 16. OpenAPI 3.1 cho GET và PUT có điều kiện
+## 16. OpenAPI 3.1 for Conditional GET and PUT
 
-Ví dụ hợp đồng tài liệu có đường **GET** phát ETag và **PUT** bắt buộc If-Match. Định nghĩa response lỗi bằng Problem Details.
+Example document contract with a **GET** endpoint issuing ETags and a **PUT** endpoint requiring `If-Match`. Error responses use Problem Details.
 
 ~~~yaml
 openapi: 3.1.0
@@ -872,15 +872,15 @@ paths:
           format: uuid
     get:
       operationId: getDocument
-      summary: Lấy tài liệu cùng ETag
+      summary: Retrieve document along with its ETag
       security:
         - bearerAuth: []
       responses:
         '200':
-          description: Biểu diễn tài liệu hiện tại
+          description: Current document representation
           headers:
             ETag:
-              description: Strong validator của biểu diễn
+              description: Strong validator of the representation
               required: true
               schema:
                 type: string
@@ -897,17 +897,17 @@ paths:
           $ref: '#/components/responses/NotFound'
     put:
       operationId: replaceDocument
-      summary: Thay thế tài liệu nếu trạng thái chưa đổi
+      summary: Replace document if state has not changed
       description: >
-        Client GET trước để nhận ETag. Khi PUT phải gửi If-Match
-        với strong ETag. Nếu phiên bản đã thay đổi trả 412.
+        Client GETs first to obtain an ETag. PUT must send If-Match
+        with the strong ETag. Returns 412 if the version has changed.
       security:
         - bearerAuth: []
       parameters:
         - in: header
           name: If-Match
           required: true
-          description: Strong ETag từ GET cùng resource, ví dụ "document-...-v7".
+          description: Strong ETag from GET on the same resource, e.g., "document-...-v7".
           schema:
             type: string
       requestBody:
@@ -918,7 +918,7 @@ paths:
               $ref: '#/components/schemas/ReplaceDocument'
       responses:
         '200':
-          description: Cập nhật thành công, trả biểu diễn mới
+          description: Update succeeded, returns new representation
           headers:
             ETag:
               schema:
@@ -988,13 +988,13 @@ components:
           type: string
   responses:
     BadRequest:
-      description: Request sai cú pháp hoặc không hợp lệ
+      description: Malformed or invalid request
       content:
         application/problem+json:
           schema:
             $ref: '#/components/schemas/ApiProblem'
     Unauthorized:
-      description: Chưa xác thực hợp lệ
+      description: Missing valid authentication
       headers:
         WWW-Authenticate:
           schema:
@@ -1004,50 +1004,50 @@ components:
           schema:
             $ref: '#/components/schemas/ApiProblem'
     Forbidden:
-      description: Không có quyền
+      description: Not authorized
       content:
         application/problem+json:
           schema:
             $ref: '#/components/schemas/ApiProblem'
     NotFound:
-      description: Resource không tồn tại hoặc không thể công bố
+      description: Resource does not exist or cannot be disclosed
       content:
         application/problem+json:
           schema:
             $ref: '#/components/schemas/ApiProblem'
     Conflict:
-      description: Xung đột trạng thái nghiệp vụ
+      description: Business state conflict
       content:
         application/problem+json:
           schema:
             $ref: '#/components/schemas/ApiProblem'
     PreconditionFailed:
-      description: If-Match không khớp
+      description: If-Match did not match
       content:
         application/problem+json:
           schema:
             $ref: '#/components/schemas/ApiProblem'
     PreconditionRequired:
-      description: API yêu cầu If-Match
+      description: API requires If-Match
       content:
         application/problem+json:
           schema:
             $ref: '#/components/schemas/ApiProblem'
 ~~~
 
-**Giải thích:** OpenAPI mô tả header và response, nhưng không tự buộc server kiểm tra strong ETag hoặc transaction. Cần kiểm thử đúng hành vi qua mạng. Bản production có thể bổ sung PATCH/DELETE, error code cụ thể, nhiều representation và ví dụ response lỗi.
+**Explanation:** OpenAPI documents headers and responses, yet does not automatically force the server to check strong ETags or use transactions. Real behavior must be tested over the network. Production specs may add PATCH/DELETE, specific error codes, multiple representations, and error response examples.
 
-## 17. Kiểm thử bằng curl và HTTP
+## 17. Testing with curl and HTTP
 
-Làm trên **môi trường thử nghiệm** với tài liệu UUID hợp lệ, ví dụ **11111111-1111-4111-8111-111111111111**. URL và token dưới đây là giá trị minh họa.
+Test in a **staging/test environment** with a valid document UUID, e.g., **11111111-1111-4111-8111-111111111111**. URLs and tokens below are illustrative values.
 
 ~~~bash
-# 1. GET biểu diễn hiện tại; ghi lại ETag từ response.
+# 1. GET current representation; record ETag from response.
 curl -i \
   -H "Authorization: Bearer YOUR_TEST_TOKEN" \
   https://api.example.test/api/v1/documents/11111111-1111-4111-8111-111111111111
 
-# 2. PUT với strong ETag thực nhận được từ GET.
+# 2. PUT with actual strong ETag received from GET.
 curl -i -X PUT \
   -H "Authorization: Bearer YOUR_TEST_TOKEN" \
   -H "Content-Type: application/json" \
@@ -1055,161 +1055,161 @@ curl -i -X PUT \
   --data '{"title":"Hợp đồng cập nhật","status":"DRAFT"}' \
   https://api.example.test/api/v1/documents/11111111-1111-4111-8111-111111111111
 
-# 3. Retry với ETag cũ để quan sát hành vi precondition.
-# Mã thường gặp sau khi request đầu đã thành công là 412.
+# 3. Retry with old ETag to observe precondition behavior.
+# Typical code after the first request succeeded is 412.
 ~~~
 
-**Không đoán ETag** dựa vào số version trong ví dụ khi chạy test thực; phải lấy giá trị được server phát hành. Không thực hiện PUT/DELETE lên dữ liệu production khi chưa được cho phép.
+**Do not guess ETags** from example version numbers when running real tests; always use the value issued by the server. Never run PUT/DELETE tests against production data without authorization.
 
-### 17.1. Ma trận kiểm thử bắt buộc
+### 17.1. Mandatory Test Matrix
 
-| Mã | Kịch bản | Kỳ vọng |
+| ID | Scenario | Expectation |
 | --- | --- | --- |
-| P01 | GET tài liệu hợp lệ | 200 và strong ETag phù hợp biểu diễn |
-| P02 | PUT với If-Match đúng | 200/204, dữ liệu đổi, version tăng |
-| P03 | GET lại sau PUT | ETag đổi khi biểu diễn đổi |
-| P04 | PUT thiếu If-Match | 428; dữ liệu không đổi |
-| P05 | PUT với ETag cũ | 412; dữ liệu hiện tại không bị ghi đè |
-| P06 | If-Match weak tag W/ | Không được coi là strong match |
-| P07 | If-Match danh sách tag | Kiểm tra OR semantics nếu API hỗ trợ chuẩn đầy đủ |
-| P08 | If-Match: * | Kiểm tra ngữ nghĩa resource tồn tại và chính sách API |
-| P09 | If-None-Match: * khi PUT tạo mới | Tạo nếu chưa tồn tại; 412 nếu đã có |
-| P10 | PUT tài liệu bị khóa với ETag hiện tại | 409 nếu policy cấm sửa |
-| P11 | Hai client cùng đọc v7, cùng PUT | Chỉ một cập nhật được commit trên version v7 |
-| P12 | Race giữa SELECT và UPDATE | Câu UPDATE có điều kiện không ghi đè phiên bản mới |
-| P13 | PATCH có If-Match | Không áp patch vào version cũ |
-| P14 | DELETE có If-Match | Không xóa tài liệu vừa được thay đổi |
-| P15 | User A cố sửa document tenant B | 403/404 theo policy; không lộ ETag B |
-| P16 | Không có token | 401; không đánh giá precondition để tiết lộ dữ liệu |
-| P17 | Retry PUT sau commit nhưng mất response | Không tạo side effect trùng; xử lý kết quả không rõ |
-| P18 | If-None-Match conditional GET | 304 nếu chưa đổi; phân biệt rõ với 412 của PUT |
-| P19 | Cache/Authorization | 304/ETag không bỏ qua quyền và không trộn biểu diễn |
-| P20 | Content negotiation/variant | ETag phù hợp representation, không nhầm phiên bản |
-| P21 | Resource đã xóa | 404 hoặc 412 theo tình huống và hợp đồng |
-| P22 | Lỗi hệ thống/DB timeout | Không biến lỗi hạ tầng thành 412 |
-| P23 | Concurrent update từ background job | Job cũng tăng version hoặc phối hợp điều kiện |
-| P24 | DTO có field không hợp lệ | 400/422 theo policy, không mutate resource |
+| P01 | GET valid document | 200 and strong ETag matching representation |
+| P02 | PUT with matching If-Match | 200/204, data updated, version incremented |
+| P03 | GET again after PUT | ETag changes when representation changes |
+| P04 | PUT missing If-Match | 428; data unchanged |
+| P05 | PUT with stale ETag | 412; current data not overwritten |
+| P06 | If-Match with weak tag W/ | Must not count as strong match |
+| P07 | If-Match with tag list | Verify OR semantics if API supports full standard |
+| P08 | If-Match: * | Verify resource-existence semantics and API policy |
+| P09 | If-None-Match: * on create-only PUT | Creates if absent; 412 if already present |
+| P10 | PUT locked document with current ETag | 409 if policy forbids editing |
+| P11 | Two clients read v7, both PUT | At most one update commits against v7 |
+| P12 | Race between SELECT and UPDATE | Conditional UPDATE does not overwrite newer version |
+| P13 | PATCH with If-Match | Does not apply patch to stale version |
+| P14 | DELETE with If-Match | Does not delete a document just modified |
+| P15 | User A attempts to edit tenant B document | 403/404 per policy; does not leak B's ETag |
+| P16 | Missing token | 401; does not evaluate precondition to leak data |
+| P17 | Retry PUT after commit with lost response | No duplicate side effects; handles unknown outcome |
+| P18 | If-None-Match conditional GET | 304 if unchanged; clearly distinct from PUT's 412 |
+| P19 | Cache/Authorization | 304/ETag does not bypass permissions or mix representations |
+| P20 | Content negotiation/variants | ETag matches representation, no version confusion |
+| P21 | Deleted resource | 404 or 412 per scenario and contract |
+| P22 | System error/DB timeout | Do not turn infrastructure errors into 412 |
+| P23 | Concurrent update from background job | Job also increments version or coordinates preconditions |
+| P24 | DTO with invalid field | 400/422 per policy, does not mutate resource |
 
-### 17.2. Kiểm thử cạnh tranh đồng thời
+### 17.2. Concurrent Contention Testing
 
-Một kiểm thử có giá trị hơn việc gọi API tuần tự hai lần:
+A more valuable test than two sequential API calls:
 
-1. Tạo tài liệu version 7.
-2. Cho hai client GET và nhận cùng ETag v7.
-3. Dùng barrier để hai request PUT cùng gửi gần đồng thời.
-4. Chờ hoàn tất và ghi hai status.
-5. Xác minh **chỉ một thay đổi dựa trên v7 được commit**; request còn lại bị từ chối theo điều kiện/concurrency policy.
-6. Đọc lại DB và API: version mới, body và audit/event đúng.
-7. Lặp nhiều lần, thử trên nhiều instance/connection pool.
+1. Create a document at version 7.
+2. Have two clients GET and receive the same ETag v7.
+3. Use a barrier so both PUT requests fire nearly simultaneously.
+4. Wait for completion and record both statuses.
+5. Verify **only one change based on v7 committed**; the other was rejected per condition/concurrency policy.
+6. Re-read DB and API: new version, body, and audit/events are accurate.
+7. Repeat multiple times across multiple instances/connection pools.
 
-Các trạng thái cụ thể có thể bị ảnh hưởng bởi transaction isolation/deadlock retry và error mapping của ứng dụng; bài test cần assert **bất biến dữ liệu**, không chỉ một timing ngẫu nhiên.
+Specific status outcomes may be affected by transaction isolation, deadlock retries, and application error mapping; tests should assert **data invariants**, not just a single accidental timing.
 
-### 17.3. Kiểm thử optimistic locking trong JPA
+### 17.3. Testing Optimistic Locking in JPA
 
-Nếu dùng @Version, bổ sung integration test trong đó hai transaction đọc cùng một phiên bản rồi cập nhật. Khi flush/commit, một transaction phải phát hiện conflict, hoặc được DB/transaction manager buộc retry theo chính sách. Đừng để test chỉ xác nhận exception ở controller mà không kiểm tra **dữ liệu cuối** và **không có side effect trùng**.
+If using `@Version`, add an integration test in which two transactions read the same version and then update. Upon flush/commit, one transaction must detect the conflict, or be forced to retry by the DB/transaction manager per policy. Do not let tests merely assert an exception in the controller without verifying **final data** and **absence of duplicate side effects**.
 
-## 18. Những sai lầm phổ biến
+## 18. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Remedy |
 | --- | --- | --- |
-| Dùng GET rồi PUT không kèm version | Lost update | Phát ETag và yêu cầu If-Match |
-| Chỉ kiểm tra ETag bằng SELECT trước khi UPDATE | Race giữa kiểm tra và commit | UPDATE/DELETE có điều kiện nguyên tử hoặc optimistic lock |
-| Dùng weak ETag cho If-Match | Không thỏa strong comparison | Dùng strong ETag đúng representation |
-| Coi If-Match: * là chống lost update | Chỉ kiểm tra tồn tại, bỏ qua version | Yêu cầu tag cụ thể nếu cần bảo vệ bản đã đọc |
-| Nhầm If-None-Match với If-Match | 304/412 hoặc create/update sai | Phân biệt mục tiêu các preconditions |
-| Trả 409 cho mọi ETag mismatch | Client khó phân loại HTTP precondition | Dùng 412 cho If-Match false |
-| Trả 412 khi thiếu header | Không rõ chính sách yêu cầu có điều kiện | Dùng 428 nếu API bắt buộc If-Match |
-| Trả 412 trước khi kiểm tra quyền | Có thể lộ tài nguyên hoặc version | Authn/authz và policy an toàn |
-| Chỉ dựa @Version, không truyền version client | Client ghi dựa trên bản rất cũ mà không biết | Kết hợp @Version với If-Match |
-| Không tăng version khi background job sửa | ETag còn khớp dù dữ liệu đổi | Version mọi đường ghi cần nhất quán |
-| Tự tạo ETag từ đồng hồ hiện tại | Validator đổi ngay cả khi body không đổi | Validator ổn định từ version/representation |
-| Tái dùng ETag cho representation khác | Cache/precondition sai | Quản lý variant/representation và Vary |
-| Retry PUT với tag cũ cho tới khi 2xx | Vòng lặp hoặc xóa nội dung local | Xử lý 412 bằng read/merge |
-| Cho rằng 412 chứng minh request trước chưa commit | Kết quả có thể không rõ sau timeout | Dùng operation tracking/idempotency nếu cần |
-| Cho client truyền tenantId như quyền | Ghi đè dữ liệu tenant khác | Trusted principal/ACL ở backend |
-| Kiểm tra version nhưng bỏ qua trạng thái LOCKED | Thay đổi đúng version nhưng trái nghiệp vụ | Kiểm tra cả policy trạng thái |
-| Mọi update đều yêu cầu merge tự động | Có thể áp sai thay đổi nghiệp vụ | Cần UI/flow giải quyết xung đột |
+| Using GET then PUT without version | Lost update | Issue ETag and require If-Match |
+| Checking ETag only via SELECT before UPDATE | Race between check and commit | Atomic conditional UPDATE/DELETE or optimistic lock |
+| Using weak ETag for If-Match | Fails strong comparison | Use strong ETag matching the representation |
+| Treating If-Match: * as lost-update protection | Checks existence only, ignores version | Require specific tag when protecting read state |
+| Confusing If-None-Match with If-Match | Wrong 304/412 or create/update behavior | Distinguish precondition purposes |
+| Returning 409 for every ETag mismatch | Clients cannot classify HTTP preconditions | Use 412 for failed If-Match |
+| Returning 412 when header is missing | Obscures conditional-request requirement | Use 428 when API mandates If-Match |
+| Returning 412 before checking permissions | Can leak resource or version | Authn/authz and safe policy |
+| Relying solely on @Version without client-passed version | Clients write based on very stale reads unknowingly | Combine @Version with If-Match |
+| Not incrementing version when background job edits | ETag still matches despite changed data | Version all write paths requiring consistency |
+| Generating ETag from current clock | Validator changes even when body is unchanged | Stable validator from version/representation |
+| Reusing ETag across different representations | Wrong cache/precondition behavior | Manage variants/representations and Vary |
+| Retrying PUT with old tag until 2xx | Infinite loop or overwrites local/remote content | Handle 412 with read/merge |
+| Assuming 412 proves prior request did not commit | Outcome may be unknown after timeout | Use operation tracking/idempotency if needed |
+| Letting client send tenantId as authorization | Overwriting another tenant's data | Trusted principal/ACL on backend |
+| Checking version while ignoring LOCKED status | Valid version edit violating business rules | Check state policies too |
+| Requiring auto-merge on every update | Can apply wrong business edits | Provide conflict-resolution UI/workflow |
 
-## 19. Bài thực hành: chỉnh sửa hồ sơ nhiều người dùng
+## 19. Practice Exercise: Multi-User Profile Editing
 
-**Bối cảnh:** hệ thống quản lý hồ sơ khách hàng có endpoint:
+**Context:** A customer profile management system exposes endpoints:
 
-- GET **/api/v1/customers/{id}** trả hồ sơ với ETag;
-- PUT **/api/v1/customers/{id}** thay thế thông tin hồ sơ;
-- PATCH **/api/v1/customers/{id}** cập nhật một số trường;
-- DELETE **/api/v1/customers/{id}** chỉ được phép khi hồ sơ chưa có giao dịch gắn kết.
+- `GET /api/v1/customers/{id}` returns profile with ETag;
+- `PUT /api/v1/customers/{id}` replaces profile information;
+- `PATCH /api/v1/customers/{id}` updates specific fields;
+- `DELETE /api/v1/customers/{id}` is permitted only when the profile has no attached transactions.
 
-Nhân viên A và B cùng GET khách hàng version 12. B thay đổi số điện thoại và lưu thành version 13; A vẫn giữ biểu diễn cũ với địa chỉ mới. Đồng thời, hệ thống có background job chuẩn hóa tên khách hàng.
+Employees A and B both GET customer version 12. B changes the phone number and saves version 13; A still holds the old representation with a new address. Meanwhile, a background job normalizes customer names.
 
-### Nhiệm vụ A – Thiết kế hợp đồng HTTP
+### Task A – HTTP Contract Design
 
-1. Viết request/response GET với strong ETag.
-2. Viết PUT với If-Match của version 12; xác định status nếu version hiện tại đã là 13.
-3. Viết response Problem Details cho 412 và 428.
-4. Giải thích khi nào dùng 409 nếu hồ sơ bị khóa nghiệp vụ.
-5. Xác định hành vi If-Match: * khác gì ETag v12.
+1. Write the GET request/response with a strong ETag.
+2. Write the PUT with `If-Match` for version 12; determine status if the current version is already 13.
+3. Write Problem Details responses for 412 and 428.
+4. Explain when to return 409 if the profile is business-locked.
+5. Describe how `If-Match: *` behaves differently from ETag v12.
 
-### Nhiệm vụ B – Thiết kế dữ liệu
+### Task B – Data Design
 
-1. Đề xuất version column và câu SQL UPDATE có điều kiện **customer_id, tenant_id, version**.
-2. Giải thích vì sao phải tăng version khi background job chỉnh sửa.
-3. So sánh việc dùng JPA @Version với SQL UPDATE điều kiện.
-4. Xử lý tình huống affected rows = 0 mà không lộ thông tin khách hàng ngoài quyền.
+1. Propose a version column and a conditional SQL UPDATE binding **customer_id, tenant_id, version**.
+2. Explain why background jobs must increment version on edits.
+3. Compare using JPA `@Version` with conditional SQL UPDATE.
+4. Handle `affected rows = 0` without leaking unauthorized customer information.
 
-### Nhiệm vụ C – UX và retry
+### Task C – UX and Retries
 
-1. Thiết kế luồng UI khi A nhận 412, giữ thay đổi local và so sánh với version 13.
-2. Nêu cách ứng dụng xử lý POST/PUT mất phản hồi sau commit mà không tạo side effect trùng.
-3. Chỉ ra vì sao “retry PUT với If-Match cũ” không phải chiến lược giải quyết 412.
+1. Design the UI flow when A gets 412, keeping local changes and comparing against version 13.
+2. Describe how the application handles a POST/PUT that loses its response post-commit without creating duplicate side effects.
+3. Point out why "retry PUT with old If-Match" is not a strategy for resolving 412.
 
-### Nhiệm vụ D – Kiểm thử
+### Task D – Testing
 
-Viết ít nhất tám test bao phủ: thiếu If-Match, mismatch, concurrent PUT, DELETE có điều kiện, cross-tenant authorization, weak ETag, background job tăng version, cache/304 và retry sau timeout.
+Write at least eight tests covering: missing `If-Match`, mismatch, concurrent PUT, conditional DELETE, cross-tenant authorization, weak ETag, background job incrementing version, cache/304, and retry after timeout.
 
-### 19.1. Hướng giải tham khảo
+### 19.1. Reference Solution Guidelines
 
-| Trường hợp | Kết quả gợi ý | Lý do |
+| Case | Suggested Outcome | Reason |
 | --- | --- | --- |
-| GET hồ sơ v12 | 200 + ETag "customer-v12" | Trả validator server kiểm soát |
-| PUT đúng tag và còn quyền | 200/204 + phiên bản mới | Ghi có điều kiện thành công |
-| PUT v12 khi DB đã v13 | 412 | Precondition thất bại |
-| PUT thiếu If-Match theo policy | 428 | Chưa gửi điều kiện bắt buộc |
-| PATCH v12 khi DB v13 | 412 | Không áp patch vào bản cũ |
-| DELETE v12 khi DB đã v13 | 412 | Không xóa bản mới |
-| Hồ sơ LOCKED | 409 | Xung đột nghiệp vụ |
-| User tenant A sửa hồ sơ tenant B | 403/404 theo policy | Ngăn truy cập chéo tenant |
-| GET với If-None-Match trùng | 304 nếu đủ điều kiện | Conditional GET/cache validation |
+| GET profile v12 | 200 + ETag "customer-v12" | Returns server-controlled validator |
+| PUT with valid tag and permission | 200/204 + new version | Conditional write succeeds |
+| PUT v12 when DB is v13 | 412 | Precondition failed |
+| PUT missing If-Match per policy | 428 | Required precondition omitted |
+| PATCH v12 when DB is v13 | 412 | Does not apply patch to stale version |
+| DELETE v12 when DB is v13 | 412 | Does not delete newer version |
+| Profile LOCKED | 409 | Business conflict |
+| Tenant A user edits tenant B profile | 403/404 per policy | Prevents cross-tenant access |
+| GET with matching If-None-Match | 304 if eligible | Conditional GET/cache validation |
 
-Một lời giải tốt sẽ làm rõ **source of truth của version**, **atomic predicate tại DB**, **security scope**, **error contract** và **UX khi conflict**, chứ không chỉ trả đúng status trên một request tuần tự.
+A strong solution clarifies **version source of truth**, **atomic DB predicates**, **security scope**, **error contract**, and **conflict UX**, rather than merely returning the right status on one sequential request.
 
-## 20. Checklist trước khi phát hành
+## 20. Pre-Release Checklist
 
-- [ ] GET trả ETag gắn với representation đúng.
-- [ ] PUT/PATCH/DELETE có If-Match khi cần bảo vệ version đã đọc.
-- [ ] Tôi biết If-Match dùng **strong comparison**.
-- [ ] Tôi phân biệt If-Match tag cụ thể, danh sách tag và wildcard.
-- [ ] Tôi không coi If-Match: * là phép bảo vệ version.
-- [ ] Tôi biết khi nào phản hồi 412 và 428.
-- [ ] Tôi phân biệt xung đột version với 409 nghiệp vụ.
-- [ ] Tôi kiểm tra authn/authz/tenant trước khi tiết lộ tình trạng resource.
-- [ ] Tôi ràng buộc version ngay trong UPDATE/DELETE nguyên tử.
-- [ ] Tôi hiểu @Version JPA hỗ trợ DB concurrency nhưng không thay If-Match.
-- [ ] Mọi đường ghi, kể cả job, đều cập nhật version đúng.
-- [ ] Tôi không trộn validator của các representation khác nhau.
-- [ ] Client giữ local changes, GET lại và giải quyết xung đột khi nhận 412.
-- [ ] Tôi không dùng 304 cho PUT bị từ chối bởi If-Match.
-- [ ] Tôi phân biệt retry sau timeout với việc xử lý lost update.
-- [ ] OpenAPI có If-Match, ETag, 412, 428 và Problem Details.
-- [ ] Có integration test hai request đồng thời, permission và side effect.
+- [ ] GET returns an ETag bound to the proper representation.
+- [ ] PUT/PATCH/DELETE include `If-Match` when protecting read versions.
+- [ ] I know `If-Match` uses **strong comparison**.
+- [ ] I distinguish specific-tag `If-Match`, tag lists, and wildcards.
+- [ ] I do not treat `If-Match: *` as version protection.
+- [ ] I know when to respond with 412 vs. 428.
+- [ ] I distinguish version conflicts from 409 business conflicts.
+- [ ] I verify authn/authz/tenant before disclosing resource state.
+- [ ] I enforce version predicates directly inside atomic UPDATE/DELETE statements.
+- [ ] I understand JPA `@Version` supports DB concurrency without replacing `If-Match`.
+- [ ] Every write path, including jobs, updates version consistently.
+- [ ] I do not mix validators across distinct representations.
+- [ ] Clients preserve local changes, re-GET, and resolve conflicts upon receiving 412.
+- [ ] I never return 304 for a PUT rejected by `If-Match`.
+- [ ] I distinguish post-timeout retries from lost-update handling.
+- [ ] OpenAPI documents `If-Match`, `ETag`, 412, 428, and Problem Details.
+- [ ] Integration tests cover two concurrent requests, permissions, and side effects.
 
-**Ghi nhớ:** **If-Match nối ý định của client với phiên bản tài nguyên mà client đã đọc**. Nhưng để thật sự tránh lost update, server phải đi xa hơn việc so header: kiểm tra **strong ETag**, **phân quyền**, **quy tắc nghiệp vụ** và thực hiện **ghi có điều kiện nguyên tử** tại tầng dữ liệu. **412** là tín hiệu bảo vệ thay đổi của người khác, không phải lời mời retry vô điều kiện.
+**Remember:** **`If-Match` connects a client's intent to the resource version it read**. Yet to genuinely avoid lost updates, the server must go beyond comparing headers: validate **strong ETags**, **authorization**, **business rules**, and execute **atomic conditional writes** at the data layer. **412** is a signal protecting others' edits, not an invitation to blindly retry.
 
-### Tài liệu chuẩn để tra cứu
+### Standards for Reference
 
-- **RFC 9110 – HTTP Semantics:** mục If-Match, ETag, precondition evaluation và 412 Precondition Failed.
-- **RFC 6585 – Additional HTTP Status Codes:** 428 Precondition Required.
-- **RFC 9111 – HTTP Caching:** validators, conditional requests và cache revalidation.
-- **RFC 5789 – PATCH Method for HTTP:** PATCH và tương tác với conditional requests.
-- **RFC 9457 – Problem Details for HTTP APIs:** phản hồi lỗi application/problem+json.
-- **OpenAPI Specification 3.1:** headers, responses, schemas và security.
-- **Spring Framework / Spring Data JPA:** ResponseEntity, ETag, optimistic locking với @Version, JdbcTemplate và transactions.
+- **RFC 9110 – HTTP Semantics:** sections on `If-Match`, `ETag`, precondition evaluation, and `412 Precondition Failed`.
+- **RFC 6585 – Additional HTTP Status Codes:** `428 Precondition Required`.
+- **RFC 9111 – HTTP Caching:** validators, conditional requests, and cache revalidation.
+- **RFC 5789 – PATCH Method for HTTP:** PATCH and its interaction with conditional requests.
+- **RFC 9457 – Problem Details for HTTP APIs:** `application/problem+json` error responses.
+- **OpenAPI Specification 3.1:** headers, responses, schemas, and security.
+- **Spring Framework / Spring Data JPA:** `ResponseEntity`, `ETag`, optimistic locking with `@Version`, `JdbcTemplate`, and transactions.

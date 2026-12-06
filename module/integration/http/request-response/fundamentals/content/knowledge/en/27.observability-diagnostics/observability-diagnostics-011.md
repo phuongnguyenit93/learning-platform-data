@@ -1,97 +1,97 @@
-# Lập bảng triệu chứng → lớp gây lỗi → bằng chứng cần thu thập
+# Building a Symptom → Faulty Layer → Evidence-to-Collect Matrix
 
-Ứng dụng Java gọi `GET https://api.example.test/v1/orders/812`. Một người dùng báo “API lỗi”, SDK in `HTTP 504`, trang web hiển thị “Không tải được đơn hàng”. Ba mô tả này **chưa chỉ ra nguyên nhân**. `504 Gateway Timeout` có thể do gateway không nhận upstream response kịp; upstream có thể bị nghẽn, một dependency chậm hoặc đường kết nối có vấn đề. Nhưng nếu chính browser báo `TypeError: Failed to fetch` thì có thể **chưa có HTTP response nào được JavaScript đọc**, ví dụ do TLS, CORS hoặc mạng.
+A Java application calls `GET https://api.example.test/v1/orders/812`. A user reports "the API failed," the SDK prints `HTTP 504`, and the web page displays "Unable to load order." None of those three statements **identifies the cause**. `504 Gateway Timeout` may happen because the gateway did not receive an upstream response in time; upstream might be saturated, a dependency slow, or the link broken. Yet if the browser reports `TypeError: Failed to fetch`, **JavaScript may never have read any HTTP response at all**—for example due to TLS, CORS, or network failure.
 
-Một cách chẩn đoán đúng là đặt ba cột cạnh nhau:
+Sound diagnostics places three columns side by side:
 
-| Triệu chứng đã quan sát | Lớp **có thể** gây lỗi | Bằng chứng cần thu thập để xác nhận hoặc bác bỏ |
+| Observed symptom | **Possible** faulty layer | Evidence to collect to confirm or refute |
 |---|---|---|
-| `504` trong response nhận được | Gateway, upstream, mạng giữa các service | Status và response headers, gateway access log, upstream timing/trace, request ID |
-| Java ném `SSLHandshakeException` | TLS/certificate/trust/hostname/ALPN | Exception type, SNI/hostname dự kiến, certificate chain, TLS phase, không cần ghi secrets |
-| Browser báo “CORS error” | Browser policy, preflight, gateway hoặc origin headers | Browser Network tab, preflight OPTIONS và response, Origin, Access-Control-* đã lọc |
-| Body JSON bị cắt dù status `200` | Transfer/framing/stream/encoding, upstream đóng sớm | Bytes nhận được, Content-Length/Content-Encoding, stream reset, timing và gateway logs |
+| `504` in received response | Gateway, upstream, inter-service network | Status and response headers, gateway access log, upstream timing/trace, request ID |
+| Java throws `SSLHandshakeException` | TLS/certificate/trust/hostname/ALPN | Exception type, expected SNI/hostname, certificate chain, TLS phase (no secrets needed) |
+| Browser reports "CORS error" | Browser policy, preflight, gateway or origin headers | Browser Network tab, preflight `OPTIONS` and response, `Origin`, filtered `Access-Control-*` |
+| JSON body truncated despite status `200` | Transfer/framing/stream/encoding, premature upstream close | Bytes received, `Content-Length`/`Content-Encoding`, stream reset, timing, gateway logs |
 
-**Không biến cột thứ hai thành kết luận ngay lập tức.** Cột đó là danh sách giả thuyết để kiểm chứng bằng dữ liệu từ các chặng liên quan. Cùng một biểu hiện có thể do nhiều lớp khác nhau; một HTTP status duy nhất hiếm khi đủ để quy kết.
+**Never jump immediately from column two to a conclusion.** Column two is a list of hypotheses to test against telemetry from the relevant hops. The same symptom can stem from different layers; a single HTTP status rarely identifies the culprit on its own.
 
-Bài **“Lập bảng triệu chứng → lớp gây lỗi → bằng chứng cần thu thập”** thuộc chương **Quan sát và chẩn đoán**, trong module `INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS`. Mục tiêu của module là hiểu đầy đủ hành trình HTTP request–response qua **URL, method, status code, header, body, phiên bản giao thức và kết nối**, đồng thời phân tích **cache, redirect, content negotiation và lỗi truyền tải** để giao tiếp client–server đúng ngữ nghĩa. Bài này chuyển kiến thức ấy thành **bảng tra cứu, cây quyết định và quy trình thu thập bằng chứng** có thể áp dụng cho sự cố thực tế.
+This lesson **"Building a Symptom → Faulty Layer → Evidence-to-Collect Matrix"** belongs to the **Observability and Diagnostics** chapter of the `INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS` module. The module teaches the full HTTP request–response journey across **URL, method, status code, headers, body, protocol version, and connection**, alongside **caching, redirects, content negotiation, and transport failures** for accurate client–server communication. This lesson turns that knowledge into **lookup tables, decision trees, and an evidence-collection workflow** ready for real incidents.
 
-Các hostname thuộc `example.test`, request ID, giá trị token, log và thời gian là **dữ liệu giả định dùng để học**. Không chạy các lệnh chẩn đoán có side effect trên hệ thống không được phép; không đưa credential thật vào URL, log, trace hoặc ticket.
+All `example.test` hostnames, request IDs, sample tokens, logs, and timings are **hypothetical data for learning**. Never run side-effecting probes on unauthorized systems; never put real credentials into URLs, logs, traces, or tickets.
 
-> **Quy tắc vận hành:** Bắt đầu từ **điều có thể quan sát trực tiếp**, xác định **request đã đi đến lớp nào**, liệt kê **ít nhất hai giả thuyết**, lấy bằng chứng có thể phân biệt chúng, rồi mới chọn cách sửa. “Không thấy log” không tự chứng minh “request chưa tới”; log có thể bị lọc, mất hoặc nằm ở thành phần khác.
+> **Operational rule:** Start from **what is directly observed**, pinpoint **which layer the request reached**, list **at least two hypotheses**, gather evidence that distinguishes them, and only then choose a fix. "No log found" does not prove "the request never arrived"; logs may be filtered, dropped, or recorded by another component.
 
-## 1. Học cách nói về lỗi: triệu chứng, giả thuyết và nguyên nhân
+## 1. Learning to Speak Precisely About Errors: Symptom, Hypothesis, and Cause
 
-### 1.1. Ba loại phát biểu không được đánh đồng
+### 1.1. Three Statements Never to Conflate
 
 ```text
-Quan sát:
-  "Client nhận HTTP 502 và x-request-id=req-2c91."
+Observation:
+  "Client received HTTP 502 and x-request-id=req-2c91."
 
-Giả thuyết:
-  "Gateway không đọc được response hợp lệ từ upstream."
+Hypothesis:
+  "Gateway failed to read a valid response from upstream."
 
-Bằng chứng bổ sung:
+Additional evidence:
   "Gateway log upstream_reset_before_headers=true,
    upstream_service=orders-api, upstream_duration_ms=35."
 
-Kết luận có điều kiện:
-  "Response 502 này được gateway tạo sau reset từ upstream;
-   cần xem service logs / connection lifecycle để tìm nguyên nhân reset."
+Conditional conclusion:
+  "This 502 response was generated by the gateway after an upstream reset;
+   inspect service logs / connection lifecycle to find why it reset."
 ```
 
-Quan sát là điều đã đo hoặc nhìn thấy; giả thuyết là giải thích có thể đúng; nguyên nhân phải được hỗ trợ bằng **chuỗi bằng chứng nhất quán**. Kể cả khi biết gateway tạo 502, **lỗi gốc** có thể nằm ở ứng dụng, load balancer, timeout configuration, connection reuse hoặc dependency.
+An observation is what was measured or seen; a hypothesis is a candidate explanation; a cause must be backed by a **consistent chain of evidence**. Even after confirming the gateway emitted `502`, the **root cause** may live in the application, load balancer, timeout config, connection reuse, or a downstream dependency.
 
-### 1.2. Phân biệt lỗi HTTP với lỗi trước HTTP
+### 1.2. Separating HTTP Errors from Pre-HTTP Errors
 
-| Trường hợp | Đã có HTTP response chưa? | Ví dụ |
+| Case | Did an HTTP response arrive? | Examples |
 |---|---|---|
-| Client nhận `HTTP/1.1 401 Unauthorized` | Có | Server/gateway đưa ra HTTP authentication challenge |
-| Client nhận `:status: 503` qua HTTP/2 | Có | Endpoint hoặc intermediary trả HTTP 503 |
-| DNS `NXDOMAIN`, TCP connection refused | Chưa chắc; với request này thường chưa | Không kết nối được host/port |
-| TLS certificate verification failed | Thường chưa có response HTTP đáng tin từ đích | Handshake bị từ chối |
-| HTTP/2 stream `RST_STREAM` trước response headers | Có thể chưa | Lỗi stream, không được tự gán 500 |
-| HTTP/3 QUIC transport reset | Có thể chưa | Lỗi kết nối/stream trước HTTP response |
-| Browser `fetch()` reject | JavaScript không có Response để đọc | Cần kiểm tra Network/CORS/TLS, không tự đoán status |
+| Client receives `HTTP/1.1 401 Unauthorized` | Yes | Server/gateway issued an HTTP authentication challenge |
+| Client receives `:status: 503` over HTTP/2 | Yes | Endpoint or intermediary returned HTTP 503 |
+| DNS `NXDOMAIN`, TCP connection refused | Usually no for this request | Cannot reach host/port |
+| TLS certificate verification failed | Typically no trusted HTTP response from target | Handshake rejected |
+| HTTP/2 `RST_STREAM` before response headers | Possibly no | Stream error; never assign 500 arbitrarily |
+| HTTP/3 QUIC transport reset | Possibly no | Connection/stream error before HTTP response |
+| Browser `fetch()` rejects | JavaScript has no `Response` to read | Inspect Network/CORS/TLS rather than guessing a status |
 
-**Cực kỳ quan trọng:** giá trị `000` trong cURL write-out khi không có HTTP response **không phải một HTTP status**. Tương tự, `499` xuất hiện trong một số proxy logs là **mã quan sát không chuẩn HTTP** để biểu diễn client đóng kết nối, không phải status origin nhất thiết đã phát.
+**Critical:** `000` in cURL write-out when no HTTP response exists **is not an HTTP status**. Likewise, `499` in certain proxy logs is a **non-standard HTTP observation code** denoting the client closed the connection, not a status the origin emitted.
 
-### 1.3. Ai phát response?
+### 1.3. Who Emitted the Response?
 
-Một request có thể nhận response từ:
+A request may receive a response (or error) from:
 
-- Browser/network stack hoặc SDK có thể tự trả lỗi/exception **không có HTTP response**.
-- Forward proxy có thể trả `407 Proxy Authentication Required` hoặc lỗi egress.
-- CDN/WAF/load balancer/API gateway có thể tạo `301/302`, `403`, `429`, `502/503/504`.
-- Origin có thể trả `400/401/403/404/409/422/500`.
-- Một service downstream có thể phát lỗi mà origin **chuyển thành** mã HTTP khác.
-- Cache có thể phục vụ response đã lưu theo freshness/revalidation policy.
+- Browser/network stack or SDK returning an exception **with no HTTP response**.
+- Forward proxy returning `407 Proxy Authentication Required` or an egress error.
+- CDN/WAF/load balancer/API gateway generating `301`/`302`, `403`, `429`, `502`/`503`/`504`.
+- Origin returning `400`/`401`/`403`/`404`/`409`/`422`/`500`.
+- Downstream service failing, which origin **translates** into another HTTP code.
+- Cache serving a stored response per freshness/revalidation policy.
 
-Hãy ghi **“response emitter (nếu xác định được)”** và **“upstream response (nếu có)”** riêng. Không dùng tên HTTP status để mặc định lỗi được tạo ở origin.
+Record **"response emitter (if identified)"** and **"upstream response (if any)"** separately. Never assume an HTTP status came from the origin solely by its code.
 
-### 1.4. Một logical operation khác một HTTP attempt
+### 1.4. One Logical Operation Differs from One HTTP Attempt
 
-Một click của user có thể tạo:
+A single user click can generate:
 
 ```text
 Click "Cancel order"       -> logical operation OP-812
-  Attempt 1 (client)       -> timeout sau khi POST
+  Attempt 1 (client)       -> timeout after POST
   Attempt 2 (SDK retry)    -> 409
-  Gateway retry (nếu có)   -> có thể còn attempts tới origin
+  Gateway retry (if any)   -> possibly more attempts to origin
 ```
 
-Khi điều tra, phải phân biệt:
+During investigation, distinguish:
 
-- **Operation ID**: ý định nghiệp vụ của user.
-- **Request ID**: request cụ thể ở ingress.
-- **Trace ID**: chuỗi spans khi trace propagation hoạt động.
-- **Attempt number**: lần thử/retry thực tế.
-- **Idempotency key**: khóa ứng dụng định nghĩa để dedupe cùng logical operation.
+- **Operation ID:** the user's business intent.
+- **Request ID:** a specific request at ingress.
+- **Trace ID:** linked spans when trace propagation works.
+- **Attempt number:** the concrete try/retry.
+- **Idempotency key:** application-defined key to deduplicate the same logical operation.
 
-Chúng không được mặc nhiên giống nhau. **Không dùng raw token hoặc session ID làm correlation ID.**
+They are not automatically identical. **Never use raw tokens or session IDs as correlation IDs.**
 
-### 1.5. Chẩn đoán là tìm “điểm cuối chắc chắn đã đi tới”
+### 1.5. Diagnostics Means Finding the "Furthest Confirmed Reach Point"
 
-Nếu có:
+Given:
 
 ```text
 Client logs: request started at 10:00:01
@@ -102,15 +102,15 @@ Gateway response: 504 at 10:00:07
 Origin job: finished at 10:00:11
 ```
 
-ta có thể nói request **đã tới origin** và gateway timeout **trước khi origin hoàn thành**. Nếu thao tác là POST có side effect, **không được suy từ 504 rằng database transaction chưa commit**.
+we can say the request **reached the origin** and the gateway timed out **before the origin finished**. If the operation is a side-effecting POST, **never infer from `504` that the database transaction failed to commit**.
 
-## 2. Bản đồ các lớp của một HTTP request–response
+## 2. Layer Map of an HTTP Request–Response
 
-### 2.1. Hành trình chuẩn hóa để gắn bằng chứng
+### 2.1. Standardized Journey for Attaching Evidence
 
 ```mermaid
 flowchart LR
-    A["Ứng dụng / Browser"] --> B["URL + DNS / Proxy selection"]
+    A["Application / Browser"] --> B["URL + DNS / Proxy selection"]
     B --> C["TCP/QUIC + TLS/ALPN"]
     C --> D["Forward proxy / CDN / WAF"]
     D --> E["Gateway / Load balancer"]
@@ -124,26 +124,26 @@ flowchart LR
     D --> A
 ```
 
-Không phải mọi triển khai đều có đủ các hộp, và thứ tự có thể khác (ví dụ TLS termination ở CDN, service mesh hoặc origin). Đây là **mô hình phân lớp để hỏi đúng câu hỏi**, không phải topology bắt buộc.
+Not every deployment includes every box, and ordering can vary (e.g., TLS termination at CDN, service mesh, or origin). This is a **layered model for asking the right questions**, not a mandatory topology.
 
-### 2.2. Bảng lớp gây lỗi và dấu vết phù hợp
+### 2.2. Faulty Layers and Matching Traces Table
 
-| Lớp | Lỗi mẫu | Bằng chứng chủ lực | Lưu ý |
+| Layer | Sample failures | Primary evidence | Notes |
 |---|---|---|---|
-| **Ứng dụng client** | URL sai, method sai, retry vô hạn, parse JSON sai | Request config đã redact, stack/exception type, attempt log | Không tin UI thông báo “server error” là HTTP 500 |
-| **DNS/routing** | Hostname sai, record stale, split-horizon, proxy bypass | Resolver, DNS answer, target IP/host, thời gian, routing/proxy selection | Proxy có thể là bên resolve origin hostname |
-| **TCP/QUIC** | Connection refused, reset, packet loss, keepalive stale | Connect phase, network error type, connection ID/timing | Connection failure không có status HTTP mặc định |
-| **TLS/ALPN** | Chain/hostname sai, SNI sai, protocol negotiation fail | Certificate metadata, selected ALPN, TLS phase, hostname | Không tắt TLS verification để chẩn đoán |
-| **Forward proxy** | `407`, CONNECT bị 403, egress timeout | CONNECT status, `Proxy-Authenticate`, proxy logs, destination | Origin có thể chưa thấy GET |
-| **CDN/WAF/LB** | Block, rate limit, redirect, cache stale, upstream 502 | Response headers, cache status, edge request ID, WAF rule ID an toàn | Vendor headers chỉ là dấu hiệu, cần xác minh |
-| **Gateway/service mesh** | Deadline, retry storm, identity/header forwarding sai | Ingress/upstream status, retry count, trace, route selection | Gateway có thể tự phát 504 |
-| **Origin HTTP stack** | Framing sai, 400/431, stream reset, header too large | Server HTTP parser logs, request size/header summary | Không dump raw credentials |
-| **AuthN/AuthZ** | 401, 403, masked 404, tenant deny | Safe auth reason code, principal/key ID an toàn, policy decision | Không ghi Bearer token hay owner PII trong lỗi |
-| **Ứng dụng nghiệp vụ** | 409, 412, 422, business status PENDING | Request ID, version/ETag, state transition, validation code | HTTP success có thể khác business completion |
-| **DB/cache/downstream** | Pool cạn, slow query, stale data, downstream 503 | Spans, pool metrics, query category, cache hit/miss, breaker state | Không suy từ 500 rằng DB luôn là lỗi gốc |
-| **Response/client parsing** | Wrong Content-Type, partial body, invalid encoding | Response headers, bytes, stream completion, parser error | Status 200 vẫn có thể nhận body hỏng |
+| **Client application** | Wrong URL, wrong method, infinite retries, JSON parse fail | Redacted request config, stack/exception type, attempt log | Never assume UI "server error" means HTTP 500 |
+| **DNS/routing** | Wrong hostname, stale record, split-horizon, proxy bypass | Resolver, DNS answer, target IP/host, timing, routing/proxy selection | A proxy may be the one resolving the origin hostname |
+| **TCP/QUIC** | Connection refused, reset, packet loss, stale keepalive | Connect phase, network error type, connection ID/timing | Connection failures lack a standard HTTP status |
+| **TLS/ALPN** | Bad chain/hostname, wrong SNI, failed protocol negotiation | Certificate metadata, selected ALPN, TLS phase, hostname | Never disable TLS verification to diagnose |
+| **Forward proxy** | `407`, CONNECT `403`, egress timeout | CONNECT status, `Proxy-Authenticate`, proxy logs, destination | Origin may never have seen GET |
+| **CDN/WAF/LB** | Block, rate limit, redirect, stale cache, upstream `502` | Response headers, cache status, edge request ID, safe WAF rule ID | Vendor headers are hints; verify against logs |
+| **Gateway/service mesh** | Deadlines, retry storms, bad identity/header forwarding | Ingress/upstream status, retry count, trace, route selection | Gateway can emit `504` on its own |
+| **Origin HTTP stack** | Bad framing, `400`/`431`, stream reset, oversized headers | Server HTTP parser logs, request size/header summary | Never dump raw credentials |
+| **AuthN/AuthZ** | `401`, `403`, masked `404`, tenant deny | Safe auth reason code, safe principal/key ID, policy decision | Never log Bearer tokens or owner PII in errors |
+| **Business application** | `409`, `412`, `422`, business status `PENDING` | Request ID, version/ETag, state transitions, validation code | HTTP success differs from business completion |
+| **DB/cache/downstream** | Exhausted pool, slow query, stale data, downstream `503` | Spans, pool metrics, query category, cache hit/miss, breaker state | Never assume `500` always means DB is the culprit |
+| **Response/client parsing** | Wrong `Content-Type`, partial body, invalid encoding | Response headers, bytes, stream completion, parser error | Status `200` can still deliver a broken body |
 
-### 2.3. Vị trí khác nhau tạo “HTTP time” khác nhau
+### 2.3. Different Hops Measure Different "HTTP Times"
 
 ```text
 Client:
@@ -159,11 +159,11 @@ Origin:
         -> serialize -> response flush
 ```
 
-Nếu client thấy 15 giây nhưng origin xử lý 100 ms, **phần chênh lệch** có thể nằm ở DNS, kết nối mới, proxy, queue, gateway, body transfer, retry, browser scheduling hoặc measurement khác. Cần so sánh **điểm bắt đầu/kết thúc tương ứng**, không trừ bừa hai số đo không cùng định nghĩa.
+If the client sees 15 seconds while the origin processes in 100 ms, the **difference** may lie in DNS, fresh connections, proxies, queueing, gateway overhead, body transfer, retries, browser scheduling, or differing measurement boundaries. Compare **aligned start/end milestones** instead of blindly subtracting mismatched metrics.
 
-### 2.4. Dữ liệu từ mỗi hop không mặc nhiên tin cậy
+### 2.4. Data from Each Hop Is Not Automatically Trustworthy
 
-Một client có thể tự đặt:
+A client can supply:
 
 ```http
 X-Request-ID: admin-approved
@@ -171,13 +171,13 @@ X-Forwarded-For: 127.0.0.1
 X-User-ID: admin
 ```
 
-Gateway cần **validate/overwrite** identity/forwarding metadata theo trust policy, giới hạn length/charset của request IDs để tránh log injection. Không tin tên header tự khai là bằng chứng request đã được xử lý bởi một gateway nào đó.
+The gateway must **validate/overwrite** identity and forwarding metadata per trust policy and cap length/charset of request IDs to stop log injection. Never treat self-declared headers as proof a request passed through a given gateway.
 
-## 3. Chuẩn hóa một hồ sơ sự cố tối thiểu
+## 3. Standardizing a Minimum Incident Record
 
-Trước khi điều tra sâu, ghi lại các trường giúp cùng một request được nhận diện ở nhiều lớp. **Thu thập càng ít bí mật càng tốt**.
+Before diving deep, record the fields that let the same request be identified across layers—**collecting as few secrets as possible**.
 
-### 3.1. Phiếu thông tin mẫu
+### 3.1. Sample Incident Sheet
 
 ```yaml
 incident_id: "INC-2026-11-29-042"
@@ -212,217 +212,217 @@ evidence_gaps:
   - "origin trace for req-9f31"
 ```
 
-Các tên fields là schema minh họa cho incident record, **không phải chuẩn YAML bắt buộc của OpenTelemetry**. Giá trị `trace_id` ở ví dụ rút gọn để dễ đọc; W3C trace IDs trên wire có định dạng hex và độ dài theo chuẩn. Dùng timestamp có timezone rõ, nếu phân tích theo nhiều hosts cần kiểm tra đồng bộ đồng hồ.
+Field names illustrate an incident record schema, **not a mandatory OpenTelemetry YAML spec**. `trace_id` is abbreviated for readability; wire W3C trace IDs follow standard hex length. Always use explicit-timezone timestamps, and verify clock sync when comparing hosts.
 
-### 3.2. Tập bằng chứng tối thiểu trước khi suy đoán
+### 3.2. Minimum Evidence Bundle Before Speculating
 
-1. **Thời điểm:** có múi giờ và cửa sổ xảy ra lỗi; tránh nói chung “sáng nay”.
-2. **Request:** method, origin (scheme/host/port), route template, query names đã lọc, content type.
-3. **Client:** loại client/browser/JDK, proxy selector, timeout/retry config, request attempts.
-4. **Response/exception:** HTTP status thực nhận *hoặc* exception category nếu không có response.
-5. **Headers an toàn:** `Content-Type`, `Content-Length`, `Content-Encoding`, `Location` đã loại query bí mật, `Retry-After`, `Age`, `Cache-Control` và request IDs được xác minh.
-6. **Kết nối:** DNS target, TCP/QUIC, TLS verification, ALPN/HTTP version, connection reuse nếu công cụ cung cấp.
-7. **Cross-hop:** gateway ID, trace ID, upstream status/duration, origin log/trace, DB/dependency metrics liên quan.
-8. **Ảnh hưởng:** tỷ lệ lỗi, số clients, endpoints, khu vực/zone, thời gian bắt đầu, correlation với deploy/config thay đổi (khi có bằng chứng).
-9. **Giả thuyết cần kiểm tra:** ít nhất một giải thích thay thế, và bằng chứng bác bỏ mỗi giả thuyết.
+1. **Timestamp:** timezone-explicit and bounded window; avoid vague "this morning."
+2. **Request:** method, origin (scheme/host/port), route template, filtered query names, content type.
+3. **Client:** client/browser/JDK type, proxy selector, timeout/retry config, request attempts.
+4. **Response/exception:** actual received HTTP status *or* exception category if no response arrived.
+5. **Safe headers:** `Content-Type`, `Content-Length`, `Content-Encoding`, `Location` stripped of secret queries, `Retry-After`, `Age`, `Cache-Control`, and verified request IDs.
+6. **Connection:** DNS target, TCP/QUIC, TLS verification, ALPN/HTTP version, connection reuse if exposed.
+7. **Cross-hop:** gateway ID, trace ID, upstream status/duration, origin logs/traces, relevant DB/dependency metrics.
+8. **Impact:** error rate, affected clients/endpoints/zones, start time, correlation with deploys/config changes (when evidenced).
+9. **Hypotheses to test:** at least one alternative explanation, and evidence capable of refuting each.
 
-### 3.3. Bằng chứng không nên thu thập hoặc chia sẻ nguyên văn
+### 3.3. Evidence Never to Collect or Share Verbatim
 
-**Không** đưa vào ticket/chat/log:
+**Never** place into tickets, chats, or logs:
 
-- `Authorization` hoặc `Proxy-Authorization` nguyên giá trị.
+- Verbatim `Authorization` or `Proxy-Authorization` values.
 - Session cookies, `Set-Cookie`, API keys, refresh tokens, private keys.
-- Password, OTP, recovery code, client secret.
-- Signed URLs hoặc callback URIs có `code`/`state` trong query.
-- Request/response bodies chứa PII hoặc dữ liệu tài chính không cần thiết.
-- Full packet capture với plaintext credentials nếu không có quy trình được phê duyệt.
+- Passwords, OTPs, recovery codes, client secrets.
+- Signed URLs or callback URIs carrying `code`/`state` in queries.
+- Request/response bodies with unnecessary PII or financial data.
+- Full packet captures with plaintext credentials outside approved procedures.
 
-Thu thập **field name, sự hiện diện, length band, safe error code, route template, bounded sizes, request ID** thay cho secret. Không hash trần token entropy thấp rồi công khai như thể đã an toàn; nếu cần liên kết, dùng key ID nội bộ hoặc HMAC fingerprint có policy phù hợp.
+Record **field name, presence, length band, safe error code, route template, bounded sizes, and request ID** instead of secrets. Never publish bare hashes of low-entropy tokens as "safe"; if linkage is required, use an internal key ID or a policy-governed HMAC fingerprint.
 
-### 3.4. Khi thiếu request ID hoặc trace
+### 3.4. When Request ID or Trace Is Missing
 
-Đừng khẳng định request chưa đến origin chỉ vì không tìm thấy ID. Có thể:
+Never assert the request never reached the origin merely because an ID search turned up empty. Causes include:
 
-- Gateway sinh ID khác origin.
-- Propagation headers bị lọc/sai format.
-- Trace sampling khiến không có spans.
-- Log ingestion trễ hoặc bị drop.
-- Timestamp lệch múi giờ/clock skew.
-- Một request đi qua replica/zone khác.
+- Gateway minted a different ID from origin.
+- Propagation headers were stripped or malformed.
+- Trace sampling omitted spans.
+- Log ingestion lagged or dropped entries.
+- Timezone mismatch or clock skew.
+- Request hit a different replica or zone.
 
-Tạm dùng kết hợp **thời gian hẹp, route, ingress instance, status, client connection metadata và upstream metrics** để định vị, rồi bổ sung propagation an toàn. Không ghép hai requests chỉ vì chúng cùng URL và cùng phút.
+Temporarily triangulate using a **narrow time window, route, ingress instance, status, client connection metadata, and upstream metrics**, then fix safe propagation. Never match two requests solely because they share a URL and minute.
 
-## 4. Bảng chẩn đoán chính: triệu chứng → lớp nghi vấn → bằng chứng
+## 4. Core Diagnostic Tables: Symptom → Suspect Layer → Evidence
 
-Các bảng sau là **bảng lập giả thuyết**. Status/exception và bằng chứng chỉ ra lớp cần điều tra trước, **không tự xác nhận root cause**. Tại mỗi dòng, thu thập tối thiểu dữ liệu được nêu rồi thử bác bỏ các giả thuyết khác.
+Use these tables as **hypothesis generators**. Statuses, exceptions, and symptoms indicate where to look first—**they do not prove root cause on their own**. For each row, gather the listed minimum evidence and try to rule out competing hypotheses.
 
-### 4.1. Chưa có HTTP response: DNS, route, connect, TLS và proxy
+### 4.1. No HTTP Response Yet: DNS, Route, Connect, TLS, and Proxy
 
-| Triệu chứng ở client | Lớp nghi vấn đầu tiên | Bằng chứng cần thu thập | Dấu hiệu phân biệt |
+| Client-side symptom | First suspect layer | Evidence to collect | Distinguishing clue |
 |---|---|---|---|
-| `UnknownHostException` / DNS `NXDOMAIN` | DNS hoặc hostname cấu hình sai | Hostname kỳ vọng/được dùng, resolver, DNS result/TTL, môi trường, thời điểm | Nếu dùng proxy, cần xác định **ai resolve origin** |
-| DNS timeout / SERVFAIL | Resolver, mạng DNS, split-horizon | Resolver address/config, query latency, DNS errors ở nhiều zones | Không sửa JWT khi chưa resolve được host |
-| Connect timeout | TCP/route/firewall/LB hoặc proxy đích | Destination IP/port, connect timing, route, firewall deny, proxy selection | Chưa chắc server nhận request |
-| `Connection refused` | Host/port không listen, proxy/firewall reject | IP:port sau DNS, listen state theo ops metrics, LB target health | Khác timeout “không phản hồi” |
-| `Connection reset` ngay khi mở | TCP peer/intermediary đóng kết nối | Connection phase, reset timestamp, proxy/LB logs, keepalive state | Không tự biến thành HTTP 500 |
-| TLS certificate expired | TLS/trust/PKI | Certificate validity/chain, hostname/SNI, time sync | Không dùng `--insecure` để vượt qua |
-| TLS hostname mismatch | Client chọn sai hostname/SNI/proxy interception | Expected host, certificate SAN metadata, proxy path | URL đúng không bảo đảm SNI/config đúng |
-| TLS handshake alert | TLS version/cipher/client cert/ALPN/trust | Client TLS error category, server handshake logs, negotiated parameters | Chưa có origin HTTP status |
-| ALPN không như mong đợi | Protocol negotiation/client-server support | Selected ALPN, library setting, LB/TLS terminator | Không gán mọi negotiation fallback là lỗi |
-| HTTPS proxy CONNECT trả `407` | Forward proxy authentication | CONNECT status, `Proxy-Authenticate` scheme, proxy ID, credential config đã redact | Origin GET có thể chưa được gửi |
-| CONNECT trả `403` | Proxy destination/port policy | Proxy policy reason code, target host/port, account class | Không tự là origin thiếu scope |
-| Proxy CONNECT `200` rồi TLS fail | Origin TLS bên trong tunnel hoặc interception | CONNECT phase, TLS validation, certificate metadata | `200 Connection Established` không phải API GET success |
-| HTTP/2 `RST_STREAM` trước headers | Stream-level protocol/peer/gateway | Error code, stream ID, GOAWAY status, peer logs | Có thể không có HTTP status |
-| HTTP/3 QUIC connection close | QUIC/network/TLS/protocol | Transport error, connection/path ID an toàn, handshake phase, H3 logs | Khác `:status: 503` của HTTP/3 |
-| Browser `Failed to fetch` | DNS/TLS/CORS/mixed content/redirect/extension | Browser Network/Console, request phase, preflight, response visibility | Không kết luận nguyên nhân chỉ từ TypeError |
-| Truy cập API thành công bằng cURL nhưng browser lỗi | CORS/browser credentials/policy/proxy config | So sánh URL, Origin, OPTIONS, cookies, headers, browser policy, proxy route | cURL không thực thi CORS |
-| Chỉ thất bại từ CI/container | DNS/proxy/env/trust/firewall của môi trường | ProxySelector/env/NO_PROXY, resolver, CA trust, zone, egress logs | Không giả định laptop và CI chung đường đi |
+| `UnknownHostException` / DNS `NXDOMAIN` | DNS or misconfigured hostname | Expected/used hostname, resolver, DNS answer/TTL, environment, timestamp | With a proxy, determine **who resolves the origin** |
+| DNS timeout / `SERVFAIL` | Resolver, DNS network, split-horizon | Resolver address/config, query latency, DNS errors across zones | Do not tweak JWTs before resolving the host |
+| Connect timeout | TCP/route/firewall/LB or target proxy | Destination IP/port, connect timing, route, firewall denies, proxy selection | Unclear whether server received request |
+| `Connection refused` | Host/port not listening, proxy/firewall reject | Resolved IP:port, listen state from ops metrics, LB target health | Differs from non-responsive timeout |
+| `Connection reset` right on open | TCP peer/intermediary closed connection | Connection phase, reset timestamp, proxy/LB logs, keepalive state | Does not automatically mean HTTP 500 |
+| TLS certificate expired | TLS/trust/PKI | Certificate validity/chain, hostname/SNI, clock sync | Never use `--insecure` to bypass |
+| TLS hostname mismatch | Client chose wrong hostname/SNI/proxy interception | Expected host, certificate SAN metadata, proxy path | Right URL does not guarantee right SNI/config |
+| TLS handshake alert | TLS version/cipher/client cert/ALPN/trust | Client TLS error category, server handshake logs, negotiated params | No origin HTTP status exists yet |
+| Unexpected ALPN | Protocol negotiation/client–server support | Selected ALPN, library settings, LB/TLS terminator | Do not label every negotiation fallback an error |
+| HTTPS proxy `CONNECT` returns `407` | Forward proxy authentication | CONNECT status, `Proxy-Authenticate` scheme, proxy ID, redacted credential config | Origin GET was likely never sent |
+| `CONNECT` returns `403` | Proxy destination/port policy | Proxy policy reason code, target host/port, account class | Does not mean missing origin API scope |
+| Proxy `CONNECT 200` then TLS fails | Origin TLS inside tunnel or interception | CONNECT phase, TLS validation, certificate metadata | `200 Connection Established` is not API GET success |
+| HTTP/2 `RST_STREAM` before headers | Stream-level protocol/peer/gateway | Error code, stream ID, GOAWAY status, peer logs | May have no HTTP status |
+| HTTP/3 QUIC connection close | QUIC/network/TLS/protocol | Transport error, safe connection/path ID, handshake phase, H3 logs | Differs from HTTP/3 `:status: 503` |
+| Browser `Failed to fetch` | DNS/TLS/CORS/mixed content/redirect/extension | Browser Network/Console, request phase, preflight, response visibility | Never diagnose cause from `TypeError` alone |
+| Works in cURL, fails in browser | CORS/browser credentials/policy/proxy config | Compare URL, `Origin`, `OPTIONS`, cookies, headers, browser policy, proxy route | cURL does not enforce CORS |
+| Fails only in CI/containers | Environment DNS/proxy/env/trust/firewall | `ProxySelector`/env/`NO_PROXY`, resolver, CA trust, zone, egress logs | Never assume laptops and CI share the same path |
 
-**Cách sử dụng:** với một `UnknownHostException`, thu thập **hostname và DNS evidence trước**. Chỉ khi host resolve, connect và TLS đã hoàn tất mới có cơ sở điều tra application status.
+**How to use:** on an `UnknownHostException`, gather **hostname and DNS evidence first**. Only after DNS resolution, connect, and TLS succeed is investigating application statuses warranted.
 
-### 4.2. HTTP 3xx/4xx: status nói gì và không nói gì?
+### 4.2. HTTP 3xx/4xx: What Status Tells You and What It Does Not
 
-| Quan sát | Lớp nghi vấn | Bằng chứng cần thu thập | Không được suy ra |
+| Observation | Suspect layer | Evidence to collect | What NOT to infer |
 |---|---|---|---|
-| `301/308` redirect lặp | URI canonicalization, proxy/origin redirect rules | Từng hop `Location` đã lọc, status, method, host/scheme | Mọi redirect đều do app controller |
-| `302/303` chuyển đến `/login` | Session/auth flow, redirect policy | Redirect chain, Cookie/session policy, cuối cùng Content-Type | Final `200 HTML` là dữ liệu JSON |
-| `400 Bad Request` | HTTP parser/invalid syntax/input validation | Gateway/origin error code, header/body size, media type, parse phase | Chắc chắn JWT sai |
-| `401 Unauthorized` + `WWW-Authenticate` | Origin/gateway authentication | Challenge scheme/error code an toàn, issuer/audience policy, nơi phát | User không có business permission |
-| `403 Forbidden` | AuthZ/WAF/proxy policy | Request ID, policy deny code, principal scope/tenant metadata, WAF/gateway logs | Chắc chắn access token hết hạn |
-| `404 Not Found` | Routing/resource/permission masking | Route match, resource visibility policy, origin logs, tenant-safe lookup | Object chắc chắn chưa từng tồn tại |
-| `405 Method Not Allowed` | Router/HTTP method contract | Request method, route method map, `Allow` header | Quyền user với method nằm trong `Allow` |
-| `406 Not Acceptable` | Content negotiation | `Accept`, supported media types/variants, route | Credential đã hết hạn |
-| `407 Proxy Authentication Required` | Forward proxy | `Proxy-Authenticate`, CONNECT/direct HTTP phase, proxy config | Origin controller từ chối |
-| `408 Request Timeout` | Server timeout nhận request | Client send timing, server read timeout, request framing | Client timeout nào cũng mang HTTP 408 |
-| `409 Conflict` | Resource state/concurrent business operation | Safe business error code, resource version, operation ID, state transition logs | Token nhất thiết sai |
-| `410 Gone` | Tài nguyên không còn được cung cấp | Resource lifecycle policy, route, tombstone/version metadata | Server không có dữ liệu do DB down |
-| `411 Length Required` | Framing/request body length policy | Content-Length/transfer mode, proxy behavior, server parser | JSON amount sai |
-| `412 Precondition Failed` | Conditional request/ETag | `If-Match`/`If-Unmodified-Since`, current validator, version metadata | User thiếu quyền |
-| `413 Content Too Large` | Upload/body limit | Body size, gateway/origin size limits, chunked handling | Server thiếu CPU chắc chắn |
-| `414 URI Too Long` | URL length and routing/limit | Sanitized URI length, redirect expansion, proxy/LB limit | Nên bỏ kiểm tra URL |
-| `415 Unsupported Media Type` | Request representation | `Content-Type`, supported formats, content coding | Bearer token không được chấp nhận |
-| `416 Range Not Satisfiable` | Range/resource size | `Range`/`Content-Range`, representation length, cache | Server chỉ có lỗi auth |
-| `421 Misdirected Request` | Origin authority/coalescing/SNI/route | `:authority`/Host, TLS SNI, connection reuse, server virtual host | Network timeout |
-| `422 Unprocessable Content` | Semantics của nội dung | Schema/business field code an toàn, media type, validation result | HTTP syntax luôn malformed |
-| `425 Too Early` | Early data/replay policy | TLS early-data use, method, replay protection | API token đã hết hạn |
-| `428 Precondition Required` | Concurrency control | Missing `If-Match`/policy | Thay password là đủ |
-| `429 Too Many Requests` | Rate limit/quotas ở edge/origin | `Retry-After`, throttle policy/key ID an toàn, request rate, emitter | Nên xoay token để lách quota |
-| `431 Request Header Fields Too Large` | Header count/size, cookies/token bloat | Header count/size **không ghi raw value**, server limits, gateway logs | Cần thêm Cookie cho đủ auth |
-| `451 Unavailable For Legal Reasons` | Legal/policy restriction | Policy response source/code, region scope theo quyền | Luôn là lỗi cấu hình DNS |
+| `301`/`308` redirect loop | URI canonicalization, proxy/origin redirect rules | Per-hop filtered `Location`, status, method, host/scheme | Every redirect came from an app controller |
+| `302`/`303` redirects to `/login` | Session/auth flow, redirect policy | Redirect chain, cookie/session policy, final `Content-Type` | Final `200 HTML` is JSON data |
+| `400 Bad Request` | HTTP parser/invalid syntax/input validation | Gateway/origin error code, header/body size, media type, parse phase | JWT is definitely invalid |
+| `401 Unauthorized` + `WWW-Authenticate` | Origin/gateway authentication | Safe challenge scheme/error code, issuer/audience policy, emitter | User lacks business permissions |
+| `403 Forbidden` | AuthZ/WAF/proxy policy | Request ID, policy deny code, safe principal scope/tenant metadata, WAF/gateway logs | Access token definitely expired |
+| `404 Not Found` | Routing/resource/permission masking | Route match, resource visibility policy, origin logs, tenant-safe lookup | Object definitely never existed |
+| `405 Method Not Allowed` | Router/HTTP method contract | Request method, route method map, `Allow` header | User has permission for methods in `Allow` |
+| `406 Not Acceptable` | Content negotiation | `Accept`, supported media types/variants, route | Credential expired |
+| `407 Proxy Authentication Required` | Forward proxy | `Proxy-Authenticate`, CONNECT/direct HTTP phase, proxy config | Origin controller rejected the call |
+| `408 Request Timeout` | Server timed out receiving request | Client send timing, server read timeout, request framing | Every client timeout carries HTTP 408 |
+| `409 Conflict` | Resource state / concurrent business op | Safe business error code, resource version, operation ID, state transition logs | Token is necessarily wrong |
+| `410 Gone` | Resource permanently retired | Resource lifecycle policy, route, tombstone/version metadata | Server lacks data because DB is down |
+| `411 Length Required` | Framing/request body length policy | `Content-Length`/transfer mode, proxy behavior, server parser | JSON amount is wrong |
+| `412 Precondition Failed` | Conditional request/ETag | `If-Match`/`If-Unmodified-Since`, current validator, version metadata | User lacks permissions |
+| `413 Content Too Large` | Upload/body limit | Body size, gateway/origin size limits, chunked handling | Server definitely ran out of CPU |
+| `414 URI Too Long` | URL length and routing/limits | Sanitized URI length, redirect expansion, proxy/LB limits | Remove URL length checks |
+| `415 Unsupported Media Type` | Request representation | `Content-Type`, supported formats, content coding | Bearer token rejected |
+| `416 Range Not Satisfiable` | Range/resource size | `Range`/`Content-Range`, representation length, cache | Server just hit an auth bug |
+| `421 Misdirected Request` | Origin authority/coalescing/SNI/route | `:authority`/`Host`, TLS SNI, connection reuse, server virtual host | Network timeout |
+| `422 Unprocessable Content` | Content semantics | Safe schema/business field code, media type, validation result | HTTP syntax is always malformed |
+| `425 Too Early` | Early data/replay policy | TLS early-data use, method, replay protection | API token expired |
+| `428 Precondition Required` | Concurrency control | Missing `If-Match`/policy | Changing password fixes it |
+| `429 Too Many Requests` | Edge/origin rate limit/quotas | `Retry-After`, safe throttle policy/key ID, request rate, emitter | Rotate tokens to evade quota |
+| `431 Request Header Fields Too Large` | Header count/size, cookie/token bloat | Header count/size **without raw values**, server limits, gateway logs | Need more cookies for auth |
+| `451 Unavailable For Legal Reasons` | Legal/policy restriction | Policy response source/code, authorized region scope | Always a DNS config bug |
 
-**Thứ tự kiểm tra:** xác định status do **intermediary** hay **origin** phát, sau đó lấy policy/reason code an toàn. Một `403` do WAF chặn request **có thể xảy ra trước authentication application**, khác `403 insufficient_scope` của Bearer resource.
+**Investigation order:** determine whether the status came from an **intermediary** or **origin**, then gather the safe policy/reason code. A `403` blocked by WAF **can occur before application authentication**, unlike a Bearer resource's `403 insufficient_scope`.
 
-### 4.3. HTTP 5xx và status đặc thù từ intermediaries
+### 4.3. HTTP 5xx and Intermediary-Specific Statuses
 
-| Triệu chứng | Lớp nghi vấn | Bằng chứng cần thu thập | Rủi ro suy diễn |
+| Symptom | Suspect layer | Evidence to collect | Inference trap |
 |---|---|---|---|
-| `500 Internal Server Error` | Origin application, framework, dependency | Request ID, exception **type** đã redact, trace nơi lỗi phát, DB/downstream spans | 500 không chứng minh DB là thủ phạm |
-| `501 Not Implemented` | Server/intermediary không hỗ trợ request functionality | Method/feature, server capability, nơi phát status | Không phải user thiếu role |
-| `502 Bad Gateway` | Intermediary/upstream response invalid/reset | Edge upstream failure reason, handshake/result, origin logs, connection reuse | Không nhất thiết origin phát 502 |
-| `503 Service Unavailable` | Overload, maintenance, admission control, upstream outage | `Retry-After`, queue/load, pod health, circuit breaker, pool metrics | Không tự là token lỗi |
-| `504 Gateway Timeout` | Intermediary không nhận upstream kịp | Gateway timeout config, upstream connect/response timing, trace, origin completion | Không chứng minh POST chưa commit |
-| HTTP client timeout nhưng server vẫn ghi `200` | Deadline mismatch, network/body transfer | Client deadline/attempt, server completion/send, bytes transfer, intermediary status | Server 200 không chứng minh client nhận đủ |
-| Gateway log `499` | Client-closed-request convention (không chuẩn chung) | Gateway vendor semantics, client cancel/timeout, network close, upstream state | Không có nghĩa origin đã phát HTTP 499 |
-| Vendor `52x` hoặc mã lạ | Edge/vendor-specific status | Vendor docs/config, response source, request ID, origin trace | Không gán nghĩa RFC không tồn tại |
-| Tỷ lệ 5xx tăng sau deploy | App/gateway/config/traffic/dependency | Deploy timeline, version tags, error rate theo version, upstream telemetry | Tương quan thời gian chưa đủ xác nhận nguyên nhân |
-| 5xx chỉ ở một zone | Zone network/replicas/dependency/route | Zone-specific p95, health, route maps, node pool, DNS answer | Không sửa toàn cụm nếu chưa phân vùng |
+| `500 Internal Server Error` | Origin app, framework, dependency | Request ID, redacted exception **type**, error-origin span, DB/downstream spans | `500` does not prove DB is the culprit |
+| `501 Not Implemented` | Server/intermediary lacks requested feature | Method/feature, server capability, status emitter | Not a missing user role |
+| `502 Bad Gateway` | Invalid/reset upstream response at intermediary | Edge upstream failure reason, handshake/result, origin logs, connection reuse | Origin did not necessarily emit `502` |
+| `503 Service Unavailable` | Overload, maintenance, admission control, upstream outage | `Retry-After`, queue/load, pod health, circuit breaker, pool metrics | Not automatically a bad token |
+| `504 Gateway Timeout` | Intermediary missed upstream deadline | Gateway timeout config, upstream connect/response timing, trace, origin completion | Does not prove POST never committed |
+| Client times out yet server logs `200` | Deadline mismatch, network/body transfer | Client deadline/attempt, server completion/send, bytes transferred, intermediary status | Server `200` does not prove client received everything |
+| Gateway logs `499` | Client-closed-request convention (non-standard) | Gateway vendor semantics, client cancel/timeout, network close, upstream state | Does not mean origin emitted HTTP `499` |
+| Vendor `52x` or unfamiliar codes | Edge/vendor-specific status | Vendor docs/config, response source, request ID, origin trace | Never invent nonexistent RFC meanings |
+| 5xx rate spikes post-deploy | App/gateway/config/traffic/dependency | Deploy timeline, version tags, per-version error rate, upstream telemetry | Time correlation alone does not prove causation |
+| 5xx isolated to one zone | Zone network/replicas/dependency/route | Zone-specific p95, health, route maps, node pool, DNS answers | Do not modify the whole cluster before slicing by zone |
 
-**Nguồn gốc của một status rất quan trọng**: origin có thể trả 500 nhưng gateway hiển thị 502 vì parse upstream response thất bại; hoặc origin trả 200 nhưng gateway timeout, nên client thấy 504.
+**Status origin matters deeply:** the origin can return `500` while the gateway emits `502` because it failed to parse the upstream response; or the origin returns `200` after the gateway timed out, leaving the client with `504`.
 
-### 4.4. HTTP “thành công” nhưng body, headers hoặc nghiệp vụ sai
+### 4.4. HTTP "Success" with Broken Body, Headers, or Business Outcome
 
-| Triệu chứng | Lớp nghi vấn | Bằng chứng cần thu thập |
+| Symptom | Suspect layer | Evidence to collect |
 |---|---|---|
-| `200` nhưng JSON parser lỗi | Content-Type/encoding/body/partial transfer/client parser | Response headers, byte count, parser exception, frame completion, sample body **đã làm sạch** |
-| `200` nhưng body là HTML login | Redirect/session/SSO/gateway | Redirect chain, final URI/path, Content-Type, `Set-Cookie` presence (không ghi giá trị) |
-| `200` nhưng `{"success":false}` | API business contract hoặc thiết kế HTTP sai | Real HTTP status, body business code, service contract, handler |
-| `202 Accepted` nhưng job không hoàn tất | Async processing/worker/queue | Job ID an toàn, queue lag, worker state, dead-letter/timeout, status endpoint |
-| `204 No Content` và client lỗi parse JSON | Client parser/contract | Actual status 204, code nhánh parse, response header interpretation |
-| HEAD không có body | HTTP method semantics | Request method HEAD, response headers, client parser |
-| `304 Not Modified` và body không có | Cache/conditional semantics | `If-None-Match`/`If-Modified-Since`, current validator, stored representation metadata |
-| Body nhỏ hơn `Content-Length` | Connection reset/early close/framing | Declared length, bytes actually received, read error, upstream close |
-| `Content-Encoding: gzip` nhưng decompression fail | Compression/incorrect header/corrupt transfer | Content-Encoding, compressed byte count, decompression error, proxy transforms |
-| `Content-Type: text/html` dù muốn JSON | Gateway error page/content negotiation/route | `Accept`, actual Content-Type/status, gateway vs origin emitter |
-| UTF-8 hiển thị lỗi ký tự | Charset mismatch/representation serialization | Content-Type charset, bytes, decoder config, content source |
-| `Location` trỏ sang host lạ | Redirect config/open redirect/route | Source status, sanitized Location origin, redirect rules, trusted host policy |
-| `Set-Cookie` không lưu trong browser | Cookie attributes/scope/browser policy | Domain/Path/Secure/SameSite/expiry metadata, browser cookie warnings, HTTPS |
-| Cache trả nội dung user khác | Cache key/auth isolation/authorization | `Age`, `Vary`, cache-status, safe principal/tenant partition, cache policy |
-| ETag khớp nhưng quyền đã thay đổi | AuthZ/cache revalidation lỗi | Authorization decision, validator, cache partition, token revocation state |
-| GET trả representation cũ | Cache freshness/origin replica lag/read-after-write | `Age`/Cache-Control/ETag, replica version, origin read, CDN hit/miss |
+| `200` yet JSON parser errors | `Content-Type`/encoding/body/partial transfer/client parser | Response headers, byte count, parser exception, frame completion, **sanitized** body sample |
+| `200` yet body is login HTML | Redirect/session/SSO/gateway | Redirect chain, final URI/path, `Content-Type`, `Set-Cookie` presence (no raw values) |
+| `200` yet `{"success":false}` | API business contract or misused HTTP semantics | Actual HTTP status, body business code, service contract, handler |
+| `202 Accepted` yet job never finishes | Async processing/worker/queue | Safe job ID, queue lag, worker state, dead-letter/timeout, status endpoint |
+| `204 No Content` and client fails JSON parse | Client parser/contract | Actual status `204`, parsing branch, response header handling |
+| HEAD has no body | HTTP method semantics | Request method `HEAD`, response headers, client parser |
+| `304 Not Modified` and no body | Cache/conditional semantics | `If-None-Match`/`If-Modified-Since`, current validator, stored representation metadata |
+| Body shorter than `Content-Length` | Connection reset/early close/framing | Declared length, actual received bytes, read error, upstream close |
+| `Content-Encoding: gzip` yet decompression fails | Compression/wrong header/corrupted transfer | `Content-Encoding`, compressed byte count, decompression error, proxy transforms |
+| `Content-Type: text/html` when expecting JSON | Gateway error page/content negotiation/route | `Accept`, actual `Content-Type`/status, gateway vs origin emitter |
+| UTF-8 displays garbled characters | Charset mismatch/representation serialization | `Content-Type` charset, bytes, decoder config, content source |
+| `Location` points to unexpected host | Redirect config/open redirect/route | Source status, sanitized `Location` origin, redirect rules, trusted host policy |
+| `Set-Cookie` not saved in browser | Cookie attributes/scope/browser policy | Domain/Path/Secure/SameSite/expiry metadata, browser cookie warnings, HTTPS |
+| Cache serves another user's content | Cache key/auth isolation/authorization | `Age`, `Vary`, cache-status, safe principal/tenant partition, cache policy |
+| ETag matches even after permissions changed | Broken AuthZ/cache revalidation | Authorization decision, validator, cache partition, token revocation state |
+| GET returns stale representation | Cache freshness/origin replica lag/read-after-write | `Age`/`Cache-Control`/ETag, replica version, origin read, CDN hit/miss |
 
-**Tách hai điều:** `200` nói request đã được phục vụ thành công theo **HTTP semantics**, không mặc nhiên nói một quá trình nghiệp vụ đã hoàn tất; một response body bị cắt vẫn có thể từng nhận headers `200` trước khi stream fail.
+**Separate two facts:** `200` says the request succeeded under **HTTP semantics**; it does not imply a business workflow completed, and a truncated body may still have arrived behind `200` headers before the stream failed.
 
-### 4.5. Triệu chứng về thời gian, tải và retry
+### 4.5. Latency, Load, and Retry Symptoms
 
-| Triệu chứng | Lớp nghi vấn | Bằng chứng cần thu thập |
+| Symptom | Suspect layer | Evidence to collect |
 |---|---|---|
-| Latency p99 cao, p50 bình thường | Queueing, tail latency, lock, GC, network retransmission | Histogram per-route/per-zone, spans, pool queue time, GC/CPU |
-| TTFB cao, download nhanh | Origin compute/upstream wait/gateway queue | Time to first byte, gateway upstream response time, server spans |
-| TTFB nhanh, body download chậm | Streaming/network/backpressure/client read | Response size, receive duration, flow-control/consumer rate |
-| DNS time cao trên một client | Resolver/cache/IPv4/IPv6 selection | DNS timing, resolver result, host-level config |
-| Lỗi tăng khi connection pool đầy | Pool exhaustion/max streams/leak | Active/idle/pending pool, connection reuse, body close metrics |
-| Lỗi chỉ với payload lớn | Request size/body streaming/timeout/frame/encoding | Bounded byte size, Content-Length, compression, body publisher, proxy limits |
-| 429 tăng khi traffic nhỏ | Retry amplification, shared quota, clock/window policy | Attempts per operation, layers retry count, throttle key ID |
-| 503 và CPU bình thường | Dependency/pool/queue/circuit breaker/maintenance | Admission limits, pool wait, upstream metrics, deploy state |
-| GET lặp lại sau 401 | Token refresh loop/auth policy | Challenge, retry count, token age/revocation metadata an toàn |
-| POST payment xuất hiện hai lần | Client/gateway retry, duplicate operation | Idempotency key fingerprint an toàn, attempts, commit audit, traces |
-| Timeout đúng 5 s ở mọi request | Configured deadline của một hop | Client/gateway/service timeout values, span duration, cancellation |
-| Latency tăng sau redirect nhiều chặng | Redirect policy/extra TLS/DNS/Auth | Full hop count, sanitized Location origins, connection timing |
-| Chỉ lỗi lúc token refresh | Auth server/load/single-flight race | Token endpoint statuses an toàn, refresh concurrency, rotation state |
-| Client hủy request nhưng origin vẫn chạy | Cancellation propagation / long-running work | Client cancel time, gateway close, origin work lifetime, transaction state |
+| High p99 latency, normal p50 | Queueing, tail latency, locks, GC, network retransmissions | Per-route/per-zone histograms, spans, pool queue time, GC/CPU |
+| High TTFB, fast download | Origin compute/upstream wait/gateway queue | TTFB, gateway upstream response time, server spans |
+| Fast TTFB, slow body download | Streaming/network/backpressure/slow client read | Response size, receive duration, flow-control/consumer rate |
+| High DNS time on one client | Resolver/cache/IPv4/IPv6 selection | DNS timing, resolver result, host-level config |
+| Errors rise when connection pool fills | Pool exhaustion/max streams/leaks | Active/idle/pending pool, connection reuse, body-close metrics |
+| Fails only on large payloads | Request size/streaming/timeouts/framing/encoding | Bounded byte size, `Content-Length`, compression, body publisher, proxy limits |
+| `429` spikes with low user traffic | Retry amplification, shared quotas, clock/window policy | Attempts per operation, per-layer retry counts, throttle key ID |
+| `503` despite low CPU | Dependency/pool/queue/circuit breaker/maintenance | Admission limits, pool wait, upstream metrics, deploy state |
+| Repeated GETs after `401` | Token refresh loop / auth policy | Challenge, retry count, safe token age/revocation metadata |
+| Payment POST appears twice | Client/gateway retry, duplicate operation | Safe idempotency key fingerprint, attempts, commit audit, traces |
+| Timeouts cluster right at 5 s | Configured hop deadline | Client/gateway/service timeouts, span duration, cancellation |
+| Latency jumps after multi-hop redirects | Redirect policy / extra TLS/DNS/Auth | Hop count, sanitized `Location` origins, connection timing |
+| Fails only during token refresh | Auth server/load/single-flight race | Safe token endpoint statuses, refresh concurrency, rotation state |
+| Client cancels request, origin keeps running | Missing cancellation propagation / long-running work | Client cancel time, gateway close, origin work lifetime, transaction state |
 
-### 4.6. Những trường hợp cần ghi “chưa đủ bằng chứng”
+### 4.6. Cases That Must Be Marked "Insufficient Evidence"
 
-Không nên kết luận nguyên nhân nếu chỉ có:
+Never assert a root cause from only:
 
-- Một screenshot “Something went wrong”.
-- Một `curl: (28) Operation timed out` mà không có phase/timing.
-- Một exception message đã bị framework bọc nhiều tầng nhưng không có cause type.
-- Chỉ một response status từ CDN, không có request ID hoặc upstream logs.
-- Chỉ một p95 tổng hợp cho toàn hệ thống khi lỗi chỉ ở một route.
-- Không tìm thấy trace nhưng chưa biết sampling/propagation.
-- Không có request body trong server log; **đó có thể là redaction đúng**, không phải request không có body.
+- A screenshot saying "Something went wrong."
+- `curl: (28) Operation timed out` without phase/timing.
+- A framework-wrapped exception message lacking root cause type.
+- Only a CDN status without request ID or upstream logs.
+- One system-wide p95 when only a single route is failing.
+- No trace found without checking sampling or propagation.
+- No request body in server logs—**that could be proper redaction**, not a missing client body.
 
-Khi chưa đủ bằng chứng, ghi **giả thuyết**, **độ tin cậy**, **bằng chứng cần thu thập tiếp** và **rủi ro khi hành động sớm**, thay vì bịa root cause.
+When evidence is insufficient, record **hypotheses**, **confidence**, **next evidence to gather**, and **risk of acting early**, rather than fabricating a root cause.
 
-## 5. Cây quyết định chẩn đoán từ góc nhìn client
+## 5. Client-Perspective Diagnostic Decision Tree
 
-Để không bỏ qua lớp sớm nhất bị lỗi, dùng một cây quyết định theo **pha thực sự đã hoàn thành**:
+To avoid skipping the earliest failing layer, follow a decision tree ordered by **which phases actually completed**:
 
 ```mermaid
 flowchart TD
-    A["Bắt đầu: operation thất bại"] --> B{"Có HTTP response status thực nhận?"}
-    B -- "Không" --> C{"DNS resolution hoàn tất?"}
-    C -- "Không" --> D["Kiểm tra DNS/hostname/proxy routing"]
-    C -- "Có" --> E{"Connect TCP/QUIC hoàn tất?"}
-    E -- "Không" --> F["Kiểm tra IP/port/route/firewall/LB"]
-    E -- "Có" --> G{"TLS/ALPN hoàn tất?"}
-    G -- "Không" --> H["Kiểm tra certificate/SNI/trust/ALPN"]
-    G -- "Có" --> I["Kiểm tra send/stream reset/timeout/cancel"]
-    B -- "Có" --> J{"Status class?"}
-    J -- "3xx" --> K["Kiểm tra redirect Location/method/auth forwarding"]
-    J -- "4xx" --> L["Kiểm tra syntax/authn/authz/method/negotiation/quota"]
-    J -- "5xx" --> M["Xác định response emitter và upstream state"]
-    J -- "2xx/304" --> N["Kiểm tra body, headers, cache, business result"]
-    L --> O["Đối chiếu gateway + origin logs/traces"]
+    A["Start: operation failed"] --> B{"Actual HTTP response status received?"}
+    B -- "No" --> C{"DNS resolution completed?"}
+    C -- "No" --> D["Check DNS/hostname/proxy routing"]
+    C -- "Yes" --> E{"TCP/QUIC connect completed?"}
+    E -- "No" --> F["Check IP/port/route/firewall/LB"]
+    E -- "Yes" --> G{"TLS/ALPN completed?"}
+    G -- "No" --> H["Check certificate/SNI/trust/ALPN"]
+    G -- "Yes" --> I["Check send/stream reset/timeout/cancel"]
+    B -- "Yes" --> J{"Status class?"}
+    J -- "3xx" --> K["Check redirect Location/method/auth forwarding"]
+    J -- "4xx" --> L["Check syntax/authn/authz/method/negotiation/quota"]
+    J -- "5xx" --> M["Identify response emitter and upstream state"]
+    J -- "2xx/304" --> N["Check body, headers, cache, business outcome"]
+    L --> O["Correlate gateway + origin logs/traces"]
     M --> O
     N --> O
     I --> O
 ```
 
-**Lưu ý:** Một client có thể không expose từng pha DNS/TCP/TLS riêng (nhất là browser). Khi đó đánh dấu **“not observed”**, không tự điền “passed”. Nếu dùng HTTP proxy, việc DNS origin nằm ở client hay proxy và CONNECT/TLS ở chặng nào cần được mô hình hóa đúng.
+**Note:** some clients do not expose every DNS/TCP/TLS phase (especially browsers). Mark those **"not observed"** instead of assuming "passed." With HTTP proxies, model clearly whether origin DNS occurs at the client or proxy and where CONNECT/TLS happens.
 
-### 5.1. Câu hỏi đầu tiên: status có thật không?
+### 5.1. Question 1: Is There a Real Status?
 
-**Có response:** ghi status, version, headers an toàn, source nghi vấn, response body size/format. Sau đó tra bảng.
+**Response arrived:** record status, version, safe headers, suspect emitter, response body size/format, then consult the tables.
 
-**Không có response:** ghi exception type, request phase, kết nối và timeout. Không tự gán một status 500/504 vào lỗi TCP chỉ vì UI cần mã hiển thị.
+**No response arrived:** record exception type, request phase, connection details, and timeout. Never assign `500`/`504` to a TCP failure just because a UI demands a numeric code.
 
-Một `IOException` Java có thể bao gồm connection refused, TLS validation, reset trước headers hoặc lỗi khi đọc body **sau khi headers đã đến**; phải phân biệt theo lifecycle.
+A Java `IOException` can cover connection refused, TLS validation, pre-header reset, or mid-body read failures **after headers arrived**; separate them by lifecycle phase.
 
-### 5.2. Câu hỏi thứ hai: request có tới đúng bên không?
+### 5.2. Question 2: Did the Request Reach the Right Target?
 
-Ghi:
+Record:
 
 ```text
 scheme=https
@@ -436,37 +436,37 @@ tls_peer=verified api.example.test | not verified
 http_version=HTTP/1.1 | HTTP/2 | HTTP/3 | unknown
 ```
 
-Không ghi full raw query nếu có token/code/signed URL. Nếu proxy trả 407 trước CONNECT, origin có thể **chưa nhận GET**; nếu CONNECT thành công mà TLS fail, cũng chưa chắc có origin HTTP request.
+Never log full raw queries carrying tokens, codes, or signed URLs. If a proxy returns `407` before CONNECT, origin **probably never received GET**; if CONNECT succeeds yet TLS fails, an origin HTTP request still may not exist.
 
-### 5.3. Câu hỏi thứ ba: ai phát status?
+### 5.3. Question 3: Who Emitted the Status?
 
-Tìm bằng chứng ở:
+Look for evidence in:
 
-- Gateway access logs: ingress status và upstream status có được ghi riêng không?
-- Edge headers: cache hit/miss, vendor request ID, Via hoặc response metadata được phép.
+- Gateway access logs: are ingress status and upstream status logged separately?
+- Edge headers: cache hit/miss, vendor request ID, `Via`, or allowed response metadata.
 - Origin logs: ingress request ID, route, handler result, status/exception type.
-- Traces: spans với caller/callee và kết quả từng hop.
-- WAF/rate-limiter logs: rule/policy code an toàn.
-- Proxy logs: CONNECT status/target, không cần proxy password.
+- Traces: caller/callee spans and per-hop outcomes.
+- WAF/rate-limiter logs: safe rule/policy codes.
+- Proxy logs: CONNECT status/target (without proxy passwords).
 
-**Không giả mạo sự chắc chắn từ header tên “Server” hay “Via”**; các headers có thể thiếu, bị thay thế hoặc do intermediary thêm. Xác nhận bằng log nguồn tin cậy cùng request ID/time.
+**Never treat `Server` or `Via` headers as infallible proof**; headers can be absent, rewritten, or inserted by intermediaries. Verify via trusted source logs sharing request ID and timestamp.
 
-### 5.4. Câu hỏi thứ tư: lỗi do HTTP semantics hay ứng dụng sử dụng sai?
+### 5.4. Question 4: Is the Bug HTTP Semantics or Application Misuse?
 
-Ví dụ:
+Example:
 
 ```text
 Client GET -> HTTP 204 No Content
 Client blindly calls JSON parser -> Unexpected end of JSON
 
 HTTP message:
-  hợp lệ, không có body theo semantics 204
+  valid; bodyless per 204 semantics
 
 Bug:
   client parsing/contract assumption
 ```
 
-Ngược lại:
+Conversely:
 
 ```text
 Client GET -> HTTP 200 OK
@@ -474,29 +474,29 @@ Content-Length: 10000
 Client receives only 1200 bytes, stream resets
 
 HTTP response:
-  headers đã nhận, body không hoàn chỉnh
+  headers arrived, incomplete body
 
 Investigate:
   transport/stream/response framing, upstream close, proxy transforms
 ```
 
-Hai tình huống cùng báo “JSON parsing error” nhưng lớp gây lỗi khác hoàn toàn.
+Both produce "JSON parsing error," yet the faulty layers are completely different.
 
-### 5.5. Câu hỏi cuối: có an toàn để retry không?
+### 5.5. Final Question: Is It Safe to Retry?
 
-Không retry chỉ vì chưa tìm ra nguyên nhân:
+Never retry just because the cause is still unknown:
 
-| Operation | Rủi ro khi retry | Bằng chứng cần có |
+| Operation | Retry risk | Evidence required |
 |---|---|---|
-| GET đọc tài nguyên đúng semantics | Thường có thể retry có giới hạn | Deadline, retry budget, cache/conditional semantics |
-| HEAD | Không có body, safe semantics | Status/headers, bounded attempts |
-| PUT/DELETE | Định nghĩa method idempotent nhưng response có thể khác | Precondition, current state, business side effects |
-| POST/PATCH tạo payment, order hoặc event | Có thể lặp side effect | Stable idempotency key, atomic dedupe, operation status lookup |
-| Long-running async job | Retry có thể tạo job thứ hai | Job ID/operation key, status endpoint và dedupe policy |
+| Semantics-compliant read GET | Usually safe to retry boundedly | Deadline, retry budget, cache/conditional semantics |
+| HEAD | Bodyless, safe semantics | Status/headers, bounded attempts |
+| PUT/DELETE | Idempotent by method definition, yet responses can differ | Preconditions, current state, business side effects |
+| POST/PATCH creating payments, orders, or events | Can duplicate side effects | Stable idempotency key, atomic dedupe, operation status lookup |
+| Long-running async job | Retry may launch a second job | Job ID/operation key, status endpoint, dedupe policy |
 
-Nếu request **đã có thể tới origin** rồi timeout, phải ghi **operation outcome unknown** cho đến khi kiểm tra được trạng thái; không ghi “failed” như một kết quả chắc chắn.
+If a request **may have reached the origin** before timing out, record **operation outcome unknown** until state is verified; never mark it "failed" as certainty.
 
-Ví dụ một API thanh toán **có hỗ trợ idempotency theo contract riêng** có thể nhận:
+Example of a payment API **supporting idempotency under its own contract**:
 
 ```http
 POST /v1/payments HTTP/1.1
@@ -508,53 +508,53 @@ Content-Type: application/json
 {"orderId":812,"amount":250000,"currency":"VND"}
 ```
 
-Khi response bị mất và client cần xác minh kết quả, **dùng cùng idempotency key cho cùng logical operation** và tra transaction state theo API contract; không tạo key mới ở từng retry. Một key không tự bảo đảm an toàn nếu server chưa có dedupe/atomic commit và authorization thích hợp.
+When a response drops and the client must confirm outcome, **reuse the same idempotency key for the same logical operation** and query transaction state per API contract; never mint a fresh key on each retry. A key alone does not ensure safety unless the server implements atomic deduplication and proper authorization.
 
-## 6. Điều tra từng pha DNS → connect → TLS → HTTP
+## 6. Investigating Phase-by-Phase: DNS → Connect → TLS → HTTP
 
-### 6.1. DNS: hostname có phải đúng đích?
+### 6.1. DNS: Does the Hostname Resolve to the Intended Target?
 
-Một exception:
+An exception:
 
 ```text
 java.net.UnknownHostException: api.example.test
 ```
 
-có thể do:
+can arise from:
 
-- URL dùng sai hostname hoặc tên miền không có record.
-- DNS resolver không phản hồi hoặc network policy chặn DNS.
-- Split-horizon DNS: VPN/corporate DNS khác public DNS.
-- Stale caching/TTL hoặc record bị thay đổi.
-- IPv4/IPv6 address selection khác giữa client và proxy.
-- Proxy routing: client chỉ resolve **proxy hostname**, còn proxy mới resolve origin.
+- Wrong hostname in URL or missing DNS record.
+- Unresponsive resolver or network policy blocking DNS.
+- Split-horizon DNS: VPN/corporate DNS differs from public DNS.
+- Stale caching/TTL or recently changed records.
+- IPv4/IPv6 selection mismatch between client and proxy.
+- Proxy routing: client resolves only the **proxy hostname**, while the proxy resolves the origin.
 
-**Bằng chứng tối thiểu:** hostname được dùng (không nguyên signed URL), resolver và timestamp, answer/error code, môi trường/zone, proxy selection. Không kết luận lỗi server HTTP nếu chưa giải quyết DNS.
+**Minimum evidence:** used hostname (never raw signed URLs), resolver and timestamp, answer/error code, environment/zone, and proxy selection. Never debug HTTP server errors before DNS succeeds.
 
-### 6.2. TCP connect: timeout và refused là các dấu hiệu khác
+### 6.2. TCP Connect: Timeout vs. Refused Are Different Signals
 
-`Connection refused` thường cho biết một bên trên đường truyền chủ động từ chối việc thiết lập connection ở IP/port được chọn (ví dụ không listen hoặc policy reject). `Connect timeout` cho biết không hoàn tất kết nối trước hạn; nguyên nhân có thể là route, firewall, packet loss, host đích không phản hồi hoặc quá tải.
+`Connection refused` typically indicates a host or intermediary actively rejected connection setup at that IP/port (e.g., nothing listening or policy reject). `Connect timeout` means the connection did not complete before the deadline—due to routing, firewalls, packet loss, unresponsive destination, or overload.
 
-**Bằng chứng:** IP/port sau resolve, connect duration, connection attempt count, proxy path, LB target health, network error category. **Không cần** ghi full request body hay access token.
+**Evidence:** resolved IP/port, connect duration, attempt count, proxy path, LB target health, network error category. **Do not** capture full request bodies or access tokens.
 
-### 6.3. TLS: certificate và SNI/ALPN
+### 6.3. TLS: Certificates and SNI/ALPN
 
-Lỗi `SSLHandshakeException` cần phân loại:
+Classify `SSLHandshakeException` carefully:
 
-| Dấu hiệu | Khả năng | Bằng chứng |
+| Signal | Likely issue | Evidence |
 |---|---|---|
-| Certificate expired | Hết hạn certificate | Validity dates, trusted chain metadata, system clock |
-| Hostname mismatch | SNI/hostname/certificate SAN sai | Requested host, selected endpoint, certificate SAN |
+| Certificate expired | Expired cert | Validity dates, trusted chain metadata, system clock |
+| Hostname mismatch | Wrong SNI/hostname/cert SAN | Requested host, selected endpoint, certificate SAN |
 | Untrusted issuer | Trust store/PKI/interception | Issuer chain, trust policy, proxy path |
-| Client certificate rejected | mTLS config/CA/identity | Server handshake alert/log, client cert metadata **không private key** |
-| ALPN negotiation mismatch | HTTP versions không tương thích | Client protocols, server ALPN, selected protocol |
+| Client certificate rejected | mTLS config/CA/identity | Server handshake alert/log, client cert metadata (**no private key**) |
+| ALPN negotiation mismatch | Incompatible HTTP versions | Client protocols, server ALPN, selected protocol |
 | TLS alert/EOF | Protocol/cipher/network/peer close | Handshake phase, alert category, gateway/LB logs |
 
-**Không dùng trust-all TLS**, `curl -k` hoặc bỏ hostname verification để khắc phục tình huống lỗi. Chúng có thể khiến access token hoặc cookie gửi tới endpoint giả mạo.
+**Never use trust-all TLS**, `curl -k`, or disabled hostname verification to work around errors. Doing so can send access tokens or cookies to spoofed endpoints.
 
-### 6.4. Proxy CONNECT là một HTTP exchange riêng
+### 6.4. Proxy `CONNECT` Is a Separate HTTP Exchange
 
-Trước khi client gửi HTTPS GET tới origin, proxy có thể nhận:
+Before sending HTTPS GET to the origin, a client may send a proxy:
 
 ```http
 CONNECT api.example.test:443 HTTP/1.1
@@ -565,37 +565,37 @@ Proxy-Authenticate: Basic realm="corporate-proxy"
 Content-Length: 0
 ```
 
-**Bằng chứng cần thu:** CONNECT status, `Proxy-Authenticate` scheme, proxy hostname/port, proxy authentication policy, routing config. Không log `Proxy-Authorization` nguyên văn. `407` không đồng nghĩa access token origin hết hạn.
+**Evidence to collect:** CONNECT status, `Proxy-Authenticate` scheme, proxy hostname/port, proxy auth policy, routing config. Never log raw `Proxy-Authorization`. `407` does not mean the origin access token expired.
 
-Nếu proxy trả:
+If the proxy returns:
 
 ```http
 HTTP/1.1 200 Connection Established
 
 ```
 
-điều đó chỉ cho biết **tunnel được chấp nhận**; vẫn cần TLS handshake và HTTP request bên trong tunnel. Một `200` CONNECT không phải response của `GET /orders/812`.
+that only confirms **the tunnel opened**; TLS handshake and the inner HTTP request still have to run inside it. `200` on CONNECT is not the response to `GET /orders/812`.
 
-### 6.5. HTTP request đã gửi đầy đủ chưa?
+### 6.5. Was the HTTP Request Body Sent Completely?
 
-Kể cả khi TLS xong, lỗi có thể xảy ra trong giai đoạn gửi body:
+Even after TLS completes, failures happen while sending the body:
 
-- Client upload 10 MB, gateway chặn do body size limit.
-- Client gửi Content-Length không khớp bytes thực.
-- Client streaming body không cung cấp data đủ nhanh.
-- Proxy buffering/tranformation làm lệch timing.
-- HTTP/2/3 stream bị reset trong lúc truyền.
-- Client cancel trước khi server đọc hết body.
+- Client uploads 10 MB; gateway rejects at its body size limit.
+- Client sends a `Content-Length` mismatching actual bytes.
+- Streaming request body fails to supply data fast enough.
+- Proxy buffering/transformation shifts timing.
+- HTTP/2/3 stream resets mid-upload.
+- Client cancels before the server reads the full body.
 
-Thu thập **bytes expected/sent/acknowledged theo khả năng công cụ**, request size bounds, timing và proxy/origin parser metrics; không dump body chứa secrets.
+Collect **expected/sent/acknowledged bytes where tools expose them**, request size bounds, timing, and proxy/origin parser metrics; never dump bodies carrying secrets.
 
-**Lưu ý:** số bytes client “đã viết vào socket” không tự chứng minh ứng dụng origin **đã nhận hoặc commit** dữ liệu. Mạng, TLS buffers, proxies và retries tạo nhiều vùng bất định.
+**Note:** "bytes written to the socket" by the client never proves the origin application **received or committed** the data. Network, TLS buffers, proxies, and retries create uncertainty.
 
-## 7. Chẩn đoán HTTP message: URL, method, header, body và status
+## 7. Diagnosing HTTP Messages: URL, Method, Headers, Body, and Status
 
-### 7.1. URL và request-target
+### 7.1. URL and Request-Target
 
-HTTP/1.1 khi gửi trực tiếp tới origin:
+HTTP/1.1 sent directly to origin:
 
 ```http
 GET /v1/orders/812?view=summary HTTP/1.1
@@ -603,23 +603,23 @@ Host: api.example.test
 Accept: application/json
 ```
 
-Với request HTTP qua forward proxy, request-target có thể là **absolute-form**:
+Via a forward proxy, request-target may use **absolute-form**:
 
 ```http
 GET http://public.example.test/docs?lang=vi HTTP/1.1
 Host: public.example.test
 ```
 
-Với CONNECT thường dùng **authority-form**:
+For `CONNECT`, **authority-form** is standard:
 
 ```http
 CONNECT api.example.test:443 HTTP/1.1
 Host: api.example.test:443
 ```
 
-Khi đường đi khác dự kiến, thu thập **scheme, host, port, path template, query param names, selected proxy**, tránh full URL chứa secret. Sự khác nhau giữa `http://` và `https://` có thể thay TLS, cookie `Secure`, redirect/HSTS và proxy selection.
+When routing deviates, capture **scheme, host, port, path template, query param names, and selected proxy**, avoiding full URLs containing secrets. `http://` vs `https://` changes TLS, `Secure` cookies, redirect/HSTS behavior, and proxy selection.
 
-### 7.2. Method có thể bị sai ngay cả khi URL đúng
+### 7.2. The Method Can Be Wrong Even with the Right URL
 
 ```http
 PUT /v1/orders/812/cancel HTTP/1.1
@@ -630,33 +630,33 @@ Allow: GET, HEAD, POST
 Content-Length: 0
 ```
 
-Đây là ví dụ **method contract**; không sửa bằng cách refresh Bearer token. `Allow` cho biết methods resource hỗ trợ về HTTP semantics, **không cấp quyền** cho mọi principal dùng chúng.
+This is a **method contract** issue; refreshing a Bearer token will not fix it. `Allow` lists HTTP-supported methods on the resource, **without granting permission** to every principal to use them.
 
-Nếu endpoint dùng GET nhưng lại tạo payment, API có thể vi phạm **safe semantics**; automated retries/crawlers/prefetchers có thể kích hoạt side effect.
+If an endpoint creates payments via GET, the API violates **safe semantics**; crawlers, prefetchers, and automated retries can trigger side effects.
 
-### 7.3. Header triage theo chức năng
+### 7.3. Functional Header Triage
 
-| Nhóm header | Câu hỏi chẩn đoán | Cẩn trọng |
+| Header group | Diagnostic question | Caution |
 |---|---|---|
-| `Host` / HTTP/2 `:authority` | Request tới virtual host đúng không? | SNI/Host/authority mismatch |
-| `Authorization` | Scheme có được gửi đúng origin? | Không log raw credential |
-| `WWW-Authenticate` | Origin yêu cầu scheme nào? | Không coi `401` là business conflict |
-| `Proxy-Authenticate` | Proxy cần xác thực gì? | Không gửi origin Bearer token cho proxy |
-| `Content-Type` | Request/response body thực thuộc media type nào? | `415` khác 401 |
-| `Accept` / `Accept-Language` | Client yêu cầu representation nào? | `406`/fallback content |
-| `Content-Length` | Độ dài message content có khớp bytes không? | `Content-Length` không dùng cùng Transfer-Encoding sai quy tắc |
-| `Transfer-Encoding` | HTTP/1.1 framing thế nào? | HTTP/2/3 framing khác |
-| `Content-Encoding` | Body có nén không? | Gzip/br mismatch có thể gây parse fail |
-| `Location` | 3xx/201 trỏ tới đâu? | Redirect có thể đổi host/method/credential scope |
-| `Cache-Control`/`Age`/`ETag`/`Vary` | Cache có trả bản đúng variant/principal? | `304` không thay AuthZ |
-| `Retry-After` | Khi nào retry được theo server hint? | Deadline/operation safety vẫn cần |
-| `Range`/`Content-Range` | Partial content có hợp lệ? | `206`/`416`, resume/download |
-| `Origin`/`Access-Control-*` | Browser CORS flow có thành công? | CORS không phải authentication |
-| Request/trace IDs | Có nối được các hops không? | Client-provided IDs phải validate |
+| `Host` / HTTP/2 `:authority` | Did the request reach the right virtual host? | Watch SNI/`Host`/authority mismatches |
+| `Authorization` | Was the right scheme sent to the right origin? | Never log raw credentials |
+| `WWW-Authenticate` | Which scheme did the origin demand? | Never treat `401` as a business conflict |
+| `Proxy-Authenticate` | What auth did the proxy demand? | Never send origin Bearer tokens to proxies |
+| `Content-Type` | What media type is the actual request/response body? | `415` differs from `401` |
+| `Accept` / `Accept-Language` | Which representation did the client request? | `406`/fallback content |
+| `Content-Length` | Does declared length match actual bytes? | Never pair `Content-Length` improperly with `Transfer-Encoding` |
+| `Transfer-Encoding` | How is HTTP/1.1 framed? | HTTP/2 and HTTP/3 frame differently |
+| `Content-Encoding` | Is the body compressed? | Gzip/br mismatches break parsers |
+| `Location` | Where does 3xx/201 point? | Redirects can change host, method, and credential scope |
+| `Cache-Control`/`Age`/`ETag`/`Vary` | Did cache serve the right variant/principal? | `304` never bypasses AuthZ |
+| `Retry-After` | When may retries happen per server hint? | Deadlines and operation safety still govern |
+| `Range`/`Content-Range` | Is partial content valid? | `206`/`416`, resume/downloads |
+| `Origin`/`Access-Control-*` | Did browser CORS succeed? | CORS is not authentication |
+| Request/trace IDs | Can hops be correlated? | Client-supplied IDs must be validated |
 
-### 7.4. 1xx, final response và vòng đời header
+### 7.4. `1xx`, Final Responses, and Header Lifecycle
 
-Một server có thể gửi informational response:
+A server can send an informational response first:
 
 ```http
 HTTP/1.1 100 Continue
@@ -669,11 +669,11 @@ Content-Length: 15
 {"orderId":813}
 ```
 
-Đây là **hai responses theo thứ tự** trong một exchange minh họa: `100 Continue` là informational; `201 Created` là final. SDK không được coi `100` là success business cuối. Những response informational khác như `103 Early Hints` có semantics riêng, không chứa kết quả cuối.
+These are **two sequential responses** in one illustrative exchange: `100 Continue` is informational; `201 Created` is final. SDKs must never treat `100` as final business success. Other informational statuses like `103 Early Hints` likewise carry no final result.
 
-Một response cuối có thể đi qua gateway/caches rồi client mới thấy; khi ghi trace cần phân biệt **first informational headers**, **final response headers**, **first body byte** và **body completion**.
+A final response may pass through gateways/caches before reaching the client; traces should distinguish **first informational headers**, **final response headers**, **first body byte**, and **body completion**.
 
-### 7.5. HEAD, 204 và 304 không có content
+### 7.5. `HEAD`, `204`, and `304` Carry No Content
 
 ```http
 HEAD /v1/orders/812 HTTP/1.1
@@ -685,20 +685,20 @@ Content-Length: 842
 
 ```
 
-Với HEAD, response **không có content body**, dù có thể có metadata về representation như `Content-Length` của response GET tương ứng theo HTTP semantics. Một parser đòi 842 bytes body từ HEAD là lỗi client.
+For `HEAD`, the response **has no content body**, even when carrying representation metadata such as `Content-Length` of the corresponding GET per HTTP semantics. A parser expecting 842 body bytes on HEAD has a client bug.
 
-`204 No Content` và `304 Not Modified` cũng **không chứa response content**. Với 304, client/caching layer cần có stored representation hợp lệ và authorization-aware revalidation; không được tự coi “304 có body rỗng” là dữ liệu JSON bị lỗi.
+`204 No Content` and `304 Not Modified` also **carry no response content**. For `304`, clients/caches need a valid stored representation and authorization-aware revalidation—never claim "304 returned empty broken JSON."
 
-### 7.6. Content negotiation dẫn đến lỗi phân tích body
+### 7.6. Content Negotiation Leading to Body Parse Errors
 
-Client gửi:
+Client sends:
 
 ```http
 Accept: application/json
 Accept-Encoding: gzip, br
 ```
 
-nhưng nhận:
+yet receives:
 
 ```http
 HTTP/1.1 403 Forbidden
@@ -707,11 +707,11 @@ Content-Type: text/html; charset=utf-8
 <html><body>Blocked by gateway</body></html>
 ```
 
-Đây có thể là **gateway-generated HTML error page**. Chẩn đoán bằng status, `Content-Type`, route/source; không buộc client parse HTML thành JSON chỉ vì request có `Accept: application/json`.
+This may be a **gateway-generated HTML error page**. Diagnose via status, `Content-Type`, and route/emitter; never force clients to parse HTML as JSON just because `Accept: application/json` was sent.
 
-Nếu nhận `Content-Encoding: gzip` và giải nén lỗi, xem bytes và compression transform ở gateway; không tự gọi đó là lỗi nghiệp vụ.
+If `Content-Encoding: gzip` arrives and decompression fails, inspect wire bytes and gateway compression transforms instead of calling it a business error.
 
-### 7.7. Header-only success khác application business status
+### 7.7. Header-Only Success Differs from Application Business Status
 
 ```http
 HTTP/1.1 202 Accepted
@@ -721,13 +721,13 @@ Content-Type: application/json
 {"state":"QUEUED"}
 ```
 
-HTTP 202 có thể nghĩa **request đã được chấp nhận để xử lý bất đồng bộ**, không phải job đã xong. Thu thập job ID, queue/worker state và business result **qua endpoint được phân quyền**, không chỉ HTTP status.
+HTTP `202` means **accepted for asynchronous processing**, not that the job finished. Inspect job ID, queue/worker state, and business outcome **through an authorized status endpoint**, not HTTP status alone.
 
-## 8. Tìm lỗi do cache, redirect và browser policy
+## 8. Finding Bugs Caused by Caching, Redirects, and Browser Policies
 
-### 8.1. Triệu chứng: GET trả dữ liệu cũ
+### 8.1. Symptom: GET Returns Stale Data
 
-Giả sử backend vừa đổi trạng thái order thành `SHIPPED`, nhưng client vẫn thấy `NEW`:
+Suppose the backend just updated an order to `SHIPPED`, yet the client still sees `NEW`:
 
 ```http
 HTTP/1.1 200 OK
@@ -739,17 +739,17 @@ ETag: "order-812-v7"
 {"orderId":812,"status":"NEW"}
 ```
 
-**Giả thuyết:**
+**Hypotheses:**
 
-1. CDN/shared cache trả bản còn được coi fresh theo TTL.
-2. Browser cache giữ representation.
-3. Origin/read replica chưa thấy transaction mới.
-4. Client state/store chưa cập nhật dù response mới đã nhận.
-5. Cache key bỏ qua một variant hoặc tenant boundary.
+1. CDN/shared cache served an entry still fresh under TTL.
+2. Browser cache held the representation.
+3. Origin/read replica has not seen the latest commit.
+4. Client state/store failed to update despite receiving a fresh response.
+5. Cache key omitted a variant or tenant boundary.
 
-**Bằng chứng phân biệt:** nguồn response/Cache-Status hoặc header vendor nếu có, `Age`, `Date`, `ETag`, `Cache-Control`, `Vary`, request `If-None-Match`, origin version, DB replication lag và client state timestamp. Một `Age: 42` chỉ là **dấu hiệu freshness của cache đang phục vụ**, không tự chứng minh origin đã sai.
+**Distinguishing evidence:** response source/`Cache-Status` or vendor headers if present, `Age`, `Date`, `ETag`, `Cache-Control`, `Vary`, request `If-None-Match`, origin version, DB replication lag, and client state timestamp. `Age: 42` is a **freshness indicator from the serving cache**, not proof the origin is wrong.
 
-### 8.2. Triệu chứng: 304 nhưng không có dữ liệu hiển thị
+### 8.2. Symptom: `304` Yet Nothing Displays
 
 ```http
 GET /v1/orders/812 HTTP/1.1
@@ -761,28 +761,28 @@ ETag: "order-812-v7"
 
 ```
 
-`304` không có body. Một client có cache adapter bị lỗi có thể **không tìm được stored representation** để ghép với metadata đã revalidate. Khi đó giao diện trắng dù HTTP response đúng semantics.
+`304` has no body. A client with a buggy cache adapter may **fail to locate the stored representation** to pair with revalidated metadata, leaving a blank UI despite a valid HTTP response.
 
-**Bằng chứng:** request validator, stored cache entry, cache key, representation identity, authorization state, response headers và client cache logs. Không quy lỗi 304 thiếu JSON body cho origin.
+**Evidence:** request validator, stored cache entry, cache key, representation identity, authorization state, response headers, and client cache logs. Never blame the origin for `304` lacking a JSON body.
 
-Với tài nguyên riêng, cache phải kiểm tra **quyền hiện tại**; ETag không cấp quyền cho user đã logout hoặc bị revoke.
+For private resources, caches must verify **current permissions**; ETags never grant access to logged-out or revoked users.
 
-### 8.3. Triệu chứng: request mang Authorization nhưng cache trả dữ liệu khác user
+### 8.3. Symptom: Authenticated Request Receives Another User's Cached Data
 
-Đây có thể là sự cố nghiêm trọng:
+This can be a severe incident:
 
 ```text
 Alice GET /v1/orders/812 -> 200 Alice body
 Bob   GET /v1/orders/812 -> 200 Alice body (cached)
 ```
 
-**Lớp cần xem:** CDN/cache key + origin cache controls + authorization partition. Không ghi token để “phân biệt Alice/Bob”; dùng safe principal/key identifiers trong audit được bảo vệ, kiểm tra response chứa private data, cache directives và các rule shared cache với `Authorization` theo RFC 9111.
+**Layers to inspect:** CDN/cache key + origin cache controls + authorization partitioning. Never log tokens to "tell Alice from Bob"; use safe principal/key IDs in protected audits, inspect private responses, cache directives, and RFC 9111 shared-cache rules for `Authorization`.
 
-Nếu xác nhận rò dữ liệu, cần áp dụng quy trình xử lý sự cố và ngăn cache tiếp tục phục vụ sai, không chỉ bảo user “xóa cache trình duyệt”.
+Once a leak is confirmed, trigger incident response and stop serving poisoned cache entries immediately—never merely tell users to "clear browser cache."
 
-### 8.4. Redirect loop: một URL thành nhiều attempts
+### 8.4. Redirect Loops: One URL Turns into Many Attempts
 
-Một chuỗi:
+Sequence:
 
 ```text
 GET http://app.example.test/account
@@ -796,26 +796,26 @@ GET https://app.example.test/account
 ...
 ```
 
-**Lớp nghi vấn:** cookie/session policy, HTTPS termination/forwarded scheme, auth middleware, reverse proxy rewrite, misconfigured redirect URI.
+**Suspect layers:** cookie/session policy, HTTPS termination/forwarded scheme, auth middleware, reverse proxy rewrites, misconfigured redirect URIs.
 
-**Bằng chứng:** danh sách hop gồm status, request method, sanitized Location origin/path, cookie presence/scope (không raw values), forwarded-proto trust config, host/scheme sau TLS termination.
+**Evidence:** hop list with status, request method, sanitized `Location` origin/path, cookie presence/scope (no raw values), forwarded-proto trust config, and post-TLS-termination host/scheme.
 
-Một `200 text/html` cuối khi SDK mong JSON có thể là **trang login sau redirect**, không phải response API thành công.
+A final `200 text/html` when an SDK expects JSON may simply be the **login page after a redirect**, not a successful API response.
 
-### 8.5. Redirect làm đổi method và body
+### 8.5. Redirects Changing Method and Body
 
-`301/302/303/307/308` có semantics và thực tế client behavior khác nhau. Với `303` sau POST, user agent thường chuyển sang GET theo protocol semantics; `307/308` giữ method và body. Khi POST có side effect:
+`301`/`302`/`303`/`307`/`308` differ in both spec semantics and real client behavior. On `303` after POST, user agents switch to GET per semantics; `307`/`308` preserve method and body. For side-effecting POSTs:
 
-- Thu thập **status, method trước/sau, destination host/scheme, body replayability**.
-- Không auto-follow redirect đưa `Authorization`/Cookie/body secret tới origin lạ.
-- Không mặc định retry nếu body streaming đã bị tiêu thụ.
-- Xác định origin/gateway nào đã xử lý POST đầu tiên trước redirect.
+- Capture **status, before/after method, target host/scheme, and body replayability**.
+- Never auto-follow redirects carrying `Authorization`/Cookies/secret bodies to untrusted origins.
+- Never assume retries work if a streaming body was already consumed.
+- Confirm which origin/gateway handled the initial POST before redirecting.
 
-Một lỗi “server không nhận JSON” có thể thực ra vì **POST đã bị chuyển thành GET** sau chuỗi redirect do client behavior/config.
+"Server never received JSON" can happen simply because **POST converted to GET** across a redirect due to client behavior/config.
 
-### 8.6. Browser báo CORS error: tách preflight và actual request
+### 8.6. Browser Reports CORS Error: Separate Preflight from Actual Request
 
-Cross-origin request có `Authorization` thường dẫn tới preflight:
+Cross-origin requests with `Authorization` normally trigger a preflight:
 
 ```http
 OPTIONS /v1/orders/812 HTTP/1.1
@@ -826,7 +826,7 @@ Access-Control-Request-Headers: authorization
 
 ```
 
-Browser cần response phù hợp:
+The browser expects a matching response:
 
 ```http
 HTTP/1.1 204 No Content
@@ -837,23 +837,23 @@ Vary: Origin
 
 ```
 
-Nếu gateway trả `401` cho OPTIONS preflight hoặc thiếu `Access-Control-Allow-Headers`, browser có thể **không gửi GET thật**, và JS chỉ nhận network/CORS-style error.
+If the gateway returns `401` to `OPTIONS` or omits `Access-Control-Allow-Headers`, the browser **never sends the real GET**, and JS gets a network/CORS-style rejection.
 
-**Bằng chứng:** có preflight không, status/header của preflight (theo DevTools), actual request có được gửi không, origin và allowlist. Không refresh token chỉ vì CORS error.
+**Evidence:** whether preflight occurred, preflight status/headers (per DevTools), whether the actual request fired, `Origin`, and allowlists. Never refresh tokens solely due to CORS errors.
 
-### 8.7. Browser chặn vì mixed content hoặc cookie policy
+### 8.7. Browser Blocks Due to Mixed Content or Cookie Policy
 
-- HTTPS page yêu cầu active resource qua HTTP có thể bị browser chặn theo mixed-content policy.
-- Cookie `Secure` không được gửi qua insecure request theo cookie policy.
-- `SameSite`/Domain/Path/expiry khác dự kiến có thể làm session cookie thiếu.
-- Browser privacy settings có thể hạn chế third-party cookies.
-- CORS credentials mode ảnh hưởng cross-origin cookies và response exposure.
+- An HTTPS page requesting active HTTP resources can be blocked under mixed-content policy.
+- `Secure` cookies are withheld on insecure requests per cookie policy.
+- Mismatched `SameSite`/Domain/Path/expiry can prevent sending session cookies.
+- Browser privacy settings can restrict third-party cookies.
+- CORS credentials mode governs cross-origin cookies and response exposure.
 
-**Bằng chứng:** browser Console/Network, cookie warnings, request URL scheme, actual `Cookie` presence **chỉ ở mức có/không**, server session lookup, `Origin` và CORS response headers. Không ghi giá trị session ID vào ticket.
+**Evidence:** browser Console/Network, cookie warnings, request URL scheme, boolean `Cookie` presence only, server session lookup, `Origin`, and CORS response headers. Never paste raw session IDs into tickets.
 
-### 8.8. Vary và content negotiation
+### 8.8. `Vary` and Content Negotiation
 
-Một CDN có thể phục vụ sai language/encoding nếu cache policy không phân biệt variants phù hợp:
+A CDN can serve the wrong language or encoding if cache policy fails to partition variants:
 
 ```http
 HTTP/1.1 200 OK
@@ -864,17 +864,17 @@ Vary: Accept-Encoding, Accept-Language
 <COMPRESSED_BYTES>
 ```
 
-Nếu client nhận compressed bytes nhưng không giải nén hoặc gateway sai `Vary`/encoding, JSON parser có thể thất bại.
+If a client receives compressed bytes without decompressing, or a gateway breaks `Vary`/encoding, JSON parsing fails.
 
-**Bằng chứng:** `Accept-Encoding`, `Accept-Language`, `Content-Encoding`, `Content-Type`, cache key/variant, decompression error, body length/truncation. Không in raw body có dữ liệu riêng nếu không cần.
+**Evidence:** `Accept-Encoding`, `Accept-Language`, `Content-Encoding`, `Content-Type`, cache key/variant, decompression error, body length/truncation. Never print raw bodies with private data unnecessarily.
 
-## 9. Đo latency đúng pha và tránh kết luận từ một con số
+## 9. Measuring Latency by Phase Without Jumping to Conclusions from One Number
 
-### 9.1. Các mốc đo phổ biến
+### 9.1. Common Measurement Milestones
 
 ```text
-t0  client bắt đầu logical operation
-t1  DNS lookup done (nếu thực hiện)
+t0  client starts logical operation
+t1  DNS lookup done (if performed)
 t2  TCP/QUIC connected
 t3  TLS handshake done / ALPN chosen
 t4  Request headers/body sent
@@ -884,54 +884,54 @@ t7  Application parsed/finished
 
 Client network time ~ t6 - t0
 Application-visible total ~ t7 - t0
-TTFB thường ~ t5 - t0 hoặc từ mốc khác theo tool
+TTFB typically ~ t5 - t0 or tool-defined milestone
 Download time ~ t6 - t5
 ```
 
-**Cảnh báo:** công cụ khác nhau định nghĩa `time_starttransfer`, TTFB, queue, connect và reused connections khác nhau. Nếu dùng keep-alive hoặc HTTP/2 multiplexing, DNS/connect/TLS có thể bằng 0 **do kết nối tái sử dụng**, không phải mọi request không sử dụng TLS.
+**Warning:** tools differ on `time_starttransfer`, TTFB, queueing, connect, and connection reuse definitions. Under keep-alive or HTTP/2 multiplexing, DNS/connect/TLS can be 0 **due to reused connections**, not missing TLS.
 
-### 9.2. Bảng bằng chứng cho latency
+### 9.2. Latency Evidence Table
 
-| Dữ liệu | Giúp phân biệt | Khi thiếu có thể nhầm |
+| Data | Helps distinguish | What gets misdiagnosed without it |
 |---|---|---|
-| DNS/connect/TLS timing | Lỗi trước HTTP và handshake cost | Gán tất cả latency cho app |
-| Gateway ingress/upstream durations | Gateway queue vs upstream wait | Đổ lỗi origin khi edge tự queue |
-| Origin request duration | Application compute/load | Cho rằng 200 ở origin là client đã nhận |
-| DB query/pool wait spans | Slow query vs pool congestion | Tuning SQL khi chỉ thiếu connections |
-| HTTP response size + bytes/sec | Body transfer/backpressure | Tưởng TTFB cao |
-| Retry count/time spent backoff | Nhiều attempts trong một operation | Tưởng một server call mất 30 giây |
-| Client processing time | JSON parse/UI rendering | Tưởng network rất chậm |
-| Per-zone/per-version histograms | Hotspots, deployments | Dùng average che tail |
+| DNS/connect/TLS timing | Pre-HTTP faults and handshake cost | Blaming the app for all latency |
+| Gateway ingress/upstream durations | Gateway queue vs upstream wait | Blaming origin when edge queued |
+| Origin request duration | App compute/load | Assuming origin `200` means client received everything |
+| DB query/pool wait spans | Slow queries vs pool congestion | Tuning SQL when connections are exhausted |
+| HTTP response size + bytes/sec | Body transfer/backpressure | Thinking TTFB is high |
+| Retry count / backoff time | Multiple attempts in one operation | Thinking one server call took 30 seconds |
+| Client processing time | JSON parsing / UI rendering | Blaming the network |
+| Per-zone/per-version histograms | Hotspots and bad deploys | Letting averages mask tail latency |
 
-### 9.3. Percentiles và histogram
+### 9.3. Percentiles and Histograms
 
-Giả sử trong một phút:
+Suppose in one minute:
 
 ```text
-9.000 requests < 100 ms
-900 requests   100-500 ms
-100 requests   5-10 s
+9,000 requests < 100 ms
+  900 requests   100-500 ms
+  100 requests   5-10 s
 ```
 
-Average có thể không phản ánh trải nghiệm của nhóm 1% chậm nhất. Theo dõi **p50, p90, p95, p99**, request rate, error rate theo **route/method/status/version/zone**, và latency histogram nếu có.
+An average hides what the slowest 1% experience. Track **p50, p90, p95, p99**, request rates, and error rates by **route/method/status/version/zone**, backed by latency histograms.
 
-**Không** tạo label chứa full URL, token, order ID, session ID hoặc trace ID trong metrics; cardinality explosion và rò thông tin có thể xảy ra. Dùng route templates và tập labels có giới hạn.
+**Never** attach full URLs, tokens, order IDs, session IDs, or trace IDs as metric labels; cardinality explodes and secrets leak. Keep labels to route templates and bounded dimensions.
 
-### 9.4. “Từ client 10 s, server 50 ms”: điều tra phần ngoài server
+### 9.4. "10 s at Client, 50 ms on Server": Inspecting Outside the Server
 
-Các giả thuyết hợp lý:
+Plausible hypotheses:
 
-1. DNS/TCP/TLS/proxy connect tốn thời gian.
-2. Gateway queue / WAF / rate limit / retry trước origin.
-3. Response body download chậm.
-4. Client đã retry nhiều lần nhưng server log chỉ một attempt.
-5. Client parser hoặc browser main thread block.
-6. Clock mismatch khiến phép trừ timestamp sai.
-7. Server duration đo từ controller entry, bỏ qua thời gian trước đó ở accept queue.
+1. DNS/TCP/TLS/proxy connect took substantial time.
+2. Gateway queue / WAF / rate limit / retries ran before origin.
+3. Response body download was slow.
+4. Client retried multiple times while server logged one attempt.
+5. Client parser or browser main thread blocked.
+6. Clock skew corrupted timestamp subtraction.
+7. Server duration starts at controller entry, missing time spent in the accept queue.
 
-**Bằng chứng chọn lọc:** client phase timings, gateway timestamps/durations, connection reuse, attempt IDs, response size, UI parse timing, time sync. Không kết luận “server không có lỗi” chỉ vì controller span 50 ms.
+**Targeted evidence:** client phase timings, gateway timestamps/durations, connection reuse, attempt IDs, response size, UI parse timing, clock sync. Never declare "server is innocent" just because a controller span was 50 ms.
 
-### 9.5. Timeout ở mỗi tầng
+### 9.5. Timeouts at Every Layer
 
 ```text
 Client overall deadline:        12 s
@@ -940,13 +940,13 @@ Origin HTTP timeout:            15 s
 DB query timeout:               20 s
 ```
 
-Nếu edge timeout 8 giây nhưng origin vẫn chạy 15 giây, client có thể nhận 504 trong khi origin **chưa hủy** work. Với POST, đây là rủi ro double side effect khi retry.
+If the edge times out at 8 seconds while the origin runs for 15 seconds, the client gets `504` while the origin **has not canceled** work. On POST, retries risk double side effects.
 
-**Bằng chứng:** timeout config theo từng hop, actual elapsed, cancellation propagation, origin transaction/commit state, request IDs. **Không chữa bằng tăng mọi timeout lên rất lớn** nếu nguyên nhân là queue/retry storm hoặc resource exhaustion.
+**Evidence:** timeout configs per hop, actual elapsed times, cancellation propagation, origin transaction/commit state, request IDs. **Never "fix" by raising all timeouts sky-high** when the root cause is queueing, retry storms, or resource exhaustion.
 
-### 9.6. Retry amplification và jitter
+### 9.6. Retry Amplification and Jitter
 
-Giả sử SDK, gateway và downstream client mỗi tầng cho tối đa 3 attempts:
+Suppose SDK, gateway, and downstream client each allow up to 3 attempts:
 
 ```text
 SDK: 3
@@ -955,11 +955,11 @@ SDK: 3
 Worst-case possible downstream requests: 3 × 3 × 3 = 27
 ```
 
-Con số 27 là **kịch bản biên nếu tất cả lớp thực hiện đủ attempts**; không phải mọi request chắc chắn tạo 27 calls. Thực tế còn phụ thuộc method, status, timeout, retry policies và circuit breakers.
+27 is a **worst-case boundary when every layer exhausts attempts**, not guaranteed on every request. Actual calls depend on method, status, timeouts, retry rules, and circuit breakers.
 
-Thu thập **attempt count ở từng tầng**, idempotency key/operation ID, backoff intervals, `Retry-After`, concurrent in-flight requests và queue metrics. Chọn retry owner/budget rõ, exponential backoff với jitter, deadline và cancellation; **không retry POST có side effect một cách mù quáng**.
+Track **attempt counts at each layer**, idempotency keys/operation IDs, backoff intervals, `Retry-After`, concurrent in-flight requests, and queue metrics. Assign clear retry ownership/budgets, exponential backoff with jitter, deadlines, and cancellation; **never blindly retry side-effecting POSTs**.
 
-### 9.7. Rate limit không mặc định là lỗi authentication
+### 9.7. Rate Limits Are Not Auth Failures
 
 ```http
 HTTP/1.1 429 Too Many Requests
@@ -968,13 +968,13 @@ Content-Length: 0
 
 ```
 
-`Retry-After` có thể là **delay-seconds hoặc HTTP-date**. Đọc đúng grammar; không dùng `split(",")` với HTTP-date chứa dấu phẩy. Nếu overall deadline chỉ còn 5 giây, client có thể **dừng** thay vì đợi 30 giây. Không đổi API key/token để lách quota.
+`Retry-After` may be **delay-seconds or an HTTP-date**. Parse grammar properly; never use `split(",")` on HTTP-dates containing commas. If only 5 seconds remain in the overall deadline, the client should **stop** rather than sleeping 30 seconds. Never swap API keys/tokens to bypass quotas.
 
-### 9.8. Khi client cancel, origin có dừng không?
+### 9.8. When the Client Cancels, Does the Origin Stop?
 
-Một user đóng tab hoặc HTTP client timeout có thể hủy chờ response. Nhưng job/DB transaction có thể tiếp tục nếu hệ thống không propagate cancellation hoặc side effect đã được commit.
+Closing a browser tab or hitting a client timeout cancels waiting for the response, yet jobs and DB transactions may keep running unless cancellation propagates or commits already happened.
 
-Đừng tự ghi “cancelled” là “rolled back”; hãy tách:
+Never mark "cancelled" as "rolled back"; track separately:
 
 ```text
 client_wait_cancelled = true
@@ -983,29 +983,29 @@ origin_handler_cancelled = unknown
 db_transaction_committed = unknown
 ```
 
-Chỉ ghi trạng thái business cuối khi có dữ liệu kiểm chứng từ origin/operation record.
+Only record final business outcome once verified from origin/operation records.
 
-## 10. HTTP/1.1, HTTP/2 và HTTP/3: khi lỗi nằm ở framing/stream
+## 10. HTTP/1.1, HTTP/2, and HTTP/3: When Failures Live in Framing/Streams
 
-Các HTTP versions chia sẻ **method, URI semantics, status code và phần lớn field semantics**, nhưng cách truyền thông điệp khác nhau. Bằng chứng “wire-level” vì thế cũng khác.
+All HTTP versions share **method, URI semantics, status codes, and most field semantics**, while wire framing differs—so wire-level evidence differs too.
 
-### 10.1. Bảng so sánh bằng chứng
+### 10.1. Evidence Comparison Table
 
-| Khía cạnh | HTTP/1.1 | HTTP/2 | HTTP/3 |
+| Aspect | HTTP/1.1 | HTTP/2 | HTTP/3 |
 |---|---|---|---|
-| Request/response start | Textual request/status line | Pseudo-headers như `:method`, `:status` | Pseudo-headers, QPACK |
-| Framing/body | Content-Length, chunked, connection close theo quy tắc | Binary frames, DATA/END_STREAM | HTTP/3 frames qua QUIC streams |
-| Multiplexing | Thường tuần tự/pipelining có giới hạn | Nhiều streams trên một connection | Nhiều streams trên QUIC connection |
-| Transport | TCP, thường TLS với HTTPS | TCP+TLS cho HTTPS | QUIC+TLS 1.3 |
-| Connection/stream errors | TCP reset/close, parser errors | RST_STREAM, GOAWAY, flow control | QUIC/H3 stream/connection errors |
-| Status quan sát | `HTTP/1.1 502 Bad Gateway` | `:status: 502` | `:status: 502` |
-| Chẩn đoán header size | Header count/length/431 | Header-list size/HPACK, stream error | Header-list size/QPACK, H3 error |
+| Request/response start | Textual request/status line | Pseudo-headers like `:method`, `:status` | Pseudo-headers, QPACK |
+| Framing/body | `Content-Length`, chunked, connection close per rules | Binary frames, `DATA`/`END_STREAM` | HTTP/3 frames over QUIC streams |
+| Multiplexing | Typically sequential / limited pipelining | Multiple streams on one connection | Multiple streams on one QUIC connection |
+| Transport | TCP, usually TLS for HTTPS | TCP+TLS for HTTPS | QUIC+TLS 1.3 |
+| Connection/stream errors | TCP reset/close, parser errors | `RST_STREAM`, `GOAWAY`, flow control | QUIC/H3 stream/connection errors |
+| Observed status | `HTTP/1.1 502 Bad Gateway` | `:status: 502` | `:status: 502` |
+| Header-size diagnostics | Header count/length/`431` | Header-list size/HPACK, stream error | Header-list size/QPACK, H3 error |
 
-Một `HTTP/2 RST_STREAM` không phải HTTP status `500`. Client có thể nhận stream reset **trước khi có `:status`**, hoặc sau khi đã nhận final headers. Cần phân biệt **“đã có response headers”** và **“response body hoàn tất”**.
+An `HTTP/2 RST_STREAM` is not HTTP `500`. Clients can receive resets **before `:status`** or after final headers. Always separate **"response headers received"** from **"response body completed."**
 
-### 10.2. HTTP/1.1: Content-Length và chunked framing
+### 10.2. HTTP/1.1: `Content-Length` and Chunked Framing
 
-Ví dụ response có length:
+Response with explicit length:
 
 ```http
 HTTP/1.1 200 OK
@@ -1015,17 +1015,17 @@ Content-Length: 30
 {"orderId":812,"status":"NEW"}
 ```
 
-Nếu header khai 28 bytes nhưng server gửi ít hơn, client có thể phát hiện **premature EOF/truncated body** theo framing. Điều tra:
+If headers declare 28 bytes (or larger) and the server sends fewer, clients detect **premature EOF/truncated body** from framing. Check:
 
-- Actual bytes và declared Content-Length.
-- Connection close trước khi body hoàn chỉnh.
-- Gateway/body transformation.
-- Compression làm thay đổi content length nhưng header không cập nhật.
-- HTTP parser behavior, request smuggling risk nếu framing headers mâu thuẫn.
+- Actual bytes vs declared `Content-Length`.
+- Connection close before body completion.
+- Gateway/body transformations.
+- Compression changing byte length without updating headers.
+- HTTP parser behavior and request-smuggling hazards when framing headers conflict.
 
-**Không tự xây request có cả Content-Length và Transfer-Encoding mâu thuẫn**. Ở HTTP/1.1, các quy tắc framing cần được triển khai chính xác; request smuggling có thể khai thác sự khác nhau giữa frontend/backend parsers.
+**Never craft requests carrying conflicting `Content-Length` and `Transfer-Encoding`.** In HTTP/1.1, framing rules must be enforced strictly; request smuggling exploits parser disagreements between frontends and backends.
 
-### 10.3. HTTP/1.1: chunked không có Content-Length bắt buộc
+### 10.3. HTTP/1.1: Chunked Does Not Require `Content-Length`
 
 ```http
 HTTP/1.1 200 OK
@@ -1038,17 +1038,17 @@ hello
 
 ```
 
-Đây là ví dụ minh họa đơn giản một chunk 5 bytes và zero-size final chunk (trên wire dùng CRLF theo grammar). Nếu stream kết thúc trước chunk cuối hoặc trailer xử lý sai, client có thể nhận lỗi framing.
+This illustrates a simple 5-byte chunk and zero-length final chunk (real wire uses CRLF per grammar). If the stream terminates before the zero chunk or trailers fail, framing errors occur.
 
-Không lấy “không có Content-Length” làm bằng chứng response bị lỗi; một response HTTP/1.1 có thể có framing hợp lệ khác.
+Never treat "missing `Content-Length`" as proof of a broken response; HTTP/1.1 supports chunked and other valid framing.
 
-### 10.4. HTTP/2: GOAWAY và retry có điều kiện
+### 10.4. HTTP/2: `GOAWAY` and Conditional Retries
 
-Khi server gửi GOAWAY, client cần xét **last stream ID** và trạng thái streams để biết request nào đã hoặc chưa thể được xử lý theo protocol. Không tự phát lại mọi POST đang pending.
+When a server sends `GOAWAY`, clients inspect **last stream ID** and stream states to tell which requests may or may not have been processed per protocol. Never blindly replay every in-flight POST.
 
-**Bằng chứng:** GOAWAY error code, last stream ID, stream state, request method, body replayability, logical operation ID, server-side commit status. Với GET safe/idempotent có thể retry bounded; với POST side effect cần idempotency/reconciliation.
+**Evidence:** `GOAWAY` error code, last stream ID, stream state, request method, body replayability, logical operation ID, and server-side commit state. Safe/idempotent GETs can retry boundedly; side-effecting POSTs need idempotency/reconciliation.
 
-### 10.5. HTTP/2 stream reset sau response headers
+### 10.5. HTTP/2 Stream Reset After Response Headers
 
 ```text
 Client sees :status: 200
@@ -1057,37 +1057,37 @@ Stream receives RST_STREAM
 JSON expected 10000 bytes
 ```
 
-Vấn đề là **response representation chưa hoàn chỉnh**, dù client đã nhận status 200. Không lưu body một phần như JSON hợp lệ vào cache hoặc business state.
+The issue is an **incomplete response representation**, despite receiving `200`. Never store partial JSON into caches or business state.
 
-Nếu client parser lỗi, điều tra stream reset/flow control/connection churn trước khi sửa serializer của origin.
+When the client parser throws, investigate stream resets, flow control, and connection churn before rewriting the origin serializer.
 
-### 10.6. HTTP/3: QUIC không làm 5xx biến mất
+### 10.6. HTTP/3: QUIC Does Not Eliminate 5xx Errors
 
-HTTP/3 chạy trên QUIC, có QUIC/TLS handshake, loss recovery và stream mechanics khác TCP. Các tình huống:
+HTTP/3 runs over QUIC with its own QUIC/TLS handshake, loss recovery, and stream mechanics distinct from TCP:
 
 ```text
-QUIC handshake failure         -> có thể chưa có HTTP response
-HTTP/3 :status: 503            -> có HTTP response
-HTTP/3 stream reset after 200  -> body có thể bị cắt
+QUIC handshake failure         -> likely no HTTP response
+HTTP/3 :status: 503            -> genuine HTTP response
+HTTP/3 stream reset after 200  -> body may be truncated
 ```
 
-**Bằng chứng:** protocol selected, QUIC transport error, HTTP/3 stream state, response status nếu có, origin/gateway logs và retry attempts.
+**Evidence:** selected protocol, QUIC transport error, HTTP/3 stream state, response status if present, origin/gateway logs, and retry attempts.
 
-Đừng bảo rằng 503 là “lỗi QUIC” chỉ vì client đang dùng HTTP/3; 503 vẫn là HTTP semantics.
+Never call a `503` a "QUIC bug" just because the client used HTTP/3; `503` remains HTTP semantics.
 
-### 10.7. 421 Misdirected Request và connection coalescing
+### 10.7. `421 Misdirected Request` and Connection Coalescing
 
-Một client HTTP/2 có thể tái sử dụng connection cho nhiều authorities khi được phép theo security/protocol rules. Nếu server không thể phục vụ authority của request trên connection đó, có thể trả:
+An HTTP/2 client may reuse a connection across multiple authorities when permitted by security and protocol rules. If the server cannot serve a request's authority on that connection, it can return:
 
 ```text
 :status: 421
 ```
 
-**Bằng chứng:** `:authority`/Host, TLS SNI, negotiated protocol, certificate authority coverage, connection reuse/coalescing decision và route tại LB. Không tự suy JWT sai.
+**Evidence:** `:authority`/`Host`, TLS SNI, negotiated protocol, certificate SAN coverage, connection reuse/coalescing decisions, and LB routing. Never blame JWTs blindly.
 
-### 10.8. Headers trong HTTP/2/3 không giống HTTP/1.1 text
+### 10.8. HTTP/2/3 Headers Differ from HTTP/1.1 Text
 
-Ví dụ logic:
+Logical view:
 
 ```text
 :method: GET
@@ -1097,29 +1097,29 @@ Ví dụ logic:
 authorization: Bearer <REDACTED>
 ```
 
-Trên wire, HTTP/2 dùng **HPACK** và HTTP/3 dùng **QPACK** cho field sections, không có textual request line nguyên dạng này. Một packet capture encrypted cũng **không tự nhìn thấy header values** mà không có quy trình giải mã hợp pháp/trust phù hợp.
+On the wire, HTTP/2 uses **HPACK** and HTTP/3 uses **QPACK** for field sections—no literal textual request line travels across the network. Encrypted packet captures **cannot reveal header values** without lawful, trusted decryption processes.
 
-Không bật TLS key logging hoặc decrypt production traffic tùy tiện để điều tra một status; ưu tiên logs/traces đã redact và metadata protocol.
+Never enable TLS key logging or decrypt production traffic casually just to inspect a status; rely on redacted logs, traces, and protocol metadata.
 
-### 10.9. Connection pool, keep-alive và stale connection
+### 10.9. Connection Pools, Keep-Alive, and Stale Connections
 
-Sau một thời gian idle, server/LB có thể đóng connection trong khi client tưởng nó còn reuse được. Attempt tiếp theo có thể reset trước headers; một HTTP client có thể retry theo policy.
+After idle periods, a server/LB may close a connection while the client still believes it is reusable. The next attempt resets pre-headers; HTTP clients may retry per policy.
 
-Thu thập **connection age, idle duration, max idle, LB idle timeout, pool pending/active**, số requests per connection và stream reset codes. Nếu chỉ request đầu tiên sau một khoảng idle dài bị lỗi, stale connection là giả thuyết đáng ưu tiên hơn nhận định “toàn bộ order service hỏng”.
+Collect **connection age, idle duration, max idle, LB idle timeout, pool pending/active**, requests per connection, and stream reset codes. If only the first request after a long idle period fails, stale keep-alive is a much stronger hypothesis than "the whole order service is down."
 
-**Không tự mở hàng nghìn connections mới** để khắc phục khi pool đã cạn; cần điều chỉnh lifecycle/timeouts và stream/body cleanup.
+**Never fix pool exhaustion by opening thousands of fresh connections**; tune lifecycles/timeouts and ensure response streams/bodies always close cleanly.
 
-## 11. Ghi log, metrics và distributed traces có thể đối chiếu
+## 11. Correlatable Logs, Metrics, and Distributed Traces
 
-Ba tín hiệu trả lời câu hỏi khác nhau:
+The three pillars answer different questions:
 
-- **Logs:** sự kiện rời rạc cụ thể, reason code, request ID, policy/exception category.
-- **Metrics:** tỷ lệ, phân phối, xu hướng, saturation theo thời gian và các phân nhóm hữu hạn.
-- **Traces:** đường đi qua services/hops, timing và quan hệ cha–con của các operations khi propagation hoạt động.
+- **Logs:** discrete events, reason codes, request IDs, policy/exception categories.
+- **Metrics:** rates, distributions, trends, and saturation over time across bounded dimensions.
+- **Traces:** cross-service/hop paths, timings, and parent–child operation relationships when propagation works.
 
-Không có một tín hiệu nào đơn lẻ giải thích mọi sự cố.
+No single signal solves every incident alone.
 
-### 11.1. Log event an toàn
+### 11.1. Safe Log Event
 
 ```json
 {
@@ -1139,13 +1139,13 @@ Không có một tín hiệu nào đơn lẻ giải thích mọi sự cố.
 }
 ```
 
-Đây là schema minh họa, không phải các tên thuộc tính bắt buộc trong một chuẩn observability cụ thể. `traceId` ở đây là placeholder, không phải W3C trace ID hợp lệ.
+This is an illustrative schema, not mandatory attribute names under a specific observability standard. `traceId` here is a placeholder, not a valid W3C trace ID.
 
-**Không** log raw `Authorization`, `Cookie`, `Proxy-Authorization`, request body, signed URL hay query chứa credentials. Với error exceptions, cân nhắc log **exception class và safe code** trước khi ghi `message`/stack trace có thể chứa URL/secret.
+**Never** log raw `Authorization`, `Cookie`, `Proxy-Authorization`, request bodies, signed URLs, or credential-bearing queries. For exceptions, prefer logging **exception class and safe code** before messages/stack traces that might embed URLs or secrets.
 
-### 11.2. Metrics nên phản ánh tỷ lệ và phân bố
+### 11.2. Metrics Should Capture Rates and Distributions
 
-Ví dụ tập metrics logic:
+Illustrative logical metrics:
 
 ```text
 http_requests_total{
@@ -1171,38 +1171,38 @@ http_client_connection_pool_pending{
 }
 ```
 
-Nhãn/tên metrics trên là ví dụ cho bài học. Với công cụ đo thực tế, chọn names/units và semantic conventions của phiên bản thư viện đang dùng, không coi chúng là tên API cố định.
+Metric/label names above are lesson examples. In production, adopt the names, units, and semantic conventions of your instrumentation version rather than hard-coding arbitrary strings.
 
-**Không đưa user ID, order ID, raw URL, token, IP riêng hoặc trace ID thành nhãn metrics có cardinality cao**. Dùng route templates, service/region/status class và nhóm lỗi có giới hạn.
+**Never put user IDs, order IDs, raw URLs, tokens, private IPs, or trace IDs in high-cardinality metric labels.** Stick to route templates, service/region/status class, and bounded error categories.
 
-### 11.3. RED và USE theo đúng vị trí
+### 11.3. RED and USE in Their Proper Places
 
-Đối với request-serving services có thể theo dõi:
+For request-serving services, track:
 
-- **R — Rate:** requests/second theo route, method, region.
-- **E — Errors:** tỷ lệ lỗi theo status, reason code/exception, bỏ qua hoặc tách các `4xx` do client/policy khi phân tích reliability theo SLO.
-- **D — Duration:** latency histograms và percentiles.
+- **R — Rate:** requests/second by route, method, region.
+- **E — Errors:** error rate by status, reason code/exception, separating or excluding client/policy `4xx` when computing reliability SLOs.
+- **D — Duration:** latency histograms and percentiles.
 
-Đối với resources:
+For resources, track:
 
 - **Utilization:** CPU, memory, pool occupancy, queue capacity.
 - **Saturation:** pending work, blocked threads, connection waits, rejected jobs.
 - **Errors:** I/O errors, out-of-memory, rejected connections, parse failures.
 
-Không gom mọi 4xx vào “server down”: 401 do client thiếu credential hoặc 422 input sai cần được nhìn khác 5xx do lỗi hạ tầng. Tùy SLO, một số 4xx từ WAF/proxy policy có thể là sự cố người dùng; phải định nghĩa counting rules nhất quán.
+Do not lump every `4xx` into "server down": `401` missing credentials or `422` bad input differs from `5xx` infrastructure failures. Depending on SLOs, certain WAF/proxy `4xx` rejections may impact users; define counting rules consistently.
 
-### 11.4. W3C Trace Context và parent–child spans
+### 11.4. W3C Trace Context and Parent–Child Spans
 
-Một HTTP request có thể mang:
+An HTTP request can carry:
 
 ```http
 traceparent: 00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01
 tracestate: vendor=opaque-value
 ```
 
-`traceparent` gồm version, trace-id, parent-id và flags theo **W3C Trace Context**; ví dụ trên minh họa cú pháp. Client/server middleware cần validate/sanitize và có thể sinh context mới theo trust policy, không tin mọi trace context từ Internet như identity đã xác minh.
+`traceparent` encodes version, trace-id, parent-id, and flags per **W3C Trace Context**; the snippet illustrates syntax. Client/server middleware must validate/sanitize and may start fresh contexts per trust policy, never treating Internet trace context as verified identity.
 
-Trace có thể gồm:
+A trace might look like:
 
 ```text
 trace=4bf92f...
@@ -1213,11 +1213,11 @@ trace=4bf92f...
           DB connection pool wait    7.4 s
 ```
 
-Nếu spans chính xác, đây là bằng chứng giả thuyết **chờ DB pool** mạnh hơn “JSON serialization chậm”. Tuy nhiên cần đối chiếu logs/metrics vì spans có thể thiếu do sampling, context propagation mất hoặc instrumentation bắt đầu/kết thúc ở nơi khác.
+If spans are accurate, this strongly favors **DB connection pool wait** over "slow JSON serialization." Still verify with logs/metrics because spans can be missing under sampling, broken propagation, or differing instrumentation boundaries.
 
-### 11.5. Trace không được trở thành đường rò secret
+### 11.5. Traces Must Never Leak Secrets
 
-Không đưa vào span attributes hoặc baggage:
+Never put into span attributes or baggage:
 
 ```text
 http.url=https://api.example.test/orders?token=<SECRET>
@@ -1225,7 +1225,7 @@ http.request.header.authorization=Bearer <SECRET>
 http.response.header.set_cookie=__Host-session=<SESSION_ID>
 ```
 
-Nên dùng:
+Instead use:
 
 ```text
 http.request.method=GET
@@ -1235,48 +1235,48 @@ server.address=api.example.test
 error.type=upstream_timeout
 ```
 
-Các tên attributes thay đổi theo semantic conventions thực tế, nhưng **mục đích không thay**: giữ metadata phân biệt nguyên nhân, không thu thập credentials hoặc PII không cần thiết.
+Exact attribute names evolve across semantic convention versions, yet **the goal never changes**: retain cause-distinguishing metadata without collecting credentials or unnecessary PII.
 
-### 11.6. Sampling làm biến mất một phần bằng chứng
+### 11.6. Sampling Drops Part of the Evidence
 
-Trace sampling có thể:
+Trace sampling can:
 
-- Bỏ một request cụ thể khỏi trace store.
-- Giữ một số spans ở gateway nhưng mất propagation sang service.
-- Ưu tiên errors hoặc slow traces nếu được cấu hình.
-- Không thu được work bất đồng bộ xảy ra sau response.
+- Omit a specific request from the trace store.
+- Retain gateway spans while losing propagation into a service.
+- Bias toward errors or slow traces if configured.
+- Miss asynchronous work running after the response.
 
-Đừng kết luận “không có dependency call” chỉ vì không thấy span downstream. Kiểm tra sampling decision, instrumentation coverage, trace context propagation và metrics/logs bổ sung.
+Never conclude "no dependency call happened" solely because a downstream span is missing. Check sampling decisions, instrumentation coverage, context propagation, and supporting metrics/logs.
 
-### 11.7. Clock skew và timestamp normalization
+### 11.7. Clock Skew and Timestamp Normalization
 
 ```text
 Gateway timestamp: 10:00:00.100Z
 Origin timestamp: 09:59:59.900Z
 ```
 
-Nếu đồng hồ không đồng bộ, trừ hai timestamps có thể tạo “negative latency”. Dùng **monotonic duration đo trong cùng process** cho latency của span; dùng timestamp UTC có timezone cho correlation cross-host, và giám sát NTP/time sync.
+When clocks drift, subtracting timestamps yields "negative latency." Use **intra-process monotonic durations** for span latency, timezone-explicit UTC timestamps for cross-host correlation, and monitor NTP/clock sync.
 
-Không chỉnh sửa log timestamps để chúng “trông khớp”; ghi rõ uncertainty.
+Never alter log timestamps to make them "line up"; document clock uncertainty explicitly.
 
-### 11.8. Correlation ID và idempotency key không có cùng nhiệm vụ
+### 11.8. Correlation IDs and Idempotency Keys Have Distinct Jobs
 
 ```text
-trace_id:      nối các spans của một trace
-request_id:    định danh request ở một ingress/hop
-operation_id:  định danh ý định business logic
-idempotency:   server dedupe cùng logical operation
+trace_id:      links spans of a trace
+request_id:    identifies a request at an ingress/hop
+operation_id:  identifies business logic intent
+idempotency:   server deduplication of the same logical operation
 ```
 
-Một 504 có thể đi kèm request ID ở gateway và một payment đã commit ở origin. Nếu có operation/idempotency record, ta mới biết **kết quả business**. Trace ID một mình **không phải** mã xác nhận thanh toán hay quyền đọc tài nguyên.
+A `504` may have a gateway request ID while the origin committed payment. Only an operation/idempotency record tells you the **business outcome**. A trace ID alone is **never** a payment confirmation or resource access token.
 
-## 12. Mười ca điều tra từ triệu chứng tới bằng chứng
+## 12. Ten Investigation Cases from Symptom to Evidence
 
-Mỗi ca dưới đây trình bày **điều quan sát được**, những **giả thuyết cạnh tranh**, bằng chứng phân biệt và cách viết kết luận **không vượt quá dữ liệu đã có**.
+Each case below states **what was observed**, **competing hypotheses**, distinguishing evidence, and how to write a conclusion **that never overreaches the data**.
 
-### Ca 1 — Browser “CORS error”, origin không có GET
+### Case 1 — Browser "CORS error," Origin Sees No GET
 
-**Quan sát:**
+**Observed:**
 
 ```text
 Frontend fetch() rejects: TypeError: Failed to fetch
@@ -1285,15 +1285,15 @@ Network tab: no actual GET /v1/orders/812
 Origin controller logs: no GET entry
 ```
 
-**Giả thuyết:** preflight bị gateway authentication chặn, hoặc CORS response thiếu allow headers.
+**Hypotheses:** preflight was blocked by gateway authentication, or CORS response lacked allow headers.
 
-**Bằng chứng:** OPTIONS response status và `Access-Control-Allow-*`, gateway rule logs, request `Origin`, `Access-Control-Request-*` và browser console. Ở đây đã thấy **OPTIONS 401** và **GET không được gửi**; không nên gọi đó là “Orders API GET trả 401 vì token hết hạn”.
+**Evidence:** OPTIONS status and `Access-Control-Allow-*`, gateway rule logs, request `Origin`, `Access-Control-Request-*`, browser console. Here we already see **OPTIONS 401** and **no GET sent**; never report "Orders API GET returned 401 due to expired token."
 
-**Kết luận trong phạm vi ca giả định:** preflight bị từ chối trước GET; cần sửa chính sách CORS/preflight của gateway theo yêu cầu bảo mật, không làm mới access token của GET một cách mù quáng.
+**Conclusion within this hypothetical case:** preflight was rejected before GET; update gateway CORS/preflight policy per security requirements rather than blindly refreshing GET's access token.
 
-### Ca 2 — 504 ở edge nhưng payment đã commit
+### Case 2 — `504` at Edge While Payment Committed
 
-**Quan sát:**
+**Observed:**
 
 ```text
 Client POST /v1/payments operation=pay-812
@@ -1302,15 +1302,15 @@ Origin: request accepted, DB commit at 9.200 s
 Client: timeout/504, no payment ID in response
 ```
 
-**Giả thuyết:** edge upstream timeout ngắn hơn thời gian xử lý thực tế; origin tiếp tục chạy sau khi client không còn chờ.
+**Hypothesis:** edge upstream timeout was shorter than actual processing; origin continued after the client stopped waiting.
 
-**Bằng chứng:** correlation request/operation IDs, gateway timeout configuration, origin transaction audit, database commit record và idempotency key.
+**Evidence:** correlated request/operation IDs, gateway timeout config, origin transaction audit, database commit record, idempotency key.
 
-**Kết luận:** **HTTP 504 ở client không đồng nghĩa payment thất bại**. Nếu retry POST với một key mới, có nguy cơ tạo payment thứ hai. Cần reconcile operation qua một status endpoint/record đáng tin, áp dụng idempotency và đánh giá deadline/cancellation.
+**Conclusion:** **Client HTTP `504` does not mean payment failed.** Retrying POST with a fresh key risks charging twice. Reconcile via a reliable status endpoint/record, enforce idempotency, and review deadlines/cancellation.
 
-### Ca 3 — 401 lặp lại dù đã refresh token
+### Case 3 — Repeated `401` Even After Token Refresh
 
-**Quan sát:**
+**Observed:**
 
 ```text
 GET /orders/812 -> 401 invalid_token
@@ -1318,20 +1318,20 @@ Token manager refresh -> access token T2
 GET with T2 -> 401 invalid_token
 ```
 
-**Giả thuyết:**
+**Hypotheses:**
 
-- Token T2 sai audience cho Orders API.
-- Proxy/CDN/gateway còn cache 401 sai policy.
-- Authorization server và resource server cấu hình issuer/key không khớp.
-- Client thực tế vẫn gửi token cũ do race/stale state.
+- Token T2 has the wrong audience for the Orders API.
+- Proxy/CDN/gateway improperly cached `401`.
+- Authorization server and resource server disagree on issuer/keys.
+- Client still sends the old token due to a race/stale state.
 
-**Bằng chứng:** challenge error code, sanitized token metadata/issuer/audience **đã được verify ở hệ thống tin cậy**, token family/generation ID an toàn, Authorization presence tại gateway (không raw value), cache-status/response source và request IDs.
+**Evidence:** challenge error code, sanitized token metadata/issuer/audience **verified in a trusted system**, safe token family/generation ID, `Authorization` presence at gateway (no raw value), cache-status/response emitter, request IDs.
 
-**Kết luận hợp lý:** một vòng refresh không giải quyết được; **dừng vòng 401**, điều tra token usage/caching/issuer. Không log token để “so sánh T1/T2”.
+**Reasonable conclusion:** another refresh won't fix it; **break the 401 retry loop** and inspect token audience/caching/issuer. Never log raw tokens to "compare T1 and T2."
 
-### Ca 4 — 403 chỉ xảy ra với một order
+### Case 4 — `403` Occurs on Only One Order
 
-**Quan sát:**
+**Observed:**
 
 ```text
 Alice GET /orders/812 -> 200
@@ -1339,15 +1339,15 @@ Alice GET /orders/913 -> 403 or masked 404
 Same valid Bearer token
 ```
 
-**Giả thuyết:** object-level/tenant authorization khác nhau, hoặc WAF route-specific rule.
+**Hypotheses:** object-level/tenant authorization difference, or a route-specific WAF rule.
 
-**Bằng chứng:** trusted policy decision reason code, route/resource tenant metadata có kiểm soát, gateway emitter logs, resource ownership **chỉ trong audit được phép**.
+**Evidence:** trusted policy decision reason code, controlled route/resource tenant metadata, gateway emitter logs, resource ownership **strictly within authorized audits**.
 
-**Kết luận:** không mặc định token hết hạn vì một endpoint bị từ chối. **Không trả email chủ sở hữu object 913 cho Alice** chỉ để giải thích.
+**Conclusion:** do not assume token expiry just because one resource denied access. **Never expose order 913's owner email to Alice** to explain the error.
 
-### Ca 5 — HTTP 200 nhưng parser báo “Unexpected end of JSON”
+### Case 5 — HTTP `200` Yet Parser Reports "Unexpected end of JSON"
 
-**Quan sát:**
+**Observed:**
 
 ```text
 HTTP status: 200
@@ -1357,15 +1357,15 @@ Bytes received: 4000
 Connection reset during body read
 ```
 
-**Giả thuyết:** truncated response do origin/intermediary close, body streaming failure hoặc size/timeout constraints.
+**Hypothesis:** truncated response from origin/intermediary close, body streaming error, or size/timeout cap.
 
-**Bằng chứng:** declared/received bytes, stream completion/error, gateway upstream bytes, origin response flush/exception logs, Content-Encoding và connection lifecycle.
+**Evidence:** declared vs received bytes, stream completion/error, gateway upstream bytes, origin flush/exception logs, `Content-Encoding`, connection lifecycle.
 
-**Kết luận:** đây không phải “JSON schema không hợp lệ” đơn thuần; **representation chưa đến đủ**. GET đúng safe semantics có thể retry bounded, nhưng không cache JSON một phần.
+**Conclusion:** this is not simply "invalid JSON schema"; **the representation arrived incomplete**. Safe GETs may retry boundedly, yet never cache partial JSON.
 
-### Ca 6 — Chỉ HTTP/2 có lỗi, HTTP/1.1 không
+### Case 6 — Fails Only on HTTP/2, Succeeds on HTTP/1.1
 
-**Quan sát:**
+**Observed:**
 
 ```text
 HTTP/1.1 GET -> 200
@@ -1373,15 +1373,15 @@ HTTP/2 GET -> stream RST_STREAM before response body complete
 Same endpoint, similar payload and client network
 ```
 
-**Giả thuyết:** HTTP/2 flow control, stream limit, gateway translation, connection reuse hoặc implementation bug ở một hop.
+**Hypotheses:** HTTP/2 flow control, stream limits, gateway translation, connection reuse, or an implementation bug at one hop.
 
-**Bằng chứng:** actual negotiated ALPN/HTTP version, RST_STREAM error code, stream ID, GOAWAY events, proxy/LB HTTP/2 settings, affected payload sizes và connection pool telemetry.
+**Evidence:** actual negotiated ALPN/HTTP version, `RST_STREAM` error code, stream ID, `GOAWAY` events, proxy/LB HTTP/2 settings, affected payload sizes, connection pool telemetry.
 
-**Kết luận:** có bằng chứng phân vùng theo protocol version; chưa đủ để kết luận chính xác hop nào tạo reset khi chưa đối chiếu gateway/origin logs.
+**Conclusion:** protocol isolation is evidenced, yet pinpointing which hop triggered the reset requires gateway/origin logs.
 
-### Ca 7 — GET cũ qua CDN, origin đã cập nhật
+### Case 7 — Stale GET via CDN After Origin Updated
 
-**Quan sát:**
+**Observed:**
 
 ```text
 Origin order 812 state = SHIPPED, version v8
@@ -1389,15 +1389,15 @@ Client GET -> 200 state NEW, ETag "v7", Age: 43
 CDN cache hit record exists
 ```
 
-**Giả thuyết:** cache vẫn phục vụ bản còn fresh hoặc invalidation/TTL cấu hình không đúng kỳ vọng của sản phẩm.
+**Hypothesis:** cache served a still-fresh entry or invalidation/TTL config misaligns with product expectations.
 
-**Bằng chứng:** `Cache-Control` TTL, Age, ETag, cache hit/miss, origin response version, invalidation timeline, tenant/auth isolation.
+**Evidence:** `Cache-Control` TTL, `Age`, `ETag`, cache hit/miss, origin version, invalidation timeline, tenant/auth isolation.
 
-**Kết luận:** cache là lớp cần sửa chính nếu policy yêu cầu gần-real-time; không sửa database update hoặc browser JSON parser khi dữ liệu mới đã có ở origin.
+**Conclusion:** caching is the primary layer to adjust if near-real-time freshness is required—not database updates or browser JSON parsers when origin already has v8.
 
-### Ca 8 — `200 HTML` thay cho API JSON
+### Case 8 — `200 HTML` Instead of API JSON
 
-**Quan sát:**
+**Observed:**
 
 ```text
 Client requested Accept: application/json
@@ -1407,15 +1407,15 @@ Final response -> 200 Content-Type: text/html
 JSON parser -> invalid character '<'
 ```
 
-**Giả thuyết:** session expired/SSO redirect hoặc routing/gateway rewrite sang login page.
+**Hypotheses:** expired session/SSO redirect, or routing/gateway rewrite to the login page.
 
-**Bằng chứng:** redirect chain, final URL/path, session cookie presence (không giá trị), source of 302, content type.
+**Evidence:** redirect chain, final URL/path, session cookie presence (no raw value), emitter of `302`, final `Content-Type`.
 
-**Kết luận:** final HTTP 200 là login page, **không phải order JSON**. Cần client/API contract rõ về authentication failure và redirect handling.
+**Conclusion:** final HTTP `200` is the login page, **not order JSON**. Enforce clear client/API contracts for auth failures and redirects.
 
-### Ca 9 — 429 tăng mạnh nhưng lượng người dùng không tăng
+### Case 9 — `429` Spikes Without More Users
 
-**Quan sát:**
+**Observed:**
 
 ```text
 External traffic: roughly stable
@@ -1424,15 +1424,15 @@ SDK release includes 3 retries on all 4xx/5xx
 Downstream client also retries transient errors
 ```
 
-**Giả thuyết:** retry amplification khiến origin/gateway bị rate-limit dù số người dùng không tăng.
+**Hypothesis:** retry amplification pushed origin/gateway over rate limits despite flat user traffic.
 
-**Bằng chứng:** attempts per logical operation theo các tầng, status sequences, retried methods, backoff/jitter, Retry-After, idempotency keys, release timeline.
+**Evidence:** attempts per logical operation across layers, status sequences, retried methods, backoff/jitter, `Retry-After`, idempotency keys, release timeline.
 
-**Kết luận:** cần **giới hạn retry owner/budget**, không xoay API keys để vượt quota; đánh giá tác động với POST side effects.
+**Conclusion:** **cap retry ownership/budgets** rather than rotating API keys to evade quotas; assess duplicate side effects on POSTs.
 
-### Ca 10 — Ước đoán sai do trace sampling
+### Case 10 — False Inference from Trace Sampling
 
-**Quan sát:**
+**Observed:**
 
 ```text
 Gateway: requestId req-9f31 status=500
@@ -1441,49 +1441,49 @@ Trace UI: no dependency span shown
 Sampling rate: 1%
 ```
 
-**Giả thuyết cạnh tranh:** dependency không được instrument, context không propagate, span không sampled hoặc exception xảy ra trước span creation.
+**Competing hypotheses:** dependency uninstrumented, lost context propagation, unsampled span, or exception before span creation.
 
-**Bằng chứng:** sampling policy, trace flags, service logs quanh request ID, dependency error metrics, instrumentation coverage.
+**Evidence:** sampling policy, trace flags, service logs matching request ID, dependency error metrics, instrumentation coverage.
 
-**Kết luận:** “không thấy dependency span” **không đủ phủ nhận** service log về dependency timeout. Cần corroboration bằng metrics/logs; nếu production tracing thiếu coverage, đó là **bằng chứng còn thiếu**, không phải chứng cứ dependency không được gọi.
+**Conclusion:** "no dependency span visible" **does not refute** service logs showing dependency timeout. Corroborate with metrics/logs; missing production coverage is an **evidence gap**, not proof the dependency wasn't called.
 
-### 12.1. Mẫu viết kết luận sau mỗi ca
+### 12.1. Post-Case Conclusion Template
 
-Một báo cáo tốt có thể dùng:
+A strong summary uses:
 
 ```text
-Quan sát:
-  [đường dẫn template, method, status/exception, cửa sổ thời gian]
+Observed:
+  [route template, method, status/exception, time window]
 
-Bằng chứng khớp:
+Matching evidence:
   [client log, gateway log, origin span, response metadata]
 
-Bằng chứng chưa có:
+Missing evidence:
   [sampling gap, dependency status, exact commit time]
 
-Giả thuyết được ưu tiên:
-  [xảy ra ở hop nào; vì sao]
+Priority hypothesis:
+  [which hop failed; why]
 
-Giả thuyết bị bác bỏ:
-  [bằng chứng cho thấy không khớp]
+Refuted hypotheses:
+  [evidence contradicting alternatives]
 
-Ảnh hưởng:
-  [user/route/zone/attempt rate]
+Impact:
+  [users/routes/zones/attempt rates]
 
-Hành động an toàn:
-  [rollback/policy/config fix/mitigation nếu đã được phê duyệt]
+Safe action:
+  [approved rollback/policy/config fix/mitigation]
 
-Kiểm chứng sau sửa:
+Post-fix verification:
   [status/latency/error rate, trace evidence, idempotency]
 ```
 
-**Tránh:** “Đã tìm ra root cause” khi bằng chứng chỉ xác nhận lớp phát lỗi trung gian. Có thể kết luận “gateway timeout confirmed; upstream saturation under investigation” để phản ánh chính xác mức chắc chắn.
+**Avoid:** saying "Root cause found" when evidence only confirms an intermediary failure. Say "gateway timeout confirmed; upstream saturation under investigation" to express exact confidence.
 
-## 13. Dụng cụ thực hành: cURL và cách đọc output không lộ secret
+## 13. Practical Tooling: cURL Output Without Leaking Secrets
 
-Các lệnh dưới đây dùng cú pháp shell Unix và domains giả định. Chỉ chạy trên môi trường được phép; không dùng production token trong CLI trace. Một số tùy chọn/write-out variables phụ thuộc **phiên bản cURL**, nên kiểm tra help của bản đang sử dụng.
+Commands below use Unix shell syntax and hypothetical domains. Run only in authorized environments; never put production tokens into CLI traces. Certain flags/write-out variables depend on **cURL version**, so check help for your installed build.
 
-### 13.1. Lấy status, HTTP version và thời gian tổng
+### 13.1. Capturing Status, HTTP Version, and Total Time
 
 ```bash
 curl --http1.1 --max-time 15 \
@@ -1492,15 +1492,15 @@ curl --http1.1 --max-time 15 \
   'https://api.example.test/v1/orders/812'
 ```
 
-Nếu nhận:
+Output:
 
 ```text
 status=401 version=1.1 total=0.132
 ```
 
-thì có response 401, không phải transport timeout. Muốn xem challenge header, dùng một môi trường test và **lọc/redact** các headers nhạy cảm trước khi chia sẻ.
+confirms a `401` response arrived rather than a transport timeout. To inspect the challenge header, test in a safe environment and **filter/redact** sensitive headers before sharing.
 
-### 13.2. Phân rã DNS, connect, TLS, first byte và total
+### 13.2. Breaking Down DNS, Connect, TLS, First Byte, and Total
 
 ```bash
 curl --http1.1 --max-time 20 \
@@ -1509,13 +1509,13 @@ curl --http1.1 --max-time 20 \
   'https://api.example.test/v1/orders/812'
 ```
 
-Các biến thời gian này theo định nghĩa của cURL thường là **mốc tích lũy từ đầu transfer**, không phải luôn là duration riêng của từng pha. Ví dụ:
+By cURL definition, these timing variables are typically **cumulative milestones from transfer start**, not isolated phase durations. Example:
 
 ```text
 dns=0.015 connect=0.044 tls=0.138 ttfb=1.450 total=1.510
 ```
 
-Từ đó có thể ước tính:
+yields milestones:
 
 ```text
 DNS completion at 0.015s
@@ -1525,9 +1525,9 @@ First byte at 1.450s
 Transfer total at 1.510s
 ```
 
-Nhưng với proxy/redirect/connection reuse, các mốc này không nhất thiết mô tả một kết nối đơn giản; đọc documentation của đúng cURL build trước khi kết luận pha chậm.
+With proxies, redirects, or connection reuse, milestones no longer reflect a single simple connection; read docs for your exact cURL build before blaming a phase.
 
-### 13.3. Kiểm tra Content-Type mà không in body
+### 13.3. Checking `Content-Type` Without Printing Body
 
 ```bash
 curl --http1.1 --max-time 10 \
@@ -1536,24 +1536,24 @@ curl --http1.1 --max-time 10 \
   'https://api.example.test/v1/orders/812'
 ```
 
-Nếu output:
+Output:
 
 ```text
 status=200 content_type=text/html; charset=utf-8 bytes=1850
 ```
 
-trong khi client mong JSON, cần kiểm tra redirect/route/gateway, không chỉ sửa JSON parser.
+when JSON was expected indicates checking redirects, routing, or gateways rather than tweaking the JSON parser.
 
-### 13.4. HEAD, không yêu cầu JSON body
+### 13.4. HEAD: Expect No JSON Body
 
 ```bash
 curl --http1.1 --max-time 10 -I \
   'https://api.example.test/v1/orders/812'
 ```
 
-`-I` gửi HEAD; response không có content body theo HTTP semantics. Một endpoint có thể trả 401 cho HEAD, và headers vẫn mang challenge đúng policy. Không ghi `Authorization` hoặc `Set-Cookie` khi copy output sang ticket.
+`-I` sends HEAD; the response carries no body per HTTP semantics. An endpoint may return `401` on HEAD with a policy-compliant challenge header. Never paste `Authorization` or `Set-Cookie` when sharing output.
 
-### 13.5. So sánh HTTP/1.1 và HTTP/2 khi được hỗ trợ
+### 13.5. Comparing HTTP/1.1 and HTTP/2 When Supported
 
 ```bash
 curl --http1.1 --max-time 10 \
@@ -1567,9 +1567,9 @@ curl --http2 --max-time 10 \
   'https://api.example.test/v1/orders/812'
 ```
 
-`--http2` yêu cầu hỗ trợ HTTP/2 ở build, và ALPN/server negotiation mới xác định HTTP version thực nhận. Không mặc định một flag bảo đảm HTTP/2 trên mọi môi trường. Với HTTP/3, cần build và network hỗ trợ QUIC; không tự tạo giả thiết lỗi nếu bản cURL không hỗ trợ.
+`--http2` requires HTTP/2 build support, and ALPN/server negotiation decides the actual version. Never assume a flag forces HTTP/2 everywhere. HTTP/3 requires QUIC support in both binary and network; never invent server failures if your cURL lacks HTTP/3.
 
-### 13.6. Không vô tình follow redirect khi muốn đo hop đầu
+### 13.6. Never Follow Redirects Accidentally When Inspecting Hop 1
 
 ```bash
 curl --http1.1 --max-time 10 \
@@ -1578,11 +1578,11 @@ curl --http1.1 --max-time 10 \
   'https://api.example.test/v1/orders/812'
 ```
 
-Không thêm `-L` trong phép đo **first hop**. Nếu đang điều tra redirect chain, dùng một công cụ/harness được phép ghi **status + sanitized Location host/path** cho từng hop. Không in signed URL/query có token.
+Omit `-L` when inspecting the **first hop**. When tracing redirect chains, use an authorized tool/harness recording **status + sanitized `Location` host/path** per hop. Never print signed URLs or token queries.
 
-### 13.7. Proxy CONNECT status khác final HTTP status
+### 13.7. Proxy `CONNECT` Status Differs from Final HTTP Status
 
-Một số phiên bản cURL cung cấp `%{http_connect}` để quan sát CONNECT:
+Some cURL versions expose `%{http_connect}` to inspect `CONNECT`:
 
 ```bash
 curl --http1.1 --max-time 15 \
@@ -1592,43 +1592,43 @@ curl --http1.1 --max-time 15 \
   'https://api.example.test/v1/orders/812'
 ```
 
-Nếu CONNECT trả 407, cần điều tra **proxy authentication**, không mặc định GET tới Orders API đã được gửi. Cấu hình proxy credentials theo policy; **không** đưa origin Bearer token vào `Proxy-Authorization`.
+If `CONNECT` returns `407`, investigate **proxy authentication** rather than assuming GET reached the Orders API. Configure proxy credentials per policy; **never** send origin Bearer tokens in `Proxy-Authorization`.
 
-### 13.8. Tránh leak khi dùng cURL
+### 13.8. Avoiding Leaks When Using cURL
 
-Không thực hiện:
+Never run:
 
 ```bash
-# CỐ Ý SAI: secret có thể vào URL, history, logs, process arguments.
+# INTENTIONALLY WRONG: secret can enter URL, history, logs, process args.
 curl 'https://api.example.test/orders?access_token=<REAL_TOKEN>'
 
-# CỐ Ý KHÔNG KHUYẾN NGHỊ: bỏ xác minh chứng chỉ.
+# INTENTIONALLY NOT RECOMMENDED: disables certificate verification.
 curl --insecure 'https://api.example.test/orders'
 ```
 
-Khi phải thử Bearer sandbox token theo API contract, dùng `Authorization` header, token provider được kiểm soát và **không chia sẻ `-v`/`--trace` thô**. Với shell environment/process arguments, vẫn có rủi ro lộ, nên không coi header truyền qua CLI là biện pháp bảo vệ tuyệt đối.
+When testing with a sandbox Bearer token per contract, pass `Authorization` via a controlled token provider and **never share raw `-v`/`--trace` output**. Even CLI flags/env vars carry process-inspection risk, so never rely on CLI headers as absolute protection.
 
-### 13.9. cURL exit code tách khỏi HTTP status
+### 13.9. Separating cURL Exit Codes from HTTP Statuses
 
 ```text
 curl: (6) Could not resolve host  -> DNS
 curl: (7) Failed to connect      -> connect
-curl: (28) Operation timed out   -> timeout; cần biết phase
+curl: (28) Operation timed out   -> timeout; identify phase
 curl: (35) SSL connect error     -> TLS/connect
 curl: (60) Certificate problem   -> certificate verification
 ```
 
-Đây là các nhóm thông điệp thường gặp, nội dung cụ thể thay đổi theo build/platform. Nếu dùng `--fail` hoặc `--fail-with-body`, cURL có thể đổi exit code cho HTTP error; không trộn **CLI exit code** với **HTTP response status** trong incident record.
+Exact messages vary by build/platform. With `--fail` or `--fail-with-body`, cURL changes exit code on HTTP errors; never mix **CLI exit code** with **HTTP response status** in incident logs.
 
-### 13.10. Một phép thử cURL không đại diện toàn bộ user population
+### 13.10. One cURL Probe Does Not Represent All Users
 
-cURL chạy trên server/terminal có thể dùng DNS, proxy, CA trust, IPv4/IPv6 path, HTTP version và credentials khác browser. Khi cURL thành công nhưng browser lỗi, **so sánh môi trường** thay vì kết luận browser sai. Khi staging thành công nhưng production lỗi, so sánh network zones, configs, deploy versions và traffic shapes.
+cURL on a server/terminal may differ from browsers in DNS, proxies, CA trust, IPv4/IPv6 paths, HTTP versions, and credentials. When cURL passes and browsers fail, **compare environments** instead of blaming the browser. When staging passes and production fails, compare network zones, configs, deploy versions, and traffic shapes.
 
-## 14. Java 11 HttpClient: ghi status/exception và elapsed time một cách an toàn
+## 14. Java 11 `HttpClient`: Logging Status/Exceptions and Elapsed Time Safely
 
-Java `java.net.http.HttpClient` cho phép thu thập **HTTP status khi có response** và phân loại **transport exceptions** khi request không hoàn thành. Mẫu sau chỉ gọi GET tới tên miền giả định và **không ghi token/URL query/body** vào log. Token nếu cần được lấy từ môi trường sandbox theo chính sách riêng.
+Java's `java.net.http.HttpClient` captures **HTTP status when a response arrives** and categorizes **transport exceptions** when requests fail. The sample below issues a GET to a hypothetical domain and **never logs tokens, URL queries, or bodies**. Any token comes from a policy-controlled sandbox environment.
 
-### 14.1. Mã minh họa
+### 14.1. Illustrative Code
 
 ```java
 import java.io.IOException;
@@ -1681,8 +1681,8 @@ public final class SafeHttpTriage {
                         "application/json, application/problem+json")
                 .GET();
 
-        // Header này chỉ được thêm khi đã có sandbox token phù hợp.
-        // Không bao giờ log token hoặc request.headers().
+        // Add this header only when a valid sandbox token is provided.
+        // Never log the token or request.headers().
         if (sandboxAccessToken != null
                 && !sandboxAccessToken.isBlank()) {
             builder.header("Authorization",
@@ -1694,15 +1694,15 @@ public final class SafeHttpTriage {
         long started = System.nanoTime();
 
         try {
-            // Tiêu thụ response body hữu hạn, không dump body ra logs.
+            // Consume bounded response body; never dump body to logs.
             HttpResponse<Void> response = client.send(
                     request, HttpResponse.BodyHandlers.discarding());
 
             int status = response.statusCode();
             String contentType = response.headers()
                     .firstValue("Content-Type").orElse("none");
-            // Ví dụ log Content-Type; production cần giới hạn
-            // độ dài/chars nếu server/header không tin cậy.
+            // Example logging Content-Type; production should bound
+            // length/chars if the server/header is untrusted.
             if (contentType.length() > 80) {
                 contentType = "overlong";
             }
@@ -1741,9 +1741,9 @@ public final class SafeHttpTriage {
             record(requestId, "transport_failure",
                     "connect_failure", started);
         } catch (IOException ex) {
-            // Thư viện có thể wrap cause; production classifier
-            // cần duyệt exception chain đã kiểm soát.
-            // Không in ex.getMessage() hoặc request object.
+            // Library may wrap causes; production classifiers
+            // should walk the exception chain safely.
+            // Never print ex.getMessage() or request objects.
             record(requestId, "transport_failure",
                     "io_" + ex.getClass().getSimpleName(), started);
         } catch (InterruptedException ex) {
@@ -1755,66 +1755,66 @@ public final class SafeHttpTriage {
 }
 ```
 
-### 14.2. Ý nghĩa của mẫu và những giới hạn
+### 14.2. Purpose and Limitations of the Sample
 
-- Java 11 `HttpClient.send()` thường trả `HttpResponse` cho status `401/403/500`; các status đó **không tự ném IOException**.
-- `HttpConnectTimeoutException` là một dạng timeout thuộc quá trình connect, khác timeout toàn request.
-- `UnknownHostException`, `SSLHandshakeException` hoặc `ConnectException` có thể được **thư viện wrap trong IOException khác**, nên sample không bảo đảm classifier lúc nào cũng bắt loại exception chuyên biệt.
-- `HttpResponse.BodyHandlers.discarding()` đọc/bỏ body mà không parse JSON; vì vậy ví dụ **không phát hiện JSON malformed/truncated ở tầng ứng dụng**. Muốn đo bytes/body completeness cần body subscriber có giới hạn và lifecycle rõ.
-- `Duration.ofNanos(System.nanoTime()-start)` thích hợp cho elapsed time trong process; không dùng wall clock để đo latency nếu đồng hồ có thể đổi.
-- `Redirect.NEVER` giúp không tự chuyển Bearer credential qua Location sang host khác.
-- Không lưu `Authorization` hoặc raw URL/body vào diagnostics; bản thân URL hiện tại không có secret, nhưng thiết kế log vẫn dùng **route template**.
-- Production cần đo phase timings/connection details từ instrumentation HTTP client/network stack nếu thật sự cần. Mẫu này đo **total elapsed time**, không biết DNS/TCP/TLS riêng.
+- Java 11 `HttpClient.send()` returns an `HttpResponse` for `401`/`403`/`500`; those statuses **do not throw `IOException`**.
+- `HttpConnectTimeoutException` is a connect-phase timeout, distinct from full-request timeouts.
+- `UnknownHostException`, `SSLHandshakeException`, and `ConnectException` may be **wrapped inside another `IOException`** by the library, so the sample's catch blocks won't always match the specific subtype.
+- `HttpResponse.BodyHandlers.discarding()` drains and discards the body without parsing JSON, so it **does not detect malformed or truncated JSON at the application layer**. Measuring bytes/body completeness requires a bounded body subscriber with explicit lifecycle handling.
+- `Duration.ofNanos(System.nanoTime()-start)` suits intra-process elapsed time; avoid wall clocks for latency if system clocks shift.
+- `Redirect.NEVER` prevents automatically forwarding Bearer credentials across `Location` to other hosts.
+- Neither `Authorization` nor raw URL/body is logged; even though this URL has no secret, logging still uses a **route template**.
+- Production needs phase timings and connection details from HTTP client/network stack instrumentation where warranted; this sample measures **total elapsed time**, not individual DNS/TCP/TLS stages.
 
-### 14.3. Có thể log response headers nào?
+### 14.3. Which Response Headers Can Be Logged?
 
-Không dump:
+Never dump:
 
 ```java
-// CỐ Ý KHÔNG KHUYẾN NGHỊ:
+// INTENTIONALLY NOT RECOMMENDED:
 // System.out.println(request.headers().map());
 // System.out.println(response.headers().map());
 ```
 
-Vì headers có thể chứa `Authorization`, `Cookie`, `Set-Cookie`, `Location` chứa signed URL hoặc dữ liệu riêng. Chỉ log **safe allowlist** như status, content type đã chuẩn hóa, payload size, retry hint (khi không nhạy cảm) và request ID.
+Headers may carry `Authorization`, `Cookie`, `Set-Cookie`, signed `Location` URLs, or private fields. Log only a **safe allowlist**: status, normalized content type, payload size, non-sensitive retry hints, and request ID.
 
-Một hostname/request ID tự khai cũng có thể chứa ký tự điều khiển hoặc quá dài; hạn chế length/charset, structured logging và escaping để tránh log injection.
+Untrusted hostnames or request IDs can also contain control characters or excessive length; enforce length/charset caps, structured logging, and escaping against log injection.
 
-### 14.4. Không làm cho request mang side effect chỉ để “đo thử”
+### 14.4. Never Send Side-Effecting Requests Just to "Probe"
 
-Ví dụ chỉ dùng GET. **Không đổi thành POST /payments rồi tự retry vài lần** trong môi trường thật. Nếu phải test failure after commit, dùng sandbox có idempotency key và side-effect isolation, hoặc harness giả lập gateway/origin.
+The example uses GET only. **Never change it to `POST /payments` and retry several times** in a live environment. To test post-commit failures, use an isolated sandbox with idempotency keys or a mock gateway/origin harness.
 
-### 14.5. HTTP/2 negotiation không phụ thuộc chỉ vào Java version
+### 14.5. HTTP/2 Negotiation Depends on More Than Java Version
 
-Java `HttpClient` có khả năng sử dụng HTTP/2 khi cấu hình/hạ tầng hỗ trợ; protocol thực có thể là HTTP/1.1 do negotiation/proxy. Khi điều tra, ghi `response.version()` nếu đã nhận response và cần biết version:
+Java `HttpClient` supports HTTP/2 when config and infrastructure allow; actual wire protocol may be HTTP/1.1 after negotiation or through proxies. Log `response.version()` when a response arrives if protocol verification is needed:
 
 ```java
-// Có thể thêm bên trong nhánh đã có HttpResponse:
+// Can be added inside the branch where HttpResponse exists:
 // System.out.println("version=" + response.version());
 ```
 
-Không tự ghi “HTTP/2” chỉ vì builder mặc định hoặc client được cấu hình request HTTP/2.
+Never log "HTTP/2" merely because the client builder defaults to or requests HTTP/2.
 
-## 15. Browser DevTools: tách lỗi mạng, preflight, redirect và JavaScript
+## 15. Browser DevTools: Separating Network Errors, Preflight, Redirects, and JavaScript
 
-Browser không phải một raw HTTP client thông thường: có **CORS, cookie policy, service worker, mixed content, cache, extensions và network stack**. Người điều tra phải xác định **phần nào được JavaScript nhìn thấy** so với những gì browser network layer đã xử lý.
+A browser is not a raw HTTP client: it enforces **CORS, cookie policies, service workers, mixed content, caching, extensions, and its own network stack**. Separate **what JavaScript observes** from **what the browser network layer actually executed**.
 
-### 15.1. Hướng dẫn xem Network không cần chụp secret
+### 15.1. Viewing Network Without Capturing Secrets
 
-Khi user cho phép kiểm tra DevTools:
+When a user authorizes DevTools inspection:
 
-1. Mở **Network**, xác định request theo **method + route + thời gian**.
-2. Xem status trong công cụ và **loại resource type** (fetch, document, preflight).
-3. Tìm redirect chain nếu request đã đổi URL.
-4. Xem Timing để phân biệt queuing, DNS, connect, SSL, waiting, download nếu browser cung cấp.
-5. Xem response Content-Type, cache indicators và size; **không export nguyên headers/body chứa cookies/tokens**.
-6. Kiểm tra OPTIONS preflight có được gửi và trả về đúng CORS headers không.
-7. Kiểm tra Console cho TLS, mixed content, CORS, content-security-policy và JavaScript exception.
-8. Kiểm tra service worker/cache behavior nếu request được xử lý local.
+1. Open **Network** and identify the request by **method + route + timestamp**.
+2. Inspect status and **resource type** (fetch, document, preflight).
+3. Trace redirect chains if the URL changed.
+4. Inspect Timing to separate queueing, DNS, connect, SSL, waiting, and download where exposed.
+5. Check response `Content-Type`, cache indicators, and size; **never export raw headers/bodies with cookies or tokens**.
+6. Verify whether `OPTIONS` preflight was sent and returned valid CORS headers.
+7. Check Console for TLS, mixed content, CORS, CSP, and JavaScript exceptions.
+8. Check service worker/cache state if served locally.
 
-Tùy browser/version, tên tab và timing breakdown có thể khác. **HAR export thường có thể chứa URL, cookies, Authorization và response body**, nên phải được làm sạch theo quy trình bảo mật trước khi chia sẻ.
+Tab names and timing breakdowns vary by browser and version. **HAR exports routinely contain URLs, cookies, `Authorization`, and response bodies**, so sanitize per security procedure before sharing.
 
-### 15.2. “Failed to fetch” không chứng minh HTTP 401
+### 15.2. "Failed to fetch" Does Not Prove HTTP `401`
 
 ```javascript
 async function readOrder() {
@@ -1845,110 +1845,110 @@ async function readOrder() {
     }
     return { kind: "ok", data: await response.json() };
   } catch (error) {
-    // Có thể là CORS/network/TLS/redirect/abort hoặc parse error.
-    // Không in raw request credentials/cookies vào console.
+    // May be CORS/network/TLS/redirect/abort or parse error.
+    // Never print raw credentials or cookies to console.
     return { kind: "network_or_processing_failure" };
   }
 }
 ```
 
-**Cẩn trọng:** nhánh `catch` gom cả lỗi `response.json()` vào một kết quả để đơn giản; production cần tách **fetch rejection** (trước Response) và **body parse failure** (sau khi có Response) để không gọi một JSON error là network error.
+**Caution:** the `catch` block merges `response.json()` errors with fetch rejections for brevity; production code should separate **fetch rejections** (pre-Response) from **body parse failures** (post-Response) so JSON errors aren't mislabeled as network errors.
 
-### 15.3. Service worker và browser cache
+### 15.3. Service Workers and Browser Cache
 
-Nếu Service Worker intercept request, response có thể được trả từ cache hoặc logic offline mà không đi đến origin. **Không có server log** khi offline cache hit là bình thường.
+When a Service Worker intercepts a request, responses can come from cache or offline logic without hitting the origin. **Missing server logs** on offline cache hits are normal.
 
-**Bằng chứng:** DevTools “from service worker/cache” indicators, service worker scope/version, cache storage keys, request mode, origin traffic metrics. Đừng sửa API gateway vì browser đang phục vụ representation cũ trong offline cache.
+**Evidence:** DevTools "from service worker/cache" indicators, service worker scope/version, cache storage keys, request mode, and origin traffic metrics. Never tweak the API gateway because a browser served stale data from its offline cache.
 
-### 15.4. Navigation request khác XHR/fetch
+### 15.4. Navigation Requests Differ from XHR/Fetch
 
-Một trang web có thể redirect login về HTML document, trong khi fetch API cần JSON. Khi client nhận `200 text/html`:
+Page navigation can redirect to an HTML login document while an API fetch expects JSON. When a client receives `200 text/html`:
 
-- Tìm xem đó là navigation hay fetch.
-- Xác định có redirect từ 401/session check không.
-- Kiểm tra Accept/Content-Type, route và cookie policy.
-- Không coi final 200 là API data success.
+- Determine whether the request was a navigation or a fetch.
+- Check if a `401`/session check triggered a redirect.
+- Inspect `Accept`/`Content-Type`, routing, and cookie policies.
+- Never equate a final `200` with API data success.
 
-### 15.5. Preflight không mang quyền nghiệp vụ
+### 15.5. Preflight Grants Zero Business Authorization
 
-`OPTIONS` CORS preflight thành công chỉ cho phép browser **thực hiện actual request theo CORS policy**. Origin vẫn cần AuthN/AuthZ khi nhận GET/POST thực.
+A passing CORS `OPTIONS` preflight only lets the browser **proceed with the actual request under CORS policy**. Origin still enforces AuthN/AuthZ on the real GET/POST.
 
-Không gửi real access token vào preflight chỉ để “qua CORS”, và không dùng `Access-Control-Allow-Origin: *` cho mọi credentialed request. CORS response phải theo security policy cụ thể.
+Never attach real access tokens to preflights just to "pass CORS," and never open `Access-Control-Allow-Origin: *` for credentialed requests. CORS headers must align with security policy.
 
-### 15.6. Browser timing không luôn bao gồm backend processing
+### 15.6. Browser Timing Does Not Always Reflect Backend Processing
 
-DevTools timing là góc nhìn browser; một service worker, cache, proxy, HTTP/2 stream prioritization hoặc connection reuse có thể ảnh hưởng timing. Để xác nhận origin chậm, cần **gateway/origin spans** hoặc request-specific logs, không chỉ thanh “Waiting (TTFB)”.
+DevTools timing shows the browser's vantage point; service workers, caches, proxies, HTTP/2 stream prioritization, and connection reuse all shape timings. Confirming slow origins requires **gateway/origin spans** or request-specific logs, not just the "Waiting (TTFB)" bar.
 
-## 16. Runbook điều tra sự cố HTTP theo mức ưu tiên
+## 16. Priority-Driven HTTP Incident Investigation Runbook
 
-Một runbook tốt có thể được dùng ngay khi người vận hành chưa biết nguyên nhân. Nó phải có **các bước an toàn và kết quả quan sát được**, không phải “thử restart tất cả”.
+A good runbook works even before operators know the cause—providing **safe, observable steps** instead of "restart everything."
 
-### 16.1. Bước 0 — Xác định ảnh hưởng và an toàn trước
+### 16.1. Step 0 — Assess Impact and Safety First
 
-Ghi:
+Record:
 
-- **Ảnh hưởng:** bao nhiêu users/requests, routes, tenants, zones, versions?
-- **Rủi ro dữ liệu:** có thể lộ dữ liệu cá nhân hoặc sai quyền qua cache không?
-- **Rủi ro side effect:** có POST/payment/booking/operation được gửi lại nhiều lần không?
-- **Mức độ khẩn cấp:** lỗi liên tục, tăng đột biến, chỉ ở sandbox hay production?
-- **Thẩm quyền:** ai có quyền xem logs, thay đổi policy, thu hồi token, rollback?
+- **Impact:** how many users/requests, routes, tenants, zones, versions?
+- **Data risk:** is PII leaking or authorization failing via cache?
+- **Side-effect risk:** are mutating POST/payment/booking operations retrying repeatedly?
+- **Urgency:** continuous errors, sudden spike, sandbox vs production?
+- **Authority:** who is authorized to read logs, update policies, revoke tokens, or roll back?
 
-Nếu có nghi vấn **data leakage, credential exposure hoặc duplicate payments**, áp dụng quy trình incident response có chủ sở hữu rõ. Không tái hiện bằng tài khoản/tokens thật nếu có thể dùng sandbox.
+If **data leakage, credential exposure, or duplicate payments** are suspected, follow incident response with an explicit owner. Never reproduce with real accounts/tokens if a sandbox works.
 
-### 16.2. Bước 1 — Đặt một dòng mô tả có thể kiểm chứng
+### 16.2. Step 1 — Write One Verifiable Problem Statement
 
-**Chưa đạt:**
-
-```text
-API chậm, có vẻ database lỗi.
-```
-
-**Đạt hơn:**
+**Too vague:**
 
 ```text
-Từ 10:00Z đến 10:15Z, GET /v1/orders/{id} tại zone-b
-  trả 504 ~8% request, p95 ~8s;
-  gateway x-request-id đã thu thập;
-  các zone khác chưa thấy tăng lỗi tương tự.
+API is slow, probably a database error.
 ```
 
-Tránh nhập “root cause = database” trước khi có DB spans/metrics.
+**Much better:**
 
-### 16.3. Bước 2 — Khoanh một mẫu tối thiểu, không chứa credential
+```text
+From 10:00Z to 10:15Z, GET /v1/orders/{id} in zone-b
+  returned 504 on ~8% of requests, p95 ~8s;
+  gateway x-request-id values collected;
+  other zones show no matching error increase.
+```
 
-Chọn một hoặc vài request IDs thuộc lỗi và một mẫu **control** thành công cùng route/client/zone gần thời điểm đó. So sánh:
+Avoid writing "root cause = database" before checking DB spans/metrics.
+
+### 16.3. Step 2 — Capture a Minimal Credential-Free Comparison Pair
+
+Pick one or more failing request IDs and a passing **control** sample from the same route/client/zone near the same time:
 
 ```text
 Failed:  req-9f31 zone-b GET /v1/orders/{id} 504 8s
 Success: req-24bd zone-a GET /v1/orders/{id} 200 120ms
 ```
 
-Một control tốt giúp phân biệt **điều gì thay đổi**: route, zone, HTTP version, proxy, payload size, token type, deployment version, cache hit.
+A good control isolates **what changed**: route, zone, HTTP version, proxy, payload size, token type, deployment version, or cache hit.
 
-### 16.4. Bước 3 — Chia lớp theo evidence
+### 16.4. Step 3 — Layer-by-Layer Evidence Check
 
-Trả lời:
+Answer:
 
-1. DNS resolution có hoàn tất không?
-2. Kết nối TCP/QUIC/TLS tới đúng endpoint có hoàn tất không?
-3. Có forward proxy/CONNECT? Status của proxy là gì?
-4. Có HTTP response status cuối không?
-5. Status do edge/gateway hay origin tạo ra?
-6. Origin có trace/log tương ứng không, và sampling/propagation hoạt động không?
-7. Request đi đến app handler, DB, downstream nào?
-8. HTTP response đã truyền **đủ body** tới client chưa?
-9. Client có redirect/retry/cache parse behavior nào khác?
-10. Business outcome có xác nhận được không?
+1. Did DNS resolution complete?
+2. Did TCP/QUIC/TLS connect to the right endpoint?
+3. Was there a forward proxy/CONNECT? What was its status?
+4. Did a final HTTP response status arrive?
+5. Was the status emitted by edge/gateway or origin?
+6. Does origin have matching traces/logs, and are sampling/propagation active?
+7. Which app handler, DB, or downstream dependency did it reach?
+8. Was the **full HTTP response body** delivered to the client?
+9. Did client redirects, retries, caches, or parsers behave unexpectedly?
+10. Can the business outcome be verified?
 
-Chỉ đi sâu một nhóm khi đã xác định lớp có bằng chứng mạnh.
+Drill deeper into a layer only after evidence points there.
 
-### 16.5. Bước 4 — Chọn bằng chứng phân biệt hai giả thuyết
+### 16.5. Step 4 — Select Evidence That Separates Competing Hypotheses
 
-Ví dụ `504`:
+Example `504`:
 
 ```text
-H1: Origin xử lý quá chậm.
-H2: Gateway timeout ngắn và origin xử lý xong sau đó.
+H1: Origin processing is too slow.
+H2: Gateway timeout is short and origin finished afterward.
 
 Evidence:
   Gateway upstream timeout=8s
@@ -1956,112 +1956,112 @@ Evidence:
   Origin completion after gateway deadline
 
 Inference:
-  H2 được củng cố; H1 có thể vẫn đúng ở mức
-  "origin xử lý lâu hơn timeout".
+  H2 is supported; H1 may also hold in the sense that
+  "origin took longer than the timeout."
 ```
 
-Ví dụ 401 lặp:
+Example repeated `401`:
 
 ```text
-H1: Access token hết hạn.
-H2: Gateway đang dùng token audience sai.
-H3: Cached 401 không được phân biệt theo auth state.
+H1: Access token expired.
+H2: Gateway expects a different token audience.
+H3: Cached 401 is not partitioned by auth state.
 
 Evidence:
-  Token verifier reason code (an toàn)
-  Gateway cache status + response source
-  Client token generation identifier (không raw token)
+  Safe token verifier reason code
+  Gateway cache status + response emitter
+  Client token generation ID (no raw token)
 ```
 
-Không lấy một phép đo vừa củng cố H1 làm bằng chứng rằng H2/H3 chắc chắn sai nếu chúng chưa được kiểm tra.
+Never let evidence confirming H1 count as proof H2/H3 are false if H2/H3 remain untested.
 
-### 16.6. Bước 5 — Mitigation có ranh giới và rollback
+### 16.6. Step 5 — Bounded Mitigation with Rollback Plan
 
-Các hành động phụ thuộc bằng chứng:
+Evidence-driven actions:
 
-| Xác nhận | Mitigation có thể cân nhắc | Tránh |
+| Confirmed finding | Mitigation to consider | Avoid |
 |---|---|---|
-| Proxy 407 do account config | Sửa proxy credential/provider đúng policy | Gửi Bearer origin token tới proxy |
-| TLS certificate lỗi | Sửa certificate/chain/SNI/trust | Tắt verification |
-| CORS preflight 401 | Sửa route OPTIONS/preflight policy đúng security model | Cho phép mọi cross-origin credentials vô điều kiện |
-| Gateway upstream timeout | Điều chỉnh deadline sau khi xử lý nguyên nhân chậm | Tăng tất cả timeouts vô hạn |
-| Retry amplification | Giảm duplicate retries, budget/jitter, idempotency | Tăng retry count |
-| Cache trả private data sai user | Ngăn phục vụ sai cache, sửa isolation và ứng cứu | Chỉ yêu cầu user xóa browser cache |
-| 409 business conflict | Sửa UI/workflow, đọc trạng thái mới | Refresh token để ép thành 204 |
-| DB pool saturation | Điều tra query/connection leak/limits | Tăng pool không giới hạn |
+| Proxy `407` from account config | Fix proxy credentials/provider per policy | Sending origin Bearer tokens to proxy |
+| TLS certificate error | Fix cert/chain/SNI/trust | Disabling verification |
+| CORS preflight `401` | Fix `OPTIONS`/preflight policy per security model | Allowing all cross-origin credentials unconditionally |
+| Gateway upstream timeout | Adjust deadline after fixing slowness | Raising all timeouts indefinitely |
+| Retry amplification | Trim duplicate retries, add budgets/jitter, idempotency | Increasing retry counts |
+| Cache serving private data cross-user | Stop serving bad cache, fix isolation and remediate | Telling users to clear browser cache only |
+| `409` business conflict | Fix UI/workflow and fetch current state | Refreshing token to force `204` |
+| DB pool saturation | Fix slow queries, leaks, and pool limits | Raising pool limits infinitely |
 
-Chỉ thực hiện thay đổi vận hành khi có thẩm quyền; ghi **trước/sau**, phạm vi và kế hoạch rollback. Một restart có thể xóa cache/connection pool làm lỗi tạm biến mất nhưng **chưa xác nhận root cause**.
+Execute operational changes only with authorization; record **before/after metrics**, blast radius, and rollback steps. Restarting services may clear caches/pools and hide symptoms temporarily **without proving root cause**.
 
-### 16.7. Bước 6 — Kiểm chứng sau sửa
+### 16.7. Step 6 — Verify After Mitigation
 
-Không kết luận “đã xử lý” chỉ vì một request thành công:
+Never declare "resolved" from a single passing request:
 
-- Tỷ lệ lỗi theo route/zone/version trở về mức mục tiêu chưa?
-- p95/p99 latency và queue/pool metrics ổn định chưa?
-- Retry attempts per logical operation có giảm chưa?
-- Không có data leakage/cross-tenant response qua cache?
-- POST có side effect không tạo duplicate operation?
-- Browser và server-to-server clients đều hoạt động theo policy?
-- Có log/traces đủ phân biệt các lớp nếu lỗi tái diễn?
-- Rollback/mitigation có gây lỗi status khác không?
+- Have error rates by route/zone/version returned to target?
+- Have p95/p99 latency and queue/pool metrics stabilized?
+- Did retry attempts per logical operation drop?
+- Is there zero cross-tenant/user cache leakage?
+- Are side-effecting POSTs free of duplicate operations?
+- Do both browsers and server-to-server clients adhere to policy?
+- Do logs/traces now clearly separate layers if the issue recurs?
+- Did the mitigation/rollback introduce any unintended status shifts?
 
-### 16.8. Bước 7 — Báo cáo hậu kiểm theo dữ liệu
+### 16.8. Step 7 — Write a Data-Backed Postmortem
 
-Một báo cáo hoàn chỉnh nên có:
+A complete report includes:
 
 ```text
-Sự cố:
-  INC-... route/method, window UTC, impacted population
+Incident:
+  INC-... route/method, UTC window, impacted population
 
-Quan sát:
+Observation:
   status/exception, latency/error rate, scope
 
-Lớp gây lỗi được xác nhận:
+Confirmed faulty layer:
   ingress/gateway/origin/dependency/client
 
 Root cause:
   proven | probable | unknown
 
-Bằng chứng:
+Evidence:
   sanitized request IDs, traces, metrics, config/release correlation
 
 Mitigation:
-  hành động, chủ sở hữu, thời điểm, rollback plan
+  action, owner, timestamp, rollback plan
 
-Kết quả:
-  error-rate/latency/retry count trước-sau
+Outcome:
+  before-and-after error-rate/latency/retry counts
 
-Bài học:
-  test gap, observability gap, contract changes
+Lessons learned:
+  test gaps, observability gaps, contract changes
 ```
 
-**Không** đưa secrets, PII hoặc raw request bodies vào incident document chỉ để làm báo cáo “đầy đủ hơn”.
+**Never** paste secrets, PII, or raw request bodies into postmortems just to make reports "more thorough."
 
-## 17. Mẫu bảng phân công thu thập bằng chứng giữa các nhóm
+## 17. Cross-Team Evidence Assignment Matrix
 
-Khi sự cố trải dài nhiều hop, phải có chủ sở hữu cho **dữ liệu cần tìm**, tránh việc mỗi nhóm chỉ bảo “phía tôi 200”.
+When an incident spans multiple hops, assign clear owners for **missing evidence** so teams don't stop at "my service shows 200."
 
-| Triệu chứng | Nhóm đầu tiên cần nhờ | Bằng chứng cần họ cung cấp | Kết quả có ích |
+| Symptom | First team to engage | Evidence they must provide | Useful result |
 |---|---|---|---|
-| DNS thất bại một zone | Network/DNS ops | Resolver result/zone, TTL, routing | Xác nhận name resolution |
-| TLS validation error | Security/PKI + ingress | Certificate chain metadata/SNI/trust | Xác định cert/trust sai tại hop nào |
-| Proxy 407 | Network egress/proxy ops | CONNECT/access policy log đã redact | Xác nhận proxy account/scheme |
-| Edge 403/429 | Security edge/WAF + API owner | Rule/throttle reason code, scope, request ID | Phân biệt policy với origin |
-| Gateway 502/504 | Platform/API gateway | Upstream connect/status/timing/retry | Xác định upstream failure phase |
-| Origin 500 | Service owner | Exception type, safe handler log, trace | Phân biệt app vs dependency |
-| DB pool wait | DB/platform + service | Pool active/pending, query timings, saturation | Xác định queue vs query |
-| Body parse failure | Client + service/gateway | Headers, received bytes, encoding/stream state | Tìm truncation/format |
-| CORS browser-only | Frontend + gateway | OPTIONS/actual request, CORS headers | Phân biệt browser policy |
-| Cache trả sai user | CDN/cache + security + service | Cache key/headers/partition, audit | Ngăn rò data và xác định isolation |
-| POST duplicate | Business service + SRE | Idempotency/operation audit, attempts, commit | Xác nhận side effects |
+| DNS fails in one zone | Network/DNS ops | Resolver results/zone, TTL, routing | Confirms name resolution |
+| TLS validation error | Security/PKI + ingress | Certificate chain metadata/SNI/trust | Pinpoints which hop has bad cert/trust |
+| Proxy `407` | Network egress/proxy ops | Redacted CONNECT/access policy logs | Confirms proxy account/scheme |
+| Edge `403`/`429` | Security edge/WAF + API owner | Rule/throttle reason code, scope, request ID | Separates edge policy from origin |
+| Gateway `502`/`504` | Platform/API gateway | Upstream connect/status/timing/retries | Pinpoints upstream failure phase |
+| Origin `500` | Service owner | Exception type, safe handler log, trace | Separates app from dependency |
+| DB pool wait | DB/platform + service | Pool active/pending, query timings, saturation | Separates queueing from slow SQL |
+| Body parse failure | Client + service/gateway | Headers, received bytes, encoding/stream state | Identifies truncation/format bug |
+| Browser-only CORS | Frontend + gateway | `OPTIONS`/actual requests, CORS headers | Isolates browser policy |
+| Cache serves wrong user | CDN/cache + security + service | Cache key/headers/partition, audit | Stops leaks and fixes isolation |
+| Duplicate POST | Business service + SRE | Idempotency/operation audit, attempts, commits | Verifies side effects |
 
-**Nguyên tắc bàn giao:** yêu cầu dữ liệu **cụ thể** theo request ID/time/route, không yêu cầu “bật log debug toàn bộ traffic và gửi cho tôi” vì vừa rò secret vừa làm nhiễu bằng chứng.
+**Handoff rule:** ask for **specific** data keyed by request ID, timestamp, and route—never ask to "turn on full debug body logging across all traffic and send it over," which leaks secrets and adds noise.
 
-## 18. Bài tập: điền ba cột “triệu chứng → lớp → bằng chứng”
+## 18. Exercises: Fill in the "Symptom → Layer → Evidence" Columns
 
-Mỗi tình huống dưới đây yêu cầu nêu **ít nhất một lớp có thể gây lỗi** và **một bằng chứng phân biệt**; tránh trả lời “server lỗi” mà không chỉ ra hop/phase. Phần đáp án phía sau chỉ đưa một hướng hợp lý, không phải tất cả khả năng.
+For each case, name **at least one plausible faulty layer** and **one distinguishing piece of evidence**; avoid vague answers like "server error" without naming hop/phase. Sample answers follow at the end representing one sound path, not every possibility.
 
-### A — Không resolve được hostname
+### A — Hostname Fails to Resolve
 
 ```text
 Java GET https://api.example.test/v1/orders/812
@@ -2069,27 +2069,27 @@ throws UnknownHostException.
 No response.statusCode() available.
 ```
 
-**Hỏi:** Lớp điều tra đầu tiên và bằng chứng cần thu là gì? Có thể nói origin đã trả 500 không?
+**Question:** Which layer should you investigate first and what evidence should you collect? Can we say the origin returned 500?
 
-### B — Connect timeout sau DNS thành công
+### B — Connect Timeout After DNS Succeeds
 
 ```text
 DNS answer received.
 TCP connect to selected IP:443 exceeds 5s deadline.
 ```
 
-**Hỏi:** Phân biệt với HTTP 504 bằng bằng chứng nào?
+**Question:** With what evidence do you distinguish this from HTTP 504?
 
-### C — TLS certificate mismatch
+### C — TLS Certificate Mismatch
 
 ```text
 TCP connected.
 TLS fails: hostname does not match certificate.
 ```
 
-**Hỏi:** Cần xem hostname/SNI/SAN ở đâu? Có nên tắt certificate verification?
+**Question:** Where do you inspect hostname/SNI/SAN? Should you disable certificate verification?
 
-### D — Proxy 407 trước CONNECT thành công
+### D — Proxy `407` Before CONNECT Succeeds
 
 ```http
 HTTP/1.1 407 Proxy Authentication Required
@@ -2097,9 +2097,9 @@ Proxy-Authenticate: Basic realm="corp"
 Content-Length: 0
 ```
 
-**Hỏi:** Đây thuộc proxy hay origin? Có cơ sở tìm JWT parser của OrdersController không?
+**Question:** Does this belong to proxy or origin? Should you inspect `OrdersController`'s JWT parser?
 
-### E — CONNECT 200 rồi API 401
+### E — `CONNECT 200` Then API `401`
 
 ```text
 Proxy CONNECT -> 200
@@ -2107,18 +2107,18 @@ TLS to origin -> success
 GET /orders/812 -> 401 WWW-Authenticate: Bearer
 ```
 
-**Hỏi:** Cần kiểm tra proxy password hay origin access token?
+**Question:** Should you inspect the proxy password or the origin access token?
 
-### F — Browser fetch reject, cURL GET thành công
+### F — Browser Fetch Rejects, cURL GET Succeeds
 
 ```text
 curl GET -> 200 JSON
 browser fetch -> TypeError: Failed to fetch
 ```
 
-**Hỏi:** Những bằng chứng browser-specific nào nên thu trước?
+**Question:** Which browser-specific evidence should you collect first?
 
-### G — OPTIONS 401, GET không xuất hiện
+### G — `OPTIONS 401`, No GET Appears
 
 ```text
 Browser Network:
@@ -2126,9 +2126,9 @@ Browser Network:
   actual GET absent
 ```
 
-**Hỏi:** GET có chắc đã bị Orders API từ chối token không?
+**Question:** Is it certain the Orders API rejected GET's token?
 
-### H — 403 từ WAF, controller không có log
+### H — `403` from WAF, No Controller Log
 
 ```text
 Client response 403.
@@ -2136,18 +2136,18 @@ WAF request ID matched a blocking rule.
 Orders service has no matching controller log.
 ```
 
-**Hỏi:** Lớp nào phát response và nên hỏi nhóm nào?
+**Question:** Which layer emitted the response and which team should you engage?
 
-### I — 404 với token Alice
+### I — `404` with Alice's Token
 
 ```text
 GET /orders/913 -> 404.
 Token Alice valid, order may belong to another tenant.
 ```
 
-**Hỏi:** Có thể khẳng định order chưa bao giờ tồn tại không? Bằng chứng nào được phép kiểm tra?
+**Question:** Can we assert order 913 never existed? What evidence may you inspect?
 
-### J — 405 và Allow
+### J — `405` and `Allow`
 
 ```http
 HTTP/1.1 405 Method Not Allowed
@@ -2155,18 +2155,18 @@ Allow: GET, HEAD, PATCH
 Content-Length: 0
 ```
 
-**Hỏi:** Đây có phải credential expiry? `Allow` có cấp quyền PATCH cho mọi user không?
+**Question:** Is this credential expiry? Does `Allow` grant PATCH permission to every user?
 
-### K — 409 với order đã SHIPPED
+### K — `409` on Already-`SHIPPED` Order
 
 ```text
 AuthN PASS, AuthZ PASS.
 POST /orders/812/cancel -> 409 ORDER_STATE_CONFLICT.
 ```
 
-**Hỏi:** Thu bằng chứng lớp nghiệp vụ nào?
+**Question:** What business-layer evidence should you gather?
 
-### L — 412 với If-Match stale
+### L — `412` with Stale `If-Match`
 
 ```http
 PATCH /orders/812
@@ -2175,9 +2175,9 @@ If-Match: "v3"
 HTTP/1.1 412 Precondition Failed
 ```
 
-**Hỏi:** Phân biệt optimistic concurrency với 403 như thế nào?
+**Question:** How do you distinguish optimistic concurrency from `403`?
 
-### M — 415 Unsupported Media Type
+### M — `415 Unsupported Media Type`
 
 ```text
 Endpoint supports JSON only.
@@ -2185,9 +2185,9 @@ Request sends Content-Type: application/xml.
 Response 415.
 ```
 
-**Hỏi:** Thu bằng chứng request/route contract nào?
+**Question:** What request/route contract evidence should you gather?
 
-### N — 429 và Retry-After
+### N — `429` and `Retry-After`
 
 ```http
 HTTP/1.1 429 Too Many Requests
@@ -2195,9 +2195,9 @@ Retry-After: 30
 Content-Length: 0
 ```
 
-**Hỏi:** Có nên đổi token để gọi lại ngay? Cần thu metrics nào?
+**Question:** Should you swap tokens and retry immediately? Which metrics must you collect?
 
-### O — 502 nhưng origin không thấy request
+### O — `502` Yet Origin Never Saw the Request
 
 ```text
 Edge returns 502.
@@ -2205,18 +2205,18 @@ Upstream connection refused in edge log.
 Origin app access log has no request.
 ```
 
-**Hỏi:** Lớp gây lỗi gần nhất ở đâu? Có thể kết luận app handler đã crash không?
+**Question:** Where is the nearest confirmed failing layer? Can we conclude the app handler crashed?
 
-### P — 504 và origin hoàn tất muộn
+### P — `504` While Origin Completes Late
 
 ```text
 Gateway timeout=8s, returns 504.
 Origin commits payment at 9s.
 ```
 
-**Hỏi:** Điều gì đặc biệt nguy hiểm nếu client tự retry POST?
+**Question:** What is especially dangerous if the client retries POST automatically?
 
-### Q — 503 nhưng CPU thấp
+### Q — `503` Despite Low CPU
 
 ```text
 GET -> 503.
@@ -2224,9 +2224,9 @@ Origin CPU=20%.
 DB connection pool pending=300, active=max.
 ```
 
-**Hỏi:** Bằng chứng gợi ý lớp nào? Vì sao không cứ tăng CPU?
+**Question:** Which layer does the evidence point to? Why wouldn't adding CPU help?
 
-### R — 200 và JSON parse fail do body thiếu
+### R — `200` and JSON Parse Failure from Truncated Body
 
 ```text
 HTTP 200 Content-Length=8000
@@ -2234,9 +2234,9 @@ bytes received=1200
 stream reset
 ```
 
-**Hỏi:** Đây là parser/schema problem hay incomplete transfer? Cần thêm gì?
+**Question:** Is this a parser/schema bug or an incomplete transfer? What else do you need?
 
-### S — HEAD có Content-Length nhưng không có body
+### S — `HEAD` Has `Content-Length` Yet Zero Body
 
 ```http
 HEAD /v1/orders/812 HTTP/1.1
@@ -2246,18 +2246,18 @@ HTTP/1.1 200 OK
 Content-Length: 842
 ```
 
-**Hỏi:** Client phải chờ 842 bytes body không?
+**Question:** Should the client wait for 842 body bytes?
 
-### T — 204 rồi app báo “JSON EOF”
+### T — `204` Followed by "JSON EOF"
 
 ```text
 POST /orders/812/cancel -> 204 No Content.
 Client blindly calls response.json().
 ```
 
-**Hỏi:** Lỗi nằm ở server hay parsing assumption của client?
+**Question:** Is the bug on the server or in the client's parsing assumption?
 
-### U — 304 làm UI trắng
+### U — `304` Causes Blank UI
 
 ```text
 Client sends If-None-Match.
@@ -2265,9 +2265,9 @@ Origin returns 304.
 Client has no stored representation for matching cache key.
 ```
 
-**Hỏi:** Cần kiểm tra điều gì?
+**Question:** What needs checking?
 
-### V — 200 text/html từ login
+### V — `200 text/html` from Login
 
 ```text
 Initial /orders request -> 302 /login.
@@ -2275,9 +2275,9 @@ Client follows -> final 200 text/html.
 SDK expects application/json.
 ```
 
-**Hỏi:** Bằng chứng nên gồm những hop và header nào?
+**Question:** Which hops and headers belong in the evidence?
 
-### W — Content-Encoding sai
+### W — Bad `Content-Encoding`
 
 ```text
 HTTP 200
@@ -2285,18 +2285,18 @@ Content-Encoding: gzip
 Body cannot be decompressed.
 ```
 
-**Hỏi:** Cần so sánh dữ liệu nào trước khi đổ lỗi JSON serializer?
+**Question:** Which data should you compare before blaming the JSON serializer?
 
-### X — Shared cache làm lộ dữ liệu
+### X — Shared Cache Leaks Data
 
 ```text
 Alice and Bob GET same URI.
 CDN returns Alice's private order body to Bob.
 ```
 
-**Hỏi:** Đây là sự cố ở lớp nào? Bằng chứng nào cần thu mà không log token?
+**Question:** Which layer failed? What evidence can you gather without logging tokens?
 
-### Y — Chỉ một zone tăng 5xx
+### Y — 5xx Spikes in Only One Zone
 
 ```text
 zone-a error_rate=0.2%
@@ -2304,36 +2304,36 @@ zone-b error_rate=18%
 zone-c error_rate=0.1%
 ```
 
-**Hỏi:** Vì sao một tỷ lệ lỗi chung toàn hệ thống chưa đủ?
+**Question:** Why is a single global error rate insufficient?
 
-### Z — HTTP/2 stream reset
+### Z — HTTP/2 Stream Reset
 
 ```text
 Client receives HTTP/2 RST_STREAM before :status.
 HTTP/1.1 version of same GET succeeds.
 ```
 
-**Hỏi:** Đây có phải HTTP 500? Bằng chứng protocol nào cần xem?
+**Question:** Is this HTTP 500? Which protocol evidence must you inspect?
 
-### AA — HTTP/3 connection close
+### AA — HTTP/3 Connection Close
 
 ```text
 QUIC connection closes during handshake.
 No HTTP/3 :status field observed.
 ```
 
-**Hỏi:** Có thể nói origin trả 503 không?
+**Question:** Can we say the origin returned 503?
 
-### AB — 421 Misdirected Request
+### AB — `421 Misdirected Request`
 
 ```text
 HTTP/2 response :status: 421.
 Client coalesced connections across authorities.
 ```
 
-**Hỏi:** Cần xem những trường authority/SNI/certificate nào?
+**Question:** Which authority/SNI/certificate fields must you inspect?
 
-### AC — GOAWAY rồi POST retry
+### AC — `GOAWAY` Followed by POST Retry
 
 ```text
 HTTP/2 connection receives GOAWAY.
@@ -2341,54 +2341,54 @@ POST /payments was in flight.
 Client wants to retry automatically.
 ```
 
-**Hỏi:** Cần chứng minh những gì trước khi retry?
+**Question:** What must you verify before retrying?
 
-### AD — Lỗi chỉ sau idle 60s
+### AD — Fails Only After 60s Idle
 
 ```text
 First GET after long idle fails with connection reset.
 Second GET immediately succeeds.
 ```
 
-**Hỏi:** Vì sao keep-alive/connection pool là giả thuyết đáng kiểm tra?
+**Question:** Why is keep-alive/connection pooling a priority hypothesis?
 
-### AE — p99 cao nhưng p50 thấp
+### AE — High p99, Low p50
 
 ```text
 p50=70ms, p99=9s.
 Only a small fraction of requests affected.
 ```
 
-**Hỏi:** Nên thu histogram theo dimensions nào?
+**Question:** Along which dimensions should you slice histograms?
 
-### AF — Client 10s, controller 50ms
+### AF — Client 10s, Controller 50ms
 
 ```text
 Browser network total=10s.
 Origin controller log elapsed=50ms.
 ```
 
-**Hỏi:** Có thể khẳng định browser hoặc origin sai không?
+**Question:** Can you conclude either the browser or origin is wrong?
 
-### AG — Timeout lặp đúng 8s
+### AG — Timeouts Cluster Right at 8s
 
 ```text
 All 504 responses at gateway appear near 8s.
 Origin timeout is configured to 15s.
 ```
 
-**Hỏi:** Bằng chứng cấu hình nào cần đối chiếu?
+**Question:** Which configuration evidence should you compare?
 
-### AH — Retry amplification
+### AH — Retry Amplification
 
 ```text
 SDK retries 3x, gateway retries 3x, downstream 3x.
 429 requests increase after client release.
 ```
 
-**Hỏi:** Worst-case downstream attempts là bao nhiêu và cần thu metrics gì?
+**Question:** What is the worst-case downstream attempt count, and which metrics should you collect?
 
-### AI — Trace mất span downstream
+### AI — Trace Missing Downstream Span
 
 ```text
 Application log says dependency timeout.
@@ -2396,18 +2396,18 @@ Trace viewer shows no dependency span.
 Sampling rate=1%.
 ```
 
-**Hỏi:** “Không có span” đã chứng minh không gọi dependency chưa?
+**Question:** Does "no span" prove the dependency wasn't called?
 
-### AJ — Gateway và origin timestamp lệch
+### AJ — Gateway and Origin Timestamps Skewed
 
 ```text
 Gateway request entry: 10:00:00.500Z
 Origin request entry: 10:00:00.100Z
 ```
 
-**Hỏi:** Có thể suy ra latency âm không? Cần kiểm tra gì?
+**Question:** Can you infer negative latency? What should you check?
 
-### AK — Browser service worker trả cache cũ
+### AK — Browser Service Worker Serves Stale Cache
 
 ```text
 DevTools says "from ServiceWorker".
@@ -2415,9 +2415,9 @@ Origin receives no request.
 UI displays old order state.
 ```
 
-**Hỏi:** Lớp cần chẩn đoán đầu tiên là gì?
+**Question:** Which layer should be diagnosed first?
 
-### AL — App trả 202 nhưng job không hoàn thành
+### AL — App Returns `202` Yet Job Never Completes
 
 ```http
 HTTP/1.1 202 Accepted
@@ -2426,192 +2426,192 @@ Location: /v1/jobs/job-102
 {"state":"QUEUED"}
 ```
 
-**Hỏi:** HTTP response này chứng minh job hoàn tất chưa? Bằng chứng còn thiếu?
+**Question:** Does this HTTP response prove the job completed? What evidence is missing?
 
-### AM — User gửi screenshot “Something went wrong”
+### AM — User Sends "Something went wrong" Screenshot
 
 ```text
 No request ID, no timestamp, no method, no status, no environment.
 ```
 
-**Hỏi:** Tối thiểu nên xin/thu thêm gì trước khi kết luận root cause?
+**Question:** What minimum items should you request/collect before claiming root cause?
 
-### AN — Request ID do client tự khai
+### AN — Client-Supplied Request ID
 
 ```http
 X-Request-ID: arbitrary-client-controlled-value
 ```
 
-**Hỏi:** Vì sao không tự tin ID này là chứng cứ identity/hop hoặc ghi log nguyên văn?
+**Question:** Why shouldn't you trust this ID as identity/hop proof or log it verbatim?
 
-### AO — Cần điều tra 401 nhưng có token thật
+### AO — Investigating `401` When Real Tokens Exist
 
 ```text
 Support asks user to paste Authorization header into ticket.
 ```
 
-**Hỏi:** Cần thay bằng bằng chứng nào để tránh lộ secret?
+**Question:** What evidence should replace it to avoid leaking secrets?
 
-### Đáp án và diễn giải
+### Answers and Explanations
 
-1. **A:** Ưu tiên DNS/hostname/resolver, lấy DNS result, thời điểm, môi trường và proxy selection. Chưa có HTTP response nên **không được nói origin đã trả 500**.
-2. **B:** Connect timeout thuộc pha thiết lập kết nối; cần connect timing, IP/port/firewall/LB logs. HTTP `504` là **một response của intermediary** nếu đã nhận được status.
-3. **C:** Kiểm tra requested hostname, SNI, certificate SAN/chain và proxy TLS interception policy. **Không tắt certificate verification**.
-4. **D:** 407 + `Proxy-Authenticate` thuộc forward proxy. Nếu CONNECT chưa mở, origin có thể chưa nhận GET; kiểm tra proxy scheme/account/routing trước.
-5. **E:** Proxy tunnel đã thành công. `401 + WWW-Authenticate: Bearer` cần kiểm tra origin access token/session/issuer/audience; không nhập lại proxy password.
-6. **F:** Kiểm tra CORS OPTIONS, `Origin`/allow headers, browser Console, cookie/mixed-content/service-worker, proxy config và actual request có được gửi không. cURL không thực thi CORS.
-7. **G:** Không. OPTIONS preflight 401 có thể chặn browser gửi GET thật. Xác nhận gateway/preflight policy, không suy GET đã bị origin auth từ chối.
-8. **H:** WAF/gateway là response emitter theo bằng chứng rule ID. Thu rule/policy code, request ID và hỏi nhóm edge/security, không đổ lỗi controller khi chưa thấy ingress.
-9. **I:** Không. 404 có thể mask object ngoài quyền. Kiểm tra authorization decision và resource existence **trong hệ thống audit được phép**, không lộ owner cho Alice.
-10. **J:** 405 là method contract; `Allow` không cấp quyền user. Xác minh router/route method map và privacy policy, không refresh token.
-11. **K:** Lỗi business state. Thu resource version, trạng thái SHIPPED đáng tin, transition rules, correlation operation ID; không ghi Bearer token.
-12. **L:** `412` là failed precondition. So sánh `If-Match: "v3"` với validator hiện tại; `403` là policy deny. Quyền và version là hai phép kiểm tra độc lập.
-13. **M:** Thu `Content-Type`, payload format và route accepted media types. `415` thuộc representation contract, không phải AuthN.
-14. **N:** Không xoay token để lách quota. Thu throttle key ID an toàn, request rate, retries, gateway/origin issuer và `Retry-After` cùng deadline.
-15. **O:** Gateway upstream connect là lớp đã có bằng chứng lỗi (connection refused). Cần xem LB target health và origin listener; **chưa chứng minh handler đã chạy hay crash**.
-16. **P:** Origin đã commit payment sau gateway deadline; retry POST có thể tạo **hai payments**. Cần idempotency key/status lookup/reconciliation trước khi quyết định retry.
-17. **Q:** Pool saturation/queue wait là giả thuyết mạnh. Thu pool active/pending, DB query timings, connection leaks. CPU thấp không bác bỏ dependency bottleneck.
-18. **R:** Incomplete transfer. Cần declared/received bytes, stream reset/close, Content-Encoding và upstream flush logs; JSON parser fail chỉ là hệ quả.
-19. **S:** Không. HEAD response **không có content body** theo HTTP semantics; Content-Length có thể mô tả representation GET, không buộc HEAD truyền bytes body.
-20. **T:** Client parse assumption sai: 204 không chứa content. Đọc status trước khi gọi JSON parser.
-21. **U:** Kiểm tra cache key/validator, stored representation, revalidation adapter. 304 không có body; không có cached body thì client cần xử lý theo contract và cache policy.
-22. **V:** Thu toàn chuỗi 302→200, sanitized Location, Cookie/session presence và Content-Type cuối. `200 text/html` có thể là login page.
-23. **W:** So sánh `Content-Encoding`, compressed bytes, proxy/gateway transforms, response size và decompression error; chưa chắc lỗi JSON serializer.
-24. **X:** Authorization-aware cache/data isolation; xử lý incident, cache key/partition, `Vary`/Cache-Control, audit decision, không cần log raw token.
-25. **Y:** Aggregate có thể che zone-b đang hỏng. Thu error rate/latency/route/version/zone và health/deploy metrics từng zone.
-26. **Z:** Không có `:status` nên không có HTTP 500 được xác nhận. Thu RST_STREAM code/stream ID, GOAWAY, ALPN, gateway HTTP/2 logs và connection reuse.
-27. **AA:** Không. QUIC handshake lỗi trước HTTP/3 status; cần transport/TLS/QUIC evidence, không gán 503.
-28. **AB:** Kiểm tra HTTP/2 `:authority`, TLS SNI, certificate coverage, virtual host, connection coalescing và LB route; 421 không mặc định JWT failure.
-29. **AC:** Xem GOAWAY last stream ID/stream state, request đã gửi/chấp nhận chưa, body replayability, idempotency key và commit audit. Không auto retry payment mù.
-30. **AD:** Stale keep-alive/idle timeout là khả năng; thu connection age/idle, LB timeout, pool reuse/reset metrics. Không kết luận trước khi so sánh hops.
-31. **AE:** Thu histograms theo route, method, status class, zone, deployment version, connection type nếu phù hợp; kiểm tra tail spans/pool waits và tránh labels cardinality cao.
-32. **AF:** Chưa thể khẳng định. So sánh client DNS/connect/TLS/TTFB/download/parse, gateway queue/upstream và controller timing boundaries cùng attempts.
-33. **AG:** Có thể gateway timeout 8 giây. Thu timeout config/route, upstream duration, origin completion/cancel state, metric số 504; không chỉ tăng timeout.
-34. **AH:** Worst-case **27 downstream attempts** nếu cả ba tầng dùng đủ 3 attempts. Thu attempts per operation/tầng, throttle/error rate, backoff/jitter và idempotency.
-35. **AI:** Chưa. Trace có thể không sampled, propagation mất hoặc instrumentation thiếu. Kiểm tra sampling/trace flags, service logs và dependency metrics.
-36. **AJ:** Không diễn giải latency âm. Kiểm tra NTP/timezone/clock skew; dùng monotonic duration trong process, ghi uncertainty cross-host.
-37. **AK:** Browser Service Worker/cache là nghi vấn đầu tiên. Thu SW scope/version, cache keys, offline policy và request có thực ra mạng hay không.
-38. **AL:** Chưa. 202 = accepted, `QUEUED` chưa hoàn tất. Cần job status/worker/queue/commit evidence, endpoint trạng thái có AuthZ.
-39. **AM:** Cần timestamp UTC, environment/client, method + route template, status/exception, request ID, request attempts, affected scope và sample đối chứng nếu có.
-40. **AN:** Client-provided ID có thể giả/độc hại, dài hoặc chứa log injection. Trusted ingress validate/replace; dùng ID để correlate **không làm bằng chứng identity**.
-41. **AO:** Không yêu cầu raw Authorization. Thu request ID, route, thời điểm, challenge scheme/error code an toàn, token issuer/audience/expiry metadata qua hệ thống tin cậy và verifier decision logs đã redact.
+1. **A:** Prioritize DNS/hostname/resolver; capture DNS result, timestamp, environment, and proxy selection. No HTTP response arrived, so **never say origin returned 500**.
+2. **B:** Connect timeouts occur during connection setup; collect connect timing and IP/port/firewall/LB logs. HTTP `504` is an **intermediary response** once a status arrives.
+3. **C:** Inspect requested hostname, SNI, certificate SAN/chain, and proxy TLS interception policy. **Never disable certificate verification.**
+4. **D:** `407` + `Proxy-Authenticate` belongs to the forward proxy. If CONNECT never opened, origin probably never saw GET; check proxy scheme/account/routing first.
+5. **E:** Proxy tunnel succeeded. `401 + WWW-Authenticate: Bearer` points to origin access token/session/issuer/audience; do not re-enter proxy passwords.
+6. **F:** Check CORS `OPTIONS`, `Origin`/allow headers, browser Console, cookies/mixed-content/service-worker, proxy config, and whether the actual request fired. cURL does not enforce CORS.
+7. **G:** No. `401` on `OPTIONS` preflight blocks the browser from sending the real GET. Check gateway/preflight policy rather than assuming origin auth rejected GET.
+8. **H:** WAF/gateway emitted the response per the rule ID evidence. Gather safe rule/policy code and request ID, and engage the edge/security team rather than blaming controllers without ingress evidence.
+9. **I:** No. `404` may mask an unauthorized object. Check authorization decisions and resource existence **inside an authorized audit system** without revealing the owner to Alice.
+10. **J:** `405` is a method contract error; `Allow` does not authorize every user. Verify router/route method mappings and privacy policies instead of refreshing tokens.
+11. **K:** Business-state error. Collect resource version, trusted `SHIPPED` state, transition rules, and correlation operation ID; omit Bearer tokens.
+12. **L:** `412` is a failed precondition. Compare `If-Match: "v3"` against the current validator; `403` is policy denial. Permissions and concurrency versions are independent checks.
+13. **M:** Gather `Content-Type`, payload format, and route-accepted media types. `415` concerns representation contracts, not AuthN.
+14. **N:** Never rotate tokens to bypass quotas. Collect safe throttle key ID, request rate, retries, gateway/origin emitter, and `Retry-After` alongside deadlines.
+15. **O:** Gateway upstream connect has confirmed failure evidence (`connection refused`). Check LB target health and origin listeners; **it is not yet proven the app handler ran or crashed**.
+16. **P:** Origin committed payment after the gateway deadline; retrying POST risks **charging twice**. Check idempotency keys, status endpoints, and reconciliation before retrying.
+17. **Q:** Pool saturation/queue wait is a strong hypothesis. Collect pool active/pending, DB query timings, and connection leaks. Low CPU does not rule out dependency bottlenecks.
+18. **R:** Incomplete transfer. Gather declared vs received bytes, stream resets/closes, `Content-Encoding`, and upstream flush logs; JSON parse failure is just a downstream effect.
+19. **S:** No. `HEAD` responses **have no content body** per HTTP semantics; `Content-Length` describes the GET representation without requiring body transfer on HEAD.
+20. **T:** Broken client parsing assumption: `204` has no content. Check status before invoking the JSON parser.
+21. **U:** Inspect cache key/validator, stored representation, and revalidation adapter. `304` has no body; if no cached body exists, the client must handle it per contract and cache policy.
+22. **V:** Capture the full `302→200` chain, sanitized `Location`, Cookie/session presence, and final `Content-Type`. `200 text/html` may be a login page.
+23. **W:** Compare `Content-Encoding`, compressed bytes, proxy/gateway transforms, response size, and decompression errors; the JSON serializer is not necessarily broken.
+24. **X:** Authorization-aware cache/data isolation failure; trigger incident handling, inspect cache keys/partitions, `Vary`/`Cache-Control`, and audit decisions without logging raw tokens.
+25. **Y:** Aggregate metrics mask `zone-b`'s 18% failure rate. Slice error rate and latency by route, version, zone, and per-zone health/deploy metrics.
+26. **Z:** Without `:status`, no HTTP 500 is confirmed. Collect `RST_STREAM` code/stream ID, `GOAWAY`, ALPN, gateway HTTP/2 logs, and connection reuse.
+27. **AA:** No. The QUIC handshake failed prior to any HTTP/3 status; gather transport/TLS/QUIC evidence without inventing `503`.
+28. **AB:** Check HTTP/2 `:authority`, TLS SNI, certificate SAN coverage, virtual hosts, connection coalescing, and LB routing; `421` does not automatically mean JWT failure.
+29. **AC:** Inspect `GOAWAY` last stream ID/stream state, whether the request was sent/accepted, body replayability, idempotency keys, and commit audits. Never blindly auto-retry payments.
+30. **AD:** Stale keep-alive/idle timeout is plausible; collect connection age/idle duration, LB timeouts, and pool reuse/reset metrics before jumping to conclusions.
+31. **AE:** Slice histograms by route, method, status class, zone, deployment version, and connection type; inspect tail spans/pool waits while avoiding high-cardinality labels.
+32. **AF:** Neither is automatically wrong. Align client DNS/connect/TLS/TTFB/download/parse, gateway queue/upstream, and controller timing boundaries for the same attempts.
+33. **AG:** Likely an 8-second gateway timeout. Compare per-route timeout configs, upstream durations, origin completion/cancellation states, and `504` counts rather than merely raising timeouts.
+34. **AH:** Worst-case **27 downstream attempts** if all three layers exhaust 3 tries. Track attempts per operation/layer, throttle/error rates, backoff/jitter, and idempotency.
+35. **AI:** Not yet. The trace may be unsampled, propagation lost, or instrumentation missing. Check sampling/trace flags, service logs, and dependency metrics.
+36. **AJ:** Never infer negative latency. Check NTP/timezones/clock skew; measure intra-process durations monotonically and note cross-host uncertainty.
+37. **AK:** Browser Service Worker/cache is the primary suspect. Collect SW scope/version, cache keys, offline policy, and whether any network request fired.
+38. **AL:** No. `202` means accepted with `QUEUED` state, not finished. Gather job status, worker/queue/commit evidence via an authorized status endpoint.
+39. **AM:** Request UTC timestamp, environment/client, method + route template, status/exception, request ID, attempt count, affected scope, and a passing control sample if available.
+40. **AN:** Client-supplied IDs can be spoofed, malicious, oversized, or carry log injection. Trusted ingress validates/replaces them; use IDs for correlation, **never as identity proof**.
+41. **AO:** Never ask for raw `Authorization`. Collect request ID, route, timestamp, safe challenge scheme/error code, and trusted-system token issuer/audience/expiry metadata plus redacted verifier logs.
 
-## 19. Checklist áp dụng bảng triệu chứng–lớp lỗi–bằng chứng
+## 19. Checklist for Applying the Symptom → Layer → Evidence Matrix
 
-### 19.1. Nhận diện điều thực sự đã quan sát
+### 19.1. Capture What Was Actually Observed
 
-1. **Ghi rõ triệu chứng** kèm method, route template, client, môi trường, thời gian UTC.
-2. **Phân biệt HTTP status đã nhận với exception trước response**.
-3. **Không coi cURL 000 là status HTTP** do server phát.
-4. **Không coi vendor 499/52x là mã RFC có semantics chung** nếu chưa xem tài liệu provider.
-5. **Ghi request ID/trace ID/operation ID/attempt** nhưng không đánh đồng chúng.
-6. **Phân biệt informational 1xx với final response**.
-7. **Phân biệt 200 CONNECT tunnel với 200 của origin GET**.
-8. **Không suy từ không có log rằng origin không nhận request** khi chưa kiểm tra sampling/ingestion.
-9. **Luôn có ít nhất một giả thuyết thay thế** trước khi khẳng định root cause.
-10. **Ghi những bằng chứng còn thiếu** và mức chắc chắn của kết luận.
+1. **Record the exact symptom** with method, route template, client, environment, and UTC timestamp.
+2. **Separate received HTTP statuses from pre-response exceptions.**
+3. **Never treat cURL `000` as a server-emitted HTTP status.**
+4. **Never treat vendor `499`/`52x` codes as universal RFC statuses** without checking provider docs.
+5. **Log request ID, trace ID, operation ID, and attempt** without conflating them.
+6. **Separate informational `1xx` from final responses.**
+7. **Separate `200` CONNECT tunnels from `200` origin GETs.**
+8. **Never infer from missing logs that origin never received the request** before checking sampling/ingestion.
+9. **Always formulate at least one alternative hypothesis** before claiming root cause.
+10. **Explicitly document evidence gaps** and conclusion confidence.
 
-### 19.2. Xác định lớp lỗi trước khi sửa
+### 19.2. Isolate the Faulty Layer Before Fixing
 
-11. **Kiểm tra DNS hostname/resolver/proxy routing** khi chưa connect được.
-12. **Phân biệt connection refused và connect timeout** bằng IP/port và network evidence.
-13. **Kiểm tra TLS trust/hostname/SNI/ALPN** trước khi điều tra HTTP auth.
-14. **Không tắt certificate verification** để “đi qua” lỗi handshake.
-15. **Xác định proxy CONNECT/407/403** và bên được yêu cầu credential.
-16. **Ghi response emitter**: proxy, edge, WAF, gateway, origin hay cache.
-17. **Phân biệt 401 và 403**, không refresh token khi policy thiếu quyền.
-18. **Phân biệt 404 thật và masked 404** theo privacy/authorization audit.
-19. **Phân biệt 405/406/415** với auth failures.
-20. **Phân biệt 409/412/422** theo business state/precondition/input semantics.
-21. **Phân biệt 429/503 với 401**; áp quota/retry policy đúng.
-22. **Phân biệt 502/504 của intermediary với 500 origin** qua upstream logs.
-23. **Không suy từ 504 rằng POST chưa commit**.
-24. **Không suy từ 202 rằng async job đã hoàn tất**.
+11. **Check DNS hostname, resolver, and proxy routing** when connections fail to open.
+12. **Separate connection refused from connect timeouts** using IP/port and network evidence.
+13. **Verify TLS trust, hostname, SNI, and ALPN** before debugging HTTP auth.
+14. **Never disable certificate verification** to "get past" handshake errors.
+15. **Identify proxy `CONNECT`/`407`/`403`** and which side demands credentials.
+16. **Identify the response emitter:** proxy, edge, WAF, gateway, origin, or cache.
+17. **Distinguish `401` from `403`**; never refresh tokens for policy denials.
+18. **Distinguish real `404` from masked `404`** via authorized privacy/auth audits.
+19. **Separate `405`/`406`/`415`** from auth failures.
+20. **Separate `409`/`412`/`422`** by business state, precondition, and content semantics.
+21. **Separate `429`/`503` from `401`**; enforce proper quota/retry rules.
+22. **Separate intermediary `502`/`504` from origin `500`** via upstream logs.
+23. **Never infer from `504` that a POST never committed.**
+24. **Never infer from `202` that an async job finished.**
 
-### 19.3. Đọc thông điệp HTTP đầy đủ
+### 19.3. Read the Complete HTTP Message
 
-25. **Ghi scheme/host/port/route template** thay full URL có secret.
-26. **Ghi method chính xác và các lần redirect/retry**.
-27. **Kiểm tra request-target** origin-form/absolute-form/authority-form khi có proxy.
-28. **Đọc status trước khi parse response body**.
-29. **Kiểm tra Content-Type và Content-Encoding thực nhận** thay vì chỉ Accept.
-30. **Đo expected/received bytes** nếu nghi body bị cắt.
-31. **Không coi thiếu Content-Length là lỗi framing** nếu protocol cho phép cách khác.
-32. **Kiểm tra HTTP/1.1 Transfer-Encoding/chunked và Content-Length conflicts**.
-33. **Không parse JSON từ HEAD/204/304**.
-34. **Kiểm tra cache Age/ETag/Vary/Cache-Control/key** khi dữ liệu cũ/sai user.
-35. **Không để 304/ETag bỏ qua AuthN/AuthZ**.
-36. **Ghi Location đã loại secrets** theo từng redirect hop.
-37. **Kiểm tra Authorization forwarding qua redirects**, nhất là cross-origin.
-38. **Hiểu HEAD response metadata không có nghĩa có response body**.
+25. **Log scheme/host/port/route template** instead of secret-bearing full URLs.
+26. **Log exact methods across redirects and retries.**
+27. **Check request-target** origin-form/absolute-form/authority-form when proxies are involved.
+28. **Check status before parsing response bodies.**
+29. **Check actual `Content-Type` and `Content-Encoding`**, not just `Accept`.
+30. **Measure expected vs received bytes** whenever truncation is suspected.
+31. **Never treat missing `Content-Length` as a framing bug** if another valid framing applies.
+32. **Inspect HTTP/1.1 `Transfer-Encoding`/chunked and `Content-Length` conflicts.**
+33. **Never parse JSON from `HEAD`, `204`, or `304`.**
+34. **Inspect `Age`/`ETag`/`Vary`/`Cache-Control`/cache key** on stale or cross-user data.
+35. **Never let `304`/`ETag` bypass AuthN/AuthZ.**
+36. **Record secret-stripped `Location`** for each redirect hop.
+37. **Verify `Authorization` forwarding across redirects**, especially cross-origin.
+38. **Remember `HEAD` metadata does not imply a response body.**
 
-### 19.4. Phiên bản giao thức, kết nối và retry
+### 19.4. Protocol Versions, Connections, and Retries
 
-39. **Ghi HTTP version thực tế** sau negotiation, không tự suy từ client config.
-40. **Với HTTP/2, phân biệt :status, RST_STREAM và GOAWAY**.
-41. **Với HTTP/3, phân biệt QUIC transport error và HTTP status**.
-42. **Theo dõi connection reuse/idle timeout/pool saturation**.
-43. **Giải phóng response streams đúng lifecycle** để không cạn pool.
-44. **Thu DNS/connect/TLS/TTFB/download timings** khi công cụ hỗ trợ và định nghĩa rõ.
-45. **Dùng monotonic elapsed time trong process**, đồng bộ timestamps giữa services.
-46. **Có overall deadline, bounded attempts và jitter** thay retry vô hạn.
-47. **Tính retry amplification xuyên SDK/gateway/downstream**.
-48. **Đọc Retry-After đúng delay-seconds/HTTP-date** và tôn trọng deadline.
-49. **Không retry POST/PATCH có side effect thiếu idempotency/reconciliation**.
-50. **Phân biệt client cancel với transaction rollback thực tế**.
+39. **Record actual negotiated HTTP version**, never guessing from client config.
+40. **For HTTP/2, distinguish `:status`, `RST_STREAM`, and `GOAWAY`.**
+41. **For HTTP/3, distinguish QUIC transport errors from HTTP statuses.**
+42. **Monitor connection reuse, idle timeouts, and pool saturation.**
+43. **Close/consume response streams properly** so pools don't exhaust.
+44. **Capture DNS/connect/TLS/TTFB/download timings** where supported and clearly defined.
+45. **Use intra-process monotonic elapsed clocks** and sync service clocks.
+46. **Enforce overall deadlines, bounded attempts, and jitter** instead of infinite retries.
+47. **Account for retry amplification across SDK, gateway, and downstream.**
+48. **Parse `Retry-After` as delay-seconds or HTTP-date** while respecting deadlines.
+49. **Never retry side-effecting POST/PATCH without idempotency/reconciliation.**
+50. **Distinguish client cancellations from actual transaction rollbacks.**
 
-### 19.5. Observability và bảo vệ dữ liệu
+### 19.5. Observability and Data Protection
 
-51. **Có log events theo allowlist**: route, method, status, duration, safe error code, request ID.
-52. **Không log Authorization/Proxy-Authorization/Cookie/Set-Cookie/API keys**.
-53. **Không log signed URL, OAuth callback code, password hoặc raw request body**.
-54. **Metrics label dùng route templates và low-cardinality dimensions**.
-55. **Theo dõi rate/error/duration và saturation**, không chỉ average latency.
-56. **Đối chiếu traces với logs/metrics**, hiểu sampling/propagation gaps.
-57. **Không tin traceparent/X-Request-ID do client tự khai là identity đã xác minh**.
-58. **Kiểm tra clocks/timezone khi trừ timestamps cross-host**.
-59. **Bảo vệ HAR, packet capture và trace exports**, redact trước chia sẻ.
-60. **Không bật verbose production logging không kiểm soát secrets**.
+51. **Log allowlisted events:** route, method, status, duration, safe error code, request ID.
+52. **Never log `Authorization`, `Proxy-Authorization`, `Cookie`, `Set-Cookie`, or API keys.**
+53. **Never log signed URLs, OAuth callback codes, passwords, or raw request bodies.**
+54. **Keep metric labels bounded to route templates and low-cardinality dimensions.**
+55. **Track rate, errors, duration, and saturation**, not just mean latency.
+56. **Correlate traces with logs and metrics**, accounting for sampling and propagation gaps.
+57. **Never trust client-supplied `traceparent`/`X-Request-ID` as verified identity.**
+58. **Check clocks/timezones before subtracting cross-host timestamps.**
+59. **Protect HARs, packet captures, and trace exports**, redacting before sharing.
+60. **Never enable unredacted verbose production logging.**
 
-### 19.6. Browser, cache và incident workflow
+### 19.6. Browsers, Caches, and Incident Workflow
 
-61. **Kiểm tra preflight OPTIONS và actual request riêng** khi browser báo CORS.
-62. **CORS không phải authentication hay object authorization**.
-63. **Kiểm tra service worker/browser cache** nếu origin không thấy request.
-64. **Kiểm tra cookie scope/SameSite/Secure** bằng metadata, không copy session ID.
-65. **So sánh một request lỗi với một request thành công** có môi trường tương đồng.
-66. **Chia số liệu theo route/zone/version/status** để tìm phạm vi thực.
-67. **Yêu cầu từng nhóm cung cấp bằng chứng cụ thể theo ID/time**, không yêu cầu dump toàn traffic.
-68. **Trước mitigation, xác định data leakage/credential exposure/side-effect risk**.
-69. **Sau mitigation, theo dõi error rate/p99/retry count và tác động business**.
-70. **Trong hậu kiểm, phân biệt proven root cause, probable cause và evidence gaps**.
+61. **Inspect `OPTIONS` preflight and actual requests separately** on CORS errors.
+62. **CORS is neither authentication nor object authorization.**
+63. **Check service workers and browser cache** if origin sees no requests.
+64. **Check cookie scope/`SameSite`/`Secure` via metadata**, without copying session IDs.
+65. **Compare a failing request against a passing control** under similar conditions.
+66. **Slice metrics by route, zone, version, and status** to find true blast radius.
+67. **Request specific evidence per team by ID/time/route**, never full traffic dumps.
+68. **Assess data leakage, credential exposure, and side-effect risks before mitigating.**
+69. **After mitigation, monitor error rate, p99, retry counts, and business impact.**
+70. **In postmortems, separate proven root cause, probable cause, and evidence gaps.**
 
-### 19.7. Mẫu quyết định 30 giây
+### 19.7. 30-Second Decision Pattern
 
 ```text
-1. Có HTTP response status thật?
-   Không -> DNS / connect / TLS / proxy / stream / cancel.
-   Có    -> ghi status, response source, Content-Type, ID.
+1. Did a real HTTP response status arrive?
+   No  -> DNS / connect / TLS / proxy / stream / cancel.
+   Yes -> record status, response emitter, Content-Type, ID.
 
 2. HTTP 4xx?
-   401/407 -> authentication ở đúng bên.
+   401/407 -> authentication at the right boundary.
    403/404 -> policy, WAF, resource visibility.
-   409/412/422 -> business state, condition, content.
+   409/412/422 -> business state, precondition, content.
    429 -> rate limit + Retry-After + retry budget.
 
 3. HTTP 5xx?
-   500 -> origin/framework/dependency, xem exception safe code.
-   502 -> intermediary/upstream invalid or reset.
+   500 -> origin/framework/dependency; check safe exception code.
+   502 -> intermediary/upstream invalid response or reset.
    503 -> overload/maintenance/admission.
    504 -> gateway waited too long; origin may still commit.
 
-4. HTTP 2xx/304 nhưng app lỗi?
-   Kiểm tra redirect, final URI, Content-Type/Encoding,
+4. HTTP 2xx/304 yet app fails?
+   Check redirects, final URI, Content-Type/Encoding,
    bytes received, bodyless rules, cache/ETag, business state.
 
-5. Bằng chứng nào ở hop kế tiếp có thể bác bỏ giả thuyết?
+5. What evidence at the next hop can refute a hypothesis?
    Client -> edge -> gateway -> origin -> downstream,
-   kèm logs, metrics, traces, attempt/operation IDs.
+   with logs, metrics, traces, and attempt/operation IDs.
 ```
 
-**Kết luận:** Một bảng **“triệu chứng → lớp gây lỗi → bằng chứng cần thu thập”** giúp biến câu báo lỗi mơ hồ thành một cuộc điều tra có thể kiểm chứng. Hãy phân biệt **lỗi chưa có HTTP response** (DNS/TCP/TLS/QUIC/proxy/stream) với **HTTP status đã nhận**, xác định **response do ai phát**, đọc đúng **URL, method, headers, body, protocol version, cache và redirect**, rồi đối chiếu **log–metric–trace** giữa client, gateway, origin và downstream. Với `504` hoặc timeout sau POST, luôn xem **business outcome có thể chưa rõ**; với `200` nhưng JSON hỏng, kiểm tra **body completion và content type**; với CORS, kiểm tra **OPTIONS preflight riêng**; với cache, kiểm tra **freshness và authorization isolation**. Chỉ khẳng định root cause khi có bằng chứng phù hợp, không thu thập bí mật không cần thiết, và luôn kiểm chứng lại bằng **error rate, latency, retries, tính đúng đắn nghiệp vụ và trạng thái bảo mật** sau khi sửa.
+**Conclusion:** A **"symptom → faulty layer → evidence-to-collect" matrix** turns vague incident reports into verifiable investigations. Always separate **pre-HTTP errors** (DNS/TCP/TLS/QUIC/proxy/stream) from **received HTTP statuses**, identify **who emitted the response**, inspect **URL, method, headers, body, protocol version, caching, and redirects**, and correlate **logs–metrics–traces** across client, gateway, origin, and downstream. On `504` or timeouts after POST, treat **business outcome as uncertain**; on `200` with broken JSON, check **body completion and content type**; on CORS, inspect **`OPTIONS` preflight separately**; on stale/leaked data, check **cache freshness and authorization isolation**. Claim root cause only with matching evidence, avoid collecting unnecessary secrets, and always re-verify **error rate, latency, retries, business correctness, and security posture** after every fix.

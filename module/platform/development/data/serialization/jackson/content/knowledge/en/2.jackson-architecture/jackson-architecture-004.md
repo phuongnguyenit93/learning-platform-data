@@ -1,45 +1,45 @@
-# Vai trò của serializer và deserializer
+# Roles of Serializers and Deserializers
 
-Trong kiến trúc Jackson, **serializer** và **deserializer** là hai thành phần trực tiếp thực hiện việc ánh xạ giữa dữ liệu Java và cấu trúc JSON. Serializer đọc giá trị Java rồi ghi biểu diễn của nó ra luồng dữ liệu. Deserializer đọc các token từ luồng dữ liệu rồi tạo ra giá trị Java tương ứng.
+In Jackson's architecture, **serializers** and **deserializers** are the two components that directly perform the mapping between Java data and JSON structure. A serializer reads a Java value and writes its representation to a data stream. A deserializer reads tokens from a data stream and constructs the corresponding Java value.
 
-Hai thành phần này nằm ở tầng **Databind** của Jackson. Chúng phối hợp với các API streaming ở tầng Core: `JsonGenerator` phát ra dữ liệu, còn `JsonParser` đọc dữ liệu. `ObjectMapper` kết nối các thành phần đó để ứng dụng có thể gọi những phương thức cấp cao như `writeValueAsString()` và `readValue()`.
+These two components reside in Jackson's **Databind** layer. They cooperate with the streaming APIs in the Core layer: `JsonGenerator` emits data, while `JsonParser` reads data. `ObjectMapper` connects these components so applications can call high-level methods such as `writeValueAsString()` and `readValue()`.
 
-## 1. Vị trí của serializer và deserializer trong kiến trúc Jackson
+## 1. Position of Serializers and Deserializers in Jackson's Architecture
 
-Jackson có thể được nhìn theo hai lớp trách nhiệm liên quan trực tiếp đến quá trình ánh xạ:
+Jackson can be viewed through two layers of responsibility directly involved in the mapping process:
 
-- **Streaming/Core:** cung cấp `JsonFactory`, `JsonGenerator`, `JsonParser` và các token. Lớp này làm việc với luồng dữ liệu mà không cần biết cấu trúc lớp nghiệp vụ cụ thể.
-- **Databind:** hiểu kiểu Java, thuộc tính, annotation và quy tắc ánh xạ. Serializer và deserializer thuộc lớp này.
+- **Streaming/Core:** provides `JsonFactory`, `JsonGenerator`, `JsonParser`, and tokens. This layer works with data streams without needing to know specific business class structures.
+- **Databind:** understands Java types, properties, annotations, and mapping rules. Serializers and deserializers belong to this layer.
 
-Luồng tuần tự hóa:
+Serialization flow:
 
 ```mermaid
 flowchart LR
-    A[Đối tượng Java] --> B[ObjectMapper]
+    A[Java Object] --> B[ObjectMapper]
     B --> C[SerializerProvider]
-    C --> D[Chọn JsonSerializer phù hợp]
+    C --> D[Select matching JsonSerializer]
     D --> E[JsonGenerator]
-    E --> F[JSON hoặc luồng đầu ra]
+    E --> F[JSON or output stream]
 ```
 
-Luồng giải tuần tự hóa đi theo chiều ngược lại:
+Deserialization flow moves in the opposite direction:
 
 ```mermaid
 flowchart LR
-    A[JSON hoặc luồng đầu vào] --> B[JsonParser]
+    A[JSON or input stream] --> B[JsonParser]
     B --> C[ObjectMapper]
     C --> D[DeserializationContext]
-    D --> E[Chọn JsonDeserializer phù hợp]
-    E --> F[Đối tượng Java]
+    D --> E[Select matching JsonDeserializer]
+    E --> F[Java Object]
 ```
 
-`ObjectMapper` điều phối việc chuyển đổi. Nó không tự viết riêng logic đọc hoặc ghi cho mọi lớp trong ứng dụng. Thay vào đó, Jackson tìm serializer hoặc deserializer phù hợp với kiểu dữ liệu và cấu hình hiện tại, sau đó giao phần ánh xạ cho thành phần đó.
+`ObjectMapper` coordinates the conversion. It does not hardcode separate read or write logic for every class in the application. Instead, Jackson looks up the serializer or deserializer matching the data type and current configuration, then delegates the mapping work to that component.
 
-## 2. Serializer chịu trách nhiệm ghi giá trị Java
+## 2. Serializers Are Responsible for Writing Java Values
 
-Serializer là thành phần chuyển một giá trị Java thành các token của định dạng đầu ra. Trong trường hợp JSON, các token có thể là bắt đầu object, tên field, giá trị chuỗi, số, boolean, null, bắt đầu array và kết thúc cấu trúc.
+A serializer is the component that converts a Java value into tokens of the output format. In the case of JSON, tokens can be object start, field names, string values, numbers, booleans, null, array start, and structural endings.
 
-Kiểu API nền tảng là `JsonSerializer<T>`:
+The foundational API type is `JsonSerializer<T>`:
 
 ```java
 public abstract class JsonSerializer<T> {
@@ -51,25 +51,25 @@ public abstract class JsonSerializer<T> {
 }
 ```
 
-Ba tham số thể hiện rõ trách nhiệm của serializer:
+The three parameters clearly express the serializer's responsibilities:
 
-- `value`: đối tượng hoặc giá trị Java cần chuyển đổi.
-- `gen`: bộ ghi token. Serializer gọi các phương thức như `writeStartObject()`, `writeStringField()` và `writeEndObject()` để tạo cấu trúc đầu ra.
-- `serializers`: `SerializerProvider`, cung cấp dịch vụ hỗ trợ như tìm serializer cho kiểu lồng nhau, ghi giá trị mặc định và xử lý cấu hình tuần tự hóa.
+- `value`: the Java object or value to convert.
+- `gen`: the token writer. The serializer calls methods such as `writeStartObject()`, `writeStringField()`, and `writeEndObject()` to produce the output structure.
+- `serializers`: `SerializerProvider`, providing supporting services such as looking up serializers for nested types, writing default values, and handling serialization configuration.
 
-Trong ứng dụng, ta thường kế thừa `StdSerializer<T>` thay vì triển khai trực tiếp `JsonSerializer<T>`. `StdSerializer` là lớp tiện ích của Jackson giúp đơn giản hóa một số phần khai báo.
+In applications, you usually extend `StdSerializer<T>` instead of implementing `JsonSerializer<T>` directly. `StdSerializer` is a Jackson utility class that simplifies some declarations.
 
-### 2.1. Serializer mặc định
+### 2.1. Default Serializers
 
-Jackson đã có serializer cho nhiều nhóm kiểu dữ liệu phổ biến, chẳng hạn:
+Jackson already includes serializers for many common groups of data types, such as:
 
-- Kiểu nguyên thủy và wrapper như `int`, `long`, `Integer`, `Boolean`.
-- `String`, enum và các kiểu số.
-- Array, collection và `Map`.
-- Các POJO được Jackson nhận diện thông qua thuộc tính, getter, field và annotation. Constructor/creator chủ yếu tham gia vào việc tạo đối tượng ở chiều giải tuần tự hóa.
-- Các kiểu ngày giờ hoặc kiểu mở rộng khi module tương ứng được đăng ký.
+- Primitives and wrappers like `int`, `long`, `Integer`, `Boolean`.
+- `String`, enums, and numeric types.
+- Arrays, collections, and `Map`.
+- POJOs recognized by Jackson through properties, getters, fields, and annotations. Constructors/creators primarily participate in object instantiation during deserialization.
+- Date/time types or extended types when the corresponding module is registered.
 
-Ví dụ, với lớp:
+For example, given the class:
 
 ```java
 public class Customer {
@@ -94,7 +94,7 @@ public class Customer {
 }
 ```
 
-Jackson có thể dùng thông tin thuộc tính để tạo JSON tương ứng:
+Jackson can use property information to produce the corresponding JSON:
 
 ```json
 {
@@ -103,11 +103,11 @@ Jackson có thể dùng thông tin thuộc tính để tạo JSON tương ứng:
 }
 ```
 
-Ta không cần viết một serializer riêng cho mỗi POJO thông thường. Serializer tùy chỉnh chỉ cần thiết khi biểu diễn JSON cần khác với quy tắc ánh xạ mặc định, hoặc khi cần kiểm soát đặc biệt cách ghi dữ liệu.
+You do not need to write a dedicated serializer for every ordinary POJO. A custom serializer is only needed when the JSON representation must differ from default mapping rules, or when special control over how data is written is required.
 
-### 2.2. Ví dụ serializer tùy chỉnh
+### 2.2. Custom Serializer Example
 
-Giả sử ứng dụng có lớp `Product` và muốn biểu diễn thuộc tính Java `id`, `name`, `price` bằng các tên JSON `product_id`, `label`, `price`.
+Suppose an application has a `Product` class and wants to represent the Java properties `id`, `name`, `price` using the JSON names `product_id`, `label`, `price`.
 
 ```java
 import java.math.BigDecimal;
@@ -137,7 +137,7 @@ public final class Product {
 }
 ```
 
-Serializer tùy chỉnh:
+Custom serializer:
 
 ```java
 import com.fasterxml.jackson.core.JsonGenerator;
@@ -166,14 +166,14 @@ public final class ProductSerializer extends StdSerializer<Product> {
 }
 ```
 
-Trong phương thức `serialize()`:
+Inside the `serialize()` method:
 
-1. `writeStartObject()` bắt đầu một JSON object.
-2. `writeNumberField()` ghi một field có giá trị số.
-3. `writeStringField()` ghi một field có giá trị chuỗi.
-4. `writeEndObject()` kết thúc JSON object.
+1. `writeStartObject()` begins a JSON object.
+2. `writeNumberField()` writes a field with a numeric value.
+3. `writeStringField()` writes a field with a string value.
+4. `writeEndObject()` ends the JSON object.
 
-Với `new Product(12L, "Keyboard", new BigDecimal("1250000.00"))`, serializer tạo biểu diễn tương đương:
+With `new Product(12L, "Keyboard", new BigDecimal("1250000.00"))`, the serializer produces an equivalent representation:
 
 ```json
 {
@@ -183,13 +183,13 @@ Với `new Product(12L, "Keyboard", new BigDecimal("1250000.00"))`, serializer t
 }
 ```
 
-Serializer nên ghi dữ liệu bằng `JsonGenerator`, thay vì tự nối chuỗi JSON. Generator đảm nhiệm việc escape chuỗi, dấu ngoặc, dấu phân cách và cách ghi giá trị theo định dạng đang sử dụng. Khi cần ghi một đối tượng lồng nhau, có thể nhờ `SerializerProvider` tuần tự hóa giá trị đó để tiếp tục sử dụng serializer phù hợp của Jackson.
+A serializer should write data using `JsonGenerator` rather than manually concatenating JSON strings. The generator handles string escaping, brackets, delimiters, and writing values according to the active format. When writing a nested object, you can ask `SerializerProvider` to serialize that value so Jackson continues using the appropriate serializer.
 
-## 3. Deserializer chịu trách nhiệm tạo giá trị Java
+## 3. Deserializers Are Responsible for Creating Java Values
 
-Deserializer thực hiện chiều chuyển đổi ngược lại: đọc các token từ `JsonParser`, diễn giải tên field và giá trị, rồi tạo đối tượng hoặc giá trị Java.
+A deserializer performs the reverse conversion: reading tokens from `JsonParser`, interpreting field names and values, and constructing a Java object or value.
 
-Kiểu API nền tảng là `JsonDeserializer<T>`:
+The foundational API type is `JsonDeserializer<T>`:
 
 ```java
 public abstract class JsonDeserializer<T> {
@@ -200,18 +200,18 @@ public abstract class JsonDeserializer<T> {
 }
 ```
 
-Hai tham số có vai trò khác nhau:
+The two parameters have distinct roles:
 
-- `p`: `JsonParser` đang trỏ tới token cần đọc. Deserializer dùng nó để đọc tên field, kiểu token và giá trị tương ứng.
-- `ctxt`: `DeserializationContext`, cung cấp thông tin kiểu đích, cấu hình, dịch vụ xử lý lỗi, injectable values và khả năng tìm deserializer cho giá trị lồng nhau.
+- `p`: the `JsonParser` pointing to the token to read. The deserializer uses it to read field names, token types, and corresponding values.
+- `ctxt`: `DeserializationContext`, providing target type information, configuration, error-handling services, injectable values, and the ability to look up deserializers for nested values.
 
-Trong thực tế, ta thường kế thừa `StdDeserializer<T>`, lớp tiện ích triển khai một số hành vi chung của deserializer.
+In practice, you usually extend `StdDeserializer<T>`, a utility class implementing common deserializer behavior.
 
-### 3.1. Deserializer mặc định
+### 3.1. Default Deserializers
 
-Jackson có deserializer cho các kiểu cơ bản, collection, map, array, enum và POJO. Khi đọc JSON thành một lớp Java, Jackson dựa vào kiểu đích để xác định cách tạo đối tượng và gán giá trị.
+Jackson has deserializers for basic types, collections, maps, arrays, enums, and POJOs. When reading JSON into a Java class, Jackson relies on the target type to determine how to instantiate the object and assign values.
 
-Ví dụ, nếu JSON là:
+For example, if the JSON is:
 
 ```json
 {
@@ -220,11 +220,11 @@ Ví dụ, nếu JSON là:
 }
 ```
 
-và kiểu đích là `Customer.class`, Jackson có thể tạo `Customer` rồi gán dữ liệu vào các thuộc tính phù hợp theo constructor, setter, field và cấu hình hiện hành. Nếu lớp có cấu trúc đặc biệt, constructor không rõ cách gọi hoặc quy tắc ánh xạ riêng, ta có thể cần annotation hoặc deserializer tùy chỉnh.
+and the target type is `Customer.class`, Jackson can instantiate `Customer` and assign data to matching properties based on constructors, setters, fields, and active configuration. If a class has a special structure, ambiguous constructors, or custom mapping rules, annotations or a custom deserializer may be needed.
 
-### 3.2. Ví dụ deserializer tùy chỉnh
+### 3.2. Custom Deserializer Example
 
-Deserializer cho `Product` cần đọc các tên JSON đã được serializer ở phần trước tạo ra:
+The deserializer for `Product` needs to read the JSON names produced by the serializer in the previous section:
 
 ```java
 import com.fasterxml.jackson.core.JsonParser;
@@ -331,40 +331,40 @@ public final class ProductDeserializer extends StdDeserializer<Product> {
 }
 ```
 
-Deserializer này minh họa các trách nhiệm quan trọng:
+This deserializer illustrates key responsibilities:
 
-- Kiểm tra token bắt đầu có phải JSON object hay không.
-- Đọc lần lượt tên field và token chứa giá trị.
-- Kiểm tra kiểu token trước khi lấy giá trị để tránh diễn giải sai cấu trúc.
-- Bỏ qua field chưa biết bằng `skipChildren()`. Lệnh này cũng bỏ qua nội dung lồng nhau nếu field chứa object hoặc array.
-- Kiểm tra các field bắt buộc trước khi gọi constructor tạo `Product`.
+- Checking whether the starting token is a JSON object.
+- Reading field names and value tokens sequentially.
+- Checking the token type before extracting a value to avoid misinterpreting structure.
+- Skipping unknown fields via `skipChildren()`. This command also skips nested content if a field contains an object or array.
+- Checking required fields before calling the constructor to create `Product`.
 
-Nếu dữ liệu không đúng cấu trúc, deserializer ném `JsonMappingException` để Jackson báo lỗi ánh xạ. Trong ứng dụng thực tế, nội dung thông báo và chính sách field bắt buộc cần phù hợp với hợp đồng dữ liệu của API.
+If the data does not match the expected structure, the deserializer throws `JsonMappingException` so Jackson reports a mapping error. In real applications, error messages and required-field policies should match the API's data contract.
 
-## 4. Jackson tìm và sử dụng serializer/deserializer như thế nào?
+## 4. How Does Jackson Find and Use Serializers/Deserializers?
 
-Ứng dụng thường chỉ gọi `ObjectMapper`; Jackson đảm nhiệm việc tìm thành phần ánh xạ phù hợp.
+Applications typically only call `ObjectMapper`; Jackson handles finding the appropriate mapping component.
 
-Khi tuần tự hóa, `SerializerProvider` phối hợp với cơ chế tạo serializer và cache để tìm `JsonSerializer` cho kiểu dữ liệu. Serializer có thể được xác định từ kiểu khai báo, kiểu runtime, annotation, module đã đăng ký và cấu hình. Sau khi chọn được serializer, Jackson gọi nó với giá trị cần ghi, `JsonGenerator` và `SerializerProvider`.
+During serialization, `SerializerProvider` works with serializer factories and caches to locate a `JsonSerializer` for the data type. The serializer may be determined from declared type, runtime type, annotations, registered modules, and configuration. Once selected, Jackson invokes it with the value to write, `JsonGenerator`, and `SerializerProvider`.
 
-Khi giải tuần tự hóa, `DeserializationContext` phối hợp với cơ chế tạo deserializer và cache để tìm `JsonDeserializer` theo kiểu đích. Jackson chuyển `JsonParser` đang đọc dữ liệu cho deserializer, sau đó nhận về giá trị Java đã tạo.
+During deserialization, `DeserializationContext` works with deserializer factories and caches to locate a `JsonDeserializer` for the target type. Jackson passes the `JsonParser` reading the data to the deserializer, then receives the constructed Java value.
 
-| Thành phần | Vai trò trong tuần tự hóa | Vai trò trong giải tuần tự hóa |
+| Component | Role in Serialization | Role in Deserialization |
 |---|---|---|
-| `ObjectMapper` | Điều phối thao tác ghi và tạo đầu ra | Điều phối thao tác đọc theo kiểu đích |
-| `JsonGenerator` / `JsonParser` | Ghi token ra luồng | Đọc token từ luồng |
-| `SerializerProvider` / `DeserializationContext` | Cung cấp cấu hình, tra cứu và dịch vụ hỗ trợ | Cung cấp cấu hình, tra cứu và dịch vụ hỗ trợ |
-| `JsonSerializer<T>` / `JsonDeserializer<T>` | Chuyển giá trị Java thành token | Chuyển token thành giá trị Java |
+| `ObjectMapper` | Coordinates write operations and produces output | Coordinates read operations according to target type |
+| `JsonGenerator` / `JsonParser` | Writes tokens to the stream | Reads tokens from the stream |
+| `SerializerProvider` / `DeserializationContext` | Provides configuration, lookup, and supporting services | Provides configuration, lookup, and supporting services |
+| `JsonSerializer<T>` / `JsonDeserializer<T>` | Converts Java values into tokens | Converts tokens into Java values |
 
-Việc tra cứu và cache giúp Jackson tái sử dụng serializer/deserializer đã được xây dựng, thay vì phải phân tích lại toàn bộ quy tắc cho mỗi lần ghi hoặc đọc. Vì vậy, thông thường ứng dụng cấu hình `ObjectMapper` một lần rồi tái sử dụng nó.
+Lookup and caching allow Jackson to reuse constructed serializers/deserializers instead of re-analyzing all rules for every write or read. Therefore, applications typically configure an `ObjectMapper` once and reuse it.
 
-## 5. Đăng ký serializer và deserializer tùy chỉnh
+## 5. Registering Custom Serializers and Deserializers
 
-Có hai cách phổ biến để chỉ định thành phần ánh xạ tùy chỉnh: đăng ký qua module hoặc khai báo annotation trên kiểu dữ liệu.
+There are two common ways to specify custom mapping components: registering via a module or declaring annotations on the data type.
 
-### 5.1. Đăng ký bằng `SimpleModule`
+### 5.1. Registering with `SimpleModule`
 
-Module là cách phù hợp khi muốn gom các quy tắc ánh xạ thành một đơn vị cấu hình, hoặc muốn giữ lớp model không phụ thuộc trực tiếp vào lớp serializer/deserializer.
+A module is appropriate when you want to bundle mapping rules into a configuration unit, or keep model classes independent of serializer/deserializer classes.
 
 ```java
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -395,13 +395,13 @@ public class ProductMapperExample {
 }
 ```
 
-Trong ví dụ, `addSerializer()` đăng ký serializer cho `Product.class`, còn `addDeserializer()` đăng ký deserializer cho cùng kiểu. Khi gọi `writeValueAsString(product)`, Jackson dùng `ProductSerializer`; khi gọi `readValue(json, Product.class)`, Jackson dùng `ProductDeserializer` theo cấu hình đã đăng ký.
+In the example, `addSerializer()` registers a serializer for `Product.class`, and `addDeserializer()` registers a deserializer for the same type. When `writeValueAsString(product)` is called, Jackson uses `ProductSerializer`; when `readValue(json, Product.class)` is called, Jackson uses `ProductDeserializer` per the registered configuration.
 
-Hãy đăng ký module trước khi dùng mapper để xử lý dữ liệu. Sau khi cấu hình hoàn tất, nên tái sử dụng mapper thay vì liên tục thay đổi cấu hình trong lúc ứng dụng đang chạy.
+Register modules before using the mapper to process data. Once configuration is complete, reuse the mapper instead of continuously mutating configuration while the application is running.
 
-### 5.2. Khai báo bằng annotation
+### 5.2. Declaring via Annotations
 
-Nếu quy tắc tùy chỉnh thuộc trực tiếp về một kiểu model, có thể khai báo trên lớp:
+If custom rules belong directly to a model type, they can be declared on the class:
 
 ```java
 import com.fasterxml.jackson.databind.annotation.JsonDeserialize;
@@ -410,66 +410,66 @@ import com.fasterxml.jackson.databind.annotation.JsonSerialize;
 @JsonSerialize(using = ProductSerializer.class)
 @JsonDeserialize(using = ProductDeserializer.class)
 public final class Product {
-    // Các thuộc tính và constructor của Product
+    // Product properties and constructors
 }
 ```
 
-Khi Jackson xử lý `Product`, annotation cung cấp thông tin về serializer và deserializer cần dùng. Cách này làm mối liên hệ giữa model và quy tắc ánh xạ trở nên rõ ràng, nhưng cũng khiến model phụ thuộc vào Jackson annotation.
+When Jackson processes `Product`, the annotations provide information about which serializer and deserializer to use. This makes the link between the model and its mapping rules explicit, but it also couples the model to Jackson annotations.
 
-Nên chọn một nơi cấu hình có chủ đích cho từng kiểu. Nếu cùng một kiểu được cấu hình ở nhiều nơi, cần hiểu quy tắc kết hợp và ưu tiên của cấu hình Jackson đang dùng để tránh khó dự đoán serializer nào thực sự được chọn.
+Choose one intentional place of configuration per type. If the same type is configured in multiple places, you must understand Jackson's combination and precedence rules in your active configuration to avoid ambiguity over which serializer is actually selected.
 
-## 6. Những trường hợp serializer/deserializer cần phối hợp thêm
+## 6. Cases Where Serializers/Deserializers Need Extra Coordination
 
-Các lớp cơ sở `JsonSerializer` và `JsonDeserializer` đáp ứng phần lớn trường hợp ánh xạ. Jackson còn cung cấp một số cơ chế mở rộng cho những kiểu dữ liệu có ngữ cảnh phức tạp.
+The base `JsonSerializer` and `JsonDeserializer` classes cover most mapping scenarios. Jackson also provides several extension mechanisms for data types with complex contexts.
 
-### 6.1. Giá trị lồng nhau
+### 6.1. Nested Values
 
-Một đối tượng có thể chứa object, collection hoặc map khác. Serializer tùy chỉnh không cần tự viết toàn bộ logic cho mọi kiểu con. Có thể gọi `SerializerProvider.defaultSerializeValue(value, gen)` để nhờ Jackson chọn serializer thích hợp cho giá trị lồng nhau.
+An object may contain other objects, collections, or maps. A custom serializer does not need to reimplement logic for every child type. It can call `SerializerProvider.defaultSerializeValue(value, gen)` to let Jackson choose the appropriate serializer for nested values.
 
-Ở chiều đọc, deserializer có thể nhờ `DeserializationContext` tìm deserializer theo kiểu cần đọc, hoặc dùng `JsonParser` để chuyển phần cấu trúc con sang kiểu phù hợp. Cách làm này giúp tái sử dụng module, annotation và serializer/deserializer mặc định của Jackson.
+On the read side, a deserializer can ask `DeserializationContext` to find a deserializer for the target type, or use `JsonParser` to convert child structures into suitable types. This allows reusing Jackson's modules, annotations, and default serializers/deserializers.
 
-### 6.2. Ngữ cảnh thuộc tính
+### 6.2. Property Context
 
-Đôi khi cùng một kiểu Java cần được biểu diễn khác nhau tùy thuộc vào thuộc tính đang chứa nó. Ví dụ, một kiểu `Money` có thể được ghi theo đơn vị tiền tệ ở thuộc tính này nhưng theo quy tắc khác ở thuộc tính khác.
+Sometimes the same Java type needs to be represented differently depending on the property containing it. For instance, a `Money` type might be written with one currency rule on one property and a different rule on another.
 
-Jackson hỗ trợ `ContextualSerializer` và `ContextualDeserializer` để thành phần ánh xạ nhận thông tin về thuộc tính chứa giá trị. Chúng có thể tạo phiên bản serializer/deserializer phù hợp với ngữ cảnh đó. Đây là lựa chọn hữu ích khi quy tắc phụ thuộc vào annotation hoặc metadata của từng property, thay vì chỉ phụ thuộc vào kiểu Java.
+Jackson supports `ContextualSerializer` and `ContextualDeserializer` so mapping components receive information about the property holding the value. They can create a serializer/deserializer instance tailored to that context. This is useful when rules depend on per-property annotations or metadata rather than solely on the Java type.
 
-### 6.3. Giá trị null
+### 6.3. Null Values
 
-Giá trị `null` được Jackson xử lý qua cơ chế null-value riêng. Không nên giả định phương thức `serialize()` hoặc `deserialize()` thông thường luôn được gọi cho một giá trị null. Serializer có thể cấu hình null serializer; deserializer có thể tùy chỉnh `getNullValue()` nếu kiểu đích cần cách biểu diễn null đặc biệt.
+`null` values are handled by Jackson through a dedicated null-value mechanism. Do not assume that standard `serialize()` or `deserialize()` methods are always invoked for a null value. Serializers can configure a null serializer; deserializers can customize `getNullValue()` if the target type requires a special null representation.
 
-Đối với thuộc tính bị thiếu trong JSON, hành vi còn liên quan đến constructor, giá trị mặc định, cấu hình và cơ chế xử lý giá trị vắng mặt. Thuộc tính bị thiếu và thuộc tính hiện diện với giá trị JSON `null` là hai tình huống khác nhau.
+For properties missing from JSON, behavior also depends on constructors, default values, configuration, and absent-value handling. A missing property and a property present with a JSON `null` value are two distinct situations.
 
-### 6.4. Kiểu đa hình và thông tin kiểu
+### 6.4. Polymorphic Types and Type Information
 
-Khi một thuộc tính khai báo bằng kiểu cha nhưng giá trị thực tế thuộc một lớp con, Jackson có thể cần metadata để biết kiểu cụ thể khi đọc lại. Cơ chế type information và các API như `serializeWithType()` hỗ trợ trường hợp đa hình. Đây là trách nhiệm bổ sung quanh quá trình tuần tự hóa/giải tuần tự hóa, không đồng nghĩa serializer/deserializer có thể tùy ý tạo lớp từ mọi tên kiểu trong dữ liệu.
+When a property is declared using a supertype but the actual value belongs to a subclass, Jackson may need metadata to know the concrete type when reading it back. Type information mechanisms and APIs such as `serializeWithType()` support polymorphism. This is an additional responsibility around serialization/deserialization, and does not mean serializers/deserializers should arbitrarily instantiate classes from any type name present in input data.
 
-## 7. Ranh giới trách nhiệm và các lỗi thường gặp
+## 7. Responsibility Boundaries and Common Pitfalls
 
-Serializer và deserializer chịu trách nhiệm chuyển đổi cấu trúc dữ liệu. Chúng không nên trở thành nơi thực hiện nghiệp vụ của ứng dụng.
+Serializers and deserializers are responsible for converting data structures. They should not become places for executing application business logic.
 
-- **Không tự nối chuỗi JSON:** dùng `JsonGenerator` để tránh lỗi escape và sai cấu trúc.
-- **Không giả định thứ tự field:** JSON object là tập hợp các cặp tên/giá trị; deserializer nên dựa vào tên field, không dựa vào vị trí cố định.
-- **Không bỏ qua kiểm tra kiểu:** đọc số, chuỗi, boolean và cấu trúc lồng nhau theo token phù hợp.
-- **Không tạo `ObjectMapper` mới trong từng lần ánh xạ:** dùng mapper đã cấu hình và tái sử dụng.
-- **Không đặt truy vấn cơ sở dữ liệu hoặc gọi dịch vụ ngoài trong serializer/deserializer:** thao tác chuyển đổi nên có thể dự đoán, dễ kiểm thử và không phát sinh side effect ngoài ý muốn.
-- **Không coi chuyển đổi thành công là dữ liệu hợp lệ về nghiệp vụ:** sau khi deserializer tạo DTO, ứng dụng vẫn cần kiểm tra ràng buộc dữ liệu và quy tắc nghiệp vụ ở tầng phù hợp.
-- **Không quên kiểu generic:** khi đọc `List<Product>` hoặc kiểu lồng nhau, cung cấp đủ thông tin kiểu bằng `TypeReference` hoặc `JavaType` để Jackson biết phần tử cần tạo.
+- **Do not manually concatenate JSON strings:** use `JsonGenerator` to avoid escaping bugs and malformed structure.
+- **Do not assume field order:** a JSON object is a collection of name/value pairs; deserializers should rely on field names, not fixed positions.
+- **Do not skip type checks:** read numbers, strings, booleans, and nested structures according to matching tokens.
+- **Do not create a new `ObjectMapper` per mapping call:** use a pre-configured mapper and reuse it.
+- **Do not run database queries or external service calls inside serializers/deserializers:** conversion operations should be predictable, easy to test, and free of unintended side effects.
+- **Do not treat successful conversion as business-valid data:** after a deserializer creates a DTO, the application still needs to validate data constraints and business rules at the appropriate layer.
+- **Do not forget generic types:** when reading `List<Product>` or nested generic types, supply full type info with `TypeReference` or `JavaType` so Jackson knows what elements to construct.
 
-Khi Jackson không thể ánh xạ dữ liệu, lỗi thường xuất hiện dưới dạng `JsonMappingException` hoặc lớp con, kèm thông tin vị trí/path khi có thể. Serializer/deserializer tùy chỉnh nên phát sinh lỗi ánh xạ có ý nghĩa để lớp gọi có thể xử lý thống nhất.
+When Jackson cannot map data, errors usually surface as `JsonMappingException` or a subclass, accompanied by location/path info when available. Custom serializers/deserializers should raise meaningful mapping errors so callers can handle them consistently.
 
-## 8. Khi nào nên viết serializer hoặc deserializer riêng?
+## 8. When Should You Write a Custom Serializer or Deserializer?
 
-Hãy bắt đầu bằng serializer/deserializer mặc định của Jackson. Chỉ mở rộng khi có yêu cầu biểu diễn rõ ràng mà cấu hình mặc định không đáp ứng thuận tiện.
+Start with Jackson's default serializers/deserializers. Extend them only when there is a clear representation requirement that default configuration cannot conveniently satisfy.
 
-| Nhu cầu | Cách tiếp cận thường phù hợp |
+| Need | Usually Suitable Approach |
 |---|---|
-| Đổi tên field JSON | `@JsonProperty` |
-| Bỏ qua field | `@JsonIgnore` hoặc cấu hình visibility phù hợp |
-| Định dạng ngày giờ theo quy tắc chuẩn | Module hoặc cấu hình datatype tương ứng; annotation định dạng nếu phù hợp |
-| Chuyển một kiểu thành cấu trúc JSON đặc biệt | Custom `JsonSerializer` |
-| Đọc cấu trúc JSON khác biệt thành model | Custom `JsonDeserializer` |
-| Cùng kiểu nhưng quy tắc thay đổi theo thuộc tính | `ContextualSerializer` / `ContextualDeserializer` |
-| Nhiều kiểu cần chung bộ quy tắc | Đóng gói và đăng ký `Module` |
+| Rename a JSON field | `@JsonProperty` |
+| Ignore a field | `@JsonIgnore` or appropriate visibility configuration |
+| Format date/time by standard rules | Corresponding datatype module or configuration; formatting annotation if suitable |
+| Convert a type into a special JSON structure | Custom `JsonSerializer` |
+| Read a non-standard JSON structure into a model | Custom `JsonDeserializer` |
+| Same type with rules varying by property | `ContextualSerializer` / `ContextualDeserializer` |
+| Multiple types sharing a rule set | Package and register a `Module` |
 
-Serializer chịu trách nhiệm quyết định giá trị Java được ghi thành token nào; deserializer chịu trách nhiệm diễn giải token và tạo giá trị Java nào. `SerializerProvider` và `DeserializationContext` cung cấp môi trường để hai thành phần làm việc nhất quán với cấu hình, kiểu dữ liệu và các thành phần khác của Jackson. Hiểu rõ ranh giới này giúp ta biết khi nào nên dùng ánh xạ mặc định, khi nào cần annotation, và khi nào thực sự cần viết serializer hoặc deserializer tùy chỉnh.
+A serializer is responsible for deciding which tokens a Java value is written as; a deserializer is responsible for interpreting tokens and deciding which Java value to construct. `SerializerProvider` and `DeserializationContext` provide the environment for both components to work consistently with Jackson's configuration, data types, and other components. Understanding this boundary clarifies when to use default mapping, when to use annotations, and when a custom serializer or deserializer is truly warranted.

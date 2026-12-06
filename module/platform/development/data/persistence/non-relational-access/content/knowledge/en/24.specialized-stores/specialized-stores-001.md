@@ -1,35 +1,35 @@
-# Truy cập kho chuỗi thời gian theo phép đo, nhãn và khoảng thời gian
+# Accessing Time-Series Stores by Measurement, Labels, and Time Range
 
-Một dịch vụ Java nhận nhiệt độ từ 50.000 thiết bị, mỗi thiết bị gửi một điểm đo sau 10 giây. API cần trả biểu đồ nhiệt độ của **thiết bị d42, tenant t1, trong 24 giờ**, chia thành các khoảng 5 phút. Người mới có thể viết “lấy tất cả bản ghi có `metric=temperature` rồi lọc theo thời gian ở Java”. Truy vấn vẫn có thể đúng với vài nghìn bản ghi mẫu, nhưng sẽ nhanh chóng đắt đỏ khi hệ thống lưu hàng tỷ điểm và nhiều thiết bị. Cách tiếp cận hiệu quả là xác định **phép đo nào**, **nhãn nào**, **phạm vi thời gian nào**, **độ phân giải nào** trước khi yêu cầu hệ thống trả dữ liệu.
+A Java service receives temperature readings from 50,000 devices, each sending one data point every 10 seconds. The API needs to return a temperature chart for **device d42, tenant t1, over 24 hours**, divided into 5-minute intervals. A beginner might write "fetch all records with `metric=temperature` and then filter by time in Java". The query may still work with a few thousand sample records, but it will quickly become expensive when the system stores billions of points and many devices. An effective approach is to specify **which measurement**, **which labels**, **which time range**, and **which resolution** before asking the system to return data.
 
-Bài thuộc chương **Kho chuyên dụng** của module `DATA_PERSISTENCE_NON_RELATIONAL_ACCESS`. Module nghiên cứu cách ứng dụng Java truy cập các mô hình NoSQL như MongoDB (document), Redis (key–value), Cassandra (wide-column), Neo4j (graph), đồng thời đánh giá driver, thiết kế đọc/ghi, chỉ mục, nhất quán, giao dịch, mở rộng và xử lý lỗi. Một kho chuỗi thời gian (time-series database, **TSDB**) không tự động thay thế tất cả các kho đó; nó bổ sung đường truy cập chuyên cho **giá trị biến thiên theo thời gian**.
+This lesson belongs to the **Specialized Stores** chapter of the `DATA_PERSISTENCE_NON_RELATIONAL_ACCESS` module. The module studies how Java applications access NoSQL models such as MongoDB (document), Redis (key–value), Cassandra (wide-column), and Neo4j (graph), while evaluating drivers, read/write design, indexing, consistency, transactions, scaling, and error handling. A time-series store (time-series database, **TSDB**) does not automatically replace all of those stores; it adds a specialized access path for **time-varying values**.
 
-Bài tập trung vào **measurement/metric, labels/tags, timestamp, time range**, truy vấn lọc và nhóm theo thời gian, chi phí cardinality, retention/downsampling, cùng ví dụ **TimescaleDB + JDBC**, **InfluxDB 2.x + Java client** và **Prometheus + HTTP/PromQL**. Ba hệ thống này có cú pháp và ngữ nghĩa khác nhau; các ví dụ được đánh dấu theo phiên bản, không xem chúng là API hoán đổi trực tiếp.
+The lesson focuses on **measurement/metric, labels/tags, timestamp, time range**, filtering and time-grouping queries, cardinality cost, retention/downsampling, along with examples using **TimescaleDB + JDBC**, **InfluxDB 2.x + Java client**, and **Prometheus + HTTP/PromQL**. These three systems have different syntax and semantics; the examples are marked by version and are not treated as directly interchangeable APIs.
 
-> **Nguyên tắc:** Một truy vấn chuỗi thời gian phải định nghĩa tối thiểu **phép đo, bộ nhãn được phép, khoảng thời gian hữu hạn, độ phân giải và giới hạn kết quả**. Chỉ định “nhiệt độ của mọi thiết bị trong toàn bộ lịch sử” không phải truy vấn mặc định phù hợp cho một endpoint dashboard.
+> **Principle:** A time-series query must define at minimum **the measurement, allowed label set, finite time range, resolution, and result limit**. Specifying "the temperature of every device across all history" is not an appropriate default query for a dashboard endpoint.
 
-## 1. Dữ liệu chuỗi thời gian là gì?
+## 1. What Is Time-Series Data?
 
-Một **time series** là chuỗi các quan sát gắn với thời điểm, thường dùng để mô tả một thực thể hoặc một nhóm thực thể qua thời gian. Ví dụ:
+A **time series** is a sequence of observations associated with points in time, typically used to describe an entity or group of entities over time. For example:
 
-- Nhiệt độ của một cảm biến: `temperature_celsius`.
-- Tỷ lệ lỗi của API: `http_requests_total` theo `service` và `status`.
-- Mức dùng CPU của một node: `cpu_usage_percent` theo `cluster` và `node`.
-- Số bài học hoàn tất mỗi phút: `lesson_completion_events` theo `course`.
-- Độ trễ truy vấn Cassandra/MongoDB/Neo4j được exporter ghi lại theo `operation`.
+- Temperature of a sensor: `temperature_celsius`.
+- API error rate: `http_requests_total` by `service` and `status`.
+- CPU usage of a node: `cpu_usage_percent` by `cluster` and `node`.
+- Number of lessons completed per minute: `lesson_completion_events` by `course`.
+- Query latency of Cassandra/MongoDB/Neo4j recorded by an exporter by `operation`.
 
-Một điểm đo điển hình gồm:
+A typical data point consists of:
 
-| Thành phần | Ý nghĩa | Ví dụ |
+| Component | Meaning | Example |
 | --- | --- | --- |
-| **Measurement / metric** | Tên đại lượng hoặc loại phép đo | `device_temperature` |
-| **Timestamp** | Thời điểm quan sát | `2026-11-29T07:30:00Z` |
-| **Labels / tags / dimensions** | Bộ thuộc tính định danh/nhóm một series | `tenant=t1`, `device=d42`, `site=hcm` |
-| **Fields / value** | Giá trị số hoặc payload được đo | `value=26.4` |
-| **Unit** | Đơn vị đo | `°C` |
-| **Quality / metadata** | Trạng thái đo, nguồn, phiên bản sự kiện | `quality=OK`, `eventId=e900` |
+| **Measurement / metric** | Name of the quantity or measurement type | `device_temperature` |
+| **Timestamp** | Time of observation | `2026-11-29T07:30:00Z` |
+| **Labels / tags / dimensions** | Attribute set identifying/grouping a series | `tenant=t1`, `device=d42`, `site=hcm` |
+| **Fields / value** | Measured numeric value or payload | `value=26.4` |
+| **Unit** | Unit of measurement | `°C` |
+| **Quality / metadata** | Measurement status, source, event version | `quality=OK`, `eventId=e900` |
 
-Ví dụ một series theo các điểm quan sát:
+Example of a series across observation points:
 
 ```text
 measurement: device_temperature
@@ -41,36 +41,36 @@ timestamp (UTC)           value (°C)
 2026-11-29T07:30:30Z      26.8
 ```
 
-Điểm khác biệt với một bảng dữ liệu giao dịch thông thường không chỉ là có cột `created_at`. TSDB thường tối ưu theo các đặc tính: **ghi nối tiếp theo thời gian**, lọc theo khoảng thời gian, nhóm theo nhãn, tính toán cửa sổ thời gian, nén/chia dữ liệu thành chunk, và áp chính sách giữ lại dữ liệu cũ.
+The difference from an ordinary transactional table is not just having a `created_at` column. TSDBs are typically optimized for these characteristics: **time-ordered append writes**, time-range filtering, grouping by labels, time-window calculations, compressing/partitioning data into chunks, and applying retention policies to old data.
 
-### 1.1. Sơ đồ truy cập từ ứng dụng Java
+### 1.1. Access Diagram from a Java Application
 
 ```mermaid
 flowchart LR
-    S["Thiết bị / metrics exporter"] --> I["Ingest: validation, timestamps, tags"]
-    I --> W["Kho chuỗi thời gian"]
+    S["Devices / metrics exporter"] --> I["Ingest: validation, timestamps, tags"]
+    I --> W["Time-series store"]
     API["Java query API"] --> Q["Measurement + labels + [start,end)"]
     Q --> W
-    W --> A["Lọc điểm và aggregate theo bucket"]
+    W --> A["Filter points and aggregate by bucket"]
     A --> D["DTO: timestamp, value, quality"]
-    D --> C["Dashboard / alert / báo cáo"]
+    D --> C["Dashboard / alert / report"]
 ```
 
-Việc thu thập dữ liệu và API truy vấn có thể là hai luồng khác nhau. Một hệ thống có thể dùng Kafka/queue để nhận sự kiện, Redis cache cho biểu đồ nóng, Cassandra/MongoDB làm nguồn sự kiện gốc và TSDB làm **read model chuyên cho thời gian**. Phải xác định kho nào là **source of truth** và dữ liệu trong TSDB có thể trễ bao lâu.
+Data ingestion and the query API can be two separate flows. A system may use Kafka/a queue to receive events, Redis cache for hot charts, Cassandra/MongoDB as the authoritative event source, and a TSDB as a **time-specialized read model**. You must determine which store is the **source of truth** and how stale data in the TSDB is allowed to be.
 
-## 2. Phép đo, nhãn và giá trị: không phải thứ gì cũng nên là label
+## 2. Measurement, Labels, and Values: Not Everything Should Be a Label
 
-Cùng một đại lượng có thể được quan sát ở nhiều series. Trong hệ thống metrics như Prometheus, một series được nhận diện bởi **tên metric + tập label values**. Trong InfluxDB, các khái niệm measurement, tag set và field key cùng timestamp tạo đường tổ chức dữ liệu đặc thù theo phiên bản engine; TimescaleDB dùng **bảng, cột và index SQL**.
+The same quantity can be observed across multiple series. In metrics systems like Prometheus, a series is identified by **metric name + set of label values**. In InfluxDB, the concepts of measurement, tag set, and field key together with timestamp create a data organization path specific to the engine version; TimescaleDB uses **SQL tables, columns, and indexes**.
 
-Một cách nghĩ độc lập hệ thống:
+A system-independent way to think about it:
 
 ```text
-series identity ≈ measurement + label set (+ field key tùy TSDB)
+series identity ≈ measurement + label set (+ field key depending on TSDB)
 point           = series identity + timestamp + value(s)
 query           = measurement + label predicates + time window
 ```
 
-Ví dụ:
+For example:
 
 ```text
 device_temperature{tenant="t1",device="d42",site="hcm"}
@@ -78,78 +78,78 @@ device_temperature{tenant="t1",device="d43",site="hcm"}
 device_temperature{tenant="t2",device="d42",site="hn"}
 ```
 
-Đây là **ba series khác nhau** vì bộ nhãn khác nhau. Nếu mỗi event có `eventId` riêng được lưu thành label, hệ thống có thể tạo **một series cho mỗi event**, thay vì một chuỗi điểm theo thiết bị.
+These are **three distinct series** because their label sets differ. If each event has its own `eventId` stored as a label, the system can create **one series per event**, instead of a sequence of points per device.
 
-### 2.1. Chọn label và field theo cách truy cập
+### 2.1. Choosing Labels and Fields Based on Access Patterns
 
-| Thuộc tính | Có nên dùng label/tag? | Vì sao |
+| Attribute | Should It Be a Label/Tag? | Why |
 | --- | --- | --- |
-| `environment=prod/staging` | Thường có | Giá trị ít, thường lọc/nhóm |
-| `service=learning-api` | Thường có | Chiều truy vấn quan trọng |
-| `region=ap-southeast-1` | Thường có | Giá trị ít, hữu ích cho dashboard |
-| `deviceId` | Tùy loại TSDB và quy mô | Hữu ích để chọn thiết bị, nhưng có thể tạo rất nhiều series |
-| `userId` | Rất thận trọng, nhất là Prometheus metrics | Giá trị tăng lớn, rủi ro cardinality và quyền riêng tư |
-| `eventId` / `requestId` | **Không** nên là label của monitoring metric | Gần như giá trị duy nhất mỗi event |
-| `rawPayload` / stack trace | Không | Payload lớn, không phục vụ nhóm/index |
-| `value=26.4` | Không | Giá trị đo biến thiên liên tục, thuộc field/sample |
-| `sensorModel` | Tùy độ chọn lọc | Nếu ít giá trị và thường lọc có thể là tag |
+| `environment=prod/staging` | Usually yes | Few values, frequently filtered/grouped |
+| `service=learning-api` | Usually yes | Key query dimension |
+| `region=ap-southeast-1` | Usually yes | Few values, useful for dashboards |
+| `deviceId` | Depends on TSDB type and scale | Useful for selecting a device, but can create very many series |
+| `userId` | Very cautiously, especially for Prometheus metrics | Values grow large; cardinality and privacy risks |
+| `eventId` / `requestId` | **No** for monitoring metric labels | Nearly unique value per event |
+| `rawPayload` / stack trace | No | Large payload, does not serve grouping/indexing |
+| `value=26.4` | No | Continuously varying measured value, belongs in field/sample |
+| `sensorModel` | Depends on selectivity | If few values and frequently filtered, can be a tag |
 
-**Đừng đồng nhất** mọi TSDB: TimescaleDB có thể lưu `device_id` là cột và index tùy nhu cầu, còn Prometheus metrics có cảnh báo rất mạnh với label có hàng triệu giá trị. Khả năng lưu được dữ liệu không đồng nghĩa chi phí vận hành sẽ hợp lý.
+**Do not treat** all TSDBs identically: TimescaleDB can store `device_id` as a column and index it as needed, whereas Prometheus metrics strongly warn against labels with millions of values. Being able to store the data does not mean operational costs will be reasonable.
 
-### 2.2. Ước lượng cardinality
+### 2.2. Estimating Cardinality
 
-Giả sử một metric có các nhãn độc lập:
+Suppose a metric has independent labels:
 
 ```text
-environment:       3 giá trị
-region:            6 giá trị
-service:          40 giá trị
-instance:         50 giá trị / service-region
-status:            5 giá trị
+environment:       3 values
+region:            6 values
+service:          40 values
+instance:         50 values / service-region
+status:            5 values
 
-Số series theo biên tối đa gần đúng
+Approximate upper-bound number of series
 = 3 × 6 × 40 × 50 × 5
-= 180.000 series
+= 180,000 series
 ```
 
-Đây là **ước lượng cận trên dựa trên tổ hợp**, không phải số chính xác nếu có tổ hợp không tồn tại. Thêm `requestId` với hàng triệu giá trị có thể biến thiết kế từ quản lý được thành cực kỳ tốn RAM/index/storage. Cardinality còn thay đổi theo **sự luân chuyển series (churn)**: container/pod/thiết bị mới xuất hiện liên tục tạo series mới dù tổng instance hoạt động tại một thời điểm không tăng.
+This is a **combinatorial upper-bound estimate**, not an exact count if some combinations do not exist. Adding `requestId` with millions of values can turn a manageable design into one that consumes excessive RAM/index/storage. Cardinality also changes with **series churn**: containers/pods/devices continuously appearing create new series even when total active instances at any moment do not increase.
 
-### 2.3. Label còn là một vấn đề bảo mật
+### 2.3. Labels Are Also a Security Concern
 
-Nếu cho người dùng truyền nguyên văn biểu thức lọc label, họ có thể cố truy vấn tenant khác hoặc tạo query rộng. Dịch vụ Java phải nhận tenant từ auth context và xây **đường truy vấn được phép**, không cho client tùy ý chọn namespace/project/measurement và nhiều nhãn không giới hạn. Không ghi ID cá nhân vào label Prometheus nếu có thể thay bằng logging/tracing hoặc event storage.
+If users are allowed to pass raw filter expressions verbatim, they may try to query other tenants or craft overly broad queries. The Java service must obtain the tenant from the auth context and construct an **allowed query path**, not letting clients arbitrarily pick namespace/project/measurement and unbounded labels. Do not record personal IDs in Prometheus labels when logging/tracing or event storage can be used instead.
 
-## 3. Thời điểm quan sát, thời điểm nhận và múi giờ
+## 3. Observation Time, Receipt Time, and Time Zones
 
-Một hệ thống cảm biến có thể phát sinh dữ liệu tại `07:30:00Z` nhưng tới server lúc `07:31:15Z` do mất mạng. Hai thời điểm khác nhau:
+A sensor system might generate data at `07:30:00Z` but reach the server at `07:31:15Z` due to network loss. Two different timestamps exist:
 
-- **Event time / observed_at:** khi phép đo thực sự xảy ra.
-- **Ingest time / received_at:** khi backend nhận và lưu.
-- **Processing time:** khi worker tính toán/aggregate.
+- **Event time / observed_at:** when the measurement actually occurred.
+- **Ingest time / received_at:** when the backend received and stored it.
+- **Processing time:** when the worker computed/aggregated it.
 
-Các phép tính như “nhiệt độ trung bình 07:30–07:35” thường dùng **event time**. Điều hành pipeline cần cả ingest time để phát hiện dữ liệu đến muộn và đo độ trễ ingest.
+Calculations such as "average temperature 07:30–07:35" typically use **event time**. Pipeline operations also need ingest time to detect late-arriving data and measure ingest latency.
 
 ```mermaid
 sequenceDiagram
-    participant Sensor as Cảm biến d42
+    participant Sensor as Sensor d42
     participant Queue as Buffer/Queue
     participant Java as Java ingest service
     participant TS as TSDB
     Sensor->>Queue: Event observed_at=07:30:00Z
-    Note over Queue: Mất mạng, dữ liệu đến muộn
+    Note over Queue: Network outage, data arrives late
     Queue->>Java: Receive at 07:31:15Z
     Java->>TS: Write event timestamp=07:30:00Z
-    Note over TS: Bucket theo event time nếu hợp đồng yêu cầu
+    Note over TS: Bucket by event time if contract requires
 ```
 
-### 3.1. Dùng UTC và khoảng nửa mở
+### 3.1. Use UTC and Half-Open Intervals
 
-Với các truy vấn/thiết kế SQL và Flux trong bài, chọn hợp đồng thời gian:
+For the SQL and Flux queries/designs in this lesson, choose the time contract:
 
 \[
 [start,\,end)
 \]
 
-Tức **bao gồm start, loại trừ end**. Ví dụ một ngày UTC:
+That is, **inclusive of start, exclusive of end**. For example, one UTC day:
 
 ```text
 start = 2026-11-29T00:00:00Z
@@ -160,13 +160,13 @@ Include: 2026-11-29T23:59:59.999Z
 Exclude: 2026-11-30T00:00:00Z
 ```
 
-Ưu điểm: hai cửa sổ liên tiếp `[00:00, 01:00)` và `[01:00, 02:00)` **không trùng điểm ở ranh giới**. Khi UI dùng múi giờ `Asia/Ho_Chi_Minh`, ngày địa phương phải được chuyển sang **hai instant UTC tương ứng**; không giả định “00:00 UTC” là 00:00 địa phương.
+Advantage: two consecutive windows `[00:00, 01:00)` and `[01:00, 02:00)` **do not overlap at the boundary**. When the UI uses the `Asia/Ho_Chi_Minh` timezone, a local day must be converted to **the corresponding two UTC instants**; do not assume "00:00 UTC" is 00:00 local time.
 
-**Chú ý khác biệt API:** Prometheus HTTP `query_range` đánh giá PromQL tại các thời điểm bước `start, start+step, ... ≤ end` (bao gồm mốc `end` nếu nằm đúng lưới bước); đây là *lưới thời điểm evaluation*, không hoàn toàn giống lọc raw points SQL bằng `ts < end`. Muốn trả đúng một hợp đồng API `[start,end)`, Java phải xác định/điều chỉnh lưới evaluation và xử lý ranh giới rõ ràng.
+**Note on API differences:** Prometheus HTTP `query_range` evaluates PromQL at step timestamps `start, start+step, ... ≤ end` (including `end` if it falls on the step grid); this is an *evaluation timestamp grid*, not completely identical to SQL raw-point filtering with `ts < end`. To return an exact `[start,end)` API contract, Java must explicitly determine/adjust the evaluation grid and handle boundaries clearly.
 
-### 3.2. Không truyền timestamp dạng chuỗi mơ hồ
+### 3.2. Do Not Pass Ambiguous String Timestamps
 
-Tránh `2026-11-29 07:30` vì chưa có timezone. Trong Java, ưu tiên:
+Avoid `2026-11-29 07:30` because it lacks a timezone. In Java, prefer:
 
 ```java
 import java.time.Instant;
@@ -181,72 +181,72 @@ Instant start = localDay.atStartOfDay(userZone).toInstant();
 Instant end = localDay.plusDays(1)
     .atStartOfDay(userZone).toInstant();
 
-// Với local day 2026-11-29 tại Việt Nam:
+// For local day 2026-11-29 in Vietnam:
 // start = 2026-11-28T17:00:00Z
 // end   = 2026-11-29T17:00:00Z
 ```
 
-Không tính ngày tiếp theo bằng `start.plus(Duration.ofDays(1))` nếu hợp đồng là **ngày địa phương ở khu vực có DST**; một ngày lịch có thể dài 23/25 giờ. Việt Nam hiện không đổi giờ theo DST, nhưng code nền tảng có thể phục vụ nhiều timezone.
+Do not compute the next day with `start.plus(Duration.ofDays(1))` if the contract is a **local day in a DST region**; a calendar day can be 23 or 25 hours long. Vietnam currently does not observe DST, but platform code may serve multiple timezones.
 
-## 4. Xác định truy vấn từ access pattern
+## 4. Defining Queries from Access Patterns
 
-Trước khi chọn TSDB, viết những câu hỏi API cần trả lời:
+Before choosing a TSDB, write down the questions the API needs to answer:
 
-| Use case | Measurement | Labels/keys | Time window | Dạng kết quả |
+| Use Case | Measurement | Labels/Keys | Time Window | Result Shape |
 | --- | --- | --- | --- | --- |
-| Biểu đồ cảm biến | `device_temperature` | tenant + device | 24 giờ | 288 điểm trung bình 5 phút |
-| P95 độ trễ API | `http_server_duration_seconds` / histogram phù hợp | service + region | 1 giờ | p95 theo mỗi phút |
-| Tỷ lệ lỗi HTTP | `http_requests_total` | service + status | 15 phút | requests/sec |
-| Hoạt động hoàn thành | `lesson_completed_events` | tenant + course | 7 ngày | số event theo giờ |
-| Phát hiện thiết bị im lặng | `heartbeat` | tenant + device | 10 phút | thời điểm gần nhất |
-| Xuất dữ liệu điều tra | `device_temperature` | một nhóm thiết bị xác định | một tháng | job có checkpoint, không phải HTTP 200 ms |
+| Sensor chart | `device_temperature` | tenant + device | 24 hours | 288 5-minute average points |
+| P95 API latency | `http_server_duration_seconds` / appropriate histogram | service + region | 1 hour | p95 per minute |
+| HTTP error rate | `http_requests_total` | service + status | 15 minutes | requests/sec |
+| Completion activity | `lesson_completed_events` | tenant + course | 7 days | event count per hour |
+| Silent device detection | `heartbeat` | tenant + device | 10 minutes | latest timestamp |
+| Investigation export | `device_temperature` | a defined group of devices | one month | checkpointed job, not 200 ms HTTP |
 
-Mỗi API cần nêu **độ mới được chấp nhận**, số series tối đa, số raw points tối đa, cách xử lý missing data và độ phân giải. Một endpoint “lấy tất cả dữ liệu để Java tự tính” khó kiểm soát chi phí và kết quả.
+Each API needs to state **acceptable freshness**, maximum series count, maximum raw points, missing-data handling, and resolution. An endpoint that "fetches all data for Java to compute on its own" makes cost and results hard to control.
 
-### 4.1. Tránh truy vấn không có thời hạn
+### 4.1. Avoid Unbounded Queries
 
 ```text
-SAI: SELECT tất cả value WHERE metric=temperature;
-TỐT: SELECT temperature cho tenant=t1, device=d42,
-     2026-11-29T00:00:00Z <= ts < 2026-11-30T00:00:00Z,
-     bucket 5 phút, tối đa 288 điểm kết quả.
+BAD:  SELECT all value WHERE metric=temperature;
+GOOD: SELECT temperature for tenant=t1, device=d42,
+      2026-11-29T00:00:00Z <= ts < 2026-11-30T00:00:00Z,
+      5-minute bucket, maximum 288 result points.
 ```
 
-Ngay cả khi có time range, một query trên **mọi** device/tenant vẫn có thể đọc lượng dữ liệu rất lớn. Phải giới hạn cả **series scope** lẫn **time scope**.
+Even with a time range, a query across **every** device/tenant can still read a huge amount of data. Both **series scope** and **time scope** must be bounded.
 
-## 5. Kiến trúc lựa chọn kho chuyên dụng
+## 5. Architecture for Choosing a Specialized Store
 
-Không có một engine dùng chung một ngôn ngữ query cho tất cả TSDB. Ba hướng phổ biến:
+No single engine shares one query language across all TSDBs. Three common directions:
 
-| Kho | Mô hình truy cập | Điểm mạnh cần khai thác | Cần lưu ý |
+| Store | Access Model | Strengths to Leverage | Things to Watch |
 | --- | --- | --- | --- |
-| **TimescaleDB** (PostgreSQL extension) | SQL/JDBC, hypertable/chunks theo thời gian | SQL filtering/join, index, aggregate theo bucket, transaction PostgreSQL trong phạm vi hỗ trợ | Thiết kế chunk/index, retention, ingest throughput, SQL plan |
-| **InfluxDB 2.x** | Measurement, tags, fields; line protocol + Flux | Ingest chuỗi thời gian, truy vấn theo measurement/tag/time, window aggregation | High tag cardinality, Flux/2.x lifecycle, phiên bản InfluxDB 3.x dùng API/ngôn ngữ khác |
-| **Prometheus** | Metric name + label set; PromQL + HTTP API | Monitoring metrics, counter rate, alert/recording rules, query_range | Cardinality/churn; không phù hợp làm kho event nghiệp vụ theo user ID; retention/HA |
-| **Cassandra** | Partition/bucket theo khóa và thời gian | Lượng event lớn với access pattern định trước | Tự thiết kế bucket, aggregation/retention và partition size |
-| **MongoDB time series collections** | Measurement documents, metadata và time field | Tích hợp document model cùng ứng dụng, aggregation pipeline | Quy tắc metadata/index/schema/transaction phụ thuộc phiên bản |
-| **Redis** | Cache kết quả biểu đồ hoặc latest value | Truy cập nhanh cho window đã tính | Không tự là nguồn giữ lịch sử dài hạn nếu không dùng kiểu/module phù hợp |
+| **TimescaleDB** (PostgreSQL extension) | SQL/JDBC, time-based hypertables/chunks | SQL filtering/joins, indexes, bucket aggregation, PostgreSQL transactions within supported scope | Chunk/index design, retention, ingest throughput, SQL plan |
+| **InfluxDB 2.x** | Measurement, tags, fields; line protocol + Flux | Time-series ingest, measurement/tag/time queries, window aggregation | High tag cardinality, Flux/2.x lifecycle, InfluxDB 3.x uses different APIs/languages |
+| **Prometheus** | Metric name + label set; PromQL + HTTP API | Monitoring metrics, counter rates, alert/recording rules, query_range | Cardinality/churn; unsuitable as a business event store by user ID; retention/HA |
+| **Cassandra** | Partition/bucket by key and time | High event volume with predefined access patterns | Self-managed bucketing, aggregation/retention, and partition size |
+| **MongoDB time series collections** | Measurement documents, metadata and time field | Integration with document model alongside the app, aggregation pipeline | Metadata/index/schema/transaction rules depend on version |
+| **Redis** | Cache for chart results or latest value | Fast access for precomputed windows | Not a long-term history store on its own without suitable types/modules |
 
-Trong module này, các mục MongoDB/Redis/Cassandra/Neo4j vẫn có vai trò riêng; ví dụ Neo4j lưu quan hệ tiên quyết giữa kỹ năng, không phải engine mặc định cho trung bình nhiệt độ 5 phút. Lựa chọn cần dựa vào **câu query thật, cardinality, độ mới, độ bền, vòng đời dữ liệu và chi phí vận hành**, không chỉ benchmark ingest có nhiều điểm/giây.
+In this module, MongoDB/Redis/Cassandra/Neo4j each keep their own roles; for instance, Neo4j stores prerequisite relationships between skills, not as the default engine for 5-minute temperature averages. The choice should be based on **real queries, cardinality, freshness, durability, data lifecycle, and operational cost**, not merely an ingest benchmark claiming high points/second.
 
-### 5.1. Luồng dữ liệu có nguồn chuẩn
+### 5.1. Data Flow with an Authoritative Source
 
 ```mermaid
 flowchart LR
-    A["Client / thiết bị / event producer"] --> B["Ingest + validation"]
+    A["Client / device / event producer"] --> B["Ingest + validation"]
     B --> C["Queue/outbox, eventId + version"]
     C --> D["Timeseries projection"]
     D --> E["Java query API [start,end)"]
     C --> F["Archive/source of truth"]
     E --> G["Dashboard"]
-    D -. "replay/đối soát" .-> F
+    D -. "replay/reconcile" .-> F
 ```
 
-Nếu TSDB là nguồn chuẩn, cần backup/retention và recovery phù hợp. Nếu TSDB là projection có thể rebuild, cần lưu watermark, event ID và cách replay trong thời hạn retention. **Không** suy một lần ghi thành công ở TSDB làm các transaction trong MongoDB, Cassandra, Redis hoặc Neo4j tự commit.
+If the TSDB is the authoritative source, appropriate backup/retention and recovery are needed. If the TSDB is a rebuildable projection, you must store watermarks, event IDs, and a way to replay within the retention period. **Do not** assume a successful write to the TSDB automatically commits transactions in MongoDB, Cassandra, Redis, or Neo4j.
 
-## 6. TimescaleDB: bảng và hypertable cho dữ liệu đo
+## 6. TimescaleDB: Tables and Hypertables for Measurement Data
 
-Ví dụ sử dụng TimescaleDB 2.x theo cú pháp hypertable hiện đại; kiểm tra edition/phiên bản extension đang chạy. Bảng lưu một điểm theo timestamp và event ID:
+The example uses TimescaleDB 2.x with modern hypertable syntax; check the running extension edition/version. The table stores one point per timestamp and event ID:
 
 ```sql
 CREATE TABLE telemetry_points (
@@ -261,7 +261,7 @@ CREATE TABLE telemetry_points (
     PRIMARY KEY (tenant_id, device_id, metric_name, ts, event_id)
 );
 
--- API hypertable hiện đại; kiểm tra version extension.
+-- Modern hypertable API; check extension version.
 SELECT create_hypertable(
     'telemetry_points',
     by_range('ts'),
@@ -269,14 +269,14 @@ SELECT create_hypertable(
 );
 ```
 
-**Hai ý quan trọng:**
+**Two important points:**
 
-- `ts` là thời điểm event ở UTC về mặt ứng dụng, lưu bằng kiểu `timestamptz`. PostgreSQL lưu instant, hiển thị theo timezone của session.
-- Hypertable chia dữ liệu theo các chunk thời gian. Truy vấn có `ts >= start AND ts < end` có thể giảm tập chunk cần xem (*chunk pruning*), trong khi query thiếu điều kiện thời gian có thể chạm rất nhiều chunk.
+- `ts` is the event timestamp in UTC from the application perspective, stored as `timestamptz`. PostgreSQL stores an instant and displays it according to the session timezone.
+- A hypertable partitions data into time chunks. Queries with `ts >= start AND ts < end` can reduce the set of chunks examined (*chunk pruning*), whereas queries lacking a time predicate can touch many chunks.
 
-PK chứa `ts` vì unique index trên hypertable thời gian phải bao gồm các cột partitioning liên quan theo quy tắc TimescaleDB. `event_id` giúp phân biệt hai event cùng timestamp cho một metric/device và hỗ trợ chống trùng khi replay; **không** đồng nghĩa event ID duy nhất toàn bảng nếu PK còn các cột khác.
+The PK contains `ts` because unique indexes on a time-based hypertable must include the relevant partitioning columns per TimescaleDB rules. `event_id` distinguishes two events with the same timestamp for a metric/device and helps deduplicate during replay; it **does not** imply globally unique event IDs across the whole table if the PK includes other columns.
 
-### 6.1. Chỉ mục cho access pattern
+### 6.1. Indexing for the Access Pattern
 
 ```sql
 CREATE INDEX telemetry_lookup_time
@@ -285,11 +285,11 @@ ON telemetry_points (
 );
 ```
 
-Index này phục vụ truy vấn lọc equality tenant/device/metric rồi đọc theo thời gian, nhưng trùng một phần với index backing PK. Cần dùng `EXPLAIN (ANALYZE, BUFFERS)` trong môi trường thử nghiệm để quyết định liệu index bổ sung có đáng chi phí ghi/lưu trữ không; **không tạo mọi index gợi ý chỉ vì nhìn giống access pattern**.
+This index serves queries filtering equality on tenant/device/metric and reading in time order, though it partially overlaps with the index backing the PK. Use `EXPLAIN (ANALYZE, BUFFERS)` in a test environment to decide whether the extra index is worth its write/storage cost; **do not create every suggested index just because it looks like the access pattern**.
 
-Nếu muốn tìm `metric_name` theo mọi device của tenant, đường index trên còn tùy độ chọn lọc và thứ tự cột; có thể cần một read model/index khác. Trong TimescaleDB, ngoài time chunk pruning, cách query sử dụng index vẫn theo nguyên tắc PostgreSQL planner.
+If you want to find `metric_name` across all devices of a tenant, the index path above depends on selectivity and column order; another read model/index may be needed. In TimescaleDB, aside from time chunk pruning, index usage still follows PostgreSQL planner rules.
 
-### 6.2. Truy vấn một series trong khoảng nửa mở
+### 6.2. Querying One Series in a Half-Open Interval
 
 ```sql
 SELECT ts, event_id, value_double, unit
@@ -303,11 +303,11 @@ ORDER BY ts ASC, event_id ASC
 LIMIT $6;
 ```
 
-Cú pháp `$1...$6` biểu diễn PostgreSQL parameters ở ví dụ SQL; trong Java JDBC `PreparedStatement` dùng dấu `?`. Giới hạn số raw points tránh trả hàng trăm nghìn điểm chỉ để vẽ biểu đồ rộng 1.000 pixel.
+The `$1...$6` syntax represents PostgreSQL parameters in the SQL example; in Java JDBC `PreparedStatement`, use `?`. Limiting the number of raw points avoids returning hundreds of thousands of points just to draw a 1,000-pixel-wide chart.
 
-## 7. Từ raw points đến bucket: phép toán phải phù hợp loại metric
+## 7. From Raw Points to Buckets: Operations Must Match Metric Types
 
-Truy vấn biểu đồ 24 giờ thường không cần trả tất cả sample 10 giây. Một cách phổ biến là **time bucketing/downsampling**: gom các điểm vào các khoảng 5 phút.
+A 24-hour chart query usually does not need to return every 10-second sample. A common approach is **time bucketing/downsampling**: grouping points into 5-minute intervals.
 
 ```sql
 SELECT
@@ -326,34 +326,34 @@ GROUP BY bucket_start
 ORDER BY bucket_start;
 ```
 
-`time_bucket` thuộc TimescaleDB extension. Khoảng query nửa mở và bucket theo thời gian UTC giúp xác định ranh giới; với nghiệp vụ bucket theo ngày địa phương, cần xử lý timezone/origin rõ ràng thay vì “cộng 24 giờ” tùy tiện.
+`time_bucket` belongs to the TimescaleDB extension. A half-open query range and UTC-aligned buckets clarify boundaries; for business bucketing by local day, timezone/origin must be handled explicitly rather than arbitrarily "adding 24 hours".
 
-### 7.1. Gauge, counter và event không cùng aggregation
+### 7.1. Gauges, Counters, and Events Do Not Share the Same Aggregation
 
-| Dạng metric | Ví dụ | Phép toán hay dùng | Sai lầm thường gặp |
+| Metric Type | Example | Common Operations | Common Mistakes |
 | --- | --- | --- | --- |
-| **Gauge** | Nhiệt độ, CPU %, dung lượng hiện tại | `avg`, `min`, `max`, last sample | Cộng mọi sample thành tổng nhiệt độ |
-| **Counter** tăng dần | Tổng số request từ lúc process chạy | `rate`/`increase` có xử lý reset | Lấy trung bình giá trị tích lũy để suy số request |
-| **Event** | Một bài học hoàn thành | `count` theo bucket, dedupe event ID | Đếm retry duplicate như event mới |
-| **Histogram** | Phân bố latency request | bucket/quantile phù hợp | Tính trung bình các percentile của nhiều nhóm |
-| **State change** | Thiết bị chuyển OFFLINE | last-known state, khoảng trạng thái | `avg` trên mã trạng thái như số liên tục |
+| **Gauge** | Temperature, CPU %, current capacity | `avg`, `min`, `max`, last sample | Summing all samples into a total temperature |
+| **Monotonic Counter** | Total requests since process start | Reset-aware `rate`/`increase` | Averaging cumulative values to infer request count |
+| **Event** | A lesson completion | `count` per bucket, event ID dedupe | Counting retry duplicates as new events |
+| **Histogram** | Request latency distribution | Appropriate buckets/quantiles | Averaging percentiles across multiple groups |
+| **State change** | Device switches to OFFLINE | Last-known state, state intervals | `avg` on status codes as continuous numbers |
 
-**Không** dùng cùng một phép `avg` cho mọi đại lượng. Khi query tổng số HTTP requests theo phút, counter có thể reset sau restart; hiệu giữa hai sample âm không có nghĩa server “phục vụ -100 request”. Prometheus có `rate`/`increase` giải quyết nhiều tình huống counter reset theo mô hình của nó.
+**Do not** use the same `avg` operation for every quantity. When querying total HTTP requests per minute, a counter can reset after a restart; a negative difference between two samples does not mean the server "served -100 requests". Prometheus provides `rate`/`increase` to handle many counter-reset scenarios under its model.
 
-### 7.2. Missing samples không phải zero
+### 7.2. Missing Samples Are Not Zero
 
-Nếu sensor mất mạng 10 phút, khoảng đó có thể không có sample. Trả về `0°C` là kết luận sai nếu chưa đo được. Các chính sách có thể gồm:
+If a sensor loses network connectivity for 10 minutes, that interval may have no samples. Returning `0°C` is a wrong conclusion when nothing was measured. Policies may include:
 
-- Giữ khoảng trống/null để UI thể hiện missing data.
-- Carry-forward giá trị gần nhất **chỉ khi** nghiệp vụ cho phép và có giới hạn freshness.
-- Linear interpolation cho một số phân tích kỹ thuật, **không** áp cho counter/event tùy tiện.
-- Trả thêm `sample_count`/`quality` để người đọc phân biệt trung bình trên 1 sample và 30 samples.
+- Keeping gaps/nulls so the UI represents missing data.
+- Carrying forward the latest value **only when** business rules allow it and with a freshness limit.
+- Linear interpolation for certain engineering analyses, **never** applied arbitrarily to counters/events.
+- Returning `sample_count`/`quality` so readers distinguish an average over 1 sample from 30 samples.
 
-Một bucket trung bình hợp lệ về cú pháp SQL vẫn có thể **không đủ chất lượng đo**. API cần công bố ý nghĩa của xử lý missing/outlier.
+A bucket average that is syntactically valid SQL may still **lack sufficient measurement quality**. The API must document the semantics of missing/outlier handling.
 
-## 8. Java JDBC truy vấn TimescaleDB có giới hạn
+## 8. Java JDBC Querying TimescaleDB with Bounds
 
-Vì TimescaleDB tương thích PostgreSQL ở nhiều mặt, Java có thể dùng JDBC, HikariCP và `PreparedStatement` theo nguyên tắc quen thuộc. Ví dụ dưới minh họa **một time range**, không tạo pool mới theo request:
+Because TimescaleDB is PostgreSQL-compatible in many respects, Java can use JDBC, HikariCP, and `PreparedStatement` following familiar principles. The example below illustrates **one time range**, without creating a new pool per request:
 
 ```java
 import javax.sql.DataSource;
@@ -435,19 +435,19 @@ final class TimeSeriesRepository {
 }
 ```
 
-**Điều đã được bảo vệ và chưa được bảo vệ:**
+**What is protected and what is not yet protected:**
 
-1. Query có tenant, device, metric và `[start,end)`, không quét lịch sử tùy ý.
-2. `PreparedStatement` bind data, không ghép user input vào SQL.
-3. `LIMIT 1000` bảo vệ số rows trả, **không bảo đảm** query luôn chỉ đọc 1000 row hoặc dưới 2 giây khi kế hoạch index kém.
-4. `setQueryTimeout(2)` là giới hạn theo khả năng driver/JDBC; cần overall HTTP deadline, pool acquire timeout, cancellation và retry budget.
-5. `tenantId` phải xuất phát từ auth context, và có thể cần row-level security/role phù hợp; ví dụ này **chưa** bao gồm cơ chế auth hoàn chỉnh.
-6. Hàm đọc này chỉ lấy **1.000 sample đầu theo thứ tự tăng**, chưa phải pagination đầy đủ cho export. Với nhiều điểm cần cursor/keyset, không tăng LIMIT đến hàng triệu.
-7. Nếu `value_double` có thể null hoặc kiểu dữ liệu đặc biệt, cần mapping nullable và quality policy; ví dụ schema đã đặt `NOT NULL`.
+1. The query specifies tenant, device, metric, and `[start,end)`, avoiding arbitrary history scans.
+2. `PreparedStatement` binds parameters instead of concatenating user input into SQL.
+3. `LIMIT 1000` caps returned rows, but **does not guarantee** the query always reads only 1,000 rows or completes under 2 seconds when the index plan is poor.
+4. `setQueryTimeout(2)` is a driver/JDBC best-effort limit; an overall HTTP deadline, pool acquire timeout, cancellation, and retry budget are still needed.
+5. `tenantId` must come from the auth context, and appropriate row-level security/roles may be needed; this example does **not** include complete auth mechanisms.
+6. This read method only fetches **the first 1,000 samples in ascending order**, not full pagination for exports. For many points, cursor/keyset pagination is required rather than raising LIMIT to millions.
+7. If `value_double` could be null or a special value, nullable mapping and a quality policy are needed; the example schema defines `NOT NULL`.
 
-### 8.1. Keyset pagination theo time + event ID
+### 8.1. Keyset Pagination by Time + Event ID
 
-`OFFSET` lớn thường buộc engine đi qua nhiều hàng trước khi bỏ chúng. Với `ORDER BY ts ASC, event_id ASC`, có thể lưu cursor gồm `lastTs` và `lastEventId`:
+Large `OFFSET` values often force the engine to walk past many rows only to discard them. With `ORDER BY ts ASC, event_id ASC`, you can store a cursor containing `lastTs` and `lastEventId`:
 
 ```sql
 SELECT ts, event_id, value_double
@@ -461,32 +461,32 @@ ORDER BY ts ASC, event_id ASC
 LIMIT $8;
 ```
 
-Cursor này dùng khi đã nhận được page trước; page đầu **bỏ điều kiện cursor**. Có thể cần encode/sign/encrypt cursor HTTP gắn tenant/device/metric/range, và xử lý bản ghi đến muộn giữa các page. Keyset pagination không tự tạo snapshot bất biến, nhưng tránh offset-skip đắt đỏ trong nhiều bài toán.
+This cursor is used once a previous page has been received; the first page **omits the cursor predicate**. You may need to encode/sign/encrypt the HTTP cursor bound to tenant/device/metric/range, and handle late-arriving records between pages. Keyset pagination does not automatically create an immutable snapshot, but it avoids expensive offset skipping in many problems.
 
-## 9. InfluxDB 2.x: measurement, tags, fields và timestamp
+## 9. InfluxDB 2.x: Measurement, Tags, Fields, and Timestamp
 
-InfluxDB có line protocol: một điểm đo gồm measurement, tag set, field set và timestamp. Ví dụ:
+InfluxDB uses line protocol: a data point consists of measurement, tag set, field set, and timestamp. Example:
 
 ```text
 device_temperature,tenant=t1,device=d42,site=hcm value=26.4 1795937400000000000
 ```
 
-Dòng này minh họa **cấu trúc** `measurement,tags fields timestamp`; timestamp dạng số có thể là **nanoseconds** nếu protocol được cấu hình precision ns (giá trị số ở đây chỉ dùng để minh họa, không được suy nó tương ứng chính xác với thời điểm từ văn bản). Trong Java nên dùng `Instant` và chỉ định `WritePrecision` rõ thay vì tự nhân timestamp thiếu kiểm tra.
+This line illustrates the **structure** `measurement,tags fields timestamp`; the numeric timestamp can be in **nanoseconds** if the protocol is configured for ns precision (the numeric value here is illustrative only and should not be assumed to correspond exactly to a timestamp from the text). In Java, use `Instant` and specify `WritePrecision` explicitly instead of multiplying timestamps manually without validation.
 
-**Khác biệt tag và field trong mô hình InfluxDB 2.x:**
+**Difference between tag and field in the InfluxDB 2.x model:**
 
-| Thành phần | Ví dụ | Vai trò |
+| Component | Example | Role |
 | --- | --- | --- |
-| Measurement | `device_temperature` | Loại phép đo |
-| Tag | `tenant=t1`, `device=d42` | Đặc tính định danh series và lọc/nhóm hiệu quả |
-| Field | `value=26.4` | Giá trị phép đo cần tính toán |
-| Timestamp | `2026-11-29T07:30:00Z` | Vị trí trong chuỗi thời gian |
-| Bucket | `telemetry-retained-30d` | Phạm vi lưu trữ và retention do InfluxDB quản lý |
-| Organization | `learning-platform` | Phạm vi quản trị/query/ủy quyền theo InfluxDB 2.x |
+| Measurement | `device_temperature` | Measurement type |
+| Tag | `tenant=t1`, `device=d42` | Series-identifying attributes and efficient filtering/grouping |
+| Field | `value=26.4` | Measured value to compute over |
+| Timestamp | `2026-11-29T07:30:00Z` | Position in the time series |
+| Bucket | `telemetry-retained-30d` | Storage and retention scope managed by InfluxDB |
+| Organization | `learning-platform` | Administration/query/authorization scope in InfluxDB 2.x |
 
-Trong InfluxDB 2.x, tag được dùng nhiều cho điều kiện lọc/nhóm; biến mọi event ID thành tag có thể khiến **series cardinality** tăng rất mạnh. Field không được lập chỉ mục giống tag theo mọi phiên bản/engine; không xem chúng hoán đổi cho nhau. Những khác biệt với **InfluxDB 3.x** (engine/ngôn ngữ SQL/InfluxQL và API tương ứng) cần được đánh giá riêng, không copy Flux query của 2.x rồi khẳng định chạy mọi phiên bản.
+In InfluxDB 2.x, tags are heavily used for filtering/grouping predicates; turning every event ID into a tag can cause **series cardinality** to surge dramatically. Fields are not indexed like tags across all versions/engines; do not treat them as interchangeable. Differences in **InfluxDB 3.x** (SQL/InfluxQL engine/language and corresponding APIs) must be evaluated separately; do not copy a 2.x Flux query and assume it runs across all versions.
 
-### 9.1. Truy vấn Flux theo measurement, tag và range
+### 9.1. Flux Query by Measurement, Tag, and Range
 
 ```flux
 from(bucket: "telemetry-retained-30d")
@@ -508,19 +508,19 @@ from(bucket: "telemetry-retained-30d")
   |> yield(name: "mean_5m")
 ```
 
-Trong Flux, `range(start, stop)` lấy **start inclusive, stop exclusive**; `_measurement` và `_field` lọc loại phép đo và field, còn `tenant`/`device` là các tag được ghi cùng point. `aggregateWindow` nhóm theo từng cửa sổ thời gian và giữ các group keys có liên quan; nếu còn nhiều series khác nhau do các tag khác, có thể nhận **nhiều bảng/series** thay vì một chuỗi được hợp nhất.
+In Flux, `range(start, stop)` is **start inclusive, stop exclusive**; `_measurement` and `_field` filter the measurement type and field, while `tenant`/`device` are tags written with the point. `aggregateWindow` groups by each time window and preserves relevant group keys; if multiple distinct series exist due to other tags, you may receive **multiple tables/series** rather than a single merged series.
 
-Đừng cho client đưa **raw Flux expression** vào endpoint. Flux là ngôn ngữ query, không phải một giá trị được bind như JDBC `?`. Server nên chọn query template và xác thực/escape các giá trị truyền vào, hoặc dùng query API/AST/pattern phù hợp và quyền bucket tối thiểu.
+Do not let clients pass **raw Flux expressions** to an endpoint. Flux is a query language, not a bound parameter like JDBC `?`. The server should choose a query template and validate/escape passed values, or use an appropriate query API/AST/pattern with least-privilege bucket permissions.
 
-### 9.2. Truy vấn nhiều tag có thể tạo nhiều group
+### 9.2. Querying Multiple Tags Can Produce Multiple Groups
 
-Nếu không lọc `device`, Flux có thể giữ từng device thành một group khác nhau. `aggregateWindow(mean)` thường tạo **trung bình mỗi device**, không mặc nhiên là một trung bình gộp toàn tenant. Nếu nghiệp vụ yêu cầu một giá trị tổng hợp trên tất cả thiết bị, phải **thay đổi group keys/aggregation semantics** chủ động và xét trọng số điểm đo.
+If you do not filter `device`, Flux may keep each device in a separate group. `aggregateWindow(mean)` typically produces **the average per device**, not by default a combined tenant-wide average. If the business requires a single aggregated value across all devices, you must actively **change the group keys/aggregation semantics** and consider point weighting.
 
-Không lấy trung bình đơn giản của các trung bình theo device nếu mỗi device có số samples khác nhau, trừ khi muốn mỗi device có trọng số bằng nhau theo yêu cầu nghiệp vụ.
+Do not take a simple average of per-device averages when each device has different sample counts, unless the business explicitly wants equal weight per device.
 
-## 10. Java InfluxDB 2.x: ghi và đọc với API có phạm vi rõ
+## 10. Java InfluxDB 2.x: Writing and Reading with Scoped APIs
 
-Java client cho InfluxDB 2.x thường có package `com.influxdb.client`. Ví dụ giả định đã có token, organization, bucket từ secret/config; không hardcode token vào source:
+The Java client for InfluxDB 2.x commonly uses the `com.influxdb.client` package. The example assumes token, organization, and bucket come from secrets/config; do not hardcode tokens in source code:
 
 ```java
 import com.influxdb.client.InfluxDBClient;
@@ -531,8 +531,8 @@ import com.influxdb.client.write.Point;
 
 import java.time.Instant;
 
-String url = config.influxUrl();       // ví dụ https://influx.example
-char[] token = config.influxToken();   // secret, không log
+String url = config.influxUrl();       // e.g. https://influx.example
+char[] token = config.influxToken();   // secret, do not log
 String org = config.influxOrg();
 String bucket = config.influxBucket();
 
@@ -551,16 +551,16 @@ try (InfluxDBClient client =
 }
 ```
 
-**Giải thích:**
+**Explanation:**
 
-- `Point` giúp tạo line protocol đúng format và escape các thành phần thay vì tự ghép chuỗi không kiểm soát.
-- Timestamp ở đây dùng **ingest/observed time hiện tại chỉ để demo**; production nên lấy event time từ dữ liệu đã xác thực, xử lý clock skew và late arrivals.
-- `addTag("device",...)` tạo label chọn series. Với hàng triệu device, phải tính trước cardinality và throughput.
-- `WriteApiBlocking` phù hợp demo/đường đồng bộ; ingestion lớn có thể cần batching và backpressure với API async theo client/version. Không dùng blocking ghi từng điểm trong callback HTTP nóng nếu không có budget.
-- Tạo InfluxDB client ở composition root và đóng khi shutdown trong production; `try-with-resources` ở đây minh họa lifecycle của một demo độc lập.
-- Đảm bảo token chỉ được cấp quyền bucket cần thiết. Một write thành công không bảo đảm projector/alerts đã đọc hoặc các kho khác đã cập nhật.
+- `Point` produces properly formatted line protocol and escapes components instead of uncontrolled string concatenation.
+- The timestamp here uses **current ingest/observed time for demo purposes only**; production should take event time from validated data and handle clock skew and late arrivals.
+- `addTag("device",...)` creates a series-selecting label. With millions of devices, plan cardinality and throughput beforehand.
+- `WriteApiBlocking` suits demos/synchronous paths; high-volume ingestion may require batching and backpressure with async APIs per client/version. Do not use blocking single-point writes inside hot HTTP callbacks without a budget.
+- Create the InfluxDB client at the composition root and close it on shutdown in production; `try-with-resources` here illustrates the lifecycle of a standalone demo.
+- Ensure the token is granted permissions only for the required bucket. A successful write does not guarantee projectors/alerts have read it or other stores have updated.
 
-### 10.1. Query từ Java: giữ window và group rõ ràng
+### 10.1. Querying from Java: Keep Window and Grouping Explicit
 
 ```java
 import com.influxdb.client.InfluxDBClient;
@@ -586,21 +586,21 @@ List<FluxTable> tables = client.getQueryApi().query(flux, org);
 
 for (FluxTable table : tables) {
     for (FluxRecord record : table.getRecords()) {
-        // record.getTime() cho timestamp;
-        // record.getValue() cho giá trị (kiểm tra kiểu/null).
+        // record.getTime() gives the timestamp;
+        // record.getValue() gives the value (check type/null).
     }
 }
 ```
 
-`client` và `org` là các dependency đã cấu hình từ ví dụ trước; snippet tập trung vào truy vấn. `getQueryApi().query` có thể materialize kết quả trong Java theo implementation. **Không** chạy query toàn bucket với thời gian vô hạn rồi gom mọi table/record vào heap; cần time window, lượng series và hàng trả về hữu hạn, timeout và tùy chọn streaming khi quy mô lớn.
+`client` and `org` are dependencies configured from the previous example; the snippet focuses on querying. `getQueryApi().query` may materialize results in Java depending on the implementation. **Do not** run an unbounded full-bucket query and collect every table/record onto the heap; enforce a finite time window, series count, and returned row count, timeouts, and streaming options at large scale.
 
-**Bảo mật:** trong snippet, giá trị tag được cố định để dễ đọc. Khi nhận giá trị động, không ghép raw input vào Flux; áp allowlist/bộ dựng expression an toàn và quyền bucket/tenant. API surface của InfluxDB 2.x và 3.x khác nhau; ví dụ này không bảo đảm dùng nguyên cho 3.x.
+**Security:** in the snippet, tag values are hardcoded for readability. When accepting dynamic values, do not concatenate raw input into Flux; apply an allowlist/safe expression builder and bucket/tenant permissions. The API surface of InfluxDB 2.x and 3.x differs; this example is not guaranteed to work unchanged on 3.x.
 
-## 11. Prometheus: metric + label set và PromQL theo cửa sổ
+## 11. Prometheus: Metric + Label Set and Windowed PromQL
 
-**Prometheus** là kho time-series và hệ truy vấn đặc biệt phổ biến cho **monitoring/alerting**, không phải nơi tự nhiên để lưu từng sự kiện nghiệp vụ gắn với `userId`/`eventId` vô hạn. Mỗi series thường là **metric name + tập labels**; samples gồm giá trị số và timestamp.
+**Prometheus** is a time-series store and query system especially popular for **monitoring/alerting**, not a natural place to store individual business events tied to unbounded `userId`/`eventId`. Each series is typically **metric name + label set**; samples consist of a numeric value and timestamp.
 
-Ví dụ một metric counter:
+Example of a counter metric:
 
 ```text
 http_requests_total{
@@ -611,9 +611,9 @@ http_requests_total{
 }
 ```
 
-Sự kết hợp mỗi label value tạo series khác nhau. Nếu `user_id` được đưa vào nhãn, số series tăng theo số user và churn, làm khó lưu trữ và query. Chọn nhãn hữu hạn như service, route đã chuẩn hóa, status code group, environment; **không đặt request ID hoặc raw URL có ID biến thiên thành label**.
+Each combination of label values creates a distinct series. If `user_id` is placed in a label, series count grows with users and churn, making storage and queries difficult. Choose bounded labels such as service, normalized route, status code group, and environment; **never place request IDs or raw URLs containing variable IDs into labels**.
 
-### 11.1. Query gauge trong 5 phút gần thời điểm đánh giá
+### 11.1. Querying a Gauge Over the 5 Minutes Before Each Evaluation Timestamp
 
 ```promql
 avg_over_time(
@@ -624,11 +624,11 @@ avg_over_time(
 )
 ```
 
-Biểu thức tính trung bình các samples trong **5 phút nhìn ngược từ từng thời điểm evaluation**. Nếu gọi `query_range` với step 1 phút, ta nhận **các cửa sổ trượt 5 phút chồng lấn nhau**, không phải 5 phút/bucket rời nhau như một câu `GROUP BY time_bucket('5 minutes', ...)` mặc định.
+The expression computes the average of samples in the **5 minutes looking back from each evaluation timestamp**. If called via `query_range` with a 1-minute step, you receive **overlapping 5-minute sliding windows**, not disjoint 5-minute buckets like a default `GROUP BY time_bucket('5 minutes', ...)`.
 
-Một điểm quan trọng về ý nghĩa toán học: trung bình theo samples cho thiết bị cập nhật không đều **không mặc nhiên bằng trung bình có trọng số theo thời gian**. Nếu sensor mất mẫu hoặc tần suất gửi thay đổi, phải xác định cách tính phù hợp nghiệp vụ.
+An important mathematical point: a sample-based mean for an irregularly reporting device **does not automatically equal a time-weighted mean**. If a sensor drops samples or changes reporting frequency, you must define the calculation that fits the business requirement.
 
-### 11.2. Counter: tính tốc độ thay vì lấy trung bình mức tích lũy
+### 11.2. Counter: Compute Rate Instead of Averaging Cumulative Values
 
 ```promql
 sum by (service) (
@@ -641,15 +641,15 @@ sum by (service) (
 )
 ```
 
-`rate` ước lượng tốc độ tăng counter theo **giây** từ samples trong cửa sổ 5 phút và có xử lý reset counter theo semantics PromQL. `sum by (service)` cộng các tốc độ của những series khác nhau (instance/status/region) để được tổng theo service.
+`rate` estimates the per-second rate of increase of a counter from samples in the 5-minute window and handles counter resets according to PromQL semantics. `sum by (service)` sums the rates of different series (instance/status/region) to get the total per service.
 
-**Đừng lấy `avg_over_time(http_requests_total[5m])` rồi xem là requests/second.** Giá trị counter là mức tổng lũy kế, không phải rate. Khi cần số request tăng trong một cửa sổ, dùng `increase` (và hiểu cơ chế ngoại suy của PromQL) hoặc thiết kế aggregate sự kiện phù hợp.
+**Do not take `avg_over_time(http_requests_total[5m])` and treat it as requests/second.** A counter value is a cumulative total, not a rate. When you need the number of requests increased in a window, use `increase` (and understand PromQL extrapolation) or design appropriate event aggregation.
 
-Thứ tự xử lý quan trọng: trong phần lớn tình huống, áp `rate` **trước** `sum` để engine nhận diện reset của từng counter series. `rate(sum(http_requests_total)[5m])` không đơn giản tương đương và nhiều hình thức không hợp lệ về kiểu range-vector nếu viết như vậy.
+Order of operations matters: in most situations, apply `rate` **before** `sum` so the engine detects resets on each individual counter series. `rate(sum(http_requests_total)[5m])` is not simply equivalent and in many forms is invalid as a range-vector expression if written that way.
 
-### 11.3. Histogram latency và p95
+### 11.3. Latency Histograms and p95
 
-Với **classic histogram** được instrument tạo các series `_bucket` có label `le`:
+With a **classic histogram** instrumented to produce `_bucket` series with an `le` label:
 
 ```promql
 histogram_quantile(
@@ -664,23 +664,23 @@ histogram_quantile(
 )
 ```
 
-`histogram_quantile` tính xấp xỉ phân vị từ các bucket của classic histogram. Nếu ứng dụng dùng **native histogram** hoặc metric name/instrumentation khác, biểu thức phải được điều chỉnh cho loại histogram và phiên bản Prometheus. **Không** cộng/trung bình p95 của nhiều instance rồi coi đó là p95 tổng chính xác; phân vị không cộng gộp theo cách đó.
+`histogram_quantile` approximates a quantile from classic histogram buckets. If the application uses **native histograms** or different metric names/instrumentation, the expression must be adapted for the histogram type and Prometheus version. **Do not** sum/average per-instance p95 values and treat that as an exact aggregate p95; quantiles do not combine that way.
 
-### 11.4. Những phép nhóm thường dùng trong PromQL
+### 11.4. Common Grouping Operations in PromQL
 
-| Mục tiêu | PromQL minh họa | Cảnh báo |
+| Goal | Illustrative PromQL | Caveat |
 | --- | --- | --- |
-| CPU từng instance | `process_cpu_seconds_total{service="learning-api"}` | Đây là counter thời gian CPU; muốn tỷ lệ CPU phải tính `rate` |
-| Tốc độ request theo service | `sum by(service)(rate(http_requests_total[5m]))` | Nhãn có cardinality lớn làm sum đắt |
-| Số instance đang phục vụ | `count by(service)(up{job="learning-api"})` | `up=0` vẫn là series; muốn số healthy dùng `sum by(service)(up{...})` khi có label |
-| Nhiệt độ trung bình từng thiết bị | `avg_over_time(device_temperature_celsius[5m])` | Window trượt theo evaluation step |
-| Số mẫu trong 5 phút | `count_over_time(device_temperature_celsius[5m])` | Đếm samples, không phải số event đã dedupe |
+| CPU per instance | `process_cpu_seconds_total{service="learning-api"}` | This is a CPU time counter; for CPU utilization rate, compute `rate` |
+| Request rate by service | `sum by(service)(rate(http_requests_total[5m]))` | High-cardinality labels make sum expensive |
+| Serving instance count | `count by(service)(up{job="learning-api"})` | `up=0` is still a series; for healthy count, use `sum by(service)(up{...})` when appropriate |
+| Average temperature per device | `avg_over_time(device_temperature_celsius[5m])` | Window slides across evaluation steps |
+| Sample count in 5 minutes | `count_over_time(device_temperature_celsius[5m])` | Counts samples, not deduplicated events |
 
-Các metric names và labels trong ví dụ là **giả định** của ứng dụng. Chúng phải khớp exporter/instrumentation thực tế. Prometheus còn có semantics về stale/missing series và khoảng scrape; không suy “không có sample” nghĩa giá trị bằng 0.
+Metric names and labels in examples are **hypothetical** application names. They must match actual exporters/instrumentation. Prometheus also has semantics for stale/missing series and scrape intervals; do not infer "no sample" means a value of 0.
 
-## 12. HTTP `query_range`: thời điểm đánh giá và độ phân giải
+## 12. HTTP `query_range`: Evaluation Timestamps and Resolution
 
-Prometheus HTTP API có endpoint:
+The Prometheus HTTP API provides the endpoint:
 
 ```text
 GET /api/v1/query_range
@@ -690,18 +690,18 @@ GET /api/v1/query_range
   &step=<duration or seconds>
 ```
 
-Trong đó:
+Where:
 
-- `query` là biểu thức PromQL **đã URL-encode**, không phải raw string do user tự gửi.
-- `start` là thời điểm evaluation đầu tiên.
-- `end` là thời điểm evaluation cuối được yêu cầu; điểm ở `end` có thể xuất hiện nếu nằm trên lưới step.
-- `step` là khoảng cách giữa các lần evaluation. Thời gian quá dài + step quá nhỏ tạo rất nhiều điểm trả về.
+- `query` is a **URL-encoded** PromQL expression, not a raw user-supplied string.
+- `start` is the first evaluation timestamp.
+- `end` is the last requested evaluation timestamp; a point at `end` can appear if it aligns with the step grid.
+- `step` is the interval between evaluations. A very long range + very small step produces huge numbers of returned points.
 
-Ví dụ: cửa sổ 24 giờ, step 60 giây tạo khoảng **1.441 evaluation timestamps** nếu bao gồm cả hai đầu và toàn bộ step khớp. Nếu API ứng dụng muốn tối đa 1.440 mẫu và hợp đồng `[start,end)`, cần chủ động chọn `endExclusive - step` hoặc lọc những evaluation timestamps `< endExclusive`, đồng thời xét tính căn chỉnh lưới thời gian. Không được áp công thức máy móc khi step không chia hết duration.
+For example: a 24-hour window with a 60-second step produces roughly **1,441 evaluation timestamps** if both endpoints are included and all steps align. If an application API wants at most 1,440 samples and a `[start,end)` contract, it must explicitly choose `endExclusive - step` or filter evaluation timestamps `< endExclusive`, while accounting for grid alignment. Do not apply a formula mechanically when `step` does not evenly divide `duration`.
 
-### 12.1. Hợp đồng phản hồi API
+### 12.1. API Response Contract
 
-Một response thành công điển hình (lược bớt):
+A typical successful response (abbreviated):
 
 ```json
 {
@@ -723,11 +723,11 @@ Một response thành công điển hình (lược bớt):
 }
 ```
 
-Số epoch ở đây minh họa cấu trúc JSON; không dùng để suy giá trị thời điểm từ nội dung bài. Sample value được trả dưới dạng **chuỗi** trong JSON để hỗ trợ biểu diễn các giá trị đặc biệt. Trong Java cần parse cả `NaN`/`+Inf`/`-Inf` và thiếu samples theo ngữ nghĩa UI. `resultType` có thể khác giữa instant query và range query; không ép response bất kỳ thành matrix.
+Epoch numbers here illustrate the JSON structure; do not use them to infer specific timestamps from the text. Sample values are returned as **strings** in JSON to support representing special values. In Java, parse `NaN`/`+Inf`/`-Inf` and missing samples according to UI semantics. `resultType` can differ between instant queries and range queries; do not force arbitrary responses into matrix.
 
-Một HTTP 200 không miễn việc kiểm tra JSON `status`/`errorType`/`error` theo API. Dữ liệu có thể còn warnings/infos tùy version; log chúng ở mức phù hợp và không trả raw query/địa chỉ máy chủ nhạy cảm cho end user.
+An HTTP 200 does not exempt checking JSON `status`/`errorType`/`error` per the API. Responses may also include warnings/infos depending on version; log them appropriately and do not return raw queries or sensitive server addresses to end users.
 
-### 12.2. Java 17 HttpClient gọi Prometheus an toàn theo template
+### 12.2. Java 17 `HttpClient` Calling Prometheus Safely via Templates
 
 ```java
 import java.io.IOException;
@@ -746,7 +746,7 @@ final class PrometheusReader {
 
     PrometheusReader(HttpClient http, URI baseUri) {
         this.http = http;
-        this.baseUri = baseUri; // trusted config, không nhận từ user
+        this.baseUri = baseUri; // trusted config, not user-supplied
     }
 
     String queryRequestRate(
@@ -775,9 +775,9 @@ final class PrometheusReader {
             )
             """.formatted(service);
 
-        // Vì query_range gồm cả mốc end nếu có evaluation ở đó,
-        // API gọi này tự định nghĩa end là mốc evaluation cuối,
-        // không quảng cáo end-exclusive cho response thô.
+        // Because query_range includes end if an evaluation lands on it,
+        // this call defines end as the final evaluation timestamp,
+        // without claiming end-exclusivity on the raw response.
         String queryParams =
               "query=" + encode(promql)
             + "&start=" + encode(start.toString())
@@ -811,22 +811,22 @@ final class PrometheusReader {
 }
 ```
 
-**Giới hạn cần nắm:**
+**Limitations to know:**
 
-1. `baseUri` phải là URL được cấu hình và cho phép; không nhận từ user để tránh SSRF.
-2. Truy vấn PromQL được dựng theo **template cố định**, với `service` giới hạn ký tự; không cho client gửi raw PromQL tùy ý.
-3. Code trả raw JSON để minh họa HTTP, **chưa phải adapter hoàn chỉnh**: production cần parse/sanitize và áp max series, max datapoints, response bytes, deadline tổng, error taxonomy.
-4. `HttpRequest.timeout` không thay overall HTTP deadline, retries, queue/pool và thời gian chuyển JSON thành DTO.
-5. Truy vấn có nhiều labels/series trả về có thể rất lớn dù chỉ có 1.441 evaluation timestamps. Cần giới hạn **số series** ngoài **số bước thời gian**.
-6. API này không biến data scrape thành transaction; hai lần query có thể ra dữ liệu khác nhau khi samples mới tới, staleness hoặc recording rules thay đổi.
+1. `baseUri` must be a configured, allowlisted URL; never accept it from users to prevent SSRF.
+2. The PromQL query is built from a **fixed template**, with `service` character-restricted; never allow clients to send arbitrary raw PromQL.
+3. The code returns raw JSON to illustrate HTTP and is **not yet a complete adapter**: production requires parsing/sanitizing and enforcing max series, max datapoints, response bytes, overall deadline, and an error taxonomy.
+4. `HttpRequest.timeout` does not replace an overall HTTP deadline, retries, queue/pool limits, and JSON-to-DTO conversion time.
+5. Queries returning many labels/series can still be huge even with only 1,441 evaluation timestamps. Bound **series count** in addition to **time steps**.
+6. This API does not turn scraped data into transactions; two queries can return different data when new samples arrive, staleness occurs, or recording rules change.
 
-### 12.3. Prometheus không thay kho event nghiệp vụ
+### 12.3. Prometheus Does Not Replace a Business Event Store
 
-Metric `lesson_completions_total{course="c17"}` hữu ích cho alert/trend; nhưng nếu cần liệt kê **ai đã hoàn thành bài nào**, chính xác một lần theo `eventId`, có audit và rollback, cần nguồn event/transaction phù hợp như MongoDB/Cassandra/SQL hoặc event store, không gán `userId` và `eventId` vào nhãn Prometheus.
+The metric `lesson_completions_total{course="c17"}` is useful for alerts/trends; however, if you need to list **who completed which lesson**, exactly once by `eventId`, with audit and rollback, you need an appropriate event/transaction source such as MongoDB/Cassandra/SQL or an event store, not `userId` and `eventId` in Prometheus labels.
 
-## 13. Thiết kế API Java thống nhất: DTO thay vì rò chi tiết engine
+## 13. Designing a Unified Java API: DTOs Instead of Leaking Engine Details
 
-Dù TimescaleDB, InfluxDB và Prometheus khác query language, API phía product có thể trả các DTO thống nhất **khi ý nghĩa số liệu tương thích**:
+Although TimescaleDB, InfluxDB, and Prometheus differ in query languages, a product-facing API can return unified DTOs **when the metric semantics are compatible**:
 
 ```java
 import java.time.Instant;
@@ -860,19 +860,19 @@ record TimeSeriesPage(
 ) {}
 ```
 
-**Hợp đồng đề xuất:**
+**Recommended contract:**
 
-- `metric` được chọn trong một **catalog/allowlist** (loại metric, đơn vị, aggregation hợp lệ).
-- `labels` không phải một map tùy ý từ request; server chỉ chấp nhận tập key/values đã định nghĩa, với tenant từ auth context.
-- `window` có start/end rõ và giới hạn độ dài theo loại metric, retention và quyền.
-- `aggregation` phải có kiểu phù hợp: mean/min/max cho gauge, rate/increase cho counter, count cho event.
-- `points` giới hạn số lượng và bytes, có mốc bucket UTC và metadata quality.
-- `nextCursor` chỉ có ý nghĩa khi API **thật sự có cơ chế pagination**; không giả cursor cho một query chỉ trả aggregate 288 điểm.
-- `sampleCount` có thể không khả dụng hoặc có ý nghĩa khác tùy backend; không invent giá trị nếu backend chưa trả.
+- `metric` is selected from a **catalog/allowlist** (metric type, unit, valid aggregations).
+- `labels` is not an arbitrary map from the request; the server accepts only defined key/values, with tenant taken from the auth context.
+- `window` has explicit start/end and duration limits per metric type, retention, and permissions.
+- `aggregation` must match the metric type: mean/min/max for gauges, rate/increase for counters, count for events.
+- `points` is bounded in count and bytes, with UTC bucket timestamps and quality metadata.
+- `nextCursor` is meaningful only when the API **actually supports pagination**; do not fake a cursor for a query returning only 288 aggregated points.
+- `sampleCount` may be unavailable or have different semantics depending on the backend; do not invent a value if the backend does not return one.
 
-### 13.1. Validation trước query
+### 13.1. Pre-Query Validation
 
-Ví dụ request:
+Example request:
 
 ```json
 {
@@ -885,318 +885,319 @@ Ví dụ request:
 }
 ```
 
-Hãy xác minh:
+Verify:
 
-1. Người dùng có quyền xem device `d42` trong tenant từ auth context.
-2. Metric có tồn tại trong catalog và device có quyền đọc.
-3. `end > start`, và khoảng thời gian không vượt retention/chính sách.
-4. `resolutionSeconds` trong dải cho phép; không cho `resolution=1ms` trên 1 năm.
-5. Số điểm mong muốn ≈ `ceil(duration/resolution)` nằm dưới max datapoints.
-6. Số series (nếu query wildcard) nằm dưới max series và memory.
-7. Aggregation/đơn vị phù hợp loại metric; tránh cộng gauge hoặc lấy mean counter raw.
-8. Độ mới/consistency và missing-data policy được công bố.
+1. The user is authorized to view device `d42` within the tenant from the auth context.
+2. The metric exists in the catalog and the device is readable.
+3. `end > start`, and the time range does not exceed retention/policy limits.
+4. `resolutionSeconds` is within the allowed band; do not allow `resolution=1ms` over 1 year.
+5. Expected point count ≈ `ceil(duration/resolution)` is below max datapoints.
+6. Series count (if wildcard query) is below max series and memory limits.
+7. Aggregation/unit match the metric type; avoid summing gauges or averaging raw counters.
+8. Freshness/consistency and missing-data policy are documented.
 
-### 13.2. Phép đo là API, không chỉ là tên field
+### 13.2. Measurements Are an API, Not Just Field Names
 
-Một metric catalog tối thiểu có thể ghi:
+A minimal metric catalog might record:
 
-| Metric | Loại | Unit | Label keys cho phép | Aggregations |
+| Metric | Type | Unit | Allowed Label Keys | Aggregations |
 | --- | --- | --- | --- | --- |
 | `device_temperature` | gauge | °C | tenant, device, site | avg/min/max/last |
 | `http_requests_total` | counter | requests | service, region, status | rate/increase |
 | `lesson_completed_event` | event | events | tenant, course | count |
 | `cpu_usage_percent` | gauge | % | cluster, node | avg/max |
-| `request_latency` | histogram | seconds | service, route-template | p50/p95/p99 theo histogram semantics |
+| `request_latency` | histogram | seconds | service, route-template | p50/p95/p99 per histogram semantics |
 
-Có catalog giúp tránh người dùng chọn metric tùy ý tạo query quá rộng, lẫn lộn unit hoặc truy cập series chứa nhãn ngoài quyền.
+Having a catalog prevents users from choosing arbitrary metrics to issue overly broad queries, mixing units, or accessing series with unauthorized labels.
 
-## 14. Lựa chọn độ phân giải: số điểm trên biểu đồ không phải số raw samples
+## 14. Choosing Resolution: Chart Points Are Not Raw Samples
 
-Với một thiết bị gửi mỗi 10 giây:
+With a device sending every 10 seconds:
 
-- Một giờ có khoảng 360 samples.
-- Một ngày có khoảng 8.640 samples.
-- 30 ngày có khoảng 259.200 samples.
+- One hour has about 360 samples.
+- One day has about 8,640 samples.
+- 30 days have about 259,200 samples.
 
-Nếu biểu đồ hiển thị tối đa 1.000 pixel ngang, không nhất thiết cần trả 259.200 điểm cho một device. Có thể chọn buckets 5 phút hoặc 15 phút và trả count/min/max/avg để giữ thông tin quan trọng. Nhưng **downsampling mất thông tin**: một spike nhiệt độ trong 1 phút có thể bị mean 15 phút che đi. Với cảnh báo vượt ngưỡng, cần giữ `max` hoặc raw window phù hợp.
+If a chart displays at most 1,000 horizontal pixels, returning 259,200 points for one device is unnecessary. You can pick 5-minute or 15-minute buckets and return count/min/max/avg to preserve essential information. However, **downsampling loses information**: a 1-minute temperature spike can be masked by a 15-minute mean. For threshold alerts, keep `max` or an appropriate raw window.
 
-### 14.1. Ước lượng số điểm trả về
+### 14.1. Estimating Returned Point Count
 
-Đặt:
+Let:
 
-- `W` = độ dài cửa sổ tính bằng giây.
-- `r` = độ phân giải bucket tính bằng giây.
-- `S` = số series được phép trả.
+- `W` = window length in seconds.
+- `r` = bucket resolution in seconds.
+- `S` = number of allowed series returned.
 
-Ước lượng số điểm:
+Estimated point count:
 
 \[
 P \approx S \cdot \left\lceil \frac{W}{r} \right\rceil
 \]
 
-Ví dụ 20 devices × 24 giờ × độ phân giải 5 phút:
+Example: 20 devices × 24 hours × 5-minute resolution:
 
 \[
 P \approx 20 \times \frac{86\,400}{300} = 5\,760
 \]
 
-Đó mới là **số điểm kết quả**, chưa tính số raw samples phải đọc, bytes series metadata và thời gian aggregate. Nếu cho phép 50.000 devices cùng lúc, kết quả có thể lên tới 14,4 triệu điểm ở cùng độ phân giải — không phù hợp với đa số HTTP dashboard.
+That is only the **number of output points**, not counting raw samples scanned, series metadata bytes, and aggregation time. If 50,000 devices were allowed simultaneously, the result could reach 14.4 million points at the same resolution—unsuitable for most HTTP dashboards.
 
-### 14.2. Cơ chế chọn resolution tự động
+### 14.2. Automatic Resolution Selection
 
-API có thể chọn độ phân giải từ tập:
+The API can select a resolution from the set:
 
 ```text
 1m, 5m, 15m, 1h, 1d
 ```
 
-với điều kiện `numberOfBuckets × maxSeries ≤ responsePointBudget`. Nhưng phải để người dùng biết resolution thực được chọn; không âm thầm trả điểm 1 giờ khi UI nhãn là mỗi phút. Nếu cần so sánh nhiều series, các bucket phải có cùng ranh giới và timezone semantics.
+subject to `numberOfBuckets × maxSeries ≤ responsePointBudget`. However, users must be informed of the actual resolution chosen; never silently return 1-hour points when the UI labels them per minute. If comparing multiple series, buckets must share the same boundaries and timezone semantics.
 
-### 14.3. Không downsample bất kỳ metric thành một scalar
+### 14.3. Do Not Downsample Every Metric into a Scalar
 
-Histogram latency có thể cần buckets/native histogram data để tái tính percentile đúng; không thể lấy `avg(p95)` của 10 instance rồi gọi là global p95. Counter cần rate/increase xử lý reset, không lấy mean các giá trị tích lũy. Event count cần loại trùng theo event ID ở nguồn nếu at-least-once delivery.
+Latency histograms may require buckets/native histogram data to recompute percentiles accurately; you cannot take `avg(p95)` across 10 instances and call it a global p95. Counters need reset-aware rate/increase rather than averaging cumulative values. Event counts require deduplication by event ID at the source under at-least-once delivery.
 
-## 15. Ingest: event-time, retry, dedupe và dữ liệu đến muộn
+## 15. Ingest: Event-Time, Retry, Dedupe, and Late-Arriving Data
 
-Một thiết bị có thể phát lại event sau khi mạng khôi phục. Nếu service nhận hai lần cùng payload, kết quả lưu phụ thuộc key/engine:
+A device may replay events after network recovery. If the service receives the same payload twice, the stored result depends on the key/engine:
 
-| Engine | Điều cần xác minh khi replay |
+| Engine | What to Verify on Replay |
 | --- | --- |
-| **TimescaleDB** | Có PK/unique constraint chứa khóa event cần dedupe? `INSERT ... ON CONFLICT` có policy đúng? |
-| **InfluxDB 2.x** | Điểm có cùng measurement/tag set/timestamp và field keys có thể hợp nhất/ghi đè theo semantics của engine; không coi đây là exactly-once cho mọi payload |
-| **Prometheus** | Samples thường đến qua scrape/remote-write; duplicate/out-of-order timestamps có quy tắc ingest riêng theo receiver/version |
-| **Cassandra** | Partition/time bucket, timestamp và TTL/tombstone semantics cần xét khi replay |
-| **MongoDB time series** | Cần kiểm tra khả năng unique/dedup trên schema/collection theo version, không giả index tùy ý luôn hỗ trợ |
-| **Redis cache** | Retry ghi cache có thể làm bản cũ thắng bản mới nếu không dùng version/checkpoint |
+| **TimescaleDB** | Does a PK/unique constraint cover the event key needed for dedupe? Does `INSERT ... ON CONFLICT` have the right policy? |
+| **InfluxDB 2.x** | Points with the same measurement/tag set/timestamp and field keys may merge/overwrite per engine semantics; do not assume exactly-once for every payload |
+| **Prometheus** | Samples usually arrive via scrape/remote-write; duplicate/out-of-order timestamps follow receiver/version-specific ingest rules |
+| **Cassandra** | Partition/time bucket, timestamp, and TTL/tombstone semantics must be evaluated on replay |
+| **MongoDB time series** | Check unique/dedup capabilities on the schema/collection by version; do not assume arbitrary indexes are always supported |
+| **Redis cache** | Retried cache writes can let an older version overwrite a newer one without versions/checkpoints |
 
-### 15.1. Khác biệt giữa event ID và series identity
+### 15.1. Difference Between Event ID and Series Identity
 
-`eventId=e900` giúp phân biệt **hai lần gửi cùng sự kiện**. Nó không nhất thiết phải là **tag** của time series. Trong PostgreSQL/TimescaleDB có thể lưu event ID làm cột và tạo ràng buộc trong phạm vi keys; trong InfluxDB 2.x cần thiết kế khả năng đối soát/idempotency ngoài đường ghi raw point khi muốn exactly-once semantics; với Prometheus không dùng event ID thành label.
+`eventId=e900` distinguishes **two transmissions of the same event**. It does not necessarily have to be a **tag** on the time series. In PostgreSQL/TimescaleDB, you can store event ID as a column and enforce constraints within key scope; in InfluxDB 2.x, design reconciliation/idempotency outside the raw point write path if exactly-once semantics are required; in Prometheus, never turn event ID into a label.
 
-### 15.2. Dữ liệu đến muộn và bucket bị thay đổi
+### 15.2. Late-Arriving Data and Mutated Buckets
 
 ```text
-T0: 10:00 bucket được tính từ các điểm đã nhận.
-T1: 10:04 dashboard đã đọc mean của 10:00–10:05.
-T2: 10:07 event observed_at=10:02 mới tới.
-T3: Mean của 10:00–10:05 cần tính lại hoặc đánh dấu finality.
+T0: 10:00 bucket is computed from received points.
+T1: 10:04 dashboard reads the mean of 10:00–10:05.
+T2: 10:07 event with observed_at=10:02 arrives late.
+T3: Mean of 10:00–10:05 needs recomputation or finality marking.
 ```
 
-Nếu dashboard cần số liệu **gần thời gian thực**, chấp nhận bucket gần hiện tại là provisional. Nếu báo cáo phải chính xác, dùng watermark/late-arrival window, recompute/refresh aggregate theo engine và checkpoint, không giả bucket đã đóng là bất biến khi còn event tới muộn.
+If a dashboard needs **near-real-time** numbers, treat recent buckets as provisional. If reports must be exact, use watermarks/late-arrival windows, engine-appropriate aggregate recomputation/refresh, and checkpoints; do not assume a closed bucket is immutable while late events can still arrive.
 
-### 15.3. Đồng hồ thiết bị lệch
+### 15.3. Device Clock Skew
 
-Không chấp nhận mọi timestamp từ client vô điều kiện:
+Do not accept arbitrary timestamps from clients unconditionally:
 
-- Timestamp quá xa tương lai có thể khiến điểm nằm ngoài dashboard và làm hỏng cảnh báo.
-- Timestamp quá cũ có thể nằm ngoài retention hoặc chèn sửa một báo cáo đã chốt.
-- Sensor mất GPS/NTP có thể phát dữ liệu sai ngày.
-- Hai point khác nhau có thể có cùng timestamp; cần định nghĩa tie-break/event ID/dedupe.
-- Ingestion nên lưu observed_at, received_at và quality khi sản phẩm cần kiểm toán.
+- Timestamps too far in the future can place points outside the dashboard and break alerts.
+- Timestamps too old can fall outside retention or alter a finalized report.
+- Sensors losing GPS/NTP can emit data with the wrong date.
+- Two distinct points can share the same timestamp; define tie-breakers/event ID/dedupe.
+- Ingestion should record `observed_at`, `received_at`, and `quality` when auditability is required.
 
-Một policy có thể là từ chối, đưa vào quarantine, hoặc chấp nhận kèm quality flag tùy nghiệp vụ; không thay observed_at bằng ingest time mà không ghi nhận bản gốc nếu phải tra cứu lịch sử.
+A policy may reject, quarantine, or accept with a quality flag depending on business rules; do not replace `observed_at` with ingest time without preserving the original if historical lookup is needed.
 
-## 16. Retention, nén và aggregate không thể thay thế nhau
+## 16. Retention, Compression, and Aggregation Are Not Interchangeable
 
-Một kho time-series thường lưu:
+A time-series store typically keeps:
 
-1. **Raw samples** cho thời gian ngắn, ví dụ 30 ngày.
-2. **Rollup/downsample** 5 phút cho vài tháng.
-3. **Tổng hợp ngày/tuần** cho báo cáo năm.
-4. **Archive** hoặc xóa theo yêu cầu dữ liệu/quy định.
+1. **Raw samples** for a short period, e.g., 30 days.
+2. **5-minute rollups/downsamples** for several months.
+3. **Daily/weekly summaries** for annual reporting.
+4. **Archive** or deletion per data/regulatory requirements.
 
-Ví dụ một chính sách minh họa:
+An illustrative policy:
 
-| Tầng dữ liệu | Độ phân giải | Retention | Use case |
+| Data Tier | Resolution | Retention | Use Case |
 | --- | --- | --- | --- |
-| Raw | 10 giây | 30 ngày | Điều tra sensor, chi tiết lỗi |
-| Rollup | 5 phút | 180 ngày | Dashboard 6 tháng |
-| Daily summary | 1 ngày | 3 năm | Trend/báo cáo |
-| Event log chuẩn | Theo event | Theo nghiệp vụ/pháp lý | Replay, audit hoặc tái tạo projection |
+| Raw | 10 seconds | 30 days | Sensor investigation, error detail |
+| Rollup | 5 minutes | 180 days | 6-month dashboard |
+| Daily summary | 1 day | 3 years | Trends/reporting |
+| Authoritative event log | Per event | Per business/legal policy | Replay, audit, or rebuilding projections |
 
-**Retention** quy định khi nào dữ liệu không còn cần được giữ trong một tầng; **compression/columnar storage** giảm dung lượng/chi phí đọc; **downsampling** chuyển nhiều sample thành ít điểm hơn theo phép toán. Ba cơ chế **không tương đương**.
+**Retention** governs how long data is kept in a tier; **compression/columnar storage** reduces storage size/read cost; **downsampling** turns many samples into fewer points via mathematical aggregation. These three mechanisms are **not equivalent**.
 
-### 16.1. TimescaleDB: chunk lifecycle
+### 16.1. TimescaleDB: Chunk Lifecycle
 
-TimescaleDB có cơ chế hypertable chunks, retention policies, compression/columnstore và continuous aggregates theo phiên bản, nhưng cú pháp/đặc tính thay đổi theo version/edition. Khi thiết kế:
+TimescaleDB provides hypertable chunks, retention policies, compression/columnstore, and continuous aggregates depending on version, though syntax and capabilities vary by version/edition. When designing:
 
-- Chọn chunk interval phù hợp thời gian và kích thước ingest.
-- Đảm bảo dashboard sử dụng time predicate để pruning chunk.
-- Chạy aggregate/refresh theo độ trễ event thực tế.
-- Duy trì raw đủ lâu cho sửa số liệu/backfill.
-- Chỉ xóa/drop chunk sau khi hiểu backup, legal hold và dependency của rollups.
+- Choose a chunk interval suited to time span and ingest volume.
+- Ensure dashboards use time predicates for chunk pruning.
+- Run aggregate/refresh jobs aligned with actual event lateness.
+- Keep raw data long enough for corrections/backfills.
+- Drop chunks only after understanding backups, legal holds, and rollup dependencies.
 
-Đừng copy các lệnh retention/compression từ một version không khớp rồi chạy trên production. Một job retention/DDL có thể xóa dữ liệu thật; cần backup/test và quy trình phê duyệt riêng.
+Do not copy retention/compression commands from a mismatched version and run them in production. A retention/DDL job can delete real data; test/backup and a separate approval process are required.
 
-### 16.2. InfluxDB buckets và retention
+### 16.2. InfluxDB Buckets and Retention
 
-InfluxDB 2.x tổ chức data bằng bucket với retention policy; đo write/query qua đúng bucket và organization. Nếu dữ liệu đến muộn nằm ngoài retention, có thể bị loại/không còn tồn tại theo policy. Cần biết retention của bucket trước khi hứa endpoint có thể trả “toàn bộ năm trước”.
+InfluxDB 2.x organizes data into buckets with retention policies; target writes/queries to the right bucket and organization. If late-arriving data falls outside retention, it may be dropped/absent per policy. Know the bucket's retention before promising an endpoint can return "the entire previous year".
 
-**Đừng đặt bucket 30 ngày rồi yêu cầu một query 365 ngày trả raw samples đầy đủ.** Nếu cần một năm, phải có rollup bucket/source archive và policy query chọn tầng dữ liệu.
+**Do not configure a 30-day bucket and expect a 365-day query to return full raw samples.** If a year is required, you need a rollup bucket/source archive and a query policy that selects the appropriate tier.
 
-### 16.3. Prometheus retention và recording rules
+### 16.3. Prometheus Retention and Recording Rules
 
-Prometheus thường lưu local TSDB theo retention time/size; recording rules tính sẵn series tổng hợp để giảm chi phí query lặp và giúp dashboard ổn định. Nhưng:
+Prometheus typically stores local TSDB data up to a time/size retention limit; recording rules precompute aggregated series to reduce repeated query cost and stabilize dashboards. However:
 
-- Recording rule tạo series mới và có thêm cardinality/storage.
-- Rule evaluation có độ trễ và phụ thuộc tính sẵn có của input samples.
-- Retention local có thể ngắn; truy vấn 1 năm cần remote storage/federation/long-term solution được cấu hình, không giả server có dữ liệu.
-- Một recorded `rate` không thay nguồn event nghiệp vụ cho audit exactly-once.
+- Recording rules create new series and add cardinality/storage.
+- Rule evaluation has latency and depends on input sample availability.
+- Local retention may be short; querying 1 year requires configured remote storage/federation/long-term solutions rather than assuming the server holds the data.
+- A recorded `rate` does not replace an authoritative business event source for exactly-once audit.
 
-Trước khi xóa raw, hãy xác định liệu rollup đã có thể tái tính các câu hỏi tương lai; một mean duy nhất không giữ được min/max/quantiles/events để phân tích lại.
+Before deleting raw data, verify whether rollups can still answer future questions; a single mean does not preserve min/max/quantiles/events for re-analysis.
 
-## 17. Truy vấn nhiều series: fan-out và “cardinality × time” là ngân sách
+## 17. Multi-Series Queries: Fan-Out and "Cardinality × Time" Are a Budget
 
-Giả sử một dashboard chọn `device_temperature` của 5.000 device trong một năm, độ phân giải một phút:
+Suppose a dashboard selects `device_temperature` for 5,000 devices over one year at 1-minute resolution:
 
 ```text
-5.000 series
-× 365 ngày
-× 1.440 phút/ngày
-= 2.628.000.000 điểm kết quả lý thuyết
+5,000 series
+× 365 days
+× 1,440 minutes/day
+= 2,628,000,000 theoretical output points
 ```
 
-Ngay cả nếu engine có thể aggregate, trả hàng tỷ điểm qua HTTP là không thực tế. Giải pháp không phải chỉ nâng timeout lên 5 phút. Hãy thay đổi **phạm vi và output**:
+Even if the engine could aggregate them, returning billions of points over HTTP is impractical. The solution is not merely raising timeouts to 5 minutes. Change **scope and output**:
 
-1. Dashboard tổng quan: aggregate theo site/tenant/region và hiển thị số điểm hữu hạn.
-2. Drill-down: cho phép chọn một hoặc vài device khi cần chi tiết.
-3. Cửa sổ dài: dùng rollup/bucket lớn, không trả raw 10 giây suốt một năm.
-4. Export lớn: job nền có checkpoint, giới hạn tải và lưu thành file/stream có quyền truy cập.
-5. High-cardinality labels: phân tích series count/churn, không group theo mọi user/event.
-6. Giới hạn request: `maxSeries`, `maxTimeRange`, `maxDatapoints`, `maxQueryCost` và concurrency.
+1. Overview dashboard: aggregate by site/tenant/region and display a bounded number of points.
+2. Drill-down: allow selecting one or a few devices when detail is needed.
+3. Long windows: use rollups/coarser buckets rather than 10-second raw data for a whole year.
+4. Large exports: checkpointed background jobs with rate limits saving to an access-controlled file/stream.
+5. High-cardinality labels: analyze series count/churn; do not group by every user/event.
+6. Request limits: `maxSeries`, `maxTimeRange`, `maxDatapoints`, `maxQueryCost`, and concurrency caps.
 
-### 17.1. Cảnh báo “aggregation quá muộn”
+### 17.1. Warning on "Late Aggregation"
 
-Trong SQL, một query như `WHERE tenant_id=? AND ts >=...` rồi `GROUP BY device` có thể vẫn đọc điểm của **mọi device** trong tenant để tạo aggregate. Trong PromQL, `sum by(region)` có thể reduce số series output nhưng engine vẫn phải xử lý các series input theo label selector. Trong Flux, `group()` có thể làm dữ liệu từ rất nhiều tag sets thành một tập aggregation lớn.
+In SQL, a query like `WHERE tenant_id=? AND ts >=...` followed by `GROUP BY device` may still read points for **every device** in the tenant to build the aggregate. In PromQL, `sum by(region)` reduces output series count, but the engine still processes all input series matching the selector. In Flux, `group()` can merge data from many tag sets into a large aggregation set.
 
-**Ít điểm đầu ra không đồng nghĩa ít dữ liệu đầu vào.** Cần đo read bytes, rows scanned, samples processed, query latency và memory chứ không chỉ `response.items.size()`.
-## 18. Lỗi, timeout và partial results: không biến “không có điểm” thành “hệ thống hỏng”
+**Fewer output points do not mean less input data.** Measure read bytes, rows scanned, samples processed, query latency, and memory—not just `response.items.size()`.
 
-Trong truy vấn time-series, `0`, `null`, **không có sample**, **truy vấn chưa hoàn tất** và **lỗi backend** là những trạng thái khác nhau:
+## 18. Errors, Timeouts, and Partial Results: Do Not Turn "No Points" into "Broken System"
 
-| Tình huống | Ý nghĩa | Hành vi API nên có |
+In time-series queries, `0`, `null`, **no samples**, **incomplete query**, and **backend error** are distinct states:
+
+| Situation | Meaning | Desired API Behavior |
 | --- | --- | --- |
-| Query trả đủ 288 buckets | Có dữ liệu theo hợp đồng resolution | Trả DTO với unit và quality |
-| Bucket không có sample | Thiếu phép đo trong khoảng đó | Trả null/gap hoặc policy interpolation đã công bố |
-| Một series không còn tồn tại | Không có series khớp labels tại thời điểm/query window | Trả empty set, không tự coi là thiết bị hỏng |
-| Query kết thúc vì max rows/series | Hết ngân sách, dữ liệu có thể còn | Partial/truncated metadata hoặc cursor phù hợp |
-| PostgreSQL/JDBC timeout | Chưa hoàn tất trong thời hạn | Phân loại timeout, giảm scope, retry nếu an toàn |
-| InfluxDB query timeout/overload | Backend không trả đủ | Không trả dữ liệu thiếu như kết quả đầy đủ |
-| Prometheus HTTP 422 | PromQL/input không hợp lệ | Sửa query/validation, không retry y nguyên |
-| Prometheus HTTP 503 hoặc timeout | Backend quá tải/tạm lỗi | Retry hữu hạn hoặc degraded theo SLO |
-| Dữ liệu projection trễ | Query hợp lệ nhưng chưa có event mới | Trả freshness/lag nếu sản phẩm yêu cầu |
-| Late arrival đổi bucket cũ | Điểm aggregate đã từng hiển thị thay đổi | Đánh dấu số liệu có thể được điều chỉnh lại |
-| Ghi đã xử lý nhưng mất ACK | Outcome có thể chưa rõ | Dedupe/version, đối soát trước retry |
-| Lỗi quyền truy cập tenant/bucket | Không được phép đọc hoặc ghi | Trả lỗi quyền; không fallback sang tenant khác |
+| Query returns all 288 buckets | Data present per resolution contract | Return DTO with unit and quality |
+| Bucket has no samples | Measurements missing in that interval | Return null/gap or documented interpolation policy |
+| A series does not exist | No series matches labels in the window | Return empty set, do not assume device failure |
+| Query hits max rows/series | Budget exhausted, more data may exist | Partial/truncated metadata or appropriate cursor |
+| PostgreSQL/JDBC timeout | Did not finish within deadline | Classify timeout, narrow scope, retry if safe |
+| InfluxDB query timeout/overload | Backend returned incomplete data | Do not present partial data as complete |
+| Prometheus HTTP 422 | Invalid PromQL/input | Fix query/validation; do not retry verbatim |
+| Prometheus HTTP 503 or timeout | Backend overloaded/transient failure | Bounded retry or degraded mode per SLO |
+| Delayed projection data | Valid query but recent events absent | Return freshness/lag if product requires |
+| Late arrival changes old bucket | Previously displayed aggregate changed | Indicate numbers may be restated |
+| Write processed but ACK lost | Outcome may be unknown | Dedupe/version, reconcile before retry |
+| Tenant/bucket permission error | Not authorized to read or write | Return permission error; never fall back to another tenant |
 
-### 18.1. Một retry có thể tăng tải lên hệ thống đang chậm
+### 18.1. A Retry Can Increase Load on an Already Slow System
 
-Các query đọc thuần thường **không có side effect**, nên retry có thể được xem xét khi lỗi tạm thời. Nhưng đọc 10 triệu samples lần thứ hai vẫn tiêu CPU, memory và I/O, có thể làm sự cố quá tải nặng hơn. Retry policy cần:
+Pure read queries usually have **no side effects**, so retries can be considered on transient errors. However, scanning 10 million samples a second time still consumes CPU, memory, and I/O, potentially worsening an overload incident. A retry policy needs:
 
-- Tổng số attempts hữu hạn, ví dụ tối đa hai khi còn deadline.
-- Exponential backoff + jitter thay vì retry dồn dập.
-- Bulkhead và số query đồng thời tối đa theo operation class.
-- Retry chỉ lỗi có khả năng transient; không retry query validation sai hoặc không có quyền.
-- Không nới time window một cách âm thầm khi không có dữ liệu.
-- Không tự dùng dữ liệu cache cũ cho kết quả mang nhãn “real-time” nếu freshness không đạt.
+- Bounded total attempts, e.g., at most two within the remaining deadline.
+- Exponential backoff + jitter instead of immediate tight retries.
+- Bulkheads and max concurrent queries per operation class.
+- Retries only for likely transient errors; never retry invalid query validation or permission errors.
+- Never silently widen the time window when data is absent.
+- Never serve stale cached data labeled as "real-time" when freshness is not met.
 
-Nếu query là export lớn, có thể chia thành nhiều khoảng thời gian có checkpoint và replay từng khoảng. Điều này khác với gửi lại **cả năm dữ liệu** sau một timeout ở page cuối.
+If a query is a large export, split it into checkpointed time chunks and replay per chunk. That differs from re-sending **an entire year of data** after a timeout on the last page.
 
-### 18.2. Timeout mỗi lần gọi khác deadline API
+### 18.2. Per-Call Timeout Differs from API Deadline
 
 ```text
-HTTP request SLO/deadline:          1.200 ms
-Validation/auth + query build:        80 ms
-Pool/queue allowance:                 70 ms
-Backend queries + retry budget:      800 ms
-Transform/serialize DTO:             150 ms
-Safety margin:                       100 ms
+HTTP request SLO/deadline:          1,200 ms
+Validation/auth + query build:         80 ms
+Pool/queue allowance:                  70 ms
+Backend queries + retry budget:       800 ms
+Transform/serialize DTO:              150 ms
+Safety margin:                        100 ms
 ```
 
-Một backend query dùng timeout 2 giây đã vượt tổng budget 1,2 giây. Nếu cần tải nhiều chunks/series hoặc phải gọi backend hai lần, mọi lượt phải nằm trong **deadline còn lại**. Timeout ở client có thể kết thúc việc đợi response nhưng không chứng minh mọi computation phía server đã ngừng ngay lập tức.
+A backend query with a 2-second timeout already exceeds a 1.2-second total budget. If multiple chunks/series must be fetched or the backend is called twice, every attempt must stay within the **remaining deadline**. A client-side timeout stops waiting for a response but does not prove server-side computation stopped immediately.
 
-### 18.3. Backpressure cho ingest và query là hai luồng riêng
+### 18.3. Ingest and Query Backpressure Are Separate Flows
 
-Ingestion của 50.000 sensor gửi điểm/10 giây tạo trung bình 5.000 điểm/giây; trong một ngày:
+Ingesting 50,000 sensors sending one point every 10 seconds produces an average of 5,000 points/second; in one day:
 
 \[
-50\,000 / 10 \times 86\,400 = 432\,000\,000 \text{ điểm}
+50\,000 / 10 \times 86\,400 = 432\,000\,000 \text{ points}
 \]
 
-Con số còn tăng nếu một thiết bị gửi nhiều measurements/fields. Cần capacity planning cho batch, partition/chunks, nhãn, retention, nén và query concurrent. Nếu queue backlog tăng, phải đo ingest lag và có retry/dead-letter/quarantine hợp lý; đừng chỉ tăng throughput writer bằng cách bỏ validation và event ID.
+The number rises further if one device sends multiple measurements/fields. Capacity planning is required for batching, partitions/chunks, labels, retention, compression, and concurrent queries. If queue backlog grows, measure ingest lag and apply appropriate retries/dead-letter/quarantine; do not boost writer throughput by stripping validation and event IDs.
 
-Một hệ thống có thể ingest thành công 99% nhưng dashboard vẫn chậm vì truy vấn wildcard trên nhiều series. Bảo vệ **đường ingest** và **đường query** bằng concurrency budgets khác nhau.
+A system can succeed at 99% of ingests while dashboards remain slow due to multi-series wildcard queries. Protect the **ingest path** and **query path** with separate concurrency budgets.
 
-## 19. Observability: đo số series, samples, buckets và freshness
+## 19. Observability: Measure Series, Samples, Buckets, and Freshness
 
-Không thể tối ưu TSDB chỉ nhìn p95 HTTP. Một query có thể trả 300 điểm sau aggregate nhưng phải đọc hàng trăm triệu raw samples.
+You cannot optimize a TSDB by looking only at HTTP p95. A query can return 300 aggregated points while scanning hundreds of millions of raw samples.
 
-| Metric / log được chuẩn hóa | Câu hỏi trả lời |
+| Normalized Metric / Log | Question Answered |
 | --- | --- |
-| `queryLatencyP50/P95/P99` theo operation | Endpoint nào chậm và ở độ phân giải nào? |
-| `queryWindowSeconds` | Người dùng đang đòi cửa sổ dài bao nhiêu? |
-| `selectedSeriesCount` | Có bao nhiêu series thật sự tham gia query? |
-| `returnedDatapoints` | Bao nhiêu điểm sau aggregation? |
-| `rawSamplesScanned/processed` nếu engine hỗ trợ | Chi phí thực trước khi downsample? |
-| `dbReadBytes`, query execution time | Có full scan hay chunk pruning hoạt động? |
-| `cardinalityByMetric` | Metric nào sinh nhiều series? |
-| `seriesChurn` | Nhãn nào thay giá trị liên tục? |
-| `ingestRate`/`writeFailures` | Hệ thống đang nhận bao nhiêu điểm/s? |
-| `ingestLagSeconds` | Event time và ingest time đang lệch bao lâu? |
-| `lateEventCount` | Bao nhiêu bucket cũ có thể cần recompute? |
-| `bucketMissingRatio` | Dữ liệu có đủ sample để trả kết luận đáng tin không? |
-| `retentionCoverage`/`rollupCoverage` | Query lịch sử có đúng tầng dữ liệu cần thiết? |
-| `queryTimeouts` và `retryAttempts` | Có đang tăng tải bởi retry không? |
-| `projectionCheckpointLag` | Read model chậm hơn source of truth bao nhiêu? |
-| `responseBytes` và `memoryPressure` | API có trả quá nhiều series/points không? |
+| `queryLatencyP50/P95/P99` by operation | Which endpoint is slow and at which resolution? |
+| `queryWindowSeconds` | How long a window are users requesting? |
+| `selectedSeriesCount` | How many series actually participated in the query? |
+| `returnedDatapoints` | How many points after aggregation? |
+| `rawSamplesScanned/processed` if engine exposes it | Actual cost before downsampling? |
+| `dbReadBytes`, query execution time | Full scan or working chunk pruning? |
+| `cardinalityByMetric` | Which metric generates many series? |
+| `seriesChurn` | Which labels change values continuously? |
+| `ingestRate`/`writeFailures` | How many points/sec is the system receiving? |
+| `ingestLagSeconds` | How far apart are event time and ingest time? |
+| `lateEventCount` | How many old buckets may need recomputation? |
+| `bucketMissingRatio` | Does data have enough samples for reliable conclusions? |
+| `retentionCoverage`/`rollupCoverage` | Do historical queries hit the intended data tier? |
+| `queryTimeouts` and `retryAttempts` | Are retries amplifying load? |
+| `projectionCheckpointLag` | How far behind the source of truth is the read model? |
+| `responseBytes` and `memoryPressure` | Is the API returning too many series/points? |
 
-**Không dùng raw `deviceId`/`userId`/`eventId` làm nhãn của chính hệ thống monitoring** nếu gây cardinality bùng nổ. Dùng nhóm metric theo route/template, loại query và bucket độ dài cửa sổ; log chi tiết đã ẩn danh/làm sạch ở nơi có quyền truy cập phù hợp.
+**Do not use raw `deviceId`/`userId`/`eventId` as labels in your own monitoring system** if doing so causes cardinality explosion. Group metrics by route/template, query type, and window-length bucket; store anonymized/sanitized detail logs with proper access control.
 
-### 19.1. Câu hỏi khi `p99` tăng
+### 19.1. Questions When `p99` Spikes
 
-| Triệu chứng | Điều cần kiểm tra |
+| Symptom | What to Check |
 | --- | --- |
-| Chậm khi chọn một device nhưng time range một năm | Chunk pruning, rollup, retention, số điểm raw |
-| Chậm khi query mọi device một ngày | Series fan-out, high-cardinality group, aggregation sớm/muộn |
-| PromQL báo quá nhiều samples | Label selector rộng, subquery/step nhỏ, recording rules |
-| Flux tạo rất nhiều tables | Group keys/tag sets nhiều, query chưa lọc measurement/field/device |
-| SQL `EXPLAIN` quét nhiều chunks | Thiếu time predicate/index, planner/statistics |
-| Biểu đồ có “0” bất thường | Missing sample bị ép thành zero? |
-| Lệch số liệu sau backfill | Event-time vs ingest-time, bucket refresh, duplicates |
-| Timeout tăng khi load spike | Pool/queue, backend capacity, retry amplification |
-| Dữ liệu dashboard cũ dù nguồn có event mới | Ingest queue, projector lag, caching, scrape delay |
-| Dung lượng tăng dù retention ngắn | Index/series cardinality, compression/retention jobs và backup |
+| Slow when selecting one device over a 1-year range | Chunk pruning, rollups, retention, raw point count |
+| Slow when querying all devices for one day | Series fan-out, high-cardinality group-by, early/late aggregation |
+| PromQL reports too many samples | Broad label selector, subquery/small step, recording rules |
+| Flux produces very many tables | Many group keys/tag sets, query missing measurement/field/device filter |
+| SQL `EXPLAIN` scans many chunks | Missing time predicate/index, planner/statistics |
+| Chart shows unexpected `0`s | Missing samples coerced to zero? |
+| Numbers mismatch after backfill | Event-time vs ingest-time, bucket refresh, duplicates |
+| Timeouts rise during load spikes | Pool/queue saturation, backend capacity, retry amplification |
+| Dashboard shows stale data despite new source events | Ingest queue, projector lag, caching, scrape delay |
+| Storage grows despite short retention | Index/series cardinality, compression/retention jobs, and backups |
 
-## 20. Kiểm thử chức năng, tích hợp và hiệu năng
+## 20. Functional, Integration, and Performance Testing
 
-Bảng test dưới tách **ngữ nghĩa dữ liệu** khỏi **chi phí thực thi**:
+The test table below separates **data semantics** from **execution cost**:
 
-| Test | Dữ liệu tạo | Điều cần xác minh |
+| Test | Input Data | What to Verify |
 | --- | --- | --- |
-| Một series có đủ 3 điểm | Cùng metric/labels, ba timestamp | Query đúng thứ tự và unit |
-| Hai tenant trùng device ID | `tenant=t1,d42` và `tenant=t2,d42` | T1 không đọc hoặc aggregate dữ liệu T2 |
-| Half-open boundary | Điểm tại start, trước end, đúng end | Bao gồm start, loại trừ end ở SQL/Flux |
-| Ngày theo timezone | Local day Việt Nam so với UTC | Chuyển đúng hai instant UTC |
-| Một bucket không có sample | Sensor mất mạng 5 phút | Null/gap, không tự trả 0 |
-| Gauge có spike | Một điểm rất cao trong 5 phút | Avg và max khác nhau; UI không che cảnh báo |
-| Counter reset | Process restart giữa hai samples | PromQL `rate` xử lý reset theo semantics |
-| Event duplicate | Cùng event ID gửi 2 lần | Không đếm đôi nếu invariant yêu cầu dedupe |
-| Out-of-order event | Version 8 tới trước version 7 | Không ghi lùi projection/bucket khi có version |
-| Late arrival | Event observed_at cũ đến sau | Bucket cập nhật hoặc được đánh dấu finality |
-| Timestamp quá xa tương lai | Sensor clock skew | Reject/quarantine theo policy |
-| Query một năm, resolution 1 giây | Rất nhiều datapoints | Validation chặn hoặc chọn rollup rõ ràng |
-| Label `requestId` khác nhau mỗi event | Cardinality tăng mạnh | Cảnh báo/chặn label ở metric catalog |
-| Root query thiếu tenant | Query wildcard | Authorization/validation chặn |
-| Prometheus query_range 24h, step 1m | Timestamp đầu/cuối có thể đều xuất hiện | Không nhầm lưới inclusive với `[start,end)` |
-| Flux nhiều group keys | Nhiều device có cùng measurement | Mapping không lẫn series |
-| SQL keyset pagination | Hai rows cùng timestamp, UUID khác | Không trùng/mất item ở ranh giới trang |
-| Aggregate có count khác nhau | Bucket 1 có 30 samples, bucket 2 có 1 | Không coi hai mean có độ tin cậy như nhau |
-| Backend timeout | Query chậm/fault injection | Deadline và retry budget hoạt động |
-| Backend permission denied | Token không có quyền bucket | Không lộ data/secret, không fallback sai |
-| Projection lag | Source v9, TSDB mới v8 | API công bố freshness hoặc fallback đúng |
-| Retention vượt yêu cầu | Truy vấn 365 ngày, raw chỉ 30 ngày | Chọn rollup/ghi rõ không đủ coverage |
+| Single series with 3 points | Same metric/labels, three timestamps | Query returns exact order and unit |
+| Two tenants with same device ID | `tenant=t1,d42` and `tenant=t2,d42` | T1 cannot read or aggregate T2's data |
+| Half-open boundary | Points at start, before end, and at end | Inclusive start, exclusive end in SQL/Flux |
+| Timezone-aware day | Vietnam local day vs UTC | Converts to exact two UTC instants |
+| Empty bucket with no samples | Sensor offline for 5 minutes | Null/gap, never auto-filled with 0 |
+| Gauge with spike | One very high point in 5 minutes | Avg and max differ; UI does not hide alerts |
+| Counter reset | Process restart between two samples | PromQL `rate` handles reset per semantics |
+| Duplicate event | Same event ID sent twice | Not double-counted when invariant requires dedupe |
+| Out-of-order event | Version 8 arrives before version 7 | Versioned projection/bucket does not regress |
+| Late arrival | Event with older `observed_at` arrives later | Bucket updates or finality is marked |
+| Timestamp far in the future | Sensor clock skew | Rejected/quarantined per policy |
+| 1-year query, 1-second resolution | Huge number of datapoints | Validation rejects or explicitly selects rollup |
+| Distinct `requestId` label per event | Sharp cardinality growth | Metric catalog warns/blocks label |
+| Root query missing tenant | Wildcard query | Authorization/validation rejects |
+| Prometheus `query_range` 24h, step 1m | Both start and end timestamps may appear | Inclusive grid not confused with `[start,end)` |
+| Flux multiple group keys | Multiple devices under same measurement | Mapping does not mix series |
+| SQL keyset pagination | Two rows with same timestamp, different UUID | No duplicates or skipped items at page boundaries |
+| Aggregates with differing counts | Bucket 1 has 30 samples, bucket 2 has 1 | Do not treat both means as equally reliable |
+| Backend timeout | Slow query/fault injection | Deadline and retry budget take effect |
+| Backend permission denied | Token lacks bucket permission | No data/secret leak, no improper fallback |
+| Projection lag | Source v9, TSDB still at v8 | API surfaces freshness or appropriate fallback |
+| Retention exceeded | Query 365 days when raw is only 30 days | Selects rollup or explicitly notes insufficient coverage |
 
-### 20.1. Test đơn vị cho range validation
+### 20.1. Unit Test for Range Validation
 
 ```java
 import java.time.Duration;
@@ -1221,117 +1222,112 @@ static void validateWindow(
 // 4. start < end <= max -> valid
 ```
 
-Unit test có thể chứng minh validation và mapping. Nhưng nó **không** chứng minh TimescaleDB đã chunk-prune đúng, InfluxDB Flux query dùng group keys phù hợp hay Prometheus `query_range` đã trả sample tại end. Cần test tích hợp trên **đúng phiên bản engine/driver** và đo benchmark với dữ liệu gần production.
+Unit tests can prove validation and mapping. They **do not** prove TimescaleDB pruned chunks properly, an InfluxDB Flux query used the intended group keys, or Prometheus `query_range` returned a sample at `end`. Integration tests against the **exact engine/driver version** and benchmarks with production-like data are needed.
 
-### 20.2. Benchmark workload đại diện
+### 20.2. Representative Workload Benchmarks
 
-- **Point/window lookup:** 1 device × 24 giờ × raw 10 giây.
-- **Dashboard:** 20 devices × 7 ngày × bucket 5 phút.
-- **High-cardinality:** 50.000 devices, tag churn qua nhiều tháng.
-- **Long range:** 1 năm trên rollup, không trên raw mặc định.
-- **Late events:** 5% điểm tới muộn 30 phút, kiểm tra aggregate refresh.
-- **Concurrent queries:** nhiều tenant nhỏ và một tenant có tải rất lớn.
-- **Failure:** một backend node bị chậm hoặc HTTP reset giữa query, đo retry storm.
-- **Retention:** raw quá hạn, rollup vẫn còn; xác minh lựa chọn query tier.
+- **Point/window lookup:** 1 device × 24 hours × 10-second raw.
+- **Dashboard:** 20 devices × 7 days × 5-minute buckets.
+- **High-cardinality:** 50,000 devices, tag churn over multiple months.
+- **Long range:** 1 year over rollups, not raw by default.
+- **Late events:** 5% points arriving 30 minutes late, testing aggregate refresh.
+- **Concurrent queries:** many small tenants alongside one very large tenant.
+- **Failure:** one backend node slowed or HTTP reset mid-query, measuring retry storms.
+- **Retention:** raw expired while rollups remain; verify query tier selection.
 
-Benchmark cả **cold/warm cache**, read bytes/samples scanned, p95/p99, memory và writer throughput. Một query chạy dưới 50 ms với 1000 points không chứng minh nó giữ mức đó khi có 432 triệu points/ngày.
+Benchmark both **cold/warm cache**, read bytes/samples scanned, p95/p99, memory, and writer throughput. A query running under 50 ms on 1,000 points does not prove it holds up at 432 million points/day.
 
-## 21. Bài tập thiết kế: 50.000 thiết bị và dashboard 24 giờ
+## 21. Design Exercise: 50,000 Devices and a 24-Hour Dashboard
 
-Một nền tảng quản lý phòng học có **50.000 sensor**, mỗi sensor gửi nhiệt độ 10 giây/lần. Mỗi sensor thuộc một tenant, một site và có ID ổn định. Có **200 tenant**; một số tenant lớn chiếm gần 30% toàn bộ devices. Đầu ra cần:
+A classroom management platform has **50,000 sensors**, each sending temperature once every 10 seconds. Each sensor belongs to a tenant, a site, and has a stable ID. There are **200 tenants**; a few large tenants account for nearly 30% of all devices. Required outputs:
 
-1. Xem raw nhiệt độ của một device trong 15 phút.
-2. Xem biểu đồ 24 giờ với resolution 5 phút của một device.
-3. Xem nhiệt độ trung bình và cực đại của 20 devices cùng site trong 7 ngày.
-4. Cảnh báo thiết bị không gửi sample trong 10 phút.
-5. Tính request rate và p95 latency của Java API theo service/region.
-6. Xuất dữ liệu toàn tenant một năm để đối soát bên ngoài HTTP request.
-7. Giữ raw 30 ngày, rollup 5 phút 180 ngày và summary ngày 3 năm.
+1. View raw temperature of a single device over 15 minutes.
+2. View a 24-hour chart at 5-minute resolution for a single device.
+3. View average and maximum temperature of 20 devices at the same site over 7 days.
+4. Alert on devices that have not sent a sample in 10 minutes.
+5. Compute request rate and p95 latency of the Java API by service/region.
+6. Export an entire tenant's data for one year for reconciliation outside HTTP requests.
+7. Retain raw data for 30 days, 5-minute rollups for 180 days, and daily summaries for 3 years.
 
-### 21.1. Câu hỏi thực hành
+### 21.1. Practice Questions
 
-1. Đề xuất measurement/metric cho nhiệt độ, kiểu giá trị, đơn vị và labels cần thiết.
-2. Vì sao `eventId` không nên là Prometheus label cho từng điểm?
-3. Tính số points/giây và số points/ngày ở mức lý thuyết khi mọi device đều hoạt động.
-4. Tính số raw samples cho một device trong 24 giờ và số output buckets 5 phút.
-5. Viết hợp đồng `[start,end)` cho ngày 29/11/2026 theo UTC.
-6. Chuyển ngày 29/11/2026 theo `Asia/Ho_Chi_Minh` thành UTC instants.
-7. Viết SQL TimescaleDB `WHERE tenant_id=? AND device_id=? AND metric_name=? AND ts>=? AND ts<?`.
-8. Viết SQL `time_bucket('5 minutes', ts)` với `avg/min/max/count`.
-9. Viết Flux InfluxDB 2.x lọc `_measurement`, `_field`, `tenant`, `device` và range.
-10. Viết PromQL `rate(http_requests_total[5m])` gộp theo service; vì sao rate phải xử lý counter reset?
-11. Viết classic histogram p95 dùng `histogram_quantile`; vì sao không lấy trung bình p95 từng instance?
-12. Nếu Prometheus query_range có start=00:00, end=01:00 và step=60s, có bao nhiêu evaluation times nếu tính cả hai đầu?
-13. Nếu bucket 10:00–10:05 có dữ liệu đến muộn lúc 10:07, xử lý rollup thế nào?
-14. Tại sao màn hình nhiệt độ cần phân biệt missing bucket với `0°C`?
-15. Nếu dashboard cho phép 1000 devices × 1 năm × resolution 10 giây, nên giới hạn theo tiêu chí nào?
-16. Thiết kế endpoint Java với allowlist metric, auth tenant, max window, max series, max datapoints và typed DTO.
-17. Với TimescaleDB JDBC, vì sao dùng `PreparedStatement`, `timestamptz` và keyset pagination?
-18. Với InfluxDB, khi nào việc thêm tag `deviceId` là hợp lý, khi nào cardinality quá lớn?
-19. Với Prometheus, tại sao không dùng raw URL path hoặc request ID làm labels?
-20. Nếu TSDB chỉ là projection từ MongoDB event outbox, làm sao đối soát freshness và replay?
-21. Đề xuất tối thiểu 5 integration tests cho boundary, multi-tenant, counter reset, late data và retention.
-22. Xác định khi nào dùng Redis cache cho aggregate, Cassandra cho event history và Neo4j cho quan hệ thay vì cố lưu tất cả trong một TSDB.
+1. Propose the measurement/metric for temperature, value type, unit, and necessary labels.
+2. Why shouldn't `eventId` be a Prometheus label for every point?
+3. Calculate theoretical points/second and points/day when all devices are active.
+4. Calculate raw samples for one device in 24 hours and output 5-minute buckets.
+5. Write the `[start,end)` contract for November 29, 2026 in UTC.
+6. Convert November 29, 2026 in `Asia/Ho_Chi_Minh` to UTC instants.
+7. Write TimescaleDB SQL `WHERE tenant_id=? AND device_id=? AND metric_name=? AND ts>=? AND ts<?`.
+8. Write SQL `time_bucket('5 minutes', ts)` with `avg/min/max/count`.
+9. Write InfluxDB 2.x Flux filtering `_measurement`, `_field`, `tenant`, `device`, and range.
+10. Write PromQL `rate(http_requests_total[5m])` aggregated by service; why must `rate` handle counter resets?
+11. Write a classic histogram p95 using `histogram_quantile`; why not average per-instance p95 values?
+12. If Prometheus `query_range` has `start=00:00`, `end=01:00`, and `step=60s`, how many evaluation timestamps exist if both ends are included?
+13. If the 10:00–10:05 bucket receives late data at 10:07, how should the rollup be handled?
+14. Why must the temperature screen distinguish a missing bucket from `0°C`?
+15. If a dashboard permits 1,000 devices × 1 year × 10-second resolution, by what criteria should it be bounded?
+16. Design a Java endpoint with a metric allowlist, tenant auth, max window, max series, max datapoints, and typed DTOs.
+17. With TimescaleDB JDBC, why use `PreparedStatement`, `timestamptz`, and keyset pagination?
+18. With InfluxDB, when is adding a `deviceId` tag reasonable, and when is cardinality too high?
+19. With Prometheus, why not use raw URL paths or request IDs as labels?
+20. If the TSDB is only a projection from a MongoDB event outbox, how do you reconcile freshness and replay?
+21. Propose at least 5 integration tests covering boundaries, multi-tenancy, counter resets, late data, and retention.
+22. Identify when to use Redis cache for aggregates, Cassandra for event history, and Neo4j for relationships instead of forcing everything into one TSDB.
 
-### 21.2. Gợi ý lời giải
+### 21.2. Solution Hints
 
-- **Khóa truy cập:** measurement `device_temperature`; labels ít và có ý nghĩa như tenant/device/site; value là gauge °C. Với số device lớn, phân tích cardinality riêng theo engine, không thêm event ID vào label.
-- **Thông lượng:** 50.000/10 = **5.000 points/s**, 5.000 × 86.400 = **432 triệu points/ngày** trong điều kiện gửi đều. Chi phí còn phụ thuộc số field/labels, replication và retention.
-- **24 giờ:** một device gửi khoảng **8.640 raw samples** (nếu không mất mẫu); bucket 5 phút có **288 điểm**. Query trả một đoạn hữu hạn và có quality.
-- **Timezone:** `2026-11-29 00:00` tại Việt Nam tương ứng `2026-11-28T17:00:00Z`; ngày kế tiếp kết thúc tại `2026-11-29T17:00:00Z`.
-- **Prometheus range:** từ 00:00 đến 01:00 mỗi 60s có **61 evaluation timestamps** nếu cả hai mốc đều được đánh giá. Đây không phải 60 khoảng nửa mở một phút.
-- **Loại phép đo:** gauge dùng avg/min/max, counter dùng rate/increase, latency histogram dùng bucket/native histogram semantics, event count cần dedupe.
-- **Bảo vệ:** giới hạn wildcard labels, time range, max series, resolution, deadlines và concurrency; không chỉ dựa vào `LIMIT`/JSON size cuối cùng.
-- **Lateness:** giữ raw đủ lâu và refresh rollup cho cửa sổ chịu late arrival; ghi nhận quality và watermark trước khi chốt báo cáo.
-- **Hệ nhiều kho:** nguồn chuẩn và TSDB projection có thể khác thời điểm; Redis cache không làm TSDB tự mới hơn, Neo4j graph dùng cho quan hệ, Cassandra/MongoDB lưu event theo access pattern đã được chọn.
+- **Access keys:** measurement `device_temperature`; small, meaningful labels such as tenant/device/site; value is a °C gauge. With large device counts, analyze cardinality per engine; do not add event IDs to labels.
+- **Throughput:** 50,000 / 10 = **5,000 points/s**, 5,000 × 86,400 = **432 million points/day** under steady reporting. Cost also depends on fields/labels, replication, and retention.
+- **24 hours:** one device sends roughly **8,640 raw samples** (assuming no drops); 5-minute buckets yield **288 points**. The query returns a bounded slice with quality metadata.
+- **Timezone:** `2026-11-29 00:00` in Vietnam corresponds to `2026-11-28T17:00:00Z`; the next day ends at `2026-11-29T17:00:00Z`.
+- **Prometheus range:** from 00:00 to 01:00 every 60s yields **61 evaluation timestamps** if both endpoints are evaluated. This is not 60 half-open 1-minute intervals.
+- **Metric types:** gauges use avg/min/max, counters use rate/increase, latency histograms use bucket/native histogram semantics, event counts require deduplication.
+- **Safeguards:** cap wildcard labels, time range, max series, resolution, deadlines, and concurrency; do not rely solely on final `LIMIT`/JSON size.
+- **Lateness:** retain raw data long enough and refresh rollups for windows subject to late arrivals; record quality and watermarks before finalizing reports.
+- **Multi-store system:** the authoritative source and TSDB projection may differ in freshness; Redis cache does not make the TSDB itself fresher, Neo4j graphs serve relationships, and Cassandra/MongoDB store events according to chosen access patterns.
 
-## 22. Checklist triển khai Java–time-series
+## 22. Java–Time-Series Implementation Checklist
 
-1. **Metric catalog:** tên phép đo, kiểu gauge/counter/event/histogram, đơn vị và aggregation hợp lệ được định nghĩa?
-2. **Labels:** tag/label keys có allowlist, giới hạn cardinality và bảo vệ thông tin cá nhân?
-3. **Tenant:** tenant ID từ auth context, mọi query ghi/đọc không vượt scope?
-4. **Time:** event time, ingest time, timezone và semantics `[start,end)` rõ ràng?
-5. **Biên giới API:** Prometheus evaluation end inclusive đã được xử lý riêng khi client hứa `endExclusive`?
-6. **Range:** max time window theo metric/retention, từ chối start ≥ end?
-7. **Resolution:** bucket size có giới hạn, kết quả không vượt max points × max series?
-8. **Loại phép toán:** không avg counter raw, không avg percentiles, không biến missing data thành 0?
-9. **TimescaleDB:** time predicate, chunk pruning, index/PK, `EXPLAIN ANALYZE` và plan trên dataset thật?
-10. **InfluxDB 2.x:** phân biệt tags/fields, bucket, Flux group keys và client/API theo version?
-11. **Prometheus:** PromQL selector, range-vector vs instant evaluation, label churn và scrape interval phù hợp?
-12. **Java client:** JDBC prepared statement/HTTP query template, không ghép SQL/Flux/PromQL thô từ input?
-13. **Connection lifecycle:** driver/client/connection pools được tái sử dụng và đóng đúng lúc?
-14. **Paging/export:** không dùng offset lớn hoặc materialize toàn bộ lịch sử trong HTTP path?
-15. **Ingest:** event ID, timestamp validation, clock skew, dedupe, retry và late data policy?
-16. **Retention:** raw/rollup/archive coverage và khả năng restore/audit rõ ràng?
-17. **Freshness:** query từ source of truth hay projection, watermark/checkpoint được theo dõi?
-18. **Timeout:** backend timeout, overall deadline, retry budget và bulkhead có đồng bộ?
-19. **Error taxonomy:** missing sample, empty series, timeout, permission, unknown write và partial/truncated phân biệt rõ?
-20. **Observability:** series count, churn, samples scanned, read bytes, p99, ingest lag, retry và response bytes?
-21. **Test:** đa tenant, range boundary, counter reset, histogram aggregation, super-high cardinality, late arrival và retention?
-22. **Multi-store:** lý do chọn TSDB thay Redis/Cassandra/MongoDB/Neo4j cho truy vấn này được ghi nhận?
+1. **Metric catalog:** Are measurement names, gauge/counter/event/histogram types, units, and valid aggregations defined?
+2. **Labels:** Do tag/label keys have an allowlist, cardinality limits, and personal-data protection?
+3. **Tenant:** Does tenant ID come from the auth context, with all read/write queries strictly scoped?
+4. **Time:** Are event time, ingest time, timezone, and `[start,end)` semantics explicit?
+5. **API boundaries:** Is Prometheus inclusive evaluation `end` handled explicitly when the client promises `endExclusive`?
+6. **Range:** Is there a max time window per metric/retention, rejecting `start ≥ end`?
+7. **Resolution:** Are bucket sizes bounded so results never exceed `maxPoints × maxSeries`?
+8. **Operation types:** No averaging raw counters, no averaging percentiles, no turning missing data into `0`?
+9. **TimescaleDB:** Time predicates, chunk pruning, index/PK, `EXPLAIN ANALYZE`, and plans verified on realistic datasets?
+10. **InfluxDB 2.x:** Tags vs fields distinguished, buckets, Flux group keys, and client/API matched to version?
+11. **Prometheus:** PromQL selectors, range-vector vs instant evaluation, label churn, and scrape interval aligned?
+12. **Java client:** JDBC prepared statements / HTTP query templates used, never concatenating raw SQL/Flux/PromQL from input?
+13. **Connection lifecycle:** Drivers/clients/connection pools reused and closed properly?
+14. **Paging/export:** No large offsets or materializing entire histories in HTTP paths?
+15. **Ingest:** Event ID, timestamp validation, clock skew, dedupe, retries, and late-data policies defined?
+16. **Retention:** Raw/rollup/archive coverage and restore/audit capabilities clear?
+17. **Freshness:** Querying source of truth vs projection, with watermarks/checkpoints monitored?
+18. **Timeouts:** Backend timeout, overall deadline, retry budget, and bulkheads aligned?
+19. **Error taxonomy:** Missing samples, empty series, timeouts, permissions, unknown writes, and partial/truncated results clearly distinguished?
+20. **Observability:** Series count, churn, samples scanned, read bytes, p99, ingest lag, retries, and response bytes tracked?
+21. **Tests:** Multi-tenant isolation, range boundaries, counter resets, histogram aggregation, high cardinality, late arrivals, and retention covered?
+22. **Multi-store:** Rationale documented for choosing a TSDB over Redis/Cassandra/MongoDB/Neo4j for this query?
 
-## 23. Kết luận
+## 23. Conclusion
 
-**Kho chuỗi thời gian giúp truy cập dữ liệu theo phép đo, nhãn và khoảng thời gian**, nhưng sức mạnh của nó phụ thuộc vào **đường truy cập có phạm vi rõ ràng**. Khi query từ Java, cần biết measurement nào, tag/label nào, cửa sổ `[start,end)` nào, số series tối đa và độ phân giải trả về. Một query chỉ trả 288 điểm có thể vẫn rất tốn kém nếu phía backend phải quét hàng trăm triệu samples; ngược lại, một access pattern theo đúng khóa, time range và rollup phù hợp có thể đáp ứng dashboard với chi phí dự đoán được.
+**Time-series stores enable accessing data by measurement, labels, and time range**, but their effectiveness depends on **explicitly scoped access paths**. When querying from Java, you need to know which measurement, which tags/labels, which `[start,end)` window, the max series count, and the output resolution. A query returning only 288 points can still be very expensive if the backend must scan hundreds of millions of samples; conversely, an access pattern aligned with keys, time range, and rollups can serve dashboards at predictable cost.
 
-TimescaleDB cho Java dùng SQL/JDBC, chunk pruning và `time_bucket`; InfluxDB 2.x dùng measurement, tags/fields, bucket và Flux; Prometheus dùng metrics/labels, PromQL và HTTP `query_range` với **ngữ nghĩa evaluation step riêng**. Ba công cụ không thể hoán đổi cú pháp hoặc tính nhất quán. Từng loại metric cũng đòi phép tính đúng: gauge có thể dùng mean/min/max, counter cần rate/increase, histogram cần phương pháp phân vị thích hợp, còn event nghiệp vụ cần dedupe và audit theo ID.
+TimescaleDB offers Java SQL/JDBC, chunk pruning, and `time_bucket`; InfluxDB 2.x uses measurements, tags/fields, buckets, and Flux; Prometheus uses metrics/labels, PromQL, and HTTP `query_range` with **distinct evaluation-step semantics**. The three tools cannot swap syntax or consistency guarantees. Each metric type also requires the right operation: gauges can use mean/min/max, counters need rate/increase, histograms need proper quantile methods, and business events require ID-based deduplication and auditability.
 
-Với nền tảng kết hợp MongoDB, Redis, Cassandra, Neo4j và TSDB, hãy xác định **nguồn chuẩn**, thời gian dữ liệu có thể chậm, cách replay khi lỗi, và cách bảo vệ quyền tenant. Thiết kế tốt là khi người dùng có thể xem biểu đồ nhanh **mà không khiến hệ thống đọc tràn toàn bộ lịch sử, bùng nổ cardinality hoặc trả số liệu thiếu như thể đã đầy đủ**.
+In a platform combining MongoDB, Redis, Cassandra, Neo4j, and a TSDB, define the **authoritative source**, how late data can arrive, how to replay after failures, and how to enforce tenant isolation. A good design lets users view charts quickly **without forcing the system to scan all history, explode cardinality, or present incomplete figures as complete**.
 
-### Tài liệu tham khảo định hướng
+### Guiding References
 
-- TimescaleDB Documentation — Hypertables và data model: https://docs.timescale.com/
-- TimescaleDB Documentation — `time_bucket`, continuous aggregates, retention và compression/columnstore (theo phiên bản): https://docs.timescale.com/api/latest/
+- TimescaleDB Documentation — Hypertables and data model: https://docs.timescale.com/
+- TimescaleDB Documentation — `time_bucket`, continuous aggregates, retention, and compression/columnstore (by version): https://docs.timescale.com/api/latest/
 - PostgreSQL Documentation — `timestamptz`, query plans, JDBC parameters: https://www.postgresql.org/docs/current/
-- InfluxDB 2.x Documentation — Line protocol và measurement/tag/field: https://docs.influxdata.com/influxdb/v2/reference/syntax/line-protocol/
+- InfluxDB 2.x Documentation — Line protocol and measurement/tag/field: https://docs.influxdata.com/influxdb/v2/reference/syntax/line-protocol/
 - InfluxDB 2.x Documentation — Flux queries, range/filter/aggregateWindow: https://docs.influxdata.com/flux/v0/
-- InfluxDB Java Client — Documentation/examples theo phiên bản: https://github.com/influxdata/influxdb-client-java
-- Prometheus Documentation — Data model và metric types: https://prometheus.io/docs/concepts/data_model/
+- InfluxDB Java Client — Documentation/examples by version: https://github.com/influxdata/influxdb-client-java
+- Prometheus Documentation — Data model and metric types: https://prometheus.io/docs/concepts/data_model/
 - Prometheus Documentation — Querying basics/functions: https://prometheus.io/docs/prometheus/latest/querying/basics/
 - Prometheus Documentation — HTTP API query_range: https://prometheus.io/docs/prometheus/latest/querying/api/
-- Prometheus Documentation — Metric naming và labels: https://prometheus.io/docs/practices/naming/
-
-
-
-
-
+- Prometheus Documentation — Metric naming and labels: https://prometheus.io/docs/practices/naming/

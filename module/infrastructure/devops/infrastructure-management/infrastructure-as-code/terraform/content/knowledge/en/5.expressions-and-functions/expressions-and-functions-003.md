@@ -1,30 +1,30 @@
-# Dùng for expression để biến đổi list, set và map
+# Using for Expressions to Transform Lists, Sets, and Maps
 
-## 1. Vì sao cần for expression?
+## 1. Why Do We Need for Expressions?
 
-Trong cấu hình Terraform, dữ liệu hạ tầng thường được biểu diễn dưới dạng collection: danh sách subnet, tập hợp khu vực triển khai, hoặc map chứa cấu hình của từng dịch vụ. Khi đầu vào thay đổi, việc khai báo thủ công từng giá trị đầu ra dễ tạo ra cấu hình dài, lặp lại và khó đồng bộ.
+In Terraform configurations, infrastructure data is often represented as collections: a list of subnets, a set of deployment regions, or a map containing the configuration of each service. When inputs change, manually declaring each output value easily produces long, repetitive configurations that are hard to keep in sync.
 
-HCL cung cấp **for expression** để duyệt qua các phần tử của một collection và tạo ra một collection mới. Có thể dùng nó để chuẩn hóa tên, trích xuất thuộc tính, lọc phần tử theo điều kiện, đổi cấu trúc dữ liệu hoặc nhóm nhiều phần tử theo cùng một khóa.
+HCL provides **for expressions** to iterate over the elements of a collection and produce a new collection. You can use them to normalize names, extract attributes, filter elements by condition, reshape data structures, or group multiple elements under the same key.
 
-Trong Terraform, for expression thường xuất hiện trong block `locals`, giá trị của input variable, argument của resource hoặc khi chuẩn bị dữ liệu cho `for_each`. Nó giúp mô tả cách chuyển đổi dữ liệu ngay trong cấu hình, đồng thời để Terraform theo dõi các tham chiếu và quan hệ phụ thuộc liên quan.
+In Terraform, for expressions commonly appear in `locals` blocks, input variable values, resource arguments, or when preparing data for `for_each`. They describe how data is transformed directly within the configuration while letting Terraform track the related references and dependency relationships.
 
-Bài học này tập trung vào cách dùng for expression với ba collection phổ biến:
+This lesson focuses on using for expressions with three common collections:
 
-- **list:** danh sách có thứ tự, có thể chứa giá trị trùng lặp.
-- **set:** tập hợp không có thứ tự cố định và không giữ các phần tử trùng lặp.
-- **map:** tập hợp các cặp khóa và giá trị, mỗi khóa là duy nhất.
+- **list:** an ordered list that can contain duplicate values.
+- **set:** an unordered collection that does not keep duplicate elements.
+- **map:** a collection of key-value pairs where each key is unique.
 
-## 2. Cú pháp cơ bản của for expression
+## 2. Basic Syntax of a for Expression
 
-For expression có hai dạng kết quả chính: dạng dấu ngoặc vuông tạo tuple và dạng dấu ngoặc nhọn tạo object.
+A for expression has two main output forms: square brackets produce a tuple and curly braces produce an object.
 
-**Dạng tạo tuple:**
+**Tuple form:**
 
 ```hcl
 [for value in collection : result_expression]
 ```
 
-**Dạng tạo object:**
+**Object form:**
 
 ```hcl
 {
@@ -32,21 +32,21 @@ For expression có hai dạng kết quả chính: dạng dấu ngoặc vuông t�
 }
 ```
 
-Trong đó:
+Where:
 
-- `collection` là list, tuple, set, map hoặc object cần duyệt.
-- `value` nhận giá trị của phần tử hiện tại.
-- `key` nhận chỉ số hoặc khóa của phần tử khi collection có chỉ số hoặc khóa.
-- `result_expression` xác định giá trị được thêm vào tuple kết quả.
-- `result_key => result_value` xác định khóa và giá trị của object kết quả.
+- `collection` is the list, tuple, set, map, or object to iterate over.
+- `value` receives the value of the current element.
+- `key` receives the index or key of the element when the collection has indices or keys.
+- `result_expression` determines the value added to the resulting tuple.
+- `result_key => result_value` determines the key and value of the resulting object.
 
-Có thể thêm mệnh đề `if` ở cuối để chỉ giữ những phần tử thỏa mãn điều kiện:
+You can add an `if` clause at the end to keep only elements that satisfy a condition:
 
 ```hcl
 [for value in collection : result_expression if condition]
 ```
 
-Với object expression, mệnh đề lọc được đặt sau biểu thức giá trị:
+With an object expression, the filter clause is placed after the value expression:
 
 ```hcl
 {
@@ -55,11 +55,11 @@ Với object expression, mệnh đề lọc được đặt sau biểu thức gi
 }
 ```
 
-For expression không thực hiện lệnh thay đổi tài nguyên. Nó chỉ tạo ra giá trị từ dữ liệu đầu vào; Terraform sử dụng giá trị đó trong các phần cấu hình khác.
+A for expression does not execute commands to modify resources. It only produces values from input data; Terraform uses those values in other parts of the configuration.
 
-## 3. Biến đổi list
+## 3. Transforming Lists
 
-List lưu các phần tử theo thứ tự. Khi duyệt list, có thể nhận cả chỉ số và giá trị:
+Lists store elements in order. When iterating over a list, you can receive both the index and the value:
 
 ```hcl
 locals {
@@ -75,16 +75,16 @@ locals {
 }
 ```
 
-Kết quả:
+Result:
 
-- `normalized_services` là `["web", "api", "worker"]`.
-- `numbered_services` là `["1-Web", "2-API", "3-Worker"]`.
+- `normalized_services` is `["web", "api", "worker"]`.
+- `numbered_services` is `["1-Web", "2-API", "3-Worker"]`.
 
-Chỉ số của list bắt đầu từ 0. Trong ví dụ, cộng thêm 1 để hiển thị số thứ tự theo cách đếm thông thường.
+List indices start at 0. In the example, 1 is added to display sequence numbers using conventional counting.
 
-### Trích xuất thuộc tính từ list object
+### Extracting Attributes from a List of Objects
 
-Trong cấu hình hạ tầng, một list thường chứa nhiều object có cùng cấu trúc. Ví dụ, mỗi subnet có tên, dải CIDR và khu vực:
+In infrastructure configurations, a list often contains multiple objects with the same structure. For example, each subnet has a name, a CIDR range, and a zone:
 
 ```hcl
 variable "subnets" {
@@ -106,7 +106,7 @@ locals {
 }
 ```
 
-Với đầu vào:
+With input:
 
 ```hcl
 subnets = [
@@ -123,11 +123,11 @@ subnets = [
 ]
 ```
 
-Hai expression tạo ra danh sách tên subnet và danh sách CIDR tương ứng. Thứ tự phần tử trong kết quả giữ nguyên thứ tự của list đầu vào.
+The two expressions produce a list of subnet names and a list of corresponding CIDRs. The order of elements in the result preserves the order of the input list.
 
-### Lọc phần tử trong list
+### Filtering Elements in a List
 
-Đặt điều kiện `if` sau expression để loại bỏ những phần tử không phù hợp:
+Place an `if` condition after the expression to exclude unsuitable elements:
 
 ```hcl
 variable "services" {
@@ -145,11 +145,11 @@ locals {
 }
 ```
 
-Chỉ những dịch vụ có `enabled = true` mới xuất hiện trong kết quả. Thứ tự của các phần tử được giữ theo list đầu vào.
+Only services with `enabled = true` appear in the result. The order of elements is preserved from the input list.
 
-### Biến đổi đồng thời và lọc
+### Transforming and Filtering Simultaneously
 
-Có thể kết hợp function và điều kiện trong cùng một expression:
+You can combine functions and conditions in the same expression:
 
 ```hcl
 locals {
@@ -160,13 +160,13 @@ locals {
 }
 ```
 
-Mỗi tên được loại bỏ khoảng trắng ở hai đầu bằng `trimspace`, chuyển thành chữ thường bằng `lower`, và chỉ giữ lại khi dịch vụ được bật và tên không rỗng.
+Each name has leading and trailing whitespace removed with `trimspace`, is converted to lowercase with `lower`, and is only kept when the service is enabled and the name is non-empty.
 
-## 4. Biến đổi set
+## 4. Transforming Sets
 
-Set là collection chỉ giữ các phần tử duy nhất và không cam kết thứ tự như list. Set thường hữu ích khi chỉ quan tâm một giá trị có xuất hiện hay không, chẳng hạn danh sách các khu vực hoặc nhóm bảo mật cần áp dụng.
+A set is a collection that keeps only unique elements and does not guarantee order like a list. Sets are useful when you only care whether a value is present, such as a list of regions or security groups to apply.
 
-Có thể tạo set bằng function `toset`:
+You can create a set using the `toset` function:
 
 ```hcl
 locals {
@@ -182,13 +182,13 @@ locals {
 }
 ```
 
-Set đầu vào chỉ giữ một lần xuất hiện của mỗi khu vực. `upper_zones` là tuple chứa các khu vực đã chuyển thành chữ hoa.
+The input set keeps only one occurrence of each zone. `upper_zones` is a tuple containing the zones converted to uppercase.
 
-Với set, chỉ cần một biến lặp để nhận giá trị hiện tại. Không có chỉ số ổn định như list và cũng không có khóa như map.
+With a set, only one loop variable is needed to receive the current value. There is no stable index like a list and no key like a map.
 
-### Lọc set và tạo set kết quả
+### Filtering a Set and Producing a Result Set
 
-For expression với dấu ngoặc vuông tạo tuple. Nếu muốn kết quả là set, có thể bọc expression bằng `toset`:
+A for expression with square brackets produces a tuple. If you want the result to be a set, wrap the expression with `toset`:
 
 ```hcl
 variable "allowed_regions" {
@@ -203,17 +203,17 @@ locals {
 }
 ```
 
-Kết quả chỉ gồm các khu vực có tiền tố `ap-southeast-` và không chứa phần tử trùng lặp.
+The result contains only regions with the `ap-southeast-` prefix and no duplicate elements.
 
-### Lưu ý về thứ tự
+### Notes on Ordering
 
-List giữ thứ tự đầu vào. Set không giữ thứ tự do người viết khai báo. Khi Terraform chuyển set thành một collection có thứ tự để hiển thị kết quả của for expression, thứ tự được xác định theo quy tắc của Terraform: set chuỗi được sắp xếp theo thứ tự từ điển; set các kiểu khác có thể có thứ tự không được bảo đảm. Vì vậy, không nên dựa vào vị trí phần tử khi dữ liệu nguồn là set.
+Lists preserve input order. Sets do not preserve the order written by the author. When Terraform converts a set into an ordered collection to display the result of a for expression, the order is determined by Terraform's rules: string sets are sorted lexicographically; sets of other types may have no guaranteed order. Therefore, do not rely on element positions when the source data is a set.
 
-Nếu thứ tự có ý nghĩa đối với cấu hình, hãy dùng list. Nếu chỉ cần tập hợp các giá trị duy nhất, dùng set và không phụ thuộc vào thứ tự của nó.
+If order matters to the configuration, use a list. If you only need a collection of unique values, use a set and do not depend on its ordering.
 
-## 5. Biến đổi map
+## 5. Transforming Maps
 
-Map lưu dữ liệu theo cặp khóa và giá trị. Khi duyệt map, có thể nhận cả khóa và giá trị:
+Maps store data as key-value pairs. When iterating over a map, you can receive both the key and the value:
 
 ```hcl
 locals {
@@ -230,11 +230,11 @@ locals {
 }
 ```
 
-Kết quả là object có cùng khóa môi trường, còn giá trị loại máy được chuyển thành chữ hoa. Với map hoặc object, Terraform duyệt theo thứ tự khóa từ điển khi cần tạo kết quả có thứ tự.
+The result is an object with the same environment keys, while the instance type values are converted to uppercase. With maps or objects, Terraform iterates in lexicographical key order when an ordered result is needed.
 
-### Chọn một thuộc tính từ map object
+### Selecting an Attribute from a Map of Objects
 
-Một map thường lưu cấu hình nhiều tài nguyên theo tên định danh:
+A map often stores configurations for multiple resources by identifier:
 
 ```hcl
 variable "subnets" {
@@ -253,11 +253,11 @@ locals {
 }
 ```
 
-Mỗi khóa trong map đầu vào trở thành khóa của object kết quả; giá trị được chuyển thành CIDR của subnet tương ứng.
+Each key in the input map becomes a key in the resulting object; the value is transformed into the CIDR of the corresponding subnet.
 
-### Lọc map theo thuộc tính
+### Filtering a Map by Attribute
 
-Có thể dùng `if` để chỉ giữ các mục thỏa điều kiện:
+You can use `if` to keep only entries that satisfy a condition:
 
 ```hcl
 locals {
@@ -269,11 +269,11 @@ locals {
 }
 ```
 
-Kết quả vẫn giữ cấu trúc khóa và object của các subnet được bật. Đây là mẫu hữu ích khi chỉ muốn tạo tài nguyên từ những mục đã được đánh dấu hoạt động.
+The result keeps the key and object structure of the enabled subnets. This is a useful pattern when you only want to create resources from entries marked active.
 
-### Đổi khóa và giá trị
+### Swapping Keys and Values
 
-Phần trước dấu `=>` xác định khóa đầu ra, phần sau xác định giá trị đầu ra. Vì vậy, có thể đổi cách biểu diễn dữ liệu:
+The part before `=>` defines the output key, and the part after defines the output value. Therefore, you can change how data is represented:
 
 ```hcl
 locals {
@@ -290,11 +290,11 @@ locals {
 }
 ```
 
-Object kết quả dùng số cổng đã chuyển thành chuỗi làm khóa, còn tên dịch vụ làm giá trị. Cần bảo đảm các khóa tạo ra là duy nhất; nếu hai dịch vụ cùng cổng thì expression này sẽ gây lỗi trùng khóa.
+The resulting object uses the port number converted to a string as the key, and the service name as the value. Ensure the generated keys are unique; if two services share the same port, this expression will raise a duplicate key error.
 
-## 6. Tạo object từ list và nhóm phần tử trùng khóa
+## 6. Creating an Object from a List and Grouping Duplicate Keys
 
-For expression không chỉ chuyển map thành object. Dạng object expression cũng cho phép biến list thành cấu trúc tra cứu theo khóa:
+For expressions do not only convert maps to objects. The object expression form also lets you turn a list into a key-based lookup structure:
 
 ```hcl
 locals {
@@ -311,11 +311,11 @@ locals {
 }
 ```
 
-Kết quả là object có các khóa `api`, `web`, `worker`. Mỗi giá trị là object dịch vụ tương ứng. Cấu trúc này thuận tiện khi cần tra cứu bằng tên thay vì duyệt toàn bộ list.
+The result is an object with keys `api`, `web`, and `worker`. Each value is the corresponding service object. This structure is convenient when you need to look up by name instead of scanning the entire list.
 
-### Khi khóa đầu ra bị trùng
+### When Output Keys Are Duplicated
 
-Nếu hai phần tử tạo ra cùng một khóa, object expression thông thường sẽ báo lỗi. Ví dụ, nhóm người dùng theo vai trò có thể có nhiều người cùng vai trò:
+If two elements produce the same key, a regular object expression will report an error. For example, grouping users by role may have multiple users with the same role:
 
 ```hcl
 variable "users" {
@@ -332,9 +332,9 @@ locals {
 }
 ```
 
-Dấu ba chấm `...` sau expression giá trị bật **grouping mode**. Thay vì yêu cầu mỗi khóa chỉ xuất hiện một lần, Terraform gom các giá trị có cùng khóa vào một tuple.
+The ellipsis `...` after the value expression enables **grouping mode**. Instead of requiring each key to appear only once, Terraform collects values sharing the same key into a tuple.
 
-Ví dụ, nếu `alice` và `minh` cùng có vai trò `developer`, kết quả có cấu trúc tương tự:
+For example, if `alice` and `minh` both have the role `developer`, the result has a structure like:
 
 ```hcl
 {
@@ -343,13 +343,13 @@ Ví dụ, nếu `alice` và `minh` cùng có vai trò `developer`, kết quả c
 }
 ```
 
-Grouping mode hữu ích khi cần tổng hợp nhiều phần tử theo một thuộc tính như vai trò, khu vực hoặc loại tài nguyên. Nếu không có nhu cầu gom nhóm, hãy bảo đảm khóa đầu ra là duy nhất.
+Grouping mode is useful when you need to aggregate multiple elements by an attribute such as role, region, or resource type. If you do not intend to group items, ensure the output keys are unique.
 
-## 7. Kết hợp nhiều collection và biến đổi lồng nhau
+## 7. Combining Multiple Collections and Nested Transformations
 
-Một collection có thể chứa các object mà bên trong lại có list hoặc map. Có thể lồng for expression để chuyển đổi từng tầng dữ liệu.
+A collection can contain objects that internally hold lists or maps. You can nest for expressions to transform each layer of data.
 
-Ví dụ, một dự án có nhiều mạng; mỗi mạng chứa nhiều subnet:
+For example, a project has multiple networks; each network contains multiple subnets:
 
 ```hcl
 variable "networks" {
@@ -372,9 +372,9 @@ locals {
 }
 ```
 
-Kết quả là object theo tên mạng; mỗi giá trị là một tuple chứa CIDR của các subnet thuộc mạng đó.
+The result is an object keyed by network name; each value is a tuple containing the CIDRs of the subnets belonging to that network.
 
-Nếu cần đưa các subnet của mọi mạng về một collection phẳng, có thể kết hợp với function `flatten`:
+If you need to bring the subnets of all networks into a single flat collection, you can combine this with the `flatten` function:
 
 ```hcl
 locals {
@@ -392,7 +392,7 @@ locals {
 }
 ```
 
-Expression bên trong tạo một tuple cho từng mạng. `flatten` làm phẳng các tuple lồng nhau thành một tuple chứa các object subnet. Có thể tiếp tục chuyển tuple đó thành object tra cứu:
+The inner expression creates a tuple for each network. `flatten` flattens the nested tuples into a single tuple of subnet objects. You can then convert that tuple into a lookup object:
 
 ```hcl
 locals {
@@ -403,13 +403,13 @@ locals {
 }
 ```
 
-Khi tạo khóa từ nhiều thành phần, cần chọn cách ghép tránh va chạm và bảo đảm khóa ổn định. Khóa có ý nghĩa giúp người đọc hiểu định danh và hỗ trợ dùng dữ liệu cho `for_each`.
+When constructing keys from multiple components, choose a joining format that avoids collisions and ensures stable keys. Meaningful keys help readers understand identifiers and support using the data for `for_each`.
 
-## 8. Dùng for expression để chuẩn bị dữ liệu cho for_each
+## 8. Using for Expressions to Prepare Data for for_each
 
-`for_each` cho phép một resource hoặc module có nhiều instance dựa trên map hoặc set chuỗi. For expression thường được dùng để lọc và chuẩn hóa đầu vào trước khi Terraform tạo các instance.
+`for_each` allows a resource or module to have multiple instances based on a map or set of strings. A for expression is commonly used to filter and normalize inputs before Terraform creates instances.
 
-Ví dụ, chỉ tạo subnet được bật:
+For example, create only enabled subnets:
 
 ```hcl
 variable "subnets" {
@@ -441,16 +441,16 @@ resource "aws_subnet" "this" {
 }
 ```
 
-For expression tạo map chỉ chứa subnet có `enabled = true`. Terraform tạo một instance cho mỗi khóa trong map đó:
+The for expression creates a map containing only subnets with `enabled = true`. Terraform creates one instance for each key in that map:
 
-- `each.key` là tên subnet.
-- `each.value` là object cấu hình subnet tương ứng.
+- `each.key` is the subnet name.
+- `each.value` is the corresponding subnet configuration object.
 
-Khóa map được dùng làm định danh instance trong state. Nên chọn khóa có ý nghĩa và ổn định, chẳng hạn `public-a` hoặc `private-b`, thay vì dùng một vị trí có thể thay đổi khi sắp xếp lại list.
+Map keys are used as instance identifiers in state. Choose meaningful and stable keys, such as `public-a` or `private-b`, rather than using a position that could shift when a list is reordered.
 
-Các khóa của `for_each` phải xác định được trong thời điểm lập kế hoạch. Nếu khóa phụ thuộc vào giá trị chỉ có sau khi apply, Terraform không thể xác định trước tập instance cần tạo. Giá trị nhạy cảm cũng không phù hợp làm khóa vì khóa instance được hiển thị trong địa chỉ tài nguyên và kế hoạch.
+`for_each` keys must be known at plan time. If a key depends on a value only available after apply, Terraform cannot determine the set of instances to create in advance. Sensitive values are also unsuitable as keys because instance keys are displayed in resource addresses and plans.
 
-Nếu đầu vào ban đầu là list, có thể chuyển thành map bằng for expression khi mỗi phần tử có một thuộc tính định danh duy nhất:
+If the initial input is a list, you can convert it into a map with a for expression when each element has a unique identifying attribute:
 
 ```hcl
 locals {
@@ -461,24 +461,24 @@ locals {
 }
 ```
 
-Nếu hai phần tử có cùng `name`, expression sẽ lỗi do khóa bị trùng. Hãy kiểm tra tính duy nhất của định danh hoặc dùng grouping mode nếu mục tiêu thực sự là gom nhiều phần tử vào một khóa.
+If two elements have the same `name`, the expression will fail due to duplicate keys. Verify identifier uniqueness or use grouping mode if the goal is genuinely to group multiple elements under one key.
 
-## 9. Kết hợp for expression với function
+## 9. Combining for Expressions with Functions
 
-For expression thường kết hợp với các function để chuẩn hóa hoặc tổng hợp dữ liệu. Một số function hay dùng:
+For expressions are often combined with functions to normalize or aggregate data. Some commonly used functions:
 
-| Function | Công dụng | Ví dụ |
+| Function | Purpose | Example |
 |---|---|---|
-| `lower`, `upper` | Chuẩn hóa chữ hoa/thường | `lower(name)` |
-| `trimspace` | Bỏ khoảng trắng ở hai đầu chuỗi | `trimspace(value)` |
-| `format` | Tạo chuỗi theo mẫu | `format("%s-%02d", name, index)` |
-| `distinct` | Loại phần tử trùng trong list | `distinct(values)` |
-| `flatten` | Làm phẳng collection lồng nhau | `flatten(nested_lists)` |
-| `toset` | Chuyển thành set, loại phần tử trùng | `toset(values)` |
-| `tolist` | Chuyển collection tương thích thành list | `tolist(values)` |
-| `tomap` | Chuyển object hoặc collection tương thích thành map | `tomap(values)` |
+| `lower`, `upper` | Normalize letter case | `lower(name)` |
+| `trimspace` | Remove leading/trailing whitespace | `trimspace(value)` |
+| `format` | Format a string from a template | `format("%s-%02d", name, index)` |
+| `distinct` | Remove duplicate elements from a list | `distinct(values)` |
+| `flatten` | Flatten nested collections | `flatten(nested_lists)` |
+| `toset` | Convert to a set, removing duplicates | `toset(values)` |
+| `tolist` | Convert a compatible collection to a list | `tolist(values)` |
+| `tomap` | Convert an object or compatible collection to a map | `tomap(values)` |
 
-Ví dụ chuẩn hóa tên tag và loại bỏ giá trị trùng:
+Example normalizing tag names and removing duplicate values:
 
 ```hcl
 locals {
@@ -490,48 +490,48 @@ locals {
 }
 ```
 
-Kết quả là list `["platform", "security"]`. For expression thực hiện chuẩn hóa từng phần tử; `distinct` loại bỏ các giá trị lặp sau khi chuẩn hóa.
+The result is the list `["platform", "security"]`. The for expression normalizes each element; `distinct` removes repeated values after normalization.
 
-Cần phân biệt vai trò của hai phần: for expression mô tả cách duyệt và tạo collection; function thực hiện một phép xử lý cụ thể trên giá trị hoặc collection. Chọn function phù hợp giúp expression ngắn và dễ hiểu.
+Distinguish the roles of the two parts: the for expression describes how to iterate and build the collection; the function performs a specific operation on a value or collection. Choosing the right functions keeps expressions concise and easy to understand.
 
-## 10. Kiểu kết quả và các lỗi thường gặp
+## 10. Result Types and Common Errors
 
-Dấu ngoặc của for expression quyết định dạng collection kết quả:
+The brackets of a for expression determine the resulting collection form:
 
-- `[for ... : ...]` tạo tuple.
-- `{for ... : key => value}` tạo object.
-- Có thể dùng `tolist`, `toset` hoặc `tomap` để chuyển sang kiểu collection mong muốn khi các phần tử đáp ứng yêu cầu kiểu.
+- `[for ... : ...]` produces a tuple.
+- `{for ... : key => value}` produces an object.
+- You can use `tolist`, `toset`, or `tomap` to convert to the desired collection type when elements meet type requirements.
 
-Terraform suy luận kiểu phần tử từ các expression. Khi các nhánh tạo ra kiểu không tương thích, cấu hình có thể báo lỗi hoặc yêu cầu chuyển đổi tường minh.
+Terraform infers element types from the expressions. When branches produce incompatible types, the configuration may report an error or require explicit conversion.
 
-| Vấn đề | Nguyên nhân | Cách xử lý |
+| Issue | Cause | How to Handle |
 |---|---|---|
-| Trùng khóa object | Nhiều phần tử tạo cùng khóa đầu ra | Chọn khóa duy nhất hoặc dùng grouping mode `...` |
-| Kết quả có thứ tự không như mong đợi | Dữ liệu đầu vào là set hoặc map/object | Dùng list nếu thứ tự là yêu cầu; không dựa vào thứ tự của set |
-| Thiếu phần tử trong kết quả | Mệnh đề `if` loại phần tử | Kiểm tra điều kiện và dữ liệu đầu vào |
-| Sai kiểu kết quả | Expression tạo tuple/object nhưng nơi sử dụng yêu cầu kiểu khác | Dùng function chuyển đổi phù hợp và kiểm tra type constraint |
-| Không dùng được for_each | Khóa chưa biết tại thời điểm plan hoặc khóa nhạy cảm | Tạo khóa ổn định, không nhạy cảm và xác định trước khi apply |
-| Lỗi thuộc tính không tồn tại | Truy cập sai tên thuộc tính của object | Kiểm tra schema object và chính tả thuộc tính |
+| Duplicate object key | Multiple elements generate the same output key | Choose unique keys or use grouping mode `...` |
+| Unexpected result order | Input data is a set or map/object | Use a list if order is required; do not rely on set ordering |
+| Missing elements in result | `if` clause filters out elements | Check the condition and input data |
+| Wrong result type | Expression produces tuple/object while consumer expects another type | Use the appropriate conversion function and check type constraints |
+| Cannot use for_each | Key unknown at plan time or sensitive key | Produce stable, non-sensitive keys known before apply |
+| Non-existent attribute error | Accessing a misspelled object attribute name | Check the object schema and attribute spelling |
 
-Một điểm dễ nhầm là tuple và list, object và map không hoàn toàn đồng nghĩa. Tuple và object là kiểu cấu trúc có thể mang kiểu phần tử hoặc thuộc tính cụ thể; list và map là kiểu collection đồng nhất hơn. For expression với dấu ngoặc vuông hoặc ngoặc nhọn tạo tuple hoặc object trước khi có thể chuyển đổi sang list hoặc map.
+A common point of confusion is that tuple and list, and object and map, are not completely synonymous. Tuple and object are structural types that can carry specific element or attribute types; list and map are more uniform collection types. A for expression with square brackets or curly braces creates a tuple or object before it can be converted to a list or map.
 
-## 11. Kiểm tra for expression bằng terraform console
+## 11. Testing for Expressions with terraform console
 
-Khi chưa muốn tạo tài nguyên, có thể kiểm tra expression bằng `terraform console` trong thư mục root module đã khởi tạo. Ví dụ nhập:
+When you do not want to create resources yet, you can test expressions using `terraform console` in an initialized root module directory. For example, enter:
 
 ```hcl
 [for name in ["API", "Web", "Worker"] : lower(name)]
 ```
 
-Terraform trả về collection chứa các chuỗi chữ thường.
+Terraform returns a collection containing the lowercase strings.
 
-Thử lọc list:
+Try filtering a list:
 
 ```hcl
 [for port in [80, 443, 8080] : port if port < 1000]
 ```
 
-Thử đổi map:
+Try transforming a map:
 
 ```hcl
 {
@@ -542,7 +542,7 @@ Thử đổi map:
 }
 ```
 
-Thử grouping mode:
+Try grouping mode:
 
 ```hcl
 {
@@ -554,10 +554,10 @@ Thử grouping mode:
 }
 ```
 
-Console giúp quan sát trực tiếp giá trị và kiểu kết quả của expression. Nó không thay thế `terraform validate` hoặc `terraform plan`, nhưng hữu ích để thử logic biến đổi dữ liệu trước khi đưa vào cấu hình.
+The console lets you observe the value and result type of an expression directly. It does not replace `terraform validate` or `terraform plan`, but it is useful for testing data transformation logic before putting it into a configuration.
 
-## 12. Ghi nhớ
+## 12. Key Takeaways
 
-For expression duyệt một collection và tạo collection mới. Dùng dấu ngoặc vuông để tạo tuple, dấu ngoặc nhọn để tạo object; dùng mệnh đề `if` để lọc; dùng cặp biến lặp phù hợp để nhận chỉ số, khóa và giá trị. Với map expression, có thể đổi khóa và giá trị; khi nhiều phần tử có cùng khóa, grouping mode `...` sẽ gom chúng thành một tuple.
+A for expression iterates over a collection and creates a new collection. Use square brackets to create a tuple, curly braces to create an object; use an `if` clause to filter; use the appropriate pair of loop variables to receive indices, keys, and values. With map expressions, you can swap keys and values; when multiple elements share the same key, grouping mode `...` collects them into a tuple.
 
-List phù hợp khi thứ tự quan trọng, set phù hợp khi cần các giá trị duy nhất và map phù hợp khi cần tra cứu theo khóa ổn định. Hiểu quy tắc duyệt từng kiểu collection, kiểu kết quả và yêu cầu của `for_each` giúp xây dựng cấu hình Terraform linh hoạt, dễ đọc và có thể mở rộng mà không phải lặp lại các khai báo thủ công.
+Lists are suitable when order matters, sets are suitable when unique values are needed, and maps are suitable when looking up by stable keys. Understanding the iteration rules for each collection type, result types, and `for_each` requirements helps build flexible, readable, and extensible Terraform configurations without repeating manual declarations.

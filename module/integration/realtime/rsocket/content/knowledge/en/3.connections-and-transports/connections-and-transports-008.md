@@ -1,197 +1,197 @@
-# Ảnh hưởng của TCP head-of-line blocking đến các luồng dùng chung
+# Impact of TCP Head-of-Line Blocking on Shared Streams
 
-RSocket cho phép nhiều luồng logic cùng trao đổi dữ liệu trên một kết nối. Cách tổ chức này giảm số lượng kết nối phải mở và giúp client, server trao đổi nhiều loại thông điệp đồng thời. Tuy nhiên, khi transport bên dưới là TCP, các luồng logic vẫn chia sẻ một dòng byte có thứ tự. Một gói TCP bị mất có thể khiến dữ liệu của nhiều luồng phải chờ, kể cả khi các gói chứa dữ liệu đó đã đến máy nhận.
+RSocket allows multiple logical streams to exchange data over a single connection. This design reduces the number of open connections required and enables client and server to exchange many types of messages concurrently. However, when the underlying transport is TCP, logical streams still share a single ordered byte stream. A single lost TCP packet can force data belonging to multiple streams to wait, even if the packets carrying that data have already arrived at the receiving machine.
 
-Hiện tượng này gọi là *TCP head-of-line blocking* (TCP HOL blocking, nghẽn đầu dòng). Đây là giới hạn ở tầng transport. Việc RSocket gán stream ID riêng hoặc điều tiết demand riêng cho từng stream không thể loại bỏ thứ tự truyền byte của TCP.
+This phenomenon is called *TCP head-of-line blocking* (TCP HOL blocking). It is a limitation at the transport layer. Having RSocket assign separate stream IDs or regulate demand per stream cannot eliminate TCP's byte-transmission ordering.
 
-## 1. RSocket multiplex nhiều luồng trên một kết nối
+## 1. RSocket Multiplexes Multiple Streams on One Connection
 
-Một kết nối RSocket có thể mang nhiều tương tác logic cùng lúc. Mỗi tương tác được nhận diện bằng stream ID trong frame RSocket. Ví dụ, một client có thể dùng cùng một kết nối để:
+A single RSocket connection can carry many logical interactions simultaneously. Each interaction is identified by a stream ID in the RSocket frame. For example, a client can use the same connection to:
 
-- Gửi request-response lấy hồ sơ người dùng.
-- Nhận request-stream chứa dữ liệu giá theo thời gian thực.
-- Gửi hoặc nhận request-channel để trao đổi sự kiện hai chiều.
-- Gửi fire-and-forget để thông báo một sự kiện không cần response nghiệp vụ.
+- Send a request-response to fetch a user profile.
+- Receive a request-stream containing realtime pricing data.
+- Send or receive a request-channel for bidirectional event exchange.
+- Send fire-and-forget to notify an event without needing a business response.
 
-Các frame thuộc những stream khác nhau có thể được multiplex trên cùng kết nối RSocket. Ở tầng ứng dụng, mỗi stream có vòng đời và cơ chế điều tiết nhu cầu riêng. Nhưng khi dùng TCP transport, các frame cuối cùng vẫn được ghi vào cùng một TCP connection theo một thứ tự byte xác định.
+Frames belonging to different streams can be multiplexed over the same RSocket connection. At the application layer, each stream has its own lifecycle and demand regulation mechanism. Yet when using the TCP transport, frames are ultimately written into the same TCP connection in a definite byte order.
 
 ```mermaid
 flowchart TB
-    subgraph App[Ứng dụng client]
-        A[Stream 1: hồ sơ]
-        B[Stream 3: giá realtime]
+    subgraph App[Client Application]
+        A[Stream 1: profile]
+        B[Stream 3: realtime prices]
         C[Stream 5: telemetry]
     end
-    A --> M[Multiplex frame RSocket]
+    A --> M[Multiplex RSocket frames]
     B --> M
     C --> M
-    M --> T[Một dòng byte TCP có thứ tự]
-    T --> S[Server RSocket]
-    S --> D[Phân phối frame theo stream ID]
+    M --> T[Single ordered TCP byte stream]
+    T --> S[RSocket Server]
+    S --> D[Dispatch frames by stream ID]
 ```
 
-Multiplexing giúp chia sẻ một kết nối vật lý. Nó không tạo ra một TCP connection riêng cho từng stream. Vì vậy, một sự cố truyền tải ở connection có thể ảnh hưởng đến nhiều tương tác đang chạy trên connection đó.
+Multiplexing shares a single physical connection. It does not create a separate TCP connection per stream. Therefore, a transport fault on the connection can impact multiple interactions running on that connection.
 
-## 2. TCP HOL blocking xảy ra như thế nào?
+## 2. How Does TCP HOL Blocking Occur?
 
-TCP cung cấp một dòng byte tin cậy và có thứ tự cho ứng dụng. Bên nhận chỉ có thể đọc liên tục phần dữ liệu bắt đầu từ byte kế tiếp mà nó đang chờ. Nếu một đoạn byte bị mất, TCP có thể nhận và lưu tạm các đoạn byte đến sau, nhưng không giao phần dữ liệu phía sau khoảng trống đó cho ứng dụng trước khi byte bị thiếu được truyền lại và lắp vào đúng vị trí.
+TCP provides a reliable, ordered byte stream to the application. The receiver can only read contiguous data starting from the next byte it is expecting. If a byte segment is lost, TCP can receive and temporarily buffer later byte segments, but it will not deliver data after that gap to the application until the missing bytes are retransmitted and placed into the right position.
 
-Giả sử client gửi lần lượt các byte của hai frame RSocket:
+Suppose the client sends the bytes of two RSocket frames sequentially:
 
-1. Một phần frame thuộc stream A nằm trong TCP segment có sequence number kế tiếp mà server đang chờ.
-2. Segment đó bị mất trên mạng.
-3. Các segment sau, chứa phần còn lại của stream A hoặc frame thuộc stream B, vẫn đến server.
-4. TCP phía server ghi nhận các byte đến sau nhưng giữ chúng trong bộ đệm ngoài thứ tự. Ứng dụng RSocket chưa thể đọc vượt qua khoảng trống.
-5. TCP phía client truyền lại phần byte bị thiếu. Khi khoảng trống được lấp đầy, TCP có thể giao liên tục phần dữ liệu đã được sắp xếp cho RSocket.
+1. Part of a frame belonging to stream A sits in the TCP segment with the next sequence number the server expects.
+2. That segment is lost on the network.
+3. Subsequent segments, containing the rest of stream A or a frame belonging to stream B, still arrive at the server.
+4. Server-side TCP records the later-arriving bytes but holds them in an out-of-order buffer. The RSocket application cannot read past the gap yet.
+5. Client-side TCP retransmits the missing bytes. Once the gap is filled, TCP can deliver the contiguous ordered data to RSocket.
 
-Do đó, frame của stream B có thể phải chờ dù segment chứa frame B đã đến máy server. TCP chỉ nhìn thấy thứ tự byte của connection, không biết frame nào quan trọng hơn hoặc thuộc stream RSocket nào.
+Consequently, stream B's frame may have to wait even though the segment containing stream B's frame has already arrived at the server machine. TCP only sees the connection's byte order; it does not know which frame is more important or which RSocket stream it belongs to.
 
 ```mermaid
 sequenceDiagram
     participant C as Client
-    participant N as Mạng
+    participant N as Network
     participant S as TCP server
     participant R as RSocket server
-    C->>N: TCP segment X chứa byte của stream A
-    Note over N: Segment X bị mất
-    C->>N: TCP segment Y chứa frame stream B
-    N->>S: Segment Y đến nơi
-    Note over S: Giữ Y trong bộ đệm; còn thiếu byte trước Y
-    S-->>C: ACK/SACK báo nhận các byte sau khoảng trống
-    C->>N: Truyền lại segment X
-    N->>S: Segment X được nhận
-    S->>R: Giao dòng byte liên tục đã đủ thứ tự
-    Note over R: RSocket mới có thể xử lý frame B
+    C->>N: TCP segment X containing bytes of stream A
+    Note over N: Segment X is lost
+    C->>N: TCP segment Y containing stream B frame
+    N->>S: Segment Y arrives
+    Note over S: Hold Y in buffer; bytes before Y are missing
+    S-->>C: ACK/SACK acknowledging bytes after gap
+    C->>N: Retransmit segment X
+    N->>S: Segment X received
+    S->>R: Deliver contiguous ordered byte stream
+    Note over R: RSocket can now process frame B
 ```
 
-TCP có thể dùng duplicate ACK, SACK hoặc cơ chế phục hồi mất gói khác để phát hiện và truyền lại dữ liệu. Những cơ chế này giúp giảm thời gian phục hồi, nhưng không cho phép ứng dụng đọc các byte phía sau khoảng trống trước khi dòng byte trở nên liên tục.
+TCP can use duplicate ACKs, SACK, or other packet-loss recovery mechanisms to detect and retransmit data. These mechanisms shorten recovery time, yet they still do not allow the application to read bytes beyond the gap before the byte stream becomes contiguous.
 
-## 3. Vì sao một stream bị ảnh hưởng có thể kéo theo stream khác?
+## 3. Why Can One Affected Stream Drag Down Other Streams?
 
-Hãy xét ba stream cùng chạy trên một kết nối RSocket:
+Consider three streams running together on one RSocket connection:
 
-| Stream | Công việc | Đặc điểm tải |
+| Stream | Purpose | Load Characteristics |
 | --- | --- | --- |
-| A | Lấy thông tin hồ sơ | Ít dữ liệu, cần phản hồi nhanh |
-| B | Nhận giá realtime | Dữ liệu liên tục, độ trễ quan trọng |
-| C | Nhận telemetry từ server | Nhiều sự kiện, có thể tạo burst |
+| A | Fetch profile information | Small payload, needs fast response |
+| B | Receive realtime prices | Continuous data, latency-sensitive |
+| C | Receive telemetry from server | High event volume, prone to bursts |
 
-Giả sử server đang gửi dữ liệu của stream C về client với lưu lượng lớn. Một TCP segment trên chiều server-to-client chứa một phần byte của frame C bị mất. Các byte đến sau segment đó trên cùng chiều có thể chứa frame mới của stream B hoặc response của stream A. Do tất cả byte nằm trên cùng một TCP connection và cùng chiều truyền, dữ liệu phía sau khoảng trống phải đợi phục hồi, dù stream A và B không có lỗi logic.
+Suppose the server is sending stream C data to the client at high volume. One TCP segment in the server-to-client direction containing part of frame C's bytes is lost. Subsequent bytes in the same direction may contain a new frame of stream B or a response for stream A. Because all bytes sit on the same TCP connection and same transmission direction, data behind the gap must wait for recovery, even though streams A and B have no logic errors.
 
-Điều này có thể tạo ra các biểu hiện sau:
+This can produce the following symptoms:
 
-- **Tăng độ trễ đuôi (tail latency):** một response nhỏ của stream A bị chậm vì đứng sau byte bị mất thuộc stream C.
-- **Jitter ở luồng realtime:** khoảng cách thời gian giữa các sự kiện của stream B không đều, dù nguồn phát vẫn đều.
-- **Thông lượng giảm tạm thời:** TCP phục hồi mất gói và điều chỉnh congestion window. Vì các stream dùng chung connection, giới hạn thông lượng của connection tác động đến tất cả dữ liệu trên đó.
-- **Tăng thời gian hoàn thành tương tác:** request-response ngắn cũng có thể chờ dữ liệu trước đó trên cùng chiều TCP được phục hồi.
+- **Increased tail latency:** a small response for stream A is delayed because it sits behind lost bytes belonging to stream C.
+- **Jitter in realtime streams:** time intervals between events on stream B become uneven, even when the source emits steadily.
+- **Temporary throughput drop:** TCP recovers from packet loss and adjusts the congestion window. Since streams share the connection, connection-level throughput limits affect all data on it.
+- **Longer interaction completion times:** short request-response calls may also wait for earlier data in the same TCP direction to recover.
 
-Một frame đã nằm hoàn toàn trước khoảng trống trong thứ tự byte vẫn có thể được giao cho ứng dụng. HOL blocking chủ yếu giữ các byte nằm sau vị trí bị thiếu; không có nghĩa mọi frame của connection luôn bị dừng ngay khi một gói bất kỳ bị mất. Mức ảnh hưởng phụ thuộc vị trí mất gói, thứ tự byte và cách các frame được ghi vào transport.
+A frame lying completely before the gap in byte order can still be delivered to the application. HOL blocking primarily holds back bytes located after the missing position; it does not mean every frame on the connection is always halted whenever any packet is lost. The extent of impact depends on where loss occurs, byte order, and how frames are written to the transport.
 
-## 4. Phạm vi ảnh hưởng theo từng chiều TCP
+## 4. Scope of Impact by TCP Direction
 
-TCP là giao thức full-duplex. Hai chiều client-to-server và server-to-client có không gian sequence number và cơ chế truyền lại riêng.
+TCP is a full-duplex protocol. The client-to-server and server-to-client directions have separate sequence number spaces and retransmission mechanisms.
 
-Ví dụ, nếu một segment trên chiều client-to-server bị mất, các byte client-to-server nằm sau khoảng trống có thể bị chặn. Bản thân sự mất gói đó không buộc chiều server-to-client phải dừng giao byte. Server vẫn có thể gửi response về client nếu chiều ngược lại hoạt động bình thường.
+For instance, if a segment in the client-to-server direction is lost, client-to-server bytes behind the gap can be blocked. That packet loss by itself does not force the server-to-client direction to stop delivering bytes. The server can still send responses back to the client if the reverse direction operates normally.
 
-Tuy vậy, hai chiều vẫn có thể ảnh hưởng lẫn nhau thông qua tài nguyên dùng chung như CPU, event loop, băng thông đường truyền, thiết bị mạng hoặc tải của server. Cần phân biệt giới hạn thứ tự byte của TCP với sự tranh chấp tài nguyên ở các tầng khác.
+Nevertheless, both directions can still affect each other through shared resources such as CPU, event loops, link bandwidth, network devices, or server load. Distinguish TCP byte-order constraints from resource contention at other layers.
 
-## 5. Phân biệt TCP HOL với backpressure của RSocket
+## 5. Distinguishing TCP HOL from RSocket Backpressure
 
-RSocket và Reactive Streams có cơ chế điều tiết nhu cầu. Subscriber có thể yêu cầu một số lượng phần tử qua `request(n)`; RSocket cũng truyền thông tin demand của stream qua các frame flow-control tương ứng. Cơ chế này giúp producer tránh phát vượt quá khả năng tiêu thụ của stream.
+RSocket and Reactive Streams provide demand regulation mechanisms. A subscriber can request a number of elements via `request(n)`; RSocket also communicates stream demand via corresponding flow-control frames. This helps producers avoid emitting beyond a stream's consumption capacity.
 
-TCP HOL là vấn đề khác:
+TCP HOL is a different problem:
 
-| Cơ chế | Phạm vi | Điều gì xảy ra? |
+| Mechanism | Scope | What Happens? |
 | --- | --- | --- |
-| Reactive Streams demand | Publisher/subscriber của một pipeline | Subscriber cho biết có thể nhận thêm bao nhiêu phần tử. |
-| RSocket flow control | Stream RSocket | Consumer điều tiết số payload được gửi trên stream đó. |
-| TCP receive window | Một TCP connection và một chiều nhận | Bên nhận quảng bá lượng dữ liệu có thể nhận thêm ở tầng TCP. |
-| TCP congestion control | Một TCP connection | Sender điều chỉnh tốc độ truyền theo tình trạng tắc nghẽn và mất gói. |
-| TCP HOL blocking | Thứ tự byte của một chiều TCP connection | Byte phía sau khoảng trống phải chờ byte bị thiếu được phục hồi. |
+| Reactive Streams demand | Publisher/subscriber of a pipeline | Subscriber indicates how many more elements it can accept. |
+| RSocket flow control | RSocket stream | Consumer regulates how many payloads are sent on that stream. |
+| TCP receive window | One TCP connection and one receive direction | Receiver advertises how much more data it can accept at the TCP layer. |
+| TCP congestion control | One TCP connection | Sender adjusts transmission rate based on congestion and packet loss. |
+| TCP HOL blocking | Byte order of one direction of a TCP connection | Bytes after a gap must wait for missing bytes to be recovered. |
 
-Vì vậy, một stream có thể có demand bằng không hoặc đang bị giới hạn bởi flow control trong khi các stream khác vẫn có demand. Nhưng nếu một TCP segment bị mất, các byte đến sau nó trên cùng chiều connection vẫn phải chờ theo quy tắc thứ tự của TCP. Demand riêng theo stream không thể yêu cầu TCP bỏ qua khoảng trống byte để giao frame phía sau trước.
+Thus, one stream can have zero demand or be throttled by flow control while other streams still have demand. Yet if a TCP segment is lost, bytes arriving after it in the same connection direction must still wait per TCP ordering rules. Per-stream demand cannot instruct TCP to skip a byte gap and deliver later frames first.
 
-## 6. TCP và WebSocket có tránh được vấn đề này không?
+## 6. Do TCP and WebSocket Avoid This Problem?
 
-Không. RSocket có thể chạy trực tiếp trên TCP hoặc qua WebSocket. WebSocket thông thường cũng chạy trên TCP, nên vẫn kế thừa dòng byte tin cậy, có thứ tự của TCP.
+No. RSocket can run directly over TCP or via WebSocket. Standard WebSocket also runs over TCP, so it still inherits TCP's reliable, ordered byte stream.
 
-| Transport | Cách đóng gói | Tác động của TCP HOL |
+| Transport | Encapsulation | Impact of TCP HOL |
 | --- | --- | --- |
-| RSocket over TCP | Frame RSocket đi trực tiếp trên TCP connection | Có; các stream multiplex chia sẻ thứ tự byte của connection. |
-| RSocket over WebSocket | Frame RSocket được mang trong WebSocket frame, WebSocket chạy trên TCP | Có; mất byte TCP vẫn có thể trì hoãn dữ liệu WebSocket phía sau. |
+| RSocket over TCP | RSocket frames travel directly on a TCP connection | Yes; multiplexed streams share the connection's byte order. |
+| RSocket over WebSocket | RSocket frames are carried in WebSocket frames, WebSocket runs over TCP | Yes; lost TCP bytes can still delay subsequent WebSocket data. |
 
-WebSocket cung cấp cách đi qua hạ tầng HTTP và proxy thuận tiện trong nhiều môi trường, nhưng không biến một connection thành nhiều dòng truyền độc lập ở tầng TCP. Chuyển từ RSocket TCP sang RSocket WebSocket tự nó không loại bỏ TCP HOL.
+WebSocket offers a convenient way to traverse HTTP infrastructure and proxies in many environments, but it does not turn a connection into multiple independent delivery streams at the TCP layer. Switching from RSocket TCP to RSocket WebSocket does not by itself eliminate TCP HOL.
 
-## 7. Các cách giảm ảnh hưởng trong thiết kế hệ thống
+## 7. Ways to Reduce Impact in System Design
 
-Không có một lựa chọn duy nhất phù hợp cho mọi ứng dụng. Hãy dựa vào độ nhạy độ trễ, lưu lượng, mức độ quan trọng của dữ liệu và chi phí vận hành.
+There is no single choice suitable for every application. Base decisions on latency sensitivity, traffic volume, data criticality, and operational cost.
 
-### 7.1. Tách connection theo nhóm chất lượng dịch vụ
+### 7.1. Separate Connections by Quality-of-Service Group
 
-Nếu một stream bulk hoặc telemetry có thể tạo burst lớn, cân nhắc đặt nó trên một RSocket connection riêng với các request-response hoặc stream có yêu cầu độ trễ thấp. Khi đó, mất gói trên connection bulk không trực tiếp tạo khoảng trống byte trên connection realtime.
+If a bulk or telemetry stream can produce large bursts, consider placing it on a separate RSocket connection from latency-sensitive request-response or realtime streams. Then packet loss on the bulk connection does not directly create a byte gap on the realtime connection.
 
-Ví dụ có thể phân nhóm:
+For example, connections can be grouped as:
 
-- Connection tương tác: request-response và thông báo cần phản hồi nhanh.
-- Connection realtime: các stream cần độ trễ ổn định.
-- Connection bulk: đồng bộ dữ liệu, telemetry dung lượng lớn hoặc tác vụ nền.
+- Interactive connection: request-response and notifications requiring fast replies.
+- Realtime connection: streams requiring stable latency.
+- Bulk connection: data synchronization, high-volume telemetry, or background tasks.
 
-Tách connection làm tăng số socket, chi phí handshake, TLS, keepalive, bộ nhớ và cấu hình quản lý kết nối. Các connection vẫn dùng chung máy chủ và đường truyền vật lý, nên đây là cách giảm phạm vi ảnh hưởng của TCP HOL chứ không đảm bảo cách ly tuyệt đối.
+Separating connections increases socket count, handshake overhead, TLS, keepalive, memory, and connection management configuration. Connections still share the host and physical network link, so this reduces the blast radius of TCP HOL rather than guaranteeing absolute isolation.
 
-### 7.2. Giới hạn kích thước và tốc độ dữ liệu
+### 7.2. Limit Data Size and Rate
 
-Tránh gửi payload quá lớn hoặc burst không cần thiết trên connection đang phục vụ tương tác nhạy độ trễ. Chia nhỏ công việc ở tầng ứng dụng, giới hạn số tác vụ đồng thời và đặt giới hạn cho buffer giúp kiểm soát lượng dữ liệu đang chờ.
+Avoid sending overly large payloads or unnecessary bursts on connections serving latency-sensitive interactions. Splitting work at the application layer, limiting concurrent tasks, and bounding buffers help control queued data.
 
-RSocket có cơ chế fragmentation cho payload lớn, nhưng fragmentation không thay đổi thứ tự byte của TCP. Nó có thể giúp tổ chức frame và giới hạn kích thước payload theo khả năng của hệ thống; nó không làm cho một frame nằm sau khoảng trống TCP được giao trước.
+RSocket has a fragmentation mechanism for large payloads, but fragmentation does not alter TCP byte order. It can help organize frames and bound payload sizes according to system capacity; it does not allow a frame sitting behind a TCP gap to be delivered early.
 
-### 7.3. Dùng backpressure đúng cách
+### 7.3. Use Backpressure Properly
 
-Đặt demand phù hợp với năng lực xử lý của consumer. Không yêu cầu một lượng dữ liệu quá lớn nếu ứng dụng không thể xử lý kịp. Kết hợp giới hạn concurrency, buffer có kích thước hữu hạn và chính sách quá tải rõ ràng.
+Set demand to match the consumer's processing capacity. Do not request an excessively large batch of data if the application cannot process it in time. Combine concurrency limits, bounded buffers, and explicit overload policies.
 
-Backpressure giúp tránh để producer tạo thêm tải không cần thiết. Nó không phục hồi segment TCP bị mất, nhưng có thể giảm áp lực lên connection và hạn chế việc một stream khối lượng lớn chiếm quá nhiều tài nguyên dùng chung.
+Backpressure prevents producers from generating unnecessary load. It does not recover lost TCP segments, but it can reduce pressure on the connection and keep a high-volume stream from monopolizing shared resources.
 
-### 7.4. Giữ event loop không bị chặn
+### 7.4. Keep the Event Loop Unblocked
 
-Một event loop bị chặn bởi thao tác đồng bộ, I/O blocking hoặc xử lý CPU dài có thể khiến nhiều stream trên cùng connection phản hồi chậm. Đây là nguyên nhân ở tầng thực thi ứng dụng, không phải TCP HOL, nhưng biểu hiện bên ngoài có thể giống nhau.
+An event loop blocked by synchronous operations, blocking I/O, or long CPU processing can cause multiple streams on the same connection to respond slowly. This is an application execution issue rather than TCP HOL, though external symptoms can look similar.
 
-Trong Spring WebFlux và Reactor, tránh gọi blocking API trên event-loop thread. Chuyển tác vụ blocking sang scheduler thích hợp, giới hạn concurrency và đo thời gian xử lý callback để phân biệt độ trễ do ứng dụng với độ trễ do transport.
+In Spring WebFlux and Reactor, avoid calling blocking APIs on event-loop threads. Offload blocking tasks to an appropriate scheduler, limit concurrency, and measure callback processing times to separate application latency from transport latency.
 
-### 7.5. Chọn transport khác khi cần isolation ở tầng truyền tải
+### 7.5. Choose Another Transport When Transport-Layer Isolation Is Needed
 
-Một transport dựa trên QUIC có các stream với thứ tự giao dữ liệu độc lập; mất gói của một stream không nhất thiết chặn việc giao dữ liệu đã nhận đủ của stream khác như TCP HOL. Tuy nhiên, các stream vẫn có thể chia sẻ congestion control và băng thông connection. Hệ thống cũng phải có implementation RSocket và hạ tầng triển khai hỗ trợ transport đó.
+A QUIC-based transport provides streams with independent delivery ordering; packet loss in one stream does not necessarily block delivery of fully received data in another stream like TCP HOL does. However, streams can still share congestion control and connection bandwidth. The system must also have an RSocket implementation and deployment infrastructure supporting that transport.
 
-Không nên giả định chỉ cần đổi cấu hình Spring Boot là có QUIC. Hãy xác minh khả năng hỗ trợ của thư viện RSocket, proxy, load balancer, môi trường mạng và yêu cầu bảo mật trước khi chọn phương án này.
+Do not assume simply changing a Spring Boot property gives you QUIC. Verify support from the RSocket library, proxies, load balancers, network environment, and security requirements before choosing this approach.
 
-## 8. Quan sát và chẩn đoán trong môi trường thực tế
+## 8. Observing and Diagnosing in Production Environments
 
-Khi nhiều stream cùng chậm, cần tìm hiểu liệu nguyên nhân nằm ở TCP, RSocket flow control, event loop hay dịch vụ phía sau. Nên thu thập dữ liệu ở cả tầng transport và tầng ứng dụng.
+When multiple streams slow down together, investigate whether the cause lies in TCP, RSocket flow control, the event loop, or downstream services. Collect telemetry at both the transport and application layers.
 
-Các dấu hiệu cần theo dõi gồm:
+Metrics and signals to monitor include:
 
-- Tỷ lệ retransmission, duplicate ACK/SACK và TCP retransmission timeout.
-- RTT, thời gian phục hồi mất gói và biến động độ trễ theo connection.
-- Số byte đang chờ trong socket send/receive buffer và tình trạng congestion window nếu công cụ quan sát cho phép.
-- Thời gian từ lúc gửi request đến lúc nhận frame, gắn với connection ID và RSocket stream ID.
-- Demand, số phần tử đang được yêu cầu, độ dài buffer và số lần drop/error ở từng pipeline.
-- Thời gian event loop bị chiếm dụng, thời gian xử lý callback và độ trễ của dependency như database hoặc service khác.
+- Retransmission rate, duplicate ACK/SACK counts, and TCP retransmission timeouts.
+- RTT, packet-loss recovery time, and latency variance per connection.
+- Bytes queued in socket send/receive buffers and congestion window status if observability tools expose them.
+- Elapsed time from request dispatch to frame receipt, tagged with connection ID and RSocket stream ID.
+- Demand, requested element count, buffer length, and drop/error counts per pipeline.
+- Event loop occupancy time, callback execution time, and latency of dependencies such as databases or other services.
 
-Một tín hiệu hữu ích là nhiều stream không liên quan cùng tăng latency trên một connection đúng thời điểm retransmission tăng. Đây là bằng chứng gợi ý TCP HOL, nhưng vẫn cần đối chiếu với trace và chỉ số ứng dụng. Nếu chỉ một stream chậm trong khi các stream khác trên cùng connection bình thường, hãy kiểm tra flow control, logic xử lý hoặc dependency riêng của stream đó trước.
+A useful signal is multiple unrelated streams experiencing latency spikes on a single connection at the exact moment retransmissions increase. That is suggestive evidence of TCP HOL, though it should still be cross-checked against traces and application metrics. If only one stream slows down while other streams on the same connection behave normally, check flow control, processing logic, or dependencies specific to that stream first.
 
-## 9. Cách kiểm chứng bằng thử nghiệm có kiểm soát
+## 9. How to Verify with a Controlled Experiment
 
-Có thể tạo một thử nghiệm với hai stream trên cùng RSocket connection: stream thứ nhất gửi payload lớn hoặc liên tục, stream thứ hai gửi thông điệp nhỏ theo chu kỳ. Sau đó tạo mất gói và độ trễ có kiểm soát trên đường truyền.
+You can build an experiment with two streams on the same RSocket connection: the first stream sends large or continuous payloads, while the second stream sends small periodic messages. Then introduce controlled packet loss and latency on the network link.
 
-Thực hiện hai lượt so sánh:
+Run two comparison passes:
 
-1. Cho cả hai stream dùng chung một connection.
-2. Chuyển stream tải lớn sang connection thứ hai, giữ stream nhạy độ trễ trên connection thứ nhất.
+1. Have both streams share a single connection.
+2. Move the heavy-load stream onto a second connection, keeping the latency-sensitive stream on the first connection.
 
-Ghi lại thời điểm phát payload, thời điểm nhận payload, RTT, retransmission và connection ID. Nếu ở lượt đầu, các message nhỏ phía sau vùng byte bị mất cũng bị trì hoãn, còn ở lượt hai mức ảnh hưởng giảm rõ rệt trên connection còn lại, kết quả minh họa phạm vi HOL theo từng TCP connection.
+Record payload send times, payload receive times, RTT, retransmissions, and connection IDs. If in the first pass small messages behind lost byte ranges are also delayed, whereas in the second pass the impact drops noticeably on the remaining connection, the results demonstrate the per-TCP-connection scope of HOL.
 
-Khi thử nghiệm, cần giữ tải ứng dụng, kích thước payload và điều kiện mạng tương đương giữa hai lượt. Đồng thời kiểm tra CPU và event loop để tránh kết luận nhầm độ trễ do ứng dụng thành TCP HOL. Không nên chạy thử nghiệm gây mất gói trên môi trường production.
+During testing, keep application load, payload sizes, and network conditions equivalent between the two passes. Also monitor CPU and event loops to avoid misattributing application latency to TCP HOL. Do not run packet-loss injection tests in production environments.
 
-## 10. Kết luận khi thiết kế RSocket
+## 10. Conclusions When Designing RSocket Systems
 
-Multiplexing cho phép nhiều stream logic chia sẻ một kết nối RSocket, nhưng nếu transport là TCP thì tất cả byte trong cùng một chiều connection vẫn tuân theo thứ tự truyền. Khi một segment bị mất, TCP phải phục hồi khoảng trống trước khi giao các byte phía sau cho ứng dụng; frame của stream khác nằm phía sau cũng có thể phải chờ.
+Multiplexing enables multiple logical streams to share one RSocket connection, but when the transport is TCP, all bytes in the same connection direction still obey transmission order. When a segment is lost, TCP must recover the gap before delivering subsequent bytes to the application; frames of other streams sitting behind it may also have to wait.
 
-Khi thiết kế, hãy xác định stream nào nhạy độ trễ, stream nào tạo lưu lượng lớn và chúng có cần dùng chung connection hay không. Kết hợp backpressure, giới hạn buffer, xử lý event loop đúng cách, quan sát retransmission và cân nhắc tách connection theo chất lượng dịch vụ. Nếu cần cách ly ở tầng transport mạnh hơn, hãy đánh giá một transport có semantics phù hợp và được thư viện triển khai hỗ trợ.
+When designing, identify which streams are latency-sensitive, which generate high traffic volume, and whether they should share a connection. Combine backpressure, bounded buffers, proper event-loop handling, retransmission monitoring, and consider separating connections by quality of service. If stronger transport-layer isolation is needed, evaluate a transport with appropriate semantics supported by the implementation library.

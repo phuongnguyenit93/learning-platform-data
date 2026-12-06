@@ -1,27 +1,27 @@
-# Đánh giá network_mode và giới hạn theo nền tảng
+# Evaluating `network_mode` and Platform Limitations
 
-> **Chương:** Mạng và phân giải tên  
-> **Module:** DEVOPS_DOCKER_COMPOSE — Sử dụng Docker Compose để khai báo và vận hành ứng dụng nhiều container với service, network, volume, biến môi trường và healthcheck; xây dựng stack phát triển hoặc kiểm thử tích hợp có thể tái tạo.
+> **Chapter:** Networking and Name Resolution  
+> **Module:** DEVOPS_DOCKER_COMPOSE — Using Docker Compose to declare and operate multi-container applications with services, networks, volumes, environment variables, and healthchecks; building reproducible development or integration testing stacks.
 
-Trong đa số dự án Docker Compose, các service chỉ cần tham gia **mạng mặc định của project** là đã có thể gọi nhau bằng tên service, ví dụ API kết nối PostgreSQL tại `database:5432`. Tuy nhiên, khi cần cô lập một job, chạy một agent giám sát dùng chung cổng mạng với ứng dụng, hoặc tương tác trực tiếp với network stack của máy chạy Docker, bạn có thể gặp trường `network_mode`.
+In most Docker Compose projects, services simply join the **project's default network** and can call each other by service name—for example, an API connecting to PostgreSQL at `database:5432`. However, when you need to isolate a job, run a monitoring agent sharing network ports with an application, or interact directly with the host machine's network stack, you may encounter the `network_mode` field.
 
-`network_mode` **không chỉ là cách chọn tên network**. Một số giá trị thay đổi cả **network namespace** mà container sử dụng: không có kết nối mạng (`none`), dùng namespace của host (`host`), hoặc dùng chung namespace với container/service khác (`container:...`, `service:...`). Lựa chọn này có ảnh hưởng đến DNS, `localhost`, IP, port publishing, mức cô lập, vòng đời và đặc biệt là tính tương thích giữa Linux Docker Engine, Docker Desktop, Windows containers và các môi trường rootless.
+`network_mode` **is not merely a way to pick a network name**. Certain values change the entire **network namespace** a container uses: no network connectivity (`none`), using the host's namespace (`host`), or sharing a namespace with another container/service (`container:...`, `service:...`). This choice affects DNS, `localhost`, IPs, port publishing, isolation level, lifecycle, and especially compatibility across Linux Docker Engine, Docker Desktop, Windows containers, and rootless environments.
 
-Bài học giúp bạn xác định **khi nào cần `network_mode` và khi nào nên dùng `networks`**, sau đó kiểm chứng bằng một stack Compose tự chứa, không yêu cầu quyền truy cập dịch vụ bên ngoài hay thông tin bí mật.
+This lesson helps you decide **when `network_mode` is needed and when to use `networks`**, then verify it with a self-contained Compose stack requiring no external services or secrets.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau khi hoàn thành, bạn có thể:
+After completing this lesson, you will be able to:
 
-1. Giải thích mối quan hệ giữa **service name DNS**, **network**, **network namespace** và **host port mapping**.
-2. Phân biệt các chế độ `none`, `host`, `bridge`, `service:<tên-service>` và `container:<tên-hoặc-ID>`.
-3. Biết vì sao `network_mode` và `networks` không được khai báo đồng thời trong cùng service; vì sao `ports` không được dùng với host mode.
-4. Dự đoán khả năng gọi `localhost`, tên service và host IP trong mỗi chế độ.
-5. Đánh giá khác biệt nền tảng: Linux Engine, Docker Desktop trên macOS/Windows, Windows containers, rootless Docker và môi trường CI.
-6. Kiểm tra network mode hiệu dụng với `docker compose config`, `docker inspect`, các phép thử DNS/TCP và log, không dựa vào IP động.
-7. Quyết định cấu hình phù hợp cho API, database, sidecar, tác vụ batch hoặc kiểm thử tích hợp mà vẫn bảo toàn tính tái tạo.
+1. Explain the relationship between **service name DNS**, **networks**, **network namespaces**, and **host port mappings**.
+2. Distinguish `none`, `host`, `bridge`, `service:<service-name>`, and `container:<name-or-id>`.
+3. Know why `network_mode` and `networks` cannot be declared simultaneously on the same service, and why `ports` cannot be used with `host` mode.
+4. Predict whether `localhost`, service names, and host IPs are reachable in each mode.
+5. Evaluate platform differences across Linux Engine, Docker Desktop on macOS/Windows, Windows containers, rootless Docker, and CI environments.
+6. Inspect the effective network mode via `docker compose config`, `docker inspect`, DNS/TCP probes, and logs, without relying on dynamic IPs.
+7. Choose appropriate settings for APIs, databases, sidecars, batch tasks, or integration tests while preserving reproducibility.
 
-**Chuẩn bị:** Docker Engine hoặc Docker Desktop và Docker Compose V2 đang hoạt động:
+**Preparation:** Docker Engine or Docker Desktop and Docker Compose V2 running:
 
 ```bash
 docker compose version
@@ -29,13 +29,13 @@ docker version
 docker info
 ```
 
-Khi đọc kết quả, chú ý **Server OS/daemon**, không chỉ hệ điều hành của terminal. Ví dụ, bạn mở PowerShell trên Windows nhưng Docker Desktop đang chạy **Linux containers** trong một môi trường Linux ảo hóa; các chế độ mạng của Linux container vẫn có những điều kiện triển khai riêng.
+When reading the output, pay attention to **Server OS/daemon**, not just your terminal's OS. For example, you might open PowerShell on Windows while Docker Desktop runs **Linux containers** inside a virtualized Linux environment; Linux container networking modes still carry specific runtime conditions.
 
-## 2. Ba khái niệm cần tách bạch
+## 2. Three Concepts to Keep Separate
 
-### 2.1. Network: môi trường kết nối giữa các container
+### 2.1. Network: The Connectivity Environment Between Containers
 
-Compose thường tạo một **user-defined network** cho project nếu bạn không khai báo `networks` hoặc `network_mode`. Ví dụ:
+Compose typically creates a **user-defined network** for the project if you declare neither `networks` nor `network_mode`. Example:
 
 ```yaml
 services:
@@ -45,13 +45,13 @@ services:
 
   database:
     image: postgres:16
-    # Trích đoạn chỉ minh họa tên service;
-    # PostgreSQL thực tế cần cấu hình khởi tạo hợp lệ.
+    # Snippet only illustrates service naming;
+    # Real PostgreSQL requires valid initialization config.
 ```
 
-Hai service sẽ được kết nối tới mạng mặc định của project. Tên `database` có thể được phân giải bằng DNS **từ container `api`** trên mạng đó. Địa chỉ IP của database có thể thay đổi khi container được recreate; ứng dụng nên kết nối theo tên service thay vì hard-code IP.
+Both services attach to the project's default network. The name `database` can be resolved via DNS **from the `api` container** on that network. The database's IP address can change when the container is recreated; applications should connect by service name rather than hardcoding IPs.
 
-Trong thiết kế mạng chung, bạn có thể khai báo mạng riêng:
+In standard network designs, you can declare custom networks:
 
 ```yaml
 services:
@@ -71,17 +71,17 @@ networks:
   internal: {}
 ```
 
-Đây là cách Compose được khuyến nghị khi mục tiêu là **chia sẻ hoặc phân tách mạng** và tận dụng DNS theo tên service. Không cần `network_mode` cho trường hợp thông thường.
+This is the recommended Compose pattern when the goal is **sharing or segmenting networks** and leveraging service-name DNS. `network_mode` is not needed for ordinary cases.
 
-### 2.2. Network namespace: không gian giao diện, route và cổng
+### 2.2. Network Namespace: The Space of Interfaces, Routes, and Ports
 
-Một Linux network namespace chứa các giao diện mạng, địa chỉ, bảng route và không gian cổng mà process nhìn thấy. Hai container ở **hai namespace khác nhau** có thể cùng dùng `localhost:80` cho hai server khác nhau. Hai container **dùng chung network namespace** thì `127.0.0.1` và port listener thuộc cùng một không gian.
+A Linux network namespace contains the network interfaces, addresses, routing tables, and port space visible to processes. Two containers in **different namespaces** can both bind `localhost:80` for two separate servers. Two containers **sharing a network namespace** see `127.0.0.1` and listening ports within the exact same space.
 
-**Lưu ý:** Chia sẻ network namespace **không** có nghĩa mặc định chia sẻ filesystem, user, process namespace, hostname/UTS namespace, volume hoặc vòng đời container. Một sidecar có thể dùng chung cổng mạng với API nhưng vẫn là container có image và process riêng.
+**Note:** Sharing a network namespace **does not** automatically share filesystems, users, process namespaces, hostname/UTS namespaces, volumes, or container lifecycles. A sidecar can share network ports with an API while remaining a distinct container with its own image and processes.
 
-### 2.3. DNS service name khác host port
+### 2.3. DNS Service Name vs. Host Port
 
-Giả sử service `web` chạy HTTP ở **container port 80**, được publish ra **host port 18090**:
+Suppose service `web` runs HTTP on **container port 80**, published to **host port 18090**:
 
 ```yaml
 services:
@@ -91,33 +91,33 @@ services:
       - "127.0.0.1:18090:80"
 ```
 
-| Nơi gửi yêu cầu | Địa chỉ thường đúng | Lý do |
+| Request origin | Usually correct address | Reason |
 |---|---|---|
-| Container khác **cùng Compose network** | `http://web:80` | DNS theo tên service, kết nối **container port** |
-| Máy host có port mapping hoạt động | `http://127.0.0.1:18090` | Đi qua **published host port** |
-| Chính container `web` | `http://127.0.0.1:80` | Loopback trong namespace của `web` |
-| Container khác trên network mặc định | Không dùng `http://localhost:80` để gọi `web` | `localhost` trỏ về **container đang gọi**, không phải `web` |
+| Another container **on the same Compose network** | `http://web:80` | Service-name DNS, connecting to **container port** |
+| Host machine with active port mapping | `http://127.0.0.1:18090` | Goes through **published host port** |
+| Inside container `web` itself | `http://127.0.0.1:80` | Loopback in `web`'s namespace |
+| Another container on the default network | Do not use `http://localhost:80` to call `web` | `localhost` points to **the calling container**, not `web` |
 
-Đây là nền tảng để hiểu tại sao `network_mode: "service:web"` làm thay đổi ý nghĩa của `localhost`.
+This is the basis for understanding why `network_mode: "service:web"` changes the meaning of `localhost`.
 
-## 3. Các giá trị phổ biến của `network_mode`
+## 3. Common Values of `network_mode`
 
-Theo Compose Specification, `network_mode` có thể xác định chế độ mạng của container/service, với các dạng phổ biến:
+Per the Compose Specification, `network_mode` sets a container/service's networking mode, with common forms:
 
-| Cấu hình | Network namespace được sử dụng | Đặc điểm |
+| Configuration | Network namespace used | Characteristics |
 |---|---|---|
-| **Không khai báo `network_mode`** | Namespace riêng, nối mạng mặc định hoặc các mạng trong `networks` | Lựa chọn mặc định tốt cho đa số ứng dụng nhiều service |
-| `network_mode: "none"` | Namespace mạng riêng nhưng không có kết nối ngoài thông thường | Phù hợp với tác vụ không cần mạng |
-| `network_mode: "host"` | Network stack của host **nếu daemon/nền tảng hỗ trợ** | Không có cô lập network namespace kiểu bridge; không dùng published `ports` |
-| `network_mode: "bridge"` | Mạng bridge mặc định của Docker Engine, chủ yếu trên Linux | Không tương đương user-defined Compose network; DNS tên service không tự có như mạng tùy chỉnh |
-| `network_mode: "service:web"` | Chia sẻ namespace mạng với container của service `web` | Sidecar có thể dùng `127.0.0.1` để kết nối `web` |
-| `network_mode: "container:<name-or-id>"` | Chia sẻ namespace với container cụ thể có sẵn | Phụ thuộc danh tính/vòng đời container; thường kém tái tạo hơn tham chiếu service |
+| **`network_mode` omitted** | Own namespace, attached to default network or networks in `networks` | Best default choice for most multi-service apps |
+| `network_mode: "none"` | Own network namespace with no standard external connectivity | Suitable for offline tasks needing no network |
+| `network_mode: "host"` | Host's network stack **if daemon/platform supports it** | No bridge-style namespace isolation; cannot use published `ports` |
+| `network_mode: "bridge"` | Docker Engine's default bridge network, mainly on Linux | Not equivalent to a user-defined Compose network; service-name DNS is not auto-provided like custom networks |
+| `network_mode: "service:web"` | Shares network namespace with service `web`'s container | Sidecar can use `127.0.0.1` to reach `web` |
+| `network_mode: "container:<name-or-id>"` | Shares namespace with an existing specific container | Depends on container identity/lifecycle; usually less reproducible than referencing a service |
 
-Khi gặp chuỗi khác như tên network tùy chỉnh, đừng cho rằng mọi daemon hỗ trợ nó như một chế độ. Với Compose, **`networks` mới là cách khai báo tham gia user-defined network theo tên một cách rõ ràng và có tính di động**.
+If you see another string like a custom network name, do not assume every daemon supports it as a mode. In Compose, **`networks` is the explicit and portable way to join user-defined networks by name**.
 
-### 3.1. Không dùng `network_mode` và `networks` cùng lúc
+### 3.1. Do Not Use `network_mode` and `networks` Together
 
-Ví dụ **sai mô hình Compose**:
+Example of an **invalid Compose model**:
 
 ```yaml
 services:
@@ -131,15 +131,15 @@ networks:
   internal: {}
 ```
 
-`network_mode` đã xác định một cách sử dụng namespace mạng, nên Compose **không cho phép** service cùng khai báo `networks`. Đây là cấu hình cần sửa về mặt mô hình, không phải một lựa chọn có thể trộn để “ưu tiên network mode”.
+Because `network_mode` already specifies how the network namespace is set up, Compose **forbids** declaring `networks` on the same service. This is a modeling error to fix, not an option pair where one overrides the other.
 
-Nếu muốn service kết nối mạng `internal` và có DNS theo tên service, **bỏ `network_mode`**. Nếu cần `none`, **bỏ `networks`** và chấp nhận không có network connectivity qua Compose.
+If you want the service to attach to `internal` and get service-name DNS, **remove `network_mode`**. If you need `none`, **remove `networks`** and accept having no Compose network connectivity.
 
-## 4. Chế độ mặc định và `bridge`: đừng nhầm hai kiểu bridge
+## 4. Default Mode vs. `bridge`: Don't Confuse the Two Bridges
 
-### 4.1. Mạng mặc định của một Compose project
+### 4.1. A Compose Project's Default Network
 
-Khi không khai báo network, Compose tạo network mặc định riêng cho project. Đây thường là **user-defined bridge network** với Linux containers, hỗ trợ DNS giữa các service dùng chung network:
+When no network is declared, Compose creates a project-specific default network. With Linux containers this is typically a **user-defined bridge network**, supporting DNS between services sharing the network:
 
 ```yaml
 name: example-net
@@ -154,13 +154,13 @@ services:
     command: ["sleep", "3600"]
 ```
 
-Trong stack ví dụ, `api` có thể phân giải `db`. Cơ chế DNS của Docker sử dụng service/container names và network aliases; khi service được thay thế, ứng dụng nên tra cứu lại theo tên thay vì giữ IP cũ vô thời hạn. Nếu hai service không cùng một mạng và không có tuyến kết nối phù hợp, DNS theo tên giữa chúng không tự hoạt động.
+In this example stack, `api` can resolve `db`. Docker's DNS uses service/container names and network aliases; when a service is replaced, applications should re-resolve by name rather than holding an old IP forever. If two services share no network and lack an appropriate route, name-based DNS between them will not work automatically.
 
-### 4.2. `network_mode: "bridge"` có ý nghĩa khác
+### 4.2. `network_mode: "bridge"` Means Something Different
 
-Trên Linux Docker Engine, chuỗi `bridge` thường nói đến **default bridge network của Docker daemon** (mạng bridge có sẵn), không phải user-defined network mà Compose tạo cho từng project. Các container chỉ ở default bridge không nhận **service-name DNS tự động** theo cơ chế user-defined network như ở trên.
+On Linux Docker Engine, the string `bridge` normally refers to the **Docker daemon's default `bridge` network** (the pre-existing bridge), not the user-defined network Compose creates per project. Containers on the default `bridge` alone do not receive **automatic service-name DNS** like user-defined networks above.
 
-Đừng cấu hình:
+Do not configure:
 
 ```yaml
 services:
@@ -170,13 +170,13 @@ services:
     command: ["sleep", "3600"]
 ```
 
-rồi kỳ vọng `api` tự phân giải được mọi service khác trong project bằng tên. Chọn cấu hình mặc định của Compose hoặc `networks` tường minh sẽ dễ kiểm soát DNS, phân đoạn mạng và vòng đời hơn.
+and expect `api` to automatically resolve every other service in the project by name. Choosing Compose's default network or explicit `networks` makes DNS, segmentation, and lifecycle far easier to control.
 
-**Cảnh báo nền tảng:** Tên driver và network mode trên Windows containers không nhất thiết trùng với Linux bridge. Không sử dụng `bridge` như một cấu hình “chạy giống nhau ở mọi nơi”.
+**Platform warning:** Driver names and network modes on Windows containers do not necessarily match Linux `bridge`. Do not treat `bridge` as a configuration that behaves identically everywhere.
 
-## 5. `network_mode: "none"`: không kết nối mạng, không đồng nghĩa sandbox tuyệt đối
+## 5. `network_mode: "none"`: No Network Connectivity, Not an Absolute Sandbox
 
-`none` đặt container vào một network namespace không có các kết nối mạng thông thường tới Compose network, Internet hoặc dịch vụ khác. Trên Linux thường còn loopback `lo` cho giao tiếp nội bộ cùng namespace.
+`none` places the container in a network namespace without normal network attachments to Compose networks, the Internet, or other services. On Linux, loopback `lo` usually remains for intra-namespace communication.
 
 ```yaml
 services:
@@ -186,26 +186,26 @@ services:
     command: ["sh", "-c", "echo 'offline task finished'"]
 ```
 
-Những trường hợp phù hợp:
+Suitable use cases:
 
-- Tác vụ xử lý file đầu vào đã có trong image hoặc volume, không cần gọi dịch vụ bên ngoài.
-- Một bước phân tích offline trong CI nhằm giảm đường kết nối ra mạng.
-- Kiểm tra ứng dụng có vô tình phụ thuộc network hay không, khi quy trình cho phép thử nghiệm như vậy.
+- Tasks processing input files already inside the image or a volume, needing no external service calls.
+- An offline analysis step in CI aimed at eliminating outbound network paths.
+- Testing whether an application accidentally depends on networking, when workflows permit such testing.
 
-**Giới hạn quan trọng:**
+**Important limitations:**
 
-- `none` không cho phép container gọi `database`, `cache` hay registry từ runtime bằng mạng bình thường. `depends_on` chỉ điều phối vòng đời, không tạo tuyến kết nối.
-- Container **vẫn có thể đọc/ghi file** trong volume và bind mount, vẫn có CPU/RAM/process và quyền khác mà bạn cấp. Đây không phải cơ chế cách ly dữ liệu tuyệt đối.
-- Nếu chương trình cần DNS, xác thực remote, cập nhật package hoặc gọi license server khi chạy, nó có thể thất bại.
-- Build image là một giai đoạn khác: đặt `network_mode: "none"` cho **runtime service** không tự chứng minh các lệnh `RUN` trong quá trình **build** cũng bị cô lập mạng; build có cơ chế network riêng.
+- `none` prevents the container from calling `database`, `cache`, or registries at runtime over normal networking. `depends_on` only orchestrates lifecycles; it creates no network route.
+- The container **can still read/write files** in volumes and bind mounts, and still retains whatever CPU/RAM/processes and capabilities you grant. This is not complete data isolation.
+- If a program requires DNS, remote authentication, package updates, or license servers at runtime, it will fail.
+- Image building is a separate phase: setting `network_mode: "none"` on a **runtime service** does not automatically isolate `RUN` instructions during **build**; builds have their own networking controls.
 
-Việc `/etc/resolv.conf` vẫn tồn tại không chứng minh container có thể kết nối DNS; phải kiểm tra network mode và một phép thử phù hợp. Không nên dựa vào kết quả DNS cache để kết luận container có kết nối ra ngoài.
+The continued presence of `/etc/resolv.conf` does not prove the container can reach DNS; verify the network mode and run a suitable connectivity test. Do not rely on cached DNS results to conclude a container has external access.
 
-## 6. `network_mode: "host"`: đánh đổi cô lập để dùng network stack host
+## 6. `network_mode: "host"`: Trading Isolation for the Host Network Stack
 
-### 6.1. Trên Linux Docker Engine
+### 6.1. On Linux Docker Engine
 
-Khi Docker Engine trên Linux hỗ trợ host networking, container dùng **cùng network namespace với host**:
+When Docker Engine on Linux supports host networking, the container shares **the host's network namespace**:
 
 ```yaml
 services:
@@ -215,19 +215,19 @@ services:
     command: ["sleep", "3600"]
 ```
 
-Ví dụ trên chỉ minh họa chế độ, không mở listener. Nếu một chương trình trong container host mode lắng nghe TCP port `9090` trên giao diện được phép, cổng đó thuộc trực tiếp network stack host — không cần và **không thể dùng cơ chế publish host port** như ở bridge mode.
+This example only illustrates the mode and starts no listener. If a program in a host-mode container listens on TCP port `9090` on a permitted interface, that port belongs directly to the host network stack—no host port publishing is needed or **possible** as in bridge mode.
 
-Hệ quả:
+Consequences:
 
-- `127.0.0.1` trong container host mode trỏ về loopback của host **trong môi trường Linux Engine tương ứng**, không phải loopback một container bridge.
-- Cổng mà ứng dụng bind có thể xung đột trực tiếp với process/container host mode khác trên host.
-- Tường lửa, quy tắc bind address và quyền truy cập host network cần được xét như khi triển khai process trên host.
-- Không có IP container bridge riêng cho service đó, và không tự động tham gia Compose user-defined network để phân giải `api`/`database` bằng cơ chế DNS service thông thường.
-- Chia sẻ network namespace **không có nghĩa** chia sẻ mọi namespace khác hay có quyền root host; nhưng làm giảm một lớp cô lập mạng quan trọng.
+- `127.0.0.1` inside a host-mode container points to the host's loopback **in the corresponding Linux Engine environment**, not a bridge container's loopback.
+- Ports bound by the app can directly collide with other processes or host-mode containers on the host.
+- Firewalls, bind address rules, and host network permissions must be evaluated just like deploying a process directly on the host.
+- The service gets no dedicated bridge container IP and does not automatically join Compose user-defined networks to resolve `api`/`database` via standard service DNS.
+- Sharing the network namespace **does not mean** sharing all other namespaces or having host root privileges, though it removes an important layer of network isolation.
 
-### 6.2. `host` không kết hợp với `ports`
+### 6.2. `host` Cannot Be Combined with `ports`
 
-**Không viết:**
+**Do not write:**
 
 ```yaml
 services:
@@ -238,34 +238,34 @@ services:
       - "18090:80"
 ```
 
-Port publishing chỉ có ý nghĩa khi Docker phải nối **host port** tới **container port** ở network namespace khác. Với host networking, cấu hình `ports` là không tương thích và có thể bị Compose/daemon từ chối. Bỏ `ports`; nếu thật sự chạy host mode, cấu hình chương trình lắng nghe **cổng host mong muốn** bằng tùy chọn ứng dụng.
+Port publishing only makes sense when Docker must bridge a **host port** to a **container port** in a different network namespace. With host networking, `ports` is incompatible and may be rejected by Compose or the daemon. Remove `ports`; if genuinely running in host mode, configure the application itself to listen on the **desired host port**.
 
-Ví dụ, Nginx image mặc định thường lắng nghe `80`. Đổi Compose port mapping thành `18090:80` sẽ **không** làm Nginx host mode tự lắng nghe `18090`. Bạn phải thay cấu hình Nginx, đồng thời kiểm tra cổng đó có bị chiếm hay không.
+For example, the default Nginx image listens on `80`. Changing a Compose port mapping to `18090:80` will **not** make host-mode Nginx listen on `18090`. You must change Nginx's own configuration and verify the port is free.
 
-### 6.3. Docker Desktop trên Windows/macOS không phải Linux host network truyền thống
+### 6.3. Docker Desktop on Windows/macOS Is Not Traditional Linux Host Networking
 
-Trên Docker Desktop, Linux containers hoạt động trong môi trường Linux ảo hóa. Khái niệm “host” của Linux Engine **không nên được suy một cách máy móc** thành toàn bộ network stack của Windows/macOS. Docker Desktop các bản hỗ trợ host networking (từ dòng 4.34 với tính năng cần được bật theo thiết lập tương ứng) cung cấp cơ chế trao đổi TCP/UDP ở lớp mạng phù hợp, nhưng **có giới hạn** so với việc chia sẻ network namespace host của một Docker Engine Linux chạy trực tiếp.
+On Docker Desktop, Linux containers run inside a virtualized Linux environment. The Linux Engine concept of "host" **should not be mechanically equated** to the entire Windows/macOS network stack. Docker Desktop versions that support host networking (starting from the 4.34 line, when the corresponding feature setting is enabled) provide TCP/UDP exchange at the appropriate network layer, yet **have limitations** compared to sharing the host network namespace of a native Linux Docker Engine.
 
-Trước khi sử dụng `network_mode: host` trên Desktop:
+Before using `network_mode: host` on Desktop:
 
-1. Kiểm tra phiên bản và tính năng **host networking** đã được bật trên Docker Desktop.
-2. Xác nhận đang chạy **Linux containers** và tính năng hỗ trợ với cấu hình bảo mật hiện tại.
-3. Đọc giới hạn của Desktop cho các kết nối TCP/UDP, việc bind một địa chỉ IP cụ thể và khả năng truy cập giao diện mạng host; đừng kỳ vọng có quyền thao tác trực tiếp mọi interface/route của Windows hoặc macOS.
-4. Thử trên chính máy đích và kiểm tra cổng/bind address, không dựa vào việc ví dụ chạy được trên native Linux.
+1. Verify your version and that the **host networking** feature is enabled in Docker Desktop.
+2. Confirm you are running **Linux containers** and the feature is supported under your current security setup.
+3. Read Desktop's documented limits on TCP/UDP connections, binding specific IPs, and accessing host network interfaces; do not expect direct control over every Windows or macOS interface/route.
+4. Test on the actual target machine and verify ports/bind addresses, rather than relying on an example working on native Linux.
 
-Các tính năng cô lập nâng cao của Desktop có thể không tương thích với host networking; tài liệu phiên bản Docker Desktop đang sử dụng là nguồn cần xác minh khi thiết kế môi trường.
+Enhanced Desktop isolation features may also be incompatible with host networking; always check documentation for your exact Docker Desktop version when designing environments.
 
-### 6.4. Windows containers và rootless Docker
+### 6.4. Windows Containers and Rootless Docker
 
-- **Windows containers:** dùng network stack/driver của Windows như NAT/transparent/l2bridge trong những môi trường được hỗ trợ. Không giả định `network_mode: host` của Linux có sẵn hoặc `bridge` có cùng ý nghĩa. Cần kiểm tra phiên bản Windows, chế độ container, mạng của Docker daemon và tài liệu Windows container networking.
-- **Rootless Docker:** daemon và các thành phần mạng hoạt động trong bối cảnh user/network namespace khác so với Docker Engine rootful. Một chế độ mang tên `host` có thể **không tương đương** quyền truy cập network stack của physical host theo cách bạn kỳ vọng. Cần kiểm chứng kết nối thực tế, cách publish port và những giới hạn của rootless networking.
-- **Remote Docker context/CI:** host là máy/daemon **chạy container**, không nhất thiết là laptop đang gõ lệnh. `localhost` từ host mode của một remote daemon không tự trỏ về laptop của người sử dụng Docker CLI.
+- **Windows containers:** use Windows network stacks/drivers such as NAT/transparent/l2bridge in supported environments. Do not assume Linux `network_mode: host` exists or that `bridge` has the same meaning. Check your Windows version, container isolation mode, Docker daemon networking, and Windows container networking docs.
+- **Rootless Docker:** the daemon and networking components run in a different user/network namespace context than rootful Docker Engine. A mode named `host` may **not equal** full access to the physical host's network stack as you might expect. Verify actual connectivity, port publishing behavior, and rootless networking limitations.
+- **Remote Docker context / CI:** "host" means the machine/daemon **running the containers**, not necessarily the laptop where you type commands. `localhost` in host mode on a remote daemon does not point back to the Docker CLI user's laptop.
 
-**Khuyến nghị:** Khi mục tiêu chỉ là cho một container bridge kết nối tới dịch vụ chạy trên máy phát triển, trước hết đánh giá hostname `host.docker.internal` trên Docker Desktop hoặc cấu hình `host-gateway` có chủ đích với Linux Engine, thay vì chuyển toàn bộ service sang host mode. Những cơ chế này có điều kiện nền tảng và **không** phải tên DNS Compose dành cho các service.
+**Recommendation:** When the goal is merely letting a bridge container reach a service running on your development machine, first evaluate `host.docker.internal` on Docker Desktop or explicit `host-gateway` mapping on Linux Engine instead of switching the entire service to host mode. Those mechanisms have platform requirements and are **not** Compose service DNS names.
 
-## 7. `network_mode: "service:<tên>"`: sidecar dùng chung mạng với service khác
+## 7. `network_mode: "service:<name>"`: Sidecar Sharing Another Service's Network
 
-Đây là trường hợp thường gây nhầm lẫn nhất. Giả sử một sidecar cần kiểm tra HTTP endpoint của `web` bằng `127.0.0.1:80`. Bạn có thể khai báo:
+This is one of the most commonly misunderstood modes. Suppose a sidecar needs to probe `web`'s HTTP endpoint at `127.0.0.1:80`. You can declare:
 
 ```yaml
 services:
@@ -281,50 +281,50 @@ services:
         condition: service_started
 ```
 
-Compose sẽ cấu hình sidecar dùng **network namespace của container thuộc service `web`**. Khi `web` lắng nghe cổng 80 trên interface phù hợp, tiến trình trong `sidecar` có thể kết nối `http://127.0.0.1:80`. Hai process chạy trong container khác nhau nhưng nhìn thấy **cùng không gian IP/port**.
+Compose configures `sidecar` to share **the network namespace of the `web` service's container**. When `web` listens on port 80 on an appropriate interface, processes inside `sidecar` can connect to `http://127.0.0.1:80`. Two processes in separate containers see **the exact same IP/port space**.
 
-### 7.1. Hệ quả về localhost, port và địa chỉ IP
+### 7.1. Consequences for `localhost`, Ports, and IP Addresses
 
 ```text
-Project Compose
+Compose Project
    |
    +-- web container
    |    +-- Network namespace N
-   |    +-- Nginx lắng nghe 0.0.0.0:80
-   |    +-- Có thể publish host 18090 -> N:80
+   |    +-- Nginx listening on 0.0.0.0:80
+   |    +-- Can publish host 18090 -> N:80
    |
    +-- sidecar container
         +-- network_mode: service:web
-        +-- DÙNG CHUNG Network namespace N
-        +-- wget http://127.0.0.1:80 -> Nginx của web
-        +-- KHÔNG có network namespace/IP/port độc lập
+        +-- SHARES Network namespace N
+        +-- wget http://127.0.0.1:80 -> web's Nginx
+        +-- NO independent network namespace/IP/ports
 ```
 
-- `localhost` của sidecar và `localhost` của web thuộc **cùng namespace mạng**.
-- Chương trình bên trong hai container có thể va chạm khi cùng cố bind một cổng TCP/UDP ở cùng địa chỉ.
-- **Port publishing phải được thiết kế trên service sở hữu namespace** (ở đây là `web`). Không cố dùng `ports` riêng trên sidecar chia sẻ namespace; Docker không hỗ trợ publish port cho container ở chế độ dùng chung namespace kiểu `container:...`.
-- Sidecar **không khai báo `networks` riêng** vì đã dùng `network_mode`. Nếu web tham gia nhiều network, sidecar chia sẻ network stack hiện có của web chứ không tự tạo tập network attachment khác.
-- Sharing network namespace không có nghĩa là các container tự chia sẻ filesystem. Nếu muốn chia sẻ file/log/socket nằm trong filesystem, cần mount volume hoặc cơ chế IPC phù hợp theo mục đích.
+- `sidecar`'s `localhost` and `web`'s `localhost` belong to **the same network namespace**.
+- Programs in the two containers will collide if both attempt to bind the same TCP/UDP port on the same address.
+- **Port publishing must be configured on the namespace-owning service** (`web` here). Do not try declaring separate `ports` on the namespace-sharing sidecar; Docker does not support publishing ports on a container using `container:...` namespace sharing.
+- `sidecar` **cannot declare its own `networks`** because it uses `network_mode`. If `web` joins multiple networks, `sidecar` shares `web`'s existing network stack rather than creating separate network attachments.
+- Sharing a network namespace does not automatically share filesystems. To share files, logs, or filesystem sockets, mount shared volumes or appropriate IPC mechanisms.
 
-### 7.2. Thứ tự khởi động và vòng đời service sở hữu
+### 7.2. Startup Order and Owner Service Lifecycle
 
-Để sidecar có thể tham chiếu tới namespace của `web`, container `web` phải được tạo/chạy trong điều kiện phù hợp. `depends_on` giúp Compose sắp xếp thứ tự; nếu sidecar cần endpoint đã sẵn sàng, xem xét `condition: service_healthy` kèm healthcheck thực tế của `web`.
+For `sidecar` to reference `web`'s namespace, the `web` container must exist/run appropriately. `depends_on` helps Compose order startup; if the sidecar needs the endpoint to be ready, consider `condition: service_healthy` with a real `web` healthcheck.
 
-**Nhưng `depends_on` không bảo đảm ổn định vĩnh viễn.** Nếu `web` được recreate, network namespace cũ có thể không còn là namespace hiện hành của web mới. Một sidecar đang sống có thể còn gắn với namespace của container web cũ hoặc mất khả năng dùng dịch vụ như mong đợi; bạn cần quản lý **recreate/restart phối hợp** và kiểm tra runtime sau mỗi lần thay thế owner.
+**However, `depends_on` does not guarantee permanent stability.** If `web` is recreated, the old network namespace may no longer match the new `web` container's namespace. A running sidecar may remain attached to the old container's namespace or lose access to the service as expected; you must manage **coordinated recreate/restart** and verify runtime state whenever the owner is replaced.
 
-Vì cơ chế tham chiếu tên service sẽ quy về container cụ thể, không nên giả định `network_mode: "service:web"` hoạt động rõ ràng trong mọi kịch bản **web có nhiều replicas**, thay đổi số replica hoặc deploy phân tán. Mẫu sidecar này phù hợp nhất với quan hệ **một-một**, được kiểm soát vòng đời rõ ràng.
+Because service-name referencing resolves to a specific container, do not assume `network_mode: "service:web"` behaves cleanly when **`web` has multiple replicas**, scales dynamically, or deploys distributedly. This sidecar pattern fits **one-to-one** relationships with explicitly controlled lifecycles best.
 
-### 7.3. Khi nào nên dùng?
+### 7.3. When Should It Be Used?
 
-- Agent giám sát/kiểm thử cần gọi endpoint chỉ bind vào loopback bên trong namespace của ứng dụng.
-- Sidecar hỗ trợ tác vụ cần cùng không gian cổng/IP với process chính.
-- Kịch bản mô phỏng mô hình sidecar trong môi trường test, với giới hạn của Docker Compose single-host.
+- Monitoring/testing agents needing to reach endpoints bound only to loopback inside an application's namespace.
+- Helper sidecars requiring the exact same port/IP space as the main process.
+- Scenarios simulating a sidecar model in test environments, within single-host Docker Compose limits.
 
-Nếu chỉ cần `api` gọi `database:5432`, **đừng dùng `service:database`**. Hai container trên cùng user-defined Compose network đã có DNS service và khả năng kết nối mà vẫn giữ namespace độc lập.
+If you merely need `api` to call `database:5432`, **do not use `service:database`**. Two containers on the same user-defined Compose network already have service DNS and connectivity while keeping independent namespaces.
 
-## 8. `network_mode: "container:<name-or-id>"`: chia sẻ theo container cụ thể
+## 8. `network_mode: "container:<name-or-id>"`: Sharing by Specific Container
 
-Ví dụ:
+Example:
 
 ```yaml
 services:
@@ -334,41 +334,41 @@ services:
     command: ["sleep", "3600"]
 ```
 
-`existing-target` trong ví dụ là **tên container có thật**, không phải tự động hiểu là service Compose. Docker phải tìm được container đó để dùng network namespace; nếu chưa có hoặc không tương thích, container inspector có thể không tạo/chạy được.
+`existing-target` here is an **actual container name**, not automatically interpreted as a Compose service. Docker must find that container to attach to its network namespace; if it does not exist or is incompatible, `inspector` cannot be created/started.
 
-So sánh:
+Comparison:
 
-| Tiêu chí | `service:web` | `container:existing-target` |
+| Criterion | `service:web` | `container:existing-target` |
 |---|---|---|
-| Cách tham chiếu | Theo **tên service Compose** | Theo **container name hoặc ID** |
-| Tính tái tạo trong project | Tốt hơn khi Compose quản lý owner và thứ tự phụ thuộc | Dễ lỗi khi tên/ID thay đổi, owner do hệ thống khác quản lý |
-| Vòng đời khi owner recreate | Cần điều phối sidecar/owner | Càng phải chú ý container cụ thể đã bị thay thế |
-| DNS service và port publishing | Dùng namespace owner, không tạo network riêng | Tương tự, dùng namespace của container được chỉ định |
+| Reference method | By **Compose service name** | By **container name or ID** |
+| Reproducibility within project | Better when Compose manages the owner and dependencies | Fragile when names/IDs change or owner is externally managed |
+| Lifecycle when owner recreates | Needs coordinated sidecar/owner handling | Even more sensitive to the specific target container being replaced |
+| Service DNS and port publishing | Uses owner's namespace; no separate networks | Same, uses the designated container's namespace |
 
-Đừng dùng `container:<name>` để thay cho DNS khi chỉ muốn hai service nói chuyện với nhau. Cơ chế này phù hợp cho các trường hợp cần **chia sẻ network namespace thực sự** và bạn có thể kiểm soát danh tính container.
+Never use `container:<name>` as a substitute for DNS when two services simply need to talk. This mode is meant for cases requiring **true network namespace sharing** where you control container identity.
 
-## 9. Ma trận chọn cấu hình theo mục tiêu
+## 9. Decision Matrix by Goal
 
-| Mục tiêu | Cấu hình nên xét trước | Tại sao |
+| Goal | Configuration to consider first | Why |
 |---|---|---|
-| API gọi PostgreSQL/Redis theo service name | Bỏ `network_mode`, dùng network mặc định hoặc `networks` | DNS theo service name, namespace độc lập, dễ scale |
-| Frontend cần giao tiếp API trên một network riêng | Khai báo `networks` rõ ràng | Kiểm soát thành viên mạng và alias |
-| Job chỉ xử lý dữ liệu offline, không cần network | `network_mode: "none"` | Giảm khả năng kết nối từ runtime |
-| Sidecar cần truy cập listener loopback của một service | `network_mode: "service:web"` | Chia sẻ namespace, `localhost` cùng một nơi |
-| Công cụ phụ thuộc network stack host Linux | `network_mode: "host"` khi môi trường hỗ trợ | Không đi qua bridge/NAT của Docker; phải đánh giá bảo mật và cổng |
-| Cần vào mạng của container cụ thể do hệ khác quản lý | `network_mode: "container:<id/name>"` | Chia sẻ namespace của target cố định |
-| Container cần truy cập dịch vụ trên máy phát triển | Xem `host.docker.internal` hoặc host gateway được hỗ trợ | Thường ít đặc biệt hơn host mode, không phá mạng Compose |
-| Tách mạng public/private giữa các service | `networks` với các network và `internal` nếu phù hợp | Rõ luồng kết nối; `network_mode` không thay thế phân đoạn mạng |
+| API calls PostgreSQL/Redis by service name | Omit `network_mode`, use default network or `networks` | Service-name DNS, independent namespaces, easy to scale |
+| Frontend needs to talk to API on a separate network | Declare `networks` explicitly | Controls network membership and aliases |
+| Job processes offline data with no network needed | `network_mode: "none"` | Eliminates runtime network connectivity |
+| Sidecar must reach a service's loopback listener | `network_mode: "service:web"` | Shares namespace so `localhost` is the same |
+| Tool depends directly on the Linux host network stack | `network_mode: "host"` where platform supports it | Bypasses Docker bridge/NAT; requires security and port evaluation |
+| Need to enter the network of a specific externally managed container | `network_mode: "container:<id/name>"` | Shares the fixed target's namespace |
+| Container needs to reach a service on the dev machine | Consider `host.docker.internal` or supported host gateway | Usually less intrusive than host mode; preserves Compose networking |
+| Segment public/private networks across services | `networks` with multiple networks and `internal` if appropriate | Clear traffic paths; `network_mode` doesn't replace segmentation |
 
-**Đánh đổi quan trọng:** `host` và các chế độ chia sẻ namespace làm giảm sự độc lập của mạng/cổng. Chúng **không phải lựa chọn mặc định để “chạy nhanh hơn”** hay biện pháp chữa mọi lỗi DNS. Đối với phần lớn stack phát triển và kiểm thử, user-defined Compose network là dễ duy trì và tái tạo nhất.
+**Key trade-off:** `host` and namespace-sharing modes reduce network/port isolation. They are **not default options to "make things faster"** or universal fixes for DNS errors. For most development and testing stacks, user-defined Compose networks are the easiest to maintain and reproduce.
 
-## 10. Bài lab: phân biệt DNS, localhost chung và none
+## 10. Lab: Distinguishing DNS, Shared `localhost`, and `none`
 
-Bài thực hành dùng **Linux containers** với image `nginx:alpine` và `alpine:3.20`. Không yêu cầu cấu hình host mode nên phù hợp với nhiều môi trường Docker Engine/Desktop có hỗ trợ Linux containers. Không sử dụng mật khẩu, token hay dữ liệu bền vững.
+This hands-on lab uses **Linux containers** with `nginx:alpine` and `alpine:3.20`. It requires no host mode, making it portable across Docker Engine/Desktop environments supporting Linux containers. No passwords, tokens, or persistent data are used.
 
-### 10.1. Tạo tệp `compose.yaml`
+### 10.1. Create the `compose.yaml` File
 
-Tạo thư mục `compose-network-mode-lab` và trong đó tạo file:
+Create directory `compose-network-mode-lab` and put this file inside:
 
 ```yaml
 name: network-mode-lab
@@ -390,7 +390,7 @@ services:
     depends_on:
       web:
         condition: service_healthy
-    # Không có network_mode -> cùng mạng mặc định với web.
+    # No network_mode -> shares default network with web.
 
   sidecar:
     image: alpine:3.20
@@ -399,7 +399,7 @@ services:
     depends_on:
       web:
         condition: service_healthy
-    # Không có networks/ports riêng.
+    # No separate networks/ports.
 
   isolated:
     image: alpine:3.20
@@ -407,18 +407,18 @@ services:
     network_mode: "none"
 ```
 
-**Bốn đối tượng khác nhau:**
+**Four distinct subjects:**
 
-- `web`: Nginx phục vụ HTTP ở port 80 và publish qua host loopback `18090`.
-- `client`: container namespace riêng nhưng cùng **default Compose network**, gọi `web` bằng DNS tên service.
-- `sidecar`: container namespace mạng **dùng chung với `web`**, gọi Nginx bằng `127.0.0.1:80`.
-- `isolated`: không tham gia mạng Compose; dùng `none` để quan sát mức kết nối.
+- `web`: Nginx serving HTTP on port 80 and published on host loopback `18090`.
+- `client`: container with its own namespace on the **default Compose network**, calling `web` via service-name DNS.
+- `sidecar`: container **sharing `web`'s network namespace**, calling Nginx at `127.0.0.1:80`.
+- `isolated`: joins no Compose network; uses `none` to observe isolated connectivity.
 
-Nếu port `18090` trên máy đã bị chiếm, đổi sang host port còn trống **trong cấu hình `web.ports`**, không đổi port 80 mà Nginx lắng nghe trong container.
+If port `18090` on your host is occupied, change the host port **in `web.ports`** without changing container port 80 that Nginx listens on.
 
-### 10.2. Kiểm tra model và khởi động
+### 10.2. Validate Model and Start Up
 
-Trong thư mục chứa `compose.yaml`:
+In the directory containing `compose.yaml`:
 
 ```bash
 docker compose config --quiet
@@ -427,55 +427,55 @@ docker compose up -d
 docker compose ps
 ```
 
-`docker compose config --quiet` giúp bắt lỗi mô hình như khai báo đồng thời `networks` và `network_mode` trên một service. `up -d` tạo container; `depends_on.condition: service_healthy` yêu cầu `web` được đánh giá healthy trước khi phụ thuộc khởi động.
+`docker compose config --quiet` catches modeling errors such as declaring both `networks` and `network_mode` on one service. `up -d` creates containers; `depends_on.condition: service_healthy` waits for `web` to be evaluated healthy before dependents start.
 
-Nếu image Nginx sử dụng biến thể tối giản không có công cụ `wget`, healthcheck minh họa có thể thất bại vì **công cụ không tồn tại** chứ không phải mạng lỗi. Với các tag đã thay thế hoặc image riêng, hãy điều chỉnh healthcheck theo công cụ thực có trong image.
+If a minimal Nginx image variant lacks `wget`, the illustrative healthcheck may fail because **the tool is missing** rather than due to networking. With alternative tags or custom images, adjust the healthcheck to match tools available in the image.
 
-### 10.3. Kiểm tra DNS theo tên service từ `client`
+### 10.3. Test Service-Name DNS from `client`
 
 ```bash
 docker compose exec -T client sh -c 'wget -T 3 -q -O /dev/null http://web/ && echo "SERVICE_DNS_AND_HTTP_OK"'
 ```
 
-Kỳ vọng `SERVICE_DNS_AND_HTTP_OK`: `client` phân giải tên `web` trên network mặc định, sau đó kết nối container port 80.
+Expected `SERVICE_DNS_AND_HTTP_OK`: `client` resolves `web` on the default network and connects to container port 80.
 
-Thử tiếp:
+Next check:
 
 ```bash
 docker compose exec -T client sh -c 'if wget -T 2 -q -O /dev/null http://127.0.0.1/; then echo "UNEXPECTED_LOCAL_SERVER"; else echo "LOCALHOST_IS_CLIENT"; fi'
 ```
 
-Kỳ vọng `LOCALHOST_IS_CLIENT` vì container `client` **không** chạy Nginx ở loopback của chính nó. Kết quả phụ thuộc việc không có chương trình khác lắng nghe port 80 trong client; đó là điều kiện của bài lab.
+Expected `LOCALHOST_IS_CLIENT` because `client` is **not** running Nginx on its own loopback. This assumes nothing else listens on port 80 inside `client`, which holds in this lab.
 
-### 10.4. Kiểm tra loopback dùng chung từ `sidecar`
+### 10.4. Test Shared Loopback from `sidecar`
 
 ```bash
 docker compose exec -T sidecar sh -c 'wget -T 3 -q -O /dev/null http://127.0.0.1/ && echo "SHARED_LOOPBACK_OK"'
 ```
 
-Kỳ vọng `SHARED_LOOPBACK_OK`: trong chế độ `service:web`, `127.0.0.1:80` là cùng network namespace mà Nginx đang lắng nghe. Đây là bằng chứng phân biệt rõ nhất với `client`.
+Expected `SHARED_LOOPBACK_OK`: in `service:web` mode, `127.0.0.1:80` belongs to the exact same network namespace where Nginx listens. This is the clearest contrast with `client`.
 
-**Đừng diễn giải sai:** `sidecar` không tự trở thành process trong container `web` và không tự chia sẻ filesystem của `web`. Thao tác `docker compose exec sidecar ...` vẫn chạy chương trình trong container sidecar.
+**Do not misinterpret:** `sidecar` does not become a process inside the `web` container and does not share `web`'s filesystem. Running `docker compose exec sidecar ...` still executes inside the `sidecar` container.
 
-### 10.5. Kiểm tra `none`
+### 10.5. Test `none`
 
 ```bash
 docker compose exec -T isolated sh -c 'if wget -T 2 -q -O /dev/null http://web/; then echo "UNEXPECTED_CONNECTED"; else echo "ISOLATED_FROM_COMPOSE_NETWORK"; fi'
 ```
 
-Kỳ vọng `ISOLATED_FROM_COMPOSE_NETWORK` vì `isolated` không tham gia Compose network và không có đường kết nối phù hợp. Phép thử được thiết kế để **không đòi kết nối Internet**; nó chỉ thử tới `web` của project.
+Expected `ISOLATED_FROM_COMPOSE_NETWORK` because `isolated` joins no Compose network and has no network route. The test is designed to **require no Internet connectivity**; it probes only the project's `web` service.
 
-Có thể quan sát route trong môi trường Linux:
+You can inspect routes in Linux environments:
 
 ```bash
 docker compose exec -T isolated sh -c 'cat /proc/net/route'
 ```
 
-Ở `none`, bạn không kỳ vọng có route tới mạng Compose như ở `client`; chi tiết hiển thị có thể khác theo kernel và môi trường. Đọc route chỉ hỗ trợ chẩn đoán, không thay thế kiểm tra dịch vụ cụ thể.
+Under `none`, you do not expect routes to Compose networks as in `client`; exact output depends on kernel and environment. Reading routes only aids diagnostics and does not replace application-specific checks.
 
-### 10.6. Xem network mode thực tế của từng container
+### 10.6. Inspect Each Container's Actual Network Mode
 
-Lấy ID từng container:
+Get each container ID:
 
 ```bash
 docker compose ps -q web
@@ -484,52 +484,52 @@ docker compose ps -q sidecar
 docker compose ps -q isolated
 ```
 
-Thay `CONTAINER_ID` trong lệnh sau bằng một ID vừa lấy:
+Replace `CONTAINER_ID` below with one of the IDs retrieved:
 
 ```bash
 docker inspect --format '{{.HostConfig.NetworkMode}}' CONTAINER_ID
 ```
 
-Kỳ vọng:
+Expected:
 
-- `isolated` hiện `none`.
-- `web` và `client` hiện network gắn với project.
-- `sidecar` có thể hiện `container:<ID-của-web>` trong metadata Docker, vì Compose đã phân giải tham chiếu `service:web` thành container cụ thể. **Không** bắt buộc output inspect giữ nguyên chuỗi YAML `service:web`.
+- `isolated` shows `none`.
+- `web` and `client` show the project-attached network.
+- `sidecar` may show `container:<ID-of-web>` in Docker metadata, because Compose resolved the `service:web` reference to a specific container. Inspect output does **not** necessarily preserve the literal YAML string `service:web`.
 
-Với service đang dùng Compose network thông thường, xem thêm:
+For services using standard Compose networks, also inspect:
 
 ```bash
 docker compose ps
 docker network ls
 ```
 
-Không suy từ tên network một cách cứng nhắc: Compose project name có thể làm tiền tố thay đổi và network ID/IP có thể thay khi recreate.
+Do not hardcode assumptions about exact network names: Compose project names change prefixes, and network IDs/IPs can change on recreation.
 
-### 10.7. Kiểm tra published host port và dọn dẹp
+### 10.7. Verify Published Host Port and Clean Up
 
 ```bash
 docker compose port web 80
 ```
 
-Trên máy host, gọi URL tương ứng nếu port mapping hoạt động:
+On the host, call the corresponding URL if port mapping is active:
 
 ```bash
 curl -I http://127.0.0.1:18090
 ```
 
-Trên PowerShell dùng `curl.exe -I http://127.0.0.1:18090` để tránh alias `curl` trong một số phiên bản.
+In PowerShell use `curl.exe -I http://127.0.0.1:18090` to avoid the `curl` alias in some versions.
 
-Cuối cùng:
+Finally:
 
 ```bash
 docker compose down
 ```
 
-`down` dừng/xóa container và các network của project do Compose quản lý. Bài lab không cần volume bền vững; trên dự án có database, không tự thêm `--volumes` vì dữ liệu có thể cần được giữ lại.
+`down` stops and removes containers and Compose-managed project networks. This lab uses no persistent volumes; in projects with databases, never blindly add `--volumes` when data must be preserved.
 
-## 11. Quy trình chẩn đoán khi “không kết nối được”
+## 11. Diagnostic Workflow When "It Won't Connect"
 
-### 11.1. Bắt đầu từ model, không bắt đầu từ ping
+### 11.1. Start from the Model, Not from `ping`
 
 ```bash
 docker compose config --quiet
@@ -538,95 +538,95 @@ docker compose ps -a
 docker compose logs --tail=100
 ```
 
-Kiểm tra:
+Check:
 
-1. Service đang dùng `network_mode` hay `networks`? Có trường nào trái schema không?
-2. Service nguồn và đích có **cùng network** không, hay có chủ đích dùng `service:<name>` để chia sẻ namespace?
-3. Process đích thật sự lắng nghe port nào? Nó bind vào `127.0.0.1` hay `0.0.0.0` trong namespace nào?
-4. Client cần gọi **service name + container port** hay **host address + published port**?
-5. Service phụ thuộc đã ready chưa? Healthcheck có ý nghĩa không?
-6. Daemon và hệ điều hành container là gì? Chế độ `host`/`bridge` có được nền tảng hỗ trợ?
+1. Is the service using `network_mode` or `networks`? Are any fields conflicting per schema?
+2. Do source and target services **share a network**, or are they intentionally using `service:<name>` to share a namespace?
+3. What port is the target process actually listening on? Is it bound to `127.0.0.1` or `0.0.0.0`, and in which namespace?
+4. Should the client call **service name + container port** or **host address + published port**?
+5. Is the dependency ready? Is the healthcheck meaningful?
+6. What daemon and container OS are running? Are `host`/`bridge` modes supported on that platform?
 
-**`ping` không phải phép thử HTTP hoặc TCP đầy đủ.** ICMP có thể bị chặn hoặc công cụ ping không tồn tại trong image tối giản. Ưu tiên phép thử ở port/giao thức thực của ứng dụng với `curl`, `wget`, `nc` hoặc công cụ phù hợp hiện có trong image.
+**`ping` is not an adequate HTTP or TCP test.** ICMP may be blocked or `ping` may be absent from minimal images. Prefer probing the application's actual port/protocol with `curl`, `wget`, `nc`, or whatever suitable tool exists in the image.
 
-### 11.2. Phân biệt DNS, tuyến mạng và ứng dụng
+### 11.2. Distinguish DNS, Network Path, and Application
 
-| Triệu chứng | Hướng suy luận | Cách kiểm chứng |
+| Symptom | Reasoning direction | How to verify |
 |---|---|---|
-| `Could not resolve host: database` | Sai tên DNS, không cùng network, dùng host/none/default bridge không có DNS service | Kiểm tra `networks`/`network_mode` và tên service; test phân giải từ container nguồn |
-| `Connection refused` | Đích đã phân giải và tới được nhưng không có listener trên IP/port tương ứng, hoặc bị từ chối | Kiểm tra port thực, bind address, process và healthcheck |
-| `Connection timed out` | Không tới được đích, firewall/routing hoặc dịch vụ không phản hồi | Kiểm tra network attachment, route, policy và endpoint |
-| `localhost` chạy trong web nhưng thất bại trong client | Mỗi container trên mạng thường có namespace riêng | Dùng `web:PORT` từ client thay vì `localhost` |
-| `localhost` chạy từ sidecar nhưng không từ client | Sidecar có `network_mode: service:web` | Đây có thể là hành vi đúng; xem namespace owner |
-| Cổng host không như ý ở `host` mode | `ports` không dùng được với host namespace | Sửa cổng listener của ứng dụng hoặc trở lại bridge mode và publish port |
-| `port is already allocated` | Hai process cùng dùng cổng host hoặc cùng network namespace | Kiểm tra listener, published ports và các service host/sidecar |
-| `network_mode: host` hoạt động Linux nhưng lỗi trên Desktop/Windows | Tính năng/daemon OS khác nhau | Kiểm tra chế độ container, phiên bản Desktop/Engine, cấu hình host networking |
-| `network_mode: service:web` lỗi sau recreate owner | Sidecar còn tham chiếu namespace cũ hoặc thứ tự recreate không khớp | Phối hợp tạo lại sidecar sau owner, kiểm tra `docker inspect` |
-| `none` có file `/etc/resolv.conf` nhưng không gọi được dịch vụ | File DNS tồn tại không đảm bảo có đường mạng | Kiểm tra mode, route và thử kết nối đúng ứng dụng |
+| `Could not resolve host: database` | Wrong DNS name, no shared network, or using `host`/`none`/default `bridge` without service DNS | Check `networks`/`network_mode` and service names; test resolution from source container |
+| `Connection refused` | Target resolved and reachable, yet no listener on that IP/port, or rejected | Check actual port, bind address, process, and healthcheck |
+| `Connection timed out` | Target unreachable, firewall/routing, or unresponsive service | Check network attachments, routes, policies, and endpoint |
+| `localhost` works in `web` yet fails in `client` | Containers on networks normally have separate namespaces | Use `web:PORT` from `client` instead of `localhost` |
+| `localhost` works from `sidecar` yet not from `client` | `sidecar` has `network_mode: service:web` | Likely expected behavior; check namespace owner |
+| Host port not behaving as expected in `host` mode | `ports` is unused with host namespace | Configure the app's own listening port or switch back to bridge mode and publish ports |
+| `port is already allocated` | Two processes using the same host port or same network namespace | Inspect listeners, published ports, and host/sidecar services |
+| `network_mode: host` works on Linux yet fails on Desktop/Windows | Platform/daemon OS differences | Check container mode, Desktop/Engine version, and host networking setting |
+| `network_mode: service:web` fails after owner recreate | Sidecar still bound to old namespace or recreate order mismatched | Coordinate recreating sidecar after owner; check `docker inspect` |
+| `none` has `/etc/resolv.conf` yet cannot call services | Existence of DNS file does not mean network path exists | Check mode, routes, and test actual application connection |
 
-### 11.3. Host networking và bảo mật
+### 11.3. Host Networking and Security
 
-Nếu buộc dùng `host`:
+If you must use `host`:
 
-- Xác định cổng, bind address, firewall, chính sách truy cập và process khác trên host trước khi triển khai.
-- Không giả định app chỉ nghe `127.0.0.1`; có thể đang bind `0.0.0.0` và trở nên truy cập được qua nhiều interface hơn dự kiến.
-- Không tự suy rằng host mode trên Docker Desktop hoặc rootless giống native Linux; kiểm tra kết quả trên mục tiêu thực.
-- Không cấp thêm `privileged`, `cap_add: NET_ADMIN` hoặc mounts nhạy cảm chỉ để “sửa” lỗi mạng mà chưa hiểu nguyên nhân. Những thay đổi này mở rộng khả năng can thiệp hệ thống và không giải quyết DNS service sai.
-- Với CI có nhiều job chung daemon, host port collision có thể khiến build/test không tái tạo được. User-defined network và published port có kiểm soát thường phù hợp hơn.
+- Audit ports, bind addresses, firewalls, access policies, and other host processes before deploying.
+- Do not assume the app listens only on `127.0.0.1`; it might bind `0.0.0.0` and become reachable across more interfaces than intended.
+- Do not assume host mode on Docker Desktop or rootless behaves identically to native Linux; verify on the actual target environment.
+- Never grant `privileged`, `cap_add: NET_ADMIN`, or sensitive mounts just to "fix" a network error without knowing the cause. Those changes widen system privileges and will not fix a wrong service DNS name.
+- On CI runners shared by multiple jobs, host port collisions can make builds/tests non-reproducible. User-defined networks with controlled published ports are usually far better.
 
-## 12. Các hiểu lầm thường gặp
+## 12. Common Misconceptions
 
-### 12.1. “Chỉ cần `depends_on` thì ping tên service sẽ được”
+### 12.1. "With `depends_on`, pinging the service name will work"
 
-Sai. `depends_on` điều phối thứ tự/điều kiện khởi động, không tự thêm network attachment, không sửa `none` hay biến host namespace thành Compose network. Hai service phải có **khả năng kết nối mạng phù hợp**; sau đó mới xét readiness.
+False. `depends_on` coordinates startup order/conditions; it does not add network attachments, undo `none`, or turn a host namespace into a Compose network. Two services must have **valid network connectivity** first; readiness comes after.
 
-### 12.2. “`network_mode: host` là cách giúp mọi service resolve tên nhau”
+### 12.2. "`network_mode: host` makes every service resolve each other's names"
 
-Sai. Host mode dùng network stack host, không tự động tham gia user-defined Compose network hoặc có service-name DNS như container trên mạng Compose. Nó có thể làm lỗi DNS theo tên service trở nên khó hiểu hơn.
+False. Host mode uses the host network stack and does not automatically join user-defined Compose networks or get service-name DNS like Compose network containers. It often makes service-name DNS errors more confusing.
 
-### 12.3. “`ports` là yêu cầu để các container gọi nhau”
+### 12.3. "`ports` is required for containers to call each other"
 
-Sai. Container trên cùng user-defined network thường kết nối thẳng vào **container port** bằng tên service. `ports` chỉ cần khi publish port ra host hoặc một phía bên ngoài network. Mở port không tự nối hai service ở hai network khác nhau.
+False. Containers on the same user-defined network connect directly to **container ports** by service name. `ports` is only needed to publish ports to the host or outside the network. Opening ports does not connect two services sitting on separate networks.
 
-### 12.4. “Sidecar dùng `service:web` thì có thể xem là một container”
+### 12.4. "A sidecar using `service:web` can be treated as the same container"
 
-Sai. Chỉ **network namespace** được dùng chung. Sidecar và web vẫn là container riêng; có thể có image, process, filesystem, lifecycle và healthcheck riêng. Nếu owner bị thay thế, cần xem lại mối liên kết namespace của sidecar.
+False. Only **the network namespace** is shared. Sidecar and `web` remain separate containers with potentially distinct images, processes, filesystems, lifecycles, and healthchecks. If the owner is replaced, inspect the sidecar's namespace binding.
 
-### 12.5. “`network_mode: none` đã đảm bảo môi trường an toàn tuyệt đối”
+### 12.5. "`network_mode: none` guarantees a completely safe sandbox"
 
-Sai. Nó chỉ giới hạn kết nối mạng thông thường của runtime container. Volume, bind mount, quyền filesystem, secrets, khả năng của process và các giao diện IPC khác vẫn cần được đánh giá riêng.
+False. It restricts only standard runtime network connectivity of the container. Volumes, bind mounts, filesystem permissions, secrets, process capabilities, and other IPC interfaces still require separate evaluation.
 
-### 12.6. “Thấy Docker Desktop chạy host mode là có thể triển khai giống hệt lên Windows containers”
+### 12.6. "Host mode works on Docker Desktop, so it deploys identically to Windows containers"
 
-Sai. Docker Desktop chạy Linux containers và Windows containers là các môi trường khác nhau. Kiểm tra **OS của daemon/container**, tính năng networking và hạn chế phiên bản trước khi chọn giải pháp.
+False. Docker Desktop running Linux containers and native Windows containers are completely different environments. Check **daemon/container OS**, networking features, and version limitations before selecting a solution.
 
-## 13. Checklist lựa chọn network_mode
+## 13. Checklist for Choosing `network_mode`
 
-- [ ] Tôi đã xác định **nhu cầu thực**: giao tiếp service thông thường, network isolation, host networking hay dùng chung namespace.
-- [ ] Nếu chỉ cần service gọi nhau bằng tên, tôi ưu tiên network mặc định hoặc `networks` tường minh, không dùng `network_mode`.
-- [ ] Tôi không khai báo đồng thời `network_mode` và `networks` trên một service.
-- [ ] Với `none`, ứng dụng và healthcheck không yêu cầu network ngoài namespace; đã kiểm tra volume và quyền riêng.
-- [ ] Với `host`, nền tảng/daemon hỗ trợ, không dùng `ports` và đã đánh giá bind address, port collision, firewall và bảo mật.
-- [ ] Với `service:<name>` hoặc `container:<id/name>`, tôi hiểu localhost/port được chia sẻ nhưng filesystem, PID và lifecycle không tự chia sẻ.
-- [ ] Tôi đã kiểm soát thứ tự khởi động và recreate owner/sidecar, không giả định tự phục hồi hoàn toàn khi owner thay đổi.
-- [ ] Tôi không phụ thuộc vào IP container cố định hay khả năng DNS của default Docker bridge.
-- [ ] Tôi đã kiểm tra môi trường Linux Engine, Desktop, Windows containers hoặc rootless đúng với nơi triển khai.
-- [ ] Tôi dùng `docker compose config --quiet`, `docker inspect` và phép thử TCP/HTTP cụ thể thay vì chỉ ping.
-- [ ] Tôi không dùng host mode hoặc cấp thêm quyền quá mức để che một lỗi DNS, port hoặc healthcheck đơn giản.
-- [ ] Tôi đã giữ cách deploy/test dễ tái tạo giữa máy local, CI và môi trường tích hợp.
+- [ ] I identified the **actual need**: normal service communication, network isolation, host networking, or namespace sharing.
+- [ ] If services just need to call each other by name, I prefer the default network or explicit `networks`, avoiding `network_mode`.
+- [ ] I never declare both `network_mode` and `networks` on the same service.
+- [ ] With `none`, the application and healthcheck require no external network; volumes and permissions are audited separately.
+- [ ] With `host`, the platform/daemon supports it, `ports` is omitted, and bind addresses, port collisions, firewalls, and security are evaluated.
+- [ ] With `service:<name>` or `container:<id/name>`, I understand `localhost`/ports are shared while filesystems, PIDs, and lifecycles are not.
+- [ ] I control startup order and coordinated owner/sidecar recreation rather than assuming automatic recovery when the owner changes.
+- [ ] I do not depend on fixed container IPs or DNS behavior of Docker's default `bridge`.
+- [ ] I verified the target runtime environment: Linux Engine, Desktop, Windows containers, or rootless.
+- [ ] I use `docker compose config --quiet`, `docker inspect`, and concrete TCP/HTTP probes instead of `ping` alone.
+- [ ] I do not use host mode or excessive privileges to mask a simple DNS, port, or healthcheck mistake.
+- [ ] I kept deployment/testing reproducible across local machines, CI, and integration environments.
 
-**Câu hỏi tự kiểm tra**
+**Self-Check Questions**
 
-1. Vì sao kết nối TCP tới `database:5432` có thể hoạt động từ service `api` trên mạng mặc định nhưng kết nối tới `localhost:5432` trong chính `api` lại không tới PostgreSQL của `database`?
-2. Khi nào `network_mode: "none"` phù hợp và vì sao nó không tự làm sạch hay bảo vệ dữ liệu trên named volume?
-3. Tại sao `network_mode: "host"` không nên đi cùng `ports`? Nếu muốn đổi cổng, cần sửa ở đâu?
-4. Vì sao `network_mode: "bridge"` không tương đương với Compose user-defined network về khả năng phân giải tên service?
-5. Với `sidecar` có `network_mode: "service:web"`, `127.0.0.1:80` sẽ trỏ vào không gian cổng của container nào? Filesystem của sidecar có tự trở thành filesystem của web không?
-6. Khi web bị recreate mà sidecar vẫn chạy, nên kiểm tra vấn đề gì trước khi tin rằng sidecar vẫn kết nối đúng?
-7. Điều kiện nào cần kiểm tra khi một cấu hình `host` chạy trên Linux Engine nhưng không chạy trên Docker Desktop?
-8. Bạn muốn API gọi database trong CI bằng tên service và container port: chọn `network_mode` hay `networks`, và vì sao?
+1. Why does a TCP connection to `database:5432` work from service `api` on the default network, whereas connecting to `localhost:5432` inside `api` does not reach `database`'s PostgreSQL?
+2. When is `network_mode: "none"` appropriate, and why does it not automatically clean or protect data stored on named volumes?
+3. Why shouldn't `network_mode: "host"` be paired with `ports`? To change the listening port, where must the change be made?
+4. Why is `network_mode: "bridge"` not equivalent to a Compose user-defined network regarding service-name resolution?
+5. With `sidecar` using `network_mode: "service:web"`, which container's port space does `127.0.0.1:80` target? Does `sidecar`'s filesystem automatically become `web`'s filesystem?
+6. When `web` is recreated while `sidecar` keeps running, what must be checked before assuming `sidecar` still connects properly?
+7. What conditions must be checked when a `host` configuration runs on Linux Engine yet fails on Docker Desktop?
+8. You want `api` to call `database` in CI by service name and container port: should you choose `network_mode` or `networks`, and why?
 
-## Tài liệu tham khảo chính thức
+## Official References
 
 - [Compose file reference — services: network_mode](https://docs.docker.com/reference/compose-file/services/#network_mode)
 - [Compose file reference — services: networks](https://docs.docker.com/reference/compose-file/services/#networks)
@@ -641,4 +641,4 @@ Sai. Docker Desktop chạy Linux containers và Windows containers là các môi
 - [Docker CLI — docker container inspect](https://docs.docker.com/reference/cli/docker/container/inspect/)
 - [Docker Compose CLI — config](https://docs.docker.com/reference/cli/docker/compose/config/)
 
-**Ghi nhớ:** `network_mode` quyết định **container dùng network namespace nào**, không chỉ chọn một tên network. Đối với kết nối đa service thông thường, hãy dùng **Compose network + DNS tên service**. Chỉ chuyển sang `none`, `host` hoặc chia sẻ namespace khi có nhu cầu rõ ràng, đã đánh giá cổng, DNS, vòng đời, mức cô lập và khả năng hỗ trợ trên chính nền tảng chạy container.
+**Key Takeaway:** `network_mode` determines **which network namespace a container uses**, not simply picking a network name. For typical multi-service connectivity, use **Compose networks + service-name DNS**. Only switch to `none`, `host`, or namespace sharing when there is a clear requirement and you have evaluated ports, DNS, lifecycles, isolation level, and platform support on the exact runtime environment.

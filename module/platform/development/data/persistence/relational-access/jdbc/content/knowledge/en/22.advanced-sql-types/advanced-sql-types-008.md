@@ -1,51 +1,51 @@
-# Phân biệt kiểu chuẩn JDBC và lớp đối tượng do driver trả về
+# Distinguishing JDBC Standard Types from Driver-Returned Object Classes
 
-Khi dùng JDBC, tên cột `JSONB`, `UUID`, `DECIMAL` hay `TIMESTAMP` thường khiến người học nghĩ rằng mỗi kiểu SQL sẽ luôn tương ứng với **một lớp Java duy nhất**. Trong thực tế, điều này không đúng. Chuẩn JDBC định nghĩa các **mã kiểu SQL** (`java.sql.Types`, `java.sql.JDBCType`), đồng thời định nghĩa nhiều phương thức đọc giá trị, nhưng một số kiểu database không nằm trong tập kiểu chuẩn hoặc được driver ánh xạ theo quy tắc riêng.
+When using JDBC, column names like `JSONB`, `UUID`, `DECIMAL`, or `TIMESTAMP` often lead learners to assume each SQL type always corresponds to **a single Java class**. In practice, this is not true. The JDBC specification defines **SQL type codes** (`java.sql.Types`, `java.sql.JDBCType`) as well as various value-reading methods, yet some database types fall outside the standard type set or are mapped by drivers under proprietary rules.
 
-Do đó, `ResultSet.getObject(...)` có thể trả về một lớp thuộc Java SE, một interface JDBC như `java.sql.Array` hoặc một lớp riêng của nhà cung cấp driver. Việc thấy một đối tượng có tên lớp lạ **không có nghĩa dữ liệu bị sai**, và ngược lại, tên lớp có vẻ quen thuộc không chứng minh rằng phép chuyển đổi giữ được toàn bộ ý nghĩa dữ liệu.
+Consequently, `ResultSet.getObject(...)` may return a Java SE class, a JDBC interface such as `java.sql.Array`, or a driver vendor's proprietary class. Seeing an unfamiliar class name **does not mean the data is wrong**, and conversely, a familiar class name does not prove the conversion preserved full data semantics.
 
-Bài học thuộc chương **Kiểu SQL nâng cao** của module **JDBC**. Nội dung vận dụng `DataSource`, `PreparedStatement`, `ResultSet`, metadata và các API chuẩn để xây dựng code truy cập dữ liệu ít phụ thuộc driver nhưng vẫn xử lý được nhu cầu riêng của hệ quản trị.
+This lesson belongs to the **Advanced SQL Types** chapter of the **JDBC** module. It uses `DataSource`, `PreparedStatement`, `ResultSet`, metadata, and standard APIs to write data-access code with minimal driver coupling while still addressing DBMS-specific needs.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **mã SQL type**, **tên kiểu do DBMS khai báo**, **lớp Java do driver trả về** và **kiểu Java mà ứng dụng mong muốn**.
-- Sử dụng `ResultSetMetaData` để kiểm tra thông tin kiểu mà không nhầm metadata với runtime value.
-- Chọn giữa `getXxx`, `getObject(column)` và `getObject(column, Class<T>)` theo khả năng hỗ trợ.
-- Nhận diện những trường hợp `Types.OTHER`, `ARRAY`, `STRUCT`, `SQLXML`, `BLOB`, `CLOB` và kiểu mở rộng của DBMS.
-- Thiết kế ranh giới ánh xạ dữ liệu: không cast mù, không viết phụ thuộc vào tên lớp của driver khi không cần, có đường fallback khi phù hợp.
-- Kiểm thử khả năng tương thích và quản lý bộ nhớ, lỗi và dữ liệu nhạy cảm.
+- Distinguish **SQL type code**, **DBMS-declared type name**, **driver-returned Java class**, and **application-desired Java type**.
+- Use `ResultSetMetaData` to inspect type information without confusing metadata with runtime values.
+- Choose between `getXxx`, `getObject(column)`, and `getObject(column, Class<T>)` based on driver support.
+- Recognize cases involving `Types.OTHER`, `ARRAY`, `STRUCT`, `SQLXML`, `BLOB`, `CLOB`, and DBMS extension types.
+- Design mapping boundaries: avoid blind casts, avoid unnecessary driver class dependencies, and provide fallbacks where appropriate.
+- Test compatibility and manage memory, errors, and sensitive data.
 
-## 1. Bốn lớp thông tin về cùng một cột
+## 1. Four Layers of Information About the Same Column
 
-Giả sử database có một cột lưu JSON bằng kiểu `jsonb` (đặc trưng của PostgreSQL). Cần phân biệt:
+Suppose a database has a column storing JSON with the `jsonb` type (characteristic of PostgreSQL). Distinguish:
 
-| Tầng | Ví dụ | Ý nghĩa |
+| Layer | Example | Meaning |
 | --- | --- | --- |
-| **Kiểu khai báo trong DBMS** | `jsonb` | Tên kiểu do SQL dialect của PostgreSQL cung cấp |
-| **Mã kiểu JDBC** | `Types.OTHER` | Mã chuẩn mà driver có thể dùng để phân loại một kiểu không có ánh xạ JDBC trực tiếp |
-| **Lớp runtime của giá trị** | `org.postgresql.util.PGobject` | Lớp cụ thể mà một phiên bản pgJDBC có thể trả về khi gọi `getObject` không chỉ định kiểu |
-| **Kiểu đích trong ứng dụng** | DTO như `OrderPayload`, hoặc `String` JSON để parse | Cách ứng dụng lựa chọn biểu diễn dữ liệu của mình |
+| **DBMS declared type** | `jsonb` | Type name provided by PostgreSQL's SQL dialect |
+| **JDBC type code** | `Types.OTHER` | Standard code a driver may use to classify a type lacking a direct JDBC mapping |
+| **Runtime class of the value** | `org.postgresql.util.PGobject` | Concrete class a pgJDBC version may return from an untyped `getObject` call |
+| **Application target type** | DTO such as `OrderPayload`, or JSON `String` to parse | How the application chooses to represent its own data |
 
-Bốn tầng này **không đồng nhất**. Ví dụ một driver có thể đọc giá trị `UUID` trực tiếp thành `java.util.UUID`, trong khi driver khác trả dạng chuỗi hoặc lớp riêng. Một cột SQL `DECIMAL` thường ánh xạ sang `BigDecimal`, nhưng code lại có thể chủ động gọi `getDouble` và đánh đổi độ chính xác.
+These four layers **are not identical**. For example, one driver may read a `UUID` directly as `java.util.UUID`, while another returns a string or proprietary class. A SQL `DECIMAL` column normally maps to `BigDecimal`, yet code can deliberately call `getDouble` and trade away precision.
 
 ~~~mermaid
 flowchart LR
-    A["Cột SQL: tên kiểu của DBMS"] --> B["JDBC metadata: type code + type name"]
-    A --> C["Driver giải mã dữ liệu"]
-    C --> D["getObject(): lớp runtime"]
-    C --> E["getXxx() / getObject(Class): kiểu được yêu cầu"]
-    D --> F["Adapter / Mapper ứng dụng"]
+    A["SQL column: DBMS type name"] --> B["JDBC metadata: type code + type name"]
+    A --> C["Driver decodes data"]
+    C --> D["getObject(): runtime class"]
+    C --> E["getXxx() / getObject(Class): requested type"]
+    D --> F["Application Adapter / Mapper"]
     E --> F
     F --> G["DTO / Domain model"]
 ~~~
 
-**Nguyên tắc:** Dùng metadata để hiểu cột và dùng **hợp đồng nghiệp vụ** để chọn kiểu Java phù hợp. Không để lớp nội bộ của JDBC driver tự động trở thành API công khai của tầng domain.
+**Principle:** Use metadata to understand the column and use the **business contract** to choose the right Java type. Never let a JDBC driver's internal class automatically become part of your domain layer's public API.
 
-## 2. `java.sql.Types` và `JDBCType` có phải lớp dữ liệu không?
+## 2. Are `java.sql.Types` and `JDBCType` Data Classes?
 
-Không. `java.sql.Types` gồm các **hằng số nguyên**, ví dụ `Types.INTEGER`, `Types.DECIMAL`, `Types.TIMESTAMP`, `Types.ARRAY`, `Types.STRUCT` và `Types.OTHER`. Chúng mô tả **phân loại kiểu SQL** được sử dụng trong JDBC metadata, bind tham số hoặc đăng ký tham số OUT.
+No. `java.sql.Types` consists of **integer constants**, such as `Types.INTEGER`, `Types.DECIMAL`, `Types.TIMESTAMP`, `Types.ARRAY`, `Types.STRUCT`, and `Types.OTHER`. They describe **SQL type classifications** used in JDBC metadata, parameter binding, or registering OUT parameters.
 
-`java.sql.JDBCType` (từ JDBC 4.2) là enum triển khai interface `SQLType` cho các mã chuẩn tương ứng:
+`java.sql.JDBCType` (since JDBC 4.2) is an enum implementing the `SQLType` interface for the corresponding standard codes:
 
 ~~~java
 import java.sql.JDBCType;
@@ -58,69 +58,69 @@ System.out.println(typeCode == standardType.getVendorTypeNumber());
 // true
 ~~~
 
-Hai cơ chế có những ứng dụng điển hình:
+Both mechanisms have typical uses:
 
-| API | Vai trò | Ví dụ |
+| API | Role | Example |
 | --- | --- | --- |
-| `Types.DECIMAL` | Mã `int` cho kiểu SQL chuẩn | `ps.setNull(1, Types.DECIMAL)` |
-| `JDBCType.DECIMAL` | Enum `SQLType` mô tả mã chuẩn | `ps.setObject(1, value, JDBCType.DECIMAL)` |
-| `ResultSetMetaData.getColumnType(i)` | Trả mã kiểu dạng `int` do driver báo cáo | `Types.OTHER` |
-| `ResultSetMetaData.getColumnTypeName(i)` | Trả tên kiểu do driver/DBMS báo cáo | `jsonb`, `DECIMAL` |
-| `ResultSetMetaData.getColumnClassName(i)` | Tên lớp Java **dự kiến** của `getObject` theo metadata | `java.math.BigDecimal` hoặc lớp driver |
-| `ResultSet.getObject(i)` | Đọc giá trị thực dưới dạng `Object` | Có thể là `BigDecimal`, `UUID`, `PGobject`... |
-| `ResultSet.getObject(i, Target.class)` | Yêu cầu driver chuyển giá trị sang kiểu Java đích | `LocalDateTime.class` hoặc kiểu tương thích |
+| `Types.DECIMAL` | `int` code for a standard SQL type | `ps.setNull(1, Types.DECIMAL)` |
+| `JDBCType.DECIMAL` | `SQLType` enum describing the standard code | `ps.setObject(1, value, JDBCType.DECIMAL)` |
+| `ResultSetMetaData.getColumnType(i)` | Returns driver-reported `int` type code | `Types.OTHER` |
+| `ResultSetMetaData.getColumnTypeName(i)` | Returns driver/DBMS-reported type name | `jsonb`, `DECIMAL` |
+| `ResultSetMetaData.getColumnClassName(i)` | **Expected** Java class name of `getObject` per metadata | `java.math.BigDecimal` or a driver class |
+| `ResultSet.getObject(i)` | Reads actual value as `Object` | May be `BigDecimal`, `UUID`, `PGobject`, etc. |
+| `ResultSet.getObject(i, Target.class)` | Asks the driver to convert the value to a target Java type | `LocalDateTime.class` or compatible type |
 
-`JDBCType.valueOf(int)` có thể chuyển mã chuẩn được nhận biết thành enum, nhưng **không có nghĩa mọi mã riêng do vendor trả về đều chuyển được**. Nếu mã không được nhận biết, lời gọi có thể ném `IllegalArgumentException`. Khi xây dựng công cụ kiểm tra metadata, luôn có fallback.
+`JDBCType.valueOf(int)` can convert recognized standard codes into the enum, yet **that does not mean every vendor-returned code can be converted**. If a code is unrecognized, the call may throw `IllegalArgumentException`. When building metadata-inspection tools, always include a fallback.
 
-### `Types.OTHER` không phải câu trả lời cho “giá trị Java là gì?”
+### `Types.OTHER` Is Not the Answer to "What Is the Java Value?"
 
-`Types.OTHER` có nghĩa loại dữ liệu SQL không được mô tả cụ thể bằng một mã chuẩn thông thường, hoặc driver chọn phân loại tổng quát. Nó **không** có nghĩa:
+`Types.OTHER` means the SQL data type is not specifically described by a common standard code, or the driver chose a generic classification. It **does not** mean:
 
-- Giá trị luôn là `String`.
-- Giá trị luôn là `byte[]`.
-- Giá trị luôn là một `java.sql.Struct`.
-- Driver luôn trả một lớp Java cố định trên mọi phiên bản.
-- Có thể dùng `setObject(index, value, Types.OTHER)` một cách giống nhau trên mọi DBMS.
+- The value is always `String`.
+- The value is always `byte[]`.
+- The value is always a `java.sql.Struct`.
+- The driver always returns a fixed Java class across all versions.
+- `setObject(index, value, Types.OTHER)` works identically across every DBMS.
 
-Với `OTHER`, cần xem **tên kiểu DBMS**, tài liệu driver và kết quả kiểm thử tích hợp trước khi thiết kế converter.
+With `OTHER`, inspect the **DBMS type name**, driver documentation, and integration test results before designing a converter.
 
-## 3. Những ánh xạ JDBC phổ biến
+## 3. Common JDBC Mappings
 
-Bảng sau mô tả các ánh xạ **thường gặp**, không phải cam kết rằng lời gọi `getObject()` luôn trả đúng lớp được ghi ở mọi driver.
+The table below describes **typical** mappings, not a promise that `getObject()` always returns the listed class on every driver.
 
-| Kiểu SQL/JDBC | Mã `Types` | Giá trị Java thường gặp | Cách đọc nên cân nhắc |
+| SQL/JDBC Type | `Types` Code | Common Java Value | Reading Approach to Consider |
 | --- | --- | --- | --- |
-| `INTEGER` | `Types.INTEGER` | `Integer` | `getInt` + `wasNull` hoặc `getObject(..., Integer.class)` khi hỗ trợ |
+| `INTEGER` | `Types.INTEGER` | `Integer` | `getInt` + `wasNull` or `getObject(..., Integer.class)` when supported |
 | `BIGINT` | `Types.BIGINT` | `Long` | `getLong` + `wasNull` |
-| `DECIMAL`/`NUMERIC` | `Types.DECIMAL`/`NUMERIC` | `BigDecimal` | `getBigDecimal` để bảo toàn số thập phân |
+| `DECIMAL`/`NUMERIC` | `Types.DECIMAL`/`NUMERIC` | `BigDecimal` | `getBigDecimal` to preserve decimal precision |
 | `VARCHAR` | `Types.VARCHAR` | `String` | `getString` |
 | `BOOLEAN` | `Types.BOOLEAN`/`BIT` | `Boolean` | `getBoolean` + `wasNull` |
-| `DATE` | `Types.DATE` | `java.sql.Date`; driver hỗ trợ Java Time có thể chuyển thành `LocalDate` | `getObject(..., LocalDate.class)` khi hỗ trợ hoặc `getDate` |
-| `TIME` | `Types.TIME` | `java.sql.Time`; có thể chuyển `LocalTime` | `getObject(..., LocalTime.class)` khi hỗ trợ hoặc `getTime` |
-| `TIMESTAMP` không có múi giờ | `Types.TIMESTAMP` | `java.sql.Timestamp`; có thể chuyển `LocalDateTime` | `getObject(..., LocalDateTime.class)` khi tương thích |
-| `TIMESTAMP WITH TIME ZONE` | `Types.TIMESTAMP_WITH_TIMEZONE` khi driver báo đúng | `OffsetDateTime` trong ánh xạ JDBC 4.2 | `getObject(..., OffsetDateTime.class)` khi hỗ trợ |
-| `ARRAY` | `Types.ARRAY` | `java.sql.Array` hoặc biểu diễn riêng driver | `getArray`, rồi đọc phần tử |
-| `STRUCT` | `Types.STRUCT` | `java.sql.Struct` hoặc lớp đã ánh xạ theo type map | `getObject` và xử lý qua `Struct` nếu có |
+| `DATE` | `Types.DATE` | `java.sql.Date`; drivers supporting Java Time can convert to `LocalDate` | `getObject(..., LocalDate.class)` when supported, or `getDate` |
+| `TIME` | `Types.TIME` | `java.sql.Time`; convertible to `LocalTime` | `getObject(..., LocalTime.class)` when supported, or `getTime` |
+| `TIMESTAMP` without time zone | `Types.TIMESTAMP` | `java.sql.Timestamp`; convertible to `LocalDateTime` | `getObject(..., LocalDateTime.class)` when compatible |
+| `TIMESTAMP WITH TIME ZONE` | `Types.TIMESTAMP_WITH_TIMEZONE` when reported accurately | `OffsetDateTime` in JDBC 4.2 mapping | `getObject(..., OffsetDateTime.class)` when supported |
+| `ARRAY` | `Types.ARRAY` | `java.sql.Array` or driver representation | `getArray`, then read elements |
+| `STRUCT` | `Types.STRUCT` | `java.sql.Struct` or type-map mapped class | `getObject` and process via `Struct` if available |
 | `BLOB` | `Types.BLOB` | `java.sql.Blob` | `getBlob`/`getBinaryStream` |
-| `CLOB`/`NCLOB` | `Types.CLOB`/`NCLOB` | `Clob`/`NClob` | `getClob`/`getNClob` hoặc character stream |
+| `CLOB`/`NCLOB` | `Types.CLOB`/`NCLOB` | `Clob`/`NClob` | `getClob`/`getNClob` or character stream |
 | `SQLXML` | `Types.SQLXML` | `java.sql.SQLXML` | `getSQLXML` |
-| `ROWID` | `Types.ROWID` | `java.sql.RowId` | `getRowId` nếu DBMS hỗ trợ |
-| Loại riêng DBMS | Có thể `Types.OTHER` hay mã vendor | `Object`/`String`/`UUID`/lớp driver | Dựa vào tài liệu driver và hợp đồng cột |
+| `ROWID` | `Types.ROWID` | `java.sql.RowId` | `getRowId` if supported by the DBMS |
+| DBMS-specific type | Often `Types.OTHER` or vendor code | `Object`/`String`/`UUID`/driver class | Rely on driver docs and column contract |
 
-**Hai lưu ý đặc biệt:**
+**Two special notes:**
 
-1. `java.sql.Timestamp` và `LocalDateTime` không tự nói rằng giá trị là UTC. Cần xem cột SQL và cấu hình múi giờ. `OffsetDateTime` không đồng nghĩa với `ZonedDateTime` có `ZoneId` đầy đủ.
-2. Các kiểu LOB/array/struct có thể giữ tài nguyên driver hoặc tham chiếu dữ liệu lớn; đừng materialize tất cả chỉ để biết lớp runtime của chúng.
+1. `java.sql.Timestamp` and `LocalDateTime` do not imply UTC on their own. Inspect the SQL column and time-zone settings. `OffsetDateTime` is not equivalent to `ZonedDateTime` with a full `ZoneId`.
+2. LOB/array/struct types may hold driver resources or references to large data; never materialize all of them just to check their runtime class.
 
-## 4. Quan sát metadata và lớp runtime một cách an toàn
+## 4. Inspecting Metadata and Runtime Classes Safely
 
-`ResultSetMetaData` giúp trả lời ba câu hỏi khác nhau về một cột:
+`ResultSetMetaData` answers three distinct questions about a column:
 
-- `getColumnType(i)` — driver gán **mã kiểu JDBC nào**?
-- `getColumnTypeName(i)` — driver mô tả **tên kiểu SQL nào**?
-- `getColumnClassName(i)` — driver **dự kiến** trả về tên lớp Java nào từ `getObject`?
+- `getColumnType(i)` — **which JDBC type code** did the driver assign?
+- `getColumnTypeName(i)` — **which SQL type name** does the driver report?
+- `getColumnClassName(i)` — which Java class name does the driver **expect** to return from `getObject`?
 
-Thử nghiệm sau không cần thư viện JSON hay lớp riêng của driver:
+The following experiment requires no JSON library or driver-specific classes:
 
 ~~~java
 import java.sql.Connection;
@@ -172,7 +172,7 @@ public final class SqlTypeInspector {
                     for (int i = 1; i <= md.getColumnCount(); i++) {
                         Object value = rs.getObject(i);
 
-                        // Chỉ in tên lớp, KHÔNG in nội dung value.
+                        // Print only class name; NEVER print value contents.
                         String runtimeClass = value == null
                                 ? "<SQL NULL>"
                                 : value.getClass().getName();
@@ -188,22 +188,22 @@ public final class SqlTypeInspector {
 }
 ~~~
 
-Giả sử bảng `orders` có cột `amount`, `attributes` và `created_at`; kiểu của `attributes` có thể là JSON/JSONB do DBMS định nghĩa. Ví dụ trên là công cụ **khảo sát trên môi trường test**; không nên chạy đại trà trong production rồi log toàn bộ schema hoặc giá trị. Với LOB/SQLXML hoặc dữ liệu rất lớn, `getObject` có thể khởi tạo việc tải dữ liệu hoặc đối tượng giữ tài nguyên; nếu chỉ cần metadata, **không gọi `getObject` cho giá trị lớn**.
+Assume the `orders` table has `amount`, `attributes`, and `created_at` columns; `attributes` may be a DBMS-defined JSON/JSONB type. This example is an **investigative tool for test environments**; never run it broadly in production to log entire schemas or values. For LOBs, `SQLXML`, or very large payloads, `getObject` may trigger materializing data or creating resource-holding objects; if you only need metadata, **do not call `getObject` on large values**.
 
-### Metadata không phải lời hứa về lớp runtime
+### Metadata Is Not a Promise About Runtime Classes
 
-`getColumnClassName(i)` mô tả lớp Java mà driver cho rằng `getObject` sẽ tạo ra. Kết quả thực tế có thể khác tùy:
+`getColumnClassName(i)` describes the Java class the driver expects `getObject` to produce. Actual results may differ depending on:
 
-- Giá trị là SQL `NULL`: `rs.getObject(i)` trả `null`, không phải instance của bất kỳ lớp nào.
-- Driver/version/configuration thay đổi cách mapping hoặc dùng class riêng.
-- DBMS có UDT hoặc kiểu `OTHER` được xử lý khác nhau tùy trường hợp.
-- Ứng dụng dùng `getObject(i, Target.class)` thay vì `getObject(i)`: kiểu **đích được yêu cầu** có thể khác class mặc định của `getObject`.
+- SQL `NULL` values: `rs.getObject(i)` returns `null`, not an instance of any class.
+- Driver/version/configuration changes altering mapping behavior or proprietary classes.
+- DBMS UDTs or `OTHER` types handled differently per case.
+- Application calling `getObject(i, Target.class)` instead of `getObject(i)`: the **requested target type** may differ from the default `getObject` class.
 
-Không xây logic nghiệp vụ chỉ dựa trên chuỗi `getColumnClassName`. Metadata phù hợp để **kiểm tra hợp đồng** và chẩn đoán, còn tầng mapping phải có quy tắc chuyển đổi được định nghĩa rõ.
+Never build business logic solely on `getColumnClassName` strings. Metadata is well suited for **contract verification** and diagnostics, while the mapping layer must enforce explicitly defined conversion rules.
 
-## 5. `getObject` không kiểu và `getObject` có kiểu
+## 5. Untyped `getObject` vs. Typed `getObject`
 
-### 5.1. Đọc `Object` mặc định
+### 5.1. Reading Default `Object`
 
 ~~~java
 Object raw = rs.getObject("amount");
@@ -215,15 +215,15 @@ if (raw == null) {
     // ...
 } else {
     throw new SQLException(
-            "Không thể ánh xạ cột amount từ kiểu runtime hiện tại");
+            "Unable to map amount column from current runtime type");
 }
 ~~~
 
-Cách này cần thiết khi khám phá kiểu động hoặc xử lý một nhóm kiểu khác nhau. Nhưng nếu code nghiệp vụ **đã biết cột `amount` là `DECIMAL`**, gọi `getBigDecimal` thường đơn giản và ổn định hơn. `getObject` không kiểu rồi ép về `BigDecimal` là hai bước mà một getter chuẩn có thể thay thế.
+This approach is needed when discovering types dynamically or handling a mixed group of types. However, if business code **already knows `amount` is `DECIMAL`**, calling `getBigDecimal` is simpler and more stable. Untyped `getObject` followed by casting to `BigDecimal` adds two steps where one standard getter suffices.
 
-### 5.2. Yêu cầu kiểu Java với `getObject(column, Class<T>)`
+### 5.2. Requesting a Java Type with `getObject(column, Class<T>)`
 
-JDBC 4.1/4.2 có các overload đọc đối tượng về class cụ thể, nếu driver hỗ trợ:
+JDBC 4.1/4.2 includes overloads to read objects into a specific target class when supported by the driver:
 
 ~~~java
 import java.time.LocalDate;
@@ -236,36 +236,36 @@ LocalDateTime createdLocal =
         rs.getObject("created_local", LocalDateTime.class);
 ~~~
 
-Phương thức này yêu cầu **driver chuyển dữ liệu** sang kiểu đích. Nó **không đơn giản là một phép cast**. Nếu kiểu cột/driver không hỗ trợ chuyển đổi, JDBC có thể ném `SQLException` hoặc `SQLFeatureNotSupportedException`; không nên mặc định mọi class Java tùy ý đều có thể truyền vào.
+This method asks **the driver to convert the data** into the target type. It **is not simply a cast**. If the column type or driver does not support the conversion, JDBC may throw `SQLException` or `SQLFeatureNotSupportedException`; never assume any arbitrary Java class can be passed in.
 
-Ví dụ, cách viết sau không phải API chuẩn để JSON tự biến thành domain object:
+For instance, the following is not a standard API to turn JSON automatically into a domain object:
 
 ~~~java
-// Không có cam kết JDBC rằng driver hiểu lớp ứng dụng này.
+// No JDBC guarantee that the driver understands this application class.
 OrderPayload payload =
         rs.getObject("attributes", OrderPayload.class);
 ~~~
 
-Để chuyển JSON thành `OrderPayload`, ứng dụng cần một bước parse/validate bằng thư viện phù hợp hoặc converter riêng, sau khi đã lấy dữ liệu SQL qua cơ chế driver hỗ trợ.
+To convert JSON into `OrderPayload`, the application needs a parsing/validation step using an appropriate library or dedicated converter after retrieving the SQL data via a driver-supported mechanism.
 
-### 5.3. Chọn getter theo ý nghĩa dữ liệu
+### 5.3. Choosing Getters by Data Semantics
 
-| Tình huống | Cách ưu tiên |
+| Scenario | Preferred Approach |
 | --- | --- |
-| `DECIMAL(19,2)` dùng cho giá tiền | `getBigDecimal`, tránh `getDouble` |
-| `BIGINT` bắt buộc | `getLong` và `wasNull()` khi cần phân biệt SQL NULL |
+| `DECIMAL(19,2)` used for money | `getBigDecimal`, avoiding `getDouble` |
+| Mandatory `BIGINT` | `getLong` plus `wasNull()` when distinguishing SQL NULL |
 | `VARCHAR` | `getString` |
-| `DATE` | `getObject(..., LocalDate.class)` nếu hỗ trợ; fallback `getDate` |
-| `TIMESTAMP` không múi giờ | `getObject(..., LocalDateTime.class)` nếu hỗ trợ |
-| `ARRAY` SQL | `getArray` thay vì cast trực tiếp sang `List<?>` |
-| `BLOB` lớn | `getBinaryStream` thay vì `getBytes` tải cả giá trị |
-| JSON/UUID/INTERVAL riêng DBMS | Kiểu được driver tài liệu hóa, sau đó chuyển thành domain object |
+| `DATE` | `getObject(..., LocalDate.class)` if supported; fallback `getDate` |
+| `TIMESTAMP` without time zone | `getObject(..., LocalDateTime.class)` if supported |
+| SQL `ARRAY` | `getArray` instead of casting directly to `List<?>` |
+| Large `BLOB` | `getBinaryStream` instead of `getBytes` loading the entire value |
+| DBMS-specific JSON/UUID/INTERVAL | Driver-documented type, then convert to domain object |
 
-Đừng dựa vào tên kiểu SQL để gọi getter không phù hợp. Với `NUMERIC` cỡ lớn, `getLong` có thể overflow hoặc mất phần thập phân; với kiểu thời điểm, chuyển qua `java.util.Date` có thể khiến ngữ nghĩa múi giờ không rõ ràng.
+Never pick an unsuitable getter based solely on a SQL column name. For large `NUMERIC`, `getLong` can overflow or drop fractional digits; for timestamps, converting through `java.util.Date` can obscure time-zone semantics.
 
-## 6. Ví dụ repository: ánh xạ theo hợp đồng thay vì runtime class
+## 6. Repository Example: Mapping by Contract Instead of Runtime Class
 
-Giả sử bảng SQL có cấu trúc logic sau, với các kiểu chuẩn:
+Suppose a SQL table has the following logical structure with standard types:
 
 ~~~sql
 CREATE TABLE order_summary (
@@ -276,9 +276,9 @@ CREATE TABLE order_summary (
 );
 ~~~
 
-Cú pháp và khả năng hỗ trợ `BOOLEAN`/`TIMESTAMP` có khác biệt giữa DBMS. Ví dụ giả định `posted_at_local` là ngày giờ **không kèm múi giờ**, còn `approved` có thể `NULL`.
+Syntax and `BOOLEAN`/`TIMESTAMP` support vary across DBMSs. The example assumes `posted_at_local` is a date-time **without a time zone**, and `approved` is nullable.
 
-### 6.1. Domain object không phụ thuộc driver
+### 6.1. Driver-Independent Domain Object
 
 ~~~java
 import java.math.BigDecimal;
@@ -306,7 +306,7 @@ public final class OrderSummary {
 }
 ~~~
 
-### 6.2. Mapper và truy vấn JDBC
+### 6.2. Mapper and JDBC Query
 
 ~~~java
 import java.math.BigDecimal;
@@ -344,12 +344,12 @@ public final class OrderSummaryRepository {
 
                 long orderId = rs.getLong("id");
                 if (rs.wasNull()) {
-                    throw new SQLException("id bắt buộc không được NULL");
+                    throw new SQLException("Mandatory id must not be NULL");
                 }
 
                 BigDecimal total = rs.getBigDecimal("total");
                 if (total == null) {
-                    throw new SQLException("total bắt buộc không được NULL");
+                    throw new SQLException("Mandatory total must not be NULL");
                 }
 
                 LocalDateTime postedAt =
@@ -357,7 +357,7 @@ public final class OrderSummaryRepository {
                                      LocalDateTime.class);
                 if (postedAt == null) {
                     throw new SQLException(
-                            "posted_at_local bắt buộc không được NULL");
+                            "Mandatory posted_at_local must not be NULL");
                 }
 
                 boolean approvedValue = rs.getBoolean("approved");
@@ -373,9 +373,9 @@ public final class OrderSummaryRepository {
 }
 ~~~
 
-Ở đây, code **không hỏi `getObject` trả về lớp runtime gì**, vì schema và miền nghiệp vụ đã quy định kiểu Java phù hợp. Mỗi trường được lấy bằng getter có ý nghĩa rõ. Nếu driver không hỗ trợ `getObject(..., LocalDateTime.class)`, ứng dụng có thể viết adapter fallback có kiểm soát, sau khi kiểm thử.
+Here, the code **does not ask what runtime class `getObject` returns**, because the schema and business domain already specify the target Java types. Each field is retrieved with an explicit, meaningful getter. If a driver lacks `getObject(..., LocalDateTime.class)` support, the application can write a controlled fallback adapter after testing.
 
-### 6.3. Fallback cho JDBC driver chưa hỗ trợ `LocalDateTime`
+### 6.3. Fallback for JDBC Drivers Not Yet Supporting `LocalDateTime`
 
 ~~~java
 import java.sql.ResultSet;
@@ -386,40 +386,40 @@ import java.time.LocalDateTime;
 static LocalDateTime readLocalTimestamp(
         ResultSet rs, String column) throws SQLException {
 
-    // Dùng khi driver và kiểu cột đã được kiểm thử với
-    // TIMESTAMP không có múi giờ.
+    // Use when driver and column type have been tested with
+    // TIMESTAMP without time zone.
     Timestamp value = rs.getTimestamp(column);
     return value == null ? null : value.toLocalDateTime();
 }
 ~~~
 
-Đây là **đường tương thích có chủ đích**, không phải bằng chứng rằng mọi kiểu `TIMESTAMP` và múi giờ đều chuyển đổi chính xác. Nếu cột mang thời điểm tuyệt đối hoặc kiểu `TIMESTAMP WITH TIME ZONE`, cần dùng hợp đồng thời gian riêng và kiểm thử cấu hình driver.
+This is an **intentional compatibility path**, not proof that all `TIMESTAMP` and time-zone cases convert accurately. If a column stores an absolute instant or `TIMESTAMP WITH TIME ZONE`, establish an explicit temporal contract and test the driver configuration.
 
-**Không dùng `catch (SQLException)` rồi âm thầm thử nhiều converter khác nhau cho bất kỳ cột nào.** Một lỗi SQL cũng có thể là mất connection hoặc sai tên cột; bắt chung rồi biến lỗi đó thành “kiểu không hỗ trợ” sẽ che giấu nguyên nhân. Fallback chỉ nên được chọn theo cấu hình/driver capability đã kiểm chứng hoặc bắt lỗi tính năng không hỗ trợ một cách cụ thể.
+**Never catch `SQLException` and silently try multiple converters on arbitrary columns.** A SQL error could indicate a dropped connection or a misspelled column name; catching it generically and treating it as "unsupported type" hides the root cause. Fallbacks should be selected based on verified driver capability/configuration or by catching unsupported-feature exceptions specifically.
 
-## 7. Những kiểu riêng của DBMS: JSON, UUID và INTERVAL
+## 7. DBMS-Specific Types: JSON, UUID, and INTERVAL
 
 ### 7.1. PostgreSQL `json`/`jsonb`
 
-PostgreSQL có các kiểu `json` và `jsonb`. Một số phiên bản pgJDBC trả `org.postgresql.util.PGobject` cho `getObject("attributes")`; đây là **lớp riêng của driver**, không thuộc Java SE hay API JDBC tiêu chuẩn.
+PostgreSQL provides `json` and `jsonb` types. Some pgJDBC versions return `org.postgresql.util.PGobject` from `getObject("attributes")`; this is a **driver-specific class**, not part of Java SE or the standard JDBC API.
 
 ~~~java
 Object value = rs.getObject("attributes");
 
-// Không nên mặc định:
+// Do not assume:
 // String json = (String) value;
 
-// Cũng không nên rải cast sang PGobject
-// trong mọi service/domain object.
+// Nor scatter casts to PGobject
+// across all services and domain objects.
 ~~~
 
-Có các chiến lược:
+Possible strategies:
 
-1. **Adapter PostgreSQL chuyên biệt:** trong lớp hạ tầng, nhận diện/cấu hình kiểu `PGobject` do phiên bản driver đang dùng, lấy nội dung theo API của driver rồi parse JSON; giữ dependency ở một vị trí rõ ràng.
-2. **Lấy biểu diễn văn bản qua SQL dialect:** ví dụ khi PostgreSQL cho phép, chọn `attributes::text AS attributes_json` rồi dùng `getString("attributes_json")` và parse JSON.
-3. **Getter text tương thích driver:** một số driver hỗ trợ `getString` cho JSON/JSONB; phải xác minh trên driver thực tế, không xem đó là quy tắc áp dụng cho mọi SQL `OTHER`.
+1. **Dedicated PostgreSQL adapter:** in the infrastructure layer, recognize/configure the `PGobject` used by your driver version, extract its content via driver APIs, and parse JSON; keep the dependency isolated in one place.
+2. **Fetch text representation via SQL dialect:** when permitted by PostgreSQL, select `attributes::text AS attributes_json`, call `getString("attributes_json")`, and parse JSON.
+3. **Driver-compatible text getter:** some drivers support `getString` on JSON/JSONB; verify on the actual driver rather than treating it as a universal rule for SQL `OTHER`.
 
-Ví dụ PostgreSQL-specific:
+PostgreSQL-specific example:
 
 ~~~sql
 SELECT id, attributes::text AS attributes_json
@@ -430,14 +430,14 @@ WHERE id = ?;
 ~~~java
 String jsonText = rs.getString("attributes_json");
 if (jsonText != null) {
-    // Parse/validate bằng thư viện JSON của ứng dụng.
-    // Đừng coi JSON là domain object đã được kiểm chứng.
+    // Parse/validate with the application's JSON library.
+    // Do not treat raw JSON as a validated domain object.
 }
 ~~~
 
-Cách cast trong SQL có thể phù hợp với payload nhỏ/vừa. Với JSON có dung lượng rất lớn, gọi `getString` vẫn tải toàn bộ một giá trị vào `String`; cần giới hạn kích thước hoặc thiết kế cách xử lý khác.
+Casting in SQL can fit small-to-medium payloads. For very large JSON values, `getString` still loads an entire value into a `String`; enforce size limits or adopt another handling design.
 
-Khi **ghi** JSONB, việc bind `String` vào tham số có thể cần cast SQL riêng cho PostgreSQL:
+When **writing** JSONB, binding a `String` parameter may require a PostgreSQL-specific SQL cast:
 
 ~~~sql
 INSERT INTO orders (id, attributes)
@@ -446,41 +446,41 @@ VALUES (?, CAST(? AS jsonb));
 
 ~~~java
 ps.setLong(1, orderId);
-ps.setString(2, jsonText); // Nội dung JSON là tham số, không ghép chuỗi.
+ps.setString(2, jsonText); // JSON content is a parameter, not concatenated.
 ps.executeUpdate();
 ~~~
 
-Dữ liệu JSON vẫn phải được validate theo schema nghiệp vụ; SQL cast không thay thế việc kiểm tra các trường cần thiết, kích thước, quyền truy cập và giới hạn dữ liệu.
+JSON data must still be validated against business schemas; SQL casting does not replace checking required fields, size bounds, access rights, and data limits.
 
 ### 7.2. UUID
 
-Nhiều hệ quản trị hỗ trợ UUID hoặc GUID theo các kiểu khác nhau. PostgreSQL có kiểu `uuid`, SQL Server có `uniqueidentifier`, còn hệ thống khác có thể lưu UUID dưới dạng `CHAR(36)` hoặc `BINARY(16)`.
+Many DBMSs support UUID or GUID in different ways. PostgreSQL has `uuid`, SQL Server has `uniqueidentifier`, while other systems store UUIDs as `CHAR(36)` or `BINARY(16)`.
 
-Một driver có thể trả `java.util.UUID` trực tiếp, driver khác trả chuỗi hoặc byte array. Vì vậy:
+One driver may return `java.util.UUID` directly, while another returns a string or byte array. Therefore:
 
 ~~~java
 Object rawId = rs.getObject("external_id");
 
-// Nếu ứng dụng yêu cầu UUID, đừng cast mù:
+// If the application expects UUID, do not cast blindly:
 if (rawId instanceof java.util.UUID) {
     java.util.UUID id = (java.util.UUID) rawId;
 } else {
-    // Sử dụng converter theo driver/kiểu SQL đã kiểm thử,
-    // thay vì đoán rằng mọi rawId đều là String.
+    // Use a converter tested for the active driver and SQL type,
+    // instead of guessing every rawId is a String.
 }
 ~~~
 
-Một số driver cho phép `rs.getObject("external_id", UUID.class)` hoặc `ps.setObject(index, uuid)`, nhưng **không nên mặc định** hỗ trợ này tồn tại ở mọi DBMS. Nếu cột là `CHAR(36)`, có thể parse một chuỗi đã kiểm tra định dạng bằng `UUID.fromString` và xử lý `IllegalArgumentException` ở tầng mapper, không đưa giá trị nhạy cảm vào thông báo lỗi công khai.
+Some drivers support `rs.getObject("external_id", UUID.class)` or `ps.setObject(index, uuid)`, yet **never assume** this support exists on every DBMS. If the column is `CHAR(36)`, parse a format-checked string with `UUID.fromString` and handle `IllegalArgumentException` in the mapper layer without leaking sensitive values into public error messages.
 
-### 7.3. INTERVAL, ENUM, địa lý và kiểu khác
+### 7.3. INTERVAL, ENUM, Spatial, and Other Types
 
-Các kiểu như PostgreSQL `interval`, `inet`, `jsonb`, ENUM do DBMS định nghĩa, PostGIS geometry hoặc Oracle object type thường không có đối tượng Java tiêu chuẩn chung cho mọi driver. Một vài driver trả `String`, một vài trả lớp riêng, và một số cần gọi extension API của vendor.
+Types like PostgreSQL `interval`, `inet`, `jsonb`, DBMS-defined ENUMs, PostGIS geometry, or Oracle object types generally lack a single common Java type across all drivers. Some drivers return `String`, some return proprietary classes, and some require vendor extension APIs.
 
-Không sử dụng một converter tổng quát `String.valueOf(rs.getObject(i))` cho tất cả kiểu đặc biệt: `toString()` của đối tượng vendor có thể không phải biểu diễn dữ liệu ổn định, có thể chứa thông tin không mong muốn, và không thay thế parser/validator.
+Never use a generic `String.valueOf(rs.getObject(i))` converter for all special types: a vendor object's `toString()` may not be a stable data representation, may expose unwanted info, and does not replace a parser or validator.
 
-## 8. Kiểu `ARRAY` và `java.sql.Array`
+## 8. `ARRAY` Type and `java.sql.Array`
 
-Đối với một cột SQL array, JDBC có interface `java.sql.Array`. Nó **không phải** `java.util.List` và cũng **không nhất thiết** là `String[]`.
+For a SQL array column, JDBC provides `java.sql.Array`. It **is not** `java.util.List` and **is not necessarily** `String[]`.
 
 ~~~java
 import java.sql.Array;
@@ -492,20 +492,20 @@ static long countArrayElements(ResultSet rs, String column)
 
     Array array = rs.getArray(column);
     if (array == null) {
-        return 0L; // Ở đây nghiệp vụ chủ động coi NULL là 0.
+        return 0L; // Here business logic intentionally treats NULL as 0.
     }
 
     try {
         long count = 0L;
 
         try (ResultSet elements = array.getResultSet()) {
-            // JDBC SQL ARRAY thường trình bày các phần tử qua
-            // hai cột: INDEX ở vị trí 1 và VALUE ở vị trí 2.
+            // JDBC SQL ARRAY typically exposes elements through
+            // two columns: INDEX at position 1 and VALUE at position 2.
             while (elements.next()) {
                 long position = elements.getLong(1);
                 Object element = elements.getObject(2);
 
-                // Xử lý phần tử; không lưu tất cả vào List.
+                // Process element; avoid buffering everything into a List.
                 count++;
             }
         }
@@ -517,11 +517,11 @@ static long countArrayElements(ResultSet rs, String column)
 }
 ~~~
 
-`Array.getArray()` có thể trả một Java array được materialize trong bộ nhớ; với mảng lớn, `Array.getResultSet()` có thể phù hợp hơn nếu driver hỗ trợ, nhưng **không có cam kết mọi driver đều stream** phần tử. Đối với `NULL`, `getArray` trả `null`; còn một mảng rỗng là giá trị **khác** SQL `NULL`.
+`Array.getArray()` may return an in-memory materialized Java array; for large arrays, `Array.getResultSet()` may fit better if supported by the driver, though **there is no guarantee every driver streams** elements. For `NULL`, `getArray` returns `null`; an empty array is a **distinct** value from SQL `NULL`.
 
-Dù biến `element` được khai báo `Object`, lớp thực tế của từng phần tử phụ thuộc vào **SQL base type**, driver và ánh xạ JDBC. Ví dụ array số có thể là đối tượng số, nhưng không được cast thành `Integer[]` chỉ vì tên cột là `integers`. Dùng `Array.getBaseType()` và `getBaseTypeName()` để kiểm tra metadata của kiểu phần tử.
+Although `element` is typed as `Object`, the runtime class of each element depends on the **SQL base type**, driver, and JDBC mapping. For instance, a numeric array holds numeric objects, yet never cast to `Integer[]` merely because the column is named `integers`. Use `Array.getBaseType()` and `getBaseTypeName()` to inspect element type metadata.
 
-Khi ghi array, một hướng đi thường dùng là `Connection.createArrayOf(typeName, Object[])` rồi `PreparedStatement.setArray(index, array)`. Nhưng không phải DBMS nào cũng hỗ trợ SQL array và `typeName` thường phải khớp định nghĩa kiểu/driver. Ví dụ:
+When writing arrays, a common approach is `Connection.createArrayOf(typeName, Object[])` followed by `PreparedStatement.setArray(index, array)`. However, not every DBMS supports SQL arrays, and `typeName` must match the driver's type definitions. Example:
 
 ~~~java
 java.sql.Array tags = connection.createArrayOf(
@@ -535,11 +535,11 @@ try {
 }
 ~~~
 
-Ở đây `"varchar"` là tên kiểu phần tử minh họa; kiểm tra tên mà driver cụ thể chấp nhận. Không biến tên type hoặc schema do người dùng truyền vào thành SQL động không kiểm soát.
+Here `"varchar"` is an illustrative element type name; check which names your specific driver accepts. Never pass user-supplied type or schema names into uncontrolled dynamic SQL.
 
-## 9. `STRUCT`, UDT và các type map
+## 9. `STRUCT`, UDTs, and Type Maps
 
-Một SQL `STRUCT` có thể đại diện cho kiểu cấu trúc do DBMS định nghĩa. JDBC cung cấp interface `java.sql.Struct`, ví dụ:
+A SQL `STRUCT` can represent a DBMS-defined structured type. JDBC provides `java.sql.Struct`, for example:
 
 ~~~java
 import java.sql.Struct;
@@ -552,30 +552,30 @@ if (raw instanceof Struct) {
     String sqlTypeName = structure.getSQLTypeName();
     Object[] attributes = structure.getAttributes();
 
-    // Ánh xạ từng thuộc tính theo đúng định nghĩa UDT.
+    // Map each attribute strictly per the UDT definition.
 }
 ~~~
 
-`Struct.getAttributes()` materialize mảng các thuộc tính trong Java. Với cấu trúc lớn hoặc lồng nhau, cần cân nhắc bộ nhớ và kiểm tra nullability, kiểu con, thứ tự thuộc tính và version của UDT.
+`Struct.getAttributes()` materializes the attribute array in Java. For large or nested structures, watch memory usage and check nullability, child types, attribute order, and UDT versioning.
 
-JDBC cũng có cơ chế `SQLData` và type map liên kết tên UDT với lớp Java do ứng dụng tự định nghĩa (ví dụ qua `Connection.getTypeMap()` và `setTypeMap()`). Tuy nhiên, khả năng hỗ trợ và cách dùng UDT **không đồng nhất giữa DBMS/driver**. Một số driver trả object riêng thay vì `Struct` thông thường.
+JDBC also provides `SQLData` and type maps linking UDT names to application-defined Java classes (e.g., via `Connection.getTypeMap()` and `setTypeMap()`). Still, UDT support and behavior **are not uniform across DBMSs and drivers**. Some drivers return proprietary objects rather than standard `Struct`.
 
-**Không đồng nhất `STRUCT` với Java `record`.** `record` là tính năng ngôn ngữ Java, còn `java.sql.Struct` là một giao diện biểu diễn SQL structured type; cần bước mapper minh bạch để chuyển đổi.
+**Do not conflate `STRUCT` with Java `record`.** `record` is a Java language feature, while `java.sql.Struct` is an interface representing a SQL structured type; an explicit mapper is needed to convert between them.
 
-## 10. `BLOB`, `CLOB`, `SQLXML` và tài nguyên dữ liệu lớn
+## 10. `BLOB`, `CLOB`, `SQLXML`, and Large-Data Resources
 
-Có những kiểu SQL mà giá trị Java trả về có thể **nắm giữ tài nguyên của driver** hoặc yêu cầu truy cập khi `ResultSet`/`Connection` còn mở. Điểm khác nhau không chỉ là class, mà còn là **vòng đời sử dụng**.
+Some SQL types return Java values that **hold driver resources** or require access while `ResultSet`/`Connection` are open. The difference is not just the class, but also the **usage lifecycle**.
 
-| Kiểu SQL | API đọc tiêu biểu | Lưu ý |
+| SQL Type | Typical Reading API | Notes |
 | --- | --- | --- |
-| `BLOB` | `getBlob`, `getBinaryStream` | `getBytes` có thể tạo mảng byte rất lớn |
-| `CLOB` | `getClob`, `getCharacterStream` | `getString` có thể materialize cả nội dung |
-| `NCLOB` | `getNClob`, `getNCharacterStream` | Khả năng hỗ trợ tùy DBMS/driver |
-| `SQLXML` | `getSQLXML`, sau đó đọc stream hoặc `getString` | Phải kiểm soát XML parser và vòng đời của `SQLXML` |
-| `ARRAY` | `getArray`, `Array.getResultSet` | Có thể materialize toàn array hoặc dùng tài nguyên DB |
-| `STRUCT` | `getObject`/`Struct` | Có thể có thuộc tính nested và lớp vendor |
+| `BLOB` | `getBlob`, `getBinaryStream` | `getBytes` can allocate a very large byte array |
+| `CLOB` | `getClob`, `getCharacterStream` | `getString` can materialize the entire content |
+| `NCLOB` | `getNClob`, `getNCharacterStream` | Support varies by DBMS/driver |
+| `SQLXML` | `getSQLXML`, then stream or `getString` | Must control XML parser and `SQLXML` lifecycle |
+| `ARRAY` | `getArray`, `Array.getResultSet` | May materialize full array or hold DB resources |
+| `STRUCT` | `getObject`/`Struct` | May have nested attributes and vendor classes |
 
-Ví dụ xử lý BLOB theo khối mà không nạp toàn bộ vào RAM:
+Example processing a BLOB in chunks without loading everything into RAM:
 
 ~~~java
 import java.io.InputStream;
@@ -589,7 +589,7 @@ static long copyBlob(ResultSet rs, String column,
 
     Blob blob = rs.getBlob(column);
     if (blob == null) {
-        return 0L; // Chính sách NULL cần được xác định bởi nghiệp vụ.
+        return 0L; // NULL policy must be defined by business logic.
     }
 
     try {
@@ -612,9 +612,9 @@ static long copyBlob(ResultSet rs, String column,
 }
 ~~~
 
-Đọc stream **trước khi đóng `ResultSet`, statement hoặc connection**. Khi driver cho trả locator LOB, đóng tài nguyên sớm có thể làm mất khả năng đọc tiếp. `free()` giải phóng tài nguyên LOB ở mức API JDBC; nơi nhận `OutputStream` do caller sở hữu nên method không tự đóng nó.
+Read the stream **before closing `ResultSet`, statement, or connection**. When a driver returns a LOB locator, closing resources early can break further reading. `free()` releases LOB resources at the JDBC API level; the caller owns `destination` (`OutputStream`), so this method does not close it.
 
-Đối với `SQLXML`, có thể dùng:
+For `SQLXML`, you can write:
 
 ~~~java
 import java.sql.SQLXML;
@@ -624,150 +624,150 @@ SQLXML xml = rs.getSQLXML("xml_payload");
 
 if (xml != null) {
     try {
-        // Ví dụ dữ liệu nhỏ: materialize XML thành String.
+        // Small-data example: materialize XML into String.
         String value = xml.getString();
 
-        // Parse XML bằng parser được cấu hình chống XXE/DTD
-        // nếu payload đến từ nguồn chưa tin cậy.
+        // Parse XML with a parser configured against XXE/DTD
+        // if payload comes from an untrusted source.
     } finally {
         xml.free();
     }
 }
 ~~~
 
-Với XML lớn, ưu tiên stream khi driver hỗ trợ thay vì `getString`. Khi parse XML không tin cậy, phải tắt cơ chế xử lý external entities và các tính năng có nguy cơ XXE ở parser tương ứng; **đây là yêu cầu bảo mật riêng**, không được tự giải quyết chỉ bằng `SQLXML`.
+For large XML, prefer streams when supported by the driver instead of `getString`. When parsing untrusted XML, disable external entity resolution and XXE-prone features in the parser; **this is a separate security requirement** that `SQLXML` alone does not solve.
 
-## 11. Ghi dữ liệu: `setObject` có tự hiểu mọi kiểu không?
+## 11. Writing Data: Does `setObject` Automatically Understand Every Type?
 
-Không. `PreparedStatement.setObject(index, value)` dựa vào các ánh xạ JDBC được driver hỗ trợ. Với kiểu vendor, thông tin class Java chưa chắc đủ để xác định kiểu SQL mà DBMS mong muốn.
+No. `PreparedStatement.setObject(index, value)` relies on JDBC mappings supported by the driver. For vendor types, the Java class alone may not identify which SQL type the DBMS expects.
 
-Các phương án:
+Options:
 
-| Dữ liệu | API ưu tiên | Lưu ý |
+| Data | Preferred API | Notes |
 | --- | --- | --- |
-| `BigDecimal` → `DECIMAL` | `setBigDecimal` | Bảo toàn biểu diễn số, kiểm tra precision/scale |
-| `LocalDate` → `DATE` | `setObject` với driver JDBC 4.2 | Test khả năng hỗ trợ |
-| `NULL` có kiểu | `setNull(index, Types.XXX)` | Tránh ambiguity của parameter |
-| `ARRAY` SQL | `createArrayOf` + `setArray` | Hỗ trợ phụ thuộc DBMS |
-| `SQLXML` | `createSQLXML` + `setSQLXML` | Quản lý `free()` và quyền sở hữu |
-| LOB lớn | `setBinaryStream`/`setCharacterStream` | Tránh giữ toàn bộ dữ liệu trong `byte[]`/`String` |
-| JSONB PostgreSQL | Bind chuỗi với cast `CAST(? AS jsonb)` hoặc adapter pgJDBC | Là SQL dialect riêng, không thay thế validation |
-| UDT/vendor | `setObject` với kiểu đúng hoặc API driver | Không giả định `Types.OTHER` giải quyết mọi trường hợp |
+| `BigDecimal` → `DECIMAL` | `setBigDecimal` | Preserves numeric representation; check precision/scale |
+| `LocalDate` → `DATE` | `setObject` with JDBC 4.2 driver | Test support |
+| Typed `NULL` | `setNull(index, Types.XXX)` | Avoids parameter ambiguity |
+| SQL `ARRAY` | `createArrayOf` + `setArray` | Support depends on DBMS |
+| `SQLXML` | `createSQLXML` + `setSQLXML` | Manage `free()` and ownership |
+| Large LOB | `setBinaryStream`/`setCharacterStream` | Avoid holding entire payloads in `byte[]`/`String` |
+| PostgreSQL JSONB | Bind string with `CAST(? AS jsonb)` or pgJDBC adapter | Dialect-specific SQL; does not replace validation |
+| UDT/vendor | `setObject` with right type or driver API | Never assume `Types.OTHER` solves every case |
 
-Overload `setObject(index, value, JDBCType.OTHER)` chỉ là **yêu cầu driver chuyển giá trị** theo kiểu đích đó; nó không quy định cách mọi cơ sở dữ liệu diễn giải object Java tự tạo. Nếu driver không có mapping, nó có thể ném `SQLException` hoặc `SQLFeatureNotSupportedException`.
+The overload `setObject(index, value, JDBCType.OTHER)` is merely a **request for the driver to convert the value** toward that target type; it does not standardize how every database interprets custom Java objects. Without a mapping, the driver may throw `SQLException` or `SQLFeatureNotSupportedException`.
 
-Ví dụ một JSON string **không tự trở thành cột JSONB** chỉ vì ứng dụng gửi một `String`. Khi dùng PostgreSQL có thể dùng SQL cast tham số để định kiểu rõ ràng, nhưng vẫn phải xử lý lỗi JSON sai cú pháp và giới hạn kích thước.
+For instance, a JSON string **does not automatically become a JSONB column value** merely because the app sends a `String`. With PostgreSQL, parameterized SQL casts can declare the type explicitly, though you must still handle syntax errors and size limits.
 
-## 12. Lỗi và tính di động: không cast mù
+## 12. Errors and Portability: Never Cast Blindly
 
-Những đoạn mã sau dễ tạo rủi ro:
+Code like the following invites runtime risks:
 
 ~~~java
-// Sai: SQL OTHER không bảo đảm trả String.
+// Wrong: SQL OTHER is not guaranteed to return String.
 String rawJson = (String) rs.getObject("attributes");
 
-// Sai: một SQL ARRAY không bảo đảm là List.
+// Wrong: a SQL ARRAY is not guaranteed to be a List.
 java.util.List<?> tags =
         (java.util.List<?>) rs.getObject("tags");
 
-// Sai: DECIMAL không nên ép số qua double nếu cần chính xác.
+// Wrong: DECIMAL should not be forced through double if exactness is needed.
 double money = rs.getDouble("total");
 
-// Sai: in mọi giá trị vào log có thể lộ thông tin khách hàng.
+// Wrong: logging arbitrary values may leak customer data.
 System.out.println(rs.getObject("private_payload"));
 ~~~
 
-Tầng mapper nên áp dụng các nguyên tắc:
+The mapper layer should follow these principles:
 
-1. **Mô tả hợp đồng cột.** Ví dụ `total: DECIMAL(19,2) → BigDecimal`, `attributes: jsonb → validated JSON/DTO`.
-2. **Ưu tiên getter có kiểu khi biết schema.** `getBigDecimal`, `getString`, `getBlob`, `getArray`, `getObject(..., Class)` được kiểm thử.
-3. **Cô lập vendor adapter.** Các class như `PGobject` không xuất hiện khắp domain/service, chỉ nằm ở một lớp hạ tầng có kiểm thử.
-4. **Kiểm tra `NULL` rõ ràng.** Getter primitive như `getLong` trả giá trị mặc định khi SQL NULL; gọi `wasNull()` ngay sau getter.
-5. **Không tự động gọi `toString()` của vendor object để parse dữ liệu.** Không phải mọi driver cam kết đây là định dạng round-trip.
-6. **Không bắt `SQLException` rồi lặng lẽ dùng converter khác.** Lỗi SQL có thể do connection/permission/schema, không chỉ vì driver không hỗ trợ mapping.
-7. **Giữ thông báo lỗi an toàn.** Log mã truy vấn cố định, tên field đã cho phép, SQLState được kiểm soát và loại lỗi; không log toàn bộ hàng, tham số SQL hay JSON payload.
-8. **Kiểm soát bộ nhớ.** Với LOB/ARRAY/STRUCT, tránh materialize các đối tượng rất lớn nếu không cần.
+1. **Document column contracts.** E.g., `total: DECIMAL(19,2) → BigDecimal`, `attributes: jsonb → validated JSON/DTO`.
+2. **Prefer typed getters when the schema is known.** Tested `getBigDecimal`, `getString`, `getBlob`, `getArray`, `getObject(..., Class)`.
+3. **Isolate vendor adapters.** Classes like `PGobject` must not appear across domain/service layers; confine them to tested infrastructure classes.
+4. **Check `NULL` explicitly.** Primitive getters like `getLong` return default values on SQL NULL; call `wasNull()` right afterward.
+5. **Never rely on `toString()` of vendor objects to parse data.** Not every driver guarantees it produces a round-trip format.
+6. **Never catch `SQLException` and silently try another converter.** A SQL error may reflect connection, permission, or schema issues rather than an unsupported mapping.
+7. **Keep error messages safe.** Log fixed query codes, allowlisted field names, controlled SQLStates, and error categories; never log entire rows, SQL parameters, or JSON payloads.
+8. **Control memory.** For LOB/ARRAY/STRUCT, avoid materializing huge objects unnecessarily.
 
-### Lỗi ánh xạ khác lỗi truy cập database
+### Mapping Errors Differ from Database Access Errors
 
-Ví dụ, `ClassCastException` thường cho thấy ứng dụng đã giả định sai về class runtime. `SQLException` trong `getObject(index, SomeClass.class)` có thể cho thấy driver không hỗ trợ chuyển đổi, nhưng cũng có thể là lỗi từ kết nối hoặc dữ liệu. Không gộp mọi trường hợp thành thông báo “driver lỗi” rồi bỏ qua ngữ cảnh.
+For example, `ClassCastException` typically indicates the application made a false assumption about the runtime class. `SQLException` in `getObject(index, SomeClass.class)` may mean the driver lacks conversion support, or may stem from connection or data errors. Never lump every failure into "driver bug" and discard context.
 
-Nếu dùng `SQLException.getSQLState()` và `getErrorCode()` để điều tra, nên ghi trong kênh nội bộ theo chính sách, không đưa nguyên văn SQL hoặc message driver chưa kiểm soát ra phản hồi HTTP.
+When using `SQLException.getSQLState()` and `getErrorCode()` for investigation, log them to internal diagnostic channels per policy rather than exposing raw SQL or unvetted driver messages in HTTP responses.
 
-## 13. Quy trình khảo sát một kiểu SQL mới
+## 13. Workflow for Investigating a New SQL Type
 
-Khi dự án thêm cột `jsonb`, kiểu vector, kiểu không gian hoặc UDT, làm theo trình tự:
+When a project introduces a `jsonb`, vector, spatial, or UDT column, follow this sequence:
 
 ~~~mermaid
 flowchart TD
-    A["1. Đọc định nghĩa cột/routine"] --> B["2. Ghi nhận driver + DBMS + version"]
-    B --> C["3. Kiểm tra getColumnType/TypeName/ClassName"]
-    C --> D["4. Đọc thử giá trị đại diện có và không NULL"]
-    D --> E["5. Kiểm thử getXxx/getObject(Class) được hỗ trợ"]
-    E --> F["6. Viết adapter chuyển sang domain type"]
-    F --> G["7. Kiểm thử round-trip và trường hợp lỗi"]
-    G --> H["8. Đo bộ nhớ/tài nguyên khi dữ liệu lớn"]
+    A["1. Read column/routine definition"] --> B["2. Record driver + DBMS + version"]
+    B --> C["3. Inspect getColumnType/TypeName/ClassName"]
+    C --> D["4. Test reading representative non-NULL and NULL values"]
+    D --> E["5. Test supported getXxx/getObject(Class) methods"]
+    E --> F["6. Write adapter converting to domain type"]
+    F --> G["7. Test round-trips and failure cases"]
+    G --> H["8. Measure memory/resources on large data"]
 ~~~
 
-Không cần ngay lập tức thêm phụ thuộc riêng của driver nếu có cách truy cập qua API JDBC chuẩn hoặc truy vấn SQL được tham số hóa với kiểu đầu ra rõ ràng. Ngược lại, nếu cần khai thác dữ liệu chuyên biệt hiệu quả, phụ thuộc vendor adapter **được cô lập và kiểm thử** thường tốt hơn một chuỗi ép kiểu không có hợp đồng.
+Do not immediately pull in driver-specific dependencies if standard JDBC APIs or parameterized SQL queries with explicit output types suffice. Conversely, when specialized data needs efficient handling, an **isolated, tested vendor adapter** beats a chain of uncontracted casts.
 
-## 14. Kiểm thử tích hợp cho mapping chuẩn và vendor-specific
+## 14. Integration Testing for Standard and Vendor-Specific Mappings
 
-Một test chỉ dùng mock `ResultSet` sẽ xác nhận mapper gọi getter đúng nhưng **không chứng minh** driver thực tế trả class nào. Kiểm thử cần sử dụng database và driver thực sự.
+Tests using only a mocked `ResultSet` verify that your mapper invokes a getter, yet **do not prove** which runtime class the real driver returns. Testing must use the actual database and driver.
 
-| Trường hợp | Mục tiêu |
+| Case | Objective |
 | --- | --- |
-| `DECIMAL(19,2)` có `123.45` | Đọc `BigDecimal` chính xác, không qua `double` |
-| `BIGINT` chứa `NULL` ở cột nullable | `getLong` + `wasNull` phân biệt SQL NULL với 0 |
-| `DATE`, `TIMESTAMP` | Đọc bằng Java Time đúng nghĩa ngày giờ, kiểm tra timezone |
-| `JSONB` có object/array/null | Metadata và runtime class phù hợp driver; adapter parse đúng |
-| JSON sai cấu trúc nghiệp vụ | Converter báo lỗi hợp đồng, không log nguyên payload |
-| UUID trong kiểu native hoặc `CHAR(36)` | Converter cho ra `UUID`; thử cả dữ liệu sai format |
-| SQL `ARRAY` rỗng/NULL/có phần tử | Đọc đúng phần tử; `free()`; không nhầm NULL với array rỗng |
-| `STRUCT` nhiều cấp | Xử lý thứ tự và null của thuộc tính; theo DBMS |
-| `BLOB` lớn | Stream theo khối, không nạp toàn bộ vào RAM |
-| `SQLXML` | Đọc và parse an toàn, dọn `free()` |
-| Đổi phiên bản driver | Phát hiện thay đổi `getColumnClassName`/`getObject` nếu có |
-| `getObject(..., Target.class)` không hỗ trợ | Adapter fallback đúng, không che giấu lỗi khác |
-| Ghi lại giá trị đã đọc (round-trip) | Kiểm tra precision, timezone, schema và cách bind tham số |
+| `DECIMAL(19,2)` containing `123.45` | Reads exact `BigDecimal`, without going through `double` |
+| `BIGINT` with `NULL` in nullable column | `getLong` + `wasNull` distinguishes SQL NULL from 0 |
+| `DATE`, `TIMESTAMP` | Reads into Java Time with accurate date/time semantics and time-zone checks |
+| `JSONB` with object/array/null | Metadata and runtime class match driver; adapter parses cleanly |
+| Structurally invalid business JSON | Converter throws contract error without logging raw payload |
+| UUID in native type or `CHAR(36)` | Converter produces `UUID`; also test malformed inputs |
+| SQL `ARRAY` empty/NULL/populated | Reads elements accurately; calls `free()`; distinguishes NULL from empty array |
+| Multi-level `STRUCT` | Handles attribute order and nulls per DBMS |
+| Large `BLOB` | Streams in chunks without loading everything into RAM |
+| `SQLXML` | Reads and parses securely; cleans up via `free()` |
+| Driver version change | Detects shifts in `getColumnClassName`/`getObject` if any |
+| `getObject(..., Target.class)` unsupported | Adapter falls back cleanly without masking other errors |
+| Re-writing read values (round-trip) | Verifies precision, time zone, schema, and parameter binding |
 
-Những test quan trọng nên ghi rõ **version driver, version DBMS, schema, kiểu cột và giá trị mong đợi**. Kết quả từ một JDBC driver không tự chứng minh tính di động sang driver khác.
+Key tests should explicitly record **driver version, DBMS version, schema, column type, and expected values**. Results on one JDBC driver do not prove portability to another.
 
-### Checklist rà soát code
+### Code Review Checklist
 
-- [ ] Tôi phân biệt mã `Types`, tên SQL type và Java runtime class.
-- [ ] Tôi có hợp đồng cột trước khi chọn getter và DTO.
-- [ ] Tôi không xem `Types.OTHER` là một kiểu Java cụ thể.
-- [ ] Tôi không cast kết quả `getObject` sang lớp không được driver bảo đảm.
-- [ ] Tôi ưu tiên `getBigDecimal` cho số thập phân, không đánh mất precision.
-- [ ] Tôi kiểm tra SQL NULL đúng cách, kể cả `wasNull()` với primitive.
-- [ ] Tôi tách adapter vendor khỏi domain/API công khai.
-- [ ] Tôi xử lý vòng đời `Blob`/`Clob`/`SQLXML`/`Array` nếu có.
-- [ ] Tôi đã kiểm thử metadata, kiểu runtime, null và round-trip trên DBMS thật.
-- [ ] Tôi không log giá trị nhạy cảm hoặc thông điệp driver chưa kiểm soát.
+- [ ] I distinguish `Types` codes, SQL type names, and Java runtime classes.
+- [ ] I verify the column contract before choosing getters and DTOs.
+- [ ] I do not treat `Types.OTHER` as a specific Java type.
+- [ ] I do not cast `getObject` results to classes not guaranteed by the driver.
+- [ ] I prefer `getBigDecimal` for decimals without sacrificing precision.
+- [ ] I check SQL NULL properly, including `wasNull()` with primitives.
+- [ ] I keep vendor adapters isolated from domain and public APIs.
+- [ ] I manage `Blob`/`Clob`/`SQLXML`/`Array` lifecycles when present.
+- [ ] I have tested metadata, runtime types, nulls, and round-trips against a real DBMS.
+- [ ] I never log sensitive values or unvetted driver messages.
 
-## 15. Bài tập tự luyện
+## 15. Self-Practice Exercises
 
-**Bài 1 — Phân biệt ba kết quả.** Một cột PostgreSQL khai báo kiểu `jsonb`, `getColumnType` trả `Types.OTHER`, `getColumnTypeName` trả `jsonb` và `getObject` trả `PGobject`. Hãy giải thích vì sao ba kết quả này không mâu thuẫn.
+**Exercise 1 — Distinguishing three results.** A PostgreSQL column is declared `jsonb`; `getColumnType` returns `Types.OTHER`, `getColumnTypeName` returns `jsonb`, and `getObject` returns `PGobject`. Explain why these three results do not contradict one another.
 
-**Bài 2 — Sửa phép cast.** Đoạn code sau hỏng ở một số driver:
+**Exercise 2 — Fixing a cast.** The following code breaks on some drivers:
 
 ~~~java
 String payload = (String) rs.getObject("attributes");
 ~~~
 
-Hãy đề xuất một cách đọc dựa trên adapter riêng cho pgJDBC hoặc một câu SQL PostgreSQL trả biểu diễn text đã được xác định kiểu, sau đó parse/validate JSON.
+Propose a reading approach based on a dedicated pgJDBC adapter or a PostgreSQL SQL query returning a typed text representation, followed by JSON parsing/validation.
 
-**Bài 3 — Kiểm tra `NULL`.** Cột `approved BOOLEAN` cho phép null. Làm sao trả `Boolean` gồm ba trạng thái `true`, `false` và `null` khi driver hỗ trợ `getBoolean`?
+**Exercise 3 — Checking `NULL`.** Column `approved BOOLEAN` allows nulls. How do you return a three-state `Boolean` (`true`, `false`, and `null`) when the driver supports `getBoolean`?
 
-**Bài 4 — Mảng SQL.** Tại sao `(List<?>) rs.getObject("tags")` không phải giả định an toàn? API nào giúp làm việc với SQL ARRAY và cách giải phóng tài nguyên ra sao?
+**Exercise 4 — SQL arrays.** Why is `(List<?>) rs.getObject("tags")` an unsafe assumption? Which APIs work with SQL ARRAY and how are resources released?
 
-**Bài 5 — UUID/JSON/INTERVAL.** Một phiên bản driver mới đổi lớp runtime của `getObject("vendor_value")`. Cần sửa bao nhiêu lớp domain nếu ứng dụng thiết kế tốt? Nêu cách cô lập thay đổi trong adapter.
+**Exercise 5 — UUID/JSON/INTERVAL.** A new driver release changes the runtime class of `getObject("vendor_value")`. How many domain classes should require edits in a well-designed application? Explain how to isolate the change in an adapter.
 
-**Bài 6 — Kiểu thời gian.** Cột `TIMESTAMP WITHOUT TIME ZONE` có nên luôn được ánh xạ thành `Instant`? Điều gì còn thiếu khi chỉ có `LocalDateTime`?
+**Exercise 6 — Temporal types.** Should a `TIMESTAMP WITHOUT TIME ZONE` column always map to `Instant`? What information is missing when you only have `LocalDateTime`?
 
-**Gợi ý đáp án:** (1) Mỗi kết quả mô tả một tầng khác nhau: mã JDBC, tên kiểu DBMS và lớp runtime; (2) đọc qua adapter hoặc `attributes::text` có tham số truy vấn phù hợp; (3) `boolean value = rs.getBoolean(...)` rồi `rs.wasNull()` ngay sau đó; (4) dùng `getArray`/`Array.getResultSet` hoặc `getArray()`, gọi `free()`; (5) tốt nhất chỉ sửa adapter + test; (6) không, `LocalDateTime` không có `ZoneId`/offset, cần chính sách múi giờ và loại cột.
+**Answer hints:** (1) Each result describes a different layer: JDBC code, DBMS type name, and runtime class; (2) read via an adapter or `attributes::text` in a parameterized query; (3) `boolean value = rs.getBoolean(...)` followed immediately by `rs.wasNull()`; (4) use `getArray`/`Array.getResultSet` or `getArray()`, and call `free()`; (5) ideally only the adapter + tests; (6) no, `LocalDateTime` lacks `ZoneId`/offset and requires an explicit time-zone policy and column type.
 
 ---
 
-**Ghi nhớ:** `Types` và `JDBCType` định nghĩa **mã kiểu SQL trong giao thức JDBC**, còn `ResultSet.getObject` trả **giá trị Java do driver ánh xạ**. Hai khái niệm có liên quan nhưng không đồng nhất. Muốn hệ thống bền vững, hãy chọn getter theo hợp đồng schema, kiểm tra metadata khi cần, cô lập phụ thuộc vendor và kiểm thử kiểu runtime trên **DBMS/driver thực tế**.
+**Remember:** `Types` and `JDBCType` define **SQL type codes in the JDBC protocol**, whereas `ResultSet.getObject` returns **driver-mapped Java values**. These two concepts are related yet distinct. For resilient systems, select getters from schema contracts, inspect metadata when needed, isolate vendor dependencies, and verify runtime types against the **real DBMS and driver**.

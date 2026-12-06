@@ -1,56 +1,56 @@
-# Kiểm thử router backend bằng service được giả lập phù hợp
+# Testing Backend Routers with Appropriately Mocked Services
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-Trong module **DEVOPS_BACKSTAGE**, Backstage kết hợp **Software Catalog**, metadata sở hữu, **Software Templates** và **TechDocs** để tạo cổng thông tin tự phục vụ cho lập trình viên. Backend plugin kết nối portal với SCM, CI/CD, Kubernetes, hệ thống phát hành và các API nội bộ. Router của plugin nhận HTTP request, kiểm tra input, gọi service nghiệp vụ và trả response cho frontend.
+In the **DEVOPS_BACKSTAGE** module, Backstage combines the **Software Catalog**, ownership metadata, **Software Templates**, and **TechDocs** to build a self-service developer portal. Backend plugins connect the portal to SCM, CI/CD, Kubernetes, release systems, and internal APIs. A plugin's router receives HTTP requests, validates inputs, calls business services, and returns responses to the frontend.
 
-Một router test có ích phải kiểm tra được hành vi của HTTP endpoint trong khi vẫn kiểm soát các dependency bên ngoài. Nếu test gọi Git provider, database production hoặc cloud API thật, kết quả sẽ chậm, dễ chập chờn và có thể tạo thay đổi ngoài ý muốn. Nếu mock cả router hoặc toàn bộ code đang kiểm tra, test lại không chứng minh được endpoint hoạt động.
+A useful router test must verify HTTP endpoint behavior while keeping external dependencies under control. If tests call live Git providers, production databases, or real cloud APIs, results will be slow, flaky, and risk unintended mutations. Conversely, mocking the router itself or all the code under test fails to prove the endpoint works.
 
-Bài học sử dụng hai lớp kiểm thử:
+This lesson uses two testing layers:
 
-- **Router unit test:** chạy Express router trực tiếp với fake service để kiểm tra input, response và error mapping.
-- **Backend integration test:** chạy plugin thật trong **startTestBackend**, thay service bằng mock/factory phù hợp và gọi HTTP endpoint bằng **supertest**.
+- **Router unit tests:** run the Express router directly with a fake service to verify inputs, responses, and error mapping.
+- **Backend integration tests:** run the real plugin inside **startTestBackend**, replace services with appropriate mocks/factories, and call HTTP endpoints via **supertest**.
 
-Sau bài học, người học có thể:
+After completing this lesson, learners will be able to:
 
-1. Chọn fake, stub, mock hoặc service thật theo mục tiêu test.
-2. Tách router factory khỏi plugin registration và service implementation.
-3. Inject custom service qua service reference của Backstage backend system.
-4. Dùng **createServiceMock** hoặc service factory để thay dependency trong test.
-5. Dùng **mockServices** để giả lập core services.
-6. Gọi endpoint qua **startTestBackend** và **supertest**.
-7. Mock HTTP upstream bằng MSW mà vẫn chạy HTTP client thật.
-8. Kiểm tra validation, authentication, authorization và error response.
-9. Kiểm thử database bằng **TestDatabases** khi hành vi phụ thuộc SQL.
-10. Quản lý trạng thái và tài nguyên để test độc lập, lặp lại được.
+1. Choose between a fake, stub, mock, or real service based on test goals.
+2. Separate the router factory from plugin registration and service implementations.
+3. Inject custom services through a Backstage backend system service reference.
+4. Use **createServiceMock** or service factories to swap dependencies in tests.
+5. Use **mockServices** to mock core services.
+6. Call endpoints via **startTestBackend** and **supertest**.
+7. Mock upstream HTTP calls with MSW while still exercising the real HTTP client.
+8. Test validation, authentication, authorization, and error responses.
+9. Test database behavior using **TestDatabases** when logic depends on SQL.
+10. Manage state and resources so tests stay isolated and repeatable.
 
-## 2. Chọn loại test double phù hợp
+## 2. Choosing the Right Type of Test Double
 
-Test double là đối tượng thay thế dependency thật trong lúc test. Không phải mọi trường hợp đều cần một mock có nhiều assertion.
+A test double is an object that replaces a real dependency during testing. Not every scenario calls for a heavily asserted mock.
 
-| Loại | Hành vi | Khi nên dùng |
+| Type | Behavior | When to Use |
 | --- | --- | --- |
-| **Fake** | Có implementation đơn giản nhưng chạy được, ví dụ mảng trong memory | Router cần dữ liệu mẫu và muốn kiểm tra kết quả trong process |
-| **Stub** | Trả kết quả cố định hoặc lỗi được định trước | Kiểm tra một nhánh xử lý như upstream timeout hoặc không tìm thấy resource |
-| **Mock** | Ghi nhận lời gọi và tham số, thường dùng jest.fn() | Cần xác minh router/service gọi dependency đúng hợp đồng |
-| **Spy** | Quan sát lời gọi tới implementation đang tồn tại | Chỉ cần kiểm tra một tương tác cụ thể mà vẫn muốn dùng implementation thật |
-| **Real service** | Dùng implementation thật với tài nguyên kiểm thử | Kiểm tra tích hợp database, HTTP client hoặc migration trên engine thực |
+| **Fake** | Has a lightweight working implementation, such as an in-memory array | Router needs sample data and you want to verify results in-process |
+| **Stub** | Returns fixed values or pre-configured errors | Testing a specific branch such as upstream timeout or resource not found |
+| **Mock** | Records calls and arguments, typically using `jest.fn()` | Need to verify the router/service invokes a dependency per contract |
+| **Spy** | Observes calls to an existing implementation | Only need to verify a specific interaction while keeping real implementation |
+| **Real service** | Uses the real implementation backed by test resources | Testing database queries, HTTP clients, or migrations on a real engine |
 
-Chọn mức thay thế thấp nhất đủ đạt mục tiêu:
+Choose the lowest level of substitution that achieves the goal:
 
-- Kiểm tra logic route, dùng fake service.
-- Kiểm tra dependency được gọi với tham số nào, dùng mock.
-- Kiểm tra HTTP client tạo đúng URL/header và xử lý response, dùng MSW để chặn network trong khi giữ client thật.
-- Kiểm tra SQL, transaction và migration, dùng database test thật.
-- Kiểm tra plugin wiring, dùng backend harness và thay service implementation tại ranh giới dependency injection.
+- To test route logic, use a fake service.
+- To verify which arguments are passed to a dependency, use a mock.
+- To verify the HTTP client constructs proper URLs/headers and handles responses, use MSW to intercept network traffic while running the real client.
+- To test SQL, transactions, and migrations, use a real test database.
+- To test plugin wiring, use the backend harness and swap service implementations at the dependency injection boundary.
 
-Không mock router trong integration test của chính router đó. Nếu thay chính đối tượng đang kiểm tra, test chỉ xác nhận mock được gọi.
+Never mock the router in an integration test of that router itself. Replacing the subject under test only verifies that a mock was called.
 
-## 3. Thiết kế router để dễ kiểm thử
+## 3. Designing Routers for Testability
 
-Router nên là một factory nhận dependency qua tham số. Plugin factory chịu trách nhiệm inject service và mount router; service nghiệp vụ chịu trách nhiệm truy cập dữ liệu hoặc hệ thống ngoài.
+A router should be a factory receiving its dependencies through parameters. The plugin factory injects services and mounts the router; the business service accesses databases or external systems.
 
-Ví dụ cấu trúc package:
+Example package layout:
 
 ~~~text
 plugins/release-history-backend/
@@ -64,9 +64,9 @@ plugins/release-history-backend/
         └── createRouter.test.ts
 ~~~
 
-### 3.1. Khai báo service interface
+### 3.1. Declaring the Service Interface
 
-Ví dụ service trả về danh sách release:
+Example service returning a list of releases:
 
 ~~~ts
 // src/service/ReleaseService.ts
@@ -84,9 +84,9 @@ export interface ReleaseService {
 }
 ~~~
 
-Interface chỉ mô tả hợp đồng mà router cần. Router không cần biết dữ liệu đến từ PostgreSQL, Git provider hay API CI/CD.
+The interface describes only the contract the router needs. The router does not need to know whether data originates from PostgreSQL, a Git provider, or a CI/CD API.
 
-### 3.2. Tạo router factory
+### 3.2. Creating the Router Factory
 
 ~~~ts
 // src/router/createRouter.ts
@@ -132,17 +132,17 @@ export function createRouter(options: RouterOptions) {
 }
 ~~~
 
-Router có ba trách nhiệm rõ ràng:
+The router has three clear responsibilities:
 
-1. Xác thực hình dạng input tại HTTP boundary.
-2. Gọi service theo interface đã định nghĩa.
-3. Chuyển kết quả/lỗi thành HTTP response contract.
+1. Validate input shapes at the HTTP boundary.
+2. Call the service via the defined interface.
+3. Translate results and errors into the HTTP response contract.
 
-Thông tin lỗi nội bộ được ghi ở server; response chỉ trả mã lỗi ổn định. Không trả stack trace, database error hoặc credential của upstream về frontend.
+Internal error details are logged on the server; responses return only stable error codes. Never return stack traces, database errors, or upstream credentials to the frontend.
 
-### 3.3. Inject service vào backend plugin
+### 3.3. Injecting Services into the Backend Plugin
 
-Trong backend system mới, custom service có thể được công bố qua **ServiceRef**. Đây là hợp đồng dependency injection, giúp plugin nhận implementation thật ở production và fake/mock implementation trong test.
+In the new backend system, custom services can be exposed via a **ServiceRef**. This serves as a dependency injection contract, allowing the plugin to receive a real implementation in production and fake/mock implementations in tests.
 
 ~~~ts
 // src/service/releaseServiceRef.ts
@@ -155,7 +155,7 @@ export const releaseServiceRef = createServiceRef<ReleaseService>({
 });
 ~~~
 
-Plugin nhận service reference và đăng ký router:
+The plugin consumes the service reference and registers the router:
 
 ~~~ts
 // src/plugin.ts
@@ -185,33 +185,33 @@ export const releaseHistoryPlugin = createBackendPlugin({
 });
 ~~~
 
-Service reference trên cần có service factory thật được cài trong backend production. Bài học tập trung cách inject implementation; factory production thường được export từ package service/node hoặc package backend theo kiến trúc plugin.
+The service reference above requires a real service factory installed in the production backend. This lesson focuses on injecting implementations; production factories are typically exported from a service/node package or backend package depending on plugin architecture.
 
-Với plugin ID **release-history**, HTTP Router service mount router dưới prefix:
+With plugin ID **release-history**, the HTTP Router service mounts the router under the prefix:
 
 ~~~text
 /api/release-history
 ~~~
 
-Endpoint hoàn chỉnh là:
+The full endpoint is:
 
 ~~~text
 GET /api/release-history/releases
 ~~~
 
-### 3.4. Chuẩn bị test dependencies
+### 3.4. Preparing Test Dependencies
 
-Đặt test utilities và thư viện HTTP test trong devDependencies của backend plugin:
+Place test utilities and HTTP testing libraries in the backend plugin's `devDependencies`:
 
 ~~~sh
 yarn workspace @internal/plugin-release-history-backend add --dev @backstage/backend-test-utils supertest msw
 ~~~
 
-Tên workspace phải khớp package name thực tế. Workspace Backstage đã có thể cài sẵn một số package dùng chung; kiểm tra dependency hiện tại trước khi thêm để tránh khai báo trùng.
+The workspace name must match the actual package name. A Backstage workspace may already have shared packages installed; check existing dependencies before adding duplicates.
 
-## 4. Unit test router với fake service
+## 4. Unit Testing the Router with a Fake Service
 
-Unit test tạo Express app nhỏ, gắn router và dùng **supertest** gọi route. Không cần khởi động backend instance vì mục tiêu ở đây là kiểm tra handler và response.
+Unit tests create a lightweight Express app, mount the router, and invoke routes with **supertest**. There is no need to start a backend instance since the goal here is verifying handlers and responses.
 
 ~~~ts
 // src/router/createRouter.test.ts
@@ -258,11 +258,11 @@ describe('createRouter', () => {
 });
 ~~~
 
-**releaseService** trong ví dụ là fake: nó có implementation đơn giản và trả dữ liệu trong memory. Test xác minh HTTP response mà không phụ thuộc database hoặc API ngoài.
+**releaseService** in this example is a fake: it has a simple implementation returning in-memory data. The test verifies the HTTP response without depending on databases or external APIs.
 
-### 4.1. Kiểm tra validation
+### 4.1. Testing Validation
 
-Router phải từ chối query parameter sai kiểu hoặc không hợp lệ trước khi gọi service.
+The router must reject mistyped or invalid query parameters before calling the service.
 
 ~~~ts
 it('rejects repeated component query parameters', async () => {
@@ -281,11 +281,11 @@ it('rejects repeated component query parameters', async () => {
 });
 ~~~
 
-Assertion **not.toHaveBeenCalled()** chứng minh router dừng tại boundary và không gọi dependency với input sai.
+The **not.toHaveBeenCalled()** assertion proves the router halts at the boundary and does not pass invalid input to the dependency.
 
-### 4.2. Kiểm tra lỗi service
+### 4.2. Testing Service Errors
 
-Stub service reject để kiểm tra router chuyển lỗi thành response an toàn:
+Stub the service to reject so you can verify the router maps errors into safe responses:
 
 ~~~ts
 it('maps service failure to 503', async () => {
@@ -311,19 +311,19 @@ it('maps service failure to 503', async () => {
 });
 ~~~
 
-Không kiểm tra nội dung stack trace cụ thể vì nó thay đổi theo runtime. Hãy kiểm tra response contract, status code và việc logger được gọi.
+Do not assert on exact stack trace strings since they vary by runtime. Verify the response contract, status code, and that the logger was invoked.
 
-## 5. Dùng mock khi cần xác minh tương tác
+## 5. Using Mocks When Interaction Verification Is Needed
 
-Fake phù hợp để kiểm tra kết quả. Mock phù hợp khi cần xác minh router truyền đúng tham số hoặc gọi service đúng số lần.
+Fakes are suitable for verifying outputs. Mocks are suitable when verifying the router passes the right arguments or invokes the service the expected number of times.
 
-Ví dụ:
+Example:
 
 ~~~ts
 const listReleases = jest.fn().mockResolvedValue([]);
 const releaseService = { listReleases };
 
-// Gắn router vào Express app và gọi GET /releases?component=payments-api
+// Mount the router on an Express app and call GET /releases?component=payments-api
 
 expect(listReleases).toHaveBeenCalledTimes(1);
 expect(listReleases).toHaveBeenCalledWith({
@@ -331,17 +331,17 @@ expect(listReleases).toHaveBeenCalledWith({
 });
 ~~~
 
-Không lạm dụng assertion về thứ tự gọi method nội bộ. Test nên kiểm tra hành vi quan sát được từ hợp đồng của router; nếu implementation thay đổi nhưng HTTP behavior không đổi, test không nên thất bại vô cớ.
+Do not over-assert on internal method call order. Tests should assert observable behavior from the router's contract; if internal implementation changes without altering HTTP behavior, tests should not fail unnecessarily.
 
-## 6. Kiểm thử plugin thật bằng startTestBackend
+## 6. Testing the Real Plugin with `startTestBackend`
 
-Unit test không chứng minh plugin đã được đăng ký đúng trong backend. Có thể router chạy tốt trong Express app nhưng plugin production quên khai báo dependency, mount sai prefix hoặc không đăng ký service factory.
+Unit tests do not prove the plugin is properly registered in the backend. A router can pass inside an Express app while the production plugin forgets to declare dependencies, mounts under the wrong prefix, or omits a service factory registration.
 
-**@backstage/backend-test-utils** cung cấp **startTestBackend** để chạy một backend test harness. Harness bao gồm các mock core services, nhận plugin/module trong **features** và trả về HTTP server. Dùng **supertest** để gọi API qua HTTP router thật.
+**@backstage/backend-test-utils** provides **startTestBackend** to run a backend test harness. The harness includes mocked core services, accepts plugins/modules in **features**, and returns an HTTP server. Use **supertest** to hit the API via the real HTTP router.
 
-### 6.1. Mock custom service bằng createServiceMock
+### 6.1. Mocking a Custom Service with `createServiceMock`
 
-Backstage cung cấp **createServiceMock** để tạo mock factory cho custom **ServiceRef**:
+Backstage provides **createServiceMock** to create a mock factory for a custom **ServiceRef**:
 
 ~~~ts
 // src/service/releaseServiceMock.ts
@@ -356,7 +356,7 @@ export const releaseServiceMock = createServiceMock(
 );
 ~~~
 
-Trong integration test:
+In an integration test:
 
 ~~~ts
 import {
@@ -399,24 +399,24 @@ describe('releaseHistoryPlugin', () => {
 });
 ~~~
 
-Mock factory cung cấp implementation thay thế cho service reference. Plugin và HTTP router vẫn chạy thật; chỉ service nghiệp vụ được thay bằng mock. Đây là cách kiểm tra wiring và HTTP contract cùng lúc.
+The mock factory supplies an alternate implementation for the service reference. The plugin and HTTP router still run for real; only the business service is swapped for a mock. This tests wiring and HTTP contracts simultaneously.
 
-Nếu workspace chưa có **createServiceMock** ở phiên bản đang dùng, có thể tạo service factory test bằng **createServiceFactory** với cùng **serviceRef**, **deps: {}** và implementation trả dữ liệu mẫu.
+If your workspace version does not yet include **createServiceMock**, create a test service factory via **createServiceFactory** with the same **serviceRef**, **deps: {}**, and an implementation returning sample data.
 
-### 6.2. Khi nào cần mockServices?
+### 6.2. When Do You Need `mockServices`?
 
-**mockServices** cung cấp factory và mock cho core services. Một số cách dùng:
+**mockServices** provides factories and mocks for core services. Common usages:
 
-| Cách gọi | Mục đích |
+| Call | Purpose |
 | --- | --- |
-| **mockServices.logger.factory()** | Cung cấp logger mock/fake trong backend harness |
-| **mockServices.logger.mock()** | Có object để assert logger method đã được gọi |
-| **mockServices.rootConfig.factory({ data })** | Cung cấp config test |
-| **mockServices.urlReader.mock()** | Kiểm tra plugin gọi URL reader |
-| **mockServices.permissions.factory({ result: 'ALLOW' })** | Mô phỏng kết quả permission |
-| **mockServices.scheduler()** | Dùng scheduler mock có thể điều khiển trong test |
+| **mockServices.logger.factory()** | Provide a mock/fake logger in the backend harness |
+| **mockServices.logger.mock()** | Obtain an object to assert logger methods were called |
+| **mockServices.rootConfig.factory({ data })** | Provide test configuration |
+| **mockServices.urlReader.mock()** | Verify plugin calls to the URL reader |
+| **mockServices.permissions.factory({ result: 'ALLOW' })** | Simulate permission outcomes |
+| **mockServices.scheduler()** | Use a controllable mock scheduler in tests |
 
-Ví dụ config và logger:
+Example with config and logger:
 
 ~~~ts
 const mockLogger = mockServices.logger.mock();
@@ -437,27 +437,27 @@ const { server } = await startTestBackend({
 });
 ~~~
 
-**startTestBackend** đã cung cấp một số mock core services mặc định. Chỉ thêm override khi test cần giá trị hoặc hành vi khác mặc định; đăng ký nhiều factory cho cùng một service có thể tạo xung đột hoặc thay implementation không như dự kiến.
+**startTestBackend** already includes default mocks for several core services. Add overrides only when a test requires non-default values or behavior; registering multiple factories for the same service can cause conflicts or unexpected implementation swaps.
 
-### 6.3. Mock service core và custom service khác nhau
+### 6.3. Core Service Mocks vs. Custom Service Mocks
 
-**mockServices** dành cho các core service đã được Backstage cung cấp. Service nghiệp vụ riêng như **ReleaseService** cần service reference/factory riêng và mock theo đúng interface đó.
+**mockServices** is for Backstage-provided core services. Custom business services such as **ReleaseService** require their own service reference/factory and mocks conforming to that interface.
 
-Không dùng mock logger để thay **ReleaseService**, hoặc thay database mock để giả lập hành vi nghiệp vụ. Mỗi mock phải nằm đúng boundary mà plugin khai báo trong **deps**.
+Do not use a mock logger to replace **ReleaseService**, or swap a database mock to fake business logic. Each mock must sit at the exact boundary the plugin declares in **deps**.
 
-## 7. Kiểm thử HTTP client và upstream bằng MSW
+## 7. Testing HTTP Clients and Upstreams with MSW
 
-Nếu service thật gọi GitHub, GitLab hoặc API CI/CD, có thể giữ nguyên HTTP client và dùng **Mock Service Worker (MSW)** để chặn request mạng.
+If the real service calls GitHub, GitLab, or CI/CD APIs, you can keep the real HTTP client and use **Mock Service Worker (MSW)** to intercept network requests.
 
-Đây là cách kiểm thử tốt hơn việc mock method nội bộ của HTTP client vì test vẫn đi qua:
+This is better than mocking internal HTTP client methods because the test still exercises:
 
-- Cách client tạo URL và query.
-- Header authentication.
-- Serialization/deserialization.
-- Xử lý status code.
-- Timeout và retry logic được cấu hình trong client.
+- How the client constructs URLs and query strings.
+- Authentication headers.
+- Serialization and deserialization.
+- Status code handling.
+- Client-configured timeouts and retry logic.
 
-Ví dụ:
+Example:
 
 ~~~ts
 import { registerMswTestHooks } from '@backstage/backend-test-utils';
@@ -491,51 +491,51 @@ describe('ReleaseService HTTP client', () => {
       ),
     );
 
-    // Khởi tạo ReleaseService bằng HTTP client thật với test config.
-    // Gọi listReleases() và assert kết quả đã được chuyển đổi.
+    // Initialize ReleaseService with the real HTTP client and test config.
+    // Call listReleases() and assert the mapped output.
   });
 });
 ~~~
 
-**registerMswTestHooks** quản lý việc start/stop server và reset handler theo Jest lifecycle. Backstage cấu hình MSW để reject request không khớp mock rule, giúp test không vô tình gửi request tới hệ thống production.
+**registerMswTestHooks** manages starting/stopping the server and resetting handlers along Jest's lifecycle. Backstage configures MSW to reject requests that do not match a mock rule, preventing tests from accidentally calling production systems.
 
-Nên viết các handler riêng cho:
+Write dedicated handlers for:
 
-- HTTP 200 với response hợp lệ.
-- HTTP 401/403 từ upstream.
-- HTTP 404 khi resource không tồn tại.
-- HTTP 429 khi bị rate limit.
+- HTTP 200 with a valid response.
+- HTTP 401/403 from upstream.
+- HTTP 404 when the resource does not exist.
+- HTTP 429 on rate limiting.
 - HTTP 500/503.
-- Network error hoặc timeout.
-- Response JSON sai schema.
+- Network errors or timeouts.
+- Malformed JSON responses violating the schema.
 
-MSW mock ở ranh giới network. Không cần mock luôn **ReleaseService** nếu mục tiêu là kiểm tra chính HTTP client của service đó.
+MSW mocks at the network boundary. Do not also mock **ReleaseService** when the goal is to test that service's HTTP client.
 
-## 8. Authentication và authorization trong router test
+## 8. Authentication and Authorization in Router Tests
 
-Router backend của Backstage thường được mount qua HTTP Router service, nơi authentication middleware được áp dụng theo policy. Test trực tiếp Express router không kiểm tra middleware này; integration test qua **startTestBackend** mới kiểm tra được phần wiring HTTP.
+Backstage backend routers are typically mounted via the HTTP Router service, where authentication middleware applies according to policy. Testing an Express router directly skips this middleware; integration tests through **startTestBackend** exercise HTTP wiring.
 
-Phân biệt:
+Distinguish:
 
-- **Authentication:** request đại diện cho ai hoặc service nào?
-- **Authorization:** danh tính đó được phép thực hiện hành động gì?
+- **Authentication:** who or which service does the request represent?
+- **Authorization:** what actions is that identity allowed to perform?
 
-Các test nên bao gồm:
+Tests should cover:
 
-| Trường hợp | Điều cần xác minh |
+| Case | What to Verify |
 | --- | --- |
-| Không có credentials | Request bị từ chối nếu route yêu cầu authentication |
-| User credentials hợp lệ | Route nhận đúng user identity |
-| Service credentials hợp lệ | Route chấp nhận hoặc từ chối theo policy |
-| User không có quyền | HTTP 403 hoặc response theo permission contract |
-| User có quyền | Request được xử lý |
-| Credential không hợp lệ | HTTP 401 |
+| Missing credentials | Request rejected if route requires authentication |
+| Valid user credentials | Route receives the proper user identity |
+| Valid service credentials | Route accepts or rejects per policy |
+| Unauthorized user | HTTP 403 or response per permission contract |
+| Authorized user | Request is processed |
+| Invalid credentials | HTTP 401 |
 
-Test backend harness có mock **auth**, **httpAuth**, **userInfo** và **permissions**. Có thể thay các mock này khi cần điều khiển credential hoặc permission result. Với permission test, **mockServices.permissions.factory({ result: 'DENY' })** và **ALLOW** giúp kiểm tra hai nhánh policy; cần đảm bảo plugin thực sự gọi permission service trong đường xử lý được test.
+The test backend harness provides mocks for **auth**, **httpAuth**, **userInfo**, and **permissions**. Override these mocks when controlling credentials or permission outcomes. For permission tests, **mockServices.permissions.factory({ result: 'DENY' })** and **ALLOW** verify both policy branches; ensure the plugin actually calls the permission service along the tested path.
 
-Lưu ý quan trọng: **mockServices.httpAuth** mặc định xem request không có credential header là request của mock user principal. Vì vậy, một request không có header trong test harness không chứng minh route là public và cũng không chứng minh middleware đã từ chối anonymous caller. Muốn test trường hợp không có danh tính, override **defaultCredentials** bằng fixture none-principal tương ứng với phiên bản Backstage đang dùng hoặc cung cấp **httpAuth** mock trả về tình huống không có credentials. Kết quả status phụ thuộc auth policy của route.
+Important note: **mockServices.httpAuth** defaults to treating requests without a credential header as coming from a mock user principal. Thus, a headerless request in the test harness neither proves a route is public nor proves middleware rejected an anonymous caller. To test missing-identity scenarios, override **defaultCredentials** with the none-principal fixture for your Backstage version or provide an **httpAuth** mock returning a no-credentials case. The resulting status depends on the route's auth policy.
 
-Để test user/service caller, dùng token fixture do **mockCredentials.user.token(...)** hoặc **mockCredentials.service.token(...)** tạo ra rồi gửi qua Authorization header:
+To test user/service callers, use token fixtures generated by **mockCredentials.user.token(...)** or **mockCredentials.service.token(...)** and pass them in the `Authorization` header:
 
 ~~~ts
 import { mockCredentials } from '@backstage/backend-test-utils';
@@ -546,15 +546,15 @@ const response = await request(server)
   .set('Authorization', 'Bearer ' + token);
 ~~~
 
-Nếu endpoint được mở công khai có chủ đích, test cần xác nhận chỉ endpoint đó cho phép anonymous access.
+If an endpoint is intentionally public, tests must verify that only that endpoint allows anonymous access.
 
-Không bỏ authentication trong production chỉ để làm test dễ chạy. Nếu route có public auth policy, test phải xác nhận policy chỉ mở đúng path và không làm lộ dữ liệu nội bộ.
+Never disable authentication in production merely to make tests easier to run. If a route has a public auth policy, tests must verify the policy exposes only the intended path and leaks no internal data.
 
-## 9. Kiểm thử database dependency
+## 9. Testing Database Dependencies
 
-Nếu router gọi service có truy vấn SQL, fake service chỉ xác minh được hành vi HTTP và mapping kết quả. Nó không kiểm tra câu query, transaction, migration hoặc khác biệt giữa database engine.
+If the router calls a service executing SQL queries, a fake service verifies only HTTP behavior and result mapping. It does not check SQL queries, transactions, migrations, or differences across database engines.
 
-Backstage cung cấp **TestDatabases** trong **@backstage/backend-test-utils** để tạo database tạm thời, bao gồm database thật qua Testcontainers:
+Backstage provides **TestDatabases** in **@backstage/backend-test-utils** to provision temporary databases, including real engines via Testcontainers:
 
 ~~~ts
 import {
@@ -589,15 +589,15 @@ describe('ReleaseHistoryStore', () => {
 });
 ~~~
 
-Ví dụ trên giả định store có các method và migration tương ứng. Điều chỉnh danh sách database ID theo engine mà plugin thật sự hỗ trợ. **TestDatabases.create** nên được gọi một lần trong **describe** của file test; mỗi test dùng logical database riêng qua **init**, tránh khởi tạo nhiều container vật lý không cần thiết.
+The example assumes the store implements the corresponding methods and migrations. Adjust the database ID list to engines your plugin actually supports. **TestDatabases.create** should be called once inside the test file's **describe** block; each test obtains an isolated logical database via **init**, avoiding unnecessary physical containers.
 
-Khi muốn test router cùng database thật, có thể chạy backend test harness với database service factory được cấu hình cho test database. Giữ test store riêng để kiểm tra SQL chi tiết và integration router để kiểm tra HTTP contract; không bắt mọi test router phải khởi động container database.
+When testing a router alongside a real database, configure the backend test harness with a database service factory backed by a test database. Keep dedicated store tests for detailed SQL checks and router integration tests for HTTP contracts; do not force every router test to spin up database containers.
 
-## 10. Kiểm thử scheduler và tác vụ nền khi router kích hoạt
+## 10. Testing Schedulers and Background Tasks Triggered by Routers
 
-Một số router không chạy tác vụ ngay mà tạo job hoặc yêu cầu scheduler xử lý. Khi đó cần kiểm tra cả response HTTP lẫn tác vụ được đăng ký đúng.
+Some routers do not execute work synchronously; instead, they enqueue jobs or schedule tasks. In such cases, verify both the HTTP response and that the task is registered properly.
 
-**mockServices.scheduler** có thể dùng để trigger task trong test:
+**mockServices.scheduler** can trigger tasks in tests:
 
 ~~~ts
 const scheduler = mockServices.scheduler();
@@ -609,144 +609,144 @@ const { server } = await startTestBackend({
   ],
 });
 
-// Gọi endpoint tạo tác vụ qua supertest.
-// Sau đó trigger task theo task ID đã đăng ký:
+// Call endpoint that creates the task via supertest.
+// Then trigger the task by its registered task ID:
 await scheduler.triggerTask('release-history-sync');
 
-// Kiểm tra trạng thái hoặc dữ liệu đã được cập nhật.
+// Verify updated state or data.
 ~~~
 
-Scheduler mock mặc định có thể chạy task khi backend khởi động, trừ khi task được cấu hình manual hoặc có initial delay. Nếu test cần điều khiển thời điểm chạy, cấu hình task và dùng scheduler mock chuyên biệt để tránh test phụ thuộc timing.
+The default mock scheduler may run tasks upon backend startup unless configured as manual or given an initial delay. When tests need precise execution timing, configure tasks and use a specialized mock scheduler so tests do not depend on timing.
 
-Không dùng **setTimeout** dài để chờ worker trong test. Dùng promise, mock scheduler, deferred signal hoặc polling có timeout ngắn và điều kiện rõ ràng.
+Do not use long **setTimeout** delays to wait on workers in tests. Use promises, mock schedulers, deferred signals, or short-timeout polling with explicit conditions.
 
-## 11. Kiểm tra response contract
+## 11. Verifying Response Contracts
 
-Một endpoint ổn định cần có contract rõ ràng về status code, content type, JSON shape và error code.
+A stable endpoint requires a clear contract covering status codes, content types, JSON shapes, and error codes.
 
-Ví dụ contract:
+Example contract:
 
-| Tình huống | HTTP status | Body |
+| Scenario | HTTP Status | Body |
 | --- | --- | --- |
-| Thành công | 200 | { items: [...] } |
-| Query sai | 400 | { error: 'invalid_component' } |
-| Chưa xác thực | 401 | Error response theo Backstage middleware |
-| Không đủ quyền | 403 | Error response theo permission policy |
-| Không tìm thấy | 404 | { error: 'release_not_found' } |
-| Upstream không sẵn sàng | 503 | { error: 'release_service_unavailable' } |
+| Success | 200 | `{ items: [...] }` |
+| Invalid query | 400 | `{ error: 'invalid_component' }` |
+| Unauthenticated | 401 | Error response per Backstage middleware |
+| Insufficient permissions | 403 | Error response per permission policy |
+| Not found | 404 | `{ error: 'release_not_found' }` |
+| Upstream unavailable | 503 | `{ error: 'release_service_unavailable' }` |
 
-Không chỉ assert status 200. Hãy kiểm tra body, field bắt buộc, kiểu dữ liệu, header cần thiết và việc service được gọi đúng input.
+Do not assert only status `200`. Check body contents, required fields, data types, required headers, and that the service received the expected inputs.
 
-Nếu plugin công bố OpenAPI schema, có thể bổ sung contract validation để phát hiện response lệch schema. Contract test nên tập trung vào API công khai; tránh khóa test vào cấu trúc object nội bộ của service.
+If the plugin publishes an OpenAPI schema, add contract validation to catch responses drifting from the schema. Contract tests should target public APIs; avoid coupling tests to internal service object layouts.
 
-## 12. Tổ chức test suite và cleanup
+## 12. Test Suite Organization and Cleanup
 
-Một test suite tốt phải độc lập, có thể chạy riêng lẻ và không phụ thuộc thứ tự chạy:
+A well-structured test suite must be isolated, runnable individually, and independent of execution order:
 
-- Tạo fake data mới trong từng test.
-- Không chia sẻ mutable mock giữa test nếu không reset.
-- Dùng **jest.clearAllMocks()** hoặc tạo mock mới theo từng test khi phù hợp.
-- MSW reset handler qua **registerMswTestHooks**.
-- Không dùng port cố định nếu **supertest** có thể nhận server trực tiếp.
-- Không gọi API thật hoặc database production.
-- Dọn timer, listener, worker và connection do test tự tạo.
-- Không để test phụ thuộc thứ tự đăng ký plugin hoặc thời gian chạy task.
-- Dùng tên fixture mô tả nghiệp vụ thay vì dữ liệu ngẫu nhiên khó đọc.
+- Create fresh fake data in each test.
+- Do not share mutable mocks across tests without resetting.
+- Use **jest.clearAllMocks()** or create new mocks per test as appropriate.
+- Reset MSW handlers via **registerMswTestHooks**.
+- Do not bind to fixed ports when **supertest** can accept the server directly.
+- Never call live APIs or production databases.
+- Clean up timers, listeners, workers, and connections created by tests.
+- Do not let tests depend on plugin registration order or task execution timing.
+- Use domain-descriptive fixture names instead of hard-to-read random values.
 
-**startTestBackend** quản lý test backend harness; các test tạo tài nguyên riêng như database container hoặc worker vẫn phải dùng cơ chế cleanup tương ứng. Không bỏ qua lỗi cleanup vì nó có thể khiến test sau bị ảnh hưởng.
+**startTestBackend** manages the test backend harness; tests that allocate custom resources such as database containers or workers must still clean them up. Never ignore cleanup failures, as they can affect subsequent tests.
 
-## 13. Ma trận kiểm thử đề xuất
+## 13. Recommended Testing Matrix
 
-| Tầng | Thành phần thật | Thành phần giả lập | Công cụ |
+| Layer | Real Components | Mocked Components | Tools |
 | --- | --- | --- | --- |
-| Router unit | Express router | ReleaseService fake/mock, logger mock | Jest, Express, supertest |
-| Plugin integration | Plugin, HTTP Router, route | Custom service mock, core mock services | startTestBackend, supertest |
-| HTTP client | Client và serialization | Remote server response | MSW |
-| Service/database | Store, SQL, migration | Database tạm | TestDatabases, Testcontainers |
-| Authorization | HTTP middleware và permission flow | User/service credentials, permission result | Backend test harness, mock services |
-| Scheduler | Plugin task registration | Scheduler clock/trigger | mockServices.scheduler |
+| Router unit | Express router | `ReleaseService` fake/mock, logger mock | Jest, Express, supertest |
+| Plugin integration | Plugin, HTTP Router, routes | Custom service mock, core mock services | `startTestBackend`, supertest |
+| HTTP client | Client and serialization | Remote server responses | MSW |
+| Service/database | Store, SQL, migrations | Ephemeral database | `TestDatabases`, Testcontainers |
+| Authorization | HTTP middleware and permission flow | User/service credentials, permission decisions | Backend test harness, mock services |
+| Scheduler | Plugin task registration | Scheduler clock/trigger | `mockServices.scheduler` |
 
-Không cần chạy toàn bộ ma trận trong mỗi test. Chọn tầng có thể phát hiện lỗi với chi phí thấp nhất; thêm integration test tại các boundary quan trọng.
+You do not need to run the entire matrix in every single test. Pick the layer that catches errors at the lowest cost; add integration tests at key boundaries.
 
 ## 14. Troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| Router unit test pass nhưng endpoint thật 404 | Plugin chưa mount router hoặc URL thiếu prefix | Test bằng startTestBackend, kiểm tra plugin ID và httpRouter.use |
-| Backend test không khởi động | Thiếu service factory cho custom ServiceRef | Đăng ký mock factory hoặc production default factory |
-| Mock service không được gọi | Plugin đang inject reference khác hoặc test dùng nhầm factory | Kiểm tra deps, service ID và factory được thêm vào features |
-| startTestBackend báo duplicate service | Có nhiều factory cho cùng ServiceRef | Chỉ thêm một factory override cho service đó |
-| Test trả 401 | HTTP auth middleware đang yêu cầu credential | Cấu hình mock auth phù hợp và kiểm tra auth policy |
-| Test trả 403 | Permission mock đang deny hoặc user thiếu quyền | Kiểm tra permission request và test cả allow/deny |
-| MSW báo unhandled request | URL/method không khớp handler | Kiểm tra base URL, path, query và method |
-| Test vô tình gọi mạng thật | Không cài registerMswTestHooks hoặc mock sai URL | Đăng ký hooks và để unmatched request bị reject |
-| Response test không ổn định | Mock dùng chung state hoặc task chạy bất đồng bộ | Reset mock và điều khiển scheduler/promise rõ ràng |
-| Database test fail trên CI | Docker/Testcontainers hoặc dialect không được hỗ trợ | Kiểm tra Docker availability và chỉ test engine được hỗ trợ |
-| Test treo sau khi hoàn tất | Server, timer, worker hoặc connection chưa đóng | Bổ sung cleanup và kiểm tra open handles |
-| Assert service call thất bại | Router truyền object khác hoặc query chưa parse như dự kiến | Assert input ở boundary và kiểm tra request fixture |
+| Router unit test passes but real endpoint returns 404 | Plugin did not mount router or URL lacks prefix | Test with `startTestBackend`, verify plugin ID and `httpRouter.use` |
+| Backend test fails to start | Missing service factory for custom `ServiceRef` | Register mock factory or production default factory |
+| Mock service never called | Plugin injects a different reference or test uses wrong factory | Check `deps`, service ID, and factories in `features` |
+| `startTestBackend` reports duplicate service | Multiple factories registered for the same `ServiceRef` | Provide only one factory override for that service |
+| Test returns 401 | HTTP auth middleware requires credentials | Configure mock auth properly and check auth policy |
+| Test returns 403 | Permission mock denies or user lacks permissions | Inspect permission request and test both allow/deny |
+| MSW reports unhandled request | URL/method does not match handler | Verify base URL, path, query, and method |
+| Test accidentally hits real network | `registerMswTestHooks` missing or wrong URL mocked | Register hooks and fail on unmatched requests |
+| Flaky test responses | Shared mutable mock state or async task timing | Reset mocks and control scheduler/promises explicitly |
+| Database test fails in CI | Docker/Testcontainers unavailable or unsupported dialect | Verify Docker availability and test only supported engines |
+| Test hangs after completion | Unclosed server, timer, worker, or connection | Add cleanup and inspect open handles |
+| Service call assertion fails | Router passes different object or query parsed unexpectedly | Assert boundary inputs and inspect request fixtures |
 
-### Quy trình chẩn đoán
+### Diagnostic Workflow
 
-1. Chạy riêng router unit test để xác minh handler.
-2. Chạy integration test bằng **startTestBackend** để xác minh wiring.
-3. Kiểm tra feature list có plugin và đúng service factory.
-4. Kiểm tra request URL đã có **/api/<pluginId>** chưa.
-5. Xem mock call history để biết router có gọi dependency không.
-6. Kiểm tra MSW handler nếu service gọi HTTP ngoài.
-7. Kiểm tra auth và permission mock nếu nhận 401/403.
-8. Chạy database test riêng nếu lỗi nằm ở SQL/migration.
-9. Kiểm tra tài nguyên còn mở khi test runner kết thúc.
+1. Run router unit tests in isolation to verify handlers.
+2. Run integration tests with `startTestBackend` to verify wiring.
+3. Verify the `features` list includes the plugin and correct service factories.
+4. Confirm the request URL includes **/api/<pluginId>**.
+5. Inspect mock call history to verify the router called its dependencies.
+6. Check MSW handlers if the service performs outbound HTTP requests.
+7. Check auth and permission mocks if receiving 401/403.
+8. Run database tests separately if the issue lies in SQL/migrations.
+9. Check for open handles when the test runner exits.
 
-## 15. Bài tập thực hành
+## 15. Hands-On Exercise
 
-**Tình huống:** Backend plugin **release-history** của DEVOPS_BACKSTAGE cung cấp **GET /releases**. Router nhận query **component**, gọi service đọc dữ liệu release và trả **{ items: [...] }**. Service có thể truy cập PostgreSQL và gọi API CI/CD để bổ sung trạng thái deploy.
+**Scenario:** The **release-history** backend plugin of DEVOPS_BACKSTAGE provides **GET /releases**. The router accepts a **component** query parameter, calls a service to fetch release data, and returns **{ items: [...] }**. The service can query PostgreSQL and call a CI/CD API to enrich deployment status.
 
-**Yêu cầu:**
+**Requirements:**
 
-1. Tạo ReleaseService interface và service reference.
-2. Tách createRouter khỏi plugin factory.
-3. Viết fake service để test response thành công.
-4. Viết mock service để xác minh router truyền đúng component.
-5. Kiểm tra query lặp hoặc sai kiểu trả HTTP 400 và không gọi service.
-6. Kiểm tra service reject trả HTTP 503 với error code ổn định, không lộ exception.
-7. Dùng createServiceMock thay custom service trong startTestBackend.
-8. Gọi endpoint /api/release-history/releases bằng supertest.
-9. Mock core logger/config bằng mockServices khi plugin cần.
-10. Dùng MSW chặn API CI/CD và kiểm tra authorization header, response 200, 401, 429, 503.
-11. Kiểm thử store bằng TestDatabases trên database engine được hỗ trợ.
-12. Nếu router tạo scheduled task, dùng scheduler mock để trigger và xác minh kết quả.
-13. Kiểm tra auth/permission allow và deny.
-14. Bảo đảm test không gửi request thật, không dùng database production và không để tài nguyên mở.
+1. Define the `ReleaseService` interface and service reference.
+2. Separate `createRouter` from the plugin factory.
+3. Write a fake service to test success responses.
+4. Write a mock service to verify the router passes the right `component`.
+5. Verify repeated or mistyped queries return HTTP 400 without calling the service.
+6. Verify service rejections return HTTP 503 with a stable error code and no leaked exceptions.
+7. Use `createServiceMock` to swap the custom service inside `startTestBackend`.
+8. Call `/api/release-history/releases` using `supertest`.
+9. Mock core logger/config using `mockServices` where needed.
+10. Use MSW to intercept the CI/CD API and test `Authorization` headers along with 200, 401, 429, and 503 responses.
+11. Test the store using `TestDatabases` across supported database engines.
+12. If the router registers a scheduled task, use the mock scheduler to trigger it and verify results.
+13. Test auth/permission allow and deny branches.
+14. Ensure tests send no real network requests, touch no production databases, and leave no open resources.
 
-**Tiêu chí hoàn thành:** Router unit test và backend integration test đều pass; mock được gắn đúng service reference; HTTP contract ổn định; upstream được giả lập ở ranh giới network; database test chạy trên engine được hỗ trợ; test có thể chạy riêng lẻ và không phụ thuộc thứ tự.
+**Completion criteria:** Router unit tests and backend integration tests pass; mocks are bound to the right service reference; HTTP contracts are stable; upstreams are mocked at the network boundary; database tests run on supported engines; tests run standalone and remain order-independent.
 
-## 16. Checklist trước khi merge
+## 16. Pre-Merge Checklist
 
-- [ ] Router được tách thành factory và nhận dependency qua options.
-- [ ] Service interface mô tả đúng hợp đồng nghiệp vụ.
-- [ ] Unit test dùng fake/mock phù hợp với mục tiêu.
-- [ ] Test không mock chính router đang được kiểm tra.
-- [ ] Validation chạy trước khi gọi service.
-- [ ] Success response có status và JSON schema đúng.
-- [ ] Error response không làm lộ exception hoặc secret.
-- [ ] Có assertion về service call khi điều đó thuộc contract.
-- [ ] Có ít nhất một integration test với startTestBackend.
-- [ ] Custom service mock được đăng ký qua đúng ServiceRef.
-- [ ] Core services được thay qua mockServices khi cần.
-- [ ] HTTP client thật được kiểm tra qua MSW.
-- [ ] Unmatched network request bị chặn.
-- [ ] Authentication và authorization có test allow/deny phù hợp.
-- [ ] SQL/migration được test bằng database tạm trên engine hỗ trợ.
-- [ ] Scheduler được điều khiển, không phụ thuộc sleep dài.
-- [ ] Test tạo tài nguyên có cleanup.
-- [ ] Không có token, secret hoặc dữ liệu production trong fixture.
-- [ ] Test chạy riêng lẻ và không phụ thuộc thứ tự.
+- [ ] Router is extracted into a factory receiving dependencies via options.
+- [ ] Service interface accurately captures the business contract.
+- [ ] Unit tests use fakes/mocks aligned with test goals.
+- [ ] Tests never mock the router under test.
+- [ ] Validation executes before calling services.
+- [ ] Success responses return the proper status and JSON schema.
+- [ ] Error responses do not leak exceptions or secrets.
+- [ ] Service call assertions exist when part of the contract.
+- [ ] At least one integration test uses `startTestBackend`.
+- [ ] Custom service mocks are registered against the exact `ServiceRef`.
+- [ ] Core services are overridden via `mockServices` as needed.
+- [ ] Real HTTP clients are tested via MSW.
+- [ ] Unmatched network requests are blocked.
+- [ ] Authentication and authorization have allow/deny tests.
+- [ ] SQL/migrations are tested with ephemeral databases on supported engines.
+- [ ] Schedulers are controlled directly without relying on long sleeps.
+- [ ] Tests creating resources clean them up.
+- [ ] No tokens, secrets, or production data exist in fixtures.
+- [ ] Tests run independently and in any order.
 
-## 17. Ghi nhớ
+## 17. Key Takeaways
 
-Kiểm thử router backend cần chọn test double đúng ranh giới. Fake service giúp kiểm tra response và logic route; mock giúp xác minh lời gọi và tham số; MSW giữ HTTP client thật nhưng thay remote server; TestDatabases xác minh SQL trên engine thật. Với Backstage backend system, startTestBackend chạy plugin trong harness có mock core services, còn custom service được thay qua ServiceRef và factory hoặc createServiceMock. Kết hợp router unit test với integration test qua supertest giúp kiểm tra cả handler lẫn plugin wiring mà không phụ thuộc hệ thống production. Đây là nền tảng để các API tích hợp trong DEVOPS_BACKSTAGE có contract ổn định, lỗi được xử lý an toàn và test chạy lặp lại được.
+Testing backend routers requires selecting test doubles at the right boundaries. Fake services verify responses and routing logic; mocks verify calls and arguments; MSW keeps the real HTTP client while replacing remote servers; `TestDatabases` verifies SQL on real engines. With the Backstage backend system, `startTestBackend` runs the plugin in a harness with mocked core services, while custom services are swapped via `ServiceRef` and factories or `createServiceMock`. Combining router unit tests with `supertest` integration tests verifies both handlers and plugin wiring without relying on production systems. This ensures integration APIs in DEVOPS_BACKSTAGE maintain stable contracts, handle errors safely, and run repeatably.
 
-## Tài liệu tham khảo
+## References
 
 - [Backstage — Testing Backend Plugins and Modules](https://backstage.io/docs/backend-system/building-plugins-and-modules/testing/)
 - [Backstage — Backend Services](https://backstage.io/docs/backend-system/architecture/services/)

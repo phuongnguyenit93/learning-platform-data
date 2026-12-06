@@ -1,19 +1,19 @@
-# Kiểm tra tương thích khi ứng dụng nhiều phiên bản cùng chạy
+# Testing Compatibility When Multiple Application Versions Run Concurrently
 
-Trong hệ thống sử dụng JPA và cơ sở dữ liệu quan hệ, việc cập nhật ứng dụng thường không diễn ra tức thời. Khi triển khai rolling update, canary release hoặc blue-green deployment, **phiên bản cũ và mới có thể đồng thời đọc, ghi vào cùng một schema và cùng một tập dữ liệu**. Đây là giai đoạn dễ xảy ra lỗi vì mỗi phiên bản có thể giả định cấu trúc bảng, ý nghĩa giá trị và quy tắc cập nhật khác nhau.
+In systems using JPA and a relational database, application updates usually do not happen instantaneously. During a rolling update, canary release, or blue-green deployment, **old and new versions may simultaneously read from and write to the same schema and the same dataset**. This is an error-prone phase because each version may assume different table structures, value meanings, and update rules.
 
-Bài học này trình bày cách xác định hợp đồng tương thích, thiết kế migration theo từng bước và kiểm tra các đường đọc/ghi khi nhiều phiên bản cùng tồn tại. Trọng tâm là quan hệ giữa **ứng dụng, JPA entity mapping, SQL, transaction và dữ liệu thực** trong quá trình vận hành, di trú.
+This lesson explains how to define compatibility contracts, design phased migrations, and test read/write paths when multiple versions coexist. The focus is on the relationship between **application, JPA entity mapping, SQL, transactions, and actual data** during operations and migration.
 
-## 1. Hiểu đúng bài toán nhiều phiên bản cùng chạy
+## 1. Understanding the Concurrent Multi-Version Problem
 
-Giả sử hệ thống đặt hàng có hai phiên bản:
+Suppose an ordering system has two versions:
 
-- **V1**: 10 instance đang phục vụ khách hàng, dùng entity và schema hiện tại.
-- **V2**: triển khai canary trên 2 instance, bổ sung trường mới, thay đổi truy vấn và logic cập nhật.
-- **Database chung**: mọi instance kết nối cùng một cơ sở dữ liệu.
-- **Worker nền**: consumer, scheduled job hoặc batch có thể vẫn chạy V1 dù HTTP service đã nâng lên V2.
+- **V1**: 10 instances currently serving customers, using the existing entities and schema.
+- **V2**: canary deployment on 2 instances, adding new fields, changing queries, and modifying update logic.
+- **Shared database**: all instances connect to the same database.
+- **Background workers**: consumers, scheduled jobs, or batches may still run V1 even if the HTTP service has upgraded to V2.
 
-Trong giai đoạn chuyển tiếp, một yêu cầu có thể đi qua V2, nhưng bản ghi được tạo từ V1; ngược lại V1 có thể đọc dữ liệu do V2 vừa ghi. Các sự kiện bất đồng bộ do V2 phát ra cũng có thể được V1 xử lý. Vì vậy, chỉ kiểm thử V2 với schema mới và bộ dữ liệu mới là chưa đủ.
+During the transition window, a request may go through V2 on a record created by V1; conversely, V1 may read data just written by V2. Asynchronous events emitted by V2 may also be processed by V1. Therefore, testing V2 only against the new schema and new dataset is insufficient.
 
 ~~~text
                  Load balancer
@@ -33,87 +33,87 @@ Trong giai đoạn chuyển tiếp, một yêu cầu có thể đi qua V2, nhưn
          Job V1             Consumer V2
 ~~~
 
-Tình huống tương tự xảy ra khi rollback: ứng dụng V1 được khởi động lại sau khi V2 đã tạo dữ liệu bằng một định dạng hoặc trạng thái mới. Do đó, cần phân biệt:
+A similar situation occurs on rollback: application V1 is restarted after V2 has already written data in a new format or state. Hence, distinguish:
 
-1. **Schema compatibility:** các câu SQL và mapping entity của từng phiên bản vẫn làm việc với schema sau migration.
-2. **Data compatibility:** từng phiên bản hiểu và xử lý được mọi giá trị mà các phiên bản còn sống có thể ghi.
-3. **Behavior compatibility:** các thao tác đồng thời không làm mất dữ liệu, vi phạm ràng buộc hoặc tạo kết quả trái hợp đồng.
-4. **Operational compatibility:** migration, cache, transaction dài, background job, replication, rollback và feature flag hoạt động đúng trong giai đoạn chồng phiên bản.
+1. **Schema compatibility:** SQL statements and entity mappings of each version still work against the post-migration schema.
+2. **Data compatibility:** each version understands and handles all values that surviving versions can write.
+3. **Behavior compatibility:** concurrent operations do not lose data, violate constraints, or produce contract-breaking outcomes.
+4. **Operational compatibility:** migrations, caches, long transactions, background jobs, replication, rollbacks, and feature flags operate properly during the version-overlap window.
 
-Một thay đổi có thể tương thích về schema nhưng **không tương thích về dữ liệu**. Ví dụ thêm giá trị enum mới vào cột chuỗi thường không làm thay đổi bảng, nhưng V1 dùng @Enumerated(EnumType.STRING) có thể không đọc được giá trị mà V2 vừa ghi.
+A change can be schema-compatible yet **data-incompatible**. For example, adding a new enum value to a string column does not change the table structure, yet V1 using `@Enumerated(EnumType.STRING)` may fail to read the value just written by V2.
 
-## 2. Lập ma trận phiên bản ứng dụng và phiên bản schema
+## 2. Building an Application-Version and Schema-Version Matrix
 
-Gọi:
+Let:
 
-- **A1** là ứng dụng hiện tại; **A2** là ứng dụng mới.
-- **S1** là schema hiện tại; **S2** là schema mở rộng để hỗ trợ A2.
-- **D1/D2** là dạng dữ liệu mà các phiên bản có thể tạo ra.
+- **A1** be the current application; **A2** be the new application.
+- **S1** be the current schema; **S2** be the expanded schema supporting A2.
+- **D1/D2** be the data shapes that each version can produce.
 
-Một lộ trình an toàn thường đòi hỏi:
+A safe path typically requires testing:
 
-| Tổ hợp | Mục tiêu kiểm tra |
+| Combination | Test Objective |
 | --- | --- |
-| A1 + S1 + D1 | Baseline đang chạy tốt trước migration |
-| A1 + S2 + D1 | A1 vẫn chạy sau khi mở rộng schema |
-| A2 + S2 + D1 | A2 đọc và xử lý được dữ liệu lịch sử |
-| A2 + S2 + D2 | A2 xử lý dữ liệu do chính mình tạo |
-| A1 + S2 + dữ liệu do A2 ghi | A1 vẫn đọc/ghi được trong cửa sổ rolling deployment |
-| A1 và A2 đồng thời + S2 | Cạnh tranh ghi, transaction và side effect cùng tồn tại |
-| Rollback từ A2 về A1 + S2 | A1 tiếp tục hoạt động với schema và dữ liệu đã bị thay đổi |
+| A1 + S1 + D1 | Baseline works properly before migration |
+| A1 + S2 + D1 | A1 keeps running after schema expansion |
+| A2 + S2 + D1 | A2 reads and processes historical data |
+| A2 + S2 + D2 | A2 handles data created by itself |
+| A1 + S2 + data written by A2 | A1 still reads/writes during the rolling deployment window |
+| Concurrent A1 and A2 + S2 | Write contention, transactions, and side effects coexisting |
+| Rollback from A2 to A1 + S2 | A1 continues operating with modified schema and data |
 
-Ma trận này **không mặc định rằng A1 phải chạy với mọi schema tương lai**. Nó mô tả chính xác những cặp phiên bản được cam kết hỗ trợ trong từng giai đoạn triển khai. Chỉ triển khai migration phá tương thích sau khi đã xác nhận không còn A1 hoặc thành phần phụ thuộc A1.
+This matrix **does not assume A1 must work with all future schemas**. It specifies the exact version pairs committed for support at each deployment stage. Deploy breaking migrations only after confirming no A1 instances or components depending on A1 remain.
 
-Ví dụ, khi chuyển tên cột từ customer_name sang full_name, A1 còn dùng customer_name thì S2 **phải tiếp tục giữ customer_name**. Dù code A2 biên dịch và chạy được với full_name, việc xóa customer_name ngay lập tức sẽ làm A1 lỗi khi đọc/ghi.
+For instance, when renaming a column from `customer_name` to `full_name`, while A1 still uses `customer_name`, S2 **must continue keeping `customer_name`**. Even if A2 code compiles and runs with `full_name`, dropping `customer_name` immediately will break A1 reads/writes.
 
-## 3. Ba giai đoạn Expand → Migrate → Contract
+## 3. Three Phases: Expand → Migrate → Contract
 
-Mô hình phổ biến cho thay đổi schema không gián đoạn là:
+The common pattern for zero-downtime schema changes is:
 
 ~~~text
 S1 / A1
    |
    v
-EXPAND: thêm schema mới, giữ nguyên khả năng đọc/ghi cũ
+EXPAND: add new schema, preserve legacy read/write capability
    |
    v
-MIGRATE: triển khai A2 tương thích, backfill và chuyển luồng dùng dữ liệu
+MIGRATE: deploy compatible A2, backfill, and switch data usage paths
    |
    v
-CONTRACT: xác nhận không còn phụ thuộc cũ, rồi bỏ cột/ràng buộc cũ
+CONTRACT: confirm no legacy dependencies remain, then drop old columns/constraints
    |
    v
 S3 / A3
 ~~~
 
-### Giai đoạn Expand: thay đổi cộng dồn
+### Expand Phase: Additive Changes
 
-Các thao tác thường phù hợp:
+Commonly suitable operations:
 
-- Thêm cột **nullable**, có thể giữ giá trị null cho dữ liệu cũ.
-- Thêm bảng mới mà phiên bản cũ chưa sử dụng.
-- Thêm chỉ mục bằng phương pháp ít khóa phù hợp với DBMS và phiên bản đang chạy.
-- Thêm một dạng dữ liệu hay cột song song để chuẩn bị thay thế cột cũ.
-- Bổ sung cấu hình và logic tương thích nhưng chưa bật hành vi mới.
+- Adding **nullable** columns that can remain null for old data.
+- Adding new tables not yet used by the old version.
+- Adding indexes using low-lock methods appropriate for the running DBMS and version.
+- Adding a parallel data representation or column to prepare for replacing an old column.
+- Adding compatible configuration and logic without enabling the new behavior yet.
 
-**Không nên** ngay lập tức xóa/đổi tên cột mà A1 đang đọc, đổi kiểu dữ liệu theo hướng A1 không hiểu hoặc thêm NOT NULL không có giá trị phù hợp cho các lệnh INSERT của A1.
+**Avoid** immediately dropping/renaming columns read by A1, changing data types in ways A1 cannot parse, or adding `NOT NULL` without a value suitable for A1's `INSERT` statements.
 
-### Giai đoạn Migrate: chuyển dữ liệu và hành vi
+### Migrate Phase: Shifting Data and Behavior
 
-Sau khi schema đã sẵn sàng, triển khai A2 với cơ chế đọc/ghi tương thích. Backfill dữ liệu cũ theo batch, quan sát tiến độ và xử lý các bản ghi thay đổi trong lúc backfill. Khi mọi ứng dụng đã lên A2, mới chuyển sang logic chỉ đọc dữ liệu mới nếu không còn đường ghi cũ.
+Once the schema is ready, deploy A2 with compatible read/write logic. Backfill legacy data in batches, monitor progress, and handle records modified during backfill. Once all applications are on A2, switch to logic reading only new data if no old write paths remain.
 
-### Giai đoạn Contract: dọn hợp đồng cũ
+### Contract Phase: Cleaning Up the Legacy Contract
 
-Khi đã xác minh **không còn ứng dụng, job, consumer, migration script, truy vấn báo cáo hoặc quy trình rollback cần cột cũ**, mới dừng ghi dữ liệu cũ và xóa cấu trúc không sử dụng. Contract thường được thực hiện ở một lần phát hành sau, không gộp cùng bước Expand.
+Only after verifying **no applications, jobs, consumers, migration scripts, reporting queries, or rollback paths need the old column**, stop writing old data and remove unused structures. Contract is typically performed in a subsequent release, not bundled with Expand.
 
-Độ dài mỗi giai đoạn phụ thuộc quy mô hệ thống và khả năng rollback. Đây là **quy trình thay đổi hợp đồng**, không đơn thuần là ba migration SQL.
+The duration of each phase depends on system scale and rollback requirements. This is a **contract-change process**, not merely three SQL migrations.
 
-## 4. Ví dụ xuyên suốt: đổi tên cột khi V1 và V2 cùng hoạt động
+## 4. Walkthrough Example: Renaming a Column While V1 and V2 Run Together
 
-Giả sử bảng orders có cột customer_note:
+Suppose the `orders` table has a `customer_note` column:
 
 ~~~sql
--- Schema ban đầu
+-- Initial schema
 CREATE TABLE orders (
     id BIGINT PRIMARY KEY,
     customer_note VARCHAR(500),
@@ -133,32 +133,32 @@ public class OrderEntity {
     @Column(name = "customer_note", length = 500)
     private String customerNote;
 
-    // các thuộc tính khác và accessor
+    // other attributes and accessors
 }
 ~~~
 
-Yêu cầu mới là đổi thành delivery_note và về sau bỏ customer_note. Nếu dùng:
+The new requirement is to rename it to `delivery_note` and eventually remove `customer_note`. Running:
 
 ~~~sql
 ALTER TABLE orders RENAME COLUMN customer_note TO delivery_note;
 ~~~
 
-ngay trong đợt A2, A1 có thể lỗi vì SQL mà JPA provider sinh ra vẫn tham chiếu customer_note. Thay vào đó, triển khai từng pha.
+immediately during the A2 rollout may break A1 because SQL generated by the JPA provider still references `customer_note`. Instead, deploy in phases.
 
-### Bước 1. Expand schema
+### Step 1. Expand Schema
 
-Ví dụ PostgreSQL:
+PostgreSQL example:
 
 ~~~sql
 ALTER TABLE orders
     ADD COLUMN delivery_note VARCHAR(500);
 ~~~
 
-Đừng sửa hoặc xóa customer_note. Cột mới cho phép null để các INSERT của A1 vẫn hợp lệ.
+Do not alter or drop `customer_note`. The new column allows nulls so A1's `INSERT`s remain valid.
 
-### Bước 2. Phiên bản tương thích vẫn coi cột cũ là nguồn chuẩn
+### Step 2. Compatible Version Still Treats Old Column as Source of Truth
 
-A2 có thể mapping cả hai cột trong một entity:
+A2 can map both columns in one entity:
 
 ~~~java
 @Entity
@@ -183,21 +183,21 @@ public class OrderEntity {
         this.deliveryNote = value;
     }
 
-    // các thuộc tính khác và accessor
+    // other attributes and accessors
 }
 ~~~
 
-Trong cửa sổ A1/A2 cùng chạy, **customer_note vẫn là nguồn chuẩn**, vì A1 chỉ ghi được cột đó. A2 tiếp tục đọc customer_note và cập nhật cả hai cột khi thực hiện nghiệp vụ thay đổi ghi chú. Đoạn ví dụ giả định đường cập nhật ghi chú của A2 gọi updateNoteDuringTransition; mọi đường ghi khác cần tuân thủ cùng quy tắc.
+During the A1/A2 overlap window, **`customer_note` remains the source of truth**, because A1 can only write to that column. A2 continues reading `customer_note` and updates both columns when performing note-update operations. The snippet assumes A2's note-update path calls `updateNoteDuringTransition`; all other write paths must follow the same rule.
 
-**Điểm dễ sai:** nếu A2 đọc ưu tiên delivery_note ngay trong khi A1 vẫn có thể cập nhật customer_note, A2 sẽ trả về dữ liệu cũ vì delivery_note chưa được cập nhật. Việc dual-write chỉ ở A2 không tự đồng bộ được các lệnh ghi từ A1.
+**Common pitfall:** if A2 prioritizes reading `delivery_note` while A1 can still update `customer_note`, A2 will return stale data because `delivery_note` has not been updated. Dual-writing in A2 alone does not synchronize writes coming from A1.
 
-Trong trường hợp không thể dùng customer_note làm nguồn chuẩn suốt giai đoạn overlap, phải có cơ chế đồng bộ đáng tin cậy (ví dụ trigger có semantics và kiểm thử rõ ràng, hoặc CDC có xử lý thứ tự sự kiện) hay giới hạn đồng thời ghi theo cách đã được chấp nhận. Hai chiều đồng bộ không có kiểm soát có thể tạo vòng lặp hoặc ghi đè dữ liệu.
+When `customer_note` cannot serve as the source of truth throughout the overlap window, there must be a reliable synchronization mechanism (such as triggers with well-defined semantics and tests, or CDC with event-ordering handling) or an accepted write restriction. Uncontrolled bidirectional synchronization can cause infinite loops or overwrite data.
 
-### Bước 3. Backfill sau khi đã xác định nguồn chuẩn
+### Step 3. Backfill Once Source of Truth Is Defined
 
-Trong thời gian overlap, có thể backfill delivery_note từ customer_note theo batch. Tuy nhiên, A1 vẫn có thể thay đổi customer_note sau một batch backfill; kết quả này chỉ là một snapshot tạm thời.
+During the overlap period, `delivery_note` can be backfilled from `customer_note` in batches. However, A1 can still modify `customer_note` after a backfill batch; this result is only a temporary snapshot.
 
-Ví dụ PostgreSQL để minh họa một batch giới hạn theo khóa:
+PostgreSQL example illustrating a key-bounded batch:
 
 ~~~sql
 UPDATE orders
@@ -206,19 +206,19 @@ WHERE id >= :from_id
   AND id < :to_id;
 ~~~
 
-Đây là bản SQL minh họa để chạy thông qua cơ chế bind parameter của job migration. Trong production, cần quy định commit từng batch, kiểm soát tốc độ, kiểm tra khóa, retry và đảm bảo không ghi đè các thay đổi mới hơn một cách sai lệch. Nếu dữ liệu tiếp tục thay đổi, cần có đợt đồng bộ cuối sau khi mọi A1 đã dừng ghi.
+This is an illustrative SQL statement run via a migration job's bind parameter mechanism. In production, define per-batch commits, rate limiting, lock checks, retries, and safeguards against improperly overwriting newer changes. If data continues changing, run a final synchronization pass after all A1 instances stop writing.
 
-### Bước 4. Chuyển nguồn đọc sau khi V1 đã ngừng hoạt động
+### Step 4. Switch Read Source After V1 Has Stopped
 
-Khi xác nhận không còn A1 và mọi đường ghi đã sử dụng A2 trở lên:
+Once confirmed no A1 remains and all write paths use A2 or newer:
 
-1. Ngăn đường ghi cũ hoạt động trở lại ngoài kế hoạch (job cũ, rollback ngoài cửa sổ, client phụ thuộc).
-2. Đồng bộ lần cuối các giá trị customer_note sang delivery_note theo chính sách đã định.
-3. Kiểm tra giá trị hai cột, xử lý bản ghi bất thường và độ trễ job.
-4. Bật phiên bản/feature flag đọc delivery_note.
-5. Quan sát lỗi và chênh lệch trước khi bỏ cột cũ.
+1. Prevent legacy write paths from reactivating unexpectedly (old jobs, out-of-window rollbacks, dependent clients).
+2. Perform a final sync from `customer_note` to `delivery_note` per defined policy.
+3. Inspect both columns' values, anomalous records, and job lag.
+4. Enable the version/feature flag that reads `delivery_note`.
+5. Monitor errors and discrepancies before dropping the old column.
 
-Đường đọc mới có thể là:
+The new read path can be:
 
 ~~~java
 public String getEffectiveNote() {
@@ -226,56 +226,56 @@ public String getEffectiveNote() {
 }
 ~~~
 
-Khi chuyển, đừng để một A2 cũ còn đọc customer_note trong khi phiên bản mới đã ngừng ghi cột đó, trừ khi có cơ chế giữ hai cột đồng bộ cho tới khi A2 cũ được rút hết.
+When switching, avoid leaving an older A2 reading `customer_note` while a newer version has already stopped writing that column, unless a mechanism keeps both columns synchronized until older A2 instances are drained.
 
-### Bước 5. Contract
+### Step 5. Contract
 
-Chỉ sau khi thời hạn rollback V1 kết thúc, tất cả thành phần đã chuyển đọc/ghi delivery_note và dữ liệu đã được đối soát mới dùng migration:
+Only after the V1 rollback window expires, all components have switched to reading/writing `delivery_note`, and data is reconciled, run the migration:
 
 ~~~sql
 ALTER TABLE orders DROP COLUMN customer_note;
 ~~~
 
-Cú pháp và đặc điểm khóa phụ thuộc DBMS. Thao tác này sẽ làm các binary còn tham chiếu customer_note lỗi; vì vậy phải là bước riêng với điều kiện rõ ràng.
+Syntax and locking characteristics depend on the DBMS. This operation breaks binaries still referencing `customer_note`; therefore it must be a separate step with explicit gates.
 
-## 5. Những thay đổi schema thường phá tương thích
+## 5. Schema Changes That Commonly Break Compatibility
 
-| Thay đổi | Rủi ro khi V1 vẫn chạy | Hướng triển khai |
+| Change | Risk While V1 Runs | Deployment Approach |
 | --- | --- | --- |
-| Thêm cột nullable | Thường ít ảnh hưởng, trừ SQL kiểu SELECT * và mapping đặc thù | Expand trước; kiểm tra câu native SQL và mapper |
-| Thêm cột NOT NULL không default | INSERT của V1 thiếu giá trị sẽ lỗi | Thêm nullable, triển khai writers, backfill rồi siết constraint |
-| Rename/drop cột | V1 phát sinh SQL với tên cũ | Thêm cột mới, bridge dữ liệu, contract sau |
-| Đổi kiểu cột | Giá trị/mapping JDBC khác, dữ liệu có thể không chuyển được | Cột song song, chuyển đổi và đối soát |
-| Giảm chiều dài VARCHAR hoặc precision | Ghi bị từ chối hoặc dữ liệu bị cắt/không hợp lệ | Quan sát dữ liệu thực; kiểm soát writer trước |
-| Thêm unique constraint | Dữ liệu lịch sử trùng hoặc các phiên bản vẫn tạo trùng | Dọn dữ liệu, chỉnh tất cả writer, tạo constraint sau |
-| Thêm foreign key | Ghi không còn hợp lệ nếu đường cũ tạo record mồ côi | Đối soát và đảm bảo writer tương thích |
-| Đổi quy tắc default | V1 không truyền cột, kết quả mới có thể khác giả định cũ | Xác định rõ contract của mọi writer |
-| Đổi tên bảng hoặc sequence | Entity mapping, native query, generator của V1 lỗi | Duy trì cả hai đường trong giai đoạn chuyển |
-| Thêm/chỉnh index | Có thể giữ khóa lâu, ảnh hưởng latency | Chọn phương thức online phù hợp DBMS, quan sát lock |
+| Add nullable column | Usually low impact, except `SELECT *` SQL and specialized mappings | Expand first; check native SQL and mappers |
+| Add `NOT NULL` column without default | `INSERT`s from V1 lacking the value will fail | Add nullable, deploy writers, backfill, then tighten constraint |
+| Rename/drop column | V1 generates SQL with the old name | Add new column, bridge data, contract later |
+| Change column type | Different JDBC values/mappings, data may not convert | Parallel column, convert and reconcile |
+| Shrink `VARCHAR` length or precision | Writes rejected or data truncated/invalid | Observe real data; update writers first |
+| Add unique constraint | Historical duplicates or old versions keep creating duplicates | Clean data, update all writers, create constraint later |
+| Add foreign key | Writes fail if old path creates orphan records | Reconcile and ensure compatible writers |
+| Change default rule | V1 omits column, new result may violate old assumptions | Clearly define contract across all writers |
+| Rename table or sequence | V1 entity mappings, native queries, generators fail | Maintain both paths during transition |
+| Add/alter index | May hold locks long, affecting latency | Choose DBMS-appropriate online method, watch locks |
 
-Một số hành vi cần biết:
+Important behaviors to note:
 
-- Với Hibernate/JPA, **hạn chế để hbm2ddl.auto=update hoặc ddl-auto=update tự thay schema** trên nhiều instance khi production deploy. Nên có công cụ migration có lịch sử phiên bản và một bước chạy được kiểm soát.
-- Trên PostgreSQL, CREATE INDEX CONCURRENTLY cho phép giảm mức khóa ghi so với CREATE INDEX thông thường nhưng có các điều kiện thực thi riêng, ví dụ không được chạy trong transaction block thông thường. Cần cấu hình Flyway/Liquibase hoặc migration runner phù hợp.
-- Với Oracle, khả năng tạo index online, sửa cột và validate constraint phụ thuộc edition, version, kiểu bảng và cú pháp được hỗ trợ. Không dùng một script PostgreSQL nguyên văn trên Oracle.
-- Một migration DDL có thể lấy lock hoặc gây recompile/reparse, dù thay đổi đó tương thích về mặt schema. Đánh giá cả khả năng thực thi trong thời gian hoạt động cao.
+- With Hibernate/JPA, **avoid letting `hbm2ddl.auto=update` or `ddl-auto=update` alter schemas automatically** across multiple instances during production deployment. Use a versioned migration tool with a controlled execution step.
+- On PostgreSQL, `CREATE INDEX CONCURRENTLY` reduces write locking compared to normal `CREATE INDEX` but has specific execution requirements, such as not running inside a standard transaction block. Configure Flyway/Liquibase or the migration runner appropriately.
+- On Oracle, online index creation, column alteration, and constraint validation depend on edition, version, table types, and supported syntax. Do not copy a PostgreSQL script verbatim onto Oracle.
+- A DDL migration can acquire locks or trigger recompile/reparse even if the change is schema-compatible. Evaluate execution under high traffic as well.
 
-## 6. Tương thích JPA entity mapping và provider
+## 6. JPA Entity Mapping and Provider Compatibility
 
-### Thêm cột và mapping entity
+### Adding Columns and Entity Mapping
 
-A1 thường bỏ qua cột mới nếu chỉ chọn các cột entity đã mapping. Nhưng native query SELECT * hoặc mapping constructor theo thứ tự cột có thể nhạy với thứ tự/kiểu dữ liệu. Vì vậy cần kiểm tra cả các lệnh SQL thủ công, không chỉ repository dùng JPQL.
+A1 typically ignores new columns if it selects only mapped entity columns. However, native `SELECT *` queries or column-order constructor mappings can be sensitive to column order/types. Therefore check manual SQL statements, not only JPQL repositories.
 
-Trong A2, một field mới khai báo:
+In A2, a newly declared field:
 
 ~~~java
 @Column(name = "delivery_note")
 private String deliveryNote;
 ~~~
 
-chỉ hoạt động sau khi cột delivery_note đã tồn tại. Việc deploy A2 trước migration có thể khiến các lệnh SELECT/INSERT/UPDATE lỗi ngay cả khi code nghiệp vụ chưa sử dụng field mới, bởi provider có thể đưa field được mapping vào SQL.
+only works after the `delivery_note` column exists. Deploying A2 before the migration can cause `SELECT`/`INSERT`/`UPDATE` statements to fail even if business code does not use the new field yet, because the provider may include mapped fields in generated SQL.
 
-### Enum lưu bằng STRING
+### Enums Stored as STRING
 
 ~~~java
 public enum PaymentStatus {
@@ -287,19 +287,19 @@ public enum PaymentStatus {
 private PaymentStatus status;
 ~~~
 
-Nếu A2 bổ sung REFUNDED và bắt đầu ghi trạng thái mới, A1 không định nghĩa REFUNDED có thể không hydrate entity được. Đây là lỗi **data compatibility** dù schema không đổi.
+If A2 adds `REFUNDED` and starts writing the new status, A1 without `REFUNDED` defined may fail to hydrate the entity. This is a **data compatibility** error even though the schema did not change.
 
-Quy trình an toàn: phát hành phiên bản có khả năng hiểu/đọc trạng thái mới (hoặc có chính sách unknown state rõ ràng), chờ các phiên bản cũ không còn hoạt động, sau đó mới bật feature tạo trạng thái mới. Với Java enum mapping mặc định của JPA, không thể giả định unknown string sẽ tự ánh xạ thành OTHER; phải có converter hoặc mô hình dữ liệu được thiết kế cho hành vi đó.
+Safe sequence: release a version capable of understanding/reading the new status (or with an explicit unknown-state policy), wait until older versions are no longer running, and only then enable the feature that emits the new status. With JPA's default Java enum mapping, do not assume an unknown string automatically maps to `OTHER`; use a converter or a data model designed for that behavior.
 
-Tránh dùng @Enumerated(EnumType.ORDINAL) khi danh sách enum có thể thêm, xóa hoặc đổi thứ tự. Đổi thứ tự có thể khiến cùng một giá trị integer mang ý nghĩa khác nhau giữa hai phiên bản.
+Avoid `@Enumerated(EnumType.ORDINAL)` when enum lists may add, remove, or reorder constants. Reordering can make the same integer carry different meanings across two versions.
 
-### Renaming entity, table hoặc quan hệ
+### Renaming Entities, Tables, or Relationships
 
-Đổi tên class Java không nhất thiết làm đổi tên bảng nếu @Table và @Column được chỉ định ổn định. Ngược lại, đổi naming strategy hoặc provider có thể làm thay đổi SQL được sinh ra nếu dựa vào tên ngầm định. Cần so sánh schema mà các phiên bản thực sự sử dụng.
+Renaming a Java class does not necessarily change the table name if `@Table` and `@Column` are specified stably. Conversely, changing the naming strategy or provider can alter generated SQL if relying on implicit names. Compare the schemas actually used by each version.
 
-Khi tách bảng hay quan hệ, không chỉ so sánh cột đơn. Phải xét cascade, orphanRemoval, FetchType, unique constraint, join column và đường ghi vào bảng liên kết. A2 thay đổi cách cascade delete trong khi A1 vẫn đọc quan hệ có thể dẫn đến dữ liệu biến mất ngoài dự kiến.
+When splitting tables or relationships, do not compare only individual columns. Account for `cascade`, `orphanRemoval`, `FetchType`, unique constraints, join columns, and write paths to join tables. A2 changing cascade delete behavior while A1 still reads the relationship can cause unexpected data disappearance.
 
-### @Version và optimistic locking
+### `@Version` and Optimistic Locking
 
 ~~~java
 @Version
@@ -307,32 +307,32 @@ Khi tách bảng hay quan hệ, không chỉ so sánh cột đơn. Phải xét c
 private long version;
 ~~~
 
-Optimistic locking hữu ích để tránh lost update khi các writer đều tuân thủ điều kiện version. Nhưng **thêm @Version vào chỉ A2 không bảo vệ khỏi A1**, vì A1 có thể UPDATE không kiểm tra/tăng row_version. Nếu yêu cầu concurrency thay đổi, hãy thiết kế quá trình nâng cấp sao cho mọi writer đang hoạt động cùng tuân thủ một cơ chế kiểm soát tương thích, hoặc dùng biện pháp bảo vệ ở DB phù hợp.
+Optimistic locking helps prevent lost updates when all writers respect the version condition. However, **adding `@Version` only in A2 does not protect against A1**, because A1 may `UPDATE` without checking or incrementing `row_version`. If concurrency requirements change, design the upgrade so all active writers follow a compatible control mechanism, or use appropriate DB-level safeguards.
 
-Việc thêm một cột version không null cho các bản ghi cũ cần khởi tạo giá trị và ràng buộc đúng thứ tự. Test cả update entity cũ, batch update và native SQL vì các câu UPDATE trực tiếp không nhất thiết tham gia cơ chế @Version của JPA.
+Adding a non-null version column for legacy records requires initializing values and constraints in the right order. Test legacy entity updates, batch updates, and native SQL because direct `UPDATE` statements do not necessarily participate in JPA's `@Version` mechanism.
 
-### Entity lifecycle, converter và fetch behavior
+### Entity Lifecycle, Converters, and Fetch Behavior
 
-Sự khác biệt giữa provider/version Hibernate, EclipseLink, JDBC driver hoặc cấu hình bytecode enhancement có thể làm thay đổi SQL, lazy loading, flush timing và cách converter xử lý null. Khi nhiều phiên bản cùng chạy, phải đối chiếu hành vi đọc/ghi và transaction dựa trên DBMS thực; không coi việc compile thành công là bằng chứng tương thích.
+Differences between Hibernate/EclipseLink provider versions, JDBC drivers, or bytecode enhancement configs can alter generated SQL, lazy loading, flush timing, and how converters handle nulls. When multiple versions run concurrently, verify read/write and transaction behavior against the real DBMS; do not treat successful compilation as proof of compatibility.
 
-## 7. Dữ liệu mới phải được phiên bản cũ hiểu
+## 7. New Data Must Be Understood by the Old Version
 
-Ngay cả khi không đổi schema, việc sửa **ngữ nghĩa** của một cột có thể gây vấn đề:
+Even without schema changes, altering the **semantics** of a column can cause issues:
 
-- Đổi đơn vị từ cents sang dollars hoặc từ milliseconds sang seconds.
-- Đổi cách biểu diễn timezone, thời gian hết hạn hoặc boolean.
-- Đổi các mã trạng thái và cách tính tổng tiền.
-- Đổi cấu trúc JSON lưu trong một cột mà V1 vẫn parse.
-- Đổi ý nghĩa của NULL, chuỗi rỗng và default.
-- Đổi chiến lược sinh ID khiến V1 giả định sai thứ tự hoặc uniqueness.
+- Changing units from cents to dollars or from milliseconds to seconds.
+- Changing timezone representation, expiration semantics, or booleans.
+- Changing status codes and total-amount calculation rules.
+- Changing JSON structure stored in a column that V1 still parses.
+- Changing the meaning of `NULL`, empty strings, and defaults.
+- Changing ID generation strategies such that V1 misassumes ordering or uniqueness.
 
-Ví dụ nếu V2 ghi tổng tiền theo đơn vị cents vào cột mà V1 hiểu là dollars, cả V1 và V2 vẫn SELECT/UPDATE được, nhưng **kết quả nghiệp vụ sai**. Với thay đổi như vậy, nên thêm cột mới có tên mang đơn vị, chuyển đổi ở ranh giới và áp dụng Expand–Migrate–Contract.
+For example, if V2 writes total amounts in cents into a column V1 interprets as dollars, both V1 and V2 still `SELECT`/`UPDATE` without errors, yet **business results are wrong**. For such changes, add a new unit-explicit column, convert at boundaries, and apply Expand–Migrate–Contract.
 
-Đối với JSON có schema riêng, có thể bổ sung trường optional mà V1 bỏ qua nếu parser được cấu hình như vậy; không được giả định mọi decoder cũ đều chấp nhận trường mới. Nếu cần thay đổi không tương thích, dùng version field trong payload hoặc cấu trúc song song và chuyển reader/writer theo giai đoạn.
+For JSON with its own schema, optional fields ignored by V1 can be added if the parser is configured accordingly; never assume every old decoder accepts new fields. If breaking changes are required, include a version field in the payload or use parallel structures and transition readers/writers in phases.
 
-## 8. Tương thích giao dịch khi V1 và V2 cạnh tranh ghi
+## 8. Transaction Compatibility When V1 and V2 Contend on Writes
 
-Hai phiên bản có thể chạy thành công từng thao tác nhưng lỗi khi thao tác đồng thời:
+Two versions may succeed individually yet fail under concurrent execution:
 
 ~~~text
 T1 (A1): SELECT stock = 10
@@ -341,57 +341,57 @@ T1 (A1): UPDATE stock = 9
 T2 (A2): UPDATE stock = 8
 ~~~
 
-Nếu cả hai thao tác đọc–sửa–ghi không kiểm soát cạnh tranh, kết quả cuối có thể không phản ánh đầy đủ các hành động đã thực hiện. Không thể giải quyết chỉ bằng việc thêm field mới hoặc thay đổi Repository.
+If both read-modify-write operations lack concurrency control, the final result may fail to reflect all executed actions. This cannot be fixed merely by adding a new field or changing a Repository.
 
-Các lựa chọn tùy yêu cầu:
+Options depending on requirements:
 
-1. **Atomic SQL update**: UPDATE inventory SET stock = stock - :amount WHERE id = :id AND stock >= :amount; kiểm tra số hàng cập nhật.
-2. **Optimistic locking**: dùng version hoặc điều kiện so sánh trước khi UPDATE; mọi writer phải tuân thủ.
-3. **Pessimistic locking**: SELECT ... FOR UPDATE hoặc LockModeType.PESSIMISTIC_WRITE; xác định thứ tự khóa, timeout và isolation.
-4. **Serialization ở cấp nghiệp vụ**: phân vùng tác vụ theo khóa, hàng đợi hoặc ownership để giảm ghi đồng thời.
+1. **Atomic SQL update**: `UPDATE inventory SET stock = stock - :amount WHERE id = :id AND stock >= :amount`; check affected row count.
+2. **Optimistic locking**: use version or compare conditions before `UPDATE`; every writer must comply.
+3. **Pessimistic locking**: `SELECT ... FOR UPDATE` or `LockModeType.PESSIMISTIC_WRITE`; define lock order, timeouts, and isolation.
+4. **Business-level serialization**: partition work by key, queue, or ownership to reduce concurrent writes.
 
-Việc chọn giải pháp phải dựa trên yêu cầu consistency. Ví dụ atomic SQL có thể tương thích giữa các phiên bản nếu V1 và V2 đều dùng cùng câu UPDATE, nhưng một phiên bản còn lưu entity managed cũ rồi flush toàn bộ bản ghi về cuối transaction có thể ghi đè thay đổi từ câu UPDATE khác. Phải kiểm tra persistence context, bulk update và lệnh flush.
+Choice of mechanism must match consistency requirements. For instance, atomic SQL can be cross-version compatible if both V1 and V2 use the same `UPDATE`, yet one version holding an older managed entity and flushing the entire row at transaction end can overwrite changes made by the other `UPDATE`. Inspect persistence contexts, bulk updates, and flush commands.
 
-### Các hiện tượng cần thử
+### Phenomena to Test
 
-| Hiện tượng | Kiểm tra thực tế |
+| Phenomenon | Practical Test |
 | --- | --- |
-| Lost update | Hai phiên bản sửa cùng một dòng và commit khác thứ tự |
-| Deadlock | Hai transaction lấy khóa theo thứ tự khác nhau |
-| Unique race | Hai instance cùng tạo bản ghi với khóa nghiệp vụ giống nhau |
-| Phantom/read skew | Truy vấn lặp giữa các transaction theo isolation hiện hành |
-| Lock wait/timeout | Migration hoặc batch làm tăng thời gian chờ ghi |
-| Write skew | Hai giao dịch riêng đều quan sát điều kiện còn đúng rồi cập nhật các dòng khác nhau |
-| Retry duplicate side effect | Một request bị retry sau khi DB commit nhưng client chưa nhận response |
+| Lost update | Two versions update the same row and commit in different orders |
+| Deadlock | Two transactions acquire locks in opposite orders |
+| Unique race | Two instances simultaneously insert records with the same business key |
+| Phantom/read skew | Repeated queries across transactions under current isolation |
+| Lock wait/timeout | Migration or batch increases write wait time |
+| Write skew | Two separate transactions observe a condition holding true and update different rows |
+| Retry duplicate side effect | A request is retried after DB commit because the client missed the response |
 
-Cần chỉ rõ isolation dùng ở production, đặc biệt sự khác biệt giữa mặc định của PostgreSQL và Oracle. Kết quả ở H2 hoặc database in-memory không đại diện đầy đủ cho hệ DBMS đang vận hành.
+Specify the isolation level used in production, especially differences between PostgreSQL and Oracle defaults. Results from H2 or in-memory databases do not fully represent the operating DBMS.
 
-## 9. Migration data khi ứng dụng vẫn ghi liên tục
+## 9. Data Migration While the Application Writes Continuously
 
-Backfill có thể chạy lâu hàng giờ với bảng lớn. Nếu migration đọc một bản ghi rồi cập nhật sau đó, dữ liệu có thể đã được A1/A2 sửa trong khoảng giữa.
+Backfills can run for hours on large tables. If a migration reads a row and updates it later, A1/A2 may have modified the data in between.
 
-Ví dụ nguy cơ:
+Example risk:
 
 ~~~text
-12:00 Migration đọc customer_note = "A"
-12:01 A1 ghi customer_note = "B"
-12:02 Migration ghi delivery_note = "A"
+12:00 Migration reads customer_note = "A"
+12:01 A1 writes customer_note = "B"
+12:02 Migration writes delivery_note = "A"
 ~~~
 
-Nếu V2 đã xem delivery_note là nguồn chuẩn, hệ thống mất cập nhật B trên đường đọc mới. Để tránh:
+If V2 already treats `delivery_note` as the source of truth, the system loses update B on the new read path. To avoid this:
 
-- Xác định cột nào là nguồn chuẩn trong từng pha.
-- Không chuyển reader sang cột mới cho đến khi mọi writer cũ đã ngừng và phần đồng bộ cuối đạt yêu cầu.
-- Dùng batch nhỏ với checkpoint tiến độ theo khóa ổn định, giới hạn thời gian transaction và theo dõi số hàng lỗi.
-- Thiết kế job idempotent để retry an toàn; phân biệt backfill, cập nhật mới và xóa dữ liệu.
-- Nếu chuyển đổi phức tạp, dùng change capture, trigger hoặc event log với thứ tự và cơ chế xử lý xung đột được thiết kế trước.
-- Đối soát kết quả bằng count, null count, checksum hoặc truy vấn so sánh theo từng nhóm; xét dữ liệu vẫn chuyển động trong lúc đo.
+- Identify which column is the source of truth in each phase.
+- Do not switch readers to the new column until all old writers have stopped and final synchronization is complete.
+- Use small batches with stable-key progress checkpoints, bound transaction duration, and monitor failed rows.
+- Design idempotent jobs for safe retries; distinguish backfill, new updates, and deletes.
+- For complex conversions, use change capture, triggers, or event logs with pre-designed ordering and conflict handling.
+- Reconcile results using counts, null counts, checksums, or group-by comparisons; account for data moving during measurement.
 
-Nếu migration cần thay đổi từng dòng theo logic application, sử dụng một worker kiểm soát rate limit, batch size, transaction và visibility thay vì bắt tất cả instance khởi động đều tự chạy. Đảm bảo có phương án tạm dừng và tiếp tục từ checkpoint.
+If migration requires row-by-row application logic, use a single worker controlling rate limits, batch size, transactions, and visibility rather than having every starting instance run it independently. Ensure pause and resume from checkpoint are supported.
 
-### SQL phát hiện chênh lệch sau khi đã đóng đường ghi cũ
+### SQL to Detect Mismatches After Closing Legacy Write Paths
 
-Ví dụ trên PostgreSQL:
+PostgreSQL example:
 
 ~~~sql
 SELECT COUNT(*) AS mismatch_count
@@ -399,106 +399,106 @@ FROM orders
 WHERE customer_note IS DISTINCT FROM delivery_note;
 ~~~
 
-IS DISTINCT FROM xử lý so sánh NULL theo cách rõ ràng trong PostgreSQL. Với Oracle, tùy phiên bản và khả năng SQL, cần dùng biểu thức tương đương hỗ trợ NULL (chẳng hạn điều kiện riêng cho cả hai trường hợp một bên NULL) hoặc công cụ đối soát trong ứng dụng; không giả định tất cả DBMS hỗ trợ cùng cú pháp.
+`IS DISTINCT FROM` handles `NULL` comparisons explicitly in PostgreSQL. On Oracle, depending on version and SQL capabilities, use an equivalent `NULL`-safe expression (such as explicit conditions for both sides being `NULL`) or application-level reconciliation tooling; do not assume all DBMSs share identical syntax.
 
-Nếu dữ liệu cần transform (ví dụ trim, normalize Unicode, chuyển đơn vị), đối soát theo **quy tắc chuyển đổi đã định nghĩa**, không bắt buộc so sánh chuỗi gốc từng byte.
+If data requires transformation (e.g., trimming, Unicode normalization, unit conversion), reconcile according to the **defined transformation rules**, rather than forcing byte-for-byte comparison with the original string.
 
-## 10. Tương thích khi phát hành tính năng mới bằng feature flag
+## 10. Compatibility When Releasing New Features via Feature Flags
 
-Feature flag giúp tách thời điểm **deploy code** khỏi thời điểm **đổi hành vi có thể tạo dữ liệu mới**.
+Feature flags separate **code deployment timing** from **enabling behavior that can produce new data**.
 
-Một quy trình:
+A workflow:
 
 ~~~text
-S2 được migrate trước
+S2 is migrated first
       |
-Deploy A2 (đọc/ghi dữ liệu cũ tương thích)
+Deploy A2 (compatible old-data read/write)
       |
-Quan sát A1 và A2 hoạt động cùng nhau
+Observe A1 and A2 operating together
       |
-100% A1 + job A1 đã dừng
+100% A1 + A1 jobs stopped
       |
-Hoàn thành backfill/đối soát
+Complete backfill/reconciliation
       |
-Bật đọc mới -> bật ghi dữ liệu mới nếu contract cho phép
+Enable new read -> enable new data writes if contract allows
       |
-Theo dõi -> bỏ đường cũ ở release sau
+Monitor -> drop old path in subsequent release
 ~~~
 
-Các flag thường gặp:
+Common flags:
 
-- read_new_column: chọn dữ liệu từ cột mới sau khi đủ điều kiện.
-- emit_new_status: bật việc ghi thêm giá trị enum mới.
-- use_new_query: chuyển truy vấn sang chiến lược mới.
-- require_new_field: áp dụng validation mới khi mọi writer đã nâng cấp.
+- `read_new_column`: read data from the new column once conditions are met.
+- `emit_new_status`: enable writing new enum values.
+- `use_new_query`: switch queries to the new strategy.
+- `require_new_field`: enforce new validation once all writers are upgraded.
 
-Không nên dùng flag như giải pháp duy nhất cho một migration không tương thích. Nếu nhiều instance có trạng thái flag khác nhau, phải kiểm tra **khả năng cùng tồn tại của chính các trạng thái flag đó**. Cần xét cả độ trễ cập nhật cấu hình và việc rollback flag khi dữ liệu mới đã được ghi.
+Do not treat flags as a standalone fix for an incompatible migration. If different instances hold different flag states, test **coexistence of those flag states themselves**. Account for config propagation lag and flag rollback after new data has already been written.
 
-## 11. Kiểm tra background job, cache và message
+## 11. Checking Background Jobs, Caches, and Messages
 
-### Background job và consumer
+### Background Jobs and Consumers
 
-Một lỗi vận hành thường gặp là đã nâng HTTP API lên V2 nhưng vẫn còn:
+A frequent operational mistake is upgrading the HTTP API to V2 while leaving:
 
-- scheduled task V1 chạy trên pod chưa bị dừng;
-- consumer V1 chưa được nâng hoặc vẫn tiêu thụ message mới;
-- batch V1 chạy theo lịch hàng đêm;
-- ETL/reporting query tham chiếu cột cũ;
-- công cụ quản trị bên ngoài ghi trực tiếp vào bảng.
+- V1 scheduled tasks running on un-terminated pods;
+- V1 consumers not yet upgraded or still consuming new messages;
+- V1 nightly batch jobs;
+- ETL/reporting queries referencing old columns;
+- external admin tools writing directly to tables.
 
-Mọi thành phần này đều là **writer/reader có thể tạo phụ thuộc tương thích**. Trước Contract, inventory cần bao gồm cả job và truy vấn ngoài service chính.
+All of these components are **writers/readers capable of creating compatibility dependencies**. Before Contract, inventory must cover jobs and queries outside the main service.
 
-### Cache cấp ứng dụng và second-level cache của JPA
+### Application-Level Caches and JPA Second-Level Cache
 
-Nếu V1/V2 dùng chung cache keys, Redis keys hoặc Hibernate second-level cache, đổi format object, serializer hay region name có thể khiến phiên bản cũ không deserialize được. Hai phiên bản Hibernate khác nhau cũng có thể không được hỗ trợ cùng chia sẻ cơ chế cache nội bộ.
+If V1/V2 share cache keys, Redis keys, or Hibernate second-level cache, changing object formats, serializers, or region names can prevent the old version from deserializing entries. Different Hibernate versions may also not support sharing internal cache formats together.
 
-Giải pháp là xác định hợp đồng cache, version key/prefix hoặc tách region khi định dạng không tương thích, bảo đảm TTL/invalidation và quan sát miss rate. Một bản ghi đã update trên DB nhưng còn cache cũ có thể làm kiểm thử chỉ trên JPA Repository đánh giá sai.
+The solution is defining cache contracts, versioning keys/prefixes or separating regions when formats are incompatible, ensuring TTL/invalidation, and monitoring miss rates. A row updated in the DB while stale in cache can mislead tests that check only via JPA Repositories.
 
-### Message, event và outbox
+### Messages, Events, and Outbox
 
-Sự kiện CustomerUpdated do V2 phát ra có thể được consumer V1 đọc. Cần đánh giá cùng các vấn đề data compatibility: field mới, enum mới, thay đổi ý nghĩa, serialization và khả năng retry.
+A `CustomerUpdated` event emitted by V2 may be read by a V1 consumer. Evaluate the same data compatibility issues: new fields, new enums, changed semantics, serialization, and retry behavior.
 
-Outbox giúp gắn ghi bản ghi nghiệp vụ và ghi sự kiện vào cùng transaction DB, nhưng **không tự tạo tương thích schema message**. Trong quá trình rolling release, publisher và consumer cần chấp nhận các phiên bản sự kiện cùng tồn tại, có idempotency key và quy tắc xử lý trùng.
+Outbox ties business record writes and event writes into the same DB transaction, yet **does not automatically provide message schema compatibility**. During a rolling release, publishers and consumers must tolerate coexisting event versions, carry idempotency keys, and define duplicate-handling rules.
 
-## 12. Lập kiểm thử tương thích thực tế
+## 12. Building Realistic Compatibility Tests
 
-Nên có môi trường kiểm thử chạy **đồng thời** binary A1 và A2 trên cùng một database đã áp dụng S2. Dùng database cùng loại và phiên bản chính với production; Testcontainers hỗ trợ nhiều trường hợp cho integration test, nhưng kiểm thử online DDL hoặc môi trường Oracle thực có thể cần hạ tầng riêng.
+Have a test environment running binaries A1 and A2 **concurrently** against the same database with S2 applied. Use the same database engine and major version as production; Testcontainers covers many integration test cases, though testing online DDL or real Oracle environments may require dedicated infrastructure.
 
-### Bộ test tối thiểu
+### Minimum Test Suite
 
-1. **Baseline:** A1 trên S1 đọc/ghi bình thường.
-2. **Schema expand:** áp dụng S2 khi A1 đang hoạt động; tiếp tục chạy các đường ghi, truy vấn, background job A1.
-3. **New app with legacy data:** A2 trên S2 phải đọc/ghi được bản ghi tạo bởi A1.
-4. **Old app with new writes:** sau khi A2 ghi, A1 phải xử lý được mọi dữ liệu nằm trong phạm vi hỗ trợ.
-5. **Concurrent mixed writes:** A1/A2 cùng update các dòng quan trọng; kiểm tra transaction, lock, uniqueness, retry và event.
-6. **Backfill while live:** thêm dữ liệu và cập nhật giữa các batch; dừng/chạy lại backfill; kiểm tra không mất cập nhật.
-7. **Rollback:** đưa traffic về A1 với S2 và dữ liệu đã ghi bởi A2; đo lỗi và side effect.
-8. **Contract gate:** xác minh bằng telemetry rằng không còn query, service, job hay rollback path dùng schema cũ trước khi xóa.
+1. **Baseline:** A1 on S1 reads/writes normally.
+2. **Schema expand:** apply S2 while A1 is active; continue running A1 write paths, queries, and background jobs.
+3. **New app with legacy data:** A2 on S2 reads/writes records created by A1.
+4. **Old app with new writes:** after A2 writes, A1 handles all data within the supported scope.
+5. **Concurrent mixed writes:** A1/A2 concurrently update critical rows; verify transactions, locks, uniqueness, retries, and events.
+6. **Backfill while live:** insert and update records between batches; stop/resume backfill; verify no lost updates.
+7. **Rollback:** shift traffic back to A1 against S2 and A2-written data; measure errors and side effects.
+8. **Contract gate:** verify via telemetry that no queries, services, jobs, or rollback paths use the old schema before dropping it.
 
-Ví dụ một kịch bản test mức hệ thống:
+Example system-level test scenario:
 
 ~~~text
 Arrange:
-  - Khởi động database S1 và App A1
-  - Tạo order #101 với customer_note = "old"
+  - Start database S1 and App A1
+  - Create order #101 with customer_note = "old"
 Act:
-  - Chạy migration Expand sang S2 trong lúc A1 vẫn hoạt động
-  - Khởi động A2 cạnh A1
-  - Gửi update qua A1: customer_note = "from-v1"
-  - Đọc qua A2, phải nhìn thấy "from-v1"
-  - Gửi update qua A2: customer_note = "from-v2"
-  - Đọc qua A1, phải nhìn thấy "from-v2"
-  - Dừng A1, chạy backfill cuối, bật read_new_column
+  - Run Expand migration to S2 while A1 remains active
+  - Start A2 alongside A1
+  - Send update via A1: customer_note = "from-v1"
+  - Read via A2, must observe "from-v1"
+  - Send update via A2: customer_note = "from-v2"
+  - Read via A1, must observe "from-v2"
+  - Stop A1, run final backfill, enable read_new_column
 Assert:
-  - Không có lỗi SQL thiếu cột hoặc deserialize
-  - Không có trạng thái ghi chú bị lùi do backfill
-  - Dữ liệu và thứ tự event đúng hợp đồng
-  - Phân tích các request lỗi và lock/timeout
+  - No missing-column SQL errors or deserialization errors
+  - No note states regressed by backfill
+  - Data and event ordering match contract
+  - Inspect failed requests and locks/timeouts
 ~~~
 
-Đây là kịch bản phối hợp nhiều service, không thể thay bằng unit test mock Repository.
+This is a multi-service coordination scenario and cannot be replaced by unit tests mocking Repositories.
 
-### Một mẫu test JPA hẹp để nhận diện lỗi entity
+### Narrow JPA Test Pattern to Catch Entity Errors
 
 ~~~java
 @DataJpaTest
@@ -523,107 +523,107 @@ class OrderJpaMappingTest {
 }
 ~~~
 
-Ví dụ dùng Spring Boot test API và giả định các phương thức accessor, ID assignment, entity mapping đã được khai báo phù hợp với ứng dụng. @DataJpaTest cần được cấu hình sử dụng DBMS mục tiêu nếu muốn kiểm tra hành vi vendor. Test này chỉ xác nhận một đường mapping ở một phiên bản; bộ test hỗn hợp A1/A2 ở trên mới kiểm tra khả năng vận hành nhiều phiên bản cùng lúc.
+This example uses the Spring Boot test API and assumes accessors, ID assignment, and entity mappings are declared consistently with the application. `@DataJpaTest` must be configured to use the target DBMS when testing vendor behavior. This test only verifies one mapping path in one version; the mixed A1/A2 suite above verifies concurrent multi-version operation.
 
-### Ma trận kiểm thử theo hướng đọc/ghi
+### Read/Write Directional Test Matrix
 
-| Writer | Reader | Trường hợp kiểm thử |
+| Writer | Reader | Test Case |
 | --- | --- | --- |
-| A1 | A1 | Không thoái lui nghiệp vụ cũ |
-| A1 | A2 | A2 hiểu dữ liệu lịch sử và cập nhật mới từ A1 |
-| A2 | A1 | A1 không lỗi khi đọc dữ liệu A2 tạo |
-| A2 | A2 | Tính năng mới đúng sau migration |
-| Backfill | A1/A2 | Job không làm hỏng dữ liệu đang được cập nhật |
-| A1 và A2 | A1/A2 | Concurrency, uniqueness, optimistic/pessimistic locking |
-| A2 trước rollback | A1 sau rollback | Dữ liệu và trạng thái mới không khiến A1 mất khả năng phục vụ |
+| A1 | A1 | No regression in legacy business logic |
+| A1 | A2 | A2 understands historical data and new updates from A1 |
+| A2 | A1 | A1 does not fail when reading data created by A2 |
+| A2 | A2 | New features work properly after migration |
+| Backfill | A1/A2 | Job does not corrupt data being concurrently updated |
+| A1 and A2 | A1/A2 | Concurrency, uniqueness, optimistic/pessimistic locking |
+| A2 before rollback | A1 after rollback | New data and state do not incapacitate A1 |
 
-Khi có nhiều DBMS được hỗ trợ, lặp lại các kiểm thử quan trọng theo từng DBMS/dialect; test trên H2 không xác nhận được concurrency, schema lock hoặc SQL dialect của PostgreSQL/Oracle.
+When supporting multiple DBMSs, repeat critical tests per DBMS/dialect; H2 tests cannot confirm PostgreSQL/Oracle concurrency, schema locking, or SQL dialect behavior.
 
-## 13. Cổng kiểm tra trước khi triển khai
+## 13. Pre-Deployment Verification Gates
 
-Cần định nghĩa **điều kiện đạt** ở mỗi điểm chuyển giai đoạn, thay vì chỉ dựa vào việc migration tool chạy thành công.
+Define **pass criteria** at each phase transition rather than relying solely on the migration tool exiting successfully.
 
-### Trước Expand
+### Before Expand
 
-- Đã có danh sách các phiên bản ứng dụng và job còn hoạt động, cùng thời gian rolling/rollback dự kiến.
-- Đã liệt kê các câu truy vấn native SQL, entity mapping, job ETL và schema object bị ảnh hưởng.
-- Migration có bước chạy xác định, quyền truy cập phù hợp và phương án xử lý lỗi.
-- Đã đánh giá lock, kích thước bảng, thời gian backfill và cách quan sát database.
-- Đã xác nhận A1 chạy được trên schema mở rộng trong thử nghiệm.
+- Inventory of active application versions and jobs, plus expected rolling/rollback window.
+- List of affected native SQL queries, entity mappings, ETL jobs, and schema objects.
+- Migration has deterministic execution steps, proper privileges, and an error-handling plan.
+- Locks, table size, backfill duration, and database observability have been evaluated.
+- A1 confirmed running against the expanded schema in testing.
 
-### Trước bật hành vi mới
+### Before Enabling New Behavior
 
-- Tất cả reader/writer còn hoạt động tương thích với định dạng và giá trị mà hành vi mới có thể tạo ra.
-- Backfill hoàn tất theo tiêu chí đã định nghĩa; chênh lệch dữ liệu còn lại đã được xử lý.
-- Đã kiểm tra traffic qua A1/A2 đồng thời và lỗi xử lý transaction/event.
-- Có thể tắt feature flag mà không vi phạm nghĩa dữ liệu hoặc đã xác định giới hạn rollback.
+- All active readers/writers are compatible with formats and values the new behavior can produce.
+- Backfill complete per defined criteria; remaining data discrepancies resolved.
+- Concurrent A1/A2 traffic and transaction/event error handling verified.
+- Feature flag can be disabled without violating data semantics, or rollback limits are defined.
 
-### Trước Contract
+### Before Contract
 
-- Không còn instance, consumer, batch hoặc ứng dụng bên ngoài cần schema cũ.
-- Cửa sổ rollback về A1 đã đóng, hoặc có kế hoạch phục hồi dữ liệu/schema được kiểm chứng.
-- Metrics/logs cho thấy đường truy vấn cũ không còn được sử dụng qua một khoảng quan sát phù hợp.
-- Đã có bản sao lưu và phương án restore; thời gian khôi phục thỏa mục tiêu vận hành.
-- Đã thử migration phá tương thích trên dữ liệu có quy mô và phân bố gần production.
+- No instances, consumers, batches, or external apps require the old schema.
+- Rollback window to A1 has closed, or a verified data/schema recovery plan exists.
+- Metrics/logs show legacy query paths have had zero usage over an appropriate observation period.
+- Backups and restore procedures exist; recovery time meets operational targets.
+- Breaking migrations tested on data with production-like scale and distribution.
 
-Contract nên là một thay đổi rõ ràng với tiêu chí triển khai riêng, thường ở bản phát hành tiếp theo.
+Contract should be an explicit change with its own deployment criteria, usually in a subsequent release.
 
-## 14. Quan sát thực tế trong lúc rolling deployment
+## 14. Real-Time Observability During Rolling Deployment
 
-Các dấu hiệu nên theo dõi theo **app_version** và **schema/migration version** nếu hệ thống có nhãn:
+Signals to track broken down by **app_version** and **schema/migration version** where tagged:
 
-| Nhóm quan sát | Tín hiệu |
+| Observation Group | Signal |
 | --- | --- |
-| SQL/JPA | SQLGrammarException, lỗi missing column/table, mapping/conversion exception |
-| Giao dịch | deadlock, serialization failure, optimistic lock conflict, transaction timeout |
-| Hiệu năng | p95/p99 DB latency, số connection chờ, thời gian giữ lock, slow query |
-| Dữ liệu | số dòng chưa backfill, mismatch giữa cột cũ/mới, dữ liệu null bất thường |
-| Ghi | unique constraint violation, foreign key violation, conflict/retry rate |
-| Xử lý nền | consumer lag, retry/dead-letter message, job chạy từ phiên bản cũ |
-| Triển khai | tỷ lệ instance A1/A2, tỷ lệ traffic theo version, thời gian kết thúc job cũ |
+| SQL/JPA | `SQLGrammarException`, missing column/table errors, mapping/conversion exceptions |
+| Transactions | Deadlocks, serialization failures, optimistic lock conflicts, transaction timeouts |
+| Performance | DB latency p95/p99, waiting connections, lock hold durations, slow queries |
+| Data | Un-backfilled row count, mismatch between old/new columns, unexpected nulls |
+| Writes | Unique constraint violations, foreign key violations, conflict/retry rates |
+| Background | Consumer lag, retried/dead-letter messages, jobs running from old versions |
+| Deployment | A1/A2 instance ratio, traffic share by version, old job completion time |
 
-Nên đo trên cùng một khoảng thời gian trước/sau thay đổi, kết hợp log và distributed tracing để thấy lỗi đến từ version nào. Một metric tổng hợp có thể che giấu việc A2 lỗi 100% nhưng mới nhận 1% traffic.
+Measure over matching windows before and after changes, combining logs with distributed tracing to pinpoint which version originates errors. Aggregated metrics can hide 100% failure rate on A2 when it receives only 1% of traffic.
 
-Khi phát hiện sai lệch, dừng rollout và phân loại lỗi:
+When anomalies appear, halt rollout and classify the error:
 
-- **Code lỗi nhưng schema vẫn tương thích:** có thể quay traffic về A1 nếu A1 hiểu dữ liệu A2 đã ghi.
-- **Dữ liệu mới không tương thích với A1:** rollback binary đơn thuần có thể làm tình hình xấu hơn; cần tắt đường tạo dữ liệu mới và thực hiện kế hoạch phục hồi/đồng bộ.
-- **DDL phá tương thích đã chạy:** rollback code không khôi phục cột hay dữ liệu bị xóa; phải theo kế hoạch migration phục hồi đã được chuẩn bị, nếu khả thi.
+- **Code bug with compatible schema:** shift traffic back to A1 if A1 understands A2-written data.
+- **New data incompatible with A1:** simple binary rollback may worsen the situation; disable the new-data-creation path and execute the recovery/sync plan.
+- **Breaking DDL already executed:** code rollback will not restore dropped columns or data; follow the prepared recovery migration plan, if feasible.
 
-## 15. Các trường hợp đặc biệt trong vận hành
+## 15. Special Operational Cases
 
-### Deploy nhiều vùng hoặc nhiều cụm
+### Multi-Region or Multi-Cluster Deployments
 
-Blue-green deployment không đảm bảo hai môi trường tách biệt nếu vẫn dùng cùng DB. Một cụm xanh đã chạy A2 có thể phát sinh trạng thái mà cụm lam A1 không đọc được. Cần xem mọi môi trường chia sẻ nguồn dữ liệu như các version writer/reader trong cùng ma trận.
+Blue-green deployment does not isolate two environments if they share the same DB. A green cluster running A2 can create state that a blue A1 cluster cannot read. Treat every environment sharing a data source as versioned writers/readers within the same matrix.
 
-### Replica và độ trễ replication
+### Replicas and Replication Lag
 
-Nếu hệ thống đọc từ read replica, cần xét replica đã áp dụng schema migration và dữ liệu mới đến đâu. Một instance A2 ghi primary rồi lập tức đọc replica có thể thấy dữ liệu cũ. Cần xác định read-your-writes, routing và giới hạn lag; migration công cụ chỉ báo thành công trên primary chưa chứng minh mọi đường đọc đã sẵn sàng.
+When reading from read replicas, consider how far the replica has applied schema migrations and new data. An A2 instance writing to primary and immediately reading from a replica may observe stale data. Define read-your-writes policies, routing, and lag bounds; a migration tool reporting success on primary does not prove all read paths are ready.
 
-### Long-running transaction và connection pool
+### Long-Running Transactions and Connection Pools
 
-Transaction kéo dài có thể giữ snapshot/lock hoặc tiếp tục dùng prepared statement/schema metadata đã cache trong connection. Khi thay schema lớn, cần đánh giá thời gian giao dịch, cache prepared statement, việc recycle connection và restart job phù hợp. Không dựa vào việc tất cả request HTTP đã kết thúc để kết luận worker và transaction nền đã dừng.
+Long-lived transactions can hold snapshots/locks or keep using cached prepared statements/schema metadata on connections. During major schema changes, evaluate transaction durations, prepared statement caches, connection recycling, and appropriate job restarts. Do not rely on all HTTP requests finishing to conclude background workers and transactions have stopped.
 
-### Sequence và chiến lược sinh khóa
+### Sequences and Key Generation Strategies
 
-Khi đổi @GeneratedValue(strategy = ...), sequence allocationSize hay table generator, V1 và V2 có thể cấp ID theo các quy tắc khác nhau. Cần kiểm tra uniqueness và vùng giá trị của mọi writer. Một batch V2 dùng pooled sequence không bảo đảm tương thích nếu V1 tự tính ID theo MAX(id) + 1 hoặc một generator cũ dùng sequence khác.
+When changing `@GeneratedValue(strategy = ...)`, sequence `allocationSize`, or table generators, V1 and V2 may allocate IDs under different rules. Verify uniqueness and ID ranges across all writers. A V2 batch using a pooled sequence is not guaranteed compatible if V1 computes IDs via `MAX(id) + 1` or an older generator uses another sequence.
 
-### Thay đổi version của Hibernate
+### Upgrading Hibernate Versions
 
-Nâng Hibernate/JPA provider có thể thay SQL được sinh, tên alias, xử lý batch, kiểu JSON/time hoặc default naming strategy. Trong quá trình rolling upgrade, V1 và V2 dùng hai provider version với cùng schema; vì thế cần kiểm tra mapping, SQL chạy thực tế và data compatibility tương tự như khi đổi ứng dụng.
+Upgrading Hibernate/JPA providers can alter generated SQL, alias names, batching, JSON/time types, or default naming strategies. During a rolling upgrade, V1 and V2 run two provider versions against the same schema; therefore test mappings, executed SQL, and data compatibility just as with an application change.
 
-## 16. Quy trình áp dụng cho một thay đổi mới
+## 16. Applying the Process to a New Change
 
-Ví dụ đội phát triển muốn thêm cột normalized_email và sau đó chuyển unique constraint từ email sang normalized_email:
+Suppose the development team wants to add a `normalized_email` column and later move the unique constraint from `email` to `normalized_email`:
 
-1. **Định nghĩa yêu cầu:** quy tắc normalize email, độ dài, xử lý null, collation và tính duy nhất có khác email cũ không?
-2. **Inventory:** xác định API, batch, report, consumer và mọi phiên bản còn ghi email.
-3. **Expand:** thêm normalized_email nullable, chưa áp UNIQUE mới nếu dữ liệu lịch sử còn trùng theo quy tắc normalize.
-4. **Deploy reader/writer tương thích:** mọi phiên bản đang hoạt động tiếp tục truy cập email cũ; bản mới có thể shadow-write normalized_email và ghi log chênh lệch.
-5. **Backfill:** tính normalized_email theo batch, xác định trùng và xử lý ngoại lệ có chủ đích.
-6. **Đóng đường ghi cũ:** nâng hết writer; chạy đồng bộ cuối để normalized_email không bỏ sót cập nhật.
-7. **Bật hành vi mới:** chuyển các truy vấn/validation sang normalized_email, có cơ chế theo dõi race/unique conflict.
-8. **Siết constraint:** chỉ khi dữ liệu và mọi writer bảo đảm quy tắc mới; kiểm soát đặc điểm lock của DBMS.
-9. **Contract:** bỏ logic và chỉ mục cũ sau khi hết cửa sổ rollback và tất cả downstream đã đổi.
+1. **Define requirements:** email normalization rules, length, null handling, collation, and whether uniqueness differs from old `email`.
+2. **Inventory:** identify APIs, batches, reports, consumers, and all versions still writing `email`.
+3. **Expand:** add nullable `normalized_email`, defer applying the new `UNIQUE` constraint if historical data contains duplicates under normalization rules.
+4. **Deploy compatible readers/writers:** all active versions continue accessing old `email`; new version can shadow-write `normalized_email` and log discrepancies.
+5. **Backfill:** compute `normalized_email` in batches, detect duplicates, and resolve exceptions deliberately.
+6. **Close legacy write paths:** upgrade all writers; run final sync so `normalized_email` misses no updates.
+7. **Enable new behavior:** switch queries/validations to `normalized_email`, monitoring race/unique conflicts.
+8. **Tighten constraints:** only once data and all writers guarantee the new rule; manage DBMS locking characteristics.
+9. **Contract:** drop legacy logic and indexes after the rollback window closes and all downstream consumers have switched.
 
-Điểm quan trọng là **tính tương thích phải được đo bằng các tổ hợp phiên bản thực sự tồn tại trong thời gian triển khai**, gồm cả dữ liệu, transaction và các công việc nền. Với JPA, entity mapping chạy đúng trên schema mới chỉ là bước đầu; thay đổi chỉ an toàn khi phiên bản cũ và mới có thể cùng đọc/ghi mà vẫn bảo toàn ý nghĩa nghiệp vụ, và việc bỏ hợp đồng cũ diễn ra sau một cổng xác minh riêng.
+The crucial point is that **compatibility must be verified across the version combinations that actually coexist during deployment**, including data, transactions, and background tasks. With JPA, entity mappings working on a new schema are only the starting step; a change is safe only when old and new versions can concurrently read and write while preserving business meaning, and legacy contracts are removed only behind an explicit verification gate.

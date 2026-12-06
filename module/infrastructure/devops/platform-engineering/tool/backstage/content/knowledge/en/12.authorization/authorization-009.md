@@ -1,49 +1,49 @@
-# Kiểm tra plugin đã thực thi quyền ở backend và giới hạn bảo vệ giao diện
+# Verifying Backend Plugin Enforcement and Frontend UI Gating Limits
 
-## 1. Vì sao phải kiểm tra cả backend lẫn giao diện?
+## 1. Why Check Both Backend and Frontend?
 
-Trong module **DEVOPS_BACKSTAGE**, Backstage tập hợp Software Catalog, Software Templates, TechDocs và các công cụ DevOps vào một developer portal. Người dùng có thể xem thông tin dịch vụ, đăng ký entity, chạy template tạo repository, xem tài liệu hoặc gọi API của plugin. Mỗi hành động có thể cần một mức quyền khác nhau tùy người dùng, nhóm sở hữu và tài nguyên được truy cập.
+In the **DEVOPS_BACKSTAGE** module, Backstage brings together Software Catalog, Software Templates, TechDocs, and DevOps tools into a single developer portal. Users can view service details, register entities, run templates to create repositories, read documentation, or call plugin APIs. Each action may require a different level of access depending on the user, owning group, and target resource.
 
-Một giao diện ẩn nút **Create** hoặc không hiển thị trang **Catalog Import** chưa chứng minh thao tác đó được bảo vệ. Người dùng vẫn có thể gửi HTTP request trực tiếp tới backend bằng curl, Postman hoặc một script. Nếu route backend không kiểm tra quyền, request có thể thực hiện được dù nút đã bị ẩn.
+A UI hiding a **Create** button or omitting the **Catalog Import** page does not prove the operation is protected. Users can still send HTTP requests directly to the backend using `curl`, Postman, or a script. If the backend route does not check permissions, the request can still succeed even though the button is hidden.
 
-Backstage Permission Framework tách hai trách nhiệm:
+Backstage's Permission Framework separates two responsibilities:
 
-- **Policy quyết định:** một policy tập trung đánh giá user, permission và resource rồi trả về `ALLOW`, `DENY` hoặc `CONDITIONAL`.
-- **Plugin thực thi:** backend plugin phải hỏi Permission Service và áp dụng quyết định trước khi đọc, tạo, sửa hoặc xóa dữ liệu.
+- **Policy decides:** a central policy evaluates the user, permission, and resource, then returns `ALLOW`, `DENY`, or `CONDITIONAL`.
+- **Plugin enforces:** the backend plugin must query the Permission Service and apply the decision before reading, creating, editing, or deleting data.
 
-Frontend có thể dùng permission decision để ẩn/hiện route, disable button hoặc giải thích vì sao người dùng không thể thao tác. Đây là lớp cải thiện trải nghiệm và giảm thao tác vô ích; backend vẫn phải bảo vệ mọi API có tác động.
+The frontend can use permission decisions to show/hide routes, disable buttons, or explain why a user cannot perform an action. This layer improves UX and reduces wasted actions; the backend must still protect every impactful API.
 
-Mục tiêu bài học:
+Lesson objectives:
 
-- Phân biệt authentication, authorization và enforcement.
-- Hiểu Permission, Policy, Resource, Rule, Condition và Conditional Decision.
-- Khai báo basic/resource permissions cho plugin.
-- Đăng ký permission bằng Permissions Registry.
-- Thực thi quyền ở backend bằng `PermissionsService` và `HttpAuthService`.
-- Áp dụng conditional decisions vào truy vấn dữ liệu.
-- Dùng `usePermission` và `RequirePermission` để giới hạn giao diện.
-- Kiểm tra route bằng request trực tiếp, không chỉ dựa vào UI.
+- Distinguish authentication, authorization, and enforcement.
+- Understand Permission, Policy, Resource, Rule, Condition, and Conditional Decision.
+- Declare basic/resource permissions for plugins.
+- Register permissions via the Permissions Registry.
+- Enforce permissions on the backend using `PermissionsService` and `HttpAuthService`.
+- Apply conditional decisions to data queries.
+- Use `usePermission` and `RequirePermission` to gate the UI.
+- Verify routes with direct requests rather than relying solely on the UI.
 
-## 2. Authentication, authorization và enforcement
+## 2. Authentication, Authorization, and Enforcement
 
-Ba bước thường bị nhầm lẫn:
+Three steps are often confused:
 
-| Khái niệm | Câu hỏi | Ví dụ |
+| Concept | Question | Example |
 | --- | --- | --- |
-| Authentication | Người gọi là ai? | Jane đăng nhập bằng OIDC và được ánh xạ thành `user:default/jane-doe` |
-| Authorization | Người đó được phép làm gì? | Jane có được tạo Component trong Catalog không? |
-| Enforcement | Quyết định được áp dụng ở đâu? | Catalog backend từ chối `POST /entities` khi policy trả DENY |
+| Authentication | Who is the caller? | Jane signs in via OIDC and is mapped to `user:default/jane-doe` |
+| Authorization | What is that person allowed to do? | Is Jane allowed to create Components in the Catalog? |
+| Enforcement | Where is the decision applied? | Catalog backend rejects `POST /entities` when the policy returns `DENY` |
 
-Authentication cung cấp principal và credentials. Authorization đánh giá permission của principal. Enforcement là bước route/service thực sự chặn hoặc cho phép hành động.
+Authentication provides the principal and credentials. Authorization evaluates the principal's permissions. Enforcement is the step where the route/service actually blocks or allows the action.
 
-Trong Backstage Permission Framework:
+In the Backstage Permission Framework:
 
-1. Người dùng hoặc client gửi request tới plugin.
-2. Backend plugin lấy credentials từ request bằng Http Auth Service.
-3. Plugin gửi permission request tới Permission Service.
-4. Permission backend chuyển yêu cầu tới policy đang hoạt động.
-5. Policy trả quyết định.
-6. Plugin thực thi hoặc từ chối hành động; với quyết định có điều kiện, plugin phải áp điều kiện lên resource/query.
+1. The user or client sends a request to the plugin.
+2. The backend plugin extracts credentials from the request via the Http Auth Service.
+3. The plugin sends a permission request to the Permission Service.
+4. The permission backend forwards the request to the active policy.
+5. The policy returns a decision.
+6. The plugin executes or rejects the action; for conditional decisions, the plugin must apply conditions to the resource/query.
 
 ~~~mermaid
 sequenceDiagram
@@ -78,69 +78,69 @@ sequenceDiagram
     end
 ~~~
 
-Policy chịu trách nhiệm đưa ra quyết định; plugin chịu trách nhiệm thực thi quyết định đó. Nếu plugin không tích hợp Permission Framework hoặc route bỏ qua bước authorize, policy không tự động bảo vệ route ấy. <Link ref="turn355763view3" title="Backstage Permission concepts"/> mô tả rõ ranh giới giữa policy decision và plugin enforcement.
+The policy is responsible for making the decision; the plugin is responsible for enforcing that decision. If a plugin has not integrated the Permission Framework or a route skips the authorize step, the policy does not automatically protect that route. <Link ref="turn355763view3" title="Backstage Permission concepts"/> clearly describes the boundary between policy decision and plugin enforcement.
 
-## 3. Permission Framework gồm những thành phần nào?
+## 3. What Components Make Up the Permission Framework?
 
-| Thành phần | Vai trò | Ví dụ |
+| Component | Role | Example |
 | --- | --- | --- |
-| Permission | Định danh hành động cần kiểm soát | `catalog.entity.create`, `todo.create` |
-| Policy | Quyết định cho phép hay từ chối | Chỉ nhóm Platform được tạo entity |
-| Principal/User | Chủ thể thực hiện hành động | User hoặc service |
-| Resource | Đối tượng mà permission áp dụng | Catalog entity, Todo item |
-| Rule | Điều kiện có thể đánh giá trên resource | User là owner của entity |
-| Condition | Rule đã gắn tham số cụ thể | Entity có owner thuộc Group của user |
-| Decision | Kết quả policy | ALLOW, DENY, CONDITIONAL |
-| Permission Service | API backend plugin gọi để authorize | `coreServices.permissions` |
-| Permissions Registry | Nơi plugin đăng ký permission/resource/rules | `coreServices.permissionsRegistry` |
+| Permission | Identifies an action to control | `catalog.entity.create`, `todo.create` |
+| Policy | Decides whether to allow or deny | Only the Platform group can create entities |
+| Principal/User | Subject performing the action | User or service |
+| Resource | Object the permission applies to | Catalog entity, Todo item |
+| Rule | Condition evaluable on a resource | User is the entity owner |
+| Condition | Rule bound with specific parameters | Entity owner belongs to user's Group |
+| Decision | Policy result | `ALLOW`, `DENY`, `CONDITIONAL` |
+| Permission Service | API backend plugins call to authorize | `coreServices.permissions` |
+| Permissions Registry | Where plugins register permissions/resources/rules | `coreServices.permissionsRegistry` |
 
-Policy có thể triển khai theo RBAC (dựa trên vai trò/nhóm), ABAC (dựa trên thuộc tính), quan hệ sở hữu hoặc tích hợp với hệ thống authorization bên ngoài. Permission Framework không bắt buộc tổ chức dùng một mô hình duy nhất; plugin khai báo hành động, còn policy quyết định cách cấp quyền.
+Policies can implement RBAC (role/group-based), ABAC (attribute-based), ownership relationships, or integrate with external authorization systems. The Permission Framework does not force organizations into a single model; plugins declare actions, and policies decide how access is granted.
 
-### 3.1. Basic permission
+### 3.1. Basic Permission
 
-Basic permission áp dụng cho hành động không cần đánh giá một resource cụ thể. Ví dụ:
+Basic permissions apply to actions that do not need to evaluate a specific resource. For example:
 
-- `todo.create`: tạo một Todo mới.
-- `catalog.entity.create`: tạo entity mới.
-- `scaffolder.template.execute`: bắt đầu thực thi một template (tùy permission mà plugin cung cấp).
+- `todo.create`: create a new Todo.
+- `catalog.entity.create`: create a new entity.
+- `scaffolder.template.execute`: start executing a template (depending on permissions provided by the plugin).
 
-Kết quả là quyết định cuối cùng:
+The result is a definitive decision:
 
-- `ALLOW`: được phép.
-- `DENY`: bị từ chối.
+- `ALLOW`: permitted.
+- `DENY`: denied.
 
-Không cần trả conditional decision vì chưa có resource cụ thể để lọc.
+No conditional decision is needed because there is no specific resource yet to filter.
 
-### 3.2. Resource permission
+### 3.2. Resource Permission
 
-Resource permission áp dụng khi quyền phụ thuộc vào một resource:
+Resource permissions apply when access depends on a resource:
 
-- Đọc một Catalog entity.
-- Sửa một Todo do chính mình tạo.
-- Xóa một cấu hình thuộc System mà user sở hữu.
+- Reading a Catalog entity.
+- Editing a Todo created by oneself.
+- Deleting a configuration belonging to a System owned by the user.
 
-Policy có thể trả:
+The policy can return:
 
-- `ALLOW`: được phép trên mọi resource thuộc request.
-- `DENY`: không được phép.
-- `CONDITIONAL`: chỉ được phép trên những resource thỏa điều kiện.
+- `ALLOW`: permitted on all resources in the request.
+- `DENY`: not permitted.
+- `CONDITIONAL`: permitted only on resources satisfying the conditions.
 
-Ví dụ, một user chỉ được đọc Todo do mình tạo. Policy không cần tải tất cả Todo rồi tự lọc; nó có thể trả condition `createdBy = currentUser`, để plugin chuyển thành database query.
+For example, a user may only read Todos they created. The policy does not need to load all Todos and filter them itself; it can return the condition `createdBy = currentUser` so the plugin translates it into a database query.
 
-### 3.3. Condition và rule
+### 3.3. Condition and Rule
 
-Rule định nghĩa cách kiểm tra resource và cách chuyển điều kiện sang truy vấn dữ liệu:
+A rule defines how to check a resource and how to translate the condition into a data query:
 
-- `apply(resource, params)`: kiểm tra một resource đã có trong bộ nhớ.
-- `toQuery(params)`: chuyển cùng điều kiện thành bộ lọc mà data layer/database có thể thực thi.
+- `apply(resource, params)`: checks a single resource already in memory.
+- `toQuery(params)`: converts the same condition into a filter executable by the data layer/database.
 
-Hai hàm phải có kết quả logic tương đương. Nếu `apply` và `toQuery` khác nhau, cùng một user có thể nhìn thấy kết quả khác nhau tùy plugin kiểm tra từng object hay truy vấn hàng loạt.
+Both functions must have logically equivalent results. If `apply` and `toQuery` diverge, the same user could see different outcomes depending on whether the plugin inspects a single object or queries in bulk.
 
-## 4. Khai báo permission trong plugin
+## 4. Declaring Permissions in a Plugin
 
-Nên đặt permission definitions trong package dùng chung, ví dụ `plugin-todo-common`, để backend, frontend và permission policy cùng import một định nghĩa. Không đặt permission chỉ trong package backend nếu frontend hoặc policy module cũng cần tham chiếu.
+Place permission definitions in a shared package, such as `plugin-todo-common`, so the backend, frontend, and permission policy all import the same definition. Do not place permissions solely in the backend package if the frontend or policy module also needs to reference them.
 
-Ví dụ khai báo basic permission và resource permission:
+Example declaring basic and resource permissions:
 
 ~~~ts
 // plugins/todo-common/src/permissions.ts
@@ -165,19 +165,19 @@ export const todoPermissions = [
 ];
 ~~~
 
-Các trường:
+Fields:
 
-- `name` là tên duy nhất, có namespace theo plugin để tránh xung đột.
-- `attributes.action` mô tả loại hành động như read, create, update hoặc delete.
-- `resourceType` gắn permission với loại resource cụ thể. Basic permission không cần trường này.
+- `name` is a unique name, namespaced by plugin to prevent collisions.
+- `attributes.action` describes the action type such as `read`, `create`, `update`, or `delete`.
+- `resourceType` ties the permission to a specific resource category. Basic permissions omit this field.
 
-Permission definitions là hợp đồng giữa plugin và policy. Khi đổi tên permission hoặc resource type, cần cập nhật backend, frontend, policy và cấu hình tích hợp tương ứng.
+Permission definitions form the contract between plugin and policy. When renaming a permission or resource type, update the backend, frontend, policy, and integration configuration accordingly.
 
-## 5. Đăng ký permission và resource type
+## 5. Registering Permissions and Resource Types
 
-Backend plugin đăng ký basic permissions qua `PermissionsRegistryService.addPermissions`. Với resource permission, plugin đăng ký resource type, permission, rules và cách tải resource.
+Backend plugins register basic permissions via `PermissionsRegistryService.addPermissions`. For resource permissions, plugins register the resource type, permissions, rules, and how to load resources.
 
-Ví dụ resource Todo:
+Todo resource example:
 
 ~~~ts
 // plugins/todo-backend/src/service/rules.ts
@@ -218,9 +218,9 @@ export const isCreator = createPermissionRule({
 export const rules = { isCreator };
 ~~~
 
-Rule `isCreator` biểu diễn điều kiện user hiện tại là người tạo Todo. `apply` kiểm tra object đã tải; `toQuery` cung cấp điều kiện để data layer lọc trực tiếp.
+The `isCreator` rule expresses the condition that the current user is the Todo's creator. `apply` checks a loaded object; `toQuery` supplies the condition so the data layer filters directly.
 
-Plugin đăng ký resource type:
+Plugin registering the resource type:
 
 ~~~ts
 // plugins/todo-backend/src/plugin.ts
@@ -280,11 +280,11 @@ export const todoPlugin = createBackendPlugin({
 });
 ~~~
 
-`getResources` cho phép framework tải resource khi cần đánh giá conditional decision trên một resource cụ thể. Với resource không tồn tại, trả `undefined`. Nếu plugin không hỗ trợ resource permissions, chỉ cần đăng ký basic permissions.
+`getResources` allows the framework to load resources when evaluating a conditional decision on a specific resource. For non-existent resources, return `undefined`. If a plugin does not support resource permissions, only register basic permissions.
 
-## 6. Enforce basic permission ở backend route
+## 6. Enforcing Basic Permissions in a Backend Route
 
-Với basic permission, backend lấy credentials, gọi `permissions.authorize`, rồi chỉ thực hiện hành động nếu kết quả là `ALLOW`.
+For basic permissions, the backend extracts credentials, calls `permissions.authorize`, and executes the action only if the result is `ALLOW`.
 
 ~~~ts
 import {
@@ -330,36 +330,36 @@ export async function createRouter({
 }
 ~~~
 
-Thứ tự quan trọng:
+Order matters:
 
-1. Xác thực principal từ request.
-2. Kiểm tra permission.
-3. Validate/chuẩn hóa dữ liệu đầu vào theo schema của plugin.
-4. Thực thi business operation.
-5. Trả kết quả.
+1. Authenticate the principal from the request.
+2. Check permissions.
+3. Validate/normalize input data against the plugin's schema.
+4. Execute the business operation.
+5. Return the result.
 
-Trong code production, nên validate request body trước khi gọi service và không dùng dữ liệu user gửi lên để tự khẳng định họ là owner. Nếu permission bị DENY, ném `NotAllowedError` hoặc trả lỗi tương ứng trước khi tạo/sửa/xóa dữ liệu.
+In production code, validate the request body before calling the service and never use client-supplied data to assert ownership. If permission is `DENY`, throw `NotAllowedError` or return an appropriate error before creating/modifying/deleting data.
 
-### 6.1. Không bỏ qua enforcement ở endpoint phụ
+### 6.1. Do Not Skip Enforcement on Secondary Endpoints
 
-Một plugin có thể có nhiều đường dẫn thực hiện cùng một hành động:
+A plugin can have multiple paths performing the same action:
 
-| Endpoint | Permission cần kiểm tra |
+| Endpoint | Permission to check |
 | --- | --- |
 | `POST /todos` | `todo.create` |
-| `PUT /todos/:id` | Permission update trên Todo cụ thể |
-| `DELETE /todos/:id` | Permission delete trên Todo cụ thể |
-| `GET /todos` | Resource read và lọc theo condition |
-| `GET /todos/:id` | Resource read trên Todo được yêu cầu |
-| `POST /todos/import` | Permission import riêng nếu có hành động import |
+| `PUT /todos/:id` | Update permission on the specific Todo |
+| `DELETE /todos/:id` | Delete permission on the specific Todo |
+| `GET /todos` | Resource read and condition-based filtering |
+| `GET /todos/:id` | Resource read on the requested Todo |
+| `POST /todos/import` | Dedicated import permission if an import action exists |
 
-Không bảo vệ `POST /todos` rồi bỏ quên route bulk import, endpoint admin hoặc route nội bộ khác có thể tạo cùng dữ liệu. Hãy liệt kê tất cả route và operation có thể đọc/ghi resource.
+Do not protect `POST /todos` while forgetting a bulk import route, admin endpoint, or other internal route that creates the same data. Inventory all routes and operations that can read/write the resource.
 
-## 7. Enforce resource permission và conditional decision
+## 7. Enforcing Resource Permissions and Conditional Decisions
 
-Với resource permission, dùng `authorizeConditional`. Kết quả có thể là ALLOW, DENY hoặc CONDITIONAL.
+For resource permissions, use `authorizeConditional`. The result can be `ALLOW`, `DENY`, or `CONDITIONAL`.
 
-Ví dụ endpoint liệt kê Todo:
+Example Todo listing endpoint:
 
 ~~~ts
 router.get('/todos', async (req, res) => {
@@ -386,41 +386,41 @@ router.get('/todos', async (req, res) => {
 });
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- **DENY:** từ chối request.
-- **ALLOW:** policy cho phép đọc toàn bộ tập resource mà route quản lý; không cần filter theo permission condition.
-- **CONDITIONAL:** plugin chuyển `decision.conditions` thành filter cho data layer để chỉ trả resource thỏa điều kiện.
+- **DENY:** reject the request.
+- **ALLOW:** the policy allows reading the full set of resources managed by the route; no permission condition filtering needed.
+- **CONDITIONAL:** the plugin passes `decision.conditions` as a filter to the data layer so only matching resources are returned.
 
-Đừng xử lý CONDITIONAL bằng cách trả toàn bộ danh sách rồi ẩn một số item ở frontend. Backend phải lọc dữ liệu trước khi serialize response. Với dữ liệu lớn, nên chuyển condition thành SQL/query filter để không phải tải mọi bản ghi vào bộ nhớ.
+Never handle `CONDITIONAL` by returning the full list and hiding some items on the frontend. The backend must filter data before serializing the response. For large datasets, translate conditions into SQL/query filters to avoid loading every record into memory.
 
-### 7.1. Vì sao apply và toQuery phải tương đương?
+### 7.1. Why Must `apply` and `toQuery` Be Equivalent?
 
-Giả sử rule kiểm tra Todo có `createdBy` bằng User hiện tại:
+Suppose a rule checks whether a Todo has `createdBy` equal to the current User:
 
-- `apply(todo, params)` kiểm tra từng Todo.
-- `toQuery(params)` tạo filter cho database.
+- `apply(todo, params)` checks an individual Todo.
+- `toQuery(params)` generates a database filter.
 
-Nếu `apply` cho phép owner nhưng `toQuery` lọc sai cột, kết quả trên trang chi tiết có thể khác kết quả trong danh sách. Hãy viết test cùng bộ dữ liệu cho cả hai đường đánh giá, gồm owner đúng, owner khác, resource không tồn tại và dữ liệu có giá trị null.
+If `apply` allows the owner but `toQuery` filters the wrong column, results on the detail page can differ from results in the list. Write tests using the same dataset for both evaluation paths, covering matching owner, non-owner, non-existent resource, and null values.
 
-### 7.2. Không tự ý biến DENY thành ALLOW
+### 7.2. Never Turn `DENY` or Errors into `ALLOW`
 
-Nếu policy backend lỗi, permission service không phản hồi hoặc condition không được hỗ trợ, plugin cần xử lý theo hướng an toàn. Không dùng catch-all như:
+If the policy backend errors, the permission service does not respond, or a condition is unsupported, the plugin must fail safely. Never use a catch-all like:
 
 ~~~ts
 try {
   await permissions.authorize(...);
 } catch {
-  // Không làm như thế này:
+  // Never do this:
   return performSensitiveAction();
 }
 ~~~
 
-Lỗi authorization không phải lý do để bỏ qua kiểm tra. Hãy để request thất bại, ghi log phù hợp mà không lộ dữ liệu nhạy cảm và trả lỗi có thể điều tra.
+An authorization error is not a reason to bypass checks. Let the request fail, log appropriately without exposing sensitive data, and return an investigable error.
 
-## 8. Frontend: ẩn hoặc disable thao tác bằng usePermission
+## 8. Frontend: Hiding or Disabling Actions with `usePermission`
 
-Frontend có thể gọi permission backend để biết user hiện tại có được thực hiện một thao tác hay không. Hook `usePermission` trả về trạng thái loading và kết quả `allowed`.
+The frontend can query the permission backend to know whether the current user is allowed to perform an action. The `usePermission` hook returns a `loading` state and an `allowed` result.
 
 ~~~tsx
 import { usePermission } from '@backstage/plugin-permission-react';
@@ -449,9 +449,9 @@ function AddTodoButton({ onAdd }: { onAdd: () => void }) {
 }
 ~~~
 
-Khi policy trả DENY, nút bị disable. Cách này giúp người dùng hiểu hành động hiện không khả dụng và tránh tạo request chắc chắn bị từ chối.
+When the policy returns `DENY`, the button is disabled. This helps users understand the action is currently unavailable and avoids firing requests guaranteed to fail.
 
-Có thể ẩn hẳn thành phần khi không được phép bằng `RequirePermission`:
+You can hide a component completely when unauthorized using `RequirePermission`:
 
 ~~~tsx
 import { RequirePermission } from '@backstage/plugin-permission-react';
@@ -469,9 +469,9 @@ function TodoActions() {
 }
 ~~~
 
-### 8.1. Bảo vệ app-level route
+### 8.1. Protecting App-Level Routes
 
-Một số route cấp ứng dụng không thuộc riêng một plugin hoặc cần ẩn cả trang. Ví dụ, chỉ người được phép tạo entity mới nhìn thấy trang Catalog Import:
+Some application-level routes do not belong to a single plugin or require hiding the entire page. For example, only users allowed to create entities should see the Catalog Import page:
 
 ~~~tsx
 import { RequirePermission } from '@backstage/plugin-permission-react';
@@ -494,48 +494,48 @@ const routes = (
 );
 ~~~
 
-Permission import path có thể khác theo phiên bản plugin và API alpha/stable. Hãy dùng permission export do plugin cung cấp; không tự tạo permission có tên giống hệt rồi kỳ vọng backend sẽ nhận diện đó là cùng định nghĩa.
+Permission import paths may differ depending on plugin version and alpha/stable APIs. Use the permission exports provided by the plugin; do not create your own permission with the same name expecting the backend to recognize it as the same definition.
 
-### 8.2. Frontend có thể làm gì?
+### 8.2. What Can the Frontend Do?
 
-| UI control | Cách dùng permission |
+| UI control | How to use permissions |
 | --- | --- |
-| Button Create/Delete | Disable hoặc hide khi DENY |
-| Menu item | Chỉ hiển thị cho nhóm được phép |
-| Route | Dùng `RequirePermission` để chặn render trang |
-| Tab nhạy cảm | Không render tab khi user không có quyền |
-| Form action | Hiển thị lý do hoặc hướng dẫn yêu cầu quyền |
-| Danh sách resource | Hiển thị dữ liệu backend đã lọc theo condition |
+| Create/Delete button | Disable or hide on `DENY` |
+| Menu item | Show only to permitted groups |
+| Route | Use `RequirePermission` to block page rendering |
+| Sensitive tab | Do not render the tab when user lacks permission |
+| Form action | Show reason or instructions for requesting access |
+| Resource list | Render backend data already filtered by conditions |
 
-Frontend không nên tự suy luận quyền chỉ từ Group name, email hoặc annotation rồi quyết định cho phép. Hãy hỏi Permission Framework để nhận policy decision nhất quán.
+The frontend should not infer permissions purely from Group names, emails, or annotations to decide access. Query the Permission Framework for consistent policy decisions.
 
-## 9. Kiểm tra plugin có thật sự enforce ở backend không?
+## 9. How to Verify a Plugin Actually Enforces Permissions on the Backend
 
-Một plugin được bảo vệ đúng cần có bằng chứng ở cả phần định nghĩa, route và dữ liệu trả về.
+A properly protected plugin has evidence across its definitions, routes, and returned data.
 
-### 9.1. Kiểm tra định nghĩa và đăng ký permission
+### 9.1. Verify Permission Definitions and Registration
 
-- Permission có tên duy nhất và được export từ common package.
-- Basic permission được đăng ký qua `addPermissions`.
-- Resource permission có resource type, rules và cách tải resource.
-- Permission backend được cài và policy mong muốn đang hoạt động.
-- Plugin backend thực sự dùng `coreServices.permissions` và `coreServices.httpAuth`.
+- Permissions have unique names and are exported from a common package.
+- Basic permissions are registered via `addPermissions`.
+- Resource permissions have resource types, rules, and resource loaders.
+- Permission backend is installed and the intended policy is active.
+- Plugin backend actually uses `coreServices.permissions` and `coreServices.httpAuth`.
 
-### 9.2. Kiểm tra từng backend route
+### 9.2. Inspect Each Backend Route
 
-Với từng route, trả lời:
+For each route, answer:
 
-1. Route yêu cầu loại principal nào: user, service hay cả hai?
-2. Credentials được lấy bằng `httpAuth.credentials` hay đã được xác minh tương đương?
-3. Permission nào được authorize?
-4. DENY có dừng request trước khi truy cập dữ liệu hoặc thay đổi trạng thái không?
-5. CONDITIONAL có được áp vào query/data layer không?
-6. Có endpoint phụ, bulk route, websocket hoặc action path nào bỏ qua kiểm tra không?
-7. Lỗi permission backend có dẫn đến fail closed không?
+1. Which principal types does the route allow: user, service, or both?
+2. Are credentials obtained via `httpAuth.credentials` or an equivalent verified check?
+3. Which permission is authorized?
+4. Does `DENY` halt the request before accessing data or mutating state?
+5. Is `CONDITIONAL` applied to the query/data layer?
+6. Are there any secondary endpoints, bulk routes, websockets, or action paths that bypass checks?
+7. Do permission backend errors fail closed?
 
-### 9.3. Kiểm tra trực tiếp API, bỏ qua giao diện
+### 9.3. Test APIs Directly, Bypassing the UI
 
-Ví dụ người dùng không có quyền tạo Todo:
+Example with a user lacking permission to create a Todo:
 
 ~~~bash
 curl -i -X POST \
@@ -545,45 +545,45 @@ curl -i -X POST \
   -d '{"title":"Unauthorized attempt"}'
 ~~~
 
-Kết quả cần quan sát:
+Observations to verify:
 
-- Request phải bị từ chối theo policy, thường là HTTP 403.
-- Database không có Todo mới.
-- Audit/log ghi nhận thao tác bị từ chối theo cách không lộ token hoặc nội dung nhạy cảm.
+- Request must be rejected per policy, typically HTTP 403.
+- Database has no new Todo.
+- Audit/logs record the denied operation without leaking tokens or sensitive content.
 
-Nếu chỉ UI ẩn nút nhưng curl vẫn tạo được Todo, backend chưa enforce quyền.
+If the UI hides the button yet `curl` still creates the Todo, the backend is not enforcing permissions.
 
-### 9.4. Kiểm tra conditional query
+### 9.4. Verify Conditional Queries
 
-Tạo hai user và hai Todo:
+Create two users and two Todos:
 
-| User | Todo | Kết quả mong đợi |
+| User | Todo | Expected result |
 | --- | --- | --- |
-| Jane | Todo của Jane | Jane đọc được |
-| Jane | Todo của Alex | Jane không đọc được |
-| Alex | Todo của Alex | Alex đọc được |
-| Alex | Todo của Jane | Alex không đọc được |
+| Jane | Jane's Todo | Jane can read |
+| Jane | Alex's Todo | Jane cannot read |
+| Alex | Alex's Todo | Alex can read |
+| Alex | Jane's Todo | Alex cannot read |
 
-Gọi trực tiếp `GET /todos` bằng token của từng user. Response chỉ chứa resource được phép; không được gửi toàn bộ dữ liệu rồi dựa vào frontend để lọc.
+Call `GET /todos` directly with each user's token. The response must contain only permitted resources; never send all data and rely on the frontend to filter.
 
-## 10. Cấu hình Permission Framework và policy
+## 10. Configuring the Permission Framework and Policy
 
-Backstage có permission backend và permission policy module. Cấu hình bật framework:
+Backstage includes a permission backend and a permission policy module. Configuration enabling the framework:
 
 ~~~yaml
 permission:
   enabled: true
 ~~~
 
-Trong backend, permission backend phải được cài:
+In the backend, the permission backend must be installed:
 
 ~~~ts
 backend.add(import('@backstage/plugin-permission-backend'));
 ~~~
 
-Policy module quyết định cho phép/từ chối. Backstage có module allow-all phục vụ khởi tạo/thử nghiệm; nếu module này đang được cài, mọi permission có thể được cho phép theo policy đó. Khi triển khai policy riêng, cần thay allow-all bằng module policy của tổ chức và xác minh module đang hoạt động.
+The policy module decides allow/deny. Backstage provides an allow-all module for bootstrapping/testing; if that module is installed, every permission may be allowed by that policy. When deploying a custom policy, replace allow-all with your organization's policy module and verify that module is active.
 
-Ví dụ minh họa policy:
+Illustrative policy example:
 
 ~~~ts
 import {
@@ -616,126 +616,126 @@ export class PlatformPermissionPolicy implements PermissionPolicy {
 }
 ~~~
 
-Ví dụ trên chỉ minh họa RBAC theo ownership reference. Policy production cần xử lý đầy đủ các permission được cài, resource conditions, principal service và các hành động hệ thống. Không dùng một nhánh `ALLOW` chung cho mọi permission chưa biết; nếu không có quy tắc phù hợp, nên từ chối theo mặc định hoặc áp dụng quyết định đã được phê duyệt rõ ràng.
+This example only illustrates RBAC via ownership references. A production policy must cover all installed permissions, resource conditions, service principals, and system operations. Do not use a blanket `ALLOW` branch for unrecognized permissions; if no rule matches, deny by default or apply an explicitly approved decision.
 
-### 10.1. Policy không tự bảo vệ plugin chưa tích hợp
+### 10.1. Policies Do Not Automatically Protect Unintegrated Plugins
 
-Ngay cả khi permission backend đang hoạt động và policy trả DENY, một plugin route không gọi Permission Service vẫn có thể tiếp tục xử lý request nếu route không có cơ chế bảo vệ khác. Vì vậy, cần xác minh hai điều độc lập:
+Even when the permission backend is running and the policy returns `DENY`, a plugin route that never calls the Permission Service can still process requests if it lacks other safeguards. Therefore, verify two independent things:
 
-- Policy module đang trả đúng decision.
-- Plugin backend thực sự gọi authorization và enforce decision.
+- The policy module returns the right decision.
+- The plugin backend actually calls authorization and enforces the decision.
 
-## 11. Các tình huống trong DEVOPS_BACKSTAGE
+## 11. Scenarios in DEVOPS_BACKSTAGE
 
 ### 11.1. Software Catalog
 
-Ví dụ quyền:
+Example permissions:
 
-- Đọc entity.
-- Tạo entity hoặc đăng ký location.
-- Sửa metadata.
-- Xóa entity hoặc unregister location.
+- Read entities.
+- Create entities or register locations.
+- Edit metadata.
+- Delete entities or unregister locations.
 
-Catalog plugin có các permission riêng cho thao tác này. Hãy dùng permission export của đúng phiên bản Catalog plugin và kiểm tra backend route tương ứng đã enforce permission. Việc ẩn nút Import hoặc Delete trong UI không bảo vệ endpoint nếu backend route không kiểm tra.
+The Catalog plugin provides dedicated permissions for these operations. Use the permission exports for your Catalog plugin version and verify the corresponding backend routes enforce permissions. Hiding Import or Delete buttons in the UI does not protect endpoints if backend routes skip checks.
 
 ### 11.2. Software Templates / Scaffolder
 
-Một template có thể tạo repository, cấu hình CI/CD hoặc cấp tài nguyên. Chỉ kiểm tra quyền ở nút **Create** là chưa đủ. Cần xem xét quyền ở từng bước:
+A template can create repositories, configure CI/CD, or provision resources. Checking permissions only on the **Create** button is not enough. Review permissions at each step:
 
-- Người dùng có được phép xem/chạy template không?
-- Người dùng có được phép thực thi action cụ thể không?
-- Backend action có kiểm tra permission/authorization và credential không?
-- Hệ thống đích có kiểm tra quyền của token/service account không?
+- Is the user allowed to view/run the template?
+- Is the user allowed to execute the specific action?
+- Do backend actions verify permissions/authorization and credentials?
+- Does the target system check privileges of the token/service account?
 
-Template execution có thể bao gồm nhiều permission requests xuyên suốt workflow. Policy phải phù hợp với hành động thực tế, còn backend plugin/action phải enforce ở điểm thực thi.
+Template execution can involve multiple permission requests across the workflow. Policies must align with actual actions, and backend plugins/actions must enforce at the point of execution.
 
-### 11.3. TechDocs và tài liệu nội bộ
+### 11.3. TechDocs and Internal Documentation
 
-Nếu tài liệu có thông tin nhạy cảm, cần xác định plugin phục vụ tài liệu có hỗ trợ permission/resource authorization hay không. Việc ẩn tab TechDocs ở frontend không đủ nếu static content hoặc backend route vẫn truy cập công khai. Kiểm tra quyền ở nơi trả nội dung và storage/proxy phục vụ tài liệu.
+If documentation contains sensitive internal information, determine whether the plugin serving docs supports permission/resource authorization. Hiding the TechDocs tab on the frontend is insufficient if static content or backend routes remain publicly accessible. Enforce permissions where content is served and in the storage/proxy serving docs.
 
-### 11.4. Plugin DevOps nội bộ
+### 11.4. Internal DevOps Plugins
 
-Với plugin quản lý deployment:
+For a deployment management plugin:
 
-| Hành động | Permission gợi ý |
+| Action | Suggested permission |
 | --- | --- |
-| Xem deployment | `deployment.read` |
-| Trigger deployment | `deployment.create` hoặc `deployment.trigger` |
-| Hủy deployment | `deployment.cancel` |
-| Xem secret metadata | `deployment.secret.read` |
-| Thay đổi cấu hình production | `deployment.config.update` |
+| View deployments | `deployment.read` |
+| Trigger deployment | `deployment.create` or `deployment.trigger` |
+| Cancel deployment | `deployment.cancel` |
+| View secret metadata | `deployment.secret.read` |
+| Update production configuration | `deployment.config.update` |
 
-Tên permission trên là ví dụ do tổ chức tự định nghĩa. Resource permission có thể giới hạn theo environment, System, owner hoặc project. Các hành động production cần xác thực principal, permission, approval và quyền của hệ thống đích.
+These permission names are organization-defined examples. Resource permissions can restrict by environment, System, owner, or project. Production actions must verify principal, permission, approval, and target-system privileges.
 
-## 12. Lỗi thường gặp và cách xử lý
+## 12. Common Errors and Troubleshooting
 
-| Triệu chứng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 | --- | --- | --- |
-| Nút bị ẩn nhưng API vẫn hoạt động | Chỉ kiểm tra quyền ở frontend | Thêm permission enforcement vào backend route |
-| Permission luôn ALLOW | Allow-all policy vẫn đang được cài hoặc policy nhánh mặc định cho phép | Kiểm tra module policy và default branch |
-| Permission luôn DENY | Permission chưa đăng ký, sai tên hoặc policy không nhận diện | Kiểm tra common package, registry và policy |
-| Route không nhận user credentials | HttpAuth không cho phép principal phù hợp hoặc request thiếu token | Kiểm tra `httpAuth.credentials` và token |
-| Resource list lộ dữ liệu người khác | Conditional decision không được áp vào query | Chuyển conditions xuống data layer |
-| UI nhấp nháy nút trước khi biết quyền | Bỏ qua trạng thái `loading` | Không render hoặc disable tạm thời trong lúc kiểm tra |
-| Một endpoint được bảo vệ, endpoint khác không | Chỉ kiểm tra một route | Lập inventory toàn bộ route/action và kiểm tra từng đường |
-| Custom rule cho kết quả không nhất quán | `apply` và `toQuery` khác logic | Viết test dùng chung bộ case cho hai hàm |
-| Permission backend lỗi nhưng thao tác vẫn chạy | Code catch lỗi rồi tiếp tục | Fail closed và không thực thi business operation |
-| Policy thay đổi nhưng UI chưa cập nhật | Frontend cache permission hoặc session/identity cũ | Làm mới quyết định theo API/hook và kiểm tra session |
-| User thuộc nhóm đúng nhưng vẫn bị DENY | Ownership references hoặc Group membership chưa cập nhật | Kiểm tra identity resolver, Catalog relations và token/user info |
+| Button is hidden yet API still works | Frontend-only permission checks | Add permission enforcement to backend routes |
+| Permissions always `ALLOW` | Allow-all policy is still installed or default policy branch allows | Check policy module and default branch |
+| Permissions always `DENY` | Unregistered permission, wrong name, or policy does not recognize it | Check common package, registry, and policy |
+| Route does not receive user credentials | HttpAuth does not allow the right principal or request lacks token | Check `httpAuth.credentials` and token |
+| Resource list leaks others' data | Conditional decision not applied to query | Pass conditions down to the data layer |
+| UI flickers buttons before knowing permissions | Ignoring `loading` state | Do not render or keep temporarily disabled while checking |
+| One endpoint is protected, another is not | Only one route was checked | Inventory all routes/actions and check each path |
+| Custom rule gives inconsistent results | `apply` and `toQuery` have differing logic | Write tests sharing one case suite for both functions |
+| Permission backend errors yet action runs | Code catches errors and continues | Fail closed and do not execute business operations |
+| Policy changes yet UI does not update | Frontend caches permissions or stale session/identity | Refresh decisions via API/hooks and check session |
+| User is in right group yet still gets `DENY` | Ownership references or Group membership not updated | Check identity resolver, Catalog relations, and token/user info |
 
-## 13. Checklist kiểm tra bảo vệ plugin
+## 13. Plugin Protection Verification Checklist
 
 ### Backend enforcement
 
-- [ ] Liệt kê toàn bộ HTTP routes, actions, background jobs và operation có tác động.
-- [ ] Xác định permission cho từng hành động.
-- [ ] Lấy credentials từ HttpAuth Service.
-- [ ] Gọi Permissions Service tại backend.
-- [ ] DENY dừng xử lý trước khi truy cập dữ liệu/thay đổi trạng thái.
-- [ ] CONDITIONAL được áp vào resource hoặc database query.
-- [ ] Không có endpoint phụ hoặc bulk operation bỏ qua kiểm tra.
-- [ ] Lỗi permission backend dẫn đến fail closed.
-- [ ] Không tin user ID, owner hoặc Group do client tự gửi mà chưa xác minh.
+- [ ] Inventory all HTTP routes, actions, background jobs, and impactful operations.
+- [ ] Identify permissions for each action.
+- [ ] Extract credentials from HttpAuth Service.
+- [ ] Call Permissions Service on the backend.
+- [ ] `DENY` halts processing before accessing data or mutating state.
+- [ ] `CONDITIONAL` is applied to resources or database queries.
+- [ ] No secondary endpoints or bulk operations skip checks.
+- [ ] Permission backend errors fail closed.
+- [ ] Never trust client-supplied user IDs, owners, or Groups without verification.
 
 ### Frontend gating
 
-- [ ] Dùng `usePermission` cho button/action cần kiểm soát.
-- [ ] Dùng `RequirePermission` cho route hoặc phần giao diện cần ẩn.
-- [ ] Xử lý trạng thái loading và error.
-- [ ] Không dùng frontend visibility làm ranh giới bảo mật.
-- [ ] Không nhúng secret hoặc quyết định quyền vào bundle frontend.
+- [ ] Use `usePermission` for buttons/actions needing control.
+- [ ] Use `RequirePermission` for routes or UI sections needing hiding.
+- [ ] Handle `loading` and error states.
+- [ ] Never use frontend visibility as a security boundary.
+- [ ] Never embed secrets or authorization decisions into the frontend bundle.
 
-### Kiểm thử
+### Testing
 
-- [ ] Test user được phép.
-- [ ] Test user bị từ chối.
-- [ ] Test service principal nếu endpoint hỗ trợ.
-- [ ] Test request trực tiếp không qua UI.
-- [ ] Test conditional read với dữ liệu của nhiều owner.
-- [ ] Test quyền ở bulk API và background execution.
-- [ ] Test khi policy backend không khả dụng.
-- [ ] Kiểm tra log/audit không lộ token hoặc dữ liệu nhạy cảm.
+- [ ] Test allowed users.
+- [ ] Test denied users.
+- [ ] Test service principals if endpoints support them.
+- [ ] Test direct requests bypassing the UI.
+- [ ] Test conditional reads with data from multiple owners.
+- [ ] Test permissions on bulk APIs and background execution.
+- [ ] Test behavior when the policy backend is unavailable.
+- [ ] Verify logs/audits do not leak tokens or sensitive data.
 
-## 14. Bài thực hành định hướng
+## 14. Guided Practice Exercise
 
-Hãy xây một plugin `deployment` cho DEVOPS_BACKSTAGE, cho phép xem và trigger deployment:
+Build a `deployment` plugin for `DEVOPS_BACKSTAGE` allowing viewing and triggering deployments:
 
-1. Tạo package `deployment-common` và định nghĩa `deployment.read`, `deployment.trigger`.
-2. Đăng ký basic permissions bằng `PermissionsRegistryService`.
-3. Dùng `coreServices.httpAuth` và `coreServices.permissions` trong backend plugin.
-4. Bảo vệ `GET /deployments` bằng resource permission và conditional decision theo System/owner.
-5. Bảo vệ `POST /deployments/:id/trigger` bằng basic/resource permission phù hợp.
-6. Áp dụng condition vào truy vấn database, bảo đảm không trả deployment của System khác.
-7. Viết policy cho phép nhóm Platform trigger staging; chỉ nhóm Release Managers được trigger production.
-8. Dùng `usePermission` để disable nút Trigger khi không được phép.
-9. Dùng `RequirePermission` để giới hạn trang quản trị deployment.
-10. Gọi API trực tiếp bằng token của user không có quyền và xác minh backend trả DENY.
-11. Thử tắt permission backend hoặc làm policy lỗi trong môi trường test; xác minh thao tác không tiếp tục.
-12. Kiểm tra audit log ghi principal, permission, resource và kết quả nhưng không ghi token.
+1. Create package `deployment-common` and define `deployment.read`, `deployment.trigger`.
+2. Register basic permissions via `PermissionsRegistryService`.
+3. Use `coreServices.httpAuth` and `coreServices.permissions` in the backend plugin.
+4. Protect `GET /deployments` with a resource permission and conditional decision by System/owner.
+5. Protect `POST /deployments/:id/trigger` with appropriate basic/resource permissions.
+6. Apply conditions to database queries, ensuring deployments from other Systems are not returned.
+7. Write a policy allowing the Platform group to trigger staging; only Release Managers can trigger production.
+8. Use `usePermission` to disable the Trigger button when unauthorized.
+9. Use `RequirePermission` to restrict the deployment admin page.
+10. Call the API directly with an unauthorized user's token and verify the backend returns `DENY`.
+11. Try stopping the permission backend or breaking the policy in a test environment; verify the operation does not proceed.
+12. Verify audit logs record principal, permission, resource, and result without logging tokens.
 
-**Kết quả mong đợi:** người học có thể kiểm tra một plugin Backstage có thực sự enforce quyền ở backend hay chỉ ẩn thao tác ở frontend; biết khai báo permission, tích hợp Permission Service, xử lý conditional decisions và xác minh bằng request trực tiếp.
+**Expected outcome:** learners can verify whether a Backstage plugin truly enforces permissions on the backend rather than merely hiding UI actions; know how to declare permissions, integrate Permission Service, handle conditional decisions, and verify via direct requests.
 
-## Tài liệu tham khảo
+## References
 
 - [Backstage – Permissions Overview](https://backstage.io/docs/permissions/overview/)
 - [Backstage – Permission Concepts](https://backstage.io/docs/permissions/concepts/)

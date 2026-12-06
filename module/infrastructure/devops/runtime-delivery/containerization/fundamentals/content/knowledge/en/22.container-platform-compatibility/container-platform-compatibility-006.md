@@ -1,75 +1,75 @@
-# Thư viện native và sự khác nhau giữa glibc với musl
+# Native Libraries and Differences Between glibc and musl
 
-> **Chương:** Tính tương thích giữa kiến trúc CPU và hệ điều hành
+> **Chapter:** CPU Architecture and Operating System Compatibility
 
-Trong module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**, người học tìm hiểu cách container đóng gói và cô lập ứng dụng thông qua image, layers, runtime, namespaces và cgroups; đồng thời thực hành xây dựng, phân phối và chạy image, quản lý mạng, lưu trữ, tài nguyên, bảo mật và vòng đời triển khai. Khi chạy ứng dụng trong container Linux, tính tương thích không chỉ phụ thuộc kiến trúc CPU như amd64 hay arm64. Binary còn phụ thuộc ABI của hệ điều hành, dynamic loader và các thư viện native mà nó liên kết.
+In the **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module, learners explore how containers package and isolate applications through images, layers, runtime, namespaces, and cgroups; while practicing building, distributing, and running images, as well as managing networking, storage, resources, security, and deployment lifecycles. When running applications inside Linux containers, compatibility does not depend solely on CPU architecture such as amd64 or arm64. Binaries also depend on the operating system's ABI, dynamic loader, and the native libraries they link against.
 
-Hai môi trường Linux phổ biến có cách triển khai thư viện C khác nhau là **glibc** và **musl**. Debian, Ubuntu và nhiều bản phân phối Linux phổ biến dùng glibc; Alpine Linux dùng musl. Vì vậy, một binary hoặc native dependency được build cho glibc có thể chạy tốt trên Debian nhưng không chạy trực tiếp trên Alpine, dù cả hai image cùng kiến trúc CPU và đều chạy Linux.
+Two common Linux environments implement the C library differently: **glibc** and **musl**. Debian, Ubuntu, and many mainstream Linux distributions use glibc; Alpine Linux uses musl. Consequently, a binary or native dependency built for glibc may run smoothly on Debian yet fail to run directly on Alpine, even when both images share the same CPU architecture and both run Linux.
 
-Bài học này giải thích vai trò của libc, cách dynamic linker nạp thư viện, các khác biệt ABI thường gặp, tác động tới Node.js, Python, Java/JNI, Go và C/C++, cách chọn base image, chẩn đoán lỗi trong container và xây dựng artifact tương thích với runtime cuối cùng.
+This lesson explains the role of libc, how the dynamic linker loads libraries, common ABI differences, impacts on Node.js, Python, Java/JNI, Go, and C/C++, how to choose a base image, how to diagnose errors inside containers, and how to build artifacts compatible with the final runtime.
 
-## 1. Thư viện native và libc là gì?
+## 1. What Are Native Libraries and libc?
 
-Ứng dụng có thể được triển khai dưới dạng script, bytecode hoặc binary native. Binary native được biên dịch cho một kiến trúc CPU và môi trường ABI cụ thể. Khi chạy, nó có thể cần các thư viện hệ thống để thực hiện thao tác phổ biến như:
+Applications can be deployed as scripts, bytecode, or native binaries. Native binaries are compiled for a specific CPU architecture and ABI environment. At runtime, they may need system libraries to perform common operations such as:
 
-- Cấp phát và giải phóng bộ nhớ.
-- Tạo thread, đồng bộ và quản lý process.
-- Đọc/ghi file và thao tác socket.
-- Phân giải tên miền.
-- Định dạng thời gian, số và chuỗi.
-- Tương tác với locale, user database và các dịch vụ hệ thống.
-- Gọi các hàm tiện ích được nhiều chương trình dùng chung.
+- Allocating and freeing memory.
+- Creating threads, synchronization, and managing processes.
+- Reading/writing files and operating on sockets.
+- Resolving domain names.
+- Formatting dates, numbers, and strings.
+- Interacting with locales, the user database, and system services.
+- Calling utility functions shared across multiple programs.
 
-**libc** là thư viện C tiêu chuẩn của môi trường user space. Trên Linux, libc cung cấp giao diện thư viện quen thuộc cho chương trình C và nhiều runtime khác. Hai implementation thường gặp là glibc và musl.
+**libc** is the standard C library of the user-space environment. On Linux, libc provides the familiar library interface for C programs and many other runtimes. Two common implementations are glibc and musl.
 
-Một ứng dụng có thể phụ thuộc trực tiếp vào libc hoặc gián tiếp thông qua một thư viện khác. Ví dụ, ứng dụng Node.js dùng native addon viết bằng C/C++, Python package chứa extension module, Java ứng dụng JNI hoặc binary Rust/C++ được liên kết động đều có thể kéo theo dependency native.
+An application can depend on libc directly or indirectly through another library. For example, a Node.js app using a native addon written in C/C++, a Python package containing an extension module, a Java application using JNI, or a dynamically linked Rust/C++ binary can all pull in native dependencies.
 
-Phân biệt các khái niệm:
+Distinguishing the concepts:
 
-| Khái niệm | Vai trò |
+| Concept | Role |
 |---|---|
-| Kernel Linux | Quản lý process, memory, filesystem, network và cung cấp system call |
-| libc | Cung cấp API user space và một số lớp tương thích để chương trình gọi chức năng hệ thống |
-| Dynamic loader | Nạp executable và các shared library cần thiết khi chương trình bắt đầu |
-| Shared library | Mã native dùng chung, thường có dạng .so trên Linux |
-| ABI | Quy ước nhị phân giữa executable, thư viện, loader và môi trường chạy |
-| Native dependency | Thành phần được biên dịch thành mã máy, có thể phụ thuộc libc và thư viện hệ thống |
+| Linux Kernel | Manages processes, memory, filesystems, networking, and provides system calls |
+| libc | Provides user-space APIs and compatibility layers for programs to invoke system functionality |
+| Dynamic loader | Loads the executable and required shared libraries when a program starts |
+| Shared library | Shared native code, typically `.so` files on Linux |
+| ABI | Binary convention between executable, libraries, loader, and runtime environment |
+| Native dependency | Components compiled to machine code, potentially depending on libc and system libraries |
 
-libc không phải kernel. Hai container có thể dùng chung Linux kernel của host nhưng chứa user space khác nhau, bao gồm libc, dynamic loader và bộ thư viện riêng.
+libc is not the kernel. Two containers can share the host's Linux kernel while containing different user spaces, including separate libc, dynamic loaders, and library sets.
 
-## 2. Binary Linux được liên kết động như thế nào?
+## 2. How Are Linux Binaries Dynamically Linked?
 
-Một executable Linux thường dùng định dạng ELF (Executable and Linkable Format). Khi chương trình được liên kết động, file ELF ghi nhận các thư viện cần thiết và đường dẫn tới dynamic interpreter.
+A Linux executable typically uses the ELF (Executable and Linkable Format) format. When a program is dynamically linked, the ELF file records the required libraries and the path to the dynamic interpreter.
 
-Khi chạy binary:
+When running a binary:
 
-1. Kernel đọc ELF header và xác định kiến trúc, loại executable cùng interpreter.
-2. Kernel khởi chạy dynamic loader được khai báo trong ELF.
-3. Loader tìm các shared library cần thiết.
-4. Loader ánh xạ thư viện vào process, xử lý relocation và symbol resolution.
-5. Chương trình bắt đầu thực thi.
+1. The kernel reads the ELF header and identifies the architecture, executable type, and interpreter.
+2. The kernel launches the dynamic loader declared in the ELF.
+3. The loader searches for required shared libraries.
+4. The loader maps libraries into the process, performs relocations, and resolves symbols.
+5. The program begins executing.
 
-Ví dụ, executable amd64 được build với glibc có thể khai báo interpreter:
+For example, an amd64 executable built with glibc might declare the interpreter:
 
 ```text
 /lib64/ld-linux-x86-64.so.2
 ```
 
-Một executable amd64 dùng musl có thể khai báo:
+An amd64 executable using musl might declare:
 
 ```text
 /lib/ld-musl-x86_64.so.1
 ```
 
-Đường dẫn thực tế phụ thuộc kiến trúc và bản phân phối. Với arm64, tên loader cũng khác.
+The actual path depends on the architecture and distribution. On arm64, the loader name also differs.
 
-Nếu interpreter được ghi trong ELF không tồn tại trong image runtime, kernel có thể trả về lỗi **No such file or directory** ngay cả khi chính file executable đang tồn tại. Đây là một nguyên nhân dễ gây nhầm lẫn: đường dẫn binary đúng, quyền thực thi đúng nhưng loader mà binary yêu cầu lại không có.
+If the interpreter recorded in the ELF does not exist in the runtime image, the kernel may return a **No such file or directory** error even though the executable file itself exists. This is a common source of confusion: the binary path is right, execute permissions are set, yet the loader required by the binary is missing.
 
-### 2.1. Shared library và danh sách dependency
+### 2.1. Shared Libraries and Dependency Lists
 
-ELF có thể khai báo các thư viện cần nạp qua dynamic section, thường xuất hiện dưới dạng NEEDED.
+ELF declares libraries to load via the dynamic section, commonly listed as NEEDED entries.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```text
 NEEDED               Shared library: [libc.so.6]
@@ -77,83 +77,83 @@ NEEDED               Shared library: [libssl.so.3]
 NEEDED               Shared library: [libstdc++.so.6]
 ```
 
-Tên libc.so.6 thường gắn với glibc trên các bản phân phối phổ biến. Tuy nhiên, không nên chỉ dựa vào tên file để kết luận mọi dependency tương thích; cần kiểm tra loader, symbol và ABI.
+The name libc.so.6 is commonly associated with glibc on mainstream distributions. However, do not rely solely on filenames to conclude all dependencies are compatible; verify the loader, symbols, and ABI.
 
-Ngoài libc, ứng dụng có thể cần OpenSSL, libstdc++, zlib, libgcc, libffi, libpq, thư viện đồ họa hoặc thư viện native riêng. Một binary chỉ chạy được khi loader tìm thấy đủ thư viện tương thích và các symbol mà binary yêu cầu.
+Besides libc, an application may require OpenSSL, libstdc++, zlib, libgcc, libffi, libpq, graphics libraries, or proprietary native libraries. A binary only runs when the loader finds all compatible libraries and all symbols the binary requires.
 
-### 2.2. Symbol versioning
+### 2.2. Symbol Versioning
 
-glibc sử dụng symbol versioning cho nhiều symbol. Binary được build trên môi trường có glibc mới có thể yêu cầu symbol version GLIBC_2.34. Nếu runtime chỉ có glibc cũ hơn, loader có thể báo lỗi **version GLIBC_2.34 not found**.
+glibc uses symbol versioning for many symbols. A binary built in an environment with a newer glibc may require symbol version GLIBC_2.34. If the runtime only has an older glibc, the loader may report **version GLIBC_2.34 not found**.
 
-Điều này thường xảy ra khi build trên hệ điều hành mới rồi đưa binary lên image runtime cũ. Quy tắc thực tế là binary liên kết với glibc mới thường cần runtime có phiên bản glibc tương ứng hoặc mới hơn.
+This often happens when building on a newer OS and deploying the binary to an older runtime image. A practical rule is that binaries linked against a newer glibc typically require a runtime with that glibc version or newer.
 
-Ngoài GLIBC_*, có thể gặp:
+Besides GLIBC_*, you may encounter:
 
-- GLIBCXX_*: phiên bản symbol từ GNU libstdc++.
-- CXXABI_*: ABI của runtime C++.
-- Symbol version từ OpenSSL hoặc thư viện native khác.
+- GLIBCXX_*: symbol versions from GNU libstdc++.
+- CXXABI_*: C++ runtime ABI.
+- Symbol versions from OpenSSL or other native libraries.
 
-Lỗi GLIBCXX_3.4.xx not found không đồng nghĩa với lỗi glibc. Hãy xác định thư viện sở hữu symbol trước khi thay libc.
+A GLIBCXX_3.4.xx not found error is not synonymous with a glibc error. Identify which library owns the symbol before switching libc.
 
-## 3. glibc là gì?
+## 3. What Is glibc?
 
-**glibc** (GNU C Library) là implementation libc phổ biến trong nhiều bản phân phối Linux như Debian, Ubuntu, Fedora, RHEL và các hệ thống tương tự.
+**glibc** (GNU C Library) is the common libc implementation across many Linux distributions such as Debian, Ubuntu, Fedora, RHEL, and similar systems.
 
-glibc cung cấp:
+glibc provides:
 
-- Các hàm của C library và POSIX.
-- Dynamic loader và cơ chế liên kết động.
-- Hỗ trợ thread, locale, resolver và nhiều chức năng user space.
-- Các giao diện tương thích với nhiều phần mềm đã được biên dịch trong thời gian dài.
-- Cơ chế symbol versioning phục vụ tương thích ABI.
+- Standard C library and POSIX functions.
+- Dynamic loader and dynamic linking mechanisms.
+- Threading, locale, resolver, and various user-space capabilities.
+- Compatibility interfaces for software compiled over long periods.
+- Symbol versioning mechanisms for ABI compatibility.
 
-Do được sử dụng rộng rãi, nhiều binary phân phối sẵn được build và kiểm thử cho môi trường glibc. Ví dụ package Python dạng manylinux, nhiều native addon Node.js và phần mềm thương mại Linux thường giả định môi trường glibc.
+Because it is widely used, many prebuilt binaries are compiled and tested for glibc environments. For example, manylinux Python packages, many Node.js native addons, and commercial Linux software commonly assume a glibc environment.
 
-glibc có hệ sinh thái tương thích rộng, nhưng điều đó không có nghĩa mọi binary glibc đều chạy trên mọi image glibc. Phiên bản glibc, kiến trúc CPU, phiên bản thư viện phụ thuộc và ABI của compiler vẫn cần phù hợp.
+glibc has a broad compatibility ecosystem, though that does not mean every glibc binary runs on every glibc image. The glibc version, CPU architecture, dependent library versions, and compiler ABI must still match.
 
-## 4. musl là gì?
+## 4. What Is musl?
 
-**musl** là một implementation libc dành cho Linux, được thiết kế với mục tiêu đơn giản, gọn nhẹ và phù hợp cho nhiều môi trường, trong đó có hệ thống tối giản và static linking. Alpine Linux sử dụng musl làm libc mặc định.
+**musl** is a libc implementation for Linux designed to be simple, lightweight, and suitable for many environments, including minimal systems and static linking. Alpine Linux uses musl as its default libc.
 
-Đặc điểm thường gặp:
+Common characteristics:
 
-- Kích thước và cách tổ chức implementation gọn.
-- Tích hợp với hệ sinh thái package của Alpine.
-- Có dynamic loader riêng.
-- Hành vi và ABI khác glibc ở một số vùng.
-- Nhiều phần mềm cần được build hoặc đóng gói riêng cho musl.
+- Compact implementation size and structure.
+- Integrated with Alpine's package ecosystem.
+- Has its own dynamic loader.
+- Behavior and ABI differ from glibc in several areas.
+- Many programs must be compiled or packaged specifically for musl.
 
-musl tuân theo nhiều giao diện chuẩn C/POSIX, nhưng không phải bản thay thế nhị phân hoàn toàn tương thích với glibc. Một binary liên kết với glibc không tự động chạy trên musl chỉ vì cả hai đều cung cấp libc API.
+musl conforms to many C/POSIX standard interfaces, yet it is not a fully binary-compatible drop-in replacement for glibc. A binary linked against glibc does not automatically run on musl merely because both implement the libc API.
 
-Một ứng dụng được biên dịch từ source trên Alpine có thể chạy tốt với musl. Vấn đề thường xuất hiện khi image Alpine nhận binary prebuilt hoặc native package đã được build cho glibc.
+An application compiled from source on Alpine can run cleanly with musl. Problems typically surface when an Alpine image receives prebuilt binaries or native packages originally built for glibc.
 
-## 5. So sánh glibc và musl
+## 5. Comparing glibc and musl
 
-| Khía cạnh | glibc | musl |
+| Aspect | glibc | musl |
 |---|---|---|
-| Bản phân phối thường gặp | Debian, Ubuntu, Fedora, RHEL | Alpine Linux |
-| Dynamic loader | Ví dụ ld-linux-x86-64.so.2 | Ví dụ ld-musl-x86_64.so.1 |
-| ABI với binary build cho libc tương ứng | Tương thích trong phạm vi phiên bản và dependency phù hợp | Tương thích với binary build cho musl và dependency phù hợp |
-| Binary prebuilt phổ biến | Nhiều nhà cung cấp phát hành binary glibc | Cần tìm bản build musl hoặc tự build |
-| Python wheel | Hệ manylinux phổ biến | Hệ musllinux dành cho musl |
-| Native addon | Cần khớp libc, ABI Node.js và thư viện native | Cần artifact build tương thích musl |
-| Image thường được chọn | Debian/Ubuntu-based | Alpine-based |
-| Kích thước image | Thường lớn hơn khi so với Alpine tối giản tương đương | Thường nhỏ gọn |
-| Tính tương thích phần mềm | Rộng với nhiều binary Linux phân phối sẵn | Tốt khi phần mềm được build và kiểm thử cho musl |
+| Common distributions | Debian, Ubuntu, Fedora, RHEL | Alpine Linux |
+| Dynamic loader | e.g., ld-linux-x86-64.so.2 | e.g., ld-musl-x86_64.so.1 |
+| ABI with binaries built for respective libc | Compatible within version and dependency bounds | Compatible with musl-built binaries and matching dependencies |
+| Common prebuilt binaries | Many vendors release glibc binaries | Requires finding musl builds or building from source |
+| Python wheels | Common manylinux standard | musllinux standard for musl |
+| Native addons | Must match libc, Node.js ABI, and native libraries | Requires musl-compatible built artifacts |
+| Commonly chosen images | Debian/Ubuntu-based | Alpine-based |
+| Image size | Often larger compared to equivalent minimal Alpine | Typically compact |
+| Software compatibility | Broad with predistributed Linux binaries | Good when software is built and tested for musl |
 
-Không nên kết luận musl luôn nhanh hơn, glibc luôn nặng hơn theo mọi workload hoặc Alpine luôn tạo image nhỏ hơn trong mọi trường hợp. Hiệu năng và kích thước phụ thuộc package, ứng dụng, thư viện, cấu hình build và nội dung image cuối.
+Do not conclude that musl is always faster, glibc is always heavier across every workload, or Alpine always yields smaller images in every scenario. Performance and size depend on packages, applications, libraries, build configuration, and final image contents.
 
-Điều cần nhớ là **cùng kiến trúc CPU không đồng nghĩa cùng ABI user space**. Image linux/amd64 dùng glibc và image linux/amd64 dùng musl vẫn có thể không chạy chung một binary native.
+The key takeaway is that **same CPU architecture does not imply same user-space ABI**. A linux/amd64 image using glibc and a linux/amd64 image using musl may still be unable to run the same native binary.
 
-## 6. Vì sao binary glibc có thể không chạy trên Alpine?
+## 6. Why Can glibc Binaries Fail on Alpine?
 
-Giả sử một binary được build trên Debian:
+Suppose a binary is built on Debian:
 
 ```bash
 gcc -O2 -o report-tool report-tool.c
 ```
 
-Binary có thể được liên kết động với glibc và khai báo interpreter ld-linux. Nếu copy binary đó vào Alpine:
+The binary may be dynamically linked with glibc and declare the ld-linux interpreter. If you copy that binary into Alpine:
 
 ```dockerfile
 FROM alpine:3.20
@@ -161,33 +161,33 @@ COPY report-tool /usr/local/bin/report-tool
 ENTRYPOINT ["/usr/local/bin/report-tool"]
 ```
 
-container có thể báo không tìm thấy executable hoặc loader, mặc dù report-tool hiện diện trong image.
+The container may report that the executable or loader cannot be found, even though report-tool is present inside the image.
 
-Nguyên nhân có thể là:
+Possible causes:
 
-- ELF yêu cầu glibc dynamic loader nhưng Alpine mặc định dùng musl loader.
-- Binary cần libc.so.6 hoặc symbol glibc không có.
-- Binary cần shared library khác chưa được cài.
-- Binary được build cho kiến trúc CPU khác.
-- Binary yêu cầu phiên bản symbol mới hơn runtime.
-- Binary có RPATH/RUNPATH trỏ tới vị trí thư viện không tồn tại.
+- The ELF requests the glibc dynamic loader, while Alpine defaults to the musl loader.
+- The binary needs libc.so.6 or missing glibc symbols.
+- The binary needs other uninstalled shared libraries.
+- The binary was built for a different CPU architecture.
+- The binary requires newer symbol versions than the runtime provides.
+- The binary has an RPATH/RUNPATH pointing to a nonexistent library location.
 
-Việc đổi tên libc.musl-*.so.1 thành libc.so.6 hoặc tạo symlink tùy tiện không làm hai ABI trở nên tương thích. Loader có thể tìm thấy file nhưng không hiểu symbol hoặc semantics mà binary yêu cầu.
+Renaming libc.musl-*.so.1 to libc.so.6 or creating arbitrary symlinks does not make the two ABIs compatible. The loader may find the file yet fail to understand the symbols or semantics required by the binary.
 
-## 7. Chọn base image phù hợp với libc
+## 7. Choosing a Base Image Matching libc
 
-Base image quyết định user space, libc và hệ thư viện mặc định của runtime. Nên chọn image dựa trên artifact sẽ chạy, không chỉ dựa trên dung lượng tag.
+The base image determines user space, libc, and default runtime libraries. Choose images based on the artifacts that will run, not solely on tag size.
 
-| Tình huống | Hướng chọn |
+| Scenario | Selection Guidance |
 |---|---|
-| Ứng dụng dùng binary prebuilt chỉ hỗ trợ glibc | Chọn base image glibc tương thích |
-| Ứng dụng có native extension chỉ phát hành manylinux wheel | Ưu tiên runtime glibc |
-| Ứng dụng được build và test đầy đủ cho musl | Alpine có thể phù hợp |
-| Ứng dụng C/C++ cần nhiều thư viện hệ thống phổ biến | Chọn distro có package và ABI mà ứng dụng yêu cầu |
-| Ứng dụng Go thuần, không dùng cgo | Có thể cân nhắc image tối giản sau khi kiểm tra DNS, CA và runtime requirements |
-| Phần mềm vendor chỉ hỗ trợ Ubuntu/Debian/RHEL | Dùng base image theo ma trận hỗ trợ của vendor |
+| Application uses prebuilt binaries supporting only glibc | Choose a compatible glibc base image |
+| Application has native extensions only distributed as manylinux wheels | Prefer a glibc runtime |
+| Application is fully built and tested for musl | Alpine may be suitable |
+| C/C++ app needing many standard system libraries | Choose a distro offering the packages and ABI the app requires |
+| Pure Go app without cgo | May consider minimal images after checking DNS, CA, and runtime requirements |
+| Vendor software only supporting Ubuntu/Debian/RHEL | Use a base image per the vendor's support matrix |
 
-Ví dụ:
+Example:
 
 ```dockerfile
 FROM debian:bookworm-slim
@@ -196,9 +196,9 @@ COPY report-tool /usr/local/bin/report-tool
 ENTRYPOINT ["/usr/local/bin/report-tool"]
 ```
 
-Nếu binary được build cho glibc và các dependency còn lại có mặt, base image Debian slim là điểm bắt đầu hợp lý. Cần cài thêm shared library runtime mà binary yêu cầu, đồng thời dùng package từ cùng hệ sinh thái distro.
+If the binary was built for glibc and remaining dependencies are available, a Debian slim base image is a sensible starting point. Install any required runtime shared libraries using packages from the same distro ecosystem.
 
-Với ứng dụng tương thích musl:
+For musl-compatible applications:
 
 ```dockerfile
 FROM alpine:3.20
@@ -207,11 +207,11 @@ COPY report-tool /usr/local/bin/report-tool
 ENTRYPOINT ["/usr/local/bin/report-tool"]
 ```
 
-Chỉ dùng Alpine khi binary và toàn bộ native dependencies đã được build, kiểm thử cho musl. Không chọn Alpine rồi hy vọng mọi binary Linux có thể chạy được.
+Only use Alpine when the binary and all native dependencies have been built and tested for musl. Do not pick Alpine and hope every Linux binary will run.
 
-## 8. Quy tắc quan trọng khi dùng multi-stage build
+## 8. Important Rule When Using Multi-Stage Builds
 
-Một lỗi phổ biến là build binary trên Debian rồi copy sang Alpine runtime:
+A common mistake is building a binary on Debian and copying it to an Alpine runtime:
 
 ```dockerfile
 FROM debian:bookworm AS build
@@ -225,11 +225,11 @@ COPY --from=build /src/app /usr/local/bin/app
 ENTRYPOINT ["/usr/local/bin/app"]
 ```
 
-Build stage và runtime stage dùng libc khác nhau. Binary build stage liên kết với glibc, trong khi Alpine mặc định cung cấp musl. Kết quả có thể là lỗi loader hoặc thiếu symbol.
+The build stage and runtime stage use different libcs. The build-stage binary links against glibc, whereas Alpine provides musl by default. The result can be loader errors or missing symbols.
 
-### 8.1. Cách một: dùng cùng họ libc cho build và runtime
+### 8.1. Approach One: Use the Same libc Family for Build and Runtime
 
-Nếu muốn runtime Alpine, build native binary trên Alpine hoặc một build image musl tương thích:
+If you want an Alpine runtime, build native binaries on Alpine or a compatible musl build image:
 
 ```dockerfile
 FROM alpine:3.20 AS build
@@ -243,11 +243,11 @@ COPY --from=build /src/app /usr/local/bin/app
 ENTRYPOINT ["/usr/local/bin/app"]
 ```
 
-Cách này giữ libc family nhất quán. Tuy nhiên, vẫn phải đưa các shared library runtime cần thiết vào final image. Build tools có thể nằm ở build stage, nhưng thư viện runtime không thể bị bỏ qua.
+This keeps the libc family consistent. However, you still must include required runtime shared libraries in the final image. Build tools can stay in the build stage, but runtime libraries cannot be omitted.
 
-### 8.2. Cách hai: dùng cùng họ glibc cho cả hai stage
+### 8.2. Approach Two: Use the Same glibc Family for Both Stages
 
-Nếu binary hoặc native dependency cần glibc:
+If binaries or native dependencies require glibc:
 
 ```dockerfile
 FROM debian:bookworm AS build
@@ -262,63 +262,63 @@ COPY --from=build /src/app /usr/local/bin/app
 ENTRYPOINT ["/usr/local/bin/app"]
 ```
 
-Build và runtime cùng họ distro/libc. Hãy cài thêm đúng thư viện runtime, và đảm bảo runtime glibc không cũ hơn mức binary yêu cầu.
+Build and runtime share the same distro/libc family. Install the exact runtime libraries, and ensure the runtime glibc is not older than the binary requires.
 
-### 8.3. Không copy tùy tiện libc giữa các distro
+### 8.3. Do Not Arbitrarily Copy libc Between Distros
 
-Không nên copy riêng /lib, /usr/lib, dynamic loader hoặc một vài file glibc từ Debian sang Alpine để ép binary chạy. libc gắn với loader, thư viện NSS, cấu hình, package layout và nhiều thành phần khác. Ghép các file từ hai distro có thể tạo một hệ thống không nhất quán và khó cập nhật bảo mật.
+Do not manually copy /lib, /usr/lib, dynamic loaders, or a few glibc files from Debian into Alpine to force a binary to run. libc is tied to its loader, NSS libraries, configuration, package layout, and many other components. Mixing files from two distros creates an inconsistent system that is hard to patch for security.
 
-Nếu cần glibc, chọn base image được hỗ trợ có glibc. Nếu cần musl, build và kiểm thử native dependencies cho musl.
+If you need glibc, pick a supported base image that provides glibc. If you need musl, build and test native dependencies for musl.
 
-## 9. Tương thích của Python native packages
+## 9. Compatibility of Python Native Packages
 
-Python package có thể chứa mã Python thuần hoặc extension native được biên dịch thành file .so. Ví dụ package khoa học, mã hóa, database driver hoặc xử lý ảnh thường phụ thuộc thư viện native.
+Python packages can contain pure Python code or native extensions compiled into `.so` files. Scientific, cryptographic, database driver, or image processing packages frequently rely on native libraries.
 
-Python wheel trên Linux thường được gắn platform tag. Hai họ đáng chú ý:
+Python wheels on Linux typically carry platform tags. Two notable families:
 
-- **manylinux:** wheel được build theo chính sách tương thích dành cho nhiều môi trường Linux glibc.
-- **musllinux:** wheel được build cho môi trường musl, được định nghĩa để phân phối binary wheel phù hợp.
+- **manylinux:** wheels built under compatibility policies targeting mainstream Linux glibc environments.
+- **musllinux:** wheels built for musl environments, defined to distribute compatible binary wheels.
 
-Một wheel manylinux không tự động tương thích với Alpine chỉ vì kiến trúc CPU giống nhau. Pip có thể không tìm thấy wheel phù hợp và chuyển sang build từ source; khi đó build cần compiler, header và thư viện phát triển tương ứng.
+A manylinux wheel is not automatically compatible with Alpine merely because CPU architectures match. Pip may fail to find a matching wheel and fall back to building from source; building then requires a compiler, headers, and corresponding development libraries.
 
-Kiểm tra tag mà interpreter hỗ trợ:
+Check tags supported by the interpreter:
 
 ```bash
 python -m pip debug --verbose
 ```
 
-Xem package được cài từ wheel hay phải build source:
+Check whether packages install from wheels or build from source:
 
 ```bash
 python -m pip install --verbose some-native-package
 ```
 
-Nếu dùng Alpine:
+When using Alpine:
 
-- Kiểm tra package có musllinux wheel cho đúng Python version và architecture không.
-- Nếu không có, chuẩn bị compiler và các gói dev để build từ source.
-- Đảm bảo final image có shared library runtime mà extension cần.
-- Build và chạy test trong môi trường musl tương thích.
-- Không copy extension .so từ image Debian vào Alpine nếu chưa xác minh ABI.
+- Check whether packages offer musllinux wheels for the exact Python version and architecture.
+- If unavailable, prepare compilers and `-dev` packages to build from source.
+- Ensure the final image includes runtime shared libraries needed by extensions.
+- Build and run tests inside a compatible musl environment.
+- Do not copy `.so` extensions from a Debian image into Alpine without verifying ABI compatibility.
 
-Nếu dùng Debian/Ubuntu:
+When using Debian/Ubuntu:
 
-- Chọn wheel manylinux phù hợp với Python version, architecture và glibc baseline.
-- Kiểm tra các shared library hệ thống mà wheel cần.
-- Tránh build extension trên distro mới rồi chạy trên glibc quá cũ nếu binary yêu cầu symbol mới.
+- Choose manylinux wheels matching the Python version, architecture, and glibc baseline.
+- Check system shared libraries required by the wheels.
+- Avoid building extensions on a newer distro and running on an overly old glibc if the binary requires newer symbols.
 
-## 10. Tương thích của Node.js native addons
+## 10. Compatibility of Node.js Native Addons
 
-Node.js package có thể cung cấp native addon qua Node-API hoặc ABI gắn với phiên bản Node/V8. Ngoài ABI của Node.js, addon còn phụ thuộc libc và các thư viện native.
+Node.js packages may ship native addons via Node-API or ABIs tied to Node/V8 versions. Beyond the Node.js ABI, addons also depend on libc and native libraries.
 
-Ví dụ package có binary prebuilt cho Linux glibc nhưng không có bản musl. Khi cài trên Alpine, package manager có thể:
+For example, a package might offer prebuilt binaries for Linux glibc but lack a musl build. When installing on Alpine, the package manager might:
 
-- Tải đúng binary musl nếu nhà cung cấp phát hành.
-- Chuyển sang build addon từ source.
-- Thất bại vì thiếu compiler, Python, make hoặc thư viện header.
-- Build thành công nhưng runtime thiếu shared library.
+- Download the right musl binary if published by the maintainer.
+- Fall back to compiling the addon from source.
+- Fail due to missing compiler, Python, make, or header files.
+- Compile successfully yet fail at runtime due to missing shared libraries.
 
-Nếu build native addon trên Alpine, cần cài toolchain và dependency phát triển trong build stage:
+If building native addons on Alpine, install the toolchain and development dependencies in the build stage:
 
 ```dockerfile
 FROM node:22-alpine AS build
@@ -337,153 +337,153 @@ COPY --from=build /app/dist ./dist
 CMD ["node", "dist/index.js"]
 ```
 
-Đây là ví dụ cấu trúc. Cần kiểm tra node_modules có chứa file native nào và final image có đủ thư viện runtime hay không. Nếu package có prebuilt artifact chỉ hỗ trợ glibc, cân nhắc dùng image Node.js dựa trên Debian hoặc build lại package từ source cho musl theo hướng dẫn của nhà cung cấp.
+This is a structural example. Verify which native files exist in node_modules and whether the final image has all runtime libraries. If a package provides prebuilt artifacts supporting only glibc, consider using a Debian-based Node.js image or compiling the package from source for musl per maintainer instructions.
 
-Không chỉ kiểm tra npm install thành công. Hãy import module và chạy test thực tế trong final image.
+Do not check only that npm install succeeds. Import the modules and run real tests inside the final image.
 
-## 11. Java, JNI và thư viện native
+## 11. Java, JNI, and Native Libraries
 
-Java bytecode thường chạy trên JVM nên có tính di động cao hơn binary native, nhưng JVM và ứng dụng có thể sử dụng thư viện native thông qua JNI hoặc thư viện bên thứ ba.
+Java bytecode runs on the JVM and is therefore more portable than native binaries, yet the JVM and applications can still invoke native libraries via JNI or third-party libraries.
 
-Ví dụ:
+For example:
 
-- JDBC driver thuần Java thường không cần libc-specific native library.
-- Một số driver, compression library, cryptography provider hoặc image processing package có native component.
-- JVM itself cần các shared library phù hợp với hệ điều hành, kiến trúc và libc.
-- Native agent và profiler có thể phụ thuộc glibc hoặc thư viện hệ thống khác.
+- Pure Java JDBC drivers usually do not need libc-specific native libraries.
+- Some drivers, compression libraries, cryptographic providers, or image processing packages have native components.
+- The JVM itself requires shared libraries matching the OS, architecture, and libc.
+- Native agents and profilers may depend on glibc or other system libraries.
 
-Nếu chạy Java trên Alpine, chọn JDK/JRE image được nhà cung cấp hỗ trợ cho musl. Không giả định mọi bản phân phối JDK Linux đều chạy giống nhau trên Alpine. Kiểm tra ma trận hỗ trợ của vendor và test JNI/native package trong final image.
+If running Java on Alpine, choose a JDK/JRE image supported by the vendor for musl. Do not assume all Linux JDK distributions behave identically on Alpine. Check the vendor's support matrix and test JNI/native packages inside the final image.
 
-Nếu một thư viện JNI được build trên glibc rồi copy vào Alpine, cần kiểm tra loader và shared dependencies như các binary ELF khác.
+If a JNI library was built on glibc and copied into Alpine, check its loader and shared dependencies like any other ELF binary.
 
-## 12. Go, cgo và static linking
+## 12. Go, cgo, and Static Linking
 
-Go có thể tạo binary thuần Go không phụ thuộc libc cho nhiều workload. Nhưng khi bật cgo hoặc dùng package gọi mã C, binary có thể liên kết động với libc và các thư viện native.
+Go can produce pure-Go binaries with no libc dependency for many workloads. However, when cgo is enabled or packages invoke C code, the binary can dynamically link against libc and native libraries.
 
-Một lệnh build thuần Go thường dùng:
+A common pure-Go build command:
 
 ```bash
 CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o app ./cmd/app
 ```
 
-Đối với ứng dụng phù hợp, binary có thể chạy trên image tối giản mà không cần glibc hoặc musl dynamic loader. Tuy nhiên, cần kiểm tra:
+For suitable applications, the binary can run in minimal images without requiring glibc or the musl dynamic loader. Still, verify:
 
-- Ứng dụng có dùng cgo hay native library không.
-- Resolver DNS dùng implementation nào và có đáp ứng môi trường cần triển khai không.
-- Có cần CA certificates, timezone database hoặc user database không.
-- Kiến trúc CPU và kernel target có phù hợp không.
+- Whether the application uses cgo or native libraries.
+- Which DNS resolver implementation is used and whether it fits the target deployment environment.
+- Whether CA certificates, timezone databases, or user databases are needed.
+- Whether the CPU architecture and target kernel match.
 
-Khi cgo được bật:
+When cgo is enabled:
 
 ```bash
 CGO_ENABLED=1 GOOS=linux GOARCH=amd64 go build -o app ./cmd/app
 ```
 
-binary có thể cần libc và các shared library theo môi trường build. Hãy build trên cùng libc family với runtime hoặc dùng toolchain cross-compile phù hợp.
+The binary may need libc and shared libraries matching the build environment. Build on the same libc family as the runtime or use an appropriate cross-compile toolchain.
 
-Static linking có thể giảm phụ thuộc dynamic loader và shared library, nhưng không giải quyết mọi vấn đề. Binary vẫn phụ thuộc kiến trúc CPU, kernel syscall, dữ liệu chứng thư, timezone hoặc file hệ thống mà ứng dụng cần. Static glibc cũng có những đặc điểm riêng liên quan NSS và một số chức năng runtime; cần kiểm thử thực tế thay vì coi ldd không liệt kê dependency là bằng chứng duy nhất.
+Static linking reduces dependencies on the dynamic loader and shared libraries, yet does not solve every issue. Binaries still depend on CPU architecture, kernel syscalls, certificate bundles, timezones, or system files the app needs. Static glibc also has specific behaviors regarding NSS and certain runtime functions; test in practice rather than treating empty ldd output as sole proof.
 
-## 13. Kiểm tra binary và native dependencies
+## 13. Inspecting Binaries and Native Dependencies
 
-Khi gặp lỗi trong container, hãy kiểm tra file trước khi thay base image.
+When encountering errors inside a container, inspect the binary before switching base images.
 
-### 13.1. Xác định kiến trúc và định dạng binary
+### 13.1. Identifying Binary Architecture and Format
 
 ```bash
 file ./app
 readelf -h ./app
 ```
 
-Kiểm tra kiến trúc ELF, class 32/64 bit, endianness và machine type. Nếu binary là arm64 nhưng container đang chạy amd64, lỗi kiến trúc không liên quan đến glibc/musl.
+Check ELF architecture, 32/64-bit class, endianness, and machine type. If the binary is arm64 while the container runs amd64, the architecture error is unrelated to glibc/musl.
 
-### 13.2. Xác định dynamic interpreter
+### 13.2. Identifying the Dynamic Interpreter
 
 ```bash
 readelf -l ./app | grep interpreter
 ```
 
-Ví dụ output glibc:
+Example glibc output:
 
 ```text
 [Requesting program interpreter: /lib64/ld-linux-x86-64.so.2]
 ```
 
-Ví dụ output musl:
+Example musl output:
 
 ```text
-[Requesting program interpreter: /lib/ld-musl-x86_64.so.1]
+[Requesting program interpreter: /lib/ld-musl-x86-64.so.1]
 ```
 
-Nếu interpreter không tồn tại trong final image, cần chọn runtime phù hợp hoặc build lại binary cho libc của runtime.
+If the interpreter does not exist in the final image, choose a compatible runtime or rebuild the binary for the runtime's libc.
 
-### 13.3. Xem shared library được yêu cầu
+### 13.3. Viewing Required Shared Libraries
 
 ```bash
 readelf -d ./app | grep NEEDED
 ```
 
-Lệnh này đọc metadata ELF mà không cần chạy binary. Đối chiếu từng thư viện với package runtime có trong image.
+This reads ELF metadata without running the binary. Cross-check each library against runtime packages inside the image.
 
-Trên môi trường tin cậy, có thể dùng:
+In trusted environments, you can run:
 
 ```bash
 ldd ./app
 ```
 
-ldd hiển thị dependency đã được loader phân giải trong môi trường hiện tại. Không dùng ldd một cách tùy tiện với executable không tin cậy vì một số cách triển khai hoặc loại binary có thể dẫn tới việc thực thi mã. Với binary lạ, ưu tiên readelf để kiểm tra ELF metadata trước.
+ldd displays dependencies resolved by the loader in the current environment. Do not run ldd casually on untrusted executables because certain implementations or binary types can result in code execution. For unknown binaries, prefer readelf to inspect ELF metadata first.
 
-### 13.4. Kiểm tra symbol version
+### 13.4. Inspecting Symbol Versions
 
-Với binary glibc:
+For glibc binaries:
 
 ```bash
 readelf --version-info ./app
 objdump -T ./app
 ```
 
-Tìm yêu cầu GLIBC_*, GLIBCXX_* hoặc symbol từ thư viện khác. Nếu runtime có phiên bản cũ hơn, cần build trên baseline tương thích hơn hoặc nâng runtime theo chính sách.
+Look for GLIBC_*, GLIBCXX_*, or symbols from other libraries. If the runtime has an older version, build against a more compatible baseline or upgrade the runtime per policy.
 
-### 13.5. Kiểm tra trong final image
+### 13.5. Inspecting Inside the Final Image
 
-Các lệnh phải chạy trong image cuối cùng, không chỉ trong build stage:
+Commands must run in the final image, not just the build stage:
 
 ```bash
 docker run --rm --entrypoint sh app:release -c 'cat /etc/os-release'
 docker run --rm --entrypoint sh app:release -c 'ls -l /lib /lib64 /usr/lib'
 ```
 
-Trên Alpine, có thể dùng công cụ scanelf nếu đã cài:
+On Alpine, you can use scanelf if installed:
 
 ```bash
 scanelf -n /usr/local/bin/app
 ```
 
-Trên Debian-based image, có thể dùng ldconfig -p để xem cache thư viện nếu công cụ và cache hiện diện. Image tối giản có thể không cài sẵn mọi công cụ chẩn đoán; có thể dùng một debug stage tương thích hoặc công cụ từ host để đọc metadata, nhưng cần xác minh runtime cuối cùng.
+On Debian-based images, ldconfig -p shows the library cache if the tool and cache exist. Minimal images may lack diagnostic tools; use a compatible debug stage or host tools to read metadata while still verifying the final runtime.
 
-## 14. Hiểu các lỗi thường gặp
+## 14. Understanding Common Errors
 
-| Thông báo hoặc triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Message or Symptom | Possible Cause | Resolution |
 |---|---|---|
-| No such file or directory dù binary tồn tại | Dynamic interpreter không có trong image hoặc sai kiến trúc | Dùng file, readelf -l, kiểm tra loader |
-| error while loading shared libraries | Thiếu shared library hoặc loader không tìm thấy | Đọc NEEDED, cài runtime package phù hợp |
-| libc.so.6 not found | Binary cần glibc nhưng image chỉ có musl | Dùng glibc base image hoặc build lại cho musl |
-| version GLIBC_2.xx not found | glibc runtime cũ hơn mức binary yêu cầu | Chọn runtime mới hơn hoặc build trên baseline cũ hơn |
-| GLIBCXX_3.4.xx not found | libstdc++ runtime không đủ phiên bản | Cập nhật package libstdc++ tương thích |
-| Exec format error | Sai kiến trúc hoặc binary format | Kiểm tra file, platform và build target |
-| Python không tìm thấy wheel | Không có wheel tương thích Python/ABI/platform/libc | Tìm musllinux wheel hoặc build source |
-| Node addon không load | Native addon sai libc, Node ABI hoặc thiếu thư viện | Cài/build addon trong môi trường target và test import |
-| Java JNI báo không load được .so | JNI library sai kiến trúc/libc hoặc thiếu dependency | Kiểm tra ELF và native dependency |
-| Binary chạy local nhưng lỗi trong container | Local và final image có libc/library khác nhau | Chẩn đoán trực tiếp final image |
+| No such file or directory even though binary exists | Dynamic interpreter missing from image or wrong architecture | Run file, readelf -l, check loader |
+| error while loading shared libraries | Missing shared library or loader cannot find it | Check NEEDED, install matching runtime packages |
+| libc.so.6 not found | Binary requires glibc while image only has musl | Use a glibc base image or rebuild for musl |
+| version GLIBC_2.xx not found | Runtime glibc is older than binary requires | Choose a newer runtime or build on an older baseline |
+| GLIBCXX_3.4.xx not found | Runtime libstdc++ version is too old | Update compatible libstdc++ package |
+| Exec format error | Wrong architecture or binary format | Check file, platform, and build target |
+| Python cannot find wheel | No wheel matching Python/ABI/platform/libc | Find a musllinux wheel or build from source |
+| Node addon fails to load | Native addon wrong libc, Node ABI, or missing libraries | Install/build addon in target environment and test import |
+| Java JNI fails to load .so | JNI library wrong architecture/libc or missing dependency | Inspect ELF and native dependencies |
+| Binary runs locally but fails in container | Local and final image have different libc/libraries | Diagnose directly inside the final image |
 
-Lỗi No such file or directory có nhiều nguyên nhân. Đừng lập tức kết luận file bị thiếu; kiểm tra interpreter được ghi trong ELF.
+The No such file or directory error has multiple causes. Do not immediately conclude the binary file itself is missing; check the interpreter recorded in the ELF.
 
-## 15. Các phương án khắc phục khi không tương thích
+## 15. Solutions for Incompatibility
 
-### 15.1. Chuyển sang base image glibc
+### 15.1. Switch to a glibc Base Image
 
-Nếu vendor chỉ phát hành binary glibc, chọn Debian/Ubuntu hoặc image runtime glibc được vendor hỗ trợ. Đây thường là phương án ít rủi ro nhất vì không cần thay đổi artifact native.
+If a vendor only releases glibc binaries, pick a vendor-supported Debian/Ubuntu or glibc runtime image. This is usually the lowest-risk option since it avoids modifying native artifacts.
 
-Ví dụ:
+Example:
 
 ```dockerfile
 FROM debian:bookworm-slim
@@ -492,51 +492,51 @@ COPY vendor-tool /usr/local/bin/vendor-tool
 ENTRYPOINT ["/usr/local/bin/vendor-tool"]
 ```
 
-Cài đúng shared library runtime theo danh sách dependency. Không cài toàn bộ compiler/build tool vào runtime nếu không cần.
+Install the exact runtime shared libraries listed in dependencies. Avoid installing full compilers/build tools into the runtime unless necessary.
 
-### 15.2. Build lại native dependency cho musl
+### 15.2. Rebuild Native Dependencies for musl
 
-Nếu muốn dùng Alpine, build dependency từ source hoặc dùng package được phát hành cho musl. Build stage và runtime stage nên cùng libc family, cùng kiến trúc và có bộ thư viện tương thích.
+If you want Alpine, build dependencies from source or use packages published for musl. Build and runtime stages should share the same libc family, architecture, and compatible library set.
 
-Kiểm tra build system có hỗ trợ musl toolchain hay không. Một số project cần patch, cấu hình compiler hoặc dependency bổ sung. Không giả định mọi source C/C++ sẽ build trên musl mà không có thay đổi.
+Verify whether the build system supports a musl toolchain. Some projects require patches, compiler flags, or extra dependencies. Do not assume every C/C++ codebase builds on musl without changes.
 
-### 15.3. Dùng compatibility layer khi được hỗ trợ
+### 15.3. Use a Compatibility Layer When Supported
 
-Alpine có các package tương thích như gcompat và một số package compatibility khác tùy phiên bản/kiến trúc. Chúng có thể giúp một số binary glibc chạy trong trường hợp cụ thể, nhưng không phải một bản glibc đầy đủ và không bảo đảm tương thích mọi binary.
+Alpine offers compatibility packages such as gcompat and other compatibility packages depending on version/architecture. They can help certain glibc binaries run in specific cases, yet they are not a complete glibc implementation and do not guarantee compatibility for all binaries.
 
-Nếu thử compatibility package:
+If testing a compatibility package:
 
-1. Kiểm tra package có hỗ trợ kiến trúc và phiên bản Alpine đang dùng.
-2. Đọc giới hạn và phạm vi tương thích của package.
-3. Kiểm tra toàn bộ dependency, symbol và dynamic loader.
-4. Chạy test chức năng trong final image.
-5. Theo dõi cập nhật bảo mật và regression.
-6. Có phương án chuyển sang base image glibc nếu vendor không hỗ trợ cấu hình đó.
+1. Check whether the package supports your Alpine version and architecture.
+2. Read the package's limitations and compatibility scope.
+3. Verify all dependencies, symbols, and dynamic loaders.
+4. Run functional tests inside the final image.
+5. Monitor security updates and regressions.
+6. Have a fallback plan to switch to a glibc base image if the vendor does not support that setup.
 
-Không dùng compatibility layer như giải pháp mặc định cho ứng dụng production quan trọng khi nhà cung cấp yêu cầu glibc chính thức.
+Do not treat compatibility layers as the default solution for critical production apps when the vendor officially requires glibc.
 
-### 15.4. Static linking khi phù hợp
+### 15.4. Static Linking When Appropriate
 
-Có thể build binary static để giảm phụ thuộc dynamic loader và shared libc. Cách này hữu ích với một số công cụ nhỏ hoặc ứng dụng Go/C/Rust phù hợp.
+You can build static binaries to reduce dependencies on dynamic loaders and shared libc. This works well for small utilities or suitable Go/C/Rust applications.
 
-Tuy nhiên:
+However:
 
-- Static linking không đổi kiến trúc CPU.
-- Không giải quyết system call không được kernel hỗ trợ.
-- Không tự mang theo CA bundle, timezone data hoặc user database.
-- Một số thư viện hoặc tính năng có thể vẫn cần file runtime.
-- Static glibc có thể có giới hạn và hành vi đặc thù.
-- Cần kiểm tra giấy phép và chính sách cập nhật thư viện được nhúng.
+- Static linking does not change CPU architecture.
+- It does not solve system calls unsupported by the kernel.
+- It does not bundle CA certificates, timezone data, or user databases.
+- Some libraries or features may still need runtime files.
+- Static glibc can have unique limits and behaviors.
+- Licensing and update policies for embedded libraries must be checked.
 
-Chọn static linking dựa trên yêu cầu ứng dụng và kiểm thử, không chỉ vì muốn tránh cài libc.
+Choose static linking based on application requirements and testing, not solely to avoid installing libc.
 
-## 16. Kiến trúc CPU và libc là hai chiều tương thích riêng
+## 16. CPU Architecture and libc Are Separate Compatibility Dimensions
 
-OCI image thường được gắn platform như linux/amd64 hoặc linux/arm64. Platform mô tả hệ điều hành và kiến trúc CPU, nhưng không mô tả đầy đủ libc family hay ABI của tất cả dependency.
+OCI images typically carry platforms like linux/amd64 or linux/arm64. Platform describes the OS and CPU architecture, yet does not fully describe the libc family or ABI of all dependencies.
 
-Một image linux/amd64 vẫn có thể chứa binary glibc hoặc musl. Vì vậy, manifest platform hợp lệ không chứng minh native binary chạy được trên mọi image cùng platform.
+A linux/amd64 image can still contain glibc or musl binaries. Thus, a valid platform manifest does not prove native binaries will run on every image of the same platform.
 
-Khi build multi-platform:
+When building multi-platform:
 
 ```bash
 docker buildx build \
@@ -546,40 +546,40 @@ docker buildx build \
   .
 ```
 
-Cần bảo đảm mỗi platform được build với đúng compiler target, libc family và native dependencies. Nếu dùng QEMU để giả lập kiến trúc khác, QEMU có thể giúp thực thi lệnh build/test cho kiến trúc đó nhưng không tự chuyển binary glibc thành binary musl.
+Ensure each platform is built with the right target compiler, libc family, and native dependencies. If using QEMU to emulate another architecture, QEMU helps execute build/test commands for that architecture, yet does not convert a glibc binary into a musl binary.
 
-Ma trận tương thích nên theo dõi ít nhất:
+A compatibility matrix should track at least:
 
-| Trục | Ví dụ | Cần xác minh |
+| Axis | Examples | What to Verify |
 |---|---|---|
-| OS/kernel | Linux | System call và yêu cầu kernel |
-| CPU architecture | amd64, arm64 | ELF machine và instruction set |
-| libc family | glibc, musl | Loader, ABI và symbol |
-| libc baseline | glibc version | Phiên bản symbol tối thiểu |
-| Native libraries | OpenSSL, libstdc++, libpq | SONAME, symbol và phiên bản |
-| Runtime ABI | Node ABI, Python ABI, JNI | Phiên bản runtime và extension |
-| Platform image | linux/amd64 | Manifest và artifact thực tế |
+| OS/kernel | Linux | System calls and kernel requirements |
+| CPU architecture | amd64, arm64 | ELF machine and instruction set |
+| libc family | glibc, musl | Loader, ABI, and symbols |
+| libc baseline | glibc version | Minimum symbol version |
+| Native libraries | OpenSSL, libstdc++, libpq | SONAME, symbols, and versions |
+| Runtime ABI | Node ABI, Python ABI, JNI | Runtime and extension versions |
+| Platform image | linux/amd64 | Manifest and actual artifacts |
 
-## 17. Quy trình build và kiểm thử tương thích
+## 17. Compatibility Build and Test Workflow
 
-Một pipeline đáng tin cậy cần kiểm tra artifact trong chính runtime image sẽ phát hành:
+A reliable pipeline verifies artifacts inside the exact runtime image to be released:
 
-1. Chọn base image theo libc mà native dependencies hỗ trợ.
-2. Pin base image theo tag/digest theo chính sách dự án.
-3. Build native artifact trên môi trường tương thích với runtime.
-4. Kiểm tra ELF architecture, interpreter và shared dependencies.
-5. Copy đúng artifact cùng runtime libraries cần thiết vào final stage.
-6. Quét image và kiểm tra package native.
-7. Chạy smoke test và integration test trong final image.
-8. Kiểm tra mọi platform trong manifest multi-platform.
-9. Lưu build metadata, image digest và kết quả kiểm thử.
-10. Chỉ phát hành khi runtime test đạt.
+1. Choose a base image matching the libc supported by native dependencies.
+2. Pin the base image by tag/digest per project policy.
+3. Build native artifacts in an environment compatible with the runtime.
+4. Inspect ELF architecture, interpreter, and shared dependencies.
+5. Copy the right artifacts and required runtime libraries into the final stage.
+6. Scan the image and check native packages.
+7. Run smoke tests and integration tests inside the final image.
+8. Verify every platform in multi-platform manifests.
+9. Save build metadata, image digest, and test results.
+10. Release only when runtime tests pass.
 
-Đừng chỉ test trong build stage. Build stage thường có compiler, header và thư viện development; runtime stage có thể tối giản hơn và thiếu các thư viện mà binary cần.
+Do not test solely in the build stage. The build stage often includes compilers, headers, and development libraries; the runtime stage may be more minimal and lack libraries required by the binary.
 
-### 17.1. Test smoke trong final image
+### 17.1. Smoke Testing in the Final Image
 
-Ví dụ:
+Example:
 
 ```bash
 docker build -t report-tool:test .
@@ -587,19 +587,19 @@ docker run --rm report-tool:test --version
 docker run --rm report-tool:test --self-check
 ```
 
-Nếu ứng dụng là server, kiểm tra startup, health endpoint, truy cập database và chức năng dùng native extension. Một lệnh --version thành công chưa chứng minh mọi đường code native đều hoạt động.
+If the app is a server, test startup, health endpoints, database access, and features exercising native extensions. A passing --version check does not prove all native code paths work.
 
-### 17.2. Test đúng nền tảng
+### 17.2. Testing on the Right Platforms
 
-Nếu phát hành amd64 và arm64, chạy test trên runner/native node tương ứng khi có thể. Emulation hữu ích nhưng có thể khác hiệu năng và một số hành vi phần cứng. Đặc biệt kiểm tra native library được tải qua dlopen trong runtime vì dependency đó có thể không xuất hiện trong danh sách NEEDED tĩnh.
+If releasing amd64 and arm64, run tests on matching runners/native nodes whenever possible. Emulation is useful yet can differ in performance and hardware behavior. Specifically test native libraries loaded via dlopen at runtime because those dependencies may not appear in static NEEDED lists.
 
-## 18. Bài thực hành: chẩn đoán binary glibc trên Alpine
+## 18. Lab Exercise: Diagnosing a glibc Binary on Alpine
 
-Mục tiêu là quan sát sự khác biệt giữa binary glibc và runtime musl trong môi trường lab.
+The goal is to observe the difference between a glibc binary and a musl runtime in a lab environment.
 
-### Bước 1: Tạo chương trình C nhỏ
+### Step 1: Create a Small C Program
 
-Tệp hello.c:
+File hello.c:
 
 ```c
 #include <stdio.h>
@@ -610,7 +610,7 @@ int main(void) {
 }
 ```
 
-### Bước 2: Build trên Debian
+### Step 2: Build on Debian
 
 Dockerfile Dockerfile.glibc:
 
@@ -626,20 +626,20 @@ COPY --from=build /src/hello /usr/local/bin/hello
 ENTRYPOINT ["/usr/local/bin/hello"]
 ```
 
-Build và chạy:
+Build and run:
 
 ```bash
 docker build -f Dockerfile.glibc -t libc-lab:glibc .
 docker run --rm libc-lab:glibc
 ```
 
-Kết quả mong đợi:
+Expected output:
 
 ```text
 Native library compatibility lab
 ```
 
-### Bước 3: Thử đưa binary glibc sang Alpine
+### Step 3: Try Moving the glibc Binary to Alpine
 
 Dockerfile Dockerfile.alpine-mismatch:
 
@@ -661,19 +661,19 @@ Build:
 docker build -f Dockerfile.alpine-mismatch -t libc-lab:mismatch .
 ```
 
-Container có thể không chạy vì Alpine không có glibc loader mặc định. Quan sát lỗi và kiểm tra ELF trong build stage hoặc bằng công cụ tương thích:
+The container may fail to run because Alpine lacks the default glibc loader. Observe the error and inspect the ELF in the build stage or with compatible tools:
 
 ```bash
 readelf -l hello | grep interpreter
 ```
 
-Kết quả có thể chỉ ra /lib64/ld-linux-x86-64.so.2.
+The output may indicate /lib64/ld-linux-x86-64.so.2.
 
-### Bước 4: Sửa bằng cách giữ glibc runtime
+### Step 4: Fix by Keeping a glibc Runtime
 
-Dùng Dockerfile Dockerfile.glibc hoặc một runtime image glibc tương thích. Build lại và chạy smoke test.
+Use Dockerfile.glibc or a compatible glibc runtime image. Rebuild and run smoke tests.
 
-### Bước 5: Sửa bằng cách build native binary trên Alpine
+### Step 5: Fix by Building the Native Binary on Alpine
 
 Dockerfile Dockerfile.musl:
 
@@ -689,66 +689,65 @@ COPY --from=build /src/hello /usr/local/bin/hello
 ENTRYPOINT ["/usr/local/bin/hello"]
 ```
 
-Build và chạy:
+Build and run:
 
 ```bash
 docker build -f Dockerfile.musl -t libc-lab:musl .
 docker run --rm libc-lab:musl
 ```
 
-Hai cách sửa minh họa hai chiến lược: giữ môi trường glibc cho binary glibc, hoặc build lại binary cho musl. Với ứng dụng thực tế có nhiều native dependency, cần kiểm tra toàn bộ dependency chứ không chỉ một file executable.
+Both fixes illustrate two strategies: keep a glibc environment for glibc binaries, or rebuild binaries for musl. For real applications with multiple native dependencies, inspect every dependency rather than a single executable file.
 
-## 19. Những lỗi thiết kế thường gặp
+## 19. Common Design Mistakes
 
-**Chọn Alpine chỉ vì image nhỏ.** Sau đó phải build lại nhiều dependency native hoặc thêm compatibility layer. So sánh kích thước cuối cùng, chi phí vận hành và hỗ trợ vendor trước khi chọn.
+**Choosing Alpine solely for smaller images.** Only to rebuild many native dependencies or add compatibility layers later. Compare final size, operational cost, and vendor support before deciding.
 
-**Build trên Debian, chạy trên Alpine.** Binary có thể yêu cầu glibc loader. Dùng cùng libc family cho build và runtime hoặc build lại native dependency.
+**Building on Debian, running on Alpine.** Binaries may require the glibc loader. Use the same libc family for build and runtime or rebuild native dependencies.
 
-**Build trên distro mới, chạy trên glibc cũ.** Binary có thể yêu cầu symbol version mới. Build trên baseline tương thích hoặc nâng runtime.
+**Building on a newer distro, running on older glibc.** Binaries may require newer symbol versions. Build on a compatible baseline or upgrade the runtime.
 
-**Chỉ kiểm tra kiến trúc CPU.** Cùng linux/amd64 vẫn có thể khác libc và native ABI. Kiểm tra ELF interpreter và shared libraries.
+**Checking only CPU architecture.** Identical linux/amd64 images can still differ in libc and native ABI. Inspect the ELF interpreter and shared libraries.
 
-**Cài compatibility package rồi bỏ qua kiểm thử.** Một số binary có thể chạy nhưng chức năng khác vẫn thiếu symbol hoặc hành vi. Test chức năng thật và kiểm tra giới hạn hỗ trợ.
+**Installing a compatibility package and skipping tests.** Some binaries may launch while other functions still miss symbols or behavior. Run real functional tests and check support limits.
 
-**Copy toàn bộ thư viện từ build stage.** Có thể mang theo thư viện không tương thích, file thừa hoặc thành phần build không cần thiết. Dùng package runtime của cùng distro và chỉ copy artifact cần thiết.
+**Copying all libraries from the build stage.** This can carry over incompatible libraries, redundant files, or unnecessary build components. Use runtime packages from the same distro and copy only required artifacts.
 
-**Test trong build stage nhưng không test final stage.** Build stage có nhiều dependency hơn. Smoke test và integration test phải chạy trong image cuối.
+**Testing in the build stage but not the final stage.** Build stages have more dependencies. Smoke and integration tests must run inside the final image.
 
-**Cho rằng binary static không có dependency runtime nào.** Chương trình vẫn có thể cần CA certificates, timezone, resolver data, user database hoặc kernel feature. Kiểm tra yêu cầu thực tế.
+**Assuming static binaries have zero runtime dependencies.** Programs may still need CA certificates, timezones, resolver data, user databases, or kernel features. Check actual requirements.
 
-## 20. Checklist lựa chọn và xác minh glibc/musl
+## 20. glibc/musl Selection and Verification Checklist
 
-### Trước khi chọn base image
+### Before Choosing a Base Image
 
-- [ ] Đã kiểm tra vendor hỗ trợ glibc hay musl.
-- [ ] Đã liệt kê native dependencies và thư viện hệ thống.
-- [ ] Đã xác định kiến trúc CPU của từng artifact.
-- [ ] Đã kiểm tra Python wheel tag, Node native addon hoặc JNI library nếu có.
-- [ ] Đã xác định phiên bản libc tối thiểu mà binary yêu cầu.
-- [ ] Đã cân nhắc image size cùng chi phí tương thích và bảo trì.
+- [ ] Checked whether vendor supports glibc or musl.
+- [ ] Listed native dependencies and system libraries.
+- [ ] Identified CPU architecture for every artifact.
+- [ ] Checked Python wheel tags, Node native addons, or JNI libraries if used.
+- [ ] Identified minimum libc version required by binaries.
+- [ ] Weighed image size against compatibility and maintenance cost.
 
-### Trong quá trình build
+### During Build
 
-- [ ] Build stage dùng toolchain phù hợp libc mục tiêu.
-- [ ] Runtime stage dùng libc family tương thích.
-- [ ] Không copy tùy tiện loader/libc giữa các distro.
-- [ ] Dependency native runtime được cài đầy đủ.
-- [ ] Native artifact được build cho đúng architecture và runtime ABI.
-- [ ] Build cache không làm tái sử dụng artifact từ target khác.
+- [ ] Build stage uses a toolchain matching the target libc.
+- [ ] Runtime stage uses a compatible libc family.
+- [ ] Did not arbitrarily copy loaders/libc between distros.
+- [ ] All runtime native dependencies are installed.
+- [ ] Native artifacts are built for the right architecture and runtime ABI.
+- [ ] Build caches do not reuse artifacts from another target.
 
-### Trước khi phát hành
+### Before Release
 
-- [ ] Đã kiểm tra ELF architecture và interpreter.
-- [ ] Đã kiểm tra NEEDED, symbol version và shared libraries.
-- [ ] Đã test trong final image.
-- [ ] Đã test từng platform trong manifest multi-platform.
-- [ ] Đã kiểm tra native library được tải động nếu ứng dụng có dùng.
-- [ ] Đã lưu image digest và kết quả smoke/integration test.
-- [ ] Đã có kế hoạch cập nhật libc và native dependencies bảo mật.
+- [ ] Checked ELF architecture and interpreter.
+- [ ] Checked NEEDED, symbol versions, and shared libraries.
+- [ ] Tested inside the final image.
+- [ ] Tested every platform in multi-platform manifests.
+- [ ] Checked dynamically loaded native libraries if used by the app.
+- [ ] Recorded image digest and smoke/integration test results.
+- [ ] Established a plan for security updates to libc and native dependencies.
 
-## 21. Kết luận
+## 21. Conclusion
 
-glibc và musl đều là implementation libc cho Linux nhưng có dynamic loader và ABI khác nhau. Alpine dùng musl, trong khi Debian và Ubuntu dùng glibc. Binary native được build cho một môi trường không mặc nhiên chạy được trên môi trường còn lại, dù cùng kiến trúc CPU. Lỗi thường biểu hiện qua dynamic interpreter không tồn tại, thiếu shared library hoặc thiếu symbol version.
+glibc and musl are both libc implementations for Linux, yet they have different dynamic loaders and ABIs. Alpine uses musl, while Debian and Ubuntu use glibc. Native binaries built for one environment do not automatically run on the other, even on the same CPU architecture. Failures typically surface as missing dynamic interpreters, missing shared libraries, or missing symbol versions.
 
-Hãy chọn base image theo native dependencies và ma trận hỗ trợ của ứng dụng. Nếu artifact cần glibc, dùng runtime glibc tương thích; nếu muốn Alpine, build và kiểm thử dependency cho musl. Với multi-stage build, giữ libc family nhất quán giữa build và runtime, kiểm tra ELF và thư viện trong final image, rồi chạy smoke/integration test cho từng platform trước khi phát hành.
-
+Select base images according to native dependencies and the application's support matrix. If artifacts require glibc, use a compatible glibc runtime; if preferring Alpine, build and test dependencies for musl. In multi-stage builds, keep the libc family consistent between build and runtime, inspect ELFs and libraries inside the final image, and run smoke/integration tests for every platform before release.

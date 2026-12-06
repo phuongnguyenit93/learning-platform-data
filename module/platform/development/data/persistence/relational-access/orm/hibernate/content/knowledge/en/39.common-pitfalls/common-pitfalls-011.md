@@ -1,26 +1,26 @@
-# Gọi flush sau từng thao tác và làm mất lợi ích của batching
+# Calling Flush After Every Operation and Losing Batching Benefits
 
-Một batch job cần ghi 10.000 dòng. Code gọi `persist()` cho từng entity rồi gọi `flush()` ngay sau mỗi lần. Kết quả vẫn đúng, nhưng Hibernate không có cơ hội gom nhiều câu INSERT giống nhau thành JDBC batch đủ lớn. Ứng dụng tạo ra nhiều lần đồng bộ ORM/JDBC, giảm throughput và tăng overhead.
+A batch job needs to write 10,000 rows. The code calls `persist()` for each entity and calls `flush()` immediately afterward. The outcome is still correct, yet Hibernate never gets a chance to group identical INSERT statements into adequately sized JDBC batches. The application performs frequent ORM/JDBC synchronizations, lowering throughput and increasing overhead.
 
-Lỗi tương tự xuất hiện khi dùng `repository.saveAndFlush()` trong vòng lặp, gọi `EntityManager.flush()` sau từng thay đổi nhỏ, hoặc chạy một query khiến Hibernate tự động flush thường xuyên mà developer không để ý.
+The same issue occurs when calling `repository.saveAndFlush()` inside a loop, invoking `EntityManager.flush()` after every minor mutation, or running a query that forces Hibernate to auto-flush frequently without the developer noticing.
 
-Để xử lý đúng, cần phân biệt ba khái niệm:
+To handle this properly, three concepts must be separated:
 
-- **Flush:** đồng bộ các thay đổi đang pending trong Persistence Context xuống database thông qua SQL, trong transaction hiện tại.
-- **JDBC batching:** gom nhiều executions của cùng prepared statement thành một batch ở JDBC driver.
-- **Commit:** kết thúc transaction và xác nhận thay đổi thành công theo transaction semantics của database.
+- **Flush:** synchronizing pending changes in the Persistence Context to the database via SQL within the current transaction.
+- **JDBC batching:** grouping multiple executions of the same prepared statement into a batch in the JDBC driver.
+- **Commit:** ending the transaction and durably confirming changes per the database's transaction semantics.
 
-`flush()` không phải `commit()`, và gọi flush thường xuyên không tự làm database commit nhanh hơn. Trong workload ghi nhiều rows có cùng SQL shape, flush quá sớm có thể chia nhỏ các nhóm statement và làm mất lợi ích của batching.
+`flush()` is not `commit()`, and flushing frequently does not make the database commit faster. In write-heavy workloads sharing the same SQL shape, flushing too early splits statement groups and forfeits batching benefits.
 
 ~~~text
-Không tốt: flush từng entity
+Poor: flushing per entity
 
 persist(A) -> flush -> INSERT A
 persist(B) -> flush -> INSERT B
 persist(C) -> flush -> INSERT C
 ...
 
-Tốt hơn: gom một nhóm rồi flush
+Better: accumulate a group then flush
 
 persist(A)
 persist(B)
@@ -32,34 +32,34 @@ persist(N)
      flush
        |
        v
-JDBC batches theo SQL shape
+JDBC batches by SQL shape
        |
        v
      commit
 ~~~
 
-**Nguyên tắc cốt lõi:** Để Hibernate tích lũy đủ các thao tác tương thích trước khi flush; cấu hình JDBC batch size phù hợp; chỉ flush ở những boundary có lý do rõ ràng như cuối một chunk, trước query cần đồng bộ, hoặc trước khi clear để giới hạn Persistence Context.
+**Core principle:** Allow Hibernate to accumulate enough compatible operations before flushing; configure an appropriate JDBC batch size; flush only at boundaries with a clear reason, such as the end of a chunk, before a query needing synchronization, or right before clearing to bound the Persistence Context.
 
-> **Phạm vi:** Java 17+, Jakarta Persistence, Hibernate ORM 6.x, Spring Data JPA, JDBC và relational database là bối cảnh minh họa. Tên property, flush modes, batching behavior và hỗ trợ generated keys phụ thuộc Hibernate version, dialect và JDBC driver. Các ví dụ cần được xác nhận trên đúng stack của dự án.
+> **Scope:** Java 17+, Jakarta Persistence, Hibernate ORM 6.x, Spring Data JPA, JDBC, and relational databases form the illustrative context. Property names, flush modes, batching behavior, and generated-key support depend on Hibernate version, dialect, and JDBC driver. Examples should be verified against your project's exact stack.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt flush, commit và JDBC statement batching.
-2. Giải thích vì sao flush sau mỗi `persist()` hoặc `saveAndFlush()` làm nhỏ batch.
-3. Hiểu Hibernate tích lũy INSERT/UPDATE/DELETE actions trong Persistence Context như thế nào.
-4. Nhận biết explicit flush và automatic flush.
-5. Cấu hình `hibernate.jdbc.batch_size` và các tùy chọn ordering.
-6. Hiểu ảnh hưởng của IDENTITY, SEQUENCE, versioning và SQL statement shape.
-7. Dùng Spring Data `save`, `saveAll`, `saveAndFlush`, `saveAllAndFlush` đúng semantics.
-8. Chọn flush/clear intervals và transaction chunk size riêng biệt.
-9. Đo JDBC batch executions thay vì chỉ đếm số lần gọi repository.
-10. Viết integration tests chứng minh dữ liệu đúng và batching thực sự hoạt động.
+1. Distinguish flush, commit, and JDBC statement batching.
+2. Explain why flushing after every `persist()` or `saveAndFlush()` shrinks batches.
+3. Understand how Hibernate accumulates INSERT/UPDATE/DELETE actions in the Persistence Context.
+4. Recognize explicit flushes vs. automatic flushes.
+5. Configure `hibernate.jdbc.batch_size` and ordering options.
+6. Understand the impact of `IDENTITY`, `SEQUENCE`, versioning, and SQL statement shapes.
+7. Use Spring Data `save`, `saveAll`, `saveAndFlush`, and `saveAllAndFlush` with accurate semantics.
+8. Choose flush/clear intervals separately from transaction chunk sizes.
+9. Measure JDBC batch executions rather than counting only repository invocations.
+10. Write integration tests proving data correctness and verifying batching actually occurs.
 
-## 2. Flush là gì?
+## 2. What Is Flush?
 
-Persistence Context theo dõi entity state và những thao tác cần đồng bộ với database. Hibernate thường trì hoãn SQL để có thể gom và sắp xếp actions.
+The Persistence Context tracks entity state and pending database synchronizations. Hibernate normally defers SQL so it can group and order actions.
 
 ~~~java
 @Transactional
@@ -67,27 +67,27 @@ public void createOrder() {
     Order order = new Order("ORD-100");
     entityManager.persist(order);
 
-    // SQL INSERT chưa nhất thiết đã được gửi tại dòng persist().
+    // SQL INSERT has not necessarily been sent at the persist() line.
 }
 ~~~
 
-Khi flush:
+When flushing:
 
 ~~~java
 entityManager.flush();
 ~~~
 
-Hibernate đồng bộ pending state:
+Hibernate synchronizes pending state:
 
-- INSERT entities mới.
-- UPDATE managed entities đã thay đổi.
-- DELETE entities đã remove.
+- `INSERT`ing new entities.
+- `UPDATE`ing modified managed entities.
+- `DELETE`ing removed entities.
 - Collection/association table changes.
-- Các actions khác cần thiết để đồng bộ mapping state.
+- Any other actions needed to sync mapping state.
 
-Flush có thể thực thi nhiều SQL statements. Nó không chỉ tác động entity gần nhất vừa được thay đổi; về cơ bản nó đồng bộ Persistence Context hiện tại theo flush semantics.
+A flush can execute many SQL statements. It does not touch only the most recently modified entity; essentially it synchronizes the current Persistence Context per flush semantics.
 
-## 3. Flush không phải commit
+## 3. Flush Is Not Commit
 
 ~~~java
 @Transactional
@@ -97,19 +97,19 @@ public void updateOrder(Long id) {
 
     entityManager.flush();
 
-    // SQL UPDATE đã được gửi trong transaction.
-    // Transaction vẫn có thể rollback sau đó.
+    // SQL UPDATE was sent inside the transaction.
+    // The transaction can still roll back afterward.
 }
 ~~~
 
-Sau `flush()`:
+After `flush()`:
 
-- SQL có thể đã chạy thành công.
-- Constraint errors có thể đã xuất hiện.
-- Locks có thể đã được lấy.
-- Database transaction vẫn còn mở.
-- Transaction có thể rollback.
-- Các thay đổi chưa trở thành committed data cho các transactions khác theo isolation semantics.
+- SQL may have executed successfully.
+- Constraint errors may have surfaced.
+- Locks may have been acquired.
+- The database transaction remains open.
+- The transaction can still roll back.
+- Changes are not yet committed data visible to other transactions per isolation semantics.
 
 ~~~text
 Managed state
@@ -124,20 +124,20 @@ SQL executes inside transaction
      +---- rollback --> database changes undone
 ~~~
 
-Vì vậy, gọi flush nhiều lần không tương đương commit từng phần. Nếu muốn commit từng chunk, phải tạo transaction boundary riêng.
+Therefore, calling flush repeatedly is not equivalent to committing incrementally. To commit per chunk, separate transaction boundaries must be created.
 
-## 4. Hibernate trì hoãn SQL để làm gì?
+## 4. Why Does Hibernate Defer SQL?
 
-Một lợi ích quan trọng của ORM write-behind là Hibernate có thể:
+A key benefit of ORM write-behind is that Hibernate can:
 
-- Nhóm nhiều INSERT cùng loại.
-- Nhóm nhiều UPDATE có cùng SQL shape.
-- Sắp xếp actions theo thứ tự phù hợp.
-- Thực hiện dirty checking tại flush.
-- Phối hợp FK dependencies và collection changes.
-- Gom prepared statement executions thành JDBC batches.
+- Group multiple `INSERT`s of the same type.
+- Group multiple `UPDATE`s sharing the same SQL shape.
+- Order actions appropriately.
+- Perform dirty checking at flush time.
+- Coordinate FK dependencies and collection changes.
+- Bundle prepared statement executions into JDBC batches.
 
-Ví dụ:
+Example:
 
 ~~~java
 for (int i = 0; i < 100; i++) {
@@ -145,11 +145,11 @@ for (int i = 0; i < 100; i++) {
 }
 ~~~
 
-Trong một transaction và với ID strategy/mapping phù hợp, Hibernate có cơ hội tích lũy nhiều INSERT actions trước khi flush.
+Inside a transaction with an eligible ID strategy/mapping, Hibernate gets the chance to accumulate many `INSERT` actions before flushing.
 
-Nếu thêm `flush()` sau từng lần persist, mỗi lần flush chỉ có thể nhìn thấy một entity insert mới ở thời điểm đó; batch không thể tích lũy đủ các inserts qua những flush boundaries riêng biệt.
+Adding `flush()` after every `persist` means each flush sees only a single new entity insert at that moment; batches cannot accumulate across separate flush boundaries.
 
-## 5. Vì sao flush từng thao tác làm batching kém hiệu quả?
+## 5. Why Does Per-Operation Flushing Degrade Batching?
 
 Code:
 
@@ -160,9 +160,9 @@ for (Product product : products) {
 }
 ~~~
 
-Nếu `hibernate.jdbc.batch_size=50`, điều bạn muốn là nhiều executions của cùng INSERT statement được gom lại. Nhưng mỗi vòng lặp lại yêu cầu Hibernate đồng bộ ngay.
+With `hibernate.jdbc.batch_size=50`, you want many executions of the same `INSERT` statement grouped together. Instead, every loop iteration demands immediate synchronization.
 
-Kết quả thường gần với:
+The result looks roughly like:
 
 ~~~text
 flush 1: INSERT 1 row
@@ -172,7 +172,7 @@ flush 3: INSERT 1 row
 flush 1000: INSERT 1 row
 ~~~
 
-Thay vì:
+Instead of:
 
 ~~~text
 flush:
@@ -181,17 +181,17 @@ flush:
   ...
 ~~~
 
-JDBC driver vẫn có thể tối ưu protocol riêng, nhưng ứng dụng đã không cho Hibernate tích lũy statement executions theo batch size dự kiến.
+The JDBC driver may still apply protocol-level optimizations, yet the application prevented Hibernate from accumulating statement executions up to the expected batch size.
 
-## 6. Một flush có thể tạo nhiều JDBC batches
+## 6. One Flush Can Produce Multiple JDBC Batches
 
-Giả sử:
+Suppose:
 
 ~~~properties
 hibernate.jdbc.batch_size=50
 ~~~
 
-Trong một flush có 230 INSERT statements cùng SQL shape và cùng batching conditions, Hibernate có thể chia thành các batches có kích thước tối đa 50, với phần dư ở batch cuối.
+Within a single flush containing 230 `INSERT` statements of the same SQL shape and eligible batching conditions, Hibernate can split them into batches of up to 50, with the remainder in the final batch.
 
 ~~~text
 230 compatible INSERT executions
@@ -204,15 +204,15 @@ Batch 4: 50
 Batch 5: 30
 ~~~
 
-Đây là mô hình minh họa. Số lượng thực tế phụ thuộc action ordering, entity types, SQL shape, driver, generated keys và các giới hạn khác.
+This is an illustrative model. Exact counts depend on action ordering, entity types, SQL shape, driver, generated keys, and other constraints.
 
-Một flush có nhiều loại entity hoặc statement shapes khác nhau sẽ tạo nhiều nhóm batch riêng, không phải một batch duy nhất cho mọi SQL.
+A flush spanning multiple entity types or statement shapes creates multiple distinct batch groups, not one single batch for all SQL.
 
-## 7. JDBC batch chỉ gom statement tương thích
+## 7. JDBC Batches Group Only Compatible Statements
 
-Hibernate không thể gom tùy ý mọi SQL vào một JDBC batch. Các executions thường cần cùng prepared statement/SQL shape và cùng batching context.
+Hibernate cannot bundle arbitrary SQL into a single JDBC batch. Executions generally must share the same prepared statement/SQL shape and batching context.
 
-Ví dụ có thể batch tốt:
+Statements that batch well:
 
 ~~~sql
 INSERT INTO product (sku, name, price) VALUES (?, ?, ?)
@@ -220,7 +220,7 @@ INSERT INTO product (sku, name, price) VALUES (?, ?, ?)
 INSERT INTO product (sku, name, price) VALUES (?, ?, ?)
 ~~~
 
-Các SQL khác shape:
+SQL with differing shapes:
 
 ~~~sql
 INSERT INTO product (sku, name) VALUES (?, ?)
@@ -228,27 +228,27 @@ INSERT INTO product (sku, name, price) VALUES (?, ?, ?)
 UPDATE product SET price = ? WHERE id = ?
 ~~~
 
-thuộc các nhóm khác nhau.
+fall into separate groups.
 
-Các nguyên nhân làm giảm khả năng batching:
+Reasons batching efficiency drops:
 
-- Entity types khác nhau.
-- SQL khác số/cấu trúc columns.
-- Dynamic insert/update tạo nhiều SQL shapes.
-- ID generator cần INSERT ngay.
-- Mapping hoặc operation không hỗ trợ batching.
-- Flush xen kẽ quá thường xuyên.
+- Different entity types.
+- SQL differing in column count/structure.
+- Dynamic insert/update producing varied SQL shapes.
+- ID generators requiring immediate `INSERT`.
+- Mappings or operations unsupported for batching.
+- Overly frequent interleaved flushes.
 - Driver/dialect limitations.
 
-## 8. Cấu hình JDBC batching
+## 8. Configuring JDBC Batching
 
-Hibernate property thường dùng:
+Common Hibernate property:
 
 ~~~properties
 hibernate.jdbc.batch_size=50
 ~~~
 
-Trong Spring Boot:
+In Spring Boot:
 
 ~~~properties
 spring.jpa.properties.hibernate.jdbc.batch_size=50
@@ -256,26 +256,26 @@ spring.jpa.properties.hibernate.order_inserts=true
 spring.jpa.properties.hibernate.order_updates=true
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- `hibernate.jdbc.batch_size`: số statement executions tối đa Hibernate cố gắng gom trong JDBC batch.
-- `hibernate.order_inserts`: sắp xếp insert actions để tăng cơ hội nhóm cùng SQL.
-- `hibernate.order_updates`: sắp xếp update actions tương tự và có thể cải thiện batching/lock ordering ở workload phù hợp.
+- `hibernate.jdbc.batch_size`: maximum statement executions Hibernate tries to group into a JDBC batch.
+- `hibernate.order_inserts`: reorders insert actions to improve grouping of identical SQL.
+- `hibernate.order_updates`: similarly reorders update actions and can improve batching/lock ordering on suitable workloads.
 
-Đây là giới hạn/cấu hình batching, không phải cam kết mọi flush sẽ có đúng 50 statements hoặc mọi thao tác sẽ batch được.
+This is a batching limit/configuration, not a guarantee that every flush hits 50 statements or that every operation can be batched.
 
-Bắt đầu bằng một giá trị vừa phải như 25 hoặc 50 rồi đo. Đừng chọn batch size lớn chỉ vì muốn giảm số lần gọi JDBC.
+Start with a moderate value like 25 or 50 and measure. Do not pick huge batch sizes solely to minimize JDBC calls.
 
-## 9. Flush interval và JDBC batch size là hai thứ khác nhau
+## 9. Flush Interval and JDBC Batch Size Are Different Things
 
-| Tham số | Ý nghĩa |
+| Parameter | Meaning |
 |---|---|
-| JDBC batch size | Tối đa bao nhiêu statement executions được gom trong một batch |
-| Flush interval | Sau bao nhiêu thao tác/records ứng dụng gọi flush |
-| Clear interval | Sau bao nhiêu records ứng dụng detach toàn bộ entities |
-| Transaction chunk size | Bao nhiêu records được commit trong một transaction |
+| JDBC batch size | Maximum statement executions grouped in one batch |
+| Flush interval | Number of operations/records after which the app calls flush |
+| Clear interval | Number of records after which the app detaches all entities |
+| Transaction chunk size | Number of records committed within one transaction |
 
-Ví dụ:
+Example:
 
 ~~~text
 Transaction chunk = 1,000 records
@@ -283,9 +283,9 @@ Flush/Clear interval = 100 entities
 JDBC batch size = 50 statements
 ~~~
 
-Một transaction có thể chứa 10 flushes; mỗi flush có thể tạo một hoặc nhiều JDBC batches. Các giá trị có thể khác nhau và cần tuning riêng.
+One transaction can contain 10 flushes; each flush can emit one or more JDBC batches. These values can differ and should be tuned independently.
 
-## 10. Ví dụ batch insert đúng cách
+## 10. Proper Batch Insert Example
 
 ~~~java
 @Transactional
@@ -305,11 +305,11 @@ public void importProducts(List<ProductInput> inputs) {
 }
 ~~~
 
-Đây là ví dụ minh họa cho một transaction. Các entities được persist thành nhóm rồi flush, tạo cơ hội cho Hibernate batch compatible statements.
+This illustrates a single-transaction import. Entities are persisted in groups before flushing, giving Hibernate room to batch compatible statements.
 
-Nếu danh sách rất lớn, Persistence Context có thể tích lũy quá nhiều managed entities. Khi đó, dùng `flush()` rồi `clear()` ở interval phù hợp, với điều kiện code không còn cần managed references cũ.
+If the list is very large, the Persistence Context can accumulate too many managed entities. In that case, call `flush()` then `clear()` at an appropriate interval, provided code no longer needs old managed references.
 
-## 11. Flush rồi clear khi cần giới hạn Persistence Context
+## 11. Flush Then Clear When Bounding the Persistence Context
 
 ~~~java
 @Transactional
@@ -331,16 +331,16 @@ public void importProducts(Iterable<ProductInput> inputs) {
 }
 ~~~
 
-Thứ tự quan trọng:
+Order matters:
 
-1. Tích lũy một nhóm operations.
-2. Flush để đồng bộ SQL và cho JDBC batch hoạt động.
-3. Clear để detach managed entities và giảm L1 context.
-4. Tiếp tục nhóm tiếp theo.
+1. Accumulate a group of operations.
+2. Flush to sync SQL and allow JDBC batching.
+3. Clear to detach managed entities and shrink L1 context.
+4. Continue with the next group.
 
-`flush()` không giải phóng managed entities. `clear()` trước flush có thể detach pending changes mà chưa đồng bộ. Nếu flush thất bại, rollback theo policy và không tiếp tục dùng Session như thể batch đã thành công.
+`flush()` does not free managed entities. `clear()` before flush detaches pending changes unsynchronized. If flush fails, roll back per policy and do not keep using the `Session` as if the batch succeeded.
 
-## 12. Không clear sau từng entity
+## 12. Do Not Clear After Every Single Entity
 
 ~~~java
 for (ProductInput input : inputs) {
@@ -350,15 +350,15 @@ for (ProductInput input : inputs) {
 }
 ~~~
 
-Pattern này vừa flush từng entity vừa clear ngay. Nó có thể giữ memory thấp, nhưng làm batching mất cơ hội và tạo overhead flush liên tục.
+This pattern flushes per entity and immediately clears. It keeps memory low, yet forfeits batching opportunities and incurs constant flush overhead.
 
-Hãy clear theo interval đủ lớn để tạo batch hữu ích, chẳng hạn sau 50–100 entities trong workload thử nghiệm. Nếu entity graph lớn, interval nên tính theo tổng managed entities chứ không chỉ số root objects.
+Clear at an interval large enough for useful batches, such as every 50–100 entities in test workloads. If the entity graph is large, base the interval on total managed entities rather than only root object count.
 
-Không có một con số tối ưu cho mọi domain; cần benchmark.
+No single number fits every domain; benchmark it.
 
-## 13. Batch update managed entities
+## 13. Batch Updating Managed Entities
 
-Ví dụ:
+Example:
 
 ~~~java
 @Transactional
@@ -383,13 +383,13 @@ public void increasePrices(List<Long> productIds) {
 }
 ~~~
 
-Khi flush, Hibernate phát UPDATE cho các entities dirty. Nếu nhiều rows có cùng update SQL shape, JDBC batching có thể gom chúng.
+On flush, Hibernate emits `UPDATE`s for dirty entities. If many rows share the same update SQL shape, JDBC batching can group them.
 
-Nhưng ví dụ này có thể có N SELECTs do `find()` từng ID. Batching UPDATE không tự giải quyết read-side N+1. Có thể tối ưu input IDs, load theo chunk hoặc dùng bulk update nếu domain semantics cho phép.
+Still, this example can trigger N SELECTs via per-ID `find()`. Batching `UPDATE`s does not fix read-side N+1 automatically. You can optimize input IDs, load in chunks, or use bulk updates if domain semantics permit.
 
-## 14. Batch update khác bulk update
+## 14. Batch Update Differs from Bulk Update
 
-**Batch update qua managed entities:**
+**Batch update via managed entities:**
 
 ~~~java
 for (Product product : products) {
@@ -398,7 +398,7 @@ for (Product product : products) {
 entityManager.flush();
 ~~~
 
-Hibernate phát nhiều UPDATE statements có thể được gom bằng JDBC batching. Entity lifecycle, dirty checking và versioning vẫn tham gia theo mapping.
+Hibernate emits multiple `UPDATE` statements eligible for JDBC batching. Entity lifecycles, dirty checking, and versioning still participate per mapping.
 
 **Bulk JPQL update:**
 
@@ -414,13 +414,13 @@ int changed = entityManager.createQuery(
 .executeUpdate();
 ~~~
 
-Đây thường là một câu UPDATE set-based, không phải một batch entity update. Bulk DML bypass per-entity dirty checking/callbacks và có thể làm Persistence Context stale.
+This is typically a single set-based `UPDATE` statement, not a batch entity update. Bulk DML bypasses per-entity dirty checking/callbacks and can leave the Persistence Context stale.
 
-Chọn theo yêu cầu lifecycle và business rules, không chỉ theo tên “batch”.
+Choose based on lifecycle and business rule requirements, not solely because both involve the word "batch."
 
-## 15. Batch delete
+## 15. Batch Delete
 
-Nếu cần entity removal semantics:
+When entity removal semantics are required:
 
 ~~~java
 @Transactional
@@ -443,11 +443,11 @@ public void deleteProducts(List<Long> ids) {
 }
 ~~~
 
-Hibernate có thể batch compatible DELETE statements nếu mapping/provider/driver hỗ trợ.
+Hibernate can batch compatible `DELETE` statements if mapping/provider/driver support it.
 
-Nếu dùng bulk `delete from Product`, per-entity callbacks/cascade/orphan removal và custom delete semantics có thể khác. Với soft delete hoặc audit requirements, test riêng từng delete path.
+Using bulk `delete from Product` alters per-entity callbacks/cascades/orphan removal and custom delete semantics. With soft deletes or audit requirements, test each delete path separately.
 
-## 16. Spring Data save() không giống saveAndFlush()
+## 16. Spring Data `save()` Differs from `saveAndFlush()`
 
 Spring Data JPA:
 
@@ -455,17 +455,17 @@ Spring Data JPA:
 repository.save(product);
 ~~~
 
-thường chọn `EntityManager.persist()` hoặc `merge()` tùy new-state detection. Nó không có nghĩa “flush ngay”.
+usually selects `EntityManager.persist()` or `merge()` depending on new-state detection. It does not mean "flush immediately."
 
-Ngược lại:
+Conversely:
 
 ~~~java
 repository.saveAndFlush(product);
 ~~~
 
-lưu entity rồi gọi flush trên Persistence Context hiện tại.
+saves the entity and then flushes the current Persistence Context.
 
-Vì vậy code:
+Therefore, this code:
 
 ~~~java
 for (Product product : products) {
@@ -473,45 +473,45 @@ for (Product product : products) {
 }
 ~~~
 
-có thể ép flush sau mỗi item, khiến Hibernate không gom đủ insert/update statements vào batch như mong muốn.
+forces a flush after every item, preventing Hibernate from grouping enough insert/update statements into a batch as intended.
 
-Trong transaction, thường gọi `save()` cho từng item hoặc persist theo chunk, rồi flush ở boundary đã chọn.
+Inside a transaction, usually call `save()` for each item or persist in chunks, and flush at the chosen boundary.
 
-## 17. saveAll() không tự bảo đảm một JDBC batch
+## 17. `saveAll()` Does Not Automatically Guarantee One JDBC Batch
 
 ~~~java
 repository.saveAll(products);
 ~~~
 
-Spring Data JPA thường lặp qua entities và gọi save logic cho từng entity. Nó không tự bảo đảm database nhận đúng một batch, cũng không đảm bảo mọi entity được persist theo một JDBC batch duy nhất.
+Spring Data JPA typically iterates over the entities and runs save logic for each one. It does not guarantee the database receives a single batch, nor does it guarantee all entities persist in one JDBC batch.
 
-JDBC batching vẫn phụ thuộc:
+JDBC batching still depends on:
 
-- Transaction boundary.
+- Transaction boundaries.
 - Hibernate batch configuration.
 - ID generation strategy.
-- SQL shape.
+- SQL shapes.
 - Entity ordering.
 - Driver support.
 - Flush timing.
 
-`saveAll()` thường tốt hơn việc caller gọi `saveAndFlush()` sau từng row, nhưng cần xem implementation/version và SQL thật.
+`saveAll()` is usually better than the caller invoking `saveAndFlush()` per row, though you should inspect implementation/version behavior and actual SQL.
 
-## 18. saveAllAndFlush() flush một lần sau saveAll
+## 18. `saveAllAndFlush()` Flushes Once After `saveAll`
 
 ~~~java
 repository.saveAllAndFlush(products);
 ~~~
 
-Spring Data JPA method này gọi saveAll và flush sau đó theo contract implementation của version đang dùng.
+This Spring Data JPA method calls `saveAll` and then flushes per the implementation contract of the version in use.
 
-Nếu `products` là một List khổng lồ, tất cả entities có thể vẫn nằm trong Persistence Context đến khi flush. Method này không tự chia list thành các chunks hoặc clear context theo interval.
+If `products` is a huge `List`, every entity can stay in the Persistence Context until flush. This method does not split the list into chunks or clear the context at intervals automatically.
 
-Dùng nó cho tập dữ liệu vừa phải; với import lớn, tự điều khiển chunking/flush/clear hoặc dùng Spring Batch writer phù hợp.
+Use it for moderate datasets; for large imports, control chunking/flushing/clearing manually or use an appropriate Spring Batch writer.
 
-## 19. Đừng gọi flush chỉ để lấy ID nếu generator không yêu cầu
+## 19. Do Not Flush Just to Read an ID If the Generator Doesn't Require It
 
-Một lý do phổ biến khiến code flush quá sớm là muốn đọc generated ID ngay sau persist.
+A common reason code flushes prematurely is wanting to read the generated ID right after `persist`.
 
 ~~~java
 entityManager.persist(product);
@@ -519,16 +519,16 @@ entityManager.flush();
 Long id = product.getId();
 ~~~
 
-ID timing phụ thuộc `@GeneratedValue` strategy:
+ID timing depends on `@GeneratedValue` strategy:
 
-- `IDENTITY` thường cần INSERT để lấy database-generated key sớm.
-- `SEQUENCE` có thể lấy sequence value trước INSERT.
-- UUID/application-generated ID có thể có ngay.
-- Các generator khác có semantics riêng.
+- `IDENTITY` usually requires an early `INSERT` to obtain the database-generated key.
+- `SEQUENCE` can obtain sequence values prior to `INSERT`.
+- UUID/application-generated IDs are available immediately.
+- Other generators have their own semantics.
 
-Nếu ID đã có từ generator, không cần flush chỉ để lấy ID. Nếu IDENTITY cần INSERT ngay, đây là một giới hạn batching riêng của generator, không phải lý do để flush sau mọi entity.
+If the ID is already available from the generator, flushing just to read the ID is unnecessary. If `IDENTITY` requires an immediate `INSERT`, that is a batching limitation of the generator itself, not a reason to add explicit flushes after every entity.
 
-## 20. IDENTITY có thể ngăn insert batching
+## 20. `IDENTITY` Can Prevent Insert Batching
 
 ~~~java
 @Id
@@ -536,9 +536,9 @@ Nếu ID đã có từ generator, không cần flush chỉ để lấy ID. Nếu
 private Long id;
 ~~~
 
-Với IDENTITY, Hibernate thường phải INSERT row để lấy generated identity value. Điều này có thể ngăn hoặc hạn chế JDBC insert batching cho entity dùng generator đó.
+With `IDENTITY`, Hibernate usually must `INSERT` the row to obtain the generated identity value. This can prevent or limit JDBC insert batching for entities using that generator.
 
-Vì vậy, dù bạn bỏ `flush()` khỏi vòng lặp, insert batching có thể vẫn không đạt hiệu quả như mong muốn.
+Consequently, even if you remove `flush()` from the loop, insert batching may still fall short of expectations.
 
 Sequence-based generation:
 
@@ -548,11 +548,11 @@ Sequence-based generation:
 private Long id;
 ~~~
 
-có thể thuận lợi hơn cho JDBC insert batching vì ID có thể được cấp trước khi INSERT. Tuy nhiên behavior phụ thuộc database, sequence allocation, dialect và Hibernate version. Chỉ thay ID strategy khi schema/domain cho phép và đã benchmark.
+is generally more favorable for JDBC insert batching because IDs can be allocated before `INSERT`. Behavior still depends on database, sequence allocation, dialect, and Hibernate version. Switch ID strategies only when schema/domain allow it and after benchmarking.
 
-## 21. Ordering giúp tăng cơ hội batching
+## 21. Ordering Increases Batching Opportunities
 
-Một flush có thể chứa:
+A flush might contain:
 
 ~~~text
 INSERT Product A
@@ -562,24 +562,24 @@ INSERT Category Y
 INSERT Product C
 ~~~
 
-Các SQL khác nhau làm batch grouping bị chia nhỏ. `hibernate.order_inserts=true` cho phép Hibernate sắp xếp insert actions để nhóm cùng entity/table/statement shape trong những trường hợp phù hợp.
+Interleaved differing SQL splits batch groups. `hibernate.order_inserts=true` lets Hibernate reorder insert actions to group matching entities/tables/statement shapes where eligible.
 
-Tương tự `hibernate.order_updates=true` có thể sắp xếp updates.
+Similarly, `hibernate.order_updates=true` can reorder updates.
 
-Đánh đổi:
+Trade-offs:
 
-- Hibernate cần thêm công việc sắp xếp.
-- Thứ tự SQL thay đổi so với thứ tự gọi `persist()`.
-- Có thể ảnh hưởng lock acquisition ordering và performance.
-- Không đảm bảo mọi statements đều batch được.
+- Hibernate spends extra work sorting actions.
+- SQL execution order differs from `persist()` call order.
+- Can affect lock acquisition ordering and performance.
+- Does not guarantee all statements will batch.
 
-Kiểm tra FK constraints, generated IDs, lifecycle assumptions và DB deadlocks sau khi bật.
+Verify FK constraints, generated IDs, lifecycle assumptions, and DB deadlocks after enabling.
 
-## 22. Dynamic insert/update có thể tạo nhiều SQL shapes
+## 22. Dynamic Insert/Update Can Produce Multiple SQL Shapes
 
-Hibernate `@DynamicInsert`/`@DynamicUpdate` có thể tạo SQL chỉ gồm những columns cần thiết hoặc dirty columns.
+Hibernate `@DynamicInsert`/`@DynamicUpdate` can generate SQL containing only required or dirty columns.
 
-Điều này giảm columns được ghi trong một số workload, nhưng các entities có tập dirty fields khác nhau có thể sinh SQL shapes khác nhau:
+This reduces written columns in some workloads, yet entities with different dirty field sets produce distinct SQL shapes:
 
 ~~~sql
 UPDATE product SET price = ? WHERE id = ?
@@ -587,37 +587,37 @@ UPDATE product SET name = ?, price = ? WHERE id = ?
 UPDATE product SET active = ? WHERE id = ?
 ~~~
 
-Mỗi shape là một nhóm batch khác nhau. Nếu mỗi entity thay đổi các fields khác nhau, khả năng gom batch có thể giảm.
+Each shape is a separate batch group. If every entity modifies different fields, batching efficiency can fall.
 
-Không bật dynamic SQL chỉ vì muốn UPDATE ít columns; đo cả SQL shape diversity và batching benefit.
+Do not enable dynamic SQL solely to update fewer columns; measure both SQL shape diversity and batching impact.
 
-## 23. Versioned entities và batching
+## 23. Versioned Entities and Batching
 
-Entity có optimistic version:
+An entity with an optimistic version:
 
 ~~~java
 @Version
 private long version;
 ~~~
 
-Hibernate có thể batch versioned UPDATE statements trong các cấu hình/driver hỗ trợ row counts đáng tin cậy. Cần xác minh `hibernate.jdbc.batch_versioned_data` theo Hibernate version và driver.
+Hibernate can batch versioned `UPDATE` statements in configurations/drivers that return reliable row counts. Check `hibernate.jdbc.batch_versioned_data` for your Hibernate version and driver.
 
-Batching không được làm mất optimistic-lock checking. Hibernate cần biết affected row counts để phát hiện stale updates. Nếu driver báo update counts không đúng hoặc batch result không đáng tin, behavior/version-specific settings có thể ảnh hưởng.
+Batching must not compromise optimistic-lock checking. Hibernate needs accurate affected row counts to detect stale updates. If a driver returns unreliable update counts or batch results, version-specific settings/behaviors can interfere.
 
-Test concurrent updates và xác nhận `OptimisticLockException`/provider exception vẫn được phát hiện đúng.
+Test concurrent updates and verify `OptimisticLockException`/provider exceptions are still raised properly.
 
-## 24. Flush có thể xảy ra tự động
+## 24. Flushes Can Happen Automatically
 
-Bạn có thể không gọi `entityManager.flush()` nhưng Hibernate vẫn flush theo flush mode.
+Even without calling `entityManager.flush()`, Hibernate can flush according to flush mode.
 
-Các thời điểm phổ biến:
+Common triggers:
 
-- Trước transaction commit.
-- Trước một JPQL/HQL query khi pending changes có thể ảnh hưởng kết quả query và flush mode là AUTO.
-- Khi application gọi explicit `flush()`.
-- Một số API/operations có semantics yêu cầu đồng bộ state.
+- Before transaction commit.
+- Before a JPQL/HQL query when pending changes might affect query results and flush mode is `AUTO`.
+- When application code calls explicit `flush()`.
+- Certain APIs/operations whose semantics require state synchronization.
 
-Ví dụ:
+Example:
 
 ~~~java
 entityManager.persist(new Product("SKU-NEW"));
@@ -628,73 +628,73 @@ Long count = entityManager.createQuery(
 ).getSingleResult();
 ~~~
 
-Với flush mode AUTO, Hibernate có thể flush INSERT trước query count để kết quả phản ánh thay đổi pending trong cùng persistence context.
+Under `AUTO` flush mode, Hibernate can flush the `INSERT` before the count query so the result reflects pending changes in the same persistence context.
 
-Nếu query không liên quan tới tables/query spaces đang pending, Hibernate có thể tránh flush trong một số trường hợp. Đừng giả định mọi query luôn flush hoặc không bao giờ flush; phụ thuộc provider, query spaces và API.
+If a query is unrelated to pending tables/query spaces, Hibernate may skip flushing in some cases. Do not assume every query always flushes or never flushes; it depends on provider, query spaces, and API.
 
-## 25. Query-triggered flush có thể chia batch ngoài dự kiến
+## 25. Query-Triggered Flushes Can Split Batches Unexpectedly
 
-Ví dụ:
+Example:
 
 ~~~java
 for (ProductInput input : inputs) {
     entityManager.persist(toProduct(input));
 
-    // Query kiểm tra tồn tại sau mỗi insert.
+    // Existence check query after each insert.
     boolean exists = repository.existsBySku(input.sku());
 }
 ~~~
 
-Query có thể kích hoạt auto-flush nếu nó cần thấy pending changes. Khi đó Hibernate đồng bộ INSERT trước khi query chạy, làm batch bị chia nhỏ.
+The query can trigger an auto-flush if it needs to see pending changes. Hibernate then syncs the `INSERT` before running the query, breaking up the batch.
 
-Giải pháp có thể là:
+Options include:
 
-- Validate dữ liệu trước khi bắt đầu write batch.
-- Dùng unique constraint để enforce uniqueness.
-- Đưa checks vào query theo chunk.
-- Tránh SELECT xen giữa từng persist nếu không cần.
-- Thiết kế idempotent upsert/database-specific strategy nếu phù hợp.
+- Validating data before starting the write batch.
+- Using unique constraints to enforce uniqueness.
+- Batching existence checks per chunk.
+- Avoiding interleaved SELECTs after every persist when unnecessary.
+- Designing an idempotent upsert/database-specific strategy if appropriate.
 
-Không hạ flush mode để che query-triggered flush nếu điều đó làm sai kết quả query hoặc consistency semantics.
+Do not lower the flush mode just to dodge query-triggered flushes if doing so breaks query correctness or consistency semantics.
 
-## 26. FlushModeType.AUTO và COMMIT của Jakarta Persistence
+## 26. Jakarta Persistence `FlushModeType.AUTO` and `COMMIT`
 
-JPA `FlushModeType` chuẩn có hai modes chính:
+Standard JPA `FlushModeType` has two main modes:
 
 ~~~java
 entityManager.setFlushMode(FlushModeType.AUTO);
 ~~~
 
-- `AUTO`: provider phải bảo đảm các pending changes có thể ảnh hưởng kết quả query được nhìn thấy theo semantics của specification; provider có thể flush.
-- `COMMIT`: provider trì hoãn flush tới commit theo contract; query có thể không nhìn thấy pending changes chưa flush tùy semantics/provider.
+- `AUTO`: the provider must ensure pending changes that could affect query results are visible per specification semantics; the provider may flush.
+- `COMMIT`: the provider defers flushing until commit per contract; queries might not see unflushed pending changes depending on semantics/provider.
 
-Không dùng COMMIT để né flush từng query mà chưa kiểm tra correctness. Nếu query cần thấy pending inserts/updates, có thể phải gọi explicit flush.
+Do not use `COMMIT` to suppress per-query flushes without checking correctness. If a query must see pending inserts/updates, explicit flushing may be required.
 
-## 27. Hibernate FlushMode có thêm lựa chọn provider-specific
+## 27. Hibernate `FlushMode` Adds Provider-Specific Options
 
-Hibernate `Session` có flush modes riêng như `AUTO`, `COMMIT`, `ALWAYS`, `MANUAL` theo version/API.
+Hibernate `Session` has its own flush modes such as `AUTO`, `COMMIT`, `ALWAYS`, and `MANUAL` depending on version/API.
 
 ~~~java
 Session session = entityManager.unwrap(Session.class);
 session.setHibernateFlushMode(FlushMode.MANUAL);
 ~~~
 
-`MANUAL` có thể giảm auto-flush trong workload được kiểm soát, nhưng đòi hỏi application chịu trách nhiệm gọi flush đúng lúc. Nếu quên flush, dữ liệu pending có thể không được ghi theo kỳ vọng trước khi context kết thúc.
+`MANUAL` can minimize auto-flushes in controlled workloads, yet puts full responsibility on the application to flush at the right time. If you forget to flush, pending data may not be persisted as expected before the context closes.
 
-`ALWAYS` có thể flush trước mỗi query và làm tăng overhead đáng kể. Chỉ dùng các Hibernate-specific modes khi hiểu rõ query visibility, transaction lifecycle và version behavior.
+`ALWAYS` can flush before every query and add heavy overhead. Use Hibernate-specific modes only when you fully understand query visibility, transaction lifecycles, and version behavior.
 
-Không nhầm Hibernate `FlushMode` với JPA `FlushModeType`; package/type khác nhau.
+Do not confuse Hibernate `FlushMode` with JPA `FlushModeType`; their packages and types differ.
 
-## 28. Native query và flush behavior cần kiểm tra riêng
+## 28. Native Queries and Flush Behavior Need Separate Verification
 
-Native SQL không nhất thiết có cùng query-space knowledge như JPQL/HQL. Behavior auto-flush có thể khác tùy:
+Native SQL does not necessarily share the same query-space awareness as JPQL/HQL. Auto-flush behavior can vary depending on:
 
-- Gọi native query qua `EntityManager` hay Hibernate `Session`.
+- Whether the native query runs via `EntityManager` or Hibernate `Session`.
 - Flush mode.
-- Query synchronized spaces được khai báo hay không.
+- Whether synchronized query spaces are declared.
 - Hibernate version.
 
-Ví dụ Hibernate Session có thể khai báo synchronized query spaces cho native query để provider biết tables liên quan:
+For instance, Hibernate `Session` can declare synchronized query spaces on a native query so the provider knows affected tables:
 
 ~~~java
 NativeQuery<?> query = session.createNativeQuery(
@@ -703,11 +703,11 @@ NativeQuery<?> query = session.createNativeQuery(
 query.addSynchronizedEntityClass(Product.class);
 ~~~
 
-API cụ thể phụ thuộc Hibernate version. Nếu native SQL phải thấy pending ORM writes, cách chắc chắn là thiết kế explicit flush/synchronized spaces phù hợp và test. Không dựa vào một behavior vô tình của test DB.
+Exact APIs vary by Hibernate version. If native SQL must observe pending ORM writes, design explicit flushes/synchronized spaces and test them. Do not rely on accidental behavior of a test database.
 
-## 29. Vì sao không nên flush trong helper method tùy tiện?
+## 29. Why Not Flush Arbitrarily Inside Helper Methods?
 
-Một helper:
+A helper:
 
 ~~~java
 public void addLine(Order order, OrderLine line) {
@@ -716,60 +716,60 @@ public void addLine(Order order, OrderLine line) {
 }
 ~~~
 
-có thể được gọi nhiều lần trong cùng transaction. Helper đang ép flush toàn bộ Persistence Context, không chỉ thay đổi OrderLine mới thêm.
+may be invoked multiple times inside one transaction. The helper forces flushing the entire Persistence Context, not just the newly added `OrderLine`.
 
-Hệ quả:
+Consequences:
 
-- Các entities không liên quan cũng bị dirty-checked/flush.
-- JDBC batches của nhiều aggregates bị chia.
-- Constraint errors xuất hiện sớm hơn.
-- SQL order thay đổi.
-- Helper có side effect persistence khó nhìn thấy từ caller.
+- Unrelated entities also get dirty-checked/flushed.
+- JDBC batches across multiple aggregates get split.
+- Constraint errors surface prematurely.
+- SQL execution order shifts.
+- The helper introduces persistence side effects hidden from callers.
 
-Đặt flush ở unit-of-work boundary có chủ đích thay vì rải trong domain/helper methods.
+Place flushes at deliberate unit-of-work boundaries rather than scattering them across domain/helper methods.
 
-## 30. Flush từng item còn làm tăng dirty-checking work
+## 30. Per-Item Flushing Also Increases Dirty-Checking Work
 
-Mỗi lần flush, Hibernate phải xử lý pending state trong Persistence Context. Với stateful Session, số managed entities tăng dần nếu không clear.
+On every flush, Hibernate must inspect pending state in the Persistence Context. In a stateful `Session`, managed entity counts climb unless cleared.
 
-Nếu flush sau mỗi item:
+Flushing after every item:
 
-- Hibernate có thể phải xét ngày càng nhiều managed entries.
-- Action queue/collection changes được xử lý nhiều lần.
-- Nhiều lần chuyển trạng thái ORM/JDBC.
-- JDBC batches nhỏ.
-- Tổng chi phí có thể tăng đáng kể khi job dài.
+- Can force Hibernate to scan an ever-growing number of managed entries.
+- Re-processes the action queue/collection changes repeatedly.
+- Increases ORM/JDBC boundary crossings.
+- Shrinks JDBC batches.
+- Can add major cumulative overhead on long jobs.
 
-Chi phí chính xác phụ thuộc bytecode enhancement, entity mappings, dirty-checking optimizations và số managed entities. Không khẳng định mọi flush đều scan toàn bộ fields theo cùng một cách; hãy đo trên mapping thực tế.
+Exact cost depends on bytecode enhancement, entity mappings, dirty-checking optimizations, and managed entity counts. Do not claim every flush scans all fields identically; measure on your actual mappings.
 
-## 31. Flush quá thường xuyên không giải phóng locks
+## 31. Over-Frequent Flushing Does Not Release Locks
 
-Một số người gọi flush sau mỗi row với hy vọng database “xong” và giải phóng tài nguyên. Nhưng flush không commit transaction.
+Some developers flush after every row hoping the database is "done" and frees resources. However, flush does not commit the transaction.
 
-Các row/table locks có thể vẫn được giữ tới transaction completion. Connection vẫn có thể bị giữ; transaction log/MVCC resources vẫn tồn tại theo DB semantics.
+Row/table locks can stay held until transaction completion. Connections may remain held; transaction logs/MVCC snapshots stay active per DB semantics.
 
-Nếu muốn giải phóng locks giữa chunks, cần commit transaction chunk rồi bắt đầu transaction mới — và chấp nhận partial progress/restart semantics tương ứng.
+To release locks between chunks, commit each transaction chunk and start a new transaction—and accept the corresponding partial-progress/restart semantics.
 
-## 32. Constraint errors xuất hiện tại flush
+## 32. Constraint Errors Surface at Flush
 
 ~~~java
 entityManager.persist(new Product("DUPLICATE-SKU"));
 entityManager.flush();
 ~~~
 
-Unique constraint có thể bị phát hiện ngay khi INSERT được thực thi. Nếu không explicit flush, lỗi có thể chỉ xuất hiện tại auto-flush hoặc commit.
+A unique constraint violation can surface immediately when the `INSERT` runs. Without an explicit flush, the error may surface only at auto-flush or commit.
 
-Gọi flush thường xuyên làm lỗi xuất hiện sớm hơn trong loop, nhưng không làm dữ liệu “an toàn hơn” một cách tự động.
+Frequent flushing surfaces errors earlier inside a loop, yet does not automatically make data "safer."
 
-Khi flush ném exception:
+When flush throws an exception:
 
-- Transaction có thể đã bị đánh dấu rollback-only hoặc database transaction ở trạng thái lỗi.
-- Không tiếp tục ghi các rows còn lại như bình thường.
-- Rollback theo transaction manager.
-- Đóng/discard persistence context nếu provider state không còn an toàn.
-- Retry chunk trong unit of work mới nếu lỗi transient và operation idempotent.
+- The transaction may already be marked rollback-only or the database transaction may be in an errored state.
+- Do not proceed writing remaining rows normally.
+- Roll back per the transaction manager.
+- Close/discard the persistence context if provider state is no longer safe.
+- Retry the chunk in a fresh unit of work if the error is transient and the operation is idempotent.
 
-## 33. Không bắt lỗi flush rồi tiếp tục cùng transaction
+## 33. Do Not Catch Flush Errors and Continue in the Same Transaction
 
 Anti-pattern:
 
@@ -781,25 +781,25 @@ for (Product product : products) {
         entityManager.flush();
     } catch (PersistenceException ex) {
         log.warn("Skip row", ex);
-        // Tiếp tục sử dụng cùng EntityManager.
+        // Continuing to use the same EntityManager.
     }
 }
 ~~~
 
-Sau một persistence exception, transaction và Session thường không còn ở trạng thái an toàn để tiếp tục. Với DB như PostgreSQL, một statement error có thể khiến transaction aborted cho tới rollback.
+After a persistence exception, the transaction and `Session` are generally no longer safe to continue. On DBs like PostgreSQL, a statement error aborts the transaction until rollback.
 
-Nếu cần skip bad records:
+To skip bad records:
 
-- Validate trước khi persist khi có thể.
-- Tách record validation khỏi write transaction.
-- Chia chunk nhỏ để lỗi rollback phạm vi giới hạn.
-- Dùng savepoint strategy có hỗ trợ rõ ràng nếu thực sự cần.
-- Ghi rejected record trong transaction riêng sau khi rollback.
-- Không giả định catch exception là có thể tiếp tục cùng unit of work.
+- Validate prior to persisting when possible.
+- Separate record validation from write transactions.
+- Use small chunks so errors roll back a bounded scope.
+- Use an explicitly supported savepoint strategy if genuinely required.
+- Record rejected items in a separate transaction after rollback.
+- Do not assume catching an exception lets you continue inside the same unit of work.
 
-## 34. Spring Data: saveAndFlush trong loop
+## 34. Spring Data: `saveAndFlush` in a Loop
 
-Không tốt:
+Poor:
 
 ~~~java
 @Transactional
@@ -810,9 +810,9 @@ public void importProducts(List<Product> products) {
 }
 ~~~
 
-Mỗi vòng gọi `saveAndFlush()` yêu cầu flush Persistence Context hiện tại. Nó có thể flush cả các changes khác đang pending trong cùng transaction, không chỉ entity truyền vào.
+Each iteration calls `saveAndFlush()`, requesting a flush of the current Persistence Context. It can flush other pending changes in the same transaction, not only the passed entity.
 
-Cách phù hợp hơn cho dataset vừa phải:
+Better for moderate datasets:
 
 ~~~java
 @Transactional
@@ -825,7 +825,7 @@ public void importProducts(List<Product> products) {
 }
 ~~~
 
-Với dataset lớn, chia interval:
+For large datasets, split by intervals:
 
 ~~~java
 @Transactional
@@ -845,24 +845,24 @@ public void importProducts(List<Product> products) {
 }
 ~~~
 
-Cần đảm bảo code không giữ hoặc tiếp tục thay đổi các entities đã detach sau `clear()`.
+Ensure code does not retain or mutate entities detached after `clear()`.
 
-## 35. saveAll() và saveAllAndFlush()
+## 35. `saveAll()` and `saveAllAndFlush()`
 
-| Method | Ý nghĩa khái quát |
+| Method | General meaning |
 |---|---|
-| `save(entity)` | Lưu entity qua persist/merge decision |
-| `saveAll(entities)` | Lưu một iterable; không tự đảm bảo JDBC batch |
-| `saveAndFlush(entity)` | Save rồi flush Persistence Context |
-| `saveAllAndFlush(entities)` | Save cả iterable rồi flush |
+| `save(entity)` | Saves entity via persist/merge decision |
+| `saveAll(entities)` | Saves an iterable; does not guarantee JDBC batching on its own |
+| `saveAndFlush(entity)` | Saves and flushes the Persistence Context |
+| `saveAllAndFlush(entities)` | Saves the entire iterable and then flushes |
 
-Các method thuộc Spring Data JPA. Chi tiết implementation có thể đổi theo version, nhưng không nên xem `saveAllAndFlush()` là transaction commit hoặc automatic chunk processor.
+These methods belong to Spring Data JPA. Implementation details can vary by version, yet `saveAllAndFlush()` should never be mistaken for a transaction commit or an automatic chunk processor.
 
-Với batch import, có thể dùng `saveAll()` trong transaction và flush một lần hoặc theo chunks, đồng thời bật Hibernate JDBC batching. Kiểm tra generated SQL, entity state và memory.
+For batch imports, you can use `saveAll()` inside a transaction and flush once or in chunks with Hibernate JDBC batching enabled. Inspect generated SQL, entity state, and memory.
 
-## 36. Bulk DML không cần flush sau từng row
+## 36. Bulk DML Does Not Need Per-Row Flushing
 
-Nếu tất cả Products cũ cần inactive:
+If all old `Product`s must become inactive:
 
 ~~~java
 int count = entityManager.createQuery(
@@ -876,15 +876,15 @@ int count = entityManager.createQuery(
 .executeUpdate();
 ~~~
 
-Đây là set-based UPDATE. Database thực hiện một statement theo predicate thay vì application load/update từng entity.
+This is a set-based `UPDATE`. The database executes one statement by predicate instead of the application loading/updating each entity.
 
-Nếu có pending managed changes trước bulk query, cần xem flush semantics để tránh mất hoặc ghi đè thay đổi. Sau bulk DML, Persistence Context có thể stale; thường cần flush pending changes trước (nếu có) và clear sau theo đúng use case.
+If pending managed changes exist before the bulk query, check flush semantics to avoid losing or overwriting edits. After bulk DML, the Persistence Context can become stale; typically flush pending changes beforehand (if any) and clear afterward as appropriate.
 
-Bulk DML bypass per-entity callbacks/cascade/dirty checking và cần xử lý version/audit/cache riêng.
+Bulk DML bypasses per-entity callbacks/cascades/dirty checking and requires separate handling for versions, auditing, and caches.
 
-## 37. Transaction chunking khác flush intervals
+## 37. Transaction Chunking Differs from Flush Intervals
 
-Ví dụ:
+Example:
 
 ~~~java
 @Transactional
@@ -900,9 +900,9 @@ public void importOneMillion() {
 }
 ~~~
 
-Dù flush/clear mỗi 100 rows, toàn bộ một triệu rows vẫn có thể thuộc **một transaction**. Connection và transaction resources có thể bị giữ lâu; một lỗi cuối job có thể rollback toàn bộ.
+Even with flush/clear every 100 rows, all one million rows still belong to **one transaction**. Connections and transaction resources can be held for a long time; a failure near the end rolls back everything.
 
-Nếu domain cho phép partial commits:
+If the domain permits partial commits:
 
 ~~~text
 Chunk 1: BEGIN -> 1,000 rows -> COMMIT
@@ -910,9 +910,9 @@ Chunk 2: BEGIN -> 1,000 rows -> COMMIT
 Chunk 3: BEGIN -> 1,000 rows -> COMMIT
 ~~~
 
-Mỗi transaction chunk có thể chứa vài flush/clear intervals. Cần checkpoint/idempotency/retry để restart an toàn.
+Each transaction chunk can span multiple flush/clear intervals. Checkpoints/idempotency/retries are needed for safe restarts.
 
-## 38. Một thiết kế batch import ba tầng
+## 38. A Three-Tier Batch Import Design
 
 ~~~text
 Input chunk: 1,000 records
@@ -930,19 +930,19 @@ Input chunk: 1,000 records
     +-- Save checkpoint after commit
 ~~~
 
-Ba boundaries có mục đích riêng:
+Each boundary has its own role:
 
-- Input chunk giới hạn số records đang giữ.
-- Flush/clear interval điều khiển ORM context.
-- JDBC batch size điều khiển statement grouping.
-- Transaction chunk điều khiển atomicity và lock lifetime.
-- Checkpoint theo sau commit để restart.
+- Input chunk bounds records held in memory.
+- Flush/clear interval bounds the ORM context.
+- JDBC batch size controls statement grouping.
+- Transaction chunk controls atomicity and lock lifetime.
+- Checkpoint after commit supports restarts.
 
-Không cần mọi interval dùng cùng một số.
+All intervals do not have to use the same number.
 
-## 39. Batch updates và SQL ordering
+## 39. Batch Updates and SQL Ordering
 
-Với nhiều entities:
+With multiple entities:
 
 ~~~java
 for (Product product : products) {
@@ -952,15 +952,15 @@ for (Product product : products) {
 entityManager.flush();
 ~~~
 
-Hibernate có thể phát các UPDATE cùng SQL shape theo action queue. `hibernate.order_updates=true` có thể sắp xếp để tăng batching và có thể giảm một số deadlock patterns do update ordering khác nhau.
+Hibernate can emit `UPDATE`s of the same SQL shape from the action queue. `hibernate.order_updates=true` can sort them to improve batching and reduce some deadlock patterns caused by differing update orders.
 
-Tuy nhiên, ordering không bảo đảm DB không deadlock; transaction concurrency, indexes, FK locks và access pattern vẫn quan trọng.
+However, ordering does not guarantee the DB will not deadlock; transaction concurrency, indexes, FK locks, and access patterns still matter.
 
-Test với concurrent workload nếu ordering được bật để tối ưu production.
+Test under concurrent workloads if ordering is enabled for production optimization.
 
-## 40. Batch inserts với parent-child associations
+## 40. Batch Inserts with Parent-Child Associations
 
-Khi insert graph:
+When inserting a graph:
 
 ~~~java
 for (OrderInput input : inputs) {
@@ -975,25 +975,25 @@ for (OrderInput input : inputs) {
 entityManager.flush();
 ~~~
 
-Hibernate phải tuân thủ FK dependencies và mapping ownership. Nó có thể phát parent INSERT trước child INSERT, nhưng batching có thể chia theo entity/table.
+Hibernate must respect FK dependencies and mapping ownership. It can emit parent `INSERT`s before child `INSERT`s, while batching groups by entity/table.
 
-Không flush sau từng child hoặc parent nếu không cần. Cũng không clear giữa lúc graph còn pending; flush đầy đủ ở aggregate/chunk boundary trước clear.
+Do not flush after every child or parent needlessly. Also do not clear while a graph is mid-pending; flush completely at aggregate/chunk boundaries before clearing.
 
-## 41. Batching không đồng nghĩa một network round trip
+## 41. Batching Does Not Mean One Network Round Trip
 
-JDBC `executeBatch()` cho phép driver gửi nhiều executions theo cách batching. Nhưng:
+JDBC `executeBatch()` lets the driver send multiple executions in a batched fashion. However:
 
-- Driver có thể rewrite batch thành multi-row INSERT.
-- Driver có thể gửi nhiều protocol messages.
-- Database vẫn xử lý constraints/indexes từng row hoặc theo implementation.
-- Batch có thể bị chia bởi packet/parameter limits.
-- Generated keys có thể thay đổi behavior.
+- The driver may rewrite the batch into a multi-row `INSERT`.
+- The driver may send multiple protocol messages.
+- The database still checks constraints/indexes per row or per engine implementation.
+- Batches may be split by packet/parameter limits.
+- Generated keys can alter behavior.
 
-Vì vậy, đừng tính network round trips bằng cách đếm `persist()` hoặc flush calls. Dùng driver/DB metrics và benchmark thực tế.
+Therefore, do not calculate network round trips by counting `persist()` or flush calls. Use driver/DB metrics and actual benchmarks.
 
-## 42. Batching với versioned updates cần giữ row-count semantics
+## 42. Batching with Versioned Updates Must Preserve Row-Count Semantics
 
-Với `@Version`, mỗi UPDATE có optimistic-lock predicate:
+With `@Version`, each `UPDATE` has an optimistic-lock predicate:
 
 ~~~sql
 UPDATE product
@@ -1001,37 +1001,37 @@ SET price = ?, version = ?
 WHERE id = ? AND version = ?
 ~~~
 
-Batch execution phải trả update counts đủ để Hibernate phát hiện stale rows. Driver có thể trả `SUCCESS_NO_INFO` hoặc behavior riêng cho batch results; Hibernate version/configuration cần tương thích.
+Batch execution must return update counts sufficient for Hibernate to detect stale rows. Drivers may return `SUCCESS_NO_INFO` or specific batch result behaviors; Hibernate version/configuration must be compatible.
 
 Test:
 
-- Update thành công nhiều rows.
-- Một row bị sửa đồng thời.
-- Optimistic lock conflict xuất hiện.
-- Batch rollback đúng transaction.
-- Không mất concurrency checks vì bật batching.
+- Successfully updating multiple rows.
+- One row modified concurrently.
+- Optimistic lock conflict raised.
+- Batch rolls back the transaction cleanly.
+- Enabling batching does not drop concurrency checks.
 
-## 43. Batch size quá lớn cũng có thể gây hại
+## 43. Oversized Batch Sizes Can Also Hurt
 
-Giá trị lớn có thể:
+Large values can:
 
-- Tăng memory cho parameter/batch buffers.
-- Tăng thời gian mỗi flush/executeBatch.
-- Tạo packet quá lớn hoặc vượt giới hạn driver.
-- Làm transaction/lock duration dài.
-- Tăng rollback cost.
-- Tăng áp lực database CPU/IO.
-- Tăng tail latency cho workload cạnh tranh.
+- Increase memory for parameter/batch buffers.
+- Lengthen each flush/`executeBatch`.
+- Exceed driver packet or parameter limits.
+- Lengthen transaction/lock durations.
+- Increase rollback costs.
+- Spike database CPU/IO pressure.
+- Increase tail latency for competing workloads.
 
-Tuning theo các bước nhỏ: 0 (tắt), 10, 25, 50, 100. Giữ dataset, DB, concurrency và transaction boundaries giống nhau; so throughput, p95, heap, GC, batch size distribution và DB waits.
+Tune in small steps: 0 (off), 10, 25, 50, 100. Hold dataset, DB, concurrency, and transaction boundaries fixed; compare throughput, p95, heap, GC, batch size distribution, and DB waits.
 
-## 44. Batch size quá nhỏ hoặc flush interval quá ngắn
+## 44. Undersized Batch Sizes or Overly Short Flush Intervals
 
-Nếu batch size 50 nhưng flush mỗi 2 entities, mỗi flush có thể kết thúc batch với chỉ 2 executions. Bạn đã cấu hình batch size 50 nhưng workload không tạo đủ cơ hội sử dụng nó.
+If batch size is 50 yet you flush every 2 entities, each flush ends its batch with only 2 executions. You configured batch size 50, yet the workload never gives Hibernate a chance to use it.
 
-Nếu flush interval 100 nhưng chỉ có 20 records mỗi transaction, batch thực tế tối đa vẫn bị giới hạn bởi số records trong transaction/chunk.
+If flush interval is 100 yet each transaction only processes 20 records, the maximum effective batch size is still capped by the records in that transaction/chunk.
 
-Hãy xét quan hệ:
+Consider the relationship:
 
 ~~~text
 effective batch size <=
@@ -1039,32 +1039,32 @@ min(configured JDBC batch size,
     compatible statements available before batch boundary)
 ~~~
 
-Đây là mô hình tư duy, không phải công thức bao quát mọi driver/provider implementation.
+This is a mental model, not a formula covering every driver/provider implementation.
 
-## 45. SQL logs giúp thấy flush boundaries
+## 45. SQL Logs Help Reveal Flush Boundaries
 
-Hibernate 6 thường dùng:
+Hibernate 6 typically uses:
 
 ~~~properties
 logging.level.org.hibernate.SQL=DEBUG
 logging.level.org.hibernate.orm.jdbc.bind=TRACE
 ~~~
 
-SQL logs có thể cho thấy INSERT/UPDATE xuất hiện sau từng record hay theo từng nhóm. Nhưng SQL log thường không đủ chứng minh driver đã gửi một JDBC batch thực sự.
+SQL logs show whether `INSERT`/`UPDATE` statements appear after every record or in groups. However, SQL logs alone are usually not enough to prove the driver actually sent a JDBC batch.
 
-Bind logging có thể lộ PII/secrets; chỉ bật có kiểm soát trên fake data hoặc có redaction/access policy.
+Bind logging can expose PII/secrets; enable only under strict control on synthetic data or with redaction/access policies.
 
-Kết hợp datasource proxy, JDBC driver metrics, Hibernate Statistics và DB monitoring để quan sát batch execution.
+Combine datasource proxies, JDBC driver metrics, Hibernate Statistics, and DB monitoring to observe actual batch execution.
 
-## 46. Hibernate Statistics và batch observations
+## 46. Hibernate Statistics and Batch Observations
 
-Có thể bật:
+You can enable:
 
 ~~~properties
 hibernate.generate_statistics=true
 ~~~
 
-Statistics cung cấp các counters như entity inserts/updates, flush count, prepared statement count và cache statistics tùy version.
+Statistics provide counters such as entity inserts/updates, flush count, prepared statement count, and cache statistics depending on version.
 
 ~~~java
 Statistics stats = sessionFactory.getStatistics();
@@ -1080,13 +1080,13 @@ long inserts =
     stats.getEntityInsertCount() - insertsBefore;
 ~~~
 
-`prepareStatementCount` không đồng nghĩa số network round trips hoặc batch executions. Statistics là SessionFactory-wide và workload song song có thể làm nhiễu; dùng test cô lập.
+`prepareStatementCount` does not equal network round trips or batch executions. Statistics are `SessionFactory`-wide and concurrent workloads pollute them; use isolated tests.
 
-Datasource proxy hoặc JDBC instrumentation có thể giúp đếm `addBatch()`/`executeBatch()` và batch sizes thực tế.
+Datasource proxies or JDBC instrumentation can help count `addBatch()`/`executeBatch()` calls and actual batch sizes.
 
-## 47. Test chứng minh flush từng row tạo nhiều flushes
+## 47. Test Proving Per-Row Flushing Causes More Flushes
 
-Một test có thể chạy hai strategies trên database test đã reset:
+A test can compare two strategies against a reset test database:
 
 ~~~java
 @Test
@@ -1101,17 +1101,17 @@ void comparePerRowFlushWithChunkFlush() {
 }
 ~~~
 
-Không assert một số tuyệt đối cố định nếu Hibernate/driver version khác nhau. Test nên xác nhận:
+Do not assert hardcoded absolute numbers if Hibernate/driver versions vary. Tests should confirm:
 
-- Per-row strategy tạo nhiều flush boundaries hơn.
-- Chunk strategy cho Hibernate cơ hội tạo batches lớn hơn.
-- Số rows persisted cuối cùng giống nhau.
-- Transaction outcome đúng.
-- SQL/driver instrumentation cho thấy batching thực tế khi mapping hỗ trợ.
+- The per-row strategy creates significantly more flush boundaries.
+- The chunk strategy lets Hibernate form larger batches.
+- Final persisted row counts match.
+- Transaction outcomes are correct.
+- SQL/driver instrumentation shows actual batching when mappings support it.
 
-## 48. Test với IDENTITY và SEQUENCE
+## 48. Testing with `IDENTITY` and `SEQUENCE`
 
-Tạo hai mappings trong test schema:
+Create two mappings in the test schema:
 
 ~~~java
 @Id
@@ -1119,7 +1119,7 @@ Tạo hai mappings trong test schema:
 private Long id;
 ~~~
 
-và:
+and:
 
 ~~~java
 @Id
@@ -1127,18 +1127,18 @@ và:
 private Long id;
 ~~~
 
-Chạy cùng workload, cùng batch size và transaction settings. So sánh:
+Run the same workload, batch size, and transaction settings. Compare:
 
-- INSERT timing.
+- `INSERT` timing.
 - JDBC batch executions.
 - Generated ID availability.
 - SQL count.
 - Throughput.
 - DB sequence/identity behavior.
 
-Không giả định mọi DBMS hỗ trợ SEQUENCE giống nhau; với MySQL có thể dùng identity/auto increment, còn PostgreSQL hỗ trợ sequences. Test trên dialect production.
+Do not assume every DBMS supports `SEQUENCE` identically; MySQL uses identity/auto-increment, whereas PostgreSQL supports sequences. Test against the production dialect.
 
-## 49. Test automatic flush do query
+## 49. Testing Query-Triggered Automatic Flushes
 
 Scenario:
 
@@ -1151,93 +1151,93 @@ Long count = entityManager.createQuery(
 ).getSingleResult();
 ~~~
 
-Với AUTO mode, query có thể cần thấy pending insert và kích hoạt flush.
+Under `AUTO` mode, the query may need to see the pending insert and trigger a flush.
 
-Một test khác query entity/table không liên quan để quan sát provider có thể tránh flush theo query-space analysis. Cách thực hiện phụ thuộc Hibernate version.
+Another test can query an unrelated entity/table to observe whether the provider skips flushing via query-space analysis. Exact behavior depends on Hibernate version.
 
-Đừng viết test yêu cầu mọi query phải flush hoặc không flush. Hãy test behavior nghiệp vụ cần thiết: query có nhìn thấy pending state theo flush mode đang cấu hình không?
+Do not write tests demanding every query must flush or never flush. Test the required business behavior: does the query observe pending state under the configured flush mode?
 
-## 50. Test flush không phải commit
+## 50. Testing That Flush Is Not Commit
 
-Test transaction:
+Transaction test:
 
-1. Persist entity.
-2. Gọi flush.
-3. Ném exception hoặc rollback.
-4. Mở transaction/EntityManager mới.
-5. Xác nhận row không được commit.
+1. Persist an entity.
+2. Call `flush`.
+3. Throw an exception or roll back.
+4. Open a fresh transaction/`EntityManager`.
+5. Assert the row was not committed.
 
-Test này chứng minh explicit flush không làm thay đổi transaction outcome thành committed.
+This proves explicit flushing does not change a transaction's outcome to committed.
 
-Nếu test framework tự rollback test transaction cuối method, hãy thiết kế commit/rollback boundary rõ ràng để không nhầm transaction của test với transaction của service.
+If your test framework auto-rolls back test transactions at the end of methods, design explicit commit/rollback boundaries so test transactions are not confused with service transactions.
 
-## 51. Test flush interval và clear cho memory
+## 51. Testing Flush Intervals and Clearing for Memory
 
-Với batch lớn, so sánh:
+For large batches, compare:
 
-- Persist toàn bộ rồi flush một lần.
-- Flush theo chunks.
-- Flush + clear theo chunks.
-- Flush từng entity.
+- Persist all then flush once.
+- Flush by chunks.
+- Flush + clear by chunks.
+- Flush after every entity.
 
-Quan sát:
+Observe:
 
-- Peak heap và allocation rate.
+- Peak heap and allocation rate.
 - GC pauses.
-- Managed entity count nếu có instrumentation.
+- Managed entity count if instrumented.
 - Flush duration.
 - JDBC batch sizes.
 - Transaction duration.
 - Rows/second.
 
-Clear làm giảm L1 context, nhưng application List vẫn có thể giữ references. Để test memory có ý nghĩa, dùng streaming input và không lưu tất cả entities đã xử lý trong một collection.
+Clearing shrinks L1 context, yet application `List`s can still retain references. To test memory meaningfully, use streaming inputs and avoid keeping every processed entity in a collection.
 
-## 52. Không dùng System.gc() để bù cho flush design
+## 52. Do Not Use `System.gc()` to Compensate for Flush Design
 
 ~~~java
 entityManager.flush();
 System.gc();
 ~~~
 
-`System.gc()` không giải quyết việc Persistence Context vẫn giữ managed entities, cũng không bảo đảm GC chạy ngay. Nếu cần giới hạn L1 memory, dùng clear ở boundary đúng; nếu heap vẫn tăng, phân tích retaining paths.
+`System.gc()` does not stop the Persistence Context from holding managed entities, nor does it guarantee GC runs immediately. To bound L1 memory, clear at the right boundary; if heap still grows, analyze retaining paths.
 
-Không gọi GC sau mỗi batch trong production; có thể gây full-GC pauses và làm throughput kém hơn.
+Never invoke GC after every batch in production; it can trigger full-GC pauses and hurt throughput.
 
-## 53. Khi nào flush sớm là hợp lý?
+## 53. When Is Early Flushing Reasonable?
 
-Flush sớm không phải lúc nào cũng sai. Có các trường hợp cần explicit flush:
+Early flushing is not always wrong. Valid cases for explicit flush include:
 
-- Muốn phát hiện constraint violation tại một boundary cụ thể.
-- Cần DB-generated value/trigger result trước khi tiếp tục.
-- Query native hoặc query khác cần nhìn thấy pending changes.
-- Cần đồng bộ trước khi clear/detach.
-- Muốn tách write phase và read-after-write phase trong cùng transaction.
-- Cần bảo đảm statement order trước một thao tác phụ thuộc DB.
+- Detecting constraint violations at a specific boundary.
+- Needing a DB-generated value/trigger output before continuing.
+- Ensuring native or other queries see pending changes.
+- Synchronizing before `clear`/`detach`.
+- Separating a write phase from a read-after-write phase within the same transaction.
+- Enforcing statement ordering ahead of a DB-dependent operation.
 
-Hãy flush khi có yêu cầu correctness hoặc resource boundary rõ, không phải sau mọi setter/persist/save.
+Flush when correctness or resource boundaries require it, not after every setter/persist/save.
 
-## 54. Flush trước clear là boundary phổ biến
+## 54. Flushing Before Clearing Is a Common Boundary
 
-Nếu cần giảm Persistence Context:
+When shrinking the Persistence Context:
 
 ~~~java
 entityManager.flush();
 entityManager.clear();
 ~~~
 
-Đây là một boundary hợp lý trong batch processing. Nó vẫn có thể tạo JDBC batches trong từng nhóm trước khi clear.
+This is a sensible boundary in batch processing. It still allows JDBC batching within each group prior to clearing.
 
-Chú ý:
+Watch out for:
 
-- Clear detach tất cả managed entities trong context.
-- Không dùng lại object cũ như managed.
-- Không clear khi còn pending changes chưa flush.
-- Nếu flush lỗi, rollback và xử lý Session theo lifecycle đúng.
-- Không giữ graph lớn trong application memory rồi nghĩ clear đã giải phóng heap.
+- `clear` detaches all managed entities in the context.
+- Do not reuse old objects as managed.
+- Do not `clear` while unflushed pending changes remain.
+- If flush fails, roll back and handle the `Session` per proper lifecycle.
+- Do not hold a huge graph in application memory thinking `clear` freed the heap.
 
-## 55. Spring Batch chunk writer
+## 55. Spring Batch Chunk Writers
 
-Spring Batch thường mô hình hóa một transaction cho mỗi chunk:
+Spring Batch typically models one transaction per chunk:
 
 ~~~text
 ItemReader -> ItemProcessor -> ItemWriter
@@ -1247,7 +1247,7 @@ ItemReader -> ItemProcessor -> ItemWriter
                        commit
 ~~~
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ~~~java
 new StepBuilder("productImport", jobRepository)
@@ -1258,13 +1258,13 @@ new StepBuilder("productImport", jobRepository)
     .build();
 ~~~
 
-Chunk size điều khiển transaction commit interval. Writer vẫn cần có chiến lược Hibernate/JPA flush phù hợp; không gọi saveAndFlush sau từng item trong writer nếu mục tiêu là batching.
+Chunk size governs the transaction commit interval. The writer still needs an appropriate Hibernate/JPA flush strategy; do not call `saveAndFlush` per item inside the writer if batching is the goal.
 
-Spring Batch writer implementations có thể flush theo contract/version riêng. Xem behavior của writer đang dùng trước khi thêm explicit flush/clear trùng lặp.
+Spring Batch writer implementations may flush according to their own version contracts. Check the writer's behavior before adding redundant explicit flushes/clears.
 
-## 56. TransactionTemplate cho chunk boundaries
+## 56. TransactionTemplate for Chunk Boundaries
 
-Với ứng dụng không dùng Spring Batch:
+For applications not using Spring Batch:
 
 ~~~java
 for (List<ProductInput> chunk : chunks(inputs, 1000)) {
@@ -1285,13 +1285,13 @@ for (List<ProductInput> chunk : chunks(inputs, 1000)) {
 }
 ~~~
 
-Đây là pseudocode: cần bảo đảm EntityManager/persistence context transaction-scoped được Spring quản lý và mỗi callback có transaction mới theo transaction manager thực tế. Không chia sẻ managed entities giữa callbacks.
+This is pseudocode: ensure the transaction-scoped `EntityManager`/persistence context is managed by Spring and each callback gets a fresh transaction per your transaction manager. Do not share managed entities across callbacks.
 
-Chunk commit tạo partial progress; cần checkpoint/idempotency/retry nếu job có thể restart.
+Chunk commits create partial progress; checkpoints/idempotency/retries are needed if jobs can restart.
 
-## 57. Một transaction lớn vẫn có thể chứa nhiều JDBC batches
+## 57. A Large Transaction Can Still Contain Many JDBC Batches
 
-Ví dụ:
+Example:
 
 ~~~java
 @Transactional
@@ -1307,123 +1307,123 @@ public void importAll() {
 }
 ~~~
 
-Mỗi 100 records được flush/clear, nhưng toàn bộ method vẫn có một transaction. JDBC batches hoạt động trong transaction đó; commit chỉ xảy ra khi method qua transaction interceptor.
+Every 100 records are flushed/cleared, yet the whole method still runs inside one transaction. JDBC batches work inside that transaction; commit occurs only when the method exits the transaction interceptor.
 
-Đây có thể là lựa chọn nếu cần all-or-nothing và DB chịu được transaction lớn. Nếu không, chia transaction chunks riêng.
+This can work if all-or-nothing atomicity is required and the DB tolerates long transactions. Otherwise, split into separate transaction chunks.
 
-## 58. Một số nguyên nhân batching không hoạt động dù đã bỏ flush
+## 58. Reasons Batching Might Still Fail After Removing Per-Row Flushes
 
-Nếu batch vẫn chỉ có một hoặc vài statements:
+If batches still hold only one or a few statements:
 
-1. `hibernate.jdbc.batch_size` chưa được cấu hình vào runtime SessionFactory.
-2. Entity dùng IDENTITY generator.
-3. SQL shapes khác nhau do dynamic insert/update hoặc field sets.
-4. Nhiều entity/table interleaving không được order.
-5. Flush/query boundaries quá thường xuyên.
-6. Driver/dialect không hỗ trợ hoặc có giới hạn.
-7. Generated keys/result handling ngăn batching.
-8. Versioned updates/row count behavior không tương thích.
-9. Transaction không bao trùm các writes cần batch.
-10. Code thực tế gọi `saveAndFlush()` hoặc query-triggered auto-flush.
+1. `hibernate.jdbc.batch_size` was not applied to the runtime `SessionFactory`.
+2. The entity uses the `IDENTITY` generator.
+3. SQL shapes differ due to dynamic insert/update or varying field sets.
+4. Multiple entity/table writes are interleaved without ordering.
+5. Flush/query boundaries happen too often.
+6. Driver/dialect lacks support or imposes limits.
+7. Generated keys/result handling blocks batching.
+8. Versioned updates/row-count behavior is incompatible.
+9. The transaction does not span the writes meant to be batched.
+10. Code actually calls `saveAndFlush()` or hits query-triggered auto-flushes.
 
-Kiểm tra SQL và JDBC instrumentation trước khi đổi hàng loạt mapping.
+Inspect SQL and JDBC instrumentation before refactoring mappings wholesale.
 
-## 59. Checklist thiết kế batch write
+## 59. Batch Write Design Checklist
 
 **Flush behavior**
 
-- [ ] Có explicit flush sau từng item không?
-- [ ] Có `saveAndFlush()` trong vòng lặp không?
-- [ ] Có query xen giữa persist/update làm AUTO flush không?
-- [ ] Flush mode được chọn có giữ đúng query visibility không?
-- [ ] Flush chỉ xảy ra ở boundary cần thiết?
+- [ ] Is there an explicit flush after every item?
+- [ ] Is `saveAndFlush()` called inside a loop?
+- [ ] Do queries interleaved between persist/updates trigger `AUTO` flushes?
+- [ ] Does the chosen flush mode preserve proper query visibility?
+- [ ] Do flushes happen only at necessary boundaries?
 
 **JDBC batching**
 
-- [ ] `hibernate.jdbc.batch_size` đã vào runtime config?
-- [ ] SQL shapes đủ tương thích để gom?
-- [ ] ID generator có cho phép insert batching?
-- [ ] `order_inserts`/`order_updates` có lợi trên workload?
-- [ ] Driver và dialect hỗ trợ?
-- [ ] JDBC batch executions đã được đo thực tế?
+- [ ] Is `hibernate.jdbc.batch_size` active in runtime config?
+- [ ] Are SQL shapes uniform enough to group?
+- [ ] Does the ID generator allow insert batching?
+- [ ] Do `order_inserts`/`order_updates` help on this workload?
+- [ ] Do the driver and dialect support it?
+- [ ] Have actual JDBC batch executions been measured?
 
-**Memory và transaction**
+**Memory and transactions**
 
-- [ ] Persistence Context có cần flush+clear theo interval?
-- [ ] Clear chỉ xảy ra sau flush thành công?
-- [ ] Transaction chunk size có phù hợp?
-- [ ] Connection/locks không bị giữ quá lâu?
-- [ ] Checkpoint/idempotency có nếu commit từng phần?
+- [ ] Does the Persistence Context need interval `flush+clear`?
+- [ ] Does `clear` happen only after successful flush?
+- [ ] Is transaction chunk size appropriate?
+- [ ] Are connections/locks kept short enough?
+- [ ] Are checkpoints/idempotency present for partial commits?
 
 **Correctness**
 
-- [ ] Constraint errors được xử lý tại đúng boundary?
-- [ ] Rollback chunk và Session lifecycle an toàn?
-- [ ] Optimistic locking vẫn được kiểm tra?
-- [ ] Cascade/FK ordering đúng?
-- [ ] Bulk DML không phá callbacks/cache semantics?
+- [ ] Are constraint errors handled at the right boundary?
+- [ ] Are chunk rollbacks and `Session` lifecycles safe?
+- [ ] Is optimistic locking still checked?
+- [ ] Are cascade/FK orderings valid?
+- [ ] Does bulk DML preserve required callbacks/cache semantics?
 
-## 60. Bài tập thực hành
+## 60. Practice Exercises
 
-1. Viết import 1.000 Products với `flush()` sau từng `persist()`; đo flush count.
-2. Chuyển sang flush mỗi 50 entities; so SQL/throughput.
-3. Bật `hibernate.jdbc.batch_size=50`; đo `executeBatch()` thật qua datasource proxy.
-4. Thử `saveAndFlush()` trong loop và so với `saveAll()` trong một transaction.
-5. Dùng `saveAllAndFlush()` với List lớn; quan sát Persistence Context và heap.
-6. So sánh IDENTITY và SEQUENCE trên DB production-like.
-7. Bật `order_inserts`/`order_updates`, đo batch sizes và lock behavior.
-8. Tạo query xen giữa từng persist để quan sát auto-flush.
-9. Thử `FlushModeType.COMMIT`, xác nhận query visibility và explicit flush requirements.
-10. Tạo unique constraint violation ở giữa chunk; xác nhận rollback và Session disposal.
-11. Flush + clear mỗi 100 entities trong transaction 1.000 rows; kiểm tra memory và commit behavior.
-12. Chia transaction thành chunks 1.000 rows; test checkpoint/restart sau chunk lỗi.
-13. So sánh managed entity batch update với bulk JPQL update; xác nhận callbacks/version/cache behavior.
-14. Test batch update với `@Version` và concurrent transaction.
-15. Benchmark batch sizes 0, 10, 25, 50, 100 trên cùng workload và báo cáo rows/second, p95, heap và DB waits.
+1. Implement a 1,000-Product import calling `flush()` after every `persist()`; measure flush count.
+2. Switch to flushing every 50 entities; compare SQL/throughput.
+3. Enable `hibernate.jdbc.batch_size=50`; measure actual `executeBatch()` calls via a datasource proxy.
+4. Test `saveAndFlush()` in a loop vs. `saveAll()` inside a single transaction.
+5. Call `saveAllAndFlush()` with a large `List`; observe Persistence Context and heap.
+6. Compare `IDENTITY` vs. `SEQUENCE` on a production-like DB.
+7. Enable `order_inserts`/`order_updates`; measure batch sizes and lock behavior.
+8. Interleave a query after each persist to observe auto-flush.
+9. Test `FlushModeType.COMMIT`; verify query visibility and explicit flush requirements.
+10. Trigger a unique constraint violation mid-chunk; verify rollback and `Session` disposal.
+11. Flush + clear every 100 entities in a 1,000-row transaction; check memory and commit behavior.
+12. Split transactions into 1,000-row chunks; test checkpoint/restart after a failed chunk.
+13. Compare managed-entity batch updates with bulk JPQL updates; verify callbacks/version/cache behavior.
+14. Test batch updates with `@Version` and a concurrent transaction.
+15. Benchmark batch sizes 0, 10, 25, 50, 100 on the same workload and report rows/second, p95, heap, and DB waits.
 
-## 61. Sơ đồ quyết định
+## 61. Decision Diagram
 
 ~~~mermaid
 flowchart TD
-    A["Nhiều thao tác ghi trong một use case"] --> B{"Có lý do correctness cần flush ngay?"}
-    B -- "Có" --> C["Flush tại boundary cần thiết"]
-    B -- "Không" --> D["Để Hibernate tích lũy pending actions"]
-    C --> E{"Cần giới hạn Persistence Context?"}
+    A["Multiple write operations in a use case"] --> B{"Correctness reason requiring immediate flush?"}
+    B -- "Yes" --> C["Flush at required boundary"]
+    B -- "No" --> D["Let Hibernate accumulate pending actions"]
+    C --> E{"Need to bound Persistence Context?"}
     D --> E
-    E -- "Có" --> F["Flush theo chunk rồi clear"]
-    E -- "Không" --> G["Flush cuối unit of work"]
-    F --> H["JDBC batch theo SQL shape/config"]
+    E -- "Yes" --> F["Flush per chunk then clear"]
+    E -- "No" --> G["Flush at end of unit of work"]
+    F --> H["JDBC batch per SQL shape/config"]
     G --> H
-    H --> I{"Transaction quá dài?"}
-    I -- "Có" --> J["Chia transaction chunks + checkpoint"]
-    I -- "Không" --> K["Commit transaction"]
-    J --> L["Đo SQL batches, heap, locks và throughput"]
+    H --> I{"Transaction too long?"}
+    I -- "Yes" --> J["Split into transaction chunks + checkpoint"]
+    I -- "No" --> K["Commit transaction"]
+    J --> L["Measure SQL batches, heap, locks, and throughput"]
     K --> L
 ~~~
 
-## 62. Tài liệu tham khảo
+## 62. References
 
-- [Hibernate ORM User Guide — Batching](https://docs.hibernate.org/orm/current/userguide/html_single/Hibernate_User_Guide.html) — JDBC batching, ordering, identifier generation và batch processing.
-- [Hibernate ORM User Guide — Flushing](https://docs.hibernate.org/orm/current/userguide/html_single/Hibernate_User_Guide.html) — Persistence Context synchronization và flush modes.
-- [Hibernate ORM Javadocs](https://docs.hibernate.org/orm/6.6/javadocs/) — `Session`, `FlushMode`, query APIs và version-specific behavior.
-- [Jakarta Persistence Specification](https://jakarta.ee/specifications/persistence/) — `EntityManager.flush()` và `FlushModeType`.
-- [Spring Data JPA Reference](https://docs.spring.io/spring-data/jpa/reference/) — `save`, `saveAll`, `saveAndFlush`, modifying queries và repository transactions.
-- [Spring Batch Reference](https://docs.spring.io/spring-batch/reference/) — chunk-oriented processing, commit intervals, retry và restart.
-- [JDBC API — PreparedStatement](https://docs.oracle.com/en/java/javase/17/docs/api/java.sql/java/sql/PreparedStatement.html) — `addBatch`, `executeBatch` và batch update counts.
+- [Hibernate ORM User Guide — Batching](https://docs.hibernate.org/orm/current/userguide/html_single/Hibernate_User_Guide.html) — JDBC batching, ordering, identifier generation, and batch processing.
+- [Hibernate ORM User Guide — Flushing](https://docs.hibernate.org/orm/current/userguide/html_single/Hibernate_User_Guide.html) — Persistence Context synchronization and flush modes.
+- [Hibernate ORM Javadocs](https://docs.hibernate.org/orm/6.6/javadocs/) — `Session`, `FlushMode`, query APIs, and version-specific behavior.
+- [Jakarta Persistence Specification](https://jakarta.ee/specifications/persistence/) — `EntityManager.flush()` and `FlushModeType`.
+- [Spring Data JPA Reference](https://docs.spring.io/spring-data/jpa/reference/) — `save`, `saveAll`, `saveAndFlush`, modifying queries, and repository transactions.
+- [Spring Batch Reference](https://docs.spring.io/spring-batch/reference/) — chunk-oriented processing, commit intervals, retry, and restart.
+- [JDBC API — PreparedStatement](https://docs.oracle.com/en/java/javase/17/docs/api/java.sql/java/sql/PreparedStatement.html) — `addBatch`, `executeBatch`, and batch update counts.
 
-Tài liệu `current` có thể mô tả behavior mới hơn ứng dụng. Đặc biệt IDENTITY batching, native-query auto-flush, versioned batching và Hibernate flush modes cần được xác nhận bằng Javadocs/release notes của đúng version đang triển khai.
+Pages marked `current` may describe newer behavior than your application. In particular, `IDENTITY` batching, native-query auto-flush, versioned batching, and Hibernate flush modes should be verified against Javadocs/release notes for your exact deployed version.
 
-## 63. Tổng kết
+## 63. Summary
 
-**Gọi flush sau từng thao tác thường làm Hibernate mất cơ hội tích lũy đủ statement executions để tạo JDBC batches hiệu quả.**
+**Flushing after every operation usually costs Hibernate the chance to accumulate enough statement executions to build effective JDBC batches.**
 
-- `flush()` đồng bộ toàn bộ pending state của Persistence Context vào SQL trong transaction hiện tại; nó không commit.
-- `hibernate.jdbc.batch_size` chỉ tạo cơ hội gom các statement tương thích; không bảo đảm mọi SQL được batch.
-- `flush()` sau mỗi `persist()` hoặc `saveAndFlush()` trong loop thường tạo batch nhỏ và tăng overhead.
-- `save()`/`saveAll()` không tự đồng nghĩa JDBC batching; phải có transaction, SQL shapes phù hợp, ID strategy và driver support.
-- `IDENTITY`, query-triggered auto-flush, dynamic SQL và statement ordering có thể làm giảm batching.
-- Nếu cần giới hạn L1 memory, dùng `flush()+clear()` theo chunk; nếu cần giải phóng locks/connection giữa chunks, phải commit transaction riêng.
-- Constraint errors có thể xuất hiện tại flush; sau persistence exception, rollback và dùng unit of work mới theo policy.
-- Đo JDBC `executeBatch()`, batch sizes, SQL, heap, GC, connection pool và DB waits để chứng minh lợi ích.
+- `flush()` syncs all pending Persistence Context state to SQL inside the current transaction; it does not commit.
+- `hibernate.jdbc.batch_size` only enables grouping compatible statements; it does not guarantee every SQL statement is batched.
+- Flushing after every `persist()` or `saveAndFlush()` in a loop typically yields tiny batches and adds overhead.
+- `save()`/`saveAll()` do not imply JDBC batching automatically; transactions, matching SQL shapes, eligible ID strategies, and driver support are required.
+- `IDENTITY`, query-triggered auto-flushes, dynamic SQL, and statement ordering can reduce batching.
+- To bound L1 memory, use `flush()+clear()` per chunk; to release locks/connections between chunks, commit separate transactions.
+- Constraint errors can surface at flush; after a persistence exception, roll back and use a new unit of work per policy.
+- Measure JDBC `executeBatch()`, batch sizes, SQL, heap, GC, connection pool, and DB waits to verify gains.
 
-Hãy đặt flush tại **boundary có ý nghĩa về correctness hoặc resource management**, không rải nó sau mỗi thao tác. Khi Hibernate có đủ operations tương thích để gom, JDBC batching mới có cơ hội giảm chi phí giao tiếp và tăng throughput cho tác vụ ghi hàng loạt.
+Place flushes at **boundaries meaningful for correctness or resource management**, rather than scattering them after every operation. Only when Hibernate has enough compatible operations to group can JDBC batching reduce communication overhead and raise bulk-write throughput.

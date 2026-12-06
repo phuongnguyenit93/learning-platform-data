@@ -1,47 +1,47 @@
-# ValidationContext, sự kiện người dùng và dữ liệu nhập gốc trong Spring Web Flow
+# ValidationContext, User Events, and Raw User Input in Spring Web Flow
 
-Trong **Spring Web Flow** (`SPRING_WEB_FLOW`), validation thường diễn ra khi người dùng gửi một biểu mẫu từ `view-state`. Validator cần biết nhiều hơn các giá trị hiện đang có trong model: người dùng vừa bấm nút nào, ai đang thực hiện flow và họ đã nhập gì vào một field cụ thể. Đó là lý do framework cung cấp **`ValidationContext`**.
+In **Spring Web Flow** (`SPRING_WEB_FLOW`), validation usually occurs when the user submits a form from a `view-state`. A validator needs more than the values currently stored in the model: it needs to know which button the user clicked, who is executing the flow, and what they typed into a specific field. That is why the framework provides **`ValidationContext`**.
 
-`ValidationContext` là ngữ cảnh được truyền vào các phương thức validation theo quy ước trên model hoặc validator bean. Nó cung cấp bốn khả năng: truy cập `MessageContext` để ghi lỗi, đọc event đã kích hoạt validation, lấy `Principal` của người dùng hiện tại và đọc giá trị người dùng nhập cho một property đã bind.
+`ValidationContext` is the context passed into convention-based validation methods on the model or validator bean. It provides four capabilities: accessing `MessageContext` to record errors, reading the event that triggered validation, getting the current user's `Principal`, and reading the user-entered value for a bound property.
 
-Bài thuộc chương **Kiểm tra dữ liệu** trình bày cách sử dụng bốn API này trong một flow đặt phòng nhiều bước. Ta sẽ phân biệt giá trị đang nằm trong model với giá trị người dùng vừa nhập, dùng event để chọn nhóm quy tắc phù hợp, sử dụng danh tính người dùng đúng cách và kiểm thử validation theo từng thao tác.
+This lesson in the **Data Validation** chapter explains how to use these four APIs in a multi-step booking flow. We will distinguish values held in the model from values freshly entered by the user, use the event to choose the right rule set, use user identity safely, and test validation per action.
 
-## 1. ValidationContext nằm ở đâu trong vòng đời view-state?
+## 1. Where does ValidationContext sit in the view-state lifecycle?
 
-Một `view-state` có thể khai báo model để Web Flow tự động binding dữ liệu form và chạy validation khi nhận user event. Luồng xử lý khái quát:
+A `view-state` can declare a model so Web Flow automatically binds form data and runs validation upon receiving a user event. General flow:
 
 ```mermaid
 sequenceDiagram
-    participant U as Người dùng
+    participant U as User
     participant V as View / form
     participant W as Spring Web Flow
-    participant B as Binder và conversion
+    participant B as Binder and conversion
     participant M as Model
     participant C as ValidationContext
     participant X as Validator
 
-    U->>V: Nhập dữ liệu và chọn nút
+    U->>V: Enter data and click button
     V->>W: Postback + event ID
-    W->>B: Bind field vào model
-    alt Binding hoặc conversion thất bại
+    W->>B: Bind fields into model
+    alt Binding or conversion fails
         B-->>W: Mapping errors
-        W-->>V: Render lại view với lỗi binding
-    else Binding thành công
-        B->>M: Cập nhật property
-        W->>C: Tạo ValidationContext cho lần validation
-        C->>X: Truyền context vào validator
-        X->>C: Đọc event, principal, user value
-        X->>C: Ghi lỗi qua MessageContext
-        alt Có lỗi validation
-            W-->>V: Render lại view với messages
-        else Không có lỗi
-            W->>W: Xử lý event và transition
-            W-->>V: Hiển thị state tiếp theo
+        W-->>V: Re-render view with binding errors
+    else Binding succeeds
+        B->>M: Update properties
+        W->>C: Create ValidationContext for this validation run
+        C->>X: Pass context to validator
+        X->>C: Read event, principal, user value
+        X->>C: Record errors via MessageContext
+        alt Has validation errors
+            W-->>V: Re-render view with messages
+        else No errors
+            W->>W: Process event and transition
+            W-->>V: Render next state
         end
     end
 ```
 
-Ví dụ flow:
+Example flow:
 
 ```xml
 <flow xmlns="http://www.springframework.org/schema/webflow"
@@ -75,28 +75,28 @@ Ví dụ flow:
 </flow>
 ```
 
-Ở đây:
+Here:
 
-- `model="booking"` yêu cầu Web Flow bind form vào model `booking`.
-- `applyCoupon` là event xử lý trong cùng view-state; sau khi xử lý, view có thể được render lại.
-- `continue` yêu cầu validation trước khi chuyển sang bước xem lại.
-- `saveDraft` có `validate="false"` nên binding vẫn diễn ra nhưng model validation bị bỏ qua cho event này.
-- `cancel` có `bind="false"` nên bỏ qua cả binding lẫn validation.
+- `model="booking"` instructs Web Flow to bind the form into the `booking` model.
+- `applyCoupon` is handled inside the same `view-state`; after processing, the view can re-render.
+- `continue` requires validation before moving to the review step.
+- `saveDraft` sets `validate="false"`, so binding still occurs while model validation is skipped for this event.
+- `cancel` sets `bind="false"`, skipping both binding and validation.
 
-ValidationContext được tạo cho một lần validation cụ thể. Không lưu nó vào field của model, validator singleton hoặc session.
+`ValidationContext` is created for a specific validation pass. Never store it in a model field, singleton validator field, or session.
 
-## 2. Bốn phương thức của ValidationContext
+## 2. The four methods of ValidationContext
 
-Interface `org.springframework.binding.validation.ValidationContext` có bốn phương thức:
+The `org.springframework.binding.validation.ValidationContext` interface has four methods:
 
-| Phương thức | Kiểu trả về | Mục đích |
+| Method | Return type | Purpose |
 | --- | --- | --- |
-| `getMessageContext()` | `MessageContext` | Ghi thông báo lỗi để view hiển thị |
-| `getUserEvent()` | `String` | Đọc event người dùng đã kích hoạt validation |
-| `getUserPrincipal()` | `Principal` | Lấy danh tính người dùng hiện tại |
-| `getUserValue(String property)` | `Object` | Lấy giá trị người dùng nhập cho field được bind vào property |
+| `getMessageContext()` | `MessageContext` | Record error messages for the view to display |
+| `getUserEvent()` | `String` | Read the user event that triggered validation |
+| `getUserPrincipal()` | `Principal` | Get the current user's identity |
+| `getUserValue(String property)` | `Object` | Get the user-entered value for a field bound to the property |
 
-Package import:
+Package imports:
 
 ```java
 import org.springframework.binding.validation.ValidationContext;
@@ -106,26 +106,26 @@ import org.springframework.binding.message.MessageBuilder;
 import java.security.Principal;
 ```
 
-Điểm cần nhớ:
+Key reminders:
 
-- `ValidationContext` là API dành cho validation; không phải `RequestContext` của toàn bộ flow.
-- `getUserValue` chỉ nhận **tên property đã bind**, không nhận tên nút hay tên parameter tùy ý.
-- Giá trị trả về là `Object`. Không giả định mọi field đều trả về `String`.
-- `getUserEvent` trả event ID đã kích hoạt lần validation, ví dụ `continue` hoặc `applyCoupon`.
-- `getUserPrincipal` cung cấp `Principal` của request hiện tại; không thay thế bước kiểm tra quyền ở service.
+- `ValidationContext` is an API specific to validation; it is not the flow-wide `RequestContext`.
+- `getUserValue` accepts only **bound property names**, not arbitrary button names or parameter names.
+- Its return type is `Object`. Do not assume every field returns `String`.
+- `getUserEvent` returns the event ID that triggered validation, such as `continue` or `applyCoupon`.
+- `getUserPrincipal` provides the current request's `Principal`; it does not replace service-layer authorization checks.
 
-## 3. getUserEvent(): biết người dùng đang thực hiện thao tác nào
+## 3. getUserEvent(): knowing which action the user triggered
 
-Một form có thể có nhiều nút, mỗi nút biểu thị một ý định khác nhau:
+A form can have multiple buttons, each representing a distinct intent:
 
-- `applyCoupon`: áp dụng mã khuyến mại.
-- `continue`: xác nhận dữ liệu và đi tiếp.
-- `saveDraft`: lưu bản nháp.
-- `cancel`: hủy quy trình.
+- `applyCoupon`: apply a promo code.
+- `continue`: confirm inputs and move forward.
+- `saveDraft`: save a draft.
+- `cancel`: cancel the workflow.
 
-Nếu tất cả các thao tác đều gọi cùng một phương thức validation, quy tắc cần kiểm tra có thể khác nhau. `getUserEvent()` giúp validator biết event nào đang được xử lý.
+If all actions invoke the same validation method, the rules to enforce can differ. `getUserEvent()` lets the validator know which event is being processed.
 
-Ví dụ JSP:
+JSP example:
 
 ```jsp
 <form:form modelAttribute="booking"
@@ -137,35 +137,35 @@ Ví dụ JSP:
     <form:input path="couponCode" />
 
     <button type="submit" name="_eventId_applyCoupon" value="1">
-        Áp dụng mã
+        Apply code
     </button>
 
     <button type="submit" name="_eventId_continue" value="1">
-        Tiếp tục
+        Continue
     </button>
 
     <button type="submit" name="_eventId_saveDraft" value="1">
-        Lưu bản nháp
+        Save draft
     </button>
 </form:form>
 ```
 
-Tên event được gửi trong request phải khớp với transition của flow. Khi event `applyCoupon` kích hoạt validation, `context.getUserEvent()` trả về ID `applyCoupon`. Khi người dùng bấm Tiếp tục, giá trị tương ứng là `continue`.
+The event name sent in the request must match the flow transition. When `applyCoupon` triggers validation, `context.getUserEvent()` returns the ID `applyCoupon`. When the user clicks Continue, the corresponding value is `continue`.
 
-Không dùng nhãn hiển thị của nút như “Áp dụng mã” để so sánh trong Java. Hãy dùng event ID ổn định đã khai báo trong flow.
+Do not compare button display labels such as "Apply code" in Java. Use the stable event ID declared in the flow.
 
-## 4. Validation theo event: mỗi thao tác có một hợp đồng dữ liệu
+## 4. Event-based validation: each action has its own data contract
 
-Một màn hình có thể hỗ trợ cả thao tác từng phần và thao tác hoàn tất. Ví dụ:
+One screen can support both partial actions and completion actions. For example:
 
-| Event | Mục đích | Quy tắc phù hợp |
+| Event | Purpose | Appropriate rules |
 | --- | --- | --- |
-| `applyCoupon` | Kiểm tra mã khuyến mại | Mã không rỗng, tồn tại, còn hiệu lực |
-| `continue` | Đi đến bước xem lại | Tên khách, email và các dữ liệu bắt buộc hợp lệ |
-| `saveDraft` | Lưu tiến độ chưa hoàn tất | Có thể bỏ qua model validation bằng `validate="false"` nếu chính sách cho phép |
-| `cancel` | Rời flow | Có thể bỏ qua binding và validation bằng `bind="false"` |
+| `applyCoupon` | Validate promo code | Non-empty code, exists, still active |
+| `continue` | Advance to review step | Guest name, email, and required fields valid |
+| `saveDraft` | Save incomplete progress | May skip model validation with `validate="false"` if policy permits |
+| `cancel` | Leave flow | May skip binding and validation with `bind="false"` |
 
-Phương thức validation theo quy ước của state:
+Convention validation method for the state:
 
 ```java
 public void validateEditBooking(ValidationContext context) {
@@ -184,22 +184,22 @@ public void validateEditBooking(ValidationContext context) {
 }
 ```
 
-Phương thức `validateEditBooking` được Web Flow gọi theo quy ước vì ID của view-state là `editBooking`. Event cho phép method chọn tập quy tắc phù hợp.
+`validateEditBooking` is called by Web Flow by convention because the `view-state` ID is `editBooking`. The event lets the method pick the right rule set.
 
-Lưu ý: `validate="false"` làm Web Flow bỏ qua model validation cho transition đó. Do vậy validator không được gọi để kiểm tra event `saveDraft` trong cấu hình ví dụ. Nếu cần xác thực dữ liệu tối thiểu trước khi lưu draft, hãy thực hiện quy tắc đó trong action/service lưu draft hoặc cấu hình validation phù hợp.
+Note: `validate="false"` makes Web Flow skip model validation for that transition. Thus the validator is not called to check `saveDraft` in the sample configuration. If minimal validation is required before saving a draft, enforce that rule in the draft-saving action/service or configure validation accordingly.
 
-## 5. getUserValue(property): đọc giá trị người dùng nhập cho field đã bind
+## 5. getUserValue(property): reading the user input for a bound property
 
-`getUserValue(String property)` trả về giá trị người dùng nhập trong UI field được bind vào property tương ứng. Ví dụ:
+`getUserValue(String property)` returns the value the user entered in the UI field bound to that property. For example:
 
 ```java
 Object enteredCoupon = context.getUserValue("couponCode");
 Object enteredEmail = context.getUserValue("email");
 ```
 
-Giá trị này hữu ích khi cần xem **input của lần submit hiện tại**. Model có thể đã được chuẩn hóa, chuyển kiểu hoặc xử lý bởi setter; trong khi validator cần biết người dùng đã nhập gì cho field đó.
+This value is useful when inspecting **the input from the current submission**. The model may already have been normalized, converted, or transformed by a setter, whereas the validator needs to know what the user submitted for that field.
 
-Ví dụ field `couponCode` là input text. Validator có thể đọc giá trị vừa gửi, chuẩn hóa khoảng trắng và kiểm tra:
+For example, `couponCode` is a text input. The validator can inspect the submitted value, normalize whitespace, and validate it:
 
 ```java
 private void validateCouponInput(
@@ -216,23 +216,23 @@ private void validateCouponInput(
         messages.addMessage(new MessageBuilder()
                 .error()
                 .source("couponCode")
-                .defaultText("Vui lòng nhập mã khuyến mại.")
+                .defaultText("Please enter a promo code.")
                 .build());
     }
 }
 ```
 
-Một số điểm cần hiểu chính xác:
+Points to understand accurately:
 
-- Tham số `property` phải là tên property trong binder, ví dụ `couponCode`.
-- `getUserValue` trả `Object`; kiểu cụ thể phụ thuộc field/view và mapping. Input text thường là chuỗi, nhưng không được mặc định như vậy cho mọi component.
-- Đây là giá trị nhập cho **một property đã bind**, không phải toàn bộ HTTP request parameter map hoặc raw request body.
-- Nếu property không nằm trong binder hoặc field không được gửi, không nên giả định sẽ nhận được giá trị mong muốn.
-- Không dùng giá trị này làm nguồn tin cậy cho quyền, giá, trạng thái thanh toán hoặc định danh tài khoản.
+- The `property` argument must be a property name in the binder, such as `couponCode`.
+- `getUserValue` returns `Object`; the runtime type depends on the field/view and mapping. Text inputs are usually strings, though do not assume that blindly for every component.
+- It represents the input for **one bound property**, not the entire HTTP request parameter map or raw request body.
+- If the property is not in the binder or the field was not submitted, do not assume you will get the expected value.
+- Never treat this value as a trusted source for permissions, prices, payment status, or account identifiers.
 
-### Giá trị người dùng nhập và giá trị model có thể khác nhau
+### User input value and model value can differ
 
-Ví dụ model chuẩn hóa mã khuyến mại thành chữ hoa:
+Suppose the model uppercases promo codes in its setter:
 
 ```java
 public class BookingForm {
@@ -250,45 +250,45 @@ public class BookingForm {
 }
 ```
 
-Nếu người dùng nhập ` spring10 `, model sau setter có thể giữ `SPRING10`. `getUserValue("couponCode")` giúp validator xem giá trị nhập của lần postback theo mapping context, còn `booking.getCouponCode()` là trạng thái hiện tại của model.
+If the user types ` spring10 `, after the setter runs the model holds `SPRING10`. `getUserValue("couponCode")` lets the validator inspect the postback input per the mapping context, while `booking.getCouponCode()` reflects the model's current state.
 
-Hai giá trị phục vụ hai mục đích khác nhau:
+These two values serve two different purposes:
 
-| Nguồn | Câu hỏi được trả lời |
+| Source | Question answered |
 | --- | --- |
-| `booking.getCouponCode()` | Model hiện đang giữ mã nào sau binding/chuẩn hóa? |
-| `context.getUserValue("couponCode")` | Người dùng đã nhập giá trị nào cho field này ở lần submit hiện tại? |
+| `booking.getCouponCode()` | What code does the model currently hold after binding/normalization? |
+| `context.getUserValue("couponCode")` | What value did the user enter for this field in the current submission? |
 
-Đừng tự tạo biến “raw input” trong model nếu chỉ cần đọc giá trị người dùng nhập cho một property trong lần validation. Tuy nhiên, cũng không nên coi `getUserValue` là bản sao byte-for-byte của request HTTP; API công bố giá trị field dưới dạng `Object` theo mapping của Web Flow.
+Do not invent extra "raw input" fields on the model merely to read what the user entered for a property during validation. At the same time, do not treat `getUserValue` as a byte-for-byte copy of the raw HTTP request; the API exposes the field value as an `Object` per Web Flow's mapping.
 
-## 6. Dữ liệu nhập gốc không thay thế xử lý lỗi conversion
+## 6. Raw user input does not replace conversion error handling
 
-Giả sử model có property `guestCount` kiểu `Integer` nhưng người dùng nhập `many`. Đây là lỗi chuyển kiểu, không phải lỗi quy tắc nghiệp vụ.
+Suppose the model has an `Integer guestCount` property and the user enters `many`. This is a type conversion error, not a business rule violation.
 
-| Tình huống | Lớp xử lý chính |
+| Situation | Primary responsible layer |
 | --- | --- |
-| `guestCount=3` | Binding và conversion chuyển chuỗi thành Integer |
-| `guestCount=many` | Conversion tạo lỗi kiểu dữ liệu |
-| `guestCount=0` | Conversion thành công; validator kiểm tra số khách phải lớn hơn 0 |
-| `guestCount` không được gửi | Binding xử lý parameter thiếu theo cấu hình và trạng thái model |
-| `guestCount` hợp lệ nhưng vượt sức chứa phòng | Validator/service kiểm tra quy tắc nghiệp vụ |
+| `guestCount=3` | Binding and conversion parse string into `Integer` |
+| `guestCount=many` | Conversion produces a type error |
+| `guestCount=0` | Conversion succeeds; validator checks guest count > 0 |
+| `guestCount` omitted | Binding handles missing parameter per config and model state |
+| Valid `guestCount` exceeding room capacity | Validator/service checks business rule |
 
-Web Flow thực hiện binding trước model validation. Nếu binding không hoàn tất thành công, flow event không được tạo để điều khiển transition và view được render lại để người dùng sửa dữ liệu.
+Web Flow performs binding before model validation. If binding does not complete successfully, no flow event fires to drive transitions, and the view re-renders so the user can fix the input.
 
-Vì vậy:
+Therefore:
 
-- Dùng lỗi binding/conversion và message tương ứng để xử lý input không chuyển được kiểu.
-- Dùng `ValidationContext` để kiểm tra quy tắc trên model và dữ liệu nhập khi validation được gọi.
-- Không giả định validator luôn được chạy sau một conversion error.
-- Không dùng `getUserValue` để thay converter hoặc để ép một chuỗi sai kiểu thành giá trị hợp lệ.
+- Use binding/conversion errors and corresponding messages for unparseable inputs.
+- Use `ValidationContext` to check model and input rules when validation is invoked.
+- Do not assume the validator always runs after a conversion error.
+- Do not use `getUserValue` to replace converters or coerce a malformed string into a valid value.
 
-Ví dụ `guestCount=many` cần một thông báo chuyển kiểu rõ ràng tại field. Còn `guestCount=0` có thể bind thành công nhưng validator phải báo lỗi nghiệp vụ.
+For instance, `guestCount=many` needs a clear conversion error on the field, whereas `guestCount=0` binds cleanly and the validator reports a business rule error.
 
-## 7. getUserPrincipal(): biết danh tính người dùng hiện tại
+## 7. getUserPrincipal(): identifying the current user
 
-`getUserPrincipal()` trả về `java.security.Principal` của người dùng hiện tại. Validator có thể sử dụng thông tin này để chọn quy tắc phù hợp, ví dụ kiểm tra booking thuộc về người dùng đang thao tác.
+`getUserPrincipal()` returns the current user's `java.security.Principal`. A validator can use it to select appropriate rules, such as checking whether a booking belongs to the active user.
 
-Ví dụ:
+Example:
 
 ```java
 private void validateBookingOwner(
@@ -301,7 +301,7 @@ private void validateBookingOwner(
     if (principal == null) {
         messages.addMessage(new MessageBuilder()
                 .error()
-                .defaultText("Bạn cần đăng nhập để tiếp tục.")
+                .defaultText("You must sign in to continue.")
                 .build());
         return;
     }
@@ -310,51 +310,51 @@ private void validateBookingOwner(
             principal.getName(), booking.getBookingId())) {
         messages.addMessage(new MessageBuilder()
                 .error()
-                .defaultText("Bạn không có quyền chỉnh sửa đặt phòng này.")
+                .defaultText("You do not have permission to edit this booking.")
                 .build());
     }
 }
 ```
 
-`Principal` cung cấp danh tính, thường có thể đọc qua `getName()`. Nó không nhất thiết là đối tượng `Authentication` của Spring Security và không tự cung cấp mọi role/authority.
+`Principal` supplies identity, commonly read via `getName()`. It is not necessarily a Spring Security `Authentication` object and does not automatically expose all roles/authorities.
 
-Quyền truy cập phải được kiểm tra ở server:
+Access control must be enforced on the server:
 
-- Dùng service hoặc cơ chế authorization đã cấu hình để xác minh quyền sở hữu.
-- Không lấy account ID từ hidden field làm bằng chứng người dùng sở hữu booking.
-- Không chỉ dựa vào việc form hiển thị nút Chỉnh sửa.
-- Không bỏ qua authorization ở bước cuối chỉ vì đã kiểm tra ở bước validation trước; quyền có thể thay đổi giữa các request.
+- Use a service or configured authorization mechanism to verify ownership.
+- Never trust an account ID from a hidden form field as proof of ownership.
+- Never rely solely on whether the form displays an Edit button.
+- Never skip authorization on the final step just because an earlier validation step checked it; permissions can change between requests.
 
-`ValidationContext` cung cấp principal để validator có ngữ cảnh người dùng. Nó không thay thế Spring Security hoặc kiểm tra quyền ở service.
+`ValidationContext` supplies the principal so the validator has user context. It does not replace Spring Security or service-level authorization checks.
 
-## 8. getMessageContext(): ghi lỗi gắn với field và lỗi toàn cục
+## 8. getMessageContext(): recording field-attached and global errors
 
-`getMessageContext()` trả về nơi validator ghi các thông báo. Dùng `MessageBuilder` để tạo lỗi:
+`getMessageContext()` returns where the validator records messages. Use `MessageBuilder` to build errors:
 
-Lỗi gắn với field:
+Field-attached error:
 
 ```java
 context.getMessageContext().addMessage(
         new MessageBuilder()
                 .error()
                 .source("email")
-                .defaultText("Vui lòng nhập địa chỉ email hợp lệ.")
+                .defaultText("Please enter a valid email address.")
                 .build());
 ```
 
-Lỗi toàn cục:
+Global error:
 
 ```java
 context.getMessageContext().addMessage(
         new MessageBuilder()
                 .error()
-                .defaultText("Không thể xác nhận đặt phòng với thông tin hiện tại.")
+                .defaultText("Cannot confirm booking with the current information.")
                 .build());
 ```
 
-`source("email")` gắn message với property để view có thể hiển thị cạnh field. Không có `source` thì message là lỗi chung của form.
+`source("email")` attaches the message to the property so the view can render it beside the field. Without `source`, the message becomes a form-wide error.
 
-Với JSP/Spring form tags:
+With JSP/Spring form tags:
 
 ```jsp
 <form:form modelAttribute="booking"
@@ -367,14 +367,14 @@ Với JSP/Spring form tags:
     <form:errors cssClass="global-error" />
 
     <button type="submit" name="_eventId_continue" value="1">
-        Tiếp tục
+        Continue
     </button>
 </form:form>
 ```
 
-Với Thymeleaf, JSF hoặc view technology khác, cách render message khác nhau. Tuy nhiên validator vẫn ghi lỗi vào `MessageContext` của Web Flow; view adapter chịu trách nhiệm hiển thị theo cơ chế của nó.
+With Thymeleaf, JSF, or other view technologies, rendering syntax differs. However, the validator still writes errors into Web Flow's `MessageContext`, and the view adapter renders them according to its own mechanism.
 
-## 9. Ví dụ đầy đủ: validation khác nhau theo nút và input người dùng
+## 9. Complete example: validation varying by button and user input
 
 Model:
 
@@ -412,14 +412,14 @@ public class BookingForm {
 }
 ```
 
-Phương thức validation đặt trong model `BookingForm`:
+Validation methods placed inside `BookingForm`:
 
 ```java
 import org.springframework.binding.message.MessageBuilder;
 import org.springframework.binding.message.MessageContext;
 import org.springframework.binding.validation.ValidationContext;
 
-// Đặt các phương thức này trong BookingForm đã khai báo ở trên.
+// Place these methods inside BookingForm declared above.
 public void validateEditBooking(ValidationContext context) {
         MessageContext messages = context.getMessageContext();
         String event = context.getUserEvent();
@@ -448,7 +448,7 @@ public void validateEditBooking(ValidationContext context) {
             messages.addMessage(new MessageBuilder()
                     .error()
                     .source("couponCode")
-                    .defaultText("Vui lòng nhập mã khuyến mại.")
+                    .defaultText("Please enter a promo code.")
                     .build());
         }
     }
@@ -458,7 +458,7 @@ public void validateEditBooking(ValidationContext context) {
             messages.addMessage(new MessageBuilder()
                     .error()
                     .source("guestName")
-                    .defaultText("Vui lòng nhập tên khách.")
+                    .defaultText("Please enter guest name.")
                     .build());
         }
 
@@ -466,7 +466,7 @@ public void validateEditBooking(ValidationContext context) {
             messages.addMessage(new MessageBuilder()
                     .error()
                     .source("email")
-                    .defaultText("Vui lòng nhập email hợp lệ.")
+                    .defaultText("Please enter a valid email.")
                     .build());
         }
     }
@@ -485,15 +485,15 @@ public void validateEditBooking(ValidationContext context) {
             messages.addMessage(new MessageBuilder()
                     .error()
                     .source("couponCode")
-                    .defaultText("Mã khuyến mại có định dạng không hợp lệ.")
+                    .defaultText("Promo code format is invalid.")
                     .build());
         }
 }
 ```
 
-Các phương thức trên sử dụng field của `BookingForm` và `ValidationContext`; ví dụ chỉ kiểm tra định dạng mã. Nếu quy tắc cần repository hoặc service như `couponService`, hãy dùng validator bean riêng thay vì đưa dependency vào model.
+The methods above use `BookingForm` fields and `ValidationContext`; the snippet only checks code format. When rules need a repository or service like `couponService`, use a separate validator bean instead of injecting dependencies into the model.
 
-Bản validator bean tương ứng:
+Corresponding validator bean version:
 
 ```java
 import org.springframework.stereotype.Component;
@@ -528,7 +528,7 @@ public class BookingValidator {
                 messages.addMessage(new MessageBuilder()
                         .error()
                         .source("couponCode")
-                        .defaultText("Mã khuyến mại không hợp lệ.")
+                        .defaultText("Invalid promo code.")
                         .build());
             }
             return;
@@ -540,7 +540,7 @@ public class BookingValidator {
                 messages.addMessage(new MessageBuilder()
                         .error()
                         .source("guestName")
-                        .defaultText("Vui lòng nhập tên khách.")
+                        .defaultText("Please enter guest name.")
                         .build());
             }
 
@@ -549,7 +549,7 @@ public class BookingValidator {
                 messages.addMessage(new MessageBuilder()
                         .error()
                         .source("email")
-                        .defaultText("Vui lòng nhập email hợp lệ.")
+                        .defaultText("Please enter a valid email.")
                         .build());
             }
 
@@ -562,7 +562,7 @@ public class BookingValidator {
                 messages.addMessage(new MessageBuilder()
                         .error()
                         .source("couponCode")
-                        .defaultText("Mã khuyến mại không hợp lệ.")
+                        .defaultText("Invalid promo code.")
                         .build());
             }
         }
@@ -570,19 +570,19 @@ public class BookingValidator {
 }
 ```
 
-Khi dùng validator bean, tên bean theo quy ước của model `booking` là `bookingValidator`. Cần bảo đảm method state-specific có chữ ký phù hợp với API Web Flow của phiên bản đang sử dụng.
+When using a validator bean, the convention bean name for model `booking` is `bookingValidator`. Ensure the state-specific method signature matches the Web Flow version's API.
 
-## 10. State-specific validation và default validation
+## 10. State-specific validation and default validation
 
-Validation theo quy ước cho phép viết method gắn với ID view-state:
+Convention validation lets you write a method tied to the `view-state` ID:
 
 ```java
 public void validateEditBooking(ValidationContext context) {
-    // Quy tắc riêng cho view-state editBooking.
+    // Rules specific to the editBooking view-state.
 }
 ```
 
-Một validator bean cũng có thể khai báo method mặc định `validate` không gắn với một state cụ thể:
+A validator bean can also declare a default `validate` method not tied to any specific state:
 
 ```java
 @Component
@@ -590,96 +590,96 @@ public class BookingValidator {
 
     public void validateEditBooking(
             Booking booking, ValidationContext context) {
-        // Quy tắc chỉ dành cho state editBooking.
+        // Rules only for the editBooking state.
     }
 
     public void validate(
             Booking booking, ValidationContext context) {
-        // Quy tắc chung mỗi khi model Booking được validate.
+        // Common rules whenever the Booking model is validated.
     }
 }
 ```
 
-Theo quy ước Web Flow:
+By Web Flow convention:
 
-1. Method state-specific như `validateEditBooking` được gọi trước.
-2. Method mặc định `validate` được gọi tiếp theo nếu được khai báo.
-3. Nếu transition tắt validation bằng `validate="false"`, các phương thức model validation theo cơ chế này không được gọi.
+1. The state-specific method such as `validateEditBooking` runs first.
+2. The default `validate` method runs next if declared.
+3. If a transition disables validation via `validate="false"`, these convention model validation methods are not called.
 
-Điều này giúp tách quy tắc theo từng màn hình khỏi quy tắc chung. Tuy nhiên, tránh lặp lại cùng một kiểm tra trong cả hai method vì người dùng có thể nhận thông báo trùng lặp.
+This separates screen-specific rules from shared rules. Avoid repeating the same check in both methods so users do not see duplicate messages.
 
-## 11. Phân biệt ValidationContext với RequestContext và currentEvent
+## 11. Distinguishing ValidationContext from RequestContext and currentEvent
 
-Các API có tên gần nhau nhưng phạm vi khác nhau:
+These APIs have similar names but different scopes:
 
-| API | Nơi sử dụng | Mục đích |
+| API | Where used | Purpose |
 | --- | --- | --- |
-| `ValidationContext.getUserEvent()` | Method validation | Event đã kích hoạt lần validation |
-| `ValidationContext.getUserValue(property)` | Method validation | Giá trị nhập của một property đã bind |
-| `ValidationContext.getUserPrincipal()` | Method validation | Principal của người dùng hiện tại |
-| `ValidationContext.getMessageContext()` | Method validation | Ghi lỗi/thông báo |
-| `RequestContext.getCurrentEvent()` | Action/flow execution | Event hiện tại trong request context |
-| EL `currentEvent` | Flow/view expression | Truy cập event hiện tại theo EL |
+| `ValidationContext.getUserEvent()` | Validation method | Event that triggered the validation pass |
+| `ValidationContext.getUserValue(property)` | Validation method | Submitted value for a bound property |
+| `ValidationContext.getUserPrincipal()` | Validation method | Current user's `Principal` |
+| `ValidationContext.getMessageContext()` | Validation method | Record errors/messages |
+| `RequestContext.getCurrentEvent()` | Action/flow execution | Current event inside the request context |
+| EL `currentEvent` | Flow/view expressions | Access current event via EL |
 
-Không truyền `RequestContext` vào method cần `ValidationContext` và kỳ vọng gọi được `getUserValue`. Hai interface phục vụ mục đích khác nhau.
+Do not pass `RequestContext` into a method expecting `ValidationContext` and expect to call `getUserValue`. The two interfaces serve different purposes.
 
-Tương tự, `requestParameters` là cách truy cập request parameter trong EL/RequestContext; `getUserValue` là API được thiết kế để validator đọc input gắn với một property trong lần binding hiện tại. Ưu tiên dùng API đúng phạm vi để code thể hiện rõ ý định.
+Similarly, `requestParameters` accesses raw request parameters in EL/`RequestContext`; `getUserValue` is the API designed for validators to read input bound to a property in the current binding pass. Prefer using the API matching the scope so code intent stays clear.
 
-## 12. Khi nào ValidationContext không được gọi?
+## 12. When is ValidationContext not invoked?
 
-Không phải mọi request đến view-state đều tạo một lần model validation.
+Not every request to a `view-state` triggers a model validation pass.
 
-| Tình huống | Model binding | Model validation |
+| Scenario | Model binding | Model validation |
 | --- | --- | --- |
-| Submit event bình thường, binding hợp lệ | Thực hiện | Thực hiện nếu được bật |
-| Transition có `validate="false"` | Vẫn thực hiện | Bỏ qua |
-| Transition có `bind="false"` | Bỏ qua | Bỏ qua |
-| Request chỉ render lại view, không có user event | Không có postback binding mới | Không chạy validation do event đó |
-| Binding/conversion thất bại | Mapping không hoàn tất thành công | Không nên giả định validator nghiệp vụ vẫn chạy; view được render lại với binding error |
+| Normal event submit, valid binding | Executed | Executed if enabled |
+| Transition with `validate="false"` | Still executed | Skipped |
+| Transition with `bind="false"` | Skipped | Skipped |
+| Request only re-renders view, no user event | No new postback binding | Validation not triggered for an event |
+| Binding/conversion fails | Mapping did not finish cleanly | Do not assume business validator still runs; view re-renders with binding errors |
 
-Điểm này rất quan trọng khi debug: nếu breakpoint trong `validateEditBooking` không được gọi, hãy kiểm tra event có thực sự được gửi, transition có `validate="false"` hay không và binding có hoàn tất không.
+This is critical when debugging: if a breakpoint inside `validateEditBooking` is never hit, check whether the event was actually submitted, whether the transition sets `validate="false"`, and whether binding succeeded.
 
-Nếu mục tiêu là kiểm tra dữ liệu khi lưu draft nhưng transition dùng `validate="false"`, cần đặt kiểm tra phù hợp trong action/service lưu draft. Không trông chờ `ValidationContext` được gọi trong một nhánh đã chủ động tắt validation.
+If the goal is to validate data when saving a draft while the transition uses `validate="false"`, put appropriate checks in the draft-saving action/service. Do not expect `ValidationContext` to run along a branch where validation was explicitly turned off.
 
-## 13. Dùng principal và user value an toàn
+## 13. Using principal and user value safely
 
-ValidationContext cung cấp dữ liệu người dùng để hỗ trợ validation, nhưng không biến input thành dữ liệu đáng tin cậy.
+`ValidationContext` provides user data to support validation, but it does not make user input trustworthy.
 
-**Đối với user value:**
+**For user values:**
 
-- Chỉ đọc property đã khai báo binding.
-- Chuẩn hóa input trước khi so sánh theo quy tắc nghiệp vụ.
-- Không dùng giá trị nhập để quyết định giá cuối cùng hoặc trạng thái thanh toán.
-- Không ghi toàn bộ dữ liệu nhập vào log; có thể chứa email, số điện thoại hoặc thông tin cá nhân.
+- Read only properties declared for binding.
+- Normalize input before comparing against business rules.
+- Never use submitted values to determine final prices or payment status.
+- Never dump full form inputs to logs; they may contain emails, phone numbers, or personal data.
 
-**Đối với principal:**
+**For the principal:**
 
-- Kiểm tra null nếu ứng dụng có thể cho phép anonymous request.
-- Dùng principal để xác định danh tính, sau đó gọi authorization/service để xác minh quyền.
-- Không lấy username do client gửi làm principal.
-- Kiểm tra quyền ở thời điểm thực hiện hành động nhạy cảm, không chỉ ở màn hình trước đó.
+- Check for `null` if the application allows anonymous requests.
+- Use the principal to determine identity, then call an authorization service to verify permissions.
+- Never accept a client-supplied username as the principal.
+- Check permissions at the time a sensitive action runs, not only on an earlier screen.
 
-Validator có thể đưa ra lỗi thân thiện cho người dùng. Service và security layer vẫn phải bảo vệ bất biến nghiệp vụ ngay cả khi flow bị gọi bằng request trực tiếp.
+Validators can produce user-friendly errors. The service and security layers must still protect business invariants even when flows are called with direct forged requests.
 
-## 14. Kiểm thử ValidationContext
+## 14. Testing ValidationContext
 
-Nên kiểm thử cả phương thức validation lẫn toàn bộ view-state postback.
+Test both the validation method and the full `view-state` postback.
 
-### Unit test cho validator
+### Validator unit tests
 
-Kiểm tra các trường hợp:
+Cover cases such as:
 
-| Input/context | Kết quả mong đợi |
+| Input/context | Expected outcome |
 | --- | --- |
-| Event `applyCoupon`, coupon rỗng | Lỗi gắn với `couponCode` |
-| Event `applyCoupon`, coupon hợp lệ | Không có lỗi coupon |
-| Event `continue`, thiếu guest name | Lỗi gắn với `guestName` |
-| Event `continue`, email sai | Lỗi gắn với `email` |
-| Principal không tồn tại | Không được mặc định coi người dùng đã đăng nhập |
-| Principal không có quyền sửa booking | Service authorization từ chối |
-| User value là kiểu không phải String | Validator xử lý kiểu an toàn, không cast mù |
+| Event `applyCoupon`, empty coupon | Error attached to `couponCode` |
+| Event `applyCoupon`, valid coupon | No coupon error |
+| Event `continue`, missing guest name | Error attached to `guestName` |
+| Event `continue`, invalid email | Error attached to `email` |
+| Principal missing | Do not assume user is logged in |
+| Principal lacks permission to edit booking | Authorization service rejects |
+| User value is non-String | Validator checks type safely without blind casts |
 
-Có thể dùng mock/stub cho `ValidationContext` trong unit test. Ví dụ minh họa với Mockito:
+You can mock/stub `ValidationContext` in unit tests. Illustrative Mockito example:
 
 ```java
 import static org.mockito.Mockito.mock;
@@ -695,50 +695,50 @@ when(context.getMessageContext()).thenReturn(messages);
 bookingValidator.validateEditBooking(booking, context);
 ```
 
-Tên constructor và cách tạo `MessageContext` cụ thể cần đối chiếu dependency version trong dự án; test có thể mock `MessageContext` thay vì tạo implementation thật nếu chỉ cần xác nhận lời gọi.
+Check exact constructor names and `MessageContext` creation against your project's dependency versions; tests can mock `MessageContext` instead of building a real implementation when only verifying calls.
 
-### Integration test cho flow
+### Flow integration testing
 
-Một flow test cần chứng minh:
+A flow test should verify:
 
-1. Flow vào đúng view-state có model.
-2. Request gửi đúng event ID.
-3. Binder cập nhật các property được khai báo.
-4. `ValidationContext` nhận đúng event và user value.
-5. Lỗi được ghi vào message context.
-6. Flow ở lại view-state khi validation lỗi.
-7. Flow chuyển state khi dữ liệu hợp lệ.
-8. Event có `validate="false"` vẫn binding nhưng không gọi validator.
-9. Event có `bind="false"` bỏ qua cả binding và validation.
+1. The flow enters the right `view-state` with the model.
+2. The request sends the right event ID.
+3. The binder updates declared properties.
+4. `ValidationContext` receives the expected event and user value.
+5. Errors are recorded in the message context.
+6. The flow stays on the `view-state` when validation fails.
+7. The flow transitions when data is valid.
+8. An event with `validate="false"` binds without invoking the validator.
+9. An event with `bind="false"` skips both binding and validation.
 
-Không chỉ kiểm tra validator được gọi một lần. Hãy xác nhận **state cuối, message và dữ liệu model** để chứng minh toàn bộ hành vi.
+Do not assert only that the validator was called once. Verify the **final state, messages, and model data** to prove the full behavior.
 
-## 15. Chẩn đoán lỗi thường gặp
+## 15. Troubleshooting common issues
 
-| Triệu chứng | Nguyên nhân cần kiểm tra | Hướng xử lý |
+| Symptom | Cause to check | Resolution |
 | --- | --- | --- |
-| `getUserEvent()` trả event không như mong đợi | Nút submit gửi sai event ID hoặc flow transition dùng tên khác | Kiểm tra request parameter và `on` |
-| `getUserValue("couponCode")` trả null | Property chưa được bind, field không gửi hoặc tên property sai | Kiểm tra binder, tên input và request payload |
-| Không vào breakpoint validator | Validation bị tắt hoặc binding chưa hoàn tất | Kiểm tra `validate`, `bind`, event và mapping error |
-| Model có giá trị khác user value | Setter/converter chuẩn hóa dữ liệu | Xem mục đích của từng giá trị; không mặc định đó là lỗi |
-| Principal null | Request không có danh tính xác thực hoặc context chưa được tích hợp | Kiểm tra security chain và loại request |
-| Principal có tên nhưng user vẫn sửa được booking khác | Chỉ kiểm tra identity, chưa kiểm tra quyền sở hữu | Gọi authorization service với principal và resource ID |
-| Message không hiện trên view | View không render errors hoặc source không khớp property | Kiểm tra error tag/message component |
-| Validation chạy hai lần | Quy tắc bị lặp ở state-specific và default validate | Rà method validation và test message |
-| Input sai kiểu nhưng validator không chạy | Binding/conversion thất bại trước model validation | Xử lý binding error và converter riêng |
+| `getUserEvent()` returns unexpected event | Submit button sent wrong event ID or transition uses another name | Check request parameters and `on` |
+| `getUserValue("couponCode")` returns null | Property not bound, field omitted, or wrong property name | Check binder, input name, and request payload |
+| Validator breakpoint not hit | Validation disabled or binding did not complete | Check `validate`, `bind`, event, and mapping errors |
+| Model holds different value than user value | Setter/converter normalized data | Distinguish each value's purpose; do not assume it's a bug |
+| Principal is null | Unauthenticated request or security context not integrated | Check security filter chain and request type |
+| Principal has a name yet user edits another booking | Checked identity only, not ownership | Call authorization service with principal and resource ID |
+| Message not shown in view | View does not render errors or `source` mismatches property | Check error tags/message components |
+| Validation runs twice | Rules duplicated in state-specific and default validate | Inspect validation methods and test messages |
+| Invalid input type skips validator | Binding/conversion failed before model validation | Handle binding errors and converters separately |
 
-Khi cần bật log trong môi trường phát triển:
+When enabling logs during development:
 
 ```properties
 logging.level.org.springframework.webflow=DEBUG
 logging.level.org.springframework.binding=DEBUG
 ```
 
-Không bật log dữ liệu form nhạy cảm ở môi trường dùng chung. Ghi nhận flow ID, state ID, event ID, property bị lỗi và loại mapping error là đủ để khoanh vùng trong đa số trường hợp.
+Do not enable logging of sensitive form inputs in shared environments. Recording flow ID, state ID, event ID, failing property, and mapping error type is sufficient to isolate most issues.
 
-## 16. Bài thực hành: phân biệt event, user value và model value
+## 16. Practice exercise: distinguishing event, user value, and model value
 
-Một view-state có model `booking` và các binding:
+A `view-state` has model `booking` and bindings:
 
 ```xml
 <view-state id="editBooking"
@@ -755,7 +755,7 @@ Một view-state có model `booking` và các binding:
 </view-state>
 ```
 
-Model chuẩn hóa mã coupon trong setter:
+The model normalizes promo codes in its setter:
 
 ```java
 public void setCouponCode(String couponCode) {
@@ -765,27 +765,27 @@ public void setCouponCode(String couponCode) {
 }
 ```
 
-Người dùng nhập ` spring10 ` rồi bấm **Áp dụng mã**. Giả sử validator được gọi với event `applyCoupon`.
+The user types ` spring10 ` and clicks **Apply code**. Assume the validator runs for event `applyCoupon`.
 
-**Câu hỏi:**
+**Questions:**
 
-1. `context.getUserEvent()` trả về gì?
-2. `context.getUserValue("couponCode")` dùng để đọc dữ liệu nào?
-3. `booking.getCouponCode()` có thể chứa giá trị gì sau setter?
-4. Nếu người dùng bấm `saveDraft` với `validate="false"`, method validation có được gọi không?
-5. Nếu request không gửi `couponCode`, validator có nên mặc định mã là chuỗi rỗng không?
-6. Principal có thể dùng thay thế kiểm tra quyền sở hữu booking không?
+1. What does `context.getUserEvent()` return?
+2. What data does `context.getUserValue("couponCode")` read?
+3. What value can `booking.getCouponCode()` hold after the setter?
+4. If the user clicks `saveDraft` with `validate="false"`, is the validation method called?
+5. If the request omits `couponCode`, should the validator assume the code is an empty string?
+6. Can the principal replace checking booking ownership?
 
-**Gợi ý lời giải:**
+**Solution hints:**
 
-- Event là `applyCoupon` vì đó là ID nút đã phát.
-- `getUserValue("couponCode")` trả giá trị người dùng nhập cho property đã bind, kiểu trả về là `Object`; với input text thường là String.
-- Model có thể giữ `SPRING10` do setter trim và uppercase.
-- Event `saveDraft` bỏ qua model validation vì `validate="false"`, dù binding vẫn diễn ra.
-- Nếu field không được gửi, cần xử lý trạng thái thiếu dữ liệu theo chính sách form; không tự coi mọi trường hợp null là chuỗi rỗng.
-- Principal chỉ xác định danh tính; service authorization vẫn phải xác minh người dùng có quyền chỉnh sửa booking.
+- The event is `applyCoupon` because that button event ID was submitted.
+- `getUserValue("couponCode")` returns the user-submitted value for the bound property as an `Object`; for a text input it is typically a `String`.
+- The model can hold `SPRING10` because the setter trims and uppercases it.
+- The `saveDraft` event skips model validation because `validate="false"`, even though binding still runs.
+- If the field is omitted, handle the missing state per form policy; do not blindly treat every `null` as an empty string.
+- Principal only establishes identity; the authorization service must still verify the user has permission to edit the booking.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
 - [Spring Web Flow 2.5.1 Reference Guide — ValidationContext](https://docs.spring.io/spring-webflow/docs/2.5.x/reference/html/views.html#view-validation-context)
 - [ValidationContext API — Spring Web Flow 2.5.1](https://docs.spring.io/spring-webflow/docs/2.5.1.RELEASE/api/org/springframework/binding/validation/ValidationContext.html)
@@ -793,4 +793,4 @@ Người dùng nhập ` spring10 ` rồi bấm **Áp dụng mã**. Giả sử va
 - [DefaultValidationContext API — Spring Web Flow 3.0.1](https://docs.spring.io/spring-webflow/docs/3.0.1/api/org/springframework/webflow/validation/DefaultValidationContext.html)
 - [MappingResults API — Spring Web Flow 3.0.1](https://docs.spring.io/spring-webflow/docs/3.0.1/api/org/springframework/binding/mapping/MappingResults.html)
 
-Đối chiếu tài liệu của đúng phiên bản Web Flow đang sử dụng, đặc biệt khi ứng dụng tùy biến binder, converter, validator hoặc tích hợp Spring Security.
+Verify against the exact Web Flow version in use, especially when customizing binders, converters, validators, or integrating Spring Security.

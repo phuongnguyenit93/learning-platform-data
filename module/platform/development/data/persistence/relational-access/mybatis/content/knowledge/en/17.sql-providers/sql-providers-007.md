@@ -1,12 +1,12 @@
-# Tách cấu trúc SQL khỏi giá trị tham số được ràng buộc
+# Separating SQL Structure from Bound Parameter Values
 
-Khi viết SQL Provider, ứng dụng có thể dùng Java để chọn điều kiện, phép join và cách sắp xếp. Tuy nhiên, việc tạo cấu trúc SQL không đồng nghĩa đưa mọi giá trị đầu vào vào chuỗi SQL. Cấu trúc do ứng dụng kiểm soát; giá trị dữ liệu nên được bind bằng `#{...}` để MyBatis và JDBC xử lý.
+When writing an SQL Provider, the application can use Java to choose conditions, joins, and sort orders. However, generating SQL structure does not mean putting every input value into the SQL string. Structure is controlled by the application; data values should be bound using `#{...}` so MyBatis and JDBC handle them.
 
-Ranh giới này giúp câu lệnh giữ đúng cú pháp, bảo toàn kiểu dữ liệu và tránh việc dữ liệu bên ngoài bị diễn giải thành một phần của câu SQL.
+This boundary keeps statements syntactically valid, preserves data types, and prevents external data from being interpreted as part of the SQL statement.
 
-## 1. Cấu trúc và giá trị là hai loại đầu vào khác nhau
+## 1. Structure and values are two different kinds of input
 
-Xét câu truy vấn:
+Consider the query:
 
 ```sql
 SELECT id
@@ -16,49 +16,49 @@ WHERE category_id = #{categoryId}
 ORDER BY unit_price ASC, id ASC
 ```
 
-| Thành phần | Thuộc loại nào? | Cách kiểm soát |
+| Part | Which category? | How it is controlled |
 | --- | --- | --- |
-| `product` | Tên bảng trong cấu trúc SQL | Định nghĩa trong mã hoặc chọn từ tập được phép |
-| `category_id`, `unit_price` | Tên cột | Định nghĩa trong cấu trúc truy vấn |
-| `>=`, `AND` | Toán tử và từ nối | Do logic tạo SQL lựa chọn |
-| `ASC` | Hướng sắp xếp | Chọn từ các mảnh cú pháp cố định |
-| Giá trị của `categoryId` | Dữ liệu | Bind qua `#{categoryId}` |
-| Giá trị của `minPrice` | Dữ liệu | Bind qua `#{minPrice}` |
+| `product` | Table name in SQL structure | Defined in code or selected from an allowed set |
+| `category_id`, `unit_price` | Column names | Defined in query structure |
+| `>=`, `AND` | Operators and conjunctions | Selected by SQL-building logic |
+| `ASC` | Sort direction | Selected from fixed syntax fragments |
+| Value of `categoryId` | Data | Bound via `#{categoryId}` |
+| Value of `minPrice` | Data | Bound via `#{minPrice}` |
 
-Một placeholder JDBC đại diện cho giá trị, không đại diện cho một đoạn ngữ pháp SQL tùy ý. Không thể giải quyết mọi loại đầu vào bằng cách đặt chúng trong `#{...}`.
+A JDBC placeholder represents a value, not an arbitrary SQL grammar fragment. You cannot handle every kind of input simply by placing it inside `#{...}`.
 
-Ví dụ, `ORDER BY #{columnName}` không có nghĩa là thay tên cột. Nó bind một giá trị vào vị trí biểu thức và có thể sắp xếp theo một hằng hoặc bị hệ quản trị từ chối. Tên cột cần được chọn bằng logic cấu trúc khác.
+For example, `ORDER BY #{columnName}` does not mean substituting a column name. It binds a value at an expression position and may sort by a constant or be rejected by the database engine. Column names need to be chosen via separate structural logic.
 
-## 2. Pipeline từ provider tới JDBC
+## 2. Pipeline from provider to JDBC
 
-Provider nên trả SQL còn chứa placeholder MyBatis:
+A provider should return SQL still containing MyBatis placeholders:
 
 ```java
 return "SELECT id FROM product WHERE category_id = #{categoryId}";
 ```
 
-MyBatis tiếp tục xử lý:
+MyBatis processes it next:
 
 ```text
-SQL từ provider:
+SQL from provider:
     WHERE category_id = #{categoryId}
 
-SQL gửi tới PreparedStatement:
+SQL sent to PreparedStatement:
     WHERE category_id = ?
 
-Giá trị bind:
+Bound value:
     categoryId = 10L
 ```
 
-Provider không cần tự gọi `PreparedStatement.setLong`. Nó cũng không cần tự mở kết nối để thực thi câu lệnh đang xây. Mapper, MyBatis, TypeHandler và JDBC phối hợp thực hiện các bước đó.
+The provider does not need to call `PreparedStatement.setLong` itself. Nor does it need to open a connection itself to execute the statement being built. The Mapper, MyBatis, TypeHandler, and JDBC coordinate those steps.
 
-Không chỉ trả SQL chứa dấu `?` rồi kỳ vọng MyBatis tự biết mỗi dấu đó tương ứng với tham số nào. Với cơ chế placeholder thông thường, `#{...}` tạo thông tin parameter mapping để MyBatis bind đúng giá trị.
+Do not simply return SQL containing `?` and expect MyBatis to automatically know which parameter each question mark corresponds to. With the standard placeholder mechanism, `#{...}` creates parameter mapping metadata so MyBatis binds the right values.
 
-## 3. Ví dụ hoàn chỉnh: điều kiện tùy chọn, IN và sắp xếp
+## 3. Complete example: optional conditions, IN, and sorting
 
-Ví dụ dùng Java 17, bảng `product` có `id`, `category_id`, `unit_price`. Phương thức chỉ trả danh sách mã để tập trung vào cấu trúc và giá trị bind.
+This example uses Java 17, with table `product` having `id`, `category_id`, and `unit_price`. The method returns only a list of IDs to stay focused on structure and bound values.
 
-### Tập sắp xếp được cho phép
+### Allowed sort set
 
 ```java
 package example.persistence;
@@ -152,11 +152,11 @@ public final class ProductSqlProvider {
 }
 ```
 
-Provider dùng đầu vào để quyết định có thêm từng điều kiện hay không. Các giá trị mã và giá không được nối vào SQL. Vòng lặp chỉ nối chỉ số do chương trình tạo để hình thành các đường dẫn placeholder như `#{ids[0]}`.
+The provider uses inputs to decide whether to add each condition. ID and price values are not concatenated into SQL. The loop only concatenates program-generated indices to form placeholder paths such as `#{ids[0]}`.
 
-Tên `ids` xuất phát từ `@Param("ids")`; từng giá trị trong danh sách được MyBatis lấy theo chỉ số khi bind.
+The name `ids` comes from `@Param("ids")`; each value in the list is retrieved by MyBatis by index during binding.
 
-Với lời gọi:
+For the call:
 
 ```java
 mapper.findIds(
@@ -166,7 +166,7 @@ mapper.findIds(
         ProductSort.PRICE_ASC);
 ```
 
-SQL của provider có dạng:
+the provider's SQL looks like:
 
 ```sql
 SELECT id FROM product WHERE 1 = 1
@@ -176,7 +176,7 @@ AND id IN (#{ids[0]}, #{ids[1]})
 ORDER BY unit_price ASC, id ASC
 ```
 
-SQL JDBC tương ứng:
+Corresponding JDBC SQL:
 
 ```sql
 SELECT id FROM product WHERE 1 = 1
@@ -186,29 +186,29 @@ AND id IN (?, ?)
 ORDER BY unit_price ASC, id ASC
 ```
 
-Các giá trị được bind lần lượt là `10L`, `100000`, `3L`, `7L` theo thứ tự placeholder trong câu lệnh.
+The bound values in order are `10L`, `100000`, `3L`, and `7L`, matching the placeholder order in the statement.
 
-## 4. Chính sách collection là một phần của hợp đồng
+## 4. Collection policy is part of the contract
 
-Trong ví dụ:
+In the example:
 
-| Giá trị `ids` | Ý nghĩa được chọn |
+| Value of `ids` | Chosen meaning |
 | --- | --- |
-| `null` | Không áp dụng bộ lọc mã |
-| Danh sách rỗng | Không có mã nào được yêu cầu; kết quả phải rỗng |
-| Có phần tử | Giới hạn vào những mã đã cung cấp |
+| `null` | Do not apply the ID filter |
+| Empty list | No IDs were requested; result must be empty |
+| Non-empty | Restrict to the provided IDs |
 
-Nhánh danh sách rỗng tạo `AND 1 = 0`. Nếu chỉ bỏ điều kiện `IN`, một đầu vào rỗng có thể vô tình trở thành đọc mọi sản phẩm. Nếu tạo `IN ()`, SQL có thể không hợp lệ với cơ sở dữ liệu.
+The empty-list branch generates `AND 1 = 0`. Simply omitting the `IN` condition could accidentally turn an empty input into reading all products. Generating `IN ()` may be invalid SQL for the database.
 
-Đây là chính sách minh họa; một API khác có thể từ chối danh sách rỗng ngay tại tầng dịch vụ. Điều quan trọng là hành vi phải được quyết định, thay vì xuất hiện ngẫu nhiên do cách nối chuỗi.
+This is an illustrative policy; another API might reject an empty list in the service layer. What matters is that the behavior is decided intentionally, rather than emerging accidentally from string concatenation.
 
-Tầng dịch vụ cũng cần xác định có chấp nhận phần tử null hay không. Thông thường, với danh sách mã dùng để lọc, nên yêu cầu các phần tử đều là mã hợp lệ. Số lượng phần tử lớn còn có thể chạm giới hạn bind parameter của hệ quản trị hoặc driver, cần một chiến lược truy vấn phù hợp hơn.
+The service layer should also decide whether null elements are accepted. Usually, for an ID list used in filtering, all elements should be required to be valid IDs. Large numbers of elements can also hit the bind parameter limit of the DBMS or driver, requiring a more suitable query strategy.
 
-Một danh sách được bind an toàn vẫn có thể không phù hợp về hiệu năng hoặc ngữ nghĩa. Bind parameter giải quyết cách truyền giá trị, không thay thế việc thiết kế đầu vào.
+A safely bound list can still be unsuitable for performance or semantics. Parameter binding solves how values are passed, not input design.
 
-## 5. Vì sao không nối trực tiếp giá trị?
+## 5. Why not concatenate values directly?
 
-Cách sau đưa dữ liệu vào cú pháp:
+The following mixes data into syntax:
 
 ```java
 sql.append("AND display_name = '")
@@ -216,67 +216,67 @@ sql.append("AND display_name = '")
    .append("' ");
 ```
 
-Một tên như `Bàn phím O'Key` đã chứa dấu nháy đơn. Việc tự thêm dấu nháy quanh chuỗi không đủ để đảm bảo SQL đúng, và dữ liệu được chèn vào còn có thể làm thay đổi cấu trúc truy vấn.
+A name such as `Bàn phím O'Key` already contains a single quote. Manually adding quotes around strings is not enough to guarantee valid SQL, and injected data can alter the query structure.
 
-Cách cần dùng là:
+The proper way is:
 
 ```java
 sql.append("AND display_name = #{displayName} ");
 ```
 
-với `displayName` là một tham số mapper đã được đặt tên phù hợp.
+with `displayName` as an appropriately named mapper parameter.
 
-Tự thay dấu nháy bằng phép `replace` không phải một giải pháp thay thế tổng quát cho bind parameter. Nó dễ phụ thuộc dialect, kiểu dữ liệu và ngữ cảnh SQL. Với dữ liệu thông thường, hãy để driver xử lý giá trị qua JDBC.
+Manually replacing quotes with `replace` is not a general substitute for parameter binding. It easily depends on dialect, data types, and SQL context. For regular data, let the driver handle values via JDBC.
 
-Điều tương tự áp dụng cho số thập phân, ngày giờ, chuỗi Unicode và dữ liệu nhị phân. Việc biến mọi thứ thành chuỗi SQL còn có thể làm mất kiểu hoặc tạo ra định dạng không phù hợp.
+The same applies to decimals, dates/times, Unicode strings, and binary data. Turning everything into SQL strings can also lose type information or produce inappropriate formatting.
 
-## 6. ${...} vẫn là thay thế văn bản khi dùng provider
+## 6. ${...} is still text substitution when using providers
 
-Không nên trả SQL dạng:
+Do not return SQL like:
 
 ```java
 return "SELECT id FROM product WHERE display_name = '${name}'";
 ```
 
-Provider không vô hiệu hóa cơ chế `${...}` của MyBatis. Đây vẫn là thay thế văn bản, không phải bind parameter. Dấu nháy đơn bao quanh không làm nó trở thành placeholder JDBC an toàn.
+A provider does not disable MyBatis's `${...}` mechanism. It remains text substitution, not parameter binding. Surrounding single quotes do not make it a safe JDBC placeholder.
 
-Cần dùng:
+Use instead:
 
 ```java
 return "SELECT id FROM product WHERE display_name = #{name}";
 ```
 
-Cũng không nên dùng `${sort}` với dữ liệu request chỉ vì tên cột không bind được. Vấn đề tên cột phải được giải quyết bằng lựa chọn cấu trúc từ tập được phép, như enum `ProductSort` và các mảnh `ORDER BY` cố định trong ví dụ.
+Also do not use `${sort}` with request data just because column names cannot be bound. The column-name problem must be solved by structural selection from an allowed set, such as the `ProductSort` enum and fixed `ORDER BY` fragments in the example.
 
-## 7. Danh sách cho phép kiểm soát cấu trúc
+## 7. Allowlists control structure
 
-Một API có thể nhận chuỗi `PRICE_ASC`. Tầng chuyển đổi request nên ánh xạ nó sang một lựa chọn đã biết, sau đó provider chọn mảnh SQL tương ứng.
+An API might receive the string `PRICE_ASC`. The request-mapping layer should map it to a known choice, after which the provider picks the corresponding SQL fragment.
 
 ```text
-Đầu vào API
-    -> Giá trị được kiểm tra / enum
-    -> Một nhánh cố định trong provider
-    -> ORDER BY đã được ứng dụng định nghĩa
+API input
+    -> Validated value / enum
+    -> A fixed branch in provider
+    -> Application-defined ORDER BY
 ```
 
-Không cho phép chuỗi tùy ý trở thành tên bảng, tên cột, toán tử hoặc một mảnh điều kiện. Một cấu trúc quá linh hoạt có thể khó bảo đảm đúng ngay cả khi các giá trị riêng lẻ đều được bind.
+Do not allow arbitrary strings to become table names, column names, operators, or condition snippets. Overly flexible structure is hard to guarantee even when individual values are bound.
 
-Nếu hệ thống cần chọn bảng theo một quy tắc như phân vùng hoặc tenant, quy tắc ánh xạ phải do ứng dụng kiểm soát và có tập tên hợp lệ rõ ràng. Không đặt nguyên tên bảng do request cung cấp vào SQL.
+If the system needs to select tables by a rule such as partitioning or tenant, the mapping rule must be controlled by the application with a clear set of valid names. Never put raw table names supplied by a request into SQL.
 
-Cột `id` làm tiêu chí phụ trong sắp xếp giá giúp thứ tự xác định khi nhiều dòng có cùng giá. Cách sắp thứ tự các giá trị SQL `NULL` có thể khác giữa các hệ quản trị; nếu ảnh hưởng API, cần định nghĩa thêm theo dialect đang dùng.
+The `id` column as a secondary criterion in price sorting makes order deterministic when multiple rows have the same price. How SQL `NULL` values are ordered can vary across database systems; if it affects the API, define it explicitly per dialect in use.
 
-## 8. Giá trị tính trong provider không tự thành tham số bind
+## 8. Values computed inside a provider do not automatically become bound parameters
 
-Xét đoạn Java:
+Consider the Java snippet:
 
 ```java
 String namePattern = "%" + keyword + "%";
 return "SELECT id FROM product WHERE display_name LIKE #{namePattern}";
 ```
 
-Nếu `namePattern` chỉ là biến cục bộ của provider và không có trong đối tượng tham số mà MyBatis dùng, placeholder không tự tìm thấy biến đó. MyBatis không đọc các biến cục bộ trong stack Java của provider.
+If `namePattern` is only a local variable in the provider and is not in the parameter object used by MyBatis, the placeholder will not automatically find that variable. MyBatis does not read local variables on the provider's Java stack.
 
-Có thể chuẩn bị pattern ở tầng gọi và truyền nó như một tham số mapper:
+You can prepare the pattern in the calling layer and pass it as a mapper parameter:
 
 ```java
 @SelectProvider(type = NameSqlProvider.class, method = "findIdsByName")
@@ -284,7 +284,7 @@ java.util.List<Long> findIdsByName(
         @Param("namePattern") String namePattern);
 ```
 
-Provider tương ứng:
+Corresponding provider:
 
 ```java
 public static String findIdsByName() {
@@ -293,13 +293,13 @@ public static String findIdsByName() {
 }
 ```
 
-Trong ví dụ này, `NameSqlProvider` là lớp do ứng dụng định nghĩa chứa method trên. Tầng dịch vụ tạo `namePattern` rồi gọi mapper với giá trị đó. Một cách khác là dùng cơ chế `<bind>` của một script được language driver phù hợp xử lý; cần thiết kế rõ nguồn của biến được bind.
+In this example, `NameSqlProvider` is an application-defined class containing the method above. The service layer builds `namePattern` and calls the mapper with that value. Another approach is using `<bind>` in a script processed by an appropriate language driver; the source of the bound variable should be clearly designed.
 
-Bind parameter giữ pattern dưới dạng dữ liệu, nhưng `%` và `_` vẫn mang ý nghĩa wildcard trong `LIKE`. Nếu API yêu cầu tìm ký tự nguyên văn, cần quy tắc escape wildcard theo hệ quản trị, không chỉ bind chuỗi rồi giả định đó là tìm kiếm chính xác.
+Parameter binding keeps the pattern as data, but `%` and `_` still act as wildcards in `LIKE`. If the API requires matching literal characters, apply wildcard escaping rules per the database system rather than just binding the string and assuming exact search.
 
-## 9. NULL cần một quyết định về cấu trúc
+## 9. NULL requires a structural decision
 
-Hai câu sau không có cùng ý nghĩa:
+The following two clauses do not mean the same thing:
 
 ```sql
 unit_price = #{price}
@@ -309,23 +309,23 @@ unit_price = #{price}
 unit_price IS NULL
 ```
 
-Nếu bind `price = null` vào phép so sánh `=`, SQL không tự chuyển phép so sánh đó thành `IS NULL`. Trong logic ba giá trị của SQL, kết quả so sánh với `NULL` không hoạt động như một phép so sánh bằng thông thường để chọn dòng.
+If you bind `price = null` into an `=` comparison, SQL does not automatically convert that comparison to `IS NULL`. In SQL's three-valued logic, comparing against `NULL` does not behave like a regular equality check for selecting rows.
 
-Provider cần chọn theo hợp đồng:
+The provider needs to choose according to the contract:
 
-| Ý nghĩa đầu vào | Cấu trúc cần tạo |
+| Input meaning | Structure to generate |
 | --- | --- |
-| Không muốn lọc theo giá | Bỏ điều kiện giá |
-| Muốn tìm giá bằng một số cụ thể | `unit_price = #{price}` |
-| Muốn tìm dòng chưa có giá | `unit_price IS NULL` |
+| Do not filter by price | Omit the price condition |
+| Find price equal to a specific number | `unit_price = #{price}` |
+| Find rows without a price | `unit_price IS NULL` |
 
-Vì vậy, một biến nullable không phải lúc nào cũng đủ để biểu diễn mọi lựa chọn. Có thể cần một trường chế độ hoặc bộ lọc phân biệt rõ ba trạng thái.
+Therefore, a single nullable variable is not always enough to represent every choice. A mode field or filter that clearly distinguishes all three states may be needed.
 
-Khai báo `#{price,jdbcType=DECIMAL}` giúp xác định kiểu JDBC khi bind trong ngữ cảnh thích hợp; nó không đổi toán tử `=` thành `IS NULL` và không biến `NULL` thành `0`.
+Specifying `#{price,jdbcType=DECIMAL}` helps identify the JDBC type when binding in the relevant context; it does not change the `=` operator into `IS NULL` and does not turn `NULL` into `0`.
 
-## 10. SQL builder không thay thế ranh giới bind
+## 10. SQL builder does not replace binding boundaries
 
-Có thể dùng `org.apache.ibatis.jdbc.SQL` để tổ chức cấu trúc:
+You can use `org.apache.ibatis.jdbc.SQL` to organize structure:
 
 ```java
 org.apache.ibatis.jdbc.SQL sql = new org.apache.ibatis.jdbc.SQL();
@@ -336,13 +336,13 @@ sql.ORDER_BY("id");
 return sql.toString();
 ```
 
-Builder quản lý các mệnh đề và từ nối. Nếu thay dòng `WHERE` bằng chuỗi đã nối dữ liệu người dùng, vấn đề vẫn tồn tại. Builder không tự phân tích mọi fragment để tách đâu là cấu trúc và đâu là dữ liệu cần bind.
+The builder manages clauses and conjunctions. If you replace the `WHERE` line with a string that concatenates user data, the problem still exists. The builder does not parse every fragment to separate structure from data needing binding.
 
-Ngược lại, dùng `StringBuilder` không mặc nhiên sai. Ví dụ đầy đủ đầu bài vẫn giữ giá trị qua placeholder và chỉ nối các mảnh cú pháp được kiểm soát. Cần đánh giá cách tạo câu lệnh thay vì chỉ nhìn tên công cụ xây chuỗi.
+Conversely, using `StringBuilder` is not inherently wrong. The full example earlier still keeps values in placeholders and only appends controlled syntax fragments. Evaluate how the statement is constructed rather than looking solely at the name of the string-building tool.
 
-## 11. Kiểm tra SQL và parameter mapping bằng BoundSql
+## 11. Inspecting SQL and parameter mappings with BoundSql
 
-Sau khi đăng ký mapper, có thể kiểm tra câu lệnh mà MyBatis chuẩn bị mà chưa cần chạy JDBC:
+Once the mapper is registered, you can inspect the statement MyBatis prepares without running JDBC yet:
 
 ```java
 org.apache.ibatis.session.Configuration configuration =
@@ -368,7 +368,7 @@ for (org.apache.ibatis.mapping.ParameterMapping mapping
 }
 ```
 
-Với đầu vào trên, các property trong parameter mapping theo thứ tự là:
+With the inputs above, the properties in parameter mappings in order are:
 
 ```text
 categoryId
@@ -377,46 +377,46 @@ ids[0]
 ids[1]
 ```
 
-SQL trong `BoundSql` chứa dấu `?`, còn các đường dẫn property cho biết MyBatis sẽ lấy giá trị từ đâu. Đây là bằng chứng cụ thể rằng giá trị không chỉ được nối thành văn bản SQL.
+The SQL in `BoundSql` contains `?`, while the property paths show where MyBatis will retrieve values from. This is concrete evidence that values are not merely concatenated as SQL text.
 
-Đoạn kiểm tra này sử dụng map có các tên giống tham số mapper để đánh giá statement. Một bài kiểm thử tích hợp vẫn cần gọi mapper thật để xác nhận bước chuyển tham số của mapper, cách driver bind kiểu và hành vi của cơ sở dữ liệu.
+This check uses a map whose keys match the mapper parameter names to evaluate the statement. An integration test is still needed to call the real mapper to confirm mapper parameter forwarding, driver type binding, and database behavior.
 
-## 12. Những kiểm thử nên có
+## 12. Tests you should have
 
-| Trường hợp | Điều cần xác nhận |
+| Case | What to verify |
 | --- | --- |
-| Tên có dấu nháy đơn | Giá trị được xử lý như dữ liệu, không phá cú pháp |
-| Chuỗi trông giống một mảnh SQL | Vẫn là một giá trị tìm kiếm thông thường |
-| Giá tối thiểu bằng 0 | Bộ lọc không bị loại vì kiểm tra truthiness |
-| Danh sách null | Không áp dụng bộ lọc mã theo hợp đồng |
-| Danh sách rỗng | Không biến thành truy vấn đọc toàn bộ |
-| Danh sách nhiều mã | Mỗi phần tử có placeholder riêng, đúng thứ tự |
-| Lựa chọn sắp xếp | Chỉ sinh những mảnh `ORDER BY` đã định nghĩa |
-| Yêu cầu tìm SQL NULL | Dùng `IS NULL` theo chế độ lọc, không dựa vào `= NULL` |
+| Name with single quote | Value is handled as data, does not break syntax |
+| String resembling an SQL snippet | Remains an ordinary search value |
+| Minimum price equals 0 | Filter is not dropped by truthiness checks |
+| Null list | Does not apply ID filter per contract |
+| Empty list | Does not turn into a full-table scan |
+| Multi-ID list | Each element has its own placeholder, in order |
+| Sort choice | Generates only defined `ORDER BY` fragments |
+| Request to find SQL NULL | Uses `IS NULL` per filter mode, does not rely on `= NULL` |
 
-Với cùng một hình dạng truy vấn, thay giá trị `categoryId` nên giữ nguyên cấu trúc SQL và thay giá trị bind. Khi số phần tử `IN` hoặc một nhánh tùy chọn thay đổi, cấu trúc SQL có thể thay đổi hợp lệ.
+For the same query shape, changing the `categoryId` value should preserve the SQL structure and change only the bound value. When the number of `IN` elements or an optional branch changes, the SQL structure can legitimately change.
 
-Cấu trúc ổn định có thể hỗ trợ việc sử dụng prepared statement và cơ chế cache kế hoạch của driver/cơ sở dữ liệu, nhưng không bảo đảm tự động có kế hoạch tối ưu. Vẫn cần đo truy vấn thật, xét chỉ mục và phân bố dữ liệu.
+Stable structure can support prepared statement usage and driver/database plan caching, though it does not automatically guarantee an optimal plan. You still need to measure real queries, examine indexes, and check data distribution.
 
-## 13. Các lỗi thường gặp
+## 13. Common mistakes
 
-| Cách làm | Vấn đề |
+| Practice | Problem |
 | --- | --- |
-| Nối số hoặc chuỗi vào SQL chỉ vì đã kiểm tra sơ bộ | Dễ làm lẫn cấu trúc và dữ liệu; mất lợi ích của kiểu bind |
-| Tự escape dấu nháy cho mọi dữ liệu | Không phải giải pháp tổng quát cho mọi kiểu và dialect |
-| Dùng `#{columnName}` cho tên cột | Placeholder là giá trị, không phải identifier |
-| Dùng `${sort}` với chuỗi request | Thay văn bản thành cấu trúc SQL ngoài tập được kiểm soát |
-| Trả `IN (#{ids})` với một `List` thông thường | Không tự mở rộng thành một placeholder cho từng phần tử |
-| Tạo `namePattern` cục bộ rồi dùng `#{namePattern}` | Biến cục bộ không tự nằm trong tham số mapper |
-| Bind null vào `= #{value}` để tìm cột null | Sai ngữ nghĩa SQL NULL |
-| Chỉ kiểm tra chuỗi SQL provider trả về | Chưa xác nhận parameter mapping và bind thực tế |
+| Concatenating numbers or strings into SQL merely after superficial validation | Easily mixes structure and data; loses benefits of typed binding |
+| Manually escaping quotes for all data | Not a general solution across types and dialects |
+| Using `#{columnName}` for a column name | Placeholders are values, not identifiers |
+| Using `${sort}` with request strings | Substitutes text into SQL structure outside controlled set |
+| Returning `IN (#{ids})` with a plain `List` | Does not auto-expand into one placeholder per element |
+| Creating local `namePattern` and using `#{namePattern}` | Local variables are not automatically in mapper parameters |
+| Binding null to `= #{value}` to find null columns | Wrong SQL NULL semantics |
+| Testing only the SQL string returned by provider | Does not confirm parameter mapping and actual binding |
 
-Khi lỗi bind xảy ra, đối chiếu tên `@Param`, đường dẫn trong placeholder và đối tượng tham số mà MyBatis sử dụng. Khi truy vấn có kết quả sai nhưng bind đúng, kiểm tra lại logic điều kiện, chính sách null và tập lựa chọn cấu trúc.
+When binding errors occur, check `@Param` names, placeholder paths, and the parameter object used by MyBatis. When a query returns wrong results even though binding succeeds, review condition logic, null policies, and the set of structural choices.
 
-## 14. Áp dụng nguyên tắc vào provider hiện có
+## 14. Applying the principles to existing providers
 
-Với mỗi phần được nối vào SQL, hãy xác định nó là mảnh cú pháp do ứng dụng chọn hay là giá trị dữ liệu. Giữ mảnh cú pháp trong các lựa chọn rõ ràng; chuyển giá trị sang placeholder có tên khớp mapper.
+For every piece appended to SQL, identify whether it is a syntax fragment chosen by the application or a data value. Keep syntax fragments in explicit choices; move data values to placeholders whose names match the mapper.
 
-Tiếp theo, kiểm tra các trường hợp dễ làm thay đổi phạm vi: collection rỗng, bộ lọc vắng mặt, yêu cầu tìm null và lựa chọn sắp xếp không hợp lệ. Cuối cùng, xác minh cả `BoundSql` và kết quả từ mapper thật.
+Next, verify cases that easily alter scope: empty collections, absent filters, null-lookup requests, and invalid sort choices. Finally, verify both `BoundSql` and results from the real mapper.
 
-Một SQL Provider được tổ chức đúng không cần tự làm công việc của JDBC. Nó tạo cấu trúc câu lệnh có chủ đích, còn giá trị đi qua hợp đồng tham số của MyBatis để được bind đúng kiểu và đúng vị trí.
+A properly organized SQL Provider does not need to do JDBC's job itself. It builds intentional statement structure, while values flow through MyBatis's parameter contract to be bound with the right types in the right positions.

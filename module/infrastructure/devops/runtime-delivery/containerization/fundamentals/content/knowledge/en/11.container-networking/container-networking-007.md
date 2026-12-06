@@ -1,46 +1,46 @@
-# Localhost của container khác localhost của host và container khác
+# A Container's Localhost Differs from the Host's Localhost and Other Containers
 
-Trong chương **Mạng container, DNS và công bố dịch vụ**, một lỗi kết nối rất thường gặp là dùng địa chỉ **localhost** ở sai nơi. Một ứng dụng trong container gọi localhost nhưng lại mong kết nối tới dịch vụ trên máy host; hoặc container A gọi localhost để tìm server đang chạy trong container B. Cả hai trường hợp đều thất bại vì localhost luôn trỏ về loopback của network namespace hiện tại.
+In the **Container Networking, DNS, and Service Publishing** chapter, a very common connectivity error is using the **localhost** address in the wrong place. An application inside a container calls localhost expecting to reach a service on the host machine; or container A calls localhost looking for a server running inside container B. Both fail because localhost always points to the loopback of the current network namespace.
 
-Với **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**, hiểu đúng ranh giới mạng giúp đóng gói và vận hành ứng dụng cùng database, cache, message broker và các dịch vụ phụ trợ. Container có thể chia sẻ cùng một máy vật lý nhưng vẫn có network namespace, interface, route và địa chỉ loopback riêng. Muốn các thành phần giao tiếp, cần chọn đúng cơ chế: publish port cho host truy cập container, dùng DNS/service name giữa các container hoặc dùng địa chỉ gateway đặc biệt để container truy cập host.
+With **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**, understanding network boundaries properly helps package and operate applications alongside databases, caches, message brokers, and supporting services. Containers may share the same physical machine while still having separate network namespaces, interfaces, routes, and loopback addresses. For components to communicate, choose the right mechanism: publish ports for the host to access a container, use DNS/service names between containers, or use a special gateway address for a container to reach the host.
 
-## 1. Localhost có nghĩa là gì?
+## 1. What Does Localhost Mean?
 
-**localhost** là tên máy cục bộ, thường được phân giải về địa chỉ loopback. Với IPv4, địa chỉ loopback phổ biến là **127.0.0.1**; với IPv6 là **::1**. Gói tin gửi tới loopback được xử lý bên trong network stack của hệ điều hành mà tiến trình đang sử dụng.
+**localhost** is the local hostname, typically resolved to a loopback address. For IPv4, the standard loopback address is **127.0.0.1**; for IPv6 it is **::1**. Packets sent to loopback are processed within the operating system network stack that the process is using.
 
-Khi một tiến trình chạy trên máy host gọi:
+When a process running on the host machine calls:
 
 ~~~bash
 curl http://localhost:8080
 ~~~
 
-nó đang kết nối tới cổng 8080 trên loopback của host. Nếu tiến trình chạy trong container gọi cùng lệnh, nó kết nối tới cổng 8080 trên loopback của container.
+it connects to port 8080 on the host's loopback. If a process running inside a container invokes the same command, it connects to port 8080 on the container's loopback.
 
-Hai lệnh có cùng văn bản nhưng có thể đi tới hai network stack khác nhau.
+Two commands with identical text can go to two completely different network stacks.
 
-### 1.1. Mỗi network namespace có loopback riêng
+### 1.1. Each Network Namespace Has Its Own Loopback
 
-Trên Linux, container thường được gắn với một **network namespace** riêng. Namespace này cung cấp góc nhìn mạng riêng, bao gồm:
+On Linux, a container is normally assigned a separate **network namespace**. This namespace provides an independent network view, including:
 
-- Interface mạng.
-- Địa chỉ IP gắn trên interface.
-- Bảng định tuyến.
-- Bảng ARP hoặc neighbor.
-- Quy tắc firewall và network stack liên quan.
-- Thiết bị loopback và địa chỉ localhost.
+- Network interfaces.
+- IP addresses assigned to interfaces.
+- Routing tables.
+- ARP or neighbor tables.
+- Associated firewall rules and network stack.
+- Loopback device and localhost address.
 
-Khi container khởi động, runtime cấu hình interface mạng của nó, thường kết nối với một bridge hoặc mạng ảo khác. Loopback trong container vẫn là loopback của namespace đó.
+When a container starts, the runtime configures its network interface, typically connected to a bridge or another virtual network. Loopback inside the container remains that namespace's loopback.
 
-Có thể hình dung:
+You can picture it as:
 
 ~~~text
-Máy host
+Host machine
 +--------------------------------------------------+
-| Network namespace của host                       |
+| Host network namespace                           |
 |                                                  |
 |  localhost / 127.0.0.1                           |
 |       |                                          |
-|       +----> Dịch vụ chạy trực tiếp trên host    |
+|       +----> Service running directly on host    |
 +--------------------------------------------------+
 
 Container A
@@ -49,7 +49,7 @@ Container A
 |                                                  |
 |  localhost / 127.0.0.1                           |
 |       |                                          |
-|       +----> Tiến trình bên trong container A    |
+|       +----> Process inside container A          |
 +--------------------------------------------------+
 
 Container B
@@ -58,42 +58,42 @@ Container B
 |                                                  |
 |  localhost / 127.0.0.1                           |
 |       |                                          |
-|       +----> Tiến trình bên trong container B    |
+|       +----> Process inside container B          |
 +--------------------------------------------------+
 ~~~
 
-Ba vùng có loopback riêng. Container A không thể dùng 127.0.0.1 để kết nối tới host hoặc container B theo cấu hình mạng mặc định.
+All three zones have separate loopbacks. Container A cannot use 127.0.0.1 to connect to the host or container B under default network configurations.
 
-### 1.2. Localhost không phải tên gọi chung cho máy đang chạy Docker
+### 1.2. Localhost Is Not a Shared Name for the Machine Running Docker
 
-Không nên hiểu localhost là “máy tính hiện tại” theo nghĩa vật lý. Nó là địa chỉ loopback của network namespace mà tiến trình đang sử dụng.
+Do not think of localhost as "the current computer" in a physical sense. It is the loopback address of the network namespace the process is using.
 
-Điều này giải thích vì sao:
+This explains why:
 
-- Trình duyệt trên host có thể truy cập localhost:8080.
-- Ứng dụng trong container gọi localhost:8080 nhưng không thấy dịch vụ trên host.
-- Container A gọi localhost:8080 nhưng không thấy server trong container B.
-- Hai container có thể cùng truy cập một dịch vụ nếu dùng địa chỉ IP hoặc DNS của mạng container phù hợp.
+- A browser on the host can access localhost:8080.
+- An application inside a container calls localhost:8080 and does not see the service on the host.
+- Container A calls localhost:8080 and does not see the server in container B.
+- Two containers can both access a service when using the appropriate container network IP or DNS name.
 
-## 2. Phân biệt localhost của host và localhost của container
+## 2. Distinguishing the Host's Localhost from a Container's Localhost
 
-Giả sử host chạy một API ở cổng 9000 và container chạy một web server ở cổng 8080.
+Suppose the host runs an API on port 9000 and a container runs a web server on port 8080.
 
-| Tiến trình gửi kết nối | Địa chỉ được gọi | Nơi kết nối tới |
+| Sending process | Address called | Where it connects |
 |---|---|---|
-| Tiến trình trên host | localhost:9000 | Cổng 9000 của host |
-| Tiến trình trong container | localhost:9000 | Cổng 9000 trong container đó |
-| Tiến trình trong container | 127.0.0.1:8080 | Cổng 8080 trong chính container đó |
-| Trình duyệt trên host | localhost:8080 | Cổng 8080 của host; có thể được chuyển tiếp vào container nếu đã publish port |
-| Container A | localhost:8080 | Cổng 8080 của container A, không phải container B |
+| Process on host | localhost:9000 | Port 9000 of the host |
+| Process inside container | localhost:9000 | Port 9000 inside that container |
+| Process inside container | 127.0.0.1:8080 | Port 8080 inside that same container |
+| Browser on host | localhost:8080 | Port 8080 of the host; may forward into container if port is published |
+| Container A | localhost:8080 | Port 8080 of container A, not container B |
 
-Nếu dịch vụ host chỉ lắng nghe trên 127.0.0.1:9000, một container thông thường không thể truy cập dịch vụ đó qua địa chỉ host gateway. Dịch vụ chỉ nhận kết nối tới loopback của host. Muốn container truy cập, cần cấu hình dịch vụ lắng nghe trên interface phù hợp, đồng thời kiểm soát firewall và phạm vi truy cập.
+If a host service listens only on 127.0.0.1:9000, a typical container cannot reach that service through the host gateway address. The service accepts only connections arriving on the host's loopback. For containers to reach it, configure the service to listen on an appropriate interface while controlling firewall rules and access scope.
 
-## 3. Host truy cập container bằng cách publish port
+## 3. Host Accesses a Container by Publishing Ports
 
-Cách phổ biến để host truy cập dịch vụ trong container là **publish port** khi tạo container.
+The standard way for the host to reach a service inside a container is to **publish a port** when creating the container.
 
-Ví dụ chạy Nginx và ánh xạ cổng host 8080 tới cổng container 80:
+Example running Nginx and mapping host port 8080 to container port 80:
 
 ~~~bash
 docker run -d \
@@ -102,118 +102,118 @@ docker run -d \
   nginx:alpine
 ~~~
 
-Cú pháp tổng quát:
+General syntax:
 
 ~~~text
 -p HOST_PORT:CONTAINER_PORT
 ~~~
 
-Khi truy cập:
+When accessing:
 
 ~~~bash
 curl http://localhost:8080
 ~~~
 
-host kết nối tới cổng 8080 của host. Docker chuyển tiếp kết nối tới cổng 80 của container web-demo.
+the host connects to port 8080 on the host. Docker forwards the connection to port 80 of container web-demo.
 
-Đường đi khái quát:
+Conceptual path:
 
 ~~~text
-Trình duyệt / curl trên host
+Browser / curl on host
           |
           v
-localhost:8080 trên host
+localhost:8080 on host
           |
           v
 Docker port publishing / forwarding
           |
           v
-IP của container :80
+Container IP :80
           |
           v
-Nginx trong container
+Nginx inside container
 ~~~
 
-Host không trực tiếp dùng loopback của container. Docker thiết lập quy tắc chuyển tiếp hoặc thành phần proxy mạng để kết nối từ cổng host tới địa chỉ và cổng của container.
+The host does not directly use the container's loopback. Docker sets up forwarding rules or a network proxy component to route connections from the host port to the container's address and port.
 
-### 3.1. Phân biệt EXPOSE và publish port
+### 3.1. Distinguishing EXPOSE and Port Publishing
 
-Chỉ thị **EXPOSE** trong Dockerfile ghi nhận cổng mà ứng dụng dự kiến lắng nghe:
+The **EXPOSE** instruction in a Dockerfile documents the port the application expects to listen on:
 
 ~~~dockerfile
 EXPOSE 8080
 ~~~
 
-EXPOSE không tự mở cổng trên host. Để host truy cập qua cổng được ánh xạ, cần dùng tùy chọn -p hoặc -P khi tạo container.
+EXPOSE does not automatically open ports on the host. To allow the host to connect through a mapped port, use `-p` or `-P` when creating the container.
 
-Ví dụ:
+Example:
 
 ~~~bash
 docker run -d --name api-demo -p 127.0.0.1:8080:8080 example/api:1.0
 ~~~
 
-Ở đây:
+Here:
 
-- 127.0.0.1 là địa chỉ host dùng để bind cổng được publish.
-- 8080 đầu tiên là cổng trên host.
-- 8080 thứ hai là cổng bên trong container.
+- 127.0.0.1 is the host address used to bind the published port.
+- The first 8080 is the port on the host.
+- The second 8080 is the port inside the container.
 
-Nếu chỉ cần truy cập từ host, bind vào loopback của host thường an toàn và rõ ý định hơn:
+If access is only needed from the host, binding to the host's loopback is usually safer and clearer in intent:
 
 ~~~bash
 docker run -d --name api-local -p 127.0.0.1:8080:8080 example/api:1.0
 ~~~
 
-Khi dùng -p 8080:8080 mà không chỉ định địa chỉ host, Docker thường publish trên các interface host phù hợp, khiến dịch vụ có thể truy cập từ mạng bên ngoài tùy cấu hình firewall và môi trường. Hãy kiểm tra phạm vi cần thiết trước khi publish.
+When using `-p 8080:8080` without specifying a host address, Docker usually publishes on all applicable host interfaces, which can make the service reachable from external networks depending on firewall and environment configuration. Check the required scope before publishing.
 
-### 3.2. Ứng dụng trong container phải bind đúng interface
+### 3.2. The Application Inside the Container Must Bind the Right Interface
 
-Giả sử API trong container lắng nghe tại 127.0.0.1:8080. Docker đã publish cổng host 8080 tới cổng container 8080, nhưng truy cập vẫn có thể thất bại.
+Suppose an API inside a container listens on 127.0.0.1:8080. Docker has published host port 8080 to container port 8080, yet access can still fail.
 
-Nguyên nhân là ứng dụng chỉ nhận kết nối đi tới loopback bên trong container. Kết nối được chuyển tiếp tới IP mạng của container, không phải 127.0.0.1 của namespace container.
+The reason is that the application accepts only connections arriving on loopback inside the container. Connections forwarded by Docker arrive at the container's network IP, not 127.0.0.1 of the container namespace.
 
-Với dịch vụ cần nhận kết nối qua mạng container, thường phải bind vào:
+For services that must receive connections over the container network, they usually must bind to:
 
 ~~~text
 0.0.0.0:8080
 ~~~
 
-0.0.0.0 nghĩa là lắng nghe trên tất cả IPv4 interface phù hợp trong namespace hiện tại. Nó không có nghĩa “mọi máy ở mọi nơi”; firewall, route, port publishing và chính sách mạng vẫn quyết định ai có thể kết nối.
+0.0.0.0 means listening on all applicable IPv4 interfaces within the current namespace. It does not mean "every machine everywhere"; firewalls, routes, port publishing, and network policies still determine who can connect.
 
-Với IPv6, ứng dụng có thể cần bind vào địa chỉ IPv6 phù hợp như ::, tùy cách cấu hình dual-stack của hệ thống.
+For IPv6, the application may need to bind to an appropriate IPv6 address such as ::, depending on the system's dual-stack configuration.
 
-## 4. Container truy cập dịch vụ trên host
+## 4. A Container Accessing a Service on the Host
 
-Một ứng dụng trong container đôi khi cần gọi dịch vụ đang chạy trực tiếp trên máy host, ví dụ:
+An application inside a container sometimes needs to call a service running directly on the host machine, for example:
 
-- Backend trong container gọi một mock API trên host.
-- Container cần truy cập proxy phát triển đang chạy trên host.
-- Một công cụ trong container cần dùng dịch vụ debug cục bộ.
-- Ứng dụng kết nối tới database chạy ngoài Docker trên máy phát triển.
+- A containerized backend calling a mock API on the host.
+- A container needing to reach a development proxy running on the host.
+- A containerized tool needing a local debugging service.
+- An application connecting to a database running outside Docker on the development machine.
 
-Không thể dùng localhost hoặc 127.0.0.1 của container để tới host. Cần sử dụng địa chỉ mà container có thể định tuyến tới host.
+You cannot use the container's localhost or 127.0.0.1 to reach the host. You must use an address the container can route to the host.
 
 ### 4.1. host.docker.internal
 
-Docker Desktop cung cấp tên đặc biệt:
+Docker Desktop provides a special name:
 
 ~~~text
 host.docker.internal
 ~~~
 
-Tên này được phân giải thành địa chỉ phù hợp để container truy cập dịch vụ trên host. Ví dụ, nếu host chạy API ở cổng 9000 và API lắng nghe trên interface có thể truy cập:
+This name resolves to an address suitable for a container to access services on the host. For instance, if the host runs an API on port 9000 and the API listens on a reachable interface:
 
 ~~~bash
 docker run --rm alpine:3.20 sh -c 'wget -qO- http://host.docker.internal:9000'
 ~~~
 
-Trong ví dụ, tiến trình trong container gọi tên host.docker.internal, không gọi localhost.
+In this example, the process inside the container calls host.docker.internal, not localhost.
 
-Tên này được hỗ trợ trong Docker Desktop trên Windows và macOS. Với Docker Engine trên Linux, khả năng phân giải tên có thể phụ thuộc cấu hình; có thể khai báo host gateway thủ công.
+This name is supported in Docker Desktop on Windows and macOS. With Docker Engine on Linux, resolution capability may depend on configuration; you can declare the host gateway manually.
 
-### 4.2. Linux: ánh xạ host-gateway
+### 4.2. Linux: Mapping host-gateway
 
-Trên Docker Engine Linux, có thể thêm ánh xạ:
+On Docker Engine Linux, you can add a mapping:
 
 ~~~bash
 docker run --rm \
@@ -222,9 +222,9 @@ docker run --rm \
   sh -c 'wget -qO- http://host.docker.internal:9000'
 ~~~
 
-Tùy chọn add-host thêm một mục vào file hosts của container. Giá trị host-gateway được Docker thay bằng địa chỉ gateway phù hợp của host đối với mạng container.
+The add-host option adds an entry to the container's hosts file. The value host-gateway is replaced by Docker with the appropriate host gateway address for the container network.
 
-Có thể dùng cùng cách trong Compose:
+You can use the same approach in Compose:
 
 ~~~yaml
 services:
@@ -234,39 +234,39 @@ services:
       - "host.docker.internal:host-gateway"
 ~~~
 
-Cần kiểm tra phiên bản Docker Engine hỗ trợ host-gateway và cấu hình mạng của môi trường. Nếu host có nhiều bridge hoặc route tùy chỉnh, địa chỉ gateway được chọn có thể không phải interface mà dịch vụ đang lắng nghe.
+Check that your Docker Engine version supports host-gateway and verify the environment's network configuration. If the host has multiple bridges or custom routes, the chosen gateway address might not be the interface the service is listening on.
 
-### 4.3. Dịch vụ host cần lắng nghe trên địa chỉ phù hợp
+### 4.3. Host Services Must Listen on an Appropriate Address
 
-Ngay cả khi container phân giải được host.docker.internal, kết nối vẫn thất bại nếu ứng dụng host chỉ bind vào loopback của host.
+Even when a container resolves host.docker.internal, connections still fail if the host application binds only to the host's loopback.
 
-Ví dụ host service chỉ lắng nghe:
+For example, if the host service listens only on:
 
 ~~~text
 127.0.0.1:9000
 ~~~
 
-container kết nối tới địa chỉ gateway của host, không phải 127.0.0.1 của host. Vì vậy dịch vụ không nhận kết nối đó.
+the container connects to the host's gateway address, not the host's 127.0.0.1. Thus the service does not receive the connection.
 
-Để cho phép kết nối qua interface mạng, dịch vụ có thể bind vào địa chỉ host phù hợp hoặc 0.0.0.0, nhưng phải giới hạn firewall và quyền truy cập. Trên máy phát triển, chỉ mở cho mạng Docker hoặc mạng riêng cần thiết; tránh vô tình công khai dịch vụ debug ra mạng LAN hoặc Internet.
+To accept connections via a network interface, the service can bind to the appropriate host address or 0.0.0.0, while restricting firewalls and access permissions. On a development machine, open access only for the Docker network or necessary private networks; avoid accidentally exposing debug services to the LAN or Internet.
 
-### 4.4. Kiểm tra firewall và chính sách mạng
+### 4.4. Check Firewalls and Network Policies
 
-Trên Windows, Docker Desktop và firewall của host có thể ảnh hưởng tới kết nối từ container về host. Hãy kiểm tra:
+On Windows, Docker Desktop and the host firewall can affect connections from containers back to the host. Verify:
 
-- Ứng dụng host có đang chạy và lắng nghe đúng cổng không.
-- Địa chỉ bind có nhận kết nối từ interface mạng cần thiết không.
-- host.docker.internal có phân giải được trong container không.
-- Firewall có cho phép lưu lượng từ mạng Docker/VM không.
-- Proxy hoặc VPN có thay đổi route hay DNS không.
+- Whether the host application is running and listening on the right port.
+- Whether the bind address accepts connections from the required network interface.
+- Whether host.docker.internal resolves inside the container.
+- Whether the firewall allows traffic from the Docker/VM network.
+- Whether a proxy or VPN alters routes or DNS.
 
-Không nên tắt toàn bộ firewall để thử kết nối. Hãy kiểm tra quy tắc cụ thể và mở phạm vi tối thiểu cần dùng.
+Do not disable the entire firewall to test connectivity. Inspect specific rules and open the minimum required scope.
 
-## 5. Container A truy cập container B bằng DNS hoặc địa chỉ mạng
+## 5. Container A Accessing Container B via DNS or Network Address
 
-Nếu hai container cần giao tiếp, cách thông dụng là đặt chúng vào cùng một user-defined bridge network hoặc cùng một mạng Compose.
+If two containers need to communicate, the standard approach is placing them on the same user-defined bridge network or the same Compose network.
 
-Ví dụ tạo mạng và khởi chạy web server:
+Example creating a network and starting a web server:
 
 ~~~bash
 docker network create app-net
@@ -277,7 +277,7 @@ docker run -d \
   nginx:alpine
 ~~~
 
-Khởi chạy container client trong cùng mạng:
+Start a client container on the same network:
 
 ~~~bash
 docker run --rm \
@@ -286,29 +286,29 @@ docker run --rm \
   wget -qO- http://web:80
 ~~~
 
-Trong user-defined bridge network, Docker cung cấp DNS nội bộ để container có thể phân giải tên container hoặc network alias. Client gọi **web:80**, không gọi localhost:80.
+On a user-defined bridge network, Docker provides internal DNS so containers can resolve container names or network aliases. The client calls **web:80**, not localhost:80.
 
-Đường đi:
+Path:
 
 ~~~text
-Container client
+Client container
      |
      | DNS query: web
      v
 Docker embedded DNS
      |
      v
-IP container web trên app-net
+Web container IP on app-net
      |
      v
-Cổng 80 của Nginx
+Nginx port 80
 ~~~
 
-### 5.1. Dùng service name trong Docker Compose
+### 5.1. Using Service Names in Docker Compose
 
-Compose thường tạo một network mặc định cho các service trong project. Các service trên cùng network có thể truy cập nhau bằng tên service.
+Compose usually creates a default network for services in a project. Services on the same network can reach each other using service names.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 services:
@@ -328,19 +328,19 @@ services:
       POSTGRES_PASSWORD: dev-password
 ~~~
 
-API dùng hostname **database** để kết nối tới PostgreSQL:
+The API uses hostname **database** to connect to PostgreSQL:
 
 ~~~text
 database:5432
 ~~~
 
-Không dùng localhost:5432 vì localhost trong container API là chính container API. Compose DNS cho phép service name trỏ tới địa chỉ IP của container database trên network chung.
+Do not use localhost:5432 because localhost inside the API container is the API container itself. Compose DNS lets the service name point to the database container's IP address on the shared network.
 
-Trong ví dụ production, password nên được cấp qua secret mechanism phù hợp thay vì ghi trực tiếp trong file Compose được commit vào repository.
+In production examples, passwords should be supplied through an appropriate secret mechanism rather than written directly in a Compose file committed to a repository.
 
-### 5.2. Dùng cổng container, không dùng host port giữa các service
+### 5.2. Use Container Ports, Not Host Ports, Between Services
 
-Giả sử Compose khai báo:
+Suppose Compose declares:
 
 ~~~yaml
 services:
@@ -355,19 +355,19 @@ services:
       - "15432:5432"
 ~~~
 
-API kết nối database qua:
+The API connects to the database via:
 
 ~~~text
 database:5432
 ~~~
 
-không phải localhost:15432 hoặc database:15432. Cổng 15432 là cổng host được publish để client bên ngoài Docker truy cập. Các container trên cùng network giao tiếp trực tiếp tới cổng container 5432.
+not localhost:15432 or database:15432. Port 15432 is the host port published for clients outside Docker. Containers on the same network communicate directly on container port 5432.
 
-Nếu không cần host truy cập database, có thể bỏ publish port của database. Việc không publish giúp giảm bề mặt truy cập từ host và mạng bên ngoài.
+If the host does not need to access the database, you can omit publishing the database port. Not publishing reduces the exposure surface from the host and external networks.
 
-### 5.3. Network alias
+### 5.3. Network Aliases
 
-Một container có thể có alias trên network:
+A container can have an alias on a network:
 
 ~~~bash
 docker run -d \
@@ -377,34 +377,34 @@ docker run -d \
   postgres:17
 ~~~
 
-Các container khác trên app-net có thể sử dụng tên alias **database** để tìm dịch vụ. Alias hữu ích khi tên container cụ thể thay đổi nhưng ứng dụng cần một tên dịch vụ ổn định.
+Other containers on app-net can use the alias **database** to find the service. Aliases are useful when the specific container name changes while the application needs a stable service name.
 
-DNS có thể trả nhiều địa chỉ khi một tên được gắn với nhiều endpoint. Ứng dụng client cần xử lý kết nối, timeout và retry phù hợp, không nên giả định mọi lần phân giải chỉ có một IP cố định.
+DNS can return multiple addresses when one name is attached to multiple endpoints. Client applications should implement appropriate connection handling, timeouts, and retries rather than assuming every resolution returns a single fixed IP.
 
-## 6. Vì sao localhost của container A không tới container B?
+## 6. Why Does Container A's Localhost Not Reach Container B?
 
-Giả sử container A chạy API ở cổng 8080 và container B chạy database ở cổng 5432.
+Suppose container A runs an API on port 8080 and container B runs a database on port 5432.
 
-Nếu A gọi:
+If A calls:
 
 ~~~text
 localhost:5432
 ~~~
 
-kết nối được gửi tới loopback của A. Nếu A không có server ở cổng 5432, kết nối sẽ bị từ chối hoặc timeout. Database trong B không nhận được gói tin này.
+the connection is sent to A's own loopback. If A has no server on port 5432, the connection will be refused or time out. The database in B never receives this packet.
 
-Muốn A truy cập B, cần một trong các cơ chế:
+For A to reach B, one of these mechanisms is required:
 
-- Đặt A và B vào cùng user-defined network rồi dùng tên B hoặc alias.
-- Dùng địa chỉ IP của B trong network chung, dù service name thường ổn định và dễ quản lý hơn.
-- Thiết kế network/routing phù hợp nếu hai container thuộc các mạng khác nhau.
-- Chia sẻ network namespace có chủ đích trong trường hợp sidecar cần dùng chung loopback.
+- Place A and B on the same user-defined network and use B's name or alias.
+- Use B's IP address on a shared network, though service names are generally more stable and easier to manage.
+- Design appropriate network/routing if the two containers belong to different networks.
+- Intentionally share a network namespace in cases where a sidecar needs to share loopback.
 
-Không nên hard-code IP container vào cấu hình ứng dụng vì IP có thể thay đổi khi container được tạo lại hoặc network được cấu hình lại.
+Do not hard-code container IPs into application configuration because IPs can change when containers are recreated or networks reconfigured.
 
-### 6.1. Container có thể chia sẻ network namespace trong trường hợp đặc biệt
+### 6.1. Containers Can Share a Network Namespace in Special Cases
 
-Docker hỗ trợ chạy container dùng network namespace của container khác:
+Docker supports running a container using another container's network namespace:
 
 ~~~bash
 docker run -d --name app-main nginx:alpine
@@ -415,118 +415,118 @@ docker run --rm \
   sh -c 'wget -qO- http://127.0.0.1:80'
 ~~~
 
-Container thứ hai dùng chung network namespace với app-main. Khi đó, localhost của hai tiến trình cùng trỏ vào một loopback vì chúng thực sự dùng chung namespace mạng.
+The second container shares a network namespace with app-main. In that case, both processes' localhost point to the same loopback because they genuinely share the same network namespace.
 
-Cách này có thể hữu ích cho sidecar như proxy hoặc agent giám sát cần truy cập cổng loopback của ứng dụng. Tuy nhiên, hai container cũng chia sẻ interface, IP và network stack; chúng không còn có ranh giới mạng độc lập.
+This pattern can be useful for sidecars such as proxies or monitoring agents that need to reach an application's loopback port. However, the two containers also share interfaces, IPs, and the network stack; they no longer have independent network boundaries.
 
-Không dùng chế độ này chỉ để tránh cấu hình DNS hoặc port. Cần cân nhắc vòng đời, quyền truy cập, xung đột cổng và mức cô lập mong muốn.
+Do not use this mode merely to avoid configuring DNS or ports. Consider lifecycle, access permissions, port conflicts, and desired isolation levels.
 
-## 7. Host network mode và những khác biệt cần lưu ý
+## 7. Host Network Mode and Important Differences to Note
 
-Docker có chế độ network host:
+Docker provides host network mode:
 
 ~~~bash
 docker run --rm --network host nginx:alpine
 ~~~
 
-Trên Linux Docker Engine, container dùng network namespace của host thay vì namespace mạng riêng thông thường. Vì vậy, loopback trong container gắn với loopback của host và các cổng được bind trực tiếp trên host network stack. Không dùng -p theo cách thông thường trong host mode vì container không có network namespace bridge riêng để Docker chuyển tiếp port.
+On Linux Docker Engine, the container uses the host's network namespace rather than a separate standard network namespace. Thus, loopback inside the container is tied to the host's loopback and ports bind directly on the host network stack. `-p` is not used in the normal bridge manner because the container has no separate bridge network namespace for Docker to forward ports into.
 
-Host network mode làm giảm mức cô lập mạng và có thể gây xung đột cổng với dịch vụ host hoặc container khác.
+Host network mode reduces network isolation and can cause port conflicts with host services or other containers.
 
-Docker Desktop chạy Linux container thông qua môi trường Linux VM/WSL2 và lớp mạng do Docker Desktop quản lý. Host networking trên Docker Desktop có hỗ trợ và giới hạn phụ thuộc phiên bản/cấu hình; hành vi không nên được giả định giống hoàn toàn Linux Engine cài trực tiếp. Với ứng dụng phát triển thông thường, publish port và host.docker.internal thường dễ dự đoán hơn.
+Docker Desktop runs Linux containers inside a Linux VM/WSL2 environment and a networking layer managed by Docker Desktop. Host networking on Docker Desktop has version- and configuration-dependent support and limitations; its behavior should not be assumed identical to a direct Linux Engine installation. For typical development applications, port publishing and host.docker.internal are usually more predictable.
 
-Không nhầm host network mode với việc publish port. Publish port vẫn giữ network namespace container riêng và tạo đường chuyển tiếp; host mode chia sẻ network namespace của host theo cơ chế nền tảng hỗ trợ.
+Do not confuse host network mode with port publishing. Port publishing keeps the container's network namespace separate and creates a forwarding path; host mode shares the host's network namespace as supported by the platform.
 
-## 8. Docker Desktop trên Windows và WSL 2
+## 8. Docker Desktop on Windows and WSL 2
 
-Trên Windows, Docker Desktop thường chạy Linux container trong môi trường Linux được quản lý bởi Docker Desktop, có tích hợp WSL 2 tùy cấu hình. Tiến trình Windows, distro WSL của người dùng và container không nhất thiết cùng một network namespace.
+On Windows, Docker Desktop typically runs Linux containers inside a Linux environment managed by Docker Desktop, with WSL 2 integration depending on configuration. Windows processes, a user's WSL distro, and containers do not necessarily share the same network namespace.
 
-Vì vậy, địa chỉ localhost phải được hiểu theo vị trí tiến trình:
+Therefore, localhost must be interpreted according to where the process runs:
 
-| Tiến trình | localhost trỏ tới |
+| Process | Where localhost points |
 |---|---|
-| Ứng dụng Windows | Loopback của Windows |
-| Shell trong WSL distro | Loopback của network namespace WSL |
-| Tiến trình trong Linux container | Loopback của container |
-| Container khác | Loopback của container đó, trừ khi chia sẻ namespace mạng |
+| Windows application | Windows loopback |
+| Shell in WSL distro | Loopback of the WSL network namespace |
+| Process inside Linux container | Container's loopback |
+| Another container | That container's loopback, unless sharing a network namespace |
 
-WSL 2 có cơ chế mạng riêng và khả năng tích hợp localhost forwarding tùy chế độ mạng và cấu hình. Không nên dựa vào một giả định chung rằng localhost của Windows, WSL và container luôn là cùng một endpoint.
+WSL 2 has its own networking mechanisms and localhost forwarding behavior depending on networking mode and configuration. Do not rely on a blanket assumption that Windows, WSL, and container localhosts are always the same endpoint.
 
-Với container cần gọi dịch vụ Windows host, ưu tiên tên **host.docker.internal** do Docker Desktop cung cấp. Với Windows host cần gọi container, publish port và truy cập qua localhost của Windows là mẫu phổ biến:
+When a container needs to call a Windows host service, prefer the **host.docker.internal** name provided by Docker Desktop. When the Windows host needs to call a container, publishing ports and accessing via Windows localhost is the standard pattern:
 
 ~~~bash
 docker run -d --name web -p 127.0.0.1:8080:80 nginx:alpine
 ~~~
 
-Sau đó trên Windows host:
+Then on the Windows host:
 
 ~~~powershell
 curl http://localhost:8080
 ~~~
 
-Với container cần gọi container khác, đặt chúng vào cùng Docker network hoặc cùng Compose project và dùng service name.
+When a container needs to call another container, place them in the same Docker network or Compose project and use service names.
 
-### 8.1. Dịch vụ chạy trong WSL distro
+### 8.1. Services Running Inside a WSL Distro
 
-Nếu một dịch vụ chạy trong distro WSL, container có thể cần truy cập dịch vụ đó qua địa chỉ mạng mà môi trường Docker Desktop định tuyến được. Tùy cấu hình WSL networking và Docker Desktop, đường đi có thể khác với một dịch vụ chạy trực tiếp trên Windows host.
+If a service runs inside a WSL distro, containers may need to reach it via a network address routable from the Docker Desktop environment. Depending on WSL networking and Docker Desktop configuration, the path may differ from a service running directly on the Windows host.
 
-Khi kết nối thất bại:
+When connections fail:
 
-1. Xác định tiến trình server chạy trên Windows, WSL distro hay container.
-2. Kiểm tra địa chỉ và cổng mà server đang bind.
-3. Từ đúng môi trường client, kiểm tra DNS và route.
-4. Kiểm tra firewall, VPN và chính sách mạng.
-5. Dùng hostname hoặc địa chỉ gateway được hỗ trợ cho đúng môi trường.
-6. Tránh dùng địa chỉ IP WSL cố định trong cấu hình lâu dài vì nó có thể thay đổi sau khi WSL khởi động lại.
+1. Identify whether the server process runs on Windows, a WSL distro, or a container.
+2. Check the address and port the server is binding to.
+3. From the actual client environment, check DNS and routes.
+4. Check firewalls, VPNs, and network policies.
+5. Use a hostname or gateway address supported for that exact environment.
+6. Avoid using a fixed WSL IP address in long-term configuration because it can change after WSL restarts.
 
-Nếu ứng dụng có thể được đóng gói thành container, đưa các service vào cùng Compose network thường giúp địa chỉ và phụ thuộc dễ quản lý hơn.
+If the application can be containerized, placing services on the same Compose network generally makes addressing and dependencies easier to manage.
 
-## 9. Binding address: 127.0.0.1, 0.0.0.0 và địa chỉ container
+## 9. Binding Addresses: 127.0.0.1, 0.0.0.0, and Container Addresses
 
-Địa chỉ bind quyết định interface nào nhận kết nối tới server.
+The bind address determines which interfaces accept connections to the server.
 
-| Địa chỉ bind | Ý nghĩa trong network namespace |
+| Bind address | Meaning within network namespace |
 |---|---|
-| 127.0.0.1 | Chỉ nhận kết nối qua IPv4 loopback của namespace đó |
-| ::1 | Chỉ nhận kết nối qua IPv6 loopback |
-| 0.0.0.0 | Nhận kết nối trên tất cả IPv4 interface phù hợp |
-| IP cụ thể của container | Nhận kết nối tới interface/địa chỉ đó |
-| :: | Bind IPv6 wildcard; hành vi dual-stack tùy cấu hình hệ điều hành |
+| 127.0.0.1 | Accepts connections only via that namespace's IPv4 loopback |
+| ::1 | Accepts connections only via IPv6 loopback |
+| 0.0.0.0 | Accepts connections on all applicable IPv4 interfaces |
+| Specific container IP | Accepts connections to that interface/address |
+| :: | IPv6 wildcard bind; dual-stack behavior depends on OS configuration |
 
-Ví dụ ứng dụng Node.js:
+Example Node.js application:
 
 ~~~javascript
 server.listen(8080, "127.0.0.1");
 ~~~
 
-Chỉ tiến trình trong cùng network namespace có thể kết nối tới loopback đó.
+Only processes in the same network namespace can connect to that loopback.
 
-Để nhận kết nối từ container khác hoặc từ cổng được publish:
+To accept connections from other containers or from published ports:
 
 ~~~javascript
 server.listen(8080, "0.0.0.0");
 ~~~
 
-Ứng dụng lúc này lắng nghe trên các interface IPv4 của container. Cần kết hợp firewall và network policy để kiểm soát nguồn kết nối.
+The application now listens on the container's IPv4 interfaces. Combine this with firewalls and network policies to control connection sources.
 
-### 9.1. Lỗi IPv4 và IPv6
+### 9.1. IPv4 and IPv6 Mismatches
 
-Một số hệ thống phân giải localhost thành cả ::1 và 127.0.0.1. Nếu ứng dụng chỉ bind IPv4 nhưng client thử IPv6 trước, kết nối có thể thất bại dù server đang chạy.
+Some systems resolve localhost to both ::1 and 127.0.0.1. If an application binds only IPv4 while the client tries IPv6 first, connections can fail even though the server is running.
 
-Khi điều tra, hãy kiểm tra cả:
+When investigating, check both:
 
 ~~~bash
 getent hosts localhost
 ss -lnt
 ~~~
 
-Không phải image nào cũng có getent hoặc ss. Có thể dùng công cụ tương đương đã có trong môi trường. Để kiểm tra một endpoint IPv4 cụ thể, thử 127.0.0.1 thay vì localhost; để kiểm tra IPv6, dùng ::1 nếu server có bind IPv6.
+Not every image includes getent or ss. Use equivalent tools available in the environment. To test a specific IPv4 endpoint, try 127.0.0.1 instead of localhost; to test IPv6, use ::1 if the server binds IPv6.
 
-## 10. Các lệnh kiểm tra đường đi mạng
+## 10. Commands to Inspect Network Paths
 
-Khi gặp lỗi localhost, hãy xác định nơi tiến trình chạy trước khi thay đổi cấu hình.
+When encountering localhost errors, identify where processes run before modifying configuration.
 
-### 10.1. Kiểm tra container và port mapping
+### 10.1. Inspect Containers and Port Mappings
 
 ~~~bash
 docker ps
@@ -534,77 +534,77 @@ docker port web-demo
 docker inspect --format '{{json .NetworkSettings.Networks}}' web-demo
 ~~~
 
-Các lệnh này cho biết container có đang chạy, cổng nào được publish và container đang kết nối với network nào.
+These commands show whether the container is running, which ports are published, and which networks the container is connected to.
 
-### 10.2. Kiểm tra tiến trình lắng nghe trong container
+### 10.2. Inspect Listening Processes Inside a Container
 
 ~~~bash
 docker exec web-demo sh -c 'cat /proc/net/tcp'
 ~~~
 
-Nếu image có công cụ ss:
+If the image includes ss:
 
 ~~~bash
 docker exec web-demo ss -lnt
 ~~~
 
-Kiểm tra server bind vào 127.0.0.1, 0.0.0.0 hay địa chỉ cụ thể. Với image tối giản, công cụ chẩn đoán có thể không được cài; không nên thêm hàng loạt công cụ debug vào image production chỉ để kiểm tra tạm thời.
+Verify whether the server binds to 127.0.0.1, 0.0.0.0, or a specific address. Minimal images may lack diagnostic utilities; avoid adding piles of debugging tools to production images just for temporary checks.
 
-### 10.3. Kiểm tra DNS và kết nối container-to-container
+### 10.3. Check DNS and Container-to-Container Connectivity
 
 ~~~bash
 docker network inspect app-net
 ~~~
 
-Có thể chạy một container client tạm trong cùng network:
+You can run a temporary client container on the same network:
 
 ~~~bash
 docker run --rm --network app-net busybox:1.36 nslookup web
 docker run --rm --network app-net busybox:1.36 wget -qO- http://web:80
 ~~~
 
-Nếu DNS không phân giải, kiểm tra hai container có cùng user-defined network hay không và tên service/container/alias có đúng không.
+If DNS fails to resolve, verify both containers share the same user-defined network and that the service/container/alias name is correct.
 
-### 10.4. Kiểm tra container-to-host
+### 10.4. Check Container-to-Host Connectivity
 
-Trong container:
+Inside the container:
 
 ~~~bash
 docker run --rm alpine:3.20 sh -c 'getent hosts host.docker.internal'
 ~~~
 
-Nếu image không có getent, có thể dùng nslookup hoặc công cụ DNS phù hợp. Sau đó thử kết nối đúng cổng host.
+If the image lacks getent, use nslookup or an appropriate DNS utility. Then test connecting to the right host port.
 
-Trên host, kiểm tra dịch vụ có đang lắng nghe:
+On the host, verify the service is listening:
 
 ~~~powershell
 netstat -ano | findstr :9000
 ~~~
 
-Trên Linux host:
+On a Linux host:
 
 ~~~bash
 ss -lntp
 ~~~
 
-Kiểm tra địa chỉ bind, firewall và route. Nếu server chỉ bind vào loopback, container sẽ không truy cập được qua gateway.
+Check the bind address, firewall, and routes. If the server binds only to loopback, containers will not be able to reach it via the gateway.
 
-## 11. Ví dụ tổng hợp: API, database và dịch vụ host
+## 11. Comprehensive Example: API, Database, and Host Service
 
-Giả sử môi trường phát triển có ba thành phần:
+Suppose a development environment has three components:
 
-- API chạy trong container.
-- PostgreSQL chạy trong container khác.
-- Mock payment service chạy trực tiếp trên host ở cổng 9000.
+- An API running in a container.
+- PostgreSQL running in another container.
+- A mock payment service running directly on the host on port 9000.
 
-Thiết kế mạng:
+Network design:
 
 ~~~text
 Windows host
 +------------------------------------------------------+
 | localhost:8080                                       |
 |       |                                              |
-|       +-- Published port --> API container:8080       |
+|       +-- Published port --> API container:8080      |
 |                                                      |
 | Mock payment service:9000                            |
 |       ^                                              |
@@ -629,7 +629,7 @@ Docker network: dev-net
 +-----------------------------+
 ~~~
 
-Compose minh họa:
+Illustrative Compose file:
 
 ~~~yaml
 services:
@@ -654,108 +654,108 @@ services:
       POSTGRES_PASSWORD: dev-password
 ~~~
 
-Trong Docker Desktop, host.docker.internal thường đã được cung cấp; extra_hosts với host-gateway hữu ích cho Docker Engine Linux. Cấu hình cần điều chỉnh theo nền tảng thực tế.
+On Docker Desktop, host.docker.internal is typically already provided; extra_hosts with host-gateway is helpful for Docker Engine Linux. Adjust configuration for the actual platform.
 
-API sử dụng:
+The API uses:
 
-- localhost:8080 để kiểm tra chính API từ bên trong API container.
-- database:5432 để kết nối PostgreSQL.
-- host.docker.internal:9000 để gọi mock payment service trên host.
+- localhost:8080 to test the API itself from inside the API container.
+- database:5432 to connect to PostgreSQL.
+- host.docker.internal:9000 to call the mock payment service on the host.
 
-Trình duyệt Windows sử dụng localhost:8080 để gọi API đã publish. Database không cần publish cổng nếu chỉ API truy cập nó trong network riêng.
+A Windows browser uses localhost:8080 to call the published API. The database does not need a published port if only the API accesses it on the private network.
 
-Mock payment service trên host phải bind vào địa chỉ có thể nhận kết nối từ Docker network và firewall phải cho phép đường kết nối đó. Nếu chỉ bind 127.0.0.1 trên host, URL host.docker.internal có thể phân giải đúng nhưng kết nối vẫn bị từ chối.
+The mock payment service on the host must bind to an address reachable from the Docker network, and the firewall must permit that connection path. If it binds only to 127.0.0.1 on the host, host.docker.internal may resolve properly while the connection is still refused.
 
-## 12. Bảo mật khi publish port và truy cập host
+## 12. Security When Publishing Ports and Accessing the Host
 
-Mở cổng làm thay đổi bề mặt truy cập của dịch vụ. Cần xác định ai thực sự cần kết nối.
+Opening ports changes a service's exposure surface. Determine who actually needs to connect.
 
-Một số nguyên tắc:
+Key principles:
 
-- Chỉ publish port khi cần client ngoài container truy cập.
-- Bind vào 127.0.0.1 của host nếu chỉ cần truy cập cục bộ.
-- Không publish database, cache hoặc admin port ra mạng ngoài nếu không cần.
-- Dùng firewall để giới hạn nguồn truy cập.
-- Không coi host.docker.internal là cơ chế xác thực; dịch vụ host vẫn cần authentication và authorization phù hợp.
-- Không bind mọi dịch vụ debug vào 0.0.0.0 mà không xem xét firewall.
-- Dùng network riêng để giới hạn các container có thể giao tiếp.
-- Không hard-code IP container thay đổi theo vòng đời.
-- Kiểm tra cả IPv4 và IPv6 khi cấu hình bind và firewall.
+- Only publish ports when clients outside the container network need access.
+- Bind to host 127.0.0.1 if only local access is required.
+- Do not publish database, cache, or admin ports to external networks unnecessarily.
+- Use firewalls to restrict source access.
+- Do not treat host.docker.internal as an authentication mechanism; host services still need appropriate authentication and authorization.
+- Do not bind every debug service to 0.0.0.0 without reviewing firewall rules.
+- Use dedicated networks to limit which containers can communicate.
+- Do not hard-code container IPs that change across lifecycles.
+- Check both IPv4 and IPv6 when configuring binds and firewalls.
 
-Port mapping chỉ tạo đường kết nối. Nó không bảo vệ ứng dụng khỏi truy cập trái phép và không thay thế kiểm soát danh tính.
+Port mapping only creates a network path. It does not protect applications from unauthorized access and does not replace identity controls.
 
-## 13. Những nhầm lẫn thường gặp
+## 13. Common Misconceptions
 
-**Dùng localhost trong container để gọi host.** Localhost trỏ tới network namespace của container. Trên Docker Desktop, dùng host.docker.internal cho kết nối tới host.
+**Using localhost inside a container to call the host.** Localhost points to the container's network namespace. On Docker Desktop, use host.docker.internal for host connections.
 
-**Container A gọi localhost để tới container B.** Mỗi container có loopback riêng. Dùng service name hoặc network alias trong mạng chung.
+**Container A calling localhost to reach container B.** Each container has its own loopback. Use service names or network aliases on a shared network.
 
-**Nghĩ rằng EXPOSE tự publish port.** EXPOSE là metadata trong image. Dùng -p hoặc -P để publish port.
+**Thinking EXPOSE automatically publishes ports.** EXPOSE is image metadata. Use -p or -P to publish ports.
 
-**Publish port rồi ứng dụng vẫn không truy cập được.** Ứng dụng có thể chỉ bind vào 127.0.0.1 bên trong container. Kiểm tra và bind vào interface phù hợp như 0.0.0.0 khi cần.
+**Publishing a port yet the application remains unreachable.** The application may bind only to 127.0.0.1 inside the container. Check and bind to an appropriate interface such as 0.0.0.0 when needed.
 
-**Dùng host port giữa hai container.** Container trên cùng network thường kết nối trực tiếp tới service name và container port, ví dụ database:5432.
+**Using host ports between two containers.** Containers on the same network typically connect directly to service names and container ports, e.g., database:5432.
 
-**Dịch vụ host chỉ bind 127.0.0.1 nhưng container gọi host gateway.** Host gateway không phải loopback của host. Dịch vụ cần lắng nghe trên interface mà container có thể truy cập.
+**Host service binding only to 127.0.0.1 while containers call the host gateway.** The host gateway is not the host's loopback. The service must listen on an interface containers can reach.
 
-**Cho rằng Windows, WSL 2 và container dùng chung localhost.** Chúng có thể nằm trong các network namespace và lớp mạng khác nhau. Xác định vị trí server và client trước khi chọn địa chỉ.
+**Assuming Windows, WSL 2, and containers share localhost.** They can reside in different network namespaces and network layers. Identify server and client locations before choosing an address.
 
-**Dùng host network mode như thể giống port publishing.** Host mode chia sẻ network namespace theo khả năng nền tảng; publish port tạo chuyển tiếp vào container có namespace riêng.
+**Treating host network mode as equivalent to port publishing.** Host mode shares the network namespace according to platform support; port publishing forwards traffic into containers that retain separate namespaces.
 
-**Hard-code IP container.** IP có thể thay đổi khi container được tạo lại. Dùng DNS service name trên user-defined network hoặc Compose.
+**Hard-coding container IPs.** IPs can change when containers are recreated. Use DNS service names on user-defined networks or Compose.
 
-## 14. Quy trình xử lý lỗi kết nối localhost
+## 14. Workflow for Troubleshooting Localhost Connectivity Errors
 
-Khi một request không tới được dịch vụ, thực hiện lần lượt:
+When a request fails to reach a service, proceed step by step:
 
-1. **Xác định client:** lệnh được chạy từ Windows host, WSL, container A hay container B?
-2. **Xác định server:** dịch vụ đích chạy trên host, container nào hay môi trường WSL?
-3. **Xác định namespace:** localhost của client thuộc network namespace nào?
-4. **Kiểm tra bind address:** server lắng nghe trên loopback hay interface mạng?
-5. **Chọn địa chỉ đúng:** host publish port, host.docker.internal hoặc service name/container port.
-6. **Kiểm tra DNS và route:** tên có phân giải và có đường tới địa chỉ đích không?
-7. **Kiểm tra port và firewall:** server có lắng nghe đúng cổng, firewall có cho phép không?
-8. **Kiểm tra log:** xác định lỗi là connection refused, timeout, DNS failure hay lỗi ứng dụng.
-9. **Kiểm tra lại sau khi container được tạo lại:** bảo đảm cấu hình dùng tên dịch vụ ổn định thay vì IP tạm thời.
+1. **Identify the client:** Is the command run from the Windows host, WSL, container A, or container B?
+2. **Identify the server:** Does the target service run on the host, a specific container, or a WSL environment?
+3. **Identify the namespace:** Which network namespace does the client's localhost belong to?
+4. **Check the bind address:** Is the server listening on loopback or a network interface?
+5. **Choose the right address:** Host published port, host.docker.internal, or service name/container port.
+6. **Check DNS and routes:** Does the name resolve and is there a route to the destination address?
+7. **Check port and firewall:** Is the server listening on the right port, and does the firewall permit it?
+8. **Check logs:** Determine whether the error is connection refused, timeout, DNS failure, or an application error.
+9. **Re-verify after container recreation:** Ensure configuration uses stable service names rather than ephemeral IPs.
 
-Phân biệt các lỗi thường gặp:
+Distinguishing common errors:
 
-| Lỗi | Khả năng nguyên nhân |
+| Error | Likely cause |
 |---|---|
-| Connection refused | Địa chỉ tới được nhưng không có server lắng nghe hoặc firewall chủ động từ chối |
-| Timeout | Route, firewall, server quá tải hoặc gói tin không nhận được phản hồi |
-| Name resolution failure | DNS hoặc hostname không tồn tại trong network hiện tại |
-| HTTP 404/500 | Kết nối TCP đã tới ứng dụng; vấn đề nằm ở route hoặc xử lý ứng dụng |
-| Chỉ host truy cập được | Container chưa publish/định tuyến đúng hoặc server bind sai interface |
-| Chỉ một container truy cập được | Các container không cùng network hoặc DNS/alias khác nhau |
+| Connection refused | Address is reachable, but no server is listening or a firewall actively rejects |
+| Timeout | Routing, firewall, overloaded server, or packets receive no reply |
+| Name resolution failure | DNS or hostname does not exist in the current network |
+| HTTP 404/500 | TCP connection reached the application; issue lies in routing or application handling |
+| Only host can access | Container port not properly published/routed or server bound to wrong interface |
+| Only one container can access | Containers are not on the same network or DNS/aliases differ |
 
-## 15. Bài thực hành: xác định localhost thuộc về ai
+## 15. Hands-On Lab: Determining Whose Localhost It Is
 
-Bài thực hành sử dụng hai container và một dịch vụ trên host để quan sát ranh giới mạng. Cần có Docker Engine hoặc Docker Desktop đang chạy.
+This lab uses two containers and a host service to observe network boundaries. Requires a running Docker Engine or Docker Desktop.
 
-### 15.1. Chạy server trong container
+### 15.1. Run a Server in a Container
 
 ~~~bash
 docker run -d --name web-one -p 127.0.0.1:8080:80 nginx:alpine
 ~~~
 
-Trên host, truy cập:
+On the host, access:
 
 ~~~bash
 curl http://127.0.0.1:8080
 ~~~
 
-Kết quả mong đợi là trang phản hồi từ Nginx. Đây là kết nối tới loopback host, sau đó Docker chuyển tiếp tới container.
+The expected result is the response page from Nginx. This connects to the host loopback, which Docker then forwards to the container.
 
-### 15.2. Gọi localhost từ container khác
+### 15.2. Call Localhost from Another Container
 
 ~~~bash
 docker run --rm alpine:3.20 sh -c 'wget -T 2 -qO- http://127.0.0.1:8080'
 ~~~
 
-Lệnh này không truy cập web-one. Nó gọi loopback của container tạm và thường thất bại vì không có server ở cổng đó.
+This command does not reach web-one. It calls the temporary container's own loopback and typically fails because there is no server on that port.
 
-### 15.3. Tạo network và dùng DNS service
+### 15.3. Create a Network and Use Service DNS
 
 ~~~bash
 docker network create lab-net
@@ -771,17 +771,17 @@ docker run --rm \
   wget -qO- http://web-two:80
 ~~~
 
-Client truy cập được Nginx qua tên web-two vì hai container cùng user-defined network.
+The client reaches Nginx via the name web-two because both containers share the user-defined network.
 
-### 15.4. Gọi dịch vụ host
+### 15.4. Call a Host Service
 
-Khởi chạy một HTTP server trên host ở cổng 9000, bảo đảm server bind vào interface có thể truy cập từ Docker. Sau đó chạy:
+Start an HTTP server on the host on port 9000, ensuring the server binds to an interface accessible from Docker. Then run:
 
 ~~~bash
 docker run --rm alpine:3.20 sh -c 'wget -T 3 -qO- http://host.docker.internal:9000'
 ~~~
 
-Nếu dùng Docker Engine Linux và tên chưa được phân giải:
+If using Docker Engine Linux and the name does not resolve yet:
 
 ~~~bash
 docker run --rm \
@@ -790,33 +790,33 @@ docker run --rm \
   sh -c 'wget -T 3 -qO- http://host.docker.internal:9000'
 ~~~
 
-Quan sát khác biệt giữa địa chỉ localhost và host.docker.internal.
+Observe the difference between localhost and host.docker.internal.
 
-### 15.5. Dọn tài nguyên thử nghiệm
+### 15.5. Clean Up Test Resources
 
 ~~~bash
 docker rm -f web-one web-two
 docker network rm lab-net
 ~~~
 
-## 16. Checklist lựa chọn địa chỉ
+## 16. Address Selection Checklist
 
-- [ ] Đã xác định tiến trình client chạy trên host, WSL hay container.
-- [ ] Đã xác định tiến trình server nằm ở đâu.
-- [ ] Không dùng localhost của container để gọi dịch vụ host.
-- [ ] Không dùng localhost của container A để gọi container B.
-- [ ] Host truy cập container qua port đã publish.
-- [ ] Container truy cập host qua host.docker.internal hoặc gateway phù hợp.
-- [ ] Container-to-container dùng service name hoặc network alias.
-- [ ] Các service cần giao tiếp đã tham gia cùng user-defined network hoặc Compose network.
-- [ ] Server bind vào interface phù hợp, không chỉ loopback khi cần nhận kết nối bên ngoài namespace.
-- [ ] Cổng được chọn đúng: host port cho client host, container port cho client cùng network.
-- [ ] Firewall và phạm vi publish port đã được kiểm tra.
-- [ ] Cấu hình không phụ thuộc IP container tạm thời.
-- [ ] Đã kiểm tra riêng hành vi trên Windows, WSL 2 và Docker Desktop nếu môi trường sử dụng các lớp này.
+- [ ] Identified whether the client process runs on the host, WSL, or a container.
+- [ ] Identified where the server process resides.
+- [ ] Not using a container's localhost to call a host service.
+- [ ] Not using container A's localhost to call container B.
+- [ ] Host accesses containers via published ports.
+- [ ] Containers access the host via host.docker.internal or the appropriate gateway.
+- [ ] Container-to-container calls use service names or network aliases.
+- [ ] Services that need to communicate share the same user-defined network or Compose network.
+- [ ] Server binds to an appropriate interface, not solely loopback when expecting external-namespace connections.
+- [ ] Ports are chosen correctly: host port for host clients, container port for same-network clients.
+- [ ] Firewalls and port publishing scope have been checked.
+- [ ] Configuration does not rely on ephemeral container IPs.
+- [ ] Behavior on Windows, WSL 2, and Docker Desktop has been verified separately if those layers are used.
 
-## 17. Kết luận
+## 17. Conclusion
 
-Localhost luôn trỏ tới loopback của network namespace hiện tại. Host, mỗi container và môi trường WSL có thể có loopback riêng, vì vậy cùng một địa chỉ 127.0.0.1 không nhất thiết dẫn tới cùng một dịch vụ. Đây là nguyên nhân cốt lõi của nhiều lỗi kết nối khi phát triển ứng dụng container.
+Localhost always points to the loopback of the current network namespace. The host, each container, and the WSL environment can each have separate loopbacks, so the same 127.0.0.1 address does not necessarily lead to the same service. This is the root cause of many connectivity errors during containerized application development.
 
-Hãy chọn địa chỉ theo vị trí của client và server: host truy cập container qua port publishing; container truy cập host qua host.docker.internal hoặc gateway phù hợp; các container giao tiếp qua service name trên network chung. Kiểm tra thêm bind address, cổng, DNS, route và firewall. Khi nắm được các ranh giới này, nhóm có thể thiết kế mạng container rõ ràng, giảm lỗi cấu hình và giới hạn bề mặt truy cập trong môi trường phát triển lẫn triển khai.
+Select addresses based on client and server locations: the host reaches containers via port publishing; containers reach the host via host.docker.internal or an appropriate gateway; containers communicate with each other via service names on a shared network. Also check bind addresses, ports, DNS, routes, and firewalls. Mastering these boundaries helps teams design clear container networks, reduce misconfiguration, and limit the exposure surface in both development and deployment environments.

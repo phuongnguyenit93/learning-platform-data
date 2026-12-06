@@ -1,68 +1,68 @@
-# Theo dõi tỷ lệ lỗi, độ trễ, lưu lượng và mức bão hòa
+# Tracking Error Rate, Latency, Traffic, and Saturation
 
-Một dịch vụ có thể vẫn trả lời request nhưng chất lượng phục vụ đã suy giảm: lỗi tăng ở một endpoint, p95 latency kéo dài, traffic tăng vượt capacity hoặc CPU, memory, connection pool và queue gần chạm giới hạn. Nếu chỉ nhìn trạng thái Pod Ready hoặc một metric tổng, đội vận hành có thể phát hiện sự cố quá muộn hoặc không biết nguyên nhân nằm ở ứng dụng, hạ tầng hay dependency.
+A service can still respond to requests while its quality of service has degraded: errors spike on an endpoint, p95 latency stretches out, traffic exceeds capacity, or CPU, memory, connection pools, and queues approach their limits. Looking only at Pod Ready status or a single aggregate metric can cause operations teams to detect incidents too late or miss whether the root cause lies in the application, infrastructure, or a dependency.
 
-Bốn tín hiệu vàng (golden signals) — **tỷ lệ lỗi (errors), độ trễ (latency), lưu lượng (traffic) và mức bão hòa (saturation)** — giúp quan sát sức khỏe của dịch vụ theo góc nhìn người dùng và khả năng chịu tải. Bài học này thuộc chương **Quan sát và phân tích** của DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY, module so sánh Recreate, Rolling Update, Blue-Green và Canary theo downtime, tài nguyên và mức rủi ro. Người học sẽ định nghĩa và đo bốn tín hiệu, xây dashboard/alert, diễn giải metric trong Kubernetes và dùng chúng làm gate khi rollout hoặc rollback.
+The four golden signals — **errors, latency, traffic, and saturation** — provide visibility into service health from both the user perspective and load-handling capacity. This lesson belongs to the **Observability and Analysis** chapter of DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY, the module comparing Recreate, Rolling Update, Blue-Green, and Canary by downtime, resources, and risk. Learners will define and measure the four signals, build dashboards/alerts, interpret metrics in Kubernetes, and use them as gates during rollout or rollback.
 
-## 1. Bốn tín hiệu vàng trả lời bốn câu hỏi
+## 1. The Four Golden Signals Answer Four Questions
 
-| Tín hiệu | Câu hỏi | Ví dụ metric | Dấu hiệu bất thường |
+| Signal | Question | Example metrics | Anomaly signs |
 | --- | --- | --- | --- |
-| Errors | Bao nhiêu request hoặc tác vụ thất bại? | HTTP 5xx rate, failed job ratio, timeout rate | Error rate tăng, lỗi tập trung ở một route hoặc release |
-| Latency | Mất bao lâu để hoàn thành request? | p50/p95/p99 request duration | p95/p99 tăng dù trung bình vẫn thấp |
-| Traffic | Có bao nhiêu công việc đi vào hệ thống? | Requests/second, messages/second, bytes/second | Burst, thay đổi traffic mix hoặc request size tăng |
-| Saturation | Tài nguyên hoặc dependency còn bao nhiêu khả năng tiếp nhận tải? | CPU, memory, disk I/O, connection pool, queue depth | Resource gần giới hạn, throttling, backlog và thời gian chờ tăng |
+| Errors | How many requests or tasks are failing? | HTTP 5xx rate, failed job ratio, timeout rate | Error rate rises, errors cluster on a route or release |
+| Latency | How long does it take to complete a request? | p50/p95/p99 request duration | p95/p99 rises even while average stays low |
+| Traffic | How much demand is entering the system? | Requests/second, messages/second, bytes/second | Bursts, traffic mix shifts, or larger request sizes |
+| Saturation | How much capacity remains on resources or dependencies? | CPU, memory, disk I/O, connection pool, queue depth | Resources near limits, throttling, rising backlog and wait times |
 
-Các tín hiệu có quan hệ với nhau. Traffic tăng có thể làm saturation tăng; saturation tăng thường kéo latency lên; khi timeout hoặc queue hết capacity, errors tăng. Nhưng không phải lúc nào chúng cũng xuất hiện theo thứ tự đó. Một bug logic có thể làm error rate tăng khi CPU thấp; một dependency chậm có thể làm latency tăng trong khi traffic không đổi.
+The signals are interrelated. Higher traffic can raise saturation; higher saturation typically pushes latency up; when timeouts occur or queues fill up, errors climb. However, they do not always appear in that sequence. A logic bug can increase error rate at low CPU; a slow dependency can raise latency while traffic remains flat.
 
 ~~~text
-Traffic tăng / workload thay đổi
+Traffic increases / workload shifts
               |
               v
-     Saturation tăng dần
+     Saturation builds up
               |
               v
-      Latency tăng cao
+      Latency climbs high
               |
               v
-       Timeout / Errors
+        Timeouts / Errors
               |
               v
-       SLO bị ảnh hưởng
+        SLO is impacted
 ~~~
 
-Sơ đồ mô tả một chuỗi thường gặp khi thiếu capacity. Trong sự cố thực tế, hãy dùng metric, log và trace để xác định quan hệ nhân quả; đừng mặc định mọi lỗi đều do thiếu tài nguyên.
+This diagram illustrates a common capacity-shortage chain. In real incidents, use metrics, logs, and traces to establish causality; never assume every error stems from resource exhaustion.
 
-## 2. Định nghĩa metric trước khi xây dashboard
+## 2. Define Metrics Before Building Dashboards
 
-Metric chỉ có ý nghĩa khi biết chính xác nó đếm gì, mẫu số là gì, được tổng hợp theo khoảng thời gian nào và có bao gồm retry/health check hay không.
+A metric is meaningful only when you know exactly what it counts, what the denominator is, over what time window it is aggregated, and whether retries/health checks are included.
 
-Một service HTTP nên xác định tối thiểu:
+An HTTP service should define at minimum:
 
-- Request được tính tại đâu: gateway, ingress, application handler hay downstream client?
-- Request nào nằm trong mẫu số: tất cả request, chỉ request nghiệp vụ, hay request đủ điều kiện?
-- Request bị client hủy có tính là lỗi không?
-- 4xx do người dùng gửi sai có được tính vào service error budget không?
-- Timeout ở gateway nhưng backend vẫn tiếp tục xử lý được ghi nhận thế nào?
-- Retry được đếm thành request riêng hay gắn với operation gốc?
-- Health check, synthetic probe và internal traffic có được tách khỏi traffic người dùng không?
+- Where requests are counted: gateway, ingress, application handler, or downstream client?
+- Which requests are in the denominator: all requests, business requests only, or eligible requests?
+- Are client-canceled requests counted as errors?
+- Are 4xx errors from invalid user input counted against the service error budget?
+- How is a request recorded when the gateway times out (504) while the backend finishes processing?
+- Are retries counted as separate requests or grouped with the logical operation?
+- Are health checks, synthetic probes, and internal traffic separated from user traffic?
 
-Ví dụ, gateway có thể ghi nhận một request thành 504 do timeout, trong khi backend vẫn xử lý xong sau đó. Nếu application chỉ đếm response cuối cùng là 200, hai góc nhìn sẽ khác nhau. Nên đo cả trải nghiệm tại edge và kết quả xử lý bên trong, rồi liên kết bằng trace/correlation ID.
+For example, the gateway may record a request as 504 due to timeout while the backend completes processing later. If the application only counts its final 200 response, the two views diverge. Measure both edge experience and internal processing outcomes, then correlate them via trace/correlation IDs.
 
-### Counter, gauge và histogram
+### Counter, Gauge, and Histogram
 
-| Kiểu metric | Ý nghĩa | Ví dụ | Cách phân tích |
+| Metric type | Meaning | Examples | Analysis method |
 | --- | --- | --- | --- |
-| Counter | Chỉ tăng trong vòng đời process, có thể reset khi restart | Tổng request, tổng lỗi, tổng retry | Dùng rate/increase theo cửa sổ thời gian |
-| Gauge | Giá trị tại thời điểm hiện tại, có thể tăng/giảm | CPU usage, memory, queue depth, active connections | Xem current value, trend, max/min và thời gian gần ngưỡng |
-| Histogram | Phân phối quan sát được theo bucket và tổng/count | Request duration, processing duration | Tính percentile/quantile hoặc tỷ lệ vượt ngưỡng |
-| Summary | Client-side quantile và count/sum tùy thư viện | Latency quantile cục bộ | Khó tổng hợp quantile chính xác giữa nhiều instance; ưu tiên histogram khi cần aggregate |
+| Counter | Only increases during process lifetime, may reset on restart | Total requests, total errors, total retries | Use rate/increase over a time window |
+| Gauge | Value at a point in time, can rise or fall | CPU usage, memory, queue depth, active connections | Inspect current value, trend, min/max, and time near threshold |
+| Histogram | Distribution of observations across buckets plus sum/count | Request duration, processing duration | Compute percentiles/quantiles or share exceeding threshold |
+| Summary | Client-side quantiles plus count/sum depending on library | Local latency quantiles | Hard to aggregate quantiles accurately across instances; prefer histogram when aggregating |
 
-Không áp dụng rate() cho gauge như queue depth hoặc memory usage. Không cộng trực tiếp percentile đã tính riêng từng Pod để suy ra percentile toàn service. Với histogram, tổng hợp bucket trước rồi mới tính quantile.
+Do not apply `rate()` to gauges like queue depth or memory usage. Do not directly average or sum per-Pod percentiles to derive a service-wide percentile. With histograms, aggregate buckets first and then compute quantiles.
 
-## 3. Errors — tỷ lệ lỗi và cách phân loại
+## 3. Errors — Error Rate and Classification
 
-Error rate thường là số request lỗi chia cho tổng request trong cùng cửa sổ:
+Error rate is typically failed requests divided by total requests in the same window:
 
 $$
 \text{Error rate} =
@@ -70,56 +70,56 @@ $$
 \times 100\%
 $$
 
-Ví dụ, trong 5 phút có 20.000 request và 100 request thất bại; error rate là 0,5%. Cần ghi rõ “failed” được định nghĩa thế nào. Một API có thể coi 5xx và timeout là lỗi dịch vụ; 4xx như validation error có thể là hành vi nghiệp vụ bình thường, nhưng 401/403 tăng đột biến sau deploy có thể chỉ ra lỗi auth/config.
+For example, if 5 minutes see 20,000 requests and 100 fail, the error rate is 0.5%. State clearly how "failed" is defined. An API may treat 5xx and timeouts as service errors; 4xx validation errors may be normal business behavior, whereas a sudden jump in 401/403 after a deploy may indicate an auth/config bug.
 
-### Phân loại lỗi hữu ích
+### Useful Error Categories
 
-| Nhóm | Ví dụ | Cách diễn giải |
+| Category | Examples | Interpretation |
 | --- | --- | --- |
-| Server errors | HTTP 500, 502, 503, 504 | Service hoặc dependency không xử lý được request |
-| Client/business errors | HTTP 400, 404, 409, 422 | Có thể là request không hợp lệ hoặc kết quả nghiệp vụ dự kiến |
-| Authentication/authorization | HTTP 401, 403 | Token, policy, identity hoặc cấu hình quyền có thể thay đổi |
-| Timeout | Gateway timeout, DB timeout, client timeout | Cần xác định timeout xảy ra ở lớp nào và request còn chạy không |
-| Dependency errors | DB connection failure, downstream 5xx, broker unavailable | Lỗi có thể lan truyền qua service |
-| Background job failures | Job failed, retry, dead-letter | Không nhất thiết xuất hiện trong HTTP error rate |
+| Server errors | HTTP 500, 502, 503, 504 | Service or dependency failed to handle request |
+| Client/business errors | HTTP 400, 404, 409, 422 | May be invalid requests or expected business outcomes |
+| Authentication/authorization | HTTP 401, 403 | Token, policy, identity, or permission config may have changed |
+| Timeouts | Gateway timeout, DB timeout, client timeout | Identify which layer timed out and whether the request kept running |
+| Dependency errors | DB connection failure, downstream 5xx, broker unavailable | Failures may propagate across services |
+| Background job failures | Job failed, retry, dead-letter | May not show up in HTTP error rates |
 
-Không gộp mọi 4xx vào error budget nếu người dùng có thể gửi dữ liệu không hợp lệ bình thường. Nhưng cũng không loại toàn bộ 4xx: ví dụ 401 tăng sau khi rotate key có thể là regression nghiêm trọng. Phân loại theo semantics endpoint và SLO.
+Do not lump all 4xx responses into the error budget if users normally send invalid input. Conversely, do not exclude all 4xx: a surge in 401 after key rotation can be a critical regression. Classify according to endpoint semantics and SLOs.
 
-### Tỷ lệ lỗi cần đi cùng số lượng tuyệt đối
+### Error Rate Must Accompany Absolute Counts
 
-Error rate 50% trên 2 request có thể chỉ là một lỗi thử nghiệm; error rate 0,1% trên 10 triệu request có thể là hàng nghìn người dùng bị ảnh hưởng. Dashboard nên hiển thị cả tỷ lệ, số lỗi và traffic mẫu số.
+A 50% error rate across 2 requests may just be a single test failure; a 0.1% error rate across 10 million requests impacts thousands of users. Dashboards should display rate, error count, and traffic denominator together.
 
-Với traffic thấp, dùng cửa sổ quan sát dài hơn hoặc ngưỡng số lượng tối thiểu để tránh alert do một request đơn lẻ. Với giao dịch trọng yếu như thanh toán, ngay cả một lỗi có thể cần cảnh báo nghiệp vụ riêng.
+Under low traffic, use longer observation windows or minimum volume thresholds to avoid alerts triggered by a single request. For critical transactions like payments, even a single error may warrant a dedicated business alert.
 
-## 4. Latency — đo độ trễ đúng cách
+## 4. Latency — Measuring Response Time Properly
 
-Latency là thời gian từ một mốc bắt đầu tới mốc kết thúc đã định nghĩa. Có thể đo:
+Latency is the time from a defined start point to a defined end point. You can measure:
 
-- End-to-end latency từ lúc gateway nhận request tới khi trả response.
-- Application handler duration từ lúc vào handler tới lúc trả kết quả.
-- Dependency latency cho database, Redis hoặc service được gọi.
-- Queue wait time và processing duration cho tác vụ nền.
-- Time-to-first-byte hoặc thời gian tải nội dung ở phía client nếu trải nghiệm cần đo ở browser/mobile.
+- End-to-end latency from when the gateway receives a request to when it returns a response.
+- Application handler duration from entering the handler to returning the result.
+- Dependency latency for database, Redis, or called services.
+- Queue wait time and processing duration for background jobs.
+- Time-to-first-byte or content load time on the client if experience must be measured in browser/mobile.
 
-Phải thống nhất ranh giới đo. Gateway latency bao gồm network và một số bước middleware; handler latency có thể không bao gồm thời gian chờ ở ingress hoặc load balancer.
+Measurement boundaries must be standardized. Gateway latency includes network and some middleware steps; handler latency may exclude ingress or load balancer queuing.
 
-### Vì sao cần percentile?
+### Why Percentiles Matter
 
-Trung bình (average) có thể che khuất nhóm request chậm. Giả sử 99 request hoàn tất trong 100 ms và một request mất 10 giây; trung bình khoảng 199 ms, nhưng một người dùng đã phải chờ 10 giây. Percentile thể hiện phần đuôi của phân phối:
+Averages hide slow request clusters. Suppose 99 requests finish in 100 ms and one request takes 10 seconds; the average is around 199 ms, yet one user waited 10 seconds. Percentiles reveal the tail of the distribution:
 
-| Chỉ số | Cách hiểu |
+| Metric | Meaning |
 | --- | --- |
-| p50 | 50% request hoàn tất trong thời gian này hoặc nhanh hơn; gần với trải nghiệm điển hình |
-| p90 | 90% request hoàn tất trong thời gian này hoặc nhanh hơn |
-| p95 | 95% request hoàn tất trong thời gian này hoặc nhanh hơn; thường hữu ích cho SLO |
-| p99 | 99% request hoàn tất trong thời gian này hoặc nhanh hơn; phản ánh tail latency |
-| Max | Request chậm nhất trong tập quan sát; nhạy với outlier và kích thước mẫu |
+| p50 | 50% of requests finish within this time or faster; close to typical experience |
+| p90 | 90% of requests finish within this time or faster |
+| p95 | 95% of requests finish within this time or faster; commonly useful for SLOs |
+| p99 | 99% of requests finish within this time or faster; reflects tail latency |
+| Max | Slowest request in the observation set; sensitive to outliers and sample size |
 
-Không có percentile nào luôn đúng cho mọi sản phẩm. p95 phù hợp với nhiều API tương tác; p99 có thể quan trọng với luồng thanh toán hoặc dependency chain; batch job cần đo thời gian hoàn tất toàn job. Định nghĩa mục tiêu theo trải nghiệm và cam kết dịch vụ.
+No single percentile fits every product. p95 suits many interactive APIs; p99 may matter for payment flows or dependency chains; batch jobs require total job completion time. Define targets based on user experience and service commitments.
 
-### Histogram và quantile
+### Histograms and Quantiles
 
-Với Prometheus histogram, metric duration thường có các chuỗi bucket, sum và count. Ví dụ:
+With Prometheus histograms, duration metrics typically expose bucket, sum, and count series. Example:
 
 ~~~promql
 histogram_quantile(
@@ -130,160 +130,160 @@ histogram_quantile(
 )
 ~~~
 
-Biểu thức minh họa p95 trên toàn bộ service. Metric name và label cần thay theo instrumentation thực tế. Histogram bucket phải đủ chi tiết quanh ngưỡng SLO; nếu bucket quá thưa, percentile chỉ là ước lượng thô.
+This expression illustrates service-wide p95. Metric names and labels must match actual instrumentation. Histogram buckets must have sufficient granularity around the SLO threshold; overly coarse buckets yield rough percentile estimates.
 
-Không lấy trung bình p95 của từng Pod. Hãy cộng bucket theo label cần giữ rồi tính quantile trên histogram đã tổng hợp.
+Do not average per-Pod p95 values. Sum buckets across the labels you want to keep, then compute the quantile on the aggregated histogram.
 
-## 5. Traffic — đo lượng tải và cấu trúc tải
+## 5. Traffic — Measuring Load Volume and Mix
 
-Traffic không chỉ là requests per second (RPS). Một request đơn giản đọc cache có thể rẻ hơn rất nhiều so với request tạo đơn hàng gọi nhiều dependency.
+Traffic is not merely requests per second (RPS). A simple cache-read request is far cheaper than an order-creation request calling multiple dependencies.
 
-Các góc nhìn traffic:
+Perspectives on traffic:
 
-- Request rate theo service, route, method và status class.
-- Throughput theo byte/giây và response size.
-- Số request đồng thời và số kết nối đang mở.
-- Message publish/consume rate của queue.
-- Batch size, job arrival rate và số workflow bắt đầu.
-- Traffic theo tenant group, region, client type hoặc release cohort.
-- Tỷ lệ cache hit/miss và tỷ lệ request cần gọi downstream.
+- Request rate by service, route, method, and status class.
+- Throughput in bytes/second and response size.
+- Concurrent requests and open connections.
+- Queue message publish/consume rates.
+- Batch size, job arrival rate, and workflow starts.
+- Traffic by tenant group, region, client type, or release cohort.
+- Cache hit/miss ratio and rate of requests calling downstream services.
 
-### Traffic mix quan trọng hơn một con số tổng
+### Traffic Mix Matters More Than a Single Total
 
-Nếu tổng RPS không đổi nhưng tỷ lệ request tạo báo cáo tăng từ 5% lên 40%, CPU và database có thể tăng mạnh. Dashboard nên tách các route hoặc workload class quan trọng, nhưng giới hạn số label để tránh cardinality cao.
+If total RPS stays constant while report-generation requests jump from 5% to 40%, CPU and database load can surge. Dashboards should separate critical routes or workload classes while keeping label counts bounded to avoid high cardinality.
 
-| Workload class | Metric tải | Lý do tách |
+| Workload class | Load metrics | Reason to separate |
 | --- | --- | --- |
-| Read API | RPS, cache hit ratio, response bytes | Chủ yếu tiêu thụ CPU/DB read/cache |
-| Write API | RPS, transaction rate, conflict/retry | Tác động tới lock, WAL và consistency |
-| Search/report | Concurrent queries, duration, bytes scanned | Có thể tiêu thụ nhiều CPU/I/O hơn request thông thường |
-| Background worker | Jobs received/completed, processing rate | Backlog và thời gian hoàn tất ảnh hưởng SLA khác |
-| External callback | Requests, retry, signature failures | Có thể tạo burst từ đối tác và cần rate limit riêng |
+| Read API | RPS, cache hit ratio, response bytes | Primarily consumes CPU/DB read/cache |
+| Write API | RPS, transaction rate, conflicts/retries | Impacts locks, WAL, and consistency |
+| Search/report | Concurrent queries, duration, bytes scanned | Can consume much more CPU/I/O than typical requests |
+| Background worker | Jobs received/completed, processing rate | Backlog and completion time affect separate SLAs |
+| External callback | Requests, retries, signature failures | Can create partner bursts requiring separate rate limits |
 
-### So sánh traffic qua thời gian
+### Comparing Traffic Over Time
 
-Luôn so sánh với baseline cùng thời điểm/ngữ cảnh nếu traffic có tính chu kỳ. Ví dụ giờ cao điểm ngày thường khác ban đêm; ngày chạy payroll khác ngày bình thường. Dùng rate theo cửa sổ 1–5 phút cho dashboard vận hành và thêm cửa sổ dài hơn để nhìn xu hướng.
+Always compare against baselines from equivalent times/contexts when traffic is periodic. Weekday peak hours differ from overnight; payroll days differ from normal days. Use 1–5 minute rate windows for operational dashboards and longer windows for trend analysis.
 
-Không kết luận release gây lỗi chỉ vì traffic tăng đồng thời. Cần chuẩn hóa theo request mix, region, tenant cohort hoặc so sánh stable/candidate dưới tải tương đương.
+Do not conclude a release caused errors solely because traffic rose concurrently. Normalize by request mix, region, tenant cohort, or compare stable/candidate under equivalent load.
 
-## 6. Saturation — mức bão hòa của tài nguyên và dependency
+## 6. Saturation — Resource and Dependency Exhaustion
 
-Saturation cho biết một tài nguyên đang tiến gần giới hạn hoặc công việc phải chờ để được phục vụ. CPU 70% chưa chắc là bão hòa; nhưng CPU throttling cao, run queue dài và latency tăng có thể cho thấy container bị giới hạn CPU. Memory 80% có thể bình thường; memory tăng liên tục, GC pause và OOMKilled mới là dấu hiệu đáng chú ý.
+Saturation indicates how close a resource is to its limit or how much work is queuing for service. 70% CPU is not necessarily saturated; however, high CPU throttling, long run queues, and rising latency indicate the container is CPU-constrained. 80% memory may be normal; steadily climbing memory, GC pauses, and OOMKilled events are warning signs.
 
-### Các loại saturation
+### Types of Saturation
 
-| Tài nguyên | Metric cần xem | Dấu hiệu bão hòa |
+| Resource | Metrics to inspect | Saturation signs |
 | --- | --- | --- |
-| CPU | Usage, throttling, run queue, load | Throttling tăng, CPU gần limit, request chờ xử lý |
-| Memory | Working set, RSS, heap, GC, OOM | Memory tăng liên tục, GC pause, OOMKilled/eviction |
-| Disk/storage | IOPS, throughput, latency, queue depth, free space | I/O wait, disk latency tăng, dung lượng gần đầy |
-| Network | Throughput, packet drop, retransmit, connection errors | Băng thông hoặc connection limit chạm ngưỡng |
-| Database | Active connections, pool wait, lock wait, query latency, replication lag | Pool exhaustion, lock contention, query chậm |
-| Cache | Connections, ops/sec, memory, evictions, hit ratio | Eviction tăng, latency hoặc cache miss tăng |
-| Thread/worker pool | Active threads, pending tasks, queue length | Hết worker, task wait và timeout tăng |
-| Message broker | Queue depth, consumer lag, in-flight, oldest age | Consumer không theo kịp producer |
-| External API | Concurrency, rate limit, timeout, retry | 429/5xx tăng hoặc giới hạn quota bị chạm |
+| CPU | Usage, throttling, run queue, load | Rising throttling, CPU near limit, requests waiting |
+| Memory | Working set, RSS, heap, GC, OOM | Steadily growing memory, GC pauses, OOMKilled/eviction |
+| Disk/storage | IOPS, throughput, latency, queue depth, free space | High I/O wait, rising disk latency, space nearly full |
+| Network | Throughput, packet drops, retransmits, connection errors | Bandwidth or connection limits reached |
+| Database | Active connections, pool wait, lock wait, query latency, replication lag | Pool exhaustion, lock contention, slow queries |
+| Cache | Connections, ops/sec, memory, evictions, hit ratio | Rising evictions, higher latency or cache misses |
+| Thread/worker pool | Active threads, pending tasks, queue length | Worker exhaustion, rising task wait and timeouts |
+| Message broker | Queue depth, consumer lag, in-flight, oldest age | Consumers falling behind producers |
+| External API | Concurrency, rate limits, timeouts, retries | Rising 429/5xx or quota limits hit |
 
-Saturation thường cần nhìn cả utilization và waiting. Một queue chờ dài là dấu hiệu tài nguyên không đáp ứng đủ tốc độ đến; một connection pool đầy cùng thời gian acquire tăng cho biết request phải chờ dù CPU có thể còn thấp.
+Saturation usually requires looking at both utilization and waiting. A long wait queue indicates the resource cannot keep up with arrival rate; a full connection pool with rising acquire latency shows requests are waiting even when CPU looks low.
 
-### CPU throttling trong Kubernetes
+### CPU Throttling in Kubernetes
 
-Container CPU limit có thể khiến process bị throttled dù node còn CPU tổng. Theo dõi CPU usage cùng throttled periods/time. Nếu CPU usage thấp nhưng request latency cao, kiểm tra throttling, thread pool, lock và dependency thay vì chỉ tăng replica.
+Container CPU limits can throttle processes even when the node still has spare total CPU. Track CPU usage alongside throttled periods/time. If CPU usage looks low while request latency is high, inspect throttling, thread pools, locks, and dependencies rather than blindly adding replicas.
 
-### Memory và OOM
+### Memory and OOM
 
-Memory gần limit có thể kích hoạt OOM kill hoặc eviction. Quan sát working set, heap/GC, restart reason và memory growth theo thời gian. Nếu memory tăng theo số request hoặc số object được giữ, scale-out có thể làm tổng memory cluster tăng nhưng không sửa leak trong mỗi Pod.
+Memory near the limit can trigger OOM kills or evictions. Watch working set, heap/GC, restart reasons, and memory growth over time. If memory grows with request count or retained objects, scaling out increases total cluster memory without fixing the per-Pod leak.
 
-## 7. RED và USE — hai cách tổ chức quan sát
+## 7. RED and USE — Two Ways to Structure Observability
 
-RED và USE là hai khung bổ sung cho bốn tín hiệu vàng:
+RED and USE are two frameworks complementing the four golden signals:
 
-- **RED** cho service/request: Rate, Errors, Duration.
-- **USE** cho resource: Utilization, Saturation, Errors.
+- **RED** for services/requests: Rate, Errors, Duration.
+- **USE** for resources: Utilization, Saturation, Errors.
 
-| Khung | Thành phần | Câu hỏi |
+| Framework | Component | Question |
 | --- | --- | --- |
-| RED | Rate | Service đang nhận bao nhiêu request? |
-| RED | Errors | Bao nhiêu request thất bại? |
-| RED | Duration | Request mất bao lâu? |
-| USE | Utilization | Tài nguyên đang được dùng bao nhiêu phần trăm/thời gian? |
-| USE | Saturation | Có công việc phải chờ hoặc bị xếp hàng không? |
-| USE | Errors | Có lỗi phần cứng/driver/resource không? |
+| RED | Rate | How many requests is the service receiving? |
+| RED | Errors | How many requests are failing? |
+| RED | Duration | How long do requests take? |
+| USE | Utilization | What percentage/time of the resource is in use? |
+| USE | Saturation | Is work waiting or queuing up? |
+| USE | Errors | Are there hardware/driver/resource errors? |
 
-RED phù hợp để xây dashboard cho API hoặc worker; USE phù hợp khi điều tra node, disk, network, database và pool. Không cần ép mọi service vào một dashboard giống nhau; giữ bộ tín hiệu nhất quán nhưng chọn metric đặc thù theo workload.
+RED fits dashboards for APIs or workers; USE fits investigating nodes, disks, networks, databases, and pools. Do not force every service into an identical dashboard; keep the signal set consistent while choosing workload-specific metrics.
 
-## 8. SLI, SLO và error budget
+## 8. SLI, SLO, and Error Budget
 
-Metric quan sát chỉ trở thành tiêu chí vận hành khi được gắn với mục tiêu dịch vụ.
+Observability metrics become operational criteria only when tied to service objectives.
 
-- **SLI (Service Level Indicator):** phép đo chất lượng thực tế, ví dụ tỷ lệ request thành công hoặc tỷ lệ request hoàn tất dưới 300 ms.
-- **SLO (Service Level Objective):** mục tiêu đặt cho SLI trong một cửa sổ, ví dụ 99,9% request thành công trong 30 ngày.
-- **SLA (Service Level Agreement):** cam kết dịch vụ với khách hàng/đối tác, có thể gắn với điều khoản hỗ trợ hoặc bồi hoàn.
-- **Error budget:** phần không đạt mục tiêu còn được phép trong cửa sổ SLO.
+- **SLI (Service Level Indicator):** actual quality measurement, e.g., successful request ratio or ratio of requests completing under 300 ms.
+- **SLO (Service Level Objective):** target set for an SLI over a window, e.g., 99.9% successful requests over 30 days.
+- **SLA (Service Level Agreement):** service commitment to customers/partners, potentially tied to support or compensation terms.
+- **Error budget:** allowable margin of non-compliance within the SLO window.
 
-Ví dụ SLO:
+Example SLOs:
 
-| SLI | Mục tiêu minh họa | Cách đo |
+| SLI | Illustrative target | Measurement |
 | --- | --- | --- |
-| Availability/success | 99,9% request nghiệp vụ thành công trong 30 ngày | Good requests / eligible requests |
-| Latency | 95% request đủ điều kiện hoàn tất dưới 300 ms | Good latency events / eligible latency events |
-| Async completion | 99% job hoàn tất trong 5 phút | Jobs completed within 5 min / eligible jobs |
+| Availability/success | 99.9% of business requests succeed in 30 days | Good requests / eligible requests |
+| Latency | 95% of eligible requests finish under 300 ms | Good latency events / eligible latency events |
+| Async completion | 99% of jobs finish within 5 minutes | Jobs completed within 5 min / eligible jobs |
 
-Các con số chỉ là ví dụ. SLO thực tế cần dựa trên kỳ vọng người dùng, kiến trúc, baseline và chi phí đạt mục tiêu. Định nghĩa rõ request đủ điều kiện, loại trừ maintenance/synthetic nếu phù hợp và tránh loại trừ lỗi chỉ vì chúng bất tiện.
+These numbers are examples only. Actual SLOs must reflect user expectations, architecture, baselines, and cost of reliability. Define eligible requests clearly, exclude maintenance/synthetic traffic where appropriate, and avoid excluding errors merely because they are inconvenient.
 
-### Error budget
+### Error Budget
 
-Nếu SLO availability là 99,9%, error budget tương ứng là 0,1% số request đủ điều kiện trong cửa sổ. Khi error budget tiêu thụ nhanh, nhóm có thể giảm tốc độ phát hành tính năng rủi ro, tăng kiểm thử hoặc tập trung xử lý reliability.
+With a 99.9% availability SLO, the error budget is 0.1% of eligible requests in the window. When the error budget burns quickly, the team can slow down risky feature releases, increase testing, or prioritize reliability work.
 
-Không nên chỉ dùng uptime của Pod làm SLI. Pod Ready 99,99% nhưng người dùng không hoàn tất được checkout vì payment dependency lỗi thì service chưa đạt trải nghiệm mong muốn.
+Do not use Pod uptime alone as an SLI. If Pods are 99.99% Ready yet users cannot complete checkout because a payment dependency fails, the service is not delivering the expected experience.
 
-## 9. Instrumentation — đặt metric ở đúng ranh giới
+## 9. Instrumentation — Placing Metrics at the Right Boundaries
 
-Để đo bốn tín hiệu đáng tin cậy, instrument ở các lớp phù hợp:
+To measure the four signals reliably, instrument at the appropriate layers:
 
-1. **Edge/gateway:** request count, response status, end-to-end latency, route và upstream.
-2. **Application:** handler duration, business result, exception class và dependency call.
-3. **Runtime/container:** CPU, memory, GC, thread pool, restart và throttling.
-4. **Dependency:** DB query/connection/lock, cache latency/hit, downstream API errors.
-5. **Queue/worker:** publish, consume, completion, retry, lag và oldest message age.
-6. **Client/synthetic:** trải nghiệm từ browser/mobile hoặc probe ngoài cluster.
+1. **Edge/gateway:** request count, response status, end-to-end latency, route, and upstream.
+2. **Application:** handler duration, business outcome, exception class, and dependency calls.
+3. **Runtime/container:** CPU, memory, GC, thread pools, restarts, and throttling.
+4. **Dependency:** DB queries/connections/locks, cache latency/hits, downstream API errors.
+5. **Queue/worker:** publish, consume, completion, retries, lag, and oldest message age.
+6. **Client/synthetic:** browser/mobile experience or external cluster probes.
 
-Dùng OpenTelemetry hoặc instrumentation tương đương để tạo metric, trace và log có thể liên kết. Ghi service name, service version, environment, region và deployment/release identifier ở mức phù hợp. Không đưa token, email, raw user ID hoặc dữ liệu nhạy cảm vào telemetry.
+Use OpenTelemetry or equivalent instrumentation to generate correlated metrics, traces, and logs. Attach service name, service version, environment, region, and deployment/release identifiers appropriately. Do not put tokens, emails, raw user IDs, or sensitive data into telemetry.
 
-### Metric naming và label
+### Metric Naming and Labels
 
-Tên metric cần thể hiện đơn vị:
+Metric names should indicate units:
 
-- http_requests_total — counter, số request.
-- http_request_duration_seconds — histogram, thời gian tính bằng giây.
-- worker_jobs_completed_total — counter, số job hoàn tất.
-- db_pool_connections_active — gauge, số connection đang hoạt động.
-- process_resident_memory_bytes — gauge, memory theo byte.
+- `http_requests_total` — counter, request count.
+- `http_request_duration_seconds` — histogram, duration in seconds.
+- `worker_jobs_completed_total` — counter, completed jobs.
+- `db_pool_connections_active` — gauge, active connections.
+- `process_resident_memory_bytes` — gauge, memory in bytes.
 
-Giữ label có cardinality hữu hạn như service, route template, method, status class, region, release. Tránh label có giá trị gần như duy nhất cho mỗi request như full URL chứa ID, request ID, user ID, order ID hoặc exception message.
+Keep labels bounded in cardinality, such as service, route template, method, status class, region, and release. Avoid labels with nearly unique values per request such as full URLs with IDs, request IDs, user IDs, order IDs, or exception messages.
 
-## 10. Dashboard tổng quan cho một service
+## 10. Overview Dashboard for a Service
 
-Một dashboard vận hành có thể chia thành các hàng:
+An operational dashboard can be organized into rows:
 
-| Hàng | Panel | Câu hỏi cần trả lời |
+| Row | Panels | Question to answer |
 | --- | --- | --- |
-| Service overview | Request rate, success/error rate, p50/p95/p99 | Người dùng đang thấy điều gì? |
-| Traffic mix | RPS theo route/method/region | Tải đến từ đâu và workload nào tăng? |
-| Saturation | CPU, throttling, memory, disk, network | Resource nào gần giới hạn? |
-| Dependencies | DB pool wait, query latency, cache hit, downstream error | Nút thắt nằm ở đâu? |
-| Kubernetes | Ready replicas, restarts, pending Pods, HPA, rollout status | Workload có đủ replica và ổn định không? |
-| Async processing | Queue depth, oldest age, consumer lag, DLQ | Tác vụ nền có theo kịp không? |
-| Release comparison | Stable/candidate metrics theo version | Release mới có regression không? |
-| SLO/error budget | SLI hiện tại, burn rate, budget còn lại | Có đang tiêu thụ reliability budget quá nhanh? |
+| Service overview | Request rate, success/error rate, p50/p95/p99 | What are users experiencing? |
+| Traffic mix | RPS by route/method/region | Where is load coming from and which workload is growing? |
+| Saturation | CPU, throttling, memory, disk, network | Which resource is nearing its limit? |
+| Dependencies | DB pool wait, query latency, cache hit, downstream errors | Where is the bottleneck? |
+| Kubernetes | Ready replicas, restarts, pending Pods, HPA, rollout status | Does the workload have enough stable replicas? |
+| Async processing | Queue depth, oldest age, consumer lag, DLQ | Are background workers keeping up? |
+| Release comparison | Stable/candidate metrics by version | Does the new release introduce regressions? |
+| SLO/error budget | Current SLI, burn rate, remaining budget | Are we burning reliability budget too fast? |
 
-Dashboard nên bắt đầu bằng câu hỏi người trực cần trả lời, không phải liệt kê mọi metric có thể thu thập. Panel có link sang log/trace và runbook giúp giảm thời gian điều tra.
+Dashboards should start with the questions on-call engineers need to answer, not a dump of every collectable metric. Panels linking to logs/traces and runbooks reduce investigation time.
 
-## 11. PromQL mẫu cho bốn tín hiệu
+## 11. Sample PromQL for the Four Signals
 
-Các biểu thức dưới đây là ví dụ với tên metric giả định. Thay metric và label theo instrumentation thực tế; xác minh counter/gauge/histogram trước khi dùng trong production.
+The expressions below are examples using illustrative metric names. Replace metrics and labels to match actual instrumentation; verify counter/gauge/histogram types before using in production.
 
-### Traffic — request rate
+### Traffic — Request Rate
 
 ~~~promql
 sum by (service) (
@@ -291,7 +291,7 @@ sum by (service) (
 )
 ~~~
 
-Request rate theo route template:
+Request rate by route template:
 
 ~~~promql
 sum by (route) (
@@ -299,7 +299,7 @@ sum by (route) (
 )
 ~~~
 
-### Errors — tỷ lệ HTTP 5xx
+### Errors — HTTP 5xx Ratio
 
 ~~~promql
 sum(rate(http_requests_total{status=~"5.."}[5m]))
@@ -307,9 +307,9 @@ sum(rate(http_requests_total{status=~"5.."}[5m]))
 clamp_min(sum(rate(http_requests_total[5m])), 0.001)
 ~~~
 
-Nếu instrumentation dùng status_class hoặc label khác, điều chỉnh selector. Cần quyết định 4xx nào thuộc error SLI và có thể tách timeout/dependency failure thành nhóm riêng.
+If instrumentation uses `status_class` or another label, adjust the selector. Decide which 4xx codes belong in the error SLI and consider tracking timeouts/dependency failures separately.
 
-### Latency — p95 từ histogram
+### Latency — p95 from Histogram
 
 ~~~promql
 histogram_quantile(
@@ -320,7 +320,7 @@ histogram_quantile(
 )
 ~~~
 
-Latency trung bình từ histogram:
+Average latency from histogram:
 
 ~~~promql
 sum(rate(http_request_duration_seconds_sum[5m]))
@@ -328,11 +328,11 @@ sum(rate(http_request_duration_seconds_sum[5m]))
 clamp_min(sum(rate(http_request_duration_seconds_count[5m])), 0.001)
 ~~~
 
-Average hữu ích để nhìn xu hướng tổng thể nhưng không thay percentile. Luôn giữ p95/p99 cho luồng có yêu cầu tail latency.
+Average is useful for spotting broad trends but does not replace percentiles. Always keep p95/p99 for flows with tail latency requirements.
 
-### Saturation — CPU usage theo container
+### Saturation — Container CPU Usage
 
-Với metric container CPU phổ biến:
+Using standard container CPU metrics:
 
 ~~~promql
 sum by (pod) (
@@ -340,9 +340,9 @@ sum by (pod) (
 )
 ~~~
 
-CPU usage so với CPU limit cần join đúng metric limit từ kube-state-metrics hoặc nguồn tương đương. Metric và label có thể khác theo cluster/runtime; tránh dùng một biểu thức không kiểm chứng làm alert.
+Comparing CPU usage against CPU limits requires joining the proper limit metric from kube-state-metrics or an equivalent source. Metrics and labels vary by cluster/runtime; avoid deploying unverified expressions as alerts.
 
-### Saturation — memory working set
+### Saturation — Memory Working Set
 
 ~~~promql
 sum by (pod) (
@@ -350,7 +350,7 @@ sum by (pod) (
 )
 ~~~
 
-### Saturation — connection pool pending
+### Saturation — Connection Pool Pending
 
 ~~~promql
 max by (service) (
@@ -358,48 +358,48 @@ max by (service) (
 )
 ~~~
 
-Nếu pending acquire tăng cùng với acquire latency và request latency, pool có thể đang thiếu capacity hoặc connection bị giữ quá lâu. Xem active/idle/max và database health trước khi chỉ tăng pool size.
+If pending acquires rise alongside acquire latency and request latency, the pool may lack capacity or connections are held too long. Check active/idle/max connections and database health before simply increasing pool size.
 
-## 12. Alerting theo triệu chứng và mức độ ảnh hưởng
+## 12. Symptom- and Impact-Based Alerting
 
-Alert tốt cần cho biết người dùng hoặc SLO đang bị ảnh hưởng và gợi ý hướng điều tra. Không nên cảnh báo mọi metric vừa vượt một ngưỡng ngắn hạn.
+Good alerts indicate that users or SLOs are impacted and point toward investigation paths. Do not page on every metric briefly crossing a static threshold.
 
-Các alert có thể thiết kế:
+Alert designs to consider:
 
-- Error rate vượt ngưỡng trong cửa sổ liên tục và có đủ request volume.
-- p95/p99 latency vượt SLO trong nhiều cửa sổ.
-- Traffic tăng đột biến so với baseline và saturation tiến gần giới hạn.
-- CPU throttling, memory pressure hoặc OOM restart tăng.
-- Connection pool pending/acquire timeout kéo dài.
-- Disk space hoặc queue storage gần giới hạn.
-- Dependency latency/error tăng đồng thời với service latency.
-- SLO burn rate cho thấy error budget sẽ bị tiêu thụ nhanh.
+- Error rate exceeds threshold over a sustained window with sufficient request volume.
+- p95/p99 latency breaches SLO across multiple windows.
+- Traffic surges above baseline while saturation approaches limits.
+- Rising CPU throttling, memory pressure, or OOM restarts.
+- Prolonged connection pool pending/acquire timeouts.
+- Disk space or queue storage approaching limits.
+- Dependency latency/errors rising concurrently with service latency.
+- SLO burn rate showing rapid error budget consumption.
 
-### Multi-window, multi-burn-rate
+### Multi-Window, Multi-Burn-Rate
 
-Để tránh alert theo một spike ngắn, có thể dùng nhiều cửa sổ thời gian và nhiều tốc độ tiêu thụ error budget. Ví dụ, một alert nghiêm trọng có thể yêu cầu burn rate cao ở cửa sổ ngắn và vẫn cao ở cửa sổ dài hơn; alert warning có thể dùng cửa sổ dài hơn với ngưỡng thấp hơn.
+To avoid alerting on brief spikes, combine multiple time windows and error budget burn rates. For instance, a critical page can require a high burn rate in a short window that persists in a longer window; a warning alert can use a longer window with a lower threshold.
 
-Không áp dụng một bộ burn-rate threshold cho mọi SLO mà không tính cửa sổ SLO, mức độ quan trọng và lưu lượng. Cấu hình cần được kiểm thử với dữ liệu lịch sử để cân bằng giữa phát hiện nhanh và noise.
+Do not apply a single burn-rate threshold set across all SLOs without accounting for SLO window, criticality, and traffic volume. Test configurations against historical data to balance fast detection against noise.
 
-### Alert cần có runbook
+### Alerts Need Runbooks
 
-Mỗi alert nên có:
+Every alert should include:
 
-- Tên service, route, region và release liên quan.
-- Metric, ngưỡng, cửa sổ và điều kiện kích hoạt.
-- Mức độ ảnh hưởng và SLO bị đe dọa.
-- Dashboard/trace/log cần mở đầu tiên.
-- Các nguyên nhân thường gặp và bước kiểm tra an toàn.
-- Người/nhóm sở hữu và điều kiện escalation.
-- Hành động giảm tác động được phép như pause rollout, scale trong giới hạn hoặc route traffic.
+- Relevant service name, route, region, and release.
+- Metric, threshold, window, and trigger condition.
+- Impact severity and threatened SLO.
+- First dashboard/trace/log to open.
+- Common root causes and safe diagnostic steps.
+- Owner/team and escalation criteria.
+- Authorized mitigation actions such as pausing rollout, bounded scaling, or traffic routing.
 
-Alert CPU trên 80% không đủ nếu không biết CPU thuộc node hay container, trong bao lâu, có throttling không và service có bị ảnh hưởng không.
+An alert saying "CPU > 80%" is insufficient without knowing whether it is node or container CPU, for how long, whether throttling occurs, and whether the service is impacted.
 
-## 13. Kubernetes: quan sát workload và node
+## 13. Kubernetes: Observing Workloads and Nodes
 
-Kubernetes cung cấp trạng thái workload và resource usage cơ bản; Prometheus/exporter hoặc nền tảng monitoring thường bổ sung lịch sử và metric chi tiết.
+Kubernetes provides basic workload state and resource usage; Prometheus/exporters or monitoring platforms add history and granular metrics.
 
-Một số lệnh kiểm tra nhanh:
+Quick inspection commands:
 
 ~~~bash
 kubectl get deploy,pods -n checkout -o wide
@@ -411,145 +411,145 @@ kubectl get events -n checkout --sort-by=.lastTimestamp
 kubectl rollout status deployment/checkout-api -n checkout
 ~~~
 
-Các lệnh trên giúp xem trạng thái hiện tại, không thay thế time series hoặc SLO dashboard. Lệnh kubectl top cần Metrics Server và thường không cung cấp lịch sử, p95 latency, request rate hay dependency saturation.
+These commands show current state and do not replace time series or SLO dashboards. `kubectl top` requires Metrics Server and typically does not provide history, p95 latency, request rate, or dependency saturation.
 
-Khi điều tra Pod:
+When inspecting Pods:
 
-- Xem Ready condition, restart count và last termination reason.
-- Kiểm tra CPU/memory request và limit.
-- Kiểm tra OOMKilled, eviction, pending scheduling và probe failure.
-- Xem HPA desired/current replicas và metric dùng để scale.
-- Xem node pressure, disk pressure và topology placement.
-- So sánh resource usage theo release và theo workload class.
+- Check Ready condition, restart count, and last termination reason.
+- Check CPU/memory requests and limits.
+- Check OOMKilled, evictions, pending scheduling, and probe failures.
+- Check HPA desired/current replicas and scaling metrics.
+- Check node pressure, disk pressure, and topology placement.
+- Compare resource usage by release and workload class.
 
-Không tăng limit hoặc replica một cách máy móc. Nếu bottleneck ở database connection hoặc một partition Kafka, thêm Pod có thể không tăng throughput.
+Do not blindly raise limits or replica counts. If the bottleneck is database connections or a single Kafka partition, adding Pods may not increase throughput.
 
-## 14. So sánh stable và candidate trong quá trình deployment
+## 14. Comparing Stable and Candidate During Deployment
 
-Bốn tín hiệu vàng là bằng chứng quan trọng khi triển khai Rolling Update, Blue-Green và Canary. Gắn metric với release/version giúp biết phiên bản mới có gây regression không.
+The four golden signals provide crucial evidence during Rolling Update, Blue-Green, and Canary deployments. Tagging metrics with release/version reveals whether the new version introduces regressions.
 
-| Tín hiệu | So sánh stable/candidate | Câu hỏi trước khi promote |
+| Signal | Stable/candidate comparison | Question before promoting |
 | --- | --- | --- |
-| Errors | 5xx, timeout, business failure theo release | Candidate có error rate cao hơn baseline không? |
-| Latency | p50/p95/p99 theo route và release | Candidate có tail latency xấu hơn không? |
-| Traffic | Request volume, route mix, request size, cohort | Hai nhóm có tải đủ tương đương để so sánh không? |
-| Saturation | CPU, memory, throttling, pool, queue và dependency | Candidate có tiêu thụ nhiều tài nguyên hơn hoặc gây tải lan truyền không? |
+| Errors | 5xx, timeouts, business failures by release | Does candidate have a higher error rate than baseline? |
+| Latency | p50/p95/p99 by route and release | Does candidate have worse tail latency? |
+| Traffic | Request volume, route mix, request size, cohort | Do both groups have comparable load for a fair comparison? |
+| Saturation | CPU, memory, throttling, pools, queues, and dependencies | Does candidate consume more resources or cause cascading load? |
 
-### Chuẩn hóa phép so sánh
+### Normalizing Comparisons
 
-Nếu candidate chỉ nhận 1% traffic và stable nhận 99%, so sánh tổng CPU hoặc tổng lỗi là không công bằng. Hãy xem rate trên mỗi request, latency distribution, error ratio và resource per request. Đảm bảo candidate nhận traffic có route/tenant mix đủ đại diện; nếu traffic quá ít, chưa thể kết luận chắc chắn.
+If candidate receives 1% of traffic and stable receives 99%, comparing total CPU or total errors is unfair. Compare per-request rates, latency distributions, error ratios, and resource consumption per request. Ensure candidate receives a representative route/tenant mix; if traffic is too low, do not draw firm conclusions yet.
 
-### Promotion gate ví dụ
+### Example Promotion Gate
 
-Một gate minh họa có thể yêu cầu:
+An illustrative gate might require:
 
-- Không có lỗi nghiệp vụ nghiêm trọng hoặc vi phạm data correctness.
-- Error rate candidate không vượt ngưỡng đã định và không xấu hơn stable quá mức cho phép.
-- p95/p99 không vi phạm SLO.
-- Saturation và dependency load còn trong headroom.
-- Đủ request volume và thời gian quan sát.
-- Không có DLQ/retry/queue lag bất thường nếu service có xử lý nền.
+- No critical business errors or data correctness violations.
+- Candidate error rate stays below the defined threshold and does not degrade beyond the allowed margin relative to stable.
+- p95/p99 do not breach SLOs.
+- Saturation and dependency load remain within headroom.
+- Sufficient request volume and observation duration.
+- No abnormal DLQ/retry/queue lag if the service uses background processing.
 
-Ngưỡng cụ thể phải dựa trên baseline và SLO. Không promote chỉ vì tất cả Pod Ready; readiness không chứng minh chất lượng dưới tải production.
+Specific thresholds must be grounded in baselines and SLOs. Never promote solely because all Pods are Ready; readiness does not prove quality under production load.
 
-## 15. Các sai lầm khi diễn giải metric
+## 15. Common Metric Interpretation Mistakes
 
-| Sai lầm | Vì sao sai | Cách làm tốt hơn |
+| Mistake | Why it is wrong | Better practice |
 | --- | --- | --- |
-| Chỉ nhìn average latency | Tail latency bị che khuất | Theo dõi p50/p95/p99 và phân phối |
-| Chỉ nhìn CPU | Có thể nghẽn DB, network, lock hoặc pool khi CPU thấp | Theo dõi saturation ở từng dependency |
-| Chỉ nhìn error count | Traffic thay đổi làm số tuyệt đối khó so sánh | Dùng error ratio và hiển thị denominator |
-| Gộp mọi route | Endpoint hiếm nhưng quan trọng bị che bởi endpoint nhiều traffic | Tách route template/workload class quan trọng |
-| Cộng p95 của từng Pod | Percentile không cộng/tổng hợp tuyến tính | Tổng hợp histogram bucket rồi tính quantile |
-| Dùng rate() cho gauge | Giá trị biến thiên không phải counter tích lũy | Xem gauge trực tiếp, trend và threshold |
-| Alert theo một spike | Dễ gây noise và alert fatigue | Dùng cửa sổ, persistence, burn rate và minimum traffic |
-| Scale khi backlog tăng mà không kiểm tra dependency | Có thể làm DB hoặc API downstream quá tải hơn | Xác định bottleneck và capacity trước khi scale |
-| Gắn user/request ID làm label | Cardinality tăng rất lớn, chi phí và hiệu năng monitoring tăng | Đưa ID vào trace/log có kiểm soát |
-| So sánh release với traffic mix khác | Kết luận có thể bị lệch do workload | Chuẩn hóa theo route/cohort và so sánh cùng điều kiện |
-| Chỉ nhìn metric tổng cluster | Một Pod/zone/tenant có thể lỗi riêng | Drill down theo instance, region, route và release |
+| Looking only at average latency | Tail latency is hidden | Track p50/p95/p99 and distributions |
+| Looking only at CPU | Bottlenecks may be in DB, network, locks, or pools while CPU is low | Monitor saturation across every dependency |
+| Looking only at error count | Changing traffic makes absolute counts hard to compare | Use error ratio and show the denominator |
+| Merging all routes | Low-traffic critical endpoints are masked by high-traffic ones | Separate key route templates/workload classes |
+| Averaging per-Pod p95 | Percentiles do not aggregate linearly | Aggregate histogram buckets then compute quantile |
+| Using rate() on gauges | Fluctuating values are not cumulative counters | Inspect gauges directly with trends and thresholds |
+| Alerting on a single spike | Causes noise and alert fatigue | Use windows, persistence, burn rate, and minimum traffic |
+| Scaling on backlog without checking dependencies | Can overload DB or downstream APIs further | Identify bottlenecks and capacity before scaling |
+| Using user/request IDs as labels | Cardinality explodes, increasing monitoring cost and slowing queries | Put IDs in controlled traces/logs |
+| Comparing releases with different traffic mix | Conclusions may be skewed by workload | Normalize by route/cohort and compare like-for-like |
+| Looking only at cluster-wide metrics | A single Pod/zone/tenant may fail independently | Drill down by instance, region, route, and release |
 
-## 16. Từ triệu chứng tới nguyên nhân: ví dụ điều tra
+## 16. From Symptoms to Root Cause: Investigation Scenarios
 
-### Trường hợp A — Latency tăng, CPU thấp
+### Case A — Latency Up, CPU Low
 
-Khả năng: database query chậm, connection pool pending, downstream timeout, lock contention hoặc network. Kiểm tra dependency latency, pool wait, DB lock, trace span và timeout theo từng lớp. Tăng CPU limit không giải quyết được nếu request đang chờ database.
+Possible causes: slow database queries, pending connection pools, downstream timeouts, lock contention, or network issues. Inspect dependency latency, pool wait, DB locks, trace spans, and per-layer timeouts. Raising CPU limits will not help if requests are blocked waiting on the database.
 
-### Trường hợp B — CPU throttling tăng sau deploy
+### Case B — CPU Throttling Spikes After Deploy
 
-Khả năng: release mới dùng nhiều CPU hơn, serialization/algorithm thay đổi hoặc request mix nặng hơn. So sánh CPU per request, throttled time, route mix và profile theo release. Có thể pause rollout hoặc tăng capacity tạm thời trong khi điều tra, nhưng cần tìm nguyên nhân gốc.
+Possible causes: new release uses more CPU, changed serialization/algorithm, or heavier request mix. Compare CPU per request, throttled time, route mix, and profiles by release. You may pause rollout or temporarily add capacity while investigating, but identify the root cause.
 
-### Trường hợp C — Error rate tăng nhưng p95 không đổi
+### Case C — Error Rate Up While p95 Unchanged
 
-Khả năng: một nhánh request fail nhanh, auth/config sai hoặc business validation thay đổi. Tách lỗi theo status/error code, route, client version và release. Không dựa vào latency để kết luận service khỏe.
+Possible causes: a request branch fails fast, misconfigured auth/config, or changed business validation. Break down errors by status/error code, route, client version, and release. Do not rely on latency to conclude the service is healthy.
 
-### Trường hợp D — Traffic ổn định, backlog và oldest age tăng
+### Case D — Steady Traffic, Rising Backlog and Oldest Age
 
-Khả năng: consumer throughput giảm, worker crash, dependency chậm hoặc message schema không tương thích. So sánh publish/completion rate, active consumer, processing duration, retry/DLQ và release version.
+Possible causes: reduced consumer throughput, worker crashes, slow dependencies, or incompatible message schemas. Compare publish/completion rates, active consumers, processing duration, retries/DLQ, and release version.
 
-### Trường hợp E — Memory tăng dần sau mỗi rollout
+### Case E — Memory Growing Steadily After Each Rollout
 
-Khả năng: cache không giới hạn, object retention hoặc leak. So sánh memory per Pod theo tuổi process, heap/GC, working set và số request đã xử lý. Restart có thể giảm tạm thời nhưng không sửa nguyên nhân.
+Possible causes: unbounded caches, object retention, or leaks. Compare memory per Pod by process age, heap/GC, working set, and requests processed. Restarts provide temporary relief without fixing the underlying cause.
 
-## 17. Thực hành: đánh giá release Checkout API bằng bốn tín hiệu vàng
+## 17. Lab: Evaluating a Checkout API Release Using the Four Golden Signals
 
-**Bối cảnh:** checkout-api v1 đang phục vụ production. Nhóm triển khai v2 bằng Canary, ban đầu gửi một phần traffic nhỏ tới candidate. Sau vài phút, dashboard cho thấy p95 latency tăng, CPU candidate cao hơn và 5xx có xu hướng tăng ở route tạo đơn.
+**Context:** `checkout-api` v1 is serving production. The team deploys v2 using Canary, initially routing a small fraction of traffic to the candidate. After a few minutes, dashboards show rising p95 latency, higher candidate CPU, and an upward trend in 5xx errors on the order-creation route.
 
-### Phần A — Xác định SLI và baseline
+### Part A — Define SLIs and Baseline
 
-1. Định nghĩa request đủ điều kiện và success/error cho checkout.
-2. Ghi baseline request rate, 5xx ratio, p50/p95/p99 và CPU/memory/pool usage.
-3. Chọn route nghiệp vụ quan trọng và loại trừ health check/internal traffic theo policy.
-4. Xác định SLO và promotion gate trước khi tăng traffic.
+1. Define eligible requests and success/error semantics for checkout.
+2. Record baseline request rate, 5xx ratio, p50/p95/p99, and CPU/memory/pool usage.
+3. Select key business routes and exclude health checks/internal traffic per policy.
+4. Define SLOs and promotion gates before shifting more traffic.
 
-### Phần B — Đọc bốn tín hiệu
+### Part B — Read the Four Signals
 
-1. Errors: so sánh 5xx/timeout và business failure giữa stable và candidate.
-2. Latency: xem histogram p95/p99 theo route, không chỉ average.
-3. Traffic: xác minh candidate nhận workload mix và request volume phù hợp.
-4. Saturation: so sánh CPU throttling, memory, DB pool pending, query latency và downstream errors.
-5. Kiểm tra log/trace của request lỗi để xác định span hoặc dependency gây chậm.
+1. Errors: compare 5xx/timeouts and business failures between stable and candidate.
+2. Latency: inspect histogram p95/p99 by route, not just average.
+3. Traffic: verify candidate receives a proper workload mix and request volume.
+4. Saturation: compare CPU throttling, memory, DB pool pending, query latency, and downstream errors.
+5. Inspect logs/traces of failing requests to pinpoint slow spans or dependencies.
 
-### Phần C — Ra quyết định
+### Part C — Make a Decision
 
-1. Nếu có lỗi dữ liệu hoặc giao dịch nghiêm trọng, dừng Canary và giảm traffic candidate ngay theo runbook.
-2. Nếu latency tăng do DB pool exhaustion, xác minh tổng connection budget và tải database trước khi scale.
-3. Nếu CPU per request tăng do code path mới, pause rollout và profile candidate.
-4. Chỉ tiếp tục tăng traffic khi metric ổn định, đủ mẫu và mọi gate đạt.
+1. If severe data or transaction errors occur, stop Canary and drain candidate traffic immediately per runbook.
+2. If latency rises due to DB pool exhaustion, verify total connection budget and database load before scaling.
+3. If CPU per request increases due to a new code path, pause rollout and profile the candidate.
+4. Continue increasing traffic only when metrics stabilize, samples are sufficient, and all gates pass.
 
-### Phần D — Xác minh sau hành động
+### Part D — Post-Action Verification
 
-1. Xác nhận traffic candidate đã dừng hoặc tăng theo tỷ lệ được phê duyệt.
-2. Theo dõi error rate, latency và saturation trở về baseline hoặc nằm trong ngưỡng.
-3. Đối soát đơn hàng, payment/event và queue nếu có tác động nghiệp vụ.
-4. Ghi release ID, thời điểm, metric trước/sau, quyết định promote/rollback và nguyên nhân.
+1. Confirm candidate traffic has stopped or increased to the approved percentage.
+2. Watch error rate, latency, and saturation return to baseline or stay within limits.
+3. Reconcile orders, payments/events, and queues if business impact occurred.
+4. Record release ID, timestamps, before/after metrics, promote/rollback decision, and root cause.
 
-### Phiếu ghi kết quả
+### Results Record Sheet
 
-| Hạng mục | Bằng chứng cần lưu |
+| Item | Evidence to retain |
 | --- | --- |
-| SLI/SLO | Định nghĩa good/bad event, cửa sổ và mục tiêu |
-| Errors | Request count, error count/ratio, status và error code |
-| Latency | p50/p95/p99 theo route và release |
-| Traffic | RPS, route mix, request size và candidate share |
+| SLI/SLO | Good/bad event definitions, window, and target |
+| Errors | Request count, error count/ratio, status and error codes |
+| Latency | p50/p95/p99 by route and release |
+| Traffic | RPS, route mix, request size, and candidate share |
 | Saturation | CPU/throttling, memory, DB pool, queue, disk/network |
-| Dependencies | DB/query, cache, downstream latency/error |
-| Release comparison | Stable/candidate, thời gian quan sát và mẫu |
-| Decision | Promote, pause hay rollback; gate nào đạt/không đạt |
-| Verification | SLO, data correctness và trạng thái sau hành động |
+| Dependencies | DB/query, cache, downstream latency/errors |
+| Release comparison | Stable/candidate, observation duration, and sample size |
+| Decision | Promote, pause, or rollback; which gates passed/failed |
+| Verification | SLOs, data correctness, and post-action status |
 
-## 18. Tiêu chí hoàn thành bài thực hành
+## 18. Lab Completion Criteria
 
-Người học hoàn thành bài khi có thể:
+Learners complete the lab when they can:
 
-1. Giải thích bốn tín hiệu errors, latency, traffic và saturation, cùng mối liên hệ giữa chúng.
-2. Định nghĩa metric có mẫu số, cửa sổ đo và semantics rõ ràng.
-3. Phân biệt counter, gauge, histogram và summary.
-4. Đo error ratio, request rate, p95/p99 và saturation ở ứng dụng/dependency.
-5. Giải thích vì sao average latency và CPU đơn lẻ không đủ để đánh giá sức khỏe.
-6. Áp dụng RED và USE để tổ chức dashboard.
-7. Xây SLI/SLO/error budget phù hợp với trải nghiệm nghiệp vụ.
-8. Viết và kiểm tra PromQL cơ bản cho traffic, errors, latency và resource usage.
-9. Thiết kế alert có cửa sổ, mức độ ảnh hưởng, owner và runbook.
-10. So sánh stable/candidate dưới traffic mix phù hợp để quyết định promote, pause hoặc rollback.
+1. Explain the four signals — errors, latency, traffic, and saturation — and how they relate.
+2. Define metrics with clear denominators, measurement windows, and semantics.
+3. Distinguish counter, gauge, histogram, and summary.
+4. Measure error ratio, request rate, p95/p99, and saturation across applications and dependencies.
+5. Explain why average latency and standalone CPU are insufficient to assess health.
+6. Apply RED and USE to organize dashboards.
+7. Establish SLIs/SLOs/error budgets aligned with business experience.
+8. Write and verify basic PromQL queries for traffic, errors, latency, and resource usage.
+9. Design alerts with windows, impact severity, owners, and runbooks.
+10. Compare stable/candidate under comparable traffic mixes to decide promote, pause, or rollback.
 
-Bốn tín hiệu vàng giúp đội vận hành nối trải nghiệm người dùng với năng lực của hệ thống: errors cho biết request có thành công không, latency cho biết người dùng phải chờ bao lâu, traffic cho biết hệ thống đang nhận tải gì và saturation cho biết còn bao nhiêu headroom. Khi định nghĩa metric rõ ràng, quan sát theo route/release và gắn với SLO, nhóm có thể phát hiện regression sớm và đưa ra quyết định triển khai dựa trên bằng chứng.
+The four golden signals connect user experience to system capacity: errors show whether requests succeed, latency shows how long users wait, traffic shows what load the system receives, and saturation shows how much headroom remains. With clearly defined metrics, route/release-level visibility, and SLO alignment, teams can catch regressions early and make evidence-based deployment decisions.

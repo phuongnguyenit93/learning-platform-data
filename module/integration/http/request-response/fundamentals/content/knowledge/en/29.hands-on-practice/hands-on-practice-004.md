@@ -1,71 +1,71 @@
-# Thực nghiệm GET, HEAD, POST, PUT, PATCH, DELETE và OPTIONS
+# Experimenting with GET, HEAD, POST, PUT, PATCH, DELETE, and OPTIONS
 
-Trong HTTP, **method** cho biết client muốn thực hiện loại thao tác nào đối với **tài nguyên đích**. Cùng một URI như `/notes/1` có thể nhận `GET` để đọc, `HEAD` để lấy metadata, `PUT` để thay thế toàn bộ, `PATCH` để sửa một phần, `DELETE` để yêu cầu xóa và `OPTIONS` để hỏi các khả năng giao tiếp. `POST` thường gửi dữ liệu đến tài nguyên xử lý, chẳng hạn `/notes` để tạo một ghi chú.
+In HTTP, the **method** indicates what kind of operation the client wants to perform on the **target resource**. The same URI, such as `/notes/1`, can accept `GET` to read, `HEAD` to retrieve metadata, `PUT` to replace entirely, `PATCH` to modify partially, `DELETE` to request deletion, and `OPTIONS` to query communication capabilities. `POST` typically sends data to a processing resource, such as `/notes` to create a note.
 
-Nhưng hiểu tên method mới là bước đầu. Trong thực tế, bạn còn phải **đọc đúng URL, request headers, request body, response status, ETag, Location, Allow và response content**; phân biệt method nào *safe*, method nào *idempotent*; hiểu vì sao lặp lại `POST` có thể tạo hai tài nguyên, còn lặp lại `DELETE` có thể nhận status khác nhưng vẫn idempotent.
+However, knowing method names is only the first step. In practice, you also need to **read the URL, request headers, request body, response status, ETag, Location, Allow, and response content accurately**; distinguish which methods are *safe* and which are *idempotent*; and understand why repeating `POST` can create two resources whereas repeating `DELETE` may receive a different status while remaining idempotent.
 
-Bài thuộc chương **Thực hành tổng hợp**, trong học phần HTTP request–response fundamentals. Ta sẽ sử dụng một **máy chủ Java 11+ trên loopback**, thử cả bảy method bằng `curl` và Java `HttpClient`, quan sát thay đổi trạng thái, rồi đối chiếu với HTTP/1.1 raw messages, cache, redirect, content negotiation, conditional requests, kết nối và HTTP/2/3.
+This lesson belongs to the **Hands-On Practice** chapter of the HTTP request–response fundamentals module. We will use a **Java 11+ server on loopback**, exercise all seven methods with `curl` and Java `HttpClient`, observe state changes, and cross-reference with raw HTTP/1.1 messages, caching, redirects, content negotiation, conditional requests, connections, and HTTP/2/3.
 
-**Kết quả cần đạt:** Chạy được lab, lập được bảng trace cho bảy method, hiểu chính xác ý nghĩa của từng request–response, chỉ ra request body nào là representation đầy đủ hay patch document, và giải thích được tính safe/idempotent cùng các status `200`, `201`, `204`, `304`, `404`, `405`, `412`, `415`.
+**Expected outcomes:** Run the lab, build a trace table for all seven methods, understand the exact meaning of each request–response pair, identify which request bodies are full representations versus patch documents, and explain safe/idempotent semantics along with statuses `200`, `201`, `204`, `304`, `404`, `405`, `412`, and `415`.
 
-## 1. Bản đồ bảy HTTP methods trước khi thực nghiệm
+## 1. Map of the Seven HTTP Methods Before Experimenting
 
-| Method | Ý định chính | Safe? | Idempotent theo semantics? | Status thường thấy |
+| Method | Primary Intent | Safe? | Idempotent per Semantics? | Common Statuses |
 | --- | --- | --- | --- | --- |
-| **`GET`** | Lấy representation hiện tại của target | **Có** | **Có** | `200`, `206`, `304`, `404` |
-| **`HEAD`** | Lấy metadata như GET nhưng không nhận response content | **Có** | **Có** | `200`, `304`, `404` |
-| **`POST`** | Gửi representation để target xử lý theo ngữ nghĩa của nó | Không | **Không mặc định** | `200`, `201`, `202`, `204` |
-| **`PUT`** | Tạo hoặc thay thế trạng thái target bằng representation được gửi | Không | **Có** | `200`, `201`, `204` |
-| **`PATCH`** | Áp dụng một tập thay đổi theo định dạng patch document | Không | **Không mặc định** | `200`, `204`; lỗi `409`/`412` |
-| **`DELETE`** | Yêu cầu xóa liên kết/trạng thái của target | Không | **Có** | `200`, `202`, `204`, `404` |
-| **`OPTIONS`** | Hỏi tùy chọn/các khả năng giao tiếp với target hoặc server | **Có** | **Có** | `200`, `204` |
+| **`GET`** | Retrieve current representation of the target | **Yes** | **Yes** | `200`, `206`, `304`, `404` |
+| **`HEAD`** | Retrieve metadata like GET without receiving response content | **Yes** | **Yes** | `200`, `304`, `404` |
+| **`POST`** | Send representation for target to process per its semantics | No | **Not by default** | `200`, `201`, `202`, `204` |
+| **`PUT`** | Create or replace target state with the sent representation | No | **Yes** | `200`, `201`, `204` |
+| **`PATCH`** | Apply a set of changes according to a patch document format | No | **Not by default** | `200`, `204`; errors `409`/`412` |
+| **`DELETE`** | Request removal of the target's association/state | No | **Yes** | `200`, `202`, `204`, `404` |
+| **`OPTIONS`** | Query communication options/capabilities for target or server | **Yes** | **Yes** | `200`, `204` |
 
-**Safe** nghĩa là client **không yêu cầu thay đổi trạng thái** khi dùng method. Server vẫn có thể ghi log, tăng số liệu thống kê hoặc thực hiện hiệu ứng phụ không phải tác động được client yêu cầu. **Idempotent** nghĩa là **hiệu ứng dự định trên server của nhiều request giống hệt nhau tương đương với một request**, không có nghĩa từng response phải giống nhau.
+**Safe** means the client **does not request a state change** when using the method. The server may still write logs, increment statistics, or perform side effects not requested by the client. **Idempotent** means the **intended effect on the server of multiple identical requests is equivalent to a single request**, which does not mean every response must be identical.
 
-**Lưu ý:** Bảng nói về **ngữ nghĩa chuẩn**, không cam kết mọi API đều hỗ trợ tất cả method hoặc mọi endpoint sẽ trả cùng một status. Ví dụ endpoint lab của chúng ta cho phép `PUT` **chỉ khi tài nguyên đã tồn tại**, dù HTTP `PUT` nói chung **cũng có thể tạo** tài nguyên mới.
+**Note:** This table describes **standard semantics**; it does not promise every API supports all methods or that every endpoint returns the same status. For example, our lab endpoint allows `PUT` **only when the resource already exists**, even though HTTP `PUT` in general **can also create** new resources.
 
-## 2. Thiết kế lab: một collection và nhiều tài nguyên ghi chú
+## 2. Lab Design: One Collection and Multiple Note Resources
 
-Máy chủ giả định:
+Hypothetical server:
 
 ```text
 Base URL: http://127.0.0.1:8094
 
-POST     /notes       -> tạo một ghi chú mới
-OPTIONS  /notes       -> liệt kê method mà collection hỗ trợ
+POST     /notes       -> create a new note
+OPTIONS  /notes       -> list methods supported by the collection
 
-GET      /notes/{id}  -> đọc nội dung
-HEAD     /notes/{id}  -> xem metadata, không có body
-PUT      /notes/{id}  -> thay toàn bộ nội dung
-PATCH    /notes/{id}  -> nối thêm đoạn text theo hợp đồng lab
-DELETE   /notes/{id}  -> xóa ghi chú
-OPTIONS  /notes/{id}  -> xem method và patch media type hỗ trợ
+GET      /notes/{id}  -> read content
+HEAD     /notes/{id}  -> view metadata, no body
+PUT      /notes/{id}  -> replace entire content
+PATCH    /notes/{id}  -> append text per lab contract
+DELETE   /notes/{id}  -> delete note
+OPTIONS  /notes/{id}  -> view supported methods and patch media type
 ```
 
-Ta dùng **plain text UTF-8** làm toàn bộ representation. Một ghi chú có thể chứa `Alpha`, `Beta` hoặc `Beta!`. Điều này giúp nhìn rõ **đúng số byte content** mà không cần thêm thư viện JSON bên ngoài.
+We use **UTF-8 plain text** as the entire representation. A note can contain `Alpha`, `Beta`, or `Beta!`. This makes it easy to see the **exact number of content bytes** without adding external JSON libraries.
 
-| Thành phần | Quy ước của lab |
+| Component | Lab Convention |
 | --- | --- |
 | Collection URI | `/notes` |
 | Item URI | `/notes/1`, `/notes/2`, ... |
-| Representation của item | `text/plain; charset=utf-8` |
-| POST body | Nội dung text của ghi chú mới |
-| PUT body | Toàn bộ nội dung text **thay thế** |
-| PATCH body | Chuỗi text **nối thêm**, không phải representation đầy đủ |
-| PATCH content type | `application/vnd.example.append-text` — **định dạng minh họa riêng của lab** |
-| ETag | Strong tag giả định, dạng `"note-1-v1"` |
-| Cache | GET có `Cache-Control: private, no-cache`; thao tác khác dùng `no-store` |
-| Bộ nhớ | Lưu trong RAM; restart server sẽ đặt lại dữ liệu |
+| Item representation | `text/plain; charset=utf-8` |
+| POST body | Text content of the new note |
+| PUT body | Full **replacement** text content |
+| PATCH body | Text string to **append**, not a full representation |
+| PATCH content type | `application/vnd.example.append-text` — **a custom illustrative format for this lab** |
+| ETag | Hypothetical strong tag, shaped like `"note-1-v1"` |
+| Cache | GET has `Cache-Control: private, no-cache`; other operations use `no-store` |
+| Storage | Stored in RAM; restarting the server resets data |
 
-**Cảnh báo về PATCH:** `application/vnd.example.append-text` là một **media type minh họa riêng của API thử nghiệm, không phải chuẩn patch document thông dụng đã đăng ký cho sản phẩm**. Nó được định nghĩa tại đây là “nối các byte UTF-8 đã giải mã vào cuối nội dung hiện tại”. Trong API thực tế, bạn có thể gặp **`application/json-patch+json`** (RFC 6902) hoặc **`application/merge-patch+json`** (RFC 7396); chúng có cú pháp và quy tắc xử lý **khác hẳn**.
+**Warning about PATCH:** `application/vnd.example.append-text` is a **custom illustrative media type for this test API, not a standard registered patch document format for production**. It is defined here as "append the decoded UTF-8 bytes to the end of the current content." In real APIs, you may encounter **`application/json-patch+json`** (RFC 6902) or **`application/merge-patch+json`** (RFC 7396); they have **completely different** syntax and processing rules.
 
-**Phạm vi bảo mật:** Máy chủ chỉ lắng nghe `127.0.0.1`, không có tài khoản hay dữ liệu cá nhân. Chỉ sử dụng trên máy thực hành; không đưa mã demo ra Internet hay dùng thay database production.
+**Security scope:** The server listens only on `127.0.0.1`, with no accounts or personal data. Use only on a practice machine; do not expose the demo code to the Internet or use it instead of a production database.
 
-## 3. Chuẩn bị công cụ và cách đọc kết quả
+## 3. Preparing Tools and Reading Results
 
-Bạn cần **JDK 11+**, terminal, và `curl`. Nhánh Java HttpClient là phần bổ sung không bắt buộc nếu bạn chỉ muốn dùng `curl`. Một trình duyệt có **Developer Tools → Network** có thể hỗ trợ quan sát nhưng không phải công cụ tốt nhất để gửi mọi method nếu không có mã JavaScript phù hợp.
+You need **JDK 11+**, a terminal, and `curl`. The Java HttpClient track is an optional addition if you only want to use `curl`. A browser with **Developer Tools → Network** can help inspect traffic, though it is not the most convenient tool for sending every method without writing JavaScript.
 
-Mở terminal để kiểm tra:
+Open a terminal to check:
 
 ```bash
 java -version
@@ -73,11 +73,11 @@ javac -version
 curl --version
 ```
 
-Đây chỉ là các lệnh **hướng dẫn người học chạy**, không phải kết quả đã đo trên máy bạn. Với Windows PowerShell, gọi `curl.exe` nếu lệnh `curl` được ánh xạ sang `Invoke-WebRequest`. Các câu lệnh mẫu bên dưới dùng cú pháp shell Bash; PowerShell có thể cần điều chỉnh quoting.
+These are only **commands for the learner to run**, not results measured on your machine. In Windows PowerShell, call `curl.exe` if `curl` is aliased to `Invoke-WebRequest`. The sample commands below use Bash shell syntax; PowerShell may require adjusting quoting.
 
-### 3.1. Quy tắc đọc trace
+### 3.1. Rules for Reading Traces
 
-Trong các ví dụ:
+In the examples:
 
 ```http
 POST /notes HTTP/1.1
@@ -88,9 +88,9 @@ Content-Length: 5
 Alpha
 ```
 
-**Method + request target + protocol** nằm trong request-line HTTP/1.1; `Host` xác định authority; `Content-Type` mô tả request content; `Content-Length: 5` là **5 byte ASCII** của `Alpha`. Dòng trống giữa headers/body biểu diễn **CRLFCRLF** trên wire.
+**Method + request target + protocol** live in the HTTP/1.1 request-line; `Host` identifies the authority; `Content-Type` describes the request content; `Content-Length: 5` is the **5 ASCII bytes** of `Alpha`. The blank line between headers and body represents **CRLFCRLF** on the wire.
 
-Server có thể trả:
+The server may return:
 
 ```http
 HTTP/1.1 201 Created
@@ -101,32 +101,32 @@ Content-Length: 5
 Alpha
 ```
 
-Ở đây `201` báo tạo thành công, `Location` chỉ tài nguyên được tạo, body phản ánh text đang lưu. **Client có thể gửi GET mới đến Location** để xem resource, nhưng `201` không tự động là redirect.
+Here `201` reports successful creation, `Location` points to the newly created resource, and the body reflects the stored text. **The client can send a new GET to Location** to inspect the resource, though `201` is not an automatic redirect.
 
-## 4. Mô hình trạng thái của các thao tác
+## 4. State Model of the Operations
 
-Giả sử máy chủ vừa được khởi động lại, chưa có ghi chú nào:
+Assume the server has just restarted and has no notes yet:
 
 ```mermaid
 stateDiagram-v2
-    [*] --> Empty: server khởi động
-    Empty --> Alpha: POST /notes với body Alpha
-    Alpha --> Beta: PUT /notes/1 với body Beta
-    Beta --> BetaBang: PATCH /notes/1 với body !
+    [*] --> Empty: server starts
+    Empty --> Alpha: POST /notes with body Alpha
+    Alpha --> Beta: PUT /notes/1 with body Beta
+    Beta --> BetaBang: PATCH /notes/1 with body !
     BetaBang --> Deleted: DELETE /notes/1
     Deleted --> [*]
     note right of Alpha
-      GET đọc Alpha
-      HEAD chỉ nhận metadata
-      OPTIONS không sửa nội dung
+      GET reads Alpha
+      HEAD receives metadata only
+      OPTIONS does not modify content
     end note
 ```
 
-Trạng thái trên chỉ mô tả **ghi chú id=1 trong một lần chạy lab**. `GET`, `HEAD` và `OPTIONS` không yêu cầu đổi nội dung; `POST` tạo item; `PUT` thay thế; `PATCH` áp dụng phép nối thêm; `DELETE` làm item không còn tồn tại trong collection.
+These states describe **note id=1 during a single lab run**. `GET`, `HEAD`, and `OPTIONS` do not request content modification; `POST` creates an item; `PUT` replaces it; `PATCH` applies an append operation; `DELETE` removes the item from the collection.
 
-## 5. Viết máy chủ Java 11+ hỗ trợ cả bảy method
+## 5. Writing a Java 11+ Server Supporting All Seven Methods
 
-Tạo **file riêng của bài thực hành** `HttpMethodsLab.java` trong một thư mục local do bạn kiểm soát, không phải trong dự án production. Mã dưới đây dùng module `jdk.httpserver` có sẵn ở JDK.
+Create **your own practice file** `HttpMethodsLab.java` in a local directory you control, not inside a production project. The code below uses the `jdk.httpserver` module built into the JDK.
 
 ```java
 import com.sun.net.httpserver.HttpExchange;
@@ -163,7 +163,7 @@ public class HttpMethodsLab {
     }
 
     static byte[] readLimited(HttpExchange x) throws IOException {
-        // 1025 bytes là tín hiệu request quá giới hạn lab.
+        // 1025 bytes signals that the request exceeds the lab limit.
         byte[] bytes = x.getRequestBody().readNBytes(MAX_BODY_BYTES + 1);
         return bytes.length > MAX_BODY_BYTES ? null : bytes;
     }
@@ -190,7 +190,7 @@ public class HttpMethodsLab {
         if (x.getResponseHeaders().getFirst("Cache-Control") == null) {
             cacheControl(x, "no-store");
         }
-        // -1: không gửi response content (HEAD/204/304).
+        // -1: send no response content (HEAD/204/304).
         x.sendResponseHeaders(status, -1);
     }
 
@@ -204,7 +204,7 @@ public class HttpMethodsLab {
         }
     }
 
-    // Lab chỉ hỗ trợ một strong ETag hoặc wildcard trong If-Match.
+    // Lab supports only one strong ETag or wildcard in If-Match.
     static boolean ifMatchFails(HttpExchange x, String currentTag) {
         String value = x.getRequestHeaders().getFirst("If-Match");
         return value != null
@@ -212,7 +212,7 @@ public class HttpMethodsLab {
                 && !value.equals("*");
     }
 
-    // Lab chỉ hỗ trợ một tag hoặc wildcard cho conditional GET/HEAD.
+    // Lab supports only one tag or wildcard for conditional GET/HEAD.
     static boolean ifNoneMatchFails(HttpExchange x, String currentTag) {
         String value = x.getRequestHeaders().getFirst("If-None-Match");
         return value != null && (value.equals("*")
@@ -332,16 +332,16 @@ public class HttpMethodsLab {
             }
             String content = new String(bytes, StandardCharsets.UTF_8);
             if ("PUT".equals(method)) {
-                note.text = content;        // Thay toàn bộ representation
+                note.text = content;        // Replace entire representation
             } else {
-                note.text += content;       // Patch format riêng: nối thêm
+                note.text += content;       // Custom patch format: append
             }
             note.version++;
             sendEmpty(x, 204);
             return;
         }
 
-        // Chỉ còn DELETE; đã kiểm tra item tồn tại.
+        // Only DELETE remains; item existence already verified.
         if (ifMatchFails(x, currentTag)) {
             sendText(x, 412, "Precondition Failed");
             return;
@@ -352,7 +352,7 @@ public class HttpMethodsLab {
 
     static void handle(HttpExchange x) throws IOException {
         try {
-            // Check validator và ghi dữ liệu nằm trong cùng critical section.
+            // Validator check and write happen inside the same critical section.
             synchronized (LOCK) {
                 route(x);
             }
@@ -371,41 +371,41 @@ public class HttpMethodsLab {
 }
 ```
 
-### 5.1. Lab này làm được gì và cố ý chưa làm gì?
+### 5.1. What Can This Lab Do and What Does It Intentionally Omit?
 
-Máy chủ **có thể thực hiện cả bảy method**, lưu note trong RAM, sinh validator khi đọc, kiểm tra một strong `If-Match` hoặc `*` khi cập nhật/xóa, và hỗ trợ `If-None-Match` một tag cho `GET`/`HEAD`. Khối `synchronized (LOCK)` giữ **kiểm tra trạng thái và ghi nhất quán** trong phạm vi lab này.
+The server **can execute all seven methods**, store notes in RAM, issue validators on reads, enforce a single strong `If-Match` or `*` on updates/deletes, and support single-tag `If-None-Match` for `GET`/`HEAD`. The `synchronized (LOCK)` block keeps **state checks and writes consistent** within this lab's scope.
 
-Đây **không phải HTTP server production**. Đặc biệt:
+This is **not a production HTTP server**. Specifically:
 
-- Chưa triển khai đầy đủ cú pháp danh sách ETag, các field điều kiện bằng ngày, toàn bộ precedence của RFC 9110, byte range, authentication, authorization hay xử lý JSON.
-- Mới chấp nhận patch document **nối text**, chưa hỗ trợ JSON Patch hoặc JSON Merge Patch chuẩn.
-- Chưa có database, transaction đa tài nguyên, giới hạn đồng thời tối ưu hay các kiểm tra encoding đầy đủ.
-- Chỉ phục vụ localhost; response thư viện có thể tự thêm `Date` hoặc điều chỉnh một số fields.
-- Trạng thái trong RAM **mất khi restart**. Các ví dụ dùng id=1 giả định server vừa khởi động mới và chưa nhận request tạo nào khác.
+- It does not implement full ETag list syntax, date-based conditional fields, full RFC 9110 precedence, byte ranges, authentication, authorization, or JSON parsing.
+- It only accepts an **append-text** patch document, without supporting standard JSON Patch or JSON Merge Patch.
+- It has no database, multi-resource transactions, optimal concurrency scaling, or comprehensive encoding validation.
+- It serves localhost only; the library's responses may automatically add `Date` or adjust certain fields.
+- State in RAM **is lost on restart**. The examples using id=1 assume a freshly started server that has received no prior creation requests.
 
-Đừng dùng kết quả của mô hình đơn giản này để kết luận rằng mọi API phải dùng đúng path, media type hoặc status như vậy.
+Do not conclude from this simple model that every API must use these exact paths, media types, or status codes.
 
-### 5.2. Biên dịch và chạy
+### 5.2. Compile and Run
 
-Trong thư mục chứa file `HttpMethodsLab.java`:
+In the directory containing `HttpMethodsLab.java`:
 
 ```bash
 javac --add-modules jdk.httpserver HttpMethodsLab.java
 java --add-modules jdk.httpserver HttpMethodsLab
 ```
 
-Giữ server chạy trong terminal thứ nhất. Mở terminal thứ hai để gửi request. Nếu port `8094` đang bị chiếm, đổi port đồng nhất trong server, Java client và các URL của lệnh curl. Dừng server bằng thao tác ngắt tiến trình terminal, sau đó chạy lại để **reset trạng thái**.
+Keep the server running in the first terminal. Open a second terminal to send requests. If port `8094` is already occupied, change the port consistently across the server, Java client, and `curl` URLs. Stop the server by terminating the terminal process, then start it again to **reset state**.
 
-## 6. Thử OPTIONS trước: xem endpoint công bố hỗ trợ gì
+## 6. Try OPTIONS First: Inspecting Advertised Capabilities
 
-Đối với collection:
+For the collection:
 
 ```bash
 curl --http1.1 -i -X OPTIONS \
   'http://127.0.0.1:8094/notes'
 ```
 
-Response điển hình:
+Typical response:
 
 ```http
 HTTP/1.1 204 No Content
@@ -414,14 +414,14 @@ Cache-Control: no-store
 
 ```
 
-Đối với item route:
+For an item route:
 
 ```bash
 curl --http1.1 -i -X OPTIONS \
   'http://127.0.0.1:8094/notes/1'
 ```
 
-Response điển hình:
+Typical response:
 
 ```http
 HTTP/1.1 204 No Content
@@ -431,18 +431,18 @@ Cache-Control: no-store
 
 ```
 
-**Đọc kết quả:**
+**Reading the result:**
 
-- `OPTIONS` là method **safe và idempotent** theo semantics.
-- `Allow` liệt kê các phương thức tài nguyên cho biết hỗ trợ; trong lab, nó phản ánh **route pattern**, ngay cả khi item id=1 chưa được tạo.
-- `Accept-Patch` theo RFC 5789 công bố loại patch document được hỗ trợ; nó **không** có nghĩa PATCH luôn chấp nhận mọi JSON.
-- `204 No Content` **không có response content**, vì vậy không tìm body dưới status ấy.
+- `OPTIONS` is **safe and idempotent** per semantics.
+- `Allow` lists the methods the resource advertises as supported; in the lab, it reflects the **route pattern**, even if item id=1 has not been created yet.
+- `Accept-Patch` per RFC 5789 advertises supported patch document formats; it does **not** mean PATCH always accepts arbitrary JSON.
+- `204 No Content` **has no response content**, so do not look for a body below that status.
 
-**Không nhầm OPTIONS thông thường với CORS preflight.** Một trình duyệt có thể gửi preflight `OPTIONS` kèm `Origin` và `Access-Control-Request-Method` để xin quyền CORS. Response preflight còn cần các field như `Access-Control-Allow-Origin` và `Access-Control-Allow-Methods` phù hợp. Lab này **không cấp quyền CORS**, nên `OPTIONS 204 + Allow` tự nó **không làm một cross-origin fetch trong browser thành công**.
+**Do not confuse normal OPTIONS with CORS preflight.** A browser can send a preflight `OPTIONS` request with `Origin` and `Access-Control-Request-Method` to ask for CORS permission. A preflight response also needs appropriate fields such as `Access-Control-Allow-Origin` and `Access-Control-Allow-Methods`. This lab **does not grant CORS permissions**, so `OPTIONS 204 + Allow` alone **will not make a cross-origin browser fetch succeed**.
 
-## 7. Thử POST: tạo một tài nguyên từ collection
+## 7. Try POST: Creating a Resource from the Collection
 
-**Bắt đầu từ server vừa restart**, collection `/notes` chưa có ghi chú nào. Gửi:
+**Starting from a freshly restarted server**, the `/notes` collection has no notes yet. Send:
 
 ```bash
 curl --http1.1 -i -X POST \
@@ -451,7 +451,7 @@ curl --http1.1 -i -X POST \
   'http://127.0.0.1:8094/notes'
 ```
 
-Request HTTP/1.1 theo ngữ nghĩa:
+Semantic HTTP/1.1 request:
 
 ```http
 POST /notes HTTP/1.1
@@ -462,7 +462,7 @@ Content-Length: 5
 Alpha
 ```
 
-Response minh họa:
+Illustrative response:
 
 ```http
 HTTP/1.1 201 Created
@@ -473,11 +473,11 @@ Content-Length: 5
 Alpha
 ```
 
-Đây là **một request** đến collection. Origin tự tạo id=1, lưu text `Alpha` và trả `Location` chỉ tài nguyên mới. `Location` **không phải lệnh chuyển hướng tự động** chỉ vì có URI; `201` khác `302`.
+This is **one request** to the collection. The origin assigns id=1, stores `Alpha`, and returns `Location` pointing to the new resource. `Location` **is not an automatic redirect instruction** merely because it contains a URI; `201` differs from `302`.
 
-### 7.1. Vì sao POST thường không idempotent?
+### 7.1. Why Is POST Usually Not Idempotent?
 
-Nếu gửi **lại đúng request POST** khi server còn chạy:
+If you send **the exact same POST request again** while the server is running:
 
 ```bash
 curl --http1.1 -i -X POST \
@@ -486,11 +486,11 @@ curl --http1.1 -i -X POST \
   'http://127.0.0.1:8094/notes'
 ```
 
-Server có thể tạo **`/notes/2`**: có **hai ghi chú** dù client đã gửi cùng body. Đó là minh họa POST **không idempotent theo định nghĩa mặc định**. Một API thực tế có thể cung cấp cơ chế idempotency key để xử lý retry, nhưng đây là **hợp đồng ứng dụng bổ sung**, không được HTTP POST tự bảo đảm.
+The server may create **`/notes/2`**: resulting in **two notes** even though the client sent the same body. This illustrates that POST is **not idempotent by default**. A real API may offer an idempotency key mechanism to handle retries, but that is an **additional application contract**, not guaranteed by HTTP POST itself.
 
-Để các bước sau giữ id=1, không thực hiện POST lần hai (hoặc nhớ id được trả trong response). Nếu thực hành lại từ đầu, **restart server** cho trạng thái xác định.
+To keep id=1 for the next steps, do not run the second POST (or remember the id returned in the response). If restarting from the beginning, **restart the server** for a deterministic state.
 
-## 8. Thử GET: đọc representation và ETag của note
+## 8. Try GET: Reading the Note's Representation and ETag
 
 ```bash
 curl --http1.1 -i \
@@ -498,7 +498,7 @@ curl --http1.1 -i \
   'http://127.0.0.1:8094/notes/1'
 ```
 
-Response thường thấy sau POST đầu:
+Typical response after the first POST:
 
 ```http
 HTTP/1.1 200 OK
@@ -510,21 +510,21 @@ Cache-Control: private, no-cache
 Alpha
 ```
 
-**Đối chiếu từng phần:**
+**Matching each part:**
 
-| Thành phần | Trong GET | Trong response |
+| Component | In GET | In Response |
 | --- | --- | --- |
-| Method | `GET` | `200 OK` nếu có tài nguyên |
-| Request target | `/notes/1` | Server dùng URI để tìm note |
-| `Accept` | `text/plain` | Client muốn representation kiểu text |
-| `Content-Type` | Không có request content | `text/plain; charset=utf-8` |
-| Body | **Không có** trong GET này | `Alpha`, **5 byte** |
-| Validator | Chưa gửi `If-*` | Server cấp `ETag: "note-1-v1"` |
-| Cache | Có thể gửi request fields liên quan | `private, no-cache` cho phép lưu ở private cache nhưng cần revalidate trước tái sử dụng |
+| Method | `GET` | `200 OK` if resource exists |
+| Request target | `/notes/1` | Server uses URI to locate the note |
+| `Accept` | `text/plain` | Client prefers a text representation |
+| `Content-Type` | No request content | `text/plain; charset=utf-8` |
+| Body | **None** in this GET | `Alpha`, **5 bytes** |
+| Validator | No `If-*` sent yet | Server issues `ETag: "note-1-v1"` |
+| Cache | May send relevant request fields | `private, no-cache` allows storage in a private cache but requires revalidation before reuse |
 
-`GET` là **safe và idempotent**. Nếu sau hai lần GET bạn thấy tài nguyên khác đi, hãy kiểm tra có request ghi xen vào, server/state đổi, cache hay content negotiation; không tự kết luận GET có nhiệm vụ sửa dữ liệu.
+`GET` is **safe and idempotent**. If two GETs return different resource states, check for an intervening write request, state change, caching, or content negotiation; do not conclude GET's job is to modify data.
 
-### 8.1. Có ETag, có thể thử conditional GET
+### 8.1. With an ETag, You Can Try Conditional GET
 
 ```bash
 curl --http1.1 -i \
@@ -532,7 +532,7 @@ curl --http1.1 -i \
   'http://127.0.0.1:8094/notes/1'
 ```
 
-Server lab hỗ trợ **một tag**, nên khi tag khớp nó trả:
+The lab server supports **a single tag**, so when the tag matches it returns:
 
 ```http
 HTTP/1.1 304 Not Modified
@@ -541,16 +541,16 @@ Cache-Control: private, no-cache
 
 ```
 
-**`304` không có response content**. Nếu client có một representation `Alpha` đã lưu đúng quy tắc, nó có thể dùng lại và cập nhật metadata tương ứng. Đừng parse body của `304` thành một JSON/text mới. Nếu bạn gửi một ETag khác, server trả GET thông thường, thường `200`.
+**`304` has no response content**. If the client holds a valid stored `Alpha` representation, it can reuse it and update metadata accordingly. Do not parse a `304` body as new JSON or text. If you send a different ETag, the server returns the normal GET response, usually `200`.
 
-## 9. Thử HEAD: lấy metadata mà không nhận content
+## 9. Try HEAD: Retrieving Metadata Without Content
 
 ```bash
 curl --http1.1 --head \
   'http://127.0.0.1:8094/notes/1'
 ```
 
-Vì `--head` thực hiện method `HEAD`, nó chỉ hiển thị response headers. Ví dụ:
+Because `--head` sends the `HEAD` method, it displays only response headers. Example:
 
 ```http
 HTTP/1.1 200 OK
@@ -560,21 +560,21 @@ Cache-Control: private, no-cache
 
 ```
 
-`HEAD` có **cùng ngữ nghĩa lấy metadata như GET**, nhưng response **không có content**. Server **có thể** gửi `Content-Length` để thông báo độ dài content sẽ có nếu GET tương ứng; song lab cố ý **không** tự đặt `Content-Length` trong response HEAD.
+`HEAD` has **the same metadata-retrieval semantics as GET**, except the response **has no content**. A server **may** send `Content-Length` indicating the content length that a corresponding GET would have; however, this lab intentionally **does not** set `Content-Length` manually on HEAD responses.
 
-| Câu hỏi | GET | HEAD |
+| Question | GET | HEAD |
 | --- | --- | --- |
-| Safe? | Có | Có |
-| Idempotent? | Có | Có |
-| Trả metadata như ETag? | Có thể | Có thể |
-| Trả representation body? | Có, nếu response chứa content | **Không** |
-| Có thể dùng conditional validator? | Có | Có |
+| Safe? | Yes | Yes |
+| Idempotent? | Yes | Yes |
+| Returns metadata such as ETag? | May | May |
+| Returns representation body? | Yes, if response contains content | **No** |
+| Can use conditional validators? | Yes | Yes |
 
-**Không dùng `curl -X HEAD` thay cho `curl --head` một cách tùy tiện**: việc ép method bằng `-X` không luôn điều chỉnh hành vi xử lý body của curl như chế độ HEAD đúng chuẩn. Dùng `--head`/`-I` khi muốn thử HEAD.
+**Do not arbitrarily use `curl -X HEAD` instead of `curl --head`**: forcing the method with `-X` does not always adjust curl's body-handling behavior the way proper HEAD mode does. Use `--head`/`-I` when testing HEAD.
 
-## 10. Thử PUT: thay toàn bộ representation của tài nguyên
+## 10. Try PUT: Replacing the Resource's Entire Representation
 
-Đảm bảo note 1 vẫn có text `Alpha` và ETag `"note-1-v1"` từ GET trước đó. Sau đó gửi:
+Ensure note 1 still has text `Alpha` and ETag `"note-1-v1"` from the previous GET. Then send:
 
 ```bash
 curl --http1.1 -i -X PUT \
@@ -584,7 +584,7 @@ curl --http1.1 -i -X PUT \
   'http://127.0.0.1:8094/notes/1'
 ```
 
-Request minh họa:
+Illustrative request:
 
 ```http
 PUT /notes/1 HTTP/1.1
@@ -596,7 +596,7 @@ Content-Length: 4
 Beta
 ```
 
-Response thường gặp:
+Typical response:
 
 ```http
 HTTP/1.1 204 No Content
@@ -604,16 +604,16 @@ Cache-Control: no-store
 
 ```
 
-Trong lab, server kiểm tra current strong ETag, sau đó **thay toàn bộ** text `Alpha` bằng `Beta` trong cùng vùng đồng bộ. Response `204` **không có body** và **không được gửi `Content-Length` theo quy tắc HTTP**.
+In the lab, the server verifies the current strong ETag and then **replaces the entire** text `Alpha` with `Beta` inside the same synchronized block. The `204` response **has no body** and **must not send `Content-Length` per HTTP rules**.
 
-Gửi GET lại:
+Send GET again:
 
 ```bash
 curl --http1.1 -i \
   'http://127.0.0.1:8094/notes/1'
 ```
 
-Kỳ vọng:
+Expected:
 
 ```http
 HTTP/1.1 200 OK
@@ -624,21 +624,21 @@ Content-Length: 4
 Beta
 ```
 
-**ETag `"note-1-v2"` là giá trị server tạo**, không phải client được quyền tự tăng từ v1. Nếu response `PUT` có validator, origin còn phải tuân thủ các điều kiện về lưu representation data và validator ở RFC 9110; vì vậy lab **không tự gửi ETag trong response PUT `204`**, mà hướng người học GET lại.
+**ETag `"note-1-v2"` is generated by the server**; clients are not allowed to increment v1 themselves. If a `PUT` response includes a validator, the origin must satisfy RFC 9110 conditions regarding stored representation data and validators; therefore, the lab **does not send an ETag in the `204` PUT response**, guiding learners to GET again.
 
-### 10.1. PUT có thể tạo tài nguyên không?
+### 10.1. Can PUT Create a Resource?
 
-Theo HTTP semantics, **có**. Nếu origin cho phép client đặt representation ở một URI chưa có, thành công tạo mới bằng PUT phải được báo **`201 Created`**. Nếu thay thế representation hiện có, thành công thường là **`200` hoặc `204`**.
+Per HTTP semantics, **yes**. If the origin allows clients to place a representation at a previously nonexistent URI, a successful creation via PUT must report **`201 Created`**. When replacing an existing representation, success is usually **`200` or `204`**.
 
-**Hợp đồng riêng của lab:** `PUT /notes/999` khi item 999 không tồn tại trả **`404`**, vì endpoint này quy định tạo item bằng `POST /notes`. Không lấy `404` ở lab làm quy tắc cho mọi HTTP PUT.
+**Lab-specific contract:** `PUT /notes/999` when item 999 does not exist returns **`404`**, because this endpoint specifies creating items via `POST /notes`. Do not treat the lab's `404` as a rule for every HTTP PUT.
 
-### 10.2. PUT idempotent không có nghĩa response y hệt
+### 10.2. PUT Being Idempotent Does Not Mean Identical Responses
 
-Hai lần `PUT` cùng body `Beta`, khi không có thay đổi cạnh tranh, có thể có cùng **trạng thái cuối**. Tuy nhiên response lần sau có thể khác (ví dụ do `If-Match` cũ nay không khớp). Idempotency xét **hiệu ứng dự định**, không yêu cầu byte response hay ETag giống nhau ở mọi lần.
+Two `PUT`s with the same body `Beta`, absent concurrent modifications, yield the same **final state**. However, the second response may differ (for example, because the old `If-Match` no longer matches). Idempotency evaluates the **intended effect**, not requiring identical response bytes or ETags every time.
 
-## 11. Thử PATCH: thay đổi một phần theo định dạng patch document
+## 11. Try PATCH: Partial Modification via a Patch Document Format
 
-Ta đã có `Beta`, ETag hiện tại `"note-1-v2"`. Trong lab, `PATCH` với media type tùy chỉnh `application/vnd.example.append-text` nghĩa là **nối nội dung request body vào cuối note hiện tại**.
+We now have `Beta`, with current ETag `"note-1-v2"`. In the lab, `PATCH` with the custom media type `application/vnd.example.append-text` means **append the request body content to the end of the current note**.
 
 ```bash
 curl --http1.1 -i -X PATCH \
@@ -660,7 +660,7 @@ Content-Length: 1
 !
 ```
 
-Server trả `204 No Content` nếu chấp nhận, không có body. Gửi GET lại:
+The server returns `204 No Content` if accepted, with no body. Send GET again:
 
 ```http
 HTTP/1.1 200 OK
@@ -671,25 +671,25 @@ ETag: "note-1-v3"
 Beta!
 ```
 
-**Vì sao PATCH khác PUT trong lab?** Nếu bạn `PUT` với body `!`, text cuối sẽ là **chỉ `!`**; còn `PATCH` với body `!` thay **một phần** trạng thái bằng cách nối thêm, giữ `Beta`. Đây là **hợp đồng patch document riêng**, không phải mọi PATCH đều có nghĩa “append”.
+**Why is PATCH different from PUT in the lab?** If you `PUT` with body `!`, the final text becomes **only `!`**; whereas `PATCH` with body `!` changes **part** of the state by appending, preserving `Beta`. This is a **custom patch document contract**—not every PATCH means "append."
 
-### 11.1. PATCH không mặc định idempotent
+### 11.1. PATCH Is Not Idempotent by Default
 
-Gửi hai lần PATCH append `!` **không có điều kiện** có thể biến `Beta` → `Beta!` → `Beta!!`. Hai lần không có cùng hiệu ứng với một lần. Nếu có `If-Match: "note-1-v2"`, lần đầu có thể thành công, lần lặp với validator cũ thường bị **`412`**; điều đó hỗ trợ chống ghi dựa trên phiên bản cũ nhưng **không thay thế mọi cơ chế retry/đối soát**.
+Sending two **unconditional** append-`!` PATCHes turns `Beta` → `Beta!` → `Beta!!`. Two executions do not have the same effect as one. With `If-Match: "note-1-v2"`, the first can succeed while a repeat with the old validator usually gets **`412`**; that helps guard against stale-version writes, though it **does not replace every retry/reconciliation mechanism**.
 
-### 11.2. JSON Patch và JSON Merge Patch khác nhau
+### 11.2. JSON Patch and JSON Merge Patch Differ
 
-Không lấy ví dụ append text này để tự tạo:
+Do not take this append-text example and arbitrarily write:
 
 ```http
 Content-Type: application/json-patch+json
 ```
 
-rồi gửi body `!`. JSON Patch (RFC 6902) cần một **mảng các thao tác JSON Patch**, ví dụ một phép replace path trên một JSON document; JSON Merge Patch (RFC 7396) có quy tắc merge khác. Server phải hỗ trợ media type và định dạng được chọn. Lab của bài **không** triển khai hai loại patch JSON ấy.
+with body `!`. JSON Patch (RFC 6902) requires an **array of JSON Patch operations**, such as a path replace operation on a JSON document; JSON Merge Patch (RFC 7396) has different merge rules. The server must support the chosen media type and format. This lab **does not** implement those two JSON patch types.
 
-## 12. Thử If-Match cũ: nhận 412 thay vì âm thầm ghi đè
+## 12. Try a Stale If-Match: Receiving 412 Instead of Silently Overwriting
 
-Sau PATCH, current ETag của note 1 là `"note-1-v3"`. Cố gửi PUT dựa trên bản cũ v1:
+After PATCH, the current ETag of note 1 is `"note-1-v3"`. Try sending a PUT based on the old v1:
 
 ```bash
 curl --http1.1 -i -X PUT \
@@ -699,31 +699,31 @@ curl --http1.1 -i -X PUT \
   'http://127.0.0.1:8094/notes/1'
 ```
 
-Server thấy strong ETag hiện tại `"note-1-v3"`, không khớp `"note-1-v1"`, nên trả **`412 Precondition Failed`**. GET lại phải cho thấy nội dung vẫn là **`Beta!`**.
+The server sees the current strong ETag `"note-1-v3"`, which does not match `"note-1-v1"`, so it returns **`412 Precondition Failed`**. A follow-up GET will show the content is still **`Beta!`**.
 
 ```mermaid
 sequenceDiagram
     participant A as Client A
     participant B as Client B
-    participant S as Origin lab
+    participant S as Lab origin
     A->>S: GET /notes/1
     S-->>A: 200 + ETag "note-1-v2"
     B->>S: GET /notes/1
     S-->>B: 200 + ETag "note-1-v2"
     A->>S: PATCH + If-Match v2 + !
-    S-->>A: 204, phiên bản thành v3
+    S-->>A: 204, version becomes v3
     B->>S: PUT + If-Match v2 + New text
     S-->>B: 412 Precondition Failed
-    Note over B: Phải đọc lại và giải quyết xung đột
+    Note over B: Must re-read and resolve conflict
 ```
 
-**Phân biệt:** `412` là precondition không thỏa; `428 Precondition Required` là khi **chính sách origin yêu cầu một conditional request** mà client chưa đáp ứng. Lab hiện **không bắt buộc `If-Match` trên mọi request ghi**, vì vậy thiếu header này **không mặc nhiên nhận `428`**. Một API production muốn chống lost update có thể yêu cầu strong `If-Match` và dùng `428` khi thiếu.
+**Distinguish:** `412` means a precondition failed; `428 Precondition Required` applies when **origin policy requires a conditional request** that the client failed to provide. This lab currently **does not require `If-Match` on every write request**, so omitting this header **does not automatically yield `428`**. A production API preventing lost updates may require a strong `If-Match` and return `428` when missing.
 
-**Không tự bỏ `If-Match` rồi retry PUT cũ**: làm vậy có thể gây mất cập nhật. Sau `412`, đọc trạng thái hiện tại và quyết định merge/ghi đè theo nghiệp vụ.
+**Do not automatically drop `If-Match` and retry the old PUT**: doing so can cause lost updates. After `412`, read the current state and decide how to merge or overwrite according to business rules.
 
-## 13. Thử DELETE: xóa tài nguyên, quan sát lần gọi thứ hai
+## 13. Try DELETE: Deleting the Resource and Observing the Second Call
 
-Khi note 1 đang ở v3, gửi:
+While note 1 is at v3, send:
 
 ```bash
 curl --http1.1 -i -X DELETE \
@@ -731,7 +731,7 @@ curl --http1.1 -i -X DELETE \
   'http://127.0.0.1:8094/notes/1'
 ```
 
-Response điển hình:
+Typical response:
 
 ```http
 HTTP/1.1 204 No Content
@@ -739,36 +739,36 @@ Cache-Control: no-store
 
 ```
 
-Kiểm tra bằng GET:
+Verify with GET:
 
 ```bash
 curl --http1.1 -i \
   'http://127.0.0.1:8094/notes/1'
 ```
 
-Lúc này lab trả **`404 Not Found`** vì item đã bị xóa khỏi RAM.
+Now the lab returns **`404 Not Found`** because the item was removed from RAM.
 
-Nếu gửi lại **DELETE cùng URI**:
+If you send **DELETE to the same URI again**:
 
 ```bash
 curl --http1.1 -i -X DELETE \
   'http://127.0.0.1:8094/notes/1'
 ```
 
-lần sau lab cũng trả **`404`**. Điều đó **không làm DELETE trở thành non-idempotent**: sau lần đầu, tài nguyên đã không tồn tại và không có thao tác xóa thêm cần thực hiện. HTTP không yêu cầu status của các lần DELETE lặp phải giống nhau.
+the second call also returns **`404`**. That **does not make DELETE non-idempotent**: after the first call, the resource already ceased to exist and no further deletion effect occurs. HTTP does not require repeated DELETE responses to return the same status code.
 
-**HTTP DELETE không bảo đảm hủy dữ liệu vật lý trong mọi hệ thống.** Origin có thể xóa liên kết đến resource, đánh dấu xóa, xử lý bất đồng bộ hoặc có cơ chế lưu trữ riêng. Đừng nhầm semantics của request với cam kết xóa bản sao lưu/ổ đĩa.
+**HTTP DELETE does not guarantee physical data destruction in every system.** An origin may unlink the resource, soft-delete it, process deletion asynchronously, or keep its own storage lifecycle. Do not confuse request semantics with a guarantee that backups or disk blocks are wiped.
 
-## 14. Thử method không được cho phép: 405 và Allow
+## 14. Try a Disallowed Method: 405 and Allow
 
-Collection `/notes` trong lab chỉ chấp nhận `POST` và `OPTIONS`. Thử:
+The `/notes` collection in the lab only accepts `POST` and `OPTIONS`. Try:
 
 ```bash
 curl --http1.1 -i \
   'http://127.0.0.1:8094/notes'
 ```
 
-Response có thể là:
+The response may be:
 
 ```http
 HTTP/1.1 405 Method Not Allowed
@@ -778,17 +778,17 @@ Content-Type: text/plain; charset=utf-8
 Method Not Allowed
 ```
 
-**`405` khác `404`**:
+**`405` differs from `404`**:
 
-- **`405 Method Not Allowed`:** Server nhận biết target nhưng method đó **không được hỗ trợ** tại resource theo quy tắc liên quan; response `405` **phải mang `Allow`** liệt kê các methods hiện được hỗ trợ.
-- **`404 Not Found`:** Tài nguyên đích không tìm thấy hoặc không muốn tiết lộ; trong lab sau DELETE, GET item 1 trả `404`.
-- **`501 Not Implemented`:** Server không nhận biết hoặc không hỗ trợ chức năng của method ở mức server, khác với một method đã được biết nhưng không được phép với target.
+- **`405 Method Not Allowed`:** The server recognizes the target, but that method **is not supported** on the resource per its rules; a `405` response **must carry `Allow`** listing the currently supported methods.
+- **`404 Not Found`:** The target resource was not found or the server chooses not to disclose it; in the lab after DELETE, GET on item 1 returns `404`.
+- **`501 Not Implemented`:** The server does not recognize or support the method's functionality server-wide, unlike a known method that is disallowed on a specific target.
 
-Không kết luận `405` chứng minh request body sai. Nếu body/media type sai trên một method được chấp nhận, API có thể trả `400`, `413`, `415` hoặc status phù hợp.
+Do not conclude `405` proves the request body is invalid. When the body/media type is invalid on an accepted method, an API can return `400`, `413`, `415`, or another appropriate status.
 
-## 15. Thử sai Content-Type: nhận 415 thay vì nhầm PUT/PATCH
+## 15. Try the Wrong Content-Type: Receiving 415 Instead of Confusing PUT/PATCH
 
-Nếu server vừa restart và đã tạo note, bạn có thể thử PATCH nhưng gửi `text/plain`, trái với hợp đồng:
+If the server recently restarted and a note was created, you can try PATCH while sending `text/plain`, violating the contract:
 
 ```bash
 curl --http1.1 -i -X PATCH \
@@ -797,49 +797,49 @@ curl --http1.1 -i -X PATCH \
   'http://127.0.0.1:8094/notes/1'
 ```
 
-Lab trả **`415 Unsupported Media Type`**. Sửa bằng cách dùng:
+The lab returns **`415 Unsupported Media Type`**. Fix it by using:
 
 ```http
 Content-Type: application/vnd.example.append-text
 ```
 
-với patch document hợp lệ theo **hợp đồng nối thêm**.
+with a valid patch document matching the **append contract**.
 
-**Không nhầm:**
+**Do not confuse:**
 
-- `Content-Type` trong **request** mô tả **request content**.
-- `Accept` trong request cho biết **response media types client ưu tiên**.
-- `Content-Type` trong **response** mô tả response content thực tế.
-- `Accept-Patch` trong response thông báo **patch document media types** tài nguyên hỗ trợ.
+- `Content-Type` in a **request** describes the **request content**.
+- `Accept` in a request states the **response media types the client prefers**.
+- `Content-Type` in a **response** describes the actual response content.
+- `Accept-Patch` in a response advertises the **patch document media types** the resource supports.
 
-Đặt `Accept: application/vnd.example.append-text` **không thay thế** `Content-Type` của PATCH: bạn cần khai báo đúng media type của **body gửi lên**.
+Setting `Accept: application/vnd.example.append-text` **does not substitute for** PATCH's `Content-Type`: you must declare the right media type for the **uploaded body**.
 
-## 16. Bảng trạng thái dự kiến sau một chuỗi chạy tuần tự
+## 16. Expected State Table After a Sequential Run
 
-Giả sử restart server và chỉ thực hiện các request theo thứ tự bảng, không có client khác gửi cập nhật:
+Assuming a freshly restarted server and executing these requests in order with no other client updating state:
 
-| Bước | Request | Response chủ đạo | Nội dung note 1 sau bước | ETag hiện tại |
+| Step | Request | Primary Response | Note 1 Content After Step | Current ETag |
 | --- | --- | --- | --- | --- |
-| 1 | `OPTIONS /notes/1` | `204` + `Allow` | Chưa có | Chưa có |
+| 1 | `OPTIONS /notes/1` | `204` + `Allow` | Does not exist yet | None yet |
 | 2 | `POST /notes` body `Alpha` | **`201`**, `Location: /notes/1` | `Alpha` | `"note-1-v1"` |
 | 3 | `GET /notes/1` | **`200`**, body `Alpha` | `Alpha` | `"note-1-v1"` |
-| 4 | `HEAD /notes/1` | **`200`**, không body | `Alpha` | `"note-1-v1"` |
+| 4 | `HEAD /notes/1` | **`200`**, no body | `Alpha` | `"note-1-v1"` |
 | 5 | `PUT /notes/1`, If-Match v1, body `Beta` | **`204`** | `Beta` | `"note-1-v2"` |
 | 6 | `GET /notes/1` | **`200`**, body `Beta` | `Beta` | `"note-1-v2"` |
 | 7 | `PATCH /notes/1`, If-Match v2, body `!` | **`204`** | `Beta!` | `"note-1-v3"` |
 | 8 | `GET /notes/1` | **`200`**, body `Beta!` | `Beta!` | `"note-1-v3"` |
-| 9 | `PUT /notes/1`, If-Match v1, body `Gamma` | **`412`** | Vẫn `Beta!` | Vẫn `"note-1-v3"` |
-| 10 | `DELETE /notes/1`, If-Match v3 | **`204`** | Không tồn tại | Không tồn tại |
-| 11 | `GET /notes/1` | **`404`** | Không tồn tại | Không tồn tại |
-| 12 | `DELETE /notes/1` lần nữa | **`404`** | Không tồn tại | Không tồn tại |
+| 9 | `PUT /notes/1`, If-Match v1, body `Gamma` | **`412`** | Still `Beta!` | Still `"note-1-v3"` |
+| 10 | `DELETE /notes/1`, If-Match v3 | **`204`** | Does not exist | Does not exist |
+| 11 | `GET /notes/1` | **`404`** | Does not exist | Does not exist |
+| 12 | `DELETE /notes/1` again | **`404`** | Does not exist | Does not exist |
 
-**Không đánh đồng trạng thái tài nguyên với status code.** Sau `PUT`/`PATCH` thành công, server trả `204` **không có body**, nhưng trạng thái tài nguyên **đã thay đổi**. Ngược lại, GET trả `200` cùng representation mà bản thân method không yêu cầu thay đổi note.
+**Do not equate resource state with status code.** After a successful `PUT`/`PATCH`, the server returns `204` **with no body**, yet the resource state **has changed**. Conversely, GET returns `200` with a representation while the method itself requests no change to the note.
 
-## 17. Đọc bytes và framing trong HTTP/1.1
+## 17. Reading Bytes and Framing in HTTP/1.1
 
-Mỗi request/response HTTP/1.1 ở trên đều có **start-line, headers, một dòng trống và body (nếu có)**.
+Every HTTP/1.1 request/response above has a **start-line, headers, a blank line, and a body (if any)**.
 
-Đây là một request PUT biểu diễn dấu kết thúc dòng bằng ký hiệu:
+Here is a PUT request showing line endings symbolically:
 
 ```text
 PUT /notes/1 HTTP/1.1\r\n
@@ -851,27 +851,27 @@ Content-Length: 4\r\n
 Beta
 ```
 
-Mỗi `\r\n` trong dòng ký hiệu là **hai byte CR và LF (0D 0A)** trên wire; dòng trống kết thúc headers. `Content-Length: 4` đếm **4 byte `Beta`**, không tính request-line, header bytes hoặc CRLFCRLF.
+Each `\r\n` in the symbolic listing represents **two bytes CR and LF (0D 0A)** on the wire; the blank line ends headers. `Content-Length: 4` counts the **4 bytes of `Beta`**, excluding request-line, header bytes, and CRLFCRLF.
 
-| Body ví dụ | Số ký tự ASCII | Byte UTF-8 | Content-Length đúng |
+| Example Body | ASCII Character Count | UTF-8 Bytes | Correct Content-Length |
 | --- | ---: | ---: | --- |
 | `Alpha` | 5 | 5 | 5 |
 | `Beta` | 4 | 4 | 4 |
 | `!` | 1 | 1 | 1 |
 | `Beta!` | 5 | 5 | 5 |
-| `Cà phê` | Không hoàn toàn ASCII | **8** | 8 |
+| `Cà phê` | Not purely ASCII | **8** | 8 |
 
-**Cẩn thận với Unicode:** `Cà phê` có 6 ký tự hiển thị (gồm khoảng trắng), nhưng `à` và `ê` dùng nhiều byte trong UTF-8, nên toàn chuỗi là **8 byte**. Trong Java, dùng `str.getBytes(StandardCharsets.UTF_8).length` để đếm, không lấy `String.length()` làm Content-Length.
+**Be careful with Unicode:** `Cà phê` has 6 displayed characters (including the space), yet `à` and `ê` use multiple bytes in UTF-8, making the whole string **8 bytes**. In Java, use `str.getBytes(StandardCharsets.UTF_8).length` to count, rather than using `String.length()` as Content-Length.
 
-Java `HttpClient` và `curl` tự xử lý framing khi gửi body theo cách thông thường. Khi phân tích trace, vẫn phải phân biệt bytes content với **`Transfer-Encoding: chunked`** của HTTP/1.1. HTTP/2 và HTTP/3 **không** dùng chunked để đóng khung DATA frames.
+Java `HttpClient` and `curl` handle framing automatically when sending normal bodies. When analyzing traces, still distinguish content bytes from HTTP/1.1's **`Transfer-Encoding: chunked`**. HTTP/2 and HTTP/3 **do not** use chunked to frame DATA frames.
 
-### 17.1. HEAD và 204 không có response content
+### 17.1. HEAD and 204 Have No Response Content
 
-`HEAD` và response `204` **không có response body**; không được parse một JSON/text rỗng như thể đó là representation mới. Trong HTTP/1.1, server **không được gửi `Content-Length` ở response `204`**. Với HEAD, `Content-Length` nếu xuất hiện có thể mô tả độ dài content của response `GET` tương ứng; nó không báo có body đi kèm HEAD.
+`HEAD` and `204` responses **have no response body**; do not parse an empty JSON/text payload as if it were a new representation. In HTTP/1.1, a server **must not send `Content-Length` in a `204` response**. For HEAD, `Content-Length` if present can describe the content length of the corresponding `GET` response; it does not mean a body accompanies HEAD.
 
-## 18. Thực hành Java HttpClient tự động thử đủ bảy method
+## 18. Practicing Java HttpClient Automatically Testing All Seven Methods
 
-Ngoài `curl`, có thể viết một chương trình Java 11+ để thực hiện tuần tự cùng kịch bản. Tạo `HttpMethodsClient.java` trong thư mục học tập; server phần 5 phải đang chạy và **chưa có note** nếu muốn id=1.
+Besides `curl`, you can write a Java 11+ program to run the same scenario sequentially. Create `HttpMethodsClient.java` in your study directory; the server from Section 5 must be running with **no notes yet** if you want id=1.
 
 ```java
 import java.net.URI;
@@ -915,7 +915,7 @@ public class HttpMethodsClient {
         URI collection = URI.create("http://127.0.0.1:8094/notes");
         URI optionsItem = URI.create("http://127.0.0.1:8094/notes/1");
 
-        // OPTIONS item route không tạo note.
+        // OPTIONS on item route does not create a note.
         send(client, request("OPTIONS", optionsItem,
                 null, null, null));
 
@@ -948,7 +948,7 @@ public class HttpMethodsClient {
         String v3 = afterPatch.headers().firstValue("ETag")
                 .orElseThrow();
 
-        // Cố tình dùng validator cũ để quan sát 412.
+        // Intentionally use stale validator to observe 412.
         send(client, request("PUT", item, "text/plain", "Gamma", v1));
         send(client, request("DELETE", item, null, null, v3));
         send(client, request("GET", item, null, null, null));  // 404
@@ -956,20 +956,20 @@ public class HttpMethodsClient {
 }
 ```
 
-Biên dịch và chạy khi server còn hoạt động:
+Compile and run while the server is still running:
 
 ```bash
 javac HttpMethodsClient.java
 java HttpMethodsClient
 ```
 
-**Đọc kết quả:** Chương trình dùng `HttpRequest.Builder.method(...)` để chọn method và BodyPublisher phù hợp. Với `HEAD`/`OPTIONS`/`GET`/`DELETE` ở đây, body publisher là `noBody()`. Với `POST`/`PUT`/`PATCH`, body được mã hóa UTF-8. Sau mỗi lần ghi, nó **GET lại ETag thật** thay vì tự sinh phiên bản. Kết quả `204`/`304` không có response content.
+**Reading the output:** The program uses `HttpRequest.Builder.method(...)` to choose the appropriate method and BodyPublisher. For `HEAD`/`OPTIONS`/`GET`/`DELETE` here, the body publisher is `noBody()`. For `POST`/`PUT`/`PATCH`, the body is UTF-8 encoded. After each write, it **re-GETs the real ETag** instead of fabricating versions. Results for `204`/`304` have no response content.
 
-**Giới hạn:** Đây là demo client, không phải HTTP cache hay công cụ điều phối transaction. Nếu chạy lại mà **không restart server**, `POST` có thể tạo id mới; vì client đọc `Location` thực tế, các bước sau vẫn dùng đúng URI được trả. Máy chủ lab chỉ kiểm soát phiên bản trong phạm vi lock in-memory.
+**Limitations:** This is a client demo, not an HTTP cache or transaction coordinator. If run again without **restarting the server**, `POST` creates a new id; because the client reads the actual `Location`, subsequent steps still target the returned URI. The lab server enforces versioning only within its in-memory lock.
 
-## 19. OPTIONS không giống CORS preflight trong trình duyệt
+## 19. OPTIONS Is Not the Same as Browser CORS Preflight
 
-Trình duyệt có thể phát sinh request **CORS preflight** như:
+A browser can generate a **CORS preflight** request such as:
 
 ```http
 OPTIONS /notes/1 HTTP/1.1
@@ -980,43 +980,43 @@ Access-Control-Request-Headers: content-type, if-match
 
 ```
 
-Response CORS hợp lệ cho phép cross-origin request tiếp theo phải đáp ứng **chính sách CORS** của browser, ví dụ các `Access-Control-Allow-*` phù hợp với origin/method/request headers. `Allow` hoặc `Accept-Patch` **không thay thế** các CORS response fields ấy.
+A valid CORS response permitting the subsequent cross-origin request must satisfy the browser's **CORS policy**, such as appropriate `Access-Control-Allow-*` headers matching origin/method/request headers. `Allow` or `Accept-Patch` **do not replace** those CORS response fields.
 
-| Field | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| `Allow` | Methods được hỗ trợ cho target theo HTTP semantics |
-| `Accept-Patch` | Media types patch document được origin công bố |
-| `Origin` | Origin tạo request trong ngữ cảnh CORS |
-| `Access-Control-Request-Method` | Method mà script muốn dùng sau preflight |
-| `Access-Control-Allow-Origin` | Origin được cho phép theo CORS policy |
-| `Access-Control-Allow-Methods` | Methods được policy cho phép trong ngữ cảnh CORS |
-| `Access-Control-Allow-Headers` | Các request headers được policy cho phép |
+| `Allow` | Methods supported on the target per HTTP semantics |
+| `Accept-Patch` | Patch document media types advertised by the origin |
+| `Origin` | Origin making the request in a CORS context |
+| `Access-Control-Request-Method` | Method the script wants to use after preflight |
+| `Access-Control-Allow-Origin` | Origin permitted by CORS policy |
+| `Access-Control-Allow-Methods` | Methods permitted by policy in CORS context |
+| `Access-Control-Allow-Headers` | Request headers permitted by policy |
 
-**Lab không cấu hình CORS.** Vì vậy, một browser page chạy ở origin khác có thể thấy preflight `OPTIONS 204` nhưng **vẫn bị trình duyệt chặn** khi không có CORS fields cần thiết. `curl` và Java HttpClient **không tự thực thi chính sách CORS của browser**, nên có thể gửi cùng PATCH thành công.
+**The lab does not configure CORS.** Therefore, a browser page on another origin may see preflight `OPTIONS 204` and **still be blocked by the browser** due to missing CORS fields. `curl` and Java HttpClient **do not enforce browser CORS policy**, so they can send the same PATCH successfully.
 
-## 20. Cache, redirect và content negotiation trong bảy method
+## 20. Cache, Redirects, and Content Negotiation Across the Seven Methods
 
-### 20.1. GET/HEAD và cache
+### 20.1. GET/HEAD and Cache
 
-`GET` và `HEAD` thường liên quan caching. Response GET có `Cache-Control: private, no-cache` trong lab cho phép private cache lưu khi phù hợp nhưng phải **revalidate trước khi tái sử dụng**. Client có thể gửi `If-None-Match` và nhận `304` nếu ETag vẫn khớp.
+`GET` and `HEAD` commonly interact with caching. GET responses with `Cache-Control: private, no-cache` in the lab allow private caches to store them when appropriate, provided they **revalidate before reuse**. Clients can send `If-None-Match` and receive `304` if the ETag still matches.
 
-`HEAD` có thể cung cấp metadata để cập nhật hoặc xác thực thông tin về stored response theo quy tắc caching. Không tự tin rằng body từ một response HEAD đã được truyền vì nhìn thấy ETag/Content-Type.
+`HEAD` can supply metadata to update or validate stored response information per caching rules. Do not assume a body was transferred in a HEAD response just because you see ETag/Content-Type.
 
-### 20.2. POST/PUT/PATCH/DELETE và invalidation
+### 20.2. POST/PUT/PATCH/DELETE and Invalidation
 
-Các method **không safe** có thể thay đổi trạng thái tài nguyên. Một shared cache phải tuân thủ quy tắc **cache invalidation sau response thành công của unsafe method** theo RFC 9111. Một `204` thành công ở origin **không đồng nghĩa** mọi cache đã tức khắc có body mới mà không cần invalidation/revalidation.
+**Unsafe** methods can alter resource state. A shared cache must obey **cache invalidation rules after a successful response to an unsafe method** per RFC 9111. A `204` success at the origin **does not mean** every cache instantaneously holds the new body without invalidation/revalidation.
 
-Trong lab, các response của unsafe methods dùng `Cache-Control: no-store`. Điều này **khác** `private, no-cache` của GET.
+In the lab, responses to unsafe methods use `Cache-Control: no-store`. This **differs** from GET's `private, no-cache`.
 
-### 20.3. Redirect giữ hoặc đổi method?
+### 20.3. Do Redirects Preserve or Change the Method?
 
-Nếu một request nhận response redirect như `301`, `302`, `303`, `307` hoặc `308`, hành vi của client phụ thuộc **status cụ thể, method và policy**. Ví dụ, `307 Temporary Redirect` và `308 Permanent Redirect` yêu cầu khi tự động theo thì **không được đổi method**; `303 See Other` thường dẫn client đến GET/HEAD cho tài nguyên khác.
+If a request receives a redirect response such as `301`, `302`, `303`, `307`, or `308`, client behavior depends on the **specific status, method, and policy**. For instance, `307 Temporary Redirect` and `308 Permanent Redirect` require **not changing the method** when automatically following; `303 See Other` typically leads the client to GET/HEAD another resource.
 
-**Máy chủ lab không triển khai redirect.** Đừng tự suy một `201 Location` sau POST là `302`; `Location` trong `201` mô tả tài nguyên được tạo, khác với redirect status.
+**The lab server does not implement redirects.** Do not misinterpret a `201 Location` after POST as a `302`; `Location` in `201` describes the newly created resource, unlike a redirect status.
 
-### 20.4. Accept không giống Content-Type
+### 20.4. Accept Is Not Content-Type
 
-Một request có thể gửi:
+A request may send:
 
 ```http
 POST /notes HTTP/1.1
@@ -1028,213 +1028,213 @@ Content-Length: 5
 Alpha
 ```
 
-`Content-Type` mô tả **request content**; `Accept` nói client ưu tiên **response representation**. Server lab cố định phản hồi text/plain, không triển khai một hệ thống content negotiation hoàn chỉnh. Với server thực tế có nhiều biểu diễn (JSON, HTML, ngôn ngữ hoặc gzip), `Accept`/`Accept-Language`/`Accept-Encoding` và `Vary` có thể ảnh hưởng selected representation và caching.
+`Content-Type` describes the **request content**; `Accept` states the client's preferred **response representation**. The lab server statically responds with `text/plain` and does not implement a full content negotiation system. With real servers supporting multiple representations (JSON, HTML, languages, or gzip), `Accept`/`Accept-Language`/`Accept-Encoding` and `Vary` can affect the selected representation and caching.
 
-## 21. HTTP/1.1, HTTP/2 và HTTP/3: method giữ nghĩa
+## 21. HTTP/1.1, HTTP/2, and HTTP/3: Methods Keep Their Meaning
 
-| Thành phần | HTTP/1.1 | HTTP/2 | HTTP/3 |
+| Component | HTTP/1.1 | HTTP/2 | HTTP/3 |
 | --- | --- | --- | --- |
-| Method | Request-line, ví dụ `PATCH /notes/1 HTTP/1.1` | Pseudo-header `:method: PATCH` | Pseudo-header `:method: PATCH` |
+| Method | Request-line, e.g., `PATCH /notes/1 HTTP/1.1` | Pseudo-header `:method: PATCH` | Pseudo-header `:method: PATCH` |
 | Authority | `Host` | `:authority` | `:authority` |
-| Path/query | Request-target ở origin-form | `:path` | `:path` |
-| Headers | Văn bản kết thúc CRLF | HEADERS + HPACK | HEADERS + QPACK |
-| Request/response content | Body theo framing HTTP/1.1 | DATA frames trên streams | DATA frames trên QUIC streams |
+| Path/query | Origin-form request-target | `:path` | `:path` |
+| Headers | CRLF-terminated text | HEADERS + HPACK | HEADERS + QPACK |
+| Request/response content | Body per HTTP/1.1 framing | DATA frames on streams | DATA frames on QUIC streams |
 | Transport | TCP | TCP | QUIC |
-| Ý nghĩa safe/idempotent của method | RFC 9110/5789 | **Không đổi** | **Không đổi** |
+| Safe/idempotent method meaning | RFC 9110/5789 | **Unchanged** | **Unchanged** |
 
-Nếu thấy DevTools báo `h2` hoặc `h3`, đừng hiểu các header lines mà UI hiển thị là **byte HTTP/1.1 request-line**. HTTP/2/HTTP/3 dùng framing khác nhưng **GET vẫn là GET, PUT vẫn là PUT**, và status 201/204/412 giữ ngữ nghĩa HTTP.
+If DevTools reports `h2` or `h3`, do not treat the header lines shown by the UI as **raw HTTP/1.1 request-line bytes**. HTTP/2 and HTTP/3 use different framing, yet **GET is still GET, PUT is still PUT**, and statuses 201/204/412 keep their HTTP semantics.
 
-Không phải mỗi request HTTP/1.1 đều mở TCP connection mới; kết nối có thể được tái sử dụng. Với HTTP/2/3, nhiều streams có thể dùng chung một connection. HTTP/3 **không dùng TCP handshake**, vì chạy trên QUIC.
+Not every HTTP/1.1 request opens a new TCP connection; connections can be reused. With HTTP/2/3, multiple streams can share a single connection. HTTP/3 **does not use a TCP handshake** because it runs over QUIC.
 
-## 22. Checklist chẩn đoán khi thử method không như kỳ vọng
+## 22. Diagnostic Checklist When Method Tests Behave Unexpectedly
 
-| Hiện tượng | Nguyên nhân có thể | Cách xác minh |
+| Symptom | Possible Cause | How to Verify |
 | --- | --- | --- |
-| `POST` không trả `201` | Sai URI, media type, body hoặc policy | Xem request line, `Location` và response |
-| `POST` lặp tạo hai note | POST không mặc định idempotent | Đối chiếu Location của từng lần |
-| `GET` trả `404` | Item chưa tạo hoặc đã DELETE | Kiểm tra id từ Location và thứ tự thao tác |
-| `HEAD` trả `200` nhưng body rỗng | **Đúng semantics của HEAD** | Xem response headers, không parse body |
-| `PUT` body `!` làm mất `Beta` | PUT thay toàn bộ representation | Dùng PATCH đúng format nếu muốn thay một phần |
-| `PATCH` trả `415` | Media type không đúng hợp đồng | Xem `Accept-Patch` và `Content-Type` |
-| `PATCH` lặp tạo `!!` | Patch append không idempotent | Dùng precondition hoặc cơ chế đối soát |
-| `PUT`/`PATCH` có If-Match cũ trả `412` | Strong ETag đã khác | GET lại, giải quyết xung đột |
-| `DELETE` lần hai trả `404` | Đã xóa ở lần đầu | Idempotent không đồng nghĩa cùng status |
-| `OPTIONS` trả `204` nhưng browser vẫn báo CORS | Thiếu CORS response fields | Xem `Access-Control-Allow-*` |
-| `GET /notes` trả `405` | Route collection chỉ hỗ trợ POST/OPTIONS | Đọc `Allow` |
-| `PUT /notes/999` trả `404` | Lab không hỗ trợ PUT-create | Đọc API contract, không suy PUT luôn 404 |
-| Body ký tự Việt bị sai độ dài | Đếm ký tự thay byte UTF-8 | Đếm `getBytes(UTF_8).length` |
-| Mất response sau timeout | Có thể server đã ghi thành công | Đọc lại trạng thái trước khi retry |
-| Connection refused trên localhost | Server chưa chạy/sai port | Kiểm tra tiến trình và URL |
-| HTTP/2 stream reset | Lỗi truyền tải, không phải status 412 | Kiểm tra có response `:status` thực sự không |
+| `POST` does not return `201` | Wrong URI, media type, body, or policy | Check request line, `Location`, and response |
+| Repeated `POST` creates two notes | POST is not idempotent by default | Compare `Location` from each call |
+| `GET` returns `404` | Item not created yet or already deleted | Check id from Location and operation order |
+| `HEAD` returns `200` with empty body | **Expected HEAD semantics** | Inspect response headers; do not parse body |
+| `PUT` body `!` wipes out `Beta` | PUT replaces the entire representation | Use PATCH with the right format for partial updates |
+| `PATCH` returns `415` | Media type does not match contract | Check `Accept-Patch` and `Content-Type` |
+| Repeated `PATCH` yields `!!` | Append patch is not idempotent | Use a precondition or reconciliation mechanism |
+| `PUT`/`PATCH` with old If-Match returns `412` | Strong ETag changed | Re-GET and resolve conflict |
+| Second `DELETE` returns `404` | Already deleted on first call | Idempotent does not imply identical status |
+| `OPTIONS` returns `204` yet browser reports CORS | Missing CORS response fields | Check `Access-Control-Allow-*` |
+| `GET /notes` returns `405` | Collection route only supports POST/OPTIONS | Read `Allow` |
+| `PUT /notes/999` returns `404` | Lab does not support PUT-create | Check API contract; do not assume PUT is always 404 |
+| Vietnamese body has wrong length | Counting characters instead of UTF-8 bytes | Count `getBytes(UTF_8).length` |
+| Lost response after timeout | Server may already have written successfully | Re-read state before retrying |
+| Connection refused on localhost | Server not running/wrong port | Check process and URL |
+| HTTP/2 stream reset | Transport error, not status 412 | Verify whether a real `:status` response arrived |
 
-**Lưu ý về an toàn:** Không dùng `GET` để xóa dữ liệu. Method safe có thể bị browser, crawler, cache hay prefetch gọi tự động. Nếu endpoint gây thay đổi nghiệp vụ nguy hiểm khi GET, đó là một thiết kế cần sửa.
+**Safety note:** Never use `GET` to delete data. Safe methods may be triggered automatically by browsers, crawlers, caches, or prefetches. If an endpoint performs dangerous business mutations on GET, that design needs fixing.
 
-## 23. Bài tập theo tình huống
+## 23. Scenario-Based Exercises
 
-### Bài 1 — Safe và idempotent
+### Exercise 1 — Safe and Idempotent
 
-Điền hai cột **safe** và **idempotent** cho bảy method; giải thích vì sao một DELETE trả 204 rồi 404 vẫn có thể idempotent.
+Fill in **safe** and **idempotent** columns for all seven methods; explain why a DELETE returning 204 and then 404 can still be idempotent.
 
-### Bài 2 — POST hay PUT?
+### Exercise 2 — POST or PUT?
 
-Bạn có một collection `/notes` và server chịu trách nhiệm chọn id. Method nào phù hợp để tạo ghi chú mới? Nếu client đã biết URI đích và origin cho phép tạo bằng PUT thì status thành công khi tạo nên là gì?
+You have a `/notes` collection where the server is responsible for choosing the id. Which method fits creating a new note? If the client already knows the target URI and the origin permits creation via PUT, what should the success status be on creation?
 
-### Bài 3 — HEAD với Content-Length
+### Exercise 3 — HEAD with Content-Length
 
-Một server trả `HEAD /notes/1` status 200, `Content-Length: 5` nhưng không gửi body. Có lỗi truyền tải không?
+A server responds to `HEAD /notes/1` with status 200 and `Content-Length: 5`, sending no body. Is this a transport error?
 
-### Bài 4 — PUT và PATCH
+### Exercise 4 — PUT and PATCH
 
-Note hiện là `Beta`. So sánh trạng thái cuối nếu gửi `PUT` body `!` với `PATCH` append-text body `!` theo hợp đồng lab.
+The note is currently `Beta`. Compare the final state if you send `PUT` with body `!` versus `PATCH` append-text with body `!` under the lab contract.
 
-### Bài 5 — PATCH không idempotent
+### Exercise 5 — Non-Idempotent PATCH
 
-Nếu gửi hai request PATCH append-text giống hệt `!` mà không có precondition, nội dung ban đầu `Beta` sẽ thành gì? Vì sao?
+If you send two identical append-text PATCH requests with `!` and no precondition, what does `Beta` become? Why?
 
-### Bài 6 — CORS OPTIONS
+### Exercise 6 — CORS OPTIONS
 
-Trình duyệt gửi preflight `OPTIONS` cho PATCH từ origin khác, nhận `204 + Allow` nhưng không có `Access-Control-Allow-Origin`. Browser có mặc nhiên cho phép request PATCH không?
+A browser sends a preflight `OPTIONS` for PATCH from another origin, receiving `204 + Allow` without `Access-Control-Allow-Origin`. Will the browser allow the PATCH request by default?
 
-### Bài 7 — 405 và 404
+### Exercise 7 — 405 and 404
 
-Giải thích ý nghĩa của `GET /notes` trả 405 và `GET /notes/1` trả 404 sau DELETE. Response nào phải có `Allow`?
+Explain the meaning of `GET /notes` returning 405 and `GET /notes/1` returning 404 after DELETE. Which response must include `Allow`?
 
-### Bài 8 — If-Match stale
+### Exercise 8 — Stale If-Match
 
-Client B có `"note-1-v2"` nhưng server đã PATCH lên `"note-1-v3"`. B gửi PUT với If-Match v2. Server nên làm gì?
+Client B has `"note-1-v2"`, but the server was PATCHed to `"note-1-v3"`. B sends PUT with If-Match v2. What should the server do?
 
-### Bài 9 — Content-Length
+### Exercise 9 — Content-Length
 
-Với body `Alpha` và body `Cà phê` (UTF-8 không có newline), `Content-Length` lần lượt là bao nhiêu?
+For body `Alpha` and body `Cà phê` (UTF-8 without newline), what is `Content-Length` for each?
 
-### Bài 10 — 201 Location
+### Exercise 10 — 201 Location
 
-Response `201 Created` có `Location: /notes/3`. Nó có nghĩa client đã tự động nhận một redirect sang `/notes/3` không?
+A `201 Created` response has `Location: /notes/3`. Does that mean the client automatically received a redirect to `/notes/3`?
 
-### Bài 11 — Cập nhật lỗi định dạng
+### Exercise 11 — Wrong Update Format
 
-Server công bố `Accept-Patch: application/vnd.example.append-text`. Client gửi `PATCH` với `Content-Type: application/json-patch+json` nhưng body là `!`. Vấn đề nào có thể xảy ra?
+The server advertises `Accept-Patch: application/vnd.example.append-text`. The client sends `PATCH` with `Content-Type: application/json-patch+json` and body `!`. What problems occur?
 
-### Bài 12 — Retry sau timeout
+### Exercise 12 — Retry After Timeout
 
-Client gửi POST tạo ghi chú, nhưng mất kết nối trước khi nhận status. Có nên gửi lại y hệt POST mà mặc định không tạo trùng?
+A client sends POST to create a note, but loses the connection before receiving a status. Should it resend the exact same POST assuming no duplicate will be created?
 
-### Bài 13 — Cache
+### Exercise 13 — Cache
 
-Vì sao GET có `Cache-Control: private, no-cache` vẫn có thể có stored representation? Khi nào client nhận `304`?
+Why can a GET with `Cache-Control: private, no-cache` still have a stored representation? When does the client receive `304`?
 
-### Bài 14 — OPTIONS và Accept-Patch
+### Exercise 14 — OPTIONS and Accept-Patch
 
-Hai response fields `Allow` và `Accept-Patch` trả lời những câu hỏi khác nhau thế nào?
+What different questions do the two response fields `Allow` and `Accept-Patch` answer?
 
-### Bài 15 — Method trong HTTP/2
+### Exercise 15 — Methods in HTTP/2
 
-Một request có `:method: DELETE` và `:path: /notes/1`. Bạn có thể gọi đó là raw request-line HTTP/1.1 không? Ngữ nghĩa DELETE có thay đổi không?
+A request has `:method: DELETE` and `:path: /notes/1`. Can you call that a raw HTTP/1.1 request-line? Does DELETE's semantics change?
 
-### Bài 16 — Thiết kế API khác lab
+### Exercise 16 — API Design Differing from the Lab
 
-Một API cho phép `PUT /notes/999` tạo mới và trả `201`. Nó có trái HTTP semantics vì lab trả 404 cho cùng kiểu URI không?
+An API allows `PUT /notes/999` to create a new resource and returns `201`. Does that violate HTTP semantics because our lab returns 404 for the same URI?
 
-### Bài 17 — Trạng thái sau chuỗi thao tác
+### Exercise 17 — State After a Sequence of Operations
 
-Với lab vừa restart: POST `Alpha`, PUT `Beta`, PATCH `!`, GET, DELETE, GET. Ghi status thường gặp và nội dung sau mỗi bước.
+On a freshly restarted lab: POST `Alpha`, PUT `Beta`, PATCH `!`, GET, DELETE, GET. Record the expected status and note content after each step.
 
-### Bài 18 — Thực hành mở rộng
+### Exercise 18 — Extended Practice
 
-Chạy server và tự thu ít nhất **bảy HTTP traces**, mỗi trace tương ứng một method. Lập bảng gồm method, URI, request content type, số byte body, response status, `Location`/`ETag`/`Allow` nếu có, và trạng thái note trước/sau. Đánh dấu các giá trị bạn **quan sát được** và những giá trị chỉ là kỳ vọng của lab.
+Run the server and capture at least **seven HTTP traces**, one per method. Build a table with method, URI, request content type, body byte count, response status, `Location`/`ETag`/`Allow` if any, and note state before/after. Mark which values you **observed** and which are only lab expectations.
 
-## 24. Đáp án và giải thích
+## 24. Answers and Explanations
 
-**Bài 1.** Safe: **GET, HEAD, OPTIONS**. Idempotent: **GET, HEAD, PUT, DELETE, OPTIONS**. POST/PATCH không mặc định idempotent. DELETE 204 rồi 404 vẫn idempotent vì trạng thái cuối sau lặp lại không thay đổi thêm.
+**Exercise 1.** Safe: **GET, HEAD, OPTIONS**. Idempotent: **GET, HEAD, PUT, DELETE, OPTIONS**. POST/PATCH are not idempotent by default. DELETE returning 204 then 404 is still idempotent because the final state after repeating does not change further.
 
-**Bài 2.** Với collection để server chọn id, thường dùng **POST /notes**, thành công tạo mới thường **201 Created** + Location. Nếu origin cho phép PUT tạo tại URI đã biết, thành công tạo mới bằng PUT cũng báo **201 Created**.
+**Exercise 2.** For a collection where the server picks the id, use **POST /notes**, typically returning **201 Created** + Location on creation. If the origin allows PUT to create at a known URI, successful creation via PUT also reports **201 Created**.
 
-**Bài 3.** **Không nhất thiết lỗi.** HEAD không có response content; `Content-Length` nếu có thể mô tả kích thước content của GET tương ứng.
+**Exercise 3.** **Not necessarily an error.** HEAD has no response content; `Content-Length`, if present, can describe the content size of the corresponding GET.
 
-**Bài 4.** `PUT` body `!` thay toàn bộ note thành **`!`**. `PATCH` append-text body `!` làm `Beta` thành **`Beta!`** trong hợp đồng lab.
+**Exercise 4.** `PUT` with body `!` replaces the entire note with **`!`**. Append-text `PATCH` with body `!` turns `Beta` into **`Beta!`** per the lab contract.
 
-**Bài 5.** `Beta!!`, vì mỗi PATCH nối thêm một dấu `!`. Đây là ví dụ PATCH **không idempotent** theo thiết kế cụ thể.
+**Exercise 5.** `Beta!!`, because each PATCH appends one `!`. This is an example of a **non-idempotent** PATCH by specific design.
 
-**Bài 6.** **Không.** `Allow` thông thường không thay thế `Access-Control-Allow-Origin` và các field preflight CORS cần thiết.
+**Exercise 6.** **No.** Standard `Allow` does not substitute for `Access-Control-Allow-Origin` and required CORS preflight fields.
 
-**Bài 7.** `405` nghĩa method không được phép trên target đã nhận diện; response **phải có `Allow`**. `404` sau DELETE nghĩa item không còn tồn tại theo lab.
+**Exercise 7.** `405` means the method is not allowed on a recognized target; the response **must include `Allow`**. `404` after DELETE means the item no longer exists in the lab.
 
-**Bài 8.** Nếu server đánh giá `If-Match` bằng strong comparison và hiện tại là v3, request dựa trên v2 thường nhận **412 Precondition Failed**, không ghi. Client đọc lại và giải quyết xung đột.
+**Exercise 8.** If the server evaluates `If-Match` using strong comparison and current is v3, a request based on v2 typically receives **412 Precondition Failed** without writing. The client re-reads and resolves the conflict.
 
-**Bài 9.** `Alpha` là **5 byte**; `Cà phê` là **8 byte UTF-8**. Không thêm newline khi đếm.
+**Exercise 9.** `Alpha` is **5 bytes**; `Cà phê` is **8 UTF-8 bytes**. Do not add a newline when counting.
 
-**Bài 10.** **Không.** `201` xác nhận đã tạo và `Location` cho biết URI tài nguyên mới. Nó **khác** các status redirect thuộc nhóm 3xx.
+**Exercise 10.** **No.** `201` confirms creation and `Location` gives the URI of the new resource. It is **different** from 3xx redirect statuses.
 
-**Bài 11.** Server lab không hỗ trợ JSON Patch nên **415 Unsupported Media Type** theo hợp đồng. Hơn nữa, `!` không phải một JSON Patch document hợp lệ.
+**Exercise 11.** The lab server does not support JSON Patch, so it returns **415 Unsupported Media Type** per contract. Furthermore, `!` is not a valid JSON Patch document.
 
-**Bài 12.** **Không mặc định.** POST có thể đã tạo ghi chú trước khi response bị mất; retry có thể tạo thêm item. Cần đối soát hoặc cơ chế idempotency key phù hợp nếu API cung cấp.
+**Exercise 12.** **Not by default.** The POST may already have created a note before the response was lost; retrying can create a duplicate item. Reconcile or use an appropriate idempotency key mechanism if offered by the API.
 
-**Bài 13.** `no-cache` cho phép lưu khi hợp lệ nhưng yêu cầu **revalidate trước khi tái sử dụng**. Conditional GET với ETag phù hợp có thể nhận **304 Not Modified** không có body và dùng stored representation thích hợp.
+**Exercise 13.** `no-cache` allows storage when valid but requires **revalidation before reuse**. A conditional GET with a matching ETag can receive **304 Not Modified** with no body and use an appropriate stored representation.
 
-**Bài 14.** `Allow` trả lời “target hỗ trợ các **HTTP methods** nào?”. `Accept-Patch` trả lời “target chấp nhận **patch document media types** nào?”.
+**Exercise 14.** `Allow` answers "which **HTTP methods** does the target support?" `Accept-Patch` answers "which **patch document media types** does the target accept?"
 
-**Bài 15.** Không. HTTP/2 truyền method qua pseudo-header trong HEADERS frames, không có raw HTTP/1.1 request-line. **Ngữ nghĩa DELETE không thay đổi**.
+**Exercise 15.** No. HTTP/2 conveys the method via a pseudo-header in HEADERS frames, with no raw HTTP/1.1 request-line. **DELETE semantics do not change**.
 
-**Bài 16.** **Không trái chuẩn.** HTTP PUT có thể tạo hoặc thay thế. API có quyền giới hạn những URI được phép tạo; lab chọn chỉ cập nhật item đã tồn tại.
+**Exercise 16.** **Not a spec violation.** HTTP PUT can create or replace. An API may restrict which URIs permit creation; the lab chooses to update only existing items.
 
-**Bài 17.** POST → **201**, note `Alpha`; PUT → **204**, note `Beta`; PATCH → **204**, note `Beta!`; GET → **200**, body `Beta!`; DELETE → **204**, note không còn; GET → **404**. Giả định tất cả request hợp lệ, đúng media type và precondition khớp.
+**Exercise 17.** POST → **201**, note `Alpha`; PUT → **204**, note `Beta`; PATCH → **204**, note `Beta!`; GET → **200**, body `Beta!`; DELETE → **204**, note gone; GET → **404**. Assumes all requests are valid, use the right media types, and pass preconditions.
 
-**Bài 18.** Câu trả lời tùy kết quả thực nghiệm. Cần có đủ bảy methods, đối chiếu request/response thực và các phép so sánh trạng thái. Nếu server trả một field tự động như `Date`, ghi đúng giá trị quan sát được, không sửa để khớp body minh họa.
+**Exercise 18.** Answers depend on observed experimental results. All seven methods should be covered, comparing real request/response traces and state transitions. If the server automatically emits fields like `Date`, record the observed value rather than editing it to match illustrative examples.
 
-## 25. Rubric tự chấm bài thực nghiệm (100 điểm)
+## 25. Self-Grading Rubric (100 Points)
 
-| Tiêu chí | Điểm | Minh chứng |
+| Criterion | Points | Evidence |
 | --- | ---: | --- |
-| Thử đúng đủ 7 methods | 20 | Có trace GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS |
-| Hiểu safe/idempotent | 15 | Bảng phân loại và giải thích POST/PATCH/DELETE |
-| Đọc đúng request và response | 20 | URI, method, fields, status, body và Content-Length |
-| Quản lý trạng thái tài nguyên | 15 | Chứng minh Alpha → Beta → Beta! → deleted |
-| Điều kiện, media type và lỗi | 10 | If-Match/412, Accept-Patch/415, Allow/405 |
-| Phân biệt OPTIONS/CORS, cache, redirect | 10 | Không suy 201 là redirect hoặc Allow là CORS |
-| Báo cáo rõ và an toàn | 10 | Nguồn trace, giá trị thực, không lộ bí mật |
-| **Tổng** | **100** | Không bắt buộc mọi runtime trả headers cùng thứ tự |
+| Tested all 7 methods accurately | 20 | Traces for GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS |
+| Understands safe/idempotent | 15 | Classification table and explanation for POST/PATCH/DELETE |
+| Accurately reads request and response | 20 | URI, method, fields, status, body, and Content-Length |
+| Manages resource state | 15 | Proves Alpha → Beta → Beta! → deleted |
+| Conditions, media types, and errors | 10 | If-Match/412, Accept-Patch/415, Allow/405 |
+| Distinguishes OPTIONS/CORS, cache, redirect | 10 | Does not mistake 201 for redirect or Allow for CORS |
+| Clear reporting and safety | 10 | Trace sources, actual values, no secrets exposed |
+| **Total** | **100** | Runtimes need not emit headers in the exact same order |
 
-## 26. Checklist trước khi nộp
+## 26. Pre-Submission Checklist
 
-- [ ] Đã khởi động server lab trên loopback và ghi URL/port sử dụng.
-- [ ] Đã thử ít nhất một request cho **mỗi method trong 7 methods**.
-- [ ] Đã ghi method, request target, header, body, status và response fields.
-- [ ] Đã phân biệt `GET` và `HEAD` khi không có response content ở HEAD.
-- [ ] Đã tạo bằng `POST` và đọc `Location` của item mới.
-- [ ] Đã thay **toàn bộ** representation bằng `PUT`.
-- [ ] Đã thực hiện `PATCH` với **đúng media type do lab định nghĩa**.
-- [ ] Đã xác minh strong ETag sau GET và gửi `If-Match` thích hợp khi ghi.
-- [ ] Đã chủ động quan sát `412` khi validator cũ.
-- [ ] Đã xóa bằng `DELETE` và giải thích vì sao DELETE vẫn idempotent dù nhận 404 lần sau.
-- [ ] Đã đọc `Allow`/`Accept-Patch` của `OPTIONS`.
-- [ ] Không nhầm `Allow` với `Access-Control-Allow-Methods` của CORS.
-- [ ] Biết `405` khác `404`, `415` khác `412`.
-- [ ] Đếm bytes UTF-8 đúng trong request content và không parse body của `204`/`304`.
-- [ ] Không gửi dữ liệu production hoặc credentials thật trong các lệnh thực hành.
-- [ ] Đã tự đối chiếu bài tập/đáp án và chấm rubric.
+- [ ] Started the lab server on loopback and recorded the URL/port used.
+- [ ] Tested at least one request for **each of the 7 methods**.
+- [ ] Recorded method, request target, headers, body, status, and response fields.
+- [ ] Distinguished `GET` and `HEAD` given the lack of response content in HEAD.
+- [ ] Created a resource with `POST` and read the new item's `Location`.
+- [ ] Replaced the **entire** representation using `PUT`.
+- [ ] Executed `PATCH` with the **exact media type defined by the lab**.
+- [ ] Verified the strong ETag after GET and sent an appropriate `If-Match` on writes.
+- [ ] Intentionally observed `412` with a stale validator.
+- [ ] Deleted with `DELETE` and explained why DELETE stays idempotent despite `404` on the second call.
+- [ ] Read `Allow`/`Accept-Patch` from `OPTIONS`.
+- [ ] Did not confuse `Allow` with CORS's `Access-Control-Allow-Methods`.
+- [ ] Knows `405` differs from `404`, and `415` differs from `412`.
+- [ ] Counted UTF-8 bytes properly in request content and did not parse bodies on `204`/`304`.
+- [ ] Did not send production data or real credentials in practice commands.
+- [ ] Cross-checked exercises/answers and graded against the rubric.
 
-## Ghi nhớ
+## Key Takeaways
 
-- **GET/HEAD/OPTIONS safe**; **GET/HEAD/PUT/DELETE/OPTIONS idempotent** theo HTTP semantics. POST/PATCH không mặc định idempotent.
-- **POST** thường gửi dữ liệu cho collection để server tạo tài nguyên; **PUT** thay thế trạng thái target hoặc tạo nếu API cho phép; **PATCH** áp dụng patch document có định dạng cụ thể; **DELETE** yêu cầu xóa target.
-- **GET trả representation**, còn **HEAD không có response content**. `204` và `304` cũng không có response content.
-- **201 Created** có thể có `Location` của tài nguyên mới; nó **không phải redirect**.
-- **OPTIONS** có thể công bố `Allow` và `Accept-Patch`; **CORS preflight** cần thêm các quy tắc/fields `Access-Control-Allow-*`.
-- **405** là method không được hỗ trợ trên target và phải có `Allow`; **415** là media type request không được hỗ trợ; **412** là precondition được đánh giá nhưng không thỏa.
-- **Idempotent không có nghĩa mọi lần trả cùng status hoặc cùng bytes.** DELETE 204 rồi 404 là ví dụ cụ thể.
-- **Content-Type mô tả request/response content**, `Accept` đề xuất response type; `Content-Length` đếm **bytes**, không phải ký tự Unicode.
-- HTTP/1.1, HTTP/2 và HTTP/3 **giữ ngữ nghĩa methods/status**, dù request-line/pseudo-headers, framing và TCP/QUIC khác nhau.
-- Đọc **trace thực** và **trạng thái sau từng request** quan trọng hơn việc học thuộc một status cố định cho mọi API.
+- **GET/HEAD/OPTIONS are safe**; **GET/HEAD/PUT/DELETE/OPTIONS are idempotent** per HTTP semantics. POST/PATCH are not idempotent by default.
+- **POST** typically sends data to a collection for server-side resource creation; **PUT** replaces target state or creates if permitted; **PATCH** applies a specifically formatted patch document; **DELETE** requests target removal.
+- **GET returns a representation**, whereas **HEAD has no response content**. `204` and `304` also have no response content.
+- **201 Created** may include the new resource's `Location`; it is **not a redirect**.
+- **OPTIONS** may advertise `Allow` and `Accept-Patch`; **CORS preflight** additionally requires `Access-Control-Allow-*` rules/fields.
+- **405** means method not supported on target and must include `Allow`; **415** means unsupported request media type; **412** means an evaluated precondition failed.
+- **Idempotent does not mean every call returns the same status or bytes.** DELETE returning 204 then 404 is a concrete example.
+- **Content-Type describes request/response content**, `Accept` proposes response types; `Content-Length` counts **bytes**, not Unicode characters.
+- HTTP/1.1, HTTP/2, and HTTP/3 **preserve method/status semantics**, even though request-line/pseudo-headers, framing, and TCP/QUIC differ.
+- Reading **actual traces** and **state after each request** matters far more than memorizing one fixed status code for every API.
 
-### Tài liệu chuẩn
+### Normative References
 
-- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): §9 về methods, safe/idempotent, GET, HEAD, POST, PUT, DELETE, OPTIONS; status codes, conditional requests và validators.
-- [RFC 5789 — PATCH Method for HTTP](https://www.rfc-editor.org/rfc/rfc5789): PATCH semantics, `Accept-Patch` và các considerations khi cập nhật một phần.
-- [RFC 6902 — JSON Patch](https://www.rfc-editor.org/rfc/rfc6902): `application/json-patch+json`, mảng các thao tác trên JSON document.
-- [RFC 7396 — JSON Merge Patch](https://www.rfc-editor.org/rfc/rfc7396): `application/merge-patch+json` và ngữ nghĩa merge patch.
-- [RFC 6585 — Additional HTTP Status Codes](https://www.rfc-editor.org/rfc/rfc6585): `428 Precondition Required` khi origin yêu cầu conditional requests.
-- [RFC 9111 — HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111): Cache-Control, revalidation, 304, invalidation sau unsafe methods.
-- [RFC 9112 — HTTP/1.1](https://www.rfc-editor.org/rfc/rfc9112): request/status lines, Content-Length và message framing.
-- [RFC 9113 — HTTP/2](https://www.rfc-editor.org/rfc/rfc9113) và [RFC 9114 — HTTP/3](https://www.rfc-editor.org/rfc/rfc9114): pseudo-headers, frames và streams.
-- [Java SE 11 — HttpServer](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpServer.html): tạo server HTTP tối giản cho lab.
-- [Java SE 11 — HttpClient](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpClient.html): xây request với method/body và đọc response status/fields.
+- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): §9 on methods, safe/idempotent, GET, HEAD, POST, PUT, DELETE, OPTIONS; status codes, conditional requests, and validators.
+- [RFC 5789 — PATCH Method for HTTP](https://www.rfc-editor.org/rfc/rfc5789): PATCH semantics, `Accept-Patch`, and considerations for partial updates.
+- [RFC 6902 — JSON Patch](https://www.rfc-editor.org/rfc/rfc6902): `application/json-patch+json`, array of operations on a JSON document.
+- [RFC 7396 — JSON Merge Patch](https://www.rfc-editor.org/rfc/rfc7396): `application/merge-patch+json` and merge patch semantics.
+- [RFC 6585 — Additional HTTP Status Codes](https://www.rfc-editor.org/rfc/rfc6585): `428 Precondition Required` when origin requires conditional requests.
+- [RFC 9111 — HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111): Cache-Control, revalidation, 304, invalidation after unsafe methods.
+- [RFC 9112 — HTTP/1.1](https://www.rfc-editor.org/rfc/rfc9112): request/status lines, Content-Length, and message framing.
+- [RFC 9113 — HTTP/2](https://www.rfc-editor.org/rfc/rfc9113) and [RFC 9114 — HTTP/3](https://www.rfc-editor.org/rfc/rfc9114): pseudo-headers, frames, and streams.
+- [Java SE 11 — HttpServer](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpServer.html): creating a minimal HTTP server for the lab.
+- [Java SE 11 — HttpClient](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpClient.html): building requests with method/body and reading response status/fields.

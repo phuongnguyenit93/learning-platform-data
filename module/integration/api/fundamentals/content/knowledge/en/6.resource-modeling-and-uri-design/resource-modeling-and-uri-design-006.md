@@ -1,71 +1,71 @@
-# Biểu diễn quan hệ bằng lồng đường dẫn, tham chiếu và liên kết
+# Representing Relationships via Path Nesting, References, and Links
 
-## 1. Vì sao quan hệ giữa các tài nguyên là một phần của hợp đồng API?
+## 1. Why are relationships between resources part of the API contract?
 
-Một hệ thống bán hàng quản lý **đơn hàng**, **dòng hàng**, **khách hàng** và **kiện giao**. Ứng dụng đối tác có thể cần đọc một đơn cùng các dòng hàng, tra cứu khách hàng của đơn hoặc xem tất cả kiện đang được giao. Chỉ thiết kế `GET /orders/{id}` là chưa đủ: bên gọi còn cần biết **tài nguyên nào liên quan tới tài nguyên nào và cách đi từ đối tượng này sang đối tượng khác**.
+A sales system manages **orders**, **order items**, **customers**, and **shipments**. A partner application may need to read an order with its line items, look up the order's customer, or view all shipments currently in delivery. Designing `GET /orders/{id}` alone is insufficient: callers also need to know **which resources relate to which and how to navigate from one object to another**.
 
-Ví dụ một đơn hàng `ORD-5831` có ba dòng hàng và hai kiện giao, thuộc khách hàng `CUS-91`. Có thể biểu diễn các quan hệ đó qua:
+For example, order `ORD-5831` has three line items and two shipments, belonging to customer `CUS-91`. Those relationships can be expressed via:
 
-1. **Lồng đường dẫn (nested URI):** đưa ngữ cảnh tài nguyên cha vào đường dẫn, chẳng hạn `/orders/ORD-5831/items`.
-2. **Tham chiếu bằng định danh (ID reference):** phản hồi có `customerId: "CUS-91"` hoặc `orderId: "ORD-5831"` để bên gọi liên kết dữ liệu.
-3. **Liên kết (link):** phản hồi công bố đường dẫn/URL với tên quan hệ, chẳng hạn `links.shipments` trỏ đến tập kiện giao của đơn.
+1. **Nested URI:** placing parent resource context in the path, such as `/orders/ORD-5831/items`.
+2. **ID reference:** the response includes `customerId: "CUS-91"` or `orderId: "ORD-5831"` so callers can correlate data.
+3. **Link:** the response publishes paths/URLs with relationship names, such as `links.shipments` pointing to the order's shipment collection.
 
-Ba cách này **có thể kết hợp** trong cùng một API. Chúng là lựa chọn thiết kế phần giao diện công khai, không tự quy định dữ liệu được lưu bằng bảng nào hoặc dịch vụ nội bộ nào xử lý.
+These three approaches **can be combined** within the same API. They are public interface design choices and do not automatically dictate which tables store the data or which internal services handle it.
 
-| Câu hỏi | Tác động đến thiết kế |
+| Question | Impact on design |
 | --- | --- |
-| Quan hệ là một–một, một–nhiều hay nhiều–nhiều? | Quyết định cần trường tham chiếu, tập hợp con hay tài nguyên quan hệ riêng |
-| Đối tượng liên quan có danh tính và vòng đời độc lập không? | Giúp chọn URI chính thức và độ sâu lồng đường dẫn |
-| Bên gọi cần chỉ **biết ID**, cần **đọc chi tiết**, hay cần **thay đổi quan hệ**? | Xác định schema, liên kết và endpoint cần công bố |
-| Có thể có hàng nghìn đối tượng liên quan không? | Cần phân trang thay vì nhúng toàn bộ danh sách |
-| Quyền truy cập đối tượng cha và con có giống nhau không? | Cần kiểm tra phân quyền ở từng tài nguyên, từng thao tác |
-| Liên kết/quan hệ có thay đổi theo thời gian không? | Cần quy tắc cập nhật, lỗi, cache và tương thích |
+| Is the relationship one-to-one, one-to-many, or many-to-many? | Determines whether a reference field, sub-collection, or dedicated relationship resource is needed |
+| Does the related object have an independent identity and lifecycle? | Helps choose the canonical URI and path nesting depth |
+| Does the caller only need **the ID**, need to **read details**, or need to **modify the relationship**? | Determines schemas, links, and endpoints to expose |
+| Could there be thousands of related objects? | Requires pagination instead of embedding the entire list |
+| Are access permissions for parent and child identical? | Requires enforcing authorization per resource and per operation |
+| Can the link/relationship change over time? | Requires update rules, error handling, caching, and compatibility |
 
-Trong chương **Mô hình tài nguyên và thiết kế URI**, mục tiêu là biến các quan hệ nghiệp vụ thành **hợp đồng điều hướng và truy cập có ý nghĩa** cho người tiêu thụ API. Quyết định này cần cân nhắc cùng HTTP, tính nhất quán, bảo mật, độ tin cậy và hiệu năng của tích hợp.
+In the **Resource Modeling and URI Design** chapter, the goal is to turn business relationships into a **meaningful navigation and access contract** for API consumers. This decision must be weighed alongside HTTP, consistency, security, reliability, and integration performance.
 
-## 2. Bắt đầu từ mô hình quan hệ nghiệp vụ
+## 2. Start from the business relationship model
 
-Trước khi chọn URL, cần xác định **tài nguyên là gì** và **quan hệ có ý nghĩa gì**. Không nên tự động biến mỗi bảng cơ sở dữ liệu hoặc mỗi khóa ngoại thành một endpoint.
+Before picking URLs, determine **what the resources are** and **what the relationships mean**. Do not automatically turn every database table or foreign key into an endpoint.
 
-Giả sử:
+Suppose:
 
 ```mermaid
 erDiagram
-    CUSTOMER ||--o{ ORDER : "đặt"
-    ORDER ||--|{ ORDER_ITEM : "gồm"
-    ORDER ||--o{ SHIPMENT : "được giao qua"
-    SHIPMENT ||--|{ SHIPMENT_ITEM : "chứa"
-    ORDER_ITEM ||--o{ SHIPMENT_ITEM : "được phân bổ"
+    CUSTOMER ||--o{ ORDER : "places"
+    ORDER ||--|{ ORDER_ITEM : "contains"
+    ORDER ||--o{ SHIPMENT : "shipped via"
+    SHIPMENT ||--|{ SHIPMENT_ITEM : "contains"
+    ORDER_ITEM ||--o{ SHIPMENT_ITEM : "allocated to"
 ```
 
-Sơ đồ minh họa:
+The diagram illustrates:
 
-- Một khách hàng có thể đặt nhiều đơn. Khách hàng có danh tính riêng, không biến mất chỉ vì một đơn bị hủy.
-- Một dòng hàng `order item` thường chỉ có ý nghĩa trong **đúng một đơn**. Nó có thể dùng ID chỉ duy nhất trong phạm vi đơn.
-- Một kiện giao `shipment` có ID, trạng thái và vòng đời riêng, có thể được hệ thống giao vận hoặc một dịch vụ khác sử dụng. Đơn và kiện có quan hệ, nhưng kiện không nhất thiết là “một trường con” đơn giản của bản ghi đơn.
-- Một dòng hàng có thể được phân bổ lên nhiều kiện giao nếu đơn bị chia kiện; một kiện cũng có thể chứa nhiều dòng hàng. Quan hệ ở đây có thể cần **tài nguyên phân bổ** mang thuộc tính số lượng.
+- A customer can place many orders. Customers have their own identity and do not disappear simply because an order is cancelled.
+- An `order item` usually only makes sense within **exactly one order**. It may use an ID unique only within the order scope.
+- A `shipment` has its own ID, status, and lifecycle, and may be used by a shipping system or another service. Orders and shipments are related, yet a shipment is not necessarily a simple "sub-field" of an order record.
+- A line item can be allocated across multiple shipments if an order is split; a shipment can also contain multiple line items. This relationship may need an **allocation resource** carrying a quantity attribute.
 
-Sơ đồ mô tả miền nghiệp vụ, **không buộc API phải sử dụng SQL hoặc đúng năm bảng**. Mô hình API cần thể hiện những gì bên ngoài được phép xem và thao tác.
+The diagram describes the business domain; it **does not force the API to use SQL or exactly five tables**. The API model must express what external callers are permitted to view and manipulate.
 
-### 2.1. Phân biệt tài nguyên, quan hệ và biểu diễn
+### 2.1. Distinguishing resources, relationships, and representations
 
-**Tài nguyên** có một danh tính mà client dùng để tham chiếu. **Quan hệ** mô tả cách tài nguyên này liên hệ với tài nguyên khác. **Biểu diễn** là dữ liệu mà API trả về tại một thời điểm, thường dưới dạng JSON.
+A **resource** has an identity that clients use for referencing. A **relationship** describes how one resource connects to another. A **representation** is the data returned by the API at a point in time, typically in JSON.
 
-Một đơn có thể có quan hệ “thuộc khách hàng CUS-91”, dù phản hồi `GET /orders/ORD-5831` chỉ chứa `customerId`. Việc không nhúng đầy đủ đối tượng khách hàng trong JSON **không có nghĩa quan hệ không tồn tại**. Ngược lại, việc response nhúng `customer` không nhất thiết biến khách hàng thành tài nguyên sống phụ thuộc vào đơn.
+An order can have the relationship "belongs to customer CUS-91", even if the `GET /orders/ORD-5831` response contains only `customerId`. Omitting the full embedded customer object in JSON **does not mean the relationship does not exist**. Conversely, embedding `customer` in a response does not necessarily turn the customer into a resource whose existence depends on the order.
 
-Các quan hệ nên được mô tả rõ:
+Relationships should be clearly specified:
 
-| Loại quan hệ | Ví dụ | Câu hỏi bổ sung |
+| Relationship type | Example | Additional questions |
 | --- | --- | --- |
-| Một–một / tùy chọn | Một đơn có thể có một hóa đơn hiện hành | Hóa đơn chưa tồn tại biểu diễn là `null`, thiếu trường hay không có link? |
-| Một–nhiều | Một đơn gồm nhiều dòng hàng | Dòng hàng có ID riêng không? Có thể phân trang hoặc sửa từng dòng không? |
-| Nhiều–một | Nhiều đơn thuộc một khách hàng | Client cần ID khách hàng hay được phép truy cập hồ sơ? |
-| Nhiều–nhiều | Nhiều người dùng thuộc nhiều dự án | Quan hệ thành viên có thêm `role`, `joinedAt` hay trạng thái không? |
-| Theo ngữ cảnh hoặc thời điểm | Một kiện được phân cho đối tác giao vận tại từng thời điểm | Ai có quyền xem quan hệ cũ và mới, lúc nào quan hệ có hiệu lực? |
+| One-to-one / optional | An order may have one current invoice | Is an uncreated invoice represented as `null`, an omitted field, or an absent link? |
+| One-to-many | An order contains many line items | Do line items have their own IDs? Can they be paginated or edited individually? |
+| Many-to-one | Many orders belong to one customer | Does the client just need the customer ID or is it allowed to access the profile? |
+| Many-to-many | Many users belong to many projects | Does membership carry extra `role`, `joinedAt`, or status? |
+| Contextual or temporal | A shipment is assigned to a carrier at a given time | Who can view old vs. new relationships, and when does a relationship take effect? |
 
-## 3. Lồng đường dẫn: khi quan hệ cung cấp ngữ cảnh rõ ràng
+## 3. Nested URIs: when a relationship provides clear context
 
-**Nested URI** đưa định danh của một tài nguyên có vai trò cha hoặc ngữ cảnh vào đường dẫn của tài nguyên liên quan.
+A **Nested URI** places the identifier of a parent or contextual resource into the path of a related resource.
 
 ```http
 GET /v1/orders/ORD-5831/items HTTP/1.1
@@ -74,7 +74,7 @@ Authorization: Bearer <access-token>
 Accept: application/json
 ```
 
-Trong ví dụ, `/orders/ORD-5831/items` là tập hợp dòng hàng **thuộc đơn ORD-5831**, không phải toàn bộ dòng hàng của mọi đơn. Nếu muốn lấy một dòng hàng:
+In this example, `/orders/ORD-5831/items` is the collection of line items **belonging to order ORD-5831**, not all line items across all orders. To fetch a single line item:
 
 ```http
 GET /v1/orders/ORD-5831/items/ITEM-2 HTTP/1.1
@@ -83,7 +83,7 @@ Authorization: Bearer <access-token>
 Accept: application/json
 ```
 
-Phản hồi minh họa:
+Illustrative response:
 
 ```http
 HTTP/1.1 200 OK
@@ -99,18 +99,18 @@ Content-Type: application/json
 }
 ```
 
-Đường dẫn giúp client hiểu quan hệ “dòng hàng ITEM-2 trong đơn ORD-5831”. Nó cũng cho phép dịch vụ **kiểm tra ID cha–con có thực sự tương ứng không**, bên cạnh kiểm tra quyền truy cập.
+The path helps clients understand the relationship "line item ITEM-2 inside order ORD-5831". It also allows the service to **verify that parent and child IDs actually correspond**, alongside checking access permissions.
 
-### 3.1. Khi lồng đường dẫn phù hợp
+### 3.1. When path nesting fits well
 
-Ưu tiên xem xét lồng đường dẫn khi:
+Favor path nesting when:
 
-- Tài nguyên con **không có ý nghĩa độc lập** hoặc danh tính của nó chỉ duy nhất trong phạm vi tài nguyên cha.
-- Client thường bắt đầu từ tài nguyên cha, rồi muốn liệt kê hoặc thao tác trên những phần của nó.
-- Quan hệ chứa đựng/ngữ cảnh là ổn định và tạo nên cách người sử dụng nhận diện đối tượng.
-- Quy tắc nghiệp vụ gắn với tài nguyên cha: sửa dòng hàng của đơn đã `CONFIRMED` bị từ chối, dù dòng hàng có schema hợp lệ.
+- The child resource **has no independent meaning** or its identity is unique only within the parent resource's scope.
+- Clients typically start from the parent resource and want to list or act on its parts.
+- The containment/context relationship is stable and defines how consumers identify the object.
+- Business rules bind to the parent resource: editing a line item of a `CONFIRMED` order is rejected even if the line item has a valid schema.
 
-Ví dụ:
+For example:
 
 ```text
 GET    /v1/orders/{orderId}/items
@@ -120,48 +120,48 @@ PATCH  /v1/orders/{orderId}/items/{itemId}
 DELETE /v1/orders/{orderId}/items/{itemId}
 ```
 
-Các endpoint này **không mặc nhiên phải tồn tại** cùng nhau: API chỉ nên công bố thao tác phù hợp quyền và vòng đời đơn hàng. Ví dụ, khi đơn đã xác nhận, không cho sửa dòng hàng trực tiếp nếu nghiệp vụ yêu cầu tạo yêu cầu điều chỉnh riêng.
+These endpoints **do not automatically have to exist together**: the API should only publish operations matching permissions and order lifecycle. For instance, once an order is confirmed, disallow direct line-item edits if the business requires creating a separate adjustment request.
 
-### 3.2. Khi đường dẫn lồng chỉ là “cửa sổ quan hệ”
+### 3.2. When a nested path is merely a "relationship window"
 
-Một kiện giao có thể có URI chính thức:
+A shipment may have a canonical URI:
 
 ```text
 GET /v1/shipments/SHP-9027
 ```
 
-Nhưng bên gọi cũng cần liệt kê kiện theo đơn:
+Yet callers also need to list shipments by order:
 
 ```text
 GET /v1/orders/ORD-5831/shipments
 ```
 
-Điều này **không bắt buộc** phải có URI chính thức thứ hai là `/orders/ORD-5831/shipments/SHP-9027`. Endpoint lồng `/orders/{id}/shipments` có thể là **một collection được lọc theo ngữ cảnh đơn**, còn từng kiện vẫn được định danh qua `/shipments/{id}`.
+This **does not require** having a second canonical URI `/orders/ORD-5831/shipments/SHP-9027`. The nested endpoint `/orders/{id}/shipments` can serve as **a collection filtered by order context**, while each shipment remains identified via `/shipments/{id}`.
 
-Nếu dịch vụ cũng công bố endpoint lồng cho từng kiện, cần xác định nó là **đường dẫn thay thế/alias** hay là một **tài nguyên quan hệ khác**. Hai đường dẫn trả cùng kiểu JSON không tự bảo đảm tương đương về quyền, cache hoặc phiên bản. Nên đặt quy ước URI chính thức để các bên không nhầm về danh tính.
+If the service also exposes a nested endpoint for an individual shipment, specify whether it is an **alternative path/alias** or a **different relationship resource**. Two paths returning the same JSON shape do not automatically guarantee equivalent permissions, caching, or versioning. Establish a canonical URI convention so parties do not confuse identity.
 
-### 3.3. Tránh lồng quá sâu
+### 3.3. Avoid overly deep nesting
 
-Đường dẫn sau thường gây phụ thuộc không cần thiết:
+The following path often introduces unnecessary coupling:
 
 ```text
 /v1/customers/CUS-91/orders/ORD-5831/shipments/SHP-9027/events/EVT-8
 ```
 
-Nó mang theo nhiều định danh trung gian, tăng độ phức tạp kiểm tra quan hệ và khiến client khó dùng sự kiện nếu cần tra cứu độc lập. Nếu `EVT-8` có ID toàn cục và vòng đời riêng, có thể cân nhắc:
+It carries many intermediate identifiers, increases relationship verification complexity, and makes events hard to use when independent lookup is needed. If `EVT-8` has a global ID and separate lifecycle, consider:
 
 ```text
 GET /v1/shipment-events/EVT-8
 GET /v1/shipments/SHP-9027/events
 ```
 
-Không có giới hạn “tối đa hai cấp” do HTTP bắt buộc. Nhưng **lồng càng sâu thì càng phải chứng minh các cấp thực sự cần thiết** cho danh tính, ngữ cảnh hoặc chính sách truy cập. Đường dẫn ngắn không tự động tốt hơn nếu làm mất một quan hệ quan trọng của hợp đồng.
+There is no HTTP-mandated "maximum two levels" limit. However, **the deeper the nesting, the more you must justify that each level is genuinely required** for identity, context, or access policy. A shorter path is not automatically better if it omits a vital contractual relationship.
 
-## 4. Tham chiếu ID: thể hiện quan hệ bằng dữ liệu
+## 4. ID references: expressing relationships in data
 
-**Tham chiếu bằng ID** giúp một tài nguyên chỉ ra đối tượng liên quan mà không cần nhúng đầy đủ biểu diễn của đối tượng đó.
+**ID references** let a resource point to a related object without embedding that object's full representation.
 
-Ví dụ đơn hàng:
+Order example:
 
 ```json
 {
@@ -173,32 +173,32 @@ Ví dụ đơn hàng:
 }
 ```
 
-Các trường này mang ý nghĩa khác nhau:
+These fields carry different meanings:
 
-- `customerId` là tham chiếu **nhiều–một** từ đơn đến khách hàng.
-- `shipmentIds` là danh sách những kiện liên quan **theo thời điểm phản hồi**, nhưng với quan hệ có thể lớn hoặc thay đổi liên tục, không nên mặc định nhúng danh sách ID đầy đủ.
-- `itemCount` là dữ liệu tổng hợp, **không thay thế** collection `/orders/{id}/items` nếu client cần từng dòng hàng.
+- `customerId` is a **many-to-one** reference from order to customer.
+- `shipmentIds` is the list of related shipments **at response time**, though for relationships that can grow large or change frequently, do not default to embedding a full list of IDs.
+- `itemCount` is aggregate data, **not a replacement** for the `/orders/{id}/items` collection if clients need individual line items.
 
-Bên gọi biết ID chưa có nghĩa được phép đọc tài nguyên tương ứng. Nếu họ chỉ được xem đơn mà không được đọc hồ sơ khách hàng, API có thể chỉ trả một mã tham chiếu cần cho nghiệp vụ mà **không cung cấp quyền** gọi `GET /customers/CUS-91`.
+Knowing an ID does not mean the caller is allowed to read the corresponding resource. If they may only view orders without reading customer profiles, the API may return a reference code needed for business operations **without granting permission** to call `GET /customers/CUS-91`.
 
-### 4.1. Tính ổn định và phạm vi của ID
+### 4.1. ID stability and scope
 
-Một hợp đồng cần nêu ID được hiểu trong phạm vi nào:
+A contract must state the scope within which an ID is interpreted:
 
-| Kiểu định danh | Ví dụ | Hệ quả |
+| Identifier type | Example | Consequence |
 | --- | --- | --- |
-| Duy nhất toàn API | `shipmentId = SHP-9027` | Có thể nhận diện kiện qua `/shipments/SHP-9027` |
-| Chỉ duy nhất trong cha | `itemId = 2` trong `orderId = ORD-5831` | Cần **cặp** `(orderId, itemId)` để định danh dòng hàng |
-| Do client tạo | `clientOrderId = SHOP-5831` | Cần quy tắc chống trùng, phạm vi danh tính và cách đối chiếu ID server |
-| Do bên thứ ba cấp | `carrierTrackingId = CT-771` | Không tự xem là ID chính thức của tài nguyên nội bộ; định rõ không gian tên |
+| API-wide unique | `shipmentId = SHP-9027` | Can identify the shipment via `/shipments/SHP-9027` |
+| Unique only within parent | `itemId = 2` in `orderId = ORD-5831` | Requires the **pair** `(orderId, itemId)` to identify the line item |
+| Client-generated | `clientOrderId = SHOP-5831` | Needs deduplication rules, identity scope, and server ID reconciliation |
+| Third-party issued | `carrierTrackingId = CT-771` | Do not treat automatically as internal resource ID; define namespace clearly |
 
-ID có thể là chuỗi, số hoặc kiểu khác tùy API. Định nghĩa nó là `string` giúp bảo toàn các tiền tố, số 0 đầu và tránh rủi ro chuyển đổi số lớn ở một số ngôn ngữ, nhưng **không có nghĩa mọi ID phải là chuỗi**. Quan trọng là ID ổn định và không bị tái sử dụng sai ý nghĩa theo hợp đồng.
+IDs can be strings, numbers, or other types depending on the API. Defining them as `string` preserves prefixes, leading zeros, and avoids large-number conversion risks in some languages, though **it does not mean every ID must be a string**. What matters is that IDs are stable and never reused with conflicting meanings under the contract.
 
-Không nên để client dựa vào thứ tự tăng dần của ID để suy ra quyền, thời gian tạo hoặc số lượng đối tượng. ID khó đoán giúp giảm một số kiểu dò quét, nhưng **không thay thế phân quyền**.
+Clients should not rely on sequential ID ordering to infer permissions, creation times, or object counts. Unpredictable IDs help reduce some scanning attacks, yet **do not replace authorization**.
 
-### 4.2. Quy định thế nào khi quan hệ chưa tồn tại hoặc bị thay đổi
+### 4.2. Specify behavior when relationships do not exist or change
 
-Ví dụ một đơn chưa được tạo kiện. Hợp đồng có thể quy định:
+Suppose an order has no shipment created yet. The contract can specify:
 
 ```json
 {
@@ -207,13 +207,13 @@ Ví dụ một đơn chưa được tạo kiện. Hợp đồng có thể quy đ
 }
 ```
 
-`null` nghĩa là hiện **không có kiện chính**; nếu trường bị bỏ hẳn khỏi response, cần nói rõ đó là trường tùy chọn, dữ liệu bị ẩn do quyền, hay API phiên bản cũ không hỗ trợ. Không nên buộc client tự đoán `null`, mảng rỗng và trường không xuất hiện có cùng nghĩa.
+`null` means there is currently **no primary shipment**; if the field is omitted entirely from the response, clarify whether it is an optional field, hidden due to permissions, or unsupported in an older API version. Do not force clients to guess that `null`, an empty array, and an absent field mean the same thing.
 
-Nếu đối tác giao vận thay đổi, `carrierId` có thể đổi trong response. Hợp đồng cần xác định quan hệ nào có thể thay đổi, điều kiện cập nhật, thời điểm có hiệu lực và cách client tránh dùng tham chiếu cũ để đưa ra quyết định nhạy cảm.
+If the shipping carrier changes, `carrierId` may change in the response. The contract must specify which relationships can change, update preconditions, effective timing, and how clients avoid using stale references for sensitive decisions.
 
-### 4.3. Hạn chế nhúng danh sách ID khổng lồ
+### 4.3. Avoid embedding huge lists of IDs
 
-Để trả mọi kiện liên quan, trường `shipmentIds` có thể tăng tới hàng nghìn phần tử; nó làm response đơn hàng phình to và có thể mất nhất quán so với lần tra cứu riêng. Nếu bên gọi chỉ cần biết có kiện hay không, `shipmentCount` có thể đủ. Nếu cần duyệt kiện, dùng collection có phân trang:
+Returning every related shipment in `shipmentIds` could grow to thousands of elements; it bloats order responses and can drift out of sync with separate queries. If callers only need to know whether shipments exist, `shipmentCount` may suffice. To iterate through shipments, use a paginated collection:
 
 ```http
 GET /v1/orders/ORD-5831/shipments?limit=20 HTTP/1.1
@@ -222,7 +222,7 @@ Accept: application/json
 Authorization: Bearer <access-token>
 ```
 
-Một response minh họa:
+Illustrative response:
 
 ```json
 {
@@ -234,13 +234,13 @@ Một response minh họa:
 }
 ```
 
-Với danh sách dài, `nextCursor` có thể là một giá trị opaque. Phải công bố thứ tự và điều kiện phân trang, tính ổn định khi dữ liệu thay đổi, quyền liệt kê và giới hạn trang. Ví dụ không có con trỏ tiếp theo nghĩa là không còn trang tiếp **theo kết quả truy vấn đang được thực hiện**, không mặc định quan hệ sẽ không thay đổi về sau.
+For long lists, `nextCursor` can be an opaque value. Ordering, pagination criteria, stability while data changes, listing permissions, and page limits must be published. For example, having no next cursor means there are no more pages **for the query currently executed**, not an implicit guarantee that the relationship will never change later.
 
-## 5. Liên kết: trả cách điều hướng cùng với dữ liệu
+## 5. Links: returning navigation alongside data
 
-Một **link** không chỉ nói “đối tượng nào có liên quan” mà còn cho biết **bên gọi có thể truy cập đâu để lấy biểu diễn hoặc thực hiện hành động được công bố**. API có thể dùng relative URI, absolute URL hoặc các kiểu biểu diễn liên kết có quy ước cụ thể.
+A **link** tells not only "which object is related" but also **where the caller can go to fetch its representation or perform a published action**. APIs can use relative URIs, absolute URLs, or link structures following specific conventions.
 
-Ví dụ phản hồi có liên kết:
+Example response with links:
 
 ```json
 {
@@ -256,29 +256,29 @@ Ví dụ phản hồi có liên kết:
 }
 ```
 
-Trong hợp đồng minh họa:
+In this illustrative contract:
 
-- `self` trỏ đến **URI chính thức của đơn**.
-- `items` và `shipments` trỏ đến **tập hợp liên quan**.
-- `customer` chỉ cách yêu cầu hồ sơ khách hàng, **không chứng minh client có quyền xem hồ sơ đó**.
+- `self` points to **the order's canonical URI**.
+- `items` and `shipments` point to **related collections**.
+- `customer` shows how to request the customer profile, **without proving the client has permission to view that profile**.
 
-Tên khóa `links` và các quan hệ như `self`, `shipments` ở đây là **quy ước của API ví dụ**. Các chuẩn biểu diễn như HAL, JSON:API hoặc những media type hypermedia khác có cấu trúc và ngữ nghĩa link riêng. Nếu chọn một chuẩn cụ thể, phải tuân thủ chuẩn đó; không tự gọi mọi JSON có trường `links` là JSON:API hoặc HATEOAS đầy đủ.
+The key name `links` and relations like `self`, `shipments` here are **conventions of the example API**. Representation standards like HAL, JSON:API, or other hypermedia media types have their own link structures and semantics. If a specific standard is chosen, follow it faithfully; do not label every JSON containing a `links` field as full JSON:API or HATEOAS.
 
-### 5.1. ID reference và link khác nhau thế nào?
+### 5.1. How do ID references and links differ?
 
-| Thành phần | ID reference | Link |
+| Aspect | ID reference | Link |
 | --- | --- | --- |
-| Đem lại thông tin chính | Định danh tài nguyên liên quan | Vị trí hoặc cách điều hướng đến quan hệ/tài nguyên |
-| Client muốn gọi tiếp | Thường cần biết quy tắc tạo URL hoặc dùng lookup endpoint | Có thể sử dụng URI được công bố theo quy tắc hợp đồng |
-| Khi đổi cấu trúc URI | ID có thể giữ nguyên; client ghép URL thủ công có thể hỏng | Server có thể trả link đích mới, nếu client thực sự đi theo link |
-| Khi tài nguyên không được phép đọc | ID có thể vẫn được cung cấp cho mục đích đối chiếu | Có thể ẩn link hoặc vẫn trả link rồi từ chối truy cập tùy chính sách |
-| Có tự bảo đảm quyền truy cập? | Không | Không, trừ khi link chứa cơ chế cấp quyền đặc biệt đã được thiết kế rõ |
+| Primary information provided | Identifier of related resource | Location or way to navigate to the relationship/resource |
+| When client makes a follow-up call | Often needs to know URL construction rules or lookup endpoints | Can use published URI per contract rules |
+| When URI structure changes | ID can stay unchanged; clients manually assembling URLs may break | Server can return new target links, if clients actually follow links |
+| When resource is unauthorized to read | ID may still be provided for correlation | Link may be hidden or still returned and denied on access depending on policy |
+| Automatically guarantees access? | No | No, unless the link embeds a specially designed authorization mechanism |
 
-Không nhất thiết phải chọn **một trong hai**. Một số client cần ID để lưu tham chiếu, một số cần link để điều hướng. Nhưng nếu dùng cả hai, phải làm rõ **nguồn chân lý của quan hệ** và bảo đảm chúng không mâu thuẫn, ví dụ `customerId` trỏ tới CUS-91 trong khi `links.customer` lại dẫn tới CUS-17.
+You do not necessarily have to pick **one over the other**. Some clients need IDs to store references; others need links for navigation. Yet if both are used, clarify **the source of truth for the relationship** and ensure they never contradict, such as `customerId` pointing to CUS-91 while `links.customer` leads to CUS-17.
 
-### 5.2. Link relation có ngữ nghĩa, không chỉ là URL
+### 5.2. Semantic link relations, not just URLs
 
-Một phản hồi có thể mô tả quan hệ theo kiểu tường minh:
+A response can describe relationships explicitly:
 
 ```json
 {
@@ -291,34 +291,34 @@ Một phản hồi có thể mô tả quan hệ theo kiểu tường minh:
 }
 ```
 
-`rel` cho biết **vì sao** URI này liên quan đến tài nguyên hiện tại. Cần công bố ý nghĩa, số lượng và khả năng xuất hiện của từng relation. Chẳng hạn `order` có thể trỏ tới đúng một đơn, còn `events` có thể là tập hợp cần phân trang.
+`rel` explains **why** this URI relates to the current resource. The meaning, cardinality, and presence conditions of each relation must be published. For instance, `order` may point to a single order, whereas `events` may be a paginated collection.
 
-Nếu API có các link hành động như `cancel` hoặc `confirm`, hợp đồng còn cần nêu **HTTP method, schema request, điều kiện hiển thị và hành vi**. Chỉ thấy link `confirm` trong response không đủ để tự suy ra có thể gọi bằng `GET` hay hành động sẽ luôn thành công: server vẫn có thể cần kiểm tra trạng thái và quyền tại thời điểm nhận lệnh.
+If the API includes action links such as `cancel` or `confirm`, the contract must also state **HTTP method, request schema, display conditions, and behavior**. Simply seeing a `confirm` link in a response is not enough to assume it can be invoked with `GET` or will always succeed: the server must still check state and permissions at execution time.
 
-### 5.3. URI tương đối, URL tuyệt đối và chính sách theo dõi link
+### 5.3. Relative URIs, absolute URLs, and link-following policy
 
-Với `/v1/orders/ORD-5831`, đây là **absolute-path reference**, cần được client phân giải với scheme và authority của API theo quy tắc URI. Một URL tuyệt đối như `https://orders.example.test/v1/orders/ORD-5831` ghi rõ cả origin. Lựa chọn phụ thuộc client, kiến trúc gateway, tên miền và khả năng triển khai đa môi trường.
+`/v1/orders/ORD-5831` is an **absolute-path reference**, resolved by clients against the API's scheme and authority per URI rules. An absolute URL like `https://orders.example.test/v1/orders/ORD-5831` specifies the origin explicitly. The choice depends on clients, gateway architecture, domains, and multi-environment deployments.
 
-Không nên ghép thủ công các phần đường dẫn từ một ID mà không encode đúng; nếu ID có ký tự đặc biệt, client phải tạo path segment theo quy tắc URI và endpoint. Đồng thời, **không tự động gọi mọi URL do response hoặc dữ liệu người dùng cung cấp**: client server–server cần chính sách cho phép origin/đích truy cập để tránh gửi credential đến miền lạ hoặc tạo lỗ hổng SSRF. Đặc biệt không chuyển bearer token của API hiện tại sang một origin khác nếu không có thỏa thuận xác thực thích hợp.
+Do not manually concatenate path segments from an ID without proper encoding; if an ID contains special characters, clients must build path segments per URI and endpoint rules. Furthermore, **do not blindly call every URL provided by a response or user input**: server-to-server clients need an origin/destination allowlist policy to avoid sending credentials to untrusted domains or introducing SSRF vulnerabilities. In particular, never forward the current API's bearer token to a different origin without an appropriate authentication agreement.
 
-### 5.4. Liên kết và HATEOAS
+### 5.4. Links and HATEOAS
 
-**Hypermedia as the Engine of Application State (HATEOAS)** là ý tưởng client có thể khám phá những tương tác tiếp theo từ các liên kết và điều khiển được trả trong biểu diễn, thay vì tự ghép mọi URI và đoán mọi thao tác. Một API có `links` là bước hướng tới điều hướng bằng liên kết; mức hỗ trợ hypermedia thực tế còn phụ thuộc media type, relation, method và cách mô tả hành động.
+**Hypermedia as the Engine of Application State (HATEOAS)** is the idea that clients discover subsequent interactions from links and controls returned in representations, rather than hardcoding every URI and guessing every operation. An API with `links` is a step toward link-driven navigation; actual hypermedia support depends on media types, relations, methods, and how actions are described.
 
-Không cần áp dụng HATEOAS đầy đủ cho mọi API tích hợp. Nếu đội client và server dùng OpenAPI hoặc một SDK được quản lý chung, tham chiếu ID và endpoint cố định vẫn có thể là một hợp đồng tốt. Điều quan trọng là **quy tắc nào được cam kết ổn định, client cần dựa vào ID hay link và việc thay đổi được thông báo như thế nào**.
+Full HATEOAS is not needed for every integration API. If client and server teams use OpenAPI or a jointly managed SDK, ID references and fixed endpoints can still form a strong contract. What matters is **which rules are committed as stable, whether clients rely on IDs or links, and how changes are communicated**.
 
-## 6. Quan hệ nhiều–nhiều: đôi khi bản thân quan hệ là tài nguyên
+## 6. Many-to-many relationships: sometimes the relationship itself is a resource
 
-Giả sử một nền tảng quản lý dự án có các tài nguyên:
+Suppose a project management platform has resources:
 
 ```text
 /v1/projects/PRJ-17
 /v1/users/USR-42
 ```
 
-Một người dùng có thể tham gia nhiều dự án, một dự án có nhiều người dùng. Bản thân quan hệ “người dùng tham gia dự án” còn chứa `role`, `joinedAt` và `status`. Nếu chỉ trả mảng `userIds`, API có thể không đủ thông tin để quản lý mối quan hệ.
+One user can join many projects, and one project can have many users. The "user participates in project" relationship also carries `role`, `joinedAt`, and `status`. Returning only an array of `userIds` may not provide enough data to manage the relationship.
 
-Lúc này, **membership** có thể là một tài nguyên thuộc ngữ cảnh dự án:
+In this case, **membership** can be a resource within the project context:
 
 ```text
 GET    /v1/projects/PRJ-17/members
@@ -328,9 +328,9 @@ PATCH  /v1/projects/PRJ-17/members/USR-42
 DELETE /v1/projects/PRJ-17/members/USR-42
 ```
 
-Đường dẫn `members/USR-42` định danh **quan hệ thành viên của USR-42 trong PRJ-17**, không phải toàn bộ tài nguyên người dùng `/users/USR-42`. Xóa quan hệ không đồng nghĩa xóa tài khoản người dùng.
+The path `members/USR-42` identifies **USR-42's membership in PRJ-17**, not the entire user resource `/users/USR-42`. Deleting the relationship does not mean deleting the user account.
 
-Phản hồi minh họa:
+Illustrative response:
 
 ```json
 {
@@ -346,9 +346,9 @@ Phản hồi minh họa:
 }
 ```
 
-### 6.1. Thêm, sửa và bỏ quan hệ với HTTP
+### 6.1. Adding, editing, and removing relationships over HTTP
 
-Một hợp đồng ví dụ cho **thiết lập quan hệ thành viên tại URI đã biết**:
+An example contract for **establishing a membership at a known URI**:
 
 ```http
 PUT /v1/projects/PRJ-17/members/USR-42 HTTP/1.1
@@ -359,9 +359,9 @@ Content-Type: application/json
 {"role": "REVIEWER"}
 ```
 
-Nếu tạo quan hệ mới thành công, API có thể trả `201 Created` với `Location`; nếu thay thế biểu diễn quan hệ đã tồn tại, có thể trả `200 OK` hoặc `204 No Content` tùy hợp đồng. `PUT` là idempotent về **hiệu ứng dự kiến**: gửi lại cùng yêu cầu không được tạo thêm một quan hệ thứ hai. Điều đó **không** ngăn server ghi log mỗi lần gọi.
+If a new relationship is successfully created, the API can return `201 Created` with `Location`; if replacing an existing relationship representation, it can return `200 OK` or `204 No Content` depending on the contract. `PUT` is idempotent with respect to **intended effect**: resending the exact request must not create a second relationship. That **does not** prevent the server from logging each call.
 
-Nếu chỉ thay `role`, API có thể hỗ trợ `PATCH` và quy định định dạng patch cụ thể. Khi cần chống ghi đè thay đổi đồng thời, dùng một cơ chế như ETag/`If-Match`; `412 Precondition Failed` thường biểu thị phiên bản không còn khớp.
+If only `role` changes, the API can support `PATCH` and specify the exact patch format. To prevent overwriting concurrent changes, use a mechanism such as ETag/`If-Match`; `412 Precondition Failed` typically signals a stale version.
 
 ```http
 DELETE /v1/projects/PRJ-17/members/USR-42 HTTP/1.1
@@ -369,24 +369,24 @@ Host: projects.example.test
 Authorization: Bearer <access-token>
 ```
 
-Đây là yêu cầu **xóa quan hệ**, không xóa `/users/USR-42`. Nếu quan hệ chưa tồn tại, API có thể trả `204` hoặc `404` theo chính sách đã công bố; `DELETE` vẫn mang tính idempotent về hiệu ứng mong muốn. Bên cung cấp phải kiểm tra quyền thay đổi thành viên, không chỉ quyền đọc dự án.
+This requests **deleting the relationship**, not deleting `/users/USR-42`. If the relationship does not exist, the API can return `204` or `404` per published policy; `DELETE` remains idempotent in intended effect. The provider must check permission to modify members, not merely read access to the project.
 
-### 6.2. Khi quan hệ cần ID riêng
+### 6.2. When the relationship needs its own ID
 
-Nếu một người tham gia dự án nhiều lần với lịch sử gia nhập/rời khỏi, có thể cần tài nguyên `project-memberships/{membershipId}` độc lập. Ví dụ:
+If a person joins a project multiple times with join/leave history, an independent `project-memberships/{membershipId}` resource may be needed. For example:
 
 ```text
 GET /v1/project-memberships/MBR-7001
 GET /v1/projects/PRJ-17/memberships
 ```
 
-Một ID riêng giúp theo dõi mỗi lần tham gia, thời gian hiệu lực và audit. **Danh tính của quan hệ** phải dựa trên mô hình nghiệp vụ, không phải chỉ vì cơ sở dữ liệu có bảng nối nhiều–nhiều.
+A dedicated ID tracks each participation stint, effective dates, and audit records. **Relationship identity** must follow the business model, not simply the existence of a many-to-many join table in the database.
 
-## 7. Lồng đường dẫn, tham chiếu, liên kết và nhúng dữ liệu: cách phối hợp
+## 7. Path nesting, references, links, and embedding data: how to combine them
 
-Ngoài ba cách biểu diễn trọng tâm, API còn có thể **nhúng (embed)** một phần biểu diễn của tài nguyên liên quan vào response để giảm số lần gọi mạng.
+Beyond the three core representation styles, an API can also **embed** a partial representation of a related resource inside a response to reduce network round-trips.
 
-Ví dụ trả đơn với một số dữ liệu tổng hợp:
+Example returning an order with some summary data:
 
 ```json
 {
@@ -403,39 +403,39 @@ Ví dụ trả đơn với một số dữ liệu tổng hợp:
 }
 ```
 
-`customer` ở đây là một **biểu diễn rút gọn** phục vụ trang đơn hàng, không nhất thiết là toàn bộ hồ sơ. Bên gọi cần biết dữ liệu này có thể cũ đến mức nào và có được phép sử dụng như nguồn chuẩn cho thao tác khác không.
+`customer` here is an **abbreviated representation** serving the order view, not necessarily the full profile. Callers need to know how stale this data can be and whether it is allowed as an authoritative source for other operations.
 
-| Phương án | Khi hữu ích | Cái giá hoặc giới hạn |
+| Approach | When useful | Cost or limitation |
 | --- | --- | --- |
-| Nested URI | Duyệt/tác động lên các đối tượng trong phạm vi cha | Dễ phụ thuộc cấu trúc cha nếu lồng quá sâu |
-| ID reference | Đối chiếu, lưu quan hệ, đồng bộ dữ liệu giữa hệ thống | Client cần cách tra cứu hoặc hiểu ID, chưa có dữ liệu chi tiết |
-| Link | Điều hướng, giảm việc client tự ghép URI | Cần quy ước relation, origin, quyền và khả năng thay đổi link |
-| Nhúng biểu diễn | Tránh một số lần gọi phụ, hỗ trợ màn hình cần dữ liệu gọn | Response lớn, dữ liệu lặp hoặc cũ, cần kiểm soát quyền từng trường |
+| Nested URI | Navigating/acting on objects within parent scope | Easy coupling to parent layout if nested too deeply |
+| ID reference | Correlation, storing relationships, cross-system data sync | Client needs lookup mechanism or ID understanding; lacks details |
+| Link | Navigation, reducing manual URI construction by clients | Requires relation conventions, origin, permission, and link-change handling |
+| Embedded representation | Avoiding extra round-trips, supporting compact UI screens | Larger responses, duplicated or stale data, requires field-level authorization |
 
-Đừng nhúng toàn bộ đồ thị `order → shipments → events → ...` vô hạn vì dễ sinh response rất lớn, vòng tham chiếu và lộ dữ liệu. Ngược lại, buộc client thực hiện hàng trăm lần gọi chỉ để vẽ một danh sách cũng gây vấn đề hiệu năng. Có thể dùng **biểu diễn tóm tắt**, **endpoint lấy theo lô**, **tùy chọn include được giới hạn**, hoặc collection riêng có phân trang theo nhu cầu thực tế.
+Do not infinitely embed the entire graph `order → shipments → events → ...`, which risks huge responses, circular references, and data leaks. Conversely, forcing clients to make hundreds of calls just to render a single list also hurts performance. Consider **summary representations**, **batch lookup endpoints**, **bounded include options**, or separate paginated collections based on real needs.
 
-### 7.1. Tránh N+1 request
+### 7.1. Avoiding N+1 requests
 
-Giả sử một trang hiển thị 50 đơn hàng. Nếu API trả 50 `customerId` và client gọi tiếp 50 lần `GET /customers/{id}`, tổng số request có thể thành 51; với nhiều tài nguyên liên quan, số lượng còn tăng nữa. Có thể cải thiện bằng cách:
+Suppose a page displays 50 orders. If the API returns 50 `customerId`s and the client makes 50 subsequent `GET /customers/{id}` calls, total requests become 51; with more related resources, the count grows even higher. Improvements include:
 
-- Trả trường tóm tắt `customerDisplayName` nếu được phép và có quy tắc độ tươi dữ liệu.
-- Hỗ trợ endpoint tra cứu theo lô một tập ID với giới hạn kích thước, lỗi từng phần và phân quyền theo từng ID.
-- Cho phép `include=customer` hoặc một cơ chế mở rộng có kiểm soát nếu nó thuộc hợp đồng.
-- Phân trang collection và chỉ tải dữ liệu bổ sung khi người dùng thực sự mở chi tiết.
+- Returning a summary field `customerDisplayName` if permitted and with clear freshness rules.
+- Supporting a batch lookup endpoint for a set of IDs with size limits, partial errors, and per-ID authorization.
+- Allowing `include=customer` or a controlled expansion mechanism if part of the contract.
+- Paginating collections and loading extra details only when users open detail views.
 
-Đổi lại, một response có quá nhiều dữ liệu nhúng sẽ tiêu tốn băng thông, công xử lý và tăng nguy cơ lộ dữ liệu không cần thiết. Bên cung cấp nên thống nhất nhu cầu với consumer thay vì mở rộng vô giới hạn.
+In return, over-embedding consumes bandwidth and processing, and increases unnecessary data exposure risk. Providers should align on needs with consumers instead of expanding unboundedly.
 
-### 7.2. Cache và tính nhất quán giữa các biểu diễn
+### 7.2. Caching and consistency across representations
 
-`GET /orders/ORD-5831` và `GET /orders/ORD-5831/shipments` có thể được cache độc lập. Khi phát sinh kiện mới, dữ liệu ở hai endpoint có thể khác nhau tạm thời nếu hệ thống có độ trễ đồng bộ/cache. Hợp đồng cần nêu mức độ tươi dữ liệu quan trọng, quy tắc ETag/cache hoặc phương án xác nhận tại thời điểm ra quyết định.
+`GET /orders/ORD-5831` and `GET /orders/ORD-5831/shipments` may be cached independently. When a new shipment is created, data at the two endpoints may temporarily differ if there is sync/cache lag. The contract must state critical data freshness, ETag/cache rules, or point-in-time verification mechanisms for decisions.
 
-**ETag của đơn hàng không tự động đại diện cho phiên bản của cả tập shipment** nếu hai tài nguyên được quản lý riêng. Một thay đổi trong quan hệ có thể cần cập nhật bộ đếm `shipmentCount`, vô hiệu hóa cache hoặc phát hành sự kiện thay đổi. Cần tránh đưa ra lời hứa tính nhất quán tức thời mà phần triển khai không đáp ứng.
+**An order's ETag does not automatically represent the version of the whole shipment set** if the two resources are managed separately. A relationship change may require updating `shipmentCount`, invalidating caches, or emitting change events. Avoid promising instant consistency if the implementation cannot deliver it.
 
-## 8. Bảo mật: đường dẫn và link không cấp quyền tự động
+## 8. Security: paths and links do not automatically grant permissions
 
-Trong tích hợp API, mô hình quan hệ ảnh hưởng trực tiếp tới **phân quyền cấp đối tượng**. Một URL có cả `orderId` và `itemId` không bảo đảm client được xem dòng hàng đó chỉ vì đã biết hai mã.
+In API integration, relationship models directly impact **object-level authorization**. A URL containing both `orderId` and `itemId` does not guarantee the client is permitted to view that line item simply by knowing both IDs.
 
-Ví dụ client gọi:
+Example client call:
 
 ```http
 GET /v1/orders/ORD-5831/items/ITEM-2 HTTP/1.1
@@ -443,66 +443,66 @@ Host: orders.example.test
 Authorization: Bearer <access-token>
 ```
 
-Server phải kiểm tra:
+The server must verify:
 
-1. Token/danh tính gọi hợp lệ và có quyền thực hiện thao tác đọc.
-2. Người gọi được phép truy cập đơn `ORD-5831`.
-3. `ITEM-2` **thực sự thuộc** `ORD-5831`.
-4. Các giới hạn dữ liệu áp dụng cho chính dòng hàng, chẳng hạn quyền xem giá vốn hay thông tin cá nhân.
+1. Caller token/identity is valid and authorized for read operations.
+2. Caller is permitted to access order `ORD-5831`.
+3. `ITEM-2` **actually belongs to** `ORD-5831`.
+4. Data restrictions applicable to the line item itself, such as permission to view cost prices or personal details.
 
-Nếu `ITEM-2` thuộc đơn khác, API cần từ chối theo chính sách đã công bố, ví dụ `404` để không tiết lộ sự tồn tại hoặc `403` nếu phù hợp. **Không được trả dữ liệu chỉ vì tìm thấy `ITEM-2` bằng ID rồi bỏ qua ngữ cảnh `ORD-5831`**. Đây là một dạng rủi ro *Broken Object Level Authorization* (BOLA/IDOR).
+If `ITEM-2` belongs to another order, the API must reject per published policy, e.g., `404` to avoid disclosing existence or `403` if appropriate. **Never return data simply because `ITEM-2` was found by ID while ignoring the `ORD-5831` context**. This is a form of *Broken Object Level Authorization* (BOLA/IDOR) risk.
 
-### 8.1. Link chỉ là gợi ý điều hướng
+### 8.1. Links are merely navigation hints
 
-Phản hồi có `links.customer` không có nghĩa client có quyền mở hồ sơ khách hàng. API có thể ẩn link không phù hợp quyền nhằm cải thiện trải nghiệm, nhưng endpoint đích **vẫn phải kiểm tra quyền mỗi lần nhận request**. Quyền có thể thay đổi sau khi response được tạo.
+A response containing `links.customer` does not mean the client has permission to open the customer profile. The API can omit unauthorized links to improve UX, yet the target endpoint **must still verify permissions on every incoming request**. Permissions may change after a response is generated.
 
-Với **signed URL** hoặc liên kết có token truy cập trong URL, chính link có thể trở thành một dạng credential; phải áp dụng thời hạn, phạm vi quyền, chính sách chia sẻ và bảo vệ log phù hợp. Không đối xử signed URL như một link công khai thông thường.
+For **signed URLs** or links embedding access tokens in the URL, the link itself becomes a credential; enforce appropriate expiration, permission scopes, sharing policies, and log protection. Never treat signed URLs as ordinary public links.
 
-### 8.2. Định danh liên hệ giữa các tenant và đối tác
+### 8.2. Identifying associations across tenants and partners
 
-Một đối tác giao hàng có thể đọc `/orders/ORD-5831/shipments` nhưng chỉ được xem các kiện **được phân công cho họ**. Vì vậy, danh sách có thể là tập con của toàn bộ quan hệ nghiệp vụ. Hợp đồng cần làm rõ ý nghĩa của tập kết quả theo quyền để client không suy ra “không có kiện” đồng nghĩa “đơn chưa phát sinh kiện”.
+A delivery partner may read `/orders/ORD-5831/shipments` yet only see shipments **assigned to them**. Thus, the list can be a subset of all business relationships. The contract must clarify permission-filtered result semantics so clients do not conclude "no shipments" means "order has no shipments yet".
 
-Đối với hệ thống đa tenant, ID có thể trùng giữa tenant nếu phạm vi định danh khác nhau; lúc đó URI có thể cần tenant context hoặc danh tính tenant lấy từ credential. Không bao giờ chỉ tin `tenantId` do client điền để xác định quyền. Đường dẫn mô tả ngữ cảnh, còn danh tính và quan hệ phân quyền phải được xác minh bằng nguồn tin cậy.
+For multi-tenant systems, IDs may overlap across tenants if identifier scopes differ; in that case URIs may need tenant context or tenant identity derived from credentials. Never trust client-supplied `tenantId` alone to determine permissions. Paths describe context, while identity and authorization relationships must be verified via trusted sources.
 
-## 9. Ảnh hưởng tới lỗi HTTP, thay đổi quan hệ và tương thích
+## 9. Impact on HTTP errors, relationship changes, and compatibility
 
-Một hợp đồng quan hệ cần có hành vi rõ khi tài nguyên hoặc liên kết không tồn tại, không còn phù hợp hay bị thay đổi:
+A relationship contract needs clear behavior when resources or links do not exist, are no longer valid, or change:
 
-| Tình huống | Hành vi/mã HTTP thường gặp trong API minh họa | Điều client cần hiểu |
+| Situation | Common HTTP behavior/code in illustrative APIs | What clients must understand |
 | --- | --- | --- |
-| Không có đơn `ORD-5831` | `404 Not Found` | Đơn không tìm thấy hoặc bị che theo quyền |
-| Dòng hàng không thuộc đơn được nêu trong nested URI | `404` hoặc `403` theo chính sách | Không được trả nhầm dòng của đơn khác |
-| Người dùng đã xác thực nhưng không có quyền đọc relation | `403` hoặc `404` che giấu | Biết ID hoặc link không cấp quyền |
-| Tạo thành viên mới thành công qua `PUT` | `201 Created` | Quan hệ mới đã được tạo, có URI định danh |
-| Bỏ quan hệ thành viên thành công | `204 No Content` hoặc kết quả phù hợp hợp đồng | Tài nguyên người dùng vẫn tồn tại |
-| Thay đổi quan hệ khi trạng thái nghiệp vụ không cho phép | Có thể `409 Conflict` | Thay đổi bị từ chối vì bất biến nghiệp vụ |
-| `If-Match` không còn khớp khi cập nhật | `412 Precondition Failed` | Cần đọc phiên bản mới, đánh giá lại thay đổi |
-| Danh sách quá lớn | Phân trang, giới hạn `limit` | Không mặc định sẽ nhận toàn bộ đối tượng cùng lúc |
+| Order `ORD-5831` does not exist | `404 Not Found` | Order not found or hidden by authorization |
+| Line item does not belong to the order in nested URI | `404` or `403` per policy | Must not mistakenly return another order's item |
+| Authenticated user lacks permission to read relation | `403` or hiding `404` | Knowing an ID or link does not grant permission |
+| New membership created successfully via `PUT` | `201 Created` | New relationship created, with identifying URI |
+| Membership removed successfully | `204 No Content` or contract-defined result | User resource continues to exist |
+| Changing relationship when business state disallows | May return `409 Conflict` | Change rejected due to business invariants |
+| `If-Match` no longer matches on update | `412 Precondition Failed` | Need to fetch fresh version and re-evaluate change |
+| List too large | Pagination, `limit` cap | Do not assume all objects return at once |
 
-Tương thích ngược cũng cần đánh giá ở cả ba cách biểu diễn:
+Backward compatibility must also be assessed across all three representation styles:
 
-- **Thay nested URI:** đổi `/orders/{id}/items` thành `/order-items?orderId=...` có thể khiến client đang gọi URL cũ hỏng, dù dữ liệu JSON giữ nguyên.
-- **Thay ID reference:** đổi tên `customerId`, đổi kiểu hoặc thay phạm vi duy nhất của ID có thể phá vỡ phép đối chiếu của client.
-- **Thay link:** đổi tên relation `shipments`, đổi quy tắc absolute/relative URI hoặc bỏ link đang được sử dụng có thể phá vỡ client theo link.
-- **Thay ý nghĩa quan hệ:** chuyển `shipmentIds` từ “tất cả kiện” thành “kiện đang giao” là thay đổi ngữ nghĩa, dù JSON vẫn là mảng chuỗi.
-- **Thay nhúng dữ liệu:** loại bỏ các trường tóm tắt mà client đang dựa vào hoặc tăng độ trễ dữ liệu ngoài cam kết có thể ảnh hưởng nghiệp vụ.
+- **Changing nested URIs:** changing `/orders/{id}/items` to `/order-items?orderId=...` can break clients calling the old URL even when JSON payloads remain identical.
+- **Changing ID references:** renaming `customerId`, changing its type, or changing ID uniqueness scope can break client correlations.
+- **Changing links:** renaming the `shipments` relation, altering absolute/relative URI rules, or removing an actively used link can break link-following clients.
+- **Changing relationship meaning:** changing `shipmentIds` from "all shipments" to "in-transit shipments" is a semantic change even though JSON remains a string array.
+- **Changing embedded data:** removing summary fields clients rely on or increasing data lag beyond commitments can impact business processes.
 
-Nếu cần thay đổi không tương thích, cần công bố hợp đồng mới hoặc duy trì khả năng sử dụng đường dẫn/biểu diễn cũ trong thời gian chuyển đổi, kèm thông báo và kiểm thử. Một redirect có thể phù hợp cho một số trường hợp `GET`, nhưng **không nên coi redirect là giải pháp phổ quát cho mọi phương thức ghi**, vì hành vi giữ method/body và cơ chế xác thực phải được xét theo mã redirect và client.
+When incompatible changes are necessary, publish a new contract or maintain legacy paths/representations during a transition period with announcements and testing. A redirect can work for certain `GET` cases, yet **do not treat redirects as a universal fix for all write methods**, as method/body preservation and auth behavior must be evaluated per redirect code and client.
 
-## 10. Quy trình thiết kế quan hệ từng bước
+## 10. Step-by-step relationship design process
 
-Giả sử phải thiết kế API cho một nền tảng học trực tuyến gồm `courses`, `lessons`, `learners` và `enrollments`. Có thể tiến hành:
+Suppose you must design an API for an e-learning platform consisting of `courses`, `lessons`, `learners`, and `enrollments`. Proceed as follows:
 
-1. **Nêu nhu cầu consumer:** cần xem bài thuộc khóa học, xem học viên đã ghi danh, đổi trạng thái ghi danh hay lấy hồ sơ học viên?
-2. **Xác định tài nguyên và vòng đời:** bài học có chỉ tồn tại trong một khóa không? Ghi danh có trạng thái, thời gian bắt đầu và ngày hết hạn riêng không?
-3. **Xác định cardinality:** khóa học gồm nhiều bài; một học viên ghi danh nhiều khóa; một khóa có nhiều học viên.
-4. **Chọn URI chính thức:** `/courses/{courseId}`, `/learners/{learnerId}`; `/courses/{courseId}/lessons/{lessonId}` phù hợp nếu bài chỉ có danh tính trong khóa; `/enrollments/{enrollmentId}` nếu ghi danh là tài nguyên độc lập.
-5. **Chọn tham chiếu và link trong biểu diễn:** `courseId`, `learnerId`, `links.course`, `links.lessons` và `links.enrollment` tùy nhu cầu và quyền.
-6. **Đặt quy tắc đọc/ghi quan hệ:** ai được tạo/hủy ghi danh, có thể chuyển khóa không, cập nhật có cần `If-Match` không, xóa quan hệ có xóa người học không?
-7. **Đảm bảo bảo mật và hiệu năng:** phân quyền theo khóa, người học; giới hạn danh sách, phân trang, không lộ thông tin cá nhân của toàn bộ người học trong một lớp.
-8. **Ghi hợp đồng và kiểm thử:** schema request/response, mã lỗi, danh tính canonical URI, ý nghĩa trường và relation, giới hạn tương thích.
+1. **List consumer needs:** need to view lessons in a course, view enrolled learners, change enrollment status, or fetch a learner profile?
+2. **Identify resources and lifecycles:** does a lesson exist only within one course? Does an enrollment have its own status, start time, and expiration date?
+3. **Determine cardinality:** a course contains many lessons; a learner enrolls in many courses; a course has many learners.
+4. **Choose canonical URIs:** `/courses/{courseId}`, `/learners/{learnerId}`; `/courses/{courseId}/lessons/{lessonId}` fits if lessons only have identity within a course; `/enrollments/{enrollmentId}` if enrollments are independent resources.
+5. **Select references and links in representations:** `courseId`, `learnerId`, `links.course`, `links.lessons`, and `links.enrollment` based on needs and permissions.
+6. **Set relationship read/write rules:** who can create/cancel enrollments, can learners switch courses, do updates require `If-Match`, does deleting a relationship delete the learner?
+7. **Ensure security and performance:** authorize by course and learner; bound lists, paginate, avoid exposing personal info of all learners in a class.
+8. **Document contract and test:** request/response schemas, error codes, canonical URI identity, field and relation meanings, compatibility boundaries.
 
-### 10.1. Ví dụ biểu diễn quan hệ ghi danh
+### 10.1. Example enrollment relationship representation
 
 ```json
 {
@@ -519,34 +519,34 @@ Giả sử phải thiết kế API cho một nền tảng học trực tuyến g
 }
 ```
 
-Mô hình này kết hợp ID cho đối chiếu và link cho điều hướng, đồng thời coi **ghi danh là một tài nguyên có trạng thái riêng**. Nếu consumer chỉ cần danh sách bài học của một khóa, `GET /courses/CRS-101/lessons` vẫn là một nested collection phù hợp. Các lựa chọn được đưa ra từ **nhu cầu và vòng đời tài nguyên**, không phải từ mong muốn làm URL “giống REST” theo hình thức.
+This model combines IDs for correlation and links for navigation, while treating **enrollment as a resource with its own status**. If consumers simply need a course's lesson list, `GET /courses/CRS-101/lessons` remains a suitable nested collection. Choices are driven by **needs and resource lifecycles**, not a desire to make URLs superficially "look RESTful".
 
-## 11. Những nhầm lẫn thường gặp
+## 11. Common misconceptions
 
-| Nhầm lẫn | Cách hiểu chính xác hơn |
+| Misconception | More accurate understanding |
 | --- | --- |
-| “Có khóa ngoại trong DB thì phải tạo nested URI.” | Cấu trúc API dựa trên nhu cầu và ngữ nghĩa công khai, không bắt buộc phản chiếu schema DB. |
-| “Đã dùng nested URI thì đối tượng con không thể có URI riêng.” | Một nested collection có thể dùng để liệt kê quan hệ, trong khi tài nguyên con có canonical URI độc lập. |
-| “Đường dẫn càng lồng sâu càng đúng quan hệ.” | Lồng sâu tạo thêm ràng buộc; chỉ dùng khi ngữ cảnh đó cần thiết. |
-| “Biết `customerId` là có quyền xem khách hàng.” | ID là tham chiếu, không phải quyền truy cập. |
-| “Có `links.customer` thì chắc chắn gọi được.” | Liên kết điều hướng không bỏ qua xác thực và phân quyền tại endpoint đích. |
-| “Thêm một trường liên kết luôn tương thích.” | Có thể tương thích về schema nhưng làm lộ thêm dữ liệu hoặc thay đổi cách client điều hướng. |
-| “Xóa `/projects/{id}/members/{userId}` là xóa tài khoản người dùng.” | Endpoint quản lý **quan hệ thành viên**, không mặc định xóa tài nguyên người dùng. |
-| “Nhúng tất cả quan hệ giúp client nhanh nhất.” | Có thể gây response lớn, vòng tham chiếu, dữ liệu cũ và rò rỉ trường nhạy cảm. |
-| “ETag đơn hàng đại diện cho mọi dữ liệu liên quan.” | Quan hệ và tài nguyên liên quan có thể có phiên bản/cache riêng. |
+| "If there is a foreign key in DB, you must create a nested URI." | API structure is based on consumer needs and public semantics, not forced to mirror DB schema. |
+| "Once using a nested URI, the child object cannot have its own URI." | A nested collection can list relationships while child resources have independent canonical URIs. |
+| "Deeper nesting expresses relationships more accurately." | Deep nesting adds coupling; use only when that context is essential. |
+| "Knowing `customerId` grants permission to view the customer." | An ID is a reference, not an access permission. |
+| "Having `links.customer` guarantees it can be called." | Navigation links do not bypass authentication and authorization at the target endpoint. |
+| "Adding a link field is always compatible." | It may be schema-compatible yet leak extra data or alter how clients navigate. |
+| "Deleting `/projects/{id}/members/{userId}` deletes the user account." | The endpoint manages **membership**, not deleting the user resource by default. |
+| "Embedding all relationships makes clients fastest." | Can cause huge responses, circular references, stale data, and sensitive field leaks. |
+| "Order ETag represents all related data." | Relationships and related resources can have separate versions/caches. |
 
-## 12. Bài tập tình huống: thiết kế quan hệ mà không làm lộ quyền
+## 12. Case study: designing relationships without leaking permissions
 
-Một API quản lý bệnh viện (ví dụ giả định) có `patients`, `appointments`, `doctors`. Một bác sĩ có nhiều lịch hẹn, một bệnh nhân có nhiều lịch hẹn; lịch hẹn có danh tính, thời gian, trạng thái và thuộc hai đối tượng. Hệ thống còn có một cổng đối tác chỉ được xem lịch hẹn đã được phân công cho đơn vị của họ.
+A hospital management API (hypothetical example) has `patients`, `appointments`, `doctors`. A doctor has many appointments, a patient has many appointments; an appointment has identity, time, status, and belongs to both entities. The system also has a partner portal permitted to view only appointments assigned to their unit.
 
-Hãy phân tích:
+Analyze:
 
-1. Nếu muốn “xem lịch hẹn của bệnh nhân”, `GET /patients/{patientId}/appointments` mang ngữ nghĩa gì? Nó có tự cấp quyền xem toàn bộ lịch hẹn không?
-2. Nếu lịch hẹn có ID độc lập `APT-9001`, có nên công bố `GET /appointments/APT-9001` làm URI chính thức không? Khi nào cần endpoint lồng để liệt kê theo bệnh nhân hoặc bác sĩ?
-3. Trong một phản hồi lịch hẹn, nên trả `patientId`, `doctorId` hay cả `links.patient`, `links.doctor`? Bên gọi có được quyền truy cập các link đó không?
-4. Nếu lịch hẹn có nhiều người tham gia và quan hệ tham gia mang `role`, có nên tạo tài nguyên `appointment-participants` không?
-5. Phải kiểm thử gì khi một client biết `appointmentId` thuộc bệnh nhân của người khác? Nếu đổi bác sĩ phụ trách, cache và link cũ có cần được xử lý không?
+1. To "view a patient's appointments", what semantics does `GET /patients/{patientId}/appointments` carry? Does it automatically grant permission to view all appointments?
+2. If an appointment has an independent ID `APT-9001`, should `GET /appointments/APT-9001` be published as the canonical URI? When are nested endpoints needed to list by patient or doctor?
+3. In an appointment response, should `patientId`, `doctorId`, or also `links.patient`, `links.doctor` be returned? Are callers authorized to access those links?
+4. If an appointment has multiple participants and participation carries a `role`, should an `appointment-participants` resource be created?
+5. What must be tested when a client knows an `appointmentId` belonging to another person's patient? If the assigned doctor changes, do caches and old links need handling?
 
-Gợi ý: chọn **URI chính thức** cho lịch hẹn có ID độc lập; cung cấp các **collection được lọc theo ngữ cảnh** khi consumer cần liệt kê; chỉ trả tham chiếu/liên kết phù hợp mục đích và kiểm tra quyền trên từng lịch hẹn, bệnh nhân, bác sĩ. Với dữ liệu y tế nhạy cảm, cần đánh giá phân loại và chính sách chia sẻ theo môi trường áp dụng, không mặc định link chỉ là thông tin vô hại.
+Hint: choose a **canonical URI** for appointments with independent IDs; provide **context-filtered collections** when consumers need listings; only return purpose-appropriate references/links and check permissions on each appointment, patient, and doctor. For sensitive medical data, assess classification and sharing policies for the applicable environment rather than assuming links are harmless metadata.
 
-Khi biểu diễn quan hệ giữa tài nguyên, **lồng đường dẫn** giúp nêu rõ ngữ cảnh, **tham chiếu ID** cho phép đối chiếu dữ liệu và **liên kết** giúp client điều hướng theo hợp đồng. Những lựa chọn này phải dựa trên danh tính, vòng đời, quyền truy cập và nhu cầu tích hợp thực sự. Một API có mô hình URI tốt giúp các hệ thống nhận diện đúng đối tượng và thay đổi quan hệ có kiểm soát, đồng thời giới hạn tác động của thay đổi nội bộ lên các client đang sử dụng hợp đồng.
+When representing relationships between resources, **path nesting** clarifies context, **ID references** enable data correlation, and **links** help clients navigate per contract. These choices must rest on identity, lifecycle, access permissions, and real integration needs. An API with a solid URI model helps systems accurately identify objects and evolve relationships in a controlled way, while limiting the impact of internal changes on clients using the contract.

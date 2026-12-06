@@ -1,58 +1,58 @@
-# Data plane, control plane và các loại listener
+# Data plane, control plane, and listener types
 
-Một cụm Apache Kafka vừa phải truyền dữ liệu sự kiện với thông lượng cao, vừa phải duy trì metadata để các broker và client biết dữ liệu nằm ở đâu. Hai nhóm trách nhiệm này thường được mô tả là **data plane** và **control plane**. Hiểu ranh giới giữa chúng giúp người vận hành phân tích luồng produce/fetch, sự cố broker, thay đổi leader và cấu hình mạng.
+An Apache Kafka cluster must both transfer event data at high throughput and maintain metadata so brokers and clients know where data lives. These two groups of responsibilities are commonly described as the **data plane** and **control plane**. Understanding the boundary between them helps operators analyze produce/fetch flows, broker failures, leader changes, and network configuration.
 
-Listener là các endpoint mạng mà broker hoặc controller mở để nhận kết nối. Một cụm có thể cung cấp endpoint cho ứng dụng, endpoint cho giao tiếp giữa broker và endpoint riêng cho KRaft controller. Cấu hình listener đúng phải đồng thời bảo đảm tiến trình bind được địa chỉ, client nhận được địa chỉ quảng bá có thể truy cập và giao thức bảo mật phù hợp với từng loại kết nối.
+Listeners are network endpoints that a broker or controller opens to accept connections. A cluster can provide endpoints for applications, endpoints for inter-broker communication, and dedicated endpoints for KRaft controllers. Proper listener configuration must simultaneously ensure the process can bind the address, clients receive reachable advertised addresses, and the security protocol matches each connection type.
 
-Bài học này giải thích cách data plane và control plane phối hợp, vai trò của KRaft controller, cách client khám phá metadata, các loại listener thường gặp và cách tổ chức endpoint cho môi trường nội bộ, bên ngoài hoặc Docker.
+This lesson explains how the data plane and control plane coordinate, the role of KRaft controllers, how clients discover metadata, common listener types, and how to organize endpoints for internal, external, or Docker environments.
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt luồng dữ liệu produce/fetch với luồng quản lý metadata của cụm Kafka.
-- Mô tả vai trò của broker, active controller và controller quorum trong KRaft.
-- Giải thích vì sao controller không trực tiếp xử lý từng record produce hoặc fetch.
-- Phân biệt listeners với advertised.listeners và mô tả quy trình metadata discovery.
-- Nhận diện client listener, inter-broker listener và controller listener.
-- Chọn endpoint và security protocol phù hợp cho mạng nội bộ, mạng ngoài và môi trường container.
-- Chẩn đoán các lỗi kết nối thường gặp do quảng bá hostname hoặc port không thể truy cập.
+- Distinguish produce/fetch data flows from Kafka cluster metadata management flows.
+- Describe the roles of brokers, the active controller, and the controller quorum in KRaft.
+- Explain why the controller does not directly handle every produced or fetched record.
+- Distinguish listeners from advertised.listeners and describe the metadata discovery process.
+- Identify client listeners, inter-broker listeners, and controller listeners.
+- Choose suitable endpoints and security protocols for internal networks, external networks, and container environments.
+- Diagnose common connection errors caused by advertising unreachable hostnames or ports.
 
-## 1. Hai nhóm trách nhiệm trong một cụm Kafka
+## 1. Two groups of responsibilities in a Kafka cluster
 
-### Data plane: truyền và lưu record
+### Data plane: transferring and storing records
 
-Data plane là đường xử lý dữ liệu của Kafka. Các hoạt động tiêu biểu gồm:
+The data plane is Kafka's data-processing path. Typical activities include:
 
-- Producer gửi ProduceRequest đến broker đang làm leader của partition.
-- Broker append record batch vào log partition.
-- Follower replica fetch dữ liệu từ leader để nhân bản.
-- Consumer gửi FetchRequest đến broker có bản sao phù hợp và đọc record theo offset.
-- Client trao đổi dữ liệu và metadata qua các kết nối mạng đã được thiết lập.
+- Producers sending ProduceRequest to the broker acting as partition leader.
+- Brokers appending record batches to partition logs.
+- Follower replicas fetching data from the leader for replication.
+- Consumers sending FetchRequest to a broker holding a suitable replica and reading records by offset.
+- Clients exchanging data and metadata over established network connections.
 
-Ví dụ, producer gửi một sự kiện OrderCreated vào topic orders.events. Sau khi xác định partition leader, producer gửi request đến broker đó. Broker kiểm tra request, append batch vào log cục bộ và phản hồi theo cấu hình xác nhận. Các follower replica tiếp tục fetch dữ liệu từ leader để duy trì bản sao.
+For example, a producer sends an OrderCreated event to topic orders.events. After identifying the partition leader, the producer sends the request to that broker. The broker validates the request, appends the batch to its local log, and responds per the acknowledgment configuration. Follower replicas continue fetching data from the leader to maintain copies.
 
-### Control plane: quản lý trạng thái và metadata cụm
+### Control plane: managing cluster state and metadata
 
-Control plane quản lý thông tin mô tả cụm Kafka, chẳng hạn:
+The control plane manages information describing the Kafka cluster, such as:
 
-- Broker và controller nào đang là thành viên cụm.
-- Topic nào tồn tại và topic có những partition nào.
-- Partition nào có leader, replica nào thuộc ISR.
-- Cấu hình topic và các thay đổi metadata.
-- Quá trình bầu hoặc chuyển leader khi trạng thái cụm thay đổi.
-- Trạng thái metadata được lưu và đồng bộ trong KRaft quorum.
+- Which brokers and controllers are cluster members.
+- Which topics exist and which partitions each topic has.
+- Which partition has which leader, and which replicas belong to the ISR.
+- Topic configurations and metadata changes.
+- Electing or switching leaders when cluster state changes.
+- Metadata state stored and synchronized within the KRaft quorum.
 
-Trong kiến trúc KRaft, controller quorum dùng cơ chế đồng thuận Raft để duy trì metadata log. Một controller đang active xử lý các thay đổi metadata; các controller voter còn lại tham gia duy trì bản sao metadata và bầu active controller khi cần. Broker nhận metadata cập nhật để biết cách phục vụ request dữ liệu.
+In the KRaft architecture, the controller quorum uses the Raft consensus mechanism to maintain the metadata log. One active controller processes metadata changes; the remaining controller voters participate in maintaining metadata copies and electing an active controller when needed. Brokers receive updated metadata to know how to serve data requests.
 
-Có thể hình dung mối quan hệ như sau:
+The relationship can be illustrated as follows:
 
 ~~~mermaid
 flowchart TB
     subgraph CP["Control plane - KRaft"]
       A["Admin / broker request"] --> C["Active controller"]
       C <--> Q["Controller quorum<br/>metadata log"]
-      C --> M["Metadata cập nhật"]
+      C --> M["Updated metadata"]
     end
     subgraph DP["Data plane - Brokers"]
       P["Producer"] --> L["Partition leader"]
@@ -65,28 +65,28 @@ flowchart TB
     M --> U
 ~~~
 
-Control plane và data plane là cách phân loại trách nhiệm, không nhất thiết là hai mạng vật lý hoàn toàn tách biệt. Chúng có thể dùng các endpoint và mạng khác nhau để giới hạn quyền truy cập, nhưng việc tách mạng cần được thiết kế và cấu hình rõ ràng.
+Control plane and data plane are a classification of responsibilities, not necessarily two completely separate physical networks. They can use different endpoints and networks to restrict access, but network separation must be explicitly designed and configured.
 
-## 2. Luồng produce/fetch và vai trò của broker
+## 2. Produce/fetch flows and the role of the broker
 
-Broker là tiến trình Kafka phục vụ request từ client, lưu partition replica và tham gia giao tiếp nội bộ cụm. Trong một partition, leader là replica nhận ghi và thường phục vụ đọc; follower fetch dữ liệu từ leader để theo kịp log.
+A broker is a Kafka process that serves client requests, stores partition replicas, and participates in internal cluster communication. Within a partition, the leader is the replica that receives writes and typically serves reads; followers fetch data from the leader to keep up with the log.
 
-Luồng produce điển hình:
+Typical produce flow:
 
-1. Producer kết nối đến một bootstrap broker.
-2. Client lấy metadata của topic và xác định broker đang giữ leader của partition đích.
-3. Producer gửi ProduceRequest đến broker leader.
-4. Leader append record batch vào log partition.
-5. Follower replica fetch dữ liệu từ leader theo cơ chế replication.
-6. Leader phản hồi producer theo cấu hình acks và trạng thái ISR.
+1. Producer connects to a bootstrap broker.
+2. Client fetches topic metadata and determines the broker holding the target partition's leader.
+3. Producer sends ProduceRequest to the broker leader.
+4. Leader appends record batches to the partition log.
+5. Follower replicas fetch data from the leader via replication.
+6. Leader responds to the producer based on acks configuration and ISR status.
 
-Luồng fetch điển hình:
+Typical fetch flow:
 
-1. Consumer kết nối bootstrap broker và lấy metadata.
-2. Consumer xác định broker đang giữ leader của partition được gán.
-3. Consumer gửi FetchRequest đến broker phù hợp.
-4. Broker trả về các record có offset đáp ứng vị trí fetch.
-5. Consumer xử lý record và commit offset theo chính sách ứng dụng.
+1. Consumer connects to a bootstrap broker and fetches metadata.
+2. Consumer determines the broker holding the leader of its assigned partitions.
+3. Consumer sends FetchRequest to the appropriate broker.
+4. Broker returns records matching the fetch offset position.
+5. Consumer processes records and commits offsets per application policy.
 
 ~~~mermaid
 sequenceDiagram
@@ -96,173 +96,173 @@ sequenceDiagram
     participant F as Follower
     participant C as Consumer
 
-    P->>B: Kết nối bootstrap và yêu cầu metadata
+    P->>B: Connect to bootstrap and request metadata
     B-->>P: Metadata: partition leader
     P->>L: ProduceRequest
     L->>L: Append record batch
-    F->>L: Fetch dữ liệu replication
-    L-->>P: ProduceResponse theo acks
-    C->>B: Kết nối bootstrap và yêu cầu metadata
+    F->>L: Fetch replication data
+    L-->>P: ProduceResponse per acks
+    C->>B: Connect to bootstrap and request metadata
     B-->>C: Metadata: partition leader
-    C->>L: FetchRequest từ offset
+    C->>L: FetchRequest from offset
     L-->>C: Record batch
 ~~~
 
-Producer và consumer không cần gửi mọi record qua một broker trung tâm. Sau khi có metadata, client kết nối đến broker phù hợp với partition mà nó cần ghi hoặc đọc. Đây là một lý do Kafka có thể mở rộng tải theo partition và broker.
+Producers and consumers do not need to send every record through a central broker. Once metadata is obtained, the client connects directly to the broker corresponding to the partition it needs to write or read. This is one reason Kafka can scale load across partitions and brokers.
 
-### Broker không đồng nghĩa với controller
+### A broker is not synonymous with the controller
 
-Broker phục vụ dữ liệu và một số vai trò điều phối ở cấp dịch vụ. Ví dụ, consumer group coordinator quản lý membership, assignment và committed offset của một group; transaction coordinator quản lý trạng thái giao dịch producer. Những coordinator này là vai trò ở phía broker, không phải KRaft controller.
+Brokers serve data and certain service-level coordination roles. For example, the consumer group coordinator manages membership, assignments, and committed offsets of a group; the transaction coordinator manages producer transaction state. These coordinators are broker-side roles, not the KRaft controller.
 
-KRaft controller quản lý metadata cấp cụm. Nó không nhận từng record của ứng dụng để ghi vào partition và cũng không xử lý heartbeat của mọi consumer group thay cho group coordinator.
+The KRaft controller manages cluster-level metadata. It does not receive every application record to write to partitions, nor does it handle heartbeats for every consumer group in place of the group coordinator.
 
-Sự phân biệt này giúp khoanh vùng sự cố. Ví dụ:
+This distinction helps isolate failures. For example:
 
-- Producer không ghi được vào partition leader có thể là vấn đề data path, leader hoặc kết nối client.
-- Consumer group liên tục rebalance có thể liên quan đến membership, heartbeat, poll hoặc group coordinator.
-- Không thể tạo topic hoặc metadata không được cập nhật có thể liên quan đến controller quorum hoặc control path.
-- Controller mất quorum có thể làm các thay đổi metadata bị đình trệ, dù một số luồng produce/fetch đang hoạt động vẫn có thể tiếp tục trong giới hạn metadata hiện có.
+- A producer unable to write to a partition leader may indicate a data path, leader, or client connection issue.
+- A consumer group continuously rebalancing may relate to membership, heartbeats, polling, or the group coordinator.
+- Inability to create topics or metadata failing to update may relate to the controller quorum or control path.
+- A controller losing quorum can stall metadata changes, even though some active produce/fetch flows can still continue within the limits of existing metadata.
 
-## 3. KRaft controller và metadata propagation
+## 3. KRaft controller and metadata propagation
 
-Trong KRaft, controller quorum duy trì metadata của cụm bằng metadata log. Một controller giữ vai trò active controller để xử lý các thay đổi metadata; các voter còn lại tham gia đồng thuận và sao chép log. Khi active controller gặp sự cố, quorum bầu controller mới nếu còn đủ điều kiện đạt đa số.
+In KRaft, the controller quorum maintains cluster metadata using a metadata log. One controller acts as the active controller to process metadata changes; the remaining voters participate in consensus and replicate the log. When the active controller fails, the quorum elects a new controller if majority conditions remain satisfied.
 
-Một số thay đổi do controller quản lý:
+Several changes managed by the controller:
 
-- Tạo hoặc xóa topic.
-- Thêm partition và thay đổi metadata liên quan.
-- Thay đổi replica assignment và trạng thái leader.
-- Đăng ký broker, theo dõi broker mất kết nối.
-- Cập nhật cấu hình và metadata quản trị theo API được hỗ trợ.
+- Creating or deleting topics.
+- Adding partitions and updating related metadata.
+- Changing replica assignments and leader states.
+- Registering brokers and tracking disconnected brokers.
+- Updating configurations and administrative metadata per supported APIs.
 
-Khi metadata thay đổi, broker cần nhận trạng thái mới để phục vụ client đúng. Ví dụ, khi leader partition chuyển từ broker 1 sang broker 2, metadata cập nhật giúp client làm mới thông tin và gửi request tiếp theo đến broker 2.
+When metadata changes, brokers must receive the new state to serve clients accurately. For example, when a partition leader moves from broker 1 to broker 2, updated metadata lets clients refresh their state and send subsequent requests to broker 2.
 
-Controller quorum không nằm trên đường truyền từng record của ứng dụng. Tuy nhiên, control plane vẫn quan trọng với hoạt động lâu dài: nếu quorum không thể tiến triển, các thay đổi metadata, thao tác quản trị và một số quá trình phục hồi có thể bị ảnh hưởng.
+The controller quorum is not on the per-record path of applications. However, the control plane remains critical for long-term operations: if the quorum cannot make progress, metadata changes, administrative operations, and certain recovery processes can be impacted.
 
 ### Controller listener
 
-Controller listener là endpoint dành cho giao tiếp giữa các controller và kết nối broker đến controller trong KRaft. Nó được khai báo bằng controller.listener.names. Với controller node, listener tương ứng phải được bind trong listeners; broker-only node tham chiếu tên controller listener để kết nối đến controller nhưng không cần bind endpoint controller đó như một listener client.
+The controller listener is the endpoint dedicated to inter-controller communication and broker-to-controller connections in KRaft. It is declared using controller.listener.names. On controller nodes, the corresponding listener must be bound in listeners; broker-only nodes reference the controller listener name to connect to controllers without needing to bind that controller endpoint as a client listener.
 
-Controller listener nên nằm trên mạng quản trị hoặc mạng nội bộ đáng tin cậy. Không quảng bá endpoint controller cho ứng dụng producer/consumer. Client thông thường kết nối qua listener dành cho client.
+The controller listener should reside on an administrative network or a trusted internal network. Do not advertise the controller endpoint to producer/consumer applications. Normal clients connect via client listeners.
 
-Trong mô hình tách vai trò:
+In the separated-roles model:
 
-- Controller node chạy process.roles=controller và mở controller listener.
-- Broker node chạy process.roles=broker, mở listener client và inter-broker; nó kết nối đến controller qua controller listener đã cấu hình.
-- Combined node chạy cả vai trò broker và controller, nên cần bind các listener tương ứng với cả hai vai trò.
+- Controller nodes run process.roles=controller and open the controller listener.
+- Broker nodes run process.roles=broker, open client and inter-broker listeners, and connect to controllers over the configured controller listener.
+- Combined nodes run both broker and controller roles, so they must bind listeners corresponding to both roles.
 
-Cấu hình quorum và cách bootstrap controller phụ thuộc phiên bản Kafka cùng chế độ quorum được sử dụng. Hãy dùng cấu hình mẫu đúng phiên bản cụm thay vì sao chép nguyên một cấu hình quorum từ môi trường khác.
+Quorum configuration and how controllers bootstrap depend on the Kafka version and the quorum mode in use. Use configuration templates matching the exact cluster version rather than copying a quorum configuration verbatim from another environment.
 
-## 4. Listener là endpoint mạng của Kafka
+## 4. Listeners are Kafka's network endpoints
 
-Listener xác định địa chỉ và cổng mà một tiến trình Kafka bind để nhận kết nối. Mỗi listener có một tên và được ánh xạ sang security protocol.
+A listener defines the address and port that a Kafka process binds to accept connections. Each listener has a name and is mapped to a security protocol.
 
-Tên listener thường do người vận hành đặt, ví dụ:
+Listener names are usually chosen by operators, for example:
 
-- CLIENT: ứng dụng producer/consumer.
-- INTERNAL: giao tiếp nội bộ giữa broker.
-- EXTERNAL: client bên ngoài mạng nội bộ hoặc qua load balancer.
-- CONTROLLER: giao tiếp KRaft controller.
+- CLIENT: producer/consumer applications.
+- INTERNAL: internal communication between brokers.
+- EXTERNAL: clients outside the internal network or via a load balancer.
+- CONTROLLER: KRaft controller communication.
 
-Các tên trên là quy ước triển khai, không phải danh sách tên bắt buộc do Kafka cố định. Điều quan trọng là mọi node liên quan hiểu cùng tên listener và cấu hình đúng protocol.
+The names above are deployment conventions, not a fixed mandatory list imposed by Kafka. What matters is that all involved nodes understand the same listener names and configure the proper protocols.
 
-### listeners và advertised.listeners khác nhau thế nào?
+### How do listeners and advertised.listeners differ?
 
-Hai thuộc tính này giải quyết hai vấn đề riêng:
+These two properties solve two separate problems:
 
-| Thuộc tính | Chức năng | Ví dụ |
+| Property | Function | Example |
 |---|---|---|
-| listeners | Địa chỉ IP/hostname và port mà tiến trình bind để nhận kết nối | INTERNAL://0.0.0.0:9092 |
-| advertised.listeners | Địa chỉ broker công bố trong metadata để client kết nối sau bootstrap | INTERNAL://kafka-1.kafka.svc:9092 |
+| listeners | IP/hostname and port the process binds to accept connections | INTERNAL://0.0.0.0:9092 |
+| advertised.listeners | Address the broker publishes in metadata for clients to connect after bootstrapping | INTERNAL://kafka-1.kafka.svc:9092 |
 
-0.0.0.0 có thể dùng làm địa chỉ bind để lắng nghe trên các interface IPv4 phù hợp, nhưng không phải địa chỉ mà client có thể dùng để kết nối. Địa chỉ quảng bá cần là hostname hoặc IP có thể phân giải và truy cập từ mạng của client.
+0.0.0.0 can be used as a bind address to listen on suitable IPv4 interfaces, but it is not an address clients can use to connect. The advertised address must be a hostname or IP resolvable and reachable from the client's network.
 
-Nếu advertised.listeners không được cấu hình, Kafka có thể dùng địa chỉ listener làm địa chỉ quảng bá theo quy tắc mặc định. Điều này có thể hoạt động trong một số môi trường đơn giản, nhưng dễ gây lỗi khi broker nằm trong container, NAT hoặc có nhiều mạng truy cập.
+If advertised.listeners is not configured, Kafka may use the listener address as the advertised address according to default rules. This can work in some simple environments, yet easily causes errors when brokers run inside containers, behind NAT, or across multiple access networks.
 
-### Vì sao bootstrap thành công nhưng client vẫn lỗi?
+### Why can bootstrap succeed while the client still fails?
 
-Bootstrap broker chỉ là điểm vào ban đầu. Client kết nối tới một hoặc nhiều địa chỉ trong bootstrap.servers, lấy metadata, rồi kết nối trực tiếp đến broker được metadata chỉ định cho partition leader hoặc coordinator.
+A bootstrap broker is only the initial entry point. The client connects to one or more addresses in bootstrap.servers, fetches metadata, and then connects directly to the broker designated by metadata as the partition leader or coordinator.
 
-Vì vậy, việc mở được cổng bootstrap chưa đủ để chứng minh cụm có thể truy cập từ client. Nếu metadata quảng bá kafka-1.internal:9092 nhưng máy client không phân giải được hostname đó, client có thể bootstrap thành công rồi thất bại khi gửi hoặc fetch dữ liệu.
+Therefore, reaching the bootstrap port is insufficient to prove the cluster is accessible from the client. If metadata advertises kafka-1.internal:9092 but the client machine cannot resolve that hostname, the client may bootstrap successfully and then fail when producing or fetching data.
 
 ~~~mermaid
 sequenceDiagram
-    participant App as Ứng dụng
+    participant App as Application
     participant Seed as Bootstrap broker
     participant Leader as Broker leader
 
-    App->>Seed: Kết nối bootstrap.servers
+    App->>Seed: Connect to bootstrap.servers
     Seed-->>App: Metadata + advertised endpoint
-    App->>Leader: Kết nối broker leader theo metadata
-    alt Endpoint truy cập được
+    App->>Leader: Connect to broker leader per metadata
+    alt Endpoint reachable
       Leader-->>App: Produce / Fetch response
-    else Endpoint không truy cập được
+    else Endpoint unreachable
       App--xLeader: DNS / timeout / connection refused
     end
 ~~~
 
-Khi chẩn đoán, hãy kiểm tra cả endpoint bootstrap và endpoint broker được trả về trong metadata từ chính mạng chạy ứng dụng.
+When diagnosing, test both bootstrap endpoints and broker endpoints returned in metadata from the exact network running the application.
 
-## 5. Các loại listener thường dùng
+## 5. Commonly used listener types
 
 ### Client listener
 
-Client listener nhận kết nối từ producer, consumer, AdminClient và các ứng dụng Kafka khác. Đây là endpoint được khai báo trong bootstrap.servers.
+The client listener accepts connections from producers, consumers, AdminClient, and other Kafka applications. This is the endpoint declared in bootstrap.servers.
 
-Một cụm có thể có nhiều client listener để phục vụ các nhóm mạng hoặc chính sách bảo mật khác nhau. Ví dụ, ứng dụng trong Kubernetes kết nối listener nội bộ; công cụ quản trị từ mạng VPN kết nối listener quản trị; đối tác bên ngoài kết nối endpoint được bảo vệ bằng TLS/SASL qua gateway hoặc load balancer phù hợp.
+A cluster can have multiple client listeners to serve different network zones or security policies. For example, applications inside Kubernetes connect to an internal listener; administrative tools over VPN connect to an admin listener; external partners connect to an endpoint protected by TLS/SASL through an appropriate gateway or load balancer.
 
 ### Inter-broker listener
 
-Inter-broker listener phục vụ giao tiếp giữa các broker, chẳng hạn replication fetch và các trao đổi nội bộ liên quan. Broker chọn listener này thông qua inter.broker.listener.name.
+The inter-broker listener serves communication between brokers, such as replication fetches and related internal exchanges. Brokers select this listener via inter.broker.listener.name.
 
-Các broker cần phân giải và kết nối được endpoint inter-broker mà nhau quảng bá. Nếu inter-broker listener quảng bá hostname chỉ tồn tại trong một mạng khác, replication có thể lỗi dù client bên ngoài vẫn kết nối được.
+Brokers must be able to resolve and connect to the inter-broker endpoints advertised by one another. If the inter-broker listener advertises a hostname that only exists on a different network, replication can fail even though external clients can still connect.
 
-Không nên nhầm inter-broker listener với controller listener. Inter-broker phục vụ giao tiếp giữa broker; controller listener phục vụ giao tiếp KRaft controller và broker/controller.
+Do not confuse the inter-broker listener with the controller listener. Inter-broker serves communication between brokers; the controller listener serves KRaft controller and broker/controller communication.
 
 ### Controller listener
 
-Controller listener phục vụ controller quorum và kết nối broker đến controller trong KRaft. Endpoint này nên được giới hạn trong mạng nội bộ quản trị và chỉ mở cho các node cần giao tiếp.
+The controller listener serves the controller quorum and broker-to-controller connections in KRaft. This endpoint should be restricted to an internal administrative network and opened only to nodes that need to communicate.
 
-Ứng dụng thông thường không dùng controller listener làm bootstrap.servers. Nếu client kết nối nhầm endpoint này, request Kafka client thông thường không được phục vụ như trên client listener.
+Normal applications do not use the controller listener as bootstrap.servers. If a client mistakenly connects to this endpoint, standard Kafka client requests will not be served as they are on a client listener.
 
-### Internal và external listener
+### Internal and external listeners
 
-Internal và external là cách phân tách endpoint theo vị trí mạng của client. Chúng thường được triển khai dưới dạng listener có tên riêng, mỗi listener có địa chỉ quảng bá và có thể có security protocol riêng.
+Internal and external are ways to separate endpoints according to client network location. They are typically deployed as separately named listeners, each with its own advertised address and potentially its own security protocol.
 
-Ví dụ:
+For example:
 
-- Internal listener quảng bá DNS chỉ phân giải được trong mạng container hoặc Kubernetes.
-- External listener quảng bá hostname công khai hoặc hostname VPN có thể truy cập từ máy client bên ngoài.
-- Hai listener có thể dùng port và chứng thư khác nhau, tùy chính sách bảo mật.
+- Internal listener advertises DNS resolvable only within the container or Kubernetes network.
+- External listener advertises a public hostname or VPN hostname reachable from external client machines.
+- The two listeners can use different ports and certificates, depending on security policy.
 
-Không nên quảng bá địa chỉ nội bộ cho client bên ngoài hoặc quảng bá địa chỉ công khai cho broker nội bộ nếu đường định tuyến không phù hợp.
+Do not advertise internal addresses to external clients or public addresses to internal brokers if routing paths are unsuitable.
 
-## 6. Ánh xạ listener với security protocol
+## 6. Mapping listeners to security protocols
 
-Kafka hỗ trợ các security protocol thường gặp:
+Kafka supports common security protocols:
 
-| Protocol | Mã hóa kết nối | Xác thực |
+| Protocol | Connection encryption | Authentication |
 |---|---|---|
-| PLAINTEXT | Không | Không |
-| SSL | TLS | Có thể dùng TLS client authentication |
-| SASL_PLAINTEXT | Không | SASL |
+| PLAINTEXT | No | No |
+| SSL | TLS | Can use TLS client authentication |
+| SASL_PLAINTEXT | No | SASL |
 | SASL_SSL | TLS | SASL |
 
-Tên listener được ánh xạ sang protocol bằng listener.security.protocol.map. Ví dụ:
+Listener names are mapped to protocols using listener.security.protocol.map. Example:
 
 ~~~properties
 listener.security.protocol.map=INTERNAL:PLAINTEXT,EXTERNAL:SASL_SSL,CONTROLLER:SSL
 ~~~
 
-Trong ví dụ này, kết nối nội bộ dùng PLAINTEXT, endpoint external dùng SASL over TLS và controller listener dùng TLS. Đây chỉ là minh họa cách ánh xạ; lựa chọn thực tế cần dựa trên mô hình đe dọa, PKI, cơ chế xác thực và yêu cầu vận hành.
+In this example, internal connections use PLAINTEXT, the external endpoint uses SASL over TLS, and the controller listener uses TLS. This only illustrates the mapping mechanism; real choices should be based on threat model, PKI, authentication mechanisms, and operational requirements.
 
-Với listener dùng SASL hoặc TLS, các cấu hình bổ sung thường có tiền tố theo tên listener, chẳng hạn listener.name.external. Cần bảo đảm chứng thư TLS có SAN khớp hostname mà client thực sự kết nối. Nếu client kết nối qua DNS alias hoặc load balancer, chứng thư và cấu hình trust phải tương thích với endpoint đó.
+For listeners using SASL or TLS, additional configurations are typically prefixed by listener name, such as listener.name.external. Ensure the TLS certificate has SANs matching the hostname clients actually connect to. If clients connect through a DNS alias or load balancer, certificates and trust configuration must be compatible with that endpoint.
 
-Trong môi trường production, không nên để listener PLAINTEXT có thể truy cập từ mạng không tin cậy. Cũng không nên xem việc đổi port hoặc đổi tên listener là một biện pháp bảo mật; quyền truy cập cần được bảo vệ bằng mạng, TLS, authentication và authorization phù hợp.
+In production environments, do not leave a PLAINTEXT listener accessible from untrusted networks. Nor should changing ports or renaming listeners be treated as a security measure; access must be protected via networking, TLS, authentication, and authorization as appropriate.
 
-## 7. Ví dụ cấu hình KRaft tách broker và controller
+## 7. Example KRaft configuration separating broker and controller
 
-Ví dụ sau minh họa một broker node dùng listener nội bộ cho inter-broker, listener external cho client ngoài mạng và kết nối đến controller listener. Đây là cấu hình khái niệm; các thuộc tính quorum, TLS/SASL và storage phải được hoàn thiện theo phiên bản Kafka và topology thực tế.
+The following example illustrates a broker node using an internal listener for inter-broker traffic, an external listener for off-network clients, and connecting to a controller listener. This is a conceptual configuration; quorum, TLS/SASL, and storage properties must be completed according to the actual Kafka version and topology.
 
 ### Broker node
 
@@ -279,7 +279,7 @@ inter.broker.listener.name=INTERNAL
 controller.listener.names=CONTROLLER
 ~~~
 
-Ở broker-only node, CONTROLLER xuất hiện trong protocol map và được tham chiếu bởi controller.listener.names, nhưng không được bind trong listeners của broker này. Broker sẽ kết nối đến endpoint controller do cấu hình quorum cung cấp.
+On a broker-only node, CONTROLLER appears in the protocol map and is referenced by controller.listener.names, but is not bound in this broker's listeners. The broker connects to controller endpoints provided by the quorum configuration.
 
 ### Controller node
 
@@ -292,11 +292,11 @@ controller.listener.names=CONTROLLER
 listener.security.protocol.map=CONTROLLER:SSL
 ~~~
 
-Controller node bind controller listener để các controller trong quorum và broker kết nối. Cấu hình địa chỉ quorum, bảo mật TLS và thư mục metadata storage cần được bổ sung phù hợp với phiên bản và quy trình khởi tạo cụm.
+The controller node binds the controller listener so controllers in the quorum and brokers can connect. Quorum address configurations, TLS security, and metadata storage directories must be added appropriately for the cluster version and initialization procedure.
 
-### Nếu dùng combined broker/controller cho lab
+### Using combined broker/controller for a lab
 
-Trong môi trường thực hành một node, một tiến trình có thể chạy cả hai vai trò. Khi đó nó cần bind listener cho client/broker và controller:
+In a single-node hands-on environment, one process can run both roles. In that case, it must bind listeners for both client/broker and controller roles:
 
 ~~~properties
 process.roles=broker,controller
@@ -310,20 +310,20 @@ inter.broker.listener.name=INTERNAL
 controller.listener.names=CONTROLLER
 ~~~
 
-Ví dụ lab dùng PLAINTEXT để dễ quan sát. Không dùng nguyên cấu hình này cho production. Cần bổ sung cấu hình quorum, storage và các thiết lập bảo mật phù hợp; listener external chỉ hợp lệ nếu hostname/port quảng bá thực sự truy cập được từ nơi chạy client.
+The lab example uses PLAINTEXT for easier observation. Do not use this configuration verbatim in production. Appropriate quorum, storage, and security settings must be added; the external listener is only valid if the advertised hostname/port is actually reachable from where the client runs.
 
-## 8. Ví dụ nhiều mạng: Docker nội bộ và máy host
+## 8. Multi-network example: internal Docker and host machine
 
-Một tình huống thường gặp là Kafka chạy trong Docker Compose. Các container ứng dụng có thể kết nối broker bằng DNS service name và port trong mạng Docker, còn công cụ chạy trên máy host cần kết nối qua port được publish.
+A common scenario is Kafka running in Docker Compose. Application containers can connect to the broker using the service DNS name and port inside the Docker network, while tools running on the host machine need to connect through a published port.
 
-Ví dụ về hai endpoint:
+Example of two endpoints:
 
-| Nơi chạy client | Endpoint cần quảng bá | Vì sao |
+| Where the client runs | Endpoint to advertise | Why |
 |---|---|---|
-| Container cùng Docker network | kafka:9092 | Tên service được Docker DNS phân giải nội bộ |
-| Máy host | localhost:19094 | Port 19094 được publish ra host |
+| Container on the same Docker network | kafka:9092 | Service name is resolved internally by Docker DNS |
+| Host machine | localhost:19094 | Port 19094 is published to the host |
 
-Cấu hình broker có thể biểu diễn hai listener:
+Broker configuration can express two listeners:
 
 ~~~properties
 listeners=INTERNAL://0.0.0.0:9092,EXTERNAL://0.0.0.0:9094
@@ -332,82 +332,81 @@ listener.security.protocol.map=INTERNAL:PLAINTEXT,EXTERNAL:PLAINTEXT
 inter.broker.listener.name=INTERNAL
 ~~~
 
-Docker Compose cần publish port external, ví dụ 19094:9094, và các container client phải cùng network với service kafka. Cấu hình đầy đủ còn cần KRaft role, node ID, quorum và storage. Với nhiều broker, mỗi broker phải quảng bá endpoint riêng có thể truy cập được từ client và từ các broker khác.
+Docker Compose must publish the external port, e.g., 19094:9094, and client containers must share the network with the kafka service. A complete configuration also requires KRaft roles, node ID, quorum, and storage. With multiple brokers, each broker must advertise its own endpoint reachable from clients and from other brokers.
 
-Nếu ứng dụng chạy trên máy khác, localhost sẽ trỏ về máy ứng dụng đó chứ không phải máy chạy Kafka. Khi ấy external listener phải quảng bá hostname hoặc IP của máy Kafka có thể định tuyến từ máy client. Không sao chép localhost vào metadata của một cụm mà client nằm trên nhiều máy.
+If the application runs on a different machine, localhost will point to that application's machine rather than the machine running Kafka. In that case, the external listener must advertise a hostname or IP of the Kafka machine routable from the client machine. Do not copy localhost into the metadata of a cluster where clients reside on multiple machines.
 
-## 9. Cách chọn listener cho từng luồng kết nối
+## 9. How to choose listeners for each connection flow
 
-| Luồng kết nối | Listener thường dùng | Lưu ý |
+| Connection flow | Typical listener | Notes |
 |---|---|---|
-| Producer/consumer trong mạng ứng dụng | Client hoặc INTERNAL | Advertise DNS nội bộ có thể truy cập từ ứng dụng |
-| Producer/consumer từ mạng ngoài | EXTERNAL | Dùng endpoint định tuyến được và bảo vệ TLS/SASL |
-| Broker replication và giao tiếp broker nội bộ | Inter-broker | Các broker phải truy cập endpoint lẫn nhau |
-| Broker đến KRaft controller | CONTROLLER | Giới hạn trong mạng quản trị |
-| Controller đến controller | CONTROLLER | Phải đáp ứng yêu cầu quorum và bảo mật |
+| Producer/consumer inside application network | Client or INTERNAL | Advertise internal DNS reachable from applications |
+| Producer/consumer from external network | EXTERNAL | Use a routable endpoint protected with TLS/SASL |
+| Broker replication and internal broker communication | Inter-broker | Brokers must be able to reach each other's endpoints |
+| Broker to KRaft controller | CONTROLLER | Restrict within administrative network |
+| Controller to controller | CONTROLLER | Must satisfy quorum and security requirements |
 
-Không phải mọi cụm đều cần bốn listener khác nhau. Một lab nhỏ có thể dùng một client/inter-broker listener và một controller listener. Một cụm production có nhiều vùng mạng có thể cần listener nội bộ và external riêng. Hãy bắt đầu từ các luồng kết nối thực tế rồi mới quyết định số listener.
+Not every cluster needs four distinct listeners. A small lab can use one client/inter-broker listener and one controller listener. A production cluster spanning multiple network zones may need separate internal and external listeners. Start from actual connection flows before deciding the number of listeners.
 
-Một listener có thể phục vụ nhiều loại client nếu chính sách mạng và bảo mật cho phép. Tuy nhiên, tách endpoint giúp áp dụng protocol, firewall rule, DNS và quyền truy cập phù hợp hơn cho từng nhóm.
+One listener can serve multiple client types if network and security policies permit. However, separating endpoints makes it easier to apply tailored protocols, firewall rules, DNS, and access permissions to each group.
 
-## 10. Các lỗi cấu hình thường gặp và cách chẩn đoán
+## 10. Common configuration errors and how to diagnose them
 
-| Hiện tượng | Nguyên nhân có thể có | Cách kiểm tra |
+| Symptom | Possible cause | How to check |
 |---|---|---|
-| Bootstrap thành công nhưng produce/fetch timeout | Broker quảng bá hostname hoặc port client không truy cập được | Lấy metadata và kiểm tra DNS/port của từng broker từ máy client |
-| Container kết nối được nhưng máy host không kết nối được | Chỉ cấu hình endpoint nội bộ hoặc chưa publish external port | Kiểm tra listener external, port mapping và advertised endpoint |
-| Máy host kết nối được nhưng container lỗi | Broker quảng bá localhost cho container hoặc thiếu DNS nội bộ | Dùng hostname service trong internal listener |
-| Broker không replicate được partition | Inter-broker listener quảng bá địa chỉ sai hoặc firewall chặn | Kiểm tra DNS, port và protocol giữa các broker |
-| Broker không kết nối controller | Sai tên controller listener, sai protocol map hoặc endpoint quorum | Kiểm tra controller.listener.names, quorum endpoint và log controller |
-| TLS handshake thất bại | CA, truststore, keystore hoặc SAN hostname không khớp | Kiểm tra chứng thư và hostname client dùng để kết nối |
-| SASL authentication failed | Cơ chế SASL hoặc credential không khớp listener | Kiểm tra cấu hình SASL theo listener và log xác thực |
-| Không tạo được topic hoặc metadata thay đổi không tiến triển | Controller quorum không khỏe hoặc không đạt quorum | Kiểm tra trạng thái controller quorum và log controller |
-| Client kết nối nhầm controller endpoint | Dùng sai bootstrap endpoint | Kiểm tra listener client trong bootstrap.servers |
+| Bootstrap succeeds but produce/fetch times out | Broker advertises a hostname or port unreachable by the client | Fetch metadata and test DNS/port of each broker from the client machine |
+| Containers can connect but host machine cannot | Only internal endpoint configured or external port not published | Check external listener, port mapping, and advertised endpoint |
+| Host machine connects but containers fail | Broker advertises localhost to containers or missing internal DNS | Use service hostname in internal listener |
+| Brokers cannot replicate partitions | Inter-broker listener advertises wrong address or firewall blocks it | Check DNS, port, and protocol between brokers |
+| Broker cannot connect to controller | Wrong controller listener name, wrong protocol map, or quorum endpoint | Check controller.listener.names, quorum endpoints, and controller logs |
+| TLS handshake fails | CA, truststore, keystore, or SAN hostname mismatch | Check certificates and the hostname the client uses to connect |
+| SASL authentication failed | SASL mechanism or credentials mismatch listener | Check per-listener SASL configuration and authentication logs |
+| Cannot create topics or metadata changes stall | Controller quorum unhealthy or lost quorum | Check controller quorum status and controller logs |
+| Client connects to controller endpoint by mistake | Wrong bootstrap endpoint used | Check client listener in bootstrap.servers |
 
-Một quy trình chẩn đoán hiệu quả:
+An effective diagnostic procedure:
 
-1. Xác định client chạy ở đâu: host, container, Kubernetes, VPN hay mạng bên ngoài.
-2. Kiểm tra endpoint trong bootstrap.servers có phân giải DNS và mở TCP được không.
-3. Lấy metadata để biết client nhận các broker hostname/port nào.
-4. Kiểm tra từng advertised endpoint từ đúng môi trường chạy client.
-5. Xác định request đang thất bại ở client listener, inter-broker path hay controller path.
-6. Kiểm tra protocol map, TLS/SASL và quyền truy cập tương ứng.
-7. Đối chiếu log broker/controller cùng thời điểm lỗi để xác định request hoặc kết nối bị từ chối.
+1. Identify where the client runs: host, container, Kubernetes, VPN, or external network.
+2. Check whether endpoints in bootstrap.servers resolve DNS and open TCP.
+3. Fetch metadata to see which broker hostnames/ports the client receives.
+4. Test each advertised endpoint from the exact environment running the client.
+5. Determine whether requests are failing on the client listener, inter-broker path, or controller path.
+6. Check protocol map, TLS/SASL, and corresponding access permissions.
+7. Correlate broker/controller logs around the error timestamp to identify rejected requests or connections.
 
-Có thể dùng kcat -b <bootstrap-host>:<port> -L để xem metadata broker mà client nhận được. Công cụ này giúp phát hiện trường hợp bootstrap endpoint truy cập được nhưng metadata trả về hostname nội bộ hoặc địa chỉ không thể định tuyến. Hãy chạy lệnh từ đúng máy hoặc container đang gặp lỗi.
+You can use kcat -b <bootstrap-host>:<port> -L to inspect broker metadata received by the client. This tool helps uncover cases where the bootstrap endpoint is reachable but metadata returns internal hostnames or unroutable addresses. Run the command from the exact machine or container experiencing the error.
 
-## 11. Nguyên tắc thiết kế cho production
+## 11. Design principles for production
 
-- Xác định rõ từng luồng: client, inter-broker và broker/controller.
-- Quảng bá hostname mà đúng nhóm client có thể phân giải và kết nối.
-- Không quảng bá địa chỉ wildcard như 0.0.0.0.
-- Dùng listener nội bộ riêng cho replication nếu topology yêu cầu.
-- Giới hạn controller listener trong mạng quản trị, không mở cho ứng dụng.
-- Ánh xạ protocol rõ ràng cho từng listener và dùng TLS/SASL theo chính sách.
-- Đảm bảo SAN của chứng thư khớp hostname advertised.
-- Đồng bộ DNS, firewall, load balancer và port mapping với metadata Kafka công bố.
-- Kiểm tra metadata từ từng loại mạng client sau mỗi thay đổi listener.
-- Thử nghiệm broker restart, leader movement và controller failover trong môi trường kiểm thử trước khi áp dụng production.
+- Clearly identify each flow: client, inter-broker, and broker/controller.
+- Advertise hostnames that the right group of clients can resolve and connect to.
+- Do not advertise wildcard addresses such as 0.0.0.0.
+- Use a dedicated internal listener for replication if topology requires it.
+- Restrict the controller listener within an administrative network, never open to applications.
+- Map protocols explicitly for each listener and use TLS/SASL according to policy.
+- Ensure certificate SANs match advertised hostnames.
+- Keep DNS, firewalls, load balancers, and port mappings synchronized with metadata Kafka publishes.
+- Verify metadata from each type of client network after every listener change.
+- Test broker restarts, leader movement, and controller failover in a test environment before applying to production.
 
-Khi thay đổi advertised.listeners, client có thể cần metadata refresh hoặc reconnect để nhận endpoint mới. Thay đổi endpoint không chỉ là sửa một dòng cấu hình: DNS, chứng thư, firewall, NAT, load balancer và mọi client đang chạy đều có thể bị ảnh hưởng. Lập kế hoạch chuyển đổi để tránh làm gián đoạn đồng thời toàn bộ kết nối.
+When changing advertised.listeners, clients may need a metadata refresh or reconnect to pick up the new endpoint. Changing endpoints is not just editing a single line of configuration: DNS, certificates, firewalls, NAT, load balancers, and all running clients can be impacted. Plan transitions to avoid disrupting all connections simultaneously.
 
-## 12. Checklist kiểm tra listener và hai plane
+## 12. Checklist for verifying listeners and both planes
 
-- [ ] Đã xác định broker nào giữ leader của partition và luồng produce/fetch đi qua đâu.
-- [ ] Đã phân biệt controller quorum với group coordinator và transaction coordinator.
-- [ ] Controller quorum có đủ thành viên khỏe để duy trì đồng thuận.
-- [ ] listeners bind đúng interface và port trên từng node.
-- [ ] advertised.listeners trả về hostname/IP mà client thực sự truy cập được.
-- [ ] bootstrap.servers trỏ đến client listener, không trỏ controller listener.
-- [ ] inter.broker.listener.name nhất quán giữa các broker và dùng endpoint nội bộ phù hợp.
-- [ ] controller.listener.names khớp với listener của controller quorum.
-- [ ] listener.security.protocol.map khai báo đầy đủ protocol cho các listener được dùng.
-- [ ] TLS/SASL, chứng thư, DNS và firewall được kiểm tra từ đúng mạng client.
-- [ ] Đã kiểm thử metadata discovery, produce, fetch, replication và controller failover.
+- [ ] Identified which brokers hold partition leaders and where produce/fetch flows travel.
+- [ ] Distinguished controller quorum from group coordinator and transaction coordinator.
+- [ ] Controller quorum has enough healthy members to maintain consensus.
+- [ ] listeners bind the right interfaces and ports on each node.
+- [ ] advertised.listeners return hostnames/IPs that clients can actually reach.
+- [ ] bootstrap.servers points to client listeners, not the controller listener.
+- [ ] inter.broker.listener.name is consistent across brokers and uses a suitable internal endpoint.
+- [ ] controller.listener.names matches the controller quorum's listener.
+- [ ] listener.security.protocol.map declares protocols for all listeners in use.
+- [ ] TLS/SASL, certificates, DNS, and firewalls are verified from the exact client networks.
+- [ ] Tested metadata discovery, produce, fetch, replication, and controller failover.
 
-## Kết luận
+## Conclusion
 
-Data plane truyền record giữa client, partition leader và replica; control plane duy trì metadata để cụm biết broker, partition, replica và leader đang ở trạng thái nào. Trong KRaft, controller quorum quản lý metadata log và điều phối các thay đổi cấp cụm, còn broker tiếp tục phục vụ dữ liệu và các coordinator như consumer group hoặc transaction coordinator.
+The data plane transfers records between clients, partition leaders, and replicas; the control plane maintains metadata so the cluster knows the state of brokers, partitions, replicas, and leaders. In KRaft, the controller quorum manages the metadata log and coordinates cluster-level changes, while brokers continue serving data and coordinators such as the consumer group or transaction coordinator.
 
-Listener xác định endpoint mà từng luồng kết nối sử dụng. listeners là địa chỉ bind; advertised.listeners là địa chỉ broker công bố để client kết nối sau bootstrap. Cấu hình đúng cần bảo đảm DNS, port, routing và security protocol phù hợp từ mọi mạng tham gia. Khi hiểu rõ hai plane và từng listener, người vận hành có thể thiết kế topology mạng dễ kiểm soát và chẩn đoán sự cố Kafka chính xác hơn.
-
+Listeners define the endpoints used by each connection flow. listeners are bind addresses; advertised.listeners are addresses brokers publish for clients to connect after bootstrapping. Proper configuration must ensure DNS, ports, routing, and security protocols align across every participating network. Understanding both planes and each listener allows operators to design manageable network topologies and diagnose Kafka issues more accurately.

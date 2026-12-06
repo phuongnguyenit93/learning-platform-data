@@ -1,29 +1,29 @@
-# Bảo đảm tính đúng khi dữ liệu được cập nhật ngoài JPA
+# Ensuring Correctness When Data Is Updated Outside JPA
 
-Một hệ thống dùng JPA không nhất thiết chỉ có `EntityManager.persist()`, dirty checking và `EntityManager.remove()` là những đường ghi database. Dữ liệu còn có thể được thay đổi bởi **JPQL bulk UPDATE/DELETE, CriteriaUpdate/CriteriaDelete, native SQL, JDBC, batch jobs, ETL, database triggers, stored procedures, data migrations, công cụ quản trị hoặc một service khác**.
+A system using JPA does not necessarily have `EntityManager.persist()`, dirty checking, and `EntityManager.remove()` as its only database write paths. Data can also be modified by **JPQL bulk UPDATE/DELETE, CriteriaUpdate/CriteriaDelete, native SQL, JDBC, batch jobs, ETL, database triggers, stored procedures, data migrations, admin tools, or another service**.
 
-Các cập nhật ấy có thể thành công ở cấp SQL nhưng làm một ứng dụng JPA hoạt động sai:
+Those updates may succeed at the SQL level while causing a JPA application to misbehave:
 
-- Entity đang managed giữ state cũ.
-- Second-level cache hoặc query cache trả kết quả trước khi batch cập nhật.
-- External SQL không tăng cột `@Version`, khiến optimistic locking không phát hiện một thay đổi.
-- `@PreUpdate`, `@PostUpdate` và Bean Validation không được chạy trên từng entity.
-- SQL bỏ qua tenant/authorization, trạng thái nghiệp vụ hoặc audit metadata.
-- Trigger thay giá trị ở DB nhưng Java object không được đồng bộ.
-- Migration tạo dữ liệu không còn phù hợp enum, constraint hoặc cách mapping.
-- Event được gửi trước commit hoặc không phát ra dù một business transition đã xảy ra.
+- Managed entities retain stale state.
+- Second-level cache or query cache returns results from before a batch update.
+- External SQL does not increment the `@Version` column, causing optimistic locking to miss a modification.
+- `@PreUpdate`, `@PostUpdate`, and Bean Validation do not run per entity.
+- SQL bypasses tenant/authorization checks, business state rules, or audit metadata.
+- A trigger modifies a value in the DB, but the Java object is not synchronized.
+- A migration produces data that no longer matches enums, constraints, or mappings.
+- An event is emitted before commit or is never emitted even though a business transition occurred.
 
-Bài **“Bảo đảm tính đúng khi dữ liệu được cập nhật ngoài JPA”** thuộc chương **Kiểm tra dữ liệu** của module **Data Persistence Relational Access ORM JPA**. Mục tiêu là xây dựng **hợp đồng tính đúng (*correctness contract*) dùng chung cho mọi writer**, thay vì chỉ bổ sung vài lệnh `refresh()` rồi hy vọng JPA tự xử lý.
+The lesson **"Ensuring Correctness When Data Is Updated Outside JPA"** belongs to the **Data Validation** chapter of the **Data Persistence Relational Access ORM JPA** module. The goal is to establish a **shared *correctness contract* across every writer**, rather than just sprinkling a few `refresh()` calls and hoping JPA handles everything automatically.
 
-> **Nguyên tắc:** JPA entity annotations không phải hàng rào áp dụng cho mọi câu SQL có quyền ghi database. Những bất biến phải đúng bất kể writer nào cần được bảo vệ bằng database constraints, transaction/atomic concurrency protocol, phân quyền và cơ chế đồng bộ/đối soát.
+> **Principle:** JPA entity annotations are not a barrier enforced on every SQL statement permitted to write to the database. Invariants that must hold regardless of writer must be protected by database constraints, transaction/atomic concurrency protocols, authorization controls, and synchronization/reconciliation mechanisms.
 
 ---
 
-## 1. Phân biệt “ngoài JPA” với “ngoài persistence context”
+## 1. Distinguishing "Outside JPA" from "Outside the Persistence Context"
 
-Có hai trường hợp thường bị gọi chung là “cập nhật ngoài JPA”.
+Two situations are commonly lumped together under "updating outside JPA."
 
-**Cập nhật direct DML trong chính ứng dụng JPA:**
+**Direct DML updates inside the JPA application itself:**
 
 - `em.createQuery("update ...").executeUpdate()`.
 - `CriteriaUpdate` / `CriteriaDelete`.
@@ -31,36 +31,36 @@ Có hai trường hợp thường bị gọi chung là “cập nhật ngoài JP
 - Spring Data `@Modifying` JPQL.
 - Hibernate-specific bulk SQL.
 
-Những thao tác này vẫn chạy qua một phần API JPA/provider, nhưng **không đi qua lifecycle của từng managed entity**.
+These operations still run through part of the JPA/provider API, yet they **do not pass through each managed entity's lifecycle**.
 
-**Cập nhật từ hệ thống hoặc công cụ khác:**
+**Updates from another system or tool:**
 
-- `JdbcTemplate`, JDBC driver độc lập.
-- Scheduled ETL/batch.
-- Flyway/Liquibase data migration.
-- Database trigger hoặc procedure.
-- Một service khác.
-- Import script, DBA console.
+- `JdbcTemplate`, standalone JDBC driver.
+- Scheduled ETL/batch jobs.
+- Flyway/Liquibase data migrations.
+- Database triggers or stored procedures.
+- Another service.
+- Import scripts, DBA console.
 
-Một service khác cũng có thể dùng JPA managed entities và `@Version` rất đúng. Vì vậy câu hỏi quan trọng không phải “nó nằm ngoài JVM này à?”, mà là **writer thực thi cơ chế nào và có tuân cùng quy tắc dữ liệu không?**
+Another service might itself use JPA managed entities and `@Version` properly. Therefore the critical question is not "is it outside this JVM?", but rather **which mechanism does the writer execute and does it obey the same data contract?**
 
-## 2. Tính đúng không chỉ là UPDATE thành công
+## 2. Correctness Means More Than a Successful UPDATE
 
-| Khía cạnh | Câu hỏi |
+| Aspect | Question |
 |---|---|
-| Schema | NOT NULL, UNIQUE, FOREIGN KEY, CHECK có đúng không? |
-| Domain | State machine, stock, price, quota và quyền có hợp lệ không? |
-| Concurrent writes | Có lost update, phantom, write skew hoặc duplicate operation không? |
-| Version | Cột version có tăng/kiểm tra đồng nhất trên mọi writer không? |
-| JPA state | Managed entity có stale không? |
-| Cache | L2/query/Redis có bị stale không? |
-| Audit | Ai đã đổi, vì sao và khi nào commit? |
-| Integration | Event có phát sau commit, có retry và idempotency không? |
-| Operations | Có phát hiện và sửa dữ liệu lệch không? |
+| Schema | Are NOT NULL, UNIQUE, FOREIGN KEY, and CHECK satisfied? |
+| Domain | Are state machine, stock, price, quota, and permissions valid? |
+| Concurrent writes | Are there lost updates, phantoms, write skew, or duplicate operations? |
+| Version | Is the version column incremented/checked consistently across every writer? |
+| JPA state | Are managed entities stale? |
+| Cache | Are L2/query/Redis caches stale? |
+| Audit | Who changed it, why, and when did it commit? |
+| Integration | Are events published after commit, with retries and idempotency? |
+| Operations | Can drifted data be detected and repaired? |
 
-SQL có thể cập nhật thành công dù domain state sai. Một giá trị status `PAID` nằm trong enum không chứng minh được phép chuyển `CANCELLED → PAID`.
+SQL can update successfully even when domain state is invalid. Having `PAID` in the enum does not prove a transition `CANCELLED → PAID` is legal.
 
-## 3. Kiến trúc nhiều writers
+## 3. Multi-Writer Architecture
 
 ```mermaid
 flowchart TD
@@ -68,20 +68,20 @@ flowchart TD
     B[JPQL bulk / CriteriaUpdate / Native SQL] --> DB
     C[JDBC / Batch / ETL / Migration] --> DB
     D[Triggers / Stored procedures] --> DB
-    E[Service khác] --> DB
+    E[Other service] --> DB
     DB --> F[JPA Persistence Context / L1]
     DB --> G[Shared entity cache / L2]
     DB --> H[Query cache / Redis / Read replica]
     DB --> I[Audit / CDC / Outbox / Search]
 ```
 
-Database là nguồn dữ liệu có thẩm quyền cho các writes, nhưng những bản sao ở memory/cache không tự động được cập nhật bởi mọi tác nhân bên ngoài.
+The database is the authoritative source for writes, but in-memory/cached copies are not automatically updated by every external actor.
 
-Muốn tính đúng, cần thiết kế cả **write protocol** lẫn **read/refresh/invalidation protocol**.
+To guarantee correctness, you must design both the **write protocol** and the **read/refresh/invalidation protocol**.
 
 ---
 
-## 4. Mô hình ví dụ: Order và Product
+## 4. Example Model: Order and Product
 
 ```java
 import jakarta.persistence.*;
@@ -177,11 +177,11 @@ public class Product {
 }
 ```
 
-Điều kiện `quantity <= stock` trong Java là domain validation hữu ích, nhưng **không tự chống concurrent reservation**. Nếu hai transactions cùng nhìn stock cũ, cần lock/optimistic version/atomic SQL hoặc một strategy tương đương.
+`quantity <= stock` in Java is helpful domain validation, but **does not prevent concurrent over-reservation by itself**. If two transactions both observe the old stock, you need locking/optimistic versioning/atomic SQL or an equivalent strategy.
 
-## 5. Schema constraints làm lớp bảo vệ cuối
+## 5. Schema Constraints as the Final Defense
 
-DDL minh họa:
+Illustrative DDL:
 
 ```sql
 CREATE TABLE purchase_orders (
@@ -204,161 +204,161 @@ CREATE TABLE products (
 );
 ```
 
-Khi một JDBC writer chạy trực tiếp, những constraints **thực sự tồn tại trong DB, đang có hiệu lực và được DBMS hỗ trợ** vẫn bảo vệ dữ liệu.
+When a JDBC writer runs directly, constraints that **actually exist in the DB, are enabled, and are supported by the DBMS** continue protecting the data.
 
-Ngược lại, chỉ nhìn thấy `@Column(nullable=false)` trong code **chưa chứng minh production schema có NOT NULL**. Migrations và schema validation phải xác nhận physical structure.
+Conversely, merely seeing `@Column(nullable=false)` in code **does not prove the production schema has NOT NULL**. Migrations and schema validation must confirm physical structure.
 
-## 6. Một ví dụ gây lỗi
+## 6. A Failure Scenario
 
-Ban đầu:
+Initial state:
 
 ```text
 Order#100
   tenant="acme"
-  note="Giao buổi sáng"
+  note="Morning delivery"
   version=7
 ```
 
-JPA transaction A đọc entity version 7.
+JPA transaction A reads the entity at version 7.
 
-Batch B chạy:
+Batch B runs:
 
 ```sql
 UPDATE purchase_orders
-SET note = 'Giao sau 15:00'
+SET note = 'Deliver after 15:00'
 WHERE id = 100;
 ```
 
-B commit.
+B commits.
 
-Hậu quả có thể gồm:
+Possible consequences:
 
-- Entity A vẫn giữ `note="Giao buổi sáng"`.
-- Version trong database vẫn 7.
-- A có thể ghi đè B mà không có optimistic conflict.
-- `updated_at` không đổi.
-- JPA `@PreUpdate` không được gọi.
-- Shared cache có thể vẫn chứa bản cũ.
+- Entity A still holds `note="Morning delivery"`.
+- Version in the database is still 7.
+- A can overwrite B without triggering an optimistic conflict.
+- `updated_at` did not change.
+- JPA `@PreUpdate` was not invoked.
+- Shared cache may still hold the old copy.
 
-Từng lớp vấn đề cần giải pháp riêng; không một lệnh `refresh()` nào sửa được tất cả.
+Each layer of the problem requires its own solution; no single `refresh()` call fixes all of them.
 
 ---
 
-## 7. Persistence context và first-level cache
+## 7. Persistence Context and First-Level Cache
 
-Persistence context là tập managed entities gắn với một EntityManager và unit of work.
+The persistence context is the set of managed entities tied to an EntityManager and unit of work.
 
 ```java
 PurchaseOrder order =
     em.find(PurchaseOrder.class, 100L);
 ```
 
-Nếu gọi lại `find()` trên cùng ID trong cùng persistence context, provider thường trả chính managed instance đó, nhờ identity map.
+Calling `find()` again with the same ID inside the same persistence context typically returns the exact same managed instance, thanks to the identity map.
 
 ```java
 PurchaseOrder again =
     em.find(PurchaseOrder.class, 100L);
 
-// Thông thường:
+// Typically:
 assert order == again;
 ```
 
-Đây là cơ chế đúng của JPA, giúp identity consistency. Nhưng nếu một external transaction đã cập nhật database, object Java cũ **không tự thay fields**.
+This is proper JPA behavior for identity consistency. However, if an external transaction updates the database, the old Java object **does not automatically refresh its fields**.
 
-## 8. Gọi find() lần nữa không phải refresh()
+## 8. Calling find() Again Is Not refresh()
 
-Ví dụ:
+Example:
 
 ```java
 PurchaseOrder a =
     em.find(PurchaseOrder.class, 100L);
 
-// Transaction khác thay note và commit.
+// Another transaction updates note and commits.
 
 PurchaseOrder b =
     em.find(PurchaseOrder.class, 100L);
 ```
 
-Trong cùng persistence context, `a` và `b` có thể vẫn là cùng object và có cùng state cũ.
+Within the same persistence context, `a` and `b` can still be the exact same object holding the stale state.
 
-Nếu nghiệp vụ cần đọc lại, cân nhắc:
+If business logic needs a fresh read, consider:
 
 - `em.refresh(a)`.
-- Kết thúc unit of work rồi dùng EntityManager/transaction mới.
-- `em.clear()` rồi `find()`, nếu đã xử lý pending changes.
-- Kiểm tra shared cache và isolation.
+- Ending the unit of work and using a new EntityManager/transaction.
+- `em.clear()` followed by `find()`, after handling pending changes.
+- Checking shared cache and transaction isolation.
 
-**Repeated find() không đảm bảo query DB lần nữa.**
+**Repeated `find()` does not guarantee querying the DB again.**
 
-## 9. em.refresh() có ích khi nào?
+## 9. When Is em.refresh() Useful?
 
 ```java
 PurchaseOrder order =
     em.find(PurchaseOrder.class, 100L);
 
-// Một stored procedure hoặc JDBC writer đã commit.
+// A stored procedure or JDBC writer has committed.
 em.refresh(order);
 ```
 
-`refresh()` yêu cầu nạp lại managed state theo JPA semantics.
+`refresh()` reloads managed state according to JPA semantics.
 
-Hữu ích khi:
+Useful when:
 
-- Trigger cập nhật cột DB-generated.
-- Procedure sửa row đã loaded.
-- Integration test cần so sánh persisted value.
-- Một external writer đã commit và transaction hiện tại có thể nhìn thấy nó.
+- A trigger updates a DB-generated column.
+- A procedure modifies an already-loaded row.
+- An integration test needs to compare persisted values.
+- An external writer has committed and the current transaction can see it.
 
-Nhưng refresh **không vượt transaction isolation**. Nếu B chưa commit hoặc A đang giữ snapshot cũ tại REPEATABLE READ, kết quả phụ thuộc DBMS/transaction semantics.
+However, refresh **does not bypass transaction isolation**. If B has not committed or A holds an older snapshot under REPEATABLE READ, the outcome depends on DBMS/transaction semantics.
 
-## 10. refresh() có thể làm mất pending changes
+## 10. refresh() Can Discard Pending Changes
 
 ```java
 PurchaseOrder order =
     em.find(PurchaseOrder.class, 100L);
 
-order.changeNote("Draft chưa flush", now);
+order.changeNote("Unflushed draft", now);
 
-em.refresh(order); // Có thể ghi đè draft bằng DB state.
+em.refresh(order); // Can overwrite the draft with DB state.
 ```
 
-Trước refresh, cần biết:
+Before refreshing, know:
 
-- Có local modifications chưa flush không?
-- Có chủ đích bỏ các modifications này không?
-- Có nên rollback và reload từ đầu?
-- Nếu flush trước, có gây stale overwrite/conflict không?
-- Cache/transaction snapshot có cho giá trị mong muốn không?
+- Are there unflushed local modifications?
+- Do you intentionally want to discard those modifications?
+- Should you roll back and reload from scratch?
+- If flushing first, could that cause a stale overwrite or conflict?
+- Will the cache/transaction snapshot provide the desired value?
 
-**Refresh không phải thao tác “vô hại” để gọi đại trà.**
+**Refresh is not a "harmless" operation to call indiscriminately.**
 
-## 11. em.clear() và tác dụng phụ
+## 11. em.clear() and Side Effects
 
 ```java
 em.clear();
 ```
 
-Clear detach **tất cả** managed entities của persistence context. Nó không tự ghi pending changes.
+Clear detaches **all** managed entities from the persistence context. It does not automatically flush pending changes.
 
-Sau clear:
+After clear:
 
 ```java
 PurchaseOrder fresh =
     em.find(PurchaseOrder.class, 100L);
 ```
 
-có thể nạp lại entity, nhưng:
+can reload the entity, but:
 
-- Những changes chưa flush trước clear có thể bị mất.
-- Những references cũ vẫn giữ detached objects.
-- L2/query cache vẫn có thể stale.
-- Transaction isolation vẫn áp dụng.
+- Unflushed changes prior to clear may be lost.
+- Existing Java references still hold detached objects.
+- L2/query caches can still be stale.
+- Transaction isolation still applies.
 
-Đừng dùng `clear()` để thay cho transaction design có chủ đích.
+Do not use `clear()` as a substitute for deliberate transaction design.
 
-## 12. flush() trước bulk/clear
+## 12. flush() Before Bulk/Clear
 
-Một pattern:
+A common pattern:
 
 ```java
 em.flush();
@@ -377,44 +377,44 @@ int affected = em.createQuery(
 em.clear();
 ```
 
-Ý định:
+Intent:
 
-1. Flush managed pending changes trước khi bulk DML.
-2. Thực hiện direct UPDATE.
-3. Clear entities có thể stale.
+1. Flush managed pending changes before bulk DML.
+2. Execute the direct UPDATE.
+3. Clear potentially stale entities.
 
-Tuy nhiên, flush đồng bộ **mọi pending managed changes phù hợp**, không chỉ Order. Nó có thể gây SQL/exception ở thời điểm không mong muốn. Với bulk job lớn, thường rõ hơn khi dùng **transaction/persistence context riêng**.
+However, flush synchronizes **all eligible pending managed changes**, not just Order. It can trigger SQL/exceptions at unexpected times. For large bulk jobs, using a **separate transaction/persistence context** is usually clearer.
 
-## 13. em.detach() khác clear()
+## 13. em.detach() Differs from clear()
 
 ```java
 em.detach(order);
 ```
 
-Detach một entity (và những đối tượng cascade detach nếu mapping quy định), không phải toàn bộ context.
+Detaches one entity (and cascade-detached associations if mapped), not the entire context.
 
-Nó không tự refresh object cũ. Một detached entity vẫn mang các values trước đó.
+It does not automatically refresh the old object. A detached entity still holds its previous values.
 
-Nếu một client giữ detached snapshot lâu, phải dùng optimistic precondition (version/ETag) khi ghi, thay vì tin snapshot đó vẫn là current state.
+If a client holds a detached snapshot for a long time, use optimistic preconditions (version/ETag) on write instead of trusting the snapshot as current state.
 
-## 14. Refresh root không đồng nghĩa refresh graph
+## 14. Refreshing the Root Does Not Mean Refreshing the Graph
 
-Order có thể tham chiếu Customer, OrderLines, Promotions.
+An Order may reference Customer, OrderLines, and Promotions.
 
-`em.refresh(order)` không có nghĩa mọi related entity ở mọi depth chắc chắn được reload. Còn có:
+`em.refresh(order)` does not mean every related entity at every depth is automatically reloaded. Consider:
 
-- Cascade refresh mapping.
+- Cascade refresh mappings.
 - Already-initialized collections.
 - Managed child instances.
 - Second-level collection cache.
 - Query cache.
 - Provider-specific fetch plan.
 
-Nếu external SQL thay toàn aggregate, đôi khi việc **kết thúc persistence context và load một aggregate mới** an toàn hơn refresh từng node theo cách thủ công.
+If external SQL alters the whole aggregate, **ending the persistence context and loading a fresh aggregate** is often safer than manually refreshing individual nodes.
 
 ---
 
-## 15. Bulk JPQL UPDATE bỏ qua per-entity lifecycle
+## 15. Bulk JPQL UPDATE Bypasses Per-Entity Lifecycle
 
 ```java
 int affected = em.createQuery(
@@ -429,20 +429,20 @@ int affected = em.createQuery(
 .executeUpdate();
 ```
 
-Bulk UPDATE không chạy một lần dirty checking cho từng entity.
+Bulk UPDATE does not run dirty checking per entity.
 
-Hệ quả:
+Consequences:
 
-- Không tự gọi `@PreUpdate`/`@PostUpdate` per entity.
-- Không tự gọi domain methods.
-- Không tự tăng `@Version` theo managed lifecycle.
-- Không tự đồng bộ managed instances đã loaded.
-- Không tự chạy Bean Validation của từng entity như managed update.
-- Không tự cập nhật audit metadata ngoài những columns được SQL set.
+- Does not automatically invoke `@PreUpdate`/`@PostUpdate` per entity.
+- Does not invoke domain methods.
+- Does not automatically increment `@Version` via managed lifecycle.
+- Does not automatically synchronize already-loaded managed instances.
+- Does not run per-entity Bean Validation as a managed update does.
+- Does not update audit metadata beyond the columns set by SQL.
 
-Không coi bulk DML tương đương lặp qua `repository.save(entity)`.
+Do not treat bulk DML as equivalent to looping over `repository.save(entity)`.
 
-## 16. CriteriaUpdate cũng là bulk DML
+## 16. CriteriaUpdate Is Also Bulk DML
 
 ```java
 CriteriaBuilder cb = em.getCriteriaBuilder();
@@ -459,9 +459,9 @@ update.where(cb.equal(o.get("status"), OrderStatus.NEW));
 int affected = em.createQuery(update).executeUpdate();
 ```
 
-Sử dụng Criteria API có thể giúp dựng query an toàn hơn nhưng **không biến direct UPDATE thành managed entity lifecycle**.
+Using Criteria API can make query construction more type-safe, yet **does not turn direct UPDATE into a managed entity lifecycle**.
 
-## 17. Native SQL chạy qua EntityManager vẫn bypass callbacks
+## 17. Native SQL Run Through EntityManager Still Bypasses Callbacks
 
 ```java
 int affected = em.createNativeQuery(
@@ -476,17 +476,17 @@ int affected = em.createNativeQuery(
 .executeUpdate();
 ```
 
-Lệnh trên đi qua EntityManager nhưng là SQL native:
+This passes through EntityManager, yet is native SQL:
 
-- Không gọi `order.changeNote()`.
-- Không tự kích hoạt entity callbacks.
-- Không tự tăng JPA version.
-- Không tự refresh entity đang managed.
-- Có thể dùng database-specific syntax/driver semantics.
+- Does not invoke `order.changeNote()`.
+- Does not trigger entity callbacks.
+- Does not automatically bump JPA version.
+- Does not automatically refresh managed entities.
+- May rely on database-specific syntax/driver semantics.
 
-Do đó cũng cần write protocol cho direct SQL.
+Therefore direct SQL still requires an explicit write protocol.
 
-## 18. Spring Data @Modifying không tự sửa mọi vấn đề
+## 18. Spring Data @Modifying Does Not Fix Everything Automatically
 
 ```java
 @Modifying(
@@ -504,20 +504,20 @@ int changeNote(
 );
 ```
 
-Hai tùy chọn giúp flush/clear persistence context quanh query, nhưng không:
+These two options help flush/clear the persistence context around the query, yet they do not:
 
-- Thêm WHERE version.
-- Increment @Version.
-- Chạy per-entity callbacks/Bean Validation.
-- Thêm tenant security.
-- Phát domain events.
-- Invalidate mọi shared/application caches.
+- Add a `WHERE version` predicate.
+- Increment `@Version`.
+- Run per-entity callbacks / Bean Validation.
+- Enforce tenant security.
+- Publish domain events.
+- Invalidate all shared/application caches.
 
-Cần hiểu `clearAutomatically` có thể làm mất unflushed state nếu flush không được thực hiện đúng.
+Understand that `clearAutomatically` can drop unflushed state if flushing is not handled properly.
 
 ---
 
-## 19. @Version và lost update
+## 19. @Version and Lost Updates
 
 Managed JPA entity:
 
@@ -526,7 +526,7 @@ Managed JPA entity:
 private Long version;
 ```
 
-Provider có thể phát SQL minh họa:
+The provider may emit SQL along these lines:
 
 ```sql
 UPDATE purchase_orders
@@ -534,30 +534,30 @@ SET note = :note, version = 8
 WHERE id = 100 AND version = 7;
 ```
 
-Nếu một writer khác đã đổi version 7 → 8, câu UPDATE không còn matching row và provider phát hiện optimistic conflict.
+If another writer has changed version 7 → 8, the UPDATE matches zero rows and the provider detects an optimistic conflict.
 
-**Nhưng nếu external writer thay state mà vẫn để version 7, JPA không có tín hiệu revision change.**
+**Yet if an external writer alters state while leaving version at 7, JPA gets no signal of the revision change.**
 
-## 20. Tình huống version không tăng
+## 20. Scenario Where Version Does Not Increment
 
 ```text
-Ban đầu: note="Old", version=7
+Initial: note="Old", version=7
 
-JPA A: load note="Old", version=7
+JPA A: loads note="Old", version=7
 JDBC B: UPDATE note="Batch" WHERE id=100; COMMIT
-        version vẫn 7
+        version remains 7
 
 JPA A: changeNote("User")
-        UPDATE WHERE id=100 AND version=7 → thành công
+        UPDATE WHERE id=100 AND version=7 -> succeeds
 ```
 
-A có thể ghi đè giá trị từ B mà không báo optimistic conflict. Một số providers phát UPDATE nhiều columns, làm tăng rủi ro ghi đè các fields khác.
+A can overwrite B's change without raising an optimistic conflict. Some providers issue multi-column UPDATEs, increasing the risk of overwriting other fields too.
 
-**@Version chỉ bảo vệ đúng khi mọi writer của state được version hóa đều tuân phiên bản.**
+**`@Version` protects properly only when every writer of versioned state obeys the version protocol.**
 
-## 21. External SQL cần increment version atomically
+## 21. External SQL Must Increment Version Atomically
 
-Với numeric Long version:
+With a numeric Long version:
 
 ```sql
 UPDATE purchase_orders
@@ -568,17 +568,17 @@ WHERE id = :id
   AND tenant_id = :tenant_id;
 ```
 
-Đặc điểm:
+Characteristics:
 
-- State và version được thay trong **cùng SQL UPDATE**.
-- Không cần SELECT phiên bản cũ rồi tăng ở Java nếu external writer chấp nhận unconditional update theo policy.
-- Tenant predicate bảo vệ phạm vi dữ liệu.
-- Audit timestamp được cập nhật nhất quán.
-- JPA managed instances giữ version cũ sẽ bị phát hiện khi cố ghi, miễn optimistic version checking được áp dụng đúng.
+- State and version are changed in the **same SQL UPDATE**.
+- No need to SELECT the old version and increment in Java when the external writer is permitted an unconditional update by policy.
+- Tenant predicate protects data scope.
+- Audit timestamp is updated consistently.
+- Managed JPA instances holding an older version will be caught when attempting to write, provided optimistic version checking is enforced properly.
 
-Nếu update có precondition dựa trên snapshot cũ, cần thêm CAS.
+If the update has a precondition tied to a prior snapshot, add CAS.
 
-## 22. Compare-and-set với expectedVersion
+## 22. Compare-and-Set with expectedVersion
 
 ```sql
 UPDATE purchase_orders
@@ -590,19 +590,19 @@ WHERE id = :id
   AND version = :expected_version;
 ```
 
-Kết quả:
+Outcomes:
 
-- Match một row: concurrency precondition thỏa.
-- Không match: có thể ID không tồn tại, sai tenant, version stale hoặc predicate khác không thỏa.
-- Nhiều match: bất thường nếu ID là PK.
+- One row matched: concurrency precondition satisfied.
+- Zero rows matched: ID may not exist, wrong tenant, stale version, or another predicate failed.
+- Multiple rows matched: abnormal if ID is PK.
 
-Một API không nên luôn trả “stale” nếu affected rows=0, vì việc đó có thể tiết lộ resource thuộc tenant khác.
+An API should not blindly return "stale" whenever affected rows=0, as doing so can leak whether a resource belongs to another tenant.
 
-Khi dùng numeric version, phép increment trong UPDATE giúp tránh hai writers độc lập cùng đọc và tính version theo cách có race.
+With numeric versions, incrementing directly inside UPDATE avoids two independent writers reading and computing the next version with a race.
 
-## 23. CAS cho domain transition
+## 23. CAS for Domain Transitions
 
-Một business rule chỉ cho `NEW → PAID`:
+A business rule permitting only `NEW → PAID`:
 
 ```sql
 UPDATE purchase_orders
@@ -615,17 +615,17 @@ WHERE id = :id
   AND version = :expected_version;
 ```
 
-Bây giờ SQL bảo vệ đồng thời:
+Now SQL simultaneously protects:
 
 - Resource identity/tenant.
-- Trạng thái cũ.
+- Prior status.
 - Expected revision.
 
-Nếu 0 rows, service phải phân loại theo policy: not found, not authorized, invalid status hay stale version.
+If 0 rows match, the service must classify according to policy: not found, not authorized, invalid status, or stale version.
 
-Đây là cách biểu diễn precondition bằng SQL; nó không tự kiểm tra mọi điều kiện phức tạp khác của thanh toán.
+This expresses the precondition in SQL; it does not by itself verify every other complex payment condition.
 
-## 24. Hai transactions cùng expectedVersion
+## 24. Two Transactions with the Same expectedVersion
 
 ```mermaid
 sequenceDiagram
@@ -639,13 +639,13 @@ sequenceDiagram
     Note over B: Stale write / conflict handling
 ```
 
-Khi contention xảy ra, transaction/cú pháp/locking thực tế có thể khiến B chờ A commit trước khi điều kiện được đánh giá lại.
+Under contention, real transaction/locking semantics may make B wait for A to commit before the condition is re-evaluated.
 
-Không tự retry bằng cách đổi expectedVersion lên 8 rồi ghi đè payload cũ, trừ khi domain policy cho phép reapply/merge.
+Do not blindly retry by bumping `expectedVersion` to 8 and overwriting with the old payload unless domain policy permits reapplying/merging.
 
-## 25. @Version ở JPA không được sửa bằng setter
+## 25. Do Not Modify JPA @Version via Setter
 
-Sai:
+Wrong:
 
 ```java
 PurchaseOrder order =
@@ -654,70 +654,70 @@ PurchaseOrder order =
 order.setVersion(order.getVersion() + 1);
 ```
 
-Managed entity version do provider quản lý. Application code không nên tăng `@Version` thủ công.
+Managed entity versions are owned by the provider. Application code should not increment `@Version` manually.
 
-**Phân biệt rõ:**
+**Clear distinction:**
 
-- Managed entity write: provider quản lý version.
-- Bulk/native/JDBC write: SQL tuân quy ước version/compare-and-set.
+- Managed entity write: provider manages version.
+- Bulk/native/JDBC write: SQL obeys the version/compare-and-set convention.
 
-## 26. Version timestamp không tăng bằng +1
+## 26. Timestamp Versions Do Not Increment by +1
 
-Nếu entity dùng temporal version:
+If an entity uses a temporal version:
 
 ```java
 @Version
 private Instant revisionInstant;
 ```
 
-thì không thể copy công thức numeric:
+you cannot copy the numeric formula:
 
 ```sql
 SET revision_instant = revision_instant + 1
 ```
 
-Các kiểu temporal version portable thay đổi theo phiên bản JPA/Jakarta Persistence, chẳng hạn Jakarta Persistence 3.2 bổ sung `Instant` và `LocalDateTime`.
+Portable temporal version types vary across JPA/Jakarta Persistence versions—for example, Jakarta Persistence 3.2 added `Instant` and `LocalDateTime`.
 
-Đối với multiple writers, cần một chính sách timestamp generation/comparison đồng bộ giữa provider, JDBC driver và DB precision. Timestamp bị làm tròn có thể khiến revision collision.
+Across multiple writers, timestamp generation and comparison require aligned precision between provider, JDBC driver, and DB. Timestamp rounding can cause revision collisions.
 
-Vì vậy `Long` thường dễ định nghĩa CAS protocol hơn trong hệ thống đa ngôn ngữ.
+For that reason, `Long` is usually easier to define a CAS protocol around in polyglot systems.
 
-## 27. Trigger và provider không nên cùng tự tăng version
+## 27. Triggers and Providers Should Not Both Increment Version
 
-Một trigger:
+A trigger:
 
 ```text
 BEFORE UPDATE purchase_orders:
     NEW.version = OLD.version + 1
 ```
 
-có thể xung đột với ORM đã set version mới trong UPDATE. Tùy trigger, version có thể tăng hai lần hoặc Java state không khớp DB.
+can clash with an ORM that already sets the new version in UPDATE. Depending on the trigger, version may increment twice or Java state may diverge from the DB.
 
-Cần chọn một cơ chế generation chính:
+Choose one primary generation mechanism:
 
-- Provider-managed version cho JPA, external writers increment theo protocol.
-- Hoặc DB-managed/generated version được provider cấu hình và đồng bộ đúng.
+- Provider-managed version for JPA, while external writers increment per protocol.
+- Or DB-managed/generated version properly configured and synchronized with the provider.
 
-Nếu dùng DB-generated version, kiểm tra generated-value mapping, flush/refresh và các lệnh native/bulk. Không chỉ thêm trigger rồi mặc định JPA hiểu nó.
+If using DB-generated version, verify generated-value mapping, flush/refresh, and native/bulk statements. Never add a trigger and assume JPA automatically understands it.
 
-## 28. Version không bảo vệ mọi invariant
+## 28. Version Does Not Protect Every Invariant
 
-Một Order version không tự ngăn hai Orders bán cùng Product.stock.
+An Order version does not prevent two Orders from selling the same `Product.stock`.
 
-Version cũng không thay thế:
+Nor does version replace:
 
-- UNIQUE idempotency key cho Payment.
-- FK cho child references.
-- CHECK stock nonnegative.
+- UNIQUE idempotency keys for Payment.
+- FKs for child references.
+- CHECK nonnegative stock.
 - Atomic increment/decrement.
-- Predicate/range protection cho phantom.
-- Distributed transaction/outbox.
+- Predicate/range protection against phantoms.
+- Distributed transactions/outbox.
 
-Concurrency của mỗi shared resource phải được đánh giá theo **rows và invariants thực sự**.
+Concurrency for each shared resource must be evaluated against the **actual rows and invariants**.
 
 ---
 
-## 29. Bean Validation và SQL khác phạm vi
+## 29. Bean Validation and SQL Have Different Scopes
 
 Entity:
 
@@ -727,9 +727,9 @@ Entity:
 private String note;
 ```
 
-có thể được kiểm tra qua Jakarta Bean Validation integration trong JPA managed lifecycle phù hợp.
+can be checked via Jakarta Bean Validation integration during appropriate JPA managed lifecycles.
 
-Nhưng JDBC:
+Yet JDBC:
 
 ```sql
 UPDATE purchase_orders
@@ -737,56 +737,56 @@ SET note = NULL
 WHERE id = 100;
 ```
 
-không thực hiện Java Bean Validation. Nếu database column cho phép NULL, SQL có thể chạy.
+does not run Java Bean Validation. If the database column allows NULL, the SQL can succeed.
 
-Do đó:
+Therefore:
 
-- Java validation dùng cho API feedback và domain state.
-- DB NOT NULL/CHECK/UNIQUE/FK bảo vệ mọi SQL writers.
-- Không suy tính đúng từ annotations mà không biết production schema.
+- Use Java validation for API feedback and domain state.
+- Use DB NOT NULL/CHECK/UNIQUE/FK to protect across all SQL writers.
+- Never infer correctness solely from annotations without knowing the production schema.
 
-## 30. @Column(nullable=false) không tự sửa schema production
+## 30. @Column(nullable=false) Does Not Automatically Fix Production Schema
 
 ```java
 @Column(nullable = false)
 private String note;
 ```
 
-là mapping/DDL metadata. Nó không chứng minh database hiện tại đã có:
+is mapping/DDL metadata. It does not prove the live database already has:
 
 ```sql
 note VARCHAR(500) NOT NULL
 ```
 
-Nếu schema từ migration cũ vẫn nullable, external SQL có thể đưa vào NULL. Phải kiểm tra schema và dùng migrations có kiểm soát.
+If an older migration left the schema nullable, external SQL can insert NULL. Verify the physical schema and use controlled migrations.
 
-## 31. Các lớp validation cần hợp tác
+## 31. Validation Layers Must Cooperate
 
-| Tầng | Đáp ứng tốt | Giới hạn |
+| Layer | Excels at | Limitation |
 |---|---|---|
-| DTO/Bean Validation | Input syntax, required fields, message cho client | JDBC/batch không dùng API này |
-| Domain method | State transitions, business invariants | External SQL có thể bypass |
-| DB constraints | NOT NULL, CHECK, UNIQUE, FK | Không diễn tả mọi workflow |
-| Atomic SQL/locking | Races và shared counters | Phải thiết kế đúng predicates |
-| Reconciliation | Phát hiện lệch đã xảy ra | Không chặn ngay lúc ghi |
+| DTO/Bean Validation | Input syntax, required fields, client messages | JDBC/batch do not call this API |
+| Domain methods | State transitions, business invariants | External SQL can bypass |
+| DB constraints | NOT NULL, CHECK, UNIQUE, FK | Cannot express every workflow |
+| Atomic SQL/locking | Races and shared counters | Predicates must be designed carefully |
+| Reconciliation | Detecting drift after it happens | Does not block invalid writes at write time |
 
-Một invariant “bất cứ writer nào cũng không được tạo stock âm” nên có CHECK hoặc cơ chế DB tương đương ngoài domain validation.
+An invariant like "no writer may ever leave negative stock" should have a CHECK or equivalent DB mechanism alongside domain validation.
 
-## 32. CHECK bảo vệ giá trị, không tự bảo vệ transition
+## 32. CHECK Protects Values, Not Automatically Transitions
 
 ```sql
 CHECK (status IN ('NEW', 'PAID', 'CANCELLED'))
 ```
 
-ngăn status `UNKNOWN`, nhưng không tự ngăn:
+prevents `UNKNOWN`, but does not by itself prevent:
 
 ```text
 CANCELLED → PAID
 ```
 
-Cần domain service, conditional UPDATE, stored procedure, trigger hoặc một cơ chế DB-enforced state machine nếu mọi writer đều phải bị ràng buộc.
+You need a domain service, conditional UPDATE, stored procedure, trigger, or DB-enforced state machine if every writer must be constrained.
 
-## 33. Stock: CHECK + atomic UPDATE
+## 33. Stock: CHECK + Atomic UPDATE
 
 ```sql
 UPDATE products
@@ -798,119 +798,119 @@ WHERE id = :id
   AND :quantity > 0;
 ```
 
-Kiểm tra affected rows và giao dịch.
+Check affected rows and transaction outcome.
 
-CHECK `stock >= 0` là tuyến phòng thủ cuối; predicate trong UPDATE bảo đảm business command chỉ được thực hiện nếu điều kiện tồn kho còn đúng tại thời điểm ghi.
+`CHECK stock >= 0` is the final line of defense; the UPDATE predicate ensures the business command succeeds only if inventory still satisfies the condition at write time.
 
-Một read-then-write đơn giản ở Java không đủ chống hai transactions cùng đọc stock cũ.
+A naive read-then-write in Java cannot prevent two transactions from reading stale stock.
 
-## 34. UNIQUE và idempotency
+## 34. UNIQUE and Idempotency
 
-Payment request có thể retry sau timeout.
+A payment request may retry after a timeout.
 
-Một ràng buộc:
+A constraint:
 
 ```sql
 CREATE UNIQUE INDEX uq_payment_idempotency
 ON payments(tenant_id, idempotency_key);
 ```
 
-có thể ngăn tạo trùng record cùng key qua cả JPA lẫn JDBC.
+prevents creating duplicate records for the same key across both JPA and JDBC.
 
-Tuy nhiên unique key không tự rollback một external payment đã charge trước khi insert. Cần idempotency protocol với payment gateway và transaction/outbox/saga phù hợp.
+However, a unique key does not roll back an external payment already charged before insert. You need an idempotency protocol with the payment gateway plus appropriate transaction/outbox/saga design.
 
-## 35. FK không thay business status rule
+## 35. FK Does Not Replace Business Status Rules
 
 ```sql
 FOREIGN KEY (order_id)
 REFERENCES purchase_orders(id)
 ```
 
-giữ tính toàn vẹn tham chiếu, không tự kiểm tra Order.status đang NEW khi INSERT OrderLine.
+maintains referential integrity, without checking that `Order.status` is `NEW` when inserting an OrderLine.
 
-Nếu có external Line writers, có thể yêu cầu mọi writer khóa parent Order trước rồi check status hoặc dùng database enforcement phù hợp. Khóa những child rows đã tồn tại không tự ngăn phantom insert một child mới.
+If external OrderLine writers exist, writers may need to lock the parent Order first and check status, or use appropriate database enforcement. Locking existing child rows does not prevent phantom inserts of new child rows.
 
-## 36. @Column(updatable=false) không là DB authorization
+## 36. @Column(updatable=false) Is Not DB Authorization
 
 ```java
 @Column(updatable = false)
 private String externalReference;
 ```
 
-có thể khiến JPA bỏ field khỏi managed UPDATE SQL, nhưng external JDBC vẫn có thể UPDATE cột nếu quyền DB cho phép.
+can make JPA omit the field from managed UPDATE SQL, yet external JDBC can still UPDATE the column if DB privileges allow.
 
-Nếu field phải immutable với mọi writer, dùng database privileges, trigger/constraint hoặc schema model thích hợp, không dựa duy nhất vào mapping flag.
+If a field must be immutable across all writers, use database privileges, triggers/constraints, or an appropriate schema model rather than relying solely on a mapping flag.
 
-## 37. Enum mapping và dữ liệu ngoài JPA
+## 37. Enum Mapping and Data Outside JPA
 
 ```java
 @Enumerated(EnumType.STRING)
 private OrderStatus status;
 ```
 
-Khi external writer ghi `'ARCHVIED'` sai chính tả, Java enum mapper có thể lỗi **khi đọc entity**, không phải khi SQL UPDATE diễn ra.
+When an external writer stores a misspelled `'ARCHVIED'`, the Java enum mapper fails **when reading the entity**, not when the SQL UPDATE runs.
 
-DB CHECK hoặc lookup/reference table giúp ngăn invalid values sớm hơn. Các migrations thêm enum value phải được rollout tương thích giữa writers/readers.
+DB CHECK constraints or lookup/reference tables reject invalid values earlier. Migrations adding enum values must be rolled out compatibly across writers and readers.
 
-## 38. Precision/timezone/conversion
+## 38. Precision/Timezone/Conversion
 
-Một SQL value có thể pass constraint nhưng không round-trip đúng Java mapping:
+A SQL value can pass DB constraints yet fail to round-trip cleanly into Java mapping:
 
-- DECIMAL precision/scale khác nhau.
-- Timestamp microseconds bị làm tròn thành milliseconds.
-- UTC vs local timestamp.
-- Enum string và collation.
-- VARCHAR max length.
+- Different DECIMAL precision/scale.
+- Microsecond timestamps rounded to milliseconds.
+- UTC vs local timestamps.
+- Enum strings and collation.
+- VARCHAR max lengths.
 - UUID text/bytes encoding.
-- JSON long integer không chính xác trong JS Number.
-- Null semantics không thống nhất.
+- Long integers losing precision in JS `Number`.
+- Inconsistent NULL semantics.
 
-Hợp đồng dữ liệu đa ngôn ngữ phải nêu rõ type, timezone, precision, normalization và serialization policy.
+A polyglot data contract should specify type, timezone, precision, normalization, and serialization policies explicitly.
 
 ---
 
-## 39. Trigger có thể tạo state JPA chưa biết
+## 39. Triggers Can Produce State Unknown to JPA
 
-Một DB trigger:
+A DB trigger:
 
 ```text
 BEFORE UPDATE purchase_orders:
     updated_at = CURRENT_TIMESTAMP
 ```
 
-có thể thay `updated_at` bất kể giá trị JPA gửi vào.
+can change `updated_at` regardless of what value JPA sent.
 
-Sau flush, Java object có thể giữ `updatedAt` trước trigger nếu provider không được cấu hình để đồng bộ generated value.
+After flush, the Java object can retain the pre-trigger `updatedAt` unless the provider is configured to synchronize generated values.
 
-Cách xử lý:
+Solutions:
 
-- Chọn generated-value mapping được provider hỗ trợ.
-- Refresh entity khi cần.
-- Dùng RETURNING khi DB/provider hỗ trợ.
-- Quy định một owner cho timestamp/version.
-- Test exact values sau DB round-trip.
+- Choose a provider-supported generated-value mapping.
+- Refresh the entity when needed.
+- Use `RETURNING` when DB/provider supports it.
+- Designate a single owner for timestamp/version.
+- Test exact values after DB round-trips.
 
-## 40. Đừng để ba writers cùng sở hữu updatedAt
+## 40. Do Not Let Three Writers Share Ownership of updatedAt
 
-Ba cách:
+Three options:
 
-1. `@PreUpdate` trong Java.
-2. SQL bulk/native tự set.
-3. Database trigger tự set.
+1. `@PreUpdate` in Java.
+2. SQL bulk/native setting it directly.
+3. Database trigger setting it.
 
-Mỗi cách có thể hợp lý, nhưng nếu cùng tranh quyền trên cùng một cột, giá trị được thấy trong Java, SQL và audit có thể khác nhau.
+Each can make sense individually, yet competing over the same column causes values observed in Java, SQL, and audit logs to diverge.
 
-Một chính sách rõ:
+A clear policy:
 
-> Mọi writers ghi updated_at trong cùng UPDATE, DB NOT NULL ràng buộc giá trị.
+> Every writer sets `updated_at` in the same UPDATE, with DB NOT NULL enforcing presence.
 
-Hoặc:
+Or:
 
-> Trigger là nguồn sự thật; ORM mapping biết column do DB sinh.
+> The trigger is the source of truth; ORM mapping knows the column is DB-generated.
 
-Không coi một chính sách chưa được tài liệu hóa là “đương nhiên”.
+Never assume an undocumented policy is "obvious."
 
-## 41. Audit callback không bao phủ external SQL
+## 41. Audit Callbacks Do Not Cover External SQL
 
 ```java
 @PreUpdate
@@ -919,17 +919,17 @@ void audit() {
 }
 ```
 
-Batch JDBC không chạy callback. Nếu audit cần bao phủ toàn bộ writers:
+JDBC batches do not run callbacks. If auditing must cover all writers:
 
-- Ghi actor/job ID trong write contract.
-- Hoặc DB trigger/audit table/CDC.
-- Hoặc chỉ cho phép ghi qua một service.
-- Đồng bộ cách truyền actor/tenant cho scheduled jobs.
-- Không suy rằng `lastModifiedBy` luôn đáng tin chỉ vì entity listener tồn tại.
+- Record actor/job ID in the write contract.
+- Or use DB triggers/audit tables/CDC.
+- Or route all writes through a single service.
+- Standardize actor/tenant propagation for scheduled jobs.
+- Never assume `lastModifiedBy` is reliable merely because an entity listener exists.
 
-## 42. Stored procedure sửa nhiều entities
+## 42. Stored Procedures Modifying Multiple Entities
 
-Giả sử:
+Suppose:
 
 ```java
 em.createNativeQuery(
@@ -939,26 +939,26 @@ em.createNativeQuery(
 .executeUpdate();
 ```
 
-Procedure có thể sửa Order, Lines và Totals.
+The procedure may modify Order, Lines, and Totals.
 
-`em.refresh(order)` không tự làm mới mọi loaded OrderLine hoặc cache related collections. Cần đánh giá:
+`em.refresh(order)` does not automatically refresh every loaded OrderLine or cached related collection. Evaluate:
 
-- Procedure sửa những bảng nào?
-- JPA đang giữ những managed instances nào?
-- DB transaction visibility ra sao?
-- Có pending local changes không?
-- Shared/query caches có cần invalidation?
-- Procedure đã tuân version/audit protocol chưa?
+- Which tables does the procedure touch?
+- Which managed instances does JPA currently hold?
+- What is the DB transaction visibility?
+- Are there pending local changes?
+- Do shared/query caches need invalidation?
+- Does the procedure obey the version/audit protocol?
 
-Nếu thay nhiều rows, transaction/persistence context mới sau procedure thường dễ reasoning hơn refresh từng object tùy tiện.
+When multiple rows change, starting a fresh transaction/persistence context after the procedure is usually easier to reason about than piecemeal object refreshes.
 
 ---
 
-## 43. Transaction visibility: external writer đã commit chưa?
+## 43. Transaction Visibility: Has the External Writer Committed?
 
-Nếu B UPDATE nhưng chưa COMMIT, A gọi refresh chưa chắc thấy state B.
+If B executes UPDATE without COMMIT, A calling `refresh()` will likely not see B's state.
 
-`refresh()` không vượt qua các quy tắc:
+`refresh()` does not override rules of:
 
 - READ COMMITTED.
 - REPEATABLE READ/SNAPSHOT.
@@ -966,65 +966,65 @@ Nếu B UPDATE nhưng chưa COMMIT, A gọi refresh chưa chắc thấy state B.
 - MVCC visibility.
 - Read replica lag.
 
-Để thấy committed state mới, có thể cần transaction mới trên authoritative database và context/cache policy phù hợp.
+To observe newly committed state, you may need a fresh transaction against the authoritative database along with an appropriate context/cache policy.
 
 ## 44. READ COMMITTED vs REPEATABLE READ
 
-| Isolation | Điều cần nhớ |
+| Isolation | Key point |
 |---|---|
-| READ COMMITTED | Một statement mới thường có thể thấy commits trước statement, nhưng L1 cache vẫn có thể che |
-| REPEATABLE READ/SNAPSHOT | Transaction có thể tiếp tục nhìn snapshot cũ, tùy DBMS |
-| SERIALIZABLE | Mạnh hơn về anomalies nhưng có thể đòi retry khi serialization failure |
-| READ UNCOMMITTED | Có thể cho dirty reads ở DBMS hỗ trợ; thường không phù hợp critical correctness |
+| READ COMMITTED | A new statement can generally see commits finished before the statement, though L1 cache can mask them |
+| REPEATABLE READ/SNAPSHOT | A transaction may keep seeing an older snapshot, depending on DBMS |
+| SERIALIZABLE | Stronger anomaly protection, may require retrying serialization failures |
+| READ UNCOMMITTED | Allows dirty reads on supporting DBMSs; generally unsuitable for critical correctness |
 
-Không coi isolation names của mọi DBMS có semantics giống hệt nhau.
+Do not assume identical isolation names imply identical semantics across every DBMS.
 
-## 45. Một transaction dài dễ giữ state cũ
+## 45. Long-Lived Transactions Easily Hold Stale State
 
-Khi EntityManager sống rất lâu, external updates xảy ra trong lúc context vẫn giữ managed entities.
+When an EntityManager lives a long time, external updates occur while the context still retains managed entities.
 
-Giải pháp thường là:
+Common remedies:
 
-- Transaction/persistence context ngắn theo use case.
-- Không giữ managed entities qua nhiều HTTP requests.
-- DTO snapshots có version.
-- Đọc lại ở transaction mới khi cần.
-- Không lạm dụng `refresh()` ở mọi getter vì tốn IO và phá in-memory state.
+- Short transactions/persistence contexts scoped per use case.
+- Never keep managed entities open across multiple HTTP requests.
+- Use DTO snapshots carrying version.
+- Re-read in a fresh transaction when needed.
+- Avoid overusing `refresh()` in getters (expensive I/O and destructive to in-memory state).
 
-## 46. Read replica lag không phải lỗi JPA
+## 46. Read Replica Lag Is Not a JPA Bug
 
 ```text
 Primary database: Order version=8
 Read replica:      Order version=7
 ```
 
-Ngay cả với EntityManager mới và cache bị vô hiệu hóa, query qua replica vẫn có thể thấy v7.
+Even with a brand-new EntityManager and caches disabled, queries routed to a replica can still see v7.
 
-Nếu cần read-after-write strong consistency:
+If strong read-after-write consistency is required:
 
-- Read primary.
-- Hoặc dùng replication consistency token/wait khi DB hỗ trợ.
-- Đo replica lag.
-- Đánh giá SLA của eventual consistency.
-- Thực hiện CAS/write precondition trên authoritative primary.
+- Read from primary.
+- Or use replication consistency tokens/waits when supported by the DB.
+- Measure replica lag.
+- Evaluate eventual-consistency SLAs.
+- Execute CAS/write preconditions against the authoritative primary.
 
-## 47. Refresh không sửa lost update nếu SQL vẫn không atomic
+## 47. Refresh Does Not Fix Lost Updates if SQL Is Not Atomic
 
-Hai transactions đều đọc stock=5, rồi cùng set stock=4. Kết quả có thể chỉ trừ một lần thay vì hai.
+Two transactions both read `stock=5` and both set `stock=4`. The net decrement may be one instead of two.
 
-Làm mới dữ liệu trước đó có thể giảm stale read, nhưng giữa read và write vẫn có race.
+Refreshing shortly before writing can reduce stale reads, yet a race remains between read and write.
 
-Cần atomic conditional UPDATE, locks, optimistic version/transaction isolation phù hợp.
+You need atomic conditional UPDATEs, locks, or suitable optimistic versioning/transaction isolation.
 
-**Fresh observation và safe concurrent mutation là hai mục tiêu khác nhau.**
+**Fresh observation and safe concurrent mutation are two distinct goals.**
 
 ---
 
-## 48. Second-level cache và JPA Cache API
+## 48. Second-Level Cache and the JPA Cache API
 
-Một provider có thể bật shared L2 cache.
+A provider may enable a shared L2 cache.
 
-JPA cung cấp:
+JPA provides:
 
 ```java
 Cache cache = entityManagerFactory.getCache();
@@ -1034,28 +1034,28 @@ cache.evict(PurchaseOrder.class);
 cache.evictAll();
 ```
 
-Những APIs này giúp evict cached entities ở lớp shared cache, nhưng:
+These APIs evict cached entities from the shared cache layer, yet:
 
-- Không refresh managed object đang ở L1.
-- Không đồng nghĩa xóa provider query cache.
-- Không đồng nghĩa xóa Redis/Spring Cache.
-- Không chứng minh invalidate đã truyền đến mọi app node.
-- `evictAll()` có chi phí lớn và không nên gọi cho từng row update.
+- They do not refresh managed objects sitting in L1.
+- They do not automatically clear provider query caches.
+- They do not automatically clear Redis/Spring Cache.
+- They do not prove invalidation propagated across all app nodes.
+- `evictAll()` is expensive and should not be called on every row update.
 
-## 49. L2 evict không thay đổi L1
+## 49. L2 Eviction Does Not Change L1
 
 ```text
 A: em.find(Order#100) -> managed version=7
 B: JDBC UPDATE version=8, COMMIT
 B: evict L2 Order#100
-A: em.find(Order#100) -> vẫn managed v7
+A: em.find(Order#100) -> still managed v7
 ```
 
-A cần đọc lại trong context/isolation phù hợp hoặc dùng version conflict detection khi ghi. Eviction của shared cache không tác động reference mà A đang giữ.
+A must reload in an appropriate context/isolation or rely on version conflict detection on write. Shared-cache eviction does not alter the reference A already holds.
 
-## 50. Query cache là vấn đề riêng
+## 50. Query Cache Is a Separate Concern
 
-Một query cached:
+A cached query:
 
 ```jpql
 select o.id
@@ -1063,13 +1063,13 @@ from PurchaseOrder o
 where o.status = 'NEW'
 ```
 
-sau external SQL đổi status có thể vẫn trả danh sách IDs cũ.
+after external SQL changes status can keep returning the stale list of IDs.
 
-Evict một entity khỏi L2 không nhất thiết evict mọi cached query results. Query cache thường là provider-specific; JPA không định nghĩa API query-cache invalidation phổ quát.
+Evicting an entity from L2 does not necessarily evict cached query results. Query caches are typically provider-specific; JPA defines no universal query-cache invalidation API.
 
-Nếu business correctness đòi result set mới nhất, tránh cache hoặc có invalidation/read policy thích hợp.
+If business correctness requires fresh result sets, avoid caching or implement an appropriate invalidation/read policy.
 
-## 51. Application cache/Redis khác JPA
+## 51. Application Cache / Redis Differs from JPA
 
 Spring Cache:
 
@@ -1078,52 +1078,52 @@ Spring Cache:
 public OrderView getOrder(Long id) { ... }
 ```
 
-không tự hết stale khi `em.refresh()`.
+does not cease being stale when `em.refresh()` is called.
 
-Cần:
+You need:
 
-- Cache keys scope tenant.
-- Evict/TTL/versioned keys.
-- Invalidation sau commit.
+- Tenant-scoped cache keys.
+- Eviction / TTL / versioned keys.
+- Post-commit invalidation.
 - Cross-node propagation.
-- Tránh race: evict trước commit, một reader repopulate dữ liệu cũ.
-- Eventual consistency contract và cache repair.
+- Race avoidance: evicting before commit lets a reader repopulate stale data.
+- An eventual consistency contract and cache repair.
 
-## 52. Delete bên ngoài JPA và stale objects
+## 52. Deletes Outside JPA and Stale Objects
 
-B chạy:
+B runs:
 
 ```sql
 DELETE FROM purchase_orders
 WHERE id = 100;
 ```
 
-A vẫn có managed Java object của Order#100.
+A still holds a managed Java object for Order#100.
 
-Khi A cố UPDATE/DELETE, có thể gặp stale state/optimistic lock failure; read từ cache cũng có thể trả bản không còn tồn tại.
+When A attempts UPDATE/DELETE, it may hit stale state / optimistic lock failure; cache reads may also return a non-existent record.
 
-Giải pháp bao gồm proper version/CAS delete semantics, cache invalidation, FK constraints và transaction boundary rõ.
+Solutions include proper version/CAS delete semantics, cache invalidation, FK constraints, and clear transaction boundaries.
 
-## 53. Cache invalidation qua outbox/CDC
+## 53. Cache Invalidation via Outbox / CDC
 
-Một external writer không mặc nhiên báo cho ORM các rows vừa đổi.
+An external writer does not notify the ORM by default about changed rows.
 
-Có thể:
+Options:
 
-1. Ghi DB changes và outbox event cùng transaction.
+1. Write DB changes and an outbox event in the same transaction.
 2. Commit.
-3. Worker/CDC phát invalidation event.
+3. Worker/CDC emits the invalidation event.
 4. Application nodes evict cache entries.
-5. Consumers xử lý duplicate/out-of-order messages.
-6. Với critical reads, bỏ cache và dùng authoritative DB.
+5. Consumers handle duplicate/out-of-order messages.
+6. For critical reads, bypass cache and query the authoritative DB.
 
-Nếu không cần cache mạnh, tắt L2 cho entities bị thay bên ngoài thường đơn giản hơn một custom invalidation protocol phức tạp.
+If heavy caching is unnecessary, disabling L2 for externally mutated entities is often simpler than building a complex custom invalidation protocol.
 
 ---
 
-## 54. Tenant và authorization phải có trong direct SQL
+## 54. Tenant and Authorization Checks Must Appear in Direct SQL
 
-Một JPA query:
+A JPA query:
 
 ```jpql
 select o from PurchaseOrder o
@@ -1131,7 +1131,7 @@ where o.id = :id
   and o.tenantId = :tenant
 ```
 
-nhưng external SQL:
+versus external SQL:
 
 ```sql
 UPDATE purchase_orders
@@ -1139,59 +1139,59 @@ SET status = 'PAID'
 WHERE id = :id;
 ```
 
-có thể bỏ kiểm tra tenant.
+can accidentally drop the tenant check.
 
-Một direct write contract nên chứa:
+A direct write contract should include:
 
 ```sql
 WHERE id = :id
   AND tenant_id = :authenticated_tenant;
 ```
 
-Tenant được lấy từ trusted identity/job context, không từ body client tùy ý.
+The tenant comes from trusted identity/job context, never from an arbitrary client payload.
 
-Không coi `@Filter` hoặc ORM multi-tenancy annotations là DB-level authorization áp dụng cho mọi JDBC writer.
+Do not treat `@Filter` or ORM multi-tenancy annotations as DB-level authorization enforced on every JDBC writer.
 
-## 55. Database privileges và row-level security
+## 55. Database Privileges and Row-Level Security
 
-Một hệ thống có nhiều writers nên có least-privilege access:
+A multi-writer system should follow least-privilege access:
 
-- App role không được ALTER/DROP constraints.
-- ETL role chỉ UPDATE bảng/cột cần thiết.
-- Migration role quản lý riêng.
-- Row-level security khi DBMS/threat model cho phép.
-- Stored procedure contract cho bảng nhạy cảm.
-- Logging/auditing theo identity của writer.
-- Kiểm tra quyền trên database thật.
+- The app role cannot ALTER/DROP constraints.
+- The ETL role can only UPDATE required tables/columns.
+- The migration role is managed separately.
+- Row-level security when DBMS and threat model permit.
+- Stored procedure contracts for sensitive tables.
+- Logging/auditing tied to writer identity.
+- Verifying permissions against a real database.
 
-Business correctness và security cùng bị ảnh hưởng khi SQL cập nhật nhầm tenant hoặc dữ liệu không thuộc quyền.
+Both business correctness and security suffer when SQL updates the wrong tenant or unauthorized data.
 
-## 56. Write contract dùng chung
+## 56. Shared Write Contract
 
-Một tài liệu nhóm nên quy định:
+A team document should define:
 
-| Thành phần | Quy tắc |
+| Component | Rule |
 |---|---|
-| Owner | Service/team nào được sửa bảng? |
-| Identity | ID, tenant scope và key chính |
-| State | Valid transitions và preconditions |
-| Version | Khi nào tăng, ai quản lý, CAS semantics |
+| Owner | Which service/team may modify the table? |
+| Identity | ID, tenant scope, and primary keys |
+| State | Valid transitions and preconditions |
+| Version | When incremented, who manages it, CAS semantics |
 | Audit | Actor, job ID, reason, time source |
 | Transaction | Isolation, locks, rollback, retry |
 | Cache | L1/L2/query/app invalidation policy |
 | Events | Outbox/CDC, payload, ordering, idempotency |
 | Security | DB role, tenant/authorization |
-| Migrations | Compatible deployment và data validation |
-| Reconciliation | Đo/repair khi có lệch |
-| Testing | DBMS/dialect/driver nào được xác minh |
+| Migrations | Compatible deployment and data validation |
+| Reconciliation | Measuring/repairing drift |
+| Testing | Which DBMS/dialect/driver is verified |
 
-Một write path không tuân hợp đồng này là nguồn rủi ro, dù câu SQL có tối ưu đến đâu.
+Any write path ignoring this contract is a source of risk, no matter how optimized the SQL.
 
 ---
 
-## 57. Managed JPA command theo hợp đồng
+## 57. Managed JPA Command Following the Contract
 
-Ví dụ application service:
+Example application service:
 
 ```java
 @Service
@@ -1232,24 +1232,24 @@ public class OrderService {
         }
 
         order.markPaid(clock.instant());
-        // JPA @Version kiểm tra tại flush/commit.
+        // JPA @Version checked at flush/commit.
     }
 }
 ```
 
-Các imports `Clock`, `Objects`, `EntityManager`, `PersistenceContext`, Spring annotations và exception `StaleOrderException` cần được khai phù hợp. `tenantId` phải là trusted context value.
+Imports for `Clock`, `Objects`, `EntityManager`, `PersistenceContext`, Spring annotations, and `StaleOrderException` must be declared appropriately. `tenantId` must come from trusted context.
 
-Đây là một use case managed entity:
+This illustrates a managed entity use case:
 
-- Load có tenant scope.
-- Kiểm client expectedVersion nếu có long-running form.
-- Domain method check transition.
-- Provider quản lý version.
-- DB constraints vẫn tồn tại.
+- Tenant-scoped load.
+- Client `expectedVersion` check for long-running forms.
+- Domain method enforcing transition.
+- Provider managing version.
+- DB constraints still present.
 
-## 58. JDBC command theo hợp đồng tương đương
+## 58. Equivalent JDBC Command Following the Contract
 
-Ví dụ Spring JDBC:
+Spring JDBC example:
 
 ```java
 @Transactional
@@ -1279,45 +1279,45 @@ public int payWithJdbc(
 }
 ```
 
-Đây là đoạn minh họa `JdbcTemplate`, `java.sql.Timestamp`, `java.time.Instant`.
+This illustrates `JdbcTemplate`, `java.sql.Timestamp`, and `java.time.Instant`.
 
-Cần kiểm tra return count, errors và transaction commit, đồng thời giữ cùng audit/outbox policy với JPA command.
+Check the returned row count, errors, and transaction commit while keeping the same audit/outbox policy as the JPA command.
 
-**JDBC không sai; thiếu đồng nhất domain preconditions, version, cache và audit giữa hai writers mới là vấn đề.**
+**JDBC itself is not wrong; failing to align domain preconditions, version, cache, and audit across writers is the problem.**
 
-## 59. Khi nào chọn bulk/native thay managed entity?
+## 59. When to Choose Bulk/Native Over Managed Entities?
 
-| Tiêu chí | Managed entity | Bulk/native/JDBC |
+| Criterion | Managed entity | Bulk/native/JDBC |
 |---|---|---|
-| Domain methods | Dễ dùng | Phải đưa vào service/SQL |
-| Optimistic version | Provider quản lý | Tự tuân version protocol |
-| Validation | JPA/Bean Validation integration | DB constraints/tự validate |
-| Callbacks | Có theo lifecycle | Không per-entity |
-| L1 consistency | Provider giữ managed state | Có thể stale |
-| Update nhiều rows | Chi phí hydrate/dirty checking | Có thể hiệu quả hơn |
-| SQL đặc thù DB | Có hạn chế | Linh hoạt hơn |
-| Audit/events | Vẫn cần service/outbox | Cần thiết kế tường minh |
-| Cache | Provider có thể hỗ trợ | Invalidation policy riêng |
+| Domain methods | Easy to invoke | Must be replicated in service/SQL |
+| Optimistic version | Managed by provider | Must obey version protocol manually |
+| Validation | JPA/Bean Validation integration | DB constraints / manual validation |
+| Callbacks | Lifecycle callbacks run | Not per-entity |
+| L1 consistency | Provider maintains managed state | Can become stale |
+| Updating many rows | Hydration/dirty-checking overhead | Can be more efficient |
+| DB-specific SQL | Limited | More flexible |
+| Audit/events | Still needs service/outbox | Must be designed explicitly |
+| Cache | Provider may assist | Separate invalidation policy |
 
-Không hydrate một triệu entities chỉ để tăng một counter atomic; cũng không chuyển domain workflow phức tạp thành một bulk UPDATE thiếu invariant chỉ vì performance.
+Do not hydrate a million entities just to increment an atomic counter; conversely, do not turn a complex domain workflow into an invariant-free bulk UPDATE just for performance.
 
 ---
 
-## 60. Audit và events phải phản ánh commit
+## 60. Audit and Events Must Reflect Commit
 
-Một JPA `@PostUpdate` không phải after-commit, và external bulk writers không gọi callback.
+A JPA `@PostUpdate` is not after-commit, and external bulk writers do not trigger callbacks.
 
-Nếu cần event `OrderPaid` cho mọi writer, thiết kế tường minh:
+If an `OrderPaid` event is required across all writers, design it explicitly:
 
-1. Áp business transition theo contract.
-2. Ghi audit/outbox record trong **cùng DB transaction**.
+1. Apply the business transition per contract.
+2. Write the audit/outbox record inside the **same DB transaction**.
 3. Commit.
-4. Publisher xử lý những records đã commit.
-5. Consumer xử lý idempotently.
+4. Publisher dispatches committed records.
+5. Consumers process idempotently.
 
-Không gửi Kafka/email/webhook từ callback hoặc trước transaction commit rồi coi side effects sẽ rollback theo DB.
+Never send Kafka/email/webhooks from callbacks or before transaction commit assuming side effects roll back with the DB.
 
-## 61. Transactional outbox
+## 61. Transactional Outbox
 
 ```text
 BEGIN TRANSACTION
@@ -1326,36 +1326,36 @@ BEGIN TRANSACTION
 COMMIT
 
 Outbox worker:
-    đọc committed outbox rows
-    publish broker
+    read committed outbox rows
+    publish to broker
     mark delivered / retry
 ```
 
-Nếu DB transaction rollback, cả Order UPDATE và outbox INSERT rollback.
+If the DB transaction rolls back, both the Order UPDATE and the outbox INSERT roll back.
 
-Nếu process crash sau commit, outbox row vẫn tồn tại. Nhưng duplicate publish có thể xảy ra nếu crash sau publish trước khi đánh dấu delivered; consumer cần deduplication/idempotency key.
+If the process crashes after commit, the outbox row remains. Duplicate publishes can still happen on crash between publishing and marking delivered; consumers need deduplication/idempotency keys.
 
-## 62. CDC: quan sát thay đổi mọi write path
+## 62. CDC: Observing Changes Across Every Write Path
 
-Change Data Capture có thể lấy committed row changes từ database log và dùng để:
+Change Data Capture reads committed row changes from the database log and can be used to:
 
 - Invalidate caches.
-- Đồng bộ search index.
-- Audit dữ liệu được thay từ JDBC/native SQL.
-- Phát hiện một số external updates.
+- Sync search indexes.
+- Audit changes originating from JDBC/native SQL.
+- Detect unexpected external updates.
 
-Nhưng CDC:
+However, CDC:
 
-- Không tự chặn invalid data tại write time.
-- Không tự hiểu đầy đủ domain event semantics.
-- Có lag, ordering và duplicate considerations.
-- Cần schema evolution và consumer replay policy.
+- Does not block invalid data at write time.
+- Does not inherently capture rich domain event semantics.
+- Introduces lag, ordering, and duplication considerations.
+- Requires schema evolution and consumer replay policies.
 
-CDC là lớp **quan sát/đồng bộ**, không thay database constraints và concurrency protocol.
+CDC is an **observation/synchronization** layer, not a replacement for database constraints and concurrency protocols.
 
-## 63. After-commit hook khác durable delivery
+## 63. After-Commit Hooks Are Not Durable Delivery
 
-Một Spring hook:
+A Spring hook:
 
 ```java
 @TransactionalEventListener(
@@ -1364,15 +1364,15 @@ Một Spring hook:
 void onOrderPaid(OrderPaid event) { ... }
 ```
 
-có thể giúp side effect không chạy trước commit, nhưng process crash sau commit trước publish vẫn có thể làm mất event.
+prevents side effects from running before commit, yet a process crash after commit and before publishing can still lose the event.
 
-Với yêu cầu recovery/delivery bền vững, outbox hoặc cơ chế tương đương phù hợp hơn.
+When durable recovery/delivery is required, an outbox or equivalent mechanism is more appropriate.
 
 ---
 
-## 64. Migration/backfill phải tuân version policy
+## 64. Migrations and Backfills Must Respect Version Policy
 
-Một migration:
+A migration:
 
 ```sql
 UPDATE purchase_orders
@@ -1380,34 +1380,34 @@ SET status = 'CANCELLED'
 WHERE status = 'LEGACY_PENDING';
 ```
 
-có thể bỏ:
+can omit:
 
 - Version increment.
-- updated_at.
+- `updated_at`.
 - Audit metadata.
 - Cache invalidation.
-- Outbox/domain event.
+- Outbox/domain events.
 - Tenant or state-specific conditions.
 - Coordination with active JPA transactions.
 
-Dù script chỉ chạy một lần, nó vẫn có thể làm lost updates hoặc khiến app cũ không hiểu state mới.
+Even a one-off script can cause lost updates or cause older app versions to misinterpret new state.
 
-## 65. Expand–migrate–contract
+## 65. Expand–Migrate–Contract
 
-Quy trình cơ bản khi ứng dụng cũ/mới cùng chạy:
+Standard workflow when old and new application versions run concurrently:
 
-1. **Expand:** thêm schema tương thích ngược.
-2. Deploy readers hiểu trạng thái/cột mới.
-3. Backfill/migrate dữ liệu theo transaction/version policy.
-4. Verify constraints, row counts, caches và events.
-5. Chuyển mọi writers sang contract mới.
-6. **Contract:** xóa schema/logic legacy sau khi không còn writer cũ.
+1. **Expand:** add backward-compatible schema.
+2. Deploy readers that understand new states/columns.
+3. Backfill/migrate data according to transaction/version policy.
+4. Verify constraints, row counts, caches, and events.
+5. Switch all writers to the new contract.
+6. **Contract:** drop legacy schema/logic once no old writers remain.
 
-Không triển khai một NOT NULL column bắt buộc ngay khi app cũ chưa thể ghi nó, trừ khi có default/migration phù hợp.
+Do not deploy a mandatory NOT NULL column immediately while older app instances cannot populate it yet, unless an appropriate default/migration handles it.
 
-## 66. Backfill có cần tăng version không?
+## 66. Does a Backfill Need to Bump Version?
 
-Nếu backfill thay business fields mà managed JPA writers có thể đọc/ghi, **thường phải tăng version** để giữ optimistic concurrency.
+If a backfill mutates business fields that managed JPA writers read and modify, it **usually must bump version** to preserve optimistic concurrency.
 
 ```sql
 UPDATE purchase_orders
@@ -1418,29 +1418,29 @@ WHERE id = :id
   AND tenant_id = :tenant;
 ```
 
-Nhưng không blindly bump version hàng triệu rows nếu migration chỉ thay internal metadata không thuộc concurrency contract hoặc DB trigger đã quản lý version.
+Do not blindly bump versions across millions of rows if the migration only touches internal metadata outside the concurrency contract or if a DB trigger already manages version.
 
-Cần đánh giá scope changes, deployment timing và client ETag conflicts.
+Evaluate change scope, deployment timing, and client ETag conflicts.
 
-## 67. Đừng disable constraints không kiểm soát
+## 67. Do Not Disable Constraints Uncontrolled
 
-Batch import đôi khi muốn tạm tắt constraint/index để tăng tốc. Nếu bắt buộc:
+Batch imports sometimes want to temporarily disable constraints/indexes for speed. If unavoidable:
 
-- Có maintenance plan và giới hạn quyền.
-- Backup/rollback strategy.
-- Stage và validate dữ liệu trước.
-- Re-enable **và validate existing rows**.
-- Kiểm tra duplicates/FK/corrupt records.
-- Ghi job ID, row count, checksum, schema version.
-- Chạy reconciliation sau deploy.
+- Have a maintenance plan and restricted privileges.
+- Have a backup/rollback strategy.
+- Stage and validate data beforehand.
+- Re-enable **and validate existing rows**.
+- Check for duplicates/FK/corrupt records.
+- Record job ID, row count, checksum, and schema version.
+- Run reconciliation after deployment.
 
-Bật lại constraint mà không validate rows có sẵn không luôn chứng minh dữ liệu đã đúng.
+Re-enabling a constraint without validating existing rows does not prove existing data is valid.
 
 ---
 
-## 68. Reconciliation: phát hiện dữ liệu vi phạm
+## 68. Reconciliation: Detecting Violating Data
 
-Những query kiểm tra có thể chạy như safety net:
+Check queries that can serve as a safety net:
 
 ```sql
 SELECT id, stock
@@ -1456,13 +1456,13 @@ FROM purchase_orders
 WHERE updated_at IS NULL;
 ```
 
-Nếu DB CHECK/NOT NULL đang enforce đúng, các anomalies này thường không thể được tạo qua normal writes; nhưng vẫn hữu ích để phát hiện legacy data, broken migrations hoặc constraints từng bị tắt.
+If DB CHECK/NOT NULL constraints are enforced properly, these anomalies generally cannot arise via normal writes; they remain useful for catching legacy data, broken migrations, or previously disabled constraints.
 
-Không dùng reconciliation thay database enforcement.
+Never use reconciliation as a substitute for database enforcement.
 
-## 69. Đối soát nhiều bảng
+## 69. Multi-Table Reconciliation
 
-Giả sử Order.total phải bằng tổng Lines:
+Suppose `Order.total` must equal the sum of Lines:
 
 ```sql
 SELECT o.id, o.total_amount,
@@ -1474,36 +1474,36 @@ HAVING o.total_amount <>
        SUM(l.unit_price * l.quantity);
 ```
 
-Các cột minh họa cần tồn tại trong schema thực. Production phải xét:
+These illustrative columns must exist in the actual schema. Production reconciliation must account for:
 
-- Orders không có Lines.
+- Orders without Lines.
 - Discounts, taxes, shipping.
 - NULL semantics.
 - Decimal precision/rounding.
-- Snapshot consistency khi đang có concurrent writes.
+- Snapshot consistency during concurrent writes.
 
-Reconciliation phát hiện mismatch đã xảy ra; để ngăn cần invariant được enforce ở đúng transaction/DB boundary.
+Reconciliation catches mismatches after the fact; prevention requires enforcing invariants at the right transaction/DB boundary.
 
-## 70. Không tự sửa lệch bừa
+## 70. Do Not Blindly Auto-Repair Drift
 
-Khi phát hiện total mismatch, không nên luôn ghi đè total bằng SUM(Lines) mà chưa biết source of truth.
+When a total mismatch appears, do not automatically overwrite total with `SUM(Lines)` without knowing the true source of truth.
 
-Quy trình repair tốt:
+Good repair workflow:
 
-1. Phân loại anomaly.
-2. Xác định authoritative source.
-3. Chụp snapshot nhất quán.
-4. Dry-run và review.
-5. Ghi corrective SQL với version/tenant/audit.
+1. Classify the anomaly.
+2. Identify the authoritative source.
+3. Take a consistent snapshot.
+4. Dry-run and review.
+5. Apply corrective SQL with version/tenant/audit.
 6. Transaction/idempotency/rollback.
-7. Cache invalidation/outbox nếu cần.
-8. Verify lại.
+7. Cache invalidation/outbox if needed.
+8. Re-verify.
 
-Bản thân repair job cũng là một external writer phải tuân correctness contract.
+The repair job itself is an external writer that must obey the correctness contract.
 
-## 71. Observability external writes
+## 71. Observability for External Writes
 
-Một audit/log record có thể chứa:
+An audit/log record can include:
 
 ```json
 {
@@ -1516,9 +1516,9 @@ Một audit/log record có thể chứa:
 }
 ```
 
-Đừng log toàn bộ PII hoặc SQL bind values nhạy cảm.
+Never log full PII or sensitive SQL bind values.
 
-Metrics hữu ích:
+Useful metrics:
 
 - Version mismatches.
 - Constraint violations.
@@ -1530,309 +1530,309 @@ Metrics hữu ích:
 - Reconciliation mismatches.
 - Transaction rollbacks.
 
-Affected row count không tự chứng minh một domain transition đã thành công đầy đủ.
+Affected row count alone does not prove a domain transition succeeded completely.
 
 ---
 
-## 72. Integration test: external update và L1
+## 72. Integration Test: External Update and L1
 
-Kịch bản:
+Scenario:
 
-1. Seed Order v7 và commit.
-2. EntityManager A load Order v7.
-3. JDBC transaction B UPDATE note + version, commit.
-4. A giữ Java object state cũ.
-5. A gọi `find()` lần nữa trong cùng context; quan sát identity map.
-6. A dùng `refresh()` trong isolation thích hợp hoặc mở context mới để load v8.
-7. Nếu A sửa old entity rồi flush, kiểm optimistic conflict.
-8. Cleanup rollback/clear, không tái sử dụng transaction lỗi.
+1. Seed Order v7 and commit.
+2. EntityManager A loads Order v7.
+3. JDBC transaction B executes UPDATE on note + version, commits.
+4. A still holds stale Java object state.
+5. A calls `find()` again in the same context; observe identity map behavior.
+6. A calls `refresh()` under appropriate isolation or opens a new context to load v8.
+7. If A modifies the old entity and flushes, check for optimistic conflict.
+8. Clean up via rollback/clear; never reuse a failed transaction.
 
-Hai EntityManagers hoặc JDBC connections độc lập giúp test gần thực tế.
+Two independent EntityManagers or JDBC connections make tests realistic.
 
-## 73. Test writer bỏ version
+## 73. Testing a Writer That Omits Version
 
-Test tiêu cực:
+Negative test:
 
 ```text
-A load Order v7
-B UPDATE note không tăng version
-B commit
-A UPDATE WHERE version=7
+A loads Order v7
+B executes UPDATE on note without bumping version
+B commits
+A executes UPDATE WHERE version=7
 ```
 
-Có thể không bị optimistic conflict. Test chứng minh vì sao external writer cần version bump.
+It may succeed without an optimistic conflict. This proves why the external writer needs a version bump.
 
-Sau khi sửa writer B để tăng version, test lại kỳ vọng A bị stale conflict.
+After fixing writer B to increment version, re-test expecting A to encounter a stale conflict.
 
-## 74. Test bulk DML bypass lifecycle
+## 74. Testing Bulk DML Bypassing Lifecycle
 
-So sánh:
+Compare:
 
-- A: managed entity update rồi flush.
+- A: managed entity update then flush.
 - B: JPQL bulk UPDATE.
 - C: native SQL/JDBC UPDATE.
 
-Đánh giá:
+Evaluate:
 
 - Callbacks/Bean Validation.
-- updatedAt và version.
-- Persistence context stale.
+- `updatedAt` and version.
+- Persistence context staleness.
 - DB constraints.
 - Cache invalidation.
 - Domain/audit events.
 
-Không chỉ test data value cuối cùng; còn test những metadata và invariants phải được giữ như nhau.
+Test not only final data values, but also metadata and invariants that must stay consistent.
 
-## 75. Test CAS concurrency
+## 75. Testing CAS Concurrency
 
-Hai transactions dùng cùng expectedVersion:
+Two transactions using the same `expectedVersion`:
 
 ```text
 A UPDATE ... WHERE version=7
 B UPDATE ... WHERE version=7
 ```
 
-Kỳ vọng chỉ một operation đáp ứng precondition.
+Expect only one operation to satisfy the precondition.
 
-Dùng `CountDownLatch`/barriers và timeout để điều phối, không dựa hoàn toàn vào `Thread.sleep()`. Nếu một transaction fail, rollback và chỉ retry trong transaction mới theo domain policy.
+Use `CountDownLatch`/barriers and timeouts to coordinate rather than relying on `Thread.sleep()`. If a transaction fails, roll back and retry only in a fresh transaction per domain policy.
 
-## 76. Test DB constraints thật
+## 76. Testing Real DB Constraints
 
-Entity có `@NotNull`/`@Size`; viết test JDBC bỏ qua JPA và thử insert/update giá trị không hợp lệ.
+An entity has `@NotNull`/`@Size`; write a JDBC test bypassing JPA and attempt to insert/update invalid values.
 
-Xác minh DB thực sự có NOT NULL/CHECK/UNIQUE/FK phù hợp. Đừng dùng in-memory DB thay cho database đích nếu constraint/trigger/isolation semantics khác nhau.
+Verify the DB actually enforces NOT NULL/CHECK/UNIQUE/FK. Do not substitute an in-memory DB for the target database if constraint/trigger/isolation semantics differ.
 
-## 77. Test trigger/version/generated values
+## 77. Testing Triggers, Versions, and Generated Values
 
-Kịch bản:
+Scenario:
 
 1. Managed JPA UPDATE.
-2. Read DB authoritative state.
-3. Kiểm version increment đúng một lần.
-4. Kiểm generated timestamp đúng precision/timezone.
-5. JDBC UPDATE cùng bảng.
-6. Kiểm trigger/provider không double increment.
-7. Kiểm Java managed state sau flush/refresh theo mapping.
-8. Kiểm cache invalidation.
+2. Read authoritative DB state.
+3. Verify version incremented exactly once.
+4. Verify generated timestamp precision/timezone.
+5. JDBC UPDATE on the same table.
+6. Verify trigger/provider did not double-increment.
+7. Check Java managed state after flush/refresh per mapping.
+8. Check cache invalidation.
 
-## 78. Test cache và nhiều nodes
+## 78. Testing Cache Across Multiple Nodes
 
-Node A có cached Order v7. B external update lên v8.
+Node A caches Order v7. External writer B updates to v8.
 
-Xác minh:
+Verify:
 
-- Cache invalidation đến mọi nodes hoặc TTL policy đúng.
-- Query cache không còn trả IDs sai.
-- Redis/application cache được cập nhật theo transaction policy.
-- Reader critical path có thể bypass cache.
-- CDC/outbox event bị duplicate/delay vẫn xử lý đúng.
+- Cache invalidation reaches all nodes or TTL policy behaves properly.
+- Query cache no longer returns stale IDs.
+- Redis/application cache updates per transaction policy.
+- Critical read paths can bypass cache.
+- Duplicate/delayed CDC/outbox events are still handled cleanly.
 
-## 79. Test tenant và security
+## 79. Testing Tenant Isolation and Security
 
-Direct SQL integration tests phải kiểm:
+Direct SQL integration tests should check:
 
-- Tenant từ trusted identity.
-- SQL binding, không string concatenate input.
-- Wrong tenant không sửa row.
-- DB roles/RLS nếu có.
-- Không lộ resource qua error mapping affectedRows=0.
-- Batch credentials không có quyền vượt scope không cần thiết.
+- Tenant comes from trusted identity.
+- SQL parameter binding, no string concatenation of input.
+- Wrong tenant cannot modify the row.
+- DB roles/RLS if used.
+- Error mapping for `affectedRows=0` does not leak resource existence.
+- Batch credentials have no unnecessary privileges outside scope.
 
-## 80. Test migrations và repairs
+## 80. Testing Migrations and Repairs
 
-Migration/backfill test gồm:
+Migration/backfill tests cover:
 
-- Schema compatibility với app cũ/mới.
-- Data precision và enum mapping.
-- Version policy với concurrent JPA writes.
-- Rows counts/checksums và constraints.
+- Schema compatibility with old and new app versions.
+- Data precision and enum mapping.
+- Version policy under concurrent JPA writes.
+- Row counts/checksums and constraints.
 - Cache invalidation.
-- Audit/outbox nếu required.
+- Audit/outbox if required.
 - Retry/idempotency.
-- Verify/reconciliation sau chạy.
+- Post-run verification/reconciliation.
 
 ---
 
-## 81. Bảng lỗi thường gặp
+## 81. Common Failure Matrix
 
-| Hiện tượng | Nguyên nhân | Hướng xử lý |
+| Symptom | Cause | Resolution |
 |---|---|---|
-| SQL đã commit mà entity còn cũ | Persistence context L1 | Refresh/context mới, xét isolation |
-| find() lần nữa vẫn cũ | Identity map | Không dùng find thay refresh |
-| Clear làm mất edits | Pending changes chưa flush | Flush khi phù hợp hoặc transaction khác |
-| Refresh làm mất draft | Refresh overwrites state | Có chủ đích rollback/merge |
-| L2 evict mà cùng EntityManager vẫn cũ | L1 không bị evict | Transaction boundary/refresh |
-| Query cache vẫn liệt kê row cũ | Query-result cache chưa invalidation | Provider strategy/disable |
-| Redis trả state trước commit | Evict quá sớm | Post-commit invalidation/outbox |
-| JDBC UPDATE không chạy listener | Bypass managed lifecycle | Audit/service/DB policy |
-| Bulk JPQL không tăng version | Bypass provider version mgmt | SQL increment/CAS |
-| JPA ghi đè external changes | External writer không bump version | Same version contract |
-| Version tăng hai lần | Trigger + ORM cùng increment | One owner/version strategy |
-| @NotNull không ngăn JDBC NULL | Bean Validation không chạy | DB NOT NULL |
-| @Column(nullable=false) nhưng NULL vẫn lưu | Physical schema khác code | Migration/schema check |
-| Stock âm | Read-then-write race | Atomic UPDATE, lock, CHECK |
-| CANCELLED → PAID | Domain transition bị bypass | Conditional UPDATE/service/trigger |
-| Enum không deserialize từ DB | Writer ghi giá trị không hợp lệ | CHECK/reference table |
-| Trigger updatedAt mà Java object không đổi | Generated field chưa sync | Refresh/mapping |
-| Cùng request lại tạo payment | Thiếu idempotency | Unique key + gateway strategy |
-| Delete ngoài JPA nhưng cache còn row | Cache không invalidation | Invalidation/event/TTL |
-| Replica trả version cũ | Replication lag | Read primary/consistency token |
-| Tenant khác bị update | SQL không scope authorization | Tenant predicates + DB roles |
-| Soft delete không có PostRemove | Đây là UPDATE | Domain policy/timestamp/version |
-| External job không phát event | JPA callback không chạy | Outbox/CDC |
-| Event phát trước DB rollback | Publish trước commit | Outbox |
-| Migration tạo version conflicts hàng loạt | Không phối hợp deployment/client state | Migration contract |
-| Repair job sửa sai source of truth | Reconciliation policy thiếu | Dry-run/authoritative source |
-| Test local pass, production fail | Khác DB isolation/trigger/cache | Test DB mục tiêu |
+| SQL committed yet entity still stale | Persistence context L1 | Refresh/new context, consider isolation |
+| Second `find()` still stale | Identity map | Do not use `find` instead of `refresh` |
+| `clear` loses edits | Unflushed pending changes | Flush appropriately or separate tx |
+| `refresh` loses draft | Refresh overwrites state | Deliberately roll back/merge |
+| L2 evicted yet same EntityManager stale | L1 is not evicted | Transaction boundary/refresh |
+| Query cache still lists old row | Query-result cache uninvalidated | Provider strategy/disable |
+| Redis returns pre-commit state | Evicted too early | Post-commit invalidation/outbox |
+| JDBC UPDATE skips listener | Bypasses managed lifecycle | Audit/service/DB policy |
+| Bulk JPQL does not bump version | Bypasses provider version mgmt | SQL increment/CAS |
+| JPA overwrites external changes | External writer did not bump version | Shared version contract |
+| Version increments twice | Both trigger and ORM increment | Single owner/version strategy |
+| `@NotNull` fails to block JDBC NULL | Bean Validation did not run | DB NOT NULL |
+| `@Column(nullable=false)` yet NULL stored | Physical schema differs from code | Migration/schema check |
+| Negative stock | Read-then-write race | Atomic UPDATE, lock, CHECK |
+| `CANCELLED → PAID` | Domain transition bypassed | Conditional UPDATE/service/trigger |
+| Enum fails to deserialize from DB | Writer stored invalid value | CHECK/reference table |
+| Trigger sets `updatedAt`, Java object unchanged | Generated field unsynced | Refresh/mapping |
+| Duplicate request creates another payment | Missing idempotency | Unique key + gateway strategy |
+| External delete leaves cached row | Cache not invalidated | Invalidation/event/TTL |
+| Replica returns old version | Replication lag | Read primary/consistency token |
+| Another tenant updated | SQL lacks authorization scope | Tenant predicates + DB roles |
+| Soft delete skips PostRemove | It is an UPDATE | Domain policy/timestamp/version |
+| External job emits no event | JPA callbacks do not run | Outbox/CDC |
+| Event emitted before DB rollback | Published pre-commit | Outbox |
+| Migration causes mass version conflicts | Uncoordinated deployment/client state | Migration contract |
+| Repair job picks wrong source of truth | Missing reconciliation policy | Dry-run/authoritative source |
+| Local test passes, production fails | Different DB isolation/triggers/cache | Test on target DB |
 
-## 82. Bài tập 1: find() sau JDBC update
+## 82. Exercise 1: `find()` After JDBC Update
 
-A load Order v7. B commit Order v8. A gọi find lại cùng EntityManager.
+A loads Order v7. B commits Order v8. A calls `find()` again in the same EntityManager.
 
-**Đáp án:** Không chắc lấy v8; có thể trả same managed instance. Dùng refresh/context mới đúng lúc và xét transaction visibility.
+**Answer:** Not guaranteed to fetch v8; it may return the same managed instance. Use `refresh` or a fresh context at the right time and account for transaction visibility.
 
-## 83. Bài tập 2: external SQL không bump version
+## 83. Exercise 2: External SQL Fails to Bump Version
 
-B UPDATE note nhưng giữ version 7. A cũng đang giữ Order v7.
+B updates `note` yet leaves version at 7. A also holds Order v7.
 
-**Đáp án:** JPA có thể không phát hiện B đã thay, vì WHERE version=7 vẫn khớp. Phải bump version atomically hoặc dùng concurrency strategy khác được thống nhất.
+**Answer:** JPA may fail to detect B's edit because `WHERE version=7` still matches. Version must be bumped atomically or another agreed concurrency strategy must be used.
 
-## 84. Bài tập 3: Bean Validation
+## 84. Exercise 3: Bean Validation
 
-JPA entity có `@NotNull` nhưng DB cho phép NULL, batch writer ghi NULL.
+JPA entity has `@NotNull` while the DB allows NULL, and a batch writer inserts NULL.
 
-**Đáp án:** JDBC không tự gọi Bean Validation. DB NOT NULL/constraints là lớp bảo vệ chung.
+**Answer:** JDBC does not invoke Bean Validation. DB NOT NULL/constraints provide the shared defense.
 
-## 85. Bài tập 4: CAS zero rows
+## 85. Exercise 4: CAS Zero Rows
 
-SQL UPDATE WHERE id, tenant, status, version trả 0 rows.
+`UPDATE ... WHERE id, tenant, status, version` returns 0 rows.
 
-**Đáp án:** Không kết luận ngay stale version; cũng có thể wrong tenant, no row, invalid status. Error classification phải bảo vệ thông tin và đúng contract.
+**Answer:** Do not immediately conclude stale version; it could also be wrong tenant, missing row, or invalid status. Error classification must avoid leaking info and match contract.
 
-## 86. Bài tập 5: @Modifying
+## 86. Exercise 5: `@Modifying`
 
-Spring Data `@Modifying(clearAutomatically=true)` có tự chạy @PreUpdate và tăng @Version không?
+Does Spring Data `@Modifying(clearAutomatically=true)` run `@PreUpdate` and increment `@Version` automatically?
 
-**Đáp án:** Không; chỉ hỗ trợ management của persistence context quanh modifying query, không biến bulk thành managed update.
+**Answer:** No; it only helps manage the persistence context around a modifying query and does not turn bulk DML into a managed update.
 
-## 87. Bài tập 6: trigger double version
+## 87. Exercise 6: Trigger Double Version
 
-JPA update đã set version=8, trigger lại làm version=9.
+JPA update sets `version=8`, and a trigger bumps it to `version=9`.
 
-**Đáp án:** Version generator đang không đồng bộ. Cần một owner và provider mapping tương thích.
+**Answer:** Version generation is out of sync. Designate one owner and a compatible provider mapping.
 
-## 88. Bài tập 7: cache L2
+## 88. Exercise 7: L2 Cache
 
-External SQL commit, app evict L2, nhưng một transaction A vẫn giữ entity cũ.
+External SQL commits, the app evicts L2, yet transaction A still holds the stale entity.
 
-**Đáp án:** Evict L2 không làm mới L1. Giải quyết ở persistence context/transaction boundary, và giữ optimistic version check.
+**Answer:** Evicting L2 does not refresh L1. Address at persistence context / transaction boundaries and retain optimistic version checks.
 
-## 89. Bài tập 8: read replica
+## 89. Exercise 8: Read Replica
 
-EntityManager mới, không cache, nhưng đọc vẫn cũ.
+New EntityManager, no cache, yet reads are still stale.
 
-**Đáp án:** Có thể do replication lag hoặc transaction snapshot. Cần consistency policy/primary read khi critical.
+**Answer:** Possibly replication lag or transaction snapshot. Use a consistency policy / primary read for critical paths.
 
-## 90. Bài tập 9: migration
+## 90. Exercise 9: Migration
 
-Script đổi 100.000 rows nhưng bỏ version/audit/cache invalidation.
+A script updates 100,000 rows while skipping version/audit/cache invalidation.
 
-**Đáp án:** Dễ gây lost updates, stale reads và event omission. Migration phải tuân write contract, phối hợp deployment và có verification/reconciliation.
+**Answer:** Risks lost updates, stale reads, and missing events. Migrations must follow the write contract, coordinate deployment, and include verification/reconciliation.
 
-## 91. Bài tập 10: repair
+## 91. Exercise 10: Repair
 
-Reconciliation thấy Order.total khác SUM(Lines).
+Reconciliation finds `Order.total` differs from `SUM(Lines)`.
 
-**Đáp án:** Không tự sửa ngay nếu chưa xác định authoritative total và các adjustments. Dùng dry-run, transaction, version, audit, cache invalidation và verify.
+**Answer:** Do not repair immediately without verifying the authoritative total and adjustments. Use dry-run, transaction, version, audit, cache invalidation, and re-verification.
 
 ---
 
-## 92. Checklist thực hành
+## 92. Practical Checklist
 
-**Trước khi cho một writer mới UPDATE database:**
+**Before allowing a new writer to UPDATE the database:**
 
-- Xác định owner của bảng và toàn bộ các writer hiện có.
-- Xác định invariants có thể enforce ở DB.
-- Kiểm tra @Version, timestamps, triggers và ownership.
-- Chọn CAS/locking/isolation phù hợp.
-- Xác định tenant/authorization và DB role.
-- Kiểm tra physical constraints trên production schema.
-- Định nghĩa cache invalidation và consistency requirement.
-- Thiết kế audit/outbox/CDC nếu cần.
-- Xác định transaction/rollback/idempotency và retries.
+- Identify the table owner and all existing writers.
+- Identify invariants enforceable at the DB level.
+- Check `@Version`, timestamps, triggers, and ownership.
+- Choose appropriate CAS/locking/isolation.
+- Define tenant/authorization checks and DB roles.
+- Inspect physical constraints in the production schema.
+- Define cache invalidation and consistency requirements.
+- Design audit/outbox/CDC if needed.
+- Specify transaction/rollback/idempotency/retry rules.
 
-**Khi thực hiện direct DML:**
+**When executing direct DML:**
 
 - Bind SQL parameters.
-- Có WHERE đúng resource/tenant/state/version.
-- Increment version trong cùng UPDATE khi state được version bảo vệ thay đổi.
-- Duy trì timestamps/audit theo policy.
-- Kiểm tra affected rows và phân loại đúng lỗi.
-- Không phát external events trước commit.
-- Không tắt constraints khi không có validation plan.
-- Tránh trộn managed state và bulk DML mà chưa flush/clear theo thiết kế.
+- Include `WHERE` with resource/tenant/state/version as needed.
+- Increment version in the same UPDATE when version-protected state changes.
+- Maintain timestamps/audit per policy.
+- Check affected row counts and classify errors accurately.
+- Never emit external events before commit.
+- Never disable constraints without a validation plan.
+- Avoid mixing managed state and bulk DML without intentional flush/clear handling.
 
-**Sau khi commit:**
+**After commit:**
 
-- Refresh/clear/reload những managed entities bị stale theo nhu cầu.
-- Invalidate L2/query/app caches khi policy yêu cầu.
-- Đồng bộ DB-generated values.
-- Xử lý outbox/CDC và duplicate events.
-- Đo anomalies/conflicts/latency.
-- Chạy reconciliation và repair khi cần.
+- Refresh/clear/reload stale managed entities as needed.
+- Invalidate L2/query/app caches when policy requires.
+- Synchronize DB-generated values.
+- Process outbox/CDC and duplicate events.
+- Measure anomalies/conflicts/latency.
+- Run reconciliation and repairs when needed.
 
-**Kiểm thử bắt buộc theo use case:**
+**Mandatory testing per use case:**
 
-- Hai writers JPA/JDBC cùng row.
-- Bump version vs không bump.
-- Schema constraints dù Bean Validation bị bypass.
+- Two JPA/JDBC writers on the same row.
+- Version bump vs missing bump.
+- Schema constraints when Bean Validation is bypassed.
 - Trigger/provider version coordination.
-- Bulk/native không chạy callback.
-- L1/L2/query cache và multi-node.
-- Transaction isolation/replica lag.
-- Tenant cross-access.
+- Bulk/native skipping callbacks.
+- L1/L2/query cache and multi-node behavior.
+- Transaction isolation / replica lag.
+- Cross-tenant access attempts.
 - Migration/rollback/repair.
 - Crash/retry/idempotency/outbox.
 
-## 93. Sơ đồ quyết định
+## 93. Decision Flowchart
 
 ```mermaid
 flowchart TD
-    A[Writer muốn sửa database] --> B{Managed JPA entity lifecycle?}
-    B -->|Có| C[Domain method + provider @Version]
-    B -->|Không| D[Direct SQL write contract]
+    A[Writer wants to modify database] --> B{Managed JPA entity lifecycle?}
+    B -->|Yes| C[Domain method + provider @Version]
+    B -->|No| D[Direct SQL write contract]
     D --> E[Business WHERE + tenant + CAS/version]
     C --> F[DB constraints]
     E --> F
     F --> G[Transaction COMMIT/ROLLBACK]
-    G --> H{Có stale JPA context/cache?}
-    H -->|Có| I[Refresh/clear + eviction policy]
-    H -->|Không| J[Đọc theo consistency policy]
+    G --> H{Stale JPA context/cache?}
+    H -->|Yes| I[Refresh/clear + eviction policy]
+    H -->|No| J[Read per consistency policy]
     I --> K{Audit/events/projections?}
     J --> K
-    K -->|Có| L[Transactional outbox / CDC]
-    K -->|Không| M[Metrics + reconciliation]
+    K -->|Yes| L[Transactional outbox / CDC]
+    K -->|No| M[Metrics + reconciliation]
     L --> M
-    M --> N[Integration tests trên DB thật]
+    M --> N[Integration tests on real DB]
 ```
 
-## 94. Tổng kết
+## 94. Summary
 
-Dữ liệu được cập nhật ngoài JPA **không nhất thiết là sai**, nhưng các lớp bảo vệ mặc định của managed entity lifecycle **không còn tự áp dụng**.
+Data updated outside JPA **is not inherently wrong**, yet the default protections of the managed entity lifecycle **no longer apply automatically**.
 
-Những điểm cần nhớ:
+Key points to remember:
 
-1. **Bulk JPQL, CriteriaUpdate, native SQL, JDBC, triggers và migrations có semantics khác managed entity writes.**
-2. **Persistence context có thể giữ state cũ**; repeated `find()` không là refresh. `refresh()`/`clear()` có rủi ro mất pending changes.
-3. **L1, L2, query cache, Redis và replica lag là những nguồn stale data khác nhau**, cần chính sách riêng.
-4. **@Version chỉ chống lost updates khi mọi writer tuân version policy.** External SQL phải bump/check version atomically khi phù hợp.
-5. **Bean Validation và JPA callbacks không chạy trên mọi SQL writers**, nên database constraints là tuyến phòng thủ quan trọng.
-6. **CHECK/UNIQUE/FK/NOT NULL không diễn đạt mọi business invariant**, nhất là state transitions và multi-row concurrency; cần domain/DB transaction protocol.
-7. **Triggers/generated columns phải được đồng bộ với provider**, tránh double increment và timestamps không khớp.
-8. **Mỗi direct SQL operation phải scope theo tenant/authorization** và dùng least-privilege DB roles.
-9. **Events/audit phải phản ánh committed state**, không dựa vào `@PostUpdate` hoặc publish trước commit; outbox/CDC giúp đồng bộ.
-10. **Migrations/backfills/repair jobs cũng là writers**, phải có version, cache, audit, rollback và verification plan.
-11. **Reconciliation chỉ phát hiện/sửa lệch sau đó**, không thay atomic constraints ở write time.
-12. **Integration tests trên database thật là cần thiết** cho concurrency, cache, triggers, transaction isolation và external write paths.
+1. **Bulk JPQL, CriteriaUpdate, native SQL, JDBC, triggers, and migrations have different semantics from managed entity writes.**
+2. **Persistence context can hold stale state**; repeated `find()` is not refresh. `refresh()`/`clear()` risk discarding pending changes.
+3. **L1, L2, query cache, Redis, and replica lag are distinct sources of stale data**, each requiring its own policy.
+4. **`@Version` prevents lost updates only when all writers follow the version policy.** External SQL must bump/check version atomically when applicable.
+5. **Bean Validation and JPA callbacks do not run across all SQL writers**, making database constraints an essential defense.
+6. **CHECK/UNIQUE/FK/NOT NULL cannot express every business invariant**, especially state transitions and multi-row concurrency; domain/DB transaction protocols are required.
+7. **Triggers/generated columns must be coordinated with the provider**, avoiding double increments and mismatched timestamps.
+8. **Every direct SQL operation must be scoped by tenant/authorization** and run under least-privilege DB roles.
+9. **Events/audit must reflect committed state**, not `@PostUpdate` or pre-commit publishes; outbox/CDC enables reliable synchronization.
+10. **Migrations/backfills/repair jobs are also writers**, requiring version, cache, audit, rollback, and verification plans.
+11. **Reconciliation detects/repairs drift afterward**; it does not replace atomic write-time constraints.
+12. **Integration tests against a real database are essential** for concurrency, caches, triggers, transaction isolation, and external write paths.
 
-Một hệ thống JPA bền vững không cần cấm mọi cập nhật trực tiếp bằng SQL. Điều quan trọng là **mọi tác nhân được phép ghi cùng tuân một hợp đồng về dữ liệu hợp lệ, phiên bản, tính nguyên tử, phân quyền, cache và khả năng khôi phục**. Khi hợp đồng đó rõ ràng và được kiểm chứng, dữ liệu vẫn có thể nhất quán dù được thay đổi từ batch jobs, JDBC, migration scripts hay những hệ thống không sử dụng JPA.
+A resilient JPA system does not have to forbid all direct SQL updates. What matters is that **every actor permitted to write adheres to a single contract for valid data, versioning, atomicity, authorization, caching, and recoverability**. When that contract is explicit and verified, data remains consistent even when changed by batch jobs, JDBC, migration scripts, or non-JPA systems.

@@ -1,41 +1,41 @@
-# Tái hiện lỗi bằng một flow nhỏ và chuỗi yêu cầu xác định
+# Reproducing Bugs with a Minimal Flow and Deterministic Request Sequence
 
-“Thỉnh thoảng quay lại bước trước thì mất dữ liệu” chưa phải một mô tả đủ để sửa lỗi. Cần biết execution nào đang chạy, request nào đã được gửi, event nào được nhận, dữ liệu có giá trị gì trước và sau transition, cùng điều kiện nào khiến lỗi xuất hiện.
+"Sometimes navigating back to the previous step loses data" is not an actionable bug report. You need to know which execution is running, which requests were sent, which events were received, what the data held before and after the transition, and under what exact conditions the failure occurs.
 
-Trong chương **Chẩn đoán lỗi** của module **SPRING_WEB_FLOW**, bài học này trình bày cách rút một lỗi trong hành trình web nhiều bước về flow nhỏ và chuỗi request có thể phát lại. Mục tiêu là xác định nguyên nhân trong state, event, transition, binding, scope hoặc tầng tích hợp Spring MVC bằng bằng chứng quan sát được.
+In the **Troubleshooting** chapter of the **SPRING_WEB_FLOW** module, this lesson shows how to distill a failure in a multi-step web journey into a minimal flow and a replayable sequence of requests. The goal is to isolate the root cause across states, events, transitions, binding, scopes, or the Spring MVC integration layer using observable evidence.
 
-Ví dụ xuyên suốt là dữ liệu tên người dùng biến mất khi bấm nút Quay lại từ màn hình xem trước. Các đoạn mã là bộ ví dụ để người học dựng trong dự án kiểm thử; chúng chưa phải kết quả chạy trên một ứng dụng cụ thể.
+The running example tracks a user's display name vanishing when clicking a Back button from the review screen. Code snippets are an example suite for learners to build in a test project; they are not reported runs against a specific production app.
 
-## 1. Viết lại triệu chứng thành một hợp đồng có thể kiểm tra
+## 1. Rewrite the Symptom as a Testable Contract
 
-Một báo cáo có ích cần mô tả đầu vào, chuỗi thao tác và điểm khác nhau giữa mong đợi với thực tế.
+A useful bug report states inputs, action sequence, and the exact divergence between expected and actual behavior.
 
-| Thành phần | Ví dụ cụ thể |
+| Element | Concrete Example |
 | --- | --- |
-| Trạng thái ban đầu | Session mới, chưa có execution của flow `repro` |
-| Dữ liệu thử | `displayName=Lan` |
-| Chuỗi thao tác | Mở flow → nhập tên → Next → Back |
-| Mong đợi | Quay về `details`, tên vẫn là `Lan` |
-| Hiện tượng cần tái hiện | Quay về `details`, tên trở thành chuỗi rỗng |
-| Điểm kiểm chứng trung gian | Tại `review`, tên vẫn là `Lan` |
-| Phạm vi | Bấm nút gửi event `back`, không phải nút Back của trình duyệt |
+| Initial state | Fresh session, no existing `repro` flow execution |
+| Test input | `displayName=Lan` |
+| Action sequence | Start flow → enter name → Next → Back |
+| Expected | Return to `details`, name is still `Lan` |
+| Failure to reproduce | Return to `details`, name becomes an empty string |
+| Intermediate checkpoint | At `review`, name is still `Lan` |
+| Scope | Clicking the form button emitting event `back`, not the browser Back button |
 
-Điểm kiểm chứng trung gian rất quan trọng. Nếu tên đã rỗng tại `review`, cần điều tra từ binding hoặc bước chuyển `details -> review`. Nếu tên còn đúng tại `review` rồi mất sau event `back`, phạm vi điều tra hẹp hơn nhiều.
+The intermediate checkpoint matters greatly. If the name is already blank at `review`, investigate binding or the `details -> review` transition. If the name is intact at `review` and disappears after the `back` event, the search space narrows sharply.
 
-Phân biệt rõ các thao tác có vẻ giống nhau trên giao diện:
+Clearly distinguish actions that look similar in the UI:
 
-- Nút Quay lại trong form có thể phát event và chạy transition mới.
-- Nút Back của trình duyệt có thể mở URL hoặc snapshot cũ.
-- Refresh có thể render lại view hoặc phát lại một request, tùy redirect và cách trình duyệt xử lý.
-- Mở URL không có execution key có thể bắt đầu một execution mới.
+- A form Back button fires an event and runs a new transition.
+- The browser Back button may reopen a cached URL or older snapshot.
+- Refreshing may re-render a view or replay a request depending on redirects and browser behavior.
+- Opening a URL without an execution key starts a fresh execution.
 
-Không gom cả bốn thành một bước “quay lại”. Chúng có thể đi qua những đường xử lý khác nhau.
+Never lump all four under a single "go back" step. Each can follow a completely different execution path.
 
-## 2. Chọn flow nhỏ nhất vẫn giữ được cơ chế gây lỗi
+## 2. Choose the Smallest Flow That Still Preserves the Failure Mechanism
 
-Một flow nhỏ phục vụ chẩn đoán cần giữ nguyên **điều kiện gây lỗi**, không chỉ giữ vài state có tên tương tự.
+A minimal diagnostic flow must preserve the **triggering condition**, not merely a few similarly named states.
 
-Với lỗi mất dữ liệu khi quay lại, có thể bắt đầu bằng:
+For data lost upon going back, start with:
 
 ```mermaid
 stateDiagram-v2
@@ -46,45 +46,45 @@ stateDiagram-v2
     done --> [*]
 ```
 
-Những gì giữ lại trong ví dụ:
+What to preserve in this example:
 
-- Một model có thể được lưu trong execution.
-- Hai view-state và event `next`, `back`.
-- Binding của trường `displayName`.
-- Action bị nghi ngờ khi vào state.
-- Spring MVC/Web Flow thực, session và redirect giữa request.
+- A model persisted inside the execution.
+- Two `view-state` steps and the `next`, `back` events.
+- Binding of the `displayName` field.
+- The suspected action on state entry.
+- Real Spring MVC/Web Flow wiring, session, and redirects between requests.
 
-Những gì có thể tạm thay bằng thành phần đơn giản nếu lỗi vẫn còn:
+What can be temporarily simplified while the bug still reproduces:
 
-- JSP/template phức tạp bằng view văn bản.
-- Service tra cứu dữ liệu bằng stub trả kết quả cố định.
-- Model nhiều thuộc tính bằng DTO chỉ chứa trường liên quan.
-- Các nhánh điều hướng không đi qua trong kịch bản bằng một đường đi duy nhất.
+- Complex JSP/templates replaced with plain-text diagnostic views.
+- Data-lookup services replaced with deterministic stubs.
+- Multi-field models trimmed down to a DTO carrying only the relevant field.
+- Unvisited navigation branches collapsed into one direct path.
 
-Nếu lỗi biến mất sau khi bỏ một thành phần, hãy khôi phục thành phần đó và tiếp tục thu hẹp. Ví dụ, lỗi chỉ xuất hiện với validation thì phải giữ validator; lỗi chỉ xuất hiện với subflow thì phải giữ ranh giới input/output của subflow. Không loại bỏ cơ chế quan trọng rồi kết luận ứng dụng không có lỗi.
+If removing a piece makes the bug vanish, restore that piece and narrow elsewhere. For instance, if the failure happens only with validation, keep the validator; if it happens only across a subflow, keep the subflow input/output boundary. Never strip away the triggering mechanism and declare the app bug-free.
 
-## 3. Cố định các điều kiện có thể làm kết quả thay đổi
+## 3. Pin Down Conditions That Can Alter the Outcome
 
-Trước khi phát lại, ghi đủ thông tin để một người khác dựng được cùng điều kiện:
+Before replaying, record enough context for another engineer to recreate identical conditions:
 
-| Nhóm điều kiện | Thông tin cần cố định hoặc ghi nhận |
+| Condition Group | Details to Fix or Record |
 | --- | --- |
-| Runtime | Java, Spring Framework, Spring Web Flow, Servlet API tương thích |
-| Cấu hình | Profile, registry, executor, view resolver, redirect, giới hạn snapshot |
-| Phiên | Session mới hay cũ; cùng hay khác session giữa các request |
-| Người dùng | Principal, quyền và tenant nếu ảnh hưởng lỗi |
-| Đầu vào | Tên tham số, giá trị, content type, event, locale và encoding |
-| Dữ liệu ngoài | Fixture, bản nháp, phiên bản dữ liệu, kết quả service stub |
-| Thời gian | Clock, timeout và thời điểm hết hạn nếu lỗi liên quan thời gian |
-| Đồng thời | Số request, số node và thứ tự được điều khiển bằng barrier/latch |
+| Runtime | Compatible Java, Spring Framework, Spring Web Flow, and Servlet API versions |
+| Configuration | Active profile, registry, executor, view resolver, redirects, snapshot limits |
+| Session | Fresh or existing session; same or different session across requests |
+| User | Principal, roles, and tenant if relevant to the bug |
+| Inputs | Parameter names, values, content type, event, locale, and encoding |
+| External data | Fixtures, drafts, data versions, stubbed service responses |
+| Time | Clock, timeouts, and expiration timestamps if time-dependent |
+| Concurrency | Request count, node count, and ordering controlled via barriers/latches |
 
-Trong ví dụ chính, dùng dữ liệu giả `Lan`, một session mới, request không phải Ajax và các bước tuần tự. Không có database hoặc dịch vụ mạng, vì chúng không cần thiết để tái hiện việc action trong flow xóa dữ liệu.
+In the main example, use dummy input `Lan`, one fresh session, non-Ajax requests, and sequential steps. No database or network service is included because neither is needed to reproduce a flow action wiping data.
 
-Một chuỗi tuần tự xác định không chứng minh hành vi đồng thời. Nếu lỗi gốc là double-click hoặc race giữa hai tab, phải có biến thể kiểm thử điều khiển lịch cạnh tranh. Thay `sleep` bằng điểm đồng bộ rõ ràng khi cần buộc một request dừng trước một thao tác.
+A deterministic sequential sequence does not prove concurrent behavior. If the original bug involves double-clicks or a two-tab race, add a test variant controlling concurrent scheduling. Replace `sleep` with explicit synchronization points whenever one request must pause before an operation.
 
-## 4. Dựng model và flow có lỗi có chủ đích
+## 4. Build the Model and a Flow with an Intentional Bug
 
-Cấu trúc minh họa:
+Illustrative layout:
 
 ```text
 src/test/java/example/repro/
@@ -96,11 +96,11 @@ src/test/resources/flows/repro/
 └── repro.xml
 ```
 
-Các ví dụ Java sử dụng text block và record, phù hợp với Java 17 trở lên. Dự án cần các dependency Web Flow, Spring MVC, Spring Test, JUnit Jupiter và Servlet API tương thích với nhau. Đây là cấu trúc cho một bộ tái hiện độc lập, không phải yêu cầu sao chép toàn bộ ứng dụng production vào test.
+Java examples use text blocks and records, targeting Java 17+. The project needs mutually compatible Web Flow, Spring MVC, Spring Test, JUnit Jupiter, and Servlet API dependencies. This layout is for a standalone reproduction harness, not a suggestion to copy your entire production app into tests.
 
-### 4.1. DTO nhỏ, có getter/setter và hỗ trợ serialization
+### 4.1. Small DTO with Getters/Setters and Serialization Support
 
-Nội dung `Draft.java`:
+Contents of `Draft.java`:
 
 ```java
 package example.repro;
@@ -122,11 +122,11 @@ public class Draft implements Serializable {
 }
 ```
 
-Đối tượng không giữ service, request hoặc tài nguyên đang mở. Nhờ vậy, việc theo dõi một thuộc tính qua các request dễ hơn và không bị nhiễu bởi object graph lớn.
+This object holds no services, requests, or open resources. Tracking a single property across requests stays clean without noise from a large object graph.
 
-### 4.2. Flow hai bước với action xóa dữ liệu khi vào lại details
+### 4.2. Two-Step Flow with an Action Clearing Data on Re-Entering `details`
 
-Nội dung `flows/repro/repro.xml`:
+Contents of `flows/repro/repro.xml`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -144,7 +144,7 @@ Nội dung `flows/repro/repro.xml`:
         </binder>
 
         <on-entry>
-            <!-- Lỗi có chủ đích: xóa tên mỗi lần đi vào details. -->
+            <!-- Intentional bug: clears displayName every time details is entered. -->
             <set name="flowScope.draft.displayName" value="''"/>
         </on-entry>
 
@@ -160,25 +160,25 @@ Nội dung `flows/repro/repro.xml`:
 </flow>
 ```
 
-`draft` được tạo ở cấp flow. Trong ví dụ, dữ liệu không bị chuyển sang `requestScope`; nguồn gây mất tên là lệnh `set` trong `on-entry`.
+`draft` is declared at the flow level. In this example, data was not misplaced into `requestScope`; the culprit wiping the name is the `<set>` inside `on-entry`.
 
-`validate="false"` ở nhánh `next` giúp cô lập binding khỏi validation. Nhánh `back` không nhận dữ liệu chỉnh sửa nên tắt binding. Nếu lỗi gốc liên quan validation hoặc binding khi quay lại, phải giữ các cơ chế đó thay vì áp dụng nguyên cấu hình cô lập này.
+Setting `validate="false"` on `next` isolates binding from validation. `back` disables binding since it receives no edited fields. If your real bug involves validation or binding while navigating back, preserve those mechanisms rather than copying this isolation setup verbatim.
 
-Thứ tự các phần tử như `binder`, `on-entry` và `transition` cần tuân thủ schema XML của Web Flow. Xem [schema ngôn ngữ flow của Spring Web Flow](https://raw.githubusercontent.com/spring-projects/spring-webflow/main/spring-webflow/src/main/resources/org/springframework/webflow/engine/model/builder/xml/spring-webflow.xsd).
+Element ordering such as `binder`, `on-entry`, and `transition` must conform to Web Flow's XML schema. See the [Spring Web Flow language schema](https://raw.githubusercontent.com/spring-projects/spring-webflow/main/spring-webflow/src/main/resources/org/springframework/webflow/engine/model/builder/xml/spring-webflow.xsd).
 
-## 5. Giữ tích hợp MVC, thay phần render bằng view dễ quan sát
+## 5. Keep MVC Integration, Swap Rendering for an Observable Plain-Text View
 
-Thay JSP bằng một view trả ba dòng văn bản:
+Replace JSP with a view outputting three lines of text:
 
 ```text
 view=review
-execution=<key thực tế>
+execution=<actual-key>
 displayName=Lan
 ```
 
-View này giúp kiểm tra dữ liệu model đã đến tầng render mà không phụ thuộc HTML, JavaScript hoặc thư viện template. Nó chỉ dành cho bộ tái hiện với dữ liệu giả; không đưa execution key và dữ liệu form vào một trang chẩn đoán công khai.
+This view inspects the model reaching the render layer without HTML, JavaScript, or template engine noise. It is strictly for a reproduction harness using dummy data; never expose execution keys and form data on a public diagnostic page.
 
-Nội dung `ReproWebConfig.java`:
+Contents of `ReproWebConfig.java`:
 
 ```java
 package example.repro;
@@ -269,48 +269,48 @@ public class ReproWebConfig {
 }
 ```
 
-Các mối nối cần giữ đúng:
+Key wiring links to keep aligned:
 
-- Registry đăng ký XML dưới ID `repro`.
-- Handler mapping chọn flow theo đường dẫn tương ứng với ID đã đăng ký.
-- Adapter sử dụng executor đang giữ repository/execution của bộ tái hiện.
-- Builder services sử dụng MVC view factory và view resolver chẩn đoán.
+- The registry registers the XML under ID `repro`.
+- The handler mapping matches paths corresponding to the registered ID.
+- The adapter uses the executor holding the harness's repository/executions.
+- Builder services use the MVC view factory and diagnostic view resolver.
 
-Các API cấu hình được mô tả trong [FlowDefinitionRegistryBuilder](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/config/FlowDefinitionRegistryBuilder.html), [FlowBuilderServicesBuilder](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/config/FlowBuilderServicesBuilder.html) và [FlowHandlerMapping](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/mvc/servlet/FlowHandlerMapping.html).
+These configuration APIs are documented in [FlowDefinitionRegistryBuilder](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/config/FlowDefinitionRegistryBuilder.html), [FlowBuilderServicesBuilder](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/config/FlowBuilderServicesBuilder.html), and [FlowHandlerMapping](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/mvc/servlet/FlowHandlerMapping.html).
 
-`MvcViewFactoryCreator` hỗ trợ chuỗi `ViewResolver` và lựa chọn Spring BeanWrapper cho binding. Đây là cách giữ xử lý Web Flow nhưng thay cơ chế hiển thị bằng view tối giản. Xem [API MvcViewFactoryCreator](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/mvc/builder/MvcViewFactoryCreator.html). View trả văn bản vẫn thực hiện vai trò render model của [Spring MVC View](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/web/servlet/View.html).
+`MvcViewFactoryCreator` supports `ViewResolver` chains and Spring `BeanWrapper`-based binding. This preserves Web Flow processing while replacing rendering with minimal text views. See [MvcViewFactoryCreator API](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/mvc/builder/MvcViewFactoryCreator.html). The plain-text view still fulfills the model-rendering role of a [Spring MVC View](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/web/servlet/View.html).
 
-Cấu hình riêng này không nạp security filter, database hay mã JavaScript của ứng dụng. Chỉ dùng nó để thu hẹp một lỗi vẫn còn khi các thành phần đó không tham gia. Nếu triệu chứng là redirect đăng nhập, HTTP 403 hoặc lỗi trên giao diện thật, phải giữ thêm tầng liên quan trong biến thể tái hiện.
+This stripped-down config loads no security filters, databases, or application JavaScript. Use it only to narrow down bugs that still reproduce without those layers. If the symptom involves a login redirect, HTTP 403, or real UI behavior, keep the relevant layer in your reproduction variant.
 
-## 6. Đặc tả chuỗi request bằng biến, không chép cứng execution key
+## 6. Specify the Request Sequence with Variables, Never Hardcoded Execution Keys
 
-Với cấu hình redirect ở trên và một session mới `S`, chuỗi dự kiến là:
+With the redirect configuration above and a fresh session `S`, the expected sequence is:
 
-| Bước | Request | Dữ liệu gửi | Kết quả cần quan sát |
+| Step | Request | Payload / Context | Observation to Verify |
 | --- | --- | --- | --- |
-| R1 | `GET /repro` | Session `S`, chưa có execution | Redirect tới URL chứa key `K0` |
-| R2 | `GET` URL từ R1 | Vẫn session `S` | View `details`, tên rỗng, key thực tế của view |
-| R3 | `POST /repro` | Key của R2, `_eventId=next`, `displayName=Lan` | Redirect tới view tiếp theo |
-| R4 | `GET` URL từ R3 | Vẫn session `S` | View `review`, tên là `Lan`, key của view |
-| R5 | `POST /repro` | Key của R4, `_eventId=back` | Redirect về bước nhập |
-| R6 | `GET` URL từ R5 | Vẫn session `S` | View `details`; bản lỗi trả tên rỗng |
+| R1 | `GET /repro` | Session `S`, no execution yet | Redirect to URL containing key `K0` |
+| R2 | `GET` URL from R1 | Same session `S` | View `details`, empty name, current rendered key |
+| R3 | `POST /repro` | Key from R2, `_eventId=next`, `displayName=Lan` | Redirect to next view |
+| R4 | `GET` URL from R3 | Same session `S` | View `review`, name `Lan`, current key |
+| R5 | `POST /repro` | Key from R4, `_eventId=back` | Redirect back to input step |
+| R6 | `GET` URL from R5 | Same session `S` | View `details`; buggy flow prints empty name |
 
-`K0`, `K1` hay `K2` chỉ là ký hiệu để mô tả. Không kỳ vọng chuỗi key cụ thể hoặc số thứ tự snapshot cụ thể. Mỗi lần phát lại lấy URL và key từ response hiện tại.
+`K0`, `K1`, and `K2` are merely symbolic labels. Never assert specific key strings or snapshot numbers. On every replay, extract the URL and key dynamically from the preceding response.
 
-Hai tên tham số cần phân biệt:
+Distinguish two parameter names:
 
-- `execution`: trong cấu hình URL mặc định, xác định execution cần tiếp tục.
-- `_eventId`: xác định event gửi từ MVC view, chẳng hạn `next` hoặc `back`.
+- `execution`: under default URL handling, identifies which execution to resume.
+- `_eventId`: specifies the event sent from an MVC view, such as `next` or `back`.
 
-Web Flow cũng hỗ trợ kiểu tên nút như `_eventId_next`. Không cần gửi đồng thời hai kiểu trong cùng một request của bộ tái hiện. Nếu ứng dụng đã tùy biến URL handler hoặc tên event parameter, phải ghi nhận và dùng đúng cấu hình đó. Xem phần tích hợp MVC và phát event trong [Spring Web Flow Reference Guide](https://docs.spring.io/spring-webflow/docs/current/reference/).
+Web Flow also supports button parameter names like `_eventId_next`. You do not need to send both styles in one reproduction request. If your application customizes the URL handler or event parameter name, record and use that exact setup. See MVC integration and event signaling in the [Spring Web Flow Reference Guide](https://docs.spring.io/spring-webflow/docs/current/reference/).
 
-Một chuỗi request xác định phải giữ các quan hệ: cùng session, key của đúng bước, event đúng tên và payload đúng giá trị. Nó không cần tạo lại nguyên văn mọi giá trị token do server sinh.
+A deterministic request sequence preserves causal links: same session, key from the exact prior step, exact event name, and exact parameter payload. It does not need to reproduce server-generated tokens verbatim.
 
-## 7. Tự động phát lại bằng MockMvc
+## 7. Automate Replay with `MockMvc`
 
-Dùng `webAppContextSetup(...)` để đi qua context có cấu hình MVC/Web Flow. `standaloneSetup(...)` chỉ khởi tạo một controller không đủ để tự có handler mapping, adapter và executor ở ví dụ này. Xem [hướng dẫn cấu hình MockMvc](https://docs.spring.io/spring-framework/reference/testing/mockmvc/hamcrest/setup.html).
+Use `webAppContextSetup(...)` to run through the full MVC/Web Flow application context. `standaloneSetup(...)` initializes only a single controller and lacks the handler mapping, adapter, and executor needed here. See the [MockMvc Setup Guide](https://docs.spring.io/spring-framework/reference/testing/mockmvc/hamcrest/setup.html).
 
-Nội dung `ReproRequestSequenceTest.java`:
+Contents of `ReproRequestSequenceTest.java`:
 
 ```java
 package example.repro;
@@ -376,7 +376,7 @@ class ReproRequestSequenceTest {
 
         Rendered returned = renderRedirect(back, "details");
 
-        // Bản XML có lỗi dự kiến thất bại tại assertion này.
+        // The buggy XML is expected to fail on this assertion.
         assertEquals("Lan", returned.displayName());
     }
 
@@ -412,44 +412,44 @@ class ReproRequestSequenceTest {
 }
 ```
 
-Test giữ một `MockHttpSession` cho toàn bộ chuỗi và không hard-code execution key. View chẩn đoán nhận key từ model do tầng MVC của Web Flow cung cấp; có thể đối chiếu cách expose `flowExecutionKey` và `flowExecutionUrl` trong [mã nguồn AbstractMvcView](https://raw.githubusercontent.com/spring-projects/spring-webflow/main/spring-webflow/src/main/java/org/springframework/webflow/mvc/view/AbstractMvcView.java).
+The test reuses one `MockHttpSession` across the sequence and never hardcodes an execution key. The diagnostic view reads the key from the model exposed by Web Flow's MVC layer; see how `flowExecutionKey` and `flowExecutionUrl` are exposed in the [AbstractMvcView source](https://raw.githubusercontent.com/spring-projects/spring-webflow/main/spring-webflow/src/main/java/org/springframework/webflow/mvc/view/AbstractMvcView.java).
 
-Helper chỉ theo một redirect dự kiến, đồng thời kiểm tra đường dẫn đích vẫn là `/repro`. Một redirect bất ngờ sang trang đăng nhập hoặc một chuỗi redirect lặp phải làm test thất bại sớm; không theo mọi redirect đến khi tình cờ nhận HTTP 200.
+The helper follows one expected redirect and asserts the target path stays `/repro`. An unexpected redirect to a login page or a redirect loop must fail the test early; never blindly chase redirects until happening upon HTTP 200.
 
-Với XML lỗi, assertion cuối dự kiến nhận chuỗi rỗng thay vì `Lan`. Giữ assertion theo hành vi đúng mong muốn để nó trở thành test hồi quy sau khi sửa, không đổi expected thành chuỗi rỗng để che triệu chứng.
+With the buggy XML, the final assertion expects `Lan` and observes an empty string. Keep the assertion enforcing the intended contract so it becomes a regression test once fixed—never change the expected value to `""` to hide the symptom.
 
-## 8. Đọc bằng chứng trước khi kết luận nguyên nhân
+## 8. Read the Evidence Before Concluding a Root Cause
 
-Từ chuỗi trên, có thể lập bảng quan sát:
+From the sequence above, build an observation table:
 
-| Điểm quan sát | Giá trị trong kịch bản lỗi | Điều có thể suy ra |
+| Checkpoint | Value in Failing Run | Valid Inference |
 | --- | --- | --- |
-| R2, `details` ban đầu | Tên rỗng | Phù hợp fixture bắt đầu |
-| R3, payload gửi | `displayName=Lan` | Client đã gửi đúng tên trường và giá trị |
-| R4, `review` | Tên `Lan` | Binding và việc chuyển dữ liệu tới bước review đã hoạt động trong lần này |
-| R5, event | `back`, đúng key của review | Đang thử transition quay lại, không thử snapshot cũ bằng browser Back |
-| R6, `details` | Tên rỗng | Dữ liệu đổi trên đường quay lại hoặc khi vào/render details |
+| R2, initial `details` | Empty name | Matches starting fixture |
+| R3, outgoing payload | `displayName=Lan` | Client sent the right field name and value |
+| R4, `review` | Name is `Lan` | Binding and carrying data to `review` succeeded on this run |
+| R5, event | `back`, valid key from `review` | Exercised the Back transition, not browser Back on an old snapshot |
+| R6, `details` | Empty name | Data changed during the return transition or upon entering/rendering `details` |
 
-Bảng chưa chứng minh mọi yếu tố đều đúng trong mọi môi trường. Nó chỉ loại bớt một số giả thuyết trong lần tái hiện được kiểm soát. Chẳng hạn, thấy tên ở review không chứng minh cấu hình session replication của một cụm production luôn hoạt động.
+This table does not prove every factor holds across all environments; it narrows down hypotheses within this controlled reproduction. For example, seeing the name at `review` does not prove production cluster session replication works.
 
-Các giả thuyết tiếp theo cần có phép thử phân biệt:
+Remaining hypotheses require discriminating checks:
 
-| Giả thuyết | Phép thử có ích |
+| Hypothesis | Useful Check |
 | --- | --- |
-| Binding chưa nhận tên | Kiểm tra payload và model ở review trước khi quay lại |
-| Mất session giữa các request | Xác minh session/cookie liên tục và khả năng tiếp tục execution |
-| Vào lại details chạy action reset | Bỏ riêng lệnh reset, giữ nguyên các request khác |
-| View chỉ hiển thị sai | So sánh model ở view văn bản với template thật |
-| Khôi phục nhầm snapshot cũ | Ghi quan hệ key đang dùng; tách event back khỏi URL lịch sử |
-| Service tải lại dữ liệu ghi đè form | Stub kết quả service và theo dõi đúng điểm gán vào model |
+| Binding never captured the name | Inspect payload and model at `review` before going back |
+| Session lost between requests | Verify continuous session/cookie and execution resumption |
+| Re-entering `details` runs a reset action | Remove only the reset statement, keeping all other requests identical |
+| View merely displays stale text | Compare model values in plain-text view against real template |
+| Restored an older snapshot by mistake | Log key lineage; separate `back` event from historical URLs |
+| Service reload overwrites form data | Stub service responses and trace the exact model assignment point |
 
-Đối với bản lỗi minh họa, `on-entry` là điểm trực tiếp gán chuỗi rỗng khi transition quay về `details`. Đây là hành vi khởi tạo được đặt sai vòng đời, không cần giả định binder hoặc session đã mất dữ liệu.
+In the illustrative failure, `on-entry` directly assigns an empty string when transitioning back to `details`. That is initialization placed in the wrong lifecycle hook, without needing to suspect the binder or session storage.
 
-View-state có các hành động khi vào state và các render action. Render action có thể chạy trước khi view được render, kể cả các tình huống refresh phù hợp. Vì thế cũng cần kiểm tra `on-render` nếu triệu chứng gắn với refresh. Xem [API ViewState](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/engine/ViewState.html).
+A `view-state` has entry actions and render actions. Render actions can run before rendering the view, including on refreshes. Therefore, also inspect `on-render` if the symptom accompanies page refreshes. See the [ViewState API](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/engine/ViewState.html).
 
-## 9. Kiểm chứng nguyên nhân bằng một thay đổi tối thiểu
+## 9. Confirm Root Cause with a Minimal Single Change
 
-Trong ví dụ, DTO đã khởi tạo `displayName` bằng chuỗi rỗng khi được tạo. Vì vậy, thử nghiệm sửa nhỏ nhất là bỏ phần reset khỏi `details`:
+In our example, the DTO already initializes `displayName` to an empty string on construction. The minimal experimental fix is removing the reset from `details`:
 
 ```xml
 <view-state id="details" view="details" model="draft">
@@ -460,23 +460,23 @@ Trong ví dụ, DTO đã khởi tạo `displayName` bằng chuỗi rỗng khi đ
 </view-state>
 ```
 
-Không đổi event, payload, session, số request hoặc assertion. Nếu cần một thao tác khởi tạo phức tạp chỉ chạy khi bắt đầu hành trình, cân nhắc đặt ở cấp flow hoặc một state khởi tạo được đi qua có chủ đích; tránh thực hiện lại mỗi lần vào màn hình nhập.
+Keep events, payloads, session, request count, and assertions unchanged. If complex initialization must run once at journey start, place it at the flow level or in a dedicated initialization state traversed intentionally—avoid re-running it every time an input screen is entered.
 
-Một cách kiểm chứng quan hệ nhân quả trong bộ tái hiện:
+Causality verification sequence in the reproduction suite:
 
-1. Bản có reset: chuỗi cố định làm assertion giữ tên thất bại.
-2. Bản bỏ reset: cùng chuỗi làm assertion giữ tên thành công.
-3. Khôi phục riêng reset: cùng chuỗi lại cho thấy dữ liệu bị xóa.
+1. With reset present: fixed sequence fails the preserved-name assertion.
+2. With reset removed: identical sequence passes the preserved-name assertion.
+3. With reset restored alone: identical sequence fails with cleared data again.
 
-Đây là quy trình thử nghiệm khi áp dụng bài học, không phải báo cáo các đoạn mã đã được chạy ở đây. Nếu kết quả không đổi, giả thuyết chưa được chứng minh; tiếp tục kiểm tra điểm ghi dữ liệu khác.
+This is a verification procedure for applying the lesson, not a claim that those executions were run during writing. If behavior stays unchanged, the hypothesis is disproven; look for another write point.
 
-Sau khi sửa, chạy lại từ execution/session mới để không tiếp tục một execution còn dùng định nghĩa cũ hoặc lịch sử cũ. Nếu có cache/reload flow trong môi trường phát triển, ghi rõ cách nạp phiên bản XML mới.
+After fixing, test from a fresh execution/session so you do not resume an execution built from an old definition or stale history. If dev flow-reloading or caching is enabled, note how the updated XML is reloaded.
 
-Kiểm tra thêm ít nhất một vòng `details -> review -> details -> review` để bảo đảm dữ liệu còn giữ được và có thể chỉnh sửa tiếp. Sau đó mới đưa lại các thành phần đã giản lược, từng thành phần một, nhằm xác nhận bản sửa vẫn giải quyết triệu chứng gốc.
+Also exercise at least one `details -> review -> details -> review` loop to confirm data survives and remains editable. Only then reintroduce simplified layers—one at a time—to confirm the fix resolves the original symptom in full context.
 
-## 10. Quan sát vừa đủ và bảo toàn ranh giới lỗi
+## 10. Observe Just Enough While Preserving Error Boundaries
 
-Một bản ghi chẩn đoán có cấu trúc có thể gồm:
+A structured diagnostic record might look like:
 
 ```text
 case=back-clears-name
@@ -490,70 +490,70 @@ sessionAlias=S
 expectedNextState=details
 ```
 
-`executionAlias` và `sessionAlias` là ký hiệu của bộ tái hiện, không phải đề nghị log nguyên cookie hoặc token. Với dữ liệu thật, chỉ ghi trường cần thiết, che thông tin cá nhân và giới hạn phạm vi debug.
+`executionAlias` and `sessionAlias` are reproduction labels, not an endorsement to log raw cookies or tokens. With production data, log only necessary fields, mask PII, and bound debug scopes.
 
-Những điểm quan sát thường hữu ích:
+Useful observation checkpoints:
 
-- Trước xử lý request: method, route, event, tên tham số và quan hệ session.
-- Sau binding: giá trị trường liên quan và lỗi conversion/validation.
-- Khi chuyển state: state trước/sau và action vừa chạy.
-- Trước render: model cuối cùng mà view nhận.
-- Khi có exception: lớp exception, cause và điểm đầu tiên liên quan tới ứng dụng.
+- Before request handling: method, route, event, parameter names, and session continuity.
+- After binding: relevant field values and conversion/validation errors.
+- During state transition: prior/next state and executed actions.
+- Before rendering: final model handed to the view.
+- On exceptions: exception class, cause chain, and first application frame.
 
-Log không thay thế assertion. Một test cần thất bại tại điểm đầu tiên vi phạm hợp đồng, thay vì vẫn chạy tiếp rồi yêu cầu người đọc tìm lỗi trong hàng nghìn dòng debug.
+Logs never replace assertions. A test should fail at the first broken contract rather than running onward and forcing readers to hunt through thousands of debug lines.
 
-Khi request chưa đến được flow vì mapping sai, authentication, CSRF hoặc filter, hãy tái hiện tại tầng request. Khi lỗi chỉ còn ở action/transition và không phụ thuộc MVC, có thể viết thêm flow execution test để rút ngắn vòng kiểm tra. Đừng đổi tầng kiểm thử đến mức bỏ qua chính nơi lỗi xảy ra.
+When requests fail before reaching the flow due to wrong mappings, auth, CSRF, or filters, reproduce at the HTTP request layer. When the bug lives purely inside actions/transitions independent of MVC, add a flow execution test to shorten feedback loops. Never switch test layers in a way that skips the exact layer where the bug occurs.
 
-## 11. Những biến thể cần giữ đúng cơ chế gốc
+## 11. Variants That Must Preserve the Original Mechanism
 
-| Nhóm lỗi gốc | Điều cần giữ trong flow/chuỗi tối thiểu |
+| Original Failure Group | What Must Stay in the Minimal Flow / Sequence |
 | --- | --- |
-| Binding hoặc conversion | `model`, binder, converter và đúng raw request parameters |
-| Validation | Validator, dữ liệu gây lỗi, event và nhánh ở lại view |
-| Mất dữ liệu qua subflow | Input/output mapping, scope nguồn/đích và outcome của subflow |
-| Flow inheritance | Model cha, ID đăng ký, phần tử được merge gây khác biệt |
-| Execution hết hạn | Tuổi execution, session/repository và clock/chính sách TTL tương ứng |
-| Browser Back | URL/key lịch sử thật và chính sách snapshot/history |
-| Ghi lặp khi xác nhận | Service có transaction, dữ liệu đã commit và khóa nghiệp vụ |
-| Lỗi đồng thời | Nhiều request/kết nối và điểm đồng bộ kiểm soát được |
-| Lỗi sau triển khai phiên bản mới | Phiên bản definition/model trước và sau cùng execution cũ |
-| Lỗi JavaScript hoặc partial rendering | View thật, request Ajax và hành vi client liên quan |
+| Binding or conversion | `model`, `<binder>`, converters, and exact raw request parameters |
+| Validation | Validator, failing input, event, and stay-in-view branch |
+| Data loss across subflow | Input/output mappings, source/target scopes, and subflow outcome |
+| Flow inheritance | Parent model, registered IDs, and merged elements causing divergence |
+| Expired execution | Execution age, session/repository, and matching clock/TTL policy |
+| Browser Back | Real historical URL/key and snapshot/history policy |
+| Duplicate writes on confirm | Transactional service, committed rows, and business idempotency key |
+| Concurrency bug | Multiple requests/connections and controllable synchronization points |
+| Failure after new deploy | Old and new definition/model versions paired with an old execution |
+| JavaScript or partial rendering bug | Real view, Ajax requests, and relevant client behavior |
 
-Trong biến thể có security, bảo đảm principal và CSRF hợp lệ nếu mục tiêu là đi tới logic flow. Nếu mục tiêu chính là lỗi security thì giữ nguyên request bị từ chối. Không dùng một HTTP 403 bất ngờ làm bằng chứng rằng flow đã xử lý event.
+In security variants, supply a valid principal and CSRF token when targeting flow logic. When testing a security rejection itself, keep the rejected request intact. Never treat an unexpected HTTP 403 as evidence that the flow processed your event.
 
-Trong biến thể có thời gian, một `Clock` cố định chỉ hữu ích cho thành phần thực sự dùng clock đó. Nếu session timeout vẫn do container hoặc kho bên ngoài quyết định, phải điều khiển hoặc ghi nhận nguồn thời gian tương ứng.
+In time-based variants, a fixed `Clock` helps only components that actually consult it. If session timeout is still governed by the container or an external store, control or record that time source directly.
 
-Trong biến thể có ghi dữ liệu, không phát lại vô hạn một request xác nhận có tác dụng phụ mà chưa có fixture cô lập và hợp đồng chống lặp. Kết quả cần quan sát bao gồm dữ liệu đã commit và cách phục hồi, không chỉ state cuối của flow.
+In write-operation variants, never infinitely replay a confirmation request with side effects without an isolated test fixture and idempotency contract. Observable outcomes must include committed records and recovery behavior, not just the flow's final state.
 
-## 12. Gói tái hiện và bài thực hành
+## 12. Reproduction Package and Practice Exercise
 
-Một gói tái hiện đủ dùng nên có:
+A self-contained reproduction package should include:
 
-- Phiên bản runtime/dependency và cách chạy đúng một test mục tiêu.
-- Flow XML tối thiểu cùng các model cha/subflow vẫn cần thiết.
-- DTO và service stub nhỏ, có dữ liệu giả xác định.
-- Chuỗi request hoặc test tự động lấy token từ response.
-- Trạng thái ban đầu, điểm mong đợi và điểm thực tế đầu tiên sai khác.
-- Một thay đổi nhỏ dùng để kiểm chứng giả thuyết nguyên nhân.
-- Phạm vi đã loại trừ và phạm vi còn cần kiểm tra trên ứng dụng thật.
+- Runtime/dependency versions and the command to run the single target test.
+- Minimal flow XML plus any essential parent/subflow models.
+- Small DTO and deterministic service stubs with fixed test data.
+- Request sequence or automated test extracting tokens dynamically from responses.
+- Initial state, expected state, and first observed divergence.
+- One minimal change validating the root-cause hypothesis.
+- Explicitly documented exclusions and layers still needing verification in the real app.
 
-### Bài thực hành
+### Practice Exercise
 
-1. Dựng flow hai bước có action reset ở phần 4 và view chẩn đoán ở phần 5.
-2. Phát lại sáu request với một session mới, ghi giá trị tên tại `details`, `review` và `details` lần hai.
-3. Kiểm tra assertion cuối phản ánh hành vi cần bảo vệ, không phản ánh dữ liệu đã bị xóa.
-4. Bỏ riêng action reset, nạp lại flow rồi phát lại cùng kịch bản.
-5. Thử thêm một lần chỉnh tên thành `Mai`, đi tới review và quay lại để kiểm tra hành vi sau sửa.
-6. Viết một biến thể riêng dùng nút Back của trình duyệt hoặc URL lịch sử; không trộn nó vào test event `back`.
-7. Đưa lại template hoặc service thật theo từng bước nếu chúng có mặt trong lỗi ban đầu.
+1. Build the two-step flow with the reset action from Section 4 and the diagnostic view from Section 5.
+2. Replay all six requests using a fresh session, recording `displayName` at `details`, `review`, and `details` the second time.
+3. Verify the final assertion enforces the intended contract rather than asserting cleared data.
+4. Remove only the reset action, reload the flow, and replay the exact sequence.
+5. Add another edit changing the name to `Mai`, advancing to `review`, and returning to verify post-fix editing.
+6. Write a separate test variant simulating browser Back or a historical URL; do not mix it into the `back` event test.
+7. Reintroduce real templates or services one step at a time whenever they were involved in the original failure.
 
-### Tiêu chí hoàn thành
+### Completion Criteria
 
-- Một người khác có thể tái hiện mà không cần đoán thao tác hoặc sao chép token cũ.
-- Chuỗi giữ đúng session, key, event và payload của từng bước.
-- Có bằng chứng về điểm dữ liệu bắt đầu sai, thay vì chỉ ảnh chụp màn hình cuối.
-- Flow nhỏ vẫn giữ cơ chế gây lỗi của ứng dụng gốc.
-- Bản sửa được đánh giá với cùng assertion và chuỗi request.
-- Phạm vi kết luận không vượt quá những tầng thực sự đã tham gia kiểm thử.
+- Another engineer can reproduce without guessing steps or copying stale tokens.
+- The sequence preserves session, keys, events, and payloads across each step.
+- Evidence pinpoints where data first diverges rather than only capturing the final screen.
+- The minimal flow preserves the original application's failure mechanism.
+- The fix is evaluated using the exact same assertions and request sequence.
+- Conclusions stay strictly within the layers actually exercised by the tests.
 
-Một flow nhỏ và chuỗi request xác định biến triệu chứng mơ hồ thành một phép thử có đầu vào, trạng thái và kết quả rõ ràng. Từ đó có thể sửa đúng vòng đời dữ liệu hoặc điều hướng, giữ lại test hồi quy và kiểm tra lại hành trình đầy đủ mà không rải thêm logic xử lý tình huống vào controller.
+A minimal flow and deterministic request sequence turn vague symptoms into an experiment with explicit inputs, states, and outcomes. From there you can fix the data lifecycle or navigation cleanly, keep the regression test, and verify the complete journey without scattering ad-hoc workarounds into controllers.

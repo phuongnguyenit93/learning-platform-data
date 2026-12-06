@@ -1,31 +1,31 @@
-# Thay consumer dưới tải và xác minh backlog, tác vụ trùng lặp cùng dữ liệu
+# Replacing Consumers Under Load and Verifying Backlog, Duplicate Processing, and Data Consistency
 
-Thay phiên bản consumer khi producer vẫn liên tục phát message là một bài toán triển khai có trạng thái. Trong thời gian chuyển đổi, queue hoặc stream vẫn nhận event mới, consumer cũ có thể đang xử lý batch, message có thể được giao lại, và consumer mới phải đọc được cả message tồn đọng lẫn message vừa phát. Nếu chỉ đổi image rồi kiểm tra process Ready, nhóm chưa chứng minh được message không bị mất, nghiệp vụ không bị thực hiện hai lần hay dữ liệu cuối cùng vẫn nhất quán.
+Replacing a consumer version while producers continue publishing messages is a stateful deployment problem. During the transition, queues or streams keep receiving new events, old consumers may be mid-batch, messages may be redelivered, and the new consumer must process both backlogged legacy messages and newly published ones. Merely swapping the image and verifying the process is Ready does not prove zero messages were lost, zero business actions ran twice, or final data remains consistent.
 
-Bài capstone này thuộc chương **Thực hành tổng hợp** của DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY, module so sánh Recreate, Rolling Update, Blue-Green và Canary theo downtime, tài nguyên và mức rủi ro. Người học sẽ thay consumer dưới tải đang chạy, quản lý backlog và in-flight messages, chuyển producer/consumer theo compatibility window, kiểm soát retry và duplicate delivery, đối soát kết quả nghiệp vụ, quan sát queue/stream và thực hiện rollback có kiểm soát trên Kubernetes hoặc cloud.
+This capstone belongs to the **Capstone Practice** chapter of `DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY`, the module comparing Recreate, Rolling Update, Blue-Green, and Canary by downtime, resources, and risk level. Learners replace consumers under live load, manage backlog and in-flight messages, transition producers/consumers within compatibility windows, control retries and duplicate deliveries, reconcile business outcomes, observe queues/streams, and perform controlled rollback on Kubernetes or the cloud.
 
-## 1. Mục tiêu và tiêu chí thành công
+## 1. Objectives and Success Criteria
 
-Trong bài thực hành, một hệ thống Order Processing đang nhận đơn hàng liên tục. Consumer v1 xử lý event từ queue để cập nhật đơn, giữ chỗ tồn kho và phát lệnh cho bước tiếp theo. Nhóm cần triển khai consumer v2 có thay đổi về schema và logic xử lý trong khi producer không dừng.
+In this exercise, an Order Processing system continuously receives orders. Consumer v1 processes queue events to update orders, reserve inventory, and emit downstream commands. The team must deploy consumer v2 with schema and processing logic changes without stopping producers.
 
-Kết quả cần chứng minh:
+Outcomes to prove:
 
-1. Producer tiếp tục phát event trong suốt release theo giới hạn đã thống nhất.
-2. Consumer v1 và v2 có thể cùng tồn tại trong compatibility window.
-3. Consumer v2 xử lý được message cũ còn trong backlog.
-4. Message in-flight được hoàn tất, xác nhận hoặc retry theo semantics rõ ràng.
-5. Redelivery/duplicate không tạo thêm order, reservation hoặc side effect.
-6. Backlog không tăng mất kiểm soát và oldest message age nằm trong SLO.
-7. Không có event bị mất giữa receive, xử lý và acknowledgement/checkpoint.
-8. Dữ liệu nghiệp vụ được đối soát theo event ID và business key.
-9. Có thể pause, rollback hoặc roll-forward mà không làm hỏng checkpoint và state.
-10. Release có đủ telemetry và evidence để tái dựng từng bước.
+1. Producers continue publishing events throughout the release within agreed limits.
+2. Consumer v1 and v2 coexist safely during the compatibility window.
+3. Consumer v2 handles legacy messages remaining in the backlog.
+4. In-flight messages complete, acknowledge, or retry under clear semantics.
+5. Redeliveries/duplicates create zero duplicate orders, reservations, or side effects.
+6. Backlog does not grow uncontrollably and oldest message age stays within SLO.
+7. Zero events are lost between receive, processing, and acknowledgement/checkpoint.
+8. Business data reconciles by event ID and business key.
+9. Rollout can pause, roll back, or roll forward without corrupting checkpoints and state.
+10. Release includes sufficient telemetry and evidence to reconstruct every step.
 
-Không coi số invocation thành công là bằng chứng duy nhất. Một invocation có thể nhận message đã được xử lý trước đó; ngược lại, một invocation có thể xử lý một batch nhưng chỉ một phần item thành công. Cần phân biệt delivery, processing attempt và business completion.
+Do not treat successful invocation counts as sole proof. One invocation may receive an already-processed message; conversely, one invocation may process a batch where only some items succeed. Distinguish delivery, processing attempt, and business completion.
 
-## 2. Bối cảnh hệ thống thực hành
+## 2. Practice System Context
 
-### Kiến trúc
+### Architecture
 
 ~~~text
                  Web / Mobile / Partner
@@ -62,61 +62,61 @@ Không coi số invocation thành công là bằng chứng duy nhất. Một inv
        Reservation Ledger
 ~~~
 
-Producer ghi Order và outbox event trong transaction. Publisher đưa event vào queue. Consumer nhận event, kiểm tra idempotency, cập nhật processing state và gọi dependency cần thiết. Consumer có thể chạy trên Kubernetes Deployment, VM worker pool hoặc serverless event source.
+Producers write Orders and outbox events in one transaction. Publishers push events to the queue. Consumers read events, check idempotency, update processing state, and call required dependencies. Consumers may run on a Kubernetes Deployment, VM worker pool, or serverless event source.
 
-### Thông số giả định
+### Assumed Parameters
 
-| Thuộc tính | Giá trị bài tập |
+| Attribute | Exercise Value |
 | --- | ---: |
-| Producer arrival rate | 250 events/giây |
-| Backlog ban đầu | 180.000 message |
-| Consumer v1 | 10 worker |
-| Throughput ổn định mỗi worker | 35 events/giây |
-| Tổng throughput v1 lý thuyết | 350 events/giây |
-| Thời gian xử lý p95 | 450 ms |
-| Batch size | 10 message |
-| Message visibility/lease | 60 giây |
-| Function/worker processing deadline | 40 giây mỗi batch |
-| Retry policy | Có giới hạn, backoff và DLQ |
-| Candidate v2 | Bắt đầu với 2 worker |
+| Producer arrival rate | 250 events/second |
+| Initial backlog | 180,000 messages |
+| Consumer v1 | 10 workers |
+| Sustainable throughput per worker | 35 events/second |
+| Theoretical v1 total throughput | 350 events/second |
+| p95 processing duration | 450 ms |
+| Batch size | 10 messages |
+| Message visibility/lease | 60 seconds |
+| Function/worker processing deadline | 40 seconds per batch |
+| Retry policy | Bounded, with backoff and DLQ |
+| Candidate v2 | Starts with 2 workers |
 
-Các số liệu trên chỉ phục vụ tính toán và diễn tập. Trong hệ thống thật, phải đo throughput ở SLO, thời gian xử lý, concurrency, queue semantics và giới hạn dependency. Không lấy throughput cực đại ngắn hạn làm capacity an toàn.
+These numbers are solely for calculations and drills. In real systems, measure throughput at SLO, processing latency, concurrency, queue semantics, and dependency limits. Never treat short-term burst peaks as safe sustained capacity.
 
-### Thay đổi trong v2
+### Changes in v2
 
-Consumer v2 cần:
+Consumer v2 must:
 
-- Đọc event schema v1 và v2.
-- Lưu trường processing source/version để audit.
-- Bổ sung reservation reference vào processing record.
-- Gọi Inventory API theo contract mới.
-- Phát FulfillmentRequested v2 sau khi order được xác nhận.
+- Read both v1 and v2 event schemas.
+- Store a processing source/version field for auditing.
+- Add a reservation reference to processing records.
+- Call the Inventory API using the new contract.
+- Emit `FulfillmentRequested` v2 once an order is confirmed.
 
-Trong compatibility window, v1 vẫn có thể nhận event v1. v2 không được yêu cầu producer phát schema v2 trước khi mọi consumer cần thiết có khả năng đọc.
+During the compatibility window, v1 may still receive v1 events. v2 must not require producers to emit schema v2 before all necessary consumers can read it.
 
-## 3. Invariant dữ liệu phải giữ trong suốt bài thực hành
+## 3. Data Invariants to Preserve Throughout the Exercise
 
-Trước khi triển khai, định nghĩa các invariant có thể kiểm chứng. Đây là những điều kiện nghiệp vụ không được vi phạm dù consumer bị retry, restart hoặc đổi phiên bản.
+Before deploying, define verifiable invariants. These business conditions must never break even if consumers retry, restart, or switch versions.
 
-### Invariant về event
+### Event Invariants
 
-- Mỗi event có event_id ổn định từ producer.
-- Một event có thể có nhiều delivery attempt.
-- Mỗi event chỉ có một kết quả business completion hợp lệ.
-- Event chưa hoàn tất phải ở trạng thái pending, in-flight, retry hoặc DLQ có thể truy vết.
-- Không được đánh dấu event hoàn tất trước khi side effect cần thiết được lưu bền vững.
+- Each event carries a stable `event_id` from the producer.
+- One event may have multiple delivery attempts.
+- Each event has at most one valid business completion outcome.
+- Incomplete events must remain traceable in pending, in-flight, retry, or DLQ states.
+- Never mark an event completed before required side effects are durably persisted.
 
-### Invariant về order và reservation
+### Order and Reservation Invariants
 
-- Mỗi order_id chỉ có một order record chuẩn.
-- Một operation reserve inventory có idempotency key ổn định.
-- Reservation không được tạo lặp khi event bị giao lại.
-- Fulfillment event chỉ phát sau khi order state đạt điều kiện.
-- Nếu side effect không rõ kết quả, phải reconcile trước khi retry.
+- Each `order_id` has one canonical order record.
+- Inventory reservation operations carry a stable idempotency key.
+- Reservations must never be duplicated on event redelivery.
+- Fulfillment events emit only once order state meets preconditions.
+- If side-effect outcome is unknown, reconcile before retrying.
 
-### Invariant về event ledger
+### Event Ledger Invariants
 
-Tại một thời điểm, với tập event duy nhất đã được publish trong phạm vi bài tập, mỗi event cần có một trạng thái được giải thích:
+At any point in time, for the set of unique events published within exercise scope, every event must have an explainable state:
 
 ~~~text
 PUBLISHED
@@ -131,134 +131,134 @@ PUBLISHED
    |
    +--> DLQ / QUARANTINED
    |
-   +--> EXPLICITLY_CANCELLED (chỉ khi nghiệp vụ cho phép)
+   +--> EXPLICITLY_CANCELLED (only when business rules permit)
 ~~~
 
-Delivery attempt không phải event duy nhất. Một event được giao 3 lần vẫn chỉ là một event_id. Khi đối soát, đếm distinct event_id theo trạng thái cuối và xem attempt count riêng.
+A delivery attempt is not a unique event. One event delivered three times remains one `event_id`. When reconciling, count distinct `event_id`s by final state and track attempt counts separately.
 
-Một phép kiểm tra khái niệm:
+Conceptual reconciliation check:
 
 $$
 UniquePublished =
 Completed + Pending + InFlight + RetryWait + DLQ + ExplicitlyCancelled
 $$
 
-Các trạng thái trong phép tính phải loại trừ lẫn nhau tại cùng thời điểm và cùng phạm vi. Queue metric thường là số ước lượng; dùng event ledger hoặc nguồn dữ liệu nghiệp vụ authoritative để kiểm tra chính xác.
+States in this equation must be mutually exclusive at the same point in time and scope. Queue metrics are often approximate; use the event ledger or authoritative business data store for exact verification.
 
-## 4. Phân biệt backlog, in-flight, retry và duplicate
+## 4. Distinguishing Backlog, In-Flight, Retries, and Duplicates
 
-| Khái niệm | Ý nghĩa | Cách quan sát |
+| Concept | Meaning | How to Observe |
 | --- | --- | --- |
-| Backlog | Message đang chờ consumer xử lý | Visible count, stream lag, oldest age |
-| In-flight | Message đã được nhận nhưng chưa ack/checkpoint | Invisible count, lease, active batch |
-| Retry | Một attempt mới sau lỗi/tạm dừng | Receive count, retry counter, retry schedule |
-| Duplicate delivery | Cùng event được giao nhiều lần | Stable event_id xuất hiện ở nhiều attempt |
-| Duplicate business effect | Nhiều side effect được tạo cho cùng operation | Unique business key, ledger, provider reference |
-| DLQ | Event bị tách khỏi luồng chính sau policy | DLQ depth, reason, oldest age |
-| Replay | Event cũ được gửi xử lý lại | Replay batch ID, source event ID, target version |
+| Backlog | Messages waiting for consumer processing | Visible count, stream lag, oldest age |
+| In-flight | Messages received but not yet acked/checkpointed | Invisible count, leases, active batches |
+| Retry | A new attempt after error/pause | Receive count, retry counter, retry schedule |
+| Duplicate delivery | Same event delivered multiple times | Stable `event_id` appearing across attempts |
+| Duplicate business effect | Multiple side effects created for one operation | Unique business keys, ledgers, provider references |
+| DLQ | Events isolated from the main flow per policy | DLQ depth, reason, oldest age |
+| Replay | Old events resubmitted for processing | Replay batch ID, source event ID, target version |
 
-Duplicate delivery có thể là hành vi bình thường của at-least-once queue. Mục tiêu là ngăn duplicate business effect. Không đặt mục tiêu “không bao giờ thấy receive count lớn hơn 1” nếu nền tảng không cam kết exactly-once delivery.
+Duplicate delivery can be normal behavior on an at-least-once queue. The goal is preventing duplicate business effects. Never set a target of "zero messages ever see receive count > 1" if the platform does not guarantee exactly-once delivery.
 
-## 5. Đánh giá backlog và năng lực xử lý trước release
+## 5. Assessing Backlog and Processing Capacity Before Release
 
-Backlog chỉ giảm khi tốc độ xử lý thành công lớn hơn tốc độ message mới đến. Gọi:
+Backlog shrinks only when successful processing rate exceeds incoming message rate. Let:
 
-- B: số message đang chờ.
-- λ: tốc độ message mới đến mỗi giây.
-- μ: throughput tổng của consumer mỗi giây.
+- B: messages waiting in backlog.
+- λ: incoming message arrival rate per second.
+- μ: total consumer throughput per second.
 
-Nếu μ lớn hơn λ, thời gian drain lý tưởng gần đúng:
+When μ exceeds λ, ideal approximate drain time is:
 
 \[
 T_{drain} \approx \frac{B}{\mu-\lambda}
 \]
 
-Với backlog 180.000, arrival rate 250 events/s và consumer throughput 350 events/s:
+With a 180,000-message backlog, 250 events/s arrival rate, and 350 events/s consumer throughput:
 
 \[
 T_{drain} \approx \frac{180.000}{350-250}
-= 1.800 \text{ giây} = 30 \text{ phút}
+= 1.800 \text{ seconds} = 30 \text{ minutes}
 \]
 
-Đây là ước lượng lý tưởng. Nó không tính retry, poison message, batch overhead, throttling, partition skew, downstream latency, scale-out delay hoặc message đến không đều.
+This is an idealized estimate. It ignores retries, poison messages, batch overhead, throttling, partition skew, downstream latency, scale-out delays, and uneven arrival bursts.
 
-### Nếu throughput nhỏ hơn arrival rate
+### When Throughput Is Less Than Arrival Rate
 
-Nếu consumer chỉ xử lý 220 events/s trong khi producer phát 250 events/s:
+If consumers process only 220 events/s while producers emit 250 events/s:
 
 \[
 \Delta B = 250 - 220 = 30 \text{ events/s}
 \]
 
-Backlog tăng khoảng 30 message mỗi giây. Tăng consumer concurrency có thể giúp, nhưng chỉ khi database, Inventory API và broker còn capacity. Nếu dependency đã bão hòa, thêm worker có thể làm hệ thống xấu hơn.
+Backlog grows by roughly 30 messages per second. Raising consumer concurrency helps only if the database, Inventory API, and broker retain capacity. When dependencies are saturated, adding workers can worsen performance.
 
-### Capacity gate
+### Capacity Gate
 
-Trước khi tăng candidate traffic hoặc chuyển thêm consumer:
+Before ramping candidate traffic or migrating more consumers:
 
-- Throughput đo được tại SLO lớn hơn arrival rate với headroom.
-- Oldest message age không tăng liên tục.
-- Database connection/query latency còn trong budget.
-- Inventory API còn quota/concurrency.
-- Retry rate và DLQ không tăng bất thường.
-- Worker Ready count và partition assignment đạt.
-- Stable consumer còn đủ capacity để rollback.
+- Measured throughput at SLO exceeds arrival rate with headroom.
+- Oldest message age is not rising continuously.
+- Database connections/query latency remain within budget.
+- Inventory API retains quota/concurrency headroom.
+- Retry rates and DLQ are not spiking abnormally.
+- Ready worker counts and partition assignments match expectations.
+- Stable consumers retain enough capacity for rollback.
 
-## 6. Compatibility matrix giữa producer và consumer
+## 6. Producer-Consumer Compatibility Matrix
 
-Trong rollout, producer và consumer có thể chạy nhiều version cùng lúc. Lập matrix trước khi deploy.
+During rollout, producers and consumers may run multiple versions concurrently. Build the matrix before deploying.
 
-| Producer | Consumer v1 | Consumer v2 | Kết quả cần xác minh |
+| Producer | Consumer v1 | Consumer v2 | Verification Requirement |
 | --- | --- | --- | --- |
-| Producer v1 / event schema v1 | Hỗ trợ | Phải hỗ trợ | Candidate đọc được backlog cũ |
-| Producer v2 / event schema v2 | Chỉ hỗ trợ nếu đã mở rộng | Hỗ trợ | Không gửi schema mới tới consumer cũ chưa tương thích |
-| Retry event v1 | Hỗ trợ | Phải hỗ trợ | Retry không phụ thuộc producer version hiện tại |
-| DLQ replay event v1 | Hỗ trợ theo policy | Phải hỗ trợ hoặc qua adapter | Event lịch sử vẫn có đường xử lý |
+| Producer v1 / event schema v1 | Supported | Must support | Candidate reads legacy backlog |
+| Producer v2 / event schema v2 | Supported only if expanded | Supported | Never send new schema to incompatible old consumers |
+| Retry event v1 | Supported | Must support | Retries must not depend on current producer version |
+| DLQ replay event v1 | Supported per policy | Must support or adapt | Historical events still have a valid path |
 
-### Trình tự an toàn
+### Safe Ordering
 
-1. Mở rộng consumer v2 để đọc schema v1 và v2.
-2. Deploy candidate v2 ở trạng thái chưa nhận production message hoặc nhận cohort nhỏ.
-3. Kiểm tra contract test với event cũ và mới.
-4. Chuyển consumer theo kế hoạch.
-5. Chỉ sau khi mọi consumer cần thiết hỗ trợ schema v2 mới cho phép producer phát v2.
-6. Giữ hỗ trợ v1 trong suốt queue retention, retry và DLQ replay window.
+1. Expand consumer v2 to read both schema v1 and v2.
+2. Deploy candidate v2 receiving zero production messages or a small cohort.
+3. Run contract tests with both old and new events.
+4. Transition consumers as planned.
+5. Only after all required consumers support schema v2, allow producers to emit v2.
+6. Retain v1 support throughout queue retention, retry, and DLQ replay windows.
 
-Không dùng application version làm schema version. Producer v1 có thể phát schema v2 sau khi được cấu hình; producer v2 cũng có thể tiếp tục phát schema v1 để giữ tương thích.
+Do not equate application version with schema version. Producer v1 may emit schema v2 if configured, and producer v2 may continue emitting schema v1 to maintain compatibility.
 
-## 7. Chọn cách chuyển consumer
+## 7. Choosing a Consumer Transition Pattern
 
-Không có một cách chuyển phù hợp cho mọi queue/stream. Chọn dựa trên ordering, partition, consumer group, acknowledgement semantics và khả năng route message.
+No single pattern fits every queue/stream. Choose based on ordering, partitions, consumer groups, acknowledgement semantics, and message routing capability.
 
-| Cách chuyển | Mô tả | Phù hợp khi | Rủi ro cần kiểm soát |
+| Pattern | Description | Best Fit | Risks to Control |
 | --- | --- | --- | --- |
-| Rolling consumer pool | Thay worker theo batch, cũ và mới overlap | Queue chia sẻ, message độc lập, consumer tương thích | Cùng event có thể redeliver; drain và idempotency |
-| Blue-Green consumer pool | Dựng pool mới, kiểm tra rồi chuyển subscription/traffic | Có thể điều khiển consumer ownership hoặc queue subscription | Hai pool cùng consume có thể xử lý trùng nếu không phân phối đúng |
-| Canary consumer cohort | Chuyển một phần partition/message group/queue sang v2 | Có routing/cohort rõ và ordering được giữ | Chia sai group/partition làm đảo thứ tự |
-| Shadow consumer | Đọc bản sao event để so sánh output, không tạo side effect | Có thể replicate/fan-out event an toàn | Không được ghi side effect thật; output có thể lệch do dữ liệu/thời điểm |
-| Recreate consumer | Dừng v1 rồi khởi chạy v2 | Có maintenance window hoặc queue buffer đủ lớn | Backlog tăng trong khoảng dừng; restart có thể redeliver in-flight |
+| Rolling consumer pool | Replace workers in batches; old and new overlap | Shared queues, independent messages, compatible consumers | Same event may redeliver; drain and idempotency |
+| Blue-Green consumer pool | Build new pool, validate, then switch subscription/traffic | Controllable consumer ownership or queue subscriptions | Two pools polling together may duplicate work without distribution control |
+| Canary consumer cohort | Shift a slice of partitions/message groups/queues to v2 | Clear routing/cohorts with ordering preserved | Splitting groups/partitions wrongly breaks ordering |
+| Shadow consumer | Read event copies to compare outputs without side effects | Safe event replication/fan-out exists | Must create zero real side effects; outputs may drift by timing/data |
+| Recreate consumer | Stop v1, then start v2 | Maintenance window or large queue buffer available | Backlog grows during gap; restarts redeliver in-flight items |
 
-### Rolling consumer pool
+### Rolling Consumer Pool
 
-Phù hợp khi message độc lập và consumer có idempotency. Dừng nhận batch mới ở một nhóm v1, drain batch đang chạy, sau đó giảm v1 và tăng v2. Theo dõi version mix và partition/lease ownership.
+Fits independent messages with idempotent consumers. Stop polling new batches on a v1 group, drain active batches, then scale down v1 and scale up v2. Monitor version mix and partition/lease ownership.
 
-### Blue-Green consumer pool
+### Blue-Green Consumer Pool
 
-Chỉ chuyển queue subscription hoặc consumer group theo semantics của broker. Nếu v1 và v2 cùng poll một queue, broker có thể phân phối message cho cả hai; điều này có thể là mục tiêu canary nhưng không được coi là hai pool xử lý cùng một message có kiểm soát nếu thiếu idempotency.
+Switch queue subscriptions or consumer groups per broker semantics. If v1 and v2 poll the same queue simultaneously, the broker distributes messages across both; that can serve canary goals, yet must not be mistaken for controlled isolation without idempotency.
 
-### Canary consumer cohort
+### Canary Consumer Cohort
 
-Ưu tiên phân chia theo message group hoặc partition nếu cần ordering. Chọn một cohort có thể đo và rollback. Không dùng random split từng message nếu business flow yêu cầu thứ tự theo order_id.
+Prefer splitting by message group or partition when ordering matters. Pick a measurable, rollbackable cohort. Never split individual messages randomly if business flows require per-`order_id` ordering.
 
-### Shadow consumer
+### Shadow Consumer
 
-Shadow processing hữu ích để so sánh output của v2 với v1 trước khi cho v2 tạo side effect. Consumer shadow phải chạy ở chế độ read-only hoặc dùng dependency sandbox. Nếu gọi Inventory reserve hoặc Payment thật, shadow có thể tạo giao dịch trùng.
+Shadow processing helps compare v2 outputs against v1 before allowing v2 to trigger side effects. Shadow consumers must run read-only or against dependency sandboxes. Calling real Inventory reserve or Payment APIs during shadow creates duplicate transactions.
 
-## 8. Thiết kế idempotency và chống duplicate business effect
+## 8. Designing Idempotency and Preventing Duplicate Business Effects
 
-Consumer phải giả định cùng event có thể được giao lại. Dùng event_id hoặc operation key ổn định, được producer giữ nguyên qua mọi lần retry.
+Consumers must assume any event can be redelivered. Use a stable `event_id` or operation key preserved by the producer across all retries.
 
-### Bảng inbox/processed event
+### Inbox / Processed Event Table
 
 ~~~sql
 CREATE TABLE consumer_inbox (
@@ -274,9 +274,9 @@ CREATE TABLE consumer_inbox (
 );
 ~~~
 
-Unique key bảo vệ việc claim event theo consumer. Khi hai worker cùng nhận một event, chỉ một worker có thể claim thành công. Worker còn lại đọc trạng thái hiện có và không thực hiện side effect lần nữa.
+The unique key protects event claiming per consumer. When two workers receive the same event concurrently, only one can claim it. The other reads the existing status and skips re-executing side effects.
 
-### Pseudocode consumer
+### Consumer Pseudocode
 
 ~~~text
 handle(event):
@@ -300,15 +300,15 @@ handle(event):
     acknowledge_message()
 ~~~
 
-Đây là pseudocode khái niệm. Nếu side effect gọi service bên ngoài, transaction database không bao trùm được thao tác đó. Dùng provider idempotency key, transactional outbox, operation state machine hoặc reconciliation.
+This is conceptual pseudocode. When side effects invoke external services, a local database transaction cannot span those calls. Use provider idempotency keys, transactional outbox, operation state machines, or reconciliation.
 
-### Trạng thái InProgress
+### `IN_PROGRESS` State
 
-Nếu worker claim event rồi crash, record có thể ở InProgress. Lưu owner, lease expiry hoặc heartbeat để recovery xác định claim đã stale. Không xóa InProgress ngay vì worker cũ có thể vẫn đang thực hiện side effect.
+If a worker claims an event and crashes, the record remains `IN_PROGRESS`. Store owner, lease expiry, or heartbeat so recovery identifies stale claims. Never delete `IN_PROGRESS` immediately because the old worker might still be executing the side effect.
 
-### Phân biệt duplicate delivery và duplicate operation
+### Distinguishing Duplicate Delivery from Duplicate Operation
 
-Ghi attempt count riêng:
+Track attempt counts separately:
 
 ~~~text
 event_id=evt-1001
@@ -317,111 +317,111 @@ business_effect_count=1
 final_status=COMPLETED
 ~~~
 
-Kết quả mong đợi: có thể có nhiều lần nhận, nhưng một business effect hợp lệ.
+Expected result: multiple deliveries may occur, yielding one valid business effect.
 
-## 9. Xử lý side effect qua Inventory và Fulfillment
+## 9. Handling Side Effects Across Inventory and Fulfillment
 
-Trong bài tập, consumer tạo reservation và phát FulfillmentRequested. Hai thao tác này cần chống lặp.
+In this exercise, consumers create reservations and emit `FulfillmentRequested`. Both actions require deduplication.
 
-### Inventory reservation
+### Inventory Reservation
 
-- Dùng operation key dựa trên order_id và reservation operation.
-- Inventory service phải deduplicate key hoặc trả reservation hiện hữu.
-- Lưu reservation reference vào processing record.
-- Nếu timeout, query reservation state trước khi gọi lại.
+- Derive the operation key from `order_id` and reservation operation.
+- Inventory service must deduplicate keys or return existing reservations.
+- Persist the reservation reference in the processing record.
+- On timeout, query reservation state before retrying.
 
-### Fulfillment event
+### Fulfillment Events
 
-- Ghi outbox record trong cùng transaction với cập nhật order/processing state.
-- Publisher phát event từ outbox theo retry policy.
-- Event có event_id ổn định.
-- Consumer downstream cũng có inbox/idempotency.
+- Write outbox records inside the same transaction updating order/processing state.
+- Publishers emit events from outbox under retry policies.
+- Events carry stable `event_id`s.
+- Downstream consumers also implement inbox/idempotency.
 
-### Không giả định exactly-once end-to-end
+### Never Assume End-to-End Exactly-Once
 
-Queue có thể hỗ trợ một số cơ chế deduplication trong phạm vi nhất định, nhưng không tự làm cho database, Inventory API và Fulfillment consumer cùng tham gia một transaction. Thiết kế thực tế nên dựa trên at-least-once delivery cộng idempotent business operation.
+Queues may offer scoped deduplication features, yet cannot wrap your database, Inventory API, and Fulfillment consumers in a single atomic transaction. Practical designs combine at-least-once delivery with idempotent business operations.
 
-## 10. Batch processing và acknowledgement đúng
+## 10. Batch Processing and Proper Acknowledgements
 
-Consumer có thể nhận nhiều message trong một batch. Nếu một item lỗi, phải biết event source hỗ trợ:
+Consumers may receive multiple messages per batch. When one item fails, check what the event source supports:
 
-- Ack toàn batch khi handler success.
-- Retry toàn batch khi một item lỗi.
-- Partial batch response chỉ liệt kê item thất bại.
-- Checkpoint tới record cuối cùng đã xử lý liên tục trong stream.
+- Ack entire batch on handler success.
+- Retry entire batch when one item fails.
+- Partial batch response listing only failed items.
+- Checkpoint up to the last contiguous processed record in a stream.
 
-Không ack toàn batch nếu một item chưa hoàn tất. Cũng không retry toàn bộ batch vô điều kiện nếu những item khác đã tạo side effect; cần idempotency theo từng event.
+Never ack an entire batch while an item remains incomplete. Equally, never blindly retry the whole batch if other items already produced side effects unless per-event idempotency is in place.
 
-### Quy trình batch an toàn
+### Safe Batch Workflow
 
-1. Validate từng item.
-2. Claim idempotency key từng item.
-3. Xử lý và ghi kết quả bền vững.
-4. Ghi lại item thành công và item thất bại.
-5. Trả partial failure/checkpoint theo đúng contract của broker.
-6. Giữ các item thành công idempotent khi batch được giao lại.
+1. Validate each item.
+2. Claim each item's idempotency key.
+3. Process and durably store outcomes.
+4. Record succeeded and failed items.
+5. Return partial failures/checkpoints matching the broker contract.
+6. Keep succeeded items idempotent when the batch redelivers.
 
-### Batch size và thời gian xử lý
+### Batch Size and Processing Duration
 
-Batch lớn giảm overhead nhưng tăng:
+Larger batches lower overhead yet increase:
 
-- Thời gian invocation.
-- Số message bị retry cùng lúc.
-- Bộ nhớ và payload.
-- Blast radius khi schema/logic lỗi.
-- Số operation đồng thời tới dependency.
+- Invocation duration.
+- Messages retried together on failure.
+- Memory footprint and payload size.
+- Blast radius on schema/logic bugs.
+- Concurrent operations hitting dependencies.
 
-Chọn batch size theo p95 processing time, visibility/lease, timeout, downstream capacity và ordering.
+Size batches based on p95 processing time, visibility/lease duration, timeouts, downstream capacity, and ordering.
 
-## 11. Drain consumer v1 trước khi giảm hoặc dừng
+## 11. Draining Consumer v1 Before Scaling Down or Stopping
 
-Consumer cần một quy trình graceful shutdown riêng:
+Consumers need a dedicated graceful shutdown sequence:
 
-1. Ngừng poll/nhận batch mới.
-2. Đánh dấu worker Draining.
-3. Hoàn tất message đang xử lý trong deadline.
-4. Ghi business state và inbox/outbox.
-5. Ack message đã hoàn tất.
-6. Với message chưa xong, để lease hết hạn hoặc chủ động release/requeue theo semantics hỗ trợ.
-7. Commit stream checkpoint đúng vị trí liên tục đã xử lý.
-8. Đóng connection và thoát process.
+1. Stop polling/accepting new batches.
+2. Mark the worker `Draining`.
+3. Finish in-flight messages within the deadline.
+4. Persist business state and inbox/outbox entries.
+5. Ack completed messages.
+6. For unfinished messages, let leases expire or explicitly release/requeue per supported semantics.
+7. Commit stream checkpoints up to the last contiguous processed offset.
+8. Close connections and exit the process.
 
-### Queue visibility timeout
+### Queue Visibility Timeouts
 
-Visibility/lease phải dài hơn thời gian xử lý tối đa cùng margin, hoặc consumer phải gia hạn lease đúng cách. Nếu lease hết hạn trong khi worker cũ vẫn chạy, worker mới có thể nhận cùng event. Idempotency vẫn cần ngay cả khi timeout được đặt đúng.
+Visibility/lease duration must exceed maximum processing time plus margin, or the consumer must renew leases properly. If a lease expires while an old worker is still running, another worker can pull the same event. Idempotency remains mandatory even with well-tuned timeouts.
 
-### Stream checkpoint
+### Stream Checkpoints
 
-Chỉ commit checkpoint qua record đã được xử lý bền vững theo thứ tự yêu cầu. Nếu một record lỗi, không commit vượt qua nó khi semantics yêu cầu ordering. Sau rebalance, record chưa checkpoint có thể được giao lại.
+Advance checkpoints only past records durably processed in required order. If a record fails, do not checkpoint past it when ordering is required. After a rebalance, uncheckpointed records may redeliver.
 
-### Kubernetes shutdown
+### Kubernetes Shutdown
 
-Với worker chạy trên Kubernetes, cấu hình:
+For Kubernetes-hosted workers, configure:
 
 - Readiness/consumer serving state.
-- preStop hoặc shutdown hook để ngừng poll.
-- SIGTERM handler.
-- terminationGracePeriodSeconds đủ cho batch dài nhất.
-- Pod disruption budget nếu phù hợp.
-- Rollout surge/unavailable phù hợp với partition/consumer group.
+- `preStop` or shutdown hook to stop polling.
+- `SIGTERM` handler.
+- `terminationGracePeriodSeconds` long enough for the slowest batch.
+- PodDisruptionBudget where appropriate.
+- Rollout `maxSurge`/`maxUnavailable` aligned with partitions/consumer groups.
 
-Không chỉ scale Deployment về 0 khi chưa drain hoặc checkpoint. Nếu force terminate, chuẩn bị cho redelivery và verify idempotency.
+Never scale a Deployment to 0 before draining or checkpointing. On forced termination, prepare for redeliveries and verify idempotency.
 
-## 12. Tương thích dữ liệu và schema migration
+## 12. Data Compatibility and Schema Migration
 
-Consumer v2 phải đọc được message đang tồn tại trong queue, kể cả event được tạo từ release cũ. Không giả định backlog chỉ chứa schema mới nhất.
+Consumer v2 must read messages already sitting in the queue, including events produced by old releases. Never assume the backlog contains only the latest schema.
 
-### Quy tắc schema
+### Schema Rules
 
-- Có schema_version rõ ràng.
-- Thêm field tùy chọn trước khi bắt buộc field.
-- Consumer xử lý default/unknown field theo contract.
-- Không đổi nghĩa field mà không version hóa.
-- Giữ reader cũ trong queue retention và DLQ replay window.
-- Producer chỉ phát schema mới sau khi consumer cần thiết hỗ trợ.
-- Có adapter/upcaster nếu event lịch sử không thể đọc trực tiếp.
+- Include an explicit `schema_version`.
+- Add optional fields before making fields required.
+- Consumers handle defaults/unknown fields per contract.
+- Never alter field meanings without versioning.
+- Keep legacy readers active throughout queue retention and DLQ replay windows.
+- Producers emit new schemas only after required consumers support them.
+- Provide adapters/upcasters if historical events cannot be parsed directly.
 
-### Ví dụ event
+### Event Example
 
 ~~~json
 {
@@ -442,162 +442,162 @@ Consumer v2 phải đọc được message đang tồn tại trong queue, kể c
 }
 ~~~
 
-Consumer v2 cần đọc schema v1 không có delivery_window và xử lý default phù hợp. Không dùng tenant_ref trong ví dụ như raw identity; hệ thống thật cần data classification và privacy control.
+Consumer v2 must read schema v1 lacking `delivery_window` and apply safe defaults. Do not treat `tenant_ref` in this example as raw identity; real systems require data classification and privacy controls.
 
-### Expand–migrate–contract
+### Expand–Migrate–Contract
 
-1. Expand database schema để v1 và v2 cùng hoạt động.
-2. Deploy v2 hỗ trợ schema event cũ/mới.
-3. Backfill hoặc chuyển dữ liệu theo batch.
-4. Chuyển producer phát event mới.
-5. Drain queue, retry và DLQ event cũ.
-6. Xác minh không còn consumer cần field/schema cũ.
-7. Contract trong release riêng sau rollback window.
+1. Expand the database schema so v1 and v2 coexist.
+2. Deploy v2 supporting old and new event schemas.
+3. Backfill or convert data in batches.
+4. Switch producers to emit new events.
+5. Drain queues, retries, and DLQ of legacy events.
+6. Confirm zero consumers remain needing old fields/schemas.
+7. Contract in a separate release after the rollback window.
 
-## 13. Theo dõi backlog và khả năng drain
+## 13. Monitoring Backlog and Drain Capability
 
-Không chỉ xem queue depth. Một backlog lớn nhưng oldest age ổn định có thể chấp nhận được; một backlog nhỏ nhưng message già hơn SLO có thể là dấu hiệu partition bị kẹt.
+Do not watch queue depth alone. A large backlog with stable oldest message age may be benign; a small backlog with messages aging past SLO indicates stuck partitions.
 
-### Metric cần có
+### Required Metrics
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| Visible/backlog count | Message đang chờ |
-| In-flight/invisible count | Message đã nhận nhưng chưa ack |
-| Oldest message age | Tuổi message lâu nhất |
-| Arrival rate | Tốc độ producer phát |
-| Completion rate | Tốc độ consumer hoàn tất |
-| Consumer lag | Khoảng cách consumer so với stream head |
-| Active workers/partitions | Năng lực đang chạy |
-| Processing duration p50/p95/p99 | Thời gian xử lý |
-| Retry/receive count | Mức redelivery |
-| DLQ depth/age | Message bị quarantine |
-| Duplicate idempotency hits | Event được nhận lại nhưng đã xử lý |
-| Business completion | Order/reservation hoàn tất |
+| Visible/backlog count | Messages waiting |
+| In-flight/invisible count | Messages received, unacked |
+| Oldest message age | Age of the oldest queued message |
+| Arrival rate | Producer publish rate |
+| Completion rate | Consumer completion rate |
+| Consumer lag | Distance behind stream head |
+| Active workers/partitions | Active processing capacity |
+| Processing duration p50/p95/p99 | Execution latency |
+| Retry/receive count | Redelivery volume |
+| DLQ depth/age | Quarantined messages |
+| Duplicate idempotency hits | Redelivered events already completed |
+| Business completions | Orders/reservations finalized |
 
-### Tính net drain rate
+### Calculating Net Drain Rate
 
 $$
 NetDrainRate = CompletionRate - ArrivalRate
 $$
 
-Nếu NetDrainRate nhỏ hơn hoặc bằng 0, backlog không giảm. Tăng worker chỉ khi dependency có capacity và throughput thực sự có thể tăng.
+If `NetDrainRate` is less than or equal to 0, backlog will not shrink. Add workers only when dependencies retain capacity and throughput can genuinely scale.
 
-### Dự báo thời gian drain
+### Forecasting Drain Time
 
-Đo lại mỗi cửa sổ:
+Re-measure each window:
 
-- Backlog hiện tại.
-- Arrival rate gần nhất.
-- Completion rate thành công.
+- Current backlog.
+- Recent arrival rate.
+- Successful completion rate.
 - Retry overhead.
 - Oldest message age.
 
-Không ngoại suy từ một khoảng thời gian ngắn nếu traffic có seasonality. Dùng p95/p99 hoặc forecast theo giờ cao điểm cho release có deadline.
+Do not extrapolate from short intervals if traffic is seasonal. Use p95/p99 or peak-hour forecasts for deadline-bound releases.
 
-## 14. Autoscaling consumer dưới tải
+## 14. Autoscaling Consumers Under Load
 
-Consumer có thể scale theo queue depth, oldest age, stream lag hoặc custom metric. CPU thấp không có nghĩa backlog đang được xử lý tốt; worker có thể bị I/O-bound hoặc chờ dependency.
+Consumers can scale on queue depth, oldest age, stream lag, or custom metrics. Low CPU does not prove backlog is draining smoothly; workers may be I/O-bound or blocked on dependencies.
 
-### Capacity theo worker
+### Worker Capacity Math
 
-Nếu một worker hoàn tất trung bình 35 event/s và producer phát 250 event/s, muốn net drain 100 event/s thì tổng completion cần 350 event/s:
+If one worker completes an average of 35 events/s and producers emit 250 events/s, achieving a 100 events/s net drain requires 350 events/s total completion:
 
 \[
 N = \left\lceil \frac{350}{35} \right\rceil = 10 \text{ workers}
 \]
 
-Đây là mức tính lý tưởng. Cộng headroom theo p95 processing time, retry, batch inefficiency và dependency limits. Cần kiểm tra concurrency quota và connection budget.
+This is an ideal calculation. Add headroom for p95 processing times, retries, batch inefficiencies, and dependency limits. Check concurrency quotas and connection budgets.
 
-### Giới hạn autoscaling
+### Autoscaling Bounds
 
-- min/max worker.
-- max concurrency tới Inventory/database.
-- queue partition/message group parallelism.
-- batch size.
-- scale-up stabilization.
-- scale-down stabilization.
-- worker warm-up và image pull.
-- quota của broker và downstream.
+- Min/max workers.
+- Max concurrency against Inventory/database.
+- Queue partition/message group parallelism.
+- Batch size.
+- Scale-up stabilization.
+- Scale-down stabilization.
+- Worker warm-up and image pull time.
+- Broker and downstream quotas.
 
-Nếu queue có 8 partition, tăng consumer lên 30 có thể không tăng throughput tương ứng. Với FIFO message group, ordering có thể giới hạn parallelism.
+If a queue has 8 partitions, scaling consumers to 30 may yield zero extra throughput. With FIFO message groups, ordering constrains parallelism.
 
-### Tránh retry storm
+### Preventing Retry Storms
 
-Khi Inventory API lỗi, consumer retry liên tục có thể làm dependency quá tải. Dùng backoff/jitter, giới hạn concurrency, circuit breaker và DLQ policy. Không tăng autoscaling chỉ để cố xóa backlog khi dependency chưa phục hồi.
+When Inventory API errors, aggressive consumer retries can overwhelm the dependency. Use backoff/jitter, concurrency caps, circuit breakers, and DLQ policies. Never autoscale aggressively just to burn down backlog while a dependency is still impaired.
 
-## 15. Canary consumer dưới tải
+## 15. Canarying Consumers Under Load
 
-Canary cần có cách phân chia message bảo toàn ordering và có thể quan sát. Các lựa chọn:
+Canary requires a message-splitting approach that preserves ordering and observability. Options:
 
-- Tách message group/partition cohort.
-- Dùng queue/subscription riêng nhận bản sao event.
-- Route một tenant cohort tới consumer mới.
-- Dùng weighted invocation/alias nếu event source hỗ trợ và semantics cho phép.
+- Separate message group/partition cohorts.
+- Use a dedicated queue/subscription receiving event copies.
+- Route a specific tenant cohort to the new consumer.
+- Use weighted invocations/aliases if supported by the event source and semantics permit.
 
-### Canary bằng partition/message group
+### Canary by Partition/Message Group
 
-Phù hợp khi key partition/group ổn định theo order_id hoặc tenant. Mỗi key vẫn đi theo một thứ tự xác định. Chuyển một số group sang v2, giữ phần còn lại ở v1.
+Fits when partition/group keys stay stable on `order_id` or tenant. Each key preserves deterministic ordering. Move selected groups to v2 while keeping the rest on v1.
 
-### Canary bằng shadow queue
+### Canary by Shadow Queue
 
-Producer hoặc broker fan-out event sang shadow subscription. Consumer v2 chạy read-only/sandbox để so sánh output với v1. Không tạo reservation/payment thật trong shadow.
+Producers or brokers fan out events to a shadow subscription. Consumer v2 runs read-only/sandboxed to compare outputs against v1. Never create real reservations or payments in shadow mode.
 
-### Canary bằng weighted invocation
+### Canary by Weighted Invocation
 
-Với một số nền tảng serverless, alias có thể phân phối invocation giữa versions. Nhưng tỷ lệ invocation không luôn bằng tỷ lệ message nghiệp vụ do batch size, retry và duration khác nhau. Đo distinct event IDs và business completion theo version.
+On some serverless platforms, aliases split invocations across versions. However, invocation share rarely equals business-message share due to varying batch sizes, retries, and durations. Measure distinct event IDs and business completions per version.
 
-### Promotion gate
+### Promotion Gates
 
-- Candidate đọc được schema cũ/mới.
-- Duplicate business effect bằng 0 trong sample kiểm chứng.
-- Error/timeout không vượt ngưỡng.
-- Oldest age và consumer lag không tăng liên tục.
-- Throughput candidate đủ lớn hơn arrival share.
-- Inventory/database còn headroom.
-- Data reconciliation đạt.
-- Stable consumer còn đủ capacity rollback.
+- Candidate reads old and new schemas cleanly.
+- Zero duplicate business effects in validation samples.
+- Errors/timeouts remain within thresholds.
+- Oldest age and consumer lag do not climb continuously.
+- Candidate throughput exceeds its arrival share.
+- Inventory/database retain headroom.
+- Data reconciliation passes.
+- Stable consumers retain rollback capacity.
 
-Không promote chỉ vì candidate process healthy hoặc invocation success cao.
+Never promote solely because candidate processes are healthy or invocation success rates look high.
 
-## 16. Reconcile dữ liệu và phát hiện message bị mất/trùng
+## 16. Reconciling Data and Detecting Lost/Duplicate Messages
 
-Reconciliation so sánh nguồn phát event, ledger consumer và trạng thái nghiệp vụ.
+Reconciliation compares event emission, consumer ledgers, and business states.
 
-### Các tập dữ liệu cần đối chiếu
+### Datasets to Cross-Check
 
-- Producer outbox hoặc event publication ledger.
+- Producer outbox or event publication ledger.
 - Broker/queue/stream inventory.
 - Consumer inbox/processed event ledger.
 - Order processing state.
 - Inventory reservation ledger.
 - Fulfillment outbox/event ledger.
-- DLQ và replay records.
+- DLQ and replay records.
 
-### Đếm distinct event
+### Distinct Event Counting
 
-Đối chiếu theo event_id:
+Reconcile by `event_id`:
 
-- Published unique events.
-- Completed unique events.
+- Unique published events.
+- Unique completed events.
 - Pending/in-flight/retry events.
 - DLQ/quarantined events.
 - Explicitly cancelled events.
 
-Không so sánh tổng delivery attempts với số order. Một event có thể được giao nhiều lần; một order có thể phát nhiều event.
+Never compare raw delivery attempts against order counts. One event may deliver multiple times; one order may emit multiple events.
 
-### Kiểm tra business key
+### Business Key Checks
 
-Ví dụ:
+Examples:
 
-- Một order_id chỉ có một order creation.
-- Một order_id chỉ có một active inventory reservation cho cùng operation.
-- Một fulfillment request chỉ có một logical event.
-- Payment operation có provider reference duy nhất.
+- Each `order_id` has one order creation.
+- Each `order_id` has one active inventory reservation per operation.
+- Each fulfillment request has one logical event.
+- Payment operations carry unique provider references.
 
-Nếu phát hiện duplicate, xác định đó là duplicate event, duplicate inbox record hay duplicate external side effect. Các trường hợp cần remediation khác nhau.
+If duplicates appear, determine whether they are duplicate event deliveries, duplicate inbox rows, or duplicate external side effects. Each requires distinct remediation.
 
-### Data consistency queries
+### Data Consistency Queries
 
 ~~~sql
 SELECT
@@ -608,9 +608,9 @@ GROUP BY event_id
 HAVING COUNT(*) > 1;
 ~~~
 
-Nếu primary key là consumer_name + event_id, truy vấn này kiểm tra trùng giữa consumer namespace. Có thể cần lọc theo consumer cụ thể và đối chiếu operation state.
+If the primary key is `(consumer_name, event_id)`, this query detects duplicates across consumer namespaces. Filter by specific consumers and cross-check operation states as needed.
 
-Kiểm tra reservation trùng theo order:
+Check duplicate reservations per order:
 
 ~~~sql
 SELECT
@@ -623,346 +623,346 @@ GROUP BY order_id, operation_type
 HAVING COUNT(*) > 1;
 ~~~
 
-Đây là query minh họa. Nghiệp vụ có thể cho phép nhiều reservation hợp lệ theo SKU/warehouse; cần bổ sung khóa nghiệp vụ đúng trước khi kết luận duplicate.
+This is an illustrative query. Business rules may legitimately allow multiple reservations per SKU/warehouse; add appropriate business keys before concluding duplication.
 
-### Reconciliation không được tạo thêm tải nguy hiểm
+### Reconciliation Must Not Add Dangerous Load
 
-Chạy trên replica/warehouse hoặc theo batch có giới hạn. Không quét bảng lớn trên primary trong lúc incident nếu có nguy cơ gây thêm latency. Lưu query ID, time window và snapshot/reference để kết quả có thể tái lập.
+Run queries on replicas/warehouses or in bounded batches. Avoid full-table scans on primary during incidents if latency could degrade. Save query IDs, time windows, and snapshots/references for reproducibility.
 
-## 17. DLQ và replay trong lúc đổi consumer
+## 17. DLQ and Replays During Consumer Transitions
 
-DLQ có thể chứa event được tạo bởi producer hoặc schema cũ. Consumer v2 phải có cách xử lý chúng hoặc adapter rõ ràng.
+The DLQ may hold events produced by legacy producers or old schemas. Consumer v2 must handle them or have an explicit adapter.
 
-Trước replay:
+Before replaying:
 
-1. Phân loại nguyên nhân vào DLQ.
-2. Kiểm tra schema_version và producer version.
-3. Xác định business operation đã hoàn tất một phần chưa.
-4. Kiểm tra reservation/payment/fulfillment state.
-5. Chọn consumer version hoặc adapter phù hợp.
-6. Replay batch nhỏ với event ID gốc.
-7. Theo dõi duplicate, retry và dependency capacity.
-8. Lưu replay batch ID và reconciliation.
+1. Classify why messages landed in the DLQ.
+2. Check `schema_version` and producer version.
+3. Determine whether business operations partially completed.
+4. Inspect reservation/payment/fulfillment state.
+5. Select the matching consumer version or adapter.
+6. Replay a small batch preserving original event IDs.
+7. Monitor duplicates, retries, and dependency capacity.
+8. Record replay batch ID and reconciliation results.
 
-Không replay toàn bộ DLQ ngay sau deploy v2. Một message có thể vào DLQ vì lỗi nghiệp vụ vĩnh viễn, không phải lỗi đã được sửa trong v2.
+Never replay the entire DLQ immediately after deploying v2. Messages may sit in the DLQ due to permanent business errors rather than bugs fixed in v2.
 
-## 18. Rollback consumer mà không làm mất checkpoint
+## 18. Rolling Back Consumers Without Losing Checkpoints
 
-Rollback consumer cần phân biệt code version, subscription ownership và message state.
+Consumer rollback must distinguish code version, subscription ownership, and message state.
 
-### Điều kiện trước rollback
+### Pre-Rollback Conditions
 
-- Consumer v1 có thể đọc dữ liệu do v2 ghi.
-- v1 hiểu event/schema đã phát trong thời gian v2 hoạt động.
-- Checkpoint/offset không bị commit vượt record chưa hoàn tất.
-- Message in-flight đã ack, release hoặc được phép redelivery.
-- Idempotency store được dùng chung hoặc có migration tương thích.
-- Side effect ngoài đã được reconcile.
-- Stable capacity đủ nhận backlog/arrival rate.
+- Consumer v1 can read data written by v2.
+- v1 understands events/schemas emitted while v2 ran.
+- Checkpoints/offsets were never committed past unfinished records.
+- In-flight messages are acked, released, or safe for redelivery.
+- Idempotency store is shared or compatibly migrated.
+- External side effects have been reconciled.
+- Stable capacity suffices for backlog and arrival rate.
 
-### Trình tự rollback
+### Rollback Sequence
 
-1. Pause promotion và ghi release/version state.
-2. Ngừng chuyển thêm partition/message group sang v2.
-3. Stop poll trên candidate theo graceful shutdown.
-4. Drain batch đang chạy; ack item đã hoàn tất.
-5. Không commit checkpoint vượt qua record chưa xử lý.
-6. Chuyển subscription/ownership về v1 theo semantics broker.
-7. Xác minh v1 nhận message pending/retry.
-8. Theo dõi backlog, oldest age, duplicate và business completion.
-9. Reconcile event, order, reservation và fulfillment.
-10. Giữ v2 evidence để điều tra; không xóa state cần thiết.
+1. Pause promotion and record release/version state.
+2. Stop moving additional partitions/message groups to v2.
+3. Stop polling on candidate via graceful shutdown.
+4. Drain active batches; ack completed items.
+5. Do not advance checkpoints past unprocessed records.
+6. Transfer subscription/ownership back to v1 per broker semantics.
+7. Verify v1 picks up pending/retry messages.
+8. Monitor backlog, oldest age, duplicates, and business completions.
+9. Reconcile events, orders, reservations, and fulfillments.
+10. Keep v2 evidence for investigation; do not delete needed state.
 
-### Khi không thể rollback
+### When Rollback Is Impossible
 
-Nếu v2 đã ghi schema/event mà v1 không hiểu, hoặc side effect không thể đảo:
+If v2 wrote schemas/events v1 cannot parse, or side effects cannot be reversed:
 
-- Pause consumer/giảm producer rate nếu nghiệp vụ cho phép.
-- Giữ message trong queue hoặc quarantine.
-- Phát hotfix v2 tương thích.
-- Dùng adapter để chuyển schema.
-- Roll-forward consumer.
-- Reconcile và compensation side effect.
+- Pause consumers or throttle producer rate if business allows.
+- Hold messages in the queue or quarantine them.
+- Ship a compatible v2 hotfix.
+- Use an adapter to translate schemas.
+- Roll forward the consumer.
+- Reconcile and compensate side effects.
 
-Không chuyển checkpoint lùi tùy tiện. Việc replay từ offset cũ có thể tạo duplicate; việc tiến checkpoint có thể bỏ qua message chưa xử lý.
+Never rewind checkpoints arbitrarily. Replaying from old offsets can create duplicates; advancing checkpoints can skip unprocessed messages.
 
-## 19. So sánh chiến lược triển khai consumer
+## 19. Comparing Consumer Deployment Strategies
 
-| Strategy | Cách thay consumer | Ưu điểm | Rủi ro chính |
+| Strategy | How Consumers Transition | Pros | Primary Risks |
 | --- | --- | --- | --- |
-| Recreate | Dừng v1, sau đó chạy v2 | Đơn giản, không có hai version cùng poll trong khoảng dừng | Backlog tăng; in-flight redelivery; downtime xử lý |
-| Rolling Update | Thay worker theo batch | Liên tục có consumer; rollout dần | Version overlap, duplicate và partition rebalance |
-| Blue-Green | Dựng pool v2 rồi chuyển subscription/ownership | Chuẩn bị candidate trước; rollback pool rõ | Cần điều khiển consumer ownership và giữ state tương thích |
-| Canary | Chuyển một phần partition/group/cohort | Giới hạn blast radius, quan sát behavior v2 | Ordering, cohort skew và metric theo version |
+| Recreate | Stop v1, then start v2 | Simple; two versions never poll concurrently during gap | Backlog grows; in-flight redelivery; processing downtime |
+| Rolling Update | Replace workers in batches | Continuous consumers; gradual rollout | Version overlap, duplicates, and partition rebalances |
+| Blue-Green | Build v2 pool, then switch subscription/ownership | Pre-validate candidate; clear rollback pool | Requires ownership control and state compatibility |
+| Canary | Shift subset of partitions/groups/cohorts | Bounded blast radius; observe v2 behavior | Ordering, cohort skew, and per-version metrics |
 
 ### Recreate
 
-Chỉ phù hợp khi queue có khả năng buffer trong thời gian dừng, backlog age không vi phạm SLO và message semantics hỗ trợ redelivery. Phải có drain/checkpoint trước khi dừng.
+Fits only when queues can buffer during downtime, backlog age stays within SLO, and message semantics support redelivery. Requires drain/checkpoint before stopping.
 
 ### Rolling Update
 
-Phù hợp với consumer stateless hoặc có state externalized, idempotency và rebalance an toàn. Đặt maxUnavailable/maxSurge theo partition/concurrency và downstream capacity.
+Fits stateless or externalized-state consumers with idempotency and safe rebalancing. Set `maxUnavailable`/`maxSurge` according to partitions/concurrency and downstream capacity.
 
 ### Blue-Green
 
-Phù hợp khi có thể dựng pool candidate riêng và chuyển subscription/consumer group rõ ràng. Không để hai pool cùng xử lý một logical partition nếu không có cơ chế ownership.
+Fits when a separate candidate pool can stand up and switch subscriptions/consumer groups cleanly. Never let two pools consume the same logical partition without ownership controls.
 
 ### Canary
 
-Phù hợp khi có thể chia cohort mà vẫn giữ ordering. Theo dõi business completion và duplicate effect, không chỉ invocation success.
+Fits when cohorts split cleanly while preserving ordering. Monitor business completions and duplicate effects rather than invocation counts alone.
 
-## 20. Kiểm thử dưới tải và failure injection
+## 20. Testing Under Load and Failure Injection
 
-Một capstone cần kiểm tra cả trường hợp bình thường và lỗi có kiểm soát.
+A capstone must test both nominal runs and controlled failures.
 
-### Test matrix
+### Test Matrix
 
-| Tình huống | Cách thực hiện | Kết quả mong đợi |
+| Scenario | How to Execute | Expected Result |
 | --- | --- | --- |
-| Backlog cao | Tăng queue backlog trước release | Candidate xử lý và backlog giảm theo net drain |
-| Producer liên tục | Giữ arrival rate ổn định khi deploy | Không mất event; oldest age trong SLO |
-| Consumer crash | Kill worker sau khi claim event | Redelivery không tạo duplicate effect |
-| Timeout sau side effect | Làm timeout sau reservation thành công | Retry kiểm tra state và không reserve lần hai |
-| Partial batch failure | Một item lỗi trong batch | Chỉ item lỗi retry nếu broker hỗ trợ |
-| Schema cũ | Gửi event v1 vào v2 | V2 parse và xử lý đúng |
-| Schema mới | Gửi event v2 tới consumer được hỗ trợ | Không có parse/contract failure |
-| Partition rebalance | Restart consumer trong lúc xử lý | Checkpoint và ordering được giữ |
-| DLQ replay | Replay event cũ | Idempotency và schema adapter hoạt động |
-| Rollback | Chuyển ownership về v1 | Backlog tiếp tục xử lý và dữ liệu nhất quán |
-| Dependency throttling | Giới hạn Inventory API | Backpressure, retry và backlog hoạt động đúng |
-| Duplicate publish | Phát cùng event_id nhiều lần | Một business completion hợp lệ |
+| High backlog | Build queue backlog pre-release | Candidate drains backlog per net drain math |
+| Continuous producer | Sustain steady arrival rate during deploy | Zero lost events; oldest age within SLO |
+| Consumer crash | Kill worker after claiming event | Redelivery causes zero duplicate effects |
+| Timeout after side effect | Inject timeout after successful reservation | Retry checks state and skips second reserve |
+| Partial batch failure | Fail one item inside a batch | Only failed item retries if broker supports it |
+| Legacy schema | Feed v1 event to v2 | v2 parses and processes accurately |
+| New schema | Feed v2 event to supported consumers | Zero parse/contract failures |
+| Partition rebalance | Restart consumer mid-processing | Checkpoints and ordering preserved |
+| DLQ replay | Replay legacy events | Idempotency and schema adapters work |
+| Rollback | Return ownership to v1 | Backlog continues draining and data stays consistent |
+| Dependency throttling | Rate-limit Inventory API | Backpressure, retries, and backlog behave safely |
+| Duplicate publish | Publish identical `event_id` repeatedly | Single valid business completion |
 
-### Failure injection an toàn
+### Safe Failure Injection
 
-- Dùng test tenant và sandbox dependency.
-- Giới hạn số event và thời gian thử.
-- Không kill worker tùy tiện trên production.
-- Không tạo payment/shipment thật khi kiểm tra duplicate.
-- Ghi correlation ID và test run ID.
-- Có cleanup/reconciliation sau mỗi lần thử.
+- Use test tenants and sandbox dependencies.
+- Cap event volume and test duration.
+- Never kill workers arbitrarily in production.
+- Never trigger real payments/shipments when testing duplicates.
+- Tag correlation IDs and test run IDs.
+- Clean up and reconcile after every run.
 
-## 21. Observability và dashboard release campaign
+## 21. Observability and Release Campaign Dashboard
 
-Dashboard phải nối được release version với queue health và business outcome.
+Dashboards must link release versions to queue health and business outcomes.
 
-### Hàng 1 — Producer và queue
+### Row 1 — Producer and Queue
 
-- Arrival rate theo producer version.
+- Arrival rate by producer version.
 - Unique published event count.
 - Visible backlog.
 - Oldest message age.
 - In-flight/invisible count.
 - Partition/consumer lag.
 
-### Hàng 2 — Consumer
+### Row 2 — Consumer
 
 - Active workers/replicas.
-- Consumer version và config revision.
-- Completion rate theo version.
+- Consumer version and config revision.
+- Completion rate by version.
 - Processing duration p50/p95/p99.
-- Retry/receive count.
+- Retry/receive counts.
 - Batch partial failures.
 - Checkpoint/rebalance events.
 
-### Hàng 3 — Data correctness
+### Row 3 — Data Correctness
 
 - Inbox completed unique events.
 - Duplicate idempotency hits.
-- Business operation count.
-- Reservation duplicate check.
+- Business operation counts.
+- Reservation duplicate checks.
 - Outbox pending/published.
-- Reconciliation mismatch.
+- Reconciliation mismatches.
 
-### Hàng 4 — Recovery
+### Row 4 — Recovery
 
 - DLQ depth/oldest age.
 - Replay batch status.
-- Rollback/roll-forward event.
+- Rollback/roll-forward events.
 - Stable/candidate capacity.
 - Dependency throttling/latency.
 - Data repair/compensation status.
 
-### Label và privacy
+### Labels and Privacy
 
-Gắn release_id, consumer_version, queue, region và partition group nếu cardinality kiểm soát được. Không đưa raw order_id, event_id hoặc tenant_id vào metric labels; dùng structured logs/traces có access control để điều tra record cụ thể.
+Attach `release_id`, `consumer_version`, `queue`, `region`, and `partition_group` where cardinality stays bounded. Never put raw `order_id`, `event_id`, or `tenant_id` into metric labels; use access-controlled structured logs/traces to inspect individual records.
 
-## 22. Runbook thay consumer dưới tải
+## 22. Runbook for Replacing Consumers Under Load
 
-### Trước release
+### Pre-Release
 
-1. Xác định queue/stream, producer, consumer và owner.
-2. Ghi baseline backlog, oldest age, arrival/completion rate, in-flight và DLQ.
-3. Xác định event schema versions còn tồn tại.
-4. Kiểm tra v1/v2 compatibility và contract tests.
-5. Xác minh idempotency/inbox/outbox và side effect.
-6. Tính capacity, drain time và downstream connection budget.
-7. Xác định partition/group routing hoặc consumer ownership.
-8. Chuẩn bị rollback, pause trigger và reconciliation.
+1. Identify queue/stream, producers, consumers, and owners.
+2. Record baseline backlog, oldest age, arrival/completion rates, in-flight count, and DLQ.
+3. Identify all active event schema versions.
+4. Verify v1/v2 compatibility and contract tests.
+5. Verify idempotency/inbox/outbox and side effects.
+6. Calculate capacity, drain duration, and downstream connection budgets.
+7. Define partition/group routing or consumer ownership.
+8. Prepare rollback, pause triggers, and reconciliation.
 
-### Trong release
+### During Release
 
-1. Deploy v2 ở trạng thái candidate.
-2. Chạy smoke/contract test với event cũ và mới.
-3. Pre-scale worker và kiểm tra dependency headroom.
-4. Chuyển cohort/partition hoặc thay batch theo strategy.
-5. Drain v1 và xác nhận checkpoint/ack.
-6. Theo dõi backlog, oldest age, completion, retry và duplicate.
-7. Chỉ tăng tỷ lệ khi business/data gate đạt.
-8. Pause hoặc rollback khi có regression.
+1. Deploy v2 in candidate state.
+2. Run smoke/contract tests with old and new events.
+3. Pre-scale workers and verify dependency headroom.
+4. Shift cohorts/partitions or replace batches per strategy.
+5. Drain v1 and confirm checkpoints/acks.
+6. Watch backlog, oldest age, completions, retries, and duplicates.
+7. Ramp percentage only when business/data gates pass.
+8. Pause or roll back on regressions.
 
-### Sau release
+### Post-Release
 
-1. Xác minh v2 xử lý message pending/retry.
-2. Đối chiếu unique published với terminal business state.
-3. Kiểm tra DLQ, replay và oldest age.
-4. Kiểm tra duplicate order/reservation/fulfillment.
-5. Đóng compatibility window khi queue/DLQ cũ được xử lý theo policy.
-6. Lưu release evidence và cleanup consumer v1 sau rollback window.
+1. Verify v2 handles pending/retry messages.
+2. Reconcile unique published events against terminal business states.
+3. Inspect DLQ, replays, and oldest age.
+4. Check for duplicate orders/reservations/fulfillments.
+5. Close compatibility window once old queues/DLQs clear per policy.
+6. Archive release evidence and retire consumer v1 after the rollback window.
 
-## 23. Bài thực hành tổng hợp: thay Order Consumer v1 bằng v2
+## 23. Integrated Practice: Replacing Order Consumer v1 with v2
 
-**Tình huống:** Order Events Queue đang có 180.000 message. Producer phát 250 event/s. Consumer v1 có 10 worker, mỗi worker hoàn tất trung bình 35 event/s. Consumer v2 thêm delivery_window, thay đổi Inventory reservation call và phát FulfillmentRequested v2. Một số event v1 đang nằm trong backlog và DLQ.
+**Scenario:** Order Events Queue holds 180,000 messages. Producers emit 250 events/s. Consumer v1 runs 10 workers, each completing an average of 35 events/s. Consumer v2 adds `delivery_window`, updates the Inventory reservation call, and emits `FulfillmentRequested` v2. Several v1 events sit in the backlog and DLQ.
 
-### Phần A — Chuẩn bị và đo baseline
+### Part A — Preparation and Baseline
 
-1. Ghi queue depth, oldest message age, in-flight count, arrival rate và completion rate.
-2. Ghi số event duy nhất trong producer outbox.
-3. Ghi consumer v1 version, config revision, worker count và partition/group ownership.
-4. Ghi retry policy, visibility/lease, batch size và DLQ state.
-5. Xác định database connection budget và Inventory API quota.
-6. Chạy query baseline cho order, reservation và fulfillment ledger.
+1. Record queue depth, oldest message age, in-flight count, arrival rate, and completion rate.
+2. Record unique event count in the producer outbox.
+3. Record consumer v1 version, config revision, worker count, and partition/group ownership.
+4. Record retry policy, visibility/lease, batch size, and DLQ state.
+5. Determine database connection budget and Inventory API quota.
+6. Run baseline queries on orders, reservations, and fulfillment ledgers.
 
-**Câu hỏi cần trả lời:** Với arrival 250 event/s và throughput lý thuyết 350 event/s, backlog có giảm không? Thời gian drain lý tưởng khoảng bao lâu? Những yếu tố nào làm thời gian thực tế dài hơn?
+**Question to answer:** At 250 events/s arrival and 350 events/s theoretical throughput, does backlog shrink? Roughly how long is the ideal drain time? What factors lengthen real drain time?
 
-### Phần B — Chuẩn bị consumer v2
+### Part B — Prepare Consumer v2
 
-1. Deploy v2 với schema reader hỗ trợ event v1/v2.
-2. Thêm inbox/idempotency claim theo event_id.
-3. Dùng idempotency key cho Inventory reservation.
-4. Ghi FulfillmentRequested vào outbox.
-5. Cấu hình graceful shutdown để ngừng poll và drain batch.
-6. Chạy contract test, duplicate test và sandbox business journey.
-7. Xác minh v1 đọc được state mà v2 sẽ ghi trong rollback window.
+1. Deploy v2 with a schema reader supporting events v1/v2.
+2. Add inbox/idempotency claiming by `event_id`.
+3. Use idempotency keys for Inventory reservations.
+4. Write `FulfillmentRequested` to the outbox.
+5. Configure graceful shutdown to stop polling and drain batches.
+6. Run contract tests, duplicate tests, and sandbox business journeys.
+7. Verify v1 can read state written by v2 during the rollback window.
 
-### Phần C — Canary dưới tải
+### Part C — Canary Under Load
 
-1. Chọn partition/message group hoặc cohort phù hợp với ordering.
-2. Khởi chạy 2 worker v2 và pre-warm dependency.
-3. Chuyển một cohort nhỏ sang v2 hoặc dùng shadow read-only trước.
-4. Theo dõi completion rate, retry, duplicate, oldest age và dependency.
-5. Tăng cohort theo gate, giữ v1 đủ capacity xử lý phần còn lại.
-6. Không chuyển producer sang schema v2 cho tới khi consumer liên quan đã sẵn sàng.
+1. Pick partitions/message groups or cohorts preserving ordering.
+2. Launch 2 v2 workers and pre-warm dependencies.
+3. Route a small cohort to v2 or run read-only shadow first.
+4. Watch completion rate, retries, duplicates, oldest age, and dependencies.
+5. Ramp cohorts per gates while keeping v1 capacity for the remainder.
+6. Do not switch producers to schema v2 until relevant consumers are ready.
 
-### Phần D — Chuyển toàn bộ và drain v1
+### Part D — Full Cutover and Draining v1
 
-1. Tăng candidate capacity theo arrival forecast.
-2. Chuyển các partition/group còn lại sang v2.
-3. Ngừng poll trên v1.
-4. Chờ in-flight batch hoàn tất hoặc redelivery an toàn.
-5. Xác minh checkpoint/ack không vượt message chưa hoàn tất.
-6. Xác nhận backlog và oldest age giảm theo dự báo.
-7. Giữ v1 ở trạng thái rollback standby theo RTO.
+1. Scale candidate capacity per arrival forecast.
+2. Move remaining partitions/groups to v2.
+3. Stop polling on v1.
+4. Wait for in-flight batches to complete or redeliver safely.
+5. Confirm checkpoints/acks never advance past unfinished messages.
+6. Confirm backlog and oldest age drop as projected.
+7. Keep v1 in rollback standby per RTO.
 
-### Phần E — Đối soát dữ liệu
+### Part E — Data Reconciliation
 
-1. So sánh unique event IDs đã publish với completed/pending/in-flight/DLQ.
-2. Kiểm tra duplicate idempotency hits.
-3. Kiểm tra mỗi order có trạng thái processing hợp lệ.
-4. Kiểm tra reservation không bị duplicate theo business key.
-5. Kiểm tra FulfillmentRequested outbox và consumer result.
-6. Reconcile các event timeout/unknown outcome trước khi replay.
-7. Ghi exception và owner nếu có event chưa thể phân loại.
+1. Compare unique published `event_id`s against completed/pending/in-flight/DLQ counts.
+2. Check duplicate idempotency hits.
+3. Verify each order holds a valid processing state.
+4. Verify zero duplicate reservations by business key.
+5. Verify `FulfillmentRequested` outbox and consumer outcomes.
+6. Reconcile timeout/unknown events before replaying.
+7. Log exceptions and owners for any unclassified events.
 
-### Phần F — Diễn tập rollback
+### Part F — Rollback Rehearsal
 
-1. Mô phỏng v2 lỗi khi Inventory API throttling.
-2. Pause traffic promotion và giảm concurrency nếu cần.
-3. Drain candidate v2 và giữ message chưa hoàn tất.
-4. Xác minh v1 đọc được event/state hiện tại.
-5. Chuyển ownership/cohort về v1 theo semantics broker.
-6. Theo dõi backlog, duplicate, business completion và DLQ.
-7. Nếu v1 không tương thích, giữ consumer ở trạng thái an toàn và roll-forward/adapter thay vì rollback mù.
+1. Simulate v2 errors when Inventory API throttles.
+2. Pause promotion and reduce concurrency if needed.
+3. Drain candidate v2 and preserve unfinished messages.
+4. Verify v1 can read current events/state.
+5. Return ownership/cohorts to v1 per broker semantics.
+6. Watch backlog, duplicates, business completions, and DLQ.
+7. If v1 is incompatible, hold consumers safely and roll forward/adapt instead of rolling back blindly.
 
-## 24. Phiếu ghi kết quả capstone
+## 24. Capstone Results Sheet
 
-| Hạng mục | Bằng chứng cần lưu |
+| Item | Evidence to Archive |
 | --- | --- |
 | Baseline | Queue depth, oldest age, arrival/completion, in-flight, DLQ |
-| Producer | Version, schema, outbox event IDs và publication rate |
-| Consumer v1/v2 | Artifact digest, config revision, worker count và owner |
-| Compatibility | Matrix producer/consumer/schema cũ-mới |
-| Capacity | Throughput/worker, concurrency, DB pool, Inventory quota |
-| Strategy | Rolling/Blue-Green/Canary/Recreate và lý do |
-| Drain | Poll stop, active batch, ack/checkpoint và termination |
-| Retry | Attempts, backoff, visibility/lease và partial batch failure |
-| Idempotency | Event key, claim result, duplicate hit và business effect |
-| Backlog | Net drain rate, projected drain time và actual oldest age |
-| Data | Order, reservation, outbox, fulfillment và reconciliation |
-| DLQ/replay | Reason, schema version, replay batch ID và result |
-| Rollback | Target version, ownership, checkpoint và verification |
-| Observability | Version metrics, traces, alerts và business SLI |
-| Closure | Compatibility window, cleanup gate, owner và release record |
+| Producer | Version, schema, outbox event IDs, and publication rate |
+| Consumer v1/v2 | Artifact digests, config revisions, worker counts, and owners |
+| Compatibility | Matrix across old/new producers, consumers, and schemas |
+| Capacity | Throughput/worker, concurrency, DB pools, Inventory quotas |
+| Strategy | Rolling/Blue-Green/Canary/Recreate and rationale |
+| Drain | Poll stop, active batches, acks/checkpoints, and termination |
+| Retries | Attempts, backoff, visibility/lease, and partial batch failures |
+| Idempotency | Event keys, claim results, duplicate hits, and business effects |
+| Backlog | Net drain rate, projected drain time, and actual oldest age |
+| Data | Orders, reservations, outbox, fulfillments, and reconciliation |
+| DLQ/replay | Reasons, schema versions, replay batch IDs, and outcomes |
+| Rollback | Target version, ownership, checkpoints, and verification |
+| Observability | Version metrics, traces, alerts, and business SLIs |
+| Closure | Compatibility window, cleanup gate, owner, and release record |
 
-## 25. Tiêu chí chấp nhận và điều kiện dừng
+## 25. Acceptance Criteria and Stop Conditions
 
-### Có thể promote khi
+### Eligible to Promote When
 
-- Candidate xử lý được event schema cũ và mới theo contract.
-- Backlog có net drain rate dương hoặc nằm trong kế hoạch xử lý được phê duyệt.
-- Oldest message age nằm trong SLO.
-- Không có duplicate business effect.
-- Event ledger có thể giải thích mọi event duy nhất trong phạm vi.
-- In-flight/ack/checkpoint semantics được xác minh.
-- Inventory/database và shared dependency còn headroom.
-- Business completion và reconciliation đạt.
-- Rollback/roll-forward path đã được xác nhận.
+- Candidate processes old and new event schemas per contract.
+- Backlog maintains positive net drain rate or follows an approved drain plan.
+- Oldest message age stays within SLO.
+- Zero duplicate business effects occur.
+- Event ledger accounts for every unique event in scope.
+- In-flight/ack/checkpoint semantics are verified.
+- Inventory/database and shared dependencies retain headroom.
+- Business completions and reconciliation pass.
+- Rollback/roll-forward paths are confirmed.
 
-### Phải pause hoặc dừng promotion khi
+### Must Pause or Halt Promotion When
 
-- Oldest message age tăng vượt ngưỡng.
-- Completion rate thấp hơn arrival rate kéo dài.
-- Candidate parse error hoặc DLQ tăng.
-- Duplicate reservation/payment/fulfillment xuất hiện.
-- Checkpoint tiến qua record chưa hoàn tất.
-- Consumer v1/v2 không tương thích với event/state đang tồn tại.
-- Dependency bị throttling hoặc bão hòa.
-- Không xác định được kết quả side effect sau timeout.
-- Reconciliation có mismatch chưa giải thích.
+- Oldest message age climbs past threshold.
+- Completion rate stays below arrival rate persistently.
+- Candidate parse errors or DLQ rise.
+- Duplicate reservations, payments, or fulfillments appear.
+- Checkpoints advance past incomplete records.
+- Consumer v1/v2 become incompatible with existing events/state.
+- Dependencies throttle or saturate.
+- Side-effect outcomes remain unknown after timeouts.
+- Reconciliation shows unexplained mismatches.
 
-Nếu dữ liệu nghiệp vụ có nguy cơ sai, ưu tiên containment và giữ message để điều tra. Không tiếp tục tăng concurrency hoặc replay chỉ để làm backlog giảm trên dashboard.
+If business data accuracy is at risk, prioritize containment and preserve messages for investigation. Never crank up concurrency or replays merely to make backlog drop on a dashboard.
 
-## 26. Những lỗi thường gặp và cách phòng tránh
+## 26. Common Mistakes and Prevention
 
-| Lỗi | Hậu quả | Cách phòng tránh |
+| Mistake | Consequence | Prevention |
 | --- | --- | --- |
-| Chỉ kiểm tra worker Ready | Không biết consumer xử lý message đúng hay không | Gate bằng backlog, business completion và reconciliation |
-| Dừng v1 ngay | In-flight message redelivery hoặc batch bị mất trạng thái | Graceful drain và checkpoint |
-| Chạy v1/v2 cùng poll không kiểm soát | Ordering/ownership khó dự đoán | Phân chia partition/group hoặc dùng broker semantics rõ |
-| V2 không đọc event cũ | Backlog cũ vào retry/DLQ | Consumer-first compatibility |
-| Dùng invocation ID làm idempotency key | Retry có key mới, tạo duplicate | Stable event/business operation ID |
-| Ack trước khi commit | Message mất dù business state chưa bền vững | Commit state rồi ack theo transaction semantics |
-| Commit checkpoint quá xa | Bỏ qua record chưa xử lý | Checkpoint theo contiguous completed offset |
-| Replay DLQ toàn bộ | Duplicate side effect | Reconcile và replay batch nhỏ |
-| Tăng worker không giới hạn | Database/API quá tải | Capacity budget và concurrency cap |
-| Chỉ xem queue depth | Bỏ sót message già hoặc partition kẹt | Theo dõi oldest age/lag |
-| So sánh attempts với orders | Kết luận sai duplicate/loss | Đối chiếu distinct event ID và business key |
-| Rollback code mà bỏ state | Consumer cũ không hiểu dữ liệu mới | Compatibility matrix và recovery plan |
+| Checking only worker Ready status | Unknown whether messages process accurately | Gate on backlog, business completions, and reconciliation |
+| Killing v1 immediately | In-flight message redelivery or lost batch state | Graceful drain and checkpointing |
+| Letting v1/v2 poll uncontrolled | Unpredictable ordering/ownership | Partition/group splitting or clear broker ownership |
+| v2 cannot read legacy events | Old backlog dumps into retry/DLQ | Consumer-first compatibility |
+| Using invocation ID as idempotency key | Retries generate fresh keys, causing duplicates | Stable event/business operation IDs |
+| Acking before commit | Messages lost despite unpersisted state | Commit state first, then ack per transaction semantics |
+| Advancing checkpoints too far | Skips unprocessed records | Checkpoint only contiguous completed offsets |
+| Blindly replaying entire DLQ | Duplicate side effects | Reconcile and replay in small batches |
+| Unbounded worker scaling | Database/API overload | Capacity budgets and concurrency caps |
+| Watching queue depth alone | Misses aging messages or stuck partitions | Monitor oldest age and lag |
+| Comparing attempts to orders | False duplicate/loss conclusions | Reconcile distinct event IDs and business keys |
+| Rolling back code while ignoring state | Old consumer fails on new data | Compatibility matrix and recovery plans |
 
-## 27. Tiêu chí hoàn thành bài thực hành
+## 27. Exercise Completion Criteria
 
-Người học hoàn thành capstone khi có thể:
+Learners complete the capstone when they can:
 
-1. Đo backlog, in-flight, arrival/completion rate và oldest message age.
-2. Tính net drain rate và ước lượng thời gian xử lý backlog.
-3. Lập producer/consumer/schema compatibility matrix.
-4. Chọn Rolling, Blue-Green, Canary hoặc Recreate phù hợp với queue semantics.
-5. Triển khai consumer mới dưới tải mà producer vẫn hoạt động.
-6. Drain consumer cũ và bảo toàn acknowledgement/checkpoint.
-7. Thiết kế inbox/idempotency và chống duplicate side effect.
-8. Xử lý batch partial failure, retry, visibility/lease và DLQ.
-9. Reconcile event ID với order, reservation và fulfillment state.
-10. Quan sát consumer version, queue lag, throughput và business completion.
-11. Thực hiện rollback/roll-forward mà không làm mất message hoặc checkpoint.
-12. Lưu evidence và giải thích được mọi event chưa ở trạng thái hoàn tất.
+1. Measure backlog, in-flight count, arrival/completion rates, and oldest message age.
+2. Compute net drain rate and estimate backlog drain time.
+3. Build a producer/consumer/schema compatibility matrix.
+4. Select Rolling, Blue-Green, Canary, or Recreate matching queue semantics.
+5. Deploy a new consumer under live producer load.
+6. Drain the old consumer while preserving acknowledgements/checkpoints.
+7. Design inbox/idempotency and prevent duplicate side effects.
+8. Handle partial batch failures, retries, visibility/leases, and DLQs.
+9. Reconcile event IDs against order, reservation, and fulfillment state.
+10. Observe consumer versions, queue lag, throughput, and business completions.
+11. Execute rollback/roll-forward without dropping messages or checkpoints.
+12. Archive evidence and account for every event not yet in a completed state.
 
-Thành công của một lần thay consumer không được xác định bằng việc phiên bản mới đã chạy hay queue depth đã giảm. Nhóm phải chứng minh message tồn đọng được xử lý theo contract, message đang chạy được drain hoặc redeliver an toàn, duplicate delivery không tạo duplicate nghiệp vụ, và mọi event đều có trạng thái cuối có thể truy vết. Khi capacity, compatibility, idempotency, checkpoint và reconciliation được kiểm soát cùng nhau, consumer có thể được thay dưới tải mà không phải dừng producer hoặc đánh đổi tính đúng đắn của dữ liệu.
+Success in a consumer transition is not defined by the new version running or queue depth dropping. The team must prove backlogged messages process per contract, in-flight messages drain or redeliver safely, duplicate deliveries cause zero duplicate business actions, and every event ends in a traceable terminal state. When capacity, compatibility, idempotency, checkpoints, and reconciliation are managed together, consumers can be replaced under load without stopping producers or sacrificing data correctness.

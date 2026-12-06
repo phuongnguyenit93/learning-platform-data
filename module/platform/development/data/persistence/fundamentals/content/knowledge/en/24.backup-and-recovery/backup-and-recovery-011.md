@@ -1,94 +1,94 @@
-# Lập quy trình khôi phục, đối soát và mở lại lưu lượng
+# Designing Recovery, Reconciliation, and Traffic-Reopening Procedures
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Thiết kế **runbook khôi phục** cho ứng dụng Java có PostgreSQL, phân biệt phục hồi dữ liệu, xác nhận tính nhất quán và phục hồi khả năng phục vụ người dùng.
-- Chuyển **RPO**, **RTO**, yêu cầu tính toàn vẹn và thứ tự ưu tiên nghiệp vụ thành những tiêu chí chấp nhận trước khi mở lại lưu lượng.
-- Lựa chọn điểm khôi phục phù hợp từ backup, WAL/PITR hoặc một replica đã được xác minh mà không nhầm “server chạy được” với “dữ liệu đúng”.
-- Ngăn **hai writer độc lập**, xử lý connection pool/DNS và quyền ghi để không khiến quá trình chuyển đổi làm dữ liệu phân kỳ.
-- Lập kế hoạch đối soát các bất biến nghiệp vụ, giao dịch chưa rõ kết quả, outbox/inbox, cache, search index và tác dụng phụ ở hệ thống ngoài database.
-- Tổ chức mở lại lưu lượng theo các **gate** có owner, bằng chứng, stop condition và kế hoạch khắc phục nếu phát hiện sai lệch.
-- Luyện tập và đo lường một quy trình khôi phục bằng dữ liệu giả lập, có bằng chứng về độ mới, độ đúng và khả năng tái diễn.
+- Design a **recovery runbook** for Java applications backed by PostgreSQL, distinguishing data restoration, consistency verification, and restoring user service.
+- Translate **RPO**, **RTO**, integrity requirements, and business priorities into acceptance criteria before reopening traffic.
+- Select appropriate recovery points from backups, WAL/PITR, or a verified replica without mistaking "server starts" for "accurate data."
+- Prevent **two independent writers**, handle connection pools/DNS, and enforce write permissions so cutover never causes data divergence.
+- Plan reconciliation of business invariants, unknown-outcome transactions, outbox/inbox, caches, search indexes, and side effects in external systems.
+- Orchestrate traffic reopening through gated **checkpoints** with owners, evidence, stop conditions, and remediation plans upon discrepancy.
+- Rehearse and measure a recovery workflow with synthetic data, producing evidence of freshness, accuracy, and repeatability.
 
-## 1. Khôi phục dữ liệu chưa đồng nghĩa khôi phục dịch vụ
+## 1. Recovering data does not equal recovering service
 
-Giả sử dịch vụ đặt hàng Java dùng PostgreSQL gặp lỗi thao tác nhầm: một job đã xóa hàng nghìn đơn hàng. Nhóm vận hành tìm được bản backup và khởi động lại database. API `/health` trả `200` và `SELECT 1` thành công. Có nên lập tức mở lại việc đặt hàng?
+Suppose a PostgreSQL-backed Java ordering service suffers an operator mistake: a job deleted thousands of orders. Operations locates a backup and restarts the database. `/health` returns `200` and `SELECT 1` succeeds. Should order placement reopen immediately?
 
-**Chưa.** Database có thể còn thiếu một số đơn tạo sau điểm backup, bảng thanh toán có thể không khớp với hệ thống thu tiền, các worker có thể đang gửi lại sự kiện outbox, cache có thể giữ số dư/tồn kho cũ, và các JVM còn kết nối tới database cũ. Nếu mở traffic ghi ngay, hệ thống có thể tạo thêm trạng thái khó đối soát hoặc khiến cùng một yêu cầu được thực hiện hai lần.
+**Not yet.** The database may miss orders created after the backup point, payment tables may disagree with the payment gateway, workers may re-emit outbox events, caches may hold stale balances/inventory, and JVMs may still hold connections to the old database. Opening write traffic immediately can create harder-to-reconcile state or execute the same request twice.
 
-Một quy trình khôi phục thực sự cần đi qua **ba thành quả độc lập**:
+A real recovery workflow must achieve **three independent outcomes**:
 
-| Thành quả | Câu hỏi phải trả lời | Bằng chứng |
+| Outcome | Question to answer | Evidence |
 | --- | --- | --- |
-| **Khôi phục nền tảng** | PostgreSQL và các phụ thuộc đã khởi động trong topology đúng chưa? | Process/role/connection, WAL/timeline, replica, cấu hình và quyền |
-| **Khôi phục dữ liệu đúng mức cam kết** | Bản dữ liệu có đủ, nhất quán, nằm trong RPO, khớp các hệ thống bên ngoài chưa? | Điểm phục hồi, đối soát nghiệp vụ, kiểm tra constraint, ledger và tác vụ đang dở |
-| **Khôi phục phục vụ an toàn** | Có thể nhận đọc/ghi mới mà không tạo dữ liệu phân kỳ, lặp tác dụng phụ hoặc làm quá tải? | Fencing writer, readiness, canary, SLO, giám sát, rollback/stop plan |
+| **Platform restored** | Are PostgreSQL and dependencies running in the right topology? | Processes/roles/connections, WAL/timeline, replicas, config, and permissions |
+| **Data restored to committed level** | Is the dataset complete, consistent, within RPO, and aligned with external systems? | Recovery point, business reconciliation, constraint checks, ledger, in-flight tasks |
+| **Safe service restoration** | Can it serve new reads/writes without divergent data, duplicate side effects, or overload? | Writer fencing, readiness, canary, SLOs, monitoring, rollback/stop plan |
 
-Bài học thuộc chương **Sao lưu và khôi phục** của `DATA_PERSISTENCE_FUNDAMENTALS`: sự hiểu biết về WAL, giao dịch, isolation, schema, connection pool, bảo mật, durability và thiết kế ranh giới persistence trong Java đều phải cùng được áp dụng. **Backup** là nguyên liệu; **runbook, kiểm chứng và kỷ luật mở traffic** mới biến nguyên liệu đó thành khả năng phục hồi đáng tin.
+This lesson belongs to the **Backup and Recovery** chapter of `DATA_PERSISTENCE_FUNDAMENTALS`: understanding WAL, transactions, isolation, schemas, connection pools, security, durability, and Java persistence boundaries must all come together here. **Backups** are raw ingredients; **runbooks, verification, and disciplined traffic reopening** turn those ingredients into dependable recoverability.
 
-### Luồng quyết định tổng quát
+### Overall decision flow
 
 ```mermaid
 flowchart TD
-    A[Phát hiện sự cố dữ liệu] --> B[Cô lập tác động và fence writer]
-    B --> C[Xác định loại lỗi, RPO/RTO, phạm vi]
-    C --> D[Chọn nguồn và điểm khôi phục]
-    D --> E[Restore trong môi trường cách ly]
-    E --> F[Kiểm tra nền tảng, schema, WAL, quyền]
-    F --> G[Đối soát dữ liệu và tác dụng phụ]
-    G --> H{Đạt gate chất lượng?}
-    H -->|Không| I[Điều tra, repair hoặc chọn lại điểm restore]
+    A[Data incident detected] --> B[Contain impact and fence writers]
+    B --> C[Identify error class, RPO/RTO, scope]
+    C --> D[Select recovery source and point]
+    D --> E[Restore in isolated environment]
+    E --> F[Verify platform, schema, WAL, permissions]
+    F --> G[Reconcile data and side effects]
+    G --> H{Quality gates pass?}
+    H -->|No| I[Investigate, repair, or choose another restore point]
     I --> E
-    H -->|Đạt| J[Mở đọc có kiểm soát]
-    J --> K{Đạt gate lưu lượng?}
-    K -->|Không| L[Ngừng/rút traffic, giữ bằng chứng]
-    K -->|Đạt| M[Canary ghi, rồi tăng dần traffic]
-    M --> N[Theo dõi và đóng sự cố]
+    H -->|Yes| J[Open controlled reads]
+    J --> K{Traffic gates pass?}
+    K -->|No| L[Halt/drain traffic, preserve evidence]
+    K -->|Yes| M[Write canary, then ramp traffic gradually]
+    M --> N[Monitor and close incident]
 ```
 
-**Không có một lệnh `pg_restore` hoặc `pg_ctl` nào tự thực hiện toàn bộ sơ đồ.** Phần khởi động database và phần quyết định nghiệp vụ thuộc những chủ sở hữu khác nhau, nên runbook cần cả bước kỹ thuật lẫn điểm phê duyệt.
+**No single `pg_restore` or `pg_ctl` command executes this entire diagram.** Database startup and business sign-off belong to different owners, so runbooks require both technical steps and explicit approval gates.
 
-## 2. RPO, RTO và những cam kết phải thống nhất trước sự cố
+## 2. RPO, RTO, and commitments to agree on before an incident
 
-### 2.1. RPO: cho phép mất tối đa bao nhiêu dữ liệu?
+### 2.1. RPO: how much data loss is acceptable?
 
-**Recovery Point Objective (RPO)** mô tả khoảng dữ liệu tối đa có thể mất hoặc độ lùi điểm phục hồi so với trước sự cố mà nghiệp vụ chấp nhận.
+**Recovery Point Objective (RPO)** describes the maximum data loss window or rollback distance prior to the incident that the business accepts.
 
-Ví dụ giả định: sự cố xảy ra lúc **14:00**, RPO **5 phút**. Điểm phục hồi dự kiến phải đủ mới theo định nghĩa của nghiệp vụ, không tự động chấp nhận một backup lúc **13:30** chỉ vì restore được nhanh. Nếu WAL còn đầy đủ tới 13:58 và có thể PITR, dữ liệu mất có thể ít hơn, nhưng **mốc commit và thời điểm phục hồi phải được chứng minh**.
+Hypothetical example: an incident hits at **14:00**, with a **5-minute** RPO. The target recovery point must be sufficiently recent per business definition—never automatically settle for a **13:30** backup merely because it restores fast. If WAL is complete up to 13:58 and PITR works, loss may be smaller, yet **commit points and recovery times must be proven**.
 
-RPO đo mức mất dữ liệu **so với nguồn đúng**; không phải “backup chạy 5 phút một lần” trong mọi trường hợp. Một backup thường xuyên nhưng không kiểm tra restore được hoặc thiếu WAL cần thiết **không bảo đảm RPO**.
+RPO measures data loss **against the true source**; it is not "backups run every 5 minutes" in every case. Frequent backups that haven't been restore-tested or lack required WAL **do not guarantee RPO**.
 
-### 2.2. RTO: mất bao lâu để dịch vụ hoạt động trở lại?
+### 2.2. RTO: how long until service resumes?
 
-**Recovery Time Objective (RTO)** là mục tiêu thời gian đưa dịch vụ hoặc chức năng được quy định trở lại trạng thái chấp nhận được, tính từ mốc bắt đầu theo hợp đồng. Nếu RTO 60 phút, khởi động xong PostgreSQL ở phút 40 nhưng chưa đối soát, chưa khôi phục API ghi và chưa có khả năng xử lý đơn **không tự nghĩa đạt RTO**.
+**Recovery Time Objective (RTO)** is the target duration to return the specified service or capability to an acceptable state, measured from the contractual start point. With a 60-minute RTO, booting PostgreSQL at minute 40 without reconciliation, write API recovery, and order capability **does not automatically meet RTO**.
 
-Nên định nghĩa nhiều mức:
+Define tiered milestones:
 
-- **RTO đọc:** khi nào người dùng có thể tra cứu an toàn?
-- **RTO ghi:** khi nào hệ thống lại nhận giao dịch tạo/sửa?
-- **RTO xử lý nền:** khi nào outbox, queue consumer, đối soát và batch được bật?
-- **RTO hoàn chỉnh:** khi nào không còn chế độ degraded, các tác vụ tồn đọng đã về mức cho phép?
+- **Read RTO:** when can users safely look up data?
+- **Write RTO:** when can the system accept create/update transactions again?
+- **Background-processing RTO:** when can outbox, queue consumers, reconciliation, and batch jobs start?
+- **Full RTO:** when is degraded mode lifted and backlogged work within normal bounds?
 
-Các chỉ tiêu này có thể khác nhau, miễn là công bố cho nghiệp vụ. Ví dụ, được mở **đọc-only** trong khi chưa đủ điều kiện chốt tiền, nhưng không được gọi đó là “đã khôi phục hoàn toàn”.
+These tiers can differ, provided they are published to the business. For example, opening **read-only** while checkout prerequisites are still resolving is valid, as long as you do not call it "fully recovered."
 
-### 2.3. Các mức độ ưu tiên
+### 2.3. Priority tiers
 
-| Loại dữ liệu / tác vụ | Rủi ro nếu mất hoặc sai | Gate khôi phục cần ưu tiên |
+| Data / workflow type | Risk if lost or wrong | Priority recovery gate |
 | --- | --- | --- |
-| Ledger, đơn thanh toán, số dư | Tiền lệch, giao dịch lặp, nghĩa vụ pháp lý | Đối soát chặt với nguồn thanh toán và ledger |
-| Quyền truy cập, khóa API, thông tin xác thực | Mở quyền trái phép hoặc vô hiệu hóa người dùng sai | Xác thực trạng thái thu hồi/quyền mới nhất; fail closed |
-| Tồn kho và giữ hàng | Bán vượt hoặc mất reservation | Khôi phục trạng thái reservation và atomic update |
-| Hồ sơ khách hàng | Bản ghi cập nhật sau backup có thể mất | Kiểm tra source of truth và các cập nhật có bằng chứng |
-| Search index, cache, dashboard | Có thể stale hoặc thiếu dữ liệu | Rebuild/invalidations sau khi nguồn đã đúng |
-| Email thông báo và analytics | Có thể gửi trùng hoặc đếm sai | Dedup/idempotency, replay/đối soát theo event ID |
+| Ledgers, payment orders, balances | Money drift, duplicate charges, legal liability | Strict reconciliation with payment sources and ledger |
+| Access controls, API keys, auth info | Unauthorized access or locking out valid users | Verify latest revocations/grants; fail closed |
+| Inventory and reservations | Overselling or lost reservations | Restore reservation state and atomic updates |
+| Customer profiles | Changes after backup may vanish | Verify source of truth and evidenced updates |
+| Search indexes, caches, dashboards | May be stale or miss records | Rebuild/invalidate after authoritative source is verified |
+| Notification emails and analytics | Risk of duplicates or miscounts | Dedup/idempotency, replay/reconcile by event ID |
 
-Một nhóm kỹ thuật không tự quyết định chấp nhận mất giao dịch tiền chỉ vì RTO đang bị áp lực. **RPO/RTO là ràng buộc nghiệp vụ được thỏa thuận** và phải có quy trình escalation khi không thể đáp ứng.
+Engineering teams cannot unilaterally accept losing financial transactions merely because RTO pressure mounts. **RPO/RTO are agreed business constraints** requiring escalation when unachievable.
 
-## 3. Xây dựng danh mục phụ thuộc trước khi chạy runbook
+## 3. Build a dependency inventory before executing a runbook
 
-Runbook cần ghi rõ **phạm vi tài nguyên và thứ tự khởi động**. Với ứng dụng Java:
+Runbooks must specify **resource scope and startup ordering**. For a Java application:
 
 ```text
 Clients / Gateway
@@ -102,241 +102,241 @@ Clients / Gateway
       -> payment / email / external services
 ```
 
-Một bản restore PostgreSQL đúng dữ liệu vẫn có thể bị app ghi hỏng ngay nếu:
+Even a data-accurate PostgreSQL restore can be corrupted immediately by the app if:
 
-- Các instance Java cũ tiếp tục gửi write tới **primary cũ**;
-- Batch, CDC, queue consumer và cron job vẫn chạy lại các lệnh không idempotent;
-- Connection pool giữ connection tới endpoint cũ trong khi DNS đã đổi;
-- Search index/cache giữ nội dung quá hạn và được dùng như nguồn quyết định;
-- Schema từ backup không tương thích với phiên bản code Java đang được triển khai.
+- Legacy Java instances keep sending writes to the **old primary**;
+- Batch jobs, CDC, queue consumers, and cron tasks rerun non-idempotent commands;
+- Connection pools hold sockets to the old endpoint after DNS changed;
+- Search indexes/caches hold stale contents and get treated as authoritative;
+- Restored schema mismatches the currently deployed Java artifact version.
 
-### 3.1. Hồ sơ bắt buộc của một lần khôi phục
+### 3.1. Mandatory profile for every recovery execution
 
-| Trường runbook | Ví dụ nội dung cần xác định |
+| Runbook field | Example details to record |
 | --- | --- |
-| Sự cố và thời điểm phát hiện | Incident ID, mốc phát hiện và mốc dự kiến lỗi bắt đầu |
-| Chủ sở hữu quyết định | Incident commander, DBA, ứng dụng, bảo mật, nghiệp vụ |
-| Phạm vi hệ thống | DB cluster/shard, tenant, bảng, API, consumer và external side effects |
-| RPO / RTO | Mục tiêu đã thỏa thuận, cách tính và người phê duyệt ngoại lệ |
-| Nguồn phục hồi | Backup ID, snapshot manifest, WAL range, checksum, encryption key |
-| Điểm khôi phục | Timestamp hoặc transaction/commit position có ý nghĩa và cách xác minh |
-| Topology mục tiêu | Host/cluster/region, phiên bản PostgreSQL, extension, locale, timezone |
-| Trạng thái traffic | API/read/write, CDC, queue, scheduler, job và phương án fencing |
-| Kịch bản recovery | Restore, promote replica, PITR, logical reimport hoặc repair có kiểm soát |
-| Bộ đối soát | Query kỹ thuật, bất biến nghiệp vụ, hệ thống bên ngoài, ngưỡng chấp nhận |
-| Stop condition | Tiêu chí dừng canary, ngừng ghi, điều tra hoặc restore lại |
-| Bằng chứng | Log quyết định, thời gian, kết quả kiểm tra, người ký duyệt |
+| Incident and detection time | Incident ID, detection timestamp, estimated error start time |
+| Decision owners | Incident commander, DBA, app owner, security, business |
+| System scope | DB cluster/shard, tenants, tables, APIs, consumers, external side effects |
+| RPO / RTO | Agreed targets, measurement boundaries, exception approver |
+| Recovery source | Backup ID, snapshot manifest, WAL range, checksums, encryption keys |
+| Recovery point | Meaningful timestamp or transaction/commit position and verification method |
+| Target topology | Host/cluster/region, PostgreSQL version, extensions, locale, timezone |
+| Traffic state | API read/write, CDC, queues, schedulers, jobs, fencing controls |
+| Recovery approach | Restore, promote replica, PITR, logical reimport, or controlled repair |
+| Reconciliation suite | Technical queries, business invariants, external systems, tolerances |
+| Stop conditions | Criteria to halt canary, block writes, investigate, or re-restore |
+| Evidence | Decision logs, timings, check outputs, sign-offs |
 
-Không lưu password, private key, connection string chứa bí mật hoặc dữ liệu cá nhân chi tiết **trực tiếp trong runbook**. Tài liệu nên chứa đường dẫn tới kho bí mật và quy trình cấp quyền tạm thời; nhật ký sự cố vẫn cần phân quyền và retention phù hợp.
+Never store passwords, private keys, secret-bearing connection strings, or detailed personal data **directly in runbooks**. Reference secret vaults and temporary elevation workflows; incident logs still require strict access controls and retention.
 
-### 3.2. Chuẩn bị các quyền và tài nguyên dự phòng
+### 3.2. Pre-stage privileges and recovery capacity
 
-Trước sự cố, cần xác nhận ai có quyền đọc backup và WAL, ai có quyền tạo cụm PostgreSQL cách ly, ai có quyền chuyển traffic, ai có quyền dừng worker, và ai phê duyệt mở lại giao dịch quan trọng. Tài khoản khôi phục phải tuân thủ least privilege và có đường cấp quyền emergency được kiểm toán.
+Before incidents hit, verify who can read backups and WAL, create isolated PostgreSQL clusters, shift traffic, stop workers, and approve reopening critical transactions. Recovery accounts must follow least privilege with audited emergency elevation.
 
-Runbook cũng cần năng lực **đĩa, IOPS, mạng và CPU** để giải mã/giải nén backup, replay WAL, chạy kiểm tra và rebuild index. Một backup 2 TB không thể dùng để hứa RTO 30 phút nếu throughput restore thực tế chỉ 100 MB/s, chưa kể WAL replay và đối soát. Hãy đo thời gian phục hồi từ các lần diễn tập, không dựa vào tên tính năng “automatic backup”.
+Runbooks also need **disk, IOPS, network, and CPU** headroom to decrypt/decompress backups, replay WAL, run checks, and rebuild indexes. A 2 TB backup cannot uphold a 30-minute RTO if actual restore throughput is 100 MB/s—before even counting WAL replay and reconciliation. Time real recoveries from drills rather than relying on marketing labels like "automatic backup."
 
-## 4. Pha 0 — Cô lập sự cố và bảo toàn khả năng phục hồi
+## 4. Phase 0 — Contain the incident and preserve recoverability
 
-Ưu tiên đầu tiên là **không làm tình trạng tệ hơn**. Không chạy một lệnh restore đè lên cluster production trước khi xác định được sự cố và trạng thái dữ liệu.
+Priority one is **do not make things worse**. Never overwrite the production cluster with a restore command before scoping the failure and data state.
 
-1. **Tuyên bố incident và người chỉ huy:** thống nhất một đầu mối ra quyết định, mốc thời gian, kênh liên lạc và phạm vi thông báo.
-2. **Tạm dừng write có thể gây hại:** đặt API ghi ở chế độ maintenance/read-only theo phạm vi, dừng scheduler, batch, consumer và migration nếu cần.
-3. **Fencing writer cũ:** bảo đảm chỉ topology được chỉ định mới có quyền nhận ghi; không chỉ dựa vào “đã gửi thông báo cho worker”.
-4. **Giữ nguyên bằng chứng:** snapshot/log manifest, WAL archive, tình trạng replication, danh sách prepared transactions, outbox backlog, transaction đang dở và log hệ thống theo quyền truy cập.
-5. **Cô lập bản restore:** dùng cụm thử nghiệm riêng, credential/network policy riêng và không để nó gửi email, thu tiền hoặc phát event thật.
-6. **Đánh giá sự cố đang lan hay đã dừng:** ransomware, bug ứng dụng, thao tác DDL/DELETE nhầm, lỗi ổ đĩa, corruption, compromised credential hay mất region có phương án khác nhau.
+1. **Declare incident and commander:** establish one decision owner, timeline, communication channel, and notification scope.
+2. **Pause harmful writes:** switch write APIs to maintenance/read-only per scope; stop schedulers, batch jobs, consumers, and migrations as needed.
+3. **Fence old writers:** ensure only the designated topology accepts writes; do not rely solely on "telling workers to stop."
+4. **Preserve evidence:** snapshot/log manifests, WAL archives, replication status, prepared transactions, outbox backlogs, in-flight transactions, and authorized system logs.
+5. **Isolate the restore:** use a separate test cluster, separate credentials/network policies, and prevent it from sending emails, charging cards, or emitting live events.
+6. **Assess whether the fault is spreading or stopped:** ransomware, app bugs, accidental DDL/DELETE, disk faults, corruption, compromised credentials, or regional outages demand different responses.
 
-### 4.1. Fencing: ngăn hai nguồn ghi cùng lúc
+### 4.1. Fencing: preventing two simultaneous writers
 
-Một split-brain xảy ra khi primary cũ và primary mới đều được app/worker xem là nơi ghi hợp lệ. Hai hệ có thể nhận các transaction khác nhau rồi phân kỳ dù cả hai đều trả `COMMIT` thành công.
+Split-brain occurs when both the old primary and the new primary are treated by apps/workers as valid write targets. Both systems can accept divergent transactions and return `COMMIT` success.
 
-Biện pháp fencing có thể gồm:
+Fencing measures include:
 
-- Loại primary cũ khỏi đường định tuyến ghi và **thu hồi khả năng ghi** ở lớp mạng, credential hoặc database;
-- Dừng/đóng băng queue consumer, scheduler, CDC producer có tác dụng phụ;
-- Dùng **leader epoch/lease/fencing token** hoặc cơ chế hỗ trợ của HA controller để từ chối writer cũ;
-- Xác nhận mọi ứng dụng/proxy dùng cùng topology, không để một JVM cũ bypass gateway bằng địa chỉ cố định.
+- Removing the old primary from write routing and **revoking write access** at network, credential, or database layers;
+- Stopping/freezing queue consumers, schedulers, and CDC producers with side effects;
+- Using **leader epochs/leases/fencing tokens** or HA controller controls to reject old writers;
+- Verifying every app/proxy shares the updated topology so no stale JVM bypasses the gateway via a hardcoded address.
 
-Chỉ đổi DNS hoặc config của một ứng dụng **không đủ chứng minh** primary cũ đã bị fence, vì DNS cache, connection pool và các client khác có thể tiếp tục dùng kết nối cũ. Fencing phải được **kiểm chứng độc lập** bằng kiểm tra quyền/route và trạng thái các writer.
+Merely editing DNS or one app's config **does not prove** the old primary is fenced, as DNS caches, connection pools, and unupdated clients keep existing connections open. Fencing must be **independently verified** by inspecting routes, grants, and active writers.
 
-### 4.2. Khi nào phải giữ cả cụm cũ để điều tra?
+### 4.2. When must the old cluster be preserved for forensics?
 
-Nếu có dấu hiệu dữ liệu sai do ứng dụng hoặc đã xảy ra ghi ngoài luồng, cụm cũ có thể là nguồn bằng chứng phục vụ đối soát. Giữ bản sao/cụm cũ ở **chế độ cách ly, không nhận ghi**, với thời hạn và quyền kiểm soát rõ ràng. Không cho hai cụm cùng phục vụ dữ liệu sản xuất chỉ vì cần so sánh.
+If application bugs or rogue writes are suspected, the old cluster serves as forensic evidence for reconciliation. Keep the old copy/cluster **isolated and non-writable** under clear retention and access controls. Never keep two clusters simultaneously serving live production merely for comparison.
 
-Nếu nghi bị xâm nhập, phải xử lý khả năng backup chứa dữ liệu bị sửa, secret bị lộ và tác nhân gây hại còn hoạt động. Khôi phục vào cụm sạch nhưng dùng lại credential bị đánh cắp có thể tái tạo sự cố.
+If intrusion is suspected, assume backups could contain altered data, secrets may be leaked, and persistence mechanisms may remain active. Restoring into a clean cluster while reusing stolen credentials can re-trigger the incident.
 
-## 5. Pha 1 — Xác định nguồn dữ liệu và điểm khôi phục
+## 5. Phase 1 — Select the data source and recovery point
 
-Chọn phương án **dựa trên loại sự cố**, không dựa vào công cụ đang quen dùng:
+Choose the approach **by incident class**, not by whichever tool feels familiar:
 
-| Kịch bản | Ứng viên xử lý | Điều cần xác minh trước khi chọn |
+| Scenario | Candidate approach | Pre-selection checks |
 | --- | --- | --- |
-| Primary hỏng phần cứng, replica khỏe và đủ mới | Failover/promote replica theo HA runbook | Replica có áp dụng tới điểm commit cần thiết? Primary cũ đã bị fence? Có mất dữ liệu chưa replicate? |
-| Job xóa/sửa nhầm đã commit | PITR về **trước giao dịch gây hại** hoặc repair có kiểm soát | Có physical base backup + WAL liên tục tới điểm phục hồi? Tác dụng phụ sau mốc phải đối soát |
-| Bảng bị hỏng logic hoặc một số bản ghi bị mất | Restore bản sao cô lập để trích dữ liệu, rồi repair có audit | Repair có phá bất biến/foreign key hay ghi đè cập nhật hợp lệ sau lỗi không? |
-| Toàn region không còn hoạt động | Restore sang region dự phòng hoặc failover DR | RPO/RTO, replication/WAL và secret/extension/network tại region mới |
-| Lỗi schema migration | Roll-forward hoặc rollback được thiết kế, có thể cần phục hồi dữ liệu | Schema code/app tương thích với thời điểm khôi phục không? |
-| Ransomware/credential compromise | Restore từ bản sạch đã được kiểm chứng trong môi trường cách ly | Backup có bất biến/không bị sửa? Phải rotate credential, loại bỏ persistence của kẻ tấn công |
-| Chỉ cache/search index sai | Rebuild read model từ nguồn đúng | Không cần PITR database nếu source of truth vẫn nhất quán |
+| Primary hardware failure, replica healthy and current | Failover/promote replica per HA runbook | Has replica applied required commits? Is old primary fenced? Is un-replicated data lost? |
+| Accidental delete/update job already committed | PITR to **before the harmful transaction** or controlled repair | Physical base backup + continuous WAL to target? Post-point side effects must reconcile |
+| Logical table corruption or subset of rows lost | Isolated restore to extract data, then audited repair | Will repair break invariants/FKs or overwrite valid post-error updates? |
+| Whole region unavailable | Restore into backup region or DR failover | RPO/RTO, cross-region replication/WAL, and secrets/extensions/network in DR |
+| Bad schema migration | Designed roll-forward or rollback, possibly with data restore | Is app/code schema compatible with the chosen recovery point? |
+| Ransomware/credential compromise | Restore from verified clean copy in isolated environment | Are backups immutable/untampered? Must rotate credentials and purge attacker persistence |
+| Only caches/search indexes corrupted | Rebuild read models from authoritative source | No DB PITR needed if source of truth remains consistent |
 
-### 5.1. Phân biệt backup vật lý và logical backup trong PostgreSQL
+### 5.1. Distinguish physical backups from logical backups in PostgreSQL
 
-- **Physical backup** (ví dụ qua công cụ được PostgreSQL hỗ trợ hoặc snapshot được phối hợp đúng cách) tạo nền để **physical recovery**. Với WAL archive đầy đủ theo timeline và cấu hình phù hợp, nó có thể hỗ trợ **Point-in-Time Recovery (PITR)**.
-- **Logical backup** (ví dụ `pg_dump`) xuất schema/dữ liệu dưới dạng có thể restore logic, hữu ích để di chuyển/khôi phục database hoặc đối tượng. **Một `pg_dump` đơn lẻ không kết hợp trực tiếp với WAL archive thành PITR vật lý.**
-- **Storage snapshot** có thể là ứng viên nhanh nhưng phải kiểm tra snapshot nhất quán giữa data, tablespace và WAL theo yêu cầu PostgreSQL/storage; snapshot đơn giản từ một volume không mặc nhiên an toàn nếu dữ liệu trải nhiều volume.
-- **Read replica** là một bản sao đang được đồng bộ, không tự thay thế backup: lỗi xóa nhầm, DDL nhầm hoặc dữ liệu mã hóa độc hại có thể được replicate nhanh sang replica.
+- **Physical backups** (via PostgreSQL-supported tools or properly coordinated snapshots) provide the base for **physical recovery**. With complete timeline-accurate WAL archives and config, they support **Point-in-Time Recovery (PITR)**.
+- **Logical backups** (such as `pg_dump`) export schemas/data for logical restore, helpful for moving/restoring databases or objects. **A standalone `pg_dump` does not combine directly with WAL archives for physical PITR.**
+- **Storage snapshots** can be fast candidates, yet must be checked for consistency across data, tablespaces, and WAL per PostgreSQL/storage rules; a single-volume snapshot is not automatically safe if files span volumes.
+- **Read replicas** are live synchronized copies, not backups: accidental deletes, bad DDL, or malicious encryption replicate rapidly to replicas.
 
-Không dùng một bản backup **chưa từng được test restore** làm bằng chứng chắc chắn sẽ đạt RTO. File backup tồn tại, manifest hợp lệ hoặc upload thành công mới là điều kiện đầu, không phải kết quả khôi phục thực sự.
+Never treat an **untested backup** as proof of achieving RTO. File existence, valid manifests, or green uploads are starting conditions, not verified recovery results.
 
-### 5.2. Manifest và chain để biết có restore được không
+### 5.2. Manifests and chains confirm restorability
 
-Runbook cần lưu tối thiểu:
+Runbooks should track at least:
 
-| Metadata | Mục đích |
+| Metadata | Purpose |
 | --- | --- |
-| Backup ID, thời gian bắt đầu/kết thúc, loại backup | Tránh nhầm bản và xác định cửa sổ dữ liệu |
-| PostgreSQL major version, extension và data directory context | Tránh dùng công cụ/định dạng không tương thích |
-| Cluster system identifier, timeline và WAL range | Xác định WAL thuộc đúng chuỗi lịch sử |
-| File manifest, checksum, kích thước, trạng thái mã hóa | Phát hiện thiếu/sai file và quản lý khóa |
-| Tablespace và đường dẫn đích | Đảm bảo dữ liệu không bị bỏ sót trong restore |
-| WAL archive liên tục đến target | Điều kiện cần của PITR vật lý |
-| Secrets, certificates, ownership và role dependencies | Đảm bảo ứng dụng có thể truy cập sau restore mà không mở quyền quá mức |
-| Last restore drill result | Bằng chứng từng khôi phục thành công và thời gian thực tế |
+| Backup ID, start/end timestamps, backup type | Avoid picking wrong copy and scope data window |
+| PostgreSQL major version, extensions, data directory context | Avoid incompatible tool/format mismatches |
+| Cluster system identifier, timeline, WAL range | Confirm WAL belongs to the exact history chain |
+| File manifest, checksums, sizes, encryption status | Detect missing/corrupt files and manage keys |
+| Tablespaces and target paths | Ensure no data files are omitted on restore |
+| Continuous WAL archive up to target | Necessary condition for physical PITR |
+| Secrets, certificates, ownership, role dependencies | Ensure app connects post-restore without over-privileging |
+| Latest restore drill result | Evidence of prior successful restore and actual duration |
 
-Với PostgreSQL, `pg_verifybackup` có thể kiểm tra nhiều thuộc tính của backup có manifest trong những phiên bản phù hợp. **Nó không thay thế việc khởi động một cụm đã restore, replay WAL, chạy kiểm tra dữ liệu và thử workload ứng dụng**; cũng không chứng minh mọi tình huống lỗi phần cứng sẽ được xử lý.
+In PostgreSQL, `pg_verifybackup` validates many manifest properties on supported versions. **It does not replace booting a restored cluster, replaying WAL, validating data, and running app workloads**; nor does it prove all hardware faults will recover cleanly.
 
-### 5.3. Chọn mốc PITR đúng theo nghiệp vụ
+### 5.3. Selecting the right PITR target for business semantics
 
-Ví dụ:
+Example:
 
 ```text
-13:50:00  Backup base đã có và WAL liên tục.
-13:57:30  Đơn #A thanh toán hợp lệ (commit).
-13:58:40  Job lỗi bắt đầu xóa nhiều đơn.
-13:58:42  Transaction DELETE gây hại COMMIT.
-14:00:00  Hệ thống phát hiện sự cố.
-14:01:00  API ghi được ngừng.
+13:50:00  Base backup present and WAL continuous.
+13:57:30  Order #A payment validly settles (commits).
+13:58:40  Buggy job begins deleting multiple orders.
+13:58:42  Harmful DELETE transaction COMMITs.
+14:00:00  Incident detected.
+14:01:00  Write API halted.
 ```
 
-Nếu chọn PITR **trước commit lúc 13:58:42**, có thể giữ các transaction được commit hợp lệ trước mốc đó, nhưng **mọi transaction hợp lệ sau mốc** cũng có thể vắng mặt trong bản restore. Đây là quyết định đánh đổi RPO và tính toàn vẹn, không phải thao tác “undo một lệnh DELETE” chính xác trên bản production đã tiếp tục hoạt động.
+Choosing PITR **before the 13:58:42 commit** preserves valid commits prior to that boundary, yet **all valid transactions afterward** may vanish from the restore. This is an RPO-vs.-integrity trade-off, not a surgical "undo one DELETE" over live production.
 
-Cần xác định:
+Determine:
 
-1. **Thời điểm gây hại thực sự**, ưu tiên bằng chứng transaction/commit và WAL thay vì thời điểm nhận alert;
-2. Tính chính xác timezone và clock giữa DB, ứng dụng, log collector và hệ thống bên ngoài;
-3. WAL còn đầy đủ, đúng timeline để replay đến mục tiêu;
-4. Có giao dịch hợp lệ đồng thời với giao dịch gây hại mà PITR sẽ loại bỏ hay không;
-5. Cách **replay/merge có kiểm soát** những thay đổi hợp lệ sau điểm phục hồi, tránh ghi đè hoặc lặp nghiệp vụ.
+1. **Actual harmful commit timestamp**, prioritizing DB/WAL commit evidence over alert arrival time;
+2. Timezone and clock alignment across DB, apps, log collectors, and external systems;
+3. Complete, timeline-matched WAL to replay to the target;
+4. Whether valid transactions ran concurrently with the bad transaction and will be excluded by PITR;
+5. How to **replay/merge under control** valid post-target changes without overwriting or duplicating business effects.
 
-Một timestamp lấy từ application log **không đương nhiên trùng commit timestamp**. Khi ranh giới rất sát, cần dùng kỹ thuật phù hợp của PostgreSQL và kiểm tra trực tiếp bản restore có/không có giao dịch gây hại trước khi tuyên bố đúng target. Có thể cần thử nhiều điểm restore cô lập.
+An application log timestamp **does not automatically match DB commit timestamp**. When boundaries are tight, use PostgreSQL-appropriate target mechanisms and verify directly on the restored instance that harmful transactions are absent and good ones survive before declaring the target accurate. Multiple isolated restore attempts may be needed.
 
-### 5.4. Khi nào cần chấp nhận không đạt RPO?
+### 5.4. When must you admit RPO cannot be met?
 
-Nếu WAL archive bị thiếu từ 13:55 đến 13:59, không thể tuyên bố đã phục hồi đến 13:58 từ base backup bằng cách bỏ qua khoảng WAL đó. Cần:
+If WAL archives are missing from 13:55 to 13:59, you cannot claim recovery to 13:58 from the base backup by skipping the gap. You must:
 
-- Xác minh có nguồn WAL hợp lệ khác, không sửa thủ công một chuỗi WAL bị thiếu;
-- Đánh giá replica/backup khác, phạm vi dữ liệu mất và tác động nghiệp vụ;
-- Ghi nhận RPO thực tế và xin quyết định chấp nhận ngoại lệ từ owner có thẩm quyền;
-- Giữ bằng chứng và danh sách giao dịch cần đối soát khi không còn khả năng đạt mốc như kế hoạch.
+- Check for another valid WAL source rather than manually patching around missing segments;
+- Assess alternate replicas/backups, lost data scope, and business impact;
+- Document actual RPO and escalate for formal exception sign-off by authorized owners;
+- Preserve evidence and list transactions requiring reconciliation when the planned point is unreachable.
 
-**Không được tự hạ RPO hoặc bịa mốc restore** để báo kết quả đẹp hơn. Với dữ liệu tiền và quyền truy cập, sự thiếu chắc chắn phải được trình bày rõ, kể cả khi việc đó kéo dài RTO.
+**Never quietly relax RPO or fabricate recovery points** to make reports look cleaner. For money and access data, uncertainty must be stated explicitly even if it extends RTO.
 
-## 6. Pha 2 — Restore trong môi trường cách ly
+## 6. Phase 2 — Restore inside an isolated environment
 
-Trước khi dùng bản restore cho người dùng thật, tạo một **recovery cluster** độc lập:
+Before exposing restored data to real users, build an independent **recovery cluster**:
 
-- Network policy mặc định không nhận traffic production, không kết nối tuỳ ý tới payment/email/broker;
-- User/role phục hồi và secret riêng, không dùng credential production nếu không cần thiết;
-- Storage và phiên bản PostgreSQL đủ tương thích, đường tablespace đúng;
-- Tách định danh cluster, DNS/endpoint và cơ chế HA để tránh controller nhầm nó là primary hiện hữu;
-- Bật logging/metrics phục vụ xác minh nhưng không dump raw PII/SQL vào kênh rộng.
+- Default network policy blocks production traffic and prevents arbitrary outbound calls to payments/email/brokers;
+- Separate recovery users/roles and secrets rather than reusing production credentials unnecessarily;
+- Compatible storage and PostgreSQL version, with matching tablespace paths;
+- Separate cluster identifiers, DNS/endpoints, and HA orchestration so controllers do not confuse it with the live primary;
+- Enable verification logging/metrics without spraying raw PII/SQL into broad channels.
 
-### 6.1. Trình tự khôi phục PostgreSQL vật lý bằng PITR
+### 6.1. Physical PostgreSQL PITR restoration flow
 
-Các bước sau là **runbook khái niệm**, không phải script chạy nguyên khối trên production. Tên lệnh, tham số, cách cung cấp WAL và đường dẫn phụ thuộc PostgreSQL version, backup tool, OS và dịch vụ quản lý.
+The steps below form a **conceptual runbook**, not a verbatim script for production. Command names, flags, WAL retrieval, and paths vary by PostgreSQL version, backup tool, OS, and managed service.
 
-1. **Cấp storage sạch:** data directory/tablespace mới, đủ dung lượng, đúng owner và permission; không ghi đè cluster đang chạy.
-2. **Lấy đúng physical base backup:** xác minh manifest, checksum và mã hóa; giải nén/restore theo cách công cụ tạo backup hỗ trợ.
-3. **Gắn WAL archive hợp lệ:** cấu hình `restore_command` hoặc cơ chế của backup tool để truy xuất các WAL segment đúng cluster/timeline.
-4. **Chọn recovery target:** xác định timestamp/transaction target và ý nghĩa inclusive/exclusive với điểm commit gây hại.
-5. **Khởi động recovery mode:** PostgreSQL replay WAL theo cấu hình, thu thập log về tiến trình và điểm dừng.
-6. **Dừng để kiểm chứng target:** xác minh dữ liệu của giao dịch hợp lệ gần target còn tồn tại, dữ liệu gây hại chưa xuất hiện.
-7. **Sau khi được phê duyệt:** mới quyết định promote/nhận write, tạo timeline mới theo quy trình DR; không promote trong lúc còn nghi ngờ về target.
+1. **Provision clean storage:** new data directory/tablespaces with adequate space, right owner and permissions; never overwrite a running cluster.
+2. **Fetch the right physical base backup:** verify manifest, checksums, and encryption; extract/restore per backup tool rules.
+3. **Attach valid WAL archive:** configure `restore_command` or tool mechanism to retrieve WAL segments matching cluster/timeline.
+4. **Configure recovery target:** set timestamp/transaction target and inclusive/exclusive behavior relative to the harmful commit.
+5. **Start in recovery mode:** PostgreSQL replays WAL per config, logging progress and stop point.
+6. **Pause to verify target:** confirm valid transactions near the target exist and harmful data has not appeared.
+7. **Only upon approval:** promote/open writes, creating a new timeline per DR procedure; never promote while the target remains in doubt.
 
-Ví dụ một số **setting minh họa**, không phải file cấu hình đầy đủ:
+**Illustrative settings**, not a complete configuration file:
 
 ```conf
-# Cú pháp/cơ chế khôi phục áp dụng cho PostgreSQL version phù hợp
-# và backup tool đang dùng; placeholder phải được thay chính xác.
+# Recovery syntax/mechanics apply to compatible PostgreSQL versions
+# and your backup tool; placeholders must be replaced accurately.
 restore_command = '<FETCH_VERIFIED_WAL_SEGMENT_FOR_%f_TO_%p>'
 recovery_target_time = '2026-11-22 13:58:41+07'
 recovery_target_inclusive = 'false'
 recovery_target_action = 'pause'
 ```
 
-Ở các phiên bản PostgreSQL hiện đại, cơ chế recovery có thể yêu cầu tệp tín hiệu `recovery.signal` theo tài liệu tương ứng. Ví dụ trên chỉ mô tả **ngữ nghĩa target**, không cho phép suy rằng mốc `13:58:41` luôn nằm trước commit xấu nếu chưa kiểm chứng. Lựa chọn `recovery_target_inclusive` tác động đến việc áp dụng transaction tại ranh giới theo loại target; cần xác nhận bằng dữ liệu trên cụm đã khôi phục.
+Modern PostgreSQL versions require a `recovery.signal` trigger file per documentation. This example illustrates **target semantics** only—never assume `13:58:41` precedes the bad commit without verifying on restored data. `recovery_target_inclusive` governs whether boundary transactions apply depending on target type; verify directly against restored records.
 
-**Tuyệt đối không chạy ví dụ cấu hình giả trên một data directory sản xuất**. Sử dụng đúng runbook của nhà cung cấp/DBA cho môi trường quản lý (self-hosted, managed PostgreSQL, Kubernetes operator hoặc dịch vụ cloud); có nơi không cho trực tiếp thao tác `recovery.signal` hay WAL.
+**Never apply sample settings onto a production data directory.** Follow exact vendor/DBA runbooks for your platform (self-hosted, managed PostgreSQL, Kubernetes operator, or cloud DB), some of which restrict direct `recovery.signal` or WAL access.
 
-### 6.2. Khôi phục logical backup là một đường khác
+### 6.2. Logical backup restoration follows a different path
 
-Nếu chỉ có `pg_dump`, thông thường phải dựng database phù hợp rồi restore schema/dữ liệu bằng công cụ như `pg_restore` hoặc chạy SQL dump theo đúng định dạng. Cần kiểm tra:
+With only `pg_dump`, you typically provision a suitable database and restore schema/data using `pg_restore` or running plain SQL dumps per format. Verify:
 
-- Role, owner, grants, tablespace và các **global object** mà bản dump database đơn lẻ có thể không chứa;
-- Extension, collation, encoding, timezone và PostgreSQL version;
-- Constraint, trigger, sequence, index và thứ tự restore;
-- Mức nhất quán của logical snapshot đối với application đang ghi, và dữ liệu đã thay đổi sau thời điểm dump;
-- Lỗi từng object và tình trạng restore một phần nếu công cụ chạy theo chế độ tiếp tục khi lỗi.
+- Roles, owners, grants, tablespaces, and **global objects** omitted by single-DB dumps;
+- Extensions, collations, encodings, timezones, and PostgreSQL version;
+- Constraints, triggers, sequences, indexes, and restore ordering;
+- Logical snapshot consistency relative to live writers, and changes committed post-dump;
+- Per-object errors and partial-restore state if running in continue-on-error mode.
 
-Không ghép các WAL segment physical vào một restore `pg_dump` rồi gọi là PITR. Với dữ liệu rất lớn, thời gian xây lại index/constraint sau logical restore cũng có thể làm vượt RTO.
+Never splice physical WAL segments onto a `pg_dump` restore and call it PITR. On very large datasets, index/constraint rebuilds during logical restore can also breach RTO.
 
-### 6.3. Kiểm tra nền tảng sau restore trước khi đối soát nghiệp vụ
+### 6.3. Platform verification post-restore before business reconciliation
 
-| Kiểm tra | Ví dụ / kết quả mong đợi |
+| Check | Example / expected outcome |
 | --- | --- |
-| Database start/recovery | PostgreSQL start/replay không còn lỗi thiếu WAL ở target đã chọn |
-| Đúng cluster và timeline | Metadata backup/WAL khớp; không dùng nhầm WAL từ cluster khác |
-| PostgreSQL version/extension | Schema và application có thể chạy đúng với version khôi phục |
-| Role và connection | App role chỉ có quyền cần thiết, TLS/cert/secret hoạt động |
-| Schema/migration version | Bảng/cột/constraint đúng với artifact Java dự kiến triển khai |
-| Disk và I/O | Không thiếu storage; đủ headroom để replay, rebuild và nhận traffic |
-| Replication/HA | Kế hoạch dựng replica mới, không tự join replica sai timeline |
-| Quản lý secret | Credential đã được rotate nếu có khả năng compromise |
+| Database startup/recovery | PostgreSQL boots/replays cleanly with no missing-WAL errors at chosen target |
+| Right cluster and timeline | Backup/WAL metadata match; no mixed WAL from another cluster |
+| PostgreSQL version/extensions | Schema and app run cleanly on restored engine version |
+| Roles and connectivity | App role holds least-privilege grants; TLS/certs/secrets work |
+| Schema/migration version | Tables/columns/constraints match the Java artifact slated to deploy |
+| Disk and I/O | No storage exhaustion; sufficient headroom for replay, rebuilds, and traffic |
+| Replication/HA | Plan to rebuild replicas cleanly rather than joining wrong timelines |
+| Secret hygiene | Credentials rotated if compromise was possible |
 
-**`SELECT 1` thành công chỉ chứng minh có thể chạy một câu SQL đơn giản.** Nó không chứng minh các bảng nghiệp vụ đúng, WAL replay đủ, DB không lệch schema, cache nhất quán, hoặc write path an toàn.
+**`SELECT 1` passing only proves a trivial SQL statement ran.** It proves neither business table correctness, complete WAL replay, schema match, cache consistency, nor write-path safety.
 
-## 7. Pha 3 — Đối soát dữ liệu ở nhiều mức
+## 7. Phase 3 — Multi-layer data reconciliation
 
-Đối soát (**reconciliation**) nhằm trả lời: **dữ liệu đã phục hồi có đúng với trạng thái nghiệp vụ được chấp nhận không, và còn những tác vụ nào cần xử lý tiếp?**
+**Reconciliation** answers: **does restored data match an acceptable business state, and which follow-up actions remain?**
 
-Một lần restore có thể tạo **snapshot nhất quán theo ACID của PostgreSQL** tại target, nhưng chưa chắc khớp với:
+A restore yields an **ACID-consistent PostgreSQL snapshot** at the target, yet may still diverge from:
 
-- Giao dịch được xác nhận sau target và đã gửi email, thu tiền hoặc xuất hàng;
-- Message broker đã acknowledge event trước sự cố;
-- Data warehouse, search index, cache hoặc object storage không cùng thời điểm snapshot;
-- Dịch vụ ngoài đã thực hiện tác dụng phụ dù application chưa nhận response;
-- Một hệ thống khác đang nắm trạng thái mới hơn bản backup.
+- Transactions confirmed after the target that already sent emails, captured funds, or shipped goods;
+- Message brokers that acknowledged events before the incident;
+- Data warehouses, search indexes, caches, or object stores at different snapshot times;
+- External services that executed side effects even though the app never got the response;
+- Another system holding state newer than the backup.
 
-Do đó, phải đối soát **nhiều tầng**, với owner, thời điểm nguồn tham chiếu và kết quả được ký xác nhận.
+Reconcile across **multiple layers**, with explicit owners, reference sources, and signed-off outcomes.
 
-### 7.1. Ma trận đối soát
+### 7.1. Reconciliation matrix
 
-| Mức | Nội dung kiểm tra | Bằng chứng và hành động |
+| Layer | What to verify | Evidence and action |
 | --- | --- | --- |
-| **Vật lý/khả dụng** | Restore có thiếu file/WAL, lỗi đọc page, extension không? | Log restore, integrity tools, truy vấn thử trên dữ liệu giả |
-| **Schema** | Bảng/cột/index/constraint/function/sequence/migration version đúng? | Diff với version đã phê duyệt, kiểm tra ứng dụng tương thích |
-| **Dữ liệu tổng quan** | Row counts, số lượng theo ngày/tenant/status, min/max ID/time? | Snapshot thống kê theo phân đoạn, so với mốc dữ liệu có ý nghĩa |
-| **Khóa và quan hệ** | Duplicates, orphan rows, FK/unique/check constraint? | Query invariant, kiểm tra constraint; lập danh sách sai lệch |
-| **Nghiệp vụ** | Đơn đã thanh toán có payment/ledger đúng? Tồn kho có âm? | Đối chiếu hệ thống nguồn đáng tin cho mỗi loại quyết định |
-| **Giao dịch chưa rõ kết quả** | Client timeout ở commit, payment API timeout, transfer `PENDING`? | Idempotency key, ledger/event ID, lịch sử giao dịch nguồn ngoài |
-| **Dữ liệu phụ trợ** | Outbox/inbox, cache, search, audit, file và object storage? | Watermark, replay/rebuild/refresh theo version, không nhân đôi side effect |
-| **Phạm vi RPO** | Mất các commit hợp lệ nào trong cửa sổ lùi? | Danh sách theo thời điểm/ID, quyết định repair hoặc chấp nhận ngoại lệ |
+| **Physical/availability** | Missing files/WAL, page read errors, missing extensions? | Restore logs, integrity checks, test queries on synthetic rows |
+| **Schema** | Tables/columns/indexes/constraints/functions/sequences/migration version right? | Diff against approved version, verify app compatibility |
+| **Data overview** | Row counts, buckets by day/tenant/status, min/max IDs/times? | Segmented summary stats compared against meaningful checkpoints |
+| **Keys and relations** | Duplicates, orphan rows, FK/unique/check constraints? | Invariant queries, constraint validation; list discrepancies |
+| **Business logic** | Paid orders match payments/ledgers? Negative inventory? | Reconcile against authoritative sources per decision domain |
+| **Unknown-outcome transactions** | Client commit timeouts, payment API timeouts, `PENDING` transfers? | Idempotency keys, ledger/event IDs, external transaction histories |
+| **Auxiliary data** | Outbox/inbox, caches, search, audits, files, object storage? | Watermarks, versioned rebuild/refresh/replay without duplicate side effects |
+| **RPO scope** | Which valid commits were lost in the rollback window? | List by time/ID; decide repair vs. approved exception |
 
-**Không cần yêu cầu mọi hệ thống có cùng timestamp tuyệt đối** nếu nghiệp vụ cho phép eventual consistency, nhưng phải định nghĩa **độ lệch nào được chấp nhận, trong bao lâu và được giải quyết bằng cơ chế gì**. Với sổ cái tiền, ngưỡng sai lệch trước khi mở write có thể là **0**; với analytics, một backlog tạm thời có thể được chấp nhận nếu được hiển thị rõ.
+**Systems do not all need identical wall-clock timestamps** if business semantics permit eventual consistency, yet you must define **acceptable drift, duration bounds, and remediation mechanisms**. For monetary ledgers, acceptable drift before opening writes may be **zero**; for analytics, a temporary backlog may be tolerable if transparently surfaced.
 
-### 7.2. Dùng một snapshot đọc nhất quán cho nhiều query kiểm tra
+### 7.2. Use one consistent read snapshot across multi-query checks
 
-Trong PostgreSQL, khi kiểm tra nhiều bảng trên cụm restore **đang được giữ không có writer**, các `SELECT` riêng có thể đủ vì dữ liệu không thay đổi. Nếu cần một snapshot ổn định ngay cả khi có tác vụ nội bộ khác, có thể đọc trong một transaction `REPEATABLE READ READ ONLY`:
+On a restored PostgreSQL cluster **held free of writers**, separate `SELECT`s suffice since data isn't changing. When an isolated snapshot is needed despite internal tasks, wrap checks in a `REPEATABLE READ READ ONLY` transaction:
 
 ```sql
 BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY;
@@ -353,18 +353,18 @@ WHERE available < 0;
 COMMIT;
 ```
 
-Đây là ví dụ trên **schema giả định** `purchase_order` và `inventory` để minh họa cách kiểm tra; không có bảo đảm hai bảng này tồn tại trong mọi ứng dụng. Một transaction đọc lâu có thể giữ snapshot, ảnh hưởng dọn dẹp dữ liệu trên cụm đang có writer. Không chạy kiểm tra toàn bảng nặng trên primary production đang chịu tải nếu chưa đánh giá chi phí và quyền.
+This uses **hypothetical schemas** `purchase_order` and `inventory` to illustrate checking techniques; neither table is guaranteed to exist in every application. Long-running read transactions retain snapshots and hinder cleanup on clusters with writers. Never run heavy full-table checks on a loaded production primary without assessing cost and privileges.
 
-### 7.3. Row count chỉ là bước đầu, không đủ để khẳng định đúng
+### 7.3. Row counts are only step one, insufficient to prove accuracy
 
 ```sql
--- Ví dụ: đối soát khối lượng theo tenant và trạng thái
+-- Example: reconcile volumes by tenant and status
 SELECT tenant_id, status, count(*) AS order_count
 FROM purchase_order
 GROUP BY tenant_id, status
 ORDER BY tenant_id, status;
 
--- Số bản ghi thanh toán theo ngày nghiệp vụ trong timezone đã thống nhất
+-- Paid record counts by business day in an agreed timezone
 SELECT date_trunc('day', paid_at) AS paid_bucket,
        count(*) AS paid_orders
 FROM purchase_order
@@ -373,15 +373,15 @@ GROUP BY date_trunc('day', paid_at)
 ORDER BY paid_bucket;
 ```
 
-**Không gửi kết quả chứa `tenant_id` hoặc metadata cá nhân đến dashboard/ticket không được phép.** Có thể đối soát theo mã nội bộ hoặc checksum trong kênh hạn chế quyền.
+**Never send `tenant_id` values or personal metadata to unauthorized dashboards/tickets.** Reconcile using internal IDs or aggregate checksums within access-restricted channels.
 
-Hai database có **cùng row count** vẫn có thể chứa **các bản ghi khác nhau** hoặc số tiền khác nhau. Đối chiếu theo khóa ổn định (order ID, transfer ID), version và những trường quan trọng. Với dữ liệu lớn, chia thành bucket theo khóa/thời gian, tính hash tổng hợp có canonical encoding được định nghĩa rõ và drill-down khi mismatch.
+Two databases with **matching row counts** can still hold **different records** or different amounts. Compare stable keys (order IDs, transfer IDs), versions, and critical fields. At large scale, bucket by key/time, compute canonical aggregate hashes, and drill down on mismatches.
 
-Checksum tập hợp không tự chứng minh tính đúng nếu **cùng nguồn đã hỏng** hoặc hai tập dữ liệu được canonicalize khác nhau. Nó là công cụ phát hiện khác biệt giữa **hai tập có điểm tham chiếu đáng tin**, không thay kiểm tra nghiệp vụ.
+Set checksums do not prove accuracy if **the reference source itself was corrupt** or canonicalization differed across sets. They spot differences between **two sets relative to a trusted reference**, rather than replacing business validation.
 
-### 7.4. Ràng buộc dữ liệu: ví dụ cụ thể
+### 7.4. Data constraints: concrete examples
 
-Giả sử có:
+Suppose:
 
 ```sql
 -- purchase_order(id, tenant_id, customer_id, status, total_amount, ...)
@@ -389,13 +389,13 @@ Giả sử có:
 -- customer(id, tenant_id, ...)
 -- inventory(tenant_id, product_id, available)
 
--- Hàng tồn kho không âm
+-- Non-negative inventory
 SELECT tenant_id, product_id, available
 FROM inventory
 WHERE available < 0
 LIMIT 100;
 
--- Chi tiết đơn không có header cùng tenant
+-- Line items lacking matching-tenant header
 SELECT i.tenant_id, i.order_id
 FROM order_item AS i
 LEFT JOIN purchase_order AS o
@@ -403,32 +403,32 @@ LEFT JOIN purchase_order AS o
 WHERE o.id IS NULL
 LIMIT 100;
 
--- Đơn có tổng âm (nếu nghiệp vụ cấm)
+-- Orders with negative totals (if prohibited by business rules)
 SELECT id, tenant_id, total_amount
 FROM purchase_order
 WHERE total_amount < 0
 LIMIT 100;
 ```
 
-Các query trả **mẫu các bản ghi sai lệch** để điều tra trong môi trường có quyền. Không công bố hàng thực trong tài liệu/ticket. Các quy tắc này còn phải được chọn đúng với miền thực: một giá trị âm có thể hợp lệ cho bảng điều chỉnh tín dụng, nhưng không hợp lệ với tồn kho nếu hệ thống không cho phép bán âm.
+These queries return **samples of discrepant rows** for authorized investigation. Never expose real customer rows in public docs or tickets. Match rules to your actual domain: a negative value may be valid in a credit-adjustment table while illegal in non-backorder inventory.
 
-Nếu database đang có constraint `FOREIGN KEY` và `CHECK` hợp lệ, điều đó hỗ trợ xác minh, nhưng không phải bằng chứng về các **invariant xuyên hệ thống**. Với logical restore có tắt constraint/trigger trong một giai đoạn, phải **re-enable và validate** đúng theo công cụ và schema trước khi mở write.
+Active `FOREIGN KEY` and `CHECK` constraints aid validation, yet do not prove **cross-system invariants**. When logical restores temporarily defer constraints/triggers, **re-enable and validate** them per tool and schema rules before opening writes.
 
-### 7.5. Đối soát tiền và sổ cái (ledger)
+### 7.5. Reconciling money and ledgers
 
-Với hệ thống thanh toán, cần phân biệt:
+In payment systems, distinguish:
 
-- **Đơn hàng**: đã đặt, đang thanh toán, đã thanh toán, hủy;
-- **Payment provider**: authorization/capture/refund thực tế với transaction ID;
-- **Ledger nội bộ**: các bút toán debit/credit và khóa idempotency;
-- **Thông điệp**: payment succeeded/failed được gửi hoặc xử lý;
-- **Tác vụ bù**: hoàn tiền, giải phóng reservation, điều chỉnh công nợ.
+- **Orders**: placed, paying, paid, cancelled;
+- **Payment provider**: actual authorization/capture/refund with transaction ID;
+- **Internal ledger**: debit/credit postings and idempotency keys;
+- **Messages**: payment succeeded/failed events sent or consumed;
+- **Compensations**: refunds, reservation releases, debt adjustments.
 
-Ví dụ một bảng `ledger_entry(transfer_id, account_id, amount_minor_units, ...)` có hai bút toán đối ứng cho mỗi giao dịch:
+Example `ledger_entry(transfer_id, account_id, amount_minor_units, ...)` table with two balancing postings per transfer:
 
 ```sql
--- Giả định amount_minor_units mang dấu (+/-) theo quy ước kế toán
--- và ledger của từng transfer phải có tổng bằng 0.
+-- Assumes signed (+/-) amount_minor_units per accounting convention
+-- and each transfer's ledger postings must sum to 0.
 SELECT transfer_id,
        count(*) AS posting_count,
        sum(amount_minor_units) AS net_minor_units
@@ -440,140 +440,140 @@ ORDER BY transfer_id
 LIMIT 100;
 ```
 
-Đây là **quy tắc ví dụ**, không phải chuẩn cho mọi sổ cái: transfer có phí, nhiều tài khoản hoặc nhiều currency có thể có hơn hai bút toán và cần cân bằng **theo tiền tệ, loại nghiệp vụ và tập ledger account**. Phải tham chiếu quy tắc kế toán của hệ thống thật. Một `SUM=0` đơn lẻ cũng không chứng minh external payment thực sự được capture đúng một lần.
+This is an **example rule**, not universal for every ledger: transfers with fees, multiple accounts, or multiple currencies can span more than two postings and must balance **by currency, transaction type, and ledger account set**. Always reference real accounting rules. Even `SUM=0` alone does not prove an external payment was captured exactly once.
 
-**Không tự sửa số dư để “khớp tổng”** nếu chưa biết transaction nào đã xảy ra. Với nghiệp vụ tiền, repair thường phải là **bút toán điều chỉnh có kiểm toán và phê duyệt**, không ghi đè âm thầm lịch sử.
+**Never alter balances manually to "force zero sum"** without knowing which transactions occurred. For money, fixes should generally be **audited, approved adjustment entries**, never silent historical overwrites.
 
-### 7.6. Đối soát dữ liệu ở ranh giới PITR
+### 7.6. Reconciling at the PITR boundary
 
-Lập danh sách các lệnh được client/bên ngoài **xác nhận thành công** sau target dự kiến:
+Compile commands **confirmed successful** to clients/external systems after the planned target:
 
-| ID nghiệp vụ | Bằng chứng ngoài database | Có trong restore? | Quyết định |
+| Business ID | Evidence outside database | Present in restore? | Decision |
 | --- | --- | --- | --- |
-| Order T1 | API đã trả success trước target | Có | Kiểm tra status/amount |
-| Order T2 | Payment captured sau target | Không | Reconcile và phục hồi trạng thái có kiểm soát |
-| Order T3 | Client timeout khi commit | Chưa rõ | Tra nguồn thanh toán/ledger, không tự replay mù |
-| Message E1 | Broker đã ACK publish | Event outbox bản restore không có | Chặn double-send, xử lý bằng event ID |
-| File F1 | Object đã upload thành công | Metadata DB bị lùi | Đối soát object, tạo lại metadata nếu hợp lệ |
+| Order T1 | API returned success before target | Yes | Verify status/amount |
+| Order T2 | Payment captured after target | No | Reconcile and restore state under control |
+| Order T3 | Client timed out during commit | Unknown | Query payment/ledger source; never blindly replay |
+| Message E1 | Broker ACKed publish | Outbox row missing in restore | Block double-send; deduplicate by event ID |
+| File F1 | Object uploaded cleanly | DB metadata rolled back | Reconcile object; recreate metadata if valid |
 
-Các ID ở trên là **minh họa**. Danh sách thực tế phải được xây từ nguồn có thẩm quyền và log được phân quyền, có đánh dấu mức chắc chắn. Nếu external system còn khả dụng nhưng không hỗ trợ tra cứu theo idempotency key, cần quy trình manual review thay vì giả định timeout nghĩa là thất bại.
+IDs above are **illustrative**. Real lists must come from authoritative sources and access-controlled logs, tagged with confidence levels. If an external provider is online yet lacks idempotency-key lookups, enforce manual review rather than assuming a timeout meant failure.
 
-## 8. Dữ liệu ngoài database và nguy cơ replay sau restore
+## 8. Out-of-DB data and post-restore replay hazards
 
-Backup của PostgreSQL **không tự đồng bộ** với vị trí tiêu thụ message broker, dữ liệu Redis, tệp trong filesystem hay giao dịch của payment provider.
+PostgreSQL backups **do not automatically synchronize** with message-broker consumer offsets, Redis contents, filesystem blobs, or payment-provider ledgers.
 
-### 8.1. Outbox/inbox và message offset
+### 8.1. Outbox/inbox and message offsets
 
-Xét chuỗi:
+Consider the sequence:
 
 ```text
-13:59  Shard DB commit order #T4 + outbox event E4.
-14:00  Event E4 đã publish; consumer thực hiện email/payment side effect.
-14:01  PITR DB về 13:58.
-14:02  Outbox E4 không còn trong bản restore; broker/payment vẫn biết E4.
+13:59  DB commits order #T4 + outbox event E4.
+14:00  Event E4 publishes; consumer triggers email/payment side effects.
+14:01  DB undergoes PITR back to 13:58.
+14:02  Outbox E4 is gone in the restored DB; broker/payment still know E4.
 ```
 
-Nếu tạo lại đơn #T4 bằng một ID mới hoặc replay event mà không biết E4 đã được xử lý, có thể phát sinh **email trùng, charge trùng hoặc ghi nhận sai trạng thái**.
+Recreating order #T4 under a new ID or replaying events unaware that E4 already executed risks **duplicate emails, double charges, or corrupted states**.
 
-Để xử lý:
+Remediation steps:
 
-1. **Tạm ngừng producer/consumer** có side effect trong lúc đối soát.
-2. Ghi lại **offset/watermark**, event ID, idempotency key và trạng thái consumer ở từng nơi.
-3. So dữ liệu restore với ledger, inbox/dedup và event thực tế đã đi qua broker.
-4. Đảm bảo các consumer có **idempotency bền vững** ở đúng nơi thực hiện side effect; không chỉ kiểm tra một cờ tại bộ nhớ JVM.
-5. Chỉ replay phần thiếu khi có bằng chứng; giữ `NEEDS_RECONCILIATION` cho kết quả chưa rõ.
-6. Mở lại worker theo thứ tự có kiểm soát, tránh cùng lúc phát sinh storm khi tất cả queue hồi phục.
+1. **Pause producers/consumers** carrying side effects during reconciliation.
+2. Record **offsets/watermarks**, event IDs, idempotency keys, and consumer state everywhere.
+3. Reconcile restored DB against ledgers, inbox/dedup tables, and broker event history.
+4. Enforce **durable idempotency** at consumers right where side effects occur; never rely solely on in-memory JVM flags.
+5. Replay only proven gaps; hold unclear cases in `NEEDS_RECONCILIATION`.
+6. Restart workers in controlled order to avoid thundering-herd spikes across all queues at once.
 
-**Outbox giúp atomic commit bản ghi nghiệp vụ và event trong cùng DB transaction**, nhưng không tạo exactly-once end-to-end với payment, email hay broker. Sau PITR, bảng outbox và inbox có thể lùi thời gian **khác** hệ thống message bên ngoài; dedup/reconcile càng quan trọng.
+**Outbox guarantees atomic commit of business state and events within the DB transaction**, not end-to-end exactly-once delivery across payments, emails, or brokers. Post-PITR, outbox and inbox tables can sit at **different points in time** than external messaging systems, making deduplication and reconciliation vital.
 
-### 8.2. Cache, search index và materialized read model
+### 8.2. Caches, search indexes, and materialized read models
 
-Cache có thể chứa dữ liệu từ **trước hoặc sau** điểm restore. Không mặc định cache chỉ “cũ hơn DB”: nếu DB đã PITR về một điểm trước đó, cache có thể giữ **phiên bản tương lai** so với DB restore. Điều này có thể làm ứng dụng bỏ qua trạng thái đã được khôi phục hoặc ghi dữ liệu sai.
+Caches can hold data from **before or after** the restore point. Never assume caches are merely "older than the DB": when a DB restores backward via PITR, caches can hold **future versions** relative to the restored DB. That can cause the app to skip recovered updates or write stale values.
 
-Chiến lược:
+Strategy:
 
-- Đánh dấu toàn bộ cache namespace/epoch không còn phù hợp, hoặc dùng generation mới để không phục vụ bản cũ;
-- Rebuild search index từ source of truth sau khi đối soát;
-- Với cache đa tenant, giữ isolation đúng tenant và quyền truy cập;
-- Không dùng read model chưa rebuild để chốt tiền/quyền/tồn kho;
-- Kiểm chứng invalidation/rebuild lag nằm trong hợp đồng freshness trước khi mở lưu lượng đọc rộng.
+- Invalidate entire cache namespaces/epochs, or bump generations so stale entries are never served;
+- Rebuild search indexes from the reconciled source of truth;
+- For multi-tenant caches, preserve strict tenant isolation and authorization;
+- Never rely on un-rebuilt read models for monetary, authorization, or inventory decisions;
+- Verify invalidation/rebuild lag meets freshness contracts before opening broad read traffic.
 
-Khi `cache.clear()` có thể gây cache stampede, lên kế hoạch warm-up dần, request throttling và giới hạn refresh.
+If `cache.clear()` risks a cache stampede, plan gradual warm-up, request throttling, and refresh rate limits.
 
-### 8.3. Object storage và file ngoài DB
+### 8.3. Object storage and external files
 
-Nếu file PDF/ảnh nằm ở object storage còn metadata nằm ở PostgreSQL, PITR có thể làm mất tham chiếu tới file mới hoặc khôi phục metadata tới file đã bị xóa ở bên ngoài. Đối soát:
+When PDFs/images sit in object storage while metadata sits in PostgreSQL, PITR can lose references to new files or restore metadata pointing to deleted external files. Reconcile:
 
-- Tập object ID và version/ETag/hash với bản ghi metadata;
-- Trạng thái `PENDING/READY`, file mồ côi và metadata không có file;
-- Quyền truy cập object và retention/legal hold;
-- Đường khôi phục từ backup/versioned storage riêng nếu object bị xóa.
+- Object IDs and versions/ETags/hashes against metadata rows;
+- `PENDING/READY` statuses, orphaned files, and dangling metadata references;
+- Object permissions and retention/legal holds;
+- Recovery paths from separate versioned/backed-up storage if objects were deleted.
 
-Không xóa hàng loạt “file mồ côi” ngay sau restore: chúng có thể là dữ liệu hợp lệ được tạo sau mốc PITR và cần ghép lại metadata.
+Never bulk-delete "orphan files" right after restore: they may be valid files uploaded after the PITR point needing metadata re-linking.
 
-### 8.4. Schema migration và phiên bản Java
+### 8.4. Schema migrations and Java versions
 
-Nếu backup ở schema version `V42` nhưng ứng dụng mới đang chạy chỉ hiểu `V47`, khởi động app mới vào restore `V42` có thể:
+If backups are at schema `V42` while live code expects `V47`, booting current apps against `V42` can:
 
-- Thất bại vì thiếu cột/bảng;
-- Chạy migration tự động ngoài ý muốn;
-- Ghi vào cấu trúc cũ làm dữ liệu khó nâng cấp;
-- Bỏ qua những record của schema trước do mapper không tương thích.
+- Crash due to missing columns/tables;
+- Trigger unintended automatic migrations;
+- Write legacy-compatible data that breaks upgrades;
+- Skip legacy records due to incompatible mappers.
 
-Vì vậy, **gate version** phải xác nhận cặp **database schema ↔ Java artifact** hợp lệ. Nếu migration là một phần của recovery, chạy nó **trên cụm restore cách ly** với backup/snapshot trước bước thay đổi và kế hoạch kiểm chứng riêng. Không cho instance Java cũ và mới cùng tự chạy migration cạnh tranh khi recovery.
+Thus, **version gates** must verify the **database schema ↔ Java artifact** pair. If migration is part of recovery, run it **on the isolated restore cluster** after taking a pre-migration snapshot and following its own verification plan. Never let old and new Java instances race running migrations concurrently during recovery.
 
-## 9. Pha 4 — Định nghĩa các gate trước khi mở lại lưu lượng
+## 9. Phase 4 — Defining gates before reopening traffic
 
-Thay vì một công tắc “đã xong”, chia quá trình thành những **gate có bằng chứng**. Mỗi gate phải nêu rõ: owner, tiêu chí PASS, thời điểm xác nhận, phạm vi traffic được mở, điều kiện dừng và đường lui.
+Instead of a single "done" switch, divide cutover into **evidenced gates**. Every gate must specify: owner, PASS criteria, confirmation timestamp, allowed traffic scope, stop conditions, and fallback path.
 
-| Gate | Phải đạt trước khi qua | Owner gợi ý | Khi FAIL |
+| Gate | Must pass before advancing | Suggested owner | On FAIL |
 | --- | --- | --- | --- |
-| **G0 — Incident contained** | Writer cũ bị fence, job/queue tác dụng phụ dừng, bằng chứng được giữ | Incident commander + SRE | Tiếp tục cô lập, không đổi route |
-| **G1 — Restore valid** | Backup/WAL/target đúng, PostgreSQL mở được, topology tách biệt, không thiếu dữ liệu hệ thống | DBA | Chọn lại nguồn/target hoặc sửa restore |
-| **G2 — Data reconciled** | Bất biến chính, ledger/payment/outbox/file và phần RPO bị ảnh hưởng được kiểm tra | Data owner + nghiệp vụ | Giữ maintenance, repair hoặc xin quyết định ngoại lệ |
-| **G3 — Application ready** | Java/schema tương thích, DataSource vào đúng DB, secret/TLS/role đúng, cache và worker được kiểm soát | App owner + SRE | Không đưa app vào target group |
-| **G4 — Read traffic safe** | Query đọc đúng, latency/error ổn, quyền truy cập đúng, không dùng cache sai epoch | App owner | Dừng hoặc hạn chế read |
-| **G5 — Canary write safe** | Test ghi idempotent an toàn, dữ liệu đọc lại đúng, không tác dụng phụ ngoài ý muốn | App + DBA + nghiệp vụ | Ngừng write, điều tra và đối soát canary |
-| **G6 — Ramp-up accepted** | SLO giữ ổn, không xuất hiện chênh lệch, queue drain có kiểm soát | Incident commander | Giảm traffic/giữ gate, không rollback dữ liệu mù |
+| **G0 — Incident contained** | Old writers fenced, side-effect jobs/queues paused, evidence preserved | Incident commander + SRE | Hold isolation, do not reroute |
+| **G1 — Restore valid** | Backup/WAL/target right, PostgreSQL up, isolated topology, no missing system data | DBA | Re-pick source/target or fix restore |
+| **G2 — Data reconciled** | Core invariants, ledgers/payments/outbox/files, and affected RPO window checked | Data owner + business | Hold maintenance, repair, or seek exception sign-off |
+| **G3 — Application ready** | Java/schema match, DataSource points to right DB, secrets/TLS/roles valid, cache/workers gated | App owner + SRE | Keep app out of target group |
+| **G4 — Read traffic safe** | Read queries accurate, latency/errors stable, permissions intact, no wrong-epoch cache reads | App owner | Stop or throttle reads |
+| **G5 — Canary write safe** | Idempotent write tests pass, read-back accurate, zero unintended side effects | App + DBA + business | Halt writes, investigate and reconcile canary |
+| **G6 — Ramp-up accepted** | SLOs stable, zero new drift, controlled queue drain | Incident commander | Throttle traffic/hold gate; never blindly roll back data |
 
-**Không tự đặt G2 = PASS chỉ vì một vài query không báo lỗi.** Gate nghiệp vụ phải dựa vào **tập invariant đã định nghĩa trước** và bằng chứng đủ đại diện cho các phân đoạn dữ liệu quan trọng. Nếu RPO không đạt hoặc có giao dịch chưa rõ kết quả, phải ghi rõ kết quả là **chấp nhận ngoại lệ, chờ xử lý hoặc BLOCKED**, không đánh tráo thành “không có lỗi”.
+**Never mark G2 = PASS merely because a few queries didn't error.** Business gates require **predefined invariants** and representative evidence across critical data slices. If RPO wasn't met or unknown-outcome transactions remain, record **accepted exception, pending resolution, or BLOCKED**—never disguise it as "no errors."
 
-### 9.1. Mẫu biên bản quyết định gate
+### 9.1. Sample gate decision record
 
 ```text
 Incident ID: INC-XXXX
 Gate: G2 - Data reconciled
 Recovery cluster: dr-orders-2026xxxx
-Recovery target: timestamp / LSN / version (đã kiểm chứng)
-RPO thực tế: ...
-Kết quả kiểm tra:
+Recovery target: timestamp / LSN / version (verified)
+Actual RPO: ...
+Check results:
   - Schema/version: PASS
-  - Order counts theo bucket: PASS/FAIL + mã báo cáo
-  - Ledger/payment mismatch: 0 lỗi không giải quyết / N chờ đối soát
-  - Outbox/inbox: watermark và kế hoạch replay
-  - Cache/file/search: trạng thái và owner
-Ngoại lệ được chấp nhận: ...
-Owner xác nhận: ...
-Thời điểm quyết định: ...
+  - Bucketed order counts: PASS/FAIL + report ID
+  - Ledger/payment mismatch: 0 unresolved / N pending reconciliation
+  - Outbox/inbox: watermarks and replay plan
+  - Cache/files/search: status and owner
+Approved exceptions: ...
+Approver sign-off: ...
+Decision timestamp: ...
 Next traffic stage: READ_ONLY
 Stop condition: ...
 ```
 
-Không ghi raw số thẻ, token, thông tin cá nhân, JDBC password hoặc SQL chứa literal vào biên bản. Đính kèm báo cáo được phân quyền bằng mã tham chiếu.
+Never include raw card numbers, tokens, PII, JDBC passwords, or literal-value SQL inside decision records. Link access-restricted reports via reference IDs.
 
-## 10. Chuẩn bị ứng dụng Java để nhận database đã khôi phục
+## 10. Preparing the Java application for the restored database
 
-### 10.1. Phân biệt liveness và readiness
+### 10.1. Distinguish liveness, readiness, and data safety
 
-- **Liveness**: process Java còn đang hoạt động; dùng để quyết định có cần khởi động lại process hay không.
-- **Readiness**: instance có đủ điều kiện nhận **loại traffic được cho phép** trong giai đoạn recovery hay không.
-- **Data safety gate**: bằng chứng business/data/topology đã được owner duyệt; đây là một **quyết định vận hành**, không thể thay bằng `SELECT 1`.
+- **Liveness**: Java process is alive; governs whether to restart the process.
+- **Readiness**: instance is fit to receive the **permitted traffic tier** during recovery.
+- **Data safety gate**: business/data/topology evidence approved by owners; an **operational decision**, never replaced by `SELECT 1`.
 
-Trong Spring Boot/Kubernetes có thể dùng readiness probe/Actuator kết hợp control plane, nhưng bản thân một endpoint HTTP thành công không chứng minh write safe. Trường hợp API đọc đã an toàn nhưng API ghi chưa, có thể vẫn báo readiness cho **route chỉ đọc**, trong khi write bị chặn bằng policy ở gateway/application **và** rào chắn ở DB.
+In Spring Boot/Kubernetes you can pair readiness probes/Actuator with a control plane, yet a `200` HTTP health endpoint alone never proves writes are safe. When reads are safe while writes are not, you can advertise readiness for **read-only routes** while blocking writes at gateway/application policies **and** DB enforcement.
 
-### 10.2. Model gate đơn giản trong Java
+### 10.2. Simple gate state model in Java
 
-Ví dụ thuần Java để thể hiện chính sách **không cho write trước khi đạt gate**:
+Pure Java illustration expressing **"block writes until gate passes"**:
 
 ```java
 import java.util.Objects;
@@ -591,7 +591,7 @@ final class RecoveryTrafficGate {
         return current.get();
     }
 
-    // Chỉ control plane được ủy quyền gọi sau khi có biên bản gate.
+    // Invoked only by an authorized control plane after gate sign-off.
     public void setMode(RecoveryMode approvedMode) {
         current.set(Objects.requireNonNull(approvedMode));
     }
@@ -610,18 +610,18 @@ final class RecoveryTrafficGate {
 }
 ```
 
-Mẫu trên chỉ diễn giải state machine, **không phải hệ thống gate production**:
+This snippet illustrates a state machine only, **not a production gating system**:
 
-- `AtomicReference` là **trạng thái nội bộ của một JVM**; nó không đồng bộ giữa các instance, không tự phục hồi sau restart, không ghi audit và không chống một instance cũ tiếp tục ghi.
-- Một tham số boolean `approvedSyntheticCanary` không phải cơ chế xác thực; client không được tự đặt `true`. Canary phải được xác định bằng **danh tính/tuyến được phê duyệt ở server/gateway** và policy khó vượt qua.
-- Gate phải được điều khiển từ nguồn cấu hình/HA controller có xác thực, version/epoch, audit và được áp dụng nhất quán; giữ nguyên tắc mặc định **BLOCKED** khi không rõ trạng thái.
-- Kiểm soát traffic ở application là một lớp. **Fencing writer tại DB/network** mới là lớp quan trọng để ngăn các worker hoặc client đi vòng qua gate.
+- `AtomicReference` holds **in-process JVM state**; it does not synchronize across instances, survive restarts, audit changes, or block an older instance from writing.
+- A boolean parameter `approvedSyntheticCanary` is not authentication; clients must never set `true` themselves. Canaries must be identified via **server/gateway-authenticated identities/routes** and tamper-resistant policies.
+- Gates must be driven by an authenticated, versioned/epoch-checked, audited config source or HA controller, defaulting to **BLOCKED** whenever state is uncertain.
+- App-level traffic gating is only one layer. **DB/network writer fencing** is the critical barrier blocking workers or clients that bypass the gate.
 
-Với các endpoint Java, áp chính sách ở **đường ghi thực sự**, không chỉ dựa vào HTTP method: một endpoint `GET` có thể vô tình tạo side effect; consumer, scheduler và admin job cũng không đi qua HTTP gateway. Mọi đường ghi cần được kiểm kê.
+In Java endpoints, enforce policies on **actual write paths**, not just HTTP methods: a `GET` endpoint can trigger accidental DB mutations, and consumers, schedulers, and admin jobs bypass HTTP gateways altogether. Inventory every write vector.
 
-### 10.3. Kiểm tra đúng endpoint và vai trò PostgreSQL
+### 10.3. Verify exact PostgreSQL endpoint and role
 
-Một số truy vấn chỉ đọc giúp phân biệt nơi kết nối đang trỏ tới:
+Read-only diagnostic query checking where a connection actually landed:
 
 ```sql
 SELECT
@@ -632,281 +632,281 @@ SELECT
     pg_postmaster_start_time() AS server_started;
 ```
 
-`pg_is_in_recovery()` hỗ trợ xác định server là standby/in recovery tại thời điểm hỏi. Nó **không** chứng minh dữ liệu đạt RPO, không cho biết traffic đã fence mọi writer cũ hay không. Cũng không nên dùng một query chạy trên một connection để suy mọi connection trong pool đều trỏ tới cùng endpoint.
+`pg_is_in_recovery()` helps confirm whether the node is standby/in recovery at check time. It **does not** prove data meets RPO or that all old writers are fenced. Nor should one query on a single connection make you assume every connection in the pool targets the same host.
 
-Kiểm tra cấu hình:
+Verify configuration across:
 
-- Driver/secret/TLS certificate/hostname và connection URL thực sự được sử dụng bởi **mọi instance**;
-- Pool active/idle; connection cũ đã bị đóng hoặc thay bằng connection mới sau chuyển route;
-- Connection proxy/DNS, session affinity và load balancing không trộn write/read nhầm node;
-- Transaction manager, isolation, quyền ghi và schema migration có dùng đúng database mục tiêu;
-- ID database/cluster được quan sát bằng kênh an toàn, tránh đưa connection string chứa mật khẩu vào log.
+- Drivers, secrets, TLS certificates, hostnames, and JDBC URLs across **every instance**;
+- Active/idle pool connections; stale sockets closed or cycled after route switch;
+- Connection proxies/DNS, session affinity, and load balancing never mixing writes/reads onto wrong nodes;
+- Transaction managers, isolation levels, write grants, and schema migrations pointing to the exact target database;
+- Database/cluster IDs observed securely without logging secret-bearing connection strings.
 
-Trong HikariCP, một connection vật lý đã mở có thể tiếp tục tồn tại dù DNS đổi. Không kỳ vọng chỉ chỉnh DNS sẽ tự đưa mọi request sang primary mới ngay lập tức. Có thể cần **drain request, làm mới pool/rolling restart** theo runbook, sau đó xác minh lại kết nối và việc fence old primary. Không gọi `close()` lên toàn bộ DataSource giữa request đang commit nếu chưa có quy trình drain.
+In HikariCP, already-open physical connections can linger even after DNS updates. Do not assume changing DNS instantly shifts every request to the new primary. You may need to **drain requests, refresh pools, or rolling-restart** per runbook, then re-verify connectivity and old-primary fencing. Never call `close()` on an entire DataSource mid-commit without a draining procedure.
 
-### 10.4. Gating ở nhiều tầng
+### 10.4. Multi-layer gating
 
 ```mermaid
 flowchart TD
-    CTRL[Incident control plane / gate quyết định] --> GW[Gateway: chặn write công khai]
-    CTRL --> APP[Java API: bảo vệ command use case]
+    CTRL[Incident control plane / decision gate] --> GW[Gateway: block public writes]
+    CTRL --> APP[Java API: guard command use cases]
     CTRL --> JOB[Scheduler / Consumer: pause, replay policy]
     CTRL --> DB[DB / Network: fence old writer]
     GW --> APP
-    APP --> POOL[Connection pool và transaction manager]
+    APP --> POOL[Connection pool and transaction manager]
     POOL --> NEW[(Recovered primary)]
-    OLD[(Old primary cách ly)] -. không có route write .-> APP
+    OLD[(Isolated old primary)] -. no write route .-> APP
 ```
 
-Nếu một lớp bỏ sót, các lớp còn lại giảm khả năng thao tác nguy hiểm xảy ra. Nhưng lớp gate nào cũng phải có **đường cập nhật trạng thái đáng tin**; một instance chạy config cũ vẫn có thể gây sự cố nếu DB không có fencing.
+If one layer misses something, remaining layers curb risky mutations. Yet every gate layer needs a **reliable state-propagation path**; an instance holding stale config remains hazardous unless the DB enforces fencing.
 
-## 11. Pha 5 — Mở lại lưu lượng đọc rồi lưu lượng ghi theo đợt
+## 11. Phase 5 — Reopening read traffic, then staged write traffic
 
-Một chiến lược **progressive traffic reintroduction** có thể chia thành các pha sau. Các tỷ lệ là **ví dụ điều hành**, không phải ngưỡng mặc định bắt buộc:
+A **progressive traffic reintroduction** plan can follow these phases. Percentages are **illustrative controls**, not mandatory defaults:
 
-**Pha A — Chỉ kiểm tra nội bộ (0% traffic công khai):**
+**Phase A — Internal verification only (0% public traffic):**
 
-1. Chạy smoke test từ một instance Java riêng vào cụm recovered.
-2. Đọc các record giả/dữ liệu đã được phép sử dụng; xác nhận tenant isolation và quyền.
-3. Kiểm tra API không phát event, email, charge hoặc thay đổi trạng thái ngoài ý muốn.
-4. Quan sát error, connection pool, SQL latency, PostgreSQL role/schema/timeline.
+1. Run smoke tests from a dedicated Java instance against the recovered cluster.
+2. Read authorized test records; confirm tenant isolation and grants.
+3. Verify the API emits zero unintended events, emails, charges, or state mutations.
+4. Observe errors, connection pools, SQL latency, and PostgreSQL role/schema/timeline.
 
-**Pha B — Read-only có kiểm soát:**
+**Phase B — Controlled read-only traffic:**
 
-1. Đưa một lượng nhỏ request **đọc an toàn** vào recovered cluster.
-2. Kiểm tra cache epoch, search index, trả response theo phiên bản được phép, không dùng dữ liệu từ primary cũ.
-3. So số hàng/field quan trọng và lỗi với kỳ vọng; đo p50/p95/p99, error rate, DB CPU/IO.
-4. Khi đủ bằng chứng mới tăng traffic đọc. Endpoint đọc không được ẩn một thao tác ghi chưa qua gate.
+1. Route a small slice of **safe read requests** to the recovered cluster.
+2. Verify cache epochs, search indexes, and version-matched responses without leaking data from the old primary.
+3. Compare key row counts/fields and errors against expectations; watch p50/p95/p99, error rates, and DB CPU/IO.
+4. Expand read traffic only with evidence. Read endpoints must not hide un-gated writes.
 
-**Pha C — Canary ghi với tenant/tài nguyên thử nghiệm:**
+**Phase C — Write canary using dedicated test tenants/resources:**
 
-1. Dùng một tập canary **được cấp riêng**, không có tác dụng phụ thanh toán thật.
-2. Thực hiện transaction nhỏ, commit, đọc lại từ write leader và kiểm tra idempotency.
-3. Thử rollback, unique constraint và một lỗi được dự kiến; theo dõi WAL, lock, connection, outbox.
-4. Xác nhận worker/broker không tự động phát hành canary ra hệ thống bên ngoài.
+1. Use an **isolated canary set** carrying zero real payment side effects.
+2. Execute small transactions, commit, read back from the write leader, and verify idempotency.
+3. Test rollbacks, unique constraints, and expected errors; watch WAL, locks, connections, and outbox.
+4. Confirm workers/brokers do not leak canary records to real external services.
 
-**Pha D — Ramp-up ghi thật:**
+**Phase D — Live write ramp-up:**
 
-1. Bắt đầu với phạm vi write nhỏ đã được phê duyệt (ví dụ 1% → 5% → 25% → 100% theo các khoảng quan sát phù hợp).
-2. Tăng concurrency theo năng lực thực đo, không đồng thời mở hết queue backlog.
-3. Theo dõi số request đến/hoàn tất, error/timeout, transaction age, deadlock, replica lag, outbox backlog và invariant reconciliation.
-4. Nếu stop condition xuất hiện, **ngừng tăng**, đóng write gate hoặc hạ traffic theo kế hoạch, giữ dữ liệu phát sinh để đối soát.
+1. Begin with a small approved write slice (e.g., 1% → 5% → 25% → 100% across observation windows).
+2. Scale concurrency within measured capacity without unleashing all queued backlogs simultaneously.
+3. Watch incoming/completed rates, errors/timeouts, transaction ages, deadlocks, replica lag, outbox backlog, and invariant reconciliation.
+4. If any stop condition triggers, **halt ramp-up**, close the write gate or throttle traffic per plan, and preserve new records for reconciliation.
 
-**Pha E — Mở lại tác vụ nền:**
+**Phase E — Reopen background tasks:**
 
-1. Khởi động từng nhóm scheduler/consumer theo thứ tự phụ thuộc và mức rủi ro side effect.
-2. Xác minh offset, event ID, dedup/inbox và backlog trước khi replay.
-3. Giới hạn concurrency/rate để tránh stampede vào DB vừa phục hồi.
-4. Duy trì reconciliation job cho giao dịch `PENDING` và các tác vụ chưa rõ kết quả.
+1. Start scheduler/consumer groups in dependency and side-effect risk order.
+2. Verify offsets, event IDs, dedup/inbox tables, and backlogs before replaying.
+3. Bound concurrency/rate to avoid stampeding the newly recovered DB.
+4. Keep reconciliation jobs running for `PENDING` transactions and unknown-outcome tasks.
 
-**Thứ tự Pha D và E cần được điều chỉnh theo nghiệp vụ**: nếu đơn hàng mới phụ thuộc một worker xác nhận tồn kho hoặc outbox đang chạy, nhóm đó phải được bật với cơ chế an toàn **trước** khi nhận write thật. Không mặc định luôn bật toàn bộ worker sau API.
+**Adjust Phase D and E ordering to match business dependencies**: if new orders depend on an inventory-reservation worker or outbox relay, enable those safely **before** opening live writes. Never blindly start all workers after the API.
 
-### 11.1. Những điều kiện dừng ngay
+### 11.1. Immediate stop conditions
 
-Ví dụ stop condition:
+Example stop conditions:
 
-- Có dấu hiệu **split-brain** hoặc một ứng dụng vẫn ghi vào primary cũ;
-- Giao dịch tiền/hàng bị lặp, số dư lệch, tồn kho âm hoặc hệ thống thu tiền báo mismatch;
-- Write canary trả thành công nhưng dữ liệu đọc lại không đúng hoặc commit outcome không xác định;
-- Độ trễ/timeout, connection pool pending, lock wait, WAL/storage hoặc replica lag vượt ngưỡng được phê duyệt;
-- Cache/search index chưa an toàn nhưng đang được dùng cho quyết định nghiệp vụ;
-- Credential compromise chưa xử lý, audit/permission không khớp, lộ dữ liệu giữa tenant;
-- Sự kiện được replay sai thứ tự, dedup không hoạt động hoặc queue backlog tăng không kiểm soát.
+- Signs of **split-brain** or an app still writing to the old primary;
+- Duplicate payments/orders, ledger imbalances, negative inventory, or payment-provider mismatches;
+- Write canaries returning success while read-backs diverge or commit outcomes turn unknown;
+- Latency/timeouts, pool pending queues, lock waits, WAL/storage, or replica lag breaching approved thresholds;
+- Unverified caches/search indexes influencing business decisions;
+- Unresolved credential compromise, audit/permission mismatches, or cross-tenant leaks;
+- Out-of-order event replays, failing deduplication, or runaway queue backlogs.
 
-Không dùng một ngưỡng CPU hoặc một thời gian quan sát cố định làm bằng chứng đủ cho mọi khối lượng công việc. Cần **baseline và SLO của hệ thống thực**, so với cửa sổ tải đại diện và số lượng request đủ để phát hiện lỗi.
+Never treat a fixed CPU percentage or fixed soak timer as sufficient proof for every workload. Use **real system baselines and SLOs**, observing over a representative traffic window and request volume large enough to surface defects.
 
-### 11.2. Canary ghi phải kiểm tra cả điều kiện đúng đắn
+### 11.2. Write canaries must test correctness, not just SQL syntax
 
-Một canary tốt không chỉ là `INSERT` được:
+A good canary goes beyond `INSERT` succeeding:
 
-- Ghi có **operation ID ổn định**, có unique/dedup constraint;
-- Đọc lại cùng dữ liệu đã commit ở nguồn có thẩm quyền;
-- Thử retry cùng operation ID và xác nhận không tạo thêm tác dụng phụ;
-- Kiểm tra một lỗi validation/constraint được xử lý an toàn;
-- Kiểm tra outbox/event của canary không vô tình chạm external production service;
-- Xác nhận dữ liệu canary được cô lập và có quy trình thu gom rõ ràng.
+- Writes with a **stable operation ID** backed by unique/dedup constraints;
+- Reads back committed rows from the authoritative source;
+- Retries the same operation ID and confirms zero duplicate side effects;
+- Exercises a validation/constraint failure handled cleanly;
+- Verifies canary outbox/events never touch external production services;
+- Confirms canary data stays isolated with an explicit cleanup workflow.
 
-Với PostgreSQL, có thể dùng một bảng/tenant canary đã được chuẩn bị trước. **Không tạo bảng thử mới hoặc chạy `DELETE` tùy tiện trên dữ liệu sản xuất đang khôi phục** để chứng minh write path. Dữ liệu canary có thể để lại dấu vết audit hoặc trigger: phải định nghĩa trước những ảnh hưởng được phép.
+In PostgreSQL, use a pre-staged canary table or canary tenant. **Never create ad-hoc tables or run arbitrary `DELETE`s against recovering production data** merely to prove writes work. Canary writes can still leave audit logs or trigger side effects; pre-define permitted footprints.
 
-## 12. Pha 6 — Quan sát, đối soát tiếp và đóng sự cố
+## 12. Phase 6 — Ongoing observation, reconciliation, and incident closure
 
-Sau khi chuyển traffic, quá trình khôi phục **vẫn đang diễn ra**. Cần quan sát ít nhất một cửa sổ đủ đại diện cho peak traffic và những workflow có độ trễ dài (retry payment, batch đêm, đồng bộ kho, đối soát cuối ngày).
+Once traffic shifts, recovery **is still underway**. Observe at least through a peak-traffic window and long-tail workflows (payment retries, nightly batches, inventory syncs, end-of-day reconciliation).
 
-### 12.1. Dashboard theo rủi ro, không chỉ theo số request
+### 12.1. Risk-oriented dashboards, not just request counts
 
-| Lớp | Chỉ số / tín hiệu | Khi bất thường cần làm gì |
+| Layer | Metrics / signals | Action on anomaly |
 | --- | --- | --- |
-| HTTP/API | Request/s đến và hoàn tất, p50/p95/p99, timeout, 4xx/5xx theo use case | Giảm traffic, kiểm tra mapping lỗi/khả năng xử lý |
-| Java/HikariCP | Active/idle/pending, acquire/usage time, connection creation failure | Xác minh endpoint, transaction dài, stale connection |
-| PostgreSQL | Role, CPU/IO, lock wait, deadlock, commit rate, WAL write/flush, free disk | Đánh giá headroom, khóa và durability |
-| Replication | Replica apply lag, timeline/LSN, node read routing | Tránh đọc replica chưa bắt kịp khi cam kết read-your-writes |
-| Nghiệp vụ | Đơn `PENDING` quá hạn, tồn kho âm, ledger mismatch, payment reconciliation | Đóng write gate nếu invariant sai |
-| Messaging | Outbox backlog, inbox dedup, event retry, consumer lag, dead-letter | Điều tiết replay, kiểm tra side effects |
-| Cache/search | Rebuild progress, cache miss/refresh surge, stale read sau restore | Hạn chế read, warm-up theo ngân sách |
-| Bảo mật | Role/secret, failed authorization, truy cập cross-tenant, audit gaps | Không mở rộng quyền để “sửa nhanh”; kiểm tra root cause |
+| HTTP/API | Incoming/completed RPS, p50/p95/p99, timeouts, 4xx/5xx per use case | Throttle traffic, check error mappings/capacity |
+| Java/HikariCP | Active/idle/pending, acquire/usage times, connection creation failures | Inspect endpoints, long transactions, stale connections |
+| PostgreSQL | Role, CPU/IO, lock waits, deadlocks, commit rate, WAL write/flush, free disk | Assess headroom, locks, and durability |
+| Replication | Replica apply lag, timeline/LSN, read-node routing | Avoid routing read-your-writes to lagging replicas |
+| Business | Overdue `PENDING` orders, negative inventory, ledger drift, payment reconciliation | Close write gate if invariants break |
+| Messaging | Outbox backlog, inbox dedup, event retries, consumer lag, dead-letter queues | Throttle replay, inspect side effects |
+| Cache/search | Rebuild progress, cache miss/refresh surges, post-restore stale reads | Limit reads, budget warm-up |
+| Security | Roles/secrets, failed authz, cross-tenant accesses, audit gaps | Never widen grants as a "quick fix"; investigate root cause |
 
-Quan sát trên **cùng cửa sổ thời gian** để biết latency tăng do pool, lock, I/O hay queue. Một số metric bắt đầu lại sau khi restore/restart, nên không lấy delta âm của counter làm “throughput âm”. Ghi rõ mốc reset và thay đổi instance/cluster trong dashboard.
+Correlate metrics over **the exact same time window** to tell whether latency comes from pools, locks, I/O, or queues. Many counters reset across restores/restarts, so never plot negative counter deltas as "negative throughput." Annotate counter resets and instance/cluster transitions on dashboards.
 
-### 12.2. Các trạng thái chưa hoàn tất không được biến mất khỏi báo cáo
+### 12.2. Unfinished states must never vanish from reports
 
-Ngay cả khi API đã phục vụ bình thường, có thể còn:
+Even after the API serves traffic normally, there may still remain:
 
-- Giao dịch payment với kết quả **UNKNOWN** đang chờ tra cứu nhà cung cấp;
-- Đơn thiếu event outbox do điểm PITR bị lùi;
-- Một số file mới hơn metadata khôi phục;
-- Các worker đang xử lý backlog quá hạn;
-- Những khách hàng cần thông báo về giao dịch không thể khôi phục tự động;
-- Một hoặc nhiều báo cáo liên hệ thống vẫn chênh lệch nhưng có SLA xử lý rõ.
+- Payment transactions with **UNKNOWN** outcomes awaiting provider lookup;
+- Orders missing outbox events due to PITR rollback;
+- Files newer than restored metadata;
+- Workers draining overdue backlogs;
+- Customers requiring outreach for unrecoverable transactions;
+- One or more cross-system reconciliation reports with open drift governed by explicit remediation SLAs.
 
-Đóng incident kỹ thuật chỉ khi các hạng mục này đã được **giải quyết hoặc chuyển giao thành công việc có owner, hạn hoàn thành, cơ chế theo dõi và quyết định nghiệp vụ rõ**. Không xóa dấu vết sai lệch chỉ để dashboard về 0.
+Close the technical incident only when all remaining items are **resolved or handed off as tracked tasks with owners, deadlines, monitoring, and explicit business sign-off**. Never clear discrepancy logs merely to turn dashboards green.
 
-### 12.3. Đối soát định kỳ sau mở traffic
+### 12.3. Periodic post-reopening reconciliation
 
-Khi traffic ghi trở lại, dùng những truy vấn kiểm tra theo **read-only snapshot** hoặc nguồn đọc được kiểm soát. Ví dụ, mỗi 5 phút đối soát số transfer `PENDING` quá hạn, số outbox chưa publish, các khoản payment đã capture nhưng không có order ở DB. Khoảng thời gian phụ thuộc SLA nghiệp vụ.
+Once write traffic resumes, run verification queries against a **read-only snapshot** or controlled read source. For instance, every 5 minutes reconcile overdue `PENDING` transfers, unpublished outbox rows, and captured payments lacking DB orders, adjusting cadence to business SLAs.
 
-Các phép so sánh phải có **mốc/watermark rõ ràng**: không so “tất cả transfer tính đến bây giờ” của PostgreSQL với một báo cáo payment provider mới cập nhật tới 5 phút trước, rồi kết luận có sai lệch. Dùng cùng phạm vi thời gian/ID và chính sách cho event đến muộn.
+Comparisons must share **clear checkpoints/watermarks**: never compare PostgreSQL "all transfers up to right now" against a payment-provider export lagged by 5 minutes and raise false mismatch alarms. Align time/ID windows and account for late-arriving events.
 
-## 13. Rollback hoặc failback sau khi đã mở ghi: tránh tạo thêm mất dữ liệu
+## 13. Rollback or failback after opening writes: avoid compounding data loss
 
-### 13.1. “Quay lại primary cũ” không phải nút Undo
+### 13.1. "Switching back to the old primary" is not an Undo button
 
-Giả sử phục hồi thành công ở cluster B và đã nhận 10.000 đơn hàng mới. Cluster A cũ vẫn giữ dữ liệu tại thời điểm trước cutover. Nếu chỉ đổi DNS về A:
+Suppose cluster B recovered cleanly and accepted 10,000 new orders. Old cluster A still holds pre-cutover state. Simply flipping DNS back to A means:
 
-- 10.000 đơn hàng mới có thể **không có** trong A;
-- Một số request có thể gửi cùng idempotency key vào A và bị xử lý lần nữa;
-- Outbox, inbox và consumer offset có thể lệch;
-- Replica hoặc HA controller có thể nối nhầm timeline gây hỏng chuỗi replication.
+- Those 10,000 new orders may be **absent** in A;
+- Clients may resend the same idempotency keys to A and execute again;
+- Outbox, inbox, and consumer offsets diverge;
+- Replicas or HA controllers can attach to the wrong timeline and corrupt replication.
 
-Sau promote hoặc PITR, PostgreSQL có thể bắt đầu **timeline mới**. Không được giả định data directory cũ có thể đơn giản join vào primary mới như một replica thông thường; cần quy trình reinitialize hoặc resynchronization được PostgreSQL/HA tool hỗ trợ và đã kiểm chứng.
+After promotion or PITR, PostgreSQL may advance to a **new timeline**. Never assume the old data directory can simply rejoin the new primary as an ordinary replica; follow a PostgreSQL/HA-supported and tested reinitialization or resynchronization workflow.
 
-### 13.2. Khi canary/ramp-up thất bại
+### 13.2. When canary or ramp-up fails
 
-Quy trình an toàn thường là:
+The safe procedure typically runs:
 
-1. **Đóng write gate và dừng traffic mới**, nhưng cho các transaction in-flight kết thúc hoặc hủy có kiểm soát theo chính sách.
-2. **Fencing** mọi writer không thuộc topology được phê duyệt.
-3. **Đánh dấu trạng thái sự cố và điểm thời gian**: yêu cầu nào đã nhận, commit outcome nào chưa rõ.
-4. **Bảo toàn dữ liệu mới phát sinh**, outbox, ledger, audit và sự kiện bên ngoài.
-5. Phân tích xem có thể **repair/roll-forward tại chỗ** hay phải dựng một recovery candidate mới.
-6. Nếu thật sự cần chuyển sang cluster khác, thực hiện **một lần cutover mới** có kế hoạch đồng bộ/replay/đối soát từ nguồn đã nhận ghi, không làm “rollback DNS” vô điều kiện.
+1. **Close the write gate and stop new write traffic**, letting in-flight transactions finish or abort cleanly per policy.
+2. **Fence** every writer outside the approved topology.
+3. **Mark incident state and cutover timestamp**: which requests arrived, which commit outcomes remain unclear.
+4. **Preserve newly generated data**, outbox, ledgers, audits, and external events.
+5. Analyze whether to **repair/roll forward in place** or build a fresh recovery candidate.
+6. If switching clusters is truly necessary, perform a **fresh cutover** with a synchronization/replay/reconciliation plan from the cluster that took writes—never an unconditional "DNS rollback."
 
-Với lỗi hiệu năng thuần túy, có thể giảm concurrency hoặc dùng read-only để ổn định hệ thống. Với lỗi **bất biến nghiệp vụ**, phải ưu tiên tính đúng đắn và ngăn phát sinh giao dịch không kiểm soát, dù RTO bị kéo dài.
+For pure performance issues, reducing concurrency or switching to read-only can stabilize the system. For **business-invariant failures**, prioritize correctness and halt uncontrolled writes even if RTO stretches.
 
-### 13.3. Failback có kế hoạch
+### 13.3. Planned failback
 
-Khi muốn quay về region/cluster ban đầu sau khi incident kết thúc:
+When returning to the original region/cluster after the incident settles:
 
-- Đảm bảo cụm cũ đã **được xây lại đồng bộ** từ primary hiện đang có thẩm quyền theo quy trình được hỗ trợ;
-- Dựng replication mới, kiểm tra timeline/LSN, lag và quyền;
-- Dùng canary đọc trước, xác minh dữ liệu cùng watermark;
-- Freeze/quiesce write ngắn theo kế hoạch cutover hoặc dùng giao thức chuyển leader có fencing;
-- Chuyển route, làm mới pool, xác nhận chỉ còn **một writer có thẩm quyền**;
-- Tiếp tục canary, ramp-up và đối soát như một đợt chuyển đổi production mới.
+- Ensure the old cluster is **rebuilt and synchronized** from the currently authoritative primary via a supported procedure;
+- Establish fresh replication, verifying timeline/LSN, lag, and grants;
+- Run read canaries first, verifying data at matching watermarks;
+- Briefly freeze/quiesce writes per cutover plan or use fenced leader transfer;
+- Shift routes, refresh pools, and confirm only **one authoritative writer** exists;
+- Continue canary, ramp-up, and reconciliation like a fresh production cutover.
 
-**Không tự động failback chỉ vì site cũ đã “xanh”**: nó có thể không có các commit mới đã nhận ở site phục hồi.
+**Never auto-failback merely because the old site turned "green"**: it may lack new commits already persisted on the recovered site.
 
-## 14. Lập lịch diễn tập khôi phục và đo khả năng thực tế
+## 14. Scheduling recovery drills and measuring real capability
 
-Runbook chưa từng diễn tập dễ thất bại đúng lúc khẩn cấp: secret không truy cập được, backup thiếu WAL, restore chậm, quyền thiếu, thao tác cache làm quá tải hoặc đội ứng dụng không biết lúc nào được mở write.
+Undrilled runbooks fail when emergencies strike: unreachable secrets, missing WAL, slow restores, missing permissions, cache stampedes, or teams unsure when writes may reopen.
 
-### 14.1. Các loại bài diễn tập
+### 14.1. Types of drills
 
-| Loại | Cách thực hiện | Mục tiêu |
+| Type | Execution | Goal |
 | --- | --- | --- |
-| **Tabletop** | Diễn tập quyết định theo tình huống giả, không thay production | Làm rõ owner, gate, RPO/RTO và truyền thông |
-| **Backup verification** | Kiểm tra manifest/checksum, tính sẵn sàng của backup/WAL | Phát hiện thiếu hoặc hỏng đầu vào |
-| **Isolated restore drill** | Dựng cụm PostgreSQL riêng từ backup thực tế nhưng dữ liệu được bảo vệ | Đo thời gian restore, WAL replay và xác minh schema |
-| **PITR drill** | Phục hồi tới mốc trước một giao dịch lỗi giả | Kiểm tra lựa chọn target và việc loại commit gây hại |
-| **Application DR drill** | Java kết nối tới restore, canary trong môi trường an toàn | Kiểm tra DataSource, schema, role, cache và readiness |
-| **Replay/reconciliation drill** | Mô phỏng event gửi trùng, mất ACK, metadata lệch | Chứng minh idempotency và đối soát |
-| **Controlled failover exercise** | Thử topology HA có rollback/fencing rõ trong môi trường được phép | Xác minh chuyển leader, route và tránh split-brain |
+| **Tabletop** | Walk through decisions on hypothetical scenarios without touching production | Clarify owners, gates, RPO/RTO, communications |
+| **Backup verification** | Check manifests/checksums, backup/WAL availability | Catch missing or corrupt inputs |
+| **Isolated restore drill** | Spin up separate PostgreSQL cluster from real protected backups | Measure restore time, WAL replay, verify schema |
+| **PITR drill** | Recover to before a simulated bad transaction | Validate target selection and excluding harmful commits |
+| **Application DR drill** | Java connects to restored DB, runs canary in safe environment | Verify DataSource, schema, roles, caches, readiness |
+| **Replay/reconciliation drill** | Simulate duplicate events, lost ACKs, metadata drift | Prove idempotency and reconciliation |
+| **Controlled failover exercise** | Test HA topology with explicit rollback/fencing in authorized environment | Validate leader switch, routing, split-brain prevention |
 
-Không dùng dữ liệu production nhạy cảm trong một môi trường test không có mức bảo vệ tương đương. Nếu phải sử dụng backup production, cần xử lý mã hóa, quyền truy cập, network isolation, retention và xóa môi trường test sau diễn tập theo chính sách.
+Never load sensitive production data into a test environment lacking equivalent safeguards. When real production backups must be used, enforce encryption, access controls, network isolation, retention, and post-drill destruction per policy.
 
-### 14.2. Đo RTO thành từng giai đoạn
+### 14.2. Measuring RTO by phase
 
-Ví dụ timeline **giả định** cho mục tiêu RTO ghi 90 phút:
+**Hypothetical** timeline for a 90-minute write RTO objective:
 
-| Giai đoạn | Thời lượng pha (phút) | Phút cộng dồn từ lúc phát hiện |
+| Phase | Phase duration (min) | Cumulative minutes from detection |
 | --- | ---: | ---: |
-| Tuyên bố incident, fence writer | 8 | 8 |
-| Xác định nguồn/điểm PITR | 12 | 20 |
-| Dựng cluster và restore base | 28 | 48 |
+| Declare incident, fence writers | 8 | 8 |
+| Identify recovery source / PITR point | 12 | 20 |
+| Provision cluster and restore base | 28 | 48 |
 | Replay WAL / verify target | 12 | 60 |
-| Kiểm tra schema và đối soát chủ chốt | 15 | 75 |
-| Read-only/canary ghi/ramp-up đủ mục tiêu | 12 | 87 |
+| Verify schema and core reconciliation | 15 | 75 |
+| Read-only / write canary / target ramp-up | 12 | 87 |
 
-Đây chỉ là phép phân bổ thời gian minh họa; không có gì bảo đảm một hệ thống cụ thể hoàn tất các pha trong những phút nêu trên. Một số giai đoạn có thể song song, nhưng **không được bỏ gate vì đang trễ**. Nếu đối soát giao dịch tiền cần thêm 40 phút, phải báo RTO dự kiến không đạt hoặc điều chỉnh phạm vi phục vụ được phép theo quyết định nghiệp vụ.
+This is purely an illustrative time budget; nothing guarantees a specific system completes phases within those minutes. Some phases overlap in parallel, yet **never skip gates because you are behind schedule**. If financial reconciliation needs 40 extra minutes, report that RTO will miss or adjust permitted service scope via business decision.
 
-### 14.3. Báo cáo sau diễn tập
+### 14.3. Post-drill report
 
-Một báo cáo nên ghi:
+Reports should capture:
 
-- Phiên bản backup tool/PostgreSQL/Java, thông tin topology và kích thước dữ liệu;
-- Điểm PITR dự kiến và **điểm thực tế đã chứng minh**;
-- RPO và RTO thực tế, phân tách từng pha và nguyên nhân chậm;
-- Checksum/manifest/schema, lỗi restore, dữ liệu mismatch;
-- Kết quả kiểm tra quyền, routing, connection pool và split-brain prevention;
-- Tỷ lệ pass/fail của bài test idempotency, event replay và canary;
-- Những thao tác thủ công, quyền khó lấy, điểm phụ thuộc cá nhân;
-- Action items có owner và ngày phải hoàn tất.
+- Backup tool/PostgreSQL/Java versions, topology details, and data size;
+- Intended PITR point vs. **actually proven point**;
+- Actual RPO and RTO, phase breakdown, and causes of delays;
+- Checksum/manifest/schema results, restore errors, data mismatches;
+- Checks on permissions, routing, connection pools, and split-brain prevention;
+- Pass/fail rates for idempotency, event replay, and canary tests;
+- Manual steps, hard-to-get permissions, and single-person dependencies;
+- Action items with owners and due dates.
 
-Định kỳ **thử khôi phục** mới đánh giá được backup có dùng được hay không. Backup thành công hằng ngày mà không có diễn tập restore/reconciliation chỉ chứng minh hệ thống tạo được file hoặc snapshot, chưa chứng minh khả năng phục hồi dịch vụ.
+Regularly **practicing recovery** is the only way to know whether backups are usable. Daily backup successes without restore/reconciliation drills prove only that files or snapshots were written—not that the service can recover.
 
-## 15. Tình huống xuyên suốt: job xóa nhầm đơn đã thanh toán
+## 15. End-to-end scenario: job accidentally deletes paid orders
 
-### 15.1. Bối cảnh
+### 15.1. Context
 
-Một hệ thống Java có:
+A Java system includes:
 
-- PostgreSQL primary và một read replica;
-- Base backup đã kiểm tra từ **12:00**, WAL archive đến **14:05**;
-- Một service thanh toán bên ngoài giữ lịch sử capture riêng;
-- Outbox publisher và consumer gửi email thông báo;
-- Cache danh mục và search index chạy ngoài database;
-- Mục tiêu giả định **RPO 5 phút**, **RTO mở write 90 phút**.
+- PostgreSQL primary and one read replica;
+- Verified base backup from **12:00**, WAL archive through **14:05**;
+- An external payment service keeping its own capture history;
+- Outbox publisher and email-notification consumer;
+- External catalog cache and search index;
+- Hypothetical targets: **5-minute RPO**, **90-minute write RTO**.
 
-Diễn biến:
+Timeline:
 
 ```text
-13:58:20  Đơn A thanh toán, nhận xác nhận thành công.
-13:59:10  Job lỗi chạy DELETE theo điều kiện sai.
-13:59:12  DELETE commit; một phần dữ liệu đơn bị mất.
-13:59:20  Payment provider capture giao dịch B.
-14:00:00  Alert phát hiện số đơn giảm đột ngột.
-14:02:00  Incident commander đóng write và dừng consumer.
-14:05:00  WAL archive còn liên tục tới thời điểm này.
+13:58:20  Order A settles payment and receives success confirmation.
+13:59:10  Buggy job executes DELETE with wrong predicate.
+13:59:12  DELETE commits; subset of order data lost.
+13:59:20  Payment provider captures transaction B.
+14:00:00  Alert detects sudden drop in order count.
+14:02:00  Incident commander closes writes and pauses consumers.
+14:05:00  WAL archive remains continuous up to this point.
 ```
 
-**Sai lầm dễ mắc:** restore tới 13:59:09, mở API ghi ngay rồi nói “đã khôi phục trước lệnh xóa”. Nếu giao dịch B hoặc outbox event đã xảy ra sau mốc đó, chúng có thể **không có trong DB**, nhưng payment provider hoặc broker đã ghi nhận.
+**Common trap:** restore to 13:59:09, reopen write APIs immediately, and claim "restored before the delete." If transaction B or outbox events occurred after that point, they may **be absent in the DB** even though the payment provider or broker already recorded them.
 
-### 15.2. Quy trình xử lý đề xuất
+### 15.2. Recommended response workflow
 
-1. **Khoanh vùng.** Chặn tất cả writer cũ, cron job gây lỗi, worker email/payment, CDC nếu gây side effect; giữ log/timeline và danh sách người dùng bị ảnh hưởng.
-2. **Chọn target.** Xác định commit gây hại từ bằng chứng DB/WAL, thử PITR về điểm trước đó trên cluster cách ly. Không dùng giờ alert 14:00 làm target nếu DELETE đã commit 13:59:12.
-3. **Xác minh tính toàn vẹn tại target.** Đơn A phải tồn tại và đã thanh toán theo dữ liệu đáng tin; các hàng bị DELETE có thể đã xuất hiện lại; schema khớp artifact Java.
-4. **Đối soát các giao dịch sau target.** Giao dịch B ở provider phải được nhận diện bằng payment ID/idempotency key. Nếu DB không có B, tạo nhiệm vụ repair có audit; không gọi capture lần nữa chỉ để “tạo lại đơn”.
-5. **Đối soát outbox/cache/search.** Nhận diện event đã publish dù outbox tại target chưa có; chặn replay trùng; bỏ cache epoch cũ và rebuild các read model cần thiết.
-6. **Phê duyệt RPO.** Liệt kê commit hợp lệ trong khoảng bị lùi và kết quả repair. Nếu vẫn thiếu giao dịch chưa xác minh, nghiệp vụ quyết định có thể mở **read-only** hoặc phải tiếp tục maintenance.
-7. **Mở canary.** Khi đã fence nguồn cũ và cấu hình Java tới cụm mới, thử đọc/ghi bằng operation ID giả lập, đo lock, pool, WAL, error và invariant.
-8. **Mở tăng dần.** Cho phép write thật theo phân đoạn/tỷ lệ đã duyệt, rồi bật consumer có dedup và giới hạn rate; theo dõi các mục đối soát đang mở.
+1. **Contain.** Block all old writers, the faulty cron job, email/payment workers, and CDC if emitting side effects; preserve logs/timelines and affected user lists.
+2. **Pick target.** Pinpoint the harmful commit from DB/WAL evidence and run PITR to just before it on an isolated cluster. Never use the 14:00 alert time if DELETE committed at 13:59:12.
+3. **Verify integrity at target.** Order A must exist and show paid per trustworthy data; deleted rows should reappear; schema matches the Java artifact.
+4. **Reconcile post-target transactions.** Transaction B at the provider must be identified via payment ID/idempotency key. If the DB lacks B, create an audited repair task; never call capture again just to "recreate the order."
+5. **Reconcile outbox/cache/search.** Identify events already published despite missing outbox rows at the target; block duplicate replays; retire old cache epochs and rebuild read models.
+6. **Approve RPO.** List valid commits in the rolled-back window alongside repair results. If unverified transactions remain, the business decides whether to open **read-only** or stay in maintenance.
+7. **Open canary.** Once old sources are fenced and Java points to the new cluster, test reads/writes with synthetic operation IDs while monitoring locks, pools, WAL, errors, and invariants.
+8. **Gradual ramp-up.** Permit real writes at approved percentages/slices, then enable deduplicating rate-limited consumers; track open reconciliation items.
 
-Lưu ý: trong tài liệu Markdown thông thường, các bước trên có thể được triển khai thành checklist thao tác với người phụ trách và thời hạn. Trong incident thật, **điều kiện đạt** quan trọng hơn tốc độ bấm qua từng bước.
+Note: in ordinary Markdown docs, steps above expand into checklists with owners and deadlines. In real incidents, **passing criteria** matter more than rushing through checkboxes.
 
-### 15.3. Kết quả của tình huống có thể như thế nào?
+### 15.3. Possible outcomes of the scenario
 
-| Kết luận | Có thể mở traffic? | Lý do |
+| Finding | Can traffic open? | Reason |
 | --- | --- | --- |
-| Restore thành công nhưng payment B chưa đối soát | Chỉ đọc hoặc hạn chế theo chính sách | Mở write có nguy cơ lặp/ghi đè giao dịch |
-| Đã xác minh payment B; repair bằng ID gốc, ledger cân | Có thể tiến tới canary ghi | Giảm rủi ro tác dụng phụ lặp |
-| WAL archive thiếu đúng vùng trước DELETE | Không thể khẳng định target PITR | Phải chọn nguồn khác hoặc báo không đạt RPO |
-| Cache chưa đổi epoch nhưng đã cho UI đọc | Cần kiểm tra/gating | Cache có thể phản ánh trạng thái khác timeline mới |
-| Cụm cũ vẫn nhận write từ một scheduler | **Không mở** | Có nguy cơ split-brain và dữ liệu phân kỳ |
-| Canary ghi tốt nhưng ledger mismatch tăng | Dừng write, điều tra | SLO nghiệp vụ thất bại dù API latency tốt |
+| Restore succeeded yet payment B unreconciled | Read-only or restricted per policy | Opening writes risks duplicating/overwriting transactions |
+| Payment B verified; repaired with original ID, ledger balanced | Can proceed to write canary | Cuts risk of duplicate side effects |
+| WAL archive missing right before DELETE | Cannot assert PITR target | Must pick another source or report RPO miss |
+| Cache epoch unchanged yet UI serves reads | Needs verification/gating | Cache may reflect state from a discarded timeline |
+| Old cluster still receives writes from a scheduler | **Do not open** | Split-brain and divergent data risk |
+| Write canary passes yet ledger mismatches rise | Halt writes, investigate | Business SLO fails despite healthy API latency |
 
-## 16. Mẫu runbook một trang để đội vận hành sử dụng
+## 16. One-page runbook template for operations teams
 
-Một runbook hoàn chỉnh có thể dài, nhưng trong sự cố cần trang đầu có trạng thái **ai đang làm gì và vì sao**. Mẫu sau là khung để tùy biến:
+A full runbook can be lengthy, yet during an incident the front page needs **who is doing what and why**. Adaptable template:
 
 ```text
 RUNBOOK: PostgreSQL recovery -> reconciliation -> traffic reintroduction
@@ -930,7 +930,7 @@ CONTAINMENT:
   [ ] Disable/block harmful writers (API, scheduler, consumer)
   [ ] Fence old primary, verify network/role and route
   [ ] Preserve evidence, backups, WAL, event offsets
-  [ ] Protect secret and lock down recovery environment
+  [ ] Protect secrets and lock down recovery environment
 
 RESTORE CANDIDATE:
   Backup ID / manifest: ...
@@ -969,79 +969,79 @@ AFTERCARE:
   [ ] Action items, timeline, evidence and drill updates recorded
 ```
 
-Trước khi dùng, thay mọi dấu `...` và placeholder bằng dữ liệu **không nhạy cảm** có tham chiếu tới nơi quản lý bảo mật. Lưu phiên bản runbook, kiểm soát quyền và tổ chức diễn tập định kỳ. Không nhúng câu lệnh phá hủy dữ liệu trực tiếp vào “one-click runbook” nếu thiếu gate và xác minh đường dẫn/cluster đích.
+Before using, replace all `...` and placeholders with **non-sensitive** references pointing to secure vaults. Version-control runbooks, restrict edit access, and drill regularly. Never embed destructive commands into a "one-click runbook" without gates and target path/cluster verification.
 
-## 17. Câu hỏi tự kiểm tra và bài tập
+## 17. Self-check questions and exercises
 
-**Câu 1.** Một backup PostgreSQL từ 13:00 có thể restore thành công. Sự cố lúc 14:00, RPO 5 phút. Có đủ cơ sở tuyên bố đạt RPO chỉ vì restore được bản 13:00 không?
+**Q1.** A PostgreSQL backup from 13:00 restores cleanly. Incident hit at 14:00, RPO is 5 minutes. Is restoring the 13:00 copy sufficient grounds to declare RPO met?
 
-**Câu 2.** Một replica có latency dưới 50 ms nhưng đã replay cả lệnh `DELETE` sai. Promote replica này có giải quyết lỗi mất dữ liệu logic không?
+**Q2.** A replica has under 50 ms lag yet replayed the mistaken `DELETE`. Will promoting this replica resolve the logical data loss?
 
-**Câu 3.** Vì sao `SELECT 1` thành công trên recovered cluster vẫn chưa đủ để mở API tạo đơn?
+**Q3.** Why is `SELECT 1` succeeding on the recovered cluster insufficient to reopen the order-creation API?
 
-**Câu 4.** Bạn có thể có một SQL transaction snapshot nhất quán tại thời điểm PITR nhưng chưa có nhất quán với payment provider không? Nêu ví dụ.
+**Q4.** Can you obtain a consistent SQL transaction snapshot at a PITR point that is still inconsistent with a payment provider? Give an example.
 
-**Câu 5.** Sau PITR, số hàng `purchase_order` bằng đúng backup gốc. Điều đó có chứng minh không mất đơn hợp lệ nào không? Cần so thêm gì?
+**Q5.** After PITR, `purchase_order` row count equals the original backup. Does that prove zero valid orders were lost? What else should be checked?
 
-**Câu 6.** Primary cũ đã không còn nằm trong DNS nhưng vẫn có một batch job giữ JDBC connection cũ. Fencing đã hoàn tất chưa?
+**Q6.** The old primary was removed from DNS, yet a batch job still holds an old JDBC connection. Is fencing complete?
 
-**Câu 7.** Một outbox event đã gửi email trước sự cố nhưng hàng outbox bị lùi mất sau PITR. Có nên tạo event mới với ID mới và gửi lại ngay?
+**Q7.** An outbox event already sent an email before the incident, yet the outbox row vanished after PITR. Should a new event with a new ID be created and resent immediately?
 
-**Câu 8.** DB restore ở schema `V42`, Java version đang chạy cần `V47`. Các gate cần kiểm tra điều gì?
+**Q8.** The DB restored at schema `V42`, while running Java code requires `V47`. What must the gates check?
 
-**Câu 9.** Gateway chỉ mở GET, còn một GET endpoint thực hiện cập nhật `last_viewed_at` vào database. Hệ thống có thật sự read-only không?
+**Q9.** The gateway allows only GET requests, yet one GET endpoint updates `last_viewed_at` in the database. Is the system truly read-only?
 
-**Câu 10.** Một canary ghi vào bảng tạm thành công. Có đủ để khẳng định payment, outbox, transaction idempotency và quyền tenant đều đúng không?
+**Q10.** A canary write into a temporary table succeeds. Is that enough to prove payments, outbox, transaction idempotency, and tenant permissions are all healthy?
 
-**Câu 11.** Cụm B đã nhận 1.000 đơn mới sau failover. Cụm A cũ đã sửa xong. Có thể đổi DNS trở lại A ngay không?
+**Q11.** Cluster B took 1,000 new orders post-failover. Old cluster A has been repaired. Can DNS simply flip back to A immediately?
 
-**Câu 12.** Vì sao cần kiểm tra **RTO thực tế đến khi mở traffic an toàn**, thay vì chỉ đo thời gian restore file PostgreSQL?
+**Q12.** Why must **actual RTO be measured up to safe traffic reopening**, rather than timing only PostgreSQL file restoration?
 
-**Câu 13.** Một người dùng nhận timeout trong lúc API tạo đơn gọi `commit()`; application restore từ trước thời điểm yêu cầu, nhưng payment provider đã capture. Retry thế nào?
+**Q13.** A user timed out while the order-creation API called `commit()`; the DB restored to before the request, yet the payment provider captured funds. How should retries behave?
 
-**Câu 14.** WAL archive bị thiếu một đoạn giữa base backup và recovery target. Có thể “bỏ qua” đoạn đó để chọn một thời điểm PITR bất kỳ sau đoạn thiếu không?
+**Q14.** A WAL archive is missing a span between the base backup and recovery target. Can you "skip" that gap and pick an arbitrary later PITR point?
 
-**Câu 15.** Tại sao cần kiểm tra backup/WAL manifest, RPO và xác nhận phục hồi nghiệp vụ **trước** khi bật worker xử lý backlog?
+**Q15.** Why verify backup/WAL manifests, RPO, and business recovery **before** starting backlog-processing workers?
 
-### Gợi ý đáp án
+### Answer hints
 
-1. **Không.** Bản 13:00 có thể lùi tới 60 phút. RPO 5 phút đòi hỏi nguồn phục hồi đủ mới (thường bằng WAL/replica đã kiểm chứng) và bằng chứng commit tương ứng.
-2. **Không.** Replica có thể sao chép cả thao tác xóa nhầm. Cần PITR về trước commit gây hại hoặc repair có kiểm soát.
-3. Nó chỉ chứng minh một kết nối/query đơn giản, chưa chứng minh schema, dữ liệu nghiệp vụ, transaction, endpoint, quyền ghi, cache/outbox và fencing.
-4. **Có.** DB trở lại 13:58 nhưng provider đã thu tiền lúc 13:59. Ledger/đơn hàng có thể thiếu giao dịch đã xảy ra bên ngoài.
-5. **Không.** Hai tập có cùng số hàng vẫn có thể khác khóa, version, tổng tiền. Cần đối soát theo ID, bucket, hash, invariant và nguồn ngoài.
-6. **Chưa.** DNS không cắt connection đang mở; phải ngăn writer cũ tại DB/network/HA và xác minh batch đã drain hoặc bị chặn.
-7. **Không.** Có nguy cơ gửi trùng. Đối chiếu event ID, broker offset, inbox/dedup và trạng thái external side effect trước khi replay.
-8. Xác nhận artifact/schema tương thích; migration được thực hiện có kiểm soát trong recovery, extension/role/constraint đúng, không để nhiều instance tự migrate cạnh tranh.
-9. **Không.** “Read-only” phải dựa vào **tác dụng phụ thực tế**, không dựa vào HTTP method. Endpoint đó phải được chặn/sửa hoặc đi qua cơ chế kiểm soát write.
-10. **Không.** Canary cần đại diện use case quan trọng và kiểm tra kết quả commit, idempotency, side effects, quyền; không được dùng giao dịch thật nguy hiểm để thử.
-11. **Không.** A có thể thiếu 1.000 commit; cần xây lại/catch-up A, kiểm chứng dữ liệu, fencing và cutover mới theo timeline đúng.
-12. RTO của dịch vụ bao gồm cô lập, chọn target, restore, WAL replay, đối soát, app readiness, canary và mở traffic đúng điều kiện.
-13. Không retry bằng operation ID mới. Kiểm tra bằng idempotency/payment ID; đánh dấu `NEEDS_RECONCILIATION`, repair hoặc hoàn trả theo quy tắc nghiệp vụ đã được phê duyệt.
-14. **Không.** PITR vật lý cần chuỗi WAL hợp lệ liên tục theo timeline; thiếu đoạn WAL phải tìm nguồn hợp lệ khác, thay phương án hoặc báo không đạt RPO.
-15. Worker có thể phát email/charge mới, xử lý lại event cũ hoặc làm tăng chênh lệch khi database còn thiếu dữ liệu. Backup/WAL và đối soát xác định nguồn sự thật trước khi bật replay có kiểm soát.
+1. **No.** The 13:00 copy leaves up to a 60-minute gap. A 5-minute RPO demands a sufficiently fresh recovery source (typically verified WAL/replica) and matching commit evidence.
+2. **No.** Replicas replicate mistaken deletes too. You need PITR prior to the harmful commit or controlled repair.
+3. It only proves a trivial connection/query works—not schema, business data, transactions, endpoints, write privileges, caches/outbox, or fencing.
+4. **Yes.** DB reverts to 13:58 while the provider captured payment at 13:59. Ledgers/orders may miss externally settled transactions.
+5. **No.** Equal counts can differ in IDs, versions, or amounts. Reconcile IDs, buckets, hashes, invariants, and external sources.
+6. **Not yet.** DNS does not sever open sockets; fence old writers at DB/network/HA layers and verify batch jobs drained or blocked.
+7. **No.** Risks duplicate sends. Reconcile event IDs, broker offsets, inbox/dedup tables, and external side-effect states before replaying.
+8. Confirm artifact/schema compatibility; execute controlled migrations during recovery with valid extensions/roles/constraints, preventing concurrent instance migration races.
+9. **No.** "Read-only" must reflect **actual side effects**, not HTTP methods. That endpoint must be blocked/fixed or routed through write gates.
+10. **No.** Canaries must exercise core use cases and verify commit read-backs, idempotency, side effects, and permissions without risky live transactions.
+11. **No.** A lacks 1,000 commits; rebuild/catch up A, verify data, fence, and run a fresh cutover on the right timeline.
+12. Service RTO includes containment, target selection, restore, WAL replay, reconciliation, app readiness, canary, and gated traffic reopening.
+13. Never retry with a new operation ID. Look up via idempotency/payment ID; mark `NEEDS_RECONCILIATION`, repair, or refund per approved business rules.
+14. **No.** Physical PITR requires a continuous valid timeline-matched WAL chain; missing WAL demands another valid source, an alternate plan, or reporting an RPO miss.
+15. Workers can send duplicate emails/charges, reprocess old events, or widen drift while the DB is incomplete. Verify backups/WAL and reconcile authoritative state before starting controlled replay.
 
-## 18. Checklist chấp nhận trước khi mở lại traffic
+## 18. Pre-reopening acceptance checklist
 
-- [ ] Incident được phân loại, phạm vi ảnh hưởng/RPO/RTO và owner quyết định được ghi nhận.
-- [ ] Các writer cũ, cron, consumer và đường ghi ngoài HTTP đã **fence hoặc pause** phù hợp.
-- [ ] Backup/manifest/WAL chain, version, timeline, target và nguồn restore được xác minh.
-- [ ] Restore được thực hiện trên môi trường cách ly, không kích hoạt side effect thật.
-- [ ] PostgreSQL có thể khởi động đúng recovery target; role, tablespace, extension, TLS và schema hợp lệ.
-- [ ] Không nhầm `pg_dump` logical restore với PITR physical WAL; không chấp nhận WAL thiếu mà không báo cáo.
-- [ ] Row count, key/version, constraint, tenant và **invariant nghiệp vụ** được đối soát theo phạm vi quan trọng.
-- [ ] Ledger, payment, tồn kho, quyền truy cập và kết quả commit chưa rõ được kiểm tra với nguồn có thẩm quyền.
-- [ ] Outbox/inbox, broker offset, CDC, file/object storage, cache/search có kế hoạch đối soát hoặc rebuild.
-- [ ] Các bản ghi `PENDING` hoặc mismatch chưa giải quyết có owner và quyết định rõ trước mở ghi.
-- [ ] Cặp database schema và phiên bản Java tương thích, không có migration tự chạy ngoài kế hoạch.
-- [ ] Tất cả instance Java kết nối đúng recovered primary/replica, stale pool và route cũ được xử lý.
-- [ ] Gate G0–G6 có tiêu chí PASS/FAIL, biên bản phê duyệt và stop condition.
-- [ ] Read-only có nghĩa **không có side effect**, không chỉ là HTTP GET hoặc feature flag.
-- [ ] Canary ghi bằng tài nguyên an toàn đã commit/đọc lại, xử lý retry và idempotency chính xác.
-- [ ] Traffic được tăng dần theo SLO và đúng tải thực; consumer/backlog được mở có giới hạn.
-- [ ] Có phương án dừng write và bảo toàn commit mới; không failback mù về primary cũ.
-- [ ] Dashboard theo dõi latency, error, pool, WAL, replica lag, outbox, ledger và số trường hợp cần đối soát.
-- [ ] Secret/backup/log được phân quyền; bằng chứng incident không chứa dữ liệu nhạy cảm không cần thiết.
-- [ ] Có báo cáo RPO/RTO thực tế, bài học diễn tập, backup mới và kế hoạch xử lý hạng mục sau sự cố.
+- [ ] Incident classified; blast radius/RPO/RTO and decision owners recorded.
+- [ ] Old writers, cron jobs, consumers, and non-HTTP write paths properly **fenced or paused**.
+- [ ] Backups/manifests/WAL chain, versions, timelines, targets, and restore sources verified.
+- [ ] Restore executed in an isolated environment without triggering real side effects.
+- [ ] PostgreSQL boots cleanly at recovery target; roles, tablespaces, extensions, TLS, and schemas valid.
+- [ ] `pg_dump` logical restores never confused with physical WAL PITR; missing WAL never hidden.
+- [ ] Row counts, keys/versions, constraints, tenant scopes, and **business invariants** reconciled across critical slices.
+- [ ] Ledgers, payments, inventory, access controls, and unknown commit outcomes checked against authoritative sources.
+- [ ] Outbox/inbox, broker offsets, CDC, files/object storage, caches/search have reconciliation or rebuild plans.
+- [ ] Unresolved `PENDING` records or mismatches have explicit owners and decisions before opening writes.
+- [ ] Database schema and Java release paired compatibly, with no unplanned auto-migrations.
+- [ ] All Java instances connected to the right recovered primary/replicas; stale pools and old routes cleared.
+- [ ] Gates G0–G6 defined with PASS/FAIL criteria, signed approvals, and stop conditions.
+- [ ] Read-only enforced as **zero side effects**, not merely HTTP GET or feature flags.
+- [ ] Write canaries executed on safe resources with committed read-backs, verifying retries and idempotency.
+- [ ] Traffic ramped gradually under SLOs and real load; consumers/backlogs reopened with rate limits.
+- [ ] Write-halt plan and preservation of new commits ready; no blind failback to old primary.
+- [ ] Dashboards track latency, errors, pools, WAL, replica lag, outbox, ledgers, and reconciliation backlogs.
+- [ ] Secrets/backups/logs access-controlled; incident evidence scrubbed of unnecessary sensitive data.
+- [ ] Actual RPO/RTO reports, drill lessons, fresh post-recovery backups, and follow-up actions tracked.
 
-**Ghi nhớ:** Phục hồi không kết thúc khi database bật lên. Một hệ thống persistence chỉ thực sự được mở lại an toàn khi **nguồn dữ liệu đã được phục hồi tới điểm đúng, các bất biến và tác dụng phụ đã được đối soát, chỉ có một writer có thẩm quyền, và ứng dụng Java được đưa vào phục vụ qua những gate được kiểm chứng**. RPO/RTO phải đo bằng kết quả nghiệp vụ thực tế; với giao dịch chưa rõ, event gửi trùng hoặc dữ liệu bị lùi sau PITR, luôn ưu tiên idempotency, reconciliation và minh bạch rủi ro trước tốc độ mở traffic.
+**Key takeaway:** Recovery does not end when the database comes online. A persistence system only reopens safely when **the authoritative data is restored to the right point, invariants and external side effects are reconciled, only one authoritative writer exists, and the Java application resumes service through verified gates**. Measure RPO/RTO by real business outcomes; for unknown-outcome transactions, duplicate events, or PITR-rolled-back data, always prioritize idempotency, reconciliation, and risk transparency over rushing traffic open.

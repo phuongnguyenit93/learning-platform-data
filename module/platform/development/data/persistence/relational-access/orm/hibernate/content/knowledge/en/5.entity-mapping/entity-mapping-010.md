@@ -1,56 +1,56 @@
-# Phân biệt metadata phục vụ sinh DDL với kiểm tra dữ liệu lúc chạy
+# Distinguishing DDL Generation Metadata from Runtime Data Validation
 
-Khi ánh xạ thực thể bằng Hibernate ORM, nhiều annotation trông như đang “kiểm tra dữ liệu”: `@Column(nullable = false)`, `@Column(length = 100)`, `@UniqueConstraint`, `@NotNull`, `@Size`, `@Check`. Tuy nhiên, **khai báo đặc điểm của cột**, **sinh cấu trúc cơ sở dữ liệu** và **kiểm tra giá trị tại thời điểm chạy** là những công việc khác nhau.
+When mapping entities with Hibernate ORM, many annotations look as if they "validate data": `@Column(nullable = false)`, `@Column(length = 100)`, `@UniqueConstraint`, `@NotNull`, `@Size`, `@Check`. However, **declaring column characteristics**, **generating database structure**, and **validating values at runtime** are distinct responsibilities.
 
-Nhầm lẫn các tầng này dễ tạo ra lỗi âm thầm: dữ liệu vẫn được lưu dù đối tượng Java không đáp ứng ràng buộc nghiệp vụ; validation báo hợp lệ nhưng `INSERT` thất bại vì trùng khóa; ứng dụng khởi động với `ddl-auto=validate` nhưng dữ liệu sai vẫn tồn tại; hoặc thay đổi annotation rồi tưởng cấu trúc database production đã tự được cập nhật.
+Confusing these layers easily causes silent bugs: data still gets persisted even though the Java object violates business constraints; validation reports success yet `INSERT` fails on a duplicate key; the app boots with `ddl-auto=validate` while invalid data still exists; or someone edits an annotation and assumes the production database structure updated automatically.
 
-Bài học này đặt metadata trong tổng thể kiến trúc Hibernate và phân biệt bốn nơi có thể áp dụng quy tắc:
+This lesson places metadata within Hibernate's overall architecture and distinguishes four places where rules can be applied:
 
-1. **ORM mapping metadata:** mô tả entity, thuộc tính, cột, bảng, kiểu dữ liệu, khóa, association; là nguồn thông tin để Hibernate xây dựng SQL, quản lý đối tượng và *có thể* sinh DDL.
-2. **Schema generation/management:** đọc mapping metadata rồi tạo, cập nhật hoặc đối chiếu cấu trúc database theo cấu hình. Kết quả là **DDL** như `CREATE TABLE`, `ALTER TABLE`, `UNIQUE`, `FOREIGN KEY`.
-3. **Kiểm tra trước khi ghi dữ liệu trong ứng dụng:** Jakarta Bean Validation (nếu tích hợp), các quy tắc nghiệp vụ và một số kiểm tra nội bộ của Hibernate khi `persist`/`flush`. Đây là kiểm tra **giá trị Java**.
-4. **Ràng buộc do DBMS thi hành:** khi nhận SQL `INSERT`/`UPDATE`/`DELETE`, database kiểm tra `NOT NULL`, `UNIQUE`, `CHECK`, `FOREIGN KEY` và các quy tắc khác đang **thực sự tồn tại** trong schema.
+1. **ORM mapping metadata:** describes entities, attributes, columns, tables, data types, keys, and associations; serves as Hibernate's information source to construct SQL, manage objects, and *optionally* generate DDL.
+2. **Schema generation/management:** reads mapping metadata and creates, updates, or validates database structure per configuration. The output is **DDL** such as `CREATE TABLE`, `ALTER TABLE`, `UNIQUE`, and `FOREIGN KEY`.
+3. **Pre-write checks in the application:** Jakarta Bean Validation (when integrated), business rules, and certain internal Hibernate checks during `persist`/`flush`. These validate **Java values**.
+4. **DBMS-enforced constraints:** upon receiving SQL `INSERT`/`UPDATE`/`DELETE`, the database checks `NOT NULL`, `UNIQUE`, `CHECK`, `FOREIGN KEY`, and other rules **actually present** in the schema.
 
-Điểm quan trọng nhất: **một annotation có thể cung cấp metadata cho một hoặc nhiều tầng, nhưng điều đó không có nghĩa annotation ấy tự đảm bảo mọi kiểm tra ở mọi thời điểm.**
+The most important point: **an annotation can supply metadata to one or more layers, yet that does not mean the annotation guarantees every check at every moment.**
 
-## 1. Bốn tầng trong cùng một đường đi dữ liệu
+## 1. Four Layers in the Same Data Path
 
 ```mermaid
 flowchart TD
-    SRC["Entity Java + annotations\nXML mapping / Metadata contributors"] --> META["Hibernate mapping metadata"]
+    SRC["Java Entity + annotations\nXML mapping / Metadata contributors"] --> META["Hibernate mapping metadata"]
     META --> SQL["Runtime ORM\nMapping attributes → SQL & JDBC"]
     META --> DDL["Optional schema tooling\nGenerate / update / validate"]
     DDL --> SCHEMA["Database schema\nTables, columns, constraints, indexes"]
-    INPUT["Dữ liệu đầu vào"] --> BV["Application / Jakarta Bean Validation\nnếu được gọi và cấu hình"]
+    INPUT["Input data"] --> BV["Application / Jakarta Bean Validation\nif invoked and configured"]
     BV --> ENTITY["Entity / Persistence Context"]
     ENTITY --> ORM["Hibernate flush & internal checks"]
     ORM --> SQL
     SQL --> DB["Database executes INSERT / UPDATE"]
     SCHEMA --> DB
-    DB --> PASS["Commit hoặc báo lỗi constraint"]
+    DB --> PASS["Commit or constraint error"]
 ```
 
-Trong sơ đồ:
+In this diagram:
 
-- Luồng **metadata → DDL** thường diễn ra lúc bootstrap/deployment hoặc qua công cụ migration. Nó chủ yếu quyết định **schema sẽ có cấu trúc nào**.
-- Luồng **entity → validation → SQL → database** diễn ra khi ứng dụng xử lý dữ liệu. Nó quyết định **một giá trị cụ thể có được chấp nhận không**.
-- Hibernate vẫn cần mapping metadata để chạy ORM **ngay cả khi hoàn toàn tắt sinh DDL**.
-- Database thi hành những constraint **đang có trong database**, không đơn giản dựa trên annotation hiện nằm trong source code.
+- The **metadata → DDL** flow usually runs at bootstrap/deployment or via migration tooling. It mainly determines **what structure the schema will have**.
+- The **entity → validation → SQL → database** flow runs while the application processes data. It determines **whether a specific value is accepted**.
+- Hibernate still requires mapping metadata to operate at runtime **even when DDL generation is completely disabled**.
+- The database enforces constraints **actually present in the database**, rather than simply following annotations in source code.
 
-Ví dụ cơ bản:
+Basic example:
 
 ```java
 @Column(nullable = false, length = 80)
 private String displayName;
 ```
 
-Khai báo này mô tả cột không nullable và độ dài khi Hibernate tạo schema. Nếu database đã có `VARCHAR(255) NULL`, việc thêm annotation **không tự sửa cột** khi schema generation bị tắt. Và `length = 80` **không tương đương** với việc Hibernate luôn chủ động kiểm tra `displayName.length() <= 80` trước mọi câu `INSERT`.
+This declaration describes a non-nullable column and length when Hibernate creates the schema. If the database already has `VARCHAR(255) NULL`, adding the annotation **does not alter the column** when schema generation is off. And `length = 80` **is not equivalent** to Hibernate always proactively checking `displayName.length() <= 80` before every `INSERT`.
 
-## 2. Mapping metadata trong Hibernate là gì?
+## 2. What Is Mapping Metadata in Hibernate?
 
-**Metadata** là mô hình Hibernate xây dựng khi khởi tạo `SessionFactory`, từ annotation Jakarta Persistence, annotation riêng của Hibernate, XML mapping và các cấu hình khác. Metadata liên kết thế giới Java với thế giới quan hệ.
+**Metadata** is the model Hibernate builds when initializing `SessionFactory` from Jakarta Persistence annotations, Hibernate-specific annotations, XML mappings, and other contributors. Metadata bridges the Java world and the relational world.
 
-Ví dụ:
+Example:
 
 ```java
 import jakarta.persistence.*;
@@ -70,44 +70,44 @@ public class Customer {
 
     protected Customer() {}
 
-    // Constructors, getters và setters phù hợp với ứng dụng.
+    // Constructors, getters, and setters appropriate for the application.
 }
 ```
 
-Hibernate đọc được:
+Hibernate reads:
 
-| Metadata | Hibernate hiểu gì? |
+| Metadata | What does Hibernate understand? |
 |---|---|
-| `@Entity` | `Customer` là một entity được quản lý |
-| `@Table(name = "customers")` | Entity ánh xạ tới bảng `customers` |
-| `@Id` | Thuộc tính định danh |
-| `@GeneratedValue` | Cơ chế sinh ID |
-| `@Column(name = "display_name")` | Thuộc tính Java ánh xạ tới cột `display_name` |
-| `nullable = false` | Cột được khai báo không được NULL khi tạo schema; cũng có thể tham gia kiểm tra nullability nội bộ |
-| `length = 120` | Gợi ý chiều dài cột ký tự khi sinh schema |
-| `unique = true` | Yêu cầu uniqueness cho cột khi Hibernate quản lý schema |
+| `@Entity` | `Customer` is a managed entity |
+| `@Table(name = "customers")` | Entity maps to the `customers` table |
+| `@Id` | Identifier attribute |
+| `@GeneratedValue` | ID generation strategy |
+| `@Column(name = "display_name")` | Java attribute maps to column `display_name` |
+| `nullable = false` | Column declared non-NULL during schema creation; may also participate in internal nullability checks |
+| `length = 120` | Suggested character column length during schema generation |
+| `unique = true` | Requests uniqueness for the column when Hibernate manages schema |
 
-**Metadata không chỉ phục vụ DDL.** Nó còn giúp Hibernate biết cách chuyển `Customer.displayName` thành cột `display_name` trong SQL, lấy ID, thực hiện dirty checking và dựng lại đối tượng từ `ResultSet`.
+**Metadata does not serve DDL alone.** It also tells Hibernate how to translate `Customer.displayName` into column `display_name` in SQL, retrieve IDs, perform dirty checking, and reconstruct objects from `ResultSet`.
 
-Đặt `hibernate.hbm2ddl.auto=none` không làm Hibernate mất mapping. Nó chỉ tắt hành vi quản lý schema tự động qua cấu hình đó.
+Setting `hibernate.hbm2ddl.auto=none` does not make Hibernate lose mappings. It only disables automatic schema management via that property.
 
-### Metadata được sử dụng ở nhiều giai đoạn
+### Metadata Is Used Across Multiple Phases
 
 ```text
-Giai đoạn khởi tạo:
+Startup phase:
   Scan/mapping classes → Metadata → SessionFactory
-                               └── Có thể chạy schema tooling
+                               └── May run schema tooling
 
-Giai đoạn request:
+Request phase:
   Entity changes → Persistence context → SQL generated using metadata
                                       → JDBC → Database
 ```
 
-Vì thế cần phân biệt **khai báo metadata** với **tác dụng phụ khi Hibernate khởi tạo** và **hành vi runtime**.
+Therefore, **metadata declaration** must be distinguished from **Hibernate startup side effects** and **runtime behavior**.
 
-## 3. DDL là gì và Hibernate sinh DDL khi nào?
+## 3. What Is DDL and When Does Hibernate Generate DDL?
 
-**DDL — Data Definition Language** — là các lệnh định nghĩa schema, ví dụ:
+**DDL — Data Definition Language** — consists of schema definition commands, for example:
 
 ```sql
 create table customers (
@@ -119,9 +119,9 @@ create table customers (
 );
 ```
 
-Đây là SQL **minh họa**, không phải kết quả được Hibernate bảo đảm sinh nguyên văn. Cú pháp identity, kiểu dữ liệu, tên constraint và thứ tự lệnh phụ thuộc dialect, Hibernate version và mapping.
+This is **illustrative** SQL, not verbatim output guaranteed from Hibernate. Identity syntax, data types, constraint names, and statement order depend on dialect, Hibernate version, and mapping.
 
-**DML — Data Manipulation Language** là các lệnh thao tác dữ liệu như:
+**DML — Data Manipulation Language** consists of data manipulation statements such as:
 
 ```sql
 insert into customers (display_name, email)
@@ -132,49 +132,49 @@ set display_name = 'Mai Anh'
 where id = 10;
 ```
 
-DDL định nghĩa **quy tắc của database**; DML đưa **dữ liệu thực** vào database. DDL có thể tạo constraint, nhưng constraint chỉ được đánh giá trên dữ liệu khi lệnh DML phù hợp được thực thi.
+DDL defines **database rules**; DML puts **actual data** into the database. DDL can create constraints, yet those constraints are evaluated on data when corresponding DML executes.
 
-### Cấu hình schema management
+### Schema Management Configuration
 
-Trong Hibernate native, một cấu hình quen thuộc là:
+In native Hibernate, a familiar setting is:
 
 ```properties
 hibernate.hbm2ddl.auto=validate
 ```
 
-Trong Spring Boot, property tương ứng thường được cấu hình qua:
+In Spring Boot, the corresponding property is usually configured via:
 
 ```properties
 spring.jpa.hibernate.ddl-auto=validate
 ```
 
-Các chế độ thường gặp:
+Common modes:
 
-| Chế độ | Ý nghĩa tổng quát | Lưu ý |
+| Mode | General meaning | Notes |
 |---|---|---|
-| `none` | Không yêu cầu Hibernate tự quản lý schema | Mapping vẫn hoạt động lúc runtime |
-| `validate` | Kiểm tra mức tương thích schema với mapping tại thời điểm khởi tạo | **Không kiểm tra dữ liệu từng hàng** và không thay thế hệ thống migration |
-| `update` | Cố gắng thay đổi một phần schema để phù hợp mapping | Không phải cơ chế migration an toàn, đầy đủ cho production |
-| `create` | Tạo lại schema do Hibernate quản lý theo cấu hình | Có nguy cơ mất dữ liệu hiện hữu |
-| `create-drop` | Tạo schema và dọn khi hạ tầng đóng theo lifecycle | Hợp với thử nghiệm/test có kiểm soát |
+| `none` | Does not ask Hibernate to manage schema automatically | Mappings still operate at runtime |
+| `validate` | Checks schema compatibility against mappings at startup | **Does not validate row data** and does not replace a migration system |
+| `update` | Attempts partial schema updates to match mappings | Not a safe, complete migration mechanism for production |
+| `create` | Recreates Hibernate-managed schema per configuration | Risks losing existing data |
+| `create-drop` | Creates schema and drops it when infrastructure closes per lifecycle | Suits controlled experiments/tests |
 
-Hibernate/JPA còn có các thiết lập schema generation khác, chẳng hạn các thuộc tính `jakarta.persistence.schema-generation.*` để tạo schema vào database hoặc script. **Hiệu ứng chính xác tùy phiên bản và môi trường**, vì thế phải chọn đúng contract trong ứng dụng.
+Hibernate/JPA also provides other schema generation settings, such as `jakarta.persistence.schema-generation.*` properties to generate schemas into databases or scripts. **Exact effects depend on version and environment**, so choose the right contract for your application.
 
-Trong production, quy trình phổ biến là dùng migration có phiên bản như Flyway/Liquibase để thay đổi schema có kiểm soát, còn Hibernate dùng mapping để truy vấn và có thể bật `validate` tại startup nhằm phát hiện một số kiểu lệch cấu trúc.
+In production, common practice uses versioned migrations like Flyway/Liquibase for controlled schema changes, while Hibernate uses mappings for queries and optionally enables `validate` at startup to catch certain structural mismatches.
 
-### `validate` trong `ddl-auto=validate` không phải Bean Validation
+### `validate` in `ddl-auto=validate` Is Not Bean Validation
 
-Tên “validate” ở đây dễ gây hiểu nhầm:
+The word "validate" here is easily misunderstood:
 
-- **Schema validation:** Hibernate đối chiếu schema database với mapping metadata về một số đặc tính được hỗ trợ, chẳng hạn bảng/cột/kiểu. Đây là thao tác kiểm tra **cấu trúc** lúc khởi động.
-- **Bean Validation:** kiểm tra **giá trị object** như tên rỗng, số âm, email sai định dạng.
-- **Database constraint validation:** DBMS kiểm tra **giá trị hàng** theo constraint thực có khi thực thi SQL.
+- **Schema validation:** Hibernate checks the database schema against mapping metadata for supported traits such as tables, columns, and types. This is a **structural** check at startup.
+- **Bean Validation:** validates **object values** such as blank names, negative numbers, or malformed emails.
+- **Database constraint validation:** the DBMS checks **row values** against actual constraints when executing SQL.
 
-`ddl-auto=validate` không có nghĩa “toàn bộ các dòng dữ liệu trong database tuân thủ `@NotNull`, `@Size` hay mọi quy tắc nghiệp vụ”. Nó cũng không bảo đảm phát hiện mọi khác biệt về index, unique constraint, foreign key, default, check constraint hoặc biểu thức tương ứng ở mọi dialect.
+`ddl-auto=validate` does not mean "every row in the database satisfies `@NotNull`, `@Size`, or all business rules." Nor does it guarantee detecting every discrepancy in indexes, unique constraints, foreign keys, defaults, check constraints, or equivalent expressions across all dialects.
 
-## 4. Ví dụ đầy đủ: metadata DDL và validation trên cùng entity
+## 4. Complete Example: DDL Metadata and Validation on the Same Entity
 
-Xét entity khách hàng với email, tên hiển thị, hạn mức tín dụng và khu vực:
+Consider a customer entity with email, display name, credit limit, and region:
 
 ```java
 import jakarta.persistence.*;
@@ -221,7 +221,7 @@ public class Customer {
 
     protected Customer() {}
 
-    // Constructor nghiệp vụ, getters/setters được lược bớt.
+    // Business constructors, getters/setters omitted.
 }
 
 @Entity
@@ -237,27 +237,27 @@ class Region {
 }
 ```
 
-Trong ví dụ này, hai họ annotation có vai trò khác nhau:
+In this example, the two annotation families serve different roles:
 
 **Jakarta Persistence/Hibernate mapping:**
 
-- `@Table`, `@Column`, `@JoinColumn`, `@ManyToOne`, `@ForeignKey` và `@UniqueConstraint` mô tả ánh xạ quan hệ và các đặc tính schema.
-- Hibernate có thể dùng chúng để tạo các cột `VARCHAR(120)`, `VARCHAR(180)`, `DECIMAL(14,2)`, foreign key, unique constraint, v.v. khi được giao tạo schema.
-- Tại runtime, mapping cũng giúp Hibernate sinh SQL và bind kiểu dữ liệu.
+- `@Table`, `@Column`, `@JoinColumn`, `@ManyToOne`, `@ForeignKey`, and `@UniqueConstraint` describe relational mappings and schema traits.
+- Hibernate can use them to generate `VARCHAR(120)`, `VARCHAR(180)`, `DECIMAL(14,2)` columns, foreign keys, unique constraints, etc., when tasked with schema creation.
+- At runtime, mappings also guide SQL generation and type binding.
 
 **Jakarta Bean Validation:**
 
-- `@NotBlank`: chuỗi phải khác null và có ít nhất một ký tự không phải whitespace.
-- `@Size(min = 2, max = 120)`: giới hạn độ dài chuỗi Java; riêng `@Size` không tự yêu cầu non-null.
-- `@Email`: kiểm tra định dạng email theo validator provider và contract annotation; không xác minh hộp thư tồn tại.
-- `@NotNull`: không chấp nhận giá trị Java `null`.
-- `@DecimalMin("0.00")`: hạn mức không nhỏ hơn 0.
-- `@Digits(integer = 12, fraction = 2)`: kiểm tra số chữ số nguyên và thập phân của giá trị Java.
-- Chúng có tác dụng khi Bean Validation được **thực thi**: ví dụ gọi `Validator.validate(...)`, validation tại web boundary hoặc Hibernate tích hợp Bean Validation vào lifecycle của entity.
+- `@NotBlank`: string must be non-null and contain at least one non-whitespace character.
+- `@Size(min = 2, max = 120)`: constrains Java string length; `@Size` alone does not enforce non-null.
+- `@Email`: validates email format per validator provider and annotation contract; does not verify mailbox existence.
+- `@NotNull`: rejects Java `null`.
+- `@DecimalMin("0.00")`: credit limit cannot be less than 0.
+- `@Digits(integer = 12, fraction = 2)`: validates integer and fractional digit counts of the Java value.
+- They take effect when Bean Validation is **executed**: e.g., calling `Validator.validate(...)`, web-boundary validation, or Hibernate integrating Bean Validation into the entity lifecycle.
 
-### DDL minh họa cho mapping trên
+### Illustrative DDL for the Mapping Above
 
-Với schema tương tự PostgreSQL, ta có thể hình dung:
+For a PostgreSQL-like schema, one can picture:
 
 ```sql
 create table regions (
@@ -278,29 +278,29 @@ create table customers (
 );
 ```
 
-Đây **chỉ là DDL tham khảo**. Tùy Hibernate Validator được tích hợp và cấu hình schema generation, một số constraint Bean Validation có thể cung cấp thêm metadata cho schema. Dù vậy, **không nên dựa vào sự lan truyền này như một cam kết portable giữa mọi provider/dialect/phiên bản**. Nếu cần quy tắc bắt buộc tại database, hãy thiết kế constraint và migration tường minh.
+This is **reference DDL only**. Depending on Hibernate Validator integration and schema generation configuration, certain Bean Validation constraints can contribute extra metadata to schema generation. Even so, **never rely on that propagation as a portable guarantee across all providers/dialects/versions**. When a rule is mandatory in the database, declare constraints and migrations explicitly.
 
-Điều đặc biệt đáng chú ý: DDL trên **chưa có** `CHECK (credit_limit >= 0)` hoặc rule phát hiện email sai định dạng chỉ vì Java có `@DecimalMin` và `@Email`. Database sẽ chấp nhận số âm nếu không có CHECK thích hợp và không có tầng ứng dụng từ chối, trừ khi DBMS/schema còn quy tắc khác.
+Particularly notable: the DDL above does **not** include `CHECK (credit_limit >= 0)` or a rule rejecting malformed emails simply because Java has `@DecimalMin` and `@Email`. The database will accept negative numbers without an appropriate `CHECK` if the application layer does not reject them, unless the DBMS/schema enforces other rules.
 
-## 5. `@Column(nullable = false)` khác `@NotNull` như thế nào?
+## 5. How Does `@Column(nullable = false)` Differ from `@NotNull`?
 
-Đây là cặp dễ nhầm lẫn nhất.
+This is the most easily confused pair.
 
 ```java
 @Column(nullable = false)
 private String code;
 ```
 
-`nullable = false` là **mapping hint** nói rằng cột không nullable. Trong chế độ sinh schema, Hibernate thường sinh `NOT NULL` tương ứng. Khi flush, Hibernate cũng có cơ chế kiểm tra nullability nội bộ dựa trên một số metadata mapping, nên **không được khẳng định nó tuyệt đối không kiểm tra tại Java**. Nhưng đây không phải Jakarta Bean Validation: exception, thời điểm và phạm vi kiểm tra khác nhau, và hành vi có thể phụ thuộc cấu hình.
+`nullable = false` is a **mapping hint** stating the column is non-nullable. In schema generation mode, Hibernate typically emits `NOT NULL`. At flush time, Hibernate also has an internal nullability check based on certain mapping metadata, so **do not claim it never checks in Java**. Still, that is not Jakarta Bean Validation: the exception type, timing, and check scope differ, and behavior can depend on configuration.
 
 ```java
 @NotNull
 private String code;
 ```
 
-`@NotNull` là **Bean Validation constraint**. Khi Bean Validation được gọi, nó phát hiện Java value `null` ngay cả khi chưa cần chạy SQL. Nó không kiểm tra chuỗi `""` hay chuỗi chỉ gồm khoảng trắng. Một số tích hợp Hibernate Validator có thể đưa ảnh hưởng của `@NotNull` vào sinh DDL, nhưng **không nên xem đó là điều đương nhiên trong mọi hệ thống**.
+`@NotNull` is a **Bean Validation constraint**. When Bean Validation runs, it detects Java `null` before SQL is even needed. It does not check `""` or whitespace-only strings. Some Hibernate Validator integrations can propagate `@NotNull` into DDL generation, yet **do not take that for granted in every system**.
 
-Vì vậy, khi vừa cần ý nghĩa ở schema vừa cần phản hồi validation gần tầng Java, có thể khai báo cả hai:
+Therefore, when you need both schema semantics and early Java-layer validation feedback, both can be declared:
 
 ```java
 @NotNull
@@ -308,32 +308,32 @@ Vì vậy, khi vừa cần ý nghĩa ở schema vừa cần phản hồi validat
 private String code;
 ```
 
-Điều này hơi lặp nhưng có chủ đích: một ràng buộc dành cho validation API, một ràng buộc mô tả schema/mapping. Ở tầng database, constraint `NOT NULL` thực sự tồn tại vẫn là lớp bảo vệ cuối cùng cho dữ liệu ghi từ mọi client.
+This is slightly repetitive intentionally: one constraint serves the validation API, and one describes schema/mapping. At the database layer, an actual `NOT NULL` constraint remains the final protection for writes from all clients.
 
-### So sánh hành vi thường gặp
+### Comparing Common Behaviors
 
-| Tình huống | `@Column(nullable = false)` | `@NotNull` |
+| Scenario | `@Column(nullable = false)` | `@NotNull` |
 |---|---|---|
-| Hibernate sinh DDL | Có thể sinh cột `NOT NULL` | Có thể tác động khi tích hợp Bean Validation với DDL, tùy cấu hình |
-| Gọi `Validator.validate(entity)` | Không phải Bean Validation constraint | Có kiểm tra |
-| Hibernate tự kiểm tra lúc flush | Có thể được kiểm tra bằng internal nullability check | Có thể được kiểm tra qua Bean Validation callbacks |
-| Dùng JDBC thuần ghi vào cùng bảng | Java mapping không được JDBC biết đến | Validator không tự chạy |
-| DBMS đã có `NOT NULL` | DB chặn NULL dù ứng dụng nào gửi | Không phụ thuộc `@NotNull` trong Java |
-| Database schema vẫn cho NULL | Annotation Java không tự thay đổi schema khi DDL bị tắt | Không tự sửa schema nếu không chạy cơ chế schema/migration |
+| Hibernate generates DDL | Can emit `NOT NULL` column | Can affect DDL when Bean Validation integrates with DDL, depending on config |
+| Calling `Validator.validate(entity)` | Not a Bean Validation constraint | Validated |
+| Hibernate auto-checks on flush | May be checked by internal nullability check | May be checked via Bean Validation callbacks |
+| Plain JDBC writing to same table | Java mapping unknown to JDBC | Validator does not run automatically |
+| DBMS already has `NOT NULL` | DB blocks NULL regardless of client | Independent of `@NotNull` in Java |
+| Database schema still allows NULL | Java annotation does not alter schema when DDL is off | Does not alter schema without running schema tooling/migrations |
 
-### Có những cấu hình ảnh hưởng hành vi
+### Configuration Options Affecting Behavior
 
-Hibernate có tùy chọn liên quan đến kiểm tra nullability nội bộ, thường được biết tới là `hibernate.check_nullability`. Mặc định và tương tác với Bean Validation có thể khác theo phiên bản/tích hợp. Ngoài ra, `jakarta.persistence.validation.mode` quy định chế độ tích hợp Bean Validation của persistence provider.
+Hibernate has an option controlling internal nullability checks, commonly known as `hibernate.check_nullability`. Its default and interaction with Bean Validation can differ by version/integration. Additionally, `jakarta.persistence.validation.mode` configures the persistence provider's Bean Validation integration mode.
 
-Vì vậy, trong một ứng dụng cụ thể có thể gặp:
+Thus, in a given application you may encounter:
 
-- **Jakarta `ConstraintViolationException`**: giá trị `null` bị `@NotNull` phát hiện trong Bean Validation.
-- **Hibernate `PropertyValueException`**: Hibernate phát hiện property không được null theo metadata/mapping.
-- **Lỗi constraint từ database**: giá trị NULL đi tới SQL nhưng cột thực có `NOT NULL`.
+- **Jakarta `ConstraintViolationException`**: `null` detected by `@NotNull` in Bean Validation.
+- **Hibernate `PropertyValueException`**: Hibernate detects a non-nullable property per mapping metadata.
+- **Database constraint error**: `NULL` reaches SQL on a column that actually has `NOT NULL`.
 
-Ba đường lỗi đều có thể liên quan tới một lỗi đầu vào nhưng là **những cơ chế khác nhau**. Không nên dự đoán chắc loại exception sẽ xảy ra trước nếu chưa biết runtime configuration.
+All three error paths can relate to the same bad input yet come from **different mechanisms**. Never predict the exact exception class without knowing the runtime configuration.
 
-## 6. `@Column(length = ...)` khác `@Size(max = ...)`
+## 6. `@Column(length = ...)` vs. `@Size(max = ...)`
 
 ```java
 @Size(max = 50)
@@ -341,31 +341,31 @@ Ba đường lỗi đều có thể liên quan tới một lỗi đầu vào nh�
 private String title;
 ```
 
-- `@Column(length = 50)` mô tả chiều dài cột ký tự cho schema generation, thường được chuyển thành kiểu như `VARCHAR(50)` nếu dialect cho phép.
-- `@Size(max = 50)` là ràng buộc Bean Validation đối với độ dài của đối tượng phù hợp, ví dụ chuỗi. Nó được kiểm tra khi validator chạy.
-- Database có thể từ chối chuỗi dài hơn giới hạn kiểu cột khi thực thi SQL; một số DBMS, type và cấu hình lại có hành vi cắt chuỗi, cảnh báo hoặc xử lý khác. Cần hiểu đúng DBMS đang dùng.
+- `@Column(length = 50)` describes the character column length for schema generation, typically translated to `VARCHAR(50)` when supported by the dialect.
+- `@Size(max = 50)` is a Bean Validation constraint on the length of an applicable object, such as a string. It is evaluated when the validator runs.
+- The database can reject strings longer than the column limit when SQL executes; some DBMSs, types, and settings instead truncate, warn, or behave differently. Know the exact DBMS in use.
 
-Nếu chỉ có:
+With only:
 
 ```java
 @Column(length = 50)
 private String title;
 ```
 
-thì code Java thường **không tự có một quy tắc ứng dụng hoàn chỉnh** cho lỗi “tiêu đề quá dài”. Nếu schema hiện hữu có cột khác với metadata hoặc DBMS cho phép giá trị vượt giới hạn mong đợi, ứng dụng có thể không nhận được hành vi như tác giả tưởng.
+Java code usually **does not have a complete application rule** for "title too long." If the existing schema has a different column width or the DBMS permits values beyond expectations, the application may not behave as the author assumed.
 
-Nếu chỉ có:
+With only:
 
 ```java
 @Size(max = 50)
 private String title;
 ```
 
-thì validator có thể từ chối chuỗi Java dài quá 50, nhưng một lệnh JDBC thuần, một service khác hoặc một truy vấn bulk bypass callback có thể gửi chuỗi dài hơn tới DB. Chỉ constraint/type của schema thực mới bảo vệ mọi đường ghi.
+the validator can reject Java strings over 50 characters, yet a plain JDBC statement, another service, or a bulk query bypassing callbacks can send longer strings to the DB. Only the actual schema's column type/constraints protect every write path.
 
-### Một chi tiết dễ bị bỏ quên: NULL
+### An Easily Forgotten Detail: NULL
 
-`@Size(min = 1)` thường coi giá trị `null` là **hợp lệ** theo contract Bean Validation. Nếu bắt buộc có chuỗi và độ dài tối thiểu, cần kết hợp với `@NotNull` hoặc `@NotBlank` theo ngữ nghĩa mong muốn.
+`@Size(min = 1)` normally considers `null` **valid** per the Bean Validation contract. If a string is required along with a minimum length, combine with `@NotNull` or `@NotBlank` matching the desired semantics.
 
 ```java
 @NotBlank
@@ -374,17 +374,17 @@ thì validator có thể từ chối chuỗi Java dài quá 50, nhưng một l�
 private String title;
 ```
 
-Trong ví dụ trên:
+In this example:
 
-- `@NotBlank` loại `null`, chuỗi rỗng và chuỗi chỉ toàn whitespace.
-- `@Size` kiểm tra độ dài; nó không tự làm `trim()`.
-- `nullable = false` hỗ trợ schema `NOT NULL`.
-- `length = 50` hỗ trợ schema độ dài tối đa.
-- Muốn database cấm **chuỗi rỗng** hoặc chuỗi toàn khoảng trắng, cần một `CHECK` hoặc cơ chế database phù hợp; `NOT NULL` đơn thuần không đủ.
+- `@NotBlank` rejects `null`, empty strings, and whitespace-only strings.
+- `@Size` checks length; it does not automatically `trim()`.
+- `nullable = false` supports schema `NOT NULL`.
+- `length = 50` supports schema maximum length.
+- For the database to forbid **empty strings** or whitespace-only strings, an appropriate `CHECK` or database mechanism is needed; `NOT NULL` alone is insufficient.
 
-## 7. Precision, scale và kiểm tra giá trị số
+## 7. Precision, Scale, and Numeric Value Validation
 
-Với số thập phân:
+For decimal numbers:
 
 ```java
 @NotNull
@@ -394,31 +394,31 @@ Với số thập phân:
 private BigDecimal amount;
 ```
 
-`precision = 12, scale = 2` phục vụ mapping kiểu số và sinh SQL type như `DECIMAL(12, 2)` hoặc `NUMERIC(12, 2)` tùy dialect. Nó nói về **dạng dữ liệu quan hệ** và vùng giá trị được DBMS cho phép.
+`precision = 12, scale = 2` serves numeric mapping and generating SQL types like `DECIMAL(12, 2)` or `NUMERIC(12, 2)` depending on dialect. It describes **relational storage shape** and the range allowed by the DBMS.
 
-`@DecimalMin("0.00")` và `@Digits(integer = 10, fraction = 2)` kiểm tra **giá trị Java** khi Bean Validation được thực thi. Database type có precision/scale không tự đảm bảo `amount >= 0`. Ngược lại, Bean Validation không làm thay đổi cách một database không cùng schema lưu hoặc làm tròn số.
+`@DecimalMin("0.00")` and `@Digits(integer = 10, fraction = 2)` check the **Java value** when Bean Validation executes. A database type with precision/scale does not ensure `amount >= 0`. Conversely, Bean Validation does not change how a database with a mismatched schema stores or rounds numbers.
 
-Ví dụ:
+Examples:
 
-| Giá trị | `@DecimalMin("0.00")` | `@Digits(integer=10,fraction=2)` | `DECIMAL(12,2)` |
+| Value | `@DecimalMin("0.00")` | `@Digits(integer=10,fraction=2)` | `DECIMAL(12,2)` |
 |---|---|---|---|
-| `123.45` | Đạt | Đạt | Có thể lưu |
-| `-1.00` | **Không đạt** | Đạt | Có thể lưu nếu thiếu `CHECK` |
-| `12.345` | Đạt | **Không đạt** do 3 chữ số thập phân | DB có thể làm tròn hoặc báo lỗi tùy hệ |
-| `null` | Có thể được coi hợp lệ bởi riêng `@DecimalMin` | Có thể được coi hợp lệ bởi riêng `@Digits` | Bị DB chặn nếu cột `NOT NULL` |
+| `123.45` | Passes | Passes | Can be stored |
+| `-1.00` | **Fails** | Passes | Can be stored if `CHECK` is missing |
+| `12.345` | Passes | **Fails** due to 3 decimal digits | DB may round or error depending on system |
+| `null` | May be considered valid by `@DecimalMin` alone | May be considered valid by `@Digits` alone | Blocked by DB if column is `NOT NULL` |
 
-Không nên dùng kiểu `double` hoặc `float` cho số tiền nếu cần độ chính xác thập phân; `BigDecimal` kết hợp quy tắc nghiệp vụ và kiểu database phù hợp thường là lựa chọn rõ ràng hơn.
+Avoid `double` or `float` for monetary amounts requiring decimal exactness; `BigDecimal` paired with business rules and appropriate database types is generally far clearer.
 
-### Quy tắc “số phải dương” cần được bảo vệ ở đâu?
+### Where Should "Number Must Be Non-Negative" Be Enforced?
 
-Nếu domain tuyệt đối không cho phép âm, có thể dùng:
+If the domain strictly forbids negative values, you can use:
 
 ```java
 @DecimalMin("0.00")
 private BigDecimal amount;
 ```
 
-để tạo lỗi validation sớm, và một constraint ở database:
+to produce early validation errors, along with a database constraint:
 
 ```sql
 alter table invoices
@@ -426,11 +426,11 @@ add constraint chk_invoice_amount_nonnegative
 check (amount >= 0);
 ```
 
-Tại DB, `CHECK (amount >= 0)` đơn thuần có thể không loại `NULL` vì SQL dùng logic ba giá trị; cần thêm `NOT NULL` nếu giá trị bắt buộc.
+In the DB, `CHECK (amount >= 0)` alone may not reject `NULL` because SQL uses three-valued logic; add `NOT NULL` if the value is required.
 
-## 8. Unique constraint: vì sao không thể chỉ “validate trước”?
+## 8. Unique Constraints: Why "Validate Beforehand" Is Never Enough
 
-Một địa chỉ email phải duy nhất toàn hệ thống thường được ánh xạ:
+A system-wide unique email address is often mapped as:
 
 ```java
 @Entity
@@ -446,9 +446,9 @@ class Customer {
 }
 ```
 
-Metadata này yêu cầu Hibernate tạo unique constraint khi Hibernate phụ trách sinh schema. Nó **không đồng nghĩa** có một Java validator tự truy vấn database trước mỗi lệnh `persist()` để kiểm tra email đã tồn tại chưa.
+This metadata instructs Hibernate to create a unique constraint when Hibernate handles schema generation. It **does not mean** a Java validator automatically queries the database before every `persist()` to check whether the email already exists.
 
-Ngay cả khi lập trình viên viết thêm:
+Even if a developer adds:
 
 ```java
 if (customerRepository.existsByEmail(email)) {
@@ -457,7 +457,7 @@ if (customerRepository.existsByEmail(email)) {
 customerRepository.save(customer);
 ```
 
-vẫn có race condition:
+a race condition still exists:
 
 ```text
 Transaction A                  Transaction B
@@ -467,16 +467,16 @@ existsByEmail(x) → false
 INSERT email=x
                                INSERT email=x
 COMMIT                         COMMIT?
-                               → một giao dịch có thể bị DB chặn
+                               → one transaction may be rejected by DB
 ```
 
-Nếu database có unique constraint đúng, nó có thể bảo vệ tính duy nhất khi hai transaction tranh chấp. **Kiểm tra trước để đưa thông báo thân thiện chỉ là bổ sung**, không thay thế unique constraint.
+When the database has a proper unique constraint, it enforces uniqueness across racing transactions. **Pre-checking to return a friendly error message is only supplementary**, never a replacement for a unique constraint.
 
-Tuy nhiên uniqueness của `NULL`, case sensitivity, collation, whitespace và cách index/constraint xử lý giá trị thường phụ thuộc DBMS. Ví dụ “EMAIL@example.com” và “email@example.com” có bị coi là trùng hay không không thể xác định chỉ từ `@UniqueConstraint`. Cần chuẩn hóa dữ liệu và thiết kế unique index/collation theo luật nghiệp vụ.
+Note also that `NULL` uniqueness, case sensitivity, collation, whitespace, and index/constraint behavior often depend on the DBMS. For example, whether `"EMAIL@example.com"` and `"email@example.com"` collide cannot be determined from `@UniqueConstraint` alone. Normalize data and design unique indexes/collations to match business rules.
 
-### Composite unique constraint
+### Composite Unique Constraints
 
-Nếu mỗi cửa hàng không được có hai sản phẩm cùng SKU nhưng hai cửa hàng khác nhau có thể dùng chung SKU:
+If each store cannot have two products with the same SKU, while two different stores may share an SKU:
 
 ```java
 @Table(
@@ -488,11 +488,11 @@ Nếu mỗi cửa hàng không được có hai sản phẩm cùng SKU nhưng ha
 )
 ```
 
-Cần uniqueness theo **cặp** (`store_id`, `sku`), thay vì đánh dấu `sku` là unique toàn bảng. DB schema phải có constraint tương ứng. Hibernate không tự biến một validator trên object thành bảo vệ được concurrent inserts.
+Uniqueness is required on the **pair** (`store_id`, `sku`), rather than marking `sku` globally unique across the table. The DB schema must have the matching constraint. Hibernate does not turn an object-level validator into protection against concurrent inserts.
 
-## 9. Foreign key và association mapping
+## 9. Foreign Keys and Association Mapping
 
-Xét quan hệ nhiều-một:
+Consider a many-to-one association:
 
 ```java
 @ManyToOne(fetch = FetchType.LAZY, optional = false)
@@ -504,24 +504,24 @@ Xét quan hệ nhiều-một:
 private Region region;
 ```
 
-Có ba ý nghĩa cần tách:
+Three meanings must be separated:
 
-- **`@ManyToOne`** cho Hibernate biết đây là quan hệ tới entity `Region`. Nó phục vụ ORM SQL generation, entity loading và association management.
-- **`optional = false`** cho biết association không được xem là tùy chọn trong mapping; có thể ảnh hưởng kiểm tra, join hoặc xử lý liên quan.
-- **`@JoinColumn(nullable = false)`** và `@ForeignKey` định hướng column/foreign-key schema khi DDL được sinh.
+- **`@ManyToOne`** tells Hibernate this is an association to the `Region` entity. It drives ORM SQL generation, entity loading, and association management.
+- **`optional = false`** indicates the association is not optional in the mapping; it can influence checks, joins, or related handling.
+- **`@JoinColumn(nullable = false)`** and `@ForeignKey` guide column/foreign-key schema when DDL is generated.
 
-Muốn giá trị Java `region` không null theo Bean Validation, thêm:
+To reject a Java `null` on `region` via Bean Validation, add:
 
 ```java
 @NotNull
 private Region region;
 ```
 
-**Tuy vậy, `@NotNull` không xác minh rằng `region.id` thực sự tham chiếu đến một hàng còn tồn tại ở database.** Database foreign key mới là lớp bảo vệ quan hệ đó ở phạm vi mọi đường ghi. Hibernate có thể tự phát hiện hoặc ném lỗi liên quan transient association trong một số thao tác, nhưng đó không thay thế integrity constraint của DB.
+**However, `@NotNull` does not verify that `region.id` actually references an existing row in the database.** A database foreign key is the layer protecting referential integrity across all write paths. Hibernate may detect or throw errors for transient associations in certain operations, yet that does not replace DB integrity constraints.
 
-### `@Valid` không phải JPA cascade
+### `@Valid` Is Not JPA Cascade
 
-Ví dụ:
+Example:
 
 ```java
 @Valid
@@ -529,15 +529,15 @@ Ví dụ:
 private List<OrderLine> lines;
 ```
 
-- **`@Valid`** là Bean Validation cascading: khi validate order, validator có thể đi vào từng `OrderLine` để kiểm tra constraints của chúng.
-- **`cascade = CascadeType.ALL`** là JPA state-transition cascading: persist/merge/remove/refresh/detach được truyền tới entity con theo các quy tắc tương ứng.
-- Hai loại cascade **độc lập về ý nghĩa**. Có thể cần cả hai, một trong hai, hoặc không cái nào.
+- **`@Valid`** is Bean Validation cascading: when validating an order, the validator traverses into each `OrderLine` to check its constraints.
+- **`cascade = CascadeType.ALL`** is JPA state-transition cascading: persist/merge/remove/refresh/detach operations propagate to child entities per corresponding rules.
+- The two cascade types are **semantically independent**. You may need both, either one, or neither.
 
-Với collection, database foreign keys, join table và các constraint khác phải được thiết kế đúng để bảo vệ dữ liệu khi ORM không tham gia (ví dụ import CSV trực tiếp).
+For collections, database foreign keys, join tables, and other constraints must be designed properly to protect data when the ORM is bypassed (e.g., direct CSV imports).
 
-## 10. `@Check`, `@ColumnDefault` và index: ví dụ metadata nghiêng về schema
+## 10. `@Check`, `@ColumnDefault`, and Indexes: Schema-Oriented Metadata Examples
 
-Hibernate có annotation riêng giúp mô tả những đặc tính schema không phải quy tắc Bean Validation:
+Hibernate provides its own annotations to describe schema traits that are not Bean Validation rules:
 
 ```java
 import org.hibernate.annotations.Check;
@@ -562,26 +562,26 @@ class InventoryItem {
 }
 ```
 
-Giải thích:
+Explanation:
 
-| Metadata | Mục đích chính |
+| Metadata | Primary purpose |
 |---|---|
-| `@Check(constraints = "...")` | Mô tả biểu thức CHECK để Hibernate đưa vào DDL khi được hỗ trợ |
-| `@ColumnDefault("'ACTIVE'")` | Mô tả giá trị mặc định của cột cho DDL |
-| `@Index(...)` | Mô tả index trong schema |
-| `@Column(nullable = false)` | Mô tả khả năng chứa NULL ở cột |
-| `@Column(length = 20)` | Mô tả chiều dài cột ký tự |
+| `@Check(constraints = "...")` | Describes a CHECK expression for Hibernate to include in DDL when supported |
+| `@ColumnDefault("'ACTIVE'")` | Describes a column default value for DDL |
+| `@Index(...)` | Describes an index in the schema |
+| `@Column(nullable = false)` | Describes column NULLability |
+| `@Column(length = 20)` | Describes character column length |
 
-**Không có annotation nào trong bảng trên tự biến thành một lời gọi `Validator.validate(entity)`.**
+**None of the annotations in the table above automatically become a `Validator.validate(entity)` call.**
 
-Một số hệ quả:
+Consequences:
 
-- `@Check` làm phát sinh **database CHECK** khi schema được tạo đúng; nó không tự gọi Java expression checker trước mỗi `persist()`.
-- `@ColumnDefault` định nghĩa giá trị default **ở database** nếu DDL áp dụng. Khi Hibernate gửi cột với giá trị `NULL` một cách tường minh, DB default thường không được áp dụng; DB default thường hoạt động khi cột bị **bỏ khỏi INSERT** hoặc dùng cú pháp `DEFAULT`. Nếu cần DB default hoạt động với ORM, phải hiểu cơ chế generated values hoặc `@DynamicInsert` và mapping tương ứng.
-- `@Index` tối ưu cách database tìm dữ liệu trong những tình huống phù hợp; index thông thường không kiểm tra giá trị hợp lệ. Unique index/constraint là trường hợp khác.
-- Với kiểu primitive `int quantity`, đối tượng Java không thể mang `null`, nhưng vẫn có thể mang giá trị `-3`. DB check `quantity >= 0` chỉ có tác dụng nếu constraint thực sự tồn tại.
+- `@Check` emits a **database CHECK** when schema generation runs; it does not invoke a Java expression checker before every `persist()`.
+- `@ColumnDefault` defines a default value **in the database** if DDL applies. When Hibernate explicitly sends `NULL` for the column, DB defaults usually do not apply; DB defaults normally run when the column is **omitted from INSERT** or `DEFAULT` syntax is used. To make DB defaults work with ORM, understand generated-value mechanisms or `@DynamicInsert` and corresponding mappings.
+- `@Index` optimizes database lookups in applicable scenarios; ordinary indexes do not validate values. Unique indexes/constraints are a separate case.
+- With primitive `int quantity`, the Java object cannot hold `null`, yet can still hold `-3`. A DB check `quantity >= 0` only takes effect if the constraint actually exists.
 
-Ví dụ khi cần rule runtime rõ ràng:
+Example when an explicit runtime rule is needed:
 
 ```java
 @Min(0)
@@ -589,25 +589,25 @@ Ví dụ khi cần rule runtime rõ ràng:
 private int quantity;
 ```
 
-Và database CHECK cần được quản lý bằng migration/sơ đồ schema, nhằm bảo vệ mọi ứng dụng ghi dữ liệu.
+And the database CHECK must be managed via migrations/schema definitions to protect every application writing data.
 
-## 11. Chú ý: Hibernate Validator có thể tham gia sinh DDL
+## 11. Note: Hibernate Validator Can Participate in DDL Generation
 
-Ranh giới giữa annotation “schema” và annotation “validation” không hoàn toàn là hai danh sách annotation tuyệt đối. Khi **Hibernate Validator** được tích hợp với Hibernate ORM, một số Bean Validation constraints có thể được chuyển thành gợi ý/ràng buộc cho schema generation.
+The boundary between "schema" annotations and "validation" annotations is not two completely disjoint annotation lists. When **Hibernate Validator** is integrated with Hibernate ORM, some Bean Validation constraints can be translated into hints/constraints for schema generation.
 
-Ví dụ trong một môi trường được hỗ trợ, `@NotNull` có thể ảnh hưởng tính `NOT NULL` của cột khi Hibernate tạo schema; các constraint khác có thể có ảnh hưởng nhất định tùy phiên bản, provider, dialect và cấu hình.
+For example, in a supported environment, `@NotNull` can influence a column's `NOT NULL` constraint when Hibernate creates schemas; other constraints can have certain effects depending on version, provider, dialect, and configuration.
 
-Có cấu hình Hibernate Validator liên quan:
+There is a related Hibernate Validator setting:
 
 ```properties
 hibernate.validator.apply_to_ddl=false
 ```
 
-Thuộc tính trên được dùng trong các môi trường Hibernate Validator hỗ trợ để không áp dụng Bean Validation constraints vào DDL tự động. Nó **không phải** công tắc tổng quát tắt mọi Bean Validation lúc runtime. Với hệ thống thực tế, cần kiểm tra tên và mức hỗ trợ theo phiên bản Hibernate ORM/Validator đang dùng.
+This property is used in supported Hibernate Validator setups to stop applying Bean Validation constraints to automatic DDL. It is **not** a global switch disabling runtime Bean Validation. In real systems, verify the exact property name and support level for your Hibernate ORM/Validator versions.
 
-**Quy tắc nên nhớ:** Nếu một constraint là bất biến dữ liệu quan trọng tại DB, hãy quản lý nó tường minh trong migration. Không dựa vào việc provider “có thể suy ra” từ annotation validation, đặc biệt khi production tắt Hibernate DDL generation.
+**Rule to remember:** If a constraint is an important DB data invariant, manage it explicitly in migrations. Never rely on the provider "inferring" it from validation annotations, especially since production disables Hibernate DDL generation.
 
-### Ví dụ về hai luồng phát sinh khác nhau
+### Example of Two Divergent Flows
 
 ```java
 @NotNull
@@ -616,23 +616,23 @@ Thuộc tính trên được dùng trong các môi trường Hibernate Validator
 private String username;
 ```
 
-Một dự án dùng Hibernate Validator + schema generation có thể tạo ra schema chịu ảnh hưởng từ các annotation validation. Nhưng ở một dự án khác, DBA đã tạo `username VARCHAR(255) NULL` và Hibernate không được quyền sửa schema; `@NotNull` và `@Size` vẫn có thể chạy khi ứng dụng gọi validation, trong khi DB cũ vẫn có thể chứa NULL hoặc chuỗi dài hơn 64 do client khác ghi vào.
+A project using Hibernate Validator + schema generation might produce a schema influenced by validation annotations. Yet in another project, a DBA already created `username VARCHAR(255) NULL` and Hibernate has no authority to alter the schema; `@NotNull` and `@Size` can still execute when the application invokes validation, while the legacy DB can still hold NULLs or strings longer than 64 written by another client.
 
-Điều này không mâu thuẫn: **mapping, validation runtime và schema thực đang ở những trạng thái khác nhau**.
+There is no contradiction here: **mappings, runtime validation, and the actual schema are in different states**.
 
-## 12. Jakarta Bean Validation chạy ở đâu?
+## 12. Where Does Jakarta Bean Validation Run?
 
-Hibernate ORM không phải Jakarta Bean Validation provider. **Hibernate Validator** là một implementation phổ biến của Jakarta Bean Validation. Tích hợp thực tế cần API và provider phù hợp trên classpath, cộng với cấu hình đúng.
+Hibernate ORM is not a Jakarta Bean Validation provider. **Hibernate Validator** is a popular Jakarta Bean Validation implementation. Actual integration requires the API and a provider on the classpath plus proper configuration.
 
-Các con đường phổ biến:
+Common execution paths:
 
-1. **Validation tường minh:** Code tạo `Validator` rồi gọi `validate(object)`.
-2. **Validation tại API boundary:** Framework như Spring MVC kiểm tra request object khi có `@Valid`/`@Validated` đúng chỗ.
-3. **JPA lifecycle validation:** Persistence provider phối hợp với Bean Validation provider để kiểm tra entity ở các event phù hợp, ví dụ trước persist/update theo cấu hình.
+1. **Explicit validation:** code obtains a `Validator` and calls `validate(object)`.
+2. **Validation at the API boundary:** frameworks such as Spring MVC validate request objects when `@Valid`/`@Validated` are placed properly.
+3. **JPA lifecycle validation:** the persistence provider integrates with the Bean Validation provider to validate entities at lifecycle events such as pre-persist/pre-update per configuration.
 
-Không nên mặc định ba đường này lúc nào cũng bật hoặc cùng kiểm tra một tập constraints. Chúng có ranh giới khác nhau.
+Do not assume all three paths are always enabled or always check the same set of constraints. They have different boundaries.
 
-### 12.1. Validation tường minh
+### 12.1. Explicit Validation
 
 ```java
 import jakarta.validation.Validation;
@@ -656,18 +656,18 @@ try (ValidatorFactory factory =
     }
 
     if (!violations.isEmpty()) {
-        throw new IllegalArgumentException("Customer không hợp lệ");
+        throw new IllegalArgumentException("Invalid customer");
     }
 }
 ```
 
-`validate(customer)` kiểm tra các constraint Java đã khai báo được áp dụng cho nhóm mặc định. Nó **không tự chạy `INSERT`**, không tự kiểm tra email có duy nhất trong database và không thay thế transaction.
+`validate(customer)` checks declared Java constraints belonging to the default group. It **does not execute `INSERT`**, does not check whether the email is unique in the database, and does not replace transactions.
 
-Khi triển khai ứng dụng thực tế, `ValidatorFactory` thường được tạo một lần tại bootstrap hoặc do framework quản lý, rồi tái sử dụng; không nên tạo nhà máy mới cho từng request.
+In real applications, `ValidatorFactory` is typically built once at bootstrap or managed by the framework and reused; never build a new factory per request.
 
-### 12.2. Validation ở web/controller
+### 12.2. Validation at Web/Controller Layer
 
-Với Spring MVC và DTO:
+With Spring MVC and a DTO:
 
 ```java
 public record CreateCustomerRequest(
@@ -679,83 +679,83 @@ public record CreateCustomerRequest(
 public ResponseEntity<Void> create(
     @Valid @RequestBody CreateCustomerRequest request
 ) {
-    // Nếu cấu hình Spring validation phù hợp,
-    // request có thể bị từ chối trước khi vào phần xử lý nghiệp vụ.
+    // With proper Spring validation configured,
+    // invalid requests can be rejected before entering business logic.
     return ResponseEntity.accepted().build();
 }
 ```
 
-Các import/web classes được lược bớt để tập trung vào cơ chế. Đây là **validation request DTO**. Nó không làm DB tự có unique constraint và không có nghĩa entity sẽ được validate qua ORM khi được ghi từ nơi khác.
+Web imports/classes are omitted to focus on the mechanism. This is **request DTO validation**. It does not create a unique constraint in the DB, nor does it mean entities are validated by the ORM when written from elsewhere.
 
-### 12.3. Validation tại JPA lifecycle
+### 12.3. Validation at JPA Lifecycle
 
-Trong một ứng dụng có Bean Validation provider tích hợp đúng cách, các constraint của entity có thể được đánh giá trước các lifecycle operations như **pre-persist** và **pre-update**. Thời điểm cụ thể phụ thuộc provider và khi ORM thực hiện flush; không nhất thiết xảy ra ngay lúc setter được gọi.
+In an application with a properly integrated Bean Validation provider, entity constraints can be evaluated before lifecycle operations such as **pre-persist** and **pre-update**. Exact timing depends on the provider and when the ORM flushes; it does not necessarily happen right when a setter is called.
 
-Có thể cấu hình chế độ tích hợp:
+The integration mode can be configured:
 
 ```properties
 jakarta.persistence.validation.mode=AUTO
 ```
 
-Các giá trị chuẩn thường gặp:
+Standard values:
 
-| Giá trị | Ý nghĩa |
+| Value | Meaning |
 |---|---|
-| `AUTO` | Nếu có validation provider phù hợp thì tích hợp theo điều kiện quy định |
-| `CALLBACK` | Yêu cầu callback validation ở các event JPA tương ứng |
-| `NONE` | Vô hiệu hóa tích hợp validation lifecycle của persistence provider |
+| `AUTO` | Integrates if a suitable validation provider is present per spec conditions |
+| `CALLBACK` | Requires callback validation on the corresponding JPA events |
+| `NONE` | Disables persistence provider lifecycle validation integration |
 
-Các property `jakarta.persistence.validation.group.pre-persist`, `jakarta.persistence.validation.group.pre-update` và `jakarta.persistence.validation.group.pre-remove` cho phép điều chỉnh validation groups được dùng tại các event đó. Các group mặc định của pre-persist và pre-update thường là `Default`; pre-remove không mặc định kiểm tra như hai event kia.
+Properties `jakarta.persistence.validation.group.pre-persist`, `jakarta.persistence.validation.group.pre-update`, and `jakarta.persistence.validation.group.pre-remove` allow adjusting which validation groups run at those events. Default groups for pre-persist and pre-update are typically `Default`; pre-remove is not validated by default like the other two events.
 
-Tắt `jakarta.persistence.validation.mode` bằng `NONE` không làm DB ngừng thi hành `NOT NULL` hay `UNIQUE`. Ngược lại, bật `CALLBACK` không tự biến mọi constraint ở Java thành ràng buộc SQL.
+Setting `jakarta.persistence.validation.mode` to `NONE` does not stop the DB from enforcing `NOT NULL` or `UNIQUE`. Conversely, setting `CALLBACK` does not turn every Java constraint into a SQL constraint.
 
-## 13. Vì sao callback validation có thể xảy ra lúc flush?
+## 13. Why Can Callback Validation Occur at Flush Time?
 
-Hibernate thường dùng cơ chế **transactional write-behind**: thay đổi của managed entity được ghi nhận trong persistence context, rồi đồng bộ thành SQL ở lần flush thích hợp.
+Hibernate typically uses **transactional write-behind**: changes to managed entities are recorded in the persistence context, then synchronized into SQL at an appropriate flush point.
 
 ```java
 try (Session session = sessionFactory.openSession()) {
     Transaction tx = session.beginTransaction();
 
     Customer customer = session.find(Customer.class, 100L);
-    customer.setDisplayName(" "); // Giả sử có setter.
+    customer.setDisplayName(" "); // Assuming a setter exists.
 
-    // Lúc này mới sửa object trong bộ nhớ.
-    // Chưa có gì bảo đảm câu UPDATE đã được gửi.
+    // At this point, only the in-memory object was modified.
+    // There is no guarantee an UPDATE was sent yet.
 
-    session.flush(); // Có thể kích hoạt Bean Validation trước UPDATE.
+    session.flush(); // Can trigger Bean Validation before UPDATE.
     tx.commit();
 }
 ```
 
-Nếu `@NotBlank` được tích hợp vào lifecycle validation, lỗi thường xuất hiện khi ORM chuẩn bị ghi entity qua flush (có thể tại flush do ứng dụng gọi, flush trước query, hoặc commit). Không nên dự đoán lỗi sẽ ném ra ngay ở `customer.setDisplayName(...)`, vì setter Java thông thường không tự gọi Jakarta Validator.
+If `@NotBlank` is integrated into lifecycle validation, errors typically surface when the ORM prepares to write the entity on flush (either explicit flush, pre-query flush, or commit). Do not expect the exception to be thrown immediately inside `customer.setDisplayName(...)`, because ordinary Java setters do not invoke Jakarta Validator automatically.
 
-Cũng cần nhớ: nếu một object được nạp từ database mà **không có update** đi kèm, Hibernate không mặc định kiểm tra lại tất cả constraints của object ngay khi đọc `SELECT`. Validation của entity ở pre-update phụ thuộc event cập nhật thực tế; còn gọi `Validator.validate(...)` là cách kiểm tra tường minh.
+Also remember: if an object is loaded from the database with **no update**, Hibernate does not automatically re-validate all constraints on the object simply upon reading `SELECT`. Entity validation on pre-update depends on actual update events; calling `Validator.validate(...)` performs an explicit check.
 
-## 14. Hibernate nullability check nằm ở đâu?
+## 14. Where Do Hibernate Nullability Checks Sit?
 
-Ngoài Bean Validation, Hibernate có các kiểm tra nội bộ về mapping, trạng thái entity và association. Ví dụ property khai báo non-nullable nhưng nhận null có thể bị phát hiện trước khi SQL gửi đi, tùy cấu hình và loại giá trị.
+In addition to Bean Validation, Hibernate performs internal checks on mappings, entity states, and associations. For example, a property declared non-nullable receiving `null` can be caught before SQL is sent, depending on configuration and value type.
 
-Đường xử lý có thể nhìn khái quát:
+The processing path can be viewed conceptually:
 
 ```mermaid
 flowchart TD
     A["set field / persist / dirty managed entity"] --> B["Flush / entity action"]
-    B --> C{"JPA Bean Validation\nđược tích hợp?"}
-    C -->|Có| D["Validate constraints @NotNull, @Size ..."]
-    C -->|Không| E["Hibernate mapping checks"]
+    B --> C{"JPA Bean Validation\nintegrated?"}
+    C -->|Yes| D["Validate @NotNull, @Size, ... constraints"]
+    C -->|No| E["Hibernate mapping checks"]
     D --> E
-    E --> F{"Đủ điều kiện phát SQL?"}
-    F -->|Không| X["Exception phía Java / Hibernate"]
-    F -->|Có| G["JDBC INSERT / UPDATE"]
+    E --> F{"Valid to emit SQL?"}
+    F -->|No| X["Java / Hibernate exception"]
+    F -->|Yes| G["JDBC INSERT / UPDATE"]
     G --> H{"Database constraints"}
-    H -->|Vi phạm| Y["DB error được driver/ORM bọc lại"]
-    H -->|Hợp lệ| I["SQL thành công trong transaction"]
+    H -->|Violated| Y["DB error wrapped by driver/ORM"]
+    H -->|Valid| I["SQL succeeds in transaction"]
 ```
 
-Sơ đồ trên chỉ mô tả các **lớp kiểm tra**; nó không cố định thứ tự callback và mọi loại kiểm tra cho tất cả phiên bản. Một số hoạt động có thể xảy ra ở các mốc khác nhau theo id generation, flush mode và event listener configuration.
+This diagram illustrates **checking layers**; it does not fix an immutable callback/check ordering across all versions. Some actions occur at different points depending on ID generation, flush mode, and event listener configuration.
 
-Ví dụ:
+Example:
 
 ```java
 @NotNull
@@ -763,18 +763,18 @@ Ví dụ:
 private String name;
 ```
 
-Khi `name == null`, kết quả có thể khác tùy môi trường:
+When `name == null`, outcomes can differ by environment:
 
-- `jakarta.validation.ConstraintViolationException` nếu Bean Validation phát hiện trước.
-- `org.hibernate.PropertyValueException` nếu Hibernate internal nullability logic phát hiện.
-- Lỗi JDBC do DB trả về nếu `NOT NULL` database được thi hành sau khi Java-side checks không chặn.
-- Không có lỗi nếu tất cả các lớp kiểm tra liên quan bị bỏ qua và schema database cho phép NULL — một trạng thái lệch cấu hình nguy hiểm.
+- `jakarta.validation.ConstraintViolationException` if Bean Validation catches it first.
+- `org.hibernate.PropertyValueException` if Hibernate's internal nullability logic catches it.
+- A JDBC error from the DB if database `NOT NULL` enforces it after Java-side checks did not block it.
+- No error if all relevant check layers are bypassed and the database schema allows NULL — a dangerous configuration drift state.
 
-Điểm cần nhấn mạnh là **annotation không phải toàn bộ cơ chế bảo đảm**. Phải xem runtime configuration và constraint thực trong DB.
+The key takeaway is that **annotations are not the whole enforcement mechanism**. Inspect runtime configuration and actual DB constraints.
 
-## 15. Database constraint kiểm tra dữ liệu khi nào?
+## 15. When Do Database Constraints Check Data?
 
-Ràng buộc trong schema thực như:
+Constraints in the actual schema such as:
 
 ```sql
 create table products (
@@ -789,31 +789,31 @@ create table products (
 );
 ```
 
-được DBMS áp dụng với những thao tác ghi dữ liệu liên quan. Hành vi kiểm tra **ngay khi statement chạy hay trì hoãn đến commit** tùy loại constraint, DBMS và cấu hình constraint (ví dụ deferred constraints ở các hệ hỗ trợ).
+are applied by the DBMS on relevant data writes. Whether checks occur **immediately when the statement runs or deferred until commit** depends on constraint type, DBMS, and constraint configuration (such as deferrable constraints on supporting engines).
 
-Các tình huống:
+Scenarios:
 
-| Giá trị hoặc hành động | Constraint DB thực | Điều có thể xảy ra |
+| Value or action | Real DB constraint | What can happen |
 |---|---|---|
-| `sku = NULL` | `NOT NULL` | `INSERT/UPDATE` bị từ chối |
-| `sku` trùng | `UNIQUE` | Một transaction có thể không được commit |
-| `price = -5` | `CHECK (price >= 0)` | Statement hoặc transaction bị từ chối |
-| `category_id` không tồn tại | `FOREIGN KEY` | DB từ chối tham chiếu không hợp lệ |
-| Tạo SKU dài 90 ký tự | `VARCHAR(50)` | Lỗi/cắt/biến đổi tùy DBMS, kiểu và cấu hình |
+| `sku = NULL` | `NOT NULL` | `INSERT/UPDATE` rejected |
+| Duplicate `sku` | `UNIQUE` | One transaction may fail to commit |
+| `price = -5` | `CHECK (price >= 0)` | Statement or transaction rejected |
+| Nonexistent `category_id` | `FOREIGN KEY` | DB rejects invalid reference |
+| Insert 90-char SKU | `VARCHAR(50)` | Error/truncation/transformation depending on DBMS, type, and config |
 
-**Constraint của database là nơi duy nhất bảo vệ được mọi đường ghi được DBMS kiểm soát theo cùng schema**: Hibernate, JDBC thuần, script migration, batch import, một microservice khác hoặc công cụ DBA. Tuy nhiên, nếu constraint chưa được tạo, đã bị tắt hoặc khác với thiết kế, chỉ có annotation Java không thể bảo vệ các đường ghi đó.
+**Database constraints are the only mechanism protecting every write path governed by the DBMS under that schema**: Hibernate, plain JDBC, migration scripts, batch imports, another microservice, or DBA tools. However, if a constraint was never created, was disabled, or differs from the design, Java annotations alone cannot protect those write paths.
 
-### Constraint không đồng nghĩa với thông báo lỗi thân thiện
+### Constraints Do Not Equal User-Friendly Error Messages
 
-Database thường trả SQLSTATE, error code và tên constraint. Hibernate có thể bọc lỗi JDBC trong exception của mình; framework tích hợp có thể chuyển tiếp thành loại exception khác. Vì thế:
+Databases typically return SQLSTATE, error codes, and constraint names. Hibernate may wrap JDBC errors in its own exceptions; integration frameworks may translate them into other exception types. Therefore:
 
-- Cần chuyển lỗi DB thành mã lỗi nghiệp vụ ổn định ở tầng service/API khi phù hợp.
-- Không dựa hoàn toàn vào văn bản lỗi SQL để xác định nguyên nhân, vì thông điệp thay đổi theo DBMS/driver.
-- Nếu giao dịch gặp integrity violation, thường phải rollback và kết thúc unit of work đó. Không nên tiếp tục tái sử dụng một persistence context vừa gặp lỗi ghi.
+- Translate DB errors into stable business error codes at the service/API layer where appropriate.
+- Do not rely solely on SQL error message text to infer the cause, because wording changes across DBMSs and drivers.
+- If a transaction hits an integrity violation, generally roll back and end that unit of work. Do not reuse a persistence context that just encountered a write failure.
 
-## 16. Hai loại `ConstraintViolationException` dễ gây nhầm
+## 16. Two Easily Confused `ConstraintViolationException` Types
 
-Tên exception giống nhau nhưng thuộc hai package khác:
+Two exceptions share the same simple name across two different packages:
 
 **Bean Validation:**
 
@@ -821,7 +821,7 @@ Tên exception giống nhau nhưng thuộc hai package khác:
 jakarta.validation.ConstraintViolationException
 ```
 
-Thường được ném khi Java validation phát hiện một hay nhiều `ConstraintViolation<?>`, có thể truy cập property path và validation message.
+Typically thrown when Java validation detects one or more `ConstraintViolation<?>` instances, exposing property paths and validation messages.
 
 **Hibernate JDBC constraint:**
 
@@ -829,28 +829,28 @@ Thường được ném khi Java validation phát hiện một hay nhiều `Cons
 org.hibernate.exception.ConstraintViolationException
 ```
 
-Đây là exception liên quan lỗi ràng buộc do SQL/database báo về qua JDBC, thường có thông tin SQL/constraint khi provider có thể trích xuất được.
+This exception relates to SQL/database constraint errors reported over JDBC, often carrying SQL/constraint details when the provider can extract them.
 
-Có thể minh họa hai tình huống:
+Comparing the two cases:
 
 ```text
-@NotBlank thất bại
+@NotBlank fails
   → Bean Validation exception
-  → Chưa chắc SQL đã được gửi
+  → SQL may not have been sent yet
 
-UNIQUE trong DB thất bại
+DB UNIQUE fails
   → Driver / SQL exception
-  → Hibernate JDBC constraint exception hoặc wrapper
-  → Transaction phải xử lý rollback
+  → Hibernate JDBC constraint exception or wrapper
+  → Transaction must handle rollback
 ```
 
-Trong Spring, một lỗi database integrity còn có thể được translate thành `org.springframework.dao.DataIntegrityViolationException`; exception thực tới service phụ thuộc integration và vị trí lỗi xảy ra. Nếu ghi ở `commit()`, nó có thể được bọc tiếp trong transaction exception.
+In Spring, a database integrity error may also be translated into `org.springframework.dao.DataIntegrityViolationException`; the exact exception reaching the service depends on integration and where the failure occurs. If the write occurs at `commit()`, it may be wrapped further in a transaction exception.
 
-**Điểm chốt:** “constraint violation” chưa đủ để biết lỗi ở **object validation** hay **database constraint**. Xem package, causal chain và SQL để xác định nguồn gốc.
+**Key takeaway:** "constraint violation" alone is not enough to tell whether the error came from **object validation** or a **database constraint**. Check the package, causal chain, and SQL to pinpoint the source.
 
-## 17. Chỉ có metadata DDL không thay thế được validation nghiệp vụ
+## 17. DDL Metadata Alone Cannot Replace Business Validation
 
-Xét một sản phẩm có giá và ngày bán:
+Consider a product with price and publication date:
 
 ```java
 @Column(nullable = false, precision = 12, scale = 2)
@@ -860,15 +860,15 @@ private BigDecimal price;
 private LocalDate publishedDate;
 ```
 
-Metadata này chưa nói:
+This metadata does not specify:
 
-- Giá có được bằng 0 không?
-- Giá có âm không?
-- Ngày bán có được nằm trong tương lai?
-- Sản phẩm thuộc danh mục đã bị khóa có được bán?
-- Giá đã chiết khấu có phải nhỏ hơn giá gốc?
+- Can price be 0?
+- Can price be negative?
+- Can publication date be in the future?
+- Can a product in a locked category be sold?
+- Must a discounted price be lower than the original price?
 
-Những điều kiện đơn trường có thể được Bean Validation thể hiện:
+Single-field conditions can be expressed with Bean Validation:
 
 ```java
 @NotNull
@@ -880,19 +880,19 @@ private BigDecimal price;
 private LocalDate publishedDate;
 ```
 
-Những điều kiện phụ thuộc nhiều trường có thể dùng custom class-level constraint hoặc quy tắc trong domain service. Ví dụ `discountPrice <= listPrice`, hạn mức khách hàng, quyền của người đặt hàng, trạng thái phiên duyệt… có thể cần đọc thêm dữ liệu và phối hợp transaction.
+Multi-field conditions can use custom class-level constraints or rules in domain services. For example, `discountPrice <= listPrice`, customer credit limits, caller permissions, and approval session states often require reading extra data and coordinating transactions.
 
-Nếu là **bất biến dữ liệu cần có ngay cả khi bỏ qua ứng dụng**, hãy xem có thể bảo vệ bằng database `CHECK`, `UNIQUE`, `FOREIGN KEY`, exclusion constraint, trigger hoặc transaction strategy phù hợp hay không. Không phải mọi quy tắc nghiệp vụ đều biểu diễn được bằng một CHECK đơn giản; những rule liên quan nhiều bản ghi cần cơ chế concurrency/isolation đúng.
+For **data invariants that must hold even when bypassing the application**, evaluate whether they can be protected by database `CHECK`, `UNIQUE`, `FOREIGN KEY`, exclusion constraints, triggers, or an appropriate transaction strategy. Not every business rule can be expressed as a simple `CHECK`; rules spanning multiple rows require proper concurrency/isolation mechanisms.
 
-### Validation không phải authorization
+### Validation Is Not Authorization
 
-Một input có `@NotNull` và `@Size` hợp lệ chưa có nghĩa người dùng được quyền thay đổi dữ liệu. Kiểm soát truy cập, tenant isolation và ownership phải được thực thi riêng. Annotation mapping/validation không tự giải quyết bài toán bảo mật.
+An input passing `@NotNull` and `@Size` does not mean the user is authorized to modify that data. Access control, tenant isolation, and ownership must be enforced separately. Mapping/validation annotations do not solve security problems on their own.
 
-## 18. Bulk HQL và native SQL có thể đi vòng qua entity validation
+## 18. Bulk HQL and Native SQL Can Bypass Entity Validation
 
-Một điểm đặc biệt quan trọng trong kiến trúc Hibernate: không phải mọi lệnh ghi đều đi qua **entity state-transition events**.
+A particularly important architectural point in Hibernate: not every write goes through **entity state-transition events**.
 
-Ví dụ bulk update:
+Bulk update example:
 
 ```java
 int rows = session.createMutationQuery("""
@@ -905,27 +905,27 @@ int rows = session.createMutationQuery("""
     .executeUpdate();
 ```
 
-Đây là một bulk HQL update. Nó được dịch thành câu SQL cập nhật trực tiếp, **không thực hiện cơ chế dirty checking và Bean Validation pre-update đối với từng entity như cách sửa managed object thông thường**. Nó cũng có thể khiến những entity tương ứng trong persistence context đang giữ trạng thái cũ.
+This is a bulk HQL update. It translates directly into a SQL update statement, **skipping dirty checking and pre-update Bean Validation per entity unlike modifying managed objects normally**. It can also leave matching entities in the persistence context holding stale state.
 
-Nếu database chỉ có `display_name VARCHAR(120) NOT NULL`, giá trị `" "` là non-null và không vượt độ dài, nên DB có thể chấp nhận dù `@NotBlank` trên Java yêu cầu loại bỏ.
+If the database only has `display_name VARCHAR(120) NOT NULL`, `" "` is non-null and within length, so the DB may accept it even though `@NotBlank` in Java forbids it.
 
-Tương tự, `session.createNativeMutationQuery(...)` hoặc một JDBC client khác không tự thực hiện Jakarta Bean Validation của entity. Do đó, **các bất biến quan trọng phải được bảo vệ cả ở database nếu mọi đường ghi đều cần tuân thủ**.
+Similarly, `session.createNativeMutationQuery(...)` or another JDBC client does not automatically run entity Jakarta Bean Validation. Therefore, **critical invariants must also be protected in the database if every write path must comply**.
 
-### Đường ghi so sánh
+### Comparing Write Paths
 
-| Đường ghi | Entity-level Bean Validation callback | Mapping ORM | DB constraints |
+| Write path | Entity-level Bean Validation callback | ORM mapping | DB constraints |
 |---|---|---|---|
-| Sửa managed entity rồi flush | Có thể chạy nếu tích hợp | Có | Luôn áp dụng nếu constraint tồn tại |
-| `persist(entity)` rồi flush | Có thể chạy nếu tích hợp | Có | Luôn áp dụng nếu constraint tồn tại |
-| HQL/JPQL bulk update | Không validate từng entity theo cơ chế entity callback | Dùng mapping để dịch SQL | Luôn áp dụng nếu constraint tồn tại |
-| Native SQL qua Hibernate | Không mặc định validate Java entity | Chỉ có một phần hỗ trợ Hibernate/JDBC | Luôn áp dụng nếu constraint tồn tại |
-| JDBC thuần/service khác | Không | Không | Luôn áp dụng nếu constraint tồn tại |
+| Modify managed entity then flush | May run if integrated | Yes | Always apply if constraints exist |
+| `persist(entity)` then flush | May run if integrated | Yes | Always apply if constraints exist |
+| HQL/JPQL bulk update | Does not validate individual entities via entity callbacks | Uses mapping to translate SQL | Always apply if constraints exist |
+| Native SQL via Hibernate | Does not validate Java entities by default | Partial Hibernate/JDBC support only | Always apply if constraints exist |
+| Plain JDBC / other services | No | No | Always apply if constraints exist |
 
-“Luôn áp dụng” giả định DBMS không vô hiệu hóa constraint và thao tác chịu ràng buộc theo đúng semantics của hệ quản trị.
+"Always apply" assumes the DBMS has not disabled constraints and operations are subject to standard DBMS semantics.
 
-## 19. Validation group và sự khác nhau theo luồng nghiệp vụ
+## 19. Validation Groups and Differences Across Business Flows
 
-Trong Jakarta Bean Validation, **group** cho phép kiểm tra bộ constraint khác nhau theo use case.
+In Jakarta Bean Validation, **groups** allow checking different constraint sets per use case.
 
 ```java
 public interface OnCreate {}
@@ -940,62 +940,62 @@ private String initialPassword;
 private String username;
 ```
 
-Nếu gọi:
+Calling:
 
 ```java
 validator.validate(entity, OnCreate.class);
 ```
 
-validator sẽ xét constraint thuộc `OnCreate`, chứ không tự động bao gồm tất cả constraint của `Default` trừ khi nhóm/chuỗi nhóm được thiết kế phù hợp.
+makes the validator evaluate constraints belonging to `OnCreate`, without automatically including all `Default` constraints unless group inheritance/sequences are designed accordingly.
 
-Trong ORM lifecycle, cấu hình các group pre-persist/pre-update quyết định những ràng buộc nào được thực thi. Điều này giải thích tại sao một annotation tồn tại nhưng không hề ném lỗi ở đường ghi đang xét: **constraint có thể không thuộc validation group đang chạy** hoặc lifecycle validation đã bị tắt.
+In the ORM lifecycle, configuring pre-persist/pre-update groups determines which constraints execute. This explains why an annotation can exist yet never throw an error on a given write path: **the constraint might not belong to the active validation group**, or lifecycle validation may be disabled.
 
-Ví dụ property mang ý nghĩa create-only không nên được áp dụng thiếu suy nghĩ cho mọi update; nhiều ứng dụng tách DTO `CreateRequest` và `UpdateRequest`, rồi giữ bất biến quan trọng ở domain/database. Group validation phù hợp khi quy trình phức tạp, nhưng dễ gây khó hiểu nếu dùng quá nhiều lớp group không có contract rõ ràng.
+For instance, a create-only property should not be blindly enforced on every update; many applications separate `CreateRequest` and `UpdateRequest` DTOs while enforcing core invariants in the domain/database. Validation groups suit complex workflows, yet become confusing if too many ad-hoc group interfaces lack clear contracts.
 
-## 20. Schema drift: entity và database có thể không khớp
+## 20. Schema Drift: Entities and Databases Can Diverge
 
-Một hệ thống production thường có tuổi đời dài và nhiều migration. Có thể xảy ra:
+Production systems often live long and accumulate many migrations. You might encounter:
 
 ```text
-Java mapping hiện tại:
+Current Java mapping:
     @Column(nullable = false, length = 80)
     private String code;
 
-Database production:
+Production database:
     code VARCHAR(120) NULL
 
-Database môi trường test được tạo tự động:
+Auto-generated test database:
     code VARCHAR(80) NOT NULL
 ```
 
-Cùng một ứng dụng có thể cho hành vi khác nhau:
+The exact same application can behave differently across environments:
 
-- Test tạo schema từ Hibernate chặn `NULL` hoặc chuỗi dài qua schema.
-- Production không tự tạo schema, DB vẫn cho `NULL` nếu các lớp Java-side check không chặn.
-- `hibernate.hbm2ddl.auto=validate` có thể phát hiện một số dạng lệch metadata, nhưng không phải bộ đối chiếu đầy đủ mọi constraint trên mọi dialect.
-- Một script JDBC ngoài ứng dụng có thể ghi dữ liệu sai vào production mà không biết bất kỳ annotation Java nào.
+- Tests generating schema from Hibernate reject `NULL` or long strings via the schema.
+- Production does not auto-generate schema, so the DB still accepts `NULL` if Java-side checks are bypassed.
+- `hibernate.hbm2ddl.auto=validate` can catch certain metadata discrepancies, yet is not a full verifier of every constraint across all dialects.
+- An external JDBC script can write invalid data to production unaware of any Java annotations.
 
-Để xử lý, cần kiểm tra cả:
+To resolve drift, inspect all of:
 
-1. Mapping và Bean Validation constraints hiện tại trong Java.
-2. Migration đã được áp dụng thật ở từng môi trường.
-3. DDL thực tế trong database catalog (types, nullability, unique, FK, CHECK, index).
-4. Quy tắc runtime đang bật trong Hibernate/validation provider.
-5. Dữ liệu legacy đã tồn tại trước khi constraint mới được thêm.
+1. Current mappings and Bean Validation constraints in Java.
+2. Migrations actually applied in each environment.
+3. Actual DDL in the database catalog (types, nullability, unique, FK, CHECK, indexes).
+4. Runtime rules enabled in Hibernate and the validation provider.
+5. Legacy data already present before new constraints are introduced.
 
-Điều thứ năm rất quan trọng: nhiều lệnh `ALTER TABLE ADD CONSTRAINT` có thể thất bại nếu các hàng cũ vi phạm, hoặc yêu cầu cách triển khai từng bước để giảm khóa bảng. Đổi Java annotation đơn thuần không tự dọn dữ liệu cũ.
+The fifth point is crucial: many `ALTER TABLE ADD CONSTRAINT` statements fail if existing rows violate them, or require phased rollouts to minimize table locks. Changing a Java annotation alone does not clean legacy data.
 
-## 21. Quy trình thêm một constraint mới an toàn
+## 21. Safe Workflow for Adding a New Constraint
 
-Giả sử yêu cầu mới: `customers.email` bắt buộc, không được rỗng và phải duy nhất.
+Suppose a new requirement states: `customers.email` is required, must not be blank, and must be unique.
 
-Một trình tự thường dễ kiểm soát:
+A manageable sequence:
 
-**Bước 1 — Xác định semantics nghiệp vụ.**
+**Step 1 — Define business semantics.**
 
-“Duy nhất” có phân biệt chữ hoa/chữ thường không? Có trim space không? Cho phép email NULL hay không? Có hỗ trợ khách hàng dùng chung email? Một unique constraint thông thường không trả lời tất cả câu hỏi đó.
+Is uniqueness case-sensitive? Is whitespace trimmed? Are NULL emails allowed? Can customers share an email? A plain unique constraint alone does not answer all of those questions.
 
-**Bước 2 — Thêm validation sớm trong Java.**
+**Step 2 — Add early Java validation.**
 
 ```java
 @NotBlank
@@ -1005,15 +1005,15 @@ Một trình tự thường dễ kiểm soát:
 private String email;
 ```
 
-Ở API input, nên kiểm tra DTO để phản hồi người dùng ngay. Tại service, chuẩn hóa email theo quy tắc nghiệp vụ trước khi ghi. Việc chuẩn hóa và valid email phải đồng nhất để tránh “cùng email” nhưng hai biểu diễn được xem là khác nhau.
+On API inputs, validate DTOs for immediate user feedback. In services, normalize emails per business rules before writing. Normalization and email validation must align so "the same email" does not appear as two distinct representations.
 
-**Bước 3 — Rà dữ liệu hiện có.**
+**Step 3 — Audit existing data.**
 
-Tìm NULL, chuỗi rỗng, email sai định dạng, duplicate email theo semantics đã chọn. Lên phương án sửa dữ liệu trước khi áp dụng constraint.
+Check for NULLs, empty strings, malformed emails, and duplicate emails under the chosen semantics. Plan data remediation before enforcing constraints.
 
-**Bước 4 — Tạo migration database có kiểm soát.**
+**Step 4 — Create a controlled database migration.**
 
-Ví dụ minh họa cho database PostgreSQL, sau khi dữ liệu đã được xử lý và kiểm tra:
+Illustrative PostgreSQL migration after data is cleaned and verified:
 
 ```sql
 alter table customers
@@ -1023,21 +1023,21 @@ alter table customers
     add constraint uk_customers_email unique (email);
 ```
 
-Đây chưa giải quyết case-insensitive uniqueness. Nếu cần, migration có thể dùng unique expression index theo chuẩn hóa phù hợp với PostgreSQL; cú pháp portable giữa DBMS là một vấn đề khác.
+This does not yet solve case-insensitive uniqueness. If needed, the migration can use a normalized unique expression index supported by PostgreSQL; cross-DBMS portability is a separate consideration.
 
-**Bước 5 — Xử lý cạnh tranh và lỗi DB.**
+**Step 5 — Handle concurrency and DB errors.**
 
-Service có thể kiểm tra duplicate để trả thông báo sớm, nhưng vẫn phải bắt đúng integrity violation tại flush/commit, rollback giao dịch và trả mã lỗi thống nhất. Database unique constraint là tuyến bảo vệ concurrency cuối cùng.
+Services can check for duplicates to fail fast, yet still must catch integrity violations at flush/commit, roll back transactions, and return consistent error codes. The database unique constraint is the final concurrency guard.
 
-**Bước 6 — Đồng bộ các môi trường.**
+**Step 6 — Synchronize environments.**
 
-Chạy migration qua pipeline deployment, kiểm tra schema thực tế, rồi bật Hibernate schema validation phù hợp để phát hiện những lệch cơ bản.
+Run migrations through the deployment pipeline, verify the actual schema, and enable appropriate Hibernate schema validation to catch basic drift.
 
-Trình tự này cho thấy **validation Java và migration schema là hai phần triển khai khác nhau** của cùng một yêu cầu.
+This sequence demonstrates that **Java validation and schema migrations are two distinct implementations** of the same requirement.
 
-## 22. Những quy tắc ở database có thể không xuất hiện trong annotation
+## 22. Database Rules May Not Appear in Annotations
 
-Database có thể có constraint, trigger, stored procedure, generated column, row-level security, exclusion rule hoặc chính sách đặc thù mà Java entity không mô tả đầy đủ. Ví dụ:
+A database may contain constraints, triggers, stored procedures, generated columns, row-level security, exclusion rules, or specialized policies not fully described in Java entities. For example:
 
 ```sql
 alter table orders
@@ -1045,15 +1045,15 @@ add constraint chk_orders_total
 check (total_amount >= 0);
 ```
 
-Dù Java entity không có `@DecimalMin`, database vẫn từ chối số âm nếu SQL đi qua constraint này. Trong ứng dụng muốn phản hồi sớm, có thể thêm validation tương ứng, nhưng **DB constraint đã tồn tại không phụ thuộc Java validator**.
+Even if the Java entity lacks `@DecimalMin`, the database still rejects negative numbers when SQL hits this constraint. Applications wanting early feedback can add matching validation, yet **existing DB constraints do not depend on Java validators**.
 
-Mặt khác, database cũng có thể có default value mà Java không tự biết. Ví dụ một row được tạo qua JDBC với `created_at default current_timestamp`, còn entity `createdAt` cần mapping đọc lại generated value đúng cách nếu ứng dụng muốn dùng nó ngay. Metadata schema không tự bảo đảm state Java được đồng bộ đúng ở mọi kiểu insert/update.
+Conversely, the database can also have default values Java does not automatically know about. For example, a row inserted via JDBC with `created_at default current_timestamp`, while entity `createdAt` needs proper generated-value readback mapping if the application needs it immediately. Schema metadata does not automatically keep Java state synchronized across all insert/update modes.
 
-**Không thể suy toàn bộ schema thực từ chỉ một entity class.** Muốn chẩn đoán, phải xem database catalog hoặc migration.
+**You cannot deduce the entire real schema from an entity class alone.** To diagnose issues, inspect the database catalog or migrations.
 
-## 23. Những lỗi xuất hiện ở các thời điểm khác nhau
+## 23. Errors Surface at Different Times
 
-Giả sử `Customer` có `email = null`, `creditLimit = -10`, và `region` tham chiếu không hợp lệ.
+Suppose `Customer` has `email = null`, `creditLimit = -10`, and an invalid `region` reference.
 
 ```mermaid
 sequenceDiagram
@@ -1061,216 +1061,216 @@ sequenceDiagram
     participant V as Bean Validator
     participant H as Hibernate Session
     participant DB as Database
-    C->>V: validate DTO / entity (nếu gọi)
-    alt Java constraint vi phạm
+    C->>V: validate DTO / entity (if called)
+    alt Java constraint violated
         V-->>C: Validation errors
-    else Tiếp tục xử lý
+    else Continue processing
         C->>H: persist(entity)
         C->>H: flush() / commit()
-        opt JPA Bean Validation tích hợp
-            H->>V: Validate entity theo event/group
-            V-->>H: Errors hoặc OK
+        opt JPA Bean Validation integrated
+            H->>V: Validate entity per event/group
+            V-->>H: Errors or OK
         end
         opt Hibernate mapping checks
-            H->>H: Kiểm tra trạng thái/nullability liên quan
+            H->>H: Check related state/nullability
         end
-        H->>DB: INSERT / UPDATE qua JDBC
-        DB->>DB: Thi hành constraints có thật trong schema
-        DB-->>H: Thành công hoặc SQL error
-        H-->>C: Kết quả hoặc exception
+        H->>DB: INSERT / UPDATE via JDBC
+        DB->>DB: Enforce real constraints in schema
+        DB-->>H: Success or SQL error
+        H-->>C: Result or exception
     end
 ```
 
-Thời điểm phát hiện từng lỗi có thể khác nhau:
+When each error is detected can vary:
 
-| Lỗi | Ai có thể phát hiện? | Lúc nào? |
+| Error | Who can detect it? | When? |
 |---|---|---|
-| Email `null` | Request validator, Bean Validation callback, Hibernate nullability check, DB `NOT NULL` | Trước service, lúc flush, hoặc khi SQL chạy |
-| Hạn mức âm | `@DecimalMin` validator hoặc DB `CHECK` nếu có | Validation hoặc SQL |
-| Trùng email | Service query kiểm tra sớm hoặc DB `UNIQUE` | Query trước ghi, SQL hoặc commit |
-| Region không tồn tại | ORM mapping/state checks trong một số trường hợp hoặc DB FK | Trước SQL hoặc lúc DB thi hành |
-| Tên quá dài | `@Size` validator hoặc database type | Validation hoặc lúc ghi |
-| Quy tắc phụ thuộc trạng thái đơn hàng | Domain service/custom validator/DB trigger hoặc constraint đặc thù | Tùy thiết kế |
+| Null email | Request validator, Bean Validation callback, Hibernate nullability check, DB `NOT NULL` | Before service, at flush, or when SQL executes |
+| Negative credit limit | `@DecimalMin` validator or DB `CHECK` if present | Validation or SQL |
+| Duplicate email | Early service check query or DB `UNIQUE` | Pre-write query, SQL, or commit |
+| Nonexistent region | ORM mapping/state checks in some cases or DB FK | Before SQL or during DB execution |
+| Name too long | `@Size` validator or database type | Validation or write time |
+| Order-state-dependent rule | Domain service / custom validator / DB trigger or specialized constraint | Depends on design |
 
-Khi debug, trước hết xác định **lỗi bị phát hiện ở đâu**, rồi xem vì sao lớp trước đó cho phép dữ liệu đi qua. Không quy mọi lỗi integrity thành “Hibernate validation bị hỏng”.
+When debugging, first pinpoint **where the error was caught**, then investigate why earlier layers let the data pass. Do not blame every integrity error on "broken Hibernate validation."
 
-## 24. Các phản ví dụ thường gặp
+## 24. Common Counterexamples
 
-### 24.1. “Có `@NotNull` nên JDBC thuần không thể ghi NULL.”
+### 24.1. "With `@NotNull`, plain JDBC cannot write NULL."
 
-Sai. JDBC thuần không tự đọc annotation trên entity. Nó chỉ chịu schema thực. Nếu cột DB còn nullable, một client JDBC khác vẫn có thể ghi NULL.
+False. Plain JDBC does not read entity annotations. It is governed strictly by the actual schema. If the DB column remains nullable, another JDBC client can still write NULL.
 
-### 24.2. “Có `nullable = false` nên chắc chắn sẽ nhận Bean Validation exception.”
+### 24.2. "With `nullable = false`, I will definitely get a Bean Validation exception."
 
-Sai. `nullable = false` không phải Bean Validation annotation. Hibernate internal check hoặc DB constraint có thể phát hiện và trả loại exception khác; Bean Validation exception chỉ phát sinh từ validator phù hợp.
+False. `nullable = false` is not a Bean Validation annotation. Hibernate internal checks or DB constraints may catch it and throw different exceptions; Bean Validation exceptions arise only from a validation provider.
 
-### 24.3. “`@UniqueConstraint` sẽ kiểm tra trùng ngay khi gọi `save()`.”
+### 24.3. "`@UniqueConstraint` checks for duplicates immediately upon calling `save()`."
 
-Sai. Metadata unique chủ yếu phục vụ schema DDL; DB phát hiện trùng theo constraint thực khi câu ghi chạy hoặc tại commit nếu deferrable. `save()`/`persist()` có thể chỉ lên lịch thao tác đến flush.
+False. Unique metadata primarily serves schema DDL; the DB detects duplicates via actual constraints when the write runs or at commit if deferrable. `save()`/`persist()` may only schedule the operation until flush.
 
-### 24.4. “`ddl-auto=validate` đã kiểm tra mọi giá trị hiện có.”
+### 24.4. "`ddl-auto=validate` validates all existing row values."
 
-Sai. Nó kiểm tra khả năng tương thích schema ở mức được hỗ trợ, không quét từng row để thực thi `@NotBlank`, `@Email` hoặc tất cả bất biến nghiệp vụ.
+False. It checks supported schema compatibility at startup, rather than scanning every row to enforce `@NotBlank`, `@Email`, or all business invariants.
 
-### 24.5. “`@ColumnDefault` sẽ gán field Java khi gọi `new`.”
+### 24.5. "`@ColumnDefault` sets the Java field when calling `new`."
 
-Sai. Column default là metadata phục vụ database DDL. Nó không phải Java field initializer và không tự kích hoạt khi tạo object. Muốn default Java, cần initializer/constructor; muốn giá trị DB-generated, cần mapping và cơ chế lấy lại giá trị phù hợp.
+False. Column defaults are metadata for database DDL. They are not Java field initializers and do not fire on object instantiation. For Java defaults, use initializers/constructors; for DB-generated values, use appropriate readback mappings.
 
-### 24.6. “Nếu Hibernate Validator được tích hợp thì mọi lệnh HQL update đều bị validate.”
+### 24.6. "If Hibernate Validator is integrated, every HQL update is validated."
 
-Sai. Bulk HQL update không làm entity-level validation callback cho từng hàng như flush một managed entity.
+False. Bulk HQL updates do not trigger entity-level validation callbacks per row like flushing a managed entity.
 
-### 24.7. “Chỉ cần annotation đúng, production sẽ có constraint.”
+### 24.7. "With the right annotations, production automatically gets the constraints."
 
-Sai. Nếu production dùng migration và không cho Hibernate chạy DDL, schema chỉ đổi khi migration tương ứng được triển khai.
+False. When production uses migrations and disables Hibernate DDL, the schema changes only when the corresponding migration runs.
 
-### 24.8. “Bean Validation đạt thì INSERT chắc chắn thành công.”
+### 24.8. "If Bean Validation passes, `INSERT` is guaranteed to succeed."
 
-Sai. DB còn có unique, foreign key, check, lock, concurrent transactions, kiểu dữ liệu và các quy tắc khác; bất kỳ điều nào có thể khiến DML thất bại.
+False. The DB still enforces unique constraints, foreign keys, checks, locks, concurrent transactions, data types, and other rules; any of them can reject DML.
 
-### 24.9. “DB có CHECK thì không cần kiểm tra Java.”
+### 24.9. "If the DB has CHECKs, Java checks aren't needed."
 
-Không nhất thiết. DB CHECK quan trọng cho tính đúng đắn cuối cùng; validation Java cung cấp phản hồi sớm, thông điệp rõ ràng và có thể tránh round trip không cần thiết. Hai lớp giải quyết các vấn đề khác nhau.
+Not necessarily. DB CHECKs are essential for ultimate correctness; Java validation provides early feedback, clear messages, and can prevent unnecessary round trips. Both layers solve different problems.
 
-## 25. Cách chẩn đoán có hệ thống trong dự án
+## 25. Systematic Troubleshooting in a Project
 
-Khi gặp một tình huống “annotation đã khai báo mà dữ liệu sai vẫn lưu được”, nên điều tra theo trình tự:
+When encountering "annotations are declared, yet bad data still got saved," investigate in order:
 
-**1. Xác định annotation thuộc loại nào.**
+**1. Identify the annotation category.**
 
-`@Column`/`@UniqueConstraint`/`@Check` mô tả schema? `@NotBlank`/`@Size` là Bean Validation? Custom method nào đang kiểm tra nghiệp vụ?
+Are `@Column`/`@UniqueConstraint`/`@Check` schema descriptions? Are `@NotBlank`/`@Size` Bean Validation? Which custom methods enforce business rules?
 
-**2. Xác định đường ghi.**
+**2. Identify the write path.**
 
-`persist` của managed entity? Bulk HQL update? Native SQL? JDBC thuần? Batch import? Tầng ghi quyết định Java callbacks có cơ hội chạy hay không.
+`persist` on a managed entity? Bulk HQL update? Native SQL? Plain JDBC? Batch import? The write path determines whether Java callbacks have a chance to run.
 
-**3. Xác định thời điểm ghi thật.**
+**3. Identify when the write actually executes.**
 
-Một entity có thể được thay đổi trong bộ nhớ nhưng chưa flush. Log SQL và JDBC bind nếu cần để biết statement đã phát ra.
+An entity can be modified in memory before flushing. Log SQL and JDBC binds if needed to see when statements are emitted.
 
-**4. Xác định provider/runtime configuration.**
+**4. Identify provider/runtime configuration.**
 
-Có Bean Validation provider không? `jakarta.persistence.validation.mode` là gì? Những validation group nào áp dụng? Có đặt cấu hình nullability riêng của Hibernate không?
+Is a Bean Validation provider present? What is `jakarta.persistence.validation.mode`? Which validation groups apply? Are custom Hibernate nullability flags set?
 
-**5. Kiểm tra schema thực tế.**
+**5. Inspect the actual schema.**
 
-Đọc table DDL/metadata catalog của DBMS đang chạy, xem constraint/index và tên cột. So sánh với migration đã được áp dụng, không chỉ với entity Java.
+Inspect table DDL and system catalog metadata of the running DBMS—constraints, indexes, and column names. Compare against applied migrations, not just Java entities.
 
-**6. Đọc đúng loại exception.**
+**6. Read the exact exception class.**
 
-Phân biệt Bean Validation exception, Hibernate property value exception, JDBC integrity exception và transaction rollback exception.
+Distinguish Bean Validation exceptions, Hibernate property value exceptions, JDBC integrity exceptions, and transaction rollback exceptions.
 
-**7. Xác định bất biến nào cần DB bảo vệ.**
+**7. Determine which invariants must be DB-enforced.**
 
-Nếu lỗi có thể đến từ nhiều đường ghi hoặc có concurrent race, thiết kế constraint database cùng service-level error handling tương ứng.
+If invalid data can arrive via multiple write paths or concurrent races, design database constraints alongside service-layer error handling.
 
-### Cấu hình giúp quan sát
+### Logging Configuration for Observation
 
-Ở Hibernate ORM 6+, log SQL và bind thường dùng:
+In Hibernate ORM 6+, SQL and bind logging typically use:
 
 ```properties
-# Tùy nền tảng logging của ứng dụng:
+# Depending on the application's logging framework:
 # org.hibernate.SQL = DEBUG
 # org.hibernate.orm.jdbc.bind = TRACE
 ```
 
-Trong Spring Boot khi dùng logging chuẩn:
+In Spring Boot with standard logging:
 
 ```properties
 logging.level.org.hibernate.SQL=DEBUG
 logging.level.org.hibernate.orm.jdbc.bind=TRACE
 ```
 
-Đừng để logging bind TRACE chạy rộng rãi ở production vì có thể lộ dữ liệu nhạy cảm. Log SQL giúp biết câu ghi có xảy ra hay không; **không cho biết đầy đủ mọi Java Bean Validation** nếu không có log/exception ở tầng đó.
+Do not leave TRACE bind logging enabled broadly in production because it can expose sensitive data. SQL logs show whether write statements ran; they **do not fully reveal Java Bean Validation activity** without separate validation-layer logs or exceptions.
 
-Với database, tra cứu constraint/index qua system catalogs hoặc công cụ quản trị phù hợp. Với schema generation, đọc migration scripts và lịch sử áp dụng của Flyway/Liquibase.
+For the database, inspect constraints and indexes via system catalogs or appropriate admin tools. For schema generation, review migration scripts and Flyway/Liquibase history.
 
-## 26. Bảng phân biệt các annotation quan trọng
+## 26. Comparison Table of Key Annotations
 
-| Khai báo | Vai trò khi sinh schema | Runtime Java-side validation | DB enforcement khi constraint thực tồn tại |
+| Declaration | Role in schema generation | Runtime Java-side validation | DB enforcement when real constraint exists |
 |---|---|---|---|
-| `@Entity` | Xác định entity mapping | Không phải validation constraint | Không trực tiếp |
-| `@Table(name = ...)` | Tên bảng | Không | Không trực tiếp |
-| `@Column(nullable = false)` | Gợi ý `NOT NULL` | Có thể tham gia Hibernate internal nullability check | DB `NOT NULL` |
-| `@Column(length = 80)` | Gợi ý `VARCHAR(80)` | Không phải `@Size` | Phụ thuộc kiểu cột và DBMS |
-| `@Column(precision, scale)` | Định kiểu số | Không phải `@Digits` | DB định kiểu/range/làm tròn |
-| `@Column(unique = true)` | Unique constraint đơn cột | Không chủ động query duplicate | DB unique |
-| `@Table(uniqueConstraints = ...)` | Unique constraint nhiều cột | Không chủ động query duplicate | DB unique |
-| `@JoinColumn(nullable = false)` | FK column non-null | Có thể tham gia ORM nullability logic | DB `NOT NULL` |
-| `@ForeignKey` | Cấu hình DDL foreign key | Không phải validator existence | DB FK |
-| `@Index` | Tạo index | Không | Không trực tiếp, trừ unique index |
-| Hibernate `@Check` | Gợi ý DB CHECK | Không tự chạy Java check | DB CHECK |
-| Hibernate `@ColumnDefault` | Gợi ý DB default | Không khởi tạo Java field | DB default khi điều kiện áp dụng |
-| `@NotNull` | Có thể ảnh hưởng DDL nếu tích hợp | Có, khi Bean Validation chạy | Không trực tiếp trừ schema có `NOT NULL` |
-| `@NotBlank` | Không nên giả định có DB CHECK tương ứng | Có, với chuỗi | Không trực tiếp |
-| `@Size` | Có thể ảnh hưởng DDL tùy provider, không nên dựa vào | Có, với kiểu áp dụng | Không trực tiếp |
-| `@Email` | Không nên giả định có DB constraint tương ứng | Có, kiểm tra cú pháp theo provider | Không trực tiếp |
-| `@DecimalMin` | Có thể ảnh hưởng DDL tùy provider, không nên dựa vào | Có, với số phù hợp | Không trực tiếp |
-| `@Digits` | Có thể ảnh hưởng metadata DDL tùy provider | Có, với số phù hợp | Không trực tiếp |
-| `@Valid` | Không phải schema constraint | Cascade validation sang object liên quan | Không trực tiếp |
+| `@Entity` | Marks entity mapping | Not a validation constraint | Not directly |
+| `@Table(name = ...)` | Table name | No | Not directly |
+| `@Column(nullable = false)` | Suggests `NOT NULL` | May participate in Hibernate internal nullability check | DB `NOT NULL` |
+| `@Column(length = 80)` | Suggests `VARCHAR(80)` | Not `@Size` | Depends on column type and DBMS |
+| `@Column(precision, scale)` | Numeric type definition | Not `@Digits` | DB enforces type/range/rounding |
+| `@Column(unique = true)` | Single-column unique constraint | Does not proactively query duplicates | DB unique |
+| `@Table(uniqueConstraints = ...)` | Multi-column unique constraint | Does not proactively query duplicates | DB unique |
+| `@JoinColumn(nullable = false)` | Non-null FK column | May participate in ORM nullability logic | DB `NOT NULL` |
+| `@ForeignKey` | Configures DDL foreign key | Not an existence validator | DB FK |
+| `@Index` | Creates index | No | Not directly, unless unique index |
+| Hibernate `@Check` | Suggests DB CHECK | Does not run Java checks | DB CHECK |
+| Hibernate `@ColumnDefault` | Suggests DB default | Does not initialize Java field | DB default when conditions apply |
+| `@NotNull` | May affect DDL if integrated | Yes, when Bean Validation runs | Not directly unless schema has `NOT NULL` |
+| `@NotBlank` | Do not assume matching DB CHECK | Yes, for strings | Not directly |
+| `@Size` | May affect DDL depending on provider; do not rely on it | Yes, for applicable types | Not directly |
+| `@Email` | Do not assume matching DB constraint | Yes, syntax check per provider | Not directly |
+| `@DecimalMin` | May affect DDL depending on provider; do not rely on it | Yes, for applicable numbers | Not directly |
+| `@Digits` | May affect DDL metadata depending on provider | Yes, for applicable numbers | Not directly |
+| `@Valid` | Not a schema constraint | Cascades validation to related objects | Not directly |
 
-“Không trực tiếp” nghĩa là annotation Java **không tự tạo ra runtime DB check nếu không có schema constraint**. Các hàng có chữ “có thể” nhắc tới hành vi phụ thuộc cấu hình/tích hợp, không phải hợp đồng giống hệt giữa các phiên bản.
+"Not directly" means the Java annotation **does not create a runtime DB check on its own without a schema constraint**. Rows saying "may" refer to configuration/integration-dependent behavior, not a uniform contract across releases.
 
-## 27. Ba kịch bản để tự đối chiếu
+## 27. Three Scenarios for Self-Verification
 
-### Kịch bản A — Khởi tạo database mới cho integration test
+### Scenario A — Initializing a Fresh Database for Integration Tests
 
-Ứng dụng tạo schema từ metadata:
+The application generates schema from metadata:
 
 ```properties
 spring.jpa.hibernate.ddl-auto=create-drop
 ```
 
-Trong môi trường test được cô lập, Hibernate có thể tạo bảng, cột và constraints từ mapping. Các lỗi dữ liệu tại database phụ thuộc DDL đã sinh và DBMS chạy test. Bean Validation ở Java chỉ chạy nếu provider và lifecycle/API validation được cấu hình.
+In an isolated test environment, Hibernate can create tables, columns, and constraints from mappings. Database-level data errors depend on the generated DDL and the test DBMS. Java Bean Validation runs only if a provider and lifecycle/API validation are configured.
 
-**Bài học:** Schema test được sinh từ entity **có thể khác** schema production do migration; test cần môi trường DB thực tế khi kiểm chứng tính tương thích.
+**Lesson:** A test schema generated from entities **can differ** from a migration-managed production schema; tests should use a realistic DB environment when verifying compatibility.
 
-### Kịch bản B — Production dùng migration và `validate`
+### Scenario B — Production Uses Migrations and `validate`
 
 ```properties
 spring.jpa.hibernate.ddl-auto=validate
 ```
 
-Ứng dụng không tự thêm constraint mới khi developer thêm `@NotBlank`. Bật Bean Validation có thể chặn những request thông qua entity lifecycle; nhưng JDBC client khác không bị ảnh hưởng. Muốn mọi đường ghi bị chặn, production cần constraint database thích hợp qua migration.
+The application does not add new constraints automatically when a developer adds `@NotBlank`. Enabling Bean Validation can block requests going through the entity lifecycle, yet other JDBC clients remain unaffected. To block all write paths, production needs appropriate database constraints via migrations.
 
-**Bài học:** `validate` khi startup không phải “runtime data validator”.
+**Lesson:** Startup `validate` is not a "runtime data validator."
 
-### Kịch bản C — Lỗi trùng email dưới tải đồng thời
+### Scenario C — Duplicate Email Error Under Concurrent Load
 
-Ứng dụng dùng `@Email` và `@NotBlank`, service còn gọi `existsByEmail` trước khi lưu, nhưng hai request vẫn có thể vượt qua check sớm. Nếu DB có unique constraint, nó ngăn tồn tại hai hàng trùng. Transaction thua sẽ thất bại khi ghi/commit, cần rollback và trả lỗi nghiệp vụ phù hợp.
+The application uses `@Email` and `@NotBlank`, and the service even calls `existsByEmail` before saving, yet two requests can still pass the early check. When the DB has a unique constraint, it prevents two duplicate rows from existing. The losing transaction fails at write/commit, requiring rollback and returning an appropriate business error.
 
-**Bài học:** Quy tắc uniqueness có tính cạnh tranh phải được đảm bảo ở tầng database; validation Java giúp trải nghiệm người dùng, không thay thế concurrency control.
+**Lesson:** Contended uniqueness rules must be enforced at the database layer; Java validation improves user experience rather than replacing concurrency control.
 
-## 28. Ghi nhớ kiến trúc qua ba câu hỏi
+## 28. Architectural Takeaways Through Three Questions
 
-Khi nhìn một annotation hoặc một lỗi, hãy tự hỏi:
+When looking at an annotation or an error, ask yourself:
 
-**“Đây là metadata để Hibernate dựng schema hay hướng dẫn cách ánh xạ?”**
+**"Is this metadata for Hibernate to build schema or guide mapping?"**
 
-Ví dụ `@Column(length=120)`, `@JoinColumn`, `@UniqueConstraint` và `@Index`. Những khai báo này là thông tin để Hibernate hiểu schema và *có thể* đưa ra DDL.
+Examples: `@Column(length=120)`, `@JoinColumn`, `@UniqueConstraint`, and `@Index`. These declarations inform Hibernate about the schema and *may* emit DDL.
 
-**“Đây là logic kiểm tra giá trị của Java object khi validator được gọi?”**
+**"Is this logic checking Java object values when a validator is invoked?"**
 
-Ví dụ `@NotBlank`, `@Size`, `@Positive` và custom Bean Validation constraint. Cần biết validator chạy ở web layer, gọi thủ công hay qua JPA lifecycle, và constraint nào thuộc group đang dùng.
+Examples: `@NotBlank`, `@Size`, `@Positive`, and custom Bean Validation constraints. Know whether validation runs at the web layer, via manual invocation, or through JPA lifecycle, and which groups are active.
 
-**“Ràng buộc đó có đang thực sự được DB thi hành trên mọi đường ghi?”**
+**"Is that constraint actually enforced by the DB across all write paths?"**
 
-Ví dụ `NOT NULL`, `UNIQUE`, `FOREIGN KEY` và `CHECK` có mặt trong schema production. Cần kiểm tra migration, DB catalog và semantics DBMS; không thể chỉ nhìn annotation Java.
+Examples: `NOT NULL`, `UNIQUE`, `FOREIGN KEY`, and `CHECK` present in the production schema. Inspect migrations, DB catalogs, and DBMS semantics; do not look solely at Java annotations.
 
-Một công thức tổ chức trách nhiệm hữu ích:
+A useful division of responsibilities:
 
 ```text
 Mapping metadata
-  → Hibernate hiểu entity và có thể tạo DDL
+  → Hibernate understands entities and can emit DDL
 
 Application + Bean Validation
-  → Phản hồi sớm, kiểm tra object và luật nghiệp vụ
+  → Early feedback, object checks, and business rules
 
 Hibernate runtime checks
-  → Bảo vệ một số bất biến mapping/trạng thái khi xử lý entity
+  → Protects certain mapping/state invariants during entity processing
 
 Database constraints
-  → Bảo vệ tính toàn vẹn dữ liệu ở nơi lưu trữ cuối cùng
+  → Protects data integrity at final storage
 ```
 
-**Kết luận:** Trong Hibernate, metadata phục vụ sinh DDL mô tả *schema nên có hình dạng và ràng buộc nào*; kiểm tra dữ liệu lúc chạy đánh giá *giá trị cụ thể có hợp lệ tại thời điểm thao tác không*. Hai cơ chế có thể chia sẻ annotation hoặc ảnh hưởng lẫn nhau thông qua tích hợp, nhưng không đồng nhất. Thiết kế đáng tin cậy kết hợp mapping chính xác, validation sớm phù hợp, migration schema có kiểm soát, và database constraints cho các bất biến cần được bảo vệ trên mọi đường ghi.
+**Conclusion:** In Hibernate, DDL generation metadata describes *what shape and constraints the schema should have*; runtime data validation evaluates *whether specific values are valid at the time of an operation*. The two mechanisms can share annotations or influence each other through integration, yet they are not identical. Reliable designs combine accurate mappings, early validation, controlled schema migrations, and database constraints for invariants that must hold across all write paths.

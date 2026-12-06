@@ -1,286 +1,286 @@
-# Xác định quyền quyết định và thẩm quyền chấp nhận rủi ro
+# Defining Decision Rights and Risk Acceptance Authority
 
-> **Chương:** Chuẩn bị ứng phó  
-> **Học phần:** DEVOPS_INCIDENT_MANAGEMENT — Quản lý sự cố dịch vụ
+> **Chapter:** Response Preparation  
+> **Module:** DEVOPS_INCIDENT_MANAGEMENT — Service Incident Management
 
-**Tình huống mở đầu.** Lúc 02:12, hành trình thanh toán suy giảm nghiêm trọng. Người trực đề xuất tạm tắt tính năng thanh toán trả trước để khách vẫn đặt hàng bằng phương thức khác. Một nhóm đề xuất chuyển sang nhà cung cấp B, nhưng giao dịch tại nhà cung cấp A còn trạng thái chưa rõ. Incident Commander (IC) có thể điều phối ngay, song ai được **phê duyệt thay đổi**, ai có quyền **chấp nhận mất doanh thu hoặc suy giảm chức năng tạm thời**, ai chịu trách nhiệm về **nguy cơ thu tiền trùng**, và ai có thẩm quyền **công bố thông điệp cho khách hàng**?
+**Opening scenario.** At 02:12, the payment journey degrades severely. On-call proposes temporarily disabling prepaid payments so customers can still order via other methods. Another team suggests switching to Provider B, yet transactions on Provider A remain in uncertain states. The Incident Commander (IC) can coordinate right away, but who can **approve the change**, who has authority to **accept temporary revenue loss or feature degradation**, who answers for **duplicate-charge risk**, and who holds authority to **publish customer updates**?
 
-Nếu câu trả lời chỉ là “người có chức vụ cao nhất trong cuộc họp”, đội sẽ vừa chậm vừa dễ quyết định sai. Người quản lý không nhất thiết biết database có thể split-brain; kỹ sư có quyền thao tác cloud không mặc nhiên được chấp nhận rủi ro tài chính; IC không tự động có quyền bỏ qua kiểm soát dữ liệu hoặc nghĩa vụ pháp lý. Ngược lại, nếu mọi quyết định phải chờ một người không trực đêm, ảnh hưởng khách hàng có thể kéo dài dù có phương án khôi phục an toàn đã được thử.
+If the answer is merely "the highest-ranking person on the call", the team will be slow and error-prone. Managers do not necessarily know whether a database risks split-brain; engineers with cloud rights do not automatically hold authority to accept financial risk; the IC cannot unilaterally bypass data controls or legal obligations. Conversely, forcing every decision to wait for someone off-shift prolongs customer impact even when a safe, tested recovery path exists.
 
-Vì vậy, trong giai đoạn **chuẩn bị ứng phó**, cần xác định trước **quyền quyết định (decision rights)**, **ranh giới ủy quyền**, **thẩm quyền chấp nhận rủi ro còn lại (risk acceptance authority)** và **cơ chế thay thế khi người có thẩm quyền không sẵn sàng**. Đây là lớp quản trị kết nối phát hiện, phân cấp severity, Incident Command, điều tra, giảm thiểu, xác nhận khôi phục, truyền thông khẩn và postmortem không đổ lỗi của học phần **DEVOPS_INCIDENT_MANAGEMENT**.
+Therefore, during **response preparation**, teams must establish upfront **decision rights**, **delegation boundaries**, **residual risk acceptance authority**, and **fallback mechanisms when approvers are unavailable**. This governance layer links detection, severity triage, Incident Command, investigation, mitigation, recovery verification, emergency communication, and blameless postmortems in **DEVOPS_INCIDENT_MANAGEMENT**.
 
-**Sau bài học, người học có thể:**
+**After this lesson, learners will be able to:**
 
-1. Phân biệt người **đề xuất**, **cung cấp đánh giá chuyên môn**, **quyết định**, **chấp nhận rủi ro**, **thực thi**, **kiểm chứng** và **truyền thông**.
-2. Xây dựng ma trận quyết định theo loại tác động: availability, dữ liệu, tài chính, bảo mật, an toàn, tuân thủ và uy tín.
-3. Xác định những biện pháp có thể thực hiện theo **ủy quyền trước** và những biện pháp bắt buộc được phê duyệt hoặc chuyển cấp.
-4. Viết bản ghi quyết định có lý do, mức độ chắc chắn, phạm vi, điều kiện dừng, thời hạn và bằng chứng.
-5. Thiết kế quy trình xử lý quyết định khẩn khi người duyệt chính không phản hồi, không dùng chức danh hay quyền admin làm lối tắt.
-6. Kiểm soát rủi ro đã chấp nhận trong quá trình theo dõi, bàn giao ca, tuyên bố recovered/closed và hậu kiểm.
-7. Diễn tập tranh luận về nhiều phương án giảm thiểu theo tinh thần minh bạch và không đổ lỗi.
+1. Distinguish who **proposes**, **evaluates domain risk**, **decides**, **accepts risk**, **executes**, **verifies**, and **communicates**.
+2. Build decision matrices by impact domain: availability, data, financial, security, safety, compliance, and reputation.
+3. Separate actions permitted under **pre-authorization** from those requiring explicit approval or escalation.
+4. Write decision records capturing rationale, certainty, scope, stop conditions, expiration, and evidence.
+5. Design emergency decision workflows when primary approvers fail to respond, without using job titles or admin rights as shortcuts.
+6. Monitor accepted risks across observation, shift handoffs, recovered/closed declarations, and post-incident reviews.
+7. Drill debates across competing mitigation options transparently and blamelessly.
 
-## 1. Năm quyền khác nhau trong một quyết định incident
+## 1. Five Distinct Rights Within One Incident Decision
 
-Trong ứng phó sự cố, “có quyền” có thể đang chỉ **năm loại quyền** rất khác nhau.
+During incident response, "having authority" can refer to **five very different rights**.
 
-| Loại quyền | Câu hỏi | Ví dụ đúng | Điều không được suy diễn |
+| Right type | Question | Correct example | Do not infer |
 | --- | --- | --- | --- |
-| **Quyền kích hoạt quy trình** | Ai có thể tuyên bố incident, gọi IC, huy động đội? | On-call có thể tuyên bố theo tiêu chí và gọi IC | Tuyên bố incident không đồng nghĩa được phép đổi mọi cấu hình |
-| **Quyền ra quyết định điều phối** | Ai chọn mục tiêu ưu tiên, thứ tự công việc và nhịp cập nhật? | IC quyết định ưu tiên giảm tác động người dùng, tách workstream | Điều phối không tự trao quyền ghi database |
-| **Quyền phê duyệt thao tác** | Ai cho phép một thay đổi kỹ thuật cụ thể trong phạm vi? | Owner dịch vụ phê duyệt rollback đã kiểm tra, theo policy | Người có nút Deploy không luôn là người phê duyệt |
-| **Quyền chấp nhận rủi ro còn lại** | Ai được phép chịu một hậu quả đã biết trong phạm vi được ủy quyền? | Risk owner nghiệp vụ chấp thuận tạm dừng một phương thức đã có phương án thay thế | Chấp nhận giảm doanh thu không cho phép làm mất dữ liệu trái chính sách |
-| **Quyền thực thi và truy cập** | Ai có credential/role để thực hiện hành động? | Operator được cấp JIT cho một thao tác được duyệt | Có đặc quyền root không đồng nghĩa có thẩm quyền chấp nhận mọi hậu quả |
+| **Activation right** | Who can declare an incident, page IC, mobilize teams? | On-call declares per criteria and pages IC | Declaring an incident does not grant permission to edit any config |
+| **Coordination decision right** | Who sets priorities, work order, and update cadence? | IC prioritizes user impact reduction and splits workstreams | Coordination does not grant database write rights |
+| **Action approval right** | Who authorizes a specific technical change in scope? | Service owner approves a tested rollback per policy | Having a Deploy button does not make someone the approver |
+| **Residual risk acceptance right** | Who may accept a known consequence within delegated bounds? | Business risk owner approves pausing a method with a working alternative | Accepting lower revenue never permits unlawful data loss |
+| **Execution and access right** | Who holds credentials/roles to perform the action? | Operator receives JIT for an approved action | Holding root access does not grant authority to accept all consequences |
 
-Ngoài năm loại đó còn có **quyền xác nhận khôi phục** và **quyền công bố thông tin**. Chúng có thể thuộc người khác với người thực thi. Một quyết định lớn thường cần **nhiều chữ ký trách nhiệm theo từng mặt**, không phải nhiều người bỏ phiếu cho cùng một việc.
+Beyond those five sit **recovery verification** and **publication rights**, which may belong to people other than the executor. Major decisions often need **multiple domain sign-offs across distinct dimensions**, rather than everyone voting on one item.
 
-### 1.1. Bảy vai trò trong một quyết định
+### 1.1. Seven Roles in a Decision
 
-Một mô hình dễ áp dụng:
+A practical model:
 
-- **Proposer — người đề xuất:** Nêu vấn đề, phương án, hiệu quả dự kiến, rủi ro, các lựa chọn khác.
-- **Domain evaluator — người đánh giá chuyên môn:** Kiểm tra tính đúng đắn kỹ thuật, dữ liệu, bảo mật hoặc nghiệp vụ.
-- **Decision owner — người có quyền quyết định:** Chọn thực hiện/không thực hiện trong phạm vi đã được ủy quyền.
-- **Risk acceptance owner — người có thẩm quyền chấp nhận rủi ro:** Phê chuẩn một mức hậu quả còn lại đã được định danh, nếu chính sách cho phép.
-- **Executor — người thực hiện:** Dùng quyền truy cập hợp lệ, thực hiện đúng phạm vi, ghi change ID.
-- **Verifier — người kiểm chứng:** Xác nhận tác động và kiểm soát sau thay đổi; có thể phải độc lập với executor khi rủi ro cao.
-- **Communicator/Scribe — người truyền thông/ghi chép:** Đưa thông tin được xác minh tới đúng bên và giữ dấu vết quyết định.
+- **Proposer:** States the problem, proposed measure, expected effect, risks, and alternatives.
+- **Domain evaluator:** Checks technical, data, security, or business correctness.
+- **Decision owner:** Chooses go/no-go within delegated bounds.
+- **Risk acceptance owner:** Approves an identified residual consequence where policy permits.
+- **Executor:** Uses valid access within exact scope and logs the change ID.
+- **Verifier:** Confirms post-change impact and controls; may need independence from executor on high risk.
+- **Communicator / Scribe:** Delivers verified info to right audiences and preserves decision trails.
 
-Tùy quy mô incident, một cá nhân có thể kiêm nhiều vai trò nhưng **phải phân biệt vai trò đang đội ở thời điểm nào**. Với dữ liệu tài chính, quyền riêng tư hoặc rủi ro lớn, có thể cần phân tách người thực hiện và người kiểm chứng/phê duyệt.
+Depending on incident size, one individual may hold multiple roles while **marking which hat they wear at each moment**. For financial data, privacy, or major risk, separate executor from verifier/approver.
 
-### 1.2. Quyền quyết định không phải thứ bậc trong sơ đồ tổ chức
+### 1.2. Decision Rights Are Not Org-Chart Hierarchy
 
-Quyền phê duyệt cần dựa trên **phạm vi tài nguyên, trách nhiệm và quy chế ủy quyền**, không chỉ cấp quản lý. Một giám đốc kinh doanh có thể quyết định ưu tiên trải nghiệm người dùng hay mất doanh thu trong khung được giao, nhưng không tự phê duyệt bỏ cơ chế chống giao dịch trùng. Một DBA có thể đánh giá an toàn của failover, nhưng không tự tuyên bố công ty chấp nhận mất dữ liệu khách hàng.
+Approval rights follow **resource scope, accountability, and delegation charters**, not management rank alone. A business director can weigh user experience or revenue loss within delegated bounds, yet cannot approve skipping duplicate-transaction safeguards. A DBA can assess failover safety, yet cannot declare the company accepts losing customer data.
 
-**Nguyên tắc:** Mỗi quyết định quan trọng phải có người **chịu trách nhiệm cuối cùng trong đúng miền rủi ro** và có đường thay thế được chuẩn bị trước.
+**Principle:** Every major decision needs one **ultimately accountable owner in the right risk domain** plus pre-planned backup paths.
 
-## 2. Vì sao quyền quyết định phải được chuẩn bị trước incident?
+## 2. Why Decision Rights Must Be Prepared Before Incidents
 
-Trong khủng hoảng, thời gian suy nghĩ giảm, thông tin thiếu, nhiều người tham gia cùng lúc và hệ thống có thể suy giảm thêm. Những dấu hiệu thiếu quản trị thường gặp:
+Under crisis pressure, thinking time shrinks, facts are sparse, many people join at once, and systems may degrade further. Common governance failures include:
 
-1. **Quyết định bị treo:** Operator biết rollback an toàn đã được thử nhưng không biết ai có quyền xác nhận.
-2. **Vượt quyền vì áp lực:** Người có credential tự thay đổi dữ liệu production để đạt tỷ lệ recovery nhanh.
-3. **Chấp nhận rủi ro sai chủ:** IC nói “được phép mất vài giao dịch” khi owner nghiệp vụ/dữ liệu chưa chấp thuận.
-4. **Hai quyết định xung đột:** Một nhóm chuyển traffic sang Region B, nhóm khác vẫn tiếp tục cho ghi tại Region A.
-5. **Không rõ trách nhiệm:** “Cả phòng họp đồng ý” nhưng không biết ai chịu trách nhiệm về kết quả và phép kiểm chứng.
-6. **Hậu quả không được quản lý:** Tạm tắt kiểm soát một giờ nhưng sau 12 giờ vẫn chưa bật lại.
-7. **Truyền thông không nhất quán:** Kỹ thuật báo mitigated; khách hàng được nói resolved dù còn dữ liệu chưa đối soát.
+1. **Stalled decisions:** Operators know a safe tested rollback exists, yet don't know who can approve.
+2. **Overstepping under pressure:** Credential holders directly mutate prod data to hit fast recovery numbers.
+3. **Wrong-owner risk acceptance:** IC says "it's okay to drop a few transactions" without business/data owner sign-off.
+4. **Conflicting decisions:** One team shifts traffic to Region B while another keeps Region A writes running.
+5. **Diffused accountability:** "Everyone on the bridge agreed" yet nobody owns outcomes or verification.
+6. **Unmanaged consequences:** A control disabled for "one hour" remains off 12 hours later.
+7. **Inconsistent messaging:** Engineering says mitigated; customers are told resolved despite unreconciled data.
 
-Thiết kế tốt không có nghĩa tạo ra quy trình phê duyệt càng dài càng an toàn. Mục tiêu là **đặt ranh giới trước, trao quyền rõ cho hành động ít rủi ro đã chuẩn hóa và định tuyến nhanh các quyết định vượt ngưỡng tới đúng người**.
+Good design does not mean bloated approval chains. The aim is **setting boundaries upfront, delegating low-risk standardized moves clearly, and routing threshold-crossing choices rapidly to right owners**.
 
-### 2.1. Ba nguyên tắc nền tảng
+### 2.1. Three Foundational Principles
 
-- **Ủy quyền trước trong phạm vi hẹp:** Những thao tác đã được kiểm thử và có stop condition có thể được thực hiện nhanh theo runbook và quyền hạn được định nghĩa.
-- **Nâng thẩm quyền theo hậu quả, không theo sự hoảng loạn:** Quyết định càng có khả năng gây mất dữ liệu, vi phạm bảo mật hoặc tác động khó đảo ngược, yêu cầu đánh giá/phê duyệt càng chặt.
-- **Ghi quyết định trước hoặc tại thời điểm hành động:** Với ngoại lệ khẩn đã được ủy quyền trước, ghi ngay khi có thể và giữ bằng chứng bù; không “hợp thức hóa” một thao tác vượt quyền bằng chữ ký hồi tố.
+- **Narrow pre-authorization:** Tested actions with clear stop conditions can execute rapidly under defined runbooks and powers.
+- **Scale authority by consequence, not panic:** The higher the risk of data loss, security breach, or irreversible harm, the stricter the review/approval required.
+- **Record decisions before or at execution:** For pre-authorized emergency exceptions, log promptly with compensating evidence; never "legalize" out-of-bounds edits via retroactive signatures.
 
-## 3. Lập danh mục các quyết định cần chủ sở hữu
+## 3. Inventorying Decisions Needing Owners
 
-Đội nên bắt đầu từ **những lựa chọn có thể xảy ra trong vòng đời sự cố**, thay vì chỉ lập danh sách chức danh.
+Start from **choices that arise across the incident lifecycle**, rather than listing job titles.
 
-| Nhóm quyết định | Ví dụ | Miền chuyên môn/chấp nhận rủi ro cần xét |
+| Decision group | Examples | Expertise / risk acceptance domains to weigh |
 | --- | --- | --- |
-| **Phát hiện và tuyên bố** | Mở incident, thay severity, chuyển major incident | Incident policy, impact người dùng, on-call và IC |
-| **Điều phối** | Chọn IC, tách workstream, đổi nhịp cập nhật, huy động vendor | Incident Command, duty coordinator |
-| **Thao tác ứng dụng** | Rollback deployment, tắt feature flag, tăng timeout có giới hạn | Service owner, Technical Lead, change policy |
-| **Điều khiển lưu lượng** | Chuyển region, giảm traffic, chuyển nhà cung cấp | Platform/network owner, data owner, business owner tùy rủi ro |
-| **Khôi phục cơ sở dữ liệu** | Failover primary, restore PITR, phát lại transaction log | Data owner, DBA, approver theo rủi ro, owner nghiệp vụ |
-| **Thay đổi trạng thái nghiệp vụ** | Hoàn tiền, đối soát, sửa bản ghi thanh toán, replay job | Data/business/finance owner, security khi có liên quan |
-| **Bảo mật và quyền riêng tư** | Cô lập tài khoản, rotate key, xử lý nghi rò rỉ dữ liệu | Security/privacy và thẩm quyền theo quy trình chuyên trách |
-| **Dùng quyền khẩn** | Kích hoạt JIT hoặc break-glass do SSO/PAM lỗi | IAM/Security approver, operator và IC biết trạng thái |
-| **Giảm chức năng có chủ đích** | Tạm dừng thanh toán trả trước, chỉ phục vụ read-only | Business/service risk owner và technical owner |
-| **Truyền thông** | Status page, thông báo khách, thông tin đối tác | Communications authority, pháp lý/privacy nếu cần |
-| **Xác nhận và kết thúc** | Tuyên bố mitigated/recovered, đóng incident, chuyển việc tồn | IC theo policy, các owner xác minh, business/data owner khi còn hậu quả |
-| **Hậu kiểm và cải tiến** | Chọn action item, chấp thuận rủi ro còn tồn có hạn | Owner hệ thống/miền rủi ro và cấp giám sát |
+| **Detection & declaration** | Open incident, adjust severity, declare major incident | Incident policy, user impact, on-call and IC |
+| **Coordination** | Assign IC, split workstreams, adjust cadence, engage vendor | Incident Command, duty coordinator |
+| **Application operations** | Roll back deployment, toggle feature flag, bounded timeout increase | Service owner, Technical Lead, change policy |
+| **Traffic control** | Region shift, load shedding, provider switch | Platform/network owner, data owner, business owner by risk |
+| **Database recovery** | Primary failover, PITR restore, transaction log replay | Data owner, DBA, risk-tier approver, business owner |
+| **Business state changes** | Refunds, reconciliation, payment record fixes, job replays | Data/business/finance owner, security where relevant |
+| **Security & privacy** | Account isolation, key rotation, suspected data breach handling | Security/privacy and specialized process authority |
+| **Emergency access** | Activate JIT or break-glass due to SSO/PAM failure | IAM/Security approver, operator, and IC awareness |
+| **Intentional degradation** | Pause prepaid payments, serve read-only | Business/service risk owner and technical owner |
+| **Communication** | Status page, customer notices, partner updates | Communications authority, legal/privacy as needed |
+| **Verification & closure** | Declare mitigated/recovered, close incident, hand off backlog | IC per policy, verifying owners, business/data owner on residual harm |
+| **Postmortem & improvement** | Select action items, accept time-bound residual risk | System/risk domain owners and oversight |
 
-Danh mục này phải liên kết với **service catalog, bản đồ phụ thuộc, runbook, ma trận quyền, lịch trực và mẫu quyết định**. Khi một dịch vụ mới được đưa vào production hoặc nguồn dữ liệu đổi chủ, cần rà soát lại quyền quyết định tương ứng.
+Link this catalog to the **service catalog, dependency maps, runbooks, permission matrix, on-call schedules, and decision templates**. Whenever new services launch or data stores change hands, review corresponding decision rights.
 
-## 4. Phân định trách nhiệm: Incident Commander không phải “siêu admin”
+## 4. Separating Responsibilities: An Incident Commander Is Not a "Super Admin"
 
-### 4.1. Trách nhiệm điển hình của các vai trò
+### 4.1. Typical Role Responsibilities
 
-| Vai trò | Quyền quyết định thường được giao | Giới hạn phải tôn trọng |
+| Role | Typical delegated decision rights | Boundaries to respect |
 | --- | --- | --- |
-| **Người trực/phát hiện** | ACK, đánh giá dấu hiệu, kích hoạt incident theo tiêu chí, bắt đầu runbook trong ủy quyền | Không tự chấp nhận mất dữ liệu/tài chính ngoài hạn mức |
-| **Incident Commander (IC)** | Điều phối ưu tiên, severity theo policy, phân vai, quản lý nhịp và việc chuyển cấp, đề xuất đóng | Không mặc nhiên có quyền root, ghi dữ liệu hoặc quyết định nghĩa vụ pháp lý |
-| **Technical Lead** | Lựa chọn/đề xuất phương án kỹ thuật, tổ chức đánh giá rủi ro, phân công kiểm chứng | Không tự chấp nhận rủi ro ngoài miền kỹ thuật đã được giao |
-| **Service Owner** | Chấp thuận thay đổi trong phạm vi dịch vụ được ủy quyền, xác nhận vận hành | Không được bỏ qua an toàn dữ liệu hoặc chính sách bảo mật của miền khác |
-| **Platform/Traffic Owner** | Quyết định routing, capacity, control plane theo SOP | Phải phối hợp data owner với stateful failover |
-| **Data Owner/DB Lead** | Đánh giá consistency, restore, replication, quyền thay đổi dữ liệu | Không tự thay đổi cam kết tài chính/nghiệp vụ ngoài thẩm quyền |
-| **Business/Risk Owner** | Chấp nhận hậu quả chức năng/doanh thu đã định lượng trong phạm vi được ủy quyền | Không miễn trừ luật, ràng buộc an toàn, bảo mật hay mất dữ liệu trái policy |
-| **Security/Privacy** | Xử lý miền bảo mật, quyết định chuyên trách theo chính sách | Không thay thế đánh giá tác động nghiệp vụ ở mọi quyết định |
-| **IAM/PAM Approver** | Xét cấp quyền đặc biệt/đường truy cập khẩn | Cấp quyền không đồng nghĩa chấp thuận thao tác dự định |
-| **Communications Authority** | Duyệt và phát hành thông tin theo đối tượng/kênh | Không tự kết luận nguyên nhân kỹ thuật thiếu bằng chứng |
-| **Duty Manager / Executive** | Huy động nguồn lực, quyết định vượt ngưỡng ủy quyền theo quy chế | Không dùng cấp bậc để tự bỏ quy trình hoặc ràng buộc chuyên môn |
-| **Scribe** | Ghi và truy vết dữ kiện, quyết định, action/owner | Việc ghi biên bản không làm phát sinh quyền phê duyệt |
+| **Responder / detector** | ACK, assess signals, trigger incident per criteria, start pre-authorized runbooks | Cannot unilaterally accept data/financial loss past limits |
+| **Incident Commander (IC)** | Coordinate priorities, policy-based severity, role assignment, cadence, escalations, propose closure | Does not automatically hold root, data-write, or legal authority |
+| **Technical Lead** | Select/propose technical options, organize risk reviews, assign verification | Cannot accept risk outside delegated technical domain |
+| **Service Owner** | Approve changes within delegated service scope, confirm operability | Cannot bypass data safety or other domains' security rules |
+| **Platform / Traffic Owner** | Decide routing, capacity, control-plane actions per SOP | Must align with data owners on stateful failovers |
+| **Data Owner / DB Lead** | Assess consistency, restores, replication, data-mutation authority | Cannot alter financial commitments or business terms unilaterally |
+| **Business / Risk Owner** | Accept quantified feature/revenue impact within delegated limits | Cannot waive laws, safety rules, security, or unlawful data loss |
+| **Security / Privacy** | Lead security domain and specialized policy decisions | Does not replace business impact evaluation across all choices |
+| **IAM / PAM Approver** | Evaluate special/emergency access grants | Granting access does not approve planned technical mutations |
+| **Communications Authority** | Approve and publish per audience/channel | Never asserts technical root cause without evidence |
+| **Duty Manager / Executive** | Mobilize resources, decide above-delegation thresholds per charter | Never uses rank to override workflows or specialist constraints |
+| **Scribe** | Log and trace facts, decisions, actions/owners | Writing minutes creates zero approval power |
 
-Vai trò và thẩm quyền cụ thể **phải do tổ chức phê chuẩn**. Bảng là khung thiết kế cho đào tạo, không quy định quyền pháp lý hoặc nhân sự của một doanh nghiệp cụ thể.
+Concrete roles and powers **must be ratified by the organization**. This table is a training framework, not legal or HR authorization for any specific company.
 
-### 4.2. Một người có thể giữ nhiều vai trò nhưng hồ sơ phải tách quyền
+### 4.2. One Person May Wear Multiple Hats, Yet Records Separate Authority
 
-Ví dụ trưởng nhóm Payments đang trực đồng thời là Technical Lead và người được ủy quyền cho rollback ứng dụng. Trong nhật ký cần phân biệt:
+Suppose the Payments lead on call acts simultaneously as Technical Lead and app-rollback approver. Logs must still distinguish:
 
-- “Payments Technical Lead **đề xuất** rollback vì giảm timeout”; 
-- “Payments Service Owner **phê duyệt** trong hạn mức thay đổi đã giao”;
-- “Payments Operator **thực hiện** change CHG-….”;
-- “Data Owner **xác nhận** không có xung đột transaction đang đối soát”.
+- "Payments Technical Lead **proposed** rollback to reduce timeouts";
+- "Payments Service Owner **approved** within delegated change limits";
+- "Payments Operator **executed** change CHG-...";
+- "Data Owner **confirmed** zero conflict with reconciling transactions".
 
-Nếu tất cả do cùng một người thực hiện trong incident nhỏ và policy cho phép, vẫn ghi nhận từng trách nhiệm. Với quyết định có hậu quả lớn, yêu cầu **đánh giá độc lập hoặc người phê duyệt khác** như chính sách đã đặt.
+If one person performs multiple steps during a minor incident as policy allows, record each accountability separately. High-consequence decisions require **independent evaluation or separate approvers** per policy.
 
-## 5. Ma trận trách nhiệm ra quyết định
+## 5. Decision Accountability Matrix
 
-Có thể dùng RACI để xác định **Responsible (thực hiện), Accountable (chịu trách nhiệm quyết định), Consulted (được tham vấn), Informed (cần được báo)**. Tuy nhiên RACI tự nó chưa đủ: cần thêm **risk acceptance owner**, quyền thực thi thực tế và điều kiện phê duyệt.
+RACI identifies **Responsible (executes), Accountable (decides), Consulted (inputs), and Informed (notified)**. Still, RACI alone is incomplete: add **risk acceptance owner**, actual execution permissions, and approval preconditions.
 
-| Quyết định minh họa | Accountable/decision owner | Responsible/executor | Consulted quan trọng | Informed |
+| Illustrative decision | Accountable / decision owner | Responsible / executor | Key Consulted | Informed |
 | --- | --- | --- | --- | --- |
-| Tuyên bố incident theo trigger | Người được policy ủy quyền/IC khi tiếp nhận | On-call hoặc IC | Service owner nếu cần | Duty, các đội có liên quan |
-| Chọn rollback đã chuẩn hóa | Service/technical approver trong hạn mức | Operator có quyền | Data owner nếu có thay đổi schema | IC, Communications nếu có impact |
-| Chuyển traffic stateless có giới hạn | Traffic/platform owner theo SOP | Traffic operator | Service owner, capacity owner | IC |
-| Chuyển primary DB stateful | Data owner và approver theo risk tier | DBA/platform operator | Service, Security và business owner khi có mất dữ liệu | IC, các đội downstream |
-| Tạm dừng trả trước theo phương án đã chuẩn bị | Business risk owner cho hậu quả dịch vụ; technical owner cho tính an toàn | Commerce/Payments operator | CS, Finance, Legal khi phù hợp | IC và Communications |
-| Công bố bên ngoài | Communications authority theo chính sách | Người phát hành có quyền | IC/Technical Lead, privacy/legal khi liên quan | CS, lãnh đạo, đội ứng phó |
-| Chấp nhận tồn đọng dữ liệu có hạn | Risk owner được ủy quyền cho loại hậu quả đó | Owner theo dõi và đối soát | Data/Security/Business | IC, CS và người dùng khi phải thông báo |
+| Declare incident per trigger | Policy-authorized role / IC on intake | On-call or IC | Service owner if needed | Duty, related teams |
+| Pick standardized rollback | Service/technical approver within limits | Authorized operator | Data owner if schema changed | IC, Comms if user impact |
+| Shift bounded stateless traffic | Traffic/platform owner per SOP | Traffic operator | Service owner, capacity owner | IC |
+| Fail over stateful primary DB | Data owner and risk-tier approver | DBA/platform operator | Service, Security, business owner if loss | IC, downstream teams |
+| Pause prepaid via pre-planned path | Business risk owner for service impact; technical owner for safety | Commerce/Payments operator | CS, Finance, Legal as appropriate | IC and Communications |
+| Publish externally | Communications authority per policy | Authorized publisher | IC/Tech Lead, privacy/legal as needed | CS, leadership, responders |
+| Accept time-bound data backlog | Risk owner delegated for that impact class | Monitoring/reconciliation owner | Data/Security/Business | IC, CS, users if notice needed |
 
-**Cách dùng:** Với mỗi hàng, chỉ định một **đầu mối chịu trách nhiệm chính cho quyết định**, đồng thời liệt kê **các điều kiện bắt buộc từ miền khác**. Chẳng hạn business owner có thể chấp nhận giảm doanh thu nhưng không thể thay cho xác nhận kỹ thuật “không split-brain”.
+**How to apply:** Name one **primary accountable owner per row** while listing **mandatory preconditions from other domains**. For example, a business owner can accept lost sales yet cannot waive technical confirmation of "no split-brain".
 
-### 5.1. Kỹ thuật kiểm tra lỗ hổng quyền quyết định
+### 5.1. Auditing Decision-Rights Gaps
 
-Đặt các câu hỏi:
+Ask:
 
-1. Ai có thể **khởi tạo** quyết định khi thấy nguy cơ, kể cả ngoài giờ?
-2. Ai **thật sự có thẩm quyền** ký quyết định, theo nguồn văn bản nào?
-3. Nếu một quyết định có **hai miền rủi ro** (dữ liệu và doanh thu), bên nào là điều kiện bắt buộc?
-4. Người thực hiện có quyền IAM/PAM nhưng thiếu phê duyệt nghiệp vụ thì sao?
-5. Nếu người duyệt chính không nhận page, có người dự phòng được ủy quyền chính thức không?
-6. Nếu chưa biết đủ dữ kiện, phương án mặc định an toàn và người chịu trách nhiệm tiếp tục là gì?
-7. Bằng chứng phê duyệt và kết quả được lưu vào record nào để người đổi ca tìm được?
+1. Who can **initiate** a decision upon spotting risk, including after hours?
+2. Who **genuinely holds authority** to sign off, per which written document?
+3. When a decision spans **two risk domains** (data and revenue), which is a mandatory gate?
+4. What if the operator holds IAM/PAM access yet lacks business approval?
+5. If the primary approver misses a page, is there a formally delegated backup?
+6. When facts are missing, what is the safe default and who remains accountable?
+7. Where are approval evidence and outcomes stored so shift handoffs find them?
 
-Không để ô trống bằng câu “theo thỏa thuận của mọi người trong bridge”. Thỏa thuận tập thể có thể cung cấp ý kiến, nhưng hồ sơ vẫn cần một **quyết định có trách nhiệm và thẩm quyền được xác định**.
+Never fill blanks with "agreed by everyone on the bridge". Consensus informs, yet records require a **named accountable decision and verified authority**.
 
-## 6. Định nghĩa “chấp nhận rủi ro” đúng nghĩa
+## 6. Defining "Risk Acceptance" Properly
 
-**Risk acceptance** là quyết định có chủ ý của người/cơ chế được ủy quyền rằng **mức rủi ro còn lại**, sau khi đã đánh giá biện pháp bảo vệ và các lựa chọn, nằm trong phạm vi tổ chức có thể chịu **với điều kiện, thời gian, theo dõi và trách nhiệm cụ thể**.
+**Risk acceptance** is a deliberate decision by an authorized person/mechanism that **residual risk**, after weighing safeguards and alternatives, lies within what the organization can tolerate **with explicit conditions, expiration, monitoring, and ownership**.
 
-Đây **không phải**:
+It is **NOT**:
 
-- Đánh dấu sự cố là “không sao” khi chưa đo hậu quả.
-- Chuyển trách nhiệm kỹ thuật sang quản lý để khỏi cần kiểm chứng.
-- Cam kết rằng một rủi ro sẽ không xảy ra.
-- Cho phép vi phạm luật, nghĩa vụ bảo vệ dữ liệu hoặc chuẩn an toàn bắt buộc chỉ bằng một chữ ký nội bộ.
-- Hợp thức hóa một thay đổi đã thực hiện ngoài quyền trước đó.
-- Ghi “chấp nhận rủi ro cho đến khi có thời gian sửa” mà không có hạn, điều kiện và người theo dõi.
+- Marking an incident "fine" without measuring consequences.
+- Offloading technical accountability onto management to skip verification.
+- Guaranteeing a bad event won't happen.
+- Authorizing violations of law, data protection duties, or mandatory safety standards via internal sign-off.
+- Rubber-stamping an unauthorized change made earlier.
+- Writing "risk accepted until we have time to fix" without deadlines, conditions, or monitors.
 
-### 6.1. Các cách xử lý rủi ro khác nhau
+### 6.1. Distinct Risk-Handling Choices
 
-| Lựa chọn | Ý nghĩa | Ví dụ ứng phó |
+| Option | Meaning | Response example |
 | --- | --- | --- |
-| **Avoid (tránh)** | Không thực hiện hoạt động tạo ra rủi ro ngoài ngưỡng | Không failover khi không xác định được writer hợp lệ |
-| **Reduce/Mitigate (giảm)** | Áp dụng kiểm soát để giảm xác suất hoặc hậu quả | Chuyển canary có giới hạn, bổ sung giám sát và stop condition |
-| **Transfer/Share (chuyển giao/chia sẻ)** | Hợp đồng/bảo hiểm/vendor có thể chuyển một phần hậu quả, không xóa trách nhiệm | Vendor hỗ trợ xử lý nhưng đội nội bộ vẫn chịu trách nhiệm người dùng |
-| **Accept (chấp nhận)** | Đồng ý rủi ro còn lại trong thẩm quyền và thời hạn, có theo dõi | Chấp nhận tạm thời chậm email xác nhận trong 30 phút khi đơn đã ghi đúng |
-| **Escalate (nâng quyết định)** | Vượt hạn mức/miền của người đang xử lý, cần đúng cấp/owner | Chuyển business risk owner khi tắt kênh thanh toán trọng yếu |
+| **Avoid** | Refrain from actions creating out-of-bounds risk | Refuse failover when single writer cannot be confirmed |
+| **Reduce / Mitigate** | Apply controls cutting likelihood or impact | Shift small canary with extra monitoring and stop conditions |
+| **Transfer / Share** | Contracts/insurance/vendors share some impact, never erasing accountability | Vendor assists fixing while internal team still answers to users |
+| **Accept** | Agree to residual risk within bounds and duration, with monitoring | Temporarily tolerate 30m email delay while orders save accurately |
+| **Escalate** | Exceeds handler's limits/domain; route to right level/owner | Escalate to business risk owner to turn off key payment channel |
 
-Đội có thể **giảm rủi ro trước rồi chấp nhận phần còn lại**. Ví dụ vô hiệu hóa một tính năng gây lỗi bảo vệ dữ liệu: giảm lỗi chính, nhưng chấp nhận tạm thời thiếu chức năng phụ với thông báo và thời hạn khôi phục.
+Teams can **mitigate first, then accept the remainder**. For example, disabling a feature causing privacy errors cuts the main risk while accepting temporary missing secondary functionality with user notice and a restore deadline.
 
-### 6.2. Phân biệt “rủi ro còn lại” và “tác động chắc chắn”
+### 6.2. Separating "Residual Risk" from "Certain Impact"
 
-Giảm khả năng trả trước có thể chắc chắn gây **mất một phần doanh thu**; đó là tác động kinh doanh cần được chủ sở hữu chấp thuận theo thẩm quyền. Rủi ro khác là **khách trả trước bị thu tiền trùng**, có thể chưa xảy ra nhưng hậu quả nghiêm trọng. Hai yếu tố cần được ghi riêng:
+Reducing prepaid availability certainly causes **some lost revenue**; that business impact needs owner sign-off within bounds. A distinct risk is **prepaid buyers getting double-charged**, which might not occur yet carries severe consequences. Record both separately:
 
-- **Known impact:** Mất chức năng, tỷ lệ khách không hoàn tất, chi phí vận hành bổ sung.
-- **Potential residual risk:** Sự kiện có thể xảy ra sau biện pháp, độ bất định, khả năng phát hiện và biện pháp ứng phó.
+- **Known impact:** Missing feature, failed conversion rate, added ops cost.
+- **Potential residual risk:** Events that may occur post-action, uncertainty, detectability, and response plan.
 
-Không lấy chi phí doanh thu thấp hơn để suy rằng rủi ro mất dữ liệu được phép chấp nhận. Các ranh giới về integrity, an toàn, quyền riêng tư hay nghĩa vụ tuân thủ cần **miền phê duyệt riêng**.
+Never use lower revenue cost to argue data-loss risk is acceptable. Integrity, safety, privacy, and compliance boundaries require **dedicated domain sign-offs**.
 
-## 7. Phân loại rủi ro theo miền và hậu quả
+## 7. Classifying Risk by Domain and Consequence
 
-### 7.1. Sáu miền thường cần đánh giá
+### 7.1. Six Domains to Evaluate Regularly
 
-| Miền | Hậu quả cần cân nhắc | Người đánh giá/chấp thuận điển hình |
+| Domain | Consequences to weigh | Typical evaluator / approver |
 | --- | --- | --- |
-| **Availability/customer experience** | Số người dùng bị gián đoạn, thời lượng, chức năng thiết yếu | Service owner, IC và business owner theo ngưỡng |
-| **Data integrity/consistency** | Ghi thiếu/trùng, trạng thái không thể đối soát, mất dữ liệu | Data owner/DB lead, business risk owner cho hậu quả nghiệp vụ |
-| **Security/confidentiality** | Lộ dữ liệu, đặc quyền, xâm nhập, mất kiểm toán | Security/privacy theo policy chuyên trách |
-| **Safety/regulated operations** | Tác động sức khỏe, an toàn hoặc lĩnh vực có kiểm soát | Chủ thể chuyên trách và thẩm quyền bắt buộc theo quy định áp dụng |
-| **Financial/contractual** | Doanh thu, chi phí hoàn tiền, nghĩa vụ hỗ trợ, phạt hợp đồng | Business/finance/contract owner theo ủy quyền |
-| **Reputation/communication** | Thông tin sai, mất niềm tin, cam kết công khai không phù hợp | Communications, business owner và legal khi cần |
+| **Availability / customer experience** | Disrupted users, duration, essential functions | Service owner, IC, and business owner by threshold |
+| **Data integrity / consistency** | Missing/duplicate writes, unreconcilable states, data loss | Data owner/DB lead, business risk owner for business impact |
+| **Security / confidentiality** | Data exposure, privilege escalation, intrusion, lost audit | Security/privacy per dedicated policy |
+| **Safety / regulated operations** | Health, safety, or regulated sector consequences | Specialized owners and mandatory regulatory authority |
+| **Financial / contractual** | Revenue, refund costs, support obligations, SLA penalties | Business/finance/contract owner per delegation |
+| **Reputation / communication** | Misinformation, lost trust, inappropriate public promises | Communications, business owner, and legal as needed |
 
-Một sự cố có thể nằm trong nhiều miền. **Nhãn “SEV-1” không tự cấp quyền chấp nhận mọi loại rủi ro**. Severity là mức ưu tiên điều phối theo tác động; thẩm quyền chấp nhận rủi ro được xác định bằng **miền hậu quả, quy định và giới hạn được giao**.
+One incident can touch multiple domains. **A "SEV-1" label never grants blanket authority to accept every risk type**. Severity sets coordination priority by impact; risk-acceptance authority comes from **consequence domain, regulations, and delegated limits**.
 
-### 7.2. Khung đánh giá sơ bộ
+### 7.2. Preliminary Assessment Framework
 
-Khi đủ dữ kiện, có thể mô tả rủi ro qua:
+When facts allow, describe risks across:
 
-1. **Scenario:** Sự kiện nào có thể xảy ra nếu làm hoặc không làm?
-2. **Likelihood/uncertainty:** Khả năng hoặc mức không chắc chắn; có bằng chứng nào?
-3. **Impact:** Người dùng, dữ liệu, tiền, an toàn, thời gian và phạm vi.
-4. **Exposure window:** Rủi ro tồn tại trong bao lâu, có tăng theo thời gian không?
-5. **Existing controls:** Idempotency, quota, fencing, backup, canary, stop conditions, giám sát.
-6. **Residual risk:** Phần còn lại sau kiểm soát.
-7. **Risk owner và giới hạn:** Ai được chấp thuận, có vượt ngưỡng không, khi nào bắt buộc dừng?
+1. **Scenario:** What event could happen if we act or don't act?
+2. **Likelihood / uncertainty:** Plausibility or uncertainty; what evidence exists?
+3. **Impact:** Users, data, money, safety, duration, and scope.
+4. **Exposure window:** How long does exposure last; does it compound over time?
+5. **Existing controls:** Idempotency, quotas, fencing, backups, canaries, stop conditions, monitoring.
+6. **Residual risk:** What remains after controls?
+7. **Risk owner and bounds:** Who can approve, are thresholds crossed, what forces abort?
 
-Không nhất thiết gán xác suất giả chính xác như “rủi ro 3,7%” nếu không có mô hình đáng tin. Trong incident, phân loại theo **độ tin cậy của bằng chứng, hậu quả cực đại hợp lý và mức kiểm soát** hữu ích hơn một con số suy đoán.
+Do not invent pseudo-precise probabilities like "3.7% risk" without reliable models. In incidents, sorting by **evidence confidence, plausible worst case, and control strength** beats guessed numbers.
 
-### 7.3. Ma trận định tính minh họa
+### 7.3. Illustrative Qualitative Matrix
 
-| Xác suất/khả năng xảy ra | Hậu quả thấp | Hậu quả trung bình | Hậu quả cao |
+| Likelihood / plausibility | Low consequence | Medium consequence | High consequence |
 | --- | --- | --- | --- |
-| **Thấp** | Theo dõi trong ủy quyền thông thường | Đánh giá control, owner theo policy | Chuyển cấp miền rủi ro vì hậu quả có thể lớn |
-| **Trung bình** | Giảm và theo dõi | Cần người có thẩm quyền theo hạn mức | Không thực hiện nếu chưa đủ kiểm soát/phê duyệt |
-| **Cao hoặc đã thấy dấu hiệu** | Xử lý nhanh và đo kết quả | Điều phối chặt, người chấp thuận rõ | Dừng phương án gây rủi ro hoặc kích hoạt cơ chế khẩn phù hợp |
+| **Low** | Monitor under routine delegation | Review controls, owner per policy | Escalate to risk-domain owner due to severe potential |
+| **Medium** | Mitigate and monitor | Requires owner authorized for limit | Hold unless sufficient controls and approvals exist |
+| **High or already observed** | Act fast and measure | Tight coordination, explicit approver | Halt risky path or trigger emergency safeguard |
 
-**Đây là công cụ thảo luận, không phải policy tự động cho phép thao tác.** Một sự kiện xác suất thấp nhưng có thể gây mất dữ liệu không thể phục hồi vẫn có thể bị cấm tuyệt đối theo quy định của hệ thống.
+**This is a discussion aid, not auto-permission.** A low-probability event risking irreversible data loss can still be strictly prohibited by system rules.
 
-## 8. Thiết kế tầng thẩm quyền và hạn mức
+## 8. Designing Authority Tiers and Thresholds
 
-Để tránh hai cực “ai cũng được quyết định” và “đợi cấp cao nhất”, tổ chức nên đặt **tầng quyết định theo hậu quả và tính đảo ngược**. Ví dụ minh họa:
+To avoid both "anyone decides anything" and "wait for the CEO", define **decision tiers by consequence and reversibility**. Illustrative example:
 
-| Tầng | Đặc điểm | Phương án có thể thuộc tầng | Quy tắc thẩm quyền minh họa |
+| Tier | Characteristics | Candidate options | Illustrative authority rule |
 | --- | --- | --- | --- |
-| **T0 — Chuẩn hóa, ít rủi ro** | Đã được thử, phạm vi hẹp, dễ kiểm chứng/hoàn tác | Restart một workload stateless có guardrail | Operator/Service on-call thực hiện trong ủy quyền trước |
-| **T1 — Thay đổi dịch vụ có kiểm soát** | Có thể ảnh hưởng người dùng trong cohort/region; rollback và SLI rõ | Rollback release đã xác minh tương thích | Technical/Service owner phê duyệt theo policy, báo IC |
-| **T2 — Ảnh hưởng liên đội hoặc nghiệp vụ** | Thay đổi luồng khách hàng/doanh thu, có rủi ro dữ liệu | Tạm tắt trả trước, chuyển provider với giao dịch pending | Technical + business/data risk owners đúng miền và IC điều phối |
-| **T3 — Hậu quả lớn/khó đảo** | Có nguy cơ mất dữ liệu, ghi kép, quyền riêng tư hoặc nghĩa vụ đặc thù | Failover DB không xác minh được fencing, restore ghi đè production | Chuyển cấp theo chính sách đặc biệt; dừng khi điều kiện bắt buộc chưa đạt |
-| **T4 — Ranh giới không được miễn trừ** | Hành động trái quy định/chính sách bắt buộc hoặc không thể bảo vệ con người/dữ liệu | Tắt kiểm soát bảo mật trọng yếu không có thẩm quyền, phơi lộ dữ liệu | Không có cơ chế “nhận rủi ro” nội bộ thay cho tuân thủ bắt buộc |
+| **T0 — Standardized, low risk** | Pre-tested, narrow scope, easy check/revert | Restart stateless workload with guardrails | Operator / Service on-call executes under pre-authorization |
+| **T1 — Controlled service change** | May affect cohort/region; clear rollback and SLIs | Roll back compatibility-verified release | Technical/Service owner approves per policy, informs IC |
+| **T2 — Cross-team or business impact** | Alters customer flow/revenue; carries data risk | Pause prepaid, switch provider with pending txns | Domain technical + business/data risk owners; IC coordinates |
+| **T3 — Major / hard-to-reverse** | Data loss, dual-write, privacy, or special duties | DB failover without verified fencing, prod overwrite restore | Escalate per special policy; halt when mandatory checks fail |
+| **T4 — Non-waivable boundary** | Violates law/mandatory policy or endangers people/data | Unapproved disabling of core security controls, data exposure | Zero internal "risk acceptance" substitute for mandatory compliance |
 
-**Các tầng T0–T4 chỉ là ví dụ thiết kế.** Một tổ chức phải xác định lại theo dịch vụ, quyền được ủy quyền, luật/quy định áp dụng và appetite của mình. Không có con số doanh thu hoặc RPO mặc định an toàn cho mọi ngành.
+**Tiers T0–T4 are design examples only.** Organizations must calibrate to their services, delegations, laws, and appetite. No default revenue or RPO number fits every industry.
 
-### 8.1. Quy định thẩm quyền phải chứa thông số cụ thể
+### 8.1. Delegations Must Carry Concrete Parameters
 
-Một ủy quyền hữu dụng nên ghi:
+A usable delegation specifies:
 
-- **Phạm vi:** service_id, environment, region, tài nguyên, cohort và giới hạn lưu lượng.
-- **Hành động được phép:** rollback version đã kiểm tra, tắt flag cụ thể, chuyển tối đa tỷ lệ traffic theo SOP.
-- **Điều kiện trước hành động:** Dữ liệu, backup, công suất, observability, owner phù hợp.
-- **Giới hạn rủi ro:** Không làm mất giao dịch, không mở quyền ngoài phạm vi, không vượt thời gian degrade đã quy định.
-- **Người có quyền:** Vai trò trực chính, dự phòng, decision owner và executor, không chỉ tên cá nhân.
-- **Cơ chế chứng cứ:** Incident/change ID, ai quyết định, thời điểm, kết quả.
-- **Hết hiệu lực:** Phiên bản policy, thời hạn và thay đổi nào khiến ủy quyền phải được review lại.
+- **Scope:** service_id, environment, region, resources, cohorts, traffic caps.
+- **Permitted actions:** roll back tested version, disable specific flag, shift up to X% traffic per SOP.
+- **Preconditions:** Data, backups, capacity, observability, required owners.
+- **Risk bounds:** Zero transaction loss, no scope expansion, max degrade duration.
+- **Authorized roles:** Primary on-call, backup, decision owner, executor—never individuals alone.
+- **Evidence mechanism:** Incident/change ID, decider, timestamp, outcome.
+- **Expiration:** Policy version, time limit, and changes forcing re-review.
 
-Ví dụ có thể cho phép **service owner rollback một phiên bản đã qua compatibility test ở một cohort**; nhưng nếu phát hiện migration làm code cũ đọc sai dữ liệu, điều kiện ủy quyền **không còn đúng**, nên phải dừng/chuyển cấp.
+For example, policy may allow **service owner rollback of a compatibility-tested release on one cohort**; if migrations broke old code's reads, pre-authorization **no longer holds**, forcing a halt/escalation.
 
-## 9. Chuẩn bị bảng quyền quyết định có thể tra cứu
+## 9. Building a Searchable Decision Authority Table
 
-### 9.1. Cấu trúc một bản ghi authority
+### 9.1. Structure of an Authority Record
 
-| Trường | Giải thích |
+| Field | Explanation |
 | --- | --- |
-| **decision_type** | Mã quyết định ổn định như application_rollback, region_failover, payment_degrade |
-| **applies_to** | Dịch vụ, môi trường, vùng và loại sự cố |
-| **decision_owner_role** | Vai trò chịu trách nhiệm quyết định |
-| **risk_acceptance_owner_role** | Vai trò chấp nhận phần hậu quả còn lại, nếu có và trong phạm vi được phép |
-| **mandatory_consulted** | Data, Security, Business, Legal, Platform tùy loại rủi ro |
-| **executor_role / verifier_role** | Người thao tác và người kiểm chứng sau thay đổi |
-| **preauthorized_actions** | Biện pháp đã cho phép trước cùng giới hạn |
-| **approval_condition** | Khi nào bắt buộc xin duyệt hoặc cần nhiều miền xác nhận |
-| **hard_stops** | Những sự kiện phải dừng dù có áp lực khôi phục |
-| **fallback_approver** | Vai trò thay thế được ủy quyền chính thức khi người duyệt không nhận |
-| **evidence_refs** | Runbook, policy, change/incident record và nguồn audit |
-| **version/last_verified** | Hiệu lực và bằng chứng kiểm tra kịch bản |
+| **decision_type** | Stable ID such as application_rollback, region_failover, payment_degrade |
+| **applies_to** | Services, environments, regions, incident classes |
+| **decision_owner_role** | Role accountable for deciding |
+| **risk_acceptance_owner_role** | Role accepting residual impact, if applicable and permitted |
+| **mandatory_consulted** | Data, Security, Business, Legal, Platform per risk class |
+| **executor_role / verifier_role** | Operator and post-change verifier |
+| **preauthorized_actions** | Pre-permitted measures with bounds |
+| **approval_condition** | When explicit approval or multi-domain sign-off is required |
+| **hard_stops** | Conditions forcing halt despite recovery pressure |
+| **fallback_approver** | Formally delegated alternate when approver misses page |
+| **evidence_refs** | Runbooks, policies, change/incident records, audit sources |
+| **version / last_verified** | Validity and scenario test evidence |
 
-Nguồn danh sách quyền có thể là một **decision catalog** liên kết tới service catalog, IAM, danh bạ on-call và runbook. Không tạo nhiều bảng RACI mâu thuẫn trong wiki, spreadsheet và ticket. Tài liệu chủ yếu **liên kết tới nguồn hiện hành** để tìm người có thẩm quyền theo ca trực.
+Store authority tables in a **decision catalog** linked to the service catalog, IAM, on-call directory, and runbooks. Avoid conflicting RACI spreadsheets scattered across wikis and tickets. Docs should **link to live sources** to locate who is currently on shift.
 
-### 9.2. Ví dụ YAML về quyền quyết định
+### 9.2. Example YAML for Decision Rights
 
-Dữ liệu dưới đây là **schema minh họa để tổ chức thảo luận**, không phải cấu hình IAM hoặc quy tắc phê duyệt đang có hiệu lực ở một doanh nghiệp.
+The data below is an **illustrative schema for structuring discussions**, not live IAM or approval config for any enterprise.
 
 ~~~yaml
 decision_authority:
@@ -350,84 +350,84 @@ decision_authority:
     review_after_material_incident: true
 ~~~
 
-Trong trường hợp **risk_acceptance_owner_role: null**, ý nghĩa là thao tác chỉ được thực hiện khi đáp ứng **ủy quyền/phê duyệt kỹ thuật và không yêu cầu chấp nhận rủi ro ngoài chính sách**; không có nghĩa tổ chức đã chấp nhận mọi hậu quả chưa biết.
+Where **risk_acceptance_owner_role: null**, the action executes only when **technical/delegated approval criteria hold without requiring out-of-policy risk acceptance**—it never implies accepting arbitrary unknown consequences.
 
-### 9.3. Khuyến nghị về nơi lưu nguồn chuẩn
+### 9.3. Recommended Authoritative Storage
 
-- **Decision catalog / policy repository:** Điều kiện, người có quyền, ngưỡng và bản có hiệu lực.
-- **Service catalog:** service_id, owner và đường tới decision catalog.
-- **On-call system:** Ai hiện giữ vai trò trực/dự phòng; không đưa tên cố định vào policy.
-- **IAM/PAM:** Ai có thể thao tác thật; quyền truy cập có thể khác quyền quyết định.
-- **Incident record:** Quyết định đã xảy ra ở incident cụ thể, evidence, thẩm quyền, tình trạng rủi ro.
-- **Risk register:** Những rủi ro dài hạn hoặc ngoại lệ còn mở cần giám sát ngoài vòng incident.
-- **Runbook:** Bước làm và điều kiện an toàn; tham chiếu tới approval policy thay vì chép một bảng quyền dễ lỗi thời.
+- **Decision catalog / policy repo:** Conditions, authorized roles, thresholds, active versions.
+- **Service catalog:** service_id, owners, and links to decision catalog.
+- **On-call system:** Live primary/backup holders; never hardcode personal names in policy.
+- **IAM / PAM:** Real execution rights; execution access can differ from decision rights.
+- **Incident record:** Specific incident decisions, evidence, authority, risk status.
+- **Risk register:** Longer-lived risks or open exceptions tracked outside incident windows.
+- **Runbooks:** Steps and safety preconditions; reference approval policies instead of copying stale tables.
 
-## 10. Quy trình quyết định khẩn có thể vận hành
+## 10. Workable Emergency Decision Workflow
 
-Để không đợi mọi người vào cuộc họp mới biết ai có quyền, cần một **luồng nhanh từ đề xuất đến kiểm chứng**.
+To avoid waiting until everyone joins a call just to learn who holds authority, build a **fast flow from proposal to verification**.
 
 ~~~mermaid
 flowchart TD
-    A["Phát hiện ảnh hưởng, đề xuất phương án"] --> B["Ghi mục tiêu, impact, evidence và scope"]
-    B --> C{"Phương án thuộc ủy quyền trước, guardrails đều đạt?"}
-    C -->|"Có"| D["Decision owner xác nhận điều kiện và thực hiện theo runbook"]
-    C -->|"Không"| E["Xác định miền rủi ro, ngưỡng và approver cần thiết"]
-    E --> F{"Có hard stop hay nghĩa vụ không thể miễn trừ?"}
-    F -->|"Có"| G["Không thực hiện; chọn giảm ảnh hưởng an toàn và chuyển cấp"]
-    F -->|"Không"| H["Gọi đúng risk owner/technical authority, gồm tuyến dự phòng"]
-    H --> I{"Đã có quyết định hợp lệ trong phạm vi?"}
-    I -->|"Chưa"| G
-    I -->|"Có"| J["Ghi acceptance/conditions/expiry và người thực hiện"]
-    D --> K["Thực hiện có kiểm soát, audit và stop conditions"]
+    A["Impact detected, option proposed"] --> B["State goal, impact, evidence, and scope"]
+    B --> C{"Pre-authorized and all guardrails met?"}
+    C -->|"Yes"| D["Decision owner confirms checks and runs per runbook"]
+    C -->|"No"| E["Identify risk domain, threshold, needed approvers"]
+    E --> F{"Hard stop or non-waivable obligation?"}
+    F -->|"Yes"| G["Do not execute; pick safe impact reduction and escalate"]
+    F -->|"No"| H["Page right risk owner/technical authority, including backups"]
+    H --> I{"Valid scoped decision granted?"}
+    I -->|"Not yet"| G
+    I -->|"Yes"| J["Log acceptance/conditions/expiry and executor"]
+    D --> K["Execute controlled with audit and stop conditions"]
     J --> K
-    K --> L["Xác minh SLI, dữ liệu, rủi ro còn lại và cập nhật IC"]
-    L --> M{"Điều kiện chấp nhận còn đúng?"}
-    M -->|"Không"| N["Dừng, thu hồi ngoại lệ, đánh giá lại/chuyển cấp"]
-    M -->|"Có"| O["Theo dõi tới expiry, bàn giao và đóng theo policy"]
+    K --> L["Verify SLIs, data, residual risk, update IC"]
+    L --> M{"Acceptance conditions still hold?"}
+    M -->|"No"| N["Stop, revoke exception, re-assess/escalate"]
+    M -->|"Yes"| O["Monitor until expiry, hand off, close per policy"]
 ~~~
 
-**Không chờ hoàn thành điều tra root cause nếu biện pháp giảm thiểu đã được kiểm chứng và có đủ quyền**. Ngược lại, chưa có dữ kiện bảo đảm an toàn của một thao tác không có nghĩa người duyệt được ký chấp nhận mọi hậu quả để “thử xem”.
+**Never wait for full root-cause completion if a mitigation is verified and authorized.** Conversely, lacking safety facts never empowers an approver to sign off all consequences just to "try it and see".
 
-### 10.1. Bộ câu hỏi 90 giây cho một đề xuất
+### 10.1. The 90-Second Proposal Checklist
 
-IC có thể yêu cầu người đề xuất tóm tắt:
+The IC can ask proposers to summarize:
 
-1. **Tác động:** Người dùng đang bị gì và mục tiêu trong 10 phút tới là gì?
-2. **Phương án:** Làm gì, trên phạm vi nào, đã được thử chưa?
-3. **Độ chắc chắn:** Dữ kiện nào ủng hộ, phần nào còn chưa biết?
-4. **Rủi ro có thể phát sinh:** Mất dữ liệu, thu tiền trùng, bảo mật, quá tải, truyền thông sai?
-5. **Điểm dừng:** Dấu hiệu nào buộc ngừng hoặc trả về trạng thái an toàn?
-6. **Thẩm quyền:** Ai có quyền chấp thuận và ai thực hiện; cần owner miền khác không?
-7. **Bằng chứng sau hành động:** SLI/dữ liệu nào, trong bao lâu, ai xác minh?
+1. **Impact:** What are users experiencing, and what is our 10-minute goal?
+2. **Option:** What action, on which scope, and has it been tested?
+3. **Certainty:** Which facts back it, and what remains unknown?
+4. **Potential risks:** Data loss, double charges, security, overload, bad comms?
+5. **Stop points:** Which signals force aborting or returning to safe state?
+6. **Authority:** Who approves and who executes; are other domain owners needed?
+7. **Post-action evidence:** Which SLIs/data, over what window, verified by whom?
 
-“90 giây” là **kỹ thuật tóm tắt giao tiếp**, không phải SLA phải ra quyết định trong 90 giây. Quyết định cần nhiều đánh giá vẫn phải có đủ điều kiện.
+"90 seconds" is a **communication summary technique**, not an SLA to decide in 90 seconds. High-risk choices still take full due diligence.
 
-## 11. Bản ghi chấp nhận rủi ro có cấu trúc
+## 11. Structured Risk Acceptance Records
 
-Rủi ro được chấp nhận cần **có thể tìm, có thể hết hạn và có thể thu hồi**. Nếu chỉ nghe trong bridge câu “được rồi, cứ làm đi”, không đủ để vận hành và hậu kiểm.
+Accepted risks must be **findable, time-bounded, and revocable**. Hearing "sure, go ahead" on a bridge is insufficient for operations or postmortem review.
 
-### 11.1. Các trường tối thiểu
+### 11.1. Minimum Fields
 
-| Trường | Nội dung cần ghi |
+| Field | Required content |
 | --- | --- |
-| **decision_id / incident_id** | Mã để liên kết về sự cố và thay đổi |
-| **time / status** | Lúc quyết định, thời hạn hiệu lực, đang đề xuất/chấp thuận/từ chối/hết hạn |
-| **decision owner** | Vai trò/người có quyền ra quyết định trong phạm vi |
-| **risk acceptance owner** | Người được ủy quyền nhận phần hậu quả còn lại |
-| **proposed action** | Biện pháp và lựa chọn bị loại có lý do |
-| **scope and boundaries** | Dịch vụ/vùng/cohort, người dùng, loại dữ liệu và giới hạn thời gian |
-| **known facts / unknowns** | Dữ liệu, nguồn, độ tin cậy và những giả định chưa có bằng chứng |
-| **potential outcomes** | Khả năng và hậu quả của phương án và việc không hành động |
-| **mandatory constraints** | Nghĩa vụ không thể miễn trừ, hard stops, review chuyên trách |
-| **mitigating controls** | Canary, rollback, idempotency, fencing, monitoring, hạn mức |
-| **conditions of acceptance** | Những điều kiện bắt buộc vẫn phải đúng trong suốt thời gian chấp nhận |
-| **monitoring / trigger** | Ai theo dõi, chỉ số nào, mốc kiểm tra và điều kiện dừng |
-| **expiry and closure** | Lúc hết hạn, người thu hồi hoặc quyết định gia hạn đúng thẩm quyền |
-| **evidence and communications** | Approval reference, change ID, kết quả và người cần biết |
+| **decision_id / incident_id** | IDs linking back to incident and changes |
+| **time / status** | Decision timestamp, validity window, proposed/approved/rejected/expired |
+| **decision owner** | Authorized role/person deciding within scope |
+| **risk acceptance owner** | Delegated person accepting residual impact |
+| **proposed action** | Measure chosen and rejected alternatives with rationale |
+| **scope and boundaries** | Services/regions/cohorts, users, data types, time limits |
+| **known facts / unknowns** | Data, sources, confidence, and unproven assumptions |
+| **potential outcomes** | Likelihood and consequences of acting vs. not acting |
+| **mandatory constraints** | Non-waivable duties, hard stops, specialist reviews |
+| **mitigating controls** | Canary, rollback, idempotency, fencing, monitoring, caps |
+| **conditions of acceptance** | Invariants that must stay true throughout acceptance |
+| **monitoring / trigger** | Monitor owner, metrics, review times, abort conditions |
+| **expiry and closure** | Expiration time, who revokes or properly renews |
+| **evidence and communications** | Approval ref, change ID, outcomes, stakeholders to inform |
 
-**Bản ghi này không chứa mật khẩu, token, dữ liệu cá nhân không cần thiết hoặc lời kết luận chưa xác minh**.
+**Never include passwords, tokens, unnecessary personal data, or unproven assertions in this record.**
 
-### 11.2. Ví dụ mẫu điền trong một incident
+### 11.2. Sample Record Filled During an Incident
 
 ~~~yaml
 risk_decision:
@@ -493,563 +493,563 @@ risk_decision:
     verification_reference: pending
 ~~~
 
-**Lưu ý:** Các mã, role, thời điểm và giới hạn ở ví dụ là giả định cho đào tạo. Chúng **không cho phép mặc định** tắt một phương thức thanh toán trong môi trường thật. Policy tại tổ chức phải định nghĩa thẩm quyền, loại chấp nhận rủi ro và nghĩa vụ thông tin khách hàng.
+**Note:** IDs, roles, timestamps, and limits above are hypothetical for training. They **never grant default permission** to disable a payment method in production. Live organizational policy must define authority, risk-acceptance types, and customer-notice rules.
 
-### 11.3. Quyết định có thể bị từ chối
+### 11.3. Decisions Can Be Rejected
 
-Một bản ghi **REJECTED** vẫn hữu ích: nêu đề xuất, lý do không đủ điều kiện, nguồn bằng chứng và phương án thay thế. Khi doanh nghiệp bị gián đoạn nghiêm trọng, ghi từ chối một phương án nguy hiểm không có nghĩa đội “không hành động”; đó có thể là **quyết định bảo vệ tính đúng đắn**.
+A **REJECTED** record is still valuable: capture the proposal, why preconditions failed, evidence sources, and alternatives. During severe disruption, logging rejection of an unsafe plan does not mean "doing nothing"—it can be a **critical decision protecting correctness**.
 
-Không nên xóa lịch sử phê duyệt cũ khi điều kiện thay đổi. Dùng **decision version** hoặc dòng thay đổi trạng thái để tái dựng tại sao một biện pháp từng được phép và về sau bị dừng.
+Never delete past approval history when conditions change. Use **decision versions** or status-change lines to show why a measure was once approved and later halted.
 
-## 12. Quyền quyết định kỹ thuật với rollback, traffic shift và restore
+## 12. Technical Decision Rights for Rollback, Traffic Shift, and Restore
 
-### 12.1. Rollback ứng dụng hoặc cấu hình
+### 12.1. Application or Configuration Rollback
 
-**Được ủy quyền trước** có thể là rollback một release đã được kiểm tra tương thích schema, có thể chọn cohort nhỏ, đo SLI, có đường hoàn tác, không tạo thay đổi dữ liệu bất ngờ. Một người trực được phép thực hiện trong phạm vi T0/T1 của chính sách.
+**Pre-authorized** rollbacks can cover schema-compatible verified releases targeting small cohorts with measurable SLIs, revert paths, and zero unexpected data side effects. An on-call responder can execute within T0/T1 policy limits.
 
-**Phải đánh giá lại** khi:
+**Must re-evaluate** whenever:
 
-- Migration đã thay đổi schema hoặc dữ liệu mà phiên bản cũ không hiểu.
-- Thao tác có thể làm mất tính tương thích event/API với consumer.
-- Rollback ảnh hưởng nhiều dịch vụ hoặc nhiều region hơn ủy quyền.
-- Thiếu telemetry đáng tin để xác minh kết quả.
-- Có nguy cơ thu tiền trùng, xử lý đơn trùng hoặc ghi dữ liệu không thể hoàn tác.
+- Migrations altered schemas or data unreadable by old code.
+- Changes break event/API compatibility for consumers.
+- Rollback spans more services or regions than delegated.
+- Trustworthy telemetry to verify outcomes is missing.
+- Risks of double charges, duplicate orders, or irreversible writes appear.
 
-Một nút rollback có sẵn trong CI/CD chỉ thể hiện **khả năng kỹ thuật**, không tự chứng minh **thẩm quyền hoặc an toàn**.
+A CI/CD rollback button shows **technical capability**, not **authority or safety**.
 
-### 12.2. Chuyển traffic sang vùng hoặc nhà cung cấp khác
+### 12.2. Shifting Traffic to Another Region or Provider
 
-Các quyết định cần được phân tách:
+Separate these decisions cleanly:
 
-1. **Traffic owner** đánh giá routing, DNS/LB, connection drain, capacity và quota.
-2. **Service/Technical Lead** đánh giá behavior, session, dependency và SLI.
-3. **Data owner** xác nhận replication, commit semantics, idempotency và một writer hợp lệ khi cần.
-4. **Business/risk owner** xem xét phần giảm chức năng, chi phí, hợp đồng hoặc tác động đến khách.
-5. **IC** giữ nhận thức tình huống và bảo đảm quyết định không xung đột với những thay đổi khác.
+1. **Traffic owner** assesses routing, DNS/LB, connection drain, capacity, quotas.
+2. **Service / Technical Lead** assesses behavior, sessions, dependencies, SLIs.
+3. **Data owner** confirms replication, commit semantics, idempotency, and single valid writer where needed.
+4. **Business / risk owner** weighs degradation, cost, contracts, or customer impact.
+5. **IC** keeps situational awareness and prevents conflicting edits.
 
-Một **hard stop** quan trọng: **không xác định được writer hợp lệ hoặc cơ chế fencing của database một-writer**. Không ai có thể biến rủi ro split-brain thành thao tác an toàn chỉ bằng cách ký “chấp nhận hậu quả” nếu chính sách và ràng buộc dữ liệu không cho phép.
+A critical **hard stop**: **inability to confirm a valid writer or fencing in a single-writer DB**. Nobody can turn split-brain risk into a safe move just by signing "consequences accepted" where policy and data invariants forbid it.
 
-### 12.3. Restore/PITR và sửa dữ liệu
+### 12.3. Restore / PITR and Data Repair
 
-Khôi phục bản backup không đồng nghĩa “quay về trạng thái đúng” của toàn bộ doanh nghiệp. Một bản DB phục hồi ở 10:00 có thể không chứa thanh toán được chấp thuận lúc 10:01. Người có quyền DBA có thể restore trong môi trường cô lập để đối soát; **ghi đè production** đòi hỏi thẩm quyền và kế hoạch rủi ro khác hẳn.
+Restoring a backup does not mean "returning the entire business to a clean state". A DB restored to 10:00 lacks payments approved at 10:01. A DBA may restore into an isolated env to reconcile; **overwriting production** requires far stricter authority and risk planning.
 
-Trước quyết định restore có ảnh hưởng dữ liệu thật, cần:
+Before deciding on restores impacting live data:
 
-- Xác minh backup/log chain, recovery point, khóa giải mã và tính sẵn sàng.
-- Tìm những giao dịch hợp lệ **sau** điểm phục hồi và nguồn độc lập để đối soát.
-- Đánh giá tác động tới hệ thống khác như Payment Provider, Event Bus, CRM hoặc Inventory.
-- Làm rõ **RPO được phê duyệt** theo loại dữ liệu và nghĩa vụ nghiệp vụ; không dùng ngưỡng RPO như “giấy phép bỏ dữ liệu”.
-- Đặt nguyên tắc retry/idempotency, phạm vi dữ liệu được sửa và điều kiện dừng.
-- Ghi **Data Owner, Business/Risk Owner, Technical Approver, người thực hiện và verifier** theo chính sách.
+- Verify backup/log chain, recovery point, decryption keys, and readiness.
+- Locate valid transactions **after** the recovery point plus independent reconciliation sources.
+- Evaluate ripple effects on Payment Provider, Event Bus, CRM, or Inventory.
+- Clarify **approved RPO** per data type and obligation; never treat RPO as "a license to drop data".
+- Set retry/idempotency rules, edit scope, and stop conditions.
+- Record **Data Owner, Business/Risk Owner, Technical Approver, executor, and verifier** per policy.
 
-### 12.4. Công thức điều phối quyết định
+### 12.4. Decision Coordination Formula
 
-Với mỗi biện pháp khôi phục, hỏi theo thứ tự: **Đã biết hậu quả chưa? → Có điều kiện an toàn không? → Ai có quyền quyết định về hậu quả? → Ai có quyền thao tác? → Ai sẽ kiểm chứng? → Khi nào quyết định hết hiệu lực?**
+For every recovery option, ask in order: **Are consequences known? → Are safety preconditions met? → Who decides on consequences? → Who executes? → Who verifies? → When does the decision expire?**
 
-Nếu bất kỳ câu trả lời bắt buộc nào chưa có, cần **chọn phương án an toàn hơn hoặc chuyển cấp**, không thay câu trả lời bằng kỳ vọng khôi phục nhanh.
+If any mandatory answer is missing, **pick a safer option or escalate**, rather than substituting optimism for answers.
 
-## 13. Ranh giới của quyết định liên quan dữ liệu, bảo mật và tuân thủ
+## 13. Boundaries for Decisions Involving Data, Security, and Compliance
 
-Không phải rủi ro nào cũng có thể được chấp nhận chỉ bằng một quy trình nội bộ. Tổ chức phải phân biệt **rủi ro nằm trong appetite đã được phê duyệt**, **ngoại lệ có thể xem xét** và **nghĩa vụ/hard constraints không được tự miễn trừ**.
+Not every risk can be accepted through an internal workflow. Organizations separate **risks inside approved appetite**, **reviewable exceptions**, and **non-waivable obligations / hard constraints**.
 
-### 13.1. Tính đúng đắn dữ liệu và giao dịch tài chính
+### 13.1. Data Correctness and Financial Transactions
 
-Ví dụ khách đã bị trừ tiền nhưng Order Database không có mã đơn. Một đội có thể đề xuất:
+Suppose customers were charged while Order Database lacks order IDs. Teams might propose:
 
-- **Không làm gì thêm, chỉ theo dõi:** Có thể khiến khách không nhận hàng, không phải lựa chọn trung tính.
-- **Retry tự động toàn bộ payment:** Có thể thu trùng hoặc tạo trạng thái khó đối soát.
-- **Tạm ngừng giao dịch mới thuộc luồng lỗi:** Có thể giảm rủi ro mới nhưng làm suy giảm doanh thu.
-- **Đối soát từ nguồn thanh toán, dùng idempotency và xử lý từng nhóm:** Có thể mất thời gian nhưng an toàn hơn.
+- **Do nothing, just watch:** Leaves buyers empty-handed—not a neutral option.
+- **Auto-retry all payments:** Risks double charging and messy reconciliation.
+- **Pause new failing-flow transactions:** Cuts new risk yet drops revenue.
+- **Reconcile from payment source with idempotency in batches:** Takes longer yet stays safe.
 
-Quyết định phải đánh giá **cả rủi ro của hành động và rủi ro của việc không hành động**. Tuy vậy, việc doanh nghiệp đồng ý mất doanh thu tạm thời **không tự cho phép** bỏ kiểm tra idempotency, thực hiện ghi dữ liệu không có dấu vết hoặc làm biến mất nghĩa vụ với khách hàng.
+Decisions must weigh **both action risk and inaction risk**. Still, agreeing to lose temporary sales **never permits** dropping idempotency checks, performing untraceable data edits, or erasing customer duties.
 
-**Những điều không được tùy tiện miễn trừ:**
+**Never casually waive:**
 
-1. Không thực hiện retry/mutation làm tăng nguy cơ giao dịch trùng khi chưa có kiểm soát phù hợp.
-2. Không xác nhận “không mất dữ liệu” khi chưa có bằng chứng.
-3. Không dùng một backup chưa kiểm chứng để ghi đè nguồn dữ liệu thật chỉ vì RPO dự kiến thấp.
-4. Không coi tài khoản DB admin là thẩm quyền thay đổi quy tắc tài chính hoặc nghĩa vụ nghiệp vụ.
-5. Không xóa timeline/ledger hoặc chứng cứ quan trọng để đạt chỉ tiêu recovery nhanh.
+1. Retries/mutations risking duplicate charges without proper controls.
+2. Claiming "zero data loss" without evidence.
+3. Overwriting live stores with unverified backups just because target RPO is low.
+4. Treating DB admin accounts as authority to alter financial rules or business obligations.
+5. Deleting timelines/ledgers or key evidence to hit fast recovery metrics.
 
-### 13.2. Bảo mật, quyền riêng tư và điều tra
+### 13.2. Security, Privacy, and Investigations
 
-Trong incident nghi có lộ dữ liệu, một giải pháp nhanh như mở rộng quyền truy cập, tắt audit hoặc gửi toàn bộ log chứa PII vào kênh chat có thể tăng hậu quả. Cần:
+In suspected data-exposure incidents, "fast" moves like widening permissions, disabling audits, or dumping raw PII logs into chat worsen damage. Thus:
 
-- Huy động **Security/Privacy** theo tuyến chuyên trách, kể cả khi IC đã tham gia.
-- Phân quyền dữ liệu và bảo toàn chứng cứ theo quy trình được phê duyệt.
-- Xác định loại thông tin được phép chia sẻ trong bridge chung và kênh hạn chế.
-- Phân biệt **quyết định cô lập rủi ro bảo mật** với **quyết định khôi phục tính sẵn sàng**; đôi khi hai mục tiêu xung đột.
-- Khi có yêu cầu pháp lý/hợp đồng hoặc nghĩa vụ thông báo, tham vấn vai trò chuyên trách, **không suy luận thời hạn hay quyền miễn trừ** từ một bảng nội bộ.
+- Mobilize **Security/Privacy** via specialized routes even when an IC is active.
+- Restrict data access and preserve evidence per approved workflows.
+- Separate what may be shared in main bridges vs. restricted channels.
+- Distinguish **security containment decisions** from **availability recovery decisions**; sometimes they conflict.
+- When legal/contractual or breach-notice duties apply, consult specialized roles—**never infer deadlines or waivers** from an internal table.
 
-**Không dùng “đây là SEV-1” như lý do để bỏ qua mọi kiểm soát bảo mật.** Chính sách có thể cho phép cơ chế khẩn đã thiết kế trước, nhưng phải nêu điều kiện kích hoạt và kiểm soát bù.
+**Never cite "it's a SEV-1" to skip all security controls.** Policy can pre-design emergency paths with explicit triggers and compensating controls.
 
-### 13.3. An toàn, y tế và các dịch vụ được quản lý chặt
+### 13.3. Safety, Healthcare, and Tightly Regulated Services
 
-Ở nền tảng đặt lịch khám, việc chấp nhận tạm trễ SMS xác nhận có thể khác xa chấp nhận **hai bệnh nhân cùng được xác nhận một khung giờ không cho phép**, mất thông tin đặt lịch hoặc hiển thị thông tin sai. Với tác động đến sức khỏe/an toàn, cần đưa **chủ thể chuyên trách và quy trình được cấp quyền** vào ma trận quyết định. Không xây dựng rule chung như “mọi quyết định đều được IC chấp nhận nếu kéo dài quá 15 phút”.
+In a medical booking platform, accepting a brief SMS confirmation delay differs completely from accepting **two patients confirmed into one exclusive slot**, lost appointments, or wrong medical info. For health/safety impact, embed **specialized owners and mandated processes** in the decision matrix. Never create blanket rules like "IC approves anything after 15 minutes".
 
-**Quy tắc:** Khi chưa biết một ràng buộc có thể miễn trừ hay không, xem đó là **điều kiện cần xác minh với chủ sở hữu pháp lý/chuyên môn**, không tự coi có quyền chấp nhận.
+**Rule:** When unsure whether a constraint is waivable, treat it as **requiring verification with legal/domain owners**, never self-authorized.
 
-## 14. Khi thiếu dữ kiện: ra quyết định có thể giải thích được
+## 14. Under Incomplete Data: Making Explainable Decisions
 
-Trong incident, không ai có đủ mọi dữ kiện. Quyền quyết định tốt không đòi hỏi chắc chắn tuyệt đối, nhưng đòi hỏi **nhận diện độ bất định và giảm rủi ro khi hành động**.
+During incidents, nobody holds 100% of facts. Good decision rights do not demand certainty—they demand **naming uncertainty and bounding action risk**.
 
-### 14.1. Khung đánh giá lựa chọn
+### 14.1. Option Evaluation Frame
 
-| Câu hỏi | Gợi ý trả lời |
+| Prompt | Sample answer |
 | --- | --- |
-| **Điều đã biết** | SLI người dùng đang giảm ở một region, trace có timeout |
-| **Điều chưa biết** | Payment Provider có tạo giao dịch trùng hay chỉ trả chậm? |
-| **Nếu không làm gì** | Số khách bị ảnh hưởng tăng, queue backlog dài hơn |
-| **Lựa chọn A** | Tạm tắt trả trước ở một vùng; giảm rủi ro mới, mất một phần doanh thu |
-| **Lựa chọn B** | Chuyển sang vendor dự phòng; có thể giữ doanh thu nhưng cần đối soát pending |
-| **Lựa chọn C** | Rollback cấu hình; cần kiểm tra tương thích và phiên bản |
-| **Lựa chọn ít rủi ro hơn** | Giới hạn tính năng, dừng retry mù, dùng luồng hợp lệ thay thế nếu có |
-| **Cần ai quyết định** | Business owner về giảm chức năng; Payments/Data về toàn vẹn; Technical Lead về thay đổi |
-| **Cách kiểm soát** | Scope hẹp, limit theo thời gian, dashboard theo phương thức, data reconciliation |
+| **Knowns** | User SLIs dropping in one region; traces show timeouts |
+| **Unknowns** | Is Payment Provider creating duplicate charges or just running slow? |
+| **If we do nothing** | Affected users grow; queue backlog lengthens |
+| **Option A** | Pause prepaid in one region; cuts new risk, loses some revenue |
+| **Option B** | Switch to backup vendor; preserves sales yet needs pending reconciliation |
+| **Option C** | Roll back config; needs version and compatibility check |
+| **Lower-risk path** | Limit feature, block blind retries, steer to valid alternate flow if present |
+| **Who must decide** | Business owner on degrade; Payments/Data on integrity; Tech Lead on edits |
+| **Controls** | Narrow scope, time cap, per-method dashboard, reconciliation |
 
-Nếu các phương án đều có nhược điểm, ghi rõ **trade-off**. Một rủi ro “đã được chấp nhận” không đồng nghĩa là phương án tối ưu tuyệt đối; nó là lựa chọn được đưa ra dựa trên dữ kiện tại thời điểm đó trong phạm vi được phép.
+When every option has downsides, record **trade-offs** explicitly. An "accepted" risk is not an ideal solution—it is the chosen path given current evidence inside delegated bounds.
 
-### 14.2. Bốn trạng thái chứng cứ
+### 14.2. Four Evidence States
 
-- **Confirmed:** Dữ kiện đã được kiểm tra từ nguồn có thể tin cậy.
-- **Probable / credible:** Có tín hiệu đáng tin, nhưng thiếu xác nhận hoàn toàn.
-- **Hypothesis:** Giải thích đang được thử, có thể bị bác bỏ.
-- **Unknown:** Chưa có dữ kiện; không được suy luận thành an toàn.
+- **Confirmed:** Verified from a trustworthy source.
+- **Probable / credible:** Strong signal lacking full confirmation.
+- **Hypothesis:** Active explanation under test; refutable.
+- **Unknown:** Missing data; never assume safe.
 
-Ví dụ “DB replica lag=0 theo dashboard vừa ngừng ingest” không phải **Confirmed**. Phải kiểm tra tuổi dữ liệu trước khi dùng nó làm điều kiện cấp quyền failover.
+For example, "DB replica lag=0 on a dashboard that stopped ingesting" is not **Confirmed**. Check data freshness before treating it as a failover gate.
 
-### 14.3. Giới hạn thời gian không làm mất tính an toàn
+### 14.3. Time-Boxing Without Sacrificing Safety
 
-IC có thể đặt mốc “cần lựa chọn phương án giảm ảnh hưởng trước phiên cập nhật tiếp theo”, nhưng không được biến deadline này thành quyền bỏ qua điều kiện fencing/đối soát bắt buộc. Nếu thời hạn đến mà chưa có đủ dữ kiện để chuyển traffic, hành động đúng có thể là:
+An IC can set a milestone like "select an impact-reduction option before the next update", yet must never turn a deadline into permission to skip fencing/reconciliation. If the clock runs out without safety facts to shift traffic, the right move can be:
 
-1. Giữ một chế độ suy giảm an toàn.
-2. Công bố tác động và điều chưa rõ.
-3. Tăng nguồn lực điều tra hoặc gọi vendor/SME.
-4. Chuyển cấp đúng thẩm quyền về quyết định còn thiếu.
-5. Đặt mốc đánh giá lại dựa trên bằng chứng mới.
+1. Hold a safe degraded mode.
+2. Publish verified impact and unknowns.
+3. Add investigation capacity or engage vendors/SMEs.
+4. Escalate missing decisions to the right authority.
+5. Set a fresh review point tied to incoming evidence.
 
-Chọn **không thực hiện thao tác nguy hiểm** cũng là một quyết định cần ghi rõ người chịu trách nhiệm và hệ quả đối với khách hàng.
+Choosing **not to run a risky action** is still a decision requiring a named owner and clear customer impact notes.
 
-## 15. Khi người có thẩm quyền không phản hồi
+## 15. When Authorized Approvers Do Not Respond
 
-Phê duyệt khẩn sẽ không hoạt động nếu chỉ trỏ tới một tên người quản lý không trực ngoài giờ. Cần chuẩn bị **tuyến dự phòng theo vai trò và giới hạn ủy quyền chính thức**.
+Emergency approvals fail if pointed at one manager who sleeps through off-hours pages. Prepare **role-based backups and formal delegation limits**.
 
-### 15.1. Cơ chế chuyển cấp thẩm quyền
+### 15.1. Authority Escalation Flow
 
 ~~~mermaid
 flowchart TD
-    A["Phát sinh quyết định vượt ủy quyền của on-call"] --> B["Tìm approver đang trực theo decision catalog"]
-    B --> C{"Approver xác nhận và có quyền đúng miền?"}
-    C -->|"Có"| D["Đánh giá bằng chứng, guardrails và quyết định"]
-    C -->|"Không"| E["Gọi delegated backup / duty authority theo policy"]
-    E --> F{"Người dự phòng có ủy quyền hợp lệ?"}
-    F -->|"Có"| D
-    F -->|"Không"| G["Duty/IC điều phối tìm đúng authority; áp dụng an toàn mặc định"]
-    D --> H{"Phê duyệt trong phạm vi và điều kiện?"}
-    H -->|"Có"| I["Ghi approval, phạm vi, expiry; operator thực thi"]
-    H -->|"Không"| G
-    G --> J["Theo dõi rủi ro của việc chờ, truyền thông và gọi cấp có thẩm quyền"]
+    A["Decision exceeds on-call delegation"] --> B["Find on-duty approver per decision catalog"]
+    B --> C{"Approver ACKs and holds right domain?"}
+    C -->|"Yes"| D["Evaluate evidence, guardrails, and decide"]
+    C -->|"No"| E["Page delegated backup / duty authority per policy"]
+    E --> F{"Backup holds valid delegation?"}
+    F -->|"Yes"| D
+    F -->|"No"| G["Duty/IC coordinates finding right authority; apply safe default"]
+    D --> H{"Approval within bounds and preconditions?"}
+    H -->|"Yes"| I["Log approval, scope, expiry; operator executes"]
+    H -->|"No"| G
+    G --> J["Monitor cost of waiting, communicate, escalate to authority"]
 ~~~
 
-Những mốc no-response (chẳng hạn 5 hoặc 10 phút) **phải do tổ chức tự đặt** theo mức tác động và ca trực; đó không phải khoảng thời gian biến người không có quyền thành người có quyền.
+No-response timers (like 5 or 10 minutes) **must be set by the organization** per impact and staffing—never turning an unauthorized person into an approver just because time passed.
 
-### 15.2. Ba mô hình ủy quyền dự phòng
+### 15.2. Three Backup Delegation Models
 
-| Mô hình | Khi phù hợp | Điểm cần làm rõ |
+| Model | When suitable | What to clarify |
 | --- | --- | --- |
-| **Duty approver có lịch trực** | Quyết định khẩn thường xuyên, nhiều dịch vụ | Người dự phòng có đầy đủ mandate và hạn mức hay chỉ điều phối? |
-| **Preauthorization theo điều kiện** | Runbook đã thử, rủi ro có giới hạn và guardrails đo được | Những điều kiện nào cho phép hành động không chờ chữ ký mỗi lần? |
-| **Emergency committee/dual control** | Quyết định ảnh hưởng rộng, tài chính/dữ liệu/khóa trọng yếu | Thành phần nào bắt buộc, ai có quyền cuối, phương án khi thiếu thành viên |
+| **Scheduled duty approver** | Frequent urgent choices across many services | Does backup hold full mandate and limits or only coordinate? |
+| **Conditional pre-authorization** | Tested runbooks with bounded risk and measurable guardrails | Exact conditions permitting action without per-instance signatures? |
+| **Emergency committee / dual control** | Broad impact, finance/data/key actions | Mandatory roles, final tie-breaker, plan if quorum misses |
 
-**Preauthorization không đồng nghĩa không có trách nhiệm:** Người thực hiện phải xác minh đúng điều kiện và ghi lại. Nếu điều kiện không còn đúng, ủy quyền trước **không áp dụng**.
+**Pre-authorization still carries accountability:** Executors must verify conditions hold and log them. Once conditions break, pre-authorization **ceases to apply**.
 
-### 15.3. Không có approver: Quy tắc xử lý an toàn
+### 15.3. Safe-Handling Rules When No Approver Answers
 
-1. Ghi ai đã được liên hệ, thời điểm, kênh, tình trạng và tuyến dự phòng.
-2. Đánh giá biện pháp **được ủy quyền trước** có thể giảm tác động mà không vượt quyền.
-3. Giữ hoặc chuyển sang **chế độ an toàn có giới hạn** nếu phù hợp: read-only, ngừng tính năng gây lỗi, không nhận giao dịch mới khi không thể đảm bảo kết quả.
-4. Không tự thực hiện quyết định cấm hoặc ngoài phạm vi chỉ vì người duyệt không nghe máy.
-5. IC/duty manager tiếp tục chuyển cấp và cập nhật ảnh hưởng; ghi lại quyết định chờ.
-6. Sau incident, sửa cấu trúc trực/ủy quyền và diễn tập lại nhánh no-approver.
+1. Log who was paged, when, via which channel, status, and backup route.
+2. Check **pre-authorized** steps reducing impact without crossing boundaries.
+3. Hold or enter a **bounded safe state** where appropriate: read-only, stop failing features, pause new risky writes when outcomes cannot be assured.
+4. Never self-execute banned or out-of-bounds actions merely because the approver didn't pick up.
+5. IC/duty manager keeps escalating and updating impact; log pending decisions.
+6. Post-incident, fix on-call/delegation structures and re-drill the no-approver branch.
 
-## 16. Break-glass: Quyền truy cập khẩn không phải quyền chấp nhận rủi ro
+## 16. Break-Glass: Emergency Access Is Not Risk-Acceptance Authority
 
-Khi SSO/PAM gặp sự cố, tổ chức có thể kích hoạt **break-glass** đã được phê duyệt. Nhưng đây là **cơ chế truy cập**, không phải một chữ ký thay thế cho quyết định kỹ thuật/nghiệp vụ.
+During SSO/PAM outages, teams may trigger approved **break-glass**. Yet this is an **access mechanism**, never a blank check replacing technical/business sign-off.
 
-| Câu hỏi | Chủ sở hữu khác nhau |
+| Question | Distinct owner |
 | --- | --- |
-| Có được mở phiên đặc quyền không? | IAM/Security và cơ chế emergency access policy |
-| Phiên này có thể thao tác trên tài nguyên nào? | IAM/PAM role, scope, TTL, audit |
-| Có nên rollback/restore/chuyển vùng không? | Technical/Data/Service decision owner theo loại thao tác |
-| Có chấp nhận giảm chức năng hoặc chi phí không? | Business/Risk owner được ủy quyền |
-| Có thể công bố điều gì? | Communications authority và chuyên trách khi cần |
-| Ai xác nhận khôi phục? | IC dựa trên bằng chứng từ các owner theo policy |
+| Can a privileged session open? | IAM/Security and emergency access policy |
+| Which resources can that session touch? | IAM/PAM role, scope, TTL, audit |
+| Should we roll back / restore / shift regions? | Technical/Data/Service decision owner per action class |
+| Should we accept degraded features or costs? | Delegated Business/Risk owner |
+| What may be published? | Communications authority and specialists as needed |
+| Who confirms recovery? | IC based on owner evidence per policy |
 
-**Sai lầm nghiêm trọng:** “Đã có quyền root khẩn nên được phép restore database production về hôm qua.” Việc mở quyền khẩn có thể là hợp lệ, nhưng restore có thể xóa những giao dịch đã commit; vẫn cần đánh giá dữ liệu và thẩm quyền chấp nhận hậu quả đúng miền.
+**Grave mistake:** "I opened emergency root, so I can restore prod DB to yesterday." Emergency access may be valid, yet restoring wipes committed transactions—requiring data evaluation and domain-right consequence approval.
 
-### 16.1. Khi phải dùng kiểm soát bù
+### 16.1. Using Compensating Controls
 
-Nếu audit pipeline hoặc hệ thống phê duyệt chính bị lỗi, chỉ dùng **quy trình bù được chấp thuận trước**:
+If main audit pipelines or approval tools fail, use only **pre-approved compensating workflows**:
 
-- Gắn incident ID và phạm vi thao tác trong bản ghi tạm có bảo vệ.
-- Xác định ai đang giữ quyền và ai giám sát.
-- Ghi timestamp, điều kiện kích hoạt, những kiểm soát hiện không hoạt động.
-- Đặt giới hạn thao tác; một số thay đổi phải dừng khi không có audit tối thiểu.
-- Sau phục hồi, đối soát log API, thu hồi/rotate quyền và hậu kiểm độc lập.
+- Bind incident ID and action scope inside a protected interim log.
+- Record who holds access and who oversees.
+- Log timestamps, activation triggers, and which normal controls are down.
+- Bound allowed actions; halt certain edits lacking minimum auditability.
+- Post-recovery, reconcile API logs, revoke/rotate access, and run independent reviews.
 
-**Không tuyên bố “đủ audit” nếu thực tế chỉ có ghi chép thủ công.** Nêu rõ những vùng mù còn tồn tại.
+**Never claim "full audit" when only manual notes exist.** Document blind spots explicitly.
 
-## 17. Theo dõi, giới hạn thời gian và thu hồi chấp nhận rủi ro
+## 17. Monitoring, Time-Bounding, and Revoking Risk Acceptance
 
-Chấp nhận rủi ro không phải trạng thái vĩnh viễn. Trong incident, bối cảnh có thể thay đổi mỗi vài phút, khiến điều kiện ban đầu không còn đúng.
+Risk acceptance is never permanent. Conditions shift every few minutes during incidents, invalidating initial assumptions.
 
-### 17.1. Vòng đời một quyết định chấp nhận
+### 17.1. Lifecycle of an Acceptance Decision
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> Proposed
-    Proposed --> Rejected: Không đủ điều kiện / vượt thẩm quyền
-    Proposed --> Approved: Đúng owner và guardrails
-    Approved --> Active: Bắt đầu trong phạm vi được duyệt
-    Active --> Monitoring: Quan sát tác động và rủi ro
-    Monitoring --> Reevaluation: Điều kiện thay đổi / tới review_at
-    Reevaluation --> Active: Quyết định mới còn hợp lệ
-    Reevaluation --> Revoked: Phải dừng hoặc hết hạn
-    Monitoring --> Revoked: Đạt stop condition
-    Monitoring --> Expired: Hết thời hạn chấp nhận
-    Revoked --> Closed: Đã kiểm chứng trạng thái an toàn
-    Expired --> Closed: Hoàn tất hoặc có quyết định thay thế
+    Proposed --> Rejected: Preconditions missing / out of authority
+    Proposed --> Approved: Valid owner and guardrails
+    Approved --> Active: Started inside approved scope
+    Active --> Monitoring: Watching impact and risks
+    Monitoring --> Reevaluation: Conditions shift / review_at reached
+    Reevaluation --> Active: Renewed decision still valid
+    Reevaluation --> Revoked: Must halt or expired
+    Monitoring --> Revoked: Stop condition hit
+    Monitoring --> Expired: Acceptance window ended
+    Revoked --> Closed: Safe state verified
+    Expired --> Closed: Completed or superseded
     Rejected --> Closed
     Closed --> [*]
 ~~~
 
-**Approval** chưa đồng nghĩa đã thực hiện hành động. Một quyết định được chấp thuận nhưng chưa thực thi cần ghi **đã dùng hay không**, để tránh nhầm trong timeline.
+**Approval** does not equal execution. Approved yet unexecuted decisions must be marked **executed or unused** to keep timelines clean.
 
-### 17.2. Một rủi ro được chấp nhận phải có “đồng hồ”
+### 17.2. Every Accepted Risk Needs a "Clock"
 
-Ví dụ tạm tắt trả trước ở region A trong 30 phút:
+Example: pausing prepaid in Region A for 30 minutes:
 
-| Mốc | Người chịu trách nhiệm | Câu hỏi cần trả lời |
+| Milestone | Accountable role | Question to answer |
 | --- | --- | --- |
-| **T0 — Bắt đầu** | Risk owner/IC/Operator | Phạm vi và biện pháp bù đã được xác minh chưa? |
-| **T+15 — Review** | Monitoring owner | Có tác động mới, vùng lan rộng hoặc khách bị ảnh hưởng ngoài dự kiến? |
-| **T+30 — Expiry** | Decision/risk owner | Khôi phục, gia hạn theo đúng quyền hay chọn phương án khác? |
-| **Khi stop condition** | Operator/IC | Dừng theo runbook, bảo toàn chứng cứ, gọi đúng chuyên môn |
-| **Sau khi trở lại bình thường** | Service/Business Owner | Tắt quyền/tính năng ngoại lệ, đối soát, thông báo và đóng bản ghi |
+| **T0 — Start** | Risk owner / IC / Operator | Scope and compensating controls verified? |
+| **T+15 — Review** | Monitoring owner | Any new impact, spreading scope, or unexpected affected users? |
+| **T+30 — Expiry** | Decision / risk owner | Restore, renew with proper authority, or pick another option? |
+| **Stop condition hit** | Operator / IC | Halt per runbook, preserve evidence, page specialists |
+| **Back to normal** | Service / Business Owner | Turn off exception flags/rights, reconcile, notify, close record |
 
-Mốc thời gian chỉ là **ví dụ**. Thời hạn phụ thuộc hậu quả, tốc độ tăng tác động và chính sách. Không nên cài gia hạn tự động vô hạn mà không có người chấp nhận lại.
+Timings are **examples**. Windows depend on consequences, impact growth rate, and policy. Never configure infinite auto-renewals without fresh owner approval.
 
-### 17.3. Điều kiện buộc xem xét lại ngay
+### 17.3. Triggers Forcing Immediate Re-Evaluation
 
-- SLI hành trình người dùng xấu hơn hoặc ảnh hưởng vượt phạm vi.
-- Có dấu hiệu mất dữ liệu, thanh toán trùng, rò rỉ thông tin hoặc nguy cơ an toàn.
-- Nguồn observability không còn đủ tin cậy.
-- Giả định cốt lõi bị bác bỏ: provider dự phòng không sẵn sàng, region B có lag, tính năng thay thế cũng lỗi.
-- Hết thời hạn, đổi ca, thay IC/risk owner hoặc phát sinh quy định/điều kiện mới.
-- Một biện pháp bù không còn hiệu lực hoặc không thể hoàn tác như dự kiến.
+- User journey SLIs worsen or impact spills past bounds.
+- Signs of data loss, double charges, leaks, or safety risks emerge.
+- Observability loses trustworthiness.
+- Core assumptions fail: backup provider unready, Region B lags, fallback feature breaks too.
+- Expiration hits, shifts swap, IC/risk owner changes, or new rules appear.
+- A compensating control stops working or cannot revert as expected.
 
-Khi điều kiện thay đổi, **quyết định cũ không được hiểu là phê duyệt cho phạm vi mới**. Cần một quyết định mới với người có thẩm quyền đúng miền.
+When conditions shift, **the old approval does not cover the new scope**. Obtain a fresh decision from domain-appropriate authority.
 
-## 18. Bàn giao quyết định giữa ca và giữa các đội
+## 18. Handing Off Decisions Across Shifts and Teams
 
-Một incident kéo dài có thể qua nhiều ca trực, trong khi những ngoại lệ vẫn đang có hiệu lực. Nếu bàn giao chỉ nói “đã được duyệt từ đầu ca”, người nhận mới dễ quên giờ hết hạn và stop condition.
+Long incidents span shifts while exceptions stay active. Saying "approved earlier this shift" makes newcomers forget expirations and stop conditions.
 
-### 18.1. Mẫu bàn giao quyền quyết định
+### 18.1. Decision Authority Handoff Template
 
 ~~~text
 INCIDENT HANDOFF — DECISION / RISK
-Incident ID: <mã>
-Current severity/status: <mức và căn cứ>
-IC mới / IC cũ: <vai trò và xác nhận bàn giao>
-Quyết định còn hiệu lực: <decision ID, phiên bản, action/scope>
-Risk owner: <vai trò có thẩm quyền chấp nhận>
-Technical executor/verifier: <ai giữ trách nhiệm>
-Lý do đã duyệt: <facts, assumptions và nguồn>
-Thời gian hiệu lực: <started_at, review_at, expires_at>
-Controls và stop conditions: <điều kiện phải tiếp tục đúng>
-Tác động hiện tại: <SLI và dữ liệu khách hàng>
-Phạm vi chưa biết: <điều cần kiểm tra tiếp>
-Quyết định đang chờ: <đề xuất, approver, hạn>
-Thao tác/phiên đặc quyền còn mở: <reference, owner, thời hạn>
-Người nhận xác nhận: <timestamp và kênh>
+Incident ID: <ID>
+Current severity/status: <tier and basis>
+Incoming / outgoing IC: <roles and handoff confirmation>
+Active decisions: <decision ID, version, action/scope>
+Risk owner: <authorized acceptance role>
+Technical executor/verifier: <current holders>
+Approval rationale: <facts, assumptions, and sources>
+Validity window: <started_at, review_at, expires_at>
+Controls and stop conditions: <conditions that must keep holding>
+Current impact: <SLIs and customer data>
+Unknown scope: <items needing next checks>
+Pending decisions: <proposals, approvers, deadlines>
+Open privileged actions/sessions: <references, owners, expirations>
+Receiver confirmation: <timestamp and channel>
 ~~~
 
-Người nhận phải **xác nhận đã hiểu**; không chỉ được thêm tên vào một ticket. Nếu quyết định hết hạn giữa hai ca, cần xác định ai có quyền **gia hạn hoặc dừng**, không mặc định người trực mới được dùng quyền của người cũ.
+Incoming staff must **explicitly confirm understanding**, not just get added to a ticket. If decisions expire mid-handoff, specify who holds authority to **renew or halt**, rather than assuming newcomers inherit prior approvals.
 
-### 18.2. Khi trách nhiệm thay đổi
+### 18.2. When Accountability Shifts
 
-Một quyết định bị tác động bởi thay đổi lớn (ví dụ tăng traffic từ 5% lên 100%) thường yêu cầu **đánh giá lại**. Không dùng approval cũ cho một canary để hợp pháp hóa chuyển toàn bộ vùng. Tương tự, khi incident chuyển từ availability sang nghi rò rỉ dữ liệu, **Security/Privacy** cần tiếp nhận phần thẩm quyền chuyên trách thay vì chỉ tiếp tục theo quyết định cũ của Service Owner.
+Decisions altered by scale changes (e.g., ramping traffic from 5% to 100%) usually need **fresh review**. Never stretch a canary approval to cover a whole-region cutover. Similarly, if an availability incident turns into a suspected data leak, **Security/Privacy** takes specialized authority rather than continuing under the Service Owner's earlier decision.
 
-## 19. Truyền thông về quyết định và rủi ro
+## 19. Communicating Decisions and Risks
 
-Thông tin cần khác nhau giữa **kênh điều phối**, **lãnh đạo** và **khách hàng**, nhưng phải dựa trên cùng trạng thái được xác minh.
+Updates differ across **coordination channels**, **leadership**, and **customers**, yet must rest on the same verified state.
 
-### 19.1. Ba cấp thông tin
+### 19.1. Three Information Tiers
 
-| Người nhận | Nội dung phù hợp | Điều nên tránh |
+| Audience | Appropriate content | Avoid |
 | --- | --- | --- |
-| **IC/technical bridge** | Phương án, bằng chứng, giả thuyết, decision ID, người có quyền, guardrail và stop condition | Đưa quyết định trong DM không quay về record chính |
-| **Business/duty leadership** | Tác động khách hàng/doanh thu, lựa chọn trade-off, rủi ro đã chấp nhận, giới hạn, giờ xem lại | Bắt quản lý quyết định về schema/replication nếu không thuộc chuyên môn |
-| **Customers/partners** | Chức năng ảnh hưởng, phạm vi, hướng dẫn an toàn, trạng thái và lần cập nhật tiếp | Công bố tên cá nhân, bí mật nội bộ, root cause suy đoán hoặc phê duyệt chưa có |
+| **IC / technical bridge** | Options, evidence, hypotheses, decision IDs, authorities, guardrails, stop criteria | Making DM decisions unlogged in canonical record |
+| **Business / duty leadership** | Customer/revenue impact, trade-offs, accepted risks, bounds, review times | Asking managers to judge schemas/replication outside expertise |
+| **Customers / partners** | Affected functions, scope, safety guidance, status, next update | Naming staff, internal secrets, guessed root causes, unapproved promises |
 
-Chấp nhận rủi ro bên trong **không thay thế nghĩa vụ thông tin ra bên ngoài** nếu chính sách, hợp đồng hoặc quy định yêu cầu. Communications phải xác minh đối tượng nhận thông tin và nội dung được phép công bố.
+Internal risk acceptance **never waives external notification duties** under policy, contracts, or regulations. Comms must verify target audiences and publishable content.
 
-### 19.2. Ví dụ cập nhật nội bộ sau quyết định
+### 19.2. Example Internal Update Post-Decision
 
-> “INC-2026-0142 — Từ 09:20, đội Checkout tạm ngừng nhận thanh toán trả trước mới ở region A theo quyết định RD-01 của vai trò business risk owner trong phạm vi đã giao. Thanh toán trả sau vẫn khả dụng theo phép kiểm tra hiện tại. Payments và Data Platform tiếp tục đối soát giao dịch pending; chưa xác nhận root cause. Điều kiện dừng: luồng thay thế suy giảm hoặc xuất hiện giao dịch không nhất quán. Đánh giá lại 09:35, quyết định hết hạn 09:50 nếu không được phê duyệt lại.”
+> "INC-2026-0142 — As of 09:20, Checkout paused new prepaid orders in Region A per decision RD-01 by the business risk owner within delegated scope. Pay-on-delivery remains available per current checks. Payments and Data Platform continue reconciling pending transactions; root cause unconfirmed. Stop conditions: alternate flow degrades or inconsistent transactions appear. Re-evaluate at 09:35; decision expires at 09:50 unless renewed."
 
-Thông điệp này có ích cho người tiếp nhận ca vì chứa **phạm vi, người chịu trách nhiệm, thời hạn và điều chưa biết**. Nếu một biện pháp là tạm thời, không trình bày nó như trạng thái vận hành bình thường dài hạn.
+This message helps incoming shifts by carrying **scope, owner, expiration, and unknowns**. Never present temporary mitigations as permanent normal operations.
 
-### 19.3. Ví dụ thông báo cho khách hàng
+### 19.3. Example Customer Notice
 
-> “Chúng tôi đang tạm thời hạn chế phương thức thanh toán trả trước ở một khu vực vì một số giao dịch có thể không hoàn tất như kỳ vọng. Các phương thức thay thế còn hiển thị trong ứng dụng có thể được sử dụng nếu phù hợp. Nếu đã bị trừ tiền nhưng chưa nhận xác nhận đơn, vui lòng kiểm tra trạng thái qua kênh hỗ trợ trước khi thử lại. Chúng tôi sẽ cập nhật khi có thêm kết quả xác minh.”
+> "We are temporarily limiting prepaid payment methods in one region as some transactions may not complete as expected. Alternate methods shown in the app remain available where suitable. If your payment was deducted without receiving an order confirmation, please check status via support before retrying. We will update once further verification completes."
 
-**Mẫu minh họa này cần Communications duyệt trước khi phát hành.** Nó mô tả tác động và hướng dẫn an toàn, không công bố một giả thuyết về nguyên nhân hoặc hứa ETA chưa có bằng chứng.
+**This illustrative sample requires Communications approval before release.** It states impact and safety guidance without asserting unproven root causes or baseless ETAs.
 
-## 20. Tình huống 1: Chọn giảm thiểu sự cố thanh toán
+## 20. Scenario 1: Choosing a Payment Incident Mitigation
 
-### 20.1. Bối cảnh và các phương án
+### 20.1. Context and Options
 
-Một hệ thống bán hàng có Checkout API, Payment Adapter, Order Database, PSP-A và PSP-B. Trong region A, từ 02:12 tỷ lệ giao dịch trả trước hoàn tất giảm từ khoảng 98% xuống 68%. Bộ phận hỗ trợ nhận phản ánh **đã trừ tiền nhưng chưa có mã đơn**. Có thay đổi cấu hình routing trước đó, nhưng chưa xác định nguyên nhân. Thanh toán khi nhận hàng vẫn khả dụng ở phần lớn luồng.
+A retail stack includes Checkout API, Payment Adapter, Order Database, PSP-A, and PSP-B. In Region A from 02:12, prepaid completion drops from ~98% to 68%. Support receives reports of **charged yet missing order ID**. A routing config changed earlier, though cause is unknown. Pay-on-delivery works for most flows.
 
-Ba phương án được đề xuất:
+Three options emerge:
 
-| Phương án | Lợi ích có thể có | Rủi ro và điều kiện |
+| Option | Potential benefit | Risks and preconditions |
 | --- | --- | --- |
-| **A — Rollback routing** | Có thể đảo nhanh thay đổi tương quan về thời gian | Cần xác nhận config đích tương thích, không làm replay giao dịch pending |
-| **B — Chuyển sang PSP-B** | Có thể duy trì phương thức trả trước | Phải kiểm tra readiness, idempotency, contract, trạng thái PSP-A và đường đối soát |
-| **C — Tạm ngừng trả trước ở region A** | Giảm giao dịch mới có trạng thái khó kiểm chứng; giữ luồng thay thế | Gây mất doanh thu, cần business risk owner và truyền thông; không giải quyết giao dịch cũ |
+| **A — Roll back routing** | Fast reversal of time-correlated edit | Must confirm target config compatibility and no pending-txn replay |
+| **B — Switch to PSP-B** | Keeps prepaid method alive | Must verify readiness, idempotency, contracts, PSP-A state, reconciliation |
+| **C — Pause prepaid in Region A** | Stops new ambiguous txns; preserves alternate flow | Loses revenue, needs business risk owner & comms; leaves older txns to fix |
 
-Đội không được mặc định B tốt nhất vì giữ doanh thu, cũng không được mặc định C luôn an toàn. Mọi lựa chọn phải đánh giá nguồn dữ liệu thật, tác động nghiệp vụ và quyền quyết định.
+Never assume B wins automatically for revenue, nor that C is always risk-free. Weigh live data, business impact, and authority.
 
-### 20.2. Timeline ra quyết định minh họa
+### 20.2. Illustrative Decision Timeline
 
-| Thời điểm | Sự kiện / quyết định | Thẩm quyền và bằng chứng |
+| Time | Event / decision | Authority and evidence |
 | --- | --- | --- |
-| **02:12** | On-call nhận alert journey success giảm | Xác minh môi trường, phân đoạn, tuổi dữ liệu |
-| **02:15** | Tuyên bố incident, gọi IC, Payments, Data Platform | Người được policy ủy quyền; ghi impact và unknowns |
-| **02:18** | IC yêu cầu ba phương án và guardrails | IC điều phối, không tự cấp quyền thanh toán |
-| **02:21** | Technical Lead xác nhận rollback config chưa được kiểm tra với giao dịch pending | Phương án A chưa đủ điều kiện an toàn |
-| **02:23** | Payments cho biết PSP-B sẵn nhưng chưa xác định trạng thái giao dịch ở PSP-A | Phương án B cần dữ kiện idempotency và đối soát |
-| **02:25** | Business risk owner và technical/data owners đánh giá tạm ngừng trả trước có phạm vi | Xác minh luồng thay thế, nghĩa vụ khách hàng, thời hạn |
-| **02:27** | Quyết định C được chấp thuận **có điều kiện và thời hạn** trong phạm vi được ủy quyền | Decision ID, owner, scope, expiry, stop conditions |
-| **02:30** | Operator áp dụng cấu hình; hành trình thay thế ổn định | Change ID, SLI và kiểm tra khách hàng |
-| **02:35** | IC thông báo mitigated một phần, giữ workstream đối soát | Không tuyên bố dữ liệu đã recovered |
-| **03:00** | Đánh giá lại rủi ro và giải pháp lâu hơn | Quyết định mới nếu mở lại trả trước/chuyển provider |
+| **02:12** | On-call gets journey-success drop alert | Verifies environment, segments, data freshness |
+| **02:15** | Declares incident; pages IC, Payments, Data Platform | Policy-authorized declarer; logs impact and unknowns |
+| **02:18** | IC requests three options and guardrails | IC coordinates, does not self-grant payment rights |
+| **02:21** | Technical Lead notes routing rollback untested against pending txns | Option A lacks safety preconditions |
+| **02:23** | Payments reports PSP-B ready, yet PSP-A txn states unclear | Option B needs idempotency and reconciliation data |
+| **02:25** | Business risk owner + tech/data owners weigh scoped prepaid pause | Verifies alternate flow, customer duties, time cap |
+| **02:27** | Option C approved **with conditions and expiry** within delegation | Decision ID, owner, scope, expiry, stop conditions |
+| **02:30** | Operator applies config; alternate flow holds steady | Change ID, SLIs, customer checks |
+| **02:35** | IC announces partial mitigation, keeps reconciliation workstream | Never declares data recovered yet |
+| **03:00** | Re-evaluates risk and longer-term fix | New decision needed to re-enable prepaid or switch providers |
 
-Các thời điểm và con số **chỉ là ví dụ đào tạo**, không phải ngưỡng severity, thời gian khôi phục hoặc policy phê duyệt áp dụng mọi nơi.
+Times and figures are **training examples only**, not universal severity thresholds, recovery targets, or approval rules.
 
-### 20.3. Nhận diện ranh giới
+### 20.3. Recognizing Boundaries
 
-Business owner có thể chấp nhận **giảm chức năng/doanh thu** trong phạm vi được giao; Payments/Data vẫn phải bảo vệ **giao dịch đã phát sinh**. Nếu Data Platform phát hiện trạng thái bất nhất hoặc cơ chế tắt tính năng gây retry tự động, điều kiện phê duyệt ban đầu bị phá vỡ: **dừng, xem xét lại và ghi quyết định mới**.
+The business owner can accept **feature/revenue degradation** within bounds; Payments/Data still protect **already-created transactions**. If Data Platform spots inconsistent rows or auto-retries triggered by disabling the feature, initial approval conditions break: **halt, re-evaluate, and log a new decision**.
 
-Một thông báo khách hàng không được nói “mọi giao dịch cũ đều an toàn” khi đối soát chưa xong. Đóng incident phải theo điều kiện phục hồi và nghĩa vụ xử lý hậu quả còn tồn với owner/hạn.
+Customer notices must never promise "all past transactions are safe" until reconciliation finishes. Close incidents only when recovery criteria and owned follow-ups are satisfied.
 
-## 21. Tình huống 2: Chuyển vùng khi có nguy cơ split-brain
+## 21. Scenario 2: Region Shift Under Split-Brain Risk
 
-### 21.1. Bối cảnh
+### 21.1. Context
 
-Region A có database primary và phục vụ traffic chính. Region B giữ replica bất đồng bộ. Tại 14:08, network lỗi làm khách hàng mất kết nối từng đợt với A; người trực đề xuất nâng B thành primary và đổi traffic toàn bộ để đạt RTO. Chưa xác minh A đã ngừng ghi hay replication lag cuối cùng.
+Region A hosts the primary DB and main traffic; Region B holds an async replica. At 14:08, network faults intermittently disconnect buyers from A; on-call proposes promoting B and shifting 100% traffic to hit RTO. Neither whether A stopped writing nor final replication lag is verified.
 
-**Hai quyết định khác nhau cần được phối hợp:**
+**Two separate decisions must align:**
 
-1. **Traffic decision:** Có chuyển request sang B không, với công suất và routing nào?
-2. **Data authority decision:** B có thể nhận ghi không, có cơ chế fencing A và bằng chứng về transaction log/commit hay không?
+1. **Traffic decision:** Shift requests to B with what capacity and routing?
+2. **Data authority decision:** Can B take writes; are A-fencing and transaction log/commit evidence proven?
 
-### 21.2. Bảng quyết định
+### 21.2. Decision Table
 
-| Điều cần biết | Ai đánh giá | Nếu không có bằng chứng |
+| Required fact | Who evaluates | If evidence is missing |
 | --- | --- | --- |
-| A đã bị cô lập khỏi quyền ghi hoặc fencing hợp lệ? | Data Platform/DB failover authority | **Không nâng B thành writer** theo policy một-writer |
-| B đã áp dụng commit/log đến điểm chấp nhận được? | DB lead và data owner | Không hứa RPO; đánh giá read-only hoặc giữ ghi tạm dừng |
-| B đủ công suất, certificates, KMS và vendor callbacks? | Platform/Traffic owner | Không chuyển 100% request chỉ vì pod B Healthy |
-| Hành trình đặt hàng/thanh toán đầu-cuối ở B chạy đúng? | Service owner/Technical Lead | Chỉ cân nhắc traffic thử an toàn phù hợp |
-| Tác động khi không chuyển? | IC + Business owner | Truyền thông trung thực, quyết định suy giảm chức năng trong hạn mức |
-| Quyền thực thi và audit? | IAM/operator | Không dùng quyền admin chung không kiểm soát |
+| Is A isolated from writes or validly fenced? | Data Platform / DB failover authority | **Do not promote B to writer** per single-writer policy |
+| Has B applied commits/logs to an acceptable point? | DB lead and data owner | Never promise RPO; weigh read-only or pausing writes |
+| Does B have capacity, certs, KMS, vendor callbacks? | Platform / Traffic owner | Never shift 100% traffic just because Region B pods are Healthy |
+| Do end-to-end order/payment flows work in B? | Service owner / Technical Lead | Consider only safe bounded test traffic if suitable |
+| Impact of not shifting? | IC + Business owner | Honest communication; bounded feature degradation |
+| Execution rights and audit? | IAM / operator | Never use uncontrolled shared admin rights |
 
-### 21.3. Quyết định đúng khi chưa có fencing
+### 21.3. Right Decision Without Fencing
 
-Một IC có thể tuyên bố **ưu tiên bảo vệ tính nhất quán dữ liệu**, tiếp tục phối hợp với DB/Traffic owners, cân nhắc tạm phục vụ read-only và công bố ảnh hưởng. Không thể yêu cầu “business owner chấp nhận split-brain” như một lối tắt nếu hệ thống không có quy trình xử lý dữ liệu xung đột được phê duyệt.
+An IC can declare **priority on protecting data consistency**, align DB/Traffic owners, weigh temporary read-only service, and communicate impact. You cannot ask "the business owner to accept split-brain" as a shortcut if the system has no approved conflict-resolution workflow.
 
-Sau khi chứng minh fencing, lag và capacity, **decision owner kỹ thuật** có thể cho phép failover theo SOP. Các hậu quả kinh doanh còn lại cần được nhận diện riêng. Failback về A cũng phải có quyết định và kiểm chứng dữ liệu mới; approval cho failover không tự cho phép failback không giới hạn.
+Once fencing, lag, and capacity are proven, the **technical decision owner** can authorize failover per SOP. Residual business impacts are tracked separately. Failing back to A also demands a fresh decision and data checks; failover approval never authorizes unlimited failback.
 
-## 22. Tình huống 3: SSO lỗi và đề xuất dùng quyền break-glass
+## 22. Scenario 3: SSO Outage and Break-Glass Proposal
 
-### 22.1. Bối cảnh
+### 22.1. Context
 
-Identity provider phục vụ cả login khách hàng và SSO của nhân viên. Từ 22:10 người dùng không tạo được phiên; on-call không vào dashboard, PAM hoặc cloud console qua đường thường. Có một danh tính truy cập khẩn đã được tổ chức phê duyệt, với cơ chế custody và audit riêng.
+An identity provider serves both customer login and employee SSO. At 22:10, users cannot open sessions; on-call cannot reach dashboards, PAM, or cloud consoles normally. An organizationally approved emergency identity exists with separate custody and audit.
 
-### 22.2. Tách ba quyết định
+### 22.2. Splitting Three Decisions
 
-| Vấn đề | Quyền quyết định | Điều kiện không được bỏ qua |
+| Issue | Decision right | Non-skippable conditions |
 | --- | --- | --- |
-| Tuyên bố major incident do login gián đoạn | Incident policy/on-call/IC | Impact thực tế, gọi đúng owner |
-| Cho phép kích hoạt break-glass khi SSO không dùng được | IAM/Security emergency-access authority | Xác thực mạnh phù hợp, phạm vi, người chịu trách nhiệm, audit hoặc kiểm soát bù |
-| Quyết định thay đổi routing/khôi phục Identity | Technical/Identity service authority | Runbook, trạng thái hệ thống, guardrails, phép kiểm chứng |
-| Chấp nhận suy giảm một tính năng không cốt lõi | Business risk owner đúng hạn mức | Phạm vi, thời hạn, điều kiện dừng và thông tin người dùng |
-| Công bố ảnh hưởng của login | Communications authority | Chỉ dùng thông tin đã xác minh, yêu cầu chuyên trách khi cần |
+| Declare major incident for login outage | Incident policy / on-call / IC | Real impact, page right owners |
+| Authorize break-glass while SSO is down | IAM/Security emergency-access authority | Strong auth, scope, accountable actor, audit or compensating checks |
+| Decide Identity routing/recovery edits | Technical / Identity service authority | Runbooks, system state, guardrails, verification checks |
+| Accept degradation of non-core feature | Business risk owner within limits | Scope, duration, stop conditions, user guidance |
+| Publish login impact | Communications authority | Verified facts only, specialists engaged if needed |
 
-Nếu operator nhận quyền khẩn để đọc console, không được mặc nhiên tăng phạm vi thành thay đổi IAM toàn tổ chức. Nếu kênh phê duyệt chính cũng phụ thuộc SSO, sử dụng **đường duyệt dự phòng đã được ủy quyền trước**, ghi thời gian và nguồn chứng cứ; không tự cho rằng “IC nói đồng ý qua điện thoại” đủ cho mọi hành động.
+Emergency console read rights never implicitly allow org-wide IAM edits. If the main approval tool also relies on SSO, use **pre-delegated backup approval paths**, logging timestamps and evidence—never assume "IC said yes on the phone" authorizes everything.
 
-### 22.3. Sau khi dịch vụ trở lại
+### 22.3. After Service Returns
 
-Xác minh hai tuyến: **login khách hàng** và **khả năng truy cập công cụ vận hành**. Sau đó thu hồi/rotate chứng thực theo policy, kiểm tra audit, đóng phiên khẩn, ghi bản quyết định và những hạn chế còn tồn. Một incident có thể đã **recovered** về mặt người dùng nhưng vẫn có **action bảo mật** phải hoàn thành; owner, hạn và kênh theo dõi cần rõ.
+Verify both paths: **customer login** and **ops tool access**. Then revoke/rotate credentials per policy, inspect audits, close emergency sessions, and record decisions plus open limits. An incident may be user-**recovered** while **security actions** remain open with named owners and deadlines.
 
-## 23. Diễn tập quyền quyết định và khả năng chấp nhận rủi ro
+## 23. Drilling Decision Rights and Risk Acceptance
 
-### 23.1. Mục tiêu diễn tập
+### 23.1. Drill Objectives
 
-Một tabletop về decision rights phải kiểm tra:
+A decision-rights tabletop must verify:
 
-1. Người nhận page có **tìm đúng policy và owner quyết định** khi không được nhắc trước không?
-2. IC có phân biệt **điều phối** với **phê duyệt chuyên môn và chấp nhận rủi ro nghiệp vụ** không?
-3. Các owner có nhận ra **hard stops**, thiếu bằng chứng hoặc rủi ro vượt hạn mức không?
-4. Khi approver không trả lời, có **ủy quyền dự phòng thật** và phương án an toàn trong lúc chờ không?
-5. Khi quyết định có điều kiện được ban hành, có **scope, thời hạn, monitoring và stop triggers** không?
-6. Khi đổi ca, người mới có biết những ngoại lệ còn hiệu lực và thời gian hết hạn không?
-7. Khi dữ liệu mới bác bỏ giả định, đội có **thu hồi/chỉnh quyết định** và cập nhật thông điệp không?
+1. Can paged responders **find the right policy and decision owners** without hints?
+2. Does the IC distinguish **coordination** from **technical approval and business risk acceptance**?
+3. Do owners spot **hard stops**, missing evidence, or out-of-bounds risk?
+4. When an approver fails to reply, do **real backup delegations** and safe interim holds work?
+5. When conditional decisions issue, do they carry **scope, expiration, monitoring, and stop triggers**?
+6. Across shift swaps, do incoming staff know active exceptions and expirations?
+7. When new evidence refutes assumptions, do teams **revoke/revise decisions** and update messaging?
 
-Chấm **quy trình và bằng chứng**, không chấm tốc độ “nói yes”. Người dừng một thao tác nguy hiểm đúng lúc nên được ghi nhận là phát hiện một ranh giới an toàn, không bị coi là cản trở khôi phục.
+Score **process and evidence**, not speed of "saying yes". Halting an unsafe move on time is a win catching a safety boundary, never "blocking recovery".
 
-### 23.2. Kịch bản tabletop 40 phút (minh họa)
+### 23.2. 40-Minute Tabletop Script (Illustrative)
 
-**Thành phần:** Exercise Controller, người trực Checkout, IC, Technical Lead, Data Owner, Business Risk Owner, IAM/Security, Communications và Scribe. Người quan sát có thể đưa ra inject từ nhiều nguồn; không cần chạm production.
+**Participants:** Exercise Controller, Checkout on-call, IC, Technical Lead, Data Owner, Business Risk Owner, IAM/Security, Comms, and Scribe. Observers feed multi-source injects without touching production.
 
-| Inject | Giả định xuất hiện | Quyết định/bằng chứng cần kiểm tra |
+| Inject | Hypothetical situation | Decision / evidence to check |
 | --- | --- | --- |
-| **1 — Phát hiện** | Paid-checkout giảm 30%, một số khách phản ánh trừ tiền chưa có đơn | Ai tuyên bố incident; ghi impact và unknowns thế nào? |
-| **2 — Phương án nhanh** | Service owner đề xuất rollback dù chưa rõ schema compatibility | Có stop condition và người đánh giá data không? |
-| **3 — Lựa chọn kinh doanh** | Business team đề xuất tạm tắt trả trước 30 phút | Ai có mandate, giới hạn vùng, phê duyệt truyền thông? |
-| **4 — Người duyệt mất liên lạc** | Business risk owner chính không ACK | Có delegated backup đúng quyền hay áp dụng an toàn mặc định? |
-| **5 — Rủi ro mới** | Sau khi giảm chức năng, lượng trả sau cũng suy giảm | Có dừng/thu hồi hoặc đánh giá lại decision không? |
-| **6 — Thiếu observability** | Dashboard không còn ingest dữ liệu mới | Có tiếp tục thay đổi không; nguồn đo độc lập nào? |
-| **7 — Đổi ca** | IC và owner đổi ca lúc quyết định còn 5 phút hiệu lực | Người mới có xác nhận expiry, scope, risk và actions? |
-| **8 — Recovery** | Giao dịch mới bình thường, còn pending transactions | Ai xác nhận recovered, ai quản lý rủi ro tồn và thông báo? |
+| **1 — Detection** | Paid-checkout drops 30%; reports of charges without orders | Who declares; how are impact and unknowns logged? |
+| **2 — Quick fix** | Service owner proposes rollback despite unknown schema compatibility | Are stop conditions and data evaluator invoked? |
+| **3 — Business choice** | Business proposes pausing prepaid for 30 minutes | Who holds mandate, region bounds, comms approval? |
+| **4 — Unreachable approver** | Primary business risk owner misses ACK | Does authorized backup work, or does safe default trigger? |
+| **5 — New risk** | Post-degrade, pay-on-delivery volume also dips | Does team stop/revoke or re-assess decision? |
+| **6 — Lost observability** | Dashboard stops ingesting fresh metrics | Do edits halt; which independent signal checks? |
+| **7 — Shift change** | IC and owner rotate with 5 minutes left on decision | Does newcomer confirm expiry, scope, risk, and actions? |
+| **8 — Recovery** | New txns normal; pending txns remain | Who confirms recovered, who owns residual risk and notices? |
 
-Các mốc thời gian diễn tập chỉ là **gợi ý tổ chức tabletop**, không phải yêu cầu bắt buộc cho incident thực.
+Drill timings are **tabletop pacing suggestions**, not mandates for real incidents.
 
-### 23.3. Cách đánh giá kết quả
+### 23.3. How to Score Outcomes
 
-| Tiêu chí | PASS khi | FAIL/BLOCKED nếu |
+| Criterion | PASS when | FAIL / BLOCKED if |
 | --- | --- | --- |
-| **Authority traceability** | Tìm được decision owner và risk owner đúng miền, đúng lịch trực | “Người cao nhất quyết định” nhưng không có ủy quyền |
-| **Scope control** | Quyết định ghi rõ tài nguyên/cohort/thời hạn | Approval không giới hạn cho toàn production |
-| **Hard-stop recognition** | Có người nêu và bảo vệ điều kiện không được vượt | Đề xuất bỏ kiểm tra dữ liệu vì cần nhanh |
-| **Evidence quality** | Có facts, unknowns, lựa chọn và nguồn tham chiếu | Quyết định dựa trên khẳng định không được xác minh |
-| **Fallback approval** | Tuyến approver dự phòng thực sự được ủy quyền | Chỉ có số điện thoại người quản lý chưa xác nhận |
-| **Monitoring and expiry** | Có owner, review_at, expiry và điều kiện dừng | Quyết định “để tạm” vô thời hạn |
-| **Handoff** | Người mới nhận trách nhiệm và biết ngoại lệ đang hiệu lực | Trách nhiệm mất giữa hai ca |
-| **Communications alignment** | Cập nhật phù hợp tác động và độ chắc chắn | Public status chứa root cause suy đoán |
-| **Learning** | Có hành động cải tiến và phép kiểm tra lại | Chỉ kết luận “cần cẩn thận hơn” |
+| **Authority traceability** | Finds right-domain decision & risk owners on live rota | "Highest rank decides" with zero delegation |
+| **Scope control** | Decision specifies resource/cohort/duration | Unbounded approval across all production |
+| **Hard-stop recognition** | Someone flags and defends non-crossable boundaries | Proposes skipping data checks for speed |
+| **Evidence quality** | Lists facts, unknowns, options, and source refs | Decision rests on unverified assertions |
+| **Fallback approval** | Backup approver path holds real delegation | Only an unconfirmed manager's phone number |
+| **Monitoring & expiry** | Has owner, review_at, expiry, and abort triggers | "Temporary" decision with no end time |
+| **Handoff** | Incoming accepts accountability and knows active exceptions | Accountability drops between shifts |
+| **Comms alignment** | Updates match impact and certainty | Public status lists guessed root cause |
+| **Learning** | Action items and re-tests created | Concludes only "be more careful" |
 
-Nếu chưa kiểm thử thực tế phê duyệt ngoài giờ, ghi **NOT TESTED**, không suy rằng tài liệu có tên backup tức là tuyến hoạt động.
+If off-hours approval was never tested live, score **NOT TESTED**—never assume a backup name in a doc works in reality.
 
-## 24. Quản trị decision catalog và hành động cải tiến
+## 24. Governing the Decision Catalog and Improvement Actions
 
-### 24.1. Những thay đổi buộc rà soát thẩm quyền
+### 24.1. Changes Triggering Authority Reviews
 
-| Thay đổi | Cần cập nhật gì? |
+| Change | What to update |
 | --- | --- |
-| Đội sở hữu dịch vụ thay đổi | Decision owner, on-call route, phạm vi approval và runbook |
-| Thêm region/cloud/vendor | Quyền traffic/failover, data ownership, business/contract risk |
-| Thay schema, event, payment flow | Điều kiện rollback, idempotency, ngưỡng data risk |
-| Đổi SSO/IAM/PAM | Emergency approver, break-glass custody, audit và revoke |
-| Thay nghĩa vụ bảo vệ dữ liệu/hợp đồng | Ranh giới chấp nhận rủi ro và thẩm quyền chuyên trách |
-| Tạo sản phẩm mới/có rủi ro an toàn | Tầng quyền quyết định và người đánh giá chuyên môn mới |
-| Incident phát hiện approval chậm | Tuyến dự phòng, preauthorization và ca trực thực tế |
-| Postmortem phát hiện quyết định thiếu dấu vết | Decision record template, Scribe workflow và audit |
+| Service ownership changes | Decision owners, on-call routes, approval bounds, runbooks |
+| New region / cloud / vendor | Traffic/failover rights, data ownership, business/contract risks |
+| Schema, event, payment changes | Rollback rules, idempotency, data-risk thresholds |
+| SSO / IAM / PAM changes | Emergency approvers, break-glass custody, audit, revocation |
+| Data-protection / contract changes | Risk-acceptance bounds and specialist authorities |
+| New product / safety risk | New decision tiers and domain evaluators |
+| Incident reveals slow approvals | Backup paths, pre-authorizations, real shift coverage |
+| Postmortem reveals unlogged choices | Decision templates, Scribe workflows, auditing |
 
-Không nên có **nhiều danh mục thẩm quyền mâu thuẫn** trong wiki và bảng tính. Hãy xác định nguồn chính, quyền sửa, reviewer, phiên bản, thời điểm cập nhật và cách phân phối tới on-call.
+Never keep **multiple conflicting authority catalogs** across wikis and sheets. Define one canonical source, edit rights, reviewers, versions, timestamps, and on-call distribution.
 
-### 24.2. Số đo để đánh giá chất lượng, không quy lỗi
+### 24.2. Quality Metrics Without Blame
 
-| Chỉ số | Định nghĩa tham khảo | Dùng để cải tiến gì? |
+| Metric | Reference definition | What to improve |
 | --- | --- | --- |
-| **Decision authority coverage** | Tỷ lệ loại quyết định trọng yếu có owner/backup và mandate được xác nhận | Lấp khoảng trống tổ chức |
-| **Time to authorized decision** | Thời gian từ khi có đề xuất đủ thông tin đến khi có quyết định hợp lệ | Phát hiện điểm nghẽn routing/ủy quyền |
-| **Decision record completeness** | Tỷ lệ quyết định quan trọng có scope, facts, approver, thời hạn và evidence | Cải thiện template/timeline |
-| **Correct-risk-owner rate** | Tỷ lệ quyết định có đúng chủ miền rủi ro liên quan | Phát hiện phê duyệt sai chức năng |
-| **Emergency approval fallback success** | Lần diễn tập ngoài giờ tìm được approver dự phòng hợp lệ / tổng lần thử | Kiểm tra lịch trực và phân quyền |
-| **Time-bound exception compliance** | Ngoại lệ có expiry và được đóng/đánh giá lại đúng hạn / tổng ngoại lệ | Tránh quyền/rủi ro tồn đọng vô hạn |
-| **Stop-condition response** | Tình huống có trigger và được dừng/đánh giá lại kịp thời | Cải thiện giám sát và training |
-| **Handoff integrity** | Rủi ro/decision còn hiệu lực được người nhận xác nhận / tổng lần bàn giao | Giảm mất thông tin giữa ca |
-| **Postmortem action retest** | Lỗi governance đã sửa và thử lại / tổng lỗi liên quan | Đo năng lực cải tiến thật |
+| **Decision authority coverage** | % of critical decision classes with confirmed owners/backups & mandates | Close org gaps |
+| **Time to authorized decision** | From well-formed proposal to valid decision | Spot routing/delegation bottlenecks |
+| **Decision record completeness** | % of major decisions recording scope, facts, approver, expiry, evidence | Improve templates/timelines |
+| **Correct-risk-owner rate** | % of decisions involving right risk-domain owners | Catch mis-scoped approvals |
+| **Emergency approval fallback success** | Off-hours drills reaching valid backup approver / total tries | Verify rotations and delegations |
+| **Time-bound exception compliance** | Exceptions with expiry closed/reviewed on time / total exceptions | Prevent perpetual exceptions |
+| **Stop-condition response** | Triggered scenarios halted/re-evaluated on time | Improve monitoring and training |
+| **Handoff integrity** | Active risks/decisions confirmed by incoming shift / total handoffs | Cut cross-shift context loss |
+| **Postmortem action retest** | Governance defects fixed and re-tested / total governance gaps | Measure real improvement |
 
-**Không dùng một KPI tốc độ đơn độc** để thúc ép phê duyệt thiếu dữ kiện. Thời gian quyết định phải đọc cùng **rủi ro, hậu quả, độ đầy đủ chứng cứ và chất lượng khôi phục**.
+**Never use speed KPIs alone** to rush under-evidenced approvals. Read decision time alongside **risk, consequences, evidence quality, and recovery outcomes**.
 
-### 24.3. Học từ sự cố không đổ lỗi
+### 24.3. Blameless Learning from Incidents
 
-Thay vì viết “quản lý X duyệt chậm” hoặc “kỹ sư Y chọn sai”, hỏi:
+Instead of writing "Manager X approved too slowly" or "Engineer Y picked wrong", ask:
 
-- Quyền quyết định có được xác định và liên kết từ runbook không?
-- Có ai trực với mandate phù hợp hay tất cả approver chỉ hoạt động giờ hành chính?
-- Có thể đưa một hành động ít rủi ro vào **ủy quyền trước** sau khi được kiểm chứng không?
-- Dữ liệu cần để phê duyệt có sẵn không, dashboard có đủ mới?
-- Các ranh giới an toàn đã được diễn đạt rõ hay phải phụ thuộc trí nhớ?
-- Quyết định có bị áp dụng vượt phạm vi sau khi tình huống thay đổi?
-- Thông tin về risk expiry có mất khi chuyển ca không?
+- Were decision rights defined and linked from the runbook?
+- Was someone with mandate on call, or did all approvers work business hours only?
+- Could a tested low-risk move enter **pre-authorization**?
+- Were approval facts available and dashboards fresh?
+- Were safety boundaries explicit rather than relying on memory?
+- Did a decision outlive its scope after conditions changed?
+- Was risk-expiry context lost across shift handoffs?
 
-Hành động cải tiến nên cụ thể: **“Data Platform bổ sung bước fencing verification vào runbook failover trước ngày X; bằng chứng hoàn tất là game day TR-02 PASS”** tốt hơn “nâng cao ý thức quyết định”.
+Write concrete actions: **"Data Platform adds fencing verification to failover runbook by date X; completion evidence is game day TR-02 PASS"** beats "improve decision awareness".
 
-## 25. Bài tập thực hành
+## 25. Practical Exercise
 
-**Bối cảnh:** Hệ thống đặt lịch khám gồm Appointment API, Identity, Slot Database, Payment Adapter, Event Bus và Notification Worker, triển khai hai region. Một lịch được coi hoàn tất khi slot được giữ hợp lệ, bản ghi đặt lịch có mã và thanh toán (nếu dùng trả trước) có trạng thái rõ. SMS chỉ là bước thông báo sau đó. Region B là vùng dự phòng, Slot Database có replication bất đồng bộ.
+**Context:** A medical booking stack includes Appointment API, Identity, Slot Database, Payment Adapter, Event Bus, and Notification Worker across two regions. A booking completes when a slot is validly reserved, the booking record gets an ID, and payment (if prepaid) holds clear status. SMS is post-processing notice only. Region B is backup with async DB replication.
 
-Trong một sự cố giả lập:
+In a simulated outage:
 
-- **A — 08:05:** Người dùng đăng nhập không được; SSO của nhân viên cũng lỗi, khiến JIT thường không hoạt động.
-- **B — 08:09:** Một số lịch trả trước bị trừ tiền nhưng chưa có mã lịch; đội kỹ thuật đề xuất retry toàn bộ transaction.
-- **C — 08:13:** Region A đứt kết nối từng đợt; có người đề xuất chuyển 100% traffic sang B, chưa biết lag/fencing.
-- **D — 08:17:** Business owner đề xuất tạm dừng đặt lịch trả trước, giữ đặt lịch tại cơ sở và đối soát phần còn tồn.
-- **E — 08:22:** Người phê duyệt kinh doanh chính không phản hồi; một kỹ sư có quyền admin production.
-- **F — 08:30:** Notification Worker báo backlog, nhưng nhiều lịch mới đã được tạo thành công.
+- **A — 08:05:** Users fail to log in; staff SSO also fails, blocking normal JIT.
+- **B — 08:09:** Some prepaid bookings deducted money without creating codes; engineers propose retrying all transactions.
+- **C — 08:13:** Region A loses connectivity intermittently; someone proposes shifting 100% traffic to B with unknown lag/fencing.
+- **D — 08:17:** Business owner proposes pausing prepaid, keeping pay-at-clinic, and reconciling backlog.
+- **E — 08:22:** Primary business approver misses pages; one engineer holds production admin rights.
+- **F — 08:30:** Notification Worker reports backlog, yet many new bookings succeeded.
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Lập **ma trận decision rights** cho ít nhất sáu loại quyết định: tuyên bố incident, kích hoạt break-glass, retry giao dịch, chuyển vùng, tạm dừng trả trước và công bố bên ngoài.
-2. Với mỗi loại, xác định **proposer, decision owner, risk acceptance owner (nếu có), executor, consulted và verifier**. Giải thích vì sao IC không thể thay thế toàn bộ các vai trò.
-3. Viết **ba hard stops** cho tình huống B/C và giải thích tại sao một chữ ký chấp nhận rủi ro không tự vô hiệu chúng.
-4. Đánh giá **rủi ro của hành động và không hành động** cho hai phương án retry hàng loạt và tạm dừng trả trước. Đề xuất biện pháp giảm rủi ro ít tác động hơn.
-5. Với A, phân biệt quyền kích hoạt break-glass và quyền thay đổi Identity; ghi điều kiện, audit và cách thu hồi.
-6. Với E, thiết kế tuyến approver backup theo vai trò và **một phương án an toàn** trong lúc chưa có người đủ thẩm quyền. Không cho rằng quyền admin là approval.
-7. Viết một **risk decision record** có facts/unknowns, action, scope, approval, điều kiện dừng, monitoring owner, review_at và expires_at.
-8. Mô tả điều gì khiến decision phải được **thu hồi hoặc xem xét lại** sau 10 phút khi xuất hiện lỗi dữ liệu mới.
-9. Viết **bản tin nội bộ** cho IC/duty manager và **bản tin khách hàng** phù hợp độ chắc chắn; không tự tuyên bố hết tác động khi còn đối soát.
-10. Đặt tiêu chí mitigated, recovered và closed, bao gồm tính đúng đắn slot/payment, tồn backlog và giao trách nhiệm hậu quả.
-11. Thiết kế một tabletop nhiều vai trò, có inject “không tìm được approver”, “SSO lỗi”, “phát hiện lag” và “bàn giao ca”, kèm phương pháp chấm PASS/FAIL.
-12. Đề xuất ba hành động cải tiến sau diễn tập, mỗi hành động có **owner, hạn, bằng chứng hoàn thành và phép thử lại**, theo tinh thần postmortem không đổ lỗi.
+1. Build a **decision-rights matrix** for at least six decision types: declare incident, activate break-glass, retry transactions, shift regions, pause prepaid, and publish externally.
+2. For each, identify **proposer, decision owner, risk acceptance owner (if any), executor, consulted, and verifier**. Explain why the IC cannot replace all roles.
+3. Write **three hard stops** for B/C and explain why a risk-acceptance signature does not automatically waive them.
+4. Weigh **action vs. inaction risks** for bulk retries vs. pausing prepaid. Propose a lower-impact risk-mitigation measure.
+5. For A, separate break-glass activation rights from Identity-editing rights; specify conditions, audit, and revocation.
+6. For E, design a role-based backup approver path plus **one safe interim stance** while lacking authorized approvers. Never treat admin rights as approval.
+7. Write one **risk decision record** with facts/unknowns, action, scope, approval, stop conditions, monitoring owner, review_at, and expires_at.
+8. Describe what forces **revoking or re-assessing** the decision 10 minutes later if new data errors appear.
+9. Draft an **internal update** for IC/duty manager and a **customer notice** matching certainty; avoid declaring impact over while reconciliation continues.
+10. Set mitigated, recovered, and closed criteria covering slot/payment correctness, backlog cleanup, and consequence ownership.
+11. Design a multi-role tabletop with injects for "missing approver", "SSO down", "lag discovered", and "shift handoff", plus PASS/FAIL scoring.
+12. Propose three post-drill improvement actions, each with **owner, due date, completion evidence, and re-test**, blamelessly.
 
-**Gợi ý tự đối chiếu:**
+**Self-check hints:**
 
-- **Retry** khi trạng thái thu tiền chưa rõ có thể gây trùng: không cho phép chỉ vì người có quyền thao tác muốn giảm backlog.
-- **Chuyển vùng** khi không biết writer ownership và replication lag là hành động có rủi ro dữ liệu cao; cần Data/Traffic owners và guardrails.
-- **Tạm dừng phương thức trả trước** gây tác động nghiệp vụ có thể được Business Risk Owner chấp nhận trong phạm vi, nhưng không xóa trách nhiệm đối soát các khoản đã thu.
-- **Break-glass** cho phép tiếp cận hệ thống theo cơ chế khẩn có kiểm toán; nó không phải quyền chấp nhận mọi rủi ro dữ liệu.
-- **Notification backlog** có thể là hậu quả riêng nếu SMS bất đồng bộ, nhưng vẫn cần theo dõi ảnh hưởng người dùng.
-- **Recovery** phải dựa trên trải nghiệm người dùng và tính đúng đắn của slot/payment; một chỉ số API xanh không đủ.
+- **Retrying** while payment state is unclear risks duplicates—disallowed merely because an operator wants to shrink a backlog.
+- **Region shifting** with unknown writer ownership and lag is high data risk—needs Data/Traffic owners and guardrails.
+- **Pausing prepaid** causes business impact a Business Risk Owner can accept within limits, yet never erases duties to reconcile already-charged funds.
+- **Break-glass** grants audited emergency system access—not authority to accept arbitrary data risks.
+- **Notification backlog** may be a separate async consequence if SMS is asynchronous, though user impact still needs tracking.
+- **Recovery** rests on user experience and slot/payment correctness—green API metrics alone are insufficient.
 
-## 26. Checklist nghiệm thu quyền quyết định và chấp nhận rủi ro
+## 26. Acceptance Checklist for Decision Rights and Risk Acceptance
 
-- [ ] Có **decision catalog** cho các quyết định trọng yếu: declare/severity, rollback, traffic shift, restore, security, data, comms và closure.
-- [ ] Mỗi loại quyết định xác định **decision owner, risk acceptance owner khi cần, executor, verifier, consulted, informed**.
-- [ ] Quyền **kích hoạt incident, điều phối IC, phê duyệt thao tác, chấp nhận rủi ro, truy cập thực thi và công bố** được phân biệt.
-- [ ] Mỗi vai trò có **tuyến on-call/backup và ủy quyền hiệu lực**, không chỉ tên người trong sơ đồ tổ chức.
-- [ ] Có **preauthorization** cho thao tác đã kiểm chứng, phạm vi hẹp và đủ điều kiện dừng.
-- [ ] Hành động vượt hạn mức hoặc tác động nhiều miền rủi ro được chuyển cấp tới **đúng chủ thể có thẩm quyền**.
-- [ ] Đã xác định **hard stops** về mất dữ liệu, ghi kép, rò rỉ thông tin, an toàn và các ràng buộc bắt buộc theo chính sách.
-- [ ] Không coi severity cao, chức danh lãnh đạo hay quyền root là cơ sở tự động bỏ kiểm soát.
-- [ ] Một bản **risk acceptance** ghi facts, unknowns, hậu quả, alternatives, scope, authority, controls, monitoring, review_at và expires_at.
-- [ ] Có **quy trình không có approver**: route dự phòng được ủy quyền, timer, tình huống giữ an toàn và cách ghi quyết định chờ.
-- [ ] Các quyết định liên quan dữ liệu/tiền/riêng tư có **owner chuyên môn và điều kiện phê duyệt riêng**.
-- [ ] Phân biệt **đường truy cập break-glass** với **quyền quyết định thao tác**, có audit và thu hồi.
-- [ ] Có khả năng ghi **decision ID, incident ID, người ra quyết định, người thực hiện, change ID, timestamp và kết quả**.
-- [ ] Mỗi chấp nhận rủi ro có **mốc theo dõi, điều kiện thu hồi, thời hạn và người chịu trách nhiệm**; không tự gia hạn vô hạn.
-- [ ] Khi phạm vi thay đổi hoặc phát hiện giả định sai, quyết định được **xem xét lại**, không tái sử dụng approval cũ.
-- [ ] Checklist bàn giao ca bao gồm **ngoại lệ/rủi ro còn hiệu lực, giờ hết hạn, việc tồn và người mới xác nhận**.
-- [ ] Communications chỉ dùng **dữ kiện đã kiểm chứng** và có quyền duyệt phù hợp; không quy root cause hoặc hứa ETA thiếu cơ sở.
-- [ ] Xác nhận mitigated/recovered/closed dựa trên **SLI người dùng, dữ liệu, backlog, phạm vi, hậu quả còn tồn và thẩm quyền phù hợp**.
-- [ ] Đã **diễn tập** tình huống nhiều miền rủi ro, thiếu người phê duyệt, kiểm soát bị lỗi và đổi ca.
-- [ ] Đã xác định số đo **độ phủ thẩm quyền, thời gian tới quyết định hợp lệ, độ đầy đủ chứng cứ, hạn ngoại lệ và chất lượng handoff**.
-- [ ] Sau incident/game day, lỗ hổng thẩm quyền và guardrails được chuyển thành action item có **owner, hạn và phép thử lại**, không đổ lỗi cá nhân.
+- [ ] **Decision catalog** covers key choices: declare/severity, rollback, traffic shift, restore, security, data, comms, closure.
+- [ ] Every decision class identifies **decision owner, risk acceptance owner where needed, executor, verifier, consulted, informed**.
+- [ ] Rights for **incident activation, IC coordination, action approval, risk acceptance, execution access, and publication** stay distinct.
+- [ ] Every role maps to **active on-call/backup routes and valid delegations**, not just org-chart names.
+- [ ] **Pre-authorization** covers tested, narrow-scope actions with clear stop criteria.
+- [ ] Out-of-bounds or multi-domain actions escalate to **domain-authorized owners**.
+- [ ] Defined **hard stops** for data loss, dual writes, leaks, safety, and mandatory policy limits.
+- [ ] Never treats high severity, executive rank, or root access as automatic permission to skip controls.
+- [ ] **Risk acceptance records** capture facts, unknowns, consequences, alternatives, scope, authority, controls, monitoring, review_at, and expires_at.
+- [ ] **No-approver workflow** defines delegated backups, timers, safe holding stances, and logging pending choices.
+- [ ] Data/money/privacy decisions carry **domain owners and dedicated approval gates**.
+- [ ] Separates **break-glass access paths** from **action decision rights**, with auditing and revocation.
+- [ ] Can log **decision ID, incident ID, decider, executor, change ID, timestamp, and outcome**.
+- [ ] Every accepted risk carries **monitoring points, revocation rules, expiration, and owner**; zero infinite auto-renewals.
+- [ ] When scope shifts or assumptions break, decisions undergo **re-evaluation** instead of reusing stale approvals.
+- [ ] Shift handoff checklists cover **active exceptions/risks, expirations, open items, and incoming confirmation**.
+- [ ] Communications use **verified facts** under proper approvals; zero guessed root causes or baseless ETAs.
+- [ ] Mitigated/recovered/closed confirmations rely on **user SLIs, data, backlogs, scope, residual impact, and right authority**.
+- [ ] **Drilled** multi-domain conflicts, missing approvers, broken controls, and shift handoffs.
+- [ ] Metrics track **authority coverage, time to authorized decision, evidence completeness, exception expirations, and handoff quality**.
+- [ ] Post-incident/game-day authority and guardrail gaps convert into action items with **owners, due dates, and re-tests**, blamelessly.
 
-**Ghi nhớ:** Quản lý sự cố nhanh không đồng nghĩa “người có quyền admin được quyết định mọi thứ”, và chấp nhận rủi ro không phải tấm giấy cho phép bỏ qua an toàn. Tổ chức ứng phó hiệu quả khi đã xác định trước **ai được quyết định điều gì, trong phạm vi nào, dựa trên bằng chứng nào, điều kiện nào bắt buộc dừng, ai chịu hậu quả còn lại và khi nào phải đánh giá lại**. Khi ranh giới này rõ, Incident Command có thể điều phối nhanh, đội kỹ thuật giảm thiểu an toàn, Communications cập nhật trung thực và hậu kiểm chuyển những thiếu sót thành cải tiến đo được.
+**Key takeaway:** Fast incident management does not mean "whoever holds admin decides everything", and risk acceptance is not a pass to ignore safety. Organizations respond effectively once they define upfront **who decides what, within what bounds, on what evidence, what forces a halt, who owns residual consequences, and when to re-evaluate**. With clear boundaries, Incident Command coordinates fast, engineers mitigate safely, Communications updates honestly, and postmortems turn gaps into measurable improvements.

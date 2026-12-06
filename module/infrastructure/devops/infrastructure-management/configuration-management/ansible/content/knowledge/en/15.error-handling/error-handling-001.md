@@ -1,59 +1,59 @@
-# Phân biệt lỗi task, host không kết nối được và lỗi cú pháp trong Ansible
+# Distinguishing Task Errors, Unreachable Hosts, and Syntax Errors in Ansible
 
-Khi chạy playbook trên nhiều máy, một thông báo lỗi chưa đủ để kết luận hệ thống gặp vấn đề gì. Ansible có thể đã kết nối được nhưng module thực thi thất bại; cũng có thể không thiết lập được SSH/WinRM tới host; hoặc playbook chứa YAML sai nên chưa có task nào được thực thi.
+When running a playbook across multiple machines, a single error message is not enough to conclude what went wrong with the system. Ansible may have connected successfully but the module failed to execute; it may have failed to establish SSH/WinRM to the host; or the playbook may contain invalid YAML so no tasks were executed at all.
 
-Ba tình huống này có **thời điểm phát sinh, dấu hiệu nhận biết và cách xử lý khác nhau**:
+These three situations have **different points of occurrence, symptoms, and handling approaches**:
 
-- **Lỗi task (failed):** Ansible đã thực thi task và nhận kết quả thất bại, hoặc điều kiện `failed_when` đánh giá kết quả là thất bại.
-- **Host không kết nối được (unreachable):** Ansible không thể giao tiếp với host qua connection plugin cần thiết để thực hiện task.
-- **Lỗi cú pháp (syntax/parse error):** Ansible không thể phân tích playbook, YAML, cấu trúc task hoặc nội dung được nạp; quá trình thực thi có thể dừng trước khi chạy task.
+- **Task error (`failed`):** Ansible executed the task and received a failure result, or the `failed_when` condition evaluated the result as a failure.
+- **Unreachable host (`unreachable`):** Ansible could not communicate with the host via the required connection plugin to run the task.
+- **Syntax/parse error:** Ansible could not parse the playbook, YAML, task structure, or loaded content; execution may stop before any task runs.
 
-Bài học thuộc chương **Xử lý lỗi** của module tự động hóa cấu hình hạ tầng bằng Ansible. Bạn sẽ học cách đọc trạng thái và recap, phân loại nguyên nhân, dùng `block/rescue/always`, `failed_when`, `ignore_errors`, `ignore_unreachable`, xác minh kết nối và kiểm tra cú pháp trước khi triển khai. Mục tiêu là xử lý lỗi có chủ đích, giữ được bằng chứng và tránh biến một lượt chạy có lỗi thành báo cáo thành công giả.
+This lesson belongs to the **Error Handling** chapter of the Ansible infrastructure configuration automation module. You will learn how to read task statuses and recaps, classify root causes, use `block/rescue/always`, `failed_when`, `ignore_errors`, and `ignore_unreachable`, verify connectivity, and run syntax checks before deploying. The goal is to handle errors intentionally, preserve evidence, and avoid turning a failing run into a false success report.
 
-## 1. Ba loại lỗi xảy ra ở ba giai đoạn khác nhau
+## 1. Three error types occur at three different stages
 
 ```text
-                 Chạy ansible-playbook
+               Run ansible-playbook
                          │
                          ▼
-              Parse YAML / playbook / task
+             Parse YAML / playbook / task
                          │
              ┌───────────┴───────────┐
              │                       │
-          Parse lỗi              Parse thành công
+         Parse error            Parse succeeded
              │                       │
              ▼                       ▼
-       Dừng trước task         Chọn host từ inventory
+      Stop before task      Select host from inventory
                                      │
                                      ▼
-                           Thiết lập connection
+                           Establish connection
                                      │
                        ┌─────────────┴─────────────┐
                        │                           │
-                 Không kết nối được          Kết nối thành công
+                 Cannot connect             Connected successfully
                        │                           │
                        ▼                           ▼
-                  UNREACHABLE                 Thực thi module
+                  UNREACHABLE                 Execute module
                                                    │
                                       ┌────────────┴───────────┐
                                       │                        │
-                                   Thành công               Task failed
+                                  Succeeded               Task failed
                                       │                        │
                                       ▼                        ▼
                                      OK                    FAILED / rescue
 ```
 
-| Loại | Parse playbook? | Kết nối tới host? | Task được thực thi? | Dấu hiệu thường gặp |
+| Type | Playbook parsed? | Connected to host? | Task executed? | Common symptoms |
 | --- | --- | --- | --- | --- |
-| Lỗi cú pháp | Không hoàn tất | Không liên quan | Thường chưa bắt đầu | `ERROR!`, lỗi YAML, lỗi parse |
-| Host không kết nối được | Có | Không | Không thể thực thi module trên host đó | `UNREACHABLE!`, `unreachable=1` |
-| Lỗi task | Có | Thường có | Có | `FAILED!`, `failed=1` |
+| Syntax error | Not completed | Not applicable | Usually not started | `ERROR!`, YAML error, parse error |
+| Unreachable host | Yes | No | Cannot execute module on that host | `UNREACHABLE!`, `unreachable=1` |
+| Task error | Yes | Usually yes | Yes | `FAILED!`, `failed=1` |
 
-Đây là phân loại theo giai đoạn chính. Trong cùng một lượt chạy, mỗi host có thể gặp một loại lỗi khác nhau; một playbook cũng có thể vừa có task failed vừa có host unreachable. Cần đọc đúng task và host cụ thể thay vì suy luận từ một dòng tổng kết.
+This is a classification by primary stage. Within the same run, different hosts can encounter different error types; a single playbook can also have both failed tasks and unreachable hosts. You need to inspect the specific task and host rather than inferring from a single summary line.
 
-## 2. Hiểu trạng thái task và PLAY RECAP
+## 2. Understanding task statuses and PLAY RECAP
 
-Ansible hiển thị kết quả từng task trên từng host và phần `PLAY RECAP` ở cuối. Ví dụ minh họa:
+Ansible displays each task's result on each host and a `PLAY RECAP` section at the end. Illustrative example:
 
 ```text
 PLAY RECAP ********************************************************
@@ -62,67 +62,67 @@ web02 : ok=2  changed=0  unreachable=1  failed=0  skipped=0  rescued=0  ignored=
 web03 : ok=2  changed=1  unreachable=0  failed=1  skipped=0  rescued=0  ignored=0
 ```
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| `ok` | Số kết quả task được xử lý thành công, gồm cả task không cần thay đổi |
-| `changed` | Số kết quả task báo đã làm thay đổi trạng thái |
-| `unreachable` | Số kết quả host không thể kết nối để thực thi |
-| `failed` | Số task bị đánh dấu thất bại |
-| `skipped` | Số task bị bỏ qua bởi điều kiện, tag hoặc cơ chế thực thi |
-| `rescued` | Số task lỗi được xử lý qua nhánh `rescue` |
-| `ignored` | Số lỗi được bỏ qua theo cơ chế ignore tương ứng |
+| `ok` | Number of task results processed successfully, including tasks requiring no changes |
+| `changed` | Number of task results reporting state changes |
+| `unreachable` | Number of results where the host could not be reached for execution |
+| `failed` | Number of tasks marked as failed |
+| `skipped` | Number of tasks skipped by conditions, tags, or execution mechanisms |
+| `rescued` | Number of failed tasks handled by a `rescue` section |
+| `ignored` | Number of errors ignored via the corresponding ignore mechanism |
 
-Các bộ đếm giúp nhận diện host có vấn đề nhưng không thay thế thông báo lỗi chi tiết. Một host có `failed=0` nhưng `unreachable=1` vẫn chưa được triển khai thành công.
+These counters help identify problematic hosts but do not replace detailed error messages. A host with `failed=0` but `unreachable=1` has still not been deployed successfully.
 
-**Không nhầm trạng thái Ansible với sức khỏe ứng dụng.** Một task service có thể hoàn thành nhưng endpoint vẫn lỗi; ngược lại, `changed=0` không chứng minh cấu hình đúng nếu task dùng `changed_when` sai. Với dịch vụ quan trọng, cần thêm health check, metric hoặc truy vấn xác minh độc lập ngoài recap.
+**Do not confuse Ansible status with application health.** A service task may complete while the endpoint is still returning errors; conversely, `changed=0` does not prove configuration is correct if the task uses `changed_when` incorrectly. For critical services, add health checks, metrics, or independent verification queries outside the recap.
 
-## 3. Lỗi cú pháp: phát hiện trước khi task chạy
+## 3. Syntax errors: caught before tasks run
 
-Lỗi cú pháp xuất hiện khi Ansible không thể đọc hoặc phân tích playbook/task đúng cách. Nguyên nhân thường gặp:
+Syntax errors occur when Ansible cannot read or parse the playbook/task properly. Common causes:
 
-- YAML thụt lề sai, dùng tab hoặc đặt dấu hai chấm không phù hợp.
-- `tasks`, `handlers`, `vars` hoặc `block` đặt sai cấp.
-- Thiếu dấu nháy hoặc giá trị YAML bị phân tích thành kiểu dữ liệu ngoài dự kiến.
-- Tên module sai hoặc cấu trúc tham số không hợp lệ.
-- Biểu thức Jinja2 không hợp lệ tại vị trí được parse.
-- `include` hoặc `import` trỏ tới file không tồn tại hoặc file được nạp có lỗi cú pháp.
+- Incorrect YAML indentation, using tabs, or misplaced colons.
+- `tasks`, `handlers`, `vars`, or `block` placed at the wrong indentation level.
+- Missing quotes or YAML values parsed into unexpected data types.
+- Incorrect module name or invalid parameter structure.
+- Invalid Jinja2 expression at a parse-time evaluated position.
+- `include` or `import` pointing to a nonexistent file or a loaded file containing syntax errors.
 
-Ví dụ YAML sai:
+Invalid YAML example:
 
 ```yaml
 ---
-- name: Cài công cụ
+- name: Install tools
   hosts: webservers
   tasks:
-    - name: Cài curl
+    - name: Install curl
       ansible.builtin.package:
       name: curl
         state: present
 ```
 
-Trường `name` bị thụt lề sai cấp so với `ansible.builtin.package`. Cấu trúc đúng:
+The `name` field is indented at the wrong level relative to `ansible.builtin.package`. Correct structure:
 
 ```yaml
 ---
-- name: Cài công cụ
+- name: Install tools
   hosts: webservers
   tasks:
-    - name: Cài curl
+    - name: Install curl
       ansible.builtin.package:
         name: curl
         state: present
 ```
 
-### Kiểm tra cú pháp mà không thực thi task
+### Checking syntax without executing tasks
 
 ```bash
 ansible-playbook -i inventories/staging/hosts.yml \
   playbooks/site.yml --syntax-check
 ```
 
-Lệnh `--syntax-check` yêu cầu Ansible parse/kiểm tra cấu trúc playbook nhưng không chạy task triển khai. Đây là bước nên đặt trong CI hoặc thực hiện trước khi thay đổi hệ thống.
+The `--syntax-check` flag instructs Ansible to parse and validate the playbook structure without running deployment tasks. This step should be placed in CI or executed before modifying systems.
 
-Có thể bổ sung các bước xác minh phạm vi:
+You can add scope verification steps:
 
 ```bash
 ansible-playbook -i inventories/staging/hosts.yml \
@@ -132,72 +132,72 @@ ansible-playbook -i inventories/staging/hosts.yml \
   playbooks/site.yml --list-tasks
 ```
 
-`--list-hosts` cho biết host pattern chọn những máy nào; `--list-tasks` cho biết danh sách task mà Ansible dự định chạy. Chúng hữu ích để review phạm vi nhưng không thay thế syntax check hoặc kiểm thử môi trường.
+`--list-hosts` shows which machines the host pattern selects; `--list-tasks` shows the list of tasks Ansible intends to run. They are useful for reviewing scope, though they do not replace syntax checking or environment testing.
 
-### Vì sao `block/rescue` không bắt được lỗi cú pháp?
+### Why `block/rescue` cannot catch syntax errors
 
-`block/rescue/always` là cơ chế xử lý lỗi trong **luồng thực thi task**. Nếu playbook không parse được, Ansible chưa chạy tới block để có cơ hội gọi `rescue`. Vì vậy không thể dùng block để bắt YAML parse error của chính file chứa block đó. Hãy sửa nội dung, rồi chạy lại `--syntax-check` và công cụ lint phù hợp.
+`block/rescue/always` is an error-handling mechanism within the **task execution flow**. If the playbook cannot be parsed, Ansible never reaches the block to invoke `rescue`. Therefore, you cannot use a block to catch YAML parse errors in the same file containing that block. Fix the content, then re-run `--syntax-check` and an appropriate linter.
 
-**Syntax check không bảo đảm mọi thứ sẽ chạy thành công.** Nó không xác minh đầy đủ biến runtime, quyền, kết nối, repository, đường dẫn trên máy đích hoặc hành vi của ứng dụng.
+**Syntax checks do not guarantee everything will succeed at runtime.** They do not fully verify runtime variables, permissions, connectivity, repositories, target machine paths, or application behavior.
 
-## 4. Lỗi task: module đã được gọi nhưng kết quả thất bại
+## 4. Task errors: module was called, but the result failed
 
-Lỗi task xảy ra khi Ansible thực thi task và kết quả bị đánh dấu `failed`. Nguyên nhân có thể là:
+A task error occurs when Ansible executes the task and the result is marked `failed`. Possible causes include:
 
-- Gói không có trong repository hoặc package manager trả lỗi.
-- File đích không có quyền ghi.
-- Module nhận tham số sai hoặc không tìm thấy resource.
-- Lệnh trả mã thoát khác 0.
-- `failed_when` đánh giá kết quả là thất bại.
-- Validation cấu hình thất bại hoặc dịch vụ không khởi động.
+- A package is missing from the repository or the package manager returns an error.
+- The destination file lacks write permissions.
+- The module receives invalid parameters or cannot find the resource.
+- A command returns a non-zero exit code.
+- `failed_when` evaluates the result as a failure.
+- Configuration validation fails or the service fails to start.
 
-Ví dụ lệnh kiểm tra file bắt buộc:
+Example checking a required file:
 
 ```yaml
-- name: Kiểm tra file cấu hình bắt buộc
+- name: Check required configuration file
   ansible.builtin.command: test -f /etc/catalog/catalog.yml
 ```
 
-Nếu file không tồn tại, `test` trả mã khác 0 và task bị đánh dấu failed. Đây có thể là kết quả đúng nếu file thật sự bắt buộc; nếu file tùy chọn, cần biểu đạt điều kiện phù hợp.
+If the file does not exist, `test` returns a non-zero exit code and the task is marked failed. This may be the right outcome if the file is truly mandatory; if the file is optional, express the condition accordingly.
 
-### Host bị loại khỏi phần còn lại của play sau lỗi task
+### Host removal from the remainder of the play after a task error
 
-Theo hành vi mặc định, khi task thất bại trên một host, Ansible loại host đó khỏi vòng thực thi các task tiếp theo của play. Những host khác có thể tiếp tục. Playbook không tự rollback các task đã hoàn thành trước lỗi.
+By default, when a task fails on a host, Ansible removes that host from executing subsequent tasks in the play. Other hosts can continue. The playbook does not automatically roll back tasks completed prior to the failure.
 
-Ví dụ:
-- `web01` cài package thành công.
-- `web02` cài package thành công nhưng render template thất bại.
-- `web03` vẫn có thể thực hiện task tiếp theo nếu không có chính sách dừng chung.
+For example:
+- `web01` installs the package successfully.
+- `web02` installs the package successfully, but template rendering fails.
+- `web03` can still execute subsequent tasks if there is no global stop policy.
 
-Hãy thiết kế trạng thái có thể chạy lại, nhận diện host lỗi và ghi nhận thay đổi đã xảy ra trước điểm thất bại.
+Design state to be re-runnable, identify failed hosts, and record changes that occurred before the failure point.
 
-## 5. Định nghĩa chính xác `failed_when` và `changed_when`
+## 5. Accurately defining `failed_when` and `changed_when`
 
-Với module `command`/`shell`, Ansible thường dựa vào exit code để xác định thất bại. Khi chương trình có quy ước riêng, bạn có thể mô tả rõ điều kiện.
+For `command`/`shell` modules, Ansible normally relies on the exit code to determine failure. When a program has its own convention, you can explicitly describe the condition.
 
-Ví dụ:
+Example:
 
 ```yaml
-- name: Kiểm tra trạng thái đồng bộ
+- name: Check sync status
   ansible.builtin.command: /usr/local/bin/catalog-sync --status
   register: sync_status
   changed_when: false
   failed_when: sync_status.rc not in [0, 2]
 ```
 
-Ví dụ giả định công cụ trả:
-- `rc=0`: hoạt động bình thường.
-- `rc=2`: trạng thái chưa đồng bộ nhưng không phải lỗi kiểm tra.
-- Mã khác: lỗi thực sự.
+Suppose the tool returns:
+- `rc=0`: operating normally.
+- `rc=2`: out-of-sync state, but not a check error.
+- Any other code: an actual error.
 
-Đây là quy ước của chương trình giả định; phải thay bằng tài liệu và kết quả thực tế. `changed_when: false` phù hợp vì lệnh `--status` chỉ đọc. Với lệnh thay đổi dữ liệu, không đặt `changed_when: false` chỉ để recap đẹp.
+This is a convention of a hypothetical tool; replace it with actual documentation and observed results. `changed_when: false` is appropriate because `--status` is read-only. For commands that mutate data, do not set `changed_when: false` just to make the recap look clean.
 
-### Nhiều điều kiện trong `failed_when`
+### Multiple conditions in `failed_when`
 
-Khi dùng danh sách điều kiện, các biểu thức được nối theo logic **AND**:
+When using a list of conditions, the expressions are combined with **AND** logic:
 
 ```yaml
-- name: Kiểm tra kết quả công cụ
+- name: Check tool result
   ansible.builtin.command: /usr/local/bin/catalog-check
   register: check_result
   changed_when: false
@@ -206,61 +206,61 @@ Khi dùng danh sách điều kiện, các biểu thức được nối theo logi
     - "'FATAL' in check_result.stdout"
 ```
 
-Task chỉ bị đánh dấu failed khi **cả hai điều kiện** đều đúng. Nếu muốn thất bại khi một trong hai điều kiện xảy ra, viết biểu thức `or` rõ ràng:
+The task is marked failed only when **both conditions** are true. If you want it to fail when either condition occurs, write an explicit `or` expression:
 
 ```yaml
 failed_when: check_result.rc != 0 or 'FATAL' in check_result.stdout
 ```
 
-Chọn logic theo hợp đồng của chương trình. Biểu thức sai có thể khiến lỗi nghiêm trọng bị bỏ lọt hoặc khiến playbook dừng dù kết quả hợp lệ.
+Choose the logic according to the program's contract. A wrong expression can allow critical errors to slip through or halt the playbook despite a valid outcome.
 
-## 6. Khác biệt giữa `ignore_errors` và `ignore_unreachable`
+## 6. Difference between `ignore_errors` and `ignore_unreachable`
 
-Hai keyword này xử lý hai loại kết quả khác nhau:
+These two keywords handle two different result types:
 
-| Keyword | Bỏ qua loại nào? | Không giải quyết được |
+| Keyword | What does it ignore? | What it does not solve |
 | --- | --- | --- |
-| `ignore_errors: true` | Task đã thực thi và trả kết quả failed | Host unreachable, lỗi cú pháp hoặc lỗi parse trước thực thi |
-| `ignore_unreachable: true` | Kết quả host không thể kết nối ở task áp dụng | Lỗi cú pháp hoặc task failed thông thường |
+| `ignore_errors: true` | A task that executed and returned a failed result | Unreachable hosts, syntax errors, or pre-execution parse errors |
+| `ignore_unreachable: true` | Host unreachable results on the applicable task | Syntax errors or regular failed tasks |
 
-Ví dụ bỏ qua một công cụ tùy chọn:
+Example ignoring an optional tool:
 
 ```yaml
-- name: Kiểm tra công cụ có thể chưa được cài
+- name: Check a tool that may not be installed yet
   ansible.builtin.command: /usr/bin/optional-tool --version
   register: optional_version
   changed_when: false
   failed_when: false
 ```
 
-Đoạn này chỉ hợp lý nếu việc không có công cụ là tình huống chấp nhận được và task tiếp theo có logic phân nhánh. Trong ví dụ, `failed_when: false` đã thay đổi định nghĩa lỗi; thêm `ignore_errors` sẽ dư thừa. Cách tốt hơn thường là kiểm tra package/file tồn tại hoặc đặt điều kiện thất bại đúng với hợp đồng công cụ.
+This snippet only makes sense if the absence of the tool is an acceptable situation and subsequent tasks have branching logic. In the example, `failed_when: false` already changes the failure definition; adding `ignore_errors` would be redundant. A better approach is usually checking whether the package/file exists or setting a failure condition matching the tool's contract.
 
-Ví dụ bỏ qua tạm thời host không kết nối được:
+Example temporarily ignoring an unreachable host:
 
 ```yaml
-- name: Kiểm tra một host có thể đang bảo trì
+- name: Check a host that may be under maintenance
   ansible.builtin.ping:
   ignore_unreachable: true
 ```
 
-Host unreachable không tự nhiên có thể thực hiện task tiếp theo; Ansible vẫn chưa có kết nối để chạy module. Keyword điều khiển cách Ansible xử lý kết quả unreachable trong phạm vi thực thi tiếp theo. Nếu mục tiêu là khôi phục host, cần sửa nguyên nhân kết nối và cân nhắc kích hoạt lại host trong play sau.
+An unreachable host cannot magically execute subsequent tasks; Ansible still has no connection to run modules. The keyword controls how Ansible handles the unreachable result for subsequent execution scope. If the goal is to recover the host, fix the connectivity root cause and consider re-enabling the host in a later play.
 
-**Không dùng ignore một cách mặc định.** Bỏ qua lỗi có thể hợp lệ trong bước thăm dò tùy chọn; với cài đặt, cấu hình, bảo mật hoặc kiểm tra bắt buộc, nó có thể tạo trạng thái triển khai không đồng nhất mà pipeline vẫn tiếp tục.
+**Do not use ignore by default.** Ignoring errors can be valid for optional probing steps; for installations, configuration, security, or mandatory checks, it can leave deployments in an inconsistent state while the pipeline continues.
 
-## 7. Host không kết nối được: nhận diện và điều tra `UNREACHABLE`
+## 7. Unreachable hosts: identifying and investigating `UNREACHABLE`
 
-Unreachable có nghĩa Ansible không thể giao tiếp với host qua connection plugin hoặc không thể hoàn tất thao tác kết nối cần thiết. Các nguyên nhân phổ biến:
+Unreachable means Ansible could not communicate with the host via the connection plugin or could not complete the required connection operation. Common causes:
 
-- DNS không phân giải hoặc `ansible_host` sai.
-- Host tắt, reboot, mất mạng hoặc route/firewall chặn.
-- SSH/WinRM không lắng nghe hoặc sai port.
-- Sai user, private key, mật khẩu hoặc phương thức xác thực.
-- Host key không phù hợp khi SSH kiểm tra định danh.
-- Proxy/bastion/jump host có vấn đề.
-- Môi trường remote hoặc privilege escalation có timeout.
-- Python hay thành phần cần cho module thiếu; một số trường hợp này có thể được báo dưới dạng task/module failure chứ không phải lỗi kết nối thuần túy.
+- DNS does not resolve or `ansible_host` is incorrect.
+- Host is powered off, rebooting, offline, or blocked by routing/firewall.
+- SSH/WinRM is not listening or using the wrong port.
+- Incorrect user, private key, password, or authentication method.
+- Host key mismatch during SSH identity verification.
+- Issues with proxy/bastion/jump host.
+- Remote environment or privilege escalation timing out.
+- Missing Python or components needed for modules; some of these cases may be reported as task/module failures rather than pure connection errors.
 
-Ví dụ output:
+Example output:
 
 ```text
 web02 | UNREACHABLE! => {
@@ -270,83 +270,83 @@ web02 | UNREACHABLE! => {
 }
 ```
 
-Đây không phải lỗi cú pháp và cũng không phải module `apt`/`service` đã thực thi thất bại. Trước tiên hãy điều tra đường kết nối.
+This is neither a syntax error nor an executed `apt`/`service` module failure. Investigate the connection path first.
 
-### Bước điều tra từ control node
+### Investigation steps from the control node
 
-Kiểm tra inventory:
+Inspect the inventory:
 
 ```bash
 ansible-inventory -i inventories/staging/hosts.yml --host web02
 ```
 
-Xác nhận `ansible_host`, `ansible_port`, `ansible_user`, connection plugin và đường dẫn key nếu được khai báo.
+Verify `ansible_host`, `ansible_port`, `ansible_user`, the connection plugin, and key path if declared.
 
-Thử kết nối Ansible:
+Test Ansible connectivity:
 
 ```bash
 ansible -i inventories/staging/hosts.yml web02 \
   -m ansible.builtin.ping -vvv
 ```
 
-`ansible.builtin.ping` không phải ICMP ping; nó kiểm tra khả năng Ansible kết nối và chạy module trên host. `-vvv` cung cấp log chi tiết hơn về kết nối. Output có thể chứa thông tin nội bộ nên cần kiểm soát quyền truy cập log.
+`ansible.builtin.ping` is not an ICMP ping; it tests Ansible's ability to connect and run a module on the host. `-vvv` provides more detailed connection logs. Output may contain internal details, so control access to logs.
 
-Nếu dùng SSH, có thể kiểm tra độc lập:
+If using SSH, you can test independently:
 
 ```bash
 ssh -vvv -i ~/.ssh/ansible_deploy deploy@web02.example.net
 ```
 
-Lệnh này chỉ phù hợp nếu chính sách SSH cho phép và địa chỉ/user/key khớp inventory. Không tắt host key checking hoặc hạ mức bảo mật SSH chỉ để biến lỗi thành kết nối thành công.
+This command is only appropriate if SSH policy allows it and the address/user/key match the inventory. Do not disable host key checking or downgrade SSH security just to turn an error into a successful connection.
 
-### Khôi phục host sau unreachable
+### Recovering a host after unreachable
 
-Quy trình nên là:
+The workflow should be:
 
-1. Sửa nguyên nhân: DNS, route, firewall, SSH service, key, user hoặc bastion.
-2. Xác minh kết nối độc lập từ control node.
-3. Trong playbook phù hợp, dùng cơ chế xóa trạng thái host lỗi cho những play tiếp theo nếu thật sự cần.
-4. Chạy lại task cần thiết với inventory và `--limit` rõ ràng.
-5. Xác minh trạng thái trên host, không chỉ dựa vào việc host đã xuất hiện lại trong recap.
+1. Fix the root cause: DNS, routing, firewall, SSH service, key, user, or bastion.
+2. Verify connectivity independently from the control node.
+3. In an appropriate playbook, use the mechanism to clear failed host state for subsequent plays if truly needed.
+4. Re-run the required tasks with explicit inventory and `--limit`.
+5. Verify state on the host rather than relying solely on the host reappearing in the recap.
 
-Ansible có meta action:
+Ansible provides a meta action:
 
 ```yaml
-- name: Kích hoạt lại host failed/unreachable cho các play tiếp theo
+- name: Re-enable failed/unreachable hosts for subsequent plays
   ansible.builtin.meta: clear_host_errors
 ```
 
-`meta: clear_host_errors` xóa trạng thái failed/unreachable để host được xem xét lại trong các play tiếp theo của lượt chạy. Nó **không sửa DNS, khởi động SSH hoặc tự tạo kết nối thành công**. Phải khắc phục điều kiện bên ngoài trước khi host có thể thực thi task.
+`meta: clear_host_errors` clears the failed/unreachable status so the host is considered again in subsequent plays of the run. It **does not fix DNS, start SSH, or establish a successful connection on its own**. External conditions must be resolved before the host can execute tasks.
 
-Với persistent connection, có thể cần đóng kết nối hiện tại để lần sau thiết lập lại:
+For persistent connections, you may need to close the current connection so a new one is established next time:
 
 ```yaml
 - name: Reset persistent connection
   ansible.builtin.meta: reset_connection
 ```
 
-`reset_connection` đóng kết nối persistent để Ansible tạo kết nối mới khi cần; nó không thay thế việc sửa mạng hoặc xác thực.
+`reset_connection` closes persistent connections so Ansible opens a fresh connection when needed; it does not replace fixing networking or authentication.
 
-## 8. Xử lý lỗi bằng `block`, `rescue` và `always`
+## 8. Handling errors with `block`, `rescue`, and `always`
 
-Ba phần này giúp nhóm task và xác định hành động khi một task **thất bại trong quá trình thực thi**:
+These three sections help group tasks and define actions when a task **fails during execution**:
 
-- `block`: nhóm các task chính.
-- `rescue`: chạy khi task trong block gặp lỗi phù hợp để rescue.
-- `always`: chạy sau block/rescue dù block thành công hay thất bại, phù hợp cho ghi nhận hoặc dọn dẹp cần thiết.
+- `block`: groups the primary tasks.
+- `rescue`: runs when a task inside the block encounters a rescuable failure.
+- `always`: runs after block/rescue regardless of whether the block succeeded or failed, suitable for required logging or cleanup.
 
-Ví dụ:
+Example:
 
 ```yaml
 ---
-- name: Triển khai ứng dụng có nhánh xử lý lỗi
+- name: Deploy application with error handling branch
   hosts: appservers
   become: true
 
   tasks:
-    - name: Cập nhật ứng dụng
+    - name: Update application
       block:
-        - name: Render cấu hình
+        - name: Render configuration
           ansible.builtin.template:
             src: catalog.yml.j2
             dest: /etc/catalog/catalog.yml
@@ -355,77 +355,77 @@ Ví dụ:
             mode: '0640'
             validate: '/usr/local/bin/catalog --check-config %s'
 
-        - name: Khởi động lại dịch vụ catalog
+        - name: Restart catalog service
           ansible.builtin.service:
             name: catalog
             state: restarted
 
-        - name: Kiểm tra endpoint cục bộ
+        - name: Check local endpoint
           ansible.builtin.uri:
             url: http://127.0.0.1:8080/health
             status_code: 200
 
       rescue:
-        - name: Ghi nhận host triển khai thất bại
+        - name: Record failed deployment host
           ansible.builtin.debug:
-            msg: "Triển khai thất bại trên {{ inventory_hostname }}; cần điều tra."
+            msg: "Deployment failed on {{ inventory_hostname }}; investigation required."
 
-        - name: Giữ kết quả ở trạng thái thất bại
+        - name: Keep result in failed state
           ansible.builtin.fail:
-            msg: "Không thể xác nhận ứng dụng catalog hoạt động bình thường."
+            msg: "Unable to confirm catalog application is operating normally."
 
       always:
-        - name: Ghi thông tin kết thúc luồng kiểm tra
+        - name: Log completion of check flow
           ansible.builtin.debug:
-            msg: "Đã kết thúc luồng triển khai trên {{ inventory_hostname }}"
+            msg: "Finished deployment flow on {{ inventory_hostname }}"
 ```
 
-Ví dụ này chỉ minh họa luồng điều khiển. Task `rescue` gọi `fail` để lượt chạy vẫn kết thúc với lỗi sau khi ghi nhận. Nếu muốn coi lỗi đã được phục hồi và tiếp tục, hãy thiết kế nhánh rescue thực sự khôi phục trạng thái, kiểm chứng lại, rồi mới kết thúc rescue mà không phát sinh lỗi mới.
+This example only illustrates control flow. The `rescue` task calls `fail` so the run still ends with an error after logging. If you want the error treated as recovered so execution continues, design the rescue branch to actually restore state, verify it again, and only then exit rescue without raising a new error.
 
-### Những điều rescue không làm
+### What rescue does not do
 
-`rescue` không phải try/catch tổng quát:
+`rescue` is not a general-purpose try/catch:
 
-- Lỗi YAML/parser khiến playbook không bắt đầu thực thi nên block không thể cứu.
-- Host unreachable không tương đương task failed thông thường và không phải trường hợp rescue đáng tin cậy.
-- Lỗi ngoài block không được block này xử lý.
-- Lỗi ở task rescue có thể khiến host tiếp tục failed.
-- File hoặc dịch vụ đã thay đổi trước điểm lỗi không tự động được rollback.
+- YAML/parser errors prevent the playbook from starting execution, so the block cannot rescue them.
+- Unreachable hosts are not equivalent to regular failed tasks and are not a reliable rescue case.
+- Errors outside the block are not handled by this block.
+- Failures inside a rescue task can cause the host to remain failed.
+- Files or services modified before the failure point are not automatically rolled back.
 
-Nếu cần giữ trạng thái thành công/thất bại rõ ràng, hãy ghi nhận nguyên nhân và kết quả rescue bằng biến hoặc hệ thống logging được phê duyệt. Đừng chỉ dùng `debug` rồi để pipeline hiểu nhầm là triển khai hoàn tất.
+If you need clear success/failure state tracking, record the cause and rescue outcome using variables or an approved logging system. Do not just use `debug` and let the pipeline mistakenly assume deployment completed.
 
-## 9. Kiểm soát phạm vi lỗi toàn play và đợt triển khai
+## 9. Controlling error scope across the play and rollout
 
-Mặc định, lỗi trên một host không nhất thiết dừng mọi host khác. Một số keyword điều khiển hành vi:
+By default, an error on one host does not necessarily stop all other hosts. Several keywords control this behavior:
 
-| Cơ chế | Phạm vi | Ý nghĩa |
+| Mechanism | Scope | Meaning |
 | --- | --- | --- |
-| `any_errors_fatal: true` | Play | Dừng play trên các host còn lại khi xảy ra lỗi fatal theo quy tắc Ansible |
-| `max_fail_percentage` | Play/batch | Dừng khi tỷ lệ host thất bại vượt ngưỡng được cấu hình |
-| `serial` | Play | Chia host thành từng lô; ảnh hưởng nhịp thực thi và xử lý lỗi |
-| `ignore_errors` | Task | Bỏ qua một số kết quả failed của task |
-| `ignore_unreachable` | Task hoặc play | Bỏ qua xử lý host unreachable theo keyword |
-| `block/rescue` | Nhóm task trên host | Thực hiện nhánh xử lý khi task trong block thất bại |
+| `any_errors_fatal: true` | Play | Stops the play on remaining hosts when a fatal error occurs according to Ansible rules |
+| `max_fail_percentage` | Play/batch | Stops when the percentage of failed hosts exceeds the configured threshold |
+| `serial` | Play | Splits hosts into batches; affects execution cadence and error handling |
+| `ignore_errors` | Task | Ignores certain failed task results |
+| `ignore_unreachable` | Task or play | Ignores unreachable host handling per the keyword |
+| `block/rescue` | Task group on host | Executes handling branch when a task inside the block fails |
 
-Ví dụ dừng đợt triển khai khi có lỗi:
+Example stopping a rollout on error:
 
 ```yaml
 ---
-- name: Rolling deployment có kiểm soát lỗi
+- name: Rolling deployment with error control
   hosts: webservers
   become: true
   serial: 2
   any_errors_fatal: true
 
   tasks:
-    - name: Cập nhật cấu hình web
+    - name: Update web configuration
       ansible.builtin.template:
         src: nginx.conf.j2
         dest: /etc/nginx/nginx.conf
         validate: '/usr/sbin/nginx -t -c %s'
       notify: Reload nginx
 
-    - name: Kiểm tra dịch vụ web
+    - name: Check web service
       ansible.builtin.uri:
         url: http://127.0.0.1/health
         status_code: 200
@@ -437,23 +437,23 @@ Ví dụ dừng đợt triển khai khi có lỗi:
         state: reloaded
 ```
 
-Đây là ví dụ kiểm soát lỗi, không phải quy trình production đầy đủ. `any_errors_fatal` không tự hoàn tác thay đổi ở batch đã hoàn thành; `serial` không tự drain host khỏi load balancer; health check cục bộ không thay thế kiểm tra từ góc nhìn người dùng. Cần chuẩn bị backup/version, health check phù hợp và phương án khôi phục.
+This is an error-control example, not a complete production workflow. `any_errors_fatal` does not automatically revert changes on already-completed batches; `serial` does not automatically drain hosts from a load balancer; local health checks do not replace user-perspective checks. Prepare backups/versioning, proper health checks, and recovery plans.
 
-`max_fail_percentage` hữu ích khi chấp nhận một tỷ lệ lỗi có giới hạn, nhưng cần hiểu cách tính và mối liên hệ với `serial`. Đặt ngưỡng dựa trên capacity và khả năng chịu lỗi của dịch vụ, không chọn tùy ý.
+`max_fail_percentage` is useful when a bounded failure rate is acceptable, but you must understand how it is calculated and how it interacts with `serial`. Set thresholds based on service capacity and fault tolerance, not arbitrarily.
 
-## 10. Chọn công cụ kiểm tra theo loại lỗi
+## 10. Choosing verification tools by error type
 
-| Mục tiêu | Công cụ | Điều nó giúp xác minh |
+| Goal | Tool | What it helps verify |
 | --- | --- | --- |
-| Parse/syntax | `ansible-playbook --syntax-check` | Cấu trúc playbook có thể được phân tích |
-| Phạm vi host | `ansible-inventory --graph`, `--list-hosts` | Host/group được chọn |
-| Kết nối module | `ansible ... -m ansible.builtin.ping` | Connection và khả năng chạy module trên host |
-| Log chi tiết | `-v`, `-vv`, `-vvv` | Thêm thông tin điều tra task/connection |
-| Dự đoán thay đổi | `--check --diff` | Mô phỏng trong phạm vi module hỗ trợ |
-| Kiểm tra chất lượng | `ansible-lint` | Quy tắc phong cách và một số vấn đề Ansible-specific |
-| Xác nhận nghiệp vụ | Health check, API, metric, test ứng dụng | Ứng dụng có hoạt động theo yêu cầu hay không |
+| Parse/syntax | `ansible-playbook --syntax-check` | Playbook structure can be parsed |
+| Host scope | `ansible-inventory --graph`, `--list-hosts` | Selected hosts/groups |
+| Module connectivity | `ansible ... -m ansible.builtin.ping` | Connection and ability to run modules on hosts |
+| Detailed logs | `-v`, `-vv`, `-vvv` | Additional task/connection troubleshooting info |
+| Predict changes | `--check --diff` | Simulation within what modules support |
+| Quality checks | `ansible-lint` | Style rules and various Ansible-specific issues |
+| Business verification | Health checks, APIs, metrics, app tests | Whether the application works as required |
 
-Quy trình preflight:
+Preflight workflow:
 
 ```bash
 ansible-inventory -i inventories/staging/hosts.yml --graph
@@ -471,152 +471,152 @@ ansible-playbook -i inventories/staging/hosts.yml \
   playbooks/site.yml --limit web01 --check --diff
 ```
 
-Đọc output theo trình tự:
+Read output in sequence:
 
-1. Inventory có đúng host/group?
-2. Playbook parse thành công?
-3. Host pattern chọn đúng máy?
-4. Control node kết nối được với host?
-5. Module có hỗ trợ check mode và dự đoán phù hợp?
-6. Sau khi chạy thật ở staging, dịch vụ có đạt yêu cầu nghiệp vụ?
+1. Does the inventory contain the right hosts/groups?
+2. Does the playbook parse successfully?
+3. Does the host pattern select the right machines?
+4. Can the control node connect to the hosts?
+5. Do the modules support check mode and predict changes accurately?
+6. After running for real in staging, does the service meet business requirements?
 
-`--check` không bảo đảm mọi task được mô phỏng đầy đủ. Ví dụ task cài package có thể chưa thực sự tạo file cần thiết cho task tiếp theo; module `command`/`shell` cũng có giới hạn. `--diff` có thể làm lộ mật khẩu, token hoặc dữ liệu cấu hình nhạy cảm; chỉ bật khi phạm vi và log được kiểm soát.
+`--check` does not guarantee every task is fully simulated. For instance, a package installation task will not actually create files needed by a later task; `command`/`shell` modules also have limitations. `--diff` can expose passwords, tokens, or sensitive configuration data; enable it only when scope and logs are controlled.
 
-## 11. Đọc log và truy nguyên nguyên nhân
+## 11. Reading logs and tracing root causes
 
-Một kết quả task thường chứa các trường có ích:
+A task result typically includes useful fields:
 
-- `msg`: thông báo lỗi hoặc mô tả kết quả.
-- `rc`: mã trả về của lệnh khi module cung cấp.
-- `stdout`, `stderr`: đầu ra chuẩn và lỗi chuẩn của chương trình.
-- `exception`: thông tin ngoại lệ trong một số kết quả/module.
-- `invocation`: thông tin lời gọi module khi output/debug hiển thị.
-- `unreachable`: dấu hiệu host không kết nối được.
+- `msg`: error message or result description.
+- `rc`: command return code when provided by the module.
+- `stdout`, `stderr`: standard output and standard error of the program.
+- `exception`: exception details in certain results/modules.
+- `invocation`: module invocation details when output/debug displays them.
+- `unreachable`: indicator that the host could not be reached.
 
-Ví dụ task ghi nhận kết quả lệnh:
+Example task capturing command output:
 
 ```yaml
-- name: Kiểm tra cú pháp cấu hình catalog
+- name: Check catalog configuration syntax
   ansible.builtin.command: /usr/local/bin/catalog --check-config
   register: config_check
   changed_when: false
   failed_when: config_check.rc != 0
 
-- name: Hiển thị thông báo nếu kiểm tra đạt
+- name: Display message if check passes
   ansible.builtin.debug:
     msg: "{{ config_check.stdout }}"
 ```
 
-Nếu `rc` khác 0, task thất bại và task sau trên host đó không chạy theo mặc định. Đừng in output nếu nó có thể chứa secret hoặc thông tin nội bộ.
+If `rc` is non-zero, the task fails and subsequent tasks on that host do not run by default. Do not print output if it could contain secrets or internal information.
 
-Verbose để điều tra:
+Verbose mode for investigation:
 
 ```bash
 ansible-playbook -i inventories/staging/hosts.yml \
   playbooks/site.yml -vvv
 ```
 
-`-vvv` hữu ích khi điều tra SSH, interpreter discovery, module transfer hoặc invocation. Không mặc định bật verbose cao trong log công khai vì có thể tiết lộ đường dẫn, username, hostname, đối số và dữ liệu nội bộ.
+`-vvv` is helpful when troubleshooting SSH, interpreter discovery, module transfer, or invocation. Do not enable high verbosity by default in public logs because it can reveal paths, usernames, hostnames, arguments, and internal data.
 
-### Bảo vệ log bí mật
+### Protecting secret logs
 
-`no_log: true` có thể ngăn Ansible hiển thị dữ liệu task trong output thông thường, nhưng không phải biện pháp bảo mật toàn diện cho mọi logging, callback tùy biến hoặc debug chủ động. Không đưa secret vào command line, task name, URL hiển thị hoặc `debug`; dùng Ansible Vault/secret manager và bảo vệ quyền truy cập log.
+`no_log: true` can prevent Ansible from displaying task data in normal output, but it is not a comprehensive security measure for all logging, custom callbacks, or active debugging. Do not place secrets in command lines, task names, displayed URLs, or `debug`; use Ansible Vault/secret managers and restrict access to logs.
 
-## 12. Những lỗi xử lý thường gặp và cách tránh
+## 12. Common handling mistakes and how to avoid them
 
-| Cách xử lý chưa phù hợp | Vì sao sai | Thay bằng |
+| Inappropriate handling | Why it is wrong | Use instead |
 | --- | --- | --- |
-| Dùng `ignore_errors` để bỏ qua SSH timeout | Đây là lỗi unreachable, không phải task failed thông thường | `ignore_unreachable` nếu thật sự chấp nhận, rồi sửa kết nối |
-| Dùng `block/rescue` để bắt YAML lỗi | Parser dừng trước khi chạy block | `--syntax-check`, sửa YAML, lint |
-| Bỏ qua tất cả lỗi để play tiếp tục | Có thể tạo hệ thống ở trạng thái nửa hoàn thành | Phân loại lỗi, rescue có kiểm chứng hoặc dừng |
-| `failed_when: false` cho lệnh thay đổi | Che lỗi thật và làm recap sai | Định nghĩa điều kiện dựa trên hợp đồng công cụ |
-| Chỉ nhìn `failed=0` | Host vẫn có thể unreachable hoặc task bị skip | Đọc unreachable, skipped, ignored, phạm vi host và health check |
-| Chạy lại toàn fleet ngay sau lỗi | Có thể lặp tác động hoặc mở rộng lỗi | Xác định host/task lỗi, giới hạn `--limit`, kiểm tra idempotence |
-| Tắt SSH host key checking để hết lỗi | Giảm bảo vệ trước giả mạo máy chủ | Cập nhật/đối chiếu `known_hosts` theo quy trình |
-| Dùng `meta: clear_host_errors` mà chưa sửa mạng | Host được đưa lại vào phạm vi nhưng vẫn không kết nối | Khắc phục DNS/network/SSH trước, sau đó kích hoạt lại |
-| Cho rằng rescue đã rollback | Rescue chỉ chạy task bạn định nghĩa | Viết rollback có chủ đích và xác minh |
-| Bật `force_handlers` trong mọi play | Handler có thể chạy sau lỗi khi trạng thái chưa an toàn | Chỉ bật khi hiểu rõ hậu quả và validation |
+| Using `ignore_errors` to skip SSH timeouts | That is an unreachable error, not a normal task failure | `ignore_unreachable` if truly acceptable, then fix connectivity |
+| Using `block/rescue` to catch YAML errors | The parser stops before running the block | `--syntax-check`, fix YAML, lint |
+| Ignoring all errors so the play continues | Can leave the system in a half-configured state | Classify errors, verified rescue, or stop |
+| `failed_when: false` on mutating commands | Masks real errors and skews the recap | Define conditions based on the tool's contract |
+| Looking only at `failed=0` | Hosts may still be unreachable or tasks skipped | Check unreachable, skipped, ignored, host scope, and health checks |
+| Re-running the entire fleet right after a failure | May repeat side effects or widen impact | Identify failed hosts/tasks, scope with `--limit`, verify idempotence |
+| Disabling SSH host key checking to make errors go away | Reduces protection against server spoofing | Update/verify `known_hosts` properly |
+| Using `meta: clear_host_errors` without fixing networking | Host is brought back into scope but still cannot connect | Fix DNS/network/SSH first, then re-enable |
+| Assuming rescue automatically rolled back | Rescue only runs the tasks you define | Write intentional rollback tasks and verify |
+| Enabling `force_handlers` in every play | Handlers may run after errors when state is unsafe | Enable only when consequences and validation are understood |
 
-## 13. Bài thực hành và câu hỏi tự kiểm tra
+## 13. Hands-on exercises and self-check questions
 
-### Bài thực hành 1: nhận diện ba loại lỗi
+### Exercise 1: Identifying the three error types
 
-Trong môi trường lab có quyền quản lý, chuẩn bị playbook:
+In a lab environment you manage, prepare a playbook:
 
 ```yaml
 ---
-- name: Thực hành phân loại lỗi
+- name: Practice error classification
   hosts: lab
   gather_facts: false
 
   tasks:
-    - name: Task thành công
+    - name: Successful task
       ansible.builtin.debug:
-        msg: "Bắt đầu kiểm tra"
+        msg: "Starting check"
 
-    - name: Task cố tình thất bại
+    - name: Intentionally failing task
       ansible.builtin.command: /bin/false
 
-    - name: Task phía sau lỗi
+    - name: Task after failure
       ansible.builtin.debug:
-        msg: "Task này thường không chạy trên host đã failed"
+        msg: "This task normally does not run on a failed host"
 ```
 
-Chạy playbook và quan sát `failed`. Thêm `block/rescue/always` để ghi nhận lỗi và giải thích recap thay đổi thế nào.
+Run the playbook and observe `failed`. Add `block/rescue/always` to record the error and explain how the recap changes.
 
-Tạo một bản sao trong lab có YAML thụt lề sai rồi chạy `--syntax-check`; xác định vì sao không có task nào thực thi. Khôi phục cú pháp sau thử nghiệm.
+Create a copy in the lab with invalid YAML indentation and run `--syntax-check`; determine why no tasks executed. Restore the syntax after testing.
 
-Tách một host lab khỏi mạng hoặc dùng địa chỉ/port không thể kết nối trong inventory thử nghiệm; chạy module ping để quan sát `UNREACHABLE`. Không cố ý chặn đường kết nối đến control node hoặc máy production.
+Disconnect a lab host from the network or use an unreachable address/port in a test inventory; run the ping module to observe `UNREACHABLE`. Do not intentionally block connectivity to the control node or production machines.
 
-### Bài thực hành 2: phân biệt hai keyword ignore
+### Exercise 2: Distinguishing the two ignore keywords
 
-Tạo hai task độc lập trong lab:
-- Một task chạy được nhưng trả exit code khác 0.
-- Một task hướng tới host lab không kết nối được.
+Create two independent tasks in the lab:
+- One task that runs but returns a non-zero exit code.
+- One task targeting an unreachable lab host.
 
-Thử `ignore_errors: true` ở task thứ nhất và `ignore_unreachable: true` ở task thứ hai. Đối chiếu output để thấy chúng không thay thế cho nhau. Sau cùng, gỡ các keyword ignore và xác định trạng thái đúng mà pipeline nên báo.
+Try `ignore_errors: true` on the first task and `ignore_unreachable: true` on the second task. Compare outputs to see they are not interchangeable. Afterward, remove the ignore keywords and determine the accurate status the pipeline should report.
 
-### Bài thực hành 3: xử lý lỗi có kiểm chứng
+### Exercise 3: Verified error handling
 
-1. Viết playbook có `block` gồm render file và restart service trong lab.
-2. Dùng `validate` để kiểm tra file cấu hình trước khi thay thế.
-3. Thêm task health check sau restart.
-4. Thử một lỗi health check có kiểm soát.
-5. Trong `rescue`, ghi nguyên nhân và thực hiện bước khôi phục đã được thiết kế.
-6. Sau khôi phục, xác nhận file và service thực sự trở về trạng thái hợp lệ; không chỉ in thông báo thành công.
-7. Dùng `always` để ghi việc kết thúc luồng kiểm tra.
+1. Write a playbook with a `block` containing file rendering and service restart in the lab.
+2. Use `validate` to check the configuration file before replacing it.
+3. Add a health check task after restart.
+4. Trigger a controlled health check failure.
+5. In `rescue`, record the cause and execute the designed recovery steps.
+6. After recovery, verify the file and service genuinely returned to a valid state; do not merely print a success message.
+7. Use `always` to log completion of the check flow.
 
-Chỉ thực hiện các bước gây lỗi có chủ đích trong lab hoặc môi trường được phép. Không thử làm mất kết nối SSH hay phá cấu hình trên production.
+Only perform intentional failure steps in a lab or authorized environment. Do not attempt to break SSH connectivity or corrupt configurations in production.
 
-### Câu hỏi tự kiểm tra
+### Self-check questions
 
-**1. `FAILED` khác `UNREACHABLE` ở đâu?**  
-`FAILED` là task đã được thực thi nhưng thất bại theo kết quả module hoặc `failed_when`. `UNREACHABLE` là Ansible không thể kết nối với host để thực thi task.
+**1. How does `FAILED` differ from `UNREACHABLE`?**  
+`FAILED` means the task executed but failed per the module result or `failed_when`. `UNREACHABLE` means Ansible could not connect to the host to execute the task.
 
-**2. `ignore_errors: true` có bỏ qua SSH timeout không?**  
-Không. SSH timeout thường là unreachable; keyword liên quan là `ignore_unreachable` nếu việc bỏ qua có chủ đích.
+**2. Does `ignore_errors: true` ignore SSH timeouts?**  
+No. SSH timeouts are usually unreachable; the relevant keyword is `ignore_unreachable` if ignoring is intentional.
 
-**3. `block/rescue` có bắt được lỗi YAML parse không?**  
-Không. YAML/playbook phải parse được trước khi Ansible chạy task trong block.
+**3. Can `block/rescue` catch YAML parse errors?**  
+No. The YAML/playbook must parse before Ansible can execute tasks in the block.
 
-**4. Vì sao nên chạy `--syntax-check` trước triển khai?**  
-Để phát hiện nhiều lỗi parse/cấu trúc trước khi task có khả năng thay đổi hệ thống.
+**4. Why should you run `--syntax-check` before deploying?**  
+To detect many parse/structural errors before tasks have a chance to modify systems.
 
-**5. `meta: clear_host_errors` có sửa lỗi mạng không?**  
-Không. Nó xóa trạng thái failed/unreachable để host được xem xét lại ở các play tiếp theo; điều kiện kết nối thực tế vẫn phải được khắc phục.
+**5. Does `meta: clear_host_errors` fix networking issues?**  
+No. It clears failed/unreachable status so the host is reconsidered in subsequent plays; actual connectivity issues must still be fixed.
 
-**6. Khi `failed_when` là danh sách nhiều biểu thức, chúng được kết hợp thế nào?**  
-Các điều kiện trong danh sách được kết hợp theo logic AND. Nếu muốn một trong nhiều điều kiện gây thất bại, viết biểu thức OR rõ ràng.
+**6. When `failed_when` is a list of multiple expressions, how are they combined?**  
+Conditions in a list are combined with AND logic. If you want any one of multiple conditions to trigger failure, write an explicit OR expression.
 
-**7. `rescue` đã chạy nghĩa là triển khai thành công chưa?**  
-Chưa. Rescue chỉ cho biết nhánh xử lý lỗi được thực thi. Cần kiểm chứng trạng thái sau khôi phục và quyết định rõ lượt chạy phải được coi là thành công hay thất bại.
+**7. Does `rescue` running mean the deployment succeeded?**  
+No. Rescue only indicates the error-handling branch ran. You must verify post-recovery state and explicitly decide whether the run should count as succeeded or failed.
 
-**8. `failed=0` có đủ để kết luận toàn bộ fleet đã được xử lý không?**  
-Không. Phải kiểm tra `unreachable`, `skipped`, `ignored`, tập host ban đầu và health check. Host unreachable có thể không có task failed nhưng vẫn chưa được quản lý.
+**8. Is `failed=0` enough to conclude the entire fleet was processed?**  
+No. You must check `unreachable`, `skipped`, `ignored`, the initial host target set, and health checks. An unreachable host may have zero failed tasks yet remain unmanaged.
 
-Kỹ năng xử lý lỗi tốt trong Ansible bắt đầu từ việc **phân loại đúng lỗi ở đúng giai đoạn**. Lỗi cú pháp cần được phát hiện trước khi chạy; lỗi task cần được điều khiển bằng điều kiện và nhánh phục hồi có kiểm chứng; lỗi unreachable cần được điều tra ở tầng kết nối rồi mới kích hoạt lại host. Kết hợp inventory rõ ràng, kiểm tra trước triển khai, logging an toàn và chiến lược chạy lại idempotent sẽ giúp đưa playbook trở về trạng thái nhất quán mà vẫn giữ bằng chứng về những gì đã xảy ra.
+Good error handling in Ansible begins with **classifying the right error at the right stage**. Syntax errors should be caught before running; task errors should be controlled with conditions and verified recovery branches; unreachable errors should be investigated at the connection layer before re-enabling hosts. Combining clean inventories, pre-deployment checks, safe logging, and idempotent re-run strategies helps bring playbooks back to a consistent state while preserving evidence of what occurred.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
 - [Ansible — Error handling in playbooks](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_error_handling.html)
 - [Ansible — Validating playbooks](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_intro.html#verifying-playbooks)

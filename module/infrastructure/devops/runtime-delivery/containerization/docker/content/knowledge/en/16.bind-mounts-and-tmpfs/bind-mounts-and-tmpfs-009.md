@@ -1,113 +1,113 @@
-# Tmpfs cho dữ liệu tạm và giới hạn bảo vệ dữ liệu nhạy cảm
+# `tmpfs` for Temporary Data and Limits on Protecting Sensitive Data
 
-Khi một ứng dụng trong container cần tạo file tạm, cách đơn giản nhất là ghi vào `/tmp` hoặc một thư mục tương tự. Nhưng nếu đường dẫn ấy thuộc **writable layer của container**, dữ liệu có thể được ghi xuống bộ lưu trữ của Docker Engine, tồn tại trong suốt vòng đời container và trở thành đối tượng phải quản lý khi điều tra, sao lưu hoặc dọn dẹp.
+When an application inside a container needs to create temporary files, the simplest approach is writing to `/tmp` or a similar directory. However, if that path belongs to the **container's writable layer**, data can be written down to Docker Engine's storage, persist for the container's lifetime, and become an artifact that must be managed during investigation, backups, or cleanup.
 
-**Tmpfs mount** cho phép ứng dụng dùng một thư mục nằm trên **filesystem tạm do kernel Linux quản lý**, thay vì dùng lớp ghi container hay một named volume bền vững. Đây là lựa chọn hữu ích cho file trung gian, dữ liệu làm việc ngắn hạn và một số nội dung nhạy cảm **không cần tồn tại sau khi container dừng**.
+A **`tmpfs` mount** lets the application use a directory backed by a **temporary filesystem managed by the Linux kernel**, instead of the container's writable layer or a persistent named volume. It is a useful option for intermediate files, short-lived working data, and certain sensitive contents **that must not persist after the container stops**.
 
-Tuy nhiên, cần hiểu giới hạn: tmpfs **không bảo đảm dữ liệu chỉ nằm trong chip RAM, không bao giờ xuất hiện trên đĩa hoặc không thể bị đọc bởi quản trị viên host**. Kernel có thể đẩy trang tmpfs vào swap nếu chính sách hệ thống cho phép; dữ liệu vẫn có thể xuất hiện trong bộ nhớ tiến trình, log, core dump hoặc được sao chép sang nơi lưu trữ khác. Tmpfs là **một cơ chế lưu trữ tạm**, không phải thay thế hoàn toàn cho Docker secrets, secret manager, mã hóa và kiểm soát quyền truy cập.
+However, you must understand its limits: tmpfs **does not guarantee data stays solely in RAM chips, never touches disk, or cannot be read by host administrators**. The kernel can push tmpfs pages to swap if system policy permits; data can still appear in process memory, logs, core dumps, or be copied to other storage. Tmpfs is a **temporary storage mechanism**, not a complete replacement for Docker secrets, secret managers, encryption, and access controls.
 
-Bài thuộc chương **Bind mount và tmpfs** của module `DEVOPS_RUNTIME_DELIVERY_CONTAINERIZATION_DOCKER`. Người học sẽ kết nối cơ chế filesystem của Docker Engine với kiến trúc container, tài nguyên memory/cgroup, Docker Compose và các biện pháp bảo mật khi đóng gói/triển khai ứng dụng bằng Dockerfile, BuildKit.
+This lesson belongs to the **Bind Mounts and tmpfs** chapter of the `DEVOPS_RUNTIME_DELIVERY_CONTAINERIZATION_DOCKER` module. Learners will connect Docker Engine filesystem mechanics with container architecture, memory/cgroup resources, Docker Compose, and security measures when packaging and deploying apps with Dockerfiles and BuildKit.
 
-## 1. Mô hình: dữ liệu tạm được lưu ở đâu?
+## 1. Model: Where Is Temporary Data Stored?
 
-Một container có thể nhìn thấy nhiều kiểu filesystem dưới cùng một cây thư mục.
+A container can see multiple filesystem types under a single directory tree.
 
 ~~~mermaid
 flowchart TB
-    APP["Ứng dụng trong container"] --> W["/app/output<br/>writable layer"]
+    APP["Application in container"] --> W["/app/output<br/>writable layer"]
     APP --> T["/run/work<br/>tmpfs mount"]
     APP --> V["/data<br/>named volume"]
     APP --> B["/host-config<br/>bind mount"]
-    W --> WD["Docker storage driver<br/>lưu trữ lớp ghi"]
-    T --> K["Linux kernel tmpfs<br/>memory + có thể swap"]
+    W --> WD["Docker storage driver<br/>stores writable layer"]
+    T --> K["Linux kernel tmpfs<br/>memory + may swap"]
     V --> VD["Volume driver/backend"]
-    B --> HD["Đường dẫn trên Docker daemon host"]
+    B --> HD["Path on Docker daemon host"]
 ~~~
 
-Bốn đường dẫn trong container có thể trông giống nhau khi chạy `ls`, nhưng cơ chế lưu trữ và vòng đời hoàn toàn khác nhau.
+Four paths inside the container may look identical when running `ls`, yet their storage mechanisms and lifecycles are completely different.
 
-| Cơ chế | Nguồn lưu trữ | Giữ dữ liệu sau khi container dừng/xóa? | Có thể chia sẻ? | Mục đích thường gặp |
+| Mechanism | Storage backing | Retained after container stop/remove? | Shareable? | Common purpose |
 | --- | --- | --- | --- | --- |
-| Writable layer | Lớp ghi riêng của container | Khi chỉ dừng container, thường còn; khi xóa container, lớp ghi bị loại bỏ | Không phải kho chung giữa các container | File tạm thông thường |
-| Named volume | Vùng lưu trữ do Docker quản lý | Thường có, độc lập với container | Có thể mount vào nhiều container khi backend cho phép | Database, uploads, dữ liệu ứng dụng |
-| Bind mount | File/thư mục trên Docker daemon host | Theo vòng đời file host | Có thể dùng chung đường dẫn host | Phát triển, cấu hình, tích hợp host |
-| **Tmpfs mount** | Filesystem tạm do Linux kernel quản lý | **Không**; nội dung mất khi mount bị gỡ/container dừng | Mount tmpfs riêng của container, không phải volume chia sẻ Docker | Scratch data, file tạm cần giới hạn tồn tại |
+| Writable layer | Container's dedicated writable layer | On stop only, usually remains; on remove, writable layer is discarded | Not a shared store across containers | General temporary files |
+| Named volume | Storage area managed by Docker | Usually yes, independent of container | Can be mounted into multiple containers when backend allows | Databases, uploads, application data |
+| Bind mount | File/directory on Docker daemon host | Follows host file lifecycle | Can share the same host path | Development, configuration, host integration |
+| **`tmpfs` mount** | Temporary filesystem managed by the Linux kernel | **No**; contents vanish when mount is detached / container stops | Isolated per-container mount; not a Docker shared volume | Scratch data, temp files needing bounded lifetime |
 
-**Mấu chốt:** chọn tmpfs khi **mất dữ liệu sau khi container dừng là hành vi chấp nhận được**. Nếu mất dữ liệu làm hỏng nghiệp vụ, cần volume, database hoặc storage bền vững thích hợp.
+**Key point:** choose tmpfs when **losing data after the container stops is acceptable**. If losing data breaks business logic, you need a volume, database, or suitable persistent storage.
 
-### 1.1. Tmpfs khác bộ nhớ heap của ứng dụng
+### 1.1. `tmpfs` Differs from Application Heap Memory
 
-Tmpfs là **filesystem có đường dẫn**: ứng dụng mở, ghi, đọc và xóa file bằng API filesystem bình thường. Nó không giống việc lưu nội dung trong biến, heap hoặc một cấu trúc dữ liệu trong tiến trình.
+Tmpfs is a **path-based filesystem**: the app opens, writes, reads, and deletes files using standard filesystem APIs. It is not the same as storing values in variables, heap, or in-process data structures.
 
-- Ứng dụng có thể ghi `/run/work/item.tmp` bằng các hàm file I/O.
-- Tiến trình khác trong cùng container có quyền phù hợp cũng có thể truy cập file đó.
-- Page cache và các trang dữ liệu của tmpfs được Linux kernel quản lý; mức sử dụng có thể chịu giới hạn memory/cgroup.
-- File có thể được kernel đưa vào swap tùy cấu hình; không được suy ra “tmpfs” đồng nghĩa “không bao giờ đụng tới disk”.
+- The application can write `/run/work/item.tmp` using file I/O calls.
+- Other processes inside the same container with suitable permissions can also access that file.
+- Page cache and tmpfs data pages are managed by the Linux kernel; usage can count against memory/cgroup limits.
+- Files may be paged out to swap by the kernel depending on configuration; do not infer "tmpfs" means "never touches disk."
 
-### 1.2. Linux container và giới hạn nền tảng
+### 1.2. Linux Containers and Platform Limits
 
-Docker tmpfs mounts chủ yếu áp dụng cho **Linux containers**. Với Docker Desktop trên macOS/Windows, Docker Engine Linux thường chạy trong VM: tmpfs nằm trong hệ thống Linux của VM/daemon, không phải một thư mục RAM filesystem trực tiếp trên máy desktop.
+Docker tmpfs mounts apply primarily to **Linux containers**. With Docker Desktop on macOS/Windows, the Linux Docker Engine normally runs inside a VM: tmpfs lives inside that VM/daemon Linux environment, not as a direct RAM filesystem directory on the desktop machine itself.
 
-Nếu đang sử dụng **Windows containers**, không giả định cú pháp tmpfs và hành vi Linux hoạt động như ví dụ. Trước khi áp dụng, kiểm tra loại container runtime, Docker Engine và phiên bản Compose/BuildKit tương ứng.
+If you are using **Windows containers**, do not assume Linux tmpfs syntax and behavior apply as shown in these examples. Before adopting, verify the container runtime type, Docker Engine, and Compose/BuildKit versions.
 
-## 2. Vòng đời của tmpfs: biến mất khi nào?
+## 2. Lifecycle of `tmpfs`: When Does Data Disappear?
 
-Để hiểu tmpfs, theo dõi một container từ lúc tạo đến lúc dừng.
+To understand tmpfs, trace a container from creation through stopping.
 
 ~~~mermaid
 flowchart LR
-    A["docker run<br/>tạo container + mount tmpfs"] --> B["Ứng dụng ghi file tạm"]
-    B --> C["Container đang chạy<br/>file truy cập được"]
-    C --> D["docker stop / container dừng"]
-    D --> E["Tmpfs mount bị gỡ<br/>dữ liệu tạm mất"]
-    E --> F["docker start / restart<br/>mount mới, trống"]
+    A["docker run<br/>create container + mount tmpfs"] --> B["App writes temporary files"]
+    B --> C["Container running<br/>files accessible"]
+    C --> D["docker stop / container stops"]
+    D --> E["tmpfs mount detached<br/>temp data lost"]
+    E --> F["docker start / restart<br/>new empty mount"]
 ~~~
 
-### 2.1. Stop và restart không giữ nội dung tmpfs
+### 2.1. Stop and Restart Do Not Preserve `tmpfs` Contents
 
-Khác với named volume, dữ liệu trong tmpfs mount **không được giữ qua lần dừng container**. Khi container được chạy lại, Docker tạo lại mount tạm, không khôi phục file đã ghi ở phiên chạy trước.
+Unlike a named volume, data inside a tmpfs mount is **not preserved across container stops**. When the container starts again, Docker recreates the temporary mount rather than restoring files written during the prior run.
 
-Vì vậy:
+Therefore:
 
-- `docker stop` làm dữ liệu tmpfs không còn được sử dụng khi mount bị gỡ.
-- `docker start` không mang lại file tmpfs cũ.
-- `docker restart` cũng không phải biện pháp bảo toàn dữ liệu tạm.
-- Restart policy `always` hoặc `unless-stopped` không biến tmpfs thành storage bền vững.
-- `docker rm` xóa container; tmpfs không phải named volume cần xóa thủ công sau đó.
+- `docker stop` renders tmpfs data inaccessible once the mount is torn down.
+- `docker start` does not bring back old tmpfs files.
+- `docker restart` is not a way to preserve temporary data either.
+- Restart policies `always` or `unless-stopped` do not turn tmpfs into persistent storage.
+- `docker rm` removes the container; tmpfs is not a named volume needing manual removal afterward.
 
-Điều này là **một tính năng** cho dữ liệu thực sự tạm, nhưng là **sự cố nghiêm trọng** nếu dùng tmpfs cho transaction chưa commit, cơ sở dữ liệu, uploads chưa được chuyển sang storage bền vững hoặc cache bắt buộc để ứng dụng khởi động.
+This is **a feature** for genuinely temporary data, yet a **critical incident** if tmpfs is used for uncommitted transactions, databases, uploads not yet flushed to durable storage, or caches mandatory for app startup.
 
-### 2.2. Có thể tmpfs tồn tại khi process ứng dụng bị lỗi?
+### 2.2. Can `tmpfs` Persist When an Application Process Crashes?
 
-Không được dùng một quy tắc đơn giản kiểu “ứng dụng crash thì toàn bộ dữ liệu tự được xóa ngay”. Mấu chốt là **vòng đời mount/container thực tế**. Nếu ứng dụng phụ chết nhưng container vẫn chạy hoặc một process khác còn quyền truy cập, file tmpfs có thể vẫn ở đó. Nếu container dừng và mount bị gỡ, dữ liệu không được bảo toàn cho lần chạy tiếp theo.
+Do not assume a simplistic rule like "if the app crashes, all data is wiped immediately." What matters is the **actual mount/container lifecycle**. If a sub-process dies while the container keeps running or another process holds access, tmpfs files can still sit there. Once the container stops and the mount is detached, data is not preserved for the next run.
 
-Đối với ứng dụng cần xóa dữ liệu sau từng request/session, **tự xóa file đúng lúc** vẫn cần thiết; không chỉ trông chờ container dừng.
+For apps that must delete data after each request or session, **explicitly deleting files on time** remains necessary; do not rely solely on container termination.
 
-### 2.3. Dữ liệu tạm không đồng nghĩa tự động được xóa an toàn khỏi mọi bộ nhớ
+### 2.3. Ephemeral Data Does Not Mean Automatically Wiped Securely from All Memory
 
-Sau khi file bị xóa hoặc mount bị gỡ, không còn đường dẫn bình thường để đọc nội dung qua filesystem đó. Tuy nhiên, không thể từ việc xóa mount mà khẳng định mọi byte đã được xóa an toàn khỏi swap, dump, bộ nhớ kernel hoặc các bản sao mà chương trình/host từng tạo.
+Once a file is deleted or the mount is detached, no normal path remains to read its contents through that filesystem. However, mount removal alone does not prove every byte was securely zeroed from swap, dumps, kernel memory, or copies created by the program or host.
 
-**Khi đánh giá bí mật:** giới hạn vòng đời file là một biện pháp; chống truy xuất dữ liệu bộ nhớ và bản sao cần thêm kiểm soát ở host, kernel, ứng dụng và pipeline.
+**When assessing secrets:** limiting file lifetime is one control; defending against memory extraction and leftover copies requires additional host, kernel, application, and pipeline controls.
 
-## 3. Cú pháp Docker CLI: --tmpfs và --mount type=tmpfs
+## 3. Docker CLI Syntax: `--tmpfs` and `--mount type=tmpfs`
 
-Docker cho phép tạo tmpfs mount khi chạy container. Hai cách khai báo phổ biến:
+Docker lets you create a tmpfs mount when running a container. Two common forms:
 
 ~~~bash
-# Cú pháp gọn; hỗ trợ một số tùy chọn mount Linux
+# Concise syntax; supports several Linux mount options
 docker run --rm --tmpfs /run/work alpine:3.21 \
   sh -c 'echo hello > /run/work/data.tmp; cat /run/work/data.tmp'
 
-# Cú pháp --mount tường minh
+# Explicit --mount syntax
 docker run --rm \
   --mount type=tmpfs,target=/run/work \
   alpine:3.21 \
   sh -c 'echo hello > /run/work/data.tmp; cat /run/work/data.tmp'
 ~~~
 
-Cả hai chạy Alpine trên Linux containers, tạo một vùng tmpfs tại `/run/work`, ghi file rồi đọc lại **trong cùng phiên chạy container**. Do `--rm` xóa container sau khi command kết thúc, file chỉ tồn tại trong thời gian mount còn hoạt động.
+Both run Alpine on Linux containers, creating a tmpfs area at `/run/work`, writing a file, and reading it back **within the same container session**. Because `--rm` removes the container when the command finishes, the file exists only while the mount stays active.
 
-### 3.1. Cú pháp --mount có giới hạn dung lượng và mode
+### 3.1. `--mount` Syntax with Size Limit and Mode
 
 ~~~bash
 docker run --rm \
@@ -116,19 +116,19 @@ docker run --rm \
   sh -c 'printf "temporary\n" > /run/private/note.txt; cat /run/private/note.txt'
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- `type=tmpfs`: nguồn là Linux tmpfs, không phải `type=volume` hay `type=bind`.
-- `target=/run/private`: vị trí mount trong container.
-- `tmpfs-size=16777216`: giới hạn dung lượng filesystem tmpfs được cấu hình, ở đây là **16 MiB** theo đơn vị byte của tùy chọn.
-- `tmpfs-mode=0700`: quyền truy cập dự kiến trên thư mục gốc tmpfs. Đây là *directory mode*, không tự làm mọi file tạo bên trong có mode `0600`.
-- `--rm`: chỉ áp dụng cho container thí nghiệm, không cần thiết để tmpfs mất tính bền vững.
+- `type=tmpfs`: source is Linux tmpfs, not `type=volume` or `type=bind`.
+- `target=/run/private`: mount location inside the container.
+- `tmpfs-size=16777216`: configured tmpfs filesystem capacity limit, here **16 MiB** in the option's byte units.
+- `tmpfs-mode=0700`: expected permissions on the tmpfs root directory. This is the *directory mode*; it does not automatically give every file created inside mode `0600`.
+- `--rm`: applies only to the lab container; it is not what causes tmpfs to be non-persistent.
 
-**Giới hạn size không phải lượng RAM đặt trước.** Tmpfs có thể tiêu thụ ít hơn hoặc gần mức giới hạn tùy số trang được ghi. Nó cũng chịu giới hạn và điều kiện thực tế của host/cgroup. Nếu ứng dụng ghi quá giới hạn, thao tác ghi có thể lỗi `No space left on device` dù Docker host vẫn còn dung lượng đĩa vật lý.
+**Size limit is not pre-reserved RAM.** Tmpfs can consume less up to that limit depending on pages written. It is also bounded by actual host/cgroup limits. If an application exceeds the limit, writes may fail with `No space left on device` even though the Docker host still has physical disk space.
 
-### 3.2. --tmpfs với noexec, nosuid, nodev
+### 3.2. `--tmpfs` with `noexec`, `nosuid`, `nodev`
 
-Cú pháp `--tmpfs` hỗ trợ các tùy chọn mount Linux bổ sung, tùy Docker Engine/kernel:
+The `--tmpfs` flag supports extra Linux mount options depending on Docker Engine and kernel:
 
 ~~~bash
 docker run --rm \
@@ -137,46 +137,46 @@ docker run --rm \
   sh -c 'echo hello > /run/private/item; cat /run/private/item'
 ~~~
 
-Các flag phổ biến:
+Common flags:
 
-| Tùy chọn | Ý nghĩa | Giới hạn |
+| Option | Meaning | Limitation |
 | --- | --- | --- |
-| `rw` | Cho phép ghi tại mount | Vẫn chịu UID/GID và permissions |
-| `size=16m` | Giới hạn dung lượng của tmpfs | Không phải giới hạn tổng memory của container |
-| `mode=0700` | Quyền của thư mục gốc mount | Không quyết định quyền mọi file về sau |
-| `noexec` | Chặn thực thi file trực tiếp từ mount theo cơ chế mount flag | Không ngăn một chương trình đọc nội dung file rồi diễn giải nó |
-| `nosuid` | Bỏ tác dụng nâng quyền qua setuid/setgid binaries trên mount | Không chặn mọi đường leo thang đặc quyền |
-| `nodev` | Không diễn giải device special files trên mount như thiết bị | Không thay thế device policy/capability của container |
+| `rw` | Allows writing at the mount | Still governed by UID/GID and permissions |
+| `size=16m` | Caps tmpfs capacity | Not a limit on total container memory |
+| `mode=0700` | Permissions on the mount root directory | Does not dictate modes of files created later |
+| `noexec` | Blocks direct execution of files from the mount via mount flag | Does not stop an interpreter from reading and executing file contents |
+| `nosuid` | Ignores privilege elevation via setuid/setgid binaries on the mount | Does not block all privilege-escalation paths |
+| `nodev` | Disallows interpreting device special files on the mount | Does not replace container device policies/capabilities |
 
-Các flag giảm khả năng dùng file tạm cho những mục đích không mong muốn, nhưng **không phải tường lửa cho dữ liệu**. Nếu ứng dụng có quyền đọc file, nó vẫn có thể in nội dung ra log, gửi qua mạng hoặc sao chép vào volume khác.
+These flags reduce unwanted uses of temporary files, yet they are **not a data firewall**. If an app has permission to read a file, it can still print contents to logs, send them over the network, or copy them into another volume.
 
-**Lưu ý cú pháp:** `--mount type=tmpfs` và `--tmpfs` không có tập con tùy chọn giống hệt nhau trên mọi phiên bản Docker. Khi cần `noexec`, `nosuid`, `nodev`, dùng cú pháp được Docker Engine đang triển khai hỗ trợ và kiểm tra mount thực tế sau khi tạo.
+**Syntax note:** `--mount type=tmpfs` and `--tmpfs` do not always share the exact same subset of options across all Docker versions. When `noexec`, `nosuid`, or `nodev` are needed, use the syntax supported by your deployed Docker Engine and inspect the created mount afterward.
 
-### 3.3. Tmpfs là mount theo container, không phải Docker volume có tên
+### 3.3. `tmpfs` Is Per-Container, Not a Named Docker Volume
 
-Khác với:
+Unlike:
 
 ~~~bash
 docker volume create app-data
 ~~~
 
-tmpfs được khai báo **tại đường dẫn trong một container**, không tạo named volume quản lý bởi `docker volume ls`. Không thể dùng một chuỗi `source=shared-tmpfs` trong lệnh `docker volume inspect` để lấy lại dữ liệu tmpfs sau khi container dừng.
+tmpfs is declared **at a path inside a single container**, creating no named volume managed by `docker volume ls`. You cannot pass `source=shared-tmpfs` to `docker volume inspect` to recover tmpfs data after a container stops.
 
-Khai báo `--tmpfs /run/work` ở hai container khác nhau tạo hai tmpfs mounts độc lập theo thông lệ Docker. **Chúng không tự chia sẻ file chỉ vì có cùng đường dẫn đích**.
+Passing `--tmpfs /run/work` to two separate containers creates two independent tmpfs mounts under standard Docker behavior. **They do not automatically share files merely by sharing the same target path.**
 
-## 4. Thực hành: xác minh dữ liệu biến mất sau stop/start
+## 4. Practice: Verifying Data Vanishes After Stop/Start
 
-Bài thực hành này có thể kiểm tra được hoàn toàn trên Linux Docker Engine; cần quyền Docker CLI, image `alpine:3.21`, không cần kết nối mạng từ container. **Không ghi secret thật vào các file thử nghiệm**.
+This exercise can be verified completely on a Linux Docker Engine; it requires Docker CLI access, `alpine:3.21`, and no network connectivity from the container. **Never put real secrets into test files.**
 
-### Bước 1. Kiểm tra tránh trùng tên
+### Step 1. Check to Avoid Name Collisions
 
 ~~~bash
 docker ps -a --filter name=tmpfs-lab-009
 ~~~
 
-Nếu đã có container `tmpfs-lab-009` thuộc ứng dụng khác, **không xóa hoặc ghi đè**. Chọn tên thí nghiệm khác và thay nhất quán trong mọi lệnh.
+If a container named `tmpfs-lab-009` already belongs to another workload, **do not delete or overwrite it**. Pick a unique lab name and substitute it consistently across all commands.
 
-### Bước 2. Chạy container có tmpfs giới hạn kích thước
+### Step 2. Run a Container with a Size-Bounded `tmpfs`
 
 ~~~bash
 docker run -d \
@@ -187,17 +187,17 @@ docker run -d \
   sh -c 'sleep 3600'
 ~~~
 
-Ý nghĩa:
+Details:
 
-- Dùng image Alpine đơn giản để có `sh`, `cat`, `df`, `mount`.
-- `--memory 128m`: ví dụ giới hạn memory của container theo khả năng cgroup.
-- `tmpfs-size=16777216`: giới hạn filesystem tmpfs ở 16 MiB.
-- `tmpfs-mode=0700`: thư mục mount chỉ có thể được truy cập bởi user sở hữu theo quyền mode; ví dụ mặc định chạy root để dễ kiểm chứng, **không phải cấu hình non-root hoàn chỉnh cho production**.
-- Lệnh `sleep` giữ container chạy trong một khoảng đủ để kiểm tra.
+- Uses a minimal Alpine image providing `sh`, `cat`, `df`, and `mount`.
+- `--memory 128m`: example container memory limit enforced via cgroups.
+- `tmpfs-size=16777216`: caps the tmpfs filesystem at 16 MiB.
+- `tmpfs-mode=0700`: mount directory is accessible only by the owning user per mode bits; the example runs as root for simple verification and is **not a complete non-root production configuration**.
+- `sleep` keeps the container alive long enough to inspect.
 
-Giới hạn memory và giới hạn tmpfs **là hai loại giới hạn khác nhau**; Docker/kernel có thể tính memory tmpfs vào memory cgroup cùng nhiều loại memory khác. Không vì đặt cả hai mà mặc định tmpfs không thể gây áp lực bộ nhớ hoặc không bao giờ dùng swap.
+Memory limits and tmpfs limits **are two distinct caps**; Docker/the kernel can count tmpfs memory inside the memory cgroup alongside other memory usage. Setting both does not guarantee tmpfs cannot cause memory pressure or ever use swap.
 
-### Bước 3. Ghi file giả lập, kiểm tra dung lượng
+### Step 3. Write a Sample File and Check Capacity
 
 ~~~bash
 docker exec tmpfs-lab-009 sh -c \
@@ -209,15 +209,15 @@ docker exec tmpfs-lab-009 df -h /run/work
 docker exec tmpfs-lab-009 ls -ld /run/work
 ~~~
 
-Kết quả đọc file:
+File output:
 
 ~~~text
 temporary-example
 ~~~
 
-`df` giúp quan sát dung lượng/giới hạn mà filesystem báo cáo; `ls -ld` giúp xem mode/owner. Không cần làm đầy tmpfs để chứng minh giới hạn vì việc cố ghi tràn có thể gây áp lực memory không cần thiết.
+`df` lets you inspect the size/limit reported by the filesystem; `ls -ld` shows mode and owner. There is no need to fill tmpfs completely to prove the limit, as intentionally overfilling it can create unnecessary memory pressure.
 
-### Bước 4. Quan sát thông tin từ Docker Engine
+### Step 4. Inspect Details Reported by Docker Engine
 
 ~~~bash
 docker inspect tmpfs-lab-009 \
@@ -229,20 +229,20 @@ docker inspect tmpfs-lab-009 \
 docker stats --no-stream tmpfs-lab-009
 ~~~
 
-Các trường `.Mounts` và `.HostConfig.Mounts` cho biết metadata mount theo dạng Docker Engine trả về; cấu trúc và mức độ chi tiết có thể khác tùy phiên bản. Với cú pháp `--mount`, `.HostConfig.Mounts` thường chứa định nghĩa tmpfs theo cấu hình yêu cầu.
+`.Mounts` and `.HostConfig.Mounts` report mount metadata returned by Docker Engine; exact structure and verbosity vary by version. With `--mount` syntax, `.HostConfig.Mounts` typically holds the requested tmpfs definition.
 
-Trong container Alpine, có thể kiểm tra trực tiếp cơ chế mount:
+Inside the Alpine container, you can inspect the mount directly:
 
 ~~~bash
 docker exec tmpfs-lab-009 sh -c \
   'mount | grep " /run/work "'
 ~~~
 
-Nếu command hiển thị một dòng với filesystem type `tmpfs`, đây là bằng chứng trực tiếp về mount được đặt tại `/run/work`. Cách hiển thị `mount` phụ thuộc hệ điều hành và công cụ trong image.
+If the command outputs a line with filesystem type `tmpfs`, that is direct evidence of the mount at `/run/work`. Exact `mount` formatting depends on OS and tools inside the image.
 
-`docker stats` chỉ báo cáo tổng quan tài nguyên container, **không phải bộ đo chính xác riêng cho tmpfs**. Mức sử dụng còn gồm các trang nhớ, cache và hoạt động khác.
+`docker stats` reports overall container resource usage, **not an isolated meter for tmpfs alone**. Reported usage includes memory pages, caches, and other activity.
 
-### Bước 5. Dừng container và chạy lại
+### Step 5. Stop and Start the Container Again
 
 ~~~bash
 docker stop tmpfs-lab-009
@@ -252,25 +252,25 @@ docker exec tmpfs-lab-009 sh -c \
   'test ! -e /run/work/session.txt && echo "tmpfs file disappeared after restart"'
 ~~~
 
-Nếu thành công, phép kiểm chứng in:
+If successful, the check prints:
 
 ~~~text
 tmpfs file disappeared after restart
 ~~~
 
-Tệp đã ghi trong mount của phiên chạy trước **không được khôi phục** khi container chạy lại. Nếu bạn quên đường dẫn mount và lệnh kiểm tra nhắm vào thư mục khác, kết luận sẽ sai; luôn đối chiếu thông tin `inspect` và `mount`.
+The file written in the prior run's mount **was not restored** when the container restarted. If you forget the mount path and test a different directory, your conclusion will be wrong; always cross-check `inspect` and `mount` output.
 
-### Bước 6. Dọn container thí nghiệm
+### Step 6. Clean Up the Lab Container
 
 ~~~bash
 docker rm -f tmpfs-lab-009
 ~~~
 
-Không cần `docker volume rm`, vì bài thực hành **không tạo named volume**. Không xóa hoặc prune các container/volume khác chỉ để dọn một ví dụ.
+No `docker volume rm` is needed because this exercise **created no named volume**. Never delete or prune unrelated containers/volumes just to clean up an example.
 
-## 5. Tmpfs với root filesystem read-only
+## 5. `tmpfs` with a Read-Only Root Filesystem
 
-Một cấu hình bảo mật thường gặp là đặt root filesystem của container ở chế độ chỉ đọc để hạn chế thay đổi filesystem, rồi cấp **một vài vị trí ghi tạm có chủ đích** qua tmpfs.
+A common security hardening pattern sets the container's root filesystem to read-only to restrict filesystem modifications, while granting **a few intentional temporary write locations** via tmpfs.
 
 ~~~bash
 docker run --rm \
@@ -280,30 +280,30 @@ docker run --rm \
   sh -c 'echo ok > /tmp/result.txt; cat /tmp/result.txt'
 ~~~
 
-Trong ví dụ này:
+In this example:
 
-- `--read-only` làm root filesystem của container được mount read-only theo cấu hình runtime.
-- `--tmpfs /tmp:...` cho phép ghi vào **một mount riêng** ở `/tmp`.
-- Khi container kết thúc, file `/tmp/result.txt` không còn là dữ liệu bền vững.
-- `noexec`, `nosuid`, `nodev` giảm một số hành vi nguy hiểm nếu backend hỗ trợ.
+- `--read-only` mounts the container's root filesystem read-only per runtime configuration.
+- `--tmpfs /tmp:...` permits writing into a **separate mount** at `/tmp`.
+- When the container exits, `/tmp/result.txt` is no longer persistent data.
+- `noexec`, `nosuid`, and `nodev` curb several dangerous behaviors where supported by the backend.
 
-**Giới hạn:** root filesystem read-only **không biến các volume/bind mounts read-write thành read-only**. Mỗi mount cần được kiểm tra riêng. Ứng dụng có thể cần nhiều thư mục ghi như `/run`, `/var/tmp` hoặc directory do runtime/framework tạo, và việc chọn `noexec` có thể làm hỏng ứng dụng thực sự cần thực thi file tại thư mục tạm.
+**Limitation:** a read-only root filesystem **does not turn read-write volumes or bind mounts into read-only mounts**. Each mount must be checked individually. An application may need additional writable directories such as `/run`, `/var/tmp`, or framework-created paths, and setting `noexec` can break apps that legitimately execute files inside temporary directories.
 
-Một pattern production có thể là:
+A production layout pattern might look like:
 
 ~~~text
-Image layer / cấu hình      read-only
-Thư mục tạm của ứng dụng    tmpfs có size giới hạn
-Dữ liệu nghiệp vụ          volume hoặc dịch vụ lưu trữ bền vững
-Secret runtime             cơ chế cấp secret chuyên dụng
-Log                        stdout/stderr tới hệ thống logging
+Image layers / configs       read-only
+Application temp directory   size-bounded tmpfs
+Business data                volume or persistent storage service
+Runtime secrets              dedicated secret delivery mechanism
+Logs                         stdout/stderr to logging pipeline
 ~~~
 
-Đây là kiến trúc phân nhiệm dữ liệu, không phải cam kết rằng mọi file luôn nằm đúng nơi: ứng dụng phải được cấu hình và kiểm thử để sử dụng từng đường dẫn như dự kiến.
+This is a data-separation architecture, not a guarantee every file automatically lands in the right spot: the application must be configured and tested to use each path as expected.
 
-## 6. Compose: khai báo tmpfs cho service
+## 6. Compose: Declaring `tmpfs` for a Service
 
-Docker Compose hỗ trợ tmpfs trong khai báo service trên môi trường có Docker Engine phù hợp. Có thể dùng cú pháp ngắn:
+Docker Compose supports tmpfs in service definitions on environments with a compatible Docker Engine. You can use short syntax:
 
 ~~~yaml
 services:
@@ -317,9 +317,9 @@ services:
       - /run/work:size=16m,mode=0700
 ~~~
 
-Đây là file `compose.yaml` **dành cho Linux containers**. `tmpfs` ở đây là mount tạm của service container, không phải `volumes:` ở cấp top-level.
+This is a `compose.yaml` **for Linux containers**. Here `tmpfs` is a temporary mount on the service container, not a top-level `volumes:` resource.
 
-Có thể chạy và kiểm tra:
+You can run and inspect:
 
 ~~~bash
 docker compose config
@@ -328,9 +328,9 @@ docker compose exec worker cat /run/work/item.txt
 docker compose ps
 ~~~
 
-Nếu command chưa tạo file ngay lúc service start, kiểm tra log/tiến trình rồi thử lại. `docker compose config` cho thấy cấu hình sau nội suy, nhưng vẫn cần `docker inspect` để xác minh mount thật trên container được tạo.
+If the command has not created the file right at service startup, check logs/processes and retry. `docker compose config` shows the interpolated configuration, yet you still need `docker inspect` to verify the real mount on the created container.
 
-Một lựa chọn khác là khai báo trong `volumes` của service theo cú pháp long mount của Compose có hỗ trợ `type: tmpfs`:
+Another option is declaring `type: tmpfs` under the service's `volumes` using Compose long mount syntax:
 
 ~~~yaml
 services:
@@ -344,102 +344,102 @@ services:
           size: 16777216
 ~~~
 
-**Lưu ý:** schema/tùy chọn được Compose hỗ trợ có thể khác theo phiên bản. Nếu bạn cần `mode` hoặc flag bảo mật cụ thể, kiểm tra phiên bản Compose/Docker Engine hiện có và đối chiếu mount sau triển khai; không coi hai ví dụ là cam kết tương đương hoàn toàn trên mọi platform.
+**Note:** supported schemas and options in Compose vary by version. If you require `mode` or specific security flags, verify your Compose and Docker Engine versions and inspect the deployed mount; do not assume the two examples are strictly identical across every platform.
 
-### 6.1. Scale nhiều replica không tạo một tmpfs dùng chung
+### 6.1. Scaling to Multiple Replicas Does Not Create a Shared `tmpfs`
 
-Nếu service Compose có nhiều replicas/instances, mỗi container nhận **tmpfs riêng**. Hai container cùng mount `/run/work` không thể đọc chung file chỉ nhờ cùng target path.
+If a Compose service has multiple replicas or instances, each container gets **its own tmpfs**. Two containers mounting `/run/work` cannot share files simply by sharing the same target path.
 
-Khi cần dữ liệu dùng chung giữa các instance, chọn volume/backend phù hợp hoặc một dịch vụ bên ngoài như database, object storage, queue. Nếu dữ liệu là secret cần phân phối tới nhiều replicas, nên cấp qua secret manager/cơ chế secret của orchestrator, không cố biến tmpfs thành shared volume.
+When data must be shared across instances, pick an appropriate volume/backend or external service such as a database, object storage, or queue. If the data is a secret that must be distributed to multiple replicas, supply it via a secret manager or orchestrator secrets rather than trying to turn tmpfs into a shared volume.
 
-### 6.2. Cập nhật cấu hình cần áp dụng lên container thật
+### 6.2. Config Changes Must Be Applied to Actual Containers
 
-Thay `tmpfs` trong file Compose không tự thay mount của container cũ. Hãy xác minh cấu hình bằng:
+Changing `tmpfs` in Compose does not automatically update existing containers' mounts. Verify configuration with:
 
 ~~~bash
 docker compose config
 docker compose ps -q worker
 ~~~
 
-Sau đó dùng ID container để `docker inspect` và đánh giá cách cập nhật/tái tạo service phù hợp. **Recreate hoặc restart làm mất dữ liệu tmpfs**, nên các file có giá trị nghiệp vụ chưa được xử lý phải được chuyển đi trước khi triển khai.
+Then use the container ID to run `docker inspect` and plan the right service update/recreation. **Recreating or restarting wipes tmpfs data**, so valuable unprocessed files must be flushed elsewhere before deploying.
 
-## 7. Dùng tmpfs cho dữ liệu nhạy cảm: có lợi gì?
+## 7. Using `tmpfs` for Sensitive Data: What Are the Benefits?
 
-Dữ liệu “nhạy cảm” có thể là session artifacts, file giải nén chứa thông tin cá nhân, bản sao tạm của credential, đầu vào giải mã, tài liệu trung gian hoặc bộ đệm dữ liệu người dùng.
+"Sensitive" data can include session artifacts, extracted files holding personal information, temporary copies of credentials, decrypted inputs, intermediate documents, or user-data buffers.
 
-Tmpfs có một số lợi ích có điều kiện:
+Tmpfs offers several conditional benefits:
 
-- **Giảm ghi vào writable layer/container storage** khi ứng dụng thực sự chỉ ghi vào mount tmpfs.
-- **Giới hạn thời gian tồn tại theo container**: không mang tệp tạm sang lần restart tiếp theo.
-- **Giảm nguy cơ vô tình đóng gói tệp tạm vào image**, nếu tmpfs chỉ được mount ở runtime, không có bước sao chép file đó sang layer.
-- **Giảm dấu vết file trên filesystem bền vững thông thường**, trong điều kiện host không chuyển dữ liệu tmpfs sang swap/dump hoặc các bản sao khác.
-- **Giới hạn dung lượng** để tránh một thư mục tạm phát triển không kiểm soát, nếu ứng dụng xử lý đúng trường hợp hết chỗ.
+- **Reduces writes to the writable layer / container storage** when the app genuinely writes only into the tmpfs mount.
+- **Limits lifetime to the container**: does not carry temporary files into the next restart.
+- **Reduces risk of accidentally baking temporary files into images**, since tmpfs is mounted only at runtime with no copy-back into layers.
+- **Reduces file traces on ordinary persistent filesystems**, provided the host does not move tmpfs data to swap, dumps, or copies.
+- **Bounds capacity** to stop a temporary directory from growing uncontrollably, assuming the app handles out-of-space errors cleanly.
 
-Tuy nhiên, **lợi ích lưu trữ tạm khác với cơ chế bảo mật secret**. Tmpfs không tự xác thực người đọc, không mã hóa nội dung trong memory và không giới hạn dữ liệu đi qua network hoặc log.
+However, **ephemeral storage benefits are not the same as secret security controls**. Tmpfs does not authenticate readers, encrypt contents in memory, or stop data from leaving over the network or via logs.
 
-### 7.1. Mô hình đe dọa: tmpfs chống được gì, không chống được gì?
+### 7.1. Threat Model: What Does `tmpfs` Mitigate vs. Not Mitigate?
 
-| Rủi ro | Tmpfs có giúp không? | Điều kiện/giới hạn |
+| Risk | Does tmpfs help? | Conditions / limitations |
 | --- | --- | --- |
-| Tệp trung gian bị giữ lại trong writable layer sau khi ứng dụng xong | Có thể giảm nếu ứng dụng chỉ ghi vào tmpfs | Phải đảm bảo không tạo bản sao khác |
-| File tồn tại sau khi container dừng rồi chạy lại | Có, mount mới không giữ file cũ | Không bảo đảm xóa an toàn khỏi swap/dump |
-| Thư mục tạm chiếm dung lượng storage driver | Có, phần file tmpfs không dùng lớp ghi bình thường | Có thể gây áp lực RAM/swap thay vì disk layer |
-| Container khác đọc tmpfs bằng cùng đường dẫn `/run/work` | Tmpfs riêng theo container giúp không tự chia sẻ | Không chống người có đặc quyền host/runtime |
-| Một process khác **trong cùng container** đọc file | Không tự chặn | Cần UID/GID/mode, ranh giới tiến trình |
-| Người quản trị host/root hoặc Docker daemon bị chiếm quyền | Không bảo vệ đầy đủ | Có thể đọc memory, file, namespace hoặc khởi chạy công cụ đặc quyền |
-| Ứng dụng ghi secret vào stdout/stderr | Không | Cần hygiene logging, secret redaction |
-| Bí mật bị đưa vào environment variables hoặc command arguments | Không | `docker inspect`, process inspection và log có thể lộ |
-| Bí mật bị kernel swap hoặc host hibernate/dump | Không bảo đảm tránh | Phụ thuộc host swap, encryption, memory management |
-| Malware có quyền của ứng dụng đọc file | Không | Cần kiểm soát code, quyền, chính sách runtime |
-| Data loss khi host/container crash | Không giúp, còn tăng tính dễ mất | Dùng storage bền vững cho dữ liệu nghiệp vụ |
+| Intermediate files left behind in writable layer after task finishes | Can reduce if app writes strictly to tmpfs | Must ensure no other copies are created |
+| Files surviving container stop and restart | Yes; fresh mount does not retain old files | Does not guarantee secure erasure from swap/dumps |
+| Temporary directories filling up storage driver disk space | Yes; tmpfs files bypass normal writable layer | Can shift pressure onto RAM/swap instead of disk layers |
+| Another container reading tmpfs via matching `/run/work` path | Per-container tmpfs prevents automatic sharing | Does not protect against privileged host/runtime users |
+| Another process **inside the same container** reading the file | Does not block automatically | Requires UID/GID/modes and process boundaries |
+| Compromised host administrator / root or Docker daemon | Does not fully protect | Can inspect memory, files, namespaces, or launch privileged tools |
+| Application logging secrets to stdout/stderr | No | Requires logging hygiene and secret redaction |
+| Secrets placed in environment variables or command arguments | No | `docker inspect`, process inspection, and logs can expose them |
+| Secrets paged to kernel swap or host hibernation/crash dumps | Does not guarantee prevention | Depends on host swap, encryption, and memory management |
+| Malware running with app's privileges reading the file | No | Requires code security, least privilege, and runtime policies |
+| Data loss on host/container crash | Does not help; increases volatility | Use persistent storage for business-critical data |
 
-**Phân biệt hai mục tiêu:** “không duy trì file tạm sau khi container kết thúc” là một mục tiêu mà tmpfs phù hợp; “secret không thể bị đọc hoặc lưu lại ở bất kỳ đâu” là mục tiêu **rộng hơn rất nhiều**.
+**Distinguish two goals:** "do not persist temporary files after container termination" is a goal tmpfs fits well; "a secret can never be read or stored anywhere" is a **much broader** goal.
 
-## 8. Swap, memory cgroup và các giới hạn bảo mật
+## 8. Swap, Memory Cgroups, and Security Limits
 
-### 8.1. Tmpfs có thể bị swap ra bộ lưu trữ
+### 8.1. `tmpfs` Can Be Swapped Out to Storage
 
-Linux tmpfs sử dụng memory được kernel quản lý và **có thể sử dụng swap** khi hệ thống cho phép. Điều này quan trọng với bí mật: dữ liệu có khả năng xuất hiện trong swap trên host hoặc trong VM của Docker Desktop.
+Linux tmpfs uses kernel-managed memory and **can use swap** when permitted by the system. This matters for secrets: data can end up inside swap on the host or inside Docker Desktop's VM.
 
-Vì vậy, câu khẳng định “tmpfs luôn 100% ở RAM và không bao giờ nằm trên disk” **không chính xác như một bảo đảm tổng quát**. Khả năng swap chịu ảnh hưởng kernel, cách cấu hình host, cgroup, cơ chế quản lý swap và phiên bản runtime.
+Therefore, saying "tmpfs is always 100% in RAM and never hits disk" is **inaccurate as a universal guarantee**. Swapping behavior depends on kernel configuration, host settings, cgroups, swap policy, and runtime version.
 
-Các biện pháp có thể xem xét ở **cấp quản trị host**, theo chính sách tổ chức:
+Controls to consider at the **host administration level**, per organizational policy:
 
-- Kiểm soát cấu hình swap và giới hạn swap cho container khi được hỗ trợ.
-- Mã hóa swap/storage theo yêu cầu an toàn thông tin.
-- Quản lý hibernate, core dump, crash dump, debug/forensics và các công cụ quan sát memory.
-- Kiểm tra Docker Engine chạy trên host hay VM, và ai có quyền quản trị môi trường đó.
+- Manage swap settings and container swap limits where supported.
+- Encrypt swap and storage per information security requirements.
+- Govern hibernation, core dumps, crash dumps, debug/forensics, and memory-inspection tools.
+- Check whether Docker Engine runs directly on a host or inside a VM, and who holds administrative access to that environment.
 
-**Không tự ý tắt swap toàn host production** chỉ để thử một ví dụ: thay đổi này có thể ảnh hưởng ổn định hệ thống, OOM và workload khác. Phải có đánh giá tài nguyên và thẩm quyền của quản trị viên.
+**Do not arbitrarily disable swap on an entire production host** just to test an example: doing so can destabilize the system, trigger OOMs, and affect other workloads. Resource evaluation and administrator authorization are required.
 
-### 8.2. Tmpfs-size khác --memory
+### 8.2. `tmpfs-size` Differs from `--memory`
 
-| Giới hạn | Ý nghĩa | Không nên hiểu là |
+| Limit | Meaning | Should NOT be confused with |
 | --- | --- | --- |
-| `tmpfs-size=...` / `size=...` | Giới hạn dung lượng của một mount tmpfs | Tổng RAM container được dùng |
-| `--memory` | Giới hạn memory theo cgroup nếu runtime hỗ trợ | Dung lượng tmpfs được cấp phát trước |
-| Swap/memory-swap policy | Kiểm soát hành vi memory và swap theo host/runtime | Bằng chứng không tồn tại bản sao ở disk |
-| Dung lượng host/storage khác | Tài nguyên đĩa của Docker Engine, volume, bind mount | Chỉ tiêu trực tiếp cho tmpfs filesystem |
+| `tmpfs-size=...` / `size=...` | Capacity limit of a single tmpfs mount | Total RAM available to the container |
+| `--memory` | Cgroup memory limit if supported by runtime | Pre-allocated tmpfs capacity |
+| Swap / memory-swap policy | Controls memory and swap behavior per host/runtime | Proof no disk copy ever existed |
+| Host disk / other storage | Disk capacity for Docker Engine, volumes, bind mounts | Direct capacity metric for a tmpfs filesystem |
 
-Dữ liệu tmpfs có thể được tính vào memory usage của container. Một application vừa tiêu thụ heap nhiều vừa ghi tmpfs lớn có thể gặp OOM hoặc write errors. Do đó, cần **hai cấp đánh giá**: giới hạn kích thước mount và ngân sách memory tổng.
+Tmpfs data counts toward the container's memory usage. An application with a heavy heap that also writes large files to tmpfs can hit OOMs or write failures. Thus **two levels of sizing** are needed: individual mount size caps and overall memory budgets.
 
-### 8.3. Khi tmpfs đầy hoặc container thiếu RAM
+### 8.3. When `tmpfs` Fills Up or the Container Runs Out of RAM
 
-Có hai loại lỗi khác nhau:
+There are two distinct failure modes:
 
-1. **Tmpfs đầy:** việc ghi file có thể báo `No space left on device` hoặc lỗi dung lượng. Kiểm tra `df -h` tại đường dẫn tmpfs và `tmpfs-size`.
-2. **Thiếu memory/cgroup:** container có thể bị OOM-killed hoặc ứng dụng thất bại do không cấp phát được bộ nhớ. Kiểm tra `docker stats`, `docker inspect .State.OOMKilled`, giới hạn memory và sự kiện runtime.
+1. **Tmpfs full:** file writes can fail with `No space left on device` or capacity errors. Inspect `df -h` at the tmpfs path and check `tmpfs-size`.
+2. **Out of memory/cgroup limit:** the container may be OOM-killed or the app fails to allocate memory. Inspect `docker stats`, `docker inspect .State.OOMKilled`, memory limits, and runtime events.
 
-Tăng `tmpfs-size` bừa bãi không giải quyết thiếu RAM, thậm chí có thể cho phép workload tiêu thụ thêm memory. Ngược lại, tăng `--memory` không tự khắc phục giới hạn 16 MiB của một mount tmpfs.
+Blindly increasing `tmpfs-size` does not fix insufficient RAM and can even allow the workload to consume more memory. Conversely, raising `--memory` will not remove a 16 MiB cap on an individual tmpfs mount.
 
-## 9. Quyền non-root và file mode trên tmpfs
+## 9. Non-Root Permissions and File Modes on `tmpfs`
 
-Một vấn đề phổ biến: app được thiết kế chạy non-root, nhưng thư mục tmpfs được tạo với owner/mode không cho UID đó ghi.
+A common problem: an app is designed to run non-root, yet the tmpfs directory is created with ownership/mode that blocks that UID from writing.
 
-Ví dụ:
+Example:
 
 ~~~bash
-# Ví dụ có thể thất bại vì user 10001 không sở hữu thư mục mode 0700
+# Example that can fail because user 10001 does not own the mode 0700 directory
 docker run --rm \
   --user 10001:10001 \
   --mount type=tmpfs,target=/run/private,tmpfs-size=16777216,tmpfs-mode=0700 \
@@ -447,50 +447,50 @@ docker run --rm \
   sh -c 'echo test > /run/private/item.txt'
 ~~~
 
-Nếu root thư mục tmpfs thuộc root với mode `0700`, user `10001` sẽ bị `Permission denied`. Lỗi này không có nghĩa `tmpfs` “không dùng được với non-root”; nó có nghĩa cấu hình owner/mode **không phù hợp**.
+If the tmpfs root directory is owned by root with mode `0700`, user `10001` gets `Permission denied`. This error does not mean "`tmpfs` cannot be used with non-root"; it means the owner/mode configuration **does not match**.
 
-### 9.1. Những hướng xử lý đúng
+### 9.1. Proper Remedies
 
-- Sử dụng cách cấu hình **owner/UID/GID** của tmpfs mount được runtime/kernel hỗ trợ, khi có.
-- Dùng **init/chown có kiểm soát** trước khi chuyển sang user non-root nếu kiến trúc runtime cho phép.
-- Thiết kế user/group và directory modes cho application; tệp chứa secret nên có mode hẹp thích hợp.
-- Chỉ mở quyền truy cập cho user/group cần sử dụng, không mặc định `mode=0777`.
-- Kiểm tra lại trên host/rootless/user namespaces thực tế; quyền hiển thị trong container có thể liên quan UID mapping.
+- Use **owner/UID/GID** options on the tmpfs mount where supported by the runtime/kernel.
+- Perform a **controlled init/chown** before dropping privileges to the non-root user if the runtime architecture permits.
+- Design user/group IDs and directory modes for the application; secret files should carry narrow modes.
+- Grant access only to the required user/group; never default to `mode=0777`.
+- Verify on the actual host, rootless setup, or user namespaces; visible permissions inside the container can reflect UID mapping.
 
-Nếu runtime không hỗ trợ các tùy chọn ownership cần thiết, cần thay phương pháp mount, init hoặc chọn vị trí ghi tương thích; không tự nâng đặc quyền toàn container để tránh một lỗi permission.
+If the runtime does not support the needed ownership options, adjust the mount method, init step, or writable location rather than elevating privileges for the whole container to bypass one permission error.
 
-### 9.2. tmpfs-mode không quyết định mode của từng file
+### 9.2. `tmpfs-mode` Does Not Control Individual File Modes
 
-Giả sử thư mục `/run/private` có `0700`, nhưng ứng dụng tạo file với mode khác và `umask` không phù hợp. Quyền file là kết quả của **flags tạo file, umask, ACL và owner**. Với dữ liệu nhạy cảm, phải kiểm tra cả quyền thư mục và từng file.
+Suppose `/run/private` has mode `0700`, yet the app creates files with broader modes and a permissive `umask`. File permissions result from **creation flags, umask, ACLs, and owner**. For sensitive data, check both directory permissions and individual file permissions.
 
 ~~~bash
-# Trong một container thử nghiệm có tmpfs /run/private:
+# Inside a test container with tmpfs /run/private:
 umask 077
 printf 'example\n' > /run/private/note.txt
 ls -l /run/private/note.txt
 ~~~
 
-Đoạn này là ví dụ shell **bên trong container đã mount tmpfs**, không phải lệnh mặc định trên host. `umask 077` giúp các file mới không cấp quyền cho group/other theo quyền khởi tạo, nhưng không thay thế permission check khi file đã tồn tại hoặc ứng dụng tự chỉ định mode.
+This snippet is a shell example **inside a container with tmpfs mounted**, not a default host command. `umask 077` keeps newly created files from granting group/other permissions at creation time, though it does not override permissions on existing files or apps that set explicit modes.
 
-### 9.3. Mode có thể thay đổi khi mount được tái tạo
+### 9.3. Modes Reset When the Mount Is Recreated
 
-Vì mount tmpfs **được tái tạo** khi container khởi động lại, không nên dựa vào một lần `chmod`/ `chown` thủ công bên trong container trước đó để bảo đảm quyền vẫn đúng mãi. Cấu hình owner/mode cần là một phần **có thể tái lập** của cách tạo container hoặc quy trình khởi tạo mỗi lần start.
+Because a tmpfs mount is **recreated fresh** when the container restarts, do not rely on a one-off manual `chmod`/`chown` performed earlier inside the container to keep permissions right forever. Owner/mode settings must be a **reproducible** part of container creation or every startup initialization routine.
 
-## 10. Tmpfs khác Docker secrets và BuildKit secrets
+## 10. `tmpfs` Differs from Docker Secrets and BuildKit Secrets
 
-Không nên trộn lẫn ba khái niệm chỉ vì cả ba có thể xuất hiện như file trong container.
+Do not conflate these three concepts merely because all three can appear as files inside a container.
 
-| Cơ chế | Giai đoạn sử dụng | Nguồn và cách cấp | Ranh giới quan trọng |
+| Mechanism | Lifecycle stage | Source and delivery | Key boundary |
 | --- | --- | --- | --- |
-| `docker run --tmpfs` | **Runtime** của một container | Mount vùng filesystem tạm; ứng dụng tự ghi file | Không tự phân phối, mã hóa hay xoay vòng secret |
-| Docker Swarm service secrets | **Runtime** của service Swarm | Secret được khai báo/cấp cho service theo cơ chế Swarm | Quản lý quyền cấp phát khác; file secret có thể xuất hiện trong in-memory filesystem tùy môi trường |
-| Docker Compose `secrets:` | **Runtime** của Compose service | Source từ file hoặc môi trường/cơ chế được hỗ trợ | Không mặc định mọi Compose secret đều được bảo đảm là tmpfs ở host |
-| BuildKit `RUN --mount=type=secret` | **Build time** trong một bước `RUN` | Builder cấp secret tạm thời trong quá trình build | Không phải cơ chế cung cấp secret runtime |
-| Secret manager ngoài Docker | Runtime/deploy tùy tích hợp | Identity/ACL/audit/rotation theo hệ thống quản lý | Cần triển khai cơ chế cấp phát vào ứng dụng một cách an toàn |
+| `docker run --tmpfs` | **Runtime** of one container | Mounts temporary filesystem; app writes files itself | Does not distribute, encrypt, or rotate secrets |
+| Docker Swarm service secrets | **Runtime** of a Swarm service | Secret declared/delivered to service per Swarm mechanics | Separate provisioning access control; secret files may appear in an in-memory fs depending on env |
+| Docker Compose `secrets:` | **Runtime** of a Compose service | Sourced from host file or supported environment/mechanism | Do not assume every Compose secret is guaranteed to be tmpfs on the host |
+| BuildKit `RUN --mount=type=secret` | **Build time** in one `RUN` step | Builder exposes secret temporarily during build | Not a runtime secret delivery mechanism |
+| External secret manager | Runtime/deploy depending on integration | Identity/ACL/audit/rotation via management system | Must implement secure delivery into the application |
 
-### 10.1. Tmpfs không tự tạo secret
+### 10.1. `tmpfs` Does Not Provision Secrets by Itself
 
-Khi bạn mount:
+When you mount:
 
 ~~~bash
 docker run --rm \
@@ -499,11 +499,11 @@ docker run --rm \
   sh -c 'ls -la /run/private'
 ~~~
 
-Docker chỉ tạo **thư mục tạm**. Docker không tự mang token từ vault, không thực thi rotation và không quyết định ứng dụng nào được biết token. Nếu một tiến trình ghi secret vào đó, người có khả năng đọc tiến trình/file vẫn có thể truy xuất.
+Docker creates only an **empty temporary directory**. Docker does not pull tokens from a vault, enforce rotation, or decide which apps may know a token. If a process writes a secret there, anyone capable of reading that process or file can still access it.
 
-### 10.2. BuildKit secret mount không phải tmpfs runtime
+### 10.2. BuildKit Secret Mounts Are Not Runtime `tmpfs`
 
-Ví dụ trong Dockerfile:
+Example in a Dockerfile:
 
 ~~~dockerfile
 # syntax=docker/dockerfile:1
@@ -515,153 +515,153 @@ RUN --mount=type=secret,id=api_token,required=true \
 Build CLI:
 
 ~~~bash
-# Placeholder; chỉ chạy với nguồn secret do tổ chức cho phép
+# Placeholder; run only with an organization-approved secret source
 docker build \
   --secret id=api_token,src=/approved/path/token-file \
   -t secret-check:local .
 ~~~
 
-BuildKit secret mount cấp file **cho đúng bước build** theo backend hỗ trợ, tránh phải `COPY` bí mật vào layer. Nó không tự xuất hiện khi chạy container từ image đã build.
+A BuildKit secret mount supplies a file **only to that build step** on supporting backends, avoiding `COPY`ing secrets into layers. It does not appear automatically when running containers from the built image.
 
-Ngược lại, `docker run --tmpfs` tạo thư mục runtime nhưng **không cung cấp credential**. Muốn ứng dụng nhận secret an toàn, cần thiết kế cách cấp phát, hạn chế đọc, xoay vòng, thu hồi và dọn bản sao.
+Conversely, `docker run --tmpfs` creates a runtime directory without **supplying credentials**. To deliver secrets securely to an app, design provisioning, read restrictions, rotation, revocation, and copy cleanup.
 
-### 10.3. Compose secrets cần xem nguồn cụ thể
+### 10.3. Compose Secrets Require Checking the Actual Source
 
-Với Docker Compose, secret có thể bắt nguồn từ một **file trên host** rồi được đưa vào container qua cơ chế Compose/backend. Không thể nói chỉ vì service đọc từ `/run/secrets/name` thì secret chắc chắn **không nằm trên đĩa host**. Phải kiểm tra định nghĩa secret, vị trí nguồn, quyền và đặc tính triển khai hiện tại.
+In Docker Compose, a secret can originate from a **file on the host** and be passed into the container via Compose/backend mechanisms. You cannot claim that merely because a service reads from `/run/secrets/name`, the secret definitely **never sits on host disk**. Inspect the secret definition, source path, permissions, and deployment implementation.
 
-**Thực hành bảo mật tốt:** dùng secret manager hoặc cơ chế secrets của orchestrator khi cần quản lý bí mật. Dùng tmpfs để giảm lưu file tạm khi ứng dụng cần làm việc trên dữ liệu đã cấp, nhưng coi nó là **một lớp bổ sung**, không phải giải pháp bảo mật trọn vẹn.
+**Good security practice:** use a secret manager or orchestrator secrets when managing credentials. Use tmpfs to reduce temporary disk writes when the app works with already-delivered data, treating it as **one defense-in-depth layer**, not a complete security solution.
 
-## 11. Cần dùng tmpfs cho dữ liệu nào?
+## 11. Which Data Should Use `tmpfs`?
 
-| Loại dữ liệu | Tmpfs phù hợp? | Lý do |
+| Data type | Is tmpfs suitable? | Rationale |
 | --- | --- | --- |
-| File tạm khi giải nén/biến đổi dữ liệu, được tiêu thụ ngay | Thường có, nếu bộ nhớ cho phép | Không cần tồn tại sau container dừng |
-| Buffer cho xử lý batch có thể chạy lại hoàn toàn | Có điều kiện | Phải chấp nhận mất giữa chừng và có retry/idempotency |
-| File khóa/Unix socket/runtime state ngắn hạn | Thường có, nếu ứng dụng yêu cầu | Phù hợp vòng đời process/container |
-| Bản sao tạm của secret đã được cấp hợp lệ | Có điều kiện nghiêm ngặt | Giảm lưu vào writable layer nhưng cần quyền, swap, log và cleanup |
-| Upload đang xử lý nhưng chưa lưu bền vững | Chỉ khi có thể tái nhận/tái xử lý | Restart mất dữ liệu, có thể ảnh hưởng người dùng |
-| Database data directory | **Không** cho dữ liệu cần bền vững | Dừng container làm mất dữ liệu |
-| Queue state chưa xác nhận hoặc transaction chưa commit | Thường không | Mất state có thể gây mất job/giao dịch |
-| Artifact cần giữ cho nhiều container/nodes | Không phù hợp | Tmpfs không là shared volume |
-| Log cần audit/điều tra lâu dài | Không phù hợp | Không có retention; nên gửi log ra hệ thống tập trung |
-| Cache cần tái sử dụng qua nhiều lần deploy | Thường không | Tmpfs mất khi dừng/restart |
+| Temporary files from unpacking/transforming data, consumed immediately | Usually yes, if memory allows | Does not need to survive container stop |
+| Buffers for fully re-runnable batch jobs | Conditionally | Must tolerate mid-run loss with retry/idempotency |
+| Lockfiles, Unix sockets, short-lived runtime state | Usually yes, if app requires them | Matches process/container lifecycle |
+| Temporary working copy of a properly provisioned secret | Under strict conditions | Reduces writable-layer writes, yet needs permissions, swap, log, and cleanup controls |
+| In-flight uploads not yet committed to durable storage | Only if re-uploadable/re-processable | Restarts lose data and can impact users |
+| Database data directory | **No** for durable data | Stopping the container loses data |
+| Unacknowledged queue state or uncommitted transactions | Usually no | Losing state can drop jobs or transactions |
+| Artifacts shared across multiple containers/nodes | Unsuitable | Tmpfs is not a shared volume |
+| Logs required for long-term auditing or forensics | Unsuitable | No retention; ship logs to centralized logging |
+| Caches meant to be reused across deployments | Usually no | Tmpfs resets on stop/restart |
 
-Một hệ thống có thể phối hợp **tmpfs cho scratch space**, **named volume hoặc object storage cho dữ liệu cần giữ**, và **secret manager cho credentials**. Điều này giúp phân loại dữ liệu theo vòng đời và rủi ro thay vì chỉ theo kích thước file.
+A system can combine **tmpfs for scratch space**, **named volumes or object storage for retained data**, and **a secret manager for credentials**. That classifies data by lifecycle and risk rather than file size alone.
 
-## 12. Chẩn đoán lỗi thường gặp
+## 12. Common Error Troubleshooting
 
-| Hiện tượng | Nguyên nhân có thể | Cách kiểm tra/khắc phục |
+| Symptom | Possible cause | Check / remediation |
 | --- | --- | --- |
-| `docker run --tmpfs` không được hỗ trợ | Runtime/platform không hỗ trợ Linux tmpfs hoặc cú pháp không phù hợp | Xem Docker Engine/container OS; đối chiếu `docker run --help` |
-| Ứng dụng ghi file báo `Permission denied` | Mode/owner của tmpfs không phù hợp với UID/GID hoặc user namespace | `id`, `ls -ld`, `mount`, cấu hình tmpfs mode/ownership |
-| `No space left on device` dù host còn disk | Tmpfs đạt giới hạn `size` | `df -h` trên mount, `tmpfs-size`, kích thước file |
-| Container bị OOM khi dùng tmpfs | Page tmpfs, heap và cache cùng tạo áp lực memory | `docker stats`, `.State.OOMKilled`, memory limits |
-| File tạm biến mất khi `docker restart` | Đúng lifecycle của tmpfs | Di chuyển dữ liệu cần bền vững sang volume/storage khác |
-| Cùng path `/tmp` ở hai container nhưng không thấy chung file | Mỗi container có mount riêng | Dùng shared volume/backend nếu mục tiêu là chia sẻ |
-| File có trong image nhưng sau mount bị mất | Tmpfs che nội dung tại mount target | Chọn target riêng; không mount đè executable/config quan trọng |
-| `--read-only` mà vẫn ghi được `/tmp` | `/tmp` là mount tmpfs writable | Inspect các mount, không coi `--read-only` là toàn bộ mount read-only |
-| Dữ liệu bị lộ dù đã ở tmpfs | Secret còn trong env/log/network/swap/process memory | Xem cơ chế cấp secret, quyền, host policy, logging |
-| Service Compose không nhận cấu hình tmpfs mới | Container chưa được tạo lại/phiên bản Compose chưa hỗ trợ tùy chọn | `docker compose config`, `up`, `docker inspect` |
-| `df` báo dung lượng khác dự kiến | Sai mount target, option không áp dụng hoặc đang nhìn filesystem khác | `mount`, `df -h PATH`, inspect `HostConfig.Mounts` |
-| `chmod/chown` mất sau restart | Tmpfs mới được tạo lại | Cấu hình quyền qua mount/init mỗi lần khởi động |
-| App không thể chạy script trong tmpfs | Mount có `noexec` | Đánh giá nhu cầu; không bỏ noexec tùy tiện nếu không cần |
-| Dùng tmpfs khiến hiệu năng kém/host swap nhiều | Memory pressure và page swapping | Đo `docker stats`, host memory/swap, giảm kích thước, đổi kiến trúc |
-| `docker volume ls` không thấy tmpfs | Tmpfs không phải named volume | Kiểm tra container mounts thay vì danh sách Docker volumes |
+| `docker run --tmpfs` unsupported | Runtime/platform does not support Linux tmpfs or wrong syntax | Check Docker Engine / container OS; check `docker run --help` |
+| App gets `Permission denied` writing file | tmpfs mode/owner mismatches UID/GID or user namespace | `id`, `ls -ld`, `mount`, tmpfs mode/ownership settings |
+| `No space left on device` despite free host disk | tmpfs reached its `size` cap | Check `df -h` on mount, `tmpfs-size`, file sizes |
+| Container OOMs while using tmpfs | tmpfs pages, heap, and caches combined exceed memory limits | `docker stats`, `.State.OOMKilled`, memory limits |
+| Temp files vanish on `docker restart` | Expected tmpfs lifecycle | Move data requiring persistence to a volume/other storage |
+| Two containers share `/tmp` path yet see no shared files | Each container gets an isolated mount | Use a shared volume/backend if sharing is the goal |
+| File present in image disappears after mounting | tmpfs obscures content at mount target | Choose a separate target; avoid mounting over vital executables/configs |
+| `--read-only` yet writes to `/tmp` still succeed | `/tmp` is a writable tmpfs mount | Inspect mounts; do not mistake `--read-only` for making all mounts read-only |
+| Data leaked despite residing in tmpfs | Secret also present in env/logs/network/swap/process memory | Review secret delivery, permissions, host policy, logging |
+| Compose service ignores updated tmpfs config | Container not recreated or Compose version lacks option | `docker compose config`, `up`, `docker inspect` |
+| `df` reports unexpected size | Wrong mount target, option not applied, or viewing different fs | `mount`, `df -h PATH`, inspect `HostConfig.Mounts` |
+| `chmod`/`chown` lost after restart | Fresh tmpfs recreated | Apply permissions via mount/init options on every startup |
+| App cannot execute scripts in tmpfs | Mount has `noexec` | Review requirement; do not drop `noexec` casually if unneeded |
+| Using tmpfs degrades performance / spikes host swap | Memory pressure and page swapping | Measure `docker stats`, host memory/swap, reduce size, adjust architecture |
+| `docker volume ls` does not list tmpfs | Tmpfs is not a named volume | Inspect container mounts instead of Docker volume list |
 
-### 12.1. Chuỗi lệnh kiểm tra thực tế
+### 12.1. Practical Inspection Command Sequence
 
 ~~~bash
-# 1. Đúng Docker daemon và context
+# 1. Right Docker daemon and context
 docker context show
 docker version
 
-# 2. Xem cấu hình mount của container
-docker inspect TEN_CONTAINER \
+# 2. Inspect container mount configuration
+docker inspect CONTAINER_NAME \
   --format 'Mounts={{json .Mounts}}'
 
-docker inspect TEN_CONTAINER \
+docker inspect CONTAINER_NAME \
   --format 'Config={{json .HostConfig.Mounts}}'
 
-# 3. Kiểm tra resource và nguyên nhân dừng
-docker stats --no-stream TEN_CONTAINER
+# 3. Check resources and exit reason
+docker stats --no-stream CONTAINER_NAME
 
-docker inspect TEN_CONTAINER \
+docker inspect CONTAINER_NAME \
   --format 'Status={{.State.Status}} OOMKilled={{.State.OOMKilled}} ExitCode={{.State.ExitCode}}'
 
-# 4. Đọc log ứng dụng (không đưa secret vào kết quả công khai)
-docker logs --tail 50 TEN_CONTAINER
+# 4. Read application logs (do not expose secrets in public outputs)
+docker logs --tail 50 CONTAINER_NAME
 ~~~
 
-Đối với image có shell và công cụ filesystem, có thể kiểm tra thêm:
+For images with a shell and filesystem tools, you can also check:
 
 ~~~bash
-docker exec TEN_CONTAINER sh -c \
+docker exec CONTAINER_NAME sh -c \
   'id; mount | grep tmpfs; df -h /run/work; ls -ld /run/work'
 ~~~
 
-Những lệnh `docker exec` chỉ chạy nếu container đang chạy và image chứa `sh`, `mount`, `df`, `ls`. Với image `scratch` hoặc distroless không có shell, ưu tiên `docker inspect` và cơ chế debug bên ngoài có quyền phù hợp.
+`docker exec` commands only run while the container is running and the image includes `sh`, `mount`, `df`, and `ls`. For `scratch` or distroless images without a shell, rely on `docker inspect` and authorized external debugging tools.
 
-**Lưu ý với bảo mật:** việc đọc `docker logs`, kiểm tra tệp secret hoặc dump môi trường tiến trình có thể thu thập dữ liệu nhạy cảm. Không sao chép log/dump ra tài liệu công khai khi chưa kiểm soát quyền và redaction.
+**Security note:** reading `docker logs`, inspecting secret files, or dumping process environments can capture sensitive data. Never copy logs or dumps into public documents without access controls and redaction.
 
-## 13. Quy trình lựa chọn tmpfs trong production
+## 13. Production Selection Workflow for `tmpfs`
 
-Trước khi cấp một tmpfs mount cho service, nên xác định:
+Before provisioning a tmpfs mount for a service, determine:
 
-1. **Vòng đời dữ liệu:** file có thể mất khi restart, crash hoặc deploy lại không?
-2. **Mức nhạy cảm:** cần tránh writable layer, swap, host dump hay sao lưu nào? Tmpfs chỉ giải quyết được phần nào?
-3. **Dung lượng và tốc độ tăng:** lớn nhất bao nhiêu MiB, có nguy cơ bị dữ liệu người dùng không tin cậy làm đầy không?
-4. **Tài nguyên container:** memory cgroup có đủ cho heap + tmpfs + runtime overhead không?
-5. **Quyền truy cập:** UID/GID, mode của thư mục, umask và quyền từng file có đúng không?
-6. **Mount options:** `noexec`, `nosuid`, `nodev` có phù hợp yêu cầu ứng dụng không?
-7. **Chia sẻ dữ liệu:** file chỉ phục vụ một container hay phải nhiều replicas/nodes cùng truy cập?
-8. **Phương án lỗi:** khi tmpfs đầy/OOM/restart, ứng dụng retry, rollback hay mất dữ liệu?
-9. **Cấp phát secret:** ứng dụng lấy secret từ đâu, xoay vòng và thu hồi thế nào?
-10. **Kiểm chứng:** đã test stop/start, quyền non-root, dung lượng, logging và triển khai Compose chưa?
+1. **Data lifecycle:** can files be lost on restart, crash, or redeploy?
+2. **Sensitivity:** which writable-layer writes, swap, host dumps, or backups must be avoided, and how much does tmpfs actually cover?
+3. **Capacity and growth rate:** what is the maximum MiB, and could untrusted user data fill it?
+4. **Container resources:** is the memory cgroup sufficient for heap + tmpfs + runtime overhead?
+5. **Access permissions:** are UID/GID, directory mode, umask, and individual file permissions right?
+6. **Mount options:** do `noexec`, `nosuid`, and `nodev` fit application needs?
+7. **Data sharing:** is the file for one container only or needed across multiple replicas/nodes?
+8. **Failure behavior:** when tmpfs fills, OOMs, or restarts, does the app retry, roll back, or lose data?
+9. **Secret delivery:** where does the app get secrets, and how are they rotated and revoked?
+10. **Verification:** have you tested stop/start, non-root permissions, capacity, logging, and Compose deployment?
 
-Mẫu phân loại đường dẫn:
+Example path classification:
 
 ~~~text
-/app                 mã và cấu hình trong image, thường read-only
-/run/work            tmpfs cho dữ liệu làm việc ngắn hạn
-/run/private         tmpfs được cấu hình quyền hẹp khi thật sự cần
-/data                named volume hoặc backend bền vững
-stdout / stderr      log gửi đến hệ thống thu thập
-secrets manager      nơi quản lý credential và vòng đời của nó
+/app                 code and configs in image, usually read-only
+/run/work            tmpfs for short-lived working data
+/run/private         tmpfs configured with narrow permissions when genuinely needed
+/data                named volume or persistent backend
+stdout / stderr      logs sent to collection system
+secrets manager      where credentials and their lifecycle are managed
 ~~~
 
-Những đường dẫn trên chỉ là quy ước minh họa. Ứng dụng và Dockerfile thực tế phải được cấu hình đúng để ghi vào nơi mong muốn; một đường dẫn tên `/run/private` không tự trở thành bảo mật nếu không mount, permission và policy phù hợp.
+These paths are illustrative conventions only. Real apps and Dockerfiles must be configured to write to the intended locations; naming a directory `/run/private` does not automatically make it secure without proper mounts, permissions, and policies.
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-Check Questions
 
-1. **Tmpfs có được Docker lưu như named volume không?** Không; nó là mount filesystem tạm được tạo cho container.
-2. **File trong tmpfs có tồn tại sau khi container dừng rồi start lại không?** Không, mount mới không khôi phục file cũ.
-3. **Hai container cùng dùng `--tmpfs /tmp` có tự nhìn thấy cùng file không?** Không.
-4. **Vì sao tmpfs không phải storage lý tưởng cho database?** Dữ liệu cần bền vững sẽ mất khi container dừng.
-5. **`tmpfs-size=16777216` có cấp phát sẵn 16 MiB RAM ngay khi container start không?** Không; nó mô tả giới hạn kích thước mount.
-6. **Tmpfs có thể sử dụng swap không?** Có, tùy kernel và cấu hình host; không bảo đảm dữ liệu luôn chỉ nằm trong RAM vật lý.
-7. **Mount `noexec` có ngăn chương trình đọc file từ tmpfs không?** Không; nó chủ yếu chặn thực thi file trực tiếp qua mount.
-8. **`--read-only` có chặn ghi vào tmpfs đã cấu hình `rw` không?** Không nhất thiết; tmpfs là mount riêng.
-9. **Vì sao chạy non-root có thể bị `Permission denied` với `tmpfs-mode=0700`?** User runtime không phải owner của thư mục root tmpfs.
-10. **`tmpfs-mode=0700` có tự làm mọi file bên trong thành `0600` không?** Không; phụ thuộc mode tạo file/umask/owner.
-11. **Tmpfs có tự cấp token từ secret manager không?** Không; nó chỉ cung cấp chỗ chứa file tạm.
-12. **BuildKit secret mount dùng ở thời điểm nào?** Trong bước build `RUN`, không phải runtime container.
-13. **Vì sao Compose secrets không được mặc định coi là tmpfs trên host?** Cách cấp nguồn secret phụ thuộc định nghĩa Compose/backend; file gốc có thể nằm trên disk.
-14. **Tmpfs có thể bảo vệ khỏi một attacker có quyền root/Docker daemon host không?** Không bảo vệ đầy đủ; quyền host có thể cho truy cập bộ nhớ/file/process.
-15. **Khi ứng dụng báo `No space left on device` ở tmpfs, cần xem gì?** Mount đúng target, `df`, `tmpfs-size` và tổng memory.
-16. **Khi ứng dụng OOM dù tmpfs còn dung lượng, vì sao?** Memory cgroup/host có thể hết dù mount size chưa đạt.
-17. **Đâu là nơi lưu upload quan trọng sau khi được xử lý?** Volume hoặc storage bền vững, không phải tmpfs duy nhất.
-18. **Vì sao cần dọn file tạm trước lúc container dừng?** Vì container có thể còn chạy lâu hoặc còn process khác có quyền đọc; lifecycle tmpfs không thay thế cleanup theo phiên xử lý.
+1. **Does Docker store `tmpfs` as a named volume?** No; it is a temporary filesystem mount created for a container.
+2. **Do files in `tmpfs` survive stopping and starting the container again?** No; a fresh mount does not restore old files.
+3. **Do two containers both using `--tmpfs /tmp` automatically see the same files?** No.
+4. **Why is `tmpfs` not ideal storage for databases?** Data needing durability is lost when the container stops.
+5. **Does `tmpfs-size=16777216` pre-allocate 16 MiB of RAM the moment the container starts?** No; it sets the mount's capacity limit.
+6. **Can `tmpfs` use swap?** Yes, depending on kernel and host configuration; it does not guarantee data stays strictly in physical RAM.
+7. **Does a `noexec` mount stop a program from reading files from `tmpfs`?** No; it primarily blocks executing files directly through the mount.
+8. **Does `--read-only` block writes to a `tmpfs` configured as `rw`?** Not necessarily; tmpfs is a separate mount.
+9. **Why can running non-root hit `Permission denied` with `tmpfs-mode=0700`?** The runtime user is not the owner of the tmpfs root directory.
+10. **Does `tmpfs-mode=0700` automatically give every file inside mode `0600`?** No; file permissions depend on creation mode, umask, and owner.
+11. **Does `tmpfs` automatically fetch tokens from a secret manager?** No; it only provides a temporary directory.
+12. **When are BuildKit secret mounts used?** During a build-time `RUN` step, not in runtime containers.
+13. **Why should Compose secrets not be assumed by default to be `tmpfs` on the host?** Secret sourcing depends on Compose/backend definitions; the source file may live on disk.
+14. **Can `tmpfs` fully protect against an attacker with root or Docker daemon privileges on the host?** No; host privileges allow accessing memory, files, and processes.
+15. **When an app reports `No space left on device` on `tmpfs`, what should you inspect?** Whether the mount target is right, `df`, `tmpfs-size`, and total memory.
+16. **When an app OOMs even though `tmpfs` still has free space, why?** The memory cgroup/host can run out of RAM before the mount cap is reached.
+17. **Where should important uploads go after processing?** A persistent volume or durable storage, not tmpfs alone.
+18. **Why should temporary files be cleaned up before container termination?** Because the container may stay running a long time or other processes may hold read access; tmpfs lifecycle does not replace per-session cleanup.
 
-## Tài liệu tham khảo
+## References
 
-- [Docker Docs – tmpfs mounts](https://docs.docker.com/engine/storage/tmpfs/): cách dùng `--tmpfs`, `--mount type=tmpfs`, vòng đời, giới hạn và cảnh báo swap.
-- [Docker Docs – Bind mounts](https://docs.docker.com/engine/storage/bind-mounts/): so sánh bind mount với tmpfs và volume.
-- [Docker Docs – Volumes](https://docs.docker.com/engine/storage/volumes/): lưu trữ bền vững và khả năng chia sẻ.
-- [Docker Docs – Docker run](https://docs.docker.com/reference/cli/docker/container/run/): tùy chọn mount, giới hạn memory và root filesystem read-only.
-- [Docker Docs – Compose services, tmpfs](https://docs.docker.com/reference/compose-file/services/#tmpfs): khai báo tmpfs cho service.
-- [Docker Docs – Compose services, volumes](https://docs.docker.com/reference/compose-file/services/#volumes): cú pháp long mount cho service.
-- [Docker Docs – Build secrets](https://docs.docker.com/build/building/secrets/): secret mounts ở thời điểm build.
-- [Docker Docs – Manage sensitive data with Docker secrets](https://docs.docker.com/engine/swarm/secrets/): cơ chế Docker Swarm secrets tại runtime.
-- [Linux kernel documentation – tmpfs](https://docs.kernel.org/filesystems/tmpfs.html): tmpfs, memory và khả năng sử dụng swap.
+- [Docker Docs – tmpfs mounts](https://docs.docker.com/engine/storage/tmpfs/): using `--tmpfs`, `--mount type=tmpfs`, lifecycle, limits, and swap warnings.
+- [Docker Docs – Bind mounts](https://docs.docker.com/engine/storage/bind-mounts/): comparing bind mounts with tmpfs and volumes.
+- [Docker Docs – Volumes](https://docs.docker.com/engine/storage/volumes/): persistent storage and sharing capabilities.
+- [Docker Docs – Docker run](https://docs.docker.com/reference/cli/docker/container/run/): mount options, memory limits, and read-only root filesystems.
+- [Docker Docs – Compose services, tmpfs](https://docs.docker.com/reference/compose-file/services/#tmpfs): declaring tmpfs for services.
+- [Docker Docs – Compose services, volumes](https://docs.docker.com/reference/compose-file/services/#volumes): long mount syntax for services.
+- [Docker Docs – Build secrets](https://docs.docker.com/build/building/secrets/): secret mounts at build time.
+- [Docker Docs – Manage sensitive data with Docker secrets](https://docs.docker.com/engine/swarm/secrets/): Docker Swarm secrets mechanism at runtime.
+- [Linux kernel documentation – tmpfs](https://docs.kernel.org/filesystems/tmpfs.html): tmpfs, memory, and swap capability.
 
-**Mô hình ghi nhớ:** **Tmpfs là filesystem tạm gắn với container trên Linux**, phù hợp với file trung gian có thể mất sau stop/restart; nó không phải named volume dùng chung và không thay thế storage bền vững. Chọn `--tmpfs` hoặc `--mount type=tmpfs` với giới hạn size và quyền phù hợp, kiểm chứng mount lẫn memory usage. Đối với **dữ liệu nhạy cảm**, tmpfs có thể giảm lưu vào writable layer nhưng **không loại trừ swap, dump, quyền host, rò rỉ log hay bản sao khác**; cần kết hợp secret management, runtime hardening và chính sách host để đạt mục tiêu bảo mật.
+**Mental model:** **`tmpfs` is an ephemeral container-attached filesystem on Linux**, suitable for intermediate files that can be discarded on stop/restart; it is not a shared named volume and never replaces persistent storage. Choose `--tmpfs` or `--mount type=tmpfs` with appropriate size limits and permissions, and verify both mount setup and memory usage. For **sensitive data**, tmpfs can reduce writable-layer writes yet **does not eliminate swap, dumps, host privileges, log leaks, or other copies**; combine secret management, runtime hardening, and host policies to meet security objectives.

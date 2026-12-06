@@ -1,180 +1,180 @@
-# Giữ tài liệu dùng được khi hệ thống chính hoặc mạng nội bộ gặp lỗi
+# Keeping Documentation Accessible When Primary Systems or Internal Networks Fail
 
-Một incident nghiêm trọng có thể đồng thời làm hỏng chính những công cụ mà đội ứng phó thường dùng. Wiki runbook nằm sau SSO không truy cập được; chat nội bộ không gửi tin; VPN hoặc DNS nội bộ gặp sự cố; hệ thống quản lý mật khẩu và ticket cũng chậm hoặc không hoạt động. Người trực vẫn cần biết số điện thoại escalation, cách mở cầu incident, điều kiện failover, lệnh kiểm tra an toàn, quy trình bảo vệ dữ liệu và cách xác nhận khôi phục.
+A major incident can simultaneously knock out the very tools the response team relies on. Runbook wikis behind SSO become unreachable; internal chat stops delivering messages; VPN or internal DNS fails; password managers and ticketing systems also slow down or stop working. Responders still need to know escalation phone numbers, how to open an incident bridge, failover conditions, safe verification commands, data protection procedures, and how to confirm recovery.
 
-Đây là một failure mode có tính vòng lặp: công cụ vận hành bị ảnh hưởng, trong khi tài liệu và kênh cần để khôi phục công cụ cũng phụ thuộc vào chúng. Một runbook chỉ tồn tại trong wiki nội bộ có thể trở nên vô dụng đúng lúc cần nhất. Một bản PDF tải về nhưng đã cũ, chứa secret hoặc nằm trên laptop không thể mở khi SSO ngừng hoạt động cũng chưa phải giải pháp đáng tin cậy.
+This is a circular failure mode: operational tooling is affected, while the documentation and channels needed to restore tooling also depend on it. A runbook living only in an internal wiki can become useless at the exact moment it is needed most. A downloaded PDF that is outdated, contains secrets, or sits on a laptop that cannot unlock when SSO goes down is also not a reliable solution.
 
-**Khả năng truy cập tài liệu khi khẩn cấp** là năng lực tìm, xác thực và sử dụng đúng hướng dẫn vận hành trong điều kiện một phần hệ thống, identity provider, mạng hoặc công cụ cộng tác không sẵn sàng. Năng lực này cần được thiết kế như một phần của incident readiness: nội dung tối thiểu, bản sao độc lập, quyền truy cập dự phòng, kênh liên lạc thay thế, version/freshness, bảo mật và diễn tập.
+**Emergency documentation accessibility** is the capability to locate, authenticate, and use accurate operational guidance when parts of systems, identity providers, networks, or collaboration tools are unavailable. This capability must be designed as part of incident readiness: minimal core content, independent copies, backup access permissions, alternate communication channels, versioning/freshness, security, and drills.
 
-Bài **“Giữ tài liệu dùng được khi hệ thống chính hoặc mạng nội bộ gặp lỗi”** thuộc chương **Runbook và playbook**, module **DEVOPS_INCIDENT_MANAGEMENT**. Bài hướng dẫn nhận diện dependency ẩn của tài liệu, thiết kế bộ runbook ngoại tuyến và out-of-band, phân phối bản sao có kiểm soát, bảo đảm tính toàn vẹn và độ mới, truy cập khẩn cấp khi SSO/mạng lỗi, truyền thông thay thế, quản trị thay đổi, phục hồi và kiểm thử định kỳ.
+The lesson **“Keeping Documentation Accessible When Primary Systems or Internal Networks Fail”** belongs to the **Runbooks and playbooks** chapter, **DEVOPS_INCIDENT_MANAGEMENT** module. It guides identifying hidden documentation dependencies, designing offline and out-of-band runbook packs, distributing copies in a controlled manner, ensuring integrity and freshness, emergency access during SSO/network failures, alternate communications, change governance, recovery, and periodic testing.
 
-> **Nguyên tắc:** Runbook khẩn cấp phải được truy cập qua ít nhất một đường độc lập với failure domain mà nó hướng dẫn xử lý; bản sao phải có thể xác minh nguồn gốc, phiên bản và độ mới; quyền truy cập phải đủ để hành động nhưng vẫn được kiểm soát và audit.
+> **Principle:** Emergency runbooks must be accessible via at least one path independent of the failure domain they guide recovering; copies must allow verifying origin, version, and freshness; access permissions must suffice for action while remaining controlled and audited.
 
-Các kiến trúc, thời hạn, công cụ và vai trò trong bài là ví dụ. Hãy dùng chính sách security, identity, records retention, business continuity và quy trình break-glass đã được tổ chức phê duyệt. Không đưa secret, private key, token hay thông tin xác thực trực tiếp vào bản runbook ngoại tuyến.
+Architectures, timeframes, tools, and roles in this lesson are examples. Follow your organization's approved security, identity, records retention, business continuity, and break-glass policies. Never place secrets, private keys, tokens, or credentials directly inside offline runbook copies.
 
-## 1. Kết quả học tập
+## 1. Learning outcomes
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích vì sao runbook có thể mất khả năng truy cập cùng hệ thống cần được khôi phục.
-2. Lập dependency map cho wiki, identity, DNS, network, storage, chat và tooling.
-3. Xác định bộ tài liệu tối thiểu cần có trong tình huống mất mạng hoặc control plane.
-4. Chọn mô hình bản sao offline, out-of-band và immutable phù hợp failure domain.
-5. Thiết kế quyền truy cập dự phòng và break-glass có audit, expiry và owner.
-6. Bảo vệ bản sao khỏi sửa đổi trái phép, rò rỉ và sử dụng nhầm phiên bản.
-7. Quản lý freshness, version, sync, expiry và thu hồi tài liệu cũ.
-8. Thiết kế kênh liên lạc thay thế khi chat, email hoặc SSO không sẵn sàng.
-9. Chuẩn bị bản hướng dẫn đủ dùng khi DNS, VPN, identity provider hoặc wiki lỗi.
-10. Tổ chức diễn tập truy cập ngoại tuyến và đo thời gian tìm tài liệu.
-11. Khôi phục đồng bộ và kiểm tra thay đổi sau khi hệ thống chính hoạt động lại.
-12. Duy trì ownership, review cadence và evidence cho khả năng sẵn sàng.
+1. Explain why runbooks can lose availability alongside the systems they are meant to recover.
+2. Build a dependency map for wikis, identity, DNS, networks, storage, chat, and tooling.
+3. Identify the minimal document set needed during network or control plane outages.
+4. Choose offline, out-of-band, and immutable copy models matching the failure domain.
+5. Design backup access permissions and break-glass with audits, expiry, and owners.
+6. Protect copies from unauthorized modification, leakage, and using the wrong version.
+7. Manage freshness, versioning, syncing, expiry, and revocation of outdated documents.
+8. Design alternate communication channels when chat, email, or SSO are unavailable.
+9. Prepare usable guidance when DNS, VPN, identity providers, or wikis fail.
+10. Organize offline access drills and measure document retrieval times.
+11. Restore synchronization and inspect changes after primary systems recover.
+12. Maintain ownership, review cadence, and readiness evidence.
 
-## 2. Tại sao tài liệu có thể mất cùng failure domain?
+## 2. Why can documentation fail within the same failure domain?
 
-### 2.1. Wiki phụ thuộc vào identity và network
+### 2.1. Wikis depend on identity and network
 
-Một trang wiki có thể phụ thuộc đồng thời vào:
-- DNS nội bộ để tìm hostname.
-- VPN hoặc zero-trust gateway để vào mạng.
-- Identity Provider/SSO và MFA.
-- API gateway hoặc reverse proxy.
-- Database, object storage và search index.
-- CDN/cache hoặc JavaScript bundle.
-- Certificate, secrets và policy service.
+A wiki page can depend simultaneously on:
+- Internal DNS to resolve the hostname.
+- VPN or zero-trust gateway to enter the network.
+- Identity Provider/SSO and MFA.
+- API gateway or reverse proxy.
+- Databases, object storage, and search indexes.
+- CDNs/caches or JavaScript bundles.
+- Certificates, secrets, and policy services.
 
-Nếu một dependency trong chuỗi này lỗi, trang tài liệu có thể không mở được dù nội dung vẫn còn nguyên trong storage.
+If any dependency in this chain fails, the documentation page may fail to open even though its content sits intact in storage.
 
-### 2.2. Công cụ vận hành có thể cùng chịu một sự cố
+### 2.2. Operational tooling can suffer a shared incident
 
-Ví dụ:
-- Identity provider outage làm mất SSO vào wiki, chat và cloud console.
-- DNS nội bộ lỗi khiến hostname wiki và monitoring không resolve.
-- VPN concentrator quá tải làm responder ở xa không vào được mạng.
-- Ransomware hoặc destructive admin action ảnh hưởng cả production và file share nội bộ.
-- Cloud region outage làm hỏng đồng thời status page nội bộ và document storage.
-- Mất điện tại văn phòng làm máy in, NAS và mạng LAN cùng mất.
+Examples:
+- Identity provider outage cuts off SSO to wiki, chat, and cloud console.
+- Internal DNS failure prevents resolving wiki and monitoring hostnames.
+- Overloaded VPN concentrator blocks remote responders from entering the network.
+- Ransomware or destructive admin action affects both production and internal file shares.
+- Cloud region outage takes down internal status pages and document storage together.
+- Office power loss knocks out printers, NAS, and LAN simultaneously.
 
-### 2.3. Tài liệu không chỉ cần tồn tại; cần tìm và dùng được
+### 2.3. Documentation must not only exist; it must be findable and usable
 
-Khả năng phục hồi tài liệu có nhiều lớp:
-- **Availability:** có bản sao còn truy cập được.
-- **Discoverability:** người trực biết tìm ở đâu.
-- **Authenticity:** xác minh được nguồn và tính toàn vẹn.
-- **Freshness:** biết phiên bản có còn phù hợp không.
-- **Usability:** hướng dẫn đủ rõ và dùng được trong điều kiện hạn chế.
-- **Authorization:** người dùng hợp lệ có quyền cần thiết.
-- **Confidentiality:** nội dung nhạy cảm không bị mở rộng truy cập ngoài ý muốn.
+Documentation resilience has multiple layers:
+- **Availability:** an accessible copy exists.
+- **Discoverability:** responders know where to find it.
+- **Authenticity:** source and integrity can be verified.
+- **Freshness:** knowing whether the version is still valid.
+- **Usability:** instructions are clear enough and usable under constrained conditions.
+- **Authorization:** legitimate users have needed access.
+- **Confidentiality:** sensitive content is not exposed beyond intended access.
 
-Chỉ có file offline mà không có quy trình tìm, xác minh và quyền mở file thì chưa đạt.
+Simply having an offline file without procedures to find, verify, and legitimately open it is not enough.
 
-## 3. Xác định failure domain và dependency
+## 3. Identifying failure domains and dependencies
 
-### 3.1. Lập dependency map
+### 3.1. Building a dependency map
 
-Với mỗi loại tài liệu, ghi:
-- Nơi lưu bản chính.
-- Cách người dùng xác thực.
-- Network path cần thiết.
-- DNS/hostname cần thiết.
-- KMS/key hoặc certificate dependency.
-- Công cụ đọc file và định dạng.
-- Owner cập nhật.
-- Cơ chế backup/replication.
-- Cách truy cập khi dependency chính lỗi.
+For each document type, record:
+- Where the canonical copy lives.
+- How users authenticate.
+- Required network paths.
+- Required DNS/hostnames.
+- KMS/key or certificate dependencies.
+- File reader tools and formats.
+- Update owner.
+- Backup/replication mechanisms.
+- How to access when primary dependencies fail.
 
-### 3.2. Ví dụ dependency matrix
+### 3.2. Example dependency matrix
 
-| Thành phần | Runbook phụ thuộc | Failure mode | Đường thay thế cần xem xét |
+| Component | Runbook dependency | Failure mode | Alternate path to consider |
 |---|---|---|---|
-| Wiki nội bộ | Tài liệu incident, service recovery | App/DB/search outage | Encrypted offline pack hoặc independent static mirror |
-| SSO/IdP | Đăng nhập wiki, cloud và chat | IdP outage hoặc federation issue | Emergency identity path đã phê duyệt |
-| DNS nội bộ | Tìm hostname, service endpoint | Resolver/zone outage | Danh sách endpoint đã xác minh và resolver dự phòng |
-| VPN/zero trust | Truy cập mạng quản trị | Gateway outage | Out-of-band access path có kiểm soát |
-| Chat/email | Bridge và escalation | Messaging outage | Voice bridge, phone tree hoặc alternate comms |
-| Password/secrets vault | Lấy credential | Vault/IdP/KMS outage | Break-glass process, không nhúng secret vào tài liệu |
-| Ticket/incident tool | Incident record và action log | SaaS/region outage | Form ghi nhận tối thiểu offline, sync sau |
-| Object storage | File bản sao | Region/account outage | Independent account/region/media theo threat model |
+| Internal wiki | Incident docs, service recovery | App/DB/search outage | Encrypted offline pack or independent static mirror |
+| SSO/IdP | Login to wiki, cloud, and chat | IdP outage or federation issue | Approved emergency identity path |
+| Internal DNS | Resolve hostnames, service endpoints | Resolver/zone outage | Verified endpoint list and backup resolvers |
+| VPN/zero trust | Access management network | Gateway outage | Controlled out-of-band access path |
+| Chat/email | Bridge and escalation | Messaging outage | Voice bridge, phone tree, or alternate comms |
+| Password/secrets vault | Retrieve credentials | Vault/IdP/KMS outage | Break-glass process, no secrets embedded in docs |
+| Ticket/incident tool | Incident records and action logs | SaaS/region outage | Minimal offline recording form, sync later |
+| Object storage | Copy archives | Region/account outage | Independent account/region/media per threat model |
 
-### 3.3. Tìm single point of failure
+### 3.3. Finding single points of failure
 
-Đặt câu hỏi:
-- Bản sao có nằm cùng tenant, region, account hoặc admin domain với bản chính không?
-- Người có quyền truy cập bản sao có bị khóa bởi cùng IdP không?
-- Kênh liên lạc dự phòng có phụ thuộc cùng network carrier không?
-- Mã hóa bản sao có cần KMS đang nằm trong failure domain không?
-- File có cần ứng dụng chỉ cài trên máy công ty để đọc?
-- Người trực có biết vị trí bản sao nếu wiki và chat cùng down?
+Ask:
+- Does the copy sit in the same tenant, region, account, or admin domain as the primary?
+- Are users authorized to access the copy locked out by the same IdP?
+- Does the backup communication channel rely on the same network carrier?
+- Does decrypting the copy require a KMS sitting inside the failure domain?
+- Does the file require an app only installed on corporate machines to read?
+- Do responders know where copies live if both wiki and chat are down?
 
-### 3.4. Phân loại tình huống cần hỗ trợ
+### 3.4. Categorizing scenarios to support
 
-Không nên tạo một bộ tài liệu duy nhất cho mọi failure. Tách các tình huống:
-- Mất wiki nhưng network và SSO còn hoạt động.
-- Mất SSO nhưng network còn hoạt động.
-- Mất DNS/VPN hoặc mạng nội bộ.
-- Mất cloud region hoặc SaaS chính.
-- Mất điện/văn phòng hoặc thiết bị công ty.
-- Security incident khiến thiết bị hoặc account có thể bị compromise.
-- Mất đồng thời hệ thống chính và một phần hệ thống backup.
+Do not build a single document set for every failure. Separate scenarios:
+- Wiki lost while network and SSO still work.
+- SSO lost while network still works.
+- DNS/VPN or internal network lost.
+- Primary cloud region or SaaS lost.
+- Power/office or corporate devices lost.
+- Security incident where devices or accounts may be compromised.
+- Simultaneous loss of primary systems and part of backups.
 
-Threat model quyết định mức độc lập cần có. Không phải mọi bản sao cần chống lại cùng một kịch bản.
+The threat model determines the required degree of independence. Not every copy needs to survive every scenario.
 
-## 4. Xác định bộ tài liệu tối thiểu cần truy cập
+## 4. Defining the minimal required document set
 
-### 4.1. Thiết kế theo nhiệm vụ ứng phó
+### 4.1. Designing around response tasks
 
-Trong điều kiện khẩn cấp, người trực thường cần:
-- Nhận diện symptom và điều kiện declare.
-- Gọi đúng người và mở kênh phối hợp.
-- Kiểm tra trạng thái an toàn.
-- Thực hiện containment hoặc failover đã được phê duyệt.
-- Bảo vệ dữ liệu và ngăn thao tác gây side effect.
-- Xác minh phục hồi.
-- Cập nhật stakeholder.
-- Handoff và ghi lại sự kiện.
+In emergencies, responders typically need to:
+- Recognize symptoms and declaration conditions.
+- Call the right people and open coordination channels.
+- Check safety state.
+- Execute approved containment or failover.
+- Protect data and prevent side-effect-causing operations.
+- Verify recovery.
+- Update stakeholders.
+- Hand off and record events.
 
-Bộ offline nên ưu tiên hướng dẫn cần thiết để thực hiện các nhiệm vụ này.
+The offline pack should prioritize guidance needed to perform these tasks.
 
-### 4.2. Nội dung tối thiểu của emergency pack
+### 4.2. Minimal contents of an emergency pack
 
-1. Danh mục service trọng yếu, owner và mức criticality.
-2. Tiêu chí severity, declaration và escalation.
-3. Incident Command roles, roster và fallback authority.
-4. Kênh liên lạc out-of-band đã được kiểm tra.
-5. Service map và dependency trọng yếu.
-6. Các runbook containment/recovery quan trọng nhất.
-7. Điều kiện dừng, safety warning và thao tác bị cấm.
-8. Quy trình data protection, reconciliation và backup restore.
-9. Hướng dẫn truy cập khẩn cấp và quy trình break-glass.
-10. Checklist xác nhận phục hồi và stand-down.
-11. Hướng dẫn ghi nhận offline khi ticket/chat không dùng được.
-12. Metadata về version, owner, last review, expiry và cách xác minh integrity.
+1. Critical service catalog, owners, and criticality tiers.
+2. Severity, declaration, and escalation criteria.
+3. Incident Command roles, roster, and fallback authority.
+4. Tested out-of-band communication channels.
+5. Service map and critical dependencies.
+6. Most critical containment/recovery runbooks.
+7. Stop conditions, safety warnings, and prohibited actions.
+8. Data protection, reconciliation, and backup restore procedures.
+9. Emergency access guidance and break-glass procedures.
+10. Recovery verification and stand-down checklists.
+11. Offline recording guide when ticketing/chat are unavailable.
+12. Metadata on version, owner, last review, expiry, and how to verify integrity.
 
-### 4.3. Phân loại theo mức độ ưu tiên
+### 4.3. Prioritization tiers
 
-| Nhóm | Nội dung | Cách phân phối tham khảo |
+| Tier | Content | Reference distribution method |
 |---|---|---|
-| **Tier 0 – Emergency** | Declare, contact, safety, containment, recovery | Offline pack sẵn có, truy cập nhanh, kiểm thử thường xuyên |
-| **Tier 1 – Critical service** | Service-specific runbook, dependency, validation | Encrypted mirror/offline snapshot, cập nhật có kiểm soát |
-| **Tier 2 – Supporting** | Chi tiết troubleshooting, architecture, known issues | Mirror/cache hoặc export định kỳ |
-| **Tier 3 – Reference** | Design docs, historical notes, background | Bản chính và backup theo retention |
+| **Tier 0 – Emergency** | Declare, contacts, safety, containment, recovery | Offline pack readily available, fast access, regularly tested |
+| **Tier 1 – Critical service** | Service-specific runbooks, dependencies, validation | Encrypted mirror/offline snapshot, controlled updates |
+| **Tier 2 – Supporting** | Detailed troubleshooting, architecture, known issues | Periodic mirror/cache or export |
+| **Tier 3 – Reference** | Design docs, historical notes, background | Primary source and backups per retention |
 
-Tier chỉ là gợi ý. Tổ chức cần phân loại theo business impact, recovery time objective và rủi ro của từng service.
+Tiers are suggestions only. Organizations must classify based on business impact, recovery time objectives, and each service's risk.
 
-### 4.4. Đưa cảnh báo an toàn lên đầu
+### 4.4. Put safety warnings upfront
 
-Mỗi emergency procedure cần nêu ngay:
-- Phạm vi và điều kiện áp dụng.
-- Điều kiện tiên quyết.
-- Tác động không thể đảo ngược.
-- Những thao tác tuyệt đối không làm khi chưa xác minh.
-- Quyền phê duyệt cần thiết.
-- Cách dừng và quay lại trạng thái an toàn.
+Every emergency procedure must state immediately:
+- Scope and applicability conditions.
+- Prerequisites.
+- Irreversible impacts.
+- Operations strictly prohibited without verification.
+- Required approval authorities.
+- How to stop and return to a safe state.
 
-Không buộc responder đọc hết phần giải thích dài trước khi thấy cảnh báo có thể ngăn data loss hoặc security exposure.
+Do not force responders to read long explanations before seeing warnings that prevent data loss or security exposure.
 
-## 5. Thiết kế cấu trúc emergency pack
+## 5. Designing emergency pack structure
 
-### 5.1. Bố cục dễ tìm khi áp lực cao
+### 5.1. Easy-to-navigate layout under high pressure
 
 ~~~text
 EMERGENCY-OPS-PACK/
@@ -209,409 +209,410 @@ EMERGENCY-OPS-PACK/
     handoff-template.md
 ~~~
 
-Đây là cấu trúc minh họa. Dùng định dạng đơn giản, phổ biến và có thể mở bằng công cụ sẵn có trên thiết bị được phê duyệt. Tránh phụ thuộc vào plugin, font, script hoặc dịch vụ render từ xa.
+This is an illustrative layout. Use simple, universal formats openable with built-in tools on approved devices. Avoid relying on plugins, fonts, scripts, or remote rendering services.
 
-### 5.2. START-HERE phải trả lời trong vài giây
+### 5.2. START-HERE must answer within seconds
 
-- Đây là bộ tài liệu nào?
-- Ai là audience?
-- Phiên bản và ngày tạo?
-- Cách xác minh chữ ký/hash?
-- Tài liệu nào dành cho tình huống hiện tại?
-- Liên hệ Incident Commander bằng kênh nào?
-- Nếu pack cũ hoặc không xác minh được thì làm gì?
-- Nơi báo cáo sau khi hệ thống chính phục hồi?
+- What document pack is this?
+- Who is the audience?
+- Version and build date?
+- How to verify signature/hash?
+- Which document fits the current situation?
+- Which channel contacts the Incident Commander?
+- What to do if the pack is stale or unverifiable?
+- Where to report after primary systems recover?
 
-### 5.3. Tìm kiếm bằng nhiều cách
+### 5.3. Searchable in multiple ways
 
-- Mục lục theo service và symptom.
-- Tên file có service ID và task.
-- Bản PDF/HTML/text đơn giản theo nhu cầu.
-- Index có từ khóa phổ biến: IdP down, DNS, VPN, wiki unavailable.
-- QR hoặc short reference có thể dùng khi offline nếu đã in/đặt tại nơi phù hợp.
+- Table of contents by service and symptom.
+- Filenames containing service ID and task.
+- Simple PDF/HTML/text formats as needed.
+- Index containing common keywords: IdP down, DNS, VPN, wiki unavailable.
+- Offline-usable QR or short reference if printed/placed appropriately.
 
-Không dựa vào một URL nội bộ duy nhất để tìm đường dẫn dự phòng.
+Do not rely on a single internal URL to find backup paths.
 
-## 6. Chọn mô hình phân phối bản sao
+## 6. Choosing copy distribution models
 
-Không có một cơ chế duy nhất giải quyết mọi failure domain. Có thể kết hợp nhiều lớp.
+No single mechanism solves every failure domain. Layers can be combined.
 
-### 6.1. Encrypted offline snapshot trên thiết bị được quản lý
+### 6.1. Encrypted offline snapshots on managed devices
 
-Phù hợp khi responder cần tài liệu trên laptop hoặc tablet đã được tổ chức phê duyệt.
+Suitable when responders need documents on organizationally approved laptops or tablets.
 
-Yêu cầu:
-- Đồng bộ khi thiết bị còn kết nối và được xác thực.
-- Lưu ở vùng mã hóa của thiết bị.
-- Có policy khóa màn hình, disk encryption và remote management phù hợp.
-- Không tự động đồng bộ sang personal cloud hoặc thư mục cá nhân.
-- Có expiry/refresh indicator và cách kiểm tra version.
-- Có quy trình thu hồi khi thiết bị mất hoặc nhân sự đổi vai trò.
+Requirements:
+- Sync while device is connected and authenticated.
+- Store in an encrypted area of the device.
+- Enforce appropriate screen lock, disk encryption, and remote management policies.
+- Do not auto-sync to personal clouds or personal folders.
+- Include expiry/refresh indicators and version-checking instructions.
+- Have a revocation procedure if a device is lost or personnel change roles.
 
-Ưu điểm là nhanh và có thể dùng khi mất network. Hạn chế là bản sao có thể cũ, thiết bị có thể mất hoặc bị compromise và quyền truy cập cần được quản lý trước incident.
+Advantages are speed and usability during network outages. Limitations are copies going stale, devices getting lost or compromised, and needing pre-incident access management.
 
 ### 6.2. Independent static mirror
 
-Mirror là bản sao chỉ đọc đặt ở failure domain khác với wiki chính.
+A mirror is a read-only copy hosted in a failure domain separate from the main wiki.
 
-Cần đánh giá:
-- Account/tenant và administrative boundary độc lập.
-- Region hoặc provider khác nếu threat model yêu cầu.
-- DNS và network path riêng.
-- Identity path riêng hoặc access method được phê duyệt.
-- Storage immutable/versioned nếu phù hợp.
-- Cơ chế sync một chiều từ nguồn được tin cậy.
+Assess:
+- Independent account/tenant and administrative boundary.
+- Different region or provider if required by threat model.
+- Separate DNS and network path.
+- Separate identity path or approved access method.
+- Immutable/versioned storage where appropriate.
+- One-way sync mechanism from a trusted source.
 
-Mirror cùng account, cùng IdP và cùng region có thể không giúp ích khi các dependency đó là nguyên nhân incident.
+A mirror in the same account, same IdP, and same region may not help if those dependencies caused the incident.
 
-### 6.3. Removable media có kiểm soát
+### 6.3. Controlled removable media
 
-USB hoặc media ngoại tuyến có thể hữu ích cho tình huống mất network rộng, nhưng có rủi ro cao:
-- Mất hoặc bị đánh cắp.
-- Malware lây giữa thiết bị.
-- File bị sửa hoặc thay thế.
-- Phiên bản lỗi thời.
-- Khó audit ai đã sao chép.
+USB drives or offline media can help in broad network outages, though they carry high risks:
+- Loss or theft.
+- Malware spread between devices.
+- File modification or replacement.
+- Outdated versions.
+- Difficulty auditing who copied files.
 
-Chỉ dùng media được tổ chức phê duyệt, mã hóa, quản lý inventory, kiểm tra malware và có quy trình custody. Không dùng USB cá nhân hoặc tự sao chép dữ liệu nhạy cảm.
+Use only organization-approved, encrypted, inventoried, malware-scanned media with custody procedures. Never use personal USBs or copy sensitive data ad hoc.
 
-### 6.4. Bản in có kiểm soát
+### 6.4. Controlled printed copies
 
-Bản giấy có thể hữu ích khi mất điện, thiết bị hoặc network, nhưng:
-- In nội dung tối thiểu, không chứa secret hoặc PII.
-- Ghi version, ngày in, owner và expiry.
-- Lưu tại vị trí có kiểm soát truy cập.
-- Có inventory và quy trình thay thế/tiêu hủy bản cũ.
-- Dùng bản in cho quick contact/safety procedure, không thay thế nội dung thay đổi thường xuyên.
+Paper copies can help during power, device, or network outages, however:
+- Print minimal content, containing no secrets or PII.
+- Record version, print date, owner, and expiry.
+- Store in access-controlled locations.
+- Maintain inventory and replacement/destruction procedures for old copies.
+- Use printed copies for quick contacts/safety procedures, not rapidly changing content.
 
-### 6.5. Mô hình nhiều lớp
+### 6.5. Multi-layered model
 
-Một emergency pack có thể gồm:
-- Bản chính trong wiki.
-- Static mirror ở failure domain độc lập.
-- Snapshot mã hóa trên thiết bị responder được quản lý.
-- Bản giấy tối thiểu tại continuity location.
+An emergency pack can consist of:
+- Canonical version in the wiki.
+- Static mirror in an independent failure domain.
+- Encrypted snapshots on managed responder devices.
+- Minimal printed copies at continuity locations.
 
-Mỗi lớp cần mục đích, owner, freshness target và test riêng. Nhiều bản sao giống nhau nhưng cùng dependency không tạo ra redundancy thực chất.
+Each layer needs its own purpose, owner, freshness target, and tests. Multiple identical copies sharing the same dependency do not create real redundancy.
 
-## 7. Bảo đảm tính toàn vẹn và xác thực nguồn
+## 7. Ensuring integrity and source authenticity
 
-### 7.1. Vì sao integrity quan trọng?
+### 7.1. Why integrity matters
 
-Runbook ngoại tuyến có thể bị sửa, thay thế hoặc vô tình trộn với file cũ. Trong incident, một hướng dẫn giả mạo hoặc không rõ nguồn có thể khiến responder chạy lệnh nguy hiểm, gửi dữ liệu sai nơi hoặc cấp quyền không hợp lệ.
+Offline runbooks can be altered, swapped, or accidentally mixed with old files. During an incident, forged or unverified guidance can trick responders into running dangerous commands, sending data to the wrong place, or granting invalid permissions.
 
-### 7.2. Metadata của mỗi release
+### 7.2. Metadata for every release
 
-Mỗi pack nên có:
-- Pack ID và release/version.
-- Ngày build và thời điểm publish.
-- Owner và approver.
-- Danh sách tài liệu và checksum.
-- Chữ ký số hoặc cơ chế xác minh integrity được tổ chức phê duyệt.
-- Classification và audience.
+Each pack should contain:
+- Pack ID and release/version.
+- Build date and publish timestamp.
+- Owner and approver.
+- List of documents and checksums.
+- Digital signature or organization-approved integrity verification mechanism.
+- Classification and audience.
 - Expiry/review date.
-- Nguồn canonical và cách báo lỗi.
+- Canonical source and how to report errors.
 
-### 7.3. Checksum và chữ ký
+### 7.3. Checksums and signatures
 
-- Checksum giúp phát hiện file thay đổi so với manifest đã biết.
-- Chữ ký số giúp xác minh manifest/release được phát hành bởi nguồn có thẩm quyền.
-- Hash chỉ có ý nghĩa khi manifest/hash được lấy từ nguồn tin cậy.
-- Không tin một checksum đặt cạnh file nếu cả hai có thể bị thay cùng lúc.
-- Dùng công cụ xác minh đã được cài sẵn hoặc nằm trong quy trình được phê duyệt.
+- Checksums detect file changes against a known manifest.
+- Digital signatures verify the manifest/release was issued by an authorized source.
+- Hashes are only meaningful when the manifest/hash comes from a trusted source.
+- Do not trust a checksum placed next to a file if both could be altered together.
+- Use pre-installed or approved verification tools.
 
-Không tự phát minh cơ chế crypto. Dùng thuật toán, key custody và signing pipeline theo tiêu chuẩn tổ chức.
+Do not invent custom cryptography. Use algorithms, key custody, and signing pipelines per organizational standards.
 
-### 7.4. Quy trình verify khi lấy pack
+### 7.4. Verification procedure when retrieving a pack
 
-1. Xác định Pack ID và version.
-2. Kiểm tra nguồn phân phối và release metadata.
-3. Xác minh chữ ký/checksum theo hướng dẫn.
-4. Kiểm tra expiry và trạng thái thu hồi nếu có thể truy cập.
-5. Nếu không xác minh được, đánh dấu pack untrusted và dùng fallback đã được phê duyệt.
-6. Ghi nhận bất thường sau khi có kênh liên lạc.
+1. Identify Pack ID and version.
+2. Check distribution source and release metadata.
+3. Verify signature/checksum per instructions.
+4. Check expiry and revocation status if reachable.
+5. If unverifiable, mark pack untrusted and use an approved fallback.
+6. Log anomalies once communication channels return.
 
-### 7.5. Không thực thi script chỉ vì nó nằm trong pack
+### 7.5. Do not run a script just because it is in the pack
 
-Runbook có thể chứa command, script hoặc configuration snippet. Trước khi chạy:
-- Kiểm tra nguồn và version.
-- Xác nhận scope/environment.
-- Kiểm tra permission và side effect.
-- Xác nhận approval cần thiết.
-- Ưu tiên command quan sát trước command thay đổi state.
-- Không chạy file thực thi lạ từ media hoặc mirror chưa xác minh.
+Runbooks may contain commands, scripts, or configuration snippets. Before running:
+- Check source and version.
+- Confirm scope/environment.
+- Check permissions and side effects.
+- Confirm required approvals.
+- Prefer observation commands before state-changing commands.
+- Do not run unknown executables from unverified media or mirrors.
 
-## 8. Quản lý version, freshness và thu hồi
+## 8. Managing versions, freshness, and revocation
 
-### 8.1. Bản sao ngoại tuyến luôn có nguy cơ lỗi thời
+### 8.1. Offline copies always risk staleness
 
-Runbook có thể cũ sau khi:
-- Endpoint, hostname hoặc IP thay đổi.
-- Service owner/on-call roster thay đổi.
-- Command hoặc API bị deprecated.
-- Kiến trúc hoặc dependency thay đổi.
-- Quyền truy cập và approval policy đổi.
-- Một incident trước đó phát hiện bước nguy hiểm.
+Runbooks can go stale after:
+- Endpoints, hostnames, or IPs change.
+- Service owners/on-call rosters change.
+- Commands or APIs are deprecated.
+- Architecture or dependencies change.
+- Access permissions and approval policies change.
+- A prior incident uncovers a dangerous step.
 
-Offline availability mà không có freshness management có thể làm incident tệ hơn.
+Offline availability without freshness management can make an incident worse.
 
-### 8.2. Metadata freshness
+### 8.2. Freshness metadata
 
-Mỗi tài liệu nên có:
+Each document should include:
 - Document ID.
-- Version hoặc revision.
-- Owner chịu trách nhiệm.
-- Reviewer/approver nếu cần.
+- Version or revision.
+- Accountable owner.
+- Reviewer/approver if needed.
 - Last reviewed.
 - Next review/expiry.
 - Applicable service/environment.
-- Related change hoặc incident.
+- Related changes or incidents.
 - Canonical source.
 
-### 8.3. Quy tắc phát hành pack
+### 8.3. Pack release rules
 
-1. Owner cập nhật nội dung canonical.
-2. Review technical accuracy, security và usability theo policy.
-3. Build pack từ nguồn đã duyệt.
-4. Sinh manifest/checksum và ký release nếu áp dụng.
-5. Publish lên các distribution channel.
-6. Xác nhận mirror/snapshot nhận đúng version.
-7. Chạy smoke test mở file và tìm quick card.
-8. Ghi release note và thu hồi version cũ theo policy.
+1. Owner updates canonical content.
+2. Review technical accuracy, security, and usability per policy.
+3. Build pack from approved source.
+4. Generate manifest/checksums and sign release if applicable.
+5. Publish to distribution channels.
+6. Confirm mirrors/snapshots received the right version.
+7. Run smoke tests to open files and locate quick cards.
+8. Record release notes and revoke old versions per policy.
 
-### 8.4. Đồng bộ không được phá tính nhất quán
+### 8.4. Syncing must not break consistency
 
-- Dùng version/revision rõ ràng.
-- Publish pack hoàn chỉnh rồi chuyển pointer/version; tránh copy dở dang.
-- Kiểm tra checksum sau sync.
-- Không ghi đè bản đang dùng khi file mới chưa hoàn tất.
-- Giữ ít nhất một bản release trước nếu policy yêu cầu rollback.
-- Ghi thời điểm sync thành công và channel lỗi.
+- Use explicit versions/revisions.
+- Publish the complete pack before switching pointers/versions; avoid partial copies.
+- Check checksums post-sync.
+- Do not overwrite the active copy while new files are incomplete.
+- Keep at least one prior release if policy requires rollback.
+- Record successful sync times and failing channels.
 
-### 8.5. Expiry và stale warning
+### 8.5. Expiry and stale warnings
 
-Nếu thiết bị offline quá lâu:
-- Hiển thị ngày last sync.
-- Cảnh báo tài liệu đã quá review date.
-- Đánh dấu runbook có bước phụ thuộc endpoint/credential có thể đã thay đổi.
-- Hướng dẫn người dùng chọn fallback hoặc gọi owner qua kênh thay thế.
-- Không tự động xóa bản duy nhất nếu chưa có đường thay thế.
+If a device stays offline too long:
+- Display the last sync date.
+- Warn when documents exceed their review date.
+- Flag runbooks with steps depending on endpoints/credentials that may have changed.
+- Guide users to choose fallbacks or call the owner via alternate channels.
+- Do not auto-delete the sole copy if no alternate path exists.
 
-### 8.6. Thu hồi và xử lý tài liệu cũ
+### 8.6. Revoking and handling outdated documents
 
-Khi một runbook sai hoặc nguy hiểm được phát hiện:
-- Đánh dấu revoked/deprecated trong canonical index.
-- Phát cảnh báo tới các distribution channel.
-- Cập nhật manifest/denylist nếu cơ chế hỗ trợ.
-- Hướng dẫn responder nhận diện bản cũ.
-- Thu hồi bản in/media theo inventory.
-- Ghi incident/change reference và owner xử lý.
+When a flawed or dangerous runbook is found:
+- Mark revoked/deprecated in the canonical index.
+- Broadcast warnings to distribution channels.
+- Update manifest/denylist if supported by the mechanism.
+- Guide responders on recognizing old copies.
+- Recall printed/media copies per inventory.
+- Record incident/change reference and handling owner.
 
-Offline device có thể chưa nhận thông báo thu hồi. Vì vậy tài liệu cần expiry, cảnh báo stale và quy trình gọi xác minh cho thao tác rủi ro cao.
+Offline devices may not receive revocation notices yet. Therefore, documents need expiry, stale warnings, and owner verification procedures for high-risk operations.
 
-## 9. Truy cập khi SSO hoặc identity provider lỗi
+## 9. Access when SSO or identity providers fail
 
-### 9.1. Tránh vòng lặp phụ thuộc identity
+### 9.1. Avoiding circular identity dependencies
 
-Nếu cả wiki và emergency access đều yêu cầu đăng nhập qua cùng IdP, bản sao có thể vẫn không truy cập được. Thiết kế phải xác định:
-- Ai được phép đọc emergency pack?
-- Cơ chế xác thực nào còn hoạt động khi IdP chính lỗi?
-- Ai phê duyệt và cấp quyền khẩn cấp?
-- Quyền có giới hạn thời gian và scope không?
-- Access có được ghi audit khi hệ thống chính chưa hoạt động?
-- Làm sao đồng bộ audit sau recovery?
+If both the wiki and emergency access require logging in via the same IdP, copies may remain inaccessible. Design must specify:
+- Who is permitted to read the emergency pack?
+- Which authentication mechanism still works when the primary IdP fails?
+- Who approves and grants emergency permissions?
+- Are permissions bounded by time and scope?
+- Is access audited while primary systems are down?
+- How are audits synced after recovery?
 
 ### 9.2. Break-glass access
 
-Break-glass là quy trình truy cập khẩn cấp có kiểm soát, không phải tài khoản dùng chung hoặc mật khẩu viết trong runbook.
+Break-glass is a controlled emergency access procedure, not a shared account or passwords written inside a runbook.
 
-Một quy trình tốt có:
-- Trigger rõ ràng và điều kiện sử dụng.
-- Danh tính người yêu cầu và lý do.
-- Scope/quyền tối thiểu cần thiết.
-- Approval hoặc dual control theo policy.
-- Expiry tự động hoặc thời hạn ngắn.
-- Logging/audit độc lập nếu có thể.
-- Alert khi quyền được kích hoạt.
-- Review sau incident và thu hồi quyền.
+A good procedure includes:
+- Clear triggers and usage conditions.
+- Requester identity and reason.
+- Minimum required scope/permissions.
+- Approval or dual control per policy.
+- Automatic expiry or short duration.
+- Independent logging/auditing where possible.
+- Alerts when privileges are activated.
+- Post-incident review and privilege revocation.
 
-### 9.3. Phân biệt quyền đọc tài liệu và quyền thay đổi hệ thống
+### 9.3. Separating doc read access from system change permissions
 
-Không phải ai cần đọc runbook cũng cần admin access. Tách:
+Not everyone who needs to read a runbook needs admin access. Separate:
 - Read-only emergency documentation.
 - Incident coordination/contact information.
 - Diagnostic access.
 - Change/administrative access.
 - Security-sensitive procedures.
 
-Quyền đọc rộng hơn có thể được cân nhắc cho nội dung không nhạy cảm; quyền thay đổi phải giới hạn theo role, scope và approval.
+Broader read access can be considered for non-sensitive content; change access must be restricted by role, scope, and approval.
 
-### 9.4. Không nhúng credential vào tài liệu
+### 9.4. Never embed credentials in documents
 
-Không ghi password, API token, private key, recovery code, session cookie hoặc shared secret vào:
-- Markdown/PDF ngoại tuyến.
-- Bản in.
-- QR code.
+Never write passwords, API tokens, private keys, recovery codes, session cookies, or shared secrets in:
+- Offline Markdown/PDFs.
+- Printed copies.
+- QR codes.
 - Chat/email.
-- Screenshot hoặc incident attachment.
+- Screenshots or incident attachments.
 
-Runbook chỉ dẫn tới quy trình lấy quyền/credential từ vault hoặc break-glass mechanism được phê duyệt. Nếu vault phụ thuộc IdP đang lỗi, cần một recovery design riêng đã được kiểm thử, không phải một bản password tĩnh.
+Runbooks only point to procedures for retrieving access/credentials from approved vaults or break-glass mechanisms. If the vault depends on the failing IdP, a separate tested recovery design is needed, not a static password list.
 
-### 9.5. Thiết bị và danh tính dự phòng
+### 9.5. Backup devices and identities
 
-Đánh giá trước:
-- Thiết bị nào được phép truy cập emergency pack?
-- Có thiết bị continuity được quản lý và lưu an toàn?
-- Có cách xác minh responder khi SSO unavailable?
-- MFA fallback có được phê duyệt và chống phishing?
-- Thiết bị dự phòng có patch, disk encryption và endpoint protection?
-- Ai quản lý inventory và kiểm tra sẵn sàng?
+Assess beforehand:
+- Which devices are authorized to hold the emergency pack?
+- Are continuity devices managed and stored securely?
+- Is there a way to verify responders when SSO is unavailable?
+- Are MFA fallbacks approved and phishing-resistant?
+- Do backup devices have patches, disk encryption, and endpoint protection?
+- Who manages inventory and readiness checks?
 
-Không tạo bypass MFA tùy tiện để xử lý sự cố identity.
+Do not create arbitrary MFA bypasses to handle identity outages.
 
-## 10. Truy cập khi mạng nội bộ, DNS hoặc VPN lỗi
+## 10. Access when internal networks, DNS, or VPN fail
 
-### 10.1. Tách nội dung khỏi đường truy cập
+### 10.1. Decoupling content from the access path
 
-Runbook network outage không nên chỉ nằm ở hostname cần network đó mới resolve. Bản offline nên có:
-- Tên service và dependency.
-- Endpoint/reference cần thiết ở mức được phép.
-- Owner và escalation contact.
-- Cách xác minh endpoint hiện hành.
-- Quy trình failover đã phê duyệt.
-- Những thao tác không được thực hiện khi không xác nhận được routing.
+A network outage runbook should not live solely at a hostname that requires that network to resolve. Offline copies should contain:
+- Service and dependency names.
+- Needed endpoints/references at permitted detail levels.
+- Owners and escalation contacts.
+- How to verify active endpoints.
+- Approved failover procedures.
+- Operations prohibited when routing cannot be verified.
 
-IP tĩnh có thể hết hiệu lực hoặc trỏ sai môi trường. Không coi danh sách IP cũ là giải pháp thay thế DNS nếu chưa có owner và expiry.
+Static IPs can expire or point to the wrong environment. Do not treat old IP lists as a DNS substitute without an owner and expiry.
 
-### 10.2. Out-of-band network
+### 10.2. Out-of-band networks
 
-Out-of-band (OOB) là đường liên lạc/truy cập tách khỏi mạng đang gặp lỗi, ví dụ voice carrier, management network riêng hoặc continuity access đã phê duyệt.
+Out-of-band (OOB) is a communication/access path separate from the failing network, such as voice carriers, separate management networks, or approved continuity access.
 
-Yêu cầu:
-- Failure domain độc lập đủ theo threat model.
-- Chỉ dùng endpoint và thiết bị đã được phê duyệt.
-- Authentication và authorization rõ.
-- Audit và logging phù hợp.
-- Kiểm tra định kỳ trong drill.
-- Có phương án thứ hai nếu OOB đầu tiên cũng hỏng.
+Requirements:
+- Sufficiently independent failure domain per threat model.
+- Use only approved endpoints and devices.
+- Clear authentication and authorization.
+- Appropriate auditing and logging.
+- Periodic testing in drills.
+- A secondary option if the first OOB path also fails.
 
-### 10.3. Không tạo đường quản trị bí mật
+### 10.3. Do not create secret management backdoors
 
-Không để địa chỉ quản trị, tài khoản hoặc port không được kiểm soát trong tài liệu công khai. OOB phải là một phần của kiến trúc security được quản lý, có owner, logging và review.
+Do not place uncontrolled admin addresses, accounts, or ports in broad documentation. OOB must be part of a managed security architecture with owners, logging, and reviews.
 
-### 10.4. Khi chỉ còn thiết bị cục bộ
+### 10.4. When only a local device remains
 
-Quick card cần chỉ rõ:
-- Các bước quan sát có thể thực hiện an toàn.
-- Điều gì không thể xác minh khi mất network.
-- Hành động nào phải chờ kết nối hoặc authority.
-- Cách ghi nhận command/time/result offline.
-- Cách liên lạc để xin quyết định.
+Quick cards must clarify:
+- Observation steps that can be performed safely.
+- What cannot be verified without network access.
+- Which actions must wait for connectivity or authority.
+- How to record commands/times/results offline.
+- How to reach out for decisions.
 
-Không thực hiện destructive action dựa trên trạng thái cache hoặc thông tin stale khi không thể xác minh target.
+Do not perform destructive actions based on cached state or stale information when targets cannot be verified.
 
-## 11. Kênh liên lạc thay thế khi chat/email lỗi
+## 11. Alternate communication channels when chat/email fail
 
-### 11.1. Lập communication fallback matrix
+### 11.1. Building a communication fallback matrix
 
-| Kênh chính | Failure mode | Kênh thay thế tham khảo | Kiểm soát cần có |
+| Primary channel | Failure mode | Reference fallback channel | Required controls |
 |---|---|---|---|
-| Chat nội bộ | SaaS/SSO/network outage | Voice bridge hoặc phone tree | Roster cập nhật, bridge ID xác thực |
-| Email công ty | Mail provider/IdP lỗi | Voice/SMS theo policy | Không gửi secret/PII qua SMS |
-| Video conference | App/network lỗi | Dial-in audio bridge | Moderator, access code và fallback host |
-| Incident tool | SaaS outage | Offline incident log + voice coordination | Sync và audit sau recovery |
-| Status page nội bộ | Internal DNS/network lỗi | External status channel đã phê duyệt | Public-safe content và authorized publisher |
+| Internal chat | SaaS/SSO/network outage | Voice bridge or phone tree | Updated roster, authenticated bridge ID |
+| Corporate email | Mail provider/IdP outage | Voice/SMS per policy | Never send secrets/PII over SMS |
+| Video conference | App/network failure | Dial-in audio bridge | Moderator, access code, and fallback host |
+| Incident tool | SaaS outage | Offline incident log + voice coordination | Post-recovery sync and audit |
+| Internal status page | Internal DNS/network failure | Approved external status channel | Public-safe content and authorized publisher |
 
-### 11.2. Phone tree
+### 11.2. Phone trees
 
-Phone tree cần:
-- Danh sách role và người thay thế.
-- Thứ tự escalation.
-- Kênh liên hệ và timezone.
-- Thời gian chờ trước khi gọi fallback.
-- Hướng dẫn nếu không liên hệ được.
-- Cách cập nhật số liên lạc.
-- Owner và ngày kiểm tra gần nhất.
+Phone trees require:
+- List of roles and backups.
+- Escalation order.
+- Contact channels and timezones.
+- Wait time before calling fallback.
+- Instructions if unreachable.
+- How to update contact numbers.
+- Owner and last verification date.
 
-Không đặt danh sách số cá nhân nhạy cảm trong bản phát hành rộng. Phân quyền theo audience và policy privacy.
+Do not put sensitive personal phone lists in broadly distributed packs. Restrict access per audience and privacy policy.
 
-### 11.3. Xác thực bridge và thông điệp
+### 11.3. Authenticating bridges and messages
 
-Trong outage, attacker có thể lợi dụng sự hỗn loạn để giả mạo bridge hoặc yêu cầu credential. Người tham gia cần biết:
-- Cách xác minh bridge ID/kênh.
-- Ai có quyền phát lệnh thay đổi.
-- Cách xác minh yêu cầu break-glass.
-- Cách báo cáo kênh đáng ngờ.
-- Không gửi secret hoặc token qua kênh dự phòng.
+During outages, attackers may exploit confusion to spoof bridges or request credentials. Participants must know:
+- How to verify bridge IDs/channels.
+- Who has authority to issue change commands.
+- How to verify break-glass requests.
+- How to report suspicious channels.
+- Never send secrets or tokens over backup channels.
 
-### 11.4. Ghi nhận khi incident tool không dùng được
+### 11.4. Recording when incident tools are unavailable
 
-Dùng offline incident log có các trường:
-- Incident ID tạm thời.
-- Timestamp và timezone.
-- Người ghi và role.
+Use an offline incident log with fields:
+- Temporary Incident ID.
+- Timestamp and timezone.
+- Recorder and role.
 - Observation/fact.
-- Decision và approver.
-- Action, scope và người thực hiện.
-- Kết quả/verification.
-- Communication sent.
+- Decision and approver.
+- Action, scope, and executor.
+- Result/verification.
+- Communications sent.
 - Follow-up/owner.
 
-Khi tool phục hồi, chuyển log vào hệ thống chính, giữ nguồn gốc và tránh tạo timestamp giả hoặc xóa bản ghi gốc.
-## 12. Bảo mật và phân loại nội dung ngoại tuyến
+When tools recover, import logs into the primary system, preserving provenance and avoiding fabricated timestamps or deleting original records.
 
-### 12.1. Không phải mọi runbook đều có cùng mức nhạy cảm
+## 12. Security and classification of offline content
 
-Runbook có thể chứa topology, endpoint quản trị, customer impact, internal contacts, recovery design hoặc security procedures. Phân loại nội dung trước khi chọn distribution channel.
+### 12.1. Not all runbooks share the same sensitivity
 
-| Classification tham khảo | Nội dung | Cách phân phối |
+Runbooks can contain topology, management endpoints, customer impact, internal contacts, recovery designs, or security procedures. Classify content before selecting distribution channels.
+
+| Reference classification | Content | Distribution method |
 |---|---|---|
-| **Public-safe** | Hướng dẫn status page, thông tin khách hàng đã duyệt | Kênh công khai đã phê duyệt |
-| **Internal** | Quy trình response tổng quát, service owner role | Kênh nội bộ có kiểm soát |
-| **Confidential** | Network topology, operational contact, internal endpoint | Encrypted distribution, audience giới hạn |
-| **Restricted** | Security response, sensitive access workflow, forensic procedure | Chỉ người được ủy quyền, kho và audit riêng |
+| **Public-safe** | Status page guidance, approved customer info | Approved public channels |
+| **Internal** | General response procedures, service owner roles | Controlled internal channels |
+| **Confidential** | Network topology, operational contacts, internal endpoints | Encrypted distribution, restricted audience |
+| **Restricted** | Security response, sensitive access workflows, forensic procedures | Authorized personnel only, separate storage and audit |
 
-Classification cụ thể phải theo policy của tổ chức.
+Exact classifications must follow organizational policy.
 
-### 12.2. Tối thiểu hóa dữ liệu
+### 12.2. Data minimization
 
-- Chỉ đưa vào pack nội dung cần cho nhiệm vụ ứng phó.
-- Mask customer identifiers và ví dụ chứa dữ liệu thật.
-- Không chứa secret, password, token, private key hoặc recovery code.
-- Không đưa raw production logs hoặc customer payload vào emergency pack.
-- Tách contact details và restricted security procedures.
-- Dùng link/reference có phân quyền khi tài liệu cần dữ liệu chuyên biệt.
+- Include only content needed for response tasks in the pack.
+- Mask customer identifiers and examples containing real data.
+- Contain no secrets, passwords, tokens, private keys, or recovery codes.
+- Do not put raw production logs or customer payloads in emergency packs.
+- Separate contact details and restricted security procedures.
+- Use access-controlled links/references when procedures need specialized data.
 
-### 12.3. Mã hóa và bảo vệ thiết bị
+### 12.3. Encryption and device protection
 
-- Mã hóa thiết bị và removable media theo policy.
-- Quản lý key riêng với failure domain được đánh giá.
-- Không hardcode decryption key cạnh file được mã hóa.
-- Giới hạn copy/export/print theo classification.
-- Khóa thiết bị khi không sử dụng.
-- Báo mất thiết bị ngay theo security procedure.
-- Xóa/thu hồi bản sao theo quy trình khi thiết bị chuyển chủ hoặc nhân sự rời vai trò.
+- Encrypt devices and removable media per policy.
+- Manage keys separately with an assessed failure domain.
+- Do not store decryption keys next to encrypted files.
+- Restrict copying/exporting/printing per classification.
+- Lock devices when unattended.
+- Report lost devices immediately per security procedures.
+- Wipe/revoke copies per procedure when devices change owners or personnel leave roles.
 
-### 12.4. Threat model cho emergency pack
+### 12.4. Threat model for emergency packs
 
-Đánh giá tối thiểu:
-- Kẻ tấn công có thể sửa nội dung không?
-- Có thể thay manifest hoặc checksum không?
-- Có thể giả mạo kênh phân phối không?
-- Thiết bị offline có thể bị compromise?
-- Bản in có thể bị chụp ảnh hoặc thất lạc?
-- Bản sao cũ có thể được dùng để cấp quyền sai?
-- Có thể lấy được topology/contact details từ pack không?
+Assess at minimum:
+- Can an attacker alter content?
+- Can manifests or checksums be swapped?
+- Can distribution channels be spoofed?
+- Can offline devices be compromised?
+- Can printed copies be photographed or lost?
+- Can old copies be used to grant improper privileges?
+- Can topology/contact details be harvested from the pack?
 
-Đặt control tương ứng: signature verification, controlled distribution, access review, encryption, expiry, inventory và incident reporting.
+Apply corresponding controls: signature verification, controlled distribution, access reviews, encryption, expiry, inventory, and incident reporting.
 
-## 13. Tạo và phân phối emergency pack có kiểm soát
+## 13. Creating and distributing emergency packs in a controlled way
 
-### 13.1. Một nguồn canonical
+### 13.1. One canonical source
 
-Giữ một nguồn canonical có owner và review process. Các bản offline/mirror là artifact được sinh từ release đã duyệt, không phải nơi mọi người tự chỉnh sửa độc lập.
+Maintain a single canonical source with an owner and review process. Offline copies/mirrors are artifacts generated from approved releases, not places for people to edit independently.
 
-### 13.2. Pipeline phát hành tham khảo
+### 13.2. Reference release pipeline
 
 ~~~mermaid
 flowchart TD
@@ -629,296 +630,296 @@ flowchart TD
     J --> K[Record distribution and freshness]
 ~~~
 
-### 13.3. Kiểm tra sau publish
+### 13.3. Post-publish checks
 
-- Pack mở được bằng ứng dụng đã được phê duyệt.
-- Index và quick cards dẫn tới đúng nội dung.
-- File không bị thiếu hoặc truncate.
-- Manifest/checksum/signature verify thành công.
-- Version hiển thị nhất quán trên các channel.
-- Audience và classification đúng.
-- Distribution job báo thiết bị/mirror lỗi có thể theo dõi.
-- Có owner nhận lỗi publish và xử lý.
+- Pack opens with approved applications.
+- Index and quick cards lead to the right content.
+- No missing or truncated files.
+- Manifest/checksum/signature verification passes.
+- Version displays consistently across channels.
+- Audience and classification are accurate.
+- Distribution jobs report failing devices/mirrors for follow-up.
+- An owner is assigned to handle publish failures.
 
-### 13.4. Sync có kiểm soát
+### 13.4. Controlled syncing
 
-- Chỉ đồng bộ từ canonical release đã duyệt.
-- Dùng atomic publish hoặc versioned directory để tránh bản nửa cũ nửa mới.
-- Giữ bản trước theo policy.
-- Không cho endpoint offline đẩy ngược chỉnh sửa vào canonical.
-- Ghi last successful sync và version trên thiết bị.
-- Retry sync khi network phục hồi nhưng kiểm tra integrity trước khi activate version mới.
+- Sync only from approved canonical releases.
+- Use atomic publishing or versioned directories to avoid half-old/half-new packs.
+- Retain prior version per policy.
+- Never allow offline endpoints to push edits back to canonical.
+- Record last successful sync and version on devices.
+- Retry sync when network recovers, checking integrity before activating new versions.
 
-### 13.5. Không biến sync thành dependency runtime
+### 13.5. Do not turn sync into a runtime dependency
 
-Responder phải mở được bản đã sync khi network mất. App đọc offline pack không nên gọi API bắt buộc tới wiki, telemetry hoặc remote key service chỉ để render nội dung. Kiểm thử chế độ airplane/offline thực tế.
+Responders must be able to open synced copies when the network is down. Offline pack reader apps must not require API calls to the wiki, telemetry, or remote key services just to render content. Test in actual airplane/offline mode.
 
-## 14. Chuẩn hóa nội dung runbook để dùng trong outage
+## 14. Standardizing runbook content for outage use
 
-### 14.1. Metadata đầu trang
+### 14.1. Header metadata
 
-Mỗi runbook trong pack nên ghi:
-- Document ID và title.
-- Service/system và environment.
-- Owner và escalation role.
+Each runbook in the pack should state:
+- Document ID and title.
+- Service/system and environment.
+- Owner and escalation role.
 - Version/revision.
-- Last reviewed và next review/expiry.
+- Last reviewed and next review/expiry.
 - Classification.
-- Preconditions và scope.
+- Preconditions and scope.
 - Canonical source reference.
-- Cách xác minh phiên bản và integrity.
+- How to verify version and integrity.
 
-### 14.2. Cấu trúc procedure
+### 14.2. Procedure structure
 
-1. **Purpose:** sự cố nào procedure giải quyết?
-2. **Trigger:** symptom/threshold/condition nào cho phép dùng?
-3. **Scope:** service, region, tenant và môi trường?
-4. **Safety:** tác động, điều kiện dừng, hành động bị cấm?
-5. **Prerequisites:** quyền, người phê duyệt, evidence cần có?
-6. **Steps:** hành động tuần tự, mỗi bước một mục tiêu.
-7. **Expected result:** trạng thái quan sát được sau bước.
-8. **Failure branch:** nếu kết quả khác dự kiến thì làm gì?
-9. **Verification:** xác nhận service/data/security state ra sao?
-10. **Escalation/handoff:** gọi ai và chuyển giao thông tin nào?
-11. **Recovery/cleanup:** hoàn nguyên temporary control và ghi nhận?
+1. **Purpose:** what incident does the procedure address?
+2. **Trigger:** what symptom/threshold/condition allows using it?
+3. **Scope:** service, region, tenant, and environment?
+4. **Safety:** impact, stop conditions, prohibited actions?
+5. **Prerequisites:** permissions, approvers, required evidence?
+6. **Steps:** sequential actions, one objective per step.
+7. **Expected result:** observable state after the step.
+8. **Failure branch:** what to do if results deviate?
+9. **Verification:** how to confirm service/data/security state?
+10. **Escalation/handoff:** whom to call and what information to hand over?
+11. **Recovery/cleanup:** reverting temporary controls and logging?
 
-### 14.3. Viết cho điều kiện thiếu công cụ
+### 14.3. Writing for tool-constrained conditions
 
-- Ghi tên metric và ý nghĩa, không chỉ link dashboard.
-- Nêu query/reference có thể tái tạo nếu được phép.
-- Có fallback nếu dashboard không truy cập.
-- Ghi cách nhận biết dữ liệu stale hoặc incomplete.
-- Không giả định người đọc có thể mở chat thread.
-- Đưa contact/role fallback vào tài liệu phù hợp classification.
-- Tránh lệnh phụ thuộc shell alias, local script hoặc package không có sẵn.
+- State metric names and meanings, not just dashboard links.
+- Provide reproducible queries/references where permitted.
+- Include fallbacks if dashboards are unreachable.
+- Note how to detect stale or incomplete data.
+- Do not assume readers can open chat threads.
+- Include contact/role fallbacks appropriate to classification.
+- Avoid commands relying on shell aliases, local scripts, or unavailable packages.
 
-### 14.4. Tách observe và change
+### 14.4. Separating observe and change
 
-Đánh dấu rõ:
-- **Observe:** đọc trạng thái, kiểm tra health, xem version.
-- **Decision:** xác định có đủ điều kiện hành động hay cần approval.
-- **Change:** thay đổi routing, config, permission, data hoặc runtime.
-- **Verify:** kiểm tra hiệu quả và side effect.
+Clearly label:
+- **Observe:** read state, check health, inspect versions.
+- **Decision:** verify conditions to act or need approval.
+- **Change:** modify routing, config, permissions, data, or runtime.
+- **Verify:** check effectiveness and side effects.
 
-Người trực không nên nhầm một lệnh quan sát với lệnh thay đổi state, nhất là khi chỉ có bản in hoặc terminal hạn chế.
+Responders must not confuse an observation command with a state-changing command, especially when working from printouts or restricted terminals.
 
-### 14.5. Dùng ngôn ngữ không mơ hồ
+### 14.5. Use unambiguous language
 
-Tránh “kiểm tra hệ thống” hoặc “khôi phục nếu cần”. Viết rõ service, scope, command/tool đã được phê duyệt, expected output và điều kiện dừng. Nếu một bước không thể thực hiện khi network down, ghi rõ dependency và alternate path.
+Avoid “check system” or “recover if needed”. Specify exact service, scope, approved command/tool, expected output, and stop conditions. If a step cannot run when the network is down, document the dependency and alternate path.
 
-## 15. Ownership, review và lifecycle
+## 15. Ownership, reviews, and lifecycle
 
-### 15.1. Vai trò
+### 15.1. Roles
 
-| Role | Trách nhiệm |
+| Role | Responsibility |
 |---|---|
-| **Document owner** | Nội dung đúng, review và phát hành |
-| **Service owner** | Xác nhận procedure phù hợp service và recovery design |
+| **Document owner** | Accurate content, reviews, and publishing |
+| **Service owner** | Confirms procedure fits service and recovery design |
 | **Security owner** | Classification, access, secret/data review |
-| **Pack maintainer** | Build, manifest, signing, distribution và expiry |
-| **Continuity owner** | Bản sao, OOB path và drill readiness |
-| **Incident Command** | Dùng tài liệu trong incident, báo lỗi/stale content |
+| **Pack maintainer** | Build, manifest, signing, distribution, and expiry |
+| **Continuity owner** | Copies, OOB paths, and drill readiness |
+| **Incident Command** | Uses documents in incidents, reports errors/stale content |
 
-### 15.2. Review cadence theo rủi ro
+### 15.2. Risk-based review cadence
 
-Review khi:
-- Có incident hoặc near miss liên quan procedure.
-- Architecture, endpoint, identity hoặc network path thay đổi.
-- Owner/roster hoặc escalation path thay đổi.
-- Command hoặc API bị deprecated.
-- Security review phát hiện exposure.
-- Đến review date/expiry.
-- Drill cho thấy responder không tìm hoặc không dùng được hướng dẫn.
+Review when:
+- An incident or near miss involves the procedure.
+- Architecture, endpoints, identity, or network paths change.
+- Owners/rosters or escalation paths change.
+- Commands or APIs are deprecated.
+- Security reviews discover exposure.
+- Review date/expiry arrives.
+- Drills show responders cannot find or use instructions.
 
-Critical runbook cần review thường xuyên hơn reference docs. Tần suất phải theo policy và tốc độ thay đổi hệ thống.
+Critical runbooks need more frequent reviews than reference docs. Frequency must match policy and rate of system change.
 
-### 15.3. Ownership không chỉ là tên team
+### 15.3. Ownership is more than a team name
 
-Mỗi tài liệu cần owner role và cá nhân/team chịu trách nhiệm hiện tại. Khi owner đổi vai trò, phải có handoff và người thay thế. Không để tài liệu critical ở trạng thái orphaned.
+Each document needs an owner role and an accountable person/team currently holding it. When owners change roles, there must be a handoff and replacement. Never leave critical documents orphaned.
 
 ### 15.4. Change history
 
-Ghi:
-- Version cũ và mới.
-- Nội dung thay đổi.
-- Lý do/incident/change reference.
-- Người sửa và reviewer.
-- Ngày publish.
-- Channel đã cập nhật.
-- Kết quả smoke test.
+Record:
+- Old and new versions.
+- Summary of changes.
+- Reason/incident/change reference.
+- Editor and reviewer.
+- Publish date.
+- Updated channels.
+- Smoke test results.
 
-### 15.5. Exception
+### 15.5. Exceptions
 
-Nếu một runbook chưa thể offline hóa:
-- Ghi dependency và failure mode.
-- Đánh giá risk và compensating control.
-- Chỉ định owner.
-- Có expiry/review date.
-- Có phương án thay thế tạm thời.
-- Escalate theo risk acceptance policy.
+If a runbook cannot yet be made offline-capable:
+- Document dependencies and failure modes.
+- Assess risks and compensating controls.
+- Assign an owner.
+- Set expiry/review dates.
+- Provide a temporary workaround.
+- Escalate per risk acceptance policy.
 
-Exception không được mặc định gia hạn vô thời hạn.
+Exceptions must never auto-renew indefinitely.
 
-## 16. Diễn tập khả năng truy cập tài liệu
+## 16. Drilling documentation accessibility
 
-### 16.1. Mục tiêu drill
+### 16.1. Drill objectives
 
-Kiểm tra responder có thể:
-- Tìm emergency pack khi wiki không mở.
-- Xác minh version và integrity.
-- Đọc quick response card offline.
-- Liên hệ IC qua kênh thay thế.
-- Tìm đúng owner và service procedure.
-- Nhận biết tài liệu stale/revoked.
-- Ghi nhận action offline.
-- Chuyển dữ liệu về hệ thống chính sau recovery.
+Verify responders can:
+- Locate the emergency pack when the wiki will not open.
+- Verify version and integrity.
+- Read quick response cards offline.
+- Contact the IC via alternate channels.
+- Find the right owner and service procedure.
+- Recognize stale/revoked documents.
+- Record actions offline.
+- Transfer data back to primary systems post-recovery.
 
-### 16.2. Các loại drill
+### 16.2. Types of drills
 
-- **Offline retrieval drill:** tắt network trên thiết bị thử nghiệm và tìm runbook.
-- **Identity outage tabletop:** giả lập SSO/IdP lỗi và kiểm tra break-glass workflow.
-- **DNS/VPN outage drill:** kiểm tra OOB path và thông tin endpoint.
-- **Communications drill:** kiểm tra phone tree/voice bridge và xác thực bridge.
-- **Stale content drill:** cố ý cung cấp bản cũ trong môi trường drill để xem responder nhận diện.
-- **Recovery sync drill:** ghi offline log rồi nhập lại incident tool.
-- **Lost device tabletop:** diễn tập thu hồi quyền và xử lý bản sao trên thiết bị mất.
+- **Offline retrieval drill:** disable networking on a test device and locate runbooks.
+- **Identity outage tabletop:** simulate SSO/IdP failure and test break-glass workflows.
+- **DNS/VPN outage drill:** test OOB paths and endpoint information.
+- **Communications drill:** test phone trees/voice bridges and bridge authentication.
+- **Stale content drill:** deliberately supply an old copy in a drill environment to verify responders catch it.
+- **Recovery sync drill:** record offline logs and re-import into the incident tool.
+- **Lost device tabletop:** practice revoking permissions and handling copies on a lost device.
 
-### 16.3. Đo thời gian và chất lượng
+### 16.3. Measuring time and quality
 
-Ghi:
+Record:
 - Time to locate pack.
 - Time to verify authenticity/version.
 - Time to contact IC/owner.
-- Time to open correct service procedure.
-- Tỷ lệ người tham gia tìm đúng tài liệu.
-- Số bước không thể thực hiện do dependency.
-- Số tài liệu stale hoặc thiếu.
-- Lỗi integrity/access và thời gian xử lý.
+- Time to open the right service procedure.
+- Percentage of participants finding the right document.
+- Number of steps blocked by dependencies.
+- Number of stale or missing documents.
+- Integrity/access errors and resolution time.
 
-### 16.4. Drill không được gây rủi ro production
+### 16.4. Drills must not risk production
 
-- Dùng môi trường và account drill đã phê duyệt.
-- Không ngắt IdP/network production chỉ để thử.
-- Không dùng credential thật trong tài liệu test.
-- Không thực hiện destructive recovery action.
-- Thông báo rõ drill để tránh kích hoạt incident giả.
-- Có controller dừng drill khi ảnh hưởng thật xuất hiện.
+- Use approved drill environments and accounts.
+- Do not shut down production IdP/networks just to test.
+- Do not use real credentials in test documents.
+- Do not run destructive recovery actions.
+- Announce drills clearly to avoid triggering false incidents.
+- Have a controller stop the drill if real impact appears.
 
-## 17. Quy trình khi hệ thống chính phục hồi
+## 17. Procedure when primary systems recover
 
-### 17.1. Không đồng bộ mù ngay khi network trở lại
+### 17.1. Do not blindly sync when network returns
 
-Trước khi đưa ghi chú offline hoặc bản sửa vào hệ thống chính:
-- Xác minh hệ thống chính thực sự ổn định.
-- Xác minh account và device không bị compromise.
-- Kiểm tra pack/source version.
-- Phân biệt nội dung canonical với ghi chú phát sinh trong incident.
-- Quét/kiểm tra file theo policy.
-- Xác định dữ liệu nào được phép nhập.
+Before importing offline notes or fixes into primary systems:
+- Verify primary systems are genuinely stable.
+- Verify accounts and devices are not compromised.
+- Check pack/source versions.
+- Separate canonical content from notes generated during the incident.
+- Scan/inspect files per policy.
+- Determine what data is permitted for import.
 
-### 17.2. Hợp nhất offline incident log
+### 17.2. Merging offline incident logs
 
-1. Giữ nguyên bản ghi gốc và metadata.
-2. Ghi người chuyển, thời điểm và nguồn.
-3. Nhập vào incident tool theo timestamp gốc và timezone.
-4. Giữ collection/sync time riêng.
-5. Liên kết quyết định và action với owner.
-6. Xử lý duplicate record bằng reference, không âm thầm xóa.
-7. Xác nhận Scribe/IC đã review.
+1. Preserve original records and metadata intact.
+2. Record who transferred them, when, and from what source.
+3. Import into the incident tool with original timestamps and timezones.
+4. Keep collection/sync times separate.
+5. Link decisions and actions to owners.
+6. Handle duplicate records by referencing, never silently deleting.
+7. Confirm Scribe/IC review.
 
-### 17.3. Cập nhật tài liệu sau incident
+### 17.3. Updating documentation after the incident
 
-- Ghi feedback và bước không hoạt động.
-- Tạo change request cho canonical runbook.
-- Không sửa trực tiếp offline pack như nguồn chính.
-- Review security/access issue phát hiện trong incident.
-- Build release mới và phân phối lại.
-- Thu hồi bản cũ theo quy trình.
-- Lên lịch drill lại nếu control thay đổi đáng kể.
+- Record feedback and broken steps.
+- Create change requests for canonical runbooks.
+- Do not edit offline packs directly as the primary source.
+- Review security/access issues discovered during the incident.
+- Build a new release and redistribute.
+- Revoke old copies per procedure.
+- Schedule a re-drill if controls changed significantly.
 
-### 17.4. Lessons learned về chính khả năng truy cập
+### 17.4. Lessons learned on accessibility itself
 
-Post-incident review nên hỏi:
-- Responder có tìm được tài liệu đúng không?
-- Tài liệu có thể mở khi SSO/network lỗi?
-- Version có rõ và đáng tin?
-- Kênh liên lạc dự phòng có hoạt động?
-- Break-glass có đủ nhanh và có audit?
-- Có lộ thông tin nhạy cảm không?
-- Bước nào cần thiết nhưng bị phụ thuộc vào hệ thống đã lỗi?
+Post-incident reviews should ask:
+- Did responders find the right documents?
+- Were documents openable during SSO/network failures?
+- Were versions clear and trustworthy?
+- Did backup communication channels work?
+- Was break-glass fast enough and audited?
+- Was any sensitive information exposed?
+- Which necessary steps still depended on the failed systems?
 
-## 18. Các chỉ số readiness
+## 18. Readiness metrics
 
-| Metric | Cách hiểu |
+| Metric | Meaning |
 |---|---|
-| Critical runbook offline coverage | Tỷ lệ runbook critical có bản sao độc lập đã kiểm thử |
-| Pack freshness | Tỷ lệ thiết bị/mirror đang ở version còn hiệu lực |
-| Integrity verification success | Tỷ lệ pack verify thành công trong drill |
-| Retrieval time | Thời gian tìm và mở đúng runbook |
-| OOB contact success | Tỷ lệ liên hệ được IC/owner qua kênh thay thế |
-| Break-glass audit completeness | Tỷ lệ emergency access có request, approver, expiry và review |
-| Stale document rate | Tỷ lệ tài liệu quá review date hoặc bị thu hồi nhưng còn phân phối |
-| Drill pass rate | Tỷ lệ drill đạt tiêu chí truy cập và thực thi an toàn |
-| Offline handoff completeness | Tỷ lệ log offline được nhập và đối soát đầy đủ |
+| Critical runbook offline coverage | Ratio of critical runbooks with tested independent copies |
+| Pack freshness | Ratio of devices/mirrors on valid versions |
+| Integrity verification success | Ratio of packs verified successfully in drills |
+| Retrieval time | Time to find and open the right runbook |
+| OOB contact success | Ratio of successful contacts to IC/owners via alternate channels |
+| Break-glass audit completeness | Ratio of emergency accesses with request, approver, expiry, and review |
+| Stale document rate | Ratio of documents past review date or revoked yet still distributed |
+| Drill pass rate | Ratio of drills meeting access and safe execution criteria |
+| Offline handoff completeness | Ratio of offline logs imported and reconciled completely |
 
-Không dùng coverage đơn lẻ để tuyên bố sẵn sàng. Một pack có mặt nhưng không verify, không tìm thấy hoặc quá cũ vẫn là một gap.
+Do not rely on coverage alone to claim readiness. A pack that exists yet fails verification, cannot be found, or is outdated remains a gap.
 
-### 18.1. Đặt target có ý nghĩa
+### 18.1. Setting meaningful targets
 
-Ví dụ target nội bộ có thể gồm:
-- Tất cả Tier 0 runbooks có ít nhất một đường truy cập độc lập đã được drill.
-- Người trực tìm quick card trong thời gian mục tiêu đã thống nhất.
-- 100% release pack có manifest và metadata freshness.
-- Mọi break-glass access được audit và review sau sử dụng.
-- Không có secret trong pack theo kiểm tra tự động và review.
+Internal targets might include:
+- All Tier 0 runbooks have at least one drilled independent access path.
+- Responders locate quick cards within an agreed target time.
+- 100% of pack releases include manifests and freshness metadata.
+- Every break-glass access is audited and reviewed post-use.
+- Zero secrets in packs per automated scans and reviews.
 
-Target phải phù hợp criticality và được service/security owners chấp thuận.
+Targets must fit criticality and be approved by service/security owners.
 
-## 19. Tình huống end-to-end: SSO và wiki cùng không truy cập được
+## 19. End-to-end scenario: both SSO and wiki are unreachable
 
-### 19.1. 09:02 — Identity provider suy giảm
+### 19.1. 09:02 — Identity provider degrades
 
-Responder không đăng nhập được wiki, chat và cloud console. Monitoring cho thấy IdP latency tăng, nhiều user bị MFA timeout.
+Responders cannot log into wiki, chat, or cloud console. Monitoring shows IdP latency spiking and widespread MFA timeouts.
 
-Những việc cần làm:
-- Dùng emergency pack đã sync trên thiết bị được quản lý.
-- Xác minh Pack ID, version và integrity.
-- Dùng phone tree/voice bridge đã được kiểm tra để gọi IC.
-- Ghi nhận thời điểm và scope của lỗi identity.
-- Không chia sẻ password/recovery code qua chat hoặc SMS.
+Actions needed:
+- Use the synced emergency pack on managed devices.
+- Verify Pack ID, version, and integrity.
+- Use the tested phone tree/voice bridge to call the IC.
+- Record timestamp and scope of the identity failure.
+- Do not share passwords/recovery codes over chat or SMS.
 
-### 19.2. 09:08 — Network nội bộ cũng chập chờn
+### 19.2. 09:08 — Internal network also flaps
 
-DNS nội bộ không resolve wiki mirror nằm cùng network. Responder chuyển sang bản offline đã mã hóa, xác minh manifest từ nguồn tin cậy đã được chuẩn bị trước và mở identity-outage quick card.
+Internal DNS fails to resolve the wiki mirror hosted on the same network. Responders switch to the encrypted offline copy, verify the manifest against the pre-staged trusted source, and open the `identity-outage` quick card.
 
-IC phân công:
-- Identity workstream kiểm tra IdP/federation.
-- Network workstream đánh giá DNS/VPN.
-- Security workstream kiểm soát break-glass access.
-- Scribe ghi quyết định vào offline incident log.
-- Communications lead dùng voice bridge và kênh status đã phê duyệt.
+The IC assigns:
+- Identity workstream checks IdP/federation.
+- Network workstream assesses DNS/VPN.
+- Security workstream controls break-glass access.
+- Scribe logs decisions in the offline incident log.
+- Communications lead uses the voice bridge and approved status channel.
 
-### 19.3. 09:15 — Cần khôi phục dịch vụ trọng yếu
+### 19.3. 09:15 — Critical service recovery needed
 
-Runbook offline chỉ rõ các bước quan sát, authority và điều kiện failover. Đội xác minh service owner và approval qua kênh OOB. Các thay đổi có scope, owner, stop condition và verification. Không dùng endpoint cũ trong bản in khi chưa xác nhận.
+Offline runbooks specify observation steps, authority, and failover conditions. The team verifies service owners and approvals via OOB channels. Changes include scope, owner, stop conditions, and verification. Do not use old endpoints in printed copies without verification.
 
-### 19.4. 09:40 — Hệ thống chính phục hồi
+### 19.4. 09:40 — Primary systems recover
 
-Trước khi sync:
-- Xác nhận IdP và network ổn định.
-- Xác minh thiết bị và account không bị compromise.
-- Giữ nguyên offline log và timestamps.
-- Nhập decision/action records vào incident tool.
-- Đối chiếu duplicate entries.
-- Ghi feedback về mirror, pack freshness và OOB channel.
+Before syncing:
+- Confirm IdP and network are stable.
+- Verify devices and accounts are uncompromised.
+- Preserve original offline logs and timestamps.
+- Import decision/action records into the incident tool.
+- Reconcile duplicate entries.
+- Log feedback on mirrors, pack freshness, and OOB channels.
 
-### 19.5. Sau incident
+### 19.5. Post-incident
 
-Review xác định wiki phụ thuộc IdP và DNS cùng failure domain. Action có thể gồm static mirror ở domain độc lập, thiết bị offline được quản lý, phone tree đã verify và drill định kỳ. Mỗi action cần owner, acceptance test và effectiveness test.
+Review identifies the wiki depended on IdP and DNS in the same failure domain. Actions may include a static mirror in an independent domain, managed offline devices, verified phone trees, and periodic drills. Each action needs an owner, acceptance test, and effectiveness test.
 
-## 20. Mẫu metadata và manifest của emergency pack
+## 20. Emergency pack metadata and manifest templates
 
-### 20.1. Metadata pack
+### 20.1. Pack metadata
 
 ~~~yaml
 emergency_pack:
@@ -946,9 +947,9 @@ emergency_pack:
     - managed-offline-device
 ~~~
 
-Đây là ví dụ dữ liệu giả. Không dùng tên người, endpoint, contact hoặc reference nội bộ thật trong tài liệu mẫu được phân phối rộng.
+This is synthetic example data. Do not put real names, endpoints, contacts, or internal references in broadly distributed sample docs.
 
-### 20.2. Metadata tài liệu
+### 20.2. Document metadata
 
 ~~~yaml
 document:
@@ -995,9 +996,9 @@ Imported to incident system at:
 Reviewed by:
 ~~~
 
-Không ghi secret, token hoặc raw customer data vào log offline. Dùng reference và secure storage theo policy.
+Do not record secrets, tokens, or raw customer data in offline logs. Use references and secure storage per policy.
 
-## 21. Runbook: chuẩn bị và vận hành emergency documentation pack
+## 21. Runbook: preparing and operating an emergency documentation pack
 
 ~~~text
 RUNBOOK — Keep critical runbooks accessible during primary system outage
@@ -1056,455 +1057,455 @@ PURPOSE
    - Track readiness gaps to closure.
 ~~~
 
-Runbook này là khung hướng dẫn. Thực hiện theo policy security, identity, continuity và quyền hạn của tổ chức; không tự tạo bypass hoặc đường quản trị ngoài quy trình được phê duyệt.
+This runbook is a guiding framework. Follow the organization's security, identity, continuity, and authority policies; do not create ad-hoc bypasses or management paths outside approved processes.
 
-## 22. Diễn tập tabletop: tài liệu và kênh ứng phó có còn dùng được?
+## 22. Tabletop exercise: are documentation and response channels still usable?
 
-### 22.1. Tám lượt inject
+### 22.1. Eight inject turns
 
-**Lượt 1 — Wiki unavailable:** wiki lỗi nhưng SSO và network còn. Người học tìm static mirror và xác minh version.
+**Turn 1 — Wiki unavailable:** wiki fails while SSO and network remain up. Learners locate the static mirror and verify its version.
 
-**Lượt 2 — SSO unavailable:** IdP lỗi làm responder không đăng nhập được. Người học mở offline pack và gọi IC qua OOB.
+**Turn 2 — SSO unavailable:** IdP fails, preventing responder login. Learners open the offline pack and call the IC via OOB.
 
-**Lượt 3 — DNS/VPN unavailable:** mirror nội bộ cũng không resolve. Người học chọn bản offline độc lập và ghi những gì không thể xác minh.
+**Turn 3 — DNS/VPN unavailable:** internal mirror also fails to resolve. Learners select the independent offline copy and document what cannot be verified.
 
-**Lượt 4 — Pack stale:** thiết bị có version quá review date. Người học xác định nội dung nào có thể dùng, nội dung nào cần xác minh qua owner và fallback.
+**Turn 4 — Pack stale:** device holds a version past review date. Learners identify which content is usable, which needs owner verification, and fallback paths.
 
-**Lượt 5 — Manifest mismatch:** checksum không khớp. Người học đánh dấu pack untrusted và chuyển sang release đã xác minh.
+**Turn 5 — Manifest mismatch:** checksum fails to match. Learners mark the pack untrusted and switch to a verified release.
 
-**Lượt 6 — Break-glass request:** người gọi yêu cầu credential qua SMS. Người học xác minh danh tính, authority và dùng quy trình emergency access.
+**Turn 6 — Break-glass request:** a caller requests credentials over SMS. Learners verify identity, authority, and follow the emergency access process.
 
-**Lượt 7 — Primary system restored:** offline notes cần nhập vào incident tool. Người học giữ timestamp gốc, collection time và audit.
+**Turn 7 — Primary system restored:** offline notes must be imported into the incident tool. Learners preserve original timestamps, collection times, and audits.
 
-**Lượt 8 — Lost device:** thiết bị chứa offline pack bị thất lạc. Người học thực hiện báo mất, thu hồi quyền, đánh giá exposure và cập nhật inventory.
+**Turn 8 — Lost device:** a device containing the offline pack goes missing. Learners report the loss, revoke permissions, assess exposure, and update inventory.
 
-### 22.2. Tiêu chí đạt
+### 22.2. Passing criteria
 
-| Năng lực | Bằng chứng |
+| Capability | Evidence |
 |---|---|
-| Discoverability | Tìm đúng pack và quick card trong thời gian mục tiêu |
-| Authenticity | Verify version, manifest và signature theo quy trình |
-| Independence | Đường truy cập không phụ thuộc failure domain đang lỗi |
-| Authorization | Đọc tài liệu và quyền thay đổi được phân tách |
-| Communication | Gọi được IC/owner qua OOB đã kiểm tra |
-| Safety | Không chạy action nguy hiểm từ tài liệu stale/untrusted |
-| Privacy | Không lộ secret/PII qua bản sao hoặc kênh thay thế |
-| Recording | Offline log có timestamp, owner và decision |
-| Recovery | Sync và đối soát log sau khi hệ thống chính phục hồi |
-| Governance | Có owner, expiry, review và action cho gap phát hiện |
+| Discoverability | Locates right pack and quick card within target time |
+| Authenticity | Verifies version, manifest, and signature per procedure |
+| Independence | Access path does not depend on the failing domain |
+| Authorization | Document read access and change permissions separated |
+| Communication | Reaches IC/owner via tested OOB channel |
+| Safety | Does not run dangerous actions from stale/untrusted docs |
+| Privacy | No secrets/PII leaked via copies or backup channels |
+| Recording | Offline log includes timestamp, owner, and decision |
+| Recovery | Syncs and reconciles logs after primary systems recover |
+| Governance | Owner, expiry, review, and actions exist for discovered gaps |
 
 ### 22.3. Debrief
 
-- Người tham gia có biết pack nằm ở đâu trước khi drill không?
-- Có dependency nào khiến bản sao cũng không mở được?
-- Người dùng phân biệt bản stale với bản revoked như thế nào?
-- OOB channel có xác thực và chống giả mạo không?
-- Break-glass có nhanh nhưng vẫn audit được?
-- Tài liệu chứa nội dung nào không nên phân phối offline?
-- Ai sẽ sửa gap và khi nào kiểm tra lại?
+- Did participants know where the pack lived before the drill?
+- Did any dependency still block opening the copy?
+- How did users distinguish stale copies from revoked copies?
+- Was the OOB channel authenticated and spoof-resistant?
+- Was break-glass fast yet still auditable?
+- Did documents contain content that should not be distributed offline?
+- Who will fix gaps and when will they be re-tested?
 
-## 23. Bài tập áp dụng có lời giải
+## 23. Applied exercises with suggested answers
 
-### Bài A — Wiki và SSO cùng down
+### Exercise A — Wiki and SSO both down
 
-Wiki không truy cập được; login cũng lỗi do IdP outage.
+Wiki is unreachable; login also fails due to an IdP outage.
 
-**Câu hỏi:** Người trực tìm runbook ở đâu?
+**Question:** Where does the responder find runbooks?
 
-**Gợi ý:** Dùng emergency pack đã sync trên thiết bị được quản lý hoặc static mirror có identity path độc lập. Xác minh version/integrity và gọi IC qua OOB.
+**Hint:** Use the synced emergency pack on managed devices or a static mirror with an independent identity path. Verify version/integrity and call the IC via OOB.
 
-### Bài B — Mirror cùng failure domain
+### Exercise B — Mirror in the same failure domain
 
-Static mirror nằm cùng cloud account, DNS và IdP với wiki chính.
+Static mirror sits in the same cloud account, DNS, and IdP as the main wiki.
 
-**Câu hỏi:** Mirror có tạo redundancy?
+**Question:** Does the mirror provide redundancy?
 
-**Gợi ý:** Chưa đủ. Vẽ dependency map, xác định shared failure domains và thiết kế mirror/account/network/identity độc lập phù hợp threat model.
+**Hint:** Insufficient. Draw a dependency map, identify shared failure domains, and design an independent mirror/account/network/identity matching the threat model.
 
-### Bài C — File offline không mở được
+### Exercise C — Offline file fails to open
 
-Responder có PDF nhưng thiết bị yêu cầu plugin hoặc font tải từ Internet.
+Responder has a PDF, but the device requires plugins or fonts downloaded from the Internet.
 
-**Câu hỏi:** Cần thay đổi gì?
+**Question:** What needs to change?
 
-**Gợi ý:** Dùng định dạng và reader offline đã được phê duyệt; smoke test khi airplane mode; đưa metadata và quick card vào file tự chứa.
+**Hint:** Use approved offline formats and readers; smoke-test in airplane mode; put metadata and quick cards into self-contained files.
 
-### Bài D — Pack cũ hơn kiến trúc hiện tại
+### Exercise D — Pack older than current architecture
 
-Runbook offline ghi hostname và command đã deprecated.
+Offline runbook lists deprecated hostnames and commands.
 
-**Câu hỏi:** Có tiếp tục làm theo?
+**Question:** Should you proceed following it?
 
-**Gợi ý:** Kiểm tra version, expiry và canonical reference; không dùng bước thay đổi state khi không xác minh được. Dùng fallback đã phê duyệt và gọi owner qua OOB.
+**Hint:** Check version, expiry, and canonical reference; do not run state-changing steps when unverifiable. Use approved fallbacks and call the owner via OOB.
 
-### Bài E — Checksum mismatch
+### Exercise E — Checksum mismatch
 
-Manifest không khớp file được tải.
+Manifest does not match the downloaded file.
 
-**Câu hỏi:** Có thể dùng file nếu nội dung trông đúng?
+**Question:** Can you use the file if the content looks right?
 
-**Gợi ý:** Không tin file chưa verify. Đánh dấu untrusted, chuyển sang release đã xác minh và báo pack maintainer.
+**Hint:** Never trust unverified files. Mark untrusted, switch to a verified release, and notify the pack maintainer.
 
-### Bài F — Break-glass qua SMS
+### Exercise F — Break-glass via SMS
 
-Một người tự xưng là manager yêu cầu responder gửi recovery code qua SMS.
+Someone claiming to be a manager asks the responder to send a recovery code via SMS.
 
-**Câu hỏi:** Làm gì?
+**Question:** What should you do?
 
-**Gợi ý:** Không gửi credential. Xác minh danh tính qua kênh/authority độc lập và làm theo break-glass workflow đã phê duyệt.
+**Hint:** Do not send credentials. Verify identity via an independent channel/authority and follow the approved break-glass workflow.
 
-### Bài G — Bản in có số điện thoại cá nhân
+### Exercise G — Printed copy with personal phone numbers
 
-Emergency pack in rộng có contact details của nhiều nhân viên.
+Broadly printed emergency pack includes personal contact details of many staff.
 
-**Câu hỏi:** Rủi ro và cách sửa?
+**Question:** Risks and fixes?
 
-**Gợi ý:** Giảm dữ liệu cá nhân, phân tầng contact directory, giới hạn nơi lưu, có owner/review/expiry và quy trình tiêu hủy bản cũ.
+**Hint:** Minimize personal data, tier contact directories, restrict storage locations, add owner/review/expiry, and enforce destruction procedures for old copies.
 
-### Bài H — Thiết bị cá nhân chứa pack
+### Exercise H — Personal device holding pack
 
-Responder tự tải bản confidential vào personal cloud để tiện dùng.
+Responder uploads a confidential copy to personal cloud storage for convenience.
 
-**Câu hỏi:** Có phù hợp?
+**Question:** Is this appropriate?
 
-**Gợi ý:** Không nếu chưa được policy cho phép. Dùng managed device/distribution channel, xử lý bản sao theo security process và đánh giá exposure.
+**Hint:** No, unless permitted by policy. Use managed devices/distribution channels, handle copies per security process, and assess exposure.
 
-### Bài I — KMS cùng region bị lỗi
+### Exercise I — KMS in failing region
 
-File đã mã hóa nhưng key retrieval phụ thuộc KMS trong region đang outage.
+Encrypted file relies on key retrieval from a KMS in the region experiencing an outage.
 
-**Câu hỏi:** Bản sao có thể dùng?
+**Question:** Can the copy be used?
 
-**Gợi ý:** Có thể không. Thiết kế key recovery/custody độc lập theo policy, thử nghiệm trước; không đặt key cạnh ciphertext hoặc tạo bypass tự phát.
+**Hint:** Possibly not. Design independent key recovery/custody per policy and test beforehand; do not put keys beside ciphertext or invent ad-hoc bypasses.
 
-### Bài J — Không liên hệ được IC
+### Exercise J — Unable to contact IC
 
-Chat và email đều lỗi; phone tree có số cũ.
+Both chat and email are down; phone tree has outdated numbers.
 
-**Câu hỏi:** Cần action nào?
+**Question:** What actions are needed?
 
-**Gợi ý:** Cập nhật roster có owner, fallback contact và verification cadence; drill voice bridge; theo dõi contact success và expiry.
+**Hint:** Update roster with owners, fallback contacts, and verification cadence; drill the voice bridge; track contact success and expiry.
 
-### Bài K — Incident tool không hoạt động
+### Exercise K — Incident tool unavailable
 
-Scribe ghi quyết định trên giấy nhưng không có timezone.
+Scribe writes decisions on paper without timezones.
 
-**Câu hỏi:** Làm sao hợp nhất sau incident?
+**Question:** How to merge post-incident?
 
-**Gợi ý:** Giữ bản gốc, bổ sung timezone/uncertainty từ nguồn có thể xác minh, ghi collection time riêng, nhập và review với IC.
+**Hint:** Preserve original notes, add timezone/uncertainty from verifiable sources, record collection time separately, import, and review with the IC.
 
-### Bài L — Sync dở dang
+### Exercise L — Partial sync
 
-Một số file mới, một số file cũ trên thiết bị.
+Some files are new, others old on the device.
 
-**Câu hỏi:** Dùng pack này?
+**Question:** Should this pack be used?
 
-**Gợi ý:** Không coi tập file hỗn hợp là release hợp lệ. Dùng versioned/atomic publish, verify manifest và giữ bản release hoàn chỉnh trước đó.
+**Hint:** Do not treat a mixed file set as a valid release. Use versioned/atomic publishing, verify manifests, and keep the prior complete release.
 
-### Bài M — Runbook bị thu hồi nhưng thiết bị offline
+### Exercise M — Runbook revoked while device offline
 
-Một command nguy hiểm vừa bị revoke; thiết bị responder chưa sync.
+A dangerous command was just revoked; the responder's device has not synced yet.
 
-**Câu hỏi:** Làm sao giảm rủi ro?
+**Question:** How to reduce risk?
 
-**Gợi ý:** Có expiry/stale warning, revoke notification qua kênh khác, owner/contact verification trước high-risk action và periodic sync. Không chạy command chỉ dựa trên bản cũ.
+**Hint:** Include expiry/stale warnings, revocation notices via alternate channels, owner/contact verification before high-risk actions, and periodic syncing. Never run commands based solely on old copies.
 
-### Bài N — OOB dùng chung carrier
+### Exercise N — OOB shares the same carrier
 
-Mạng công ty lỗi và OOB voice bridge cũng phụ thuộc carrier bị outage.
+Corporate network fails and the OOB voice bridge also relies on the affected carrier.
 
-**Câu hỏi:** Có độc lập không?
+**Question:** Is it independent?
 
-**Gợi ý:** Chưa đủ. Threat model cần thêm phương án thứ hai với failure domain khác, được phê duyệt và drill.
+**Hint:** Not enough. Threat model needs a second option in a different failure domain, approved and drilled.
 
-### Bài O — Người đọc có quyền admin
+### Exercise O — Readers given admin permissions
 
-Tất cả người cần đọc emergency pack đều được cấp admin để truy cập nhanh.
+Everyone needing to read the emergency pack is granted admin rights for fast access.
 
-**Câu hỏi:** Cải thiện?
+**Question:** How to improve?
 
-**Gợi ý:** Tách quyền đọc tài liệu, diagnostic và quyền thay đổi. Dùng least privilege, break-glass scoped access, expiry và audit.
+**Hint:** Separate doc reading, diagnostics, and change permissions. Use least privilege, scoped break-glass access, expiry, and audit.
 
-### Bài P — Bản offline chứa token
+### Exercise P — Offline copy contains a token
 
-Một token production bị đưa vào quick card để responder thao tác nhanh.
+A production token is placed in a quick card for fast responder action.
 
-**Câu hỏi:** Xử lý?
+**Question:** Handling?
 
-**Gợi ý:** Loại bỏ token khỏi pack, xử lý theo security incident process, đánh giá revoke/rotation và thay bằng quy trình lấy credential có kiểm soát.
+**Hint:** Remove the token from the pack, handle per security incident process, evaluate revocation/rotation, and replace with controlled credential retrieval.
 
-### Bài Q — Drill chỉ mở file
+### Exercise Q — Drill only opens the file
 
-Nhóm drill thành công vì mở được PDF nhưng chưa thử gọi IC hoặc xác minh version.
+Drill team marks success because they opened the PDF without testing calling the IC or verifying version.
 
-**Câu hỏi:** Drill đã đủ?
+**Question:** Was the drill sufficient?
 
-**Gợi ý:** Chưa. Mở rộng tiêu chí sang discoverability, authenticity, OOB communication, authorization, safety và offline recording.
+**Hint:** No. Expand criteria to discoverability, authenticity, OOB communication, authorization, safety, and offline recording.
 
-### Bài R — Hệ thống chính phục hồi
+### Exercise R — Primary systems recover
 
-Wiki và incident tool hoạt động lại sau outage; scribe định xóa bản ghi offline.
+Wiki and incident tool come back after outage; the scribe plans to delete offline notes.
 
-**Câu hỏi:** Có nên xóa ngay?
+**Question:** Should they delete them immediately?
 
-**Gợi ý:** Không. Giữ bản gốc theo retention, nhập/đối soát vào hệ thống chính, ghi source/timezone/collection time và chỉ xử lý bản sao theo retention policy.
+**Hint:** No. Retain originals per retention, import/reconcile into primary systems, record source/timezone/collection time, and dispose of copies only per retention policy.
 
-## 24. Sai lầm thường gặp khi thiết kế emergency documentation
+## 24. Common mistakes when designing emergency documentation
 
-| Sai lầm | Vì sao nguy hiểm | Cách làm phù hợp |
+| Mistake | Why dangerous | Proper practice |
 |---|---|---|
-| Chỉ có một bản wiki | Cùng failure domain với hệ thống bị lỗi | Nhiều đường truy cập độc lập theo threat model |
-| Mirror vẫn dùng cùng SSO/DNS | Identity/network outage làm mirror vô dụng | Kiểm tra dependency và failure domain |
-| Offline file không có version | Không biết tài liệu còn phù hợp | Pack ID, revision, last review và expiry |
-| Hash đặt cạnh file không được bảo vệ | Cả file và hash có thể bị thay | Manifest lấy từ nguồn tin cậy, signature verify |
-| Đưa secret vào PDF | Tạo bản credential khó thu hồi | Dùng approved vault/break-glass workflow |
-| Dùng personal cloud/USB | Khó quản lý access, malware và retention | Managed device/media theo policy |
-| Bản in không có expiry | Hướng dẫn cũ tiếp tục được sử dụng | Version, owner, review date và thu hồi |
-| Sync trực tiếp từng file | Tạo pack nửa cũ nửa mới | Versioned/atomic release |
-| Chỉ test khi có incident | Phát hiện gap quá muộn | Retrieval, OOB và recovery drills định kỳ |
-| Không có contact fallback | Không điều phối được khi chat down | Phone tree/voice bridge có owner và test |
-| Break-glass là tài khoản dùng chung | Không xác định được người dùng và hành động | Named identity, scoped permission, expiry, audit |
-| Không kiểm tra stale/revoked pack | Command cũ có thể gây outage thứ cấp | Expiry, revocation notice và verify trước high-risk action |
-| Chỉ đo số lượng bản sao | Không chứng minh bản sao mở được | Đo retrieval, integrity, freshness và drill pass |
-| Xóa offline notes sau sync | Mất provenance và audit | Giữ source theo retention và đối soát |
+| Single copy in wiki | Shares failure domain with failing system | Multiple independent access paths per threat model |
+| Mirror still uses same SSO/DNS | Identity/network outage makes mirror useless | Check dependencies and failure domains |
+| Offline files lack versions | Unclear if documentation is still valid | Pack ID, revision, last review, and expiry |
+| Hash stored unprotected beside file | Both file and hash can be swapped | Manifest from trusted source, signature verification |
+| Putting secrets in PDFs | Creates hard-to-revoke credential copies | Use approved vault/break-glass workflows |
+| Using personal cloud/USB | Hard to control access, malware, and retention | Managed devices/media per policy |
+| Printed copies without expiry | Outdated guidance continues being used | Version, owner, review date, and recall |
+| Syncing individual files in place | Creates half-old/half-new packs | Versioned/atomic releases |
+| Testing only during real incidents | Gaps discovered too late | Periodic retrieval, OOB, and recovery drills |
+| No contact fallbacks | Cannot coordinate when chat is down | Phone tree/voice bridge with owner and tests |
+| Break-glass is a shared account | Cannot attribute user and actions | Named identity, scoped permissions, expiry, audit |
+| Not checking for stale/revoked packs | Old commands can trigger secondary outages | Expiry, revocation notices, verify before high-risk actions |
+| Measuring copy count only | Does not prove copies open | Measure retrieval, integrity, freshness, and drill passes |
+| Deleting offline notes post-sync | Loses provenance and audit | Retain sources per retention and reconcile |
 
-## 25. Checklist: emergency pack đã thực sự sẵn sàng?
+## 25. Checklist: is the emergency pack truly ready?
 
-### 25.1. Nội dung và dependency
+### 25.1. Content and dependencies
 
-- [ ] Tier 0/Tier 1 services và emergency procedures đã được xác định.
-- [ ] Wiki, IdP, DNS, VPN, storage, KMS và communications dependencies đã được map.
-- [ ] Shared failure domains và single points of failure đã được xử lý.
-- [ ] START-HERE, quick cards, contacts, safety và recovery procedures có đủ.
-- [ ] Runbook ghi trigger, scope, prerequisites, stop condition và verification.
-- [ ] Nội dung nhạy cảm được phân loại và tối thiểu hóa.
-- [ ] Không có secret, token, private key hoặc unnecessary customer data.
+- [ ] Tier 0/Tier 1 services and emergency procedures identified.
+- [ ] Wiki, IdP, DNS, VPN, storage, KMS, and communications dependencies mapped.
+- [ ] Shared failure domains and single points of failure addressed.
+- [ ] START-HERE, quick cards, contacts, safety, and recovery procedures complete.
+- [ ] Runbooks document triggers, scope, prerequisites, stop conditions, and verification.
+- [ ] Sensitive content classified and minimized.
+- [ ] Zero secrets, tokens, private keys, or unnecessary customer data.
 
-### 25.2. Phân phối và integrity
+### 25.2. Distribution and integrity
 
-- [ ] Có ít nhất một đường truy cập độc lập đã được kiểm thử.
-- [ ] Mirror/offline device/media thuộc distribution channel được phê duyệt.
-- [ ] Pack ID, version, owner, last review và expiry rõ.
-- [ ] Manifest/checksum/signature có thể verify theo quy trình.
-- [ ] Reader và file mở được khi offline.
-- [ ] Sync là atomic/versioned; không tạo pack hỗn hợp.
-- [ ] Bản cũ có cơ chế cảnh báo và thu hồi.
+- [ ] At least one independent access path tested.
+- [ ] Mirrors/offline devices/media belong to approved distribution channels.
+- [ ] Pack ID, version, owner, last review, and expiry clear.
+- [ ] Manifest/checksum/signature verifiable per procedure.
+- [ ] Readers and files open offline.
+- [ ] Sync is atomic/versioned; no mixed packs created.
+- [ ] Mechanisms exist to warn on and revoke old copies.
 
-### 25.3. Access và communication
+### 25.3. Access and communications
 
-- [ ] Read access tách khỏi admin/change access.
-- [ ] Break-glass có trigger, scope, approval, expiry và audit.
-- [ ] Không có credential tĩnh trong pack.
-- [ ] Thiết bị được quản lý và mã hóa.
-- [ ] OOB contact/voice bridge/phone tree đã được kiểm tra.
-- [ ] Kênh thay thế có cách xác minh tính xác thực.
-- [ ] Có fallback thứ hai khi OOB chính không hoạt động.
+- [ ] Read access separated from admin/change access.
+- [ ] Break-glass includes triggers, scope, approval, expiry, and audit.
+- [ ] No static credentials inside packs.
+- [ ] Devices managed and encrypted.
+- [ ] OOB contacts/voice bridge/phone tree tested.
+- [ ] Alternate channels have authenticity verification methods.
+- [ ] Secondary fallback exists if primary OOB fails.
 
-### 25.4. Drill và governance
+### 25.4. Drills and governance
 
-- [ ] Người trực biết tìm pack mà không cần mở wiki/chat.
-- [ ] Drill kiểm tra authenticity, freshness và OOB communication.
-- [ ] Offline incident log đã được thực hành.
-- [ ] Recovery sync và audit reconciliation đã được kiểm thử.
-- [ ] Mỗi tài liệu có owner và review cadence.
-- [ ] Stale/revoked content có quy trình xử lý.
-- [ ] Readiness metrics có target và owner.
-- [ ] Gap phát hiện trong drill có action, priority và due date.
+- [ ] Responders know how to find the pack without opening wiki/chat.
+- [ ] Drills test authenticity, freshness, and OOB communications.
+- [ ] Offline incident logs have been practiced.
+- [ ] Recovery sync and audit reconciliation tested.
+- [ ] Every document has an owner and review cadence.
+- [ ] Procedures exist for handling stale/revoked content.
+- [ ] Readiness metrics have targets and owners.
+- [ ] Gaps found in drills have actions, priorities, and due dates.
 
-Năm câu hỏi nhanh:
+Five quick questions:
 
-> **Nếu wiki, SSO và DNS nội bộ cùng lỗi, responder mở tài liệu ở đâu?**
-> **Làm sao biết bản offline là bản đúng, chưa bị sửa và chưa hết hạn?**
-> **Ai có thể đọc tài liệu và ai có quyền thực hiện thay đổi khẩn cấp?**
-> **Nếu chat/email lỗi, IC và service owner được liên hệ bằng cách nào?**
-> **Khi hệ thống chính phục hồi, offline notes và các bản sao được đối soát ra sao?**
+> **If wiki, SSO, and internal DNS all fail, where do responders open documentation?**
+> **How do we know the offline copy is the right version, untampered, and unexpired?**
+> **Who may read the documentation and who holds authority to make emergency changes?**
+> **If chat/email fail, how are the IC and service owners contacted?**
+> **When primary systems recover, how are offline notes and copies reconciled?**
 
-## 26. Kết luận thực hành
+## 26. Practical conclusion
 
-Khả năng phục hồi không chỉ là sao lưu dữ liệu và dịch vụ. Đội vận hành còn phải truy cập được hướng dẫn đáng tin cậy khi những công cụ thường dùng để tìm tài liệu, xác thực, liên lạc hoặc điều khiển hệ thống không sẵn sàng.
+Resilience is not just backing up data and services. Operations teams must also reach trustworthy guidance when the usual tools for finding documentation, authenticating, communicating, or controlling systems are unavailable.
 
-Hãy bắt đầu bằng dependency map và failure-domain analysis. Xác định bộ tài liệu tối thiểu cho ứng phó, phát hành thành emergency pack có version, owner, expiry và integrity verification. Phân phối qua mirror hoặc thiết bị ngoại tuyến được quản lý, thiết kế break-glass và OOB theo policy, đồng thời tách quyền đọc khỏi quyền thay đổi. Sau đó diễn tập việc tìm tài liệu, xác minh, liên hệ, ghi nhận offline và đồng bộ khi recovery.
+Start with a dependency map and failure-domain analysis. Define the minimal response document set, package it into an emergency pack with versions, owners, expiry, and integrity verification. Distribute via mirrors or managed offline devices, design break-glass and OOB per policy, and separate read permissions from change permissions. Then drill locating documentation, verifying it, contacting responders, logging offline, and syncing on recovery.
 
-Một bản sao ngoại tuyến chỉ tạo ra giá trị khi người trực tìm được, mở được, xác minh được và hiểu rõ giới hạn của nó. Bản sao phải đủ mới để dùng, đủ độc lập để sống sót qua failure domain và đủ an toàn để không trở thành nguồn rò rỉ hoặc hướng dẫn sai.
+An offline copy creates value only when responders can find it, open it, verify it, and understand its limits. Copies must be fresh enough to use, independent enough to survive the failure domain, and secure enough not to become a leak or source of wrong guidance.
 
-**Hãy kiểm thử khả năng truy cập runbook trước khi incident xảy ra; đừng để chính tài liệu khôi phục biến mất cùng hệ thống cần được khôi phục.**
-# Giữ tài liệu dùng được khi hệ thống chính hoặc mạng nội bộ gặp lỗi
+**Test runbook accessibility before an incident strikes; do not let recovery documentation disappear with the very system that needs recovering.**
+# Keeping Documentation Accessible When Primary Systems or Internal Networks Fail
 
-Một incident nghiêm trọng có thể đồng thời làm hỏng chính những công cụ mà đội ứng phó thường dùng. Wiki runbook nằm sau SSO không truy cập được; chat nội bộ không gửi tin; VPN hoặc DNS nội bộ gặp sự cố; hệ thống quản lý mật khẩu và ticket cũng chậm hoặc không hoạt động. Người trực vẫn cần biết số điện thoại escalation, cách mở cầu incident, điều kiện failover, lệnh kiểm tra an toàn, quy trình bảo vệ dữ liệu và cách xác nhận khôi phục.
+A major incident can simultaneously knock out the very tools the response team relies on. Runbook wikis behind SSO become unreachable; internal chat stops delivering messages; VPN or internal DNS fails; password managers and ticketing systems also slow down or stop working. Responders still need to know escalation phone numbers, how to open an incident bridge, failover conditions, safe verification commands, data protection procedures, and how to confirm recovery.
 
-Đây là một failure mode có tính vòng lặp: công cụ vận hành bị ảnh hưởng, trong khi tài liệu và kênh cần để khôi phục công cụ cũng phụ thuộc vào chúng. Một runbook chỉ tồn tại trong wiki nội bộ có thể trở nên vô dụng đúng lúc cần nhất. Một bản PDF tải về nhưng đã cũ, chứa secret hoặc nằm trên laptop không thể mở khi SSO ngừng hoạt động cũng chưa phải giải pháp đáng tin cậy.
+This is a circular failure mode: operational tooling is affected, while the documentation and channels needed to restore tooling also depend on it. A runbook living only in an internal wiki can become useless at the exact moment it is needed most. A downloaded PDF that is outdated, contains secrets, or sits on a laptop that cannot unlock when SSO goes down is also not a reliable solution.
 
-**Khả năng truy cập tài liệu khi khẩn cấp** là năng lực tìm, xác thực và sử dụng đúng hướng dẫn vận hành trong điều kiện một phần hệ thống, identity provider, mạng hoặc công cụ cộng tác không sẵn sàng. Năng lực này cần được thiết kế như một phần của incident readiness: nội dung tối thiểu, bản sao độc lập, quyền truy cập dự phòng, kênh liên lạc thay thế, version/freshness, bảo mật và diễn tập.
+**Emergency documentation accessibility** is the capability to locate, authenticate, and use accurate operational guidance when parts of systems, identity providers, networks, or collaboration tools are unavailable. This capability must be designed as part of incident readiness: minimal core content, independent copies, backup access permissions, alternate communication channels, versioning/freshness, security, and drills.
 
-Bài **“Giữ tài liệu dùng được khi hệ thống chính hoặc mạng nội bộ gặp lỗi”** thuộc chương **Runbook và playbook**, module **DEVOPS_INCIDENT_MANAGEMENT**. Bài hướng dẫn nhận diện dependency ẩn của tài liệu, thiết kế bộ runbook ngoại tuyến và out-of-band, phân phối bản sao có kiểm soát, bảo đảm tính toàn vẹn và độ mới, truy cập khẩn cấp khi SSO/mạng lỗi, truyền thông thay thế, quản trị thay đổi, phục hồi và kiểm thử định kỳ.
+The lesson **“Keeping Documentation Accessible When Primary Systems or Internal Networks Fail”** belongs to the **Runbooks and playbooks** chapter, **DEVOPS_INCIDENT_MANAGEMENT** module. It guides identifying hidden documentation dependencies, designing offline and out-of-band runbook packs, distributing copies in a controlled manner, ensuring integrity and freshness, emergency access during SSO/network failures, alternate communications, change governance, recovery, and periodic testing.
 
-> **Nguyên tắc:** Runbook khẩn cấp phải được truy cập qua ít nhất một đường độc lập với failure domain mà nó hướng dẫn xử lý; bản sao phải có thể xác minh nguồn gốc, phiên bản và độ mới; quyền truy cập phải đủ để hành động nhưng vẫn được kiểm soát và audit.
+> **Principle:** Emergency runbooks must be accessible via at least one path independent of the failure domain they guide recovering; copies must allow verifying origin, version, and freshness; access permissions must suffice for action while remaining controlled and audited.
 
-Các kiến trúc, thời hạn, công cụ và vai trò trong bài là ví dụ. Hãy dùng chính sách security, identity, records retention, business continuity và quy trình break-glass đã được tổ chức phê duyệt. Không đưa secret, private key, token hay thông tin xác thực trực tiếp vào bản runbook ngoại tuyến.
+Architectures, timeframes, tools, and roles in this lesson are examples. Follow your organization's approved security, identity, records retention, business continuity, and break-glass policies. Never place secrets, private keys, tokens, or credentials directly inside offline runbook copies.
 
-## 1. Kết quả học tập
+## 1. Learning outcomes
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích vì sao runbook có thể mất khả năng truy cập cùng hệ thống cần được khôi phục.
-2. Lập dependency map cho wiki, identity, DNS, network, storage, chat và tooling.
-3. Xác định bộ tài liệu tối thiểu cần có trong tình huống mất mạng hoặc control plane.
-4. Chọn mô hình bản sao offline, out-of-band và immutable phù hợp failure domain.
-5. Thiết kế quyền truy cập dự phòng và break-glass có audit, expiry và owner.
-6. Bảo vệ bản sao khỏi sửa đổi trái phép, rò rỉ và sử dụng nhầm phiên bản.
-7. Quản lý freshness, version, sync, expiry và thu hồi tài liệu cũ.
-8. Thiết kế kênh liên lạc thay thế khi chat, email hoặc SSO không sẵn sàng.
-9. Chuẩn bị bản hướng dẫn đủ dùng khi DNS, VPN, identity provider hoặc wiki lỗi.
-10. Tổ chức diễn tập truy cập ngoại tuyến và đo thời gian tìm tài liệu.
-11. Khôi phục đồng bộ và kiểm tra thay đổi sau khi hệ thống chính hoạt động lại.
-12. Duy trì ownership, review cadence và evidence cho khả năng sẵn sàng.
+1. Explain why runbooks can lose availability alongside the systems they are meant to recover.
+2. Build a dependency map for wikis, identity, DNS, networks, storage, chat, and tooling.
+3. Identify the minimal document set needed during network or control plane outages.
+4. Choose offline, out-of-band, and immutable copy models matching the failure domain.
+5. Design backup access permissions and break-glass with audits, expiry, and owners.
+6. Protect copies from unauthorized modification, leakage, and using the wrong version.
+7. Manage freshness, versioning, syncing, expiry, and revocation of outdated documents.
+8. Design alternate communication channels when chat, email, or SSO are unavailable.
+9. Prepare usable guidance when DNS, VPN, identity providers, or wikis fail.
+10. Organize offline access drills and measure document retrieval times.
+11. Restore synchronization and inspect changes after primary systems recover.
+12. Maintain ownership, review cadence, and readiness evidence.
 
-## 2. Tại sao tài liệu có thể mất cùng failure domain?
+## 2. Why can documentation fail within the same failure domain?
 
-### 2.1. Wiki phụ thuộc vào identity và network
+### 2.1. Wikis depend on identity and network
 
-Một trang wiki có thể phụ thuộc đồng thời vào:
-- DNS nội bộ để tìm hostname.
-- VPN hoặc zero-trust gateway để vào mạng.
-- Identity Provider/SSO và MFA.
-- API gateway hoặc reverse proxy.
-- Database, object storage và search index.
-- CDN/cache hoặc JavaScript bundle.
-- Certificate, secrets và policy service.
+A wiki page can depend simultaneously on:
+- Internal DNS to resolve the hostname.
+- VPN or zero-trust gateway to enter the network.
+- Identity Provider/SSO and MFA.
+- API gateway or reverse proxy.
+- Databases, object storage, and search indexes.
+- CDNs/caches or JavaScript bundles.
+- Certificates, secrets, and policy services.
 
-Nếu một dependency trong chuỗi này lỗi, trang tài liệu có thể không mở được dù nội dung vẫn còn nguyên trong storage.
+If any dependency in this chain fails, the documentation page may fail to open even though its content sits intact in storage.
 
-### 2.2. Công cụ vận hành có thể cùng chịu một sự cố
+### 2.2. Operational tooling can suffer a shared incident
 
-Ví dụ:
-- Identity provider outage làm mất SSO vào wiki, chat và cloud console.
-- DNS nội bộ lỗi khiến hostname wiki và monitoring không resolve.
-- VPN concentrator quá tải làm responder ở xa không vào được mạng.
-- Ransomware hoặc destructive admin action ảnh hưởng cả production và file share nội bộ.
-- Cloud region outage làm hỏng đồng thời status page nội bộ và document storage.
-- Mất điện tại văn phòng làm máy in, NAS và mạng LAN cùng mất.
+Examples:
+- Identity provider outage cuts off SSO to wiki, chat, and cloud console.
+- Internal DNS failure prevents resolving wiki and monitoring hostnames.
+- Overloaded VPN concentrator blocks remote responders from entering the network.
+- Ransomware or destructive admin action affects both production and internal file shares.
+- Cloud region outage takes down internal status pages and document storage together.
+- Office power loss knocks out printers, NAS, and LAN simultaneously.
 
-### 2.3. Tài liệu không chỉ cần tồn tại; cần tìm và dùng được
+### 2.3. Documentation must not only exist; it must be findable and usable
 
-Khả năng phục hồi tài liệu có nhiều lớp:
-- **Availability:** có bản sao còn truy cập được.
-- **Discoverability:** người trực biết tìm ở đâu.
-- **Authenticity:** xác minh được nguồn và tính toàn vẹn.
-- **Freshness:** biết phiên bản có còn phù hợp không.
-- **Usability:** hướng dẫn đủ rõ và dùng được trong điều kiện hạn chế.
-- **Authorization:** người dùng hợp lệ có quyền cần thiết.
-- **Confidentiality:** nội dung nhạy cảm không bị mở rộng truy cập ngoài ý muốn.
+Documentation resilience has multiple layers:
+- **Availability:** an accessible copy exists.
+- **Discoverability:** responders know where to find it.
+- **Authenticity:** source and integrity can be verified.
+- **Freshness:** knowing whether the version is still valid.
+- **Usability:** instructions are clear enough and usable under constrained conditions.
+- **Authorization:** legitimate users have needed access.
+- **Confidentiality:** sensitive content is not exposed beyond intended access.
 
-Chỉ có file offline mà không có quy trình tìm, xác minh và quyền mở file thì chưa đạt.
+Simply having an offline file without procedures to find, verify, and legitimately open it is not enough.
 
-## 3. Xác định failure domain và dependency
+## 3. Identifying failure domains and dependencies
 
-### 3.1. Lập dependency map
+### 3.1. Building a dependency map
 
-Với mỗi loại tài liệu, ghi:
-- Nơi lưu bản chính.
-- Cách người dùng xác thực.
-- Network path cần thiết.
-- DNS/hostname cần thiết.
-- KMS/key hoặc certificate dependency.
-- Công cụ đọc file và định dạng.
-- Owner cập nhật.
-- Cơ chế backup/replication.
-- Cách truy cập khi dependency chính lỗi.
+For each document type, record:
+- Where the canonical copy lives.
+- How users authenticate.
+- Required network paths.
+- Required DNS/hostnames.
+- KMS/key or certificate dependencies.
+- File reader tools and formats.
+- Update owner.
+- Backup/replication mechanisms.
+- How to access when primary dependencies fail.
 
-### 3.2. Ví dụ dependency matrix
+### 3.2. Example dependency matrix
 
-| Thành phần | Runbook phụ thuộc | Failure mode | Đường thay thế cần xem xét |
+| Component | Runbook dependency | Failure mode | Alternate path to consider |
 |---|---|---|---|
-| Wiki nội bộ | Tài liệu incident, service recovery | App/DB/search outage | Encrypted offline pack hoặc independent static mirror |
-| SSO/IdP | Đăng nhập wiki, cloud và chat | IdP outage hoặc federation issue | Emergency identity path đã phê duyệt |
-| DNS nội bộ | Tìm hostname, service endpoint | Resolver/zone outage | Danh sách endpoint đã xác minh và resolver dự phòng |
-| VPN/zero trust | Truy cập mạng quản trị | Gateway outage | Out-of-band access path có kiểm soát |
-| Chat/email | Bridge và escalation | Messaging outage | Voice bridge, phone tree hoặc alternate comms |
-| Password/secrets vault | Lấy credential | Vault/IdP/KMS outage | Break-glass process, không nhúng secret vào tài liệu |
-| Ticket/incident tool | Incident record và action log | SaaS/region outage | Form ghi nhận tối thiểu offline, sync sau |
-| Object storage | File bản sao | Region/account outage | Independent account/region/media theo threat model |
+| Internal wiki | Incident docs, service recovery | App/DB/search outage | Encrypted offline pack or independent static mirror |
+| SSO/IdP | Login to wiki, cloud, and chat | IdP outage or federation issue | Approved emergency identity path |
+| Internal DNS | Resolve hostnames, service endpoints | Resolver/zone outage | Verified endpoint list and backup resolvers |
+| VPN/zero trust | Access management network | Gateway outage | Controlled out-of-band access path |
+| Chat/email | Bridge and escalation | Messaging outage | Voice bridge, phone tree, or alternate comms |
+| Password/secrets vault | Retrieve credentials | Vault/IdP/KMS outage | Break-glass process, no secrets embedded in docs |
+| Ticket/incident tool | Incident records and action logs | SaaS/region outage | Minimal offline recording form, sync later |
+| Object storage | Copy archives | Region/account outage | Independent account/region/media per threat model |
 
-### 3.3. Tìm single point of failure
+### 3.3. Finding single points of failure
 
-Đặt câu hỏi:
-- Bản sao có nằm cùng tenant, region, account hoặc admin domain với bản chính không?
-- Người có quyền truy cập bản sao có bị khóa bởi cùng IdP không?
-- Kênh liên lạc dự phòng có phụ thuộc cùng network carrier không?
-- Mã hóa bản sao có cần KMS đang nằm trong failure domain không?
-- File có cần ứng dụng chỉ cài trên máy công ty để đọc?
-- Người trực có biết vị trí bản sao nếu wiki và chat cùng down?
+Ask:
+- Does the copy sit in the same tenant, region, account, or admin domain as the primary?
+- Are users authorized to access the copy locked out by the same IdP?
+- Does the backup communication channel rely on the same network carrier?
+- Does decrypting the copy require a KMS sitting inside the failure domain?
+- Does the file require an app only installed on corporate machines to read?
+- Do responders know where copies live if both wiki and chat are down?
 
-### 3.4. Phân loại tình huống cần hỗ trợ
+### 3.4. Categorizing scenarios to support
 
-Không nên tạo một bộ tài liệu duy nhất cho mọi failure. Tách các tình huống:
-- Mất wiki nhưng network và SSO còn hoạt động.
-- Mất SSO nhưng network còn hoạt động.
-- Mất DNS/VPN hoặc mạng nội bộ.
-- Mất cloud region hoặc SaaS chính.
-- Mất điện/văn phòng hoặc thiết bị công ty.
-- Security incident khiến thiết bị hoặc account có thể bị compromise.
-- Mất đồng thời hệ thống chính và một phần hệ thống backup.
+Do not build a single document set for every failure. Separate scenarios:
+- Wiki lost while network and SSO still work.
+- SSO lost while network still works.
+- DNS/VPN or internal network lost.
+- Primary cloud region or SaaS lost.
+- Power/office or corporate devices lost.
+- Security incident where devices or accounts may be compromised.
+- Simultaneous loss of primary systems and part of backups.
 
-Threat model quyết định mức độc lập cần có. Không phải mọi bản sao cần chống lại cùng một kịch bản.
+The threat model determines the required degree of independence. Not every copy needs to survive every scenario.
 
-## 4. Xác định bộ tài liệu tối thiểu cần truy cập
+## 4. Defining the minimal required document set
 
-### 4.1. Thiết kế theo nhiệm vụ ứng phó
+### 4.1. Designing around response tasks
 
-Trong điều kiện khẩn cấp, người trực thường cần:
-- Nhận diện symptom và điều kiện declare.
-- Gọi đúng người và mở kênh phối hợp.
-- Kiểm tra trạng thái an toàn.
-- Thực hiện containment hoặc failover đã được phê duyệt.
-- Bảo vệ dữ liệu và ngăn thao tác gây side effect.
-- Xác minh phục hồi.
-- Cập nhật stakeholder.
-- Handoff và ghi lại sự kiện.
+In emergencies, responders typically need to:
+- Recognize symptoms and declaration conditions.
+- Call the right people and open coordination channels.
+- Check safety state.
+- Execute approved containment or failover.
+- Protect data and prevent side-effect-causing operations.
+- Verify recovery.
+- Update stakeholders.
+- Hand off and record events.
 
-Bộ offline nên ưu tiên hướng dẫn cần thiết để thực hiện các nhiệm vụ này.
+The offline pack should prioritize guidance needed to perform these tasks.
 
-### 4.2. Nội dung tối thiểu của emergency pack
+### 4.2. Minimal contents of an emergency pack
 
-1. Danh mục service trọng yếu, owner và mức criticality.
-2. Tiêu chí severity, declaration và escalation.
-3. Incident Command roles, roster và fallback authority.
-4. Kênh liên lạc out-of-band đã được kiểm tra.
-5. Service map và dependency trọng yếu.
-6. Các runbook containment/recovery quan trọng nhất.
-7. Điều kiện dừng, safety warning và thao tác bị cấm.
-8. Quy trình data protection, reconciliation và backup restore.
-9. Hướng dẫn truy cập khẩn cấp và quy trình break-glass.
-10. Checklist xác nhận phục hồi và stand-down.
-11. Hướng dẫn ghi nhận offline khi ticket/chat không dùng được.
-12. Metadata về version, owner, last review, expiry và cách xác minh integrity.
+1. Critical service catalog, owners, and criticality tiers.
+2. Severity, declaration, and escalation criteria.
+3. Incident Command roles, roster, and fallback authority.
+4. Tested out-of-band communication channels.
+5. Service map and critical dependencies.
+6. Most critical containment/recovery runbooks.
+7. Stop conditions, safety warnings, and prohibited actions.
+8. Data protection, reconciliation, and backup restore procedures.
+9. Emergency access guidance and break-glass procedures.
+10. Recovery verification and stand-down checklists.
+11. Offline recording guide when ticketing/chat are unavailable.
+12. Metadata on version, owner, last review, expiry, and how to verify integrity.
 
-### 4.3. Phân loại theo mức độ ưu tiên
+### 4.3. Prioritization tiers
 
-| Nhóm | Nội dung | Cách phân phối tham khảo |
+| Tier | Content | Reference distribution method |
 |---|---|---|
-| **Tier 0 – Emergency** | Declare, contact, safety, containment, recovery | Offline pack sẵn có, truy cập nhanh, kiểm thử thường xuyên |
-| **Tier 1 – Critical service** | Service-specific runbook, dependency, validation | Encrypted mirror/offline snapshot, cập nhật có kiểm soát |
-| **Tier 2 – Supporting** | Chi tiết troubleshooting, architecture, known issues | Mirror/cache hoặc export định kỳ |
-| **Tier 3 – Reference** | Design docs, historical notes, background | Bản chính và backup theo retention |
+| **Tier 0 – Emergency** | Declare, contacts, safety, containment, recovery | Offline pack readily available, fast access, regularly tested |
+| **Tier 1 – Critical service** | Service-specific runbooks, dependencies, validation | Encrypted mirror/offline snapshot, controlled updates |
+| **Tier 2 – Supporting** | Detailed troubleshooting, architecture, known issues | Periodic mirror/cache or export |
+| **Tier 3 – Reference** | Design docs, historical notes, background | Primary source and backups per retention |
 
-Tier chỉ là gợi ý. Tổ chức cần phân loại theo business impact, recovery time objective và rủi ro của từng service.
+Tiers are suggestions only. Organizations must classify based on business impact, recovery time objectives, and each service's risk.
 
-### 4.4. Đưa cảnh báo an toàn lên đầu
+### 4.4. Put safety warnings upfront
 
-Mỗi emergency procedure cần nêu ngay:
-- Phạm vi và điều kiện áp dụng.
-- Điều kiện tiên quyết.
-- Tác động không thể đảo ngược.
-- Những thao tác tuyệt đối không làm khi chưa xác minh.
-- Quyền phê duyệt cần thiết.
-- Cách dừng và quay lại trạng thái an toàn.
+Every emergency procedure must state immediately:
+- Scope and applicability conditions.
+- Prerequisites.
+- Irreversible impacts.
+- Operations strictly prohibited without verification.
+- Required approval authorities.
+- How to stop and return to a safe state.
 
-Không buộc responder đọc hết phần giải thích dài trước khi thấy cảnh báo có thể ngăn data loss hoặc security exposure.
+Do not force responders to read long explanations before seeing warnings that prevent data loss or security exposure.
 
-## 5. Thiết kế cấu trúc emergency pack
+## 5. Designing emergency pack structure
 
-### 5.1. Bố cục dễ tìm khi áp lực cao
+### 5.1. Easy-to-navigate layout under high pressure
 
 ~~~text
 EMERGENCY-OPS-PACK/
@@ -1539,39 +1540,38 @@ EMERGENCY-OPS-PACK/
     handoff-template.md
 ~~~
 
-Đây là cấu trúc minh họa. Dùng định dạng đơn giản, phổ biến và có thể mở bằng công cụ sẵn có trên thiết bị được phê duyệt. Tránh phụ thuộc vào plugin, font, script hoặc dịch vụ render từ xa.
+This is an illustrative layout. Use simple, universal formats openable with built-in tools on approved devices. Avoid relying on plugins, fonts, scripts, or remote rendering services.
 
-### 5.2. START-HERE phải trả lời trong vài giây
+### 5.2. START-HERE must answer within seconds
 
-- Đây là bộ tài liệu nào?
-- Ai là audience?
-- Phiên bản và ngày tạo?
-- Cách xác minh chữ ký/hash?
-- Tài liệu nào dành cho tình huống hiện tại?
-- Liên hệ Incident Commander bằng kênh nào?
-- Nếu pack cũ hoặc không xác minh được thì làm gì?
-- Nơi báo cáo sau khi hệ thống chính phục hồi?
+- What document pack is this?
+- Who is the audience?
+- Version and build date?
+- How to verify signature/hash?
+- Which document fits the current situation?
+- Which channel contacts the Incident Commander?
+- What to do if the pack is stale or unverifiable?
+- Where to report after primary systems recover?
 
-### 5.3. Tìm kiếm bằng nhiều cách
+### 5.3. Searchable in multiple ways
 
-- Mục lục theo service và symptom.
-- Tên file có service ID và task.
-- Bản PDF/HTML/text đơn giản theo nhu cầu.
-- Index có từ khóa phổ biến: IdP down, DNS, VPN, wiki unavailable.
-- QR hoặc short reference có thể dùng khi offline nếu đã in/đặt tại nơi phù hợp.
+- Table of contents by service and symptom.
+- Filenames containing service ID and task.
+- Simple PDF/HTML/text formats as needed.
+- Index containing common keywords: IdP down, DNS, VPN, wiki unavailable.
+- Offline-usable QR or short reference if printed/placed appropriately.
 
-Không dựa vào một URL nội bộ duy nhất để tìm đường dẫn dự phòng.
+Do not rely on a single internal URL to find backup paths.
 
-### 5.4. Tài liệu ngắn cho thao tác đầu tiên
+### 5.4. Short documents for initial actions
 
-Với service trọng yếu, tạo quick response card 1–2 trang:
-- Trigger và scope.
+For critical services, create a 1–2 page quick response card:
+- Trigger and scope.
 - First safe checks.
-- Ai cần gọi.
-- Điều không được làm.
-- Containment options đã được phê duyệt.
-- Verification và stop condition.
-- Link/reference tới runbook đầy đủ trong cùng emergency pack.
+- Who needs to be called.
+- What not to do.
+- Approved containment options.
+- Verification and stop conditions.
+- Link/reference to the full runbook inside the same emergency pack.
 
-Quick card không thay thế runbook đầy đủ; nó giúp người trực bắt đầu đúng khi thời gian và kết nối hạn chế.
-
+Quick cards do not replace full runbooks; they help responders start properly when time and connectivity are limited.

@@ -1,45 +1,45 @@
-# Ước lượng bộ nhớ theo phiên, execution và số snapshot trong Spring Web Flow
+# Estimating Memory by Session, Execution, and Snapshot Count in Spring Web Flow
 
-## 1. Bài toán vận hành của một flow nhiều bước
+## 1. The Operational Challenge of a Multi-Step Flow
 
-Trong **Spring Web Flow (SWF)**, hành trình đặt hàng, đăng ký, khai báo hồ sơ hoặc đặt lịch thường gồm nhiều `view-state`. Người dùng nhập form, gửi `event`, framework thực hiện `transition`, gọi service rồi tạm dừng để chờ bước tiếp theo. Để có thể tiếp tục đúng bước, Web Flow phải giữ hoặc khôi phục được **flow execution** cùng trạng thái liên quan. Một số cấu hình repository còn lưu các **snapshot** giúp khôi phục những mốc của execution.
+In **Spring Web Flow (SWF)**, journeys such as ordering, registration, profile submission, or scheduling typically consist of multiple `view-state`s. The user fills out a form, sends an `event`, and the framework executes a `transition`, calls a service, and pauses to wait for the next step. To resume at the exact step, Web Flow must preserve or restore the **flow execution** along with its associated state. Some repository configurations also store **snapshots** to restore specific points of an execution.
 
-Nếu 100 người cùng truy cập, tải bộ nhớ có thể rất nhỏ. Nhưng khi có hàng nghìn người dùng, mỗi người mở nhiều tab và mỗi execution giữ nhiều snapshot chứa đối tượng nghiệp vụ lớn, bộ nhớ có thể tăng nhanh ngay cả khi số request/giây không thay đổi nhiều.
+With 100 concurrent users, memory load may be very small. However, when there are thousands of users, each opening multiple tabs and each execution retaining multiple snapshots containing large business objects, memory can grow rapidly even if requests per second do not change much.
 
-Ba câu hỏi quan trọng khi dự trù dung lượng:
+Three key questions for capacity planning:
 
-1. Có bao nhiêu **HTTP session** đồng thời trên mỗi node, và bao nhiêu session thực sự có flow đang chạy?
-2. Mỗi session có trung bình/đỉnh bao nhiêu **flow execution** còn được lưu?
-3. Mỗi execution giữ bao nhiêu **snapshot**, kích thước dữ liệu thực tế của từng snapshot là bao nhiêu?
+1. How many concurrent **HTTP sessions** exist per node, and how many sessions actually have active flows running?
+2. On average and at peak, how many **flow executions** remain stored per session?
+3. How many **snapshots** does each execution retain, and what is the actual data size of each snapshot?
 
-Bài này xây dựng mô hình ước lượng, chỉ ra cách thu thập số đo, cách chọn giới hạn an toàn và những điều cần theo dõi khi vận hành Spring Web Flow. Các con số minh họa là giả định, không phải thông số mặc định của framework.
+This lesson builds an estimation model, shows how to collect measurements, how to choose safe limits, and what to monitor when operating Spring Web Flow. The illustrative numbers are assumptions, not framework defaults.
 
-## 2. Phân biệt session, flow execution và snapshot
+## 2. Distinguishing Session, Flow Execution, and Snapshot
 
-### 2.1. HTTP session
+### 2.1. HTTP Session
 
-**HTTP session** gắn với ngữ cảnh của một trình duyệt/người dùng trong một khoảng thời gian. Ứng dụng có thể lưu dữ liệu đăng nhập, tùy chọn giao diện, giỏ hàng và thuộc tính khác trong session. Với cấu hình repository thông dụng, những execution của Web Flow cũng được lưu hoặc tham chiếu thông qua session.
+An **HTTP session** is tied to the context of a browser/user over a period of time. An application can store login data, UI preferences, shopping carts, and other attributes in the session. With common repository configurations, Web Flow executions are also stored in or referenced through the session.
 
-Một HTTP session có thể:
+An HTTP session may:
 
-- Chưa khởi chạy flow nào.
-- Chạy một flow rồi tạm dừng ở bước nhập thông tin.
-- Có nhiều execution độc lập vì người dùng mở nhiều hành trình hoặc nhiều tab.
-- Vẫn tồn tại sau khi flow đã kết thúc, do timeout của HTTP session khác vòng đời execution.
+- Have not started any flow yet.
+- Be running one flow and paused at an input step.
+- Have multiple independent executions because the user opened multiple journeys or multiple tabs.
+- Still exist after a flow has ended, because the HTTP session timeout differs from the execution lifecycle.
 
-Vì vậy, **số session không đồng nghĩa với số execution**. Không nên giả định mỗi user chỉ có đúng một flow đang chạy.
+Therefore, **session count does not equal execution count**. You should not assume each user has only one active flow running.
 
-### 2.2. Flow execution
+### 2.2. Flow Execution
 
-Một **flow definition** là bản thiết kế state/event/transition. Một **flow execution** là một lần chạy của bản thiết kế ấy, với state hiện tại, execution context và dữ liệu trong các scope như `flowScope`, `viewScope`, `conversationScope`.
+A **flow definition** is the blueprint of states, events, and transitions. A **flow execution** is a running instance of that blueprint, with its current state, execution context, and data in scopes such as `flowScope`, `viewScope`, and `conversationScope`.
 
-Khi người dùng nhập form từng bước, execution có thể giữ một đối tượng form và dữ liệu trung gian. Nếu cho vào `flowScope` cả danh sách hàng nghìn bản ghi, đối tượng Hibernate với quan hệ lớn hoặc nội dung file tải lên, execution có nguy cơ giữ đồ thị đối tượng lớn trong bộ nhớ. Lời gọi **subflow** thường là một phần của hành trình/execution hiện hành; không tự động đếm mỗi subflow như một HTTP session hay một execution độc lập.
+As the user fills out forms step by step, an execution may hold a form object and intermediate data. If you place a list of thousands of records, Hibernate entities with large relationships, or uploaded file contents into `flowScope`, the execution risks holding a large object graph in memory. A **subflow** call is typically part of the current journey/execution; do not automatically count each subflow as an HTTP session or an independent execution.
 
 ### 2.3. Snapshot
 
-**Snapshot** là một biểu diễn trạng thái của execution tại một thời điểm, dùng cho cơ chế khôi phục/resume tương ứng. Tùy phiên bản và implementation của execution repository, dữ liệu snapshot có thể được lưu dưới dạng tuần tự hóa, đối tượng hoặc cấu trúc nội bộ khác; có thể có một hoặc nhiều bản được giữ lại.
+A **snapshot** is a representation of an execution's state at a point in time, used for the corresponding restore/resume mechanism. Depending on the version and execution repository implementation, snapshot data may be stored in serialized form, as object graphs, or in other internal structures; one or more copies may be retained.
 
-Các snapshot có thể giúp xử lý tương tác nhiều bước và một số tình huống Back/Refresh, nhưng **không nên mặc định** repository nào cũng giữ lịch sử đầy đủ hay mọi snapshot đều phục hồi được sau khi session hết hạn.
+Snapshots can help handle multi-step interactions and certain Back/Refresh scenarios, but **you should not assume by default** that every repository retains full history or that every snapshot can be restored after the session expires.
 
 ```mermaid
 flowchart TD
@@ -53,158 +53,158 @@ flowchart TD
     E3 --> S31["Snapshot 1"]
 ```
 
-Trong sơ đồ, A có hai execution; checkout #1 có ba snapshot. Số snapshot được giữ lại **không nhất thiết bằng số lần người dùng bấm Next**: còn phụ thuộc cách repository ghi snapshot, trạng thái có redirect, chính sách retention và tính hợp lệ của các snapshot cũ.
+In the diagram, A has two executions; checkout #1 has three snapshots. The number of retained snapshots **does not necessarily equal the number of times the user clicks Next**: it also depends on how the repository writes snapshots, whether states use redirects, retention policies, and the validity of older snapshots.
 
-| Đơn vị | Đại diện cho | Câu hỏi đo lường |
+| Unit | Represents | Measurement Question |
 | --- | --- | --- |
-| HTTP session | Ngữ cảnh người dùng được server duy trì | Bao nhiêu session còn sống trên node? |
-| Flow execution | Một hành trình Web Flow đang chạy/được lưu | Bao nhiêu execution trên mỗi session? |
-| Snapshot | Một mốc lưu trạng thái của execution | Mỗi execution giữ bao nhiêu snapshot? |
-| Dữ liệu scope | Object graph tham gia vào trạng thái flow | Mỗi bản snapshot/object graph chiếm bao nhiêu byte thực tế? |
-| Repository | Nơi lưu và cơ chế khôi phục execution | Dữ liệu nằm trong heap node, cache ngoài hay nơi khác? |
+| HTTP session | Server-maintained user context | How many sessions are alive on the node? |
+| Flow execution | A running/stored Web Flow journey | How many executions per session? |
+| Snapshot | A saved state point of an execution | How many snapshots does each execution retain? |
+| Scope data | Object graph participating in flow state | How many actual bytes does each snapshot/object graph occupy? |
+| Repository | Storage location and execution restore mechanism | Does data reside in node heap, an external cache, or elsewhere? |
 
-## 3. Mô hình ước lượng bộ nhớ
+## 3. Memory Estimation Model
 
-Nếu execution/snapshot được giữ trong **heap của node ứng dụng** (một cấu hình thường gặp khi dùng HTTP session cục bộ), có thể bắt đầu bằng công thức gần đúng:
+If executions/snapshots are kept in the **application node's heap** (a common configuration when using local HTTP sessions), you can start with an approximate formula:
 
 ```text
 M_flow ≈ S × [B + E × (X + K × D)]
 ```
 
-Trong đó:
+Where:
 
-- `S`: số **HTTP session đồng thời** có tính đến lưu trữ flow trên node ở thời điểm cần dự trù. Nếu đo tất cả session, `B` phải bao gồm session không có execution và `E` là số execution trung bình trên tất cả session đó.
-- `B`: lượng bộ nhớ cơ sở bình quân cho mỗi session **không thuộc execution/snapshot** nhưng vẫn được tính vào ngân sách (thuộc tính session, metadata...).
-- `E`: số **flow execution** còn lưu trung bình trên một session trong tập `S`.
-- `X`: overhead bình quân cho một execution **ngoài dữ liệu đã tính trong các snapshot** (key, bản ghi quản lý, con trỏ, v.v.).
-- `K`: số snapshot thực tế còn lưu trung bình trên mỗi execution.
-- `D`: **bộ nhớ giữ lại tăng thêm trên heap** của một snapshot (retained footprint), sau khi xét cơ chế lưu/serialization và khả năng chia sẻ đối tượng.
+- `S`: number of concurrent **HTTP sessions** considered for flow storage on the node at the time being planned for. If measuring all sessions, `B` must include sessions without executions and `E` is the average number of executions across all those sessions.
+- `B`: average baseline memory per session **excluding executions/snapshots** that is still counted toward the budget (session attributes, metadata, etc.).
+- `E`: average number of stored **flow executions** per session in the set `S`.
+- `X`: average overhead per execution **beyond the data already accounted for in snapshots** (keys, management records, pointers, etc.).
+- `K`: average number of snapshots actually retained per execution.
+- `D`: **incremental retained heap footprint** of a single snapshot, after accounting for the storage/serialization mechanism and object sharing.
 
-Đây là **mô hình tuyến tính sơ bộ** để xác định yếu tố chi phối dung lượng. Không được cộng lại các đối tượng dùng chung hai lần nếu đã đo retained size theo đồ thị heap. Nếu repository giữ bản đang chạy ngoài snapshot, cần tính phần đó vào `X` hoặc thêm hạng mục riêng.
+This is a **preliminary linear model** to identify the factors driving capacity. Do not double-count shared objects if you have already measured retained size across the heap graph. If the repository keeps the active instance outside of snapshots, include that part in `X` or add a separate item.
 
-**Công thức cho ngân sách tổng của node** còn phải tính ứng dụng và JVM:
+**The formula for the node's total budget** must also include the application and the JVM:
 
 ```text
-Heap cần thiết cho tải đỉnh
+Heap required for peak load
     ≈ M_flow_peak
-      + heap của application/cache độc lập với Web Flow
-      + bộ nhớ tạm khi deserialize/bind/validate/render
-      + biên dự phòng cho dao động và GC
+      + heap for application/caches independent of Web Flow
+      + temporary memory during deserialize/bind/validate/render
+      + headroom for variance and GC
 
-Bộ nhớ tiến trình (RSS)
+Process memory (RSS)
     ≠ JVM heap
-    = heap đã commit + metaspace + thread stacks + direct buffers
-      + native/JIT/GC và các phần khác (xấp xỉ)
+    = committed heap + metaspace + thread stacks + direct buffers
+      + native/JIT/GC and other parts (approximate)
 ```
 
-Chỉ lấy `M_flow` rồi đặt bằng `-Xmx` là sai vì heap còn chứa toàn bộ phần còn lại của ứng dụng. Nếu sử dụng Redis, database hoặc kho session từ xa, phần dữ liệu lưu lâu dài nằm ngoài heap node, nhưng vẫn phát sinh **object tạm trong JVM, serialization, cache, network và dung lượng ở hệ thống lưu trữ ngoài**. Phải đổi mô hình theo nơi dữ liệu thực sự được giữ.
+Taking only `M_flow` and setting `-Xmx` to that value is wrong because the heap also holds the rest of the application. If using Redis, a database, or a remote session store, long-lived state resides outside the node's heap, yet it still incurs **temporary objects in the JVM, serialization, caches, network traffic, and storage capacity in the external store**. You must adapt the model to where data is actually held.
 
-### 3.1. Vì sao kích thước snapshot khó xác định?
+### 3.1. Why Is Snapshot Size Hard to Determine?
 
-Không tồn tại một con số “mỗi snapshot của Spring Web Flow tốn N KB” dùng chung cho mọi ứng dụng. Ví dụ một `RegistrationForm` chứa 5 chuỗi ngắn khác xa một `OrderForm` mang 500 dòng hàng, ảnh base64 hoặc graph đối tượng có các quan hệ lazy-load.
+There is no universal figure such as "each Spring Web Flow snapshot costs N KB" for all applications. For example, a `RegistrationForm` with 5 short strings is vastly different from an `OrderForm` carrying 500 line items, base64 images, or an object graph with lazy-loaded relationships.
 
-Kích thước còn phụ thuộc vào:
+The size also depends on:
 
-1. Dữ liệu được giữ ở `flowScope`, `viewScope`, `conversationScope` và các biến liên quan.
-2. Dạng snapshot: byte array đã serialize, object graph, các bản sao hoặc cấu trúc phụ trợ.
-3. Serializer, cơ chế nén, overhead của Java object, mức độ trùng lặp và chia sẻ reference.
-4. Số snapshot đồng thời còn giữ; snapshot cũ có thể chứa những phiên bản dữ liệu lớn hơn hiện tại.
-5. Repository/cache/session replication có lưu thêm bản copy hay không.
+1. Data kept in `flowScope`, `viewScope`, `conversationScope`, and related variables.
+2. Snapshot representation: serialized byte array, object graph, copies, or auxiliary structures.
+3. Serializer, compression mechanism, Java object overhead, degree of duplication, and reference sharing.
+4. Number of concurrently retained snapshots; older snapshots may contain larger versions of data than the current one.
+5. Whether the repository/cache/session replication stores additional copies.
 
-Ví dụ, một file người dùng upload có dung lượng 2 MiB nếu bị nhét trực tiếp vào `flowScope` có thể kéo kích thước snapshot tăng mạnh. Với nhiều snapshot, tác động có thể rất lớn. Cách hợp lý hơn là đưa file vào lưu trữ phù hợp và chỉ giữ **file ID hoặc metadata tối thiểu** trong flow.
+For example, a 2 MiB user-uploaded file placed directly into `flowScope` can cause snapshot sizes to balloon dramatically. With multiple snapshots, the impact can be massive. A more sensible approach is to place the file in appropriate storage and keep only a **file ID or minimal metadata** in the flow.
 
-## 4. Ví dụ tính dung lượng bằng giả định có kiểm soát
+## 4. Capacity Calculation Example Using Controlled Assumptions
 
-Giả sử đội vận hành đo được tại giờ cao điểm trên **một node**:
+Suppose the operations team measures at peak hours on **a single node**:
 
-| Tham số | Giá trị giả định | Ghi chú |
+| Parameter | Assumed Value | Notes |
 | --- | ---: | --- |
-| `S` – session đồng thời | 2.000 | Những session có xét trong ngân sách |
-| `B` – cơ sở mỗi session | 12 KiB | Không bao gồm execution và snapshot |
-| `E` – execution/session | 1,4 | Trung bình; nhiều tab có thể làm tăng |
-| `X` – metadata/execution | 16 KiB | Ngoài snapshot |
-| `K` – snapshot/execution | 12 | Số còn lưu trung bình, không phải số transition |
-| `D` – retained footprint/snapshot | 28 KiB | Giả định đo trong môi trường thử nghiệm |
+| `S` – concurrent sessions | 2,000 | Sessions accounted for in the budget |
+| `B` – baseline per session | 12 KiB | Excluding executions and snapshots |
+| `E` – executions/session | 1.4 | Average; multiple tabs can increase this |
+| `X` – metadata/execution | 16 KiB | Excluding snapshots |
+| `K` – snapshots/execution | 12 | Average retained count, not transition count |
+| `D` – retained footprint/snapshot | 28 KiB | Assumed measurement in a test environment |
 
-Thay vào công thức:
+Substituting into the formula:
 
 ```text
-M_mỗi_session
-  = 12 + 1,4 × (16 + 12 × 28)
-  = 12 + 1,4 × 352
-  = 504,8 KiB
+M_per_session
+  = 12 + 1.4 × (16 + 12 × 28)
+  = 12 + 1.4 × 352
+  = 504.8 KiB
 
 M_flow
-  = 2.000 × 504,8 KiB
-  = 1.009.600 KiB
-  ≈ 985,9 MiB
-  ≈ 0,963 GiB
+  = 2,000 × 504.8 KiB
+  = 1,009,600 KiB
+  ≈ 985.9 MiB
+  ≈ 0.963 GiB
 ```
 
-Nếu đặt biên lập kế hoạch **30% riêng cho phần ước lượng này**, ngân sách quy đổi là:
+If you apply a **30% planning margin specifically for this estimate**, the adjusted budget is:
 
 ```text
-M_flow_with_margin = 985,9 MiB × 1,30 ≈ 1.281,7 MiB ≈ 1,25 GiB
+M_flow_with_margin = 985.9 MiB × 1.30 ≈ 1,281.7 MiB ≈ 1.25 GiB
 ```
 
-Đây chưa phải `-Xmx` hợp lý của JVM: còn phải cộng heap dành cho Spring container, web requests, caches, rendering, các đối tượng tạm và tính đến mục tiêu sử dụng heap/GC.
+This is not yet a valid `-Xmx` for the JVM: you still need to add heap for the Spring container, web requests, caches, rendering, temporary objects, and account for heap utilization/GC targets.
 
-### 4.1. Khi giảm số snapshot
+### 4.1. When Reducing the Snapshot Count
 
-Giữ nguyên mọi giả định nhưng giảm **snapshot trung bình** từ `K = 12` xuống `K = 4`:
+Keeping all assumptions unchanged while reducing the **average snapshots** from `K = 12` down to `K = 4`:
 
 ```text
-M_mỗi_session
-  = 12 + 1,4 × (16 + 4 × 28)
-  = 12 + 1,4 × 128
-  = 191,2 KiB
+M_per_session
+  = 12 + 1.4 × (16 + 4 × 28)
+  = 12 + 1.4 × 128
+  = 191.2 KiB
 
 M_flow
-  = 2.000 × 191,2 KiB
-  = 382.400 KiB
-  ≈ 373,4 MiB
+  = 2,000 × 191.2 KiB
+  = 382,400 KiB
+  ≈ 373.4 MiB
 
-Chênh lệch ≈ 985,9 - 373,4 = 612,5 MiB
+Difference ≈ 985.9 - 373.4 = 612.5 MiB
 ```
 
-Ví dụ cho thấy **snapshot retention** có thể chi phối bộ nhớ. Nhưng giảm snapshot đồng thời cũng có thể thay đổi khả năng Back/Refresh/resume những URL cũ. Do đó, phải kiểm thử hành vi người dùng trước khi giới hạn snapshot trong môi trường thật.
+This example shows that **snapshot retention** can dominate memory consumption. However, reducing snapshots can also alter Back/Refresh/resume behavior for old URLs. Therefore, you must test user behavior before restricting snapshots in production.
 
-### 4.2. Khi số session tăng đột biến
+### 4.2. When Session Count Spikes
 
-Nếu mọi chỉ số trên giữ nguyên nhưng số session đồng thời tăng từ 2.000 lên 3.000, ước lượng cơ sở thành:
+If all metrics above remain the same but concurrent sessions jump from 2,000 to 3,000, the baseline estimate becomes:
 
 ```text
-3.000 × 504,8 KiB ≈ 1.479,0 MiB ≈ 1,44 GiB
+3,000 × 504.8 KiB ≈ 1,479.0 MiB ≈ 1.44 GiB
 ```
 
-Tải thực tế thường không tuyến tính hoàn toàn: spike có thể làm nhiều flow giữ state lâu hơn, bộ nhớ tạm tăng khi cùng deserialize nhiều execution, hoặc GC hoạt động dồn dập. Mô hình giúp dự trù ban đầu; **load test với lưu lượng và cách sử dụng giống sản xuất** mới xác nhận khả năng chịu tải.
+Real-world load is often not strictly linear: a spike can keep more flows in state longer, increase temporary memory when deserializing many executions simultaneously, or trigger heavy GC activity. The model provides an initial estimate; **load testing with production-like traffic and usage patterns** is what confirms load capacity.
 
-## 5. Dự tính từ hành vi người dùng
+## 5. Estimating from User Behavior
 
-Không nên chỉ lấy “số user đăng nhập” nhân với một execution. Nên phân tích cách người dùng thực sự tương tác:
+You should not simply multiply "logged-in users" by one execution. Analyze how users actually interact:
 
-- Tỷ lệ truy cập flow, tỷ lệ rời bỏ ở từng bước.
-- Thời gian một execution nằm ở view-state chờ event.
-- Số tab/flow đồng thời trong cùng một HTTP session.
-- Số lần Back/Refresh hoặc giữ form lâu mới tiếp tục.
-- Session timeout, lifetime execution và chính sách giới hạn repository.
-- Các đợt tăng tải như khuyến mãi, mở đăng ký theo đợt hoặc deadline hồ sơ.
+- Flow entry rate and drop-off rate at each step.
+- Time an execution spends in a view-state waiting for an event.
+- Number of concurrent tabs/flows within the same HTTP session.
+- Frequency of Back/Refresh or leaving forms open for a long time before continuing.
+- Session timeout, execution lifetime, and repository limit policies.
+- Traffic bursts such as promotions, batch registration openings, or submission deadlines.
 
-Ví dụ, nếu mỗi phút có 100 flow mới và thời gian một flow còn hoạt động trung bình là 15 phút, ở điều kiện ổn định có thể ước tính khoảng **1.500 execution đang hoạt động** bằng quan hệ thông lượng × thời gian tồn tại. Đây là ước lượng ở mức hành vi, chưa chuyển thành số HTTP session vì một session có thể có nhiều execution và flow đã xong có thể không còn được lưu.
+For example, if 100 new flows start per minute and a flow remains active for an average of 15 minutes, under steady-state conditions you can estimate roughly **1,500 active executions** via throughput × lifetime. This is a behavioral-level estimate and has not yet been converted into HTTP session count, since one session may hold multiple executions and completed flows may no longer be stored.
 
-Đối với sizing, cần lập **ít nhất hai kịch bản**:
+For sizing, prepare **at least two scenarios**:
 
-| Kịch bản | Dữ liệu dùng | Mục tiêu |
+| Scenario | Data Used | Goal |
 | --- | --- | --- |
-| Bình thường | Session trung bình, số tab phổ biến, snapshot bình thường | Hiểu chi phí vận hành thường xuyên |
-| Giờ cao điểm | Session đồng thời đỉnh, nhiều flow đang chờ, snapshot tích lũy | Kiểm tra heap/GC trước khi quá tải |
-| Tình huống xấu nhưng hợp lý | Chạy nhiều tab, flow dài, các form lớn, nhiều snapshot cũ | Kiểm tra giới hạn repository và hành vi phục hồi |
+| Normal | Average sessions, typical tab count, normal snapshots | Understand regular operating cost |
+| Peak hours | Peak concurrent sessions, many waiting flows, accumulated snapshots | Verify heap/GC before overload |
+| Reasonable worst case | Multiple tabs running, long flows, large forms, many old snapshots | Verify repository limits and recovery behavior |
 
-Nên dùng phân phối **p50/p95/p99** cho số execution/session, snapshot/execution và footprint/snapshot. Đừng dùng p95 của từng thành phần nhân với nhau để khẳng định đó là p95 tổng tải: các phân phối có tương quan, nên cách tốt hơn là đo tổng footprint/session trong các mẫu thực tế và kiểm thử kịch bản cực trị riêng.
+Use **p50/p95/p99** distributions for executions/session, snapshots/execution, and footprint/snapshot. Do not multiply the p95 of each component together and claim it is the total load p95: the distributions are correlated, so a better approach is to measure total footprint/session across realistic samples and test extreme scenarios separately.
 
-## 6. Cấu hình giới hạn execution và snapshot
+## 6. Configuring Execution and Snapshot Limits
 
-Spring Web Flow có cơ chế **flow execution repository**. Với cấu hình namespace XML của các phiên bản hỗ trợ, bạn có thể gặp dạng cấu hình như sau:
+Spring Web Flow provides a **flow execution repository** mechanism. In XML namespace configurations of supported versions, you may encounter configuration like:
 
 ```xml
 <webflow:flow-executor id="flowExecutor"
@@ -215,150 +215,150 @@ Spring Web Flow có cơ chế **flow execution repository**. Với cấu hình n
 </webflow:flow-executor>
 ```
 
-Ý nghĩa thiết kế:
+Design meaning:
 
-- `max-executions` giới hạn số execution có thể được giữ cho một ngữ cảnh repository/session theo cơ chế tương ứng.
-- `max-execution-snapshots` giới hạn số snapshot được giữ cho một execution đối với repository có hỗ trợ lịch sử snapshot.
+- `max-executions` limits the number of executions that can be kept for a repository/session context under the corresponding mechanism.
+- `max-execution-snapshots` limits the number of snapshots kept for an execution for repositories that support snapshot history.
 
-**Cần kiểm tra cú pháp namespace, mặc định, semantics cụ thể và hỗ trợ của implementation trong đúng phiên bản Spring Web Flow**. Đoạn XML là minh họa cho hai nút điều chỉnh vận hành, không phải cấu hình tối ưu bắt buộc. Khi dùng cấu hình Java hoặc custom repository, thuộc tính tương đương có thể được đặt theo cách khác.
+**Verify the namespace syntax, defaults, specific semantics, and implementation support in your exact Spring Web Flow version**. The XML snippet illustrates two operational tuning knobs, not a mandatory optimal configuration. When using Java configuration or a custom repository, equivalent properties may be configured differently.
 
-### 6.1. Giới hạn không đồng nghĩa sử dụng thực tế
+### 6.1. A Limit Does Not Equal Actual Usage
 
-Nếu đặt `max-execution-snapshots="10"`, điều đó **không có nghĩa mọi execution luôn giữ 10 snapshot**. Execution mới có thể ít hơn; một số repository có thể chỉ giữ snapshot mới nhất hoặc có cách lưu khác. Trong công thức, `K` cần là **số còn lưu đã đo**, còn giá trị cấu hình là một giới hạn cần đưa vào test.
+Setting `max-execution-snapshots="10"` **does not mean every execution always retains 10 snapshots**. Newer executions may have fewer; some repositories may only keep the latest snapshot or store them differently. In the formula, `K` must be the **measured retained count**, while the configured value is an upper bound to test against.
 
-Tương tự, giới hạn `max-executions="5"` không có nghĩa mỗi session luôn có năm execution. Người dùng có thể chỉ mở một flow. Cũng cần nhớ behavior khi chạm giới hạn có thể gồm loại bỏ execution cũ tùy implementation; URL continuation của tab cũ có thể thất bại.
+Similarly, a limit of `max-executions="5"` does not mean every session always has five executions. A user might open only one flow. Also keep in mind that hitting the limit may evict older executions depending on the implementation; continuation URLs in older tabs may fail.
 
-### 6.2. Các đánh đổi khi đặt giới hạn quá thấp
+### 6.2. Trade-offs When Setting Limits Too Low
 
-| Thay đổi | Lợi ích kỳ vọng | Tác động cần kiểm thử |
+| Change | Expected Benefit | Impact Requiring Testing |
 | --- | --- | --- |
-| Giảm snapshot/execution | Giảm lịch sử trạng thái được giữ | Back/Refresh hoặc liên kết view cũ có thể không resume được |
-| Giảm execution/session | Chặn việc giữ quá nhiều flow ở nhiều tab | Người dùng có thể mất execution của tab cũ |
-| Giảm session timeout | Thu hồi dữ liệu của session không hoạt động nhanh hơn | Người nhập form dài bị hết phiên trước khi xong |
-| Bỏ dữ liệu lớn khỏi `flowScope` | Giảm footprint của mọi snapshot chứa dữ liệu đó | Cần cách tải lại dữ liệu và xử lý khi nguồn thay đổi |
-| Chọn repository/kho lưu khác | Dịch chuyển vị trí lưu trạng thái và mô hình scaling | Thêm serialization, network, latency, failure modes |
+| Reduce snapshots/execution | Reduces retained state history | Back/Refresh or old view links may fail to resume |
+| Reduce executions/session | Prevents keeping too many flows across tabs | Users may lose executions in older tabs |
+| Reduce session timeout | Reclaims idle session data faster | Users filling out long forms time out before finishing |
+| Remove large data from `flowScope` | Reduces footprint of every snapshot holding that data | Requires reloading data and handling source changes |
+| Choose another repository/store | Shifts state storage location and scaling model | Adds serialization, network, latency, failure modes |
 
-Tối ưu đúng cần cân bằng **trải nghiệm Back/Next, yêu cầu nghiệp vụ và ngân sách lưu trữ**. Không nên chỉ tăng timeout hoặc tăng snapshot limit để xử lý lỗi resume rồi bỏ qua tác động tới RAM.
+Proper optimization balances **Back/Next experience, business requirements, and storage budget**. Do not simply raise timeouts or snapshot limits to mask resume errors while ignoring the impact on RAM.
 
-## 7. Giảm dung lượng dữ liệu bên trong execution
+## 7. Reducing Data Size Inside an Execution
 
-Trong đa số flow dài, kích thước snapshot chịu ảnh hưởng mạnh từ việc ứng dụng đặt những đối tượng nào trong scope.
+In most long flows, snapshot size is heavily influenced by what objects the application places in scope.
 
-### 7.1. Giữ dữ liệu đủ dùng cho bước kế tiếp
+### 7.1. Keep Only Enough Data for the Next Step
 
-Ví dụ không nên giữ cả danh sách lớn đã tải từ database trong `flowScope`:
+For example, avoid keeping an entire large list loaded from the database in `flowScope`:
 
 ```java
-// Minh họa ý tưởng nghiệp vụ: không đưa toàn bộ graph lớn vào flow.
+// Illustrating the business idea: do not put an entire large graph into the flow.
 List<Product> catalog = productService.findAllWithDetails();
-// Nếu catalog bị lưu vào flowScope, các snapshot có thể phình to.
+// If catalog is stored in flowScope, snapshots can bloat.
 ```
 
-Thay vào đó, giữ một định danh nhỏ:
+Instead, keep a small identifier:
 
 ```xml
 <set name="flowScope.selectedProductId"
      value="requestParameters.productId" />
 ```
 
-Sau khi xác thực và chuyển kiểu ID, service có thể tải lại thông tin sản phẩm ở bước cần dùng. Điều này chuyển một phần chi phí từ bộ nhớ sang truy vấn/caching; cần benchmark để biết lựa chọn phù hợp. Với dữ liệu quyết định giao dịch, service vẫn phải xác thực giá và trạng thái sản phẩm tại thời điểm xác nhận.
+After validating and converting the ID type, the service can reload the product information at the step where it is needed. This shifts part of the cost from memory to queries/caching; benchmark to find the right choice. For transaction-critical data, the service must still verify product price and status at confirmation time.
 
-### 7.2. Phân biệt form model và đối tượng nghiệp vụ
+### 7.2. Distinguish Form Models from Business Entities
 
-Một `CheckoutForm` nhỏ chứa `addressId`, `deliveryOption` và `paymentMethodId` thường hợp lý hơn việc giữ trực tiếp một entity graph gồm customer, hàng hóa, địa chỉ, invoice và lịch sử giao dịch. Sử dụng DTO/form object chỉ chứa trường cần thiết cho hành trình.
+A compact `CheckoutForm` containing `addressId`, `deliveryOption`, and `paymentMethodId` is usually far better than directly holding an entity graph containing customer, items, addresses, invoices, and transaction history. Use a DTO/form object containing only the fields needed for the journey.
 
-Tránh lưu trong flow:
+Avoid storing in a flow:
 
-- Entity graph ORM lớn hoặc proxy chưa được khởi tạo đúng cách.
-- Byte array ảnh/tài liệu upload hoặc nội dung base64.
-- Kết quả truy vấn phân trang hàng nghìn đối tượng.
-- Stream, connection, resource handle hoặc tham chiếu tới request/response.
-- Những đối tượng chứa dữ liệu nhạy cảm không cần thiết cho bước kế tiếp.
+- Large ORM entity graphs or improperly initialized proxies.
+- Uploaded image/document byte arrays or base64 contents.
+- Paginated query results of thousands of objects.
+- Streams, connections, resource handles, or references to request/response.
+- Objects containing sensitive data unnecessary for subsequent steps.
 
-Nếu repository serialize execution, đối tượng được giữ cần tương thích với cơ chế serialization thực tế. Việc đặt service, connection hoặc tài nguyên không serializable trong state có thể gây lỗi snapshot/resume.
+If the repository serializes executions, retained objects must be compatible with the actual serialization mechanism. Placing services, connections, or non-serializable resources into state can cause snapshot/resume errors.
 
-### 7.3. Chọn scope theo vòng đời
+### 7.3. Choose Scope by Lifecycle
 
-| Scope/kiểu dữ liệu | Cách sử dụng phù hợp | Ảnh hưởng khi dùng quá mức |
+| Scope / Data Type | Appropriate Usage | Impact When Overused |
 | --- | --- | --- |
-| `requestScope` | Dữ liệu dùng trong một request/event | Không giữ được cho bước dài hạn; ít rủi ro tích lũy lâu nếu lifecycle đúng |
-| `viewScope` | Trạng thái của view-state hiện hành | Có thể góp phần vào snapshot của state hiện hành |
-| `flowScope` | Dữ liệu cần xuyên suốt các state | Có thể xuất hiện trong nhiều snapshot của cùng execution |
-| `conversationScope` | Dữ liệu chung cho conversation/flow liên quan | Có thể sống lâu hơn một flow con; cần quản lý rõ |
-| Database/object storage | Bản nháp, tài liệu lớn, dữ liệu nghiệp vụ bền vững | Phải xử lý tải lại, nhất quán và quyền truy cập |
+| `requestScope` | Data used within a single request/event | Not retained for long-term steps; low long-term accumulation risk if lifecycle is right |
+| `viewScope` | State of the current view-state | May contribute to the current state's snapshot |
+| `flowScope` | Data needed across states | May appear in multiple snapshots of the same execution |
+| `conversationScope` | Shared data across a conversation/related flows | May outlive a subflow; requires explicit management |
+| Database / object storage | Drafts, large documents, durable business data | Must handle reloading, consistency, and access control |
 
-Việc đổi scope phải theo ngữ nghĩa nghiệp vụ: chuyển dữ liệu cần dùng ở state sau vào `requestScope` chỉ để giảm heap sẽ gây mất dữ liệu và lỗi flow. Nếu có **subflow**, hãy khai báo input/output tường minh để không giữ đối tượng lớn một cách vô tình.
+Changing scopes must follow business semantics: moving data needed in a later state into `requestScope` just to reduce heap will cause data loss and flow errors. When using **subflows**, declare explicit input/output mappings so large objects are not retained inadvertently.
 
-## 8. Cách đo footprint trong môi trường thử nghiệm
+## 8. How to Measure Footprint in a Test Environment
 
-Ước lượng tốt nhất phải dựa trên **số đo của chính ứng dụng**, repository và phiên bản JVM hiện có. Có thể triển khai một quy trình đo theo thứ tự:
+The best estimates must be based on **measurements of your actual application**, repository, and JVM version. You can execute a step-by-step measurement procedure:
 
-1. Tạo baseline khi ứng dụng đã khởi động ổn định nhưng chưa có active Web Flow execution; đo heap used/committed, GC và bộ nhớ session nền.
-2. Chạy kịch bản khởi tạo N session, mỗi session tạo một execution, dừng ở state đầu tiên; đo thay đổi sau khi JVM ổn định.
-3. Cho các execution đi qua nhiều bước để thay đổi số snapshot; đồng thời ghi số snapshot thực tế repository đang giữ.
-4. Cho một phần session mở hai hoặc ba flow song song; đo thay đổi execution/session và heap retained.
-5. Thử form nhỏ, form lớn, input dài, Back/Refresh, timeout và flow end; quan sát bộ nhớ được giải phóng khi execution bị loại.
-6. Lặp lại bằng workload có think time thực tế, peak traffic và phân phối payload giống sản xuất.
+1. Establish a baseline once the application has started cleanly with no active Web Flow executions; measure heap used/committed, GC, and baseline session memory.
+2. Run a scenario creating N sessions, each starting one execution and stopping at the first state; measure changes after the JVM stabilizes.
+3. Advance executions through multiple steps to vary the snapshot count; simultaneously record the actual number of snapshots retained by the repository.
+4. Have a subset of sessions open two or three parallel flows; measure changes in executions/session and retained heap.
+5. Test small forms, large forms, long inputs, Back/Refresh, timeouts, and flow ends; observe memory released when executions are evicted.
+6. Repeat with a workload featuring realistic think time, peak traffic, and production-like payload distributions.
 
-Lưu ý, **`Runtime.totalMemory() - Runtime.freeMemory()` chỉ cho biết heap đang được sử dụng ở một thời điểm**, không tự cho biết một snapshot tốn bao nhiêu. Có thể dùng Java Flight Recorder, heap profiler, heap dump và công cụ phân tích retained size để xác định những object graph do repository/session giữ. Thu thập heap dump ở môi trường có kiểm soát vì dump có thể chứa dữ liệu người dùng nhạy cảm.
+Note that **`Runtime.totalMemory() - Runtime.freeMemory()` only shows heap used at a point in time**, and does not tell you how much a single snapshot costs. Use Java Flight Recorder, a heap profiler, heap dumps, and retained-size analysis tools to identify the object graphs held by the repository/session. Collect heap dumps in controlled environments because dumps may contain sensitive user data.
 
-### 8.1. Đo từ hai góc nhìn
+### 8.1. Measuring from Two Perspectives
 
-**Góc nhìn logic của Web Flow**:
+**Web Flow logical perspective**:
 
-- Session đang sống, session có execution, execution/session.
-- Snapshot/execution, số execution đã kết thúc nhưng chưa được giải phóng.
-- Tuổi execution, thời gian chờ tại từng view-state, số resume thất bại.
-- Kích thước biểu mẫu/đối tượng do ứng dụng chủ động đặt vào scope.
+- Live sessions, sessions with executions, executions/session.
+- Snapshots/execution, number of ended executions not yet reclaimed.
+- Execution age, wait time per view-state, failed resume count.
+- Size of forms/objects explicitly placed in scope by the application.
 
-**Góc nhìn JVM/hạ tầng**:
+**JVM/infrastructure perspective**:
 
-- Heap used/committed/max; old generation occupancy, tốc độ allocation và tần suất/duration GC pause.
-- Process RSS, memory limit container, CPU, thread count.
-- Memory sử dụng bởi session store/cache từ xa và network traffic serialize/deserialize.
-- p95/p99 latency của event resume, tỷ lệ timeout và lỗi load execution.
+- Heap used/committed/max; old generation occupancy, allocation rate, and GC pause frequency/duration.
+- Process RSS, container memory limit, CPU, thread count.
+- Memory used by remote session store/cache and serialize/deserialize network traffic.
+- p95/p99 latency of event resume, timeout rate, and execution load errors.
 
-Nếu không có API trực tiếp để lấy số snapshot của repository, có thể đo qua instrumentation thích hợp hoặc phép thử tăng dần snapshot rồi phân tích heap. **Không sửa nội bộ Web Flow chỉ để đọc biến implementation** khi chưa kiểm tra tính tương thích/chi phí đo.
+If there is no direct API to obtain the repository's snapshot count, measure via appropriate instrumentation or incremental snapshot tests followed by heap analysis. **Do not modify Web Flow internals just to read implementation fields** without checking compatibility and measurement overhead.
 
-### 8.2. Đọc heap dump sao cho không đếm trùng
+### 8.2. Reading Heap Dumps Without Double-Counting
 
-Giả sử heap dump cho thấy session A giữ một execution có 10 snapshot, mỗi snapshot chứa byte array lớn. Hãy kiểm tra xem 10 byte array có thực sự tồn tại độc lập hay chúng cùng trỏ tới một graph chung. Phân biệt:
+Suppose a heap dump shows session A holding an execution with 10 snapshots, each containing a large byte array. Check whether the 10 byte arrays actually exist independently or point to a shared graph. Distinguish:
 
-- **Shallow size**: kích thước riêng của object.
-- **Retained size**: lượng bộ nhớ có thể được giải phóng nếu object cùng các object chỉ reachable qua nó bị thu hồi.
-- **Serialized payload size**: số byte khi serialize; không đồng nghĩa retained heap size vì có object wrappers, buffers, cache và bản copy tạm.
+- **Shallow size**: size of the object itself.
+- **Retained size**: amount of memory that would be freed if the object and objects reachable only through it were garbage-collected.
+- **Serialized payload size**: byte count when serialized; not equivalent to retained heap size because of object wrappers, buffers, caches, and temporary copies.
 
-Nếu lấy size của mọi object rồi cộng cả parent và child graph, kết quả sẽ bị **double count**. Với sizing, ưu tiên tổng retained footprint do repository/session roots giữ và so sánh các kịch bản trên cùng điều kiện.
+If you sum the sizes of every object including both parent and child graphs, you will **double count**. For sizing, prefer the total retained footprint held by repository/session roots and compare scenarios under identical conditions.
 
-## 9. Vận hành khi chạy nhiều node và session store phân tán
+## 9. Operating with Multiple Nodes and Distributed Session Stores
 
-Khi mở rộng từ một node sang nhiều node, số active session trên **mỗi node** và cơ chế lưu session quyết định nơi chịu tải:
+When scaling from one node to multiple nodes, active sessions **per node** and the session storage mechanism determine where the load lands:
 
-### 9.1. Session cục bộ và sticky session
+### 9.1. Local Sessions and Sticky Sessions
 
-Nếu repository giữ execution trong HTTP session của một node và load balancer dùng sticky session, RAM tăng theo số session thực sự bám vào node đó. Khi phân phối lệch, **node nóng** có thể hết heap trước dù cụm còn dung lượng tổng.
+If the repository stores executions in a node's HTTP session and the load balancer uses sticky sessions, RAM grows with the sessions actually pinned to that node. Under skewed distribution, a **hot node** may run out of heap first even while the cluster has overall capacity.
 
-Sticky session giúp giữ user ở node tương ứng nhưng không thay thế phương án dự phòng khi node chết. Cần kiểm thử điều gì xảy ra khi browser tiếp tục bằng execution URL cũ sau khi chuyển node hoặc session mất.
+Sticky sessions keep a user on the corresponding node, but do not replace a fallback strategy when a node fails. Test what happens when a browser resumes using an old execution URL after switching nodes or losing its session.
 
-### 9.2. Session replication
+### 9.2. Session Replication
 
-Nếu nền tảng sao chép session sang nhiều node, một execution/snapshot có thể chiếm dung lượng tại **nhiều nơi**. Ví dụ replication factor bằng 2 có thể khiến chi phí lưu trữ trạng thái trên cụm lớn hơn mô hình một bản, ngoài ra còn có chi phí serialize, mạng và đồng bộ.
+If the platform replicates sessions across multiple nodes, an execution/snapshot may occupy capacity in **multiple places**. For instance, a replication factor of 2 can make cluster-wide state storage cost higher than a single-copy model, alongside serialization, network, and synchronization overhead.
 
-Không dùng phép nhân 2 một cách máy móc cho mọi cấu hình: replication có thể đồng bộ toàn bộ session, chỉ bản thay đổi hoặc lưu dữ liệu ở kho riêng. Cần dựa trên implementation thực tế.
+Do not mechanically multiply by 2 for every setup: replication may sync full sessions, only deltas, or store data in an external store. Base your math on the actual implementation.
 
-### 9.3. Redis hoặc session store ngoài JVM
+### 9.3. Redis or Out-of-JVM Session Stores
 
-Với lưu trữ session bên ngoài, phần trạng thái lưu bền theo TTL nằm ở Redis/database, không nhất thiết giữ lâu trong heap node. Tuy nhiên mỗi lần resume có thể phải truyền payload qua mạng, deserialize, chạy action, tạo snapshot và serialize lại.
+With external session storage, durable state governed by TTL lives in Redis/database and is not necessarily held long-term in node heap. However, each resume may need to transfer the payload over the network, deserialize it, run actions, create a snapshot, and serialize it back.
 
-Các chỉ số cần theo dõi bổ sung gồm:
+Additional metrics to monitor include:
 
-- Kích thước payload/session và bandwidth truyền dữ liệu.
-- Hit/miss, memory use, eviction, TTL và độ trễ của session store.
-- Chi phí CPU và allocation khi serialize/deserialize snapshot lớn.
-- Khả năng khóa và xử lý hai event đồng thời trên cùng execution.
-- Hành vi khi cache/session store lỗi, chậm hoặc bị failover.
+- Payload/session size and data transfer bandwidth.
+- Hit/miss rates, memory usage, evictions, TTL, and latency of the session store.
+- CPU and allocation cost when serializing/deserializing large snapshots.
+- Locking behavior and handling of two concurrent events on the same execution.
+- Behavior when the cache/session store fails, slows down, or fails over.
 
-Mô hình cho kho phân tán có thể viết lại thành:
+The model for a distributed store can be rewritten as:
 
 ```text
 M_total_cluster_state
@@ -367,101 +367,101 @@ M_total_cluster_state
     + M_caches_and_replicas
 ```
 
-Đánh giá cả **dung lượng** lẫn **độ trễ**: giảm heap node bằng việc đưa snapshot ra ngoài có thể làm tăng p99 latency nếu object graph quá lớn.
+Evaluate both **capacity** and **latency**: reducing node heap by offloading snapshots externally can increase p99 latency if object graphs are too large.
 
-## 10. Chẩn đoán khi memory tăng hoặc GC bị áp lực
+## 10. Diagnosing Memory Growth or GC Pressure
 
-### 10.1. Nhận diện mẫu vấn đề
+### 10.1. Identifying Problem Patterns
 
-| Quan sát | Nguyên nhân cần kiểm tra | Hành động điều tra |
+| Observation | Cause to Check | Investigation Action |
 | --- | --- | --- |
-| Heap tăng tỷ lệ với session đang sống | Session giữ nhiều execution hoặc dữ liệu `flowScope` lớn | Đo execution/session, retained size từ session roots |
-| Heap tăng khi người dùng bấm Next/Back | Snapshot history tích lũy | Đo K trước/sau event; kiểm tra repository limit |
-| Heap không giảm sau khi flow end | Execution/session chưa thu hồi, reference ngoài flow hoặc chỉ là heap committed chưa trả về OS | Xem retained objects sau GC phù hợp, trạng thái cleanup và session TTL |
-| Session store tăng nhanh nhưng heap node ổn | Snapshot lưu ngoài JVM hoặc replication tăng | Đo serialized payload, TTL, replication |
-| p99 latency tăng dù CPU nghiệp vụ thấp | Serialization/GC/repository I/O trên đường resume | Profiling allocations, GC và I/O từng event |
-| Resume thất bại sau Back hoặc tab cũ | Snapshot/execution bị evict hoặc session hết hạn | Đối chiếu key, TTL, limit, multi-tab behavior |
-| Spike memory lúc xác nhận | Nhiều request đồng thời deserialize và tạo bản copy tạm | Load test peak concurrency; quan sát allocation và live heap |
+| Heap grows proportionally with live sessions | Sessions hold many executions or large `flowScope` data | Measure executions/session, retained size from session roots |
+| Heap grows as users click Next/Back | Snapshot history accumulating | Measure K before/after events; check repository limits |
+| Heap does not drop after flow ends | Executions/sessions not reclaimed, external references, or simply committed heap not returned to OS | Inspect retained objects after an appropriate GC, cleanup state, and session TTL |
+| Session store grows fast while node heap is stable | Snapshots stored outside JVM or replication increased | Measure serialized payload, TTL, replication |
+| p99 latency rises despite low business CPU | Serialization/GC/repository I/O on the resume path | Profile allocations, GC, and I/O per event |
+| Resume fails after Back or on an old tab | Snapshot/execution evicted or session expired | Cross-check keys, TTL, limits, multi-tab behavior |
+| Memory spike at confirmation | Many concurrent requests deserializing and creating temporary copies | Load test peak concurrency; observe allocations and live heap |
 
-Đặc biệt cần phân biệt:
+In particular, distinguish between:
 
-- **Memory leak**: object không còn cần thiết nhưng vẫn reachable do tham chiếu giữ lại ngoài vòng đời mong muốn.
-- **Tải hợp lệ nhưng quá lớn**: session/execution/snapshot còn hợp lệ và framework vẫn giữ theo cấu hình; có thể giải quyết bằng giới hạn hoặc giảm dữ liệu.
-- **Heap committed cao sau GC**: JVM có thể giữ heap đã commit để tái sử dụng; không có nghĩa tất cả bộ nhớ đó vẫn chứa object đang sống.
+- **Memory leak**: objects no longer needed that remain reachable due to references held beyond the intended lifecycle.
+- **Legitimate but excessive load**: sessions/executions/snapshots are still valid and retained by the framework per configuration; addressable via limits or data reduction.
+- **High committed heap after GC**: the JVM may keep committed heap for reuse; this does not mean all that memory still contains live objects.
 
-Không nên kết luận có leak chỉ vì RSS hoặc heap committed không giảm ngay sau khi một người dùng kết thúc flow.
+Do not conclude there is a leak solely because RSS or committed heap does not drop immediately after a user finishes a flow.
 
-### 10.2. Cảnh báo vận hành nên có
+### 10.2. Recommended Operational Alerts
 
-Thiết lập dashboard/cảnh báo dựa trên baseline đã đo, chẳng hạn:
+Set up dashboards/alerts based on measured baselines, such as:
 
-1. Old-generation occupancy và tốc độ tăng live heap sau GC.
-2. Session sống, execution đang lưu và snapshot/execution nếu có metric.
-3. Thời gian GC pause, allocation rate và tỉ lệ event timeout/resume error.
-4. p95/p99 latency của request đi vào Web Flow và thời gian xử lý service.
-5. Memory/eviction/latency của session store nếu dùng dịch vụ ngoài.
+1. Old-generation occupancy and growth rate of live heap after GC.
+2. Live sessions, stored executions, and snapshots/execution if metrics exist.
+3. GC pause duration, allocation rate, and event timeout/resume error rate.
+4. p95/p99 latency of requests entering Web Flow and service processing time.
+5. Memory/eviction/latency of the session store if using an external service.
 
-Ngưỡng cảnh báo nên lấy từ khả năng chịu tải thực tế và mục tiêu SLO của hệ thống. Một ngưỡng như “heap dùng 80%” không đủ nếu workload có nhiều allocation tạm hoặc GC có hành vi khác nhau.
+Alert thresholds should derive from actual load capacity and system SLO targets. A threshold such as "80% heap used" is insufficient if the workload has high temporary allocations or GC behaves differently.
 
-## 11. Quy trình tối ưu an toàn
+## 11. Safe Optimization Workflow
 
-Khi phát hiện Web Flow chiếm nhiều bộ nhớ, có thể xử lý theo trình tự:
+When Web Flow is found to consume significant memory, proceed in order:
 
-1. **Định vị**: heap dump/metrics cho thấy bộ nhớ do session/repository giữ hay do service/cache khác? Tránh thay đổi snapshot khi nguyên nhân nằm ngoài Web Flow.
-2. **Đo đối tượng lớn**: kiểm tra form model, `flowScope` và `conversationScope`; thay đồ thị lớn bằng ID, DTO nhỏ hoặc dữ liệu lưu bền nếu phù hợp.
-3. **Đánh giá snapshot retention**: so sánh số snapshot đang giữ với nhu cầu Back/Refresh; thử giới hạn mới trong môi trường staging.
-4. **Đánh giá số execution/session**: kiểm thử nhiều tab, hai flow song song, URL resume cũ khi execution bị evict.
-5. **Kiểm tra timeout**: chọn timeout đủ cho thời gian hoàn thành form thực tế; cung cấp khả năng phục hồi qua bản nháp khi cần.
-6. **Đo lại**: chạy cùng workload, so sánh memory/session, tốc độ GC, p99 latency, tỉ lệ resume lỗi và mức độ hoàn thành flow.
-7. **Triển khai có quan sát**: rollout theo đợt, theo dõi metric và có phương án rollback cấu hình khi xuất hiện lỗi Back/Refresh hoặc mất execution.
+1. **Locate**: do heap dumps/metrics show memory held by sessions/repository or by another service/cache? Avoid changing snapshot settings when the root cause lies outside Web Flow.
+2. **Measure large objects**: inspect form models, `flowScope`, and `conversationScope`; replace large graphs with IDs, small DTOs, or durable storage where appropriate.
+3. **Evaluate snapshot retention**: compare retained snapshot counts against Back/Refresh requirements; test new limits in staging.
+4. **Evaluate executions/session**: test multiple tabs, two parallel flows, and old resume URLs when executions are evicted.
+5. **Check timeouts**: pick timeouts sufficient for realistic form completion times; provide recovery via drafts when needed.
+6. **Re-measure**: run the same workload and compare memory/session, GC rate, p99 latency, resume failure rate, and flow completion rate.
+7. **Roll out with observability**: roll out in phases, monitor metrics, and keep a config rollback plan in case Back/Refresh failures or execution losses appear.
 
-Đặc biệt, nếu flow gọi service ghi dữ liệu khi event `confirm`, hãy bảo đảm nghiệp vụ chịu được retry/duplicate request. Việc giảm snapshot hoặc mất session có thể khiến người dùng khởi chạy lại hành trình, còn service phải tránh tạo đơn trùng bằng cơ chế phù hợp.
+Specifically, if the flow calls a service to persist data on the `confirm` event, ensure the business logic tolerates retries/duplicate requests. Reducing snapshots or losing a session may cause users to restart the journey, and the service must prevent creating duplicate orders through appropriate mechanisms.
 
-## 12. Bài tập thực hành
+## 12. Practice Exercises
 
-### Bài 1 — Tính bộ nhớ
+### Exercise 1 — Calculate Memory
 
-Một node có 1.500 session, trung bình 1,2 execution/session. Mỗi execution giữ 8 snapshot, retained footprint mỗi snapshot 20 KiB; overhead/execution là 10 KiB và overhead/session là 8 KiB.
+A node has 1,500 sessions, averaging 1.2 executions/session. Each execution retains 8 snapshots with a retained footprint of 20 KiB per snapshot; overhead/execution is 10 KiB and overhead/session is 8 KiB.
 
-Áp dụng công thức:
+Applying the formula:
 
 ```text
-M = 1.500 × [8 + 1,2 × (10 + 8 × 20)] KiB
-  = 1.500 × 212 KiB
-  = 318.000 KiB
-  ≈ 310,5 MiB
+M = 1,500 × [8 + 1.2 × (10 + 8 × 20)] KiB
+  = 1,500 × 212 KiB
+  = 318,000 KiB
+  ≈ 310.5 MiB
 ```
 
-**Câu hỏi mở rộng:** nếu số snapshot trung bình tăng từ 8 lên 16, lượng bộ nhớ dự kiến tăng bao nhiêu? 
+**Follow-up question:** if the average snapshot count increases from 8 to 16, how much is memory expected to increase?
 
-**Đáp án:** phần tăng mỗi execution = `(16 - 8) × 20 = 160 KiB`. Toàn node tăng `1.500 × 1,2 × 160 = 288.000 KiB ≈ 281,3 MiB`. Đây chỉ là phần chênh lệch trong mô hình, chưa tính temporary copies hoặc thay đổi GC.
+**Answer:** incremental increase per execution = `(16 - 8) × 20 = 160 KiB`. Total node increase = `1,500 × 1.2 × 160 = 288,000 KiB ≈ 281.3 MiB`. This is only the model difference and does not account for temporary copies or GC changes.
 
-### Bài 2 — Nhận diện lỗi thiết kế scope
+### Exercise 2 — Identify a Scope Design Flaw
 
-Một flow đặt hàng lưu 400 đối tượng `Product` chi tiết trong `flowScope` để bước review hiển thị danh sách. Repository tạo nhiều snapshot khi khách hàng chuyển qua lại. Đội vận hành nhận thấy memory tăng theo số lần Back/Next.
+An ordering flow stores 400 detailed `Product` objects in `flowScope` so the review step can display the list. The repository creates multiple snapshots as the customer navigates back and forth. Operations observes memory growing with the number of Back/Next clicks.
 
-Hãy nêu hai hướng cải thiện và đánh đổi:
+State two improvement approaches and their trade-offs:
 
-- **Giữ ID/DTO nhỏ** trong flow, tải lại dữ liệu cần thiết ở bước review. Giảm snapshot footprint, đổi lại phát sinh read và yêu cầu xử lý dữ liệu thay đổi.
-- **Giới hạn snapshot history** sau khi kiểm thử khả năng Back/Refresh. Giảm memory có thể làm các continuation URL cũ không còn hợp lệ.
+- **Keep small IDs/DTOs** in the flow and reload needed data at the review step. Reduces snapshot footprint, at the cost of extra reads and needing to handle changing data.
+- **Limit snapshot history** after testing Back/Refresh behavior. Reduces memory but may invalidate older continuation URLs.
 
-### Bài 3 — Điều tra môi trường nhiều node
+### Exercise 3 — Investigate a Multi-Node Environment
 
-Hai node có tổng 4.000 session, nhưng sticky session phân phối 3.200 session lên node A và 800 lên node B. Cùng mô hình footprint/session, node nào có nguy cơ thiếu heap trước?
+Two nodes have 4,000 sessions total, but sticky sessions distribute 3,200 sessions to node A and 800 to node B. With the same footprint/session model, which node is at risk of running out of heap first?
 
-**Đáp án:** node A vì tải session không cân bằng; không được chia trung bình 2.000 session/node để dự trù. Cần đo phân phối thực tế và kiểm tra cơ chế session affinity/failover.
+**Answer:** node A because session load is imbalanced; you cannot divide by an average of 2,000 sessions/node for capacity planning. You must measure actual distribution and inspect session affinity/failover behavior.
 
-### Bài 4 — Kiểm thử giới hạn repository
+### Exercise 4 — Test Repository Limits
 
-Sau khi giảm `max-execution-snapshots`, người dùng báo một số tab cũ không tiếp tục được. Hãy xây dựng ca test gồm: mở flow, đi qua nhiều state, giữ URL của view cũ, quay lại URL đó, gửi event và quan sát kết quả.
+After lowering `max-execution-snapshots`, users report that some old tabs can no longer resume. Build a test case covering: starting a flow, stepping through multiple states, keeping the URL of an old view, returning to that URL, sending an event, and observing the result.
 
-**Tiêu chí đạt:** ứng dụng giải thích rõ khi execution/snapshot không còn tồn tại, cho phép khởi chạy lại hoặc phục hồi qua bản nháp đã xác thực, không làm mất dữ liệu nghiệp vụ đã commit và không tạo thao tác trùng ngoài ý muốn.
+**Acceptance criteria:** the application clearly explains when the execution/snapshot no longer exists, allows restarting or recovering via a verified draft, does not lose already committed business data, and does not create unintended duplicate operations.
 
-## 13. Tóm tắt kiến thức
+## 13. Key Takeaways
 
-- **HTTP session, flow execution và snapshot** có quan hệ một-nhiều tùy cấu hình; đếm riêng từng loại trước khi ước tính.
-- Có thể dự trù sơ bộ bằng `M ≈ S × [B + E × (X + K × D)]` với số liệu đo từ ứng dụng thực tế.
-- **Kích thước snapshot phụ thuộc dữ liệu trong scope và cách repository lưu trạng thái**. Serialized size, shallow size và retained heap size không thể thay thế cho nhau.
-- Giới hạn `max-executions` và `max-execution-snapshots` có thể giảm footprint nhưng ảnh hưởng Back/Refresh, nhiều tab và khả năng resume.
-- Memory sizing phải bao gồm ứng dụng, GC, bản sao tạm, session store và tải đỉnh; thử nghiệm với workload thật là bước xác nhận bắt buộc.
-- Khi tối ưu, ưu tiên giảm object graph lớn trong flow, chọn scope đúng vòng đời, đo lại heap/latency và giữ cơ chế phục hồi an toàn cho hành trình nhiều bước.
+- **HTTP sessions, flow executions, and snapshots** have one-to-many relationships depending on configuration; count each separately before estimating.
+- You can make a preliminary estimate using `M ≈ S × [B + E × (X + K × D)]` with measurements from the actual application.
+- **Snapshot size depends on data in scope and how the repository stores state**. Serialized size, shallow size, and retained heap size are not interchangeable.
+- `max-executions` and `max-execution-snapshots` limits can reduce footprint but affect Back/Refresh, multi-tab usage, and resume capability.
+- Memory sizing must include the application, GC, temporary copies, session stores, and peak load; testing with a realistic workload is a mandatory validation step.
+- When optimizing, prioritize removing large object graphs from flows, choosing lifecycle-appropriate scopes, re-measuring heap/latency, and maintaining safe recovery mechanisms for multi-step journeys.

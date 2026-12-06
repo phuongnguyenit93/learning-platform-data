@@ -1,126 +1,126 @@
-# Cấu hình URI, cổng, timeout và phát hiện kết nối chết
+# Configuring URIs, Ports, Timeouts, and Dead Connection Detection
 
-> **Chương:** Giao thức kết nối  
-> **Phạm vi:** Apache ActiveMQ Classic và Apache ActiveMQ Artemis; kết nối Java JMS/Jakarta Messaging tới broker qua TCP, các tham số URI, timeout, heartbeat, phát hiện kết nối chết và hành vi khi reconnect.
+> **Chapter:** Connection Protocols  
+> **Scope:** Apache ActiveMQ Classic and Apache ActiveMQ Artemis; Java JMS/Jakarta Messaging connections to a broker over TCP, URI parameters, timeouts, heartbeats, dead connection detection, and reconnect behavior.
 
-## 1. Tình huống: kết nối TCP còn hiện diện nhưng broker đã không phản hồi
+## 1. Scenario: TCP Connection Still Exists, Yet the Broker Stopped Responding
 
-Dịch vụ `OrderWorker` sử dụng JMS để nhận từ queue `orders.jobs`. Một lần đường mạng giữa container ứng dụng và broker bị ngắt theo kiểu **drop packet**: socket không nhận gói `FIN` hoặc `RST`. Worker nhìn thấy kết nối cũ trong bộ nhớ, nhưng không còn truyền thông tin qua mạng. Nếu không có cơ chế phát hiện kết nối chết, consumer có thể đứng chờ, message đang giao có thể chưa được giải phóng kịp thời, và logic reconnect không được kích hoạt như mong đợi.
+The `OrderWorker` service uses JMS to consume from queue `orders.jobs`. Once, the network path between the application container and the broker breaks with **packet drops**: the socket receives neither a `FIN` nor an `RST` packet. The worker still sees the old connection in memory, while no data crosses the network. Without dead connection detection, consumers can hang waiting, in-flight messages may not be released promptly, and reconnect logic will not trigger as expected.
 
-Để phân tích đúng, phải trả lời **bốn câu hỏi khác nhau**:
+To analyze this accurately, answer **four distinct questions**:
 
-1. **Kết nối tới đâu?** URI của client, hostname, port và protocol phải khớp với listener của broker.
-2. **Đợi bao lâu khi kết nối hoặc gọi broker?** TCP connect timeout, thời hạn chờ phản hồi cho thao tác đồng bộ và timeout nhận message **không phải một**.
-3. **Làm sao phát hiện peer đã chết khi không có lưu lượng?** Dùng heartbeat/inactivity monitor/connection TTL theo **giao thức**; TCP keepalive ở hệ điều hành không phải cơ chế duy nhất.
-4. **Sau khi phát hiện thì làm gì?** Reconnect, tạo lại consumer/session nếu cần, kiểm tra trạng thái transaction và xử lý nguy cơ message được gửi hoặc nhận trùng.
+1. **Where does it connect?** Client URI, hostname, port, and protocol must match the broker listener.
+2. **How long does it wait when connecting or calling the broker?** TCP connect timeout, synchronous call response timeout, and message receive timeout **are not the same thing**.
+3. **How is a dead peer detected when idle?** Use protocol-level heartbeats/inactivity monitors/connection TTL; OS-level TCP keepalive is not the sole mechanism.
+4. **What happens after detection?** Reconnect, recreate consumers/sessions if needed, verify transaction state, and handle the risk of duplicate sends or deliveries.
 
-Bài học này tập trung vào kết nối. Cấu hình queue/topic, routing, transaction, redelivery và DLQ chỉ được đưa vào khi chúng ảnh hưởng đến hậu quả của disconnect.
+This lesson focuses on connections. Queue/topic configuration, routing, transactions, redelivery, and DLQs are included only where they intersect the consequences of disconnects.
 
-## 2. Cú pháp URI: phân biệt đầu **broker bind** và đầu **client connect**
+## 2. URI Syntax: Distinguishing **Broker Bind** from **Client Connect**
 
-Một URI cơ bản:
+A basic URI:
 
 ```text
 tcp://broker.internal:61616
 │     │               │
-│     │               └── port lắng nghe
-│     └────────────────── hostname/IP client phân giải và truy cập được
+│     │               └── listening port
+│     └────────────────── hostname/IP resolvable and reachable by client
 └──────────────────────── transport scheme
 ```
 
-Với Artemis và Classic, URI có thể chứa tham số transport/client ở phần query. Tuy nhiên, **cùng một tên tham số không nhất thiết có trên cả hai provider** và cú pháp phân cách option có thể khác theo vị trí cấu hình:
+With Artemis and Classic, URIs can include transport/client parameters in the query portion. However, **the same parameter name does not necessarily exist on both providers**, and option-separator syntax can vary by configuration location:
 
 ```text
-# Ví dụ URI kết nối Java client:
+# Example Java client connect URI:
 tcp://broker.internal:61616
 
-# Ví dụ Artemis acceptor trong broker.xml:
+# Example Artemis acceptor in broker.xml:
 tcp://0.0.0.0:61616?protocols=CORE,AMQP;tcpNoDelay=true
 
-# Ví dụ Classic transportConnector trong XML:
+# Example Classic transportConnector in XML:
 tcp://0.0.0.0:61616?wireFormat.maxInactivityDuration=30000
 ```
 
-Các ví dụ phía trên mô tả **ngữ cảnh khác nhau**:
+These examples represent **different contexts**:
 
-- **Bind/listen URI** đặt trong cấu hình server. `0.0.0.0` nghĩa là lắng nghe trên các giao diện IPv4 khả dụng. Đây không phải địa chỉ để client ở máy khác kết nối.
-- **Connect URI** dùng ở client. Host phải là địa chỉ **có thể định tuyến được từ nơi ứng dụng chạy**, ví dụ DNS nội bộ hoặc IP có route phù hợp.
-- **Transport scheme** như `tcp://`, `ssl://` hoặc `amqp://` phản ánh thư viện/giao thức client cụ thể. Cùng dùng TCP ở tầng mạng không có nghĩa payload protocol giống nhau.
-- Các tham số sau dấu `?` chỉ có hiệu lực khi **đúng thư viện, đúng phía cấu hình** hiểu tham số đó. Không copy nguyên query của Artemis sang client Classic và ngược lại.
+- **Bind/listen URI** goes in server configuration. `0.0.0.0` means listening on available IPv4 interfaces. This is not an address remote clients connect to.
+- **Connect URI** is used by the client. The host must be an address **routable from where the app runs**, such as internal DNS or a routable IP.
+- **Transport scheme** like `tcp://`, `ssl://`, or `amqp://` reflects a specific client library/protocol. Sharing TCP at the network layer does not mean the payload protocol is the same.
+- Parameters after `?` take effect only when **the right library on the right side** understands them. Never copy Artemis query parameters blindly to a Classic client or vice versa.
 
-### 2.1. Những lỗi URL phổ biến trong container, VM và Kubernetes
+### 2.1. Common URL Mistakes in Containers, VMs, and Kubernetes
 
-| Nơi chạy client | URI ví dụ phù hợp | Sai lầm thường gặp |
+| Where Client Runs | Suitable Example URI | Common Mistake |
 | --- | --- | --- |
-| Ứng dụng chạy **trên cùng host** với broker TCP | `tcp://127.0.0.1:61616`, nếu broker bind vào interface tương ứng | Dùng `localhost` dù broker nằm máy khác |
-| Container ứng dụng và broker trong cùng network có DNS `artemis` | `tcp://artemis:61616` | Dùng `localhost:61616`, trỏ về **chính container ứng dụng** |
-| Ứng dụng ngoài host Docker có published port | `tcp://broker-host.example:61616` nếu port được publish và firewall cho phép | Dùng tên container chỉ phân giải được trong network nội bộ |
-| Pod Kubernetes kết nối Service `mq` trong cùng namespace | `tcp://mq:61616` khi Service expose port đó | Dùng Pod IP cố định, hoặc gửi tới cổng không tồn tại trên Service |
-| Client nằm sau NAT/load balancer | DNS/port của listener mà client truy cập được | Đưa địa chỉ bind `0.0.0.0` vào cấu hình client |
+| App runs **on the same host** as the TCP broker | `tcp://127.0.0.1:61616`, if broker binds that interface | Using `localhost` when the broker is actually on another host |
+| App container and broker on the same network with DNS `artemis` | `tcp://artemis:61616` | Using `localhost:61616`, which points to **the app container itself** |
+| App outside Docker host with a published port | `tcp://broker-host.example:61616` if port is published and firewalled properly | Using a container name resolvable only on the internal Docker network |
+| Kubernetes Pod connecting to Service `mq` in the same namespace | `tcp://mq:61616` when the Service exposes that port | Using a fixed Pod IP, or targeting a port the Service does not expose |
+| Client behind NAT/load balancer | Listener DNS/port reachable by the client | Putting the bind address `0.0.0.0` into client configuration |
 
-**Ví dụ:** Docker map port host `16161` tới container `61616`. Client bên ngoài host dùng `broker-host:16161`, còn container khác cùng Docker network có thể dùng `broker-container:61616`. Đừng đoán port của client từ số port bên trong container; phải xem đường kết nối thực tế.
+**Example:** Docker maps host port `16161` to container port `61616`. Clients outside the host use `broker-host:16161`, while another container on the same Docker network can use `broker-container:61616`. Do not guess the client port from the container's internal port; inspect the actual network path.
 
-Cần kiểm tra cả **DNS**, route, listener, firewall, network policy, proxy và chứng chỉ TLS. Ping thành công không bảo đảm cổng messaging mở; TCP connect thành công cũng chưa bảo đảm handshake JMS/protocol và authentication thành công.
+Verify **DNS**, routing, listeners, firewalls, network policies, proxies, and TLS certificates. A successful ping does not guarantee messaging ports are open; a successful TCP connect does not guarantee JMS/protocol handshakes or authentication succeed.
 
-## 3. Port là thuộc tính của listener, không phải bản thân chuẩn JMS
+## 3. Ports Are Listener Properties, Not Part of the JMS Standard
 
-Những giá trị dưới đây là **cổng thường gặp**, không phải quy định bắt buộc của giao thức. Operator có thể đổi port, tắt acceptor hoặc gộp nhiều giao thức vào cùng acceptor.
+The numbers below are **common default ports**, not protocol mandates. Operators can change ports, disable acceptors, or multiplex protocols onto one acceptor.
 
-| Giao thức/endpoint | Cổng thường gặp | Client tương ứng | Điều cần xác minh |
+| Protocol/Endpoint | Common Port | Matching Client | What to Verify |
 | --- | ---: | --- | --- |
-| OpenWire trên ActiveMQ Classic | `61616` | `org.apache.activemq.ActiveMQConnectionFactory` (Classic) | Classic transport connector có mở `tcp://...` hoặc TLS không |
-| Artemis CORE | `61616` | `org.apache.activemq.artemis.jms.client.ActiveMQConnectionFactory` | Artemis acceptor có bật `CORE` không |
-| AMQP 1.0 trên Artemis | `5672` hoặc `61616` | AMQP 1.0 client, chẳng hạn Apache Qpid JMS | Listener có bật `AMQP` và hỗ trợ TLS như yêu cầu không |
-| STOMP trên Artemis | `61613` hoặc một port chung | STOMP client | Acceptor có bật `STOMP`, heartbeat STOMP được thương lượng thế nào |
-| MQTT trên Artemis | `1883` hoặc một port chung | MQTT client | Acceptor có bật `MQTT` và MQTT keepalive thế nào |
-| Web console/HTTP management | Thường `8161` | Browser/HTTP management client | **Không** phải JMS messaging endpoint |
+| OpenWire on ActiveMQ Classic | `61616` | `org.apache.activemq.ActiveMQConnectionFactory` (Classic) | Whether Classic transport connector opens `tcp://...` or TLS |
+| Artemis CORE | `61616` | `org.apache.activemq.artemis.jms.client.ActiveMQConnectionFactory` | Whether Artemis acceptor enables `CORE` |
+| AMQP 1.0 on Artemis | `5672` or `61616` | AMQP 1.0 client, e.g. Apache Qpid JMS | Whether listener enables `AMQP` and required TLS |
+| STOMP on Artemis | `61613` or shared port | STOMP client | Whether acceptor enables `STOMP` and how STOMP heartbeats negotiate |
+| MQTT on Artemis | `1883` or shared port | MQTT client | Whether acceptor enables `MQTT` and MQTT keepalive settings |
+| Web console/HTTP management | Often `8161` | Browser/HTTP management client | **Not** a JMS messaging endpoint |
 
-Ví dụ Artemis có thể bật nhiều protocol cùng trên `61616`. Client OpenWire và client CORE có thể kết nối cùng cổng đó **nếu acceptor cho phép cả hai**; việc chia sẻ port không khiến một CORE client tự hiểu OpenWire. Tương tự, client Qpid JMS dùng AMQP vẫn cần đúng scheme và AMQP handshake.
+For instance, Artemis can enable multiple protocols together on `61616`. An OpenWire client and a CORE client can share that port **if the acceptor allows both**; sharing a port does not make a CORE client understand OpenWire. Likewise, a Qpid JMS client speaking AMQP still needs the proper scheme and AMQP handshake.
 
-**Không nhầm Java API với wire protocol:**
+**Do not confuse Java APIs with wire protocols:**
 
-- JMS/Jakarta Messaging là **API** của ứng dụng Java.
-- ActiveMQ Classic JMS client thường dùng **OpenWire**.
-- Artemis JMS/Jakarta client thường dùng **Artemis CORE**.
-- Qpid JMS cung cấp API JMS qua **AMQP 1.0**.
-- Một broker Artemis có thể nhận nhiều protocol, nhưng từng client vẫn phải nói đúng protocol.
+- JMS/Jakarta Messaging is the application's **API**.
+- ActiveMQ Classic JMS clients usually speak **OpenWire**.
+- Artemis JMS/Jakarta clients usually speak **Artemis CORE**.
+- Qpid JMS exposes the JMS API over **AMQP 1.0**.
+- One Artemis broker can accept multiple protocols, yet each client must still speak a supported protocol.
 
-Do đó `tcp://host:61616` chỉ đủ cho cấu hình kết nối khi bạn đã xác định loại client, protocol acceptor và chính sách TLS/authentication.
+Therefore, `tcp://host:61616` is sufficient connection info only once you know the client type, acceptor protocols, and TLS/authentication policy.
 
-## 4. Cấu hình listener của broker
+## 4. Configuring Broker Listeners
 
-### 4.1. Artemis: `<acceptor>` trong `broker.xml`
+### 4.1. Artemis: `<acceptor>` in `broker.xml`
 
-Trích đoạn đặt bên trong phần cấu hình `<core>` của Artemis (không phải một `broker.xml` hoàn chỉnh):
+Fragment placed inside Artemis's `<core>` section (not a complete `broker.xml`):
 
 ```xml
 <acceptors>
-    <!-- Listener CORE dành cho Artemis JMS/Core client -->
+    <!-- CORE listener for Artemis JMS/Core clients -->
     <acceptor name="core">
         tcp://0.0.0.0:61616?protocols=CORE;tcpNoDelay=true
     </acceptor>
 
-    <!-- AMQP 1.0 dành cho Qpid JMS hoặc AMQP client -->
+    <!-- AMQP 1.0 for Qpid JMS or AMQP clients -->
     <acceptor name="amqp">
         tcp://0.0.0.0:5672?protocols=AMQP
     </acceptor>
 </acceptors>
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `name` phân biệt acceptor trong cấu hình.
-- `tcp://0.0.0.0:61616` là địa chỉ **server bind**; có thể thay `0.0.0.0` bằng IP/interface được phép nhận kết nối.
-- `protocols=CORE` giới hạn giao thức được xử lý tại acceptor đó. Để mở nhiều protocol tại một listener, dùng danh sách phù hợp, ví dụ `protocols=CORE,AMQP`.
-- Artemis dùng dấu `;` để phân tách nhiều tham số transport trong những URI acceptor như ví dụ. Kiểm tra cú pháp theo **phiên bản Artemis** và vị trí sử dụng (broker, client hoặc connector).
+- `name` identifies the acceptor in configuration.
+- `tcp://0.0.0.0:61616` is the **server bind** address; `0.0.0.0` can be replaced with specific permitted IP/interfaces.
+- `protocols=CORE` restricts which protocols that acceptor handles. To enable multiple protocols on one listener, provide a list such as `protocols=CORE,AMQP`.
+- Artemis uses `;` to separate transport parameters in acceptor URIs like this example. Check exact syntax for your **Artemis version** and config location (broker, client, or connector).
 
-Trong môi trường an toàn, không nên tự động bind mọi listener lên mọi interface. Nếu acceptor lắng nghe trên `0.0.0.0`, hãy kiểm soát ingress, TLS, authentication và quyền gửi/nhận queue/address từ xa.
+In secure environments, avoid binding every listener to all interfaces automatically. If an acceptor listens on `0.0.0.0`, enforce ingress controls, TLS, authentication, and remote queue/address permissions.
 
-Để tránh xung đột, hai acceptor không thể cùng bind **một IP:port** với các transport thông thường chỉ bằng cách đổi `name`. Nếu muốn nhiều protocol chung một port, cấu hình chúng **trên cùng acceptor**.
+To avoid conflicts, two acceptors cannot bind the **same IP:port** under ordinary transports simply by picking different `name` values. To share a port across multiple protocols, list them **on the same acceptor**.
 
 ### 4.2. ActiveMQ Classic: `<transportConnector>`
 
-Trích đoạn trong cấu hình broker Classic:
+Fragment inside Classic broker configuration:
 
 ```xml
 <transportConnectors>
@@ -130,9 +130,9 @@ Trích đoạn trong cấu hình broker Classic:
 </transportConnectors>
 ```
 
-`wireFormat.maxInactivityDuration=30000` đặt thời lượng kiểm tra inactivity của OpenWire theo đơn vị mili giây; giá trị hiệu dụng có thể được **thương lượng với peer**. Đây là tham số khác với client-side `connectionTimeout` (thời gian chờ TCP connect).
+`wireFormat.maxInactivityDuration=30000` sets OpenWire's inactivity check interval in milliseconds; the effective value can be **negotiated with the peer**. This differs from client-side `connectionTimeout` (TCP connect wait time).
 
-Khi nối nhiều option trong thuộc tính XML bằng dấu `&`, phải escape thành `&amp;`:
+When joining multiple options with `&` inside an XML attribute, escape `&` as `&amp;`:
 
 ```xml
 <transportConnector
@@ -140,104 +140,104 @@ Khi nối nhiều option trong thuộc tính XML bằng dấu `&`, phải escape
     uri="tcp://0.0.0.0:61616?wireFormat.maxInactivityDuration=30000&amp;maximumConnections=1000"/>
 ```
 
-Phải chắc chắn chính phiên bản transport bạn dùng hỗ trợ từng option. Không chuyển tên option từ Artemis sang Classic chỉ vì hai URI đều bắt đầu bằng `tcp://`.
+Verify your exact transport version supports each option. Do not copy option names from Artemis to Classic just because both URIs start with `tcp://`.
 
-### 4.3. TLS làm thay đổi handshake, không chỉ số port
+### 4.3. TLS Changes the Handshake, Not Just the Port
 
-Có hai cấu hình thường gặp:
+Two common setups:
 
 ```text
-# Classic: SSL transport, nếu broker có SSL connector tương ứng
+# Classic: SSL transport, when broker has a matching SSL connector
 ssl://broker.example:61617
 
-# Artemis CORE: TCP transport có TLS, khi cả acceptor/client cấu hình TLS
+# Artemis CORE: TCP transport with TLS, when both acceptor and client configure TLS
 tcp://broker.example:61616?sslEnabled=true
 ```
 
-Cách bật TLS, cung cấp keystore/truststore và xác minh chứng chỉ phụ thuộc provider. **Không đưa mật khẩu, private key hoặc URI chứa credentials vào source control.** Một cổng không hỗ trợ TLS sẽ không hiểu TLS handshake dù bạn đổi `tcp://` thành `ssl://`. Ngược lại, client plain TCP sẽ lỗi khi kết nối nhầm tới listener chỉ nhận TLS.
+How TLS is enabled, how keystores/truststores are supplied, and how certificates are validated depend on the provider. **Never commit passwords, private keys, or URIs containing credentials to source control.** A non-TLS port will fail a TLS handshake even if you change `tcp://` to `ssl://`. Conversely, a plain TCP client will fail when pointed at a TLS-only listener.
 
-TLS certificate có tên máy chủ (SAN) cần khớp DNS client sử dụng; khi đi qua DNS nội bộ hoặc proxy, đừng vô hiệu hóa hostname verification chỉ để che lỗi cấu hình.
+The TLS certificate's hostname (SAN) must match the DNS name used by clients; when routing through internal DNS or proxies, do not disable hostname verification just to hide a configuration mismatch.
 
-## 5. Bốn loại timeout khác nhau
+## 5. Four Different Kinds of Timeouts
 
-Cùng là “timeout 5 giây” nhưng ý nghĩa rất khác. Sơ đồ giúp phân biệt thời điểm tác động:
+All can be called a "5-second timeout", yet their meanings differ sharply. This diagram shows when each applies:
 
 ```mermaid
 flowchart LR
-    A["DNS / TCP connect"] --> B["TLS và protocol handshake"]
-    B --> C["Broker connection hoạt động"]
-    C --> D["JMS call / gửi hoặc commit"]
+    A["DNS / TCP connect"] --> B["TLS and protocol handshake"]
+    B --> C["Active broker connection"]
+    C --> D["JMS call / send or commit"]
     C --> E["Consumer receive(timeout)"]
-    C --> F["Giám sát inactivity / heartbeat"]
-    F -->|"Peer mất liên lạc"| G["Đánh dấu lỗi / đóng kết nối"]
+    C --> F["Inactivity / heartbeat monitoring"]
+    F -->|"Peer unreachable"| G["Flag failure / close connection"]
     G --> H["Failover / reconnect"]
 ```
 
-| Loại thời hạn | Bắt đầu tính khi nào | Dùng để làm gì | Không được nhầm với |
+| Timeout Type | Starts Counting When | Purpose | Do Not Confuse With |
 | --- | --- | --- | --- |
-| **TCP connect timeout** | Mở socket mới tới broker | Tránh treo lâu khi IP/cổng không phản hồi SYN | Phát hiện connection đã tồn tại chết sau đó |
-| **TLS/handshake timeout** | Bắt tay TLS hoặc protocol/authentication | Tránh chờ vô hạn ở pha xác lập kết nối | TCP connect đã thành công |
-| **Call/request timeout** | Client chờ một broker response cho thao tác đồng bộ | Giới hạn thời gian chờ lệnh gửi, tạo consumer, commit… theo cơ chế provider | `receive(timeout)` hoặc heartbeat |
-| **`MessageConsumer.receive(timeout)`** | Consumer bắt đầu chờ message | Trả về `null` nếu **chưa có message** đúng hạn | Kết luận rằng socket/broker đã chết |
-| **Heartbeat/inactivity interval** | Connection đã thiết lập; theo dõi lưu lượng và ping | Phát hiện peer không còn trao đổi dữ liệu | Business response timeout |
-| **Connection TTL / idle timeout** | Sau lần hoạt động/keepalive cuối hợp lệ theo protocol | Broker/client xác định connection quá lâu không phản hồi | TTL của **message** (`JMSExpiration`) |
-| **Reconnect retry interval / budget** | Sau lần connect/reconnect thất bại | Điều phối lần thử tiếp theo và giới hạn thời gian phục hồi | Chống gửi trùng nghiệp vụ |
+| **TCP connect timeout** | Opening a new socket to broker | Avoid hanging long when IP/port drops SYNs | Detecting an already-open connection dying later |
+| **TLS/handshake timeout** | TLS or protocol/auth negotiation | Avoid waiting forever during connection setup | Completed TCP connect |
+| **Call/request timeout** | Client awaits broker reply to a synchronous op | Bound wait for send, create consumer, commit… per provider | `receive(timeout)` or heartbeats |
+| **`MessageConsumer.receive(timeout)`** | Consumer begins waiting for a message | Returns `null` if **no message** arrives in time | Concluding the socket or broker is dead |
+| **Heartbeat/inactivity interval** | Connection is established; watches traffic and pings | Detects a peer that stopped exchanging data | Business response timeout |
+| **Connection TTL / idle timeout** | After last valid traffic/keepalive per protocol | Broker/client deems silent connection dead and frees resources | **Message** TTL (`JMSExpiration`) |
+| **Reconnect retry interval / budget** | After a connect/reconnect attempt fails | Coordinates next retry and caps recovery window | Duplicate prevention |
 
-### 5.1. Cạm bẫy `receive(5000)`
+### 5.1. The `receive(5000)` Trap
 
 ```java
 Message message = consumer.receive(5_000);
 
 if (message == null) {
-    // Không có message phù hợp được trả về trong 5 giây.
-    // KHÔNG đủ chứng minh broker đã chết hoặc TCP connection đã hỏng.
+    // No matching message arrived within 5 seconds.
+    // NOT sufficient proof that the broker died or the TCP socket broke.
 }
 ```
 
-Một queue trống, message selector không khớp, một consumer khác nhận message, connection chưa `start()` hoặc message bị chặn bởi policy đều có thể khiến `receive(timeout)` trả về `null`. Nếu code cứ dùng timeout của `receive` như tín hiệu broker chết, ứng dụng có thể tự reconnect vô ích hoặc sinh nhiều connection.
+An empty queue, non-matching selector, competing consumer taking the message, connection not `start()`ed, or a broker policy blocking delivery can all make `receive(timeout)` return `null`. Treating `receive` timeouts as dead-broker signals causes pointless reconnect loops or connection churn.
 
-### 5.2. Call timeout khác kết quả giao dịch
+### 5.2. Call Timeout Differs from Transaction Outcome
 
-Giả sử một lệnh `session.commit()` tới broker bị timeout ngay khi mất mạng. Ứng dụng **chưa chắc biết được** broker đã commit hay chưa. Một timeout của client chỉ nói rằng client **không nhận được kết quả xác nhận đúng hạn**, không phải bằng chứng giao dịch chắc chắn thất bại.
+Suppose `session.commit()` times out right as the network drops. The application **cannot know for certain** whether the broker committed. A client timeout only means the client **did not receive confirmation in time**, not proof the transaction rolled back.
 
-Nếu producer retry một message sau sự cố này, cần business ID, idempotent consumer hoặc duplicate-detection phù hợp. Nếu consumer đã gọi dịch vụ ngoài rồi mất kết nối trước khi ack, message có thể được redeliver. Những việc này liên quan đến độ tin cậy JMS, nhưng căn nguyên là **timeout và ranh giới xác nhận**, không phải routing queue/topic.
+If a producer retries after this failure, it needs a business ID, idempotent consumer, or duplicate detection. If a consumer already called an external service and lost connection before ACKing, the message may be redelivered. These are JMS reliability concerns, whose root cause is **timeouts and confirmation boundaries**, not queue/topic routing.
 
-## 6. Artemis CORE: `clientFailureCheckPeriod` và `connectionTTL`
+## 6. Artemis CORE: `clientFailureCheckPeriod` and `connectionTTL`
 
-Artemis CORE có cơ chế kiểm tra connection sống bằng lưu lượng và ping ở tầng protocol. Hai tham số dễ bị đánh đồng:
+Artemis CORE monitors connection liveness using traffic and protocol pings. Two parameters are frequently confused:
 
-- **`clientFailureCheckPeriod`:** chu kỳ phía **client** kiểm tra có còn nhận packet từ **server** hay không. Nếu server không phát packet hợp lệ trong ngưỡng tương ứng, client có thể phát hiện lỗi và chuyển sang xử lý reconnect/failure.
-- **`connectionTTL`:** khoảng thời gian mà **server** cho phép một connection im lặng trước khi coi client không còn sống và giải phóng tài nguyên. Client CORE có thể gửi packet ping để duy trì connection khi không có message nghiệp vụ.
-- **`connection-ttl-override`:** tùy chọn **phía Artemis broker** để ép TTL cho connection ở mức server, thay vì dựa hoàn toàn vào thời hạn mà client đề xuất. Áp dụng có chủ đích vì có thể ảnh hưởng nhiều client.
+- **`clientFailureCheckPeriod`:** how often the **client** checks whether packets are still arriving from the **server**. If the server sends no valid packets within the threshold, the client detects failure and triggers reconnect/failure handling.
+- **`connectionTTL`:** how long the **server** lets a connection stay silent before declaring the client dead and reclaiming resources. CORE clients send pings to keep connections alive when no business traffic flows.
+- **`connection-ttl-override`:** an **Artemis broker-side** option forcing connection TTL on the server rather than relying solely on client-proposed values. Apply deliberately because it affects multiple clients.
 
-Các giá trị ví dụ sau được chọn để minh họa, **không phải cấu hình mặc định hoặc khuyến nghị cố định**:
+The example values below are illustrative only, **not defaults or fixed recommendations**:
 
 ```text
 clientFailureCheckPeriod = 10_000 ms (10 s)
 connectionTTL            = 30_000 ms (30 s)
 callTimeout              =  8_000 ms ( 8 s)
 retryInterval            =  1_000 ms ( 1 s)
-reconnectAttempts        =  5 lần
+reconnectAttempts        =  5 attempts
 ```
 
-Mục đích của việc để connection TTL dài hơn chu kỳ kiểm tra là cho phép truyền heartbeat và chịu một mức dao động mạng nhất định. Giá trị vận hành cần được chọn dựa trên GC pause, network jitter, firewall/NAT idle timeout, tải và SLO phát hiện sự cố. Không ép TTL quá thấp nếu có khả năng JVM dừng lâu do GC, CPU starvation hoặc network congestion.
+Setting `connectionTTL` longer than the check period leaves room for heartbeats and moderate network jitter. Tune operational values based on GC pauses, network jitter, firewall/NAT idle timeouts, load, and failure-detection SLOs. Never set TTL too low if JVM pauses from GC, CPU starvation, or network congestion can occur.
 
-### 6.1. Cấu hình phía broker Artemis
+### 6.1. Artemis Broker-Side Configuration
 
-Ví dụ chỉ trích cấu hình `<core>` trong `broker.xml`:
+Excerpt inside `<core>` of `broker.xml`:
 
 ```xml
-<!-- Chỉ đặt khi muốn broker chủ động override TTL của client. -->
+<!-- Set only when the broker should override client-proposed TTLs. -->
 <connection-ttl-override>60000</connection-ttl-override>
 ```
 
-Giá trị `60000` là **60 giây**. Thiết lập này không tự quy định thời gian retry của client, cũng không đảm bảo client phát hiện server chết sau đúng 60 giây. Bên nào phát hiện và khi nào còn tùy dòng packet, protocol, thiết lập của peer và nhịp kiểm tra của broker.
+`60000` means **60 seconds**. This setting does not govern client retry intervals, nor guarantee clients detect a dead server in exactly 60 seconds. Which side detects first and when depends on packet flow, protocol, peer settings, and broker sweep intervals.
 
-Với **AMQP 1.0**, nhịp kiểm tra sống dùng cơ chế AMQP idle-timeout; **STOMP** dùng thương lượng header `heart-beat`; **MQTT** có Keep Alive trong gói CONNECT. Không coi `clientFailureCheckPeriod` của Artemis CORE là một “tham số chung” chạy được y hệt cho client AMQP/STOMP/MQTT.
+For **AMQP 1.0**, liveness uses AMQP idle-timeout; **STOMP** negotiates `heart-beat` headers; **MQTT** uses Keep Alive in the CONNECT packet. Do not treat Artemis CORE's `clientFailureCheckPeriod` as a universal parameter that behaves identically for AMQP/STOMP/MQTT clients.
 
-### 6.2. Cấu hình Java Jakarta JMS với Artemis client
+### 6.2. Java Jakarta JMS Configuration with the Artemis Client
 
-Maven dependency minh họa (chọn phiên bản thực tế theo BOM của dự án):
+Illustrative Maven dependency (pick actual version from your project BOM):
 
 ```xml
 <dependency>
@@ -247,7 +247,7 @@ Maven dependency minh họa (chọn phiên bản thực tế theo BOM của dự
 </dependency>
 ```
 
-Ví dụ tạo connection bằng provider Artemis, cấu hình giới hạn chờ và kiểm tra sống:
+Example creating a connection via the Artemis provider with timeouts and liveness checks configured:
 
 ```java
 import jakarta.jms.Connection;
@@ -267,7 +267,7 @@ public final class ArtemisConnectionProbe {
         ActiveMQConnectionFactory factory =
                 new ActiveMQConnectionFactory(url);
 
-        // Giá trị lab minh họa; cần kiểm thử với broker thật.
+        // Illustrative lab values; test against a real broker.
         factory.setClientFailureCheckPeriod(10_000L);
         factory.setConnectionTTL(30_000L);
         factory.setCallTimeout(8_000L);
@@ -284,7 +284,7 @@ public final class ArtemisConnectionProbe {
             Session session = connection.createSession(
                     true, Session.SESSION_TRANSACTED);
             try {
-                // Queue ops.probe cần có sẵn hoặc được phép auto-create.
+                // Queue ops.probe must exist or allow auto-create.
                 Queue queue = session.createQueue("ops.probe");
                 MessageProducer producer = session.createProducer(queue);
                 try {
@@ -320,23 +320,23 @@ public final class ArtemisConnectionProbe {
 }
 ```
 
-Thiết lập `BROKER_URL` ví dụ `tcp://broker.internal:61616` và các biến credential tương ứng. Code sử dụng **Artemis Jakarta client** và interface `jakarta.jms`, không dùng `org.apache.activemq.ActiveMQConnectionFactory` của Classic.
+Set `BROKER_URL`, e.g., `tcp://broker.internal:61616`, along with the credential variables. This code uses the **Artemis Jakarta client** and `jakarta.jms` interfaces, not Classic's `org.apache.activemq.ActiveMQConnectionFactory`.
 
-**Giải thích các thời gian trong code:**
+**Explaining the timings in code:**
 
-- `setClientFailureCheckPeriod(10_000L)` và `setConnectionTTL(30_000L)` liên quan đến kiểm tra sức sống của **connection CORE**.
-- `setCallTimeout(8_000L)` liên quan đến việc chờ phản hồi các thao tác đồng bộ của client Artemis. Đây không phải timeout nhận message.
-- `setRetryInterval(1_000L)` và `setReconnectAttempts(5)` điều khiển hành vi thử lại khi client đã vào giai đoạn reconnect. Chúng không nhất thiết chi phối mọi lỗi khởi tạo connection ban đầu; cần kiểm tra thêm cấu hình initial-connect theo phiên bản nếu yêu cầu.
-- `ExceptionListener` dùng để quan sát lỗi bất đồng bộ, nhưng không thay thế logging của provider, health probe và thông tin failover. Không nên coi listener này được gọi đúng một lần cho **mọi** sự kiện mạng.
-- `session.commit()` có thể thất bại với trạng thái không rõ ràng khi kết nối mất đúng thời điểm commit. Trong hệ thống thật, dùng ID nghiệp vụ và cơ chế chống trùng.
+- `setClientFailureCheckPeriod(10_000L)` and `setConnectionTTL(30_000L)` relate to **CORE connection** liveness checking.
+- `setCallTimeout(8_000L)` governs waiting for synchronous Artemis client operations. It is not a message receive timeout.
+- `setRetryInterval(1_000L)` and `setReconnectAttempts(5)` control retry behavior once the client enters reconnection. They do not necessarily govern every initial connection failure; check version-specific initial-connect settings if needed.
+- `ExceptionListener` observes asynchronous failures, but does not replace provider logging, health probes, or failover telemetry. Do not assume it is invoked exactly once for **every** network event.
+- `session.commit()` can fail with an uncertain outcome if the connection drops right at commit time. Real systems need business IDs and deduplication.
 
-Trong một số ứng dụng, không cần set từng thuộc tính bằng Java nếu framework/BOM đã quản lý `ConnectionFactory`. Quan trọng là xác nhận cấu hình cuối cùng của **physical connection** thực sự được tạo.
+In some applications, you need not call setters in Java if a framework/BOM manages `ConnectionFactory`. What matters is verifying the final configuration of the actual **physical connection** created.
 
-## 7. ActiveMQ Classic OpenWire: InactivityMonitor và Failover Transport
+## 7. ActiveMQ Classic OpenWire: InactivityMonitor and Failover Transport
 
-Classic sử dụng **OpenWire InactivityMonitor** để phát hiện khoảng thời gian kết nối không có dữ liệu hợp lệ. Khi một peer lâu không gửi packet, transport có thể gửi `KeepAliveInfo` và/hoặc đánh dấu connection không còn hoạt động theo cấu hình đã thương lượng.
+Classic uses the **OpenWire InactivityMonitor** to detect when a connection carries no valid data for too long. When a peer goes quiet, the transport can emit `KeepAliveInfo` and/or mark the connection dead per negotiated settings.
 
-Một cấu hình broker mẫu:
+Sample broker configuration:
 
 ```xml
 <transportConnectors>
@@ -345,29 +345,29 @@ Một cấu hình broker mẫu:
 </transportConnectors>
 ```
 
-Ở đây `30000` là **30 giây**, nhưng đừng suy rằng crash sẽ luôn bị phát hiện chính xác ở mốc 30 giây. Có thể còn thời gian handshake, initial delay, scheduling, độ trễ OS và chính sách từ phía client.
+Here `30000` is **30 seconds**, though you should not assume crashes are always detected at exactly 30 seconds. Handshakes, initial delays, scheduling, OS latency, and client-side settings all contribute.
 
-### 7.1. URI `failover:(...)` là cơ chế reconnect, không phải heartbeat
+### 7.1. The `failover:(...)` URI Is a Reconnect Mechanism, Not a Heartbeat
 
-Ví dụ client Classic:
+Classic client example:
 
 ```text
 failover:(tcp://broker-a:61616,tcp://broker-b:61616)?randomize=false&initialReconnectDelay=1000&maxReconnectAttempts=10&timeout=10000
 ```
 
-Các tùy chọn minh họa:
+Illustrative options:
 
-| Thành phần | Ý nghĩa |
+| Component | Meaning |
 | --- | --- |
-| `tcp://broker-a:61616`, `tcp://broker-b:61616` | Các endpoint client có thể thử kết nối |
-| `randomize=false` | Thử URI theo thứ tự thay vì chọn ngẫu nhiên |
-| `initialReconnectDelay=1000` | Thời gian chờ ban đầu trước các lần thử lại theo cấu hình |
-| `maxReconnectAttempts=10` | Giới hạn lần reconnect; giá trị âm thường dùng để cho phép thử không giới hạn, kiểm tra theo version |
-| `timeout=10000` | Giới hạn thời gian chờ của **send operations** khi failover đang phục hồi, không có nghĩa tắt cơ chế reconnect sau 10 giây |
+| `tcp://broker-a:61616`, `tcp://broker-b:61616` | Broker endpoints the client may attempt |
+| `randomize=false` | Try URIs in listed order rather than randomly |
+| `initialReconnectDelay=1000` | Initial wait before retry attempts per configuration |
+| `maxReconnectAttempts=10` | Maximum reconnect attempts; negative values typically allow unlimited retries—verify per version |
+| `timeout=10000` | Wait limit for **send operations** while failover is recovering; does not disable reconnect after 10 seconds |
 
-**Phân biệt:** InactivityMonitor giúp **nhận ra** connection gặp lỗi; Failover Transport giúp **thử nối lại** hoặc chuyển sang endpoint khác. Cấu hình failover không tự cấp bản sao dữ liệu trên broker B. Nếu A và B là hai broker độc lập không có topology HA/shared store/replication tương thích, chuyển endpoint có thể khiến client tới một nơi **không chứa queue state mong đợi**.
+**Distinction:** `InactivityMonitor` **detects** a failed connection; Failover Transport **tries reconnecting** or switching endpoints. Failover configuration does not automatically replicate data onto broker B. If A and B are two standalone brokers without compatible HA/shared-store/replication topology, switching endpoints can land the client on a broker **lacking the expected queue state**.
 
-### 7.2. Ví dụ client Java dùng Classic Failover Transport
+### 7.2. Java Client Example Using Classic Failover Transport
 
 Maven dependency:
 
@@ -379,7 +379,7 @@ Maven dependency:
 </dependency>
 ```
 
-Code minh họa:
+Illustrative code:
 
 ```java
 import javax.jms.Connection;
@@ -403,7 +403,7 @@ public final class ClassicFailoverProbe {
                     System.err.println("Classic JMS error: "
                             + error.getMessage()));
             connection.start();
-            // Tạo session/consumer hoặc producer sau khi kết nối sẵn sàng.
+            // Create sessions/consumers or producers once connected.
         } finally {
             connection.close();
         }
@@ -411,25 +411,25 @@ public final class ClassicFailoverProbe {
 }
 ```
 
-Trong môi trường production, đưa URL và credentials vào cấu hình/secret thay vì hardcode, đồng thời quan sát log của failover transport để biết client đang nối tới endpoint nào. Cần định nghĩa số lần retry và mức chờ phù hợp SLO: retry vô hạn có thể khiến luồng xử lý chờ rất lâu, còn retry quá ít khiến ứng dụng dễ mất kết nối trước khi broker phục hồi.
+In production, move URLs and credentials into configuration/secrets rather than hardcoding, and monitor failover transport logs to see which endpoint the client connects to. Choose retry counts and wait limits aligned with SLOs: infinite retries can stall threads indefinitely, while too few retries drop connections before a broker finishes recovering.
 
-**Không áp dụng URI `failover:(...)` của Classic cho Artemis CORE client một cách máy móc.** Artemis cung cấp cơ chế reconnect/HA và URI client riêng. Dùng đúng provider và cú pháp được hỗ trợ.
+**Do not mechanically apply Classic's `failover:(...)` URI to an Artemis CORE client.** Artemis uses its own reconnect/HA mechanisms and client URI syntax. Always use the syntax supported by your actual provider.
 
-## 8. Heartbeat, TCP keepalive và các trường hợp “nửa mở”
+## 8. Heartbeats, TCP Keepalive, and "Half-Open" Connections
 
-Khi broker tắt bình thường, socket thường đóng có trật tự; peer phát hiện sớm qua EOF hoặc error. Nhưng nếu router/firewall âm thầm chặn mọi packet, connection có thể ở trạng thái **half-open**: một bên vẫn coi socket đang hoạt động dù bên kia không còn liên lạc được.
+When a broker shuts down cleanly, sockets normally close orderly and peers detect EOF or an error quickly. When a router/firewall silently drops every packet, connections can enter a **half-open** state: one side still sees an active socket while the peer is unreachable.
 
-### 8.1. Ba mức kiểm tra sống
+### 8.1. Three Levels of Liveness Checks
 
-| Lớp | Ví dụ | Ưu điểm | Giới hạn |
+| Layer | Examples | Strengths | Limits |
 | --- | --- | --- | --- |
-| **TCP của hệ điều hành** | `SO_KEEPALIVE` / hệ thống TCP keepalive | Phát hiện một số kết nối không còn hoạt động ở tầng socket | Mặc định có thể rất lâu; phụ thuộc OS, NAT và proxy |
-| **Messaging protocol** | Artemis CORE ping/connection TTL, OpenWire InactivityMonitor, AMQP idle-timeout, STOMP heart-beat, MQTT Keep Alive | Thiết kế cho liveness của broker-client; điều chỉnh gần SLO | Không thể ngăn mọi false positive khi mạng/GC bị nghẽn |
-| **Ứng dụng nghiệp vụ** | Timeout request–reply, health check, probe có ack, latency SLO | Kiểm tra luồng nghiệp vụ thực tế | Timeout nghiệp vụ không cho biết ngay nguyên nhân mạng |
+| **OS TCP** | `SO_KEEPALIVE` / OS TCP keepalive | Detects some dead sockets at the OS socket layer | Defaults are often very long; depends on OS, NAT, and proxies |
+| **Messaging protocol** | Artemis CORE ping/connection TTL, OpenWire InactivityMonitor, AMQP idle-timeout, STOMP heart-beat, MQTT Keep Alive | Tailored to client-broker liveness; tunable near SLOs | Cannot eliminate all false positives under heavy network/GC stalls |
+| **Application business layer** | Request–reply timeouts, health checks, acked probes, latency SLOs | Tests end-to-end business flow | Business timeouts do not immediately pinpoint network root causes |
 
-**Không dựa riêng vào TCP keepalive của hệ điều hành** để đảm bảo phát hiện sự cố trong vài giây. Giá trị mặc định OS thường không phù hợp cho dịch vụ cần khôi phục nhanh, và load balancer/NAT có thể ngắt kết nối idle theo chính sách riêng.
+**Do not rely solely on OS TCP keepalive** to guarantee sub-minute failure detection. OS defaults rarely suit fast recovery, and load balancers/NATs may reap idle connections under their own policies.
 
-### 8.2. Timeline khi mất kết nối
+### 8.2. Disconnect Timeline
 
 ```mermaid
 sequenceDiagram
@@ -438,141 +438,141 @@ sequenceDiagram
     participant B as Artemis Broker
     C->>B: TCP + CORE handshake
     C->>B: Message / CORE ping
-    Note over N: Network blackhole: drop packet hai chiều
-    C-xN: Ping hoặc request không đến broker
-    B-xN: Không nhận heartbeat mới
-    Note over B: Khi connection TTL thực sự hết
+    Note over N: Network blackhole: drops packets both ways
+    C-xN: Ping or request never reaches broker
+    B-xN: Receives no new heartbeats
+    Note over B: Once connection TTL actually expires
     B-->>B: Mark dead, close connection, release resources
-    Note over C: Sau client failure check / call timeout
+    Note over C: After client failure check / call timeout
     C-->>C: Mark failure, start reconnect policy
-    C->>B: Tạo kết nối mới khi đường mạng phục hồi
+    C->>B: Open new connection once network recovers
 ```
 
-Đây là **diễn tiến khái niệm**. Broker và client có thể phát hiện ở thời điểm khác nhau; không có cơ chế bảo đảm hai bên cùng chuyển trạng thái đồng thời. Trong một network partition, client có thể tưởng broker chết trong khi broker vẫn đang xử lý request trước đó. Chính vì vậy cần thiết kế retry và idempotency cho đường gửi message.
+This is a **conceptual progression**. Broker and client can detect failure at different times; nothing forces both sides to transition simultaneously. During a network partition, the client may think the broker died while the broker is still processing an earlier request. That is precisely why send retries and idempotency are essential.
 
-### 8.3. Đặt timeout phù hợp với hạ tầng
+### 8.3. Matching Timeouts to Infrastructure
 
-Giả sử policy của load balancer đóng connection hoàn toàn idle sau 5 phút. Nếu heartbeat của protocol được gửi thường xuyên và được LB coi là activity, connection có thể giữ được; nếu không, sẽ bị cắt dù ứng dụng không gửi message nghiệp vụ.
+Suppose a load balancer policy closes completely idle connections after 5 minutes. If protocol heartbeats are sent more frequently and treated as activity by the LB, the connection stays alive; otherwise, it will be cut whenever the app sends no business messages.
 
-Một hướng thiết kế:
+A design approach:
 
-1. Xác định tất cả điểm có **idle timeout**: NAT, firewall, proxy, load balancer, service mesh và broker.
-2. Chọn heartbeat phù hợp sao cho packet thực sự đi qua các thiết bị trung gian trước khi đạt idle timeout; kiểm tra hành vi với TLS và proxy.
-3. Đặt connection TTL đủ lớn cho GC pause, jitter và packet loss ngắn hạn; quá nhỏ dễ false disconnect, quá lớn làm chậm cleanup.
-4. Chọn connect/call timeout theo latency và yêu cầu nghiệp vụ. Tách giới hạn thời gian **khởi tạo**, **gọi lệnh**, **phát hiện chết** và **reconnect**.
-5. Dùng metric và thử nghiệm gây lỗi để đo thời gian phát hiện thực tế, không tự suy diễn từ một con số trong cấu hình.
+1. Identify every hop with an **idle timeout**: NATs, firewalls, proxies, load balancers, service meshes, and brokers.
+2. Pick a heartbeat frequency so packets genuinely traverse intermediate hops before idle timeouts expire; verify behavior with TLS and proxies.
+3. Set connection TTL high enough to survive GC pauses, jitter, and brief packet loss; too low triggers false disconnects, too high delays resource cleanup.
+4. Set connect/call timeouts according to latency and business needs. Separate limits for **connect**, **command calls**, **dead detection**, and **reconnect**.
+5. Use metrics and fault-injection tests to measure real detection times rather than inferring them directly from a single config value.
 
-## 9. Sau khi connection chết: trạng thái JMS không còn chắc chắn
+## 9. After a Connection Dies: JMS State Becomes Uncertain
 
-Khi client nhận một `JMSException` hoặc broker báo disconnect, cần phân biệt hai trường hợp:
+When a client receives a `JMSException` or the broker disconnects, separate two cases:
 
-- **Lỗi trước khi broker nhận yêu cầu:** broker có thể chưa thấy message hoặc chưa tạo consumer.
-- **Lỗi sau khi broker xử lý nhưng trước khi client nhận xác nhận:** client **không biết chắc** kết quả của thao tác đồng bộ.
+- **Failure before broker receives the request:** the broker may never have seen the message or created the consumer.
+- **Failure after broker processes it, before client receives confirmation:** the client **cannot know for sure** how the synchronous operation ended.
 
-Ví dụ:
+Example:
 
 ```text
 Producer             Broker
    |--- send M -------->|
    |                    | accepted M
-   |<--- confirm --X    | ACK/response bị mất trên mạng
+   |<--- confirm --X    | ACK/response lost on the network
    |
-   |  Timeout: client không biết M đã được broker nhận hay chưa.
-   |  Retry M có thể tạo duplicate nếu không có chính sách loại trùng.
+   |  Timeout: client does not know if broker received M.
+   |  Retrying M can create duplicates without deduplication.
 ```
 
-Một số lưu ý triển khai:
+Implementation notes:
 
-- Với producer, gắn **business ID duy nhất**, dùng outbox/deduplication hoặc cơ chế duplicate detection của broker khi thích hợp.
-- Với consumer dùng `SESSION_TRANSACTED`, khi chết trước `commit()`, message chưa ack có thể được giao lại; xử lý phải **idempotent**.
-- Với message đang xử lý khi reconnect, **không giả định** session, transaction và consumer cũ vẫn giữ nguyên ngữ nghĩa. Provider/framework có thể phục hồi một phần; kiểm tra hành vi với phiên bản và chế độ HA đang triển khai.
-- Nếu connection đã chết và cần temporary queue/topic, đừng giữ nguyên địa chỉ reply-to cũ như một queue thường; lifetime của temporary destination gắn với connection sở hữu.
-- Khi sử dụng connection pooling, kiểm tra **physical connection** thực sự được pool quản lý; đóng logical wrapper không nhất thiết đóng socket hoặc xóa broker resource ngay.
+- For producers, attach a **unique business ID**, and use an outbox/deduplication or broker duplicate-detection mechanism where suitable.
+- For consumers using `SESSION_TRANSACTED`, dying before `commit()` leaves unacked messages eligible for redelivery; handlers must be **idempotent**.
+- For in-flight messages during reconnect, **do not assume** old sessions, transactions, and consumers preserve seamless semantics. Providers/frameworks may recover parts; verify exact behavior on your version and HA mode.
+- If a connection died and you use temporary queues/topics, do not keep reusing an old reply-to address as if it were permanent; temporary destination lifetimes are tied to their owning connection.
+- When using connection pooling, check how the **physical connection** is actually managed by the pool; closing a logical wrapper may not immediately close the socket or release broker resources.
 
-### 9.1. Reconnect không thay thế broker HA
+### 9.1. Reconnect Does Not Replace Broker HA
 
-Giả sử client được cấu hình hai URI `broker-a` và `broker-b`. Client **có thể** kết nối đến B sau khi A chết, nhưng để tiếp tục đọc backlog và xử lý message cũ một cách chính xác, broker topology cần cơ chế lưu trữ/replication/failover phù hợp. Hai broker không chia sẻ state không tự trở thành một hệ thống HA chỉ vì client có hai URL.
+Suppose a client configures two URIs, `broker-a` and `broker-b`. The client **can** connect to B after A dies, yet continuing to read existing backlogs and process prior messages accurately requires proper broker storage/replication/failover topology. Two independent brokers sharing no state do not become an HA system merely because the client holds two URLs.
 
-### 9.2. Tham số nên điều chỉnh cùng nhau
+### 9.2. Parameters to Tune Together
 
-| Tham số / giới hạn | Khi quá thấp | Khi quá cao |
+| Parameter / Limit | If Too Low | If Too High |
 | --- | --- | --- |
-| TCP connect timeout | Đường mạng chậm bị báo lỗi sớm | Kéo dài startup hoặc một lần reconnect |
-| Call timeout | Lệnh hợp lệ bị timeout khi tải cao | Thread có thể chờ lâu khi peer không phản hồi |
-| Heartbeat interval / failure check | Tăng ping, có thể false positive khi GC/network giật | Chậm phát hiện half-open |
-| Connection TTL / idle-timeout | Broker dọn connection còn sống khi im lặng tạm thời | Consumer chết bị giữ tài nguyên lâu |
-| Reconnect attempts / backoff | Bỏ cuộc trước khi broker phục hồi | Tạo đợt retry dài, có thể che lỗi hệ thống |
-| Business request timeout | User request bị fail dù broker vẫn đang xử lý | Giữ tài nguyên ứng dụng lâu, khó kiểm soát SLA |
+| TCP connect timeout | Slow networks fail prematurely | Delays startup or each reconnect attempt |
+| Call timeout | Valid commands time out under load | Threads block long when peer stops responding |
+| Heartbeat interval / failure check | Extra ping traffic, false positives on GC/network spikes | Slow detection of half-open sockets |
+| Connection TTL / idle-timeout | Broker drops live connections during brief silence | Dead consumers hold resources/locks for too long |
+| Reconnect attempts / backoff | Gives up before broker finishes recovering | Long retry storms masking systemic errors |
+| Business request timeout | User requests fail while broker is still working | Holds app resources long, hard to enforce SLAs |
 
-Một bộ số liệu `connectionTTL=30s`, `clientFailureCheckPeriod=10s`, `callTimeout=8s` là **điểm bắt đầu để thử nghiệm**, không phải công thức cho mọi ứng dụng. Với workload có GC pause dài hoặc đường WAN nhiễu, có thể cần thời gian lớn hơn và backoff phù hợp.
+A set like `connectionTTL=30s`, `clientFailureCheckPeriod=10s`, `callTimeout=8s` is a **starting baseline for testing**, not a universal formula. Workloads with long GC pauses or noisy WAN links may require larger values and proper backoff.
 
-## 10. Kiểm tra URI, cổng và liveness theo từng tầng
+## 10. Verifying URIs, Ports, and Liveness Layer by Layer
 
-### 10.1. Trước tiên kiểm tra reachability
+### 10.1. First Check Reachability
 
-Trên máy chạy broker Linux:
+On a Linux broker host:
 
 ```bash
-# Quan sát listener; chỉ là ví dụ, cần chạy với quyền phù hợp.
+# Inspects listeners only; example command requiring appropriate permissions.
 ss -lnt | grep ':61616'
 ```
 
-Trên máy client Linux:
+On a Linux client host:
 
 ```bash
-# TCP reachability: chưa phải kiểm chứng JMS handshake.
+# TCP reachability: does not verify JMS handshake.
 nc -vz broker.internal 61616
 ```
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ```powershell
 Test-NetConnection broker.internal -Port 61616
 ```
 
-Các lệnh trên không xác minh được protocol, TLS, authentication hoặc khả năng tạo consumer. Để kiểm tra thực sự, dùng **đúng client** và chạy một thao tác ngắn, ví dụ mở connection và gửi/nhận message trên queue test có quyền phù hợp.
+These commands cannot verify protocol, TLS, authentication, or consumer creation. To test end-to-end, run the **actual client** performing a short operation such as opening a connection and sending/receiving on a properly permitted test queue.
 
-### 10.2. Phân loại lỗi theo vị trí xảy ra
+### 10.2. Classifying Errors by Failure Point
 
-| Triệu chứng | Vị trí nghi ngờ | Bước kiểm tra |
+| Symptom | Suspected Location | Verification Step |
 | --- | --- | --- |
-| `UnknownHostException` | DNS | Service name, tên miền, network namespace |
-| `Connection refused` | TCP/port | Broker có listen đúng IP:port không; mapping port có đúng không |
-| Connect timeout | Route/firewall/drop packet | Kết nối TCP từ **chính vị trí client**, kiểm tra LB/network policy |
-| TLS handshake failure | Cấu hình TLS/chứng chỉ | Scheme, truststore, server cert SAN, TLS versions |
-| Protocol handshake thất bại | Sai protocol trên cùng port | Artemis `protocols`, loại JMS client và URI scheme |
-| Authentication/authorization failure | User/password/quyền | Broker security settings, ACL send/consume |
-| Java `receive(timeout)` trả `null` | Queue trống, selector không khớp, consumer chưa nhận | Xem queue/consumer/selector trước khi nghi connection chết |
-| Client log reconnect liên tục | Heartbeat, jitter, timeout, route hoặc broker overload | Đối chiếu timestamp ở client, broker, LB, GC log |
-| Broker giữ connection/consumer “ma” | TTL quá cao hoặc chưa phát hiện socket chết | Kiểm tra connection TTL và trạng thái socket/heartbeat |
-| Chuyển sang URI dự phòng rồi mất backlog | Hai broker không chia sẻ state | Kiểm tra topology HA/shared store/replication |
+| `UnknownHostException` | DNS | Service name, domain name, network namespace |
+| `Connection refused` | TCP/port | Is broker listening on expected IP:port; is port mapping right |
+| Connect timeout | Routing/firewall/packet drops | Test TCP from **exact client location**, inspect LB/network policies |
+| TLS handshake failure | TLS/certificate setup | Scheme, truststore, server cert SAN, TLS versions |
+| Protocol handshake failure | Wrong protocol on shared port | Artemis `protocols`, JMS client class, and URI scheme |
+| Authentication/authorization failure | User/password/permissions | Broker security settings, send/consume ACLs |
+| Java `receive(timeout)` returns `null` | Empty queue, selector mismatch, consumer idle | Check queue/consumer/selector before suspecting dead connection |
+| Client logs constant reconnects | Heartbeat, jitter, timeout, routing, or broker overload | Compare timestamps across client, broker, LB, and GC logs |
+| Broker holds "ghost" connections/consumers | TTL too high or dead socket undetected | Check connection TTL and socket/heartbeat state |
+| Switching to backup URI loses backlog | Two brokers share no state | Check HA/shared-store/replication topology |
 
-### 10.3. Lab kiểm chứng phát hiện kết nối chết
+### 10.3. Lab to Verify Dead Connection Detection
 
-**Giả định:** Có broker Artemis hoặc Classic phục vụ queue `lab.connection`, một producer và consumer Java chạy từ process riêng. Dùng môi trường test; ghi đồng hồ cùng timezone cho client và broker.
+**Assumptions:** An Artemis or Classic broker serving queue `lab.connection`, plus separate Java producer and consumer processes. Use a test environment and synchronize clocks/timezones across client and broker.
 
-1. **Baseline:** Mở client, gửi một message và nhận/commit thành công. Ghi timestamp của connect, `receive`, commit và close.
-2. **Tắt broker có trật tự:** Dừng dịch vụ broker bằng cơ chế quản trị. Xem client mất bao lâu để phát hiện socket close; so với hiện tượng timeout.
-3. **Mô phỏng blackhole:** Chặn packet theo một chiều hoặc hai chiều trên môi trường test (không đóng socket có trật tự). Đo khoảng từ packet hợp lệ cuối cùng đến khi client và broker **tự phát hiện** failure. Đừng kỳ vọng hai mốc giống nhau.
-4. **Thử heartbeat/TTL:** Tăng giảm một tham số trong phạm vi hợp lý, lặp lại test và ghi cả false disconnect khi tải cao. Đổi `receive(5000)` **không** phải đổi liveness detection.
-5. **Thử failover:** Khôi phục broker hoặc chuyển endpoint theo topology HA có sẵn; đo thời gian client kết nối lại, đồng thời kiểm tra session, consumer và outstanding transaction.
-6. **Kiểm tra dữ liệu:** Dùng message ID/business ID để phát hiện gửi trùng và xử lý lại. Kiểm tra backlog, redelivery và DLQ; không chỉ đo thời điểm client in “reconnected”.
-7. **Kiểm tra cổng sai protocol:** Dùng CORE client tới listener chỉ bật AMQP (hoặc ngược lại). Kết nối TCP có thể thành công, nhưng handshake messaging không hợp lệ; xác nhận qua broker logs.
+1. **Baseline:** Open client, send one message, receive and commit cleanly. Record timestamps of connect, `receive`, commit, and close.
+2. **Graceful broker stop:** Shut down the broker via its management mechanism. Measure how quickly the client detects socket close vs. waiting for a timeout.
+3. **Simulate a blackhole:** Drop packets in one or both directions in the test environment (without orderly socket close). Measure time from the last valid packet until both client and broker **independently detect** the failure. Do not expect identical timestamps.
+4. **Vary heartbeat/TTL:** Adjust one parameter within reasonable bounds, repeat the test, and note any false disconnects under load. Changing `receive(5000)` is **not** changing liveness detection.
+5. **Test failover:** Restore the broker or switch endpoints per your HA topology; measure reconnect time and verify session, consumer, and outstanding transactions.
+6. **Verify data integrity:** Use message IDs/business IDs to catch duplicates and reprocessing. Check backlog, redelivery, and DLQ rather than only checking when the client logs "reconnected".
+7. **Test wrong-protocol port:** Point a CORE client at an AMQP-only listener (or vice versa). TCP may connect, yet the messaging handshake fails; verify via broker logs.
 
-Ví dụ bảng ghi kết quả sau lab:
+Example lab results table:
 
-| Tình huống | Thời điểm ngắt | Client phát hiện | Broker phát hiện | Reconnect | Tác động message |
+| Scenario | Disconnect Time | Client Detects | Broker Detects | Reconnect | Message Impact |
 | --- | --- | --- | --- | --- | --- |
-| Broker stop sạch | `T0` | `T1` | N/A | `T2` | Xem ack/transaction |
-| Network blackhole | `T0` | `T1` | `T3` | `T2` | Đo redelivery/duplicate |
-| Sai protocol URI | Khi mở connection | `T1` | Log handshake | Không thành công | Chưa đi đến bước gửi |
-| Timeout `receive` | Không ngắt | Không kết luận dead | Không đổi | Không yêu cầu | Có thể queue đơn giản đang trống |
+| Clean broker stop | `T0` | `T1` | N/A | `T2` | Check ack/transaction |
+| Network blackhole | `T0` | `T1` | `T3` | `T2` | Measure redelivery/duplicates |
+| Wrong protocol URI | At connect | `T1` | Handshake log | Fails | Never reaches send |
+| `receive` timeout | Not disconnected | Not dead | Unchanged | Not triggered | Queue may simply be empty |
 
-**Yêu cầu thực nghiệm:** ghi mốc thời gian thật và log; không tự điền các thời gian bằng đúng giá trị timeout cấu hình. Scheduler, packet loss, GC và thiết bị trung gian làm kết quả khác với con số lý thuyết.
+**Experimental requirement:** record real timestamps and logs; never fill in timings assuming they equal configured timeouts. Schedulers, packet loss, GC, and middleboxes cause real results to differ from theoretical numbers.
 
-## 11. Các tình huống kết nối thường gặp trong thực tế
+## 11. Common Real-World Connection Scenarios
 
-### Một service gửi/nhận bên trong Docker Compose
+### A Service Sending/Receiving Inside Docker Compose
 
 ```text
 app container                broker container
@@ -581,55 +581,55 @@ BROKER_URL=tcp://artemis:61616
        └──── Docker network ──────►│ acceptor :61616
 ```
 
-Nếu service broker chỉ expose trong mạng nội bộ, client ngoài host không thể kết nối bằng tên `artemis`. Cần publish port hoặc dùng một endpoint hạ tầng có đường đi hợp lệ. Không cấu hình `localhost` trong container ứng dụng với hy vọng nó trỏ tới container broker.
+If the broker service only exposes ports internally, clients outside on the host cannot connect using `artemis`. Publish the port or use a reachable infrastructure endpoint. Never configure `localhost` inside an application container expecting it to reach the broker container.
 
-### Một cluster Kubernetes có nhiều broker node
+### A Kubernetes Cluster with Multiple Broker Nodes
 
-`BROKER_URL=tcp://mq:61616` có thể trỏ tới Service. Nhưng **TCP load balancing không phải Artemis HA**: kết nối được gửi tới một backend, state của queue/session tồn tại trên backend nào còn tùy cấu hình cluster/replication. Khi một Pod được thay thế, connection cũ phải reconnect; không có bảo đảm TCP session được “chuyển nguyên trạng” sang Pod khác.
+`BROKER_URL=tcp://mq:61616` can point to a Service. Yet **TCP load balancing is not Artemis HA**: the connection lands on one backend, and where queue/session state lives depends on cluster/replication setup. When a Pod is replaced, old connections must reconnect; there is no guarantee an active TCP session transfers transparently to another Pod.
 
-Tùy topology có thể dùng danh sách endpoint, connector discovery, broker-specific HA hoặc Service phù hợp. Quan sát redirect/advertised address nếu provider cung cấp danh sách node khác cho client: các địa chỉ **broker công bố** phải được client resolve và truy cập được, đặc biệt khi NAT hoặc Pod DNS không public.
+Depending on topology, use endpoint lists, connector discovery, broker-specific HA, or an appropriate Service. Watch redirects/advertised addresses if the provider sends node lists to clients: **broker-advertised addresses** must be resolvable and reachable by clients, especially behind NAT or private Pod DNS.
 
-### Một ứng dụng có connection pool
+### An Application with a Connection Pool
 
-Nếu pool giữ connection lâu, nên kiểm tra broker idle timeout, TTL và trạng thái physical connection qua các lần deploy. Đặt pool max-idle rất dài trong khi NAT cắt session sớm có thể khiến ứng dụng mượn phải connection cũ; cần liveness validation hoặc cơ chế reconnect của provider, không chỉ tăng `receive(timeout)`.
+If a pool holds connections long-lived, align broker idle timeouts, TTL, and physical connection checks across deployments. Setting a very long pool max-idle while NAT drops idle sessions sooner can hand applications stale connections; use provider liveness checks or reconnect mechanisms rather than raising `receive(timeout)`.
 
-### Mạng WAN có độ trễ cao
+### High-Latency WAN Networks
 
-Tăng timeout phù hợp với RTT, TLS handshake và jitter. Nhưng việc tăng tất cả timeout không phải biện pháp duy nhất: cần backpressure, retry backoff, bounded concurrency, circuit breaker ở tầng ứng dụng nếu cần và khả năng xử lý message trùng. Kiểm thử khi packet loss và broker GC pause trước khi chọn giá trị cuối.
+Raise timeouts to fit RTT, TLS handshakes, and jitter. Still, raising timeouts is not enough on its own: apply backpressure, retry backoff, bounded concurrency, application circuit breakers if needed, and duplicate handling. Test under packet loss and broker GC pauses before finalizing settings.
 
-## 12. Câu hỏi kiểm tra hiểu đúng
+## 12. Comprehension Check Questions
 
-1. **URI `tcp://0.0.0.0:61616` có phù hợp làm địa chỉ client không?** — Thường không; `0.0.0.0` dành cho bind listener, client phải dùng IP/DNS định tuyến được.
-2. **Thấy port 61616 thì có biết chắc đang dùng CORE hay OpenWire không?** — Không; phải xem broker, acceptor/connector và client protocol.
-3. **`MessageConsumer.receive(5000)` trả `null` có nghĩa broker chết?** — Không; có thể chỉ không có message đủ điều kiện trong 5 giây.
-4. **Artemis `connectionTTL` có phải message TTL không?** — Không; nó liên quan tới vòng đời connection, còn message TTL liên quan đến expiration.
-5. **`clientFailureCheckPeriod` và `connectionTTL` có vai trò giống nhau?** — Không; một bên kiểm tra trạng thái server từ phía client, bên kia giúp server phát hiện client chết.
-6. **Classic `failover:(...)` tự tạo cluster HA không?** — Không; cần broker topology và dữ liệu phù hợp.
-7. **TCP connect thành công đã đủ chứng minh JMS handshake thành công chưa?** — Chưa; còn TLS, protocol, authentication và quyền.
-8. **Mất mạng khi `commit()` có chắc message chưa được broker chấp nhận không?** — Không; trạng thái có thể không xác định với client.
-9. **Vì sao TCP keepalive OS không nên là cơ chế duy nhất?** — Thời gian phát hiện mặc định thường dài và không bảo đảm đáp ứng SLO nghiệp vụ.
-10. **Sau reconnect phải kiểm tra gì?** — Connection/session/consumer mới, transaction chưa rõ kết quả, consumer redelivery, producer duplicate và các temporary destination đã gắn connection cũ.
+1. **Is URI `tcp://0.0.0.0:61616` suitable as a client address?** — Usually no; `0.0.0.0` is for binding listeners, while clients need a routable IP/DNS.
+2. **If you see port 61616, do you know for sure it is CORE or OpenWire?** — No; inspect the broker, acceptor/connector, and client protocol.
+3. **Does `MessageConsumer.receive(5000)` returning `null` mean the broker is dead?** — No; there may simply have been no eligible message within 5 seconds.
+4. **Is Artemis `connectionTTL` the same as message TTL?** — No; it governs connection lifetime, whereas message TTL governs message expiration.
+5. **Do `clientFailureCheckPeriod` and `connectionTTL` serve the same role?** — No; one checks server health from the client side, while the other helps the server detect dead clients.
+6. **Does Classic `failover:(...)` automatically build an HA cluster?** — No; you still need proper broker topology and data replication/shared storage.
+7. **Is a successful TCP connect sufficient proof that the JMS handshake succeeded?** — Not yet; TLS, wire protocol, authentication, and permissions still follow.
+8. **If the network drops during `commit()`, are you certain the broker did not accept the message?** — No; the outcome can be uncertain to the client.
+9. **Why shouldn't OS TCP keepalive be the only liveness mechanism?** — Default detection times are typically long and do not guarantee business SLOs.
+10. **What must you verify after reconnecting?** — New connection/session/consumers, uncertain transactions, consumer redelivery, producer duplicates, and temporary destinations bound to the old connection.
 
-## 13. Checklist cấu hình trước khi đưa vào vận hành
+## 13. Pre-Production Configuration Checklist
 
-- [ ] Xác định đúng **client library + wire protocol** (Artemis CORE, Classic OpenWire, AMQP, STOMP hoặc MQTT).
-- [ ] Kiểm tra URI client, DNS, IP, bind interface, Service/load balancer và mapping port.
-- [ ] Không dùng port quản trị HTTP như một JMS endpoint.
-- [ ] Chỉ mở listener cần thiết; cấu hình TLS, truststore, auth và ACL phù hợp.
-- [ ] Phân biệt TCP connect timeout, handshake/call timeout, consumer receive timeout và connection liveness.
-- [ ] Với Artemis CORE, kiểm tra `clientFailureCheckPeriod`, `connectionTTL` và broker `connection-ttl-override` nếu có.
-- [ ] Với Classic OpenWire, kiểm tra InactivityMonitor và Failover Transport riêng biệt.
-- [ ] Đối chiếu timeout với NAT/LB idle timeout, GC pause và packet loss thực tế.
-- [ ] Định nghĩa retry/backoff, số lần reconnect, readiness và khi nào ứng dụng báo lỗi cho caller.
-- [ ] Kiểm thử kết nối chết theo cách graceful stop **và** network blackhole.
-- [ ] Kiểm tra tính đúng đắn của message sau mất kết nối: ack, transaction, redelivery, DLQ, idempotency.
-- [ ] Theo dõi connection count, reconnect count, thời gian detect, queue backlog và broker/client logs.
+- [ ] Identify the exact **client library + wire protocol** (Artemis CORE, Classic OpenWire, AMQP, STOMP, or MQTT).
+- [ ] Verify client URI, DNS, IP, bind interfaces, Service/load balancer, and port mappings.
+- [ ] Do not treat HTTP management ports as JMS endpoints.
+- [ ] Open only required listeners; configure TLS, truststores, authentication, and proper ACLs.
+- [ ] Distinguish TCP connect timeout, handshake/call timeout, consumer receive timeout, and connection liveness.
+- [ ] For Artemis CORE, verify `clientFailureCheckPeriod`, `connectionTTL`, and broker `connection-ttl-override` if used.
+- [ ] For Classic OpenWire, verify InactivityMonitor and Failover Transport separately.
+- [ ] Align timeouts with NAT/LB idle timeouts, GC pauses, and real packet loss.
+- [ ] Define retry/backoff, reconnect limits, readiness checks, and when the app surfaces errors to callers.
+- [ ] Test dead connections via both graceful stops **and** network blackholes.
+- [ ] Verify message correctness after disconnects: acks, transactions, redelivery, DLQs, and idempotency.
+- [ ] Monitor connection counts, reconnect counts, detection times, queue backlogs, and broker/client logs.
 
-## Tài liệu tham khảo
+## References
 
-1. [Apache ActiveMQ Artemis — Configuring the Transport](https://artemis.apache.org/components/artemis/documentation/latest/configuring-transports.html): acceptor/connector, transport URI và tham số TCP.
-2. [Apache ActiveMQ Artemis — Detecting Dead Connections](https://artemis.apache.org/components/artemis/documentation/latest/connection-ttl.html): Core `connectionTTL`, failure checks và broker override.
-3. [Apache ActiveMQ Artemis — High Availability and Failover](https://artemis.apache.org/components/artemis/documentation/latest/ha.html): kết nối lại, HA và điều kiện phục hồi.
-4. [Apache ActiveMQ Classic — TCP Transport Reference](https://activemq.apache.org/components/classic/documentation/tcp-transport-reference): TCP URI, timeout và transport options.
-5. [Apache ActiveMQ Classic — Failover Transport Reference](https://activemq.apache.org/components/classic/documentation/failover-transport-reference): nhiều URI, retry, send timeout.
-6. [Jakarta Messaging 3.1 Specification](https://jakarta.ee/specifications/messaging/3.1/jakarta-messaging-spec-3.1.html): API `Connection`, `ExceptionListener`, `receive(timeout)` và transaction.
+1. [Apache ActiveMQ Artemis — Configuring the Transport](https://artemis.apache.org/components/artemis/documentation/latest/configuring-transports.html): acceptors/connectors, transport URIs, and TCP parameters.
+2. [Apache ActiveMQ Artemis — Detecting Dead Connections](https://artemis.apache.org/components/artemis/documentation/latest/connection-ttl.html): Core `connectionTTL`, failure checks, and broker overrides.
+3. [Apache ActiveMQ Artemis — High Availability and Failover](https://artemis.apache.org/components/artemis/documentation/latest/ha.html): reconnection, HA, and recovery conditions.
+4. [Apache ActiveMQ Classic — TCP Transport Reference](https://activemq.apache.org/components/classic/documentation/tcp-transport-reference): TCP URIs, timeouts, and transport options.
+5. [Apache ActiveMQ Classic — Failover Transport Reference](https://activemq.apache.org/components/classic/documentation/failover-transport-reference): multiple URIs, retries, and send timeouts.
+6. [Jakarta Messaging 3.1 Specification](https://jakarta.ee/specifications/messaging/3.1/jakarta-messaging-spec-3.1.html): `Connection`, `ExceptionListener`, `receive(timeout)`, and transaction APIs.

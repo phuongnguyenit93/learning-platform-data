@@ -1,28 +1,28 @@
-# Mạng và phân giải tên
+# Networking and Name Resolution
 
-## Đặt network alias và hiểu phạm vi phân giải tên
+## Configuring Network Aliases and Understanding Name Resolution Scope
 
-Trong Docker Compose, các container không cần biết địa chỉ IP cố định của nhau để giao tiếp. Khi cùng tham gia một mạng Docker do Compose quản lý, một service có thể được truy cập bằng **tên service**, chẳng hạn **cache:6379**. Nếu cần cho service có thêm một hoặc nhiều tên DNS mang ý nghĩa của ứng dụng, bạn có thể khai báo **network alias** dưới phần cấu hình mạng của service.
+In Docker Compose, containers do not need to know each other's fixed IP addresses to communicate. When participating in the same Compose-managed Docker network, a service can be reached by its **service name**, such as **cache:6379**. If you want to give a service one or more additional DNS names meaningful to your application, you can declare **network aliases** under the service's network configuration.
 
-Điểm quan trọng là **network alias có phạm vi theo từng network**. Một alias được gán trên mạng **backend** không tự động trở thành tên có thể phân giải đối với container chỉ tham gia mạng **ops**. Đây là quy tắc giúp thiết kế topology nhiều service rõ ràng, không phụ thuộc IP container, và chẩn đoán chính xác sự cố khi ứng dụng báo lỗi **Name or service not known**, **Temporary failure in name resolution** hoặc **Connection refused**.
+Crucially, **network aliases are scoped per network**. An alias assigned on the **backend** network does not automatically become resolvable for a container attached only to the **ops** network. This rule helps design clear multi-service topologies without depending on container IPs, and lets you accurately diagnose errors such as **Name or service not known**, **Temporary failure in name resolution**, or **Connection refused**.
 
-Bài thuộc chương **Mạng và phân giải tên** của module **DEVOPS_DOCKER_COMPOSE**. Module hướng đến việc khai báo và vận hành stack phát triển/kiểm thử tích hợp nhiều container với service, network, volume, biến môi trường, healthcheck, phụ thuộc và secrets, có khả năng dựng lại và xử lý sự cố. Ở bài này, chúng ta tập trung vào **đặt alias, phạm vi DNS và kiểm chứng kết nối**, đồng thời sử dụng volume và healthcheck trong một ví dụ thực tế.
+This lesson belongs to the **Networking and Name Resolution** chapter of the **DEVOPS_DOCKER_COMPOSE** module. The module covers declaring and operating reproducible multi-container development/integration testing stacks with services, networks, volumes, environment variables, healthchecks, dependencies, and secrets, as well as troubleshooting. Here we focus on **defining aliases, DNS scope, and connectivity verification**, while also using volumes and healthchecks in a practical example.
 
-### 1. Mục tiêu sau bài học
+### 1. Learning Objectives
 
-Bạn cần có khả năng:
+You should be able to:
 
-1. Phân biệt **tên service**, **network alias**, **container name**, **hostname** và **địa chỉ IP**.
-2. Viết đúng cú pháp **services.<service>.networks.<network>.aliases** trong Compose.
-3. Giải thích tại sao alias chỉ được phân giải từ container có mạng chung phù hợp.
-4. Đặt các alias **khác nhau cho cùng một service trên hai network** mà không làm đổi tên service.
-5. Kiểm chứng DNS và kết nối TCP từ **bên trong container**, không suy luận từ máy host.
-6. Xử lý lỗi alias sai, hai service khác mạng, container chưa sẵn sàng hoặc tên bị trùng.
-7. Giải thích tại sao network alias **không phải** cơ chế xác thực, phân quyền hay đảm bảo ứng dụng luôn sẵn sàng.
+1. Distinguish **service name**, **network alias**, **container name**, **hostname**, and **IP address**.
+2. Write the correct **services.<service>.networks.<network>.aliases** syntax in Compose.
+3. Explain why an alias resolves only from containers sharing the appropriate network.
+4. Set **different aliases for the same service on two networks** without renaming the service.
+5. Verify DNS and TCP connectivity from **inside containers**, rather than inferring from the host machine.
+6. Troubleshoot wrong aliases, services on disjoint networks, unready containers, or duplicate names.
+7. Explain why network aliases are **not** authentication, authorization, or a guarantee of application readiness.
 
-### 2. Mô hình phân giải tên trong Compose
+### 2. Name Resolution Model in Compose
 
-Với cấu hình thông thường, Compose tạo một network mặc định cho project. Các service cùng nằm trên network đó có thể gọi nhau bằng tên service. Ví dụ:
+With a typical configuration, Compose creates a default network for the project. Services on that network can call each other by service name. Example:
 
 ~~~yaml
 services:
@@ -32,16 +32,16 @@ services:
     image: redis:7-alpine
 ~~~
 
-Nếu cả hai được tạo trong cùng project và cùng tham gia mạng mặc định, ứng dụng trong container **api** có thể gọi Redis qua **cache:6379**. Tên **cache** được cung cấp bởi cơ chế DNS của Docker trên mạng đó.
+When both are created in the same project and share the default network, the application inside the **api** container can call Redis at **cache:6379**. The name **cache** is provided by Docker's DNS mechanism on that network.
 
-Từ một container:
+From a container's perspective:
 
-- **cache** là tên service mà container cùng network có thể phân giải.
-- **6379** là cổng Redis đang lắng nghe **bên trong** container.
-- **localhost** trỏ về **chính container đang gọi**, không trỏ tới Redis ở container khác.
-- **IP của container** có thể đổi sau khi container được tạo lại; tên service là giao diện ổn định hơn để cấu hình kết nối.
+- **cache** is the service name resolvable by containers on the same network.
+- **6379** is the port Redis listens on **inside** the container.
+- **localhost** points to **the calling container itself**, not to Redis in another container.
+- **The container's IP** can change after container recreation; the service name is the more stable interface for connection configuration.
 
-Để cung cấp thêm một tên dễ nhớ, chẳng hạn **redis-main**, ta có thể khai báo:
+To provide an extra memorable name, such as **redis-main**, you can declare:
 
 ~~~yaml
 services:
@@ -61,32 +61,32 @@ networks:
   backend:
 ~~~
 
-Khi ấy, từ **api** trên mạng **backend**, cả **cache:6379** và **redis-main:6379** có thể dẫn tới service **cache**. Alias **không đổi khóa service từ cache thành redis-main**; lệnh Compose vẫn dùng tên service **cache**:
+Then, from **api** on the **backend** network, both **cache:6379** and **redis-main:6379** resolve to the **cache** service. An alias **does not change the service key from cache to redis-main**; Compose commands still use the service name **cache**:
 
 ~~~bash
 docker compose ps cache
 docker compose logs cache
 ~~~
 
-### 3. Network alias khác gì những tên khác?
+### 3. How Do Network Aliases Differ from Other Names?
 
-| Khái niệm | Nơi cấu hình | Công dụng | Phạm vi |
+| Concept | Where configured | Purpose | Scope |
 |---|---|---|---|
-| **Tên service** | Khóa **services.cache** | Định danh service trong Compose; tên DNS thông dụng trong mạng chung | Những network có container service và client cùng tham gia |
-| **Network alias** | **services.cache.networks.backend.aliases** | Thêm tên DNS cho service trên một network cụ thể | **Chỉ network được khai báo alias** |
-| **hostname** | **services.cache.hostname** | Đặt hostname nhìn thấy từ bên trong container | Không nên dùng thay cơ chế khai báo tên discovery cho các service khác |
-| **container_name** | **services.cache.container_name** | Ép tên container ở mức Docker Engine | Không cần thiết để service discovery; có thể gây xung đột/giới hạn scale |
-| **IP container** | Docker tự cấp trên network | Địa chỉ thực của endpoint network | Có thể thay đổi khi recreate, không nên hardcode |
-| **Tên network** | **networks.backend** | Định nghĩa network và ranh giới kết nối giữa container | Tài nguyên Docker của project hoặc network external |
-| **Cổng publish** | **services.api.ports** | Cho máy host hoặc bên ngoài truy cập cổng container qua host | Không tạo tên DNS service trên máy host |
+| **Service name** | Key **services.cache** | Service identifier in Compose; standard DNS name on shared networks | Networks joined by both the service container and the client |
+| **Network alias** | **services.cache.networks.backend.aliases** | Adds DNS names for a service on a specific network | **Only the network where the alias is declared** |
+| **hostname** | **services.cache.hostname** | Sets the hostname visible from inside the container | Should not substitute for service discovery declarations for other services |
+| **container_name** | **services.cache.container_name** | Forces the container name at the Docker Engine level | Unnecessary for service discovery; can cause collisions/limit scaling |
+| **Container IP** | Auto-assigned by Docker on the network | Actual address of the network endpoint | Can change on recreation; should not be hardcoded |
+| **Network name** | **networks.backend** | Defines the network and connectivity boundary between containers | Project Docker resource or external network |
+| **Published port** | **services.api.ports** | Lets the host or outside reach a container port via the host | Does not create a service DNS name on the host machine |
 
-**Tên service là lựa chọn mặc định tốt nhất** khi các service trong cùng project chỉ cần liên lạc bình thường. Alias có ích khi nhiều client gọi bằng một tên logic thống nhất, một service cần tương thích với cấu hình đã có, hoặc cùng service có các tên riêng trên từng network.
+**Service name is the best default choice** when services in the same project simply need normal communication. Aliases are useful when multiple clients call a unified logical name, a service must remain compatible with existing configs, or the same service needs distinct names on different networks.
 
-Không cần đặt **container_name** để sử dụng alias. Trên Compose v2, Docker thường tự đặt tên container dựa trên project, service và replica. Đổi tên container không phải cách chuẩn để kiểm soát DNS mà các service khác sử dụng.
+You do not need to set **container_name** to use aliases. In Compose v2, Docker automatically generates container names based on project, service, and replica. Renaming containers is not the standard way to control DNS used by other services.
 
-### 4. Cú pháp network alias đúng
+### 4. Correct Network Alias Syntax
 
-Alias được khai báo **theo từng network bên dưới service**, vì vậy cần dùng dạng mapping của thuộc tính **networks**:
+Aliases are declared **per network beneath a service**, so you must use the mapping form of **networks**:
 
 ~~~yaml
 services:
@@ -106,16 +106,16 @@ networks:
   ops:
 ~~~
 
-Đoạn trên cho service **cache** tham gia hai mạng:
+Here the **cache** service joins two networks:
 
-- Trên **backend**, service có thêm tên **kv-backend** và **cache-primary**.
-- Trên **ops**, service có thêm tên **kv-ops**.
-- Tên service **cache** vẫn dùng được từ các container chung mạng phù hợp với cache trên **backend** hoặc **ops**.
-- Alias **kv-backend** không được tự động quảng bá sang **ops**; **kv-ops** không được tự động quảng bá sang **backend**.
+- On **backend**, the service gains the names **kv-backend** and **cache-primary**.
+- On **ops**, the service gains the name **kv-ops**.
+- The service name **cache** still works from containers sharing either **backend** or **ops** with `cache`.
+- Alias **kv-backend** is not automatically advertised on **ops**; **kv-ops** is not automatically advertised on **backend**.
 
-**Không có một alias toàn cục cho tất cả network chỉ bằng khai báo ở một vị trí.** Nếu muốn cùng một alias trên nhiều network, bạn phải đặt alias tại từng network tương ứng. Điều này cũng có nghĩa quản lý alias là một phần của quản lý topology, không phải chỉ thay chuỗi hostname.
+**There is no global alias across all networks from a single declaration.** If you want the same alias on multiple networks, you must declare it under each corresponding network. This also means managing aliases is part of topology management, not just swapping hostname strings.
 
-Khi một service tham gia nhiều network, cấu hình có thể có dạng:
+When another service joins multiple networks, its config might look like:
 
 ~~~yaml
 services:
@@ -126,27 +126,27 @@ services:
       - public
 ~~~
 
-Service **api** có quyền giao tiếp qua **backend** và **public**, nhưng không vì thế mà alias của các service chỉ có trên **ops** xuất hiện trong DNS của api. Một container chỉ thấy các endpoint mạng mà nó thực sự có mạng chung.
+Service **api** can communicate over **backend** and **public**, but aliases belonging only to **ops** still do not appear in `api`'s DNS. A container only sees network endpoints on networks it actually shares.
 
-**Lưu ý về tên:** nên dùng alias dễ hiểu, chữ thường, dấu gạch ngang khi cần, không trùng với một service khác trên cùng mạng. Không dựa vào các alias chứa ký tự hoặc mẫu tên lạ mà ứng dụng/DNS client có thể diễn giải khác nhau.
+**Naming note:** prefer clear, lowercase aliases with hyphens where needed, avoiding collisions with other services on the same network. Do not rely on aliases containing unusual characters or patterns that applications/DNS clients might interpret differently.
 
-### 5. Lab tự chứa: một Redis, hai alias trên hai mạng
+### 5. Self-Contained Lab: One Redis, Two Aliases Across Two Networks
 
-Ta dựng stack gồm bốn service và ba mạng:
+We build a stack with four services and three networks:
 
-- **cache**: Redis, tham gia cả **backend** và **ops**; có alias **kv-backend** trên backend và **kv-ops** trên ops.
-- **api**: Python HTTP API, chỉ tham gia **backend**; dùng **CACHE_HOST=kv-backend** để kiểm tra Redis.
-- **monitor**: container Python dùng để chẩn đoán, chỉ tham gia **ops**.
-- **outsider**: container Python dùng để kiểm thử giới hạn DNS, chỉ tham gia **isolated**.
+- **cache**: Redis, joining both **backend** and **ops**; aliased as **kv-backend** on `backend` and **kv-ops** on `ops`.
+- **api**: Python HTTP API, joining only **backend**; uses **CACHE_HOST=kv-backend** to probe Redis.
+- **monitor**: Python diagnostic container, joining only **ops**.
+- **outsider**: Python container for testing DNS boundaries, joining only **isolated**.
 
 ~~~mermaid
 flowchart LR
-    Host["Máy host: curl 127.0.0.1:8080"] --> API
+    Host["Host: curl 127.0.0.1:8080"] --> API
     subgraph Backend["Network backend"]
         API["Service api"] -->|"kv-backend:6379"| Redis1["Service cache (Redis)"]
     end
     subgraph Ops["Network ops"]
-        Monitor["Service monitor"] -->|"kv-ops:6379"| Redis2["Endpoint cache trên ops"]
+        Monitor["Service monitor"] -->|"kv-ops:6379"| Redis2["cache endpoint on ops"]
     end
     subgraph Isolated["Network isolated"]
         Outsider["Service outsider"]
@@ -154,11 +154,11 @@ flowchart LR
     Redis1 -.- Redis2
 ~~~
 
-**Redis1 và Redis2 trong sơ đồ là hai endpoint mạng của cùng một service cache, không phải hai Redis độc lập.** Service **outsider** không chung network với cache nên không có bản ghi DNS service/alias từ các network backend và ops.
+**Redis1 and Redis2 in the diagram are two network endpoints of the same `cache` service, not two separate Redis instances.** Service **outsider** shares no network with `cache`, so it has no service/alias DNS records from the `backend` and `ops` networks.
 
-#### 5.1. Chuẩn bị
+#### 5.1. Preparation
 
-Bạn cần Docker Engine đang chạy, Docker Compose v2, trình soạn thảo, terminal, kết nối Internet để tải image lần đầu và cổng TCP **8080** trên host đang trống.
+You need a running Docker Engine, Docker Compose v2, an editor, a terminal, Internet access to pull images initially, and host TCP port **8080** available.
 
 ~~~bash
 docker version
@@ -166,7 +166,7 @@ docker compose version
 docker info
 ~~~
 
-Tạo cấu trúc thư mục:
+Create the directory structure:
 
 ~~~text
 network-alias-lab/
@@ -176,11 +176,11 @@ network-alias-lab/
     └── app.py
 ~~~
 
-Tất cả lệnh Compose sau đây chạy **từ thư mục network-alias-lab**, nơi chứa tệp **compose.yaml**.
+All following Compose commands run **from the `network-alias-lab` directory**, where **compose.yaml** resides.
 
-#### 5.2. Viết API kiểm tra DNS và TCP tới Redis
+#### 5.2. Write an API That Probes DNS and TCP to Redis
 
-Nội dung **api/app.py**:
+Contents of **api/app.py**:
 
 ~~~python
 import json
@@ -247,16 +247,16 @@ if __name__ == "__main__":
     ThreadingHTTPServer(("0.0.0.0", 8000), Handler).serve_forever()
 ~~~
 
-API thực hiện hai phép kiểm tra khác nhau:
+The API performs two distinct checks:
 
-1. **socket.getaddrinfo** phân giải **CACHE_HOST** thành một hoặc nhiều địa chỉ IP; đây là lớp **DNS**.
-2. **socket.create_connection** và **PING** kiểm tra Redis thật sự lắng nghe trên TCP 6379 và phản hồi; đây là lớp **kết nối/dịch vụ**.
+1. **socket.getaddrinfo** resolves **CACHE_HOST** into one or more IP addresses; this is the **DNS** layer.
+2. **socket.create_connection** and **PING** verify Redis is actually listening on TCP 6379 and responding; this is the **connectivity/service** layer.
 
-Phân giải tên thành công **không đảm bảo** Redis đang sẵn sàng. Khi Redis bị dừng, DNS có thể thay đổi hoặc mất endpoint; khi Redis đang khởi động nhưng chưa nhận lệnh, vẫn có thể có IP mà kết nối bị từ chối.
+Successful name resolution **does not guarantee** Redis is ready. When Redis is stopped, DNS may change or lose the endpoint; while Redis is starting up and not yet accepting commands, an IP may still exist while connections are refused.
 
-Trong lab, code tự gửi lệnh PING ở dạng RESP để không cần cài client Redis. Đây là minh họa giao thức, không phải thư viện Redis hoàn chỉnh để dùng trong hệ thống thực tế.
+In this lab, the code sends a raw RESP `PING` command to avoid installing a Redis client library. This is a protocol illustration, not a full Redis client library for production systems.
 
-Nội dung **api/Dockerfile**:
+Contents of **api/Dockerfile**:
 
 ~~~dockerfile
 FROM python:3.12-slim
@@ -268,9 +268,9 @@ EXPOSE 8000
 CMD ["python", "-u", "app.py"]
 ~~~
 
-Image Python tự build không cần package ngoài thư viện chuẩn. Cổng **8000** là cổng bên trong container; việc publish ra host sẽ nằm ở Compose.
+The self-built Python image needs no packages beyond the standard library. Port **8000** is the container-internal port; publishing to the host is configured in Compose.
 
-#### 5.3. Khai báo network và aliases trong compose.yaml
+#### 5.3. Declare Networks and Aliases in `compose.yaml`
 
 ~~~yaml
 name: network-alias-lab
@@ -340,38 +340,38 @@ volumes:
   redis_data:
 ~~~
 
-**Giải thích cấu trúc quan trọng:**
+**Explanation of key structures:**
 
-| Vị trí trong YAML | Ý nghĩa |
+| Location in YAML | Meaning |
 |---|---|
-| **services.cache.networks.backend.aliases** | Gán alias **kv-backend** cho endpoint Redis trên mạng backend |
-| **services.cache.networks.ops.aliases** | Gán alias **kv-ops** cho endpoint Redis trên mạng ops |
-| **services.api.networks** | API chỉ tham gia backend, vì vậy thấy alias dành cho backend |
-| **services.monitor.networks** | Monitor chỉ tham gia ops, vì vậy thấy alias dành cho ops |
-| **services.outsider.networks** | Outsider nằm riêng ở isolated, không chung mạng với cache |
-| **services.api.environment.CACHE_HOST** | API chọn hostname logic **kv-backend**, không dùng IP container |
-| **services.api.ports** | Máy host gọi API qua **127.0.0.1:8080**, không làm Redis public |
-| **depends_on + service_healthy** | Compose chờ Redis đạt healthcheck khi khởi tạo API |
-| **redis_data:/data** | Dữ liệu Redis được tách khỏi lớp ghi container thông qua named volume |
+| **services.cache.networks.backend.aliases** | Assigns alias **kv-backend** to the Redis endpoint on the `backend` network |
+| **services.cache.networks.ops.aliases** | Assigns alias **kv-ops** to the Redis endpoint on the `ops` network |
+| **services.api.networks** | API joins only `backend`, so it sees the alias intended for `backend` |
+| **services.monitor.networks** | Monitor joins only `ops`, so it sees the alias intended for `ops` |
+| **services.outsider.networks** | Outsider sits alone on `isolated`, sharing no network with `cache` |
+| **services.api.environment.CACHE_HOST** | API chooses the logical hostname **kv-backend**, not a container IP |
+| **services.api.ports** | Host machine calls the API via **127.0.0.1:8080**, without making Redis public |
+| **depends_on + service_healthy** | Compose waits for Redis to pass its healthcheck when initializing `api` |
+| **redis_data:/data** | Redis data is separated from the container's writable layer via a named volume |
 
-**Vì sao không publish Redis?** Các container trên mạng backend hoặc ops có thể gọi cổng **6379** của Redis mà không có mục **ports**. Publish cổng Redis ra host chỉ mở thêm đường truy cập, không bắt buộc cho DNS hay kết nối giữa container. Redis lab không bật xác thực; không dùng cấu hình này cho lưu lượng không tin cậy.
+**Why not publish Redis?** Containers on `backend` or `ops` can reach Redis port **6379** without a `ports` entry. Publishing Redis to the host only opens an extra access path and is unnecessary for DNS or container-to-container connectivity. The lab Redis has no authentication enabled; do not expose this setup to untrusted traffic.
 
-**Vì sao có ba mạng?** Để tạo ranh giới kiểm chứng. Container chỉ trên **isolated** không đột nhiên thấy alias của **backend** hay **ops**. Nếu tất cả service được đặt chung trên một network, bài tập sẽ không chứng minh rõ phạm vi theo network.
+**Why three networks?** To establish verifiable boundaries. A container only on **isolated** does not suddenly see aliases from **backend** or **ops**. If every service were placed on a single network, the exercise would not clearly demonstrate per-network scoping.
 
-**Vì sao monitor và outsider chạy sleep?** Chúng là container chẩn đoán tồn tại đủ lâu để sử dụng **docker compose exec**. Mẫu **time.sleep(3600)** giữ tiến trình sống khoảng một giờ; nếu kết thúc, chạy lại service để tiếp tục lab. Trong hệ thống thực tế không nên dùng các container chỉ sleep như một cơ chế giám sát.
+**Why do `monitor` and `outsider` run sleep?** They are diagnostic containers kept alive long enough to run **docker compose exec**. The **time.sleep(3600)** pattern keeps the process running for about an hour; if it exits, restart the service to continue the lab. In real systems, sleep-only containers should not be used as a monitoring mechanism.
 
-### 6. Khởi động và kiểm tra trường hợp thành công
+### 6. Start Up and Test the Success Case
 
-Kiểm tra cú pháp và tên service:
+Validate syntax and service names:
 
 ~~~bash
 docker compose config --quiet
 docker compose config --services
 ~~~
 
-Lệnh thứ hai liệt kê **cache**, **api**, **monitor** và **outsider**. **config --quiet** kiểm tra cú pháp/cấu hình hiệu lực nhưng chưa xác minh DNS hoặc TCP runtime.
+The second command lists **cache**, **api**, **monitor**, and **outsider**. **config --quiet** validates syntax and effective configuration, but does not verify runtime DNS or TCP.
 
-Khởi động stack:
+Start the stack:
 
 ~~~bash
 docker compose up -d --build
@@ -379,73 +379,73 @@ docker compose ps
 docker compose logs --tail=50 api cache
 ~~~
 
-Chờ trạng thái **cache** và **api** đạt **healthy**. Gọi API từ **máy host**:
+Wait for **cache** and **api** to become **healthy**. Call the API from the **host machine**:
 
 ~~~bash
 curl http://127.0.0.1:8080/
 curl http://127.0.0.1:8080/health
 ~~~
 
-Nếu Windows PowerShell ánh xạ **curl** sang lệnh khác, dùng **curl.exe**. Phản hồi **/** có cấu trúc tương tự:
+If Windows PowerShell aliases **curl** to another command, use **curl.exe**. The **/** response has a structure similar to:
 
 ~~~json
 {
   "cache_host": "kv-backend",
-  "resolved_addresses": ["<IP nội bộ do Docker cấp>"],
+  "resolved_addresses": ["<internal IP assigned by Docker>"],
   "redis_pong": true,
   "error_type": null
 }
 ~~~
 
-Địa chỉ IP chỉ là giá trị động minh họa; đừng đặt cứng vào **compose.yaml**. Endpoint **/health** trả **{"status":"ok"}** khi API kết nối thành công tới Redis bằng alias.
+The IP address is only an illustrative dynamic value; do not hardcode it into **compose.yaml**. The **/health** endpoint returns **{"status":"ok"}** when the API successfully connects to Redis using the alias.
 
-**Điều gì đã được chứng minh?** API phân giải được tên **kv-backend** vì nó cùng network **backend** với endpoint Redis mang alias đó. Việc lệnh PING trả lời còn chứng minh Docker đã chuyển traffic đến đúng tiến trình Redis ở cổng 6379.
+**What has been proven?** The API resolved **kv-backend** because it shares the **backend** network with the Redis endpoint carrying that alias. The `PING` reply further proves Docker routed traffic to the actual Redis process on port 6379.
 
-### 7. Xác minh phạm vi từ chính các container
+### 7. Verify Scope from Within the Containers
 
-Để tránh nhầm giữa DNS host và DNS Docker, hãy chạy các phép thử **bên trong container** bằng Python có sẵn.
+To avoid confusing host DNS with Docker DNS, run checks **inside the containers** using the included Python interpreter.
 
-#### 7.1. Từ API trên backend
+#### 7.1. From `api` on `backend`
 
 ~~~bash
 docker compose exec api python -c "import socket; print(socket.gethostbyname('kv-backend'))"
 docker compose exec api python -c "import socket; print(socket.gethostbyname('cache'))"
 ~~~
 
-Cả hai lệnh đều được kỳ vọng trả một địa chỉ IP nội bộ. Tên service **cache** và alias **kv-backend** cùng trỏ về endpoint cache trên mạng backend. Với DNS trả nhiều địa chỉ, **gethostbyname** chỉ cung cấp một địa chỉ IPv4; dùng **getaddrinfo** nếu cần quan sát đầy đủ thông tin phân giải.
+Both commands are expected to return an internal IP address. Service name **cache** and alias **kv-backend** both point to the `cache` endpoint on `backend`. When DNS returns multiple addresses, **gethostbyname** yields only a single IPv4 address; use **getaddrinfo** if you need to observe full resolution results.
 
-Bây giờ thử tên dành cho mạng ops:
+Now try the name intended for the `ops` network:
 
 ~~~bash
 docker compose exec api python -c "import socket; print(socket.gethostbyname('kv-ops'))"
 ~~~
 
-**Dự kiến thất bại** với lỗi phân giải tên vì API chỉ tham gia backend, không tham gia ops — nơi alias **kv-ops** được khai báo. Không phải vì Redis có hai alias thì API sẽ tự biết cả hai.
+**Expected to fail** with a name resolution error because API only joins `backend`, not `ops` where **kv-ops** is declared. Just because Redis has two aliases does not mean `api` automatically sees both.
 
-#### 7.2. Từ monitor trên ops
+#### 7.2. From `monitor` on `ops`
 
 ~~~bash
 docker compose exec monitor python -c "import socket; print(socket.gethostbyname('kv-ops'))"
 docker compose exec monitor python -c "import socket; print(socket.gethostbyname('cache'))"
 ~~~
 
-Hai lệnh trên dự kiến thành công. Từ monitor, thử tên thuộc backend:
+Both commands above are expected to succeed. From `monitor`, try the `backend` name:
 
 ~~~bash
 docker compose exec monitor python -c "import socket; print(socket.gethostbyname('kv-backend'))"
 ~~~
 
-**Dự kiến thất bại** vì monitor không tham gia backend. Lưu ý: Redis vẫn có thể được monitor gọi qua **cache** hoặc **kv-ops**, bởi monitor **chung mạng ops với Redis**. Alias không phải cơ chế chặn kết nối tới chính endpoint đã có.
+**Expected to fail** because `monitor` does not join `backend`. Note: `monitor` can still call Redis via **cache** or **kv-ops**, because `monitor` **shares the `ops` network with Redis**. An alias is not a mechanism that blocks access to an already-reachable endpoint.
 
-Để kiểm tra TCP từ monitor mà không cần cài **redis-cli**:
+To test TCP from `monitor` without installing **redis-cli**:
 
 ~~~bash
 docker compose exec monitor python -c "import socket; c=socket.create_connection(('kv-ops',6379),timeout=2); c.sendall(b'*1\r\n$4\r\nPING\r\n'); print(c.recv(64)); c.close()"
 ~~~
 
-Kết quả dự kiến có chứa **b'+PONG\r\n'**. Đây là bằng chứng cả tên DNS lẫn cổng TCP đều hoạt động từ mạng ops.
+Expected output contains **b'+PONG\r\n'**. This proves both the DNS name and TCP port work from the `ops` network.
 
-#### 7.3. Từ outsider trên isolated
+#### 7.3. From `outsider` on `isolated`
 
 ~~~bash
 docker compose exec outsider python -c "import socket; print(socket.gethostbyname('kv-backend'))"
@@ -453,19 +453,19 @@ docker compose exec outsider python -c "import socket; print(socket.gethostbynam
 docker compose exec outsider python -c "import socket; print(socket.gethostbyname('cache'))"
 ~~~
 
-Các lệnh được kỳ vọng thất bại trong môi trường lab thông thường, vì **outsider** không chung bất kỳ network nào với Redis. Nếu một hostname trùng với tên có thể phân giải qua nguồn DNS khác trong môi trường đặc biệt, kết quả có thể là một địa chỉ **không thuộc endpoint Compose**; vì vậy không đánh giá network isolation chỉ bằng một câu trả lời DNS duy nhất. Hãy đối chiếu thông tin network và thử TCP đến endpoint cần kiểm tra.
+These commands are expected to fail in a standard lab environment, because **outsider** shares no network with Redis. If a hostname happens to match a name resolvable via another DNS source in a special environment, the result may be an address **that does not belong to the Compose endpoint**; therefore, do not judge network isolation from a single DNS answer alone. Cross-check network metadata and test TCP to the target endpoint.
 
-**Đừng chạy những phép thử này từ máy host** rồi kết luận Docker alias không hoạt động. Hệ điều hành host thường không sử dụng DNS nội bộ của các user-defined Docker networks. Muốn truy cập ứng dụng từ host thì publish cổng phù hợp, như **127.0.0.1:8080** cho API trong lab.
+**Do not run these checks from the host machine** and conclude Docker aliases are broken. The host OS generally does not use internal DNS of user-defined Docker networks. To reach an application from the host, publish the appropriate port, such as **127.0.0.1:8080** for the API in the lab.
 
-### 8. Kiểm tra network Docker và quan hệ membership
+### 8. Inspect Docker Networks and Membership
 
-Sau khi **up**, liệt kê các network:
+After **up**, list the networks:
 
 ~~~bash
 docker network ls
 ~~~
 
-Với project name **network-alias-lab**, tên tài nguyên thường có dạng:
+With project name **network-alias-lab**, resource names normally look like:
 
 ~~~text
 network-alias-lab_backend
@@ -473,7 +473,7 @@ network-alias-lab_ops
 network-alias-lab_isolated
 ~~~
 
-Quan sát chi tiết:
+Inspect details:
 
 ~~~bash
 docker network inspect network-alias-lab_backend
@@ -481,51 +481,51 @@ docker network inspect network-alias-lab_ops
 docker network inspect network-alias-lab_isolated
 ~~~
 
-Kỳ vọng theo topology:
+Expected per topology:
 
-| Network | Service tham gia | Alias đáng chú ý |
+| Network | Participating services | Notable aliases |
 |---|---|---|
-| **backend** | **api**, **cache** | cache có **kv-backend** |
-| **ops** | **monitor**, **cache** | cache có **kv-ops** |
-| **isolated** | **outsider** | Không chứa endpoint cache |
+| **backend** | **api**, **cache** | `cache` has **kv-backend** |
+| **ops** | **monitor**, **cache** | `cache` has **kv-ops** |
+| **isolated** | **outsider** | Contains no `cache` endpoint |
 
-Nếu bạn ghi đè project name bằng **docker compose -p other-name ...** hoặc biến môi trường liên quan, tên network được tạo có thể khác. Trong trường hợp đó lấy tên thực tế từ **docker network ls**. Nếu dùng network **external**, tên tài nguyên cũng có thể do quản trị viên quy định thay vì được Compose tạo mới.
+If you override the project name with **docker compose -p other-name ...** or related environment variables, created network names may differ. In that case, obtain actual names from **docker network ls**. If using an **external** network, resource names may also be defined by an administrator rather than created by Compose.
 
-Có thể kiểm tra thông tin resolver từ bên trong container:
+You can inspect resolver settings from inside a container:
 
 ~~~bash
 docker compose exec api python -c "print(open('/etc/resolv.conf').read())"
 ~~~
 
-Trên các user-defined bridge network thông dụng, Docker thường sử dụng DNS nhúng với địa chỉ như **127.0.0.11** trong namespace mạng của container. Đây là chi tiết triển khai để tham khảo, **không phải địa chỉ service cache** và không nên hardcode làm server của ứng dụng. Cách bền vững là sử dụng tên service hoặc alias.
+On common user-defined bridge networks, Docker typically uses an embedded DNS server at an address like **127.0.0.11** inside the container's network namespace. This is an implementation detail for reference, **not the address of the cache service**, and should not be hardcoded as an application server. The durable approach is using the service name or alias.
 
-### 9. Network alias không phải network kết nối: ba lớp cần phân biệt
+### 9. Network Alias Is Not Network Connectivity: Three Layers to Distinguish
 
-Lỗi liên lạc giữa container có thể thuộc ba lớp:
+Communication failures between containers can occur at three layers:
 
-| Lớp | Câu hỏi | Ví dụ lỗi | Bước kiểm tra |
+| Layer | Question | Failure example | Check step |
 |---|---|---|---|
-| **Network membership** | Hai container có network chung không? | API trên backend, cache chỉ trên ops | **docker network inspect** và cấu hình **networks** |
-| **DNS name resolution** | Tên đích có được đăng ký trên network mà client nhìn thấy không? | API gọi **kv-ops** dù alias chỉ nằm trên ops | **socket.getaddrinfo**, **gethostbyname** từ container |
-| **TCP và readiness** | Có tiến trình lắng nghe đúng cổng, không bị lỗi hoặc chưa sẵn sàng không? | Tên **kv-backend** phân giải được nhưng Redis dừng/chưa healthy | **socket.create_connection**, Redis **PING**, **ps/logs/healthcheck** |
+| **Network membership** | Do the two containers share a network? | API on `backend`, cache only on `ops` | **docker network inspect** and **networks** config |
+| **DNS name resolution** | Is the target name registered on a network the client sees? | API calls **kv-ops** even though the alias is only on `ops` | **socket.getaddrinfo**, **gethostbyname** from the container |
+| **TCP and readiness** | Is a process listening on the right port, without error and ready? | **kv-backend** resolves, but Redis is stopped or unhealthy | **socket.create_connection**, Redis **PING**, **ps/logs/healthcheck** |
 
-**Thêm alias không tự kết nối hai network với nhau.** Nếu API chỉ ở backend và database chỉ ở ops, đặt một alias cùng tên trên hai cấu hình không tạo đường đi mạng. Bạn phải thiết kế để hai endpoint có **ít nhất một network chung**, hoặc sử dụng một cơ chế gateway/proxy được phép qua ranh giới.
+**Adding an alias does not connect two networks together.** If the API is only on `backend` and the database is only on `ops`, configuring an alias with the same name in two places creates no network route. You must design the topology so the endpoints share **at least one common network**, or use an authorized gateway/proxy across the boundary.
 
-**Tên phân giải được không đồng nghĩa quyền truy cập đã được kiểm soát.** Container đã tham gia network mà cache hiện diện có thể thử gọi service qua **cache** hoặc IP endpoint, bất kể có biết alias riêng hay không. Để bảo vệ database, cần network segmentation đúng thiết kế, giới hạn publish, xác thực, phân quyền, TLS khi phù hợp và quản lý secrets; không dùng alias như mật khẩu hoặc ACL.
+**Resolving a name does not mean access is controlled.** Any container attached to the network where `cache` is present can try calling the service via **cache** or its endpoint IP, regardless of whether it knows a particular alias. To protect databases, use properly designed network segmentation, limit published ports, enforce authentication, authorization, TLS where appropriate, and secrets management; never treat aliases as passwords or ACLs.
 
-**Thêm ports không sửa DNS.** Publish **6379:6379** làm cổng Redis xuất hiện qua host, nhưng không khiến một container không cùng network tự phân giải được alias **kv-backend**. Nó còn có thể mở bề mặt tấn công. Trong lab, Redis cố ý không publish cổng.
+**Adding `ports` does not fix DNS.** Publishing **6379:6379** exposes the Redis port via the host, but does not make an unattached container resolve **kv-backend**. It can also widen the attack surface. In the lab, Redis intentionally publishes no ports.
 
-### 10. Thay container: vì sao không nên lưu IP cũ?
+### 10. Replacing Containers: Why Not Save the Old IP?
 
-Container có thể bị tạo lại khi bạn đổi image, environment, network hoặc chạy lệnh ép recreate. DNS tên service/alias giúp các client định vị endpoint mới mà không phải sửa cấu hình IP.
+Containers can be recreated when you change images, environment variables, networks, or run a force-recreate command. Service/alias DNS lets clients locate the new endpoint without editing IP configurations.
 
-Hãy ghi lại IP từ API:
+Record the IP seen by `api`:
 
 ~~~bash
 docker compose exec api python -c "import socket; print(socket.gethostbyname('kv-backend'))"
 ~~~
 
-Thử tạo lại Redis trong lab:
+Recreate Redis in the lab:
 
 ~~~bash
 docker compose up -d --force-recreate cache
@@ -534,15 +534,15 @@ docker compose exec api python -c "import socket; print(socket.gethostbyname('kv
 curl http://127.0.0.1:8080/
 ~~~
 
-Trong lúc thay container, API có thể tạm báo HTTP 503 vì cache chưa sẵn sàng; chờ Redis healthy rồi thử lại. **IP sau recreate có thể đổi, nhưng không được bảo đảm luôn đổi** vì Docker có thể cấp lại địa chỉ cũ. Giá trị đáng tin cậy là hostname **kv-backend**, không phải một IP đã ghi nhớ.
+During container replacement, the API may briefly return HTTP 503 because `cache` is not ready yet; wait for Redis to become healthy and retry. **The IP after recreation may change, though it is not guaranteed to change** because Docker can reassign the previous address. The reliable value is the hostname **kv-backend**, not a memorized IP.
 
-**Kết nối TCP cũ không tự sống sót sau khi Redis được thay.** Ứng dụng cần tạo kết nối mới và có chính sách timeout/retry/backoff hợp lý. Mã API trong lab tạo kết nối mới cho mỗi request nên quan sát được khả năng hồi phục sau khi Redis sẵn sàng.
+**Old TCP connections do not survive Redis replacement.** Applications must open new connections and implement sensible timeout/retry/backoff policies. The lab's API code opens a new connection per request, making recovery after Redis readiness observable.
 
-Redis có named volume và bật AOF, nhưng **recreate không phải backup**. Với dữ liệu thật vẫn cần kiểm thử backup/restore và tương thích phiên bản image trước khi thay thế cơ sở dữ liệu.
+Redis has a named volume with AOF enabled, yet **recreation is not a backup**. With real data, always test backup/restore and image version compatibility before replacing databases.
 
-### 11. Nếu đổi alias, phải sửa client nào?
+### 11. If an Alias Changes, Which Clients Must Be Updated?
 
-Giả sử bạn đổi alias backend từ:
+Suppose you change the `backend` alias from:
 
 ~~~yaml
 services:
@@ -553,7 +553,7 @@ services:
           - kv-backend
 ~~~
 
-sang **kv-primary**:
+to **kv-primary**:
 
 ~~~yaml
 services:
@@ -564,21 +564,21 @@ services:
           - kv-primary
 ~~~
 
-Trong cấu hình API, giá trị:
+In the API configuration, the value:
 
 ~~~yaml
 environment:
   CACHE_HOST: kv-backend
 ~~~
 
-phải được cập nhật thành:
+must be updated to:
 
 ~~~yaml
 environment:
   CACHE_HOST: kv-primary
 ~~~
 
-Sau khi kiểm tra YAML và áp dụng Compose:
+After validating YAML and applying Compose:
 
 ~~~bash
 docker compose config --quiet
@@ -586,7 +586,7 @@ docker compose up -d
 curl http://127.0.0.1:8080/
 ~~~
 
-Nếu giữ **CACHE_HOST=kv-backend** trong khi đã xóa alias cũ, API có thể không phân giải được tên đó và trả 503. Nếu cần chuyển đổi mượt hơn, có thể **tạm khai báo cả alias cũ và mới** trên backend trong thời gian client chuyển đổi:
+If you keep **CACHE_HOST=kv-backend** after removing the old alias, the API will fail to resolve that name and return 503. For a smoother transition, you can **temporarily declare both the old and new aliases** on `backend` while migrating clients:
 
 ~~~yaml
 networks:
@@ -596,15 +596,15 @@ networks:
       - kv-primary
 ~~~
 
-Sau khi xác nhận mọi client đã chuyển sang **kv-primary**, mới bỏ alias cũ. Cách này giúp thay tên logic theo giai đoạn, nhưng không giải quyết các lỗi runtime do Redis chưa sẵn sàng.
+Only remove the old alias after confirming every client has switched to **kv-primary**. This allows phased logical renaming, though it does not prevent runtime errors if Redis itself is not ready.
 
-**Nhớ kiểm tra phạm vi:** đổi alias trên **backend** không yêu cầu đổi **kv-ops** ở network ops nếu monitor vẫn sử dụng tên đó.
+**Remember to check scope:** changing an alias on **backend** does not require changing **kv-ops** on the `ops` network if `monitor` still uses that name.
 
-### 12. Alias trùng tên và nguy cơ định tuyến không dự đoán được
+### 12. Duplicate Aliases and Unpredictable Routing Risks
 
-Một network alias **không có nghĩa là tên độc quyền**. Docker cho phép alias có thể được chia sẻ bởi nhiều endpoint trên cùng một network; khi nhiều container/service cùng đăng ký một tên, container client có thể nhận một hoặc nhiều địa chỉ và **không có bảo đảm rõ ràng request sẽ đến endpoint nào**.
+A network alias **is not exclusive**. Docker permits an alias to be shared by multiple endpoints on the same network; when multiple containers/services register the same name, a client container may receive one or more addresses with **no clear guarantee of which endpoint receives a request**.
 
-Ví dụ cấu hình có rủi ro:
+Example risky configuration:
 
 ~~~yaml
 services:
@@ -626,17 +626,17 @@ networks:
   backend:
 ~~~
 
-Nếu ứng dụng cần Redis A có dữ liệu riêng, gọi **shared-cache:6379** có thể đưa request sang Redis B. **Không dùng alias trùng nhau như một cơ chế chuyển tiếp an toàn hay một load balancer được bảo đảm thứ tự.** Nếu mục tiêu thật là cân bằng tải, cần công nghệ/kiến trúc phù hợp với giao thức, state và yêu cầu health.
+If the application expects Redis A with specific data, calling **shared-cache:6379** might send the request to Redis B. **Do not use duplicate aliases as a safe failover mechanism or an order-guaranteed load balancer.** When actual load balancing is the goal, choose technology/architecture matching the protocol, state, and health requirements.
 
-Khi dùng network **external** chung giữa nhiều project, sự va chạm alias hoặc service name càng dễ xảy ra. Một project khác có thể đăng ký cùng tên trên cùng network đó. Cần quy ước namespace/tên, kiểm soát ai được tham gia network và rà soát các endpoints thực tế.
+When sharing an **external** network across multiple projects, alias or service name collisions become even more likely. Another project might register the same name on that network. Establish naming/namespace conventions, control who can join the network, and audit active endpoints.
 
-Đối với một service được scale nhiều replica, cơ chế phân giải service có thể trả nhiều endpoint tùy network/driver và phiên bản. Client không được giả định tên DNS luôn trả đúng một IP cố định. Cơ chế cân bằng tải, session affinity và chịu lỗi phải được thiết kế riêng theo ứng dụng.
+For a service scaled to multiple replicas, service resolution may return multiple endpoints depending on network/driver and version. Clients must never assume DNS always returns a single fixed IP. Load balancing, session affinity, and fault tolerance must be designed at the application/proxy level.
 
-### 13. Dùng external network khi kết nối các project
+### 13. Using External Networks When Connecting Projects
 
-Mặc định, Compose thường tạo network riêng cho từng project; hai project khác nhau **không tự động** chia sẻ network chỉ vì cùng đặt tên service **cache**. Khi có nhu cầu thật, có thể cho service của hai project tham gia một network Docker tồn tại sẵn.
+By default, Compose creates separate networks per project; two different projects **do not automatically** share a network just because both name a service **cache**. When genuinely needed, you can attach services from two projects to an existing Docker network.
 
-Ví dụ cấu trúc mạng external:
+Example external network structure:
 
 ~~~yaml
 services:
@@ -651,85 +651,85 @@ networks:
     name: team-shared-backend
 ~~~
 
-Tệp này chỉ là ví dụ cú pháp, **không chạy được nếu image hoặc network không tồn tại**. Network có tên **team-shared-backend** phải được tạo và quản lý trước theo quy trình riêng; Compose **không tự tạo** network khai báo **external: true**.
+This snippet is only a syntax illustration and **is not runnable if the image or network does not exist**. The network named **team-shared-backend** must be created and managed beforehand via a separate process; Compose **does not automatically create** a network marked **external: true**.
 
-Khi hai project tham gia cùng network external, chúng có thể nhìn thấy các tên endpoint đăng ký trên network đó. Đây là một quyết định **mở rộng miền DNS và kết nối**, không phải chỉ tái sử dụng một string. Cần đánh giá xung đột alias, phạm vi tin cậy, xác thực ứng dụng, quyền truy cập và vòng đời network.
+When two projects join the same external network, they can see endpoint names registered on that network. This is a decision to **expand the DNS and connectivity domain**, not merely reusing a string. Evaluate alias conflicts, trust boundaries, application authentication, access permissions, and network lifecycle.
 
-Trong bài lab chính, hãy giữ các mạng do Compose tự tạo để tránh vô tình kết nối vào môi trường khác.
+In the main lab, keep Compose-created networks to avoid accidentally connecting to another environment.
 
-### 14. Phân biệt network alias với các cấu hình dễ nhầm
+### 14. Distinguishing Network Aliases from Easily Confused Settings
 
-| Cấu hình | Điều nó thực sự làm | Có thay thế network alias? |
+| Setting | What it actually does | Does it replace network aliases? |
 |---|---|---|
-| **networks.<name>.aliases** dưới service | Đăng ký thêm tên cho endpoint trên network đó | Đây chính là cách dùng alias |
-| **hostname** | Đặt hostname bên trong container | Không nên dùng thay alias cho service discovery |
-| **container_name** | Đặt tên container cụ thể ở mức Engine | Không cần và không linh hoạt bằng service name/alias |
-| **extra_hosts** | Thêm ánh xạ hostname → IP tĩnh trong container mục tiêu | Không tự cập nhật khi IP container đích thay đổi |
-| **ports** | Publish một cổng container qua host | Không tạo DNS alias cho container khác |
-| **expose** | Mô tả các cổng container dự kiến được sử dụng, không publish ra host | Không tạo alias; liên lạc cùng network không đòi hỏi expose |
-| **links** | Cơ chế liên kết cũ, đôi khi cung cấp alias/tương thích | Thường không cần trong Compose hiện đại, ưu tiên network và service name |
-| **depends_on** | Xác định thứ tự/phụ thuộc khởi động theo điều kiện áp dụng | Không tạo network alias và không bảo đảm kết nối luôn sẵn sàng |
-| **healthcheck** | Đánh giá sức khỏe container theo lệnh probe | Không thay đổi tên DNS; giúp xác định runtime sẵn sàng |
+| **networks.<name>.aliases** under service | Registers extra names for the endpoint on that network | This is the exact mechanism for aliases |
+| **hostname** | Sets the hostname inside the container | Should not substitute for aliases in service discovery |
+| **container_name** | Sets a specific container name at the Engine level | Unnecessary and less flexible than service name/alias |
+| **extra_hosts** | Adds static hostname → IP mappings in the target container | Does not auto-update when the target container IP changes |
+| **ports** | Publishes a container port via the host | Does not create a DNS alias for other containers |
+| **expose** | Documents container ports expected to be used, without publishing to host | Does not create aliases; same-network communication does not require `expose` |
+| **links** | Legacy linking mechanism, sometimes providing aliases/compatibility | Generally unnecessary in modern Compose; prefer networks and service names |
+| **depends_on** | Defines startup order/dependencies based on applicable conditions | Does not create network aliases or guarantee persistent connectivity |
+| **healthcheck** | Evaluates container health using a probe command | Does not change DNS names; helps determine runtime readiness |
 
-Một lỗi thường gặp là đặt **hostname: kv-backend** trong cache rồi cho rằng mọi service tự phân giải được **kv-backend**. Cách đúng để cung cấp tên discovery bổ sung là khai báo **aliases** dưới đúng network. Tương tự, đưa **kv-backend** vào **extra_hosts** với một IP đang thấy có thể hoạt động tạm nhưng sẽ bị lỗi khi endpoint Redis được recreate và IP thay đổi.
+A common mistake is setting **hostname: kv-backend** on `cache` and expecting every service to resolve **kv-backend** automatically. The right way to provide extra discovery names is declaring **aliases** under the appropriate network. Similarly, putting **kv-backend** into **extra_hosts** with an observed IP might work temporarily but breaks when the Redis endpoint is recreated and its IP changes.
 
-### 15. Gỡ lỗi theo lớp: tình huống và nguyên nhân
+### 15. Layered Troubleshooting: Symptoms and Causes
 
-| Dấu hiệu | Khả năng gây lỗi | Các bước kiểm tra |
+| Symptom | Possible cause | Check steps |
 |---|---|---|
-| **Name or service not known: kv-backend** | Sai alias hoặc client không tham gia network backend | So **services.cache.networks.backend.aliases** và **services.api.networks**; kiểm tra **docker network inspect** |
-| **kv-ops** dùng được từ monitor nhưng không dùng được từ api | Alias chỉ được đăng ký trên ops, api chỉ tham gia backend | Đây là hành vi đúng theo phạm vi; dùng **kv-backend** hoặc thêm membership có chủ đích |
-| **cache** phân giải được nhưng **kv-backend** không | Cache và client có network chung, nhưng alias trên network khác/ghi sai | Xem cấu hình network-specific aliases và mạng thực tế |
-| DNS phân giải được nhưng **Connection refused** | Redis chưa lắng nghe, sai port hoặc tiến trình không sẵn sàng | **docker compose ps**, **logs cache**, healthcheck, thử TCP/PING |
-| API trả 503 ngay sau khi recreate Redis | Dependency tạm không sẵn sàng hoặc TCP cũ bị đứt | Chờ cache healthy, kiểm tra retry/timeout và endpoint API |
-| **localhost:6379** từ api không truy cập cache | Localhost là chính container api | Dùng **cache:6379** hoặc **kv-backend:6379** |
-| Host không phân giải được **kv-backend** | Docker DNS cho mạng container không phải DNS mặc định của máy host | Kiểm thử bằng **docker compose exec** trong client container |
-| IP cache thay đổi sau **up --force-recreate** | Endpoint Docker được tạo lại với IP động | Không hardcode IP; dùng service name/alias và reconnect |
-| Lúc được lúc không khi gọi một alias | Nhiều endpoint đăng ký chung alias, hoặc nhiều replica/trạng thái khác nhau | Inspect network, tránh trùng tên, kiểm tra load-balancing/health |
-| Đổi tên alias nhưng API vẫn dùng tên cũ | Environment hoặc cấu hình container chưa được cập nhật | Kiểm tra **docker compose config**, tạo lại container API bằng **up** |
-| **undefined network backend** | Service tham chiếu network không khai báo hoặc sai tên | Khai báo **networks.backend** top-level, kiểm tra YAML |
-| Thêm alias rồi vẫn không truy cập Redis từ network tách biệt | Alias không tạo đường kết nối giữa network | Thiết kế membership/routing phù hợp và kiểm tra bảo mật |
+| **Name or service not known: kv-backend** | Wrong alias or client does not join `backend` network | Compare **services.cache.networks.backend.aliases** and **services.api.networks**; run **docker network inspect** |
+| **kv-ops** works from `monitor` but not from `api` | Alias is registered only on `ops`; `api` only joins `backend` | Expected scoped behavior; use **kv-backend** or add membership intentionally |
+| **cache** resolves but **kv-backend** does not | `cache` and client share a network, but alias is on another network or misspelled | Check network-specific `aliases` config and actual attached networks |
+| DNS resolves but **Connection refused** | Redis is not listening, wrong port, or process unready | **docker compose ps**, **logs cache**, healthcheck, TCP/PING check |
+| API returns 503 right after recreating Redis | Dependency temporarily unready or old TCP connection dropped | Wait for `cache` healthy, verify retry/timeout and API endpoint |
+| **localhost:6379** from `api` fails to reach `cache` | `localhost` is the `api` container itself | Use **cache:6379** or **kv-backend:6379** |
+| Host cannot resolve **kv-backend** | Docker DNS for container networks is not the host OS's default DNS | Test via **docker compose exec** inside a client container |
+| `cache` IP changed after **up --force-recreate** | Docker endpoint was recreated with a dynamic IP | Never hardcode IPs; use service name/alias and reconnect |
+| Works intermittently when calling an alias | Multiple endpoints share the alias, or multiple replicas/unhealthy instances | Inspect network, avoid duplicate names, check load-balancing/health |
+| Renamed alias yet API still uses old name | Environment or container config was not updated | Check **docker compose config**, recreate API container with **up** |
+| **undefined network backend** | Service references an undeclared network or has a typo | Declare top-level **networks.backend**, verify YAML |
+| Added alias yet still cannot reach Redis from a separate network | Aliases do not bridge networks | Design proper network membership/routing and check security |
 
-**Quy trình chẩn đoán khuyến nghị**:
+**Recommended diagnostic workflow**:
 
-1. Xác nhận tệp bằng **docker compose config --quiet** và xem vị trí các trường **networks/aliases**.
-2. Dùng **docker compose ps** để xác nhận các container đang chạy.
-3. Dùng **docker network inspect** kiểm tra client và server có network chung không.
-4. Từ **chính container client**, kiểm tra DNS với **socket.getaddrinfo**.
-5. Sau khi DNS thành công, kiểm tra TCP/Redis **PING**.
-6. Sau cùng, xem **healthcheck**, **docker compose logs**, biến môi trường, endpoint ứng dụng và chính sách reconnect.
+1. Validate the file with **docker compose config --quiet** and inspect the placement of **networks/aliases** fields.
+2. Run **docker compose ps** to confirm containers are running.
+3. Run **docker network inspect** to verify client and server share a common network.
+4. From **the client container itself**, test DNS with **socket.getaddrinfo**.
+5. Once DNS succeeds, test TCP/Redis **PING**.
+6. Finally, check **healthcheck**, **docker compose logs**, environment variables, application endpoints, and reconnect policies.
 
-Làm theo thứ tự này giúp tránh nhầm lỗi DNS với lỗi port, lỗi ứng dụng hoặc lỗi readiness.
+Following this order avoids confusing DNS errors with port errors, application errors, or readiness issues.
 
-### 16. Bảo mật và vận hành thực tế
+### 16. Security and Production Operations
 
-Network alias là cơ chế **đặt tên và tìm endpoint**, không phải phân quyền. Một số nguyên tắc khi mở rộng stack:
+Network aliases are a **naming and endpoint-lookup** mechanism, not access control. Key principles when scaling a stack:
 
-- **Giới hạn network membership:** service chỉ nên tham gia các mạng cần thiết. Một container trên nhiều network có thể trở thành điểm kết nối giữa các vùng nếu ứng dụng/proxy trong đó cho phép chuyển tiếp.
-- **Tránh publish không cần thiết:** Redis/database phục vụ nội bộ không nhất thiết cần **ports**. Nếu phải mở cổng, giới hạn địa chỉ bind, firewall và quyền truy cập.
-- **Không dùng alias thay secrets:** các service cần xác thực, TLS hoặc cơ chế bí mật phù hợp; một tên dễ đoán không bảo vệ endpoint.
-- **Quy ước đặt tên:** alias mô tả vai trò (**cache-primary**, **kv-backend**) thay vì tên cá nhân/địa chỉ IP; tránh trùng trên cùng network.
-- **Sẵn sàng và phục hồi:** DNS có thể hoạt động trong khi ứng dụng chưa healthy; dùng healthcheck, timeout, backoff và retry phù hợp.
-- **Tính tái tạo:** giữ topology và alias trong **compose.yaml**; kiểm soát các external network, phiên bản image và dữ liệu volume độc lập.
-- **Quan sát:** khi xảy ra lỗi, ghi nhận tên service, alias, network, trạng thái container và log cần thiết. Không đưa secrets hoặc dữ liệu nhạy cảm vào log chẩn đoán.
+- **Limit network membership:** services should join only the networks they need. A container on multiple networks can bridge zones if its application/proxy allows forwarding.
+- **Avoid unnecessary port publishing:** internal Redis/databases do not normally need **ports**. If a port must be opened, restrict bind address, firewall, and access permissions.
+- **Never treat aliases as secrets:** services need authentication, TLS, or proper secret management; an obscure name does not protect an endpoint.
+- **Naming conventions:** aliases should describe roles (**cache-primary**, **kv-backend**) rather than personal names or IP addresses; avoid duplicates on the same network.
+- **Readiness and resilience:** DNS can work while the app is still unhealthy; use appropriate healthchecks, timeouts, backoff, and retries.
+- **Reproducibility:** keep topology and aliases in **compose.yaml**; manage external networks, image versions, and volume data independently.
+- **Observability:** on failures, capture service name, alias, network, container state, and relevant logs. Never write secrets or sensitive data to diagnostic logs.
 
-### 17. Bài tập thực hành và đáp án định hướng
+### 17. Hands-On Exercises and Guided Answers
 
-**Bài 1 — Dự đoán phạm vi DNS.** Với lab đang chạy, dự đoán kết quả:
+**Exercise 1 — Predict DNS scope.** With the lab running, predict the outcomes:
 
-| Nơi chạy lệnh | Hostname | Dự kiến | Lý do |
+| Where command runs | Hostname | Expected | Reason |
 |---|---|---|---|
-| **api** | **kv-backend** | Phân giải được | Cùng backend với cache |
-| **api** | **cache** | Phân giải được | Tên service khả dụng trên backend chung |
-| **api** | **kv-ops** | Không phân giải từ Docker DNS backend | Alias chỉ đặt trên ops |
-| **monitor** | **kv-ops** | Phân giải được | Cùng ops với cache |
-| **monitor** | **cache** | Phân giải được | Tên service khả dụng trên ops chung |
-| **monitor** | **kv-backend** | Không phân giải từ Docker DNS ops | Alias chỉ đặt trên backend |
-| **outsider** | **cache** | Không phân giải từ DNS của network cache | Isolated không chung network nào với cache |
+| **api** | **kv-backend** | Resolves | Shares `backend` with `cache` |
+| **api** | **cache** | Resolves | Service name available on shared `backend` |
+| **api** | **kv-ops** | Does not resolve via `backend` Docker DNS | Alias is declared only on `ops` |
+| **monitor** | **kv-ops** | Resolves | Shares `ops` with `cache` |
+| **monitor** | **cache** | Resolves | Service name available on shared `ops` |
+| **monitor** | **kv-backend** | Does not resolve via `ops` Docker DNS | Alias is declared only on `backend` |
+| **outsider** | **cache** | Does not resolve via `cache`'s network DNS | `isolated` shares no network with `cache` |
 
-Hãy chạy các lệnh **docker compose exec** ở mục 7 để kiểm chứng. Nếu máy có DNS đặc thù gây trả lời cho một tên ngoài ý muốn, hãy đối chiếu **docker network inspect** và địa chỉ trả về trước khi kết luận.
+Run the **docker compose exec** commands in Section 7 to verify. If your machine has custom DNS answering an unexpected name, cross-check **docker network inspect** and the returned IP before concluding.
 
-**Bài 2 — Sửa lỗi cấu hình.** Một đồng đội ghi:
+**Exercise 2 — Fix a configuration error.** A teammate writes:
 
 ~~~yaml
 services:
@@ -744,7 +744,7 @@ networks:
   backend:
 ~~~
 
-Hãy tìm lỗi và sửa. Đáp án: **aliases** không đặt trực tiếp dưới service. Cần dùng dạng mapping:
+Find the mistake and fix it. Answer: **aliases** cannot be placed directly under the service. You must use the mapping form:
 
 ~~~yaml
 services:
@@ -759,37 +759,37 @@ networks:
   backend:
 ~~~
 
-**Bài 3 — Bổ sung alias với mục đích cụ thể.** Monitor cần truy cập cùng Redis bằng **cache-metrics** thay vì **kv-ops**. Thêm **cache-metrics** dưới **services.cache.networks.ops.aliases** mà không đổi **backend**. Dự đoán API có phân giải được **cache-metrics** không, và giải thích.
+**Exercise 3 — Add an alias for a specific purpose.** `monitor` needs to reach the same Redis via **cache-metrics** instead of **kv-ops**. Add **cache-metrics** under **services.cache.networks.ops.aliases** without changing **backend**. Predict whether `api` can resolve **cache-metrics**, and explain.
 
-**Bài 4 — Quan sát khi recreate.** Ghi lại IP của **kv-backend**, chạy **docker compose up -d --force-recreate cache**, đợi healthcheck khỏe rồi kiểm tra lại. Tại sao kết quả IP có thể giống hoặc khác mà hostname kết nối của API vẫn không cần đổi?
+**Exercise 4 — Observe during recreation.** Record the IP of **kv-backend**, run **docker compose up -d --force-recreate cache**, wait for the healthcheck to pass, and re-check. Why might the IP stay the same or change while the API's connection hostname needs no update?
 
-**Bài 5 — Phân biệt DNS và readiness.** Khi API phân giải được **kv-backend** nhưng không PING được Redis, nguyên nhân không còn chỉ là thiếu bản ghi DNS. Hãy nêu các cách kiểm tra: **ps**, **logs cache**, healthcheck, TCP port và thời điểm Redis sẵn sàng.
+**Exercise 5 — Distinguish DNS from readiness.** When `api` resolves **kv-backend** yet fails to PING Redis, the cause is no longer a missing DNS record. Describe how to check **ps**, **logs cache**, healthcheck, TCP port, and Redis readiness timing.
 
-**Bài 6 — Alias trùng tên.** Hai service Redis độc lập cùng đăng ký alias **shared-cache** trên một network. Có nên dựa vào tên đó để quyết định chính xác Redis nào sẽ nhận request? Giải thích vì sao và đề xuất hai alias riêng.
+**Exercise 6 — Duplicate aliases.** Two independent Redis services both register the alias **shared-cache** on one network. Should you rely on that name to guarantee which Redis receives requests? Explain why and propose two distinct aliases.
 
-**Bài 7 — Thiết kế external network.** Hai project Compose phải trao đổi bằng một network có sẵn. Trình bày điều kiện để DNS name của service project A được project B sử dụng, đồng thời nêu hai rủi ro khi network được chia sẻ quá rộng.
+**Exercise 7 — External network design.** Two Compose projects must communicate via an existing network. State the condition for a service DNS name in Project A to be usable by Project B, and list two risks when a network is shared too broadly.
 
-### 18. Checklist tự đánh giá
+### 18. Self-Assessment Checklist
 
-- [ ] Tôi giải thích được tên service và network alias khác nhau thế nào.
-- [ ] Tôi biết khai báo **aliases** dưới đúng **services.<service>.networks.<network>**.
-- [ ] Tôi dự đoán được một alias có và không có hiệu lực trên network nào.
-- [ ] Tôi hiểu container không chung network không tự phân giải được tên nội bộ của nhau.
-- [ ] Tôi kiểm tra được DNS bằng Python từ container client, không chỉ từ host.
-- [ ] Tôi phân biệt DNS thành công với kết nối TCP và readiness thành công.
-- [ ] Tôi có thể chạy lab và giải thích vì sao API thấy **kv-backend**, monitor thấy **kv-ops**.
-- [ ] Tôi biết dùng **docker compose ps**, **logs**, **docker network inspect** để chẩn đoán.
-- [ ] Tôi biết IP container có thể đổi; tránh hardcode IP trong cấu hình kết nối.
-- [ ] Tôi không dùng alias như một biện pháp xác thực hoặc bảo mật.
-- [ ] Tôi hiểu rủi ro của alias trùng tên và external network dùng chung.
-- [ ] Tôi biết dừng lab mà không tự ý xóa volume chứa dữ liệu.
+- [ ] I can explain how a service name and a network alias differ.
+- [ ] I know how to declare **aliases** under the right **services.<service>.networks.<network>**.
+- [ ] I can predict which networks an alias is valid on and which ones it is not.
+- [ ] I understand that containers with no shared network cannot automatically resolve each other's internal names.
+- [ ] I can test DNS using Python from a client container rather than only from the host.
+- [ ] I distinguish successful DNS from successful TCP connectivity and readiness.
+- [ ] I can run the lab and explain why `api` sees **kv-backend** while `monitor` sees **kv-ops**.
+- [ ] I know how to use **docker compose ps**, **logs**, and **docker network inspect** to diagnose issues.
+- [ ] I know container IPs can change; I avoid hardcoding IPs in connection configs.
+- [ ] I do not treat aliases as authentication or security controls.
+- [ ] I understand the risks of duplicate aliases and shared external networks.
+- [ ] I know how to stop the lab without unintentionally deleting volumes containing data.
 
-Kết thúc lab, nếu không còn cần container:
+At the end of the lab, if containers are no longer needed:
 
 ~~~bash
 docker compose down
 ~~~
 
-Lệnh này dừng và xóa container cùng network do Compose tạo cho project; **named volume redis_data** mặc định vẫn được giữ. Không dùng **docker compose down -v** chỉ để kết thúc kiểm thử DNS, vì tùy chọn đó có thể xóa dữ liệu volume. Nếu muốn tiếp tục lab từ trạng thái cũ, có thể khởi chạy lại bằng **docker compose up -d --build**.
+This stops and removes containers and Compose-created networks for the project; **the named volume `redis_data`** is preserved by default. Do not run **docker compose down -v** just to finish a DNS test, because that option can delete volume data. To resume the lab from its prior state, start it again with **docker compose up -d --build**.
 
-**Kết quả mong đợi:** Người học cấu hình được các network alias rõ ràng, biết chính xác vì sao một tên có hiệu lực trên network này nhưng không hiện diện trên network khác, và chứng minh bằng DNS, network membership, kết nối TCP và healthcheck. Đây là nền tảng để xây dựng stack Compose nhiều container có thể tái tạo, xử lý phụ thuộc đúng cách và chẩn đoán lỗi kết nối mà không phụ thuộc IP container.
+**Expected outcome:** Learners can configure clear network aliases, know precisely why a name is valid on one network and absent on another, and verify it via DNS, network membership, TCP connectivity, and healthchecks. This forms the foundation for building reproducible multi-container Compose stacks that handle dependencies properly and diagnose connectivity issues without relying on container IPs.
